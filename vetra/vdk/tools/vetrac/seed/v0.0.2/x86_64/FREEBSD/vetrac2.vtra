@@ -1,0 +1,3632 @@
+$lang: 6;
+/? Vetra Stage-2 (v0.0.2) True Decoupled Compiler (Linux x86_64)
+   Architecture: Phase 1 (.vtra -> 64-bit VBF/DCVBF + VbfFastIndex, ZERO AST)
+                 Phase 2 (V10.12 $start 0xFFFFFFFE / $end 0xFFFFFFFF Verifier)
+                 Phase 3 (VBF/DCVBF -> Native x86-64 Machine Code -> ELF64)
+   Written in L1; supports L0 + L1 + L2 ($import, $impl, $list, $stmac, DCVBF).
+?/
+
+# the state of 64 MiB, then the buffer of the current token (a string literal may be up to 1 GiB; the pages are used only as far as the token fills them)
+$const: int64 ARENA_SIZE       <- 1140850688;
+$const: int64 OFF_TOK_BUF      <- 0x4000000;
+$const: int64 TOK_MAX          <- 1073741808;
+$const: int64 SRC_MAX          <- 1073741824;
+$const: int64 VBF_START        <- 0xFFFFFFFE;
+$const: int64 VBF_END          <- 0xFFFFFFFF;
+$const: int64 VBF_MAX_IDX      <- 0xFFFFFFFD;
+$const: int64 OFF_VBF_BUF      <- 0x600000;
+$const: int64 OFF_SCOP_BUF     <- 0x1600000;
+$const: int64 OFF_CONST_POOL   <- 0x1A00000;
+$const: int64 OFF_RODATA_BUF   <- 0x1C00000;
+$const: int64 OFF_CODE_BUF     <- 0x1E00000;
+$const: int64 OFF_DFN_TAB      <- 0x3800000;
+$const: int64 OFF_DFN_SCRATCH  <- 0x3860000;
+$const: int64 OFF_BIGNUM       <- 0x3A00000;
+# tables that grow with the size of the program: function names (80 bytes each), call patches and string patches (16 bytes each), function addresses
+$const: int64 OFF_FN_NAMES     <- 0x3B00000;
+$const: int64 OFF_CALL_PATCH   <- 0x3C80000;
+$const: int64 OFF_STR_PATCH    <- 0x3E80000;
+$const: int64 OFF_FN_ADDR      <- 0x3F80000;
+
+$enum: OutMode : uint8 {
+    Elf64   = 0,
+    EmitVbf = 1,
+    EmitDcv = 2,
+    FromVbf = 3
+}
+
+$enum: ScopeKind : uint8 {
+    Cond      = 1,
+    Loop      = 2,
+    Container = 3
+}
+
+$enum: Vop : uint8 {
+    FnArgs     = 1,
+    PushConst  = 2,
+    PushStr    = 3,
+    LoadLocal  = 4,
+    StoreLocal = 5,
+    LeaLocal   = 6,
+    PushRax    = 7,
+    PopRbx     = 9,
+    PopRcxSwap = 10,
+    UnaryOp    = 11,
+    BinOp      = 12,
+    CastWidth  = 13,
+    LoadMem    = 14,
+    StoreMem   = 15,
+    AddImm     = 16,
+    CallUid    = 17,
+    Syscall    = 18,
+    Ret        = 19,
+    DefLabel   = 20,
+    JmpLabel   = 21,
+    JzLabel    = 22,
+    JnzLabel   = 23,
+    ListNew    = 24,
+    ListPush   = 25,
+    ListPop    = 26,
+    ListLen    = 27,
+    ListGet    = 28,
+    ListSet    = 29,
+    FnAddr     = 30,
+    CallPtr    = 31
+}
+
+// Scalar state offsets from st:
+//   0: src_ptr      8: src_end     16: in_path      24: out_path
+//  32: cur_tok     40: tok_val     48: tok_len      56: vbf_cnt
+//  64: scop_cnt    72: code_pos    80: rodata_pos   88: fn_cnt
+//  96: struct_cnt 104: field_cnt  112: local_cnt   120: stack_slots
+// 128: label_cnt  136: call_pcnt  144: lbl_pcnt    152: str_pcnt
+// 160: cur_cls    168: expr_w     176: expr_s      184: tmp_w
+// 192: tmp_s      200: tmp_st     208: loop_depth  216: after_op
+// 224: out_mode   232: enum_cnt   240: enum_vcnt   248: const_cnt
+// 256: scop_stk_d 264: pay_alloc  272: cpool_cnt   280: main_uid
+// 288: next_lbl   296: imp_depth  304: imp_done_c  312: stmac_cnt
+// 320: max_slot    328: cpu level   336: result is double   344: double signature count
+// 352: pending function-address checks   368: current source line (0-based, for diagnostics)   360: prescan flag (unknown type names are tolerated while pre-scanning signatures)
+
+$fn: sg(ptr st, int64 off) -> int64 { $ret load_i64(st + off); }
+$fn: ss(ptr st, int64 off, int64 v) -> void { store_i64(st + off, v); }
+
+$fn: die_msg(ptr st, ptr msg, int64 len) -> void {
+    $var: int64 n <- len;
+    $if (n > 0 && load_u8(msg + n - 1) == 10) { n <- n - 1; }
+    $sys_write(2, msg, n);
+    $sys_write(2, " (line ", 7);
+    $var: ptr nb <- st + 0x1E00;
+    $var: int64 v <- sg(st, 368) + 1;
+    $var: int64 k <- 0;
+    $loop { store_u8(nb + k, 48 + v % 10); v <- v / 10; k <- k + 1; $if (v == 0) { $break; } }
+    $var: int64 a <- 0;
+    $var: int64 b <- k - 1;
+    $while (a < b) { $var: uint8 t <- load_u8(nb + a); store_u8(nb + a, load_u8(nb + b)); store_u8(nb + b, t); a <- a + 1; b <- b - 1; }
+    $sys_write(2, nb, k);
+    $sys_write(2, ")\n", 2);
+    $sys_exit(1);
+}
+
+$fn: str_eq(ptr a, ptr b) -> int64 {
+    $var: int64 i <- 0;
+    $loop {
+        $var: uint8 ca <- load_u8(a + i);
+        $var: uint8 cb <- load_u8(b + i);
+        $if (ca != cb) { $ret 0; }
+        $if (ca == 0) { $ret 1; }
+        i <- i + 1;
+    }
+}
+
+$fn: str_copy(ptr dst, ptr src) -> void {
+    $var: int64 i <- 0;
+    $loop {
+        $var: uint8 c <- load_u8(src + i);
+        store_u8(dst + i, c);
+        $if (c == 0) { $ret; }
+        i <- i + 1;
+    }
+}
+
+$fn: str_len(ptr s) -> int64 {
+    $var: int64 i <- 0;
+    $while (load_u8(s + i) != 0) { i <- i + 1; }
+    $ret i;
+}
+
+$fn: tok_buf(ptr st) -> ptr { $ret st + OFF_TOK_BUF; }
+$fn: tmp_buf(ptr st) -> ptr { $ret st + 0x1100; }
+$fn: cls_buf(ptr st) -> ptr { $ret st + 0x1200; }
+$fn: enum_buf(ptr st) -> ptr { $ret st + 0x1300; }
+
+$fn: tok_is(ptr st, ptr s) -> int64 {
+    $if (sg(st, 32) != 1) { $ret 0; }
+    $ret str_eq(tok_buf(st), s);
+}
+
+// --- VBF / DCVBF Stream & O(1) VbfFastIndex ---
+$fn: alloc_pay(ptr st) -> int64 {
+    $var: int64 idx <- sg(st, 264) + 1;
+    $if (idx >= VBF_START) { die_msg(st, "[ERR_VBF_OOB] payload_idx\n", 26); }
+    ss(st, 264, idx);
+    $ret idx;
+}
+
+$fn: vbf_push(ptr st, int64 w64) -> int64 {
+    $var: int64 pos <- sg(st, 56);
+    $if (pos >= 2097152) { die_msg(st, "[ERR_BOOT_002] vbf_buf\n", 23); }
+    store_i64(st + OFF_VBF_BUF + pos * 8, w64);
+    ss(st, 56, pos + 1);
+    $ret pos;
+}
+
+$fn: vop_push(ptr st, int64 op, int64 pay32) -> int64 {
+    $var: int64 hdr <- (0x0002 <&s 8) | (op & 0xFF);
+    $ret vbf_push(st, (0x20 <&s 56) | ((hdr & 0xFFFFFF) <&s 32) | (pay32 & 0xFFFFFFFF));
+}
+
+$fn: cpool_add(ptr st, int64 val) -> int64 {
+    $var: int64 cnt <- sg(st, 272);
+    store_i64(st + OFF_CONST_POOL + cnt * 8, val);
+    ss(st, 272, cnt + 1);
+    $ret cnt;
+}
+
+$fn: vbf_push_const(ptr st, int64 val) -> void {
+    $var: int64 ci <- cpool_add(st, val);
+    vop_push(st, Vop::PushConst as int64, ci);
+}
+
+$fn: pack_scope_w(int64 kind, int64 sidx, int64 pay32) -> int64 {
+    $ret (0x20 <&s 56) | ((kind & 3) <&s 54) | ((sidx & 0x3FFFFF) <&s 32) | (pay32 & 0xFFFFFFFF);
+}
+
+$fn: vbf_begin_scope(ptr st, int64 kind, int64 uid) -> int64 {
+    $var: int64 sidx <- sg(st, 64) + 1;
+    $var: int64 d <- sg(st, 256);
+    $var: int64 parent <- 0;
+    $if (d > 0) { parent <- load_i64(st + 0xE0000 + (d - 1) * 8); }
+    $var: int64 wpos <- vbf_push(st, pack_scope_w(kind, sidx, VBF_START));
+    $var: ptr ep <- st + OFF_SCOP_BUF + (sidx - 1) * 24;
+    store_u32(ep + 0, wpos as uint32);
+    store_u32(ep + 4, wpos as uint32);
+    store_u32(ep + 8, parent as uint32);
+    store_u32(ep + 12, uid as uint32);
+    store_u32(ep + 16, kind as uint32);
+    store_u32(ep + 20, d as uint32);
+    ss(st, 64, sidx);
+    store_i64(st + 0xE0000 + d * 8, sidx);
+    ss(st, 256, d + 1);
+    $ret sidx;
+}
+
+$fn: vbf_end_scope(ptr st, int64 kind) -> int64 {
+    $var: int64 d <- sg(st, 256);
+    $if (d <= 0) { die_msg(st, "[ERR_V10_12] unbalanced\n", 24); }
+    d <- d - 1; ss(st, 256, d);
+    $var: int64 sidx <- load_i64(st + 0xE0000 + d * 8);
+    $var: ptr ep <- st + OFF_SCOP_BUF + (sidx - 1) * 24;
+    $if ((load_u32(ep + 16) as int64) != kind) { die_msg(st, "[ERR_V10_12] kind\n", 18); }
+    $var: int64 wpos <- vbf_push(st, pack_scope_w(kind, sidx, VBF_END));
+    store_u32(ep + 4, wpos as uint32);
+    $ret sidx;
+}
+
+$fn: verify_vbf_stream(ptr st) -> void {
+    $if (sg(st, 256) != 0) { die_msg(st, "[ERR_V10_12] unclosed\n", 22); }
+    $var: int64 n <- sg(st, 56);
+    $var: int64 sd <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 w <- load_i64(st + OFF_VBF_BUF + i * 8);
+        $var: int64 msb <- (w >&s 56) & 0xFF;
+        $var: int64 pay <- w & 0xFFFFFFFF;
+        $if (pay == VBF_START) {
+            $if (msb != 0x20 || i == 0) { die_msg(st, "[ERR_V10_12] bad $start\n", 24); }
+            $var: int64 sidx <- (w >&s 32) & 0x3FFFFF;
+            $var: ptr ep <- st + OFF_SCOP_BUF + (sidx - 1) * 24;
+            $if ((load_u32(ep + 0) as int64) != i) { die_msg(st, "[ERR_V10_12] start off\n", 23); }
+            store_i64(st + 0xE0800 + sd * 8, sidx);
+            sd <- sd + 1;
+        } $else $if (pay == VBF_END) {
+            $if (msb != 0x20 || sd <= 0) { die_msg(st, "[ERR_V10_12] bad $end\n", 22); }
+            sd <- sd - 1;
+            $var: int64 top <- load_i64(st + 0xE0800 + sd * 8);
+            $var: int64 sidx <- (w >&s 32) & 0x3FFFFF;
+            $if (sidx != top) { die_msg(st, "[ERR_V10_12] mismatch\n", 22); }
+            $var: ptr ep <- st + OFF_SCOP_BUF + (sidx - 1) * 24;
+            $if ((load_u32(ep + 4) as int64) != i) { die_msg(st, "[ERR_V10_12] end off\n", 21); }
+        }
+        i <- i + 1;
+    }
+    $if (sd != 0) { die_msg(st, "[ERR_V10_12] unclosed\n", 22); }
+}
+
+// --- Decimal floating literal to the bit pattern of an IEEE double, integer arithmetic only (correct rounding) ---
+// Big numbers are little endian arrays of limbs of half width, one limb per cell, in the scratch area.
+$fn: bn_zero(ptr a) -> void {
+    $var: int64 i <- 0;
+    $while (i < 64) { store_i64(a + i * 8, 0); i <- i + 1; }
+}
+
+$fn: bn_copy(ptr d, ptr s) -> void {
+    $var: int64 i <- 0;
+    $while (i < 64) { store_i64(d + i * 8, load_i64(s + i * 8)); i <- i + 1; }
+}
+
+$fn: bn_mul_small(ptr a, int64 m, int64 add) -> int64 {
+    $var: int64 carry <- add;
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        $var: int64 v <- load_i64(a + i * 8) * m + carry;
+        store_i64(a + i * 8, v & 4294967295);
+        carry <- v >&s 32;
+        i <- i + 1;
+    }
+    $ret carry;
+}
+
+$fn: bn_is_zero(ptr a) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        $if (load_i64(a + i * 8) != 0) { $ret 0; }
+        i <- i + 1;
+    }
+    $ret 1;
+}
+
+$fn: bn_bitlen(ptr a) -> int64 {
+    $var: int64 i <- 63;
+    $while (i >= 0) {
+        $var: int64 v <- load_i64(a + i * 8);
+        $if (v != 0) {
+            $var: int64 n <- 0;
+            $while (v != 0) { v <- v >&s 1; n <- n + 1; }
+            $ret i * 32 + n;
+        }
+        i <- i - 1;
+    }
+    $ret 0;
+}
+
+$fn: bn_shl(ptr a, int64 n) -> void {
+    $var: int64 ls <- n // 32;
+    $var: int64 bs <- n % 32;
+    $var: int64 i <- 63;
+    $while (i >= 0) {
+        $var: int64 src <- i - ls;
+        $var: int64 v <- 0;
+        $if (src >= 0) {
+            v <- load_i64(a + src * 8) <&s bs;
+            $if (bs > 0 && src >= 1) { v <- v | (load_i64(a + (src - 1) * 8) >&s (32 - bs)); }
+        }
+        store_i64(a + i * 8, v & 4294967295);
+        i <- i - 1;
+    }
+}
+
+$fn: bn_shr(ptr a, int64 n) -> void {
+    $var: int64 ls <- n // 32;
+    $var: int64 bs <- n % 32;
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        $var: int64 src <- i + ls;
+        $var: int64 v <- 0;
+        $if (src < 64) {
+            v <- load_i64(a + src * 8) >&s bs;
+            $if (bs > 0 && src + 1 < 64) { v <- v | (load_i64(a + (src + 1) * 8) <&s (32 - bs)); }
+        }
+        store_i64(a + i * 8, v & 4294967295);
+        i <- i + 1;
+    }
+}
+
+$fn: bn_shr_one(ptr a) -> void {
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        $var: int64 v <- load_i64(a + i * 8) >&s 1;
+        $if (i < 63) { v <- v | ((load_i64(a + (i + 1) * 8) & 1) <&s 31); }
+        store_i64(a + i * 8, v);
+        i <- i + 1;
+    }
+}
+
+$fn: bn_cmp(ptr a, ptr b) -> int64 {
+    $var: int64 i <- 63;
+    $while (i >= 0) {
+        $var: int64 x <- load_i64(a + i * 8);
+        $var: int64 y <- load_i64(b + i * 8);
+        $if (x > y) { $ret 1; }
+        $if (x < y) { $ret -1; }
+        i <- i - 1;
+    }
+    $ret 0;
+}
+
+$fn: bn_sub(ptr a, ptr b) -> void {
+    $var: int64 borrow <- 0;
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        $var: int64 v <- load_i64(a + i * 8) - load_i64(b + i * 8) - borrow;
+        $if (v < 0) { v <- v + 4294967296; borrow <- 1; } $else { borrow <- 0; }
+        store_i64(a + i * 8, v);
+        i <- i + 1;
+    }
+}
+
+$fn: bn_low_nonzero(ptr a, int64 n) -> int64 {
+    $var: int64 ls <- n // 32;
+    $var: int64 bs <- n % 32;
+    $var: int64 i <- 0;
+    $while (i < ls && i < 64) {
+        $if (load_i64(a + i * 8) != 0) { $ret 1; }
+        i <- i + 1;
+    }
+    $if (ls < 64 && bs > 0) {
+        $if ((load_i64(a + ls * 8) & ((1 <&s bs) - 1)) != 0) { $ret 1; }
+    }
+    $ret 0;
+}
+
+$fn: fp_bitlen_wide(ptr q) -> int64 {
+    $var: ptr v <- q;
+    $var: int64 n <- 0;
+    $while (v != 0) { v <- v >&s 1; n <- n + 1; }
+    $ret n;
+}
+
+$fn: fp_assemble(ptr q, int64 sticky, int64 t) -> int64 {
+    $var: int64 n <- fp_bitlen_wide(q);
+    $if (n == 0) { $ret 0; }
+    $var: int64 e2 <- n - 1 + t;
+    $if (e2 > 1023) { $ret 9218868437227405312; }
+    $var: int64 p <- e2 - 52;
+    $if (p < -1074) { p <- -1074; }
+    $var: int64 s <- p - t;
+    $var: ptr m <- 0;
+    $if (s <= 0) {
+        m <- q <&s (0 - s);
+    } $else $if (s > 64) {
+        $ret 0;
+    } $else {
+        $if (s < 64) { m <- q >&s s; }
+        $var: ptr half <- (q >&s (s - 1)) & 1;
+        $var: ptr low <- q & ((1 <&s (s - 1)) - 1);
+        $var: int64 any <- sticky;
+        $if (low != 0) { any <- 1; }
+        $if (half == 1) {
+            $if (any == 1 || (m & 1) == 1) { m <- m + 1; }
+        }
+    }
+    $if (m == 0) { $ret 0; }
+    $if (m >= 9007199254740992) { m <- m >&s 1; p <- p + 1; }
+    $if (m < 4503599627370496) { $ret m; }
+    $var: int64 be <- p + 1075;
+    $if (be >= 2047) { $ret 9218868437227405312; }
+    $ret (be <&s 52) | (m & 4503599627370495);
+}
+
+$fn: fp_parse(ptr st, ptr s, ptr e) -> int64 {
+    $var: ptr x <- st + OFF_BIGNUM;
+    $var: ptr y <- x + 1024;
+    $var: ptr z <- x + 2048;
+    bn_zero(x);
+    $var: int64 exp10 <- 0;
+    $var: int64 seen_dot <- 0;
+    $var: int64 nd <- 0;
+    $var: int64 dropped <- 0;
+    $var: ptr p <- s;
+    $while (p < e) {
+        $var: uint8 c <- load_u8(p);
+        $if (c == 95) { p <- p + 1; $continue; }
+        $if (c == 46) { seen_dot <- 1; p <- p + 1; $continue; }
+        $if (c < 48 || c > 57) { $break; }
+        $var: int64 d <- c - 48;
+        $if (nd > 0 || d != 0) {
+            $if (nd < 300) {
+                bn_mul_small(x, 10, d);
+                nd <- nd + 1;
+                $if (seen_dot == 1) { exp10 <- exp10 - 1; }
+            } $else {
+                $if (d != 0) { dropped <- 1; }
+                $if (seen_dot == 0) { exp10 <- exp10 + 1; }
+            }
+        } $else {
+            $if (seen_dot == 1) { exp10 <- exp10 - 1; }
+        }
+        p <- p + 1;
+    }
+    $if (p < e && (load_u8(p) == 101 || load_u8(p) == 69)) {
+        p <- p + 1;
+        $var: int64 neg <- 0;
+        $if (load_u8(p) == 45) { neg <- 1; p <- p + 1; }
+        $else $if (load_u8(p) == 43) { p <- p + 1; }
+        $var: int64 ev <- 0;
+        $while (p < e && load_u8(p) >= 48 && load_u8(p) <= 57) {
+            $if (ev < 100000) { ev <- ev * 10 + (load_u8(p) - 48); }
+            p <- p + 1;
+        }
+        $if (neg == 1) { exp10 <- exp10 - ev; } $else { exp10 <- exp10 + ev; }
+    }
+    $if (nd == 0) { $ret 0; }
+    $if (dropped == 1) {
+        bn_mul_small(x, 10, 1);
+        exp10 <- exp10 - 1;
+    }
+
+    $var: ptr q <- 0;
+    $var: int64 sticky <- 0;
+    $var: int64 t <- 0;
+    $if (exp10 >= 0) {
+        $var: int64 i <- 0;
+        $while (i < exp10) {
+            $if (bn_bitlen(x) > 1100) { $ret 9218868437227405312; }
+            bn_mul_small(x, 10, 0);
+            i <- i + 1;
+        }
+        $var: int64 n <- bn_bitlen(x);
+        $if (n > 1100) { $ret 9218868437227405312; }
+        $if (n > 64) {
+            sticky <- bn_low_nonzero(x, n - 64);
+            bn_shr(x, n - 64);
+            t <- n - 64;
+        }
+        q <- load_i64(x) | (load_i64(x + 8) <&s 32);
+        $ret fp_assemble(q, sticky, t);
+    }
+    $var: int64 k <- 0 - exp10;
+    $if (k > 700) { $ret 0; }
+    bn_zero(y);
+    store_i64(y, 1);
+    $var: int64 j <- 0;
+    $while (j < k) { bn_mul_small(y, 5, 0); j <- j + 1; }
+    $var: int64 sh <- 63 + bn_bitlen(y) - bn_bitlen(x);
+    $if (sh >= 0) { bn_shl(x, sh); } $else { bn_shl(y, 0 - sh); }
+    bn_copy(z, y);
+    bn_shl(z, 63);
+    $var: int64 b <- 63;
+    $while (b >= 0) {
+        $if (bn_cmp(x, z) >= 0) {
+            bn_sub(x, z);
+            q <- q | (1 <&s b);
+        }
+        bn_shr_one(z);
+        b <- b - 1;
+    }
+    $if (bn_is_zero(x) == 0) { sticky <- 1; }
+    $ret fp_assemble(q, sticky, 0 - sh - k);
+}
+
+// --- Double support: a double is the bit pattern of an IEEE double in a normal slot; expression kind two marks it ---
+// Function table: bit zero is the result, bit n plus one is parameter n. Entry count in state slot 344,
+// current function result flag in state slot 336, pending function-address checks counted in slot 352.
+$fn: dfn_add(ptr st, ptr name, int64 sig) -> void {
+    $var: int64 cnt <- sg(st, 344);
+    $if (cnt >= 4096) { die_msg(st, "[ERR_BOOT_005] too many functions\n", 34); }
+    $var: ptr p <- st + OFF_DFN_TAB + cnt * 72;
+    str_copy(p, name);
+    store_i64(p + 64, sig);
+    ss(st, 344, cnt + 1);
+}
+
+$fn: dfn_find(ptr st, ptr name) -> int64 {
+    $var: int64 cnt <- sg(st, 344);
+    $var: int64 i <- 0;
+    $while (i < cnt) {
+        $var: ptr p <- st + OFF_DFN_TAB + i * 72;
+        $if (str_eq(p, name) == 1) { $ret load_i64(p + 64); }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+$fn: find_field_d(ptr st, int64 st_idx, ptr name) -> int64 {
+    $var: int64 cnt <- sg(st, 104);
+    $var: int64 i <- 0;
+    $while (i < cnt) {
+        $var: ptr fp <- st + 0x24000 + i * 80;
+        $if (load_i64(fp + 0) == st_idx) {
+            $if (str_eq(fp + 16, name) == 1) { $ret load_i64(fp + 72); }
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+// Emit a word by name.
+$fn: fw(ptr st, ptr name) -> void {
+    vop_push(st, Vop::Syscall as int64, wt_id(name) + 100);
+}
+
+// Convert the value in the accumulator from its current type to the wanted one.
+$fn: f_coerce(ptr st, int64 want_d) -> void {
+    $var: int64 have_d <- 0;
+    $if (sg(st, 176) == 2) { have_d <- 1; }
+    $if (want_d == 1 && have_d == 0) { fw(st, "to_double"); }
+    $if (want_d == 0 && have_d == 1) { fw(st, "to_int"); }
+    $if (want_d == 1) { ss(st, 168, 64); ss(st, 176, 2); $ret; }
+    $if (have_d == 1) { ss(st, 168, 64); ss(st, 176, 1); }
+}
+
+// Left operand on the stack, right operand in the accumulator, at least one of them double.
+$fn: f_binary(ptr st, int64 op, int64 ls, int64 rs) -> void {
+    $if (rs != 2) { fw(st, "to_double"); }
+    $if (ls != 2) { fw(st, "f_conv_top"); }
+    ss(st, 168, 64); ss(st, 176, 2);
+    $if (op == 43) { fw(st, "f_add"); $ret; }
+    $if (op == 45) { fw(st, "f_sub"); $ret; }
+    $if (op == 42) { fw(st, "f_mul"); $ret; }
+    $if (op == 47) { fw(st, "f_div"); $ret; }
+    ss(st, 168, 8); ss(st, 176, 0);
+    $if (op == 130) { fw(st, "f_eq"); $ret; }
+    $if (op == 131) { fw(st, "f_ne"); $ret; }
+    $if (op == 60) { fw(st, "f_lt"); $ret; }
+    $if (op == 132) { fw(st, "f_le"); $ret; }
+    $if (op == 62) { fw(st, "f_gt"); $ret; }
+    $if (op == 133) { fw(st, "f_ge"); $ret; }
+    die_msg(st, "[ERR_BOOT_002] operator not defined on double\n", 46);
+}
+
+// Unary operator on a double in the accumulator.
+$fn: f_unary(ptr st, int64 op) -> void {
+    $if (op == 45) { fw(st, "f_neg"); ss(st, 168, 64); ss(st, 176, 2); $ret; }
+    die_msg(st, "[ERR_BOOT_002] operator not defined on double\n", 46);
+}
+
+// Coercion of one call argument: sig is the callee signature, idx the argument position; negative sig means unknown.
+$fn: f_coerce_arg(ptr st, int64 sig, int64 idx) -> void {
+    $if (sig < 0) { $ret; }
+    $var: int64 want <- 0;
+    $if (((sig >&s (idx + 1)) & 1) == 1) { want <- 1; }
+    f_coerce(st, want);
+}
+
+// Argument mode from the word signature: zero integer, one double, two raw bits.
+$fn: intrin_coerce_arg(ptr st, int64 fsig, int64 idx) -> void {
+    $var: int64 mode <- (fsig >&s (idx * 2)) & 3;
+    $if (mode == 2) { $ret; }
+    f_coerce(st, mode);
+}
+
+$fn: intrin_result_type(ptr st, int64 fsig) -> void {
+    ss(st, 168, 64); ss(st, 176, 1);
+    $if ((fsig & 256) != 0) { ss(st, 176, 2); }
+}
+
+$fn: fp_form(ptr st) -> int64 {
+    $var: ptr tb <- tok_buf(st);
+    $if (str_eq(tb, "fn_addr") == 1) { $ret 1; }
+    $if (str_eq(tb, "call_ptr") == 1) { $ret 2; }
+    $if (str_eq(tb, "call_ptr_double") == 1) { $ret 3; }
+    $ret 0;
+}
+
+// Signature scan: one pass over a file before it is translated, so calls ahead of a definition convert correctly.
+$fn: prescan_fn(ptr st) -> void {
+    next_tok(st);
+    $if (sg(st, 32) == 58) { next_tok(st); }
+    $var: ptr nm <- st + OFF_DFN_SCRATCH;
+    str_copy(nm, tok_buf(st));
+    next_tok(st);
+    $if (sg(st, 32) != 40) { $ret; }
+    next_tok(st);
+    $var: int64 sig <- 0;
+    $var: int64 pc <- 0;
+    $while (sg(st, 32) != 41 && sg(st, 32) != 0) {
+        $if (tok_is(st, "$cslf") == 1) {
+            next_tok(st);
+            $if (sg(st, 32) == 44) { next_tok(st); }
+            $continue;
+        }
+        parse_type(st);
+        $if (sg(st, 192) == 2) { sig <- sig | (1 <&s (pc + 1)); }
+        pc <- pc + 1;
+        next_tok(st);
+        $if (sg(st, 32) != 44) { $break; }
+        next_tok(st);
+    }
+    $if (sg(st, 32) == 41) { next_tok(st); }
+    $if (sg(st, 32) == 129) {
+        next_tok(st);
+        parse_type(st);
+        $if (sg(st, 192) == 2) { sig <- sig | 1; }
+    }
+    $if (sig != 0) { dfn_add(st, nm, sig); }
+}
+
+$fn: prescan_file(ptr st) -> void {
+    $var: int64 depth <- 0;
+    $while (sg(st, 32) != 0) {
+        $if (depth == 0 && tok_is(st, "$fn") == 1) { prescan_fn(st); $continue; }
+        $var: int64 tk <- sg(st, 32);
+        $if (tk == 123) { depth <- depth + 1; }
+        $if (tk == 125) { depth <- depth - 1; }
+        next_tok(st);
+    }
+}
+
+// Every function whose address is taken must be defined somewhere in the unit.
+$fn: check_fn_addrs(ptr st) -> void {
+    $var: int64 n <- sg(st, 352);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 uid <- load_i64(st + OFF_DFN_SCRATCH + 0x100 + i * 8);
+        $if (load_i64(st + OFF_FN_NAMES + (uid - 1) * 80 + 72) == 0) { die_msg(st, "[ERR_BOOT_004] unknown function\n", 32); }
+        i <- i + 1;
+    }
+}
+
+// --- Lexer ---
+$fn: is_alpha_usd(uint8 c) -> int64 {
+    $if (c == 36 || c == 95) { $ret 1; }
+    $if (c >= 97 && c <= 122) { $ret 1; }
+    $if (c >= 65 && c <= 90) { $ret 1; }
+    $ret 0;
+}
+
+$fn: is_digit(uint8 c) -> int64 {
+    $if (c >= 48 && c <= 57) { $ret 1; }
+    $ret 0;
+}
+
+$fn: check_ident_rules(ptr st) -> void {
+    $var: ptr tb <- tok_buf(st);
+    $var: int64 len <- sg(st, 48);
+    $if (str_eq(tb, "$start") == 1 || str_eq(tb, "$end") == 1) {
+        die_msg(st, "[ERR_E0814] $start/$end are bytecode-only\n", 42);
+    }
+    $if (len >= 5 && load_u8(tb) == 95 && load_u8(tb + 1) == 95) {
+        $if (load_u8(tb + len - 1) == 95 && load_u8(tb + len - 2) == 95) {
+            die_msg(st, "[ERR_BOOT_001] dunder\n", 22);
+        }
+    }
+    $if (str_eq(tb, "$vmem") == 1 || str_eq(tb, "$async") == 1 || str_eq(tb, "$routine") == 1 || str_eq(tb, "$gc") == 1) {
+        die_msg(st, "[ERR_BOOT_001] forbidden\n", 25);
+    }
+}
+
+$fn: next_tok(ptr st) -> void {
+    $var: ptr p <- sg(st, 0);
+    $var: ptr end <- sg(st, 8);
+    $loop {
+        $if (p >= end || load_u8(p) == 0) { ss(st, 0, p); ss(st, 32, 0); $ret; }
+        $var: uint8 c <- load_u8(p);
+        $if (c <= 32) { $if (c == 10) { ss(st, 216, 0); ss(st, 368, sg(st, 368) + 1); } p <- p + 1; $continue; }
+        $if (c == 35) {
+            p <- p + 1;
+            $while (p < end && load_u8(p) != 0 && load_u8(p) != 10) { p <- p + 1; }
+            ss(st, 216, 0); $continue;
+        }
+        $if (c == 47 && load_u8(p + 1) == 63) {
+            p <- p + 2;
+            $while (p + 1 < end && (load_u8(p) != 63 || load_u8(p + 1) != 47)) { $if (load_u8(p) == 10) { ss(st, 368, sg(st, 368) + 1); } p <- p + 1; }
+            $if (p + 1 >= end || load_u8(p) != 63 || load_u8(p + 1) != 47) { die_msg(st, "[ERR_E0812] unterminated block comment\n", 39); }
+            p <- p + 2; $continue;
+        }
+        $if (c == 47 && load_u8(p + 1) == 42 && sg(st, 216) == 0) {
+            p <- p + 2;
+            $while (p + 1 < end && (load_u8(p) != 42 || load_u8(p + 1) != 47)) { p <- p + 1; }
+            p <- p + 2; $continue;
+        }
+        $if (c == 47 && load_u8(p + 1) == 47 && sg(st, 216) == 0) {
+            p <- p + 2;
+            $while (p < end && load_u8(p) != 0 && load_u8(p) != 10) { p <- p + 1; }
+            ss(st, 216, 0); $continue;
+        }
+        $break;
+    }
+
+    $var: uint8 ch <- load_u8(p);
+    $if (ch == 34) {
+        p <- p + 1;
+        $var: ptr tb <- tok_buf(st);
+        $var: int64 n <- 0;
+        $loop {
+            $var: uint8 sc <- load_u8(p);
+            $if (sc == 0) { die_msg(st, "[ERR_E0813] str\n", 16); }
+            $if (sc == 34) { p <- p + 1; $break; }
+            $if (sc == 92) {
+                p <- p + 1; $var: uint8 esc <- load_u8(p);
+                $if (esc == 110) { sc <- 10; }
+                $else $if (esc == 114) { sc <- 13; }
+                $else $if (esc == 116) { sc <- 9; }
+                $else $if (esc == 48) { sc <- 0; }
+                $else { sc <- esc; }
+            }
+            $if (n >= TOK_MAX) { die_msg(st, "[ERR_BOOT_011] string too long\n", 31); }
+            store_u8(tb + n, sc); n <- n + 1;
+            p <- p + 1;
+        }
+        store_u8(tb + n, 0);
+        ss(st, 48, n); ss(st, 0, p); ss(st, 32, 3); ss(st, 216, 1); $ret;
+    }
+    $if (is_digit(ch) == 1) {
+        $var: int64 val <- 0;
+        $if (ch == 48 && (load_u8(p + 1) == 120 || load_u8(p + 1) == 88)) {
+            p <- p + 2;
+            $loop {
+                $var: uint8 hc <- load_u8(p);
+                $if (hc == 95) { p <- p + 1; $continue; }
+                $if (hc >= 48 && hc <= 57) { val <- val * 16 + (hc - 48); }
+                $else $if (hc >= 97 && hc <= 102) { val <- val * 16 + (hc - 87); }
+                $else $if (hc >= 65 && hc <= 70) { val <- val * 16 + (hc - 55); }
+                $else { $break; }
+                p <- p + 1;
+            }
+        } $else {
+            $var: ptr num_start <- p;
+            $loop {
+                $var: uint8 dc <- load_u8(p);
+                $if (dc == 95) { p <- p + 1; $continue; }
+                $if (dc >= 48 && dc <= 57) { val <- val * 10 + (dc - 48); }
+                $else { $break; }
+                p <- p + 1;
+            }
+            $var: ptr fq <- p;
+            $var: int64 is_fl <- 0;
+            $if (load_u8(fq) == 46 && is_digit(load_u8(fq + 1)) == 1) {
+                is_fl <- 1;
+                fq <- fq + 1;
+                $while (is_digit(load_u8(fq)) == 1 || load_u8(fq) == 95) { fq <- fq + 1; }
+            }
+            $if (load_u8(fq) == 101 || load_u8(fq) == 69) {
+                $var: ptr eq <- fq + 1;
+                $if (load_u8(eq) == 43 || load_u8(eq) == 45) { eq <- eq + 1; }
+                $if (is_digit(load_u8(eq)) == 1) {
+                    is_fl <- 1;
+                    $while (is_digit(load_u8(eq)) == 1) { eq <- eq + 1; }
+                    fq <- eq;
+                }
+            }
+            $if (is_fl == 1) {
+                ss(st, 40, fp_parse(st, num_start, fq));
+                ss(st, 0, fq); ss(st, 32, 4); ss(st, 216, 1); $ret;
+            }
+        }
+        ss(st, 40, val); ss(st, 0, p); ss(st, 32, 2); ss(st, 216, 1); $ret;
+    }
+    $if (is_alpha_usd(ch) == 1) {
+        $var: ptr tb <- tok_buf(st);
+        $var: int64 n <- 0;
+        $loop {
+            $var: uint8 ic <- load_u8(p);
+            $if (is_alpha_usd(ic) == 0 && is_digit(ic) == 0) { $break; }
+            $if (n >= 120) { die_msg(st, "[ERR_BOOT_011] identifier too long\n", 35); }
+            store_u8(tb + n, ic); n <- n + 1;
+            p <- p + 1;
+        }
+        store_u8(tb + n, 0);
+        ss(st, 48, n); ss(st, 0, p); ss(st, 32, 1); ss(st, 216, 1);
+        check_ident_rules(st); $ret;
+    }
+
+    $var: uint8 c1 <- load_u8(p + 1);
+    $var: uint8 c2 <- load_u8(p + 2);
+    ss(st, 216, 0);
+    $if (ch == 41 || ch == 93) { ss(st, 216, 1); }
+    $if (ch == 60) {
+        $if (c1 == 45) { ss(st, 0, p + 2); ss(st, 32, 128); $ret; }
+        $if (c1 == 38 && c2 == 115) { ss(st, 0, p + 3); ss(st, 32, 136); $ret; }
+        $if (c1 == 38 && c2 == 114) { ss(st, 0, p + 3); ss(st, 32, 138); $ret; }
+        $if (c1 == 61) { ss(st, 0, p + 2); ss(st, 32, 132); $ret; }
+    }
+    $if (ch == 62) {
+        $if (c1 == 38 && c2 == 115) { ss(st, 0, p + 3); ss(st, 32, 137); $ret; }
+        $if (c1 == 38 && c2 == 114) { ss(st, 0, p + 3); ss(st, 32, 139); $ret; }
+        $if (c1 == 61) { ss(st, 0, p + 2); ss(st, 32, 133); $ret; }
+    }
+    $if (ch == 45 && c1 == 62) { ss(st, 0, p + 2); ss(st, 32, 129); $ret; }
+    $if (ch == 61 && c1 == 61) { ss(st, 0, p + 2); ss(st, 32, 130); $ret; }
+    $if (ch == 61 && c1 == 62) { ss(st, 0, p + 2); ss(st, 32, 142); $ret; }
+    $if (ch == 58 && c1 == 58) { ss(st, 0, p + 2); ss(st, 32, 143); $ret; }
+    $if (ch == 33 && c1 == 61) { ss(st, 0, p + 2); ss(st, 32, 131); $ret; }
+    $if (ch == 38 && c1 == 38) { ss(st, 0, p + 2); ss(st, 32, 134); $ret; }
+    $if (ch == 124 && c1 == 124) { ss(st, 0, p + 2); ss(st, 32, 135); $ret; }
+    $if (ch == 47 && c1 == 47) { ss(st, 0, p + 2); ss(st, 32, 140); $ret; }
+    $if (ch == 46 && c1 == 46) { ss(st, 0, p + 2); ss(st, 32, 141); $ret; }
+    ss(st, 0, p + 1); ss(st, 32, ch);
+}
+
+$fn: expect_ch(ptr st, int64 ch) -> void {
+    $if (sg(st, 32) != ch) { die_msg(st, "[ERR_BOOT_001] syntax\n", 22); }
+    next_tok(st);
+}
+
+// --- Symbol Tables ---
+$fn: find_or_add_fn(ptr st, ptr name) -> int64 {
+    $var: int64 cnt <- sg(st, 88);
+    $var: int64 i <- 0;
+    $while (i < cnt) {
+        $if (str_eq(st + OFF_FN_NAMES + i * 80, name) == 1) { $ret i + 1; }
+        i <- i + 1;
+    }
+    $var: ptr p <- st + OFF_FN_NAMES + cnt * 80;
+    str_copy(p, name);
+    store_i64(p + 64, cnt + 1);
+    ss(st, 88, cnt + 1);
+    $if (str_eq(name, "main") == 1) { ss(st, 280, cnt + 1); }
+    $ret cnt + 1;
+}
+
+$fn: add_struct(ptr st, ptr name, int64 is_cls) -> int64 {
+    $var: int64 cnt <- sg(st, 96);
+    $var: ptr p <- st + 0x20000 + cnt * 80;
+    str_copy(p, name); store_i64(p + 64, 0); store_i64(p + 72, is_cls);
+    ss(st, 96, cnt + 1); $ret cnt;
+}
+
+$fn: find_struct(ptr st, ptr name) -> int64 {
+    $var: int64 cnt <- sg(st, 96);
+    $var: int64 i <- 0;
+    $while (i < cnt) {
+        $if (str_eq(st + 0x20000 + i * 80, name) == 1) { $ret i; }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+
+$fn: add_field(ptr st, int64 st_idx, ptr name) -> int64 {
+    $var: ptr sp <- st + 0x20000 + st_idx * 80;
+    $var: int64 fc <- load_i64(sp + 64);
+    $var: int64 foff <- fc * 8;
+    store_i64(sp + 64, fc + 1);
+    $var: int64 cnt <- sg(st, 104);
+    $var: ptr fp <- st + 0x24000 + cnt * 80;
+    store_i64(fp + 0, st_idx); store_i64(fp + 8, foff); str_copy(fp + 16, name);
+    ss(st, 104, cnt + 1); $ret foff;
+}
+
+$fn: find_field(ptr st, int64 st_idx, ptr name) -> int64 {
+    $var: int64 cnt <- sg(st, 104);
+    $var: int64 i <- 0;
+    $while (i < cnt) {
+        $var: ptr fp <- st + 0x24000 + i * 80;
+        $if (load_i64(fp + 0) == st_idx && str_eq(fp + 16, name) == 1) { $ret load_i64(fp + 8); }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+
+$fn: add_enum(ptr st, ptr name) -> int64 {
+    $var: int64 cnt <- sg(st, 232);
+    $var: ptr ep <- st + 0xB0000 + cnt * 72;
+    str_copy(ep, name); store_i64(ep + 64, alloc_pay(st));
+    ss(st, 232, cnt + 1); $ret cnt;
+}
+
+$fn: find_enum(ptr st, ptr name) -> int64 {
+    $var: int64 cnt <- sg(st, 232);
+    $var: int64 i <- 0;
+    $while (i < cnt) {
+        $if (str_eq(st + 0xB0000 + i * 72, name) == 1) { $ret i; }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+
+$fn: add_enum_val(ptr st, int64 eidx, ptr vname, int64 val) -> void {
+    $var: int64 cnt <- sg(st, 240);
+    $var: ptr vp <- st + 0xB2000 + cnt * 80;
+    store_i64(vp + 0, eidx); store_i64(vp + 8, val); str_copy(vp + 16, vname);
+    ss(st, 240, cnt + 1);
+}
+
+$fn: find_enum_val(ptr st, int64 eidx, ptr vname) -> int64 {
+    $var: int64 cnt <- sg(st, 240);
+    $var: int64 i <- 0;
+    $while (i < cnt) {
+        $var: ptr vp <- st + 0xB2000 + i * 80;
+        $if (load_i64(vp + 0) == eidx && str_eq(vp + 16, vname) == 1) { $ret load_i64(vp + 8); }
+        i <- i + 1;
+    }
+    die_msg(st, "[ERR_BOOT_004] enum_val\n", 24); $ret 0;
+}
+
+$fn: add_const(ptr st, ptr name, int64 val) -> void {
+    $var: int64 cnt <- sg(st, 248);
+    $var: ptr cp <- st + 0xBC000 + cnt * 72;
+    str_copy(cp, name); store_i64(cp + 64, val);
+    ss(st, 248, cnt + 1);
+}
+
+$fn: find_const(ptr st, ptr name) -> int64 {
+    $var: int64 cnt <- sg(st, 248);
+    $var: int64 i <- 0;
+    $while (i < cnt) {
+        $if (str_eq(st + 0xBC000 + i * 72, name) == 1) { $ret i; }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+
+$fn: add_local(ptr st, ptr name, int64 slots, int64 w, int64 s) -> int64 {
+    $var: int64 base <- sg(st, 120);
+    ss(st, 120, base + slots);
+    $var: int64 cnt <- sg(st, 112);
+    $var: ptr lp <- st + 0x30000 + cnt * 96;
+    str_copy(lp, name);
+    // Multi-slot locals are addressed by their lowest cell so member offsets grow into the reserved block.
+    store_i64(lp + 64, base + slots - 1);
+    store_i64(lp + 72, w);
+    store_i64(lp + 80, s);
+    store_i64(lp + 88, sg(st, 200));
+    ss(st, 112, cnt + 1);
+    $ret base + slots - 1;
+}
+
+$fn: find_local(ptr st, ptr name) -> int64 {
+    $var: int64 i <- sg(st, 112) - 1;
+    $while (i >= 0) {
+        $if (str_eq(st + 0x30000 + i * 96, name) == 1) { $ret i; }
+        i <- i - 1;
+    }
+    $ret -1;
+}
+
+$fn: new_vbf_lbl(ptr st) -> int64 {
+    $var: int64 l <- sg(st, 288) + 1;
+    ss(st, 288, l);
+    $ret l;
+}
+
+$fn: get_or_add_user_lbl(ptr st, ptr name) -> int64 {
+    $var: int64 cnt <- sg(st, 128);
+    $var: int64 i <- 0;
+    $while (i < cnt) {
+        $if (str_eq(st + 0x38000 + i * 72, name) == 1) { $ret load_i64(st + 0x38000 + i * 72 + 64); }
+        i <- i + 1;
+    }
+    $var: int64 id <- new_vbf_lbl(st);
+    $var: ptr lp <- st + 0x38000 + cnt * 72;
+    str_copy(lp, name); store_i64(lp + 64, id);
+    ss(st, 128, cnt + 1);
+    $ret id;
+}
+
+$fn: mangle_method(ptr st, ptr cls, ptr mtd) -> void {
+    $var: ptr mtd_cp <- st + 0x1380;
+    str_copy(mtd_cp, mtd);
+    $var: ptr dst <- tmp_buf(st);
+    $var: int64 i <- 0;
+    $while (load_u8(cls + i) != 0) { store_u8(dst + i, load_u8(cls + i)); i <- i + 1; }
+    store_u8(dst + i, 95); i <- i + 1; store_u8(dst + i, 95); i <- i + 1;
+    $var: int64 j <- 0;
+    $while (load_u8(mtd_cp + j) != 0) { store_u8(dst + i, load_u8(mtd_cp + j)); i <- i + 1; j <- j + 1; }
+    store_u8(dst + i, 0);
+}
+
+$fn: intern_rodata(ptr st) -> int64 {
+    $var: int64 ro <- sg(st, 80);
+    $var: int64 len <- sg(st, 48);
+    $var: ptr dst <- st + OFF_RODATA_BUF + ro;
+    $var: ptr src <- tok_buf(st);
+    $var: int64 i <- 0;
+    $while (i < len) { store_u8(dst + i, load_u8(src + i)); i <- i + 1; }
+    store_u8(dst + len, 0);
+    ss(st, 80, ro + len + 1);
+    $ret ro;
+}
+
+// --- Type Parser (supports $list[T]) ---
+$fn: parse_type(ptr st) -> void {
+    $var: ptr tb <- tok_buf(st);
+    ss(st, 200, -1);
+    $if (str_eq(tb, "$list") == 1) {
+        next_tok(st); expect_ch(st, 91);
+        parse_type(st);
+        $if (sg(st, 200) >= 0 && sg(st, 360) == 0) { die_msg(st, "[ERR_BOOT_010] list of struct\n", 31); }
+        expect_ch(st, 93);
+        ss(st, 184, 64); ss(st, 192, 0); ss(st, 200, -1);
+        $ret;
+    }
+    $if (str_eq(tb, "int8") == 1 || str_eq(tb, "i8") == 1) { ss(st, 184, 8); ss(st, 192, 1); }
+    $else $if (str_eq(tb, "int16") == 1 || str_eq(tb, "i16") == 1) { ss(st, 184, 16); ss(st, 192, 1); }
+    $else $if (str_eq(tb, "int32") == 1 || str_eq(tb, "int") == 1 || str_eq(tb, "i32") == 1) { ss(st, 184, 32); ss(st, 192, 1); }
+    $else $if (str_eq(tb, "int64") == 1 || str_eq(tb, "long") == 1 || str_eq(tb, "i64") == 1) { ss(st, 184, 64); ss(st, 192, 1); }
+    $else $if (str_eq(tb, "double") == 1 || str_eq(tb, "f64") == 1) { ss(st, 184, 64); ss(st, 192, 2); }
+    $else $if (str_eq(tb, "uint8") == 1 || str_eq(tb, "u8") == 1 || str_eq(tb, "byte") == 1 || str_eq(tb, "char8") == 1 || str_eq(tb, "bool") == 1) { ss(st, 184, 8); ss(st, 192, 0); }
+    $else $if (str_eq(tb, "uint16") == 1 || str_eq(tb, "u16") == 1) { ss(st, 184, 16); ss(st, 192, 0); }
+    $else $if (str_eq(tb, "uint32") == 1 || str_eq(tb, "uint") == 1 || str_eq(tb, "u32") == 1) { ss(st, 184, 32); ss(st, 192, 0); }
+    $else $if (str_eq(tb, "uint64") == 1 || str_eq(tb, "ulong") == 1 || str_eq(tb, "u64") == 1 || str_eq(tb, "ptr") == 1) { ss(st, 184, 64); ss(st, 192, 0); }
+    $else $if (str_eq(tb, "void") == 1 || str_eq(tb, "float64") == 1) { ss(st, 184, 64); ss(st, 192, 0); $if (str_eq(tb, "float64") == 1) { ss(st, 192, 2); } }
+    $else {
+        // Anything else must be a declared struct or enum; an unknown name is an error, never a silent 64-bit integer.
+        $var: int64 sidx <- find_struct(st, tb);
+        $if (sidx < 0 && find_enum(st, tb) < 0 && sg(st, 360) == 0) { die_msg(st, "[ERR_BOOT_009] unknown type\n", 28); }
+        ss(st, 184, 64); ss(st, 192, 0); ss(st, 200, sidx);
+    }
+    next_tok(st);
+}
+
+// --- Phase 1: Frontend (.vtra -> 64-bit VBF/DCVBF ONLY, ZERO AST, ZERO x86) ---
+$fn: emit_vbf_call_sig(ptr st, ptr fn_name, int64 use_sig) -> void {
+    $var: int64 csig <- 0 - 1;
+    $if (use_sig == 1) { csig <- dfn_find(st, fn_name); }
+    $var: int64 uid <- find_or_add_fn(st, fn_name);
+    expect_ch(st, 40);
+    $var: int64 argc <- 0;
+    // use_sig 2: a static Type::name(...) call; every function of an $impl takes a receiver slot first, a static call passes zero.
+    $if (use_sig == 2) { vbf_push_const(st, 0); vop_push(st, Vop::PushRax as int64, 0); argc <- 1; }
+    $while (sg(st, 32) != 41) {
+        parse_expr_vbf(st);
+        f_coerce_arg(st, csig, argc);
+        vop_push(st, Vop::PushRax as int64, 0);
+        argc <- argc + 1;
+        $if (sg(st, 32) != 44) { $break; }
+        next_tok(st);
+    }
+    expect_ch(st, 41);
+    $if (argc > 32) { die_msg(st, "[ERR_BOOT_005] too many arguments\n", 34); }
+    vop_push(st, Vop::CallUid as int64, (uid & 0xFFFF) | ((argc & 0xFF) <&s 16));
+    ss(st, 168, 64); ss(st, 176, 1);
+    $if (csig >= 0 && (csig & 1) == 1) { ss(st, 176, 2); }
+}
+
+$fn: emit_vbf_call(ptr st, ptr fn_name) -> void { emit_vbf_call_sig(st, fn_name, 1); }
+
+$fn: parse_primary_vbf(ptr st) -> void {
+    $var: int64 tk <- sg(st, 32);
+    $if (tk == 2) {
+        vbf_push_const(st, sg(st, 40));
+        ss(st, 168, 64); ss(st, 176, 1);
+        next_tok(st); $ret;
+    }
+    $if (tk == 4) {
+        vbf_push_const(st, sg(st, 40));
+        ss(st, 168, 64); ss(st, 176, 2);
+        next_tok(st); $ret;
+    }
+    $if (tk == 3) {
+        $var: int64 ro <- intern_rodata(st);
+        vop_push(st, Vop::PushStr as int64, ro);
+        ss(st, 168, 64); ss(st, 176, 0);
+        next_tok(st); $ret;
+    }
+    $if (tk == 40) {
+        next_tok(st); parse_expr_vbf(st); expect_ch(st, 41); $ret;
+    }
+    $if (tk != 1) { die_msg(st, "[ERR_BOOT_001] expr\n", 20); }
+
+    $if (tok_is(st, "true") == 1) { vbf_push_const(st, 1); ss(st, 168, 8); ss(st, 176, 0); next_tok(st); $ret; }
+    $if (tok_is(st, "false") == 1) { vbf_push_const(st, 0); ss(st, 168, 8); ss(st, 176, 0); next_tok(st); $ret; }
+    $if (tok_is(st, "$list") == 1) {
+        next_tok(st); expect_ch(st, 91); parse_type(st); expect_ch(st, 93);
+        expect_ch(st, 143);
+        $if (tok_is(st, "new") == 0) { die_msg(st, "[ERR_BOOT_001] list::new\n", 25); }
+        next_tok(st); expect_ch(st, 40); expect_ch(st, 41);
+        vop_push(st, Vop::ListNew as int64, 0);
+        ss(st, 168, 64); ss(st, 176, 0); $ret;
+    }
+    $if (tok_is(st, "addr_of") == 1) {
+        next_tok(st); expect_ch(st, 40);
+        $var: int64 li <- find_local(st, tok_buf(st));
+        $if (li < 0) { die_msg(st, "[ERR_BOOT_004] addr_of\n", 23); }
+        vop_push(st, Vop::LeaLocal as int64, load_i64(st + 0x30000 + li * 96 + 64));
+        next_tok(st); expect_ch(st, 41);
+        ss(st, 168, 64); ss(st, 176, 0); $ret;
+    }
+    $if (tok_is(st, "load_u8") == 1 || tok_is(st, "load_u32") == 1 || tok_is(st, "load_i64") == 1) {
+        $var: int64 w <- 64;
+        $if (tok_is(st, "load_u8") == 1) { w <- 8; }
+        $else $if (tok_is(st, "load_u32") == 1) { w <- 32; }
+        next_tok(st); expect_ch(st, 40); parse_expr_vbf(st);
+        vop_push(st, Vop::LoadMem as int64, w);
+        // load_i64 and the syscall results are 64-bit values that shift as unsigned but compare and divide as signed: signedness code 4
+        // (code 0 is a declared unsigned 64-bit value, which compares and divides unsigned).
+        expect_ch(st, 41); ss(st, 168, w); ss(st, 176, 0);
+        $if (w == 64) { ss(st, 176, 4); }
+        $ret;
+    }
+    $var: int64 fpf <- fp_form(st);
+    $if (fpf == 1) {
+        next_tok(st); expect_ch(st, 40);
+        $if (sg(st, 32) != 1) { die_msg(st, "[ERR_BOOT_002] fn_addr name\n", 28); }
+        $var: int64 tuid <- find_or_add_fn(st, tok_buf(st));
+        $var: int64 npend <- sg(st, 352);
+        store_i64(st + OFF_DFN_SCRATCH + 0x100 + npend * 8, tuid);
+        ss(st, 352, npend + 1);
+        vop_push(st, Vop::FnAddr as int64, tuid);
+        next_tok(st); expect_ch(st, 41);
+        ss(st, 168, 64); ss(st, 176, 1); $ret;
+    }
+    $if (fpf >= 2) {
+        next_tok(st); expect_ch(st, 40);
+        $if (sg(st, 32) == 41) { die_msg(st, "[ERR_BOOT_002] call_ptr target\n", 31); }
+        parse_expr_vbf(st);
+        vop_push(st, Vop::PushRax as int64, 0);
+        $var: int64 cargc <- 0;
+        $while (sg(st, 32) == 44) {
+            next_tok(st);
+            parse_expr_vbf(st);
+            vop_push(st, Vop::PushRax as int64, 0);
+            cargc <- cargc + 1;
+        }
+        expect_ch(st, 41);
+        $if (cargc > 6) { die_msg(st, "[ERR_BOOT_005] too many arguments\n", 34); }
+        vop_push(st, Vop::CallPtr as int64, cargc);
+        ss(st, 168, 64); ss(st, 176, 1);
+        $if (fpf == 3) { ss(st, 176, 2); }
+        $ret;
+    }
+    $var: int64 wid <- intrin_name_id(tok_buf(st));
+    $if (wid != 0) { parse_word(st, wid); $ret; }
+    $if (tok_is(st, "$sys_open") == 1 || tok_is(st, "$sys_read") == 1 || tok_is(st, "$sys_write") == 1) {
+        $var: int64 sid <- 1;
+        $if (tok_is(st, "$sys_read") == 1) { sid <- 2; }
+        $else $if (tok_is(st, "$sys_write") == 1) { sid <- 3; }
+        next_tok(st); expect_ch(st, 40);
+        parse_expr_vbf(st); vop_push(st, Vop::PushRax as int64, 0); expect_ch(st, 44);
+        parse_expr_vbf(st); vop_push(st, Vop::PushRax as int64, 0); expect_ch(st, 44);
+        parse_expr_vbf(st);
+        vop_push(st, Vop::Syscall as int64, sid);
+        expect_ch(st, 41); ss(st, 168, 64); ss(st, 176, 1); $ret;
+    }
+    $if (tok_is(st, "$sys_close") == 1 || tok_is(st, "$sys_mmap") == 1) {
+        $var: int64 sid <- 4;
+        $if (tok_is(st, "$sys_mmap") == 1) { sid <- 5; }
+        next_tok(st); expect_ch(st, 40); parse_expr_vbf(st);
+        vop_push(st, Vop::Syscall as int64, sid);
+        expect_ch(st, 41); ss(st, 168, 64); ss(st, 176, 4); $ret;
+    }
+    $if (tok_is(st, "$sys_fchmod") == 1) {
+        next_tok(st); expect_ch(st, 40);
+        parse_expr_vbf(st); vop_push(st, Vop::PushRax as int64, 0); expect_ch(st, 44);
+        parse_expr_vbf(st);
+        vop_push(st, Vop::Syscall as int64, 6);
+        expect_ch(st, 41); ss(st, 168, 64); ss(st, 176, 1); $ret;
+    }
+
+    $var: ptr nm <- tmp_buf(st);
+    str_copy(nm, tok_buf(st));
+    next_tok(st);
+
+    $if (sg(st, 32) == 143) {
+        $var: int64 eidx <- find_enum(st, nm);
+        $if (eidx >= 0) {
+            next_tok(st);
+            $var: int64 ev <- find_enum_val(st, eidx, tok_buf(st));
+            next_tok(st);
+            vbf_push_const(st, ev);
+            ss(st, 168, 64); ss(st, 176, 1); $ret;
+        }
+        // Type::assoc_fn(...) via $impl
+        $var: ptr cls_cp <- st + 0x1480;
+        str_copy(cls_cp, nm);
+        next_tok(st);
+        mangle_method(st, cls_cp, tok_buf(st));
+        next_tok(st);
+        emit_vbf_call_sig(st, tmp_buf(st), 2);
+        $ret;
+    }
+    $if (sg(st, 32) == 40) {
+        emit_vbf_call(st, nm); $ret;
+    }
+    $if (sg(st, 32) == 91) {
+        $var: int64 li <- find_local(st, nm);
+        $if (li < 0) { die_msg(st, "[ERR_BOOT_004] list\n", 20); }
+        vop_push(st, Vop::LoadLocal as int64, load_i64(st + 0x30000 + li * 96 + 64));
+        vop_push(st, Vop::PushRax as int64, 0);
+        next_tok(st); parse_expr_vbf(st); expect_ch(st, 93);
+        vop_push(st, Vop::ListGet as int64, 0);
+        ss(st, 168, 64); ss(st, 176, 1); $ret;
+    }
+    $if (sg(st, 32) == 46) {
+        $var: ptr obj_cp <- st + 0x1400;
+        str_copy(obj_cp, nm);
+        next_tok(st);
+        str_copy(cls_buf(st), tok_buf(st));
+        next_tok(st);
+        $var: int64 li <- find_local(st, obj_cp);
+        $if (li < 0) { die_msg(st, "[ERR_BOOT_004] obj\n", 19); }
+        $var: ptr lp <- st + 0x30000 + li * 96;
+        $var: int64 slot <- load_i64(lp + 64);
+        $var: int64 st_idx <- load_i64(lp + 88);
+        $if (sg(st, 32) == 40) {
+            $if (str_eq(cls_buf(st), "len") == 1) {
+                next_tok(st); expect_ch(st, 41);
+                vop_push(st, Vop::LoadLocal as int64, slot);
+                vop_push(st, Vop::ListLen as int64, 0);
+                ss(st, 168, 64); ss(st, 176, 1); $ret;
+            }
+            $if (str_eq(cls_buf(st), "pop") == 1) {
+                next_tok(st); expect_ch(st, 41);
+                vop_push(st, Vop::LoadLocal as int64, slot);
+                vop_push(st, Vop::ListPop as int64, 0);
+                ss(st, 168, 64); ss(st, 176, 1); $ret;
+            }
+            vop_push(st, Vop::LeaLocal as int64, slot);
+            vop_push(st, Vop::PushRax as int64, 0);
+            mangle_method(st, st + 0x20000 + st_idx * 80, cls_buf(st));
+            $var: int64 uid <- find_or_add_fn(st, tmp_buf(st));
+            expect_ch(st, 40);
+            $var: int64 argc <- 1;
+            $while (sg(st, 32) != 41) {
+                parse_expr_vbf(st); vop_push(st, Vop::PushRax as int64, 0); argc <- argc + 1;
+                $if (sg(st, 32) != 44) { $break; }
+                next_tok(st);
+            }
+            expect_ch(st, 41);
+            vop_push(st, Vop::CallUid as int64, (uid & 0xFFFF) | ((argc & 0xFF) <&s 16));
+            ss(st, 168, 64); ss(st, 176, 1); $ret;
+        }
+        $if (str_eq(obj_cp, "$cslf") == 1) { vop_push(st, Vop::LoadLocal as int64, slot); }
+        $else { vop_push(st, Vop::LeaLocal as int64, slot); }
+        $var: int64 foff <- find_field(st, st_idx, cls_buf(st));
+        $if (foff < 0) { die_msg(st, "[ERR_BOOT_004] field\n", 21); }
+        $if (foff > 0) { vop_push(st, Vop::AddImm as int64, foff); }
+        vop_push(st, Vop::LoadMem as int64, 64);
+        ss(st, 168, 64); ss(st, 176, 1);
+        $if (find_field_d(st, st_idx, cls_buf(st)) == 1) { ss(st, 176, 2); }
+        $ret;
+    }
+
+    $var: int64 li <- find_local(st, nm);
+    $if (li >= 0) {
+        $var: ptr lp <- st + 0x30000 + li * 96;
+        vop_push(st, Vop::LoadLocal as int64, load_i64(lp + 64));
+        ss(st, 168, load_i64(lp + 72)); ss(st, 176, load_i64(lp + 80)); $ret;
+    }
+    $var: int64 ci <- find_const(st, nm);
+    $if (ci >= 0) {
+        vbf_push_const(st, load_i64(st + 0xBC000 + ci * 72 + 64));
+        ss(st, 168, 64); ss(st, 176, 1); $ret;
+    }
+    die_msg(st, "[ERR_BOOT_004] ident\n", 21);
+}
+
+$fn: parse_postfix_vbf(ptr st) -> void {
+    parse_primary_vbf(st);
+    $while (tok_is(st, "as") == 1) {
+        next_tok(st); parse_type(st);
+        $var: int64 w <- sg(st, 184);
+        $var: int64 s <- sg(st, 192);
+        $if (s == 2) { f_coerce(st, 1); }
+        $else {
+            $if (sg(st, 176) == 2) { f_coerce(st, 0); }
+            vop_push(st, Vop::CastWidth as int64, (w & 0xFF) | ((s & 1) <&s 8));
+            ss(st, 168, w); ss(st, 176, s);
+        }
+    }
+}
+
+$fn: parse_unary_vbf(ptr st) -> void {
+    $var: int64 tk <- sg(st, 32);
+    $if (tk == 45 || tk == 126 || tk == 33) {
+        next_tok(st); parse_unary_vbf(st);
+        $if (sg(st, 176) == 2) { f_unary(st, tk); $ret; }
+        vop_push(st, Vop::UnaryOp as int64, tk); $ret;
+    }
+    parse_postfix_vbf(st);
+}
+
+$fn: emit_binop_vbf(ptr st, int64 op, int64 lw, int64 ls) -> void {
+    vop_push(st, Vop::PopRcxSwap as int64, 0);
+    vop_push(st, Vop::BinOp as int64, (op & 0xFF) | ((lw & 0xFF) <&s 8) | ((ls & 1) <&s 16));
+}
+
+// Left operand on the stack, right operand in the accumulator: integer operation or double operation by operand kinds.
+$fn: emit_arith_vbf(ptr st, int64 op, int64 lw, int64 ls) -> void {
+    $var: int64 rs <- sg(st, 176);
+    $if (ls == 2 || rs == 2) { f_binary(st, op, ls, rs); $ret; }
+    // Division and remainder are unsigned when either operand is an unsigned 64-bit value.
+    $var: int64 us <- ls;
+    $if (op == 47 || op == 140 || op == 37) {
+        us <- 1;
+        $if ((lw == 64 && ls == 0) || (sg(st, 168) == 64 && rs == 0)) { us <- 0; }
+    }
+    emit_binop_vbf(st, op, lw, us);
+    ss(st, 168, lw); ss(st, 176, ls);
+}
+
+$fn: parse_mul_vbf(ptr st) -> void {
+    parse_unary_vbf(st);
+    $loop {
+        $var: int64 op <- sg(st, 32);
+        $if (op != 42 && op != 47 && op != 140 && op != 37) { $ret; }
+        $var: int64 lw <- sg(st, 168); $var: int64 ls <- sg(st, 176);
+        vop_push(st, Vop::PushRax as int64, 0);
+        next_tok(st); parse_unary_vbf(st);
+        emit_arith_vbf(st, op, lw, ls);
+    }
+}
+
+$fn: parse_add_vbf(ptr st) -> void {
+    parse_mul_vbf(st);
+    $loop {
+        $var: int64 op <- sg(st, 32);
+        $if (op != 43 && op != 45) { $ret; }
+        $var: int64 lw <- sg(st, 168); $var: int64 ls <- sg(st, 176);
+        vop_push(st, Vop::PushRax as int64, 0);
+        next_tok(st); parse_mul_vbf(st);
+        emit_arith_vbf(st, op, lw, ls);
+    }
+}
+
+$fn: parse_shift_vbf(ptr st) -> void {
+    parse_add_vbf(st);
+    $loop {
+        $var: int64 op <- sg(st, 32);
+        $if (op != 136 && op != 137 && op != 138 && op != 139) { $ret; }
+        $var: int64 lw <- sg(st, 168); $var: int64 ls <- sg(st, 176);
+        vop_push(st, Vop::PushRax as int64, 0);
+        next_tok(st); parse_add_vbf(st);
+        emit_arith_vbf(st, op, lw, ls);
+    }
+}
+
+$fn: parse_cmp_vbf(ptr st) -> void {
+    parse_shift_vbf(st);
+    $loop {
+        $var: int64 op <- sg(st, 32);
+        $if (op != 130 && op != 131 && op != 60 && op != 132 && op != 62 && op != 133) { $ret; }
+        vop_push(st, Vop::PushRax as int64, 0);
+        $var: int64 ls <- sg(st, 176);
+        $var: int64 lw <- sg(st, 168);
+        next_tok(st); parse_shift_vbf(st);
+        $if (ls == 2 || sg(st, 176) == 2) { f_binary(st, op, ls, sg(st, 176)); }
+        $else {
+            // An unsigned 64-bit operand on either side makes the comparison unsigned (below, above); anything narrower is zero-extended and compares the same either way.
+            $var: int64 csg <- 1;
+            $if ((lw == 64 && ls == 0) || (sg(st, 168) == 64 && sg(st, 176) == 0)) { csg <- 0; }
+            emit_binop_vbf(st, op, 64, csg);
+            ss(st, 168, 8); ss(st, 176, 0);
+        }
+    }
+}
+
+$fn: parse_bitand_vbf(ptr st) -> void {
+    parse_cmp_vbf(st);
+    $while (sg(st, 32) == 38) {
+        $var: int64 lw <- sg(st, 168); $var: int64 ls <- sg(st, 176);
+        vop_push(st, Vop::PushRax as int64, 0);
+        next_tok(st); parse_cmp_vbf(st);
+        emit_arith_vbf(st, 38, lw, ls);
+    }
+}
+
+$fn: parse_bitxor_vbf(ptr st) -> void {
+    parse_bitand_vbf(st);
+    $while (sg(st, 32) == 94) {
+        $var: int64 lw <- sg(st, 168); $var: int64 ls <- sg(st, 176);
+        vop_push(st, Vop::PushRax as int64, 0);
+        next_tok(st); parse_bitand_vbf(st);
+        emit_arith_vbf(st, 94, lw, ls);
+    }
+}
+
+$fn: parse_bitor_vbf(ptr st) -> void {
+    parse_bitxor_vbf(st);
+    $while (sg(st, 32) == 124) {
+        $var: int64 lw <- sg(st, 168); $var: int64 ls <- sg(st, 176);
+        vop_push(st, Vop::PushRax as int64, 0);
+        next_tok(st); parse_bitxor_vbf(st);
+        emit_arith_vbf(st, 124, lw, ls);
+    }
+}
+
+$fn: parse_and_vbf(ptr st) -> void {
+    parse_bitor_vbf(st);
+    $while (sg(st, 32) == 134) {
+        $var: int64 lf <- new_vbf_lbl(st);
+        $var: int64 le <- new_vbf_lbl(st);
+        vop_push(st, Vop::JzLabel as int64, lf);
+        next_tok(st); parse_bitor_vbf(st);
+        vop_push(st, Vop::JzLabel as int64, lf);
+        vbf_push_const(st, 1);
+        vop_push(st, Vop::JmpLabel as int64, le);
+        vop_push(st, Vop::DefLabel as int64, lf);
+        vbf_push_const(st, 0);
+        vop_push(st, Vop::DefLabel as int64, le);
+        ss(st, 168, 8); ss(st, 176, 0);
+    }
+}
+
+$fn: parse_expr_vbf(ptr st) -> void {
+    parse_and_vbf(st);
+    $while (sg(st, 32) == 135) {
+        $var: int64 lt <- new_vbf_lbl(st);
+        $var: int64 le <- new_vbf_lbl(st);
+        vop_push(st, Vop::JnzLabel as int64, lt);
+        next_tok(st); parse_and_vbf(st);
+        vop_push(st, Vop::JnzLabel as int64, lt);
+        vbf_push_const(st, 0);
+        vop_push(st, Vop::JmpLabel as int64, le);
+        vop_push(st, Vop::DefLabel as int64, lt);
+        vbf_push_const(st, 1);
+        vop_push(st, Vop::DefLabel as int64, le);
+        ss(st, 168, 8); ss(st, 176, 0);
+    }
+}
+
+// --- Phase 1 Statements -> 64-bit VBF Scopes ($start / $end) ---
+$fn: push_vbf_loop(ptr st, int64 brk_l, int64 cont_l) -> void {
+    $var: int64 d <- sg(st, 208);
+    store_i64(st + 0xA0000 + d * 8, brk_l);
+    store_i64(st + 0xA0080 + d * 8, cont_l);
+    ss(st, 208, d + 1);
+}
+
+$fn: pop_vbf_loop(ptr st) -> void {
+    ss(st, 208, sg(st, 208) - 1);
+}
+
+$fn: parse_block_vbf(ptr st) -> void {
+    expect_ch(st, 123);
+    $while (sg(st, 32) != 125) { parse_stmt_vbf(st); }
+    expect_ch(st, 125);
+}
+
+$fn: parse_if_vbf(ptr st) -> void {
+    next_tok(st);
+    $var: int64 cid <- alloc_pay(st);
+    vbf_push(st, (0x20 <&s 56) | (0x000120 <&s 32) | cid);
+    vbf_begin_scope(st, ScopeKind::Cond as int64, cid);
+    expect_ch(st, 40); parse_expr_vbf(st); expect_ch(st, 41);
+    $var: int64 l_else <- new_vbf_lbl(st);
+    vop_push(st, Vop::JzLabel as int64, l_else);
+    parse_block_vbf(st);
+    vbf_end_scope(st, ScopeKind::Cond as int64);
+    $if (tok_is(st, "$else") == 0) {
+        vop_push(st, Vop::DefLabel as int64, l_else);
+        $ret;
+    }
+    $var: int64 l_end <- new_vbf_lbl(st);
+    vop_push(st, Vop::JmpLabel as int64, l_end);
+    vop_push(st, Vop::DefLabel as int64, l_else);
+    next_tok(st);
+    $var: int64 eid <- alloc_pay(st);
+    vbf_push(st, (0x20 <&s 56) | (0x000121 <&s 32) | eid);
+    vbf_begin_scope(st, ScopeKind::Cond as int64, eid);
+    $if (tok_is(st, "$if") == 1) { parse_if_vbf(st); }
+    $else { parse_block_vbf(st); }
+    vbf_end_scope(st, ScopeKind::Cond as int64);
+    vop_push(st, Vop::DefLabel as int64, l_end);
+}
+
+$fn: parse_match_vbf(ptr st) -> void {
+    next_tok(st); $if (sg(st, 32) == 58) { next_tok(st); }
+    $var: int64 mid <- alloc_pay(st);
+    vbf_push(st, (0x20 <&s 56) | (0x000122 <&s 32) | mid);
+    vbf_begin_scope(st, ScopeKind::Cond as int64, mid);
+    parse_expr_vbf(st);
+    $var: int64 scr <- add_local(st, "$m_scr", 1, 64, 1);
+    vop_push(st, Vop::StoreLocal as int64, scr);
+    $var: int64 l_done <- new_vbf_lbl(st);
+    expect_ch(st, 123);
+    $while (sg(st, 32) != 125) {
+        $if (tok_is(st, "_") == 1) {
+            next_tok(st); expect_ch(st, 142);
+            parse_block_vbf(st);
+            $if (sg(st, 32) == 44) { next_tok(st); }
+            $break;
+        }
+        // Arm patterns: alternatives separated by | (parsed above the bit-or level so 1 | 2 is two alternatives, not three).
+        $var: int64 l_next <- new_vbf_lbl(st);
+        $var: int64 l_body <- new_vbf_lbl(st);
+        $loop {
+            vop_push(st, Vop::LoadLocal as int64, scr);
+            vop_push(st, Vop::PushRax as int64, 0);
+            parse_add_vbf(st);
+            emit_binop_vbf(st, 130, 64, 1);
+            $if (sg(st, 32) == 124) {
+                vop_push(st, Vop::JnzLabel as int64, l_body);
+                next_tok(st);
+                $continue;
+            }
+            vop_push(st, Vop::JzLabel as int64, l_next);
+            $break;
+        }
+        vop_push(st, Vop::DefLabel as int64, l_body);
+        expect_ch(st, 142);
+        parse_block_vbf(st);
+        vop_push(st, Vop::JmpLabel as int64, l_done);
+        vop_push(st, Vop::DefLabel as int64, l_next);
+        $if (sg(st, 32) == 44) { next_tok(st); }
+    }
+    expect_ch(st, 125);
+    vop_push(st, Vop::DefLabel as int64, l_done);
+    vbf_end_scope(st, ScopeKind::Cond as int64);
+}
+
+$fn: parse_for_vbf(ptr st) -> void {
+    next_tok(st);
+    $var: int64 lid <- alloc_pay(st);
+    vbf_push(st, (0x20 <&s 56) | (0x000132 <&s 32) | lid);
+    vbf_begin_scope(st, ScopeKind::Loop as int64, lid);
+    expect_ch(st, 40);
+    $if (tok_is(st, "$var") == 1 || tok_is(st, "$const") == 1) {
+        parse_stmt_vbf(st);
+        $var: int64 l_cond <- new_vbf_lbl(st);
+        $var: int64 l_body <- new_vbf_lbl(st);
+        $var: int64 l_step <- new_vbf_lbl(st);
+        $var: int64 l_exit <- new_vbf_lbl(st);
+        vop_push(st, Vop::DefLabel as int64, l_cond);
+        parse_expr_vbf(st); expect_ch(st, 59);
+        vop_push(st, Vop::JzLabel as int64, l_exit);
+        vop_push(st, Vop::JmpLabel as int64, l_body);
+        vop_push(st, Vop::DefLabel as int64, l_step);
+        $var: ptr snm <- st + 0x1600 + sg(st, 208) * 64;
+        str_copy(snm, tok_buf(st));
+        next_tok(st); expect_ch(st, 128);
+        parse_expr_vbf(st);
+        $var: int64 li <- find_local(st, snm);
+        $if (li < 0) { die_msg(st, "[ERR_BOOT_004] for\n", 19); }
+        f_coerce(st, load_i64(st + 0x30000 + li * 96 + 80) == 2);
+        vop_push(st, Vop::StoreLocal as int64, load_i64(st + 0x30000 + li * 96 + 64));
+        expect_ch(st, 41);
+        vop_push(st, Vop::JmpLabel as int64, l_cond);
+        vop_push(st, Vop::DefLabel as int64, l_body);
+        push_vbf_loop(st, l_exit, l_step);
+        parse_block_vbf(st);
+        pop_vbf_loop(st);
+        vop_push(st, Vop::JmpLabel as int64, l_step);
+        vop_push(st, Vop::DefLabel as int64, l_exit);
+    } $else {
+        // $for (x in list_var)
+        $var: ptr xnm <- st + 0x1600 + sg(st, 208) * 64;
+        str_copy(xnm, tok_buf(st));
+        next_tok(st);
+        $if (tok_is(st, "in") == 0) { die_msg(st, "[ERR_BOOT_001] for in\n", 22); }
+        next_tok(st);
+        parse_expr_vbf(st);
+        $var: int64 lst_slot <- add_local(st, "$for_lst", 1, 64, 0);
+        vop_push(st, Vop::StoreLocal as int64, lst_slot);
+        $var: int64 idx_slot <- add_local(st, "$for_idx", 1, 64, 1);
+        vbf_push_const(st, 0);
+        vop_push(st, Vop::StoreLocal as int64, idx_slot);
+        $var: int64 x_slot <- add_local(st, xnm, 1, 64, 1);
+        expect_ch(st, 41);
+        $var: int64 l_cond <- new_vbf_lbl(st);
+        $var: int64 l_step <- new_vbf_lbl(st);
+        $var: int64 l_exit <- new_vbf_lbl(st);
+        vop_push(st, Vop::DefLabel as int64, l_cond);
+        vop_push(st, Vop::LoadLocal as int64, idx_slot);
+        vop_push(st, Vop::PushRax as int64, 0);
+        vop_push(st, Vop::LoadLocal as int64, lst_slot);
+        vop_push(st, Vop::ListLen as int64, 0);
+        emit_binop_vbf(st, 60, 64, 1);
+        vop_push(st, Vop::JzLabel as int64, l_exit);
+        vop_push(st, Vop::LoadLocal as int64, lst_slot);
+        vop_push(st, Vop::PushRax as int64, 0);
+        vop_push(st, Vop::LoadLocal as int64, idx_slot);
+        vop_push(st, Vop::ListGet as int64, 0);
+        vop_push(st, Vop::StoreLocal as int64, x_slot);
+        push_vbf_loop(st, l_exit, l_step);
+        parse_block_vbf(st);
+        pop_vbf_loop(st);
+        vop_push(st, Vop::DefLabel as int64, l_step);
+        vop_push(st, Vop::LoadLocal as int64, idx_slot);
+        vop_push(st, Vop::AddImm as int64, 1);
+        vop_push(st, Vop::StoreLocal as int64, idx_slot);
+        vop_push(st, Vop::JmpLabel as int64, l_cond);
+        vop_push(st, Vop::DefLabel as int64, l_exit);
+    }
+    vbf_end_scope(st, ScopeKind::Loop as int64);
+}
+
+$fn: parse_stmt_vbf(ptr st) -> void {
+    $if (tok_is(st, "$var") == 1 || tok_is(st, "$const") == 1) {
+        next_tok(st); $if (sg(st, 32) == 58) { next_tok(st); }
+        parse_type(st);
+        $var: ptr nm <- st + 0x1700;
+        str_copy(nm, tok_buf(st));
+        next_tok(st);
+        $var: int64 slots <- 1;
+        $var: int64 st_idx <- sg(st, 200);
+        $if (st_idx >= 0) {
+            slots <- load_i64(st + 0x20000 + st_idx * 80 + 64);
+            $if (slots <= 0) { slots <- 1; }
+        }
+        $var: int64 slot <- add_local(st, nm, slots, sg(st, 184), sg(st, 192));
+        $var: int64 want_d <- 0;
+        $if (sg(st, 192) == 2) { want_d <- 1; }
+        $if (sg(st, 32) == 128) {
+            $if (st_idx >= 0) { die_msg(st, "[ERR_BOOT_010] struct by value\n", 31); }
+            next_tok(st); parse_expr_vbf(st);
+            f_coerce(st, want_d);
+            vop_push(st, Vop::StoreLocal as int64, slot);
+        }
+        expect_ch(st, 59); $ret;
+    }
+    $if (tok_is(st, "$ret") == 1) {
+        next_tok(st);
+        $if (sg(st, 32) != 59) { parse_expr_vbf(st); f_coerce(st, sg(st, 336)); }
+        vop_push(st, Vop::Ret as int64, 0);
+        expect_ch(st, 59); $ret;
+    }
+    $if (tok_is(st, "$if") == 1) { parse_if_vbf(st); $ret; }
+    $if (tok_is(st, "$match") == 1) { parse_match_vbf(st); $ret; }
+    $if (tok_is(st, "$while") == 1) {
+        next_tok(st);
+        $var: int64 lid <- alloc_pay(st);
+        vbf_push(st, (0x20 <&s 56) | (0x000135 <&s 32) | lid);
+        vbf_begin_scope(st, ScopeKind::Loop as int64, lid);
+        $var: int64 l_head <- new_vbf_lbl(st);
+        $var: int64 l_exit <- new_vbf_lbl(st);
+        vop_push(st, Vop::DefLabel as int64, l_head);
+        expect_ch(st, 40); parse_expr_vbf(st); expect_ch(st, 41);
+        vop_push(st, Vop::JzLabel as int64, l_exit);
+        push_vbf_loop(st, l_exit, l_head);
+        parse_block_vbf(st);
+        pop_vbf_loop(st);
+        vop_push(st, Vop::JmpLabel as int64, l_head);
+        vop_push(st, Vop::DefLabel as int64, l_exit);
+        vbf_end_scope(st, ScopeKind::Loop as int64); $ret;
+    }
+    $if (tok_is(st, "$for") == 1) { parse_for_vbf(st); $ret; }
+    $if (tok_is(st, "$loop") == 1) {
+        next_tok(st);
+        $var: int64 lid <- alloc_pay(st);
+        vbf_push(st, (0x20 <&s 56) | (0x000130 <&s 32) | lid);
+        vbf_begin_scope(st, ScopeKind::Loop as int64, lid);
+        $var: int64 l_head <- new_vbf_lbl(st);
+        $var: int64 l_exit <- new_vbf_lbl(st);
+        vop_push(st, Vop::DefLabel as int64, l_head);
+        push_vbf_loop(st, l_exit, l_head);
+        parse_block_vbf(st);
+        pop_vbf_loop(st);
+        vop_push(st, Vop::JmpLabel as int64, l_head);
+        vop_push(st, Vop::DefLabel as int64, l_exit);
+        vbf_end_scope(st, ScopeKind::Loop as int64); $ret;
+    }
+    $if (tok_is(st, "$break") == 1) {
+        next_tok(st); expect_ch(st, 59);
+        vop_push(st, Vop::JmpLabel as int64, load_i64(st + 0xA0000 + (sg(st, 208) - 1) * 8)); $ret;
+    }
+    $if (tok_is(st, "$continue") == 1) {
+        next_tok(st); expect_ch(st, 59);
+        vop_push(st, Vop::JmpLabel as int64, load_i64(st + 0xA0080 + (sg(st, 208) - 1) * 8)); $ret;
+    }
+    $if (tok_is(st, "$label") == 1) {
+        next_tok(st); $if (sg(st, 32) == 58) { next_tok(st); }
+        vop_push(st, Vop::DefLabel as int64, get_or_add_user_lbl(st, tok_buf(st)));
+        next_tok(st); expect_ch(st, 59); $ret;
+    }
+    $if (tok_is(st, "$jmp") == 1 || tok_is(st, "$goto") == 1) {
+        next_tok(st);
+        vop_push(st, Vop::JmpLabel as int64, get_or_add_user_lbl(st, tok_buf(st)));
+        next_tok(st); expect_ch(st, 59); $ret;
+    }
+    $if (tok_is(st, "store_u8") == 1 || tok_is(st, "store_u32") == 1 || tok_is(st, "store_i64") == 1) {
+        $var: int64 w <- 64;
+        $if (tok_is(st, "store_u8") == 1) { w <- 8; }
+        $else $if (tok_is(st, "store_u32") == 1) { w <- 32; }
+        next_tok(st); expect_ch(st, 40);
+        parse_expr_vbf(st); vop_push(st, Vop::PushRax as int64, 0); expect_ch(st, 44);
+        parse_expr_vbf(st); vop_push(st, Vop::StoreMem as int64, w);
+        expect_ch(st, 41); expect_ch(st, 59); $ret;
+    }
+    $if (tok_is(st, "$sys_exit") == 1) {
+        next_tok(st); expect_ch(st, 40); parse_expr_vbf(st);
+        vop_push(st, Vop::Syscall as int64, 7);
+        expect_ch(st, 41); expect_ch(st, 59); $ret;
+    }
+    $if (tok_is(st, "$sys_open") == 1 || tok_is(st, "$sys_read") == 1 || tok_is(st, "$sys_write") == 1 || tok_is(st, "$sys_close") == 1 || tok_is(st, "$sys_mmap") == 1 || tok_is(st, "$sys_fchmod") == 1 || intrin_name_id(tok_buf(st)) != 0 || fp_form(st) != 0) {
+        parse_primary_vbf(st); expect_ch(st, 59); $ret;
+    }
+
+    $var: ptr nm <- st + 0x1800;
+    str_copy(nm, tok_buf(st));
+    next_tok(st);
+    $if (sg(st, 32) == 58) {
+        next_tok(st); vop_push(st, Vop::DefLabel as int64, get_or_add_user_lbl(st, nm)); $ret;
+    }
+    $if (sg(st, 32) == 128) {
+        next_tok(st); parse_expr_vbf(st);
+        $var: int64 li <- find_local(st, nm);
+        $if (li < 0) { die_msg(st, "[ERR_BOOT_004] assign\n", 22); }
+        // A struct is stored inline in the frame; copying one by assignment is not supported (fields are assigned one by one).
+        $if (load_i64(st + 0x30000 + li * 96 + 88) >= 0) { die_msg(st, "[ERR_BOOT_010] struct by value\n", 31); }
+        f_coerce(st, load_i64(st + 0x30000 + li * 96 + 80) == 2);
+        vop_push(st, Vop::StoreLocal as int64, load_i64(st + 0x30000 + li * 96 + 64));
+        expect_ch(st, 59); $ret;
+    }
+    $if (sg(st, 32) == 40) {
+        emit_vbf_call(st, nm); expect_ch(st, 59); $ret;
+    }
+    $if (sg(st, 32) == 91) {
+        $var: int64 li <- find_local(st, nm);
+        $if (li < 0) { die_msg(st, "[ERR_BOOT_004] lset\n", 20); }
+        vop_push(st, Vop::LoadLocal as int64, load_i64(st + 0x30000 + li * 96 + 64));
+        vop_push(st, Vop::PushRax as int64, 0);
+        next_tok(st); parse_expr_vbf(st); vop_push(st, Vop::PushRax as int64, 0);
+        expect_ch(st, 93); expect_ch(st, 128);
+        parse_expr_vbf(st); vop_push(st, Vop::ListSet as int64, 0);
+        expect_ch(st, 59); $ret;
+    }
+    $if (sg(st, 32) == 46) {
+        next_tok(st); str_copy(cls_buf(st), tok_buf(st)); next_tok(st);
+        $var: int64 li <- find_local(st, nm);
+        $if (li < 0) { die_msg(st, "[ERR_BOOT_004] obj\n", 19); }
+        $var: ptr lp <- st + 0x30000 + li * 96;
+        $var: int64 slot <- load_i64(lp + 64);
+        $var: int64 st_idx <- load_i64(lp + 88);
+        $if (sg(st, 32) == 40) {
+            $if (str_eq(cls_buf(st), "push") == 1) {
+                next_tok(st);
+                vop_push(st, Vop::LoadLocal as int64, slot);
+                vop_push(st, Vop::PushRax as int64, 0);
+                parse_expr_vbf(st);
+                vop_push(st, Vop::ListPush as int64, 0);
+                expect_ch(st, 41); expect_ch(st, 59); $ret;
+            }
+            $if (str_eq(cls_buf(st), "pop") == 1) {
+                next_tok(st); expect_ch(st, 41); expect_ch(st, 59);
+                vop_push(st, Vop::LoadLocal as int64, slot);
+                vop_push(st, Vop::ListPop as int64, 0); $ret;
+            }
+            vop_push(st, Vop::LeaLocal as int64, slot); vop_push(st, Vop::PushRax as int64, 0);
+            mangle_method(st, st + 0x20000 + st_idx * 80, cls_buf(st));
+            $var: int64 uid <- find_or_add_fn(st, tmp_buf(st));
+            expect_ch(st, 40);
+            $var: int64 argc <- 1;
+            $while (sg(st, 32) != 41) {
+                parse_expr_vbf(st); vop_push(st, Vop::PushRax as int64, 0); argc <- argc + 1;
+                $if (sg(st, 32) != 44) { $break; }
+                next_tok(st);
+            }
+            expect_ch(st, 41);
+            vop_push(st, Vop::CallUid as int64, (uid & 0xFFFF) | ((argc & 0xFF) <&s 16));
+            expect_ch(st, 59); $ret;
+        }
+        $var: ptr mem <- st + 0x1900; str_copy(mem, cls_buf(st));
+        expect_ch(st, 128);
+        $if (str_eq(nm, "$cslf") == 1) { vop_push(st, Vop::LoadLocal as int64, slot); }
+        $else { vop_push(st, Vop::LeaLocal as int64, slot); }
+        $var: int64 foff <- find_field(st, st_idx, mem);
+        $if (foff < 0) { die_msg(st, "[ERR_BOOT_004] foff\n", 20); }
+        $if (foff > 0) { vop_push(st, Vop::AddImm as int64, foff); }
+        vop_push(st, Vop::PushRax as int64, 0);
+        parse_expr_vbf(st);
+        f_coerce(st, find_field_d(st, st_idx, mem));
+        vop_push(st, Vop::StoreMem as int64, 64);
+        expect_ch(st, 59); $ret;
+    }
+    die_msg(st, "[ERR_BOOT_001] stmt\n", 20);
+}
+
+// --- Phase 1 Top-Level Declarations -> VBF/DCVBF ---
+$fn: parse_decl_name(ptr st) -> void {
+    next_tok(st); $if (sg(st, 32) == 58) { next_tok(st); }
+    str_copy(tmp_buf(st), tok_buf(st)); next_tok(st);
+}
+
+$fn: parse_fn_vbf(ptr st, int64 is_mtd, ptr cls_name) -> void {
+    parse_decl_name(st);
+    $var: int64 uid <- 0;
+    $if (is_mtd == 1) {
+        mangle_method(st, cls_name, tmp_buf(st));
+        uid <- find_or_add_fn(st, tmp_buf(st));
+        vbf_push(st, (0x84 <&s 56) | (0x400000 <&s 32) | uid);
+    } $else {
+        uid <- find_or_add_fn(st, tmp_buf(st));
+        vbf_push(st, (0x84 <&s 56) | (0x300000 <&s 32) | uid);
+    }
+    store_i64(st + OFF_FN_NAMES + (uid - 1) * 80 + 72, 1);
+    ss(st, 336, 0);
+    $if (is_mtd == 0) { ss(st, 336, dfn_find(st, tmp_buf(st)) & 1); }
+    vbf_begin_scope(st, ScopeKind::Container as int64, uid);
+    $if (sg(st, 224) == 2) { vbf_push(st, (0x81 <&s 56) | uid); }
+
+    ss(st, 112, 0); ss(st, 120, 0); ss(st, 128, 0); ss(st, 208, 0);
+    $var: int64 aidx <- 0;
+    $if (is_mtd == 1) {
+        ss(st, 200, sg(st, 160));
+        add_local(st, "$cslf", 1, 64, 0);
+        aidx <- 1;
+    }
+    expect_ch(st, 40);
+    $while (sg(st, 32) != 41) {
+        $if (tok_is(st, "$cslf") == 1) {
+            next_tok(st);
+            $if (is_mtd == 0 && sg(st, 160) >= 0) {
+                ss(st, 200, sg(st, 160));
+                add_local(st, "$cslf", 1, 64, 0);
+                aidx <- 1;
+            }
+            $if (sg(st, 32) == 44) { next_tok(st); }
+            $continue;
+        }
+        parse_type(st);
+        $if (sg(st, 200) >= 0) { die_msg(st, "[ERR_BOOT_010] struct by value\n", 31); }
+        $var: ptr pnm <- st + 0x1A00; str_copy(pnm, tok_buf(st)); next_tok(st);
+        add_local(st, pnm, 1, sg(st, 184), sg(st, 192));
+        aidx <- aidx + 1;
+        $if (aidx > 32) { die_msg(st, "[ERR_BOOT_005] too many parameters\n", 35); }
+        $if (sg(st, 32) != 44) { $break; }
+        next_tok(st);
+    }
+    expect_ch(st, 41);
+    $if (sg(st, 32) == 129) {
+        next_tok(st); parse_type(st);
+        $if (sg(st, 200) >= 0) { die_msg(st, "[ERR_BOOT_010] struct by value\n", 31); }
+    }
+    vop_push(st, Vop::FnArgs as int64, aidx);
+    parse_block_vbf(st);
+    vop_push(st, Vop::Ret as int64, 0);
+    vbf_end_scope(st, ScopeKind::Container as int64);
+}
+
+$fn: parse_struct_cls_vbf(ptr st, int64 is_cls) -> void {
+    parse_decl_name(st);
+    $var: int64 st_idx <- add_struct(st, tmp_buf(st), is_cls);
+    ss(st, 160, st_idx);
+    $var: int64 uid <- alloc_pay(st);
+    $if (is_cls == 1) { vbf_push(st, (0x84 <&s 56) | (0x200000 <&s 32) | uid); }
+    $else { vbf_push(st, (0x84 <&s 56) | (0x100000 <&s 32) | uid); }
+    vbf_begin_scope(st, ScopeKind::Container as int64, uid);
+    expect_ch(st, 123);
+    $while (sg(st, 32) != 125) {
+        $if (is_cls == 1 && tok_is(st, "$mtd") == 1) {
+            parse_fn_vbf(st, 1, st + 0x20000 + st_idx * 80);
+        } $else {
+            $if (tok_is(st, "$var") == 1 || tok_is(st, "$const") == 1) {
+                next_tok(st); $if (sg(st, 32) == 58) { next_tok(st); }
+            }
+            parse_type(st); add_field(st, st_idx, tok_buf(st));
+            $if (sg(st, 192) == 2) { store_i64(st + 0x24000 + (sg(st, 104) - 1) * 80 + 72, 1); }
+            $var: int64 fid <- alloc_pay(st);
+            vbf_push(st, (0x21 <&s 56) | (0x000040 <&s 32) | fid);
+            next_tok(st); expect_ch(st, 59);
+        }
+    }
+    expect_ch(st, 125);
+    vbf_end_scope(st, ScopeKind::Container as int64);
+}
+
+$fn: parse_impl_vbf(ptr st) -> void {
+    parse_decl_name(st);
+    $var: int64 st_idx <- find_struct(st, tmp_buf(st));
+    $if (st_idx < 0) { st_idx <- add_struct(st, tmp_buf(st), 1); }
+    ss(st, 160, st_idx);
+    expect_ch(st, 123);
+    $while (sg(st, 32) != 125) {
+        $if (tok_is(st, "$fn") == 1 || tok_is(st, "$mtd") == 1) {
+            parse_fn_vbf(st, 1, st + 0x20000 + st_idx * 80);
+        } $else { die_msg(st, "[ERR_BOOT_001] impl\n", 20); }
+    }
+    expect_ch(st, 125);
+}
+
+$fn: parse_enum_vbf(ptr st) -> void {
+    parse_decl_name(st);
+    $var: int64 eidx <- add_enum(st, tmp_buf(st));
+    $var: int64 uid <- load_i64(st + 0xB0000 + eidx * 72 + 64);
+    vbf_push(st, (0x84 <&s 56) | (0x500000 <&s 32) | uid);
+    vbf_begin_scope(st, ScopeKind::Container as int64, uid);
+    $if (sg(st, 32) == 58) { next_tok(st); parse_type(st); }
+    expect_ch(st, 123);
+    $var: int64 next_v <- 0;
+    $while (sg(st, 32) != 125) {
+        str_copy(enum_buf(st), tok_buf(st)); next_tok(st);
+        $if (sg(st, 32) == 61) {
+            next_tok(st); $var: int64 neg <- 1;
+            $if (sg(st, 32) == 45) { neg <- -1; next_tok(st); }
+            next_v <- sg(st, 40) * neg; next_tok(st);
+        }
+        add_enum_val(st, eidx, enum_buf(st), next_v);
+        next_v <- next_v + 1;
+        $if (sg(st, 32) == 44) { next_tok(st); }
+    }
+    expect_ch(st, 125);
+    vbf_end_scope(st, ScopeKind::Container as int64);
+}
+
+$fn: parse_stmac_vbf(ptr st) -> void {
+    parse_decl_name(st);
+    $var: ptr sm_nm <- st + 0x1B00; str_copy(sm_nm, tmp_buf(st));
+    $var: int64 uid <- alloc_pay(st);
+    vbf_push(st, (0x84 <&s 56) | (0x700000 <&s 32) | uid);
+    vbf_begin_scope(st, ScopeKind::Container as int64, uid);
+    expect_ch(st, 123);
+    $while (sg(st, 32) != 125) {
+        $if (tok_is(st, "$init") == 1) {
+            next_tok(st); expect_ch(st, 58);
+            $if (find_struct(st, tok_buf(st)) < 0) { die_msg(st, "[ERR_E4001] missing $state_*\n", 29); }
+            next_tok(st); expect_ch(st, 59);
+        } $else {
+            $if (find_struct(st, tok_buf(st)) < 0) { die_msg(st, "[ERR_E4001] missing $state_*\n", 29); }
+            next_tok(st); expect_ch(st, 129);
+            $if (find_struct(st, tok_buf(st)) < 0) { die_msg(st, "[ERR_E4001] missing $state_*\n", 29); }
+            next_tok(st); expect_ch(st, 58);
+            next_tok(st); expect_ch(st, 40); expect_ch(st, 41); expect_ch(st, 59);
+        }
+    }
+    expect_ch(st, 125);
+    vbf_end_scope(st, ScopeKind::Container as int64);
+}
+
+$fn: parse_top_const_vbf(ptr st) -> void {
+    next_tok(st); $if (sg(st, 32) == 58) { next_tok(st); }
+    parse_type(st); str_copy(enum_buf(st), tok_buf(st)); next_tok(st);
+    expect_ch(st, 128);
+    $var: int64 neg <- 1; $if (sg(st, 32) == 45) { neg <- -1; next_tok(st); }
+    $var: int64 val <- sg(st, 40) * neg; next_tok(st); expect_ch(st, 59);
+    add_const(st, enum_buf(st), val);
+}
+
+// --- Multi-file $import with E9220 cycle detection ---
+$fn: build_rel_path(ptr cur_file, ptr mod_tok, ptr out) -> void {
+    $var: int64 last_sl <- -1;
+    $var: int64 i <- 0;
+    $while (load_u8(cur_file + i) != 0) {
+        $if (load_u8(cur_file + i) == 47) { last_sl <- i; }
+        i <- i + 1;
+    }
+    $var: int64 pos <- 0;
+    $if (last_sl >= 0) {
+        $var: int64 k <- 0;
+        $while (k <= last_sl) { store_u8(out + pos, load_u8(cur_file + k)); pos <- pos + 1; k <- k + 1; }
+    }
+    $var: int64 j <- 0;
+    $while (load_u8(mod_tok + j) != 0) { store_u8(out + pos, load_u8(mod_tok + j)); pos <- pos + 1; j <- j + 1; }
+    store_u8(out + pos + 0, 46); store_u8(out + pos + 1, 118); store_u8(out + pos + 2, 116);
+    store_u8(out + pos + 3, 114); store_u8(out + pos + 4, 97); store_u8(out + pos + 5, 0);
+}
+
+$fn: parse_import_vbf(ptr st, ptr cur_file) -> void {
+    next_tok(st); $if (sg(st, 32) == 58) { next_tok(st); }
+    $if (sg(st, 32) == 46) { next_tok(st); }
+    $if (sg(st, 32) == 47) { next_tok(st); }
+    $var: ptr imp_path <- st + 0x1C00 + sg(st, 296) * 256;
+    build_rel_path(cur_file, tok_buf(st), imp_path);
+    next_tok(st);
+    $if (sg(st, 32) == 143) {
+        next_tok(st); expect_ch(st, 123);
+        $while (sg(st, 32) != 125) { next_tok(st); $if (sg(st, 32) == 44) { next_tok(st); } }
+        expect_ch(st, 125);
+    }
+    expect_ch(st, 59);
+
+    // Cycle check (E9220)
+    $var: int64 d <- sg(st, 296);
+    $var: int64 ci <- 0;
+    $while (ci < d) {
+        $if (str_eq(st + 0xC0000 + ci * 256, imp_path) == 1) {
+            die_msg(st, "[ERR_E9220] import cycle\n", 25);
+        }
+        ci <- ci + 1;
+    }
+    // Already imported?
+    $var: int64 dc <- sg(st, 304);
+    $var: int64 di <- 0;
+    $while (di < dc) {
+        $if (str_eq(st + 0xC4000 + di * 256, imp_path) == 1) { $ret; }
+        di <- di + 1;
+    }
+    str_copy(st + 0xC4000 + dc * 256, imp_path);
+    ss(st, 304, dc + 1);
+
+    // Save lexer state & parse imported file into same VBF stream
+    $var: ptr save_ptr <- sg(st, 0); $var: ptr save_end <- sg(st, 8);
+    $var: int64 save_tok <- sg(st, 32); $var: int64 save_val <- sg(st, 40);
+    $var: int64 save_len <- sg(st, 48); $var: int64 save_aop <- sg(st, 216);
+    $var: ptr save_tb <- st + 0xC8000 + d * 256;
+    str_copy(save_tb, tok_buf(st));
+
+    $var: int64 saved_line <- sg(st, 368);
+    parse_file_vbf(st, imp_path);
+    ss(st, 368, saved_line);
+
+    ss(st, 0, save_ptr); ss(st, 8, save_end);
+    ss(st, 32, save_tok); ss(st, 40, save_val);
+    ss(st, 48, save_len); ss(st, 216, save_aop);
+    str_copy(tok_buf(st), save_tb);
+}
+
+$fn: parse_file_vbf(ptr st, ptr path) -> void {
+    $var: int64 d <- sg(st, 296);
+    str_copy(st + 0xC0000 + d * 256, path);
+    ss(st, 296, d + 1);
+
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) { die_msg(st, "[ERR_BOOT_006] open\n", 20); }
+    # each source file gets a mapping of its own (reserved address space, only the pages that the file fills are used): a file may be up to 1 GiB
+    $var: ptr src <- $sys_mmap(SRC_MAX + 8);
+    $if (src as int64 < 0) { die_msg(st, "[ERR_BOOT_006] map\n", 19); }
+    $var: int64 n <- $sys_read(fd, src, SRC_MAX);
+    $sys_close(fd);
+    $if (n < 0) { die_msg(st, "[ERR_BOOT_006] read\n", 20); }
+    store_u8(src + n, 0);
+    ss(st, 0, src); ss(st, 8, src + n); ss(st, 216, 0);
+    next_tok(st);
+    ss(st, 360, 1);
+    prescan_file(st);
+    ss(st, 360, 0);
+    ss(st, 368, 0);
+    ss(st, 0, src); ss(st, 8, src + n); ss(st, 216, 0);
+    next_tok(st);
+
+    $while (sg(st, 32) != 0) {
+        $if (tok_is(st, "$pub") == 1) { next_tok(st); $continue; }
+        $if (tok_is(st, "$lang") == 1 || tok_is(st, "$export") == 1) {
+            next_tok(st); $if (sg(st, 32) == 58) { next_tok(st); }
+            next_tok(st); expect_ch(st, 59); $continue;
+        }
+        $if (tok_is(st, "$import") == 1) { parse_import_vbf(st, path); }
+        $else $if (tok_is(st, "$fn") == 1) { parse_fn_vbf(st, 0, ""); }
+        $else $if (tok_is(st, "$struct") == 1) { parse_struct_cls_vbf(st, 0); }
+        $else $if (tok_is(st, "$cls") == 1) { parse_struct_cls_vbf(st, 1); }
+        $else $if (tok_is(st, "$impl") == 1) { parse_impl_vbf(st); }
+        $else $if (tok_is(st, "$enum") == 1) { parse_enum_vbf(st); }
+        $else $if (tok_is(st, "$stmac") == 1) { parse_stmac_vbf(st); }
+        $else $if (tok_is(st, "$const") == 1) { parse_top_const_vbf(st); }
+        $else { die_msg(st, "[ERR_BOOT_001] top\n", 19); }
+    }
+    ss(st, 296, d);
+}
+
+// --- Phase 3: Backend (VBF/DCVBF + VbfFastIndex -> Native x86-64 ELF64) ---
+$fn: emit_u8(ptr st, int64 b) -> void {
+    $var: int64 pos <- sg(st, 72);
+    store_u8(st + OFF_CODE_BUF + pos, b & 255);
+    ss(st, 72, pos + 1);
+}
+$fn: emit_u32(ptr st, int64 v) -> void { emit_u8(st, v); emit_u8(st, v >&s 8); emit_u8(st, v >&s 16); emit_u8(st, v >&s 24); }
+$fn: emit_u64(ptr st, int64 v) -> void { emit_u32(st, v); emit_u32(st, v >&s 32); }
+$fn: patch_rel32(ptr st, int64 p_off, int64 t_off) -> void { store_u32(st + OFF_CODE_BUF + p_off, (t_off - p_off - 4) as uint32); }
+
+$fn: emit_cmp_setcc(ptr st, int64 cc) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x39); emit_u8(st, 0xC8);
+    emit_u8(st, 0x0F); emit_u8(st, cc);   emit_u8(st, 0xC0);
+    emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xB6); emit_u8(st, 0xC0);
+}
+
+$fn: emit_rot(ptr st, int64 is_r, int64 w) -> void {
+    $if (w == 8) { emit_u8(st, 0xD2); $if (is_r == 1) { emit_u8(st, 0xC8); } $else { emit_u8(st, 0xC0); } emit_u8(st, 0x0F); emit_u8(st, 0xB6); emit_u8(st, 0xC0); $ret; }
+    $if (w == 16) { emit_u8(st, 0x66); emit_u8(st, 0xD3); $if (is_r == 1) { emit_u8(st, 0xC8); } $else { emit_u8(st, 0xC0); } emit_u8(st, 0x0F); emit_u8(st, 0xB7); emit_u8(st, 0xC0); $ret; }
+    $if (w == 32) { emit_u8(st, 0xD3); $if (is_r == 1) { emit_u8(st, 0xC8); } $else { emit_u8(st, 0xC0); } $ret; }
+    emit_u8(st, 0x48); emit_u8(st, 0xD3); $if (is_r == 1) { emit_u8(st, 0xC8); } $else { emit_u8(st, 0xC0); }
+}
+
+$fn: emit_pop_arg(ptr st, int64 idx) -> void {
+    $if (idx == 0) { emit_u8(st, 0x5F); $ret; }
+    $if (idx == 1) { emit_u8(st, 0x5E); $ret; }
+    $if (idx == 2) { emit_u8(st, 0x5A); $ret; }
+    $if (idx == 3) { emit_u8(st, 0x59); $ret; }
+    $if (idx == 4) { emit_u8(st, 0x41); emit_u8(st, 0x58); $ret; }
+    emit_u8(st, 0x41); emit_u8(st, 0x59);
+}
+
+$fn: emit_spill_arg(ptr st, int64 rbp_off, int64 idx) -> void {
+    $if (idx == 0) { emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xBD); emit_u32(st, rbp_off); $ret; }
+    $if (idx == 1) { emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xB5); emit_u32(st, rbp_off); $ret; }
+    $if (idx == 2) { emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x95); emit_u32(st, rbp_off); $ret; }
+    $if (idx == 3) { emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x8D); emit_u32(st, rbp_off); $ret; }
+    $if (idx == 4) { emit_u8(st, 0x4C); emit_u8(st, 0x89); emit_u8(st, 0x85); emit_u32(st, rbp_off); $ret; }
+    emit_u8(st, 0x4C); emit_u8(st, 0x89); emit_u8(st, 0x8D); emit_u32(st, rbp_off);
+}
+
+$fn: lower_vop_arith(ptr st, int64 op, int64 w, int64 s) -> void {
+    $if (op == 43) { emit_u8(st, 0x48); emit_u8(st, 0x01); emit_u8(st, 0xC8); $ret; }
+    $if (op == 45) { emit_u8(st, 0x48); emit_u8(st, 0x29); emit_u8(st, 0xC8); $ret; }
+    $if (op == 42) { emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xAF); emit_u8(st, 0xC1); $ret; }
+    $if ((op == 47 || op == 140) && s == 0) { emit_u8(st, 0x31); emit_u8(st, 0xD2); emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xF1); $ret; }
+    $if (op == 47 || op == 140) { emit_u8(st, 0x48); emit_u8(st, 0x99); emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xF9); $ret; }
+    $if (op == 37 && s == 0) { emit_u8(st, 0x31); emit_u8(st, 0xD2); emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xF1); emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xD0); $ret; }
+    $if (op == 37) { emit_u8(st, 0x48); emit_u8(st, 0x99); emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xF9); emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xD0); $ret; }
+    $if (op == 38) { emit_u8(st, 0x48); emit_u8(st, 0x21); emit_u8(st, 0xC8); $ret; }
+    $if (op == 124) { emit_u8(st, 0x48); emit_u8(st, 0x09); emit_u8(st, 0xC8); $ret; }
+    $if (op == 94) { emit_u8(st, 0x48); emit_u8(st, 0x31); emit_u8(st, 0xC8); $ret; }
+    $if (op == 136) { emit_u8(st, 0x48); emit_u8(st, 0xD3); emit_u8(st, 0xE0); $ret; }
+    $if (op == 137) { emit_u8(st, 0x48); emit_u8(st, 0xD3); $if (s == 1) { emit_u8(st, 0xF8); } $else { emit_u8(st, 0xE8); } $ret; }
+    $if (op == 138) { emit_rot(st, 0, w); $ret; }
+    $if (op == 139) { emit_rot(st, 1, w); $ret; }
+    // Condition codes: equal, not equal, then less, less-or-equal, greater, greater-or-equal (signed: l, le, g, ge; unsigned: b, be, a, ae).
+    $if (op == 130) { emit_cmp_setcc(st, 0x94); }
+    $else $if (op == 131) { emit_cmp_setcc(st, 0x95); }
+    $else $if (op == 60) { $if (s == 0) { emit_cmp_setcc(st, 0x92); } $else { emit_cmp_setcc(st, 0x9C); } }
+    $else $if (op == 132) { $if (s == 0) { emit_cmp_setcc(st, 0x96); } $else { emit_cmp_setcc(st, 0x9E); } }
+    $else $if (op == 62) { $if (s == 0) { emit_cmp_setcc(st, 0x97); } $else { emit_cmp_setcc(st, 0x9F); } }
+    $else { $if (s == 0) { emit_cmp_setcc(st, 0x93); } $else { emit_cmp_setcc(st, 0x9D); } }
+}
+
+# ============================================================================
+# Direct bit / atomic / block / vector words. Every word lowers to CPU
+# instructions inline (no call). Arguments: all but the last are pushed, the
+# last stays in rax; emit_args_regs moves them to rdi, rsi, rdx, rcx.
+# Result is in rax. Words gated by --cpu level (slot 320: 0/1 = v1, 2, 3).
+# ============================================================================
+# Stage glue over the generated word table (wtab): level gate, argument registers, emission.
+$fn: hexval(int64 c) -> int64 {
+    $if (c >= 48 && c <= 57) { $ret c - 48; }
+    $ret c - 87;
+}
+
+$fn: emit_hex(ptr st, ptr s) -> void {
+    $var: int64 i <- 0;
+    $while (load_u8(s + i) != 0) {
+        $var: int64 c <- load_u8(s + i);
+        $if (c == 32) { i <- i + 1; } $else {
+            emit_u8(st, hexval(c) * 16 + hexval(load_u8(s + i + 1)));
+            i <- i + 2;
+        }
+    }
+}
+
+$fn: need_cpu(ptr st, int64 lvl) -> void {
+    $if (lvl == 2) { die_msg(st, "[ERR_BOOT_008] needs --cpu=v2\n", 30); }
+    $if (lvl == 3) { die_msg(st, "[ERR_BOOT_008] needs --cpu=v3\n", 30); }
+    $if (lvl == 4) { die_msg(st, "[ERR_BOOT_008] needs --cpu=v4\n", 30); }
+    die_msg(st, "[ERR_BOOT_008] needs --cpu=vx\n", 30);
+}
+
+$fn: intrin_name_id(ptr tb) -> int64 { $ret wt_id(tb); }
+$fn: intrin_argc(int64 iid) -> int64 { $ret wt_argc(iid); }
+
+$fn: emit_args_regs(ptr st, int64 n) -> void {
+    $if (n == 0) { $ret; }
+    $if (n == 1) { emit_hex(st, "4889c7"); $ret; }
+    $if (n == 2) { emit_hex(st, "4889c6 5f"); $ret; }
+    emit_hex(st, "4889c2 5e 5f");
+}
+
+$fn: emit_op_tail(ptr st, int64 iid) -> void {
+    $var: int64 lvl <- sg(st, 328);
+    $if (lvl < 1) { lvl <- 1; }
+    $if (wt_min(iid) > lvl) { need_cpu(st, wt_min(iid)); }
+    emit_args_regs(st, wt_argc(iid));
+    wt_emit(st, iid, lvl);
+}
+
+
+// BEGIN WTAB
+# GENERATED by .dmp/.seed/.tools/words_spec.py -- do not edit. Word table: names, argument counts, levels, instruction bytes.
+$fn: wt_id(ptr tb) -> int64 {
+    $if (str_eq(tb, "popcnt") == 1) { $ret 10; }
+    $if (str_eq(tb, "$popcnt") == 1) { $ret 10; }
+    $if (str_eq(tb, "lzcnt") == 1) { $ret 11; }
+    $if (str_eq(tb, "$clz") == 1) { $ret 11; }
+    $if (str_eq(tb, "tzcnt") == 1) { $ret 12; }
+    $if (str_eq(tb, "$ctz") == 1) { $ret 12; }
+    $if (str_eq(tb, "bswap") == 1) { $ret 13; }
+    $if (str_eq(tb, "$bswap") == 1) { $ret 13; }
+    $if (str_eq(tb, "$to_be") == 1) { $ret 13; }
+    $if (str_eq(tb, "$from_be") == 1) { $ret 13; }
+    $if (str_eq(tb, "atomic_add") == 1) { $ret 14; }
+    $if (str_eq(tb, "atomic_xchg") == 1) { $ret 15; }
+    $if (str_eq(tb, "atomic_cas") == 1) { $ret 16; }
+    $if (str_eq(tb, "atomic_load") == 1) { $ret 17; }
+    $if (str_eq(tb, "atomic_store") == 1) { $ret 18; }
+    $if (str_eq(tb, "fence") == 1) { $ret 19; }
+    $if (str_eq(tb, "$fence") == 1) { $ret 19; }
+    $if (str_eq(tb, "mem_copy") == 1) { $ret 20; }
+    $if (str_eq(tb, "mem_fill") == 1) { $ret 21; }
+    $if (str_eq(tb, "pause") == 1) { $ret 22; }
+    $if (str_eq(tb, "crc32c") == 1) { $ret 23; }
+    $if (str_eq(tb, "pdep") == 1) { $ret 24; }
+    $if (str_eq(tb, "$pdep") == 1) { $ret 24; }
+    $if (str_eq(tb, "pext") == 1) { $ret 25; }
+    $if (str_eq(tb, "$pext") == 1) { $ret 25; }
+    $if (str_eq(tb, "rdtsc") == 1) { $ret 26; }
+    $if (str_eq(tb, "mem_copy_back") == 1) { $ret 27; }
+    $if (str_eq(tb, "$ffs") == 1) { $ret 28; }
+    $if (str_eq(tb, "$rol") == 1) { $ret 29; }
+    $if (str_eq(tb, "$ror") == 1) { $ret 30; }
+    $if (str_eq(tb, "$bit_get") == 1) { $ret 31; }
+    $if (str_eq(tb, "$bit_set") == 1) { $ret 32; }
+    $if (str_eq(tb, "$bit_clr") == 1) { $ret 33; }
+    $if (str_eq(tb, "$bit_tog") == 1) { $ret 34; }
+    $if (str_eq(tb, "$abs") == 1) { $ret 35; }
+    $if (str_eq(tb, "$min_op") == 1) { $ret 36; }
+    $if (str_eq(tb, "$max_op") == 1) { $ret 37; }
+    $if (str_eq(tb, "$abs_diff") == 1) { $ret 38; }
+    $if (str_eq(tb, "$signum") == 1) { $ret 39; }
+    $if (str_eq(tb, "$clamp") == 1) { $ret 40; }
+    $if (str_eq(tb, "$add_wrap") == 1) { $ret 41; }
+    $if (str_eq(tb, "$sub_wrap") == 1) { $ret 42; }
+    $if (str_eq(tb, "$mul_wrap") == 1) { $ret 43; }
+    $if (str_eq(tb, "$add_sat") == 1) { $ret 44; }
+    $if (str_eq(tb, "$sub_sat") == 1) { $ret 45; }
+    $if (str_eq(tb, "$nibble_lo") == 1) { $ret 46; }
+    $if (str_eq(tb, "$nibble_hi") == 1) { $ret 47; }
+    $if (str_eq(tb, "$to_le") == 1) { $ret 48; }
+    $if (str_eq(tb, "$from_le") == 1) { $ret 48; }
+    $if (str_eq(tb, "mulmod") == 1) { $ret 49; }
+    $if (str_eq(tb, "umod") == 1) { $ret 50; }
+    $if (str_eq(tb, "udiv") == 1) { $ret 51; }
+    $if (str_eq(tb, "mulhi_u") == 1) { $ret 52; }
+    $if (str_eq(tb, "ult") == 1) { $ret 53; }
+    $if (str_eq(tb, "f_add") == 1) { $ret 54; }
+    $if (str_eq(tb, "f_sub") == 1) { $ret 55; }
+    $if (str_eq(tb, "f_mul") == 1) { $ret 56; }
+    $if (str_eq(tb, "f_div") == 1) { $ret 57; }
+    $if (str_eq(tb, "f_min") == 1) { $ret 58; }
+    $if (str_eq(tb, "f_max") == 1) { $ret 59; }
+    $if (str_eq(tb, "f_neg") == 1) { $ret 60; }
+    $if (str_eq(tb, "f_abs") == 1) { $ret 61; }
+    $if (str_eq(tb, "f_sqrt") == 1) { $ret 62; }
+    $if (str_eq(tb, "$sqrt") == 1) { $ret 62; }
+    $if (str_eq(tb, "f_copysign") == 1) { $ret 63; }
+    $if (str_eq(tb, "f_lt") == 1) { $ret 64; }
+    $if (str_eq(tb, "f_le") == 1) { $ret 65; }
+    $if (str_eq(tb, "f_gt") == 1) { $ret 66; }
+    $if (str_eq(tb, "f_ge") == 1) { $ret 67; }
+    $if (str_eq(tb, "f_eq") == 1) { $ret 68; }
+    $if (str_eq(tb, "f_ne") == 1) { $ret 69; }
+    $if (str_eq(tb, "f_isnan") == 1) { $ret 70; }
+    $if (str_eq(tb, "$isnan") == 1) { $ret 70; }
+    $if (str_eq(tb, "f_isinf") == 1) { $ret 71; }
+    $if (str_eq(tb, "$isinf") == 1) { $ret 71; }
+    $if (str_eq(tb, "to_double") == 1) { $ret 72; }
+    $if (str_eq(tb, "to_int") == 1) { $ret 73; }
+    $if (str_eq(tb, "f_bits") == 1) { $ret 74; }
+    $if (str_eq(tb, "f_from_bits") == 1) { $ret 75; }
+    $if (str_eq(tb, "load_f64") == 1) { $ret 76; }
+    $if (str_eq(tb, "store_f64") == 1) { $ret 77; }
+    $if (str_eq(tb, "f_conv_top") == 1) { $ret 78; }
+    $if (str_eq(tb, "f_fma") == 1) { $ret 79; }
+    $if (str_eq(tb, "$fma") == 1) { $ret 79; }
+    $if (str_eq(tb, "f_trunc") == 1) { $ret 80; }
+    $if (str_eq(tb, "$trunc") == 1) { $ret 80; }
+    $if (str_eq(tb, "f_floor") == 1) { $ret 81; }
+    $if (str_eq(tb, "$floor") == 1) { $ret 81; }
+    $if (str_eq(tb, "f_ceil") == 1) { $ret 82; }
+    $if (str_eq(tb, "$ceil") == 1) { $ret 82; }
+    $if (str_eq(tb, "f_round") == 1) { $ret 83; }
+    $if (str_eq(tb, "$round") == 1) { $ret 83; }
+    $if (str_eq(tb, "vec_add_i8") == 1) { $ret 84; }
+    $if (str_eq(tb, "vec_sub_i8") == 1) { $ret 85; }
+    $if (str_eq(tb, "vec_add_i16") == 1) { $ret 86; }
+    $if (str_eq(tb, "vec_sub_i16") == 1) { $ret 87; }
+    $if (str_eq(tb, "vec_add_i32") == 1) { $ret 88; }
+    $if (str_eq(tb, "vec_sub_i32") == 1) { $ret 89; }
+    $if (str_eq(tb, "vec_add_i64") == 1) { $ret 90; }
+    $if (str_eq(tb, "vec_sub_i64") == 1) { $ret 91; }
+    $if (str_eq(tb, "vec_and") == 1) { $ret 92; }
+    $if (str_eq(tb, "vec_andn") == 1) { $ret 93; }
+    $if (str_eq(tb, "vec_or") == 1) { $ret 94; }
+    $if (str_eq(tb, "vec_xor") == 1) { $ret 95; }
+    $if (str_eq(tb, "vec_cmpeq_i8") == 1) { $ret 96; }
+    $if (str_eq(tb, "vec_cmpgt_i8") == 1) { $ret 97; }
+    $if (str_eq(tb, "vec_cmpeq_i16") == 1) { $ret 98; }
+    $if (str_eq(tb, "vec_cmpgt_i16") == 1) { $ret 99; }
+    $if (str_eq(tb, "vec_cmpeq_i32") == 1) { $ret 100; }
+    $if (str_eq(tb, "vec_cmpgt_i32") == 1) { $ret 101; }
+    $if (str_eq(tb, "vec_mullo_i16") == 1) { $ret 102; }
+    $if (str_eq(tb, "vec_mul_u32") == 1) { $ret 103; }
+    $if (str_eq(tb, "vec_min_u8") == 1) { $ret 104; }
+    $if (str_eq(tb, "vec_max_u8") == 1) { $ret 105; }
+    $if (str_eq(tb, "vec_min_i16") == 1) { $ret 106; }
+    $if (str_eq(tb, "vec_max_i16") == 1) { $ret 107; }
+    $if (str_eq(tb, "vec_avg_u8") == 1) { $ret 108; }
+    $if (str_eq(tb, "vec_addsat_u8") == 1) { $ret 109; }
+    $if (str_eq(tb, "vec_subsat_u8") == 1) { $ret 110; }
+    $if (str_eq(tb, "vec_addsat_i8") == 1) { $ret 111; }
+    $if (str_eq(tb, "vec_subsat_i8") == 1) { $ret 112; }
+    $if (str_eq(tb, "vec_add_f32") == 1) { $ret 113; }
+    $if (str_eq(tb, "vec_sub_f32") == 1) { $ret 114; }
+    $if (str_eq(tb, "vec_mul_f32") == 1) { $ret 115; }
+    $if (str_eq(tb, "vec_div_f32") == 1) { $ret 116; }
+    $if (str_eq(tb, "vec_min_f32") == 1) { $ret 117; }
+    $if (str_eq(tb, "vec_max_f32") == 1) { $ret 118; }
+    $if (str_eq(tb, "vec_add_f64") == 1) { $ret 119; }
+    $if (str_eq(tb, "vec_sub_f64") == 1) { $ret 120; }
+    $if (str_eq(tb, "vec_mul_f64") == 1) { $ret 121; }
+    $if (str_eq(tb, "vec_div_f64") == 1) { $ret 122; }
+    $if (str_eq(tb, "vec_min_f64") == 1) { $ret 123; }
+    $if (str_eq(tb, "vec_max_f64") == 1) { $ret 124; }
+    $if (str_eq(tb, "ymm_add_i8") == 1) { $ret 125; }
+    $if (str_eq(tb, "ymm_sub_i8") == 1) { $ret 126; }
+    $if (str_eq(tb, "ymm_add_i16") == 1) { $ret 127; }
+    $if (str_eq(tb, "ymm_sub_i16") == 1) { $ret 128; }
+    $if (str_eq(tb, "ymm_add_i32") == 1) { $ret 129; }
+    $if (str_eq(tb, "ymm_sub_i32") == 1) { $ret 130; }
+    $if (str_eq(tb, "ymm_add_i64") == 1) { $ret 131; }
+    $if (str_eq(tb, "ymm_sub_i64") == 1) { $ret 132; }
+    $if (str_eq(tb, "ymm_and") == 1) { $ret 133; }
+    $if (str_eq(tb, "ymm_andn") == 1) { $ret 134; }
+    $if (str_eq(tb, "ymm_or") == 1) { $ret 135; }
+    $if (str_eq(tb, "ymm_xor") == 1) { $ret 136; }
+    $if (str_eq(tb, "ymm_cmpeq_i8") == 1) { $ret 137; }
+    $if (str_eq(tb, "ymm_cmpgt_i8") == 1) { $ret 138; }
+    $if (str_eq(tb, "ymm_cmpeq_i16") == 1) { $ret 139; }
+    $if (str_eq(tb, "ymm_cmpgt_i16") == 1) { $ret 140; }
+    $if (str_eq(tb, "ymm_cmpeq_i32") == 1) { $ret 141; }
+    $if (str_eq(tb, "ymm_cmpgt_i32") == 1) { $ret 142; }
+    $if (str_eq(tb, "ymm_mullo_i16") == 1) { $ret 143; }
+    $if (str_eq(tb, "ymm_mul_u32") == 1) { $ret 144; }
+    $if (str_eq(tb, "ymm_min_u8") == 1) { $ret 145; }
+    $if (str_eq(tb, "ymm_max_u8") == 1) { $ret 146; }
+    $if (str_eq(tb, "ymm_min_i16") == 1) { $ret 147; }
+    $if (str_eq(tb, "ymm_max_i16") == 1) { $ret 148; }
+    $if (str_eq(tb, "ymm_avg_u8") == 1) { $ret 149; }
+    $if (str_eq(tb, "ymm_addsat_u8") == 1) { $ret 150; }
+    $if (str_eq(tb, "ymm_subsat_u8") == 1) { $ret 151; }
+    $if (str_eq(tb, "ymm_addsat_i8") == 1) { $ret 152; }
+    $if (str_eq(tb, "ymm_subsat_i8") == 1) { $ret 153; }
+    $if (str_eq(tb, "ymm_add_f32") == 1) { $ret 154; }
+    $if (str_eq(tb, "ymm_sub_f32") == 1) { $ret 155; }
+    $if (str_eq(tb, "ymm_mul_f32") == 1) { $ret 156; }
+    $if (str_eq(tb, "ymm_div_f32") == 1) { $ret 157; }
+    $if (str_eq(tb, "ymm_min_f32") == 1) { $ret 158; }
+    $if (str_eq(tb, "ymm_max_f32") == 1) { $ret 159; }
+    $if (str_eq(tb, "ymm_add_f64") == 1) { $ret 160; }
+    $if (str_eq(tb, "ymm_sub_f64") == 1) { $ret 161; }
+    $if (str_eq(tb, "ymm_mul_f64") == 1) { $ret 162; }
+    $if (str_eq(tb, "ymm_div_f64") == 1) { $ret 163; }
+    $if (str_eq(tb, "ymm_min_f64") == 1) { $ret 164; }
+    $if (str_eq(tb, "ymm_max_f64") == 1) { $ret 165; }
+    $if (str_eq(tb, "zmm_add_i8") == 1) { $ret 166; }
+    $if (str_eq(tb, "zmm_sub_i8") == 1) { $ret 167; }
+    $if (str_eq(tb, "zmm_add_i16") == 1) { $ret 168; }
+    $if (str_eq(tb, "zmm_sub_i16") == 1) { $ret 169; }
+    $if (str_eq(tb, "zmm_add_i32") == 1) { $ret 170; }
+    $if (str_eq(tb, "zmm_sub_i32") == 1) { $ret 171; }
+    $if (str_eq(tb, "zmm_add_i64") == 1) { $ret 172; }
+    $if (str_eq(tb, "zmm_sub_i64") == 1) { $ret 173; }
+    $if (str_eq(tb, "zmm_and") == 1) { $ret 174; }
+    $if (str_eq(tb, "zmm_andn") == 1) { $ret 175; }
+    $if (str_eq(tb, "zmm_or") == 1) { $ret 176; }
+    $if (str_eq(tb, "zmm_xor") == 1) { $ret 177; }
+    $if (str_eq(tb, "zmm_mullo_i16") == 1) { $ret 178; }
+    $if (str_eq(tb, "zmm_mul_u32") == 1) { $ret 179; }
+    $if (str_eq(tb, "zmm_min_u8") == 1) { $ret 180; }
+    $if (str_eq(tb, "zmm_max_u8") == 1) { $ret 181; }
+    $if (str_eq(tb, "zmm_min_i16") == 1) { $ret 182; }
+    $if (str_eq(tb, "zmm_max_i16") == 1) { $ret 183; }
+    $if (str_eq(tb, "zmm_avg_u8") == 1) { $ret 184; }
+    $if (str_eq(tb, "zmm_addsat_u8") == 1) { $ret 185; }
+    $if (str_eq(tb, "zmm_subsat_u8") == 1) { $ret 186; }
+    $if (str_eq(tb, "zmm_addsat_i8") == 1) { $ret 187; }
+    $if (str_eq(tb, "zmm_subsat_i8") == 1) { $ret 188; }
+    $if (str_eq(tb, "zmm_add_f32") == 1) { $ret 189; }
+    $if (str_eq(tb, "zmm_sub_f32") == 1) { $ret 190; }
+    $if (str_eq(tb, "zmm_mul_f32") == 1) { $ret 191; }
+    $if (str_eq(tb, "zmm_div_f32") == 1) { $ret 192; }
+    $if (str_eq(tb, "zmm_min_f32") == 1) { $ret 193; }
+    $if (str_eq(tb, "zmm_max_f32") == 1) { $ret 194; }
+    $if (str_eq(tb, "zmm_add_f64") == 1) { $ret 195; }
+    $if (str_eq(tb, "zmm_sub_f64") == 1) { $ret 196; }
+    $if (str_eq(tb, "zmm_mul_f64") == 1) { $ret 197; }
+    $if (str_eq(tb, "zmm_div_f64") == 1) { $ret 198; }
+    $if (str_eq(tb, "zmm_min_f64") == 1) { $ret 199; }
+    $if (str_eq(tb, "zmm_max_f64") == 1) { $ret 200; }
+    $if (str_eq(tb, "vec_sad_u8") == 1) { $ret 201; }
+    $if (str_eq(tb, "ymm_sad_u8") == 1) { $ret 202; }
+    $if (str_eq(tb, "zmm_sad_u8") == 1) { $ret 203; }
+    $if (str_eq(tb, "vec_movemask_i8") == 1) { $ret 204; }
+    $if (str_eq(tb, "ymm_movemask_i8") == 1) { $ret 205; }
+    $if (str_eq(tb, "vec_set1_i32") == 1) { $ret 206; }
+    $if (str_eq(tb, "ymm_set1_i32") == 1) { $ret 207; }
+    $if (str_eq(tb, "zmm_set1_i32") == 1) { $ret 208; }
+    $if (str_eq(tb, "ymm_fma_f32") == 1) { $ret 209; }
+    $if (str_eq(tb, "zmm_fma_f32") == 1) { $ret 210; }
+    $if (str_eq(tb, "ymm_fma_f64") == 1) { $ret 211; }
+    $if (str_eq(tb, "zmm_fma_f64") == 1) { $ret 212; }
+    $if (str_eq(tb, "zmm_dot_u8_i8") == 1) { $ret 213; }
+    $if (str_eq(tb, "vec_sha256_msg1") == 1) { $ret 214; }
+    $if (str_eq(tb, "vec_aes_enc") == 1) { $ret 215; }
+    $if (str_eq(tb, "vec_clmul_lo") == 1) { $ret 216; }
+    $if (str_eq(tb, "sys_mprotect") == 1) { $ret 217; }
+    $if (str_eq(tb, "sys_mmap_at") == 1) { $ret 218; }
+    $if (str_eq(tb, "code_sync") == 1) { $ret 219; }
+    $ret 0;
+}
+
+$fn: wt_argc(int64 iid) -> int64 {
+    $if (iid == 10 || iid == 11 || iid == 12 || iid == 13 || iid == 17 || iid == 28 || iid == 35 || iid == 39 || iid == 46 || iid == 47 || iid == 48 || iid == 60 || iid == 61 || iid == 62 || iid == 70 || iid == 71 || iid == 72 || iid == 73 || iid == 74 || iid == 75 || iid == 76 || iid == 80 || iid == 81 || iid == 82) { $ret 1; }
+    $if (iid == 83 || iid == 204 || iid == 205) { $ret 1; }
+    $if (iid == 14 || iid == 15 || iid == 18 || iid == 23 || iid == 24 || iid == 25 || iid == 29 || iid == 30 || iid == 31 || iid == 32 || iid == 33 || iid == 34 || iid == 36 || iid == 37 || iid == 38 || iid == 41 || iid == 42 || iid == 43 || iid == 44 || iid == 45 || iid == 50 || iid == 51 || iid == 52 || iid == 53) { $ret 2; }
+    $if (iid == 54 || iid == 55 || iid == 56 || iid == 57 || iid == 58 || iid == 59 || iid == 63 || iid == 64 || iid == 65 || iid == 66 || iid == 67 || iid == 68 || iid == 69 || iid == 77 || iid == 206 || iid == 207 || iid == 208 || iid == 214 || iid == 215 || iid == 216 || iid == 219) { $ret 2; }
+    $if (iid == 19 || iid == 22 || iid == 26 || iid == 78) { $ret 0; }
+    $ret 3;
+}
+
+$fn: wt_min(int64 iid) -> int64 {
+    $if (iid == 23 || iid == 215 || iid == 216) { $ret 2; }
+    $if (iid == 24 || iid == 25 || iid == 79 || iid == 125 || iid == 126 || iid == 127 || iid == 128 || iid == 129 || iid == 130 || iid == 131 || iid == 132 || iid == 133 || iid == 134 || iid == 135 || iid == 136 || iid == 137 || iid == 138 || iid == 139 || iid == 140 || iid == 141 || iid == 142 || iid == 143 || iid == 144 || iid == 145) { $ret 3; }
+    $if (iid == 146 || iid == 147 || iid == 148 || iid == 149 || iid == 150 || iid == 151 || iid == 152 || iid == 153 || iid == 154 || iid == 155 || iid == 156 || iid == 157 || iid == 158 || iid == 159 || iid == 160 || iid == 161 || iid == 162 || iid == 163 || iid == 164 || iid == 165 || iid == 202 || iid == 205 || iid == 207 || iid == 209) { $ret 3; }
+    $if (iid == 211) { $ret 3; }
+    $if (iid == 166 || iid == 167 || iid == 168 || iid == 169 || iid == 170 || iid == 171 || iid == 172 || iid == 173 || iid == 174 || iid == 175 || iid == 176 || iid == 177 || iid == 178 || iid == 179 || iid == 180 || iid == 181 || iid == 182 || iid == 183 || iid == 184 || iid == 185 || iid == 186 || iid == 187 || iid == 188 || iid == 189) { $ret 4; }
+    $if (iid == 190 || iid == 191 || iid == 192 || iid == 193 || iid == 194 || iid == 195 || iid == 196 || iid == 197 || iid == 198 || iid == 199 || iid == 200 || iid == 203 || iid == 208 || iid == 210 || iid == 212) { $ret 4; }
+    $if (iid == 213 || iid == 214) { $ret 5; }
+    $ret 1;
+}
+
+$fn: wt_fsig(int64 iid) -> int64 {
+    $if (iid == 54 || iid == 55 || iid == 56 || iid == 57 || iid == 58 || iid == 59 || iid == 63) { $ret 261; }
+    $if (iid == 60 || iid == 61 || iid == 62 || iid == 80 || iid == 81 || iid == 82 || iid == 83) { $ret 257; }
+    $if (iid == 64 || iid == 65 || iid == 66 || iid == 67 || iid == 68 || iid == 69) { $ret 5; }
+    $if (iid == 70 || iid == 71 || iid == 73) { $ret 1; }
+    $if (iid == 72 || iid == 75 || iid == 76) { $ret 256; }
+    $if (iid == 74) { $ret 2; }
+    $if (iid == 77) { $ret 4; }
+    $if (iid == 79) { $ret 277; }
+    $ret 0;
+}
+
+$fn: wt_emit_0(ptr st, int64 iid, int64 lvl) -> int64 {
+    $if (iid == 10) {
+        $if (lvl >= 2) { emit_hex(st, "f3480fb8c7"); $ret 1; }
+        $if (1 == 1) { emit_hex(st, "4889f84889f948d1e848ba55555555555555554821d04829c148ba33333333333333334889c84821d048c1e9024821d14801c84889c148c1e9044801c848ba0f0f0f0f0f0f0f0f4821d048ba0101010101010101480fafc248c1e838"); $ret 1; }
+    }
+    $if (iid == 11) {
+        $if (lvl >= 3) { emit_hex(st, "f3480fbdc7"); $ret 1; }
+        $if (1 == 1) { emit_hex(st, "b840000000480fbdcf7408b83f0000004829c8"); $ret 1; }
+    }
+    $if (iid == 12) {
+        $if (lvl >= 3) { emit_hex(st, "f3480fbcc7"); $ret 1; }
+        $if (1 == 1) { emit_hex(st, "b840000000480fbccf480f45c1"); $ret 1; }
+    }
+    $if (iid == 13) {
+        $if (1 == 1) { emit_hex(st, "4889f8480fc8"); $ret 1; }
+    }
+    $if (iid == 14) {
+        $if (1 == 1) { emit_hex(st, "4889f0f0480fc107"); $ret 1; }
+    }
+    $if (iid == 15) {
+        $if (1 == 1) { emit_hex(st, "4889f0488707"); $ret 1; }
+    }
+    $if (iid == 16) {
+        $if (1 == 1) { emit_hex(st, "4889f0f0480fb117"); $ret 1; }
+    }
+    $if (iid == 17) {
+        $if (1 == 1) { emit_hex(st, "488b07"); $ret 1; }
+    }
+    $if (iid == 18) {
+        $if (1 == 1) { emit_hex(st, "48873731c0"); $ret 1; }
+    }
+    $if (iid == 19) {
+        $if (1 == 1) { emit_hex(st, "0faef031c0"); $ret 1; }
+    }
+    $if (iid == 20) {
+        $if (1 == 1) { emit_hex(st, "4889d1f3a431c0"); $ret 1; }
+    }
+    $if (iid == 21) {
+        $if (1 == 1) { emit_hex(st, "4889f04889d1f3aa31c0"); $ret 1; }
+    }
+    $if (iid == 22) {
+        $if (1 == 1) { emit_hex(st, "f39031c0"); $ret 1; }
+    }
+    $if (iid == 23) {
+        $if (1 == 1) { emit_hex(st, "4889f8f2480f38f1c6"); $ret 1; }
+    }
+    $if (iid == 24) {
+        $if (1 == 1) { emit_hex(st, "c4e2c3f5c6"); $ret 1; }
+    }
+    $if (iid == 25) {
+        $if (1 == 1) { emit_hex(st, "c4e2c2f5c6"); $ret 1; }
+    }
+    $if (iid == 26) {
+        $if (1 == 1) { emit_hex(st, "0f3148c1e2204809d0"); $ret 1; }
+    }
+    $if (iid == 27) {
+        $if (1 == 1) { emit_hex(st, "fd488d7416ff488d7c17ff4889d1f3a4fc31c0"); $ret 1; }
+    }
+    $if (iid == 28) {
+        $if (1 == 1) { emit_hex(st, "b800000000480fbccf7404488d4101"); $ret 1; }
+    }
+    $if (iid == 29) {
+        $if (1 == 1) { emit_hex(st, "4889f14889f848d3c0"); $ret 1; }
+    }
+    $ret 0;
+}
+
+$fn: wt_emit_1(ptr st, int64 iid, int64 lvl) -> int64 {
+    $if (iid == 30) {
+        $if (1 == 1) { emit_hex(st, "4889f14889f848d3c8"); $ret 1; }
+    }
+    $if (iid == 31) {
+        $if (1 == 1) { emit_hex(st, "31c0480fa3f70f92c0"); $ret 1; }
+    }
+    $if (iid == 32) {
+        $if (1 == 1) { emit_hex(st, "4889f8480fabf0"); $ret 1; }
+    }
+    $if (iid == 33) {
+        $if (1 == 1) { emit_hex(st, "4889f8480fb3f0"); $ret 1; }
+    }
+    $if (iid == 34) {
+        $if (1 == 1) { emit_hex(st, "4889f8480fbbf0"); $ret 1; }
+    }
+    $if (iid == 35) {
+        $if (1 == 1) { emit_hex(st, "4889f848f7d8480f4cc7"); $ret 1; }
+    }
+    $if (iid == 36) {
+        $if (1 == 1) { emit_hex(st, "4889f84839f7480f4fc6"); $ret 1; }
+    }
+    $if (iid == 37) {
+        $if (1 == 1) { emit_hex(st, "4889f84839f7480f4cc6"); $ret 1; }
+    }
+    $if (iid == 38) {
+        $if (1 == 1) { emit_hex(st, "4889f84889f14829f04829f94839f7480f4cc1"); $ret 1; }
+    }
+    $if (iid == 39) {
+        $if (1 == 1) { emit_hex(st, "31c04885ff0f9fc048c1ff3f4809f8"); $ret 1; }
+    }
+    $if (iid == 40) {
+        $if (1 == 1) { emit_hex(st, "4889f84839f0480f4cc64839d0480f4fc2"); $ret 1; }
+    }
+    $if (iid == 41) {
+        $if (1 == 1) { emit_hex(st, "4889f84801f0"); $ret 1; }
+    }
+    $if (iid == 42) {
+        $if (1 == 1) { emit_hex(st, "4889f84829f0"); $ret 1; }
+    }
+    $if (iid == 43) {
+        $if (1 == 1) { emit_hex(st, "4889f8480fafc6"); $ret 1; }
+    }
+    $if (iid == 44) {
+        $if (1 == 1) { emit_hex(st, "4889f84801f0711448c1ff3f48b9ffffffffffffff7f4831f94889c8"); $ret 1; }
+    }
+    $if (iid == 45) {
+        $if (1 == 1) { emit_hex(st, "4889f84829f0711448c1ff3f48b9ffffffffffffff7f4831f94889c8"); $ret 1; }
+    }
+    $if (iid == 46) {
+        $if (1 == 1) { emit_hex(st, "4889f883e00f"); $ret 1; }
+    }
+    $if (iid == 47) {
+        $if (1 == 1) { emit_hex(st, "4889f848c1e80483e00f"); $ret 1; }
+    }
+    $if (iid == 48) {
+        $if (1 == 1) { emit_hex(st, "4889f8"); $ret 1; }
+    }
+    $if (iid == 49) {
+        $if (1 == 1) { emit_hex(st, "4889d14889f848f7e648f7f14889d0"); $ret 1; }
+    }
+    $ret 0;
+}
+
+$fn: wt_emit_2(ptr st, int64 iid, int64 lvl) -> int64 {
+    $if (iid == 50) {
+        $if (1 == 1) { emit_hex(st, "4889f831d248f7f64889d0"); $ret 1; }
+    }
+    $if (iid == 51) {
+        $if (1 == 1) { emit_hex(st, "4889f831d248f7f6"); $ret 1; }
+    }
+    $if (iid == 52) {
+        $if (1 == 1) { emit_hex(st, "4889f848f7e64889d0"); $ret 1; }
+    }
+    $if (iid == 53) {
+        $if (1 == 1) { emit_hex(st, "31c04839f70f92c0"); $ret 1; }
+    }
+    $if (iid == 54) {
+        $if (1 == 1) { emit_hex(st, "66480f6ec766480f6ecef20f58c166480f7ec0"); $ret 1; }
+    }
+    $if (iid == 55) {
+        $if (1 == 1) { emit_hex(st, "66480f6ec766480f6ecef20f5cc166480f7ec0"); $ret 1; }
+    }
+    $if (iid == 56) {
+        $if (1 == 1) { emit_hex(st, "66480f6ec766480f6ecef20f59c166480f7ec0"); $ret 1; }
+    }
+    $if (iid == 57) {
+        $if (1 == 1) { emit_hex(st, "66480f6ec766480f6ecef20f5ec166480f7ec0"); $ret 1; }
+    }
+    $if (iid == 58) {
+        $if (1 == 1) { emit_hex(st, "66480f6ec766480f6ecef20f5dc166480f7ec0"); $ret 1; }
+    }
+    $if (iid == 59) {
+        $if (1 == 1) { emit_hex(st, "66480f6ec766480f6ecef20f5fc166480f7ec0"); $ret 1; }
+    }
+    $if (iid == 60) {
+        $if (1 == 1) { emit_hex(st, "4889f8480fbaf83f"); $ret 1; }
+    }
+    $if (iid == 61) {
+        $if (1 == 1) { emit_hex(st, "4889f8480fbaf03f"); $ret 1; }
+    }
+    $if (iid == 62) {
+        $if (1 == 1) { emit_hex(st, "66480f6ec7f20f51c066480f7ec0"); $ret 1; }
+    }
+    $if (iid == 63) {
+        $if (1 == 1) { emit_hex(st, "4889f8480fbaf03f48c1ee3f48c1e63f4809f0"); $ret 1; }
+    }
+    $if (iid == 64) {
+        $if (1 == 1) { emit_hex(st, "31c066480f6ec766480f6ece660f2ec80f97c0"); $ret 1; }
+    }
+    $if (iid == 65) {
+        $if (1 == 1) { emit_hex(st, "31c066480f6ec766480f6ece660f2ec80f93c0"); $ret 1; }
+    }
+    $if (iid == 66) {
+        $if (1 == 1) { emit_hex(st, "31c066480f6ec766480f6ece660f2ec10f97c0"); $ret 1; }
+    }
+    $if (iid == 67) {
+        $if (1 == 1) { emit_hex(st, "31c066480f6ec766480f6ece660f2ec10f93c0"); $ret 1; }
+    }
+    $if (iid == 68) {
+        $if (1 == 1) { emit_hex(st, "31c031c966480f6ec766480f6ece660f2ec10f94c00f9bc121c8"); $ret 1; }
+    }
+    $if (iid == 69) {
+        $if (1 == 1) { emit_hex(st, "31c031c966480f6ec766480f6ece660f2ec10f95c00f9ac109c8"); $ret 1; }
+    }
+    $ret 0;
+}
+
+$fn: wt_emit_3(ptr st, int64 iid, int64 lvl) -> int64 {
+    $if (iid == 70) {
+        $if (1 == 1) { emit_hex(st, "31c066480f6ec7660f2ec00f9ac0"); $ret 1; }
+    }
+    $if (iid == 71) {
+        $if (1 == 1) { emit_hex(st, "4889f8480fbaf03f48b9000000000000f07f4839c80f94c00fb6c0"); $ret 1; }
+    }
+    $if (iid == 72) {
+        $if (1 == 1) { emit_hex(st, "f2480f2ac766480f7ec0"); $ret 1; }
+    }
+    $if (iid == 73) {
+        $if (1 == 1) { emit_hex(st, "66480f6ec7f2480f2cc0"); $ret 1; }
+    }
+    $if (iid == 74) {
+        $if (1 == 1) { emit_hex(st, "4889f8"); $ret 1; }
+    }
+    $if (iid == 75) {
+        $if (1 == 1) { emit_hex(st, "4889f8"); $ret 1; }
+    }
+    $if (iid == 76) {
+        $if (1 == 1) { emit_hex(st, "488b07"); $ret 1; }
+    }
+    $if (iid == 77) {
+        $if (1 == 1) { emit_hex(st, "48893731c0"); $ret 1; }
+    }
+    $if (iid == 78) {
+        $if (1 == 1) { emit_hex(st, "f2480f2a0424f20f110424"); $ret 1; }
+    }
+    $if (iid == 79) {
+        $if (1 == 1) { emit_hex(st, "66480f6ec766480f6ece66480f6ed2c4e2f1a9c266480f7ec0"); $ret 1; }
+    }
+    $if (iid == 80) {
+        $if (1 == 1) { emit_hex(st, "66480f6ec766480f7ec0480fbaf03f48b900000000000030434839c8731ff2480f2cc8f2480f2ac166480f7ec04889f948c1e93f48c1e13f4809c8eb034889f8"); $ret 1; }
+    }
+    $if (iid == 81) {
+        $if (1 == 1) { emit_hex(st, "66480f6ec766480f7ec0480fbaf03f48b900000000000030434839c8733df2480f2cc8f2480f2ac166480f6ecf660f2ec8731348b9000000000000f0bf66480f6ed1f20f58c266480f7ec04889f948c1e93f48c1e13f4809c8eb034889f8"); $ret 1; }
+    }
+    $if (iid == 82) {
+        $if (1 == 1) { emit_hex(st, "66480f6ec766480f7ec0480fbaf03f48b900000000000030434839c8733df2480f2cc8f2480f2ac166480f6ecf660f2ec1731348b9000000000000f03f66480f6ed1f20f58c266480f7ec04889f948c1e93f48c1e13f4809c8eb034889f8"); $ret 1; }
+    }
+    $if (iid == 83) {
+        $if (1 == 1) { emit_hex(st, "66480f6ec766480f7ec0480fbaf03f48b900000000000030434839c873404889f948c1e93f48c1e13f48baffffffffffffdf3f4809d166480f6ec9f20f58c1f2480f2cc8f2480f2ac166480f7ec04889f948c1e93f48c1e13f4809c8eb034889f8"); $ret 1; }
+    }
+    $if (iid == 84) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660ffcc1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 85) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660ff8c1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 86) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660ffdc1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 87) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660ff9c1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 88) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660ffec1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 89) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660ffac1f30f7f0731c0"); $ret 1; }
+    }
+    $ret 0;
+}
+
+$fn: wt_emit_4(ptr st, int64 iid, int64 lvl) -> int64 {
+    $if (iid == 90) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660fd4c1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 91) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660ffbc1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 92) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660fdbc1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 93) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660fdfc1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 94) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660febc1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 95) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660fefc1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 96) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660f74c1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 97) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660f64c1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 98) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660f75c1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 99) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660f65c1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 100) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660f76c1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 101) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660f66c1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 102) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660fd5c1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 103) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660ff4c1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 104) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660fdac1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 105) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660fdec1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 106) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660feac1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 107) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660feec1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 108) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660fe0c1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 109) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660fdcc1f30f7f0731c0"); $ret 1; }
+    }
+    $ret 0;
+}
+
+$fn: wt_emit_5(ptr st, int64 iid, int64 lvl) -> int64 {
+    $if (iid == 110) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660fd8c1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 111) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660fecc1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 112) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660fe8c1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 113) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a0f58c1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 114) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a0f5cc1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 115) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a0f59c1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 116) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a0f5ec1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 117) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a0f5dc1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 118) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a0f5fc1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 119) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660f58c1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 120) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660f5cc1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 121) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660f59c1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 122) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660f5ec1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 123) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660f5dc1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 124) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660f5fc1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 125) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fdfc02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 126) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fdf802c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 127) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fdfd02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 128) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fdf902c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 129) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fdfe02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $ret 0;
+}
+
+$fn: wt_emit_6(ptr st, int64 iid, int64 lvl) -> int64 {
+    $if (iid == 130) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fdfa02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 131) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fdd402c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 132) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fdfb02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 133) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fddb02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 134) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fddf02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 135) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fdeb02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 136) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fdef02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 137) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fd7402c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 138) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fd6402c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 139) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fd7502c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 140) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fd6502c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 141) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fd7602c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 142) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fd6602c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 143) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fdd502c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 144) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fdf402c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 145) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fdda02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 146) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fdde02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 147) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fdea02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 148) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fdee02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 149) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fde002c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $ret 0;
+}
+
+$fn: wt_emit_7(ptr st, int64 iid, int64 lvl) -> int64 {
+    $if (iid == 150) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fddc02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 151) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fdd802c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 152) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fdec02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 153) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fde802c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 154) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fc5802c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 155) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fc5c02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 156) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fc5902c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 157) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fc5e02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 158) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fc5d02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 159) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fc5f02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 160) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fd5802c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 161) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fd5c02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 162) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fd5902c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 163) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fd5e02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 164) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fd5d02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 165) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fd5f02c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 166) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17d48fc0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 167) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17d48f80262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 168) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17d48fd0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 169) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17d48f90262f1fe487f0731c0"); $ret 1; }
+    }
+    $ret 0;
+}
+
+$fn: wt_emit_8(ptr st, int64 iid, int64 lvl) -> int64 {
+    $if (iid == 170) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17d48fe0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 171) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17d48fa0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 172) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f1fd48d40262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 173) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f1fd48fb0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 174) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17d48db0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 175) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17d48df0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 176) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17d48eb0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 177) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17d48ef0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 178) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17d48d50262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 179) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f1fd48f40262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 180) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17d48da0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 181) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17d48de0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 182) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17d48ea0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 183) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17d48ee0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 184) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17d48e00262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 185) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17d48dc0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 186) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17d48d80262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 187) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17d48ec0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 188) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17d48e80262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 189) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17c48580262f1fe487f0731c0"); $ret 1; }
+    }
+    $ret 0;
+}
+
+$fn: wt_emit_9(ptr st, int64 iid, int64 lvl) -> int64 {
+    $if (iid == 190) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17c485c0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 191) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17c48590262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 192) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17c485e0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 193) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17c485d0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 194) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17c485f0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 195) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f1fd48580262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 196) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f1fd485c0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 197) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f1fd48590262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 198) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f1fd485e0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 199) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f1fd485d0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 200) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f1fd485f0262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 201) {
+        $if (1 == 1) { emit_hex(st, "f30f6f06f30f6f0a660ff6c1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 202) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f06c5fdf602c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 203) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0662f17d48f60262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 204) {
+        $if (1 == 1) { emit_hex(st, "f30f6f07660fd7c0"); $ret 1; }
+    }
+    $if (iid == 205) {
+        $if (1 == 1) { emit_hex(st, "c5fe6f07c5fdd7c0c5f877"); $ret 1; }
+    }
+    $if (iid == 206) {
+        $if (1 == 1) { emit_hex(st, "660f6ec6660f70c000f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 207) {
+        $if (1 == 1) { emit_hex(st, "660f6ec6c4e27d58c0c5fe7f07c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 208) {
+        $if (1 == 1) { emit_hex(st, "62f27d487cc662f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 209) {
+        $if (1 == 1) { emit_hex(st, "c5fc1007c5fc100ec4e275b802c5fc1107c5f87731c0"); $ret 1; }
+    }
+    $ret 0;
+}
+
+$fn: wt_emit_10(ptr st, int64 iid, int64 lvl) -> int64 {
+    $if (iid == 210) {
+        $if (1 == 1) { emit_hex(st, "62f17c48100762f17c48100e62f27548b80262f17c48110731c0"); $ret 1; }
+    }
+    $if (iid == 211) {
+        $if (1 == 1) { emit_hex(st, "c5fd1007c5fd100ec4e2f5b802c5fd1107c5f87731c0"); $ret 1; }
+    }
+    $if (iid == 212) {
+        $if (1 == 1) { emit_hex(st, "62f1fd48100762f1fd48100e62f2f548b80262f1fd48110731c0"); $ret 1; }
+    }
+    $if (iid == 213) {
+        $if (1 == 1) { emit_hex(st, "62f1fe486f0762f1fe486f0e62f27548500262f1fe487f0731c0"); $ret 1; }
+    }
+    $if (iid == 214) {
+        $if (1 == 1) { emit_hex(st, "f30f6f07f30f6f0e0f38ccc1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 215) {
+        $if (1 == 1) { emit_hex(st, "f30f6f07f30f6f0e660f38dcc1f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 216) {
+        $if (1 == 1) { emit_hex(st, "f30f6f07f30f6f0e660f3a44c100f30f7f0731c0"); $ret 1; }
+    }
+    $if (iid == 217) {
+        $if (1 == 1) { emit_hex(st, "b80a0000000f05"); $ret 1; }
+    }
+    $if (iid == 218) {
+        $if (1 == 1) { emit_hex(st, "41ba2240100049c7c0ffffffff4531c9b8090000000f05"); $ret 1; }
+    }
+    $if (iid == 219) {
+        $if (1 == 1) { emit_hex(st, "31c0"); $ret 1; }
+    }
+    $ret 0;
+}
+
+$fn: wt_emit(ptr st, int64 iid, int64 lvl) -> void {
+    $if (wt_emit_0(st, iid, lvl) == 1) { $ret; }
+    $if (wt_emit_1(st, iid, lvl) == 1) { $ret; }
+    $if (wt_emit_2(st, iid, lvl) == 1) { $ret; }
+    $if (wt_emit_3(st, iid, lvl) == 1) { $ret; }
+    $if (wt_emit_4(st, iid, lvl) == 1) { $ret; }
+    $if (wt_emit_5(st, iid, lvl) == 1) { $ret; }
+    $if (wt_emit_6(st, iid, lvl) == 1) { $ret; }
+    $if (wt_emit_7(st, iid, lvl) == 1) { $ret; }
+    $if (wt_emit_8(st, iid, lvl) == 1) { $ret; }
+    $if (wt_emit_9(st, iid, lvl) == 1) { $ret; }
+    $if (wt_emit_10(st, iid, lvl) == 1) { $ret; }
+}
+
+// END WTAB
+
+# Parse `word(a, b, ...)`: all arguments but the last are pushed; the word is one Vop::Syscall (payload = id + 100).
+$fn: parse_word(ptr st, int64 iid) -> void {
+    $var: int64 n <- intrin_argc(iid);
+    $var: int64 fsig <- wt_fsig(iid);
+    next_tok(st); expect_ch(st, 40);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        parse_expr_vbf(st);
+        intrin_coerce_arg(st, fsig, i);
+        $if (i < n - 1) {
+            vop_push(st, Vop::PushRax as int64, 0);
+            $if (sg(st, 32) != 44) { die_msg(st, "[ERR_BOOT_002] word arg count\n", 30); }
+            next_tok(st);
+        }
+        i <- i + 1;
+    }
+    $if (sg(st, 32) != 41) { die_msg(st, "[ERR_BOOT_002] word arg count\n", 30); }
+    next_tok(st);
+    vop_push(st, Vop::Syscall as int64, iid + 100);
+    intrin_result_type(st, fsig);
+}
+
+# --- FREEBSD x86_64 OS helpers & ELF64 writer (v0.0.2) ---
+$fn: bsd_store_u32(ptr p, int64 v) -> void {
+    store_u8(p + 0, v & 255);
+    store_u8(p + 1, (v >&s 8) & 255);
+    store_u8(p + 2, (v >&s 16) & 255);
+    store_u8(p + 3, (v >&s 24) & 255);
+}
+
+$fn: bsd_load_u32(ptr p) -> int64 {
+    $var: int64 b0 <- load_u8(p + 0);
+    $var: int64 b1 <- load_u8(p + 1);
+    $var: int64 b2 <- load_u8(p + 2);
+    $var: int64 b3 <- load_u8(p + 3);
+    $ret b0 | (b1 <&s 8) | (b2 <&s 16) | (b3 <&s 24);
+}
+
+$fn: bsd_pin_reset(ptr st) -> void {
+}
+
+$fn: bsd_pin_add(ptr st, int64 sysno) -> void {
+}
+
+$fn: bsd_emit_cf_neg(ptr st) -> void {
+    emit_u8(st, 0x73); emit_u8(st, 0x03);
+    emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xD8);
+}
+
+$fn: bsd_emit_open_flags(ptr st) -> void {
+    emit_u8(st, 0x89); emit_u8(st, 0xF0);
+    emit_u8(st, 0x83); emit_u8(st, 0xE0); emit_u8(st, 0x03);
+    emit_u8(st, 0xF7); emit_u8(st, 0xC6); emit_u32(st, 0x40);
+    emit_u8(st, 0x74); emit_u8(st, 0x05); emit_u8(st, 0x0D); emit_u32(st, 0x200);
+    emit_u8(st, 0xF7); emit_u8(st, 0xC6); emit_u32(st, 0x200);
+    emit_u8(st, 0x74); emit_u8(st, 0x05); emit_u8(st, 0x0D); emit_u32(st, 0x400);
+    emit_u8(st, 0xF7); emit_u8(st, 0xC6); emit_u32(st, 0x80);
+    emit_u8(st, 0x74); emit_u8(st, 0x05); emit_u8(st, 0x0D); emit_u32(st, 0x800);
+    emit_u8(st, 0xF7); emit_u8(st, 0xC6); emit_u32(st, 0x400);
+    emit_u8(st, 0x74); emit_u8(st, 0x05); emit_u8(st, 0x0D); emit_u32(st, 0x8);
+    emit_u8(st, 0x89); emit_u8(st, 0xC6);
+}
+
+$fn: bsd_emit_sys_open(ptr st) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC2);
+    emit_u8(st, 0x5E); emit_u8(st, 0x5F);
+    bsd_emit_open_flags(st);
+    emit_u8(st, 0xB8); emit_u32(st, 5);
+    bsd_pin_add(st, 5);
+    emit_u8(st, 0x0F); emit_u8(st, 0x05);
+    bsd_emit_cf_neg(st);
+}
+
+$fn: bsd_emit_sys_rw(ptr st, int64 is_write) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC2);
+    emit_u8(st, 0x5E); emit_u8(st, 0x5F);
+    $var: int64 nr <- 3;
+    $if (is_write == 1) { nr <- 4; }
+    emit_u8(st, 0xB8); emit_u32(st, nr);
+    bsd_pin_add(st, nr);
+    emit_u8(st, 0x0F); emit_u8(st, 0x05);
+    bsd_emit_cf_neg(st);
+}
+
+$fn: bsd_emit_sys_close(ptr st) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC7);
+    emit_u8(st, 0xB8); emit_u32(st, 6);
+    bsd_pin_add(st, 6);
+    emit_u8(st, 0x0F); emit_u8(st, 0x05);
+    bsd_emit_cf_neg(st);
+}
+
+$fn: bsd_emit_sys_mmap(ptr st) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC6);
+    emit_u8(st, 0x31); emit_u8(st, 0xFF);
+    emit_u8(st, 0xBA); emit_u32(st, 3);
+    emit_u8(st, 0x41); emit_u8(st, 0xBA); emit_u32(st, 0x1002);
+    emit_u8(st, 0x49); emit_u8(st, 0xC7); emit_u8(st, 0xC0); emit_u32(st, -1);
+    emit_u8(st, 0x45); emit_u8(st, 0x31); emit_u8(st, 0xC9);
+    emit_u8(st, 0xB8); emit_u32(st, 477);
+    bsd_pin_add(st, 477);
+    emit_u8(st, 0x0F); emit_u8(st, 0x05);
+    bsd_emit_cf_neg(st);
+}
+
+$fn: bsd_emit_sys_fchmod(ptr st) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC6);
+    emit_u8(st, 0x5F);
+    emit_u8(st, 0xB8); emit_u32(st, 124);
+    bsd_pin_add(st, 124);
+    emit_u8(st, 0x0F); emit_u8(st, 0x05);
+    bsd_emit_cf_neg(st);
+}
+
+$fn: bsd_emit_sys_exit(ptr st) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC7);
+    emit_u8(st, 0xB8); emit_u32(st, 1);
+    bsd_pin_add(st, 1);
+    emit_u8(st, 0x0F); emit_u8(st, 0x05);
+}
+
+$fn: bsd_emit_entry_args(ptr st) -> void {
+    bsd_pin_reset(st);
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xF8);
+    emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x38);
+    emit_u8(st, 0x48); emit_u8(st, 0x8D); emit_u8(st, 0x70); emit_u8(st, 0x08);
+    emit_u8(st, 0x48); emit_u8(st, 0x83); emit_u8(st, 0xE4); emit_u8(st, 0xF0);
+}
+
+$fn: bsd_rodata_vaddr(int64 cpos) -> int64 {
+    $ret 0x4000C8 + cpos;
+}
+
+$fn: write_elf64(ptr st) -> void {
+    $var: ptr hdr <- st + 0xA3000;
+    $var: int64 i <- 0;
+    $while (i < 200) { store_u8(hdr + i, 0); i <- i + 1; }
+
+    store_u8(hdr + 0, 0x7F); store_u8(hdr + 1, 69); store_u8(hdr + 2, 76); store_u8(hdr + 3, 70);
+    store_u8(hdr + 4, 2); store_u8(hdr + 5, 1); store_u8(hdr + 6, 1); store_u8(hdr + 7, 9);
+    store_u8(hdr + 16, 2); store_u8(hdr + 18, 0x3E); store_u8(hdr + 20, 1);
+    store_i64(hdr + 24, 0x4000C8);
+    store_i64(hdr + 32, 64);
+    store_u8(hdr + 52, 64); store_u8(hdr + 54, 56); store_u8(hdr + 56, 2);
+
+    store_u8(hdr + 64, 1); store_u8(hdr + 68, 5);
+    store_i64(hdr + 80, 0x400000); store_i64(hdr + 88, 0x400000);
+    $var: int64 cpos <- sg(st, 72);
+    $var: int64 rpos <- sg(st, 80);
+    $var: int64 fsz <- 200 + cpos + rpos;
+    store_i64(hdr + 96, fsz); store_i64(hdr + 104, fsz); store_i64(hdr + 112, 4096);
+
+    store_u8(hdr + 120, 4); store_u8(hdr + 124, 4);
+    store_i64(hdr + 128, 176); store_i64(hdr + 136, 0x4000B0); store_i64(hdr + 144, 0x4000B0);
+    store_i64(hdr + 152, 24); store_i64(hdr + 160, 24); store_i64(hdr + 168, 4);
+
+    bsd_store_u32(hdr + 176, 8); bsd_store_u32(hdr + 180, 4); bsd_store_u32(hdr + 184, 1);
+    bsd_store_u32(hdr + 188, 0x65657246); bsd_store_u32(hdr + 192, 0x00445342);
+    bsd_store_u32(hdr + 196, 1400000);
+
+    $var: int64 fd <- $sys_open(sg(st, 24), 0x241, 0x1ED);
+    $if (fd < 0) { die_msg(st, "[ERR_BOOT_006] elf\n", 19); }
+    $sys_write(fd, hdr, 200);
+    $sys_write(fd, st + OFF_CODE_BUF, cpos);
+    $if (rpos > 0) { $sys_write(fd, st + OFF_RODATA_BUF, rpos); }
+    $sys_fchmod(fd, 0x1ED);
+    $sys_close(fd);
+}
+
+$fn: lower_vop_syscall(ptr st, int64 sid) -> void {
+    $if (sid >= 110) { emit_op_tail(st, sid - 100); $ret; }
+    $if (sid == 1) { bsd_emit_sys_open(st); $ret; }
+    $if (sid == 2) { bsd_emit_sys_rw(st, 0); $ret; }
+    $if (sid == 3) { bsd_emit_sys_rw(st, 1); $ret; }
+    $if (sid == 4) { bsd_emit_sys_close(st); $ret; }
+    $if (sid == 5) { bsd_emit_sys_mmap(st); $ret; }
+    $if (sid == 6) { bsd_emit_sys_fchmod(st); $ret; }
+    bsd_emit_sys_exit(st);
+}
+
+$fn: lower_vop_list(ptr st, int64 vop) -> void {
+    $if (vop == 24) {
+        emit_u8(st, 0x48); emit_u8(st, 0xC7); emit_u8(st, 0xC0); emit_u32(st, 4096);
+        bsd_emit_sys_mmap(st);
+        emit_u8(st, 0x48); emit_u8(st, 0x8D); emit_u8(st, 0x58); emit_u8(st, 32);
+        emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x18);
+        emit_u8(st, 0x48); emit_u8(st, 0xC7); emit_u8(st, 0x40); emit_u8(st, 8); emit_u32(st, 0);
+        emit_u8(st, 0x48); emit_u8(st, 0xC7); emit_u8(st, 0x40); emit_u8(st, 16); emit_u32(st, 500);
+        $ret;
+    }
+    $if (vop == 25) {
+        emit_u8(st, 0x5B);
+        emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x4B); emit_u8(st, 8);
+        emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x13);
+        emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x04); emit_u8(st, 0xCA);
+        emit_u8(st, 0x48); emit_u8(st, 0xFF); emit_u8(st, 0x43); emit_u8(st, 8);
+        $ret;
+    }
+    $if (vop == 26) {
+        emit_u8(st, 0x48); emit_u8(st, 0xFF); emit_u8(st, 0x48); emit_u8(st, 8);
+        emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x48); emit_u8(st, 8);
+        emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x10);
+        emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x04); emit_u8(st, 0xCA);
+        $ret;
+    }
+    $if (vop == 27) {
+        emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x40); emit_u8(st, 8); $ret;
+    }
+    $if (vop == 28) {
+        emit_u8(st, 0x5B);
+        emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x1B);
+        emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x04); emit_u8(st, 0xC3);
+        $ret;
+    }
+    emit_u8(st, 0x59); emit_u8(st, 0x5B);
+    emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x1B);
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x04); emit_u8(st, 0xCB);
+}
+
+$fn: bsd_emit_start_v2(ptr st) -> void {
+    bsd_emit_entry_args(st);
+    emit_u8(st, 0xE8);
+    $var: int64 cpc <- sg(st, 136);
+    store_i64(st + OFF_CALL_PATCH + cpc * 16, sg(st, 72));
+    store_i64(st + OFF_CALL_PATCH + cpc * 16 + 8, sg(st, 280));
+    ss(st, 136, cpc + 1);
+    emit_u32(st, 0);
+    bsd_emit_sys_exit(st);
+}
+
+$fn: lower_vbf_to_x86(ptr st) -> void {
+    bsd_emit_start_v2(st);
+
+    $var: int64 n <- sg(st, 56);
+    $var: int64 i <- 0;
+    $var: int64 fpatch <- 0;
+    $var: int64 fn_scope_d <- 0;
+    $var: int64 in_fn <- 0;
+    $var: int64 max_slot <- 0;
+
+    $while (i < n) {
+        $var: int64 w <- load_i64(st + OFF_VBF_BUF + i * 8);
+        $var: int64 msb <- (w >&s 56) & 0xFF;
+        $var: int64 sub <- (w >&s 32) & 0xFFFFFF;
+        $var: int64 pay <- w & 0xFFFFFFFF;
+
+        $if (msb == 0x81) { i <- i + 1; $continue; }
+        $if (msb == 0x84) {
+            $var: int64 ckind <- (sub >&s 20) & 0xF;
+            $if (ckind == 3 || ckind == 4) {
+                store_i64(st + OFF_FN_ADDR + pay * 8, sg(st, 72));
+                emit_u8(st, 0x55); emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xE5);
+                emit_u8(st, 0x48); emit_u8(st, 0x81); emit_u8(st, 0xEC);
+                fpatch <- sg(st, 72); emit_u32(st, 0);
+                in_fn <- 1; fn_scope_d <- 0; max_slot <- 0;
+                ss(st, 144, 0);
+            }
+            i <- i + 1; $continue;
+        }
+        $if (pay == VBF_START) {
+            $if (in_fn == 1) { fn_scope_d <- fn_scope_d + 1; }
+            i <- i + 1; $continue;
+        }
+        $if (pay == VBF_END) {
+            $if (in_fn == 1) {
+                fn_scope_d <- fn_scope_d - 1;
+                $if (fn_scope_d == 0) {
+                    $var: int64 fsz <- ((max_slot + 2) * 8 + 15) & (0 - 16);
+                    store_u32(st + OFF_CODE_BUF + fpatch, fsz as uint32);
+                    $var: int64 lpc <- sg(st, 144);
+                    $var: int64 li <- 0;
+                    $while (li < lpc) {
+                        $var: ptr lp <- st + 0x90000 + li * 16;
+                        patch_rel32(st, load_i64(lp + 0), load_i64(st + 0xD4000 + load_i64(lp + 8) * 8));
+                        li <- li + 1;
+                    }
+                    in_fn <- 0;
+                }
+            }
+            i <- i + 1; $continue;
+        }
+        $if (msb != 0x20 || ((sub >&s 8) & 0xFFFF) != 2) { i <- i + 1; $continue; }
+
+        $var: int64 vop <- sub & 0xFF;
+        $if (vop == 1) {
+            $var: int64 ai <- 0;
+            $var: int64 fstk <- 0;
+            $if (pay > 6) { fstk <- pay - 6; }
+            $while (ai < pay) {
+                $if (ai >= fstk) { emit_spill_arg(st, 0 - (ai + 1) * 8, ai - fstk); }
+                $else {
+                    # an argument on the stack: the first of them lies at rbp + 16, the next ones above it
+                    emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x85); emit_u32(st, 16 + (fstk - 1 - ai) * 8);
+                    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x85); emit_u32(st, 0 - (ai + 1) * 8);
+                }
+                $if (ai + 1 > max_slot) { max_slot <- ai + 1; }
+                ai <- ai + 1;
+            }
+        } $else $if (vop == 2) {
+            emit_u8(st, 0x48); emit_u8(st, 0xB8); emit_u64(st, load_i64(st + OFF_CONST_POOL + pay * 8));
+        } $else $if (vop == 3) {
+            emit_u8(st, 0x48); emit_u8(st, 0xB8);
+            $var: int64 spc <- sg(st, 152);
+            store_i64(st + OFF_STR_PATCH + spc * 16, sg(st, 72));
+            store_i64(st + OFF_STR_PATCH + spc * 16 + 8, pay);
+            ss(st, 152, spc + 1);
+            emit_u64(st, 0);
+        } $else $if (vop == 4) {
+            $if (pay + 1 > max_slot) { max_slot <- pay + 1; }
+            emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x85); emit_u32(st, 0 - (pay + 1) * 8);
+        } $else $if (vop == 5) {
+            $if (pay + 1 > max_slot) { max_slot <- pay + 1; }
+            emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x85); emit_u32(st, 0 - (pay + 1) * 8);
+        } $else $if (vop == 6) {
+            $if (pay + 1 > max_slot) { max_slot <- pay + 1; }
+            emit_u8(st, 0x48); emit_u8(st, 0x8D); emit_u8(st, 0x85); emit_u32(st, 0 - (pay + 1) * 8);
+        } $else $if (vop == 7) { emit_u8(st, 0x50);
+        } $else $if (vop == 9) { emit_u8(st, 0x5B);
+        } $else $if (vop == 10) { emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC1); emit_u8(st, 0x58);
+        } $else $if (vop == 11) {
+            $if (pay == 45) { emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xD8); }
+            $else $if (pay == 126) { emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xD0); }
+            $else { emit_u8(st, 0x48); emit_u8(st, 0x85); emit_u8(st, 0xC0); emit_u8(st, 0x0F); emit_u8(st, 0x94); emit_u8(st, 0xC0); emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xB6); emit_u8(st, 0xC0); }
+        } $else $if (vop == 12) {
+            lower_vop_arith(st, pay & 0xFF, (pay >&s 8) & 0xFF, (pay >&s 16) & 1);
+        } $else $if (vop == 13) {
+            $var: int64 cw <- pay & 0xFF; $var: int64 cs <- (pay >&s 8) & 1;
+            $if (cw == 8) { $if (cs == 1) { emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xBE); emit_u8(st, 0xC0); } $else { emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xB6); emit_u8(st, 0xC0); } }
+            $else $if (cw == 16) { $if (cs == 1) { emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xBF); emit_u8(st, 0xC0); } $else { emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xB7); emit_u8(st, 0xC0); } }
+            $else $if (cw == 32) { $if (cs == 1) { emit_u8(st, 0x48); emit_u8(st, 0x63); emit_u8(st, 0xC0); } $else { emit_u8(st, 0x89); emit_u8(st, 0xC0); } }
+        } $else $if (vop == 14) {
+            $if (pay == 8) { emit_u8(st, 0x0F); emit_u8(st, 0xB6); emit_u8(st, 0x00); }
+            $else $if (pay == 32) { emit_u8(st, 0x8B); emit_u8(st, 0x00); }
+            $else { emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x00); }
+        } $else $if (vop == 15) {
+            emit_u8(st, 0x5B);
+            $if (pay == 8) { emit_u8(st, 0x88); emit_u8(st, 0x03); }
+            $else $if (pay == 32) { emit_u8(st, 0x89); emit_u8(st, 0x03); }
+            $else { emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x03); }
+        } $else $if (vop == 16) {
+            emit_u8(st, 0x48); emit_u8(st, 0x05); emit_u32(st, pay);
+        } $else $if (vop == 17) {
+            $var: int64 argc <- (pay >&s 16) & 0xFF;
+            $var: int64 uid <- pay & 0xFFFF;
+            $var: int64 j <- argc;
+            $var: int64 nstk <- 0;
+            $if (argc > 6) { nstk <- argc - 6; }
+            $while (j > nstk) { j <- j - 1; emit_pop_arg(st, j - nstk); }
+            emit_u8(st, 0xE8);
+            $var: int64 cp_i <- sg(st, 136);
+            store_i64(st + OFF_CALL_PATCH + cp_i * 16, sg(st, 72));
+            store_i64(st + OFF_CALL_PATCH + cp_i * 16 + 8, uid);
+            ss(st, 136, cp_i + 1);
+            emit_u32(st, 0);
+            $if (nstk > 0) { emit_u8(st, 0x48); emit_u8(st, 0x81); emit_u8(st, 0xC4); emit_u32(st, nstk * 8); }
+        } $else $if (vop == 30) {
+            emit_u8(st, 0x48); emit_u8(st, 0x8D); emit_u8(st, 0x05);
+            $var: int64 fa_i <- sg(st, 136);
+            store_i64(st + OFF_CALL_PATCH + fa_i * 16, sg(st, 72));
+            store_i64(st + OFF_CALL_PATCH + fa_i * 16 + 8, pay);
+            ss(st, 136, fa_i + 1);
+            emit_u32(st, 0);
+        } $else $if (vop == 31) {
+            $var: int64 pj <- pay;
+            $while (pj > 0) { pj <- pj - 1; emit_pop_arg(st, pj); }
+            emit_u8(st, 0x41); emit_u8(st, 0x5B);
+            emit_u8(st, 0x41); emit_u8(st, 0xFF); emit_u8(st, 0xD3);
+        } $else $if (vop == 18) { lower_vop_syscall(st, pay);
+        } $else $if (vop == 19) { emit_u8(st, 0xC9); emit_u8(st, 0xC3);
+        } $else $if (vop == 20) { store_i64(st + 0xD4000 + pay * 8, sg(st, 72));
+        } $else $if (vop == 21) {
+            emit_u8(st, 0xE9);
+            $var: int64 lpc <- sg(st, 144);
+            store_i64(st + 0x90000 + lpc * 16, sg(st, 72));
+            store_i64(st + 0x90000 + lpc * 16 + 8, pay);
+            ss(st, 144, lpc + 1); emit_u32(st, 0);
+        } $else $if (vop == 22 || vop == 23) {
+            emit_u8(st, 0x48); emit_u8(st, 0x85); emit_u8(st, 0xC0);
+            emit_u8(st, 0x0F); $if (vop == 22) { emit_u8(st, 0x84); } $else { emit_u8(st, 0x85); }
+            $var: int64 lpc <- sg(st, 144);
+            store_i64(st + 0x90000 + lpc * 16, sg(st, 72));
+            store_i64(st + 0x90000 + lpc * 16 + 8, pay);
+            ss(st, 144, lpc + 1); emit_u32(st, 0);
+        } $else {
+            lower_vop_list(st, vop);
+        }
+        i <- i + 1;
+    }
+
+    // Resolve all calls by fn_uid & .rodata strings
+    $var: int64 cpc_end <- sg(st, 136);
+    $var: int64 k <- 0;
+    $while (k < cpc_end) {
+        $var: ptr cp <- st + OFF_CALL_PATCH + k * 16;
+        $var: int64 tgt <- load_i64(st + OFF_FN_ADDR + load_i64(cp + 8) * 8);
+        patch_rel32(st, load_i64(cp + 0), tgt);
+        k <- k + 1;
+    }
+    $var: int64 spc <- sg(st, 152);
+    $var: int64 cpos <- sg(st, 72);
+    k <- 0;
+    $while (k < spc) {
+        $var: ptr sp <- st + OFF_STR_PATCH + k * 16;
+        store_i64(st + OFF_CODE_BUF + load_i64(sp + 0), bsd_rodata_vaddr(cpos) + load_i64(sp + 8));
+        k <- k + 1;
+    }
+}
+
+// --- VBF1 / DCV1 & ELF64 Writers / Loaders ---
+$fn: write_vbf_file(ptr st, int64 is_dcv) -> void {
+    $var: ptr hdr <- st + 0xA3000;
+    $if (is_dcv == 1) { store_u8(hdr + 0, 68); store_u8(hdr + 1, 67); store_u8(hdr + 2, 86); store_u8(hdr + 3, 49); }
+    $else { store_u8(hdr + 0, 86); store_u8(hdr + 1, 66); store_u8(hdr + 2, 70); store_u8(hdr + 3, 49); }
+    store_u32(hdr + 4, 1 as uint32);
+    store_i64(hdr + 8, sg(st, 56));
+    store_i64(hdr + 16, sg(st, 64));
+    store_i64(hdr + 24, sg(st, 272));
+    store_i64(hdr + 32, sg(st, 80));
+    store_i64(hdr + 40, sg(st, 280));
+
+    $var: int64 fd <- $sys_open(sg(st, 24), 0x241, 0x1A4);
+    $if (fd < 0) { die_msg(st, "[ERR_BOOT_006] vbf\n", 19); }
+    $sys_write(fd, hdr, 48);
+    $if (sg(st, 56) > 0) { $sys_write(fd, st + OFF_VBF_BUF, sg(st, 56) * 8); }
+    $if (sg(st, 64) > 0) { $sys_write(fd, st + OFF_SCOP_BUF, sg(st, 64) * 24); }
+    $if (sg(st, 272) > 0) { $sys_write(fd, st + OFF_CONST_POOL, sg(st, 272) * 8); }
+    $if (sg(st, 80) > 0) { $sys_write(fd, st + OFF_RODATA_BUF, sg(st, 80)); }
+    $sys_close(fd);
+}
+
+$fn: load_vbf_file(ptr st, ptr path) -> void {
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) { die_msg(st, "[ERR_BOOT_006] vbf_in\n", 22); }
+    $var: ptr hdr <- st + 0xA3000;
+    $sys_read(fd, hdr, 48);
+    ss(st, 56, load_i64(hdr + 8));
+    ss(st, 64, load_i64(hdr + 16));
+    ss(st, 272, load_i64(hdr + 24));
+    ss(st, 80, load_i64(hdr + 32));
+    ss(st, 280, load_i64(hdr + 40));
+    $if (sg(st, 56) > 0) { $sys_read(fd, st + OFF_VBF_BUF, sg(st, 56) * 8); }
+    $if (sg(st, 64) > 0) { $sys_read(fd, st + OFF_SCOP_BUF, sg(st, 64) * 24); }
+    $if (sg(st, 272) > 0) { $sys_read(fd, st + OFF_CONST_POOL, sg(st, 272) * 8); }
+    $if (sg(st, 80) > 0) { $sys_read(fd, st + OFF_RODATA_BUF, sg(st, 80)); }
+    $sys_close(fd);
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr st <- $sys_mmap(ARENA_SIZE);
+    $var: int64 i <- 1;
+    $while (i < argc) {
+        $var: ptr arg <- load_i64(argv + i * 8);
+        $if (str_eq(arg, "-o") == 1) {
+            i <- i + 1; ss(st, 24, load_i64(argv + i * 8));
+        } $else $if (str_eq(arg, "--cpu=v1") == 1) {
+            ss(st, 328, 1);
+        } $else $if (str_eq(arg, "--cpu=v2") == 1) {
+            ss(st, 328, 2);
+        } $else $if (str_eq(arg, "--cpu=v3") == 1) {
+            ss(st, 328, 3);
+        } $else $if (str_eq(arg, "--cpu=v4") == 1) {
+            ss(st, 328, 4);
+        } $else $if (str_eq(arg, "--cpu=v4x") == 1) {
+            ss(st, 328, 5);
+        } $else $if (str_eq(arg, "--emit-vbf") == 1) {
+            ss(st, 224, OutMode::EmitVbf as int64);
+            i <- i + 1; ss(st, 24, load_i64(argv + i * 8));
+        } $else $if (str_eq(arg, "--emit-dcvbf") == 1) {
+            ss(st, 224, OutMode::EmitDcv as int64);
+            i <- i + 1; ss(st, 24, load_i64(argv + i * 8));
+        } $else $if (str_eq(arg, "--from-vbf") == 1) {
+            ss(st, 224, OutMode::FromVbf as int64);
+            i <- i + 1; ss(st, 16, load_i64(argv + i * 8));
+        } $else {
+            ss(st, 16, arg);
+        }
+        i <- i + 1;
+    }
+    $if (sg(st, 16) == 0 || sg(st, 24) == 0) { die_msg(st, "[ERR_BOOT_006] usage\n", 21); }
+
+    $var: int64 m <- sg(st, 224);
+    $if (m == (OutMode::FromVbf as int64)) {
+        load_vbf_file(st, sg(st, 16));
+        verify_vbf_stream(st);
+        lower_vbf_to_x86(st);
+        write_elf64(st);
+        $ret 0;
+    }
+
+    parse_file_vbf(st, sg(st, 16));
+    check_fn_addrs(st);
+    verify_vbf_stream(st);
+    $if (m == (OutMode::EmitVbf as int64)) { write_vbf_file(st, 0); }
+    $else $if (m == (OutMode::EmitDcv as int64)) { write_vbf_file(st, 1); }
+    $else {
+        lower_vbf_to_x86(st);
+        write_elf64(st);
+    }
+    $ret 0;
+}

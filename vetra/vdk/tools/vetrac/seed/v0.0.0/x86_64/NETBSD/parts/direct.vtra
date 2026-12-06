@@ -1,0 +1,701 @@
+# --- x86-64 Machine Code Emitter ---
+$fn: emit_u8(ptr st, int64 b) -> void {
+    $var: int64 pos <- sg(st, 72);
+    store_u8(st + 0xE00000 + pos, b & 255);
+    ss(st, 72, pos + 1);
+}
+
+$fn: emit_u32(ptr st, int64 v) -> void {
+    emit_u8(st, v);
+    emit_u8(st, v >&s 8);
+    emit_u8(st, v >&s 16);
+    emit_u8(st, v >&s 24);
+}
+
+$fn: emit_u64(ptr st, int64 v) -> void {
+    emit_u32(st, v);
+    emit_u32(st, v >&s 32);
+}
+
+$fn: patch_rel32(ptr st, int64 patch_off, int64 target_off) -> void {
+    $var: int64 rel <- target_off - patch_off - 4;
+    $var: ptr p <- st + 0xE00000 + patch_off;
+    store_u8(p + 0, rel & 255);
+    store_u8(p + 1, (rel >&s 8) & 255);
+    store_u8(p + 2, (rel >&s 16) & 255);
+    store_u8(p + 3, (rel >&s 24) & 255);
+}
+
+$fn: emit_load_rbp(ptr st, int64 off) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x85); emit_u32(st, off);
+}
+
+$fn: emit_store_rbp(ptr st, int64 off) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x85); emit_u32(st, off);
+}
+
+$fn: emit_lea_rbp(ptr st, int64 off) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x8D); emit_u8(st, 0x85); emit_u32(st, off);
+}
+
+$fn: emit_spill_arg(ptr st, int64 rbp_off, int64 idx) -> void {
+    $if (idx == 0) { emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xBD); emit_u32(st, rbp_off); $ret; }
+    $if (idx == 1) { emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xB5); emit_u32(st, rbp_off); $ret; }
+    $if (idx == 2) { emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x95); emit_u32(st, rbp_off); $ret; }
+    $if (idx == 3) { emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x8D); emit_u32(st, rbp_off); $ret; }
+    $if (idx == 4) { emit_u8(st, 0x4C); emit_u8(st, 0x89); emit_u8(st, 0x85); emit_u32(st, rbp_off); $ret; }
+    emit_u8(st, 0x4C); emit_u8(st, 0x89); emit_u8(st, 0x8D); emit_u32(st, rbp_off);
+}
+
+$fn: emit_pop_arg(ptr st, int64 idx) -> void {
+    $if (idx == 0) { emit_u8(st, 0x5F); $ret; }
+    $if (idx == 1) { emit_u8(st, 0x5E); $ret; }
+    $if (idx == 2) { emit_u8(st, 0x5A); $ret; }
+    $if (idx == 3) { emit_u8(st, 0x59); $ret; }
+    $if (idx == 4) { emit_u8(st, 0x41); emit_u8(st, 0x58); $ret; }
+    emit_u8(st, 0x41); emit_u8(st, 0x59);
+}
+
+$fn: emit_cmp_setcc(ptr st, int64 cc) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x39); emit_u8(st, 0xC8);
+    emit_u8(st, 0x0F); emit_u8(st, cc);   emit_u8(st, 0xC0);
+    emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xB6); emit_u8(st, 0xC0);
+}
+
+$fn: emit_rot(ptr st, int64 is_right, int64 w) -> void {
+    $if (w == 8) {
+        emit_u8(st, 0xD2);
+        $if (is_right == 1) { emit_u8(st, 0xC8); } $else { emit_u8(st, 0xC0); }
+        emit_u8(st, 0x0F); emit_u8(st, 0xB6); emit_u8(st, 0xC0);
+        $ret;
+    }
+    $if (w == 16) {
+        emit_u8(st, 0x66); emit_u8(st, 0xD3);
+        $if (is_right == 1) { emit_u8(st, 0xC8); } $else { emit_u8(st, 0xC0); }
+        emit_u8(st, 0x0F); emit_u8(st, 0xB7); emit_u8(st, 0xC0);
+        $ret;
+    }
+    $if (w == 32) {
+        emit_u8(st, 0xD3);
+        $if (is_right == 1) { emit_u8(st, 0xC8); } $else { emit_u8(st, 0xC0); }
+        $ret;
+    }
+    emit_u8(st, 0x48); emit_u8(st, 0xD3);
+    $if (is_right == 1) { emit_u8(st, 0xC8); } $else { emit_u8(st, 0xC0); }
+}
+
+$fn: emit_intrin(ptr st, int64 iid, int64 args) -> void {
+    $if (iid == 1) {
+        $var: ptr nm <- intern_ptr(st, ast_get(st, args, 8));
+        $var: int64 li <- find_local(st, nm);
+        $if (li < 0) { die_at(st, "[ERR_BOOT_004] addr_of\n", 23); }
+        emit_lea_rbp(st, load_i64(st + 0x30000 + li * 96 + 64));
+        ss(st, 168, 64); ss(st, 176, 0);
+        $ret;
+    }
+    $if (iid == 2) {
+        gen_expr(st, args);
+        emit_u8(st, 0x0F); emit_u8(st, 0xB6); emit_u8(st, 0x00);
+        ss(st, 168, 8); ss(st, 176, 0);
+        $ret;
+    }
+    $if (iid == 3) {
+        gen_expr(st, args);
+        emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x00);
+        ss(st, 168, 64); ss(st, 176, 1);
+        $ret;
+    }
+    $if (iid >= 10) { intrin_generic_gen(st, iid, args); $ret; }
+    $var: int64 a0 <- args;
+    $var: int64 a1 <- ast_get(st, a0, 40);
+    $if (iid == 4) {
+        $var: int64 a2 <- ast_get(st, a1, 40);
+        gen_expr(st, a0); emit_u8(st, 0x50);
+        gen_expr(st, a1); emit_u8(st, 0x50);
+        gen_expr(st, a2);
+        bsd_emit_sys_open(st);
+        ss(st, 168, 64); ss(st, 176, 1);
+        $ret;
+    }
+    $if (iid == 5 || iid == 6) {
+        $var: int64 a2 <- ast_get(st, a1, 40);
+        gen_expr(st, a0); emit_u8(st, 0x50);
+        gen_expr(st, a1); emit_u8(st, 0x50);
+        gen_expr(st, a2);
+        $if (iid == 5) { bsd_emit_sys_rw(st, 0); } $else { bsd_emit_sys_rw(st, 1); }
+        ss(st, 168, 64); ss(st, 176, 1);
+        $ret;
+    }
+    $if (iid == 7) {
+        gen_expr(st, a0);
+        bsd_emit_sys_close(st);
+        ss(st, 168, 64); ss(st, 176, 1);
+        $ret;
+    }
+    $if (iid == 8) {
+        gen_expr(st, a0);
+        bsd_emit_sys_mmap(st);
+        ss(st, 168, 64); ss(st, 176, 0);
+        $ret;
+    }
+    gen_expr(st, a0); emit_u8(st, 0x50);
+    gen_expr(st, a1);
+    bsd_emit_sys_fchmod(st);
+    ss(st, 168, 64); ss(st, 176, 1);
+}
+
+$fn: gen_expr(ptr st, int64 idx) -> void {
+    $var: int64 k <- ast_get(st, idx, 0);
+    $if (k == 30) {
+        emit_u8(st, 0x48); emit_u8(st, 0xB8); emit_u64(st, ast_get(st, idx, 8));
+        ss(st, 168, 64); ss(st, 176, 1);
+        $if (ast_get(st, idx, 16) == 2) { ss(st, 176, 2); }
+        $ret;
+    }
+    $if (k == 31) {
+        emit_u8(st, 0x48); emit_u8(st, 0xB8);
+        add_str_patch(st, sg(st, 72), ast_get(st, idx, 8));
+        emit_u64(st, 0);
+        ss(st, 168, 64); ss(st, 176, 0);
+        $ret;
+    }
+    $if (k == 32) {
+        $if (ast_get(st, idx, 8) == 1) { emit_u8(st, 0xB8); emit_u32(st, 1); }
+        $else { emit_u8(st, 0x31); emit_u8(st, 0xC0); }
+        ss(st, 168, 8); ss(st, 176, 0);
+        $ret;
+    }
+    $if (k == 33) {
+        $var: ptr nm <- intern_ptr(st, ast_get(st, idx, 8));
+        $var: int64 li <- find_local(st, nm);
+        $if (li < 0) { die_at(st, "[ERR_BOOT_004] local\n", 21); }
+        $var: ptr lp <- st + 0x30000 + li * 96;
+        emit_load_rbp(st, load_i64(lp + 64));
+        ss(st, 168, load_i64(lp + 72));
+        ss(st, 176, load_i64(lp + 80));
+        $ret;
+    }
+    $if (k == 34) {
+        $var: ptr onm <- intern_ptr(st, ast_get(st, idx, 8));
+        $var: ptr fnm <- intern_ptr(st, ast_get(st, idx, 16));
+        $var: int64 li <- find_local(st, onm);
+        $if (li < 0) { die_at(st, "[ERR_BOOT_004] obj\n", 19); }
+        $var: ptr lp <- st + 0x30000 + li * 96;
+        $var: int64 rbp_off <- load_i64(lp + 64);
+        $var: int64 st_idx <- load_i64(lp + 88);
+        $if (str_eq(onm, "$cslf") == 1) { emit_load_rbp(st, rbp_off); }
+        $else { emit_lea_rbp(st, rbp_off); }
+        $var: int64 foff <- find_field(st, st_idx, fnm);
+        $if (foff < 0) { die_at(st, "[ERR_BOOT_004] field\n", 21); }
+        emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x80); emit_u32(st, foff);
+        ss(st, 168, 64); ss(st, 176, 1);
+        $if (find_field_d(st, st_idx, fnm) == 1) { ss(st, 176, 2); }
+        $ret;
+    }
+    $if (k == 40) {
+        emit_u8(st, 0x48); emit_u8(st, 0x8D); emit_u8(st, 0x05);
+        add_call_patch(st, sg(st, 72), intern_ptr(st, ast_get(st, idx, 8)));
+        emit_u32(st, 0);
+        ss(st, 168, 64); ss(st, 176, 1);
+        $ret;
+    }
+    $if (k == 41) {
+        $var: int64 fa <- ast_get(st, idx, 8);
+        gen_expr(st, fa);
+        emit_u8(st, 0x50);
+        $var: int64 argc <- 0;
+        $var: int64 a <- ast_get(st, fa, 40);
+        $while (a != -1) {
+            gen_expr(st, a);
+            emit_u8(st, 0x50);
+            argc <- argc + 1;
+            a <- ast_get(st, a, 40);
+        }
+        $var: int64 j <- argc;
+        $while (j > 0) {
+            j <- j - 1;
+            emit_pop_arg(st, j);
+        }
+        emit_u8(st, 0x41); emit_u8(st, 0x5B);
+        emit_u8(st, 0x41); emit_u8(st, 0xFF); emit_u8(st, 0xD3);
+        ss(st, 168, 64); ss(st, 176, 1);
+        $if (ast_get(st, idx, 16) == 1) { ss(st, 176, 2); }
+        $ret;
+    }
+    $if (k == 35) {
+        $var: int64 argc <- 0;
+        $var: int64 csig <- dfn_find(st, intern_ptr(st, ast_get(st, idx, 8)));
+        $var: int64 a <- ast_get(st, idx, 16);
+        $while (a != -1) {
+            gen_expr(st, a);
+            f_coerce_arg(st, csig, argc);
+            emit_u8(st, 0x50);
+            argc <- argc + 1;
+            a <- ast_get(st, a, 40);
+        }
+        $var: int64 j <- argc;
+        $while (j > 0) {
+            j <- j - 1;
+            emit_pop_arg(st, j);
+        }
+        emit_u8(st, 0xE8);
+        add_call_patch(st, sg(st, 72), intern_ptr(st, ast_get(st, idx, 8)));
+        emit_u32(st, 0);
+        ss(st, 168, 64); ss(st, 176, 1);
+        $if ((csig & 1) == 1) { ss(st, 176, 2); }
+        $ret;
+    }
+    $if (k == 36) {
+        $var: ptr onm <- intern_ptr(st, ast_get(st, idx, 8));
+        $var: ptr mnm <- intern_ptr(st, ast_get(st, idx, 16));
+        $var: int64 li <- find_local(st, onm);
+        $if (li < 0) { die_at(st, "[ERR_BOOT_004] mobj\n", 20); }
+        $var: ptr lp <- st + 0x30000 + li * 96;
+        $var: int64 rbp_off <- load_i64(lp + 64);
+        $var: int64 st_idx <- load_i64(lp + 88);
+        emit_lea_rbp(st, rbp_off);
+        emit_u8(st, 0x50);
+        $var: int64 argc <- 1;
+        $var: int64 a <- ast_get(st, idx, 24);
+        $while (a != -1) {
+            gen_expr(st, a);
+            emit_u8(st, 0x50);
+            argc <- argc + 1;
+            a <- ast_get(st, a, 40);
+        }
+        $var: int64 j <- argc;
+        $while (j > 0) {
+            j <- j - 1;
+            emit_pop_arg(st, j);
+        }
+        mangle_method(st, st + 0x20000 + st_idx * 80, mnm);
+        emit_u8(st, 0xE8);
+        add_call_patch(st, sg(st, 72), tmp_buf(st));
+        emit_u32(st, 0);
+        ss(st, 168, 64); ss(st, 176, 1);
+        $ret;
+    }
+    $if (k == 39) {
+        emit_intrin(st, ast_get(st, idx, 8), ast_get(st, idx, 16));
+        $ret;
+    }
+    $if (k == 37) {
+        $var: int64 op <- ast_get(st, idx, 8);
+        gen_expr(st, ast_get(st, idx, 16));
+        $if (sg(st, 176) == 2) { f_unary(st, op); $ret; }
+        $if (op == 45) { emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xD8); $ret; }
+        $if (op == 126) { emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xD0); $ret; }
+        emit_u8(st, 0x48); emit_u8(st, 0x85); emit_u8(st, 0xC0);
+        emit_u8(st, 0x0F); emit_u8(st, 0x94); emit_u8(st, 0xC0);
+        emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xB6); emit_u8(st, 0xC0);
+        $ret;
+    }
+
+    # Binary op (k == 38)
+    $var: int64 op <- ast_get(st, idx, 8);
+    $var: int64 lhs <- ast_get(st, idx, 16);
+    $var: int64 rhs <- ast_get(st, idx, 24);
+    $if (op == 134) {
+        gen_expr(st, lhs);
+        emit_u8(st, 0x48); emit_u8(st, 0x85); emit_u8(st, 0xC0);
+        emit_u8(st, 0x0F); emit_u8(st, 0x84);
+        $var: int64 p_f <- sg(st, 72); emit_u32(st, 0);
+        gen_expr(st, rhs);
+        emit_u8(st, 0x48); emit_u8(st, 0x85); emit_u8(st, 0xC0);
+        emit_u8(st, 0x0F); emit_u8(st, 0x95); emit_u8(st, 0xC0);
+        emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xB6); emit_u8(st, 0xC0);
+        emit_u8(st, 0xE9);
+        $var: int64 p_e <- sg(st, 72); emit_u32(st, 0);
+        patch_rel32(st, p_f, sg(st, 72));
+        emit_u8(st, 0x31); emit_u8(st, 0xC0);
+        patch_rel32(st, p_e, sg(st, 72));
+        ss(st, 168, 8); ss(st, 176, 0);
+        $ret;
+    }
+    $if (op == 135) {
+        gen_expr(st, lhs);
+        emit_u8(st, 0x48); emit_u8(st, 0x85); emit_u8(st, 0xC0);
+        emit_u8(st, 0x0F); emit_u8(st, 0x85);
+        $var: int64 p_t <- sg(st, 72); emit_u32(st, 0);
+        gen_expr(st, rhs);
+        emit_u8(st, 0x48); emit_u8(st, 0x85); emit_u8(st, 0xC0);
+        emit_u8(st, 0x0F); emit_u8(st, 0x95); emit_u8(st, 0xC0);
+        emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xB6); emit_u8(st, 0xC0);
+        emit_u8(st, 0xE9);
+        $var: int64 p_e <- sg(st, 72); emit_u32(st, 0);
+        patch_rel32(st, p_t, sg(st, 72));
+        emit_u8(st, 0xB8); emit_u32(st, 1);
+        patch_rel32(st, p_e, sg(st, 72));
+        ss(st, 168, 8); ss(st, 176, 0);
+        $ret;
+    }
+
+    gen_expr(st, lhs);
+    $var: int64 lw <- sg(st, 168);
+    $var: int64 ls <- sg(st, 176);
+    emit_u8(st, 0x50);
+    gen_expr(st, rhs);
+    $if (ls == 2 || sg(st, 176) == 2) { f_binary(st, op, ls, sg(st, 176)); $ret; }
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC1);
+    emit_u8(st, 0x58);
+
+    $if (op == 43) { emit_u8(st, 0x48); emit_u8(st, 0x01); emit_u8(st, 0xC8); ss(st, 168, lw); ss(st, 176, ls); $ret; }
+    $if (op == 45) { emit_u8(st, 0x48); emit_u8(st, 0x29); emit_u8(st, 0xC8); ss(st, 168, lw); ss(st, 176, ls); $ret; }
+    $if (op == 42) { emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xAF); emit_u8(st, 0xC1); ss(st, 168, lw); ss(st, 176, ls); $ret; }
+    $if (op == 47 || op == 140) {
+        emit_u8(st, 0x48); emit_u8(st, 0x99);
+        emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xF9);
+        ss(st, 168, lw); ss(st, 176, ls);
+        $ret;
+    }
+    $if (op == 37) {
+        emit_u8(st, 0x48); emit_u8(st, 0x99);
+        emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xF9);
+        emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xD0);
+        ss(st, 168, lw); ss(st, 176, ls);
+        $ret;
+    }
+    $if (op == 38) { emit_u8(st, 0x48); emit_u8(st, 0x21); emit_u8(st, 0xC8); ss(st, 168, lw); ss(st, 176, ls); $ret; }
+    $if (op == 124) { emit_u8(st, 0x48); emit_u8(st, 0x09); emit_u8(st, 0xC8); ss(st, 168, lw); ss(st, 176, ls); $ret; }
+    $if (op == 94) { emit_u8(st, 0x48); emit_u8(st, 0x31); emit_u8(st, 0xC8); ss(st, 168, lw); ss(st, 176, ls); $ret; }
+    $if (op == 136) { emit_u8(st, 0x48); emit_u8(st, 0xD3); emit_u8(st, 0xE0); ss(st, 168, lw); ss(st, 176, ls); $ret; }
+    $if (op == 137) {
+        emit_u8(st, 0x48); emit_u8(st, 0xD3);
+        $if (ls == 1) { emit_u8(st, 0xF8); } $else { emit_u8(st, 0xE8); }
+        ss(st, 168, lw); ss(st, 176, ls);
+        $ret;
+    }
+    $if (op == 138) { emit_rot(st, 0, lw); ss(st, 168, lw); ss(st, 176, ls); $ret; }
+    $if (op == 139) { emit_rot(st, 1, lw); ss(st, 168, lw); ss(st, 176, ls); $ret; }
+
+    $if (op == 130) { emit_cmp_setcc(st, 0x94); }
+    $else $if (op == 131) { emit_cmp_setcc(st, 0x95); }
+    $else $if (op == 60) { emit_cmp_setcc(st, 0x9C); }
+    $else $if (op == 132) { emit_cmp_setcc(st, 0x9E); }
+    $else $if (op == 62) { emit_cmp_setcc(st, 0x9F); }
+    $else { emit_cmp_setcc(st, 0x9D); }
+    ss(st, 168, 8); ss(st, 176, 0);
+}
+
+# --- Loop & Statement Codegen ---
+$fn: push_loop(ptr st, int64 cont_off) -> void {
+    $var: int64 d <- sg(st, 208);
+    store_i64(st + 0xA0000 + d * 8, cont_off);
+    store_i64(st + 0xA0080 + d * 8, 0);
+    store_i64(st + 0xA0100 + d * 8, 0);
+    ss(st, 208, d + 1);
+}
+
+$fn: pop_loop_patch(ptr st, int64 brk_t, int64 cont_t) -> void {
+    $var: int64 d <- sg(st, 208) - 1;
+    ss(st, 208, d);
+    $var: int64 bc <- load_i64(st + 0xA0080 + d * 8);
+    $var: int64 i <- 0;
+    $while (i < bc) {
+        patch_rel32(st, load_i64(st + 0xA1000 + d * 256 + i * 8), brk_t);
+        i <- i + 1;
+    }
+    $if (cont_t >= 0) {
+        $var: int64 cc <- load_i64(st + 0xA0100 + d * 8);
+        i <- 0;
+        $while (i < cc) {
+            patch_rel32(st, load_i64(st + 0xA2000 + d * 256 + i * 8), cont_t);
+            i <- i + 1;
+        }
+    }
+}
+
+$fn: gen_block(ptr st, int64 blk) -> void {
+    $var: int64 s <- ast_get(st, blk, 8);
+    $while (s != -1) {
+        gen_stmt(st, s);
+        s <- ast_get(st, s, 40);
+    }
+}
+
+$fn: gen_stmt(ptr st, int64 idx) -> void {
+    $var: int64 k <- ast_get(st, idx, 0);
+    $if (k == 5) { gen_block(st, idx); $ret; }
+    $if (k == 6) {
+        $var: ptr nm <- intern_ptr(st, ast_get(st, idx, 8));
+        $var: int64 meta <- ast_get(st, idx, 16);
+        $var: int64 w <- meta & 255;
+        $var: int64 s <- (meta >&s 8) & 3;
+        $var: int64 st_idx <- (meta >&s 16) - 1;
+        $var: int64 slots <- 1;
+        $if (st_idx >= 0) {
+            slots <- load_i64(st + 0x20000 + st_idx * 80 + 64);
+            $if (slots <= 0) { slots <- 1; }
+        }
+        ss(st, 200, st_idx);
+        $var: int64 rbp_off <- add_local(st, nm, slots, w, s);
+        $var: int64 init <- ast_get(st, idx, 24);
+        $if (init != -1) {
+            gen_expr(st, init);
+            f_coerce(st, s == 2);
+            emit_store_rbp(st, rbp_off);
+        }
+        $ret;
+    }
+    $if (k == 7) {
+        gen_expr(st, ast_get(st, idx, 16));
+        $var: ptr nm <- intern_ptr(st, ast_get(st, idx, 8));
+        $var: int64 li <- find_local(st, nm);
+        $if (li < 0) { die_at(st, "[ERR_BOOT_004] assign\n", 22); }
+        f_coerce(st, load_i64(st + 0x30000 + li * 96 + 80) == 2);
+        emit_store_rbp(st, load_i64(st + 0x30000 + li * 96 + 64));
+        $ret;
+    }
+    $if (k == 8) {
+        gen_expr(st, ast_get(st, idx, 24));
+        $var: ptr onm <- intern_ptr(st, ast_get(st, idx, 8));
+        $var: ptr fnm <- intern_ptr(st, ast_get(st, idx, 16));
+        $var: int64 li <- find_local(st, onm);
+        $if (li < 0) { die_at(st, "[ERR_BOOT_004] fassign\n", 23); }
+        $var: ptr lp <- st + 0x30000 + li * 96;
+        $var: int64 rbp_off <- load_i64(lp + 64);
+        $var: int64 st_idx <- load_i64(lp + 88);
+        f_coerce(st, find_field_d(st, st_idx, fnm));
+        emit_u8(st, 0x50);
+        $if (str_eq(onm, "$cslf") == 1) { emit_load_rbp(st, rbp_off); }
+        $else { emit_lea_rbp(st, rbp_off); }
+        $var: int64 foff <- find_field(st, st_idx, fnm);
+        $if (foff < 0) { die_at(st, "[ERR_BOOT_004] foff\n", 20); }
+        emit_u8(st, 0x5B);
+        emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x98); emit_u32(st, foff);
+        $ret;
+    }
+    $if (k == 9) {
+        $var: int64 e <- ast_get(st, idx, 8);
+        $if (e != -1) { gen_expr(st, e); f_coerce(st, sg(st, 336)); }
+        emit_u8(st, 0xC9); emit_u8(st, 0xC3);
+        $ret;
+    }
+    $if (k == 10) {
+        gen_expr(st, ast_get(st, idx, 8));
+        emit_u8(st, 0x48); emit_u8(st, 0x85); emit_u8(st, 0xC0);
+        emit_u8(st, 0x0F); emit_u8(st, 0x84);
+        $var: int64 p_j <- sg(st, 72); emit_u32(st, 0);
+        gen_stmt(st, ast_get(st, idx, 16));
+        $var: int64 eb <- ast_get(st, idx, 24);
+        $if (eb == -1) {
+            patch_rel32(st, p_j, sg(st, 72));
+            $ret;
+        }
+        emit_u8(st, 0xE9);
+        $var: int64 p_e <- sg(st, 72); emit_u32(st, 0);
+        patch_rel32(st, p_j, sg(st, 72));
+        gen_stmt(st, eb);
+        patch_rel32(st, p_e, sg(st, 72));
+        $ret;
+    }
+    $if (k == 11) {
+        $var: int64 head <- sg(st, 72);
+        push_loop(st, head);
+        gen_expr(st, ast_get(st, idx, 8));
+        emit_u8(st, 0x48); emit_u8(st, 0x85); emit_u8(st, 0xC0);
+        emit_u8(st, 0x0F); emit_u8(st, 0x84);
+        $var: int64 p_exit <- sg(st, 72); emit_u32(st, 0);
+        gen_block(st, ast_get(st, idx, 16));
+        emit_u8(st, 0xE9);
+        $var: int64 p_back <- sg(st, 72); emit_u32(st, 0);
+        patch_rel32(st, p_back, head);
+        $var: int64 end_pos <- sg(st, 72);
+        patch_rel32(st, p_exit, end_pos);
+        pop_loop_patch(st, end_pos, -1);
+        $ret;
+    }
+    $if (k == 12) {
+        gen_stmt(st, ast_get(st, idx, 8));
+        $var: int64 head <- sg(st, 72);
+        push_loop(st, -1);
+        gen_expr(st, ast_get(st, idx, 16));
+        emit_u8(st, 0x48); emit_u8(st, 0x85); emit_u8(st, 0xC0);
+        emit_u8(st, 0x0F); emit_u8(st, 0x84);
+        $var: int64 p_exit <- sg(st, 72); emit_u32(st, 0);
+        gen_block(st, ast_get(st, idx, 32));
+        $var: int64 step_pos <- sg(st, 72);
+        gen_stmt(st, ast_get(st, idx, 24));
+        emit_u8(st, 0xE9);
+        $var: int64 p_back <- sg(st, 72); emit_u32(st, 0);
+        patch_rel32(st, p_back, head);
+        $var: int64 end_pos <- sg(st, 72);
+        patch_rel32(st, p_exit, end_pos);
+        pop_loop_patch(st, end_pos, step_pos);
+        $ret;
+    }
+    $if (k == 13) {
+        $var: int64 head <- sg(st, 72);
+        push_loop(st, head);
+        gen_block(st, ast_get(st, idx, 8));
+        emit_u8(st, 0xE9);
+        $var: int64 p_back <- sg(st, 72); emit_u32(st, 0);
+        patch_rel32(st, p_back, head);
+        pop_loop_patch(st, sg(st, 72), -1);
+        $ret;
+    }
+    $if (k == 14) {
+        emit_u8(st, 0xE9);
+        $var: int64 off <- sg(st, 72); emit_u32(st, 0);
+        $var: int64 d <- sg(st, 208) - 1;
+        $var: int64 c <- load_i64(st + 0xA0080 + d * 8);
+        store_i64(st + 0xA1000 + d * 256 + c * 8, off);
+        store_i64(st + 0xA0080 + d * 8, c + 1);
+        $ret;
+    }
+    $if (k == 15) {
+        $var: int64 d <- sg(st, 208) - 1;
+        $var: int64 tgt <- load_i64(st + 0xA0000 + d * 8);
+        emit_u8(st, 0xE9);
+        $var: int64 off <- sg(st, 72); emit_u32(st, 0);
+        $var: int64 c <- load_i64(st + 0xA0100 + d * 8);
+        store_i64(st + 0xA2000 + d * 256 + c * 8, off);
+        store_i64(st + 0xA0100 + d * 8, c + 1);
+        $if (tgt >= 0) { patch_rel32(st, off, tgt); }
+        $ret;
+    }
+    $if (k == 16) {
+        $var: int64 li <- get_or_add_label(st, intern_ptr(st, ast_get(st, idx, 8)));
+        store_i64(st + 0x38000 + li * 72 + 64, sg(st, 72));
+        $ret;
+    }
+    $if (k == 17) {
+        $var: int64 li <- get_or_add_label(st, intern_ptr(st, ast_get(st, idx, 8)));
+        emit_u8(st, 0xE9);
+        add_lbl_patch(st, sg(st, 72), li);
+        emit_u32(st, 0);
+        $ret;
+    }
+    $if (k == 18) { gen_expr(st, ast_get(st, idx, 8)); $ret; }
+    $if (k == 19) {
+        gen_expr(st, ast_get(st, idx, 8));
+        emit_u8(st, 0x50);
+        gen_expr(st, ast_get(st, idx, 16));
+        emit_u8(st, 0x5B);
+        emit_u8(st, 0x88); emit_u8(st, 0x03);
+        $ret;
+    }
+    $if (k == 20) {
+        gen_expr(st, ast_get(st, idx, 8));
+        emit_u8(st, 0x50);
+        gen_expr(st, ast_get(st, idx, 16));
+        emit_u8(st, 0x5B);
+        emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x03);
+        $ret;
+    }
+    $if (k == 21) {
+        gen_expr(st, ast_get(st, idx, 8));
+        bsd_emit_sys_exit(st);
+    }
+}
+
+$fn: gen_fn(ptr st, int64 fn_node, ptr cls_name) -> void {
+    $var: ptr nm <- intern_ptr(st, ast_get(st, fn_node, 8));
+    $var: int64 is_mtd <- ast_get(st, fn_node, 32);
+    $if (is_mtd == 1) {
+        mangle_method(st, cls_name, nm);
+        add_fn(st, tmp_buf(st), sg(st, 72));
+    } $else {
+        add_fn(st, nm, sg(st, 72));
+    }
+
+    ss(st, 304, ast_get(st, fn_node, 8));
+    ss(st, 336, 0);
+    $if (is_mtd == 0) { ss(st, 336, dfn_find(st, nm) & 1); }
+    ss(st, 112, 0); ss(st, 120, 0); ss(st, 128, 0); ss(st, 144, 0); ss(st, 208, 0);
+
+    emit_u8(st, 0x55);
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xE5);
+    emit_u8(st, 0x48); emit_u8(st, 0x81); emit_u8(st, 0xEC);
+    $var: int64 fpatch <- sg(st, 72);
+    emit_u32(st, 0);
+
+    $var: int64 aidx <- 0;
+    $if (is_mtd == 1) {
+        ss(st, 200, sg(st, 160));
+        $var: int64 roff <- add_local(st, "$cslf", 1, 64, 0);
+        emit_spill_arg(st, roff, 0);
+        aidx <- 1;
+    }
+
+    $var: int64 p <- ast_get(st, fn_node, 16);
+    $while (p != -1) {
+        ss(st, 200, ast_get(st, p, 32));
+        $var: int64 roff <- add_local(st, intern_ptr(st, ast_get(st, p, 8)), 1, ast_get(st, p, 16), ast_get(st, p, 24));
+        emit_spill_arg(st, roff, aidx);
+        aidx <- aidx + 1;
+        p <- ast_get(st, p, 40);
+    }
+
+    gen_block(st, ast_get(st, fn_node, 24));
+
+    $var: int64 fsz <- (sg(st, 120) * 8 + 15) & (0 - 16);
+    $var: ptr fp <- st + 0xE00000 + fpatch;
+    store_u8(fp + 0, fsz & 255);
+    store_u8(fp + 1, (fsz >&s 8) & 255);
+    store_u8(fp + 2, (fsz >&s 16) & 255);
+    store_u8(fp + 3, (fsz >&s 24) & 255);
+
+    emit_u8(st, 0xC9); emit_u8(st, 0xC3);
+
+    # Resolve function labels
+    $var: int64 lpc <- sg(st, 144);
+    $var: int64 i <- 0;
+    $while (i < lpc) {
+        $var: ptr lp <- st + 0x90000 + i * 16;
+        $var: int64 loff <- load_i64(lp + 0);
+        $var: int64 lidx <- load_i64(lp + 8);
+        $var: int64 tgt <- load_i64(st + 0x38000 + lidx * 72 + 64);
+        $if (tgt < 0) { die_at(st, "[ERR_BOOT_004] label\n", 21); }
+        patch_rel32(st, loff, tgt);
+        i <- i + 1;
+    }
+}
+
+$fn: gen_program(ptr st, int64 head) -> void {
+    bsd_emit_entry_args(st);
+    emit_u8(st, 0xE8);
+    add_call_patch(st, sg(st, 72), "main");
+    emit_u32(st, 0);
+    bsd_emit_sys_exit(st);
+
+    $var: int64 d <- head;
+    $while (d != -1) {
+        $var: int64 k <- ast_get(st, d, 0);
+        $if (k == 3) {
+            gen_fn(st, d, "");
+        } $else $if (k == 1) {
+            $var: ptr cnm <- intern_ptr(st, ast_get(st, d, 8));
+            ss(st, 160, find_struct(st, cnm));
+            $var: int64 m <- ast_get(st, d, 32);
+            $while (m != -1) {
+                gen_fn(st, m, cnm);
+                m <- ast_get(st, m, 40);
+            }
+        }
+        d <- ast_get(st, d, 40);
+    }
+
+    # Resolve all calls
+    $var: int64 cpc <- sg(st, 136);
+    $var: int64 i <- 0;
+    $while (i < cpc) {
+        $var: ptr cp <- st + 0x150000 + i * 72;
+        $var: int64 fi <- find_fn(st, cp + 8);
+        $if (fi < 0) { die_at(st, "[ERR_BOOT_004] call\n", 20); }
+        patch_rel32(st, load_i64(cp + 0), load_i64(st + 0x100000 + fi * 80 + 64));
+        i <- i + 1;
+    }
+
+    # Resolve all .rodata string literals
+    $var: int64 spc <- sg(st, 152);
+    $var: int64 cpos <- sg(st, 72);
+    i <- 0;
+    $while (i < spc) {
+        $var: ptr sp <- st + 0x1E0000 + i * 16;
+        $var: int64 coff <- load_i64(sp + 0);
+        $var: int64 roff <- load_i64(sp + 8);
+        store_i64(st + 0xE00000 + coff, bsd_rodata_vaddr(cpos) + roff);
+        i <- i + 1;
+    }
+}

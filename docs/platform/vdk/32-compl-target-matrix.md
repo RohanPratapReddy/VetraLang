@@ -32,9 +32,9 @@ Three small programs say nothing about the rest of a target's calls.
 | x86-64 Linux | `x86_64-linux` | **run** | **run** |
 | x86-64 Windows | `x86_64-windows` | **bytes** (section 13) | not written |
 | x86-64 macOS | `x86_64-macos` | **bytes** (section 14) | not written |
-| x86-64 FreeBSD | `x86_64-freebsd` | **bytes** (section 8) | not written |
-| x86-64 NetBSD | `x86_64-netbsd` | **bytes** (section 9) | not written |
-| x86-64 OpenBSD | `x86_64-openbsd` | **bytes** (section 10) | not written |
+| x86-64 FreeBSD | `x86_64-freebsd` | **bytes** (section 8) | **bytes** (section 20; assembled and headers/notes/disassembly read on Linux, nothing run on BSD) |
+| x86-64 NetBSD | `x86_64-netbsd` | **bytes** (section 9) | **bytes** (section 20; assembled and headers/notes/disassembly read on Linux, nothing run on BSD) |
+| x86-64 OpenBSD | `x86_64-openbsd` | **bytes** (section 10) | **bytes** (section 20; assembled and headers/notes/disassembly read on Linux, nothing run on BSD) |
 | ARM64 Linux | `aarch64-linux` | **bytes** (section 5) | v0.0.0 **written**: the assembler seed assembles, nothing of it has run (section 6); v0.0.1, v0.0.2 **bytes** (section 6a), nothing run |
 | ARM64 macOS (Apple Silicon) | `aarch64-macos` | **bytes** (section 14) | not written |
 | ARM64 Windows | `aarch64-windows` | **bytes** (section 15) | not written |
@@ -429,3 +429,18 @@ globals/flat pointers with `--entry=vec_add`, `float64`, and `@cfg(target_arch =
 ELF64 HSACO images verified with `llvm-readelf-21 -h -S -s` and disassembled with `llvm-objdump-21 -d --mcpu=gfx900` (3,748 instructions total,
 0 unknown/invalid instructions); host `$sys_write` is refused cleanly by name (`E11302`); and `x86_64-linux` and `aarch64-linux` outputs remain
 byte-identical to the compiler built before this change.
+
+## 20. x86-64 FreeBSD, NetBSD, and OpenBSD seed chains (`v0.0.0`, `v0.0.1`, `v0.0.2`) as written
+
+`vetra/vdk/tools/vetrac/seed/v0.0.{0,1,2}/x86_64/{FREEBSD,NETBSD,OPENBSD}/` (2026-12-06). **Bytes only — untested: assembled and headers/notes/disassembly read on Linux; nothing run on BSD.**
+
+| OS | Directories | Image & Notes | Entry & Syscalls |
+| :--- | :--- | :--- | :--- |
+| FreeBSD | `seed/v0.0.{0,1,2}/x86_64/FREEBSD/` | static ELF64 with `EI_OSABI = 9` (`ELFOSABI_FREEBSD`), `PT_NOTE` (`"FreeBSD\0"`, `NT_FREEBSD_ABI_TAG`, version `1400000`), `e_entry = 0x4000C8` | `argc`/`argv` from `rdi`, 16-byte aligned stack; FreeBSD syscalls `exit(1)`, `read(3)`, `write(4)`, `open(5)` (with inline Linux->BSD open-flag translation), `close(6)`, `fchmod(124)`, `mmap(477)` (`MAP_PRIVATE\|MAP_ANON = 0x1002`), carry-flag check (`jnc +3; neg rax`) |
+| NetBSD | `seed/v0.0.{0,1,2}/x86_64/NETBSD/` | static ELF64 with `PT_NOTE` (`"NetBSD\0"`, version `1000000000`), `e_entry = 0x4000C8` | `argc`/`argv` from `struct ps_strings` in `rbx`, 16-byte aligned stack; NetBSD syscalls `exit(1)`, `read(3)`, `write(4)`, `open(5)` (with Linux->BSD open-flag translation), `close(6)`, `fchmod(124)`, `mmap(197)` (7th arg offset on stack via `sub rsp, 16; mov [rsp+8], r9` and `lea rsp, [rsp+16]` preserving CF), carry-flag check (`jnc +3; neg rax`) |
+| OpenBSD | `seed/v0.0.{0,1,2}/x86_64/OPENBSD/` | static ELF64 with `PT_NOTE` (`"OpenBSD\0"`), `PT_OPENBSD_NOBTCFI`, `PT_OPENBSD_SYSCALLS` pin table, `PT_GNU_STACK`, separate page-aligned `PF_R` (non-executable, >= 16 bytes) `.rodata` `PT_LOAD` segment, `e_entry = 0x4001A8` | `argc`/`argv` from `rsp`, 16-byte aligned stack; OpenBSD syscalls `exit(1)`, `read(3)`, `write(4)`, `open(5)` (with Linux->BSD open-flag translation), `close(6)`, `fchmod(124)`, `mmap(49)` (`0x1002`), carry-flag check (`jnc +3; neg rax`); every emitted `syscall` instruction is recorded in `PT_OPENBSD_SYSCALLS` (up to 2 entries per syscall number) |
+
+Static verification on Linux (2026-12-06; no BSD binary executed):
+- `v0.0.0` `seed.s` for FreeBSD, NetBSD, and OpenBSD assembled with `as --64` and linked with `ld` with zero errors; headers, identity notes, `.openbsd.syscalls`, and disassembly verified with `llvm-readelf-21 -h -l -n -S` and `llvm-objdump-21 -d` (0 bad/unknown instructions).
+- `v0.0.0` `stage1.vtra`, `v0.0.1` (`assemble.sh`), and `v0.0.2` `vetrac2.vtra` for all three BSDs compiled cleanly with the Linux host seed stages into cross-compilers; each emitted BSD ELF64 images for its smoke program and its own source with byte-identical direct / bytecode / VBF / DCVBF round-trips, verified with `llvm-readelf-21` and `objdump` (including 100% `PT_OPENBSD_SYSCALLS` pin-table coverage across all 30/28/35 `syscall` sites in OpenBSD `stage1`/`vetrac1`/`vetrac2` and 1/2/2 sites in `smoke0`/`smoke1`/`smoke2`).
+- Existing `x86_64/LINUX` seeds were untouched and `build_compl.sh` reached its byte-identical fixpoint.
