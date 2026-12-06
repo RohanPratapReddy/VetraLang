@@ -1401,3 +1401,11 @@ What remains:
 | checking PIC10 encodings and routines against anything independent | no `gpasm`/`mpasm`, simulator, or board was used |
 | enhanced mid-range PIC16; `--gc-sections`, `-g` | not built |
 | wider device coverage; further Hexagon relocation forms | as listed above |
+
+## Pass of 2026-12-06: MSP430, AVR, Xtensa, and m68k in `mvc`'s own linker
+
+**Untested.** Using published LLVM/GNU ELF relocation definitions (`ELFRelocs/{MSP430,AVR,Xtensa,M68k}.def`) per owner approval, `mvc` rebuilds itself to a byte-identical fixpoint; firmware probes (calls, branches, globals in `.data`/`.bss`, and indirect calls) linked with `--ld=mvc` for `--chip=msp430g2553`, `--chip=atmega328p`, `--chip=esp32` (and bare `--target=xtensa -T`), and `--target=m68k -T` were inspected with `llvm-readelf-21 -h -l -S -s` and `llvm-objdump-21 -d`, confirming all resolved targets and literal pools match symbol addresses. Existing `--chip=stm32f103c8 --ld=mvc` output stayed byte-identical to the prior `mvc` binary. Nothing was run on hardware or an emulator, and no LLD comparison was run.
+
+| Done | Where it is stated |
+| :--- | :--- |
+| own linker relocations and dispatch for MSP430 (`link_msp430.vtra`), AVR (`link_avr.vtra`), Xtensa (`link_xtensa.vtra`), and m68k (`link_m68k.vtra`), plus `--ld=mvc` CLI allowance for AVR and Xtensa without `--chip` (`command/main.vtra`) | page 35, Sections 5 and 7 |

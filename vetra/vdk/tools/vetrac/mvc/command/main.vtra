@@ -78,7 +78,7 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  -g                      debug information: line table and functions (DWARF); the code does not change\n");
     put_str(fd, "  --library=DIR           library root\n");
     put_str(fd, "  --as=PATH --ld=PATH --clang=PATH\n");
-    put_str(fd, "  --ld=mvc                mvc's own linker (Arm, AArch64, RISC-V, LoongArch64, x86, MIPS, PowerPC, SPARC, Hexagon): needs -T or --chip; unverified\n");
+    put_str(fd, "  --ld=mvc                mvc's own linker (Arm, AArch64, RISC-V, LoongArch64, x86, MIPS, PowerPC, SPARC, Hexagon, MSP430, AVR, Xtensa, m68k): needs -T or --chip; unverified\n");
 }
 $fn: command_error(ptr what, ptr word) -> void {
     put_str(2, "mvc: ");
@@ -287,8 +287,8 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
     $if (rd(cx, X_TARGET) == TARGET_C2000 && rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: mvc's linker, which alone links the C2000, keeps every section"); }
     $if (rd(cx, X_TARGET) == TARGET_SH4 && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: SH-4 code of mvc holds absolute addresses"); }
     $if (rd(cx, X_TARGET) == TARGET_SH4 && rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: mvc's linker, which alone links the SH-4, keeps every section"); }
-    # with a chip, mvc has a script and a start for these processors and hands the link to the linker named with --ld
-    $if ((wasm_objects(cx) || ((rd(cx, X_TARGET) == TARGET_XTENSA || rd(cx, X_TARGET) == TARGET_AVR) && !chip_given(cx))) &&(kind == OUTPUT_PROGRAM || rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0 || list_len(rdp(cf, CF_OBJECTS)) != 0)) {
+    # with a chip or --ld=mvc, mvc links these processors
+    $if ((wasm_objects(cx) || ((rd(cx, X_TARGET) == TARGET_XTENSA || rd(cx, X_TARGET) == TARGET_AVR) && !chip_given(cx) && !(rd(cf, CF_LINKER) != 0 && str_eq(rdp(cf, CF_LINKER), "mvc")))) && (kind == OUTPUT_PROGRAM || rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0 || list_len(rdp(cf, CF_OBJECTS)) != 0)) {
         die("error[no_linker]: mvc links nothing for this target: build an object (-c) or assembly (-S) and link it with the tools of the processor");
     }
     check_system(cx, cf);

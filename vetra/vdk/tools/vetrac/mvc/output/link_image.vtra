@@ -21,6 +21,10 @@ $fn: lk_family(ptr cx, ptr ln) -> void {
     $else $if (target == TARGET_POWERPC) { machine <- EM_PPC_MACHINE; big <- true; }
     $else $if (target == TARGET_SPARC) { machine <- EM_SPARC_MACHINE; big <- true; }
     $else $if (target == TARGET_HEXAGON) { machine <- EM_HEXAGON_MACHINE; }
+    $else $if (target == TARGET_MSP430) { machine <- EM_MSP430_MACHINE; }
+    $else $if (target == TARGET_AVR) { machine <- EM_AVR_MACHINE; }
+    $else $if (target == TARGET_XTENSA) { machine <- EM_XTENSA_MACHINE; }
+    $else $if (target == TARGET_M68K) { machine <- EM_68K_MACHINE; big <- true; }
     $else $if (target == TARGET_8051) { machine <- EM_8051_MACHINE; big <- true; }
     $else $if (target == TARGET_STM8) { machine <- EM_STM8_MACHINE; big <- true; }
     $else $if (target == TARGET_PIC10 || target == TARGET_PIC16 || target == TARGET_PIC18) { machine <- EM_MCHP_PIC_MACHINE; }
@@ -37,6 +41,7 @@ $fn: lk_family(ptr cx, ptr ln) -> void {
 $fn: lk_merge_flags(ptr ln, int64 flags, ptr path) -> void {
     $if (rd(ln, LL_MACHINE) == EM_RISCV_MACHINE) { lk_flags_riscv(ln, flags, path); $ret; }
     $if (rd(ln, LL_MACHINE) == EM_MIPS_MACHINE) { lk_flags_mips(ln, flags, path); $ret; }
+    $if (rd(ln, LL_MACHINE) == EM_AVR_MACHINE) { lk_flags_avr(ln, flags, path); $ret; }
     $if (rd(ln, LL_FLAGS) != flags) { lk_die("the processor flags of the objects differ: ", path, ""); }
 }
 $fn: lk_apply(ptr cx, ptr ln, ptr f) -> void {
@@ -51,6 +56,10 @@ $fn: lk_apply(ptr cx, ptr ln, ptr f) -> void {
     $if (machine == EM_PPC_MACHINE) { lk_apply_powerpc(cx, ln, f); $ret; }
     $if (machine == EM_SPARC_MACHINE) { lk_apply_sparc(cx, ln, f); $ret; }
     $if (machine == EM_HEXAGON_MACHINE) { lk_apply_hexagon(cx, ln, f); $ret; }
+    $if (machine == EM_MSP430_MACHINE) { lk_apply_msp430(cx, ln, f); $ret; }
+    $if (machine == EM_AVR_MACHINE) { lk_apply_avr(cx, ln, f); $ret; }
+    $if (machine == EM_XTENSA_MACHINE) { lk_apply_xtensa(cx, ln, f); $ret; }
+    $if (machine == EM_68K_MACHINE) { lk_apply_m68k(cx, ln, f); $ret; }
     $if (machine == EM_8051_MACHINE || machine == EM_STM8_MACHINE || machine == EM_MCHP_PIC_MACHINE || machine == EM_DSPIC30F_MACHINE || machine == EM_TI_C2000_MACHINE || machine == EM_SH_MACHINE) { lk_apply_own(cx, ln, f); $ret; }
     lk_refuse(cx, f, "no relocations for this machine");
 }

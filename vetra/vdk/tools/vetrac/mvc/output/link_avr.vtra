@@ -1,0 +1,161 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's linker: the relocations of AVR, least significant byte first (names, numbers and bitfields from published LLVM/GNU ELF definitions:
+# ELFRelocs/AVR.def, verified against objects of the host's clang). Entries carry addends. No veneer or relaxation is performed.
+
+$const: int64 R_AVR_32 <- 1;
+$const: int64 R_AVR_7_PCREL <- 2;
+$const: int64 R_AVR_13_PCREL <- 3;
+$const: int64 R_AVR_16 <- 4;
+$const: int64 R_AVR_16_PM <- 5;
+$const: int64 R_AVR_LO8_LDI <- 6;
+$const: int64 R_AVR_HI8_LDI <- 7;
+$const: int64 R_AVR_HH8_LDI <- 8;
+$const: int64 R_AVR_LO8_LDI_NEG <- 9;
+$const: int64 R_AVR_HI8_LDI_NEG <- 10;
+$const: int64 R_AVR_HH8_LDI_NEG <- 11;
+$const: int64 R_AVR_LO8_LDI_PM <- 12;
+$const: int64 R_AVR_HI8_LDI_PM <- 13;
+$const: int64 R_AVR_HH8_LDI_PM <- 14;
+$const: int64 R_AVR_LO8_LDI_PM_NEG <- 15;
+$const: int64 R_AVR_HI8_LDI_PM_NEG <- 16;
+$const: int64 R_AVR_HH8_LDI_PM_NEG <- 17;
+$const: int64 R_AVR_CALL <- 18;
+$const: int64 R_AVR_LDI <- 19;
+$const: int64 R_AVR_6 <- 20;
+$const: int64 R_AVR_6_ADIW <- 21;
+$const: int64 R_AVR_MS8_LDI <- 22;
+$const: int64 R_AVR_MS8_LDI_NEG <- 23;
+$const: int64 R_AVR_LO8_LDI_GS <- 24;
+$const: int64 R_AVR_HI8_LDI_GS <- 25;
+$const: int64 R_AVR_8 <- 26;
+$const: int64 R_AVR_8_LO8 <- 27;
+$const: int64 R_AVR_8_HI8 <- 28;
+$const: int64 R_AVR_8_HLO8 <- 29;
+$const: int64 R_AVR_PORT6 <- 34;
+$const: int64 R_AVR_PORT5 <- 35;
+
+# AVR processor flags: the architecture (low 7 bits) must agree; EF_AVR_LINKRELAX_PREPARED (bit 7) is intersected
+$fn: lk_flags_avr(ptr ln, int64 flags, ptr path) -> void {
+    $var: int64 cur <- rd(ln, LL_FLAGS);
+    $if ((cur & 127) != (flags & 127)) { lk_die("the processor flags of the objects differ: ", path, ""); }
+    wr(ln, LL_FLAGS, cur & flags);
+}
+# 8 bit immediate in an LDI/CPI/SUBI/SBCI/ORI/ANDI instruction: bits 7..4 in 11..8, bits 3..0 in 3..0
+$fn: lk_avr_ldi(ptr cx, ptr f, int64 v) -> void {
+    lk_room(cx, f, 2);
+    $var: ptr at <- rdp(f, LF_AT);
+    $var: int64 word <- lk_u16(at);
+    $var: int64 k <- v & 255;
+    lk_put16(at, (word & 61680) | ((k >&s 4) <&s 8) | (k & 15));
+}
+$fn: lk_apply_avr(ptr cx, ptr ln, ptr f) -> void {
+    $var: ptr at <- rdp(f, LF_AT);
+    $var: int64 type <- rd(f, LF_TYPE);
+    $var: int64 sum <- rd(f, LF_VALUE) + rd(f, LF_ADDEND);
+    $var: int64 x <- lk_sign(sum - rd(f, LF_PLACE), 32);
+    $if (type == R_AVR_32) {
+        lk_room(cx, f, 4);
+        lk_put32(at, sum);
+        $ret;
+    }
+    $if (type == R_AVR_7_PCREL) {
+        lk_room(cx, f, 2);
+        $var: int64 d <- x - 2;
+        lk_check(cx, f, d, -128, 126, 2);
+        $var: int64 word <- lk_u16(at);
+        lk_put16(at, (word & 64519) | (((d >&s 1) & 127) <&s 3));
+        $ret;
+    }
+    $if (type == R_AVR_13_PCREL) {
+        lk_room(cx, f, 2);
+        $var: int64 d <- x - 2;
+        lk_check(cx, f, d, -4096, 4094, 2);
+        $var: int64 word <- lk_u16(at);
+        lk_put16(at, (word & 61440) | ((d >&s 1) & 4095));
+        $ret;
+    }
+    $if (type == R_AVR_16) {
+        lk_room(cx, f, 2);
+        # SRAM addresses carry the 0x800000 virtual bias in AVR ELF
+        $var: int64 masked <- sum;
+        $if (sum >= 8388608 && sum <= 8454143) { masked <- sum - 8388608; }
+        lk_check(cx, f, masked, -32768, 65535, 1);
+        lk_put16(at, sum);
+        $ret;
+    }
+    $if (type == R_AVR_16_PM) {
+        lk_room(cx, f, 2);
+        lk_check(cx, f, sum, 0, 131070, 2);
+        lk_put16(at, sum >&s 1);
+        $ret;
+    }
+    $if (type == R_AVR_LO8_LDI) { lk_avr_ldi(cx, f, sum); $ret; }
+    $if (type == R_AVR_HI8_LDI) { lk_avr_ldi(cx, f, sum >&s 8); $ret; }
+    $if (type == R_AVR_HH8_LDI) { lk_avr_ldi(cx, f, sum >&s 16); $ret; }
+    $if (type == R_AVR_MS8_LDI) { lk_avr_ldi(cx, f, sum >&s 24); $ret; }
+    $if (type == R_AVR_LO8_LDI_NEG) { lk_avr_ldi(cx, f, 0 - sum); $ret; }
+    $if (type == R_AVR_HI8_LDI_NEG) { lk_avr_ldi(cx, f, (0 - sum) >&s 8); $ret; }
+    $if (type == R_AVR_HH8_LDI_NEG) { lk_avr_ldi(cx, f, (0 - sum) >&s 16); $ret; }
+    $if (type == R_AVR_MS8_LDI_NEG) { lk_avr_ldi(cx, f, (0 - sum) >&s 24); $ret; }
+    $if (type == R_AVR_LO8_LDI_PM) { lk_check(cx, f, sum, 0, 8388606, 2); lk_avr_ldi(cx, f, sum >&s 1); $ret; }
+    $if (type == R_AVR_HI8_LDI_PM) { lk_check(cx, f, sum, 0, 8388606, 2); lk_avr_ldi(cx, f, sum >&s 9); $ret; }
+    $if (type == R_AVR_HH8_LDI_PM) { lk_check(cx, f, sum, 0, 8388606, 2); lk_avr_ldi(cx, f, sum >&s 17); $ret; }
+    $if (type == R_AVR_LO8_LDI_PM_NEG) { lk_check(cx, f, sum, -8388608, 8388606, 2); lk_avr_ldi(cx, f, (0 - sum) >&s 1); $ret; }
+    $if (type == R_AVR_HI8_LDI_PM_NEG) { lk_check(cx, f, sum, -8388608, 8388606, 2); lk_avr_ldi(cx, f, (0 - sum) >&s 9); $ret; }
+    $if (type == R_AVR_HH8_LDI_PM_NEG) { lk_check(cx, f, sum, -8388608, 8388606, 2); lk_avr_ldi(cx, f, (0 - sum) >&s 17); $ret; }
+    $if (type == R_AVR_LO8_LDI_GS) { lk_check(cx, f, sum, 0, 131070, 2); lk_avr_ldi(cx, f, sum >&s 1); $ret; }
+    $if (type == R_AVR_HI8_LDI_GS) { lk_check(cx, f, sum, 0, 131070, 2); lk_avr_ldi(cx, f, sum >&s 9); $ret; }
+    $if (type == R_AVR_CALL) {
+        lk_room(cx, f, 4);
+        lk_check(cx, f, sum, 0, 8388606, 2);
+        $var: int64 k <- sum >&s 1;
+        $var: int64 w0 <- lk_u16(at);
+        lk_put16(at, (w0 & 65038) | (((k >&s 17) & 31) <&s 4) | ((k >&s 16) & 1));
+        lk_put16(at + 2, k & 65535);
+        $ret;
+    }
+    $if (type == R_AVR_LDI) {
+        lk_check(cx, f, sum, 0, 255, 1);
+        lk_avr_ldi(cx, f, sum);
+        $ret;
+    }
+    $if (type == R_AVR_6) {
+        lk_room(cx, f, 2);
+        lk_check(cx, f, sum, 0, 63, 1);
+        $var: int64 word <- lk_u16(at);
+        lk_put16(at, (word & 54264) | (((sum >&s 5) & 1) <&s 13) | (((sum >&s 3) & 3) <&s 10) | (sum & 7));
+        $ret;
+    }
+    $if (type == R_AVR_6_ADIW) {
+        lk_room(cx, f, 2);
+        lk_check(cx, f, sum, 0, 63, 1);
+        $var: int64 word <- lk_u16(at);
+        lk_put16(at, (word & 65328) | (((sum >&s 4) & 3) <&s 6) | (sum & 15));
+        $ret;
+    }
+    $if (type == R_AVR_8) {
+        lk_room(cx, f, 1);
+        lk_check(cx, f, sum, -128, 255, 1);
+        byte_put(at, 0, sum);
+        $ret;
+    }
+    $if (type == R_AVR_8_LO8) { lk_room(cx, f, 1); byte_put(at, 0, sum); $ret; }
+    $if (type == R_AVR_8_HI8) { lk_room(cx, f, 1); byte_put(at, 0, sum >&s 8); $ret; }
+    $if (type == R_AVR_8_HLO8) { lk_room(cx, f, 1); byte_put(at, 0, sum >&s 16); $ret; }
+    $if (type == R_AVR_PORT6) {
+        lk_room(cx, f, 2);
+        lk_check(cx, f, sum, 0, 63, 1);
+        $var: int64 word <- lk_u16(at);
+        lk_put16(at, (word & 63984) | (((sum >&s 4) & 3) <&s 9) | (sum & 15));
+        $ret;
+    }
+    $if (type == R_AVR_PORT5) {
+        lk_room(cx, f, 2);
+        lk_check(cx, f, sum, 0, 31, 1);
+        $var: int64 word <- lk_u16(at);
+        lk_put16(at, (word & 65287) | ((sum & 31) <&s 3));
+        $ret;
+    }
+    lk_refuse(cx, f, "a relocation type this linker does not have");
+}

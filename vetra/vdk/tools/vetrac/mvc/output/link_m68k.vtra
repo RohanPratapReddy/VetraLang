@@ -1,0 +1,54 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's linker: the relocations of 32 bit Motorola 68000 / ColdFire, most significant byte first (names, numbers and calculations from
+# published LLVM/GNU ELF definitions: ELFRelocs/M68k.def, verified against objects of the host's clang). Entries carry addends. No veneer
+# is made.
+
+$const: int64 R_68K_32 <- 1;
+$const: int64 R_68K_16 <- 2;
+$const: int64 R_68K_8 <- 3;
+$const: int64 R_68K_PC32 <- 4;
+$const: int64 R_68K_PC16 <- 5;
+$const: int64 R_68K_PC8 <- 6;
+
+$fn: lk_apply_m68k(ptr cx, ptr ln, ptr f) -> void {
+    $var: ptr at <- rdp(f, LF_AT);
+    $var: int64 type <- rd(f, LF_TYPE);
+    $var: int64 sum <- rd(f, LF_VALUE) + rd(f, LF_ADDEND);
+    $var: int64 x <- lk_sign(sum - rd(f, LF_PLACE), 32);
+    $if (type == R_68K_32) {
+        lk_room(cx, f, 4);
+        lk_put(at, 4, sum, true);
+        $ret;
+    }
+    $if (type == R_68K_16) {
+        lk_room(cx, f, 2);
+        lk_check(cx, f, sum, -32768, 65535, 1);
+        lk_put(at, 2, sum, true);
+        $ret;
+    }
+    $if (type == R_68K_8) {
+        lk_room(cx, f, 1);
+        lk_check(cx, f, sum, -128, 255, 1);
+        byte_put(at, 0, sum);
+        $ret;
+    }
+    $if (type == R_68K_PC32) {
+        lk_room(cx, f, 4);
+        lk_put(at, 4, x, true);
+        $ret;
+    }
+    $if (type == R_68K_PC16) {
+        lk_room(cx, f, 2);
+        lk_check(cx, f, x, -32768, 32767, 1);
+        lk_put(at, 2, x, true);
+        $ret;
+    }
+    $if (type == R_68K_PC8) {
+        lk_room(cx, f, 1);
+        lk_check(cx, f, x, -128, 127, 1);
+        byte_put(at, 0, x);
+        $ret;
+    }
+    lk_refuse(cx, f, "a relocation type this linker does not have");
+}

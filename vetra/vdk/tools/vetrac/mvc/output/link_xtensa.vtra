@@ -1,0 +1,99 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's linker: the relocations of 32 bit Xtensa, least significant byte first (names, numbers and slot-0 instruction encodings from
+# published LLVM/GNU ELF definitions: ELFRelocs/Xtensa.def, verified against objects of the host's clang). Entries carry addends.
+# No veneer or relaxation is performed.
+
+$const: int64 R_XTENSA_32 <- 1;
+$const: int64 R_XTENSA_ASM_EXPAND <- 11;
+$const: int64 R_XTENSA_ASM_SIMPLIFY <- 12;
+$const: int64 R_XTENSA_32_PCREL <- 14;
+$const: int64 R_XTENSA_SLOT0_OP <- 20;
+
+$fn: lk_xt_get24(ptr p) -> int64 { $ret byte_at(p, 0) | (byte_at(p, 1) <&s 8) | (byte_at(p, 2) <&s 16); }
+$fn: lk_xt_put24(ptr p, int64 v) -> void {
+    byte_put(p, 0, v);
+    byte_put(p, 1, v >&s 8);
+    byte_put(p, 2, v >&s 16);
+}
+$fn: lk_apply_xtensa(ptr cx, ptr ln, ptr f) -> void {
+    $var: ptr at <- rdp(f, LF_AT);
+    $var: int64 place <- rd(f, LF_PLACE);
+    $var: int64 type <- rd(f, LF_TYPE);
+    $var: int64 sum <- rd(f, LF_VALUE) + rd(f, LF_ADDEND);
+    $if (type == R_XTENSA_ASM_EXPAND || type == R_XTENSA_ASM_SIMPLIFY) { $ret; }
+    $if (type == R_XTENSA_32) {
+        lk_room(cx, f, 4);
+        lk_put32(at, sum);
+        $ret;
+    }
+    $if (type == R_XTENSA_32_PCREL) {
+        lk_room(cx, f, 4);
+        lk_put32(at, lk_sign(sum - place, 32));
+        $ret;
+    }
+    $if (type == R_XTENSA_SLOT0_OP) {
+        lk_room(cx, f, 3);
+        $var: int64 insn <- lk_xt_get24(at);
+        $var: int64 op0 <- insn & 15;
+        # L32R: op0 == 1; 16-bit negative word offset from ((P + 3) & ~3) in bits 23..8
+        $if (op0 == 1) {
+            $var: int64 base <- (place + 3) & -4;
+            $var: int64 d <- lk_sign(sum - base, 32);
+            lk_check(cx, f, d, -262144, -4, 4);
+            lk_put16(at + 1, (d >&s 2) & 65535);
+            $ret;
+        }
+        # CALL0/CALL4/CALL8/CALL12: op0 == 5; signed 18-bit word offset from ((P & ~3) + 4) in bits 23..6
+        $if (op0 == 5) {
+            $var: int64 base <- (place & -4) + 4;
+            $var: int64 d <- lk_sign(sum - base, 32);
+            lk_check(cx, f, d, -524288, 524284, 4);
+            lk_xt_put24(at, (insn & 63) | (((d >&s 2) & 262143) <&s 6));
+            $ret;
+        }
+        # op0 == 6: J (n=0, 18-bit), BZ (n=1, 12-bit), BI0 (n=2, 8-bit), B1/LOOP (n=3, m=2, 8-bit)
+        $if (op0 == 6) {
+            $var: int64 n <- (insn >&s 4) & 3;
+            $var: int64 d <- lk_sign(sum - (place + 4), 32);
+            $if (n == 0) {
+                lk_check(cx, f, d, -131072, 131071, 1);
+                lk_xt_put24(at, (insn & 63) | ((d & 262143) <&s 6));
+                $ret;
+            }
+            $if (n == 1) {
+                lk_check(cx, f, d, -2048, 2047, 1);
+                lk_xt_put24(at, (insn & 4095) | ((d & 4095) <&s 12));
+                $ret;
+            }
+            $if (n == 2) {
+                lk_check(cx, f, d, -128, 127, 1);
+                byte_put(at, 2, d);
+                $ret;
+            }
+            $var: int64 r <- (insn >&s 12) & 15;
+            # n == 3, r in 8..10: LOOP/LOOPNEZ/LOOPGTZ (unsigned 8-bit offset)
+            $if (r >= 8 && r <= 10) {
+                lk_check(cx, f, d, 0, 255, 1);
+                byte_put(at, 2, d);
+                $ret;
+            }
+            # n == 3, r == 11 (or BF/BT): signed 8-bit offset
+            $if (r == 11) {
+                lk_check(cx, f, d, -128, 127, 1);
+                byte_put(at, 2, d);
+                $ret;
+            }
+            lk_refuse(cx, f, "an Xtensa slot-0 instruction this linker does not patch");
+        }
+        # op0 == 7: RRI8 conditional branches (BEQ, BNE, BLT, BGE, BLTU, BGEU, BANY, BNONE, BALL, BNALL, BBC, BBS, BBCI, BBSI)
+        $if (op0 == 7) {
+            $var: int64 d <- lk_sign(sum - (place + 4), 32);
+            lk_check(cx, f, d, -128, 127, 1);
+            byte_put(at, 2, d);
+            $ret;
+        }
+        lk_refuse(cx, f, "an Xtensa slot-0 instruction this linker does not patch");
+    }
+    lk_refuse(cx, f, "a relocation type this linker does not have");
+}
