@@ -1297,3 +1297,26 @@ What remains:
 | PIC24: DSP/accumulator instructions, EDS/PSV beyond 64 KiB ELF code window, `--gc-sections`, `-g` | not built |
 | PIC (baseline, mid-range, enhanced mid-range), SuperH, C2000: tables, relocations, back ends | nothing written |
 | wider device coverage; `.ARM.exidx`; further Hexagon relocation forms | as listed above |
+
+## Pass of 2026-12-06: the TI C2000 (TMS320C28x) back end
+
+**Untested.** `mvc` rebuilds itself byte for byte; firmware (production and development) and kernel probes were built into ELF and flat binary
+images with `--chip=tms320f28379d` (and generic `--chip=c2000` with `--chip-set`) and via `mvc assemble --target=c2000` + `mvc link --target=c2000`
+(byte-identical to `mvc build`); the ELF32 little-endian header (`EM_TI_C2000 = 141`), CPU vector table (`mvc_reset`, `mvc_irq_1`,
+`mvc_default_vector` via `pc22()`), startup mode-switch sequence (`C28OBJ`, `C28ADDR`, `C28MAP`, `SETC INTM`, `CLRC SXM`, `CLRC OVM`, upward
+`SP` setup, `.data`/`.rodata` copy, `.bss` clear, `LCR main`), and little-endian `.data` bytes were read against Texas Instruments SPRU430F.
+Nothing was run.
+
+| Done | Where it is stated |
+| :--- | :--- |
+| `mvc assemble --target=c2000`, `mvc link --target=c2000`, `mvc build --target=c2000`: assembler table (`assemble_c2000.vtra`, 16-bit and 32-bit LE C28x instruction words), `EM_TI_C2000` (141, little endian), `MVC_C2000_ADDR22`/`IMM22`/`REL16`/`REL8`/`VEC22`, back end (`back/c2000/`), 32-bit byte-pointer model over 16-bit addressable memory (`word = byte >> 1`, `lane = byte & 1`), upward `SP`/`XAR2` frames, native `ACC:P` 64-bit arithmetic routines, development stack checks (`SP` vs `__mvc_stack_limit >> 1`), interrupts (`IRET` with full context save), atomics (`PUSH ST1`/`SETC INTM`/`POP ST1`), 8/16/32-bit volatile, `$asm` | page 34, Section 12 |
+| start up code, linker script, descriptions `c2000` and `tms320f28379d` | page 29, Section 4.7 |
+
+What remains:
+
+| Item | Note |
+| :--- | :--- |
+| checking C2000 encodings and routines against anything independent | no `cl2000`/`asm2000`, simulator, or board was used |
+| C2000: FPU32/TMU/VCM/CLA instructions, PIE peripheral vector table setup, `--gc-sections`, `-g` | not built |
+| PIC (baseline, mid-range, enhanced mid-range), SuperH: tables, relocations, back ends | nothing written |
+| wider device coverage; `.ARM.exidx`; further Hexagon relocation forms | as listed above |

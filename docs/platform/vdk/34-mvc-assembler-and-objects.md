@@ -42,7 +42,8 @@ ELF relocatable files (the container of the System V gABI), machine numbers as t
 | PIC10 to PIC18 | 204 (`EM_MCHP_PIC`) | ELF32, least significant first |
 | STM8 | 186 (`EM_STM8`) | ELF32, most significant first |
 | PIC24, dsPIC | 118 (`EM_DSPIC30F`) | ELF32, least significant first |
-| RX, SuperH, TriCore, ARC, C2000 | 173, 42, 44, 93, 141 | ELF32; order fixed with each back end |
+| C2000 (TMS320C28x) | 141 (`EM_TI_C2000`) | ELF32, least significant first |
+| RX, SuperH, TriCore, ARC | 173, 42, 44, 93 | ELF32; order fixed with each back end |
 
 **Relocation numbers and meanings are mvc's own.** No ELF processor supplement of a maker or standard owner for these families was read, so
 objects of this page are **not** to be mixed with objects of SDCC, of a maker's tools or of GNU tools, even where the machine number matches.
@@ -65,6 +66,11 @@ Every object carries a section `.note.mvc` naming the form and its version, and 
 | 28 | `MVC_PIC24_REL16` | one-word PIC24 `BRA`/`BRA cc`/`RCALL` signed 16-bit word offset (`(S+A-(P+4)) >> 2`) | PIC24 / dsPIC |
 | 29 | `MVC_PIC24_IMM16` | one-word PIC24 `MOV #lit16, Wnd` 16-bit literal (`S+A` in bits 19..4) | PIC24 / dsPIC |
 | 30 | `MVC_PIC24_PC24` | 4-byte PIC24 IVT program word (`(S+A) >> 1` with phantom `0x00`), written via `pc24(expr)` | PIC24 / dsPIC |
+| 31 | `MVC_C2000_ADDR22` | 32-bit C28x `LCR #22bit`/`LB 22bit` 22-bit PC word address (`(S+A) >> 1`), 2-byte aligned | C2000 (TMS320C28x) |
+| 32 | `MVC_C2000_IMM22` | 32-bit C28x `MOVL XARn, #22bit` raw 22-bit byte address (`S+A`) | C2000 (TMS320C28x) |
+| 33 | `MVC_C2000_REL16` | 32-bit C28x `B target, COND` signed 16-bit word offset (`(S+A-P) >> 1`, relative to instruction PC) | C2000 (TMS320C28x) |
+| 34 | `MVC_C2000_REL8` | 16-bit C28x `SB target, COND` signed 8-bit word offset (`(S+A-P) >> 1`, relative to instruction PC) | C2000 (TMS320C28x) |
+| 35 | `MVC_C2000_VEC22` | 4-byte LE C28x CPU vector entry (`(S+A) >> 1` in bits 21..0), written via `pc22(expr)` | C2000 (TMS320C28x) |
 
 Further numbers are added with each family, on this page.
 
@@ -150,7 +156,7 @@ of this page has a table or a back end. The assembler is also reached by two ver
 Seen (nothing run): every instruction form once, assembled and linked, and the flat bytes compared by hand with the opcode maps. Test,
 written and not yet run: `tests/vdk/tools/mvc/run/own_assembler.vtra`.
 
-PIC10/PIC12/PIC16, SuperH and C2000 have no table and no back end.
+PIC10/PIC12/PIC16 and SuperH have no table and no back end.
 
 ## 8. The 8051 back end (written 2026-12-05; images linked and bytes read, nothing run)
 
@@ -246,3 +252,30 @@ is stored as 4 little-endian bytes (`inst[7:0], inst[15:8], inst[23:16], 0x00` p
 Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.6. **No simulator, board, or independent assembler (such as `xc16-as`) was
 used**: the ELF32 little-endian header (`EM_DSPIC30F = 118`), reset vector, IVT entries, 16-instruction startup sequence, `CALL main`, and
 `.data` load bytes were checked by hand against Microchip DS70000157G.
+
+## 12. The TI C2000 (TMS320C28x) back end (written 2026-12-06; images linked and bytes read, nothing run)
+
+`mvc build --target=c2000` (firmware and kernel profiles), `mvc assemble --target=c2000`, and `mvc link --target=c2000` use `mvc`'s own
+assembler (`output/assemble_c2000.vtra`, following Texas Instruments SPRU430F Chapters 5 and 6) and own linker (`EM_TI_C2000 = 141`, ELF32
+little endian, `.note.mvc`, `MVC_C2000_ADDR22 = 31`, `MVC_C2000_IMM22 = 32`, `MVC_C2000_REL16 = 33`, `MVC_C2000_REL8 = 34`,
+`MVC_C2000_VEC22 = 35`). Each 16-bit instruction word is stored as 2 little-endian bytes (32-bit instructions as Word 0 followed by Word 1),
+where C28x 22-bit program `PC = section_byte_address >> 1`. `-S`, `-c`, `--format=binary`, and `--chip` work; `--pic`, `--gc-sections`,
+`--thread-stack-limit`, and `-g` are refused.
+
+| Point | As built |
+| :--- | :--- |
+| 16-bit word memory & `CHAR_BIT = 8` | TMS320C28x hardware addresses 16-bit words, whereas `mvc` uses 8-bit bytes (`CHAR_BIT = 8`). Every `mvc` pointer (`usize`/`isize` = 4 bytes, little endian) holds a **32-bit byte address** `p`: the C28x 16-bit word address is `p >> 1` and the byte lane is `p & 1` (0 = bits 7..0, 1 = bits 15..8). Byte loads/stores mask and shift within the enclosing 16-bit word; 32-bit frame slots and `.data`/`.bss` sections are 4-byte aligned (even 16-bit word addresses per SPRU430F 1.4.3). Code pointers shift right by 1 before `LCR *XAR7`. |
+| constants | `.rodata` copied with `.data` from program memory into RAM via unified 16-bit word moves at startup so all data pointers are uniform 32-bit byte addresses |
+| registers | `ACC:P` 64-bit accumulator A and return value (`P` = bits 31..0, `ACC` = bits 63..32); `XAR1:XAR0` 64-bit operand B; `XAR2` frame pointer (16-bit word address); `XAR3:XT` working/remainder scratch; `XAR4`..`XAR7` address/call/helper scratch; `SP` upward 16-bit hardware stack pointer (even-word aligned); zero scratch RAM bytes required |
+| frames | hardware stack via `SP` (grows **upward**, `ADDB SP`/`SUBB SP`) and `XAR2` frame pointer (4-byte-aligned frame up to 32000 bytes); `LCR` pushes 2-word `RPC`, prologue pushes 2-word `XAR2` (total 8 bytes); outgoing arguments sit below `RPC` and incoming arguments at `(XAR2 << 1) - 8 - arg_even4 + off` |
+| arithmetic | weak routines (`back/c2000/routines.vtra`) using native C28x 64-bit `ACC:P` instructions (`ADDUL`/`ADDCL`, `SUBUL`/`SUBBL`, `NEG64`, `CMP64`, `LSL64`/`LSR64`/`ASR64`) plus 64-round shift-add multiply and restoring divide; signed comparisons handle C28x `LT` (`N=1`) combined with `V` (`OV`) |
+| interrupts | `@interrupt` functions (`mvc_irq_1`..`mvc_irq_31`, with `mvc_nmi` on vector 18 and `mvc_illegal` on vector 19) save `RPC`, `AR1H:AR0H`, `XAR2`..`XAR7`, and `XT` (in addition to hardware-stacked `T:ST0`, `ACC`, `P`, `AR1:AR0`, `DP:ST1`, `DBGSTAT:IER`, `PC`), enforce `C28ADDR`/`CLRC SXM`/`CLRC OVM`, and return with `IRET` |
+| atomics | `PUSH ST1`, `SETC INTM`, performs operation, `POP ST1` (preserves prior `ST1.INTM`; single processor) |
+| volatile | 8-bit (byte-lane RMW), native 16-bit (`MOV`), and native 32-bit (`MOVL`) accesses (`access_too_wide` for 64-bit) |
+| `$asm` | target `"c2000"`; `@cfg(target_arch = "c2000")`; up to 4 inputs of 32 bits in `XAR4`..`XAR7`; output from `P` (1, 2, or 4 bytes) or `ACC:P` (8 bytes); `xar2`/`ar2`/`sp`/`rpc`/`st1` cannot be clobbered |
+| development checks | every check of generated code; at every function entry checks `SP + frame_words + max_out_words + 16 < (__mvc_stack_limit >> 1)`; reports reach `mvc_trap_report` |
+
+Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.7. **No simulator, board, or independent assembler (such as `cl2000`/`asm2000`)
+was used**: the ELF32 little-endian header (`EM_TI_C2000 = 141`), CPU vector table, startup sequence (`C28OBJ`, `C28ADDR`, `C28MAP`,
+`SETC INTM`, `CLRC SXM`, `CLRC OVM`, `SP` setup, `.data`/`.bss` loops, `LCR main`), and `.data` load bytes were checked by hand against
+Texas Instruments SPRU430F.

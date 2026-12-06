@@ -60,6 +60,11 @@ $const: int64 MVC_PIC24_ADDR23 <- 27;
 $const: int64 MVC_PIC24_REL16 <- 28;
 $const: int64 MVC_PIC24_IMM16 <- 29;
 $const: int64 MVC_PIC24_PC24 <- 30;
+$const: int64 MVC_C2000_ADDR22 <- 31;
+$const: int64 MVC_C2000_IMM22 <- 32;
+$const: int64 MVC_C2000_REL16 <- 33;
+$const: int64 MVC_C2000_REL8 <- 34;
+$const: int64 MVC_C2000_VEC22 <- 35;
 
 $fn: as_fail(ptr cx, ptr a, ptr what, ptr word) -> void {
     $var: ptr b <- buf_new(cx, 256);
@@ -170,6 +175,10 @@ $fn: as_expression(ptr cx, ptr a, ptr text) -> ptr {
             wr(e, EX_PART, MVC_PIC24_PC24);
             s <- as_trimmed(cx, s + 5, n - 6);
             n <- str_len(s);
+        } $else $if (as_same(head, "pc22")) {
+            wr(e, EX_PART, MVC_C2000_VEC22);
+            s <- as_trimmed(cx, s + 5, n - 6);
+            n <- str_len(s);
         }
     }
     $var: int64 i <- 0;
@@ -258,7 +267,8 @@ $fn: as_data(ptr cx, ptr a, ptr text, int64 n) -> void {
     $var: ptr e <- as_expression(cx, a, text);
     $var: int64 part <- rd(e, EX_PART);
     $if (part == MVC_PIC24_PC24 && n != 4) { as_fail(cx, a, "pc24() gives a 4 byte program word", text); }
-    $if (part != 0 && part != MVC_PIC24_PC24 && n != 1) { as_fail(cx, a, "a part operator gives one byte", text); }
+    $if (part == MVC_C2000_VEC22 && n != 4) { as_fail(cx, a, "pc22() gives a 4 byte C28x vector word", text); }
+    $if (part != 0 && part != MVC_PIC24_PC24 && part != MVC_C2000_VEC22 && n != 1) { as_fail(cx, a, "a part operator gives one byte", text); }
     $var: int64 v <- 0;
     $if (as_is_number(e)) {
         v <- rd(e, EX_VALUE);
@@ -268,6 +278,9 @@ $fn: as_data(ptr cx, ptr a, ptr text, int64 n) -> void {
         $else $if (part == MVC_PIC24_PC24) {
             $if (v < 0 || v > 16777212 || (v & 3) != 0) { as_fail(cx, a, "a PIC24 program address must be 4 byte aligned and below 16 MiB", text); }
             v <- (v >&s 1) & 8388607;
+        } $else $if (part == MVC_C2000_VEC22) {
+            $if (v < 0 || v > 8388606 || (v & 1) != 0) { as_fail(cx, a, "a C28x program address must be 2 byte aligned and below 8 MiB", text); }
+            v <- (v >&s 1) & 4194303;
         }
         $else $if (n < 4 && (v < 0 - (1 <&s (8 * n - 1)) || v >= (1 <&s (8 * n)))) { as_fail(cx, a, "a value that does not fit", text); }
     } $else $if (rdp(e, EX_PLUS) as int64 != 0) {
@@ -478,6 +491,7 @@ $fn: as_line(ptr cx, ptr a, ptr s, int64 n) -> void {
     $if (rd(a, AS_MACHINE) == EM_STM8_MACHINE) { as_stm8(cx, a, word, ops); }
     $else $if (rd(a, AS_MACHINE) == EM_MCHP_PIC_MACHINE) { as_pic18(cx, a, word, ops); }
     $else $if (rd(a, AS_MACHINE) == EM_DSPIC30F_MACHINE) { as_pic24(cx, a, word, ops); }
+    $else $if (rd(a, AS_MACHINE) == EM_TI_C2000_MACHINE) { as_c2000(cx, a, word, ops); }
     $else { as_8051(cx, a, word, ops); }
 }
 $fn: as_pass(ptr cx, ptr a, ptr source, int64 n, int64 pass) -> void {
@@ -513,6 +527,7 @@ $fn: as_file(ptr cx, ptr path, ptr output) -> bool {
     $if (rd(cx, X_TARGET) == TARGET_STM8) { machine <- EM_STM8_MACHINE; }
     $else $if (rd(cx, X_TARGET) == TARGET_PIC18) { machine <- EM_MCHP_PIC_MACHINE; big <- 0; }
     $else $if (rd(cx, X_TARGET) == TARGET_PIC24) { machine <- EM_DSPIC30F_MACHINE; big <- 0; }
+    $else $if (rd(cx, X_TARGET) == TARGET_C2000) { machine <- EM_TI_C2000_MACHINE; big <- 0; }
     wr(a, AS_MACHINE, machine);
     wr(a, AS_BIG, big);
     # each pass begins in .text, which every object holds, empty or not

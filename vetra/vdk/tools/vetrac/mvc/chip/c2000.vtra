@@ -1,0 +1,89 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: the linker script and the start up code of a TI C2000 (TMS320C28x) chip (docs/platform/vdk/29-mvc-chips.md).
+# Program memory begins at code.origin (32 CPU interrupt vectors = 128 bytes = 64 words, each a 4-byte little-endian
+# 22-bit PC word address written via pc22(): vector 0 = mvc_reset, vectors 1..31 = mvc_irq_1..mvc_irq_31, with
+# mvc_nmi on vector 18 and mvc_illegal on vector 19 if defined).
+# Data memory lies below 0x20000 ELF bytes (64K 16-bit words) so the 16-bit hardware stack pointer SP reaches the
+# entire stack. SP grows UPWARD from (__mvc_stack_base >> 1) toward (__mvc_stack_top >> 1).
+# Constants (.rodata) are copied with .data from program memory into RAM at start up via unified 16-bit word moves.
+# No watchdog, PLL, PIE controller or flash wait-state register is touched.
+
+$fn: chip_script_c2000(ptr cx, ptr b) -> void {
+    $if (!chip_is(cx, "data.load", "copy")) { chip_bad_value(cx, "data.load", "copy: initialised data and constants are copied from program memory into RAM"); }
+    $var: int64 code <- chip_number(cx, "code.origin");
+    $var: int64 code_size <- chip_number(cx, "code.size");
+    $var: int64 data <- chip_number(cx, "data.origin");
+    $var: int64 size <- chip_number(cx, "data.size");
+    $var: int64 margin <- chip_number(cx, "stack.margin");
+    $var: int64 least <- chip_number(cx, "stack.least");
+    $if ((code & 3) != 0 || code < 0) { chip_bad_value(cx, "code.origin", "4-byte aligned and non-negative"); }
+    $if (code + code_size > 0x400000) { chip_bad_value(cx, "code.size", "the ELF code region must end at or below 4 MiB (0x400000) for 22-bit MOVL #imm22 addressing"); }
+    $if (data < 0x0100 || (data & 3) != 0) { chip_bad_value(cx, "data.origin", "4-byte aligned and at least 0x0100"); }
+    $if (data + size > 0x20000 || (size & 3) != 0) { chip_bad_value(cx, "data.size", "4-byte aligned and ending at or below 0x20000 (low 64K 16-bit words for 16-bit SP)"); }
+    $if (margin < 4 || margin >= size) { chip_bad_value(cx, "stack.margin", "at least 4 and smaller than data.size"); }
+    chip_line(cx, b, "MEMORY {");
+    chip_memory(cx, b, "  code", code, code_size);
+    chip_memory(cx, b, "  data", data, size);
+    chip_line(cx, b, "}");
+    chip_line(cx, b, "SECTIONS {");
+    chip_line(cx, b, "  .vectors : { KEEP(*(.vectors)) } > code");
+    chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.text .text.*) } > code");
+    chip_line(cx, b, "  .data : { . = ALIGN(4); __mvc_data_start = .; *(.rodata .rodata.*) *(.data .data.*) . = ALIGN(4); __mvc_data_end = .; } > data AT> code");
+    chip_line(cx, b, "  __mvc_data_load = LOADADDR(.data);");
+    chip_line(cx, b, "  .bss (NOLOAD) : { . = ALIGN(4); __mvc_bss_start = .; *(.bss .bss.*) *(COMMON) . = ALIGN(4); __mvc_bss_end = .; } > data");
+    chip_line(cx, b, "  __mvc_stack_base = ALIGN(__mvc_bss_end, 4);");
+    chip_with(cx, b, "  __mvc_stack_top = ", data + size, ";");
+    chip_with(cx, b, "  __mvc_stack_limit = ", data + size - margin, ";");
+    buf_str(cx, b, "  ASSERT(__mvc_stack_base + ");
+    chip_hex(cx, b, least);
+    chip_line(cx, b, " <= __mvc_stack_limit, \"mvc: less room is left for the stack than the chip description asks for (stack.least)\")");
+    chip_line(cx, b, "}");
+}
+$fn: chip_c2000_vec_name(ptr cx, int64 k) -> ptr {
+    $if (k == 18 && chip_defines(cx, "mvc_nmi")) { $ret "mvc_nmi"; }
+    $if (k == 19 && chip_defines(cx, "mvc_illegal")) { $ret "mvc_illegal"; }
+    $var: ptr iname <- chip_number_name(cx, "mvc_irq_", k);
+    $if (chip_defines(cx, iname)) { $ret iname; }
+    $ret 0 as ptr;
+}
+$fn: chip_startup_c2000(ptr cx, ptr b) -> void {
+    $var: int64 count <- chip_number(cx, "vectors");
+    $if (count < 0 || count > 31) { chip_bad_value(cx, "vectors", "0 to 31 CPU interrupt vectors (slots 1..31 after RESET)"); }
+    chip_section(cx, b, ".vectors", ",\"ax\",%progbits");
+    # Vector 0 (offset 0x00): RESET -> mvc_reset (22-bit PC word address)
+    chip_line(cx, b, "    .4byte pc22(mvc_reset)");
+    # Vectors 1..count (offsets 0x04..): CPU interrupt vectors
+    $var: int64 k <- 1;
+    $while (k <= count) {
+        $var: ptr vname <- chip_c2000_vec_name(cx, k);
+        $if (vname as int64 != 0) { chip_text_line(cx, b, "    .4byte pc22(", vname, ")"); }
+        $else { chip_line(cx, b, "    .4byte pc22(mvc_default_vector)"); }
+        k <- k + 1;
+    }
+    chip_section(cx, b, ".mvc.init", ",\"ax\",%progbits");
+    chip_entry_label(cx, b, "mvc_reset");
+    # SPRU430F 1.1.2: switch from reset C27x mode to C28x mode, mask interrupts, clear SXM/OVM
+    chip_line(cx, b, "    c28obj\n    c28addr\n    c28map\n    setc intm\n    clrc sxm\n    clrc ovm");
+    # initialize upward 16-bit SP = __mvc_stack_base >> 1
+    chip_line(cx, b, "    movl xar4,#__mvc_stack_base\n    movl acc,@xar4\n    sfr acc,#1\n    mov @sp,al");
+    # copy .rodata + .data from program memory (__mvc_data_load >> 1) into RAM (__mvc_data_start >> 1 .. __mvc_data_end >> 1)
+    chip_line(cx, b, "    movl xar4,#__mvc_data_load\n    movl acc,@xar4\n    sfr acc,#1\n    movl xar4,@acc\n    movl xar5,#__mvc_data_start\n    movl acc,@xar5\n    sfr acc,#1\n    movl xar5,@acc\n    movl xar6,#__mvc_data_end\n    movl acc,@xar6\n    sfr acc,#1\n    movl xar6,@acc\n.Lc2_copy:\n    movl acc,@xar5\n    cmpl acc,@xar6\n    sb .Lc2_copied,his\n    mov al,*xar4++\n    mov *xar5++,al\n    sb .Lc2_copy,unc");
+    # clear .bss (__mvc_bss_start >> 1 .. __mvc_bss_end >> 1)
+    chip_line(cx, b, ".Lc2_copied:\n    movl xar5,#__mvc_bss_start\n    movl acc,@xar5\n    sfr acc,#1\n    movl xar5,@acc\n    movl xar6,#__mvc_bss_end\n    movl acc,@xar6\n    sfr acc,#1\n    movl xar6,@acc\n.Lc2_clear:\n    movl acc,@xar5\n    cmpl acc,@xar6\n    sb .Lc2_cleared,his\n    mov *xar5++,#0\n    sb .Lc2_clear,unc");
+    chip_line(cx, b, ".Lc2_cleared:\n    lcr main\n.Lc2_halt:\n    setc intm\n    sb .Lc2_halt,unc");
+    chip_entry_label(cx, b, "mvc_default_vector");
+    chip_line(cx, b, "    setc intm");
+    $if (bare_on(cx)) {
+        chip_line(cx, b, "    movb xar4,#8\n    movb xar5,#0\n    movb xar6,#0\n    lb mvc_c2000_report_stack");
+    } $else {
+        chip_line(cx, b, ".Lc2_stay:\n    sb .Lc2_stay,unc");
+    }
+    # declare defined handlers global
+    k <- 1;
+    $while (k <= count) {
+        $var: ptr vname <- chip_c2000_vec_name(cx, k);
+        $if (vname as int64 != 0) { chip_text_line(cx, b, "    .globl ", vname, ""); }
+        k <- k + 1;
+    }
+}

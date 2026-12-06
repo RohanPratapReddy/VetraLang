@@ -1,0 +1,148 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, TI C2000 (TMS320C28x): the weak routines emitted into every assembly unit.
+# Register layout (little endian, 16-bit word-addressed memory modeled as 32-bit byte addresses):
+#   ACC:P     : 64-bit accumulator A and return value (P = bits 31..0, ACC = bits 63..32)
+#   XAR1:XAR0 : 64-bit operand B (XAR0 = bits 31..0, XAR1 = bits 63..32)
+#   XAR2      : frame pointer (16-bit word address of frame base, upper 16 bits 0)
+#   XAR3:XT   : 64-bit working / remainder / scratch
+#   XAR4,XAR5 : address / byte count / loop scratch
+#   XAR6,XAR7 : helper scratch and indirect call target (LCR *XAR7)
+#   SP        : upward-growing 16-bit hardware stack pointer (even-word aligned)
+
+$fn: c2_routine(ptr cx, ptr name, ptr body) -> void {
+    out_named(cx, "    .weak ", name, "");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+    out_line(cx, body);
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_named(cx, ", .-", name, "");
+}
+# ---- moves, byte-addressed memory access, tests, width cuts and checks ------------------------------------------------------------------
+$fn: c2_routines_move(ptr cx) -> void {
+    # load 64-bit A (ACC:P) from even-word-aligned frame slot at word address XAR4
+    c2_routine(cx, "mvc_c2000_get_a",
+        "    movl p,*xar4++\n    movl acc,*xar4\n    lretr");
+    # load 64-bit B (XAR1:XAR0) from even-word-aligned frame slot at word address XAR4
+    c2_routine(cx, "mvc_c2000_get_b",
+        "    movl xar0,*xar4++\n    movl xar1,*xar4\n    lretr");
+    # store 64-bit A (ACC:P) to even-word-aligned frame slot at word address XAR4
+    c2_routine(cx, "mvc_c2000_put_a",
+        "    movl *xar4++,p\n    movl *xar4,acc\n    lretr");
+    # store unsigned 32-bit P zero-extended to 64-bit frame slot at word address XAR4
+    c2_routine(cx, "mvc_c2000_put_u32",
+        "    movb acc,#0\n    movl *xar4++,p\n    movl *xar4,acc\n    lretr");
+    # test whether 64-bit slot at word address XAR4 is zero: sets Z=1 iff zero
+    c2_routine(cx, "mvc_c2000_test",
+        "    mov al,*xar4++\n    or al,*xar4++\n    or al,*xar4++\n    or al,*xar4\n    cmpb al,#0\n    lretr");
+    # test whether 64-bit A (ACC:P) is zero: sets Z=1 iff zero (preserves ACC:P)
+    c2_routine(cx, "mvc_c2000_any_a",
+        "    cmp64 acc:p\n    lretr");
+    # read 1 byte at 32-bit byte address XAR4 into AL (0..255), increment XAR4 by 1 (clobbers ACC, XAR6, AR7)
+    c2_routine(cx, "mvc_c2000_ld_byte",
+        "    mov al,@ar4\n    and @al,#1\n    mov @ar7,al\n    movl acc,@xar4\n    clrc sxm\n    sfr acc,#1\n    movl xar6,@acc\n    mov al,*xar6\n    mov ah,@ar7\n    cmpb ah,#0\n    sb .Lc2_ldb_lo,eq\n    lsr al,#8\n.Lc2_ldb_lo:\n    and @al,#0x00ff\n    addb xar4,#1\n    lretr");
+    # write low byte of AL to 32-bit byte address XAR4, increment XAR4 by 1 (clobbers ACC, XAR6, AR7)
+    c2_routine(cx, "mvc_c2000_st_byte",
+        "    and @al,#0x00ff\n    mov @ar7,al\n    movl acc,@xar4\n    clrc sxm\n    sfr acc,#1\n    movl xar6,@acc\n    mov ah,@ar4\n    and @ah,#1\n    cmpb ah,#0\n    sb .Lc2_stb_hi,neq\n    mov al,*xar6\n    and @al,#0xff00\n    or al,@ar7\n    mov *xar6,al\n    addb xar4,#1\n    lretr\n.Lc2_stb_hi:\n    mov al,@ar7\n    lsl al,#8\n    mov @ar7,al\n    mov al,*xar6\n    and @al,#0x00ff\n    or al,@ar7\n    mov *xar6,al\n    addb xar4,#1\n    lretr");
+    # load AR5 bytes (1, 2, 4, or 8) from 32-bit byte address XAR4 into ACC:P (zero-extended)
+    c2_routine(cx, "mvc_c2000_load",
+        "    movb acc,#0\n    movl p,acc\n    movl xar3,@acc\n    lcr mvc_c2000_ld_byte\n    mov @pl,al\n    cmp @ar5,#1\n    b .Lc2_ld_done,eq\n    lcr mvc_c2000_ld_byte\n    lsl al,#8\n    or @pl,al\n    cmp @ar5,#2\n    b .Lc2_ld_done,eq\n    lcr mvc_c2000_ld_byte\n    mov @ph,al\n    lcr mvc_c2000_ld_byte\n    lsl al,#8\n    or @ph,al\n    cmp @ar5,#4\n    b .Lc2_ld_done,eq\n    lcr mvc_c2000_ld_byte\n    mov @ar3,al\n    lcr mvc_c2000_ld_byte\n    lsl al,#8\n    or @ar3,al\n    movl *sp++,xar3\n    lcr mvc_c2000_ld_byte\n    mov @ar3,al\n    lcr mvc_c2000_ld_byte\n    lsl al,#8\n    or @ar3,al\n    mov ah,@ar3\n    mov al,*-sp[2]\n    subb sp,#2\n    lretr\n.Lc2_ld_done:\n    movb acc,#0\n    lretr");
+    # store AR5 bytes (1, 2, 4, or 8) from ACC:P to 32-bit byte address XAR4
+    c2_routine(cx, "mvc_c2000_store",
+        "    movl *sp++,acc\n    mov al,@pl\n    lcr mvc_c2000_st_byte\n    cmp @ar5,#1\n    b .Lc2_st_done,eq\n    mov al,@pl\n    lsr al,#8\n    lcr mvc_c2000_st_byte\n    cmp @ar5,#2\n    b .Lc2_st_done,eq\n    mov al,@ph\n    lcr mvc_c2000_st_byte\n    mov al,@ph\n    lsr al,#8\n    lcr mvc_c2000_st_byte\n    cmp @ar5,#4\n    b .Lc2_st_done,eq\n    mov al,*-sp[2]\n    lcr mvc_c2000_st_byte\n    mov al,*-sp[2]\n    lsr al,#8\n    lcr mvc_c2000_st_byte\n    mov al,*-sp[1]\n    lcr mvc_c2000_st_byte\n    mov al,*-sp[1]\n    lsr al,#8\n    lcr mvc_c2000_st_byte\n.Lc2_st_done:\n    movl acc,*--sp\n    lretr");
+    # copy AR5 bytes (> 0) from byte address XAR3 to byte address XAR4
+    c2_routine(cx, "mvc_c2000_copy",
+        ".Lc2_cp:\n    movl *sp++,xar4\n    movl xar4,@xar3\n    lcr mvc_c2000_ld_byte\n    movl xar3,@xar4\n    movl xar4,*--sp\n    lcr mvc_c2000_st_byte\n    dec @ar5\n    b .Lc2_cp,neq\n    lretr");
+    # clear AR5 bytes (> 0) at byte address XAR4
+    c2_routine(cx, "mvc_c2000_clear",
+        ".Lc2_cl:\n    movb al,#0\n    lcr mvc_c2000_st_byte\n    dec @ar5\n    b .Lc2_cl,neq\n    lretr");
+    # zero/sign extend ACC:P from 1, 2, or 4 bytes
+    c2_routine(cx, "mvc_c2000_zx1", "    and @pl,#0x00ff\n    mov @ph,#0\n    movb acc,#0\n    lretr");
+    c2_routine(cx, "mvc_c2000_zx2", "    mov @ph,#0\n    movb acc,#0\n    lretr");
+    c2_routine(cx, "mvc_c2000_zx4", "    movb acc,#0\n    lretr");
+    c2_routine(cx, "mvc_c2000_sx1",
+        "    and al,@pl,#0x0080\n    cmpb al,#0\n    sb .Lc2_sx1_neg,neq\n    and @pl,#0x00ff\n    mov @ph,#0\n    movb acc,#0\n    lretr\n.Lc2_sx1_neg:\n    or @pl,#0xff00\n    mov @ph,#0xffff\n    mov @al,#0xffff\n    mov @ah,#0xffff\n    lretr");
+    c2_routine(cx, "mvc_c2000_sx2",
+        "    and al,@pl,#0x8000\n    cmpb al,#0\n    sb .Lc2_sx2_neg,neq\n    mov @ph,#0\n    movb acc,#0\n    lretr\n.Lc2_sx2_neg:\n    mov @ph,#0xffff\n    mov @al,#0xffff\n    mov @ah,#0xffff\n    lretr");
+    c2_routine(cx, "mvc_c2000_sx4",
+        "    and al,@ph,#0x8000\n    cmpb al,#0\n    sb .Lc2_sx4_neg,neq\n    movb acc,#0\n    lretr\n.Lc2_sx4_neg:\n    mov @al,#0xffff\n    mov @ah,#0xffff\n    lretr");
+    # fits checks: return C=0 if ACC:P fits width, C=1 if overflow (preserves ACC:P)
+    c2_routine(cx, "mvc_c2000_fits_u1",
+        "    movl *sp++,acc\n    and al,@pl,#0xff00\n    or al,@ph\n    or al,*-sp[2]\n    or al,*-sp[1]\n    movl acc,*--sp\n    cmpb al,#0\n    sb .Lc2_fu1_bad,neq\n    clrc c\n    lretr\n.Lc2_fu1_bad:\n    setc c\n    lretr");
+    c2_routine(cx, "mvc_c2000_fits_u2",
+        "    movl *sp++,acc\n    mov al,@ph\n    or al,*-sp[2]\n    or al,*-sp[1]\n    movl acc,*--sp\n    cmpb al,#0\n    sb .Lc2_fu2_bad,neq\n    clrc c\n    lretr\n.Lc2_fu2_bad:\n    setc c\n    lretr");
+    c2_routine(cx, "mvc_c2000_fits_u4",
+        "    test acc\n    sb .Lc2_fu4_bad,neq\n    clrc c\n    lretr\n.Lc2_fu4_bad:\n    setc c\n    lretr");
+    c2_routine(cx, "mvc_c2000_fits_s1",
+        "    movl *sp++,acc\n    and al,@pl,#0x0080\n    cmpb al,#0\n    sb .Lc2_fs1_neg,neq\n    and al,@pl,#0xff00\n    or al,@ph\n    or al,*-sp[2]\n    or al,*-sp[1]\n    movl acc,*--sp\n    cmpb al,#0\n    sb .Lc2_fs1_bad,neq\n    clrc c\n    lretr\n.Lc2_fs1_neg:\n    and al,@pl,#0xff00\n    cmp @al,#0xff00\n    sb .Lc2_fs1_popbad,neq\n    mov al,@ph\n    mov ah,*-sp[2]\n    and @al,ah\n    mov ah,*-sp[1]\n    and @al,ah\n    cmp @al,#0xffff\n    sb .Lc2_fs1_popbad,neq\n    movl acc,*--sp\n    clrc c\n    lretr\n.Lc2_fs1_popbad:\n    movl acc,*--sp\n.Lc2_fs1_bad:\n    setc c\n    lretr");
+    c2_routine(cx, "mvc_c2000_fits_s2",
+        "    movl *sp++,acc\n    and al,@pl,#0x8000\n    cmpb al,#0\n    sb .Lc2_fs2_neg,neq\n    mov al,@ph\n    or al,*-sp[2]\n    or al,*-sp[1]\n    movl acc,*--sp\n    cmpb al,#0\n    sb .Lc2_fs2_bad,neq\n    clrc c\n    lretr\n.Lc2_fs2_neg:\n    mov al,@ph\n    mov ah,*-sp[2]\n    and @al,ah\n    mov ah,*-sp[1]\n    and @al,ah\n    cmp @al,#0xffff\n    sb .Lc2_fs2_popbad,neq\n    movl acc,*--sp\n    clrc c\n    lretr\n.Lc2_fs2_popbad:\n    movl acc,*--sp\n.Lc2_fs2_bad:\n    setc c\n    lretr");
+    c2_routine(cx, "mvc_c2000_fits_s4",
+        "    movl *sp++,acc\n    and al,@ph,#0x8000\n    cmpb al,#0\n    sb .Lc2_fs4_neg,neq\n    mov al,*-sp[2]\n    or al,*-sp[1]\n    movl acc,*--sp\n    cmpb al,#0\n    sb .Lc2_fs4_bad,neq\n    clrc c\n    lretr\n.Lc2_fs4_neg:\n    mov al,*-sp[2]\n    mov ah,*-sp[1]\n    and @al,ah\n    cmp @al,#0xffff\n    sb .Lc2_fs4_popbad,neq\n    movl acc,*--sp\n    clrc c\n    lretr\n.Lc2_fs4_popbad:\n    movl acc,*--sp\n.Lc2_fs4_bad:\n    setc c\n    lretr");
+}
+# ---- 64-bit arithmetic, logic, shifts, multiply, divide ---------------------------------------------------------------------------------
+$fn: c2_routines_math(ptr cx) -> void {
+    # A <- A + B (clears sticky V first, leaves C and V from high ADDCL)
+    c2_routine(cx, "mvc_c2000_add",
+        "    sb .Lc2_add_go,nov\n.Lc2_add_go:\n    addul p,@xar0\n    addcl acc,@xar1\n    lretr");
+    # A <- A - B (clears sticky V first, leaves C, N, V from high SUBBL; C=0 means unsigned A < B)
+    c2_routine(cx, "mvc_c2000_subtract",
+        "    sb .Lc2_sub_go,nov\n.Lc2_sub_go:\n    subul p,@xar0\n    subbl acc,@xar1\n    lretr");
+    # signed 64-bit A < B: returns P = 1 if signed A < B, else P = 0 (ACC = 0)
+    c2_routine(cx, "mvc_c2000_cmp_slt",
+        "    sb .Lc2_slt_go,nov\n.Lc2_slt_go:\n    subul p,@xar0\n    subbl acc,@xar1\n    sb .Lc2_slt_ov,ov\n    sb .Lc2_slt_yes,lt\n    b .Lc2_slt_no,unc\n.Lc2_slt_ov:\n    sb .Lc2_slt_yes,geq\n.Lc2_slt_no:\n    movb acc,#0\n    movl p,acc\n    lretr\n.Lc2_slt_yes:\n    movb acc,#1\n    movl p,acc\n    movb acc,#0\n    lretr");
+    # bitwise AND / OR / XOR / NOT on 64-bit ACC:P and XAR1:XAR0
+    c2_routine(cx, "mvc_c2000_and",
+        "    movl *sp++,xar0\n    movl *sp++,xar1\n    movl *sp++,acc\n    mov al,@pl\n    and *-sp[6],al\n    mov al,*-sp[6]\n    mov @pl,al\n    mov al,@ph\n    and *-sp[5],al\n    mov al,*-sp[5]\n    mov @ph,al\n    mov al,*-sp[2]\n    and *-sp[4],al\n    mov al,*-sp[1]\n    and *-sp[3],al\n    mov al,*-sp[4]\n    mov ah,*-sp[3]\n    subb sp,#6\n    lretr");
+    c2_routine(cx, "mvc_c2000_or",
+        "    movl *sp++,xar0\n    movl *sp++,xar1\n    movl *sp++,acc\n    mov al,@pl\n    or al,*-sp[6]\n    mov @pl,al\n    mov al,@ph\n    or al,*-sp[5]\n    mov @ph,al\n    mov al,*-sp[2]\n    or al,*-sp[4]\n    mov *-sp[2],al\n    mov al,*-sp[1]\n    or al,*-sp[3]\n    mov ah,@al\n    mov al,*-sp[2]\n    subb sp,#6\n    lretr");
+    c2_routine(cx, "mvc_c2000_xor",
+        "    movl *sp++,xar0\n    movl *sp++,xar1\n    movl *sp++,acc\n    mov al,@pl\n    xor al,*-sp[6]\n    mov @pl,al\n    mov al,@ph\n    xor al,*-sp[5]\n    mov @ph,al\n    mov al,*-sp[2]\n    xor al,*-sp[4]\n    mov *-sp[2],al\n    mov al,*-sp[1]\n    xor al,*-sp[3]\n    mov ah,@al\n    mov al,*-sp[2]\n    subb sp,#6\n    lretr");
+    c2_routine(cx, "mvc_c2000_invert",
+        "    not acc\n    movl *sp++,acc\n    movl acc,@p\n    not acc\n    movl p,acc\n    movl acc,*--sp\n    lretr");
+    # A <- -A (clears sticky V first, NEG64 sets V=1 iff A was INT64_MIN)
+    c2_routine(cx, "mvc_c2000_negate",
+        "    sb .Lc2_neg_go,nov\n.Lc2_neg_go:\n    neg64 acc:p\n    lretr");
+    # shift count check: AR5 holds bit limit; checks unsigned 64-bit B < AR5. Leaves count in AR5 and C=0 if ok, C=1 if out of range
+    c2_routine(cx, "mvc_c2000_count",
+        "    movl *sp++,xar0\n    movl *sp++,xar1\n    mov al,*-sp[3]\n    or al,*-sp[2]\n    or al,*-sp[1]\n    subb sp,#4\n    cmpb al,#0\n    sb .Lc2_cnt_bad,neq\n    mov al,@ar0\n    cmp al,@ar5\n    sb .Lc2_cnt_bad,his\n    mov @ar5,al\n    clrc c\n    lretr\n.Lc2_cnt_bad:\n    setc c\n    lretr");
+    # 64-bit shifts of ACC:P by AR5 bits
+    c2_routine(cx, "mvc_c2000_shift_left",
+        "    cmp @ar5,#0\n    sb .Lc2_shl_done,eq\n.Lc2_shl:\n    lsl64 acc:p,#1\n    dec @ar5\n    sb .Lc2_shl,neq\n.Lc2_shl_done:\n    lretr");
+    c2_routine(cx, "mvc_c2000_shift_right",
+        "    cmp @ar5,#0\n    sb .Lc2_shr_done,eq\n.Lc2_shr:\n    lsr64 acc:p,#1\n    dec @ar5\n    sb .Lc2_shr,neq\n.Lc2_shr_done:\n    lretr");
+    c2_routine(cx, "mvc_c2000_shift_arithmetic",
+        "    cmp @ar5,#0\n    sb .Lc2_sar_done,eq\n.Lc2_sar:\n    asr64 acc:p,#1\n    dec @ar5\n    sb .Lc2_sar,neq\n.Lc2_sar_done:\n    lretr");
+    # 64-bit unsigned multiply: ACC:P <- ACC:P * XAR1:XAR0 (low 64 bits), shift-and-add in XAR3:XT
+    c2_routine(cx, "mvc_c2000_multiply",
+        "    movl *sp++,p\n    movl *sp++,acc\n    movb acc,#0\n    movl xt,@acc\n    movl xar3,@acc\n    mov @ar5,#64\n.Lc2_mul:\n    movl p,@xar0\n    movl acc,@xar1\n    lsr64 acc:p,#1\n    movl xar0,@p\n    movl xar1,@acc\n    sb .Lc2_mul_skip,nc\n    movl p,@xt\n    movl acc,@xar3\n    addul p,*-sp[4]\n    addcl acc,*-sp[2]\n    movl xt,@p\n    movl xar3,@acc\n.Lc2_mul_skip:\n    movl p,*-sp[4]\n    movl acc,*-sp[2]\n    lsl64 acc:p,#1\n    movl *-sp[4],p\n    movl *-sp[2],acc\n    dec @ar5\n    b .Lc2_mul,neq\n    subb sp,#4\n    movl p,@xt\n    movl acc,@xar3\n    lretr");
+    # test INT64_MIN / -1: returns C=1 iff A == 0x8000000000000000 && B == -1 (preserves ACC:P, XAR1:XAR0)
+    c2_routine(cx, "mvc_c2000_smallest",
+        "    movl *sp++,acc\n    mov al,@pl\n    or al,@ph\n    or al,*-sp[2]\n    cmpb al,#0\n    sb .Lc2_sm_ok,neq\n    mov al,*-sp[1]\n    cmp @al,#0x8000\n    sb .Lc2_sm_ok,neq\n    movl *sp++,xar0\n    movl *sp++,xar1\n    mov al,*-sp[4]\n    mov ah,*-sp[3]\n    and @al,ah\n    mov ah,*-sp[2]\n    and @al,ah\n    mov ah,*-sp[1]\n    and @al,ah\n    subb sp,#4\n    cmp @al,#0xffff\n    sb .Lc2_sm_ok,neq\n    movl acc,*--sp\n    setc c\n    lretr\n.Lc2_sm_ok:\n    movl acc,*--sp\n    clrc c\n    lretr");
+    # 64-bit unsigned divide: ACC:P / XAR1:XAR0 -> quotient in ACC:P, remainder in XAR3:XT
+    c2_routine(cx, "mvc_c2000_divide",
+        "    movl *sp++,p\n    movl *sp++,acc\n    movb acc,#0\n    movl xt,@acc\n    movl xar3,@acc\n    mov @ar5,#64\n.Lc2_div:\n    movl p,*-sp[4]\n    movl acc,*-sp[2]\n    lsl64 acc:p,#1\n    mov @ar6,#0\n    sb .Lc2_div_nc,nc\n    mov @ar6,#1\n.Lc2_div_nc:\n    movl *-sp[4],p\n    movl *-sp[2],acc\n    movl p,@xt\n    movl acc,@xar3\n    lsl64 acc:p,#1\n    cmp @ar6,#0\n    sb .Lc2_div_no1,eq\n    or @pl,#1\n.Lc2_div_no1:\n    subul p,@xar0\n    subbl acc,@xar1\n    sb .Lc2_div_set,c\n    addul p,@xar0\n    addcl acc,@xar1\n    movl xt,@p\n    movl xar3,@acc\n    b .Lc2_div_next,unc\n.Lc2_div_set:\n    movl xt,@p\n    movl xar3,@acc\n    or *-sp[4],#1\n.Lc2_div_next:\n    dec @ar5\n    b .Lc2_div,neq\n    movl acc,*--sp\n    movl p,*--sp\n    lretr");
+    # signed truncating divide: ACC:P / XAR1:XAR0 -> quotient in ACC:P, remainder in XAR3:XT
+    c2_routine(cx, "mvc_c2000_divide_signed",
+        "    mov @ar7,#0\n    test acc\n    b .Lc2_ds_apos,geq\n    or @ar7,#3\n    neg64 acc:p\n.Lc2_ds_apos:\n    movl *sp++,p\n    movl *sp++,acc\n    movl acc,@xar1\n    test acc\n    b .Lc2_ds_bpos,geq\n    xor @ar7,#1\n    movl p,@xar0\n    neg64 acc:p\n    movl xar0,@p\n    movl xar1,@acc\n.Lc2_ds_bpos:\n    movl acc,*--sp\n    movl p,*--sp\n    push @ar7\n    lcr mvc_c2000_divide\n    pop @ar7\n    and al,@ar7,#1\n    cmpb al,#0\n    sb .Lc2_ds_qok,eq\n    neg64 acc:p\n.Lc2_ds_qok:\n    and al,@ar7,#2\n    cmpb al,#0\n    sb .Lc2_ds_done,eq\n    movl *sp++,p\n    movl *sp++,acc\n    movl p,@xt\n    movl acc,@xar3\n    neg64 acc:p\n    movl xt,@p\n    movl xar3,@acc\n    movl acc,*--sp\n    movl p,*--sp\n.Lc2_ds_done:\n    lretr");
+    # signed floor divide: ACC:P // XAR1:XAR0 -> quotient in ACC:P, remainder in XAR3:XT
+    c2_routine(cx, "mvc_c2000_divide_floor",
+        "    movl *sp++,xar0\n    movl *sp++,xar1\n    movl *sp++,acc\n    mov al,*-sp[1]\n    xor al,*-sp[3]\n    mov @ar6,al\n    movl acc,*--sp\n    push @ar6\n    lcr mvc_c2000_divide_signed\n    pop @ar6\n    movl xar1,*--sp\n    movl xar0,*--sp\n    movl *sp++,p\n    movl *sp++,acc\n    movl p,@xt\n    movl acc,@xar3\n    cmp64 acc:p\n    b .Lc2_df_done,eq\n    and al,@ar6,#0x8000\n    cmpb al,#0\n    b .Lc2_df_done,eq\n    movl p,@xt\n    movl acc,@xar3\n    addul p,@xar0\n    addcl acc,@xar1\n    movl xt,@p\n    movl xar3,@acc\n    movl acc,*--sp\n    movl p,*--sp\n    movb xar0,#1\n    movb xar1,#0\n    subul p,@xar0\n    subbl acc,@xar1\n    lretr\n.Lc2_df_done:\n    movl acc,*--sp\n    movl p,*--sp\n    lretr");
+}
+# ---- development trap report ------------------------------------------------------------------------------------------------------------
+$fn: c2_routines_report(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    # XAR4 = kind (u32), XAR5 = file (*char8, 32-bit byte address), XAR6 = line (u32)
+    # mvc_c2000_report_stack resets SP to (__mvc_stack_base >> 1) first
+    c2_routine(cx, "mvc_c2000_report_stack",
+        "    movl xar7,#__mvc_stack_base\n    movl acc,@xar7\n    clrc sxm\n    sfr acc,#1\n    mov @sp,al\n    b mvc_c2000_report,unc");
+    c2_routine(cx, "mvc_c2000_report",
+        "    setc intm\n    movl *sp++,xar4\n    movl *sp++,xar5\n    movl *sp++,xar6\n    lcr mvc_trap_report\n.Lc2_rep_stay:\n    sb .Lc2_rep_stay,unc");
+}
+$fn: c2_runtime(ptr cx) -> void {
+    out_line(cx, "    .section .text,\"ax\",%progbits");
+    c2_routines_move(cx);
+    c2_routines_math(cx);
+    c2_routines_report(cx);
+}

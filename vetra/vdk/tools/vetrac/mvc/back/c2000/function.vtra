@@ -1,0 +1,127 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, TI C2000 (TMS320C28x): functions, interrupt handlers, the assembly text and the development trap stubs.
+# Hardware stack SP grows UPWARD (16-bit word address, kept even-word aligned); XAR2 is the frame pointer.
+
+$const: int64 C2_LARGEST_FRAME <- 32000;
+
+$fn: c2_prologue(ptr cx, ptr rf) -> void {
+    # an interrupt handler saves RPC, AR1H:AR0H, XAR2..XAR7, and XT (hardware already stacks T:ST0, ACC, P, AR1:AR0, DP:ST1, DBGSTAT:IER, PC)
+    $if (rd(rf, RF_INTERRUPT) != 0) {
+        out_line(cx, "    push rpc\n    push ar1h:ar0h\n    movl *sp++,xar2\n    movl *sp++,xar3\n    movl *sp++,xar4\n    movl *sp++,xar5\n    movl *sp++,xar6\n    movl *sp++,xar7\n    movl *sp++,xt\n    c28addr\n    clrc sxm\n    clrc ovm");
+    }
+    $var: int64 frame <- rd(rf, RF_C2_FRAME);
+    $var: int64 words <- frame >&s 1;
+    $if (bare_on(cx)) {
+        # development build: check (SP + frame_words + max_out_words + 16) < (__mvc_stack_limit >> 1) (upward stack)
+        $var: int64 need_words <- words + (rd(rf, RF_C2_OUTGOING) >&s 1) + 16;
+        $var: int64 site <- bare_site(cx, BARE_STACK);
+        $var: int64 fine <- local_label(cx);
+        out_line(cx, "    movu acc,@sp");
+        out_with(cx, "    movl xar4,#", need_words, "");
+        out_line(cx, "    addl acc,@xar4");
+        out_line(cx, "    movl xar5,@acc");
+        out_line(cx, "    movl xar4,#__mvc_stack_limit\n    movl acc,@xar4\n    clrc sxm\n    sfr acc,#1\n    movl xar4,@acc\n    movl acc,@xar5\n    cmpl acc,@xar4");
+        c2_to(cx, "lo", fine);
+        out_with(cx, "    lb .Lbs", site, "");
+        c2_ok(cx, fine);
+    }
+    out_line(cx, "    movl *sp++,xar2\n    movz ar2,@sp");
+    c2_sp_add(cx, words);
+}
+$fn: c2_epilogue(ptr cx, ptr rf) -> void {
+    $var: int64 words <- rd(rf, RF_C2_FRAME) >&s 1;
+    c2_sp_sub(cx, words);
+    out_line(cx, "    movl xar2,*--sp");
+    $if (rd(rf, RF_INTERRUPT) == 0) { out_line(cx, "    lretr"); $ret; }
+    out_line(cx, "    movl xt,*--sp\n    movl xar7,*--sp\n    movl xar6,*--sp\n    movl xar5,*--sp\n    movl xar4,*--sp\n    movl xar3,*--sp\n    movl xar2,*--sp\n    pop ar1h:ar0h\n    pop rpc\n    iret");
+}
+# development trap stubs: pass (kind, file, line) in XAR4, XAR5, XAR6 and jump to mvc_c2000_report(_stack)
+$fn: c2_stubs(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: ptr pending <- rdp(cx, X_BARE_PENDING);
+    $var: int64 i <- 0;
+    $while (i < list_len(pending)) {
+        $var: ptr s <- list_get(pending, i) as ptr;
+        out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
+        out_with(cx, "    movb xar4,#", rd(s, BS_KIND), "");
+        $if (rd(s, BS_FILE) < 0) { out_line(cx, "    movb xar5,#0"); }
+        $else { out_with(cx, "    movl xar5,#.Lbf", rd(s, BS_FILE), ""); }
+        $var: int64 line <- rd(s, BS_LINE);
+        out_with(cx, "    movl xar6,#", line & 4194303, "");
+        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    lb mvc_c2000_report_stack"); }
+        $else { out_line(cx, "    lb mvc_c2000_report"); }
+        i <- i + 1;
+    }
+    list_cut(pending, 0);
+}
+$fn: c2_arg_even4(ptr cx, ptr f) -> int64 {
+    $var: ptr widths <- parameter_widths(cx, f);
+    $var: int64 total <- 0;
+    $var: int64 i <- 0;
+    $while (i < list_len(widths)) { total <- total + size_of_width(list_get(widths, i)); i <- i + 1; }
+    $ret (total + 3) & -4;
+}
+$fn: c2_function(ptr cx, ptr f, int64 index) -> void {
+    $var: ptr name <- rdp(f, IF_NAME);
+    $var: ptr attrs <- rdp(f, IF_ATTR);
+    $var: int64 bits <- attribute_bits(attrs);
+    out_section(cx, name, attrs);
+    $var: ptr binding <- "    .globl ";
+    $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak "; }
+    out_named(cx, binding, name, "");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+    $var: ptr code <- rdp(f, IF_CODE);
+    $if ((bits & ATTR_NAKED) != 0) {
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr i <- buf_data(code) + off;
+            $if (rd(i, IR_OP) == IR_ASSEMBLY) { c2_assembly_block(cx, rd(i, IR_A) as ptr); }
+            off <- off + IR_BYTES;
+        }
+    } $else {
+        $var: ptr rf <- alloc(cx, C2_FRAME_BYTES);
+        wrp(rf, RF_FN, f);
+        wr(rf, RF_INDEX, index);
+        wr(rf, RF_LOCALS, rd(f, IF_LOCALS));
+        $var: int64 temps_end <- 8 * rd(f, IF_TEMPS);
+        wr(rf, RF_C2_TEMPS_END, temps_end);
+        $var: int64 frame <- (temps_end + rd(rf, RF_LOCALS) + 3) & -4;
+        $if (frame > C2_LARGEST_FRAME) { fail(cx, rdp(f, IF_AT), "unsupported_target", "C2000: the frame of this function is larger than 32000 bytes"); }
+        wr(rf, RF_C2_FRAME, frame);
+        wr(rf, RF_C2_OUTGOING, c2_outgoing(cx, f));
+        wr(rf, RF_C2_ARGEVEN, c2_arg_even4(cx, f));
+        wrp(rf, RF_ARGUMENTS, list_new(cx));
+        $if ((bits & ATTR_INTERRUPT) != 0) {
+            $if (list_len(parameter_widths(cx, f)) != 0) { fail(cx, rdp(f, IF_AT), "bad_interrupt", "C2000: an interrupt handler takes nothing"); }
+            wr(rf, RF_INTERRUPT, 1);
+        }
+        bare_location(cx, rdp(f, IF_AT));
+        c2_prologue(cx, rf);
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            bare_location(cx, rdp(buf_data(code) + off, IR_AT));
+            c2_instruction(cx, rf, buf_data(code) + off);
+            off <- off + IR_BYTES;
+        }
+        rv_local_label(cx, rf, "r", 0);
+        out_line(cx, ":");
+        c2_epilogue(cx, rf);
+        c2_stubs(cx);
+    }
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_named(cx, ", .-", name, "");
+}
+$fn: c2_emit(ptr cx) -> void {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    bare_start(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { c2_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    c2_runtime(cx);
+    out_data(cx, ".4byte");
+    out_strings(cx);
+    bare_file_names(cx);
+    out_weak_declarations(cx);
+}

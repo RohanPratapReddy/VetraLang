@@ -1,0 +1,747 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's assembler: the TMS320C28x (TI C2000) instruction set (Texas Instruments SPRU430F,
+# TMS320C28x CPU and Instruction Set Reference Guide, Chapters 5 and 6).
+# Every 16-bit instruction word is stored little endian (low byte first, high byte second);
+# 32-bit instructions are stored as Word 0 followed by Word 1 (4 bytes total).
+# C28x program memory is 16-bit word-addressed, so PC = section_byte_address >> 1.
+
+$fn: as_c2000_word(ptr cx, ptr a, int64 w) -> void {
+    as_byte(cx, a, w & 255);
+    as_byte(cx, a, (w >&s 8) & 255);
+}
+# parse auxiliary register XAR0..XAR7 (returns 0..7) or -1
+$fn: as_c2000_xar(ptr text) -> int64 {
+    $if (str_len(text) != 4) { $ret -1; }
+    $if (as_lower(byte_at(text, 0)) != 120 || as_lower(byte_at(text, 1)) != 97 || as_lower(byte_at(text, 2)) != 114) { $ret -1; }
+    $var: int64 d <- byte_at(text, 3) - 48;
+    $if (d < 0 || d > 7) { $ret -1; }
+    $ret d;
+}
+# parse 16-bit auxiliary register AR0..AR7 (returns 0..7) or -1
+$fn: as_c2000_ar(ptr text) -> int64 {
+    $if (str_len(text) != 3) { $ret -1; }
+    $if (as_lower(byte_at(text, 0)) != 97 || as_lower(byte_at(text, 1)) != 114) { $ret -1; }
+    $var: int64 d <- byte_at(text, 2) - 48;
+    $if (d < 0 || d > 7) { $ret -1; }
+    $ret d;
+}
+# parse AX register: AL -> 0, AH -> 1, else -1
+$fn: as_c2000_ax(ptr text) -> int64 {
+    $if (as_same(text, "al")) { $ret 0; }
+    $if (as_same(text, "ah")) { $ret 1; }
+    $ret -1;
+}
+# parse condition code (SPRU430F Chapter 6, SB / B): 0..15 or -1
+$fn: as_c2000_cond(ptr text) -> int64 {
+    $if (as_same(text, "neq")) { $ret 0; }
+    $if (as_same(text, "eq")) { $ret 1; }
+    $if (as_same(text, "gt")) { $ret 2; }
+    $if (as_same(text, "geq")) { $ret 3; }
+    $if (as_same(text, "lt")) { $ret 4; }
+    $if (as_same(text, "leq")) { $ret 5; }
+    $if (as_same(text, "hi")) { $ret 6; }
+    $if (as_same(text, "his") || as_same(text, "c")) { $ret 7; }
+    $if (as_same(text, "lo") || as_same(text, "nc")) { $ret 8; }
+    $if (as_same(text, "los")) { $ret 9; }
+    $if (as_same(text, "nov")) { $ret 10; }
+    $if (as_same(text, "ov")) { $ret 11; }
+    $if (as_same(text, "ntc")) { $ret 12; }
+    $if (as_same(text, "tc")) { $ret 13; }
+    $if (as_same(text, "nbio")) { $ret 14; }
+    $if (as_same(text, "unc")) { $ret 15; }
+    $ret -1;
+}
+# parse Table 5-1 loc16 / loc32 addressing mode (AMODE = 0), returns 0..255 or -1
+$fn: as_c2000_loc(ptr cx, ptr a, ptr text) -> int64 {
+    $var: int64 n <- str_len(text);
+    $if (n == 0) { $ret -1; }
+    # stack post-increment / pre-decrement
+    $if (as_same(text, "*sp++")) { $ret 0xBD; }
+    $if (as_same(text, "*--sp")) { $ret 0xBE; }
+    # *-SP[6bit]
+    $if (n >= 7 && byte_at(text, 0) == 42 && byte_at(text, 1) == 45 && as_lower(byte_at(text, 2)) == 115 && as_lower(byte_at(text, 3)) == 112 && byte_at(text, 4) == 91 && byte_at(text, n - 1) == 93) {
+        $var: int64 off <- as_constant(cx, a, as_trimmed(cx, text + 5, n - 6), 0, 63);
+        $ret 0x40 | (off & 63);
+    }
+    # C28x indirect addressing modes with XAR0..XAR7
+    $if (byte_at(text, 0) == 42) {
+        # *XARn (shorthand for *+XARn[0])
+        $if (n == 5) {
+            $var: int64 r <- as_c2000_xar(text + 1);
+            $if (r >= 0) { $ret 0xC0 | r; }
+        }
+        # *XARn++
+        $if (n == 7 && byte_at(text, 5) == 43 && byte_at(text, 6) == 43) {
+            $var: int64 r <- as_c2000_xar(copy_text(cx, text + 1, 4));
+            $if (r >= 0) { $ret 0x80 | r; }
+        }
+        # *--XARn
+        $if (n == 7 && byte_at(text, 1) == 45 && byte_at(text, 2) == 45) {
+            $var: int64 r <- as_c2000_xar(text + 3);
+            $if (r >= 0) { $ret 0x88 | r; }
+        }
+        # *+XARn[AR0], *+XARn[AR1], *+XARn[3bit]
+        $if (n >= 9 && byte_at(text, 1) == 43 && byte_at(text, 6) == 91 && byte_at(text, n - 1) == 93) {
+            $var: int64 r <- as_c2000_xar(copy_text(cx, text + 2, 4));
+            $if (r >= 0) {
+                $var: ptr idx <- as_trimmed(cx, text + 7, n - 8);
+                $if (as_same(idx, "ar0")) { $ret 0x90 | r; }
+                $if (as_same(idx, "ar1")) { $ret 0x98 | r; }
+                $var: int64 k <- as_constant(cx, a, idx, 0, 7);
+                $ret 0xC0 | ((k & 7) <&s 3) | r;
+            }
+        }
+        $ret -1;
+    }
+    # @register or @6bit direct addressing
+    $if (byte_at(text, 0) == 64) {
+        $var: ptr rest <- text + 1;
+        $if (as_same(rest, "ah")) { $ret 0xA8; }
+        $if (as_same(rest, "al") || as_same(rest, "acc")) { $ret 0xA9; }
+        $if (as_same(rest, "ph")) { $ret 0xAA; }
+        $if (as_same(rest, "pl") || as_same(rest, "p")) { $ret 0xAB; }
+        $if (as_same(rest, "th") || as_same(rest, "xt")) { $ret 0xAC; }
+        $if (as_same(rest, "sp")) { $ret 0xAD; }
+        $var: int64 r <- as_c2000_xar(rest);
+        $if (r >= 0) { $ret 0xA0 | r; }
+        r <- as_c2000_ar(rest);
+        $if (r >= 0) { $ret 0xA0 | r; }
+        $var: int64 off <- as_constant(cx, a, rest, 0, 63);
+        $ret off & 63;
+    }
+    $ret -1;
+}
+$fn: as_c2000_require_loc(ptr cx, ptr a, ptr text) -> int64 {
+    $var: int64 loc <- as_c2000_loc(cx, a, text);
+    $if (loc < 0) { as_fail(cx, a, "a C28x loc16/loc32 addressing mode is needed here", text); }
+    $ret loc;
+}
+$fn: as_c2000_imm(ptr cx, ptr a, ptr text, int64 low, int64 high) -> int64 {
+    $if (byte_at(text, 0) != 35) { as_fail(cx, a, "an immediate operand must begin with #", text); }
+    $ret as_constant(cx, a, as_trimmed(cx, text + 1, str_len(text) - 1), low, high);
+}
+# 22-bit program address (PC = byte_addr >> 1) for LCR #22bit / LB 22bit
+$fn: as_c2000_addr22(ptr cx, ptr a, ptr text, int64 op_hi) -> void {
+    $var: ptr raw <- text;
+    $if (byte_at(raw, 0) == 35) { raw <- as_trimmed(cx, raw + 1, str_len(raw) - 1); }
+    $var: ptr e <- as_expression(cx, a, raw);
+    $if (rd(e, EX_PART) != 0) { as_fail(cx, a, "LCR and LB do not take a part operator", text); }
+    $var: int64 pc <- 0;
+    $if (as_is_number(e)) {
+        $var: int64 v <- rd(e, EX_VALUE);
+        $if (v < 0 || v > 8388606 || (v & 1) != 0) { as_fail(cx, a, "a C28x 22-bit program address must be even and below 8 MiB", text); }
+        pc <- v >&s 1;
+    } $else $if (rdp(e, EX_PLUS) as int64 != 0) {
+        as_relocation(cx, a, rd(rdp(a, AS_CURRENT), SE_AT), MVC_C2000_ADDR22, rdp(e, EX_PLUS), rd(e, EX_VALUE));
+    }
+    as_c2000_word(cx, a, op_hi | ((pc >&s 16) & 63));
+    as_c2000_word(cx, a, pc & 65535);
+}
+# 22-bit immediate for MOVL XARn, #22bit: #sym uses raw byte address (MVC_C2000_IMM22)
+$fn: as_c2000_movl_imm22(ptr cx, ptr a, int64 r, ptr text) -> void {
+    $if (byte_at(text, 0) != 35) { as_fail(cx, a, "an immediate operand must begin with #", text); }
+    $var: ptr raw <- as_trimmed(cx, text + 1, str_len(text) - 1);
+    $var: ptr e <- as_expression(cx, a, raw);
+    $var: int64 v <- 0;
+    $if (as_is_number(e)) {
+        v <- rd(e, EX_VALUE);
+        $if (v < 0 || v > 4194303) { as_fail(cx, a, "a 22-bit immediate must lie between 0 and 0x3fffff", text); }
+    } $else $if (rdp(e, EX_PLUS) as int64 != 0) {
+        as_relocation(cx, a, rd(rdp(a, AS_CURRENT), SE_AT), MVC_C2000_IMM22, rdp(e, EX_PLUS), rd(e, EX_VALUE));
+    }
+    $var: int64 op_hi <- 0x8D00;
+    $if (r == 1) { op_hi <- 0x8D40; }
+    $else $if (r == 2) { op_hi <- 0x8D80; }
+    $else $if (r == 3) { op_hi <- 0x8DC0; }
+    $else $if (r == 4) { op_hi <- 0x8F00; }
+    $else $if (r == 5) { op_hi <- 0x8F40; }
+    $else $if (r == 6) { op_hi <- 0x7680; }
+    $else $if (r == 7) { op_hi <- 0x76C0; }
+    as_c2000_word(cx, a, op_hi | ((v >&s 16) & 63));
+    as_c2000_word(cx, a, v & 65535);
+}
+# B target, COND (32-bit, signed 16-bit word offset relative to instruction's own PC)
+$fn: as_c2000_b(ptr cx, ptr a, ptr target, int64 cond) -> void {
+    $var: ptr e <- as_expression(cx, a, target);
+    $var: int64 off <- 0;
+    $if (rd(a, AS_PASS) == 2) {
+        $var: ptr y <- rdp(e, EX_PLUS);
+        $if (as_is_number(e)) {
+            $var: int64 diff <- rd(e, EX_VALUE) - rd(a, AS_START);
+            $if ((diff & 1) != 0) { as_fail(cx, a, "a C28x branch target must be 2-byte aligned", target); }
+            off <- diff >&s 1;
+            $if (off < -32768 || off > 32767) { as_fail(cx, a, "B branch target out of 16-bit word range", target); }
+        } $else $if (y as int64 != 0 && rdp(y, SY_SECTION) == rdp(a, AS_CURRENT)) {
+            $var: int64 diff <- rd(y, SY_VALUE) + rd(e, EX_VALUE) - rd(a, AS_START);
+            $if ((diff & 1) != 0) { as_fail(cx, a, "a C28x branch target must be 2-byte aligned", target); }
+            off <- diff >&s 1;
+            $if (off < -32768 || off > 32767) { as_fail(cx, a, "B branch target out of 16-bit word range", target); }
+        } $else $if (y as int64 != 0) {
+            as_relocation(cx, a, rd(rdp(a, AS_CURRENT), SE_AT), MVC_C2000_REL16, y, rd(e, EX_VALUE));
+        }
+    }
+    as_c2000_word(cx, a, 0xFFE0 | (cond & 15));
+    as_c2000_word(cx, a, off & 65535);
+}
+# SB target, COND (16-bit, signed 8-bit word offset relative to instruction's own PC)
+$fn: as_c2000_sb(ptr cx, ptr a, ptr target, int64 cond) -> void {
+    $var: ptr e <- as_expression(cx, a, target);
+    $var: int64 off <- 0;
+    $if (rd(a, AS_PASS) == 2) {
+        $var: ptr y <- rdp(e, EX_PLUS);
+        $if (as_is_number(e)) {
+            $var: int64 diff <- rd(e, EX_VALUE) - rd(a, AS_START);
+            $if ((diff & 1) != 0) { as_fail(cx, a, "a C28x branch target must be 2-byte aligned", target); }
+            off <- diff >&s 1;
+            $if (off < -128 || off > 127) { as_fail(cx, a, "SB branch target out of 8-bit word range", target); }
+        } $else $if (y as int64 != 0 && rdp(y, SY_SECTION) == rdp(a, AS_CURRENT)) {
+            $var: int64 diff <- rd(y, SY_VALUE) + rd(e, EX_VALUE) - rd(a, AS_START);
+            $if ((diff & 1) != 0) { as_fail(cx, a, "a C28x branch target must be 2-byte aligned", target); }
+            off <- diff >&s 1;
+            $if (off < -128 || off > 127) { as_fail(cx, a, "SB branch target out of 8-bit word range", target); }
+        } $else $if (y as int64 != 0) {
+            as_relocation(cx, a, rd(rdp(a, AS_CURRENT), SE_AT), MVC_C2000_REL8, y, rd(e, EX_VALUE));
+        }
+    }
+    as_c2000_word(cx, a, 0x6000 | ((cond & 15) <&s 8) | (off & 255));
+}
+# status bit mask for SETC / CLRC Mode (SPRU430F Chapter 6)
+$fn: as_c2000_mode_bit(ptr text) -> int64 {
+    $if (as_same(text, "sxm")) { $ret 1; }
+    $if (as_same(text, "ovm")) { $ret 2; }
+    $if (as_same(text, "tc")) { $ret 4; }
+    $if (as_same(text, "c")) { $ret 8; }
+    $if (as_same(text, "intm")) { $ret 16; }
+    $if (as_same(text, "dbgm")) { $ret 32; }
+    $if (as_same(text, "page0")) { $ret 64; }
+    $if (as_same(text, "vmap")) { $ret 128; }
+    $ret -1;
+}
+# MOVL XARn, loc32 opcode high byte
+$fn: as_c2000_movl_ld_xar(int64 r) -> int64 {
+    $if (r == 0) { $ret 0x8E00; }
+    $if (r == 1) { $ret 0x8B00; }
+    $if (r == 2) { $ret 0x8600; }
+    $if (r == 3) { $ret 0x8200; }
+    $if (r == 4) { $ret 0x8A00; }
+    $if (r == 5) { $ret 0x8300; }
+    $if (r == 6) { $ret 0xC400; }
+    $ret 0xC500;
+}
+# MOVL loc32, XARn opcode high byte
+$fn: as_c2000_movl_st_xar(int64 r) -> int64 {
+    $if (r == 0) { $ret 0x3A00; }
+    $if (r == 1) { $ret 0xB200; }
+    $if (r == 2) { $ret 0xAA00; }
+    $if (r == 3) { $ret 0xA200; }
+    $if (r == 4) { $ret 0xA800; }
+    $if (r == 5) { $ret 0xA000; }
+    $if (r == 6) { $ret 0xC200; }
+    $ret 0xC300;
+}
+
+$fn: as_c2000(ptr cx, ptr a, ptr word, ptr ops) -> void {
+    # ---- zero-operand control and mode instructions ----
+    $if (as_same(word, "nop")) { as_count(cx, a, ops, 0, 0, word); as_c2000_word(cx, a, 0x7700); $ret; }
+    $if (as_same(word, "lretr")) { as_count(cx, a, ops, 0, 0, word); as_c2000_word(cx, a, 0x0006); $ret; }
+    $if (as_same(word, "iret")) { as_count(cx, a, ops, 0, 0, word); as_c2000_word(cx, a, 0x7602); $ret; }
+    $if (as_same(word, "c28obj")) { as_count(cx, a, ops, 0, 0, word); as_c2000_word(cx, a, 0x561F); $ret; }
+    $if (as_same(word, "c28addr")) { as_count(cx, a, ops, 0, 0, word); as_c2000_word(cx, a, 0x5616); $ret; }
+    $if (as_same(word, "c28map")) { as_count(cx, a, ops, 0, 0, word); as_c2000_word(cx, a, 0x561A); $ret; }
+
+    # ---- SETC / CLRC ----
+    $if (as_same(word, "setc")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: ptr op0 <- as_operand(ops, 0);
+        $if (as_same(op0, "objmode")) { as_c2000_word(cx, a, 0x561F); $ret; }
+        $if (as_same(op0, "m0m1map")) { as_c2000_word(cx, a, 0x561A); $ret; }
+        $var: int64 m <- as_c2000_mode_bit(op0);
+        $if (m < 0) { as_fail(cx, a, "unknown SETC mode bit", op0); }
+        as_c2000_word(cx, a, 0x3B00 | m);
+        $ret;
+    }
+    $if (as_same(word, "clrc")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: ptr op0 <- as_operand(ops, 0);
+        $if (as_same(op0, "amode")) { as_c2000_word(cx, a, 0x5616); $ret; }
+        $var: int64 m <- as_c2000_mode_bit(op0);
+        $if (m < 0) { as_fail(cx, a, "unknown CLRC mode bit", op0); }
+        as_c2000_word(cx, a, 0x2900 | m);
+        $ret;
+    }
+
+    # ---- calls and branches ----
+    $if (as_same(word, "lcr")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: ptr op0 <- as_operand(ops, 0);
+        $if (byte_at(op0, 0) == 42) {
+            $var: int64 r <- as_c2000_xar(op0 + 1);
+            $if (r < 0) { as_fail(cx, a, "LCR indirect requires *XAR0..*XAR7", op0); }
+            as_c2000_word(cx, a, 0x3E60 | r);
+            $ret;
+        }
+        as_c2000_addr22(cx, a, op0, 0x7640);
+        $ret;
+    }
+    $if (as_same(word, "lb")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: ptr op0 <- as_operand(ops, 0);
+        $if (as_same(op0, "*xar7")) { as_c2000_word(cx, a, 0x7620); $ret; }
+        as_c2000_addr22(cx, a, op0, 0x0040);
+        $ret;
+    }
+    $if (as_same(word, "b")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 cond <- as_c2000_cond(as_operand(ops, 1));
+        $if (cond < 0) { as_fail(cx, a, "unknown C28x branch condition", as_operand(ops, 1)); }
+        as_c2000_b(cx, a, as_operand(ops, 0), cond);
+        $ret;
+    }
+    $if (as_same(word, "sb")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 cond <- as_c2000_cond(as_operand(ops, 1));
+        $if (cond < 0) { as_fail(cx, a, "unknown C28x branch condition", as_operand(ops, 1)); }
+        as_c2000_sb(cx, a, as_operand(ops, 0), cond);
+        $ret;
+    }
+
+    # ---- PUSH / POP ----
+    $if (as_same(word, "push")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: ptr op0 <- as_operand(ops, 0);
+        $if (as_same(op0, "acc")) { as_c2000_word(cx, a, 0x1EBD); $ret; }
+        $if (as_same(op0, "p")) { as_c2000_word(cx, a, 0x761D); $ret; }
+        $if (as_same(op0, "rpc")) { as_c2000_word(cx, a, 0x0004); $ret; }
+        $if (as_same(op0, "ar1h:ar0h")) { as_c2000_word(cx, a, 0x0005); $ret; }
+        $if (as_same(op0, "st0")) { as_c2000_word(cx, a, 0x7618); $ret; }
+        $if (as_same(op0, "st1")) { as_c2000_word(cx, a, 0x7608); $ret; }
+        $if (as_same(op0, "dp")) { as_c2000_word(cx, a, 0x760B); $ret; }
+        $if (as_same(op0, "dp:st1")) { as_c2000_word(cx, a, 0x7609); $ret; }
+        $if (as_same(op0, "ifr")) { as_c2000_word(cx, a, 0x760A); $ret; }
+        $if (as_same(op0, "ar1:ar0")) { as_c2000_word(cx, a, 0x760D); $ret; }
+        $if (as_same(op0, "ar3:ar2")) { as_c2000_word(cx, a, 0x760F); $ret; }
+        $if (as_same(op0, "ar5:ar4")) { as_c2000_word(cx, a, 0x760C); $ret; }
+        as_c2000_word(cx, a, 0x2200 | as_c2000_require_loc(cx, a, op0));
+        $ret;
+    }
+    $if (as_same(word, "pop")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: ptr op0 <- as_operand(ops, 0);
+        $if (as_same(op0, "acc")) { as_c2000_word(cx, a, 0x06BE); $ret; }
+        $if (as_same(op0, "p")) { as_c2000_word(cx, a, 0x7611); $ret; }
+        $if (as_same(op0, "rpc")) { as_c2000_word(cx, a, 0x0007); $ret; }
+        $if (as_same(op0, "ar1h:ar0h")) { as_c2000_word(cx, a, 0x0003); $ret; }
+        $if (as_same(op0, "st0")) { as_c2000_word(cx, a, 0x7613); $ret; }
+        $if (as_same(op0, "st1")) { as_c2000_word(cx, a, 0x7600); $ret; }
+        $if (as_same(op0, "dp")) { as_c2000_word(cx, a, 0x7603); $ret; }
+        $if (as_same(op0, "dp:st1")) { as_c2000_word(cx, a, 0x7601); $ret; }
+        $if (as_same(op0, "ifr")) { as_c2000_word(cx, a, 0x0002); $ret; }
+        $if (as_same(op0, "ar1:ar0")) { as_c2000_word(cx, a, 0x7607); $ret; }
+        $if (as_same(op0, "ar3:ar2")) { as_c2000_word(cx, a, 0x7605); $ret; }
+        $if (as_same(op0, "ar5:ar4")) { as_c2000_word(cx, a, 0x7606); $ret; }
+        as_c2000_word(cx, a, 0x2A00 | as_c2000_require_loc(cx, a, op0));
+        $ret;
+    }
+
+    # ---- MOVL ----
+    $if (as_same(word, "movl")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr d <- as_operand(ops, 0);
+        $var: ptr s <- as_operand(ops, 1);
+        $if (as_same(d, "acc")) {
+            as_c2000_word(cx, a, 0x0600 | as_c2000_require_loc(cx, a, s));
+            $ret;
+        }
+        $if (as_same(s, "acc")) {
+            $if (as_same(d, "p")) { as_c2000_word(cx, a, 0xFF5A); $ret; }
+            as_c2000_word(cx, a, 0x1E00 | as_c2000_require_loc(cx, a, d));
+            $ret;
+        }
+        $if (as_same(d, "p")) {
+            as_c2000_word(cx, a, 0xA300 | as_c2000_require_loc(cx, a, s));
+            $ret;
+        }
+        $if (as_same(s, "p")) {
+            as_c2000_word(cx, a, 0xA900 | as_c2000_require_loc(cx, a, d));
+            $ret;
+        }
+        $if (as_same(d, "xt")) {
+            as_c2000_word(cx, a, 0x8700 | as_c2000_require_loc(cx, a, s));
+            $ret;
+        }
+        $if (as_same(s, "xt")) {
+            as_c2000_word(cx, a, 0xAB00 | as_c2000_require_loc(cx, a, d));
+            $ret;
+        }
+        $var: int64 rd_x <- as_c2000_xar(d);
+        $if (rd_x >= 0) {
+            $if (byte_at(s, 0) == 35) { as_c2000_movl_imm22(cx, a, rd_x, s); $ret; }
+            as_c2000_word(cx, a, as_c2000_movl_ld_xar(rd_x) | as_c2000_require_loc(cx, a, s));
+            $ret;
+        }
+        $var: int64 rs_x <- as_c2000_xar(s);
+        $if (rs_x >= 0) {
+            as_c2000_word(cx, a, as_c2000_movl_st_xar(rs_x) | as_c2000_require_loc(cx, a, d));
+            $ret;
+        }
+        as_fail(cx, a, "unsupported MOVL operand combination", d);
+    }
+
+    # ---- MOV ----
+    $if (as_same(word, "mov")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr d <- as_operand(ops, 0);
+        $var: ptr s <- as_operand(ops, 1);
+        $if (as_same(d, "acc") && byte_at(s, 0) == 35) {
+            $var: int64 v <- as_c2000_imm(cx, a, s, -32768, 65535);
+            as_c2000_word(cx, a, 0xFF20);
+            as_c2000_word(cx, a, v & 65535);
+            $ret;
+        }
+        $var: int64 da <- as_c2000_ax(d);
+        $if (da >= 0 && byte_at(s, 0) != 35) {
+            as_c2000_word(cx, a, 0x9200 | (da <&s 8) | as_c2000_require_loc(cx, a, s));
+            $ret;
+        }
+        $var: int64 sa <- as_c2000_ax(s);
+        $if (sa >= 0) {
+            as_c2000_word(cx, a, 0x9600 | (sa <&s 8) | as_c2000_require_loc(cx, a, d));
+            $ret;
+        }
+        $if (byte_at(s, 0) == 35) {
+            $var: int64 loc <- as_c2000_require_loc(cx, a, d);
+            $var: int64 v <- as_c2000_imm(cx, a, s, -32768, 65535);
+            $if (v == 0) { as_c2000_word(cx, a, 0x2B00 | loc); $ret; }
+            as_c2000_word(cx, a, 0x2800 | loc);
+            as_c2000_word(cx, a, v & 65535);
+            $ret;
+        }
+        as_fail(cx, a, "unsupported MOV operand combination", d);
+    }
+
+    # ---- MOVB ----
+    $if (as_same(word, "movb")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr d <- as_operand(ops, 0);
+        $var: ptr s <- as_operand(ops, 1);
+        $if (as_same(d, "acc")) {
+            as_c2000_word(cx, a, 0x0200 | (as_c2000_imm(cx, a, s, 0, 255) & 255));
+            $ret;
+        }
+        $var: int64 da <- as_c2000_ax(d);
+        $if (da >= 0) {
+            as_c2000_word(cx, a, 0x9A00 | (da <&s 8) | (as_c2000_imm(cx, a, s, 0, 255) & 255));
+            $ret;
+        }
+        $var: int64 rx <- as_c2000_xar(d);
+        $if (rx >= 0) {
+            $var: int64 imm <- as_c2000_imm(cx, a, s, 0, 255) & 255;
+            $if (rx <= 5) { as_c2000_word(cx, a, 0xD000 | (rx <&s 8) | imm); }
+            $else $if (rx == 6) { as_c2000_word(cx, a, 0xBE00 | imm); }
+            $else { as_c2000_word(cx, a, 0xB600 | imm); }
+            $ret;
+        }
+        $if (as_same(d, "al.lsb")) { as_c2000_word(cx, a, 0xC600 | as_c2000_require_loc(cx, a, s)); $ret; }
+        $if (as_same(d, "ah.lsb")) { as_c2000_word(cx, a, 0xC700 | as_c2000_require_loc(cx, a, s)); $ret; }
+        $if (as_same(d, "al.msb")) { as_c2000_word(cx, a, 0x3800 | as_c2000_require_loc(cx, a, s)); $ret; }
+        $if (as_same(d, "ah.msb")) { as_c2000_word(cx, a, 0x3900 | as_c2000_require_loc(cx, a, s)); $ret; }
+        $if (as_same(s, "al.lsb")) { as_c2000_word(cx, a, 0x3C00 | as_c2000_require_loc(cx, a, d)); $ret; }
+        $if (as_same(s, "ah.lsb")) { as_c2000_word(cx, a, 0x3D00 | as_c2000_require_loc(cx, a, d)); $ret; }
+        $if (as_same(s, "al.msb")) { as_c2000_word(cx, a, 0xC800 | as_c2000_require_loc(cx, a, d)); $ret; }
+        $if (as_same(s, "ah.msb")) { as_c2000_word(cx, a, 0xC900 | as_c2000_require_loc(cx, a, d)); $ret; }
+        as_fail(cx, a, "unsupported MOVB operand combination", d);
+    }
+
+    # ---- MOVU / MOVZ ----
+    $if (as_same(word, "movu")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $if (!as_same(as_operand(ops, 0), "acc")) { as_fail(cx, a, "MOVU requires ACC as destination", as_operand(ops, 0)); }
+        as_c2000_word(cx, a, 0x0E00 | as_c2000_require_loc(cx, a, as_operand(ops, 1)));
+        $ret;
+    }
+    $if (as_same(word, "movz")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 r <- as_c2000_ar(as_operand(ops, 0));
+        $if (r < 0) { as_fail(cx, a, "MOVZ requires AR0..AR7 as destination", as_operand(ops, 0)); }
+        $var: int64 loc <- as_c2000_require_loc(cx, a, as_operand(ops, 1));
+        $if (r <= 5) { as_c2000_word(cx, a, 0x5800 | (r <&s 8) | loc); }
+        $else $if (r == 6) { as_c2000_word(cx, a, 0x8800 | loc); }
+        $else { as_c2000_word(cx, a, 0x8000 | loc); }
+        $ret;
+    }
+
+    # ---- ADD / ADDU / ADDL / ADDUL / ADDCL / ADDB ----
+    $if (as_same(word, "addl")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $if (!as_same(as_operand(ops, 0), "acc")) { as_fail(cx, a, "ADDL requires ACC as destination", as_operand(ops, 0)); }
+        as_c2000_word(cx, a, 0x0700 | as_c2000_require_loc(cx, a, as_operand(ops, 1)));
+        $ret;
+    }
+    $if (as_same(word, "addul")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr d <- as_operand(ops, 0);
+        $var: int64 loc <- as_c2000_require_loc(cx, a, as_operand(ops, 1));
+        $if (as_same(d, "p")) { as_c2000_word(cx, a, 0x5657); as_c2000_word(cx, a, loc); $ret; }
+        $if (as_same(d, "acc")) { as_c2000_word(cx, a, 0x5653); as_c2000_word(cx, a, loc); $ret; }
+        as_fail(cx, a, "ADDUL requires P or ACC as destination", d);
+    }
+    $if (as_same(word, "addcl")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $if (!as_same(as_operand(ops, 0), "acc")) { as_fail(cx, a, "ADDCL requires ACC as destination", as_operand(ops, 0)); }
+        as_c2000_word(cx, a, 0x5640);
+        as_c2000_word(cx, a, as_c2000_require_loc(cx, a, as_operand(ops, 1)));
+        $ret;
+    }
+    $if (as_same(word, "addb")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr d <- as_operand(ops, 0);
+        $if (as_same(d, "sp")) {
+            as_c2000_word(cx, a, 0xFE00 | (as_c2000_imm(cx, a, as_operand(ops, 1), 0, 127) & 127));
+            $ret;
+        }
+        $if (as_same(d, "acc")) {
+            as_c2000_word(cx, a, 0x0900 | (as_c2000_imm(cx, a, as_operand(ops, 1), 0, 255) & 255));
+            $ret;
+        }
+        $var: int64 rx <- as_c2000_xar(d);
+        $if (rx >= 0) {
+            as_c2000_word(cx, a, 0xD800 | (rx <&s 8) | (as_c2000_imm(cx, a, as_operand(ops, 1), 0, 127) & 127));
+            $ret;
+        }
+        as_fail(cx, a, "ADDB requires SP, ACC, or XAR0..XAR7", d);
+    }
+    $if (as_same(word, "add")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 da <- as_c2000_ax(as_operand(ops, 0));
+        $if (da < 0) { as_fail(cx, a, "ADD requires AL or AH", as_operand(ops, 0)); }
+        as_c2000_word(cx, a, 0x9400 | (da <&s 8) | as_c2000_require_loc(cx, a, as_operand(ops, 1)));
+        $ret;
+    }
+    $if (as_same(word, "addu")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $if (!as_same(as_operand(ops, 0), "acc")) { as_fail(cx, a, "ADDU requires ACC", as_operand(ops, 0)); }
+        as_c2000_word(cx, a, 0x0D00 | as_c2000_require_loc(cx, a, as_operand(ops, 1)));
+        $ret;
+    }
+
+    # ---- SUB / SUBL / SUBUL / SUBBL / SUBB ----
+    $if (as_same(word, "subl")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr d <- as_operand(ops, 0);
+        $var: ptr s <- as_operand(ops, 1);
+        $if (as_same(d, "acc")) { as_c2000_word(cx, a, 0x0300 | as_c2000_require_loc(cx, a, s)); $ret; }
+        $if (as_same(s, "acc")) { as_c2000_word(cx, a, 0x5641); as_c2000_word(cx, a, as_c2000_require_loc(cx, a, d)); $ret; }
+        as_fail(cx, a, "SUBL requires ACC as one operand", d);
+    }
+    $if (as_same(word, "subul")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $if (!as_same(as_operand(ops, 0), "p")) { as_fail(cx, a, "SUBUL requires P as destination", as_operand(ops, 0)); }
+        as_c2000_word(cx, a, 0x565D);
+        as_c2000_word(cx, a, as_c2000_require_loc(cx, a, as_operand(ops, 1)));
+        $ret;
+    }
+    $if (as_same(word, "subbl")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $if (!as_same(as_operand(ops, 0), "acc")) { as_fail(cx, a, "SUBBL requires ACC as destination", as_operand(ops, 0)); }
+        as_c2000_word(cx, a, 0x5654);
+        as_c2000_word(cx, a, as_c2000_require_loc(cx, a, as_operand(ops, 1)));
+        $ret;
+    }
+    $if (as_same(word, "subb")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr d <- as_operand(ops, 0);
+        $if (as_same(d, "sp")) {
+            as_c2000_word(cx, a, 0xFE80 | (as_c2000_imm(cx, a, as_operand(ops, 1), 0, 127) & 127));
+            $ret;
+        }
+        $if (as_same(d, "acc")) {
+            as_c2000_word(cx, a, 0x1900 | (as_c2000_imm(cx, a, as_operand(ops, 1), 0, 255) & 255));
+            $ret;
+        }
+        $var: int64 rx <- as_c2000_xar(d);
+        $if (rx >= 0) {
+            as_c2000_word(cx, a, 0xD880 | (rx <&s 8) | (as_c2000_imm(cx, a, as_operand(ops, 1), 0, 127) & 127));
+            $ret;
+        }
+        as_fail(cx, a, "SUBB requires SP, ACC, or XAR0..XAR7", d);
+    }
+    $if (as_same(word, "sub")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 da <- as_c2000_ax(as_operand(ops, 0));
+        $if (da < 0) { as_fail(cx, a, "SUB requires AL or AH", as_operand(ops, 0)); }
+        as_c2000_word(cx, a, 0x9E00 | (da <&s 8) | as_c2000_require_loc(cx, a, as_operand(ops, 1)));
+        $ret;
+    }
+
+    # ---- NEG / NEG64 / NOT / INC / DEC ----
+    $if (as_same(word, "neg")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $if (!as_same(as_operand(ops, 0), "acc")) { as_fail(cx, a, "NEG requires ACC", as_operand(ops, 0)); }
+        as_c2000_word(cx, a, 0xFF54);
+        $ret;
+    }
+    $if (as_same(word, "neg64")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $if (!as_same(as_operand(ops, 0), "acc:p")) { as_fail(cx, a, "NEG64 requires ACC:P", as_operand(ops, 0)); }
+        as_c2000_word(cx, a, 0x5658);
+        $ret;
+    }
+    $if (as_same(word, "not")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: ptr op0 <- as_operand(ops, 0);
+        $if (as_same(op0, "acc")) { as_c2000_word(cx, a, 0xFF55); $ret; }
+        $var: int64 da <- as_c2000_ax(op0);
+        $if (da >= 0) { as_c2000_word(cx, a, 0xFF5E | da); $ret; }
+        as_fail(cx, a, "NOT requires ACC, AL, or AH", op0);
+    }
+    $if (as_same(word, "inc")) {
+        as_count(cx, a, ops, 1, 1, word);
+        as_c2000_word(cx, a, 0x0A00 | as_c2000_require_loc(cx, a, as_operand(ops, 0)));
+        $ret;
+    }
+    $if (as_same(word, "dec")) {
+        as_count(cx, a, ops, 1, 1, word);
+        as_c2000_word(cx, a, 0x0B00 | as_c2000_require_loc(cx, a, as_operand(ops, 0)));
+        $ret;
+    }
+
+    # ---- AND / OR / XOR ----
+    $if (as_same(word, "and")) {
+        $if (list_len(ops) == 3) {
+            $var: int64 da <- as_c2000_ax(as_operand(ops, 0));
+            $if (da < 0) { as_fail(cx, a, "3-operand AND requires AL or AH", as_operand(ops, 0)); }
+            $var: int64 loc <- as_c2000_require_loc(cx, a, as_operand(ops, 1));
+            $var: int64 imm <- as_c2000_imm(cx, a, as_operand(ops, 2), -32768, 65535);
+            as_c2000_word(cx, a, 0xCC00 | (da <&s 8) | loc);
+            as_c2000_word(cx, a, imm & 65535);
+            $ret;
+        }
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr d <- as_operand(ops, 0);
+        $var: ptr s <- as_operand(ops, 1);
+        $var: int64 sa <- as_c2000_ax(s);
+        $if (sa >= 0) { as_c2000_word(cx, a, 0xC000 | (sa <&s 8) | as_c2000_require_loc(cx, a, d)); $ret; }
+        $if (byte_at(s, 0) == 35) {
+            $var: int64 loc <- as_c2000_require_loc(cx, a, d);
+            $var: int64 imm <- as_c2000_imm(cx, a, s, -32768, 65535);
+            as_c2000_word(cx, a, 0x1800 | loc);
+            as_c2000_word(cx, a, imm & 65535);
+            $ret;
+        }
+        as_fail(cx, a, "unsupported AND operand combination", d);
+    }
+    $if (as_same(word, "or")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr d <- as_operand(ops, 0);
+        $var: ptr s <- as_operand(ops, 1);
+        $var: int64 da <- as_c2000_ax(d);
+        $if (da >= 0 && byte_at(s, 0) != 35) { as_c2000_word(cx, a, 0xCA00 | (da <&s 8) | as_c2000_require_loc(cx, a, s)); $ret; }
+        $var: int64 sa <- as_c2000_ax(s);
+        $if (sa >= 0) { as_c2000_word(cx, a, 0x9800 | (sa <&s 8) | as_c2000_require_loc(cx, a, d)); $ret; }
+        $if (byte_at(s, 0) == 35) {
+            $var: int64 loc <- as_c2000_require_loc(cx, a, d);
+            $var: int64 imm <- as_c2000_imm(cx, a, s, -32768, 65535);
+            as_c2000_word(cx, a, 0x1A00 | loc);
+            as_c2000_word(cx, a, imm & 65535);
+            $ret;
+        }
+        as_fail(cx, a, "unsupported OR operand combination", d);
+    }
+    $if (as_same(word, "xor")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr d <- as_operand(ops, 0);
+        $var: ptr s <- as_operand(ops, 1);
+        $var: int64 da <- as_c2000_ax(d);
+        $if (da >= 0 && byte_at(s, 0) != 35) { as_c2000_word(cx, a, 0x7000 | (da <&s 8) | as_c2000_require_loc(cx, a, s)); $ret; }
+        $var: int64 sa <- as_c2000_ax(s);
+        $if (sa >= 0) { as_c2000_word(cx, a, 0xF200 | (sa <&s 8) | as_c2000_require_loc(cx, a, d)); $ret; }
+        $if (byte_at(s, 0) == 35) {
+            $var: int64 loc <- as_c2000_require_loc(cx, a, d);
+            $var: int64 imm <- as_c2000_imm(cx, a, s, -32768, 65535);
+            as_c2000_word(cx, a, 0x1C00 | loc);
+            as_c2000_word(cx, a, imm & 65535);
+            $ret;
+        }
+        as_fail(cx, a, "unsupported XOR operand combination", d);
+    }
+
+    # ---- shifts ----
+    $if (as_same(word, "lsl")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr d <- as_operand(ops, 0);
+        $var: int64 sh <- as_c2000_imm(cx, a, as_operand(ops, 1), 1, 16) - 1;
+        $if (as_same(d, "acc")) { as_c2000_word(cx, a, 0xFF30 | sh); $ret; }
+        $var: int64 da <- as_c2000_ax(d);
+        $if (da >= 0) { as_c2000_word(cx, a, 0xFF80 | (da <&s 4) | sh); $ret; }
+        as_fail(cx, a, "LSL requires ACC, AL, or AH", d);
+    }
+    $if (as_same(word, "lsr")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 da <- as_c2000_ax(as_operand(ops, 0));
+        $if (da < 0) { as_fail(cx, a, "LSR requires AL or AH", as_operand(ops, 0)); }
+        $var: int64 sh <- as_c2000_imm(cx, a, as_operand(ops, 1), 1, 16) - 1;
+        as_c2000_word(cx, a, 0xFFC0 | (da <&s 4) | sh);
+        $ret;
+    }
+    $if (as_same(word, "sfr")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $if (!as_same(as_operand(ops, 0), "acc")) { as_fail(cx, a, "SFR requires ACC", as_operand(ops, 0)); }
+        $var: int64 sh <- as_c2000_imm(cx, a, as_operand(ops, 1), 1, 16) - 1;
+        as_c2000_word(cx, a, 0xFF40 | sh);
+        $ret;
+    }
+    $if (as_same(word, "lsl64") || as_same(word, "lsr64") || as_same(word, "asr64")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $if (!as_same(as_operand(ops, 0), "acc:p")) { as_fail(cx, a, "64-bit shift requires ACC:P", as_operand(ops, 0)); }
+        $var: int64 sh <- as_c2000_imm(cx, a, as_operand(ops, 1), 1, 16) - 1;
+        $if (as_same(word, "lsl64")) { as_c2000_word(cx, a, 0x56A0 | sh); }
+        $else $if (as_same(word, "lsr64")) { as_c2000_word(cx, a, 0x5690 | sh); }
+        $else { as_c2000_word(cx, a, 0x5680 | sh); }
+        $ret;
+    }
+
+    # ---- CMP / CMPB / CMPL / CMP64 / TEST ----
+    $if (as_same(word, "cmp")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr d <- as_operand(ops, 0);
+        $var: ptr s <- as_operand(ops, 1);
+        $var: int64 da <- as_c2000_ax(d);
+        $if (da >= 0 && byte_at(s, 0) != 35) { as_c2000_word(cx, a, 0x5400 | (da <&s 8) | as_c2000_require_loc(cx, a, s)); $ret; }
+        $if (byte_at(s, 0) == 35) {
+            $var: int64 loc <- as_c2000_require_loc(cx, a, d);
+            $var: int64 imm <- as_c2000_imm(cx, a, s, -32768, 65535);
+            as_c2000_word(cx, a, 0x1B00 | loc);
+            as_c2000_word(cx, a, imm & 65535);
+            $ret;
+        }
+        as_fail(cx, a, "unsupported CMP operand combination", d);
+    }
+    $if (as_same(word, "cmpb")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 da <- as_c2000_ax(as_operand(ops, 0));
+        $if (da < 0) { as_fail(cx, a, "CMPB requires AL or AH", as_operand(ops, 0)); }
+        as_c2000_word(cx, a, 0x5200 | (da <&s 8) | (as_c2000_imm(cx, a, as_operand(ops, 1), 0, 255) & 255));
+        $ret;
+    }
+    $if (as_same(word, "cmpl")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $if (!as_same(as_operand(ops, 0), "acc")) { as_fail(cx, a, "CMPL requires ACC", as_operand(ops, 0)); }
+        as_c2000_word(cx, a, 0x0F00 | as_c2000_require_loc(cx, a, as_operand(ops, 1)));
+        $ret;
+    }
+    $if (as_same(word, "cmp64")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $if (!as_same(as_operand(ops, 0), "acc:p")) { as_fail(cx, a, "CMP64 requires ACC:P", as_operand(ops, 0)); }
+        as_c2000_word(cx, a, 0x565E);
+        $ret;
+    }
+    $if (as_same(word, "test")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $if (!as_same(as_operand(ops, 0), "acc")) { as_fail(cx, a, "TEST requires ACC", as_operand(ops, 0)); }
+        as_c2000_word(cx, a, 0xFF58);
+        $ret;
+    }
+
+    as_fail(cx, a, "unknown C28x instruction", word);
+}

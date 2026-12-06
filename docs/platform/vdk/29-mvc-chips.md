@@ -245,6 +245,15 @@ Written 2026-12-05 (**untested**; images linked and reset/IVT/startup bytes read
 | `pic24fj64ga002` | 64 KiB ELF code window (16384 24-bit instruction words, PC `0x0000`..`0x7FFE`); 8 KiB SRAM (`data.origin` `0x0800`, `data.size` `8K`); 118 peripheral interrupt vectors | Microchip DS70000157G |
 | `pic24` | generic PIC24/dsPIC at `0x0000`, `data.origin` `0x0800`, 118 vectors; `code.size` and `data.size` by `--chip-set` | Microchip DS70000157G |
 
+#### 4.7 The TI C2000 / TMS320C28x (`chip/c2000.vtra`)
+
+Written 2026-12-06 (**untested**; images linked and vector table/startup/LCR main/.data bytes read against Texas Instruments SPRU430F, nothing run). Addresses in chip descriptions and ELF sections are **byte addresses** (C28x 16-bit word address = `byte_addr >> 1`). Program memory begins at `code.origin` (32 CPU interrupt vectors = 128 bytes = 64 words, each a 4-byte little-endian 22-bit PC word address written via `pc22()`: vector 0 = `mvc_reset`, vectors 1..31 = `mvc_irq_1`..`mvc_irq_31`, with `mvc_nmi` on vector 18 and `mvc_illegal` on vector 19 if defined). Data memory lies at or below `0x20000` ELF bytes (low 64K 16-bit words) so the 16-bit hardware stack pointer `SP` reaches the entire stack, growing **upward** from `__mvc_stack_base >> 1` toward `__mvc_stack_top >> 1`. Constants (`.rodata`) are copied with `.data` from program memory into RAM via unified 16-bit word moves at startup after switching from reset C27x mode to C28x mode (`C28OBJ`, `C28ADDR`, `C28MAP`). No watchdog, PLL, PIE controller, or flash wait-state register is touched.
+
+| Chip | Memory | Basis |
+| :--- | :--- | :--- |
+| `tms320f28379d` | 512 KiB Flash Bank 0 (`code.origin` `0x100000` = word `0x080000`); 24 KiB LS0..LS5 RAM (`data.origin` `0x10000` = word `0x008000`, `data.size` `24K`); 31 CPU interrupt vectors | Texas Instruments SPRU430F and TMS320F2837xD memory map |
+| `c2000` | generic TMS320C28x at `0x0000`, `data.origin` `0x10000`, 31 vectors; `code.size` and `data.size` by `--chip-set` | Texas Instruments SPRU430F |
+
 | Key | Meaning |
 | :--- | :--- |
 | `iram.size` | 128 or 256 |
