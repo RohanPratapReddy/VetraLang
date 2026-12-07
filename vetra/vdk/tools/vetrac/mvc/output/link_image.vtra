@@ -45,28 +45,15 @@ $fn: lk_family(ptr cx, ptr ln) -> void {
 # the processor flags of a further object against those of the image so far
 $fn: lk_merge_flags(ptr ln, int64 flags, ptr path) -> void {
     $if (rd(ln, LL_MACHINE) == EM_RISCV_MACHINE) { lk_flags_riscv(ln, flags, path); $ret; }
-    $if (rd(ln, LL_MACHINE) == EM_MIPS_MACHINE) { lk_flags_mips(ln, flags, path); $ret; }
-    $if (rd(ln, LL_MACHINE) == EM_AVR_MACHINE) { lk_flags_avr(ln, flags, path); $ret; }
     $if (rd(ln, LL_FLAGS) != flags) { lk_die("the processor flags of the objects differ: ", path, ""); }
 }
 $fn: lk_apply(ptr cx, ptr ln, ptr f) -> void {
     $var: int64 machine <- rd(ln, LL_MACHINE);
-    $if (machine == EM_ARM_MACHINE) { lk_apply_arm(cx, ln, f); $ret; }
     $if (machine == EM_RISCV_MACHINE) { lk_apply_riscv(cx, ln, f); $ret; }
     $if (machine == EM_AARCH64_MACHINE) { lk_apply_aarch64(cx, ln, f); $ret; }
-    $if (machine == EM_LOONGARCH_MACHINE) { lk_apply_loongarch(cx, ln, f); $ret; }
     $if (machine == EM_X86_64_MACHINE) { lk_apply_x86_64(cx, ln, f); $ret; }
-    $if (machine == EM_386_MACHINE) { lk_apply_386(cx, ln, f); $ret; }
-    $if (machine == EM_MIPS_MACHINE) { lk_apply_mips(cx, ln, f); $ret; }
     $if (machine == EM_PPC_MACHINE) { lk_apply_powerpc(cx, ln, f); $ret; }
-    $if (machine == EM_SPARC_MACHINE) { lk_apply_sparc(cx, ln, f); $ret; }
-    $if (machine == EM_HEXAGON_MACHINE) { lk_apply_hexagon(cx, ln, f); $ret; }
-    $if (machine == EM_MSP430_MACHINE) { lk_apply_msp430(cx, ln, f); $ret; }
-    $if (machine == EM_AVR_MACHINE) { lk_apply_avr(cx, ln, f); $ret; }
-    $if (machine == EM_XTENSA_MACHINE) { lk_apply_xtensa(cx, ln, f); $ret; }
-    $if (machine == EM_68K_MACHINE) { lk_apply_m68k(cx, ln, f); $ret; }
-    $if (machine == EM_8051_MACHINE || machine == EM_STM8_MACHINE || machine == EM_MCHP_PIC_MACHINE || machine == EM_DSPIC30F_MACHINE || machine == EM_TI_C2000_MACHINE || machine == EM_SH_MACHINE || machine == EM_RX_MACHINE || machine == EM_TRICORE_MACHINE || machine == EM_ARC_COMPACT2_MACHINE || machine == EM_TI_PRU_MACHINE || machine == EM_MAXQ30_MACHINE) { lk_apply_own(cx, ln, f); $ret; }
-    lk_refuse(cx, f, "no relocations for this machine");
+    lk_refuse(cx, f, "moved_to_vbf_asm: mvc links x86_64, arm64, powerpc, and riscv only");
 }
 # ---- relocation entries -----------------------------------------------------------------------------------------------------------------
 $fn: lk_word(ptr o) -> int64 { $if (lk_wide(o)) { $ret 8; } $ret 4; }
@@ -136,7 +123,7 @@ $fn: lk_debugging(ptr cx, ptr ln) -> void {
         $while (k < rd(o, LO_COUNT)) {
             $var: ptr s <- lk_record(o, k);
             k <- k + 1;
-            $var: bool bytes <- rd(s, LS_TYPE) == ELF_PROGBITS || (rd(ln, LL_MACHINE) == EM_MIPS_MACHINE && rd(s, LS_TYPE) == ELF_MIPS_DWARF);
+            $var: bool bytes <- rd(s, LS_TYPE) == ELF_PROGBITS;
             $if (rdp(s, LS_OUT) as int64 != 0 || (rd(s, LS_FLAGS) & ELF_ALLOC) != 0 || !bytes || !starts_with(rdp(s, LS_NAME), ".debug_")) { $continue; }
             $var: ptr u <- 0 as ptr;
             $var: ptr all <- rdp(ln, LL_OUTPUTS);
@@ -313,7 +300,6 @@ $fn: lk_elf(ptr cx, ptr ln, int64 entry) -> ptr {
             sections <- sections + 1;
             $if ((rd(u, LU_FLAGS) & ELF_ALLOC) != 0) {
                 loaded <- loaded + 1;
-                $if (lk_is_exidx(ln, u) && rd(u, LU_EMPTY) == 0) { loaded <- loaded + 1; }
             }
         }
         i <- i + 1;
@@ -333,17 +319,11 @@ $fn: lk_elf(ptr cx, ptr ln, int64 entry) -> ptr {
         $if (rd(u, LU_SIZE) == 0) { $continue; }
         $while ((start + buf_len(body)) % word != 0) { buf_byte(cx, body, 0); }
         $var: int64 offset <- start + buf_len(body);
-        $var: bool exidx <- lk_is_exidx(ln, u);
         $var: bool empty <- rd(u, LU_EMPTY) != 0 && (rd(u, LU_FLAGS) & ELF_ALLOC) != 0;
         $var: int64 type <- ELF_PROGBITS;
         $var: int64 flags <- rd(u, LU_FLAGS);
         $var: int64 link <- 0;
         $if (empty) { type <- ELF_NOBITS; } $else {
-            $if (exidx) {
-                type <- ELF_ARM_UNWIND;
-                link <- lk_exidx_link(ln, u);
-                $if (link != 0) { flags <- flags | 128; }
-            }
             buf_bytes(cx, body, rdp(u, LU_DATA), rd(u, LU_SIZE));
         }
         lk_section_header(cx, ln, headers, lk_name_in(cx, names, rdp(u, LU_NAME)), type, flags, rd(u, LU_ADDRESS), offset, rd(u, LU_SIZE), link, 0, rd(u, LU_ALIGN), 0);
@@ -354,9 +334,6 @@ $fn: lk_elf(ptr cx, ptr ln, int64 entry) -> ptr {
             $if ((rd(u, LU_FLAGS) & ELF_WRITE) != 0) { rights <- rights + 2; }
             $if ((rd(u, LU_FLAGS) & ELF_EXECUTE) != 0) { rights <- rights + 1; }
             lk_program_header(cx, ln, programs, offset, rd(u, LU_ADDRESS), rd(u, LU_LOAD), held, rd(u, LU_SIZE), rights);
-            $if (exidx && !empty) {
-                lk_program_header_typed(cx, ln, extra_programs, ELF_ARM_UNWIND, offset, rd(u, LU_ADDRESS), rd(u, LU_LOAD), rd(u, LU_SIZE), rd(u, LU_SIZE), 4, rd(u, LU_ALIGN));
-            }
         }
     }
     $if (buf_len(extra_programs) != 0) { buf_bytes(cx, programs, buf_data(extra_programs), buf_len(extra_programs)); }
@@ -477,18 +454,15 @@ $fn: lk_run(ptr cx, ptr cf, ptr object, ptr output) -> bool {
     $var: ptr objects <- rdp(ln, LL_OBJECTS);
     i <- 0;
     $while (i < list_len(objects)) {
-        $if (rd(ln, LL_MACHINE) == EM_8051_MACHINE || rd(ln, LL_MACHINE) == EM_STM8_MACHINE || rd(ln, LL_MACHINE) == EM_MCHP_PIC_MACHINE || rd(ln, LL_MACHINE) == EM_DSPIC30F_MACHINE || rd(ln, LL_MACHINE) == EM_TI_C2000_MACHINE || rd(ln, LL_MACHINE) == EM_SH_MACHINE || rd(ln, LL_MACHINE) == EM_RX_MACHINE || rd(ln, LL_MACHINE) == EM_TRICORE_MACHINE || rd(ln, LL_MACHINE) == EM_ARC_COMPACT2_MACHINE || rd(ln, LL_MACHINE) == EM_TI_PRU_MACHINE || rd(ln, LL_MACHINE) == EM_MAXQ30_MACHINE) { lk_own_note(ln, list_get(objects, i) as ptr); }
         lk_symbols(cx, ln, list_get(objects, i) as ptr);
         i <- i + 1;
     }
     ls_run(cx, ln, rdp(cf, CF_SCRIPT) as ptr);
-    lk_exidx_auto(cx, ln);
     lk_debugging(cx, ln);
     lk_complete(cx, ln);
     lk_contents(cx, ln);
     i <- 0;
     $while (i < list_len(objects)) { lk_relocate(cx, ln, list_get(objects, i) as ptr); i <- i + 1; }
-    lk_exidx_sort(cx, ln);
     $var: ptr name <- rdp(cf, CF_ENTRY);
     $if (name as int64 == 0) { name <- rdp(ln, LL_ENTRY); }
     $var: int64 entry <- 0;

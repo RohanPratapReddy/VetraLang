@@ -250,41 +250,21 @@ $fn: chip_override(ptr cx, ptr word) -> void {
     $if (i == 0 || byte_at(word, i) == 0 || byte_at(word, i + 1) == 0) { chip_refuse(cx, "chip_format", "--chip-set takes KEY=VALUE: ", word, ""); }
     chip_put(cx, copy_text(cx, word, i), word + i + 1);
 }
-# the target a description names, with the core of a Cortex-M one
+# the target a description names (core systems architectures only: x86_64, arm64, powerpc, riscv64, riscv32)
 $fn: chip_target(ptr cx) -> void {
     $var: ptr name <- chip_need(cx, "target");
     $var: int64 target <- 0;
-    $var: int64 core <- 0;
-    $if (str_eq(name, "avr")) { target <- TARGET_AVR; }
-    $else $if (str_eq(name, "xtensa")) { target <- TARGET_XTENSA; }
-    $else $if (str_eq(name, "riscv32")) { target <- TARGET_RISCV32; }
-    $else $if (str_eq(name, "msp430")) { target <- TARGET_MSP430; }
-    $else $if (str_eq(name, "mipsel")) { target <- TARGET_MIPS; }
-    $else $if (str_eq(name, "i386")) { target <- TARGET_X86; }
-    $else $if (str_eq(name, "loongarch64")) { target <- TARGET_LOONGARCH64; }
+    $if (str_eq(name, "x86_64")) { target <- TARGET_X86_64; }
+    $else $if (str_eq(name, "arm64") || str_eq(name, "aarch64")) { target <- TARGET_ARM64; }
     $else $if (str_eq(name, "powerpc")) { target <- TARGET_POWERPC; }
-    $else $if (str_eq(name, "sparc")) { target <- TARGET_SPARC; }
-    $else $if (str_eq(name, "8051")) { target <- TARGET_8051; }
-    $else $if (str_eq(name, "stm8")) { target <- TARGET_STM8; }
-    $else $if (str_eq(name, "pic10")) { target <- TARGET_PIC10; }
-    $else $if (str_eq(name, "pic16")) { target <- TARGET_PIC16; }
-    $else $if (str_eq(name, "pic18")) { target <- TARGET_PIC18; }
-    $else $if (str_eq(name, "pic24")) { target <- TARGET_PIC24; }
-    $else $if (str_eq(name, "c2000")) { target <- TARGET_C2000; }
-    $else $if (str_eq(name, "sh4") || str_eq(name, "superh")) { target <- TARGET_SH4; }
-    $else $if (str_eq(name, "rx")) { target <- TARGET_RX; }
-    $else $if (str_eq(name, "tricore")) { target <- TARGET_TRICORE; }
-    $else $if (str_eq(name, "arc") || str_eq(name, "arcv2")) { target <- TARGET_ARC; }
-    $else $if (str_eq(name, "pru")) { target <- TARGET_PRU; }
-    $else $if (str_eq(name, "maxq") || str_eq(name, "maxq20")) { target <- TARGET_MAXQ; }
+    $else $if (str_eq(name, "riscv64")) { target <- TARGET_RISCV64; }
+    $else $if (str_eq(name, "riscv32")) { target <- TARGET_RISCV32; }
     $else {
-        core <- cortex_core(join_text(cx, "--target=", name));
-        $if (core != 0) { target <- TARGET_THUMB; }
+        chip_refuse(cx, "moved_to_vbf_asm", "chip target ", name, " moved to vbf_asm; emit 64-bit VBF (--emit-vbf) and use 'vtra_lower emit-asm --chip=...'");
     }
-    $if (target == 0) { chip_bad_value(cx, "target", "one of avr, xtensa, riscv32, msp430, mipsel, i386, loongarch64, powerpc, sparc, 8051, stm8, pic10, pic16, pic18, pic24, c2000, sh4, rx, tricore, arc, armv6m, armv7m, armv7em, armv8m-base, armv8m-main, armv7a, armv7r, armv4t, armv5te, armv6k, armv7a-arm, armv7r-arm"); }
-    $if (rd(cx, X_TARGET_GIVEN) != 0 && (rd(cx, X_TARGET) != target || (target == TARGET_THUMB && rd(cx, X_CORE) != core))) { chip_refuse(cx, "chip_conflict", "--target names another target than the chip ", rdp(cx, X_CHIP_NAME), "; leave it out"); }
+    $if (rd(cx, X_TARGET_GIVEN) != 0 && rd(cx, X_TARGET) != target) { chip_refuse(cx, "chip_conflict", "--target names another target than the chip ", rdp(cx, X_CHIP_NAME), "; leave it out"); }
     wr(cx, X_TARGET, target);
-    wr(cx, X_CORE, core);
+    wr(cx, X_CORE, 0);
 }
 # rv32e or rv32i, then letters in this order; the letters m, a and c are known
 $fn: chip_riscv(ptr cx) -> void {
@@ -302,32 +282,6 @@ $fn: chip_riscv(ptr cx) -> void {
     wr(cx, X_RV_FEATURES, lacks);
     wrp(cx, X_ASSEMBLER_CPU, join_text(cx, "-march=", join_text(cx, isa, "_zicsr_zifencei")));
 }
-# avr.core: enhanced (MOVW, the usual), original, xmega (enhanced, with the registers that extend addresses) or reduced (AVRrc); avr.sp: the bits of the stack pointer, 16 (the usual) or 8. With 8 the register of the
-# high byte is not on the chip and the data memory must end below 256. A program memory above 128 KiB has functions that a call through
-# an address (a word address of 16 bits) cannot reach: those whose address mvc sees taken are placed first
-$fn: chip_avr_core(ptr cx) -> void {
-    $var: int64 lacks <- 0;
-    $if (chip_setting(cx, "avr.core") as int64 != 0) {
-        $if (chip_is(cx, "avr.core", "original")) { lacks <- AVR_NO_MOVW; }
-        $else $if (chip_is(cx, "avr.core", "xmega")) { lacks <- AVR_EXTENDED; }
-        $else $if (chip_is(cx, "avr.core", "reduced")) {
-            lacks <- AVR_REDUCED | AVR_NO_MOVW;
-            $if (rd(cx, X_AVR_SHORT) == 0) { chip_bad_value(cx, "avr.calls", "short for the reduced core, which has neither CALL nor JMP"); }
-            $if (!chip_is(cx, "rodata", "mapped")) { chip_bad_value(cx, "rodata", "mapped for the reduced core, which reads constants through the data space"); }
-            $if (chip_setting(cx, "avr.sp") as int64 != 0 && chip_number(cx, "avr.sp") != 16) { chip_bad_value(cx, "avr.sp", "16 for the reduced core"); }
-        }
-        $else $if (!chip_is(cx, "avr.core", "enhanced")) { chip_bad_value(cx, "avr.core", "enhanced, original, xmega or reduced"); }
-    }
-    $if (avr_lacks(cx, AVR_REDUCED) && (lacks & AVR_REDUCED) == 0) { chip_refuse(cx, "chip_conflict", "--target=avrrc names the reduced core, which the chip ", rdp(cx, X_CHIP_NAME), " does not have"); }
-    $if (chip_setting(cx, "avr.sp") as int64 != 0) {
-        $if (chip_number(cx, "avr.sp") == 8) {
-            lacks <- lacks | AVR_SHORT_STACK;
-            $if (chip_number(cx, "data.origin") + chip_number(cx, "data.size") > 256) { chip_bad_value(cx, "data.size", "the data memory ends below address 256 with a stack pointer of 8 bits"); }
-        } $else $if (chip_number(cx, "avr.sp") != 16) { chip_bad_value(cx, "avr.sp", "8 or 16"); }
-    }
-    wr(cx, X_AVR_CORE, lacks);
-    $if (chip_number(cx, "code.size") > 131072) { wrp(cx, X_AVR_TAKEN, list_new(cx)); }
-}
 # reads the chip of the command line and sets what the compiler needs of it
 $fn: chip_apply(ptr cx) -> void {
     $var: ptr name <- rdp(cx, X_CHIP_NAME);
@@ -343,23 +297,7 @@ $fn: chip_apply(ptr cx) -> void {
     chip_target(cx);
     # a chip runs firmware unless the build says it is a kernel
     $if (rd(cx, X_PROFILE_GIVEN) == 0) { wr(cx, X_PROFILE, PROFILE_FIRMWARE); }
-    $var: int64 target <- rd(cx, X_TARGET);
-    $if (target == TARGET_AVR) {
-        wrp(cx, X_ASSEMBLER_CPU, join_text(cx, "-mmcu=", chip_need(cx, "cpu")));
-        $if (chip_is(cx, "avr.calls", "short")) {
-            wr(cx, X_AVR_SHORT, 1);
-            # RCALL and RJMP carry 12 bits of a distance in words. Within 8 KiB every place is reached, the distance wrapping around the
-            # end of the program memory; in a larger memory a linker that cuts the distance to 12 bits would send the call elsewhere
-            $if (chip_number(cx, "code.size") > 8192) { chip_bad_value(cx, "code.size", "at most 8K with avr.calls: short, as RCALL and RJMP cover no more (a core with CALL takes avr.calls: long)"); }
-        } $else $if (chip_is(cx, "avr.calls", "long")) { wr(cx, X_AVR_SHORT, 0); }
-        $else { chip_bad_value(cx, "avr.calls", "long (CALL and JMP) or short (RCALL and RJMP alone)"); }
-        chip_avr_core(cx);
-    }
-    $if (target == TARGET_RISCV32) { chip_riscv(cx); }
-    $if (target == TARGET_XTENSA) {
-        $if (chip_is(cx, "xtensa.abi", "call0")) { wr(cx, X_XT_CALL0, 1); }
-        $else $if (!chip_is(cx, "xtensa.abi", "windowed")) { chip_bad_value(cx, "xtensa.abi", "windowed or call0"); }
-    }
+    $if (rd(cx, X_TARGET) == TARGET_RISCV32) { chip_riscv(cx); }
     chip_flash_apply(cx);
 }
 # whether mvc writes start up code and a linker script for the images of this build

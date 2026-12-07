@@ -763,8 +763,8 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $if (str_eq(verb, "help") || str_eq(verb, "--help")) { usage(1); $ret 0; }
     $var: bool executing <- str_eq(verb, "run");
     $var: bool watching <- str_eq(verb, "nano-debug");
-    $if (str_eq(verb, "assemble")) { initialise(cx, cf); $ret assemble_command(cx, cf, argc, argv); }
-    $if (str_eq(verb, "link")) { initialise(cx, cf); $ret link_command(cx, cf, argc, argv); }
+    $if (str_eq(verb, "assemble")) { die("error[moved_to_vbf_asm]: embedded MCU/DSP assemblers moved to translational/_to/vbf_asm; use 'vtra_lower emit-asm' for embedded targets"); }
+    $if (str_eq(verb, "link")) { die("error[moved_to_vbf_asm]: embedded MCU/DSP linker moved to translational/_to/vbf_asm; use 'mvc build --ld=mvc' for x86_64/arm64/powerpc/riscv"); }
     $if (!executing && !watching && !str_eq(verb, "build")) { usage(2); $ret 2; }
     initialise(cx, cf);
     wrp(cx, X_LIB_PATHS, list_new(cx));
@@ -782,9 +782,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $if (watching) { wr(cx, X_NANO, 1); }
     parse_command_line(cx, cf, argc, argv, executing || watching);
     $if (system_windows(cx) && rd(cx, X_TARGET) == TARGET_X86_64 && rd(cf, CF_LINKER) == 0) { wrp(cf, CF_LINKER, "/usr/bin/x86_64-w64-mingw32-ld"); }
-    $if ((rd(cx, X_TARGET) == TARGET_X86_64 || rd(cx, X_TARGET) == TARGET_X86) && rd(cf, CF_LINKER) == 0) { wrp(cf, CF_LINKER, "/usr/bin/ld"); }
-    # no linker of the build host takes the objects of the 8051 or STM8, which are mvc's own
-    $if ((rd(cx, X_TARGET) == TARGET_8051 || rd(cx, X_TARGET) == TARGET_STM8 || rd(cx, X_TARGET) == TARGET_PIC10 || rd(cx, X_TARGET) == TARGET_PIC16 || rd(cx, X_TARGET) == TARGET_PIC18 || rd(cx, X_TARGET) == TARGET_PIC24 || rd(cx, X_TARGET) == TARGET_C2000 || rd(cx, X_TARGET) == TARGET_SH4 || rd(cx, X_TARGET) == TARGET_RX || rd(cx, X_TARGET) == TARGET_TRICORE || rd(cx, X_TARGET) == TARGET_ARC || rd(cx, X_TARGET) == TARGET_PRU || rd(cx, X_TARGET) == TARGET_MAXQ) && rd(cf, CF_LINKER) == 0) { wrp(cf, CF_LINKER, "mvc"); }
+    $if (rd(cx, X_TARGET) == TARGET_X86_64 && rd(cf, CF_LINKER) == 0) { wrp(cf, CF_LINKER, "/usr/bin/ld"); }
     $if (rd(cf, CF_INPUT) == 0) { command_error("a source file is needed", verb); }
     $if (executing) { $ret run_command(cx, cf); }
     $if (watching) { $ret nano_command(cx, cf); }
