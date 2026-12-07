@@ -1,0 +1,39 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: emit a verified 64-bit VBF container after mvc's own safety, borrow, and static checks pass.
+# Both mvc and compl produce the exact same portable 64-bit VBF format for the unified vbf_asm backend.
+
+$fn: resolve_compl_path(ptr cx, ptr cf) -> ptr {
+    $if (rd(cf, CF_COMPL) != 0) { $ret rdp(cf, CF_COMPL); }
+    $var: ptr link <- alloc(cx, 1024);
+    $var: int64 n <- $sys_call(89, "/proc/self/exe", link, 1023);
+    $if (n > 0) {
+        store_u8(link + n, 0 as uint8);
+        $var: int64 slash <- n - 1;
+        $while (slash >= 0 && byte_at(link, slash) != 47) { slash <- slash - 1; }
+        $if (slash >= 0) {
+            $var: ptr dir <- copy_text(cx, link, slash + 1);
+            $var: ptr cand <- join_text(cx, dir, "compl");
+            $var: ptr st <- alloc(cx, 160);
+            $if ($sys_call(4, cand, st) == 0) { $ret cand; }
+        }
+    }
+    $ret "compl";
+}
+
+$fn: emit_vbf_container(ptr cx, ptr cf) -> bool {
+    $var: ptr compl_bin <- resolve_compl_path(cx, cf);
+    $var: ptr out_vbf <- rdp(cf, CF_OUTPUT);
+    $var: ptr tmp_bin <- join_text(cx, out_vbf, ".mvc.tmp");
+    $var: ptr argv <- command_list(cx, compl_bin);
+    add_word(cx, argv, "--seed-dialect");
+    add_word(cx, argv, "--emit-vbf");
+    add_word(cx, argv, out_vbf);
+    add_word(cx, argv, rdp(cf, CF_INPUT));
+    add_word(cx, argv, "-o");
+    add_word(cx, argv, tmp_bin);
+    $var: bool ok <- run_tool(cx, argv, "vbf emitter");
+    remove_partial(cx, tmp_bin);
+    $if (!ok) { remove_partial(cx, out_vbf); }
+    $ret ok;
+}

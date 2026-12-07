@@ -1,0 +1,47 @@
+# ============================================================================
+# VBF 64-bit bytecode -> Chip Assembly: 140-Chip Registry Reader
+# Parses any .chip file (target, flash, ram, entry) and maps --chip=<name>
+# directly to its ISA descriptor + startup/linker metadata.
+# ============================================================================
+
+# Read a simple key = value from a .chip text buffer (returns newly allocated string or 0)
+$fn: va_chip_field(ptr cx, ptr buf, int64 len, ptr key) -> ptr {
+    $var: int64 klen <- str_len(key);
+    $var: int64 pos <- 0;
+    $while (pos < len) {
+        $var: int64 line_start <- pos;
+        $while (pos < len && load_u8(buf + pos) != 10) { pos <- pos + 1; }
+        $var: int64 line_end <- pos;
+        $if (pos < len) { pos <- pos + 1; }
+        $while (line_start < line_end && (load_u8(buf + line_start) == 32 || load_u8(buf + line_start) == 9)) { line_start <- line_start + 1; }
+        $if (line_end - line_start > klen && mem_eq(buf + line_start, key, klen)) {
+            $var: int64 p <- line_start + klen;
+            $while (p < line_end && (load_u8(buf + p) == 32 || load_u8(buf + p) == 9)) { p <- p + 1; }
+            $if (p < line_end && (load_u8(buf + p) == 58 || load_u8(buf + p) == 61)) {
+                p <- p + 1;
+                $while (p < line_end && (load_u8(buf + p) == 32 || load_u8(buf + p) == 9)) { p <- p + 1; }
+                $var: int64 q <- line_end;
+                $while (q > p && (load_u8(buf + q - 1) == 32 || load_u8(buf + q - 1) == 9 || load_u8(buf + q - 1) == 13)) { q <- q - 1; }
+                $if (q > p && load_u8(buf + p) == 34 && load_u8(buf + q - 1) == 34) { p <- p + 1; q <- q - 1; }
+                $var: int64 vlen <- q - p;
+                $var: ptr out <- arena_alloc(cx, vlen + 1);
+                mem_copy(out, buf + p, vlen);
+                store_u8(out + vlen, 0 as uint8);
+                $ret out;
+            }
+        }
+    }
+    $ret 0 as ptr;
+}
+
+# Resolve target ISA name from a .chip file path (returns 0 if file cannot be read)
+$fn: va_chip_resolve_target(ptr cx, ptr chip_path) -> ptr {
+    $var: int64 fd <- $sys_open(chip_path, 0, 0);
+    $if (fd < 0) { $ret 0 as ptr; }
+    $var: ptr buf <- arena_alloc(cx, 16384);
+    $var: int64 n <- $sys_read(fd, buf, 16383);
+    $sys_close(fd);
+    $if (n <= 0) { $ret 0 as ptr; }
+    store_u8(buf + n, 0 as uint8);
+    $ret va_chip_field(cx, buf, n, "target");
+}

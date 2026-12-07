@@ -13,26 +13,10 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "      then, for a user program for this host, a run that reports time, system calls, shared data, heap and the last events\n");
     put_str(fd, "options:\n");
     put_str(fd, "  -o FILE                 output file\n");
-    put_str(fd, "  -S | -c | --link        write assembly | an object | a linked program\n");
+    put_str(fd, "  -S | -c | --link | --emit-vbf  write assembly | an object | a linked program | a 64-bit VBF container\n");
     put_str(fd, "  --profile=NAME          firmware, kernel or user (default user)\n");
-    put_str(fd, "  --target=NAME           x86_64 (default), arm64 or aarch64, riscv64; for firmware and kernels also riscv32,\n");
-    put_str(fd, "                          armv6m, armv7m, armv7em, armv8m-base, armv8m-main (Cortex-M), armv7a, armv7r (Cortex-A and R,\n");
-    put_str(fd, "                          Thumb code), wasm32 (WebAssembly objects),\n");
-    put_str(fd, "                          xtensa (objects, windowed registers), avr (objects, 16 bit addresses), avr2 (the original\n");
-    put_str(fd, "                          AVR instruction set), avrrc (the reduced AVR core; --rv32-float=single|double goes with\n");
-    put_str(fd, "                          riscv32), i386 or x86\n");
-    put_str(fd, "                          (32 bit x86, 80486 and later), armv4t, armv5te, armv6k, armv7a-arm, armv7r-arm (ARM\n");
-    put_str(fd, "                          instruction set code), msp430 (16 bit addresses), mipsel (MIPS32 release 2, little\n");
-    put_str(fd, "                          endian: PIC32), loongarch64 (LA64, integer code), hexagon (scalar integer code), powerpc\n");
-    put_str(fd, "                          (32 bit, big endian, integer code), sparc (SPARC Version 8, integer code), m68k or\n");
-    put_str(fd, "                          coldfire (68000 family and ColdFire; calling convention of the host's clang), 8051\n");
-    put_str(fd, "                          (data in external memory; mvc's own assembler and linker), stm8 (16 bit pointers), pic10\n");
-    put_str(fd, "                          (baseline 12 bit core, static frames, no interrupts; mvc's own assembler and linker), pic16\n");
-    put_str(fd, "                          (mid range 14 bit core, static frames; mvc's own assembler and linker), pic18 (little endian\n");
-    put_str(fd, "                          12 bit data pointers; mvc's own assembler and linker), pic24 (PIC24/dsPIC, little endian 16\n");
-    put_str(fd, "                          (PIC24/dsPIC, little endian 16 bit pointers; mvc's own assembler and linker), c2000\n");
-    put_str(fd, "                          (TI C2000 TMS320C28x, little endian 32 bit byte pointers; mvc's own assembler and linker),\n");
-    put_str(fd, "                          sh4 (superh; Renesas SH-4, little endian 32 bit pointers; mvc's own assembler and linker)\n");
+    put_str(fd, "  --target=NAME           x86_64 (default), arm64 (aarch64), powerpc, riscv64, riscv32\n");
+    put_str(fd, "                          (other MCU/MPU/DSP targets: use --emit-vbf with 'vtra_lower emit-asm')\n");
     put_str(fd, "  --chip=NAME|FILE        a chip described by a file (library/chips): sets the target and, for a linked image, writes the\n");
     put_str(fd, "                          start up code and the linker script; firmware profile unless --profile says kernel\n");
     put_str(fd, "  --chip-folder=DIR       a folder of your own chip descriptions, searched first\n");
@@ -133,60 +117,15 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--profile=user")) { wr(cx, X_PROFILE, PROFILE_USER); }
         $else $if (str_eq(w, "--target=x86_64")) { wr(cx, X_TARGET, TARGET_X86_64); }
         $else $if (str_eq(w, "--target=arm64") || str_eq(w, "--target=aarch64")) { wr(cx, X_TARGET, TARGET_ARM64); }
+        $else $if (str_eq(w, "--target=powerpc")) { wr(cx, X_TARGET, TARGET_POWERPC); }
         $else $if (str_eq(w, "--target=riscv64")) { wr(cx, X_TARGET, TARGET_RISCV64); }
         $else $if (str_eq(w, "--target=riscv32")) { wr(cx, X_TARGET, TARGET_RISCV32); }
         $else $if (str_eq(w, "--rv32-float=single")) { wr(cx, X_RV_FLOAT_OPTION, RV_FLOAT_SINGLE); }
         $else $if (str_eq(w, "--rv32-float=double")) { wr(cx, X_RV_FLOAT_OPTION, RV_FLOAT_DOUBLE); }
-        $else $if (cortex_core(w) != 0) { wr(cx, X_TARGET, TARGET_THUMB); wr(cx, X_CORE, cortex_core(w)); }
-        $else $if (str_eq(w, "--target=wasm32")) { wr(cx, X_TARGET, TARGET_WASM32); }
-        $else $if (str_eq(w, "--target=xtensa")) { wr(cx, X_TARGET, TARGET_XTENSA); }
-        $else $if (str_eq(w, "--target=avr")) { wr(cx, X_TARGET, TARGET_AVR); }
-        $else $if (str_eq(w, "--target=i386") || str_eq(w, "--target=x86")) { wr(cx, X_TARGET, TARGET_X86); }
-        $else $if (str_eq(w, "--target=msp430")) { wr(cx, X_TARGET, TARGET_MSP430); }
-        $else $if (str_eq(w, "--target=8051")) { wr(cx, X_TARGET, TARGET_8051); }
-        $else $if (str_eq(w, "--target=stm8")) { wr(cx, X_TARGET, TARGET_STM8); }
-        $else $if (str_eq(w, "--target=pic10")) { wr(cx, X_TARGET, TARGET_PIC10); }
-        $else $if (str_eq(w, "--target=pic16")) { wr(cx, X_TARGET, TARGET_PIC16); }
-        $else $if (str_eq(w, "--target=pic18")) { wr(cx, X_TARGET, TARGET_PIC18); }
-        $else $if (str_eq(w, "--target=pic24")) { wr(cx, X_TARGET, TARGET_PIC24); }
-        $else $if (str_eq(w, "--target=c2000")) { wr(cx, X_TARGET, TARGET_C2000); }
-        $else $if (str_eq(w, "--target=sh4") || str_eq(w, "--target=superh")) { wr(cx, X_TARGET, TARGET_SH4); }
-        $else $if (str_eq(w, "--target=rx")) { wr(cx, X_TARGET, TARGET_RX); }
-        $else $if (str_eq(w, "--target=tricore")) { wr(cx, X_TARGET, TARGET_TRICORE); }
-        $else $if (str_eq(w, "--target=arc") || str_eq(w, "--target=arcv2")) { wr(cx, X_TARGET, TARGET_ARC); }
-        $else $if (str_eq(w, "--target=pru")) { wr(cx, X_TARGET, TARGET_PRU); }
-        $else $if (str_eq(w, "--target=maxq") || str_eq(w, "--target=maxq20")) { wr(cx, X_TARGET, TARGET_MAXQ); }
-        $else $if (str_eq(w, "--target=mipsel")) { wr(cx, X_TARGET, TARGET_MIPS); }
-        $else $if (str_eq(w, "--target=mips") || str_eq(w, "--target=mips64") || str_eq(w, "--target=mips64el")) {
-            die("error[unsupported_target]: big endian and 64 bit MIPS are not built. --target=mipsel builds for little endian MIPS32 release 2, the cores of PIC32 microcontrollers");
-        }
-        $else $if (str_eq(w, "--target=loongarch64")) { wr(cx, X_TARGET, TARGET_LOONGARCH64); }
-        $else $if (str_eq(w, "--target=hexagon")) { wr(cx, X_TARGET, TARGET_HEXAGON); }
-        $else $if (str_eq(w, "--target=powerpc")) { wr(cx, X_TARGET, TARGET_POWERPC); }
-        $else $if (str_eq(w, "--target=powerpc64") || str_eq(w, "--target=powerpc64le") || str_eq(w, "--target=powerpcle")) {
-            die("error[unsupported_target]: 64 bit and little endian PowerPC are not built. --target=powerpc builds for 32 bit big endian processors");
-        }
-        $else $if (str_eq(w, "--target=sparc")) { wr(cx, X_TARGET, TARGET_SPARC); }
-        $else $if (str_eq(w, "--target=sparc64") || str_eq(w, "--target=sparcv9") || str_eq(w, "--target=sparcel") || str_eq(w, "--target=sparcv7")) {
-            die("error[unsupported_target]: this SPARC variant is not built: Version 9, little endian data and Version 7 (without multiply and divide instructions) have no support. --target=sparc builds for 32 bit Version 8 processors");
-        }
-        # one code for both: the instructions the 68000 and ColdFire ISA_A share; the calling convention follows the clang of the build host
-        $else $if (str_eq(w, "--target=m68k") || str_eq(w, "--target=m68000") || str_eq(w, "--target=coldfire")) { wr(cx, X_TARGET, TARGET_M68K); }
-        $else $if (str_eq(w, "--target=loongarch32") || str_eq(w, "--target=loongarch")) {
-            die("error[unsupported_target]: 32 bit LoongArch (LA32) is not built. --target=loongarch64 builds for LA64 processors");
-        }
-        $else $if (str_eq(w, "--target=msp430x")) {
-            die("error[unsupported_target]: the large model of MSP430X (20 bit addresses) is not built. --target=msp430 builds for the 16 bit CPU in the small model, which MSP430X parts run with code and data below 64 KiB");
-        }
-        $else $if (str_eq(w, "--target=avr2")) { wr(cx, X_TARGET, TARGET_AVR); wr(cx, X_AVR_CORE, AVR_NO_MOVW); wr(cx, X_AVR_SHORT, 1); }
-        $else $if (str_eq(w, "--target=avr1")) {
-            die("error[unsupported_target]: avr1 is refused: those devices have no data memory for a stack, so compiled code cannot run on them. --target=avr2 builds for the original instruction set on devices with data memory");
-        }
-        $else $if (str_eq(w, "--target=avrrc")) { wr(cx, X_TARGET, TARGET_AVR); wr(cx, X_AVR_CORE, AVR_REDUCED | AVR_NO_MOVW); wr(cx, X_AVR_SHORT, 1); }
         $else $if (value_of(w, "--target=") as int64 != 0) {
             put_str(2, w);
             put_str(2, "\n");
-            die("error[unsupported_target]: no back end for this target. Built: x86_64, arm64 (aarch64), riscv64, riscv32, armv6m, armv7m, armv7em, armv8m-base, armv8m-main, armv7a, armv7r, wasm32, xtensa, avr, avr2, avrrc, i386 (x86), armv4t, armv5te, armv6k, armv7a-arm, armv7r-arm, msp430, mipsel, loongarch64, hexagon, powerpc, sparc, m68k (coldfire), 8051, stm8, pic18, pic24, c2000, sh4 (superh). Every other target is not built");
+            die("error[moved_to_vbf_asm]: mvc builds for x86_64, arm64 (aarch64), powerpc, riscv64, and riscv32 only. For all other MCU/MPU/DSP targets, emit 64-bit VBF with 'compl --emit-vbf' or 'mvc build --emit-vbf' and lower with 'vtra_lower emit-asm --target=...'");
         }
         $else $if (value_of(w, "--os=") as int64 != 0) {
             $var: int64 system <- system_named(value_of(w, "--os="));
@@ -242,6 +181,8 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (value_of(w, "--as=") as int64 != 0) { wrp(cf, CF_ASSEMBLER, value_of(w, "--as=")); }
         $else $if (value_of(w, "--ld=") as int64 != 0) { wrp(cf, CF_LINKER, value_of(w, "--ld=")); }
         $else $if (value_of(w, "--clang=") as int64 != 0) { wrp(cf, CF_CLANG, value_of(w, "--clang=")); }
+        $else $if (value_of(w, "--compl=") as int64 != 0) { wrp(cf, CF_COMPL, value_of(w, "--compl=")); }
+        $else $if (str_eq(w, "--emit-vbf")) { kind <- OUTPUT_VBF; }
         $else $if (starts_with(w, "-")) { command_error("unknown option", w); }
         $else $if (ends_with(w, ".o") || ends_with(w, ".a")) { list_push(cx, rdp(cf, CF_OBJECTS), w as int64); }
         $else {
@@ -736,6 +677,7 @@ $fn: default_output(ptr cx, ptr cf) -> ptr {
     $var: int64 kind <- rd(cf, CF_KIND);
     $if (kind == OUTPUT_ASSEMBLY) { $ret join_text(cx, stem, ".s"); }
     $if (kind == OUTPUT_OBJECT) { $ret join_text(cx, stem, ".o"); }
+    $if (kind == OUTPUT_VBF) { $ret join_text(cx, stem, ".vbf"); }
     $ret stem;
 }
 $fn: build_command(ptr cx, ptr cf) -> int64 {
@@ -748,6 +690,10 @@ $fn: build_command(ptr cx, ptr cf) -> int64 {
     # another spelling of the source's name and the sources it imports are caught by their ending: nothing mvc writes is a source
     $if (str_eq(rdp(cf, CF_OUTPUT), rdp(cf, CF_INPUT)) || ends_with(rdp(cf, CF_OUTPUT), ".vtra")) { command_error("the output would overwrite a source", rdp(cf, CF_OUTPUT)); }
     $var: ptr text <- compile(cx, cf);
+    $if (rd(cf, CF_KIND) == OUTPUT_VBF) {
+        $if (!emit_vbf_container(cx, cf)) { $ret 1; }
+        $ret 0;
+    }
     $if (rd(cf, CF_FORMAT) == FORMAT_EFI) { check_efi_entry(cx, cf); }
     $var: bool done <- produce(cx, cf, text);
     $if (rdp(cx, X_SCRIPT_MADE) as int64 != 0) { remove_file(rdp(cx, X_SCRIPT_MADE)); }

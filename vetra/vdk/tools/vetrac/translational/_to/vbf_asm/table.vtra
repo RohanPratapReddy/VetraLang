@@ -1,0 +1,210 @@
+# ============================================================================
+# VBF 64-bit bytecode -> Chip Assembly: ISA Descriptor & Instruction Linker Table
+# ============================================================================
+$const: int64 VA_MAX_OUTPUT <- 100663296;
+$const: int64 VA_MAX_INPUT <- 8388608;
+
+# Canonical ISA IDs (all 29 ISAs)
+# Tier 1: Core systems architectures (also supported natively by mvc)
+$const: int64 ISA_X86_64 <- 1;
+$const: int64 ISA_ARM64 <- 2;
+$const: int64 ISA_POWERPC <- 3;
+$const: int64 ISA_RISCV64 <- 4;
+$const: int64 ISA_RISCV32 <- 5;
+# Tier 2: 32-bit embedded / MCU / MPU / DSP ISAs
+$const: int64 ISA_THUMB <- 6;
+$const: int64 ISA_X86 <- 7;
+$const: int64 ISA_XTENSA <- 8;
+$const: int64 ISA_MIPS <- 9;
+$const: int64 ISA_SPARC <- 10;
+$const: int64 ISA_M68K <- 11;
+$const: int64 ISA_LOONGARCH64 <- 12;
+$const: int64 ISA_HEXAGON <- 13;
+$const: int64 ISA_WASM32 <- 14;
+$const: int64 ISA_C2000 <- 15;
+$const: int64 ISA_SH4 <- 16;
+$const: int64 ISA_RX <- 17;
+$const: int64 ISA_TRICORE <- 18;
+$const: int64 ISA_ARC <- 19;
+$const: int64 ISA_PRU <- 20;
+# Tier 3: 8-bit and 16-bit MCU ISAs
+$const: int64 ISA_AVR <- 21;
+$const: int64 ISA_MSP430 <- 22;
+$const: int64 ISA_MCS51 <- 23;
+$const: int64 ISA_STM8 <- 24;
+$const: int64 ISA_PIC10 <- 25;
+$const: int64 ISA_PIC16 <- 26;
+$const: int64 ISA_PIC18 <- 27;
+$const: int64 ISA_PIC24 <- 28;
+$const: int64 ISA_MAXQ <- 29;
+
+# Emission family dispatch tags
+$const: int64 FAM_X86_64 <- 1;
+$const: int64 FAM_ARM64 <- 2;
+$const: int64 FAM_POWERPC <- 3;
+$const: int64 FAM_RISCV64 <- 4;
+$const: int64 FAM_RISCV32 <- 5;
+$const: int64 FAM_THUMB <- 6;
+$const: int64 FAM_X86_32 <- 7;
+$const: int64 FAM_GENERIC_32 <- 8;
+$const: int64 FAM_NARROW_16 <- 9;
+$const: int64 FAM_NARROW_8 <- 10;
+
+# ISA Descriptor Record (384 bytes) — the table linking VBF 64-bit opcodes to chip instructions
+$const: int64 VA_ISA_ID <- 0;
+$const: int64 VA_ISA_NAME <- 8;
+$const: int64 VA_ISA_WORD_BITS <- 16;
+$const: int64 VA_ISA_PTR_BITS <- 24;
+$const: int64 VA_ISA_ENDIAN <- 32;
+$const: int64 VA_ISA_FPU <- 40;
+$const: int64 VA_ISA_COMMENT <- 48;
+$const: int64 VA_ISA_WORD_DIR <- 56;
+$const: int64 VA_ISA_ALIGN_DIR <- 64;
+$const: int64 VA_ISA_REG_A <- 72;
+$const: int64 VA_ISA_REG_B <- 80;
+$const: int64 VA_ISA_REG_C <- 88;
+$const: int64 VA_ISA_REG_D <- 96;
+$const: int64 VA_ISA_REG_AH <- 104;
+$const: int64 VA_ISA_REG_BH <- 112;
+$const: int64 VA_ISA_REG_SP <- 120;
+$const: int64 VA_ISA_REG_FP <- 128;
+$const: int64 VA_ISA_REG_RET <- 136;
+$const: int64 VA_ISA_REG_RETH <- 144;
+$const: int64 VA_ISA_ARG_REGS <- 152;
+$const: int64 VA_ISA_NARG_REGS <- 160;
+$const: int64 VA_ISA_OP_ADD <- 168;
+$const: int64 VA_ISA_OP_SUB <- 176;
+$const: int64 VA_ISA_OP_MUL <- 184;
+$const: int64 VA_ISA_OP_DIVS <- 192;
+$const: int64 VA_ISA_OP_DIVU <- 200;
+$const: int64 VA_ISA_OP_AND <- 208;
+$const: int64 VA_ISA_OP_OR <- 216;
+$const: int64 VA_ISA_OP_XOR <- 224;
+$const: int64 VA_ISA_OP_SHL <- 232;
+$const: int64 VA_ISA_OP_SHRU <- 240;
+$const: int64 VA_ISA_OP_SHRS <- 248;
+$const: int64 VA_ISA_OP_JMP <- 256;
+$const: int64 VA_ISA_OP_CALL <- 264;
+$const: int64 VA_ISA_OP_RET <- 272;
+$const: int64 VA_ISA_OP_FADD64 <- 280;
+$const: int64 VA_ISA_OP_FSUB64 <- 288;
+$const: int64 VA_ISA_OP_FMUL64 <- 296;
+$const: int64 VA_ISA_OP_FDIV64 <- 304;
+$const: int64 VA_ISA_OP_FSQRT64 <- 312;
+$const: int64 VA_ISA_OP_FADD32 <- 320;
+$const: int64 VA_ISA_OP_FSUB32 <- 328;
+$const: int64 VA_ISA_OP_FMUL32 <- 336;
+$const: int64 VA_ISA_OP_FDIV32 <- 344;
+$const: int64 VA_ISA_OP_FSQRT32 <- 352;
+$const: int64 VA_ISA_FAMILY <- 360;
+$const: int64 VA_ISA_SIZE <- 384;
+
+# Emitter state (128 bytes)
+$const: int64 VA_TL <- 0;
+$const: int64 VA_CX <- 8;
+$const: int64 VA_OUT <- 16;
+$const: int64 VA_LEN <- 24;
+$const: int64 VA_ISA <- 32;
+$const: int64 VA_FN <- 40;
+$const: int64 VA_ARGS <- 48;
+$const: int64 VA_NTEMP <- 56;
+$const: int64 VA_NSLOT <- 64;
+$const: int64 VA_FRAME <- 72;
+$const: int64 VA_SLOT_OFF <- 80;
+$const: int64 VA_TEMP_OFF <- 88;
+$const: int64 VA_BARE <- 96;
+$const: int64 VA_CHIP <- 104;
+$const: int64 VA_SIZE <- 128;
+
+$fn: va_tl(ptr e) -> ptr { $ret rd(e, VA_TL) as ptr; }
+$fn: va_cx(ptr e) -> ptr { $ret rd(e, VA_CX) as ptr; }
+$fn: va_isa(ptr e) -> ptr { $ret rd(e, VA_ISA) as ptr; }
+$fn: va_refuse(ptr e, ptr msg) -> void { trl_fail(va_tl(e), 0 - 1, TE_UNSUPPORTED, msg); }
+$fn: va_invalid(ptr e, ptr msg) -> void { trl_fail(va_tl(e), 0 - 1, TE_INVALID, msg); }
+
+$fn: va_put(ptr e, ptr s, int64 n) -> void {
+    $if (rd(e, VA_LEN) + n > VA_MAX_OUTPUT) { trl_fail(va_tl(e), 0 - 1, TE_COUNT, "the emitted assembly is above the size limit"); }
+    mem_copy(rd(e, VA_OUT) as ptr + rd(e, VA_LEN), s, n);
+    wr(e, VA_LEN, rd(e, VA_LEN) + n);
+}
+$fn: va_s(ptr e, ptr s) -> void { va_put(e, s, str_len(s)); }
+$fn: va_line(ptr e, ptr s) -> void { va_s(e, s); va_put(e, "\n", 1); }
+
+$fn: va_n(ptr e, int64 v) -> void {
+    $var: ptr b <- arena_alloc(va_cx(e), 32);
+    $var: bool neg <- false;
+    $if (v < 0) {
+        neg <- true;
+        $if (v == (0 - 9223372036854775807 - 1)) { va_s(e, "-9223372036854775808"); $ret; }
+        v <- 0 - v;
+    }
+    $var: int64 k <- 31;
+    $loop {
+        store_u8(b + k, (48 + v % 10) as uint8);
+        v <- v // 10;
+        k <- k - 1;
+        $if (v == 0) { $break; }
+    }
+    $if (neg) { store_u8(b + k, 45 as uint8); k <- k - 1; }
+    va_put(e, b + k + 1, 31 - k);
+}
+
+$fn: va_hex(ptr e, int64 v) -> void {
+    $var: ptr b <- arena_alloc(va_cx(e), 24);
+    store_u8(b, 48); store_u8(b + 1, 120);
+    $var: int64 i <- 0;
+    $while (i < 16) {
+        $var: int64 d <- (v >&s (60 - i * 4)) & 15;
+        $var: int64 c <- 48 + d;
+        $if (d > 9) { c <- 87 + d; }
+        store_u8(b + 2 + i, c as uint8);
+        i <- i + 1;
+    }
+    va_put(e, b, 18);
+}
+
+$fn: va_hex32(ptr e, int64 v) -> void {
+    $var: ptr b <- arena_alloc(va_cx(e), 16);
+    store_u8(b, 48); store_u8(b + 1, 120);
+    $var: int64 i <- 0;
+    $while (i < 8) {
+        $var: int64 d <- (v >&s (28 - i * 4)) & 15;
+        $var: int64 c <- 48 + d;
+        $if (d > 9) { c <- 87 + d; }
+        store_u8(b + 2 + i, c as uint8);
+        i <- i + 1;
+    }
+    va_put(e, b, 10);
+}
+
+$fn: va_sn(ptr e, ptr a, int64 v, ptr b) -> void { va_s(e, a); va_n(e, v); va_s(e, b); }
+
+$fn: va_lbl(ptr e, int64 n) -> void {
+    va_sn(e, ".L_f", rd(e, VA_FN), "_");
+    va_n(e, n);
+}
+
+# Allocate a zeroed ISA descriptor with an 8-slot argument register table
+$fn: va_isa_new(ptr cx, int64 id, ptr name, int64 fam, int64 wbits, int64 pbits, int64 endian, int64 fpu) -> ptr {
+    $var: ptr d <- arena_alloc(cx, VA_ISA_SIZE);
+    mem_zero(d, VA_ISA_SIZE);
+    wr(d, VA_ISA_ID, id);
+    wr(d, VA_ISA_NAME, name as int64);
+    wr(d, VA_ISA_FAMILY, fam);
+    wr(d, VA_ISA_WORD_BITS, wbits);
+    wr(d, VA_ISA_PTR_BITS, pbits);
+    wr(d, VA_ISA_ENDIAN, endian);
+    wr(d, VA_ISA_FPU, fpu);
+    wr(d, VA_ISA_ARG_REGS, arena_alloc(cx, 64) as int64);
+    $ret d;
+}
+
+$fn: va_isa_set_arg(ptr d, int64 idx, ptr reg) -> void {
+    $var: ptr arr <- rd(d, VA_ISA_ARG_REGS) as ptr;
+    wr(arr, idx * 8, reg as int64);
+}
+
+$fn: va_isa_arg(ptr d, int64 idx) -> ptr {
+    $var: ptr arr <- rd(d, VA_ISA_ARG_REGS) as ptr;
+    $ret rd(arr, idx * 8) as ptr;
+}

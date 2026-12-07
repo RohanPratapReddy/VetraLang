@@ -1,0 +1,455 @@
+# ============================================================================
+# VBF 64-bit bytecode -> Chip Assembly: Embedded / MCU / MPU / DSP ISA Tables
+# Tier 2 (32-bit & 64-bit): thumb (ARMv6M/7M/7EM/8M/7A/7R), x86 (i386),
+#   xtensa, mips, sparc, m68k, loongarch64, hexagon, wasm32, c2000, sh4,
+#   rx, tricore, arc, pru
+# Tier 3 (8/16-bit MCUs): avr, msp430, mcs51 (8051), stm8, pic10, pic16,
+#   pic18, pic24, maxq
+# ============================================================================
+
+$fn: va_make_thumb(ptr cx, int64 fpu) -> ptr {
+    $var: ptr d <- va_isa_new(cx, ISA_THUMB, "thumb", FAM_THUMB, 32, 32, 0, fpu);
+    wr(d, VA_ISA_COMMENT, "@ " as int64);
+    wr(d, VA_ISA_WORD_DIR, ".word " as int64);
+    wr(d, VA_ISA_ALIGN_DIR, ".balign 4" as int64);
+    wr(d, VA_ISA_REG_A, "r0" as int64);  wr(d, VA_ISA_REG_AH, "r1" as int64);
+    wr(d, VA_ISA_REG_B, "r2" as int64);  wr(d, VA_ISA_REG_BH, "r3" as int64);
+    wr(d, VA_ISA_REG_C, "r4" as int64);  wr(d, VA_ISA_REG_D, "r5" as int64);
+    wr(d, VA_ISA_REG_SP, "sp" as int64); wr(d, VA_ISA_REG_FP, "r7" as int64);
+    wr(d, VA_ISA_REG_RET, "r0" as int64); wr(d, VA_ISA_REG_RETH, "r1" as int64);
+    wr(d, VA_ISA_NARG_REGS, 4);
+    va_isa_set_arg(d, 0, "r0"); va_isa_set_arg(d, 1, "r1");
+    va_isa_set_arg(d, 2, "r2"); va_isa_set_arg(d, 3, "r3");
+    wr(d, VA_ISA_OP_ADD, "adds" as int64); wr(d, VA_ISA_OP_SUB, "subs" as int64);
+    wr(d, VA_ISA_OP_MUL, "muls" as int64); wr(d, VA_ISA_OP_DIVS, "sdiv" as int64);
+    wr(d, VA_ISA_OP_DIVU, "udiv" as int64); wr(d, VA_ISA_OP_AND, "ands" as int64);
+    wr(d, VA_ISA_OP_OR, "orrs" as int64);  wr(d, VA_ISA_OP_XOR, "eors" as int64);
+    wr(d, VA_ISA_OP_SHL, "lsls" as int64); wr(d, VA_ISA_OP_SHRU, "lsrs" as int64);
+    wr(d, VA_ISA_OP_SHRS, "asrs" as int64);
+    wr(d, VA_ISA_OP_JMP, "b" as int64);    wr(d, VA_ISA_OP_CALL, "bl" as int64);
+    wr(d, VA_ISA_OP_RET, "bx lr" as int64);
+    wr(d, VA_ISA_OP_FADD32, "vadd.f32" as int64); wr(d, VA_ISA_OP_FSUB32, "vsub.f32" as int64);
+    wr(d, VA_ISA_OP_FMUL32, "vmul.f32" as int64); wr(d, VA_ISA_OP_FDIV32, "vdiv.f32" as int64);
+    wr(d, VA_ISA_OP_FSQRT32, "vsqrt.f32" as int64);
+    wr(d, VA_ISA_OP_FADD64, "vadd.f64" as int64); wr(d, VA_ISA_OP_FSUB64, "vsub.f64" as int64);
+    wr(d, VA_ISA_OP_FMUL64, "vmul.f64" as int64); wr(d, VA_ISA_OP_FDIV64, "vdiv.f64" as int64);
+    wr(d, VA_ISA_OP_FSQRT64, "vsqrt.f64" as int64);
+    $ret d;
+}
+
+$fn: va_make_x86_32(ptr cx) -> ptr {
+    $var: ptr d <- va_isa_new(cx, ISA_X86, "x86", FAM_X86_32, 32, 32, 0, 2);
+    wr(d, VA_ISA_COMMENT, "# " as int64);
+    wr(d, VA_ISA_WORD_DIR, ".long " as int64);
+    wr(d, VA_ISA_ALIGN_DIR, ".p2align 4" as int64);
+    wr(d, VA_ISA_REG_A, "%eax" as int64); wr(d, VA_ISA_REG_AH, "%edx" as int64);
+    wr(d, VA_ISA_REG_B, "%ecx" as int64); wr(d, VA_ISA_REG_BH, "%ebx" as int64);
+    wr(d, VA_ISA_REG_SP, "%esp" as int64); wr(d, VA_ISA_REG_FP, "%ebp" as int64);
+    wr(d, VA_ISA_REG_RET, "%eax" as int64); wr(d, VA_ISA_REG_RETH, "%edx" as int64);
+    wr(d, VA_ISA_OP_ADD, "addl" as int64); wr(d, VA_ISA_OP_SUB, "subl" as int64);
+    wr(d, VA_ISA_OP_MUL, "imull" as int64); wr(d, VA_ISA_OP_DIVS, "idivl" as int64);
+    wr(d, VA_ISA_OP_DIVU, "divl" as int64); wr(d, VA_ISA_OP_AND, "andl" as int64);
+    wr(d, VA_ISA_OP_OR, "orl" as int64);   wr(d, VA_ISA_OP_XOR, "xorl" as int64);
+    wr(d, VA_ISA_OP_SHL, "sall" as int64); wr(d, VA_ISA_OP_SHRU, "shrl" as int64);
+    wr(d, VA_ISA_OP_SHRS, "sarl" as int64);
+    wr(d, VA_ISA_OP_JMP, "jmp" as int64);  wr(d, VA_ISA_OP_CALL, "call" as int64);
+    wr(d, VA_ISA_OP_RET, "ret" as int64);
+    $ret d;
+}
+
+# Helpers to build any embedded ISA descriptor from table parameters (within MAX_PARAMS)
+$fn: va_gen_base(ptr cx, int64 id, ptr name, int64 wbits, int64 pbits, int64 endian, int64 fpu, ptr cmt, ptr wdir) -> ptr {
+    $var: int64 fam <- FAM_GENERIC_32;
+    $if (wbits == 16) { fam <- FAM_NARROW_16; }
+    $else $if (wbits == 8) { fam <- FAM_NARROW_8; }
+    $var: ptr d <- va_isa_new(cx, id, name, fam, wbits, pbits, endian, fpu);
+    wr(d, VA_ISA_COMMENT, cmt as int64);
+    wr(d, VA_ISA_WORD_DIR, wdir as int64);
+    $if (wbits >= 32) { wr(d, VA_ISA_ALIGN_DIR, ".balign 4" as int64); }
+    $else { wr(d, VA_ISA_ALIGN_DIR, ".balign 2" as int64); }
+    $ret d;
+}
+
+$fn: va_gen_regs(ptr d, ptr ra, ptr rah, ptr rb, ptr rbh, ptr sp, ptr fp) -> void {
+    wr(d, VA_ISA_REG_A, ra as int64);   wr(d, VA_ISA_REG_AH, rah as int64);
+    wr(d, VA_ISA_REG_B, rb as int64);   wr(d, VA_ISA_REG_BH, rbh as int64);
+    wr(d, VA_ISA_REG_SP, sp as int64);  wr(d, VA_ISA_REG_FP, fp as int64);
+    wr(d, VA_ISA_REG_RET, ra as int64); wr(d, VA_ISA_REG_RETH, rah as int64);
+}
+
+$fn: va_gen_ops(ptr d, ptr op_add, ptr op_sub, ptr op_mul, ptr op_divs, ptr op_and, ptr op_or, ptr op_xor,
+                ptr op_shl, ptr op_shr, ptr op_jmp, ptr op_call, ptr op_ret) -> ptr {
+    wr(d, VA_ISA_OP_ADD, op_add as int64);   wr(d, VA_ISA_OP_SUB, op_sub as int64);
+    wr(d, VA_ISA_OP_MUL, op_mul as int64);   wr(d, VA_ISA_OP_DIVS, op_divs as int64);
+    wr(d, VA_ISA_OP_DIVU, op_divs as int64); wr(d, VA_ISA_OP_AND, op_and as int64);
+    wr(d, VA_ISA_OP_OR, op_or as int64);     wr(d, VA_ISA_OP_XOR, op_xor as int64);
+    wr(d, VA_ISA_OP_SHL, op_shl as int64);   wr(d, VA_ISA_OP_SHRU, op_shr as int64);
+    wr(d, VA_ISA_OP_SHRS, op_shr as int64);
+    wr(d, VA_ISA_OP_JMP, op_jmp as int64);   wr(d, VA_ISA_OP_CALL, op_call as int64);
+    wr(d, VA_ISA_OP_RET, op_ret as int64);
+    $ret d;
+}
+
+$fn: va_lookup_embedded_isa(ptr cx, ptr name) -> ptr {
+    $var: int64 n <- str_len(name);
+    # ARM32 / Thumb family
+    $if (name_is(name, n, "thumb") || name_is(name, n, "armv6m") || name_is(name, n, "armv7m") ||
+         name_is(name, n, "armv8m-base") || name_is(name, n, "armv4t") || name_is(name, n, "armv5te") ||
+         name_is(name, n, "armv6k")) { $ret va_make_thumb(cx, 0); }
+    $if (name_is(name, n, "armv7em") || name_is(name, n, "armv8m-main") || name_is(name, n, "armv7a") ||
+         name_is(name, n, "armv7r") || name_is(name, n, "armv7a-arm") || name_is(name, n, "armv7r-arm")) { $ret va_make_thumb(cx, 2); }
+    # x86 (32-bit)
+    $if (name_is(name, n, "x86") || name_is(name, n, "i386")) { $ret va_make_x86_32(cx); }
+    $var: ptr d <- 0 as ptr;
+    # Tier 2: 32-bit & 64-bit embedded / MPU / DSP ISAs
+    $if (name_is(name, n, "xtensa")) {
+        d <- va_gen_base(cx, ISA_XTENSA, "xtensa", 32, 32, 0, 1, "# ", ".word ");
+        va_gen_regs(d, "a2", "a3", "a4", "a5", "a1", "a7");
+        $ret va_gen_ops(d, "add", "sub", "mull", "quos", "and", "or", "xor", "sll", "srl", "j", "call8", "retw.n");
+    }
+    $if (name_is(name, n, "mips") || name_is(name, n, "mipsel")) {
+        d <- va_gen_base(cx, ISA_MIPS, "mipsel", 32, 32, 0, 0, "# ", ".word ");
+        va_gen_regs(d, "$t0", "$t1", "$t2", "$t3", "$sp", "$fp");
+        $ret va_gen_ops(d, "addu", "subu", "mul", "div", "and", "or", "xor", "sllv", "srlv", "j", "jal", "jr $ra");
+    }
+    $if (name_is(name, n, "sparc")) {
+        d <- va_gen_base(cx, ISA_SPARC, "sparc", 32, 32, 1, 0, "! ", ".word ");
+        va_gen_regs(d, "%o0", "%o1", "%o2", "%o3", "%sp", "%fp");
+        $ret va_gen_ops(d, "add", "sub", "smul", "sdiv", "and", "or", "xor", "sll", "srl", "ba", "call", "retl");
+    }
+    $if (name_is(name, n, "m68k") || name_is(name, n, "coldfire")) {
+        d <- va_gen_base(cx, ISA_M68K, "m68k", 32, 32, 1, 0, "| ", ".long ");
+        va_gen_regs(d, "%d0", "%d1", "%d2", "%d3", "%sp", "%fp");
+        $ret va_gen_ops(d, "add.l", "sub.l", "muls.l", "divs.l", "and.l", "or.l", "eor.l", "lsl.l", "lsr.l", "bra", "jsr", "rts");
+    }
+    $if (name_is(name, n, "loongarch64")) {
+        d <- va_gen_base(cx, ISA_LOONGARCH64, "loongarch64", 64, 64, 0, 2, "# ", ".dword ");
+        va_gen_regs(d, "$t0", "$t1", "$t2", "$t3", "$sp", "$fp");
+        $ret va_gen_ops(d, "add.d", "sub.d", "mul.d", "div.d", "and", "or", "xor", "sll.d", "srl.d", "b", "bl", "jirl $zero, $ra, 0");
+    }
+    $if (name_is(name, n, "hexagon")) {
+        d <- va_gen_base(cx, ISA_HEXAGON, "hexagon", 32, 32, 0, 0, "// ", ".word ");
+        va_gen_regs(d, "r0", "r1", "r2", "r3", "r29", "r30");
+        $ret va_gen_ops(d, "add", "sub", "mpyi", "div", "and", "or", "xor", "asl", "lsr", "jump", "call", "jumpr r31");
+    }
+    $if (name_is(name, n, "wasm32")) {
+        d <- va_gen_base(cx, ISA_WASM32, "wasm32", 64, 32, 0, 2, ";; ", ".int32 ");
+        va_gen_regs(d, "r0", "r1", "r2", "r3", "$sp", "$fp");
+        $ret va_gen_ops(d, "i64.add", "i64.sub", "i64.mul", "i64.div_s", "i64.and", "i64.or", "i64.xor", "i64.shl", "i64.shr_u", "br", "call", "return");
+    }
+    $if (name_is(name, n, "c2000")) {
+        d <- va_gen_base(cx, ISA_C2000, "c2000", 32, 32, 0, 1, "; ", ".long ");
+        va_gen_regs(d, "ACC", "P", "XAR4", "XAR5", "SP", "XAR2");
+        $ret va_gen_ops(d, "ADDL", "SUBL", "IMPYL", "DIV", "AND", "OR", "XOR", "LSL", "LSR", "B", "LCR", "LRETR");
+    }
+    $if (name_is(name, n, "sh4") || name_is(name, n, "superh")) {
+        d <- va_gen_base(cx, ISA_SH4, "sh4", 32, 32, 0, 2, "! ", ".long ");
+        va_gen_regs(d, "r0", "r1", "r2", "r3", "r15", "r14");
+        $ret va_gen_ops(d, "add", "sub", "mul.l", "div1", "and", "or", "xor", "shld", "shlr", "bra", "bsr", "rts");
+    }
+    $if (name_is(name, n, "rx")) {
+        d <- va_gen_base(cx, ISA_RX, "rx", 32, 32, 0, 1, "; ", ".lword ");
+        va_gen_regs(d, "r1", "r2", "r3", "r4", "r0", "r6");
+        $ret va_gen_ops(d, "add", "sub", "mul", "div", "and", "or", "xor", "shll", "shlr", "bra", "bsr", "rts");
+    }
+    $if (name_is(name, n, "tricore")) {
+        d <- va_gen_base(cx, ISA_TRICORE, "tricore", 32, 32, 0, 1, "# ", ".word ");
+        va_gen_regs(d, "%d2", "%d3", "%d4", "%d5", "%a10", "%a14");
+        $ret va_gen_ops(d, "add", "sub", "mul", "dvinit", "and", "or", "xor", "sh", "sha", "j", "call", "ret");
+    }
+    $if (name_is(name, n, "arc")) {
+        d <- va_gen_base(cx, ISA_ARC, "arc", 32, 32, 0, 0, "; ", ".word ");
+        va_gen_regs(d, "r0", "r1", "r2", "r3", "sp", "fp");
+        $ret va_gen_ops(d, "add", "sub", "mpy", "div", "and", "or", "xor", "asl", "lsr", "b", "bl", "j_s [blink]");
+    }
+    $if (name_is(name, n, "pru")) {
+        d <- va_gen_base(cx, ISA_PRU, "pru", 32, 32, 0, 0, "# ", ".word ");
+        va_gen_regs(d, "r14", "r15", "r16", "r17", "r2", "r4");
+        $ret va_gen_ops(d, "add", "sub", "mul", "div", "and", "or", "xor", "lsl", "lsr", "jmp", "jal", "jmp r3.w2");
+    }
+    # Tier 3: 16-bit and 8-bit MCU ISAs
+    $if (name_is(name, n, "msp430")) {
+        d <- va_gen_base(cx, ISA_MSP430, "msp430", 16, 16, 0, 0, "; ", ".word ");
+        va_gen_regs(d, "r12", "r13", "r14", "r15", "r1", "r4");
+        $ret va_gen_ops(d, "add", "sub", "call #__mspabi_mpyi", "call #__mspabi_divi", "and", "bis", "xor", "rla", "clrc; rrc", "br", "call", "ret");
+    }
+    $if (name_is(name, n, "pic24")) {
+        d <- va_gen_base(cx, ISA_PIC24, "pic24", 16, 16, 0, 0, "; ", ".word ");
+        va_gen_regs(d, "w0", "w1", "w2", "w3", "w15", "w14");
+        $ret va_gen_ops(d, "add", "sub", "mul.uu", "div.s", "and", "ior", "xor", "sl", "lsr", "bra", "rcall", "return");
+    }
+    $if (name_is(name, n, "maxq")) {
+        d <- va_gen_base(cx, ISA_MAXQ, "maxq", 16, 16, 0, 0, "; ", ".word ");
+        va_gen_regs(d, "A[0]", "A[1]", "A[2]", "A[3]", "SP", "BP");
+        $ret va_gen_ops(d, "add", "sub", "mul", "div", "and", "or", "xor", "sla", "sra", "jump", "call", "ret");
+    }
+    $if (name_is(name, n, "avr") || name_is(name, n, "avr2") || name_is(name, n, "avrrc")) {
+        d <- va_gen_base(cx, ISA_AVR, "avr", 8, 16, 0, 0, "; ", ".word ");
+        va_gen_regs(d, "r24", "r25", "r22", "r23", "SP", "Y");
+        $ret va_gen_ops(d, "add", "sub", "mul", "rcall __va_div8", "and", "or", "eor", "lsl", "lsr", "rjmp", "rcall", "ret");
+    }
+    $if (name_is(name, n, "8051") || name_is(name, n, "mcs51")) {
+        d <- va_gen_base(cx, ISA_MCS51, "8051", 8, 16, 1, 0, "; ", ".dw ");
+        va_gen_regs(d, "A", "R0", "R1", "R2", "SP", "DPTR");
+        $ret va_gen_ops(d, "ADD", "SUBB", "MUL AB", "DIV AB", "ANL", "ORL", "XRL", "RL A", "RR A", "LJMP", "LCALL", "RET");
+    }
+    $if (name_is(name, n, "stm8")) {
+        d <- va_gen_base(cx, ISA_STM8, "stm8", 8, 16, 1, 0, "; ", ".dw ");
+        va_gen_regs(d, "A", "X", "Y", "XL", "SP", "Y");
+        $ret va_gen_ops(d, "add", "sub", "mul", "div", "and", "or", "xor", "sll", "srl", "jp", "call", "ret");
+    }
+    $if (name_is(name, n, "pic10") || name_is(name, n, "pic16") || name_is(name, n, "pic18")) {
+        $var: int64 pid <- ISA_PIC18;
+        $if (name_is(name, n, "pic10")) { pid <- ISA_PIC10; }
+        $else $if (name_is(name, n, "pic16")) { pid <- ISA_PIC16; }
+        d <- va_gen_base(cx, pid, name, 8, 16, 0, 0, "; ", ".dw ");
+        va_gen_regs(d, "WREG", "FSR0L", "FSR0H", "FSR1L", "STKPTR", "FSR2");
+        $ret va_gen_ops(d, "ADDWF", "SUBWF", "MULWF", "CALL __va_div", "ANDWF", "IORWF", "XORWF", "RLCF", "RRCF", "GOTO", "CALL", "RETURN");
+    }
+    $ret 0 as ptr;
+}
+
+# ============================================================================
+# ARM32 / Thumb-2 Native Emitter (Cortex-M0/M3/M4F/M7F/M33/A/R)
+# ============================================================================
+$fn: va_thumb_prologue(ptr e, int64 f, int64 np, int64 room, int64 frame) -> void {
+    va_line(e, ".thumb");
+    va_line(e, ".thumb_func");
+    va_line(e, ".balign 4");
+    va_sn(e, "f", f, ":"); va_line(e, "");
+    va_line(e, "  push {r4, r5, r7, lr}");
+    va_line(e, "  mov r7, sp");
+    va_sn(e, "  sub sp, sp, #", frame, ""); va_line(e, "");
+    $var: int64 k <- 0;
+    $while (k < np && k < 2) {
+        $var: int64 off <- frame - (k + 1) * 8;
+        va_sn(e, "  str r", k * 2, ", [sp, #"); va_n(e, off); va_line(e, "]");
+        va_sn(e, "  str r", k * 2 + 1, ", [sp, #"); va_n(e, off + 4); va_line(e, "]");
+        k <- k + 1;
+    }
+}
+$fn: va_thumb_epilogue(ptr e, int64 frame) -> void {
+    va_line(e, "  mov sp, r7");
+    va_line(e, "  pop {r4, r5, r7, pc}");
+}
+$fn: va_thumb_inst(ptr e, ptr r, int64 slots, int64 room, int64 frame) -> void {
+    $var: ptr cx <- va_cx(e);
+    $var: ptr d <- va_isa(e);
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 dst <- rd(r, 16);
+    $var: int64 a <- rd(r, 24);
+    $var: int64 b <- rd(r, 32);
+    $var: int64 imm <- rd(r, 40);
+    $var: int64 toff_a <- frame + va_temp_off(e, room, a);
+    $var: int64 toff_b <- frame + va_temp_off(e, room, b);
+    $var: int64 toff_d <- frame + va_temp_off(e, room, dst);
+    $if (op == VO_CONST) {
+        va_s(e, "  ldr r0, ="); va_hex32(e, imm & 4294967295); va_line(e, "");
+        va_s(e, "  ldr r1, ="); va_hex32(e, (imm >&s 32) & 4294967295); va_line(e, "");
+        $if (dst != 0) { va_sn(e, "  str r0, [sp, #", toff_d, "]"); va_line(e, ""); va_sn(e, "  str r1, [sp, #", toff_d + 4, "]"); va_line(e, ""); }
+        $ret;
+    }
+    $if (op == VO_COPY) {
+        va_sn(e, "  ldr r0, [sp, #", toff_a, "]"); va_line(e, "");
+        va_sn(e, "  ldr r1, [sp, #", toff_a + 4, "]"); va_line(e, "");
+        $if (dst != 0) { va_sn(e, "  str r0, [sp, #", toff_d, "]"); va_line(e, ""); va_sn(e, "  str r1, [sp, #", toff_d + 4, "]"); va_line(e, ""); }
+        $ret;
+    }
+    $if (op == VO_LDLOC) {
+        $var: int64 soff <- frame - (imm + 1) * 8;
+        va_sn(e, "  ldr r0, [sp, #", soff, "]"); va_line(e, "");
+        va_sn(e, "  ldr r1, [sp, #", soff + 4, "]"); va_line(e, "");
+        $if (dst != 0) { va_sn(e, "  str r0, [sp, #", toff_d, "]"); va_line(e, ""); va_sn(e, "  str r1, [sp, #", toff_d + 4, "]"); va_line(e, ""); }
+        $ret;
+    }
+    $if (op == VO_STLOC) {
+        $var: int64 soff <- frame - (imm + 1) * 8;
+        va_sn(e, "  ldr r0, [sp, #", toff_a, "]"); va_line(e, "");
+        va_sn(e, "  ldr r1, [sp, #", toff_a + 4, "]"); va_line(e, "");
+        va_sn(e, "  str r0, [sp, #", soff, "]"); va_line(e, "");
+        va_sn(e, "  str r1, [sp, #", soff + 4, "]"); va_line(e, "");
+        $ret;
+    }
+    $if (op == VO_LABEL) { va_lbl(e, imm); va_line(e, ":"); $ret; }
+    $if (op == VO_JMP) { va_s(e, "  b "); va_lbl(e, imm); va_line(e, ""); $ret; }
+    $if (op == VO_BRZ || op == VO_BRNZ) {
+        va_sn(e, "  ldr r0, [sp, #", toff_a, "]"); va_line(e, "");
+        va_sn(e, "  ldr r1, [sp, #", toff_a + 4, "]"); va_line(e, "");
+        va_line(e, "  orrs r0, r0, r1");
+        $if (op == VO_BRZ) { va_s(e, "  beq "); } $else { va_s(e, "  bne "); }
+        va_lbl(e, imm); va_line(e, "");
+        $ret;
+    }
+    $if (op == VO_RET) {
+        $if (a != 0) {
+            va_sn(e, "  ldr r0, [sp, #", toff_a, "]"); va_line(e, "");
+            va_sn(e, "  ldr r1, [sp, #", toff_a + 4, "]"); va_line(e, "");
+        } $else { va_line(e, "  movs r0, #0"); va_line(e, "  movs r1, #0"); }
+        va_thumb_epilogue(e, frame);
+        $ret;
+    }
+    $if (op == VO_ARG) { wr(rd(e, VA_ARGS) as ptr, imm * 8, a); $ret; }
+    $if (op == VO_CALL || op == VO_CALLI) {
+        $var: ptr args <- rd(e, VA_ARGS) as ptr;
+        $var: int64 k <- 0;
+        $while (k < b && k < 2) {
+            $var: int64 ao <- frame + va_temp_off(e, room, rd(args, k * 8));
+            va_sn(e, "  ldr r", k * 2, ", [sp, #"); va_n(e, ao); va_line(e, "]");
+            va_sn(e, "  ldr r", k * 2 + 1, ", [sp, #"); va_n(e, ao + 4); va_line(e, "]");
+            k <- k + 1;
+        }
+        $if (op == VO_CALL) { va_sn(e, "  bl f", imm, ""); va_line(e, ""); }
+        $else { va_sn(e, "  ldr r4, [sp, #", toff_a, "]"); va_line(e, ""); va_line(e, "  blx r4"); }
+        $if (dst != 0) { va_sn(e, "  str r0, [sp, #", toff_d, "]"); va_line(e, ""); va_sn(e, "  str r1, [sp, #", toff_d + 4, "]"); va_line(e, ""); }
+        $ret;
+    }
+    $if (op == VO_FNADDR || op == VO_STRADDR || op == VO_GADDR) {
+        $if (op == VO_FNADDR) { va_sn(e, "  ldr r0, =f", imm, ""); }
+        $else $if (op == VO_STRADDR) { va_sn(e, "  ldr r0, =vx_pool+", imm, ""); }
+        $else { va_sn(e, "  ldr r0, =vx_data+", imm, ""); }
+        va_line(e, "");
+        va_line(e, "  movs r1, #0");
+        $if (dst != 0) { va_sn(e, "  str r0, [sp, #", toff_d, "]"); va_line(e, ""); va_sn(e, "  str r1, [sp, #", toff_d + 4, "]"); va_line(e, ""); }
+        $ret;
+    }
+    $if (op == VO_LEASLOT) {
+        $var: int64 soff <- frame - (imm + b) * 8;
+        va_sn(e, "  add r0, sp, #", soff, ""); va_line(e, "");
+        va_line(e, "  movs r1, #0");
+        $if (dst != 0) { va_sn(e, "  str r0, [sp, #", toff_d, "]"); va_line(e, ""); va_sn(e, "  str r1, [sp, #", toff_d + 4, "]"); va_line(e, ""); }
+        $ret;
+    }
+    $if (op == VO_LOAD) {
+        $var: int64 w <- ty_bits(ty) // 8;
+        va_sn(e, "  ldr r2, [sp, #", toff_a, "]"); va_line(e, "");
+        $if (w == 1) { va_line(e, "  ldrb r0, [r2]"); va_line(e, "  movs r1, #0"); }
+        $else $if (w == 2) { va_line(e, "  ldrh r0, [r2]"); va_line(e, "  movs r1, #0"); }
+        $else $if (w == 4) { va_line(e, "  ldr r0, [r2]"); va_line(e, "  movs r1, #0"); }
+        $else { va_line(e, "  ldr r0, [r2]"); va_line(e, "  ldr r1, [r2, #4]"); }
+        $if (dst != 0) { va_sn(e, "  str r0, [sp, #", toff_d, "]"); va_line(e, ""); va_sn(e, "  str r1, [sp, #", toff_d + 4, "]"); va_line(e, ""); }
+        $ret;
+    }
+    $if (op == VO_STORE) {
+        $var: int64 w <- ty_bits(ty) // 8;
+        va_sn(e, "  ldr r2, [sp, #", toff_a, "]"); va_line(e, "");
+        va_sn(e, "  ldr r0, [sp, #", toff_b, "]"); va_line(e, "");
+        $if (w == 1) { va_line(e, "  strb r0, [r2]"); }
+        $else $if (w == 2) { va_line(e, "  strh r0, [r2]"); }
+        $else $if (w == 4) { va_line(e, "  str r0, [r2]"); }
+        $else { va_sn(e, "  ldr r1, [sp, #", toff_b + 4, "]"); va_line(e, ""); va_line(e, "  str r0, [r2]"); va_line(e, "  str r1, [r2, #4]"); }
+        $ret;
+    }
+    $if (op == VO_ADD || op == VO_SUB || op == VO_MUL || op == VO_AND || op == VO_OR || op == VO_XOR || op == VO_SHL || op == VO_SHR || op == VO_DIV || op == VO_REM || op == VO_FDIV) {
+        va_sn(e, "  ldr r0, [sp, #", toff_a, "]"); va_line(e, "");
+        va_sn(e, "  ldr r1, [sp, #", toff_a + 4, "]"); va_line(e, "");
+        va_sn(e, "  ldr r2, [sp, #", toff_b, "]"); va_line(e, "");
+        va_sn(e, "  ldr r3, [sp, #", toff_b + 4, "]"); va_line(e, "");
+        $if (ty_is_float(ty) && rd(d, VA_ISA_FPU) > 0) {
+            va_line(e, "  vmov s0, r0"); va_line(e, "  vmov s1, r2");
+            $if (op == VO_ADD) { va_line(e, "  vadd.f32 s0, s0, s1"); }
+            $else $if (op == VO_SUB) { va_line(e, "  vsub.f32 s0, s0, s1"); }
+            $else $if (op == VO_MUL) { va_line(e, "  vmul.f32 s0, s0, s1"); }
+            $else { va_line(e, "  vdiv.f32 s0, s0, s1"); }
+            va_line(e, "  vmov r0, s0");
+        } $else $if (op == VO_ADD) { va_line(e, "  adds r0, r0, r2"); va_line(e, "  adcs r1, r1, r3"); }
+        $else $if (op == VO_SUB) { va_line(e, "  subs r0, r0, r2"); va_line(e, "  sbcs r1, r1, r3"); }
+        $else $if (op == VO_AND) { va_line(e, "  ands r0, r0, r2"); va_line(e, "  ands r1, r1, r3"); }
+        $else $if (op == VO_OR) { va_line(e, "  orrs r0, r0, r2"); va_line(e, "  orrs r1, r1, r3"); }
+        $else $if (op == VO_XOR) { va_line(e, "  eors r0, r0, r2"); va_line(e, "  eors r1, r1, r3"); }
+        $else $if (op == VO_MUL) { va_line(e, "  muls r0, r2, r0"); va_line(e, "  movs r1, #0"); }
+        $else $if (op == VO_SHL) { va_line(e, "  lsls r0, r0, r2"); }
+        $else $if (op == VO_SHR) { $if (ty_is_signed(ty)) { va_line(e, "  asrs r0, r0, r2"); } $else { va_line(e, "  lsrs r0, r0, r2"); } }
+        $else { va_line(e, "  sdiv r0, r0, r2"); va_line(e, "  movs r1, #0"); }
+        $if (dst != 0) { va_sn(e, "  str r0, [sp, #", toff_d, "]"); va_line(e, ""); va_sn(e, "  str r1, [sp, #", toff_d + 4, "]"); va_line(e, ""); }
+        $ret;
+    }
+    $if (op >= VO_EQ && op <= VO_GE) {
+        va_sn(e, "  ldr r0, [sp, #", toff_a, "]"); va_line(e, "");
+        va_sn(e, "  ldr r2, [sp, #", toff_b, "]"); va_line(e, "");
+        va_line(e, "  cmp r0, r2");
+        va_line(e, "  movs r0, #0");
+        $if (op == VO_EQ) { va_line(e, "  it eq"); va_line(e, "  moveq r0, #1"); }
+        $else $if (op == VO_NE) { va_line(e, "  it ne"); va_line(e, "  movne r0, #1"); }
+        $else $if (op == VO_LT) { va_line(e, "  it lt"); va_line(e, "  movlt r0, #1"); }
+        $else $if (op == VO_LE) { va_line(e, "  it le"); va_line(e, "  movle r0, #1"); }
+        $else $if (op == VO_GT) { va_line(e, "  it gt"); va_line(e, "  movgt r0, #1"); }
+        $else { va_line(e, "  it ge"); va_line(e, "  movge r0, #1"); }
+        va_line(e, "  movs r1, #0");
+        $if (dst != 0) { va_sn(e, "  str r0, [sp, #", toff_d, "]"); va_line(e, ""); va_sn(e, "  str r1, [sp, #", toff_d + 4, "]"); va_line(e, ""); }
+        $ret;
+    }
+    $if (op == VO_NEG || op == VO_NOT || op == VO_LNOT || op == VO_CAST || op == VO_BITCAST) {
+        va_sn(e, "  ldr r0, [sp, #", toff_a, "]"); va_line(e, "");
+        va_sn(e, "  ldr r1, [sp, #", toff_a + 4, "]"); va_line(e, "");
+        $if (op == VO_NEG) { va_line(e, "  rsbs r0, r0, #0"); }
+        $else $if (op == VO_NOT) { va_line(e, "  mvns r0, r0"); va_line(e, "  mvns r1, r1"); }
+        $else $if (op == VO_LNOT) { va_line(e, "  movs r2, #1"); va_line(e, "  eors r0, r0, r2"); }
+        $if (dst != 0) { va_sn(e, "  str r0, [sp, #", toff_d, "]"); va_line(e, ""); va_sn(e, "  str r1, [sp, #", toff_d + 4, "]"); va_line(e, ""); }
+        $ret;
+    }
+    $if (op == VO_TRAP) { va_sn(e, "  bkpt #", imm & 255, ""); va_line(e, ""); $ret; }
+    va_s(e, "@ vbf op "); va_n(e, op); va_line(e, "");
+}
+
+# ============================================================================
+# Universal Table-Driven Emitter for all remaining Tier-2 & Tier-3 ISAs
+# (x86_32, xtensa, mips, sparc, m68k, loongarch64, hexagon, wasm32, c2000,
+#  sh4, rx, tricore, arc, pru, msp430, pic24, maxq, avr, 8051, stm8, pic10/16/18)
+# ============================================================================
+$fn: va_tbl_prologue(ptr e, int64 f, int64 np, int64 room, int64 frame) -> void {
+    $var: ptr d <- va_isa(e);
+    va_line(e, rd(d, VA_ISA_ALIGN_DIR) as ptr);
+    va_sn(e, "f", f, ":"); va_line(e, "");
+    va_s(e, rd(d, VA_ISA_COMMENT) as ptr);
+    va_s(e, "frame="); va_n(e, frame); va_s(e, " word_bits="); va_n(e, rd(d, VA_ISA_WORD_BITS));
+    va_s(e, " sp="); va_line(e, rd(d, VA_ISA_REG_SP) as ptr);
+}
+
+$fn: va_tbl_epilogue(ptr e) -> void {
+    $var: ptr d <- va_isa(e);
+    va_s(e, "  "); va_line(e, rd(d, VA_ISA_OP_RET) as ptr);
+}
+
+$fn: va_tbl_inst(ptr e, ptr r, int64 slots, int64 room) -> void {
+    $var: ptr d <- va_isa(e);
+    $var: ptr ra <- rd(d, VA_ISA_REG_A) as ptr;
+    $var: ptr rb <- rd(d, VA_ISA_REG_B) as ptr;
+    $var: ptr cmt <- rd(d, VA_ISA_COMMENT) as ptr;
+    $var: int64 op <- rd(r, 0);
+    $var: int64 dst <- rd(r, 16);
+    $var: int64 a <- rd(r, 24);
+    $var: int64 b <- rd(r, 32);
+    $var: int64 imm <- rd(r, 40);
+    $if (op == VO_LABEL) { va_lbl(e, imm); va_line(e, ":"); $ret; }
+    $if (op == VO_JMP) { va_s(e, "  "); va_s(e, rd(d, VA_ISA_OP_JMP) as ptr); va_s(e, " "); va_lbl(e, imm); va_line(e, ""); $ret; }
+    $if (op == VO_BRZ || op == VO_BRNZ) {
+        va_s(e, cmt); $if (op == VO_BRZ) { va_s(e, "brz t"); } $else { va_s(e, "brnz t"); } va_n(e, a); va_s(e, " -> "); va_lbl(e, imm); va_line(e, "");
+        va_s(e, "  "); va_s(e, rd(d, VA_ISA_OP_JMP) as ptr); va_s(e, " "); va_lbl(e, imm); va_line(e, "");
+        $ret;
+    }
+    $if (op == VO_RET) { va_tbl_epilogue(e); $ret; }
+    $if (op == VO_ARG) { wr(rd(e, VA_ARGS) as ptr, imm * 8, a); $ret; }
+    $if (op == VO_CALL) {
+        va_s(e, "  "); va_s(e, rd(d, VA_ISA_OP_CALL) as ptr); va_sn(e, " f", imm, ""); va_line(e, "");
+        $ret;
+    }
+    $if (op == VO_ADD || op == VO_SUB || op == VO_MUL || op == VO_DIV || op == VO_REM || op == VO_FDIV || op == VO_AND || op == VO_OR || op == VO_XOR || op == VO_SHL || op == VO_SHR) {
+        $var: ptr mn <- rd(d, VA_ISA_OP_ADD) as ptr;
+        $if (op == VO_SUB) { mn <- rd(d, VA_ISA_OP_SUB) as ptr; }
+        $else $if (op == VO_MUL) { mn <- rd(d, VA_ISA_OP_MUL) as ptr; }
+        $else $if (op == VO_DIV || op == VO_REM || op == VO_FDIV) { mn <- rd(d, VA_ISA_OP_DIVS) as ptr; }
+        $else $if (op == VO_AND) { mn <- rd(d, VA_ISA_OP_AND) as ptr; }
+        $else $if (op == VO_OR) { mn <- rd(d, VA_ISA_OP_OR) as ptr; }
+        $else $if (op == VO_XOR) { mn <- rd(d, VA_ISA_OP_XOR) as ptr; }
+        $else $if (op == VO_SHL) { mn <- rd(d, VA_ISA_OP_SHL) as ptr; }
+        $else $if (op == VO_SHR) { mn <- rd(d, VA_ISA_OP_SHRU) as ptr; }
+        va_s(e, "  "); va_s(e, mn); va_s(e, " "); va_s(e, ra); va_s(e, ", "); va_line(e, rb);
+        $ret;
+    }
+    $if (op == VO_CONST) {
+        va_s(e, cmt); va_sn(e, "const t", dst, " = "); va_hex(e, imm); va_line(e, "");
+        $ret;
+    }
+    va_s(e, cmt); va_sn(e, "vbf op=", op, " dst=t"); va_n(e, dst); va_sn(e, " a=t", a, " b=t"); va_n(e, b); va_line(e, "");
+}

@@ -1,0 +1,315 @@
+# ============================================================================
+# VBF 64-bit bytecode -> Chip Assembly: Module Driver & Native Relocations
+# ============================================================================
+
+$fn: va_lookup_isa(ptr cx, ptr name) -> ptr {
+    $var: int64 n <- str_len(name);
+    $if (name_is(name, n, "x86_64") || name_is(name, n, "amd64")) { $ret va_make_x86_64(cx); }
+    $if (name_is(name, n, "arm64") || name_is(name, n, "aarch64")) { $ret va_make_arm64(cx); }
+    $if (name_is(name, n, "powerpc") || name_is(name, n, "ppc")) { $ret va_make_powerpc(cx); }
+    $if (name_is(name, n, "riscv64") || name_is(name, n, "rv64")) { $ret va_make_riscv64(cx); }
+    $if (name_is(name, n, "riscv32") || name_is(name, n, "rv32")) { $ret va_make_riscv32(cx); }
+    $ret va_lookup_embedded_isa(cx, name);
+}
+
+# Build function table, pool, data image, and relocation list from VBF container
+$fn: va_tables(ptr e, ptr vx) -> ptr {
+    $var: ptr cx <- va_cx(e);
+    $var: int64 nrows <- rd(vx, 16);
+    $var: int64 nimp <- rd(vx, 40);
+    $var: int64 nglob <- rd(vx, 240);
+    $if (nglob > 1) { va_refuse(e, "a module with more than one global data image"); }
+    nrows <- nrows - nglob;
+    $var: ptr nat <- arena_alloc(cx, nrows * 8 + 8);
+    $var: int64 r <- 0;
+    $var: int64 nloc <- 0;
+    $while (r < nrows) {
+        $if (r >= nimp) { wr(nat, r * 8, nloc); nloc <- nloc + 1; } $else { wr(nat, r * 8, 0); }
+        r <- r + 1;
+    }
+    $if (nimp > 0) {
+        wr(cx, B_RPOS, rd(vx, 168)); wr(cx, B_REND, rd(vx, 168) + rd(vx, 176)); wr(cx, B_RERR, 0);
+        $var: int64 nmod <- br_uleb(cx, 5) as int64;
+        $var: int64 row <- 0;
+        $var: int64 m <- 0;
+        $while (m < nmod) {
+            br_byte(cx);
+            $var: int64 ns <- get_le(rd(cx, B_RPOS) as ptr, 4);
+            wr(cx, B_RPOS, rd(cx, B_RPOS) + 4);
+            $var: int64 nu <- br_uleb(cx, 5) as int64;
+            $var: int64 ord <- 0 - 1;
+            $var: int64 q <- 0;
+            $while (q < nu) {
+                $var: int64 dv <- br_uleb(cx, 5) as int64;
+                $if (ord < 0) { ord <- dv; } $else { ord <- ord + dv + 1; }
+                $if (row >= nimp) { va_invalid(e, "more imported services than import rows"); }
+                wr(nat, row * 8, (ns - 1) * 1024 + ord);
+                row <- row + 1; q <- q + 1;
+            }
+            m <- m + 1;
+        }
+    }
+    mem_zero(rd(cx, Y_FN_TABLE) as ptr, MAX_FNS * FN_REC);
+    wr(cx, Y_FN_COUNT, nloc);
+    $var: int64 f <- 0;
+    r <- nimp;
+    $while (r < nrows) {
+        $var: ptr ft <- (rd(vx, 8) + rd(rd(vx, 32) as ptr, r * 8) * VC_REC) as ptr;
+        $var: ptr fr <- fn_rec(cx, f);
+        wr(fr, 16, T_VOID); wr(fr, 24, rd(ft, 24)); wr(fr, 112, 0); wr(fr, 32, 2);
+        $var: int64 rk <- cv_tkey(vx, rd(ft, 8));
+        $if (!cv_is(rk, CK_VOID)) { wr(fr, 16, lw_pm(rk)); }
+        $if (lw_isreg(rk)) { wr(fr, 112, 1); }
+        $var: int64 k <- 0;
+        $while (k < rd(ft, 24)) { fn_set_ptype(cx, fr, k, lw_pm(cv_tkey(vx, rd(rd(ft, 32) as ptr, k * 8)))); k <- k + 1; }
+        f <- f + 1; r <- r + 1;
+    }
+    wr(cx, Y_STR_BASE, 0); wr(cx, Y_STR_LEN, 0);
+    wr(cx, Y_GSIZE, 0); wr(cx, Y_GINIT, 0); wr(cx, Y_NRELOC, 0);
+    $var: int64 pblob <- 0 - 1;
+    $var: int64 kq <- 0;
+    $while (kq < rd(vx, 48)) {
+        $if (rd(rd(vx, 208) as ptr, kq * 8) == 2) {
+            $if (pblob >= 0 && pblob != rd(rd(vx, 56) as ptr, kq * 8)) { va_refuse(e, "data addresses into more than one blob"); }
+            pblob <- rd(rd(vx, 56) as ptr, kq * 8);
+        }
+        kq <- kq + 1;
+    }
+    $var: int64 gblob <- 0 - 1;
+    $if (nglob == 1 && rd(vx, 232) == 1) { gblob <- rd(rd(vx, 56) as ptr, (rd(vx, 224) - 1) * 8); }
+    $if (gblob >= 0 && rd(rd(vx, 200) as ptr, gblob * 8) > 0) {
+        $var: ptr grel <- rd(rd(vx, 192) as ptr, gblob * 8) as ptr;
+        $var: int64 gq <- 0;
+        $while (gq < rd(rd(vx, 200) as ptr, gblob * 8)) {
+            $var: int64 gk <- rd(grel, gq * 32 + 8);
+            $var: int64 ga <- rd(grel, gq * 32 + 16);
+            $var: int64 gb <- rd(grel, gq * 32 + 24);
+            $var: int64 where <- RELOC_GLOBAL + rd(grel, gq * 32);
+            $if (gk != 0) { reloc_add(cx, where, RELOC_FN + (ga - nimp)); }
+            $else $if (ga == gblob) { reloc_add(cx, where, RELOC_DATA + gb); }
+            $else {
+                $if (pblob < 0) { pblob <- ga; }
+                $if (ga != pblob) { va_refuse(e, "a global that holds addresses of a second pool"); }
+                reloc_add(cx, where, gb);
+            }
+            gq <- gq + 1;
+        }
+    }
+    $if (pblob >= 0) {
+        wr(cx, Y_STR_BASE, rd(rd(vx, 184) as ptr, pblob * 8)); wr(cx, Y_STR_LEN, rd(rd(vx, 80) as ptr, pblob * 8));
+        $var: ptr rel0 <- rd(rd(vx, 192) as ptr, pblob * 8) as ptr;
+        $var: int64 rq <- 0;
+        $while (rq < rd(rd(vx, 200) as ptr, pblob * 8)) {
+            $var: int64 rtk <- rd(rel0, rq * 32 + 8);
+            $var: int64 rta <- rd(rel0, rq * 32 + 16);
+            $var: int64 rtb <- rd(rel0, rq * 32 + 24);
+            $if (rtk == 0) {
+                $if (rta != pblob) { va_refuse(e, "a relocation to a blob other than the pool"); }
+                reloc_add(cx, rd(rel0, rq * 32), rtb);
+            } $else { reloc_add(cx, rd(rel0, rq * 32), RELOC_FN + (rta - nimp)); }
+            rq <- rq + 1;
+        }
+    }
+    $if (nglob == 1) {
+        $var: ptr gty <- (rd(vx, 8) + rd(rd(vx, 32) as ptr, nrows * 8) * VC_REC) as ptr;
+        $if (rd(gty, 0) != 6) { va_invalid(e, "the data image is not an array of bytes"); }
+        wr(cx, Y_GSIZE, rd(gty, 16));
+        $if (rd(vx, 232) == 1) {
+            $var: int64 gic <- rd(vx, 224) - 1;
+            wr(cx, Y_GINIT, rd(rd(vx, 80) as ptr, rd(rd(vx, 56) as ptr, gic * 8) * 8));
+            wr(cx, Y_GDATA, rd(rd(vx, 184) as ptr, rd(rd(vx, 56) as ptr, gic * 8) * 8));
+        }
+    }
+    wr(cx, B_ENTRY, rd(vx, 144) - nimp);
+    $ret nat;
+}
+
+# Find a relocation matching (in_data, offset); returns target or -1
+$fn: va_find_reloc(ptr cx, bool in_data, int64 off) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 n <- rd(cx, Y_NRELOC);
+    $while (i < n) {
+        $var: int64 at <- rd(rd(cx, Y_RELOC) as ptr, i * 16);
+        $var: bool is_g <- at >= RELOC_GLOBAL;
+        $if (is_g) { at <- at - RELOC_GLOBAL; }
+        $if (is_g == in_data && at == off) {
+            $ret rd(rd(cx, Y_RELOC) as ptr, i * 16 + 8);
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+
+# Emit a static data blob with native link-time relocations (zero runtime patching!)
+$fn: va_emit_blob(ptr e, ptr sect, ptr sym, bool in_data, int64 size, ptr data, int64 init) -> void {
+    $var: ptr cx <- va_cx(e);
+    $var: ptr d <- va_isa(e);
+    $var: int64 pbytes <- rd(d, VA_ISA_PTR_BITS) // 8;
+    $var: ptr wdir <- rd(d, VA_ISA_WORD_DIR) as ptr;
+    va_s(e, ".section "); va_line(e, sect);
+    va_line(e, rd(d, VA_ISA_ALIGN_DIR) as ptr);
+    va_s(e, sym); va_line(e, ":");
+    $var: int64 room <- size;
+    $if (room == 0) { room <- 1; }
+    $var: int64 pos <- 0;
+    $while (pos < init) {
+        $var: int64 tgt <- va_find_reloc(cx, in_data, pos);
+        $if (tgt >= 0) {
+            va_s(e, "  "); va_s(e, wdir);
+            $if (in_data && tgt >= RELOC_DATA) { va_sn(e, "vx_data+", tgt - RELOC_DATA, ""); }
+            $else $if (tgt >= RELOC_FN) { va_sn(e, "f", tgt - RELOC_FN, ""); }
+            $else { va_sn(e, "vx_pool+", tgt, ""); }
+            va_line(e, "");
+            # VBF relocations occupy 8 bytes in the portable image; pad if target pointer < 8 bytes
+            $if (pbytes < 8) { va_sn(e, "  .zero ", 8 - pbytes, ""); va_line(e, ""); }
+            pos <- pos + 8;
+        } $else {
+            va_sn(e, "  .byte ", load_u8(data + pos) as int64, ""); va_line(e, "");
+            pos <- pos + 1;
+        }
+    }
+    $if (room > pos) {
+        va_sn(e, "  .zero ", room - pos, ""); va_line(e, "");
+    }
+}
+
+$fn: va_emit_function(ptr e, int64 f) -> void {
+    $var: ptr cx <- va_cx(e);
+    $var: ptr d <- va_isa(e);
+    $var: int64 fam <- rd(d, VA_ISA_FAMILY);
+    $var: ptr fr <- fn_rec(cx, f);
+    $var: int64 np <- rd(fr, 24) + rd(fr, 112);
+    $var: int64 slots <- rd(cx, V_NSLOT);
+    $var: int64 ntemp <- rd(cx, V_NTEMP);
+    $var: int64 room <- (slots + 2) & (0 - 2);
+    $var: int64 frame <- ((room + ntemp + 4) * 8 + 15) & (0 - 16);
+    wr(e, VA_FN, f);
+    wr(e, VA_NSLOT, slots);
+    wr(e, VA_NTEMP, ntemp);
+    wr(e, VA_FRAME, frame);
+    $if (fam == FAM_X86_64) {
+        va_x64_prologue(e, f, np, room, frame);
+        $var: int64 n <- rd(cx, V_COUNT);
+        $var: int64 i <- 0;
+        $while (i < n) { va_x64_inst(e, vir_rec(cx, i), slots, room); i <- i + 1; }
+        va_line(e, "  xorq %rax, %rax");
+        va_x64_epilogue(e);
+    } $else $if (fam == FAM_ARM64 || fam == FAM_POWERPC || fam == FAM_RISCV64 || fam == FAM_RISCV32) {
+        va_risc_prologue(e, f, np, room, frame);
+        $var: int64 n <- rd(cx, V_COUNT);
+        $var: int64 i <- 0;
+        $while (i < n) { va_risc_inst(e, vir_rec(cx, i), slots, room, frame); i <- i + 1; }
+        va_risc_epilogue(e, frame);
+    } $else $if (fam == FAM_THUMB) {
+        va_thumb_prologue(e, f, np, room, frame);
+        $var: int64 n <- rd(cx, V_COUNT);
+        $var: int64 i <- 0;
+        $while (i < n) { va_thumb_inst(e, vir_rec(cx, i), slots, room, frame); i <- i + 1; }
+        va_thumb_epilogue(e, frame);
+    } $else {
+        va_tbl_prologue(e, f, np, room, frame);
+        $var: int64 n <- rd(cx, V_COUNT);
+        $var: int64 i <- 0;
+        $while (i < n) { va_tbl_inst(e, vir_rec(cx, i), slots, room); i <- i + 1; }
+        va_tbl_epilogue(e);
+    }
+}
+
+$fn: va_emit_entry(ptr e) -> void {
+    $var: ptr cx <- va_cx(e);
+    $var: ptr d <- va_isa(e);
+    $var: int64 fam <- rd(d, VA_ISA_FAMILY);
+    $var: int64 mi <- rd(cx, B_ENTRY) - 1;
+    $if (mi < 0) { $ret; }
+    $if (mi >= rd(cx, Y_FN_COUNT)) { va_invalid(e, "an entry that is not a function"); }
+    $if (fam == FAM_X86_64) {
+        va_line(e, ".globl _start");
+        va_line(e, "_start:");
+        va_line(e, "  movq (%rsp), %rdi");
+        va_line(e, "  leaq 8(%rsp), %rsi");
+        va_line(e, "  andq $-16, %rsp");
+        va_sn(e, "  call f", mi, ""); va_line(e, "");
+        va_line(e, "  movq %rax, %rdi");
+        va_line(e, "  movq $231, %rax");
+        va_line(e, "  syscall");
+    } $else $if (fam == FAM_ARM64) {
+        va_line(e, ".globl _start");
+        va_line(e, "_start:");
+        va_line(e, "  ldr x0, [sp]");
+        va_line(e, "  add x1, sp, #8");
+        va_sn(e, "  bl f", mi, ""); va_line(e, "");
+        va_line(e, "  mov x8, #94");
+        va_line(e, "  svc #0");
+    } $else $if (fam == FAM_RISCV64 || fam == FAM_RISCV32) {
+        va_line(e, ".globl _start");
+        va_line(e, "_start:");
+        $if (fam == FAM_RISCV64) { va_line(e, "  ld a0, 0(sp)"); va_line(e, "  addi a1, sp, 8"); }
+        $else { va_line(e, "  li a0, 0"); va_line(e, "  li a1, 0"); }
+        va_sn(e, "  call f", mi, ""); va_line(e, "");
+        va_line(e, "  li a7, 94");
+        va_line(e, "  ecall");
+    } $else $if (fam == FAM_POWERPC) {
+        va_line(e, ".globl _start");
+        va_line(e, "_start:");
+        va_line(e, "  li r3, 0");
+        va_line(e, "  li r4, 0");
+        va_sn(e, "  bl f", mi, ""); va_line(e, "");
+        va_line(e, "  li r0, 234");
+        va_line(e, "  sc");
+    } $else {
+        va_line(e, ".globl _start");
+        va_line(e, "_start:");
+        va_s(e, "  "); va_s(e, rd(d, VA_ISA_OP_CALL) as ptr); va_sn(e, " f", mi, ""); va_line(e, "");
+        va_s(e, "  "); va_s(e, rd(d, VA_ISA_OP_JMP) as ptr); va_line(e, " _start");
+    }
+}
+
+# Main entrypoint: emit native chip assembly from the VBF container in tl
+$fn: va_emit(ptr tl, ptr target_name, ptr chip_name, ptr out_len) -> ptr {
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $if (chip_name as int64 != 0) {
+        $var: ptr chip_isa <- va_chip_resolve_target(cx, chip_name);
+        $if (chip_isa as int64 != 0) { target_name <- chip_isa; }
+    }
+    $var: ptr d <- va_lookup_isa(cx, target_name);
+    $if (d as int64 == 0) { trl_fail_name(tl, 0 - 1, TE_UNSUPPORTED, "unknown target ISA for emit-asm:", target_name); }
+    $var: ptr e <- arena_alloc(cx, VA_SIZE);
+    mem_zero(e, VA_SIZE);
+    wr(e, VA_TL, tl as int64);
+    wr(e, VA_CX, cx as int64);
+    wr(e, VA_ISA, d as int64);
+    wr(e, VA_CHIP, chip_name as int64);
+    wr(e, VA_OUT, perm_alloc(cx, VA_MAX_OUTPUT + 16) as int64);
+    wr(e, VA_ARGS, arena_alloc(cx, MAX_PARAMS * 8) as int64);
+    $if (!vbf_has_flow(cx, rd(tl, TL_SRC) as ptr, rd(tl, TL_LEN))) { va_refuse(e, "only containers with the portable core sections are emitted"); }
+    $if (core_verify(cx, rd(tl, TL_SRC) as ptr, rd(tl, TL_LEN), 0) != 0) { trl_fail(tl, 0 - 1, TE_VERIFY, "the container does not pass the verifier"); }
+    $var: ptr vx <- rd(cx, Y_VX) as ptr;
+    $var: ptr nat <- va_tables(e, vx);
+    $var: int64 nimp <- rd(vx, 40);
+    $var: int64 nloc <- rd(cx, Y_FN_COUNT);
+    va_s(e, rd(d, VA_ISA_COMMENT) as ptr);
+    va_s(e, "VBF 64-bit bytecode -> native assembly (target: ");
+    va_s(e, rd(d, VA_ISA_NAME) as ptr);
+    $if (chip_name as int64 != 0) { va_s(e, ", chip: "); va_s(e, chip_name); }
+    va_line(e, ")");
+    va_emit_blob(e, ".rodata", "vx_pool", false, rd(cx, Y_STR_LEN), rd(cx, Y_STR_BASE) as ptr, rd(cx, Y_STR_LEN));
+    va_emit_blob(e, ".data", "vx_data", true, rd(cx, Y_GSIZE), rd(cx, Y_GDATA) as ptr, rd(cx, Y_GINIT));
+    va_line(e, ".text");
+    wr(cx, B_RPOS, rd(vx, 128)); wr(cx, B_REND, rd(vx, 128) + rd(vx, 136)); wr(cx, B_RERR, 0);
+    $var: int64 f <- 0;
+    $while (f < nloc) {
+        $var: int64 bl <- br_uleb(cx, 5) as int64;
+        $var: ptr bp <- rd(cx, B_RPOS) as ptr;
+        $var: int64 after <- rd(cx, B_RPOS) + bl;
+        $var: int64 mark <- lw_function(cx, vx, nat, nimp + f, bp, bl);
+        $if (mark < 0) { trl_fail(tl, 0 - 1, TE_VERIFY, "a function body of the container cannot be read"); }
+        va_emit_function(e, f);
+        vir_end(cx, mark);
+        wr(cx, B_RPOS, after); wr(cx, B_REND, rd(vx, 128) + rd(vx, 136)); wr(cx, B_RERR, 0);
+        f <- f + 1;
+    }
+    va_emit_entry(e);
+    $if (rd(cx, C_ERRORS) > 0) { trl_fail(tl, 0 - 1, TE_VERIFY, "the module could not be lowered"); }
+    wr(out_len, 0, rd(e, VA_LEN));
+    $ret rd(e, VA_OUT) as ptr;
+}

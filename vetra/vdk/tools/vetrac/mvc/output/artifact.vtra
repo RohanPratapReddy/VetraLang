@@ -16,7 +16,8 @@ $const: int64 CF_ARGUMENTS <- 72;
 $const: int64 CF_PIC <- 80;
 $const: int64 CF_MODEL <- 88;
 $const: int64 CF_FORMAT <- 96;
-$const: int64 CF_BYTES <- 104;
+$const: int64 CF_COMPL <- 104;
+$const: int64 CF_BYTES <- 112;
 # what a linked image is: ELF (0), a PE32+ UEFI application, or the bytes alone for a loader that knows the address
 $const: int64 FORMAT_EFI <- 1;
 $const: int64 FORMAT_BINARY <- 2;
@@ -24,6 +25,7 @@ $const: int64 FORMAT_ESP <- 3;
 $const: int64 OUTPUT_ASSEMBLY <- 1;
 $const: int64 OUTPUT_OBJECT <- 2;
 $const: int64 OUTPUT_PROGRAM <- 3;
+$const: int64 OUTPUT_VBF <- 4;
 # the code model: where an image linked without a script is placed. mvc addresses code and data relative to the program counter, so the
 # generated instructions are the same for both.
 $const: int64 MODEL_LOW <- 1;
@@ -35,34 +37,10 @@ $fn: emit_assembly(ptr cx) -> ptr {
     debug_start(cx);
     $if (target == TARGET_X86_64) { x86_emit(cx); }
     $else $if (target == TARGET_ARM64) { arm_emit(cx); }
+    $else $if (target == TARGET_POWERPC) { ppc_emit(cx); }
     $else $if (target == TARGET_RISCV64) { rv_emit(cx); }
     $else $if (target == TARGET_RISCV32) { r32_emit(cx); }
-    $else $if (target == TARGET_THUMB) { th_emit(cx); }
-    $else $if (target == TARGET_WASM32) { w_emit(cx); }
-    $else $if (target == TARGET_XTENSA) { xt_emit(cx); }
-    $else $if (target == TARGET_AVR) { avr_emit(cx); }
-    $else $if (target == TARGET_X86) { i3_emit(cx); }
-    $else $if (target == TARGET_MSP430) { msp_emit(cx); }
-    $else $if (target == TARGET_MIPS) { mips_emit(cx); }
-    $else $if (target == TARGET_LOONGARCH64) { la_emit(cx); }
-    $else $if (target == TARGET_HEXAGON) { hx_emit(cx); }
-    $else $if (target == TARGET_POWERPC) { ppc_emit(cx); }
-    $else $if (target == TARGET_SPARC) { sp_emit(cx); }
-    $else $if (target == TARGET_M68K) { m68_emit(cx); }
-    $else $if (target == TARGET_8051) { x5_emit(cx); }
-    $else $if (target == TARGET_STM8) { s8_emit(cx); }
-    $else $if (target == TARGET_PIC10) { p10_emit(cx); }
-    $else $if (target == TARGET_PIC16) { p16_emit(cx); }
-    $else $if (target == TARGET_PIC18) { p18_emit(cx); }
-    $else $if (target == TARGET_PIC24) { p24_emit(cx); }
-    $else $if (target == TARGET_C2000) { c2_emit(cx); }
-    $else $if (target == TARGET_SH4) { sh_emit(cx); }
-    $else $if (target == TARGET_RX) { rx_emit(cx); }
-    $else $if (target == TARGET_TRICORE) { tc_emit(cx); }
-    $else $if (target == TARGET_ARC) { arc_emit(cx); }
-    $else $if (target == TARGET_PRU) { pru_emit(cx); }
-    $else $if (target == TARGET_MAXQ) { maxq_emit(cx); }
-    $else { die("this build of mvc has no back end for the requested target"); }
+    $else { die("error[moved_to_vbf_asm]: mvc targets x86_64, arm64, powerpc, and riscv only; emit VBF (--emit-vbf) and use 'vtra_lower emit-asm' for this chip"); }
     thread_limit_word(cx);
     debug_finish(cx);
     $ret rdp(cx, X_OUT);
