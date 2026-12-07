@@ -1,0 +1,1906 @@
+# Vetra unified chip hardware registry (140 chips)
+# Format: [chip_name] sections with key: value entries
+
+[am335x_pru0]
+# TI AM335x PRU-ICSS PRU0 (BeagleBone Black: 8 KiB IRAM, 8 KiB DRAM0).
+# Reference: TI SPRUIJ2 & AM335x TRM (SPRUH73).
+target: pru
+startup: pru
+boot: none
+code.origin: 0x00000000
+code.size: 8K
+data.origin: 0x00000100
+data.size: 7936
+data.load: loaded
+stack.least: 512
+stack.margin: 64
+
+[arc]
+# Generic Synopsys ARC (ARCv2 HS / EM): supply code.size and data.size with --chip-set.
+# Source: ARCv2 ISA Public Programmer's Reference Manual for ARC HS Processors (Ver. 6359-004)
+# and ARCv2 System V ABI Supplement (Ver. 4092-006).
+# Vector table (.vectors, 1024-byte aligned for INT_VECTOR_BASE aux 0x25) sits at code.origin,
+# followed by .mvc.init (mvc_reset) and .text.
+target: arc
+startup: arc
+code.origin: 0x80000000
+code.size: unestablished
+data.origin: 0x80040000
+data.size: unestablished
+data.load: copy
+vectors: 64
+stack.least: 1024
+stack.margin: 256
+
+[arc_hsdk]
+# Synopsys DesignWare ARC HS Development Kit (HSDK, ARC HS38x4 / HS34):
+# Non-translated DDR[0] aperture at 0x80000000 (upper 2 GiB, MMU-safe for INT_VECTOR_BASE aux 0x25):
+# 256 KiB code region at 0x80000000..0x8003FFFF, 256 KiB data/BSS/stack region at 0x80040000..0x8007FFFF.
+# Source: DesignWare ARC HS Development Kit User Guide (Ver. 5793-002), Section 4.1 Figure 23.
+base: arc
+code.origin: 0x80000000
+code.size: 256K
+data.origin: 0x80040000
+data.size: 256K
+vectors: 64
+stack.least: 2048
+stack.margin: 256
+
+[atmega1280]
+# ATmega1280 (AVR 5.1: 128 KiB program memory, 8 KiB internal SRAM at 0x0200, 57 vectors). Facts from the maker's data sheet (DS40002211).
+base: atmega328p
+cpu: atmega1280
+vectors: 57
+code.size: 128K
+data.origin: 0x200
+data.size: 8K
+stack.least: 512
+
+[atmega1284p]
+# ATmega1284P (AVR 5.1: 128 KiB of program memory, ELPM, 16 bit program counter). Facts established from the maker's device description pack
+# (ATmega).
+base: atmega328p
+cpu: atmega1284p
+vectors: 35
+code.size: 128K
+data.size: 16K
+stack.least: 512
+
+[atmega128a]
+# ATmega128A (AVR 5.1: 128 KiB program memory, 4 KiB internal SRAM at 0x0100, 35 vectors). Facts from the maker's data sheet (DS40002033).
+base: atmega328p
+cpu: atmega128a
+vectors: 35
+code.size: 128K
+data.origin: 0x100
+data.size: 4K
+stack.least: 256
+
+[atmega164a]
+# ATmega164A (AVRe+). Facts established from the maker's device description pack (ATmega).
+base: atmega328p
+cpu: atmega164a
+vectors: 31
+code.size: 16K
+data.size: 1K
+stack.least: 192
+
+[atmega168]
+# ATmega168 (AVRe+). Facts established from the maker's device description pack (ATmega).
+base: atmega328p
+cpu: atmega168
+vectors: 26
+code.size: 16K
+data.size: 1K
+stack.least: 192
+
+[atmega16u2]
+# ATmega16U2 (AVR 3.5: CALL and JMP, no multiply). Facts established from the maker's device description pack (ATmega).
+base: atmega328p
+cpu: atmega16u2
+vectors: 29
+code.size: 16K
+data.size: 512
+stack.least: 128
+
+[atmega2560]
+# ATmega2560 (AVRe+ with a 22 bit program counter). Facts established from the maker's device description pack (ATmega).
+# Calls through addresses of functions are 16 bit word addresses: keep functions whose address is taken in the first 128 KiB.
+target: avr
+cpu: atmega2560
+startup: avr
+avr.calls: long
+vectors: 57
+code.origin: 0
+code.size: 256K
+data.origin: 0x200
+data.size: 8K
+rodata: copied
+stack.least: 512
+# a return address is 3 bytes on this core
+stack.margin: 48
+
+[atmega324a]
+# ATmega324A (AVRe+). Facts established from the maker's device description pack (ATmega).
+base: atmega328p
+cpu: atmega324a
+vectors: 31
+
+[atmega328p]
+# ATmega328P (AVRe+). Facts established from the maker's device description pack (ATmega).
+target: avr
+cpu: atmega328p
+startup: avr
+# CALL and JMP exist; a vector is one JMP
+avr.calls: long
+# reset and 25 interrupt sources
+vectors: 26
+code.origin: 0
+code.size: 32K
+# internal SRAM, as the data space numbers it
+data.origin: 0x100
+data.size: 2K
+rodata: copied
+stack.least: 256
+# room below the stack limit: the report of an overflow and the registers a function saves before it tests the stack
+stack.margin: 32
+
+[atmega328pb]
+# ATmega328PB (AVRe+). Facts established from the maker's device description pack (ATmega).
+base: atmega328p
+cpu: atmega328pb
+vectors: 45
+
+[atmega32a]
+# ATmega32A (enhanced core with CALL, JMP and multiply; internal memory from 0x60). Facts established from the maker's device description
+# pack (ATmega).
+base: atmega328p
+cpu: atmega32a
+vectors: 21
+data.origin: 0x60
+
+[atmega32u2]
+# ATmega32U2 (AVR 3.5: CALL and JMP, no multiply). Facts established from the maker's device description pack (ATmega).
+base: atmega16u2
+cpu: atmega32u2
+vectors: 29
+code.size: 32K
+data.size: 1K
+stack.least: 192
+
+[atmega32u4]
+# ATmega32U4 (AVRe+). Facts established from the maker's device description pack (ATmega).
+# A boot loader of a board takes a part of the program memory: give the rest with --chip-set=code.size=... for such a board.
+base: atmega328p
+cpu: atmega32u4
+vectors: 43
+data.size: 2560
+
+[atmega4809]
+# ATmega4809 (AVRxt). Facts established from the maker's device description pack (ATmega). The program memory is also read in the data space.
+base: attiny1614
+cpu: atmega4809
+vectors: 40
+code.size: 48K
+data.origin: 0x2800
+data.size: 6K
+rodata.map: 0x4000
+stack.least: 384
+
+[atmega644a]
+# ATmega644A (AVRe+, 64 KiB of program memory). Facts established from the maker's device description pack (ATmega).
+base: atmega328p
+cpu: atmega644a
+vectors: 31
+code.size: 64K
+data.size: 4K
+stack.least: 384
+
+[atmega8]
+# ATmega8 (AVR 4: multiply, no CALL, no JMP). Facts established from the maker's device description pack (ATmega).
+# RCALL and RJMP reach every place of these 8 KiB, a distance past 4 KiB wrapping around the end (instruction set manual, RJMP). LLD writes
+# the low 12 bits of the distance, which is that; a linker that refuses it needs its option for the wrap (GNU ld: --pmem-wrap-around=8k).
+target: avr
+cpu: atmega8
+startup: avr
+avr.calls: short
+vectors: 19
+code.origin: 0
+code.size: 8K
+data.origin: 0x60
+data.size: 1K
+rodata: copied
+stack.least: 192
+stack.margin: 32
+
+[atmega8u2]
+# ATmega8U2 (AVR 3.5: CALL and JMP, no multiply). Facts established from the maker's device description pack (ATmega).
+base: atmega16u2
+cpu: atmega8u2
+vectors: 29
+code.size: 8K
+
+[attiny10]
+# ATtiny10 (AVRrc, the reduced core). Facts established from the maker's device description pack (ATtiny): the memories, the program
+# memory seen in the data space at 0x4000 and the vectors. The stack margin and least stack are choices of mvc.
+target: avr
+cpu: attiny10
+startup: avr
+avr.core: reduced
+avr.calls: short
+vectors: 11
+code.origin: 0
+code.size: 1K
+data.origin: 0x40
+data.size: 32
+rodata: mapped
+rodata.map: 0x4000
+stack.least: 20
+stack.margin: 0
+
+[attiny102]
+# ATtiny102 (AVRrc). Facts established from the maker's device description pack (ATtiny).
+base: attiny10
+cpu: attiny102
+vectors: 16
+
+[attiny104]
+# ATtiny104 (AVRrc). Facts established from the maker's device description pack (ATtiny).
+base: attiny10
+cpu: attiny104
+vectors: 16
+
+[attiny13a]
+# ATtiny13A (AVR 2.5: no CALL, no JMP, no multiply; a stack pointer of 8 bits). Facts established from the maker's device description pack
+# (ATtiny) and its data sheet. 64 bytes of data: a function saves 18 of them before its own frame, so only very small programs run, and a
+# development build holds fewer still. The stack margin and least stack are choices of mvc.
+base: attiny85
+cpu: attiny13a
+avr.sp: 8
+vectors: 10
+code.size: 1K
+data.size: 64
+stack.least: 24
+stack.margin: 24
+
+[attiny1614]
+# ATtiny1614 (AVRxt). Facts established from the maker's device description pack (ATtiny).
+# The program memory is also read in the data space, so constants stay there.
+target: avr
+cpu: attiny1614
+startup: avr
+avr.calls: long
+vectors: 31
+code.origin: 0
+code.size: 16K
+data.origin: 0x3800
+data.size: 2K
+rodata: mapped
+rodata.map: 0x8000
+stack.least: 256
+stack.margin: 32
+
+[attiny20]
+# ATtiny20 (AVRrc). Facts established from the maker's device description pack (ATtiny).
+base: attiny10
+cpu: attiny20
+vectors: 17
+code.size: 2K
+data.size: 128
+stack.least: 64
+
+[attiny212]
+# ATtiny212 (AVRxt). Facts established from the maker's device description pack (ATtiny) and the data sheet of ATtiny212 to 416: parts with
+# 8 KiB of program memory or less have an RJMP in each vector. The program memory is also read in the data space. The stack margin and
+# least stack are choices of mvc; 128 bytes of data hold only very small programs.
+base: attiny1614
+cpu: attiny212
+avr.calls: short
+vectors: 26
+code.size: 2K
+data.origin: 0x3f80
+data.size: 128
+stack.least: 48
+stack.margin: 24
+
+[attiny214]
+# ATtiny214 (AVRxt). Facts established from the maker's device description pack (ATtiny).
+base: attiny212
+cpu: attiny214
+vectors: 26
+
+[attiny2313a]
+# ATtiny2313A (AVR 2.5). Facts established from the maker's device description pack (ATtiny).
+# 2 KiB of program memory and 128 bytes of data: a development build holds only very small programs.
+base: attiny85
+cpu: attiny2313a
+avr.sp: 8
+vectors: 21
+code.size: 2K
+data.size: 128
+stack.least: 48
+stack.margin: 24
+
+[attiny26]
+# ATtiny26 (the original AVR instruction set: no MOVW, LPM into r0 alone; no CALL, no JMP). Facts established from the maker's device
+# description pack (ATtiny) and its compiler specification file (core avr2, stack pointer of 8 bits). 128 bytes of data: a function saves 18
+# of them before its own frame, so only very small programs run, and a development build holds fewer still.
+target: avr
+cpu: attiny26
+startup: avr
+avr.calls: short
+avr.core: original
+avr.sp: 8
+vectors: 12
+code.origin: 0
+code.size: 2K
+data.origin: 0x60
+data.size: 128
+rodata: copied
+stack.least: 48
+stack.margin: 24
+
+[attiny3216]
+# ATtiny3216 (AVRxt). Facts established from the maker's device description pack (ATtiny).
+base: attiny1614
+cpu: attiny3216
+vectors: 31
+code.size: 32K
+
+[attiny4]
+# ATtiny4 (AVRrc). Facts established from the maker's device description pack (ATtiny).
+base: attiny10
+cpu: attiny4
+vectors: 10
+code.size: 512
+
+[attiny40]
+# ATtiny40 (AVRrc). Facts established from the maker's device description pack (ATtiny).
+base: attiny10
+cpu: attiny40
+vectors: 18
+code.size: 4K
+data.size: 256
+stack.least: 96
+
+[attiny412]
+# ATtiny412 (AVRxt). Facts established from the maker's device description pack (ATtiny). The stack margin and least stack are choices of
+# mvc.
+base: attiny212
+cpu: attiny412
+vectors: 26
+code.size: 4K
+data.origin: 0x3f00
+data.size: 256
+stack.least: 96
+stack.margin: 32
+
+[attiny414]
+# ATtiny414 (AVRxt). Facts established from the maker's device description pack (ATtiny).
+base: attiny412
+cpu: attiny414
+vectors: 26
+
+[attiny416]
+# ATtiny416 (AVRxt). Facts established from the maker's device description pack (ATtiny).
+base: attiny412
+cpu: attiny416
+vectors: 26
+
+[attiny4313]
+# ATtiny4313 (AVR 2.5). Facts established from the maker's device description pack (ATtiny). The stack margin and least stack are choices
+# of mvc.
+base: attiny85
+cpu: attiny4313
+vectors: 21
+code.size: 4K
+data.size: 256
+stack.least: 96
+stack.margin: 32
+
+[attiny5]
+# ATtiny5 (AVRrc). Facts established from the maker's device description pack (ATtiny).
+base: attiny10
+cpu: attiny5
+code.size: 512
+
+[attiny84]
+# ATtiny84 (AVR 2.5: no CALL, no JMP, no multiply). Facts established from the maker's device description pack (ATtiny).
+base: attiny85
+cpu: attiny84
+vectors: 17
+
+[attiny85]
+# ATtiny85 (AVR 2.5: no CALL, no JMP, no multiply). Facts established from the maker's device description pack (ATtiny).
+# RCALL and RJMP reach every place of these 8 KiB, a distance past 4 KiB wrapping around the end (instruction set manual, RJMP). LLD writes
+# the low 12 bits of the distance, which is that; a linker that refuses it needs its option for the wrap (GNU ld: --pmem-wrap-around=8k).
+target: avr
+cpu: attiny85
+startup: avr
+avr.calls: short
+vectors: 15
+code.origin: 0
+code.size: 8K
+data.origin: 0x60
+data.size: 512
+rodata: copied
+stack.least: 128
+stack.margin: 32
+
+[attiny9]
+# ATtiny9 (AVRrc). Facts established from the maker's device description pack (ATtiny).
+base: attiny10
+cpu: attiny9
+vectors: 10
+
+[atxmega128a1u]
+# ATxmega128A1U (AVRxm, a program counter of more than 16 bits). Facts established from the maker's device description pack (XMEGA A):
+# application section of 128 KiB (the boot section behind it is not used), internal SRAM and the 127 vectors. External memory is not set up.
+base: atxmega32a4u
+cpu: atxmega128a1u
+code.size: 128K
+data.size: 8K
+# a return address is 3 bytes on this core
+stack.margin: 56
+
+[atxmega32a4u]
+# ATxmega32A4U (AVRxm). Facts established from the maker's device description pack (XMEGA A): application section, internal SRAM and the
+# 127 vectors. The registers that extend addresses (RAMPD, RAMPX, RAMPY, RAMPZ, EIND) stay as the chip resets them, zero: data memory
+# outside the first 64 KiB is reached with library/core/farmemory alone. Clocks, watchdog and the interrupt controller are the program's.
+target: avr
+cpu: atxmega32a4u
+startup: avr
+avr.calls: long
+avr.core: xmega
+vectors: 127
+code.origin: 0
+code.size: 32K
+data.origin: 0x2000
+data.size: 4K
+rodata: copied
+stack.least: 512
+stack.margin: 48
+
+[avr128da48]
+# AVR128DA48 (AVRxt, AVR DA family). Facts established from the maker's device description pack (AVR-Dx). Constants are copied to RAM: the data
+# space shows one 32 KiB section of the program memory at a time, which the program selects (NVMCTRL.CTRLB, FLMAP) if it wants to read there.
+target: avr
+cpu: avr128da48
+startup: avr
+avr.calls: long
+vectors: 58
+code.origin: 0
+code.size: 128K
+data.origin: 0x4000
+data.size: 16K
+rodata: copied
+stack.least: 512
+stack.margin: 32
+
+[avr128db48]
+# AVR128DB48 (AVRxt, AVR DB family). Facts established from the maker's device description pack (AVR-Dx); otherwise as avr128da48.
+base: avr128da48
+cpu: avr128db48
+vectors: 61
+
+[avr32db32]
+# AVR32DB32 (AVRxt, AVR DB family). Facts established from the maker's device description pack (AVR-Dx).
+base: avr128da48
+cpu: avr32db32
+vectors: 44
+code.size: 32K
+data.origin: 0x7000
+data.size: 4K
+stack.least: 256
+
+[avr64da48]
+# AVR64DA48 (AVRxt, AVR DA family: 64 KiB flash, 8 KiB SRAM at 0x6000, 58 vectors). Facts from the maker's data sheet (DS40002233).
+base: avr128da48
+cpu: avr64da48
+code.size: 64K
+data.origin: 0x6000
+data.size: 8K
+
+[avr64dd32]
+# AVR64DD32 (AVRxt, AVR DD family). Facts established from the maker's device description pack (AVR-Dx).
+base: avr128da48
+cpu: avr64dd32
+vectors: 36
+code.size: 64K
+data.origin: 0x6000
+data.size: 8K
+
+[bcm2835]
+# BCM2835 (ARM1176, Raspberry Pi 1 and Zero), the 32 bit kernel image the maker's firmware loads at 0x8000 (config.txt documentation,
+# kernel_address). The two areas of 16 MiB are mvc's choice inside the RAM; --format=binary gives the file for the boot partition. The
+# exception vectors are copied to address 0. Peripherals lie at physical 0x20000000 (maker's peripheral manual).
+target: armv6k
+startup: arm
+boot: none
+arm.vectors: copy
+arm.boot_size: no
+code.origin: 0x8000
+code.size: 16M
+data.origin: 0x01008000
+data.size: 16M
+data.load: copy
+stack.exception: 4K
+stack.least: 16K
+stack.margin: 256
+
+[c2000]
+# Generic TI C2000 (TMS320C28x): supply code.size and data.size with --chip-set.
+# Source: Texas Instruments TMS320C28x CPU and Instruction Set Reference Guide (SPRU430F).
+# Addresses are ELF byte addresses (C28x 16-bit word address = byte_addr >> 1).
+target: c2000
+startup: c2000
+code.origin: 0x0000
+code.size: unestablished
+data.origin: 0x10000
+data.size: unestablished
+data.load: copy
+vectors: 31
+stack.least: 512
+stack.margin: 128
+
+[ch32v003]
+# CH32V003 (QingKe V2A: RV32EC, no multiplication, no division, no atomic instructions). Facts from the maker's linker script and start up
+# file in its repository. Interrupt handlers are @interrupt functions, which save their registers themselves (the hardware stacking of the
+# chip stays off). Clocks and watchdogs are as after reset.
+target: riscv32
+riscv.isa: rv32ec
+startup: riscv
+boot: none
+reset: plain
+trap: wch
+trap.align: 4
+vectors: 39
+code.origin: 0
+code.size: 16K
+data.origin: 0x20000000
+data.size: 2K
+data.load: copy
+stack.least: 384
+stack.margin: 128
+
+[cortex-r5]
+# Generic little-endian ARM Cortex-R5 (ARM state, low exception vectors at code.origin). Supply code.size, data.origin and data.size with
+# --chip-set or a description that takes this one as base. Caches, TCMs, MPU, interrupt controller and watchdog are left to the program.
+target: armv7r-arm
+startup: arm
+boot: none
+arm.vectors: origin
+arm.boot_size: no
+code.origin: 0x00000000
+code.size: unestablished
+data.origin: unestablished
+data.size: unestablished
+data.load: copy
+stack.exception: 512
+stack.least: 4K
+stack.margin: 128
+
+[ds89c450]
+# Maxim DS89C450 (Ultra-High-Speed 1-clock 8051 Flash MCU: 64 KiB Flash, 256 B IRAM, 1 KiB internal MOVX SRAM).
+# Reference: Maxim Ultra-High-Speed Flash Microcontroller User's Guide.
+base: mcs52
+code.size: 64K
+data.origin: 0x0001
+data.size: 1023
+
+[esp32]
+# ESP32 (Xtensa LX6; the start up code runs the first core), an image for RAM: a loader or debugger places it and starts at its entry.
+# Memory areas from the maker's linker script template, vector offsets from its core configuration header (esp-idf). --format=esp writes the
+# image of the boot ROM (never tried on one); caches and watchdogs are as the loader leaves them.
+target: xtensa
+image.esp: 0
+xtensa.abi: windowed
+# the core has the Thread Pointer Option (XCHAL_HAVE_THREADPTR of the maker's core configuration header, as on the ESP32-S2 and S3, whose
+# descriptions take this one as their base)
+xtensa.threadptr: yes
+startup: xtensa
+boot: none
+# instruction memory takes 32 bit accesses alone, so constants lie with the data
+code.origin: 0x40080000
+code.size: 128K
+data.origin: 0x3ffb0000
+data.size: 180736
+data.load: loaded
+stack.least: 2K
+stack.margin: 128
+vector.align: 1024
+vector.window: 0x0 0x40 0x80 0xc0 0x100 0x140
+vector.exceptions: level2=0x180 level3=0x1c0 level4=0x200 level5=0x240 debug=0x280 nmi=0x2c0 kernel=0x300 user=0x340 double=0x3c0
+
+[esp32c3]
+# ESP32-C3 (RV32IMC), an image for RAM: a loader or debugger places it and starts at its entry. Memory areas from the maker's linker script
+# template (esp-idf), the interrupt table from the technical reference manual. --format=esp writes the image of the boot ROM (never tried
+# on one); the watchdogs are as the loader leaves them.
+image.esp: 5
+target: riscv32
+riscv.isa: rv32imc
+startup: riscv
+boot: none
+reset: plain
+# vectored mode only: 32 jumps at an address that is a multiple of 256
+trap: table
+trap.align: 256
+vectors: 32
+code.origin: 0x40380000
+code.size: 160K
+data.origin: 0x3fca8000
+data.size: 157440
+data.load: loaded
+stack.least: 2K
+stack.margin: 128
+
+[esp32c3-flash]
+# ESP32-C3 running from flash: an application image of the maker's second stage boot loader (--format=esp; flash it to an application
+# partition). The windows in flash begin where the maker's linker script template puts them (esp-idf, release/v5.4, esp32c3/memory.ld.in);
+# the two windows share one map of pages, so mvc keeps them 4 MiB apart in it, where the maker's script reserves room in the window of the
+# constants for the same end. Internal memory as the description esp32c3. The boot loader leaves the watchdog of the RTC block running: the
+# program switches it off or feeds it (library devices/esp32c3). Handlers of the table, and code for internal memory: @section(".iram1").
+# Never linked or booted.
+base: esp32c3
+flash.code.origin: 0x42000020
+flash.code.size: 0x3fffe0
+flash.data.origin: 0x3c400020
+flash.data.size: 0x3effe0
+
+[esp32c6]
+# ESP32-C6, the high performance core (RV32IMAC), an image for RAM: a loader or debugger places it and starts at its entry. Memory areas
+# from the maker's linker script template (esp-idf), the interrupt table from the technical reference manual. --format=esp writes the image
+# of the boot ROM (never tried on one); the watchdogs are as the loader leaves them.
+base: esp32c3
+image.esp: 13
+riscv.isa: rv32imac
+code.origin: 0x40800000
+code.size: 256K
+data.origin: 0x40840000
+data.size: 189952
+
+[esp32c6-flash]
+# ESP32-C6 (high performance core) running from flash: an application image of the maker's second stage boot loader (--format=esp; flash it
+# to an application partition). Code and constants share one window of flash (esp-idf, release/v5.4, esp32c6/memory.ld.in and soc.h, pages of
+# 64 KiB): mvc puts the constants at its start and the code 4 MiB behind, so that each is one segment with pages of its own, as that boot
+# loader expects exactly two. Internal memory as the description esp32c6. The boot loader leaves the watchdog of the low power block
+# running: the program switches it off or feeds it (library devices/esp_watchdog). Handlers of the table, and code for internal memory:
+# @section(".iram1"). Never linked or booted.
+base: esp32c6
+flash.data.origin: 0x42000020
+flash.data.size: 0x3fffe0
+flash.code.origin: 0x42400020
+flash.code.size: 0x3fffe0
+
+[esp32-flash]
+# ESP32 running from flash: an application image of the maker's second stage boot loader (--format=esp; flash it to an application
+# partition). The windows in flash are those of the maker's linker script template (esp-idf, release/v5.4, esp32/memory.ld.in); internal
+# memory as the description esp32. The boot loader leaves the watchdog of the RTC block running: the program switches it off or feeds it
+# (library devices/esp_watchdog). Code for internal memory: @section(".iram1"). Never linked or booted.
+base: esp32
+flash.code.origin: 0x400d0020
+flash.code.size: 0x32ffe0
+flash.data.origin: 0x3f400020
+flash.data.size: 0x3fffe0
+
+[esp32s2]
+# ESP32-S2 (Xtensa LX7), an image for RAM. Vector offsets as on the ESP32. The division of the internal memory between instructions and
+# data below is mvc's choice inside the areas of the maker's linker script template (esp-idf), taken for a cache of 16 KiB; check it against
+# the configuration of the loader.
+base: esp32
+image.esp: 2
+code.origin: 0x40024000
+code.size: 96K
+data.origin: 0x3ffcc000
+data.size: 72K
+
+[esp32s2-flash]
+# ESP32-S2 running from flash: an application image of the maker's second stage boot loader (--format=esp; flash it to an application
+# partition). The windows in flash begin where the maker's linker script template puts them (esp-idf, release/v5.4, esp32s2/memory.ld.in);
+# the code window ends with the first instruction bus window, the window of the constants below the page the boot loader maps for itself.
+# Internal memory as the description esp32s2, behind 16 KiB of cache: the start up code sets 8 KiB for each cache and turns the data cache
+# on, as the maker's start up code does by default. The boot loader leaves the watchdog of the RTC block running: the program switches it
+# off or feeds it (library devices/esp_watchdog). Code for internal memory: @section(".iram1"). Never linked or booted.
+base: esp32s2
+flash.code.origin: 0x40080020
+flash.code.size: 0x37ffe0
+flash.data.origin: 0x3f000020
+flash.data.size: 0x3effe0
+esp.cache: esp32s2
+
+[esp32s3]
+# ESP32-S3 (Xtensa LX7; the start up code runs the first core), an image for RAM. Memory areas from the maker's linker script template
+# (esp-idf); vector offsets as on the ESP32.
+base: esp32
+image.esp: 9
+code.origin: 0x40378000
+code.size: 160K
+data.origin: 0x3fcb0000
+data.size: 177920
+
+[esp32s3-flash]
+# ESP32-S3 running from flash: an application image of the maker's second stage boot loader (--format=esp; flash it to an application
+# partition). Internal memory as the description esp32s3. The windows in flash begin where the maker's linker script template puts them
+# (esp-idf, release/v5.4, esp32s3/memory.ld.in); the two windows share one map of 64 KiB pages, so mvc keeps them 4 MiB apart in it, where
+# the maker's script reserves room in the window of the constants for the same end. The caches keep the sizes the boot loader leaves. The
+# boot loader leaves the watchdog of the RTC block running: the program switches it off or feeds it (library devices/esp_watchdog). Code
+# for internal memory: @section(".iram1"). Never linked or booted.
+base: esp32s3
+flash.code.origin: 0x42000020
+flash.code.size: 0x3fffe0
+flash.data.origin: 0x3c400020
+flash.data.size: 0x3fffe0
+
+[esp8266]
+# ESP8266 (Xtensa LX106: no register windows, the CALL0 convention), an image for RAM: a loader places it and starts at its entry. Memory
+# areas from the maker's linker script, vector offsets from its core configuration header (ESP8266_RTOS_SDK). --format=esp writes the image
+# with the 8 byte header of that kit (never tried on a ROM); the watchdogs are as the loader leaves them.
+image.esp: short
+target: xtensa
+xtensa.abi: call0
+startup: xtensa
+boot: none
+code.origin: 0x40100000
+code.size: 32K
+data.origin: 0x3ffe8000
+data.size: 96K
+data.load: loaded
+stack.least: 2K
+stack.margin: 128
+vector.align: 1024
+vector.window: none
+vector.exceptions: level2=0x10 nmi=0x20 kernel=0x30 user=0x50 double=0x70
+
+[esp8266-flash]
+# ESP8266 running from flash: an application image of the maker's second stage boot loader (ESP8266_RTOS_SDK; --format=esp). The origin of
+# the code is for an application partition at 0x10000 of the flash, where the kit's partition tables put the first application; for another
+# partition give --chip-set=flash.code.origin= with 0x40200010 plus its place within its 1 MiB. Code lies in flash, constants, strings and
+# data in internal data memory; the handlers of the vectors, and code for internal memory: @section(".iram1"). The boot loader sets up the
+# flash and leaves the watchdog to the program (library devices/esp_watchdog). Never linked or booted.
+base: esp8266
+flash.code.origin: 0x40210010
+flash.code.size: 0xefff0
+
+[fe310]
+# SiFive FE310 (E31: RV32IMAC). Memories from the maker's board support files (freedom-e-sdk). The program runs from the flash of the
+# board, whose size is the board's: --chip-set=code.size=... A board with a boot loader starts it elsewhere: the HiFive1 Rev B at
+# --chip-set=code.origin=0x20010000
+target: riscv32
+riscv.isa: rv32imac
+startup: riscv
+boot: none
+reset: plain
+trap: direct
+trap.align: 64
+code.origin: 0x20000000
+code.size: unestablished
+data.origin: 0x80000000
+data.size: 16K
+data.load: copy
+stack.least: 1K
+stack.margin: 128
+
+[gd32vf103cb]
+# GD32VF103CB (Bumblebee: RV32IMAC). Memories from the maker's data sheet. The chip starts the flash at its alias at 0, so the reset code
+# jumps to the linked address first. mtvec holds one handler for exceptions; interrupts need a program that sets up the interrupt controller
+# (ECLIC) of the chip.
+target: riscv32
+riscv.isa: rv32imac
+startup: riscv
+boot: none
+reset: aliased
+trap: direct
+trap.align: 64
+code.origin: 0x08000000
+code.size: 128K
+data.origin: 0x20000000
+data.size: 32K
+data.load: copy
+stack.least: 1K
+stack.margin: 128
+
+[gr712rc]
+# GR712RC (two LEON3FT processors, SPARC Version 8, 8 register windows), an image for external memory in the SRAM and SDRAM area from
+# 0x40000000 (user manual, version 2.17), placed there by a debug monitor or a boot loader that has set up the memory controller. The
+# memory fitted belongs to the board: give the sizes and where the data goes with --chip-set or a description that takes this one as base.
+# The on chip RAM at 0xa0000000 is not used (see the maker's errata on it). The second processor waits until it is started. Timer 4 is a
+# watchdog that is enabled after reset. The errata of the manual (among them the one on RETT, 1.7.20) are the program's to read.
+target: sparc
+startup: sparc-v8
+boot: none
+windows: 8
+sparc.index: yes
+code.origin: 0x40000000
+code.size: unestablished
+data.origin: unestablished
+data.size: unestablished
+data.load: copy
+stack.least: 4K
+stack.margin: 512
+
+[imxrt1062]
+# i.MX RT1062 (Cortex-M7), an image that a loader or debugger puts into the tightly coupled memories and starts at its vector table.
+# Facts from the maker's linker file for RAM images and device header (mcux-devices-rt). Booting from flash needs a configuration block that
+# depends on the board's flash: it is not written. Caches, clocks and watchdogs are as the loader leaves them.
+target: armv7em
+startup: cortex-m
+boot: none
+vtor: yes
+vectors: 158
+# instruction tightly coupled memory, vector table first; data tightly coupled memory, in the default division of the fast memory
+code.origin: 0
+code.size: 128K
+data.origin: 0x20000000
+data.size: 128K
+data.load: loaded
+stack.least: 2K
+stack.margin: 64
+
+[imxrt1062-flash]
+# i.MX RT1062 booting from serial NOR flash and running there: the flash configuration block at the start of the flash, the image vector table
+# at 4 KiB, the vector table at 8 KiB (maker's linker file for flash images and boot header sources, mcux-sdk). The configuration block
+# (boot.words) and the size of the flash (code.size) are those of the board: give them. Never booted on a chip.
+base: imxrt1062
+boot: imxrt
+boot.words: unestablished
+code.origin: 0x60000000
+code.size: unestablished
+data.load: copy
+
+[loongarch64-reset]
+# A LoongArch64 processor from its reset state: fetching starts at physical 0x1c000000 in direct address translation mode (reference manual,
+# volume 1, "Reset"). No part with memories established for a program without firmware was found: give the sizes and the data memory of the
+# board with --chip-set or a description that takes this one as base.
+target: loongarch64
+startup: loongarch64
+boot: none
+code.origin: 0x1c000000
+code.size: unestablished
+data.origin: unestablished
+data.size: unestablished
+data.load: copy
+stack.least: 4K
+stack.margin: 256
+
+[max32665]
+# Maxim MAX32665 (Dual-core Arm Cortex-M4F, 1 MiB internal Flash at 0x10000000, 560 KiB SRAM at 0x20000000).
+# Reference: Maxim MAX32665/MAX32666 User Guide (UG6971 Rev 3, Tables 3-2 & 7-1).
+target: armv7em
+startup: cortex-m
+boot: none
+vtor: yes
+vectors: 108
+code.origin: 0x10000000
+code.size: 1M
+data.origin: 0x20000000
+data.size: 560K
+data.load: copy
+stack.least: 2K
+stack.margin: 64
+
+[max32666]
+# Maxim MAX32666 (Dual-core Arm Cortex-M4F + BLE 5, 1 MiB Flash at 0x10000000, 560 KiB SRAM at 0x20000000).
+# Reference: Maxim MAX32665/MAX32666 User Guide (UG6971 Rev 3).
+base: max32665
+
+[maxq]
+# Generic Maxim MAXQ (MAXQ20 16-bit Transport-Triggered RISC MCU).
+# Reference: Maxim MAXQ Family User's Guide (Section 18).
+target: maxq
+startup: maxq
+boot: none
+code.origin: 0x0000
+code.size: 64K
+data.origin: 0x0002
+data.size: 4094
+data.load: loaded
+stack.least: 256
+stack.margin: 32
+
+[maxq2000]
+# Maxim MAXQ2000 (32K x 16 = 64 KiB Flash, 1K x 16 = 2 KiB Data SRAM, 16-bit MAXQ20 core).
+# Reference: Maxim MAXQ Family User's Guide: MAXQ2000 Supplement.
+target: maxq
+startup: maxq
+boot: none
+code.origin: 0x0000
+code.size: 64K
+data.origin: 0x0002
+data.size: 2046
+data.load: loaded
+stack.least: 256
+stack.margin: 32
+
+[mcs51]
+# Any 8051 with 128 bytes of internal memory and 5 interrupt vectors (external 0, timer 0, external 1, timer 1, serial port, 8 bytes apart
+# from address 3). The memories belong to the part and its board and are given with --chip-set: code.size, data.origin (at least 1) and
+# data.size. The data memory is the one MOVX reaches, on the chip or off it; a part that has to be told to enable it needs that done in a
+# start up code of its own.
+target: 8051
+startup: 8051
+boot: none
+code.origin: 0
+data.load: copy
+iram.size: 128
+vectors: 5
+sp.margin: 32
+stack.least: 128
+stack.margin: 64
+
+[mcs52]
+# Any 8052: as mcs51, with 256 bytes of internal memory and the sixth vector of timer 2.
+base: mcs51
+iram.size: 256
+vectors: 6
+
+[mpc860]
+# MPC860 (PowerQUICC, MPC8xx core). The exception offsets from the maker's user manual, Table 6-1. Whether the base is 0 or 0xfff00000
+# (MSR[IP]) is set by the board's reset configuration word, and the chip has no program memory of its own: give the places and sizes with
+# --chip-set or a description that takes this one as base; code.origin is the exception base. The memory controller, the system protection
+# register (the software watchdog is enabled after reset), the caches and the memory management are the program's.
+target: powerpc
+startup: powerpc
+boot: none
+vector.exceptions: reset=0x100 machine_check=0x200 data_storage=0x300 instruction_storage=0x400 external=0x500 alignment=0x600 program=0x700 float_unavailable=0x800 decrementer=0x900 system_call=0xc00 trace=0xd00 float_assist=0xe00 software_emulation=0x1000 instruction_tlb_miss=0x1100 data_tlb_miss=0x1200 instruction_tlb_error=0x1300 data_tlb_error=0x1400 data_breakpoint=0x1c00 instruction_breakpoint=0x1d00 peripheral_breakpoint=0x1e00 development_port=0x1f00
+code.origin: unestablished
+code.size: unestablished
+data.origin: unestablished
+data.size: unestablished
+data.load: copy
+stack.least: 4K
+stack.margin: 256
+
+[msc1210y5]
+# Texas Instruments MSC1210Y5, an 8052 core, in its default hardware configuration (MSC1210 user's guide SBAU077, memory organization and
+# interrupts): 32 KiB of flash as program memory from address 0, 1 KiB of on-chip SRAM in the data memory from address 0, of which mvc
+# leaves the first bytes unused, 256 bytes of internal memory, and 13 interrupt vectors from 0x0003 to 0x0063. Another setting of the
+# hardware configuration register or of MCON needs other values here.
+target: 8051
+startup: 8051
+boot: none
+code.origin: 0
+code.size: 32K
+data.origin: 0x0002
+data.size: 0x03fe
+data.load: copy
+iram.size: 256
+vectors: 13
+sp.margin: 64
+stack.least: 128
+stack.margin: 64
+
+[msp430f149]
+# MSP430F149 (MSP430x1xx, 60 KiB flash at 0x1100, 2 KiB RAM at 0x0200, 16 vectors at 0xffe0). Memories and vector table from the maker's
+# data sheet (SLAS272); watchdog register from the family guide (SLAU049).
+target: msp430
+startup: msp430
+boot: none
+code.origin: 0x1100
+code.size: 0xeee0
+data.origin: 0x200
+data.size: 2K
+data.load: copy
+vector.origin: 0xffe0
+vector.size: 32
+vectors: 16
+vector.first: 0
+watchdog.hold: 0x0120 0x5a80
+stack.least: 256
+stack.margin: 64
+
+[msp430f2618]
+# MSP430F2618 (MSP430X core, run in the small model below 64 KiB; flash above 0xffff is not used). 8 KiB RAM at 0x1100, 32 vector slots at
+# 0xffc0 (places below 14 stay erased). Memories and vectors from the maker's data sheet (SLAS541); watchdog from the family guide (SLAU144).
+target: msp430
+startup: msp430
+boot: none
+code.origin: 0x3100
+code.size: 0xcec0
+data.origin: 0x1100
+data.size: 8K
+data.load: copy
+vector.origin: 0xffc0
+vector.size: 64
+vectors: 32
+vector.first: 14
+watchdog.hold: 0x0120 0x5a80
+stack.least: 512
+stack.margin: 64
+
+[msp430f5529]
+# MSP430F5529 (MSP430X core, run in the small model below 64 KiB; the flash above 0xffff is not used). Memories and vector places from the
+# maker's data sheet (SLAS590); the watchdog from the family guide (SLAU208). RAM: the four sectors from 0x2400, without the USB RAM.
+target: msp430
+startup: msp430
+boot: none
+code.origin: 0x4400
+code.size: 0xbb80
+data.origin: 0x2400
+data.size: 8K
+data.load: copy
+vector.origin: 0xff80
+vector.size: 128
+vectors: 64
+vector.first: 41
+watchdog.hold: 0x015c 0x5a80
+stack.least: 512
+stack.margin: 64
+
+[msp430fr2355]
+# MSP430FR2355 (32 KiB FRAM at 0x8000, 4 KiB SRAM at 0x2000). Memories, vector table and JTAG/BSL signature words at 0xff80..0xff87 from the
+# maker's data sheet (SLASEC4): places below 32 (0xff80..0xffbe) stay erased. Watchdog at 0x01cc from the family guide (SLAU445). Pins stay
+# locked after reset until the program unlocks them.
+target: msp430
+startup: msp430
+boot: none
+code.origin: 0x8000
+code.size: 0x7f80
+data.origin: 0x2000
+data.size: 4K
+data.load: copy
+vector.origin: 0xff80
+vector.size: 128
+vectors: 64
+vector.first: 32
+watchdog.hold: 0x01cc 0x5a80
+stack.least: 384
+stack.margin: 64
+
+[msp430fr2433]
+# MSP430FR2433 (ferroelectric memory). Memories, vector places and the signature words at 0xff80 to 0xff87 from the maker's data sheet
+# (SLASE59): everything below place 45 is left erased. The watchdog from the family guide (SLAU445). The pins stay locked after reset until
+# the program unlocks them.
+target: msp430
+startup: msp430
+boot: none
+code.origin: 0xc400
+code.size: 0x3b80
+data.origin: 0x2000
+data.size: 4K
+data.load: copy
+vector.origin: 0xff80
+vector.size: 128
+vectors: 64
+vector.first: 45
+watchdog.hold: 0x01cc 0x5a80
+stack.least: 384
+stack.margin: 64
+
+[msp430fr4133]
+# TI MSP430FR4133 (15.5 KiB FRAM at 0xC400, 2 KiB SRAM at 0x2000, LCD_E, watchdog at 0x01CC).
+# Reference: TI MSP430FR4xx and MSP430FR2xx Family User's Guide (SLAU445I).
+base: msp430fr2433
+data.size: 2K
+
+[msp430fr5969]
+# MSP430FR5969 (ferroelectric memory; the part of it below 0xff80 is used, the rest above 0xffff is not). Memories, vector places and the
+# signature words at 0xff80 to 0xff8b from the maker's data sheet (SLAS704): everything below place 38 is left erased, so that no signature
+# or password is written. The watchdog from the family guide (SLAU367). The pins stay locked after reset until the program unlocks them.
+target: msp430
+startup: msp430
+boot: none
+code.origin: 0x4400
+code.size: 0xbb80
+data.origin: 0x1c00
+data.size: 2K
+data.load: copy
+vector.origin: 0xff80
+vector.size: 128
+vectors: 64
+vector.first: 38
+watchdog.hold: 0x015c 0x5a80
+stack.least: 256
+stack.margin: 64
+
+[msp430fr6989]
+# MSP430FR6989 (MSP430X small model: 48 KiB FRAM below 0xff80 at 0x4400, 2 KiB SRAM at 0x1c00; FRAM above 0xffff is not used). Memories,
+# vector table and JTAG/BSL signature words at 0xff80..0xff8b from the maker's data sheet (SLAS789): places below 32 (0xff80..0xffbe) stay
+# erased. Watchdog at 0x015c from the family guide (SLAU367). Pins stay locked after reset until the program unlocks them.
+target: msp430
+startup: msp430
+boot: none
+code.origin: 0x4400
+code.size: 0xbb80
+data.origin: 0x1c00
+data.size: 2K
+data.load: copy
+vector.origin: 0xff80
+vector.size: 128
+vectors: 64
+vector.first: 32
+watchdog.hold: 0x015c 0x5a80
+stack.least: 256
+stack.margin: 64
+
+[msp430g2452]
+# MSP430G2452 (8 KiB flash, 256 bytes RAM). Memories and vector places from the maker's data sheet; the watchdog from SLAU144.
+base: msp430g2553
+code.origin: 0xe000
+code.size: 0x1fc0
+data.size: 256
+stack.least: 64
+stack.margin: 32
+
+[msp430g2553]
+# MSP430G2553 (MSP430x2xx, 16 KiB flash, 512 bytes RAM). Memories and vector places from the maker's data sheet (SLAS735J); the watchdog
+# register and its password from the family guide (SLAU144). The 32 words from 0xffc0: places below 16 are left erased (0xffde is the key of
+# the bootstrap loader).
+target: msp430
+startup: msp430
+boot: none
+code.origin: 0xc000
+code.size: 0x3fc0
+data.origin: 0x200
+data.size: 512
+data.load: copy
+vector.origin: 0xffc0
+vector.size: 64
+vectors: 32
+vector.first: 16
+# the watchdog is held before memory is set up; a program that wants it starts it again
+watchdog.hold: 0x0120 0x5a80
+stack.least: 96
+stack.margin: 32
+
+[nrf52810]
+# nRF52810 (Cortex-M4, without FPU). Memories and interrupt count from the maker's product specification and nrfx device header.
+# A boot loader or radio stack of a board takes parts of both memories: give them for such a board.
+target: armv7m
+startup: cortex-m
+boot: none
+vtor: yes
+vectors: 30
+code.origin: 0
+code.size: 192K
+data.origin: 0x20000000
+data.size: 24K
+data.load: copy
+stack.least: 1K
+stack.margin: 64
+
+[nrf52832]
+# nRF52832 (Cortex-M4F). Memories and interrupt count from the maker's product specification and nrfx device header.
+# A boot loader or radio stack of a board takes parts of both memories: give them for such a board.
+base: nrf52840
+vectors: 39
+code.size: 512K
+data.size: 64K
+
+[nrf52833]
+# nRF52833 (Cortex-M4F). Memories and interrupt count from the maker's product specification and nrfx device header.
+# A boot loader or radio stack of a board takes parts of both memories: give them for such a board.
+base: nrf52840
+vectors: 48
+code.size: 512K
+data.size: 128K
+
+[nrf52840]
+# nRF52840 (Cortex-M4F). Memories and interrupt count from the maker's nrfx linker script and device header.
+# A boot loader or radio stack of a board takes parts of both memories: give them for such a board.
+target: armv7em
+startup: cortex-m
+boot: none
+vtor: yes
+vectors: 48
+code.origin: 0
+code.size: 1M
+data.origin: 0x20000000
+data.size: 256K
+data.load: copy
+stack.least: 2K
+stack.margin: 64
+
+[nrf5340-application]
+# nRF5340, application core (Cortex-M33), in the Secure state after reset. Memories and interrupt count from the maker's nrfx linker script
+# and device header. The network core stays held until the program starts it.
+target: armv8m-main
+startup: cortex-m
+boot: none
+vtor: yes
+vectors: 69
+code.origin: 0
+code.size: 1M
+# the upper 64 KiB are often shared with the network core: give a smaller size then
+data.origin: 0x20000000
+data.size: 256K
+data.load: copy
+stack.least: 2K
+stack.margin: 64
+
+[nrf5340-network]
+# nRF5340, network core (Cortex-M33). Memories and interrupt count from the maker's nrfx linker script and device header.
+# The application core releases this core and sets what it may reach.
+target: armv8m-main
+startup: cortex-m
+boot: none
+vtor: yes
+vectors: 30
+code.origin: 0x01000000
+code.size: 256K
+data.origin: 0x21000000
+data.size: 64K
+data.load: copy
+stack.least: 1K
+stack.margin: 64
+
+[pc-multiboot]
+# A 32 bit PC image of the Multiboot specification, for a boot loader that follows it. The places at 1 MiB and 2 MiB and their sizes are
+# mvc's choice; the memory a machine really has is in the information the loader passes (mvc_boot_info). The linker writes ELF, which the
+# loader reads.
+target: i386
+startup: multiboot
+boot: none
+code.origin: 0x00100000
+code.size: 1M
+data.origin: 0x00200000
+data.size: 1M
+data.load: copy
+vectors: 48
+stack.least: 16K
+stack.margin: 256
+
+[pic10]
+# Generic Microchip PIC10 baseline (12-bit core) — DS40001239F
+# Supply code.size (up to 1022 ELF bytes = 511 words) and data.size (up to 0x12 = 18 bytes in 0x08..0x19) via --chip-set.
+# RAM 0x1A..0x1F (6 bytes) is reserved for mvc scratch. Baseline PIC10 has no interrupts.
+target: pic10
+startup: pic10
+code.origin: 0x0000
+code.size: unestablished
+data.origin: 0x08
+data.size: unestablished
+data.load: copy
+vectors: 0
+
+[pic10f200]
+# Microchip PIC10F200 — DS40001239F Section 4
+# 256 x 12-bit words flash (0x000..0x0FF); word 0x0FF holds factory OSCCAL MOVLW, so 255 usable words = 510 ELF bytes.
+# 16 bytes GPR (0x10..0x1F): 0x10..0x19 (10 bytes) user data/frames, 0x1A..0x1F (6 bytes) mvc scratch.
+base: pic10
+code.size: 510
+data.origin: 0x10
+data.size: 0x0a
+
+[pic10f202]
+# Microchip PIC10F202 — DS40001239F Section 4
+# 512 x 12-bit words flash (0x000..0x1FF); word 0x1FF holds factory OSCCAL MOVLW, so 511 usable words = 1022 ELF bytes.
+# 24 bytes GPR (0x08..0x1F): 0x08..0x19 (18 bytes) user data/frames, 0x1A..0x1F (6 bytes) mvc scratch.
+base: pic10
+code.size: 1022
+data.origin: 0x08
+data.size: 0x12
+
+[pic16]
+# Any mid-range PIC16 (14-bit core) with reset at word 0x0000 (byte 0x0000) and interrupt vector at word 0x0004 (byte 0x0008),
+# Bank 0 GPR at 0x20..0x6F, and Common RAM 0x70..0x7F reserved for mvc (Microchip DS39582C). Give code.size (ELF bytes = 2 * words,
+# at most 16K) and data.size (at most 0x50) with --chip-set, and optionally bank1.origin/bank1.size for static frames.
+target: pic16
+startup: pic16
+boot: none
+code.origin: 0x0000
+data.origin: 0x0020
+data.load: copy
+vectors: 1
+
+[pic16f877a]
+# Microchip PIC16F877A (data sheet DS39582C, Section 2): 8K x 14-bit words of flash (16 KiB ELF bytes from 0x0000; reset at word 0x0000,
+# interrupt vector at word 0x0004 = byte 0x0008), Bank 0 GPR 0x20..0x6F (80 bytes), Common RAM 0x70..0x7F (16 bytes, reserved for mvc),
+# Bank 1 GPR 0xA0..0xEF (80 bytes, main-side static frames), and Bank 2 GPR 0x110..0x16F (96 bytes, interrupt-side static frames).
+# Clock, watchdog and configuration words are not touched.
+target: pic16
+startup: pic16
+boot: none
+code.origin: 0x0000
+code.size: 16K
+data.origin: 0x0020
+data.size: 0x0050
+bank1.origin: 0x00a0
+bank1.size: 0x0050
+bank2.origin: 0x0110
+bank2.size: 0x0060
+data.load: copy
+vectors: 1
+
+[pic18]
+# Any PIC18 with reset at 0x0000 and interrupt vectors at 0x0008 and 0x0018 (Microchip DS40001412G). The memories belong to the part and
+# are given with --chip-set: code.size (at most 64K), and data.size (SRAM less 0x20, ending at or below 0x0f60). The clock, watchdog and
+# configuration words are left as reset leaves them.
+target: pic18
+startup: pic18
+boot: none
+code.origin: 0x0000
+data.origin: 0x0020
+data.load: copy
+vectors: 2
+stack.least: 128
+stack.margin: 64
+
+[pic18f45k22]
+# Microchip PIC18F45K22 and PIC18F25K22 (data sheet DS40001412G, Section 5): 32 KiB of flash from 0x0000, 1536 bytes of SRAM from 0x0000
+# to 0x05ff (of which mvc keeps the first 32 bytes of Access RAM for itself, leaving 0x0020..0x05ff = 0x05e0 bytes), and the two interrupt
+# vectors at 0x0008 (high priority) and 0x0018 (low priority). The clock, watchdog and configuration words are not touched.
+target: pic18
+startup: pic18
+boot: none
+code.origin: 0x0000
+code.size: 32K
+data.origin: 0x0020
+data.size: 0x05e0
+data.load: copy
+vectors: 2
+stack.least: 256
+stack.margin: 64
+
+[pic24]
+# Any PIC24 / dsPIC30F / dsPIC33F with reset at PC 0x0000, IVT at PC 0x0004 and RAM from 0x0800 (Microchip DS70000157G).
+# The memories belong to the part and are given with --chip-set: code.size (ELF program image bytes, at most 64K = 16384
+# 24-bit instruction words), data.size (SRAM size, even), and vectors (peripheral interrupt count, default 118).
+# The clock, watchdog and configuration words are left as reset leaves them.
+target: pic24
+startup: pic24
+boot: none
+code.origin: 0x0000
+data.origin: 0x0800
+data.load: copy
+vectors: 118
+stack.least: 256
+stack.margin: 64
+
+[pic24fj64ga002]
+# Microchip PIC24FJ64GA002 (PIC24F family, DS70000157G core): 8 KiB SRAM at 0x0800..0x27FF, 118 peripheral interrupt
+# vectors in the standard PIC24F IVT (PC 0x0004..0x00FE), and a 64 KiB ELF program image window (16384 24-bit instruction
+# words, PC 0x0000..0x7FFE, within the part's 22016-word flash). The clock, watchdog and configuration words are not touched.
+target: pic24
+startup: pic24
+boot: none
+code.origin: 0x0000
+code.size: 64K
+data.origin: 0x0800
+data.size: 8K
+data.load: copy
+vectors: 118
+stack.least: 512
+stack.margin: 64
+
+[pic32mx250f128b]
+# PIC32MX250F128B (128 KiB program flash, 32 KiB RAM). Memories from the maker's device pack (PIC32MX_DFP 1.7.380, linker file).
+base: pic32mx795f512l
+code.size: 128K
+data.size: 32K
+config.origin: 0xbfc00bf0
+stack.least: 1K
+stack.margin: 96
+
+[pic32mx795f512l]
+# PIC32MX795F512L (MIPS32 M4K, 512 KiB program flash, 128 KiB RAM). Memories and the places of the reset code, the exception vectors and the
+# configuration words from the maker's device pack (PIC32MX_DFP 1.7.380, linker file); the core registers from the family reference manual,
+# Section 2. Interrupt vectors are 32 bytes apart, 64 of them. The program supplies the configuration words in the section ".devcfg"; what
+# they leave erased decides, among other things, the clock and whether the watchdog runs.
+target: mipsel
+startup: pic32mx
+boot: none
+code.origin: 0x9d000000
+code.size: 512K
+data.origin: 0xa0000000
+data.size: 128K
+data.load: copy
+bootflash.origin: 0xbfc00000
+bootflash.size: 0x490
+config.origin: 0xbfc02ff0
+config.size: 16
+vectors: 64
+stack.least: 2K
+stack.margin: 128
+
+[pic32mz2048efh144]
+# PIC32MZ2048EFH144 (MIPS32 microAptiv/M5150, 2 MiB program flash, 512 KiB SRAM). Memories and configuration word places from the maker's
+# PIC32MZ EF family data sheet (DS60001320). Uses the pic32mx start up code (64 interrupt vectors at 32-byte spacing, reset at 0xbfc00000):
+# caches, prefetch, wait states, clocks and TLB stay at their reset state and are left to the program. The program supplies DEVCFG3..0 in
+# section ".devcfg" at 0xbfc0ffc0.
+target: mipsel
+startup: pic32mx
+boot: none
+code.origin: 0x9d000000
+code.size: 2M
+data.origin: 0x80000000
+data.size: 512K
+data.load: copy
+bootflash.origin: 0xbfc00000
+bootflash.size: 0xff00
+config.origin: 0xbfc0ffc0
+config.size: 16
+vectors: 64
+stack.least: 4K
+stack.margin: 128
+
+[pic32mz2048efm144]
+# PIC32MZ2048EFM144 (MIPS32 microAptiv/M5150 with crypto engine, 2 MiB program flash, 512 KiB SRAM). Same memory map as PIC32MZ2048EFH144
+# (DS60001320); caches, prefetch, clocks and TLB stay at their reset state.
+base: pic32mz2048efh144
+
+[pru]
+# Generic TI PRU (PRU-ICSS, 32-bit RISC co-processor, Harvard IMEM/DMEM).
+# Reference: TI SPRUIJ2 "PRU Assembly Instruction User Guide" (April 2018).
+target: pru
+startup: pru
+boot: none
+code.origin: 0x00000000
+code.size: 64K
+data.origin: 0x00000100
+data.size: 64K
+data.load: loaded
+stack.least: 1K
+stack.margin: 64
+
+[rm48l952]
+# TI Hercules RM48L952 (little-endian ARM Cortex-R4F, 3 MiB TCM flash at 0x00000000, 256 KiB TCM SRAM at 0x08000000). Memories from the
+# maker's data sheet (SPNS177). Exception vectors lie at 0x00000000 (low vectors). Clocks, MPU, ECC, VIM and watchdog are left to the program.
+target: armv7r-arm
+startup: arm
+boot: none
+arm.vectors: origin
+arm.boot_size: no
+code.origin: 0x00000000
+code.size: 3M
+data.origin: 0x08000000
+data.size: 256K
+data.load: copy
+stack.exception: 512
+stack.least: 4K
+stack.margin: 128
+
+[rp2040]
+# RP2040 (two Cortex-M0+; the start up code runs one). Facts from the maker's data sheet.
+# The flash is on the board: give its size with --chip-set=code.size=... or in a description of your own.
+target: armv6m
+startup: cortex-m
+vtor: yes
+vectors: 32
+code.origin: 0x10000000
+code.size: unestablished
+# the six banks of SRAM seen as one block
+data.origin: 0x20000000
+data.size: 264K
+data.load: copy
+stack.least: 2K
+stack.margin: 64
+# The boot ROM copies the first 256 bytes of the flash into SRAM, checks the CRC in the last four and runs them. These words are mvc's own
+# boot block, written from the register descriptions of the data sheet. It sets the serial interface for plain reads (command 0x03, 24 bit
+# address, 32 bit frames, clock divided by 4), which every serial NOR flash knows, then enters the program behind the block:
+#   SSI at 0x18000000: SSIENR=0, BAUDR=4, CTRLR0=0x001f0300, SPI_CTRLR0 (0x180000f4)=0x03000218, CTRLR1=0, SER=1, SSIENR=1
+#   VTOR=0x10000100; the stack pointer and the entry are the first two words there
+boot: rp2040
+boot.words: 0x21004b0a 0x21046099 0x49096159 0x49096019 0x60014809 0x60592100 0x61192101 0x48076099 0x60084907 0xf380c803 0x47088808 0x18000000 0x001f0300 0x03000218 0x180000f4 0x10000100 0xe000ed08
+
+[rp2350]
+# RP2350, Arm (two Cortex-M33; the start up code runs one, in the Secure state in which the boot ROM leaves it). Facts from the maker's
+# data sheet. The flash is on the board: give its size with --chip-set=code.size=...
+target: armv8m-main
+startup: cortex-m
+vtor: yes
+vectors: 52
+code.origin: 0x10000000
+code.size: unestablished
+data.origin: 0x20000000
+data.size: 520K
+data.load: copy
+stack.least: 2K
+stack.margin: 64
+# the smallest image definition block the boot ROM accepts, within the first 4 KiB: marker, image type (executable, Arm, Secure, RP2350),
+# last item, no further block, end marker. The ROM takes the vector table at the start of the image.
+boot: rp2350
+boot.words: 0xffffded3 0x10210142 0x000001ff 0x00000000 0xab123579
+
+[rp2350-riscv]
+# RP2350, RISC-V (two Hazard3 cores, RV32IMAC and more; the start up code runs one). Facts from the maker's data sheet. The flash is on the
+# board: give its size with --chip-set=code.size=...
+target: riscv32
+riscv.isa: rv32imac
+startup: riscv
+reset: plain
+trap: direct
+trap.align: 64
+code.origin: 0x10000000
+code.size: unestablished
+data.origin: 0x20000000
+data.size: 520K
+data.load: copy
+stack.least: 2K
+stack.margin: 128
+# the boot ROM enters this processor at the lowest address of the image, where the reset code lies; the image definition block (executable,
+# RISC-V, RP2350) follows it within the first 4 KiB
+boot: rp2350
+boot.words: 0xffffded3 0x11010142 0x000001ff 0x00000000 0xab123579
+
+[rp2350-riscv-sram]
+# RP2350, RISC-V (Hazard3, SRAM-resident image). Splits the 520 KiB internal SRAM at 0x20000000 into 256 KiB code and 264 KiB data for
+# RAM-only boot or debugger loading; adjust the split with --chip-set if needed. Retains the RP2350 image definition block.
+base: rp2350-riscv
+code.origin: 0x20000000
+code.size: 256K
+data.origin: 0x20040000
+data.size: 264K
+data.load: loaded
+
+[rp2350-sram]
+# RP2350, Arm (Cortex-M33, SRAM-resident image). Splits the 520 KiB internal SRAM at 0x20000000 into 256 KiB code and 264 KiB data for
+# RAM-only boot or debugger loading; adjust the split with --chip-set if needed. Retains the RP2350 image definition block.
+base: rp2350
+code.origin: 0x20000000
+code.size: 256K
+data.origin: 0x20040000
+data.size: 264K
+data.load: loaded
+
+[rx]
+# Generic Renesas RX (RXv1 / RXv2): supply code.size and data.size with --chip-set.
+# Source: Renesas RX Family User's Manual: Software Rev. 1.20 (R01US0032EJ0120).
+# Fixed Vector Table occupies the top 48 bytes of ROM (0xFFFFFFD0..0xFFFFFFFF, reset vector at 0xFFFFFFFC).
+target: rx
+startup: rx
+code.origin: 0xFFF80000
+code.size: unestablished
+data.origin: 0x00000004
+data.size: unestablished
+data.load: copy
+stack.least: 1024
+stack.margin: 256
+
+[rx62n]
+# Renesas RX62N (RXv1): 512 KiB on-chip program ROM at 0xFFF80000..0xFFFFFFFF (Fixed Vector Table at 0xFFFFFFD0..0xFFFFFFFF,
+# reset vector at 0xFFFFFFFC); 96 KiB on-chip RAM at 0x00000000..0x00017FFF (data.origin 0x00000004 keeps address 0 null).
+# Source: Renesas RX62N Group, RX621 Group User's Manual: Hardware Rev. 1.30 (R01UH0033EJ0130), Figs. 2.8 and 4.1.
+base: rx
+code.origin: 0xFFF80000
+code.size: 512K
+data.origin: 0x00000004
+data.size: 0x17FFC
+stack.least: 2048
+stack.margin: 256
+
+[sam9x60]
+# SAM9X60 (ARM926EJ-S), a first stage image for the 64 KiB internal SRAM at 0x00300000, which the boot ROM loads from nonvolatile memory,
+# maps to address 0 and enters there. The ROM asks for the image size in the sixth exception vector and for a size below 32 KiB (data sheet
+# DS60001579, "valid bootstrap code detection"). The data half is mvc's choice. The watchdog runs after reset; the program serves or
+# disables it (once).
+target: armv5te
+startup: arm
+boot: none
+arm.vectors: origin
+arm.boot_size: yes
+code.origin: 0x00300000
+code.size: 32K
+data.origin: 0x00308000
+data.size: 32K
+data.load: copy
+stack.exception: 256
+stack.least: 2K
+stack.margin: 128
+
+[sama5d27]
+# SAMA5D27 (Cortex-A5), an image for the first 128 KiB of internal SRAM at 0x00200000 (maker's device pack SAMA5D2_DFP), placed there by a
+# debugger or a loader and entered at its entry. The vectors are named in VBAR. The split in two halves is mvc's choice. What the boot ROM
+# of this chip asks of an image it loads itself was not established. The watchdog runs after reset.
+target: armv7a-arm
+startup: arm
+boot: none
+arm.vectors: vbar
+arm.boot_size: no
+code.origin: 0x00200000
+code.size: 64K
+data.origin: 0x00210000
+data.size: 64K
+data.load: copy
+stack.exception: 512
+stack.least: 4K
+stack.margin: 128
+
+[samd21g18a]
+# ATSAMD21G18A (Cortex-M0+). Facts established from the maker's device description pack (SAMD21).
+# A boot loader of a board takes the start of the flash: give code.origin and code.size for such a board.
+target: armv6m
+startup: cortex-m
+boot: none
+vtor: yes
+vectors: 28
+code.origin: 0
+code.size: 256K
+data.origin: 0x20000000
+data.size: 32K
+data.load: copy
+stack.least: 1K
+stack.margin: 64
+
+[samd51j19a]
+# ATSAMD51J19A (Cortex-M4F). Facts established from the maker's device description pack (SAMD51).
+# A boot loader of a board takes the start of the flash: give code.origin and code.size for such a board.
+target: armv7em
+startup: cortex-m
+boot: none
+vtor: yes
+vectors: 136
+code.origin: 0
+code.size: 512K
+data.origin: 0x20000000
+data.size: 192K
+data.load: copy
+stack.least: 2K
+stack.margin: 64
+
+[sh4]
+# Generic Renesas SuperH (SH-4): supply code.size and data.size with --chip-set.
+# Source: Renesas SH-4 Software Manual Rev. 6.00 (REJ09B0318-0600).
+# Reset PC is 0xA0000000 (Area 0 P2 uncached boot ROM); Area 3 P1 SDRAM at 0x8C000000.
+target: sh4
+startup: sh4
+code.origin: 0xA0000000
+code.size: unestablished
+data.origin: 0x8C000000
+data.size: unestablished
+data.load: copy
+stack.least: 1024
+stack.margin: 256
+
+[sh7750]
+# Renesas SH7750 (SH-4): 2 MiB Area 0 P2 boot ROM at hardware reset vector 0xA0000000;
+# 16 MiB Area 3 P1 SDRAM at 0x8C000000.
+# Source: Renesas SH-4 Software Manual Rev. 6.00 (REJ09B0318-0600) and SH7750 memory map.
+base: sh4
+code.origin: 0xA0000000
+code.size: 2M
+data.origin: 0x8C000000
+data.size: 16M
+stack.least: 4096
+stack.margin: 512
+
+[stm32f030r8]
+# STM32F030R8 (Cortex-M0). Memories and interrupt count from the maker's device headers (cmsis-device-f0) and pin data.
+target: armv6m
+startup: cortex-m
+boot: none
+# the flash is also seen at 0 when the chip starts from it, which is where this core reads its vector table
+vtor: no
+vectors: 29
+code.origin: 0x08000000
+code.size: 64K
+data.origin: 0x20000000
+data.size: 8K
+data.load: copy
+stack.least: 512
+stack.margin: 64
+
+[stm32f103c8]
+# STM32F103C8 (Cortex-M3). Memories and interrupt count from the maker's device headers (cmsis-device-f1) and pin data.
+target: armv7m
+startup: cortex-m
+boot: none
+vtor: yes
+vectors: 43
+code.origin: 0x08000000
+code.size: 64K
+data.origin: 0x20000000
+data.size: 20K
+data.load: copy
+stack.least: 1K
+stack.margin: 64
+
+[stm32f407vg]
+# STM32F407VG (Cortex-M4F). Memories and interrupt count from the maker's device headers (cmsis-device-f4) and pin data.
+# The data memory used is the 128 KiB of contiguous SRAM; the 64 KiB core coupled memory at 0x10000000 is left to the program.
+target: armv7em
+startup: cortex-m
+boot: none
+vtor: yes
+vectors: 82
+code.origin: 0x08000000
+code.size: 1M
+data.origin: 0x20000000
+data.size: 128K
+data.load: copy
+stack.least: 1K
+stack.margin: 64
+
+[stm32f411ce]
+# STM32F411CE (Cortex-M4F). Memories and interrupt count from the maker's data sheet (DS10314) and CMSIS device header (cmsis-device-f4).
+target: armv7em
+startup: cortex-m
+boot: none
+vtor: yes
+vectors: 86
+code.origin: 0x08000000
+code.size: 512K
+data.origin: 0x20000000
+data.size: 128K
+data.load: copy
+stack.least: 1K
+stack.margin: 64
+
+[stm32f746ng]
+# STM32F746NG (Cortex-M7). Memories and interrupt count from the maker's data sheet (DS10916) and CMSIS device header (cmsis-device-f7).
+# The 320 KiB of data memory cover the contiguous DTCM (64 KiB), SRAM1 (240 KiB) and SRAM2 (16 KiB) at 0x20000000..0x2004ffff.
+# Caches and clocks are as after reset.
+target: armv7em
+startup: cortex-m
+boot: none
+vtor: yes
+vectors: 98
+code.origin: 0x08000000
+code.size: 1M
+data.origin: 0x20000000
+data.size: 320K
+data.load: copy
+stack.least: 2K
+stack.margin: 64
+
+[stm32g071rb]
+# STM32G071RB (Cortex-M0+). Memories and interrupt count from the maker's device headers (cmsis-device-g0) and pin data.
+# 32 KiB of data memory are used, the size with the parity check on.
+target: armv6m
+startup: cortex-m
+boot: none
+vtor: yes
+vectors: 31
+code.origin: 0x08000000
+code.size: 128K
+data.origin: 0x20000000
+data.size: 32K
+data.load: copy
+stack.least: 1K
+stack.margin: 64
+
+[stm32g431cb]
+# STM32G431CB (Cortex-M4F). Memories and interrupt count from the maker's data sheet (DS12589) and CMSIS device header (cmsis-device-g4).
+# The 32 KiB of data memory cover SRAM1 (16 KiB), SRAM2 (6 KiB) and CCM SRAM (10 KiB) contiguous at 0x20000000..0x20007fff.
+target: armv7em
+startup: cortex-m
+boot: none
+vtor: yes
+vectors: 102
+code.origin: 0x08000000
+code.size: 128K
+data.origin: 0x20000000
+data.size: 32K
+data.load: copy
+stack.least: 1K
+stack.margin: 64
+
+[stm32h743zi]
+# STM32H743ZI (Cortex-M7). Memories and interrupt count from the maker's device headers (cmsis-device-h7) and pin data.
+# The data memory used is the 128 KiB of data tightly coupled memory; the AXI memory at 0x24000000 and the others are left to the program.
+# Caches and clocks are as after reset.
+target: armv7em
+startup: cortex-m
+boot: none
+vtor: yes
+vectors: 150
+code.origin: 0x08000000
+code.size: 2M
+data.origin: 0x20000000
+data.size: 128K
+data.load: copy
+stack.least: 2K
+stack.margin: 64
+
+[stm32l053r8]
+# STM32L053R8 (Cortex-M0+). Memories and interrupt count from the maker's data sheet (DS10184) and CMSIS device header (cmsis-device-l0).
+target: armv6m
+startup: cortex-m
+boot: none
+vtor: yes
+vectors: 32
+code.origin: 0x08000000
+code.size: 64K
+data.origin: 0x20000000
+data.size: 8K
+data.load: copy
+stack.least: 512
+stack.margin: 64
+
+[stm32l476rg]
+# STM32L476RG (Cortex-M4F). Memories and interrupt count from the maker's device headers (cmsis-device-l4) and pin data.
+# The data memory used is SRAM1 (96 KiB); the 32 KiB of SRAM2 at 0x10000000 are left to the program.
+target: armv7em
+startup: cortex-m
+boot: none
+vtor: yes
+vectors: 82
+code.origin: 0x08000000
+code.size: 1M
+data.origin: 0x20000000
+data.size: 96K
+data.load: copy
+stack.least: 1K
+stack.margin: 64
+
+[stm32u575zi]
+# STM32U575ZI (Cortex-M33). Memories and interrupt count from the maker's data sheet (DS13737), reference manual (RM0456) and CMSIS device
+# header (cmsis-device-u5). The 768 KiB of data memory cover contiguous SRAM1 (192 KiB), SRAM2 (64 KiB) and SRAM3 (512 KiB) at
+# 0x20000000..0x200bffff; SRAM4 (16 KiB at 0x28000000) and backup SRAM (2 KiB) are left to the program. Caches and TrustZone stay as after reset.
+target: armv8m-main
+startup: cortex-m
+boot: none
+vtor: yes
+vectors: 125
+code.origin: 0x08000000
+code.size: 2M
+data.origin: 0x20000000
+data.size: 768K
+data.load: copy
+stack.least: 2K
+stack.margin: 64
+
+[stm8]
+# Any STM8 with its program memory at 0x8000 and the table of 32 vectors there (programming manual PM0044). The memories belong to the part
+# and are given with --chip-set: code.size, and data.size, the end of RAM less 0x20. A part whose stack pointer stays in a part of RAM also
+# needs stack.region (see its data sheet). The clock and the watchdogs are left as reset leaves them.
+target: stm8
+startup: stm8
+boot: none
+code.origin: 0x8000
+data.origin: 0x0020
+data.load: copy
+vectors: 30
+stack.least: 128
+stack.margin: 64
+
+[stm8s003f3]
+# STMicroelectronics STM8S003F3 and STM8S003K3 (data sheet DS7147 Rev 10, memory map and interrupt vector mapping): 8 KiB of flash from
+# 0x8000, 1 KiB of RAM from address 0, of which mvc keeps the first 32 bytes for itself, and the vectors of reset, trap and the interrupts
+# 0 to 29, of which several are reserved. The top 512 bytes of RAM are where the stack pointer stays (the memory map names 513 bytes of
+# stack at the end of RAM; the programming manual says the pointer wraps round below its lower limit), so the variables end below 0x200.
+# The clock and the watchdogs are left as reset leaves them; option bytes are not written.
+target: stm8
+startup: stm8
+boot: none
+code.origin: 0x8000
+code.size: 8K
+data.origin: 0x0020
+data.size: 0x03e0
+data.load: copy
+vectors: 30
+stack.region: 512
+stack.least: 256
+stack.margin: 64
+
+[tc275]
+# Infineon AURIX TC275 (TriCore TC1.6P / TC1.6E): 4 MiB cached PFLASH0 at 0x80000000..0x803FFFFF
+# (uncached mirror at 0xA0000000); 112 KiB CPU0 DSPR at 0x70000000..0x7001BFFF (first 4 KiB reserved for 64 CSAs).
+# Source: Infineon TriCore TC1.6.2 Core Architecture Manual Vol. 2 V1.2.2 and AURIX TC275 memory map.
+base: tricore
+code.origin: 0x80000000
+code.size: 4M
+data.origin: 0x70000000
+data.size: 112K
+vectors: 64
+stack.least: 2048
+stack.margin: 256
+
+[tms320f28379d]
+# TI TMS320F28379D (C2000 Delfino, CPU1): Flash Bank 0 (512 KiB = 256K x 16-bit words at word 0x080000 = ELF byte 0x100000);
+# Local Shared RAM LS0..LS5 (24 KiB = 12K x 16-bit words at word 0x008000 = ELF byte 0x10000, within 16-bit SP low 64K words).
+# Source: Texas Instruments TMS320C28x CPU and Instruction Set Reference Guide (SPRU430F) and TMS320F2837xD memory map.
+base: c2000
+code.origin: 0x100000
+code.size: 512K
+data.origin: 0x10000
+data.size: 24K
+vectors: 31
+stack.least: 2048
+stack.margin: 256
+
+[tricore]
+# Generic Infineon TriCore (TC1.6.x / AURIX): supply code.size and data.size with --chip-set.
+# Source: Infineon TriCore TC1.6.2 Core Architecture Manual - Instruction Set, Volume 2, V1.2.2 (2020-01-15).
+# Reset entry mvc_reset sits at code.origin; .traps (BTV, 256-byte aligned) and .vectors (BIV, 8192-byte aligned) follow .text.
+# Data RAM begins with a 4096-byte (64 x 64-byte) Context Save Area pool (.csa, 64-byte aligned).
+target: tricore
+startup: tricore
+code.origin: 0x80000000
+code.size: unestablished
+data.origin: 0x70000000
+data.size: unestablished
+data.load: copy
+vectors: 64
+stack.least: 1024
+stack.margin: 256
+

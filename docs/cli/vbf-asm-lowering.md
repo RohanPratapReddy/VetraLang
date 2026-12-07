@@ -18,8 +18,8 @@ compl --emit-vbf app.vbf app.vtra -o app_host
 vtra_lower emit-asm app.vbf --target=x86_64 -o app.s
 vtra_lower emit-asm app.vbf --target=arm64 -o app_arm64.s
 vtra_lower emit-asm app.vbf --target=armv7em -o app_m7.s
-vtra_lower emit-asm app.vbf --chip=vetra/vdk/tools/vetrac/mvc/library/chips/imxrt1062.chip -o app_imxrt.s
-vtra_lower emit-asm app.vbf --chip=vetra/vdk/tools/vetrac/mvc/library/chips/atmega328p.chip -o app_avr.s
+vtra_lower emit-asm app.vbf --chip=imxrt1062 -o app_imxrt.s
+vtra_lower emit-asm app.vbf --chip=atmega328p -o app_avr.s
 ```
 
 ### 2. From Systems Vetra (`mvc`)
