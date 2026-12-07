@@ -44,7 +44,7 @@ vtra_lower emit-asm driver.vbf --target=riscv32 -o driver.s
 
 ---
 
-## Building `vtra_lower`
-```sh
-sh vetra/vdk/tools/vetrac/translational/_from/build_lowering.sh ./bin/vtra_lower ./bin/compl
-```
+## Architecture Location
+- Table-driven VBF → Assembly lowering: `vetra/vdk/tools/vetrac/translational/_to/vbf_asm/`
+- CLI entrypoint (`vtra_lower emit-asm`): `vetra/vdk/tools/vetrac/translational/_from/command/program.vtra`
+- `mvc --emit-vbf` container emitter: `vetra/vdk/tools/vetrac/mvc/output/vbf.vtra`
