@@ -1,0 +1,58 @@
+# [$sync]: [$all]
+$lang: 6;
+# ============================================================================
+# spawn_windows: Windows subprocess spawner for vetra-installer (x86_64 & ARM64)
+# Self-contained; formats argv into a CreateProcessA command line and invokes syscall 500.
+# Injected via `compl --with=.../platform/spawn_windows.vtra`.
+# ============================================================================
+
+$fn: in_win_len(ptr s) -> int64 {
+    $if (s as int64 == 0) { $ret 0; }
+    $var: int64 n <- 0;
+    $while (load_u8(s + n) != 0) { n <- n + 1; }
+    $ret n;
+}
+
+$fn: in_win_needs_quote(ptr s) -> bool {
+    $var: int64 n <- in_win_len(s);
+    $if (n == 0) { $ret true; }
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 c <- load_u8(s + i) as int64;
+        $if (c == 32 || c == 9 || c == 34) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: in_spawn_os(ptr bin, ptr argv, ptr envp, ptr cwd, ptr log_path) -> int64 {
+    $var: int64 cap <- 32768;
+    $var: ptr buf <- $sys_mmap(cap) as ptr;
+    $var: int64 pos <- 0;
+    $var: int64 idx <- 0;
+    $loop {
+        $var: ptr arg <- load_i64(argv + idx * 8) as ptr;
+        $if (arg as int64 == 0) { $break; }
+        $var: int64 alen <- in_win_len(arg);
+        $if (pos + alen * 2 + 8 >= cap) { $break; }
+        $if (idx > 0) { store_u8(buf + pos, 32); pos <- pos + 1; }
+        $var: bool q <- in_win_needs_quote(arg);
+        $if (q) { store_u8(buf + pos, 34); pos <- pos + 1; }
+        $var: int64 j <- 0;
+        $while (j < alen) {
+            $var: int64 ch <- load_u8(arg + j) as int64;
+            $if (ch == 34) { store_u8(buf + pos, 92); pos <- pos + 1; }
+            store_u8(buf + pos, ch as uint8);
+            pos <- pos + 1;
+            j <- j + 1;
+        }
+        $if (q) { store_u8(buf + pos, 34); pos <- pos + 1; }
+        idx <- idx + 1;
+    }
+    store_u8(buf + pos, 0);
+    $var: int64 rc <- $sys_call(500, bin, buf, cwd, log_path);
+    $sys_call(11, buf, cap);
+    $ret rc;
+}
+
+$export: $all;

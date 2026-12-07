@@ -37,15 +37,15 @@ $fn: ob_pin(ptr cx, int64 n) -> void {
 # the OpenBSD number of the call with the x86-64 Linux number n, -1 for a call that has no translation
 $fn: ob_number(int64 n) -> int64 {
     $match (n) {
-        0 => { $ret 3; } 1 => { $ret 4; } 2 => { $ret 5; } 3 => { $ret 6; } 8 => { $ret 166; } 9 => { $ret 49; } 10 => { $ret 74; }
+        0 => { $ret 3; } 1 => { $ret 4; } 2 => { $ret 5; } 3 => { $ret 6; } 5 => { $ret 53; } 8 => { $ret 166; } 9 => { $ret 49; } 10 => { $ret 74; }
         11 => { $ret 73; } 17 => { $ret 169; } 18 => { $ret 170; } 21 => { $ret 33; } 22 => { $ret 101; } 24 => { $ret 298; }
         32 => { $ret 41; } 33 => { $ret 90; } 35 => { $ret 91; } 39 => { $ret 20; } 41 => { $ret 97; } 42 => { $ret 98; }
         43 => { $ret 30; } 48 => { $ret 134; } 49 => { $ret 104; } 50 => { $ret 106; } 57 => { $ret 2; } 59 => { $ret 59; }
         60 => { $ret 1; } 61 => { $ret 11; } 62 => { $ret 122; } 74 => { $ret 95; }
-        75 => { $ret 95; } 77 => { $ret 168; } 80 => { $ret 12; } 82 => { $ret 128; } 83 => { $ret 136; } 84 => { $ret 137; }
-        87 => { $ret 10; } 89 => { $ret 58; } 90 => { $ret 15; } 91 => { $ret 124; } 95 => { $ret 60; } 102 => { $ret 24; }
-        104 => { $ret 47; } 107 => { $ret 25; } 108 => { $ret 43; } 110 => { $ret 39; } 186 => { $ret 299; } 228 => { $ret 87; }
-        231 => { $ret 1; } 257 => { $ret 321; } 293 => { $ret 101; } 318 => { $ret 7; }
+        75 => { $ret 95; } 77 => { $ret 168; } 79 => { $ret 304; } 80 => { $ret 12; } 82 => { $ret 128; } 83 => { $ret 136; } 84 => { $ret 137; }
+        87 => { $ret 10; } 88 => { $ret 57; } 89 => { $ret 58; } 90 => { $ret 15; } 91 => { $ret 124; } 95 => { $ret 60; } 102 => { $ret 24; }
+        104 => { $ret 47; } 107 => { $ret 25; } 108 => { $ret 43; } 110 => { $ret 39; } 186 => { $ret 299; } 217 => { $ret 99; } 228 => { $ret 87; }
+        231 => { $ret 1; } 257 => { $ret 321; } 262 => { $ret 42; } 293 => { $ret 101; } 318 => { $ret 7; }
         _ => { }
     }
     $ret 0 - 1;
@@ -95,6 +95,58 @@ $fn: ob_map_flags(ptr cx) -> int64 {
 # the call with the Linux number nr, its arguments in rdi, rsi, rdx, r10, r8, r9; the result is in rax, a failure as the negative Linux
 # error number
 $fn: ob_call(ptr cx, int64 nr, int64 pos) -> void {
+    # time(tloc): clock_gettime(CLOCK_REALTIME=0, &ts)
+    $if (nr == 201) {
+        eb(cx, 0x57);
+        ebytes4(cx, 0x48, 0x83, 0xEC, 0x10);
+        ebytes2(cx, 0x31, 0xFF);
+        ebytes3(cx, 0x48, 0x89, 0xE6);
+        ob_syscall(cx, 87);
+        ebytes4(cx, 0x48, 0x8B, 0x04, 0x24);
+        ebytes4(cx, 0x48, 0x83, 0xC4, 0x10);
+        eb(cx, 0x59);
+        ebytes3(cx, 0x48, 0x85, 0xC9);
+        ebytes2(cx, 0x74, 0x03);
+        ebytes3(cx, 0x48, 0x89, 0x01);
+        $ret;
+    }
+    # fstat(5) and newfstatat(262): call into 256-byte stack buf, then translate OpenBSD struct stat
+    $if (nr == 5 || nr == 262) {
+        $if (nr == 5) { eb(cx, 0x56); } $else { eb(cx, 0x52); }
+        ebytes3(cx, 0x48, 0x81, 0xEC); e32(cx, 256);
+        $if (nr == 5) {
+            ebytes3(cx, 0x48, 0x89, 0xE6);
+            ob_syscall(cx, 53);
+        } $else {
+            ebytes3(cx, 0x48, 0x89, 0xE2);
+            # OpenBSD AT_SYMLINK_NOFOLLOW is 0x02
+            ebytes3(cx, 0x41, 0xF7, 0xC2); e32(cx, 0x100);
+            ebytes2(cx, 0x74, 0x06);
+            ebytes2(cx, 0x41, 0xBA); e32(cx, 0x02);
+            ob_syscall(cx, 42);
+        }
+        ebytes2(cx, 0x0F, 0x82); $var: int64 ostat_err <- x_pos(cx); e32(cx, 0);
+        ebytes4(cx, 0x48, 0x8B, 0x8C, 0x24); e32(cx, 256);
+        bsd_x_stat_copy(cx, 2);
+        ebytes3(cx, 0x48, 0x81, 0xC4); e32(cx, 264);
+        eb(cx, 0xE9); $var: int64 ostat_done <- x_pos(cx); e32(cx, 0);
+        patch32(cx, ostat_err, x_pos(cx) - (ostat_err + 4));
+        ebytes4(cx, 0x48, 0x8D, 0xA4, 0x24); e32(cx, 264);
+        eb(cx, 0xE8);
+        e32(cx, rd(rd(cx, X_TRAP) as ptr, FB_RET_SLOT) - (x_pos(cx) + 4));
+        patch32(cx, ostat_done, x_pos(cx) - (ostat_done + 4));
+        $ret;
+    }
+    # getdents64(217): OpenBSD getdents(99) + shift d_name by 5 (u8 namlen at +19)
+    $if (nr == 217) {
+        eb(cx, 0x56);
+        ob_syscall(cx, 99);
+        eb(cx, 0x5E);
+        eb(cx, 0xE8);
+        e32(cx, rd(rd(cx, X_TRAP) as ptr, FB_RET_SLOT) - (x_pos(cx) + 4));
+        bsd_x_dirent_shift5(cx, false);
+        $ret;
+    }
     $var: int64 n <- ob_number(nr);
     $if (n < 0) { diag_emit(cx, E_UNSUPPORTED, pos, "this system call on x86_64-openbsd (its structures or values differ and no translation is written)"); $ret; }
     $var: int64 bad <- 0 - 1;

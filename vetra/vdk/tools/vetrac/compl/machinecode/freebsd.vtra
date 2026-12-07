@@ -35,15 +35,15 @@ $fn: bsd_errno(ptr cx, int64 n) -> int64 { $if (target_nbsd(cx)) { $ret nb_errno
 # entries, sockets, signal actions and numbers, events), or none is written
 $fn: fb_number(int64 n) -> int64 {
     $match (n) {
-        0 => { $ret 3; } 1 => { $ret 4; } 2 => { $ret 5; } 3 => { $ret 6; } 8 => { $ret 478; } 9 => { $ret 477; } 10 => { $ret 74; }
+        0 => { $ret 3; } 1 => { $ret 4; } 2 => { $ret 5; } 3 => { $ret 6; } 5 => { $ret 551; } 8 => { $ret 478; } 9 => { $ret 477; } 10 => { $ret 74; }
         11 => { $ret 73; } 17 => { $ret 475; } 18 => { $ret 476; } 21 => { $ret 33; } 22 => { $ret 542; } 24 => { $ret 331; }
         32 => { $ret 41; } 33 => { $ret 90; } 35 => { $ret 240; } 39 => { $ret 20; } 41 => { $ret 97; } 42 => { $ret 98; }
         43 => { $ret 30; } 48 => { $ret 134; } 49 => { $ret 104; } 50 => { $ret 106; } 57 => { $ret 2; } 59 => { $ret 59; }
         60 => { $ret 1; } 61 => { $ret 7; } 62 => { $ret 37; } 74 => { $ret 95; }
-        75 => { $ret 550; } 77 => { $ret 480; } 80 => { $ret 12; } 82 => { $ret 128; } 83 => { $ret 136; } 84 => { $ret 137; }
-        87 => { $ret 10; } 89 => { $ret 58; } 90 => { $ret 15; } 91 => { $ret 124; } 95 => { $ret 60; } 102 => { $ret 24; }
-        104 => { $ret 47; } 107 => { $ret 25; } 108 => { $ret 43; } 110 => { $ret 39; } 228 => { $ret 232; } 231 => { $ret 1; }
-        257 => { $ret 499; } 318 => { $ret 563; }
+        75 => { $ret 550; } 77 => { $ret 480; } 79 => { $ret 326; } 80 => { $ret 12; } 82 => { $ret 128; } 83 => { $ret 136; } 84 => { $ret 137; }
+        87 => { $ret 10; } 88 => { $ret 57; } 89 => { $ret 58; } 90 => { $ret 15; } 91 => { $ret 124; } 95 => { $ret 60; } 102 => { $ret 24; }
+        104 => { $ret 47; } 107 => { $ret 25; } 108 => { $ret 43; } 110 => { $ret 39; } 217 => { $ret 554; } 228 => { $ret 232; } 231 => { $ret 1; }
+        257 => { $ret 499; } 262 => { $ret 552; } 318 => { $ret 563; }
         _ => { }
     }
     $ret 0 - 1;
@@ -214,6 +214,88 @@ $fn: bsd_x_kill_sig(ptr cx) -> int64 {
     eb(cx, 0xE9); $var: int64 bad <- x_pos(cx); e32(cx, 0);
     $ret bad;
 }
+# Shared x86-64 BSD helpers for time(201), stat(5/262), and getdents64(217).
+# Converts native BSD struct stat at [rsp] into Linux x86-64 struct stat at [rcx]:
+#   kind: 0 = FreeBSD 14, 1 = NetBSD 10, 2 = OpenBSD
+$fn: bsd_x_stat_copy(ptr cx, int64 kind) -> void {
+    # zero first 64 bytes of dst [rcx]: xor eax, eax; mov [rcx+0..56], rax
+    ebytes2(cx, 0x31, 0xC0);
+    $var: int64 z <- 0;
+    $while (z < 64) { ebytes3(cx, 0x48, 0x89, 0x41); eb(cx, z); z <- z + 8; }
+    $if (kind == 0) {
+        # FreeBSD 14: dev@0(u64), ino@8(u64), nlink@16(u64), mode@24(u16), uid@28(u32), gid@32(u32), size@96(i64)
+        ebytes4(cx, 0x48, 0x8B, 0x04, 0x24); ebytes3(cx, 0x48, 0x89, 0x01);
+        ebytes4(cx, 0x48, 0x8B, 0x44, 0x24); eb(cx, 8); ebytes4(cx, 0x48, 0x89, 0x41, 8);
+        ebytes4(cx, 0x48, 0x8B, 0x44, 0x24); eb(cx, 16); ebytes4(cx, 0x48, 0x89, 0x41, 16);
+        ebytes4(cx, 0x0F, 0xB7, 0x44, 0x24); eb(cx, 24); ebytes3(cx, 0x89, 0x41, 24);
+        ebytes4(cx, 0x8B, 0x44, 0x24, 28); ebytes3(cx, 0x89, 0x41, 28);
+        ebytes4(cx, 0x8B, 0x44, 0x24, 32); ebytes3(cx, 0x89, 0x41, 32);
+        ebytes4(cx, 0x48, 0x8B, 0x44, 0x24); eb(cx, 96); ebytes4(cx, 0x48, 0x89, 0x41, 48);
+    } $else $if (kind == 1) {
+        # NetBSD 10: dev@0(u64), mode@8(u32), ino@16(u64), nlink@24(u32), uid@28(u32), gid@32(u32), size@96(i64)
+        ebytes4(cx, 0x48, 0x8B, 0x04, 0x24); ebytes3(cx, 0x48, 0x89, 0x01);
+        ebytes4(cx, 0x48, 0x8B, 0x44, 0x24); eb(cx, 16); ebytes4(cx, 0x48, 0x89, 0x41, 8);
+        ebytes4(cx, 0x8B, 0x44, 0x24, 24); ebytes4(cx, 0x48, 0x89, 0x41, 16);
+        ebytes4(cx, 0x8B, 0x44, 0x24, 8); ebytes3(cx, 0x89, 0x41, 24);
+        ebytes4(cx, 0x8B, 0x44, 0x24, 28); ebytes3(cx, 0x89, 0x41, 28);
+        ebytes4(cx, 0x8B, 0x44, 0x24, 32); ebytes3(cx, 0x89, 0x41, 32);
+        ebytes4(cx, 0x48, 0x8B, 0x44, 0x24); eb(cx, 96); ebytes4(cx, 0x48, 0x89, 0x41, 48);
+    } $else {
+        # OpenBSD: mode@0(u32), dev@4(u32), ino@8(u64), nlink@16(u32), uid@20(u32), gid@24(u32), size@80(i64)
+        ebytes4(cx, 0x8B, 0x44, 0x24, 4); ebytes3(cx, 0x48, 0x89, 0x01);
+        ebytes4(cx, 0x48, 0x8B, 0x44, 0x24); eb(cx, 8); ebytes4(cx, 0x48, 0x89, 0x41, 8);
+        ebytes4(cx, 0x8B, 0x44, 0x24, 16); ebytes4(cx, 0x48, 0x89, 0x41, 16);
+        ebytes3(cx, 0x8B, 0x04, 0x24); ebytes3(cx, 0x89, 0x41, 24);
+        ebytes4(cx, 0x8B, 0x44, 0x24, 20); ebytes3(cx, 0x89, 0x41, 28);
+        ebytes4(cx, 0x8B, 0x44, 0x24, 24); ebytes3(cx, 0x89, 0x41, 32);
+        ebytes4(cx, 0x48, 0x8B, 0x44, 0x24); eb(cx, 80); ebytes4(cx, 0x48, 0x89, 0x41, 48);
+    }
+    # return 0
+    ebytes2(cx, 0x31, 0xC0);
+}
+
+# In-place dirent conversion for FreeBSD 14 (u16_namlen=1) and OpenBSD (u16_namlen=0):
+# Both already have d_ino@0, d_off@8, d_reclen@16, d_type@18; only d_name moves from +24 to +19.
+# Input: rsi = buf, rax = nbytes (must be > 0). Preserves rax. Clobbers rcx, rdx, r8, r9, r10, r11.
+$fn: bsd_x_dirent_shift5(ptr cx, bool u16_namlen) -> void {
+    # test rax, rax; jle done
+    ebytes3(cx, 0x48, 0x85, 0xC0);
+    ebytes2(cx, 0x0F, 0x8E); $var: int64 done1 <- x_pos(cx); e32(cx, 0);
+    # xor r8d, r8d (off = 0)
+    ebytes3(cx, 0x45, 0x31, 0xC0);
+    $var: int64 outer <- x_pos(cx);
+    # cmp r8, rax; jge done
+    ebytes3(cx, 0x49, 0x39, 0xC0);
+    ebytes2(cx, 0x0F, 0x8D); $var: int64 done2 <- x_pos(cx); e32(cx, 0);
+    # lea r9, [rsi + r8]
+    ebytes4(cx, 0x4E, 0x8D, 0x0C, 0x06);
+    # movzx r10d, word [r9 + 16] (d_reclen)
+    ebytes4(cx, 0x45, 0x0F, 0xB7, 0x51); eb(cx, 16);
+    # test r10d, r10d; jz done
+    ebytes3(cx, 0x45, 0x85, 0xD2);
+    ebytes2(cx, 0x0F, 0x84); $var: int64 done3 <- x_pos(cx); e32(cx, 0);
+    # load namlen into r11d
+    $if (u16_namlen) { ebytes4(cx, 0x45, 0x0F, 0xB7, 0x59); eb(cx, 20); }
+    $else { ebytes4(cx, 0x45, 0x0F, 0xB6, 0x59); eb(cx, 19); }
+    # xor ecx, ecx
+    ebytes2(cx, 0x31, 0xC9);
+    $var: int64 inner <- x_pos(cx);
+    # cmp rcx, r11; jg end_inner (copies namlen + 1 bytes including NUL)
+    ebytes3(cx, 0x4C, 0x39, 0xD9);
+    ebytes2(cx, 0x7F, 0x0F);
+    # mov dl, [r9 + rcx + 24]; mov [r9 + rcx + 19], dl; inc rcx; jmp inner
+    ebytes4(cx, 0x41, 0x8A, 0x54, 0x09); eb(cx, 24);
+    ebytes4(cx, 0x41, 0x88, 0x54, 0x09); eb(cx, 19);
+    ebytes3(cx, 0x48, 0xFF, 0xC1);
+    eb(cx, 0xEB); eb(cx, (inner - (x_pos(cx) + 1)) & 255);
+    # add r8, r10; jmp outer
+    ebytes3(cx, 0x4D, 0x01, 0xD0);
+    eb(cx, 0xE9); e32(cx, outer - (x_pos(cx) + 4));
+    patch32(cx, done1, x_pos(cx) - (done1 + 4));
+    patch32(cx, done2, x_pos(cx) - (done2 + 4));
+    patch32(cx, done3, x_pos(cx) - (done3 + 4));
+}
+
 # the call with the Linux number nr, its arguments already in rdi, rsi, rdx, r10, r8, r9 (FreeBSD takes them in the same registers); the
 # result is in rax, a failure as the negative Linux error number
 $fn: fb_call(ptr cx, int64 nr, int64 pos) -> void {
@@ -225,6 +307,84 @@ $fn: fb_call(ptr cx, int64 nr, int64 pos) -> void {
         ebytes2(cx, 0x0F, 0x05);
         ebytes4(cx, 0x48, 0x8B, 0x04, 0x24);
         ebytes4(cx, 0x48, 0x83, 0xC4, 0x10);
+        $ret;
+    }
+    # time(tloc): clock_gettime(CLOCK_REALTIME=0, &ts)
+    $if (nr == 201) {
+        eb(cx, 0x57);
+        ebytes4(cx, 0x48, 0x83, 0xEC, 0x10);
+        ebytes2(cx, 0x31, 0xFF);
+        ebytes3(cx, 0x48, 0x89, 0xE6);
+        eb(cx, 0xB8); e32(cx, 232);
+        ebytes2(cx, 0x0F, 0x05);
+        ebytes4(cx, 0x48, 0x8B, 0x04, 0x24);
+        ebytes4(cx, 0x48, 0x83, 0xC4, 0x10);
+        eb(cx, 0x59);
+        ebytes3(cx, 0x48, 0x85, 0xC9);
+        ebytes2(cx, 0x74, 0x03);
+        ebytes3(cx, 0x48, 0x89, 0x01);
+        $ret;
+    }
+    # fstat(5) and newfstatat(262): call into 256-byte stack buf, then translate struct stat
+    $if (nr == 5 || nr == 262) {
+        $if (nr == 5) { eb(cx, 0x56); } $else { eb(cx, 0x52); }
+        ebytes3(cx, 0x48, 0x81, 0xEC); e32(cx, 256);
+        $if (nr == 5) {
+            ebytes3(cx, 0x48, 0x89, 0xE6);
+            eb(cx, 0xB8); e32(cx, 551);
+        } $else {
+            ebytes3(cx, 0x48, 0x89, 0xE2);
+            # translate AT_SYMLINK_NOFOLLOW: 0x100 -> 0x200
+            ebytes3(cx, 0x41, 0xF7, 0xC2); e32(cx, 0x100);
+            ebytes2(cx, 0x74, 0x06);
+            ebytes2(cx, 0x41, 0xBA); e32(cx, 0x200);
+            eb(cx, 0xB8); e32(cx, 552);
+        }
+        ebytes2(cx, 0x0F, 0x05);
+        ebytes2(cx, 0x0F, 0x82); $var: int64 fstat_err <- x_pos(cx); e32(cx, 0);
+        # mov rcx, [rsp + 256]
+        ebytes4(cx, 0x48, 0x8B, 0x8C, 0x24); e32(cx, 256);
+        bsd_x_stat_copy(cx, 0);
+        ebytes3(cx, 0x48, 0x81, 0xC4); e32(cx, 264);
+        eb(cx, 0xE9); $var: int64 fstat_done <- x_pos(cx); e32(cx, 0);
+        patch32(cx, fstat_err, x_pos(cx) - (fstat_err + 4));
+        # restore stack without clobbering CF: lea rsp, [rsp + 264]
+        ebytes4(cx, 0x48, 0x8D, 0xA4, 0x24); e32(cx, 264);
+        eb(cx, 0xE8);
+        e32(cx, rd(rd(cx, X_TRAP) as ptr, FB_RET_SLOT) - (x_pos(cx) + 4));
+        patch32(cx, fstat_done, x_pos(cx) - (fstat_done + 4));
+        $ret;
+    }
+    # getdents64(217): FreeBSD getdirentries(fd, buf, nbytes, &basep) + shift d_name by 5
+    $if (nr == 217) {
+        eb(cx, 0x56);
+        ebytes4(cx, 0x48, 0x83, 0xEC, 0x10);
+        ebytes4(cx, 0x48, 0xC7, 0x04, 0x24); e32(cx, 0);
+        ebytes3(cx, 0x49, 0x89, 0xE2);
+        eb(cx, 0xB8); e32(cx, 554);
+        ebytes2(cx, 0x0F, 0x05);
+        ebytes4(cx, 0x48, 0x8D, 0x64, 0x24); eb(cx, 16);
+        eb(cx, 0x5E);
+        eb(cx, 0xE8);
+        e32(cx, rd(rd(cx, X_TRAP) as ptr, FB_RET_SLOT) - (x_pos(cx) + 4));
+        bsd_x_dirent_shift5(cx, true);
+        $ret;
+    }
+    # getcwd(79): FreeBSD __getcwd returns 0 on success; Linux returns strlen(buf)+1
+    $if (nr == 79) {
+        eb(cx, 0x57);
+        eb(cx, 0xB8); e32(cx, 326);
+        ebytes2(cx, 0x0F, 0x05);
+        eb(cx, 0x59);
+        ebytes2(cx, 0x72, 0x0E);
+        # xor eax, eax; .L: cmp byte [rcx+rax], 0; lea rax, [rax+1]; jne .L; jmp done
+        ebytes2(cx, 0x31, 0xC0);
+        ebytes4(cx, 0x80, 0x3C, 0x01, 0x00);
+        ebytes4(cx, 0x48, 0x8D, 0x40, 0x01);
+        ebytes2(cx, 0x75, 0xF6);
+        ebytes2(cx, 0xEB, 0x05);
+        eb(cx, 0xE8);
+        e32(cx, rd(rd(cx, X_TRAP) as ptr, FB_RET_SLOT) - (x_pos(cx) + 4));
         $ret;
     }
     $var: int64 n <- fb_number(nr);

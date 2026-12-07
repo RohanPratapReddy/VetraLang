@@ -31,6 +31,12 @@ $struct: Command {
     $list[str] given;
     uint64 clean;
     str jobs;
+    str preset;
+    uint64 list_targets;
+    uint64 list_vars;
+    uint64 dump_cmds;
+    uint64 print_dir;
+    uint64 sandbox_explicit;
 }
 
 # the number of workers: -j, else __mk_jobs__, else one; "auto" is the number of processors; never more than 32
@@ -62,7 +68,7 @@ $fn: usage(why: str) -> int64 {
     $if (why.length > 0) {
         h_err("vmake: " + why + "\n");
     }
-    h_err("usage: vmake [TARGET...] [KEY=VALUE...] [-f F.vtramk] [-C DIR] [-j N|auto] [-B] [-n] [-q] [-k] [-s] [--explain-rebuild] [--clean] [--dump-dag=dot|json] [--sandbox=on|off] [--checker=PATH]\n");
+    h_err("usage: vmake [TARGET...] [KEY=VALUE...] [-f|--file F.vtramk] [-C|--directory DIR] [-j|--jobs N|auto] [-B|--always-make] [-n|--dry-run] [-q|--question] [-t|--touch] [-W|--what-if F] [-o|--old-file F] [-k|--keep-going] [-s|--silent] [-v|-d|--explain-rebuild] [--clean] [--dump-dag=dot|json|mermaid] [--dump-commands] [--list-targets] [--list-vars] [--preset=NAME] [--sandbox=on|off] [--checker=PATH]\n");
     $ret 2;
 }
 $fn: fail(fault: str) -> int64 {
@@ -151,8 +157,11 @@ $fn: overrides(b: &Build, c: &Command, o: &mut Options) -> str {
 
 $fn: dump(g: &Graph, form: str) -> void {
     $var: bool json <- form == "json";
+    $var: bool mermaid <- form == "mermaid";
     $if (json) {
         h_out("{\"edges\":[");
+    } $elif (mermaid) {
+        h_out("flowchart TD\n");
     } $else {
         h_out("digraph build {\n");
     }
@@ -170,6 +179,8 @@ $fn: dump(g: &Graph, form: str) -> void {
                     h_out(",");
                 }
                 h_out("[" + quoted(n.name) + "," + quoted(inputs[k]) + "]");
+            } $elif (mermaid) {
+                h_out("  " + quoted(n.name) + " --> " + quoted(inputs[k]) + "\n");
             } $else {
                 h_out("  " + quoted(n.name) + " -> " + quoted(inputs[k]) + ";\n");
             }
@@ -179,9 +190,56 @@ $fn: dump(g: &Graph, form: str) -> void {
     }
     $if (json) {
         h_out("]}\n");
-    } $else {
+    } $elif (!mermaid) {
         h_out("}\n");
     }
+}
+
+$fn: dump_commands(b: &Build, o: &Options, g: &Graph) -> str {
+    h_out("[");
+    $var: uint64 count <- 0;
+    $var: uint64 i <- 0;
+    $while (i < g.order.len()) {
+        $var: Node n <- g.nodes[g.order[i]];
+        $var: uint64 idx <- g.order[i];
+        i <- i + 1;
+        $if (n.rule < 0) { $continue; }
+        $var: $list[str] inputs <- [];
+        gr_inputs(g, idx, &mut inputs);
+        $var: $list[$list[str]] lines <- [];
+        $var: str flt <- gr_expand(b, o, &n, &inputs, &n.outputs, &mut lines);
+        $if (flt.length > 0) { $ret flt; }
+        $var: str first_in <- "";
+        $if (inputs.len() > 0) { first_in <- inputs[0]; }
+        $var: str first_out <- n.name;
+        $if (n.outputs.len() > 0) { first_out <- n.outputs[0]; }
+        $var: uint64 k <- 0;
+        $while (k < lines.len()) {
+            $if (count > 0) { h_out(","); }
+            h_out("{\"directory\":\".\",\"command\":" + quoted(h_join_words(&lines[k])) + ",\"file\":" + quoted(first_in) + ",\"output\":" + quoted(first_out) + "}");
+            count <- count + 1;
+            k <- k + 1;
+        }
+    }
+    h_out("]\n");
+    $ret "";
+}
+
+$fn: apply_preset(b: &mut Build, name: str) -> str {
+    $if (name.length == 0) { $ret ""; }
+    $var: uint64 i <- 0;
+    $while (i < b.presets.len()) {
+        $if (b.presets[i].name == name) {
+            $var: uint64 k <- 0;
+            $while (k < b.presets[i].vars.len()) {
+                mk_set(&mut b.vars, b.presets[i].vars[k].name, b.presets[i].vars[k].value);
+                k <- k + 1;
+            }
+            $ret "";
+        }
+        i <- i + 1;
+    }
+    $ret "ERR_MK_004: unknown preset " + name;
 }
 $fn: quoted(s: str) -> str {
     $var: $list[uint8] out <- [34];
@@ -202,52 +260,91 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
     $var: $list[str] targets <- [];
     $var: $list[str] pairs <- [];
-    $var: Command c <- Command { file: "", folder: "", dump: "", targets: targets, given: pairs, clean: 0, jobs: "" };
+    $var: Command c <- Command { file: "", folder: "", dump: "", targets: targets, given: pairs, clean: 0, jobs: "", preset: "", list_targets: 0, list_vars: 0, dump_cmds: 0, print_dir: 0, sandbox_explicit: 0 };
     $var: $list[Setting] given <- [];
     $var: $list[str] host <- [];
-    $var: Options o <- Options { given: given, host: host, always: 0, dry: 0, question: 0, keep: 0, silent: 0, explain: 0, sandbox: 0, jobs: 1 };
+    $var: $list[str] what_if <- [];
+    $var: $list[str] old_file <- [];
+    $var: Options o <- Options { given: given, host: host, always: 0, dry: 0, question: 0, keep: 0, silent: 0, explain: 0, sandbox: 0, jobs: 1, touch: 0, verbose: 0, what_if: what_if, old_file: old_file, slot: 0 };
     $var: str checker <- "";
     $var: uint64 i <- 1;
     $while (i < args.len()) {
         $var: str a <- args[i];
         i <- i + 1;
-        $if (a == "-f" || a == "-C" || a == "-j") {
+        $if (a == "-f" || a == "--file" || a == "-C" || a == "--directory" || a == "-j" || a == "--jobs" || a == "-W" || a == "--what-if" || a == "-o" || a == "--old-file" || a == "--preset") {
             $if (i >= args.len()) {
                 $ret usage(a + " needs a value");
             }
             $var: str v <- args[i];
             i <- i + 1;
-            $if (a == "-f") {
+            $if (a == "-f" || a == "--file") {
                 c.file <- v;
-            } $elif (a == "-C") {
+            } $elif (a == "-C" || a == "--directory") {
                 c.folder <- v;
+            } $elif (a == "-W" || a == "--what-if") {
+                o.what_if.push(mk_trim(v));
+            } $elif (a == "-o" || a == "--old-file") {
+                o.old_file.push(mk_trim(v));
+            } $elif (a == "--preset") {
+                c.preset <- v;
             } $elif (!(v == "auto" || h_parse_count(v) > 0)) {
                 $ret usage("ERR_MK_023: -j takes a positive count or auto");
             } $else {
                 c.jobs <- v;
             }
-        } $elif (a == "-B") {
+        } $elif (a.starts_with("--file=") && a.length > 7) {
+            c.file <- a.slice(7, a.length);
+        } $elif (a.starts_with("--directory=") && a.length > 12) {
+            c.folder <- a.slice(12, a.length);
+        } $elif (a.starts_with("--jobs=") && a.length > 7) {
+            $var: str jv <- a.slice(7, a.length);
+            $if (!(jv == "auto" || h_parse_count(jv) > 0)) { $ret usage("ERR_MK_023: --jobs takes a positive count or auto"); }
+            c.jobs <- jv;
+        } $elif (a.starts_with("--preset=") && a.length > 9) {
+            c.preset <- a.slice(9, a.length);
+        } $elif (a.starts_with("--what-if=") && a.length > 10) {
+            o.what_if.push(mk_trim(a.slice(10, a.length)));
+        } $elif (a.starts_with("--old-file=") && a.length > 11) {
+            o.old_file.push(mk_trim(a.slice(11, a.length)));
+        } $elif (a == "-B" || a == "--always-make") {
             o.always <- 1;
-        } $elif (a == "-n") {
+        } $elif (a == "-n" || a == "--dry-run") {
             o.dry <- 1;
-        } $elif (a == "-q") {
+        } $elif (a == "-q" || a == "--question") {
             o.question <- 1;
-        } $elif (a == "-k") {
+        } $elif (a == "-t" || a == "--touch") {
+            o.touch <- 1;
+        } $elif (a == "-k" || a == "--keep-going") {
             o.keep <- 1;
-        } $elif (a == "-s") {
+        } $elif (a == "-s" || a == "--silent") {
             o.silent <- 1;
-        } $elif (a == "--explain-rebuild") {
+        } $elif (a == "-v" || a == "--verbose") {
+            o.verbose <- 1;
+        } $elif (a == "-d" || a == "--debug" || a == "--explain-rebuild") {
             o.explain <- 1;
+            $if (a == "-d" || a == "--debug") { o.verbose <- 1; }
         } $elif (a == "--clean") {
             c.clean <- 1;
-        } $elif (a == "--dump-dag=dot" || a == "--dump-dag=json") {
+        } $elif (a == "--list-targets") {
+            c.list_targets <- 1;
+        } $elif (a == "--list-vars") {
+            c.list_vars <- 1;
+        } $elif (a == "--dump-commands") {
+            c.dump_cmds <- 1;
+        } $elif (a == "--print-directory") {
+            c.print_dir <- 1;
+        } $elif (a == "--dump-dag=dot" || a == "--dump-dag=json" || a == "--dump-dag=mermaid") {
             c.dump <- a.slice(11, a.length);
         } $elif (a.starts_with("--checker=") && a.length > 10) {
             checker <- a.slice(10, a.length);
         } $elif (a == "--sandbox=off") {
             o.sandbox <- 0;
+            c.sandbox_explicit <- 1;
         } $elif (a == "--sandbox=on") {
             o.sandbox <- 1;
+            c.sandbox_explicit <- 1;
+        } $elif (a == "-h" || a == "--help") {
+            $ret usage("");
         } $elif (a.starts_with("-")) {
             $ret usage("unknown or unbuilt option " + a);
         } $elif (a.find("=") > 0) {
@@ -275,11 +372,47 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $if (fault.length == 0) {
         fault <- mk_check_pools(&b);
     }
+    $if (fault.length == 0 && c.preset.length > 0) {
+        fault <- apply_preset(&mut b, c.preset);
+    }
     $if (fault.length == 0) {
         fault <- overrides(&b, &c, &mut o);
     }
     $if (fault.length > 0) {
         $ret fail(fault);
+    }
+    $if (b.strict == 1 && c.sandbox_explicit == 0 && sb_available()) {
+        o.sandbox <- 1;
+    }
+    $if (c.print_dir == 1 && c.folder.length > 0) {
+        h_out("vmake: Entering directory '" + c.folder + "'\n");
+    }
+    $if (c.list_targets == 1) {
+        i <- 0;
+        $while (i < b.rules.len()) {
+            $var: str kind_tag <- "target";
+            $if (b.rules[i].pattern == 1) { kind_tag <- "pattern"; }
+            $elif (mk_has(&b.phony, b.rules[i].name)) { kind_tag <- "phony"; }
+            h_out(b.rules[i].name + " (" + kind_tag + ")\n");
+            i <- i + 1;
+        }
+        $ret 0;
+    }
+    $if (c.list_vars == 1) {
+        i <- 0;
+        $while (i < b.vars.len()) {
+            $var: Value lv <- mk_text_value("", "");
+            $var: str lflt <- mk_lookup(&b, &o, b.vars[i].name, 0, &mut lv);
+            $if (lflt.length > 0) {
+                h_out(b.vars[i].name + " = <" + b.vars[i].value.kind + ">\n");
+            } $elif (lv.kind == "list") {
+                h_out(b.vars[i].name + " = [" + h_join_words(&lv.items) + "]\n");
+            } $else {
+                h_out(b.vars[i].name + " = " + lv.text + "\n");
+            }
+            i <- i + 1;
+        }
+        $ret 0;
     }
     o.jobs <- job_count(&b, c.jobs);
     i <- 0;
@@ -334,6 +467,11 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     }
     $if (c.dump.length > 0) {
         dump(&g, c.dump);
+        $ret 0;
+    }
+    $if (c.dump_cmds == 1) {
+        fault <- dump_commands(&b, &o, &g);
+        $if (fault.length > 0) { $ret fail(fault); }
         $ret 0;
     }
     fault <- gr_toolchain(&mut b, &o);

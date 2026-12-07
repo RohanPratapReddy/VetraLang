@@ -112,7 +112,8 @@ $fn: in_cat3(ptr cx, ptr a, ptr b, ptr c) -> ptr { $ret in_cat2(cx, in_cat2(cx, 
 $fn: in_join(ptr cx, ptr dir, ptr name) -> ptr {
     $var: int64 ld <- in_len(dir);
     $if (ld == 0) { $ret name; }
-    $if (load_u8(dir + ld - 1) == 47) { $ret in_cat2(cx, dir, name); }
+    $var: int64 last <- load_u8(dir + ld - 1) as int64;
+    $if (last == 47 || last == 92) { $ret in_cat2(cx, dir, name); }
     $ret in_cat3(cx, dir, "/", name);
 }
 
@@ -247,7 +248,13 @@ $fn: in_copy_file(ptr cx, ptr src, ptr dst, int64 mode) -> bool {
 $fn: in_symlink_atomic(ptr cx, ptr target, ptr link_path) -> bool {
     $var: ptr tmp <- in_cat3(cx, link_path, ".lnk.", in_i64_str(cx, in_pid()));
     $sys_call(87, tmp);
-    $if ($sys_call(88, target, tmp) != 0) { $ret false; }
+    $if ($sys_call(88, target, tmp) != 0) {
+        # Fallback on systems where symlinks are unavailable/unprivileged (e.g. Windows): copy regular files
+        $if (in_lstat_kind(cx, target) == 1) {
+            $ret in_copy_file(cx, target, link_path, 493);
+        }
+        $ret false;
+    }
     $if ($sys_call(82, tmp, link_path) != 0) {
         $sys_call(87, tmp);
         $ret false;
@@ -349,17 +356,27 @@ $fn: in_env_get(ptr cx, ptr name) -> ptr {
 }
 
 $fn: in_resolve_bin(ptr cx, ptr name) -> ptr {
-    $if (in_has_char(name, 47)) { $ret name; }
+    $if (in_has_char(name, 47) || in_has_char(name, 92)) { $ret name; }
     $var: ptr penv <- in_env_get(cx, "PATH");
-    $if (penv as int64 == 0) { penv <- "/usr/local/bin:/usr/bin:/bin"; }
+    $if (penv as int64 == 0) {
+        $if (inst_is_windows()) { penv <- ""; }
+        $else { penv <- "/usr/local/bin:/usr/bin:/bin"; }
+    }
+    $var: int64 sep <- 58;
+    $if (inst_is_windows()) { sep <- 59; }
     $var: int64 n <- in_len(penv);
     $var: int64 i <- 0;
     $while (i < n) {
         $var: int64 s <- i;
-        $while (i < n && load_u8(penv + i) != 58) { i <- i + 1; }
+        $while (i < n && load_u8(penv + i) as int64 != sep) { i <- i + 1; }
         $if (i > s) {
-            $var: ptr cand <- in_join(cx, in_dup(cx, penv + s, i - s), name);
+            $var: ptr dir <- in_dup(cx, penv + s, i - s);
+            $var: ptr cand <- in_join(cx, dir, name);
             $if (in_is_exec(cand)) { $ret cand; }
+            $if (inst_is_windows()) {
+                $var: ptr cand_exe <- in_cat2(cx, cand, ".exe");
+                $if (in_is_exec(cand_exe)) { $ret cand_exe; }
+            }
         }
         i <- i + 1;
     }
@@ -369,30 +386,7 @@ $fn: in_resolve_bin(ptr cx, ptr name) -> ptr {
 # Spawns prog with argv; optional cwd (0 = inherit) and optional log_path (0 = inherit stdio)
 $fn: in_spawn(ptr cx, ptr prog, ptr argv, ptr cwd, ptr log_path) -> int64 {
     $var: ptr bin <- in_resolve_bin(cx, prog);
-    $var: int64 pid <- $sys_call(57);
-    $if (pid < 0) { $ret 127; }
-    $if (pid == 0) {
-        $if (cwd as int64 != 0) {
-            $if ($sys_call(80, cwd) != 0) { $sys_exit(127); }
-        }
-        $if (log_path as int64 != 0) {
-            $var: int64 lfd <- $sys_open(log_path, 577, 420);
-            $if (lfd >= 0) {
-                $sys_call(33, lfd, 1);
-                $sys_call(33, lfd, 2);
-                $sys_close(lfd);
-            }
-        }
-        $sys_call(59, bin, argv, in_rdp(cx, IN_ENVP));
-        $sys_exit(127);
-    }
-    $var: ptr stb <- in_alloc(cx, 16);
-    in_wr(stb, 0, 0);
-    $sys_call(61, pid, stb, 0, 0);
-    $var: int64 st <- load_i64(stb);
-    $var: int64 sig <- st & 127;
-    $if (sig != 0) { $ret 128 + sig; }
-    $ret (st >&s 8) & 255;
+    $ret in_spawn_os(bin, argv, in_rdp(cx, IN_ENVP), cwd, log_path);
 }
 
 $export: $all;

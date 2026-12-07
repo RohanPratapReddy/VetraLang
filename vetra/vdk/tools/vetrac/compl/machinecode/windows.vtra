@@ -38,15 +38,15 @@ $const: int64 WIN_A64 <- 5;
 $const: int64 WIN_A64_BASE <- 5368709120;
 $const: int64 WIN_STATE_SLOT <- 56;
 $const: int64 WIN_RVA <- 4096;
-$const: int64 WIN_IMPORTS <- 31;
+$const: int64 WIN_IMPORTS <- 37;
 $const: int64 WIN_BCRYPT <- 14;
 # offsets from the start of the import tables (at CODE_BASE): the address tables, the lookup tables, the descriptors, the names. The address
-# table of "kernel32.dll" holds 30 entries and a null, that of "bcrypt.dll" follows with one entry and a null
-$const: int64 WIN_BCRYPT_TABLE <- 248;
-$const: int64 WIN_IAT_LEN <- 264;
-$const: int64 WIN_ILT <- 264;
-$const: int64 WIN_DESC <- 528;
-$const: int64 WIN_NAMES <- 592;
+# table of "kernel32.dll" holds 36 entries and a null, that of "bcrypt.dll" follows with one entry and a null
+$const: int64 WIN_BCRYPT_TABLE <- 296;
+$const: int64 WIN_IAT_LEN <- 312;
+$const: int64 WIN_ILT <- 312;
+$const: int64 WIN_DESC <- 624;
+$const: int64 WIN_NAMES <- 688;
 # the state record: the place of the import tables, then the places of the routines
 $const: int64 WS_IMPORTS <- 0;
 $const: int64 WS_ROUTINE <- 8;
@@ -89,9 +89,12 @@ $fn: win_import_name(int64 i) -> ptr {
         22 => { $ret "DeleteFileA"; } 23 => { $ret "MoveFileExA"; } 24 => { $ret "CreateDirectoryA"; }
         25 => { $ret "RemoveDirectoryA"; } 26 => { $ret "SetCurrentDirectoryA"; } 27 => { $ret "GetCurrentDirectoryA"; }
         28 => { $ret "GetFileAttributesA"; } 29 => { $ret "GetCurrentProcess"; }
+        30 => { $ret "DuplicateHandle"; } 31 => { $ret "GetFileInformationByHandle"; }
+        32 => { $ret "GetFileAttributesExA"; } 33 => { $ret "GetFileInformationByHandleEx"; }
+        34 => { $ret "CreateProcessA"; } 35 => { $ret "WaitForSingleObject"; }
         _ => { }
     }
-    $ret "DuplicateHandle";
+    $ret "GetExitCodeProcess";
 }
 # the bytes of a name and its end, at an even place; the place of the first byte written is returned
 $fn: win_text(ptr cx, ptr s, int64 hint) -> int64 {
@@ -266,7 +269,279 @@ $fn: win_begin(ptr cx) -> void {
     win_hex(cx, "89c1488b5424304989c04c8d4c243848c74424200000000048c74424280000000048c744243002000000!E85c0740b48");
     win_hex(cx, "8b4424384883c003eb29!m83f806740e83f805741248c7c0fbffffffeb1048c7c0f7ffffffeb0748c7c0f3ffffff488d");
     win_hex(cx, "65d0415a415941585a5e5f5dc3");
+    win_x_extra_routines(cx);
     wr(cx, X_LEN, (x_pos(cx) + 15) & -16);
+}
+# Helper: emit x86-64 indirect call to Windows import index idx
+$fn: win_x_imp(ptr cx, int64 idx) -> void {
+    ebytes2(cx, 0xFF, 0x15);
+    $var: int64 at <- rd(win_state(cx), WS_IMPORTS) + win_slot(idx);
+    e32(cx, at - (x_pos(cx) + 4));
+}
+# Standard x86-64 Windows syscall routine prologue/epilogue preserving rdi, rsi, rdx, r8, r9, r10
+$fn: win_x_pro(ptr cx, int64 frame) -> void {
+    eb(cx, 0x55); ebytes3(cx, 0x48, 0x89, 0xE5);
+    ebytes3(cx, 0x57, 0x56, 0x52); ebytes2(cx, 0x41, 0x50); ebytes2(cx, 0x41, 0x51); ebytes2(cx, 0x41, 0x52);
+    ebytes4(cx, 0x48, 0x83, 0xE4, 0xF0);
+    ebytes3(cx, 0x48, 0x81, 0xEC); e32(cx, frame);
+}
+$fn: win_x_epi(ptr cx) -> void {
+    ebytes4(cx, 0x48, 0x8D, 0x65, 0xD0);
+    ebytes2(cx, 0x41, 0x5A); ebytes2(cx, 0x41, 0x59); ebytes2(cx, 0x41, 0x58); ebytes3(cx, 0x5A, 0x5E, 0x5F); ebytes2(cx, 0x5D, 0xC3);
+}
+# Extra x86-64 Windows routines: 27=fstat, 28=newfstatat, 29=chmod, 30=symlink, 31=getdents64, 32=spawn(500), 33=open_with_dir
+$fn: win_x_extra_routines(ptr cx) -> void {
+    # 27: fstat(fd, statbuf) via GetFileInformationByHandle (import 31)
+    win_mark(cx, 27);
+    win_x_pro(cx, 128);
+    # if fd <= 2 -> GetStdHandle(-10-fd), else handle = fd - 3
+    ebytes4(cx, 0x48, 0x83, 0xFF, 2);
+    ebytes2(cx, 0x77, 0x0F);
+    eb(cx, 0xB9); e32(cx, 0 - 10);
+    ebytes2(cx, 0x29, 0xF9);
+    win_x_imp(cx, 1);
+    ebytes2(cx, 0xEB, 0x04);
+    ebytes4(cx, 0x48, 0x8D, 0x47, 0xFD);
+    # rcx = handle, rdx = rsp + 32 (BY_HANDLE_FILE_INFORMATION, 52 bytes)
+    ebytes3(cx, 0x48, 0x89, 0xC1);
+    ebytes4(cx, 0x48, 0x8D, 0x54, 0x24); eb(cx, 32);
+    win_x_imp(cx, 31);
+    ebytes2(cx, 0x85, 0xC0);
+    ebytes2(cx, 0x0F, 0x84); $var: int64 fs_fail <- x_pos(cx); e32(cx, 0);
+    # rcx = caller statbuf ([rbp-16] = rsi)
+    ebytes4(cx, 0x48, 0x8B, 0x4D, 0xF0);
+    ebytes2(cx, 0x31, 0xC0);
+    $var: int64 fz <- 0;
+    $while (fz < 64) { ebytes3(cx, 0x48, 0x89, 0x41); eb(cx, fz); fz <- fz + 8; }
+    # st_dev@0 = dwVolumeSerialNumber ([rsp+60])
+    ebytes4(cx, 0x8B, 0x44, 0x24, 60); ebytes3(cx, 0x48, 0x89, 0x01);
+    # st_ino@8 = (nFileIndexHigh@76 << 32) | nFileIndexLow@80
+    ebytes4(cx, 0x8B, 0x44, 0x24, 76); ebytes4(cx, 0x48, 0xC1, 0xE0, 32);
+    ebytes4(cx, 0x8B, 0x54, 0x24, 80); ebytes3(cx, 0x48, 0x09, 0xD0); ebytes4(cx, 0x48, 0x89, 0x41, 8);
+    # st_mode@24: 0040755 (16877) if attr & 0x10 else 0100644 (33188)
+    eb(cx, 0xB8); e32(cx, 33188);
+    ebytes4(cx, 0xF6, 0x44, 0x24, 32); eb(cx, 0x10);
+    ebytes2(cx, 0x74, 0x05);
+    eb(cx, 0xB8); e32(cx, 16877);
+    ebytes3(cx, 0x89, 0x41, 24);
+    # st_size@48 = (nFileSizeHigh@64 << 32) | nFileSizeLow@68
+    ebytes4(cx, 0x8B, 0x44, 0x24, 64); ebytes4(cx, 0x48, 0xC1, 0xE0, 32);
+    ebytes4(cx, 0x8B, 0x54, 0x24, 68); ebytes3(cx, 0x48, 0x09, 0xD0); ebytes4(cx, 0x48, 0x89, 0x41, 48);
+    ebytes2(cx, 0x31, 0xC0);
+    ebytes2(cx, 0xEB, 0x07);
+    patch32(cx, fs_fail, x_pos(cx) - (fs_fail + 4));
+    ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 0 - 9);
+    win_x_epi(cx);
+
+    # 28: newfstatat(dirfd, path, statbuf, flags) via GetFileAttributesExA (import 32)
+    win_mark(cx, 28);
+    win_x_pro(cx, 128);
+    # rcx = path (rsi), edx = 0 (GetFileExInfoStandard), r8 = rsp + 32 (36 bytes)
+    ebytes3(cx, 0x48, 0x89, 0xF1);
+    ebytes2(cx, 0x31, 0xD2);
+    ebytes4(cx, 0x4C, 0x8D, 0x44, 0x24); eb(cx, 32);
+    win_x_imp(cx, 32);
+    ebytes2(cx, 0x85, 0xC0);
+    ebytes2(cx, 0x0F, 0x84); $var: int64 fa_fail <- x_pos(cx); e32(cx, 0);
+    # rcx = caller statbuf ([rbp-24] = rdx)
+    ebytes4(cx, 0x48, 0x8B, 0x4D, 0xE8);
+    ebytes2(cx, 0x31, 0xC0);
+    $var: int64 az <- 0;
+    $while (az < 64) { ebytes3(cx, 0x48, 0x89, 0x41); eb(cx, az); az <- az + 8; }
+    # edx = dwFileAttributes ([rsp+32]); mode: 0x400 -> 41471 (symlink), 0x10 -> 16877 (dir), else 33188 (file)
+    ebytes4(cx, 0x8B, 0x54, 0x24, 32);
+    eb(cx, 0xB8); e32(cx, 33188);
+    ebytes3(cx, 0xF7, 0xC2, 0x10); ebytes3(cx, 0x00, 0x00, 0x00);
+    ebytes2(cx, 0x74, 0x05);
+    eb(cx, 0xB8); e32(cx, 16877);
+    ebytes3(cx, 0xF7, 0xC2, 0x00); ebytes3(cx, 0x04, 0x00, 0x00);
+    ebytes2(cx, 0x74, 0x05);
+    eb(cx, 0xB8); e32(cx, 41471);
+    ebytes3(cx, 0x89, 0x41, 24);
+    # st_size@48 = (nFileSizeHigh@60 << 32) | nFileSizeLow@64
+    ebytes4(cx, 0x8B, 0x44, 0x24, 60); ebytes4(cx, 0x48, 0xC1, 0xE0, 32);
+    ebytes4(cx, 0x8B, 0x54, 0x24, 64); ebytes3(cx, 0x48, 0x09, 0xD0); ebytes4(cx, 0x48, 0x89, 0x41, 48);
+    ebytes2(cx, 0x31, 0xC0);
+    ebytes2(cx, 0xEB, 0x07);
+    patch32(cx, fa_fail, x_pos(cx) - (fa_fail + 4));
+    ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 0 - 2);
+    win_x_epi(cx);
+
+    # 29: chmod -> no-op returning 0
+    win_mark(cx, 29);
+    ebytes2(cx, 0x31, 0xC0); eb(cx, 0xC3);
+
+    # 30: symlink -> -ENOSYS (-38) so callers fall back to copy cleanly
+    win_mark(cx, 30);
+    ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 0 - 38); eb(cx, 0xC3);
+
+    # 31: getdents64(fd, buf, count) via GetFileInformationByHandleEx(h, FileFullDirectoryInfo=2, buf+count/2, count/2)
+    win_mark(cx, 31);
+    win_x_pro(cx, 80);
+    # save callee-saved rbx at [rsp+48] (keeps 16-byte stack alignment for Win64 ABI!)
+    ebytes4(cx, 0x48, 0x89, 0x5C, 0x24); eb(cx, 48);
+    # rcx = fd - 3, edx = 2 (FileFullDirectoryInfo), r9 = count / 2, r8 = buf + count / 2
+    ebytes4(cx, 0x48, 0x8D, 0x4F, 0xFD);
+    ebytes3(cx, 0x49, 0x89, 0xD1); ebytes3(cx, 0x49, 0xD1, 0xE9);
+    ebytes4(cx, 0x4E, 0x8D, 0x04, 0x0E);
+    ebytes4(cx, 0x4C, 0x89, 0x44, 0x24); eb(cx, 40);
+    eb(cx, 0xBA); e32(cx, 14);
+    win_x_imp(cx, 33);
+    ebytes2(cx, 0x85, 0xC0);
+    ebytes2(cx, 0x0F, 0x85); $var: int64 gd_ok <- x_pos(cx); e32(cx, 0);
+    win_x_imp(cx, 12);
+    # if GetLastError() == 18 (ERROR_NO_MORE_FILES) -> return 0, else -5
+    ebytes3(cx, 0x83, 0xF8, 18);
+    ebytes2(cx, 0x74, 0x0C);
+    ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 0 - 5);
+    eb(cx, 0xE9); $var: int64 gd_ret1 <- x_pos(cx); e32(cx, 0);
+    ebytes2(cx, 0x31, 0xC0);
+    eb(cx, 0xE9); $var: int64 gd_ret2 <- x_pos(cx); e32(cx, 0);
+    patch32(cx, gd_ok, x_pos(cx) - (gd_ok + 4));
+    # Walk FILE_FULL_DIR_INFO at r8 ([rsp+40]), write linux_dirent64 into r9 ([rbp-16]), r11 = out_off
+    ebytes4(cx, 0x4C, 0x8B, 0x44, 0x24); eb(cx, 40);
+    ebytes4(cx, 0x4C, 0x8B, 0x4D, 0xF0);
+    ebytes3(cx, 0x45, 0x31, 0xDB);
+    $var: int64 gd_lp <- x_pos(cx);
+    # rcx = dst = r9 + r11
+    ebytes4(cx, 0x4B, 0x8D, 0x0C, 0x19);
+    # d_ino@0 = 1, d_off@8 = 0, d_type@18 = 0
+    ebytes3(cx, 0x48, 0xC7, 0x01); e32(cx, 1);
+    ebytes4(cx, 0x48, 0xC7, 0x41, 8); e32(cx, 0);
+    ebytes4(cx, 0xC6, 0x41, 18, 0);
+    # eax = FileNameLength ([r8+60]) >> 1 (char count)
+    ebytes4(cx, 0x41, 0x8B, 0x40, 60);
+    ebytes2(cx, 0xD1, 0xE8);
+    # copy eax UTF-16LE chars from [r8+64+rdx*2] -> [rcx+19+rdx]
+    ebytes2(cx, 0x31, 0xD2);
+    $var: int64 gd_cp <- x_pos(cx);
+    ebytes3(cx, 0x48, 0x39, 0xC2);
+    ebytes2(cx, 0x7D, 0x0E);
+    ebytes4(cx, 0x41, 0x8A, 0x5C, 0x50); eb(cx, 68);
+    ebytes4(cx, 0x88, 0x5C, 0x11, 19);
+    ebytes3(cx, 0x48, 0xFF, 0xC2);
+    eb(cx, 0xEB); eb(cx, (gd_cp - (x_pos(cx) + 1)) & 255);
+    # NUL terminate: [rcx+19+rdx] = 0
+    ebytes4(cx, 0xC6, 0x44, 0x11, 19); eb(cx, 0);
+    # out_rlen = (rax + 27) & -8; [rcx+16] = ax; r11 += rax
+    ebytes4(cx, 0x48, 0x83, 0xC0, 27);
+    ebytes4(cx, 0x48, 0x83, 0xE0, 0xF8);
+    ebytes4(cx, 0x66, 0x89, 0x41, 16);
+    ebytes3(cx, 0x49, 0x01, 0xC3);
+    # edx = NextEntryOffset ([r8]); test edx, edx; jz gd_done; r8 += rdx; jmp gd_lp
+    ebytes3(cx, 0x41, 0x8B, 0x10);
+    ebytes2(cx, 0x85, 0xD2);
+    ebytes2(cx, 0x74, 0x08);
+    ebytes3(cx, 0x49, 0x01, 0xD0);
+    eb(cx, 0xE9); e32(cx, gd_lp - (x_pos(cx) + 4));
+    ebytes3(cx, 0x4C, 0x89, 0xD8);
+    patch32(cx, gd_ret1, x_pos(cx) - (gd_ret1 + 4));
+    patch32(cx, gd_ret2, x_pos(cx) - (gd_ret2 + 4));
+    ebytes4(cx, 0x48, 0x8B, 0x5C, 0x24); eb(cx, 48);
+    win_x_epi(cx);
+
+    # 32: spawn(500): (rdi=prog, rsi=cmdline, rdx=cwd, r10=log_path) -> exit_code via CreateProcessA
+    win_mark(cx, 32);
+    win_x_pro(cx, 256);
+    # Zero STARTUPINFOA at [rsp+96..199] (104 bytes) and PROCESS_INFORMATION at [rsp+208..231] (24 bytes)
+    ebytes2(cx, 0x31, 0xC0);
+    $var: int64 sz <- 96;
+    $while (sz < 232) { ebytes4(cx, 0x48, 0x89, 0x84, 0x24); e32(cx, sz); sz <- sz + 8; }
+    # STARTUPINFOA.cb = 104
+    ebytes4(cx, 0xC7, 0x44, 0x24, 96); e32(cx, 104);
+    # [rsp+88] = hLog (0)
+    ebytes4(cx, 0x48, 0xC7, 0x44, 0x24); eb(cx, 88); e32(cx, 0);
+    # if log_path ([rbp-48] = r10) != 0, open inheritable log file
+    ebytes4(cx, 0x48, 0x8B, 0x4D, 0xD0);
+    ebytes3(cx, 0x48, 0x85, 0xC9);
+    ebytes2(cx, 0x0F, 0x84); $var: int64 sp_nolog <- x_pos(cx); e32(cx, 0);
+    # SECURITY_ATTRIBUTES at [rsp+64]: nLength=24, lpSecurityDescriptor=0, bInheritHandle=1
+    ebytes4(cx, 0xC7, 0x44, 0x24, 64); e32(cx, 24);
+    ebytes4(cx, 0x48, 0xC7, 0x44, 0x24); eb(cx, 72); e32(cx, 0);
+    ebytes4(cx, 0xC7, 0x44, 0x24, 80); e32(cx, 1);
+    # CreateFileA(log_path, GENERIC_WRITE=0x40000000, FILE_SHARE_READ|WRITE=3, &sa, CREATE_ALWAYS=2, 0x80, 0)
+    eb(cx, 0xBA); e32(cx, 0x40000000);
+    ebytes2(cx, 0x41, 0xB8); e32(cx, 3);
+    ebytes4(cx, 0x4C, 0x8D, 0x4C, 0x24); eb(cx, 64);
+    ebytes4(cx, 0x48, 0xC7, 0x44, 0x24); eb(cx, 32); e32(cx, 2);
+    ebytes4(cx, 0x48, 0xC7, 0x44, 0x24); eb(cx, 40); e32(cx, 0x80);
+    ebytes4(cx, 0x48, 0xC7, 0x44, 0x24); eb(cx, 48); e32(cx, 0);
+    win_x_imp(cx, 4);
+    ebytes4(cx, 0x48, 0x83, 0xF8, 0xFF);
+    ebytes2(cx, 0x0F, 0x84); $var: int64 sp_badlog <- x_pos(cx); e32(cx, 0);
+    # save hLog, set STARTF_USESTDHANDLES (0x100) at [rsp+156], hStdOutput@[rsp+184], hStdError@[rsp+192], hStdInput@[rsp+176]=GetStdHandle(-10)
+    ebytes4(cx, 0x48, 0x89, 0x44, 0x24); eb(cx, 88);
+    ebytes3(cx, 0xC7, 0x84, 0x24); e32(cx, 156); e32(cx, 0x100);
+    ebytes4(cx, 0x48, 0x89, 0x84, 0x24); e32(cx, 184);
+    ebytes4(cx, 0x48, 0x89, 0x84, 0x24); e32(cx, 192);
+    eb(cx, 0xB9); e32(cx, 0 - 10);
+    win_x_imp(cx, 1);
+    ebytes4(cx, 0x48, 0x89, 0x84, 0x24); e32(cx, 176);
+    patch32(cx, sp_badlog, x_pos(cx) - (sp_badlog + 4));
+    patch32(cx, sp_nolog, x_pos(cx) - (sp_nolog + 4));
+    # CreateProcessA(prog=[rbp-8], cmdline=[rbp-16], 0, 0, bInherit=(hLog!=0), 0, 0, cwd=[rbp-24], &si=[rsp+96], &pi=[rsp+208])
+    ebytes4(cx, 0x48, 0x8B, 0x4D, 0xF8);
+    ebytes4(cx, 0x48, 0x8B, 0x55, 0xF0);
+    ebytes3(cx, 0x45, 0x31, 0xC0);
+    ebytes3(cx, 0x45, 0x31, 0xC9);
+    ebytes4(cx, 0x48, 0x83, 0x7C, 0x24); eb(cx, 88); eb(cx, 0);
+    ebytes3(cx, 0x0F, 0x95, 0xC0); ebytes3(cx, 0x0F, 0xB6, 0xC0);
+    ebytes4(cx, 0x48, 0x89, 0x44, 0x24); eb(cx, 32);
+    ebytes4(cx, 0x48, 0xC7, 0x44, 0x24); eb(cx, 40); e32(cx, 0);
+    ebytes4(cx, 0x48, 0xC7, 0x44, 0x24); eb(cx, 48); e32(cx, 0);
+    ebytes4(cx, 0x48, 0x8B, 0x45, 0xE8);
+    ebytes4(cx, 0x48, 0x89, 0x44, 0x24); eb(cx, 56);
+    ebytes4(cx, 0x48, 0x8D, 0x44, 0x24); eb(cx, 96);
+    ebytes4(cx, 0x48, 0x89, 0x44, 0x24); eb(cx, 64);
+    ebytes4(cx, 0x48, 0x8D, 0x84, 0x24); e32(cx, 208);
+    ebytes4(cx, 0x48, 0x89, 0x44, 0x24); eb(cx, 72);
+    win_x_imp(cx, 34);
+    ebytes2(cx, 0x85, 0xC0);
+    ebytes2(cx, 0x0F, 0x84); $var: int64 sp_fail <- x_pos(cx); e32(cx, 0);
+    # WaitForSingleObject(pi.hProcess, INFINITE)
+    ebytes4(cx, 0x48, 0x8B, 0x8C, 0x24); e32(cx, 208);
+    eb(cx, 0xBA); e32(cx, 0 - 1);
+    win_x_imp(cx, 35);
+    # GetExitCodeProcess(pi.hProcess, &exitCode at [rsp+232])
+    ebytes4(cx, 0x48, 0x8B, 0x8C, 0x24); e32(cx, 208);
+    ebytes4(cx, 0x48, 0x8D, 0x94, 0x24); e32(cx, 232);
+    win_x_imp(cx, 36);
+    # CloseHandle(pi.hProcess) & CloseHandle(pi.hThread)
+    ebytes4(cx, 0x48, 0x8B, 0x8C, 0x24); e32(cx, 208); win_x_imp(cx, 5);
+    ebytes4(cx, 0x48, 0x8B, 0x8C, 0x24); e32(cx, 216); win_x_imp(cx, 5);
+    ebytes3(cx, 0x8B, 0x84, 0x24); e32(cx, 232);
+    ebytes2(cx, 0xEB, 0x07);
+    patch32(cx, sp_fail, x_pos(cx) - (sp_fail + 4));
+    ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 127);
+    # close hLog if open, preserving rax in [rsp+240]
+    ebytes4(cx, 0x48, 0x89, 0x84, 0x24); e32(cx, 240);
+    ebytes4(cx, 0x48, 0x8B, 0x4C, 0x24); eb(cx, 88);
+    ebytes3(cx, 0x48, 0x85, 0xC9);
+    ebytes2(cx, 0x74, 0x06);
+    win_x_imp(cx, 5);
+    ebytes4(cx, 0x48, 0x8B, 0x84, 0x24); e32(cx, 240);
+    win_x_epi(cx);
+
+    # 33: open wrapper supporting O_DIRECTORY (0x10000); delegates normal opens to routine 4
+    win_mark(cx, 33);
+    ebytes2(cx, 0xF7, 0xC6); e32(cx, 0x10000);
+    ebytes2(cx, 0x0F, 0x84); e32(cx, rd(win_state(cx), WS_ROUTINE + 4 * 8) - (x_pos(cx) + 4));
+    win_x_pro(cx, 64);
+    # CreateFileA(path=rdi, FILE_LIST_DIRECTORY=1, SHARE_R|W|D=7, 0, OPEN_EXISTING=3, FILE_FLAG_BACKUP_SEMANTICS=0x02000000, 0)
+    ebytes3(cx, 0x48, 0x89, 0xF9);
+    eb(cx, 0xBA); e32(cx, 1);
+    ebytes2(cx, 0x41, 0xB8); e32(cx, 7);
+    ebytes3(cx, 0x45, 0x31, 0xC9);
+    ebytes4(cx, 0x48, 0xC7, 0x44, 0x24); eb(cx, 32); e32(cx, 3);
+    ebytes4(cx, 0x48, 0xC7, 0x44, 0x24); eb(cx, 40); e32(cx, 0x02000000);
+    ebytes4(cx, 0x48, 0xC7, 0x44, 0x24); eb(cx, 48); e32(cx, 0);
+    win_x_imp(cx, 4);
+    ebytes4(cx, 0x48, 0x83, 0xF8, 0xFF);
+    ebytes2(cx, 0x74, 0x06);
+    ebytes4(cx, 0x48, 0x83, 0xC0, 3);
+    ebytes2(cx, 0xEB, 0x07);
+    ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 0 - 2);
+    win_x_epi(cx);
 }
 # the start of a program: the arguments are cut out of the command line by the rules of the C run time (spaces and tabs separate; double
 # quotes group; backslashes count only before a double quote), into memory of their own; rdi and rsi get their number and the table of
@@ -284,12 +559,13 @@ $fn: win_entry_args(ptr cx) -> void {
 # the routine for the call with the Linux number nr, -1 when there is none
 $fn: win_routine(int64 nr) -> int64 {
     $match (nr) {
-        0 => { $ret 0; } 1 => { $ret 1; } 3 => { $ret 2; } 257 => { $ret 3; } 2 => { $ret 4; } 9 => { $ret 5; } 11 => { $ret 6; }
+        0 => { $ret 0; } 1 => { $ret 1; } 3 => { $ret 2; } 257 => { $ret 3; } 2 => { $ret 33; } 9 => { $ret 5; } 11 => { $ret 6; }
         10 => { $ret 7; } 24 => { $ret 8; } 39 => { $ret 9; } 186 => { $ret 10; } 60 => { $ret 11; } 231 => { $ret 11; }
         318 => { $ret 12; } 228 => { $ret 13; } 35 => { $ret 14; }
         8 => { $ret 15; } 77 => { $ret 16; } 74 => { $ret 17; } 75 => { $ret 17; } 87 => { $ret 18; } 82 => { $ret 19; }
         83 => { $ret 20; } 84 => { $ret 21; } 80 => { $ret 22; } 79 => { $ret 23; } 21 => { $ret 24; } 201 => { $ret 25; }
-        32 => { $ret 26; }
+        32 => { $ret 26; } 5 => { $ret 27; } 262 => { $ret 28; } 90 => { $ret 29; } 88 => { $ret 30; } 217 => { $ret 31; }
+        500 => { $ret 32; }
         _ => { }
     }
     $ret 0 - 1;

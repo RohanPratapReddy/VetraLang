@@ -1,0 +1,36 @@
+# [$sync]: [$all]
+$lang: 6;
+# ============================================================================
+# spawn_posix: POSIX subprocess spawner for vetra-installer (Linux, BSDs, macOS)
+# Self-contained; injected via `compl --with=.../platform/spawn_posix.vtra`.
+# ============================================================================
+
+$fn: in_spawn_os(ptr bin, ptr argv, ptr envp, ptr cwd, ptr log_path) -> int64 {
+    $var: int64 pid <- $sys_call(57);
+    $if (pid < 0) { $ret 127; }
+    $if (pid == 0) {
+        $if (cwd as int64 != 0) {
+            $if ($sys_call(80, cwd) != 0) { $sys_exit(127); }
+        }
+        $if (log_path as int64 != 0) {
+            $var: int64 lfd <- $sys_open(log_path, 577, 420);
+            $if (lfd >= 0) {
+                $sys_call(33, lfd, 1);
+                $sys_call(33, lfd, 2);
+                $sys_close(lfd);
+            }
+        }
+        $sys_call(59, bin, argv, envp);
+        $sys_exit(127);
+    }
+    $var: ptr stb <- $sys_mmap(4096) as ptr;
+    store_i64(stb, 0);
+    $sys_call(61, pid, stb, 0, 0);
+    $var: int64 st <- load_i64(stb);
+    $sys_call(11, stb, 4096);
+    $var: int64 sig <- st & 127;
+    $if (sig != 0) { $ret 128 + sig; }
+    $ret (st >&s 8) & 255;
+}
+
+$export: $all;

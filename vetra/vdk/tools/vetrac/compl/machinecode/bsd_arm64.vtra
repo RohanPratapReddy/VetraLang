@@ -168,6 +168,79 @@ $fn: bsd_a_kill_sig(ptr cx) -> int64 {
     $var: int64 bad <- a_fwd(cx, 0x14000000);
     $ret bad;
 }
+# ARM64 BSD helper: copy native struct stat at [sp] into Linux x86-64 struct stat at [x12]
+#   kind: 0 = FreeBSD 14, 1 = NetBSD 10, 2 = OpenBSD
+$fn: bsd_a_stat_copy(ptr cx, int64 kind) -> void {
+    # zero first 64 bytes of [x12]
+    $var: int64 z <- 0;
+    $while (z < 64) { ai(cx, 0xF900019F | ((z / 8) <&s 10)); z <- z + 8; }
+    $if (kind == 0) {
+        # FreeBSD 14: dev@0(u64), ino@8(u64), nlink@16(u64), mode@24(u16), uid@28(u32), gid@32(u32), size@96(i64)
+        ai(cx, 0xF94003E9); ai(cx, 0xF9000189);
+        ai(cx, 0xF94007E9); ai(cx, 0xF9000589);
+        ai(cx, 0xF9400BE9); ai(cx, 0xF9000989);
+        ai(cx, 0x794033E9); ai(cx, 0xB9001989);
+        ai(cx, 0xB9401FE9); ai(cx, 0xB9001D89);
+        ai(cx, 0xB94023E9); ai(cx, 0xB9002189);
+        ai(cx, 0xF94033E9); ai(cx, 0xF9001989);
+    } $else $if (kind == 1) {
+        # NetBSD 10: dev@0(u64), mode@8(u32), ino@16(u64), nlink@24(u32), uid@28(u32), gid@32(u32), size@96(i64)
+        ai(cx, 0xF94003E9); ai(cx, 0xF9000189);
+        ai(cx, 0xF9400BE9); ai(cx, 0xF9000589);
+        ai(cx, 0xB9401BE9); ai(cx, 0xF9000989);
+        ai(cx, 0xB9400BE9); ai(cx, 0xB9001989);
+        ai(cx, 0xB9401FE9); ai(cx, 0xB9001D89);
+        ai(cx, 0xB94023E9); ai(cx, 0xB9002189);
+        ai(cx, 0xF94033E9); ai(cx, 0xF9001989);
+    } $else {
+        # OpenBSD: mode@0(u32), dev@4(u32), ino@8(u64), nlink@16(u32), uid@20(u32), gid@24(u32), size@80(i64)
+        ai(cx, 0xB94007E9); ai(cx, 0xF9000189);
+        ai(cx, 0xF94007E9); ai(cx, 0xF9000589);
+        ai(cx, 0xB94013E9); ai(cx, 0xF9000989);
+        ai(cx, 0xB94003E9); ai(cx, 0xB9001989);
+        ai(cx, 0xB94017E9); ai(cx, 0xB9001D89);
+        ai(cx, 0xB9401BE9); ai(cx, 0xB9002189);
+        ai(cx, 0xF9402BE9); ai(cx, 0xF9001989);
+    }
+    a_const(cx, 0, 0);
+}
+
+# ARM64 BSD helper: shift d_name from +24 to +19 in-place for FreeBSD 14 (u16_namlen=true) and OpenBSD (false).
+# Input: x12 = buf, x0 = nbytes. Preserves x0.
+$fn: bsd_a_dirent_shift5(ptr cx, bool u16_namlen) -> void {
+    # cmp x0, #0; b.le done
+    ai(cx, 0xF100001F);
+    $var: int64 done1 <- a_fwd(cx, 0x5400000D);
+    a_const(cx, 9, 0);
+    $var: int64 outer <- x_pos(cx);
+    # cmp x9, x0; b.ge done
+    ai(cx, 0xEB00013F);
+    $var: int64 done2 <- a_fwd(cx, 0x5400000A);
+    # add x10, x12, x9 (rec)
+    ai(cx, 0x8B09018A);
+    # ldrh w11, [x10, #16] (d_reclen); cbz x11, done
+    ai(cx, 0x7940214B);
+    $var: int64 done3 <- a_fwd(cx, 0xB400000B);
+    # load namlen into x13
+    $if (u16_namlen) { ai(cx, 0x7940294D); } $else { ai(cx, 0x39404D4D); }
+    a_const(cx, 14, 0);
+    $var: int64 inner <- x_pos(cx);
+    # cmp x14, x13; b.gt end_inner (copies namlen+1 bytes)
+    ai(cx, 0xEB0D01DF);
+    $var: int64 end_in <- a_fwd(cx, 0x5400000C);
+    # add x15, x10, x14; ldrb w16, [x15, #24]; strb w16, [x15, #19]; add x14, x14, #1; b inner
+    ai(cx, 0x8B0E014F);
+    ai(cx, 0x394061F0);
+    ai(cx, 0x39004DF0);
+    ai(cx, 0x910005CE);
+    a_b(cx, (inner - x_pos(cx)) / 4);
+    a_here(cx, end_in);
+    # add x9, x9, x11; b outer
+    ai(cx, 0x8B0B0129);
+    a_b(cx, (outer - x_pos(cx)) / 4);
+    a_here(cx, done1); a_here(cx, done2); a_here(cx, done3);
+}
+
 # the call with the x86-64 Linux number nr, its arguments in x0 to x5; the result is left in x0
 $fn: ab_call(ptr cx, int64 nr, int64 pos) -> void {
     # FreeBSD's thread identifier is stored through a pointer
@@ -175,6 +248,125 @@ $fn: ab_call(ptr cx, int64 nr, int64 pos) -> void {
         ai(cx, 0xD10043FF); ai(cx, 0x910003E0);
         ab_trap(cx, 432);
         ai(cx, 0xF94003E0); ai(cx, 0x910043FF);
+        $ret;
+    }
+    # time(201): clock_gettime(CLOCK_REALTIME=0, &ts)
+    $if (nr == 201) {
+        $var: int64 clk <- 232;
+        $if (target_nbsd(cx)) { clk <- 427; }
+        $if (target_obsd(cx)) { clk <- 87; }
+        ai(cx, 0xD10083FF); ai(cx, 0xF9000BE0);
+        a_const(cx, 0, 0); ai(cx, 0x910003E1);
+        ab_trap(cx, clk);
+        ai(cx, 0xF94003E0); ai(cx, 0xF9400BE9); ai(cx, 0x910083FF);
+        ai(cx, 0xB4000049); ai(cx, 0xF9000120);
+        $ret;
+    }
+    # fstat(5) and newfstatat(262)
+    $if (nr == 5 || nr == 262) {
+        $var: int64 kind <- 0;
+        $var: int64 snr <- 551;
+        $if (nr == 262) { snr <- 552; }
+        $if (target_nbsd(cx)) { kind <- 1; snr <- 440; $if (nr == 262) { snr <- 466; } }
+        $if (target_obsd(cx)) { kind <- 2; snr <- 53; $if (nr == 262) { snr <- 42; } }
+        $if (nr == 5) { a_mov(cx, 12, 1); } $else { a_mov(cx, 12, 2); }
+        # sub sp, sp, #256; set statbuf arg to sp
+        ai(cx, 0xD10403FF);
+        $if (nr == 5) { ai(cx, 0x910003E1); }
+        $else {
+            ai(cx, 0x910003E2);
+            # translate AT_SYMLINK_NOFOLLOW (0x100 -> 0x200 on FreeBSD/NetBSD, 0x02 on OpenBSD)
+            $var: int64 nf <- 0x200;
+            $if (target_obsd(cx)) { nf <- 2; }
+            ai(cx, 0x36400043);
+            a_const(cx, 3, nf);
+        }
+        ab_trap(cx, snr);
+        # b.cs err
+        $var: int64 serr <- a_fwd(cx, 0x54000002);
+        bsd_a_stat_copy(cx, kind);
+        ai(cx, 0x910403FF);
+        $var: int64 sdone <- a_fwd(cx, 0x14000000);
+        a_here(cx, serr);
+        ai(cx, 0x910403FF);
+        $var: int64 sat <- x_pos(cx);
+        ai(cx, 0x94000000 | (((rd(rd(cx, X_TRAP) as ptr, FB_RET_SLOT) - sat) / 4) & 0x3FFFFFF));
+        a_here(cx, sdone);
+        $ret;
+    }
+    # getcwd(79) on FreeBSD: __getcwd returns 0 on success; Linux returns strlen(buf)+1
+    $if (nr == 79 && target_fbsd(cx)) {
+        a_mov(cx, 12, 0);
+        ab_trap(cx, 326);
+        $var: int64 cerr <- a_fwd(cx, 0x54000002);
+        a_const(cx, 0, 0);
+        $var: int64 clp <- x_pos(cx);
+        # ldrb w9, [x12, x0]; add x0, x0, #1; cbnz w9, clp
+        ai(cx, 0x38606989); ai(cx, 0x91000400);
+        ai(cx, 0x35000009 | ((((clp - x_pos(cx)) / 4) & 0x7FFFF) <&s 5));
+        $var: int64 cdone <- a_fwd(cx, 0x14000000);
+        a_here(cx, cerr);
+        $var: int64 cat <- x_pos(cx);
+        ai(cx, 0x94000000 | (((rd(rd(cx, X_TRAP) as ptr, FB_RET_SLOT) - cat) / 4) & 0x3FFFFFF));
+        a_here(cx, cdone);
+        $ret;
+    }
+    # getdents64(217)
+    $if (nr == 217) {
+        $if (target_fbsd(cx) || target_obsd(cx)) {
+            a_mov(cx, 12, 1);
+            $if (target_fbsd(cx)) {
+                ai(cx, 0xD10043FF); ai(cx, 0xF90003FF); ai(cx, 0x910003E3);
+                ab_trap(cx, 554);
+                ai(cx, 0x910043FF);
+            } $else {
+                ab_trap(cx, 99);
+            }
+            ab_check(cx);
+            bsd_a_dirent_shift5(cx, target_fbsd(cx));
+            $ret;
+        }
+        # NetBSD: read into upper half (buf + count/2), repack into buf[0..]
+        a_mov(cx, 12, 1);
+        # lsr x2, x2, #1; add x1, x1, x2; mov x13, x1
+        ai(cx, 0xD341FC42); ai(cx, 0x8B020021); a_mov(cx, 13, 1);
+        ab_trap(cx, 390);
+        ab_check(cx);
+        # cmp x0, #0; b.le done
+        ai(cx, 0xF100001F);
+        $var: int64 ndone <- a_fwd(cx, 0x5400000D);
+        a_mov(cx, 14, 0); a_const(cx, 9, 0); a_const(cx, 10, 0);
+        $var: int64 nlp <- x_pos(cx);
+        ai(cx, 0xEB0E013F);
+        $var: int64 nend1 <- a_fwd(cx, 0x5400000A);
+        # x11 = src = x13 + x9; ldrh w15, [x11, #8] (nb reclen); cbz x15, nend
+        ai(cx, 0x8B0901AB); ai(cx, 0x7940116F);
+        $var: int64 nend2 <- a_fwd(cx, 0xB400000F);
+        # x16 = dst = x12 + x10
+        ai(cx, 0x8B0A0190);
+        # d_ino, d_off=0, d_type
+        ai(cx, 0xF9400171); ai(cx, 0xF9000211); ai(cx, 0xF900061F);
+        ai(cx, 0x39403171); ai(cx, 0x39004A11);
+        # w17 = namlen = [x11, #10]
+        ai(cx, 0x79401571);
+        a_const(cx, 0, 0);
+        $var: int64 ncp <- x_pos(cx);
+        ai(cx, 0xEB11001F);
+        $var: int64 ncp_end <- a_fwd(cx, 0x5400000A);
+        # add x1, x11, x0; ldrb w2, [x1, #13]; add x1, x16, x0; strb w2, [x1, #19]; add x0, x0, #1; b ncp
+        ai(cx, 0x8B000161); ai(cx, 0x39403422); ai(cx, 0x8B000201); ai(cx, 0x39004C22); ai(cx, 0x91000400);
+        a_b(cx, (ncp - x_pos(cx)) / 4);
+        a_here(cx, ncp_end);
+        # NUL terminate: add x1, x16, x17; strb wzr, [x1, #19]
+        ai(cx, 0x8B110201); ai(cx, 0x39004C3F);
+        # out_rlen = (x17 + 27) & -8; strh w1, [x16, #16]; add x10, x10, x1
+        ai(cx, 0x91006E21); ai(cx, 0x927DF021); ai(cx, 0x79002201); ai(cx, 0x8B01014A);
+        # add x9, x9, x15; b nlp
+        ai(cx, 0x8B0F0129);
+        a_b(cx, (nlp - x_pos(cx)) / 4);
+        a_here(cx, nend1); a_here(cx, nend2);
+        a_mov(cx, 0, 10);
+        a_here(cx, ndone);
         $ret;
     }
     $var: int64 n <- fb_number(nr);

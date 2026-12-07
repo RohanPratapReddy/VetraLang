@@ -96,7 +96,7 @@ $fn: mac_got_call(ptr cx, ptr name) -> void {
 # the function of libSystem behind the call with the Linux number nr, 0 when there is none
 $fn: mac_function(int64 nr) -> ptr {
     $match (nr) {
-        0 => { $ret "_read"; } 1 => { $ret "_write"; } 2 => { $ret "_open"; } 3 => { $ret "_close"; } 8 => { $ret "_lseek"; }
+        0 => { $ret "_read"; } 1 => { $ret "_write"; } 2 => { $ret "_open"; } 3 => { $ret "_close"; } 5 => { $ret "_fstat"; } 8 => { $ret "_lseek"; }
         9 => { $ret "_mmap"; } 10 => { $ret "_mprotect"; } 11 => { $ret "_munmap"; } 17 => { $ret "_pread"; } 18 => { $ret "_pwrite"; }
         19 => { $ret "_readv"; } 20 => { $ret "_writev"; } 21 => { $ret "_access"; } 22 => { $ret "_pipe"; } 24 => { $ret "_sched_yield"; }
         32 => { $ret "_dup"; } 33 => { $ret "_dup2"; } 35 => { $ret "_nanosleep"; } 39 => { $ret "_getpid"; } 41 => { $ret "_socket"; }
@@ -105,10 +105,10 @@ $fn: mac_function(int64 nr) -> ptr {
         54 => { $ret "_setsockopt"; } 55 => { $ret "_getsockopt"; } 57 => { $ret "_fork"; } 59 => { $ret "_execve"; }
         60 => { $ret "__exit"; } 61 => { $ret "_wait4"; } 62 => { $ret "_kill"; }
         74 => { $ret "_fsync"; } 75 => { $ret "_fsync"; } 77 => { $ret "_ftruncate"; } 79 => { $ret "_getcwd"; } 80 => { $ret "_chdir"; }
-        82 => { $ret "_rename"; } 83 => { $ret "_mkdir"; } 84 => { $ret "_rmdir"; } 87 => { $ret "_unlink"; } 89 => { $ret "_readlink"; }
+        82 => { $ret "_rename"; } 83 => { $ret "_mkdir"; } 84 => { $ret "_rmdir"; } 87 => { $ret "_unlink"; } 88 => { $ret "_symlink"; } 89 => { $ret "_readlink"; }
         90 => { $ret "_chmod"; } 91 => { $ret "_fchmod"; } 95 => { $ret "_umask"; } 102 => { $ret "_getuid"; } 104 => { $ret "_getgid"; }
         107 => { $ret "_geteuid"; } 108 => { $ret "_getegid"; } 110 => { $ret "_getppid"; } 186 => { $ret "_pthread_threadid_np"; }
-        201 => { $ret "_clock_gettime"; } 228 => { $ret "_clock_gettime"; } 231 => { $ret "__exit"; } 257 => { $ret "_openat"; }
+        201 => { $ret "_clock_gettime"; } 217 => { $ret "___getdirentries64"; } 228 => { $ret "_clock_gettime"; } 231 => { $ret "__exit"; } 257 => { $ret "_openat"; } 262 => { $ret "_fstatat"; }
         318 => { $ret "_getentropy"; }
         _ => { }
     }
@@ -116,7 +116,7 @@ $fn: mac_function(int64 nr) -> ptr {
 }
 # how the result comes back: 0 a 32 bit integer, -1 with "errno" on failure; 1 the same in 64 bits; 2 an unsigned 32 bit value that cannot fail
 $fn: mac_result_kind(int64 nr) -> int64 {
-    $if (nr == 0 || nr == 1 || nr == 8 || nr == 9 || nr == 17 || nr == 18 || nr == 19 || nr == 20 || nr == 44 || nr == 45 || nr == 89) { $ret 1; }
+    $if (nr == 0 || nr == 1 || nr == 8 || nr == 9 || nr == 17 || nr == 18 || nr == 19 || nr == 20 || nr == 44 || nr == 45 || nr == 89 || nr == 217) { $ret 1; }
     $if (nr == 39 || nr == 95 || nr == 102 || nr == 104 || nr == 107 || nr == 108 || nr == 110) { $ret 2; }
     $ret 0;
 }
@@ -251,13 +251,29 @@ $fn: mac_x_sockopt_args(ptr cx) -> int64 {
 # One routine: rdi, rsi, rdx, r10, r8, r9 hold the arguments as for the Linux kernel and are kept, as the kernel keeps them; rcx and r11 are
 # lost; the result is in rax, a failure as a negative Linux number
 $fn: mac_x_routine(ptr cx, int64 nr) -> void {
-    # push rbp; mov rbp, rsp; push rdi, rsi, rdx, r10, r8, r9; and rsp, -16; sub rsp, 32
+    # push rbp; mov rbp, rsp; push rdi, rsi, rdx, r10, r8, r9; and rsp, -16; sub rsp, 192
     eb(cx, 0x55); ebytes3(cx, 0x48, 0x89, 0xE5);
     ebytes3(cx, 0x57, 0x56, 0x52); ebytes2(cx, 0x41, 0x52); ebytes2(cx, 0x41, 0x50); ebytes2(cx, 0x41, 0x51);
-    ebytes4(cx, 0x48, 0x83, 0xE4, 0xF0); ebytes4(cx, 0x48, 0x83, 0xEC, 0x20);
+    ebytes4(cx, 0x48, 0x83, 0xE4, 0xF0); ebytes3(cx, 0x48, 0x81, 0xEC); e32(cx, 192);
     $var: int64 bad <- 0 - 1;
     $if (nr == 2) {
         ebytes2(cx, 0x89, 0xF1); bad <- mac_x_open_flags(cx); ebytes2(cx, 0x89, 0xC6);
+    } $else $if (nr == 5) {
+        # pass stack buffer [rsp] as statbuf
+        ebytes3(cx, 0x48, 0x89, 0xE6);
+    } $else $if (nr == 262) {
+        # cmp edi, -100; jne over; mov edi, -2 (AT_FDCWD)
+        ebytes3(cx, 0x83, 0xFF, 0x9C); ebytes2(cx, 0x75, 0x05); eb(cx, 0xBF); e32(cx, 0 - 2);
+        # pass stack buffer [rsp] as statbuf in rdx
+        ebytes3(cx, 0x48, 0x89, 0xE2);
+        # translate AT_SYMLINK_NOFOLLOW (0x100 -> 0x20) in r10d
+        ebytes3(cx, 0x41, 0xF7, 0xC2); e32(cx, 0x100);
+        ebytes2(cx, 0x74, 0x06);
+        ebytes2(cx, 0x41, 0xBA); e32(cx, 0x20);
+    } $else $if (nr == 217) {
+        # 4th arg (r10 -> rcx) = &basep at [rsp] (zeroed)
+        ebytes4(cx, 0x48, 0xC7, 0x04, 0x24); e32(cx, 0);
+        ebytes3(cx, 0x49, 0x89, 0xE2);
     } $else $if (nr == 257) {
         # cmp edi, -100; jne over; mov edi, -2 (the working folder)
         ebytes3(cx, 0x83, 0xFF, 0x9C); ebytes2(cx, 0x75, 0x05); eb(cx, 0xBF); e32(cx, 0 - 2);
@@ -293,7 +309,10 @@ $fn: mac_x_routine(ptr cx, int64 nr) -> void {
     ebytes3(cx, 0x4C, 0x89, 0xD1);
     # a variadic function ("open", "openat") is told that no vector register is used
     ebytes2(cx, 0x31, 0xC0);
-    mac_got_call(cx, mac_function(nr));
+    $var: ptr fn_sym <- mac_function(nr);
+    $if (nr == 5) { fn_sym <- "_fstat$INODE64"; }
+    $if (nr == 262) { fn_sym <- "_fstatat$INODE64"; }
+    mac_got_call(cx, fn_sym);
     $if (nr == 60 || nr == 231) { ebytes2(cx, 0x0F, 0x0B); $ret; }
     $var: int64 kind <- mac_result_kind(nr);
     $if (nr == 79) {
@@ -323,6 +342,53 @@ $fn: mac_x_routine(ptr cx, int64 nr) -> void {
             # mov rax, [rsp]; mov rcx, [rbp-8]; test rcx, rcx; jz over; mov [rcx], rax
             ebytes4(cx, 0x48, 0x8B, 0x04, 0x24); ebytes4(cx, 0x48, 0x8B, 0x4D, 0xF8);
             ebytes3(cx, 0x48, 0x85, 0xC9); ebytes2(cx, 0x74, 0x03); ebytes3(cx, 0x48, 0x89, 0x01);
+        }
+        $if (nr == 5 || nr == 262) {
+            # Darwin stat64 at [rsp]: dev@0(i32), mode@4(u16), nlink@6(u16), ino@8(u64), uid@16(u32), gid@20(u32), size@96(i64)
+            # Caller's statbuf is at [rbp-16] (rsi) for fstat or [rbp-24] (rdx) for fstatat
+            $if (nr == 5) { ebytes4(cx, 0x48, 0x8B, 0x4D, 0xF0); } $else { ebytes4(cx, 0x48, 0x8B, 0x4D, 0xE8); }
+            ebytes2(cx, 0x31, 0xC0);
+            $var: int64 mz <- 0;
+            $while (mz < 64) { ebytes3(cx, 0x48, 0x89, 0x41); eb(cx, mz); mz <- mz + 8; }
+            ebytes3(cx, 0x8B, 0x04, 0x24); ebytes3(cx, 0x48, 0x89, 0x01);
+            ebytes4(cx, 0x48, 0x8B, 0x44, 0x24); eb(cx, 8); ebytes4(cx, 0x48, 0x89, 0x41, 8);
+            ebytes4(cx, 0x0F, 0xB7, 0x44, 0x24); eb(cx, 6); ebytes4(cx, 0x48, 0x89, 0x41, 16);
+            ebytes4(cx, 0x0F, 0xB7, 0x44, 0x24); eb(cx, 4); ebytes3(cx, 0x89, 0x41, 24);
+            ebytes4(cx, 0x8B, 0x44, 0x24, 16); ebytes3(cx, 0x89, 0x41, 28);
+            ebytes4(cx, 0x8B, 0x44, 0x24, 20); ebytes3(cx, 0x89, 0x41, 32);
+            ebytes4(cx, 0x48, 0x8B, 0x44, 0x24); eb(cx, 96); ebytes4(cx, 0x48, 0x89, 0x41, 48);
+            ebytes2(cx, 0x31, 0xC0);
+        }
+        $if (nr == 217) {
+            # Darwin getdirentries64 in-place -> linux_dirent64: d_type@20->18, d_name@21->19
+            # rsi = [rbp-16] (buf), rax = nbytes
+            ebytes4(cx, 0x48, 0x8B, 0x75, 0xF0);
+            ebytes3(cx, 0x48, 0x85, 0xC0);
+            $var: int64 md_d1 <- mac_x_jcc(cx, 0x8E);
+            ebytes3(cx, 0x45, 0x31, 0xC0);
+            $var: int64 md_lp <- x_pos(cx);
+            ebytes3(cx, 0x49, 0x39, 0xC0);
+            $var: int64 md_d2 <- mac_x_jcc(cx, 0x8D);
+            ebytes4(cx, 0x4E, 0x8D, 0x0C, 0x06);
+            ebytes4(cx, 0x45, 0x0F, 0xB7, 0x51); eb(cx, 16);
+            ebytes3(cx, 0x45, 0x85, 0xD2);
+            $var: int64 md_d3 <- mac_x_jcc(cx, 0x84);
+            # r11d = d_namlen ([r9+18]), dl = d_type ([r9+20]), [r9+18] = dl
+            ebytes4(cx, 0x45, 0x0F, 0xB7, 0x59); eb(cx, 18);
+            ebytes4(cx, 0x41, 0x8A, 0x51, 20);
+            ebytes4(cx, 0x41, 0x88, 0x51, 18);
+            # copy r11+1 bytes from r9+21 to r9+19
+            ebytes2(cx, 0x31, 0xC9);
+            $var: int64 md_in <- x_pos(cx);
+            ebytes3(cx, 0x4C, 0x39, 0xD9);
+            ebytes2(cx, 0x7F, 0x0F);
+            ebytes4(cx, 0x41, 0x8A, 0x54, 0x09); eb(cx, 21);
+            ebytes4(cx, 0x41, 0x88, 0x54, 0x09); eb(cx, 19);
+            ebytes3(cx, 0x48, 0xFF, 0xC1);
+            eb(cx, 0xEB); eb(cx, (md_in - (x_pos(cx) + 1)) & 255);
+            ebytes3(cx, 0x4D, 0x01, 0xD0);
+            eb(cx, 0xE9); e32(cx, md_lp - (x_pos(cx) + 4));
+            mac_x_here(cx, md_d1); mac_x_here(cx, md_d2); mac_x_here(cx, md_d3);
         }
         mac_x_here(cx, over2);
     }
@@ -421,13 +487,29 @@ $fn: mac_a_sockopt_args(ptr cx) -> int64 {
 # One routine: x0.. hold the arguments, the result is in x0, a failure as a negative Linux number. Compiled code keeps nothing in registers
 # across a call
 $fn: mac_a_routine(ptr cx, int64 nr) -> void {
-    # stp x29, x30, [sp, #-48]!; mov x29, sp
-    ai(cx, 0xA9BD7BFD); ai(cx, 0x910003FD);
+    # stp x29, x30, [sp, #-48]!; mov x29, sp; sub sp, sp, #192
+    ai(cx, 0xA9BD7BFD); ai(cx, 0x910003FD); ai(cx, 0xD10303FF);
     $var: int64 bad <- 0 - 1;
     $if (nr == 2) {
         bad <- mac_a_open_flags(cx, 1);
         # the mode is a variadic argument, which this system takes on the stack: sub sp, #16; str x2, [sp]
         ai(cx, 0xD10043FF); ai(cx, 0xF90003E2);
+    } $else $if (nr == 5) {
+        # save caller statbuf (x1) at [x29, #32]; pass sp as statbuf
+        ai(cx, 0xF90013A1); ai(cx, 0x910003E1);
+    } $else $if (nr == 262) {
+        # cmn w0, #100; b.ne over; mov x0, #-2 (AT_FDCWD)
+        ai(cx, 0x3100001F | (100 <&s 10));
+        $var: int64 st_other <- a_fwd(cx, 0x54000001);
+        a_const(cx, 0, 0 - 2);
+        a_here(cx, st_other);
+        # save caller statbuf (x2) at [x29, #32]; pass sp as statbuf
+        ai(cx, 0xF90013A2); ai(cx, 0x910003E2);
+        # translate AT_SYMLINK_NOFOLLOW (0x100 -> 0x20) in x3
+        ai(cx, 0x36400043); a_const(cx, 3, 0x20);
+    } $else $if (nr == 217) {
+        # save buf (x1) at [x29, #32]; zero [sp] for basep; pass sp in x3
+        ai(cx, 0xF90013A1); ai(cx, 0xF90003FF); ai(cx, 0x910003E3);
     } $else $if (nr == 257) {
         # cmn w0, #100; b.ne over; mov x0, #-2 (the working folder)
         ai(cx, 0x3100001F | (100 <&s 10));
@@ -469,7 +551,10 @@ $fn: mac_a_routine(ptr cx, int64 nr) -> void {
         # str x0, [sp, #32]; mov x0, #0; add x1, sp, #16
         ai(cx, 0xF90013E0); a_const(cx, 0, 0); ai(cx, 0x910043E1);
     }
-    mac_got_call(cx, mac_function(nr));
+    $var: ptr fn_sym <- mac_function(nr);
+    $if (nr == 5) { fn_sym <- "_fstat$INODE64"; }
+    $if (nr == 262) { fn_sym <- "_fstatat$INODE64"; }
+    mac_got_call(cx, fn_sym);
     $if (nr == 60 || nr == 231) { ai(cx, 0xD4200000); $ret; }
     $var: int64 kind <- mac_result_kind(nr);
     $if (nr == 79) {
@@ -496,6 +581,45 @@ $fn: mac_a_routine(ptr cx, int64 nr) -> void {
         $if (nr == 201) {
             # ldr x0, [sp, #16]; ldr x9, [sp, #32]; cbz x9, over; str x0, [x9]
             ai(cx, 0xF9400BE0); ai(cx, 0xF94013E9); ai(cx, 0xB4000000 | (2 <&s 5) | 9); ai(cx, 0xF9000120);
+        }
+        $if (nr == 5 || nr == 262) {
+            # Darwin ARM64 struct stat at [sp] -> Linux x86-64 struct stat at [x12] ([x29, #32])
+            ai(cx, 0xF94013AC);
+            $var: int64 az <- 0;
+            $while (az < 64) { ai(cx, 0xF900019F | ((az / 8) <&s 10)); az <- az + 8; }
+            ai(cx, 0xB94003E9); ai(cx, 0xF9000189);
+            ai(cx, 0xF94007E9); ai(cx, 0xF9000589);
+            ai(cx, 0x79400FE9); ai(cx, 0xF9000989);
+            ai(cx, 0x79400BE9); ai(cx, 0xB9001989);
+            ai(cx, 0xB94013E9); ai(cx, 0xB9001D89);
+            ai(cx, 0xB94017E9); ai(cx, 0xB9002189);
+            ai(cx, 0xF94033E9); ai(cx, 0xF9001989);
+            a_const(cx, 0, 0);
+        }
+        $if (nr == 217) {
+            # Darwin getdirentries64 in-place -> linux_dirent64: d_type@20->18, d_name@21->19
+            ai(cx, 0xF94013AC);
+            ai(cx, 0xF100001F);
+            $var: int64 ad1 <- a_fwd(cx, 0x5400000D);
+            a_const(cx, 9, 0);
+            $var: int64 alp <- x_pos(cx);
+            ai(cx, 0xEB00013F);
+            $var: int64 ad2 <- a_fwd(cx, 0x5400000A);
+            ai(cx, 0x8B09018A);
+            ai(cx, 0x7940214B);
+            $var: int64 ad3 <- a_fwd(cx, 0xB400000B);
+            # w13 = d_namlen ([x10, #18]); w14 = d_type ([x10, #20]); [x10, #18] = w14
+            ai(cx, 0x7940254D); ai(cx, 0x3940514E); ai(cx, 0x3900494E);
+            a_const(cx, 14, 0);
+            $var: int64 ain <- x_pos(cx);
+            ai(cx, 0xEB0D01DF);
+            $var: int64 aend <- a_fwd(cx, 0x5400000C);
+            ai(cx, 0x8B0E014F); ai(cx, 0x394055F0); ai(cx, 0x39004DF0); ai(cx, 0x910005CE);
+            a_b(cx, (ain - x_pos(cx)) / 4);
+            a_here(cx, aend);
+            ai(cx, 0x8B0B0129);
+            a_b(cx, (alp - x_pos(cx)) / 4);
+            a_here(cx, ad1); a_here(cx, ad2); a_here(cx, ad3);
         }
         a_here(cx, over2);
     }

@@ -28,6 +28,26 @@ $const: int64 BC_MVC <- 64;        # out: self-hosted mvc path
 $const: int64 BC_MVCCMD <- 72;     # out: mvc-cmd path
 $const: int64 BC_COMPL <- 80;      # out: full compl path
 $const: int64 BC_STAGEDIR <- 88;   # out: staged installation dir (vetra, vetrac, vetra_libexec/)
+$const: int64 BC_ARCH <- 96;       # target arch (e.g. x86_64, aarch64)
+$const: int64 BC_OS <- 104;        # target os (e.g. linux, freebsd, netbsd, openbsd, macos, windows)
+$const: int64 BC_SEED_OS <- 112;   # seed dir OS name (e.g. LINUX, FREEBSD, NETBSD, OPENBSD, MACOS, WINDOWS)
+$const: int64 BC_TRIPLE <- 120;    # target triple (e.g. x86_64-linux, aarch64-macos)
+
+$fn: inst_seed_os_for(ptr os) -> ptr {
+    $if (in_eq(os, "freebsd")) { $ret "FREEBSD"; }
+    $if (in_eq(os, "netbsd")) { $ret "NETBSD"; }
+    $if (in_eq(os, "openbsd")) { $ret "OPENBSD"; }
+    $if (in_eq(os, "macos")) { $ret "MACOS"; }
+    $if (in_eq(os, "windows")) { $ret "WINDOWS"; }
+    $ret "LINUX";
+}
+
+$fn: bt_seed_dir(ptr cx, ptr bc, ptr stage) -> ptr {
+    $var: ptr base <- in_join(cx, in_rdp(bc, BC_REPO), "vetra/vdk/tools/vetrac/seed");
+    $var: ptr st <- in_join(cx, base, stage);
+    $var: ptr ar <- in_join(cx, st, in_rdp(bc, BC_ARCH));
+    $ret in_join(cx, ar, in_rdp(bc, BC_SEED_OS));
+}
 
 $fn: bt_run(ptr cx, ptr prog, ptr argv, ptr cwd, ptr desc) -> int64 {
     $var: int64 rc <- in_spawn(cx, prog, argv, cwd, 0 as ptr);
@@ -50,16 +70,30 @@ $fn: stage_v000(ptr cx, ptr bc) -> int64 {
     $if (in_rd(bc, BC_FROM) > 0 && in_is_exec(stage_a)) { $ret 0; }
     $if (!in_mkdir_p(cx, s0_dir)) { $ret 1; }
 
-    $var: ptr seed_dir <- in_join(cx, repo, "vetra/vdk/tools/vetrac/seed/v0.0.0/x86_64/LINUX");
+    $var: ptr seed_dir <- bt_seed_dir(cx, bc, "v0.0.0");
     $var: ptr seed_s <- in_join(cx, seed_dir, "seed.s");
     $var: ptr stage1_v <- in_join(cx, seed_dir, "stage1.vtra");
+    $if (!in_exists(seed_s)) {
+        in_err("[vetra-installer] Stage 0 seed not available for ");
+        in_err(in_rdp(bc, BC_TRIPLE));
+        in_err(" (missing ");
+        in_err(seed_s);
+        in_err(")\n");
+        $ret 1;
+    }
     $var: ptr seed_o <- in_join(cx, s0_dir, "seed.o");
     $var: ptr seed_bin <- in_join(cx, s0_dir, "seed");
 
     in_log(cx, "Stage 0 (v0.0.0): assembling seed.s -> seed -> stage_a");
     $var: ptr av_as <- in_alloc(cx, 64);
-    in_wrp(av_as, 0, "as"); in_wrp(av_as, 8, "--64"); in_wrp(av_as, 16, seed_s); in_wrp(av_as, 24, "-o"); in_wrp(av_as, 32, seed_o); in_wr(av_as, 40, 0);
-    $var: int64 rc <- bt_run(cx, "as", av_as, s0_dir, "as --64 seed.s");
+    $var: int64 ak <- 0;
+    in_wrp(av_as, ak * 8, "as"); ak <- ak + 1;
+    $if (in_eq(in_rdp(bc, BC_ARCH), "x86_64")) { in_wrp(av_as, ak * 8, "--64"); ak <- ak + 1; }
+    in_wrp(av_as, ak * 8, seed_s); ak <- ak + 1;
+    in_wrp(av_as, ak * 8, "-o"); ak <- ak + 1;
+    in_wrp(av_as, ak * 8, seed_o); ak <- ak + 1;
+    in_wr(av_as, ak * 8, 0);
+    $var: int64 rc <- bt_run(cx, "as", av_as, s0_dir, "as seed.s");
     $if (rc != 0) { $ret rc; }
 
     $var: ptr av_ld <- in_alloc(cx, 64);
@@ -81,7 +115,7 @@ $fn: stage_v001(ptr cx, ptr bc) -> int64 {
     $if (in_rd(bc, BC_FROM) > 1 && in_is_exec(v1_bin)) { $ret 0; }
     $if (!in_mkdir_p(cx, s1_dir)) { $ret 1; }
 
-    $var: ptr seed1_dir <- in_join(cx, repo, "vetra/vdk/tools/vetrac/seed/v0.0.1/x86_64/LINUX");
+    $var: ptr seed1_dir <- bt_seed_dir(cx, bc, "v0.0.1");
     $var: ptr v1_src <- in_join(cx, s1_dir, "vetrac1.vtra");
     in_log(cx, "Stage 1 (v0.0.1): assembling vetrac1.vtra -> v1");
     $if (!asm_v001_unit(cx, seed1_dir, v1_src)) { $ret 1; }
@@ -102,7 +136,7 @@ $fn: stage_v002(ptr cx, ptr bc) -> int64 {
     $if (in_rd(bc, BC_FROM) > 2 && in_is_exec(dec_bin)) { $ret 0; }
     $if (!in_mkdir_p(cx, s2_dir)) { $ret 1; }
 
-    $var: ptr src2 <- in_join(cx, repo, "vetra/vdk/tools/vetrac/seed/v0.0.2/x86_64/LINUX/vetrac2.vtra");
+    $var: ptr src2 <- in_join(cx, bt_seed_dir(cx, bc, "v0.0.2"), "vetrac2.vtra");
     $var: ptr v1_bin <- in_rdp(bc, BC_STAGE1);
     in_log(cx, "Stage 2 (v0.0.2): compiling vetrac2.vtra -> dec_a -> dec");
 
@@ -187,9 +221,15 @@ $fn: stage_mvc_cmd(ptr cx, ptr bc) -> int64 {
 
     $var: ptr mvc_bin <- in_rdp(bc, BC_MVC);
     $var: ptr src <- in_join(cx, repo, "vetra/vdk/tools/mvc_cmd/program.vtra");
-    in_log(cx, "Stage 4 (mvc-cmd): compiling mvc-cmd directly with mvc");
+    $var: ptr mvc_arch <- in_rdp(bc, BC_ARCH);
+    $if (in_eq(mvc_arch, "aarch64")) { mvc_arch <- "arm64"; }
+    $var: ptr os_name <- in_rdp(bc, BC_OS);
+    in_log(cx, "Stage 4 (mvc-cmd): compiling mvc-cmd");
     $var: ptr av <- in_alloc(cx, 80);
-    in_wrp(av, 0, mvc_bin); in_wrp(av, 8, "build"); in_wrp(av, 16, "--profile=user"); in_wrp(av, 24, "--os=linux"); in_wrp(av, 32, "--target=x86_64"); in_wrp(av, 40, src); in_wrp(av, 48, "-o"); in_wrp(av, 56, mvccmd); in_wr(av, 64, 0);
+    in_wrp(av, 0, mvc_bin); in_wrp(av, 8, "build"); in_wrp(av, 16, "--profile=user");
+    in_wrp(av, 24, in_cat2(cx, "--os=", os_name));
+    in_wrp(av, 32, in_cat2(cx, "--target=", mvc_arch));
+    in_wrp(av, 40, src); in_wrp(av, 48, "-o"); in_wrp(av, 56, mvccmd); in_wr(av, 64, 0);
     $ret bt_run(cx, mvc_bin, av, s4_dir, "mvc build mvc-cmd");
 }
 

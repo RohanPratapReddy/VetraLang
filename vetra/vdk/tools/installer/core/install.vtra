@@ -53,7 +53,7 @@ $fn: inst_deploy(ptr cx, ptr bc, ptr prefix, ptr bin_dir, int64 link_stdlib, int
     $var: ptr src_vlib <- in_join(cx, repo, "vetra/vdk/vre/vlib");
     $var: ptr src_kern <- in_join(cx, repo, "vetra/vdk/tools/vetrac/kernels");
     $var: ptr src_mvclib <- in_join(cx, repo, "vetra/vdk/tools/vetrac/mvc/library");
-    $if (link_stdlib != 0) {
+    $if (link_stdlib != 0 && !inst_is_windows()) {
         in_symlink_atomic(cx, src_pre, in_join(cx, p_lib, "prelude.vtra"));
         in_symlink_atomic(cx, src_vlib, in_join(cx, p_lib, "vlib"));
         in_symlink_atomic(cx, src_kern, in_join(cx, p_lib, "kernels"));
@@ -76,7 +76,8 @@ $fn: inst_deploy(ptr cx, ptr bc, ptr prefix, ptr bin_dir, int64 link_stdlib, int
     }
 
     # 5. Write share/vetra/install-manifest.json
-    $var: ptr mf <- in_cat3(cx, "{\n  \"installer\": \"vetra-installer 0.2.0\",\n  \"target\": \"x86_64-linux\",\n  \"prefix\": \"", prefix, "\",\n");
+    $var: ptr mf <- in_cat3(cx, "{\n  \"installer\": \"vetra-installer 0.2.0\",\n  \"target\": \"", in_rdp(bc, BC_TRIPLE), "\",\n  \"prefix\": \"");
+    mf <- in_cat2(cx, mf, in_cat2(cx, prefix, "\",\n"));
     mf <- in_cat2(cx, mf, in_cat3(cx, "  \"installed_at\": ", in_i64_str(cx, in_now()), ",\n"));
     $if (in_len(key_id) > 0) {
         mf <- in_cat2(cx, mf, in_cat3(cx, "  \"install_key_id\": \"", key_id, "\",\n"));

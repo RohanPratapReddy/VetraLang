@@ -515,8 +515,10 @@ $fn: vs_run_builtin(ptr cx, ptr st, int64 argc, ptr argv) -> int64 {
     $if (mc_eq(cmd, "handoff") || mc_eq(cmd, "bootstrap") || mc_eq(cmd, "build-compl") || mc_eq(cmd, "build-vcmd")) {
         $var: ptr self_exe <- mc_alloc(cx, 4096);
         $var: int64 rl <- $sys_call(89, "/proc/self/exe", self_exe, 4095);
-        $if (rl <= 0) { $ret 127; }
-        store_u8(self_exe + rl, 0);
+        $if (rl <= 0) { rl <- $sys_call(89, "/proc/curproc/file", self_exe, 4095); }
+        $if (rl <= 0) { rl <- $sys_call(89, "/proc/curproc/exe", self_exe, 4095); }
+        $if (rl > 0) { store_u8(self_exe + rl, 0); }
+        $else { self_exe <- mc_resolve_path(cx, "mvc-cmd"); }
         $var: ptr nav <- mc_alloc(cx, (argc + 2) * 8);
         mc_wrp(nav, 0, self_exe);
         $var: int64 i <- 0;

@@ -34,6 +34,8 @@ $fn: inst_usage() -> void {
     in_out("  --key-password-file=<F>   Protect the generated installation private key with passphrase file F (mode 0600)\n");
     in_out("  --download-index=<HEX>    Optional 32-hex-digit download index recorded in key record.txt\n");
     in_out("  --no-verify               Skip post-install smoke verification\n");
+    in_out("  --target-os=<OS>          Override host OS (default: compiled target OS)\n");
+    in_out("  --target-arch=<ARCH>      Override host arch (default: compiled target arch)\n");
     in_out("  --quiet                   Suppress progress banners\n");
 }
 
@@ -50,16 +52,28 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr cmd <- in_rdp(argv, 8);
     $if (in_eq(cmd, "help") || in_eq(cmd, "--help") || in_eq(cmd, "-h")) { inst_usage(); $ret 0; }
     $if (in_eq(cmd, "version") || in_eq(cmd, "--version")) {
-        in_out("vetra-installer 0.2.0 (pure-Vetra mvc-compiled bootstrap installer)\n");
+        in_out("vetra-installer 0.2.0 (");
+        in_out(inst_target_triple());
+        in_out(", pure-Vetra bootstrap installer)\n");
         $ret 0;
     }
 
     $var: ptr repo <- in_cwd(cx);
     $var: ptr home <- in_env_get(cx, "HOME");
-    $if (home as int64 == 0) { home <- "/tmp"; }
+    $if (home as int64 == 0) { home <- in_env_get(cx, "USERPROFILE"); }
+    $var: ptr tmp_base <- in_env_get(cx, "TMPDIR");
+    $if (tmp_base as int64 == 0) { tmp_base <- in_env_get(cx, "TEMP"); }
+    $if (tmp_base as int64 == 0) { tmp_base <- in_env_get(cx, "TMP"); }
+    $if (tmp_base as int64 == 0) {
+        $if (inst_is_windows()) { tmp_base <- "."; }
+        $else { tmp_base <- "/tmp"; }
+    }
+    $if (home as int64 == 0) { home <- tmp_base; }
     $var: ptr prefix <- in_join(cx, home, ".local/vetra");
     $var: ptr bin_dir <- 0 as ptr;
-    $var: ptr work_dir <- in_cat2(cx, "/tmp/vetra_install_", in_i64_str(cx, in_pid()));
+    $var: ptr work_dir <- in_join(cx, tmp_base, in_cat2(cx, "vetra_install_", in_i64_str(cx, in_pid())));
+    $var: ptr target_os <- inst_target_os();
+    $var: ptr target_arch <- inst_target_arch();
     $var: int64 from_stage <- 0;
     $var: int64 minimal <- 0;
     $var: int64 link_stdlib <- 0;
@@ -90,6 +104,10 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         $if (v as int64 != 0) { pw_file <- v; i <- i + 1; $continue; }
         v <- inst_opt(a, "--download-index=");
         $if (v as int64 != 0) { dl_idx <- v; i <- i + 1; $continue; }
+        v <- inst_opt(a, "--target-os=");
+        $if (v as int64 != 0) { target_os <- v; i <- i + 1; $continue; }
+        v <- inst_opt(a, "--target-arch=");
+        $if (v as int64 != 0) { target_arch <- v; i <- i + 1; $continue; }
         $if (in_eq(a, "--no-verify")) { do_verify <- 0; i <- i + 1; $continue; }
         $if (in_eq(a, "--quiet")) { in_wr(cx, IN_QUIET, 1); i <- i + 1; $continue; }
         $if (in_eq(a, "--help") || in_eq(a, "-h")) { inst_usage(); $ret 0; }
@@ -116,6 +134,10 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         in_wr(bc, BC_FROM, from_stage);
         in_wr(bc, BC_MINIMAL, minimal);
         in_wr(bc, BC_FIXPT, verify_fp);
+        in_wrp(bc, BC_ARCH, target_arch);
+        in_wrp(bc, BC_OS, target_os);
+        in_wrp(bc, BC_SEED_OS, inst_seed_os_for(target_os));
+        in_wrp(bc, BC_TRIPLE, in_cat3(cx, target_arch, "-", target_os));
         $var: int64 rc <- bootstrap_run_all(cx, bc);
         $if (rc != 0) { $ret rc; }
         $if (in_eq(cmd, "bootstrap")) {

@@ -47,10 +47,19 @@ $struct: Rule {
     str dyndeps;
     # $mk_timeout: the seconds the steps of the rule may take (0 no limit)
     uint64 timeout;
+    # $mk_targets: optional static pattern target list restricting a $mk_pattern rule
+    $list[str] static_targets;
 }
 
 $const: uint64 MK_FORMAT <- 1;
 $const: uint64 MK_PRINT <- 2;
+$const: uint64 MK_QUIET <- 4;
+$const: uint64 MK_IGNORE <- 8;
+
+$struct: Preset {
+    str name;
+    $list[Setting] vars;
+}
 
 $struct: Build {
     $list[Setting] phase;
@@ -68,9 +77,13 @@ $struct: Build {
     str toolchain_id;
     # 1 : $mk_verify: true, vetra check passes before any rule runs
     uint64 verify;
+    # 1 : __mk_strict__ <- true (enables verify and sandbox)
+    uint64 strict;
     # $mk_pool_def: the declared pools and their depths
     $list[str] pools;
     $list[uint64] depths;
+    # $mk_preset: named variable/profile bundles
+    $list[Preset] presets;
 }
 
 $struct: Cursor {
@@ -95,7 +108,8 @@ $fn: mk_new() -> Build {
     $var: $list[Setting] toolchain <- [];
     $var: $list[str] pools <- [];
     $var: $list[uint64] depths <- [];
-    $ret Build { phase: phase, vars: vars, environment: environment, allow: allow, phony: phony, rules: rules, cleanup: cleanup, files: files, started: 0, toolchain: toolchain, compiler: "", toolchain_id: "", verify: 0, pools: pools, depths: depths };
+    $var: $list[Preset] presets <- [];
+    $ret Build { phase: phase, vars: vars, environment: environment, allow: allow, phony: phony, rules: rules, cleanup: cleanup, files: files, started: 0, toolchain: toolchain, compiler: "", toolchain_id: "", verify: 0, strict: 0, pools: pools, depths: depths, presets: presets };
 }
 $fn: mk_has(list: &$list[str], text: str) -> bool {
     $var: uint64 i <- 0;
@@ -228,11 +242,72 @@ $fn: mk_word(c: &mut Cursor, f: &mut VfFmt) -> str {
     $ret w;
 }
 
-# one value: a literal, a number, true or false, a list of values that are texts, or a name
+# parses optional chained build-time method calls (.with_ext, .rebase, .dir, .file_name, .stem, .sorted, .filter)
+$fn: mk_parse_chain(c: &mut Cursor, f: &mut VfFmt, v: &mut Value) -> str {
+    $if (!mk_peek_is(c, f, ".")) {
+        $ret "";
+    }
+    $var: str base_kind <- v.kind;
+    $var: str base_text <- v.text;
+    $var: $list[str] ops <- [];
+    $if (base_kind == "list") {
+        $var: str joined <- "LIST";
+        $var: uint64 li <- 0;
+        $while (li < v.items.len()) {
+            joined <- joined + "\t" + v.items[li];
+            li <- li + 1;
+        }
+        ops.push(joined);
+    }
+    $while (mk_take(c, f, ".")) {
+        $var: str meth <- mk_word(c, f);
+        $if (!(meth == "with_ext" || meth == "rebase" || meth == "dir" || meth == "file_name" || meth == "stem" || meth == "sorted" || meth == "filter")) {
+            $ret mk_where(c, f) + ": unknown build function ." + meth;
+        }
+        $if (!mk_take(c, f, "(")) {
+            $ret mk_where(c, f) + ": ( expected after ." + meth;
+        }
+        $var: str entry <- meth;
+        $if (meth == "with_ext" || meth == "filter") {
+            $var: str arg1 <- "";
+            $var: str flt <- mk_plain_text(c, f, &mut arg1);
+            $if (flt.length > 0) { $ret flt; }
+            entry <- entry + "\t" + arg1;
+        } $elif (meth == "rebase") {
+            $var: str a1 <- "";
+            $var: str a2 <- "";
+            $var: str flt <- mk_plain_text(c, f, &mut a1);
+            $if (flt.length == 0 && !mk_take(c, f, ",")) { flt <- mk_where(c, f) + ": , expected in .rebase(from, to)"; }
+            $if (flt.length == 0) { flt <- mk_plain_text(c, f, &mut a2); }
+            $if (flt.length > 0) { $ret flt; }
+            entry <- entry + "\t" + a1 + "\t" + a2;
+        }
+        $if (!mk_take(c, f, ")")) {
+            $ret mk_where(c, f) + ": ) expected after ." + meth;
+        }
+        ops.push(entry);
+    }
+    *v <- Value { kind: "chain", text: base_kind + "\t" + base_text, items: ops };
+    $ret "";
+}
+
+# one value: a literal, a number, true or false, a list of values that are texts, $std::fs::glob("..."), or a name (plus optional .method() chain)
 $fn: mk_value(c: &mut Cursor, f: &mut VfFmt, v: &mut Value) -> str {
     mk_skip(c, f);
     $var: int64 kind <- su_kind(f, c.at);
     $var: str t <- su_text(f, c.at);
+    $if (t == "$std") {
+        c.at <- c.at + 1;
+        $if (!(mk_take(c, f, "::") && mk_take(c, f, "fs") && mk_take(c, f, "::") && mk_take(c, f, "glob") && mk_take(c, f, "("))) {
+            $ret mk_where(c, f) + ": expected $std::fs::glob(\"pattern\")";
+        }
+        $var: str pat <- "";
+        $var: str gf <- mk_plain_text(c, f, &mut pat);
+        $if (gf.length > 0) { $ret gf; }
+        $if (!mk_take(c, f, ")")) { $ret mk_where(c, f) + ": ) expected after glob pattern"; }
+        *v <- mk_text_value("glob", pat);
+        $ret mk_parse_chain(c, f, v);
+    }
     $if (kind == VF_K_STR) {
         $var: bool format <- false;
         $var: str body <- "";
@@ -276,16 +351,16 @@ $fn: mk_value(c: &mut Cursor, f: &mut VfFmt, v: &mut Value) -> str {
             }
         }
         *v <- list;
-        $ret "";
+        $ret mk_parse_chain(c, f, v);
     }
     $if (kind == VF_K_WORD) {
         c.at <- c.at + 1;
         $if (t == "true" || t == "false") {
             *v <- mk_text_value("flag", t);
-        } $else {
-            *v <- mk_text_value("name", t);
+            $ret "";
         }
-        $ret "";
+        *v <- mk_text_value("name", t);
+        $ret mk_parse_chain(c, f, v);
     }
     $ret mk_where(c, f) + ": a value expected";
 }
@@ -321,8 +396,12 @@ $fn: mk_phase_statement(c: &mut Cursor, f: &mut VfFmt, b: &mut Build, name: str)
             $ret "ERR_MK_004: only the sha256 cache key is built";
         }
     } $elif (name == "__mk_strict__") {
-        $if (!(v.kind == "flag" && v.text == "false")) {
-            $ret "ERR_MK_008: __mk_strict__ asks for a check gate that is not built";
+        $if (!(v.kind == "flag")) {
+            $ret "ERR_MK_004: __mk_strict__ is true or false";
+        }
+        $if (v.text == "true") {
+            b.strict <- 1;
+            b.verify <- 1;
         }
     } $elif (name == "__mk_arch__" || name == "__mk_prof__" || name == "__mk_default_target__" || name == "__mk_artifact_dir__") {
         $if (!(v.kind == "text")) {
@@ -387,8 +466,15 @@ $fn: mk_commands(c: &mut Cursor, f: &mut VfFmt, steps: &mut $list[str], forms: &
             form <- MK_PRINT;
         } $else {
             $var: str key <- mk_word(c, f);
-            $if (!(key == "$exec") || !mk_take(c, f, ":")) {
-                $ret mk_where(c, f) + ": a rule holds $exec: statements only (other statements are not run)";
+            $if (key == "$exec_quiet") {
+                form <- MK_QUIET;
+            } $elif (key == "$exec_ignore") {
+                form <- MK_IGNORE;
+            } $elif (!(key == "$exec")) {
+                $ret mk_where(c, f) + ": a rule holds $exec:, $exec_quiet:, or $exec_ignore: statements";
+            }
+            $if (!mk_take(c, f, ":")) {
+                $ret mk_where(c, f) + ": : expected after " + key;
             }
         }
         $var: Value v <- mk_text_value("", "");
@@ -434,6 +520,8 @@ $fn: mk_rule_body(c: &mut Cursor, f: &mut VfFmt, r: &mut Rule) -> str {
             fault <- mk_text_list(c, f, &mut r.order_only);
         } $elif (key == "$mk_outputs") {
             fault <- mk_text_list(c, f, &mut r.outputs);
+        } $elif (key == "$mk_targets") {
+            fault <- mk_text_list(c, f, &mut r.static_targets);
         } $elif (key == "$mk_rule") {
             fault <- mk_commands(c, f, &mut r.commands, &mut r.formatted, false);
         } $elif (key == "$mk_pre") {
@@ -498,7 +586,8 @@ $fn: mk_empty_rule(name: str, pattern: uint64, source: str) -> Rule {
     $var: $list[uint64] before_forms <- [];
     $var: $list[str] after <- [];
     $var: $list[uint64] after_forms <- [];
-    $ret Rule { name: name, pattern: pattern, source: source, depends: depends, order_only: order_only, outputs: outputs, commands: commands, formatted: formatted, before: before, before_forms: before_forms, after: after, after_forms: after_forms, together: 0, pool: "", depfile: "", dyndeps: "", timeout: 0 };
+    $var: $list[str] static_targets <- [];
+    $ret Rule { name: name, pattern: pattern, source: source, depends: depends, order_only: order_only, outputs: outputs, commands: commands, formatted: formatted, before: before, before_forms: before_forms, after: after, after_forms: after_forms, together: 0, pool: "", depfile: "", dyndeps: "", timeout: 0, static_targets: static_targets };
 }
 
 # the pools that every build has: console (one rule), link (a quarter of the jobs) and cpu (the jobs)
@@ -635,7 +724,7 @@ $fn: mk_toolchain_block(c: &mut Cursor, f: &mut VfFmt, b: &mut Build) -> str {
         $if (name == "$vetrac_version") {
             $ret "ERR_MK_021: " + mk_where(c, f) + ": a compiler cannot be asked for its version yet, so $vetrac_version cannot be met";
         }
-        $if (!(name == "$compiler" || name == "$target" || name == "$profile")) {
+        $if (!(name == "$compiler" || name == "$target" || name == "$profile" || name == "$linker" || name == "$assembler")) {
             $ret "ERR_MK_021: " + mk_where(c, f) + ": the toolchain entry " + name + " is not built";
         }
         $if (!mk_take(c, f, ":")) {
@@ -661,6 +750,314 @@ $fn: mk_toolchain_block(c: &mut Cursor, f: &mut VfFmt, b: &mut Build) -> str {
     $ret "";
 }
 
+# resolves a simple load-time variable or Phase-0 control value for $mk_if
+$fn: mk_load_lookup(b: &Build, name: str) -> str {
+    $var: int64 at <- mk_find(&b.vars, name);
+    $if (at >= 0) { $ret b.vars[at as uint64].value.text; }
+    at <- mk_find(&b.phase, name);
+    $if (at >= 0) { $ret b.phase[at as uint64].value.text; }
+    $if (name == "ARCH") {
+        at <- mk_find(&b.phase, "__mk_arch__");
+        $if (at >= 0) { $ret b.phase[at as uint64].value.text; }
+        $ret "x86_64";
+    }
+    $if (name == "PROFILE") {
+        at <- mk_find(&b.phase, "__mk_prof__");
+        $if (at >= 0) { $ret b.phase[at as uint64].value.text; }
+        $ret "$dev";
+    }
+    $ret "";
+}
+
+# skips a balanced { ... } block when a $mk_if / $mk_else branch is not taken
+$fn: mk_skip_block(c: &mut Cursor, f: &mut VfFmt) -> str {
+    $if (!mk_take(c, f, "{")) { $ret mk_where(c, f) + ": { expected"; }
+    $var: int64 depth <- 1;
+    $while (depth > 0 && c.at < su_count(f)) {
+        mk_skip(c, f);
+        $if (mk_take(c, f, "{")) { depth <- depth + 1; }
+        $elif (mk_take(c, f, "}")) { depth <- depth - 1; }
+        $else { c.at <- c.at + 1; }
+    }
+    $if (depth != 0) { $ret mk_where(c, f) + ": unclosed {"; }
+    $ret "";
+}
+
+# parses `$mk_preset: "name" { $mk_var: K = V; ... }`
+$fn: mk_preset_block(c: &mut Cursor, f: &mut VfFmt, b: &mut Build) -> str {
+    $var: str pname <- "";
+    $var: str fault <- mk_plain_text(c, f, &mut pname);
+    $if (fault.length > 0) { $ret fault; }
+    $if (!mk_take(c, f, "{")) { $ret mk_where(c, f) + ": { expected after preset name"; }
+    $var: $list[Setting] pvars <- [];
+    $while (!mk_take(c, f, "}")) {
+        $if (mk_take(c, f, ";")) { $continue; }
+        $var: str kw <- mk_word(c, f);
+        $if (!(kw == "$mk_var") || !mk_take(c, f, ":")) {
+            $ret mk_where(c, f) + ": $mk_preset holds $mk_var: NAME = value; entries";
+        }
+        $var: str vname <- mk_word(c, f);
+        $if (vname.length == 0 || !mk_take(c, f, "=")) {
+            $ret mk_where(c, f) + ": $mk_var: NAME = value;";
+        }
+        $var: Value v <- mk_text_value("", "");
+        fault <- mk_value(c, f, &mut v);
+        $if (fault.length > 0) { $ret fault; }
+        mk_set(&mut pvars, vname, v);
+        mk_take(c, f, ";");
+    }
+    b.presets.push(Preset { name: pname, vars: pvars });
+    $ret "";
+}
+
+# parses `$mk_include` list: either `"path.vtramk"` or `{ $path: "path.vtramk"; $optional: true; }`
+$fn: mk_include_list(c: &mut Cursor, f: &mut VfFmt, paths: &mut $list[str], opts: &mut $list[uint64]) -> str {
+    $if (!mk_take(c, f, "[")) { $ret mk_where(c, f) + ": [ expected for $mk_include"; }
+    $loop {
+        $if (mk_take(c, f, "]")) { $ret ""; }
+        $if (mk_take(c, f, "{")) {
+            $var: str ip <- "";
+            $var: uint64 opt <- 0;
+            $while (!mk_take(c, f, "}")) {
+                $var: str k <- mk_word(c, f);
+                $if (!mk_take(c, f, ":")) { $ret mk_where(c, f) + ": : expected in $mk_include record"; }
+                $if (k == "$path") {
+                    $var: str flt <- mk_plain_text(c, f, &mut ip);
+                    $if (flt.length > 0) { $ret flt; }
+                } $elif (k == "$optional") {
+                    $var: str flag <- mk_word(c, f);
+                    $if (flag == "true") { opt <- 1; }
+                    $elif (!(flag == "false")) { $ret mk_where(c, f) + ": true or false expected for $optional"; }
+                } $else {
+                    $ret mk_where(c, f) + ": unknown $mk_include key " + k;
+                }
+                mk_take(c, f, ";");
+            }
+            $if (ip.length == 0) { $ret mk_where(c, f) + ": $mk_include record needs $path"; }
+            paths.push(ip);
+            opts.push(opt);
+        } $else {
+            $var: str ip <- "";
+            $var: str flt <- mk_plain_text(c, f, &mut ip);
+            $if (flt.length > 0) { $ret flt; }
+            paths.push(ip);
+            opts.push(0);
+        }
+        $if (!mk_take(c, f, ",") && !mk_peek_is(c, f, "]")) {
+            $ret mk_where(c, f) + ": , or ] expected";
+        }
+    }
+    $ret "";
+}
+
+# appends value v onto existing variable at index at (or sets if absent)
+$fn: mk_append_var(b: &mut Build, name: str, v: Value) -> void {
+    $var: int64 at <- mk_find(&b.vars, name);
+    $if (at < 0) {
+        mk_set(&mut b.vars, name, v);
+        $ret;
+    }
+    $var: Value cur <- b.vars[at as uint64].value;
+    $if (cur.kind == "list" && v.kind == "list") {
+        $var: uint64 i <- 0;
+        $while (i < v.items.len()) {
+            cur.items.push(v.items[i]);
+            i <- i + 1;
+        }
+        b.vars[at as uint64] <- Setting { name: name, value: cur };
+        $ret;
+    }
+    $if (cur.kind == "list" && v.kind == "text") {
+        cur.items.push(v.text);
+        b.vars[at as uint64] <- Setting { name: name, value: cur };
+        $ret;
+    }
+    $if (cur.kind == "text" && v.kind == "text") {
+        $var: str sep <- " ";
+        $if (cur.text.length == 0) { sep <- ""; }
+        b.vars[at as uint64] <- Setting { name: name, value: mk_text_value("text", cur.text + sep + v.text) };
+        $ret;
+    }
+    mk_set(&mut b.vars, name, v);
+}
+
+$fn: mk_load_stmts(c: &mut Cursor, f: &mut VfFmt, path: str, b: &mut Build, depth: uint64, until_brace: bool) -> str {
+    $loop {
+        mk_skip(c, f);
+        $if (until_brace && mk_take(c, f, "}")) {
+            $ret "";
+        }
+        $if (c.at >= su_count(f)) {
+            $if (until_brace) { $ret mk_where(c, f) + ": } expected"; }
+            $ret "";
+        }
+        $if (mk_take(c, f, ";")) {
+            $continue;
+        }
+        $var: str w <- mk_word(c, f);
+        $if (mk_is_phase(w)) {
+            $var: str pf <- mk_phase_statement(c, f, b, w);
+            $if (pf.length > 0) { $ret pf; }
+            $continue;
+        }
+        $if (w == "$mk_if") {
+            b.started <- 1;
+            $if (!mk_take(c, f, "(")) { $ret mk_where(c, f) + ": ( expected after $mk_if"; }
+            $var: str lhs <- mk_word(c, f);
+            $var: str lv <- mk_load_lookup(b, lhs);
+            $var: bool cond <- lv.length > 0 && !(lv == "false") && !(lv == "0");
+            $if (mk_take(c, f, "==")) {
+                $var: str rhs <- "";
+                $var: str rf <- mk_plain_text(c, f, &mut rhs);
+                $if (rf.length > 0) { $ret rf; }
+                cond <- lv == rhs;
+            } $elif (mk_take(c, f, "!=")) {
+                $var: str rhs <- "";
+                $var: str rf <- mk_plain_text(c, f, &mut rhs);
+                $if (rf.length > 0) { $ret rf; }
+                cond <- !(lv == rhs);
+            }
+            $if (!mk_take(c, f, ")")) { $ret mk_where(c, f) + ": ) expected after $mk_if condition"; }
+            $var: str bf <- "";
+            $if (cond) {
+                $if (!mk_take(c, f, "{")) { $ret mk_where(c, f) + ": { expected after $mk_if"; }
+                bf <- mk_load_stmts(c, f, path, b, depth, true);
+            } $else {
+                bf <- mk_skip_block(c, f);
+            }
+            $if (bf.length > 0) { $ret bf; }
+            $if (mk_take(c, f, "$mk_else")) {
+                $if (cond) {
+                    bf <- mk_skip_block(c, f);
+                } $else {
+                    $if (!mk_take(c, f, "{")) { $ret mk_where(c, f) + ": { expected after $mk_else"; }
+                    bf <- mk_load_stmts(c, f, path, b, depth, true);
+                }
+                $if (bf.length > 0) { $ret bf; }
+            }
+            $continue;
+        }
+        $if (!w.starts_with("$mk_") || !mk_take(c, f, ":")) {
+            $ret mk_where(c, f) + ": a $mk_ construct expected";
+        }
+        b.started <- 1;
+        $var: str fault <- "";
+        $if (w == "$mk_var" || w == "$mk_var_lazy" || w == "$mk_var_default" || w == "$mk_var_append") {
+            $var: str name <- mk_word(c, f);
+            $if (name.length == 0 || name.starts_with("$") || mk_is_phase(name) || !mk_take(c, f, "=")) {
+                $ret mk_where(c, f) + ": " + w + ": NAME = value;";
+            }
+            $var: Value v <- mk_text_value("", "");
+            fault <- mk_value(c, f, &mut v);
+            $if (fault.length == 0) {
+                $if (w == "$mk_var_default") {
+                    $if (mk_find(&b.vars, name) < 0) { mk_set(&mut b.vars, name, v); }
+                } $elif (w == "$mk_var_append") {
+                    mk_append_var(b, name, v);
+                } $else {
+                    mk_set(&mut b.vars, name, v);
+                }
+            }
+        } $elif (w == "$mk_preset") {
+            fault <- mk_preset_block(c, f, b);
+        } $elif (w == "$mk_verify") {
+            $var: str asked <- mk_word(c, f);
+            $if (asked == "true") {
+                b.verify <- 1;
+            } $elif (!(asked == "false")) {
+                fault <- mk_where(c, f) + ": $mk_verify: true; or false";
+            }
+        } $elif (w == "$mk_pool_def") {
+            fault <- mk_pool_block(c, f, b);
+        } $elif (w == "$mk_phony") {
+            fault <- mk_text_list(c, f, &mut b.phony);
+        } $elif (w == "$mk_allow_env") {
+            fault <- mk_text_list(c, f, &mut b.allow);
+        } $elif (w == "$mk_env") {
+            $if (!mk_take(c, f, "{")) {
+                $ret mk_where(c, f) + ": { expected";
+            }
+            $while (fault.length == 0 && !mk_take(c, f, "}")) {
+                $var: str name <- mk_word(c, f);
+                $var: Value v <- mk_text_value("", "");
+                $if (name.length < 2 || !name.starts_with("$") || !mk_take(c, f, ":")) {
+                    $ret mk_where(c, f) + ": $NAME: \"value\"; expected";
+                }
+                fault <- mk_value(c, f, &mut v);
+                $if (fault.length == 0 && !(v.kind == "text")) {
+                    fault <- mk_where(c, f) + ": an environment value is a text";
+                }
+                mk_set(&mut b.environment, name.slice(1, name.length), v);
+                mk_take(c, f, ";");
+            }
+        } $elif (w == "$mk_include") {
+            $var: $list[str] more <- [];
+            $var: $list[uint64] opts <- [];
+            fault <- mk_include_list(c, f, &mut more, &mut opts);
+            $if (fault.length == 0) {
+                fault <- mk_paths(&mut more, path);
+            }
+            mk_take(c, f, ";");
+            $var: uint64 i <- 0;
+            $while (fault.length == 0 && i < more.len()) {
+                $if (!more[i].ends_with(".vtramk")) {
+                    $ret "ERR_MK_003: " + more[i] + " is not a .vtramk file";
+                }
+                $if (opts[i] == 1 && h_stat(more[i]).kind == H_MISSING) {
+                    i <- i + 1;
+                    $continue;
+                }
+                fault <- mk_load(more[i], b, depth + 1);
+                i <- i + 1;
+            }
+        } $elif (w == "$mk_target") {
+            $var: str name <- "";
+            fault <- mk_name_text(c, f, &mut name);
+            $var: Rule r <- mk_empty_rule(name, 0, "");
+            $if (fault.length == 0) {
+                fault <- mk_rule_body(c, f, &mut r);
+            }
+            $var: uint64 i <- 0;
+            $while (fault.length == 0 && i < b.rules.len()) {
+                $if (b.rules[i].pattern == 0 && b.rules[i].name == name) {
+                    fault <- "ERR_MK_017: the target " + name + " is declared twice";
+                }
+                i <- i + 1;
+            }
+            b.rules.push(r);
+        } $elif (w == "$mk_pattern") {
+            $var: str name <- "";
+            $var: str source <- "";
+            fault <- mk_name_text(c, f, &mut name);
+            $if (fault.length == 0 && !mk_take(c, f, "<-")) {
+                fault <- mk_where(c, f) + ": <- expected";
+            }
+            $if (fault.length == 0) {
+                fault <- mk_name_text(c, f, &mut source);
+            }
+            $if (fault.length == 0 && (h_split(name, 37).len() != 2 || h_split(source, 37).len() != 2)) {
+                fault <- mk_where(c, f) + ": both sides of a pattern hold one %";
+            }
+            $var: Rule r <- mk_empty_rule(name, 1, source);
+            $if (fault.length == 0) {
+                fault <- mk_rule_body(c, f, &mut r);
+            }
+            b.rules.push(r);
+        } $elif (w == "$mk_toolchain") {
+            fault <- mk_toolchain_block(c, f, b);
+        } $elif (w == "$mk_clean") {
+            fault <- mk_cleanup(c, f, b);
+        } $else {
+            $ret mk_where(c, f) + ": " + w + " is not built";
+        }
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+        mk_take(c, f, ";");
+    }
+    $ret "";
+}
+
 $fn: mk_load(path: str, b: &mut Build, depth: uint64) -> str {
     $if (depth > 8 || b.files.len() >= MK_MAX_FILES) {
         $ret "ERR_CLI_INCLUDE_CYCLE: includes nested too deeply";
@@ -678,128 +1075,7 @@ $fn: mk_load(path: str, b: &mut Build, depth: uint64) -> str {
         $ret "ERR_MK_003: " + path + ": " + fault;
     }
     $var: Cursor c <- Cursor { path: path, at: 0, line_of: s.line_of };
-    $loop {
-        mk_skip(&mut c, &mut f);
-        $if (c.at >= su_count(&mut f)) {
-            $ret "";
-        }
-        $if (mk_take(&mut c, &mut f, ";")) {
-            $continue;
-        }
-        $var: str w <- mk_word(&mut c, &mut f);
-        $if (mk_is_phase(w)) {
-            fault <- mk_phase_statement(&mut c, &mut f, b, w);
-            $if (fault.length > 0) {
-                $ret fault;
-            }
-            $continue;
-        }
-        $if (!w.starts_with("$mk_") || !mk_take(&mut c, &mut f, ":")) {
-            $ret mk_where(&c, &mut f) + ": a $mk_ construct expected";
-        }
-        b.started <- 1;
-        $if (w == "$mk_var") {
-            $var: str name <- mk_word(&mut c, &mut f);
-            $if (name.length == 0 || name.starts_with("$") || mk_is_phase(name) || !mk_take(&mut c, &mut f, "=")) {
-                $ret mk_where(&c, &mut f) + ": $mk_var: NAME = value;";
-            }
-            $var: Value v <- mk_text_value("", "");
-            fault <- mk_value(&mut c, &mut f, &mut v);
-            $if (fault.length == 0) {
-                mk_set(&mut b.vars, name, v);
-            }
-        } $elif (w == "$mk_verify") {
-            $var: str asked <- mk_word(&mut c, &mut f);
-            $if (asked == "true") {
-                # a fragment can ask for the check, none can withdraw it
-                b.verify <- 1;
-            } $elif (!(asked == "false")) {
-                fault <- mk_where(&c, &mut f) + ": $mk_verify: true; or false";
-            }
-        } $elif (w == "$mk_pool_def") {
-            fault <- mk_pool_block(&mut c, &mut f, b);
-        } $elif (w == "$mk_phony") {
-            fault <- mk_text_list(&mut c, &mut f, &mut b.phony);
-        } $elif (w == "$mk_allow_env") {
-            fault <- mk_text_list(&mut c, &mut f, &mut b.allow);
-        } $elif (w == "$mk_env") {
-            $if (!mk_take(&mut c, &mut f, "{")) {
-                $ret mk_where(&c, &mut f) + ": { expected";
-            }
-            $while (fault.length == 0 && !mk_take(&mut c, &mut f, "}")) {
-                $var: str name <- mk_word(&mut c, &mut f);
-                $var: Value v <- mk_text_value("", "");
-                $if (name.length < 2 || !name.starts_with("$") || !mk_take(&mut c, &mut f, ":")) {
-                    $ret mk_where(&c, &mut f) + ": $NAME: \"value\"; expected";
-                }
-                fault <- mk_value(&mut c, &mut f, &mut v);
-                $if (fault.length == 0 && !(v.kind == "text")) {
-                    fault <- mk_where(&c, &mut f) + ": an environment value is a text";
-                }
-                mk_set(&mut b.environment, name.slice(1, name.length), v);
-                mk_take(&mut c, &mut f, ";");
-            }
-        } $elif (w == "$mk_include") {
-            $var: $list[str] more <- [];
-            fault <- mk_text_list(&mut c, &mut f, &mut more);
-            $if (fault.length == 0) {
-                fault <- mk_paths(&mut more, path);
-            }
-            mk_take(&mut c, &mut f, ";");
-            $var: uint64 i <- 0;
-            $while (fault.length == 0 && i < more.len()) {
-                $if (!more[i].ends_with(".vtramk")) {
-                    $ret "ERR_MK_003: " + more[i] + " is not a .vtramk file";
-                }
-                fault <- mk_load(more[i], b, depth + 1);
-                i <- i + 1;
-            }
-        } $elif (w == "$mk_target") {
-            $var: str name <- "";
-            fault <- mk_name_text(&mut c, &mut f, &mut name);
-            $var: Rule r <- mk_empty_rule(name, 0, "");
-            $if (fault.length == 0) {
-                fault <- mk_rule_body(&mut c, &mut f, &mut r);
-            }
-            $var: uint64 i <- 0;
-            $while (fault.length == 0 && i < b.rules.len()) {
-                $if (b.rules[i].pattern == 0 && b.rules[i].name == name) {
-                    fault <- "ERR_MK_017: the target " + name + " is declared twice";
-                }
-                i <- i + 1;
-            }
-            b.rules.push(r);
-        } $elif (w == "$mk_pattern") {
-            $var: str name <- "";
-            $var: str source <- "";
-            fault <- mk_name_text(&mut c, &mut f, &mut name);
-            $if (fault.length == 0 && !mk_take(&mut c, &mut f, "<-")) {
-                fault <- mk_where(&c, &mut f) + ": <- expected";
-            }
-            $if (fault.length == 0) {
-                fault <- mk_name_text(&mut c, &mut f, &mut source);
-            }
-            $if (fault.length == 0 && (h_split(name, 37).len() != 2 || h_split(source, 37).len() != 2)) {
-                fault <- mk_where(&c, &mut f) + ": both sides of a pattern hold one %";
-            }
-            $var: Rule r <- mk_empty_rule(name, 1, source);
-            $if (fault.length == 0) {
-                fault <- mk_rule_body(&mut c, &mut f, &mut r);
-            }
-            b.rules.push(r);
-        } $elif (w == "$mk_toolchain") {
-            fault <- mk_toolchain_block(&mut c, &mut f, b);
-        } $elif (w == "$mk_clean") {
-            fault <- mk_cleanup(&mut c, &mut f, b);
-        } $else {
-            $ret mk_where(&c, &mut f) + ": " + w + " is not built";
-        }
-        $if (fault.length > 0) {
-            $ret fault;
-        }
-        mk_take(&mut c, &mut f, ";");
-    }
-    $ret "";
+    $ret mk_load_stmts(&mut c, &mut f, path, b, depth, false);
 }
 
 $export: $all;

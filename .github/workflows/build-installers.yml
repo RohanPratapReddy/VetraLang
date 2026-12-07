@@ -21,6 +21,7 @@ on:
     branches: ["v[0-9]*"]
     paths:
       - "vetra/vdk/tools/installer/core/**"
+      - "vetra/vdk/tools/vetrac/compl/machinecode/**"
       - ".github/workflows/build-installers.yml"
   workflow_call:
     inputs:
@@ -114,24 +115,8 @@ jobs:
           "$WORK/s3/compl_boot" --seed-dialect --profile=release "$WORK/s3/compl_full.vtra" -o "$WORK/s3/compl_s2"
           "$WORK/s3/compl_s2" --seed-dialect --profile=release "$WORK/s3/compl_full.vtra" -o "$VETRA_ROOT/bin/compl"
 
-          # Stage 3b: assemble mvc_unit -> mvc_first -> self-hosted mvc
-          mvc_sources() {
-            for name in $(sed -n 's/^\$module: *\([^;]*\);.*$/\1/p' "$1/vpi.vtra"); do
-              if [ -f "$1/$name.vtra" ]; then echo "$1/$name.vtra"
-              elif [ -f "$1/$name/vpi.vtra" ]; then (mvc_sources "$1/$name")
-              fi
-            done
-          }
-          {
-            printf '%s\n$lang: 6;\n' "$TAG"
-            for f in $(mvc_sources "$MVC_DIR"); do sed '/^\$lang:/d' "$f"; done
-            printf '$fn: library_root() -> ptr { $ret "%s/library"; }\n' "$MVC_DIR"
-          } > "$WORK/s3/mvc_unit.vtra"
-          "$VETRA_ROOT/bin/compl" --seed-dialect "$WORK/s3/mvc_unit.vtra" -o "$WORK/s3/mvc_first"
-          "$WORK/s3/mvc_first" build --build=production "$WORK/s3/mvc_unit.vtra" -o "$VETRA_ROOT/bin/mvc"
-
           mkdir -p tc_out
-          cp "$VETRA_ROOT/bin/compl" "$VETRA_ROOT/bin/mvc" tc_out/
+          cp "$VETRA_ROOT/bin/compl" tc_out/
           ls -lh tc_out/
 
       - uses: actions/upload-artifact@v4
@@ -150,18 +135,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { group: linux,   arch: x86_64, os_dir: linux,   target: x86_64-linux,    compiler: mvc,   mvc_arch: x86_64, mvc_os: linux,   ext: "",     experimental: false }
-          - { group: linux,   arch: ARM64,  os_dir: linux,   target: aarch64-linux,   compiler: mvc,   mvc_arch: arm64,  mvc_os: linux,   ext: "",     experimental: false }
-          - { group: bsd,     arch: x86_64, os_dir: freebsd, target: x86_64-freebsd,  compiler: mvc,   mvc_arch: x86_64, mvc_os: freebsd, ext: "",     experimental: false }
-          - { group: bsd,     arch: ARM64,  os_dir: freebsd, target: aarch64-freebsd, compiler: mvc,   mvc_arch: arm64,  mvc_os: freebsd, ext: "",     experimental: false }
-          - { group: windows, arch: x86_64, os_dir: win,     target: x86_64-windows,  compiler: compl, mvc_arch: "",     mvc_os: "",      ext: ".exe", experimental: true }
-          - { group: windows, arch: ARM64,  os_dir: win,     target: aarch64-windows, compiler: compl, mvc_arch: "",     mvc_os: "",      ext: ".exe", experimental: true }
-          - { group: macos,   arch: x86_64, os_dir: macos,   target: x86_64-macos,    compiler: compl, mvc_arch: "",     mvc_os: "",      ext: "",     experimental: true }
-          - { group: macos,   arch: ARM64,  os_dir: macos,   target: aarch64-macos,   compiler: compl, mvc_arch: "",     mvc_os: "",      ext: "",     experimental: true }
-          - { group: bsd,     arch: x86_64, os_dir: netbsd,  target: x86_64-netbsd,   compiler: compl, mvc_arch: "",     mvc_os: "",      ext: "",     experimental: true }
-          - { group: bsd,     arch: ARM64,  os_dir: netbsd,  target: aarch64-netbsd,  compiler: compl, mvc_arch: "",     mvc_os: "",      ext: "",     experimental: true }
-          - { group: bsd,     arch: x86_64, os_dir: openbsd, target: x86_64-openbsd,  compiler: compl, mvc_arch: "",     mvc_os: "",      ext: "",     experimental: true }
-          - { group: bsd,     arch: ARM64,  os_dir: openbsd, target: aarch64-openbsd, compiler: compl, mvc_arch: "",     mvc_os: "",      ext: "",     experimental: true }
+          - { group: linux,   arch: x86_64, os_dir: linux,   target: x86_64-linux,    arch_id: x86_64,  os_id: linux,   ext: "",     is_win: false }
+          - { group: linux,   arch: ARM64,  os_dir: linux,   target: aarch64-linux,   arch_id: aarch64, os_id: linux,   ext: "",     is_win: false }
+          - { group: bsd,     arch: x86_64, os_dir: freebsd, target: x86_64-freebsd,  arch_id: x86_64,  os_id: freebsd, ext: "",     is_win: false }
+          - { group: bsd,     arch: ARM64,  os_dir: freebsd, target: aarch64-freebsd, arch_id: aarch64, os_id: freebsd, ext: "",     is_win: false }
+          - { group: bsd,     arch: x86_64, os_dir: netbsd,  target: x86_64-netbsd,   arch_id: x86_64,  os_id: netbsd,  ext: "",     is_win: false }
+          - { group: bsd,     arch: ARM64,  os_dir: netbsd,  target: aarch64-netbsd,  arch_id: aarch64, os_id: netbsd,  ext: "",     is_win: false }
+          - { group: bsd,     arch: x86_64, os_dir: openbsd, target: x86_64-openbsd,  arch_id: x86_64,  os_id: openbsd, ext: "",     is_win: false }
+          - { group: bsd,     arch: ARM64,  os_dir: openbsd, target: aarch64-openbsd, arch_id: aarch64, os_id: openbsd, ext: "",     is_win: false }
+          - { group: macos,   arch: x86_64, os_dir: macos,   target: x86_64-macos,    arch_id: x86_64,  os_id: macos,   ext: "",     is_win: false }
+          - { group: macos,   arch: ARM64,  os_dir: macos,   target: aarch64-macos,   arch_id: aarch64, os_id: macos,   ext: "",     is_win: false }
+          - { group: windows, arch: x86_64, os_dir: win,     target: x86_64-windows,  arch_id: x86_64,  os_id: windows, ext: ".exe", is_win: true }
+          - { group: windows, arch: ARM64,  os_dir: win,     target: aarch64-windows, arch_id: aarch64, os_id: windows, ext: ".exe", is_win: true }
     steps:
       - uses: actions/checkout@v4
         if: inputs.targets == '' || inputs.targets == 'all' || inputs.targets == matrix.group
@@ -174,29 +159,35 @@ jobs:
           name: installer-toolchain
           path: tc_in
 
-      - name: Install cross-linker for ARM64 targets
-        if: (inputs.targets == '' || inputs.targets == 'all' || inputs.targets == matrix.group) && matrix.compiler == 'mvc' && matrix.mvc_arch == 'arm64'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq lld
-
       - name: Compile vetra-installer for ${{ matrix.target }}
         id: compile
         if: inputs.targets == '' || inputs.targets == 'all' || inputs.targets == matrix.group
-        continue-on-error: ${{ matrix.experimental }}
         run: |
-          chmod +x tc_in/compl tc_in/mvc
+          set -eu
+          chmod +x tc_in/compl
           sudo sysctl -w vm.overcommit_memory=1
           OUT_DIR="dist/${{ matrix.arch }}/${{ matrix.os_dir }}"
           OUT_BIN="$OUT_DIR/vetra-installer${{ matrix.ext }}"
           mkdir -p "$OUT_DIR"
           SRC="vetra/vdk/tools/installer/core/program.vtra"
           PRELUDE="$PWD/vetra/vdk/tools/vetrac/compl/prelude.vtra"
-          if [ "${{ matrix.compiler }}" = "mvc" ]; then
-            LD_FLAG=""
-            if [ "${{ matrix.mvc_arch }}" = "arm64" ]; then LD_FLAG="--ld=$(command -v ld.lld)"; fi
-            ./tc_in/mvc build --profile=user --os="${{ matrix.mvc_os }}" --target="${{ matrix.mvc_arch }}" --build=production $LD_FLAG "$SRC" -o "$OUT_BIN"
+          META="$RUNNER_TEMP/target_meta.vtra"
+          cat > "$META" <<EOF
+          # [\$sync]: [\$all]
+          \$lang: 6;
+          \$fn: inst_target_triple() -> ptr { \$ret "${{ matrix.target }}"; }
+          \$fn: inst_target_arch() -> ptr { \$ret "${{ matrix.arch_id }}"; }
+          \$fn: inst_target_os() -> ptr { \$ret "${{ matrix.os_id }}"; }
+          \$fn: inst_exe_ext() -> ptr { \$ret "${{ matrix.ext }}"; }
+          \$fn: inst_is_windows() -> bool { \$ret ${{ matrix.is_win }}; }
+          \$export: \$all;
+          EOF
+          if [ "${{ matrix.is_win }}" = "true" ]; then
+            SPAWN="$PWD/vetra/vdk/tools/installer/core/platform/spawn_windows.vtra"
           else
-            ./tc_in/compl --prelude="$PRELUDE" --target="${{ matrix.target }}" --seed-dialect --profile=release "$SRC" -o "$OUT_BIN"
+            SPAWN="$PWD/vetra/vdk/tools/installer/core/platform/spawn_posix.vtra"
           fi
+          ./tc_in/compl --prelude="$PRELUDE" --target="${{ matrix.target }}" --with="$META" --with="$SPAWN" --seed-dialect --profile=release "$SRC" -o "$OUT_BIN"
           chmod +x "$OUT_BIN" || true
           ls -lh "$OUT_BIN"
           file "$OUT_BIN" || true
@@ -243,10 +234,93 @@ jobs:
           ./inst_in/vetra-installer uninstall --prefix="$PREFIX" --bin-dir="$BINDIR"
           test ! -e "$PREFIX"
 
+  verify-windows-installer:
+    name: Smoke-verify Windows installer (x86_64-windows)
+    needs: [build-matrix]
+    if: inputs.targets == '' || inputs.targets == 'all' || inputs.targets == 'windows'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer-x86_64-win
+          path: inst_in
+      - name: Run version & help smoke checks
+        shell: bash
+        run: |
+          set -eu
+          ./inst_in/vetra-installer.exe version | grep -qF "x86_64-windows"
+          ./inst_in/vetra-installer.exe help | grep -qF "vetra-installer"
+
+  verify-macos-installer:
+    name: Smoke-verify macOS installer (${{ matrix.arch }})
+    needs: [build-matrix]
+    if: inputs.targets == '' || inputs.targets == 'all' || inputs.targets == 'macos'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: ARM64,  runner: macos-latest,   triple: aarch64-macos }
+          - { arch: x86_64, runner: macos-15-intel, triple: x86_64-macos }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer-${{ matrix.arch }}-macos
+          path: inst_in
+      - name: Run version & help smoke checks
+        run: |
+          set -eu
+          chmod +x inst_in/vetra-installer
+          ./inst_in/vetra-installer version | grep -qF "${{ matrix.triple }}"
+          ./inst_in/vetra-installer help | grep -qF "vetra-installer"
+
+  verify-bsd-installer:
+    name: Smoke-verify ${{ matrix.system }} installer (x86_64)
+    needs: [build-matrix]
+    if: inputs.targets == '' || inputs.targets == 'all' || inputs.targets == 'bsd'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [freebsd, netbsd, openbsd]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer-x86_64-${{ matrix.system }}
+          path: inst_in
+      - name: FreeBSD
+        if: matrix.system == 'freebsd'
+        uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
+        with:
+          usesh: true
+          run: chmod +x inst_in/vetra-installer && ./inst_in/vetra-installer version && ./inst_in/vetra-installer help
+      - name: NetBSD
+        if: matrix.system == 'netbsd'
+        uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d # v1.5.3
+        with:
+          usesh: true
+          run: chmod +x inst_in/vetra-installer && ./inst_in/vetra-installer version && ./inst_in/vetra-installer help
+      - name: OpenBSD
+        if: matrix.system == 'openbsd'
+        uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1.4.9
+        with:
+          usesh: true
+          run: chmod +x inst_in/vetra-installer && ./inst_in/vetra-installer version && ./inst_in/vetra-installer help
+
   assemble-and-publish:
     name: Assemble vetra/vdk/tools/installer/bin/ and checksums
-    needs: [build-matrix, verify-linux-installer]
-    if: always() && needs.build-matrix.result == 'success' && (needs.verify-linux-installer.result == 'success' || needs.verify-linux-installer.result == 'skipped')
+    needs: [build-matrix, verify-linux-installer, verify-windows-installer, verify-macos-installer, verify-bsd-installer]
+    if: >-
+      always() &&
+      needs.build-matrix.result == 'success' &&
+      (needs.verify-linux-installer.result == 'success' || needs.verify-linux-installer.result == 'skipped') &&
+      (needs.verify-windows-installer.result == 'success' || needs.verify-windows-installer.result == 'skipped') &&
+      (needs.verify-macos-installer.result == 'success' || needs.verify-macos-installer.result == 'skipped') &&
+      (needs.verify-bsd-installer.result == 'success' || needs.verify-bsd-installer.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

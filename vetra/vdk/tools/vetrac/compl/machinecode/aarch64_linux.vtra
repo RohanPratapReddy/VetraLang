@@ -653,6 +653,15 @@ $fn: a_gen_syscall(ptr cx, ptr r) -> void {
     $else $if (imm == 86) { a_mov(cx, 3, 1); a_mov(cx, 1, 0); a_const(cx, 0, -100); a_const(cx, 2, -100); a_const(cx, 4, 0); nr <- 37; }
     $else $if (imm == 88) { a_mov(cx, 2, 1); a_const(cx, 1, -100); nr <- 36; }
     $else $if (imm == 22) { a_const(cx, 1, 0); nr <- 59; }
+    # dup2(oldfd, newfd): if oldfd == newfd return newfd, else dup3(oldfd, newfd, 0) (nr 24)
+    $else $if (imm == 33) {
+        ai(cx, 0x6B01001F);
+        a_bcond(cx, 0, 4);
+        a_const(cx, 2, 0);
+        a_const(cx, 8, 24);
+        ai(cx, 0xD4000001);
+        a_st(cx, rd(r, 16)); $ret;
+    }
     # fork is a clone that reports its end with SIGCHLD
     $else $if (imm == 57) { a_const(cx, 0, 17); a_const(cx, 1, 0); a_const(cx, 2, 0); a_const(cx, 3, 0); a_const(cx, 4, 0); nr <- 220; }
     # clone: the thread pointer and the child's id word change places

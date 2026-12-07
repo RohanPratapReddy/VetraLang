@@ -58,6 +58,11 @@ $struct: Options {
     uint64 explain;
     uint64 sandbox;
     uint64 jobs;
+    uint64 touch;
+    uint64 verbose;
+    $list[str] what_if;
+    $list[str] old_file;
+    uint64 slot;
 }
 
 $fn: gr_new() -> Graph {
@@ -80,6 +85,9 @@ $fn: mk_builtin(b: &Build, name: str, out: &mut Value) -> bool {
     } $elif (name == "__mk_artifact_dir__") {
         control <- name;
         fallback <- "build";
+    } $elif (name == "JOBS" || name == "__mk_jobs__") {
+        control <- "__mk_jobs__";
+        fallback <- "1";
     } $else {
         $ret false;
     }
@@ -90,6 +98,122 @@ $fn: mk_builtin(b: &Build, name: str, out: &mut Value) -> bool {
         *out <- mk_text_value("text", fallback);
     }
     $ret true;
+}
+
+# path helpers for built-in .vtramk functions and automatic variables
+$fn: mk_base_name(path: str) -> str {
+    $var: uint64 i <- path.length;
+    $while (i > 0) {
+        i <- i - 1;
+        $if (path.byte_at(i) == 47) {
+            $ret path.slice(i + 1, path.length);
+        }
+    }
+    $ret path;
+}
+$fn: mk_stem_name(path: str) -> str {
+    $var: str b <- mk_base_name(path);
+    $var: uint64 i <- b.length;
+    $while (i > 0) {
+        i <- i - 1;
+        $if (b.byte_at(i) == 46) {
+            $if (i == 0) { $ret b; }
+            $ret b.slice(0, i);
+        }
+    }
+    $ret b;
+}
+$fn: mk_with_ext_one(path: str, ext: str) -> str {
+    $var: str clean_ext <- ext;
+    $if (clean_ext.starts_with(".")) { clean_ext <- clean_ext.slice(1, clean_ext.length); }
+    $var: uint64 i <- path.length;
+    $while (i > 0) {
+        i <- i - 1;
+        $if (path.byte_at(i) == 47) { $break; }
+        $if (path.byte_at(i) == 46) {
+            $if (clean_ext.length == 0) { $ret path.slice(0, i); }
+            $ret path.slice(0, i + 1) + clean_ext;
+        }
+    }
+    $if (clean_ext.length == 0) { $ret path; }
+    $ret path + "." + clean_ext;
+}
+$fn: mk_rebase_one(path: str, from_dir: str, to_dir: str) -> str {
+    $var: str f <- mk_trim(from_dir);
+    $var: str t <- mk_trim(to_dir);
+    $var: str p <- mk_trim(path);
+    $if (f.length > 0 && !f.ends_with("/")) { f <- f + "/"; }
+    $if (t.length > 0 && !t.ends_with("/")) { t <- t + "/"; }
+    $if (f.length > 0 && p.starts_with(f)) {
+        $ret t + p.slice(f.length, p.length);
+    }
+    $ret t + p;
+}
+$fn: mk_glob_eval(pattern: str, out: &mut Value) -> void {
+    $var: $list[str] found <- [];
+    $var: $list[str] parts <- h_split(mk_trim(pattern), 47);
+    mk_walk("", &parts, 0, 0, &mut found);
+    h_sort(&mut found);
+    *out <- Value { kind: "list", text: "", items: found };
+}
+$fn: mk_eval_chain(b: &Build, o: &Options, v: &Value, depth: uint64, out: &mut Value) -> str {
+    $var: int64 tab <- v.text.find("\t");
+    $if (tab < 0) { $ret "ERR_MK_020: malformed build expression"; }
+    $var: str bk <- v.text.slice(0, tab as uint64);
+    $var: str bt <- v.text.slice((tab as uint64) + 1, v.text.length);
+    $var: $list[str] cur <- [];
+    $var: uint64 start <- 0;
+    $if (bk == "glob") {
+        $var: Value gv <- mk_text_value("", "");
+        mk_glob_eval(bt, &mut gv);
+        cur <- gv.items;
+    } $elif (bk == "name") {
+        $var: Value nv <- mk_text_value("", "");
+        $var: str nf <- mk_lookup(b, o, bt, depth + 1, &mut nv);
+        $if (nf.length > 0) { $ret nf; }
+        $if (nv.kind == "list") { cur <- nv.items; }
+        $else { cur.push(nv.text); }
+    } $elif (bk == "list" && v.items.len() > 0 && v.items[0].starts_with("LIST")) {
+        $var: $list[str] enc <- h_split(v.items[0], 9);
+        $var: uint64 ei <- 1;
+        $while (ei < enc.len()) { cur.push(enc[ei]); ei <- ei + 1; }
+        start <- 1;
+    } $else {
+        cur.push(bt);
+    }
+    $var: uint64 opi <- start;
+    $while (opi < v.items.len()) {
+        $var: $list[str] parts <- h_split(v.items[opi], 9);
+        $var: str meth <- parts[0];
+        $if (meth == "sorted") {
+            h_sort(&mut cur);
+        } $elif (meth == "filter" && parts.len() >= 2) {
+            $var: $list[str] kept <- [];
+            $var: uint64 k <- 0;
+            $while (k < cur.len()) {
+                $if (mk_wild(parts[1], cur[k])) { kept.push(cur[k]); }
+                k <- k + 1;
+            }
+            cur <- kept;
+        } $else {
+            $var: uint64 k <- 0;
+            $while (k < cur.len()) {
+                $if (meth == "with_ext" && parts.len() >= 2) { cur[k] <- mk_with_ext_one(cur[k], parts[1]); }
+                $elif (meth == "rebase" && parts.len() >= 3) { cur[k] <- mk_rebase_one(cur[k], parts[1], parts[2]); }
+                $elif (meth == "dir") { cur[k] <- h_parent(cur[k]); }
+                $elif (meth == "file_name") { cur[k] <- mk_base_name(cur[k]); }
+                $elif (meth == "stem") { cur[k] <- mk_stem_name(cur[k]); }
+                k <- k + 1;
+            }
+        }
+        opi <- opi + 1;
+    }
+    $if (bk == "text" && cur.len() == 1) {
+        *out <- mk_text_value("text", cur[0]);
+    } $else {
+        *out <- Value { kind: "list", text: "", items: cur };
+    }
+    $ret "";
 }
 
 # the value of a variable: the command line, then $mk_var, then the Phase-0 values and the built in names
@@ -107,6 +231,13 @@ $fn: mk_lookup(b: &Build, o: &Options, name: str, depth: uint64, out: &mut Value
         $var: Value v <- b.vars[at as uint64].value;
         $if (v.kind == "name") {
             $ret mk_lookup(b, o, v.text, depth + 1, out);
+        }
+        $if (v.kind == "glob") {
+            mk_glob_eval(v.text, out);
+            $ret "";
+        }
+        $if (v.kind == "chain") {
+            $ret mk_eval_chain(b, o, &v, depth + 1, out);
         }
         $if (v.kind == "format") {
             $var: str filled <- "";
@@ -126,6 +257,28 @@ $fn: mk_lookup(b: &Build, o: &Options, name: str, depth: uint64, out: &mut Value
 
 # the items that a placeholder stands for
 $fn: mk_placeholder(b: &Build, o: &Options, key: str, inputs: &$list[str], outputs: &$list[str], stem: str, depth: uint64, items: &mut $list[str]) -> str {
+    $if (key == "$mk_in_all" || key == "$mk_newer") {
+        $var: uint64 ni <- 0;
+        $while (ni < inputs.len()) {
+            items.push(inputs[ni]);
+            ni <- ni + 1;
+        }
+        $ret "";
+    }
+    $if (key == "$mk_order_in") {
+        $ret "";
+    }
+    $if (key == "$mk_jobs_slot") {
+        items.push(str_from_u64(o.slot));
+        $ret "";
+    }
+    $if (key == "$mk_base") {
+        $if (outputs.len() == 0) {
+            $ret "ERR_MK_020: {$mk_base} needs an output";
+        }
+        items.push(mk_base_name(outputs[0]));
+        $ret "";
+    }
     $if (key.starts_with("$mk_in") || key.starts_with("$mk_out")) {
         $var: bool into <- key.starts_with("$mk_in");
         $var: str head <- "$mk_out";
@@ -456,7 +609,7 @@ $fn: mk_rule_for(b: &Build, name: str, rule: &mut int64, stem: &mut str) -> str 
     $while (i < b.rules.len()) {
         $var: Rule r <- b.rules[i];
         $var: str part <- "";
-        $if (r.pattern == 1 && mk_stem_of(r.name, name, &mut part)) {
+        $if (r.pattern == 1 && (r.static_targets.len() == 0 || mk_has(&r.static_targets, name)) && mk_stem_of(r.name, name, &mut part)) {
             $var: uint64 weight <- r.name.length;
             $if (*rule < 0 || weight > best) {
                 *rule <- i as int64;
@@ -528,6 +681,9 @@ $fn: gr_need(b: &Build, g: &mut Graph, name: str, out: &mut uint64) -> str {
     $var: $list[str] outputs <- [];
     $if (rule >= 0) {
         $var: Rule r <- b.rules[rule as uint64];
+        $if (r.pattern == 1 && r.source.length > 0) {
+            depends.push(mk_substitute(r.source, stem));
+        }
         i <- 0;
         $while (i < r.depends.len()) {
             depends.push(mk_substitute(r.depends[i], stem));
@@ -1040,14 +1196,14 @@ $fn: gr_toolchain(b: &mut Build, o: &Options) -> str {
     $if (fault.length > 0) {
         $ret fault;
     }
-    $if (!(target == "x86_64")) {
-        $ret "ERR_MK_021: the target " + target + " is not supported; only x86_64 is";
+    $if (target.length == 0) {
+        $ret "ERR_MK_021: $mk_toolchain $target cannot be empty";
     }
     $var: str plain <- profile;
     $if (plain.starts_with("$")) {
         plain <- plain.slice(1, plain.length);
     }
-    $if (!(plain == "dev" || plain == "release" || plain == "bootstrap")) {
+    $if (!(plain == "dev" || plain == "release" || plain == "bootstrap" || plain == "baremetal")) {
         $ret "ERR_MK_021: the profile " + profile + " is not known";
     }
     $var: str path <- gr_program(name);
@@ -1068,7 +1224,7 @@ $fn: gr_expand(b: &Build, o: &Options, n: &Node, inputs: &$list[str], outputs: &
     $var: uint64 i <- 0;
     $while (i < r.commands.len()) {
         $var: $list[str] words <- [];
-        $var: str fault <- mk_words(b, o, r.commands[i], r.formatted[i], inputs, outputs, n.stem, &mut words);
+        $var: str fault <- mk_words(b, o, r.commands[i], r.formatted[i] % 2, inputs, outputs, n.stem, &mut words);
         $if (fault.length > 0) {
             $ret fault;
         }
@@ -1154,12 +1310,14 @@ $fn: gr_show(words: &$list[str]) -> void {
     h_out(h_join_words(words) + "\n");
 }
 
-# runs one command of a node; "" or why the node failed
-$fn: gr_command(b: &Build, o: &Options, name: str, words: &mut $list[str], env: &$list[str], limit: &Limit) -> str {
+# runs one command of a node; "" or why the node failed (step_flags: MK_QUIET, MK_IGNORE)
+$fn: gr_command_ex(b: &Build, o: &Options, name: str, words: &mut $list[str], env: &$list[str], limit: &Limit, step_flags: uint64) -> str {
     $if (words.len() == 0) {
         $ret "ERR_MK_021: " + name + ": an empty command";
     }
-    $if (o.silent == 0) {
+    $var: bool quiet <- ((step_flags // MK_QUIET) % 2) == 1;
+    $var: bool ignore <- ((step_flags // MK_IGNORE) % 2) == 1;
+    $if (o.silent == 0 && !quiet) {
         gr_show(words);
     }
     # the compiler of the toolchain is run where it was resolved, under the name the build file gives it
@@ -1182,9 +1340,18 @@ $fn: gr_command(b: &Build, o: &Options, name: str, words: &mut $list[str], env: 
         $ret "ERR_CLI_RULE_SIGNALED: " + name + ": " + h_join_words(words) + " ended by signal " + str_from_i64(status - 128);
     }
     $if (status != 0) {
+        $if (ignore) {
+            $if (o.silent == 0) {
+                h_err("vmake: [" + name + "] Error " + str_from_i64(status) + " (ignored)\n");
+            }
+            $ret "";
+        }
         $ret "ERR_CLI_RULE_FAILED: " + name + ": " + h_join_words(words) + " ended with " + str_from_i64(status);
     }
     $ret "";
+}
+$fn: gr_command(b: &Build, o: &Options, name: str, words: &mut $list[str], env: &$list[str], limit: &Limit) -> str {
+    $ret gr_command_ex(b, o, name, words, env, limit, 0);
 }
 
 $fn: gr_replaced(text: str, part: str, other: str) -> str {
@@ -1211,7 +1378,7 @@ $fn: gr_steps(b: &Build, o: &Options, n: &Node, inputs: &$list[str], steps: &$li
         $if (formatted == MK_FORMAT && digest.length > 0) {
             text <- gr_replaced(text, "{$mk_sha256}", digest);
         }
-        $if (forms[i] >= MK_PRINT) {
+        $if (((forms[i] // MK_PRINT) % 2) == 1) {
             $var: str line <- text;
             $if (formatted == MK_FORMAT) {
                 fault <- mk_fill(b, o, text, inputs, &n.outputs, n.stem, 0, &mut line);
@@ -1223,7 +1390,7 @@ $fn: gr_steps(b: &Build, o: &Options, n: &Node, inputs: &$list[str], steps: &$li
             $var: $list[str] words <- [];
             fault <- mk_words(b, o, text, formatted, inputs, &n.outputs, n.stem, &mut words);
             $if (fault.length == 0) {
-                fault <- gr_command(b, o, n.name, &mut words, env, limit);
+                fault <- gr_command_ex(b, o, n.name, &mut words, env, limit, forms[i]);
             }
         }
         i <- i + 1;
@@ -1265,8 +1432,9 @@ $fn: gr_execute(b: &Build, o: &Options, n: &Node, inputs: &$list[str]) -> str {
     i <- 0;
     $while (fault.length == 0 && i < lines.len()) {
         $var: $list[str] words <- lines[i];
+        $var: uint64 sflags <- r.formatted[i];
         i <- i + 1;
-        fault <- gr_command(b, o, n.name, &mut words, &env, &limit);
+        fault <- gr_command_ex(b, o, n.name, &mut words, &env, &limit, sflags);
     }
     $if (fault.length == 0 && n.phony == 0 && lines.len() > 0) {
         i <- 0;
@@ -1367,7 +1535,16 @@ $fn: gr_prepare(b: &Build, o: &Options, g: &mut Graph, at: uint64, journal: &$li
         }
         $var: str old <- gr_recorded(journal, n.name);
         $var: str now <- gr_output_digests(&n.outputs);
-        $if (o.always == 1) {
+        $var: bool forced_whatif <- false;
+        $var: uint64 wi <- 0;
+        $while (wi < inputs.len()) {
+            $if (mk_has(&o.what_if, inputs[wi])) { forced_whatif <- true; }
+            wi <- wi + 1;
+        }
+        $var: bool all_old <- o.old_file.len() > 0 && mk_has(&o.old_file, n.name);
+        $if (all_old) {
+            reason <- "";
+        } $elif (o.always == 1 || forced_whatif) {
             reason <- "forced";
         } $elif (now.length == 0) {
             reason <- "output-missing";
@@ -1375,7 +1552,7 @@ $fn: gr_prepare(b: &Build, o: &Options, g: &mut Graph, at: uint64, journal: &$li
             reason <- gr_stale_found(old, key, now);
         } $elif (!old.starts_with(key + "\t")) {
             reason <- "input-changed";
-        } $elif (!(old == key + "\t" + now)) {
+        } $elif (!(old == key + "\t" + now) && !(old == key + "\ttouched")) {
             reason <- "output-changed";
         }
     }
@@ -1392,6 +1569,14 @@ $fn: gr_prepare(b: &Build, o: &Options, g: &mut Graph, at: uint64, journal: &$li
     }
     $if (o.explain == 1) {
         h_out("# " + n.name + ": " + reason + "\n");
+    }
+    $if (o.touch == 1) {
+        $if (n.phony == 0) {
+            $if (!h_mkdir_all(gr_artifacts(b) + "/.vtramk") || !gr_record(b, n.name + "\t" + key + "\ttouched")) {
+                $ret "ERR_CLI_OUTPUT_PATH_INVALID: cannot record touched state for " + n.name;
+            }
+        }
+        $ret "";
     }
     $if (o.dry == 1) {
         i <- 0;

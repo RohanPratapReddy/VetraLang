@@ -160,7 +160,205 @@ $fn: win_a_routines(ptr cx) -> void {
     wa_hex(cx, "a9bc7bfd910003fdf100081f5400010892800129cb000120!b14000002d1000c00f9000be0!Df9400be1aa0003e2");
     wa_hex(cx, "910063e3528000045280000552800046!E34000080f9400fe091000c001400000e!m7100181f540000a07100141f");
     wa_hex(cx, "540000a09280008014000004928001001400000292800180910003bfa8c47bfdd65f03c0");
+    win_a_extra_routines(cx);
     wr(cx, X_LEN, (x_pos(cx) + 15) & -16);
+}
+# Helper: emit ARM64 indirect call to Windows import index idx
+$fn: win_a_imp(ptr cx, int64 idx) -> void {
+    $var: int64 slot <- rd(win_state(cx), WS_IMPORTS) + win_slot(idx);
+    $var: int64 at <- x_pos(cx);
+    ai(cx, 0x90000010); ai(cx, 0x91000210);
+    a_patch_address(cx, at, slot);
+    ai(cx, 0xF9400210); ai(cx, 0xD63F0200);
+}
+# Extra ARM64 Windows routines: 27=fstat, 28=newfstatat, 29=chmod, 30=symlink, 31=getdents64, 32=spawn(500), 33=open_with_dir
+$fn: win_a_extra_routines(ptr cx) -> void {
+    # 27: fstat(fd, statbuf) via GetFileInformationByHandle (import 31)
+    win_mark(cx, 27);
+    ai(cx, 0xA9BD7BFD); ai(cx, 0x910003FD); ai(cx, 0xD10203FF);
+    ai(cx, 0xF90013A1);
+    # if fd <= 2 -> GetStdHandle(-10-fd), else x0 = fd - 3
+    ai(cx, 0xF100081F);
+    $var: int64 fs_reg <- a_fwd(cx, 0x54000008);
+    a_const(cx, 9, 0 - 10);
+    ai(cx, 0xCB000120);
+    win_a_imp(cx, 1);
+    $var: int64 fs_got <- a_fwd(cx, 0x14000000);
+    a_here(cx, fs_reg);
+    ai(cx, 0xD1000C00);
+    a_here(cx, fs_got);
+    ai(cx, 0x910003E1);
+    win_a_imp(cx, 31);
+    $var: int64 fs_fail <- a_fwd(cx, 0x34000000);
+    ai(cx, 0xF94013AC);
+    $var: int64 fz <- 0;
+    $while (fz < 64) { ai(cx, 0xF900019F | ((fz / 8) <&s 10)); fz <- fz + 8; }
+    ai(cx, 0xB9401FE9); ai(cx, 0xF9000189);
+    ai(cx, 0xB9402FE9); ai(cx, 0xB94033EA); ai(cx, 0xD3607D29); ai(cx, 0xAA0A0129); ai(cx, 0xF9000589);
+    a_const(cx, 9, 33188);
+    ai(cx, 0xB94003EA); ai(cx, 0x3620004A); a_const(cx, 9, 16877);
+    ai(cx, 0xB9001989);
+    ai(cx, 0xB94023E9); ai(cx, 0xB94027EA); ai(cx, 0xD3607D29); ai(cx, 0xAA0A0129); ai(cx, 0xF9001989);
+    a_const(cx, 0, 0);
+    $var: int64 fs_done <- a_fwd(cx, 0x14000000);
+    a_here(cx, fs_fail);
+    a_const(cx, 0, 0 - 9);
+    a_here(cx, fs_done);
+    ai(cx, 0x910003BF); ai(cx, 0xA8C37BFD); ai(cx, 0xD65F03C0);
+
+    # 28: newfstatat(dirfd, path, statbuf, flags) via GetFileAttributesExA (import 32)
+    win_mark(cx, 28);
+    ai(cx, 0xA9BD7BFD); ai(cx, 0x910003FD); ai(cx, 0xD10103FF);
+    ai(cx, 0xF90013A2);
+    a_mov(cx, 0, 1); a_const(cx, 1, 0); ai(cx, 0x910003E2);
+    win_a_imp(cx, 32);
+    $var: int64 fa_fail <- a_fwd(cx, 0x34000000);
+    ai(cx, 0xF94013AC);
+    $var: int64 az <- 0;
+    $while (az < 64) { ai(cx, 0xF900019F | ((az / 8) <&s 10)); az <- az + 8; }
+    ai(cx, 0xB94003EA);
+    a_const(cx, 9, 33188);
+    ai(cx, 0x3620004A); a_const(cx, 9, 16877);
+    ai(cx, 0x3650004A); a_const(cx, 9, 41471);
+    ai(cx, 0xB9001989);
+    ai(cx, 0xB9401FE9); ai(cx, 0xB94023EA); ai(cx, 0xD3607D29); ai(cx, 0xAA0A0129); ai(cx, 0xF9001989);
+    a_const(cx, 0, 0);
+    $var: int64 fa_done <- a_fwd(cx, 0x14000000);
+    a_here(cx, fa_fail);
+    a_const(cx, 0, 0 - 2);
+    a_here(cx, fa_done);
+    ai(cx, 0x910003BF); ai(cx, 0xA8C37BFD); ai(cx, 0xD65F03C0);
+
+    # 29: chmod -> 0
+    win_mark(cx, 29);
+    a_const(cx, 0, 0); ai(cx, 0xD65F03C0);
+
+    # 30: symlink -> -38 (-ENOSYS)
+    win_mark(cx, 30);
+    a_const(cx, 0, 0 - 38); ai(cx, 0xD65F03C0);
+
+    # 31: getdents64(fd, buf, count) via GetFileInformationByHandleEx (import 33)
+    win_mark(cx, 31);
+    ai(cx, 0xA9BD7BFD); ai(cx, 0x910003FD);
+    # save buf at [x29, #16], scratch = buf + count/2 at [x29, #24]
+    ai(cx, 0xF9000BA1);
+    ai(cx, 0xD341FC43);
+    ai(cx, 0x8B030022);
+    ai(cx, 0xF9000FA2);
+    ai(cx, 0xD1000C00);
+    a_const(cx, 1, 14);
+    win_a_imp(cx, 33);
+    $var: int64 gd_ok <- a_fwd(cx, 0x35000000);
+    win_a_imp(cx, 12);
+    ai(cx, 0x7100481F);
+    $var: int64 gd_eof <- a_fwd(cx, 0x54000000);
+    a_const(cx, 0, 0 - 5);
+    $var: int64 gd_r1 <- a_fwd(cx, 0x14000000);
+    a_here(cx, gd_eof);
+    a_const(cx, 0, 0);
+    $var: int64 gd_r2 <- a_fwd(cx, 0x14000000);
+    a_here(cx, gd_ok);
+    # x12 = dst buf, x13 = src FILE_FULL_DIR_INFO, x10 = out_off
+    ai(cx, 0xF9400BAC); ai(cx, 0xF9400FAD); a_const(cx, 10, 0);
+    $var: int64 gd_lp <- x_pos(cx);
+    ai(cx, 0x8B0A0190);
+    a_const(cx, 9, 1); ai(cx, 0xF9000209); ai(cx, 0xF900061F); ai(cx, 0x39004A1F);
+    # w17 = FileNameLength ([x13+60]) >> 1
+    ai(cx, 0xB9403DB1); ai(cx, 0x53017E31);
+    a_const(cx, 0, 0);
+    $var: int64 gd_cp <- x_pos(cx);
+    ai(cx, 0xEB11001F);
+    $var: int64 gd_cpe <- a_fwd(cx, 0x5400000A);
+    # add x1, x13, x0, lsl #1; ldrb w2, [x1, #68]; add x1, x16, x0; strb w2, [x1, #19]; add x0, x0, #1
+    ai(cx, 0x8B0005A1); ai(cx, 0x39411022); ai(cx, 0x8B000201); ai(cx, 0x39004C22); ai(cx, 0x91000400);
+    a_b(cx, (gd_cp - x_pos(cx)) / 4);
+    a_here(cx, gd_cpe);
+    ai(cx, 0x8B110201); ai(cx, 0x39004C3F);
+    ai(cx, 0x91006E21); ai(cx, 0x927DF021); ai(cx, 0x79002201); ai(cx, 0x8B01014A);
+    # w15 = NextEntryOffset ([x13]); cbz w15, done; x13 += x15; b gd_lp
+    ai(cx, 0xB94001AF);
+    $var: int64 gd_done <- a_fwd(cx, 0x3400000F);
+    ai(cx, 0x8B0F01AD);
+    a_b(cx, (gd_lp - x_pos(cx)) / 4);
+    a_here(cx, gd_done);
+    a_mov(cx, 0, 10);
+    a_here(cx, gd_r1); a_here(cx, gd_r2);
+    ai(cx, 0x910003BF); ai(cx, 0xA8C37BFD); ai(cx, 0xD65F03C0);
+
+    # 32: spawn(500): (x0=prog, x1=cmdline, x2=cwd, x3=log_path) -> exit_code via CreateProcessA
+    win_mark(cx, 32);
+    ai(cx, 0xA9BA7BFD); ai(cx, 0x910003FD); ai(cx, 0xD10403FF);
+    # save args in frame [x29+16..40]: x0=prog@16, x1=cmdline@24, x2=cwd@32, x3=log_path@40, hLog@48
+    ai(cx, 0xF9000BA0); ai(cx, 0xF9000FA1); ai(cx, 0xF90013A2); ai(cx, 0xF90017A3); ai(cx, 0xF9001BBF);
+    # zero [sp+32..159] (STARTUPINFOA @ sp+32..135, PROCESS_INFORMATION @ sp+136..159)
+    $var: int64 sz <- 32;
+    $while (sz < 160) { ai(cx, 0xF90003FF | ((sz / 8) <&s 10)); sz <- sz + 8; }
+    # STARTUPINFOA.cb = 104 at [sp+32]
+    a_const(cx, 9, 104); ai(cx, 0xB90023E9);
+    # if log_path (x3) != 0, open inheritable log file
+    $var: int64 sp_nolog <- a_fwd(cx, 0xB4000003);
+    # SECURITY_ATTRIBUTES at [sp+0..23]: nLength=24, lpSD=0, bInherit=1
+    a_const(cx, 9, 24); ai(cx, 0xB90003E9); ai(cx, 0xF90007FF); a_const(cx, 9, 1); ai(cx, 0xB90013E9);
+    a_mov(cx, 0, 3); a_const(cx, 1, 0x40000000); a_const(cx, 2, 3); ai(cx, 0x910003E3);
+    a_const(cx, 4, 2); a_const(cx, 5, 0x80); a_const(cx, 6, 0);
+    win_a_imp(cx, 4);
+    ai(cx, 0xB100041F);
+    $var: int64 sp_badlog <- a_fwd(cx, 0x54000000);
+    ai(cx, 0xF9001BA0);
+    a_const(cx, 9, 0x100); ai(cx, 0xB9005FE9);
+    ai(cx, 0xF9003FE0); ai(cx, 0xF90043E0);
+    a_const(cx, 0, 0 - 10); win_a_imp(cx, 1);
+    ai(cx, 0xF9003BE0);
+    a_here(cx, sp_badlog); a_here(cx, sp_nolog);
+    # CreateProcessA(prog, cmdline, 0, 0, bInherit, 0, 0, cwd, &si=[sp+32], &pi=[sp+136])
+    # args 8 & 9 go on stack: sub sp, #32 -> si is now at sp+64, pi at sp+168
+    ai(cx, 0xD10083FF);
+    ai(cx, 0x910103E9); ai(cx, 0xF90003E9);
+    ai(cx, 0x9102A3E9); ai(cx, 0xF90007E9);
+    ai(cx, 0xF9400BA0); ai(cx, 0xF9400FA1); a_const(cx, 2, 0); a_const(cx, 3, 0);
+    ai(cx, 0xF9401BA4); ai(cx, 0xF100009F); ai(cx, 0x9A9F07E4);
+    a_const(cx, 5, 0); a_const(cx, 6, 0); ai(cx, 0xF94013A7);
+    win_a_imp(cx, 34);
+    ai(cx, 0x910083FF);
+    $var: int64 sp_fail <- a_fwd(cx, 0x34000000);
+    # WaitForSingleObject(pi.hProcess=[sp+136], INFINITE)
+    ai(cx, 0xF94047E0); a_const(cx, 1, 0 - 1); win_a_imp(cx, 35);
+    # GetExitCodeProcess(pi.hProcess=[sp+136], &exitCode=[sp+24])
+    ai(cx, 0xF94047E0); ai(cx, 0x910063E1); win_a_imp(cx, 36);
+    ai(cx, 0xF94047E0); win_a_imp(cx, 5);
+    ai(cx, 0xF9404BE0); win_a_imp(cx, 5);
+    ai(cx, 0xB9401BE0);
+    $var: int64 sp_done <- a_fwd(cx, 0x14000000);
+    a_here(cx, sp_fail);
+    a_const(cx, 0, 127);
+    a_here(cx, sp_done);
+    # close hLog if open, preserving x0 at [x29+56]
+    ai(cx, 0xF9001FA0);
+    ai(cx, 0xF9401BA0);
+    $var: int64 sp_noc <- a_fwd(cx, 0xB4000000);
+    win_a_imp(cx, 5);
+    a_here(cx, sp_noc);
+    ai(cx, 0xF9401FA0);
+    ai(cx, 0x910003BF); ai(cx, 0xA8C67BFD); ai(cx, 0xD65F03C0);
+
+    # 33: open wrapper supporting O_DIRECTORY (0x10000); delegates normal opens to routine 4
+    win_mark(cx, 33);
+    # tbz w1, #16, routine_4
+    ai(cx, 0x36800041);
+    $var: int64 od_go <- a_fwd(cx, 0x14000000);
+    a_b(cx, (rd(win_state(cx), WS_ROUTINE + 4 * 8) - x_pos(cx)) / 4);
+    a_here(cx, od_go);
+    ai(cx, 0xA9BD7BFD); ai(cx, 0x910003FD);
+    a_const(cx, 1, 1); a_const(cx, 2, 7); a_const(cx, 3, 0); a_const(cx, 4, 3); a_const(cx, 5, 0x02000000); a_const(cx, 6, 0);
+    win_a_imp(cx, 4);
+    ai(cx, 0xB100041F);
+    $var: int64 od_fail <- a_fwd(cx, 0x54000000);
+    ai(cx, 0x91000C00);
+    $var: int64 od_done <- a_fwd(cx, 0x14000000);
+    a_here(cx, od_fail);
+    a_const(cx, 0, 0 - 2);
+    a_here(cx, od_done);
+    ai(cx, 0x910003BF); ai(cx, 0xA8C37BFD); ai(cx, 0xD65F03C0);
 }
 # the start of a program: the arguments are cut out of the command line by the rules of the C run time, as on x86-64; x0 gets their number
 # and x1 the table of their addresses, which two null entries end (an empty environment)
