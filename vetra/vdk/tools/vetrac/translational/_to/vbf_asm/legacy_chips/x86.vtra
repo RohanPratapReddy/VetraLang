@@ -1,0 +1,64 @@
+# [$sync]: [$all]
+$lang: 6;
+# moved out of mvc: start up code of a 32 bit x86 multiboot image (mvc/chip/families.vtra)
+# Not built: no vpi.vtra lists this file.
+
+# ---- 32 bit x86: an image of the Multiboot specification (version 0.6.96) -------------------------------------------------------------------
+# The header (magic 0x1badb002, no flags, checksum) lies at the start of the image. A boot loader enters in protected mode with flat
+# segments, paging off and interrupts off. The start up loads a flat table of segments of its own (code selector 8, data selector 16), a
+# stack and an interrupt table of "vectors" gates (32 to 256), all interrupt gates of privilege level 0. A handler is an @interrupt
+# function mvc_vector_N; interrupts stay off, and the interrupt controllers are the program's. The value and the information address
+# the loader left in EAX and EBX are answered by mvc_boot_magic() and mvc_boot_info(), which the program declares in an $extern block.
+$fn: chip_x86_error_code(int64 n) -> bool { $ret n == 8 || (n >= 10 && n <= 14) || n == 17 || n == 21; }
+$fn: chip_startup_multiboot(ptr cx, ptr b) -> void {
+    $var: int64 count <- chip_number(cx, "vectors");
+    $if (count < 32 || count > 256) { chip_bad_value(cx, "vectors", "the number of interrupt gates, from 32 to 256"); }
+    chip_line(cx, b, "    .att_syntax prefix\n    .code32");
+    chip_section(cx, b, ".mvc.multiboot", ",\"a\",@progbits");
+    chip_line(cx, b, "    .p2align 2\n    .long 0x1badb002\n    .long 0\n    .long 0xe4524ffe");
+    chip_section(cx, b, ".mvc.init", ",\"ax\",@progbits");
+    chip_entry_label(cx, b, "mvc_reset");
+    chip_line(cx, b, "    cli\n    cld\n    movl %eax, %ebp\n    movl $__mvc_stack_top, %esp");
+    $if (chip_copies(cx)) { chip_line(cx, b, "    movl $__mvc_data_load, %esi\n    movl $__mvc_data_start, %edi\n    movl $__mvc_data_end, %ecx\n    subl %edi, %ecx\n    rep movsb"); }
+    chip_line(cx, b, "    movl $__mvc_bss_start, %edi\n    movl $__mvc_bss_end, %ecx\n    subl %edi, %ecx\n    xorl %eax, %eax\n    rep stosb");
+    chip_line(cx, b, "    movl %ebp, mvc_multiboot_words\n    movl %ebx, mvc_multiboot_words+4");
+    chip_line(cx, b, "    lgdtl mvc_gdt_pointer\n    ljmpl $0x08, $1f\n1:\n    movw $0x10, %ax\n    movw %ax, %ds\n    movw %ax, %es\n    movw %ax, %fs\n    movw %ax, %gs\n    movw %ax, %ss");
+    chip_line(cx, b, "    xorl %ecx, %ecx\n2:\n    movl mvc_vector_addresses(,%ecx,4), %eax\n    movl %eax, %edx\n    andl $0xffff, %eax\n    orl $0x00080000, %eax\n    andl $0xffff0000, %edx\n    orl $0x8e00, %edx");
+    chip_line(cx, b, "    movl %eax, mvc_idt(,%ecx,8)\n    movl %edx, mvc_idt+4(,%ecx,8)\n    incl %ecx");
+    chip_with(cx, b, "    cmpl $", count, ", %ecx");
+    chip_line(cx, b, "    jb 2b\n    lidtl mvc_idt_pointer\n    call main\n3:\n    cli\n    hlt\n    jmp 3b");
+    chip_entry_label(cx, b, "mvc_boot_magic");
+    chip_line(cx, b, "    movl mvc_multiboot_words, %eax\n    ret");
+    chip_entry_label(cx, b, "mvc_boot_info");
+    chip_line(cx, b, "    movl mvc_multiboot_words+4, %eax\n    ret");
+    # the vectors that push an error code and those that do not have an entry of their own
+    $var: int64 k <- 0;
+    $while (k < 2) {
+        $var: ptr name <- "mvc_default_vector";
+        $var: ptr entry <- "    jmp mvc_fault_entry";
+        $if (k == 1) { name <- "mvc_default_vector_code"; entry <- "    jmp mvc_fault_entry_code"; }
+        chip_entry_label(cx, b, name);
+        $if (bare_on(cx)) { chip_line(cx, b, entry); } $else { chip_line(cx, b, "    cli\n4:\n    hlt\n    jmp 4b"); }
+        k <- k + 1;
+    }
+    $var: int64 n <- 0;
+    $while (n < count) {
+        $var: ptr name <- chip_number_name(cx, "mvc_vector_", n);
+        $if (chip_x86_error_code(n) && !chip_defines(cx, name)) {
+            chip_text_line(cx, b, "    .weak ", name, "");
+            chip_text_line(cx, b, "    .set ", name, ", mvc_default_vector_code");
+        } $else { chip_handler(cx, b, name); }
+        n <- n + 1;
+    }
+    chip_section(cx, b, ".rodata", ",\"a\",@progbits");
+    chip_line(cx, b, "    .p2align 2\nmvc_vector_addresses:");
+    n <- 0;
+    $while (n < count) { chip_text_line(cx, b, "    .long ", chip_number_name(cx, "mvc_vector_", n), ""); n <- n + 1; }
+    # null, flat code and flat data, with the accessed bit already set
+    chip_section(cx, b, ".data", ",\"aw\",@progbits");
+    chip_line(cx, b, "    .p2align 3\nmvc_gdt:\n    .quad 0\n    .quad 0x00cf9b000000ffff\n    .quad 0x00cf93000000ffff\nmvc_gdt_pointer:\n    .short 23\n    .long mvc_gdt\n    .short 0");
+    chip_with(cx, b, "mvc_idt_pointer:\n    .short ", 8 * count - 1, "\n    .long mvc_idt");
+    chip_section(cx, b, ".bss", ",\"aw\",@nobits");
+    chip_line(cx, b, "    .p2align 3\nmvc_multiboot_words:\n    .skip 8");
+    chip_with(cx, b, "mvc_idt:\n    .skip ", 8 * count, "");
+}

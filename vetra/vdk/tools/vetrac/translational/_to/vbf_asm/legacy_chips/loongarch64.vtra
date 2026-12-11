@@ -1,0 +1,41 @@
+# [$sync]: [$all]
+$lang: 6;
+# moved out of mvc: start up code of LoongArch64 chips (mvc/chip/families.vtra)
+# Not built: no vpi.vtra lists this file.
+
+# ---- LoongArch64, from the reset state ----------------------------------------------------------------------------------------------------------
+# The processor comes out of reset in direct address translation mode at physical 0x1c000000. The start up writes ECFG (0x4) with no vector
+# spacing and no local interrupt enabled, so that one entry takes every general exception and interrupt: EENTRY (0xc), the @interrupt
+# function mvc_exception of the program, or the common handler. TLBRENTRY (0x88) and MERRENTRY (0x93) take the physical addresses of
+# mvc_tlb_refill and mvc_machine_error, @naked functions. Windows of direct mapping, paging and caches are the program's.
+$fn: chip_loong_entry(ptr cx, ptr b, ptr label, ptr name) -> void {
+    chip_line(cx, b, "    .balign 4096");
+    chip_text_line(cx, b, "", label, ":");
+    chip_text_line(cx, b, "    b ", name, "");
+}
+$fn: chip_startup_loongarch(ptr cx, ptr b) -> void {
+    chip_section(cx, b, ".vectors", ",\"ax\",%progbits");
+    chip_line(cx, b, "    .globl mvc_vectors\nmvc_vectors:\n    b mvc_reset");
+    chip_loong_entry(cx, b, "mvc_general_entry", "mvc_exception");
+    chip_loong_entry(cx, b, "mvc_refill_entry", "mvc_tlb_refill");
+    chip_loong_entry(cx, b, "mvc_error_entry", "mvc_machine_error");
+    chip_section(cx, b, ".mvc.init", ",\"ax\",%progbits");
+    chip_line(cx, b, "    .p2align 2");
+    chip_entry_label(cx, b, "mvc_reset");
+    chip_line(cx, b, "    csrwr $zero, 0x4\n    la.local $t0, mvc_general_entry\n    csrwr $t0, 0xc\n    la.local $t0, mvc_refill_entry\n    csrwr $t0, 0x88\n    la.local $t0, mvc_error_entry\n    csrwr $t0, 0x93");
+    chip_line(cx, b, "    la.local $sp, __mvc_stack_top");
+    $if (chip_copies(cx)) {
+        chip_line(cx, b, "    la.local $t0, __mvc_data_start\n    la.local $t1, __mvc_data_end\n    la.local $t2, __mvc_data_load\n    b 2f");
+        chip_line(cx, b, "1:\n    ld.d $t3, $t2, 0\n    st.d $t3, $t0, 0\n    addi.d $t2, $t2, 8\n    addi.d $t0, $t0, 8\n2:\n    bltu $t0, $t1, 1b");
+    }
+    chip_line(cx, b, "    la.local $t0, __mvc_bss_start\n    la.local $t1, __mvc_bss_end\n    b 4f");
+    chip_line(cx, b, "3:\n    st.d $zero, $t0, 0\n    addi.d $t0, $t0, 8\n4:\n    bltu $t0, $t1, 3b");
+    chip_core_register(cx, b);
+    chip_line(cx, b, "    bl main\n5:\n    b 5b");
+    chip_entry_label(cx, b, "mvc_default_vector");
+    $if (bare_on(cx)) { chip_line(cx, b, "    b mvc_fault_entry"); }
+    $else { chip_line(cx, b, "6:\n    b 6b"); }
+    chip_handler(cx, b, "mvc_exception");
+    chip_handler(cx, b, "mvc_tlb_refill");
+    chip_handler(cx, b, "mvc_machine_error");
+}

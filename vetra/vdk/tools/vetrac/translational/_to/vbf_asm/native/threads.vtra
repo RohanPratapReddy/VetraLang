@@ -48,11 +48,7 @@ $fn: chip_core_register(ptr cx, ptr b) -> void {
     $if (!thread_limit_core(cx)) { $ret; }
     $var: int64 t <- rd(cx, X_TARGET);
     $if (t == TARGET_RISCV32) { chip_line(cx, b, "    la tp, mvc_stack_limit"); }
-    $else $if (t == TARGET_THUMB) { chip_line(cx, b, "    ldr r0, =mvc_stack_limit\n    mcr p15, 0, r0, c13, c0, 4"); }
-    $else $if (t == TARGET_XTENSA) { chip_line(cx, b, "    movi a2, mvc_stack_limit\n    wur.threadptr a2"); }
-    $else $if (t == TARGET_LOONGARCH64) { chip_line(cx, b, "    la.local $tp, mvc_stack_limit"); }
     $else $if (t == TARGET_POWERPC) { chip_line(cx, b, "    lis %r3, mvc_stack_limit@ha\n    addi %r3, %r3, mvc_stack_limit@l\n    mtspr 275, %r3"); }
-    $else $if (t == TARGET_SPARC) { chip_line(cx, b, "    set mvc_stack_limit, %g7"); }
     $else { die("error[thread_stack_limit]: the start up code mvc writes for this chip does not set a register of the core for --thread-stack-limit=core"); }
 }
 # the targets whose pointers have 64 bits and whose test is made here and not by the bare run time
@@ -130,8 +126,7 @@ $fn: thread_limit_word(ptr cx) -> void {
     $if (!thread_limit_on(cx)) { $ret; }
     $var: int64 bytes <- 4;
     $var: int64 shift <- 2;
-    $if (rd(cx, X_TARGET) == TARGET_AVR || rd(cx, X_TARGET) == TARGET_MSP430) { bytes <- 2; shift <- 1; }
-    $if (rd(cx, X_TARGET) == TARGET_LOONGARCH64 || wide_limit_target(cx)) { bytes <- 8; shift <- 3; }
+    $if (wide_limit_target(cx)) { bytes <- 8; shift <- 3; }
     out_line(cx, "    .section .data.mvc_stack_limit,\"aw\",%progbits");
     # a 64 bit target without a linker script of mvc need not define the symbol
     $if (wide_limit_target(cx)) { out_line(cx, "    .weak __mvc_stack_limit"); }
@@ -152,7 +147,6 @@ $fn: thread_limit_word(ptr cx) -> void {
     }
 }
 $fn: thread_limit_value(ptr cx, int64 bytes, ptr symbol) -> void {
-    $if (bytes == 2) { out_named(cx, "    .2byte ", symbol, ""); }
-    $else $if (bytes == 8) { out_named(cx, "    .8byte ", symbol, ""); }
+    $if (bytes == 8) { out_named(cx, "    .8byte ", symbol, ""); }
     $else { out_named(cx, "    .4byte ", symbol, ""); }
 }

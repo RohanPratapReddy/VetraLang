@@ -1,0 +1,79 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: a chip description that places code and constants in flash, beside code in internal memory: the settings flash.code.origin and
+# flash.code.size (the window code runs from) and flash.data.origin and flash.data.size (the window constants are read from). Written for
+# the application images of the maker's second stage boot loader of Espressif chips (esp-idf, release/v5.4: bootloader_utility.c,
+# esp_image_format.c, esp_app_desc.h): that loader, which the owner of the board puts into flash, sets up the flash, the cache and its map,
+# loads the internal memories and enters the program. mvc writes no second stage loader of its own.
+#
+# In internal memory lie the vector table, the reset code, the handler of what the program does not handle and every function with
+# @section(".iram1") or a section name beginning ".iram1."; initialised and zeroed data stay in internal data memory. All other functions lie
+# in flash, as do constants and strings. Code that runs while the cache is off must not call into flash or read a constant.
+#
+# On RISC-V (esp32c3, esp32c6) a call reaches both memories, and only the section a function is put into changes.
+#
+# Never linked or booted.
+
+$fn: chip_flash_given(ptr cx) -> bool { $ret chip_has(cx, "flash.code.origin") || chip_has(cx, "flash.code.size") || chip_has(cx, "flash.data.origin") || chip_has(cx, "flash.data.size"); }
+# whether the constants and strings of a build with code in flash lie in flash too: in every form but that of the ESP8266
+$fn: chip_flash_constants(ptr cx) -> bool { $ret chip_flash(cx) && chip_has(cx, "flash.data.origin"); }
+# once the target and the convention of the chip are known
+$fn: chip_flash_apply(ptr cx) -> void {
+    $if (chip_has(cx, "esp.cache")) { chip_bad_value(cx, "esp.cache", "no value: it belongs to a chip mvc does not build for"); }
+    $if (!chip_flash_given(cx)) { $ret; }
+    $var: bool riscv <- rd(cx, X_TARGET) == TARGET_RISCV32 && chip_is(cx, "startup", "riscv") && (chip_is(cx, "trap", "table") || chip_is(cx, "trap", "direct"));
+    $if (!riscv) { chip_bad_value(cx, "flash.code.origin", "code and constants in flash are written for RV32 (trap table or direct) with the start up code of mvc (esp32c3-flash, esp32c6-flash)"); }
+    $if (!chip_is(cx, "data.load", "loaded") || !chip_is(cx, "boot", "none")) { chip_bad_value(cx, "flash.code.origin", "it goes with data.load: loaded and boot: none, as the boot loader in flash loads the internal memories"); }
+    $var: int64 code <- chip_number(cx, "flash.code.origin");
+    $var: int64 data <- chip_number(cx, "flash.data.origin");
+    $if (chip_number(cx, "flash.code.size") == 0 || (code & 3) != 0) { chip_bad_value(cx, "flash.code.origin", "a multiple of 4, with a size that is not 0"); }
+    # the constants are the first segment of the image, behind its header of 24 bytes and the 8 bytes of the segment
+    $if (chip_number(cx, "flash.data.size") < 256 || (data & 0xffff) != 32) { chip_bad_value(cx, "flash.data.origin", "32 bytes past a multiple of 64 KiB, where the first segment of an image lies in its page, with room for the 256 bytes of the application description"); }
+    wr(cx, X_CHIP_FLASH, 1);
+}
+
+# ---- sections of functions --------------------------------------------------------------------------------------------------------------
+$fn: name_begins(ptr text, ptr stem) -> bool {
+    $var: int64 i <- 0;
+    $while (byte_at(stem, i) != 0) {
+        $if (byte_at(text, i) != byte_at(stem, i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: internal_section(ptr name) -> bool { $ret str_eq(name, ".iram1") || name_begins(name, ".iram1."); }
+# whether the attributes of a function place it in internal memory
+$fn: attributes_internal(ptr attrs) -> bool {
+    $ret attrs as int64 != 0 && (rd(attrs, AT_BITS) & ATTR_SECTION) != 0 && internal_section(rdp(attrs, AT_SECTION));
+}
+# in a build with code in flash a function is placed in internal memory by its section or goes to flash: another section is refused
+$fn: flash_section_test(ptr cx, ptr attrs) -> void {
+    $if ((attribute_bits(attrs) & ATTR_SECTION) != 0 && !attributes_internal(attrs)) { fail(cx, rdp(attrs, AT_TOKEN), "unsupported_target", "in a build with code in flash the section of a function is .iram1 or begins .iram1. (internal memory); other functions go to flash"); }
+}
+# ---- linker script ----------------------------------------------------------------------------------------------------------------------
+$fn: chip_flash_sections(ptr cx, ptr b) -> void {
+    chip_line(cx, b, "  .text : ALIGN(4) { KEEP(*(.mvc.init)) *(.iram1 .iram1.*) . = ALIGN(8); } > code");
+    $if (chip_flash_constants(cx)) {
+        chip_line(cx, b, "  .flash.appdesc : { KEEP(*(.mvc.appdesc)) } > flashdata");
+        chip_line(cx, b, "  .rodata : { *(.rodata .rodata.* .srodata .srodata.*) . = ALIGN(8); } > flashdata");
+    }
+    chip_line(cx, b, "  .flash.text : { *(.text .text.*) . = ALIGN(8); } > flashcode");
+}
+
+# ---- start up code ----------------------------------------------------------------------------------------------------------------------
+# the 256 bytes of the application description (esp_app_desc_t) the boot loader of the maker expects at the start of the constants: the
+# magic word, secure version 0, empty texts and digest, the field 0 for the lowest and 0xffff (not set) for the highest eFuse block revision,
+# page size 0 (64 KiB)
+$fn: chip_flash_description(ptr cx, ptr b) -> void {
+    chip_line(cx, b, "    .section .mvc.appdesc,\"a\",%progbits\n    .p2align 2\n    .long 0xabcd5432\n    .zero 172\n    .long 0xffff0000\n    .zero 76");
+}
+# the vector table jumps to the handlers of the program, and a jump does not reach from internal memory into flash
+$fn: chip_flash_handlers(ptr cx, ptr names) -> void {
+    $var: int64 i <- 0;
+    $while (i < list_len(names)) {
+        $var: ptr name <- list_get(names, i) as ptr;
+        $var: ptr f <- find_function(cx, name);
+        $if (f as int64 != 0 && !attributes_internal(rdp(f, IF_ATTR))) { chip_refuse(cx, "chip_section", name, " is entered by a jump of the vector table, which does not reach from internal memory into flash: give it @section(\".iram1\")", ""); }
+        i <- i + 1;
+    }
+}

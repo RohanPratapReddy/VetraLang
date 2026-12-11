@@ -1,0 +1,84 @@
+# [$sync]: [$all]
+$lang: 6;
+# moved out of mvc: the linker script of the 32 bit chips as it was with every target, with its sections for code in flash (mvc/chip)
+# Not built: no vpi.vtra lists this file.
+
+# the 32 bit chips. Order in the code memory: boot block of the chip (rp2040), vector table, boot block (rp2350), start up code, code.
+$fn: chip_script_wide(ptr cx, ptr b) -> void {
+    $var: bool loaded <- chip_is(cx, "data.load", "loaded");
+    $if (!loaded && !chip_is(cx, "data.load", "copy")) { chip_bad_value(cx, "data.load", "copy or loaded"); }
+    $var: ptr boot <- chip_need(cx, "boot");
+    $var: int64 size <- chip_number(cx, "data.size");
+    $var: ptr kind <- chip_need(cx, "startup");
+    $var: bool apart <- chip_has(cx, "vector.origin");
+    $var: bool multiboot <- str_eq(kind, "multiboot");
+    $var: bool pic32 <- str_eq(kind, "pic32mx");
+    $var: bool configured <- pic32 && chip_has(cx, "config.origin");
+    # the exception mode stacks of an ARM instruction set core lie above the stack of the program
+    $var: int64 reserved <- 0;
+    $if (str_eq(kind, "arm")) { reserved <- 4 * chip_number(cx, "stack.exception"); }
+    $if (reserved < 0 || reserved >= size) { chip_bad_value(cx, "stack.exception", "four of these fit in the data memory"); }
+    chip_line(cx, b, "MEMORY {");
+    chip_memory(cx, b, "  code", chip_number(cx, "code.origin"), chip_number(cx, "code.size"));
+    chip_memory(cx, b, "  data", chip_number(cx, "data.origin"), size);
+    $if (apart) { chip_memory(cx, b, "  vectors", chip_number(cx, "vector.origin"), chip_number(cx, "vector.size")); }
+    $if (pic32) { chip_memory(cx, b, "  bootflash", chip_number(cx, "bootflash.origin"), chip_number(cx, "bootflash.size")); }
+    $if (configured) { chip_memory(cx, b, "  config", chip_number(cx, "config.origin"), chip_number(cx, "config.size")); }
+    $if (chip_flash(cx)) {
+        chip_memory(cx, b, "  flashcode", chip_number(cx, "flash.code.origin"), chip_number(cx, "flash.code.size"));
+        $if (chip_flash_constants(cx)) { chip_memory(cx, b, "  flashdata", chip_number(cx, "flash.data.origin"), chip_number(cx, "flash.data.size")); }
+    }
+    chip_line(cx, b, "}");
+    chip_line(cx, b, "SECTIONS {");
+    $if (multiboot) { chip_line(cx, b, "  .multiboot : { KEEP(*(.mvc.multiboot)) } > code"); }
+    $if (pic32) { chip_line(cx, b, "  .reset : { KEEP(*(.mvc.reset)) } > bootflash\n  /DISCARD/ : { *(.reginfo .pdr .MIPS.abiflags) }"); }
+    $if (configured) { chip_line(cx, b, "  .devcfg : { KEEP(*(.devcfg)) } > config"); }
+    $if (str_eq(boot, "rp2040")) { chip_line(cx, b, "  .boot : { KEEP(*(.mvc.boot)) } > code"); }
+    # i.MX RT from flash: the configuration block at the start, the image vector table 4 KiB behind it, the vector table 4 KiB behind that
+    $if (str_eq(boot, "imxrt")) {
+        chip_line(cx, b, "  .boot : { KEEP(*(.mvc.boot)) } > code");
+        chip_line(cx, b, "  .ivt ORIGIN(code) + 0x1000 : { KEEP(*(.mvc.ivt)) } > code");
+        chip_line(cx, b, "  .vectors ORIGIN(code) + 0x2000 : { KEEP(*(.vectors)) } > code");
+    } $else $if (apart) { chip_line(cx, b, "  .vectors : { KEEP(*(.vectors)) } > vectors"); }
+    $else { chip_line(cx, b, "  .vectors : { KEEP(*(.vectors)) } > code"); }
+    $if (str_eq(boot, "rp2350")) { chip_line(cx, b, "  .boot : { KEEP(*(.mvc.boot)) } > code"); }
+    # the literals of Xtensa code are loaded from below the instruction that reads them
+    $if (chip_flash(cx)) { chip_flash_sections(cx, b); }
+    $else $if (rd(cx, X_TARGET) == TARGET_XTENSA) { chip_line(cx, b, "  .text : ALIGN(4) { *(.literal .literal.* .mvc.init.literal .text.*.literal .iram1.literal .iram1.*.literal) KEEP(*(.mvc.init)) *(.iram1 .iram1.*) *(.text .text.*) . = ALIGN(8); } > code"); }
+    $else { chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.text .text.*) . = ALIGN(8); } > code"); }
+    $if (loaded) {
+        $if (!chip_flash_constants(cx)) { chip_line(cx, b, "  .rodata : { *(.rodata .rodata.* .srodata .srodata.*) } > data"); }
+        chip_line(cx, b, "  .data : { . = ALIGN(8); __mvc_data_start = .; *(.data .data.* .sdata .sdata.*) . = ALIGN(8); __mvc_data_end = .; } > data");
+    } $else {
+        chip_line(cx, b, "  .rodata : { *(.rodata .rodata.* .srodata .srodata.*) . = ALIGN(8); } > code");
+        chip_line(cx, b, "  .data : { . = ALIGN(8); __mvc_data_start = .; *(.data .data.* .sdata .sdata.*) . = ALIGN(8); __mvc_data_end = .; } > data AT> code");
+    }
+    chip_line(cx, b, "  __mvc_data_load = LOADADDR(.data);");
+    chip_bss(cx, b);
+    # an image that is not position independent has no global offset table to load; LLD makes the two reserved entries of one for every
+    # MIPS image all the same, which would otherwise land between the data and the zeroed memory. A larger table means an object that needs
+    # it, which this image cannot serve
+    $if (rd(cx, X_TARGET) == TARGET_MIPS) {
+        chip_line(cx, b, "  .got (NOLOAD) : { *(.got) } > data");
+        chip_line(cx, b, "  ASSERT(SIZEOF(.got) <= 8, \"mvc: an object asks for a global offset table, which this image does not load: build it without position independent code\")");
+    }
+    chip_stack_symbols(cx, b, "__mvc_bss_end", chip_number(cx, "data.origin") + size - reserved);
+    # the size a boot ROM reads from the sixth exception vector: everything the image holds
+    $if (str_eq(kind, "arm") && chip_yes(cx, "arm.boot_size")) { chip_line(cx, b, "  __mvc_image_size = __mvc_data_load + SIZEOF(.data) - ORIGIN(code);"); }
+    $if (str_eq(boot, "rp2040")) { chip_line(cx, b, "  ASSERT(SIZEOF(.boot) == 256, \"mvc: the boot block of this chip is 256 bytes\")"); }
+    chip_line(cx, b, "}");
+}
+
+$fn: chip_flash_sections(ptr cx, ptr b) -> void {
+    $var: bool xtensa <- rd(cx, X_TARGET) == TARGET_XTENSA;
+    # the vector table may end anywhere, and the start up code asks for no alignment of its own: the literals need a multiple of 4
+    $if (xtensa) { chip_line(cx, b, "  .text : ALIGN(4) { *(.mvc.init.literal .iram1.literal .iram1.*.literal) KEEP(*(.mvc.init)) *(.iram1 .iram1.*) . = ALIGN(8); } > code"); }
+    $else { chip_line(cx, b, "  .text : ALIGN(4) { KEEP(*(.mvc.init)) *(.iram1 .iram1.*) . = ALIGN(8); } > code"); }
+    $if (chip_flash_constants(cx)) {
+        chip_line(cx, b, "  .flash.appdesc : { KEEP(*(.mvc.appdesc)) } > flashdata");
+        chip_line(cx, b, "  .rodata : { *(.rodata .rodata.* .srodata .srodata.*) . = ALIGN(8); } > flashdata");
+    }
+    # one list of patterns, so that the order of the objects stays: each block of literals before its function
+    $if (xtensa) { chip_line(cx, b, "  .flash.text : { *(.literal .literal.* .text .text.*) . = ALIGN(8); } > flashcode"); }
+    $else { chip_line(cx, b, "  .flash.text : { *(.text .text.*) . = ALIGN(8); } > flashcode"); }
+}

@@ -1,0 +1,196 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: the start up code of a chip, as assembly text: the vector table, the reset code that sets the stack, brings initialised data and
+# zeroed data into their state and calls main, and the handler of everything the program does not handle. A development build reports such
+# an event through the report of the bare runtime (kind 8); a production build stays in a loop.
+#
+# A program handles a vector by defining the function of its name; names without a definition stand for the common handler. They are weak,
+# so another object may define them as well.
+
+# whether the unit being built defines the function
+$fn: chip_defines(ptr cx, ptr name) -> bool { $ret find_function(cx, name) as int64 != 0; }
+$fn: chip_number_name(ptr cx, ptr stem, int64 n) -> ptr {
+    $var: ptr b <- buf_new(cx, 64);
+    buf_str(cx, b, stem);
+    buf_dec(cx, b, n);
+    buf_byte(cx, b, 0);
+    $ret buf_data(b);
+}
+$fn: chip_text_line(ptr cx, ptr b, ptr before, ptr name, ptr after) -> void {
+    buf_str(cx, b, before);
+    buf_str(cx, b, name);
+    chip_line(cx, b, after);
+}
+# a handler name the program may define: otherwise it stands for the common handler
+$fn: chip_handler(ptr cx, ptr b, ptr name) -> void {
+    $if (chip_defines(cx, name)) {
+        chip_text_line(cx, b, "    .globl ", name, "");
+        $ret;
+    }
+    chip_text_line(cx, b, "    .weak ", name, "");
+    chip_text_line(cx, b, "    .set ", name, ", mvc_default_vector");
+}
+$fn: chip_label(ptr cx, ptr b, ptr section, ptr name) -> void {
+    chip_text_line(cx, b, "    .section ", section, ",\"ax\",%progbits");
+    chip_text_line(cx, b, "    .globl ", name, "");
+    chip_text_line(cx, b, "    .type ", name, ",%function");
+    chip_text_line(cx, b, "", name, ":");
+}
+
+# ---- what the 32 bit chips share --------------------------------------------------------------------------------------------------------
+$fn: chip_copies(ptr cx) -> bool { $ret chip_is(cx, "data.load", "copy"); }
+# the CRC-32 of the polynomial 0x04c11db7, bits from the top, starting with all ones and not inverted: the check of the boot block of rp2040
+$fn: chip_crc(int64 crc, int64 byte) -> int64 {
+    crc <- crc ^ (byte <&s 24);
+    $var: int64 k <- 0;
+    $while (k < 8) {
+        $var: int64 top <- crc & 0x80000000;
+        crc <- (crc <&s 1) & 0xffffffff;
+        $if (top != 0) { crc <- crc ^ 0x04c11db7; }
+        k <- k + 1;
+    }
+    $ret crc;
+}
+$fn: chip_word_line(ptr cx, ptr b, int64 v) -> void { chip_with(cx, b, "    .word ", v, ""); }
+# the boot block, given as words in the description (boot.words). rp2040: at most 63 words, filled up to 252 bytes and followed by their CRC.
+$fn: chip_boot_block(ptr cx, ptr b, ptr section) -> void {
+    $var: ptr boot <- chip_need(cx, "boot");
+    $if (str_eq(boot, "none")) { $ret; }
+    $var: bool checked <- str_eq(boot, "rp2040");
+    $if (!checked && !str_eq(boot, "rp2350")) { chip_bad_value(cx, "boot", "none, rp2040 or rp2350"); }
+    $var: ptr words <- chip_need(cx, "boot.words");
+    chip_text_line(cx, b, "    .section ", section, ",%progbits\n    .p2align 2");
+    $var: ptr at <- alloc(cx, 8);
+    $var: int64 count <- 0;
+    $var: int64 crc <- 0xffffffff;
+    $loop {
+        $var: ptr word <- chip_word_at(cx, words, at);
+        $if (word as int64 == 0) { $break; }
+        $var: int64 v <- chip_digits(word);
+        $if (v < 0 || v > 0xffffffff) { chip_bad_value(cx, "boot.words", "numbers of 32 bits"); }
+        chip_word_line(cx, b, v);
+        $var: int64 k <- 0;
+        $while (k < 4) { crc <- chip_crc(crc, (v >&s (8 * k)) & 255); k <- k + 1; }
+        count <- count + 1;
+    }
+    $if (!checked) { $ret; }
+    $if (count > 63) { chip_bad_value(cx, "boot.words", "at most 63 words for the boot block of rp2040"); }
+    $while (count < 63) {
+        chip_word_line(cx, b, 0);
+        $var: int64 k <- 0;
+        $while (k < 4) { crc <- chip_crc(crc, 0); k <- k + 1; }
+        count <- count + 1;
+    }
+    chip_word_line(cx, b, crc);
+}
+
+# ---- RISC-V -----------------------------------------------------------------------------------------------------------------------------
+# In machine mode with interrupts off at the start. trap says how the chip finds its handlers:
+#   direct  one handler, mvc_trap_handler, for every trap
+#   table   a table of jumps indexed by the cause (mtvec in vectored mode): mvc_exception, then mvc_irq_1 and on
+#   wch     the table of the CH32V0 chips at address 0: a jump to the reset code, then addresses of handlers
+# A handler of the program is an @interrupt function of that name.
+$fn: chip_place_wch(ptr cx, int64 n) -> ptr {
+    $if (n == 2) { $ret "mvc_nmi"; }
+    $if (n == 3) { $ret "mvc_hard_fault"; }
+    $if (n == 12) { $ret "mvc_sys_tick"; }
+    $if (n == 14) { $ret "mvc_software"; }
+    $if (n >= 16) { $ret chip_number_name(cx, "mvc_irq_", n); }
+    $ret 0 as ptr;
+}
+$fn: chip_riscv_range(ptr cx, ptr b, ptr start, ptr end) -> void {
+    chip_text_line(cx, b, "    la t0, ", start, "");
+    chip_text_line(cx, b, "    la t1, ", end, "");
+}
+$fn: chip_startup_riscv(ptr cx, ptr b) -> void {
+    $var: ptr trap <- chip_need(cx, "trap");
+    $var: bool direct <- str_eq(trap, "direct");
+    $var: bool table <- str_eq(trap, "table");
+    $var: bool wch <- str_eq(trap, "wch");
+    $if (!direct && !table && !wch) { chip_bad_value(cx, "trap", "direct, table or wch"); }
+    $var: bool aliased <- chip_is(cx, "reset", "aliased");
+    $if (!aliased && !chip_is(cx, "reset", "plain")) { chip_bad_value(cx, "reset", "plain, or aliased when the chip starts the code at another address than it is linked for"); }
+    $var: int64 align <- chip_number(cx, "trap.align");
+    $if (align < 4 || align > 4096 || (align & (align - 1)) != 0) { chip_bad_value(cx, "trap.align", "a power of two from 4 to 4096"); }
+    $var: int64 count <- 0;
+    $if (!direct) {
+        count <- chip_number(cx, "vectors");
+        $if (count < 2 || count > 256) { chip_bad_value(cx, "vectors", "the number of places of the table, from 2 to 256"); }
+    }
+    chip_line(cx, b, "    .option push\n    .option norelax\n    .option norvc");
+    $if (!direct) {
+        chip_line(cx, b, "    .section .vectors,\"ax\",%progbits");
+        chip_with(cx, b, "    .balign ", align, "");
+        chip_line(cx, b, "    .globl mvc_vectors\nmvc_vectors:");
+        $if (wch) { chip_line(cx, b, "    j mvc_reset"); } $else { chip_line(cx, b, "    j mvc_exception"); }
+        $var: int64 n <- 1;
+        $while (n < count) {
+            $if (table) { chip_text_line(cx, b, "    j ", chip_number_name(cx, "mvc_irq_", n), ""); }
+            $else {
+                $var: ptr name <- chip_place_wch(cx, n);
+                $if (name as int64 != 0) { chip_text_line(cx, b, "    .word ", name, ""); }
+                $else { chip_line(cx, b, "    .word 0"); }
+            }
+            n <- n + 1;
+        }
+    }
+    chip_label(cx, b, ".mvc.init", "mvc_reset");
+    $if (aliased) { chip_line(cx, b, "    lui t0, %hi(7f)\n    jalr zero, %lo(7f)(t0)\n7:"); }
+    chip_line(cx, b, "    csrci mstatus, 8\n    la sp, __mvc_stack_top");
+    # with floating registers: the unit is enabled (mstatus.FS to Initial) and its control register cleared
+    $if (rv_float_bytes(cx) != 0) { chip_line(cx, b, "    li t0, 0x2000\n    csrs mstatus, t0\n    fscsr zero"); }
+    $if (direct) { chip_line(cx, b, "    la t0, mvc_trap_entry\n    csrw mtvec, t0"); }
+    $else $if (table) { chip_line(cx, b, "    la t0, mvc_vectors\n    ori t0, t0, 1\n    csrw mtvec, t0"); }
+    $else { chip_line(cx, b, "    la t0, mvc_vectors\n    ori t0, t0, 3\n    csrw mtvec, t0"); }
+    $if (chip_copies(cx)) {
+        chip_riscv_range(cx, b, "__mvc_data_start", "__mvc_data_end");
+        chip_line(cx, b, "    la t2, __mvc_data_load\n    j 2f\n1:\n    lw a0, 0(t2)\n    sw a0, 0(t0)\n    addi t2, t2, 4\n    addi t0, t0, 4\n2:\n    bltu t0, t1, 1b");
+    }
+    chip_riscv_range(cx, b, "__mvc_bss_start", "__mvc_bss_end");
+    chip_line(cx, b, "    j 4f\n3:\n    sw zero, 0(t0)\n    addi t0, t0, 4\n4:\n    bltu t0, t1, 3b");
+    chip_core_register(cx, b);
+    chip_line(cx, b, "    call main\n5:\n    j 5b");
+    # a boot block of this processor stays in the first 4 KiB, behind the reset code at the start of the image
+    chip_boot_block(cx, b, ".mvc.init,\"ax\"");
+    $if (direct) {
+        chip_line(cx, b, "    .section .mvc.init,\"ax\",%progbits");
+        chip_with(cx, b, "    .balign ", align, "");
+        chip_line(cx, b, "    .globl mvc_trap_entry\nmvc_trap_entry:\n    j mvc_trap_handler");
+    }
+    chip_label(cx, b, ".mvc.init", "mvc_default_vector");
+    # a fault inside the report ends here instead of reporting for ever
+    $if (bare_on(cx)) { chip_line(cx, b, "    csrci mstatus, 8\n    la t0, mvc_bare_reporting\n    lbu t0, 0(t0)\n    bnez t0, 6f\n    tail mvc_fault_entry"); }
+    $else { chip_line(cx, b, "    csrci mstatus, 8"); }
+    chip_line(cx, b, "6:\n    j 6b");
+    $var: ptr names <- list_new(cx);
+    $if (direct) { list_push(cx, names, "mvc_trap_handler" as int64); }
+    $else {
+        $if (table) { list_push(cx, names, "mvc_exception" as int64); }
+        $var: int64 n <- 1;
+        $while (n < count) {
+            $var: ptr name <- chip_number_name(cx, "mvc_irq_", n);
+            $if (wch) { name <- chip_place_wch(cx, n); }
+            $if (name as int64 != 0) { list_push(cx, names, name as int64); }
+            n <- n + 1;
+        }
+    }
+    $var: int64 i <- 0;
+    $while (i < list_len(names)) { chip_handler(cx, b, list_get(names, i) as ptr); i <- i + 1; }
+    chip_line(cx, b, "    .option pop");
+    $if (chip_flash(cx)) {
+        chip_flash_handlers(cx, names);
+        chip_flash_description(cx, b);
+    }
+}
+
+# one place of a vector table, at its offset from the start of the table
+$fn: chip_vector_at(ptr cx, ptr b, int64 offset) -> void { chip_with(cx, b, "    .org mvc_vectors + ", offset, ""); }
+
+$fn: chip_startup(ptr cx, ptr b) -> void {
+    $var: ptr kind <- chip_need(cx, "startup");
+    $var: int64 target <- rd(cx, X_TARGET);
+    chip_text_line(cx, b, "# start up code written by mvc for the chip ", rdp(cx, X_CHIP_NAME), "");
+    $if (str_eq(kind, "riscv") && target == TARGET_RISCV32) { chip_startup_riscv(cx, b); }
+    $else $if (!chip_startup_further(cx, b, kind)) { chip_bad_value(cx, "startup", "the start up code of the target (riscv or powerpc), or none"); }
+    $if (chip_has(cx, "watchdog.hold")) { chip_bad_value(cx, "watchdog.hold", "no start up code of mvc holds a watchdog"); }
+}

@@ -6,8 +6,6 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "mvc: minimal compiler and executor for firmware, operating system kernels and system software\n");
     put_str(fd, "  mvc build [options] file.vtra [more.o ...]\n");
     put_str(fd, "  mvc run [options] file.vtra [-- arguments ...]\n");
-    put_str(fd, "  mvc assemble --target=8051|stm8|pic10|pic16|pic18|pic24|c2000|sh4|rx|tricore|arc|pru|maxq file.asm -o file.o   mvc's own assembler; unverified\n");
-    put_str(fd, "  mvc link --target=8051|stm8|pic10|pic16|pic18|pic24|c2000|sh4|rx|tricore|arc|pru|maxq -T SCRIPT [--format=binary] [--entry=SYM] -o FILE file.o ...\n");
     put_str(fd, "  mvc nano-debug [--static] [options] file.vtra [-- arguments ...]\n");
     put_str(fd, "      findings: named vulnerability and denial of service patterns, heuristic hidden triggers (any profile);\n");
     put_str(fd, "      then, for a user program for this host, a run that reports time, system calls, shared data, heap and the last events\n");
@@ -294,22 +292,6 @@ $fn: say_system_checks(ptr cx) -> void {
     put_str(2, ": every check of the generated code reports its line, and faults of null and wild accesses are reported; not carried: stack, processor time and memory budgets, leak report, nano-debug run");
     $if (system_by_library(cx)) { put_str(2, ", record of exercised functions"); }
     put_str(2, "\n");
-}
-# the core named by a 32 bit Arm target option, or 0
-$fn: cortex_core(ptr w) -> int64 {
-    $if (str_eq(w, "--target=armv7a")) { $ret CORE_ARMV7A; }
-    $if (str_eq(w, "--target=armv7r")) { $ret CORE_ARMV7R; }
-    $if (str_eq(w, "--target=armv4t")) { $ret CORE_ARMV4T; }
-    $if (str_eq(w, "--target=armv5te")) { $ret CORE_ARMV5TE; }
-    $if (str_eq(w, "--target=armv6k")) { $ret CORE_ARMV6K; }
-    $if (str_eq(w, "--target=armv7a-arm")) { $ret CORE_ARMV7A_ARM; }
-    $if (str_eq(w, "--target=armv7r-arm")) { $ret CORE_ARMV7R_ARM; }
-    $if (str_eq(w, "--target=armv6m")) { $ret CORE_ARMV6M; }
-    $if (str_eq(w, "--target=armv7m")) { $ret CORE_ARMV7M; }
-    $if (str_eq(w, "--target=armv7em")) { $ret CORE_ARMV7EM; }
-    $if (str_eq(w, "--target=armv8m-base")) { $ret CORE_ARMV8M_BASE; }
-    $if (str_eq(w, "--target=armv8m-main")) { $ret CORE_ARMV8M_MAIN; }
-    $ret 0;
 }
 # LoongArch64 builds firmware and kernel code, as the narrow targets do, with their development run time
 $fn: check_loongarch(ptr cx) -> void {

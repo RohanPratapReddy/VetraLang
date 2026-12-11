@@ -1,0 +1,53 @@
+# [$sync]: [$all]
+$lang: 6;
+# moved out of mvc: start up code of MIPS32 chips, PIC32MX (mvc/chip/families.vtra)
+# Not built: no vpi.vtra lists this file.
+
+# ---- MIPS32, as the PIC32MX starts -----------------------------------------------------------------------------------------------------------
+# The reset code lies in the boot memory (bootflash.origin), the boot exception vector 0x380 behind it; both only jump into the program
+# memory. The exception base is the start of the program memory, set while Status.BEV is still 1: the general exception vector is at 0x180
+# and, with Cause.IV set and a vector spacing of 32 bytes, interrupt vector N at 0x200 + 32 N (vectors: how many). Without the multiple
+# vector mode of the interrupt controller, which the program selects, every interrupt takes vector 0. Handlers are @interrupt functions
+# mvc_exception and mvc_irq_N. The device configuration words (config.origin) are the program's: a constant array in the section
+# ".devcfg"; mvc writes none, and holds no watchdog.
+$fn: chip_mips_jump(ptr cx, ptr b, ptr name) -> void { chip_text_line(cx, b, "    la $k0, ", name, "\n    jr $k0"); }
+$fn: chip_startup_mips(ptr cx, ptr b) -> void {
+    $var: int64 count <- chip_number(cx, "vectors");
+    $if (count < 1 || count > 64) { chip_bad_value(cx, "vectors", "from 1 to 64 interrupt vectors"); }
+    $if (!chip_copies(cx)) { chip_bad_value(cx, "data.load", "copy: the image lies in nonvolatile memory"); }
+    $if (chip_number(cx, "bootflash.size") < 0x400) { chip_bad_value(cx, "bootflash.size", "at least 1 KiB, for the reset code and the boot exception vector at 0x380"); }
+    $if ((chip_number(cx, "code.origin") & 4095) != 0) { chip_bad_value(cx, "code.origin", "a 4 KiB boundary: the exception vectors lie at the start of the program memory"); }
+    chip_section(cx, b, ".mvc.reset", ",\"ax\",%progbits");
+    chip_entry_label(cx, b, "mvc_reset");
+    chip_mips_jump(cx, b, "mvc_start");
+    chip_line(cx, b, "    .org mvc_reset + 0x380");
+    chip_mips_jump(cx, b, "mvc_default_vector");
+    chip_section(cx, b, ".vectors", ",\"ax\",%progbits");
+    chip_line(cx, b, "    .globl mvc_vectors\nmvc_vectors:\n    .org mvc_vectors + 0x180\n    j mvc_exception");
+    $var: int64 k <- 0;
+    $while (k < count) {
+        chip_with(cx, b, "    .org mvc_vectors + ", 0x200 + 32 * k, "");
+        chip_text_line(cx, b, "    j ", chip_number_name(cx, "mvc_irq_", k), "");
+        k <- k + 1;
+    }
+    chip_section(cx, b, ".mvc.init", ",\"ax\",%progbits");
+    chip_entry_label(cx, b, "mvc_start");
+    # Status (12): IE, EXL and ERL off, BEV stays on while the exception base and the spacing are written
+    chip_line(cx, b, "    mfc0 $t0, $12, 0\n    li $t1, ~7\n    and $t0, $t0, $t1\n    lui $t1, 0x40\n    or $t0, $t0, $t1\n    mtc0 $t0, $12, 0\n    ehb");
+    # EBase (15, 1); IntCtl (12, 1) with VS = 1, 32 bytes; Cause (13) IV
+    chip_line(cx, b, "    la $t1, mvc_vectors\n    mtc0 $t1, $15, 1\n    li $t1, 0x20\n    mtc0 $t1, $12, 1\n    mfc0 $t1, $13, 0\n    lui $t2, 0x80\n    or $t1, $t1, $t2\n    mtc0 $t1, $13, 0\n    ehb");
+    chip_line(cx, b, "    lui $t1, 0x40\n    nor $t1, $t1, $zero\n    and $t0, $t0, $t1\n    mtc0 $t0, $12, 0\n    ehb");
+    # the 16 bytes a caller leaves for its argument registers lie below the top
+    chip_line(cx, b, "    la $sp, __mvc_stack_top\n    addiu $sp, $sp, -16");
+    chip_line(cx, b, "    la $t0, __mvc_data_start\n    la $t1, __mvc_data_end\n    la $t2, __mvc_data_load\n    b 2f");
+    chip_line(cx, b, "1:\n    lw $t3, 0($t2)\n    sw $t3, 0($t0)\n    addiu $t2, $t2, 4\n    addiu $t0, $t0, 4\n2:\n    sltu $t4, $t0, $t1\n    bnez $t4, 1b");
+    chip_line(cx, b, "    la $t0, __mvc_bss_start\n    la $t1, __mvc_bss_end\n    b 4f");
+    chip_line(cx, b, "3:\n    sw $zero, 0($t0)\n    addiu $t0, $t0, 4\n4:\n    sltu $t4, $t0, $t1\n    bnez $t4, 3b");
+    chip_line(cx, b, "    jal main\n    di\n5:\n    b 5b");
+    chip_entry_label(cx, b, "mvc_default_vector");
+    chip_line(cx, b, "    di\n    ehb");
+    $if (bare_on(cx)) { chip_line(cx, b, "    la $k0, mvc_fault_entry\n    jr $k0"); }
+    $else { chip_line(cx, b, "6:\n    b 6b"); }
+    chip_handler(cx, b, "mvc_exception");
+    chip_numbered_handlers(cx, b, "mvc_irq_", 0, count);
+}

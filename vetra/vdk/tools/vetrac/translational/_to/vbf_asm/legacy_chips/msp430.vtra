@@ -1,0 +1,65 @@
+# [$sync]: [$all]
+$lang: 6;
+# moved out of mvc: start up code of MSP430 chips (mvc/chip/families.vtra)
+# Not built: no vpi.vtra lists this file.
+
+# a line "before name after" for each name of vectors without a definition: weak, standing for the common handler
+$fn: chip_numbered_handlers(ptr cx, ptr b, ptr stem, int64 from, int64 to) -> void {
+    $var: int64 k <- from;
+    $while (k < to) { chip_handler(cx, b, chip_number_name(cx, stem, k)); k <- k + 1; }
+}
+
+# ---- MSP430 -----------------------------------------------------------------------------------------------------------------------------
+# The vector table is a run of words at the top of the first 64 KiB, in a memory of its own (vector.origin); its last word is the reset
+# vector. vectors: the number of words. vector.first: the first word that belongs to an interrupt source; the words below it are written as
+# 0xffff, the erased state, because on several parts signatures and passwords of the debug and loader access lie there. Place N is handled
+# by the function mvc_irq_N, which is an @interrupt function; N counts as the data sheet numbers the priorities.
+# watchdog.hold: "ADDRESS VALUE", a 16 bit write done before memory is set up (the watchdog of these parts runs after reset), or none.
+$fn: chip_msp430_watchdog(ptr cx, ptr b) -> void {
+    $if (!chip_has(cx, "watchdog.hold")) { $ret; }
+    $var: ptr text <- chip_need(cx, "watchdog.hold");
+    $var: ptr at <- alloc(cx, 8);
+    $var: ptr first <- chip_word_at(cx, text, at);
+    $var: ptr second <- chip_word_at(cx, text, at);
+    $var: int64 address <- -1;
+    $var: int64 value <- -1;
+    $if (second as int64 != 0) { address <- chip_digits(first); value <- chip_digits(second); }
+    $if (address < 0 || address > 65534 || (address & 1) != 0 || value < 0 || value > 65535 || chip_word_at(cx, text, at) as int64 != 0) { chip_bad_value(cx, "watchdog.hold", "an even address and a value of 16 bits, or none"); }
+    buf_str(cx, b, "    mov #");
+    chip_hex(cx, b, value);
+    chip_with(cx, b, ", &", address, "");
+}
+$fn: chip_startup_msp430(ptr cx, ptr b) -> void {
+    $var: int64 count <- chip_number(cx, "vectors");
+    $if (count < 1 || count > 64) { chip_bad_value(cx, "vectors", "from 1 to 64 words, the reset vector among them"); }
+    $var: int64 first <- chip_number(cx, "vector.first");
+    $if (first >= count) { chip_bad_value(cx, "vector.first", "a place below the reset vector, which is the last one"); }
+    $if (chip_number(cx, "vector.size") != 2 * count) { chip_bad_value(cx, "vector.size", "two bytes for each of the vectors"); }
+    $if (!chip_copies(cx)) { chip_bad_value(cx, "data.load", "copy: the image lies in nonvolatile memory"); }
+    chip_section(cx, b, ".vectors", ",\"a\",%progbits");
+    chip_line(cx, b, "    .globl mvc_vectors\nmvc_vectors:");
+    $var: int64 k <- 0;
+    $while (k < count - 1) {
+        $if (k < first) { chip_line(cx, b, "    .short 0xffff"); }
+        $else { chip_text_line(cx, b, "    .short ", chip_number_name(cx, "mvc_irq_", k), ""); }
+        k <- k + 1;
+    }
+    chip_line(cx, b, "    .short mvc_reset");
+    chip_section(cx, b, ".mvc.init", ",\"ax\",%progbits");
+    chip_line(cx, b, "    .p2align 1");
+    chip_entry_label(cx, b, "mvc_reset");
+    chip_line(cx, b, "    mov #__mvc_stack_top, r1");
+    chip_msp430_watchdog(cx, b);
+    chip_line(cx, b, "    mov #__mvc_data_start, r12\n    mov #__mvc_data_end, r13\n    mov #__mvc_data_load, r14\n    jmp 2f");
+    chip_line(cx, b, "1:\n    mov @r14, 0(r12)\n    incd r14\n    incd r12\n2:\n    cmp r13, r12\n    jlo 1b");
+    chip_line(cx, b, "    mov #__mvc_bss_start, r12\n    mov #__mvc_bss_end, r13\n    jmp 4f");
+    chip_line(cx, b, "3:\n    mov #0, 0(r12)\n    incd r12\n4:\n    cmp r13, r12\n    jlo 3b");
+    chip_line(cx, b, "    call #main\n5:\n    dint\n    nop\n    jmp 5b");
+    chip_entry_label(cx, b, "mvc_default_vector");
+    chip_line(cx, b, "    dint\n    nop");
+    $if (bare_on(cx)) {
+        # report(8, no file, 0): the kind in r13:r12, the file in r14, the line in r15 and a word of the stack
+        chip_line(cx, b, "    mov #__mvc_stack_top, r1\n    sub #2, r1\n    mov #0, 0(r1)\n    mov #8, r12\n    mov #0, r13\n    mov #0, r14\n    mov #0, r15\n    br #mvc_bare_report");
+    } $else { chip_line(cx, b, "6:\n    jmp 6b"); }
+    chip_numbered_handlers(cx, b, "mvc_irq_", first, count - 1);
+}

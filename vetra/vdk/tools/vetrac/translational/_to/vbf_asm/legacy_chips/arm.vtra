@@ -1,0 +1,85 @@
+# [$sync]: [$all]
+$lang: 6;
+# moved out of mvc: start up code of ARM instruction set cores (mvc/chip/families.vtra)
+# Not built: no vpi.vtra lists this file.
+
+$fn: chip_yes(ptr cx, ptr key) -> bool {
+    $if (chip_is(cx, key, "yes")) { $ret true; }
+    $if (!chip_is(cx, key, "no")) { chip_bad_value(cx, key, "yes or no"); }
+    $ret false;
+}
+
+# ---- ARM instruction set cores ---------------------------------------------------------------------------------------------------------------
+# Eight exception vectors, each an instruction that loads the address of its handler from the eight words behind them. Handlers are @naked
+# functions of $asm: mvc_undefined, mvc_svc_call, mvc_prefetch_abort, mvc_data_abort, mvc_irq, mvc_fiq. arm.vectors: "origin" (the image is
+# linked where the core fetches vectors, or a boot ROM maps it there), "copy" (the 16 words are copied to address 0 at the start) or "vbar"
+# (their address is written into VBAR, on cores with the security extensions). arm.boot_size: "yes" puts the size of the loaded image into
+# the sixth vector, as a boot ROM of Microchip asks. Each exception mode gets stack.exception bytes at the top of the data memory
+# (IRQ, FIQ, abort, undefined), and the program runs in supervisor mode below them. IRQ and FIQ are masked at the start.
+$fn: chip_arm_stack(ptr cx, ptr b, int64 mode, int64 above) -> void {
+    chip_with(cx, b, "    msr cpsr_c, #", mode, "");
+    chip_with(cx, b, "    ldr sp, =__mvc_stack_top + ", above, "");
+}
+$fn: chip_arm_vector_name(int64 n) -> ptr {
+    $if (n == 1) { $ret "mvc_undefined"; }
+    $if (n == 2) { $ret "mvc_svc_call"; }
+    $if (n == 3) { $ret "mvc_prefetch_abort"; }
+    $if (n == 4) { $ret "mvc_data_abort"; }
+    $if (n == 6) { $ret "mvc_irq"; }
+    $if (n == 7) { $ret "mvc_fiq"; }
+    $ret 0 as ptr;
+}
+$fn: chip_startup_arm(ptr cx, ptr b) -> void {
+    $var: int64 each <- chip_number(cx, "stack.exception");
+    $if (each < 16 || each > 65536 || (each & 7) != 0) { chip_bad_value(cx, "stack.exception", "a multiple of 8 from 16 to 64K"); }
+    $var: bool copied <- chip_is(cx, "arm.vectors", "copy");
+    $var: bool based <- chip_is(cx, "arm.vectors", "vbar");
+    $if (!copied && !based && !chip_is(cx, "arm.vectors", "origin")) { chip_bad_value(cx, "arm.vectors", "origin, copy or vbar"); }
+    $if (based && rd(cx, X_CORE) != CORE_ARMV7A_ARM) { chip_bad_value(cx, "arm.vectors", "vbar belongs to ARMv7-A cores"); }
+    $var: bool sized <- chip_yes(cx, "arm.boot_size");
+    chip_line(cx, b, "    .syntax unified\n    .arm");
+    chip_section(cx, b, ".vectors", ",\"ax\",%progbits");
+    chip_line(cx, b, "    .balign 32\n    .globl mvc_vectors\nmvc_vectors:");
+    $var: int64 n <- 0;
+    $while (n < 8) {
+        $if (n == 5 && sized) { chip_line(cx, b, "    .word __mvc_image_size"); }
+        $else { chip_line(cx, b, "    ldr pc, [pc, #24]"); }
+        n <- n + 1;
+    }
+    n <- 0;
+    $while (n < 8) {
+        $var: ptr name <- chip_arm_vector_name(n);
+        $if (n == 0) { name <- "mvc_reset"; }
+        $if (name as int64 == 0) { name <- "mvc_default_vector"; }
+        chip_text_line(cx, b, "    .word ", name, "");
+        n <- n + 1;
+    }
+    chip_section(cx, b, ".mvc.init", ",\"ax\",%progbits");
+    chip_line(cx, b, "    .p2align 2");
+    chip_entry_label(cx, b, "mvc_reset");
+    # the mode numbers with IRQ and FIQ masked: IRQ 0xd2, FIQ 0xd1, abort 0xd7, undefined 0xdb, supervisor 0xd3
+    chip_arm_stack(cx, b, 0xd2, 4 * each);
+    chip_arm_stack(cx, b, 0xd1, 3 * each);
+    chip_arm_stack(cx, b, 0xd7, 2 * each);
+    chip_arm_stack(cx, b, 0xdb, each);
+    chip_arm_stack(cx, b, 0xd3, 0);
+    $if (copied) { chip_line(cx, b, "    ldr r0, =mvc_vectors\n    mov r1, #0\n    mov r2, #16\n7:\n    ldr r3, [r0], #4\n    str r3, [r1], #4\n    subs r2, r2, #1\n    bne 7b"); }
+    $if (based) { chip_line(cx, b, "    ldr r0, =mvc_vectors\n    mcr p15, 0, r0, c12, c0, 0\n    isb"); }
+    $if (chip_copies(cx)) {
+        chip_line(cx, b, "    ldr r0, =__mvc_data_start\n    ldr r1, =__mvc_data_end\n    ldr r2, =__mvc_data_load\n    b 2f");
+        chip_line(cx, b, "1:\n    ldr r3, [r2], #4\n    str r3, [r0], #4\n2:\n    cmp r0, r1\n    blo 1b");
+    }
+    chip_line(cx, b, "    ldr r0, =__mvc_bss_start\n    ldr r1, =__mvc_bss_end\n    mov r2, #0\n    b 4f");
+    chip_line(cx, b, "3:\n    str r2, [r0], #4\n4:\n    cmp r0, r1\n    blo 3b");
+    chip_core_register(cx, b);
+    chip_line(cx, b, "    bl main\n5:\n    b 5b\n    .ltorg");
+    chip_entry_label(cx, b, "mvc_default_vector");
+    $if (bare_on(cx)) { chip_line(cx, b, "    ldr pc, =mvc_fault_entry\n    .ltorg"); }
+    $else { chip_line(cx, b, "    msr cpsr_c, #0xd3\n6:\n    b 6b"); }
+    n <- 1;
+    $while (n < 8) {
+        $var: ptr name <- chip_arm_vector_name(n);
+        $if (name as int64 != 0) { chip_handler(cx, b, name); }
+        n <- n + 1;
+    }
+}

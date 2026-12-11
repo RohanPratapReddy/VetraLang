@@ -1,0 +1,106 @@
+# [$sync]: [$all]
+$lang: 6;
+# moved out of mvc: start up code of SPARC V8 chips (mvc/chip/families.vtra)
+# Not built: no vpi.vtra lists this file.
+
+# ---- SPARC Version 8 --------------------------------------------------------------------------------------------------------------------------
+# The trap table of 256 entries of 4 instructions lies at the start of the image, on a 4 KiB boundary. The window overflow and underflow
+# handlers (traps 5 and 6) are written for "windows" register windows. Any other trap N jumps to mvc_trap_N, a @naked function of the
+# program, with PSR in %l0, the trapped instructions in %l1 and %l2; without one it is reported. The start up leaves processor interrupt
+# level 15, so that only the non maskable interrupt arrives. A further processor that is started runs mvc_further_processor, which the
+# program may define (a @naked function); without one it waits.
+$fn: chip_sparc_slot(ptr cx, ptr b, ptr name) -> void {
+    chip_text_line(cx, b, "    sethi %hi(", name, "), %l4");
+    chip_text_line(cx, b, "    jmp %l4 + %lo(", name, ")");
+    chip_line(cx, b, "    rd %psr, %l0\n    nop");
+}
+$fn: chip_sparc_wait(ptr cx, ptr b) -> void { chip_line(cx, b, "    nop\n    nop\n    nop"); }
+$fn: chip_sparc_windows(ptr cx, ptr b, int64 windows) -> void {
+    # overflow: the trap window is the one that was marked invalid; the window below it is saved on its stack and becomes the invalid one
+    chip_entry_label(cx, b, "mvc_window_overflow");
+    chip_line(cx, b, "    rd %wim, %l3\n    mov %g1, %l7\n    srl %l3, 1, %g1");
+    chip_with(cx, b, "    sll %l3, ", windows - 1, ", %l4");
+    chip_line(cx, b, "    or %l4, %g1, %g1\n    save\n    wr %g1, 0, %wim");
+    chip_sparc_wait(cx, b);
+    chip_line(cx, b, "    std %l0, [%sp + 0]\n    std %l2, [%sp + 8]\n    std %l4, [%sp + 16]\n    std %l6, [%sp + 24]");
+    chip_line(cx, b, "    std %i0, [%sp + 32]\n    std %i2, [%sp + 40]\n    std %i4, [%sp + 48]\n    std %i6, [%sp + 56]");
+    chip_line(cx, b, "    restore\n    mov %l7, %g1\n    jmp %l1\n    rett %l2");
+    # underflow: the invalid window moves one up, and the window of the caller is read back from its stack
+    chip_entry_label(cx, b, "mvc_window_underflow");
+    chip_line(cx, b, "    rd %wim, %l3\n    sll %l3, 1, %l4");
+    chip_with(cx, b, "    srl %l3, ", windows - 1, ", %l5");
+    chip_line(cx, b, "    wr %l4, %l5, %wim");
+    chip_sparc_wait(cx, b);
+    chip_line(cx, b, "    restore\n    restore\n    ldd [%sp + 0], %l0\n    ldd [%sp + 8], %l2\n    ldd [%sp + 16], %l4\n    ldd [%sp + 24], %l6");
+    chip_line(cx, b, "    ldd [%sp + 32], %i0\n    ldd [%sp + 40], %i2\n    ldd [%sp + 48], %i4\n    ldd [%sp + 56], %i6\n    save\n    save\n    jmp %l1\n    rett %l2");
+}
+$fn: chip_startup_sparc(ptr cx, ptr b) -> void {
+    $var: int64 windows <- chip_number(cx, "windows");
+    $if (windows < 3 || windows > 32) { chip_bad_value(cx, "windows", "the register windows of the processor, from 3 to 32"); }
+    $var: bool indexed <- chip_yes(cx, "sparc.index");
+    $if ((chip_number(cx, "code.origin") & 4095) != 0) { chip_bad_value(cx, "code.origin", "a 4 KiB boundary: the trap table lies at the start"); }
+    chip_section(cx, b, ".vectors", ",\"ax\",%progbits");
+    chip_line(cx, b, "    .balign 4096\n    .globl mvc_vectors\nmvc_vectors:");
+    $var: int64 n <- 0;
+    $while (n < 256) {
+        $var: ptr name <- chip_number_name(cx, "mvc_trap_", n);
+        $if (n == 0) { name <- "mvc_reset"; }
+        $if (n == 5) { name <- "mvc_window_overflow"; }
+        $if (n == 6) { name <- "mvc_window_underflow"; }
+        chip_sparc_slot(cx, b, name);
+        n <- n + 1;
+    }
+    chip_section(cx, b, ".mvc.init", ",\"ax\",%progbits");
+    chip_entry_label(cx, b, "mvc_reset");
+    # PSR: supervisor, previous supervisor, interrupt level 15, window 0, traps off; then one invalid window, the trap base and traps on
+    chip_line(cx, b, "    wr %g0, 0xfc0, %psr");
+    chip_sparc_wait(cx, b);
+    chip_line(cx, b, "    wr %g0, 2, %wim");
+    chip_line(cx, b, "    sethi %hi(mvc_vectors), %g1\n    wr %g1, 0, %tbr");
+    chip_sparc_wait(cx, b);
+    $if (indexed) {
+        # LEON: the number of the processor in the top bits of %asr17
+        chip_line(cx, b, "    rd %asr17, %g1\n    srl %g1, 28, %g1\n    cmp %g1, 0\n    be 1f\n    nop\n    sethi %hi(mvc_further_processor), %g1\n    jmp %g1 + %lo(mvc_further_processor)\n    nop\n1:");
+    }
+    chip_line(cx, b, "    sethi %hi(__mvc_stack_top - 96), %g1\n    or %g1, %lo(__mvc_stack_top - 96), %g1\n    and %g1, -8, %sp\n    mov %g0, %fp");
+    chip_line(cx, b, "    wr %g0, 0xfe0, %psr");
+    chip_sparc_wait(cx, b);
+    $if (chip_copies(cx)) {
+        chip_line(cx, b, "    set __mvc_data_start, %o0\n    set __mvc_data_end, %o1\n    set __mvc_data_load, %o2\n    ba 3f\n    nop");
+        chip_line(cx, b, "2:\n    ld [%o2], %o3\n    st %o3, [%o0]\n    add %o2, 4, %o2\n    add %o0, 4, %o0\n3:\n    cmp %o0, %o1\n    blu 2b\n    nop");
+    }
+    chip_line(cx, b, "    set __mvc_bss_start, %o0\n    set __mvc_bss_end, %o1\n    ba 5f\n    nop");
+    chip_line(cx, b, "4:\n    st %g0, [%o0]\n    add %o0, 4, %o0\n5:\n    cmp %o0, %o1\n    blu 4b\n    nop");
+    chip_core_register(cx, b);
+    chip_line(cx, b, "    call main\n    nop\n    wr %g0, 0xfc0, %psr");
+    chip_sparc_wait(cx, b);
+    chip_line(cx, b, "6:\n    ba 6b\n    nop");
+    chip_sparc_windows(cx, b, windows);
+    chip_entry_label(cx, b, "mvc_default_vector");
+    $if (bare_on(cx)) {
+        # a fault inside the report ends here instead of reporting for ever. Then: no invalid window while the stack is set, one invalid
+        # window above the current one, traps on, and report(8, no file, the trapped instruction)
+        chip_line(cx, b, "    sethi %hi(mvc_bare_reporting), %l4\n    ldub [%l4 + %lo(mvc_bare_reporting)], %l4\n    cmp %l4, 0\n    bne 8f\n    nop");
+        chip_line(cx, b, "    wr %g0, 0, %wim");
+        chip_sparc_wait(cx, b);
+        chip_line(cx, b, "    sethi %hi(__mvc_stack_top - 96), %g1\n    or %g1, %lo(__mvc_stack_top - 96), %g1\n    and %g1, -8, %sp");
+        chip_line(cx, b, "    rd %psr, %l3\n    and %l3, 31, %l4\n    add %l4, 1, %l4");
+        chip_with(cx, b, "    cmp %l4, ", windows, "");
+        chip_line(cx, b, "    bne 7f\n    nop\n    mov %g0, %l4\n7:\n    mov 1, %l5\n    sll %l5, %l4, %l5\n    wr %l5, 0, %wim");
+        chip_line(cx, b, "    or %l3, 0xfe0, %l3\n    wr %l3, 0, %psr");
+        chip_sparc_wait(cx, b);
+        chip_line(cx, b, "    mov 8, %o0\n    mov %g0, %o1\n    call mvc_bare_report\n    mov %l1, %o2");
+    }
+    chip_line(cx, b, "8:\n    ba 8b\n    nop");
+    $if (indexed && !chip_defines(cx, "mvc_further_processor")) {
+        chip_line(cx, b, "    .weak mvc_further_processor\n    .set mvc_further_processor, mvc_processor_waits");
+        chip_entry_label(cx, b, "mvc_processor_waits");
+        chip_line(cx, b, "9:\n    ba 9b\n    nop");
+    }
+    $if (indexed && chip_defines(cx, "mvc_further_processor")) { chip_line(cx, b, "    .globl mvc_further_processor"); }
+    n <- 1;
+    $while (n < 256) {
+        $if (n != 5 && n != 6) { chip_handler(cx, b, chip_number_name(cx, "mvc_trap_", n)); }
+        n <- n + 1;
+    }
+}
