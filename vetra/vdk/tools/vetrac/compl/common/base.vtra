@@ -204,6 +204,8 @@ $const: int64 P_LTY <- 992;
 $const: int64 P_LSLOT <- 1000;
 $const: int64 P_SRET <- 1008;
 $const: int64 TRAP_BOUNDS <- 5;
+# a store past the reach rung the object's dynamic level grants (inheritance-and-composition.md 4.1, the runtime half of ERR_OOP_024)
+$const: int64 TRAP_REACH <- 6;
 $const: int64 P_IMPL <- 1016;
 $const: int64 P_MANGLED_LEN <- 1024;
 $const: int64 P_ORG <- 3000;
@@ -268,6 +270,10 @@ $const: int64 F_STATS <- 32;
 $const: int64 F_SEED <- 64;
 $const: int64 F_POISON <- 512;
 $const: int64 F_NOPRIV <- 1024;
+# --warn=no-inherit: the inherit_* lints are off (they are on otherwise)
+$const: int64 F_NOINHLINT <- 2048;
+# @unchecked_reach / $unsafe: the runtime reach guard is not emitted
+$const: int64 F_NOREACH <- 4096;
 $const: int64 P_SEEN_DECL <- 1912;
 $const: int64 P_LAMBDA <- 1920;
 $const: int64 Y_LOC_BASE <- 1928;
@@ -286,6 +292,127 @@ $const: int64 E_INTERNAL_MEMBER <- 810;
 $const: int64 E_NOT_INHERITED <- 809;
 # the inheritance blocks of classes: a table with a record, or 0, for each type
 $const: int64 C_IHT <- 4024;
+# the class metadata side table (docs/conventions/inheritance-and-composition.md): one pointer per type id to a 128-byte record with the
+# modifiers of the class, its $idep budget/ceiling/mode, its $permits list, and the per-member inheritance descriptor rows of both blocks.
+# A side table so that the 192-byte type record and the 48-byte field entry stay untouched.
+$const: int64 C_CLMETA <- 4808;
+# the modifiers read in front of "$cls", kept until the class is declared, and the ones read in front of a member of a class body
+$const: int64 C_CLMODS <- 4816;
+$const: int64 C_CLMMODS <- 4824;
+# the name of the signature just read, before the member mangling, so that the member tables can be keyed by the written name;
+# and the marker of a bodyless method of a class or an $impl, whose synthesized body traps (ERR_OOP_030)
+$const: int64 C_SIGNAME <- 4832;
+$const: int64 C_SIGNAMELEN <- 4840;
+$const: int64 C_TRAPBODY <- 4848;
+# the member modifiers read in front of the member being parsed (0 when the member states none)
+$const: int64 C_MEMBERMODS <- 4856;
+# the $reach rung in force for the field a member access just resolved to (-1 when the access is not a restricted inherited attribute),
+# and the class that declares it; set_at_address copies them into C_PLREACH/C_PLHOME, the reach of the place being built, so that a
+# store is judged by the rung in force where the store is written and not by whatever the right-hand side read (ERR_OOP_024)
+$const: int64 C_MREACH <- 4864;
+$const: int64 C_MHOME <- 4872;
+$const: int64 C_PLREACH <- 4880;
+$const: int64 C_PLHOME <- 4888;
+# the runtime reach guard of a store: the deepest relative level the write is still legal at (-1: no guard), and the offset of the field
+# in the object, so that the object base is "field address - offset" and its method table word -1 gives the level of the object at run time
+$const: int64 C_RGALLOW <- 4896;
+$const: int64 C_RGOFF <- 4904;
+$const: int64 C_PLALLOW <- 4912;
+$const: int64 C_PLOFF <- 4920;
+# the composed values of a type ("$compose: [HeaderInfo, PayloadData]"), a side table keyed by type id: one pointer per type to a record
+# holding the entries that name the embedded struct, the attribute name it took, its offset in the outer value and its field index
+$const: int64 C_COMPOSE <- 4928;
+# the forwarding methods a class states explicitly ("$delegate: http_transport -> $mtd: "get", "post""): a side table keyed by type id, one
+# pointer per type to a record of entries; one entry (DG_ENT bytes) is 0 the composed member name, 8 its length, 16 the method name,
+# 24 its length. Delegation is the explicit form of the promotion of 5.1 rule 3: the same static-dispatched forward to
+# "$cslf.<member>.<name>", listed instead of implied
+$const: int64 C_DELEGATE <- 4936;
+# a "$comptime" function was just marked (C_CTFNEXT) and the body now being compiled belongs to one (C_CTBODY): the reflection intrinsics
+# of oop-and-meta-programming.md 12.1 are read there and in constants, and nowhere else (ERR_OOP_009)
+$const: int64 C_CTFNEXT <- 4944;
+$const: int64 C_CTBODY <- 4952;
+# the vtable a class gets, recorded when it is built so that the CLAS section can name its slots after the function table is cleared:
+# a side table keyed by type id, one pointer per type to a record of 0 the slot count (or -1 for no vtable), 8 the slot names (ptr, len
+# pairs) and 16 the function ids of the slots (-1 when the slot has no body)
+$const: int64 C_VTSLOTS <- 4960;
+# the core type table index a declared class or composed struct took in pass 1 of the section build, keyed by type id (+1, 0 absent).
+# A class entry carries its identity in the table (VBF 4.1 NOMINAL) but a plain struct merges structurally and keeps identity 0, so the
+# CLAS rows cannot find a composed type by identity: they read the index the declaration was interned at
+$const: int64 C_CLTAB <- 4968;
+# the front end pending marks of "@repr(soa)" (struct,classes-and-functions.md 2.4) and of a class the "$idep:mode <- \"flatten\"" turned
+# into a composition (inheritance-and-composition.md 7): the attribute is read before the declaration, and the class boundary is known only
+# when the parent's level and budget are (compile_struct). A byte per type id, 1 when the mark is on
+$const: int64 C_SOAPEND <- 4976;
+$const: int64 C_SOATY <- 4984;
+$const: int64 C_FLATTY <- 4992;
+# the flatten boundary of a flattened class, kept per type id (+1, 0 not flattened): the absolute level at which the hierarchy was cut, so
+# the inherit_impact report can name it after the record is complete (inheritance-and-composition.md 7.3)
+$const: int64 C_FLTLV <- 5000;
+# the gather of "a[i]" over an "@repr(soa)" array: the base of the array, the row index, the row count and the struct, so the store into that
+# value scatters back instead of writing the temporary (inheritance-and-composition.md 8.3). 0 in C_SOASRC when the value is not a gathered row
+$const: int64 C_SOASRC <- 5008;
+$const: int64 C_SOAIDX <- 5016;
+$const: int64 C_SOAROWS <- 5024;
+$const: int64 C_SOAPTY <- 5032;
+$const: int64 C_SOAVAL <- 5040;
+$const: int64 FLT_NONE <- 0;
+# the class was flattened: it is a composition of the parent it used to extend (inheritance-and-composition.md 7.1)
+$const: int64 FLT_PREFIX <- 1;
+$const: int64 DG_REC <- 24;
+$const: int64 DG_ENT <- 32;
+$const: int64 DG_CAP <- 64;
+$const: int64 CLM_BYTES <- 128;
+# the class record: 0 flags (1 $abstract, 2 $sealed, 4 $final, 8 $idep:unbounded, 16 $permits stated), 8 budget + 1 (0 unstated),
+# 16 mode (0 refuse, 1 seal, 2 flatten), 24 ceiling + 1 (0 unstated), 32 permits table, 40 number of permits,
+# 48 the "$pcls" descriptor rows, 56 their count, 64 their default row index (-1 none),
+# 72 the "$chcls" rows, 80 their count, 88 their default row index (-1 none), 96 the level (+1, 0 not computed), 104 the block being parsed,
+# 112 the flag rows of the members the class declares itself, 120 their count
+$const: int64 CLF_ABSTRACT <- 1;
+$const: int64 CLF_SEALED <- 2;
+$const: int64 CLF_FINAL <- 4;
+$const: int64 CLF_UNBOUNDED <- 8;
+$const: int64 CLF_PERMITS <- 16;
+# the member descriptor row of a class (80 bytes)
+$const: int64 MD_NAME <- 0;
+$const: int64 MD_LEN <- 8;
+$const: int64 MD_KIND <- 16;
+$const: int64 MD_DEPTH <- 24;
+$const: int64 MD_DEGRADE <- 32;
+$const: int64 MD_REACH <- 40;
+$const: int64 MD_STATE <- 48;
+$const: int64 MD_SHARE <- 56;
+$const: int64 MD_DISPATCH <- 64;
+$const: int64 MD_FLAGS <- 72;
+$const: int64 MD_BYTES <- 80;
+# "$depth <- $all" in a descriptor row: the ladder reaches to the hierarchy budget
+$const: int64 MD_ALL <- 8;
+# member roles and parameter values: -1 in a row means "not stated"
+$const: int64 MDK_MTD <- 1;
+$const: int64 MDK_ATTR <- 2;
+$const: int64 MDG_DROP <- 0;
+$const: int64 MDG_SEAL <- 1;
+$const: int64 MDG_CONST <- 2;
+$const: int64 MDG_FLATTEN <- 3;
+$const: int64 MDR_NONE <- 0;
+$const: int64 MDR_INIT <- 1;
+$const: int64 MDR_R <- 2;
+$const: int64 MDR_RW <- 3;
+$const: int64 MDS_RO <- 0;
+$const: int64 MDS_FROZEN <- 1;
+$const: int64 MDS_OWN <- 2;
+$const: int64 MDS_VCELL <- 3;
+$const: int64 MDH_COPY <- 0;
+$const: int64 MDH_REF <- 1;
+$const: int64 MDI_STATIC <- 0;
+$const: int64 MDI_VIRTUAL <- 1;
+$const: int64 MDI_DYN <- 2;
+$const: int64 MDF_ABSTRACT <- 1;
+$const: int64 MDF_FINAL <- 2;
+$const: int64 MDF_PUB <- 4;
+$const: int64 MDF_VIRTUAL <- 8;
+# the hierarchy ladder: the default budget and its hard ceiling (Section 3.1)
+$const: int64 INH_BUDGET_DEFAULT <- 7;
+$const: int64 INH_LADDER <- 8;
 # the member that follows is reached through "$cslf" itself
 $const: int64 C_ONSELF <- 3944;
 # the global being declared is a static attribute of this class: its name is "Class::name"
@@ -389,6 +516,11 @@ $const: int64 C_FNIDX <- 3720;
 $const: int64 C_COMPLIB <- 3696;
 # the next postfix expression leaves a "?" to its caller (the operand of $await)
 $const: int64 C_NOTRY <- 3688;
+# GPU PTX target options (--gpu-arch, --gpu-baseline, --gpu-cubin-dir)
+$const: int64 C_GPU_ARCH <- 4200;
+$const: int64 C_GPU_BASELINE <- 4208;
+$const: int64 C_GPU_CUBIN <- 4216;
+$const: int64 C_GPU_HSACO <- 4224;
 # bare metal bypass tag (E1-2400..E1-2425) and the sync tags that share its recognition (E1-2440.., not generated yet)
 $const: int64 E_BARE_TAG_MALFORMED <- 12400;
 $const: int64 E_BARE_TAG_LOOKALIKE <- 12401;
@@ -457,6 +589,30 @@ $const: int64 E_TOO_MANY_LOCALS <- 11214;
 $const: int64 E_RECURSIVE_TYPE <- 11215;
 $const: int64 E_STRUCT_VALUE <- 11216;
 $const: int64 E_TRAIT_MISSING <- 11217;
+# the inheritance descriptors (docs/conventions/inheritance-and-composition.md Section 9): ERR_OOP_022..ERR_OOP_030
+$const: int64 E_INH_WIDEN <- 11218;
+$const: int64 E_INH_DROPPED <- 11219;
+$const: int64 E_INH_REACH <- 11220;
+$const: int64 E_INH_SEALED <- 11221;
+$const: int64 E_INH_BUDGET <- 11222;
+$const: int64 E_INH_FLATTEN <- 11223;
+$const: int64 E_INH_STATE <- 11224;
+$const: int64 E_INH_DESCRIPTOR <- 11225;
+$const: int64 E_INH_ABSTRACT <- 11226;
+# $fields_of/$methods_of/$variants_of/$traits_of/$lv_of/$depth_of/$reaches outside a $comptime context (ERR_OOP_009)
+$const: int64 E_OOP_REFLECT <- 11227;
+# the inherit_* lints (warnings; on unless --warn=no-inherit)
+$const: int64 E_INH_LINT_DEPTH <- 12477;
+$const: int64 E_INH_LINT_MUTABLE <- 12478;
+$const: int64 E_INH_LINT_PREMATURE <- 12479;
+$const: int64 E_INH_LINT_COMPOSE <- 12480;
+$const: int64 E_INH_LINT_DEVIRT <- 12481;
+$const: int64 E_INH_LINT_IMPACT <- 12482;
+# inherit_depth at error level: a hierarchy that states "$idep:unbounded" is reported on every build and is never a warning
+# (inheritance-and-composition.md 3.5 and 11.4)
+$const: int64 E_INH_LINT_UNBOUNDED <- 12483;
+# the flatten report of inheritance-and-composition.md 7.3: a note on every build for each class the transform demoted to composition
+$const: int64 E_INH_LINT_FLATTEN <- 12484;
 $const: int64 E_VBF_FORMAT <- 11310;
 $const: int64 E_VBF_HASH <- 11311;
 $const: int64 E_VBF_LIMIT <- 11312;
@@ -527,6 +683,24 @@ $fn: diag_text(int64 code) -> ptr {
         11215 => { $ret "a type cannot contain itself"; }
         11216 => { $ret "structs are not copied by value"; }
         11217 => { $ret "the impl does not provide a method the trait requires"; }
+        11218 => { $ret "this inheritance descriptor widens what the parent granted: a child may lower $depth, strengthen $degrade, lower $reach or lower the budget, never the reverse (ERR_OOP_022)"; }
+        11219 => { $ret "this member is past its drop boundary and is not part of the access surface here (ERR_OOP_023)"; }
+        11220 => { $ret "this attribute is reached through a $reach rung that does not grant a write (ERR_OOP_024)"; }
+        11221 => { $ret "this member is sealed (or const) at this level: it cannot be overridden (ERR_OOP_025)"; }
+        11222 => { $ret "this class is past the hierarchy budget ($idep:set / $idep:max) or past a refuse/seal boundary (ERR_OOP_026)"; }
+        11223 => { $ret "flatten is not possible here: the hierarchy is observed through $ins, dyn, a sealed family or a generic $cls (ERR_OOP_027)"; }
+        11224 => { $ret "this $state / $share / $reach combination contradicts itself (ERR_OOP_028)"; }
+        11225 => { $ret "inheritance descriptor error: unknown member, a parameter applied to the wrong kind, or $iht/$idep outside \"if $pcls\" / \"if $chcls\" (ERR_OOP_029)"; }
+        11226 => { $ret "an abstract method was called: the class that declares it gives no body, and no concrete class overrides it (ERR_OOP_030)"; }
+        11227 => { $ret "this reflection intrinsic reads the class tables at compile time only: call it from \"$comptime\" or a constant (ERR_OOP_009)"; }
+        12477 => { $ret "inherit_depth: this class sits at level 4 or deeper in its hierarchy, or declares an unbounded one; prefer $compose plus free functions"; }
+        12478 => { $ret "inherit_mutable_attr: this inherited mutable attribute declares neither $state nor $share, so who may write it is unstated"; }
+        12479 => { $ret "inherit_premature_abstract: this abstract method has fewer than two concrete implementors and no \"$sealed ... $permits\" list"; }
+        12480 => { $ret "inherit_prefer_composition: this parent contributes no state and only static members, so it is a trait, not a class"; }
+        12481 => { $ret "inherit_devirtualizable: this $dispatch <- \"virtual\" member has no override in the closed hierarchy, so the slot is dead"; }
+        12482 => { $ret "inherit_impact: this base-class edit changes the effective reach or capability of the members listed above"; }
+        12483 => { $ret "inherit_depth: this hierarchy states $idep:unbounded, so every descendant may reach every member, and no $idep:max applies"; }
+        12484 => { $ret "inherit_flatten: this class was demoted to composition by $idep:mode \"flatten\" (a migration state, not a target layout)"; }
         11340 => { $ret "borrow conflict"; }
         11334 => { $ret "privilege violation: $phys access needs a supervisor or ring0 module and a justification"; }
         11335 => { $ret "privilege violation: raw memory access in a privileged module (use $vmem handles or a $phys intrinsic)"; }
@@ -643,20 +817,39 @@ $fn: diag_emit(ptr cx, int64 code, int64 off, ptr detail) -> void {
     }
     # --privilege=off (loaders and tests): the privilege lattice diagnostics are warnings
     $var: int64 is_warn <- 0;
+    $var: int64 is_note <- 0;
     $if ((rd(cx, C_FLAGS) & F_NOPRIV) != 0 && code >= 11330 && code <= 11332) { is_warn <- 1; }
     $if (code == E_SYNC_MARK_NATIVE || code == E_HINT_UNUSED) { is_warn <- 1; }
-    $if (is_warn == 0) { wr(cx, C_ERRORS, rd(cx, C_ERRORS) + 1); }
+    # the inheritance lints: on unless --warn=no-inherit, and never counted as errors. inherit_depth and inherit_mutable_attr and
+    # inherit_premature_abstract and inherit_prefer_composition are warnings; inherit_devirtualizable and inherit_impact are notes
+    # (inheritance-and-composition.md 9), so they inform the build without asking for a change
+    $if (code >= E_INH_LINT_DEPTH && code <= E_INH_LINT_FLATTEN) {
+        $if (code == E_INH_LINT_DEVIRT || code == E_INH_LINT_IMPACT || code == E_INH_LINT_FLATTEN) { is_note <- 1; } $else { is_warn <- 1; }
+    }
+    $if (is_warn == 0 && is_note == 0) { wr(cx, C_ERRORS, rd(cx, C_ERRORS) + 1); }
     $var: ptr f <- rd(cx, C_FILE) as ptr;
     $if (f as int64 != 0) { out_str(2, f); }
     out_str(2, ":");
     out_dec(cx, 2, diag_line(cx, off)); out_str(2, ":"); out_dec(cx, 2, diag_col(cx, off));
-    $if (is_warn == 1) { out_str(2, ": warning[E"); } $else { out_str(2, ": error[E"); }
+    $if (is_note == 1) { out_str(2, ": note[E"); }
+    $else $if (is_warn == 1) { out_str(2, ": warning[E"); } $else { out_str(2, ": error[E"); }
     out_dec(cx, 2, code); out_str(2, "]: ");
     out_str(2, diag_text(code));
     $if (detail as int64 != 0) { out_str(2, " ("); out_str(2, detail); out_str(2, ")"); }
     $if (derived == 1) { out_str(2, ": in the impl generated by this derive; every field type needs the operator"); }
     out_str(2, "\n");
     $if (rd(cx, C_ERRORS) >= 100) { out_str(2, "compl: too many errors, stopping\n"); $sys_exit(1); }
+}
+
+# a lint: a warning that --warn=no-inherit turns off (the inherit_* family)
+$fn: lint_emit(ptr cx, int64 code, int64 off, ptr detail) -> void {
+    $if ((rd(cx, C_FLAGS) & F_NOINHLINT) != 0) { $ret; }
+    diag_emit(cx, code, off, detail);
+}
+# inherit_depth at error level: "$idep:unbounded" is loud on every build and is not turned off by --warn=no-inherit
+# (inheritance-and-composition.md 3.5)
+$fn: lint_loud(ptr cx, int64 code, int64 off, ptr detail) -> void {
+    diag_emit(cx, code, off, detail);
 }
 
 # ============================================================================

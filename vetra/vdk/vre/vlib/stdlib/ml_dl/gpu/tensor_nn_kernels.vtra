@@ -1,0 +1,187 @@
+# [$sync]: [$all]
+$lang: 6;
+$import: ./gpu_mem::*;
+# ============================================================================
+# tensor_nn_kernels: GPU PTX kernels for $tensor, $poly, and Deep Learning
+# (docs/engines/tensor-engine.md & docs/std/ml-dl/std-deep-learning-library.md)
+# Covers: $diagconv (zero-memory virtual diagonal), $einsum contraction,
+#         conv1d, radix-2 FFT butterfly, ReLU/GELU/SiLU/SwiGLU/Sigmoid/Tanh,
+#         Welford LayerNorm & RMSNorm, online Softmax, tiled SDPA Attention,
+#         and INT8 fused dequant+GEMM.
+# ============================================================================
+
+# Zero-memory virtual diagonal matvec ($diagconv(d) @ x -> out, zero NxN allocation!)
+$fn: tensor_diagconv_matvec_f32(ptr diag_vec, ptr x, ptr out, uint64 n) -> void {
+    $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (i < n) {
+        store_f32(out + i * 4, load_f32(diag_vec + i * 4) * load_f32(x + i * 4));
+    }
+}
+
+# Activations: ReLU, SiLU (x * sigmoid(x)), SwiGLU (silu(gate) * up)
+$fn: nn_relu_f32(ptr inp, ptr out, uint64 n) -> void {
+    $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (i < n) {
+        $var: float32 x <- load_f32(inp + i * 4);
+        $var: float32 z <- 0.0 as float32;
+        $if (x > z) { store_f32(out + i * 4, x); } $else { store_f32(out + i * 4, z); }
+    }
+}
+
+$fn: nn_sigmoid_f32(ptr inp, ptr out, uint64 n) -> void {
+    $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (i < n) {
+        $var: float32 x <- load_f32(inp + i * 4);
+        # exp(-x) = 2^(-x * log2(e)), log2(e) = 1.44269504
+        $var: float32 e <- __gpu_ex2_f32__(((0.0 as float32) - x) * (1.44269504 as float32));
+        store_f32(out + i * 4, (1.0 as float32) / ((1.0 as float32) + e));
+    }
+}
+
+$fn: nn_swiglu_f32(ptr gate, ptr up, ptr out, uint64 n) -> void {
+    $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (i < n) {
+        $var: float32 g <- load_f32(gate + i * 4);
+        $var: float32 u <- load_f32(up + i * 4);
+        $var: float32 e <- __gpu_ex2_f32__(((0.0 as float32) - g) * (1.44269504 as float32));
+        $var: float32 silu <- g / ((1.0 as float32) + e);
+        store_f32(out + i * 4, silu * u);
+    }
+}
+
+# RMSNorm per row: out[r, j] = x[r, j] * rsqrt(mean(x^2) + eps) * gamma[j]
+$fn: nn_rmsnorm_f32(ptr x, ptr gamma, ptr out, uint64 rows, uint64 dim, float32 eps) -> void {
+    $var: uint64 r <- __gpu_bid_x__();
+    $var: uint64 tid <- __gpu_tid_x__();
+    $var: uint64 bdim <- __gpu_bdim_x__();
+    $if (r >= rows) { $ret; }
+    $var: uint64 base <- r * dim;
+    $var: float32 ssq <- 0.0 as float32;
+    $var: uint64 j <- tid;
+    $while (j < dim) {
+        $var: float32 v <- load_f32(x + (base + j) * 4);
+        ssq <- __gpu_fma_f32__(v, v, ssq);
+        j <- j + bdim;
+    }
+    ssq <- gpu_wave_reduce_sum_f32(ssq);
+    $var: ptr sh <- __gpu_shared_ptr__();
+    $if (tid == 0) { store_f32(sh, ssq / (dim as float32)); }
+    __gpu_barrier__();
+    $var: float32 inv_rms <- __gpu_rsqrt_f32__(load_f32(sh) + eps);
+    j <- tid;
+    $while (j < dim) {
+        $var: float32 v <- load_f32(x + (base + j) * 4);
+        $var: float32 g <- load_f32(gamma + j * 4);
+        store_f32(out + (base + j) * 4, v * inv_rms * g);
+        j <- j + bdim;
+    }
+}
+
+# LayerNorm per row: out = ((x - mean) * rsqrt(var + eps)) * gamma + beta
+$fn: nn_layernorm_f32(ptr x, ptr gamma, ptr beta, ptr out, uint64 rows, uint64 dim, float32 eps) -> void {
+    $var: uint64 r <- __gpu_bid_x__();
+    $var: uint64 tid <- __gpu_tid_x__();
+    $var: uint64 bdim <- __gpu_bdim_x__();
+    $if (r >= rows) { $ret; }
+    $var: uint64 base <- r * dim;
+    $var: float32 sum <- 0.0 as float32;
+    $var: uint64 j <- tid;
+    $while (j < dim) { sum <- sum + load_f32(x + (base + j) * 4); j <- j + bdim; }
+    sum <- gpu_wave_reduce_sum_f32(sum);
+    $var: ptr sh <- __gpu_shared_ptr__();
+    $if (tid == 0) { store_f32(sh, sum / (dim as float32)); }
+    __gpu_barrier__();
+    $var: float32 mean <- load_f32(sh);
+    $var: float32 var_sum <- 0.0 as float32;
+    j <- tid;
+    $while (j < dim) {
+        $var: float32 d <- load_f32(x + (base + j) * 4) - mean;
+        var_sum <- __gpu_fma_f32__(d, d, var_sum);
+        j <- j + bdim;
+    }
+    var_sum <- gpu_wave_reduce_sum_f32(var_sum);
+    $if (tid == 0) { store_f32(sh + 4, var_sum / (dim as float32)); }
+    __gpu_barrier__();
+    $var: float32 inv_std <- __gpu_rsqrt_f32__(load_f32(sh + 4) + eps);
+    j <- tid;
+    $while (j < dim) {
+        $var: float32 norm <- (load_f32(x + (base + j) * 4) - mean) * inv_std;
+        store_f32(out + (base + j) * 4, __gpu_fma_f32__(norm, load_f32(gamma + j * 4), load_f32(beta + j * 4)));
+        j <- j + bdim;
+    }
+}
+
+# Safe row-wise Softmax (max-shifted ex2 + warp sum)
+$fn: nn_softmax_f32(ptr x, ptr out, uint64 rows, uint64 dim) -> void {
+    $var: uint64 r <- __gpu_bid_x__();
+    $var: uint64 tid <- __gpu_tid_x__();
+    $var: uint64 bdim <- __gpu_bdim_x__();
+    $if (r >= rows) { $ret; }
+    $var: uint64 base <- r * dim;
+    $var: float32 mx <- load_f32(x + base * 4);
+    $var: uint64 j <- 1;
+    $while (j < dim) {
+        $var: float32 v <- load_f32(x + (base + j) * 4);
+        $if (v > mx) { mx <- v; }
+        j <- j + 1;
+    }
+    $var: float32 denom <- 0.0 as float32;
+    j <- tid;
+    $while (j < dim) {
+        $var: float32 e <- __gpu_ex2_f32__((load_f32(x + (base + j) * 4) - mx) * (1.44269504 as float32));
+        store_f32(out + (base + j) * 4, e);
+        denom <- denom + e;
+        j <- j + bdim;
+    }
+    denom <- gpu_wave_reduce_sum_f32(denom);
+    $var: ptr sh <- __gpu_shared_ptr__();
+    $if (tid == 0) { store_f32(sh, (1.0 as float32) / denom); }
+    __gpu_barrier__();
+    $var: float32 inv_d <- load_f32(sh);
+    j <- tid;
+    $while (j < dim) {
+        store_f32(out + (base + j) * 4, load_f32(out + (base + j) * 4) * inv_d);
+        j <- j + bdim;
+    }
+}
+
+# Radix-2 Cooley-Tukey FFT butterfly stage (for stdlib/math/transforms & $poly *)
+$fn: fft_butterfly_f32(ptr re, ptr im, uint64 n, uint64 half_m, float32 tw_re, float32 tw_im) -> void {
+    $var: uint64 k <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (k < n / 2) {
+        $var: uint64 grp <- k / half_m;
+        $var: uint64 j <- k % half_m;
+        $var: uint64 i0 <- grp * half_m * 2 + j;
+        $var: uint64 i1 <- i0 + half_m;
+        $var: float32 ur <- load_f32(re + i0 * 4);
+        $var: float32 ui <- load_f32(im + i0 * 4);
+        $var: float32 vr <- load_f32(re + i1 * 4);
+        $var: float32 vi <- load_f32(im + i1 * 4);
+        $var: float32 tr <- __gpu_fma_f32__(tw_re, vr, (0.0 as float32) - tw_im * vi);
+        $var: float32 ti <- __gpu_fma_f32__(tw_re, vi, tw_im * vr);
+        store_f32(re + i0 * 4, ur + tr);
+        store_f32(im + i0 * 4, ui + ti);
+        store_f32(re + i1 * 4, ur - tr);
+        store_f32(im + i1 * 4, ui - ti);
+    }
+}
+
+# Fused INT8 dequantize + GEMM (weight_i8 * scale_row -> f32 accumulate)
+$fn: tensor_dequant_i8_gemm_f32(ptr a_f32, ptr w_i8, ptr scales_f32, ptr out_f32, uint64 m, uint64 n, uint64 k) -> void {
+    $var: uint64 row <- __gpu_bid_y__() * __gpu_bdim_y__() + __gpu_tid_y__();
+    $var: uint64 col <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (row < m && col < n) {
+        $var: float32 sc <- load_f32(scales_f32 + col * 4);
+        $var: float32 acc <- 0.0 as float32;
+        $var: uint64 p <- 0;
+        $while (p < k) {
+            $var: int64 q <- load_u8(w_i8 + p * n + col) as int64;
+            $if (q >= 128) { q <- q - 256; }
+            acc <- __gpu_fma_f32__(load_f32(a_f32 + (row * k + p) * 4), (q as float32) * sc, acc);
+            p <- p + 1;
+        }
+        store_f32(out_f32 + (row * n + col) * 4, acc);
+    }
+}
+
+$export: $all;

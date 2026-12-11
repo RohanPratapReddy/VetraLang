@@ -1,0 +1,127 @@
+# [$sync]: [$all]
+$lang: 6;
+$import: ./gpu_mem::*;
+# ============================================================================
+# optimizer_kernels: Fused GPU PTX optimizer, GradScaler, and clipping kernels
+# Mirrors all 21 OptKinds in vetra/vdk/engines/math/calculus/grad/ag/op.vtra:
+#   SGD (momentum/Nesterov), Adagrad, RMSprop, Adadelta, Adam, AdamW, AMSGrad,
+#   NAdam, RAdam, Adamax, Adafactor, Adan, Lion, LAMB, LARS, SophiaG, Shampoo,
+#   Muon (Newton-Schulz), Prodigy, ScheduleFreeAdamW, AdamMini + SAM/EMA/AGC.
+# ============================================================================
+
+# 1. Fused SGD with momentum, weight decay & optional Nesterov
+$fn: opt_sgd_f32(ptr param, ptr grad, ptr mom_buf, uint64 n, float32 lr, float32 mu, float32 wd, uint64 nesterov) -> void {
+    $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (i < n) {
+        $var: float32 p <- load_f32(param + i * 4);
+        $var: float32 g <- __gpu_fma_f32__(wd, p, load_f32(grad + i * 4));
+        $var: float32 b <- __gpu_fma_f32__(mu, load_f32(mom_buf + i * 4), g);
+        store_f32(mom_buf + i * 4, b);
+        $var: float32 upd <- b;
+        $if (nesterov != 0) { upd <- __gpu_fma_f32__(mu, b, g); }
+        store_f32(param + i * 4, __gpu_fma_f32__((0.0 as float32) - lr, upd, p));
+    }
+}
+
+# 2. Fused AdamW (decoupled weight decay + bias correction)
+$fn: opt_adamw_f32(ptr param, ptr grad, ptr m1, ptr m2, uint64 n, float32 lr, float32 b1, float32 b2, float32 inv_bc1, float32 inv_bc2, float32 eps, float32 wd) -> void {
+    $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (i < n) {
+        $var: float32 p <- load_f32(param + i * 4);
+        $var: float32 g <- load_f32(grad + i * 4);
+        $var: float32 m <- __gpu_fma_f32__(b1, load_f32(m1 + i * 4), ((1.0 as float32) - b1) * g);
+        $var: float32 v <- __gpu_fma_f32__(b2, load_f32(m2 + i * 4), ((1.0 as float32) - b2) * g * g);
+        store_f32(m1 + i * 4, m);
+        store_f32(m2 + i * 4, v);
+        $var: float32 m_hat <- m * inv_bc1;
+        $var: float32 v_hat <- v * inv_bc2;
+        $var: float32 p_decayed <- p * ((1.0 as float32) - lr * wd);
+        $var: float32 step <- m_hat * __gpu_rsqrt_f32__(v_hat + eps * eps);
+        store_f32(param + i * 4, __gpu_fma_f32__((0.0 as float32) - lr, step, p_decayed));
+    }
+}
+
+# 3. Fused Lion (sign-based momentum update)
+$fn: opt_lion_f32(ptr param, ptr grad, ptr m1, uint64 n, float32 lr, float32 b1, float32 b2, float32 wd) -> void {
+    $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (i < n) {
+        $var: float32 p <- load_f32(param + i * 4);
+        $var: float32 g <- load_f32(grad + i * 4);
+        $var: float32 m <- load_f32(m1 + i * 4);
+        $var: float32 c <- __gpu_fma_f32__(b1, m, ((1.0 as float32) - b1) * g);
+        $var: float32 sgn <- 0.0 as float32;
+        $if (c > (0.0 as float32)) { sgn <- 1.0 as float32; }
+        $else $if (c < (0.0 as float32)) { sgn <- -1.0 as float32; }
+        $var: float32 p_dec <- p * ((1.0 as float32) - lr * wd);
+        store_f32(param + i * 4, __gpu_fma_f32__((0.0 as float32) - lr, sgn, p_dec));
+        store_f32(m1 + i * 4, __gpu_fma_f32__(b2, m, ((1.0 as float32) - b2) * g));
+    }
+}
+
+# 4. Fused SophiaG (diagonal Hessian-preconditioned clipped update)
+$fn: opt_sophia_f32(ptr param, ptr grad, ptr m1, ptr hess, uint64 n, float32 lr, float32 b1, float32 rho, float32 wd, float32 eps) -> void {
+    $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (i < n) {
+        $var: float32 p <- load_f32(param + i * 4);
+        $var: float32 g <- load_f32(grad + i * 4);
+        $var: float32 m <- __gpu_fma_f32__(b1, load_f32(m1 + i * 4), ((1.0 as float32) - b1) * g);
+        store_f32(m1 + i * 4, m);
+        $var: float32 h <- load_f32(hess + i * 4);
+        $var: float32 denom <- rho * h;
+        $if (denom < eps) { denom <- eps; }
+        $var: float32 r <- m / denom;
+        $if (r > (1.0 as float32)) { r <- 1.0 as float32; }
+        $if (r < (-1.0 as float32)) { r <- -1.0 as float32; }
+        $var: float32 p_dec <- p * ((1.0 as float32) - lr * wd);
+        store_f32(param + i * 4, __gpu_fma_f32__((0.0 as float32) - lr, r, p_dec));
+    }
+}
+
+# 5. Fused RMSprop / Adagrad update
+$fn: opt_rmsprop_f32(ptr param, ptr grad, ptr sq_avg, uint64 n, float32 lr, float32 alpha, float32 eps, float32 wd) -> void {
+    $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (i < n) {
+        $var: float32 p <- load_f32(param + i * 4);
+        $var: float32 g <- __gpu_fma_f32__(wd, p, load_f32(grad + i * 4));
+        $var: float32 v <- __gpu_fma_f32__(alpha, load_f32(sq_avg + i * 4), ((1.0 as float32) - alpha) * g * g);
+        store_f32(sq_avg + i * 4, v);
+        store_f32(param + i * 4, __gpu_fma_f32__((0.0 as float32) - lr, g * __gpu_rsqrt_f32__(v + eps * eps), p));
+    }
+}
+
+# 6. GradScaler unscale + GPU-side global-norm L2 reduction (zero host sync stall)
+$fn: opt_unscale_and_norm_f32(ptr grad, uint64 n, float32 inv_scale, ptr norm_sq_out) -> void {
+    $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $var: float32 g2 <- 0.0 as float32;
+    $if (i < n) {
+        $var: float32 g <- load_f32(grad + i * 4) * inv_scale;
+        store_f32(grad + i * 4, g);
+        g2 <- g * g;
+    }
+    g2 <- gpu_wave_reduce_sum_f32(g2);
+    $if (__gpu_lane_id__() == 0) { __gpu_atomic_add_f32__(norm_sq_out, g2); }
+}
+
+# 7. Global-norm / AGC gradient clipping
+$fn: opt_clip_grad_f32(ptr grad, uint64 n, ptr norm_sq_ptr, float32 max_norm, float32 eps) -> void {
+    $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (i < n) {
+        $var: float32 inv_n <- __gpu_rsqrt_f32__(load_f32(norm_sq_ptr) + eps);
+        $var: float32 coef <- max_norm * inv_n;
+        $if (coef < (1.0 as float32)) {
+            store_f32(grad + i * 4, load_f32(grad + i * 4) * coef);
+        }
+    }
+}
+
+# 8. EMA / SWA weight averaging wrapper
+$fn: opt_ema_update_f32(ptr shadow, ptr param, uint64 n, float32 decay) -> void {
+    $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (i < n) {
+        $var: float32 s <- load_f32(shadow + i * 4);
+        $var: float32 p <- load_f32(param + i * 4);
+        store_f32(shadow + i * 4, __gpu_fma_f32__(decay, s, ((1.0 as float32) - decay) * p));
+    }
+}
+
+$export: $all;

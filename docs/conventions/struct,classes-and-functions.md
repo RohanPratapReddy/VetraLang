@@ -4,13 +4,14 @@
 - **Template spelling vs. typed spelling**: Sections 1-24 keep the original *declaration templates* (`{Name}` placeholders, untyped `out = ...`). The typed, fully specified forms are the ones in Sections 2.4-2.5, 3.4-3.6, 4.4, 5.4, 25-30 and the collections document ([`collections-and-data-structures.md`](collections-and-data-structures.md): `$own $list[int32] xs = $list:new();`, `$hash_table[K, V]`, `$queue[T]`). Both spellings denote the same types; the declarative container forms of Sections 8-18 are sugar over them (`$list: $name <- "items" <- [...]` is a named, module-scoped `$list[any]`; `$ht` = `$hash_table`, `$ll` = `$linked_list`, `$arr` = `Arr[T:N]`).
 - **Receivers (R3-1, owner decision)**: methods and functions declare **no receiver parameter**. Inside a class method the instance is reached through `$cslf` (class self) and inside a function-modification body the original function value through `$fslf`; see Section 4.5. `&self`, `&mut self`, `$self_ref`, `$self`, `$ins` (removed keyword, `E0815`) and bare `self` are not Vetra and never appear in a signature or body.
 - **Execution model**: every function-level construct is classified `COMPUTE`, `ASYNC` or `SYNC-GATE` in Section 3.5; nothing outside the minimal gates (top-half ISR ack, atomic `__pipeline__` slot commit, TLB/page-table commit, capability/ECC trap, constant-time zeroization, strict durability fence) is synchronous-blocking.
+- **Inheritance surface (new)**: Sections 4.1 and 4.1.1-4.1.3 give the member-level inheritance parameters (`$depth`, `$degrade`, `$reach`, `$state`, `$share`, `$dispatch`), the bounded level ladder (`$idep:set|max|mode|unbounded`) and the composition fallback. The definitive site, including the composition-first forms and the hierarchical diagnostics, is [`inheritance-and-composition.md`](inheritance-and-composition.md).
 
 | # | Section | # | Section |
 | :-: | :--- | :-: | :--- |
 | 1 | Namespace | 17 | Linked lists |
 | 2 | Struct (2.4 layout/ABI, 2.5 derives & methods) | 18 | Trees |
 | 3 | Functions (3.4 parameters, 3.5 exec classes, 3.6 calling convention) | 19 | State machines |
-| 4 | Classes (4.4 visibility matrix & lifecycle, 4.5 `$cslf` receiver) | 20 | Pipelines |
+| 4 | Classes (4.1 inheritance parameters, levels, degradation; 4.4 visibility matrix & lifecycle, 4.5 `$cslf` receiver) | 20 | Pipelines |
 | 5 | Enums (5.4 representation) | 21 | Conditional logic containers |
 | 6 | Constants | 22 | Logic containers |
 | 7 | Variables | 23 | Signal-processing pipelines |
@@ -254,6 +255,7 @@ field_types = out.$dtypes;
 - **Default layout (no `@repr`)**: fields keep declaration order for *source semantics* (positional construction, `$keys`, `$dtypes`, unpacking), but the compiler MAY reorder them in memory (descending alignment) to minimise padding. The layout is **not** a stable ABI; `size_of[S]()`, `align_of[S]()` and `offset_of(S, field)` are queryable at `$comptime`.
 - **`@repr(C)`**: declaration order, C struct padding rules of the active ABI (System V x86-64, Win64, AAPCS64); required for any struct that crosses an `$extern: "C"` boundary, is memory-mapped, or is part of an on-disk/on-wire format.
 - **`@repr(packed)`**: alignment capped at 1; taking `&field` of a misaligned field is rejected (`E2000`-range `MisalignedReference`); read/write by value is allowed and compiled as unaligned loads/stores (native on x86-64; `ldur`/`stur` on AArch64).
+- **`@repr(soa)`**: the split (structure-of-arrays) layout on a **`$struct` only**. The struct's own value is unchanged -- `size_of[S]()`, `align_of[S]()` and every `offset_of(S, field)` are the same as without the attribute -- and what changes is the layout of an **array** of it: `Arr[S:N]` is stored as one contiguous column per field, column `k` at `sum_{j < k} size_of(field_j) * N` with type `Arr[FieldType:N]`, so `a.x` is a zero-copy view over that column and `a.x[i]` addresses the field of row `i`. `size_of[Arr[S:N]]()` stays `N * size_of[S]()`. A row is not storage in the array, so `a[i]` **gathers** the columns at `i` into a fresh value of `S`, `a[i] <- p` **scatters** it back field by field, and `for (p in a)` gathers per iteration; `a[i].x <- v` is refused (a field of a gathered copy is not a place in the array) -- write `a.x[i] <- v`. Refused on a `$cls`, a `$enum` or a generic struct, together with `@repr(C)`, `@repr(packed)` or `@align(N)`, and on a struct with internal padding (the columns must tile the value exactly). Examples and the column rules: [`inheritance-and-composition.md`](inheritance-and-composition.md) Section 8.3.
 - **`@align(N)` on a struct**: raises alignment to `N` (power of two, `N <= 4096`); used for cache-line isolation (`@align(64)`; `@align(128)` on Apple Silicon) and page-aligned descriptors.
 - **Scalar sizes**: `int8/uint8/char/bool` `1 B`; `int16/uint16/float16` `2 B`; `int32/uint32/float32` `4 B`; `int64/uint64/float64` `8 B`; `$tny-ptr` `1 B` (8-bit arena) or `2 B` (16-bit arena), fixed by the arena (datatypes §8.2); pointers/references `8 B` in `compact_64` addressing (`16 B` `medium_128`, `32 B` `extended_256` under the corresponding `__vmem_addrs__` mode, see the dunder doc); `cmplx-float32` `8 B`; `cmplx-float64` `16 B`; `int128`/`float128` `16 B` (align 16); sub-byte `int4/uint4/float4` occupy one byte as a scalar or field and 4 bits inside `Arr[...]`/`@repr(packed)` bit-packed arrays (two elements per byte, low nibble first); wide `int256 .. int8k`, `uint16k`, `float16k` are `N/8` bytes, aligned to `min(N/8, 64)`.
 - **Zero-sized structs (ZST)**: `$struct: $state_empty {}` has size `0`, align `1`; arrays of ZSTs occupy no storage; `&zst` is a non-null dangling aligned address.
@@ -297,7 +299,7 @@ $test: "struct_layout_matches_abi" {
 ## 2.5 Struct traits, derives & inherent methods
 
 - `$@derive(PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy, Default, Debug)` synthesises field-wise implementations in declaration order at `$comptime` (rules and float-field restrictions: [`collections-and-data-structures.md`](collections-and-data-structures.md) Section 10). `Copy` requires every field `Copy` and forbids `$drop`.
-- Inherent methods are declared in `$impl: StructName { ... }` blocks; trait implementations in `$impl: Trait for StructName { ... }` (orphan rule: the trait or the type must be local to the package). Methods declare no receiver parameter; the instance is `$cslf` inside the body (Section 4.5).
+- Inherent methods are declared in `$impl: StructName { ... }` blocks; trait implementations in `$impl: Trait for StructName { ... }` (orphan rule: the trait or the type must be local to the package). Methods declare no receiver parameter; the instance is `$cslf` inside the body (Section 4.5). An `$impl` block participates in the member descriptor model of 4.1.1: its methods carry the same `$depth`/`$degrade`/`$dispatch` parameters as a class method, and a trait method that reaches deeper than its contract allows is `ERR_OOP_025` ([`inheritance-and-composition.md`](inheritance-and-composition.md) Section 5.3).
 - Defaults: field defaults (`int32 state_id <- 0;`) are used by the no-argument instantiation and by `Default::default()`; named instantiation may omit defaulted fields.
 - Modification: `out.chg({x1: 2})` mutates in place; to build a modified copy use `out.clone()` then mutate the clone.
 
@@ -534,7 +536,10 @@ $async $fn:"fetch_and_store"(str url) -> Result[uint64, IoError] {
 $cls:$name <- "{Class_Name}"{
     # statement to control inheritance depth if this class is a parent class:
     if $pcls{
-        $idep:set <- 2;
+        $idep:set <- 2;                 # deepest absolute level of this hierarchy (L0..L2); inherited, never raised
+        $idep:max <- 7;                 # hard ceiling of the build (0..7); above it is ERR_OOP_026
+        $idep:mode <- "seal";           # "refuse" (default) | "seal" | "flatten", see 4.1.3
+
         $iht:$mtd{;}; # to define all methods or
         $iht:$mtd::$all; # or write inside curly braces methods to be inherited no need to write $init as it will be explicitly inherited and same goes for attribute as:
 
@@ -543,7 +548,17 @@ $cls:$name <- "{Class_Name}"{
 
         $iht::$all; # to include every method and attributes or
         $iht{;}; # or inside these curly braces.
-        # only these will be inherited and if you do not define this then it is understood that inheritance to everything to infinite.
+        # only these will be inherited. Without a descriptor the depth budget applies (default 7) and the
+        # ladder of 4.1.3 degrades reach with depth; the former "inheritance to everything to infinite" now
+        # requires the explicit, lint-warned `$idep:unbounded;`.
+
+        # Per-member inheritance parameters (4.1.1) - each row overrides `$iht::$all` for that member only:
+        $iht:$mtd{
+            "{Method_Name}" -> $depth <- 1, $degrade <- "seal", $dispatch <- "virtual";
+        };
+        $iht:$attr{
+            attr1 -> $depth <- 1, $reach <- "r", $degrade <- "const", $state <- "$ro", $share <- "copy";
+        };
     };
 
     # Class initialization stage (strictly for instance initialization and attributes)
@@ -581,6 +596,8 @@ $cls: ($name <- "{Child_Class_Name}"; $parent <- "{Parent_Class_Name}"){
 
         $iht::$all; # to include every method and attributes or
         $iht{;}; # or inside these curly braces.
+        # a child descriptor may only NARROW what the parent granted (4.1.1); widening is ERR_OOP_022:
+        $iht:$attr{ attr1 -> $depth <- 0, $reach <- "r", $degrade <- "const" };
     };
 
     $mtd:$init(*args, **kwargs){
@@ -639,6 +656,112 @@ $cls: $name <- "NetworkPacket"{
     }
 }
 ```
+
+## 4.1.1 Inheritance parameters on `$attr` and `$mtd`
+
+> The definitive site for everything in 4.1.1-4.1.3 is [`inheritance-and-composition.md`](inheritance-and-composition.md); the text below is the summary that applies to the class declaration surface. The descriptor parameters and the `$idep` budget keywords are parsed and enforced by `compl` (see that document's Section 12 for the two forms that remain unimplemented).
+
+Inside `if $pcls` / `if $chcls`, a member row sets how far that member travels and in what state. A row overrides the `$iht::$all` default row for **that member only**; it never selects a member that `$iht` did not select, and it can never re-enable a `$_` member (`E0809` stays absolute).
+
+| Parameter | Applies to | Values | Default | Meaning |
+| :--- | :--- | :--- | :--- | :--- |
+| `$depth` | `$mtd`, `$attr` | `0..7`, `$leaf`, `$all` | `$all` | levels **below the declaring class** that still reach the member; `0` = never inherited, `$leaf` = immediate child only, `$all` = the rest of the budget (`$idep:set − level of the declaring class`) |
+| `$degrade` | `$mtd`, `$attr` | `"drop"`, `"seal"`, `"const"`, `"flatten"` | `"drop"` | the member's state at the first level **past** `$depth` (4.1.3) |
+| `$reach` | `$attr` only | `"rw"`, `"r"`, `"init"`, `"none"` | ladder (4.1.3) | inherited write rights; `init` = writable only inside the declaring class's `$init` |
+| `$state` | `$attr` only | `"$ro"`, `"$frozen"`, `"$own"`, `"$vcell"` | as declared | mutability discipline: immutable after construction, deeply immutable shared, owned/movable, or explicit interior mutability |
+| `$share` | `$attr` only | `"copy"`, `"ref"` | `"copy"` | per-instance copy of the state, or an explicit shared handle; a value reaches deeper levels as a copy or by explicit reference, never by silent aliasing |
+| `$dispatch` | `$mtd` only | `"static"`, `"virtual"`, `"dyn"` | `"static"` | vtable slot or not; `dyn` requires an object-safe `$trait` |
+
+```vetra
+$cls: $name <- "Account" {
+    if $pcls {
+        $idep:set <- 2;
+        $iht:$mtd {
+            deposit    -> $depth <- 1, $degrade <- "seal", $dispatch <- "virtual";
+            balance_of -> $depth <- 1, $dispatch <- "static";
+            audit      -> $depth <- 0;                     # never inherited
+        };
+        $iht:$attr {
+            balance -> $depth <- 1, $reach <- "r", $degrade <- "const", $state <- "$ro";
+        };
+    };
+    $var: uint64 balance;
+    $mtd: "deposit"(uint64 amount) -> Result[uint64, LedgerError] { ... }
+    $mtd: "balance_of"() -> uint64 { $ret $cslf.balance; }
+    $mtd: "audit"() -> str { $ret "internal"; }
+}
+```
+
+Rules (full set in the linked document):
+
+1. **Narrowing only.** Along the capability ladder `override → seal → const → drop`, a child may move a member down but never up: it may reduce `$depth`, strengthen `$degrade`, or move `$dispatch` from `virtual` to `static`; the reverse is `ERR_OOP_022`. `flatten` is a demotion to composition (Section 7), not a rung of that ladder.
+2. **`$state` wins over ad-hoc mutation.** `$state <- "$ro"` with `$reach <- "rw"` is `ERR_OOP_028`; interior mutability is `$vcell` or nothing. When `$state` is given and `$reach` is omitted, `$reach` is the highest rung that state allows (`$ro` → `init`, `$frozen` → `r`, `$own` → `rw`), not the ladder default.
+3. **Order of evaluation.** sigil rules (`$_`, `_`) → `$iht` selection → `$depth` → `$degrade` → `$reach`/`$state`.
+4. **Wrong kind is an error.** `$reach` on a `$mtd`, `$dispatch` on an `$attr`, an unknown member name, or `$idep`/`$iht` outside `if $pcls`/`if $chcls` is `ERR_OOP_029`.
+5. **Effect on `$cslf` in the body.** A method whose effective state is `seal` still reads `$cslf` freely; a `const`-degraded attribute is read through `$cslf` but any assignment to `$cslf.<attr>` is `ERR_OOP_024`; a `drop`-degraded member is not a member at that level at all, so `$cslf.<name>` does not resolve.
+6. **Visibility to `$comptime`.** `$depth_of[T, "m"]()` / `$lv_of[T]()` expose the effective values; `$methods_of[T]()` omits a `drop`-degraded member, and `is_final` / `is_mutable` reflect `seal` / `r`.
+
+## 4.1.2 Levels of inheritance and the depth budget
+
+A hierarchy is bounded. The level of a class relative to its root is `L0` (root), `L1` (child), `L2` (grandchild) ... up to `L7`; `L8+` is refused. `L4` and deeper is the warning zone where `inherit_depth` fires, because a hierarchy that deep is normally a trait plus a data `$struct`.
+
+| Keyword | Meaning | Default |
+| :--- | :--- | :--- |
+| `$idep:set <- n` | the deepest **absolute** level of the hierarchy that participates (`L0..Ln`); inherited, a child may lower it but not raise it | `7` |
+| `$idep:max <- n` | hard ceiling of the build, `n` ∈ `0..7`; a budget or a class level above it is `ERR_OOP_026` | `7` |
+| `$idep:mode <- "refuse" \| "seal" \| "flatten"` | what happens at `budget + 1` | `"refuse"` |
+| `$idep:unbounded;` | restores unbounded reach; legal, but `inherit_depth` reports `error` and whole-program devirtualisation of the hierarchy is disabled | off |
+
+`$idep:set` and `$idep:max` answer different questions: `set` is the policy of *this hierarchy*, `max` is the capability of *this build*. A hierarchy may set `2` under a build ceiling of `7`; a hierarchy that sets `8` is refused even if no class is that deep.
+
+```vetra
+$cls: $name <- "Shape" {
+    if $pcls {
+        $idep:set <- 2;        # L0..L2 participate; L3 is the boundary
+        $iht::$all;            # everything inherited; the ladder of 4.1.3 applies per level
+    };
+    $abstract $mtd: "area"() -> f64;
+}
+```
+
+The former sentence "inheritance to everything to infinite" is superseded: unbounded reach is `$idep:unbounded` and is reported on every build.
+
+## 4.1.3 Inheritance degradation and the composition fallback
+
+A capability **decays as it travels down**: write rights on state, override rights on behaviour, and finally presence itself. With no descriptor at all, the ladder is:
+
+| relative depth `d` | `$attr` reach | `$mtd` capability |
+| :-: | :--- | :--- |
+| 0-1 | `rw` | `override` |
+| 2 | `r` | `override` |
+| 3 | `r` | `seal` |
+| 4 | `init` | `seal` |
+| 5 | `init` | `const` |
+| 6 | `none` | `const` |
+| 7 | `none` | `drop` |
+
+At the first level past a member's `$depth`, `$degrade` decides its state, and that state persists downward:
+
+| `$degrade` | At the boundary and below | Overridable | Object bytes |
+| :--- | :--- | :-: | :--- |
+| `"drop"` (default) | absent from the access surface; any access is `ERR_OOP_023` | no | unchanged (the parent's bytes remain; a `drop` boundary is an access boundary, never a layout change) |
+| `"seal"` | present and callable, not overridable (`ERR_OOP_025`) | no | unchanged |
+| `"const"` | read-only, never written below the boundary | no | unchanged |
+| `"flatten"` | demoted to a composition member + free function | no | moved into the embedded struct |
+
+**The composition fallback.** When a hierarchy is deeper than its budget and behaviour must be preserved, `$idep:mode <- "flatten"` rewrites the class past the boundary at compile time: it becomes a `$struct` embedding the parent's state as a `parent` field at offset 0, inherited fields and methods route through that embedded value, `$super` and `$super.$init` go through it, and an inner `$virtual` member becomes a `_vh_<name>` function-pointer field. The layout is byte-identical (`sizeof` and every own-field offset), so it is a semantics-preserving restructure. Subtype tests, `dyn` upcasts, sealed families and open hierarchies refuse the rewrite across the boundary (`ERR_OOP_027`), so `flatten` is a local migration tool and never changes the meaning of a program that observes the hierarchy from outside; `vetra lint inherit_impact` reports every rewritten class on every build.
+
+```vetra
+# before: L3 over a budget of 2
+$cls: "MtlsNode" ($parent <- "TlsNode") { $attr: client_ca: Cert; }
+
+# after flatten: a struct, not a class
+$struct: MtlsNode { TlsNode parent; Cert client_ca; }
+$fn: "MtlsNode_handshake"(MtlsNode &n) -> Result[Session, TlsError] { ... }
+$impl: MtlsNode { $mtd: "handshake"() -> Result[Session, TlsError] { $ret MtlsNode_handshake($cslf); } }
+```
+
+The call site `MtlsNode(...).handshake()` keeps its method-call spelling because the transform also emits an `$impl: MtlsNode` block whose methods forward to the generated free functions; only code that observed the *class relation* (a subtype test or a `dyn` upcast) has to change, and that case is refused up front by `ERR_OOP_027`. The composed form is the shorter spelling of the same intent and is preferred for new code: `$compose: [TlsNode];` on a `$cls`, or a plain `$struct` plus free `$fn` ([`inheritance-and-composition.md`](inheritance-and-composition.md) Sections 5 and 7).
 
 ## 4.2 Updating the class
 
@@ -755,7 +878,7 @@ res = "{Class_Name}".helper(10);
 
 1. **Construction**: allocate (stack / `$vmem` per `$own`), default-initialise attributes in declaration order, run the class `$init`; in a child class `$super.$init(...)` (or `$pcls.$mtd:$init(...)`) runs the parent `$init` **before** the child's own initialisation statements; composed `$struct` members are initialised in declaration order.
 2. **Attribute stage**: `$mtd: $attr(...)` runs after `$init` and may define/modify/add/delete attributes at runtime; it is the only place dynamic attributes are legal.
-3. **Destruction**: `$drop` runs child-first, then each parent up the chain; attributes are dropped in **reverse** declaration order after the user `$drop` body; a panic inside `$drop` continues dropping the remaining members then re-raises (a second panic aborts).
+3. **Destruction**: `$drop` runs child-first, then each parent up the chain; attributes are dropped in **reverse** declaration order after the user `$drop` body; a panic inside `$drop` continues dropping the remaining members then re-raises (a second panic aborts). Degradation follows the boundary (4.1.3): a `drop`-degraded member has no name below the boundary but still occupies its parent's bytes, so it is still initialised and still dropped there; a `const`-degraded attribute is initialised once by its declaring class and never written below the boundary; a `seal` at the boundary still runs the parent `$init` during construction (the seal forbids overrides, not construction).
 4. **Copy**: copying an instantiated object copies attributes except those ending in `_` (unless passed explicitly) or `_$`; dynamic attributes added after construction are not copied unless listed.
 5. **Move**: `$own` objects move by header transfer; a moved-from binding is inaccessible (`E0382`).
 6. **Static methods**: `$static $mtd` has no `$cslf`; callable as `"Class".helper(...)` before any instance exists.
@@ -2604,6 +2727,11 @@ Rule: a name, url, key, class name, function name or address that is read from d
 | :--- | :--- |
 | C `struct S {int a;};`, C++ `struct`, Rust `struct`, Python `@dataclass`, Java `record` | `$struct:$name <- "S"{ int32 a; }` (+ `@repr(C)` for ABI structs) |
 | C++ `class` with `private:`/`protected:` | `$cls` with `_x`, `$_x`, `x_$` visibility sigils (matrix in Section 4.4) |
+| C++ `protected` inheritance, Java `extends` (unbounded reuse) | `$cls` with `$parent` + a bounded descriptor: `$idep:set` / `$idep:max` and per-member `$depth`/`$reach`/`$degrade` (4.1.1-4.1.3) |
+| C++ `final` / Java `final` (class or method) | `$final $cls` / `$final $mtd`, or `$idep:mode <- "seal"` at the budget boundary (4.1.2) |
+| Java `sealed ... permits`, C# `sealed` hierarchy | `$sealed $cls: Base $permits [SubA, SubB]` ([`oop-and-meta-programming.md`](oop-and-meta-programming.md) Section 12) |
+| Python multiple inheritance / C++ CRTP mixin | `$compose:` for state + `$mix_fields`/`$mix_methods` for injected members; no state is inherited from two parents ([`inheritance-and-composition.md`](inheritance-and-composition.md) Sections 5.1, 5.4) |
+| C++ `struct` member by value, Go embedded struct | `$compose: [Data]` and `$delegate:` (5.1, 5.2 of the same document) |
 | C++ copy/move constructors, `= delete` | `Clone`/move semantics; `$drop` for cleanup; no user copy constructors |
 | Java interface / Rust trait / C++ concept | `$trait` ([`oop-and-meta-programming.md`](oop-and-meta-programming.md)) |
 | C++ `std::function` / lambda, Rust `Box<dyn Fn>` / `\|x\|` closure, Java `Function<T,R>` / `(x) -> ...`, Python `lambda` / callable | `$lambda{$name}(*args, **kwargs)?: body` or `$fn` bound to a variable; types `Fn`/`FnMut`/`FnOnce` + `$fn(Args) -> R` pointers (Section 30) |
@@ -2636,6 +2764,7 @@ Rule: a name, url, key, class name, function name or address that is read from d
 
 ## 31.4 Testing & Cross-Links
 - **Testing**: Test `$struct` field add/modify/remove, `$cls` inheritance with `_` vs `$_` vs `_$` (all rows of the Section 4.4 matrix), default/named arguments, enum `from_discr`/`try_from` boundaries, struct layout assertions (Section 2.4), and `$borrow_checker` diagnostics on moved captures. Use `$test:` for behaviour and `$bench:` for call-overhead (`$fn` vs `$nano_routine` vs `$lambda` vs function pointer).
+- **Inheritance descriptors (4.1.1-4.1.3)**: negative `$test`s assert `ERR_OOP_022` (depth widening / out of range), `ERR_OOP_023` (use past a `drop` boundary), `ERR_OOP_024` (write above the granted `$reach`), `ERR_OOP_025` (override of a `seal`/`const` member), `ERR_OOP_026` (level above `$idep:max` / past a `refuse`/`seal` boundary), `ERR_OOP_027` (an observation across a `flatten` boundary), `ERR_OOP_028` (contradictory `$state`/`$share`/`$reach`) and `ERR_OOP_029` (descriptor spelling/kind). Positive tests assert the ladder table of 4.1.3 through `$depth_of`/`$reaches` at `$comptime`, and a flattened hierarchy is compared field-by-field against its pre-transform layout (`lang/cls_flatten_layout` asserts the golden `sizeof` and offsets of `L0..L4`; `lang/cls_flatten_parent_field`, `lang/cls_flatten_super` and `lang/cls_flatten_hook` assert the routed member, `$super` and `_vh_` field). Repeat the visibility matrix for inherited members whose `$depth` ends above or below the sigil boundary.
 
 ```vetra
 $bench: "call_overhead_direct_vs_lambda"(iterations: 1000, warmup: 50) {
@@ -2653,3 +2782,4 @@ $bench: "call_overhead_direct_vs_lambda"(iterations: 1000, warmup: 50) {
   - Collections (list/dict/set/queue/hash-table full APIs): [`collections-and-data-structures.md`](collections-and-data-structures.md)
   - State machine rules: [`state-machines.md`](state-machines.md)
   - Error codes and bands: [`error-handling-and-diagnostics.md`](error-handling-and-diagnostics.md)
+  - Inheritance parameters, levels, degradation and composition: [`inheritance-and-composition.md`](inheritance-and-composition.md)

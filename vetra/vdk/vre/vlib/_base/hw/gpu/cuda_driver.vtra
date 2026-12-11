@@ -1,0 +1,110 @@
+# [$sync]: [$all]
+$lang: 6;
+# ============================================================================
+# cuda_driver: Zero-dependency CUDA Driver API dynamic bindings
+# Dynamically loads `libcuda.so.1` / `libcuda.so` (Linux) or `nvcuda.dll` (Win).
+# Never links libcudart or any C++ runtime.
+# ============================================================================
+
+# CUDA Driver API result & attribute constants
+$const: int64 CUDA_SUCCESS <- 0;
+$const: int64 CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR <- 75;
+$const: int64 CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR <- 76;
+$const: int64 CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT     <- 16;
+$const: int64 CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_BLOCK    <- 1;
+$const: int64 CU_DEVICE_ATTRIBUTE_WARP_SIZE                <- 10;
+$const: int64 CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEM_PER_BLOCK <- 8;
+
+# cuModuleLoadDataEx JIT options
+$const: int64 CU_JIT_INFO_LOG_BUFFER            <- 3;
+$const: int64 CU_JIT_INFO_LOG_BUFFER_SIZE_BYTES <- 4;
+$const: int64 CU_JIT_ERROR_LOG_BUFFER           <- 5;
+$const: int64 CU_JIT_ERROR_LOG_BUFFER_SIZE_BYTES <- 6;
+$const: int64 CU_JIT_OPTIMIZATION_LEVEL         <- 7;
+$const: int64 CU_JIT_CACHE_MODE                 <- 18;
+
+# Dynamic library loader entry points (resolved from host libc/libdl or kernel32)
+$extern: "dlopen"(ptr filename, int64 flags) -> ptr;
+$extern: "dlsym"(ptr handle, ptr symbol) -> ptr;
+$extern: "dlclose"(ptr handle) -> int64;
+
+$struct: CudaDriverTable {
+    ptr lib_handle;
+    ptr fn_cuInit;
+    ptr fn_cuDriverGetVersion;
+    ptr fn_cuDeviceGetCount;
+    ptr fn_cuDeviceGet;
+    ptr fn_cuDeviceGetName;
+    ptr fn_cuDeviceGetAttribute;
+    ptr fn_cuCtxCreate_v2;
+    ptr fn_cuCtxDestroy_v2;
+    ptr fn_cuCtxSynchronize;
+    ptr fn_cuModuleLoadDataEx;
+    ptr fn_cuModuleUnload;
+    ptr fn_cuModuleGetFunction;
+    ptr fn_cuStreamCreate;
+    ptr fn_cuStreamDestroy_v2;
+    ptr fn_cuStreamSynchronize;
+    ptr fn_cuMemAlloc_v2;
+    ptr fn_cuMemFree_v2;
+    ptr fn_cuMemcpyHtoD_v2;
+    ptr fn_cuMemcpyDtoH_v2;
+    ptr fn_cuMemcpyHtoDAsync_v2;
+    ptr fn_cuMemcpyDtoHAsync_v2;
+    ptr fn_cuLaunchKernel;
+    bool loaded;
+}
+
+# Loads libcuda.so.1 (fallback libcuda.so) and resolves all CUDA Driver API symbols.
+$fn: cuda_driver_load(t: &mut CudaDriverTable) -> bool {
+    t.loaded <- false;
+    t.lib_handle <- 0 as ptr;
+    # RTLD_LAZY = 1
+    $var: ptr h <- dlopen("libcuda.so.1", 1);
+    $if (h as int64 == 0) { h <- dlopen("libcuda.so", 1); }
+    $if (h as int64 == 0) { $ret false; }
+
+    t.lib_handle              <- h;
+    t.fn_cuInit               <- dlsym(h, "cuInit");
+    t.fn_cuDriverGetVersion   <- dlsym(h, "cuDriverGetVersion");
+    t.fn_cuDeviceGetCount     <- dlsym(h, "cuDeviceGetCount");
+    t.fn_cuDeviceGet          <- dlsym(h, "cuDeviceGet");
+    t.fn_cuDeviceGetName      <- dlsym(h, "cuDeviceGetName");
+    t.fn_cuDeviceGetAttribute <- dlsym(h, "cuDeviceGetAttribute");
+    t.fn_cuCtxCreate_v2       <- dlsym(h, "cuCtxCreate_v2");
+    t.fn_cuCtxDestroy_v2      <- dlsym(h, "cuCtxDestroy_v2");
+    t.fn_cuCtxSynchronize     <- dlsym(h, "cuCtxSynchronize");
+    t.fn_cuModuleLoadDataEx   <- dlsym(h, "cuModuleLoadDataEx");
+    t.fn_cuModuleUnload       <- dlsym(h, "cuModuleUnload");
+    t.fn_cuModuleGetFunction  <- dlsym(h, "cuModuleGetFunction");
+    t.fn_cuStreamCreate       <- dlsym(h, "cuStreamCreate");
+    t.fn_cuStreamDestroy_v2   <- dlsym(h, "cuStreamDestroy_v2");
+    t.fn_cuStreamSynchronize  <- dlsym(h, "cuStreamSynchronize");
+    t.fn_cuMemAlloc_v2        <- dlsym(h, "cuMemAlloc_v2");
+    t.fn_cuMemFree_v2         <- dlsym(h, "cuMemFree_v2");
+    t.fn_cuMemcpyHtoD_v2      <- dlsym(h, "cuMemcpyHtoD_v2");
+    t.fn_cuMemcpyDtoH_v2      <- dlsym(h, "cuMemcpyDtoH_v2");
+    t.fn_cuMemcpyHtoDAsync_v2 <- dlsym(h, "cuMemcpyHtoDAsync_v2");
+    t.fn_cuMemcpyDtoHAsync_v2 <- dlsym(h, "cuMemcpyDtoHAsync_v2");
+    t.fn_cuLaunchKernel       <- dlsym(h, "cuLaunchKernel");
+
+    $if (t.fn_cuInit as int64 == 0 || t.fn_cuDeviceGetAttribute as int64 == 0 ||
+         t.fn_cuCtxCreate_v2 as int64 == 0 || t.fn_cuModuleLoadDataEx as int64 == 0 ||
+         t.fn_cuModuleGetFunction as int64 == 0 || t.fn_cuLaunchKernel as int64 == 0) {
+        dlclose(h);
+        t.lib_handle <- 0 as ptr;
+        $ret false;
+    }
+    t.loaded <- true;
+    $ret true;
+}
+
+$fn: cuda_driver_unload(t: &mut CudaDriverTable) -> void {
+    $if (t.lib_handle as int64 != 0) {
+        dlclose(t.lib_handle);
+        t.lib_handle <- 0 as ptr;
+    }
+    t.loaded <- false;
+}
+
+$export: $all;

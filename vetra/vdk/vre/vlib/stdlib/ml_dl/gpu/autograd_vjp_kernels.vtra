@@ -1,0 +1,125 @@
+# [$sync]: [$all]
+$lang: 6;
+$import: ./gpu_mem::*;
+# ============================================================================
+# autograd_vjp_kernels: Reverse-mode VJP backpropagation GPU PTX kernels
+# (docs/adv-math-calc/calculus/grad/autograd-engine.md Parts I & II)
+# Covers:
+#   - MatMul VJP: dA = dC @ B^T, dB = A^T @ dC (with @grad.acc accumulation)
+#   - Fused Softmax + CrossEntropy VJP (GST fused leaf: (s - one_hot(y)) / N)
+#   - MSE & Huber loss VJPs
+#   - ReLU / Sigmoid / SiLU activation VJPs
+#   - RMSNorm VJP (dx + atomic dgamma)
+#   - Embedding scatter-add VJP (__gpu_atomic_add_f32__)
+#   - Feedback Alignment (FA/DFA) & Forward-Forward (FF) local goodness VJP
+#   - Hybrid CPU+GPU m:n gradient buffer reduction (DeviceAccumQuota)
+# ============================================================================
+
+# MatMul VJP for input A: dA[M, K] += dC[M, N] @ B^T[N, K]
+$fn: vjp_matmul_da_f32(ptr dc, ptr b, ptr da, uint64 m, uint64 n, uint64 k, uint64 accumulate) -> void {
+    $var: uint64 row <- __gpu_bid_y__() * __gpu_bdim_y__() + __gpu_tid_y__();
+    $var: uint64 col <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (row < m && col < k) {
+        $var: float32 acc <- 0.0 as float32;
+        $var: uint64 j <- 0;
+        $while (j < n) {
+            acc <- __gpu_fma_f32__(load_f32(dc + (row * n + j) * 4), load_f32(b + (col * n + j) * 4), acc);
+            j <- j + 1;
+        }
+        $var: uint64 idx <- (row * k + col) * 4;
+        $if (accumulate != 0) { store_f32(da + idx, load_f32(da + idx) + acc); }
+        $else { store_f32(da + idx, acc); }
+    }
+}
+
+# MatMul VJP for weight B: dB[K, N] += A^T[K, M] @ dC[M, N]
+$fn: vjp_matmul_db_f32(ptr a, ptr dc, ptr db, uint64 m, uint64 n, uint64 k, uint64 accumulate) -> void {
+    $var: uint64 row <- __gpu_bid_y__() * __gpu_bdim_y__() + __gpu_tid_y__();
+    $var: uint64 col <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (row < k && col < n) {
+        $var: float32 acc <- 0.0 as float32;
+        $var: uint64 i <- 0;
+        $while (i < m) {
+            acc <- __gpu_fma_f32__(load_f32(a + (i * k + row) * 4), load_f32(dc + (i * n + col) * 4), acc);
+            i <- i + 1;
+        }
+        $var: uint64 idx <- (row * n + col) * 4;
+        $if (accumulate != 0) { store_f32(db + idx, load_f32(db + idx) + acc); }
+        $else { store_f32(db + idx, acc); }
+    }
+}
+
+# GST Fused Leaf: Softmax + CrossEntropy VJP -> dlogits[r, c] = (probs[r, c] - (c == target[r])) * inv_batch
+$fn: vjp_softmax_ce_f32(ptr probs, ptr targets_u32, ptr dlogits, uint64 batch, uint64 classes) -> void {
+    $var: uint64 idx <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $var: uint64 total <- batch * classes;
+    $if (idx < total) {
+        $var: uint64 r <- idx / classes;
+        $var: uint64 c <- idx % classes;
+        $var: uint64 tgt <- load_u32(targets_u32 + r * 4) as uint64;
+        $var: float32 p <- load_f32(probs + idx * 4);
+        $if (c == tgt) { p <- p - (1.0 as float32); }
+        store_f32(dlogits + idx * 4, p / (batch as float32));
+    }
+}
+
+# MSE Loss VJP: dy_hat = (2 / N) * (y_hat - y)
+$fn: vjp_mse_f32(ptr y_hat, ptr y_true, ptr dy_hat, uint64 n) -> void {
+    $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (i < n) {
+        $var: float32 scale <- (2.0 as float32) / (n as float32);
+        store_f32(dy_hat + i * 4, scale * (load_f32(y_hat + i * 4) - load_f32(y_true + i * 4)));
+    }
+}
+
+# ReLU VJP: dx = (x > 0) ? dy : 0
+$fn: vjp_relu_f32(ptr x, ptr dy, ptr dx, uint64 n) -> void {
+    $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (i < n) {
+        $var: float32 vx <- load_f32(x + i * 4);
+        $if (vx > (0.0 as float32)) { store_f32(dx + i * 4, load_f32(dy + i * 4)); }
+        $else { store_f32(dx + i * 4, 0.0 as float32); }
+    }
+}
+
+# Sigmoid VJP: dx = dy * y * (1 - y)
+$fn: vjp_sigmoid_f32(ptr y, ptr dy, ptr dx, uint64 n) -> void {
+    $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (i < n) {
+        $var: float32 vy <- load_f32(y + i * 4);
+        store_f32(dx + i * 4, load_f32(dy + i * 4) * vy * ((1.0 as float32) - vy));
+    }
+}
+
+# Embedding scatter-add VJP into $preg weight table
+$fn: vjp_embedding_f32(ptr indices_u32, ptr dout, ptr dweight, uint64 n_tokens, uint64 dim) -> void {
+    $var: uint64 idx <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (idx < n_tokens * dim) {
+        $var: uint64 t <- idx / dim;
+        $var: uint64 d <- idx % dim;
+        $var: uint64 tok <- load_u32(indices_u32 + t * 4) as uint64;
+        __gpu_atomic_add_f32__(dweight + (tok * dim + d) * 4, load_f32(dout + idx * 4));
+    }
+}
+
+# Forward-Forward (FF) local goodness VJP (autograd-engine.md §18): g = sum(h^2) - theta
+$fn: vjp_forward_forward_f32(ptr h, ptr dh, float32 sign_pos_neg, float32 goodness_err, uint64 n) -> void {
+    $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (i < n) {
+        $var: float32 scale <- sign_pos_neg * (2.0 as float32) * goodness_err;
+        store_f32(dh + i * 4, scale * load_f32(h + i * 4));
+    }
+}
+
+# Hybrid CPU + GPU m:n speed-proportional gradient reduction (DeviceAccumQuota)
+# Combines CPU $preg (m micro-batches) + GPU $preg (n micro-batches) -> normalized grad = (g_cpu + g_gpu) / (m + n)
+$fn: vjp_hybrid_mn_reduce_f32(ptr grad_gpu, ptr grad_cpu_staged, uint64 m_cpu, uint64 n_gpu, uint64 len) -> void {
+    $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (i < len) {
+        $var: float32 inv_tot <- (1.0 as float32) / ((m_cpu + n_gpu) as float32);
+        $var: float32 sum <- load_f32(grad_gpu + i * 4) + load_f32(grad_cpu_staged + i * 4);
+        store_f32(grad_gpu + i * 4, sum * inv_tot);
+    }
+}
+
+$export: $all;

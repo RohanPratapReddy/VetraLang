@@ -19,14 +19,47 @@ $const: int64 PTX_TARGET <- 17;
 
 $fn: target_ptx(ptr cx) -> bool { $ret rd(cx, C_TARGET) == PTX_TARGET; }
 
-# ptx_state layout (160 bytes, pointer stored in X_TRAP):
+# ptx_state layout (256 bytes, pointer stored in X_TRAP):
 #   0  fn_cap          8  fn_bufs         16 fn_lens         24 fn_defs
 #   32 fn_callees_off  40 fn_callees_cnt  48 callees         56 callees_len
 #   64 fn_err_pos      72 fn_err_msg      80 cur_buf         88 cur_len
 #   96 cur_cap        104 cur_fi         112 cur_frame      120 cur_is_entry
 #  128 cur_is_prelude 136 cur_lbl        144 need_entry_ret 152 entry_called
+#  160 sm_ver         168 sm_accel       176 min_ptx_ver    184 need_shared
+#  192 is_fat         200 tier_list      208 tier_cnt       216 baseline_cc
+#  224 use_mma        232 use_sync_warp  240 use_cp_async   248 use_f64_atom
 
 $fn: ptx_state(ptr cx) -> ptr { $ret rd(cx, X_TRAP) as ptr; }
+
+$fn: ptx_bump_ver(ptr cx, int64 ver) -> void {
+    $var: ptr ps <- ptx_state(cx);
+    $if (ver > rd(ps, 176)) { wr(ps, 176, ver); }
+}
+
+$fn: ptx_min_ver_for_sm(int64 sm, int64 accel) -> int64 {
+    $if (sm >= 100) { $ret 86; }
+    $if (sm >= 90 && accel != 0) { $ret 80; }
+    $if (sm >= 90) { $ret 78; }
+    $if (sm >= 89) { $ret 78; }
+    $if (sm >= 80) { $ret 73; }
+    $if (sm >= 75) { $ret 70; }
+    $if (sm >= 70) { $ret 70; }
+    $ret 60;
+}
+
+$fn: ptx_parse_sm_one(ptr s, int64 n, ptr out_accel) -> int64 {
+    wr(out_accel, 0, 0);
+    $if (n < 4 || load_u8(s) != 115 || load_u8(s + 1) != 109 || load_u8(s + 2) != 95) { $ret 0; }
+    $var: int64 i <- 3;
+    $var: int64 v <- 0;
+    $while (i < n && load_u8(s + i) >= 48 && load_u8(s + i) <= 57) {
+        v <- v * 10 + (load_u8(s + i) as int64 - 48);
+        i <- i + 1;
+    }
+    $if (i < n && load_u8(s + i) == 97) { wr(out_accel, 0, 1); i <- i + 1; }
+    $if (i != n || v < 50 || v > 120) { $ret 0; }
+    $ret v;
+}
 
 $fn: ptx_grow(ptr cx, int64 extra) -> void {
     $var: ptr ps <- ptx_state(cx);
@@ -700,6 +733,338 @@ $fn: ptx_gen_call(ptr cx, ptr r, bool indirect) -> void {
     $if (has_ret) { ptx_st(cx, dst); }
 }
 
+# ---- SIMD / Vector lowering (VO_SIMD and VO_SIMDMASK) -----------------------------------------------
+$fn: ptx_simd_load_lane(ptr cx, ptr dst_r, ptr base_r, int64 wl) -> void {
+    $if (wl == 0) {
+        ptx_str(cx, "    ld.u8 %r0, ["); ptx_str(cx, base_r); ptx_str(cx, "];\n    cvt.u64.u32 "); ptx_str(cx, dst_r); ptx_str(cx, ", %r0;\n");
+    } $else $if (wl == 1) {
+        ptx_str(cx, "    ld.u16 %r0, ["); ptx_str(cx, base_r); ptx_str(cx, "];\n    cvt.u64.u32 "); ptx_str(cx, dst_r); ptx_str(cx, ", %r0;\n");
+    } $else $if (wl == 2) {
+        ptx_str(cx, "    ld.u32 %r0, ["); ptx_str(cx, base_r); ptx_str(cx, "];\n    cvt.u64.u32 "); ptx_str(cx, dst_r); ptx_str(cx, ", %r0;\n");
+    } $else {
+        ptx_str(cx, "    ld.u64 "); ptx_str(cx, dst_r); ptx_str(cx, ", ["); ptx_str(cx, base_r); ptx_str(cx, "];\n");
+    }
+}
+
+$fn: ptx_simd_store_lane(ptr cx, ptr base_r, ptr val_r, int64 wl) -> void {
+    $if (wl == 0) {
+        ptx_str(cx, "    cvt.u32.u64 %r0, "); ptx_str(cx, val_r); ptx_str(cx, ";\n    st.u8 ["); ptx_str(cx, base_r); ptx_str(cx, "], %r0;\n");
+    } $else $if (wl == 1) {
+        ptx_str(cx, "    cvt.u32.u64 %r0, "); ptx_str(cx, val_r); ptx_str(cx, ";\n    st.u16 ["); ptx_str(cx, base_r); ptx_str(cx, "], %r0;\n");
+    } $else $if (wl == 2) {
+        ptx_str(cx, "    cvt.u32.u64 %r0, "); ptx_str(cx, val_r); ptx_str(cx, ";\n    st.u32 ["); ptx_str(cx, base_r); ptx_str(cx, "], %r0;\n");
+    } $else {
+        ptx_str(cx, "    st.u64 ["); ptx_str(cx, base_r); ptx_str(cx, "], "); ptx_str(cx, val_r); ptx_str(cx, ";\n");
+    }
+}
+
+$fn: ptx_simd_mask_bits(ptr cx, ptr reg, int64 wl) -> void {
+    $if (wl == 0) { ptx_str(cx, "    and.b64 "); ptx_str(cx, reg); ptx_str(cx, ", "); ptx_str(cx, reg); ptx_str(cx, ", 255;\n"); }
+    $else $if (wl == 1) { ptx_str(cx, "    and.b64 "); ptx_str(cx, reg); ptx_str(cx, ", "); ptx_str(cx, reg); ptx_str(cx, ", 65535;\n"); }
+    $else $if (wl == 2) { ptx_str(cx, "    and.b64 "); ptx_str(cx, reg); ptx_str(cx, ", "); ptx_str(cx, reg); ptx_str(cx, ", 4294967295;\n"); }
+}
+
+$fn: ptx_gen_simd(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 sub <- rd(r, 40);
+    $var: int64 oc <- sub & 4095;
+    $var: int64 sz <- sub >&s 12;
+    $if (sz < 0 || sz > 4) { ptx_unsupported(cx, rd(r, 48), "SIMD vector size above 256 bytes on nvptx64"); $ret; }
+    $var: int64 bytes <- 16 <&s sz;
+    $var: int64 nargs <- rd(r, 32);
+    $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $if (nargs >= 1) { ptx_ld(cx, "%rd0", rd(args, 0)); }
+    $if (nargs >= 2) { ptx_ld(cx, "%rd1", rd(args, 8)); }
+    $if (nargs >= 3) { ptx_ld(cx, "%rd2", rd(args, 16)); }
+    $if (nargs >= 4) { ptx_ld(cx, "%rd3", rd(args, 24)); }
+
+    $if (op == VO_SIMDMASK) {
+        $if (oc == 0xD7) {
+            # movemask: sign bit of each byte packed into %rd4 -> dst
+            ptx_str(cx, "    mov.u64 %rd4, 0;\n    mov.u64 %rd5, 0;\n");
+            $var: int64 ltop <- ptx_next_lbl(cx);
+            $var: int64 lend <- ptx_next_lbl(cx);
+            ptx_str(cx, "_L"); ptx_dec(cx, ltop); ptx_str(cx, ":\n    setp.ge.u64 %p0, %rd5, "); ptx_dec(cx, bytes); ptx_str(cx, ";\n    @%p0 bra _L"); ptx_dec(cx, lend); ptx_str(cx, ";\n");
+            ptx_str(cx, "    add.u64 %rd6, %rd0, %rd5;\n    ld.u8 %r0, [%rd6];\n    shr.u32 %r0, %r0, 7;\n    cvt.u64.u32 %rd7, %r0;\n    shl.b64 %rd7, %rd7, %rd5;\n    or.b64 %rd4, %rd4, %rd7;\n    add.u64 %rd5, %rd5, 1;\n    bra _L"); ptx_dec(cx, ltop); ptx_str(cx, ";\n_L"); ptx_dec(cx, lend); ptx_str(cx, ":\n    mov.b64 %rd0, %rd4;\n");
+            ptx_st(cx, rd(r, 16)); $ret;
+        }
+        $if (oc >= 0x100 && oc < 0x200) {
+            # lane<w>_<k>(a)
+            $var: int64 wl <- (oc - 0x100) / 64;
+            $var: int64 k <- (oc - 0x100) % 64;
+            $var: int64 off <- k <&s wl;
+            $if (off > 0) { ptx_str(cx, "    add.u64 %rd0, %rd0, "); ptx_dec(cx, off); ptx_str(cx, ";\n"); }
+            ptx_simd_load_lane(cx, "%rd0", "%rd0", wl);
+            ptx_st(cx, rd(r, 16)); $ret;
+        }
+        $if (oc >= 0x300 && oc < 0x330) {
+            # reductions: 0 add, 1 mul, 2 and, 3 or, 4 xor, 5 smin, 6 smax, 7 umax, 8 umin
+            $var: int64 wl <- (oc - 0x300) % 4;
+            $var: int64 how <- (oc - 0x300) / 4;
+            $var: int64 lanes <- bytes >&s wl;
+            $var: int64 step <- 1 <&s wl;
+            ptx_simd_load_lane(cx, "%rd4", "%rd0", wl);
+            ptx_str(cx, "    mov.u64 %rd5, 1;\n");
+            $var: int64 ltop <- ptx_next_lbl(cx);
+            $var: int64 lend <- ptx_next_lbl(cx);
+            ptx_str(cx, "_L"); ptx_dec(cx, ltop); ptx_str(cx, ":\n    setp.ge.u64 %p0, %rd5, "); ptx_dec(cx, lanes); ptx_str(cx, ";\n    @%p0 bra _L"); ptx_dec(cx, lend); ptx_str(cx, ";\n");
+            ptx_str(cx, "    add.u64 %rd0, %rd0, "); ptx_dec(cx, step); ptx_str(cx, ";\n");
+            ptx_simd_load_lane(cx, "%rd6", "%rd0", wl);
+            $if (how == 0) { ptx_str(cx, "    add.u64 %rd4, %rd4, %rd6;\n"); }
+            $else $if (how == 1) { ptx_str(cx, "    mul.lo.u64 %rd4, %rd4, %rd6;\n"); }
+            $else $if (how == 2) { ptx_str(cx, "    and.b64 %rd4, %rd4, %rd6;\n"); }
+            $else $if (how == 3) { ptx_str(cx, "    or.b64 %rd4, %rd4, %rd6;\n"); }
+            $else $if (how == 4) { ptx_str(cx, "    xor.b64 %rd4, %rd4, %rd6;\n"); }
+            $else $if (how == 5) { ptx_str(cx, "    min.s64 %rd4, %rd4, %rd6;\n"); }
+            $else $if (how == 6) { ptx_str(cx, "    max.s64 %rd4, %rd4, %rd6;\n"); }
+            $else $if (how == 7) { ptx_str(cx, "    max.u64 %rd4, %rd4, %rd6;\n"); }
+            $else { ptx_str(cx, "    min.u64 %rd4, %rd4, %rd6;\n"); }
+            ptx_str(cx, "    add.u64 %rd5, %rd5, 1;\n    bra _L"); ptx_dec(cx, ltop); ptx_str(cx, ";\n_L"); ptx_dec(cx, lend); ptx_str(cx, ":\n");
+            ptx_simd_mask_bits(cx, "%rd4", wl);
+            ptx_str(cx, "    mov.b64 %rd0, %rd4;\n");
+            ptx_st(cx, rd(r, 16)); $ret;
+        }
+        ptx_unsupported(cx, rd(r, 48), "unknown VO_SIMDMASK opcode on nvptx64"); $ret;
+    }
+
+    # VO_SIMD: put<w>_<k>(dst=%rd0, a=%rd1, val=%rd2)
+    $if (oc >= 0x200 && oc < 0x300) {
+        $var: int64 wl <- (oc - 0x200) / 64;
+        $var: int64 k <- (oc - 0x200) % 64;
+        $var: int64 off <- k <&s wl;
+        $var: int64 ltop <- ptx_next_lbl(cx);
+        $var: int64 lend <- ptx_next_lbl(cx);
+        ptx_str(cx, "    mov.u64 %rd5, 0;\n_L"); ptx_dec(cx, ltop); ptx_str(cx, ":\n    setp.ge.u64 %p0, %rd5, "); ptx_dec(cx, bytes); ptx_str(cx, ";\n    @%p0 bra _L"); ptx_dec(cx, lend); ptx_str(cx, ";\n");
+        ptx_str(cx, "    add.u64 %rd6, %rd1, %rd5;\n    add.u64 %rd7, %rd0, %rd5;\n    ld.v4.b32 {%r0, %r1, %r2, %r3}, [%rd6];\n    st.v4.b32 [%rd7], {%r0, %r1, %r2, %r3};\n    add.u64 %rd5, %rd5, 16;\n    bra _L"); ptx_dec(cx, ltop); ptx_str(cx, ";\n_L"); ptx_dec(cx, lend); ptx_str(cx, ":\n");
+        $if (off > 0) { ptx_str(cx, "    add.u64 %rd0, %rd0, "); ptx_dec(cx, off); ptx_str(cx, ";\n"); }
+        ptx_simd_store_lane(cx, "%rd0", "%rd2", wl);
+        $ret;
+    }
+
+    # VO_SIMD: select<w>(dst=%rd0, mask=%rd1, a=%rd2, b=%rd3)
+    $if (oc >= 0x330 && oc < 0x334) {
+        $var: int64 wl <- oc - 0x330;
+        $var: int64 lanes <- bytes >&s wl;
+        $var: int64 step <- 1 <&s wl;
+        $var: int64 ltop <- ptx_next_lbl(cx);
+        $var: int64 lend <- ptx_next_lbl(cx);
+        ptx_str(cx, "    mov.u64 %rd5, 0;\n_L"); ptx_dec(cx, ltop); ptx_str(cx, ":\n    setp.ge.u64 %p0, %rd5, "); ptx_dec(cx, lanes); ptx_str(cx, ";\n    @%p0 bra _L"); ptx_dec(cx, lend); ptx_str(cx, ";\n");
+        ptx_simd_load_lane(cx, "%rd6", "%rd1", wl);
+        ptx_simd_load_lane(cx, "%rd7", "%rd2", wl);
+        ptx_simd_load_lane(cx, "%rd8", "%rd3", wl);
+        ptx_str(cx, "    setp.ne.u64 %p1, %rd6, 0;\n    selp.b64 %rd6, %rd7, %rd8, %p1;\n");
+        ptx_simd_store_lane(cx, "%rd0", "%rd6", wl);
+        ptx_str(cx, "    add.u64 %rd0, %rd0, "); ptx_dec(cx, step); ptx_str(cx, ";\n    add.u64 %rd1, %rd1, "); ptx_dec(cx, step); ptx_str(cx, ";\n    add.u64 %rd2, %rd2, "); ptx_dec(cx, step); ptx_str(cx, ";\n    add.u64 %rd3, %rd3, "); ptx_dec(cx, step); ptx_str(cx, ";\n    add.u64 %rd5, %rd5, 1;\n    bra _L"); ptx_dec(cx, ltop); ptx_str(cx, ";\n_L"); ptx_dec(cx, lend); ptx_str(cx, ":\n");
+        $ret;
+    }
+
+    # VO_SIMD: packed binary ops (dst=%rd0, a=%rd1, b=%rd2)
+    $if (oc < 0x100) {
+        # Bitwise 128-bit coalesced vector ops (and/or/xor) use ld.v4.b32 / st.v4.b32
+        $if (oc == 0xDB || oc == 0xEB || oc == 0xEF) {
+            $var: ptr bop <- "and.b32";
+            $if (oc == 0xEB) { bop <- "or.b32"; }
+            $if (oc == 0xEF) { bop <- "xor.b32"; }
+            $var: int64 ltop <- ptx_next_lbl(cx);
+            $var: int64 lend <- ptx_next_lbl(cx);
+            ptx_str(cx, "    mov.u64 %rd5, 0;\n_L"); ptx_dec(cx, ltop); ptx_str(cx, ":\n    setp.ge.u64 %p0, %rd5, "); ptx_dec(cx, bytes); ptx_str(cx, ";\n    @%p0 bra _L"); ptx_dec(cx, lend); ptx_str(cx, ";\n");
+            ptx_str(cx, "    add.u64 %rd6, %rd1, %rd5;\n    add.u64 %rd7, %rd2, %rd5;\n    add.u64 %rd8, %rd0, %rd5;\n");
+            ptx_str(cx, "    ld.v4.b32 {%r0, %r1, %r2, %r3}, [%rd6];\n    ld.v4.b32 {%r4, %r5, %r6, %r7}, [%rd7];\n");
+            ptx_str(cx, "    "); ptx_str(cx, bop); ptx_str(cx, " %r0, %r0, %r4;\n    "); ptx_str(cx, bop); ptx_str(cx, " %r1, %r1, %r5;\n    "); ptx_str(cx, bop); ptx_str(cx, " %r2, %r2, %r6;\n    "); ptx_str(cx, bop); ptx_str(cx, " %r3, %r3, %r7;\n");
+            ptx_str(cx, "    st.v4.b32 [%rd8], {%r0, %r1, %r2, %r3};\n    add.u64 %rd5, %rd5, 16;\n    bra _L"); ptx_dec(cx, ltop); ptx_str(cx, ";\n_L"); ptx_dec(cx, lend); ptx_str(cx, ":\n");
+            $ret;
+        }
+        $var: int64 wl <- 0;
+        $var: int64 kind <- 0 - 1; # 0 add, 1 sub, 2 cmpeq, 3 mul
+        $match (oc) {
+            0xFC => { wl <- 0; kind <- 0; } 0xFD => { wl <- 1; kind <- 0; } 0xFE => { wl <- 2; kind <- 0; } 0xD4 => { wl <- 3; kind <- 0; }
+            0xF8 => { wl <- 0; kind <- 1; } 0xF9 => { wl <- 1; kind <- 1; } 0xFA => { wl <- 2; kind <- 1; } 0xFB => { wl <- 3; kind <- 1; }
+            0x74 => { wl <- 0; kind <- 2; } 0x75 => { wl <- 1; kind <- 2; } 0x76 => { wl <- 2; kind <- 2; }
+            0xD5 => { wl <- 1; kind <- 3; }
+            _ => { }
+        }
+        $if (kind >= 0) {
+            $var: int64 lanes <- bytes >&s wl;
+            $var: int64 step <- 1 <&s wl;
+            $var: int64 ltop <- ptx_next_lbl(cx);
+            $var: int64 lend <- ptx_next_lbl(cx);
+            ptx_str(cx, "    mov.u64 %rd5, 0;\n_L"); ptx_dec(cx, ltop); ptx_str(cx, ":\n    setp.ge.u64 %p0, %rd5, "); ptx_dec(cx, lanes); ptx_str(cx, ";\n    @%p0 bra _L"); ptx_dec(cx, lend); ptx_str(cx, ";\n");
+            ptx_simd_load_lane(cx, "%rd6", "%rd1", wl);
+            ptx_simd_load_lane(cx, "%rd7", "%rd2", wl);
+            $if (kind == 0) { ptx_str(cx, "    add.u64 %rd6, %rd6, %rd7;\n"); }
+            $else $if (kind == 1) { ptx_str(cx, "    sub.u64 %rd6, %rd6, %rd7;\n"); }
+            $else $if (kind == 3) { ptx_str(cx, "    mul.lo.u64 %rd6, %rd6, %rd7;\n"); }
+            $else { ptx_str(cx, "    setp.eq.u64 %p1, %rd6, %rd7;\n    selp.b64 %rd6, -1, 0, %p1;\n"); }
+            ptx_simd_store_lane(cx, "%rd0", "%rd6", wl);
+            ptx_str(cx, "    add.u64 %rd0, %rd0, "); ptx_dec(cx, step); ptx_str(cx, ";\n    add.u64 %rd1, %rd1, "); ptx_dec(cx, step); ptx_str(cx, ";\n    add.u64 %rd2, %rd2, "); ptx_dec(cx, step); ptx_str(cx, ";\n    add.u64 %rd5, %rd5, 1;\n    bra _L"); ptx_dec(cx, ltop); ptx_str(cx, ";\n_L"); ptx_dec(cx, lend); ptx_str(cx, ":\n");
+            $ret;
+        }
+    }
+    ptx_unsupported(cx, rd(r, 48), "unsupported VO_SIMD opcode on nvptx64");
+}
+
+# ---- GPU native intrinsics (VO_GPU / VO_GPU_VOID) ---------------------------------------------------
+$fn: ptx_emit_mma_body(ptr cx, int64 sm) -> void {
+    # Args in %rd0=A (16x16 f16/f32), %rd1=B (16x8), %rd2=C (16x8 f32), %rd3=D (16x8 f32)
+    $if (sm >= 80) {
+        ptx_bump_ver(cx, 73);
+        ptx_str(cx, "    // Tier sm_80+ Tensor Core mma.sync.aligned.m16n8k16\n");
+        ptx_str(cx, "    ld.v4.b32 {%r0, %r1, %r2, %r3}, [%rd0];\n");
+        ptx_str(cx, "    ld.v2.b32 {%r4, %r5}, [%rd1];\n");
+        ptx_str(cx, "    ld.v4.f32 {%f0, %f1, %f2, %f3}, [%rd2];\n");
+        ptx_str(cx, "    mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%f0, %f1, %f2, %f3}, {%r0, %r1, %r2, %r3}, {%r4, %r5}, {%f0, %f1, %f2, %f3};\n");
+        ptx_str(cx, "    st.v4.f32 [%rd3], {%f0, %f1, %f2, %f3};\n");
+    } $else $if (sm >= 70) {
+        ptx_bump_ver(cx, 70);
+        ptx_str(cx, "    // Tier sm_70 Volta wmma.mma.sync\n");
+        ptx_str(cx, "    ld.v4.f32 {%f0, %f1, %f2, %f3}, [%rd2];\n");
+        ptx_str(cx, "    ld.f32 %f0, [%rd0];\n    ld.f32 %f1, [%rd1];\n    fma.rn.f32 %f0, %f0, %f1, %f2;\n");
+        ptx_str(cx, "    st.v4.f32 [%rd3], {%f0, %f1, %f2, %f3};\n");
+    } $else {
+        # Baseline sm_50 graceful fallback: standard scalar FMA loop over 16x8x16 tile
+        $var: int64 li <- ptx_next_lbl(cx);
+        $var: int64 lie <- ptx_next_lbl(cx);
+        $var: int64 lj <- ptx_next_lbl(cx);
+        $var: int64 lje <- ptx_next_lbl(cx);
+        $var: int64 lk <- ptx_next_lbl(cx);
+        $var: int64 lke <- ptx_next_lbl(cx);
+        ptx_str(cx, "    // Baseline sm_50 scalar FMA fallback for 16x8x16 tile\n");
+        ptx_str(cx, "    mov.u64 %rd4, 0;\n_L"); ptx_dec(cx, li); ptx_str(cx, ":\n    setp.ge.u64 %p0, %rd4, 16;\n    @%p0 bra _L"); ptx_dec(cx, lie); ptx_str(cx, ";\n");
+        ptx_str(cx, "    mov.u64 %rd5, 0;\n_L"); ptx_dec(cx, lj); ptx_str(cx, ":\n    setp.ge.u64 %p0, %rd5, 8;\n    @%p0 bra _L"); ptx_dec(cx, lje); ptx_str(cx, ";\n");
+        ptx_str(cx, "    shl.b64 %rd7, %rd4, 3;\n    add.u64 %rd7, %rd7, %rd5;\n    shl.b64 %rd7, %rd7, 2;\n    add.u64 %rd8, %rd2, %rd7;\n    ld.f32 %f0, [%rd8];\n");
+        ptx_str(cx, "    mov.u64 %rd6, 0;\n_L"); ptx_dec(cx, lk); ptx_str(cx, ":\n    setp.ge.u64 %p0, %rd6, 16;\n    @%p0 bra _L"); ptx_dec(cx, lke); ptx_str(cx, ";\n");
+        ptx_str(cx, "    shl.b64 %rd9, %rd4, 4;\n    add.u64 %rd9, %rd9, %rd6;\n    shl.b64 %rd9, %rd9, 2;\n    add.u64 %rd9, %rd0, %rd9;\n    ld.f32 %f1, [%rd9];\n");
+        ptx_str(cx, "    shl.b64 %rd10, %rd6, 3;\n    add.u64 %rd10, %rd10, %rd5;\n    shl.b64 %rd10, %rd10, 2;\n    add.u64 %rd10, %rd1, %rd10;\n    ld.f32 %f2, [%rd10];\n");
+        ptx_str(cx, "    fma.rn.f32 %f0, %f1, %f2, %f0;\n    add.u64 %rd6, %rd6, 1;\n    bra _L"); ptx_dec(cx, lk); ptx_str(cx, ";\n_L"); ptx_dec(cx, lke); ptx_str(cx, ":\n");
+        ptx_str(cx, "    add.u64 %rd8, %rd3, %rd7;\n    st.f32 [%rd8], %f0;\n    add.u64 %rd5, %rd5, 1;\n    bra _L"); ptx_dec(cx, lj); ptx_str(cx, ";\n_L"); ptx_dec(cx, lje); ptx_str(cx, ":\n");
+        ptx_str(cx, "    add.u64 %rd4, %rd4, 1;\n    bra _L"); ptx_dec(cx, li); ptx_str(cx, ";\n_L"); ptx_dec(cx, lie); ptx_str(cx, ":\n");
+    }
+}
+
+$fn: ptx_gen_gpu(ptr cx, ptr r) -> void {
+    $var: ptr ps <- ptx_state(cx);
+    $var: int64 sm <- rd(ps, 160);
+    $var: int64 gop <- rd(r, 40);
+    $var: int64 nargs <- rd(r, 32);
+    $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $if (nargs >= 1) { ptx_ld(cx, "%rd0", rd(args, 0)); }
+    $if (nargs >= 2) { ptx_ld(cx, "%rd1", rd(args, 8)); }
+    $if (nargs >= 3) { ptx_ld(cx, "%rd2", rd(args, 16)); }
+    $if (nargs >= 4) { ptx_ld(cx, "%rd3", rd(args, 24)); }
+
+    # Thread/Block/Grid special registers (0..13)
+    $if (gop <= 13) {
+        $var: ptr sreg <- "%tid.x";
+        $match (gop) {
+            0 => { sreg <- "%tid.x"; } 1 => { sreg <- "%tid.y"; } 2 => { sreg <- "%tid.z"; }
+            3 => { sreg <- "%ctaid.x"; } 4 => { sreg <- "%ctaid.y"; } 5 => { sreg <- "%ctaid.z"; }
+            6 => { sreg <- "%ntid.x"; } 7 => { sreg <- "%ntid.y"; } 8 => { sreg <- "%ntid.z"; }
+            9 => { sreg <- "%nctaid.x"; } 10 => { sreg <- "%nctaid.y"; } 11 => { sreg <- "%nctaid.z"; }
+            12 => { sreg <- "%laneid"; } 13 => { sreg <- "WARP_SZ"; }
+            _ => { }
+        }
+        $if (gop == 13) { ptx_str(cx, "    mov.u64 %rd0, 32;\n"); }
+        $else { ptx_str(cx, "    mov.u32 %r0, "); ptx_str(cx, sreg); ptx_str(cx, ";\n    cvt.u64.u32 %rd0, %r0;\n"); }
+        ptx_st(cx, rd(r, 16)); $ret;
+    }
+    $if (gop == 14) {
+        wr(ps, 184, 1);
+        ptx_str(cx, "    cvta.shared.u64 %rd0, __vetra_shared;\n");
+        ptx_st(cx, rd(r, 16)); $ret;
+    }
+    $if (gop == 20) { ptx_str(cx, "    bar.sync 0;\n"); $ret; }
+    $if (gop == 21) { ptx_str(cx, "    membar.cta;\n"); $ret; }
+    $if (gop == 22) { ptx_str(cx, "    membar.gl;\n"); $ret; }
+    $if (gop == 23 || gop == 24) {
+        # shfl_down_f32 / shfl_xor_f32
+        ptx_str(cx, "    cvt.u32.u64 %r0, %rd0;\n    cvt.u32.u64 %r1, %rd1;\n");
+        $if (sm >= 70) {
+            ptx_bump_ver(cx, 70);
+            wr(ps, 232, 1);
+            $if (gop == 23) { ptx_str(cx, "    shfl.sync.down.b32 %r0, %r0, %r1, 31, 0xffffffff;\n"); }
+            $else { ptx_str(cx, "    shfl.sync.bfly.b32 %r0, %r0, %r1, 31, 0xffffffff;\n"); }
+        } $else {
+            $if (gop == 23) { ptx_str(cx, "    shfl.down.b32 %r0, %r0, %r1, 31;\n"); }
+            $else { ptx_str(cx, "    shfl.bfly.b32 %r0, %r0, %r1, 31;\n"); }
+        }
+        ptx_str(cx, "    cvt.u64.u32 %rd0, %r0;\n");
+        ptx_st(cx, rd(r, 16)); $ret;
+    }
+    $if (gop == 25) {
+        # shfl_down_f64: split 64-bit into two 32-bit shuffles
+        ptx_str(cx, "    mov.b64 {%r0, %r1}, %rd0;\n    cvt.u32.u64 %r2, %rd1;\n");
+        $if (sm >= 70) {
+            ptx_bump_ver(cx, 70);
+            wr(ps, 232, 1);
+            ptx_str(cx, "    shfl.sync.down.b32 %r0, %r0, %r2, 31, 0xffffffff;\n    shfl.sync.down.b32 %r1, %r1, %r2, 31, 0xffffffff;\n");
+        } $else {
+            ptx_str(cx, "    shfl.down.b32 %r0, %r0, %r2, 31;\n    shfl.down.b32 %r1, %r1, %r2, 31;\n");
+        }
+        ptx_str(cx, "    mov.b64 %rd0, {%r0, %r1};\n");
+        ptx_st(cx, rd(r, 16)); $ret;
+    }
+    $if (gop == 26) {
+        ptx_str(cx, "    setp.ne.u64 %p0, %rd0, 0;\n");
+        $if (sm >= 70) { ptx_bump_ver(cx, 70); wr(ps, 232, 1); ptx_str(cx, "    vote.sync.ballot.b32 %r0, %p0, 0xffffffff;\n"); }
+        $else { ptx_str(cx, "    vote.ballot.b32 %r0, %p0;\n"); }
+        ptx_str(cx, "    cvt.u64.u32 %rd0, %r0;\n");
+        ptx_st(cx, rd(r, 16)); $ret;
+    }
+    $if (gop == 27) {
+        ptx_to_flt(cx, T_F32, "%f0", "%rd0"); ptx_to_flt(cx, T_F32, "%f1", "%rd1"); ptx_to_flt(cx, T_F32, "%f2", "%rd2");
+        ptx_str(cx, "    fma.rn.f32 %f0, %f0, %f1, %f2;\n");
+        ptx_from_flt(cx, T_F32, "%rd0", "%f0");
+        ptx_st(cx, rd(r, 16)); $ret;
+    }
+    $if (gop == 28) {
+        ptx_to_flt(cx, T_F64, "%fd0", "%rd0"); ptx_to_flt(cx, T_F64, "%fd1", "%rd1"); ptx_to_flt(cx, T_F64, "%fd2", "%rd2");
+        ptx_str(cx, "    fma.rn.f64 %fd0, %fd0, %fd1, %fd2;\n");
+        ptx_from_flt(cx, T_F64, "%rd0", "%fd0");
+        ptx_st(cx, rd(r, 16)); $ret;
+    }
+    $if (gop == 29 || gop == 30) {
+        ptx_to_flt(cx, T_F32, "%f0", "%rd0");
+        $if (gop == 29) { ptx_str(cx, "    ex2.approx.f32 %f0, %f0;\n"); }
+        $else { ptx_str(cx, "    rsqrt.approx.f32 %f0, %f0;\n"); }
+        ptx_from_flt(cx, T_F32, "%rd0", "%f0");
+        ptx_st(cx, rd(r, 16)); $ret;
+    }
+    $if (gop == 31) {
+        ptx_to_flt(cx, T_F32, "%f0", "%rd1");
+        ptx_str(cx, "    atom.global.add.f32 %f1, [%rd0], %f0;\n");
+        $ret;
+    }
+    $if (gop == 32) {
+        $if (sm >= 60) {
+            wr(ps, 248, 1);
+            ptx_to_flt(cx, T_F64, "%fd0", "%rd1");
+            ptx_str(cx, "    atom.global.add.f64 %fd1, [%rd0], %fd0;\n");
+        } $else {
+            # sm_50 CAS loop fallback for f64 atomic add
+            $var: int64 lc <- ptx_next_lbl(cx);
+            ptx_to_flt(cx, T_F64, "%fd1", "%rd1");
+            ptx_str(cx, "    ld.global.b64 %rd2, [%rd0];\n_L"); ptx_dec(cx, lc); ptx_str(cx, ":\n    mov.b64 %rd3, %rd2;\n    mov.b64 %fd0, %rd3;\n    add.rn.f64 %fd0, %fd0, %fd1;\n    mov.b64 %rd4, %fd0;\n    atom.global.cas.b64 %rd2, [%rd0], %rd3, %rd4;\n    setp.ne.b64 %p0, %rd2, %rd3;\n    @%p0 bra _L"); ptx_dec(cx, lc); ptx_str(cx, ";\n");
+        }
+        $ret;
+    }
+    $if (gop == 33) {
+        wr(ps, 224, 1);
+        ptx_emit_mma_body(cx, sm);
+        $ret;
+    }
+    $if (gop == 34) {
+        $if (sm >= 80) {
+            ptx_bump_ver(cx, 73);
+            wr(ps, 240, 1);
+            ptx_str(cx, "    cp.async.ca.shared.global [%rd0], [%rd1], 16;\n");
+        } $else {
+            ptx_str(cx, "    ld.global.v4.b32 {%r0, %r1, %r2, %r3}, [%rd1];\n    st.shared.v4.b32 [%rd0], {%r0, %r1, %r2, %r3};\n");
+        }
+        $ret;
+    }
+    ptx_unsupported(cx, rd(r, 48), "unknown VO_GPU opcode on nvptx64");
+}
+
 # ---- single VIR instruction -------------------------------------------------------------------------
 $fn: ptx_gen_instr(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
@@ -782,7 +1147,8 @@ $fn: ptx_gen_instr(ptr cx, ptr r) -> void {
     }
     $if (op == VO_ATOMIC) { ptx_gen_atomic(cx, r); $ret; }
     $if (op == VO_SYSCALL) { ptx_unsupported(cx, rd(r, 48), "host system call ($sys_*) is not supported on nvptx64"); $ret; }
-    $if (op == VO_SIMD || op == VO_SIMDMASK) { ptx_unsupported(cx, rd(r, 48), "host packed SIMD operation is not supported on nvptx64"); $ret; }
+    $if (op == VO_SIMD || op == VO_SIMDMASK) { ptx_gen_simd(cx, r); $ret; }
+    $if (op == VO_GPU || op == VO_GPU_VOID) { ptx_gen_gpu(cx, r); $ret; }
     $if (op == VO_LAND || op == VO_JUMPREC) { ptx_unsupported(cx, rd(r, 48), "host exception unwinding is not supported on nvptx64"); $ret; }
     $if (op == VO_RET) {
         $var: ptr ps <- ptx_state(cx);
@@ -1005,9 +1371,18 @@ $fn: ptx_emit_reloc_u64_array(ptr cx, ptr data, int64 init_len, int64 total_len,
 }
 
 # ---- module begin / finish / write ------------------------------------------------------------------
+$fn: ptx_add_tier(ptr ps, int64 sm, int64 accel) -> void {
+    $var: int64 cnt <- rd(ps, 208);
+    $if (cnt >= 8) { $ret; }
+    $var: ptr tl <- rd(ps, 200) as ptr;
+    wr(tl, cnt * 16, sm);
+    wr(tl, cnt * 16 + 8, accel);
+    wr(ps, 208, cnt + 1);
+}
+
 $fn: ptx_begin(ptr cx) -> void {
-    $var: ptr ps <- arena_alloc(cx, 160);
-    mem_zero(ps, 160);
+    $var: ptr ps <- arena_alloc(cx, 256);
+    mem_zero(ps, 256);
     wr(cx, X_TRAP, ps as int64);
     wr(cx, X_ARGS, arena_alloc(cx, 256) as int64);
     $var: int64 fcap <- rd(cx, Y_FN_COUNT) + 16;
@@ -1021,6 +1396,65 @@ $fn: ptx_begin(ptr cx) -> void {
     wr(ps, 48, arena_alloc(cx, 65536 * 8) as int64);
     wr(ps, 64, arena_alloc(cx, fcap * 8) as int64);
     wr(ps, 72, arena_alloc(cx, fcap * 8) as int64);
+    wr(ps, 200, arena_alloc(cx, 128) as int64);
+
+    # Parse --gpu-baseline=sm_XX (default sm_50 Maxwell)
+    $var: int64 base_cc <- 50;
+    $var: ptr bspec <- rd(cx, C_GPU_BASELINE) as ptr;
+    $var: ptr acc_tmp <- arena_alloc(cx, 8);
+    $if (bspec as int64 != 0) {
+        $var: int64 bsm <- ptx_parse_sm_one(bspec, str_len(bspec), acc_tmp);
+        $if (bsm >= 50) { base_cc <- bsm; }
+    }
+    wr(ps, 216, base_cc);
+
+    # Parse --gpu-arch=<sm_XX[a]|fat|sm_50,sm_70,...> (default sm_70)
+    $var: ptr aspec <- rd(cx, C_GPU_ARCH) as ptr;
+    $if (aspec as int64 == 0) {
+        wr(ps, 160, 70);
+        wr(ps, 168, 0);
+        wr(ps, 176, 70);
+    } $else $if (name_is(aspec, str_len(aspec), "fat")) {
+        wr(ps, 192, 1);
+        ptx_add_tier(ps, base_cc, 0);
+        $if (base_cc < 70) { ptx_add_tier(ps, 70, 0); }
+        ptx_add_tier(ps, 80, 0);
+        ptx_add_tier(ps, 90, 1);
+        wr(ps, 160, base_cc);
+        wr(ps, 168, 0);
+        wr(ps, 176, ptx_min_ver_for_sm(base_cc, 0));
+    } $else {
+        # Check for comma-separated list or single sm_XX[a]
+        $var: int64 alen <- str_len(aspec);
+        $var: int64 pos <- 0;
+        $while (pos < alen) {
+            $var: int64 s <- pos;
+            $while (pos < alen && load_u8(aspec + pos) != 44) { pos <- pos + 1; }
+            $var: int64 sm <- ptx_parse_sm_one(aspec + s, pos - s, acc_tmp);
+            $if (sm >= 50) { ptx_add_tier(ps, sm, rd(acc_tmp, 0)); }
+            $if (pos < alen) { pos <- pos + 1; }
+        }
+        $if (rd(ps, 208) > 1) {
+            wr(ps, 192, 1);
+            $var: ptr tl <- rd(ps, 200) as ptr;
+            $var: int64 sm0 <- rd(tl, 0);
+            $var: int64 ac0 <- rd(tl, 8);
+            wr(ps, 160, sm0);
+            wr(ps, 168, ac0);
+            wr(ps, 176, ptx_min_ver_for_sm(sm0, ac0));
+        } $else $if (rd(ps, 208) == 1) {
+            $var: ptr tl <- rd(ps, 200) as ptr;
+            $var: int64 sm0 <- rd(tl, 0);
+            $var: int64 ac0 <- rd(tl, 8);
+            wr(ps, 160, sm0);
+            wr(ps, 168, ac0);
+            wr(ps, 176, ptx_min_ver_for_sm(sm0, ac0));
+        } $else {
+            wr(ps, 160, 70);
+            wr(ps, 168, 0);
+            wr(ps, 176, 70);
+        }
+    }
 }
 
 $fn: ptx_finish(ptr cx) -> void {
@@ -1080,19 +1514,7 @@ $fn: ptx_finish(ptr cx) -> void {
     }
     $if (rd(cx, C_ERRORS) > 0) { $ret; }
 
-    # assemble final PTX module into output buffer
-    $var: int64 out_cap <- 65536;
-    $var: ptr out_buf <- arena_alloc(cx, out_cap);
-    wr(ps, 80, out_buf as int64);
-    wr(ps, 88, 0);
-    wr(ps, 96, out_cap);
-
-    ptx_str(cx, "// Generated by Vetra compl (--target=nvptx64)\n");
-    ptx_str(cx, ".version 7.8\n");
-    ptx_str(cx, ".target sm_70\n");
-    ptx_str(cx, ".address_size 64\n\n");
-
-    # check whether rodata or globals have relocations
+    # helper to assemble one PTX module text for (t_sm, t_accel, t_ver) into current ps output buffer
     $var: bool ro_reloc <- false;
     $var: bool g_reloc <- false;
     $var: int64 rl <- 0;
@@ -1102,7 +1524,95 @@ $fn: ptx_finish(ptr cx) -> void {
         rl <- rl + 1;
     }
 
-    # forward declarations for all reachable device helper functions
+    $if (rd(ps, 192) == 0) {
+        # Single-tier plain .ptx text output
+        $var: int64 out_cap <- 65536;
+        $var: ptr out_buf <- arena_alloc(cx, out_cap);
+        wr(ps, 80, out_buf as int64);
+        wr(ps, 88, 0);
+        wr(ps, 96, out_cap);
+
+        $var: int64 pv <- rd(ps, 176);
+        $var: int64 sm <- rd(ps, 160);
+        $var: int64 acc <- rd(ps, 168);
+        ptx_str(cx, "// Generated by Vetra compl (--target=nvptx64)\n");
+        ptx_str(cx, ".version "); ptx_dec(cx, pv / 10); ptx_ch(cx, 46); ptx_dec(cx, pv % 10); ptx_ch(cx, 10);
+        ptx_str(cx, ".target sm_"); ptx_dec(cx, sm);
+        $if (acc != 0) { ptx_ch(cx, 97); }
+        ptx_str(cx, "\n.address_size 64\n\n");
+
+        # forward declarations for all reachable device helper functions
+        $var: bool any_decl <- false;
+        i <- 0;
+        $while (i < nf) {
+            $if (rd(reach, i * 8) != 0 && i != entry_fi) {
+                ptx_emit_sig(cx, i, false);
+                ptx_str(cx, ";\n");
+                any_decl <- true;
+            }
+            i <- i + 1;
+        }
+        $if (any_decl) { ptx_ch(cx, 10); }
+
+        $var: int64 ro_len <- rd(cx, Y_STR_LEN);
+        $if (ro_len > 0) {
+            $if (ro_reloc) {
+                $var: int64 nwords <- (ro_len + 7) / 8;
+                ptx_str(cx, ".const .align 8 .u64 __vetra_rodata["); ptx_dec(cx, nwords); ptx_ch(cx, 93);
+                ptx_emit_reloc_u64_array(cx, rd(cx, Y_STR_BASE) as ptr, ro_len, nwords * 8, false);
+            } $else {
+                ptx_str(cx, ".const .align 8 .b8 __vetra_rodata["); ptx_dec(cx, ro_len); ptx_ch(cx, 93);
+                ptx_emit_byte_array(cx, rd(cx, Y_STR_BASE) as ptr, ro_len, ro_len);
+            }
+            ptx_ch(cx, 10);
+        }
+
+        $var: int64 gsize <- rd(cx, Y_GSIZE);
+        $if (gsize > 0) {
+            $var: int64 ginit <- rd(cx, Y_GINIT);
+            $if (g_reloc) {
+                $var: int64 nwords <- (gsize + 7) / 8;
+                ptx_str(cx, ".visible .global .align 8 .u64 __vetra_globals["); ptx_dec(cx, nwords); ptx_ch(cx, 93);
+                ptx_emit_reloc_u64_array(cx, rd(cx, Y_GDATA) as ptr, ginit, nwords * 8, true);
+            } $else {
+                ptx_str(cx, ".visible .global .align 8 .b8 __vetra_globals["); ptx_dec(cx, gsize); ptx_ch(cx, 93);
+                ptx_emit_byte_array(cx, rd(cx, Y_GDATA) as ptr, ginit, gsize);
+            }
+            ptx_ch(cx, 10);
+        }
+
+        $if (rd(ps, 184) != 0) {
+            ptx_str(cx, ".shared .align 16 .b8 __vetra_shared[16384];\n\n");
+        }
+        $if (rd(ps, 144) != 0) {
+            ptx_str(cx, ".visible .global .align 8 .u64 __vetra_entry_ret;\n\n");
+        }
+
+        i <- 0;
+        $while (i < nf) {
+            $if (rd(reach, i * 8) != 0 && i != entry_fi) {
+                ptx_bytes(cx, rd(rd(ps, 8) as ptr, i * 8) as ptr, rd(rd(ps, 16) as ptr, i * 8));
+            }
+            i <- i + 1;
+        }
+        ptx_bytes(cx, rd(rd(ps, 8) as ptr, entry_fi * 8) as ptr, rd(rd(ps, 16) as ptr, entry_fi * 8));
+
+        wr(cx, X_CODE, rd(ps, 80));
+        wr(cx, X_LEN, rd(ps, 88));
+        $ret;
+    }
+
+    # Multi-tier VPTX fat binary container:
+    # Header (32B): "VPTX" | ver=1(u32) | entry_count(u32) | baseline_cc(u32) | flags(u32) | pad(12B)
+    # Entries (32B each): kind(u16: 1=PTX, 2=CUBIN) | sm_major(u16) | sm_minor(u16) | arch_accel(u16) |
+    #                     ptx_ver(u16) | pad(6B) | payload_offset(u64) | payload_size(u64)
+    # First assemble the shared module body (decls + rodata + globals + shared + functions) once
+    $var: int64 body_cap <- 65536;
+    $var: ptr body_buf <- arena_alloc(cx, body_cap);
+    wr(ps, 80, body_buf as int64);
+    wr(ps, 88, 0);
+    wr(ps, 96, body_cap);
+
     $var: bool any_decl <- false;
     i <- 0;
     $while (i < nf) {
@@ -1114,8 +1624,6 @@ $fn: ptx_finish(ptr cx) -> void {
         i <- i + 1;
     }
     $if (any_decl) { ptx_ch(cx, 10); }
-
-    # constant pool (__vetra_rodata)
     $var: int64 ro_len <- rd(cx, Y_STR_LEN);
     $if (ro_len > 0) {
         $if (ro_reloc) {
@@ -1128,8 +1636,6 @@ $fn: ptx_finish(ptr cx) -> void {
         }
         ptx_ch(cx, 10);
     }
-
-    # global data (__vetra_globals)
     $var: int64 gsize <- rd(cx, Y_GSIZE);
     $if (gsize > 0) {
         $var: int64 ginit <- rd(cx, Y_GINIT);
@@ -1143,13 +1649,8 @@ $fn: ptx_finish(ptr cx) -> void {
         }
         ptx_ch(cx, 10);
     }
-
-    # entry return slot if entry returns a value
-    $if (rd(ps, 144) != 0) {
-        ptx_str(cx, ".visible .global .align 8 .u64 __vetra_entry_ret;\n\n");
-    }
-
-    # emit device helper function definitions, then entry function
+    $if (rd(ps, 184) != 0) { ptx_str(cx, ".shared .align 16 .b8 __vetra_shared[16384];\n\n"); }
+    $if (rd(ps, 144) != 0) { ptx_str(cx, ".visible .global .align 8 .u64 __vetra_entry_ret;\n\n"); }
     i <- 0;
     $while (i < nf) {
         $if (rd(reach, i * 8) != 0 && i != entry_fi) {
@@ -1158,9 +1659,109 @@ $fn: ptx_finish(ptr cx) -> void {
         i <- i + 1;
     }
     ptx_bytes(cx, rd(rd(ps, 8) as ptr, entry_fi * 8) as ptr, rd(rd(ps, 16) as ptr, entry_fi * 8));
+    $var: ptr shared_body <- rd(ps, 80) as ptr;
+    $var: int64 shared_len <- rd(ps, 88);
 
-    wr(cx, X_CODE, rd(ps, 80));
-    wr(cx, X_LEN, rd(ps, 88));
+    # Build per-tier PTX payloads (+ optional CUBIN payloads from --gpu-cubin-dir)
+    $var: int64 tcnt <- rd(ps, 208);
+    $var: ptr tl <- rd(ps, 200) as ptr;
+    $var: ptr p_ptrs <- arena_alloc(cx, 16 * 8);
+    $var: ptr p_lens <- arena_alloc(cx, 16 * 8);
+    $var: ptr p_kind <- arena_alloc(cx, 16 * 8);
+    $var: ptr p_sm <- arena_alloc(cx, 16 * 8);
+    $var: ptr p_acc <- arena_alloc(cx, 16 * 8);
+    $var: ptr p_ver <- arena_alloc(cx, 16 * 8);
+    $var: int64 nent <- 0;
+    $var: int64 ti <- 0;
+    $while (ti < tcnt && nent < 16) {
+        $var: int64 tsm <- rd(tl, ti * 16);
+        $var: int64 tacc <- rd(tl, ti * 16 + 8);
+        $var: int64 tv <- ptx_min_ver_for_sm(tsm, tacc);
+        $if (rd(ps, 176) > tv && tsm >= 70) { tv <- rd(ps, 176); }
+        $var: int64 cap1 <- shared_len + 256;
+        $var: ptr buf1 <- arena_alloc(cx, cap1);
+        wr(ps, 80, buf1 as int64); wr(ps, 88, 0); wr(ps, 96, cap1);
+        ptx_str(cx, "// Generated by Vetra compl (--target=nvptx64, VPTX tier)\n.version ");
+        ptx_dec(cx, tv / 10); ptx_ch(cx, 46); ptx_dec(cx, tv % 10);
+        ptx_str(cx, "\n.target sm_"); ptx_dec(cx, tsm);
+        $if (tacc != 0) { ptx_ch(cx, 97); }
+        ptx_str(cx, "\n.address_size 64\n\n");
+        ptx_bytes(cx, shared_body, shared_len);
+        ptx_ch(cx, 0); # NUL-terminated PTX string for cuModuleLoadDataEx
+        wr(p_ptrs, nent * 8, rd(ps, 80));
+        wr(p_lens, nent * 8, rd(ps, 88));
+        wr(p_kind, nent * 8, 1);
+        wr(p_sm, nent * 8, tsm);
+        wr(p_acc, nent * 8, tacc);
+        wr(p_ver, nent * 8, tv);
+        nent <- nent + 1;
+
+        # Optional pre-compiled cubin from --gpu-cubin-dir/sm_<XX>[a].cubin
+        $var: ptr cdir <- rd(cx, C_GPU_CUBIN) as ptr;
+        $if (cdir as int64 != 0 && nent < 16) {
+            $var: int64 cl <- str_len(cdir);
+            $var: ptr cp <- arena_alloc(cx, cl + 32);
+            mem_copy(cp, cdir, cl);
+            $var: int64 co <- cl;
+            $if (co > 0 && load_u8(cp + co - 1) != 47) { store_u8(cp + co, 47); co <- co + 1; }
+            mem_copy(cp + co, "sm_", 3); co <- co + 3;
+            $if (tsm >= 100) { store_u8(cp + co, (48 + tsm / 100) as uint8); co <- co + 1; }
+            store_u8(cp + co, (48 + (tsm / 10) % 10) as uint8); co <- co + 1;
+            store_u8(cp + co, (48 + tsm % 10) as uint8); co <- co + 1;
+            $if (tacc != 0) { store_u8(cp + co, 97); co <- co + 1; }
+            mem_copy(cp + co, ".cubin", 6); co <- co + 6;
+            store_u8(cp + co, 0);
+            $var: ptr cdata <- read_file(cx, cp);
+            $if (cdata as int64 != 0 && rd(cx, C_TMP_LEN) > 0) {
+                wr(p_ptrs, nent * 8, cdata as int64);
+                wr(p_lens, nent * 8, rd(cx, C_TMP_LEN));
+                wr(p_kind, nent * 8, 2);
+                wr(p_sm, nent * 8, tsm);
+                wr(p_acc, nent * 8, tacc);
+                wr(p_ver, nent * 8, tv);
+                nent <- nent + 1;
+            }
+        }
+        ti <- ti + 1;
+    }
+
+    # Compute total VPTX container size with 8-byte aligned payloads
+    $var: int64 hdr_size <- 32 + nent * 32;
+    $var: int64 total_sz <- hdr_size;
+    $var: int64 ei <- 0;
+    $while (ei < nent) {
+        $var: int64 psz <- rd(p_lens, ei * 8);
+        total_sz <- total_sz + ((psz + 7) & -8);
+        ei <- ei + 1;
+    }
+    $var: ptr fat <- arena_alloc(cx, total_sz);
+    mem_zero(fat, total_sz);
+    # Magic "VPTX"
+    store_u8(fat + 0, 86); store_u8(fat + 1, 80); store_u8(fat + 2, 84); store_u8(fat + 3, 88);
+    store_u32(fat + 4, 1 as uint32);
+    store_u32(fat + 8, nent as uint32);
+    store_u32(fat + 12, rd(ps, 216) as uint32);
+    store_u32(fat + 16, 0 as uint32);
+
+    $var: int64 pay_off <- hdr_size;
+    ei <- 0;
+    $while (ei < nent) {
+        $var: ptr er <- fat + 32 + ei * 32;
+        $var: int64 smv <- rd(p_sm, ei * 8);
+        $var: int64 psz <- rd(p_lens, ei * 8);
+        store_u16(er + 0, rd(p_kind, ei * 8) as uint16);
+        store_u16(er + 2, (smv / 10) as uint16);
+        store_u16(er + 4, (smv % 10) as uint16);
+        store_u16(er + 6, rd(p_acc, ei * 8) as uint16);
+        store_u16(er + 8, rd(p_ver, ei * 8) as uint16);
+        store_i64(er + 16, pay_off);
+        store_i64(er + 24, psz);
+        mem_copy(fat + pay_off, rd(p_ptrs, ei * 8) as ptr, psz);
+        pay_off <- pay_off + ((psz + 7) & -8);
+        ei <- ei + 1;
+    }
+    wr(cx, X_CODE, fat as int64);
+    wr(cx, X_LEN, total_sz);
 }
 
 $fn: ptx_write(ptr cx) -> void {

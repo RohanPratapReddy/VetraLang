@@ -105,7 +105,7 @@ Payload: `count` (`ULEB`), then `count` entries. An entry is a one-byte tag foll
 | `0D` | `union` | `align` `ULEB`, `nfields` `ULEB`, field type ids | `@repr(C)` union without a name: all fields at offset 0 |
 | `0E` | `intptr` | none | pointer-sized integer (target width); the type of `layout.size`, `layout.align`, `layout.offset`, `ptrtoint` and of `iconst.ptr`; `zext`, `sext` and `trunc` between `iN` and `intptr` are legal ([`6-operation-set.md`](6-operation-set.md)) |
 
-Changes against the first draft: `struct` loses its optional `name` path (`07 layout align nfields fields`), `union` loses its name (`0D align nfields fields`), bit 7 of the struct `layout` byte is `NOMINAL`, and float kinds above 5 are reserved.
+Changes against the first draft: `struct` loses its optional `name` path (`07 layout align nfields fields`), `union` loses its name (`0D align nfields fields`), bit 7 of the struct `layout` byte is `NOMINAL`, layout code `4` is the split array layout of `@repr(soa)`, and float kinds above 5 are reserved.
 
 ## 4.1 Struct layout (abstract) and nominal identity
 
@@ -117,6 +117,7 @@ The low bits of `layout` select the layout rule; **bit 7 is `NOMINAL`**, so the 
 | 1 | `@repr(C)`: declaration order, C padding rules of the active ABI | conventions |
 | 2 | `@repr(packed)`: alignment capped at 1 | conventions |
 | 3 | `@repr(transparent)`: exactly one field; size, alignment, ABI of the field | conventions (newtype layout, [`../../conventions/datatypes,buffers,registers-and-containers.md`](../../conventions/datatypes,buffers,registers-and-containers.md)) |
+| 4 | `@repr(soa)`: the value is declaration order like layout 1, but an **array** of the type is stored by column (`inheritance-and-composition.md` Section 8.3); valid only where the field sizes tile the value exactly | conventions |
 | bit 7 | `NOMINAL` | the entry is never merged with a structurally equal entry; equality of `NOMINAL` types is by id; default off |
 
 `align` is the explicit `@align(N)` value (`0` means natural alignment, otherwise a power of two). No offset, size or padding is stored anywhere ([`7-target-independence-and-layout.md`](7-target-independence-and-layout.md) Section 4).

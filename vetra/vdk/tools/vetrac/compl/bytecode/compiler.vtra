@@ -1731,12 +1731,12 @@ $fn: fn_set_pdef(ptr cx, ptr fr, int64 k, int64 blob) -> void {
 
 # ---- class hierarchies: which methods each class declares, and what follows from overriding ------------------------------------------------
 # entry (32 bytes): class type, name, name length
-$fn: cmn_add(ptr cx, int64 tid, ptr name, int64 len) -> void {
+$fn: cmn_add(ptr cx, int64 tid, ptr name, int64 len, int64 at) -> void {
     $if (rd(cx, Y_CMN) == 0) { wr(cx, Y_CMN, perm_alloc(cx, CMN_CAP * 32) as int64); }
     $var: int64 n <- rd(cx, Y_NCMN);
     $if (n >= CMN_CAP) { $ret; }
     $var: ptr e <- (rd(cx, Y_CMN) + n * 32) as ptr;
-    wr(e, 0, tid); wr(e, 8, perm_copy(cx, name, len) as int64); wr(e, 16, len);
+    wr(e, 0, tid); wr(e, 8, perm_copy(cx, name, len) as int64); wr(e, 16, len); wr(e, 24, at);
     wr(cx, Y_NCMN, n + 1);
 }
 # the parent class of a class (looked up from the module that declares it), or -1
@@ -1755,11 +1755,93 @@ $fn: cls_root(ptr cx, int64 tid) -> int64 {
     $var: int64 guard <- 0;
     $loop {
         $var: int64 p <- cls_parent(cx, t);
-        $if (p < 0 || guard > 64) { $break; }
+        # a flattened class is a composition of its parent, not a class below it: it opens its own hierarchy
+        # (inheritance-and-composition.md 7.2)
+        $if (p < 0 || guard > 64 || type_flattened(cx, t)) { $break; }
         t <- p; guard <- guard + 1;
     }
     $ret t;
 }
+
+# ---- the class metadata of docs/conventions/inheritance-and-composition.md: one 128-byte record per type id, in a side table (C_CLMETA) so
+# that neither the 192-byte type record nor the 48-byte field entry changes. It holds the modifiers of the class ($abstract, $sealed, $final,
+# $permits), the budget/ceiling/mode of $idep, and the per-member descriptor rows of the "$pcls" block (offsets 48..67) and of the "$chcls"
+# block (72..91). A record exists only for a class that states something.
+$fn: clm_rec(ptr cx, int64 t) -> ptr {
+    $if (t < T_USER || rd(cx, C_CLMETA) == 0) { $ret 0 as ptr; }
+    $ret rd(rd(cx, C_CLMETA) as ptr, t * 8) as ptr;
+}
+$fn: clm_new(ptr cx, int64 t) -> ptr {
+    $if (t < T_USER) { $ret 0 as ptr; }
+    $var: ptr r <- clm_rec(cx, t);
+    $if (r as int64 != 0) { $ret r; }
+    $if (rd(cx, C_CLMETA) == 0) {
+        $var: ptr tb <- perm_alloc(cx, MAX_TYPES * 8);
+        mem_zero(tb, MAX_TYPES * 8);
+        wr(cx, C_CLMETA, tb as int64);
+    }
+    r <- perm_alloc(cx, CLM_BYTES);
+    mem_zero(r, CLM_BYTES);
+    wr(r, 64, 0 - 1); wr(r, 88, 0 - 1); wr(r, 104, 0 - 1);
+    wr(rd(cx, C_CLMETA) as ptr, t * 8, r as int64);
+    $ret r;
+}
+$fn: clm_flags(ptr cx, int64 t) -> int64 {
+    $var: ptr r <- clm_rec(cx, t);
+    $if (r as int64 == 0) { $ret 0; }
+    $ret rd(r, 0);
+}
+$fn: clm_set(ptr cx, int64 t, int64 bit) -> void { $var: ptr r <- clm_new(cx, t); $if (r as int64 != 0) { wr(r, 0, rd(r, 0) | bit); } }
+# the level of the class in its hierarchy: the root is 0, its child 1, and so on (Section 3.1)
+$fn: cls_level(ptr cx, int64 tid) -> int64 {
+    $var: int64 t <- tid;
+    $var: int64 lv <- 0;
+    $var: int64 guard <- 0;
+    $loop {
+        $var: int64 p <- cls_parent(cx, t);
+        $if (p < 0 || guard > 64) { $break; }
+        lv <- lv + 1; t <- p; guard <- guard + 1;
+    }
+    $ret lv;
+}
+# the deepest absolute level of the hierarchy that participates: the nearest ancestor-or-self that states "$idep:set", else 7
+$fn: cls_budget(ptr cx, int64 tid) -> int64 {
+    $var: int64 t <- tid;
+    $var: int64 guard <- 0;
+    $while (t >= T_USER && guard < 64) {
+        $var: ptr r <- clm_rec(cx, t);
+        $if (r as int64 != 0 && rd(r, 8) != 0) { $ret rd(r, 8) - 1; }
+        $if (r as int64 != 0 && (rd(r, 0) & CLF_UNBOUNDED) != 0) { $ret INH_BUDGET_DEFAULT; }
+        t <- cls_parent(cx, t);
+        guard <- guard + 1;
+    }
+    $ret INH_BUDGET_DEFAULT;
+}
+# the build ceiling, 0 (refuse), 1 (seal) or 2 (flatten), inherited like the budget
+$fn: cls_mode(ptr cx, int64 tid) -> int64 {
+    $var: int64 t <- tid;
+    $var: int64 guard <- 0;
+    $var: int64 mode <- 0;
+    $while (t >= T_USER && guard < 64) {
+        $var: ptr r <- clm_rec(cx, t);
+        $if (r as int64 != 0 && rd(r, 16) != 0) { $ret rd(r, 16); }
+        t <- cls_parent(cx, t);
+        guard <- guard + 1;
+    }
+    $ret mode;
+}
+$fn: cls_ceiling(ptr cx, int64 tid) -> int64 {
+    $var: int64 t <- tid;
+    $var: int64 guard <- 0;
+    $while (t >= T_USER && guard < 64) {
+        $var: ptr r <- clm_rec(cx, t);
+        $if (r as int64 != 0 && rd(r, 24) != 0) { $ret rd(r, 24) - 1; }
+        t <- cls_parent(cx, t);
+        guard <- guard + 1;
+    }
+    $ret INH_BUDGET_DEFAULT;
+}
+
 $fn: cls_declares(ptr cx, int64 tid, ptr name, int64 len) -> bool {
     $var: int64 i <- 0;
     $while (i < rd(cx, Y_NCMN)) {
@@ -1786,7 +1868,10 @@ $fn: cls_virtuals(ptr cx, int64 root, ptr out) -> int64 {
     $var: int64 i <- 0;
     $while (i < rd(cx, Y_NCMN)) {
         $var: ptr e <- (rd(cx, Y_CMN) + i * 32) as ptr;
-        $if (cls_root(cx, rd(e, 0)) == root && cls_inherits(cx, rd(e, 0), rd(e, 8) as ptr, rd(e, 16)) >= 0) {
+        # a method takes a slot when a class overrides it, or when it is stated "$virtual" or "$abstract" (inheritance-and-composition.md 2)
+        $var: bool taken <- cls_inherits(cx, rd(e, 0), rd(e, 8) as ptr, rd(e, 16)) >= 0;
+        $if (!taken && (cls_member_flags(cx, rd(e, 0), rd(e, 8) as ptr, rd(e, 16)) & (MDF_VIRTUAL | MDF_ABSTRACT)) != 0) { taken <- true; }
+        $if (cls_root(cx, rd(e, 0)) == root && taken) {
             $var: int64 seen <- 0;
             $var: int64 k <- 0;
             $while (k < nv) { $if (rd(out, k * 16 + 8) == rd(e, 16) && mem_eq(rd(out, k * 16) as ptr, rd(e, 8) as ptr, rd(e, 16))) { seen <- 1; } k <- k + 1; }
@@ -1809,17 +1894,34 @@ $fn: cls_vindex(ptr cx, int64 tid, ptr name, int64 len) -> int64 {
     $ret 0 - 1;
 }
 
-# is `to` the class `from` or one of its ancestors? (a reference to a derived object converts to a reference to the base)
+# is `to` the class `from` or one of its ancestors? (a reference to a derived object converts to a reference to the base). A flattened
+# class is not below its parent any more: it is a composition of it, so the conversion across the boundary does not exist
+# (inheritance-and-composition.md 7.2)
 $fn: cls_derives(ptr cx, int64 from, int64 to) -> bool {
     $if (from < T_USER || to < T_USER) { $ret false; }
     $var: int64 t <- from;
     $var: int64 guard <- 0;
     $while (t >= 0 && guard < 64) {
         $if (t == to) { $ret true; }
+        $if (type_flattened(cx, t)) { $ret false; }
         t <- cls_parent(cx, t);
         guard <- guard + 1;
     }
     $ret false;
+}
+# the boundary of a flattened class's hierarchy, -1 when it is not flattened: the level that the cut falls after. "&B <- C" and "$ins" tests
+# across it are ERR_OOP_027 (inheritance-and-composition.md 7.2)
+$fn: cls_flatten_boundary(ptr cx, int64 from, int64 to) -> int64 {
+    $if (from < T_USER || to < T_USER) { $ret 0 - 1; }
+    $var: int64 t <- from;
+    $var: int64 guard <- 0;
+    $while (t >= 0 && guard < 64) {
+        $if (t == to) { $ret 0 - 1; }
+        $if (type_flattened(cx, t)) { $ret t; }
+        t <- cls_parent(cx, t);
+        guard <- guard + 1;
+    }
+    $ret 0 - 1;
 }
 
 # ============================================================================
@@ -2601,7 +2703,9 @@ $const: int64 VO_LAND <- 55;
 $const: int64 VO_JUMPREC <- 56;
 $const: int64 VO_AGGGET <- 57;
 $const: int64 VO_AGGPUT <- 58;
-$const: int64 VO_MAX <- 59;
+$const: int64 VO_GPU <- 59;
+$const: int64 VO_GPU_VOID <- 60;
+$const: int64 VO_MAX <- 61;
 # VO_LEASLOT: dst = address of a frame region (imm = first slot, b = number of slots); VO_MEMCPY: copy imm bytes from b to a;
 # VO_MEMZERO: clear imm bytes at a
 # VO_ADD/SUB/MUL carry imm = 1 when the operation traps on overflow
@@ -2760,7 +2864,7 @@ $fn: vop_uses_b(int64 op) -> bool {
     $ret (op >= VO_ADD && op <= VO_ROR) || (op >= VO_EQ && op <= VO_GE) || op == VO_STORE || op == VO_MEMCPY;
 }
 $fn: vop_defines(int64 op) -> bool {
-    $ret op == VO_CONST || op == VO_COPY || op == VO_LDLOC || (op >= VO_ADD && op <= VO_NOT) || op == VO_LNOT || (op >= VO_EQ && op <= VO_LOAD) || op == VO_STRADDR || op == VO_SYSCALL || (op == VO_CALL) || op == VO_LEASLOT || op == VO_FNADDR || op == VO_CALLI || op == VO_GADDR || op == VO_BITCAST || op == VO_FSQRT || op == VO_SIMDMASK || op == VO_CATCH || op == VO_AGGGET;
+    $ret op == VO_CONST || op == VO_COPY || op == VO_LDLOC || (op >= VO_ADD && op <= VO_NOT) || op == VO_LNOT || (op >= VO_EQ && op <= VO_LOAD) || op == VO_STRADDR || op == VO_SYSCALL || (op == VO_CALL) || op == VO_LEASLOT || op == VO_FNADDR || op == VO_CALLI || op == VO_GADDR || op == VO_BITCAST || op == VO_FSQRT || op == VO_SIMDMASK || op == VO_CATCH || op == VO_AGGGET || op == VO_GPU;
 }
 
 # added to the source type in a conversion record: the conversion saturates (not-a-number gives 0) instead of trapping
@@ -2924,7 +3028,7 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
             }
             $if (!simd_opcode_ok(imm & 4095) || (imm >&s 12) > 4) { vfail(cx, r, "unknown vector operation"); bad <- bad + 1; }
         }
-        $if (op == VO_CALL || op == VO_SYSCALL || op == VO_CALLI || op == VO_ATOMIC || op == VO_SIMD || op == VO_SIMDMASK || op == VO_AGGGET || op == VO_AGGPUT) {
+        $if (op == VO_CALL || op == VO_SYSCALL || op == VO_CALLI || op == VO_ATOMIC || op == VO_SIMD || op == VO_SIMDMASK || op == VO_AGGGET || op == VO_AGGPUT || op == VO_GPU || op == VO_GPU_VOID) {
             $if (b != nargs) { vfail(cx, r, "argument count differs from the ARG sequence"); bad <- bad + 1; }
             $if (op == VO_CALL) {
                 $var: ptr callee <- fn_rec(cx, imm);
@@ -3678,7 +3782,7 @@ $fn: vbf_check(ptr cx, ptr file, int64 len, ptr secs) -> int64 {
         $if ((fl & 254) != 0) { br_fail(cx, "compressed sections are not supported"); $ret 0 - 1; }
         $if (size > 2147483647 || size == 0) { br_fail(cx, "bad section size"); $ret 0 - 1; }
         $if (kind >= 32768 && (fl & 1) == 0) { br_fail(cx, "a vendor section must be optional"); $ret 0 - 1; }
-        $if (kind < 32 && kind != VBF_KIND_META && kind != VBF_KIND_VIRB && kind != 2 && kind != 3 && kind != 4 && kind != 5 && kind != 6 && kind != 10 && (fl & 1) == 0) { br_fail(cx, "unknown core section"); $ret 0 - 1; }
+        $if (kind < 32 && kind != VBF_KIND_META && kind != VBF_KIND_VIRB && kind != 2 && kind != 3 && kind != 4 && kind != 5 && kind != 6 && kind != 10 && kind != 12 && (fl & 1) == 0) { br_fail(cx, "unknown core section"); $ret 0 - 1; }
         wr(secs, 8 + i * 32, kind); wr(secs, 16 + i * 32, fl); wr(sizes, i * 8, size);
         sum <- sum + (size as uint64);
         last_kind <- kind;
@@ -4018,11 +4122,130 @@ $fn: repr_packed_here(ptr cx) -> bool {
     lex_restore(cx, sv);
     $ret yes;
 }
+# is the "@repr" at the current token one that names "word" among its arguments
+$fn: repr_names_here(ptr cx, ptr word, int64 wl) -> bool {
+    $if (!at_attr(cx, "@repr")) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool yes <- false;
+    $if (tok_is_op(cx, op1(40))) {
+        lex_next(cx);
+        $var: int64 d <- 1;
+        $while (d > 0 && rd(cx, L_KIND) != K_EOF) {
+            $if (tok_is_op(cx, op1(40))) { d <- d + 1; }
+            $if (tok_is_op(cx, op1(41))) { d <- d - 1; }
+            $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), word)) { yes <- true; }
+            lex_next(cx);
+        }
+    }
+    lex_restore(cx, sv);
+    $ret yes;
+}
+$fn: repr_soa_here(ptr cx) -> bool { $ret repr_names_here(cx, "soa", 3); }
+# what a run of attributes in front of one declaration asks for, as a bit set: 1 "soa", 2 "packed", 4 "C", 8 an "@align" (also "@repr(align(n))").
+# The run has to be read as a whole, because the words may stand in either order, in one "@repr" group or in several attributes, and one
+# token at a time cannot see its neighbours (inheritance-and-composition.md 8.3)
+$fn: attr_run_flags(ptr cx) -> int64 {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: int64 f <- 0;
+    $while (rd(cx, L_KIND) == K_ATTR || rd(cx, L_KIND) == K_SEMI) {
+        $if (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); $continue; }
+        $var: bool isalign <- at_attr(cx, "@align");
+        $var: bool isrepr <- at_attr(cx, "@repr");
+        lex_next(cx);
+        $if (isalign) { f <- f | 8; }
+        $if (tok_is_op(cx, op1(40))) {
+            lex_next(cx);
+            $var: int64 d <- 1;
+            $while (d > 0 && rd(cx, L_KIND) != K_EOF) {
+                $if (tok_is_op(cx, op1(40))) { d <- d + 1; }
+                $if (tok_is_op(cx, op1(41))) { d <- d - 1; }
+                $if (rd(cx, L_KIND) == K_IDENT) {
+                    $var: ptr w <- tok_ptr(cx);
+                    $var: int64 wl <- tok_len(cx);
+                    $if (name_is(w, wl, "soa")) { f <- f | 1; }
+                    $if (name_is(w, wl, "packed")) { f <- f | 2; }
+                    $if (name_is(w, wl, "C")) { f <- f | 4; }
+                    $if (name_is(w, wl, "align")) { f <- f | 8; }
+                }
+                lex_next(cx);
+            }
+        } $else $if (isalign) { f <- f | 8; }
+        $if (!isalign && !isrepr) { $if (tok_is_op(cx, op1(40))) { skip_group(cx); } }
+    }
+    lex_restore(cx, sv);
+    $ret f;
+}
+# a struct whose "@repr(soa)" makes it a column layout (inheritance-and-composition.md 8.3): it has no value of its own, only an array of it does
+$fn: type_is_soa(ptr cx, int64 t) -> bool { $ret ty_is_struct(cx, t) && type_soa(cx, t); }
+
 $fn: type_packed(ptr cx, int64 t) -> bool { $ret rd(cx, C_PACKTY) != 0 && load_u8(rd(cx, C_PACKTY) as ptr + t) != 0; }
 $fn: type_set_packed(ptr cx, int64 t) -> void {
     $if (rd(cx, C_PACKTY) == 0) { wr(cx, C_PACKTY, perm_alloc(cx, MAX_TYPES) as int64); }
     store_u8(rd(cx, C_PACKTY) as ptr + t, 1);
 }
+# "@repr(soa)" (inheritance-and-composition.md 8.3): the struct has no value layout of its own; an array of it keeps one column per field, and
+# the columns are reached as "a.field[i]". The mark follows the "@repr(packed)" one, a byte per type id in a side table
+$fn: type_soa(ptr cx, int64 t) -> bool { $ret rd(cx, C_SOATY) != 0 && t >= T_USER && load_u8(rd(cx, C_SOATY) as ptr + t) != 0; }
+$fn: type_set_soa(ptr cx, int64 t) -> void {
+    $if (rd(cx, C_SOATY) == 0) { wr(cx, C_SOATY, perm_alloc(cx, MAX_TYPES) as int64); }
+    store_u8(rd(cx, C_SOATY) as ptr + t, 1);
+}
+# 8.3 of inheritance-and-composition.md: "@repr(soa)" is the declarative spelling of the split layout. The value of the struct is unchanged
+# (sizeof(P), fields at their offsets); what changes is the layout of "Arr[P:N]": one column per field, all N elements of a column contiguous.
+# Column k therefore starts at sum_{j<k} sizeof(field_j) * N, and its element stride is sizeof(field_k), not sizeof(P)
+$fn: soa_col_count(ptr cx, int64 t) -> int64 { $ret rd(ty_rec(cx, t), 48); }
+# the offset of column fi in an array of N elements of the SoA struct t
+$fn: soa_col_off(ptr cx, int64 t, int64 fi, int64 n) -> int64 {
+    $var: ptr f <- rd(ty_rec(cx, t), 40) as ptr;
+    $var: int64 off <- 0;
+    $var: int64 i <- 0;
+    $while (i < fi) { off <- off + ty_size_of(cx, rd(f, i * 48 + 16)) * n; i <- i + 1; }
+    $ret off;
+}
+# the type of the column: an array of the field's type with one element per row, so "a.x[i]" and "a.x.$len" work as on any array
+$fn: soa_col_type(ptr cx, int64 t, int64 fi, int64 n) -> int64 { $ret ty_array(cx, rd((rd(ty_rec(cx, t), 40) + fi * 48) as ptr, 16), n); }
+# the field index a member name selects on a SoA struct, -1 when the struct has no such field
+$fn: soa_field_index(ptr cx, int64 t, ptr name, int64 len) -> int64 {
+    $var: int64 fi <- ty_field_find(cx, t, name, len);
+    $if (fi < 0) { $ret 0 - 1; }
+    $ret fi;
+}
+# an array whose element is an "@repr(soa)" struct: the only place a column view exists. Its size is still N * sizeof(P), which is what
+# keeps globals, memcpy, drop registration and the VBF aggregate section working
+$fn: soa_array_of(ptr cx, int64 t) -> int64 {
+    $if (t < T_USER || !ty_is_array(cx, t)) { $ret 0 - 1; }
+    $var: int64 et <- ty_pointee(cx, t);
+    $if (et < T_USER || !type_is_soa(cx, et)) { $ret 0 - 1; }
+    $ret et;
+}
+# the class a "$idep:mode <- \"flatten\"" turned into a composition: it keeps the parent's bytes as its prefix and never joins the parent's
+# hierarchy again (inheritance-and-composition.md 7)
+$fn: type_flattened(ptr cx, int64 t) -> bool { $ret rd(cx, C_FLATTY) != 0 && t >= T_USER && load_u8(rd(cx, C_FLATTY) as ptr + t) != 0; }
+$fn: type_set_flattened(ptr cx, int64 t, int64 lv) -> void {
+    $if (rd(cx, C_FLATTY) == 0) { wr(cx, C_FLATTY, perm_alloc(cx, MAX_TYPES) as int64); }
+    store_u8(rd(cx, C_FLATTY) as ptr + t, 1);
+    $if (rd(cx, C_FLTLV) == 0) { wr(cx, C_FLTLV, perm_alloc(cx, MAX_TYPES * 8) as int64); }
+    wr(rd(cx, C_FLTLV) as ptr, t * 8, lv + 1);
+}
+# the level at which a flattened class was cut from its hierarchy, -1 when it is not flattened
+$fn: type_flatten_level(ptr cx, int64 t) -> int64 {
+    $if (!type_flattened(cx, t) || rd(cx, C_FLTLV) == 0) { $ret 0 - 1; }
+    $ret rd(rd(cx, C_FLTLV) as ptr, t * 8) - 1;
+}
+# 7.1 step 1: a flattened class is a composition, so its first member is the parent's state as one embedded value named "parent". Its bytes
+# are the prefix the class already holds, so the field is described rather than copied: offset 0, the parent's size, the parent's alignment
+$fn: flt_parent_name(ptr cx, ptr name, int64 len) -> bool { $ret len == 6 && mem_eq(name, "parent", 6); }
+# the parent a flattened class embeds, -1 when it embeds none
+$fn: flt_parent_of(ptr cx, int64 t) -> int64 {
+    $if (!type_flattened(cx, t)) { $ret 0 - 1; }
+    $var: int64 p <- cls_parent(cx, t);
+    $if (p < T_USER) { $ret 0 - 1; }
+    $ret p;
+}
+
 # what a packed struct may hold: plain numbers of at most 8 bytes, truth values and characters, and arrays or structs that need no alignment.
 # Values that own storage, texts and atomics stay out: they are reached through references
 $fn: packed_field_allowed(ptr cx, int64 ft) -> bool {
@@ -4074,10 +4297,25 @@ $fn: attr_check(ptr cx) -> void {
     }
     $if (!name_is(p, n, "@repr")) { attr_other(cx, p, n); $ret; }
     $var: int64 at <- rd(cx, L_START);
+    # 8.3: the two layouts are alternatives, and the pair may be written in either order in one "@repr" or two, so the whole run is read
+    $if (attrs_before_struct(cx)) {
+        $var: int64 rf <- attr_run_flags(cx);
+        $if ((rf & 1) != 0 && (rf & 2) != 0) {
+            diag_emit(cx, E_UNSUPPORTED, at, "@repr(soa) together with \"packed\" (a column layout and a field layout are alternatives)");
+        } $else $if ((rf & 1) != 0 && (rf & 4) != 0) {
+            diag_emit(cx, E_UNSUPPORTED, at, "@repr(soa) together with \"C\" (a column layout and a field layout are alternatives)");
+        } $else $if ((rf & 1) != 0 && (rf & 8) != 0) {
+            diag_emit(cx, E_UNSUPPORTED, at, "@repr(soa) together with an alignment (a column layout has no padding to place)");
+        }
+    }
     $if (repr_packed_here(cx) && !attrs_before_struct(cx)) { diag_emit(cx, E_UNSUPPORTED, at, "@repr(packed) stands before a struct declaration"); }
+    $if (repr_soa_here(cx) && !attrs_before_struct(cx)) {
+        diag_emit(cx, E_UNSUPPORTED, at, "@repr(soa) stands before a struct declaration (a class, an enum or a value keeps its fields together)");
+    }
     $if (align_here(cx) != 0) {
         align_check(cx, align_here(cx), at);
         $if (repr_packed_here(cx)) { diag_emit(cx, E_UNSUPPORTED, at, "@repr(packed) together with an alignment"); }
+        $if (repr_soa_here(cx)) { diag_emit(cx, E_UNSUPPORTED, at, "@repr(soa) together with an alignment (a column layout has no padding to place)"); }
         $ret;
     }
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
@@ -4089,9 +4327,23 @@ $fn: attr_check(ptr cx) -> void {
         $while (d > 0 && rd(cx, L_KIND) != K_EOF) {
             $if (tok_is_op(cx, op1(40))) { d <- d + 1; }
             $if (tok_is_op(cx, op1(41))) { d <- d - 1; }
-            $if (rd(cx, L_KIND) == K_IDENT && !name_is(tok_ptr(cx), tok_len(cx), "packed")) {
+            $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "soa")) {
+                # "soa": an array of the struct keeps one column per field (inheritance-and-composition.md 8.3). It is a layout of the
+                # array, so it cannot stand beside "C" or "packed": those place the fields of the value itself
+                $var: ptr back <- arena_alloc(cx, LEX_SAVE_BYTES);
+                lex_save(cx, back);
+                lex_restore(cx, sv);
+                $var: bool fieldlayout <- repr_names_here(cx, "C", 1) || repr_packed_here(cx);
+                lex_restore(cx, back);
+                $if (fieldlayout) {
+                    diag_emit(cx, E_UNSUPPORTED, at, "@repr(soa) together with \"C\" or \"packed\" (a column layout and a field layout are alternatives)");
+                    $break;
+                }
+            }
+            $if (rd(cx, L_KIND) == K_IDENT && !name_is(tok_ptr(cx), tok_len(cx), "packed") && !name_is(tok_ptr(cx), tok_len(cx), "soa")) {
+
                 # "C": fields are laid out in the order written, as C does. On an enum it would ask for another size
-                $if (!name_is(tok_ptr(cx), tok_len(cx), "C")) { diag_emit(cx, E_UNSUPPORTED, at, "this @repr (\"C\" and \"packed\" on a struct are accepted)"); $break; }
+                $if (!name_is(tok_ptr(cx), tok_len(cx), "C")) { diag_emit(cx, E_UNSUPPORTED, at, "this @repr (\"C\", \"packed\" and \"soa\" on a struct are accepted)"); $break; }
                 $var: ptr here <- arena_alloc(cx, LEX_SAVE_BYTES);
                 lex_save(cx, here);
                 lex_restore(cx, sv);
@@ -4468,6 +4720,296 @@ $fn: parse_field_type_name(ptr cx, ptr out) -> bool {
     $ret true;
 }
 
+# ---- composition (docs/conventions/inheritance-and-composition.md 5.1) ----------------------------------------------------------------
+# "$compose: [HeaderInfo, PayloadData <- "payload"]" embeds struct values in the class. The entries live in a side table (C_COMPOSE), one
+# record per type id, so that neither the type record nor the field entry changes:
+#   0 the entries, 8 their number, 16 their capacity
+# and one entry (CP_ENT bytes) is
+#   0 the attribute name, 8 its length, 16 the struct type, 24 the offset of the value, 32 its field index, 40 flags (1 name written)
+$const: int64 CP_REC <- 32;
+$const: int64 CP_ENT <- 48;
+$const: int64 CP_NAME <- 0;
+$const: int64 CP_LEN <- 8;
+$const: int64 CP_TYPE <- 16;
+$const: int64 CP_OFF <- 24;
+$const: int64 CP_FIELD <- 32;
+$const: int64 CP_FLAGS <- 40;
+$const: int64 CPF_ALIAS <- 1;
+$const: int64 CP_CAP <- 32;
+$fn: compose_rec(ptr cx, int64 t) -> ptr {
+    $if (t < T_USER || rd(cx, C_COMPOSE) == 0) { $ret 0 as ptr; }
+    $ret rd(rd(cx, C_COMPOSE) as ptr, t * 8) as ptr;
+}
+$fn: compose_new(ptr cx, int64 t) -> ptr {
+    $if (t < T_USER) { $ret 0 as ptr; }
+    $var: ptr r <- compose_rec(cx, t);
+    $if (r as int64 != 0) { $ret r; }
+    $if (rd(cx, C_COMPOSE) == 0) { wr(cx, C_COMPOSE, perm_alloc(cx, MAX_TYPES * 8) as int64); }
+    r <- perm_alloc(cx, CP_REC);
+    mem_zero(r, CP_REC);
+    wr(r, 0, perm_alloc(cx, CP_CAP * CP_ENT) as int64);
+    wr(r, 16, CP_CAP);
+    wr(rd(cx, C_COMPOSE) as ptr, t * 8, r as int64);
+    $ret r;
+}
+$fn: compose_count(ptr cx, int64 t) -> int64 {
+    $var: ptr r <- compose_rec(cx, t);
+    $if (r as int64 == 0) { $ret 0; }
+    $ret rd(r, 8);
+}
+# a class body may be read more than once (ty_complete is called again for every type that needs the finished record), so the record is
+# emptied before the body is read again; the fields themselves are rebuilt from scratch the same way
+$fn: compose_reset(ptr cx, int64 t) -> void {
+    $var: ptr r <- compose_rec(cx, t);
+    $if (r as int64 != 0) { wr(r, 8, 0); }
+}
+$fn: compose_entry(ptr cx, int64 t, int64 i) -> ptr {
+    $var: ptr r <- compose_rec(cx, t);
+    $if (r as int64 == 0 || i < 0 || i >= rd(r, 8)) { $ret 0 as ptr; }
+    $ret rd(r, 0) as ptr + i * CP_ENT;
+}
+# the attribute name of an embedded struct: the snake_case form of its type name ("HeaderInfo" -> "header_info"), one mechanical rule and no
+# suffix stripping, so that a reader never has to guess the name. An underscore goes in front of a capital that follows a small letter or a
+# digit, and in front of the last capital of a run that a small letter follows ("URLInfo" -> "url_info").
+$fn: snake_name(ptr cx, ptr s, int64 n, ptr outlen) -> ptr {
+    $var: int64 m <- n * 2 + 2;
+    $var: ptr b <- perm_alloc(cx, m);
+    $var: int64 o <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 c <- load_u8(s + i) as int64;
+        $var: bool up <- c >= 65 && c <= 90;
+        $var: bool low <- c >= 97 && c <= 122;
+        $var: bool dig <- c >= 48 && c <= 57;
+        $if (up && i > 0) {
+            $var: int64 p <- load_u8(s + i - 1) as int64;
+            $var: bool plow <- (p >= 97 && p <= 122) || (p >= 48 && p <= 57);
+            $var: bool pup <- p >= 65 && p <= 90;
+            $var: bool nlow <- i + 1 < n && (load_u8(s + i + 1) as int64) >= 97 && (load_u8(s + i + 1) as int64) <= 122;
+            $if (plow || (pup && nlow) || (!plow && !pup)) { store_u8(b + o, 95); o <- o + 1; }
+        }
+        $if (up) { c <- c + 32; }
+        $else $if (!low && !dig) { store_u8(b + o, 95); o <- o + 1; }
+        $if (low || dig || up) { store_u8(b + o, c as uint8); o <- o + 1; }
+        i <- i + 1;
+    }
+    store_u8(b + o, 0);
+    wr(outlen, 0, o);
+    $ret b;
+}
+# the composed member named "name" of type t, its entry or 0
+$fn: compose_find(ptr cx, int64 t, ptr name, int64 len) -> ptr {
+    $var: int64 n <- compose_count(cx, t);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr e <- compose_entry(cx, t, i);
+        $if (rd(e, CP_LEN) == len && mem_eq(rd(e, CP_NAME) as ptr, name, len)) { $ret e; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+# a field of a composed struct that the outer type promotes ("$pub" in the struct): fills out and returns true. out holds
+#   0 the offset in the outer value, 8 the type (the field's, or the struct's for a method), 16 unused, 24 the kind
+#   (PROM_FIELD or PROM_MTD), 32 the composed entry. The promoted name is a shorthand for "$cslf.<member>.<name>": it has the same
+# offset and the same address, never a second location.
+$const: int64 PROM_FIELD <- 1;
+$const: int64 PROM_MTD <- 2;
+$fn: promoted_find(ptr cx, int64 t, ptr name, int64 len, ptr out) -> bool {
+    wr(out, 0, 0); wr(out, 8, 0); wr(out, 24, 0); wr(out, 32, 0);
+    $var: int64 n <- compose_count(cx, t);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr e <- compose_entry(cx, t, i);
+        $var: int64 st <- rd(e, CP_TYPE);
+        $if (st >= T_USER && ty_need(cx, st, rd(cx, L_START))) {
+            $var: int64 fi <- ty_field_find(cx, st, name, len);
+            $if (fi >= 0 && (cls_member_flags(cx, st, name, len) & MDF_PUB) != 0) {
+                $var: ptr fr <- (rd(ty_rec(cx, st), 40) + fi * 48) as ptr;
+                wr(out, 0, rd(e, CP_OFF) + rd(fr, 24));
+                wr(out, 8, rd(fr, 16));
+                wr(out, 24, PROM_FIELD);
+                wr(out, 32, e as int64);
+                $ret true;
+            }
+            # a method of the composed struct is promoted the same way, static-dispatched; a "$delegate" for that member lists the names
+            # it exposes, and only those are promoted (5.2)
+            $if (fi < 0 && own_method_find(cx, st, name, len) >= 0 && delegate_allows(cx, t, rd(e, CP_NAME) as ptr, rd(e, CP_LEN), name, len)) {
+                wr(out, 0, rd(e, CP_OFF)); wr(out, 8, st); wr(out, 24, PROM_MTD); wr(out, 32, e as int64);
+                $ret true;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# the composed member that provides the method "name" of the outer type t, or 0 (its methods are reached through "$cslf.<member>")
+$fn: promoted_method_home(ptr cx, int64 t, ptr name, int64 len) -> ptr {
+    $var: int64 n <- compose_count(cx, t);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr e <- compose_entry(cx, t, i);
+        $var: int64 st <- rd(e, CP_TYPE);
+        $if (st >= T_USER && ty_need(cx, st, rd(cx, L_START)) && own_method_find(cx, st, name, len) >= 0 && delegate_allows(cx, t, rd(e, CP_NAME) as ptr, rd(e, CP_LEN), name, len)) { $ret e; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+# ---- delegation (docs/conventions/inheritance-and-composition.md 5.2) ----------------------------------------------------------------
+# "$delegate: http_transport -> $mtd: "get", "post"" states, explicitly, which methods of a composed member the class exposes. It is the
+# explicit form of the promotion of 5.1 rule 3, and it restricts it: a class that states a delegation for a member exposes only the names
+# it lists, so that a call site reads "$cslf.get(u)" instead of "$cslf.http_transport.get(u)". A name the member's type does not provide is
+# ERR_OOP_029. The forward is static-dispatched and carries no vtable slot, exactly as a promoted method.
+$fn: delegate_rec(ptr cx, int64 t) -> ptr {
+    $if (t < T_USER || rd(cx, C_DELEGATE) == 0) { $ret 0 as ptr; }
+    $ret rd(rd(cx, C_DELEGATE) as ptr, t * 8) as ptr;
+}
+$fn: delegate_new(ptr cx, int64 t) -> ptr {
+    $if (t < T_USER) { $ret 0 as ptr; }
+    $var: ptr r <- delegate_rec(cx, t);
+    $if (r as int64 != 0) { $ret r; }
+    $if (rd(cx, C_DELEGATE) == 0) { wr(cx, C_DELEGATE, perm_alloc(cx, MAX_TYPES * 8) as int64); }
+    r <- perm_alloc(cx, DG_REC);
+    mem_zero(r, DG_REC);
+    wr(r, 0, perm_alloc(cx, DG_CAP * DG_ENT) as int64);
+    wr(r, 16, DG_CAP);
+    wr(rd(cx, C_DELEGATE) as ptr, t * 8, r as int64);
+    $ret r;
+}
+$fn: delegate_reset(ptr cx, int64 t) -> void {
+    $var: ptr r <- delegate_rec(cx, t);
+    $if (r as int64 != 0) { wr(r, 8, 0); }
+}
+$fn: delegate_count(ptr cx, int64 t) -> int64 {
+    $var: ptr r <- delegate_rec(cx, t);
+    $if (r as int64 == 0) { $ret 0; }
+    $ret rd(r, 8);
+}
+$fn: delegate_entry(ptr cx, int64 t, int64 i) -> ptr {
+    $var: ptr r <- delegate_rec(cx, t);
+    $ret rd(r, 0) as ptr + i * DG_ENT;
+}
+# does class t state a delegation at all?
+$fn: delegate_any(ptr cx, int64 t) -> bool { $ret delegate_count(cx, t) > 0; }
+# is "name" exposed through the composed member "mn" of class t? With no delegation stated for that member every method is promoted;
+# a member the class delegates explicitly exposes only the names listed for it
+$fn: delegate_allows(ptr cx, int64 t, ptr mn, int64 ml, ptr name, int64 len) -> bool {
+    $var: int64 n <- delegate_count(cx, t);
+    $var: int64 i <- 0;
+    $var: bool stated <- false;
+    $while (i < n) {
+        $var: ptr e <- delegate_entry(cx, t, i);
+        $if (rd(e, 8) == ml && mem_eq(rd(e, 0) as ptr, mn, ml)) {
+            stated <- true;
+            $if (rd(e, 24) == len && mem_eq(rd(e, 16) as ptr, name, len)) { $ret true; }
+        }
+        i <- i + 1;
+    }
+    $ret !stated;
+}
+# "$delegate: <member> -> $mtd: "a", "b"": records the entries of class t. Returns 1 when it accepted them, -1 after a diagnostic. The whole
+# statement is read either way, so that one bad name does not leave the body parser inside the list
+$fn: delegate_parse(ptr cx, int64 t) -> int64 {
+    lex_next(cx);
+    $if (!expect_op(cx, op1(58), ":")) { skip_member(cx); $ret 0 - 1; }
+    $if (rd(cx, L_KIND) != K_IDENT && !at_quoted_name(cx) && !at_hidden_name(cx)) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "the composed member to delegate to"); skip_member(cx); $ret 0 - 1; }
+    $var: ptr mp <- name_ptr(cx);
+    $var: int64 ml <- name_len(cx);
+    $var: int64 mat <- rd(cx, L_START);
+    lex_next(cx);
+    $var: bool arrow <- accept_op(cx, op2(45, 62));
+    $if (!arrow && !accept_op(cx, op1(58))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "\"->\""); skip_member(cx); $ret 0 - 1; }
+    $if (at_word(cx, "$mtd") || at_word(cx, "$method") || at_decl(cx, "$fn")) { lex_next(cx); accept_op(cx, op1(58)); }
+    $if (!expect_op(cx, op1(91), "[")) { skip_member(cx); $ret 0 - 1; }
+    $var: int64 bad <- 0;
+    # the composed member must exist: it names the value the forward is made on
+    $var: ptr ce <- compose_find(cx, t, mp, ml);
+    $var: int64 st <- 0 - 1;
+    $if (ce as int64 == 0) { diag_emit(cx, E_INH_DESCRIPTOR, mat, "$delegate names a composed member the class does not have"); bad <- 1; }
+    $else { st <- rd(ce, CP_TYPE); $if (!ty_need(cx, st, mat)) { bad <- 1; } }
+    $var: ptr dr <- delegate_new(cx, t);
+    $loop {
+        skip_semis(cx);
+        $if (accept_op(cx, op1(93))) { $break; }
+        $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "]"); $ret 0 - 1; }
+        $if (rd(cx, L_KIND) != K_IDENT && !at_quoted_name(cx)) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a method name"); }
+        $else {
+            $var: ptr np <- name_ptr(cx);
+            $var: int64 nl <- name_len(cx);
+            $var: int64 nat <- rd(cx, L_START);
+            # the member's type must provide the name: 5.2 states ERR_OOP_029 for one it does not
+            $if (bad == 0 && own_method_find(cx, st, np, nl) < 0) { diag_emit(cx, E_INH_DESCRIPTOR, nat, "the composed type has no such method"); bad <- 1; }
+            $if (nl < 1) { diag_emit(cx, E_EXPECTED, nat, "a method name"); bad <- 1; }
+            $if (bad == 0) {
+                $var: int64 cnt <- rd(dr, 8);
+                $if (cnt >= rd(dr, 16)) { diag_emit(cx, E_UNSUPPORTED, nat, "more than 64 delegated methods in one class"); bad <- 1; }
+                $else {
+                    $var: ptr e <- rd(dr, 0) as ptr + cnt * DG_ENT;
+                    wr(e, 0, mp as int64); wr(e, 8, ml); wr(e, 16, np as int64); wr(e, 24, nl);
+                    wr(dr, 8, cnt + 1);
+                }
+            }
+        }
+        lex_next(cx);
+        $if (!accept_op(cx, op1(44))) { accept_op(cx, op1(93)); $break; }
+    }
+    $ret 1 - bad;
+}
+
+# reads the list after "$compose:" and records the entries of class t; returns the number of entries added, -1 after a diagnostic
+$fn: compose_parse(ptr cx, int64 t) -> int64 {
+    lex_next(cx);
+    $var: int64 at0 <- rd(cx, L_START);
+    $if (!expect_op(cx, op1(58), ":")) { $ret 0 - 1; }
+    $if (!expect_op(cx, op1(91), "[")) { $ret 0 - 1; }
+    $var: ptr cr <- compose_new(cx, t);
+    $if (cr as int64 == 0) { $ret 0 - 1; }
+    $var: int64 added <- 0;
+    $loop {
+        skip_semis(cx);
+        $if (accept_op(cx, op1(93))) { $break; }
+        $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "]"); $ret 0 - 1; }
+        $var: int64 at1 <- rd(cx, L_START);
+        $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_DOLLAR && !at_quoted_name(cx)) { diag_emit(cx, E_EXPECTED, at1, "a struct name"); $ret 0 - 1; }
+        $var: int64 st <- parse_type(cx);
+        $if (st == T_ERR) { $ret 0 - 1; }
+        $if (st < T_USER || !ty_is_struct(cx, st)) { diag_emit(cx, E_UNKNOWN_TYPE, at1, "a $compose entry must be a $struct or a $cls"); $ret 0 - 1; }
+        $if (st == t) { diag_emit(cx, E_RECURSIVE_TYPE, at1, 0); $ret 0 - 1; }
+        # the attribute name: snake_case of the type name, or the name written after "<-"
+        $var: ptr name <- 0 as ptr;
+        $var: int64 nl <- 0;
+        $var: int64 flags <- 0;
+        $if (accept_op(cx, op2(60, 45)) || accept_op(cx, op1(58))) {
+            $if (rd(cx, L_KIND) != K_STR && rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a quoted name"); $ret 0 - 1; }
+            $if (rd(cx, L_KIND) == K_STR) { name <- rd(cx, L_VAL) as ptr; nl <- rd(cx, L_SFX); }
+            $else { name <- name_ptr(cx); nl <- name_len(cx); }
+            flags <- CPF_ALIAS;
+            lex_next(cx);
+        } $else {
+            $var: ptr tn <- ty_display(cx, st);
+            name <- snake_name(cx, tn, str_len(tn), cr + 24);
+            nl <- rd(cr, 24);
+        }
+        $if (nl < 1) { diag_emit(cx, E_EXPECTED, at1, "an attribute name"); $ret 0 - 1; }
+        # the entry
+        $var: int64 cnt <- rd(cr, 8);
+        $if (cnt >= rd(cr, 16)) { diag_emit(cx, E_UNSUPPORTED, at1, "more than 32 composed members in one type"); $ret 0 - 1; }
+        $var: ptr e <- rd(cr, 0) as ptr + cnt * CP_ENT;
+        wr(e, CP_NAME, name as int64); wr(e, CP_LEN, nl); wr(e, CP_TYPE, st);
+        wr(e, CP_OFF, 0); wr(e, CP_FIELD, 0 - 1); wr(e, CP_FLAGS, flags);
+        wr(cr, 8, cnt + 1);
+        added <- added + 1;
+        $if (!accept_op(cx, op1(44))) { accept_op(cx, op1(93)); $break; }
+    }
+    $var: int64 j <- 0;
+    $while (j < added) {
+        $var: ptr e2 <- compose_entry(cx, t, rd(cr, 8) - added + j);
+        $var: int64 st2 <- rd(e2, CP_TYPE);
+        $if (!ty_need(cx, st2, rd(cx, L_START))) { $ret 0 - 1; }
+        j <- j + 1;
+    }
+    $ret added;
+}
+
 $fn: complete_struct(ptr cx, int64 t) -> void {
     # the current token is the opening brace
     $var: ptr rec <- ty_rec(cx, t);
@@ -4477,6 +5019,9 @@ $fn: complete_struct(ptr cx, int64 t) -> void {
     $var: int64 al <- 1;
     $var: int64 has_def <- 0;
     $var: ptr tmp <- arena_alloc(cx, 32);
+    # the body is read again whenever the record is completed again, so the composed members of the previous read are dropped first
+    compose_reset(cx, t);
+    delegate_reset(cx, t);
     $if (rd(rec, 136) >= 1 && rd(rec, 144) > 0) {
         switch_refuse(cx, SW_INHERITANCE, rd(cx, L_START));
         $var: int64 pid <- ty_find_named(cx, rd(rec, 152) as ptr, rd(rec, 144));
@@ -4486,16 +5031,30 @@ $fn: complete_struct(ptr cx, int64 t) -> void {
             $var: ptr prc <- ty_rec(cx, pid);
             $if (rd(prc, 72) != 2) { diag_emit(cx, E_TYPE_MISMATCH, rd(cx, L_START), "a class cannot inherit from itself"); }
             $else {
+                cls_child_check(cx, t, pid, rd(cx, L_START));
                 n <- rd(prc, 48);
                 mem_copy(fields, rd(prc, 40) as ptr, n * 48);
                 off <- rd(prc, 8); al <- rd(prc, 16);
                 wr(rec, 128, pid + 1);
                 $if (rd(prc, 160) == 1) { has_def <- 1; }
+                # "$idep:mode <- \"flatten\"": a class at budget + 1 and deeper is demoted to a composition of its parent
+                # (inheritance-and-composition.md 7). The prefix stays in place, so every own field keeps its offset and the size does not
+                # move; what changes is that the relation is no longer observed: cls_derives and cls_root stop here
+                $var: int64 plv <- cls_level(cx, pid) + 1;
+                $if (plv > cls_budget(cx, pid) && cls_mode(cx, pid) == 3) {
+                    type_set_flattened(cx, t, plv);
+                    # the whole subtree is flattened: a class under a flattened one is at budget + 2 and deeper, and inherits the mode
+                    $if ((clm_flags(cx, pid) & CLF_SEALED) != 0) {
+                        diag_emit(cx, E_INH_FLATTEN, rd(cx, L_START), "a $sealed family cannot be flattened (inheritance-and-composition.md 7.2)");
+                    }
+                }
             }
         }
     }
-    # a class of a hierarchy in which some method is overridden carries a pointer to its method table at offset 0 (the root adds it)
-    $if (rd(rec, 136) >= 1 && cls_is_poly(cx, t)) {
+    # a class of a hierarchy in which some method is overridden carries a pointer to its method table at offset 0 (the root adds it). A
+    # flattened class starts its own hierarchy (inheritance-and-composition.md 7.1), so it never joins the ancestor table: its prefix may
+    # hold one, left there by the parent, but the class adds no word of its own
+    $if (rd(rec, 136) >= 1 && !type_flattened(cx, t) && cls_is_poly(cx, t)) {
         switch_refuse(cx, SW_DISPATCH, rd(cx, L_START));
         wr(rec, 136, 2);
         has_def <- 1;
@@ -4530,12 +5089,67 @@ $fn: complete_struct(ptr cx, int64 t) -> void {
         }
         $if (at_word(cx, "$id")) { lex_next(cx); accept_op(cx, op1(58)); const_int(cx); skip_semis(cx); $continue; }
         $if (at_iht_block(cx)) { iht_block(cx, t); $continue; }
+        # "$compose: [HeaderInfo, PayloadData]": the listed structs become attributes of the class, one embedded value each
+        $if (at_word(cx, "$compose")) {
+            $var: int64 cat <- rd(cx, L_START);
+            $var: int64 nadd <- compose_parse(cx, t);
+            $if (nadd > 0) {
+                $var: int64 ci <- rd(compose_rec(cx, t), 8) - nadd;
+                $while (ci < rd(compose_rec(cx, t), 8)) {
+                    $var: ptr ce <- compose_entry(cx, t, ci);
+                    $var: int64 cst <- rd(ce, CP_TYPE);
+                    $var: ptr cn <- rd(ce, CP_NAME) as ptr;
+                    $var: int64 cl <- rd(ce, CP_LEN);
+                    $if (ty_field_find_in(fields, n, cn, cl) >= 0) { diag_emit(cx, E_DUPLICATE, cat, "member"); }
+                    $else $if (n >= 96) { diag_emit(cx, E_UNSUPPORTED, cat, "more than 96 fields in one type"); }
+                    $else {
+                        $var: int64 ca <- ty_align_of(cx, cst);
+                        off <- align_up(off, ca);
+                        wr(fields, n * 48, cn as int64); wr(fields, n * 48 + 8, cl); wr(fields, n * 48 + 16, cst); wr(fields, n * 48 + 24, off);
+                        wr(fields, n * 48 + 32, 0); wr(fields, n * 48 + 40, rd(cx, P_MOD));
+                        wr(ce, CP_OFF, off); wr(ce, CP_FIELD, n);
+                        $if (ty_is_struct(cx, cst) && rd(ty_rec(cx, cst), 160) == 1) { has_def <- 1; }
+                        n <- n + 1;
+                        off <- off + ty_size_of(cx, cst);
+                        $if (ca > al) { al <- ca; }
+                    }
+                    ci <- ci + 1;
+                }
+            }
+            $if (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); }
+            $continue;
+        }
+        # "$delegate: http_transport -> $mtd: "get", "post"": the named methods of the composed member the class exposes (5.2)
+        $if (at_word(cx, "$delegate")) {
+            delegate_parse(cx, t);
+            $if (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); }
+            $continue;
+        }
+        # "$abstract $attr: x: T", "$final ...", "$virtual ...", "$pub ...": the modifiers of a member (inheritance-and-composition.md 2)
+        $var: int64 mmods <- 0;
+        $if (at_member_modifier(cx)) { mmods <- member_mods_scan(cx); }
+        # "$pub: x: T" of the conventions: the modifier, a colon, then the field; "$prv:" states the default and is read the same way
+        $if (mmods == 0 && at_word(cx, "$prv")) { lex_next(cx); accept_op(cx, op1(58)); }
+        $if (mmods != 0 && tok_is_op(cx, op1(58))) { lex_next(cx); }
+        $if (mmods != 0 && !at_word(cx, "$attr") && !at_word(cx, "$field") && !at_word(cx, "$var") && !at_word(cx, "$struct")
+            && !at_word(cx, "$mtd") && !at_decl(cx, "$fn") && !at_word(cx, "$method") && !at_word(cx, "$operator") && !at_word(cx, "$build")
+            && rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_DOLLAR) {
+            diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "this modifier on a member (\"$abstract\", \"$final\", \"$virtual\" and \"$pub\" go before \"$mtd\" or \"$attr\")");
+            skip_member(cx); $continue;
+        }
+        $if (at_word(cx, "$mtd") || at_decl(cx, "$fn") || at_word(cx, "$method") || at_word(cx, "$operator") || at_word(cx, "$build")) {
+            $if (mmods != 0) { member_flags_ahead(cx, t, mmods); }
+            $loop { $if (tok_is_op(cx, op1(123)) || rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); }
+            $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
+            $continue;
+        }
         # "$var: T name" is the attribute spelling of the conventions, "$struct: S name" a composed member
         $if (at_word(cx, "$field") || at_word(cx, "$attr") || at_word(cx, "$var") || at_word(cx, "$struct")) { lex_next(cx); accept_op(cx, op1(58)); }
         $var: int64 at <- rd(cx, L_START);
         wr(cx, C_SLKIND, 0);
         $if (!parse_field_type_name(cx, tmp)) { sync_stmt(cx); accept_op(cx, op1(44)); $continue; }
         $var: int64 ft <- rd(tmp, 0);
+        $if (mmods != 0) { cls_member_flag(cx, t, rd(tmp, 8) as ptr, rd(tmp, 16), MDK_ATTR, mmods); }
         dunder_check(cx, rd(tmp, 8) as ptr, rd(tmp, 16), at, true);
         $var: bool viewfield <- rd(cx, C_SLKIND) == 1 && ft != T_ERR && ty_is_slice(cx, ft);
         $var: ptr dblob <- 0 as ptr;
@@ -4576,9 +5190,69 @@ $fn: complete_struct(ptr cx, int64 t) -> void {
         n <- rd(laid, 0); off <- rd(laid, 8); al <- rd(laid, 16); has_def <- rd(laid, 24);
     }
     wr(rec, 40, fields as int64); wr(rec, 48, n); wr(rec, 160, has_def);
+    compose_promote_check(cx, t);
+    # 8.3: the array of a SoA struct must tile exactly: N * sizeof(P) is its size, so the columns of all N rows have to fill it with no
+    # padding left over. The attribute stands only where sum(sizeof(field)) == sizeof(P), which is the invariant the layout rests on
+    $if (type_soa(cx, t)) {
+        $var: int64 sum <- 0;
+        $var: int64 si <- 0;
+        $var: ptr sf <- rd(rec, 40) as ptr;
+        $while (si < rd(rec, 48)) { sum <- sum + ty_size_of(cx, rd(sf, si * 48 + 16)); si <- si + 1; }
+        $if (sum != rd(rec, 8)) {
+            diag_emit(cx, E_UNSUPPORTED, rd(rec, 64), "@repr(soa) on a struct with padding (the columns of N rows must fill N * sizeof(P) exactly; add a field of the needed width, or use @repr(C))");
+        }
+    }
+    # 7.2: a class that some "$idep:mode <- \"flatten\"" turned into a composition can no longer carry a vtable slot or an abstract
+    # declaration: the members it inherited are reached through the embedded parent, which has no slot for them here
+    $if (type_flattened(cx, t)) { flatten_subtree_check(cx, t); }
     # "@align(n)" raises the alignment, and with it the size
     $if (type_align_asked(cx, t) > al) { al <- type_align_asked(cx, t); }
     wr(rec, 16, al); wr(rec, 8, align_up(off, al));
+}
+# 5.1 rules 4 and 7: a promoted "$pub" field never shadows. It must not carry a name the outer type already has (its own field or an
+# inherited one), nor a name another composed member promotes; either is ERR_OOP_018 (E11123 here), never resolved by order. A promoted
+# method is precedence instead of error (rule 3): the class's own method wins and the promoted one is reached through the attribute
+$fn: compose_promote_check(ptr cx, int64 t) -> void {
+    $var: int64 n <- compose_count(cx, t);
+    $var: int64 i <- 0;
+    $var: ptr pbuf <- arena_alloc(cx, 64);
+    $while (i < n) {
+        $var: ptr e <- compose_entry(cx, t, i);
+        $var: int64 st <- rd(e, CP_TYPE);
+        $if (st >= T_USER && ty_need(cx, st, rd(cx, L_START))) {
+            $var: ptr fr <- rd(ty_rec(cx, st), 40) as ptr;
+            $var: int64 fn <- rd(ty_rec(cx, st), 48);
+            $var: int64 k <- 0;
+            $while (k < fn) {
+                $var: ptr fnp <- rd(fr, k * 48) as ptr;
+                $var: int64 fnl <- rd(fr, k * 48 + 8);
+                $if ((cls_member_flags(cx, st, fnp, fnl) & MDF_PUB) != 0) {
+                    $var: int64 clash <- 0;
+                    # a name the outer type states itself (its own field, or one it inherited)
+                    $var: int64 oi <- 0;
+                    $while (oi < rd(ty_rec(cx, t), 48)) {
+                        $var: ptr of <- rd(ty_rec(cx, t), 40) as ptr;
+                        $if (rd(of, oi * 48 + 8) == fnl && mem_eq(rd(of, oi * 48) as ptr, fnp, fnl)) { clash <- 1; $break; }
+                        oi <- oi + 1;
+                    }
+                    # a name an earlier composed member already promotes
+                    $var: int64 j <- 0;
+                    $while (clash == 0 && j < i) {
+                        $var: ptr e2 <- compose_entry(cx, t, j);
+                        $var: int64 st2 <- rd(e2, CP_TYPE);
+                        $if (st2 >= T_USER && ty_need(cx, st2, rd(cx, L_START)) && ty_field_find(cx, st2, fnp, fnl) >= 0 && (cls_member_flags(cx, st2, fnp, fnl) & MDF_PUB) != 0) { clash <- 1; }
+                        j <- j + 1;
+                    }
+                    $if (clash == 1) {
+                        mem_copy(pbuf, fnp, fnl); store_u8(pbuf + fnl, 0);
+                        diag_emit(cx, E_DUPLICATE, rd(cx, L_START), pbuf);
+                    }
+                }
+                k <- k + 1;
+            }
+        }
+        i <- i + 1;
+    }
 }
 # "if $pcls { .. }" (what children inherit) and "if $chcls { .. }" (what this child inherits) inside a class body
 $fn: at_iht_block(ptr cx) -> bool {
@@ -4600,8 +5274,10 @@ $fn: skip_iht_block(ptr cx) -> void {
 # lists. A block of "$pcls" governs what the children of its class get, one of "$chcls" what its class gets; "$idep:set <- n" stops the
 # members of its class n generations down. "$init" is always inherited. Access to a member that was not let through is E0809
 # the record of a class: 0 which blocks it has (1 "$pcls", 2 "$chcls"), per block k (0, 1) at 8 + 8k what "$all" covers (1 methods,
-# 2 attributes), at 24 + 8k the number of listed names, at 40 + 8k their table (name, length, covers); at 56 the depth plus one
-$const: int64 IHT_BYTES <- 64;
+# 2 attributes), at 24 + 8k the number of listed names, at 40 + 8k their table (name, length, covers); at 56 + 8k the "$idep:set" of the
+# block plus one. The descriptor rows of a block live in the class metadata record (C_CLMETA), so a budget of one block can no longer
+# overwrite the other's
+$const: int64 IHT_BYTES <- 72;
 $const: int64 IHT_NAMES <- 64;
 $const: int64 IHT_MTD <- 1;
 $const: int64 IHT_ATTR <- 2;
@@ -4619,7 +5295,8 @@ $fn: iht_rec_new(ptr cx, int64 t) -> ptr {
 }
 $fn: hidden_name(ptr name, int64 len) -> bool { $ret len > 2 && load_u8(name) == 36 && load_u8(name + 1) == 95; }
 $fn: at_hidden_name(ptr cx) -> bool { $ret rd(cx, L_KIND) == K_DOLLAR && hidden_name(tok_ptr(cx), tok_len(cx)); }
-$fn: iht_passes(ptr r, int64 k, ptr name, int64 len, int64 kind) -> bool {
+$fn: iht_passes(ptr cx, int64 t, int64 k, ptr name, int64 len, int64 kind) -> bool {
+    $var: ptr r <- iht_rec(cx, t);
     $if (r as int64 == 0 || (rd(r, 0) & (k + 1)) == 0) { $ret true; }
     $if ((rd(r, 8 + k * 8) & kind) != 0 && load_u8(name) != 95) { $ret true; }
     $var: ptr names <- rd(r, 40 + k * 8) as ptr;
@@ -4628,7 +5305,21 @@ $fn: iht_passes(ptr r, int64 k, ptr name, int64 len, int64 kind) -> bool {
         $if ((rd(names, i * 24 + 16) & kind) != 0 && rd(names, i * 24 + 8) == len && mem_eq(rd(names, i * 24) as ptr, name, len)) { $ret true; }
         i <- i + 1;
     }
+    # a descriptor row ("x -> $depth <- 1") selects the member as well, so a block that only holds rows still lets those members through
+    $var: int64 ri <- 0;
+    $var: int64 nrows <- md_count(cx, t, k);
+    $while (ri < nrows) {
+        $var: ptr row <- md_tab_at(cx, t, k) + ri * MD_BYTES;
+        $if ((rd(row, MD_KIND) & kind) != 0 && rd(row, MD_LEN) == len && mem_eq(rd(row, MD_NAME) as ptr, name, len)) { $ret true; }
+        ri <- ri + 1;
+    }
     $ret false;
+}
+# the number of descriptor rows of block k of class t
+$fn: md_count(ptr cx, int64 t, int64 k) -> int64 {
+    $var: ptr cr <- clm_rec(cx, t);
+    $if (cr as int64 == 0) { $ret 0; }
+    $ret rd(cr, 48 + k * 24 + 8);
 }
 # is the member "name", declared by class a, a member of class t
 $fn: member_inherited(ptr cx, int64 t, int64 a, ptr name, int64 len, int64 kind) -> bool {
@@ -4639,13 +5330,44 @@ $fn: member_inherited(ptr cx, int64 t, int64 a, ptr name, int64 len, int64 kind)
     $while (d != a) {
         $var: int64 p <- rd(ty_rec(cx, d), 128) - 1;
         $if (p < 0) { $ret true; }
-        $if (!iht_passes(iht_rec(cx, p), 0, name, len, kind) || !iht_passes(iht_rec(cx, d), 1, name, len, kind)) { $ret false; }
+        $if (!iht_passes(cx, p, 0, name, len, kind) || !iht_passes(cx, d, 1, name, len, kind)) { $ret false; }
         far <- far + 1;
         d <- p;
     }
     $var: ptr r <- iht_rec(cx, a);
-    $ret r as int64 == 0 || rd(r, 56) == 0 || far < rd(r, 56);
+    # the "$pcls" budget of the declaring class: the number of levels its members may travel (per block, at 56 + 8k)
+    $var: int64 budget <- 0;
+    $if (r as int64 != 0) { budget <- rd(r, 56); }
+    $ret budget == 0 || far < budget;
 }
+# ---- the ladder of inheritance-and-composition.md 4.2: a member with no row decays with the relative depth d = level(t) - level(a) ----
+# the write rung an attribute keeps at d
+$fn: ladder_reach(int64 d) -> int64 {
+    $if (d <= 1) { $ret MDR_RW; }
+    $if (d <= 3) { $ret MDR_R; }
+    $if (d <= 5) { $ret MDR_INIT; }
+    $ret MDR_NONE;
+}
+# the capability a method keeps at d: 0 override, 1 seal, 2 const, 3 drop
+$fn: ladder_cap(int64 d) -> int64 {
+    $if (d <= 2) { $ret 0; }
+    $if (d <= 4) { $ret 1; }
+    $if (d <= 6) { $ret 2; }
+    $ret 3;
+}
+# the state a member declared by class a is in for class t, written into out (see member_effective below); 0 when it is not a member
+$const: int64 ME_PRESENT <- 0;
+$const: int64 ME_REACH <- 8;
+$const: int64 ME_CAP <- 16;
+$const: int64 ME_DEGRADE <- 24;
+$const: int64 ME_DISPATCH <- 32;
+$const: int64 ME_STATE <- 40;
+$const: int64 ME_SHARE <- 48;
+$const: int64 ME_DEPTH <- 56;
+$const: int64 ME_LEVEL <- 64;
+$const: int64 ME_FAR <- 72;
+$const: int64 ME_ROW <- 80;
+$const: int64 ME_BYTES <- 96;
 # the class of t or of its parents that declares field number i
 $fn: field_home(ptr cx, int64 t, int64 i) -> int64 {
     $var: int64 c <- t;
@@ -4672,9 +5394,374 @@ $fn: field_inherited_check(ptr cx, int64 t, int64 i, int64 at) -> void {
     $var: ptr fr <- (rd(ty_rec(cx, t), 40) + i * 48) as ptr;
     $if (!member_inherited(cx, t, field_home(cx, t, i), rd(fr, 0) as ptr, rd(fr, 8), IHT_ATTR)) { diag_emit(cx, E_NOT_INHERITED, at, 0); }
 }
+# the descriptor row in force for "name" between the declaring class a and t: the nearest level that names the member wins, and its
+# row is the one the effective values of that member are read from (a child's row may only narrow an ancestor's, see member_effective)
+$fn: member_row(ptr cx, int64 t, int64 a, ptr name, int64 len) -> ptr {
+    $var: int64 d <- t;
+    $var: int64 guard <- 0;
+    $while (d >= a && guard < 64) {
+        $var: ptr row <- md_row(cx, d, 0, name, len);
+        $if (row as int64 != 0) { $ret row; }
+        $if (d == a) { $break; }
+        d <- cls_parent(cx, d);
+        guard <- guard + 1;
+    }
+    $ret 0 as ptr;
+}
+# the descriptor row that names "name" in block k of class t, or 0
+$fn: md_row(ptr cx, int64 t, int64 k, ptr name, int64 len) -> ptr {
+    $var: int64 i <- md_find(cx, t, k, name, len);
+    $if (i < 0) { $ret 0 as ptr; }
+    $ret md_tab_at(cx, t, k) + i * MD_BYTES;
+}
+# member_effective(cx, t, a, name, kind, out) fills out (see the ME_* offsets) with the member "name" declared by class a as class t
+# sees it: whether it is present at all, the $reach rung an attribute keeps, the capability a method keeps (0 override, 1 seal, 2 const,
+# 3 drop), the $degrade in force, the $dispatch, the $state and the $share. The order is the one the document fixes: a descriptor row
+# between the declaring class and t wins over the sigil selection, the sigil selection wins over the ladder; the ladder of 4.2 applies
+# when no row states the parameter; $depth moves the boundary, and $degrade decides what the member is at depth + 1.
+$fn: member_effective(ptr cx, int64 t, int64 a, ptr name, int64 len, int64 kind, ptr out) -> void {
+    wr(out, ME_PRESENT, 0); wr(out, ME_REACH, 0 - 1); wr(out, ME_CAP, 0 - 1); wr(out, ME_DEGRADE, 0 - 1);
+    wr(out, ME_DISPATCH, 0 - 1); wr(out, ME_STATE, 0 - 1); wr(out, ME_SHARE, 0 - 1); wr(out, ME_DEPTH, 0 - 1);
+    wr(out, ME_LEVEL, 0); wr(out, ME_FAR, 0); wr(out, ME_ROW, 0);
+    # the selection rule of the "$pcls" / "$chcls" blocks is the gate: a member they do not let through is not a member here
+    $if (!member_inherited(cx, t, a, name, len, kind)) { $ret; }
+    $var: int64 far <- cls_level(cx, t) - cls_level(cx, a);
+    wr(out, ME_FAR, far); wr(out, ME_LEVEL, cls_level(cx, a));
+    # 7.1: a class a "$idep:mode <- \"flatten\"" demoted reaches the members of its embedded parent the way "$compose" reaches the members
+    # of a composed struct, not down an inheritance ladder: the composition edge restarts the depth, so the parent's members are not
+    # dropped by the ladder of 4.2 at the very boundary that caused the flatten. Only the override right is lost (7.2: no relation across
+    # the cut), and a descriptor row still narrows what it names
+    $var: bool composed <- type_flattened(cx, t) && a != t && cls_level(cx, a) < cls_level(cx, t);
+    $if (composed) { far <- 0; wr(out, ME_FAR, 0); }
+    $var: bool attr <- (kind & MDK_ATTR) != 0;
+    $var: int64 depth <- 0 - 1;
+    $var: int64 degrade <- 0 - 1;
+    $var: int64 reach <- 0 - 1;
+    $var: int64 disp <- 0 - 1;
+    $var: int64 state <- 0 - 1;
+    $var: int64 share <- 0 - 1;
+    $var: ptr row <- member_row(cx, t, a, name, len);
+    $if (row as int64 != 0) {
+        wr(out, ME_ROW, row as int64);
+        depth <- rd(row, MD_DEPTH); degrade <- rd(row, MD_DEGRADE);
+        reach <- rd(row, MD_REACH); disp <- rd(row, MD_DISPATCH);
+        state <- rd(row, MD_STATE); share <- rd(row, MD_SHARE);
+        # a row of a class below the declaring one may not deepen the boundary, so take the smaller of the two
+        $var: ptr decl <- md_row(cx, a, 0, name, len);
+        $if (decl as int64 != 0 && decl as int64 != row as int64) {
+            $var: int64 dd <- rd(decl, MD_DEPTH);
+            $if (dd >= 0 && (depth < 0 || depth > dd)) { depth <- dd; }
+            $if (rd(decl, MD_DEGRADE) >= 0 && degrade < 0) { degrade <- rd(decl, MD_DEGRADE); }
+            $if (rd(decl, MD_REACH) >= 0 && reach < 0) { reach <- rd(decl, MD_REACH); }
+            $if (rd(decl, MD_DISPATCH) >= 0 && disp < 0) { disp <- rd(decl, MD_DISPATCH); }
+        }
+    }
+    wr(out, ME_DEPTH, depth); wr(out, ME_DEGRADE, degrade); wr(out, ME_STATE, state); wr(out, ME_SHARE, share);
+    # a class that states "$idep:set <- n" or "$idep:max" bounds every member of the hierarchy absolutely
+    $var: int64 budget <- cls_budget(cx, t);
+    $var: int64 ceiling <- cls_ceiling(cx, t);
+    $if (budget > ceiling) { budget <- ceiling; }
+    $var: int64 boundary <- budget - cls_level(cx, a);
+    $if (boundary < 0) { boundary <- 0; }
+    # $depth is relative to the declaring class; "$all" (or no row) means the ladder reaches to the budget
+    $var: int64 lim <- depth;
+    $if (lim < 0 || lim == MD_ALL) { lim <- boundary; }
+    $if (lim > boundary) { lim <- boundary; }
+    $if (far > lim) {
+        # past the boundary: $degrade decides whether the member is absent (drop), sealed, const or flattened
+        $if (degrade < 0) { degrade <- MDG_DROP; }
+        wr(out, ME_DEGRADE, degrade);
+        $if (degrade == MDG_DROP || degrade == MDG_FLATTEN) { $ret; }
+        wr(out, ME_PRESENT, 1);
+        $if (attr) {
+            wr(out, ME_REACH, MDR_R); wr(out, ME_STATE, MDS_RO);
+        }
+        $else {
+            $if (degrade == MDG_SEAL) { wr(out, ME_CAP, 1); }
+            $else { wr(out, ME_CAP, 2); }
+        }
+        $if (disp >= 0) { wr(out, ME_DISPATCH, disp); } $else { wr(out, ME_DISPATCH, MDI_STATIC); }
+        $if (share >= 0) { wr(out, ME_SHARE, share); } $else { wr(out, ME_SHARE, MDH_COPY); }
+        $ret;
+    }
+    wr(out, ME_PRESENT, 1);
+    $if (attr) {
+        $if (reach < 0) { reach <- ladder_reach(far); }
+        # a state narrows the reach it allows (2.4): "$ro" is writable in the declaring $init only, "$frozen" is not writable at all
+        $if (state >= 0) {
+            $var: int64 top <- MDR_RW;
+            $if (state == MDS_RO) { top <- MDR_INIT; }
+            $if (state == MDS_FROZEN || state == MDS_VCELL) { top <- MDR_R; }
+            $if (reach > top) { reach <- top; }
+        }
+        wr(out, ME_REACH, reach);
+        $if (share >= 0) { wr(out, ME_SHARE, share); } $else { wr(out, ME_SHARE, MDH_COPY); }
+        $if (state >= 0) { wr(out, ME_STATE, state); }
+    }
+    $else {
+        $var: int64 cap <- ladder_cap(far);
+        $if (degrade == MDG_SEAL && cap < 1) { cap <- 1; }
+        $if (degrade == MDG_CONST && cap < 2) { cap <- 2; }
+        wr(out, ME_CAP, cap);
+        $if (disp >= 0) { wr(out, ME_DISPATCH, disp); } $else { wr(out, ME_DISPATCH, MDI_STATIC); }
+    }
+}
+$const: int64 MD_LIMIT <- 64;
+# ---- the level intrinsics of inheritance-and-composition.md 3.6 -------------------------------------------------------------------
+# the levels of the hierarchy beyond class t at which the member "name", declared by class a, is still present and still reaches: the
+# boundary the rows and the ladder give it, minus the distance travelled; -1 when it is not a member here
+$fn: member_remaining(ptr cx, int64 t, int64 a, ptr name, int64 len, int64 kind) -> int64 {
+    $if (a < T_USER || !ty_is_struct(cx, t)) { $ret 0 - 1; }
+    $var: ptr eff <- arena_alloc(cx, ME_BYTES);
+    member_effective(cx, t, a, name, len, kind, eff);
+    $if (rd(eff, ME_PRESENT) == 0) { $ret 0 - 1; }
+    $var: int64 budget <- cls_budget(cx, t);
+    $var: int64 ceiling <- cls_ceiling(cx, t);
+    $if (budget > ceiling) { budget <- ceiling; }
+    $var: int64 boundary <- budget - cls_level(cx, a);
+    $if (boundary < 0) { boundary <- 0; }
+    $var: int64 lim <- rd(eff, ME_DEPTH);
+    $if (lim < 0 || lim == MD_ALL) { lim <- boundary; }
+    $if (lim > boundary) { lim <- boundary; }
+    $var: int64 rem <- lim - rd(eff, ME_FAR);
+    $if (rem < 0) { rem <- 0; }
+    $ret rem;
+}
+# the class that declares the member "name": the attribute with that name, else the method
+$fn: member_decl_class(ptr cx, int64 t, ptr name, int64 len) -> int64 {
+    $var: int64 fi <- ty_field_find(cx, t, name, len);
+    $if (fi >= 0) { $ret field_home(cx, t, fi); }
+    $ret method_home(cx, t, name, len);
+}
+# passes over the rest of a bracket pair "[" or "(", to behind the closing one
+$fn: skip_bracket(ptr cx) -> void {
+    $var: int64 d <- 0;
+    $while (rd(cx, L_KIND) != K_EOF) {
+        $if (tok_is_op(cx, op1(91)) || tok_is_op(cx, op1(40))) { d <- d + 1; }
+        $if (tok_is_op(cx, op1(93)) || tok_is_op(cx, op1(41))) { $if (d == 0) { lex_next(cx); $ret; } d <- d - 1; }
+        lex_next(cx);
+    }
+}
+# "$lv_of[T]()", "$depth_of[T, M]()" and "$reaches[T, M]()" (inheritance-and-composition.md 3.6): the level of a class in its hierarchy,
+# the effective reach of a member as that class sees it, and whether it still reaches. All three are constants of the compile time; a name
+# that is not a member is ERR_OOP_029, and reading them outside "$comptime" (or a constant) is ERR_OOP_009
+$fn: parse_level_query(ptr cx, int64 which, int64 at) -> void {
+    lex_next(cx);
+    $var: int64 close <- op1(93);
+    $if (tok_is_op(cx, op1(40))) { close <- op1(41); lex_next(cx); }
+    $else $if (!expect_op(cx, op1(91), "[ or (")) { p_err(cx); $ret; }
+    $var: int64 ty <- parse_type(cx);
+    $if (ty == T_ERR) { skip_bracket(cx); p_err(cx); $ret; }
+    $if (!ty_need(cx, ty, at)) { skip_bracket(cx); p_err(cx); $ret; }
+    $if (ty < T_USER || !ty_is_struct(cx, ty)) { diag_emit(cx, E_BAD_OPERAND, at, "a class"); skip_bracket(cx); p_err(cx); $ret; }
+    $if (which == 0) {
+        $if (!expect_op(cx, close, "the closing bracket")) { skip_bracket(cx); p_err(cx); $ret; }
+        $if (tok_is_op(cx, op1(40))) { lex_next(cx); $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; } }
+        $if (rd(cx, P_CTX) != 1 && rd(cx, C_CTBODY) == 0) { diag_emit(cx, E_OOP_REFLECT, at, "$lv_of"); p_err(cx); $ret; }
+        p_const(cx, T_U8, cls_level(cx, ty));
+        $ret;
+    }
+    $if (!expect_op(cx, op1(44), ",")) { skip_bracket(cx); p_err(cx); $ret; }
+    $if (rd(cx, L_KIND) != K_IDENT && !at_quoted_name(cx)) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a member name"); skip_bracket(cx); p_err(cx); $ret; }
+    $var: ptr np <- name_ptr(cx);
+    $var: int64 nl <- name_len(cx);
+    $var: int64 mat <- rd(cx, L_START);
+    lex_next(cx);
+    $if (!expect_op(cx, close, "the closing bracket")) { skip_bracket(cx); p_err(cx); $ret; }
+    $if (tok_is_op(cx, op1(40))) { lex_next(cx); $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; } }
+    $if (rd(cx, P_CTX) != 1 && rd(cx, C_CTBODY) == 0) { diag_emit(cx, E_OOP_REFLECT, at, "$depth_of"); p_err(cx); $ret; }
+    $var: int64 kind <- MDK_ATTR;
+    $var: int64 a <- member_decl_class(cx, ty, np, nl);
+    $if (ty_field_find(cx, ty, np, nl) < 0) { kind <- MDK_MTD; }
+    $if (a < T_USER) { diag_emit(cx, E_INH_DESCRIPTOR, mat, "not a member of this class"); p_err(cx); $ret; }
+    $var: int64 rem <- member_remaining(cx, ty, a, np, nl, kind);
+    $if (rem < 0) { diag_emit(cx, E_INH_DESCRIPTOR, mat, "the member does not reach this class"); p_err(cx); $ret; }
+    $if (which == 1) { p_const(cx, T_U8, rem); $ret; }
+    $var: int64 yes <- 0;
+    $if (rem > 0) { yes <- 1; }
+    p_const(cx, T_BOOL, yes);
+}
+# "$fields_of[T]()", "$methods_of[T]()", "$variants_of[T]()" and "$traits_of[T]()": the reflection lists of
+# oop-and-meta-programming.md 12.1. The member lists are read through "$comptime" only (ERR_OOP_009), and the table they would return is not
+# built yet, so they stop with ERR_OOP_027 rather than hand back a list that silently lacks the drop-degraded members (Section 3.5)
+$fn: parse_reflect_list(ptr cx, int64 at) -> void {
+    lex_next(cx);
+    $var: int64 close <- op1(93);
+    $if (tok_is_op(cx, op1(40))) { close <- op1(41); lex_next(cx); }
+    $else $if (!expect_op(cx, op1(91), "[ or (")) { p_err(cx); $ret; }
+    $var: int64 ty <- parse_type(cx);
+    $if (ty == T_ERR) { skip_bracket(cx); p_err(cx); $ret; }
+    $if (!expect_op(cx, close, "the closing bracket")) { skip_bracket(cx); p_err(cx); $ret; }
+    $if (tok_is_op(cx, op1(40))) { lex_next(cx); $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; } }
+    $if (rd(cx, P_CTX) != 1 && rd(cx, C_CTBODY) == 0) { diag_emit(cx, E_OOP_REFLECT, at, "this reflection list"); p_err(cx); $ret; }
+    diag_emit(cx, E_INH_FLATTEN, at, "the reflection lists ($fields_of/$methods_of) are not built");
+    p_err(cx);
+}
+
+# the reach rung in force for the attribute "name" as class t sees it, and the write check of a store (inheritance-and-composition.md 4.1):
+# a store is legal at "rw"; at "init" only inside the "$init" of the class that declares the attribute; never below that (ERR_OOP_024)
+$fn: field_reach_check(ptr cx, int64 t, int64 i, int64 at) -> void {
+    wr(cx, C_MREACH, 0 - 1); wr(cx, C_MHOME, 0 - 1);
+    wr(cx, C_RGALLOW, 0 - 1); wr(cx, C_RGOFF, 0);
+    $if (rd(ty_rec(cx, t), 136) < 1 || rd(ty_rec(cx, t), 128) <= 0) { $ret; }
+    $var: ptr fr <- (rd(ty_rec(cx, t), 40) + i * 48) as ptr;
+    $var: ptr home <- arena_alloc(cx, ME_BYTES);
+    member_effective(cx, t, field_home(cx, t, i), rd(fr, 0) as ptr, rd(fr, 8), MDK_ATTR, home);
+    $if (rd(home, ME_PRESENT) == 0) { diag_emit(cx, E_INH_DROPPED, at, "past its drop boundary: the attribute is not on this class's access surface"); $ret; }
+    wr(cx, C_MREACH, rd(home, ME_REACH));
+    wr(cx, C_MHOME, field_home(cx, t, i));
+    # the runtime half of the same decision (4.1): the object may be of a class below this one, whose level, and so whose rung, the compiler
+    # does not know. State is written by the declaring class and by "$init" (4.2), so a write from any other class needs the check; a final
+    # class has no children, so its level is the only one and the static rung is exact
+    $if (rd(home, ME_REACH) == MDR_RW && rd(ty_rec(cx, t), 136) == 2 && (clm_flags(cx, t) & CLF_FINAL) == 0) {
+        $var: int64 rgh <- field_home(cx, t, i);
+        $var: bool in_init <- rd(cx, P_IMPL) == rgh && rd(cx, P_MTD) == 2;
+        $if (rd(cx, P_IMPL) != rgh && !in_init) {
+            wr(cx, C_RGALLOW, reach_guard_allow(cx, rgh, rd(fr, 0) as ptr, rd(fr, 8)));
+            wr(cx, C_RGOFF, rd(fr, 24));
+        }
+    }
+}
 $fn: method_inherited_check(ptr cx, int64 t, ptr name, int64 len, int64 at) -> void {
     $if (!ty_is_struct(cx, t) || rd(ty_rec(cx, t), 136) < 1 || rd(ty_rec(cx, t), 128) <= 0) { $ret; }
     $if (!member_inherited(cx, t, method_home(cx, t, name, len), name, len, IHT_MTD)) { diag_emit(cx, E_NOT_INHERITED, at, 0); }
+}
+# a store through a place that resolved to an inherited attribute: legal at "rw"; at "init" only in the "$init" of the class that
+# declares the attribute; never below (inheritance-and-composition.md 4.1, ERR_OOP_024)
+$fn: field_write_check(ptr cx, int64 reach, int64 home, int64 at) -> void {
+    $if (reach < 0 || reach == MDR_RW) { $ret; }
+    $if (reach == MDR_INIT) {
+        $if (home >= 0 && rd(cx, P_IMPL) == home && rd(cx, P_MTD) == 2) { $ret; }
+        diag_emit(cx, E_INH_REACH, at, "outside the $init of the class that declares it");
+        $ret;
+    }
+    diag_emit(cx, E_INH_REACH, at, 0);
+}
+# the deepest absolute level of the object at which a store into "name" declared by class a is still "rw". The ladder turns "rw" into "r" at
+# far = 2, so the default is a's level + 1; a "$depth", a "$reach" or a "$state" row at a or above narrows it
+$fn: reach_guard_allow(ptr cx, int64 a, ptr name, int64 len) -> int64 {
+    $var: int64 alv <- cls_level(cx, a);
+    $var: int64 allow <- alv + 1;
+    $var: int64 d <- a;
+    $var: int64 guard <- 0;
+    $while (d >= 0 && guard < 64) {
+        $var: ptr row <- md_row(cx, d, 0, name, len);
+        $if (row as int64 != 0) {
+            $var: int64 depth <- rd(row, MD_DEPTH);
+            $if (depth >= 0 && depth != MD_ALL && alv + depth < allow) { allow <- alv + depth; }
+            $var: int64 reach <- rd(row, MD_REACH);
+            $if (reach >= 0 && reach != MDR_RW && cls_level(cx, d) < allow) { allow <- cls_level(cx, d); }
+            $var: int64 state <- rd(row, MD_STATE);
+            $if (state == MDS_FROZEN || state == MDS_VCELL) { $if (alv < allow) { allow <- alv; } }
+            $var: int64 deg <- rd(row, MD_DEGRADE);
+            $if (deg == MDG_CONST || deg == MDG_DROP) {
+                $var: int64 cut <- cls_level(cx, d);
+                $if (depth >= 0 && depth != MD_ALL && alv + depth + 1 < cut) { cut <- alv + depth + 1; }
+                $if (cut < allow) { allow <- cut; }
+            }
+        }
+        $if (d == a) { $break; }
+        d <- cls_parent(cx, d);
+        guard <- guard + 1;
+    }
+    $if (allow < alv) { allow <- alv; }
+    $ret allow;
+}
+# a store of a value into an inherited attribute whose object is polymorphic: the level word of the object's method table decides at run time
+# whether the write is still "rw" (inheritance-and-composition.md 4.1, the AoT side of the reach contract; @unchecked_reach and $unsafe
+# suspend it). Emitted after the store, so the value is in place when the trap fires
+$fn: store_reach_guard(ptr cx, int64 laddr, int64 allow, int64 off) -> void {
+    $if (allow < 0 || off < 0) { $ret; }
+    $if ((rd(cx, C_FLAGS) & F_NOREACH) != 0 || rd(cx, C_UNSAFE) != 0) { $ret; }
+    # vptr = *(void**)base ; lv = *(int64*)(vptr - 8) ; trap unless lv <= allow
+    $var: int64 base <- laddr;
+    $if (off != 0) {
+        $var: int64 c <- vir_def(cx, VO_CONST | (T_PTR <&s 8), T_PTR, 0, 0, 0 - off);
+        base <- vir_def(cx, VO_ADD | (T_PTR <&s 8), T_PTR, laddr, c, 0);
+    }
+    $var: int64 vt <- vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, base, 0, 0);
+    $var: int64 lvp <- vir_def(cx, VO_CONST | (T_PTR <&s 8), T_PTR, 0, 0, 0 - 8);
+    $var: int64 lvaddr <- vir_def(cx, VO_ADD | (T_PTR <&s 8), T_PTR, vt, lvp, 0);
+    $var: int64 lv <- vir_def(cx, VO_LOAD | (T_I64 <&s 8), T_I64, lvaddr, 0, 0);
+    $var: int64 lim <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, allow);
+    $var: int64 okc <- vir_def(cx, VO_LE | (T_I64 <&s 8), T_BOOL, lv, lim, 0);
+    $var: int64 lok <- vir_new_label(cx);
+    vir_emit(cx, VO_BRNZ | (T_BOOL <&s 8), 0, okc, 0, lok);
+    vir_emit(cx, VO_TRAP, 0, 0, 0, TRAP_REACH);
+    vir_emit(cx, VO_LABEL, 0, 0, 0, lok);
+}
+# a method that a "$degrade" took off the access surface is not callable here (ERR_OOP_023); a sealed one still is
+$fn: method_effective_check(ptr cx, int64 t, ptr name, int64 len, int64 at) -> void {
+    $if (!ty_is_struct(cx, t) || rd(ty_rec(cx, t), 136) < 1 || rd(ty_rec(cx, t), 128) <= 0) { $ret; }
+    $var: ptr eff <- arena_alloc(cx, ME_BYTES);
+    member_effective(cx, t, method_home(cx, t, name, len), name, len, MDK_MTD, eff);
+    $if (rd(eff, ME_PRESENT) == 0) { diag_emit(cx, E_INH_DROPPED, at, name); }
+}
+# an override at t of a method an ancestor declares: the capability in force at t must still be "override", and the ancestor's member
+# must not be "$final" (ERR_OOP_025, inheritance-and-composition.md 4.3 and 2.5)
+$fn: method_override_check(ptr cx, int64 t, ptr name, int64 len, int64 at) -> void {
+    # the signature pass runs before any layout, so the parent link is read from the class header (cls_parent), not from the record's
+    # 128 slot, which complete_struct fills
+    $if (!ty_is_struct(cx, t) || rd(ty_rec(cx, t), 136) < 1 || cls_parent(cx, t) < 0) { $ret; }
+    # a "$final" ancestor member is judged by the method-table pass (cls_vtable), which runs aloud: this signature pass runs quiet
+    $var: int64 home <- cls_inherits(cx, t, name, len);
+    $if (home < 0) { $ret; }
+    $var: ptr eff <- arena_alloc(cx, ME_BYTES);
+    member_effective(cx, t, home, name, len, MDK_MTD, eff);
+    $var: int64 cap <- rd(eff, ME_CAP);
+    $if (cap != 0) { diag_emit(cx, E_INH_SEALED, at, name); }
+}
+# the class t is declaring pid as its parent: a "$final" parent, a "$sealed" parent that does not "$permits" t, and a level past the
+# budget or the build ceiling are refused (ERR_OOP_026, inheritance-and-composition.md 3.2-3.4)
+$fn: cls_child_check(ptr cx, int64 t, int64 pid, int64 at) -> void {
+    $var: int64 pf <- clm_flags(cx, pid);
+    $if ((pf & CLF_FINAL) != 0) { diag_emit(cx, E_INH_BUDGET, at, "a $final class has no children"); $ret; }
+    $if ((pf & CLF_SEALED) != 0 && !cls_permitted(cx, pid, t)) { diag_emit(cx, E_INH_BUDGET, at, "a $sealed class permits only the classes of its list"); }
+    # the level this child lands on, against the budget and the ceiling of the hierarchy
+    $var: int64 lv <- cls_level(cx, pid) + 1;
+    $var: int64 budget <- cls_budget(cx, pid);
+    $var: int64 ceiling <- cls_ceiling(cx, pid);
+    $var: int64 mode <- cls_mode(cx, pid);
+    # 3.4: "refuse" stops a class past the budget; "seal" still builds the boundary class itself and makes it implicitly $final, so only a
+    # class past the boundary is refused. "flatten" builds every class of the subtree, as a composition of its parent from the boundary on
+    # (inheritance-and-composition.md 7)
+    $if (lv > ceiling) { diag_emit(cx, E_INH_BUDGET, at, "the level is past $idep:max"); $ret; }
+    $if (lv > budget && mode == 2 && lv > budget + 1) { diag_emit(cx, E_INH_BUDGET, at, "the level is past the class $idep:mode \"seal\" made the boundary"); }
+    $else $if (lv > budget && mode == 0) { diag_emit(cx, E_INH_BUDGET, at, "the level is past $idep:set with $idep:mode \"refuse\""); }
+}
+# 7.2 of inheritance-and-composition.md: what a flattened class cannot carry. A "$virtual" member would need a slot in a table the class
+# no longer joins, and an "$abstract" one would need a concrete override below it: the subtree is a composition, so neither survives
+$fn: flatten_subtree_check(ptr cx, int64 t) -> void {
+    $var: int64 at <- rd(ty_rec(cx, t), 64);
+    $var: ptr r <- clm_rec(cx, t);
+    $var: int64 i <- 0;
+    $while (i < rd(cx, Y_NCMN)) {
+        $var: ptr e <- (rd(cx, Y_CMN) + i * 32) as ptr;
+        $if (rd(e, 0) == t) {
+            $var: int64 mf <- cls_member_flags(cx, t, rd(e, 8) as ptr, rd(e, 16));
+            $if ((mf & MDF_VIRTUAL) != 0) {
+                diag_emit(cx, E_INH_FLATTEN, rd(e, 24), "$virtual inside a flattened subtree (ERR_OOP_027; the class is a composition, so it joins no table; use a $fn field, Section 7.1)");
+            }
+            $if ((mf & MDF_ABSTRACT) != 0) {
+                diag_emit(cx, E_INH_FLATTEN, rd(e, 24), "$abstract inside a flattened subtree (ERR_OOP_027; nothing below the cut can override it)");
+            }
+        }
+        i <- i + 1;
+    }
+    # a "$dispatch <- \"virtual\"" descriptor row asks for the same slot
+    $var: int64 k <- 0;
+    $while (k < 2) {
+        $var: int64 n <- md_count(cx, t, k);
+        $var: ptr tab <- md_tab_at(cx, t, k);
+        $var: int64 j <- 0;
+        $while (j < n) {
+            $if (rd(tab, j * MD_BYTES + MD_DISPATCH) == MDI_VIRTUAL) {
+                diag_emit(cx, E_INH_FLATTEN, at, "$dispatch <- \"virtual\" inside a flattened subtree (ERR_OOP_027; use a $fn field, Section 7.1)");
+            }
+            j <- j + 1;
+        }
+        k <- k + 1;
+    }
 }
 # one listed item: "$all" or a name
 $fn: iht_item(ptr cx, ptr r, int64 k, int64 kind) -> bool {
@@ -4690,6 +5777,263 @@ $fn: iht_item(ptr cx, ptr r, int64 k, int64 kind) -> bool {
     lex_next(cx);
     $ret true;
 }
+
+# the text a descriptor parameter or "$idep:mode" holds, written as a quoted string ("$ro", "refuse") or as a bare name
+$fn: md_word_ptr(ptr cx) -> ptr { $if (rd(cx, L_KIND) == K_STR) { $ret rd(cx, L_VAL) as ptr; } $ret name_ptr(cx); }
+$fn: md_word_len(ptr cx) -> int64 { $if (rd(cx, L_KIND) == K_STR) { $ret rd(cx, L_SFX); } $ret name_len(cx); }
+# ---- the descriptor rows of a block (inheritance-and-composition.md 2): one 80-byte row per member a "member -> params" row names, plus a
+# default row ("$iht::$all -> params") that applies to every inherited member that has no row of its own. They live in the class metadata
+# record (C_CLMETA) at 48/56/64 for the "$pcls" block and 72/80/88 for the "$chcls" block, so the two blocks no longer share one budget
+$const: int64 MD_LIMIT <- 64;
+$fn: md_tab(ptr cx, int64 t, int64 k) -> ptr {
+    $var: ptr cr <- clm_new(cx, t);
+    $if (cr as int64 == 0) { $ret 0 as ptr; }
+    $var: int64 off <- 48 + k * 24;
+    $if (rd(cr, off) == 0) {
+        $var: ptr tab <- perm_alloc(cx, MD_LIMIT * MD_BYTES);
+        $var: int64 j <- 0;
+        $while (j < MD_LIMIT * MD_BYTES) { store_u8(tab + j, 0); j <- j + 1; }
+        wr(cr, off, tab as int64);
+        wr(cr, off + 16, 0 - 1);
+    }
+    $ret rd(cr, off) as ptr;
+}
+$fn: md_tab_at(ptr cx, int64 t, int64 k) -> ptr {
+    $var: ptr cr <- clm_rec(cx, t);
+    $if (cr as int64 == 0) { $ret 0 as ptr; }
+    $ret rd(cr, 48 + k * 24) as ptr;
+}
+# the row of member "name" in block k of class t, -1 when that block does not name it. A row with length -1 is the default row
+$fn: md_find(ptr cx, int64 t, int64 k, ptr name, int64 len) -> int64 {
+    $var: ptr cr <- clm_rec(cx, t);
+    $if (cr as int64 == 0 || rd(cr, 48 + k * 24) == 0) { $ret 0 - 1; }
+    $var: ptr tab <- rd(cr, 48 + k * 24) as ptr;
+    $var: int64 n <- rd(cr, 48 + k * 24 + 8);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr row <- tab + i * MD_BYTES;
+        $if (len < 0) { $if (rd(row, MD_LEN) == 0 - 1) { $ret i; } }
+        $else $if (rd(row, MD_LEN) == len && mem_eq(rd(row, MD_NAME) as ptr, name, len)) { $ret i; }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+$fn: md_new_row(ptr cx, int64 t, int64 k, ptr name, int64 len) -> ptr {
+    $var: int64 i <- md_find(cx, t, k, name, len);
+    $if (i >= 0) { $ret md_tab_at(cx, t, k) + i * MD_BYTES; }
+    # md_tab creates the class metadata record and the table, so it must come before the count is read (a class that states only
+    # descriptor rows has no record yet)
+    $var: ptr tab <- md_tab(cx, t, k);
+    $var: ptr cr <- clm_rec(cx, t);
+    $var: int64 n <- rd(cr, 48 + k * 24 + 8);
+    $if (n >= MD_LIMIT) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "more than 64 descriptor rows in one inheritance block"); $ret 0 as ptr; }
+    $var: ptr row <- tab + n * MD_BYTES;
+    wr(row, MD_NAME, name as int64); wr(row, MD_LEN, len);
+    wr(row, MD_KIND, 0); wr(row, MD_DEPTH, 0 - 1); wr(row, MD_DEGRADE, 0 - 1); wr(row, MD_REACH, 0 - 1);
+    wr(row, MD_STATE, 0 - 1); wr(row, MD_SHARE, 0 - 1); wr(row, MD_DISPATCH, 0 - 1); wr(row, MD_FLAGS, 0);
+    wr(cr, 48 + k * 24 + 8, n + 1);
+    $ret row;
+}
+# the parameter bits already stated by a row, so a repeated or contradictory parameter is caught (MD_FLAGS)
+$const: int64 MDFL_DEPTH <- 1;
+$const: int64 MDFL_DEGRADE <- 2;
+$const: int64 MDFL_REACH <- 4;
+$const: int64 MDFL_STATE <- 8;
+$const: int64 MDFL_SHARE <- 16;
+$const: int64 MDFL_DISPATCH <- 32;
+# one parameter of a row, written into the row; a parameter stated twice in one row is ERR_OOP_029
+$fn: md_claim(ptr cx, ptr row, int64 bit, int64 at) -> bool {
+    $if ((rd(row, MD_FLAGS) & bit) != 0) { diag_emit(cx, E_INH_DESCRIPTOR, at, "a parameter stated twice in one row"); $ret false; }
+    wr(row, MD_FLAGS, rd(row, MD_FLAGS) | bit);
+    $ret true;
+}
+# one "-> $depth <- 1" style parameter of a row, written into the row
+$fn: md_param(ptr cx, ptr row) -> bool {
+    $if (at_word(cx, "$depth")) {
+        $var: int64 at <- rd(cx, L_START);
+        $if (!md_claim(cx, row, MDFL_DEPTH, at)) { $ret false; }
+        lex_next(cx);
+        $if (!accept_op(cx, op2(60, 45)) && !accept_op(cx, op1(61))) { diag_emit(cx, E_INH_DESCRIPTOR, rd(cx, L_START), 0); $ret false; }
+        $if (rd(cx, L_KIND) == K_INT) { wr(row, MD_DEPTH, rd(cx, L_VAL)); lex_next(cx); $ret true; }
+        $if (at_word(cx, "$all")) { wr(row, MD_DEPTH, MD_ALL); lex_next(cx); $ret true; }
+        $if (rd(cx, L_KIND) == K_IDENT || rd(cx, L_KIND) == K_STR) {
+            $var: ptr p <- md_word_ptr(cx);
+            $var: int64 l <- md_word_len(cx);
+            $if (name_is(p, l, "leaf") || name_is(p, l, "$leaf")) { wr(row, MD_DEPTH, 1); lex_next(cx); $ret true; }
+            $if (name_is(p, l, "all") || name_is(p, l, "$all")) { wr(row, MD_DEPTH, MD_ALL); lex_next(cx); $ret true; }
+        }
+        diag_emit(cx, E_INH_DESCRIPTOR, rd(cx, L_START), "0..7, \"$leaf\" or \"$all\"");
+        $ret false;
+    }
+    $if (at_word(cx, "$degrade")) {
+        $var: int64 at <- rd(cx, L_START);
+        $if (!md_claim(cx, row, MDFL_DEGRADE, at)) { $ret false; }
+        lex_next(cx);
+        $if (!accept_op(cx, op2(60, 45)) && !accept_op(cx, op1(61))) { diag_emit(cx, E_INH_DESCRIPTOR, rd(cx, L_START), 0); $ret false; }
+        $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_STR) { diag_emit(cx, E_INH_DESCRIPTOR, rd(cx, L_START), "\"drop\", \"seal\", \"const\" or \"flatten\""); $ret false; }
+        $var: ptr p <- md_word_ptr(cx);
+        $var: int64 l <- md_word_len(cx);
+        $if (name_is(p, l, "drop")) { wr(row, MD_DEGRADE, MDG_DROP); }
+        $else $if (name_is(p, l, "seal")) { wr(row, MD_DEGRADE, MDG_SEAL); }
+        $else $if (name_is(p, l, "const")) { wr(row, MD_DEGRADE, MDG_CONST); }
+        $else $if (name_is(p, l, "flatten")) { wr(row, MD_DEGRADE, MDG_FLATTEN); }
+        $else { diag_emit(cx, E_INH_DESCRIPTOR, at, "\"drop\", \"seal\", \"const\" or \"flatten\""); $ret false; }
+        lex_next(cx);
+        $ret true;
+    }
+    $if (at_word(cx, "$reach")) {
+        $var: int64 at0 <- rd(cx, L_START);
+        $if (!md_claim(cx, row, MDFL_REACH, at0)) { $ret false; }
+        lex_next(cx);
+        $if (!accept_op(cx, op2(60, 45)) && !accept_op(cx, op1(61))) { diag_emit(cx, E_INH_DESCRIPTOR, rd(cx, L_START), 0); $ret false; }
+        $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_STR) { diag_emit(cx, E_INH_DESCRIPTOR, rd(cx, L_START), "\"rw\", \"r\", \"init\" or \"none\""); $ret false; }
+        $var: ptr p <- md_word_ptr(cx);
+        $var: int64 l <- md_word_len(cx);
+        $var: int64 at <- rd(cx, L_START);
+        $if (name_is(p, l, "rw")) { wr(row, MD_REACH, MDR_RW); }
+        $else $if (name_is(p, l, "r")) { wr(row, MD_REACH, MDR_R); }
+        $else $if (name_is(p, l, "init")) { wr(row, MD_REACH, MDR_INIT); }
+        $else $if (name_is(p, l, "none")) { wr(row, MD_REACH, MDR_NONE); }
+        $else { diag_emit(cx, E_INH_DESCRIPTOR, at, "\"rw\", \"r\", \"init\" or \"none\""); $ret false; }
+        lex_next(cx);
+        $ret true;
+    }
+    $if (at_word(cx, "$state")) {
+        $var: int64 at0 <- rd(cx, L_START);
+        $if (!md_claim(cx, row, MDFL_STATE, at0)) { $ret false; }
+        lex_next(cx);
+        $if (!accept_op(cx, op2(60, 45)) && !accept_op(cx, op1(61))) { diag_emit(cx, E_INH_DESCRIPTOR, rd(cx, L_START), 0); $ret false; }
+        $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_STR) { diag_emit(cx, E_INH_DESCRIPTOR, rd(cx, L_START), "\"$ro\", \"$frozen\", \"$own\" or \"$vcell\""); $ret false; }
+        $var: ptr p <- md_word_ptr(cx);
+        $var: int64 l <- md_word_len(cx);
+        $var: int64 at <- rd(cx, L_START);
+        $if (name_is(p, l, "$ro") || name_is(p, l, "ro")) { wr(row, MD_STATE, MDS_RO); }
+        $else $if (name_is(p, l, "$frozen") || name_is(p, l, "frozen")) { wr(row, MD_STATE, MDS_FROZEN); }
+        $else $if (name_is(p, l, "$own") || name_is(p, l, "own")) { wr(row, MD_STATE, MDS_OWN); }
+        $else $if (name_is(p, l, "$vcell") || name_is(p, l, "vcell")) { wr(row, MD_STATE, MDS_VCELL); }
+        $else { diag_emit(cx, E_INH_DESCRIPTOR, at, "\"$ro\", \"$frozen\", \"$own\" or \"$vcell\""); $ret false; }
+        lex_next(cx);
+        $ret true;
+    }
+    $if (at_word(cx, "$share")) {
+        $var: int64 at0 <- rd(cx, L_START);
+        $if (!md_claim(cx, row, MDFL_SHARE, at0)) { $ret false; }
+        lex_next(cx);
+        $if (!accept_op(cx, op2(60, 45)) && !accept_op(cx, op1(61))) { diag_emit(cx, E_INH_DESCRIPTOR, rd(cx, L_START), 0); $ret false; }
+        $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_STR) { diag_emit(cx, E_INH_DESCRIPTOR, rd(cx, L_START), "\"copy\" or \"ref\""); $ret false; }
+        $var: ptr p <- md_word_ptr(cx);
+        $var: int64 l <- md_word_len(cx);
+        $var: int64 at <- rd(cx, L_START);
+        $if (name_is(p, l, "copy")) { wr(row, MD_SHARE, MDH_COPY); }
+        $else $if (name_is(p, l, "ref")) { wr(row, MD_SHARE, MDH_REF); }
+        $else { diag_emit(cx, E_INH_DESCRIPTOR, at, "\"copy\" or \"ref\""); $ret false; }
+        lex_next(cx);
+        $ret true;
+    }
+    $if (at_word(cx, "$dispatch")) {
+        $var: int64 at0 <- rd(cx, L_START);
+        $if (!md_claim(cx, row, MDFL_DISPATCH, at0)) { $ret false; }
+        lex_next(cx);
+        $if (!accept_op(cx, op2(60, 45)) && !accept_op(cx, op1(61))) { diag_emit(cx, E_INH_DESCRIPTOR, rd(cx, L_START), 0); $ret false; }
+        $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_STR) { diag_emit(cx, E_INH_DESCRIPTOR, rd(cx, L_START), "\"static\", \"virtual\" or \"dyn\""); $ret false; }
+        $var: ptr p <- md_word_ptr(cx);
+        $var: int64 l <- md_word_len(cx);
+        $var: int64 at <- rd(cx, L_START);
+        $if (name_is(p, l, "static")) { wr(row, MD_DISPATCH, MDI_STATIC); }
+        $else $if (name_is(p, l, "virtual")) { wr(row, MD_DISPATCH, MDI_VIRTUAL); }
+        $else $if (name_is(p, l, "dyn")) { wr(row, MD_DISPATCH, MDI_DYN); }
+        $else { diag_emit(cx, E_INH_DESCRIPTOR, at, "\"static\", \"virtual\" or \"dyn\""); $ret false; }
+        lex_next(cx);
+        $ret true;
+    }
+    $ret false;
+}
+# the parameters behind "->" of a row, up to the "," of another parameter or the ";" of another row
+$fn: md_params(ptr cx, ptr row) -> bool {
+    # the same row is read again by the second pass over the class body: the parameter bits are per reading, not per row
+    wr(row, MD_FLAGS, 0);
+    $loop {
+        $if (!md_param(cx, row)) { $ret false; }
+        $if (!accept_op(cx, op1(44))) { $break; }
+    }
+    $ret md_verify(cx, row);
+}
+# the row as a whole: a repeated parameter, a parameter that does not apply to the kind of member the row names, and the
+# $state/$reach/$share matrix of inheritance-and-composition.md 2.3 (ERR_OOP_029 for a kind error, ERR_OOP_028 for a contradiction)
+$fn: md_verify(ptr cx, ptr row) -> bool {
+    $var: int64 kind <- rd(row, MD_KIND);
+    $var: int64 fl <- rd(row, MD_FLAGS);
+    $var: int64 at <- rd(cx, L_START);
+    $var: bool attr <- (kind & MDK_ATTR) != 0 && (kind & MDK_MTD) == 0;
+    $var: bool mtd <- (kind & MDK_MTD) != 0 && (kind & MDK_ATTR) == 0;
+    $if (attr && (fl & MDFL_DISPATCH) != 0) { diag_emit(cx, E_INH_DESCRIPTOR, at, "$dispatch applies to a method only"); $ret false; }
+    $if (mtd && (fl & (MDFL_REACH | MDFL_STATE | MDFL_SHARE)) != 0) { diag_emit(cx, E_INH_DESCRIPTOR, at, "$reach, $state and $share apply to an attribute only"); $ret false; }
+    $var: int64 reach <- rd(row, MD_REACH);
+    $var: int64 state <- rd(row, MD_STATE);
+    # 2.4: "$ro" and "$frozen" are never writable again, so a reach above what the state allows contradicts it; when the state is
+    # stated and the reach is not, the reach takes the highest rung the state allows instead of the ladder default
+    $if (state == MDS_RO || state == MDS_FROZEN) {
+        $var: int64 top <- MDR_INIT;
+        $if (state == MDS_FROZEN) { top <- MDR_R; }
+        $if (reach > top) { diag_emit(cx, E_INH_STATE, at, "$state with a $reach above what it allows"); $ret false; }
+        $if (reach < 0) { wr(row, MD_REACH, top); }
+    }
+    $if (state == MDS_OWN && rd(row, MD_SHARE) == MDH_REF) { diag_emit(cx, E_INH_STATE, at, "$share \"ref\" with $state \"$own\""); $ret false; }
+    $if (state == MDS_VCELL && reach < 0) { wr(row, MD_REACH, MDR_R); }
+    $var: int64 depth <- rd(row, MD_DEPTH);
+    $if (depth >= 0 && depth != MD_ALL && depth > INH_BUDGET_DEFAULT) { diag_emit(cx, E_INH_BUDGET, at, "0..7"); $ret false; }
+    $ret true;
+}
+# one entry of a member table: a bare name (a selection, as it always was) or "name -> params" (a descriptor row)
+$fn: md_entry(ptr cx, ptr r, int64 t, int64 k, int64 kind) -> bool {
+    $if (at_word(cx, "$all")) {
+        lex_next(cx);
+        $var: ptr row <- md_new_row(cx, t, k, 0 as ptr, 0 - 1);
+        $if (row as int64 == 0) { $ret false; }
+        wr(row, MD_KIND, kind);
+        $if (accept_op(cx, op2(45, 62))) { $ret md_params(cx, row); }
+        $ret true;
+    }
+    $if (at_hidden_name(cx)) { diag_emit(cx, E_NOT_INHERITED, rd(cx, L_START), 0); lex_next(cx); $ret true; }
+    $if (rd(cx, L_KIND) != K_IDENT && !at_quoted_name(cx)) { $ret false; }
+    $var: ptr np <- name_ptr(cx);
+    $var: int64 nl <- name_len(cx);
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    $if (tok_is_op(cx, op2(45, 62))) {
+        lex_next(cx);
+        $var: ptr row <- md_new_row(cx, t, k, np, nl);
+        $if (row as int64 == 0) { $ret false; }
+        wr(row, MD_KIND, rd(row, MD_KIND) | kind);
+        # a row also selects: the member is let through by the block that states it, exactly as a bare name is (iht_passes reads the rows)
+        $ret md_params(cx, row);
+    }
+    # a bare name selects, as it did before the descriptor rows existed
+    $var: ptr r2 <- r;
+    $if (r2 as int64 == 0) { $ret true; }
+    $if (rd(r2, 40 + k * 8) == 0) { wr(r2, 40 + k * 8, perm_alloc(cx, IHT_NAMES * 24) as int64); }
+    $var: int64 n <- rd(r2, 24 + k * 8);
+    $if (n < IHT_NAMES) {
+        $var: ptr names <- rd(r2, 40 + k * 8) as ptr;
+        wr(names, n * 24, np as int64); wr(names, n * 24 + 8, nl); wr(names, n * 24 + 16, kind);
+        wr(r2, 24 + k * 8, n + 1);
+    } $else { diag_emit(cx, E_UNSUPPORTED, at, "more than 64 listed members in one inheritance block"); }
+    $ret true;
+}
+# the entries of a member table; the current token is "{" behind it
+$fn: iht_rows(ptr cx, ptr r, int64 t, int64 k, int64 kind) -> bool {
+    $loop {
+        skip_semis(cx);
+        $if (accept_op(cx, op1(125))) { $ret true; }
+        $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $ret false; }
+        $var: int64 one <- kind;
+        $if (at_word(cx, "$mtd")) { one <- IHT_MTD; lex_next(cx); accept_op(cx, op1(58)); }
+        $else $if (at_word(cx, "$attr")) { one <- IHT_ATTR; lex_next(cx); accept_op(cx, op1(58)); }
+        $if (!md_entry(cx, r, t, k, one)) { $ret false; }
+        $if (!accept_op(cx, op1(44))) { skip_semis(cx); }
+    }
+    $ret true;
+}
 # "$mtd" or "$attr" with ":" or "::" behind it, when written
 $fn: iht_kind(ptr cx, int64 other) -> int64 {
     $var: int64 kind <- 0;
@@ -4699,35 +6043,78 @@ $fn: iht_kind(ptr cx, int64 other) -> int64 {
     lex_next(cx);
     $ret kind;
 }
-$fn: iht_list(ptr cx, ptr r, int64 k, int64 kind) -> bool {
-    $loop {
-        skip_semis(cx);
-        $if (accept_op(cx, op1(125))) { $ret true; }
-        $if (accept_op(cx, op1(44))) { $continue; }
-        $var: int64 one <- iht_kind(cx, kind);
-        $if (one != kind) { $if (!accept_op(cx, op1(58))) { accept_op(cx, op2(58, 58)); } }
-        $if (!iht_item(cx, r, k, one)) { $ret false; }
+# "$idep:set <- n", "$idep:max <- n", "$idep:mode <- \"refuse\"" and "$idep:unbounded;" in the block k of class t
+$fn: idep_stmt(ptr cx, int64 t, int64 k, ptr r) -> bool {
+    lex_next(cx);
+    $if (!accept_op(cx, op1(58))) { $ret false; }
+    $if (rd(cx, L_KIND) != K_IDENT) { $ret false; }
+    $var: bool isset <- name_is(tok_ptr(cx), tok_len(cx), "set");
+    $var: bool ismax <- name_is(tok_ptr(cx), tok_len(cx), "max");
+    $var: bool ismode <- name_is(tok_ptr(cx), tok_len(cx), "mode");
+    $var: bool isunb <- name_is(tok_ptr(cx), tok_len(cx), "unbounded");
+    $var: int64 at <- rd(cx, L_START);
+    $if (!isset && !ismax && !ismode && !isunb) { $ret false; }
+    lex_next(cx);
+    $var: ptr cr <- clm_new(cx, t);
+    $if (cr as int64 == 0) { $ret false; }
+    $if (isunb) {
+        wr(cr, 0, rd(cr, 0) | CLF_UNBOUNDED);
+        $ret true;
     }
-    $ret true;
-}
-# one statement of a block
-$fn: iht_stmt(ptr cx, ptr r, int64 k) -> bool {
-    $if (at_word(cx, "$idep")) {
-        lex_next(cx);
-        $if (!accept_op(cx, op1(58)) || rd(cx, L_KIND) != K_IDENT || !name_is(tok_ptr(cx), tok_len(cx), "set")) { $ret false; }
-        lex_next(cx);
-        $if (!accept_op(cx, op2(60, 45)) || rd(cx, L_KIND) != K_INT || rd(cx, L_VAL) < 0) { $ret false; }
-        wr(r, 56, rd(cx, L_VAL) + 1);
+    $if (!accept_op(cx, op2(60, 45)) && !accept_op(cx, op1(61))) { $ret false; }
+    $if (ismode) {
+        $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_STR) { $ret false; }
+        $var: ptr p <- name_ptr(cx);
+        $var: int64 l <- name_len(cx);
+        $if (name_is(p, l, "refuse")) { wr(cr, 16, 1); }
+        $else $if (name_is(p, l, "seal")) { wr(cr, 16, 2); }
+        $else $if (name_is(p, l, "flatten")) {
+            # "flatten": a hierarchy that outgrew its budget is rewritten to composition at budget + 1 and deeper
+            # (inheritance-and-composition.md 7). The rewrite happens where the child's level is known (complete_struct); what the mode
+            # cannot survive is refused there and at the observation sites (ERR_OOP_027, 7.2)
+            wr(cr, 16, 3);
+        }
+        $else { diag_emit(cx, E_INH_DESCRIPTOR, at, "\"refuse\", \"seal\" or \"flatten\""); lex_next(cx); $ret true; }
         lex_next(cx);
         $ret true;
     }
+    $if (rd(cx, L_KIND) != K_INT || rd(cx, L_VAL) < 0) { $ret false; }
+    $var: int64 v <- rd(cx, L_VAL);
+    $if (v > INH_BUDGET_DEFAULT) { diag_emit(cx, E_INH_BUDGET, at, "0..7"); }
+    lex_next(cx);
+    $if (isset) {
+        # the budget of this block (what member_inherited counts against), and the absolute budget of the hierarchy
+        $if (r as int64 != 0) { wr(r, 56 + k * 8, v + 1); }
+        wr(cr, 8, v + 1);
+    } $else { wr(cr, 24, v + 1); }
+    $ret true;
+}
+# one statement of a block
+$fn: iht_stmt(ptr cx, ptr r, int64 k, int64 t) -> bool {
+    $if (at_word(cx, "$idep")) { $ret idep_stmt(cx, t, k, r); }
     $if (!at_word(cx, "$iht")) { $ret false; }
     lex_next(cx);
-    $if (accept_op(cx, op2(58, 58))) { $ret iht_item(cx, r, k, IHT_MTD | IHT_ATTR); }
     $var: int64 kind <- IHT_MTD | IHT_ATTR;
     $if (accept_op(cx, op1(58))) { kind <- iht_kind(cx, 0); $if (kind == 0) { $ret false; } }
-    $if (accept_op(cx, op2(58, 58))) { $ret iht_item(cx, r, k, kind); }
-    $if (accept_op(cx, op1(123))) { $ret iht_list(cx, r, k, kind); }
+    $var: bool all <- accept_op(cx, op2(58, 58));
+    $if (all) {
+        # "$iht::$all" selects everything; a table behind it holds rows and bare names, and "-> params" gives the default row
+        $if (!iht_item(cx, r, k, kind)) { $ret false; }
+        $if (accept_op(cx, op2(45, 62))) {
+            $var: ptr row <- md_new_row(cx, t, k, 0 as ptr, 0 - 1);
+            $if (row as int64 == 0) { $ret false; }
+            wr(row, MD_KIND, kind);
+            $ret md_params(cx, row);
+        }
+        $if (accept_op(cx, op1(123))) { $if (!iht_rows(cx, r, t, k, kind)) { $ret false; } }
+        $ret true;
+    }
+    $if (accept_op(cx, op1(123))) { $ret iht_rows(cx, r, t, k, kind); }
+    $if (accept_op(cx, op2(58, 58))) {
+        $if (!iht_item(cx, r, k, kind)) { $ret false; }
+        $if (accept_op(cx, op1(123))) { $if (!iht_rows(cx, r, t, k, kind)) { $ret false; } }
+        $ret true;
+    }
     $ret false;
 }
 $fn: iht_block(ptr cx, int64 t) -> void {
@@ -4744,11 +6131,45 @@ $fn: iht_block(ptr cx, int64 t) -> void {
     $while (ok) {
         skip_semis(cx);
         $if (accept_op(cx, op1(125))) { $break; }
-        ok <- iht_stmt(cx, r, k);
+        ok <- iht_stmt(cx, r, k, t);
     }
-    $if (!ok) { diag_emit(cx, E_UNSUPPORTED, at, "an inheritance block holds \"$iht\" statements (\"$iht::$all;\", \"$iht:$mtd{ a; b; }\", \"$iht:$attr::x;\", \"$iht{ .. }\") and \"$idep:set <- n;\""); }
+    $if (!ok) { diag_emit(cx, E_UNSUPPORTED, at, "an inheritance block holds \"$iht\" statements (\"$iht::$all;\", \"$iht:$mtd{ a; b; }\", \"$iht::$attr::x;\", \"$iht{ .. }\"), the descriptor rows \"member -> $depth <- n, ..\" and \"$idep:set|max|mode|unbounded\""); }
     lex_restore(cx, sv);
     skip_iht_block(cx);
+    # a block of a class that has a parent may only narrow what the parent granted (Section 2.6): the rows and the budget of "$chcls"
+    # are judged here, where both the parent's record and this class's rows are known
+    $if (ok && k == 1) { iht_narrow_check(cx, t); }
+}
+# the rows of block k of class t may only narrow the rows of the same member above it; a raised $depth or budget, a raised $reach and a
+# weakened $degrade are ERR_OOP_022 (inheritance-and-composition.md 2.6 and 3.2)
+$fn: iht_narrow_check(ptr cx, int64 t) -> void {
+    $var: int64 pid <- cls_parent(cx, t);
+    $if (pid < T_USER) { $ret; }
+    # the budget of the hierarchy is declared by the root and may only be lowered by a child
+    $var: ptr cr <- clm_rec(cx, t);
+    $if (cr as int64 != 0 && rd(cr, 8) != 0) {
+        $var: int64 pbud <- cls_budget(cx, pid);
+        $if (rd(cr, 8) - 1 > pbud) { diag_emit(cx, E_INH_WIDEN, rd(cx, L_START), "$idep:set"); }
+    }
+    $var: int64 n <- md_count(cx, t, 1);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr row <- md_tab_at(cx, t, 1) + i * MD_BYTES;
+        $var: int64 at <- rd(cx, L_START);
+        $var: ptr up <- md_row(cx, pid, 0, rd(row, MD_NAME) as ptr, rd(row, MD_LEN));
+        $if (up as int64 == 0 && rd(row, MD_LEN) >= 0) {
+            # a row that names a member also narrows the default row of the parent ("$iht::$all -> ...") when the parent states one
+            up <- md_row(cx, pid, 0, 0 as ptr, 0 - 1);
+        }
+        $if (up as int64 != 0) {
+            $var: int64 d0 <- rd(up, MD_DEPTH);
+            $var: int64 d1 <- rd(row, MD_DEPTH);
+            $if (d0 >= 0 && d1 >= 0 && d1 != MD_ALL && d0 != MD_ALL && d1 > d0) { diag_emit(cx, E_INH_WIDEN, at, "$depth"); }
+            $if (rd(up, MD_DEGRADE) >= 0 && rd(row, MD_DEGRADE) >= 0 && rd(row, MD_DEGRADE) > rd(up, MD_DEGRADE)) { diag_emit(cx, E_INH_WIDEN, at, "$degrade"); }
+            $if (rd(up, MD_REACH) >= 0 && rd(row, MD_REACH) >= 0 && rd(row, MD_REACH) > rd(up, MD_REACH)) { diag_emit(cx, E_INH_WIDEN, at, "$reach"); }
+        }
+        i <- i + 1;
+    }
 }
 $fn: ty_field_find_in(ptr fields, int64 n, ptr name, int64 len) -> int64 {
     $var: int64 i <- 0;
@@ -4981,6 +6402,7 @@ $fn: declare_type(ptr cx, int64 kind) -> void {
     wr(ty_rec(cx, id), 64, rd(cx, L_START));
     wr(ty_rec(cx, id), 72, 0);
     $if (rd(cx, C_PACKPEND) != 0) { wr(cx, C_PACKPEND, 0); $if (kind == TK_STRUCT) { type_set_packed(cx, id); } }
+    $if (rd(cx, C_SOAPEND) != 0) { wr(cx, C_SOAPEND, 0); $if (kind == TK_STRUCT) { type_set_soa(cx, id); } }
     $if (rd(cx, C_ALIGNPEND) != 0) { $if (kind == TK_STRUCT) { type_set_align(cx, id, rd(cx, C_ALIGNPEND)); } wr(cx, C_ALIGNPEND, 0); }
     $if (skip_lifetime_group(cx)) { wr(ty_rec(cx, id), 64, rd(cx, L_START)); }
     $if (tok_is_op(cx, op1(91))) {
@@ -5030,7 +6452,8 @@ $fn: body_hash(ptr cx, int64 m, int64 pos) -> int64 {
 }
 
 # ---- classes: "$cls : ($name <- "X"; $parent <- "Y") { ... }" or "$cls : X { ... }" ---------------------------------
-# out: [0] name, [8] name length, [16] parent name, [24] parent length; leaves the current token on the opening brace
+# out: [0] name, [8] name length, [16] parent name, [24] parent length, [32] the modifiers stated in front of "$cls"
+#       (CLF_ABSTRACT, CLF_SEALED, CLF_FINAL), leaves the current token on the opening brace
 # a declared name may be written as a string, alone or after "$name <-": "$struct:$name <- "S"", "$struct: "S"", "$fn: $name <- "f"". This passes
 # the "$name <-" part. The token stays where it is, so that a template read again from its name finds the same text
 $fn: decl_name(ptr cx) -> void {
@@ -5039,6 +6462,144 @@ $fn: decl_name(ptr cx) -> void {
     lex_save(cx, sv);
     lex_next(cx);
     $if (!accept_op(cx, op2(60, 45)) || rd(cx, L_KIND) != K_STR) { lex_restore(cx, sv); }
+}
+# "$abstract", "$sealed", "$final" and "$pub"/"$export" in front of a declaration of a class (oop-and-meta-programming.md 12,
+# inheritance-and-composition.md 2): they are read before "$cls" and kept in C_CLMODS until the class is declared
+$fn: at_cls_modifier(ptr cx) -> bool {
+    $ret at_word(cx, "$abstract") || at_word(cx, "$sealed") || at_word(cx, "$final") || at_word(cx, "$pub") || at_word(cx, "$export");
+}
+# the member modifiers of a class body: "$abstract", "$final", "$virtual" and "$pub" in front of "$mtd", "$attr" or a plain "$fn"
+$fn: at_member_modifier(ptr cx) -> bool {
+    $ret at_word(cx, "$abstract") || at_word(cx, "$final") || at_word(cx, "$virtual") || at_word(cx, "$pub");
+}
+# reads the run of member modifiers into C_CLMMODS; true when the token after them starts a member of the class
+$fn: member_mods_scan(ptr cx) -> int64 {
+    $var: int64 mods <- 0;
+    $loop {
+        $if (at_word(cx, "$abstract")) { mods <- mods | MDF_ABSTRACT; }
+        $else $if (at_word(cx, "$final")) { mods <- mods | MDF_FINAL; }
+        $else $if (at_word(cx, "$virtual")) { mods <- mods | MDF_VIRTUAL; }
+        $else $if (at_word(cx, "$pub")) { mods <- mods | MDF_PUB; }
+        $else { $break; }
+        lex_next(cx);
+    }
+    wr(cx, C_CLMMODS, mods);
+    $ret mods;
+}
+# the flags of a member the class declares itself ("$abstract $mtd: x;"): the record per class keeps name, kind and flags
+$const: int64 MF_REC <- 32;
+$fn: cls_member_flag(ptr cx, int64 tid, ptr name, int64 len, int64 kind, int64 bit) -> void {
+    $var: ptr r <- clm_new(cx, tid);
+    $if (r as int64 == 0) { $ret; }
+    $var: ptr tab <- rd(r, 112) as ptr;
+    $var: int64 n <- rd(r, 120);
+    $if (tab as int64 == 0) { tab <- perm_alloc(cx, 64 * MF_REC); wr(r, 112, tab as int64); }
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (rd(tab, i * MF_REC + 8) == len && mem_eq(rd(tab, i * MF_REC) as ptr, name, len)) {
+            wr(tab, i * MF_REC + 24, rd(tab, i * MF_REC + 24) | bit);
+            $if (rd(tab, i * MF_REC + 16) == 0) { wr(tab, i * MF_REC + 16, kind); }
+            $ret;
+        }
+        i <- i + 1;
+    }
+    $if (n >= 64) { $ret; }
+    wr(tab, n * MF_REC, perm_copy(cx, name, len) as int64); wr(tab, n * MF_REC + 8, len);
+    wr(tab, n * MF_REC + 16, kind); wr(tab, n * MF_REC + 24, bit);
+    wr(r, 120, n + 1);
+}
+# the flags of member "name" of class tid, 0 when the class does not declare it or states nothing
+$fn: cls_member_flags(ptr cx, int64 tid, ptr name, int64 len) -> int64 {
+    $var: ptr r <- clm_rec(cx, tid);
+    $if (r as int64 == 0 || rd(r, 120) == 0) { $ret 0; }
+    $var: ptr tab <- rd(r, 112) as ptr;
+    $var: int64 i <- 0;
+    $while (i < rd(r, 120)) {
+        $if (rd(tab, i * MF_REC + 8) == len && mem_eq(rd(tab, i * MF_REC) as ptr, name, len)) { $ret rd(tab, i * MF_REC + 24); }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+# the class of the hierarchy that states $abstract/$virtual on the method, -1 when none does
+$fn: cls_member_flag_home(ptr cx, int64 tid, ptr name, int64 len, int64 bit) -> int64 {
+    $var: int64 t <- tid;
+    $var: int64 guard <- 0;
+    $while (t >= T_USER && guard < 64) {
+        $if ((cls_member_flags(cx, t, name, len) & bit) != 0) { $ret t; }
+        t <- cls_parent(cx, t);
+        guard <- guard + 1;
+    }
+    $ret 0 - 1;
+}
+# records the modifiers read in front of a method of class tid: peeks over "$mtd:" / "$fn:" to the name and writes the flag row
+$fn: member_flags_ahead(ptr cx, int64 tid, int64 mods) -> void {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: int64 kind <- MDK_MTD;
+    $if (at_word(cx, "$build")) { kind <- MDK_MTD; }
+    lex_next(cx); accept_op(cx, op1(58));
+    decl_name(cx);
+    $if (rd(cx, L_KIND) == K_IDENT || rd(cx, L_KIND) == K_STR || at_hidden_name(cx)) {
+        $var: ptr np <- name_ptr(cx);
+        $var: int64 nl <- name_len(cx);
+        $if (name_is(np, nl, "$init")) { np <- "$build" as ptr; nl <- 6; }
+        cls_member_flag(cx, tid, np, nl, kind, mods);
+    }
+    lex_restore(cx, sv);
+}
+$fn: cls_mods_scan(ptr cx) -> int64 {
+    $var: int64 mods <- 0;
+    $loop {
+        $if (at_word(cx, "$abstract")) { mods <- mods | CLF_ABSTRACT; }
+        $else $if (at_word(cx, "$sealed")) { mods <- mods | CLF_SEALED; }
+        $else $if (at_word(cx, "$final")) { mods <- mods | CLF_FINAL; }
+        $else $if (!at_word(cx, "$pub") && !at_word(cx, "$export")) { $break; }
+        lex_next(cx);
+    }
+    wr(cx, C_CLMODS, mods);
+    $ret mods;
+}
+# "$abstract $cls", "$sealed $cls", "$final $cls" and "$pub $cls": reads the run of modifiers when a "$cls" follows it and leaves the lexer on
+# that "$cls" with the modifiers in C_CLMODS; otherwise the lexer is where it was and the token is read for what it is (a "$pub" list, say)
+$fn: cls_mods_ahead(ptr cx) -> bool {
+    $if (!at_cls_modifier(cx)) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: int64 mods <- 0;
+    $loop {
+        $if (at_word(cx, "$abstract")) { mods <- mods | CLF_ABSTRACT; }
+        $else $if (at_word(cx, "$sealed")) { mods <- mods | CLF_SEALED; }
+        $else $if (at_word(cx, "$final")) { mods <- mods | CLF_FINAL; }
+        $else $if (!at_word(cx, "$pub") && !at_word(cx, "$export")) { $break; }
+        lex_next(cx);
+    }
+    $if (!at_word(cx, "$cls")) { lex_restore(cx, sv); $ret false; }
+    lex_restore(cx, sv);
+    wr(cx, C_CLMODS, mods);
+    $ret true;
+}
+# reads the run of modifiers in front of "$cls" and passes "$cls" and its ":"; every place that declares a class starts here
+$fn: cls_enter(ptr cx) -> void {
+    cls_mods_scan(cx);
+    lex_next(cx); accept_op(cx, op1(58));
+}
+# the "$permits [A, B]" list after the name of a "$sealed" class: the type ids go into the class record
+# is class pid named by the "$permits" list of class id. The list holds the written names, resolved with the module of the sealed class
+$fn: cls_permitted(ptr cx, int64 id, int64 pid) -> bool {
+    $var: ptr r <- clm_rec(cx, id);
+    $if (r as int64 == 0 || rd(r, 40) == 0) { $ret false; }
+    $var: ptr names <- rd(r, 32) as ptr;
+    # the names are resolved with the module of the sealed class, and a listed name that does not resolve to a declared type yet is
+    # simply not the child: the list is written once, the children may be declared after it
+    $var: ptr pn <- ty_display(cx, pid);
+    $var: int64 pl <- str_len(pn);
+    $var: int64 i <- 0;
+    $var: bool found <- false;
+    $while (i < rd(r, 40) && !found) {
+        $if (rd(names, i * 16 + 8) == pl && mem_eq(rd(names, i * 16) as ptr, pn, pl)) { found <- true; }
+        i <- i + 1;
+    }
+    $ret found;
 }
 # is the current token a string that holds an identifier and nothing else
 $fn: at_quoted_name(ptr cx) -> bool {
@@ -5058,8 +6619,13 @@ $fn: at_quoted_name(ptr cx) -> bool {
 # the name a declaration token gives, written plainly or in quotes
 $fn: name_ptr(ptr cx) -> ptr { $if (at_quoted_name(cx)) { $ret tok_ptr(cx) + 1; } $ret tok_ptr(cx); }
 $fn: name_len(ptr cx) -> int64 { $if (at_quoted_name(cx)) { $ret rd(cx, L_SFX); } $ret tok_len(cx); }
+# the class header record: 0 name, 8 its length, 16 the parent name, 24 its length, 32 the modifiers read in front of "$cls",
+# 40 the "$permits" names (ptr, len pairs) and 48 their count, 56 the "$idep" descriptor rows of the header (0 none)
+$const: int64 CLS_HDR_BYTES <- 64;
+$fn: cls_hdr_bytes() -> int64 { $ret CLS_HDR_BYTES; }
 $fn: cls_header(ptr cx, ptr out) -> bool {
-    wr(out, 0, 0); wr(out, 8, 0); wr(out, 16, 0); wr(out, 24, 0);
+    wr(out, 0, 0); wr(out, 8, 0); wr(out, 16, 0); wr(out, 24, 0); wr(out, 32, rd(cx, C_CLMODS));
+    wr(out, 40, 0); wr(out, 48, 0); wr(out, 56, 0);
     decl_name(cx);
     $if (rd(cx, L_KIND) == K_IDENT || at_quoted_name(cx)) {
         wr(out, 0, name_ptr(cx) as int64); wr(out, 8, name_len(cx));
@@ -5087,6 +6653,30 @@ $fn: cls_header(ptr cx, ptr out) -> bool {
         }
     }
     skip_semis(cx);
+    # "$permits [A, B]" after the name of a "$sealed" class (oop-and-meta-programming.md 12): the closed family of children
+    $if (at_word(cx, "$permits")) {
+        lex_next(cx);
+        $var: ptr pnames <- perm_alloc(cx, 64 * 16);
+        $var: int64 pn <- 0;
+        $if (!expect_op(cx, op1(91), "[")) { $ret false; }
+        $loop {
+            skip_semis(cx);
+            $if (accept_op(cx, op1(93))) { $break; }
+            $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "]"); $ret false; }
+            $if (rd(cx, L_KIND) == K_IDENT || at_quoted_name(cx)) {
+                $if (pn >= 64) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "more than 64 names in $permits"); }
+                $else {
+                    wr(pnames, pn * 16, perm_copy(cx, name_ptr(cx), name_len(cx)) as int64);
+                    wr(pnames, pn * 16 + 8, name_len(cx));
+                    pn <- pn + 1;
+                }
+                lex_next(cx);
+            } $else { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a class name"); lex_next(cx); }
+            accept_op(cx, op1(44));
+        }
+        wr(out, 40, pnames as int64); wr(out, 48, pn);
+        skip_semis(cx);
+    }
     $if (rd(out, 8) == 0) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a class name"); $ret false; }
     $if (!tok_is_op(cx, op1(123))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "{"); $ret false; }
     $ret true;
@@ -5102,6 +6692,16 @@ $fn: declare_cls(ptr cx, ptr hd) -> void {
     wr(r, 64, at); wr(r, 72, 0); wr(r, 136, 1);
     wr(r, 160 - 8, rd(hd, 16));
     $if (rd(hd, 24) > 0) { wr(r, 144, rd(hd, 24)); }
+    # the modifiers of the class ($abstract, $sealed, $final) and its "$permits" list
+    $var: int64 mods <- rd(hd, 32);
+    $if (mods != 0 || rd(hd, 48) > 0) {
+        $var: ptr cr <- clm_new(cx, id);
+        $if (cr as int64 != 0) {
+            wr(cr, 0, rd(cr, 0) | (mods & (CLF_ABSTRACT | CLF_SEALED | CLF_FINAL)));
+            $if (rd(hd, 48) > 0) { wr(cr, 32, rd(hd, 40)); wr(cr, 40, rd(hd, 48)); wr(cr, 0, rd(cr, 0) | CLF_PERMITS); }
+        }
+    }
+    wr(cx, C_CLMODS, 0);
 }
 
 # $fn ( Type, ... ) -> Type : a pointer to a function with that signature
@@ -5141,7 +6741,7 @@ $fn: parse_fn_type(ptr cx) -> int64 {
 # expression is left in the result slots: kind (0 constant, 1 register), type, value (the constant or the temporary), and a flag for
 # an integer literal above the int64 range.
 
-$fn: p_set(ptr cx, int64 k, int64 t, int64 v) -> void { wr(cx, P_K, k); wr(cx, P_T, t); wr(cx, P_V, v); wr(cx, P_BIG, 0); wr(cx, P_LKIND, 0); wr(cx, P_LOCSLOT, 0); wr(cx, P_BSLOT, 0); }
+$fn: p_set(ptr cx, int64 k, int64 t, int64 v) -> void { wr(cx, P_K, k); wr(cx, P_T, t); wr(cx, P_V, v); wr(cx, P_BIG, 0); wr(cx, P_LKIND, 0); wr(cx, P_LOCSLOT, 0); wr(cx, P_BSLOT, 0); wr(cx, C_PLREACH, 0 - 1); wr(cx, C_PLHOME, 0 - 1); wr(cx, C_PLALLOW, 0 - 1); wr(cx, C_PLOFF, 0); wr(cx, C_SOASRC, 0); }
 $fn: p_const(ptr cx, int64 t, int64 v) -> void { p_set(cx, 0, t, v); }
 $fn: p_err(ptr cx) -> void { p_set(cx, 0, T_ERR, 0); }
 $fn: p_off(ptr cx) -> int64 { $ret rd(cx, L_START); }
@@ -5454,6 +7054,13 @@ $fn: coerce(ptr cx, int64 want) -> bool {
     $if (want >= T_USER && (t == T_ILIT || ty_is_int(t)) && wide_kind(cx, want) != 0) { $ret wide_widen(cx, want); }
     $if (want >= T_USER && t >= T_USER && fnptr_fits(cx, t, want)) { wr(cx, P_T, want); $ret true; }
     $if (want >= T_USER && t >= T_USER && ty_is_dyn(cx, want) && ty_is_ref(cx, t)) {
+        # 7.2: a flattened class joins no table, so a trait object cannot describe it: the table would have to name the methods of a hierarchy
+        # the class no longer belongs to, and the upcast is ERR_OOP_027 before the transform is trusted
+        $if (type_flattened(cx, ty_pointee(cx, t))) {
+            diag_emit(cx, E_INH_FLATTEN, rd(cx, L_START), "a dyn view of a flattened class (ERR_OOP_027; the class is a composition and joins no table; implement the trait on the composition, Section 7.2)");
+            p_fail(cx, E_TYPE_MISMATCH, "a flattened class has no trait object");
+            $ret false;
+        }
         # a reference to a value converts to the trait object of a trait it implements
         $var: ptr wrc <- ty_rec(cx, want);
         $var: int64 dtr <- ty_find_trait(cx, rd(wrc, 24) as ptr + 4, rd(wrc, 32) - 4);
@@ -5539,11 +7146,26 @@ $fn: coerce(ptr cx, int64 want) -> bool {
     $if (ty_is_ref(cx, t) && ty_is_ref(cx, want)) {
         $if (ty_pointee(cx, t) == ty_pointee(cx, want) && (rd(ty_rec(cx, t), 48) == 1 || rd(ty_rec(cx, want), 48) == 0)) { wr(cx, P_T, want); $ret true; }
         $if (cls_derives(cx, ty_pointee(cx, t), ty_pointee(cx, want)) && (rd(ty_rec(cx, t), 48) == 1 || rd(ty_rec(cx, want), 48) == 0)) { wr(cx, P_T, want); $ret true; }
+        # the hierarchy was flattened between the two: the relation does not exist, and the conversion across the cut is ERR_OOP_027
+        # (inheritance-and-composition.md 7.2)
+        $if (ty_pointee(cx, t) != ty_pointee(cx, want) && cls_flatten_boundary(cx, ty_pointee(cx, t), ty_pointee(cx, want)) >= 0) {
+            diag_emit(cx, E_INH_FLATTEN, rd(cx, L_START), "a reference across a flatten boundary: the class is a composition of its parent, not a class below it (ERR_OOP_027; compose by hand, Section 11.1)");
+            p_fail(cx, E_TYPE_MISMATCH, "reference types differ"); $ret false;
+        }
         # the libraries of the toolchain tree may pass "&x" where "&mut" is taken: their output parameters move from "&T" to "&mut T" one signature at a time
         $if (ty_pointee(cx, t) == ty_pointee(cx, want) && own_lenient(cx, rd(cx, P_MOD))) { wr(cx, P_T, want); $ret true; }
         p_fail(cx, E_TYPE_MISMATCH, "reference types differ"); $ret false;
     }
     $if (ty_is_ref(cx, t) && want == T_PTR) { wr(cx, P_T, want); $ret true; }
+    # a reference where the object itself is expected, as in a method declared "-> T" that returns "$cslf": the caller gets a copy of the object
+    $if (want >= T_USER && ty_is_ref(cx, t) && ty_pointee(cx, t) == want && ty_is_struct(cx, want)) {
+        $if (rd(cx, P_CTX) == 1) { p_fail(cx, E_BAD_OPERAND, "an object is not a constant integer"); $ret false; }
+        $var: int64 sp <- mat(cx);
+        $var: int64 cp <- new_region_addr(cx, want);
+        vir_emit(cx, VO_MEMCPY, 0, cp, sp, ty_size_of(cx, want));
+        p_set(cx, 2, want, cp);
+        $ret true;
+    }
     $if (lossless(t, want) && ty_is_float(want)) { $ret cast_to(cx, want); }
     $if (lossless(t, want)) {
         $if (rd(cx, P_K) == 0) { wr(cx, P_V, ty_normalize(want, rd(cx, P_V))); wr(cx, P_T, want); $ret true; }
@@ -7031,6 +8653,11 @@ $fn: set_at_address(ptr cx, int64 addr, int64 ft) -> void {
     $if (ty_is_aggr(cx, ft)) { p_set(cx, 2, ft, addr); }
     $else { p_set(cx, 1, ft, vir_def(cx, VO_LOAD | (ty_mach(cx, ft) <&s 8), ty_mach(cx, ft), addr, 0, 0)); }
     wr(cx, P_LKIND, 1); wr(cx, P_LADDR, addr); wr(cx, P_LTY, ft);
+    # the place carries the reach of the field it is (C_MREACH/C_MHOME from the access that resolved it), for the store check
+    wr(cx, C_PLREACH, rd(cx, C_MREACH)); wr(cx, C_PLHOME, rd(cx, C_MHOME));
+    wr(cx, C_PLALLOW, rd(cx, C_RGALLOW)); wr(cx, C_PLOFF, rd(cx, C_RGOFF));
+    wr(cx, C_MREACH, 0 - 1); wr(cx, C_MHOME, 0 - 1);
+    wr(cx, C_RGALLOW, 0 - 1); wr(cx, C_RGOFF, 0);
 }
 
 # the base of a member or element access as an address and a type (a reference is dereferenced); false after a diagnostic
@@ -7141,6 +8768,18 @@ $fn: parse_member(ptr cx) -> void {
     $if (!base_address(cx)) { $ret; }
     $var: int64 t <- rd(cx, P_T);
     $var: int64 addr <- rd(cx, P_V);
+    # 7.1 step 1: the one member a flattened class adds over its prefix is "parent", the embedded value of the class it was cut from. It
+    # names bytes the prefix already holds, so it resolves to the place at offset 0 and needs no field entry of its own. It is resolved after
+    # the base, like any other member, so "&f.parent" is the address of the embedded value and "f.parent.a" steps through it
+    $if (!tok_is_op(cx, op1(40)) && t >= T_USER && ty_is_struct(cx, t) && flt_parent_name(cx, np, nl)) {
+        $var: int64 pp <- flt_parent_of(cx, t);
+        $if (pp >= 0) {
+            wr(cx, V_SRCOFF, at);
+            set_at_address(cx, addr, pp);
+            field_alignment_note(cx, pp, pp, addr);
+            $ret;
+        }
+    }
     $if (tok_is_op(cx, op1(40))) { own_payload_method(cx, addr, t, np, nl, at); }
     $if (ty_is_array(cx, t) && tok_is_op(cx, op1(40)) && name_is(np, nl, "len")) {
         lex_next(cx);
@@ -7149,14 +8788,47 @@ $fn: parse_member(ptr cx) -> void {
         $ret;
     }
     $if (!tok_is_op(cx, op1(40)) && view_member(cx, t, addr, np, nl, at)) { $ret; }
+    # 8.3: on "Arr[P:N]" where P is "@repr(soa)", "a.x" is the column of x: a zero-copy array view of N elements at the column's offset, so
+    # "a.x[i]" and "a.x.$len" work through the array paths that already exist. The view writes the same bytes as the element does
+    $var: int64 soa_et <- soa_array_of(cx, t);
+    $if (soa_et >= 0 && !tok_is_op(cx, op1(40))) {
+        $var: int64 sfi <- soa_field_index(cx, soa_et, np, nl);
+        $if (sfi >= 0) {
+            $var: int64 rows <- rd(ty_rec(cx, t), 48);
+            set_at_address(cx, ptr_plus(cx, addr, soa_col_off(cx, soa_et, sfi, rows)), soa_col_type(cx, soa_et, sfi, rows));
+            wr(cx, V_SRCOFF, at);
+            $ret;
+        }
+        # "$keys", "$dtypes" and "$len" still name the array, not a column
+        $if (!name_is(np, nl, "$keys") && !name_is(np, nl, "$dtypes") && !name_is(np, nl, "$len")) {
+            diag_emit(cx, E_UNKNOWN_FIELD, at, "this @repr(soa) struct has no such field (the whole array is indexed, a column is named)");
+            p_err(cx);
+            $ret;
+        }
+    }
     $if (tok_is_op(cx, op1(40)) && ty_kind(cx, t) >= TK_STRUCT && t >= T_USER && !(ty_is_struct(cx, t) && ty_field_find(cx, t, np, nl) >= 0)) {
         $var: int64 mfi <- find_method(cx, t, np, nl);
+        # a method of a composed struct is promoted the same way as its "$pub" fields: "$cslf.get(u)" is "$cslf.<member>.get(u)",
+        # static-dispatched, and never overriding a method the class declares itself
+        $var: int64 pmember <- 0;
+        $if (mfi < 0 && ty_is_struct(cx, t)) {
+            $var: ptr pe <- promoted_method_home(cx, t, np, nl);
+            $if (pe as int64 != 0) {
+                mfi <- find_method(cx, rd(pe, CP_TYPE), np, nl);
+                $if (mfi >= 0) { pmember <- rd(pe, CP_OFF); }
+            }
+        }
         $if (mfi < 0 && ty_is_struct(cx, t) && (name_is(np, nl, "add") || name_is(np, nl, "rm"))) { diag_emit(cx, E_UNSUPPORTED, at, "the fields of a value are fixed: adding or removing one exists in dynamic files only"); skip_group(cx); p_err(cx); $ret; }
         $if (mfi < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "method"); skip_group(cx); p_err(cx); $ret; }
-        method_inherited_check(cx, t, np, nl, at);
-        $if (rd(ty_rec(cx, t), 136) == 2) { wr(cx, P_VSLOT, cls_vindex(cx, t, np, nl) + 1); }
+        $if (pmember == 0) {
+            method_inherited_check(cx, t, np, nl, at);
+            method_effective_check(cx, t, np, nl, at);
+            $if (rd(ty_rec(cx, t), 136) == 2) { wr(cx, P_VSLOT, cls_vindex(cx, t, np, nl) + 1); }
+        }
         $if (recv <= 0) { recv <- recv_root_of(cx, at); }
-        parse_call_recv(cx, mfi, at, addr);
+        $var: int64 raddr <- addr;
+        $if (pmember != 0) { raddr <- ptr_plus(cx, addr, pmember); }
+        parse_call_recv(cx, mfi, at, raddr);
         # a reference a method gives back may point at an element held by its receiver, or by the variable the receiver is a place behind
         $if (recv > 0 &&rd(cx, P_T) >= T_USER && ty_is_ref(cx, rd(cx, P_T)) && own_strict(cx) && own_slot_holds_element(cx, recv - 1, ty_pointee(cx, rd(cx, P_T)))) {
             wr(cx, P_BSLOT, recv); wr(cx, P_BMUT, BOR_SHAPE);
@@ -7164,14 +8836,33 @@ $fn: parse_member(ptr cx) -> void {
         $ret;
     }
     $if (!ty_is_struct(cx, t)) { diag_emit(cx, E_UNKNOWN_FIELD, at, "this type has no fields"); p_err(cx); $ret; }
+    $var: bool prom_field <- false;
+    $var: int64 addrp <- addr;
+    # 8.3: the value "a[i]" of an "@repr(soa)" array is a gathered copy, not storage in the array, so a field of it is not a place: the write
+    # would land in the temporary and be lost. The fix is the column, "a.x[i] <- v", which writes the byte the row would have read
+    # 8.3: "a[i]" of an "@repr(soa)" array is a gathered copy, so a field of it reads the copy and never writes the array: the place is marked
+    # and stmt_store refuses the write there, where it knows it is a store. The fix is the column, "a.<field>[i] <- v"
+    $var: bool gathered_field <- flt_gather_place(cx);
     $var: int64 fi <- ty_field_find(cx, t, np, nl);
-    $if (fi < 0) { diag_emit(cx, E_UNKNOWN_FIELD, at, 0); p_err(cx); $ret; }
-    field_inherited_check(cx, t, fi, at);
-    $var: ptr fr <- (rd(ty_rec(cx, t), 40) + fi * 48) as ptr;
-    wr(cx, V_SRCOFF, at);
-    $var: int64 a2 <- ptr_plus(cx, addr, rd(fr, 24));
-    set_at_address(cx, a2, rd(fr, 16));
-    field_alignment_note(cx, t, rd(fr, 16), a2);
+    $if (fi < 0) {
+        # a "$pub" field of a composed struct is a shorthand for "$cslf.<member>.<name>": same offset, same address, one storage location
+        $var: ptr pf <- arena_alloc(cx, 40);
+        $if (promoted_find(cx, t, np, nl, pf) && rd(pf, 24) == PROM_FIELD) {
+            addrp <- ptr_plus(cx, addr, rd(pf, 0));
+            set_at_address(cx, addrp, rd(pf, 8));
+            prom_field <- true;
+        } $else { diag_emit(cx, E_UNKNOWN_FIELD, at, 0); p_err(cx); $ret; }
+    }
+    $if (!prom_field) {
+        field_inherited_check(cx, t, fi, at);
+        field_reach_check(cx, t, fi, at);
+        $var: ptr fr <- (rd(ty_rec(cx, t), 40) + fi * 48) as ptr;
+        wr(cx, V_SRCOFF, at);
+        addrp <- ptr_plus(cx, addr, rd(fr, 24));
+        set_at_address(cx, addrp, rd(fr, 16));
+        $if (gathered_field) { wr(cx, C_SOASRC, 1); }
+        field_alignment_note(cx, t, rd(fr, 16), addrp);
+    }
 }
 
 # "s["name"]" with a written name is the field s.name; a key that is only known while running names no field
@@ -7181,27 +8872,39 @@ $fn: field_by_key(ptr cx, int64 t, int64 addr, int64 at) -> void {
     $if (!expect_op(cx, op1(93), "]")) { p_err(cx); $ret; }
     $if (fi < 0) { diag_emit(cx, E_UNKNOWN_FIELD, at, 0); p_err(cx); $ret; }
     field_inherited_check(cx, t, fi, at);
+    field_reach_check(cx, t, fi, at);
     $var: ptr fr <- (rd(ty_rec(cx, t), 40) + fi * 48) as ptr;
     wr(cx, V_SRCOFF, at);
     $var: int64 a2 <- ptr_plus(cx, addr, rd(fr, 24));
     set_at_address(cx, a2, rd(fr, 16));
     field_alignment_note(cx, t, rd(fr, 16), a2);
 }
-# "s.$keys" and "s.$dtypes": the field names, or the names of their types, as an array of texts in the declared order
+# "s.$keys" and "s.$dtypes": the field names, or the names of their types, as an array of texts in the declared order. A flattened class
+# lists the embedded "parent" first and then only its own declared fields: the parent's fields are reached as "s.parent.<f>" (7.1 step 1),
+# and the prefix copy that keeps the bytes in place is not listed twice
 $fn: struct_words(ptr cx, int64 t, bool types, int64 at) -> void {
-    $var: int64 count <- rd(ty_rec(cx, t), 48);
-    $if (count < 1) { diag_emit(cx, E_UNSUPPORTED, at, "the names of a struct without fields"); p_err(cx); $ret; }
+    $var: int64 fp <- flt_parent_of(cx, t);
+    $var: int64 extra <- 0;
+    $var: int64 skip <- 0;
+    $if (fp >= 0) { extra <- 1; skip <- rd(ty_rec(cx, fp), 48); }
+    $var: int64 count <- rd(ty_rec(cx, t), 48) - skip;
+    $if (count < 1 && extra == 0) { diag_emit(cx, E_UNSUPPORTED, at, "the names of a struct without fields"); p_err(cx); $ret; }
     $var: int64 text <- str_type(cx);
-    $var: int64 at_type <- ty_array(cx, text, count);
+    $var: int64 at_type <- ty_array(cx, text, count + extra);
     $var: int64 addr <- new_region_addr(cx, at_type);
     $var: int64 size <- ty_size_of(cx, text);
     $var: int64 i <- 0;
-    $while (i < count) {
-        $var: ptr fr <- (rd(ty_rec(cx, t), 40) + i * 48) as ptr;
-        $if (types) {
-            $var: ptr name <- ty_display(cx, rd(fr, 16));
-            fs_literal(cx, name, str_len(name));
-        } $else { fs_literal(cx, rd(fr, 0) as ptr, rd(fr, 8)); }
+    $while (i < count + extra) {
+        $if (extra == 1 && i == 0) {
+            $if (types) { $var: ptr pn <- ty_display(cx, fp); fs_literal(cx, pn, str_len(pn)); }
+            $else { fs_literal(cx, "parent" as ptr, 6); }
+        } $else {
+            $var: ptr fr <- (rd(ty_rec(cx, t), 40) + (i - extra + skip) * 48) as ptr;
+            $if (types) {
+                $var: ptr name <- ty_display(cx, rd(fr, 16));
+                fs_literal(cx, name, str_len(name));
+            } $else { fs_literal(cx, rd(fr, 0) as ptr, rd(fr, 8)); }
+        }
         $if (!coerce(cx, text)) { p_err(cx); $ret; }
         vir_emit(cx, VO_MEMCPY, 0, ptr_plus(cx, addr, i * size), mat(cx), size);
         i <- i + 1;
@@ -7222,6 +8925,26 @@ $fn: parse_index(ptr cx) -> void {
         $if (ty_is_tuple(cx, t) && rd(cx, L_KIND) == K_INT) { cd_tuple_index(cx, t, addr, at); $ret; }
     }
     $if (!ty_is_array(cx, t)) { diag_emit(cx, E_BAD_OPERAND, at, "this type cannot be indexed"); parse_expr(cx); expect_op(cx, op1(93), "]"); p_err(cx); $ret; }
+    # 8.3: "Arr[P:N]" of an "@repr(soa)" struct stores P as columns, so a row is not a place in the array: "a[i]" gathers the columns at i
+    # into a fresh P value, and "a[i] <- p" scatters a P back field by field (the write side is refused with the column fix in the store
+    # check). The value is a copy, so "a[i].x <- v" is refused where it would silently write the copy
+    $var: int64 soaet <- soa_array_of(cx, t);
+    $if (soaet >= 0) {
+        $var: int64 rows <- rd(ty_rec(cx, t), 48);
+        parse_expr(cx);
+        $if (!expect_op(cx, op1(93), "]")) { p_err(cx); $ret; }
+        $if (rd(cx, P_T) == T_ERR) { $ret; }
+        $if (!(ty_is_int(rd(cx, P_T)) || rd(cx, P_T) == T_ILIT)) { diag_emit(cx, E_BAD_OPERAND, at, "an index must be an integer"); p_err(cx); $ret; }
+        $var: int64 rowv <- rd(cx, P_V);
+        soa_gather(cx, soaet, addr, rows, at);
+        # the row is also a place, so "a[i] <- p" has a target. The store is a scatter, not a write: soa_scatter is what writes, and the
+        # gathered value keeps its own address (P_V) so a read of "a[i]" still copies the row that was assembled
+        $if (rd(cx, C_SOASRC) != 0) {
+            wr(cx, P_LKIND, 1); wr(cx, P_LADDR, addr); wr(cx, P_LTY, soaet);
+            wr(cx, C_PLALLOW, 0 - 1); wr(cx, C_PLHOME, 0 - 1);
+        }
+        $ret;
+    }
     $var: int64 elem <- ty_pointee(cx, t);
     $var: int64 count <- rd(ty_rec(cx, t), 48);
     parse_expr(cx);
@@ -7257,6 +8980,96 @@ $fn: parse_index(ptr cx) -> void {
     $var: int64 a3 <- vir_def(cx, VO_ADD | (T_PTR <&s 8), T_PTR, addr, offp, 0);
     set_at_address(cx, a3, elem);
     $if (more) { parse_index(cx); }
+}
+# 8.3: gather. "a[i]" on "Arr[P:N]" of an "@repr(soa)" struct builds a fresh P in a stack region: field k is read from column k at row i, so
+# the cost is one load per field and no stride walk. The result is a value, not a place: a write to "a[i].x" is refused (err_repr_soa_field_write)
+$fn: soa_gather(ptr cx, int64 pty, int64 base, int64 rows, int64 at) -> void {
+    $if (rd(cx, P_T) == T_ILIT) { coerce(cx, T_I64); }
+    $if (!cast_to(cx, T_U64)) { $ret; }
+    $var: int64 idx <- mat(cx);
+    wr(cx, V_SRCOFF, at);
+    $if (!bare_off(cx, 0)) {
+        $var: int64 lim <- vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, rows);
+        $var: int64 okc <- vir_def(cx, VO_LT | (T_U64 <&s 8), T_BOOL, idx, lim, 0);
+        $var: int64 lok <- vir_new_label(cx);
+        vir_emit(cx, VO_BRNZ | (T_BOOL <&s 8), 0, okc, 0, lok);
+        vir_emit(cx, VO_TRAP, 0, 0, 0, TRAP_BOUNDS);
+        vir_emit(cx, VO_LABEL, 0, 0, 0, lok);
+    }
+    $var: int64 psz <- ty_size_of(cx, pty);
+    $var: int64 dst <- new_region_addr(cx, pty);
+    # a P value is its fields at their offsets: zero the value first so any padding is deterministic, then fill each field from its column
+    vir_emit(cx, VO_MEMZERO, 0, dst, 0, psz);
+    $var: ptr f <- rd(ty_rec(cx, pty), 40) as ptr;
+    $var: int64 nf <- rd(ty_rec(cx, pty), 48);
+    $var: int64 k <- 0;
+    $while (k < nf) {
+        $var: int64 ft <- rd(f, k * 48 + 16);
+        $var: int64 fsz <- ty_size_of(cx, ft);
+        $var: int64 fes <- vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, fsz);
+        $var: int64 moff <- vir_def(cx, VO_MUL | (T_U64 <&s 8), T_U64, idx, fes, 0);
+        $var: int64 moffp <- vir_def(cx, VO_CAST | (T_PTR <&s 8), T_PTR, moff, 0, T_U64);
+        $var: int64 col <- vir_def(cx, VO_ADD | (T_PTR <&s 8), T_PTR, base, moffp, 0);
+        $var: int64 coff <- vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, soa_col_off(cx, pty, k, rows));
+        $var: int64 coffp <- vir_def(cx, VO_CAST | (T_PTR <&s 8), T_PTR, coff, 0, T_U64);
+        $var: int64 src <- vir_def(cx, VO_ADD | (T_PTR <&s 8), T_PTR, col, coffp, 0);
+        vir_emit(cx, VO_MEMCPY, 0, ptr_plus(cx, dst, rd(f, k * 48 + 24)), src, fsz);
+        k <- k + 1;
+    }
+    p_set(cx, 2, pty, dst);
+    # 8.3: the value is a row of "a", so a store into it scatters back field by field instead of writing the temporary. The address and the
+    # row index are remembered for stmt_store, which is the only place that can use them (a nested "a[i].x" is refused there)
+    wr(cx, C_SOASRC, base);
+    wr(cx, C_SOAIDX, idx);
+    wr(cx, C_SOAROWS, rows);
+    wr(cx, C_SOAPTY, pty);
+}
+# 8.3: scatter. "a[i] <- p" writes each field of p into column k at row i, the inverse of soa_gather. The value p may be any P, gathered or not
+$fn: soa_scatter(ptr cx, int64 pty, int64 base, int64 idx, int64 rows, int64 val) -> void {
+    $var: ptr f <- rd(ty_rec(cx, pty), 40) as ptr;
+    $var: int64 nf <- rd(ty_rec(cx, pty), 48);
+    $var: int64 k <- 0;
+    $while (k < nf) {
+        $var: int64 fsz <- ty_size_of(cx, rd(f, k * 48 + 16));
+        $var: int64 fes <- vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, fsz);
+        $var: int64 moff <- vir_def(cx, VO_MUL | (T_U64 <&s 8), T_U64, idx, fes, 0);
+        $var: int64 moffp <- vir_def(cx, VO_CAST | (T_PTR <&s 8), T_PTR, moff, 0, T_U64);
+        $var: int64 col <- vir_def(cx, VO_ADD | (T_PTR <&s 8), T_PTR, base, moffp, 0);
+        $var: int64 coff <- vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, soa_col_off(cx, pty, k, rows));
+        $var: int64 coffp <- vir_def(cx, VO_CAST | (T_PTR <&s 8), T_PTR, coff, 0, T_U64);
+        $var: int64 dst <- vir_def(cx, VO_ADD | (T_PTR <&s 8), T_PTR, col, coffp, 0);
+        $var: int64 src <- ptr_plus(cx, val, rd(f, k * 48 + 24));
+        vir_emit(cx, VO_MEMCPY, 0, dst, src, fsz);
+        k <- k + 1;
+    }
+}
+# 8.3: was the value just read by a gather ("a[i]" of an "@repr(soa)" array)? C_SOASRC holds the array while the row value is in hand, and it
+# is cleared as soon as the row is copied, scattered or read past its brackets
+$fn: flt_gather_place(ptr cx) -> bool { $ret rd(cx, C_SOASRC) != 0; }
+# does the member chain from the current token end at a "<-": a field of the gathered row is refused only where it is written, since reading one
+# of the copy is exactly what the gather is for
+$fn: gather_store_ahead(ptr cx) -> bool {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: int64 d <- 0;
+    $loop {
+        $if (d > 0) {
+            $if (rd(cx, L_KIND) == K_EOF) { $break; }
+            $if (tok_is_op(cx, op1(91))) { d <- d + 1; }
+            $else $if (tok_is_op(cx, op1(93))) { d <- d - 1; }
+            lex_next(cx);
+            $continue;
+        }
+        $if (tok_is_op(cx, op1(91)) || tok_is_op(cx, op2(58, 58))) {
+            $if (tok_is_op(cx, op1(91))) { d <- 1; lex_next(cx); $continue; }
+        }
+        $if (tok_is_op(cx, op1(46))) { lex_next(cx); lex_next(cx); $continue; }
+        $break;
+    }
+    $var: bool store <- tok_is_op(cx, op2(60, 45)) || tok_is_op(cx, op2(43, 61)) || tok_is_op(cx, op2(45, 61)) || tok_is_op(cx, op2(42, 61)) || tok_is_op(cx, op2(47, 61)) || tok_is_op(cx, op2(37, 61));
+    lex_restore(cx, sv);
+    $ret store;
 }
 # passes over the rest of a bracket pair, to behind its "]"
 $fn: skip_to_square(ptr cx) -> void {
@@ -7327,6 +9140,37 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
     $if (name_is(p, n, "__exc_chain_swap__")) { $ret 1404; }
     $if (name_is(p, n, "__hash_value__")) { $ret 1405; }
     $if (name_is(p, n, "$sys_call")) { $ret 1406; }
+    # GPU intrinsics (kind 1500..1534 -> VO_GPU / VO_GPU_VOID)
+    $if (name_is(p, n, "__gpu_tid_x__")) { $ret 1500; }
+    $if (name_is(p, n, "__gpu_tid_y__")) { $ret 1501; }
+    $if (name_is(p, n, "__gpu_tid_z__")) { $ret 1502; }
+    $if (name_is(p, n, "__gpu_bid_x__")) { $ret 1503; }
+    $if (name_is(p, n, "__gpu_bid_y__")) { $ret 1504; }
+    $if (name_is(p, n, "__gpu_bid_z__")) { $ret 1505; }
+    $if (name_is(p, n, "__gpu_bdim_x__")) { $ret 1506; }
+    $if (name_is(p, n, "__gpu_bdim_y__")) { $ret 1507; }
+    $if (name_is(p, n, "__gpu_bdim_z__")) { $ret 1508; }
+    $if (name_is(p, n, "__gpu_gdim_x__")) { $ret 1509; }
+    $if (name_is(p, n, "__gpu_gdim_y__")) { $ret 1510; }
+    $if (name_is(p, n, "__gpu_gdim_z__")) { $ret 1511; }
+    $if (name_is(p, n, "__gpu_lane_id__")) { $ret 1512; }
+    $if (name_is(p, n, "__gpu_warp_size__")) { $ret 1513; }
+    $if (name_is(p, n, "__gpu_shared_ptr__")) { $ret 1514; }
+    $if (name_is(p, n, "__gpu_barrier__")) { $ret 1520; }
+    $if (name_is(p, n, "__gpu_membar_cta__")) { $ret 1521; }
+    $if (name_is(p, n, "__gpu_membar_gl__")) { $ret 1522; }
+    $if (name_is(p, n, "__gpu_shfl_down_f32__")) { $ret 1523; }
+    $if (name_is(p, n, "__gpu_shfl_xor_f32__")) { $ret 1524; }
+    $if (name_is(p, n, "__gpu_shfl_down_f64__")) { $ret 1525; }
+    $if (name_is(p, n, "__gpu_ballot__")) { $ret 1526; }
+    $if (name_is(p, n, "__gpu_fma_f32__")) { $ret 1527; }
+    $if (name_is(p, n, "__gpu_fma_f64__")) { $ret 1528; }
+    $if (name_is(p, n, "__gpu_ex2_f32__")) { $ret 1529; }
+    $if (name_is(p, n, "__gpu_rsqrt_f32__")) { $ret 1530; }
+    $if (name_is(p, n, "__gpu_atomic_add_f32__")) { $ret 1531; }
+    $if (name_is(p, n, "__gpu_atomic_add_f64__")) { $ret 1532; }
+    $if (name_is(p, n, "__gpu_mma_f32_16x8x16__")) { $ret 1533; }
+    $if (name_is(p, n, "__gpu_cp_async_16__")) { $ret 1534; }
     $if (name_is(p, n, "__bitcast_f64__")) { $ret 415; }
     $if (name_is(p, n, "__bitcast_i64__")) { $ret 416; }
     $if (name_is(p, n, "__fsqrt64__")) { $ret 417; }
@@ -7851,6 +9695,38 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
     }
     $if (kind == 1405) { hash_intrinsic(cx, at); $ret; }
     $if (kind == 1406) { raw_syscall(cx, at); $ret; }
+    $if (kind >= 1500 && kind <= 1534) {
+        switch_refuse(cx, SW_GPU, at);
+        $var: int64 gop <- kind - 1500;
+        $var: int64 gn <- 0;
+        $var: int64 grt <- T_U64;
+        $var: bool gvoid <- false;
+        $if (gop == 14) { grt <- T_PTR; }
+        $else $if (gop >= 20 && gop <= 22) { gvoid <- true; }
+        $else $if (gop == 23 || gop == 24) { gn <- 2; wr(types, 0, T_F32); wr(types, 8, T_U64); grt <- T_F32; }
+        $else $if (gop == 25) { gn <- 2; wr(types, 0, T_F64); wr(types, 8, T_U64); grt <- T_F64; }
+        $else $if (gop == 26) { gn <- 1; wr(types, 0, T_I64); grt <- T_U64; }
+        $else $if (gop == 27) { gn <- 3; wr(types, 0, T_F32); wr(types, 8, T_F32); wr(types, 16, T_F32); grt <- T_F32; }
+        $else $if (gop == 28) { gn <- 3; wr(types, 0, T_F64); wr(types, 8, T_F64); wr(types, 16, T_F64); grt <- T_F64; }
+        $else $if (gop == 29 || gop == 30) { gn <- 1; wr(types, 0, T_F32); grt <- T_F32; }
+        $else $if (gop == 31) { gn <- 2; wr(types, 0, T_PTR); wr(types, 8, T_F32); gvoid <- true; }
+        $else $if (gop == 32) { gn <- 2; wr(types, 0, T_PTR); wr(types, 8, T_F64); gvoid <- true; }
+        $else $if (gop == 33) { gn <- 4; wr(types, 0, T_PTR); wr(types, 8, T_PTR); wr(types, 16, T_PTR); wr(types, 24, T_PTR); gvoid <- true; }
+        $else $if (gop == 34) { gn <- 2; wr(types, 0, T_PTR); wr(types, 8, T_PTR); gvoid <- true; }
+        $if (parse_args(cx, gn, types, regs) < 0) { p_err(cx); $ret; }
+        $var: int64 gq <- 0;
+        $while (gq < gn) {
+            vir_emit(cx, VO_ARG | (rd(types, gq * 8) <&s 8), 0, rd(regs, gq * 8), 0, gq);
+            gq <- gq + 1;
+        }
+        $if (gvoid) {
+            vir_emit(cx, VO_GPU_VOID | (T_U8 <&s 8), 0, 0, gn, gop);
+            p_set(cx, 1, T_VOID, 0);
+        } $else {
+            p_set(cx, 1, grt, vir_def(cx, VO_GPU | (grt <&s 8), grt, 0, gn, gop));
+        }
+        $ret;
+    }
     $if ((kind >= 1400 && kind <= 1404) || kind == 1407 || kind == 1408) { task_intrinsic(cx, kind, at); $ret; }
     $if (kind >= 1300 && kind <= 1303) {
         # 128-bit atomics (lock cmpxchg16b; the pointer must be 16-byte aligned, otherwise the program traps):
@@ -8129,7 +10005,8 @@ $fn: parse_super(ptr cx, int64 at) -> void {
         parse_call(cx, fi, at);
         $if (rd(cx, P_T) == T_ERR) { $ret; }
         $if (rd(cx, P_T) != up) { p_fail(cx, E_UNSUPPORTED, "a parent constructor that returns something other than the object"); $ret; }
-        # the method table pointer at the start stays that of this object
+        # the method table pointer at the start stays that of this object. A flattened class joins no table of the parent's hierarchy
+        # (7.2), but it keeps whatever prefix the parent holds: the copy still skips the word when the parent carries one
         $var: int64 from <- 0;
         $if (rd(ty_rec(cx, up), 136) == 2) { from <- 8; }
         $var: int64 size <- ty_size_of(cx, up);
@@ -8736,6 +10613,9 @@ $fn: parse_array_lit(ptr cx, int64 w, int64 at) -> void {
         $var: int64 esz <- ty_size_of(cx, et);
         $var: int64 addr <- new_region_addr(cx, w);
         vir_emit(cx, VO_MEMZERO, 0, addr, 0, ty_size_of(cx, w));
+        # every element is a built value before the literal writes over the ones it gives: a class element gets its method table
+        # pointer and its declared defaults, so "xs[1].f()" works on the elements a literal leaves alone
+        init_aggregate(cx, w, addr);
         $var: int64 i <- 0;
         $if (!tok_is_op(cx, op1(93))) {
             $loop {
@@ -9133,8 +11013,6 @@ $fn: parse_primary(ptr cx) -> void {
         p_set(cx, 1, rty0, vir_def(cx, VO_LDLOC | (rty0 <&s 8), rty0, 0, 0, rd(cr0, 24)));
         # "$cslf as T" in an implementation for an enum without payloads converts the value, not the reference
         $if (ty_is_ref(cx, rty0) && ty_is_enum(cx, ty_pointee(cx, rty0)) && rd(cx, C_OPERAND) == 0 && at_cast(cx)) { enum_ref_load(cx, ty_pointee(cx, rty0)); $ret; }
-        # in a constructor "$cslf" where a value of the class is expected is the object itself (it is copied out)
-        $if (rd(cx, P_MTD) == 2 && want >= T_USER && ty_is_ref(cx, rty0) && ty_pointee(cx, rty0) == want && !tok_is_op(cx, op1(46))) { p_set(cx, 2, want, rd(cx, P_V)); }
         $ret;
     }
     $if (k == K_DOLLAR && at_super(cx) && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0) { parse_super(cx, at); $ret; }
@@ -9183,6 +11061,15 @@ $fn: parse_primary(ptr cx) -> void {
     }
     $if (k == K_DOLLAR && (name_is(tok_ptr(cx), tok_len(cx), "$sizeof") || name_is(tok_ptr(cx), tok_len(cx), "$alignof"))) {
         parse_size_query(cx, name_is(tok_ptr(cx), tok_len(cx), "$alignof"), at);
+        $ret;
+    }
+    # the level intrinsics of inheritance-and-composition.md 3.6: "$lv_of[T]()", "$depth_of[T, M]()" and "$reaches[T, M]()"
+    $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$lv_of")) { parse_level_query(cx, 0, at); $ret; }
+    $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$depth_of")) { parse_level_query(cx, 1, at); $ret; }
+    $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$reaches")) { parse_level_query(cx, 2, at); $ret; }
+    # the reflection lists of oop-and-meta-programming.md 12.1
+    $if ((k == K_DOLLAR || k == K_IDENT) && (name_is(tok_ptr(cx), tok_len(cx), "$fields_of") || name_is(tok_ptr(cx), tok_len(cx), "$methods_of") || name_is(tok_ptr(cx), tok_len(cx), "$variants_of") || name_is(tok_ptr(cx), tok_len(cx), "$traits_of")) && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && fn_find(cx, tok_ptr(cx), tok_len(cx)) < 0) {
+        parse_reflect_list(cx, at);
         $ret;
     }
     # "size_of[T]()" and "align_of[T]()", the spellings of the layout section
@@ -9518,22 +11405,78 @@ $fn: init_object(ptr cx, int64 tid, int64 addr) -> void {
     }
     apply_defaults(cx, tid, addr);
 }
+# the same for an aggregate of any shape: every element of an array gets the method table pointer and the declared defaults of its type,
+# so "Arr[B:3] xs;" and a global of a class type are built objects and not zeroed memory (a class method called on one used to fault)
+$fn: init_aggregate(ptr cx, int64 ty, int64 addr) -> void {
+    $if (ty < T_USER || !ty_aggr_needs_init(cx, ty)) { $ret; }
+    $var: int64 k <- ty_kind(cx, ty);
+    $if (k == TK_ARRAY) {
+        $var: int64 et <- ty_pointee(cx, ty);
+        $if (et < T_USER || !ty_aggr_needs_init(cx, et)) { $ret; }
+        $var: int64 cnt <- rd(ty_rec(cx, ty), 48);
+        $var: int64 esz <- ty_size_of(cx, et);
+        $var: int64 i <- 0;
+        $while (i < cnt) { init_aggregate(cx, et, ptr_plus(cx, addr, i * esz)); i <- i + 1; }
+        $ret;
+    }
+    $if (k == TK_STRUCT) { init_object(cx, ty, addr); }
+}
+# does a value of this type have anything to set up: a method table pointer, or a default an attribute declares
+$fn: ty_aggr_needs_init(ptr cx, int64 ty) -> bool {
+    $if (ty < T_USER) { $ret false; }
+    $var: ptr rec <- ty_rec(cx, ty);
+    $if (rd(rec, 136) == 2) { $ret true; }
+    $if (rd(rec, 160) == 1) { $ret true; }
+    $if (ty_kind(cx, ty) == TK_ARRAY) { $ret ty_aggr_needs_init(cx, ty_pointee(cx, ty)); }
+    $ret false;
+}
 
 # the method table of a polymorphic class in the read-only data: one code address per overridden method, in the order of the hierarchy
+# the vtable record of a class for the CLAS section (C_VTSLOTS): 0 the slot count (-1 no vtable), 8 the slot names, 16 the function ids of
+# the slots (-1 when the slot has no body). Recorded when the table is built, because the function table is cleared before the CLAS
+# section is written and the name and the implementation of a slot cannot be looked up again then
+$fn: vtslot_rec(ptr cx, int64 tid) -> ptr {
+    $if (rd(cx, C_VTSLOTS) == 0) {
+        $var: ptr tb <- perm_alloc(cx, MAX_TYPES * 8);
+        mem_zero(tb, MAX_TYPES * 8);
+        wr(cx, C_VTSLOTS, tb as int64);
+    }
+    $var: ptr r <- rd(rd(cx, C_VTSLOTS) as ptr, tid * 8) as ptr;
+    $ret r;
+}
 $fn: cls_vtable(ptr cx, int64 tid) -> int64 {
     $var: ptr rec <- ty_rec(cx, tid);
     $if (rd(rec, 168) != 0) { $ret rd(rec, 168) - 1; }
     $var: ptr names <- arena_alloc(cx, 256 * 16);
     $var: int64 root <- cls_root(cx, tid);
     $var: int64 nv <- cls_virtuals(cx, root, names);
+    # the table is (nv + 1) words: word -1 of the table pointer is the level of the class, so that an executor (and the reach guard of a
+    # write) can read the dynamic level of an object from its header without a side table (inheritance-and-composition.md 8.1)
     $var: int64 off <- (rd(cx, Y_STR_LEN) + 15) & -16;
-    $if (off + nv * 8 + 1 > rd(cx, Y_STR_CAP)) { fatal(cx, "string pool exhausted", 20); }
-    mem_zero(rd(cx, Y_STR_BASE) as ptr + off, nv * 8);
-    wr(cx, Y_STR_LEN, off + nv * 8);
-    wr(rec, 168, off + 1);
+    $if (off + (nv + 1) * 8 + 1 > rd(cx, Y_STR_CAP)) { fatal(cx, "string pool exhausted", 20); }
+    mem_zero(rd(cx, Y_STR_BASE) as ptr + off, (nv + 1) * 8);
+    wr(rd(cx, Y_STR_BASE) as ptr, off, cls_level(cx, tid));
+    wr(cx, Y_STR_LEN, off + (nv + 1) * 8);
+    wr(rec, 168, off + 8 + 1);
+    # the record the CLAS section reads its slot list from
+    $var: ptr vsr <- perm_alloc(cx, 24);
+    wr(vsr, 0, nv);
+    wr(vsr, 8, perm_alloc(cx, (nv + 1) * 16) as int64);
+    wr(vsr, 16, perm_alloc(cx, (nv + 1) * 8) as int64);
+    $var: int64 vq <- 0;
+    $while (vq < nv) { wr(rd(vsr, 16) as ptr, vq * 8, 0 - 1); vq <- vq + 1; }
+    $if (rd(cx, C_VTSLOTS) == 0) {
+        $var: ptr tb <- perm_alloc(cx, MAX_TYPES * 8);
+        mem_zero(tb, MAX_TYPES * 8);
+        wr(cx, C_VTSLOTS, tb as int64);
+    }
+    wr(rd(cx, C_VTSLOTS) as ptr, tid * 8, vsr as int64);
     $var: int64 k <- 0;
     $while (k < nv) {
         $var: int64 fi <- find_method(cx, tid, rd(names, k * 16) as ptr, rd(names, k * 16 + 8));
+        wr(rd(vsr, 8) as ptr, k * 16, rd(names, k * 16));
+        wr(rd(vsr, 8) as ptr, k * 16 + 8, rd(names, k * 16 + 8));
+        $if (fi >= 0) { wr(rd(vsr, 16) as ptr, k * 8, fi); }
         $if (fi < 0) { diag_emit(cx, E_UNKNOWN_NAME, rd(cx, L_START), "overridden method has no implementation"); }
         $else {
             # an override keeps the signature of the method it replaces
@@ -9551,14 +11494,17 @@ $fn: cls_vtable(ptr cx, int64 tid) -> int64 {
                     $var: int64 pj <- 1;
                     $while (pj < rd(a, 24) && same == 1) { $if (fn_ptype(a, pj) != fn_ptype(b, pj)) { same <- 0; } pj <- pj + 1; }
                     $if (same == 0) { diag_emit(cx, E_TYPE_MISMATCH, rd(cx, L_START), "an override must keep the signature of the method it overrides"); }
+                    # an override of a member the ladder or a descriptor sealed at this level is ERR_OOP_025 (4.1, 3.3):
+                    # the capability in force at the declaring class, seen from the overriding one, must still be "override"
+                    # the "$final"/sealed verdict on this override comes from cls_override_audit, which visits every class aloud
                 }
             }
             wr(fn_rec(cx, fi), 184, 1);
-            reloc_add(cx, off + 8 * k, 8589934592 + fi);
+            reloc_add(cx, off + 8 + 8 * k, 8589934592 + fi);
         }
         k <- k + 1;
     }
-    $ret off;
+    $ret off + 8;
 }
 
 # writes the declared default of every attribute that has one (and of nested aggregates) into the object at addr
@@ -9655,10 +11601,45 @@ $fn: literal_field(ptr cx, int64 tid, int64 addr, int64 fi, int64 fat) -> void {
 }
 # the name of a struct or class called: "P(1, 2)" or "P(a <- 1)". A type with a constructor is built by it; any other takes the values for its fields
 # in the order they are declared, then named ones, and the rest keep their defaults. At "(" (or past the name when no list is written)
+# A child that declares no constructor of its own is built by its nearest ancestor's: the parent's result is copied into a region of the
+# child, whose method table pointer and declared defaults are put in place first (inheritance-and-composition.md 5.3)
+$fn: build_inherited(ptr cx, int64 tid, int64 bi, int64 at) -> void {
+    $var: int64 home <- method_home(cx, tid, "$build", 6);
+    $if (home < T_USER || home == tid) { parse_call(cx, bi, at); $ret; }
+    # the constructor may be declared more than one level up: every level between it and tid is built in turn, so that the defaults and the
+    # method table of each intermediate class are in place before the child's region copies the parent's bytes (Phase 2)
+    $if (!cls_derives(cx, tid, home)) { parse_call(cx, bi, at); $ret; }
+    $if (rd(cx, P_CTX) == 1) { p_fail(cx, E_BAD_OPERAND, "a constructor call is not a constant integer"); $ret; }
+    parse_call(cx, bi, at);
+    $if (rd(cx, P_T) == T_ERR) { $ret; }
+    $if (rd(cx, P_T) != home) { p_fail(cx, E_TYPE_MISMATCH, "the class of the constructor that builds this type"); $ret; }
+    $var: int64 src <- mat(cx);
+    $var: int64 cur <- home;
+    $var: int64 curAddr <- src;
+    $var: int64 guard <- 0;
+    $while (cur != tid && guard < 64) {
+        # the level of the chain below cur that leads to tid
+        $var: int64 nxt <- tid;
+        $var: int64 g2 <- 0;
+        $while (nxt >= T_USER && cls_parent(cx, nxt) != cur && g2 < 64) { nxt <- cls_parent(cx, nxt); g2 <- g2 + 1; }
+        $if (nxt < T_USER || cls_parent(cx, nxt) != cur) { $break; }
+        $var: int64 addr <- new_region_addr(cx, nxt);
+        vir_emit(cx, VO_MEMZERO, 0, addr, 0, ty_size_of(cx, nxt));
+        init_object(cx, nxt, addr);
+        $var: int64 from <- 0;
+        $if (rd(ty_rec(cx, cur), 136) == 2) { from <- 8; }
+        $var: int64 size <- ty_size_of(cx, cur);
+        $if (size > from) { vir_emit(cx, VO_MEMCPY, 0, ptr_plus(cx, addr, from), ptr_plus(cx, curAddr, from), size - from); }
+        curAddr <- addr;
+        cur <- nxt;
+        guard <- guard + 1;
+    }
+    p_set(cx, 2, tid, curAddr);
+}
 $fn: parse_construct(ptr cx, int64 tid, int64 at) -> void {
     $if (!ty_need(cx, tid, at)) { skip_group_if(cx); p_err(cx); $ret; }
     $var: int64 bi <- find_method(cx, tid, "$build", 6);
-    $if (bi >= 0 && tok_is_op(cx, op1(40))) { parse_call(cx, bi, at); $ret; }
+    $if (bi >= 0 && tok_is_op(cx, op1(40))) { build_inherited(cx, tid, bi, at); $ret; }
     $if (bi >= 0) { p_fail(cx, E_ARG_COUNT, "a type with a constructor is built with its arguments"); $ret; }
     $if (rd(cx, P_CTX) == 1) { skip_group_if(cx); p_fail(cx, E_BAD_OPERAND, "a struct is not a constant integer"); $ret; }
     wr(cx, V_SRCOFF, at);
@@ -10644,6 +12625,12 @@ $fn: ty_has_var(ptr cx, int64 t) -> bool {
 $fn: ty_instantiate(ptr cx, int64 gid, ptr args, int64 nargs, int64 at) -> int64 {
     $var: ptr g <- ty_rec(cx, gid);
     $if (nargs != rd(g, 112)) { diag_emit(cx, E_ARG_COUNT, at, "wrong number of type arguments"); $ret T_ERR; }
+    # 8.3: "@repr(soa)" is a claim about the layout of an array of the struct, and a template has no layout until instantiated: the column
+    # split and its padding are per instance. The declaration is refused where an instance is made, not silently kept
+    $if (type_soa(cx, gid)) {
+        diag_emit(cx, E_UNSUPPORTED, at, "@repr(soa) on a generic struct (declare the concrete struct with @repr(soa) instead: the column layout is fixed per instance)");
+        $ret T_ERR;
+    }
     $var: int64 pattern <- 0;
     $var: int64 i <- T_USER;
     $while (i < nargs) { i <- i + 1; }
@@ -10995,17 +12982,18 @@ $fn: foreign_find(ptr cx, int64 t, ptr name, int64 len) -> int64 {
     }
     $ret 0 - 1;
 }
-$fn: find_method(ptr cx, int64 t, ptr name, int64 len) -> int64 {
+# the method "name" as the type itself states it (own, inherited, foreign or generic): no promotion through composition
+$fn: own_method_find(ptr cx, int64 t, ptr name, int64 len) -> int64 {
     $if (t < T_USER) { $ret scalar_method(cx, t, name, len); }
     # a reading slice has the methods of the slice it reads; which of them may be called is judged where the call is walked (bytecode/ownership.vtra)
-    $if (ty_is_reading(cx, t)) { $ret find_method(cx, rd(ty_rec(cx, t), TY_READS), name, len); }
+    $if (ty_is_reading(cx, t)) { $ret own_method_find(cx, rd(ty_rec(cx, t), TY_READS), name, len); }
     $var: ptr rec <- ty_rec(cx, t);
     $var: ptr mn <- mangle_member(cx, t, name, len);
     $var: int64 f <- fn_find_mod(cx, mn, rd(cx, P_MANGLED_LEN), rd(rec, 80));
     $if (f >= 0) { $ret f; }
     $var: int64 xf <- foreign_find(cx, t, name, len);
     $if (xf >= 0) { $ret xf; }
-    $if (rd(rec, 128) > 0) { $var: int64 pf <- find_method(cx, rd(rec, 128) - 1, name, len); $if (pf >= 0) { $ret pf; } }
+    $if (rd(rec, 128) > 0) { $var: int64 pf <- own_method_find(cx, rd(rec, 128) - 1, name, len); $if (pf >= 0) { $ret pf; } }
     $if (rd(rec, 96) == 2) {
         $var: int64 g <- rd(rec, 104);
         $var: ptr gm <- mangle_member(cx, g, name, len);
@@ -11015,6 +13003,14 @@ $fn: find_method(ptr cx, int64 t, ptr name, int64 len) -> int64 {
             $ret fn_instantiate(cx, tf, rd(rec, 112) as ptr, rd(rec, 120), t, rd(cx, L_START));
         }
     }
+    $ret 0 - 1;
+}
+$fn: find_method(ptr cx, int64 t, ptr name, int64 len) -> int64 {
+    $var: int64 f <- own_method_find(cx, t, name, len);
+    $if (f >= 0 || t < T_USER) { $ret f; }
+    # a method of a composed struct, promoted as in 5.1 rule 3 (static dispatch; a class's own method wins, it was found above)
+    $var: ptr pe <- promoted_method_home(cx, t, name, len);
+    $if (pe as int64 != 0) { $ret find_method(cx, rd(pe, CP_TYPE), name, len); }
     $ret 0 - 1;
 }
 
@@ -12679,7 +14675,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
             $if (is_const == 1) { diag_emit(cx, E_EXPECTED, at, "an initial value for a constant"); }
             unset_check(cx, ty, at);
             vir_emit(cx, VO_MEMZERO, 0, raddr, 0, ty_size_of(cx, ty));
-            $if (ty_is_struct(cx, ty)) { init_object(cx, ty, raddr); }
+            init_aggregate(cx, ty, raddr);
             $if (rd(cx, P_MOD) != rd(cx, P_PRELUDE) && ty_instance_of(cx, ty, "$chan") && chan_create(cx, ty, chan_cap_value(cx, rd(cx, C_CHANCAP)), at)) { vir_emit(cx, VO_MEMCPY, 0, raddr, mat(cx), ty_size_of(cx, ty)); }
             $if (rd(cx, P_MOD) != rd(cx, P_PRELUDE)) { shaped_default(cx, ty, raddr, at); }
         }
@@ -13343,13 +15339,31 @@ $fn: stmt_store(ptr cx, int64 s0) -> void {
     $var: int64 laddr <- rd(cx, P_LADDR);
     $var: int64 lty <- rd(cx, P_LTY);
     $var: int64 tt <- rd(cx, P_T);
+    # the runtime reach of the place, read before the value expression, which may resolve places of its own
+    $var: int64 lallow <- rd(cx, C_PLALLOW);
+    $var: int64 loff <- rd(cx, C_PLOFF);
+    # 8.3: the place is a field of a gathered row ("a[i].x"), which is a copy and not storage in the array: the write would be lost
+    $if (rd(cx, C_SOASRC) == 1) {
+        diag_emit(cx, E_UNSUPPORTED, at, "a[i].<field> of an @repr(soa) array (a[i] is a gathered copy, so its field is not a place; write the column, a.<field>[i] <- v)");
+        wr(cx, C_SOASRC, 0);
+        parse_expr(cx); sync_stmt(cx); end_stmt(cx);
+        $ret;
+    }
     # the place is a field declared "&[T]"
     $var: bool viewfield <- rd(cx, C_STOREVIEW) != 0;
     wr(cx, C_STOREVIEW, 0);
+    # 8.3: the target was a gathered row ("a[i]"), so this store is a scatter. The marks are read before the value expression, which resolves
+    # places of its own and clears them
+    $var: int64 soasrc <- rd(cx, C_SOASRC);
+    $var: int64 soaidx <- rd(cx, C_SOAIDX);
+    $var: int64 soarows <- rd(cx, C_SOAROWS);
+    $var: int64 soapty <- rd(cx, C_SOAPTY);
     lex_next(cx);
     $if (tt == T_ERR) { parse_expr(cx); sync_stmt(cx); end_stmt(cx); $ret; }
     $if (lk != 1) { diag_emit(cx, E_NOT_LVALUE, at, 0); parse_expr(cx); end_stmt(cx); $ret; }
     reading_element_check(cx, laddr, at);
+    # the place is a field whose inherited write rung does not grant a store here (inheritance-and-composition.md 4.1, ERR_OOP_024)
+    field_write_check(cx, rd(cx, C_PLREACH), rd(cx, C_PLHOME), at);
     # a view assigned to a field, an element, a global or through a reference that is declared "[T]" must not be a reading one
     $if (!viewfield) { own_view_sink(cx, lty); }
     # a store into a part moves a whole variable and cannot take a container out of its owner, as an assignment to a variable
@@ -13363,8 +15377,17 @@ $fn: stmt_store(ptr cx, int64 s0) -> void {
         $var: int64 v <- mat(cx);
         $if (rd(cx, P_T) != T_ERR) {
             store_after_value(cx, s0, s1, e1, at);
+            # 8.3: the target is a row of an "@repr(soa)" array ("a[i]"), so the store is a scatter: field by field into the column the field
+            # belongs to, which is the inverse of the gather that read it. Writing the temporary would store into a value nobody reads back
+            $if (soasrc != 0 && lty >= T_USER && soapty == lty) {
+                soa_scatter(cx, lty, soasrc, soaidx, soarows, v);
+                wr(cx, C_SOASRC, 0);
+                wr(cx, C_NOEND, 0);
+                $ret;
+            }
             $if (ty_is_aggr(cx, lty)) { vir_emit(cx, VO_MEMCPY, 0, laddr, v, ty_size_of(cx, lty)); }
             $else { vir_emit(cx, VO_STORE | (ty_mach(cx, lty) <&s 8), 0, laddr, v, 0); }
+            store_reach_guard(cx, laddr, lallow, loff);
         }
     }
     $if (rd(cx, C_NOEND) != 0) { wr(cx, C_NOEND, 0); $ret; }
@@ -13500,6 +15523,8 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
         $if (gcount < 0) { gcount <- 0; }
     }
     dunder_check(cx, np, nl, at, impl_t >= 0);
+    # the written name, before the member mangling: the member tables of a class are keyed by it
+    wr(cx, C_SIGNAME, np as int64); wr(cx, C_SIGNAMELEN, nl);
     $if (impl_t >= 0 && forced < 0 && fill == 0) { np <- mangle_member(cx, impl_t, np, nl); nl <- rd(cx, P_MANGLED_LEN); }
     $if (gcount < 0 && impl_t < 0 && rd(cx, P_MOD) == rd(cx, P_PRELUDE) && wide_helper(np, nl)) { gcount <- 0; }
     $if (forced < 0 && fill == 0 && (gcount > 0 || (gcount == 0 && rd(cx, P_MOD) == rd(cx, P_PRELUDE)) || rd(cx, P_IMPLNP) > 0)) {
@@ -13796,7 +15821,7 @@ $fn: stmt_main(ptr cx) -> void {
 $fn: gen_main_entry(ptr cx, int64 fi, int64 root) -> int64 {
     # a main that is only declared has nothing to enter
     $if (rd(fn_rec(cx, fi), 32) != 2) { diag_emit(cx, E_ENTRY_MISSING, 0, 0); $ret fi; }
-    $if (target_ptx(cx) || target_amd(cx)) { $ret fi; }
+    $if (target_ptx(cx) || target_amd(cx) || target_spirv(cx)) { $ret fi; }
     $var: ptr user <- fn_rec(cx, fi);
     $var: int64 np <- rd(user, 24);
     $var: int64 rt <- rd(user, 16);
@@ -13863,15 +15888,31 @@ $fn: gen_test_main(ptr cx, int64 root) -> void {
     $if (vir_verify(cx, mi) == 0) { vbf_add_function(cx, mi); }
     vir_end(cx, mark);
 }
+# the current token is the name (after "$fn :")
 $fn: parse_function(ptr cx) -> void {
-    # the current token is the name (after "$fn :")
     $var: int64 err0 <- rd(cx, C_ERRORS);
+    $var: int64 ctf <- rd(cx, C_CTFNEXT);
+    wr(cx, C_CTFNEXT, 0);
     $var: int64 fi <- parse_signature(cx, 0);
     $if (fi == 0 - 2) { skip_semis(cx); $if (tok_is_op(cx, op1(123))) { skip_body(cx); } $ret; }
     $if (fi < 0) { sync_stmt(cx); $ret; }
-    # a signature without a body ("$fn: name(...) -> T;") declares a function that another unit defines
-    $if (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); $ret; }
+    # the body of a "$comptime" function is where the reflection intrinsics may be read (ERR_OOP_009 elsewhere)
+    wr(cx, C_CTFNEXT, ctf);
+    $if (rd(cx, L_KIND) == K_SEMI) {
+        lex_next(cx);
+        # inside a class body or an "$impl" this is a bodyless (abstract) method: it is given the body below, which traps when it is called
+        $if (rd(cx, P_IMPL) >= T_USER) { function_rest(cx, fi, err0, 3); $ret; }
+        $ret;
+    }
     function_rest(cx, fi, err0, 0);
+}
+
+# the body of a bodyless method: a call of the method stops the program with ERR_OOP_030 instead of failing to link
+$fn: trap_stmts(ptr cx) -> void {
+    $var: ptr msg <- "ERR_OOP_030: a bodyless method was called";
+    $var: int64 off <- str_pool_add(cx, msg, 41);
+    emit_panic(cx, off, 41, rd(cx, V_SRCOFF));
+    wr(cx, P_REACH, 0);
 }
 
 # ---- constructors "$build: (params) [-> Result[Self, E]] { ... }" of a class (docs/conventions/oop-and-meta-programming.md 1.7) -----------------------------
@@ -13957,6 +15998,10 @@ $fn: build_return(ptr cx, int64 slot) -> void {
 # the parameters and the body of function fi; kind 1 is a lambda nested in another function (its parameters were just read)
 $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
     $var: ptr fr <- fn_rec(cx, fi);
+    # the reflection intrinsics are legal in the body of a "$comptime" function only (ERR_OOP_009)
+    $var: int64 ctf0 <- rd(cx, C_CTBODY);
+    wr(cx, C_CTBODY, rd(cx, C_CTFNEXT));
+    wr(cx, C_CTFNEXT, 0);
     $var: int64 np <- rd(cx, P_NPARAM);
     $if (rd(fr, 32) == 2) { diag_emit(cx, E_DUPLICATE, rd(fr, 104), "function"); }
     wr(fr, 32, 2);
@@ -14011,12 +16056,13 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
         $if (pty != T_ERR && k < MAX_PARAMS && (rd(fr, FN_CTF) & (1 <&s (FN_CTPARAMS + k))) != 0) { sec_mark(cx, fi, pslot, sec_kind(cx, pty)); }
         k <- k + 1;
     }
-    $if (kind == 0) { skip_semis(cx); }
+    $if (kind == 0 || kind == 3) { skip_semis(cx); }
     $var: int64 bslot <- 0 - 1;
     $if (kind == 0 && rd(cx, P_MTD) == 2) { bslot <- build_self(cx, rd(fr, 104)); }
     $var: int64 body_at <- rd(cx, L_START);
     $if (kind == 0 && ((rd(fr, 264) != 0 && tok_is_op(cx, op1(123))) || gen_wanted(cx, fr))) { own_note_holder(cx, fi); }
     $if (kind == 1) { lambda_body(cx, fi); }
+    $else $if (kind == 3) { trap_stmts(cx); }
     $else $if (kind == 2) {
         bind_dec_params(cx, rd(cx, P_WRAPDEC) as ptr);
         $var: ptr wde <- (rd(cx, Y_DEC) + rd(rd(cx, P_WRAPDEC) as ptr, 0) * 64) as ptr;
@@ -14047,6 +16093,7 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
     }
     wr(cx, C_DFRB, keep_dfrb);
     wr(cx, C_HRET, keep_hret);
+    wr(cx, C_CTBODY, ctf0);
     vir_end(cx, mark);
 }
 
@@ -14287,6 +16334,54 @@ $fn: const_store(ptr cx, int64 ft, ptr buf, int64 off, ptr pend, ptr npend) -> b
     $ret true;
 }
 
+# a struct constant in the data image that is a polymorphic class starts with the address of its method table. The table is built when the
+# methods are compiled, so the address is entered as a late relocation (amp 2 in a late entry: the vtable of the type)
+$fn: const_vptr(ptr cx, int64 tid, ptr buf, int64 base, ptr pend, ptr npend) -> void {
+    $var: ptr rec <- ty_rec(cx, tid);
+    $if (rd(rec, 136) != 2) { $ret; }
+    $if (rd(cx, C_LATE) == 0) { wr(cx, C_LATE, perm_alloc(cx, LATE_MAX * LATE_REC) as int64); }
+    $var: int64 n <- rd(cx, C_NLATE);
+    $if (n >= LATE_MAX) { fatal(cx, "too many addresses in global initial values", 25); }
+    $var: ptr e <- rd(cx, C_LATE) as ptr + n * LATE_REC;
+    wr(e, 0, 0); wr(e, 8, 0); wr(e, 16, tid); wr(e, 24, rd(rec, 80)); wr(e, 32, rd(cx, L_START));
+    wr(e, 40, 0 - 1); wr(e, 48, 2);
+    wr(cx, C_NLATE, n + 1);
+    $var: int64 k <- rd(npend, 0);
+    wr(pend, k * 16, base); wr(pend, k * 16 + 8, RELOC_LATE + n);
+    wr(npend, 0, k + 1);
+}
+# what a constant aggregate element starts with before its literal: the method table pointer of a class, and the declared defaults of a
+# struct (its own and those of the structs it holds), so a composed or nested value in the data image is built like a constructed one
+$fn: const_elem_defaults(ptr cx, int64 ty, ptr buf, int64 base, ptr pend, ptr npend) -> void {
+    $if (ty < T_USER) { $ret; }
+    $var: int64 k <- ty_kind(cx, ty);
+    $if (k != TK_STRUCT || ty == str_type(cx)) { $ret; }
+    const_vptr(cx, ty, buf, base, pend, npend);
+    $var: ptr rec <- ty_rec(cx, ty);
+    $if (rd(rec, 160) != 1) { $ret; }
+    $var: ptr fields <- rd(rec, 40) as ptr;
+    $var: int64 i <- 0;
+    $var: int64 nf <- rd(rec, 48);
+    $while (i < nf) {
+        $var: ptr f <- fields + i * 48;
+        $var: int64 ft <- rd(f, 16);
+        $var: int64 foff <- base + rd(f, 24);
+        $if (rd(f, 32) != 0) {
+            $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+            lex_save(cx, sv);
+            $var: int64 home <- rd(cx, P_MOD);
+            mod_select(cx, rd(f, 40));
+            lex_restore(cx, rd(f, 32) as ptr);
+            wr(cx, P_CTX, 1);
+            parse_expr_want(cx, ft);
+            const_store(cx, ft, buf, foff, pend, npend);
+            wr(cx, P_CTX, 0);
+            lex_restore(cx, sv);
+            mod_select(cx, home);
+        } $else $if (ty_is_struct(cx, ft) && ft != str_type(cx)) { const_elem_defaults(cx, ft, buf, foff, pend, npend); }
+        i <- i + 1;
+    }
+}
 # the fields of a struct constant "Type { name: constant, ... }" written into buf at base; the current token is the opening brace
 $fn: const_struct_fields(ptr cx, int64 tid, ptr buf, int64 base, ptr pend, ptr npend) -> bool {
     $var: ptr rec <- ty_rec(cx, tid);
@@ -14294,6 +16389,9 @@ $fn: const_struct_fields(ptr cx, int64 tid, ptr buf, int64 base, ptr pend, ptr n
     $var: int64 nf <- rd(rec, 48);
     $var: ptr given <- arena_alloc(cx, 96 * 8 + 8);
     $var: int64 ok <- 1;
+    # a polymorphic class in the data image starts with its method table pointer, as a constructed object does, and a literal may omit fields
+    # that have declared defaults: they are written first, so the literal overrides them
+    const_elem_defaults(cx, tid, buf, base, pend, npend);
     lex_next(cx);
     $loop {
         skip_semis(cx);
@@ -14324,25 +16422,6 @@ $fn: const_struct_fields(ptr cx, int64 tid, ptr buf, int64 base, ptr pend, ptr n
         }
         wr(cx, P_CTX, 0);
         $if (!accept_op(cx, op1(44))) { skip_semis(cx); }
-    }
-    # declared defaults for the fields that were not given
-    $var: int64 i <- 0;
-    $while (i < nf) {
-        $var: ptr f <- fields + i * 48;
-        $if (rd(given, i * 8) == 0 && rd(f, 32) != 0) {
-            $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
-            lex_save(cx, sv);
-            $var: int64 home <- rd(cx, P_MOD);
-            mod_select(cx, rd(f, 40));
-            lex_restore(cx, rd(f, 32) as ptr);
-            wr(cx, P_CTX, 1);
-            parse_expr_want(cx, rd(f, 16));
-            $if (!const_store(cx, rd(f, 16), buf, base + rd(f, 24), pend, npend)) { ok <- 0; }
-            wr(cx, P_CTX, 0);
-            lex_restore(cx, sv);
-            mod_select(cx, home);
-        }
-        i <- i + 1;
     }
     $ret ok == 1;
 }
@@ -14494,6 +16573,12 @@ $fn: late_target(ptr cx, ptr e) -> int64 {
     $var: int64 nl <- rd(e, 8);
     $var: int64 ft <- rd(e, 16);
     $var: int64 at <- rd(e, 32);
+    # amp 2: the address of the method table of a class that a data image holds at offset 0
+    $if (rd(e, 48) == 2) {
+        $var: int64 vt <- cls_vtable(cx, ft);
+        $if (vt < 0) { diag_emit(cx, E_UNDEFINED_SYMBOL, at, "the method table of this class"); $ret 0; }
+        $ret vt;
+    }
     $if (rd(e, 48) == 1) {
         $var: int64 ci <- const_find(cx, np, nl);
         $if (ci >= 0 && rd(const_rec(cx, ci), 56) == 1) {
@@ -14562,6 +16647,8 @@ $fn: const_fill(ptr cx, int64 ty, ptr buf, int64 off, ptr pend, ptr npend) -> bo
             $if (tok_is_op(cx, op1(93))) { lex_next(cx); $break; }
             $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "]"); $ret false; }
             $if (n >= want) { diag_emit(cx, E_ARG_COUNT, at, "the literal has more elements than the array"); $ret false; }
+            # a class element starts with its method table pointer, and a struct element with the declared defaults its literal omits
+            const_elem_defaults(cx, et, buf, off + n * esz, pend, npend);
             $if (!const_fill(cx, et, buf, off + n * esz, pend, npend)) { $ret false; }
             n <- n + 1;
             skip_semis(cx);
@@ -14588,8 +16675,7 @@ $fn: const_fill(ptr cx, int64 ty, ptr buf, int64 off, ptr pend, ptr npend) -> bo
 
 # a global with an initial value of an aggregate type: the value goes into the data image
 $fn: global_aggregate(ptr cx, ptr np, int64 nl, int64 ty, int64 at) -> void {
-    $if (!ty_need(cx, ty, at)) { skip_const_init(cx); $ret; }
-    $var: int64 sz <- ty_size_of(cx, ty);
+    $if (!ty_need(cx, ty, at)) { skip_const_init(cx); $ret; }    $var: int64 sz <- ty_size_of(cx, ty);
     $if (sz > G_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, at, "global data"); skip_const_init(cx); $ret; }
     $var: ptr buf <- perm_alloc(cx, sz + 16);
     $var: ptr pend <- arena_alloc(cx, 4096 * 16);
@@ -14673,24 +16759,50 @@ $fn: parse_top_var(ptr cx) -> void {
     }
     $if (ty != T_ERR && ty != T_VOID && ty_need(cx, ty, at) && rd(cx, P_GREAL) == 0) {
         $if (const_find_mod(cx, np, nl, rd(cx, P_MOD)) >= 0) { diag_emit(cx, E_DUPLICATE, at, "name"); }
-        $else { global_add(cx, np, nl, ty, bits, has); }
+        $else $if (has == 1 || bits != 0) { global_add(cx, np, nl, ty, bits, has); }
+        $else { global_defaults(cx, np, nl, ty, at); }
     }
     $if (owner != 0 && rd(cx, P_GREAL) == 1 && const_find_mod(cx, np, nl, rd(cx, P_MOD)) < 0) { diag_emit(cx, E_UNSUPPORTED, at, "static attributes are written in a class body"); }
     end_stmt(cx);
 }
 
+# a global declared without an initial value: a scalar is left zeroed, but an aggregate of a class declares defaults and a method table
+# pointer that a zeroed image does not have, so those are written into the data image like a literal would
+$fn: global_defaults(ptr cx, ptr np, int64 nl, int64 ty, int64 at) -> void {
+    $if (ty >= T_USER && ty_aggr_needs_init(cx, ty)) {
+        $var: int64 sz <- ty_size_of(cx, ty);
+        $if (sz > G_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, at, "global data"); $ret; }
+        $var: ptr buf <- perm_alloc(cx, sz + 16);
+        $var: ptr pend <- arena_alloc(cx, 4096 * 16);
+        $var: ptr npend <- arena_alloc(cx, 16);
+        const_elem_defaults(cx, ty, buf, 0, pend, npend);
+        $var: bool zeroed <- rd(npend, 0) == 0;
+        $var: int64 z <- 0;
+        $while (zeroed && z < sz) { $if (load_u8(buf + z) != 0) { zeroed <- false; } z <- z + 1; }
+        $var: int64 gof <- global_new(cx, np, nl, ty, zeroed);
+        $if (gof < 0 || zeroed) { $ret; }
+        mem_copy(rd(cx, Y_GDATA) as ptr + gof, buf, sz);
+        $if (gof + sz > rd(cx, Y_GINIT)) { wr(cx, Y_GINIT, gof + sz); }
+        $var: int64 k <- 0;
+        $while (k < rd(npend, 0)) { reloc_add(cx, RELOC_GLOBAL + gof + rd(pend, k * 16), rd(pend, k * 16 + 8)); k <- k + 1; }
+        $ret;
+    }
+    global_add(cx, np, nl, ty, 0, 0);
+}
 # first pass over the file, quiet: type names, then (in file order) constants and type layouts, then function signatures, so that
 # bodies may use anything declared later
 $fn: prescan_types(ptr cx) -> void {
     wr(cx, C_QUIET, 1);
     wr(cx, P_IMPL, 0 - 1);
     wr(cx, C_PACKPEND, 0);
+    wr(cx, C_SOAPEND, 0);
     wr(cx, C_ALIGNPEND, 0);
     lex_init(cx); lex_next(cx);
     $var: int64 depth <- 0;
     $loop {
         $if (rd(cx, L_KIND) == K_EOF) { $break; }
         $if (depth == 0 && repr_packed_here(cx) && attrs_before_struct(cx)) { wr(cx, C_PACKPEND, 1); }
+        $if (depth == 0 && repr_soa_here(cx) && attrs_before_struct(cx)) { wr(cx, C_SOAPEND, 1); }
         $if (depth == 0 && align_here(cx) > 0 && align_here(cx) <= ALIGN_MOST && attrs_before_struct(cx)) { wr(cx, C_ALIGNPEND, align_here(cx)); }
         $if (depth == 0 && at_word(cx, "$privilege")) {
             lex_next(cx); accept_op(cx, op1(58));
@@ -14702,9 +16814,9 @@ $fn: prescan_types(ptr cx) -> void {
             }
             $continue;
         }
-        $if (depth == 0 && at_word(cx, "$cls")) {
-            lex_next(cx); accept_op(cx, op1(58));
-            $var: ptr chd <- arena_alloc(cx, 32);
+        $if (depth == 0 && (at_word(cx, "$cls") || cls_mods_ahead(cx))) {
+            cls_enter(cx);
+            $var: ptr chd <- arena_alloc(cx, cls_hdr_bytes());
             $if (cls_header(cx, chd)) {
                 declare_cls(cx, chd);
                 scan_cls_body(cx, ty_find_mod(cx, rd(chd, 0) as ptr, rd(chd, 8), rd(cx, P_MOD)));
@@ -14794,9 +16906,9 @@ $fn: prescan_decls(ptr cx) -> void {
             $continue;
         }
         $if (depth == 0 && at_word(cx, "$dec")) { dec_scan(cx, 1); $continue; }
-        $if (depth == 0 && at_word(cx, "$cls")) {
-            lex_next(cx); accept_op(cx, op1(58));
-            $var: ptr dhd <- arena_alloc(cx, 32);
+        $if (depth == 0 && (at_word(cx, "$cls") || cls_mods_ahead(cx))) {
+            cls_enter(cx);
+            $var: ptr dhd <- arena_alloc(cx, cls_hdr_bytes());
             $if (cls_header(cx, dhd)) {
                 $var: int64 dtid <- ty_find_mod(cx, rd(dhd, 0) as ptr, rd(dhd, 8), rd(cx, P_MOD));
                 $if (dtid >= 0) { ty_complete(cx, dtid); }
@@ -14873,7 +16985,7 @@ $fn: prescan_sigs(ptr cx) -> void {
         $if (depth == 0 && at_word(cx, "$@") && skip_derive(cx)) { $continue; }
         $if (depth == 0 && at_word(cx, "$@")) { decorated_function(cx, 1); $continue; }
         $if (depth == 0 && at_word(cx, "$struct")) { struct_methods(cx, 1); $continue; }
-        $if (depth == 0 && at_word(cx, "$cls")) { cls_methods(cx, 1); $continue; }
+        $if (depth == 0 && (at_word(cx, "$cls") || cls_mods_ahead(cx))) { cls_methods(cx, 1); $continue; }
         $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
         $if (tok_is_op(cx, op1(125)) && depth > 0) { depth <- depth - 1; }
         lex_next(cx);
@@ -14918,7 +17030,7 @@ $fn: parse_top_level(ptr cx) -> void {
             $continue;
         }
         $if (at_word(cx, "$enum")) { top_type_decl(cx); $continue; }
-        $if (at_word(cx, "$cls")) { switch_refuse(cx, SW_CLASSES, rd(cx, L_START)); cls_top(cx); $continue; }
+        $if (at_word(cx, "$cls") || cls_mods_ahead(cx)) { switch_refuse(cx, SW_CLASSES, rd(cx, L_START)); cls_top(cx); $continue; }
         $if (at_word(cx, "$pcls") || at_word(cx, "$chcls")) { switch_refuse(cx, SW_CLASSES, rd(cx, L_START)); }
         $if (at_word(cx, "$privilege")) {
             $var: int64 pat <- rd(cx, L_START);
@@ -15191,12 +17303,12 @@ $fn: cmod_layer_has(ptr cx, ptr name, int64 nl, bool replaced_only) -> bool {
 # moves the lexer to the "{" of the body of a class of this module
 $fn: cmod_find_body(ptr cx, int64 tid) -> bool {
     lex_init(cx); lex_next(cx);
-    $var: ptr hd <- arena_alloc(cx, 32);
+    $var: ptr hd <- arena_alloc(cx, cls_hdr_bytes());
     $var: int64 depth <- 0;
     $loop {
         $if (rd(cx, L_KIND) == K_EOF) { $ret false; }
-        $if (depth == 0 && at_word(cx, "$cls")) {
-            lex_next(cx); accept_op(cx, op1(58));
+        $if (depth == 0 && (at_word(cx, "$cls") || cls_mods_ahead(cx))) {
+            cls_enter(cx);
             $if (cls_header(cx, hd) && ty_find_mod(cx, rd(hd, 0) as ptr, rd(hd, 8), rd(cx, P_MOD)) == tid) { $ret true; }
             $continue;
         }
@@ -15370,12 +17482,15 @@ $fn: impl_body(ptr cx, int64 tid, int64 prescan_mode, int64 in_struct) -> void {
     $var: int64 nb0 <- rd(cx, G_NB);
     bind_push(cx, "Self", 4, tid);
     $var: int64 static_member <- 0;
+    $var: int64 held_mods <- 0;
     $loop {
         skip_semis(cx);
         $if (!at_attr(cx, "@mtd")) { skip_attrs(cx); }
         $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
         $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $break; }
         $if (at_word(cx, "$sync")) { $if (!sync_mark(cx, 1)) { skip_member(cx); } $continue; }
+        # "$abstract $mtd:", "$final ...", "$virtual ...", "$pub ...": the modifiers of a member (inheritance-and-composition.md 2)
+        $if (at_member_modifier(cx)) { held_mods <- member_mods_scan(cx); $continue; }
         # read and reported with the attributes of the class
         $if (in_struct == 1 && at_iht_block(cx)) { skip_iht_block(cx); $continue; }
         $if (cmod_member(cx)) { static_member <- 0; $continue; }
@@ -15432,8 +17547,15 @@ $fn: impl_body(ptr cx, int64 tid, int64 prescan_mode, int64 in_struct) -> void {
             $if (static_member == 1) { is_mtd <- 3; static_member <- 0; }
             $if (is_mtd != 2) { lex_next(cx); accept_op(cx, op1(58)); }
             wr(cx, P_MTD, is_mtd);
+            wr(cx, C_MEMBERMODS, held_mods);
             $if (prescan_mode == 1) {
+                $var: int64 mat <- rd(cx, L_START);
                 $var: int64 pfi <- parse_signature(cx, 1);
+                $if (held_mods != 0 && pfi >= 0) { cls_member_flag(cx, tid, rd(cx, C_SIGNAME) as ptr, rd(cx, C_SIGNAMELEN), MDK_MTD, held_mods); }
+                # an override of an inherited method is judged here, where the name and the modifiers of the overriding member are
+                # known: sealed/const at this level, a "$final" member of an ancestor, and a widening descriptor are ERR_OOP_025/022
+                # (inheritance-and-composition.md 2.6 and 4.3)
+                $if (in_struct == 1 && pfi >= 0 && is_mtd == 1) { method_override_check(cx, tid, rd(cx, C_SIGNAME) as ptr, rd(cx, C_SIGNAMELEN), mat); }
                 $if (pfi >= 0 && tid >= T_USER && rd(ty_rec(cx, tid), 80) != rd(cx, P_MOD)) { foreign_add(cx, pfi, tid, rd(fn_rec(cx, pfi), 104)); }
                 skip_semis(cx);
                 $if (tok_is_op(cx, op1(123))) {
@@ -15442,6 +17564,8 @@ $fn: impl_body(ptr cx, int64 tid, int64 prescan_mode, int64 in_struct) -> void {
                 }
             } $else { parse_function(cx); }
             wr(cx, P_MTD, 0);
+            wr(cx, C_MEMBERMODS, 0);
+            held_mods <- 0;
             $continue;
         }
         $if (in_struct == 1) { skip_member(cx); $continue; }
@@ -15491,7 +17615,10 @@ $fn: scan_cls_body(ptr cx, int64 tid) -> void {
     $var: int64 depth <- 0;
     $loop {
         $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        # "$abstract $mtd:", "$final ...", "$virtual ...", "$pub ...": the name follows the modifiers, so they are stepped over first
+        $if (depth == 1 && at_member_modifier(cx)) { lex_next(cx); $continue; }
         $if (depth == 1 && tid >= 0 && (at_word(cx, "$mtd") || at_word(cx, "$method") || at_decl(cx, "$fn"))) {
+            $var: int64 mat0 <- rd(cx, L_START);
             lex_next(cx);
             lex_next(cx);
             decl_name(cx);
@@ -15499,7 +17626,7 @@ $fn: scan_cls_body(ptr cx, int64 tid) -> void {
                 $var: ptr np <- tok_ptr(cx);
                 $var: int64 nl <- tok_len(cx);
                 $if (rd(cx, L_KIND) == K_STR) { np <- rd(cx, L_VAL) as ptr; nl <- rd(cx, L_SFX); }
-                cmn_add(cx, tid, np, nl);
+                cmn_add(cx, tid, np, nl, mat0);
             }
             $continue;
         }
@@ -15513,8 +17640,9 @@ $fn: scan_cls_body(ptr cx, int64 tid) -> void {
 $fn: cls_top(ptr cx) -> void {
     $var: ptr ssv <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, ssv);
-    lex_next(cx); accept_op(cx, op1(58));
-    $var: ptr hd <- arena_alloc(cx, 32);
+    cls_mods_scan(cx);
+    cls_enter(cx);
+    $var: ptr hd <- arena_alloc(cx, cls_hdr_bytes());
     $if (!cls_header(cx, hd)) { sync_stmt(cx); $ret; }
     $var: int64 tid <- ty_find_mod(cx, rd(hd, 0) as ptr, rd(hd, 8), rd(cx, P_MOD));
     $if (tid >= 0) {
@@ -15526,8 +17654,8 @@ $fn: cls_top(ptr cx) -> void {
 }
 
 $fn: cls_methods(ptr cx, int64 prescan_mode) -> void {
-    lex_next(cx); accept_op(cx, op1(58));
-    $var: ptr hd <- arena_alloc(cx, 32);
+    cls_enter(cx);
+    $var: ptr hd <- arena_alloc(cx, cls_hdr_bytes());
     $if (!cls_header(cx, hd)) { sync_stmt(cx); $ret; }
     $var: int64 tid <- ty_find_mod(cx, rd(hd, 0) as ptr, rd(hd, 8), rd(cx, P_MOD));
     $if (tid < 0) { skip_body(cx); $ret; }
@@ -16372,5 +18500,297 @@ $fn: gen_stmacs(ptr cx) -> void {
             }
         }
         m <- m + 1;
+    }
+}
+
+# ============================================================================
+# SECTION: the inherit_* lints (inheritance-and-composition.md 9)
+# ============================================================================
+# The six lints of the convention are static analyses over the class tables after the whole program is parsed, so they see every
+# implementor and every override. They are warnings (12477, 12478, 12479, 12480), notes (12481, 12482) or, for "$idep:unbounded", an
+# error (12483), and --warn=no-inherit turns the four warnings off (the notes and the unbounded error stay). The gate is the checklist
+# of 6 and the ladder of 3.1 and 4.2:
+#
+#   inherit_depth            a class at level >= 4, or a hierarchy that states "$idep:unbounded"
+#   inherit_mutable_attr     an inherited mutable attribute with no "$state" and no "$share" row
+#   inherit_premature_abstract  a bodyless "$abstract $method" with fewer than two concrete implementors and no "$sealed ... $permits"
+#   inherit_prefer_composition  a parent that contributes no state and only static members
+#   inherit_devirtualizable  a "$dispatch <- \"virtual\"" member with no override in the closed hierarchy
+#   inherit_impact           a base class whose members are reached by an edit: the degradation table of 4.5
+#
+# A class is "closed" when it is "$final", when it is "$sealed" and every permitted class is present, or when no class extends it.
+
+# the number of classes that derive (directly or not) from t
+$fn: lint_descendants(ptr cx, int64 t) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 i <- T_USER;
+    $while (i < rd(cx, Y_NTYPES)) {
+        $if (i != t && ty_kind(cx, i) == TK_STRUCT && rd(ty_rec(cx, i), 136) >= 1 && rd(ty_rec(cx, i), 128) > 0) {
+            $if (cls_derives(cx, i, t)) { n <- n + 1; }
+        }
+        i <- i + 1;
+    }
+    $ret n;
+}
+# the number of classes below t that state a method "name" themselves (the concrete implementors of a bodyless declaration)
+$fn: lint_implementors(ptr cx, int64 t, ptr name, int64 len) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 i <- T_USER;
+    $while (i < rd(cx, Y_NTYPES)) {
+        $if (i != t && ty_kind(cx, i) == TK_STRUCT && rd(ty_rec(cx, i), 136) >= 1 && cls_derives(cx, i, t)) {
+            $if (cls_declares(cx, i, name, len)) { n <- n + 1; }
+        }
+        i <- i + 1;
+    }
+    $ret n;
+}
+# does the hierarchy of t state "$sealed" with a "$permits" list anywhere: the gate of 6 rule 2 accepts a declared finite family
+$fn: lint_sealed_family(ptr cx, int64 t) -> bool {
+    $var: int64 d <- t;
+    $var: int64 guard <- 0;
+    $while (d >= T_USER && guard < 64) {
+        $if ((clm_flags(cx, d) & (CLF_SEALED | CLF_PERMITS)) == (CLF_SEALED | CLF_PERMITS)) { $ret true; }
+        d <- cls_parent(cx, d);
+        guard <- guard + 1;
+    }
+    $ret false;
+}
+# the class contributes no state and declares no method that a child might override: it is a trait written as a class (6 rule 1)
+$fn: lint_trait_like(ptr cx, int64 t) -> bool {
+    $var: int64 f <- 0;
+    $while (f < rd(ty_rec(cx, t), 48)) {
+        $var: ptr fr <- (rd(ty_rec(cx, t), 40) + f * 48) as ptr;
+        # the method table pointer is the only field a polymorphic empty class may carry
+        $if (rd(fr, 8) != 5 || !mem_eq(rd(fr, 0) as ptr, "$vptr", 5)) { $ret false; }
+        f <- f + 1;
+    }
+    # a method counts as state-bearing when a child may override it: it takes a vtable slot or an ancestor overrides it
+    $var: int64 i <- 0;
+    $var: int64 mine <- 0;
+    $while (i < rd(cx, Y_NCMN)) {
+        $var: ptr e <- (rd(cx, Y_CMN) + i * 32) as ptr;
+        $if (rd(e, 0) == t) {
+            $if ((cls_member_flags(cx, t, rd(e, 8) as ptr, rd(e, 16)) & (MDF_VIRTUAL | MDF_ABSTRACT)) != 0) { $ret false; }
+            $if (cls_inherits(cx, t, rd(e, 8) as ptr, rd(e, 16)) >= 0) { $ret false; }
+            mine <- mine + 1;
+        }
+        i <- i + 1;
+    }
+    $ret mine > 0;
+}
+# a hierarchy is closed for the devirtualisation lint when it cannot gain another class: it is "$final", it is "$sealed" (a finite family
+# by declaration, 3.4), or nothing derives from it at all (whole-program view)
+$fn: lint_closed(ptr cx, int64 t) -> bool {
+    $var: int64 f <- clm_flags(cx, t);
+    $if ((f & CLF_FINAL) != 0) { $ret true; }
+    $if ((f & CLF_SEALED) != 0) { $ret true; }
+    $ret lint_descendants(cx, t) == 0;
+}
+# the rows of block k of class t state a parameter with one of the bits "which" (MDFL_*), for any member
+$fn: lint_rows_state(ptr cx, int64 t, int64 k, int64 which) -> bool {
+    $var: int64 n <- md_count(cx, t, k);
+    $var: ptr tab <- md_tab_at(cx, t, k);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if ((rd(tab, i * MD_BYTES + MD_FLAGS) & which) != 0) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# the row that states "$state" or "$share" for member "name" anywhere between the declaring class a and class t, or 0
+$fn: lint_state_row(ptr cx, int64 t, int64 a, ptr name, int64 len) -> ptr {
+    $var: int64 d <- t;
+    $var: int64 guard <- 0;
+    $while (d >= a && guard < 64) {
+        $var: ptr row <- md_row(cx, d, 0, name, len);
+        $if (row as int64 != 0 && (rd(row, MD_FLAGS) & (MDFL_STATE | MDFL_SHARE)) != 0) { $ret row; }
+        $if (d == a) { $break; }
+        d <- cls_parent(cx, d);
+        guard <- guard + 1;
+    }
+    $ret 0 as ptr;
+}
+# is there a class below t in its hierarchy that declares the method "name" (the override that gives the slot a target)
+$fn: lint_overridden(ptr cx, int64 t, ptr name, int64 len) -> bool {
+    $var: int64 i <- T_USER;
+    $while (i < rd(cx, Y_NTYPES)) {
+        $if (i != t && ty_kind(cx, i) == TK_STRUCT && rd(ty_rec(cx, i), 136) >= 1 && cls_derives(cx, i, t)) {
+            $if (cls_declares(cx, i, name, len)) { $ret true; }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# a "$dispatch <- \"virtual\"" row of either block of class t names the member "name"
+$fn: lint_dispatch_virtual(ptr cx, int64 t, ptr name, int64 len) -> bool {
+    $var: int64 k <- 0;
+    $while (k < 2) {
+        $var: ptr row <- md_row(cx, t, k, name, len);
+        $if (row as int64 != 0 && rd(row, MD_DISPATCH) == MDI_VIRTUAL) { $ret true; }
+        k <- k + 1;
+    }
+    $ret false;
+}
+# The six lints of inheritance-and-composition.md 9, run once over the class tables after the whole program is parsed (so that every
+# implementor and every override is known). Each diagnostic is placed at the declaration of the class it is about, in that class's own
+# module, and is dropped entirely by --warn=no-inherit except the "$idep:unbounded" error, which is loud by definition (3.5)
+$fn: check_inheritance_lints(ptr cx) -> void {
+    # errors already reported make the analysis noise: a program that does not type check has no hierarchy to reason about
+    $if (rd(cx, C_ERRORS) != 0) { $ret; }
+    $var: int64 home <- rd(cx, P_MOD);
+    $var: int64 t <- T_USER;
+    $while (t < rd(cx, Y_NTYPES)) {
+        $var: ptr rec <- ty_rec(cx, t);
+        $if (rd(rec, 0) == TK_STRUCT && rd(rec, 136) >= 1 && rd(rec, 48) <= 96) {
+            $var: int64 declmod <- rd(rec, 80);
+            $var: int64 at <- rd(rec, 64);
+            mod_select(cx, declmod);
+            $var: ptr dn <- ty_display(cx, t);
+            $var: int64 lv <- cls_level(cx, t);
+            $var: int64 root <- cls_root(cx, t);
+            # ---- inherit_depth: a class at level 4 or deeper is in the warning zone (3.1); a hierarchy that states
+            # "$idep:unbounded" is reported once, at the class that states it, and as an error (3.5)
+            $if ((clm_flags(cx, t) & CLF_UNBOUNDED) != 0) {
+                lint_loud(cx, E_INH_LINT_UNBOUNDED, at, dn);
+            } $else $if (lv >= 4 && (clm_flags(cx, root) & CLF_UNBOUNDED) == 0) {
+                lint_emit(cx, E_INH_LINT_DEPTH, at, dn);
+            }
+            $if (rd(rec, 144) > 0) {
+                # ---- inherit_mutable_attr: an attribute inherited mutable, whose "$state"/"$share" nobody stated (2.4)
+                $var: int64 fi <- 0;
+                $while (fi < rd(rec, 48)) {
+                    $var: ptr fr <- (rd(rec, 40) + fi * 48) as ptr;
+                    $var: int64 fh <- field_home(cx, t, fi);
+                    $if (fh != t) {
+                        $var: ptr eff <- arena_alloc(cx, ME_BYTES);
+                        member_effective(cx, t, fh, rd(fr, 0) as ptr, rd(fr, 8), MDK_ATTR, eff);
+                        $var: bool wide <- rd(eff, ME_PRESENT) == 1 && rd(eff, ME_REACH) == MDR_RW;
+                        $if (wide) {
+                            $var: ptr srow <- lint_state_row(cx, t, fh, rd(fr, 0) as ptr, rd(fr, 8));
+                            $if (srow as int64 == 0) { lint_emit(cx, E_INH_LINT_MUTABLE, at, perm_copy(cx, rd(fr, 0) as ptr, rd(fr, 8))); }
+                        }
+                    }
+                    fi <- fi + 1;
+                }
+            }
+            # ---- the gate of 6 rule 1: the parent that opens the hierarchy contributes no state and no overridable member
+            $if (lv == 0 && lint_descendants(cx, t) > 0 && lint_trait_like(cx, t)) {
+                lint_emit(cx, E_INH_LINT_COMPOSE, at, dn);
+            }
+            # ---- inherit_impact: the degradation table of 4.5. Fired at the base class when the "$pcls" block it hands down states a
+            # parameter that narrows a member, or when it sets a budget below the default: those are the edits that change the
+            # effective reach or capability of descendants (3.5, 11.1). A plain "$iht::$all" selection narrows nothing and is silent
+            $if (lint_descendants(cx, t) > 0 && (lint_rows_state(cx, t, 0, 1 | 2 | 4 | 8 | 16 | 32) || cls_budget(cx, t) < INH_BUDGET_DEFAULT)) {
+                lint_emit(cx, E_INH_LINT_IMPACT, at, dn);
+            }
+            # ---- the per-member lints: premature abstraction, and the slot that no child ever fills
+            $var: int64 mi <- 0;
+            $while (mi < rd(cx, Y_NCMN)) {
+                $var: ptr e <- (rd(cx, Y_CMN) + mi * 32) as ptr;
+                $if (rd(e, 0) == t) {
+                    $var: ptr mn <- rd(e, 8) as ptr;
+                    $var: int64 ml <- rd(e, 16);
+                    $var: int64 mf <- cls_member_flags(cx, t, mn, ml);
+                    $if ((mf & MDF_ABSTRACT) != 0 && !lint_sealed_family(cx, t) && lint_implementors(cx, t, mn, ml) < 2) {
+                        lint_emit(cx, E_INH_LINT_PREMATURE, at, perm_copy(cx, mn, ml));
+                    }
+                    $if (((mf & MDF_VIRTUAL) != 0 || lint_dispatch_virtual(cx, t, mn, ml)) && lint_closed(cx, t) && !lint_overridden(cx, t, mn, ml)) {
+                        lint_emit(cx, E_INH_LINT_DEVIRT, at, perm_copy(cx, mn, ml));
+                    }
+                }
+                mi <- mi + 1;
+            }
+        }
+        t <- t + 1;
+    }
+    mod_select(cx, home);
+}
+
+# a small decimal text for a lint detail (the flatten report names the level and the boundary, 7.3); the buffer is in the arena
+$fn: lint_num_text(ptr cx, int64 v) -> ptr {
+    $var: ptr b <- arena_alloc(cx, 24);
+    $var: int64 i <- 23;
+    store_u8(b + 23, 0);
+    $var: bool neg <- v < 0;
+    $var: int64 m <- v;
+    $if (neg) { m <- 0 - v; }
+    $if (m == 0) { i <- 22; store_u8(b + i, 48); }
+    $while (m > 0) {
+        i <- i - 1;
+        store_u8(b + i, (48 + m % 10) as uint8);
+        m <- m / 10;
+    }
+    $if (neg) { i <- i - 1; store_u8(b + i, 45); }
+    $ret b + i;
+}
+# "a <sep> b" as one persistent text, for the flatten report of 7.3
+$fn: lint_join(ptr cx, ptr a, ptr b) -> ptr {
+    $var: int64 an <- str_len(a);
+    $var: int64 bn <- str_len(b);
+    $var: ptr d <- perm_alloc(cx, an + bn + 1);
+    mem_copy(d, a, an);
+    mem_copy(d + an, b, bn);
+    store_u8(d + an + bn, 0);
+    $ret d;
+}
+# 7.3: each class a "$idep:mode <- \"flatten\"" demoted is reported on every build with its original level and its boundary, so the
+# transform cannot become permanent by accident. A note, like inherit_impact, and silenced with --warn=no-inherit
+$fn: check_flatten_report(ptr cx) -> void {
+    $if (rd(cx, C_ERRORS) != 0) { $ret; }
+    $var: int64 home <- rd(cx, P_MOD);
+    $var: int64 t <- T_USER;
+    $var: int64 seen <- 0;
+    $while (t < rd(cx, Y_NTYPES)) {
+        $if (type_flattened(cx, t) && rd(ty_rec(cx, t), 80) == home) {
+            $var: int64 at <- rd(ty_rec(cx, t), 64);
+            $var: ptr dn <- ty_display(cx, t);
+            $var: ptr lv <- lint_num_text(cx, type_flatten_level(cx, t));
+            $var: ptr msg <- perm_copy(cx, ": originally level ", 18);
+            msg <- lint_join(cx, msg, lv);
+            msg <- lint_join(cx, msg, " of the hierarchy; its parent is the embedded field \"parent\" and its methods are called through it (inheritance-and-composition.md 7.1)");
+            lint_emit(cx, E_INH_LINT_FLATTEN, at, lint_join(cx, dn, msg));
+            seen <- seen + 1;
+        }
+        t <- t + 1;
+    }
+    mod_select(cx, home);
+}
+# every override of the unit, judged once every class body has been scanned: a "$final" ancestor member has no override at any level,
+# and a member whose capability at the overriding class is no longer "override" is sealed or const there (inheritance-and-composition.md
+# 2.6, 4.3, ERR_OOP_025). The signature pass runs quiet, so the verdict is reached here, aloud, whether or not a class is instantiated
+$fn: cls_override_audit(ptr cx) -> void {
+    $var: int64 i <- 0;
+    $var: int64 seen <- 0;
+    $while (i < rd(cx, Y_NCMN)) {
+        $var: ptr e <- (rd(cx, Y_CMN) + i * 32) as ptr;
+        $var: int64 t <- rd(e, 0);
+        $var: ptr name <- rd(e, 8) as ptr;
+        $var: int64 len <- rd(e, 16);
+        $var: int64 at <- rd(e, 24);
+        # the offset is a position in the source of the module that declares the class, so only that module's entries are judged here
+        # (the driver calls the audit once per module, with the module selected)
+        $var: bool mine <- rd(ty_rec(cx, t), 80) == rd(cx, P_MOD);
+        $var: int64 home <- 0 - 1;
+        $if (mine) { home <- cls_inherits(cx, t, name, len); }
+        $if (home >= 0) {
+            $var: int64 fin <- cls_member_flags(cx, home, name, len) & MDF_FINAL;
+            $var: ptr eff <- arena_alloc(cx, ME_BYTES);
+            member_effective(cx, t, home, name, len, MDK_MTD, eff);
+            $var: int64 cap <- rd(eff, ME_CAP);
+            $var: int64 dup <- 0;
+            # one verdict per overriding declaration: the scan lists a name once per class, and the same name may be listed again by a
+            # second pass over the body
+            $var: int64 j <- 0;
+            $while (j < i) {
+                $var: ptr p2 <- (rd(cx, Y_CMN) + j * 32) as ptr;
+                $if (rd(p2, 0) == t && rd(p2, 24) == at) { dup <- 1; }
+                j <- j + 1;
+            }
+            $if (dup == 0 && (fin != 0 || cap != 0)) {
+                diag_emit(cx, E_INH_SEALED, at, name);
+                seen <- seen + 1;
+            }
+        }
+        i <- i + 1;
     }
 }

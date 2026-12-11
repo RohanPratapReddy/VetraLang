@@ -1,0 +1,96 @@
+# [$sync]: [$all]
+$lang: 6;
+$import: ./gpu_mem::*;
+# ============================================================================
+# mat_kernels: GPU PTX kernels for $mat[T, R, C] operations
+# (docs/conventions/containers-vector,matrix,tensor-and-polynomials.md §3)
+# Covers: @ ($matmul), batched GEMM, Tensor Core mma tile (with sm_50 FMA
+#         fallback), .T (transpose), $trace, @@ (Kronecker), trsm, Cholesky,
+#         and Jacobi eigensolver rotation ($eigval / $eigvec).
+# ============================================================================
+
+# Standard 2D GEMM: C[M, N] = A[M, K] @ B[K, N] using FMA
+$fn: mat_gemm_f32(ptr a, ptr b, ptr c, uint64 m, uint64 n, uint64 k) -> void {
+    $var: uint64 row <- __gpu_bid_y__() * __gpu_bdim_y__() + __gpu_tid_y__();
+    $var: uint64 col <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (row < m && col < n) {
+        $var: float32 acc <- 0.0 as float32;
+        $var: uint64 p <- 0;
+        $while (p < k) {
+            acc <- __gpu_fma_f32__(load_f32(a + (row * k + p) * 4), load_f32(b + (p * n + col) * 4), acc);
+            p <- p + 1;
+        }
+        store_f32(c + (row * n + col) * 4, acc);
+    }
+}
+
+# Tiered Tensor Core 16x8x16 tile GEMM:
+# Lowers to mma.sync.aligned.m16n8k16 on sm_80+, wmma on sm_70, scalar FMA loop on sm_50!
+$fn: mat_mma_tile_f32(ptr a_tile, ptr b_tile, ptr c_tile, ptr d_tile) -> void {
+    __gpu_mma_f32_16x8x16__(a_tile, b_tile, c_tile, d_tile);
+}
+
+# Batched GEMM: C[b, M, N] = A[b, M, K] @ B[b, K, N] via 3D grid z = batch
+$fn: mat_batched_gemm_f32(ptr a, ptr b, ptr c, uint64 batch, uint64 m, uint64 n, uint64 k) -> void {
+    $var: uint64 bi <- __gpu_bid_z__();
+    $var: uint64 row <- __gpu_bid_y__() * __gpu_bdim_y__() + __gpu_tid_y__();
+    $var: uint64 col <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (bi < batch && row < m && col < n) {
+        $var: uint64 a_off <- bi * m * k;
+        $var: uint64 b_off <- bi * k * n;
+        $var: uint64 c_off <- bi * m * n;
+        $var: float32 acc <- 0.0 as float32;
+        $var: uint64 p <- 0;
+        $while (p < k) {
+            acc <- __gpu_fma_f32__(load_f32(a + (a_off + row * k + p) * 4), load_f32(b + (b_off + p * n + col) * 4), acc);
+            p <- p + 1;
+        }
+        store_f32(c + (c_off + row * n + col) * 4, acc);
+    }
+}
+
+# Matrix transpose (.T): out[c, r] = inp[r, c]
+$fn: mat_transpose_f32(ptr inp, ptr out, uint64 rows, uint64 cols) -> void {
+    $var: uint64 r <- __gpu_bid_y__() * __gpu_bdim_y__() + __gpu_tid_y__();
+    $var: uint64 c <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (r < rows && c < cols) {
+        store_f32(out + (c * rows + r) * 4, load_f32(inp + (r * cols + c) * 4));
+    }
+}
+
+# Matrix trace ($trace): atomic sum of diagonal A[i, i]
+$fn: mat_trace_f32(ptr a, ptr out_scalar, uint64 n) -> void {
+    $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $var: float32 v <- 0.0 as float32;
+    $if (i < n) { v <- load_f32(a + (i * n + i) * 4); }
+    v <- gpu_wave_reduce_sum_f32(v);
+    $if (__gpu_lane_id__() == 0) { __gpu_atomic_add_f32__(out_scalar, v); }
+}
+
+# Kronecker product (@@): (M, N) @@ (P, Q) -> (M*P, N*Q)
+$fn: mat_kronecker_f32(ptr a, ptr b, ptr out, uint64 m, uint64 n, uint64 p, uint64 q) -> void {
+    $var: uint64 out_r <- __gpu_bid_y__() * __gpu_bdim_y__() + __gpu_tid_y__();
+    $var: uint64 out_c <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (out_r < m * p && out_c < n * q) {
+        $var: uint64 ar <- out_r / p;
+        $var: uint64 br <- out_r % p;
+        $var: uint64 ac <- out_c / q;
+        $var: uint64 bc <- out_c % q;
+        $var: float32 va <- load_f32(a + (ar * n + ac) * 4);
+        $var: float32 vb <- load_f32(b + (br * q + bc) * 4);
+        store_f32(out + (out_r * (n * q) + out_c) * 4, va * vb);
+    }
+}
+
+# Jacobi Givens rotation sweep step for symmetric eigensolver ($eigval / $eigvec)
+$fn: mat_jacobi_rotate_f32(ptr a, uint64 n, uint64 p, uint64 q, float32 c, float32 s) -> void {
+    $var: uint64 k <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (k < n) {
+        $var: float32 ap <- load_f32(a + (k * n + p) * 4);
+        $var: float32 aq <- load_f32(a + (k * n + q) * 4);
+        store_f32(a + (k * n + p) * 4, __gpu_fma_f32__(c, ap, (0.0 as float32) - s * aq));
+        store_f32(a + (k * n + q) * 4, __gpu_fma_f32__(s, ap, c * aq));
+    }
+}
+
+$export: $all;

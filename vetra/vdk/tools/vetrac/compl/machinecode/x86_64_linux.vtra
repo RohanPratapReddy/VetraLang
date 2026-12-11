@@ -791,7 +791,7 @@ $fn: x86_begin(ptr cx) -> void {
     x86_exit_path(cx);
     # trap stubs: exit code 133 after writing nothing (the message would need rodata); kinds 1..4
     $var: int64 k <- 1;
-    $while (k <= 5) {
+    $while (k <= 6) {
         wr(rd(cx, X_TRAP) as ptr, k * 8, x_pos(cx));
         ebytes3(cx, 0x48, 0xC7, 0xC7); e32(cx, 132 + k);
         x_kernel(cx, 60, 0);
@@ -880,6 +880,7 @@ $fn: elf_write(ptr cx) -> void {
     $if (target_ptx(cx)) { ptx_write(cx); $ret; }
     # AMD GPU AMDHSA ELF64 HSACO output (machinecode/amdgcn.vtra)
     $if (target_amd(cx)) { amd_write(cx); $ret; }
+    $if (target_spirv(cx)) { spv_write(cx); $ret; }
     # a Mach-O image has a layout of its own (machinecode/macos.vtra)
     $if (target_mac(cx)) { macho_write(cx); $ret; }
     $var: ptr c <- rd(cx, X_CODE) as ptr;

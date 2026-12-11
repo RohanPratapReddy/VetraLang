@@ -1,0 +1,144 @@
+# [$sync]: [$all]
+$lang: 6;
+# ============================================================================
+# vptx_fatbin: Pure-Vetra VPTX multi-architecture fat-binary parser & tier
+# selector (baseline-and-dispatch strategy).
+#
+# Binary layout emitted by `compl --target=nvptx64 --gpu-arch=fat`:
+#   Header (32B):
+#     0..3   magic = "VPTX"
+#     4..7   format_ver (u32, == 1)
+#     8..11  entry_count (u32)
+#     12..15 baseline_cc (u32, e.g. 50 for sm_50)
+#     16..19 flags (u32)
+#     20..31 reserved
+#   Entry[i] (32B each, starting at offset 32):
+#     0..1   kind (u16: 1 = PTX text NUL-terminated, 2 = CUBIN SASS)
+#     2..3   sm_major (u16)
+#     4..5   sm_minor (u16)
+#     6..7   arch_accel (u16: 1 = sm_XXa exact-match only, 0 = forward-compat)
+#     8..9   ptx_ver (u16: major*10 + minor)
+#     10..15 pad
+#     16..23 payload_offset (u64)
+#     24..31 payload_size (u64)
+# ============================================================================
+
+$const: uint16 VPTX_KIND_PTX   <- 1;
+$const: uint16 VPTX_KIND_CUBIN <- 2;
+
+$struct: VptxSelection {
+    bool   found;
+    uint16 kind;
+    uint16 sm_major;
+    uint16 sm_minor;
+    uint16 arch_accel;
+    uint16 ptx_ver;
+    uint64 payload_offset;
+    uint64 payload_size;
+}
+
+$fn: vptx_is_fatbin(ptr data, uint64 len) -> bool {
+    $if (data as int64 == 0 || len < 32) { $ret false; }
+    $if (load_u8(data + 0) != 86 || load_u8(data + 1) != 80 || load_u8(data + 2) != 84 || load_u8(data + 3) != 88) { $ret false; }
+    $var: uint64 ver <- load_u32(data + 4) as uint64;
+    $var: uint64 cnt <- load_u32(data + 8) as uint64;
+    $if (ver != 1 || cnt == 0 || 32 + cnt * 32 > len) { $ret false; }
+    $ret true;
+}
+
+$fn: vptx_entry_count(ptr data, uint64 len) -> uint64 {
+    $if (!vptx_is_fatbin(data, len)) { $ret 0; }
+    $ret load_u32(data + 8) as uint64;
+}
+
+$fn: vptx_baseline_cc(ptr data, uint64 len) -> uint64 {
+    $if (!vptx_is_fatbin(data, len)) { $ret 50; }
+    $ret load_u32(data + 12) as uint64;
+}
+
+# Selects the optimal payload for GPU compute capability (dev_major, dev_minor):
+#   1. Exact-match CUBIN (kind == 2, sm_major == dev_major && sm_minor == dev_minor)
+#   2. Highest-matching PTX (kind == 1):
+#      - arch_accel == 1 (sm_XXa) matches ONLY when sm_major == dev_major && sm_minor == dev_minor
+#      - arch_accel == 0 (sm_XX) matches whenever sm_cc <= dev_cc
+#   3. Fallback to baseline_cc PTX tier (or raw PTX if data is plain .ptx text)
+$fn: vptx_select_tier(ptr data, uint64 len, uint64 dev_major, uint64 dev_minor) -> VptxSelection {
+    $var: VptxSelection res <- VptxSelection {
+        found: false, kind: 0, sm_major: 0, sm_minor: 0, arch_accel: 0, ptx_ver: 0,
+        payload_offset: 0, payload_size: 0
+    };
+    $if (data as int64 == 0 || len == 0) { $ret res; }
+
+    # Plain .ptx text passthrough
+    $if (!vptx_is_fatbin(data, len)) {
+        res.found <- true;
+        res.kind <- VPTX_KIND_PTX;
+        res.sm_major <- 5;
+        res.sm_minor <- 0;
+        res.ptx_ver <- 60;
+        res.payload_offset <- 0;
+        res.payload_size <- len;
+        $ret res;
+    }
+
+    $var: uint64 dev_cc <- dev_major * 10 + dev_minor;
+    $var: uint64 cnt <- load_u32(data + 8) as uint64;
+    $var: uint64 base_cc <- load_u32(data + 12) as uint64;
+
+    $var: int64 best_cubin <- -1;
+    $var: int64 best_ptx <- -1;
+    $var: uint64 best_ptx_score <- 0;
+    $var: int64 base_idx <- -1;
+
+    $var: uint64 i <- 0;
+    $while (i < cnt) {
+        $var: ptr er <- data + 32 + i * 32;
+        $var: uint64 kind <- load_u16(er + 0) as uint64;
+        $var: uint64 maj <- load_u16(er + 2) as uint64;
+        $var: uint64 minr <- load_u16(er + 4) as uint64;
+        $var: uint64 acc <- load_u16(er + 6) as uint64;
+        $var: uint64 off <- load_i64(er + 16) as uint64;
+        $var: uint64 psz <- load_i64(er + 24) as uint64;
+        $if (off + psz <= len) {
+            $var: uint64 cc <- maj * 10 + minr;
+            $if (kind == 2 && maj == dev_major && minr == dev_minor) {
+                best_cubin <- i as int64;
+            } $else $if (kind == 1) {
+                $if (cc == base_cc && acc == 0) { base_idx <- i as int64; }
+                $var: bool ok <- false;
+                $if (acc != 0) {
+                    $if (maj == dev_major && minr == dev_minor) { ok <- true; }
+                } $else {
+                    $if (cc <= dev_cc) { ok <- true; }
+                }
+                $if (ok) {
+                    # Prefer higher cc; at equal cc prefer arch-specific sm_XXa over generic sm_XX
+                    $var: uint64 score <- cc * 4 + acc * 2 + 1;
+                    $if (score > best_ptx_score) {
+                        best_ptx_score <- score;
+                        best_ptx <- i as int64;
+                    }
+                }
+            }
+        }
+        i <- i + 1;
+    }
+
+    $var: int64 pick <- best_cubin;
+    $if (pick < 0) { pick <- best_ptx; }
+    $if (pick < 0) { pick <- base_idx; }
+    $if (pick < 0) { $ret res; }
+
+    $var: ptr pe <- data + 32 + (pick as uint64) * 32;
+    res.found <- true;
+    res.kind <- load_u16(pe + 0);
+    res.sm_major <- load_u16(pe + 2);
+    res.sm_minor <- load_u16(pe + 4);
+    res.arch_accel <- load_u16(pe + 6);
+    res.ptx_ver <- load_u16(pe + 8);
+    res.payload_offset <- load_i64(pe + 16) as uint64;
+    res.payload_size <- load_i64(pe + 24) as uint64;
+    $ret res;
+}
+
+$export: $all;

@@ -17,7 +17,7 @@ dcvbf_version = 2.2
 word_bits = 64
 msb_byte = 7
 total_sheets = 24
-total_opcodes = 5361
+total_opcodes = 5374
 
 [header_classifiers]
 # @row: classifier_hex | dec_id | space_class | consolidated_domain_or_scope | payload_width | sub_domains_and_entries | framing_and_notes
@@ -27,7 +27,7 @@ total_opcodes = 5361
 @row: 0x03 | 3 | System / Internal | Dunder Objects & Kernels Registry | 4B (fixed) + 3B Registry Hdr | 108 Phase-0 __xxx__ dunders (71 core + 37 extended across 16 banks 0x0..0xF) + CPU/GPU/TPU/VSEAL kernels | MSB 0x03: 3B registry header (OBJ_KIND, LIFECYCLE_OP, PRIV_SCOPE, WIDTH_OR_ARCH, DET_SEAL, EXEC_CLASS, DOMAIN_BANK, ABI_REV) + 4B dunder ID (0x0000..0xFFFF) or [module:16 \| kernel_uid:16].
 @row: 0x04 | 4 | System / Internal | Translational Engine (Polyglot) | 4B (fixed) + 3B Polyglot Hdr | 18 CPU + 14 GPU langs (Forward <-> VBF/DCVBF/Native & Reverse Compile/Exec) | MSB 0x04: 3B translational header (DIRECTION[fwd_vbf\|fwd_native\|rev_src\|rev_compile_exec], INTERMEDIATE_FMT, TRANSLATE_MODE A..D, FIDELITY_TRUST, LANG_ID 0..63, PIPELINE_STAGE, TARGET_ARCH, OPT_CACHE_FLAGS) + 4B [provider/block:16 \| unit/fn:16].
 @row: 0x05–0x1F | 5–31 | System Reserved (Internal) | System & Language Internal Commands | 4B (fixed) | 27 reserved slots | Strictly reserved for VM boot, stack/frame, GC/tier interrupts, P0 engine gates & loader intrinsics. Workbook opcode numbering starts at 0x20.
-@row: 0x20 | 32 | System / Internal | Core Language, ALU, Control & Containers | 4B (fixed) | 4 sub-domains (1,074 entries) | 0x0000 Operational Bytecodes (316), 0x0001 Bitwise & Conditionals (246), 0x0002 Containers (192), 0x0003 Lang, OOP, Modules & FSM (320). Ex: 0x20000000_00000000 ($add), 0x20000000_000200A0 ($piecewise).
+@row: 0x20 | 32 | System / Internal | Core Language, ALU, Control & Containers | 4B (fixed) | 4 sub-domains (1,087 entries) | 0x0000 Operational Bytecodes (316), 0x0001 Bitwise & Conditionals (246), 0x0002 Containers (192), 0x0003 Lang, OOP, Modules & FSM (333). Ex: 0x20000000_00000000 ($add), 0x20000000_000200A0 ($piecewise).
 @row: 0x21 | 33 | System / Internal | Dtypes & Passing ABI | 4B (fixed) | 156 canonical dtypes (D_32) | Full 32-bit bit-structured D_32 payload [type:4 \| bitset:3 \| count:17 \| var8:8] (D_8 <= D_16 <= D_32, no chunked D_64). Ex: 0x21000000_60002000 (float32).
 @row: 0x22 | 34 | System / Internal | IO, Streaming & Formatting | 4B (fixed) | 2 sub-domains (256 entries) | 0x0000 Formatting & Escapes (128), 0x0001 IO & Streaming (128). Ex: 0x22000000_00010000.
 @row: 0x23 | 35 | System / Internal | Math, Science, Automata & Engines | 4B (fixed) | 11 sub-domains (3,311 entries) | 0x0000 Linear Algebra (311), 0x0001 Complex (152), 0x0002 Geometry & Poly (160), 0x0003 Transforms (288), 0x0004 Calculus (544), 0x0005 Adv Algebra (288), 0x0006 Discrete Math (336), 0x0007 Regex Engine (272), 0x0008 Pipeline & Flowchart (272), 0x0009 Units, Dim & SI (352), 0x000A Scientific Formulas (336).
@@ -46,7 +46,7 @@ total_opcodes = 5361
 @row: 0x20 | 0x0000 | Operational Bytecodes | 4B (fixed) | 316 | 0x00000000–0x0000013B | 0x20000000_00000000 ($add)
 @row: 0x20 | 0x0001 | Bitwise & Conditionals | 4B (fixed) | 246 | 0x00010000–0x000100F5 | 0x20000000_0001001E ($cmp)
 @row: 0x20 | 0x0002 | Containers | 4B (fixed) | 192 | 0x00020000–0x000200BF | 0x20000000_000200A0 ($piecewise)
-@row: 0x20 | 0x0003 | Lang, OOP, Modules & FSM | 4B (fixed) | 320 | 0x00030000–0x0003013F | 0x20000000_00030000 ($struct)
+@row: 0x20 | 0x0003 | Lang, OOP, Modules & FSM | 4B (fixed) | 333 | 0x00030000–0x0003014C | 0x20000000_00030000 ($struct)
 @row: 0x20 | 0x0004 | Bare Metal Bypass | 4B (fixed) | 188 | 0x00040000–0x0004070F | 0x20000000_00040001 ($bare_open)
 @row: 0x20 | 0x0005 | Sync Regions | 4B (fixed) | 166 | 0x00050000–0x00058000 | 0x20000000_00050001 ($syncr_open)
 @row: 0x21 | — (D_32) | Dtypes & Passing ABI | 4B (fixed) | 156 | 0x00000000–0xD0000005 | 0x21000000_60002000 (float32)
@@ -247,16 +247,16 @@ total_opcodes = 5361
 @row: Discrete Mathematics | 0x0000 – 0x014F | 336 |  |  | 
 @row: Regex Syntax & Engine | 0x0000 – 0x010F | 272 |  |  | 
 @row: Pipeline & Flowchart | 0x0000 – 0x010F | 272 |  |  | 
-@row: Lang, OOP, Modules & FSM | 0x0000 – 0x013F | 320 |  |  | 
+@row: Lang, OOP, Modules & FSM | 0x0000 – 0x014C | 333 |  |  | 
 @row: Dtypes & Passing ABI | 0x00 – 0x6E040000 | 156 |  |  | 
 @row: Units, Dim & SI Conversions | 0x0000 – 0x015F | 352 |  |  | 
 @row: Scientific Formulas & Laws | 0x0000 – 0x014F | 336 |  |  | 
 @row: Fixed Constants | 0x0000 – 0x00CF | 208 |  |  | 
 @row: Bare Metal Bypass | 0x040000 – 0x0407FF | 188 |  |  | 
 @row: Sync Regions | 0x050000 – 0x05BFFF | 166 |  |  | 
-@row: Total Bytecodes | All 14 Sheets | 5005 |  |  | 
-@row: Total With Bare Metal Bypass | All 15 Sheets | 5193 |  |  | 
-@row: Total With Sync Regions | All 16 Sheets | 5359 |  |  | 
+@row: Total Bytecodes | All 14 Sheets | 5018 |  |  | 
+@row: Total With Bare Metal Bypass | All 15 Sheets | 5206 |  |  | 
+@row: Total With Sync Regions | All 16 Sheets | 5372 |  |  | 
 @row: Sheet 5 Added Categories (Linear Algebra) | Opcode Range (2-Byte) | Count |  |  | 
 @row: Adv Decompositions & Canonical | 0x00D0 – 0x00DF | 16 |  |  | 
 @row: Eigenvalue & Krylov Solvers | 0x00E0 – 0x00EF | 16 |  |  | 
@@ -394,7 +394,8 @@ total_opcodes = 5361
 @row: P0 Dunder Hooks & Naming Rules | 0x0100 – 0x010F | 16 |  |  | 
 @row: Function Memoization & Policies | 0x0110 – 0x011F | 16 |  |  | 
 @row: Persistent, HTTP & Async Caching | 0x0120 – 0x012F | 16 |  |  | 
-@row: AI Model & Prompt State Caching | 0x0130 – 0x013F | 16 |  |  | 
+@row: AI Model & Prompt State Caching | 0x0130 – 0x013F | 16 | 
+@row: Inheritance Descriptors & Composition | 0x0140 – 0x014C | 13 |  |  | 
 
 [sheet.operational_bytecodes]
 sheet_name = Operational Bytecodes
@@ -1499,6 +1500,19 @@ kind = opcode
 @row: 0x200000000003013D | 0x20 | 0x0003 | 0x013D | 1 | 1 | 0x0000 | AI Model & Prompt State Caching | $pcache_salt | tenant_salt(id) |  |  |  | Isolates prompt cache namespace per tenant/model-weights hash.
 @row: 0x200000000003013E | 0x20 | 0x0003 | 0x013E | 1 | 1 | 0x0000 | AI Model & Prompt State Caching | $pcache_quant | kv_quant(fp8) |  |  |  | Quantizes cached KV blocks (FP8/INT4) to halve VRAM usage.
 @row: 0x200000000003013F | 0x20 | 0x0003 | 0x013F | 1 | 1 | 0x0000 | AI Model & Prompt State Caching | $pcache_reset | msc.reset_seq() |  |  |  | Reclaims sequence slot & decrements shared prefix block refs.
+@row: 0x2000000000030140 | 0x20 | 0x0003 | 0x0140 | 1 | 1 | 0x0000 | Inheritance Descriptors & Composition | $iht | $iht::$all |  |  |  | Opens a per-member inheritance row table inside "if $pcls" / "if $chcls".
+@row: 0x2000000000030141 | 0x20 | 0x0003 | 0x0141 | 1 | 1 | 0x0000 | Inheritance Descriptors & Composition | $idep | $idep:set <- n |  |  |  | Sets the hierarchy depth budget, its hard ceiling or the boundary mode.
+@row: 0x2000000000030142 | 0x20 | 0x0003 | 0x0142 | 1 | 1 | 0x0000 | Inheritance Descriptors & Composition | $depth | $depth <- n |  |  |  | How many levels below the declaring class still reach a member (0..7, $leaf, $all).
+@row: 0x2000000000030143 | 0x20 | 0x0003 | 0x0143 | 1 | 1 | 0x0000 | Inheritance Descriptors & Composition | $degrade | $degrade <- "drop" |  |  |  | State of a member at the first level past its $depth: drop, seal, const or flatten.
+@row: 0x2000000000030144 | 0x20 | 0x0003 | 0x0144 | 1 | 1 | 0x0000 | Inheritance Descriptors & Composition | $reach | $reach <- "r" |  |  |  | Inherited write rights of an attribute: rw, r, init or none.
+@row: 0x2000000000030145 | 0x20 | 0x0003 | 0x0145 | 1 | 1 | 0x0000 | Inheritance Descriptors & Composition | $state | $state <- "$ro" |  |  |  | Mutability discipline of an inherited attribute: $ro, $frozen, $own or $vcell.
+@row: 0x2000000000030146 | 0x20 | 0x0003 | 0x0146 | 1 | 1 | 0x0000 | Inheritance Descriptors & Composition | $share | $share <- "copy" |  |  |  | Per-instance copy or explicit sharing of an attribute's state.
+@row: 0x2000000000030147 | 0x20 | 0x0003 | 0x0147 | 1 | 1 | 0x0000 | Inheritance Descriptors & Composition | $dispatch | $dispatch <- "virtual" |  |  |  | Whether a method gets a vtable slot: static, virtual or dyn.
+@row: 0x2000000000030148 | 0x20 | 0x0003 | 0x0148 | 1 | 1 | 0x0000 | Inheritance Descriptors & Composition | $compose | $compose: [Struct] |  |  |  | Embeds structs as named value members and promotes their $pub members.
+@row: 0x2000000000030149 | 0x20 | 0x0003 | 0x0149 | 1 | 1 | 0x0000 | Inheritance Descriptors & Composition | $delegate | $delegate: m -> $mtd |  |  |  | Generates static forwarding methods onto a composed member.
+@row: 0x200000000003014A | 0x20 | 0x0003 | 0x014A | 1 | 1 | 0x0000 | Inheritance Descriptors & Composition | $lv_of | $lv_of[T]() |  |  |  | Compile-time level of a class in its hierarchy.
+@row: 0x200000000003014B | 0x20 | 0x0003 | 0x014B | 1 | 1 | 0x0000 | Inheritance Descriptors & Composition | $depth_of | $depth_of[T, M]() |  |  |  | Compile-time effective $depth of a member as seen from a class.
+@row: 0x200000000003014C | 0x20 | 0x0003 | 0x014C | 1 | 1 | 0x0000 | Inheritance Descriptors & Composition | $reaches | $reaches[T, M]() |  |  |  | Compile-time test whether a member is present at a class.
 
 [sheet.dtypes_and_passing_abi]
 sheet_name = Dtypes & Passing ABI

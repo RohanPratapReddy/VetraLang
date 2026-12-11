@@ -63,6 +63,20 @@ To prevent class methods and attributes from ever accidentally forming `__member
 - **Strict Non-Inheritable Prefix (`$_`, in place of `__`)**: Members starting with **`$_`** (e.g., `$_epoch_salt`) are completely ignored by `$all` and **strictly forbidden to be inherited** (`E0809` `E_FORBIDDEN_DOLLAR_UNDER_INHERIT`).
 - **Internal Non-Object-Callable / Non-Copyable Suffix (`_$`, in place of `__`)**: Members ending with **`_$`** (e.g., `audit_kernel_$`) are internal class members completely ignored during instantiated object copy and **strictly forbidden to be called or accessed via an object** (`E0810` `E_FORBIDDEN_UNDER_DOLLAR_OBJECT_CALL`).
 - **Combined Protection (`$_member_$`)**: Combining both yields **`$_member_$`**—never `__member__`—while Phase-0 engine-only `__xxx__` dunders remain 100% forbidden inside all classes and functions (`E0801` / `E0802`).
+
+The sigils decide **whether** a member may be inherited; the descriptors of [`inheritance-and-composition.md`](inheritance-and-composition.md) Section 2 decide **how far and in what state**. The sigils are absolute and are evaluated first: a descriptor can never re-enable a `$_member` (`E0809`), and `$reach` is irrelevant for a `_$` member. Beyond the sigils, every inherited `$attr`/`$mtd` carries the parameters below, which `compl` parses and enforces; they are the summary of the inheritance model, whose definitive site is the linked document.
+
+| Parameter | Applies to | Values | Bounded by | Local failure |
+| :--- | :--- | :--- | :--- | :--- |
+| `$depth` | `$attr`, `$mtd` | `0..7`, `$leaf`, `$all` | the hierarchy budget `$idep:set`, itself capped by `$idep:max` | `ERR_OOP_022` |
+| `$degrade` | `$attr`, `$mtd` | `"drop"`, `"seal"`, `"const"`, `"flatten"` (demoted to a composition member plus free function) | the member's `$depth` | `ERR_OOP_023` / `ERR_OOP_027` |
+| `$reach` | `$attr` | `"rw"`, `"r"`, `"init"`, `"none"` | the ladder of the linked document Section 4.2 | `ERR_OOP_024` |
+| `$state` | `$attr` | `"$ro"`, `"$frozen"`, `"$own"`, `"$vcell"` | the class invariant | `ERR_OOP_028` |
+| `$share` | `$attr` | `"copy"`, `"ref"` | the ownership of the value (`$own` cannot be shared) | `ERR_OOP_028` |
+| `$dispatch` | `$mtd` | `"static"`, `"virtual"`, `"dyn"` | object safety for `dyn` | `ERR_OOP_029` |
+
+In short: `$depth` bounds reach, `$reach`/`$state`/`$share` bound mutation, `$dispatch` bounds virtuality, and each may only be **narrowed** by a child. `$iht` selection (which members) and the depth budget (`$idep:set`) stay in [`struct,classes-and-functions.md`](struct,classes-and-functions.md) Sections 4.1 and 4.1.1-4.1.3.
+
 ## 1.5 Member Kinds and Visibility (Reference Table)
 
 | Member | Declaration | Receives `$cslf`? | Visibility default | Notes | Upstream analogue |
@@ -96,10 +110,13 @@ To prevent class methods and attributes from ever accidentally forming `__member
 
 There is no `friend`; a class that must expose internals to a sibling uses `$pub(pkg)`/`$pub(super)` (declared access, auditable by `vetra lint`) instead of per-class friend lists.
 
+A `$pub` member is inherited only as far as its `$depth` allows: exported visibility and inherited reach are independent, and a `$pub` attribute with `$depth <- 0` is readable by any code that holds an instance but is not inherited by a child class at all.
+
 ## 1.6 Object Layout, Dispatch and Size
 
 - **Layout**: fields are laid out in declaration order **unless** the compiler reorders them to minimise padding (default `@repr(auto)`; stable only within one build); `@repr(C)` fixes declaration order and C alignment for FFI; `@repr(packed)` removes padding (unaligned access rules apply); `@align(N)` raises alignment (cache-line `64`, `$vmem` page `4096`).
 - **Header**: a non-polymorphic `$cls` has **no** header: `size = layout(fields)`. A polymorphic `$cls` (declares or inherits a virtual `$method`, or implements a trait used through `dyn`) stores one `vptr` (8 bytes) at offset 0; derived classes append fields after the parent's fields.
+- **Depth is finite, and virtuality is not the default**: a member declared `$dispatch <- "static"` (the default) adds no vtable slot, and a hierarchy in which no member is `virtual` emits no header at all, so a deep but non-polymorphic hierarchy carries no dispatch overhead at any level. Depth does not shrink or grow the object — the parent's fields are always present — so the locality win comes from choosing `$struct` + `Arr[T:N]` for hot data, not from inheritance ([`inheritance-and-composition.md`](inheritance-and-composition.md) Sections 2.5, 4, 8).
 - **Single inheritance only**: a class has at most one `$parent`; code reuse across unrelated classes uses traits with default methods (Java/Rust model). C++ multiple and virtual inheritance, the diamond problem, `this`-pointer adjustment thunks and Python's C3 MRO are therefore **not provided**; a class may implement any number of traits.
 - **Empty classes** have size `0` as members/bases (empty-base optimisation is the rule, not an optimisation), size `1` only as standalone objects with identity (`$cslf` address) required.
 - **Dispatch kinds**:
@@ -908,6 +925,20 @@ Type-checker diagnostics of the `E1000`–`E1999` band; the symbolic ordinal ids
 | `ERR_OOP_020` | decorator changes a method signature (Section 8.2) |
 | `ERR_OOP_021` | `hash_id` collision between distinct types at link time (fatal) |
 
+The inheritance-model diagnostics are defined by [`inheritance-and-composition.md`](inheritance-and-composition.md) Section 9 and listed here for the registry; their numeric codes are allocated as `E11218`..`E11226` (see the table).
+
+| Id | Condition |
+| :--- | :--- |
+| `ERR_OOP_022` | `$depth` outside `0..7`, reaching past the budget, or a child descriptor that widens a parent's (Section 2.6 of the linked document) |
+| `ERR_OOP_023` | a member reached past a `drop` boundary: read, call, inherit or override |
+| `ERR_OOP_024` | write through a `$reach` rung that grants only `r` / `init` / `none` |
+| `ERR_OOP_025` | override, or trait implementation, of a `seal`/`const`-degraded member |
+| `ERR_OOP_026` | class level above `$idep:max`, or a declaration past a `refuse`/`seal` boundary |
+| `ERR_OOP_027` | `$ins` / `dyn` / `$super`-relation observed across a `flatten` boundary, a `$sealed` family or an `$abstract`/`$virtual` member inside one, a generic class with `$idep:mode <- "flatten"`, or a reference converted across the cut |
+| `ERR_OOP_028` | contradictory `$state` / `$share` / `$reach` combination |
+| `ERR_OOP_029` | descriptor spelling or applicability error (unknown member, parameter applied to the wrong kind, non-object-safe `dyn`, `$idep`/`$iht` outside `if $pcls`/`if $chcls`) |
+| `ERR_OOP_030` | a bodyless (`$abstract` or `$fn`-declared-without-a-body) method was reached by a call that the build could not resolve to a concrete override: the emitted body traps at run time instead of falling through |
+
 `E0809` / `E0810` (anti-dunder visibility) and `E1488` (RTTI disabled) keep their numeric codes (registry Section 3.2 / 8.2).
 
 ## 12.8 Edge Cases (Additions)
@@ -986,6 +1017,7 @@ Test matrix: run under `--sanitize=undefined,address`; verify no vptr is emitted
 
 ## 12.11 Cross-Links
 - Classes, structs & functions syntax: [`struct,classes-and-functions.md`](struct,classes-and-functions.md)
+- Inheritance parameters, level ladder, degradation, composition-first forms: [`inheritance-and-composition.md`](inheritance-and-composition.md)
 - Generics & templates: [`std-generic-programming-library.md`](../std/core/std-generic-programming-library.md)
 - Dunder & anti-dunder rules: [`dunder-variables-and-special-identifiers.md`](dunder-variables-and-special-identifiers.md)
 - Std traits and derive macros: [`std-utilities-library.md`](../std/core/std-utilities-library.md), [`std-generic-programming-library.md`](../std/core/std-generic-programming-library.md), [`std-higher-order-functions-library.md`](../std/core/std-higher-order-functions-library.md)

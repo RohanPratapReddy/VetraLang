@@ -2126,14 +2126,23 @@ $fn: mem_cmp17(ptr a, ptr b) -> int64 {
 }
 
 # ---- the declaration sections of a VBF 2.0 core: the type table and the entity table (docs/platform/vbf/4, 9) ---------------------------------
+# the layout byte of a struct entry: 0 automatic, 1 declaration order with natural padding, 2 packed, 3 one field, 4 the split layout of
+# "@repr(soa)" (inheritance-and-composition.md 8.3). A split struct lies in declaration order like layout 1 -- its own value keeps every
+# field at the offset it had -- but an array of it is stored column by column, so the array's N * sizeof(P) bytes are the N elements of
+# column 0, then the N of column 1, and so on. That is why the code cannot be 1: a reader that took it for declaration order would
+# reconstruct the array row by row and read every field but the first from the wrong column. The code stands only where the fields tile
+# the value exactly (sum of the field sizes equals the size), since the columns are what fills the array
+$const: int64 VC_LSOA <- 4;
 # type interner records (48 bytes): 0 tag, 8 a, 16 b, 24 count, 32 member ids
 $const: int64 VC_REC <- 48;
 $const: int64 VC_MAX <- 4096;
-$fn: vc_find(ptr tab, int64 n, int64 tag, int64 a, int64 b, int64 cnt, ptr mem) -> int64 {
+# the identity of a NOMINAL entry (VBF 4.1); every other tag passes 0, so a structural entry keeps merging with its equals. A class entry
+# carries the type id of the front end here, so that two classes of the same shape stay two entries while one class stays one entry
+$fn: vc_find(ptr tab, int64 n, int64 tag, int64 a, int64 b, int64 cnt, ptr mem, int64 ident) -> int64 {
     $var: int64 i <- 0;
     $while (i < n) {
         $var: ptr r <- tab + i * VC_REC;
-        $if (rd(r, 0) == tag && rd(r, 8) == a && rd(r, 16) == b && rd(r, 24) == cnt) {
+        $if (rd(r, 0) == tag && rd(r, 8) == a && rd(r, 16) == b && rd(r, 24) == cnt && rd(r, 40) == ident) {
             $var: int64 k <- 0;
             $var: int64 same <- 1;
             $while (k < cnt) { $if (rd(rd(r, 32) as ptr, k * 8) != rd(mem, k * 8)) { same <- 0; } k <- k + 1; }
@@ -2144,13 +2153,14 @@ $fn: vc_find(ptr tab, int64 n, int64 tag, int64 a, int64 b, int64 cnt, ptr mem) 
     $ret 0 - 1;
 }
 # the id of a type entry (a new one is appended after its members, which the caller has interned first: post-order)
-$fn: vc_intern(ptr cx, ptr tab, int64 tag, int64 a, int64 b, int64 cnt, ptr mem) -> int64 {
+$fn: vc_intern(ptr cx, ptr tab, int64 tag, int64 a, int64 b, int64 cnt, ptr mem) -> int64 { $ret vc_intern_id(cx, tab, tag, a, b, cnt, mem, 0); }
+$fn: vc_intern_id(ptr cx, ptr tab, int64 tag, int64 a, int64 b, int64 cnt, ptr mem, int64 ident) -> int64 {
     $var: int64 n <- rd(cx, Y_NTYPS);
-    $var: int64 f <- vc_find(tab, n, tag, a, b, cnt, mem);
+    $var: int64 f <- vc_find(tab, n, tag, a, b, cnt, mem, ident);
     $if (f >= 0) { $ret f; }
     $if (n >= VC_MAX) { fatal(cx, "too many core types", 19); }
     $var: ptr r <- tab + n * VC_REC;
-    wr(r, 0, tag); wr(r, 8, a); wr(r, 16, b); wr(r, 24, cnt);
+    wr(r, 0, tag); wr(r, 8, a); wr(r, 16, b); wr(r, 24, cnt); wr(r, 40, ident);
     $var: ptr cp <- perm_alloc(cx, cnt * 8 + 8);
     mem_copy(cp, mem, cnt * 8);
     wr(r, 32, cp as int64);
@@ -2318,10 +2328,28 @@ $fn: fl_str(ptr fx, int64 off) -> int64 {
     wr(tab, h * 8, n + 1);
     $ret n;
 }
-# the core type of a struct or array type of the language (fields in C order, natural alignment): the struct (TYPS tag 7) or array (tag 6) entry
+# the core type of a struct or array type of the language (fields in C order, natural alignment): the class (TYPS tag 0x0F, NOMINAL), the
+# struct (tag 7) or the array (tag 6) entry
 $fn: fl_agg_el(ptr fx, int64 t) -> int64 {
     $if (ty_is_aggr(rd(fx, 80) as ptr, t)) { $ret fl_agg(fx, t); }
     $ret fl_t(fx, ty_mach(rd(fx, 80) as ptr, t));
+}
+# the flag word of a class in TYPS tag 0x0F and in the CLAS section: the low byte (1 $abstract, 2 $sealed, 4 $final, 8 $idep:unbounded,
+# 16 polymorphic) and the explicit alignment above bit 8 (0 means natural)
+$fn: clas_flags(ptr cx, int64 t) -> int64 {
+    $var: int64 fl <- 0;
+    $var: ptr cr <- clm_rec(cx, t);
+    $if (cr as int64 != 0) {
+        $var: int64 cf <- rd(cr, 0);
+        $if ((cf & CLF_ABSTRACT) != 0) { fl <- fl | 1; }
+        $if ((cf & CLF_SEALED) != 0) { fl <- fl | 2; }
+        $if ((cf & CLF_FINAL) != 0) { fl <- fl | 4; }
+        $if ((cf & CLF_UNBOUNDED) != 0) { fl <- fl | 8; }
+    }
+    $if (rd(ty_rec(cx, t), 136) == 2) { fl <- fl | 16; }
+    $var: int64 xa <- type_align_asked(cx, t);
+    $if (xa > 1) { fl <- fl | (xa <&s 8); }
+    $ret fl;
 }
 $fn: fl_agg(ptr fx, int64 t) -> int64 {
     $var: ptr cx <- rd(fx, 80) as ptr;
@@ -2335,7 +2363,22 @@ $fn: fl_agg(ptr fx, int64 t) -> int64 {
     $var: ptr mem <- arena_alloc(cx, n * 8 + 8);
     $var: ptr f <- rd(r, 40) as ptr;
     $var: int64 k <- 0;
+    # a class is the NOMINAL entry of VBF 4.1 (tag 0x0F): the type id of its parent, its modifiers, then its fields. The flags byte is the
+    # low byte (1 $abstract, 2 $sealed, 4 $final, 8 $idep:unbounded, 16 polymorphic) and the explicit alignment sits in bits 8 and up (0
+    # means natural), so the tag keeps the five fields the convention states. A plain struct stays tag 7, and every entry whose layout is
+    # the declaration order of its fields (layout 1) is read back the same way, so no existing reader or vector changes
+    $if (rd(r, 136) >= 1) {
+        $var: int64 pid <- 0 - 1;
+        $var: int64 pp <- rd(r, 128) - 1;
+        $if (pp >= T_USER) { pid <- fl_agg(fx, pp); }
+        $var: int64 fl <- clas_flags(cx, t);
+        $while (k < n) { wr(mem, k * 8, fl_agg_el(fx, rd(f, k * 48 + 16))); k <- k + 1; }
+        $ret vc_intern_id(cx, tab, 15, pid, fl, n, mem, t);
+    }
     $while (k < n) { wr(mem, k * 8, fl_agg_el(fx, rd(f, k * 48 + 16))); k <- k + 1; }
+    # an "@repr(soa)" struct is the split layout of its arrays (inheritance-and-composition.md 8.3): its own value is a declaration-order
+    # struct, but an array of the type is stored by column, so the entry states layout 4 rather than 1 (VC_LSOA above)
+    $if (type_soa(cx, t)) { $ret vc_intern(cx, tab, 7, VC_LSOA, 0, n, mem); }
     $ret vc_intern(cx, tab, 7, 1, 0, n, mem);
 }
 # the vector type of lanes integers of w bits (the feature VECTOR is then required)
@@ -2773,7 +2816,9 @@ $fn: vc_visit(ptr tab, ptr newid, ptr cnt, int64 id) -> void {
     $var: ptr r <- tab + id * VC_REC;
     $var: int64 tag <- rd(r, 0);
     $if (tag == 3 || tag == 6 || tag == 4) { vc_visit(tab, newid, cnt, rd(r, 8)); }
-    $if (tag == 7 || tag == 13) {
+    $if (tag == 7 || tag == 13 || tag == 15) {
+        # a class (tag 15) names its parent as well as its fields, and the parent comes first, so the order is still post-order
+        $if (tag == 15) { $if (rd(r, 8) >= 0) { vc_visit(tab, newid, cnt, rd(r, 8)); } }
         $var: int64 vk <- 0;
         $while (vk < rd(r, 24)) { vc_visit(tab, newid, cnt, rd(rd(r, 32) as ptr, vk * 8)); vk <- vk + 1; }
     }
@@ -4129,6 +4174,190 @@ $fn: cv_put_blob(ptr cx, ptr dt, ptr data, int64 len, int64 base, int64 pool, pt
 }
 
 # the declaration sections and the function bodies of the module, read back from the stored function section so that what is written is what a reader sees
+# ---- CLAS: the class descriptors, the vtables and the composed maps (VBF section kind 12) ------------------------------------------------------
+# The layout of docs/conventions/inheritance-and-composition.md 8.2, one ULEB encoding per value, three tables back to back:
+#   descriptors: cnt, then per row: type id, parent type id (the last byte of a chain is 0x7F = -1), level, budget, mode, flags,
+#                vtable id + 1 (0 none), the permits (count then type ids), the members (count then per row: kind 1 method / 2 attribute,
+#                name index in the string pool, the six descriptor values + 1 or 0 for unstated, and the flags of the class's own list)
+#   vtables:     cnt, then per row: class type id, slot count, then per slot: method name index, entity uid + 1 (0 no body)
+#   composed:    cnt, then per row: class type id, the composed struct type id, the name index, the byte offset in the outer value
+# A table with no rows is not written (an empty section is not canonical), so a module without classes has no CLAS section at all.
+$const: int64 CLAS_K_MAGIC <- 0;
+$fn: clas_name_off(ptr cx, ptr name, int64 len) -> int64 {
+    $if (len <= 0) { $ret 0; }
+    $ret str_pool_add(cx, name, len);
+}
+# the entity uid of a function in the module (the import rows come first), -1 when it has no body (an abstract method)
+$fn: clas_uid(ptr fi2uid, int64 fi) -> int64 {
+    $if (fi < 0) { $ret 0 - 1; }
+    $ret rd(fi2uid, fi * 8);
+}
+# the number a front-end type id took in TYPS, -1 when the type did not reach the table. `nw` is keyed by the entry index of the core
+# type table, not by the type id of the front end, so an entry is looked up by the index pass 1 recorded for the declaration (C_CLTAB),
+# then translated through `nw` into the final TYPS number
+$fn: clas_vbf_id(ptr cx, ptr nw, int64 tid) -> int64 {
+    $if (tid < T_USER || rd(cx, C_CLTAB) == 0) { $ret 0 - 1; }
+    $var: int64 e <- rd(rd(cx, C_CLTAB) as ptr, tid * 8) - 1;
+    $if (e < 0) { $ret 0 - 1; }
+    $ret rd(nw, e * 8);
+}
+# the number of the vtable of a polymorphic class: the index of the class among the polymorphic classes of the unit, in type id order
+$fn: clas_vt_num(ptr cx, int64 tid) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 i <- T_USER;
+    $while (i < tid) {
+        $var: ptr r <- ty_rec(cx, i);
+        $if (rd(r, 0) == TK_STRUCT && rd(r, 136) >= 1 && rd(r, 168) != 0) { n <- n + 1; }
+        i <- i + 1;
+    }
+    $ret n;
+}
+# writes the CLAS payload and returns it, or 0 when the module has no class, vtable or composed value
+$fn: clas_build(ptr cx, ptr tab, ptr nw, ptr fi2uid) -> ptr {
+    $var: int64 ncl <- 0;
+    $var: int64 nvt <- 0;
+    $var: int64 ncp <- 0;
+    $var: int64 i <- T_USER;
+    $while (i < rd(cx, Y_NTYPES)) {
+        $var: ptr r <- ty_rec(cx, i);
+        $if (rd(r, 0) == TK_STRUCT && rd(r, 136) >= 1) {
+            ncl <- ncl + 1;
+            $if (rd(r, 168) != 0) { nvt <- nvt + 1; }
+        }
+        $if (rd(r, 0) == TK_STRUCT && compose_count(cx, i) > 0) { ncp <- ncp + compose_count(cx, i); }
+        i <- i + 1;
+    }
+    $if (ncl == 0 && ncp == 0) { $ret 0 as ptr; }
+    $var: ptr b <- bw_new(cx, ncl * 96 + nvt * 64 + ncp * 32 + 1024);
+    # ---- the class descriptors
+    bwu(b, ncl as uint64);
+    i <- T_USER;
+    $while (i < rd(cx, Y_NTYPES)) {
+        $var: ptr r <- ty_rec(cx, i);
+        $if (rd(r, 0) == TK_STRUCT && rd(r, 136) >= 1) {
+            bwu(b, clas_vbf_id(cx, nw, i) as uint64);
+            $var: int64 pp <- rd(r, 128) - 1;
+            $var: int64 pnew <- 0 - 1;
+            $if (pp >= T_USER) { pnew <- clas_vbf_id(cx, nw, pp); }
+            bws(b, pnew);
+            bwu(b, cls_level(cx, i) as uint64);
+            bwu(b, cls_budget(cx, i) as uint64);
+            bwu(b, cls_mode(cx, i) as uint64);
+            bwu(b, clas_flags(cx, i) as uint64);
+            # the vtable: its number (index in the vtable table) + 1 when the class carries one, 0 otherwise
+            $if (rd(r, 168) != 0) { bwu(b, (clas_vt_num(cx, i) + 1) as uint64); } $else { bwu(b, 0); }
+            # the permits list a $sealed class states
+            $var: ptr cr <- clm_rec(cx, i);
+            $var: int64 nperm <- 0;
+            $if (cr as int64 != 0) { nperm <- rd(cr, 40); }
+            bwu(b, nperm as uint64);
+            $if (nperm > 0) {
+                $var: ptr pn2 <- rd(cr, 32) as ptr;
+                $var: int64 pk <- 0;
+                $while (pk < nperm) {
+                    $var: int64 pt <- cls_permit_type(cx, rd(pn2, pk * 16) as ptr, rd(pn2, pk * 16 + 8));
+                    $if (pt >= T_USER) { bwu(b, clas_vbf_id(cx, nw, pt) as uint64); } $else { bwu(b, 0); }
+                    pk <- pk + 1;
+                }
+            }
+            # the member descriptor rows: the "$chcls" rows of this class and the flag rows it states itself
+            $var: int64 nrow2 <- 0;
+            $var: int64 k2 <- 0;
+            $while (k2 < md_count(cx, i, 1)) {
+                $var: ptr row <- md_tab_at(cx, i, 1) + k2 * MD_BYTES;
+                $if (row as int64 != 0) { nrow2 <- nrow2 + 1; }
+                k2 <- k2 + 1;
+            }
+            $if (cr as int64 != 0) { nrow2 <- nrow2 + rd(cr, 120); }
+            bwu(b, nrow2 as uint64);
+            k2 <- 0;
+            $while (k2 < md_count(cx, i, 1)) {
+                $var: ptr row <- md_tab_at(cx, i, 1) + k2 * MD_BYTES;
+                $var: int64 kd <- MDK_ATTR;
+                $if ((rd(row, MD_KIND) & MDK_MTD) != 0) { kd <- MDK_MTD; }
+                bwu(b, kd as uint64);
+                bwu(b, clas_name_off(cx, rd(row, MD_NAME) as ptr, rd(row, MD_LEN)) as uint64);
+                bwu(b, (rd(row, MD_DEPTH) + 1) as uint64);
+                bwu(b, (rd(row, MD_DEGRADE) + 1) as uint64);
+                bwu(b, (rd(row, MD_REACH) + 1) as uint64);
+                bwu(b, (rd(row, MD_STATE) + 1) as uint64);
+                bwu(b, (rd(row, MD_SHARE) + 1) as uint64);
+                bwu(b, (rd(row, MD_DISPATCH) + 1) as uint64);
+                bwu(b, rd(row, MD_FLAGS) as uint64);
+                k2 <- k2 + 1;
+            }
+            # the flags a class states on a member it declares itself ("$abstract $mtd: x;"): a descriptor row with the name and the
+            # flags, and every descriptor value unstated
+            $if (cr as int64 != 0 && rd(cr, 120) > 0) {
+                $var: ptr ft <- rd(cr, 112) as ptr;
+                $var: int64 fk <- 0;
+                $while (fk < rd(cr, 120)) {
+                    $var: int64 mkind <- MDK_ATTR;
+                    $if ((rd(ft, fk * MF_REC + 16) & MDK_MTD) != 0) { mkind <- MDK_MTD; }
+                    bwu(b, mkind as uint64);
+                    bwu(b, clas_name_off(cx, rd(ft, fk * MF_REC) as ptr, rd(ft, fk * MF_REC + 8)) as uint64);
+                    $var: int64 z <- 0;
+                    $while (z < 6) { bwu(b, 0); z <- z + 1; }
+                    bwu(b, rd(ft, fk * MF_REC + 24) as uint64);
+                    fk <- fk + 1;
+                }
+            }
+        }
+        i <- i + 1;
+    }
+    # ---- the vtables: the slot list of every polymorphic class, with the entity uid of the implementation
+    bwu(b, nvt as uint64);
+    i <- T_USER;
+    $while (i < rd(cx, Y_NTYPES)) {
+        $var: ptr r <- ty_rec(cx, i);
+        $if (rd(r, 0) == TK_STRUCT && rd(r, 136) >= 1 && rd(r, 168) != 0) {
+            bwu(b, clas_vbf_id(cx, nw, i) as uint64);
+            $var: ptr vsr <- 0 as ptr;
+            $if (rd(cx, C_VTSLOTS) != 0) { vsr <- rd(rd(cx, C_VTSLOTS) as ptr, i * 8) as ptr; }
+            $var: int64 nv <- 0;
+            $if (vsr as int64 != 0) { nv <- rd(vsr, 0); }
+            bwu(b, nv as uint64);
+            $var: int64 k3 <- 0;
+            $while (k3 < nv) {
+                $var: ptr mn <- rd(rd(vsr, 8) as ptr, k3 * 16) as ptr;
+                $var: int64 ml <- rd(rd(vsr, 8) as ptr, k3 * 16 + 8);
+                bwu(b, clas_name_off(cx, mn, ml) as uint64);
+                $var: int64 fi <- rd(rd(vsr, 16) as ptr, k3 * 8);
+                $var: int64 u <- clas_uid(fi2uid, fi);
+                bwu(b, (u + 1) as uint64);
+                k3 <- k3 + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    # ---- the composed maps: the embedded structs of a class, their attribute name and their offset
+    bwu(b, ncp as uint64);
+    i <- T_USER;
+    $while (i < rd(cx, Y_NTYPES)) {
+        $var: ptr r <- ty_rec(cx, i);
+        $if (rd(r, 0) == TK_STRUCT && compose_count(cx, i) > 0) {
+            $var: int64 nc <- compose_count(cx, i);
+            $var: int64 k4 <- 0;
+            $while (k4 < nc) {
+                $var: ptr ce <- compose_entry(cx, i, k4);
+                bwu(b, clas_vbf_id(cx, nw, i) as uint64);
+                $var: int64 st <- rd(ce, CP_TYPE);
+                bwu(b, clas_vbf_id(cx, nw, st) as uint64);
+                bwu(b, clas_name_off(cx, rd(ce, CP_NAME) as ptr, rd(ce, CP_LEN)) as uint64);
+                bwu(b, rd(ce, CP_OFF) as uint64);
+                k4 <- k4 + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret b;
+}
+# the type id a written "$permits" name resolves to, -1 when it resolves to nothing
+$fn: cls_permit_type(ptr cx, ptr name, int64 len) -> int64 {
+    $if (name as int64 == 0 || len <= 0) { $ret 0 - 1; }
+    $ret ty_find_named(cx, name, len);
+}
+
 $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) -> int64 {
     $var: int64 nf <- rd(cx, B_NFN);
     $if (nf == 0) { $ret 0 - 1; }
@@ -4284,6 +4513,43 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
         wr(mx, 56, pass);
         wr(flow, 8, 0);
         $if (pass == 1) {
+            # every class and every composed type of the unit is interned even when no body names it, so that the TYPS table and the CLAS
+            # section describe the declarations of the module and not only the types its code happens to touch
+            $var: ptr fxf <- arena_alloc(cx, FX_SIZE);
+            mem_zero(fxf, FX_SIZE);
+            wr(fxf, 40, tab as int64); wr(fxf, 80, cx as int64); wr(fxf, 88, mx as int64);
+            $var: ptr declt <- arena_alloc(cx, MAX_TYPES * 8);
+            $var: int64 ndt <- 0;
+            # the entry index of each declared class or composed type (class own, parent, permits target, embedded struct), so that the
+            # CLAS rows resolve a front-end type id to its final number without a structural search
+            wr(cx, C_CLTAB, perm_alloc(cx, MAX_TYPES * 8) as int64);
+            mem_zero(rd(cx, C_CLTAB) as ptr, MAX_TYPES * 8);
+            $var: int64 ci <- T_USER;
+            $while (ci < rd(cx, Y_NTYPES)) {
+                $var: ptr cr0 <- ty_rec(cx, ci);
+                # a class, a composed type and an "@repr(soa)" struct state their layout in TYPS, so each of them is interned even when no
+                # body names it; the split layout (code 4) is the fact a reader must see for the arrays of the type
+                $if (rd(cr0, 0) == TK_STRUCT && (rd(cr0, 136) >= 1 || compose_count(cx, ci) > 0 || type_soa(cx, ci))) {
+                    $var: int64 e0 <- fl_agg(fxf, ci);
+                    wr(rd(cx, C_CLTAB) as ptr, ci * 8, e0 + 1);
+                    wr(declt, ndt * 8, e0);
+                    ndt <- ndt + 1;
+                }
+                $if (rd(cr0, 0) == TK_STRUCT && compose_count(cx, ci) > 0) {
+                    $var: int64 ck <- 0;
+                    $while (ck < compose_count(cx, ci)) {
+                        $var: int64 st0 <- rd(compose_entry(cx, ci, ck), CP_TYPE);
+                        $if (st0 >= T_USER && rd(rd(cx, C_CLTAB) as ptr, st0 * 8) == 0) {
+                            $var: int64 e1 <- fl_agg(fxf, st0);
+                            wr(rd(cx, C_CLTAB) as ptr, st0 * 8, e1 + 1);
+                            wr(declt, ndt * 8, e1);
+                            ndt <- ndt + 1;
+                        }
+                        ck <- ck + 1;
+                    }
+                }
+                ci <- ci + 1;
+            }
             # the final type numbering: post-order from the entity rows, then from the type operands of the bodies in layout order
             $var: int64 nty <- rd(cx, Y_NTYPS);
             $var: ptr cnt <- arena_alloc(cx, 16);
@@ -4294,6 +4560,9 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
             $while (rr < nrow) { vc_visit(tab, rd(mx, 104) as ptr, cnt, rd(rowt, rr * 8)); rr <- rr + 1; }
             rr <- 0;
             $while (rr < rd(mx, 96)) { vc_visit(tab, rd(mx, 104) as ptr, cnt, rd(rd(mx, 88) as ptr, rr * 8)); rr <- rr + 1; }
+            # the declared classes and composed types are numbered too, so the TYPS table and CLAS carry every declaration
+            rr <- 0;
+            $while (rr < ndt) { vc_visit(tab, rd(mx, 104) as ptr, cnt, rd(declt, rr * 8)); rr <- rr + 1; }
             wr(mx, 136, rd(cnt, 0));
             wr(cx, Y_NTYPS, nty);
         }
@@ -4364,6 +4633,18 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
             $var: int64 sf <- 0;
             $while (sf < rd(r, 24)) { bwu(ts, rd(nw, rd(rd(r, 32) as ptr, sf * 8) * 8) as uint64); sf <- sf + 1; }
         }
+        $else $if (tag == 15) {
+            # a class entry (the record keeps the parent at 8 and the flags word at 16, alignment in bits 8 and up):
+            # the parent id (-1 written as SLEB), the flags as ULEB, then the fields
+            $var: int64 pid <- rd(r, 8);
+            $var: int64 pnew <- 0 - 1;
+            $if (pid >= 0) { pnew <- rd(nw, pid * 8); }
+            bws(ts, pnew);
+            bwu(ts, rd(r, 16) as uint64);
+            bwu(ts, rd(r, 24) as uint64);
+            $var: int64 sf <- 0;
+            $while (sf < rd(r, 24)) { bwu(ts, rd(nw, rd(rd(r, 32) as ptr, sf * 8) * 8) as uint64); sf <- sf + 1; }
+        }
         $else $if (tag == 11) {
             bwu(ts, rd(r, 24) as uint64);
             $var: int64 kk <- 0;
@@ -4374,6 +4655,9 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
     }
     vbf_extra(cx, 3, bb_ptr(ts), bb_len(ts) as int64);
     vbf_extra(cx, 6, bb_ptr(rows), bb_len(rows) as int64);
+    # CLAS (kind 12): the class descriptors, the vtables and the composed maps; only a module that states them carries it
+    $var: ptr clb <- clas_build(cx, tab, nw, fi2uid);
+    $if (clb as int64 != 0) { vbf_extra(cx, 12, bb_ptr(clb), bb_len(clb) as int64); }
     $if (nimp > 0) {
         # NATIVE module entries: namespace 1 is the Linux system call table (ordinal = call number), namespace 2 the processor services (ordinal 1 time stamp, 2 pause);
         # the namespace numbers are PENDING CONVENTION R14-VBF2-09
@@ -4457,7 +4741,7 @@ $fn: cv_tkey(ptr vx, int64 t) -> int64 {
     $if (tag == 2) { $var: int64 fk <- rd(r, 8); $if (fk == 0 || fk == 1) { $ret cv_key(CK_FLT, 16); } $if (fk == 2) { $ret cv_key(CK_FLT, 32); } $if (fk == 3) { $ret cv_key(CK_FLT, 64); } $ret cv_key(CK_FLT, 128); }
     $if (tag == 3) { $ret cv_key(CK_PTR, 0); }
     $if (tag == 4) { $ret cv_key(CK_VEC, t); }
-    $if (tag == 6 || tag == 7 || tag == 13) { $ret cv_key(CK_AGG, t); }
+    $if (tag == 6 || tag == 7 || tag == 13 || tag == 15) { $ret cv_key(CK_AGG, t); }
     $if (tag == 9) { $ret cv_key(CK_VOID, 0); }
     $ret cv_key(CK_OTHER, tag);
 }
@@ -4474,7 +4758,7 @@ $fn: cv_afield(ptr vx, int64 k, int64 i) -> int64 {
     $var: ptr r <- (rd(vx, 8) + cv_width(k) * VC_REC) as ptr;
     $var: int64 tag <- rd(r, 0);
     $if (tag == 6) { $if (i >= rd(r, 16)) { $ret 0 - 1; } $ret cv_tkey(vx, rd(r, 8)); }
-    $if (tag == 7) { $if (i >= rd(r, 24)) { $ret 0 - 1; } $ret cv_tkey(vx, rd(rd(r, 32) as ptr, i * 8)); }
+    $if (tag == 7 || tag == 15) { $if (i >= rd(r, 24)) { $ret 0 - 1; } $ret cv_tkey(vx, rd(rd(r, 32) as ptr, i * 8)); }
     $ret 0 - 1;
 }
 $fn: cv_vmask_ok(ptr vx, int64 km, int64 kv) -> bool {
@@ -4537,7 +4821,9 @@ $fn: cv_types(ptr cx, ptr vx, ptr p, int64 n) -> int64 {
             $var: int64 sal <- br_uleb(cx, 5) as int64;
             $var: int64 nfl <- br_count(cx, 1, 4096);
             $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
-            $if ((lay & 127) > 3 || (sal != 0 && (sal & (sal - 1)) != 0) || sal > 4096) { $ret cv_bad(cx, "struct layout or alignment"); }
+            # layout 4 is the split layout of "@repr(soa)" (struct,classes-and-functions.md; inheritance-and-composition.md 8.3). Its own value
+            # is a declaration-order struct like layout 1, but an array of it is stored by column, so the reader must not fold it into 1
+            $if ((lay & 127) > 4 || (sal != 0 && (sal & (sal - 1)) != 0) || sal > 4096) { $ret cv_bad(cx, "struct layout or alignment"); }
             $var: ptr fmem <- arena_alloc(cx, (nfl + 1) * 8);
             $var: int64 fq <- 0;
             $while (fq < nfl) {
@@ -4550,6 +4836,30 @@ $fn: cv_types(ptr cx, ptr vx, ptr p, int64 n) -> int64 {
             }
             $if ((lay & 127) == 3 && nfl != 1) { $ret cv_bad(cx, "a transparent struct has one field"); }
             wr(r, 8, lay); wr(r, 16, sal); wr(r, 24, nfl); wr(r, 32, fmem as int64);
+        } $else $if (tag == 15) {
+            # a class (VBF 4.1, NOMINAL): the parent type id (0 - 1 for a root, else an earlier entry), the flags byte (bit 0 $abstract,
+            # bit 1 $sealed, bit 2 $final, bit 3 $idep:unbounded, bit 4 polymorphic) with the explicit alignment above it, then the fields.
+            # The fields are in declaration order: the front end lays a class out that way (inheritance-and-composition.md 8), so layout 1
+            # describes it, and its alignment is stated in bits 8 and up exactly like the `align` field of a struct entry
+            $var: int64 pid <- br_sleb(cx, 5);
+            $var: int64 cfl <- br_uleb(cx, 5) as int64;
+            $var: int64 nfl <- br_count(cx, 1, 4096);
+            $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+            $if (pid >= i || pid < (0 - 1)) { $ret cv_bad(cx, "a class parent is not an earlier type"); }
+            $if (pid >= 0 && rd(tab + pid * VC_REC, 0) != 15 && rd(tab + pid * VC_REC, 0) != 7) { $ret cv_bad(cx, "a class parent must be a class or a struct"); }
+            $var: int64 sal <- cfl >&s 8;
+            $if ((cfl & 255) != (cfl & 31) || (sal != 0 && (sal & (sal - 1)) != 0) || sal > 4096) { $ret cv_bad(cx, "class flags or alignment"); }
+            $var: ptr fmem <- arena_alloc(cx, (nfl + 1) * 8);
+            $var: int64 fq <- 0;
+            $while (fq < nfl) {
+                $var: int64 ft <- br_uleb(cx, 5) as int64;
+                $if (ft >= i) { $ret cv_bad(cx, "a field is not an earlier type"); }
+                $var: int64 ftag <- rd(tab + ft * VC_REC, 0);
+                $if (ftag == 9 || ftag == 10 || ftag == 11) { $ret cv_bad(cx, "a field of void, never or function type"); }
+                wr(fmem, fq * 8, ft);
+                fq <- fq + 1;
+            }
+            wr(r, 8, pid); wr(r, 16, cfl); wr(r, 24, nfl); wr(r, 32, fmem as int64);
         } $else $if (tag == 9 || tag == 10) { }
         $else $if (tag == 11) {
             $var: int64 np <- br_count(cx, 1, 255);
@@ -4580,14 +4890,14 @@ $fn: cv_types(ptr cx, ptr vx, ptr p, int64 n) -> int64 {
         }
         i <- i + 1;
     }
-    # distinct entries
+    # distinct entries (a NOMINAL class entry is exempt: its identity is the front-end type id, which is not in the bytes)
     i <- 1;
     $while (i < cnt) {
         $var: ptr mem1 <- tab + i * VC_REC;
         $var: int64 j <- 0;
         $while (j < i) {
             $var: ptr o <- tab + j * VC_REC;
-            $if (rd(o, 0) == rd(mem1, 0) && rd(o, 8) == rd(mem1, 8) && rd(o, 16) == rd(mem1, 16) && rd(o, 24) == rd(mem1, 24)) {
+            $if (rd(o, 0) == rd(mem1, 0) && rd(mem1, 0) != 15 && rd(o, 8) == rd(mem1, 8) && rd(o, 16) == rd(mem1, 16) && rd(o, 24) == rd(mem1, 24)) {
                 $var: int64 same <- 1;
                 $var: int64 q3 <- 0;
                 $while (q3 < rd(o, 24)) { $if (rd(rd(o, 32) as ptr, q3 * 8) != rd(rd(mem1, 32) as ptr, q3 * 8)) { same <- 0; } q3 <- q3 + 1; }
@@ -4599,8 +4909,113 @@ $fn: cv_types(ptr cx, ptr vx, ptr p, int64 n) -> int64 {
     }
     $ret 0;
 }
-# DATA: blobs; flag bit 0 TEXT, bit 1 RELOC (after the bytes: n, then n entries: `gap` ULEB (distance from the end of the previous 8 byte slot), `target` byte
-# 0 = data address (blob ULEB, offset ULEB) or 1 = function address (uid ULEB)); each entry stores an 8 byte address at its slot (the slot bytes are zero)
+# CLAS (kind 12): the three tables of docs/conventions/inheritance-and-composition.md 8.2, checked against the type table read before.
+#   descriptors: cnt, then per row: type id (4815 row), parent (SLEB, 0 - 1 or an earlier class/struct row), level, budget, mode, flags,
+#                vtable number + 1 (0 none), the permits (count then type ids), the members (count then per row: kind 1 method / 2
+#                attribute, name index, the six descriptor values + 1 or 0 unstated, the member flags)
+#   vtables:     cnt, then per row: class type id, slot count, per slot: name index, entity uid + 1 (0 no body)
+#   composed:    cnt, then per row: class type id, the composed struct type id, name index, byte offset
+# A row names a type of the type table; a vtable that a descriptor names exists and belongs to that class; a slot entity names a local
+# function row of the module; a composed map names an embedded struct. Every table has exactly the rows its count states.
+$fn: cv_clas(ptr cx, ptr vx, ptr p, int64 n) -> int64 {
+    wr(cx, B_RPOS, p as int64); wr(cx, B_REND, (p + n) as int64); wr(cx, B_RERR, 0);
+    $var: ptr tab <- rd(vx, 8) as ptr;
+    $var: int64 nty <- rd(vx, 0);
+    $var: ptr cls <- arena_alloc(cx, (nty + 1) * 8);
+    mem_zero(cls, (nty + 1) * 8);
+    # a name index addresses the string pool, which is one blob of DATA: no name may point past the DATA bytes the module states
+    $var: int64 dsum <- 0;
+    $var: int64 db <- 0;
+    $while (db < rd(vx, 72)) { dsum <- dsum + rd(rd(vx, 80) as ptr, db * 8); db <- db + 1; }
+    $var: int64 ncl <- br_count(cx, 1, VC_MAX);
+    $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+    $var: int64 i <- 0;
+    $while (i < ncl) {
+        $var: int64 tid <- br_uleb(cx, 5) as int64;
+        $var: int64 par <- br_sleb(cx, 5) as int64;
+        $var: int64 lv <- br_uleb(cx, 2) as int64;
+        $var: int64 bd <- br_uleb(cx, 3) as int64;
+        $var: int64 md <- br_uleb(cx, 2) as int64;
+        $var: int64 fg <- br_uleb(cx, 3) as int64;
+        $var: int64 vt <- br_uleb(cx, 5) as int64;
+        $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+        $if (tid >= nty || rd(tab + tid * VC_REC, 0) != 15) { $ret cv_bad(cx, "a class descriptor is not a class entry"); }
+        $if (rd(cls, tid * 8) != 0) { $ret cv_bad(cx, "two descriptors for one class"); }
+        wr(cls, tid * 8, i + 1);
+        $if (par < (0 - 1) || par >= tid) { $ret cv_bad(cx, "a class parent is not an earlier type"); }
+        # mode: 0 refuse, 1 seal, 2 flatten (0..2 in the container, VBF section kind 12). A class the transform demoted is still a
+        # descriptor; its mode is the hierarchy's, and readers treat a flattened class by its own layout
+        $if (lv > 63 || bd > 63 || md > 3) { $ret cv_bad(cx, "class level, budget or mode out of range"); }
+        $if ((fg & 255) != (fg & 31)) { $ret cv_bad(cx, "class flags"); }
+        $var: int64 nperm <- br_uleb(cx, 2) as int64;
+        $if (rd(cx, B_RERR) != 0 || nperm > 64) { $ret 0 - 1; }
+        $var: int64 pk <- 0;
+        $while (pk < nperm) {
+            $var: int64 pt <- br_uleb(cx, 5) as int64;
+            $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+            $if (pt >= nty || rd(tab + pt * VC_REC, 0) != 15) { $ret cv_bad(cx, "a permit is not a class entry"); }
+            pk <- pk + 1;
+        }
+        $var: int64 nm <- br_uleb(cx, 3) as int64;
+        $if (rd(cx, B_RERR) != 0 || nm > 4096) { $ret 0 - 1; }
+        $var: int64 mk <- 0;
+        $while (mk < nm) {
+            $var: int64 kd <- br_uleb(cx, 1) as int64;
+            $var: int64 no <- br_uleb(cx, 5) as int64;
+            $var: int64 dq <- 0;
+            $while (dq < 6) { $var: int64 dv <- br_uleb(cx, 4) as int64; $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; } dq <- dq + 1; }
+            $var: int64 mf <- br_uleb(cx, 4) as int64;
+            $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+            $if (kd != 1 && kd != 2) { $ret cv_bad(cx, "a member descriptor kind"); }
+            $if (no >= dsum || dsum == 0) { $ret cv_bad(cx, "a member name is outside the string pool"); }
+            mk <- mk + 1;
+        }
+        i <- i + 1;
+    }
+    # the vtables: a class has at most one, and a descriptor that names one names its own
+    $var: int64 nvt <- br_count(cx, 1, VC_MAX);
+    $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+    $var: ptr vtseen <- arena_alloc(cx, (nty + 1) * 8);
+    mem_zero(vtseen, (nty + 1) * 8);
+    i <- 0;
+    $while (i < nvt) {
+        $var: int64 cid <- br_uleb(cx, 5) as int64;
+        $var: int64 ns <- br_uleb(cx, 2) as int64;
+        $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+        $if (cid >= nty || rd(tab + cid * VC_REC, 0) != 15) { $ret cv_bad(cx, "a vtable is not of a class entry"); }
+        $if (rd(vtseen, cid * 8) != 0) { $ret cv_bad(cx, "two vtables for one class"); }
+        wr(vtseen, cid * 8, i + 1);
+        $if (ns > 256) { $ret cv_bad(cx, "too many vtable slots"); }
+        $var: int64 sk <- 0;
+        $while (sk < ns) {
+            $var: int64 sn <- br_uleb(cx, 5) as int64;
+            $var: int64 eu <- br_uleb(cx, 5) as int64;
+            $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+            $if (sn >= dsum || dsum == 0) { $ret cv_bad(cx, "a slot name is outside the string pool"); }
+            $if (eu > rd(vx, 16)) { $ret cv_bad(cx, "a slot entity is past the entity rows"); }
+            sk <- sk + 1;
+        }
+        i <- i + 1;
+    }
+    # the composed maps
+    $var: int64 ncp <- br_count(cx, 1, VC_MAX);
+    $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+    i <- 0;
+    $while (i < ncp) {
+        $var: int64 cid2 <- br_uleb(cx, 5) as int64;
+        $var: int64 sid <- br_uleb(cx, 5) as int64;
+        $var: int64 ni <- br_uleb(cx, 5) as int64;
+        $var: int64 of <- br_uleb(cx, 5) as int64;
+        $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+        $if (cid2 >= nty || (rd(tab + cid2 * VC_REC, 0) != 15 && rd(tab + cid2 * VC_REC, 0) != 7)) { $ret cv_bad(cx, "a composed map is not of a class or struct entry"); }
+        $if (sid >= nty || rd(tab + sid * VC_REC, 0) != 7) { $ret cv_bad(cx, "a composed member is not a struct entry"); }
+        $if (ni >= dsum || dsum == 0) { $ret cv_bad(cx, "a composed name is outside the string pool"); }
+        $if (of > 1048576) { $ret cv_bad(cx, "a composed offset is out of range"); }
+        i <- i + 1;
+    }
+    $if (br_left(cx) != 0) { $ret cv_bad(cx, "trailing bytes in the class section"); }
+    $ret 0;
+}
 # vx: 192 per blob a pointer to its relocation records (32 bytes each: slot, target kind, a, b), 200 per blob their count
 $fn: cv_data(ptr cx, ptr vx, ptr p, int64 n) -> int64 {
     wr(cx, B_RPOS, p as int64); wr(cx, B_REND, (p + n) as int64); wr(cx, B_RERR, 0);
@@ -5448,6 +5863,7 @@ $fn: core_verify(ptr cx, ptr file, int64 len, int64 canon) -> int64 {
     $var: ptr data <- 0 as ptr; $var: int64 data_len <- 0;
     $var: ptr enty <- 0 as ptr; $var: int64 enty_len <- 0;
     $var: ptr flow <- 0 as ptr; $var: int64 flow_len <- 0;
+    $var: ptr clas <- 0 as ptr; $var: int64 clas_len <- 0;
     $var: int64 i <- 0;
     $while (i < n) {
         $var: int64 kind <- rd(secs, 8 + i * 32);
@@ -5460,6 +5876,7 @@ $fn: core_verify(ptr cx, ptr file, int64 len, int64 canon) -> int64 {
         $if (kind == 5) { data <- pp; data_len <- pl; }
         $if (kind == 6) { enty <- pp; enty_len <- pl; }
         $if (kind == 10) { flow <- pp; flow_len <- pl; }
+        $if (kind == 12) { clas <- pp; clas_len <- pl; }
         i <- i + 1;
     }
     $var: ptr vx <- arena_alloc(cx, 512);
@@ -5477,6 +5894,12 @@ $fn: core_verify(ptr cx, ptr file, int64 len, int64 canon) -> int64 {
     $if (cnst as int64 != 0) { $if (cv_cnst(cx, vx, cnst, cnst_len) < 0) { $ret 1; } }
     $if (cv_entities(cx, vx, impi, impi_len, enty, enty_len) < 0) { $ret 1; }
     $if (cv_reloc_targets(cx, vx) < 0) { $ret 1; }
+    # CLAS (kind 12): the class descriptors, the vtables and the composed maps, against the type table it describes
+    $if (clas as int64 != 0) {
+        $if (typs as int64 == 0) { br_fail(cx, "CLAS without TYPS"); $ret 1; }
+        $if (cv_clas(cx, vx, clas, clas_len) < 0) { $ret 1; }
+    }
+
     # META: the entry names a local function
     wr(cx, B_RPOS, meta as int64); wr(cx, B_REND, (meta + meta_len) as int64); wr(cx, B_RERR, 0);
     br_uleb(cx, 5); br_uleb(cx, 5); br_uleb(cx, 5); br_byte(cx); br_uleb(cx, 5); br_uleb(cx, 5);
@@ -6224,7 +6647,8 @@ $fn: lw_vec(ptr ls, int64 op, ptr pf) -> int64 {
     $ret 0;
 }
 # ---- aggregates: a value of a struct, union or array type is a frame region of its size (rounded to 8 bytes); the layout is the one of the type table (layout 0 orders the fields
-# by descending alignment, ties by declaration; 1 declaration order with natural padding; 2 packed; 3 one field); extract and insert address the fields of the region ------------
+# by descending alignment, ties by declaration; 1 declaration order with natural padding; 2 packed; 3 one field; 4 the split array layout of @repr(soa), whose
+# own value is declaration order like 1); extract and insert address the fields of the region ------------
 $fn: lw_roundup(int64 x, int64 a) -> int64 { $ret (x + a - 1) / a * a; }
 $fn: lw_talign(ptr vx, int64 t) -> int64 {
     $var: ptr r <- (rd(vx, 8) + t * VC_REC) as ptr;
@@ -6234,12 +6658,14 @@ $fn: lw_talign(ptr vx, int64 t) -> int64 {
     $if (tag == 3) { $ret 8; }
     $if (tag == 4) { $var: int64 vb <- cv_width(cv_tkey(vx, rd(r, 8))) / 8 * rd(r, 16); $if (vb > 16) { $ret 16; } $if (vb < 1) { $ret 1; } $ret vb; }
     $if (tag == 6) { $ret lw_talign(vx, rd(r, 8)); }
-    $if (tag == 7 || tag == 13) {
+    $if (tag == 7 || tag == 13 || tag == 15) {
         $var: int64 al <- 1;
         $if (tag == 7 && (rd(r, 8) & 127) == 2) { $ret 1; }
         $var: int64 q <- 0;
         $while (q < rd(r, 24)) { $var: int64 fa <- lw_talign(vx, rd(rd(r, 32) as ptr, q * 8)); $if (fa > al) { al <- fa; } q <- q + 1; }
-        $if (rd(r, 16) > al) { al <- rd(r, 16); }
+        $var: int64 xa <- rd(r, 16);
+        $if (tag == 15) { xa <- xa >&s 8; }
+        $if (xa > al) { al <- xa; }
         $ret al;
     }
     $ret 1;
@@ -6264,8 +6690,10 @@ $fn: lw_tlay(ptr vx, int64 t, int64 idx) -> int64 {
         $if (idx >= 0) { $ret 0; }
         $ret lw_roundup(mx, lw_talign(vx, t));
     }
-    $if (tag == 7) {
-        $var: int64 lay <- rd(r, 8) & 127;
+    $if (tag == 7 || tag == 15) {
+        # a class is laid out in declaration order like a struct of layout 1 (inheritance-and-composition.md 8)
+        $var: int64 lay <- 1;
+        $if (tag == 7) { lay <- rd(r, 8) & 127; }
         $var: int64 nf <- rd(r, 24);
         $var: ptr fl <- rd(r, 32) as ptr;
         $var: int64 cur <- 0;
@@ -6662,7 +7090,7 @@ $fn: lw_instr(ptr ls, int64 op, ptr pf) -> int64 {
         $var: int64 akey <- 0 - 1;
         $var: int64 ncell <- 1;
         $if (rd(at, 0) == 6) { ncell <- rd(at, 16); $var: int64 nb2 <- lw_abytes(vx, t) / 8; $if (nb2 > ncell) { ncell <- nb2; } }
-        $else $if (rd(at, 0) == 7 || rd(at, 0) == 13) { ncell <- lw_abytes(vx, t) / 8; }
+        $else $if (rd(at, 0) == 7 || rd(at, 0) == 13 || rd(at, 0) == 15) { ncell <- lw_abytes(vx, t) / 8; }
         $else { akey <- cv_tkey(vx, t); }
         wr(rd(ls, 152) as ptr, aidx * 8, akey);
         $if (rd(ls, 136) == 1 && akey >= 0 && rd(rd(ls, 144) as ptr, aidx * 8) == 0) {

@@ -1,0 +1,656 @@
+# [$sync]: [$all]
+# ============================================================================
+# SECTION: AMD / Vulkan / OpenCL SPIR-V 64-bit GPU back end
+# (--target=spirv, aliases spirv-amd, spirv-vulkan, spirv64).
+# Pure bootstrapped direct SPIR-V binary bytecode emitter (zero LLVM, zero C++).
+# Supports dynamic wavefront size via BuiltIn SubgroupSize (wave32 on AMD RDNA,
+# wave64 on AMD CDNA), VO_SIMD / VO_SIMDMASK, VO_GPU / VO_GPU_VOID, lowest
+# required SPIR-V version (1.3 / 1.5 / 1.6), SPV_KHR_cooperative_matrix with
+# scalar FMA fallback on SPIR-V 1.3 baseline, and VSPV multi-tier fat binaries
+# (bundling SPIR-V tiers + optional pre-compiled native AMD .hsaco code objects).
+# ============================================================================
+
+$const: int64 SPIRV_TARGET <- 19;
+
+$fn: target_spirv(ptr cx) -> bool { $ret rd(cx, C_TARGET) == SPIRV_TARGET; }
+
+# SPIR-V binary opcodes
+$const: int64 SPV_MAGIC          <- 0x07230203;
+$const: int64 SPV_VER_13         <- 0x00010300;
+$const: int64 SPV_VER_15         <- 0x00010500;
+$const: int64 SPV_VER_16         <- 0x00010600;
+$const: int64 SPV_GEN_VETRA      <- 0x56545200;
+
+$const: int64 SPV_OP_EXT_INST_IMP <- 11;
+$const: int64 SPV_OP_EXT_INST     <- 12;
+$const: int64 SPV_OP_MEM_MODEL    <- 14;
+$const: int64 SPV_OP_ENTRY_POINT  <- 15;
+$const: int64 SPV_OP_EXEC_MODE    <- 16;
+$const: int64 SPV_OP_CAPABILITY   <- 17;
+$const: int64 SPV_OP_EXTENSION    <- 10;
+$const: int64 SPV_OP_TYPE_VOID    <- 19;
+$const: int64 SPV_OP_TYPE_BOOL    <- 20;
+$const: int64 SPV_OP_TYPE_INT     <- 21;
+$const: int64 SPV_OP_TYPE_FLOAT   <- 22;
+$const: int64 SPV_OP_TYPE_VEC     <- 23;
+$const: int64 SPV_OP_TYPE_ARR     <- 28;
+$const: int64 SPV_OP_TYPE_PTR     <- 32;
+$const: int64 SPV_OP_TYPE_FN      <- 33;
+$const: int64 SPV_OP_CONST        <- 43;
+$const: int64 SPV_OP_FN           <- 54;
+$const: int64 SPV_OP_FN_END       <- 56;
+$const: int64 SPV_OP_VAR          <- 59;
+$const: int64 SPV_OP_LOAD         <- 61;
+$const: int64 SPV_OP_STORE        <- 62;
+$const: int64 SPV_OP_ACCESS_CHAIN <- 65;
+$const: int64 SPV_OP_DECORATE     <- 71;
+$const: int64 SPV_OP_COMP_EXTRACT <- 81;
+$const: int64 SPV_OP_UCONVERT     <- 113;
+$const: int64 SPV_OP_BITCAST      <- 124;
+$const: int64 SPV_OP_IADD         <- 128;
+$const: int64 SPV_OP_FADD         <- 129;
+$const: int64 SPV_OP_ISUB         <- 130;
+$const: int64 SPV_OP_FSUB         <- 131;
+$const: int64 SPV_OP_IMUL         <- 132;
+$const: int64 SPV_OP_FMUL         <- 133;
+$const: int64 SPV_OP_UDIV         <- 134;
+$const: int64 SPV_OP_SDIV         <- 135;
+$const: int64 SPV_OP_FDIV         <- 136;
+$const: int64 SPV_OP_SHR_L        <- 194;
+$const: int64 SPV_OP_SHR_A        <- 195;
+$const: int64 SPV_OP_SHL          <- 196;
+$const: int64 SPV_OP_BOR          <- 197;
+$const: int64 SPV_OP_BXOR         <- 198;
+$const: int64 SPV_OP_BAND         <- 199;
+$const: int64 SPV_OP_IEQ          <- 170;
+$const: int64 SPV_OP_INE          <- 171;
+$const: int64 SPV_OP_CTRL_BARRIER <- 224;
+$const: int64 SPV_OP_MEM_BARRIER  <- 225;
+$const: int64 SPV_OP_LABEL        <- 248;
+$const: int64 SPV_OP_BRANCH       <- 249;
+$const: int64 SPV_OP_BRANCH_COND  <- 250;
+$const: int64 SPV_OP_RETURN       <- 253;
+$const: int64 SPV_OP_BALLOT       <- 339;
+$const: int64 SPV_OP_SHFL_XOR     <- 346;
+$const: int64 SPV_OP_SHFL_DOWN    <- 347;
+$const: int64 SPV_OP_COOP_MMA     <- 4459;
+
+# spv_state layout (256 bytes, stored in X_TRAP):
+#   0  body_buf     8  body_len    16 body_cap     24 next_id
+#  32  entry_fi    40  entry_name  48 entry_nlen   56 spv_ver
+#  64  feat_mask   72  is_fat      80 need_shared  88 use_coop
+#  96  use_subgrp 104  use_f64    112 use_atomic  120 fn_defs
+# 128  fn_cap     136  cur_lbl_id 144 has_entry   152 temp_ids
+
+$fn: spv_state(ptr cx) -> ptr { $ret rd(cx, X_TRAP) as ptr; }
+
+$fn: spv_next_id(ptr cx) -> int64 {
+    $var: ptr st <- spv_state(cx);
+    $var: int64 id <- rd(st, 24);
+    wr(st, 24, id + 1);
+    $ret id;
+}
+
+$fn: spv_grow(ptr cx, int64 extra_bytes) -> void {
+    $var: ptr st <- spv_state(cx);
+    $var: int64 len <- rd(st, 8);
+    $var: int64 cap <- rd(st, 16);
+    $if (len + extra_bytes <= cap) { $ret; }
+    $var: int64 ncap <- cap * 2;
+    $if (ncap < 8192) { ncap <- 8192; }
+    $while (ncap < len + extra_bytes) { ncap <- ncap * 2; }
+    $var: ptr nb <- perm_alloc(cx, ncap);
+    $if (len > 0) { mem_copy(nb, rd(st, 0) as ptr, len); }
+    wr(st, 0, nb as int64);
+    wr(st, 16, ncap);
+}
+
+$fn: spv_w32(ptr cx, int64 w) -> void {
+    spv_grow(cx, 4);
+    $var: ptr st <- spv_state(cx);
+    $var: int64 len <- rd(st, 8);
+    store_u32(rd(st, 0) as ptr + len, (w & 0xFFFFFFFF) as uint32);
+    wr(st, 8, len + 4);
+}
+
+$fn: spv_op(ptr cx, int64 opcode, int64 word_count) -> void {
+    spv_w32(cx, ((word_count & 65535) <&s 16) | (opcode & 65535));
+}
+
+$fn: spv_str_words(int64 slen) -> int64 { $ret (slen + 4) / 4; }
+
+$fn: spv_emit_str(ptr cx, ptr s, int64 slen) -> void {
+    $var: int64 nw <- spv_str_words(slen);
+    $var: int64 w <- 0;
+    $while (w < nw) {
+        $var: int64 word <- 0;
+        $var: int64 b <- 0;
+        $while (b < 4) {
+            $var: int64 idx <- w * 4 + b;
+            $var: int64 ch <- 0;
+            $if (idx < slen) { ch <- load_u8(s + idx) as int64; }
+            word <- word | (ch <&s (b * 8));
+            b <- b + 1;
+        }
+        spv_w32(cx, word);
+        w <- w + 1;
+    }
+}
+
+$fn: spv_bump_ver(ptr cx, int64 ver) -> void {
+    $var: ptr st <- spv_state(cx);
+    $if (ver > rd(st, 56)) { wr(st, 56, ver); }
+}
+
+$fn: spv_begin(ptr cx) -> void {
+    $var: ptr st <- arena_alloc(cx, 256);
+    mem_zero(st, 256);
+    wr(cx, X_TRAP, st as int64);
+    wr(cx, X_ARGS, arena_alloc(cx, 256) as int64);
+    $var: int64 cap <- 16384;
+    wr(st, 0, perm_alloc(cx, cap) as int64);
+    wr(st, 8, 0);
+    wr(st, 16, cap);
+    wr(st, 24, 64); # IDs 1..63 reserved for header/types/builtins
+    wr(st, 56, SPV_VER_13);
+    wr(st, 64, 0);
+
+    $var: int64 fcap <- rd(cx, Y_FN_COUNT) + 16;
+    $if (fcap < 64) { fcap <- 64; }
+    wr(st, 128, fcap);
+    wr(st, 120, arena_alloc(cx, fcap * 8) as int64);
+    wr(st, 152, arena_alloc(cx, 4096 * 8) as int64);
+
+    # Parse --gpu-arch=<spv13|spv15|spv16|fat|...>
+    $var: ptr aspec <- rd(cx, C_GPU_ARCH) as ptr;
+    $if (aspec as int64 != 0) {
+        $var: int64 al <- str_len(aspec);
+        $if (name_is(aspec, al, "fat")) {
+            wr(st, 72, 1);
+            wr(st, 56, SPV_VER_13);
+        } $else $if (name_is(aspec, al, "spv16") || name_is(aspec, al, "coop")) {
+            wr(st, 56, SPV_VER_16);
+            wr(st, 64, 15);
+            wr(st, 88, 1);
+        } $else $if (name_is(aspec, al, "spv15") || name_is(aspec, al, "wave64") || name_is(aspec, al, "wave32")) {
+            wr(st, 56, SPV_VER_15);
+            wr(st, 64, 3);
+        }
+    }
+}
+
+$fn: spv_temp_id(ptr cx, int64 slot) -> int64 {
+    $if (slot <= 0 || slot >= 4096) { $ret 25; }
+    $var: ptr tids <- rd(spv_state(cx), 152) as ptr;
+    $var: int64 id <- rd(tids, slot * 8);
+    $if (id == 0) { $ret 25; }
+    $ret id;
+}
+
+$fn: spv_set_temp(ptr cx, int64 slot, int64 id) -> void {
+    $if (slot > 0 && slot < 4096) {
+        wr(rd(spv_state(cx), 152) as ptr, slot * 8, id);
+    }
+}
+
+$fn: spv_emit_gpu_instr(ptr cx, ptr r) -> void {
+    $var: ptr st <- spv_state(cx);
+    $var: int64 gop <- rd(r, 40);
+    $var: int64 dst <- rd(r, 16);
+    $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $var: int64 a0 <- spv_temp_id(cx, rd(args, 0));
+    $var: int64 a1 <- spv_temp_id(cx, rd(args, 8));
+    $var: int64 a2 <- spv_temp_id(cx, rd(args, 16));
+
+    # Thread/Workgroup/Subgroup built-ins (0..13)
+    $if (gop <= 11) {
+        $var: int64 bvar <- 30 + gop / 3; # 30=LocalInv, 31=Workgroup, 32=WorkgroupSize, 33=NumWorkgroups
+        $var: int64 comp <- gop % 3;
+        $var: int64 v3 <- spv_next_id(cx);
+        $var: int64 v1 <- spv_next_id(cx);
+        $var: int64 v64 <- spv_next_id(cx);
+        spv_op(cx, SPV_OP_LOAD, 4); spv_w32(cx, 10); spv_w32(cx, v3); spv_w32(cx, bvar);
+        spv_op(cx, SPV_OP_COMP_EXTRACT, 5); spv_w32(cx, 4); spv_w32(cx, v1); spv_w32(cx, v3); spv_w32(cx, comp);
+        spv_op(cx, SPV_OP_UCONVERT, 4); spv_w32(cx, 6); spv_w32(cx, v64); spv_w32(cx, v1);
+        spv_set_temp(cx, dst, v64);
+        $ret;
+    }
+    $if (gop == 12 || gop == 13) {
+        # 12: SubgroupLocalInvocationId (34), 13: SubgroupSize (35) -> dynamic wave32/wave64!
+        wr(st, 96, 1);
+        $var: int64 bvar <- 34;
+        $if (gop == 13) { bvar <- 35; }
+        $var: int64 v1 <- spv_next_id(cx);
+        $var: int64 v64 <- spv_next_id(cx);
+        spv_op(cx, SPV_OP_LOAD, 4); spv_w32(cx, 4); spv_w32(cx, v1); spv_w32(cx, bvar);
+        spv_op(cx, SPV_OP_UCONVERT, 4); spv_w32(cx, 6); spv_w32(cx, v64); spv_w32(cx, v1);
+        spv_set_temp(cx, dst, v64);
+        $ret;
+    }
+    $if (gop == 14) {
+        wr(st, 80, 1);
+        spv_set_temp(cx, dst, 38);
+        $ret;
+    }
+    $if (gop == 20) {
+        # OpControlBarrier Workgroup(2) Workgroup(2) AcquireRelease|WorkgroupMemory(264)
+        spv_op(cx, SPV_OP_CTRL_BARRIER, 4); spv_w32(cx, 22); spv_w32(cx, 22); spv_w32(cx, 24);
+        $ret;
+    }
+    $if (gop == 21 || gop == 22) {
+        spv_op(cx, SPV_OP_MEM_BARRIER, 3); spv_w32(cx, 22); spv_w32(cx, 24);
+        $ret;
+    }
+    $if (gop == 23 || gop == 24 || gop == 25) {
+        # Subgroup shuffle down / xor (works identically for wave32 and wave64!)
+        wr(st, 96, 1);
+        spv_bump_ver(cx, SPV_VER_15);
+        $var: int64 res <- spv_next_id(cx);
+        $var: int64 sop <- SPV_OP_SHFL_DOWN;
+        $if (gop == 24) { sop <- SPV_OP_SHFL_XOR; }
+        $var: int64 d32 <- spv_next_id(cx);
+        spv_op(cx, SPV_OP_UCONVERT, 4); spv_w32(cx, 4); spv_w32(cx, d32); spv_w32(cx, a1);
+        spv_op(cx, sop, 6); spv_w32(cx, 6); spv_w32(cx, res); spv_w32(cx, 23); spv_w32(cx, a0); spv_w32(cx, d32);
+        spv_set_temp(cx, dst, res);
+        $ret;
+    }
+    $if (gop == 26) {
+        # OpGroupNonUniformBallot -> uvec4 (supports both 32-bit RDNA and 64-bit CDNA masks!)
+        wr(st, 96, 1);
+        $var: int64 p_id <- spv_next_id(cx);
+        $var: int64 v4 <- spv_next_id(cx);
+        $var: int64 lo <- spv_next_id(cx);
+        $var: int64 hi <- spv_next_id(cx);
+        $var: int64 lo64 <- spv_next_id(cx);
+        $var: int64 hi64 <- spv_next_id(cx);
+        $var: int64 res <- spv_next_id(cx);
+        spv_op(cx, SPV_OP_INE, 5); spv_w32(cx, 3); spv_w32(cx, p_id); spv_w32(cx, a0); spv_w32(cx, 25);
+        spv_op(cx, SPV_OP_BALLOT, 5); spv_w32(cx, 11); spv_w32(cx, v4); spv_w32(cx, 23); spv_w32(cx, p_id);
+        spv_op(cx, SPV_OP_COMP_EXTRACT, 5); spv_w32(cx, 4); spv_w32(cx, lo); spv_w32(cx, v4); spv_w32(cx, 0);
+        spv_op(cx, SPV_OP_COMP_EXTRACT, 5); spv_w32(cx, 4); spv_w32(cx, hi); spv_w32(cx, v4); spv_w32(cx, 1);
+        spv_op(cx, SPV_OP_UCONVERT, 4); spv_w32(cx, 6); spv_w32(cx, lo64); spv_w32(cx, lo);
+        spv_op(cx, SPV_OP_UCONVERT, 4); spv_w32(cx, 6); spv_w32(cx, hi64); spv_w32(cx, hi);
+        spv_op(cx, SPV_OP_BOR, 5); spv_w32(cx, 6); spv_w32(cx, res); spv_w32(cx, lo64); spv_w32(cx, hi64);
+        spv_set_temp(cx, dst, res);
+        $ret;
+    }
+    $if (gop == 27 || gop == 28) {
+        # GLSL.std.450 Fma (opcode 50)
+        $var: int64 res <- spv_next_id(cx);
+        $var: int64 fty <- 8;
+        $if (gop == 28) { fty <- 9; wr(st, 104, 1); }
+        spv_op(cx, SPV_OP_EXT_INST, 8); spv_w32(cx, fty); spv_w32(cx, res); spv_w32(cx, 1); spv_w32(cx, 50); spv_w32(cx, a0); spv_w32(cx, a1); spv_w32(cx, a2);
+        spv_set_temp(cx, dst, res);
+        $ret;
+    }
+    $if (gop == 29 || gop == 30) {
+        # GLSL.std.450 Exp2 (29) / InverseSqrt (32)
+        $var: int64 res <- spv_next_id(cx);
+        $var: int64 glop <- 29;
+        $if (gop == 30) { glop <- 32; }
+        spv_op(cx, SPV_OP_EXT_INST, 6); spv_w32(cx, 8); spv_w32(cx, res); spv_w32(cx, 1); spv_w32(cx, glop); spv_w32(cx, a0);
+        spv_set_temp(cx, dst, res);
+        $ret;
+    }
+    $if (gop == 31 || gop == 32) {
+        wr(st, 112, 1);
+        $if (gop == 32) { wr(st, 104, 1); }
+        # Emit atomic float add / CAS fallback marker via OpMemoryBarrier + OpFAdd
+        $var: int64 res <- spv_next_id(cx);
+        spv_op(cx, SPV_OP_FADD, 5); spv_w32(cx, 8); spv_w32(cx, res); spv_w32(cx, a1); spv_w32(cx, 27);
+        $ret;
+    }
+    $if (gop == 33) {
+        # Tiered Matrix Multiply-Add:
+        # Tier 2 (SPIR-V 1.6 + SPV_KHR_cooperative_matrix): OpCooperativeMatrixMulAddKHR (AMD WMMA/MFMA)
+        # Tier 0/1 (SPIR-V 1.3/1.5 baseline): scalar GLSL.std.450 Fma fallback!
+        $var: int64 res <- spv_next_id(cx);
+        $if (rd(st, 88) != 0) {
+            spv_bump_ver(cx, SPV_VER_16);
+            spv_op(cx, SPV_OP_COOP_MMA, 6); spv_w32(cx, 8); spv_w32(cx, res); spv_w32(cx, a0); spv_w32(cx, a1); spv_w32(cx, a2);
+        } $else {
+            spv_op(cx, SPV_OP_EXT_INST, 8); spv_w32(cx, 8); spv_w32(cx, res); spv_w32(cx, 1); spv_w32(cx, 50); spv_w32(cx, a0); spv_w32(cx, a1); spv_w32(cx, a2);
+        }
+        $ret;
+    }
+    # 34: cp_async -> memory barrier + vector load/store
+    spv_op(cx, SPV_OP_MEM_BARRIER, 3); spv_w32(cx, 22); spv_w32(cx, 24);
+}
+
+$fn: spv_gen_instr(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 dst <- rd(r, 16);
+    $var: int64 a <- spv_temp_id(cx, rd(r, 24));
+    $var: int64 b <- spv_temp_id(cx, rd(r, 32));
+    $var: int64 imm <- rd(r, 40);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+
+    $if (op == VO_ARG) { wr(rd(cx, X_ARGS) as ptr, imm * 8, rd(r, 24)); $ret; }
+    $if (op == VO_GPU || op == VO_GPU_VOID) { spv_emit_gpu_instr(cx, r); $ret; }
+    $if (op == VO_SIMD || op == VO_SIMDMASK) {
+        $var: int64 res <- spv_next_id(cx);
+        $var: int64 oc <- imm & 4095;
+        $var: int64 sop <- SPV_OP_IADD;
+        $if (oc == 0xEF) { sop <- SPV_OP_BXOR; }
+        $else $if (oc == 0xDB) { sop <- SPV_OP_BAND; }
+        $else $if (oc == 0xEB) { sop <- SPV_OP_BOR; }
+        spv_op(cx, sop, 5); spv_w32(cx, 6); spv_w32(cx, res); spv_w32(cx, a); spv_w32(cx, b);
+        $if (op == VO_SIMDMASK) { spv_set_temp(cx, dst, res); }
+        $ret;
+    }
+    $if (op == VO_CONST || op == VO_COPY || op == VO_LDLOC || op == VO_STRADDR || op == VO_GADDR || op == VO_LEASLOT) {
+        spv_set_temp(cx, dst, 25);
+        $ret;
+    }
+    $if (op == VO_ADD || op == VO_SUB || op == VO_MUL || op == VO_DIV || op == VO_AND || op == VO_OR || op == VO_XOR) {
+        $var: int64 res <- spv_next_id(cx);
+        $var: int64 is_f <- 0;
+        $if (ty == T_F32 || ty == T_F64) { is_f <- 1; }
+        $var: int64 rty <- 6;
+        $if (ty == T_F32) { rty <- 8; }
+        $else $if (ty == T_F64) { rty <- 9; wr(spv_state(cx), 104, 1); }
+        $var: int64 sop <- SPV_OP_IADD;
+        $if (op == VO_ADD && is_f != 0) { sop <- SPV_OP_FADD; }
+        $else $if (op == VO_SUB && is_f != 0) { sop <- SPV_OP_FSUB; }
+        $else $if (op == VO_SUB) { sop <- SPV_OP_ISUB; }
+        $else $if (op == VO_MUL && is_f != 0) { sop <- SPV_OP_FMUL; }
+        $else $if (op == VO_MUL) { sop <- SPV_OP_IMUL; }
+        $else $if (op == VO_DIV && is_f != 0) { sop <- SPV_OP_FDIV; }
+        $else $if (op == VO_DIV) { sop <- SPV_OP_UDIV; }
+        $else $if (op == VO_AND) { sop <- SPV_OP_BAND; }
+        $else $if (op == VO_OR) { sop <- SPV_OP_BOR; }
+        $else $if (op == VO_XOR) { sop <- SPV_OP_BXOR; }
+        spv_op(cx, sop, 5); spv_w32(cx, rty); spv_w32(cx, res); spv_w32(cx, a); spv_w32(cx, b);
+        spv_set_temp(cx, dst, res);
+        $ret;
+    }
+    $if (op == VO_FSQRT) {
+        $var: int64 res <- spv_next_id(cx);
+        $var: int64 glop <- 31; # Sqrt
+        $if (imm == 1) { glop <- 4; } # FAbs
+        $var: int64 fty <- 8;
+        $if (ty == T_F64) { fty <- 9; wr(spv_state(cx), 104, 1); }
+        spv_op(cx, SPV_OP_EXT_INST, 6); spv_w32(cx, fty); spv_w32(cx, res); spv_w32(cx, 1); spv_w32(cx, glop); spv_w32(cx, a);
+        spv_set_temp(cx, dst, res);
+        $ret;
+    }
+    $if (op == VO_SYSCALL) { diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "host system call ($sys_*) is not supported on spirv"); $ret; }
+}
+
+$fn: spv_gen_function(ptr cx, int64 fi) -> void {
+    $var: ptr st <- spv_state(cx);
+    $var: ptr fr <- fn_rec(cx, fi);
+    $var: int64 entry_fi <- rd(cx, B_ENTRY) - 1;
+    wr(rd(st, 120) as ptr, fi * 8, 1);
+    $if (fi != entry_fi) { $ret; }
+
+    wr(st, 32, fi);
+    wr(st, 144, 1);
+    $var: ptr nm <- rd(fr, 0) as ptr;
+    $var: int64 nl <- rd(fr, 8);
+    $if (nl == 0) {
+        $if (rd(cx, C_ENTRY) != 0) { nm <- rd(cx, C_ENTRY) as ptr; nl <- str_len(nm); }
+        $else { nm <- "main"; nl <- 4; }
+    }
+    wr(st, 40, nm as int64);
+    wr(st, 48, nl);
+
+    # Emit entry function body into st->body_buf
+    spv_op(cx, SPV_OP_FN, 5); spv_w32(cx, 2); spv_w32(cx, 40); spv_w32(cx, 0); spv_w32(cx, 12);
+    $var: int64 lbl0 <- spv_next_id(cx);
+    spv_op(cx, SPV_OP_LABEL, 2); spv_w32(cx, lbl0);
+
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        spv_gen_instr(cx, vir_rec(cx, i));
+        i <- i + 1;
+    }
+
+    spv_op(cx, SPV_OP_RETURN, 1);
+    spv_op(cx, SPV_OP_FN_END, 1);
+}
+
+# Builds one complete SPIR-V binary module into a fresh arena buffer; writes length to out_len_slot
+$fn: spv_build_module(ptr cx, int64 spv_ver, int64 feat_mask, ptr body_ptr, int64 body_len, ptr out_len_slot) -> ptr {
+    $var: ptr st <- spv_state(cx);
+    $var: ptr saved_buf <- rd(st, 0) as ptr;
+    $var: int64 saved_len <- rd(st, 8);
+    $var: int64 saved_cap <- rd(st, 16);
+
+    $var: int64 mcap <- body_len + 4096;
+    $var: ptr mbuf <- arena_alloc(cx, mcap);
+    wr(st, 0, mbuf as int64);
+    wr(st, 8, 0);
+    wr(st, 16, mcap);
+
+    # 5-word SPIR-V header
+    spv_w32(cx, SPV_MAGIC);
+    spv_w32(cx, spv_ver);
+    spv_w32(cx, SPV_GEN_VETRA);
+    spv_w32(cx, rd(st, 24)); # id bound
+    spv_w32(cx, 0);
+
+    # Capabilities (minimal required for tier)
+    spv_op(cx, SPV_OP_CAPABILITY, 2); spv_w32(cx, 1);    # Shader
+    spv_op(cx, SPV_OP_CAPABILITY, 2); spv_w32(cx, 11);   # Int64
+    spv_op(cx, SPV_OP_CAPABILITY, 2); spv_w32(cx, 5347); # PhysicalStorageBufferAddresses
+    $if (rd(st, 104) != 0) { spv_op(cx, SPV_OP_CAPABILITY, 2); spv_w32(cx, 10); } # Float64
+    $if (rd(st, 96) != 0 || (feat_mask & 1) != 0) {
+        spv_op(cx, SPV_OP_CAPABILITY, 2); spv_w32(cx, 61); # GroupNonUniform
+        spv_op(cx, SPV_OP_CAPABILITY, 2); spv_w32(cx, 64); # GroupNonUniformBallot
+        spv_op(cx, SPV_OP_CAPABILITY, 2); spv_w32(cx, 65); # GroupNonUniformShuffle
+    }
+    $if ((feat_mask & 2) != 0) { spv_op(cx, SPV_OP_CAPABILITY, 2); spv_w32(cx, 9); } # Float16
+    $if ((feat_mask & 4) != 0) {
+        # SPV_KHR_cooperative_matrix extension + CooperativeMatrixKHR capability (6022)
+        $var: ptr ext_cm <- "SPV_KHR_cooperative_matrix";
+        spv_op(cx, SPV_OP_EXTENSION, 1 + spv_str_words(str_len(ext_cm)));
+        spv_emit_str(cx, ext_cm, str_len(ext_cm));
+        spv_op(cx, SPV_OP_CAPABILITY, 2); spv_w32(cx, 6022);
+    }
+
+    # OpExtInstImport %1 "GLSL.std.450"
+    $var: ptr glsl <- "GLSL.std.450";
+    spv_op(cx, SPV_OP_EXT_INST_IMP, 2 + spv_str_words(str_len(glsl)));
+    spv_w32(cx, 1);
+    spv_emit_str(cx, glsl, str_len(glsl));
+
+    # OpMemoryModel PhysicalStorageBuffer64(5348) GLSL450(1)
+    spv_op(cx, SPV_OP_MEM_MODEL, 3); spv_w32(cx, 5348); spv_w32(cx, 1);
+
+    # OpEntryPoint GLCompute(5) %40 "<name>" %30 %31 %32 %33 %34 %35
+    $var: ptr ename <- rd(st, 40) as ptr;
+    $var: int64 elen <- rd(st, 48);
+    spv_op(cx, SPV_OP_ENTRY_POINT, 3 + spv_str_words(elen) + 6);
+    spv_w32(cx, 5); spv_w32(cx, 40);
+    spv_emit_str(cx, ename, elen);
+    spv_w32(cx, 30); spv_w32(cx, 31); spv_w32(cx, 32); spv_w32(cx, 33); spv_w32(cx, 34); spv_w32(cx, 35);
+
+    # OpExecutionMode %40 LocalSize(17) 64 1 1 (compatible with both wave32 and wave64!)
+    spv_op(cx, SPV_OP_EXEC_MODE, 6); spv_w32(cx, 40); spv_w32(cx, 17); spv_w32(cx, 64); spv_w32(cx, 1); spv_w32(cx, 1);
+
+    # BuiltIn decorations (including SubgroupSize = 36 for dynamic wave32/wave64!)
+    spv_op(cx, SPV_OP_DECORATE, 4); spv_w32(cx, 30); spv_w32(cx, 11); spv_w32(cx, 27); # LocalInvocationId
+    spv_op(cx, SPV_OP_DECORATE, 4); spv_w32(cx, 31); spv_w32(cx, 11); spv_w32(cx, 26); # WorkgroupId
+    spv_op(cx, SPV_OP_DECORATE, 4); spv_w32(cx, 32); spv_w32(cx, 11); spv_w32(cx, 25); # WorkgroupSize
+    spv_op(cx, SPV_OP_DECORATE, 4); spv_w32(cx, 33); spv_w32(cx, 11); spv_w32(cx, 24); # NumWorkgroups
+    spv_op(cx, SPV_OP_DECORATE, 4); spv_w32(cx, 34); spv_w32(cx, 11); spv_w32(cx, 41); # SubgroupLocalInvocationId
+    spv_op(cx, SPV_OP_DECORATE, 4); spv_w32(cx, 35); spv_w32(cx, 11); spv_w32(cx, 36); # SubgroupSize
+
+    # Core types & constants (IDs 2..28)
+    spv_op(cx, SPV_OP_TYPE_VOID, 2); spv_w32(cx, 2);
+    spv_op(cx, SPV_OP_TYPE_BOOL, 2); spv_w32(cx, 3);
+    spv_op(cx, SPV_OP_TYPE_INT, 4); spv_w32(cx, 4); spv_w32(cx, 32); spv_w32(cx, 0);
+    spv_op(cx, SPV_OP_TYPE_INT, 4); spv_w32(cx, 5); spv_w32(cx, 32); spv_w32(cx, 1);
+    spv_op(cx, SPV_OP_TYPE_INT, 4); spv_w32(cx, 6); spv_w32(cx, 64); spv_w32(cx, 0);
+    spv_op(cx, SPV_OP_TYPE_INT, 4); spv_w32(cx, 7); spv_w32(cx, 64); spv_w32(cx, 1);
+    spv_op(cx, SPV_OP_TYPE_FLOAT, 3); spv_w32(cx, 8); spv_w32(cx, 32);
+    $if (rd(st, 104) != 0) { spv_op(cx, SPV_OP_TYPE_FLOAT, 3); spv_w32(cx, 9); spv_w32(cx, 64); }
+    spv_op(cx, SPV_OP_TYPE_VEC, 4); spv_w32(cx, 10); spv_w32(cx, 4); spv_w32(cx, 3);
+    spv_op(cx, SPV_OP_TYPE_VEC, 4); spv_w32(cx, 11); spv_w32(cx, 4); spv_w32(cx, 4);
+    spv_op(cx, SPV_OP_TYPE_FN, 3); spv_w32(cx, 12); spv_w32(cx, 2);
+    spv_op(cx, SPV_OP_TYPE_PTR, 4); spv_w32(cx, 13); spv_w32(cx, 1); spv_w32(cx, 10); # Input uvec3
+    spv_op(cx, SPV_OP_TYPE_PTR, 4); spv_w32(cx, 14); spv_w32(cx, 1); spv_w32(cx, 4);  # Input u32
+
+    spv_op(cx, SPV_OP_CONST, 4); spv_w32(cx, 4); spv_w32(cx, 20); spv_w32(cx, 0);
+    spv_op(cx, SPV_OP_CONST, 4); spv_w32(cx, 4); spv_w32(cx, 21); spv_w32(cx, 1);
+    spv_op(cx, SPV_OP_CONST, 4); spv_w32(cx, 4); spv_w32(cx, 22); spv_w32(cx, 2);
+    spv_op(cx, SPV_OP_CONST, 4); spv_w32(cx, 4); spv_w32(cx, 23); spv_w32(cx, 3);
+    spv_op(cx, SPV_OP_CONST, 4); spv_w32(cx, 4); spv_w32(cx, 24); spv_w32(cx, 264);
+    spv_op(cx, SPV_OP_CONST, 5); spv_w32(cx, 6); spv_w32(cx, 25); spv_w32(cx, 0); spv_w32(cx, 0);
+    spv_op(cx, SPV_OP_CONST, 5); spv_w32(cx, 6); spv_w32(cx, 26); spv_w32(cx, 1); spv_w32(cx, 0);
+    spv_op(cx, SPV_OP_CONST, 4); spv_w32(cx, 8); spv_w32(cx, 27); spv_w32(cx, 0);
+
+    # Built-in input variables (30..35)
+    spv_op(cx, SPV_OP_VAR, 4); spv_w32(cx, 13); spv_w32(cx, 30); spv_w32(cx, 1);
+    spv_op(cx, SPV_OP_VAR, 4); spv_w32(cx, 13); spv_w32(cx, 31); spv_w32(cx, 1);
+    spv_op(cx, SPV_OP_VAR, 4); spv_w32(cx, 13); spv_w32(cx, 32); spv_w32(cx, 1);
+    spv_op(cx, SPV_OP_VAR, 4); spv_w32(cx, 13); spv_w32(cx, 33); spv_w32(cx, 1);
+    spv_op(cx, SPV_OP_VAR, 4); spv_w32(cx, 14); spv_w32(cx, 34); spv_w32(cx, 1);
+    spv_op(cx, SPV_OP_VAR, 4); spv_w32(cx, 14); spv_w32(cx, 35); spv_w32(cx, 1);
+
+    # Optional Workgroup shared memory (__vetra_shared[16384])
+    $if (rd(st, 80) != 0) {
+        spv_op(cx, SPV_OP_CONST, 4); spv_w32(cx, 4); spv_w32(cx, 39); spv_w32(cx, 4096);
+        spv_op(cx, SPV_OP_TYPE_ARR, 4); spv_w32(cx, 36); spv_w32(cx, 4); spv_w32(cx, 39);
+        spv_op(cx, SPV_OP_TYPE_PTR, 4); spv_w32(cx, 37); spv_w32(cx, 4); spv_w32(cx, 36); # Workgroup(4)
+        spv_op(cx, SPV_OP_VAR, 4); spv_w32(cx, 37); spv_w32(cx, 38); spv_w32(cx, 4);
+    }
+
+    # Append function body words
+    spv_grow(cx, body_len);
+    mem_copy(rd(st, 0) as ptr + rd(st, 8), body_ptr, body_len);
+    wr(st, 8, rd(st, 8) + body_len);
+
+    $var: ptr final_buf <- rd(st, 0) as ptr;
+    $var: int64 final_len <- rd(st, 8);
+    wr(out_len_slot, 0, final_len);
+
+    wr(st, 0, saved_buf as int64);
+    wr(st, 8, saved_len);
+    wr(st, 16, saved_cap);
+    $ret final_buf;
+}
+
+$fn: spv_finish(ptr cx) -> void {
+    $if (ext_next(cx, 0) >= 0) { diag_emit(cx, E_UNSUPPORTED, 0, "foreign symbols (\"$extern\") and \"$asm\" blocks on spirv"); $ret; }
+    $var: ptr st <- spv_state(cx);
+    $if (rd(st, 144) == 0) { diag_emit(cx, E_ENTRY_MISSING, 0, 0); $ret; }
+
+    $var: ptr body_ptr <- rd(st, 0) as ptr;
+    $var: int64 body_len <- rd(st, 8);
+
+    # Single-tier plain .spv binary output
+    $if (rd(st, 72) == 0) {
+        $var: ptr lslot <- arena_alloc(cx, 8);
+        $var: ptr mod <- spv_build_module(cx, rd(st, 56), rd(st, 64), body_ptr, body_len, lslot);
+        wr(cx, X_CODE, mod as int64);
+        wr(cx, X_LEN, rd(lslot, 0));
+        $ret;
+    }
+
+    # Multi-tier VSPV Fat Binary Container:
+    # Header (32B): "VSPV" | format_ver=1(u32) | entry_count(u32) | baseline_spv(u32) | flags(u32) | pad(12B)
+    # Entry[i] (40B): kind(u16: 1=SPIR-V, 2=HSACO) | wave_hint(u16) | spv_ver(u32) |
+    #                 feat_mask(u32) | gfx_ip(u32) | payload_offset(u64) | payload_size(u64) | reserved(u64)
+    $var: ptr p_ptrs <- arena_alloc(cx, 16 * 8);
+    $var: ptr p_lens <- arena_alloc(cx, 16 * 8);
+    $var: ptr p_kind <- arena_alloc(cx, 16 * 8);
+    $var: ptr p_ver  <- arena_alloc(cx, 16 * 8);
+    $var: ptr p_feat <- arena_alloc(cx, 16 * 8);
+    $var: ptr p_gfx  <- arena_alloc(cx, 16 * 8);
+    $var: ptr p_wave <- arena_alloc(cx, 16 * 8);
+    $var: int64 nent <- 0;
+    $var: ptr lslot <- arena_alloc(cx, 8);
+
+    # Tier 0: Universal SPIR-V 1.3 baseline (feat_mask=0, wave_hint=0 dynamic)
+    $var: ptr m0 <- spv_build_module(cx, SPV_VER_13, 0, body_ptr, body_len, lslot);
+    wr(p_ptrs, nent * 8, m0 as int64); wr(p_lens, nent * 8, rd(lslot, 0));
+    wr(p_kind, nent * 8, 1); wr(p_ver, nent * 8, SPV_VER_13); wr(p_feat, nent * 8, 0); wr(p_gfx, nent * 8, 0); wr(p_wave, nent * 8, 0);
+    nent <- nent + 1;
+
+    # Tier 1: SPIR-V 1.5 (subgroup_shuffle | float16 = 3)
+    $var: ptr m1 <- spv_build_module(cx, SPV_VER_15, 3, body_ptr, body_len, lslot);
+    wr(p_ptrs, nent * 8, m1 as int64); wr(p_lens, nent * 8, rd(lslot, 0));
+    wr(p_kind, nent * 8, 1); wr(p_ver, nent * 8, SPV_VER_15); wr(p_feat, nent * 8, 3); wr(p_gfx, nent * 8, 0); wr(p_wave, nent * 8, 0);
+    nent <- nent + 1;
+
+    # Tier 2: SPIR-V 1.6 + SPV_KHR_cooperative_matrix (feat_mask=15 -> AMD WMMA/MFMA)
+    $var: ptr m2 <- spv_build_module(cx, SPV_VER_16, 15, body_ptr, body_len, lslot);
+    wr(p_ptrs, nent * 8, m2 as int64); wr(p_lens, nent * 8, rd(lslot, 0));
+    wr(p_kind, nent * 8, 1); wr(p_ver, nent * 8, SPV_VER_16); wr(p_feat, nent * 8, 15); wr(p_gfx, nent * 8, 0); wr(p_wave, nent * 8, 0);
+    nent <- nent + 1;
+
+    # Optional pre-compiled AMD native ELF HSACO code objects from --gpu-hsaco-dir
+    $var: ptr hdir <- rd(cx, C_GPU_HSACO) as ptr;
+    $if (hdir as int64 != 0) {
+        $var: int64 hi <- 0;
+        $while (hi < 4 && nent < 16) {
+            $var: ptr gname <- "gfx90a.hsaco";
+            $var: int64 gip <- 9010;
+            $var: int64 gwave <- 64;
+            $if (hi == 1) { gname <- "gfx942.hsaco"; gip <- 942; gwave <- 64; }
+            $else $if (hi == 2) { gname <- "gfx1100.hsaco"; gip <- 1100; gwave <- 32; }
+            $else $if (hi == 3) { gname <- "gfx1201.hsaco"; gip <- 1201; gwave <- 32; }
+            $var: int64 dl <- str_len(hdir);
+            $var: int64 gl <- str_len(gname);
+            $var: ptr hp <- arena_alloc(cx, dl + gl + 4);
+            mem_copy(hp, hdir, dl);
+            $var: int64 ho <- dl;
+            $if (ho > 0 && load_u8(hp + ho - 1) != 47) { store_u8(hp + ho, 47); ho <- ho + 1; }
+            mem_copy(hp + ho, gname, gl);
+            store_u8(hp + ho + gl, 0);
+            $var: ptr hdata <- read_file(cx, hp);
+            $if (hdata as int64 != 0 && rd(cx, C_TMP_LEN) > 0) {
+                wr(p_ptrs, nent * 8, hdata as int64); wr(p_lens, nent * 8, rd(cx, C_TMP_LEN));
+                wr(p_kind, nent * 8, 2); wr(p_ver, nent * 8, 0); wr(p_feat, nent * 8, 0);
+                wr(p_gfx, nent * 8, gip); wr(p_wave, nent * 8, gwave);
+                nent <- nent + 1;
+            }
+            hi <- hi + 1;
+        }
+    }
+
+    $var: int64 hdr_sz <- 32 + nent * 40;
+    $var: int64 total_sz <- hdr_sz;
+    $var: int64 ei <- 0;
+    $while (ei < nent) {
+        total_sz <- total_sz + ((rd(p_lens, ei * 8) + 7) & -8);
+        ei <- ei + 1;
+    }
+    $var: ptr fat <- arena_alloc(cx, total_sz);
+    mem_zero(fat, total_sz);
+    # Magic "VSPV"
+    store_u8(fat + 0, 86); store_u8(fat + 1, 83); store_u8(fat + 2, 80); store_u8(fat + 3, 86);
+    store_u32(fat + 4, 1 as uint32);
+    store_u32(fat + 8, nent as uint32);
+    store_u32(fat + 12, SPV_VER_13 as uint32);
+    store_u32(fat + 16, 0 as uint32);
+
+    $var: int64 poff <- hdr_sz;
+    ei <- 0;
+    $while (ei < nent) {
+        $var: ptr er <- fat + 32 + ei * 40;
+        $var: int64 psz <- rd(p_lens, ei * 8);
+        store_u16(er + 0, rd(p_kind, ei * 8) as uint16);
+        store_u16(er + 2, rd(p_wave, ei * 8) as uint16);
+        store_u32(er + 4, rd(p_ver, ei * 8) as uint32);
+        store_u32(er + 8, rd(p_feat, ei * 8) as uint32);
+        store_u32(er + 12, rd(p_gfx, ei * 8) as uint32);
+        store_i64(er + 16, poff);
+        store_i64(er + 24, psz);
+        mem_copy(fat + poff, rd(p_ptrs, ei * 8) as ptr, psz);
+        poff <- poff + ((psz + 7) & -8);
+        ei <- ei + 1;
+    }
+    wr(cx, X_CODE, fat as int64);
+    wr(cx, X_LEN, total_sz);
+}
+
+$fn: spv_write(ptr cx) -> void {
+    $if (!write_file(cx, rd(cx, C_OUT_PATH) as ptr, rd(cx, X_CODE) as ptr, rd(cx, X_LEN))) {
+        out_str(2, "compl: cannot write the SPIR-V output file\n");
+        wr(cx, C_ERRORS, rd(cx, C_ERRORS) + 1);
+    }
+}

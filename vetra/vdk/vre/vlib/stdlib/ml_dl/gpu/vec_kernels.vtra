@@ -1,0 +1,116 @@
+# [$sync]: [$all]
+$lang: 6;
+$import: ./gpu_mem::*;
+# ============================================================================
+# vec_kernels: GPU PTX kernels for $vec[T, N] operations
+# (docs/conventions/containers-vector,matrix,tensor-and-polynomials.md §2)
+# Covers: +, -, *, /, @* (Hadamard), *@ (dot), @@ (outer), %* (cross),
+#         +++ (prefix scan), <<&s / <<&r (shift/roll), L2 norm & normalize.
+# ============================================================================
+
+$fn: gpu_gid_1d() -> uint64 {
+    $ret __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+}
+
+$fn: vec_add_f32(ptr a, ptr b, ptr out, uint64 n) -> void {
+    $var: uint64 i <- gpu_gid_1d();
+    $if (i < n) {
+        $var: float32 va <- load_f32(a + i * 4);
+        $var: float32 vb <- load_f32(b + i * 4);
+        store_f32(out + i * 4, va + vb);
+    }
+}
+
+$fn: vec_hadamard_f32(ptr a, ptr b, ptr out, uint64 n) -> void {
+    $var: uint64 i <- gpu_gid_1d();
+    $if (i < n) {
+        store_f32(out + i * 4, load_f32(a + i * 4) * load_f32(b + i * 4));
+    }
+}
+
+$fn: vec_axpy_f32(float32 alpha, ptr x, ptr y, ptr out, uint64 n) -> void {
+    $var: uint64 i <- gpu_gid_1d();
+    $if (i < n) {
+        store_f32(out + i * 4, __gpu_fma_f32__(alpha, load_f32(x + i * 4), load_f32(y + i * 4)));
+    }
+}
+
+# Warp-reduced dot product (*@ / $dotprod): partial warp sum -> atomic add into out[0]
+$fn: vec_dot_f32(ptr a, ptr b, ptr out_scalar, uint64 n) -> void {
+    $var: uint64 i <- gpu_gid_1d();
+    $var: float32 acc <- 0.0 as float32;
+    $if (i < n) {
+        acc <- load_f32(a + i * 4) * load_f32(b + i * 4);
+    }
+    acc <- gpu_wave_reduce_sum_f32(acc);
+    $if (__gpu_lane_id__() == 0) {
+        __gpu_atomic_add_f32__(out_scalar, acc);
+    }
+}
+
+# Outer / dyadic product (@@ / $tprod): out[r, c] = u[r] * v[c]
+$fn: vec_outer_f32(ptr u, ptr v, ptr out, uint64 rows, uint64 cols) -> void {
+    $var: uint64 r <- __gpu_bid_y__() * __gpu_bdim_y__() + __gpu_tid_y__();
+    $var: uint64 c <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
+    $if (r < rows && c < cols) {
+        store_f32(out + (r * cols + c) * 4, load_f32(u + r * 4) * load_f32(v + c * 4));
+    }
+}
+
+# Batched 3D cross product (%* / $cross)
+$fn: vec_cross3_f32(ptr u, ptr v, ptr out, uint64 batch) -> void {
+    $var: uint64 i <- gpu_gid_1d();
+    $if (i < batch) {
+        $var: uint64 off <- i * 12;
+        $var: float32 ux <- load_f32(u + off);
+        $var: float32 uy <- load_f32(u + off + 4);
+        $var: float32 uz <- load_f32(u + off + 8);
+        $var: float32 vx <- load_f32(v + off);
+        $var: float32 vy <- load_f32(v + off + 4);
+        $var: float32 vz <- load_f32(v + off + 8);
+        store_f32(out + off,     __gpu_fma_f32__(uy, vz, (0.0 as float32) - uz * vy));
+        store_f32(out + off + 4, __gpu_fma_f32__(uz, vx, (0.0 as float32) - ux * vz));
+        store_f32(out + off + 8, __gpu_fma_f32__(ux, vy, (0.0 as float32) - uy * vx));
+    }
+}
+
+# Block inclusive prefix sum (+++) in shared memory
+$fn: vec_prefix_scan_f32(ptr inp, ptr out, uint64 n) -> void {
+    $var: uint64 tid <- __gpu_tid_x__();
+    $var: uint64 gid <- gpu_gid_1d();
+    $var: ptr sh <- __gpu_shared_ptr__();
+    $var: float32 val <- 0.0 as float32;
+    $if (gid < n) { val <- load_f32(inp + gid * 4); }
+    store_f32(sh + tid * 4, val);
+    __gpu_barrier__();
+    $var: uint64 stride <- 1;
+    $while (stride < __gpu_bdim_x__()) {
+        $var: float32 addv <- 0.0 as float32;
+        $if (tid >= stride) { addv <- load_f32(sh + (tid - stride) * 4); }
+        __gpu_barrier__();
+        $if (tid >= stride) { store_f32(sh + tid * 4, load_f32(sh + tid * 4) + addv); }
+        __gpu_barrier__();
+        stride <- stride * 2;
+    }
+    $if (gid < n) { store_f32(out + gid * 4, load_f32(sh + tid * 4)); }
+}
+
+# Roll (<<&r) / Shift (<<&s)
+$fn: vec_roll_f32(ptr inp, ptr out, uint64 n, uint64 shift) -> void {
+    $var: uint64 i <- gpu_gid_1d();
+    $if (i < n && n > 0) {
+        $var: uint64 dst <- (i + shift) % n;
+        store_f32(out + dst * 4, load_f32(inp + i * 4));
+    }
+}
+
+# L2 normalize using fast inverse square root (rsqrt.approx.f32)
+$fn: vec_normalize_f32(ptr inp, ptr out, ptr norm_sq_ptr, uint64 n, float32 eps) -> void {
+    $var: uint64 i <- gpu_gid_1d();
+    $if (i < n) {
+        $var: float32 inv_n <- __gpu_rsqrt_f32__(load_f32(norm_sq_ptr) + eps);
+        store_f32(out + i * 4, load_f32(inp + i * 4) * inv_n);
+    }
+}
+
+$export: $all;

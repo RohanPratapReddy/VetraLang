@@ -1,0 +1,170 @@
+# [$sync]: [$all]
+$lang: 6;
+# ============================================================================
+# dispatch: High-level Vetra GPU Runtime Dispatch over CUDA Driver API + VPTX
+# Queries compute capability via cuDeviceGetAttribute, selects the highest
+# matching PTX/CUBIN tier from VPTX (falling back to sm_50 baseline), JITs via
+# cuModuleLoadDataEx, and launches kernels via cuLaunchKernel.
+# ============================================================================
+
+$import: ./vptx_fatbin::*;
+$import: ./cuda_driver::*;
+
+$const: int64 GPU_OK                 <- 0;
+$const: int64 GPU_ERR_NO_DRIVER      <- 1;
+$const: int64 GPU_ERR_NO_DEVICE      <- 2;
+$const: int64 GPU_ERR_CTX_CREATE     <- 3;
+$const: int64 GPU_ERR_NO_TIER        <- 4;
+$const: int64 GPU_ERR_JIT_FAILED     <- 5;
+$const: int64 GPU_ERR_FUNC_NOT_FOUND <- 6;
+$const: int64 GPU_ERR_LAUNCH_FAILED  <- 7;
+$const: int64 GPU_ERR_MEM            <- 8;
+
+$struct: GpuContext {
+    CudaDriverTable drv;
+    int64  device_ordinal;
+    int64  cu_device;
+    ptr    cu_context;
+    ptr    cu_stream;
+    uint64 cc_major;
+    uint64 cc_minor;
+    uint64 sm_count;
+    bool   ready;
+}
+
+$struct: GpuModule {
+    ptr           cu_module;
+    VptxSelection active_tier;
+    bool          loaded;
+}
+
+$struct: GpuLaunchDims {
+    uint32 grid_x;
+    uint32 grid_y;
+    uint32 grid_z;
+    uint32 block_x;
+    uint32 block_y;
+    uint32 block_z;
+    uint32 shared_bytes;
+}
+
+# Initializes CUDA Driver API for device_ordinal; returns GPU_ERR_NO_DRIVER on CPU-only hosts.
+$fn: gpu_init(ctx: &mut GpuContext, device_ordinal: int64) -> int64 {
+    ctx.ready <- false;
+    ctx.device_ordinal <- device_ordinal;
+    ctx.cu_device <- 0;
+    ctx.cu_context <- 0 as ptr;
+    ctx.cu_stream <- 0 as ptr;
+    ctx.cc_major <- 0;
+    ctx.cc_minor <- 0;
+    ctx.sm_count <- 0;
+    $if (!cuda_driver_load(&mut ctx.drv)) { $ret GPU_ERR_NO_DRIVER; }
+
+    $var: fn(int64) -> int64 f_init <- ctx.drv.fn_cuInit as fn(int64) -> int64;
+    $if (f_init(0) != CUDA_SUCCESS) { cuda_driver_unload(&mut ctx.drv); $ret GPU_ERR_NO_DRIVER; }
+
+    $var: fn(ptr, int64) -> int64 f_dev <- ctx.drv.fn_cuDeviceGet as fn(ptr, int64) -> int64;
+    $var: int64 dev <- 0;
+    $if (f_dev(&dev as ptr, device_ordinal) != CUDA_SUCCESS) {
+        cuda_driver_unload(&mut ctx.drv);
+        $ret GPU_ERR_NO_DEVICE;
+    }
+    ctx.cu_device <- dev;
+
+    $var: fn(ptr, int64, int64) -> int64 f_attr <- ctx.drv.fn_cuDeviceGetAttribute as fn(ptr, int64, int64) -> int64;
+    $var: int64 maj <- 0;
+    $var: int64 minr <- 0;
+    $var: int64 smc <- 0;
+    f_attr(&maj as ptr, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, dev);
+    f_attr(&minr as ptr, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, dev);
+    f_attr(&smc as ptr, CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT, dev);
+    ctx.cc_major <- (maj & 0xFFFFFFFF) as uint64;
+    ctx.cc_minor <- (minr & 0xFFFFFFFF) as uint64;
+    ctx.sm_count <- (smc & 0xFFFFFFFF) as uint64;
+
+    $var: fn(ptr, int64, int64) -> int64 f_ctx <- ctx.drv.fn_cuCtxCreate_v2 as fn(ptr, int64, int64) -> int64;
+    $var: ptr cctx <- 0 as ptr;
+    $if (f_ctx(&cctx as ptr, 0, dev) != CUDA_SUCCESS) {
+        cuda_driver_unload(&mut ctx.drv);
+        $ret GPU_ERR_CTX_CREATE;
+    }
+    ctx.cu_context <- cctx;
+
+    $if (ctx.drv.fn_cuStreamCreate as int64 != 0) {
+        $var: fn(ptr, int64) -> int64 f_st <- ctx.drv.fn_cuStreamCreate as fn(ptr, int64) -> int64;
+        $var: ptr cst <- 0 as ptr;
+        $if (f_st(&cst as ptr, 1) == CUDA_SUCCESS) { ctx.cu_stream <- cst; }
+    }
+    ctx.ready <- true;
+    $ret GPU_OK;
+}
+
+# Selects the highest-matching VPTX tier (or raw PTX) for ctx's GPU and JIT-loads it via cuModuleLoadDataEx.
+$fn: gpu_load_module(ctx: &GpuContext, image_ptr: ptr, image_len: uint64, out_mod: &mut GpuModule) -> int64 {
+    out_mod.loaded <- false;
+    out_mod.cu_module <- 0 as ptr;
+    $if (!ctx.ready) { $ret GPU_ERR_NO_DRIVER; }
+
+    $var: VptxSelection sel <- vptx_select_tier(image_ptr, image_len, ctx.cc_major, ctx.cc_minor);
+    $if (!sel.found) { $ret GPU_ERR_NO_TIER; }
+    out_mod.active_tier <- sel;
+
+    $var: ptr payload <- image_ptr + sel.payload_offset;
+    $var: fn(ptr, ptr, int64, ptr, ptr) -> int64 f_load <- ctx.drv.fn_cuModuleLoadDataEx as fn(ptr, ptr, int64, ptr, ptr) -> int64;
+    $var: ptr cmod <- 0 as ptr;
+    $if (f_load(&cmod as ptr, payload, 0, 0 as ptr, 0 as ptr) != CUDA_SUCCESS) {
+        $ret GPU_ERR_JIT_FAILED;
+    }
+    out_mod.cu_module <- cmod;
+    out_mod.loaded <- true;
+    $ret GPU_OK;
+}
+
+$fn: gpu_get_kernel(ctx: &GpuContext, m: &GpuModule, name_cstr: ptr, out_fn: &mut ptr) -> int64 {
+    $if (!ctx.ready || !m.loaded) { $ret GPU_ERR_NO_DRIVER; }
+    $var: fn(ptr, ptr, ptr) -> int64 f_get <- ctx.drv.fn_cuModuleGetFunction as fn(ptr, ptr, ptr) -> int64;
+    $var: ptr kfn <- 0 as ptr;
+    $if (f_get(&kfn as ptr, m.cu_module, name_cstr) != CUDA_SUCCESS) { $ret GPU_ERR_FUNC_NOT_FOUND; }
+    *out_fn <- kfn;
+    $ret GPU_OK;
+}
+
+$fn: gpu_launch(ctx: &GpuContext, kfn: ptr, dims: &GpuLaunchDims, kernel_params: ptr) -> int64 {
+    $if (!ctx.ready || kfn as int64 == 0) { $ret GPU_ERR_NO_DRIVER; }
+    $var: fn(ptr, uint32, uint32, uint32, uint32, uint32, uint32, uint32, ptr, ptr, ptr) -> int64 f_run <-
+        ctx.drv.fn_cuLaunchKernel as fn(ptr, uint32, uint32, uint32, uint32, uint32, uint32, uint32, ptr, ptr, ptr) -> int64;
+    $if (f_run(kfn, dims.grid_x, dims.grid_y, dims.grid_z, dims.block_x, dims.block_y, dims.block_z,
+               dims.shared_bytes, ctx.cu_stream, kernel_params, 0 as ptr) != CUDA_SUCCESS) {
+        $ret GPU_ERR_LAUNCH_FAILED;
+    }
+    $ret GPU_OK;
+}
+
+$fn: gpu_sync(ctx: &GpuContext) -> int64 {
+    $if (!ctx.ready) { $ret GPU_ERR_NO_DRIVER; }
+    $if (ctx.cu_stream as int64 != 0 && ctx.drv.fn_cuStreamSynchronize as int64 != 0) {
+        $var: fn(ptr) -> int64 f_ss <- ctx.drv.fn_cuStreamSynchronize as fn(ptr) -> int64;
+        $if (f_ss(ctx.cu_stream) != CUDA_SUCCESS) { $ret GPU_ERR_LAUNCH_FAILED; }
+        $ret GPU_OK;
+    }
+    $var: fn() -> int64 f_cs <- ctx.drv.fn_cuCtxSynchronize as fn() -> int64;
+    $if (f_cs() != CUDA_SUCCESS) { $ret GPU_ERR_LAUNCH_FAILED; }
+    $ret GPU_OK;
+}
+
+$fn: gpu_shutdown(ctx: &mut GpuContext) -> void {
+    $if (ctx.ready) {
+        $if (ctx.cu_stream as int64 != 0 && ctx.drv.fn_cuStreamDestroy_v2 as int64 != 0) {
+            $var: fn(ptr) -> int64 f_sd <- ctx.drv.fn_cuStreamDestroy_v2 as fn(ptr) -> int64;
+            f_sd(ctx.cu_stream);
+        }
+        $if (ctx.cu_context as int64 != 0 && ctx.drv.fn_cuCtxDestroy_v2 as int64 != 0) {
+            $var: fn(ptr) -> int64 f_cd <- ctx.drv.fn_cuCtxDestroy_v2 as fn(ptr) -> int64;
+            f_cd(ctx.cu_context);
+        }
+        cuda_driver_unload(&mut ctx.drv);
+        ctx.ready <- false;
+    }
+}
+
+$export: $all;

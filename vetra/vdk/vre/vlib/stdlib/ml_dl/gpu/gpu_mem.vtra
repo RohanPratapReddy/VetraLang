@@ -1,0 +1,39 @@
+# [$sync]: [$all]
+$lang: 6;
+# ============================================================================
+# gpu_mem: Typed float32 / float64 device memory load/store helpers for PTX kernels.
+# ============================================================================
+
+$fn: load_f32(ptr p) -> float32 {
+    $var: float32 v <- 0.0 as float32;
+    $unsafe { store_u32(&v as ptr, load_u32(p)); }
+    $ret v;
+}
+
+$fn: store_f32(ptr p, float32 v) -> void {
+    $var: float32 tmp <- v;
+    $unsafe { store_u32(p, load_u32(&tmp as ptr)); }
+}
+
+$fn: load_f64(ptr p) -> float64 {
+    $var: float64 v <- 0.0;
+    $unsafe { store_i64(&v as ptr, load_i64(p)); }
+    $ret v;
+}
+
+$fn: store_f64(ptr p, float64 v) -> void {
+    $var: float64 tmp <- v;
+    $unsafe { store_i64(p, load_i64(&tmp as ptr)); }
+}
+
+# Dynamic wavefront/warp reduction (never hardcodes 32: works on NVIDIA warp32, AMD RDNA wave32, and AMD CDNA wave64!)
+$fn: gpu_wave_reduce_sum_f32(float32 val) -> float32 {
+    $var: uint64 off <- __gpu_warp_size__() / 2;
+    $while (off > 0) {
+        val <- val + __gpu_shfl_down_f32__(val, off);
+        off <- off / 2;
+    }
+    $ret val;
+}
+
+$export: $all;
