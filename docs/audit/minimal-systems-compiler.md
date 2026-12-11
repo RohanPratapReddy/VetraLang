@@ -1465,3 +1465,23 @@ What remains:
 | :--- | :--- |
 | checking ARC encodings and routines against an independent assembler, simulator, or board | none on this host |
 | `--gc-sections`, `-g` | not built |
+
+## Pass of 2026-12-10: the five wrong accepts
+
+Four programs that `mvc` accepted are now refused, each with a diagnostic that names the rule. `mvc` rebuilds itself byte for byte, the gap
+check of the handoff passes 5/5, and the `-S` output of every run test that builds is unchanged.
+
+| Refused | Where | Diagnostic |
+| :--- | :--- | :--- |
+| a name of the form `__x__` as a field, a function, a variable, a parameter or a variant | `front/syntax.vtra` `expect_name`, the funnel for every declared name (`reserved_name`) | `reserved_name` |
+| `&` and `&mut` of a field of a `@repr(packed)` structure that stands where the field's own alignment does not hold | `middle/expression.vtra` `field_of` marks the field value, `unary` refuses it | `misaligned_field` |
+| two variants of one enum with one discriminant (the spec's aliases need `@allow_alias`, which `mvc` does not have) | `front/types.vtra` `resolve_enum` | `duplicate_discriminant` |
+| `integer as Enum`: an enum value names a variant, so a cast cannot invent one; enum to integer stays | `middle/expression.vtra` `cast` | `invalid_cast` |
+
+The packed check is at the address, not at the layout: a program may read and write such a field by value, and `@repr(packed)` structures of
+the core and user library (`interrupts.vtra`, `ready.vtra`) keep working. A packed field whose offset *does* satisfy its alignment is still
+reachable by reference.
+
+`run/trap_forged.vtra` forged an out-of-range enum with `(argc + 6) as Side`, which the enum cast rule now refuses. It forges the value
+through `$unsafe` raw memory instead (`store_u8` through `&s` cast to `ptr`), so it still builds cleanly and still traps with status 101 on the
+exhaustive `$match`.

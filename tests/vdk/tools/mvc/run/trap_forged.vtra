@@ -2,6 +2,8 @@
 $lang: 6;
 # status: 101
 # stderr: unreachable code
+# a value no variant of the enum names reaches an exhaustive $match, which traps. The value is forged through raw memory: the program builds
+# it by storing a byte past the last variant into a local of the enum's type, so the build stays clean and the trap is the run's answer
 $enum: Side { Left, Right }
 $fn: pick(Side s) -> int64 {
     $match s {
@@ -9,4 +11,9 @@ $fn: pick(Side s) -> int64 {
         Side::Right => { $ret 2; }
     }
 }
-$fn: main(int64 argc, ptr argv) -> int64 { $ret pick((argc + 6) as Side); }
+$fn: forge(int64 value) -> Side {
+    $var: Side s <- Side::Left;
+    $unsafe { store_u8((&s) as ptr, value as uint8); }
+    $ret s;
+}
+$fn: main(int64 argc, ptr argv) -> int64 { $ret pick(forge(argc + 6)); }

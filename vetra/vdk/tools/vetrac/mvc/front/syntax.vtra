@@ -215,9 +215,17 @@ $fn: accept_word(ptr cx, ptr ps, ptr word) -> bool {
     advance(ps);
     $ret true;
 }
+# names of the form "__x__" belong to the compiler and the engines; a program declares none of them
+$fn: reserved_name(ptr cx, int64 sym) -> bool {
+    $var: ptr s <- sym_text(cx, sym);
+    $var: int64 n <- str_len(s);
+    $if (n < 5) { $ret false; }
+    $ret byte_at(s, 0) == 95 && byte_at(s, 1) == 95 && byte_at(s, n - 2) == 95 && byte_at(s, n - 1) == 95;
+}
 $fn: expect_name(ptr cx, ptr ps) -> int64 {
     $if (tok_kind(ps) != T_IDENT) { fail(cx, tok(ps), "expected_name", "a name is expected here"); }
     $var: int64 s <- tok_val(ps);
+    $if (reserved_name(cx, s)) { fail_name(cx, tok(ps), "reserved_name", "names of the form __x__ are reserved for the compiler and the engines", s); }
     advance(ps);
     $ret s;
 }

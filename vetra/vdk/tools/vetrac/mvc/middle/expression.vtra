@@ -8,7 +8,9 @@ $const: int64 VL_TYPE <- 8;
 $const: int64 VL_V <- 16;
 $const: int64 VL_BIG <- 24;
 $const: int64 VL_UNION <- 32;
-$const: int64 VL_BYTES <- 40;
+# set on a field of a packed structure whose offset its own alignment does not divide, and on every place derived from one
+$const: int64 VL_MISALIGNED <- 40;
+$const: int64 VL_BYTES <- 48;
 $const: int64 V_CONST <- 1;
 $const: int64 V_TEMP <- 2;
 $const: int64 V_ADDRESS <- 3;
@@ -193,7 +195,8 @@ $fn: cast(ptr cx, ptr at, ptr v, ptr want) -> ptr {
     $if (floating_kind(t) || floating_kind(want)) { $ret float_cast(cx, at, v, want); }
     $if (to == K_INT) { ok <- from == K_INT || from == K_BOOL || from == K_ENUM || from == K_PTR || from == K_FN || from == K_LITERAL; }
     $if (to == K_PTR || to == K_FN) { ok <- from == K_INT || from == K_PTR || from == K_FN || from == K_LITERAL; }
-    $if (to == K_ENUM) { ok <- from == K_INT || from == K_LITERAL || ty_equal(t, want); }
+    # an enum value names a variant: an arbitrary integer does not become one by a cast (write a variant, or match the integer)
+    $if (to == K_ENUM) { ok <- ty_equal(t, want); }
     $if (to == K_BOOL) { ok <- from == K_BOOL; }
     $if (!ok) { fail_types(cx, at, "invalid_cast", "this conversion is not possible", t, want); }
     $if (mode_of(v) == V_CONST) { $ret constant(cx, want, normalise(want, rd(v, VL_V)), 0); }
@@ -480,6 +483,7 @@ $fn: unary(ptr cx, ptr n, ptr want) -> ptr {
         $var: ptr v <- lower(cx, rdp(n, N_A), 0 as ptr);
         $if (mode_of(v) != V_ADDRESS) { fail(cx, at, "not_addressable", "& needs a variable, a field or an element"); }
         $if (ty_kind(type_of(v)) == K_VIEW) { fail(cx, at, "not_addressable", "a slice is already a borrowed view: hand it on by its name (the address of an element is &s[i])"); }
+        $if (rd(v, VL_MISALIGNED) != 0) { fail(cx, at, "misaligned_field", "this field of a packed structure stands at an address its own alignment does not hold: read it by value, and take the address of a copy, or drop @repr(packed) from the structure"); }
         $ret temporary(cx, ty_pointer_to(cx, type_of(v)), rd(v, VL_V));
     }
     $var: ptr v <- lower(cx, rdp(n, N_A), want);
@@ -590,6 +594,13 @@ $fn: field_of(ptr cx, ptr n, ptr v) -> ptr {
     $if (ty_kind(t) == K_UNION) { through <- 1; }
     $var: ptr r <- value(cx, V_ADDRESS, rdp(fd, FD_TYPE), add_offset(cx, at, base, rd(fd, FD_OFFSET)));
     wr(r, VL_UNION, through);
+    # a packed structure puts a field where the field's own alignment need not hold: a reference or a pointer to such a field is refused,
+    # because the target might drop the low bits of the address or fault on it, while reading and writing the field by value stays correct.
+    # A field of a field that already stands misaligned stands misaligned too, whatever its own offset says
+    $var: int64 off <- rd(fd, FD_OFFSET);
+    $var: int64 a <- ty_align(rdp(fd, FD_TYPE));
+    $if (a > 1 && (off % a) != 0) { wr(r, VL_MISALIGNED, 1); }
+    $if (rd(v, VL_MISALIGNED) != 0) { wr(r, VL_MISALIGNED, 1); }
     $ret r;
 }
 $fn: array_pointer(ptr t) -> bool { $ret ty_kind(t) == K_PTR && rd(t, TY_ELEM) != 0 && ty_kind(ty_elem(t)) == K_ARRAY; }
@@ -662,6 +673,7 @@ $fn: lower_index(ptr cx, ptr n) -> ptr {
         }
         $var: ptr r <- value(cx, V_ADDRESS, e, d);
         wr(r, VL_UNION, rd(v, VL_UNION));
+        $if (rd(v, VL_MISALIGNED) != 0) { wr(r, VL_MISALIGNED, 1); }
         $ret r;
     }
     $if (ty_kind(t) == K_PTR && rd(t, TY_ELEM) != 0) {

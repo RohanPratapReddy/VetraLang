@@ -2966,3 +2966,24 @@ $sync $fn: go() -> void { }
 @align(4096) $struct: Wide { Arr[uint8:30000] bytes; }
 $var: Wide w;
 $sync $fn: go() -> void { }
+=== reserved_field | reserved_name |
+# [$sync]: [$all]
+$struct: P { int32 __x__; }
+=== reserved_function | reserved_name |
+# [$sync]: [$all]
+$fn: __x__() -> void { $ret; }
+=== reserved_variable | reserved_name |
+# [$sync]: [$all]
+$fn: go() -> void { $var: int64 __x__ <- 1; }
+=== packed_ref | misaligned_field |
+# [$sync]: [$all]
+@repr(packed)
+$struct: W { uint8 kind; uint32 value; }
+$fn: main() -> int32 { $var: W w; $var: &uint32 r <- &w.value; $ret 42; }
+=== enum_duplicate | duplicate_discriminant |
+# [$sync]: [$all]
+$enum: E { A <- 1; B <- 1; }
+=== enum_cast | invalid_cast |
+# [$sync]: [$all]
+$enum: E { M1 <- 0; M2 <- 1; }
+$fn: main() -> int32 { $var: E e <- 7 as E; $ret 42; }

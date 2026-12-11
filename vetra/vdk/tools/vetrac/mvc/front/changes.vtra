@@ -54,6 +54,7 @@ $fn: quoted_name(ptr cx, ptr ps) -> int64 {
     $if (tok_kind(ps) != T_STR) { fail(cx, tok(ps), "expected_name", "the name is written in quotes"); }
     $if (!plain_name(tok_val(ps) as ptr, rd(tok(ps), TK_FLAGS))) { fail(cx, tok(ps), "bad_name", "a name holds letters, digits and _ and does not start with a digit"); }
     $var: int64 s <- sym_intern(cx, tok_val(ps) as ptr, rd(tok(ps), TK_FLAGS));
+    $if (reserved_name(cx, s)) { fail(cx, tok(ps), "reserved_name", "names of the form __x__ are reserved for the compiler and the engines"); }
     advance(ps);
     $ret s;
 }

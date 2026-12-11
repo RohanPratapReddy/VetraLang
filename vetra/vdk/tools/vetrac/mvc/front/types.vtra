@@ -20,7 +20,9 @@ $const: int64 TY_DECL <- 88;
 $const: int64 TY_POINTER <- 96;
 # a map from a field name to the field record, or from a variant name to its place in TY_FIELDS
 $const: int64 TY_INDEX <- 104;
-$const: int64 TY_BYTES <- 112;
+# 1 for a packed structure: its fields stand where their own alignment need not hold
+$const: int64 TY_LAYOUT <- 112;
+$const: int64 TY_BYTES <- 120;
 
 $const: int64 K_VOID <- 1;
 $const: int64 K_INT <- 2;
@@ -486,6 +488,8 @@ $fn: layout(ptr cx, ptr at, ptr t) -> void {
     $if (forced > align) { align <- forced; }
     wrp(t, TY_FIELDS, fields);
     wrp(t, TY_INDEX, names);
+    # a packed structure stands where its fields break the alignment they would have of their own
+    $if (packed) { wr(t, TY_LAYOUT, 1); }
     $if (packed && rd(cx, X_TARGET) == TARGET_XTENSA && size % align != 0) { refuse_packed(cx, at); }
     $if (round_up(size, align) > type_size_limit(cx)) { fail(cx, at, "bad_field", "the type is too large"); }
     wr(t, TY_ALIGN, align);
@@ -516,6 +520,7 @@ $fn: resolve_enum(ptr cx, ptr g) -> void {
     }
     $var: ptr variants <- list_new(cx);
     $var: ptr names <- map_new(cx);
+    $var: ptr values <- map_new(cx);
     $var: int64 next <- 0;
     $var: int64 largest <- 0;
     $var: bool negative <- false;
@@ -526,6 +531,9 @@ $fn: resolve_enum(ptr cx, ptr g) -> void {
         $else $if (used_up) { fail(cx, rdp(v, N_TOK), "constant_out_of_range", "no value follows the largest one: write the value of this variant"); }
         used_up <- next == 9223372036854775807;
         $if (map_find(names, rd(v, N_A)) as int64 != 0) { fail_name(cx, rdp(v, N_TOK), "duplicate_definition", "this variant is already defined", rd(v, N_A)); }
+        # two members with one discriminant are an alias set, which mvc does not have: the first one matched would shadow the other
+        $if (map_find(values, next) as int64 != 0) { fail(cx, rdp(v, N_TOK), "duplicate_discriminant", "another variant already has this value: give this one a value of its own"); }
+        map_put(cx, values, next, 1);
         map_put(cx, names, rd(v, N_A), list_len(variants));
         $if (next < 0) { negative <- true; }
         $if (next > largest) { largest <- next; }
