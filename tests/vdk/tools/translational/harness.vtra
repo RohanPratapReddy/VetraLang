@@ -1,0 +1,356 @@
+$lang: 6;
+# harness.vtra : helper of the translation tests. The lowering program is $VETRA_ROOT/bin/vtra_lower and the compiler that verifies and builds
+# its modules is $VETRA_ROOT/bin/compl; the samples, the recorded output of the foreign providers and the recorded behaviour of the native
+# builds are in the folder "fixtures" beside the tests. Every program runs in the scratch folder of the test, its streams in "last.out" and
+# "last.err".
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+
+# the secret of the throwaway key to which sealed containers are addressed
+$const: str RECOVERY_SECRET <- "1111111111111111111111111111111111111111111111111111111111111111";
+
+$static: int64 checks_passed <- 0;
+$static: int64 checks_failed <- 0;
+
+$fn: good() -> void {
+    checks_passed <- checks_passed + 1;
+}
+$fn: bad(name: str, why: str) -> void {
+    checks_failed <- checks_failed + 1;
+    h_out("FAIL " + name + ": " + why + "\n");
+}
+# the exit status of a test: 0 when something was checked and nothing failed
+$fn: finish() -> int64 {
+    h_out("passed " + str_from_i64(checks_passed) + ", failed " + str_from_i64(checks_failed) + "\n");
+    $if (checks_failed != 0 || checks_passed == 0) {
+        $ret 1;
+    }
+    $ret 0;
+}
+
+$fn: lowering() -> str {
+    $var: str root <- environment_value("VETRA_ROOT");
+    assert(root.length > 0);
+    $var: str program_path <- root + "/bin/vtra_lower";
+    assert(present(program_path));
+    $ret program_path;
+}
+$fn: fixture(name: str) -> str {
+    $var: str folder <- environment_value("VETRA_TEST_DIR");
+    assert(folder.length > 0);
+    $ret folder + "/fixtures/" + name;
+}
+
+# runs a program by its path with the environment of the test, without core dumps and for at most the given seconds
+$fn: run(args: $list[str], seconds: int64) -> int64 {
+    h_unlink("last.out");
+    h_unlink("last.err");
+    $if (command_begin("/dev/null") == 0) {
+        $var: int64 limit <- $sys_mmap(4096);
+        $unsafe {
+            $sys_call(160, 4, limit as ptr);
+            $var: ptr block <- command_block(&args);
+            $sys_call(37, seconds);
+            $sys_call(59, h_cstr(args[0]), block, block + (args.len() + 1) * 8);
+        }
+        $sys_exit(127);
+    }
+    $ret command_end();
+}
+
+# ---- files ---------------------------------------------------------------------------------------------------
+$fn: bytes_of(path: str) -> $list[uint8] {
+    $var: $list[uint8] bytes <- [];
+    $if (h_read_file(path, 67108864, &mut bytes) != H_READ_OK) {
+        bad(path, "cannot be read");
+    }
+    $ret bytes;
+}
+$fn: copy_file(from: str, to: str) -> void {
+    $var: $list[uint8] bytes <- bytes_of(from);
+    put_bytes(to, &bytes);
+}
+$fn: same_files(first: str, second: str) -> bool {
+    $if (!present(first) || !present(second)) {
+        $ret false;
+    }
+    $var: $list[uint8] a <- bytes_of(first);
+    $var: $list[uint8] b <- bytes_of(second);
+    $if (a.len() != b.len()) {
+        $ret false;
+    }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $if (a[i] != b[i]) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: first_line_of(path: str) -> str {
+    $var: $list[str] lines <- h_split(text_of(path), 10);
+    $ret lines[0];
+}
+# the names in a folder of fixtures that end with the ending, without it, in byte order
+$fn: stems(folder: str, ending: str) -> $list[str] {
+    $var: $list[str] names <- [];
+    $var: $list[str] found <- [];
+    $if (!h_list_dir(fixture(folder), 4096, &mut names)) {
+        bad(folder, "the fixtures cannot be listed");
+    }
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $if (names[i].ends_with(ending)) {
+            found.push(names[i].slice(0, names[i].length - ending.length));
+        }
+        i <- i + 1;
+    }
+    $if (found.len() == 0) {
+        bad(folder, "no fixture ends with " + ending);
+    }
+    $ret found;
+}
+# the number in a file of one line
+$fn: recorded(path: str) -> int64 {
+    $var: int64 value <- h_parse_count(first_line_of(path));
+    $if (value < 0) {
+        bad(path, "holds no number");
+    }
+    $ret value;
+}
+# the text that the first line of a sample asks for after the mark, or the other text when the sample has no such line
+$fn: expectation(path: str, mark: str, otherwise: str) -> str {
+    $var: str line <- first_line_of(path);
+    $if (line.starts_with(mark)) {
+        $ret line.slice(mark.length, line.length);
+    }
+    $ret otherwise;
+}
+
+# ---- the compiler ------------------------------------------------------------------------------------------------
+# the module at the path passes the verifier in its canonical form and the back end makes the program "out.bin" of it
+$fn: built(name: str, module_path: str) -> bool {
+    h_unlink("out.bin");
+    $if (run([installed_compiler(), "--verify-core", module_path, "--canonical"], 120) != 0) {
+        bad(name, "the verifier refuses the module: " + text_of("last.out") + text_of("last.err"));
+        $ret false;
+    }
+    $if (run([installed_compiler(), "--from-vbf", module_path, "-o", "out.bin"], 120) != 0) {
+        bad(name, "the back end fails: " + text_of("last.out") + text_of("last.err"));
+        $ret false;
+    }
+    $ret true;
+}
+# "out.vbf" builds and the program ends with the status of the native build; a non-empty line is the first line of its standard error
+$fn: behaves(name: str, want: int64, line: str) -> void {
+    $if (!built(name, "out.vbf")) {
+        $ret;
+    }
+    $var: int64 got <- run(["./out.bin"], 30);
+    $if (got != want) {
+        bad(name, "status " + str_from_i64(got) + ", native " + str_from_i64(want) + ": " + first_line_of("last.err"));
+    } $else $if (line.length > 0 && !(first_line_of("last.err") == line)) {
+        bad(name, "standard error begins " + first_line_of("last.err") + ", native " + line);
+    } $else {
+        good();
+    }
+}
+
+# ---- the lowering program ------------------------------------------------------------------------------------------
+# the lowering of args (language, input and any options) writes "out.vbf"
+$fn: lowered(name: str, args: $list[str]) -> bool {
+    h_unlink("out.vbf");
+    $var: $list[str] all <- [lowering()];
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        all.push(args[i]);
+        i <- i + 1;
+    }
+    all.push("-o");
+    all.push("out.vbf");
+    $if (run(all, 120) != 0) {
+        bad(name, "refused: " + text_of("last.err"));
+        $ret false;
+    }
+    $ret true;
+}
+# the lowering of args is refused with status 1 and the wanted text, and leaves no output
+$fn: refused(name: str, args: $list[str], want: str) -> void {
+    h_unlink("out.vbf");
+    $var: $list[str] all <- [lowering()];
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        all.push(args[i]);
+        i <- i + 1;
+    }
+    all.push("-o");
+    all.push("out.vbf");
+    $var: int64 status <- run(all, 120);
+    $if (status != 1 || !complained(want) || present("out.vbf")) {
+        bad(name, "status " + str_from_i64(status) + ", wanted the refusal " + want + ": " + first_line_of("last.err"));
+    } $else {
+        good();
+    }
+}
+$fn: recovery_recipient() -> str {
+    $if (run([installed_compiler(), "--crypto", "edpub", RECOVERY_SECRET], 60) != 0) {
+        bad("recovery", "no public key");
+    }
+    $ret first_line_of("last.out");
+}
+# a container sealed to the recipient verifies and gives the input back byte for byte; input is the name of a file in the scratch folder
+$fn: recovers(name: str, args: $list[str], input: str) -> void {
+    $var: str recipient <- recovery_recipient();
+    h_remove_tree("back", 0);
+    h_unlink("out.vbf");
+    $var: $list[str] all <- [];
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        all.push(args[i]);
+        i <- i + 1;
+    }
+    all.push("--recipient");
+    all.push(recipient);
+    $if (!lowered(name, all)) {
+        $ret;
+    }
+    $if (run([installed_compiler(), "--verify-core", "out.vbf", "--canonical"], 120) != 0) {
+        bad(name, "the verifier refuses the sealed module");
+        $ret;
+    }
+    $if (run([installed_compiler(), "--dcv-recover", "out.vbf", "--seed", RECOVERY_SECRET, "--out", "back", "--raw-key"], 120) != 0) {
+        bad(name, "recovery fails: " + text_of("last.out") + text_of("last.err"));
+        $ret;
+    }
+    $if (!same_files("back/" + input, input)) {
+        bad(name, "the recovered input differs");
+        $ret;
+    }
+    good();
+}
+
+# three hundred copies of a valid input, each cut short or with one byte altered: every run ends in a module or in a refusal. printable keeps
+# the altered byte a printing character, for textual inputs.
+$fn: survives_damage(name: str, args: $list[str], original: str, damaged: str, copies: uint64, printable: bool) -> void {
+    $var: $list[uint8] whole <- bytes_of(original);
+    $if (whole.len() == 0) {
+        bad(name, "empty original");
+        $ret;
+    }
+    $var: int64 crashed <- 0;
+    $var: uint64 k <- 0;
+    $while (k < copies) {
+        $var: uint64 at <- (k * 7919 + 11) % whole.len();
+        $var: uint64 value <- (k * 31 + 7) % 256;
+        $if (printable) {
+            value <- 32 + (k * 31 + 7) % 95;
+        }
+        $var: uint64 length <- whole.len();
+        $if (k % 10 == 0) {
+            length <- at;
+        }
+        $var: $list[uint8] copy <- [];
+        $var: uint64 i <- 0;
+        $while (i < length) {
+            $if (i == at) {
+                copy.push(value as uint8);
+            } $else {
+                copy.push(whole[i]);
+            }
+            i <- i + 1;
+        }
+        put_bytes(damaged, &copy);
+        h_unlink("out.vbf");
+        $var: $list[str] all <- [lowering()];
+        $var: uint64 a <- 0;
+        $while (a < args.len()) {
+            all.push(args[a]);
+            a <- a + 1;
+        }
+        all.push("-o");
+        all.push("out.vbf");
+        $var: int64 status <- run(all, 20);
+        $if (status != 0 && status != 1) {
+            crashed <- crashed + 1;
+            h_out("damaged copy " + str_from_u64(k) + " at " + str_from_u64(at) + ": status " + str_from_i64(status) + "\n");
+        }
+        k <- k + 1;
+    }
+    $if (crashed != 0) {
+        bad(name, "damaged inputs crashed the lowering");
+    } $else {
+        good();
+    }
+}
+
+# ---- the reverse direction -----------------------------------------------------------------------------------------
+$static: int64 emit_refusals <- 0;
+
+# the module "in.vbf": the C unit emitted from it, built by the installed clang without and with optimisation, behaves like the program that
+# the back end makes of the same module (status and standard output). A refusal by name is counted; a wrong result fails.
+$fn: emission_agrees(name: str) -> void {
+    h_unlink("out.bin");
+    h_unlink("unit.c");
+    $if (run([installed_compiler(), "--from-vbf", "in.vbf", "-o", "out.bin"], 120) != 0) {
+        bad(name, "the back end fails: " + text_of("last.out") + text_of("last.err"));
+        $ret;
+    }
+    $var: int64 want <- run(["./out.bin"], 20);
+    h_unlink("want.out");
+    assert(h_rename("last.out", "want.out"));
+    $var: int64 status <- run([lowering(), "emit-c", "in.vbf", "-o", "unit.c"], 120);
+    $if (status == 1 && complained("ERR_TRL_CONSTRUCT_UNSUPPORTED") && !present("unit.c")) {
+        emit_refusals <- emit_refusals + 1;
+        h_out("refused by name: " + name + ": " + first_line_of("last.err") + "\n");
+        $ret;
+    }
+    $if (status != 0) {
+        bad(name, "the emitter ends with status " + str_from_i64(status) + ": " + first_line_of("last.err"));
+        $ret;
+    }
+    emitted_unit_agrees(name, "-O0", want);
+    # the optimiser of clang needs a very long time for the largest units: those are built without it
+    $if (h_stat("unit.c").size < 400000) {
+        emitted_unit_agrees(name, "-O2", want);
+    }
+}
+$fn: emitted_unit_agrees(name: str, level: str, want: int64) -> void {
+    h_unlink("c.bin");
+    $if (run(["/usr/bin/env", "clang", level, "-ffp-contract=off", "-w", "unit.c", "-o", "c.bin"], 120) != 0) {
+        bad(name + " " + level, "clang fails: " + first_line_of("last.err"));
+        $ret;
+    }
+    $var: int64 got <- run(["./c.bin"], 40);
+    $if (got != want || !same_files("last.out", "want.out")) {
+        bad(name + " " + level, "status " + str_from_i64(got) + ", back end " + str_from_i64(want));
+    } $else {
+        good();
+    }
+}
+
+# the programs of the compiler tests whose names sort from "from" up to, not including, "to": each is compiled to a module by the compiler
+# itself, and the unit emitted from that module must agree with the back end. Files that do not compile to a module are not programs.
+$fn: compiler_programs_agree(from: str, to: str) -> void {
+    $var: str folder <- environment_value("VETRA_TEST_DIR") + "/../../../vetrac/compl/lang";
+    $var: str prelude <- "--prelude=" + environment_value("VETRA_ROOT") + "/vetra/vdk/tools/vetrac/compl/prelude.vtra";
+    $var: $list[str] names <- [];
+    $if (!h_list_dir(folder, 4096, &mut names)) {
+        bad(folder, "cannot be listed");
+    }
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $if (names[i].ends_with(".vtra") && str_cmp(names[i], from) >= 0 && str_cmp(names[i], to) < 0) {
+            h_unlink("in.vbf");
+            $if (run([installed_compiler(), prelude, folder + "/" + names[i], "--emit-vbf", "in.vbf", "-o", "direct.bin"], 120) == 0
+                && h_stat("in.vbf").size > 0) {
+                emission_agrees(names[i]);
+            }
+        }
+        i <- i + 1;
+    }
+    h_out("refused by name: " + str_from_i64(emit_refusals) + "\n");
+}
+
+$export: $all;

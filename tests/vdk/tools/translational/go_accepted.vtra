@@ -1,0 +1,28 @@
+$lang: 6;
+# go_accepted.vtra : the accepted Go samples are lowered, verify, build and end with the status of the native build; a file "name.stderr"
+# holds the first line of standard error of the native build. Sealed to a recipient a sample comes back byte for byte.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+$import: harness::*;
+
+$fn: main() -> int64 {
+    $var: $list[str] names <- stems("go/accepted", ".go");
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: str name <- names[i];
+        $var: str input <- name + ".go";
+        copy_file(fixture("go/accepted/" + input), input);
+        $if (lowered(input, ["go", input, "--words", "out.words"])) {
+            $var: str expected <- fixture("go/accepted/" + name + ".stderr");
+            $var: str line <- "";
+            $if (present(expected)) {
+                line <- first_line_of(expected);
+            }
+            behaves(input, recorded(fixture("go/accepted/" + name + ".status")), line);
+        }
+        recovers(input, ["go", input], input);
+        i <- i + 1;
+    }
+    $ret finish();
+}

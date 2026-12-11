@@ -1,0 +1,170 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/plane;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/exec;
+$import: h;
+$fn: ld_ok(ptr g, uint64 exec, uint64 node) -> uint64 { $ret E_NONE; }
+$fn: fillp(ptr p, uint64 n, uint64 seed) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { gs8(p, i, ((i * 7 + seed * 13 + (i // 5)) & 255)); i <- i + 1; }
+}
+$fn: rawrow(ptr g, uint64 d, uint64 key) -> ptr {
+    $var: uint64 i <- set_find(g, d, key);
+    $if (i == NO_ROW) { $ret u_ptr(0); }
+    $ret set_rows(g, d) + i * ROW_SIZE;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr g <- $sys_mmap(268435456) as ptr;
+    $if (vg_setup(g, 8192, 20) != E_NONE) { $ret 1; }
+    $var: uint64 s <- vg_session(g);
+    $var: ptr sc <- $sys_mmap(4194304) as ptr;
+    $var: ptr err <- sc;
+    $var: ptr cnt <- sc + 100;
+    $var: ptr st <- sc + 200;
+    $var: ptr buf <- sc + 65536;
+    $var: ptr tmp <- sc + 262144;
+    $var: ptr lost <- sc + 400;
+    # an execution with five nodes and four edges, resolved and ready
+    $var: uint64 ex <- exec_create(g, s, 0, 0, err);
+    $var: uint64 a <- dep_declare(g, s, ex, NK_MODULE, 0xA1, 0, 0, 0, 0, err);
+    $var: uint64 b <- dep_declare(g, s, ex, NK_LIBRARY, 0xB2, 0, 0, 0, 0, err);
+    $var: uint64 c <- dep_declare(g, s, ex, NK_LIBRARY, 0xC3, 0, 0, 0, 0, err);
+    $var: uint64 d <- dep_declare(g, s, ex, NK_KERNEL, 0xD4, 0, 0, 0, 0, err);
+    $var: uint64 e <- dep_declare(g, s, ex, NK_PACKAGE, 0xE5, NF_OPTIONAL, 0, 0, 0, err);
+    dep_edge(g, s, ex, a, b, EK_HARD); dep_edge(g, s, ex, a, c, EK_HARD); dep_edge(g, s, ex, b, d, EK_HARD); dep_edge(g, s, ex, c, d, EK_ORDER);
+    $if (dep_resolve(g, s, ex, ld_ok, cnt) != E_NONE || exec_state(g, ex) != XS_READY) { $ret 2; }
+    $if (exec_health(g, ex) != E_NONE || sup_exec_health(g) != E_NONE) { $ret 3; }
+    $if (exec_status(g, ex, st) != E_NONE || gl64(st, 0) != XS_READY || gl64(st, 16) != 5 || gl64(st, 24) != 4 || gl64(st, 32) != 5) { $ret 4; }
+    # a damaged node row: health says so, the rebuild brings it back from the manifest, the execution loads it again
+    $var: ptr nr <- rawrow(g, G_NODESET, b);
+    gs8(nr, 90, gl8(nr, 90) ^ 0x55);
+    $if (exec_health(g, ex) != E_ECC_DUE || sup_exec_health(g) != E_ECC_DUE) { $ret 5; }
+    $if (exec_rebuild(g, s + 1, ex) != E_FORBIDDEN_GOT) { $ret 6; }
+    $if (exec_rebuild(g, s, ex) != E_NONE) { $ret 7; }
+    $if (gl64(g, G_RB_STATS) != 1 || exec_state(g, ex) != XS_RESOLVING) { $ret 8; }
+    $if (dep_state(g, ex, b) != NS_INVALIDATED || dep_state(g, ex, a) != NS_INVALIDATED) { $ret 9; }
+    $if (dep_resolve(g, s, ex, ld_ok, cnt) != E_NONE || exec_state(g, ex) != XS_READY || exec_health(g, ex) != E_NONE) { $ret 10; }
+    # a node row that vanished (state byte wiped)
+    gs8(rawrow(g, G_NODESET, d), 0, 0);
+    $if (exec_rebuild(g, s, ex) != E_NONE || dep_state(g, ex, d) != NS_INVALIDATED) { $ret 11; }
+    $if (dep_resolve(g, s, ex, ld_ok, cnt) != E_NONE) { $ret 12; }
+    # a lost edge comes back: delete it from both tables, rebuild, the cycle check sees it again
+    $var: uint64 ei <- ht_first(g, G_HT_EDGE, a);
+    ht_delete_idx(g, G_HT_EDGE, ei);
+    $var: uint64 ri <- ht_first(g, G_HT_REDGE, b);
+    ht_delete_idx(g, G_HT_REDGE, ri);
+    $if (exec_rebuild(g, s, ex) != E_NONE) { $ret 14; }
+    $if (!edge_present(g, a, b) || !edge_present(g, a, c) || !edge_present_rev(g, b, a) || gl64(g, G_RB_STATS + 8) < 1) { $ret 15; }
+    $if (dep_edge(g, s, ex, d, a, EK_HARD) != E_DEP_CYCLE) { $ret 16; }
+    $if (dep_resolve(g, s, ex, ld_ok, cnt) != E_NONE) { $ret 17; }
+    # a damaged execution row is made again from the manifest
+    $var: ptr xr <- rawrow(g, G_EXSET, ex);
+    gs8(xr, 40, gl8(xr, 40) ^ 3);
+    $if (exec_state(g, ex) != 0xFF || exec_health(g, ex) != E_ECC_DUE) { $ret 18; }
+    $if (exec_rebuild(g, s, ex) != E_NONE || exec_state(g, ex) != XS_RESOLVING) { $ret 19; }
+    $if (gl64(g, G_RB_STATS + 16) != 1) { $ret 20; }
+    $if (dep_resolve(g, s, ex, ld_ok, cnt) != E_NONE || exec_state(g, ex) != XS_READY) { $ret 21; }
+    # a damaged manifest with sound tables is written again
+    $var: ptr man <- u_ptr(gl64(rawrow(g, G_MANSET, ex), M_PTR));
+    gs8(man, 40, gl8(man, 40) ^ 0xFF);
+    $if (manifest_ok(g, ex) || exec_health(g, ex) != E_ECC_DUE) { $ret 22; }
+    $if (exec_rebuild(g, s, ex) != E_NONE || !manifest_ok(g, ex) || gl64(g, G_RB_STATS + 24) != 1) { $ret 23; }
+    # both damaged: lost, the execution is failed
+    gs8(rawrow(g, G_EXSET, ex), 40, gl8(rawrow(g, G_EXSET, ex), 40) ^ 3);
+    man <- u_ptr(gl64(rawrow(g, G_MANSET, ex), M_PTR));
+    gs8(man, 40, gl8(man, 40) ^ 0xFF);
+    $if (exec_rebuild(g, s, ex) != E_DEP_UNRESOLVED || gl64(g, G_RB_STATS + 40) != 1) { $ret 24; }
+    $if (exec_end(g, s, ex) != E_NONE) { $ret 25; }
+    # ---- the replica of the handle rows
+    fillp(buf, 4096, 3);
+    $var: uint64 h1 <- got_bind(g, 0, 0, TIER_DRAM, 0, 8192, 0, err);
+    $var: uint64 h2 <- got_bind(g, 0, 0, TIER_DRAM, 0, 4096, 0, err);
+    $var: uint64 h3 <- got_bind(g, 0, 0, TIER_DRAM, 0, 4096, 0, err);
+    got_write(g, 0, h1, 0, buf, 4096); got_write(g, 0, h2, 0, buf, 4096);
+    $if (rep_sync(g, s + 1) != E_FORBIDDEN_GOT || rep_sync(g, s) != E_NONE) { $ret 26; }
+    $if (set_count(g, G_REPSET) != 3) { $ret 27; }
+    # h3 is bound after the sync and has no replica; h4 comes after too
+    $var: uint64 h4 <- got_bind(g, 0, 0, TIER_DRAM, 0, 4096, 0, err);
+    got_write(g, 0, h4, 0, buf, 4096);
+    $var: uint64 ad <- set_base(active_set(g));
+    # h1: damaged field; h2: vanished (state byte wiped); h4: damaged and no replica
+    $var: ptr r1 <- rawrow(g, ad, h1);
+    gs8(r1, 100, gl8(r1, 100) ^ 0x21);
+    gs8(rawrow(g, ad, h2), 0, 0);
+    $var: ptr r4 <- rawrow(g, ad, h4);
+    gs8(r4, 100, gl8(r4, 100) ^ 0x21);
+    $if (got_read(g, 0, h1, 0, tmp, 4096) == E_NONE) { $ret 28; }
+    $if (got_rows_audit(g, s + 1, lost) != E_FORBIDDEN_GOT) { $ret 29; }
+    $var: uint64 fx <- got_rows_audit(g, s, lost);
+    $if (fx != 2 || gl64(lost, 0) != 1) { $ret 30; }
+    g_zero(tmp, 4096);
+    $if (got_read(g, 0, h1, 0, tmp, 4096) != E_NONE || !g_equal(tmp, buf, 4096)) { $ret 31; }
+    g_zero(tmp, 4096);
+    $if (got_read(g, 0, h2, 0, tmp, 4096) != E_NONE || !g_equal(tmp, buf, 4096)) { $ret 32; }
+    $if (got_read(g, 0, h4, 0, tmp, 4096) != E_QUARANTINED_BANK) { $ret 33; }
+    $if (gl64(g, G_RB_STATS + 32) != 2 || gl64(g, G_RB_STATS + 40) != 2) { $ret 34; }
+    # under pressure the replicas go
+    $if (rep_drop(g) < 3 || set_count(g, G_REPSET) != 0) { $ret 35; }
+    # ---- supervision of an execution
+    $var: uint64 x2 <- exec_create(g, s, 0, 0, err);
+    $var: uint64 n1 <- dep_declare(g, s, x2, NK_MODULE, 1, 0, 0, 0, 0, err);
+    $var: uint64 bt <- engine_bind(g, s, x2, EG_EXEC, 0, 512, err);
+    $var: uint64 bj <- engine_bind(g, s, x2, EG_JIT, 0, 1024, err);
+    $if (dep_resolve(g, s, x2, ld_ok, cnt) != E_NONE || exec_start(g, s, x2) != E_NONE) { $ret 36; }
+    $if (engine_enter(g, bt) != E_NONE || engine_enter(g, bt) != E_NONE || engine_enter(g, bj) != E_NONE) { $ret 37; }
+    $if (exec_status(g, x2, st) != E_NONE || gl64(st, 40) != 2 || gl64(st, 48) != 3 || gl64(st, 0) != XS_RUNNING) { $ret 38; }
+    $if (exec_quiesce(g, s, x2) != E_NONE || exec_state(g, x2) != XS_SUSPENDED) { $ret 39; }
+    $if (engine_enter(g, bt) != E_ENGINE_UNBOUND || exec_drain(g, s, x2) != 3) { $ret 40; }
+    $if (engine_leave(g, bt) != E_NONE || engine_leave(g, bt) != E_NONE || engine_leave(g, bj) != E_NONE || exec_drain(g, s, x2) != 0) { $ret 41; }
+    $if (exec_resume(g, s, x2) != E_NONE || exec_state(g, x2) != XS_READY || engine_enter(g, bt) != E_NONE) { $ret 42; }
+    engine_leave(g, bt);
+    # signals: stop and continue, hang up loads again, term ends the execution once the calls have left
+    $if (exec_on_signal(g, s, x2, SIG_STOP, ld_ok, cnt) != E_NONE || exec_state(g, x2) != XS_SUSPENDED) { $ret 43; }
+    $if (exec_on_signal(g, s, x2, SIG_CONT, ld_ok, cnt) != E_NONE || exec_state(g, x2) != XS_READY) { $ret 44; }
+    $if (exec_on_signal(g, s, x2, SIG_HUP, ld_ok, cnt) != E_NONE || exec_state(g, x2) != XS_READY || gl64(cnt, 0) != 3) { $ret 45; }
+    engine_enter(g, bt);
+    $if (exec_on_signal(g, s, x2, SIG_TERM, ld_ok, cnt) != E_ENGINE_BUSY || exec_state(g, x2) != XS_SUSPENDED) { $ret 46; }
+    engine_leave(g, bt);
+    $if (exec_on_signal(g, s, x2, SIG_TERM, ld_ok, cnt) != E_NONE || exec_state(g, x2) != 0xFF) { $ret 47; }
+    $if (exec_on_signal(g, s, 999, SIG_TERM, ld_ok, cnt) != E_TRANS_MISS) { $ret 48; }
+    # the kernel wide hooks reach the executions
+    $var: uint64 x3 <- exec_create(g, s, 0, 0, err);
+    dep_declare(g, s, x3, NK_MODULE, 1, 0, 0, 0, 0, err);
+    dep_resolve(g, s, x3, ld_ok, cnt);
+    exec_start(g, s, x3);
+    $if (sup_exec_quiesce(g, s) != E_NONE || exec_state(g, x3) != XS_SUSPENDED) { $ret 49; }
+    $if (sup_exec_resume(g, s) != E_NONE || exec_state(g, x3) != XS_READY) { $ret 50; }
+    # reset of the kernel rebuilds the executions: damage a node of x3 first
+    gs8(rawrow(g, G_NODESET, gl64(u_ptr(gl64(rawrow(g, G_MANSET, x3), M_PTR)), 32)), 90, 1);
+    $if (exec_health(g, x3) != E_ECC_DUE) { $ret 51; }
+    $if (sup_exec_reset(g, s) != E_NONE || exec_health(g, x3) != E_NODE_STATE) { $ret 52; }
+    # signed orders for the executions
+    $var: ptr key <- sc + 1000;
+    $var: uint64 ki <- 0;
+    $while (ki < 32) { gs8(key, ki, ki * 5 + 2); ki <- ki + 1; }
+    $var: ptr ord <- sc + 1100;
+    order_make(g, 1, ORD_EXEC_QUIESCE, x3, 0, 9, ord);
+    $if (exec_order_accept(g, ord) != E_ORDER_REJECTED) { $ret 53; }
+    order_key_install(g, s, key);
+    order_make(g, 1, ORD_EXEC_REBUILD, x3, 0, 9, ord);
+    $if (exec_order_accept(g, ord) != E_NONE || exec_state(g, x3) != XS_RESOLVING) { $ret 54; }
+    order_make(g, 2, ORD_EXEC_QUIESCE, x3, 0, 9, ord);
+    gs8(ord, 50, gl8(ord, 50) ^ 4);
+    $if (exec_order_accept(g, ord) != E_ORDER_REJECTED) { $ret 55; }
+    order_make(g, 2, ORD_EXEC_RESUME, x3, 0, 9, ord);
+    $if (exec_order_accept(g, ord) != E_NONE) { $ret 56; }
+    $var: uint64 x4 <- exec_create(g, s, 0, 0, err);
+    $var: uint64 eb <- engine_bind(g, s, x4, EG_NET, 0, 64, err);
+    dep_resolve(g, s, x4, ld_ok, cnt);
+    order_make(g, 3, ORD_ENGINE_UNBIND, x4, eb, 9, ord);
+    $if (exec_order_accept(g, ord) != E_NONE || ptr_u(engine_find(g, x4, EG_NET)) != 0) { $ret 57; }
+    order_make(g, 3, ORD_EXEC_END, x4, 0, 9, ord);
+    $if (exec_order_accept(g, ord) != E_ORDER_REJECTED) { $ret 58; }
+    order_make(g, 4, ORD_EXEC_END, x4, 0, 9, ord);
+    $if (exec_order_accept(g, ord) != E_NONE || exec_state(g, x4) != 0xFF) { $ret 59; }
+    order_make(g, 5, 77, 0, 0, 9, ord);
+    $if (exec_order_accept(g, ord) != E_POLICY_INVALID) { $ret 60; }
+    order_make(g, 6, ORD_QUIESCE, 0, 0, 9, ord);
+    $if (exec_order_accept(g, ord) != E_NONE || !ring0_ok(g, s)) { $ret 61; }
+    $ret 0;
+}

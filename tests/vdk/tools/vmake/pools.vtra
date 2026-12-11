@@ -1,0 +1,137 @@
+$lang: 6;
+# pools.vtra : pools, discovered dependencies and $mk_restat of the build driver. The rules run host programs through sh.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../../../../vetra/vdk/tools/vmake/vmake::*;
+$import: ../support/command::*;
+
+$fn: vmake_in(folder: str, more: $list[str]) -> int64 {
+    $var: $list[str] args <- ["vmake", "-C", folder];
+    $var: uint64 i <- 0;
+    $while (i < more.len()) {
+        args.push(more[i]);
+        i <- i + 1;
+    }
+    $if (command_begin("") == 0) {
+        $sys_exit(main(args.len() as int64, command_block(&args)));
+    }
+    $ret command_end();
+}
+
+# a rule that fails when the other rule of its kind runs at the same time
+$fn: lonely(own: str, pool: str) -> str {
+    $ret "$mk_target: \"" + own + "\" { $mk_parallel_safe: true; " + pool + " $mk_rule: { $exec: f\"sh lonely.sh {$mk_out[0]}\"; } }\n";
+}
+
+$fn: pool_project(folder: str, head: str, pool: str) -> void {
+    h_remove_tree(folder, 0);
+    put(folder + "/build.vtramk", "$mk_phony: [\"all\"];\n$mk_target: \"all\" { $mk_depends: [\"left\", \"right\"]; }\n" + lonely("left", pool) + lonely("right", pool) + head);
+    # the shell creates the mark only when there is none (noclobber opens exclusively); mkdir of some hosts does not refuse a twin
+    put(folder + "/lonely.sh", "(set -C; : > held) 2>/dev/null || exit 1; sleep 0.3; rm held; echo done > \"$1\"\n");
+}
+
+$test: "a pool limits how many of its rules run at once" {
+    pool_project("free", "", "");
+    assert(vmake_in("free", ["-j", "4"]) == 1);
+    pool_project("consoled", "", "$mk_pool: \"console\";");
+    assert(vmake_in("consoled", ["-j", "4"]) == 0);
+    pool_project("linked", "", "$mk_pool: \"link\";");
+    assert(vmake_in("linked", ["-j", "4"]) == 0);
+    pool_project("declared", "$mk_pool_def: \"seal\" { $depth: 1; }\n", "$mk_pool: \"seal\";");
+    assert(vmake_in("declared", ["-j", "4"]) == 0);
+    pool_project("wide", "$mk_pool_def: \"link\" { $depth: 2; }\n", "$mk_pool: \"link\";");
+    assert(vmake_in("wide", ["-j", "4"]) == 1);
+}
+
+$test: "pools that are unknown, twice or without a depth are refused" {
+    pool_project("unknown", "", "$mk_pool: \"nowhere\";");
+    assert(vmake_in("unknown", []) == 3);
+    assert(complained("ERR_MK_004") && complained("nowhere"));
+    pool_project("twice", "$mk_pool_def: \"a\" { $depth: 1; }\n$mk_pool_def: \"a\" { $depth: 2; }\n", "");
+    assert(vmake_in("twice", []) == 3);
+    assert(complained("declared already"));
+    pool_project("none", "$mk_pool_def: \"a\" { $depth: 0; }\n", "");
+    assert(vmake_in("none", []) == 3);
+    assert(complained("positive count"));
+}
+
+# "out/unit" is made from src/unit.c; the rule writes what script says into out/unit.d
+$fn: unit_project(folder: str, script: str) -> void {
+    h_remove_tree(folder, 0);
+    put(folder + "/build.vtramk", "$mk_target: \"out/unit\" { $mk_depends: [\"src/unit.c\"]; $mk_depfile: \"out/unit.d\"; $mk_rule: { $exec: f\"sh unit.sh {$mk_out[0]}\"; } }\n");
+    put(folder + "/unit.sh", "cat src/unit.c > \"$1\"\n" + script);
+    put(folder + "/src/unit.c", "unit\n");
+    put(folder + "/inc/a head.h", "one\n");
+    put(folder + "/inc/b#.h", "two\n");
+}
+
+$test: "what the dependency file lists is an input from then on" {
+    unit_project("found", "printf 'out/unit: src/unit.c \\\\\\n  inc/a\\\\ head.h inc/b\\\\#.h\\n\\ninc/b\\\\#.h:\\n' > out/unit.d\n");
+    assert(vmake_in("found", []) == 0);
+    assert(vmake_in("found", []) == 0);
+    assert(printed("0 rules run"));
+    put("found/inc/a head.h", "changed\n");
+    assert(vmake_in("found", ["-q"]) == 1);
+    assert(vmake_in("found", ["--explain-rebuild"]) == 0);
+    assert(printed("discovered-input-changed") && printed("1 rules run"));
+    assert(vmake_in("found", []) == 0);
+    assert(printed("0 rules run"));
+    put("found/inc/b#.h", "changed\n");
+    assert(vmake_in("found", []) == 0);
+    assert(printed("1 rules run"));
+    # a listed file that is gone makes the rule run, which then fails because it still lists it
+    h_unlink("found/inc/b#.h");
+    assert(vmake_in("found", []) == 1);
+    assert(complained("ERR_MK_025") && complained("cannot be read"));
+    assert(vmake_in("found", []) == 1);
+    put("found/inc/b#.h", "back\n");
+    assert(vmake_in("found", []) == 0);
+    assert(printed("1 rules run"));
+}
+
+$test: "a missing or malformed dependency file fails the rule" {
+    unit_project("silent", "");
+    assert(vmake_in("silent", []) == 1);
+    assert(complained("ERR_MK_025"));
+    unit_project("noise", "echo 'no colon here' > out/unit.d\n");
+    assert(vmake_in("noise", []) == 1);
+    assert(complained("ERR_MK_025") && complained("unit.d:1"));
+    unit_project("empty", ": > out/unit.d\n");
+    assert(vmake_in("empty", []) == 1);
+    assert(complained("holds no rule"));
+    # the file of an earlier run is not taken for the one of this run
+    unit_project("old", "[ -e src/quiet ] || echo 'out/unit: src/unit.c' > out/unit.d\n");
+    assert(vmake_in("old", []) == 0);
+    put("old/src/quiet", "");
+    assert(vmake_in("old", ["-B"]) == 1);
+    assert(complained("ERR_MK_025"));
+    assert(vmake_in("old", []) == 1);
+}
+
+$test: "a dependency file is not allowed to name a source or to leave the folder" {
+    h_remove_tree("named", 0);
+    put("named/build.vtramk", "$mk_target: \"made\" { $mk_depfile: \"unit.c\"; $mk_rule: { $exec: \"true\"; } }\n");
+    put("named/unit.c", "kept\n");
+    assert(vmake_in("named", []) == 3);
+    assert(complained("ERR_MK_025"));
+    put("named/build.vtramk", "$mk_target: \"made\" { $mk_depends: [\"kept.d\"]; $mk_depfile: \"kept.d\"; $mk_rule: { $exec: \"true\"; } }\n");
+    put("named/kept.d", "kept\n");
+    assert(vmake_in("named", []) != 0);
+    assert(complained("ERR_CLI_OUTPUT_PATH_INVALID"));
+    assert(text_of("named/kept.d") == "kept\n");
+    put("named/build.vtramk", "$mk_target: \"made\" { $mk_depfile: \"../out.d\"; $mk_rule: { $exec: \"true\"; } }\n");
+    assert(vmake_in("named", []) == 3);
+    assert(complained("ERR_MK_022"));
+}
+
+$test: "an output that is written as before rebuilds nothing that depends on it" {
+    h_remove_tree("same", 0);
+    put("same/build.vtramk", "$mk_target: \"final\" { $mk_depends: [\"middle\"]; $mk_rule: { $exec: f\"cp middle {$mk_out[0]}\"; } }\n$mk_target: \"middle\" { $mk_depends: [\"source\"]; $mk_restat: true; $mk_rule: { $exec: f\"sh fixed.sh {$mk_out[0]}\"; } }\n");
+    put("same/fixed.sh", "echo fixed > \"$1\"\n");
+    put("same/source", "1\n");
+    assert(vmake_in("same", []) == 0);
+    assert(printed("2 rules run"));
+    put("same/source", "2\n");
+    assert(vmake_in("same", []) == 0);
+    assert(printed("1 rules run") && printed("1 up to date"));
+}

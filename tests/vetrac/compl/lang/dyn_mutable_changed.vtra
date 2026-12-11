@@ -1,0 +1,13 @@
+$trait: Bump { $mtd: bump() -> void; $mtd: read() -> int64; }
+$struct: Tally { int64 v; }
+$impl: Bump for Tally {
+    $mtd: bump() -> void { $cslf.v <- $cslf.v + 4; }
+    $mtd: read() -> int64 { $ret $cslf.v; }
+}
+$fn: f(a: &mut dyn Bump) -> void { a.bump(); }
+$fn: look(a: &dyn Bump) -> int64 { $ret a.read(); }
+$fn: main() -> int64 {
+    $var: Tally p <- Tally { v: 1 };
+    f(&mut p);
+    $ret p.v * 10 + look(&p);
+}

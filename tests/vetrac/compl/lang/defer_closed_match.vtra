@@ -1,0 +1,11 @@
+$struct: R { int64 n; }
+$fn: note(&mut R r) -> void { r.n <- r.n + 1; }
+$fn: find(int64 x) -> Option[int64] { $if (x > 0) { $ret Some(x); } $ret None; }
+$fn: owned(&mut R r, int64 x) -> int64 {
+    $defer note(r);
+    $match (find(x)) {
+        Some(i) => { $ret i; }
+        None => { $ret 7; }
+    }
+}
+$fn: main(int64 argc, ptr argv) -> int64 { $var: R r <- R { n: 0 }; $if (owned(&mut r, 3) != 3 || owned(&mut r, 0) != 7 || r.n != 2) { $ret 1; } $ret 0; }

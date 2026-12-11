@@ -1,0 +1,103 @@
+$lang: 6;
+# memory_resources.vtra : the memory resources of vlib after they were written over computed addresses: default and null resources, monotonic and
+# pool resources, the stats and guard decorators, std::align and the smart pointers. The exit status is the number of the failed case.
+$import: ../../../vetra/vdk/vre/vlib/_base/mem/memory/resources/vpi;
+$import: ../../../vetra/vdk/vre/vlib/_base/mem/allocation/composition/support;
+
+$static: MonotonicBufferResource mono;
+$static: UnsynchronizedPoolResource pool;
+$static: StatsResource stats;
+$static: GuardResource guard;
+$static: UniquePtr unique;
+$static: SharedPtr first;
+$static: SharedPtr second;
+$static: WeakPtr weak;
+$static: uint64 deleted;
+
+$fn:"count_deleter"(&uint8 p) { deleted += 1; $ret; }
+
+$fn:"base_cases"() -> int64 {
+    $var: &uint8 a <- memi_null();
+    $if (MemoryResource_allocate(null_memory_resource(), 8, 8, &a) == 0) { $ret 1; }
+    $if (MemoryResource_allocate(get_default_resource(), 64, 16, &a) != 0 || ((a as uint64) & 15) != 0) { $ret 2; }
+    memi_fill(a, 64, 9);
+    $if (*memi_at(a, 63) != 9 || MemoryResource_deallocate(get_default_resource(), a, 64, 16) != 0) { $ret 3; }
+    $ret 0;
+}
+
+$fn:"monotonic_cases"() -> int64 {
+    $var: &uint8 a <- memi_null();
+    $var: &uint8 b <- memi_null();
+    MonotonicBufferResource_with_initial_size(&mono, 2048, memres_none());
+    $var: &MemoryResource r <- MonotonicBufferResource_resource(&mono);
+    $if (MemoryResource_allocate(r, 100, 8, &a) != 0 || MemoryResource_allocate(r, 100, 64, &b) != 0) { $ret 11; }
+    $if (((b as uint64) & 63) != 0 || (b as uint64) < (a as uint64) + 100) { $ret 12; }
+    $if (MemoryResource_allocate(r, 10000, 8, &a) != 0 || MonotonicBufferResource_chunk_count(&mono) != 2) { $ret 13; }
+    MonotonicBufferResource_release(&mono);
+    $if (MonotonicBufferResource_chunk_count(&mono) != 0 || MonotonicBufferResource_bytes_used(&mono) != 0) { $ret 14; }
+    $ret 0;
+}
+
+$fn:"pool_cases"() -> int64 {
+    $var: &uint8 a <- memi_null();
+    $var: &uint8 b <- memi_null();
+    $if (UnsynchronizedPoolResource_new(&pool, PoolOptions_default(), memres_none()) != 0) { $ret 21; }
+    $var: &MemoryResource r <- UnsynchronizedPoolResource_resource(&pool);
+    $if (MemoryResource_allocate(r, 24, 8, &a) != 0 || MemoryResource_allocate(r, 24, 8, &b) != 0) { $ret 22; }
+    memi_fill(a, 24, 1);
+    memi_fill(b, 24, 2);
+    $if (*a != 1 || (a as uint64) == (b as uint64)) { $ret 23; }
+    $var: uint64 at <- b as uint64;
+    $if (MemoryResource_deallocate(r, b, 24, 8) != 0 || MemoryResource_allocate(r, 20, 8, &b) != 0 || (b as uint64) != at) { $ret 24; }
+    UnsynchronizedPoolResource_release(&pool);
+    $if (UnsynchronizedPoolResource_bytes_requested(&pool) != 0) { $ret 25; }
+    $ret 0;
+}
+
+$fn:"decorator_cases"() -> int64 {
+    $var: &uint8 a <- memi_null();
+    StatsResource_new(&stats, get_default_resource());
+    $if (GuardResource_new(&guard, StatsResource_resource(&stats), true, 4) != 0) { $ret 31; }
+    $var: &MemoryResource r <- GuardResource_resource(&guard);
+    $if (MemoryResource_allocate(r, 40, 16, &a) != 0 || GuardResource_live_blocks(&guard) != 1) { $ret 32; }
+    memi_fill(a, 40, 3);
+    $if (GuardResource_verify_all(&guard) != 0) { $ret 33; }
+    # one byte past the block lands in the tail canary
+    memi_fill(memi_at(a, 40), 1, 0);
+    $if (GuardResource_verify_all(&guard) == 0) { $ret 34; }
+    $if (MemoryResource_deallocate(r, a, 40, 16) == 0 || GuardResource_live_blocks(&guard) != 0) { $ret 35; }
+    $if (stats.st.allocations != 1 || stats.st.deallocations != 1) { $ret 36; }
+    $ret 0;
+}
+
+$fn:"align_cases"() -> int64 {
+    $var: &uint8 p <- memi_ref(4097);
+    $var: uint64 space <- 100;
+    $var: &uint8 q <- align(16, 8, &p, &space);
+    $if ((q as uint64) != 4112 || space != 85) { $ret 41; }
+    $if (!memi_is_null(align(64, 200, &p, &space)) || space != 85) { $ret 42; }
+    $ret 0;
+}
+
+$fn:"pointer_cases"() -> int64 {
+    deleted <- 0;
+    $if (make_unique(&unique, get_default_resource(), 32, 8, &count_deleter) != 0 || UniquePtr_is_null(&unique)) { $ret 51; }
+    $if (UniquePtr_reset(&unique) != 0 || deleted != 1 || !UniquePtr_is_null(&unique)) { $ret 52; }
+    $if (make_shared(&first, get_default_resource(), 32, 8, &count_deleter) != 0) { $ret 53; }
+    $if (SharedPtr_clone(&first, &second) != 0 || SharedPtr_use_count(&first) != 2) { $ret 54; }
+    SharedPtr_downgrade(&first, &weak);
+    $if (SharedPtr_reset(&second) != 0 || deleted != 1) { $ret 55; }
+    $if (SharedPtr_reset(&first) != 0 || deleted != 2 || !WeakPtr_expired(&weak)) { $ret 56; }
+    $if (WeakPtr_lock(&weak, &first) || WeakPtr_reset(&weak) != 0) { $ret 57; }
+    $ret 0;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 r <- base_cases();
+    $if (r == 0) { r <- monotonic_cases(); }
+    $if (r == 0) { r <- pool_cases(); }
+    $if (r == 0) { r <- decorator_cases(); }
+    $if (r == 0) { r <- align_cases(); }
+    $if (r == 0) { r <- pointer_cases(); }
+    $ret r;
+}

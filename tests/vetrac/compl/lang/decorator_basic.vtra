@@ -1,0 +1,19 @@
+$var: int64 calls <- 0;
+$dec: Count() { $around: { calls += 1; $ret $proceed(); } }
+$dec: Add($n: int64 = 10) { $around: { $var: int64 r <- $proceed(); $ret r + $n; } }
+$@Count
+$fn: plain(x: int64) -> int64 { $ret x * 2; }
+$@Add(5)
+$@Count
+$fn: stacked(x: int64, y: int64) -> int64 { $ret x + y; }
+$struct: S { int64 b; }
+$impl: S {
+    $@Add
+    $mtd: get(k: int64) -> int64 { $ret $cslf.b + k; }
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: S s;
+    s.b <- 1;
+    $var: int64 r <- plain(4) + stacked(1, 2) + s.get(3);
+    $ret r + calls * 100;
+}

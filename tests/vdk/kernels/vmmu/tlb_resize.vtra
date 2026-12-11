@@ -1,0 +1,60 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit(ARCH_X86_4, 2, 4096);
+    $var: int64 t <- g_tok;
+    $var: int64 as <- vmmu_as_create(m, t, ARCH_X86_4, 1);
+    $var: int64 asid <- as_asid(m, as);
+    $var: Arr[int64:16] hv;
+    $var: ptr hp <- (&hv) as ptr;
+    $var: int64 i <- 0;
+    $while (i < 16) {
+        $var: int64 h <- vmmu_map_new(m, t, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, 0);
+        store_i64(hp + i * 8, h);
+        hw_store64(m, i % 2, as, vmmu_handle_ptr(m, h), 100 + i);
+        i <- i + 1;
+    }
+    $var: int64 sets0 <- hd(m, H_TLB_SETS);
+    $var: int64 foot0 <- vmmu_report_resident_footprint(m);
+    $if (!tlb_holds(m, 0, asid, ptr_offset(vmmu_handle_ptr(m, load_i64(hp))))) { $ret 1; }
+    # geometry is validated
+    $if (vmmu_tlb_resize(m, t, 3, 4) != 0 - E_POLICY_INVALID || vmmu_tlb_resize(m, t, 2, 4) != 0 - E_POLICY_INVALID || vmmu_tlb_resize(m, t, 8, 0) != 0 - E_POLICY_INVALID) { $ret 2; }
+    $if (vmmu_tlb_resize(m, 999, 8, 4) >= 0) { $ret 3; }
+    # growing keeps working: every access after the swap is correct, the cache starts empty
+    $if (vmmu_tlb_resize(m, t, sets0 * 4, 4) != sets0 * 4) { $ret 4; }
+    $if (tlb_holds(m, 0, asid, ptr_offset(vmmu_handle_ptr(m, load_i64(hp))))) { $ret 5; }
+    i <- 0;
+    $while (i < 16) { $if (hw_load64(m, i % 2, as, vmmu_handle_ptr(m, load_i64(hp + i * 8))) != 100 + i) { $ret 6; } i <- i + 1; }
+    $if (!tlb_holds(m, 0, asid, ptr_offset(vmmu_handle_ptr(m, load_i64(hp))))) { $ret 7; }
+    # shrinking while mappings are freed: no stale entry survives, a freed page faults on every processor
+    $var: int64 ph <- vmmu_handle_ptr(m, load_i64(hp + 8));
+    $if (vmmu_tlb_resize(m, t, 4, 2) != 4) { $ret 8; }
+    hw_load64(m, 1, as, ph);
+    $if (!tlb_holds(m, 1, asid, ptr_offset(ph))) { $ret 9; }
+    $if (vmmu_free(m, t, 1, load_i64(hp + 8)) != 0) { $ret 10; }
+    $if (tlb_holds(m, 0, asid, ptr_offset(ph)) || tlb_holds(m, 1, asid, ptr_offset(ph))) { $ret 11; }
+    hw_load64(m, 1, as, ph);
+    $if (hd(m, H_LAST_ERR) != E_STALE_ADDR_REF) { $ret 12; }
+    # the old block returns after the grace period: the footprint does not keep the larger cache
+    ebr_quiesce(m); ebr_quiesce(m); ebr_quiesce(m);
+    $if (vmmu_report_resident_footprint(m) >= foot0 + sets0 * 4 * 4 * TLB_ENT * 2) { $ret 13; }
+    $if (hd(m, H_STAT_TLB_RESIZES) != 2) { $ret 14; }
+    # a shootdown after the resize reaches the new block
+    hw_load64(m, 0, as, vmmu_handle_ptr(m, load_i64(hp + 16)));
+    $var: int64 pv <- vmmu_handle_ptr(m, load_i64(hp + 16));
+    $if (shoot_all(m, 0, asid, ptr_offset(pv), 4096, SK_PAGE) != 0 || tlb_holds(m, 0, asid, ptr_offset(pv))) { $ret 15; }
+    # policy: pressure halves down to the minimum, never below it
+    $var: int64 s <- hd(m, H_TLB_SETS);
+    $var: int64 k <- 0;
+    $while (k < 6) { s <- vmmu_tlb_tune(m, t, true); k <- k + 1; }
+    $if (s != TLB_MIN_SETS) { $ret 16; }
+    # a quiesced unit refuses to resize
+    vmmu_quiesce(m, t);
+    $if (vmmu_tlb_resize(m, t, 8, 2) >= 0) { $ret 17; }
+    vmmu_resume(m, t);
+    # pressure through the budget path also tunes
+    vmmu_tlb_resize(m, t, 64, 4);
+    hs(m, H_STAT_TLB_HIT, 0); hs(m, H_STAT_TLB_MISS, 1000);
+    $if (vmmu_tlb_tune(m, t, false) != 128) { $ret 18; }
+    $ret 0;
+}

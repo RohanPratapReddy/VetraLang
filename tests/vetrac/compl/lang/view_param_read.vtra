@@ -1,0 +1,21 @@
+# reading views go to plain slice parameters that only read; writable storage goes to those that write
+$fn: total(x: [int64]) -> int64 {
+    $var: [int64] y <- x;
+    $var: int64 s <- 0;
+    $var: uint64 i <- 0;
+    $while (i < y.len()) { s <- s + y[i]; i <- i + 1; }
+    $ret s;
+}
+$fn: change(y: [int64]) -> void { y[0] <- 5; }
+$fn: shared(x: &[int64]) -> int64 {
+    $var: [int64] y <- x;
+    $ret total(x) + total(y);
+}
+$fn: main() -> int64 {
+    $var: [int64; 2] a <- [1, 2];
+    $if (shared(&a) != 6) { $ret 1; }
+    $var: [int64] w <- &mut a;
+    change(w);
+    $if (a[0] != 5) { $ret 2; }
+    $ret 0;
+}

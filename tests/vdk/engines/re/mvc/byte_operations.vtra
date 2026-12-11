@@ -1,0 +1,59 @@
+$lang: 6;
+# Full match in the engine, and counting, splitting and replacing in the _base operations over it.
+$import: ../../../../../vetra/vdk/vre/vlib/_base/re/re;
+
+$var: RxlProgram program;
+$var: RxlScratch scratch;
+$var: RxlMatch found;
+$var: Arr[uint8:64] out;
+
+$fn: text_is(at: &[uint8], length: uint64, word: ptr, word_length: int64) -> bool {
+    $if (length != (word_length as uint64)) { $ret false; }
+    $var: RxlText w;
+    w.data <- word;
+    w.length <- word_length;
+    $var: uint64 i <- 0;
+    $while (i < length) {
+        $if ((at[i] as int64) != rxl_byte(&w, i as int64)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: whole(p: &mut RxlProgram, w: &mut RxlScratch, m: &mut RxlMatch) -> int32 {
+    $if (rxl_compile("a|ab", 4, 0, p) != 0) { $ret 1; }
+    # the first alternative matches a prefix only; the full match takes the second
+    $if (rxl_full_match(p, "ab", 2, w, m) != 1 || rxl_group_end(m, 0) != 2) { $ret 2; }
+    $if (rxl_full_match(p, "abc", 3, w, m) != 0 || rxl_full_match(p, "xab", 3, w, m) != 0) { $ret 3; }
+    $if (rxl_search(p, "xab", 3, 0, w, m) != 1 || rxl_group_start(m, 0) != 1 || rxl_group_end(m, 0) != 2) { $ret 4; }
+    $if (rxl_compile("a*?", 3, 0, p) != 0 || rxl_full_match(p, "aaa", 3, w, m) != 1) { $ret 5; }
+    $if (rxl_full_match(p, "", 0, w, m) != 1) { $ret 6; }
+    $ret 0;
+}
+
+$fn: operations(p: &mut RxlProgram, w: &mut RxlScratch, m: &mut RxlMatch, o: &mut Arr[uint8:64]) -> int32 {
+    $if (rxl_compile("x*", 2, 0, p) != 0) { $ret 10; }
+    $if (byte_regex_count(p, "axxb", 4, w, m) != 4) { $ret 11; }
+    $var: Arr[int64:10] pieces;
+    $if (byte_regex_split(p, "axxb", 4, w, m, &mut pieces) != 5) { $ret 12; }
+    $if (pieces[2] != 0 || pieces[3] != 1 || pieces[6] != 3 || pieces[7] != 4 || pieces[8] != 4) { $ret 13; }
+    $var: Arr[int64:9] short_pieces;
+    $if (byte_regex_split(p, "axxb", 4, w, m, &mut short_pieces) != BYTE_REGEX_OUTPUT_FULL) { $ret 14; }
+    $if (rxl_compile("(\\w+)@(\\w+)", 11, 0, p) != 0) { $ret 15; }
+    $var: uint64 n <- 0;
+    $if (byte_regex_replace(p, "to bob@host, al@box.", 20, "$2 of $1 $$", 11, w, m, o, &mut n) != 2) { $ret 16; }
+    $if (!text_is(o, n, "to host of bob $, box of al $.", 30)) { $ret 17; }
+    $if (byte_regex_replace(p, "a@b", 3, "$3", 2, w, m, o, &mut n) != BYTE_REGEX_BAD_GROUP) { $ret 18; }
+    $if (byte_regex_replace(p, "a@b", 3, "x$", 2, w, m, o, &mut n) != BYTE_REGEX_BAD_TEMPLATE) { $ret 19; }
+    $if (byte_regex_replace(p, "a@b", 3, "$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0$0", 44, w, m, o, &mut n) != BYTE_REGEX_OUTPUT_FULL || n != 0) { $ret 20; }
+    $if (rxl_compile("(", 1, 0, p) == 0 || byte_regex_count(p, "a", 1, w, m) != BYTE_REGEX_BAD_PROGRAM) { $ret 21; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: int32 code <- 0;
+    $unsafe { code <- whole(&mut program, &mut scratch, &mut found); }
+    $if (code != 0) { $ret code; }
+    $unsafe { code <- operations(&mut program, &mut scratch, &mut found, &mut out); }
+    $ret code;
+}

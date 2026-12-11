@@ -1,0 +1,64 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: touch(ptr m, int64 h, int64 n) -> void { $var: int64 i <- 0; $while (i < n) { vmmu_heat_touch(m, h); i <- i + 1; } }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit(ARCH_X86_4, 2, 4096);
+    $var: int64 t <- g_tok;
+    # fallback chains of Section 4.4, absent tiers skipped
+    $if (fallback_tier(m, TIER_VRAM, 0, 0) != TIER_VRAM || fallback_tier(m, TIER_VRAM, 1, 0) != TIER_DRAM || fallback_tier(m, TIER_VRAM, 2, 0) != TIER_CXL || fallback_tier(m, TIER_VRAM, 3, 0) != TIER_ZRAM) { $ret 1; }
+    $if (fallback_tier(m, TIER_VRAM, 4, 0) >= 0 || fallback_tier(m, TIER_VRAM, 4, FB_STORAGE) != TIER_STORAGE) { $ret 2; }
+    $if (fallback_tier(m, TIER_DRAM, 3, 0) >= 0 || fallback_tier(m, TIER_DRAM, 3, FB_COLD) != TIER_STORAGE || fallback_tier(m, TIER_DRAM, 3, FB_DEVICE) != TIER_VRAM) { $ret 3; }
+    $if (fallback_tier(m, TIER_CXL, 1, 0) != TIER_DRAM || fallback_tier(m, TIER_ZRAM, 1, 0) != TIER_STORAGE || fallback_tier(m, TIER_STORAGE, 1, 0) >= 0) { $ret 4; }
+    $if ((tier_absent(m, TIER_CACHE) && fallback_tier(m, TIER_CACHE, 1, 0) != TIER_DRAM) || fallback_tier(m, TIER_DRAM, 1, FB_SECRET) >= 0 || fallback_tier(m, TIER_DRAM, 0, FB_SECRET) != TIER_DRAM) { $ret 5; }
+    # exact mode refuses a fallback, chain mode lands on the next tier when the preferred is full
+    $var: int64 f <- vmmu_map_chain(m, t, 1, TIER_VRAM, 4096, 4096, PERM_R | PERM_W, 0, 0, 0);
+    $if (f <= 0 || vmmu_handle_tier(m, f) != TIER_VRAM) { $ret 6; }
+    bud_set(m, TIER_VRAM, BUD_MAX, tier_claimed(m, TIER_VRAM));
+    allocate_frames(m, t, TIER_VRAM, tier_free(m, TIER_VRAM), 1, 9);
+    $if (tier_free(m, TIER_VRAM) != 0) { $ret 60; }
+    $var: int64 x <- vmmu_map_chain(m, t, 1, TIER_VRAM, 4096 * 4096, 4096, PERM_R | PERM_W, 0, 0, 0);
+    $if (x > 0) { $ret 7; }
+    $var: int64 c <- vmmu_map_chain(m, t, 1, TIER_VRAM, 4096, 4096, PERM_R | PERM_W, 0, 1, 0);
+    $if (c <= 0 || vmmu_handle_tier(m, c) == TIER_VRAM) { $ret 8; }
+    # a secret value never falls back
+    $var: int64 s <- vmmu_map_chain(m, t, 1, TIER_VRAM, 4096, 4096, PERM_R | PERM_W, FL_SECRET, 1, 0);
+    $if (s > 0 && vmmu_handle_tier(m, s) != TIER_VRAM) { $ret 9; }
+    # policy keys are validated
+    $if (vmmu_policy_set(m, t, 1, 0) != E_POLICY_INVALID || vmmu_policy_set(m, t, 5, 30) != E_POLICY_INVALID || vmmu_policy_set(m, t, 9, 1) != E_POLICY_INVALID) { $ret 10; }
+    $if (vmmu_policy_set(m, t, 1, 50) != 0 || vmmu_policy_set(m, t, 3, 1000) != 0 || vmmu_policy_set(m, 5, 3, 1000) != E_FORBIDDEN_GOT_ACCESS) { $ret 11; }
+    $if (vmmu_policy_set(m, t, 5, 80) != 0 || vmmu_policy_set(m, t, 4, 1) != 0 || vmmu_policy_set(m, t, 2, 250) != 0) { $ret 12; }
+    # heat and promotion: a hot mapping of tier 2 goes to tier 1 after two hot windows and the cool-down; a pinned one never moves
+    $var: ptr m2 <- mk_unit(ARCH_X86_4, 2, 4096);
+    $var: int64 hh <- vmmu_map_new(m2, t, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, 0);
+    $var: int64 hp <- vmmu_map_new(m2, t, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, 0);
+    vmmu_pin(m2, t, 1, hp);
+    vmmu_store64(m2, 1, vmmu_handle_ptr(m2, hh), 77);
+    vmmu_policy_set(m2, t, 1, 50);
+    vmmu_policy_tick(m2, t, 0);
+    touch(m2, hh, 60); touch(m2, hp, 60);
+    $if (vmmu_policy_tick(m2, t, 99) != 0) { $ret 13; }
+    $if (vmmu_policy_tick(m2, t, 150) != 0) { $ret 14; }
+    touch(m2, hh, 60); touch(m2, hp, 60);
+    $if (vmmu_policy_tick(m2, t, 150) < 1) { $ret 15; }
+    $if (vmmu_handle_tier(m2, hh) != TIER_VRAM || vmmu_handle_tier(m2, hp) != TIER_DRAM || hd(m2, H_STAT_PROMOTIONS) != 1) { $ret 16; }
+    $if (vmmu_load64(m2, 1, vmmu_handle_ptr(m2, hh)) != 77) { $ret 17; }
+    # cold and under pressure: demotion tier 1 to 2, never while idle time is short, never above the pressure mark
+    vmmu_policy_set(m2, t, 3, 1000);
+    $if (vmmu_policy_tick(m2, t, 800) != 0) { $ret 18; }
+    $var: int64 before <- hd(m2, H_STAT_DEMOTIONS);
+    vmmu_policy_tick(m2, t, 2000);
+    $if (hd(m2, H_STAT_DEMOTIONS) != before) { $ret 19; }
+    hs(m2, H_TIER_FREE + TIER_VRAM * 8, 0);
+    $if (policy_pressure(m2, TIER_VRAM) < 85) { $ret 61; }
+    $var: int64 mv <- vmmu_policy_tick(m2, t, 4000);
+    $if (mv < 1 || vmmu_handle_tier(m2, hh) != TIER_DRAM || hd(m2, H_STAT_DEMOTIONS) != before + 1) { $ret 20; }
+    # prediction brings a cold tier 4 mapping up and stamps it
+    $var: int64 hz <- vmmu_map_new(m2, t, 1, TIER_ZRAM, 4096, 4096, PERM_R | PERM_W, 0);
+    $if (hz <= 0 || vmmu_policy_predict(m2, t, 1, hz) != TIER_DRAM || vmmu_handle_tier(m2, hz) != TIER_DRAM) { $ret 21; }
+    $if (vmmu_policy_predict(m2, t, 2, hz) >= 0) { $ret 22; }
+    # spill: the coldest movable mappings go to the next tier until enough frames are free
+    $var: int64 sp <- vmmu_spill(m2, t, TIER_DRAM, tier_free(m2, TIER_DRAM) + 2, 4);
+    $if (sp < 1) { $ret 23; }
+    $if (vmmu_spill(m2, 5, TIER_DRAM, 1, 1) != 0 - E_FORBIDDEN_GOT_ACCESS) { $ret 24; }
+    $ret 0;
+}

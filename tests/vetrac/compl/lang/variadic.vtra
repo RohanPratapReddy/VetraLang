@@ -1,0 +1,41 @@
+$struct: P { int64 a; int64 b; }
+$fn: count(...int64 xs) -> int64 { $ret xs.len() as int64; }
+$fn: total(int64 base, ...int64 xs) -> int64 {
+    $var: int64 t <- base;
+    $for x in xs { t <- t + x; }
+    $ret t;
+}
+$fn: connect(str host, uint16 port <- 443, uint32 timeout <- 5000, ...str alpn) -> uint64 {
+    $var: uint64 n <- port as uint64 + timeout as uint64 + alpn.len() * 100000;
+    $ret n + host.len() * 10000000;
+}
+$fn: pairs(...P ps) -> int64 {
+    $var: int64 t <- 0;
+    $for p in ps { t <- t * 10 + p.a + p.b; }
+    $ret t;
+}
+$struct: Log { int64 n; }
+$impl: Log { $mtd: add(...int64 xs) -> int64 { $for x in xs { $cslf.n <- $cslf.n + x; } $ret $cslf.n; } }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (count() != 0 || count(1, 2, 3) != 3) { $ret 1; }
+    $if (total(100) != 100 || total(100, 1, 2, 3) != 106) { $ret 2; }
+    $var: $arr[int64, 3] a <- [4, 5, 6];
+    $if (total(0, *a) != 15) { $ret 3; }
+    $var: $list[int64] l;
+    l.push(7); l.push(8);
+    $if (total(0, *l) != 15 || total(0, *&a[1..]) != 11) { $ret 4; }
+    $if (connect("ab") != 20005443) { $ret 5; }
+    $if (connect("ab", timeout <- 250, "h2", "http") != 20200693) { $ret 6; }
+    $var: P p; p.a <- 1; p.b <- 2;
+    $var: P q; q.a <- 3; q.b <- 4;
+    $if (pairs(p, q) != 37) { $ret 7; }
+    $var: Log lg;
+    $if (lg.add(1, 2) != 3 || lg.add() != 3 || lg.add(10) != 13) { $ret 8; }
+    $var: &int64 r <- &a[0];
+    $if (total(0, *r, 1) != 5) { $ret 9; }
+    $var: int64 k <- 0;
+    $var: int64 i <- 0;
+    $while (i < 1000) { k <- k + total(0, i, 1); i <- i + 1; }
+    $if (k != 500500) { $ret 10; }
+    $ret 0;
+}

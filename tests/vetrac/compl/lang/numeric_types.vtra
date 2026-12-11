@@ -1,0 +1,39 @@
+# complex numbers, fractions and decimals
+$fn: cx_ok() -> bool {
+    $var: $cmplx a <- $cmplx(1.0, 2.0);
+    $var: $cmplx b <- $cmplx(3.0, -1.0);
+    $var: $cmplx c <- a * b;
+    $var: $cmplx(float64) w <- $cmplx(float64)(3.0, 4.0);
+    $var: $cmplx z;
+    $ret c.real == 5.0 && c.imag == 5.0 && (c / b) == a && w.mag() == 5.0 && (a + z) == a && a.conj().imag == -2.0;
+}
+$fn: frac_ok() -> bool {
+    $var: $frac a <- $frac::of(1, 6);
+    $var: $frac b <- $frac::of(-3, 4);
+    $var: $frac z;
+    $var: $frac c <- a + b;
+    $ret c.signed_num() == -7 && c.below() == 12 && (a * b) == $frac::of(-1, 8) && (a / b) == $frac::of(-2, 9) && b < a && a + z == a && c.floor() == -1 && c.to_str() == "-7/12";
+}
+$fn: dec_ok() -> bool {
+    $var: $decimal a <- $decimal::of("0.1");
+    $var: $decimal b <- $decimal::of("0.2");
+    $var: $decimal c <- a + b;
+    $if (c != $decimal::of("0.3")) { $ret false; }
+    $var: $decimal third <- $decimal::from_int(1) / $decimal::from_int(3);
+    $var: str t <- third.to_str();
+    $if (t != "0.3333333333333333333333333333333333") { $ret false; }
+    $var: $decimal q <- $decimal::of("123456789.000000001") * $decimal::of("-1000000000.5");
+    t <- q.to_str();
+    $if (t != "-123456789061728395.5000000005") { $ret false; }
+    t <- ($decimal(8, 5)::of("99999.5") + $decimal(8, 5)::zero()).to_str();
+    $if (t != "100000") { $ret false; }
+    t <- ($decimal::of("1") / $decimal::of("8") - $decimal::of("2e3")).to_str();
+    $if (t != "-1999.875") { $ret false; }
+    $ret $decimal::of("1.50") == $decimal::of("1.5") && a < b && $decimal::parse("1..2").is_err();
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (!cx_ok()) { $ret 1; }
+    $if (!frac_ok()) { $ret 2; }
+    $if (!dec_ok()) { $ret 3; }
+    $ret 0;
+}

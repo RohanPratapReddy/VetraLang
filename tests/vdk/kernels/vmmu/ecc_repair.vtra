@@ -1,0 +1,51 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit(ARCH_X86_4, 2, 2048);
+    $var: int64 h <- vmmu_map_new(m, g_tok, 1, TIER_DRAM, 2 * 4096, 4096, PERM_R | PERM_W, 0);
+    $var: int64 p <- vmmu_handle_ptr(m, h);
+    $var: int64 pfn <- vmmu_handle_pfn(m, g_tok, h);
+    vmmu_store64(m, 1, p + 64, 0x1234);
+    # a single bit error is corrected on the read, the word is repaired in place, the frame counts it
+    pm_inject_data(m, pfn * PAGE_BYTES + 64, 9);
+    $if (vmmu_load64(m, 1, p + 64) != 0x1234) { $ret 1; }
+    $if (hd(m, H_STAT_ECC_CE) != 1 || fm_ce(m, pfn) != 1) { $ret 2; }
+    $if (vmmu_load64(m, 1, p + 64) != 0x1234 || hd(m, H_STAT_ECC_CE) != 1) { $ret 3; }
+    # the count over the threshold queues the frame for retirement (the scrub finds it)
+    $var: int64 k <- 0;
+    $while (k < 9) { pm_inject_data(m, pfn * PAGE_BYTES + 128, k); pm_r64(m, pfn * PAGE_BYTES + 128); k <- k + 1; }
+    $if (fm_ce(m, pfn) < 8) { $ret 4; }
+    ecc_scrub(m, 2048);
+    $if (hd(m, H_RETIRE_QCOUNT) < 1) { $ret 5; }
+    # an uncorrectable error without a replica: E8312, the bank is quarantined, the mapping is marked
+    $var: int64 h2 <- vmmu_map_new(m, g_tok, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, 0);
+    $var: int64 p2 <- vmmu_handle_ptr(m, h2);
+    $var: int64 pfn2 <- vmmu_handle_pfn(m, g_tok, h2);
+    vmmu_store64(m, 1, p2, 55);
+    pm_inject_data(m, pfn2 * PAGE_BYTES, 3); pm_inject_data(m, pfn2 * PAGE_BYTES, 40);
+    vmmu_load64(m, 1, p2);
+    $if (hd(m, H_LAST_ERR) != E_ECC_UNCORRECTABLE) { $ret 6; }
+    $if (hd(m, H_QUARANTINED) != 1 || (vmmu_handle_flags(m, h2) & FL_QUARANTINE) == 0) { $ret 7; }
+    vmmu_load64(m, 1, p2 + 8);
+    $if (hd(m, H_LAST_ERR) != E_QUARANTINED_BANK) { $ret 8; }
+    $if ((vmmu_health(m) & HF_ECC_DUE) == 0 || (vmmu_health(m) & HF_QUARANTINE) == 0) { $ret 9; }
+    # a replica repairs the same error without the program noticing
+    $var: int64 h3 <- vmmu_map_new(m, g_tok, 1, TIER_CXL, 4096, 4096, PERM_R | PERM_W, 0);
+    $if (vmmu_enable_replica(m, g_tok, 1, h3) != 0) { $ret 10; }
+    $var: int64 p3 <- vmmu_handle_ptr(m, h3);
+    $var: int64 pfn3 <- vmmu_handle_pfn(m, g_tok, h3);
+    vmmu_store64(m, 1, p3 + 16, 0xBEEF);
+    pm_inject_data(m, pfn3 * PAGE_BYTES + 16, 5); pm_inject_data(m, pfn3 * PAGE_BYTES + 16, 6);
+    $if (vmmu_load64(m, 1, p3 + 16) != 0xBEEF || hd(m, H_LAST_ERR) != 0) { $ret 11; }
+    $if (hd(m, H_STAT_REPAIRED) < 1) { $ret 12; }
+    $if (vmmu_load64(m, 1, p3 + 16) != 0xBEEF || hd(m, H_PM_STATUS) != 0) { $ret 13; }
+    # a secret mapping gets no replica
+    $var: int64 hs_ <- vmmu_map_new(m, g_tok, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, FL_SECRET);
+    $if (vmmu_enable_replica(m, g_tok, 1, hs_) != E_POLICY_VIOLATION) { $ret 14; }
+    # the frees of the replicated mapping release both runs
+    $var: int64 used0 <- fa_used_frames(m, TIER_CXL);
+    $if (vmmu_free(m, g_tok, 1, h3) != 0) { $ret 15; }
+    ebr_quiesce(m);
+    $if (fa_used_frames(m, TIER_CXL) != used0 - 2) { $ret 16; }
+    $ret 0;
+}

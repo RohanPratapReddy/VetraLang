@@ -1,0 +1,210 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    vm_fake_enable(17179869184, 8589934592);
+    $sys_mkdir("/root/.tmp/vmem_ck4", 0x1ED);
+    vm_ckpt_configure("/root/.tmp/vmem_ck4", 0);
+    $var: int64 t <- vm_attach_tenant(12001);
+    $var: int64 t2 <- vm_attach_tenant(12002);
+    # tiers: each has defaults, the host tiers are present, the descriptor table answers
+    $var: int64 k <- 0;
+    $while (k < 6) { $if (vm_default_tier_bytes(k) <= 0 || vm_default_latency(k) <= 0 || vm_default_bandwidth(k) <= 0) { $ret 2; } k <- k + 1; }
+    $if (!vm_tier_present(2) || !vm_tier_present(4) || vm_default_latency(0) >= vm_default_latency(2) || vm_default_latency(2) >= vm_default_latency(5)) { $ret 3; }
+    # controller keys: a valid value is taken, a bad value and an unknown key are refused
+    $if (vm_ctl_set(CK_PIN_QUOTA, 1048576) != 0 || vm_ctl_set(CK_PIN_QUOTA, 0 - 5) >= 0 || vm_ctl_set(9999, 1) >= 0) { $ret 4; }
+    # pointers: provenance is exposed before an address can be made a pointer again
+    $var: int64 a <- vm_alloc(t, 4096, 2, 64);
+    $var: int64 p <- vm_ptr_of(a);
+    $var: int64 addr <- vm_expose_provenance(p);
+    $if (addr <= 0 || vm_with_exposed_provenance(addr, 0) != 0 - 8352 || vm_with_exposed_provenance(addr, 1) < 0) { $ret 5; }
+    $if (vm_with_exposed_provenance(addr + 99999999, 1) >= 0) { $ret 6; }
+    $if (vm_ptr_add(p, 16) != p + 16 || vm_ptr_cmp(p, p + 8) >= 0 || vm_ptr_cmp(p + 8, p) <= 0 || vm_ptr_cmp(p, p) != 0) { $ret 7; }
+    $if (vm_ptr_tier(p) != 2) { $ret 8; }
+    # size classes
+    $var: int64 c1 <- vm_slab_class(24, 8);
+    $var: int64 c2 <- vm_slab_class(200, 16);
+    $if (c1 < 0 || c2 <= c1 || vm_slab_size(c1) < 24 || vm_slab_size(c2) < 200 || vm_slab_size(c1) > 64) { $ret 9; }
+    # placement: the chain, the permission matrix
+    $if (!vm_tier_allowed(2, 0) || vm_tier_allowed(4, VM_F_SECRET) || vm_tier_allowed(5, VM_F_SECRET)) { $ret 10; }
+    $if (vm_chain(2, 0, 0) != 2 || vm_chain(2, 1, 0) < 0) { $ret 11; }
+    # heat and demotion windows
+    $var: ptr src <- $sys_mmap(1 <&s 18) as ptr;
+    $var: int64 i <- 0;
+    $var: int64 x <- 21;
+    $while (i < 65536) { x <- (x * 1103515245 + 12345) & 0x7FFFFFFF; store_u8(src + i, (97 + (x >&s 16) % 6) as uint8); i <- i + 1; }
+    $var: int64 hs <- vm_alloc(t, 65536, 2, 64);
+    vmem_write(vm_ptr_of(hs), src, 65536);
+    $if (vm_heat_window(vm_rd(vm_ctl(), VC_NOW_MS) + 150, 16) < 0 || vm_demote_cold(vm_rd(vm_ctl(), VC_NOW_MS) + 1000000, 16) < 0) { $ret 12; }
+    $if (vmem_numa_hint(t, a, 0, 1) < 0 || vm_numa_node_of(a) < 0) { $ret 13; }
+    # compaction: free every other object of a run, then compact and read the survivors
+    $var: ptr hid <- $sys_mmap(1 <&s 16) as ptr;
+    i <- 0;
+    $while (i < 40) { vm_wr(hid, i * 8, vm_alloc(t, 20000, 2, 64)); i <- i + 1; }
+    i <- 0;
+    $while (i < 40) { $var: int64 hh <- vm_rd(hid, i * 8); vmem_write(vm_ptr_of(hh), src, 20000); i <- i + 1; }
+    i <- 0;
+    $while (i < 40) { vm_free(t, vm_rd(hid, i * 8)); i <- i + 2; }
+    vm_ebr_advance(); vm_ebr_advance(); vm_ebr_advance();
+    $var: int64 fr0 <- vm_frag_milli(2);
+    $if (fr0 < 0) { $ret 14; }
+    $if (vm_compact_tier_impl(2) < 0 || vm_sp_update() < 0) { $ret 15; }
+    $var: ptr back <- $sys_mmap(1 <&s 16) as ptr;
+    i <- 1;
+    $while (i < 40) { $var: int64 hh2 <- vm_rd(hid, i * 8); vmem_read(vm_ptr_of(hh2), back, 20000); $if (!vm_mem_eq(back, src, 20000)) { $ret 16; } i <- i + 2; }
+    $if (vm_frag_milli(2) > fr0) { $ret 17; }
+    # the states of the compaction machine: every one of the sixteen is reachable from idle
+    $var: ptr seen <- $sys_mmap(4096) as ptr;
+    vm_wr(seen, CS_IDLE * 8, 1);
+    vm_wr(seen, CS_FLUSHING_DEAD * 8, 0); vm_wr(seen, CS_SLIDING_LIVE * 8, 0); vm_wr(seen, CS_STORAGE_STREAM * 8, 0); vm_wr(seen, CS_COMPUTE_REROUTE * 8, 0);
+    vm_wr(seen, CS_GOT_REKEY * 8, 0); vm_wr(seen, CS_DEDUP_COW * 8, 0); vm_wr(seen, CS_SHADOW_STAGE * 8, 0); vm_wr(seen, CS_BACKPATCH * 8, 0);
+    vm_wr(seen, CS_COMMIT * 8, 0); vm_wr(seen, CS_ILLEGAL_TRAPPED * 8, 0); vm_wr(seen, CS_CATASTROPHIC * 8, 0); vm_wr(seen, CS_CLONE_SPAWN * 8, 0);
+    vm_wr(seen, CS_CLONE_DRAIN * 8, 0); vm_wr(seen, CS_ECC_FAILOVER * 8, 0); vm_wr(seen, CS_PERIODIC_CKPT * 8, 0);
+    $var: int64 changed <- 1;
+    $while (changed == 1) {
+        changed <- 0;
+        $var: int64 s <- 0;
+        $while (s < 16) {
+            $if (vm_rd(seen, s * 8) == 1) {
+                $var: int64 ev <- 1;
+                $while (ev < 40) {
+                    $var: int64 n <- vm_fsm_next(s, ev);
+                    $if (n >= 0 && n < 16 && vm_rd(seen, n * 8) == 0) { vm_wr(seen, n * 8, 1); changed <- 1; }
+                    ev <- ev + 1;
+                }
+            }
+            s <- s + 1;
+        }
+    }
+    $var: int64 reach <- 0;
+    i <- 0;
+    $while (i < 16) { reach <- reach + vm_rd(seen, i * 8); i <- i + 1; }
+    $if (reach != 16 || CS_PERIODIC_CKPT != 15 || CS_ECC_FAILOVER != 14 || CS_CATASTROPHIC != 11) { $ret 18; }
+    # the record fields of the translation table and the reference table
+    $var: ptr row <- vm_tt_find(a);
+    $if (vm_rd(row, TR_ID) != a || vm_rd(row, TR_LOGICAL) == 0 || vm_rd(row, TR_PHYS) == 0 || vm_rd(row, TR_LEN) != 4096 || vm_rd(row, TR_TIER) != 2 || vm_rd(row, TR_NODE) < 0 || vm_rd(row, TR_COHERENCE) < 0 || vm_rd(row, TR_EPOCH) < 1 || vm_rd(row, TR_FLAGS) < 0 || vm_rd(row, TR_CRC) == 0) { $ret 19; }
+    $var: int64 slot <- vm_ref_add(a, 1, BK_SHARED, 0);
+    $var: ptr rr <- vm_rr_slot(slot);
+    $if (vm_rd(rr, RR_SLOT) != slot || vm_rd(rr, RR_REFERENT) != a || vm_rd(rr, RR_SITE) != 1 || vm_rd(rr, RR_KIND) != BK_SHARED || vm_rd(rr, RR_AFFINITY) != 0 || vm_rd(rr, RR_EPOCH) < 1 || vm_rd(rr, RR_VALID) != 1) { $ret 20; }
+    # the invariants: a sound row, a repaired row after a flipped word, no overlap, memory inside the budgets
+    $if (!vm_row_ok(row) || vm_free_memory_check() != 0 || vm_addr_check_collisions() != 0) { $ret 21; }
+    vm_inject_row_corrupt(a, TR_LEN // 8);
+    $var: ptr row2 <- vm_tt_find(a);
+    $if (row2 as int64 == 0 || vm_rd(row2, TR_ID) != a || vm_rd(row2, TR_LEN) != 4096) { $ret 22; }
+    # the offset table: a token is good in its epoch, the rekey moves the epoch, a user read of the table is refused
+    $var: int64 tok <- vm_got_token(a);
+    $var: int64 ep <- vm_got_epoch();
+    $if (tok == 0 || vm_got_resolve(tok, ep) <= 0) { $ret 23; }
+    $if (vm_rekey() < 0 || vm_got_resolve(tok, ep) >= 0) { $ret 24; }
+    $if (vm_user_read_got(vm_rd(vm_ctl(), VC_GOT) + 8) != 0 - 8306 || vm_user_read_got(0x1000) != 0 - 8303) { $ret 25; }
+    # asynchronous requests and the checkpoint stages
+    $var: int64 rq <- vm_migrate_async(t, hs, 4);
+    $if (rq < 0 || vm_pump(16) < 0) { $ret 26; }
+    $var: ptr unit <- $sys_mmap(4096) as ptr;
+    $var: ptr frm <- $sys_mmap(1 <&s 18) as ptr;
+    $var: int64 pl <- vm_ckpt_pack(src, 8192, frm, 8192 + 70000, unit);
+    $if (pl <= 0 || pl > 8192) { $ret 27; }
+    $var: ptr kb <- $sys_mmap(4096) as ptr;
+    vm_ckpt_key(kb, t, 1, 0);
+    $var: ptr kb2 <- $sys_mmap(4096) as ptr;
+    vm_ckpt_key(kb2, t, 2, 0);
+    $if (vm_mem_eq(kb, kb2, 32)) { $ret 28; }
+    # the capability record
+    $var: ptr cap <- $sys_mmap(4096) as ptr;
+    $if (vm_cap_probe(cap) < 0 || vm_cap_validate(cap) < 0) { $ret 29; }
+    vm_wr(cap, CP_PAGE_SIZE, 3000);
+    $if (vm_cap_validate(cap) != 0 - 8356) { $ret 51; }
+    # the errors of the registry, each provoked
+    $if (vm_ad_info(99999, HI_TIER) != 0 - 8303) { $ret 30; }
+    $if (vm_fault_translate(FK_GUARD_HIT, 1, 1) != 0 - 401 || vm_fault_translate(FK_UNMAPPED, 1, 1) != 0 - 8301 || vm_fault_translate(FK_STALE, 1, 1) != 0 - 8302) { $ret 31; }
+    $if (vm_fault_translate(FK_KEY_VIOLATION, 1, 1) != 0 - 8349 || vm_fault_translate(FK_WX, 1, 1) != 0 - 8350 || vm_fault_translate(FK_TAG_MISMATCH, 1, 1) != 0 - 8351) { $ret 32; }
+    $if (vm_fault_translate(FK_ECC_UNCORRECTABLE, 1, 1) != 0 - 8312 || vm_fault_translate(FK_MISALIGNED, 1, 1) != 0 - 8340 || vm_fault_translate(FK_STACK_GUARD, 1, 1) != 0 - 8371) { $ret 33; }
+    $if (vm_fault_translate(FK_MACHINE_CHECK, 1, 1) != 0 - 8309) { $ret 34; }
+    vm_fsm_reset();
+    vm_budget_key(2, BKEY_MIN_BYTES, 4096);
+    $if (vm_budget_shrink_to(2, 4096) != 0 - 8304) { $ret 35; }
+    $var: int64 rg <- 0;
+    $var: int64 last <- 0;
+    $while (rg < 260) { last <- vm_region_open(t, 0); $if (last < 0) { $break; } rg <- rg + 1; }
+    $if (last != 0 - 8305) { $ret 36; }
+    $if (vm_ref_check(slot) < 0 && vm_ref_check(slot) != 0 - 8302 && vm_ref_check(slot) != 0 - 8301) { $ret 37; }
+    vm_free(t, a);
+    $if (vm_ref_check(slot) != 0 - 8301 && vm_ref_check(slot) != 0 - 8303) { $ret 38; }
+    $var: int64 sec <- vm_alloc_secret(t, 64);
+    $if (vm_alloc(t, 64, 2, 24) != 0 - 8340 || vm_alloc(t, 0 - 1, 2, 8) != 0 - 8341 || vm_alloc_exact(t, 64, 6, 8) != 0 - 8342) { $ret 39; }
+    $if (vm_free(t2, sec) != 0 - 8348) { $ret 40; }
+    $var: int64 pn <- vm_alloc(t, 64, 2, 8);
+    vmem_pin(t, pn);
+    $if (vm_free(t, pn) != 0 - 8347) { $ret 41; }
+    vmem_unpin(t, pn);
+    $var: int64 fz <- vm_alloc(t, 64, 2, 8);
+    vmem_freeze(t, fz);
+    $if (vmem_write(vm_ptr_of(fz), src, 8) != 0 - 8315 && vmem_write(vm_ptr_of(fz), src, 8) >= 0) { $ret 42; }
+    $if (vm_ad_free_frames(2, 12345, 1) != 0 - 8316) { $ret 43; }
+    $if (vm_request_frame(2, 12345) != 0 - 8316) { $ret 44; }
+    $var: int64 pf <- vm_alloc(t, 8192, 2, 4096);
+    $var: int64 pa <- vm_row_phys(vm_tt_find(pf));
+    vm_ad_retire_frame(2, pa);
+    $if (vm_request_frame(2, pa) != 0 - 8355) { $ret 45; }
+    vm_set_deny_mask(1);
+    $if (vm_tier_setup(3, 1 <&s 20, 1, 100, 100) != 0 - 8358) { $ret 46; }
+    vm_set_deny_mask(0);
+    $if (vm_domain_enter(t, t2) != 0 - 8368 || vm_domain_enter(t, t) != 0 || vm_domain_grant(t2, t) < 0 || vm_domain_enter(t, t2) != 0) { $ret 47; }
+    $var: ptr img <- $sys_mmap(1 <&s 20) as ptr;
+    $var: int64 il <- st_img_write(src, 8192, SK_HYBRID, 4096, DT_BYTE, 1, 0, GOAL_BALANCED, img, 1 <&s 20);
+    st_img_set_dict(img, 7, 0x1234);
+    $if (st_img_check_dict(img, il, 7, 0x1234) != 0 || st_img_check_dict(img, il, 8, 0x1234) != 0 - 8385 || st_img_check_dict(img, il, 7, 0x1235) != 0 - 8385) { $ret 48; }
+    # errors by their value: borrow conflict, expired offset, clone pool, async queue, fallback chain, mapping, policy key
+    $var: int64 bh <- vm_alloc(t, 64, 2, 8);
+    $var: int64 bs <- vm_borrow(t, bh, BK_SHARED, 1);
+    $if (vm_borrow(t, bh, BK_EXCL, 1) != 0 - 502) { $ret 52; }
+    vm_borrow_release(bs);
+    $var: int64 gtok <- vm_got_token(bh);
+    $var: int64 gep <- vm_got_epoch();
+    vm_rekey();
+    $if (vm_got_resolve(gtok, gep) != 0 - 8308) { $ret 53; }
+    $if (vm_clone_fault() != 0 - 8311) { $ret 54; }
+    $if (vm_ctl_set(9999, 1) != 0 - 8344) { $ret 55; }
+    $if (vm_alloc(t, 1 <&s 44, 2, 8) != 0 - 8343 && vm_alloc(t, 1 <&s 44, 2, 8) != 0 - 8341) { $ret 56; }
+    $if (vmem_map_file(t, "/root/.tmp/vmem_no_such_file_zz", 0, 4096, 0) != 0 - 8353) { $ret 57; }
+    $var: int64 qi <- 0;
+    $var: int64 qr <- 0;
+    $while (qi < 400 && qr >= 0) { qr <- vm_async_submit(AQ_MIGRATE, t, hs, 4, 0, 0); qi <- qi + 1; }
+    $if (qr != 0 - 8357) { $ret 58; }
+    vm_pump(1024);
+    # the relocation protocol: a row moves, its reference follows, the epoch is revalidated
+    $var: int64 rh <- vm_alloc(t, 4096, 2, 64);
+    vmem_write(vm_ptr_of(rh), src, 4096);
+    $var: ptr rrow <- vm_tt_find(rh);
+    $var: int64 oldph <- vm_row_phys(rrow);
+    $var: int64 rslot <- vm_ref_add(rh, 1, BK_SHARED, 0);
+    $if (vm_relocate_row(rrow, 0 - 1) < 0) { $ret 59; }
+    $var: ptr rrow2 <- vm_tt_find(rh);
+    $if (vm_ref_revalidate(rrow2) < 0 || vm_ref_check(rslot) < 0) { $ret 60; }
+    vm_row_commit(rrow2);
+    vmem_read(vm_ptr_of(rh), back, 4096);
+    $if (!vm_mem_eq(back, src, 4096)) { $ret 61; }
+    # the sealed frame of the checkpoint: the tag opens it, a changed byte does not
+    $var: ptr ak <- $sys_mmap(4096) as ptr;
+    vm_random_bytes(ak, 64);
+    $var: ptr apt <- $sys_mmap(4096) as ptr;
+    $var: ptr act <- $sys_mmap(4096) as ptr;
+    $var: ptr atg <- $sys_mmap(4096) as ptr;
+    $var: ptr aout <- $sys_mmap(4096) as ptr;
+    vm_mem_copy(apt, "authenticated frame", 19);
+    rs_aead_seal(ak, ak + 32, apt, 8, apt, 19, act, atg);
+    $if (rs_aead_open(ak, ak + 32, apt, 8, act, 19, atg, aout) != 0 || !vm_mem_eq(aout, apt, 19)) { $ret 62; }
+    store_u8(act, (vm_u8(act) ^ 1) as uint8);
+    $if (rs_aead_open(ak, ak + 32, apt, 8, act, 19, atg, aout) == 0) { $ret 63; }
+    $var: ptr osl <- $sys_mmap(4096) as ptr;
+    $var: ptr osq <- $sys_mmap(4096) as ptr;
+    $if (vm_checkpoint(0) < 0 || vm_ckpt_load_slot(0, 1, osl, osq) <= 0) { $ret 64; }
+    $if (vm_scope_open(t) < 0) { $ret 49; }
+    $var: int64 depth <- 0;
+    $var: int64 sr <- 0;
+    $while (depth < 70) { sr <- vm_scope_open(t); $if (sr < 0) { $break; } depth <- depth + 1; }
+    $if (sr != 0 - 8371) { $ret 50; }
+    $ret 0;
+}

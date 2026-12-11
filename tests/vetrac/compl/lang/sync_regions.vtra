@@ -1,0 +1,23 @@
+# the form of the owner: calls complete at their statements, spawned routines are joined at the exit
+$var: int64 log <- 0;
+$fn: note(v: int64) -> void { log <- log * 10 + v; }
+$async $fn: slow(v: int64) -> void { sleep_ns(20000000); note(v); }
+$async $fn: value(v: int64) -> int64 { sleep_ns(5000000); $ret v * 2; }
+$fn: reload() -> int64 {
+    $var: int64 c <- 0;
+    # <SYNC::$kernels:$all>
+    c <- $await value(4);
+    slow(1);                      # complete here although nothing awaits it
+    note(2);
+    ~> slow(4);
+    ~> slow(5);
+    note(3);
+    # </SYNC::$kernels:$all>
+    note(6);
+    $ret c;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (reload() != 8) { $ret 1; }
+    $if (log != 123456 && log != 123546) { $ret 2; }
+    $ret 0;
+}

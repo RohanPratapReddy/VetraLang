@@ -1,0 +1,61 @@
+$lang: 6;
+# Verification, folding, dead code, register assignment and the bytes emitted, folded and unfolded.
+$import: ../../../../../vetra/vdk/engines/compilation/vpi;
+
+$var: IrBlock block;
+$var: IrIntervals ranges;
+$var: CodeBytes bytes;
+
+# (6 - 7) * (6 + 7) with 6 and 7 in registers
+$fn: sample(b: &mut IrBlock) -> void {
+    ir_init(b);
+    ir_push(b, IrOp::ConstI64, 1, 0, 0, 6);
+    ir_push(b, IrOp::ConstI64, 2, 0, 0, 7);
+    ir_push(b, IrOp::ConstI64, 9, 0, 0, 100);
+    ir_push(b, IrOp::Sub, 3, 1, 2, 0);
+    ir_push(b, IrOp::Add, 4, 1, 2, 0);
+    ir_push(b, IrOp::Nop, 0, 0, 0, 0);
+    ir_push(b, IrOp::Mul, 5, 3, 4, 0);
+    ir_push(b, IrOp::Ret, 0, 5, 0, 0);
+}
+
+$fn: passes(b: &mut IrBlock, iv: &mut IrIntervals, out: &mut CodeBytes) -> int32 {
+    ir_init(b);
+    $if (ir_verify(b) != CompileError::MalformedIr) { $ret 1; }
+    ir_push(b, IrOp::Ret, 0, 1, 0, 0);
+    $if (ir_verify(b) != CompileError::MalformedIr) { $ret 2; }
+    sample(b);
+    $if (ir_verify(b) != CompileError::Ok) { $ret 3; }
+    $if (compile_block(b, TargetArch::Arm64, iv, out) != CompileError::UnsupportedTarget) { $ret 4; }
+    $if (compile_block(b, TargetArch::X86_64, iv, out) != CompileError::Ok) { $ret 5; }
+    # everything folds to one constant: movabs rax, -13 ; ret
+    $if (b.count != 2 || b.code[0].imm != -13 || out.length != 11) { $ret 6; }
+    $if (out.at[0] != 0x48 || out.at[1] != 0xB8 || out.at[2] != 0xF3 || out.at[9] != 0xFF || out.at[10] != 0xC3) { $ret 7; }
+    sample(b);
+    ir_remove_dead(b);
+    $if (b.count != 6) { $ret 8; }
+    ir_live_intervals(b, iv);
+    $if (ir_assign_registers(iv, 2) != CompileError::SpillUnsupported) { $ret 9; }
+    $if (ir_assign_registers(iv, 3) != CompileError::Ok) { $ret 10; }
+    $if (iv.at[0].slot != 0 || iv.at[1].slot != 1 || iv.at[2].slot != 2 || iv.at[3].slot != 0 || iv.at[4].slot != 0) { $ret 11; }
+    $if (x86_lower(b, iv, out) != CompileError::Ok) { $ret 12; }
+    # two movabs; mov rdx, rax ; sub rdx, rcx ; add rax, rcx ; mov r11, rdx ; imul r11, rax ; mov rax, r11 ; ret
+    $var: Arr[uint8:20] tail <- [0x48, 0x89, 0xC2, 0x48, 0x29, 0xCA, 0x48, 0x01, 0xC8, 0x49, 0x89, 0xD3, 0x4C, 0x0F, 0xAF, 0xD8, 0x4C, 0x89, 0xD8, 0xC3];
+    $if (out.length != 40) { $ret 13; }
+    $var: uint64 i <- 0;
+    $while (i < 20) {
+        $if (out.at[20 + i] != tail[i]) { $ret 14; }
+        i <- i + 1;
+    }
+    # a full block takes nothing more
+    ir_init(b);
+    $while (b.count < IR_CAPACITY) { ir_push(b, IrOp::Nop, 0, 0, 0, 0); }
+    $if (ir_push(b, IrOp::Nop, 0, 0, 0, 0) != CompileError::CapacityReached) { $ret 15; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: int32 code <- 0;
+    $unsafe { code <- passes(&mut block, &mut ranges, &mut bytes); }
+    $ret code;
+}

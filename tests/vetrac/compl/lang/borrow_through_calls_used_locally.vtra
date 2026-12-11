@@ -1,0 +1,43 @@
+$struct: View { &uint64 at; }
+$struct: Obj { str name; uint64 n; }
+$static: str last;
+$static: uint64 total;
+$fn: make(x: &uint64) -> Result[View, int64] { $ret Result[View, int64]::Ok(View { at: x }); }
+$fn: fine() -> Result[uint64, int64] {
+    $var: uint64 x <- 5;
+    $var: View v <- make(&x)?;
+    $ret Result[uint64, int64]::Ok(*v.at);
+}
+$fn: local_use() -> uint64 {
+    $var: uint64 x <- 6;
+    $match (make(&x)) { Result[View, int64]::Ok(v) => { $ret *v.at; }, Result[View, int64]::Err(e) => { } }
+    $ret 0;
+}
+$fn: through(x: &uint64) -> Result[View, int64] { $var: View v <- make(x)?; $ret Result[View, int64]::Ok(v); }
+$fn: bytes(data: &[uint8]) -> Result[uint64, str] {
+    $if (data.len() == 0) { $ret Result[uint64, str]::Err("empty"); }
+    $ret Result[uint64, str]::Ok(data[0] as uint64);
+}
+$fn: number() -> uint64 {
+    $var: Arr[uint8:4] buf <- [7, 0, 0, 0];
+    $match (bytes(&buf[0..4])) { Result[uint64, str]::Ok(n) => { $ret n; }, Result[uint64, str]::Err(e) => { $ret 0; } }
+    $ret 0;
+}
+# keeps a text that is not borrowed from the caller's frame, and only a number read through the references
+$fn: remember(o: &Obj) -> void { last <- o.name; total <- total + o.n; }
+$fn: first(s: &[uint64]) -> uint64 { total <- total + s[0]; $ret s.len(); }
+$fn: counted() -> uint64 {
+    $var: Obj o <- Obj { name: "abc", n: 3 };
+    remember(&o);
+    $var: Arr[uint64:2] x <- [1, 2];
+    $var: $fn(&[uint64]) -> uint64 f <- first;
+    $ret f(&x[0..2]) + first(&x[0..2]);
+}
+$fn: main() -> int64 {
+    $var: uint64 y <- 4;
+    $match (through(&y)) { Result[View, int64]::Ok(v) => { $if (*v.at != 4) { $ret 9; } }, Result[View, int64]::Err(e) => { $ret 8; } }
+    $var: uint64 n <- counted();
+    $if (n != 4 || total != 5 || last.len() != 3) { $ret 7; }
+    $match (fine()) { Result[uint64, int64]::Ok(m) => { $ret (m * 100 + local_use() * 10 + number()) as int64 - 500; }, Result[uint64, int64]::Err(e) => { $ret 1; } }
+    $ret 0;
+}

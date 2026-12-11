@@ -1,0 +1,8 @@
+# binding the list in a named Result takes it out: the same one cannot be taken apart again
+$fn: make() -> Result[$list[uint64], int64] { $var: $list[uint64] l; l.push(1); $ret Result[$list[uint64], int64]::Ok(l); }
+$fn: main() -> int64 {
+    $var: Result[$list[uint64], int64] r <- make();
+    $match (r) { Result[$list[uint64], int64]::Ok(v) => { }, Result[$list[uint64], int64]::Err(e) => { } }
+    $var: $list[uint64] again <- r.unwrap();
+    $ret 0;
+}

@@ -1,0 +1,21 @@
+# reading methods are called through shared references; changing methods through "&mut", on variables and on mutable references held in fields
+$struct: Cell { int64 v; $list[int64] log; }
+$impl: Cell {
+    $mtd: get() -> int64 { $ret $cslf.v; }
+    $mtd: total() -> int64 { $var: int64 t <- $cslf.get(); $for (i in 0..$cslf.log.len()) { t <- t + $cslf.log[i]; } $ret t; }
+    $mtd: set(x: int64) -> void { $cslf.log.push($cslf.v); $cslf.v <- x; }
+}
+$struct: Edit { &mut Cell c; }
+$struct: Look { &Cell c; }
+$fn: read(c: &Cell) -> int64 { $ret c.get() + c.total() + c.log.len() as int64; }
+$fn: write(e: &mut Edit) -> void { e.c.set(9); e.c.v <- e.c.v + 1; }
+$fn: main() -> int64 {
+    $var: Cell a;
+    a.set(3);
+    $var: Edit e <- Edit { c: &mut a };
+    write(&mut e);
+    $var: Look k <- Look { c: &a };
+    $if (k.c.get() != 10 || k.c.total() != 13) { $ret 1; }
+    k <- Look { c: &a };
+    $ret read(&a) - 25;
+}

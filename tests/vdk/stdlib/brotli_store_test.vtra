@@ -1,0 +1,33 @@
+$lang: 6;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/brotli_stream/vpi;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/compression/errors;
+
+$static: Arr[uint16:392438] codes;
+$static: Arr[uint8:70000] input;
+$static: Arr[uint8:70016] packed;
+$static: Arr[uint8:70000] output;
+
+$test: "stored_streams_have_the_expected_bytes" {
+    $var: Arr[uint8:16] out;
+    $var: uint64 n <- 9;
+    $assert(brotli_store("", out[0:16], &mut n) == 0 && n == 1 && out[0] == 6);
+    $assert(brotli_store("abc", out[0:16], &mut n) == 0 && n == 7);
+    $assert(out[0] == 0x20 && out[1] == 0x00 && out[2] == 0x10);
+    $assert(out[3] == 'a' && out[4] == 'b' && out[5] == 'c' && out[6] == 3);
+    $assert(brotli_store("abc", out[0:6], &mut n) == ERR_COMP_DST_BUFFER_TOO_SMALL && n == 0);
+}
+
+$test: "stored_streams_decode_across_blocks" {
+    $var: uint64 i <- 0;
+    $while (i < 70000) { input[i] <- (i % 251) as uint8; i += 1; }
+    $var: uint64 n <- 0;
+    $assert(brotli_store(input[0:65537], packed[0:70016], &mut n) == 0 && n == brotli_store_size(65537) && n == 65544);
+    # the second block holds one byte and starts on a byte boundary
+    $assert(packed[65539] == 0x00 && packed[65540] == 0x00 && packed[65541] == 0x08);
+    $assert(brotli_store(input[0:70000], packed[0:70016], &mut n) == 0 && n == 70007);
+    $var: uint64 m <- 0;
+    $assert(brotli_decompress(packed[0:n], "", output[0:70000], codes[0:392438], &m) == 0 && m == 70000);
+    i <- 0;
+    $while (i < 70000) { $assert(output[i] == input[i]); i += 1; }
+    $assert(brotli_decompress(packed[0:n - 1], "", output[0:70000], codes[0:392438], &m) != 0);
+}

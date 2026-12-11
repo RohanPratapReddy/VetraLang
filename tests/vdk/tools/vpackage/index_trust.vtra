@@ -1,0 +1,129 @@
+$lang: 6;
+# index_trust.vtra : refusals of the package tool's trust rules (vulnerability fix VF-13). No real signature is made here: every case is
+# decided by the rules or by a signature that cannot verify.
+
+$import: ../../../../vetra/vdk/tools/tool_support/digest::*;
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../../../../vetra/vdk/tools/vpackage/registry::*;
+
+$const: str KEY <- "1111111111111111111111111111111111111111111111111111111111111111";
+$const: str OTHER <- "2222222222222222222222222222222222222222222222222222222222222222";
+
+$fn: put(path: str, text: str) -> void {
+    assert(h_mkdir_all(h_parent(path)));
+    h_unlink(path);
+    $var: $list[uint8] bytes <- h_bytes(text);
+    assert(h_write_new(path, bytes.data, bytes.len(), 420));
+}
+$fn: sixty_four(c: str) -> str {
+    $var: str s <- "";
+    $var: uint64 i <- 0;
+    $while (i < 64) {
+        s <- s + c;
+        i <- i + 1;
+    }
+    $ret s;
+}
+$fn: record(name: str, version: str) -> str {
+    $ret "{\"name\":\"" + name + "\",\"vers\":\"" + version + "\",\"deps\":[],\"cksum\":\"sha256:" + sixty_four("a") + "\",\"features\":{},\"yanked\":false,\"v\":1,\"key\":\"" + KEY + "\",\"sig\":\"" + sixty_four("b") + sixty_four("b") + "\"}\n";
+}
+$fn: trust_of(text: str, out: &mut Trust) -> str {
+    put("trust", text);
+    *out <- rg_trust_new();
+    $ret rg_load_trust("trust", out);
+}
+# the fault of a read of package "alpha" with the trust text and the seen line
+$fn: read_alpha(trust_text: str, seen_line: str) -> str {
+    $var: Trust t <- rg_trust_new();
+    assert(trust_of(trust_text, &mut t).length == 0);
+    $var: $list[str] seen <- [];
+    $if (seen_line.length > 0) {
+        seen.push(seen_line);
+    }
+    $var: $list[Record] records <- [];
+    $ret rg_load_trusted("reg", "default", "alpha", &t, &mut seen, &mut records);
+}
+$fn: snapshot(sequence: str, digest: str, key: str) -> void {
+    put(rg_snapshot_path("reg", "alpha"), "vpkg-index alpha " + sequence + " sha256:" + digest + " " + key + " " + sixty_four("c") + sixty_four("c") + "\n");
+}
+
+$test: "a key line without a name pattern is refused" {
+    $var: Trust t <- rg_trust_new();
+    $var: str fault <- trust_of("ed25519 " + KEY + "\n", &mut t);
+    assert(fault.contains("line 1 ") && fault.contains("names a key and no package") && fault.contains("'ed25519 <key> alpha acme/*'") && fault.contains("'*' states every name"));
+    assert(t.keys.len() == 0);
+    fault <- trust_of("# a note\nindex ed25519 " + OTHER + "\n", &mut t);
+    assert(fault.contains("line 2 ") && fault.contains("'index ed25519 <key> alpha acme/*'"));
+    assert(t.index_keys.len() == 0);
+    assert(trust_of("ed25519 " + KEY + " \n", &mut t).contains("no package"));
+    assert(trust_of("ed25519 " + KEY + "    \n", &mut t).contains("no package"));
+    assert(trust_of("ed25519 " + KEY + " *\nindex ed25519 " + OTHER + " *\n", &mut t).length == 0);
+    assert(rg_covers("*", "alpha") && rg_covers("*", "acme/tool"));
+}
+
+$test: "a key signs only the names that its patterns cover" {
+    assert(!rg_covers("", "alpha"));
+    assert(rg_covers("alpha", "alpha"));
+    assert(!rg_covers("alpha", "alphabet"));
+    assert(rg_covers("beta acme/*", "acme/tool"));
+    assert(!rg_covers("beta acme/*", "acmex"));
+
+    put(rg_index_path("reg", "alpha"), record("alpha", "1.0.0"));
+    $var: $list[Record] records <- [];
+    assert(rg_load("reg", "alpha", &mut records).length == 0);
+    $var: Trust t <- rg_trust_new();
+    assert(trust_of("ed25519 " + KEY + " beta other/*\n", &mut t).length == 0);
+    assert(rg_check_signature(&t, &records[0]).contains("not trusted for this name"));
+    assert(trust_of("ed25519 " + KEY + " al*\n", &mut t).length == 0);
+    assert(rg_check_signature(&t, &records[0]).contains("does not verify"));
+}
+
+$test: "damaged trust lines are refused" {
+    $var: Trust t <- rg_trust_new();
+    assert(trust_of("ed25519 " + KEY + " \n", &mut t).length > 0);
+    assert(trust_of("ed25519 " + KEY + " a*b\n", &mut t).length > 0);
+    assert(trust_of("ed25519 " + KEY + "x\n", &mut t).length > 0);
+    assert(trust_of("index " + KEY + "\n", &mut t).length > 0);
+    assert(trust_of("# a note\ned25519 " + KEY + " *\nindex ed25519 " + OTHER + " alpha\n", &mut t).length == 0);
+    assert(t.keys.len() == 1);
+    assert(t.index_keys.len() == 1);
+    assert(t.index_unsigned == 0);
+    assert(trust_of("index ed25519 " + OTHER + " *\nindex unsigned\n", &mut t).contains("contradicts"));
+}
+
+$test: "without an index key no index is read unless the trust file says so" {
+    put(rg_index_path("reg", "alpha"), record("alpha", "1.0.0"));
+    assert(read_alpha("ed25519 " + KEY + " *\n", "").contains("would be read unsigned"));
+    assert(read_alpha("", "").contains("would be read unsigned"));
+    assert(read_alpha("ed25519 " + KEY + " *\nindex unsigned\n", "").length == 0);
+    h_unlink(rg_index_path("reg", "alpha"));
+    assert(read_alpha("ed25519 " + KEY + " *\nindex unsigned\n", "").contains("ERR_PKG_009"));
+}
+
+$test: "with an index key a removed or replayed index is refused" {
+    $var: str both <- record("alpha", "1.0.0") + record("alpha", "1.1.0");
+    put(rg_index_path("reg", "alpha"), both);
+    h_unlink(rg_snapshot_path("reg", "alpha"));
+    $var: str trust <- "index ed25519 " + KEY + " *\n";
+    $var: str digest <- digest_sha256_text(both);
+    assert(read_alpha(trust, "").contains("no readable signed snapshot"));
+
+    snapshot("4", digest, OTHER);
+    assert(read_alpha(trust, "").contains("not trusted for this index"));
+    snapshot("4", digest, KEY);
+    assert(read_alpha("index ed25519 " + KEY + " beta\n", "").contains("not trusted for this index"));
+    # a version taken out of the index
+    put(rg_index_path("reg", "alpha"), record("alpha", "1.0.0"));
+    assert(read_alpha(trust, "").contains("not the one that its snapshot signs"));
+    # an older snapshot than the one accepted before, and a second index under the same sequence
+    put(rg_index_path("reg", "alpha"), both);
+    assert(read_alpha(trust, "default/alpha 5 " + digest).contains("is older"));
+    assert(read_alpha(trust, "default/alpha 4 " + sixty_four("d")).contains("two different indexes"));
+    assert(read_alpha(trust, "default/alpha nonsense").contains("damaged"));
+    # a signature that does not verify accepts nothing
+    assert(read_alpha(trust, "default/alpha 4 " + digest).contains("does not verify"));
+    snapshot("0", digest, KEY);
+    assert(read_alpha(trust, "").contains("damaged or of another package"));
+    h_unlink(rg_index_path("reg", "alpha"));
+    assert(read_alpha(trust, "").contains("ERR_PKG_009"));
+}

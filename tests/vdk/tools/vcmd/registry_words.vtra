@@ -1,0 +1,62 @@
+$lang: 6;
+# The words of `vetra pkg search`, `info` and `yank` as the package tool takes them, and the files a build output never replaces.
+
+$import: ../../../../vetra/vdk/tools/vcmd/matrix/report::*;
+$import: ../../../../vetra/vdk/tools/vcmd/matrix/install::*;
+$import: ../../../../vetra/vdk/tools/vcmd/matrix/project::*;
+
+$fn: refused(sub: str, words: $list[str], undo: bool, registries: $list[str]) -> bool {
+    $var: Ctx c <- ctx_new();
+    $var: $list[str] full <- [];
+    $ret registry_words(&mut c, sub, &words, undo, &registries, &mut full) == ST_USAGE;
+}
+
+$test: "yank names the package and the version apart" {
+    $var: Ctx c <- ctx_new();
+    $var: $list[str] words <- ["dee@1.0.0"];
+    $var: $list[str] registries <- ["--registry=store"];
+    $var: $list[str] full <- [];
+    $assert(registry_words(&mut c, "yank", &words, false, &registries, &mut full) == ST_OK);
+    $assert(full.len() == 4);
+    $assert(full[0] == "yank");
+    $assert(full[1] == "dee");
+    $assert(full[2] == "1.0.0");
+    $assert(full[3] == "--registry=store");
+}
+
+$test: "undo takes a withdrawal back" {
+    $var: Ctx c <- ctx_new();
+    $var: $list[str] words <- ["dee@1.0.0"];
+    $var: $list[str] registries <- ["--registry=store"];
+    $var: $list[str] full <- [];
+    $assert(registry_words(&mut c, "yank", &words, true, &registries, &mut full) == ST_OK);
+    $assert(full[0] == "unyank");
+}
+
+$test: "search and info pass one name" {
+    $var: Ctx c <- ctx_new();
+    $var: $list[str] words <- ["dee"];
+    $var: $list[str] registries <- ["--registry=store"];
+    $var: $list[str] full <- [];
+    $assert(registry_words(&mut c, "info", &words, false, &registries, &mut full) == ST_OK);
+    $assert(full.len() == 3);
+    $assert(full[0] == "info");
+    $assert(full[1] == "dee");
+}
+
+$test: "incomplete or ambiguous words are refused" {
+    $assert(refused("yank", ["dee"], false, ["--registry=store"]));
+    $assert(refused("yank", ["dee@"], false, ["--registry=store"]));
+    $assert(refused("yank", ["@1.0.0"], false, ["--registry=store"]));
+    $assert(refused("info", ["dee@1.0.0"], false, ["--registry=store"]));
+    $assert(refused("search", ["dee", "bee"], false, ["--registry=store"]));
+    $var: $list[str] none <- [];
+    $assert(refused("search", ["dee"], false, none));
+}
+
+$test: "an output never replaces a lock or the record of accepted snapshots" {
+    $var: Ctx c <- ctx_new();
+    $assert(output_allowed(&mut c, "pkg.lock") == ST_USAGE);
+    $assert(output_allowed(&mut c, "pkg.seen") == ST_USAGE);
+    $assert(output_allowed(&mut c, "registrar.pkg.yml") == ST_USAGE);
+}

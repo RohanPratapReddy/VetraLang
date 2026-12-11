@@ -1,0 +1,20 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__boot__/kernel::{ boot_boot };
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/registry::{ DunderError };
+$import: ../../../../vetra/vdk/vre/vvm/exec/exec/core;
+$import: ../../../../vetra/vdk/vre/vvm/exec/exec/vbfexec;
+$import: ../../../../vetra/vdk/vre/vvm/exec/interpreter/jit;
+# executor_fabric.vtra : after the ring zero boot (built with --privilege=off, the loader and test mode) the executor attaches the priority
+# fabric and takes its scheduling settings. The booted controller has no devices, so a work node gets no placement and none is counted.
+# The exit status is the number of the failed check.
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (boot_boot(0xCAFE_BABE) != 0) { $ret 1; }
+    $var: VbfExecutor ex <- VbfExecutor::new(Option[ExecMode]::None, ExecModel::MIME);
+    $if (!ex.attach_fabric(0x5EED).is_ok()) { $ret 2; }
+    $if (ex.sched_quantum_ns != 50000 || ex.steal_threshold != 4) { $ret 3; }
+    $match: ex.place_work(1, false) {
+        Result[uint64, DunderError]::Ok(_) => { $ret 4; },
+        Result[uint64, DunderError]::Err(e) => { $if (e != DunderError::E_UNREGISTERED_DUNDER) { $ret 5; } }
+    }
+    $if (ex.placements_routed != 0) { $ret 6; }
+    $ret 0;
+}

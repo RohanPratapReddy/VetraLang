@@ -1,0 +1,49 @@
+# Test driver: stdin holds an image of 8-byte words. word 0 = routine id, words 1..7 = raw arguments, word 15 = result.
+$fn: cb_exp_neg_sq(double x) -> double { $ret kern_exp(0.0 - x * x); }
+$fn: cb_sin(double x) -> double { $ret kern_sin(x); }
+$fn: cb_cos(double x) -> double { $ret kern_cos(x); }
+$fn: cb_runge(double x) -> double { $ret 1.0 / (1.0 + 25.0 * x * x); }
+$fn: cb_cubic(double x) -> double { $ret x * x * x - 2.0 * x - 5.0; }
+$fn: cb_dcubic(double x) -> double { $ret 3.0 * x * x - 2.0; }
+$fn: cb_parabola(double x) -> double { $ret (x - 1.3) * (x - 1.3) + 2.0; }
+$fn: cb_grow(double t, double y) -> double { $ret y; }
+$fn: cb_decay(double t, double y) -> double { $ret 0.0 - 2.0 * t * y; }
+$fn: cb_osc(double t, ptr y, ptr dy, int64 n) -> int64 {
+    store_f64(dy, load_f64(y + 8));
+    store_f64(dy + 8, 0.0 - load_f64(y));
+    $ret 0;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr buf <- $sys_mmap(1048576);
+    $var: int64 n <- 0;
+    $var: int64 got <- 1;
+    $while (got > 0) {
+        got <- $sys_read(0, buf + n, 65536);
+        $if (got > 0) { n <- n + got; }
+    }
+    $var: int64 id <- load_i64(buf);
+    $var: int64 r1 <- load_i64(buf + 8);
+    $var: int64 r2 <- load_i64(buf + 16);
+    $var: int64 r3 <- load_i64(buf + 24);
+    $var: int64 r4 <- load_i64(buf + 32);
+    $var: int64 r5 <- load_i64(buf + 40);
+    $var: int64 r6 <- load_i64(buf + 48);
+    $var: int64 res <- 0;
+    $if (id == 0) { res <- f_bits(kern_quad_simpson(fn_addr(cb_exp_neg_sq), f_from_bits(r1), f_from_bits(r2), r3)); }
+    $if (id == 1) { res <- f_bits(kern_quad_gauss(fn_addr(cb_sin), f_from_bits(r1), f_from_bits(r2), r3)); }
+    $if (id == 2) { res <- f_bits(kern_quad_adaptive(fn_addr(cb_runge), f_from_bits(r1), f_from_bits(r2), f_from_bits(r3), buf + r4)); }
+    $if (id == 3) { res <- f_bits(kern_bisect(fn_addr(cb_cubic), f_from_bits(r1), f_from_bits(r2), f_from_bits(r3))); }
+    $if (id == 4) { res <- f_bits(kern_brent(fn_addr(cb_cubic), f_from_bits(r1), f_from_bits(r2), f_from_bits(r3))); }
+    $if (id == 5) { res <- f_bits(kern_newton(fn_addr(cb_cubic), fn_addr(cb_dcubic), f_from_bits(r1), f_from_bits(r2), r3)); }
+    $if (id == 6) { res <- f_bits(kern_secant(fn_addr(cb_cubic), f_from_bits(r1), f_from_bits(r2), f_from_bits(r3), r4)); }
+    $if (id == 7) { res <- f_bits(kern_fixed_point(fn_addr(cb_cos), f_from_bits(r1), f_from_bits(r2), r3)); }
+    $if (id == 8) { res <- f_bits(kern_golden(fn_addr(cb_parabola), f_from_bits(r1), f_from_bits(r2), f_from_bits(r3))); }
+    $if (id == 9) { res <- f_bits(kern_deriv(fn_addr(cb_sin), f_from_bits(r1), f_from_bits(r2))); }
+    $if (id == 10) { res <- f_bits(kern_ode_rk_fixed(fn_addr(cb_grow), f_from_bits(r1), f_from_bits(r2), f_from_bits(r3), r4)); }
+    $if (id == 11) { res <- f_bits(kern_ode_adaptive(fn_addr(cb_decay), f_from_bits(r1), f_from_bits(r2), f_from_bits(r3), f_from_bits(r4))); }
+    $if (id == 12) { res <- kern_ode_rk_system(fn_addr(cb_osc), buf + r1, r2, f_from_bits(r3), f_from_bits(r4), buf + r5); }
+    store_i64(buf + 120, res);
+    $var: int64 w <- $sys_write(1, buf, n);
+    $ret 0;
+}

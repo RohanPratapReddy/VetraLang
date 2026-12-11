@@ -1,0 +1,103 @@
+$lang: 6;
+# policy documents and grant evaluation, log records, crash dumps, add-on sets, the hosting handle and conformance over a fixture tree
+$import: ../../../vetra/vdk/vre/foundation/layout/status;
+$import: ../../../vetra/vdk/vre/foundation/files/confined;
+$import: ../../../vetra/vdk/vre/settings/policy/documents;
+$import: ../../../vetra/vdk/vre/settings/policy/grants;
+$import: ../../../vetra/vdk/vre/operation/diagnostics/records;
+$import: ../../../vetra/vdk/vre/operation/diagnostics/dump;
+$import: ../../../vetra/vdk/vre/settings/profiles/membership;
+$import: ../../../vetra/vdk/vre/settings/profiles/sets;
+$import: ../../../vetra/vdk/vre/settings/profiles/closure;
+$import: ../../../vetra/vdk/vre/foundation/module_catalog/loading;
+$import: ../../../vetra/vdk/vre/operation/hosting/runtime;
+$import: ../../../vetra/vdk/vre/operation/conformance/report;
+$import: ../../../vetra/vdk/vre/operation/conformance/rules;
+$import: ../../../vetra/vdk/vre/vlib/vndi/foundation;
+$import: ./expect;
+$import: ./tree_fixture;
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Tally t;
+    fx_setup();
+    $var: $list[uint8] source <- vndi_bytes_of("version: 1\ndefault_profile: \"$strict\"\nprograms:\n  - match: { signer: acme }\n    profile: \"$default\"\n    grant: [ \"fs:read:/srv/data\", \"net:connect:db:5432\", \"gpu\" ]\n    deny: [ \"fs:read:/srv/data/secret\" ]\ndeny: [ \"env\" ]\n");
+    $var: VreGrantTable table;
+    expect(&mut t, vre_grant_document(&source, &mut table) == VRE_OK, "capabilities document");
+    $var: $list[uint8] bad <- vndi_bytes_of("version: 1\ndefault_profile: \"$strict\"\nsurprise: 1\n");
+    $var: VreGrantTable other;
+    expect(&mut t, vre_grant_document(&bad, &mut other) != VRE_OK, "unknown member refused");
+    $var: $list[uint8] services <- vndi_bytes_of("version: 1\ndeny_unlisted: true\nrequire_signed: true\nallow:\n  - { service: fs.read, class: fs }\n  - { service: net.connect, class: net }\n");
+    $var: VreNativeList natives;
+    $var: int64 ns <- vre_native_document(&services, &mut natives);
+    expect(&mut t, ns == VRE_OK, "natives document");
+    $var: VreIdentity who;
+    who.content_sha256 <- "00"; who.signer <- "acme"; who.path <- "/app/main.vmar";
+    $var: $list[str] none;
+    $var: VreGrantSet set;
+    expect(&mut t, vre_grants_evaluate(&table, &natives, &who, "", &none, &none, &mut set) == VRE_OK, "evaluate");
+    expect(&mut t, vre_grant_allows(&set, "fs:read:/srv/data/a.csv"), "granted path");
+    expect(&mut t, !vre_grant_allows(&set, "fs:read:/srv/data/secret"), "denied path");
+    expect(&mut t, !vre_grant_allows(&set, "fs:read:/srv/data/../x"), "unclean request");
+    expect(&mut t, !vre_grant_allows(&set, "gpu"), "class without a listed service");
+    expect(&mut t, vre_grants_evaluate(&table, &natives, &who, "$strict", &none, &none, &mut set) == VRE_OK && !vre_grant_allows(&set, "net:connect:db:5432"), "strict run grants nothing");
+    who.signer <- "stranger";
+    expect(&mut t, vre_grants_evaluate(&table, &natives, &who, "", &none, &none, &mut set) == VRE_OK && !vre_grant_allows(&set, "fs:read:/srv/data/a.csv"), "default profile for others");
+
+    $var: $list[str] fields;
+    fields.push("password=hunter"); fields.push("path=/a\"b");
+    $var: str line <- vre_log_record("warn", "loader", "r1", 5, "x\ny", &fields, "password,token");
+    expect(&mut t, !line.contains("hunter") && line.contains("/a\\\"b") && line.contains("x\\ny"), "record redacted and escaped");
+    expect(&mut t, vre_log_enabled("debug", "gc", "info", "gc=debug", false) && !vre_log_enabled("debug", "loader", "info", "gc=debug", false), "component filter");
+
+    $var: int64 base <- vre_dir_open("it");
+    vre_at_mkdirs(base, "dumps");
+    $var: int64 dumps <- vre_dir_open("it/dumps");
+    $var: VreDump dump;
+    dump.run <- "run1"; dump.stamp <- "20261203T100000"; dump.trap <- "t"; dump.stack <- "s"; dump.modules <- "m";
+    $var: str name <- "";
+    expect(&mut t, vre_dump_write(dumps, &dump, "password", &mut name) && vre_dump_complete(dumps, name), "dump written");
+    expect(&mut t, !vre_dump_write(dumps, &dump, "password", &mut name), "dump never overwritten");
+    dump.stamp <- "20261203T110000";
+    expect(&mut t, vre_dump_write(dumps, &dump, "password", &mut name), "second dump");
+    $var: uint64 removed <- 0;
+    expect(&mut t, vre_dump_prune(dumps, 1, &removed) && removed == 1 && vre_dump_complete(dumps, name), "oldest pruned");
+
+    $var: Arr[uint8:256] m;
+    vre_profile_set(3, m[0:256]);
+    expect(&mut t, vre_set_extend("secure", m[0:256]) > 0 && vre_set_extend("nothing", m[0:256]) == 0, "add-on set");
+
+    $var: VreHost host;
+    host.environment <- ""; host.binary <- "/nowhere/bin/vre"; host.system_home <- "/nowhere"; host.directory <- "it";
+    $var: VreRuntime rt;
+    $var: int64 st <- vre_runtime_create(&mut rt, &host, "it/one");
+    expect(&mut t, st == VRE_OK, "runtime handle over the fixture tree");
+    expect(&mut t, vre_runtime_build_id(&rt).starts_with("sha256:"), "build id");
+    expect(&mut t, vre_host_function_register(&mut rt, "host.lookup", 2, 1, "fs") == VRE_OK, "host service");
+    expect(&mut t, vre_host_function_register(&mut rt, "fs.read", 1, 1, "fs") != VRE_OK, "reserved id");
+    expect(&mut t, vre_host_function_register(&mut rt, "host.lookup", 2, 1, "fs") == VRE_E_INSTALL_CONFLICT, "duplicate");
+    $var: VreGrantSet granted;
+    expect(&mut t, vre_instance_create(&mut rt, &who, "$strict", &mut granted) == VRE_E_NO_ENGINE, "instance needs the machine");
+    expect(&mut t, vre_host_function_register(&mut rt, "host.more", 0, 0, "fs") == VRE_E_INSTALL_CONFLICT, "table frozen");
+    vre_runtime_destroy(&mut rt);
+    expect(&mut t, vre_runtime_build_id(&rt) == "", "destroyed");
+
+    $var: Arr[uint8:256] z;
+    $var: uint64 p <- 0;
+    $var: uint64 differ <- 0;
+    $while (p < 5) { vre_profile_set(p, z[0:256]); differ <- differ + vre_profile_matrix_diff(p, z[0:256]) + vre_profile_open_edges(z[0:256]); p <- p + 1; }
+    expect(&mut t, vre_mod_unresolved() == 0 && differ == 0, "dependencies resolved and profiles closed");
+    # the dependency column of docs/platform/vre/4 itself breaks the rules of its section 8: eight upward edges and eager cycles
+    expect(&mut t, vre_mod_layer_violations() == 8 && vre_eager_cycle_members() == 20, "recorded faults of the shipped table");
+    $var: $list[uint8] raw;
+    $var: str trust <- "";
+    vre_file_load("it/trust.yml", 65536, &mut raw);
+    vre_trust_document(&raw, &mut trust);
+    $var: VreConformance c;
+    $var: int64 good <- vre_conformance_of(vre_dir_open("it/one"), trust, 1800000000, &mut c);
+    expect(&mut t, good == VRE_OK && c.requirement[6] == VRE_HOLDS && c.requirement[4] == VRE_FAILS && c.requirement[1] == VRE_NOT_CHECKED && !c.any_level, "tree verifies, table rules fail, no level claimed");
+    $var: VreConformance d;
+    vre_conformance_of(vre_dir_open("it/tampered"), trust, 1800000000, &mut d);
+    expect(&mut t, d.requirement[6] == VRE_FAILS, "changed tree fails");
+    expect(&mut t, vre_digests_held("a@1,b@2", "a@1,b@3", "b@2") && !vre_digests_held("c@1", "a@1", "") && vre_change_breaks("std_item_removed") == 1 && vre_change_breaks("std_item_added") == 0, "compatibility rules");
+    $ret expect_end(&t);
+}

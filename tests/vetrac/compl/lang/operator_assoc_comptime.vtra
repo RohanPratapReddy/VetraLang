@@ -1,0 +1,16 @@
+$struct: V { int64 x; }
+$impl: V {
+    $operator: "+"(other: V) -> V { $var: V r; r.x <- $cslf.x + other.x; $ret r; }
+    $const K: int64 = 7;
+}
+$trait: T { $const N: int64; }
+$impl: T for V { $const N: int64 = 3; }
+$const: int64 F <- 1;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: V a; $var: V b; a.x <- 1; b.x <- 2;
+    $var: V c <- a + b;
+    $if (c.x != 3) { $ret 1; }
+    $if (V::K != 7 || V::N != 3) { $ret 2; }
+    $if $comptime (F == 1) { $ret 0; }
+    $ret 3;
+}

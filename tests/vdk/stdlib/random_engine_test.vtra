@@ -1,0 +1,58 @@
+$lang: 6;
+# random_engine_test.vtra : the integer random engines of math/numerics/base/prng. Their arithmetic wraps, also in
+# development builds. Expected values: xoshiro256 star star seeded through splitmix64 and pcg32 as computed with exact
+# integers of Python (pcg32 seeded with 42 and 54 gives the published first output), and the ten thousandth outputs of
+# mt19937, minstd_rand0 and minstd_rand that the C++ standard states.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/math/numerics/base/prng;
+
+$fn: xoshiro_case(seed: uint64, first_word: uint64, first: uint64, last: uint64) -> bool {
+    $var: NumXoshiro e;
+    num_xoshiro_seed(&e, seed);
+    $if (e.s0 != first_word) { $ret false; }
+    $if (num_xoshiro_next(&e) != first) { $ret false; }
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 1;
+    $while (i < 1000) { v <- num_xoshiro_next(&e); i += 1; }
+    $ret v == last;
+}
+
+$test: "xoshiro_seeded_through_splitmix" {
+    $assert(xoshiro_case(0, 0xe220a8397b1dcdaf, 0x99ec5f36cb75f2b4, 0x7aac8c483a2edd2f));
+    $assert(xoshiro_case(1, 0x910a2dec89025cc1, 0xb3f2af6d0fc710c5, 0xb8517c33c344d153));
+    $assert(xoshiro_case(18446744073709551615, 0xe4d971771b652c20, 0x8f5520d52a7ead08, 0xc3c93ea5cde434cc));
+}
+
+$test: "pcg_words" {
+    $var: NumPcg e;
+    num_pcg_seed(&e, 42, 54);
+    $assert(num_pcg_next(&e) == 0xa15c02b7);
+    $assert(num_pcg_next(&e) == 0x7b47f409);
+    $assert(num_pcg_next(&e) == 0xba1d3330);
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 3;
+    $while (i < 1000) { v <- num_pcg_next(&e); i += 1; }
+    $assert(v == 0xa47c376);
+    num_pcg_seed(&e, 18446744073709551615, 18446744073709551615);
+    $assert(num_pcg_next(&e) == 0x2675c047);
+    $assert(num_pcg_next(&e) == 0x7779a837);
+}
+
+$test: "standard_ten_thousandth_outputs" {
+    $var: uint64 state <- 1;
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 10000) { v <- num_minstd_next(&state, 16807); i += 1; }
+    $assert(v == 1043618065);
+    state <- 1;
+    i <- 0;
+    $while (i < 10000) { v <- num_minstd_next(&state, 48271); i += 1; }
+    $assert(v == 399268537);
+    state <- 18446744073709551615;
+    $assert(num_minstd_next(&state, 16807) == 50421);
+    $var: Arr[uint64:624] words;
+    $var: NumMt e;
+    num_mt_seed(words[0:624], &e, 5489);
+    i <- 0;
+    $while (i < 10000) { v <- num_mt_next(words[0:624], &e); i += 1; }
+    $assert(v == 4123659995);
+}

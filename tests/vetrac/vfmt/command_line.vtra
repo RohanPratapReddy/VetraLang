@@ -1,0 +1,103 @@
+$lang: 6;
+# command_line.vtra : the formatter command: a diff that the system patch program applies, check statuses, record lines, configuration,
+# identity and writing.
+
+$import: ../../../vetra/vdk/tools/vfmt/vfmt::*;
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../../vdk/tools/support/command::*;
+
+$fn: tool_from(args: $list[str], input: str) -> int64 {
+    $if (command_begin(input) == 0) {
+        $sys_exit(main(args.len() as int64, command_block(&args)));
+    }
+    $ret command_end();
+}
+$fn: tool(args: $list[str]) -> int64 {
+    $ret tool_from(args, "");
+}
+
+$fn: sample() -> str {
+    $var: str source <- "$fn: a() -> void {\n  b();\n  c()\n}\n\n$if (x) $ret 1;\n$fn: d() -> void { e(); }\n";
+    $var: uint64 i <- 0;
+    $while (i < 40) {
+        source <- source + "$var: int64 v" + str_from_u64(i) + " <- " + str_from_u64(i) + ";\n";
+        i <- i + 1;
+    }
+    $ret source + "$fn: z() -> void { q(); }\n";
+}
+$fn: canonical() -> str {
+    put("sample.vtra", sample());
+    assert(tool_from(["vfmt", "--stdin"], "sample.vtra") == 0);
+    $ret text_of("last.out");
+}
+
+$test: "the diff applies with patch and gives the canonical text" {
+    $var: str wanted <- canonical();
+    assert(wanted != sample());
+    assert(tool(["vfmt", "--emit=diff", "sample.vtra"]) == 9);
+    # the changes lie forty lines apart: two hunks
+    $var: $list[str] lines <- h_split(text_of("last.out"), 10);
+    $var: uint64 hunks <- 0;
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $if (lines[i].starts_with("@@ -")) {
+            hunks <- hunks + 1;
+        }
+        i <- i + 1;
+    }
+    assert(hunks == 2);
+    put("change.diff", text_of("last.out"));
+    put("patched.vtra", sample());
+    assert(program(["/usr/bin/patch", "-s", "patched.vtra", "change.diff"], 60) == 0);
+    assert(text_of("patched.vtra") == wanted);
+    put("settled.vtra", wanted);
+    assert(tool(["vfmt", "--emit=diff", "settled.vtra"]) == 0);
+    assert(text_of("last.out") == "");
+}
+
+$test: "check statuses and record lines" {
+    $var: str wanted <- canonical();
+    put("settled.vtra", wanted);
+    assert(tool(["vfmt", "--check", "sample.vtra"]) == 9);
+    assert(printed("would change"));
+    assert(tool(["vfmt", "--check", "--json", "sample.vtra", "settled.vtra"]) == 9);
+    $var: $list[str] records <- h_split(text_of("last.out"), 10);
+    assert(records.len() >= 2);
+    assert(records[0].contains("\"changed\"") && records[0].contains("vfmt::0:0:0"));
+    assert(records[1].contains("\"unchanged\"") && records[1].contains("vfmt::0:0:0"));
+    put("open.vtra", "$fn: f() {\n");
+    assert(tool(["vfmt", "--check", "open.vtra"]) == 1);
+    assert(tool(["vfmt", "--check", "--json", "open.vtra"]) == 1);
+    assert(printed("\"refused\""));
+    assert(tool(["vfmt", "--files=sample.vtra", "--check"]) == 9);
+}
+
+$test: "identity and configuration" {
+    put("call.vtra", "a();");
+    assert(tool(["vfmt", "--print-ident"]) == 0);
+    assert(text_of("last.out") == "vfmt::0:0:0\n");
+    assert(tool(["vfmt", "--ident=vfmt::9:0:0", "sample.vtra"]) == 1);
+    assert(complained("ERR_DCV_FORMATTER_MISMATCH"));
+    assert(tool_from(["vfmt", "--ident=vfmt::0:0:0", "--stdin"], "call.vtra") == 0);
+    assert(text_of("last.out") == "a();\n");
+    put("four.cfg", "fmt.indent: 4\n");
+    put("two.cfg", "fmt.indent = 2\n");
+    put("width.cfg", "fmt.width: 80\n");
+    assert(tool_from(["vfmt", "--config=four.cfg", "--stdin"], "call.vtra") == 0);
+    assert(tool_from(["vfmt", "--config=two.cfg", "--stdin"], "call.vtra") == 1);
+    assert(tool_from(["vfmt", "--config=width.cfg", "--stdin"], "call.vtra") == 1);
+}
+
+$test: "the reinterpretations of bits stay whole" {
+    $var: str source <- "$var: int32 i <*&> y;\ny <&*> i;\n$var: uint32 u <- bitcast<uint32>(y) + $bitcast<uint32>(1.0f32);\n$if (i < *p && u > (1)) {\n    f();\n}\n";
+    put("bits.vtra", source);
+    assert(tool(["vfmt", "--write", "bits.vtra"]) == 0);
+    assert(text_of("bits.vtra") == source);
+}
+
+$test: "writing rewrites the file" {
+    $var: str wanted <- canonical();
+    put("rewritten.vtra", sample());
+    assert(tool(["vfmt", "--write", "rewritten.vtra"]) == 0);
+    assert(text_of("rewritten.vtra") == wanted);
+}

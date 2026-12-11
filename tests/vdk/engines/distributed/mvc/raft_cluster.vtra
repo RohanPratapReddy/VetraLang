@@ -1,0 +1,131 @@
+$lang: 6;
+# Three Raft nodes elect a leader and replicate; a stale log is repaired; counters and clocks join.
+$import: ../../../../../vetra/vdk/engines/distributed/vpi;
+
+$var: RaftNode first;
+$var: RaftNode second;
+$var: RaftNode third;
+$var: AppendRequest wire;
+
+$fn: deliver(leader: &mut RaftNode, follower: &mut RaftNode, peer: uint32, batch: &mut AppendRequest) -> bool {
+    $if (raft_append_for(leader, peer, 64, batch) != DistError::Ok) { $ret false; }
+    $var: AppendReply answer;
+    raft_on_append(follower, batch, &mut answer);
+    $if (raft_on_append_reply(leader, &answer) != DistError::Ok) { $ret false; }
+    $ret answer.success;
+}
+
+$fn: cluster(a: &mut RaftNode, b: &mut RaftNode, c: &mut RaftNode, batch: &mut AppendRequest) -> int32 {
+    raft_init(a, 1);
+    raft_init(b, 2);
+    raft_init(c, 3);
+    $if (raft_add_peer(a, 1) != DistError::Ok || raft_add_peer(a, 2) != DistError::Ok || raft_add_peer(a, 3) != DistError::Ok) { $ret 1; }
+    $if (a.peer_count != 2) { $ret 2; }
+    raft_add_peer(b, 1);
+    raft_add_peer(b, 3);
+    raft_add_peer(c, 1);
+    raft_add_peer(c, 2);
+    $var: VoteRequest ask;
+    $var: VoteReply vote;
+    raft_start_election(a, &mut ask);
+    $if (a.role != RaftRole::Candidate || ask.term != 1) { $ret 3; }
+    raft_on_vote_request(b, &ask, &mut vote);
+    $if (!vote.granted) { $ret 4; }
+    $if (raft_on_vote_reply(a, &vote) != DistError::Ok || a.role != RaftRole::Leader) { $ret 5; }
+    $var: uint64 at <- 0;
+    $if (raft_propose(b, 7, &mut at) != DistError::NotLeader || at != 0) { $ret 6; }
+    $if (raft_propose(a, 10, &mut at) != DistError::Ok || at != 1) { $ret 7; }
+    $if (raft_propose(a, 11, &mut at) != DistError::Ok || at != 2) { $ret 8; }
+    $if (a.commit_index != 0) { $ret 9; }
+    # the new leader assumed an empty log after the election, so the first append carries both entries
+    $if (!deliver(a, b, 2, batch)) { $ret 10; }
+    $if (a.commit_index != 2 || b.log_length != 2 || b.log[1].cmd != 11) { $ret 11; }
+    $if (!deliver(a, b, 2, batch) || b.commit_index != 2) { $ret 12; }
+    # a follower with a conflicting uncommitted entry is repaired
+    c.log[0].term <- 1;
+    c.log[0].index <- 1;
+    c.log[0].cmd <- 10;
+    c.log[1].term <- 0;
+    c.log[1].index <- 2;
+    c.log[1].cmd <- 99;
+    c.log_length <- 2;
+    $if (!deliver(a, c, 3, batch)) { $ret 13; }
+    $if (c.log_length != 2 || c.log[1].cmd != 11 || c.log[1].term != 1 || c.commit_index != 2) { $ret 14; }
+    # a count past the message array is refused
+    batch.count <- 65;
+    $var: AppendReply answer;
+    raft_on_append(c, batch, &mut answer);
+    $if (answer.success) { $ret 15; }
+    # a full log takes nothing more
+    a.log_length <- RAFT_LOG_CAPACITY;
+    $if (raft_propose(a, 12, &mut at) != DistError::CapacityReached) { $ret 16; }
+    # the reserved term is taken from nobody, and a node does not step into it
+    ask.term <- RAFT_TERM_RESERVED;
+    ask.candidate <- 1;
+    raft_on_vote_request(b, &ask, &mut vote);
+    $if (vote.granted || b.current_term != 1) { $ret 17; }
+    batch.term <- RAFT_TERM_RESERVED;
+    batch.count <- 0;
+    raft_on_append(c, batch, &mut answer);
+    $if (answer.success || c.current_term != 1) { $ret 18; }
+    vote.term <- RAFT_TERM_RESERVED;
+    vote.from <- 2;
+    $if (raft_on_vote_reply(a, &vote) != DistError::TermExhausted) { $ret 19; }
+    answer.term <- RAFT_TERM_RESERVED;
+    answer.from <- 2;
+    $if (raft_on_append_reply(a, &answer) != DistError::TermExhausted || a.current_term != 1) { $ret 26; }
+    a.current_term <- RAFT_TERM_RESERVED - 1;
+    $if (raft_start_election(a, &mut ask) != DistError::TermExhausted || a.current_term != RAFT_TERM_RESERVED - 1) { $ret 27; }
+    $ret 0;
+}
+
+$var: PNCounter left;
+$var: PNCounter right;
+
+$fn: counters(l: &mut PNCounter, r: &mut PNCounter) -> int32 {
+    $if (pn_init(l, 65) != DistError::CapacityReached) { $ret 20; }
+    $if (pn_init(l, 3) != DistError::Ok || pn_init(r, 3) != DistError::Ok) { $ret 21; }
+    pn_increment(l, 0, 5);
+    pn_increment(r, 1, 4);
+    pn_decrement(r, 0, 2);
+    $if (pn_increment(r, 3, 1) != DistError::UnknownPeer) { $ret 22; }
+    $var: int64 total <- 0;
+    $if (pn_merge(l, r) != DistError::Ok || pn_value(l, &mut total) != DistError::Ok || total != 7) { $ret 23; }
+    $if (pn_merge(l, r) != DistError::Ok || pn_value(l, &mut total) != DistError::Ok || total != 7) { $ret 24; }
+    $var: LamportClock clock;
+    lamport_init(&mut clock);
+    $var: uint64 now <- 0;
+    $if (lamport_tick(&mut clock, &mut now) != DistError::Ok || now != 1) { $ret 25; }
+    $if (lamport_receive(&mut clock, 9, &mut now) != DistError::Ok || now != 10) { $ret 28; }
+    $if (lamport_receive(&mut clock, 2, &mut now) != DistError::Ok || now != 11) { $ret 29; }
+    $if (lamport_receive(&mut clock, LAMPORT_LAST, &mut now) != DistError::ValueOutOfRange || clock.counter != 11) { $ret 30; }
+    $if (lamport_receive(&mut clock, LAMPORT_LAST - 1, &mut now) != DistError::Ok || now != LAMPORT_LAST) { $ret 31; }
+    $if (lamport_tick(&mut clock, &mut now) != DistError::ValueOutOfRange) { $ret 32; }
+    # counts at the top of their range merge; the value is refused only when int64 cannot hold it
+    r.pos[0] <- 18446744073709551615;
+    r.pos[1] <- 18446744073709551615;
+    $if (pn_merge(l, r) != DistError::Ok || pn_value(l, &mut total) != DistError::ValueOutOfRange) { $ret 33; }
+    $if (pn_increment(l, 0, 1) != DistError::ValueOutOfRange) { $ret 34; }
+    l.neg[0] <- 18446744073709551615;
+    l.neg[1] <- 18446744073709551615;
+    l.neg[2] <- 0;
+    l.pos[2] <- 3;
+    $if (pn_value(l, &mut total) != DistError::Ok || total != 3) { $ret 35; }
+    l.pos[0] <- 0;
+    l.pos[1] <- 0;
+    l.pos[2] <- 0;
+    l.neg[0] <- 9223372036854775808;
+    l.neg[1] <- 0;
+    $if (pn_value(l, &mut total) != DistError::Ok || total != (-9223372036854775807) - 1) { $ret 36; }
+    l.neg[1] <- 1;
+    $if (pn_value(l, &mut total) != DistError::ValueOutOfRange) { $ret 37; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: int32 code <- 0;
+    $unsafe { code <- cluster(&mut first, &mut second, &mut third, &mut wire); }
+    $if (code != 0) { $ret code; }
+    $unsafe { code <- counters(&mut left, &mut right); }
+    $ret code;
+}

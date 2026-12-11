@@ -1,0 +1,41 @@
+$lang: 6;
+# launcher_parse : one launch parse (flag over environment over runtime options, repeatable flags, app arguments after "--"), the refusals (twice, unknown,
+# bad values, source file, ambiguous target), exit statuses, plus policy, trust and install samples and the rematerialization hook state machine.
+$import: ./expect;
+$import: ../../../vetra/vdk/vre/foundation/layout/vpi;
+$import: ../../../vetra/vdk/vre/operation/launcher/vpi;
+$import: ../../../vetra/vdk/vre/settings/policy/vpi;
+$import: ../../../vetra/vdk/vre/delivery/install/vpi;
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Tally tally;
+    $var: VreArgs a;
+    $var: Arr[uint8:512] sc;
+    $var: uint64 o <- 0;
+    $var: uint64 why <- 0;
+    $var: uint64 b <- 0;
+    $var: VreSteps p;
+    $var: str tr <- "version=2\nsigner.acme.scope=image,native\nsigner.acme.from=100\nsigner.acme.until=200\nsigner.acme.rollback_mark=5\nsigner.old.scope=image\nrevoked.old=x\n";
+    expect_named(&mut tally, "parse_run", vre_launch_parse("VETRA_THREADS=4\nVETRA_SANDBOX=strict\nNO_COLOR=1\nVETRA_RUNTIME_OPTIONS=--jit=off\n", "run\napp.vmar\n--limit\nheap=512M\n--limit=frames=10\n--threads\n8\n--strict\n--\nx\ny", sc[0:512], &a) == 0);
+    expect_named(&mut tally, "mode_target", a.mode == VRE_MODE_RUN && a.target == "app.vmar");
+    expect_named(&mut tally, "flag_over_env", vre_arg(&a, "threads") == "8" && vre_arg(&a, "sandbox") == "strict" && vre_arg(&a, "color") == "never" && vre_arg(&a, "jit") == "off");
+    expect_named(&mut tally, "repeatable", a.cnt[30] == 2 && vre_arg_nth(&a, "limit", 0) == "heap=512M" && vre_arg_nth(&a, "limit", 1) == "frames=10");
+    expect_named(&mut tally, "app_args", vre_arg_given(&a, "strict") && a.app_args == "x\ny");
+    expect_named(&mut tally, "flag_twice", vre_launch_parse("", "run\na.vmar\n--strict\n--strict", sc[0:512], &a) == VRE_E_BAD_FLAG);
+    expect_named(&mut tally, "unknown_flag", vre_launch_parse("", "run\na.vmar\n--bogus", sc[0:512], &a) == VRE_E_BAD_FLAG);
+    expect_named(&mut tally, "threads_zero", vre_launch_parse("VETRA_THREADS=0", "run\na.vmar", sc[0:512], &a) == VRE_E_BAD_FLAG);
+    expect_named(&mut tally, "source_file", vre_launch_parse("", "run\na.vtra", sc[0:512], &a) == VRE_E_BINARY_INVALID);
+    expect_named(&mut tally, "ambiguous_target", vre_launch_parse("", "run\na.vmar\n--bin\nx", sc[0:512], &a) == VRE_E_TARGET_AMBIGUOUS);
+    expect_named(&mut tally, "tc_qos_flag", vre_launch_parse("", "run\na.vmar\n--tc-qos=50:25:15", sc[0:512], &a) == VRE_E_TC_QOS);
+    expect_named(&mut tally, "version_mode", vre_launch_parse("", "--version", sc[0:512], &a) == 0 && a.mode == VRE_MODE_VERSION);
+    expect_named(&mut tally, "exit_status", vre_launch_exit(VRE_E_NO_HOME, 3, 0, &o) == 2 && o == 1 && vre_launch_exit(0, 258, 0, &o) == 2 && o == 0 && vre_launch_exit(0, 0, 2, &o) == 130 && o == 2);
+    expect_named(&mut tally, "exit_pick", vre_exit_pick(2, 5) == 5 && vre_exit_pick(8, 3) == 3 && vre_exit_of(VRE_E_VERIFY_REJECT) == 65);
+    expect_named(&mut tally, "trust_signer", vre_trust_check(tr, "acme", "image", 150, 6, &why) == 0 && vre_trust_check(tr, "acme", "image", 250, 6, &why) == VRE_E_TRUST && why == 4);
+    expect_named(&mut tally, "trust_denials", vre_trust_check(tr, "acme", "image", 150, 4, &why) == VRE_E_TRUST && why == 5 && vre_trust_check(tr, "old", "image", 150, 6, &why) == VRE_E_TRUST && why == 2 && vre_trust_check(tr, "zed", "image", 150, 6, &why) == VRE_E_TRUST && why == 1);
+    vre_caps_parse("fs,net,thr", &b);
+    expect_named(&mut tally, "policy_eval", vre_policy_eval(b, 11, 2, 15, 4, 8) == 1 && vre_superuser_check(true, false, false, 0) == VRE_E_SUPERUSER && vre_superuser_check(true, false, false, 2) == 0);
+    expect_named(&mut tally, "plan_upgrade", vre_upgrade_steps("0.9.4,1.0.0", "0.9.4", "1.0.0", &p) == VRE_E_INSTALL_CONFLICT && vre_upgrade_steps("0.9.4", "0.9.4", "1.0.0", &p) == 0 && p.count == 7 && p.default_after == "1.0.0" && p.previous == "0.9.4");
+    expect_named(&mut tally, "rollback", vre_rollback("0.9.4,1.0.0", "0.9.4", false) == 0 && vre_rollback("1.0.0", "0.9.4", false) == VRE_E_NOT_INSTALLED && vre_rollback("0.9.4,1.0.0", "0.9.4", true) == VRE_E_CKPT_INTEGRITY);
+    expect_named(&mut tally, "conf_actions", vre_conf_action(false, "d1", "d1") == 1 && vre_conf_action(false, "d2", "d1") == 2 && vre_conf_action(true, "d1", "d1") == 3);
+    $ret expect_end(&tally);
+}

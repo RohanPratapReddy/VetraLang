@@ -1,0 +1,26 @@
+$lang: 6;
+# pooled HTTP fetch on the mock transport, SQL value comparison
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/vpi;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/db/core/value;
+
+$fn: no_sleep(milliseconds: uint64) -> int64 { $ret 0; }
+
+$test: "pooled_fetch_returns_the_status_and_reuses_the_slot" {
+    $var: HcMock server;
+    $var: HcPool pool;
+    server.calls <- 0; server.fail_first <- 0; server.status <- 204; server.last_len <- 0;
+    hc_pool_init(&pool);
+    $assert(hc_pooled_fetch(&server, &pool, 7, no_sleep) == 204);
+    $assert(hc_pooled_fetch(&server, &pool, 7, no_sleep) == 204);
+    $assert(pool.uses[0] == 2 && pool.state[0] == 1);
+}
+
+$test: "text_values_compare_by_their_bytes" {
+    $var: DbVal a;
+    $var: DbVal b;
+    dbv_text(&a, "abc");
+    dbv_text(&b, "abc");
+    $assert(dbv_eq(&a, &b) && dbv_sql_eq(&a, &b) == 1);
+    dbv_text(&b, "abd");
+    $assert(!dbv_eq(&a, &b) && dbv_sql_eq(&a, &b) == 0);
+}

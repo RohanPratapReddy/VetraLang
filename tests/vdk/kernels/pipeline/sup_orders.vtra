@@ -1,0 +1,37 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/executor;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (exec_boot() != R_OK) { $ret 1; }
+    sup_set_order_key(11, 22);
+    sup_set_epoch(5);
+    $var: uint64 w1 <- order_pack(OP_PRESSURE, 1, 1);
+    $var: int64 oa1 <- order_accept(w1, order_mac(w1, 5), 5, 1);
+    $var: uint64 bp1 <- bud_pressure;
+    $if (oa1 != R_OK) { $ret 2; }
+    $var: bool bok <- (bp1 == 1);
+    $if (!bok) { $ret 3; }
+    $var: uint64 w2 <- order_pack(OP_PRESSURE, 0, 2);
+    $var: int64 oa2 <- order_accept(w2, order_mac(w2, 5) ^ 1, 5, 1);
+    $var: uint64 le2 <- last_error;
+    $if (oa2 != R_DENIED) { $ret 4; }
+    $if (le2 != 9924) { $ret 5; }
+    $var: int64 oa3 <- order_accept(w2, order_mac(w2, 4), 4, 1);
+    $if (oa3 != R_DENIED) { $ret 6; }
+    $var: int64 oa4 <- order_accept(w1, order_mac(w1, 5), 5, 1);
+    $if (oa4 != R_DENIED) { $ret 7; }
+    $var: int64 oa5 <- order_accept(w2, order_mac(w2, 5), 5, 1);
+    $var: uint64 bp5 <- bud_pressure;
+    $if (oa5 != R_OK) { $ret 8; }
+    $if (bp5 != 0) { $ret 9; }
+    $var: uint64 m1 <- order_mac(w1, 5);
+    $var: uint64 m2 <- order_mac(w1, 6);
+    $var: uint64 m3 <- order_mac(w1 ^ 1, 5);
+    $if (m1 == m2) { $ret 10; }
+    $if (m1 == m3) { $ret 11; }
+    $var: uint64 ook <- sup_orders_ok;
+    $var: uint64 orj <- sup_orders_rejected;
+    $if (ook != 2) { $ret 12; }
+    $if (orj != 3) { $ret 13; }
+    $ret 0;
+}

@@ -1,0 +1,209 @@
+$lang: 6;
+# the files of an installation key: who may read them, what a damaged protected file counts as, the parameter sets that are opened, and
+# the hex digits of a seed
+$import: ../../../../vetra/vdk/tools/vetrac/seal/recipe;
+$import: ../../../../vetra/vdk/tools/vetrac/seal/host;
+$import: ../../../../vetra/vdk/tools/vetrac/seal/lock;
+$import: ../../../../vetra/vdk/tools/vetrac/seal/keys;
+$import: ../../../../vetra/vdk/tools/vetrac/seal/ask;
+
+$fn: put(&mut [uint8] out, str text) {
+    $var: uint64 i <- 0;
+    $while (i < text.len()) { out[i] <- text.byte_at(i) as uint8; i += 1; }
+}
+
+$fn: expected_nibble(uint64 c) -> uint64 {
+    $if (c >= 48 && c <= 57) { $ret c - 48; }
+    $if (c >= 97 && c <= 102) { $ret c - 87; }
+    $ret 16;
+}
+
+$fn: mode(str name, uint64 bits) -> bool {
+    $var: Arr[uint8:4096] path;
+    $if (!seal_path(path[0:4096], name, "")) { $ret false; }
+    $ret $sys_call(90, (&path) as ptr, bits, 0, 0, 0) == 0;
+}
+
+$fn: link(str target, str name) -> bool {
+    $var: Arr[uint8:4096] from;
+    $var: Arr[uint8:4096] to;
+    $if (!seal_path(from[0:4096], target, "") || !seal_path(to[0:4096], name, "")) { $ret false; }
+    $ret $sys_call(88, (&from) as ptr, (&to) as ptr, 0, 0, 0) == 0;
+}
+
+$fn: folder(str name) {
+    $var: Arr[uint8:4096] path;
+    $var: int64 n <- 0;
+    $if (seal_path(path[0:4096], name, "")) { n <- seal_make_folder(path[0:4096], 448); }
+}
+
+$fn: make(str where) -> bool {
+    $var: Arr[uint8:16] index;
+    $var: Arr[uint8:32] id;
+    $var: uint64 i <- 0;
+    $while (i < 16) { index[i] <- i as uint8; i += 1; }
+    folder(where);
+    $ret seal_key_create(".", where, "test", index[0:16], id[0:32]) == SEAL_KEY_OK;
+}
+
+$fn: state(str where, bool want_locked, int64 want) -> bool {
+    $var: Arr[uint8:32] seed;
+    $var: Arr[uint8:1] none;
+    $var: bool locked <- false;
+    $var: int64 st <- seal_key_open(where, none[0:0], seed[0:32], &locked);
+    $var: uint64 i <- 0;
+    $if (st != SEAL_KEY_OK) { $while (i < 32) { $if (seed[i] != 0) { $ret false; } i += 1; } }
+    $ret st == want && locked == want_locked;
+}
+
+# rewrites the private file of folder as text
+$fn: rewrite(str where, &[uint8] text) -> bool { $ret seal_store(where, "install_key.private", text, 384); }
+
+$fn: private_text(str where, &[uint8] out) -> int64 {
+    $var: Arr[uint8:4096] path;
+    $if (!seal_path(path[0:4096], where, "install_key.private")) { $ret -1; }
+    $ret seal_load(path[0:4096], out);
+}
+
+# where the first occurrence of word begins, or length
+$fn: find(&[uint8] text, uint64 length, str word) -> uint64 {
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $while (at + word.len() <= length) {
+        i <- 0;
+        $while (i < word.len() && text[at + i] == word.byte_at(i) as uint8) { i += 1; }
+        $if (i == word.len()) { $ret at; }
+        at += 1;
+    }
+    $ret length;
+}
+
+$test: "hex_digits" {
+    $var: uint64 c <- 0;
+    $var: str digits <- "0123456789abcdef";
+    $while (c < 256) {
+        $assert(seal_nibble(c as uint8) == expected_nibble(c));
+        c += 1;
+    }
+    c <- 0;
+    $while (c < 16) {
+        $assert(seal_hex_digit(c) == digits.byte_at(c) as uint8);
+        c += 1;
+    }
+}
+
+$test: "private_key_file" {
+    $assert(make("owned"));
+    $assert(state("owned", false, SEAL_KEY_OK));
+    $assert(mode("owned/install_key.private", 416));
+    $assert(state("owned", false, SEAL_KEY_EXPOSED));
+    $assert(mode("owned/install_key.private", 388));
+    $assert(state("owned", false, SEAL_KEY_EXPOSED));
+    $assert(mode("owned/install_key.private", 256));
+    $assert(state("owned", false, SEAL_KEY_OK));
+    $assert(make("linked"));
+    $var: Arr[uint8:4096] from;
+    $var: Arr[uint8:4096] to;
+    $assert(seal_path(from[0:4096], "linked", "install_key.private"));
+    $assert(seal_path(to[0:4096], "linked", "moved"));
+    $assert(seal_rename(from[0:4096], to[0:4096]) == 0);
+    $assert(link("moved", "linked/install_key.private"));
+    $assert(state("linked", true, SEAL_KEY_EXPOSED));
+}
+
+$test: "password_file" {
+    $var: Arr[uint8:16] words;
+    $var: Arr[uint8:256] out;
+    $var: uint64 i <- 0;
+    put(words[0:16], "a long password\n");
+    $assert(seal_store(".", "secret_words", words[0:16], 384));
+    $assert(seal_ask_file("secret_words", out[0:256]) == 15);
+    $assert(mode("secret_words", 416));
+    $assert(seal_ask_file("secret_words", out[0:256]) == SEAL_ASK_NONE);
+    i <- 0; $while (i < 256) { $assert(out[i] == 0); i += 1; }
+    $assert(mode("secret_words", 384));
+    $assert(link("secret_words", "link_to_words"));
+    $assert(seal_ask_file("link_to_words", out[0:256]) == SEAL_ASK_NONE);
+    folder("a_folder");
+    $assert(seal_ask_file("a_folder", out[0:256]) == SEAL_ASK_NONE);
+    $assert(seal_ask_file("not_there", out[0:256]) == SEAL_ASK_NONE);
+}
+
+$test: "damaged_protected_key_stays_protected" {
+    $var: Arr[uint8:32] password;
+    $var: Arr[uint8:2048] text;
+    $var: Arr[uint8:2048] changed;
+    $var: uint64 i <- 0;
+    $var: uint64 at <- 0;
+    $var: int64 n <- 0;
+    put(password[0:32], "a long password");
+    $assert(make("shut"));
+    $assert(seal_key_protect("shut", password[0:0], password[0:15]) == SEAL_KEY_OK);
+    $assert(state("shut", true, SEAL_KEY_LOCKED));
+    n <- private_text("shut", text[0:2048]);
+    $assert(n > 0);
+    $assert(find(text[0:2048], n as uint64, "memory_kib=47104 passes=1") < n as uint64);
+    # the name of the sealed line is spoiled
+    at <- find(text[0:2048], n as uint64, "sealed=");
+    $assert(at < n as uint64);
+    text[at] <- 120;
+    $assert(rewrite("shut", text[0:n as uint64]));
+    $assert(state("shut", true, SEAL_KEY_DAMAGED));
+    text[at] <- 115;
+    # parameters that are not one of the sets
+    at <- find(text[0:2048], n as uint64, "47104");
+    text[at] <- 49;
+    $assert(rewrite("shut", text[0:n as uint64]));
+    $assert(state("shut", true, SEAL_KEY_DAMAGED));
+    # nothing left of the file but its first line
+    $assert(rewrite("shut", text[0:34]));
+    $assert(state("shut", true, SEAL_KEY_DAMAGED));
+}
+
+# a file as the first parameter set wrote it is still opened
+$test: "first_parameter_set" {
+    $var: Arr[uint8:32] password;
+    $var: Arr[uint8:32] seed;
+    $var: Arr[uint8:32] again;
+    $var: Arr[uint8:32] id;
+    $var: Arr[uint8:64] environment;
+    $var: Arr[uint8:16] salt;
+    $var: Arr[uint8:24] nonce;
+    $var: Arr[uint8:32] sealed;
+    $var: Arr[uint8:16] tag;
+    $var: Arr[uint8:160] bound;
+    $var: Arr[uint8:2048] text;
+    $var: Arr[uint8:2048] old;
+    $var: SealRecord r;
+    $var: bool locked <- false;
+    $var: uint64 i <- 0;
+    $var: uint64 size <- 0;
+    $var: int64 n <- 0;
+    put(password[0:32], "a long password");
+    $assert(make("earlier"));
+    $assert(seal_key_load("earlier", seed[0:32]) == SEAL_KEY_OK);
+    n <- private_text("earlier", text[0:2048]);
+    $assert(n > 0);
+    $assert(seal_field(text[0:n as uint64], "key_id", id[0:32]));
+    $assert(seal_field(text[0:n as uint64], "environment", environment[0:64]));
+    $while (i < 16) { salt[i] <- i as uint8; i += 1; }
+    i <- 0; $while (i < 24) { nonce[i] <- (i + 100) as uint8; i += 1; }
+    size <- seal_key_bound(id[0:32], environment[0:64], salt[0:16], bound[0:160]);
+    $assert(seal_lock_seed(SEAL_LOCK_FIRST, password[0:15], salt[0:16], nonce[0:24], bound[0:size], seed[0:32], sealed[0:32], tag[0:16], false));
+    r.used <- 0;
+    r.full <- false;
+    seal_record_text(&r, old[0:2048], "-----BEGIN VETRA PRIVATE KEY-----\nalgorithm=ML-DSA-87\n");
+    seal_field_line(&r, old[0:2048], "key_id", id[0:32]);
+    seal_field_line(&r, old[0:2048], "environment", environment[0:64]);
+    seal_record_text(&r, old[0:2048], "protection=argon2id memory_kib=19456 passes=2 lanes=1, xchacha20-poly1305\n");
+    seal_field_line(&r, old[0:2048], "salt", salt[0:16]);
+    seal_field_line(&r, old[0:2048], "nonce", nonce[0:24]);
+    seal_field_line(&r, old[0:2048], "sealed", sealed[0:32]);
+    seal_field_line(&r, old[0:2048], "tag", tag[0:16]);
+    seal_record_text(&r, old[0:2048], "-----END VETRA PRIVATE KEY-----\n");
+    $assert(!r.full);
+    $assert(rewrite("earlier", old[0:r.used]));
+    $assert(seal_key_open("earlier", password[0:15], again[0:32], &locked) == SEAL_KEY_OK);
+    $assert(locked);
+    i <- 0; $while (i < 32) { $assert(again[i] == seed[i]); i += 1; }
+}

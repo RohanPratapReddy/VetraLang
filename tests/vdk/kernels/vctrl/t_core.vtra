@@ -1,0 +1,84 @@
+# the keyed MAC against the reference, the constant time compares, CRC and packets, the fast control word, the registry diagnostics, the device life cycle
+$fn: main(int64 argc, ptr argv) -> int64 {
+    boot_ctl(11);
+    $var: SipState s;
+    s.start(0x0706050403020100, 0x0f0e0d0c0b0a0908);
+    s.feed(0x0706050403020100);
+    $if (s.finish() != 0x93f5f5799a932462) { $ret 1; }
+    $if (ct_eq(5, 5) != 1 || ct_eq(5, 6) != 0 || ct_eq(0x8000000000000000, 0) != 0) { $ret 2; }
+    $if (ct_eq_tag(1, 2, 1, 2) != 1 || ct_eq_tag(1, 2, 1, 3) != 0 || ct_eq_tag(1, 2, 0, 2) != 0) { $ret 3; }
+    # CRC32C of the nine ASCII digits is the published check value
+    $var: uint32 c <- 0xFFFFFFFF;
+    $for (i in 0..9) { c <- crc_update(c, (49 + i) as uint8); }
+    $if ((c ^ 0xFFFFFFFF) != 0xE3069283) { $ret 4; }
+    # packets: a command round trip and the refusals
+    $var: Command cm;
+    cm.op <- OP_COPY; cm.work_id <- 77; cm.ext <- 9; cm.device <- 2; cm.dst_device <- 3; cm.bytes <- 123456; cm.kind <- CK_PEER; cm.flag <- 1; cm.tier <- 1; cm.weight <- 0; cm.fn_hash <- 0; cm.epoch <- 1; cm.deps_id <- 0;
+    $var: Packet p;
+    $if (ctl.pack_command(&cm, &mut p) != 0) { $ret 5; }
+    $if (ctl.validate_packet(&p) != 0) { $ret 6; }
+    $var: Command back;
+    $if (ctl.unpack_command(&p, &mut back) != 0 || back.ext != 9 || back.dst_device != 3 || back.bytes != 123456 || back.kind != CK_PEER) { $ret 7; }
+    p.b[60] <- p.b[60] ^ 1;
+    $if (ctl.validate_packet(&p) != ERR_UC_PACKET_MALFORMED) { $ret 8; }
+    ctl.pack_command(&cm, &mut p);
+    p.put16(0, 1234);
+    p.seal_crc();
+    $if (ctl.validate_packet(&p) != ERR_UC_PACKET_MALFORMED) { $ret 9; }
+    ctl.pack_command(&cm, &mut p);
+    p.put32(4, 9999);
+    p.seal_crc();
+    $if (ctl.validate_packet(&p) != ERR_UC_PACKET_MALFORMED) { $ret 10; }
+    cm.op <- OP_MAP; cm.tier <- 2; cm.flag <- 1;
+    ctl.pack_command(&cm, &mut p);
+    $if (ctl.unpack_command(&p, &mut back) != 0 || back.op != OP_MAP || back.tier != 2 || back.flag != 1) { $ret 11; }
+    cm.op <- 200;
+    $if (ctl.pack_command(&cm, &mut p) != ERR_UC_PACKET_MALFORMED) { $ret 12; }
+    # completion packets
+    $var: Completion cp;
+    cp.work_id <- 5; cp.status <- 0; cp.t_start_ns <- 100; cp.t_end_ns <- 900; cp.bytes_moved <- 4096; cp.result_extent <- 3; cp.occupancy_pm <- 700; cp.queue_wait_ns <- 55;
+    ctl.build_completion(&cp, OP_LAUNCH, &mut p);
+    $var: Completion cq;
+    $if (ctl.parse_completion(&p, &mut cq) != 0 || cq.t_end_ns != 900 || cq.bytes_moved != 4096 || cq.occupancy_pm != 700) { $ret 13; }
+    # the fast control word
+    $var: FastWord fw;
+    fw.ctrl_mask <- 2; fw.ring_dir <- 1; fw.lane_prio <- 2; fw.sync_gate <- 1; fw.event_class <- 5; fw.exec_mode <- 3; fw.ctrl_action <- 6; fw.batch_log2 <- 30; fw.epoch_tag <- 5; fw.band <- 0x00070001;
+    $var: uint64 word <- fast_word_encode(&fw);
+    $if ((word >&s 56) != 1) { $ret 14; }
+    $var: FastWord fr;
+    $if (fast_word_decode(word, &mut fr) != 0 || fr.ctrl_mask != 2 || fr.batch_log2 != 30 || fr.band != 0x00070001 || fr.epoch_tag != 5 || fr.exec_mode != 3 || fr.sync_gate != 1) { $ret 15; }
+    $if (fast_word_decode(word ^ (1 <&s 62), &mut fr) != ERR_UC_PACKET_MALFORMED) { $ret 16; }
+    # diagnostics keyed by the scope of a user mention
+    $if (diag_for_scope(SCOPE_FUNCTION) != 801 || diag_for_scope(SCOPE_CLASS) != 802 || diag_for_scope(SCOPE_STRUCT) != 803 || diag_for_scope(SCOPE_REBIND) != 804 || diag_for_scope(SCOPE_EXPRESSION) != 808 || diag_for_scope(SCOPE_EXPORT) != 501) { $ret 17; }
+    # the authority word: the wrong word is a user mention
+    $if (ctl.authorized(1, 2)) { $ret 18; }
+    $if (!ctl.authorized(A_LO, A_HI)) { $ret 19; }
+    $if (ctl.bind(1, 1) != ERR_DUNDER_REBOUND) { $ret 20; }
+    $var: Arr[int64:64] idx;
+    $var: Arr[Decision:64] ds;
+    $if (ctl.decide(1, 2, &idx, 0, &mut ds) != 0 - 1) { $ret 21; }
+    $var: ResView rv;
+    $if (ctl.residency_query(1, 2, 1, &mut rv) != 808) { $ret 22; }
+    # the device life cycle
+    $var: Caps cc;
+    caps_cpu(&mut cc, 0, 4, 100, 1000000000, false);
+    $var: int64 d <- ctl.add_device(&cc);
+    $if (ctl.dev[d].status != DEV_DISCOVERING) { $ret 23; }
+    $if (ctl.dev_event(d, EV_THERMAL_HIGH) != ERR_UC_PACKET_MALFORMED) { $ret 24; }
+    $if (ctl.dev_event(d, EV_CAPS_READY) != 0 || ctl.dev[d].status != DEV_COMPILING) { $ret 25; }
+    $if (ctl.dev_event(d, EV_CAPS_READY) != 0 || ctl.dev[d].status != DEV_READY) { $ret 26; }
+    $if (ctl.dev_event(d, EV_THERMAL_HIGH) != 0 || ctl.dev[d].status != DEV_THROTTLED) { $ret 27; }
+    $if (ctl.dev_event(d, EV_THERMAL_OK) != 0 || ctl.dev[d].status != DEV_READY) { $ret 28; }
+    $if (ctl.dev_event(d, EV_DRAIN) != 0 || ctl.dev[d].status != DEV_DRAINING) { $ret 29; }
+    $if (ctl.dev_event(d, EV_LOST) != 0 || ctl.dev[d].status != DEV_LOST) { $ret 30; }
+    $if (ctl.dev_event(d, EV_LOST) != ERR_UC_PACKET_MALFORMED) { $ret 31; }
+    $if (ctl.dev_event(d, EV_REPROBE_OK) != 0 || ctl.dev[d].status != DEV_READY) { $ret 32; }
+    $if (ctl.check_invariants() != 0) { $ret 33; }
+    # versions compare wrap safe
+    $if (!version_newer(5, 3) || version_newer(3, 5) || !version_newer(1, 4294967295) || version_newer(7, 7)) { $ret 34; }
+    # the error trigger row: bit two selects the controller
+    $if (ctl.error_row(A_LO, A_HI, ERR_UC_TIMEOUT, 0x2000 | (1 <&s 4) | 3, 0 - 1) != 1) { $ret 35; }
+    $if (ctl.error_row(A_LO, A_HI, ERR_UC_TIMEOUT, 0x4000, 0 - 1) != 0 - 1) { $ret 36; }
+    $if (ctl.n.errors_ignored != 1) { $ret 37; }
+    $ret 0;
+}

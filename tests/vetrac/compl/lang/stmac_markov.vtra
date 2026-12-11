@@ -1,0 +1,26 @@
+$struct: Bull { float32 stay <- 0.5; }
+$struct: Bear { float32 stay <- 0.5; }
+$stmac: ($name <- "regime"; $model <- markov-chain){
+    $states: [$struct:Bull, $struct:Bear];
+    $init: $struct:Bull;
+    $transition: (from: Bull, to: Bull, on: clock, prob: Bull.stay);
+    $transition: (from: Bull, to: Bear, on: clock, prob: 1.0 - Bull.stay);
+    $transition: (from: Bear, to: Bull, on: clock, prob: Bear.stay);
+    $transition: (from: Bear, to: Bear, on: clock, prob: 1.0 - Bear.stay);
+}
+$stmac: "doors" {
+    $stdef: "shut" { $on: "push" -> "open"; }
+    $stdef: "open" { $on: "pull" -> "shut"; }
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: regime m;
+    m.init();
+    $var: int64 bulls <- 0;
+    $var: int64 i <- 0;
+    $while (i < 2000) { $if (!m.clock()) { $ret 1; } $if (m.is_in(0)) { bulls <- bulls + 1; } i <- i + 1; }
+    $if (bulls < 800 || bulls > 1200) { $ret 2; }
+    $var: doors d;
+    d.init();
+    $if (d.pull() || !d.push() || d.state() != 1 || !d.pull() || d.state() != 0) { $ret 3; }
+    $ret 0;
+}

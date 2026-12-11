@@ -1,0 +1,182 @@
+$lang: 6;
+# the fetch of one index file against a server of this test on the loopback address: a child process answers each exchange with the bytes the case
+# gives it. Nothing outside this machine is asked.
+$import: ../../../vetra/vdk/vre/foundation/layout/status;
+$import: ../../../vetra/vdk/vre/foundation/files/confined;
+$import: ../../../vetra/vdk/vre/settings/policy/documents;
+$import: ../../../vetra/vdk/vre/delivery/integrity/digest;
+$import: ../../../vetra/vdk/vre/delivery/integrity/index_snapshot;
+$import: ../../../vetra/vdk/vre/delivery/distribution/index_fetch;
+$import: ../../../vetra/vdk/vre/vlib/_base/crypto/ciphers_signatures_rng;
+$import: ../../../vetra/vdk/vre/vlib/vndi/foundation;
+$import: ./expect;
+$import: ./tree_fixture;
+
+$const: str INDEX <- "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n";
+$const: str TRUST_FILE <- "version: 2\nanchors:\n  - kind: registry-index\n    name: official\n    key: \"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\"\n";
+
+$struct: Server { int64 socket; str origin; }
+
+$fn: hex(&$list[uint8] bytes) -> str {
+    $var: $list[uint8] out;
+    $var: uint64 i <- 0;
+    $while (i < bytes.len()) {
+        $var: uint8 high <- bytes[i] // 16;
+        $var: uint8 low <- bytes[i] % 16;
+        $if (high < 10) { out.push(48 + high); } $else { out.push(87 + high); }
+        $if (low < 10) { out.push(48 + low); } $else { out.push(87 + low); }
+        i <- i + 1;
+    }
+    $ret vndi_list_str(&out);
+}
+
+$fn: snapshot_of(uint64 which, &$list[uint8] index) -> $list[uint8] {
+    $var: str digest <- vre_digest_hex(index);
+    $var: $list[uint8] message <- vndi_bytes_of(vre_snapshot_message("demo", 3, digest, 0));
+    $var: $list[uint8] signature <- fx_signature(which, &message);
+    $var: Ed25519Signer signer <- fx_signer(which);
+    $var: $list[uint8] key <- signer.public_key();
+    $var: str s <- fx_join("vpkg-index demo 3 sha256:", digest);
+    s <- fx_join(s, fx_join(" ", hex(&key)));
+    s <- fx_join(s, fx_join(" ", fx_join(hex(&signature), "\n")));
+    $ret vndi_bytes_of(s);
+}
+
+# a listening socket on 127.0.0.1 and a port the kernel picks
+$fn: server_open() -> Server {
+    $var: Server s;
+    $var: Arr[uint8:16] name;
+    $var: Arr[uint32:1] length;
+    $var: uint64 i <- 0;
+    $while (i < 16) { name[i] <- 0; i <- i + 1; }
+    name[0] <- 2; name[4] <- 127; name[7] <- 1;
+    length[0] <- 16;
+    s.socket <- vndi_os_call(vndi_os_socket, 2, 1, 0, 0, 0);
+    $assert(s.socket >= 0);
+    $assert(vndi_os_call(vndi_os_bind, s.socket, (&name) as ptr as int64, 16, 0, 0) == 0);
+    $assert(vndi_os_call(vndi_os_listen, s.socket, 8, 0, 0, 0) == 0);
+    $assert($sys_call(51, s.socket, (&name) as ptr as int64, (&length) as ptr as int64) == 0);
+    $var: uint64 port <- (name[2] as uint64) * 256 + name[3] as uint64;
+    s.origin <- fx_join("http://127.0.0.1:", str_from_u64(port));
+    $ret s;
+}
+
+# a child that takes one connection, keeps the request in the file `kept`, sends `answer` and ends; with silent it holds the connection and
+# sends nothing. It ends by itself after twenty seconds whatever happens.
+$fn: serve_once(&Server s, &$list[uint8] answer, str kept, bool silent) -> int64 {
+    $var: int64 child <- $sys_call(57);
+    $assert(child >= 0);
+    $if (child != 0) { $ret child; }
+    $sys_call(37, 20);
+    $var: int64 d <- vndi_os_call(vndi_os_accept, s.socket, 0, 0, 0, 0);
+    $if (d < 0) { $sys_exit(1); }
+    $var: Arr[uint8:2048] chunk;
+    $var: int64 n <- vndi_os_call(vndi_os_read, d, (&chunk) as ptr as int64, 2048, 0, 0);
+    $var: $list[uint8] request;
+    $var: uint64 i <- 0;
+    $while (n > 0 && i < n as uint64) { request.push(chunk[i]); i <- i + 1; }
+    $var: int64 here <- vre_dir_open(".");
+    vre_at_store(here, kept, &request, 420);
+    $if (silent) { sleep_ns(2000000000); $sys_exit(0); }
+    vndi_write_descriptor(d, answer);
+    vndi_close_descriptor(d);
+    $sys_exit(0);
+    $ret 0;
+}
+
+$fn: reap(int64 child) -> void {
+    $var: Arr[uint32:1] status;
+    $sys_call(61, child, (&status) as ptr as int64, 0, 0);
+}
+
+$fn: answer_of(str head, &$list[uint8] body) -> $list[uint8] {
+    $var: $list[uint8] out <- vndi_bytes_of(head);
+    vndi_bytes_append(&mut out, body);
+    $ret out;
+}
+
+$fn: plain(&$list[uint8] body) -> $list[uint8] {
+    $var: str head <- fx_join("HTTP/1.1 200 OK\r\ncontent-LENGTH: ", str_from_u64(body.len()));
+    $ret answer_of(fx_join(head, "\r\nConnection: close\r\n\r\n"), body);
+}
+
+# one fetch of "demo" answered with `answer`
+$fn: fetched(&Server s, str trust, &$list[uint8] answer, &$list[uint8] snapshot, &mut $list[uint8] index) -> int64 {
+    $var: int64 child <- serve_once(s, answer, "request.txt", false);
+    $var: VreSnapshot none <- VreSnapshot { sequence: 0, digest: "", until: 0 };
+    $var: VreSnapshot out;
+    $var: int64 st <- vre_index_fetch(s.origin, trust, "official", "demo", snapshot, FX_NOW, &none, false, 5000, index, &mut out);
+    reap(child);
+    $ret st;
+}
+
+$fn: refused(&Server s, str trust, str head, &$list[uint8] body, &$list[uint8] snapshot) -> int64 {
+    $var: $list[uint8] answer <- answer_of(head, body);
+    $var: $list[uint8] index;
+    $var: int64 st <- fetched(s, trust, &answer, snapshot, &mut index);
+    $if (index.len() != 0) { $ret VRE_OK; }
+    $ret st;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Tally t;
+    expect(&mut t, vre_index_path("a") == "/index/1/a" && vre_index_path("ab") == "/index/2/ab" && vre_index_path("abc") == "/index/3/a/abc", "short names");
+    expect(&mut t, vre_index_path("demo") == "/index/de/mo/demo" && vre_index_path("crypto-core") == "/index/cr/yp/crypto-core", "long names");
+    expect(&mut t, vre_index_path("") == "" && vre_index_path("..") == "" && vre_index_path("a/b") == "" && vre_index_path("Demo") == "" && vre_index_path("a b") == "" && vre_index_path("a\r\n") == "", "names without a path");
+
+    $var: transport_endpoint e;
+    expect(&mut t, vre_fetch_origin("http://127.0.0.1:8080", &mut e) && e.port == 8080, "loopback origin");
+    expect(&mut t, !vre_fetch_origin("https://127.0.0.1:443", &mut e) && !vre_fetch_origin("http://10.0.0.1:80", &mut e) && !vre_fetch_origin("http://localhost:80", &mut e), "other origins");
+    expect(&mut t, !vre_fetch_origin("http://127.0.0.1", &mut e) && !vre_fetch_origin("http://127.0.0.1:0", &mut e) && !vre_fetch_origin("http://127.0.0.1:80/index", &mut e) && !vre_fetch_origin("http://u@127.0.0.1:80", &mut e), "origin forms");
+
+    $var: $list[uint8] raw <- vndi_bytes_of(TRUST_FILE);
+    $var: str trust <- "";
+    expect(&mut t, vre_trust_document(&raw, &mut trust) == VRE_OK, "trust file");
+    $var: $list[uint8] body <- vndi_bytes_of(INDEX);
+    $var: $list[uint8] signed <- snapshot_of(FX_SIGNER, &body);
+    $var: $list[uint8] stranger <- snapshot_of(FX_STRANGER, &body);
+
+    $var: Server s <- server_open();
+    $var: $list[uint8] good <- plain(&body);
+    $var: $list[uint8] index;
+    expect(&mut t, fetched(&s, trust, &good, &signed, &mut index) == VRE_OK && vndi_bytes_equal(&index, &body), "signed index fetched");
+    $var: $list[uint8] sent;
+    expect(&mut t, vre_file_load("request.txt", 4096, &mut sent), "request kept");
+    $var: str request <- vndi_list_str(&sent);
+    expect(&mut t, request.starts_with("GET /index/de/mo/demo HTTP/1.1\r\nHost: 127.0.0.1:") && request.ends_with("\r\n\r\n") && !request.contains("Authorization"), "request form");
+
+    $var: $list[uint8] dropped;
+    expect(&mut t, fetched(&s, trust, &good, &stranger, &mut dropped) == VRE_E_REGISTRY_SIGNATURE && dropped.len() == 0, "snapshot of a stranger");
+    $var: $list[uint8] other <- vndi_bytes_of("{\"name\":\"demo\",\"version\":\"6.6.6\"}\n");
+    $var: $list[uint8] changed <- plain(&other);
+    expect(&mut t, fetched(&s, trust, &changed, &signed, &mut dropped) == VRE_E_REGISTRY_SIGNATURE && dropped.len() == 0, "changed index");
+
+    $var: $list[uint8] nothing;
+    expect(&mut t, refused(&s, trust, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n", &nothing, &signed) == VRE_E_MODULE_NOT_FOUND, "unknown package");
+    expect(&mut t, refused(&s, trust, "HTTP/1.1 500 Oops\r\nContent-Length: 0\r\n\r\n", &nothing, &signed) == VRE_E_REGISTRY_UNREACHABLE, "server error");
+    expect(&mut t, refused(&s, trust, "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/x\r\nContent-Length: 0\r\n\r\n", &nothing, &signed) == VRE_E_REGISTRY_UNREACHABLE, "redirect");
+    expect(&mut t, refused(&s, trust, "HTTP/1.1 2000 OK\r\nContent-Length: 34\r\n\r\n", &body, &signed) == VRE_E_REGISTRY_UNREACHABLE, "status of four digits");
+    expect(&mut t, refused(&s, trust, "HTTP/1.1 200 OK\r\n\r\n", &body, &signed) == VRE_E_REGISTRY_UNREACHABLE, "no length");
+    expect(&mut t, refused(&s, trust, "HTTP/1.1 200 OK\r\nContent-Length: 34\r\nContent-Length: 34\r\n\r\n", &body, &signed) == VRE_E_REGISTRY_UNREACHABLE, "two lengths");
+    expect(&mut t, refused(&s, trust, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 34\r\n\r\n", &body, &signed) == VRE_E_REGISTRY_UNREACHABLE, "transfer encoding");
+    expect(&mut t, refused(&s, trust, "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 34\r\n\r\n", &body, &signed) == VRE_E_REGISTRY_UNREACHABLE, "content encoding");
+    expect(&mut t, refused(&s, trust, "HTTP/1.1 200 OK\r\nContent-Length: 35\r\n\r\n", &body, &signed) == VRE_E_REGISTRY_UNREACHABLE, "cut body");
+    expect(&mut t, refused(&s, trust, "HTTP/1.1 200 OK\r\nContent-Length: 33\r\n\r\n", &body, &signed) == VRE_E_REGISTRY_UNREACHABLE, "more than announced");
+    expect(&mut t, refused(&s, trust, "HTTP/1.1 200 OK\r\nContent-Length: 4194305\r\n\r\n", &body, &signed) == VRE_E_REGISTRY_UNREACHABLE, "over the ceiling");
+    $var: $list[uint8] endless <- vndi_bytes_of("HTTP/1.1 200 OK\r\n");
+    $while (endless.len() < 9000) { endless.push('x'); }
+    expect(&mut t, fetched(&s, trust, &endless, &signed, &mut dropped) == VRE_E_REGISTRY_UNREACHABLE && dropped.len() == 0, "head without end");
+
+    $var: VreSnapshot none <- VreSnapshot { sequence: 0, digest: "", until: 0 };
+    $var: VreSnapshot out;
+    $var: int64 quiet <- serve_once(&s, &good, "request.txt", true);
+    $var: uint64 before <- vndi_clock_ns(1);
+    expect(&mut t, vre_index_fetch(s.origin, trust, "official", "demo", &signed, FX_NOW, &none, false, 300, &mut dropped, &mut out) == VRE_E_REGISTRY_UNREACHABLE, "silent server");
+    expect(&mut t, vndi_clock_ns(1) - before < 1500000000, "within the time given");
+    reap(quiet);
+    expect(&mut t, vre_index_fetch(s.origin, trust, "official", "demo", &signed, FX_NOW, &none, true, 300, &mut dropped, &mut out) == VRE_E_OFFLINE_MISS, "offline");
+    vndi_close_descriptor(s.socket);
+    expect(&mut t, vre_index_fetch(s.origin, trust, "official", "demo", &signed, FX_NOW, &none, false, 2000, &mut dropped, &mut out) == VRE_E_REGISTRY_UNREACHABLE, "nobody listening");
+    expect(&mut t, dropped.len() == 0 && vre_exit_of(VRE_E_REGISTRY_UNREACHABLE) == 8, "nothing handed out, exit eight");
+    $ret expect_end(&t);
+}

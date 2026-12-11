@@ -1,0 +1,157 @@
+$lang: 6;
+# virtio_devices_test.vtra : console, entropy, balloon and network chains, and the PCI transport, over guest memory held in the test.
+$import: ../../../vetra/others/virt/virtio;
+$import: ../../../vetra/others/virt/memory;
+
+$fn: setup() -> GuestMemoryMap {
+    $var: GuestMemoryMap m <- GuestMemoryMap_new();
+    GuestMemoryMap_add_slot(&mut m, MemSlot { slot_id: 0, guest_phys_start: 0, size: 0x4000, host_addr: 0, read_only: false }).unwrap();
+    $ret m;
+}
+
+# a chain of one buffer
+$fn: chain(gpa: uint64, len: uint32, writable: bool) -> DescriptorChain {
+    $var: DescriptorChain c <- DescriptorChain { head: 0, readable: [], writable: [], total_readable: 0, total_writable: 0 };
+    $if (writable) {
+        c.writable.push(IoVec { gpa: gpa, len: len, device_writable: true });
+        c.total_writable <- len as uint64;
+    } $else {
+        c.readable.push(IoVec { gpa: gpa, len: len, device_writable: false });
+        c.total_readable <- len as uint64;
+    }
+    $ret c;
+}
+
+$fn: put(m: &mut GuestMemoryMap, gpa: uint64, n: uint64, v: uint64) -> void {
+    GuestMemoryMap_write(m, gpa, n, v).unwrap();
+}
+$fn: get(m: &GuestMemoryMap, gpa: uint64, n: uint64) -> uint64 {
+    $ret GuestMemoryMap_read(m, gpa, n).unwrap();
+}
+
+$test: "console_both_directions" {
+    $var: GuestMemoryMap m <- setup();
+    $var: VirtioConsoleDevice d <- VirtioConsoleDevice_new(80, 25);
+    $assert(VirtioConsoleDevice_config(&d)[0] == 80 && VirtioConsoleDevice_config(&d)[2] == 25);
+    put(&mut m, 0x100, 4, 0x64636261);
+    $var: DescriptorChain t <- chain(0x100, 4, false);
+    $assert(VirtioConsoleDevice_transmit(&mut d, &t, &m).unwrap() == 0);
+    $var: $list[uint8] out <- VirtioConsoleDevice_take_output(&mut d);
+    $assert(out.len() == 4 && out[0] == 97 && out[3] == 100 && d.output.len() == 0);
+    $var: $list[uint8] typed <- [1, 2, 3, 4, 5];
+    VirtioConsoleDevice_host_write(&mut d, &typed).unwrap();
+    $var: DescriptorChain r <- chain(0x200, 3, true);
+    $assert(VirtioConsoleDevice_receive(&mut d, &r, &mut m).unwrap() == 3 && get(&m, 0x200, 4) == 0x030201);
+    $var: DescriptorChain r2 <- chain(0x300, 8, true);
+    $assert(VirtioConsoleDevice_receive(&mut d, &r2, &mut m).unwrap() == 2 && get(&m, 0x300, 2) == 0x0504);
+    $assert(VirtioConsoleDevice_receive(&mut d, &r2, &mut m).unwrap() == 0 && d.input.len() == 0);
+    # more written while part of the earlier bytes waits: order is kept
+    VirtioConsoleDevice_host_write(&mut d, &typed).unwrap();
+    $assert(VirtioConsoleDevice_receive(&mut d, &r, &mut m).unwrap() == 3);
+    VirtioConsoleDevice_host_write(&mut d, &typed).unwrap();
+    $var: DescriptorChain r3 <- chain(0x400, 16, true);
+    $assert(VirtioConsoleDevice_receive(&mut d, &r3, &mut m).unwrap() == 7 && get(&m, 0x400, 7) == 0x05040302010504 && d.input.len() == 0);
+    $assert(VirtioConsoleDevice_transmit(&mut d, &r2, &m).is_err() && VirtioConsoleDevice_receive(&mut d, &t, &mut m).is_err());
+}
+
+$test: "entropy_allowance" {
+    $var: GuestMemoryMap m <- setup();
+    $var: VirtioRngDevice d <- VirtioRngDevice_new();
+    d.allowance <- 100;
+    $var: DescriptorChain c <- chain(0x1000, 64, true);
+    $assert(VirtioRngDevice_handle(&mut d, &c, &mut m).unwrap() == 64);
+    # eight random words are not all zero, and the byte after the buffer stays
+    $assert((get(&m, 0x1000, 8) | get(&m, 0x1008, 8) | get(&m, 0x1038, 8)) != 0 && get(&m, 0x1040, 8) == 0);
+    $assert(VirtioRngDevice_handle(&mut d, &c, &mut m).unwrap() == 36 && d.served == 100);
+    $assert(VirtioRngDevice_handle(&mut d, &c, &mut m).unwrap_err().code == VirtioError::ERR_VIRTIO_QUEUE_FULL);
+    VirtioRngDevice_refill(&mut d, 0xFFFFFFFFFFFFFFFF);
+    $assert(d.allowance == VIRTIO_ENTROPY_MAX_ALLOWANCE);
+}
+
+$test: "balloon_lists" {
+    $var: GuestMemoryMap m <- setup();
+    $var: MemoryBalloonController b <- MemoryBalloonController_new(16 * 4096, 12 * 4096).unwrap();
+    put(&mut m, 0x100, 4, 3);
+    put(&mut m, 0x104, 4, 5);
+    $var: DescriptorChain c <- chain(0x100, 8, false);
+    $assert(VirtioBalloonDevice_inflate(&mut b, &c, &m).unwrap() == 2 && b.inflated.len() == 2);
+    $assert(VirtioBalloonDevice_inflate(&mut b, &c, &m).is_err());
+    # one frame outside the guest: nothing of the list is applied
+    put(&mut m, 0x200, 4, 7);
+    put(&mut m, 0x204, 4, 16);
+    $var: DescriptorChain bad <- chain(0x200, 8, false);
+    $assert(VirtioBalloonDevice_inflate(&mut b, &bad, &m).is_err() && b.inflated.len() == 2);
+    put(&mut m, 0x204, 4, 7);
+    $assert(VirtioBalloonDevice_inflate(&mut b, &bad, &m).is_err() && b.inflated.len() == 2);
+    # three more would pass the minimum of the guest
+    put(&mut m, 0x300, 4, 8);
+    put(&mut m, 0x304, 4, 9);
+    put(&mut m, 0x308, 4, 10);
+    $var: DescriptorChain much <- chain(0x300, 12, false);
+    $assert(VirtioBalloonDevice_inflate(&mut b, &much, &m).unwrap_err().code == VirtioError::ERR_VIRTIO_CAPABILITY_DENIED);
+    $assert(VirtioBalloonDevice_deflate(&mut b, &c, &m).unwrap() == 2 && b.inflated.len() == 0);
+    $var: DescriptorChain odd <- chain(0x100, 6, false);
+    $assert(VirtioBalloonDevice_inflate(&mut b, &odd, &m).is_err());
+}
+
+$test: "network_frames" {
+    $var: GuestMemoryMap m <- setup();
+    $var: $list[uint8] mac <- [2, 0, 0, 0, 0, 1];
+    $var: VirtioNetDevice d <- VirtioNetDevice_new(mac).unwrap();
+    $assert(VirtioNetDevice_config(&d).len() == 8 && VirtioNetDevice_config(&d)[6] == 1);
+    put(&mut m, 0x10C, 8, 0x1122334455667788);
+    $var: DescriptorChain t <- chain(0x100, 26, false);
+    $var: $list[uint8] f <- VirtioNetDevice_transmit(&mut d, &t, &m).unwrap();
+    $assert(f.len() == 14 && f[0] == 0x88 && f[7] == 0x11 && d.tx_packets == 1);
+    put(&mut m, 0x100, 1, 1);
+    $assert(VirtioNetDevice_transmit(&mut d, &t, &m).unwrap_err().code == VirtioError::ERR_VIRTIO_UNSUPPORTED_REQUEST);
+    $var: DescriptorChain r <- chain(0x400, 64, true);
+    $assert(VirtioNetDevice_receive(&mut d, &r, &mut m, &f).unwrap() == 26);
+    $assert(get(&m, 0x40A, 2) == 1 && get(&m, 0x40C, 8) == 0x1122334455667788);
+    $var: DescriptorChain small <- chain(0x500, 20, true);
+    $assert(VirtioNetDevice_receive(&mut d, &small, &mut m, &f).is_err() && d.rx_dropped == 1);
+}
+
+$fn: wr(t: &mut VirtioPciTransport, offset: uint64, width: uint64, v: uint64) -> bool {
+    $ret VirtioPciTransport_write(t, offset, width, v).is_ok();
+}
+$fn: rd(t: &mut VirtioPciTransport, offset: uint64, width: uint64) -> uint64 {
+    $ret VirtioPciTransport_read(t, offset, width).unwrap();
+}
+
+$test: "pci_transport" {
+    $var: GuestMemoryMap m <- setup();
+    $var: $list[uint8] config <- [80, 0, 25, 0];
+    $var: VirtioPciTransport t <- VirtioPciTransport_new(3, 1, 2, 8, config).unwrap();
+    $var: $list[uint8] s <- VirtioPciTransport_config_space(&t);
+    $assert(s.len() == 256 && s[0] == 0xF4 && s[1] == 0x1A && s[2] == 0x43 && s[3] == 0x10 && s[0x34] == 0x40);
+    # walk the capability list: common, notify, interrupt status, device
+    $var: uint64 at <- s[0x34] as uint64;
+    $var: uint64 kinds <- 0;
+    $while (at != 0) {
+        $assert(s[at] == 0x09);
+        kinds <- kinds * 10 + (s[at + 3] as uint64);
+        at <- s[at + 1] as uint64;
+    }
+    $assert(kinds == 1234 && s[0x60] == 4);
+    $assert(rd(&mut t, 0x12, 2) == 2 && rd(&mut t, 0x18, 2) == 8 && rd(&mut t, 0x10, 2) == 0xFFFF);
+    $assert(wr(&mut t, 0x00, 4, 1) && rd(&mut t, 0x04, 4) == 1);
+    $assert(wr(&mut t, 0x14, 1, 1) && wr(&mut t, 0x14, 1, 3));
+    $assert(wr(&mut t, 0x08, 4, 1) && wr(&mut t, 0x0C, 4, 1) && wr(&mut t, 0x14, 1, 11) && rd(&mut t, 0x14, 1) == 11);
+    $assert(wr(&mut t, 0x16, 2, 1) && wr(&mut t, 0x18, 2, 4));
+    $assert(wr(&mut t, 0x20, 8, 0x1000) && wr(&mut t, 0x28, 4, 0x1100) && wr(&mut t, 0x30, 4, 0x1200));
+    $assert(rd(&mut t, 0x20, 4) == 0x1000 && rd(&mut t, 0x28, 8) == 0x1100);
+    $assert(VirtioPciTransport_queue(&t, 1, &m).is_err());
+    $assert(wr(&mut t, 0x1C, 2, 1) && rd(&mut t, 0x1C, 2) == 1);
+    $assert(!wr(&mut t, 0x18, 2, 8) && !wr(&mut t, 0x1C, 2, 0));
+    $assert(!wr(&mut t, 0x3002, 2, 1));
+    $assert(wr(&mut t, 0x14, 1, 15) && VirtioPciTransport_queue(&t, 1, &m).is_ok());
+    $assert(wr(&mut t, 0x3004, 2, 1) && !wr(&mut t, 0x3004, 2, 0) && t.core.notified == 2);
+    $assert(rd(&mut t, 0x2000, 1) == 80 && rd(&mut t, 0x2002, 2) == 25);
+    $assert(VirtioPciTransport_read(&mut t, 0x2004, 1).is_err() && VirtioPciTransport_read(&mut t, 0x13, 1).is_err() && VirtioPciTransport_read(&mut t, 0x12, 4).is_err());
+    VirtioMmioDevice_signal_config_change(&mut t.core);
+    $assert(rd(&mut t, 0x1000, 1) == 2 && rd(&mut t, 0x1000, 1) == 0 && rd(&mut t, 0x15, 1) == 1);
+    $assert(wr(&mut t, 0x14, 1, 0) && rd(&mut t, 0x14, 1) == 0);
+    $var: $list[uint8] none <- [];
+    $assert(VirtioPciTransport_new(0, 0, 1, 8, none).is_err());
+}

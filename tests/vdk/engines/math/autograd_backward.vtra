@@ -1,0 +1,245 @@
+$lang: 6;
+# The autograd executor: gradients of eval texts against known values and central differences of its own forward pass,
+# matrix products, fused chains, and the texts it must refuse. The exit status is the number of the failed case.
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/gst/ty::{ GstConfig, GstFault };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/gst/dp::{ AstArena, AstFunction, GradientTree };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/gst/tx::{ EvalEnv, parse_eval_text };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/gst/tr::{ GradShadowTree };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/gst/sv::{ GstAsyncService };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/ag/ty::{ Tensor, AgFault };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/ag/cx::{ AutogradContext };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/ag/ex::{ LeafBinding, GraphHandle, ForwardResult, gst_forward };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/ag/fs::{ ParamGraph, api_grad };
+
+$fn: vec3(a: float64, b: float64, c: float64) -> Tensor {
+    $var: $list[float64] d <- [a, b, c];
+    $ret Tensor::from_vec(d);
+}
+
+$fn: copy_of(t: &Tensor) -> Tensor { $ret Tensor { shape: t.shape.clone(), data: t.data.clone() }; }
+
+$fn: graph(text: str, x: &Tensor, y: &Tensor) -> Option[ParamGraph] {
+    $var: EvalEnv env <- EvalEnv::new();
+    env.add("x", 0, 0, 0);
+    env.add("y", 0, 1, 0);
+    $var: AstArena arena <- AstArena::new();
+    $match: parse_eval_text(text, env, 4096, &arena, 99) {
+        Result[AstFunction, GstFault]::Ok(f) => { arena.functions.push(f); }
+        Result[AstFunction, GstFault]::Err(e) => { $ret Option[ParamGraph]::None; }
+    }
+    $var: $list[uint32] wrt <- [0, 1];
+    $var: $list[uint32] slots <- [0, 1];
+    $var: $list[LeafBinding] binds <- [];
+    binds.push(LeafBinding { slot: 0, value: copy_of(x) });
+    binds.push(LeafBinding { slot: 1, value: copy_of(y) });
+    $ret Option[ParamGraph]::Some(ParamGraph {
+        svc: GstAsyncService::start(GradientTree::open(7), GstConfig::default_config()), arena: arena, def_id: 99,
+        wrt: wrt, binds: binds, handle: GraphHandle::new(0, true), ctx: AutogradContext::new(1), slot_of_param: slots
+    });
+}
+
+# the gradients of both inputs; None when the text or the run is refused
+$fn: grads(text: str, x: &Tensor, y: &Tensor) -> Option[$list[Tensor]] {
+    $match: graph(text, x, y) {
+        Option[ParamGraph]::Some(g) => {
+            $var: ParamGraph pg <- g;
+            $var: $list[uint32] ins <- [0, 1];
+            $match: api_grad(&pg, Option[Tensor]::None, &ins, true) {
+                Result[$list[Tensor], AgFault]::Ok(l) => { $ret Option[$list[Tensor]]::Some(l); }
+                Result[$list[Tensor], AgFault]::Err(e) => { }
+            }
+        }
+        Option[ParamGraph]::None => { }
+    }
+    $ret Option[$list[Tensor]]::None;
+}
+
+# an anomaly checked run of a text is refused
+$fn: traps(text: str, x: &Tensor, y: &Tensor) -> bool {
+    $match: graph(text, x, y) {
+        Option[ParamGraph]::Some(g) => {
+            $var: ParamGraph pg <- g;
+            pg.ctx.set_anomaly_mode(true);
+            $var: $list[uint32] ins <- [0, 1];
+            $match: api_grad(&pg, Option[Tensor]::None, &ins, true) {
+                Result[$list[Tensor], AgFault]::Ok(l) => { $ret false; }
+                Result[$list[Tensor], AgFault]::Err(e) => { $ret true; }
+            }
+        }
+        Option[ParamGraph]::None => { }
+    }
+    $ret false;
+}
+
+$fn: refused(text: str) -> bool {
+    $var: Tensor x <- vec3(1.0, 2.0, 3.0);
+    $var: Tensor y <- vec3(0.5, 1.5, 2.5);
+    $match: grads(text, &x, &y) {
+        Option[$list[Tensor]]::Some(l) => { $ret false; }
+        Option[$list[Tensor]]::None => { }
+    }
+    $ret true;
+}
+
+$fn: expect(text: str, x: &Tensor, y: &Tensor, which: uint64, want: &$list[float64]) -> bool {
+    $match: grads(text, x, y) {
+        Option[$list[Tensor]]::Some(l) => {
+            $if (l[which].data.len() != want.len()) { $ret false; }
+            $var: uint64 i <- 0;
+            $while (i < want.len()) {
+                $var: float64 d <- l[which].data[i] - want[i];
+                $if (!(d < 0.00001 && d > -0.00001)) { $ret false; }
+                i <- i + 1;
+            }
+            $ret true;
+        }
+        Option[$list[Tensor]]::None => { }
+    }
+    $ret false;
+}
+
+$fn: three(a: float64, b: float64, c: float64) -> $list[float64] {
+    $var: $list[float64] d <- [a, b, c];
+    $ret d;
+}
+
+$fn: loss(pg: &mut ParamGraph, tree: &GradShadowTree) -> Option[float64] {
+    $match: gst_forward(tree, &pg.arena, &pg.binds) {
+        Result[ForwardResult, AgFault]::Ok(w) => { $ret Option[float64]::Some(w.vals[tree.outputs[0] as uint64].data[0]); }
+        Result[ForwardResult, AgFault]::Err(e) => { }
+    }
+    $ret Option[float64]::None;
+}
+
+$fn: against(pg: &mut ParamGraph, tree: &GradShadowTree, l: &$list[Tensor]) -> bool {
+    $var: uint64 w <- 0;
+    $while (w < 2) {
+        $var: uint64 i <- 0;
+        $while (i < pg.binds[w].value.data.len()) {
+            $var: float64 at <- pg.binds[w].value.data[i];
+            $var: float64 up <- 0.0;
+            $var: float64 dn <- 0.0;
+            pg.binds[w].value.data[i] <- at + 0.000001;
+            $match: loss(pg, tree) { Option[float64]::Some(v) => { up <- v; } Option[float64]::None => { $ret false; } }
+            pg.binds[w].value.data[i] <- at - 0.000001;
+            $match: loss(pg, tree) { Option[float64]::Some(v) => { dn <- v; } Option[float64]::None => { $ret false; } }
+            pg.binds[w].value.data[i] <- at;
+            $var: float64 got <- 0.0;
+            $if (l[w].data.len() > i) { got <- l[w].data[i]; }
+            $var: float64 d <- got - (up - dn) / 0.000002;
+            $if (!(d < 0.0001 && d > -0.0001)) { $ret false; }
+            i <- i + 1;
+        }
+        w <- w + 1;
+    }
+    $ret true;
+}
+
+# every element of both gradients agrees with a central difference
+$fn: differences(text: str, x: &Tensor, y: &Tensor) -> bool {
+    $match: grads(text, x, y) {
+        Option[$list[Tensor]]::Some(l) => {
+            $match: graph(text, x, y) {
+                Option[ParamGraph]::Some(g) => {
+                    $var: ParamGraph pg <- g;
+                    $match: pg.arena.function_of(99) {
+                        Option[AstFunction]::Some(f) => {
+                            $match: pg.svc.build_function(&pg.arena, f) {
+                                Result[GradShadowTree, GstFault]::Ok(tree) => { $ret against(&mut pg, &tree, &l); }
+                                Result[GradShadowTree, GstFault]::Err(e) => { }
+                            }
+                        }
+                        Option[AstFunction]::None => { }
+                    }
+                }
+                Option[ParamGraph]::None => { }
+            }
+        }
+        Option[$list[Tensor]]::None => { }
+    }
+    $ret false;
+}
+
+$fn: smooth(x: &Tensor, y: &Tensor) -> int32 {
+    $if (!differences("sum(x / y + sin(x) * cos(y))", x, y)) { $ret 40; }
+    $if (!differences("sum(x ** y)", x, y)) { $ret 41; }
+    $if (!differences("mean(exp(x) - tan(y / 4.0))", x, y)) { $ret 42; }
+    $if (!differences("sum(tanh(x) * sigmoid(y))", x, y)) { $ret 43; }
+    $if (!differences("sum(softmax(x) * y)", x, y)) { $ret 44; }
+    $if (!differences("sum(sqrt(x) + ln(y) + log10(x) + log2(y))", x, y)) { $ret 45; }
+    $if (!differences("sum(erf(x) + softplus(y) + log1p(x) + expm1(y / 4.0))", x, y)) { $ret 46; }
+    $if (!differences("sum(asin(x) + acos(x) * 2.0 + atan(y))", x, y)) { $ret 47; }
+    $if (!differences("sum(sinh(x) + cosh(y / 2.0) + relu(x - y / 4.0) + abs(x - y))", x, y)) { $ret 48; }
+    $if (!differences("mean(x * x) * sum(y) + x *@ y", x, y)) { $ret 49; }
+    $if (!differences("sum(x @* y @* x)", x, y)) { $ret 50; }
+    $if (!differences("sum(square(x) * pi + e * y)", x, y)) { $ret 51; }
+    $if (!differences("sum(sin(x * y) * sin(x * y) + x * y)", x, y)) { $ret 52; }
+    $var: Tensor m <- Tensor { shape: [2, 3], data: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6] };
+    $var: Tensor n <- Tensor { shape: [3, 2], data: [1.0, 0.5, 0.25, 2.0, 1.5, 0.75] };
+    $if (!differences("sum(sin(x @ y))", &m, &n)) { $ret 53; }
+    $var: Tensor v <- vec3(0.5, 1.0, 1.5);
+    $if (!differences("sum(tanh(x @ y))", &m, &v)) { $ret 54; }
+    $var: Tensor k <- Tensor::scalar(0.4);
+    $if (!differences("sum(x * y + y)", x, &k)) { $ret 55; }
+    $if (!differences("sum(x @* y)", x, &k)) { $ret 56; }
+    $if (!differences("sum(y @* x)", &k, y)) { $ret 57; }
+    # long chains of one operand functions, alone and side by side
+    $if (!differences("sum(sin(cos(exp(sin(x)))))", x, y)) { $ret 58; }
+    $if (!differences("sum(sin(cos(x)) + tanh(exp(y / 4.0)) * sqrt(ln(y + 1.0)))", x, y)) { $ret 59; }
+    $if (!differences("sin(sum(cos(tanh(x @ y))))", &m, &n)) { $ret 60; }
+    $ret 0;
+}
+
+$fn: known(x: &Tensor, y: &Tensor) -> int32 {
+    $var: $list[float64] w <- three(1.5, 2.5, 3.5);
+    $if (!expect("sum(x * y)", x, y, 0, &w)) { $ret 1; }
+    w <- three(3.0, 3.0, 3.0);
+    $if (!expect("sum(3.0 * x - y / 2.0)", x, y, 0, &w)) { $ret 2; }
+    w <- three(-0.5, -0.5, -0.5);
+    $if (!expect("sum(3.0 * x - y / 2.0)", x, y, 1, &w)) { $ret 3; }
+    w <- three(0.27, 0.75, 1.47);
+    $if (!expect("sum(x * x * x)", x, y, 0, &w)) { $ret 4; }
+    w <- three(-1.5, -2.5, -3.5);
+    $if (!expect("sum(-x * y)", x, y, 0, &w)) { $ret 5; }
+    # remainder: derivative one in the first operand, none in the divisor
+    w <- three(0.0, 0.0, 0.0);
+    $if (!expect("sum(y % x)", x, y, 0, &w)) { $ret 6; }
+    w <- three(1.0, 1.0, 1.0);
+    $if (!expect("sum(y % x)", x, y, 1, &w)) { $ret 7; }
+    # a scalar operand receives the sum
+    $var: Tensor s <- Tensor::scalar(2.0);
+    w <- [1.5];
+    $if (!expect("sum(x * y)", x, &s, 1, &w)) { $ret 8; }
+    w <- three(0.0, 0.0, 0.0);
+    $var: Tensor zero <- vec3(0.0, 0.0, 0.0);
+    $if (!expect("sum(x ** 0.0)", &zero, y, 0, &w)) { $ret 9; }
+    $if (!traps("sum(sin(cos(ln(x))))", &zero, y)) { $ret 10; }
+    $ret 0;
+}
+
+# texts that have no value here are refused, not answered with something else
+$fn: refusals(x: &Tensor) -> int32 {
+    $if (!refused("sum(x * z)")) { $ret 20; }
+    $if (!refused("sum(x[0])")) { $ret 21; }
+    $if (!refused("sum(x @@ y)")) { $ret 22; }
+    $if (!refused("sum(sin(x, y))")) { $ret 23; }
+    $if (!refused("sum(foo())")) { $ret 24; }
+    $if (!refused("sum((x, y))")) { $ret 25; }
+    $if (!refused("sum(einsum(\"i,i->\", x, y))")) { $ret 26; }
+    $var: Tensor two <- Tensor::from_vec([1.0, 2.0]);
+    $match: grads("sum(x * y)", x, &two) {
+        Option[$list[Tensor]]::Some(l) => { $ret 27; }
+        Option[$list[Tensor]]::None => { }
+    }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: Tensor x <- vec3(0.3, 0.5, 0.7);
+    $var: Tensor y <- vec3(1.5, 2.5, 3.5);
+    $var: int32 r <- smooth(&x, &y);
+    $if (r != 0) { $ret r; }
+    r <- known(&x, &y);
+    $if (r != 0) { $ret r; }
+    $ret refusals(&x);
+}

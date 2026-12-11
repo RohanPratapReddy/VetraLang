@@ -1,0 +1,18 @@
+# members len and ptr without a call (arrays, str, slices), indexing and copying a str, a byte slice as a string
+$unsafe $fn: unsafe_main(int64 argc, ptr argv) -> int64 {
+    $var: str s <- "abc";
+    $var: uint64 n <- s.len;
+    $var: Arr[uint8:4] a <- [65,66,67,10];
+    $var: uint64 m <- a.len;
+    $if (n != 3) { $ret 1; }
+    $if (m != 4) { $ret 2; }
+    $if (s[1] != 98) { $ret 3; }
+    $if (load_u8(s.ptr + 2) != 99 || load_u8(a.ptr) != 65) { $ret 4; }
+    $var: str t <- a[1:3].to_string();
+    $if (t != "BC") { $ret 5; }
+    $var: str u <- s[0:2].to_string();
+    $if (u != "ab") { $ret 6; }
+    $ret 0;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 { $unsafe { $ret unsafe_main(argc, argv); } }

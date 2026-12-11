@@ -1,0 +1,15 @@
+# what lies behind a pointer or a reference held by a constant is not part of its value
+$struct: View { ptr base; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Arr[int64:2] cells <- [1, 2];
+    $const: ptr p <- (&cells) as ptr;
+    $unsafe { store_i64(p, 9); }
+    $const: View v <- View { base: (&cells) as ptr };
+    $unsafe { store_i64(v.base + 8, 7); }
+    {
+        $const: &mut Arr[int64:2] r <- &mut cells;
+        r[1] += 1;
+        r[0] <- r[0] + 0;
+    }
+    $ret cells[0] + cells[1] - 17;
+}

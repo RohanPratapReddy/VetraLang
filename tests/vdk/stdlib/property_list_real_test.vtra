@@ -1,0 +1,57 @@
+$lang: 6;
+# property_list_real_test.vtra : real values of the XML text form of a property list (file/property_list reader and
+# writer): written values read back bit for bit, the spellings of other writers are read and other texts are refused.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/xml_html/common;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/xml_html/parse;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/xml_html/write;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/property_list/reader;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/property_list/writer;
+
+$fn: bits(value: float64) -> uint64 { $ret __bitcast_i64__(value) as uint64; }
+
+$test: "written_reals_read_back" {
+    $var: PlistWriter w;
+    $var: Arr[uint8:1024] out;
+    # bit patterns: 0.1, -0.0, 1e300, the least subnormal, the largest finite value, 2.0, both infinities
+    $var: Arr[uint64:8] values <- [0x3FB999999999999A, 0x8000000000000000, 0x7E37E43C8800759C, 1, 0x7FEFFFFFFFFFFFFF, 0x4000000000000000, 0x7FF0000000000000, 0xFFF0000000000000];
+    plist_write_begin(&mut w, out[0:1024]);
+    plist_write_open(&mut w, out[0:1024], false);
+    $var: uint64 i <- 0;
+    $while (i < 8) { $assert(plist_write_real(&mut w, out[0:1024], __bitcast_f64__(values[i])) == XML_OK); i += 1; }
+    $assert(plist_write_real(&mut w, out[0:1024], __bitcast_f64__(0x7FF8000000000000)) == XML_OK);
+    plist_write_close(&mut w, out[0:1024]);
+    $var: uint64 n <- 0;
+    $assert(plist_write_end(&mut w, out[0:1024], &mut n) == XML_OK);
+    $var: Arr[XNode:64] nodes;
+    $var: Arr[XAttr:4] attributes;
+    $var: Arr[uint8:2048] arena;
+    $var: XDoc d;
+    $var: XError e;
+    xml_doc_init(&d, nodes[0:64], attributes[0:4], arena[0:2048], XML_STRICT, 0);
+    $assert(xml_parse(&d, out[0:n], &e) == XML_OK);
+    $var: uint64 top <- 0;
+    $assert(plist_check(&d, &top) == XML_OK);
+    $var: float64 v <- 0.0;
+    i <- 0;
+    $while (i < 8) { $assert(plist_real(&d, plist_item(&d, top, i), &v) && bits(v) == values[i]); i += 1; }
+    $assert(plist_real(&d, plist_item(&d, top, 8), &v) && v != v);
+}
+
+$test: "spellings_and_refusals" {
+    $var: Arr[XNode:64] nodes;
+    $var: Arr[XAttr:4] attributes;
+    $var: Arr[uint8:1024] arena;
+    $var: XDoc d;
+    $var: XError e;
+    xml_doc_init(&d, nodes[0:64], attributes[0:4], arena[0:1024], XML_STRICT, 0);
+    $assert(xml_parse(&d, "<plist><array><real> 1.5 </real><real>+infinity</real><real>-.25e1</real><real>3.14159265358979323846264338327950288419716939937510582097494459</real><real></real><real>1.5x</real><real>0x10</real><real>1_000</real><real>--1</real><integer>1</integer></array></plist>", &e) == XML_OK);
+    $var: uint64 top <- 0;
+    $assert(plist_check(&d, &top) == XML_OK);
+    $var: float64 v <- 0.0;
+    $assert(plist_real(&d, plist_item(&d, top, 0), &v) && bits(v) == 0x3FF8000000000000);
+    $assert(plist_real(&d, plist_item(&d, top, 1), &v) && bits(v) == 0x7FF0000000000000);
+    $assert(plist_real(&d, plist_item(&d, top, 2), &v) && bits(v) == 0xC004000000000000);
+    $assert(plist_real(&d, plist_item(&d, top, 3), &v) && bits(v) == 0x400921FB54442D18);
+    $var: uint64 i <- 4;
+    $while (i < 10) { $assert(!plist_real(&d, plist_item(&d, top, i), &v) && bits(v) == 0); i += 1; }
+}

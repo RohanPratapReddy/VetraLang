@@ -1,0 +1,53 @@
+$lang: 6;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/console_output/grouping;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/testing/benchmark/errors;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/testing/benchmark/sampling;
+
+$struct: Ticking { uint64 clock; uint64 calls; uint64 fail_at; }
+
+$impl: BenchmarkTarget for Ticking {
+    # one call costs seven ticks of the clock
+    $mtd: run_once() -> int64 {
+        $cslf.calls += 1;
+        $cslf.clock += 7;
+        $if ($cslf.calls == $cslf.fail_at) { $ret 5; }
+        $ret 0;
+    }
+    $mtd: now_nanoseconds() -> uint64 { $ret $cslf.clock; }
+}
+
+$fn: same(text: &[uint8], want: str) -> bool {
+    $if (text.len() != want.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < text.len()) { $if (text[i] != want[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$test: "groups_counts_and_messages" {
+    $var: ConsoleState c;
+    console_init(&c);
+    $var: Arr[uint8:128] out;
+    $var: uint64 at <- 0;
+    $assert(console_write(&c, "a", out[0:128], &at) && console_group_begin(&c) && console_write(&c, "b\n\x1bc", out[0:128], &at));
+    $assert(same(out[0:at], "a\n  b\n  ?c\n"));
+    $assert(console_group_end(&c) && !console_group_end(&c));
+    $var: uint64 before <- at;
+    $assert(!console_write(&c, "long", out[0:before + 2], &at) && at == before);
+    $var: uint64 v <- 0;
+    $assert(console_count(&c, "x", &v) && v == 1 && console_count(&c, "x", &v) && v == 2 && console_count(&c, "y", &v) && v == 1);
+    $assert(console_count_reset(&c, "x") && console_count(&c, "x", &v) && v == 1 && !console_count_reset(&c, "z"));
+    $var: uint64 n <- 0;
+    $assert(console_classified("os:disk", CONSOLE_ERROR, "full", "free space", "os:disk:1", out[0:128], &n));
+    $assert(same(out[0:n], "os:disk: ERROR: full\nTO FIX: free space  os:disk:1\n"));
+    $assert(!console_classified("a", CONSOLE_ERROR, "two\nlines", "", "", out[0:128], &n) && n == 0);
+}
+
+$test: "samples_with_a_given_clock" {
+    $var: Ticking t <- Ticking { clock: 100, calls: 0, fail_at: 0 };
+    $var: Arr[uint64:13] out;
+    $assert(benchmark_sample[Ticking](&t, 2, 4, 5, out[0:13]) == 0 && t.calls == 22 && out[0] == 7 && out[1] == 7 && out[11] == 4);
+    $assert(benchmark_sample[Ticking](&t, 0, 0, 5, out[0:13]) == ERR_BENCHMARK_BENCHMARK_BAD_SAMPLE_COUNT);
+    $assert(benchmark_sample[Ticking](&t, 0, 64, 1000000000, out[0:13]) == ERR_BENCHMARK_BENCHMARK_BAD_SAMPLE_COUNT);
+    t.fail_at <- t.calls + 3;
+    $assert(benchmark_sample[Ticking](&t, 0, 4, 5, out[0:13]) == 5);
+}

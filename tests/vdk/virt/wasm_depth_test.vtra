@@ -1,0 +1,75 @@
+$lang: 6;
+# wasm_depth_test.vtra : deep recursion of a WebAssembly guest, direct and through the table, on the main stack and inside a routine. n calls itself n times, so
+# it needs n + 1 frames.
+$import: ../../../vetra/others/virt/wasm;
+
+$fn: section(out: &mut $list[uint8], id: uint8, part: $list[uint8]) -> void {
+    $assert(part.len() < 128);
+    out.push(id);
+    out.push(part.len() as uint8);
+    $var: uint64 i <- 0;
+    $while (i < part.len()) { out.push(part[i]); i <- i + 1; }
+}
+
+# (func $f (param i32) (result i32)  if n == 0 then 0 else f(n - 1) + 1), exported as "f"
+$fn: recursive(through_table: bool) -> $list[uint8] {
+    $var: $list[uint8] m <- [0, 97, 115, 109, 1, 0, 0, 0];
+    section(&mut m, 1, [1, 0x60, 1, 0x7F, 1, 0x7F]);
+    section(&mut m, 3, [1, 0]);
+    $if (through_table) { section(&mut m, 4, [1, 0x70, 0, 1]); }
+    section(&mut m, 7, [1, 1, 102, 0, 0]);
+    $if (through_table) { section(&mut m, 9, [1, 0, 0x41, 0, 0x0B, 1, 0]); }
+    $if (through_table) {
+        section(&mut m, 10, [1, 24, 0, 0x20, 0, 0x45, 0x04, 0x7F, 0x41, 0, 0x05, 0x20, 0, 0x41, 1, 0x6B, 0x41, 0, 0x11, 0, 0, 0x41, 1, 0x6A, 0x0B, 0x0B]);
+    } $else {
+        section(&mut m, 10, [1, 21, 0, 0x20, 0, 0x45, 0x04, 0x7F, 0x41, 0, 0x05, 0x20, 0, 0x41, 1, 0x6B, 0x10, 0, 0x41, 1, 0x6A, 0x0B, 0x0B]);
+    }
+    $ret m;
+}
+
+$fn: run(i: &mut WasmInstance, n: uint64) -> Result[uint64, WasmFault] {
+    $var: $list[uint64] args <- [];
+    args.push(n);
+    $ret WasmInstance_call(i, "f", &args);
+}
+
+# 0 when every depth case of both modules behaves, else the number of the first that does not
+$fn: depths() -> uint64 {
+    $var: uint64 which <- 0;
+    $while (which < 2) {
+        $var: WasmInstance i <- WasmInstance_new(recursive(which == 1), ResourceLimits_default()).unwrap();
+        $if (run(&mut i, 255).unwrap() != 255) { $ret 1 + which * 10; }
+        $if (run(&mut i, 256).unwrap_err().code != VirtWasmError::ERR_VIRT_WASM_CALL_STACK_OVERFLOW) { $ret 2 + which * 10; }
+        # the instance works again after a trap in the middle of the frames
+        $if (run(&mut i, 10).unwrap() != 10) { $ret 3 + which * 10; }
+        $var: ResourceLimits limits <- ResourceLimits_default();
+        limits.max_depth <- WASM_DEPTH_CEILING;
+        $var: WasmInstance deep <- WasmInstance_new(recursive(which == 1), limits).unwrap();
+        $if (run(&mut deep, WASM_DEPTH_CEILING - 1).unwrap() != WASM_DEPTH_CEILING - 1) { $ret 4 + which * 10; }
+        $if (run(&mut deep, WASM_DEPTH_CEILING).unwrap_err().code != VirtWasmError::ERR_VIRT_WASM_CALL_STACK_OVERFLOW) { $ret 5 + which * 10; }
+        $if (run(&mut deep, 0xFFFFFFFF).unwrap_err().code != VirtWasmError::ERR_VIRT_WASM_CALL_STACK_OVERFLOW) { $ret 6 + which * 10; }
+        which <- which + 1;
+    }
+    $ret 0;
+}
+
+$routine: depth_worker($chan[uint64] done) {
+    done.send(depths());
+}
+
+$test: "default_and_ceiling_depth" {
+    $assert(depths() == 0);
+}
+
+$test: "depth_inside_a_routine" {
+    $var: $chan[uint64] done <- $chan[uint64]::new(1);
+    ~> $routine:"depth_worker"(done);
+    $assert(done.recv().unwrap() == 0);
+}
+
+$test: "fuel_ends_recursion" {
+    $var: ResourceLimits limits <- ResourceLimits_default();
+    limits.fuel <- 100;
+    $var: WasmInstance i <- WasmInstance_new(recursive(false), limits).unwrap();
+    $assert(run(&mut i, 200).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_FUEL_EXHAUSTED);
+}

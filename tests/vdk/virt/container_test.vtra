@@ -1,0 +1,159 @@
+$lang: 6;
+$import: ../../../vetra/others/virt/container;
+$import: ../../../vetra/others/virt/sandbox/policy;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/archive_bundle/common;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/archive_bundle/tar;
+
+$fn: base() -> ContainerConfig {
+    $ret ContainerConfig {
+        container_name: "ctr-1", rootfs_path: "/srv/ctr/root", hostname: "ctr", entrypoint_cmd: "/bin/sh", entrypoint_args: [], environment_vars: ["A=1"],
+        namespaces: NamespaceMask { new_pid: true, new_net: true, new_mount: true, new_user: true, new_ipc: true, new_uts: true, new_cgroup: true, new_time: false },
+        uid_maps: [UidMapping { container_id: 0, host_id: 100000, range_length: 65536 }], gid_maps: [UidMapping { container_id: 0, host_id: 100000, range_length: 65536 }],
+        mounts: [MountEntry { source: "proc", target: "/proc", fstype: "proc", flags: 0 }], capabilities_keep: CapabilityBitmask { raw_mask: 0 },
+        workdir: "/", uid: 0, gid: 0
+    };
+}
+
+$test: "configuration" {
+    $var: ContainerConfig c <- base();
+    $assert(ContainerConfig_validate(&c).is_ok());
+    $assert(NamespaceMask_to_clone_flags(&c.namespaces) == 0x7E020000);
+    $assert(container_mapping_text(&c.uid_maps) == "0 100000 65536\n");
+    $assert(container_map_id(&c.uid_maps, 1000).unwrap() == 101000 && container_map_id(&c.uid_maps, 65536).is_none());
+    c.uid_maps.push(UidMapping { container_id: 70000, host_id: 100500, range_length: 1 });
+    $assert(ContainerConfig_validate(&c).unwrap_err().detail == "uid_maps");
+    c <- base();
+    c.uid <- 70000;
+    $assert(ContainerConfig_validate(&c).is_err());
+    c <- base();
+    c.namespaces.new_pid <- false;
+    $assert(ContainerConfig_validate(&c).unwrap_err().code == ContainerError::ERR_CONTAINER_MOUNT_DENIED);
+    c <- base();
+    c.mounts.push(MountEntry { source: "x", target: "/a/../../etc", fstype: "bind", flags: 4096 });
+    $assert(ContainerConfig_validate(&c).is_err());
+    c <- base();
+    c.rootfs_path <- "/";
+    $assert(ContainerConfig_validate(&c).is_err());
+    c <- base();
+    c.environment_vars.push("=x");
+    $assert(ContainerConfig_validate(&c).is_err());
+    c <- base();
+    $assert(ContainerRuntime_create(&c).unwrap_err().code == ContainerError::ERR_CONTAINER_UNSUPPORTED);
+}
+
+$test: "images" {
+    $var: ImageReference r <- ImageReference_parse("localhost:5000/team/app:v1.2").unwrap();
+    $assert(r.registry == "localhost:5000" && r.repository == "team/app" && r.tag == "v1.2");
+    r <- ImageReference_parse("alpine").unwrap();
+    $assert(r.registry == "" && r.repository == "alpine" && r.tag == "latest");
+    r <- ImageReference_parse("alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef").unwrap();
+    $assert(r.tag == "" && r.digest.length == 71);
+    $assert(ImageReference_parse("Alpine").is_err() && ImageReference_parse("a/../b").is_err() && ImageReference_parse("a@sha256:12").is_err() && ImageReference_parse("host.x:0/a").is_err());
+    $assert(container_layer_entry("etc/passwd").unwrap().kind == LayerEntryKind::Plain);
+    $var: LayerEntry w <- container_layer_entry("etc/.wh.shadow").unwrap();
+    $assert(w.kind == LayerEntryKind::Whiteout && w.path == "etc/shadow");
+    $assert(container_layer_entry("var/.wh..wh..opq").unwrap().path == "var");
+    $assert(container_layer_entry("../x").is_err() && container_layer_entry("/etc").is_err() && container_layer_entry("a/.wh...").is_err() && container_layer_entry("a//b").is_err());
+    $var: $list[str] lower <- ["/l/2", "/l/1"];
+    $assert(container_overlay_data(&lower, "/u", "/w").unwrap() == "lowerdir=/l/2:/l/1,upperdir=/u,workdir=/w");
+    lower.push("/l:x");
+    $assert(container_overlay_data(&lower, "/u", "/w").is_err());
+    $assert(container_phase_next(ContainerPhase::Paused, ContainerSignal::StopRequested).unwrap() == ContainerPhase::Stopping);
+    $assert(container_phase_next(ContainerPhase::Reaped, ContainerSignal::ExecOk).is_none());
+}
+
+$fn: letters(n: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(97); i <- i + 1; }
+    $ret out;
+}
+$fn: ascii(s: str) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.length) { out.push(s.byte_at(i)); i <- i + 1; }
+    $ret out;
+}
+
+$test: "digest_vectors" {
+    $var: $list[uint8] none <- [];
+    $var: $list[uint8] abc <- ascii("abc");
+    $var: $list[uint8] two <- ascii("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq");
+    $assert(container_sha256_digest(&none) == "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    $assert(container_sha256_digest(&abc) == "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    $assert(container_sha256_digest(&two) == "sha256:248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+    $var: $list[uint64] sizes <- [55, 56, 63, 64, 119, 120];
+    $var: $list[str] want <- [
+        "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318", "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a",
+        "7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34", "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb",
+        "31eba51c313a5c08226adf18d4a359cfdfd8d2e816b13f4af952f7ea6584dcfb", "2f3d335432c70b580af0e8e1b3674a7c020d683aa5f73aaaedfdc55af904c21c"];
+    $var: uint64 i <- 0;
+    $while (i < sizes.len()) {
+        $var: $list[uint8] d <- letters(sizes[i]);
+        $assert(container_sha256_digest(&d) == "sha256:" + want[i]);
+        # fed in pieces
+        $var: ImageLayer layer <- ImageLayer { diff_id: "sha256:" + want[i], size_bytes: sizes[i] };
+        $var: LayerVerifier v <- LayerVerifier_new(&layer).unwrap();
+        $var: $list[uint8] head <- letters(1);
+        $var: $list[uint8] rest <- letters(sizes[i] - 1);
+        $assert(LayerVerifier_update(&mut v, &head).is_ok() && LayerVerifier_update(&mut v, &rest).is_ok());
+        $assert(LayerVerifier_finish(&mut v).is_ok());
+        $assert(LayerVerifier_finish(&mut v).is_err() && LayerVerifier_update(&mut v, &head).is_err());
+        i <- i + 1;
+    }
+}
+
+$fn: layer_tar(first: str, second: str, out: &mut $list[uint8]) -> void {
+    $var: Arr[uint8:8192] buf;
+    $var: TarWriter w;
+    arc_tar_writer(&w, buf[0:8192]);
+    $var: $list[uint8] a <- ascii(first);
+    $var: $list[uint8] b <- ascii(second);
+    $var: $list[uint8] data <- ascii("x");
+    $assert(arc_tar_add(&w, a[0:a.len()], data[0:1], ARC_FILE, 0x1A4, 0) == 0);
+    $assert(arc_tar_add(&w, b[0:b.len()], data[0:0], ARC_FILE, 0x1A4, 0) == 0);
+    $assert(arc_tar_finish(&w) == ARC_OK);
+    $var: uint64 n <- w.pos;
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(buf[i]); i <- i + 1; }
+}
+
+$test: "layer_listing" {
+    $var: $list[uint8] tar <- [];
+    layer_tar("etc/passwd", "etc/.wh.shadow", &mut tar);
+    $var: ImageLayer layer <- ImageLayer { diff_id: container_sha256_digest(&tar), size_bytes: tar.len() };
+    $var: $list[LayerEntry] e <- container_inspect_layer(&layer, &tar, 16).unwrap();
+    $assert(e.len() == 2 && e[0].path == "etc/passwd" && e[1].kind == LayerEntryKind::Whiteout && e[1].path == "etc/shadow");
+    $assert(container_inspect_layer(&layer, &tar, 1).is_err() && container_inspect_layer(&layer, &tar, 0).is_err());
+    # one changed byte: refused before anything is listed
+    tar[512] <- tar[512] ^ 1;
+    $assert(container_inspect_layer(&layer, &tar, 16).unwrap_err().detail == "layer digest");
+    layer.size_bytes <- tar.len() - 1;
+    $assert(container_verify_layer(&layer, &tar).unwrap_err().detail == "layer size");
+    # a link entry is refused by the archive reader even when the digest agrees
+    tar[512] <- tar[512] ^ 1;
+    tar[156] <- 50;
+    $var: uint64 sum <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 512) { $if (i >= 148 && i < 156) { sum <- sum + 32; } $else { sum <- sum + (tar[i] as uint64); } i <- i + 1; }
+    i <- 6;
+    $while (i > 0) { i <- i - 1; tar[148 + i] <- (48 + (sum & 7)) as uint8; sum <- sum >&s 3; }
+    tar[154] <- 0;
+    tar[155] <- 32;
+    layer <- ImageLayer { diff_id: container_sha256_digest(&tar), size_bytes: tar.len() };
+    $assert(container_inspect_layer(&layer, &tar, 16).unwrap_err().detail == "layer archive");
+}
+
+$test: "zero_bytes_in_paths" {
+    $var: str z <- str_alloc(4);
+    $unsafe { store_u8(z.data, 47); store_u8(z.data + 1, 97); store_u8(z.data + 2, 0); store_u8(z.data + 3, 98); }
+    z.length <- 4;
+    $assert(!virt_clean_absolute_path(z));
+    $var: ContainerConfig c <- base();
+    c.rootfs_path <- z;
+    $assert(ContainerConfig_validate(&c).is_err());
+    c <- base();
+    c.mounts.push(MountEntry { source: z, target: "/data", fstype: "bind", flags: 4096 });
+    $assert(ContainerConfig_validate(&c).unwrap_err().code == ContainerError::ERR_CONTAINER_MOUNT_DENIED);
+    $assert(container_layer_entry(z.slice(1, 4)).is_err());
+}

@@ -1,0 +1,29 @@
+$struct: Vec[const N: uint32] { Arr[float32:N] d; }
+$impl: Vec[const N: uint32] {
+    $mtd: size() -> uint32 { $ret N; }
+}
+$struct: Counter { int64 n; }
+$impl: Counter {
+    $mtd: twice() -> int64 { $ret $cslf.n * 2; }
+}
+$struct: $state_a { int64 x; }
+$struct: $state_b { int64 x; }
+$stmac: M {
+    $init: $state_a;
+    $state_a -> $state_b : ev_go();
+}
+$fn: add(a: int64, b: int64) -> int64 { $ret a + b; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Vec[4] v;
+    v.d[3] <- 1.5;
+    $if (v.size() != 4 || v.d[3] * 2.0 != 3.0) { $ret 1; }
+    $var: Counter c;
+    c.n <- 21;
+    $if (c.twice() != 42) { $ret 2; }
+    $var: M m;
+    m.init();
+    $if (!m.step()) { $ret 3; }
+    $var: $handle[int64] h <- $spawn add(1, 2);
+    $if (($await h) != 3) { $ret 4; }
+    $ret 0;
+}

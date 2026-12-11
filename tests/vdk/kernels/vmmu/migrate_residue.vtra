@@ -1,0 +1,38 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit(ARCH_X86_4, 2, 4096);
+    $var: int64 t <- g_tok;
+    $var: int64 h <- vmmu_map_new(m, t, 1, TIER_DRAM, 8 * 4096, 4096, PERM_R | PERM_W, 0);
+    $var: int64 p <- vmmu_handle_ptr(m, h);
+    $var: int64 k <- 0;
+    $while (k < 8) { vmmu_store64(m, 1, p + k * 4096, 1000 + k); k <- k + 1; }
+    # a hot writer dirties three pages again after every catch-up round: the rounds end with residue, writers are quiesced, the last copy is complete
+    hs(m, H_MIG_STORM, 3);
+    $var: int64 src <- vmmu_handle_pfn(m, t, h);
+    $var: int64 j <- mig_plan(m, t, 1, h, TIER_VRAM, MM_MIGRATE, 0 - 1);
+    $if (j < 0) { $ret 1; }
+    $if (mig_copy(m, j) != 0) { $ret 2; }
+    $if (mig_catchup(m, j) != 0) { $ret 3; }
+    $if (hd(m, H_STAT_MIG_RESIDUE) != 1 || mj(m, j, M_ROUND) != MAX_ROUNDS) { $ret 4; }
+    # the writers are quiesced until the commit: a store is refused, a load works
+    $if ((vmmu_handle_flags(m, h) & FL_QUIESCED) == 0) { $ret 5; }
+    vmmu_store64(m, 1, p, 5);
+    $var: int64 hw <- hd(m, H_LAST_ERR);
+    $if (mig_dirty_count(m, j) > 0) { mig_dirty_clear(m, j, 0); mig_dirty_clear(m, j, 1); mig_dirty_clear(m, j, 2); }
+    $if (mig_commit(m, j) != 0) { $ret 6; }
+    $if ((vmmu_handle_flags(m, h) & FL_QUIESCED) != 0 || vmmu_handle_tier(m, h) != TIER_VRAM || vmmu_handle_pfn(m, t, h) == src) { $ret 7; }
+    k <- 0;
+    $while (k < 8) { $if (vmmu_load64(m, 1, vmmu_handle_ptr(m, h) + k * 4096) != 1000 + k) { $ret 8; } k <- k + 1; }
+    # without the hot writer the same move needs no residue
+    hs(m, H_MIG_STORM, 0);
+    $var: int64 res <- hd(m, H_STAT_MIG_RESIDUE);
+    $if (vmmu_migrate(m, t, 1, h, TIER_DRAM) != 0 || hd(m, H_STAT_MIG_RESIDUE) != res) { $ret 9; }
+    $if (vmmu_load64(m, 1, vmmu_handle_ptr(m, h) + 4096) != 1001) { $ret 10; }
+    # the whole protocol with the storm
+    hs(m, H_MIG_STORM, 8);
+    $if (vmmu_migrate(m, t, 1, h, TIER_VRAM) != 0 || hd(m, H_STAT_MIG_RESIDUE) != res + 1) { $ret 11; }
+    $if (vmmu_load64(m, 1, vmmu_handle_ptr(m, h) + 7 * 4096) != 1007) { $ret 12; }
+    $if (hd(m, H_QUIESCED) != 0) { $ret 13; }
+    $ret 0;
+}

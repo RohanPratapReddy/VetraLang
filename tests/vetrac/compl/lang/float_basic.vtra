@@ -1,0 +1,22 @@
+$const: float64 SCALE <- 2.0;
+$fn: half(x: float64) -> float64 { $ret x / 2.0; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: float64 x <- 1.5;
+    $var: float64 y <- 2.25;
+    $var: float64 z <- x * y + 0.125;
+    $var: int64 r <- (z * SCALE) as int64;
+    $var: float32 f <- 1.5;
+    $var: float32 g <- f * 4.0;
+    $if (g == 6.0) { r <- r + 10; }
+    $var: float64 w <- g as float64 + 0.5;
+    $if (w > 6.25 && w < 6.75 && w >= 6.5 && w <= 6.5 && w != 7.0) { r <- r + 20; }
+    $var: float64 zero <- 0.0;
+    $var: float64 nan <- zero / zero;
+    $if (nan != nan && !(nan == nan) && !(nan < 1.0)) { r <- r + 40; }
+    $var: int64 k <- 7;
+    $var: float64 fk <- k as float64;
+    $if (-fk < 0.0 && half(fk) == 3.5) { r <- r + 1; }
+    $var: uint64 big <- 18446744073709551615;
+    $if ((big as float64) > 1.8e19) { r <- r + 2; }
+    $ret r;
+}

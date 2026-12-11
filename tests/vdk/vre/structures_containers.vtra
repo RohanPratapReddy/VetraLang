@@ -1,0 +1,98 @@
+$lang: 6;
+# comparison sorts against one expected order, a hashed map over integer keys, and a user key type
+
+$import: ../../../vetra/vdk/vre/vlib/_base/algorithm/sort/efficient;
+$import: ../../../vetra/vdk/vre/vlib/_base/container/ds/assoc_flat/associative;
+
+$fn: scrambled(n: uint64) -> $list[int64] {
+    $var: $list[int64] xs <- [];
+    $var: uint64 i <- 0;
+    # a stride coprime to the length visits every residue once
+    $while (i < n) { xs.push(((i * 37 + 11) % n) as int64); i <- i + 1; }
+    $ret xs;
+}
+
+$fn: counts_up(xs: &$list[int64], n: uint64) -> bool {
+    $if (xs.len() != n) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (xs[i] != (i as int64)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$test: "merge sorts order a scrambled run" {
+    $var: $list[int64] a <- scrambled(100);
+    merge_sort_top_down(&mut a);
+    $assert(counts_up(&a, 100));
+    $var: $list[int64] b <- scrambled(100);
+    merge_sort_bottom_up(&mut b);
+    $assert(counts_up(&b, 100));
+    $var: $list[int64] c <- scrambled(100);
+    natural_merge_sort(&mut c);
+    $assert(counts_up(&c, 100));
+}
+
+$test: "partitioning sorts order a scrambled run" {
+    $var: $list[int64] a <- scrambled(100);
+    quicksort_lomuto(&mut a);
+    $assert(counts_up(&a, 100));
+    $var: $list[int64] b <- scrambled(100);
+    quicksort_hoare(&mut b);
+    $assert(counts_up(&b, 100));
+    $var: $list[int64] c <- scrambled(100);
+    dual_pivot_quicksort(&mut c);
+    $assert(counts_up(&c, 100));
+    $var: $list[int64] d <- scrambled(100);
+    three_way_quicksort_dnf(&mut d);
+    $assert(counts_up(&d, 100));
+    $var: $list[int64] e <- scrambled(100);
+    introsort_i64(&mut e);
+    $assert(counts_up(&e, 100));
+    $var: $list[int64] f <- scrambled(100);
+    pdqsort_i64(&mut f);
+    $assert(counts_up(&f, 100));
+}
+
+$test: "adaptive and heap sorts order a scrambled run" {
+    $var: $list[int64] a <- scrambled(100);
+    timsort_i64(&mut a);
+    $assert(counts_up(&a, 100));
+    $var: $list[int64] b <- scrambled(100);
+    powersort_i64(&mut b);
+    $assert(counts_up(&b, 100));
+    $var: $list[int64] c <- scrambled(100);
+    heapsort_i64(&mut c);
+    $assert(counts_up(&c, 100));
+    $var: $list[int64] d <- scrambled(100);
+    smoothsort_i64(&mut d);
+    $assert(counts_up(&d, 100));
+    $var: $list[int64] e <- scrambled(100);
+    weak_heapsort_i64(&mut e);
+    $assert(counts_up(&e, 100));
+    $var: $list[int64] f <- scrambled(100);
+    tournament_sort_i64(&mut f);
+    $assert(counts_up(&f, 100));
+    $var: $list[int64] g <- scrambled(100);
+    patience_sorting_i64(&mut g);
+    $assert(counts_up(&g, 100));
+    $var: $list[int64] h <- scrambled(100);
+    block_merge_sort_grail(&mut h);
+    $assert(counts_up(&h, 100));
+    $var: $list[int64] k <- scrambled(100);
+    block_merge_sort_wikisort(&mut k);
+    $assert(counts_up(&k, 100));
+}
+
+$struct: Cell { uint64 row; uint64 column; }
+$impl: KeyHash for Cell { $mtd: hash() -> uint64 { $ret $cslf.row *% 31 +% $cslf.column; } }
+
+$test: "a hashed map finds integer keys of both signs" {
+    $var: UnorderedMap[int64, uint64] m <- UnorderedMap[int64, uint64]::new(4);
+    $var: uint64 i <- 0;
+    $while (i < 200) { m.insert((i as int64) - 100, i); i <- i + 1; }
+    $assert(m.contains(-100));
+    $assert(m.contains(99));
+    $assert(!m.contains(100));
+}

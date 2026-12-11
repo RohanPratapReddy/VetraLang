@@ -1,0 +1,27 @@
+$lang: 6;
+# calendar formatting into a caller buffer, the package smoke tests and the process environment reader;
+# the exit status is the number of the failed case
+$import: ../../../vetra/vdk/vre/vlib/_base/time/core;
+$import: ../../../vetra/vdk/vre/vlib/_base/time/chrono_calendar;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/clib/system/env;
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $if (!time_core_smoke_test()) { $ret 1; }
+    $if (!time_chrono_calendar_smoke_test()) { $ret 2; }
+    $var: Arr[uint8:32] f;
+    $var: CivilDate d <- CivilDate { year: 0 - 5, month: 3, day: 9 };
+    $var: CivilTime t <- CivilTime { hour: 1, minute: 2, second: 3, nanosecond: 0 };
+    $var: DateTime dt <- DateTime { date: d, time: t, offset_minutes: 0 - 330 };
+    $var: int64 n <- time_format_iso8601(dt, f[0:32]);
+    $if (n != 26 || f[0:26] != "-0005-03-09T01:02:03-05:30") { $ret 3; }
+    $if (time_format_iso8601(dt, f[0:31]) >= 0) { $ret 4; }
+    dt.offset_minutes <- 90;
+    dt.date.year <- 12345;
+    n <- time_format_iso8601(dt, f[0:32]);
+    $if (n != 26 || f[0:26] != "12345-03-09T01:02:03+01:30") { $ret 5; }
+    $var: str v <- "";
+    $if (c_setenv("VT_SCRATCH_NAME", "abc", true) != 0) { $ret 6; }
+    $if (!c_getenv("VT_SCRATCH_NAME", &mut v) || v != "abc") { $ret 7; }
+    $if (c_unsetenv("VT_SCRATCH_NAME") != 0 || c_getenv("VT_SCRATCH_NAME", &mut v)) { $ret 8; }
+    $ret 0;
+}

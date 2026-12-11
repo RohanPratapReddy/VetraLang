@@ -1,0 +1,91 @@
+$lang: 6;
+# conversions between filter representations, group delay, the impulse invariant map, combs and the crossover pair
+
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/vpi;
+
+$fn: near(a: float64, b: float64, tol: float64) -> bool { $ret r_abs(a - b) <= tol; }
+
+$test: "a cascade with a repeated zero keeps its response through its poles and zeros" {
+    $var: SectionCascade c <- equal_ripple_low_pass(5, 1.0, 100.0, 1000.0).unwrap();
+    $var: FilterRatio r <- cascade_ratio(&c);
+    $var: PoleZero f <- cascade_pole_zero(&c).unwrap();
+    $var: FilterRatio again <- pole_zero_ratio(&f).unwrap();
+    $var: SectionCascade back <- sections_from_roots(&f).unwrap();
+    $var: float64 w <- 0.05;
+    $while (w < 3.0) {
+        $var: Cplx want <- cascade_response(&c, w);
+        $assert(cx_close(ratio_response(&r, w), want, 0.000001));
+        $assert(cx_close(ratio_response(&again, w), want, 0.000001));
+        $assert(cx_close(cascade_response(&back, w), want, 0.000001));
+        w <- w + 0.31;
+    }
+}
+
+$test: "the roots of a ratio with distinct roots give it back" {
+    $var: $list[float64] b <- [1.0, -0.3, 0.4];
+    $var: $list[float64] a <- [2.0, -1.0, 0.6, -0.1];
+    $var: FilterRatio r <- filter_ratio(&b, &a).unwrap();
+    $var: PoleZero f <- ratio_pole_zero(&r).unwrap();
+    $assert(f.poles.len() == 3 && f.zeros.len() == 3);
+    $var: FilterRatio again <- pole_zero_ratio(&f).unwrap();
+    $var: float64 w <- 0.05;
+    $while (w < 3.0) {
+        $assert(cx_close(ratio_response(&again, w), ratio_response(&r, w), 0.00000001));
+        w <- w + 0.31;
+    }
+    $var: $list[float64] none <- [0.0];
+    $var: $list[float64] one <- [1.0];
+    $var: FilterRatio silent <- filter_ratio(&none, &one).unwrap();
+    $assert(ratio_pole_zero(&silent).is_err());
+    $assert(filter_ratio(&one, &none).is_err());
+}
+
+$test: "group delay of a pure delay, a symmetric filter and a recursion" {
+    $var: $list[float64] late <- [0.0, 0.0, 0.0, 1.0];
+    $var: $list[float64] one <- [1.0];
+    $var: FilterRatio d <- filter_ratio(&late, &one).unwrap();
+    $assert(near(ratio_group_delay(&d, 0.7).unwrap(), 3.0, 0.000000000001));
+    $var: $list[float64] even <- [1.0, 2.0, 3.0, 2.0, 1.0];
+    $var: FilterRatio s <- filter_ratio(&even, &one).unwrap();
+    $assert(near(ratio_group_delay(&s, 0.4).unwrap(), 2.0, 0.000000000001));
+    # one pole at one half: the delay at zero frequency is a / (1 - a)
+    $var: $list[float64] pole <- [1.0, -0.5];
+    $var: FilterRatio p <- filter_ratio(&one, &pole).unwrap();
+    $assert(near(ratio_group_delay(&p, 0.0).unwrap(), 1.0, 0.000000000001));
+}
+
+$test: "the impulse invariant map samples the analog impulse response" {
+    $var: $list[Cplx] zeros <- [];
+    $var: $list[Cplx] poles <- [cx_real(-1.0), cx_real(-3.0)];
+    $var: PoleZero analog <- PoleZero { zeros: zeros, poles: poles, gain: 2.0 };
+    $var: FilterRatio d <- map_impulse_invariant(&analog, 10.0).unwrap();
+    $var: $list[float64] x <- [1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    $var: $list[float64] rest <- [0.0, 0.0];
+    $var: Filtered y <- direct_filter(&d.numerator, &d.denominator, &x, &rest).unwrap();
+    $var: uint64 k <- 0;
+    $while (k < 6) {
+        $var: float64 t <- (k as float64) * 0.1;
+        $assert(near(y.output[k], 0.1 * (r_exp(-t) - r_exp(-3.0 * t)), 0.000000000001));
+        k <- k + 1;
+    }
+    $var: $list[Cplx] twice <- [cx_real(-1.0), cx_real(-1.0)];
+    $var: $list[Cplx] empty <- [];
+    $var: PoleZero double <- PoleZero { zeros: empty, poles: twice, gain: 1.0 };
+    $assert(map_impulse_invariant(&double, 10.0).is_err());
+}
+
+$test: "comb ratios and the crossover pair" {
+    $var: FilterRatio forward <- comb_ratio(4, 1.0, false).unwrap();
+    $assert(cx_abs(ratio_response(&forward, 0.7853981633974483)) < 0.000000000001);
+    $var: FilterRatio loop <- comb_ratio(4, 0.5, true).unwrap();
+    $assert(near(cx_abs(ratio_response(&loop, 0.0)), 2.0, 0.000000000001));
+    $assert(comb_ratio(4, 1.0, true).is_err());
+    $var: SectionCascade low <- crossover_half(4, 100.0, 1000.0, false).unwrap();
+    $var: SectionCascade high <- crossover_half(4, 100.0, 1000.0, true).unwrap();
+    $var: float64 w <- 0.1;
+    $while (w < 3.0) {
+        $assert(near(cx_abs(cx_add(cascade_response(&low, w), cascade_response(&high, w))), 1.0, 0.000000001));
+        w <- w + 0.29;
+    }
+    $assert(crossover_half(3, 100.0, 1000.0, false).is_err());
+}

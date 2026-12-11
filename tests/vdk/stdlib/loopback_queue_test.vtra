@@ -1,0 +1,38 @@
+$lang: 6;
+# in memory loopback exchange, message queue and task queue length fields
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/loopback;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/message_queue/queue;
+
+$buf[uint8:256] lq_store;
+
+$test: "loopback_exchange_adds_one" {
+    $var: NetHub hub;
+    $var: NetAddOne handler;
+    $var: int64 reply <- 0;
+    net_hub_init(&hub);
+    handler.served <- 0;
+    $assert(net_loop_exchange(&hub, 80, 41, &handler, &reply) > 0);
+    $assert(reply == 42 && handler.served == 1);
+}
+
+$test: "client_without_a_listener_is_refused" {
+    $var: NetHub hub;
+    $var: NetLoopTask task;
+    net_hub_init(&hub);
+    net_loop_task_init(&task);
+    $assert(net_loop_client_step(&hub, 81, 1, &task) == 1);
+    $assert(task.result == 0 - ERR_NET_CONNECTION_REFUSED);
+}
+
+$test: "queue_delivers_by_stored_length" {
+    $var: MessageQueue q;
+    $var: Arr[MqMessage:4] messages;
+    $var: Arr[uint8:16] out;
+    $var: uint64 id <- 9;
+    $var: uint64 length <- 0;
+    mq_init(&q, messages[0:4], lq_store[0:256], 2, 10);
+    $assert(mq_publish(&q, "hello", &id) == MQ_OK && id == 0);
+    $assert(mq_receive(&q, 1, &id, out[0:3], &length) == MQ_ERR_FULL);
+    $assert(mq_receive(&q, 1, &id, out[0:16], &length) == MQ_OK && length == 5 && out[4] == 111);
+    $assert(mq_ack(&q, id) == MQ_OK);
+}

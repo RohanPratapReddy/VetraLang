@@ -1,0 +1,164 @@
+$lang: 6;
+# the tar archive a frame at a time: a stream of more than one chunk, headers and data split over many small frames, and the refusals of a stream
+# that is cut or followed by something else
+$import: ../../../vetra/vdk/vre/foundation/layout/status;
+$import: ../../../vetra/vdk/vre/foundation/files/confined;
+$import: ../../../vetra/vdk/vre/foundation/files/remove;
+$import: ../../../vetra/vdk/vre/delivery/integrity/sums;
+$import: ../../../vetra/vdk/vre/delivery/install/executor;
+$import: ../../../vetra/vdk/vre/delivery/distribution/archive;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/compression/zstd/encoder;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/compression/zstd/decoder;
+$import: ../../../vetra/vdk/vre/vlib/vndi/foundation;
+$import: ./expect;
+$import: ./tree_fixture;
+
+$static: CompZstd scratch;
+
+$const: uint64 PLAIN_ROOM <- 8388608;
+
+# n bytes of numbered lines, made without strings
+$fn: lines(uint64 n) -> $list[uint8] {
+    $var: $list[uint8] out;
+    $var: uint64 block <- 0;
+    $while (out.len() < n) {
+        $var: uint64 divisor <- 100000000000000;
+        $while (divisor > 0) { out.push((48 + (block // divisor) % 10) as uint8); divisor <- divisor // 10; }
+        out.push(10);
+        block <- block + 1;
+    }
+    $ret out;
+}
+
+$fn: decoded(&[uint8] packed, &[uint8] plain) -> uint64 {
+    $var: uint64 size <- 0;
+    $assert(compress_zstd_decompress(&scratch, packed, plain, PLAIN_ROOM, &size) == 0);
+    $ret size;
+}
+
+# the first size bytes of plain as frames of piece bytes each, with a skippable frame behind the first one
+$fn: framed(&[uint8] plain, uint64 size, uint64 piece, &[uint8] frame) -> $list[uint8] {
+    $var: $list[uint8] out;
+    $var: uint64 at <- 0;
+    $while (at < size) {
+        $var: uint64 n <- size - at;
+        $if (n > piece) { n <- piece; }
+        $var: uint64 written <- 0;
+        $assert(compress_zstd_compress(plain[at:at + n], frame, 3, true, &written) == 0);
+        $var: uint64 k <- 0;
+        $while (k < written) { out.push(frame[k]); k <- k + 1; }
+        $if (at == 0) {
+            out.push(80); out.push(42); out.push(77); out.push(24);
+            out.push(3); out.push(0); out.push(0); out.push(0);
+            out.push(1); out.push(2); out.push(3);
+        }
+        at <- at + n;
+    }
+    $ret out;
+}
+
+$fn: unpack(&$list[uint8] packed, int64 base, str folder, &mut uint64 files) -> int64 {
+    $assert(vre_at_mkdirs(base, folder));
+    $var: str path <- vre_text_join("it/", folder);
+    $var: int64 target <- vre_dir_open(path);
+    $assert(target >= 0);
+    $var: int64 st <- vre_archive_unpack(packed, target, files);
+    vre_dir_close(target);
+    $ret st;
+}
+
+# the release list of the folder below it/ as it is now
+$fn: listed(str folder) -> $list[uint8] {
+    $var: int64 d <- vre_dir_open(vre_text_join("it/", folder));
+    $assert(d >= 0);
+    $var: $list[uint8] out;
+    $assert(vre_sums_build(d, &mut out));
+    vre_dir_close(d);
+    $ret out;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Tally t;
+    fx_setup();
+    $var: str trust <- fx_trust();
+    $var: int64 base <- vre_dir_open("it");
+    $var: int64 one <- vre_dir_open("it/one");
+    $var: str frame <- vre_archive_room(PLAIN_ROOM);
+    $var: str plain <- vre_archive_room(PLAIN_ROOM);
+    $var: str small <- vre_archive_room(PLAIN_ROOM);
+
+    # the small fixture tree: one frame, then cut into frames of seven hundred bytes
+    $var: $list[uint8] packed;
+    expect(&mut t, vre_archive_pack(one, &mut packed) == VRE_OK, "pack the small tree");
+    $var: uint64 at <- 0;
+    $while (at < packed.len()) { frame[at] <- packed[at]; at <- at + 1; }
+    $var: uint64 size <- decoded(frame[0:packed.len()], plain);
+    $var: $list[uint8] pieces <- framed(plain, size, 700, small);
+    $var: uint64 files <- 0;
+    $var: $list[uint8] want <- listed("one");
+    expect(&mut t, unpack(&pieces, base, "u_pieces", &mut files) == VRE_OK && files == 138 + 2, "headers and data split over frames");
+    $var: $list[uint8] got <- listed("u_pieces");
+    expect(&mut t, vndi_bytes_equal(&got, &want), "split frames give the same tree");
+
+    # the closing blocks left out, then a cut inside the last header and inside data
+    $var: $list[uint8] open_end <- framed(plain, size - 1024, 4096, small);
+    expect(&mut t, unpack(&open_end, base, "u_open", &mut files) == VRE_OK, "stream ending at an entry boundary");
+    # the first file is smaller than a block, so the second header starts at 1024
+    $var: $list[uint8] mid_header <- framed(plain, 1024 + 100, 4096, small);
+    expect(&mut t, unpack(&mid_header, base, "u_header", &mut files) == VRE_E_VERIFY_REJECT, "cut inside a header refused");
+    $var: $list[uint8] mid_padding <- framed(plain, 512 + 100, 4096, small);
+    expect(&mut t, unpack(&mid_padding, base, "u_padding", &mut files) == VRE_OK && files == 1, "stream ending in the padding of the last file");
+    $var: $list[uint8] mid_data <- framed(plain, 512 + 3, 4096, small);
+    expect(&mut t, unpack(&mid_data, base, "u_data", &mut files) == VRE_E_VERIFY_REJECT, "cut inside data refused");
+    $var: int64 cut_data <- vre_dir_open("it/u_data");
+    $var: $list[str] left;
+    expect(&mut t, vre_at_walk(cut_data, "", 0, &mut left) && left.len() == 0, "an unfinished file is removed");
+    $var: $list[uint8] trailing <- vndi_bytes_slice(&packed, 0, packed.len());
+    trailing.push(1); trailing.push(2); trailing.push(3); trailing.push(4); trailing.push(5); trailing.push(6); trailing.push(7); trailing.push(8); trailing.push(9);
+    expect(&mut t, unpack(&trailing, base, "u_trailing", &mut files) == VRE_E_VERIFY_REJECT, "bytes that are no frame refused");
+    $var: $list[uint8] flipped <- vndi_bytes_slice(&pieces, 0, pieces.len());
+    flipped[flipped.len() - 1] <- flipped[flipped.len() - 1] ^ 1;
+    expect(&mut t, unpack(&flipped, base, "u_flipped", &mut files) == VRE_E_VERIFY_REJECT, "wrong checksum of the last frame refused");
+    $var: int64 untouched <- vre_dir_open("it/u_flipped");
+    $var: $list[str] written;
+    expect(&mut t, files == 0 && vre_at_walk(untouched, "", 0, &mut written) && written.len() == 0, "nothing written before every frame is checked");
+
+    # a tree whose stream takes two chunks, with an empty file
+    $var: $list[uint8] large <- lines(5000000);
+    $var: $list[uint8] nothing;
+    fx_write(one, "lib/native/x86_64-unknown-linux-gnu/large.so", &large);
+    fx_write(one, "share/empty", &nothing);
+    fx_seal(one, "1.0.0", "", FX_SIGNER);
+    $var: $list[uint8] first;
+    $var: $list[uint8] second;
+    expect(&mut t, vre_archive_pack(one, &mut first) == VRE_OK, "pack two chunks");
+    expect(&mut t, vre_archive_pack(one, &mut second) == VRE_OK && vndi_bytes_equal(&first, &second), "two chunks pack the same twice");
+    $var: $list[uint8] whole <- listed("one");
+    expect(&mut t, unpack(&first, base, "u_large", &mut files) == VRE_OK && files == 138 + 4, "unpack two chunks");
+    $var: $list[uint8] back <- listed("u_large");
+    expect(&mut t, vndi_bytes_equal(&back, &whole), "two chunks give the same tree");
+    fx_write(base, "large.tar.zst", &first);
+    $var: VreInstallRequest q;
+    q.source <- ""; q.trust <- trust; q.allow_unsigned <- false; q.force <- false; q.set_default <- true; q.now <- FX_NOW;
+    $var: VreInstallResult r;
+    expect(&mut t, vre_install_archive("it/scope", "it/large.tar.zst", &q, &mut r) == VRE_OK && r.version == "1.0.0", "install two chunks");
+
+    # the first frame alone ends inside the large file
+    $var: uint64 i <- 0;
+    $while (i < first.len()) { frame[i] <- first[i]; i <- i + 1; }
+    $var: uint64 window <- 0;
+    $var: uint64 content <- 0;
+    $var: uint64 flags <- 0;
+    $var: uint64 dictionary <- 0;
+    $var: int64 fault <- 0;
+    expect(&mut t, compress_zs_header(frame[0:first.len()], 0, &window, &content, &flags, &dictionary, &fault) > 0 && content == VRE_ARCHIVE_CHUNK, "first frame holds one chunk");
+    $var: uint64 span <- vre_frame_span(frame[0:first.len()], 0);
+    expect(&mut t, span > 0 && span < first.len(), "frame found");
+    expect(&mut t, vre_frame_span(frame[0:span - 1], 0) == 0, "cut frame is no frame");
+    $var: $list[uint8] head <- vndi_bytes_slice(&first, 0, span);
+    fx_write(base, "head.tar.zst", &head);
+    expect(&mut t, vre_install_archive("it/scope", "it/head.tar.zst", &q, &mut r) == VRE_E_VERIFY_REJECT, "first frame alone refused");
+    $var: int64 scope <- vre_dir_open("it/scope");
+    expect(&mut t, vre_at_kind(scope, ".unpack.partial") == VRE_KIND_ABSENT, "nothing left");
+    $ret expect_end(&t);
+}

@@ -1,0 +1,8 @@
+# a list that holds a closure with captured values cannot leave the frame that made it
+$struct: L { $list[Fn(int64) -> int64] fs; }
+$fn: make(k: int64) -> L {
+    $var: L l;
+    l.fs.push($lambda move (x: int64) -> int64: x + k);
+    $ret l;
+}
+$fn: main() -> int64 { $var: L l <- make(3); $ret l.fs[0](4) - 7; }

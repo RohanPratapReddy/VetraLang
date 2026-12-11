@@ -1,0 +1,63 @@
+$var: int64 trace <- 0;
+$fn: note(int64 d) -> void { trace <- trace * 10 + d; }
+$struct: G { int64 id; }
+$impl: G {
+    $fn: drop($cslf) -> void { note($cslf.id); }
+}
+$cls: ($name <- "H") {
+    $attr: id: int64 = 0;
+    $mtd: drop() -> void { note($cslf.id + 5); }
+}
+$fn: thrower() -> int64 { $throw 1, 2; }
+$fn: scope() -> int64 {
+    trace <- 0;
+    $var: G a; a.id <- 1;
+    $var: G b; b.id <- 2;
+    note(9);
+    $ret 0;
+}
+$fn: early(int64 x) -> int64 {
+    trace <- 0;
+    $var: G a; a.id <- 1;
+    $if (x > 0) { $var: G b; b.id <- 2; $ret 5; }
+    note(8);
+    $ret 6;
+}
+$fn: unwinds() -> int64 {
+    trace <- 0;
+    $var: int64 r <- 0;
+    $try {
+        $var: G a; a.id <- 3;
+        $var: G b; b.id <- 4;
+        r <- thrower();
+    } $catch (e: 1) { r <- e; note(7); }
+    $ret r;
+}
+$fn: loops() -> int64 {
+    trace <- 0;
+    $var: int64 i <- 0;
+    $while (i < 3) {
+        $var: G g; g.id <- 1;
+        i <- i + 1;
+        $if (i == 2) { $continue; }
+        note(6);
+    }
+    $ret i;
+}
+$fn: cls_scope() -> int64 {
+    trace <- 0;
+    $var: H h; h.id <- 1;
+    $var: G g; g.id <- 2;
+    $ret 0;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    scope();
+    $if (trace != 921) { $ret 1; }
+    $if (early(1) != 5 || trace != 21) { $ret 2; }
+    $if (early(0) != 6 || trace != 81) { $ret 3; }
+    $if (unwinds() != 2 || trace != 437) { $ret 4; }
+    $if (loops() != 3 || trace != 61161) { $ret 5; }
+    cls_scope();
+    $if (trace != 26) { $ret 6; }
+    $ret 0;
+}

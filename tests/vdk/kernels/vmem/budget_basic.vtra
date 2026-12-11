@@ -1,0 +1,74 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr cap <- $sys_mmap(4096) as ptr;
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    vm_fake_enable(17179869184, 8589934592);
+    $var: int64 t <- vm_attach_tenant(3001);
+    $var: ptr st <- $sys_mmap(4096) as ptr;
+    $if (vmem_budget_stats(2, st) < 0) { $ret 2; }
+    $if (vmem_set_budget(2, 4194304, 0, 1048576, 268435456, 0, 1048576) < 0) { $ret 30; }
+    vmem_budget_stats(2, st);
+    $var: int64 b0 <- vm_rd(st, BS_BUDGET * 8);
+    $if (b0 > 8388608) { $ret 31; }
+    $var: int64 res <- vm_rd(st, BS_RESERVED * 8);
+    # starts small: the budget is a fraction of the reserved space and never above the maximum
+    $if (b0 <= 0 || b0 > vm_rd(st, BS_MAX * 8) || b0 > res) { $ret 3; }
+    $if (vm_rd(st, BS_COMMITTED * 8) > b0) { $ret 4; }
+    # invalid budget values are refused with the typed error
+    $if (vmem_set_budget(2, 100, 0, 1000, 10, 0, 0) >= 0) { $ret 5; }
+    $if (vmem_set_budget(99, 1, 0, 1, 1, 0, 0) >= 0) { $ret 6; }
+    # load: the pool grows by steps as allocations arrive
+    $var: int64 n <- 0;
+    $var: int64 last <- 0;
+    $while (n < 400) {
+        $var: int64 h <- vm_alloc(t, 65536, 2, 8);
+        $if (h < 0) { $break; }
+        vmem_fill(vm_ptr_of(h), 65536, 1);
+        n <- n + 1;
+    }
+    $if (n < 100) { $ret 7; }
+    vmem_budget_stats(2, st);
+    $var: int64 b1 <- vm_rd(st, BS_BUDGET * 8);
+    $if (b1 <= b0 || vm_rd(st, BS_GROWS * 8) == 0) { $ret 8; }
+    $if (vm_rd(st, BS_USED * 8) > b1) { $ret 9; }
+    $if (vm_rd(st, BS_COMMITTED * 8) > b1) { $ret 10; }
+    # never above the maximum nor above the reservation
+    $if (b1 > vm_rd(st, BS_MAX * 8) || b1 > res) { $ret 11; }
+    # external pressure: the host has little free memory, the manager yields and growth pauses
+    $var: int64 hid <- 1;
+    vm_fake_set_host_free(1048576);
+    vm_fake_set_pressure(9999);
+    vm_tick(vm_rd(vm_ctl(), VC_NOW_MS) + 100000);
+    vm_tick(vm_rd(vm_ctl(), VC_NOW_MS) + 200000);
+    vmem_budget_stats(2, st);
+    $if (vm_rd(st, BS_USED * 8) > vm_rd(st, BS_BUDGET * 8)) { $ret 12; }
+    $if (vm_rd(st, BS_PAUSED * 8) == 0) { $ret 13; }
+    # the memory comes back, pressure ends, the pool may grow again
+    vm_fake_set_host_free(1 <&s 33);
+    vm_fake_set_pressure(0);
+    vm_tick(vm_rd(vm_ctl(), VC_NOW_MS) + 300000);
+    vm_tick(vm_rd(vm_ctl(), VC_NOW_MS) + 400000);
+    # idle: free everything, the budget shrinks toward the minimum and committed pages are returned
+    $var: int64 i <- 1;
+    $while (i <= n + 8) { vm_free(t, i); i <- i + 1; }
+    vm_ebr_advance(); vm_ebr_advance(); vm_ebr_advance();
+    $var: int64 k <- 0;
+    $while (k < 60) { vm_tick(vm_rd(vm_ctl(), VC_NOW_MS) + 500000 + k * 100000); k <- k + 1; }
+    vmem_budget_stats(2, st);
+    $if (vm_rd(st, BS_BUDGET * 8) >= b1 && b1 > vm_rd(st, BS_MIN * 8) * 2) { $ret 14; }
+    $if (vm_rd(st, BS_SHRINKS * 8) + vm_rd(st, BS_YIELDS * 8) == 0) { $ret 15; }
+    $if (vm_rd(st, BS_COMMITTED * 8) > vm_rd(st, BS_BUDGET * 8)) { $ret 16; }
+    # supervision hooks
+    $if (vmem_health() < 0) { $ret 17; }
+    $if (vmem_quiesce() < 0) { $ret 18; }
+    $if (vm_alloc(t, 64, 2, 8) >= 0) { $ret 19; }
+    $if (vmem_drain(1000) < 0) { $ret 20; }
+    $if (vmem_resume() < 0) { $ret 21; }
+    $if (vm_alloc(t, 64, 2, 8) < 0) { $ret 22; }
+    $if (vmem_status() < 0) { $ret 23; }
+    $if (vmem_on_signal(15) < 0) { $ret 24; }
+    $ret 0;
+}

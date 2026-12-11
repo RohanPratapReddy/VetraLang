@@ -1,0 +1,18 @@
+$unsafe $fn: unsafe_main(int64 argc, ptr argv) -> int64 {
+    $var: ptr p <- ($sys_mmap(4096) as ptr);
+    __atomic_store128__(p, 11, 22);
+    $var: Arr[uint64:2] out;
+    __atomic_load128__(p, &out);
+    $if (out[0] != 11 || out[1] != 22) { $ret 1; }
+    $if (__atomic_cas128__(p, 1, 2, 3, 4)) { $ret 2; }
+    $if (!__atomic_cas128__(p, 11, 22, 33, 44)) { $ret 3; }
+    $var: Arr[uint64:2] old;
+    $if (__atomic_cas128_old__(p, 0, 0, 5, 6, &old)) { $ret 4; }
+    $if (old[0] != 33 || old[1] != 44) { $ret 5; }
+    $if (!__atomic_cas128_old__(p, 33, 44, 7, 8, &old)) { $ret 6; }
+    __atomic_load128__(p, &out);
+    $if (out[0] != 7 || out[1] != 8) { $ret 7; }
+    $ret 0;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 { $unsafe { $ret unsafe_main(argc, argv); } }

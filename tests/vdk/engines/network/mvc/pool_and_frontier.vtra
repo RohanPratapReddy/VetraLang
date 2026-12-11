@@ -1,0 +1,78 @@
+$lang: 6;
+# flags: --float=scalar
+# Connection reuse, and the crawl frontier with duplicates, politeness, depth order and its limits.
+$import: ../../../../../vetra/vdk/engines/network/vpi;
+
+$var: ConnPool pool;
+$var: CrawlFrontier front;
+
+$fn: connections(p: &mut ConnPool) -> int32 {
+    pool_init(p, 1, 100);
+    $var: uint64 fd <- 0;
+    $if (pool_acquire(p, 9, 0, &mut fd) || p.misses != 1) { $ret 1; }
+    $if (pool_adopt(p, 9, 3) != NetError::Ok || pool_adopt(p, 9, 3) != NetError::InvalidArgument) { $ret 2; }
+    $if (pool_adopt(p, 9, 4) != NetError::Ok || pool_adopt(p, 8, 5) != NetError::Ok) { $ret 3; }
+    $if (pool_release(p, 3, 10) != NetError::Ok || pool_release(p, 3, 10) != NetError::NotLeased) { $ret 4; }
+    $if (pool_release(p, 4, 20) != NetError::PoolExhausted || p.count != 2) { $ret 5; }
+    $if (!pool_acquire(p, 9, 50, &mut fd) || fd != 3 || p.hits != 1) { $ret 6; }
+    $if (pool_release(p, 3, 60) != NetError::Ok || pool_release(p, 5, 70) != NetError::Ok) { $ret 7; }
+    $if (pool_acquire(p, 9, 160, &mut fd)) { $ret 8; }
+    $var: Arr[uint64:1] out;
+    $if (pool_evict_expired(p, 500, &mut out) != 1 || p.count != 1) { $ret 9; }
+    $if (pool_evict_expired(p, 500, &mut out) != 1 || p.count != 0) { $ret 10; }
+    $if (pool_discard(p, 3) != NetError::NotLeased) { $ret 11; }
+    $var: uint64 i <- 0;
+    $while (i < CONN_CAPACITY) {
+        $if (pool_adopt(p, 1, i) != NetError::Ok) { $ret 12; }
+        i <- i + 1;
+    }
+    $if (pool_adopt(p, 1, 100000) != NetError::PoolExhausted) { $ret 13; }
+    $ret 0;
+}
+
+$fn: crawl(f: &mut CrawlFrontier) -> int32 {
+    $if (frontier_init(f, 65537) != NetError::InvalidArgument) { $ret 20; }
+    $if (frontier_init(f, 8000) != NetError::Ok) { $ret 21; }
+    $var: uint32 a <- 9;
+    $var: uint32 b <- 9;
+    $if (frontier_add_host(f, 0.0, 2.0, 0, &mut a) != NetError::InvalidArgument) { $ret 22; }
+    $if (frontier_add_host(f, 1.0, 1.0, 0, &mut a) != NetError::Ok || frontier_add_host(f, 1.0, 2.0, 0, &mut b) != NetError::Ok) { $ret 23; }
+    $if (frontier_offer(f, 100, 2, 0) != NetError::InvalidArgument) { $ret 24; }
+    $var: FrontierItem item;
+    $if (frontier_next(f, 0, &mut item) != NetError::FrontierEmpty) { $ret 25; }
+    $if (frontier_offer(f, 100, a, 2) != NetError::Ok || frontier_offer(f, 101, a, 1) != NetError::Ok) { $ret 26; }
+    $if (frontier_offer(f, 102, b, 1) != NetError::Ok || frontier_offer(f, 100, b, 0) != NetError::FrontierDuplicate) { $ret 27; }
+    $if (frontier_next(f, 0, &mut item) != NetError::Ok || item.url_hash != 101) { $ret 28; }
+    $if (frontier_next(f, 0, &mut item) != NetError::Ok || item.url_hash != 102) { $ret 29; }
+    $if (frontier_next(f, 500, &mut item) != NetError::PolitenessWait) { $ret 30; }
+    $if (frontier_next(f, 1000, &mut item) != NetError::Ok || item.url_hash != 100 || f.queued != 0) { $ret 31; }
+    # the queue is full before the filter is, and a refused URL can be offered again
+    $var: uint64 i <- 0;
+    $while (i < FRONTIER_QUEUE_CAPACITY) {
+        $var: NetError e <- frontier_offer(f, 1000 + i, a, 0);
+        $if (e != NetError::Ok && e != NetError::FrontierDuplicate) { $ret 32; }
+        i <- i + 1;
+    }
+    $while (f.queued < FRONTIER_QUEUE_CAPACITY) {
+        frontier_offer(f, 1000 + i, a, 0);
+        i <- i + 1;
+    }
+    $var: uint64 fresh <- 900000;
+    $while (cuckoo_might_contain(&f.seen, fresh)) { fresh <- fresh + 1; }
+    $if (frontier_offer(f, fresh, a, 0) != NetError::FrontierFull || cuckoo_might_contain(&f.seen, fresh)) { $ret 33; }
+    # a small filter fills up and then takes nothing more
+    $if (frontier_init(f, 1) != NetError::Ok || frontier_add_host(f, 1.0, 1.0, 0, &mut a) != NetError::Ok) { $ret 34; }
+    i <- 0;
+    $while (!f.filter_full && i < 1000) { frontier_offer(f, 5000 + i, a, 0); i <- i + 1; }
+    $if (!f.filter_full || f.queued < 40 || f.queued > 64) { $ret 35; }
+    $if (frontier_offer(f, 1, a, 0) != NetError::FrontierFull) { $ret 36; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: int32 code <- 0;
+    $unsafe { code <- connections(&mut pool); }
+    $if (code != 0) { $ret code; }
+    $unsafe { code <- crawl(&mut front); }
+    $ret code;
+}

@@ -1,0 +1,114 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
+$import: h;
+$fn: fillp(ptr p, uint64 n, uint64 seed) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { gs8(p, i, ((i * 29 + seed * 11 + (i // 5)) & 255)); i <- i + 1; }
+}
+$fn: phys_of(ptr g, uint64 s, uint64 h, uint64 page, ptr ph) -> uint64 {
+    $if (got_resolve_page(g, s, h, page, ph) != E_NONE) { $ret 0; }
+    $ret gl64(ph, 0);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr g <- $sys_mmap(268435456) as ptr;
+    $if (vg_setup(g, 8192, 20) != E_NONE) { $ret 1; }
+    $var: uint64 s <- vg_session(g);
+    $var: ptr sc <- $sys_mmap(4194304) as ptr;
+    $var: ptr err <- sc;
+    $var: ptr d1 <- sc + 65536;
+    $var: ptr d2 <- sc + 131072;
+    $var: ptr tmp <- sc + 262144;
+    $var: ptr ph <- sc + 1000;
+    fillp(d1, 8192, 1); fillp(d2, 8192, 2);
+    $var: uint64 h1 <- got_bind(g, 0, 0, TIER_DRAM, 0, 8192, 0, err);
+    $var: uint64 h2 <- got_bind(g, 0, 0, TIER_DRAM, 0, 8192, 0, err);
+    $var: uint64 h3 <- got_bind(g, 0, 0, TIER_DRAM, 0, 8192, 0, err);
+    $if (h1 == 0 || h2 == 0 || h3 == 0) { $ret 2; }
+    $if (got_write(g, 0, h1, 0, d1, 8192) != E_NONE || got_write(g, 0, h2, 0, d2, 8192) != E_NONE || got_write(g, 0, h3, 0, d1, 8192) != E_NONE) { $ret 3; }
+    $if (got_replicate(g, 0, h1) != E_NONE) { $ret 4; }
+    # a mirror of a secret handle is refused
+    $var: uint64 hsec <- got_bind(g, 0, 0, TIER_DRAM, 0, 4096, F_SECRET, err);
+    $if (got_replicate(g, 0, hsec) != E_POLICY_VIOLATION) { $ret 5; }
+    # corrected errors: one flipped bit is repaired in place, data intact, counted
+    $var: uint64 p1 <- phys_of(g, s, h1, 0, ph);
+    $if (p1 == 0) { $ret 6; }
+    pb_inject_flip(g, p1 + 100, 3);
+    g_zero(tmp, 8192);
+    $if (got_read(g, 0, h1, 0, tmp, 8192) != E_NONE || !g_equal(tmp, d1, 8192)) { $ret 7; }
+    $if (gl64(g, G_PB_CE) < 1) { $ret 8; }
+    # a frame with many corrected errors is retired by the scrubber: the content moves, the old frame leaves service
+    $var: uint64 p3 <- phys_of(g, s, h3, 1, ph);
+    $var: uint64 n <- 0;
+    $while (n < 9) { pb_inject_flip(g, p3 + 8 * n, 1); pb_read(g, p3, tmp, 4096); n <- n + 1; }
+    $if (pb_ce_count(g, p3) < 8) { $ret 9; }
+    $var: uint64 ret0 <- gl64(g, G_SCRUB_RETIRED);
+    $if (got_scrub(g, s, 64) == 0) { $ret 10; }
+    $if (gl64(g, G_SCRUB_RETIRED) != ret0 + 1) { $ret 11; }
+    $if (!pb_is_bad(g, p3)) { $ret 12; }
+    $var: uint64 p3b <- phys_of(g, s, h3, 1, ph);
+    $if (p3b == p3 || p3b == 0) { $ret 13; }
+    $if (got_read(g, 0, h3, 0, tmp, 8192) != E_NONE || !g_equal(tmp, d1, 8192)) { $ret 14; }
+    # an uncorrectable error with a mirror: the page is rebuilt on a new frame
+    p1 <- phys_of(g, s, h1, 0, ph);
+    pb_inject_flip(g, p1 + 16, 0); pb_inject_flip(g, p1 + 16, 1);
+    g_zero(tmp, 8192);
+    $if (got_read(g, 0, h1, 0, tmp, 8192) != E_NONE || !g_equal(tmp, d1, 8192)) { $ret 15; }
+    $var: uint64 p1b <- phys_of(g, s, h1, 0, ph);
+    $if (p1b == p1 || !pb_is_bad(g, p1)) { $ret 16; }
+    # a write keeps the mirror in step: after a write and a new uncorrectable error the new data is what comes back
+    fillp(tmp, 64, 9);
+    $if (got_write(g, 0, h1, 4096, tmp, 64) != E_NONE) { $ret 17; }
+    $var: uint64 p1c <- phys_of(g, s, h1, 1, ph);
+    pb_inject_flip(g, p1c + 4096 - 4096 + 8, 4); pb_inject_flip(g, p1c + 8, 5);
+    $var: ptr exp <- sc + 524288;
+    g_copy(exp, d1, 8192); g_copy(exp + 4096, tmp, 64);
+    g_zero(sc + 786432, 8192);
+    $if (got_read(g, 0, h1, 0, sc + 786432, 8192) != E_NONE || !g_equal(sc + 786432, exp, 8192)) { $ret 18; }
+    # no mirror: the error is contained, the handle is quarantined, the others are unaffected, E8312 is typed
+    $var: uint64 p2 <- phys_of(g, s, h2, 0, ph);
+    pb_inject_flip(g, p2 + 24, 2); pb_inject_flip(g, p2 + 24, 3);
+    $if (got_read(g, 0, h2, 0, tmp, 8192) != E_ECC_DUE) { $ret 19; }
+    $if (got_read(g, 0, h2, 0, tmp, 8192) != E_QUARANTINED_BANK) { $ret 20; }
+    $if (got_write(g, 0, h2, 0, tmp, 8) != E_QUARANTINED_BANK) { $ret 21; }
+    $if (got_read(g, 0, h3, 0, tmp, 8192) != E_NONE) { $ret 22; }
+    # the hardware event entry: a corrected event on a clean frame is harmless, an uncorrectable one is rebuilt from the mirror
+    $var: uint64 p1d <- phys_of(g, s, h1, 0, ph);
+    $if (got_ecc_event(g, s, p1d, 1) != E_NONE) { $ret 23; }
+    $if (got_ecc_event(g, s, p1d, 2) != E_NONE) { $ret 24; }
+    $if (got_read(g, 0, h1, 0, tmp, 4096) != E_NONE || !g_equal(tmp, d1, 4096)) { $ret 25; }
+    $if (got_ecc_event(g, s + 1, p1d, 2) != E_FORBIDDEN_GOT) { $ret 26; }
+    $if (got_ecc_event(g, s, pb_make(TIER_DRAM, 0, 7000), 2) != E_TRANS_MISS) { $ret 27; }
+    # origins with a mirror (replication from two pages): an uncorrectable error in the origin frame is repaired for every page that uses it
+    $if (got_set_replication(g, s, 2) != E_NONE) { $ret 28; }
+    $var: uint64 ha <- got_bind(g, 1, 0, TIER_DRAM, 0, 4096, 0, err);
+    $var: uint64 hb <- got_bind(g, 1, 0, TIER_DRAM, 0, 4096, 0, err);
+    fillp(sc + 1310720, 4096, 33);
+    got_write(g, 1, ha, 0, sc + 1310720, 4096); got_write(g, 1, hb, 0, sc + 1310720, 4096);
+    dedup_scan(g, 100, false); dedup_scan(g, 100, false);
+    $if (set_count(g, origin_d(g)) < 1) { $ret 29; }
+    $var: uint64 od <- origin_d(g);
+    $var: uint64 ki <- 0;
+    $var: uint64 ophys <- 0;
+    $while (ki < set_cap(g, od)) {
+        $var: ptr orow <- set_rows(g, od) + ki * OR_SIZE;
+        $if (gl8(orow, 0) == ROW_FULL && gl64(orow, O_MIRROR) != 0) { ophys <- origin_phys(g, orow); }
+        ki <- ki + 1;
+    }
+    $if (ophys == 0) { $ret 30; }
+    pb_inject_flip(g, ophys + 40, 6); pb_inject_flip(g, ophys + 40, 7);
+    g_zero(tmp, 4096);
+    $if (got_read(g, 1, ha, 0, tmp, 4096) != E_NONE || !g_equal(tmp, sc + 1310720, 4096)) { $ret 31; }
+    $if (got_read(g, 1, hb, 0, tmp, 4096) != E_NONE || !g_equal(tmp, sc + 1310720, 4096)) { $ret 32; }
+    # table damage: one flipped copy of a triple is voted away, a damaged row is counted as lost by the scrubber
+    $var: ptr rw1 <- owner_row(g, 0, h3, err);
+    $var: ptr e1 <- pe_at(u_ptr(gl64(rw1, R_PT)), 0);
+    gs64(e1, P_PHYS_C, gl64(e1, P_PHYS_C) ^ 0x1000);
+    $if (got_resolve_page(g, s, h3, 0, ph) != E_NONE) { $ret 33; }
+    $var: uint64 lost0 <- gl64(g, G_SCRUB_LOST);
+    gs8(rw1, R_COH, 91);
+    gs64(g, G_SCRUB_ROW, 0);
+    got_scrub(g, s, 4096);
+    $if (gl64(g, G_SCRUB_LOST) <= lost0) { $ret 34; }
+    $if (got_resolve_page(g, s, h3, 0, ph) != E_ECC_DUE) { $ret 35; }
+    $ret 0;
+}

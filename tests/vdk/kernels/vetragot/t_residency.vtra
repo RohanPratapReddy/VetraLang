@@ -1,0 +1,116 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/plane;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/exec;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/residency;
+$import: h;
+$fn: ld_ok(ptr g, uint64 exec, uint64 node) -> uint64 { $ret E_NONE; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr g <- $sys_mmap(268435456) as ptr;
+    $if (vg_setup(g, 8192, 20) != E_NONE) { $ret 1; }
+    $var: uint64 s <- vg_session(g);
+    $var: ptr sc <- $sys_mmap(4194304) as ptr;
+    $var: ptr err <- sc;
+    $var: ptr q <- sc + 1024;
+    $var: ptr cm <- sc + 2048;
+    $var: ptr dec <- sc + 3072;
+    $var: ptr key <- sc + 4000;
+    $var: uint64 ki <- 0;
+    $while (ki < 32) { gs8(key, ki, ki * 9 + 4); ki <- ki + 1; }
+    $var: uint64 h1 <- got_bind(g, 0, 0, TIER_DRAM, 0, 8192, 0, err);
+    $var: uint64 h2 <- got_bind(g, 1, 0, TIER_DRAM, 0, 4096, 0, err);
+    # the replica machine
+    $if (repl_event(g, s + 1, h1, 0, EV_MAP_DONE, 0) != E_FORBIDDEN_GOT) { $ret 2; }
+    $if (repl_event(g, s, h1, 0, EV_COPY_START, 1) != E_REPLICA_EVENT) { $ret 3; }
+    $if (repl_event(g, s, 9999, 0, EV_MAP_DONE, 0) != E_TRANS_MISS) { $ret 4; }
+    $if (repl_event(g, s, h1, 0, EV_MAP_DONE, 0) != E_NONE || repl_state(g, h1, 0) != RS_HOST) { $ret 5; }
+    $if (repl_event(g, s, h1, 0, EV_MAP_DONE, 0) != E_REPLICA_EVENT) { $ret 6; }
+    $if (repl_event(g, s, h1, 0, EV_COPY_START, 1 | (1 <&s 16)) != E_NONE || repl_state(g, h1, 0) != RS_MIGRATING) { $ret 7; }
+    $if (repl_event(g, s, h1, 0, EV_COPY_DONE, 0) != E_NONE || repl_state(g, h1, 0) != RS_SHARED_RO) { $ret 8; }
+    $if (repl_event(g, s, h1, 0, EV_WRITE, 0) != E_NONE || repl_state(g, h1, 0) != RS_HOST) { $ret 9; }
+    $if (residency_query(g, h1, q, 4) != 1 || gl8(q, 2) != RS_HOST || gl64(q, 8) != 2) { $ret 10; }
+    $if (repl_event(g, s, h1, 0, EV_COPY_START, 2) != E_NONE || repl_event(g, s, h1, 0, EV_FAULT, 0) != E_NONE || repl_state(g, h1, 0) != RS_HOST) { $ret 11; }
+    $if (repl_event(g, s, h1, 0, EV_EVICT, 0) != E_NONE || repl_state(g, h1, 0) != RS_COMPRESSED) { $ret 12; }
+    $if (repl_event(g, s, h1, 0, EV_COMPRESS_DONE, 0) != E_NONE || repl_state(g, h1, 0) != RS_HOST) { $ret 13; }
+    $if (repl_event(g, s, h1, 0, EV_EVICT, 0) != E_NONE || repl_event(g, s, h1, 0, EV_EVICT, 0) != E_NONE || repl_state(g, h1, 0) != RS_EVICTING) { $ret 14; }
+    $if (repl_event(g, s, h1, 0, EV_ZEROIZED, 0) != E_NONE || repl_state(g, h1, 0) != RS_ABSENT || residency_query(g, h1, q, 4) != 0) { $ret 15; }
+    # decisions: unsigned (no key), forged, replayed, stale
+    decision_make(g, 1, RC_MAP, h1, 0, 0, 0, got_epoch(g), dec);
+    $if (got_route(g, dec) != E_ORDER_REJECTED) { $ret 16; }
+    order_key_install(g, s, key);
+    decision_make(g, 1, RC_MAP, h1, 0, 0, 0, got_epoch(g), dec);
+    $if (got_route(g, dec) != E_NONE || repl_state(g, h1, 0) != RS_HOST || command_depth(g) != 1) { $ret 17; }
+    $if (got_route(g, dec) != E_ORDER_REJECTED) { $ret 18; }
+    decision_make(g, 2, RC_MAP, h1, 0, 1, 0, got_epoch(g), dec);
+    gs8(dec, 50, gl8(dec, 50) ^ 2);
+    $if (got_route(g, dec) != E_ORDER_REJECTED) { $ret 19; }
+    decision_make(g, 2, RC_MAP, h1, 0, 1, 0, got_epoch(g) + 7, dec);
+    $if (got_route(g, dec) != E_ORDER_REJECTED || gl64(g, G_RES + 24) != 1) { $ret 20; }
+    # a copy to device 2 and its completion; the command waits for the mechanism
+    decision_make(g, 3, RC_COPY, h1, 0, 2, 0, got_epoch(g), dec);
+    $if (got_route(g, dec) != E_NONE || repl_state(g, h1, 0) != RS_MIGRATING) { $ret 21; }
+    $if (!command(g, cm) || gl64(cm, 0) != RC_MAP || !command(g, cm) || gl64(cm, 0) != RC_COPY || gl64(cm, 8) != h1 || gl64(cm, 16) != 0 || (gl64(cm, 24) & 0xFFFF) != 2) { $ret 22; }
+    $if (command(g, cm)) { $ret 23; }
+    $if (res_report(g, s, h1, 0, 1) != E_NONE || repl_state(g, h1, 2) != RS_DEVICE || repl_state(g, h1, 0) != RS_ABSENT) { $ret 24; }
+    # a copy that fails puts the replica back
+    decision_make(g, 4, RC_COPY, h1, 2, 3, 1, got_epoch(g), dec);
+    $if (got_route(g, dec) != E_NONE || repl_state(g, h1, 2) != RS_MIGRATING) { $ret 25; }
+    $if (res_report(g, s, h1, 2, 0) != E_NONE || repl_state(g, h1, 2) != RS_DEVICE || repl_state(g, h1, 3) != RS_ABSENT) { $ret 26; }
+    # hints and unmap
+    decision_make(g, 5, RC_HINT, h1, 0, 0, HINT_RESIDENT, got_epoch(g), dec);
+    $if (got_route(g, dec) != E_NONE) { $ret 27; }
+    decision_make(g, 6, RC_HINT, h1, 0, 0, HINT_RELEASE, got_epoch(g), dec);
+    $if (got_route(g, dec) != E_NONE) { $ret 28; }
+    decision_make(g, 7, RC_HINT, h1, 0, 0, 9, got_epoch(g), dec);
+    $if (got_route(g, dec) != E_POLICY_INVALID) { $ret 29; }
+    decision_make(g, 8, RC_UNMAP, h1, 2, 0, 0, got_epoch(g), dec);
+    $if (got_route(g, dec) != E_NONE || repl_state(g, h1, 2) != RS_EVICTING) { $ret 30; }
+    decision_make(g, 9, RC_MAP, 31337, 0, 0, 0, got_epoch(g), dec);
+    $if (got_route(g, dec) != E_TRANS_MISS) { $ret 31; }
+    # after a rotation an old decision is stale and goes back; a fresh one passes
+    decision_make(g, 10, RC_MAP, h2, 0, 0, 0, got_epoch(g), dec);
+    $if (rot_run(g, s) != E_NONE) { $ret 32; }
+    $if (got_route(g, dec) != E_ORDER_REJECTED) { $ret 33; }
+    decision_make(g, 11, RC_MAP, h2, 0, 0, 0, got_epoch(g), dec);
+    $if (got_route(g, dec) != E_NONE) { $ret 34; }
+    # devices: a lost device loses its replicas; an execution on it must load again; pressure reaches the budget
+    $var: uint64 ex <- exec_create(g, s, 0, 0, err);
+    $var: uint64 nd <- dep_declare(g, s, ex, NK_DEVICE, 1, 0, 0, 0, 0, err);
+    dep_resolve(g, s, ex, ld_ok, sc + 5000);
+    exec_migrate(g, s, ex, 2);
+    dep_resolve(g, s, ex, ld_ok, sc + 5000);
+    $if (exec_state(g, ex) != XS_READY) { $ret 35; }
+    repl_event(g, s, h2, 2, EV_MAP_DONE, 0);
+    $if (device_event(g, s, 2, DE_THERMAL_HIGH) != E_NONE || device_state(g, 2) != DS_THROTTLED) { $ret 36; }
+    $if (device_event(g, s, 2, DE_THERMAL_OK) != E_NONE || device_state(g, 2) != DS_READY) { $ret 37; }
+    $if (device_event(g, s, 2, DE_LOST) != E_NONE || device_state(g, 2) != DS_LOST || repl_state(g, h2, 2) != RS_ABSENT) { $ret 38; }
+    $if (dep_state(g, ex, nd) != NS_INVALIDATED || exec_state(g, ex) != XS_MIGRATING) { $ret 39; }
+    decision_make(g, 12, RC_COPY, h2, 0, 2, 0, got_epoch(g), dec);
+    $if (got_route(g, dec) != E_TIER_UNAVAILABLE) { $ret 40; }
+    $if (device_event(g, s, 2, DE_REPROBE_OK) != E_NONE || device_state(g, 2) != DS_READY) { $ret 41; }
+    $if (device_event(g, s, 99, DE_LOST) != E_POLICY_INVALID || device_event(g, s, 1, 77) != E_POLICY_INVALID || device_event(g, s, 1, DE_PRESSURE) != E_NONE) { $ret 42; }
+    # the extent is freed: its replicas are collected
+    got_free(g, 1, h2);
+    $if (repl_gc(g) < 1 || residency_query(g, h2, q, 4) != 0) { $ret 43; }
+    # the log is chained and complete
+    $if (!dlog_verify(g) || dlog_len(g) < 20) { $ret 44; }
+    $var: ptr le <- sc + 6000;
+    $if (!dlog_read(g, 0, le) || gl64(le, 0) == 0 || dlog_read(g, 100000, le)) { $ret 45; }
+    gs64(u_ptr(gl64(g, G_DLOG)), (gl64(g, G_DLOG + 16) + 3) * 48 + 24, 12345);
+    $if (dlog_verify(g)) { $ret 46; }
+    # the fast control word
+    $if (got_ctrl_word(g, s, (0x01 <&s 56) | (1 <&s 54)) != E_NONE) { $ret 47; }
+    $if (got_ctrl_word(g, s, (0x01 <&s 56) | (1 <&s 55)) != E_NONE) { $ret 48; }
+    $if (got_ctrl_word(g, s, 0x02 <&s 56) != E_POLICY_INVALID || got_ctrl_word(g, s + 1, (0x01 <&s 56) | (1 <&s 54)) != E_FORBIDDEN_GOT) { $ret 49; }
+    $if (got_ctrl_word(g, s, (0x01 <&s 56) | (1 <&s 54) | (7 <&s 40)) != E_POLICY_INVALID) { $ret 50; }
+    $if (got_ctrl_word(g, s, (0x01 <&s 56) | (1 <&s 54) | (2 <&s 40)) != E_NONE || got_ctrl_word(g, s, (0x01 <&s 56) | (1 <&s 54) | (3 <&s 40)) != E_NONE) { $ret 51; }
+    # reset: a copy in flight is undone, the outgoing commands are dropped
+    $var: uint64 h3 <- got_bind(g, 0, 0, TIER_DRAM, 0, 4096, 0, err);
+    repl_event(g, s, h3, 0, EV_MAP_DONE, 0);
+    repl_event(g, s, h3, 0, EV_COPY_START, 3);
+    cmd_push(g, RC_COPY, h3, 0, 3);
+    $if (repl_state(g, h3, 0) != RS_MIGRATING || command_depth(g) == 0) { $ret 52; }
+    $if (sup_res_reset(g, s) != E_NONE || repl_state(g, h3, 0) != RS_HOST || command_depth(g) != 0) { $ret 53; }
+    $if (sup_res_health(g) != E_ECC_DUE) { $ret 54; }
+    $ret 0;
+}

@@ -1,0 +1,49 @@
+$var: int64 log <- 0;
+$dec: Count() { $before: { log += 1; } $after: { log += 2; } }
+$dec: "Trace"(int64 w <- 10) for [Fn] {
+    $var: int64 t0;
+    $before: { t0 <- log; }
+    $after($result): { log += (log - t0) + w; $result <- $result + 1; }
+}
+$dec: Both() {
+    $before: { log += 100; }
+    $around: { $var: int64 r <- $proceed(); $if (r > 5) { $ret r * 2; } $ret r; }
+    $after($result): { log += $result; }
+    $finally: { log += 1000; }
+}
+$dec: Guard() {
+    $on_error($e): { log += $e; $ret 77; }
+}
+$dec: Fin() { $finally: { log += 5; } }
+$struct: P { int64 a; int64 b; }
+$dec: Bump() { $after($result): { $result.a <- $result.a + 1; } }
+$@Count
+$fn: f(x: int64) -> int64 { $ret x; }
+$@ Trace(w <- 20)
+$fn: g(x: int64) -> int64 { $ret x; }
+$@Both
+$fn: h(x: int64) -> int64 { $ret x; }
+$@Guard
+$fn: boom(x: int64) -> int64 { $if (x > 0) { $throw 3, x; } $ret 1; }
+$@Fin
+$fn: v() -> void { log += 1; }
+$@Bump
+$fn: mk(x: int64) -> P { $var: P p; p.a <- x; p.b <- 2; $ret p; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (f(2) != 2 || log != 3) { $ret 1; }
+    log <- 0;
+    $if (g(4) != 5) { $ret 2; }
+    $if (log != 20) { $ret 3; }
+    log <- 0;
+    $if (h(7) != 14) { $ret 4; }
+    $if (log != 1114) { $ret 5; }
+    log <- 0;
+    $if (boom(9) != 77 || log != 9) { $ret 6; }
+    log <- 0;
+    $if (boom(0) != 1 || log != 0) { $ret 7; }
+    v();
+    $if (log != 6) { $ret 8; }
+    $var: P p <- mk(4);
+    $if (p.a != 5 || p.b != 2) { $ret 9; }
+    $ret 0;
+}

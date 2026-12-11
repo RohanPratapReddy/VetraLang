@@ -1,0 +1,68 @@
+$fn: classify(int64 t) -> int64 {
+    switch (t) {
+        case 0 .. 50:
+            $ret 1;
+        case 51 .. 75:
+            $ret 2;
+        case 76, 77, 78:
+            $ret 3;
+        else:
+            $ret 4;
+    }
+}
+$fn: cascade(int64 level) -> int64 {
+    $var: int64 r <- 0;
+    switch (level) {
+        case 3:
+            r += 100;
+            fallthrough;
+        case 2:
+            r += 10;
+            fallthrough;
+        case 1:
+            r += 1;
+        else:
+            r += 1000;
+    }
+    $ret r;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 bad <- 0;
+    if (classify(10) != 1 || classify(51) != 2 || classify(75) != 2 || classify(77) != 3 || classify(99) != 4) { bad <- bad + 1; }
+    if (cascade(3) != 111 || cascade(2) != 11 || cascade(1) != 1 || cascade(9) != 1000) { bad <- bad + 2; }
+    $var: int64 s <- 0;
+    for i from 0 to 10 { s += i; }
+    if (s != 45) { bad <- bad + 4; }
+    s <- 0;
+    for i from 0 to 10 step 3 { s += i; }
+    if (s != 0 + 3 + 6 + 9) { bad <- bad + 8; }
+    s <- 0;
+    for i from 5 to 0 step -1 { s += i; }
+    if (s != 5 + 4 + 3 + 2 + 1) { bad <- bad + 16; }
+    $var: Arr[int32:4] arr;
+    arr[0] <- 1; arr[1] <- 2; arr[2] <- 3; arr[3] <- 4;
+    s <- 0;
+    for x in arr { s += x as int64; }
+    if (s != 10) { bad <- bad + 32; }
+    $var: int64 n <- 0;
+    do { n += 1; } while (n < 5);
+    if (n != 5) { bad <- bad + 64; }
+    $var: int64 done <- 0;
+    $var: int64 k <- 0;
+    while (k < 3) { k += 1; } do { done <- 7; }
+    if (done != 7) { bad <- bad + 128; }
+    done <- 0; k <- 0;
+    while (k < 10) { k += 1; if (k == 4) { break; } } do { done <- 9; }
+    if (done != 0 || k != 4) { bad <- bad + 256; }
+    $var: int64 t <- 0;
+    'outer: loop {
+        $var: int64 j <- 0;
+        loop {
+            j += 1; t += 1;
+            if (j == 3) { continue 'outer; }
+            if (t > 20) { break 'outer; }
+        }
+    }
+    if (t != 22) { bad <- bad + 512; }
+    if (bad == 0) { $ret 0; } else if (bad == 1) { $ret 41; } else { $ret 42; }
+}

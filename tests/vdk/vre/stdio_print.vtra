@@ -1,0 +1,82 @@
+$lang: 6;
+# stdio_print.vtra : the print family of _base/stdio/direct/printing. Standard output and standard error are redirected into pipes, so the test sees
+# the bytes that reach the descriptors. The exit status is the number of the failed case.
+$import: ../../../vetra/vdk/vre/vlib/_base/stdio/direct/errors;
+$import: ../../../vetra/vdk/vre/vlib/_base/stdio/direct/stream;
+$import: ../../../vetra/vdk/vre/vlib/_base/stdio/direct/console;
+$import: ../../../vetra/vdk/vre/vlib/_base/stdio/direct/printing;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/strings_format/printf;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/strings_format/braceformat;
+$import: ../../../vetra/vdk/vre/vlib/_base/crypto/fixed/wipe_compare;
+
+# a pipe whose write end replaces descriptor fd; answers the read end, or -1
+$fn: capture(fd: int64) -> int64 {
+    $var: Arr[uint8:8] ends;
+    $var: int64 r <- 0;
+    $unsafe { r <- $sys_call(293, (&mut ends[0]) as ptr, 2048); }
+    $if (r < 0) { $ret -1; }
+    $var: int64 rd_end <- (ends[0] as int64) | ((ends[1] as int64) <&s 8);
+    $var: int64 wr_end <- (ends[4] as int64) | ((ends[5] as int64) <&s 8);
+    $unsafe { r <- $sys_call(33, wr_end, fd); $sys_call(3, wr_end); }
+    $if (r < 0) { $ret -1; }
+    $ret rd_end;
+}
+
+# what the pipe holds right now is exactly the n bytes of want (a non blocking read; an empty pipe matches n = 0)
+$fn: holds(rd_end: int64, want: str) -> bool {
+    $var: Arr[uint8:512] got;
+    $var: int64 n <- 0;
+    $unsafe { n <- $sys_call(0, rd_end, (&mut got[0]) as ptr, 512); }
+    $if (n < 0) { n <- 0; }
+    $if (n as uint64 != want.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < want.len) {
+        $if (got[i] != want[i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: int64 out <- capture(1);
+    $var: int64 err <- capture(2);
+    $if (out < 0 || err < 0) { $ret 1; }
+
+    # a pipe is not a terminal: stdout buffers whole blocks until a flush
+    $if (println("hello") != 6) { $ret 2; }
+    $if (is_tty(1)) { $ret 3; }
+    $if (!holds(out, "")) { $ret 4; }
+    $if (io_pending(1) != 6) { $ret 5; }
+    $if (flush() != 0 || !holds(out, "hello\n")) { $ret 6; }
+
+    # end, flush and empty calls
+    $if (print("a", end <- "; ") != 3 || print("b", flush <- true) != 1 || !holds(out, "a; b")) { $ret 7; }
+    $if (println() != 1 || print() != 0 || flush() != 0 || !holds(out, "\n")) { $ret 8; }
+
+    # several parts with a separator
+    $if (print_parts(", ", ".", "x", "yy", "z") != 9) { $ret 9; }
+    $if (println_parts(" ", "p", "q") != 4) { $ret 10; }
+    $if (println_parts(" ") != 1) { $ret 11; }
+    $if (flush_all() != 0 || !holds(out, "x, yy, z.p q\n\n")) { $ret 12; }
+
+    # standard error is written at once
+    $if (eprint("e") != 1 || eprintln("f") != 2 || !holds(err, "ef\n")) { $ret 13; }
+    $if (println("to error", file <- 2) != 9 || !holds(err, "to error\n")) { $ret 14; }
+
+    # line buffering writes at each line feed
+    $if (io_set_buffer_mode(1, BufferMode::LineBuffered, 0) != 0) { $ret 15; }
+    $if (print("part") != 4 || !holds(out, "")) { $ret 16; }
+    $if (println(" done") != 6 || !holds(out, "part done\n")) { $ret 17; }
+
+    # a descriptor that cannot be written is reported
+    $if (println("lost", file <- 987) >= 0) { $ret 18; }
+
+    # a stream whose reader is gone reports the failure and keeps reporting it
+    $unsafe { $sys_call(3, out); }
+    $var: Arr[uint64:4] ignore_action;
+    ignore_action[0] <- 1;
+    $unsafe { $sys_call(13, 13, (&mut ignore_action[0]) as ptr, 0, 8); }
+    $if (println("gone") >= 0) { $ret 19; }
+    $if (flush() >= 0) { $ret 20; }
+    $ret 0;
+}

@@ -1,0 +1,13 @@
+# looking at a Result takes nothing; a payload that holds no container can be bound again and again
+$fn: make() -> Result[$list[uint64], int64] { $var: $list[uint64] l; l.push(3); $ret Result[$list[uint64], int64]::Ok(l); }
+$fn: main() -> int64 {
+    $var: Result[$list[uint64], int64] r <- make();
+    $var: uint64 n <- 0;
+    $if (r.is_ok()) { n <- n + 1; }
+    $match (&r) { Result[$list[uint64], int64]::Ok(v) => { n <- n + v.len() as uint64; }, Result[$list[uint64], int64]::Err(e) => { } }
+    $var: $list[uint64] taken <- r.unwrap();
+    r <- make();
+    $match (r) { Result[$list[uint64], int64]::Ok(v) => { n <- n + v[0]; }, Result[$list[uint64], int64]::Err(e) => { } }
+    $var: Result[int64, int64] plain <- Result[int64, int64]::Ok(2);
+    $ret (n + taken[0]) as int64 + plain.unwrap() + plain.unwrap() - 12;
+}

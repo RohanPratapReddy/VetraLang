@@ -1,0 +1,93 @@
+$lang: 6;
+# fork_flush.vtra : console output around forked workers, when standard output is a pipe. Each scenario runs in a forked child; the parent compares
+# what arrived. The exit status is 10 * the failed scenario + the failed check.
+$import: ../../../vetra/vdk/vre/vlib/_base/stdio/direct/console;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/process/host/workers;
+
+$static: Arr[uint8:4096] got;
+$static: uint64 got_len;
+$static: int64 child_code;
+$static: int64 wait_status;
+
+$fn: pool_job(arg: uint64) -> int64 {
+    io_print("job;");
+    $ret (arg + 1) as int64;
+}
+$fn: server_entry(arg: uint64) -> int64 {
+    io_print("entry;");
+    $ret (arg & 255) as int64;
+}
+
+$fn: scenario(which: int64) -> int64 {
+    io_print("before;");
+    $if (which == 1) {
+        $var: ProcessPool p;
+        $var: uint64 ticket <- 0;
+        $var: int64 result <- 0;
+        $if (ProcessPool_start(&mut p, 2, pool_job) != 0) { $ret 1; }
+        $if (ProcessPool_submit(&mut p, 4, &mut ticket) != 0) { $ret 2; }
+        $if (ProcessPool_collect(&mut p, &mut ticket, &mut result, 5000) != 1 || result != 5) { $ret 3; }
+        ProcessPool_stop(&mut p);
+    }
+    $if (which == 2) {
+        $var: ForkServer s;
+        $if (ForkServer_start(&mut s, server_entry) != 0) { $ret 4; }
+        $var: int64 pid <- ForkServer_spawn(&mut s, 3);
+        $if (pid <= 0) { $ret 5; }
+        $if (ForkServer_wait(&mut s, pid) != 3 * 256) { $ret 6; }
+        ForkServer_stop(&mut s);
+    }
+    io_print("after;");
+    $ret 0;
+}
+
+$fn: run(which: int64) -> bool {
+    $var: Arr[uint8:8] ends;
+    $var: int64 r <- 0;
+    $unsafe { r <- $sys_call(22, (&mut ends[0]) as ptr); }
+    $var: int64 read_end <- (ends[0] as int64) | ((ends[1] as int64) <&s 8);
+    $var: int64 write_end <- (ends[4] as int64) | ((ends[5] as int64) <&s 8);
+    wait_status <- -1;
+    got_len <- 0;
+    $if (r < 0) { $ret false; }
+    $var: int64 child <- $sys_call(57);
+    $if (child == 0) {
+        $sys_call(33, write_end, 1);
+        $sys_call(3, read_end);
+        $sys_call(3, write_end);
+        child_code <- scenario(which);
+        $ret true;
+    }
+    $sys_call(3, write_end);
+    $loop {
+        $var: int64 n <- 0;
+        $unsafe { n <- $sys_call(0, read_end, (&mut got[0]) as ptr + got_len as int64, 4096 - got_len); }
+        $if (n <= 0) { $break; }
+        got_len += n as uint64;
+        $if (got_len >= 4096) { $break; }
+    }
+    $sys_call(3, read_end);
+    $var: Arr[uint32:1] status;
+    $if ($sys_call(61, child, status.ptr, 0, 0) == child) { wait_status <- status[0] as int64; }
+    $ret false;
+}
+
+$fn: same(expected: str) -> bool {
+    $if (got_len != expected.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < expected.len) {
+        $if (got[i] != expected[i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $if (run(1)) { $ret child_code; }
+    $if (wait_status != 0) { $ret 11; }
+    $if (!same("before;job;after;")) { $ret 12; }
+    $if (run(2)) { $ret child_code; }
+    $if (wait_status != 0) { $ret 21; }
+    $if (!same("before;entry;after;")) { $ret 22; }
+    $ret 0;
+}

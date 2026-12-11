@@ -1,0 +1,38 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    $var: int64 N <- 4000;
+    $var: ptr src <- $sys_mmap(1 <&s 20) as ptr;
+    $var: ptr fr <- $sys_mmap(1 <&s 21) as ptr;
+    $var: ptr pat <- $sys_mmap(4096) as ptr;
+    $var: int64 i <- 0;
+    $while (i < N) { store_u8(src + i, (97 + ((i * 7 + i // 5) % 6)) as uint8); i <- i + 1; }
+    vm_mem_copy(pat, src + 200, 5);
+    $var: int64 want <- st_count_bytes(src, N, pat, 5);
+    $if (want < 2) { $ret 2; }
+    $var: int64 fl <- st_compress_with(CD_RAW, src, N, 1, 0, fr, 1 <&s 21, 1);
+    $if (st_scan_frame(fr, fl, pat, 5) != want) { $ret 3; }
+    fl <- st_compress_fm(src, N, fr, 1 <&s 21, 1);
+    $if (st_scan_frame(fr, fl, pat, 5) != want) { $ret 4; }
+    fl <- st_compress_with(CD_RLE, src, N, 1, 0, fr, 1 <&s 21, 1);
+    $if (st_scan_frame(fr, fl, pat, 5) >= 0) { $ret 5; }
+    fl <- st_compress_with(CD_ZERO, src, 0, 1, 0, fr, 1 <&s 21, 1);
+    # chunks with the boundary overlap give the same total for every chunk size
+    $var: ptr cnts <- $sys_mmap(1 <&s 16) as ptr;
+    $var: int64 cs <- 1;
+    $while (cs < 700) {
+        $if (st_scan_chunks(src, N, pat, 5, cs, cnts) != want) { $ret 6; }
+        cs <- cs * 3 + 1;
+    }
+    # selection with effort never gives a larger frame and always decodes
+    $var: int64 f0 <- st_compress_best(src, N, fr, 1 <&s 21, 1, 0);
+    $var: int64 f1 <- st_compress_best(src, N, fr, 1 <&s 21, 1, 1);
+    $var: int64 f2 <- st_compress_best(src, N, fr, 1 <&s 21, 1, 2);
+    $if (f0 < 0 || f1 > f0 || f2 > f1) { $ret 7; }
+    $var: ptr back <- $sys_mmap(1 <&s 20) as ptr;
+    $if (st_decode(fr, f2, back, N + 64) != N || !vm_mem_eq(src, back, N)) { $ret 8; }
+    $ret 0;
+}

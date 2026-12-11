@@ -1,0 +1,26 @@
+$comptime $fn: fact(n: int64) -> int64 { $if (n < 2) { $ret 1; } $ret n * fact(n - 1); }
+$fn: fib(n: int64) -> int64 { $var: int64 a <- 0; $var: int64 b <- 1; $var: int64 i <- 0; $while (i < n) { $var: int64 t <- a + b; a <- b; b <- t; i <- i + 1; } $ret a; }
+$fn: sumsq(n: int64) -> int64 {
+    $var: Arr[int64:16] v;
+    $var: int64 i <- 0;
+    $while (i < n) { v[i] <- i * i; i <- i + 1; }
+    $var: int64 s <- 0;
+    i <- 0;
+    $while (i < n) { s <- s + v[i]; i <- i + 1; }
+    $ret s;
+}
+$fn: mix(x: uint32, y: uint8) -> uint32 { $ret (x <&s 3) ^ (y as uint32) ^ (x >&s 5); }
+$fn: floor_div(a: int64, b: int64) -> int64 { $ret a // b; }
+$const: int64 K <- fact(5);
+$const: int64 F <- fib(30) + 1;
+$const: int64 S <- sumsq(10);
+$const: uint32 M <- mix(1000, 7);
+$const: int64 N <- fact(4) * fib(10);
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (K != 120) { $ret 1; }
+    $if (F != 832041) { $ret 2; }
+    $if (S != 285) { $ret 3; }
+    $if (M != mix(1000, 7) || M != 8024) { $ret 4; }
+    $if (N != 1320) { $ret 5; }
+    $ret 0;
+}

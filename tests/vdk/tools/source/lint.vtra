@@ -1,0 +1,145 @@
+$lang: 6;
+# lint.vtra : the lint tool: rules by line, names that are kept, levels, record lines and no automatic fixing.
+
+$import: ../../../../vetra/vdk/tools/vlint/vlint::*;
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+
+$fn: tool(args: $list[str]) -> int64 {
+    $if (command_begin("") == 0) {
+        $sys_exit(main(args.len() as int64, command_block(&args)));
+    }
+    $ret command_end();
+}
+$fn: sources() -> void {
+    put("code/bad.vtra", "$lang: 6;\n$fn: BadName(x: int64) -> int64 {\n    $var: int64 unused <- 1;\n    $var: int64 _kept <- 2;\n    $var: int64 used <- x;\n    $if (used > 0) {\n        ret used;\n    }\n    $ret 0;\n    $var: int64 after <- 3;\n}\n");
+}
+# whether one line of the output reports the rule at the line number
+$fn: reported(rule: str, line: str) -> bool {
+    $var: $list[str] lines <- h_split(text_of("last.out"), 10);
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $if (lines[i].starts_with("code/bad.vtra:" + line + ":") && lines[i].contains(rule)) {
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: mild() -> void {
+    put("mild/one.vtra", "$lang: 6;\n$fn: BadName() -> int64 {\n    $var: int64 unused <- 1;\n    $ret 0;\n}\n");
+}
+
+$test: "rules are reported at their lines with the levels of the catalogue" {
+    sources();
+    assert(tool(["vlint", "code"]) == 9);
+    assert(reported("warning[L_NON_SNAKE_CASE]", "2"));
+    assert(reported("warning[L_UNUSED_VARIABLES]", "3"));
+    assert(reported("error[E0811]", "7"));
+    assert(reported("error[L_UNREACHABLE_CODE]", "10"));
+    assert(!printed("_kept") && !printed("variable used "));
+    mild();
+    assert(tool(["vlint", "mild"]) == 0);
+    assert(printed("warning[L_UNUSED_VARIABLES]"));
+}
+
+$test: "levels and output forms" {
+    mild();
+    assert(tool(["vlint", "--deny-warnings", "mild"]) == 9);
+    assert(tool(["vlint", "--allow=warnings", "mild"]) == 0);
+    assert(text_of("last.out") == "");
+    assert(tool(["vlint", "--forbid=L_NAMING", "--allow=L_NAMING", "mild"]) == 9);
+    sources();
+    # the group of the warnings leaves a denied lint and the audit alone
+    assert(tool(["vlint", "--allow=warnings", "code"]) == 9);
+    assert(printed("L_UNREACHABLE_CODE") && printed("E0811") && !printed("L_UNUSED_VARIABLES"));
+    assert(tool(["vlint", "--message-format=json", "--allow=unreachable_code", "code"]) == 9);
+    assert(printed("\"event\":\"summary\"") && printed("\"errors\":1"));
+    $var: $list[str] words <- ["--allow=E0811", "--warn=E0811", "--deny=E0811", "--forbid=E0811"];
+    $var: uint64 i <- 0;
+    $while (i < words.len()) {
+        assert(tool(["vlint", words[i], "code"]) == 2);
+        assert(complained("has no level"));
+        i <- i + 1;
+    }
+    assert(tool(["vlint", "--allow-dirty", "code"]) == 2);
+    # a path with a quote stays inside its record
+    put("odd\"name/one.vtra", "$lang: 6;\n$fn: BadName() -> int64 {\n    $ret 0;\n}\n");
+    assert(tool(["vlint", "--message-format=json", "odd\"name"]) == 0);
+    assert(printed("\"file\":\"odd\\\"name/one.vtra\""));
+}
+
+$test: "a rule is named by its lint name, rule id or tag" {
+    mild();
+    $var: $list[str] named <- ["--deny=unused_variables", "--deny=UNUSED-L01", "--deny=L_UNUSED_VARIABLES", "--deny=L_UNUSED_VAR", "--deny=non_snake_case", "--deny=NAME-L01"];
+    $var: uint64 i <- 0;
+    $while (i < named.len()) {
+        assert(tool(["vlint", named[i], "mild"]) == 9);
+        i <- i + 1;
+    }
+    sources();
+    $var: $list[str] reach <- ["--allow=unreachable_code", "--allow=FLOW-L01", "--allow=L_UNREACHABLE_CODE"];
+    i <- 0;
+    $while (i < reach.len()) {
+        assert(tool(["vlint", reach[i], "code"]) == 9);
+        assert(!printed("L_UNREACHABLE_CODE") && printed("E0811"));
+        i <- i + 1;
+    }
+    assert(tool(["vlint", "--deny=unused_variable", "mild"]) == 2);
+    # a lint that the conventions name and nothing here checks
+    assert(tool(["vlint", "--allow=unused_must_use", "mild"]) == 0);
+    assert(tool(["vlint", "--warn=float_equality", "mild"]) == 0);
+    assert(complained("float_equality is not built"));
+    assert(tool(["vlint", "--deny=unused_must_use", "mild"]) == 2);
+    assert(complained("cannot be enforced"));
+    assert(tool(["vlint", "--deny=unused_must_use", "--allow=unused_must_use", "mild"]) == 0);
+    assert(tool(["vlint", "--forbid=missing_docs", "--allow=missing_docs", "mild"]) == 2);
+    assert(tool(["vlint", "--explain=missing_docs"]) == 0);
+    assert(tool(["vlint", "--list-rules"]) == 0);
+    assert(printed("unused_variables  L_UNUSED_VARIABLES"));
+}
+
+$test: "--fix rewrites legacy statements and leaves everything else" {
+    h_remove_tree("plain", 0);
+    $var: str before <- "$lang: 6;\n$fn: f(x: int64) -> int64 {\n    $var: int64 ret <- x;\n    ret += 1;\n    $if (ret > 3) {\n        ret ret;\n    }\n    $asm { ret }\n    $if (x > 9) {\n        $return 9;\n    }\n    $ret 0; # ret yld\n}\n";
+    put("plain/one.vtra", before);
+    # the scratch folder of a test may itself lie in a version controlled tree
+    assert(tool(["vlint", "--fix", "--allow-dirty", "plain"]) == 9);
+    assert(printed("2 legacy spellings rewritten"));
+    # a statement that could also be an assignment to a variable of that name is only reported
+    assert(printed("error[E0811]"));
+    $var: str after <- text_of("plain/one.vtra");
+    assert(after.contains("    ret += 1;") && after.contains("        $ret ret;") && after.contains("$asm { ret }"));
+    assert(after.contains("        $ret 9;") && after.contains("# ret yld"));
+    assert(after.length == before.length + 1 - 3);
+    put("plain/one.vtra", before);
+    assert(tool(["vlint", "--fix", "--allow-dirty", "--allow=E0811", "plain"]) == 2);
+    assert(text_of("plain/one.vtra") == before);
+}
+
+$test: "a statement that follows a docstring is seen" {
+    h_remove_tree("noted", 0);
+    $var: str before <- "$lang: 6;\n$fn: f() -> int64 {\n    \"\"\"Gives zero.\"\"\"\n    ret 0;\n}\n$fn: g() -> int64 {\n    '''Gives one.'''\n    $var: int64 unused <- 2;\n    $ret 1;\n}\n$fn: h(x: str) -> str {\n    $var: str t <- \"\"\"no docstring\"\"\" + x;\n    $ret t;\n}\n";
+    put("noted/one.vtra", before);
+    assert(tool(["vlint", "noted"]) == 9);
+    assert(printed("one.vtra:4:5: ") && printed("E0811"));
+    assert(printed("the variable unused is never used"));
+    assert(tool(["vlint", "--fix", "--allow-dirty", "noted"]) == 0);
+    assert(printed("1 legacy spellings rewritten"));
+    assert(text_of("noted/one.vtra").contains("\"\"\"Gives zero.\"\"\"\n    $ret 0;"));
+    assert(text_of("noted/one.vtra").length == before.length + 1);
+}
+
+$test: "--fix refuses a version controlled tree without --allow-dirty" {
+    h_remove_tree("kept", 0);
+    put("kept/.git/marker", "x");
+    put("kept/src/one.vtra", "$lang: 6;\n$fn: f() -> int64 {\n    ret 0;\n}\n");
+    $var: str before <- text_of("kept/src/one.vtra");
+    assert(tool(["vlint", "--fix", "kept"]) == 2);
+    assert(complained("ERR_CLI_DIRTY_TREE_REFUSED"));
+    assert(text_of("kept/src/one.vtra") == before);
+    assert(tool(["vlint", "--fix", "kept/src/../src/one.vtra"]) == 2);
+    assert(tool(["vlint", "--fix", "--allow-dirty", "kept"]) == 0);
+    assert(text_of("kept/src/one.vtra").contains("    $ret 0;"));
+}

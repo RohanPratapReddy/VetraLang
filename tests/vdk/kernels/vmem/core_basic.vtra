@@ -1,0 +1,39 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    $if (vm_boot(0, 0, 64, 0 as ptr) != 0 - 8310) { $ret 2; }
+    $var: int64 t <- vm_attach_tenant(77);
+    $if (t != 1) { $ret 3; }
+    $if (vm_attach_tenant(77) != 1) { $ret 4; }
+    $var: int64 h <- vm_alloc(t, 100, 2, 8);
+    $if (h <= 0) { $ret 5; }
+    $var: int64 p <- vm_ptr_of(h);
+    $var: int64 ph <- vm_resolve(p, 8, 1);
+    $if (ph <= 0) { $ret 6; }
+    store_i64(ph as ptr, 12345);
+    $if (load_i64(vm_resolve(p, 8, 0) as ptr) != 12345) { $ret 7; }
+    # a byte past the end poisons the pointer, far beyond is a translation miss
+    $if (vm_resolve(p + 100, 1, 0) != 0 - 8352) { $ret 8; }
+    $if (vm_resolve(p + 96, 8, 0) != 0 - 8352) { $ret 9; }
+    $if (vm_resolve(p + 5000, 1, 0) != 0 - 8303) { $ret 10; }
+    # a forged physical address
+    $var: int64 phys <- vm_row_phys(vm_tt_find(h));
+    $if (vm_resolve(phys, 1, 0) != 0 - 8307) { $ret 11; }
+    # a colour mismatch
+    $var: int64 bad <- vm_ptr_make(2, (vm_ptr_colour(p) % 15) + 1, vm_ptr_offset(p));
+    $if (vm_resolve(bad, 1, 0) != 0 - 8351) { $ret 12; }
+    $if (vm_free(t, h) != 0) { $ret 13; }
+    $if (vm_resolve(p, 1, 0) != 0 - 8301) { $ret 14; }
+    $if (vm_free(t, h) != 0 - 8301) { $ret 15; }
+    $var: int64 h2 <- vm_alloc(t, 5000, 2, 4096);
+    $if (h2 <= 0 || h2 == h) { $ret 16; }
+    $var: int64 h3 <- vm_alloc(t, 100, 3, 16);
+    $if (h3 <= 0 || vm_rd(vm_tt_find(h3), TR_TIER) != 3) { $ret 17; }
+    $if (vm_alloc(t, 100, 2, 3) != 0 - 8340) { $ret 18; }
+    $if (vm_alloc(t, 0 - 5, 2, 8) != 0 - 8341) { $ret 19; }
+    $var: int64 s <- vm_alloc_secret(t, 64);
+    $if (s <= 0 || vm_rd(vm_tt_find(s), TR_TIER) != 1) { $ret 20; }
+    $if (vm_alloc_ex(t, 64, 4, 16, 2, 0) != 0 - 8345) { $ret 21; }
+    $if (vm_fault_count(8301) < 2) { $ret 22; }
+    $ret 0;
+}

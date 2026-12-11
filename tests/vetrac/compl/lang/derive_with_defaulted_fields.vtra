@@ -1,0 +1,14 @@
+$@derive(Clone, PartialEq, Default)
+$struct: Endpoint {
+    str host <- "127.0.0.1";
+    uint16 port <- 8080;
+    bool tls <- false;
+}
+$fn: main() -> int64 {
+    $var: Endpoint a <- Endpoint { tls: true };
+    $var: Endpoint b <- a.clone();
+    $var: Endpoint d <- Endpoint::default();
+    $if (!b.tls || b != a || d == a) { $ret 1; }
+    $if (d.host != "127.0.0.1" || d.tls) { $ret 2; }
+    $ret (d.port as int64) - 8000;
+}

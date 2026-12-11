@@ -1,0 +1,74 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/executor;
+# the standby carrier mechanism: a context in a long call moves to a parked spare, the run queue keeps being served, the thread that returns parks itself in the standby pool and
+# its routine runs again; a short call keeps its context; a full standby pool is E9443
+$fn: start(w: uint64, tag: uint64, now: uint64) -> uint64 {
+    $var: uint64 r <- routine_new(KIND_ROUTINE, LANE_STANDARD, tag, 0);
+    routine_start(w, r, now);
+    $ret r;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (exec_boot() != R_OK || worker_attach(0) != R_OK) { $ret 1; }
+    $if (carrier_park_spare() != R_OK) { $ret 2; }
+    $var: uint64 sc0 <- standby_count;
+    $if (sc0 != 1) { $ret 3; }
+    $var: uint64 r1 <- start(0, 1, 5);
+    $var: uint64 r2 <- start(0, 2, 5);
+    $var: uint64 p <- sched_pick(0, 5);
+    $var: uint64 blocked <- p;
+    $var: uint64 other <- r1;
+    $if (p == r1) { other <- r2; }
+    $if (p != r1 && p != r2) { $ret 4; }
+    sched_run_begin(0, p, 5);
+    $var: uint64 c <- syscall_enter(0, 10);
+    $if (c == NIL || c != 0) { $ret 5; }
+    # a short call: nothing moves
+    $if (syscall_watch(20) != 0) { $ret 6; }
+    # a long call: the context moves to the parked spare, the other routine keeps running on it
+    $if (syscall_watch(31) != 1) { $ret 7; }
+    $var: uint64 pc <- p_car[0];
+    $if (pc == 0 || pc < 64) { $ret 8; }
+    $var: uint64 cs <- car_state[0];
+    $if (cs != CAR_LOST) { $ret 9; }
+    $var: uint64 sc1 <- standby_count;
+    $if (sc1 != 0) { $ret 10; }
+    $var: uint64 q <- sched_pick(0, 32);
+    $if (q != other) { $ret 11; }
+    sched_run_begin(0, q, 32);
+    routine_finish(0, 0);
+    # the thread returns: its routine is runnable again and the thread parks itself
+    $var: int64 ex <- syscall_exit(c);
+    $if (ex != R_DIVERTED) { $ret 12; }
+    $var: uint64 sc2 <- standby_count;
+    $if (sc2 != 1) { $ret 13; }
+    $var: uint64 back <- sched_pick(0, 40);
+    $if (back != blocked) { $ret 14; }
+    sched_run_begin(0, back, 40);
+    routine_finish(0, 0);
+    $var: uint64 ho <- handoffs_total;
+    $if (ho != 1) { $ret 15; }
+    # a call that returns in time keeps its context
+    $var: uint64 r3 <- start(0, 3, 50);
+    $var: uint64 p3 <- sched_pick(0, 50);
+    sched_run_begin(0, p3, 50);
+    $var: uint64 c3 <- syscall_enter(0, 51);
+    $if (c3 == NIL) { $ret 16; }
+    $if (syscall_exit(c3) != R_OK) { $ret 17; }
+    routine_finish(0, 0);
+    # a full standby pool: the returning thread ends with E9443
+    standby_max <- 1;
+    $var: uint64 r4 <- start(0, 4, 60);
+    $var: uint64 p4 <- sched_pick(0, 60);
+    sched_run_begin(0, p4, 60);
+    $var: uint64 c4 <- syscall_enter(0, 61);
+    $if (c4 == NIL) { $ret 18; }
+    $if (syscall_watch(90) != 1) { $ret 19; }
+    $var: uint64 sc3 <- standby_count;
+    $if (sc3 != 0) { $ret 20; }
+    $if (carrier_park_spare() != R_OK) { $ret 21; }
+    $if (syscall_exit(c4) != R_CAPACITY) { $ret 22; }
+    $var: uint64 le <- last_error;
+    $if (le != 9443) { $ret 23; }
+    $ret 0;
+}

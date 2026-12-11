@@ -1,0 +1,266 @@
+$lang: 6;
+# VF-07 and VF-55: key buffers are never shared between holders, a wiped holder refuses every use, no path accepts a zero
+# key, and a copy of a handle is the same session or exchange, bound by its revocation, its limit and its single hand
+# over. Also the epoch in the transcript, the session operations that replace handing out the key, sizes that are
+# refused, full tables, and attestation that cannot be passed a verdict. The exit status is the number of the failed case.
+$import: ../../../../vetra/vdk/engines/security/vpi;
+
+$var: KexSession one_end;
+$var: KexSession other_end;
+$var: CryptoSession left_end;
+$var: CryptoSession right_end;
+$var: Arr[uint8:5000] big;
+$var: Arr[CryptoSession:64] many_sessions;
+$var: Arr[KexSession:32] many_exchanges;
+
+$fn: fill(d: &mut [uint8], value: uint8) -> void {
+    $var: uint64 i <- 0;
+    $while (i < d.len()) { d[i] <- value; i <- i + 1; }
+}
+
+$fn: same(a: &[uint8], b: &[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+# sets up both ends and runs them up to the confirmation tags; 0 when both are established
+$fn: exchange(a: &mut KexSession, b: &mut KexSession, first: uint8, second: uint8, epoch_a: uint64, epoch_b: uint64) -> int32 {
+    $var: Arr[uint8:32] sa;
+    $var: Arr[uint8:32] sb;
+    fill(&mut sa, first);
+    fill(&mut sb, second);
+    $if (kex_init(a, KexRole::Initiator, &sa, epoch_a) != SecurityEngineError::Ok) { $ret 100; }
+    $if (kex_init(b, KexRole::Responder, &sb, epoch_b) != SecurityEngineError::Ok) { $ret 101; }
+    # the exchange copied the scalar
+    $if (sa[0] != first || sb[31] != second) { $ret 102; }
+    $var: Arr[uint8:32] pa;
+    $var: Arr[uint8:32] pb;
+    $if (kex_hello(a, &mut pa) != SecurityEngineError::Ok || kex_hello(b, &mut pb) != SecurityEngineError::Ok) { $ret 103; }
+    $var: Arr[uint8:32] salt;
+    $var: Arr[uint8:4] context;
+    fill(&mut salt, 7);
+    fill(&mut context, 9);
+    $if (kex_derive(a, &pb, &salt, &context) != SecurityEngineError::Ok) { $ret 1; }
+    $if (kex_derive(b, &pa, &salt, &context) != SecurityEngineError::Ok) { $ret 2; }
+    $var: Arr[uint8:32] ta;
+    $var: Arr[uint8:32] tb;
+    $if (kex_confirm_tag(a, &mut ta) != SecurityEngineError::Ok || kex_confirm_tag(b, &mut tb) != SecurityEngineError::Ok) { $ret 104; }
+    $if (kex_establish(a, &tb) != SecurityEngineError::Ok) { $ret 3; }
+    $if (kex_establish(b, &ta) != SecurityEngineError::Ok) { $ret 4; }
+    $ret 0;
+}
+
+$fn: handover(a: &mut KexSession, b: &mut KexSession, left: &mut CryptoSession, right: &mut CryptoSession) -> int32 {
+    $var: int32 r <- exchange(a, b, 0x11, 0x22, 1, 1);
+    $if (r != 0) { $ret r; }
+    # a copy of an established exchange cannot hand the key over a second time
+    $var: KexSession twin <- *a;
+    $if (kex_open_session(a, left, 8) != SecurityEngineError::Ok || kex_open_session(b, right, 8) != SecurityEngineError::Ok) { $ret 10; }
+    $if (kex_state(a) != KexState::Zeroized || !kex_wiped(a)) { $ret 11; }
+    $if (session_wiped(left) || session_wiped(right)) { $ret 12; }
+    $var: CryptoSession spare;
+    $if (kex_open_session(a, &mut spare, 8) != SecurityEngineError::ERR_SECENG_BAD_TRANSITION) { $ret 13; }
+    $if (kex_open_session(&mut twin, &mut spare, 8) != SecurityEngineError::ERR_SECENG_BAD_TRANSITION) { $ret 33; }
+    $var: Arr[uint8:100] text;
+    $var: Arr[uint8:3] aad;
+    $var: Arr[uint8:3] other;
+    fill(&mut text, 0x41);
+    fill(&mut aad, 5);
+    fill(&mut other, 6);
+    $var: Arr[uint8:140] sealed;
+    $var: Arr[uint8:100] plain;
+    $var: uint64 n <- 0;
+    $var: uint64 m <- 0;
+    $if (session_seal(left, &text, &aad, &mut sealed, &mut n) != SecurityEngineError::Ok || n != 140) { $ret 14; }
+    $if (session_open(right, &sealed, &aad, &mut plain, &mut m) != SecurityEngineError::Ok || m != 100 || !same(&plain, &text)) { $ret 15; }
+    # a message does not open at its own end, with other associated data, or after a change
+    $if (session_open(left, &sealed, &aad, &mut plain, &mut m) != SecurityEngineError::ERR_SECENG_TAMPER || m != 0) { $ret 16; }
+    $if (session_open(right, &sealed, &other, &mut plain, &mut m) != SecurityEngineError::ERR_SECENG_TAMPER) { $ret 17; }
+    sealed[30] <- sealed[30] ^ 1;
+    $if (session_open(right, &sealed, &aad, &mut plain, &mut m) != SecurityEngineError::ERR_SECENG_TAMPER) { $ret 18; }
+    $var: Arr[uint8:139] short_out;
+    $if (session_seal(left, &text, &aad, &mut short_out, &mut n) != SecurityEngineError::ERR_SECENG_UNSUPPORTED || n != 0) { $ret 19; }
+    $var: Arr[uint8:32] tag;
+    $if (session_tag(left, &text, &mut tag) != SecurityEngineError::Ok) { $ret 20; }
+    $if (session_check_tag(right, &text, &tag) != SecurityEngineError::Ok) { $ret 21; }
+    $if (session_check_tag(left, &text, &tag) != SecurityEngineError::ERR_SECENG_TAMPER) { $ret 22; }
+    # both ends rotate in step, one through a copy of its handle; each has room again
+    $var: CryptoSession copy <- *left;
+    $if (session_rotate(&mut copy) != SecurityEngineError::Ok || session_rotate(right) != SecurityEngineError::Ok) { $ret 23; }
+    $if (session_check_tag(right, &text, &tag) != SecurityEngineError::ERR_SECENG_TAMPER) { $ret 24; }
+    $if (session_seal(right, &text, &aad, &mut sealed, &mut n) != SecurityEngineError::Ok) { $ret 25; }
+    $if (session_open(left, &sealed, &aad, &mut plain, &mut m) != SecurityEngineError::Ok || !same(&plain, &text)) { $ret 26; }
+    # a revoked session refuses every use, through the copy too
+    $if (session_revoke(left) != SecurityEngineError::Ok || !session_wiped(&copy) || session_live(&copy)) { $ret 27; }
+    $if (session_seal(left, &text, &aad, &mut sealed, &mut n) != SecurityEngineError::ERR_SECENG_BAD_TRANSITION) { $ret 28; }
+    $if (session_open(&mut copy, &sealed, &aad, &mut plain, &mut m) != SecurityEngineError::ERR_SECENG_BAD_TRANSITION) { $ret 29; }
+    $if (session_tag(&mut copy, &text, &mut tag) != SecurityEngineError::ERR_SECENG_BAD_TRANSITION) { $ret 30; }
+    $if (session_rotate(&mut copy) != SecurityEngineError::ERR_SECENG_BAD_TRANSITION) { $ret 31; }
+    $if (session_halt(left) != SecurityEngineError::Ok || session_state(&copy) != SessionState::ZeroizedHalted) { $ret 32; }
+    $ret 0;
+}
+
+$fn: zero_keys(a: &mut KexSession, b: &mut KexSession, s: &mut CryptoSession, large: &mut [uint8]) -> int32 {
+    $var: Arr[uint8:32] zero <- [0; 32];
+    $var: Arr[uint8:32] out;
+    $if (kex_init(a, KexRole::Initiator, &zero, 1) != SecurityEngineError::ERR_SECENG_BAD_KEY || kex_state(a) != KexState::Faulted) { $ret 40; }
+    $if (kex_hello(a, &mut out) != SecurityEngineError::ERR_SECENG_BAD_TRANSITION) { $ret 41; }
+    $if (session_init(s, 4) != SecurityEngineError::Ok) { $ret 52; }
+    $if (session_authenticate(s, &zero, KexRole::Initiator) != SecurityEngineError::ERR_SECENG_BAD_KEY) { $ret 42; }
+    $if (session_tag(s, &zero, &mut out) != SecurityEngineError::ERR_SECENG_BAD_TRANSITION) { $ret 43; }
+    # a low order peer point gives a zero shared secret
+    $var: Arr[uint8:32] scalar;
+    fill(&mut scalar, 0x33);
+    $if (kex_init(b, KexRole::Initiator, &scalar, 1) != SecurityEngineError::Ok || kex_hello(b, &mut out) != SecurityEngineError::Ok) { $ret 44; }
+    $if (kex_derive(b, &zero, &zero, &large[0:513]) != SecurityEngineError::ERR_SECENG_UNSUPPORTED) { $ret 45; }
+    $if (kex_derive(b, &zero, &zero, &zero) != SecurityEngineError::ERR_SECENG_BAD_KEY || !kex_wiped(b)) { $ret 46; }
+    $if (kex_open_session(b, s, 4) != SecurityEngineError::ERR_SECENG_BAD_TRANSITION) { $ret 47; }
+    # wiped before establishment: nothing comes out
+    $if (kex_init(b, KexRole::Initiator, &scalar, 1) != SecurityEngineError::Ok) { $ret 48; }
+    kex_zeroize(b);
+    $if (kex_hello(b, &mut out) != SecurityEngineError::ERR_SECENG_BAD_TRANSITION) { $ret 49; }
+    # the longest context
+    fill(&mut large[0:513], 3);
+    $if (kex_init(b, KexRole::Initiator, &scalar, 1) != SecurityEngineError::Ok || kex_hello(b, &mut out) != SecurityEngineError::Ok) { $ret 50; }
+    $var: Arr[uint8:32] nine <- [0; 32];
+    nine[0] <- 9;
+    $if (kex_derive(b, &nine, &zero, &large[0:512]) != SecurityEngineError::Ok || kex_state(b) != KexState::KeyDerived) { $ret 51; }
+    $ret 0;
+}
+
+$fn: epochs_and_limits(a: &mut KexSession, b: &mut KexSession, s: &mut CryptoSession, large: &mut [uint8]) -> int32 {
+    # two ends that disagree on the epoch do not confirm
+    $if (exchange(a, b, 0x44, 0x55, 1, 2) != 3) { $ret 60; }
+    $var: Arr[uint8:32] key;
+    fill(&mut key, 0x66);
+    session_init(s, 2);
+    $if (session_authenticate(s, &key, KexRole::Initiator) != SecurityEngineError::Ok) { $ret 61; }
+    $var: Arr[uint8:32] message;
+    fill(&mut message, 0x66);
+    $var: Arr[uint8:32] first;
+    $var: Arr[uint8:32] second;
+    $var: CryptoSession copy <- *s;
+    $if (session_tag(s, &message, &mut first) != SecurityEngineError::Ok) { $ret 63; }
+    # the session copied the key
+    key[0] <- 0;
+    $if (session_tag(&mut copy, &message, &mut second) != SecurityEngineError::Ok || !same(&first, &second)) { $ret 64; }
+    # one limit for the session, however many handles name it
+    $if (session_tag(s, &message, &mut second) != SecurityEngineError::ERR_SECENG_RATE_LIMITED) { $ret 65; }
+    $if (session_tag(&mut copy, &message, &mut second) != SecurityEngineError::ERR_SECENG_RATE_LIMITED) { $ret 62; }
+    $if (session_rotate(s) != SecurityEngineError::Ok || session_tag(s, &message, &mut second) != SecurityEngineError::Ok) { $ret 66; }
+    $if (same(&first, &second)) { $ret 67; }
+    # tags take messages of any length, associated data does not
+    $if (session_tag(s, large, &mut second) != SecurityEngineError::Ok) { $ret 68; }
+    $var: Arr[uint8:64] out;
+    $var: uint64 n <- 0;
+    $if (session_seal(s, &message, &large[0:4097], &mut out, &mut n) != SecurityEngineError::ERR_SECENG_UNSUPPORTED) { $ret 69; }
+    # setting the session up again leaves the old handles with nothing
+    $if (session_init(s, 2) != SecurityEngineError::Ok) { $ret 72; }
+    $if (session_state(&copy) != SessionState::Uninitialized || !session_wiped(&copy)) { $ret 73; }
+    $if (session_authenticate(&mut copy, &second, KexRole::Responder) != SecurityEngineError::ERR_SECENG_BAD_TRANSITION) { $ret 74; }
+    $if (session_authenticate(s, &second, KexRole::Responder) != SecurityEngineError::Ok) { $ret 70; }
+    $var: Arr[uint8:4] little;
+    fill(&mut little, 1);
+    $var: Arr[uint8:44] boxed;
+    $if (session_seal(s, &little, &large[0:4096], &mut boxed, &mut n) != SecurityEngineError::Ok || n != 44) { $ret 71; }
+    copy <- *s;
+    session_release(s);
+    $if (s.id != 0 || session_live(&copy)) { $ret 75; }
+    # a made up handle names nothing
+    copy.id <- copy.id + 1;
+    $if (session_revoke(&mut copy) != SecurityEngineError::ERR_SECENG_BAD_TRANSITION) { $ret 76; }
+    copy.id <- 255;
+    $if (session_revoke(&mut copy) != SecurityEngineError::ERR_SECENG_BAD_TRANSITION) { $ret 77; }
+    $ret 0;
+}
+
+$fn: attestation(a: &mut KexSession, b: &mut KexSession, left: &mut CryptoSession, right: &mut CryptoSession) -> int32 {
+    $if (exchange(a, b, 0x77, 0x78, 5, 5) != 0) { $ret 80; }
+    $if (kex_open_session(a, left, 4) != SecurityEngineError::Ok || kex_open_session(b, right, 4) != SecurityEngineError::Ok) { $ret 81; }
+    $var: Arr[uint8:32] binding;
+    $var: Arr[uint8:32] peer_binding;
+    $if (session_binding(left, &mut binding) != 32 || session_binding(right, &mut peer_binding) != 32 || !same(&binding, &peer_binding)) { $ret 82; }
+    $var: Arr[uint8:48] measurement;
+    fill(&mut measurement, 1);
+    $var: AttestationQuote q;
+    q.kind <- EnclaveKind::SevSnp;
+    q.measurement_length <- 48;
+    fill(&mut q.measurement[0:48], 1);
+    q.report_length <- 32;
+    fill(&mut q.report_data[0:32], 3);
+    q.timestamp_epoch <- 100;
+    $if (session_attest(left, &q, &measurement, 101, 10) != SecurityEngineError::ERR_SECENG_ATTEST_UNTRUSTED) { $ret 83; }
+    sec_copy_bytes(&mut q.report_data[0:32], &binding[0:32]);
+    $if (session_attest(left, &q, &measurement, 200, 10) != SecurityEngineError::ERR_SECENG_ATTEST_STALE) { $ret 84; }
+    # no signature check exists, so nothing is ever attested
+    $if (session_attest(left, &q, &measurement, 101, 10) != SecurityEngineError::ERR_SECENG_UNSUPPORTED) { $ret 85; }
+    q.measurement_length <- 65;
+    $if (session_attest(left, &q, &measurement, 101, 10) != SecurityEngineError::ERR_SECENG_ATTEST_UNTRUSTED) { $ret 86; }
+    $if (session_state(left) != SessionState::Authenticated) { $ret 87; }
+    session_release(left);
+    session_release(right);
+    kex_release(a);
+    kex_release(b);
+    $ret 0;
+}
+
+# full tables refuse; a revoked session or a wiped exchange is taken over and its old handles are refused
+$fn: full_tables(s: &mut CryptoSession, sessions: &mut [CryptoSession], exchanges: &mut [KexSession]) -> int32 {
+    $var: Arr[uint8:32] key;
+    fill(&mut key, 0x21);
+    session_release(s);
+    $var: uint64 i <- 0;
+    $var: uint64 got <- 0;
+    $while (i < sessions.len()) {
+        $if (session_init(&mut sessions[i], 4) == SecurityEngineError::Ok
+            && session_authenticate(&mut sessions[i], &key, KexRole::Initiator) == SecurityEngineError::Ok) { got <- got + 1; }
+        i <- i + 1;
+    }
+    # earlier cases left some slots revoked, which are taken over, so all of them fit
+    $if (got != 64) { $ret 90; }
+    $if (session_init(s, 4) != SecurityEngineError::ERR_SECENG_UNSUPPORTED || s.id != 0) { $ret 91; }
+    $var: CryptoSession old <- sessions[7];
+    $if (session_revoke(&mut sessions[7]) != SecurityEngineError::Ok) { $ret 92; }
+    $if (session_init(s, 4) != SecurityEngineError::Ok || session_authenticate(s, &key, KexRole::Initiator) != SecurityEngineError::Ok) { $ret 93; }
+    $if (session_live(&old) || session_revoke(&mut old) != SecurityEngineError::ERR_SECENG_BAD_TRANSITION || !session_live(s)) { $ret 94; }
+    i <- 0;
+    got <- 0;
+    $while (i < exchanges.len()) {
+        $if (kex_init(&mut exchanges[i], KexRole::Initiator, &key, 1) == SecurityEngineError::Ok) { got <- got + 1; }
+        i <- i + 1;
+    }
+    $if (got != 32) { $ret 95; }
+    $var: KexSession extra;
+    $if (kex_init(&mut extra, KexRole::Initiator, &key, 1) != SecurityEngineError::ERR_SECENG_UNSUPPORTED || extra.id != 0) { $ret 96; }
+    $var: KexSession gone <- exchanges[3];
+    kex_zeroize(&mut exchanges[3]);
+    $if (kex_init(&mut extra, KexRole::Initiator, &key, 1) != SecurityEngineError::Ok) { $ret 97; }
+    $var: Arr[uint8:32] out;
+    $if (kex_hello(&mut gone, &mut out) != SecurityEngineError::ERR_SECENG_BAD_TRANSITION || kex_state(&extra) != KexState::Init) { $ret 98; }
+    $ret 0;
+}
+
+$fn: run(a: &mut KexSession, b: &mut KexSession, left: &mut CryptoSession, right: &mut CryptoSession, large: &mut [uint8]) -> int32 {
+    $var: int32 r <- handover(a, b, left, right);
+    $if (r != 0) { $ret r; }
+    r <- zero_keys(a, b, left, large);
+    $if (r != 0) { $ret r; }
+    r <- epochs_and_limits(a, b, left, large);
+    $if (r != 0) { $ret r; }
+    r <- attestation(a, b, left, right);
+    $if (r != 0) { $ret r; }
+    $var: Arr[uint8:32] fresh <- [0; 32];
+    $if (kex_fresh_scalar(&mut fresh) != SecurityEngineError::Ok || sec_all_zero(&fresh)) { $ret 99; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: int32 code <- 0;
+    $unsafe {
+        code <- run(&mut one_end, &mut other_end, &mut left_end, &mut right_end, &mut big);
+        $if (code == 0) { code <- full_tables(&mut left_end, &mut many_sessions, &mut many_exchanges); }
+    }
+    $ret code;
+}

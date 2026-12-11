@@ -1,0 +1,94 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: tr_ok(int64 s, int64 g, int64 want) -> bool { $ret cmp_next(s, g) == want; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    # every transition of the compaction machine (Section 8.3) and the refusals
+    $if (!tr_ok(CS_IDLE, G_PRESSURE, CS_FLUSHING) || !tr_ok(CS_IDLE, G_SHADOW_READY, CS_SHADOW) || !tr_ok(CS_SHADOW, G_REKEY_TIMER, CS_REKEY)) { $ret 1; }
+    $if (!tr_ok(CS_SHADOW, G_REDELTA, CS_DEDUP) || !tr_ok(CS_SHADOW, G_SHADOW_FAILED, CS_CATASTROPHIC) || !tr_ok(CS_FLUSHING, G_GAPS, CS_SLIDING)) { $ret 2; }
+    $if (!tr_ok(CS_SLIDING, G_HEADROOM_LOW, CS_STORAGE) || !tr_ok(CS_STORAGE, G_CPU_GPU_FULL, CS_REROUTE) || !tr_ok(CS_SLIDING, G_SLIDE_OK, CS_BACKPATCH)) { $ret 3; }
+    $if (!tr_ok(CS_STORAGE, G_SPILL_DONE, CS_BACKPATCH) || !tr_ok(CS_REROUTE, G_HANDOFF_READY, CS_BACKPATCH) || !tr_ok(CS_REKEY, G_OFFSETS_DONE, CS_BACKPATCH)) { $ret 4; }
+    $if (!tr_ok(CS_DEDUP, G_COW_DONE, CS_BACKPATCH) || !tr_ok(CS_BACKPATCH, G_REFS_UPDATED, CS_COMMIT) || !tr_ok(CS_COMMIT, G_EPOCH_CLEARED, CS_IDLE)) { $ret 5; }
+    $if (!tr_ok(CS_CATASTROPHIC, G_FALLBACK_OK, CS_IDLE) || !tr_ok(CS_IDLE, G_RING_OVERFLOW, CS_CATASTROPHIC) || !tr_ok(CS_IDLE, G_BURST, CS_CLONE_SPAWN)) { $ret 6; }
+    $if (!tr_ok(CS_CLONE_SPAWN, G_SHARD_FLIPPED, CS_IDLE) || !tr_ok(CS_CLONE_SPAWN, G_CLONES_FAULT, CS_CATASTROPHIC) || !tr_ok(CS_IDLE, G_SOLO_COOLDOWN, CS_CLONE_DRAIN)) { $ret 7; }
+    $if (!tr_ok(CS_CLONE_DRAIN, G_RING_DRAINED, CS_IDLE) || !tr_ok(CS_IDLE, G_ECC_EVENT, CS_ECC) || !tr_ok(CS_ECC, G_ECC_DONE, CS_IDLE)) { $ret 8; }
+    $if (!tr_ok(CS_IDLE, G_CKPT_TIMER, CS_CKPT) || !tr_ok(CS_CKPT, G_SLOT_FLIPPED, CS_IDLE) || !tr_ok(CS_IDLE, G_ILLEGAL, CS_ILLEGAL) || !tr_ok(CS_ILLEGAL, G_RECOVERY, CS_IDLE)) { $ret 9; }
+    $if (!tr_ok(CS_SLIDING, G_PRESSURE, 0 - 1) || !tr_ok(CS_COMMIT, G_BURST, 0 - 1) || !tr_ok(CS_ECC, G_CKPT_TIMER, 0 - 1) || !tr_ok(CS_ILLEGAL, G_PRESSURE, 0 - 1)) { $ret 10; }
+    # unified memory: tier 1 and tier 2 alias, the migration between them is a commit without a copy
+    $var: Arr[int64:80] cfg;
+    $var: ptr c <- (&cfg) as ptr;
+    mk_cfg(c, ARCH_ARM64, 2, 2048);
+    store_i64(c + CFG_UNIFIED * 8, 1);
+    $var: int64 e <- 0;
+    $var: ptr u <- vmmu_create(c, (&e) as ptr);
+    $var: int64 tk <- vmmu_token(u);
+    $var: int64 uh <- vmmu_map_new(u, tk, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, 0);
+    vmmu_store64(u, 1, vmmu_handle_ptr(u, uh), 808);
+    $var: int64 upfn <- vmmu_handle_pfn(u, tk, uh);
+    $var: int64 used0 <- fa_used_frames(u, TIER_DRAM);
+    $if (vmmu_migrate(u, tk, 1, uh, TIER_VRAM) != 0 || vmmu_handle_tier(u, uh) != TIER_VRAM) { $ret 11; }
+    $if (vmmu_handle_pfn(u, tk, uh) != upfn || fa_used_frames(u, TIER_DRAM) != used0) { $ret 12; }
+    $if (vmmu_load64(u, 1, vmmu_handle_ptr(u, uh)) != 808) { $ret 13; }
+    # budget keys through the tiers dunder (descriptor form), validated
+    $var: ptr m <- mk_unit(ARCH_X86_4, 2, 4096);
+    $var: int64 tok <- g_tok;
+    dun_bind(m, tok, "__vmem_tiers__", 14, false); dun_bind(m, tok, "__vmem_addrs__", 14, false); dun_bind(m, tok, "__vmem_slabs__", 14, false);
+    dun_bind(m, tok, "__vmem_numa__", 13, false); dun_bind(m, tok, "__vmem_dfrag__", 14, false); dun_bind(m, tok, "__vmem_addr_partition_map__", 27, false);
+    dun_bind(m, tok, "__vmem_tier5_nvme_direct_io_partition_table__", 45, true);
+    $var: int64 base <- (1 <&s 63) | (TIER_DRAM <&s 8);
+    $if (dun_apply(m, tok, 0x0601, base | 4, 4096 * 6000, true, false) != 0 || bud(m, TIER_DRAM, BUD_MAX) != 6000) { $ret 14; }
+    $if (dun_apply(m, tok, 0x0601, base | 3, 4096 * 7000, true, false) != E_BUDGET_INVALID) { $ret 15; }
+    $if (dun_apply(m, tok, 0x0601, base | 3, 4096 * 50, true, false) != 0 || bud(m, TIER_DRAM, BUD_MIN) != 50) { $ret 16; }
+    $if (dun_apply(m, tok, 0x0601, base | 5, 95, true, false) != E_BUDGET_INVALID || dun_apply(m, tok, 0x0601, base | 5, 20, true, false) != 0) { $ret 17; }
+    $if (dun_apply(m, tok, 0x0601, base | 6, 0, true, false) != E_BUDGET_INVALID || dun_apply(m, tok, 0x0601, base | 6, 32, true, false) != 0 || bud(m, TIER_DRAM, BUD_GROW_STEP) != 32) { $ret 18; }
+    $if (dun_apply(m, tok, 0x0601, base | 7, 8, true, false) != 0 || dun_apply(m, tok, 0x0601, base | 8, 600, true, false) != E_BUDGET_INVALID) { $ret 19; }
+    $if (dun_apply(m, tok, 0x0601, base | 6, 64, true, false) != DE_DUPLICATE) { $ret 20; }
+    $if (dun_apply(m, tok, 0x0601, (1 <&s 63) | (7 <&s 8) | 1, 4096, true, false) != E_BUDGET_INVALID) { $ret 21; }
+    $if (dun_apply(m, tok, 0x0601, base | 2, 50, true, false) != 0 || tier_claimed(m, TIER_DRAM) < 50) { $ret 22; }
+    $if (dun_apply(m, tok, 0x0601, base | 4, 4096 * 40, false, false) != E_POLICY_VIOLATION) { $ret 23; }
+    # huge pages: an aligned mapping is mapped with 2 MiB leaves
+    $var: int64 as <- vmmu_as_create(m, tok, ARCH_X86_4, 1);
+    $var: int64 hh <- vmmu_map_new(m, tok, 1, TIER_DRAM, 512 * 4096, 2097152, PERM_R | PERM_W, 0);
+    $if (hh <= 0) { $ret 24; }
+    $var: Arr[int64:8] wb;
+    $var: ptr w <- (&wb) as ptr;
+    $var: int64 hva <- ptr_offset(vmmu_handle_ptr(m, hh));
+    $if (pt_walk(m, as, hva, w) != FK_NONE) { $ret 25; }
+    # the leaf is a 2 MiB page when the frames are aligned to 512 frames; otherwise 4 KiB pages: both walk to the same frame
+    $if (load_i64(w) != vmmu_handle_pfn(m, tok, hh) && load_i64(w) + ((hva & 0x1FFFFF) >&s 12) != vmmu_handle_pfn(m, tok, hh)) { $ret 26; }
+    # shrinking the directories while processors cache translations: no stale entry survives a free
+    $var: int64 asid <- as_asid(m, as);
+    $var: int64 hp <- vmmu_handle_ptr(m, hh);
+    hw_store64(m, 0, as, hp, 5); hw_load64(m, 1, as, hp);
+    $if (!tlb_holds(m, 1, asid, hva)) { $ret 27; }
+    $var: int64 pages0 <- as_table_pages(m, as);
+    $if (vmmu_free(m, tok, 1, hh) != 0) { $ret 28; }
+    $if (tlb_holds(m, 0, asid, hva) || tlb_holds(m, 1, asid, hva)) { $ret 29; }
+    $if (as_table_pages(m, as) >= pages0) { $ret 30; }
+    hw_load64(m, 1, as, hp);
+    $if (hd(m, H_LAST_ERR) != E_STALE_ADDR_REF) { $ret 31; }
+    # AArch64 invalidates by broadcast, devices by their cache sequence
+    $var: int64 aas <- vmmu_as_create(m, tok, ARCH_ARM64, 1);
+    $var: int64 ah <- vmmu_map_new(m, tok, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, 0);
+    $var: int64 asid2 <- as_asid(m, aas);
+    hw_load64(m, 1, aas, vmmu_handle_ptr(m, ah));
+    $var: int64 sh0 <- hd(m, H_SHOOT_SEQ);
+    $if (!tlb_holds(m, 1, asid2, ptr_offset(vmmu_handle_ptr(m, ah)))) { $ret 32; }
+    $if (shoot_all(m, 0, asid2, ptr_offset(vmmu_handle_ptr(m, ah)), 4096, SK_PAGE) != 0 || tlb_holds(m, 1, asid2, ptr_offset(vmmu_handle_ptr(m, ah)))) { $ret 33; }
+    $if (hd(m, H_SHOOT_SEQ) != sh0) { $ret 34; }
+    # the checkpoint over its quota: the slots grow within the budget; with no budget left E8317
+    $var: ptr q <- mk_unit(ARCH_X86_4, 1, 2048);
+    $var: int64 qt <- g_tok;
+    hs(q, H_CKPT_SLOT_BYTES, 4096);
+    $var: int64 qh <- vmmu_map_new(q, qt, 1, TIER_DRAM, 8 * 4096, 4096, PERM_R | PERM_W, 0);
+    $var: int64 k <- 0;
+    $while (k < 4096) { vmmu_store64(q, 1, vmmu_handle_ptr(q, qh) + k * 8, k + 1); k <- k + 1; }
+    $var: int64 qs <- vmmu_checkpoint(q, qt);
+    $if (qs != 1 || hd(q, H_CKPT_SLOT_BYTES) < 8 * 4096) { $ret 35; }
+    hs(q, H_META_MAX_PAGES, hd(q, H_META_USED) + 1);
+    $var: int64 qh2 <- vmmu_map_new(q, qt, 1, TIER_DRAM, 8 * 4096, 4096, PERM_R | PERM_W, 0);
+    $var: int64 qs2 <- vmmu_checkpoint(q, qt);
+    $if (qh2 > 0 && qs2 != 0 - E_CHECKPOINT_QUOTA && qs2 < 0) { $ret 36; }
+    hs(q, H_META_MAX_PAGES, hd(q, H_META_PAGES));
+    $if (vmmu_checkpoint_release(q, qt) != 0 || hd(q, H_CKPT_BASE) != 0) { $ret 37; }
+    $ret 0;
+}

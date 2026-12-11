@@ -1,0 +1,17 @@
+# one system call number spelled in several ways keeps one signature, so the core form is written and $throw works
+$unsafe $fn: unsafe_main(int64 argc, ptr argv) -> int64 {
+    $var: ptr a <- $sys_mmap(4096) as ptr;
+    $var: int64 m <- $sys_call(9, 0, 4096, 3, 34, 0 - 1, 0);
+    $if (m <= 0) { $ret 1; }
+    $var: ptr b <- $sys_mmap_at(m, 4096, 3) as ptr;
+    store_u8(b, 7); store_u8(a, 5);
+    $if ($sys_call(11, m, 4096) != 0) { $ret 2; }
+    $sys_munmap(a, 4096);
+    $var: int64 g <- 0;
+    $try { $throw 3, 0; } $catch (p, k) { g <- k; }
+    $if (g != 3) { $ret 4; }
+    $if ($sys_call(39) <= 0 || $sys_call(39, 1) <= 0) { $ret 5; }
+    $ret 0;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 { $unsafe { $ret unsafe_main(argc, argv); } }

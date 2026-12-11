@@ -1,0 +1,74 @@
+# the containment handshake of the unit with the waitlist kernel: level one raises a signed drain order; the kernel accepts it and drains; with work left at the
+# deadline the unit re-issues with a doubled budget (higher sequence); the kernel acknowledges with the sequence and the work left; at zero left the unit steps back to
+# level zero; replays, forged seals and old epochs are refused
+$var: Arr[int64:4] ob;
+$var: Arr[int64:80] cfg;
+$fn: take(now_ms: int64) -> int64 { $ret order_accept(ob[0] as uint64, ob[1] as uint64, ob[2] as uint64, now_ms as uint64) as int64; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (exec_boot() != 0 || worker_attach(0) != 0) { $ret 1; }
+    $var: ptr c <- (&cfg) as ptr;
+    vmmu_default_config(c, ARCH_X86_4, 2, 2048, 11);
+    $var: int64 e0 <- 0;
+    $var: ptr um <- vmmu_create(c, (&e0) as ptr);
+    $if (um as int64 == 0) { $ret 2; }
+    $var: int64 tok <- vmmu_token(um);
+    $if (vmmu_set_order_key(um, tok, 4141, 5252, 3) != 0) { $ret 3; }
+    sup_set_order_key(4141, 5252);
+    sup_set_epoch(3);
+    sup_drain_grace_default <- 1000;
+    # one routine that never finishes in time
+    $var: uint64 stuck <- routine_new(KIND_ROUTINE, LANE_STANDARD, 1, 0);
+    routine_start(0, stuck, 1);
+    $var: uint64 p <- sched_pick(0, 1);
+    sched_run_begin(0, p, 1);
+    # level one: the unit raises, the order goes to the kernel
+    $if (vmmu_contain_raise(um, tok, 1, 10, (&ob) as ptr) != 1) { $ret 4; }
+    $if (take(10) != 0) { $ret 5; }
+    $var: uint64 st1 <- sup_state;
+    $if (st1 != SUP_DRAINING) { $ret 6; }
+    $var: uint64 ack1 <- sup_drain_ack();
+    $if ((ack1 >&s 32) != 1) { $ret 7; }
+    $if ((ack1 & 0xFFFFFFFF) == 0) { $ret 8; }
+    $if (vmmu_drain_ack(um, (ack1 >&s 32) as int64, (ack1 & 0xFFFFFFFF) as int64) != 0) { $ret 9; }
+    # a replay of the same order is refused
+    $if (take(11) == 0) { $ret 10; }
+    # the unit still waits inside its deadline: no new order; past it, a re-issue with the doubled budget and the next sequence
+    $var: int64 lv <- vmmu_contain_step(um, tok, 11, (&ob) as ptr);
+    $if (lv != 1) { $ret 11; }
+    $var: int64 lv2 <- vmmu_contain_step(um, tok, 100000, (&ob) as ptr);
+    $if (lv2 != 1) { $ret 12; }
+    $var: int64 w2 <- ob[0];
+    $if ((w2 & 255) != 2 || ((w2 >&s 32) & 0xFFFFFFFF) != 2) { $ret 13; }
+    $var: int64 budget2 <- (w2 >&s 8) & 0xFFFFFF;
+    $if (budget2 == 0) { $ret 14; }
+    $if (take(100000) != 0) { $ret 15; }
+    $var: uint64 ack2 <- sup_drain_ack();
+    $if ((ack2 >&s 32) != 2) { $ret 16; }
+    # the kernel forces the end at its (new) deadline: the stuck routine is abandoned, nothing is left
+    $var: uint64 left <- sup_drain_poll(100000 + budget2 as uint64 + 1);
+    $var: uint64 st2 <- sup_state;
+    $if (st2 != SUP_DRAINED) { $ret 17; }
+    $var: uint64 ack3 <- sup_drain_ack();
+    $if ((ack3 & 0xFFFFFFFF) != 0) { $ret 18; }
+    $if (vmmu_drain_ack(um, (ack3 >&s 32) as int64, 0) != 0) { $ret 19; }
+    $var: int64 lv3 <- vmmu_contain_step(um, tok, 100001 + budget2, (&ob) as ptr);
+    $if (lv3 != 0) { $ret 20; }
+    # a forged seal, an old epoch and a wrong acknowledgement sequence are refused
+    $var: int64 rr <- vmmu_contain_raise(um, tok, 1, 200000, (&ob) as ptr);
+    $if (rr != 1) { $ret 21; }
+    $var: int64 saved <- ob[1];
+    ob[1] <- saved ^ 1;
+    $if (take(200000) == 0) { $ret 22; }
+    ob[1] <- saved;
+    $var: int64 sav2 <- ob[2];
+    ob[2] <- sav2 - 1;
+    $if (take(200000) == 0) { $ret 23; }
+    ob[2] <- sav2;
+    $if (vmmu_drain_ack(um, 99, 0) == 0) { $ret 24; }
+    # the controller resumes the kernel with a signed resume order (its own sequence, signed with the same key); intake opens again
+    $var: uint64 rw <- order_pack(OP_RESUME, 0, 3);
+    $if (order_accept(rw, order_mac(rw, 3), 3, 300000) != 0) { $ret 25; }
+    $var: uint64 st3 <- sup_state;
+    $if (st3 != SUP_RUNNING) { $ret 26; }
+    $ret 0;
+}

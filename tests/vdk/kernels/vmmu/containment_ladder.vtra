@@ -1,0 +1,64 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: opword(ptr o) -> int64 { $ret load_i64(o); }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit(ARCH_X86_4, 2, 4096);
+    $var: int64 t <- g_tok;
+    $var: Arr[int64:4] o;
+    $var: ptr op <- (&o) as ptr;
+    vmmu_set_order_key(m, t, 31, 47, 9);
+    # ---- level one: a signed drain order, an acknowledgement, recovery without escalation
+    $if (vmmu_contain_raise(m, 3, 1, 0, op) != 0 - E_FORBIDDEN_GOT_ACCESS || vmmu_contain_raise(m, t, 9, 0, op) != 0 - E_POLICY_INVALID) { $ret 1; }
+    $if (vmmu_contain_raise(m, t, 1, 100, op) != 1 || hd(m, H_FALLBACK_LEVEL) != 1) { $ret 2; }
+    $if ((opword(op) & 255) != 2 || ((opword(op) >&s 8) & 0xFFFFFF) != 50 || (opword(op) >&s 32) != 1) { $ret 3; }
+    $if (vmmu_order_accept(m, opword(op), load_i64(op + 8), load_i64(op + 16)) != 0) { $ret 4; }
+    $if (vmmu_drain_ack(m, 7, 0) != E_ORDER_REJECTED) { $ret 5; }
+    $if (vmmu_contain_step(m, t, 130, op) != 1 || hd(m, H_CONT_PARKS) != 0) { $ret 6; }
+    $if (vmmu_drain_ack(m, 1, 5) != 0 || vmmu_contain_step(m, t, 140, op) != 1) { $ret 7; }
+    $if (vmmu_drain_ack(m, 1, 0) != 0 || vmmu_contain_step(m, t, 145, op) != 0 || hd(m, H_FALLBACK_LEVEL) != 0) { $ret 8; }
+    # ---- escalation one to two: the pipeline never answers; parks with doubled budgets, then level two aborts moves and bypasses the delta encoding
+    $var: int64 h <- vmmu_map_new(m, t, 1, TIER_DRAM, 4 * 4096, 4096, PERM_R | PERM_W, 0);
+    vmmu_store64(m, 1, vmmu_handle_ptr(m, h), 111);
+    $var: int64 j <- mig_plan(m, t, 1, h, TIER_VRAM, MM_MIGRATE, 0 - 1);
+    mig_copy(m, j);
+    $if (!mig_active(m, j)) { $ret 9; }
+    vmmu_contain_raise(m, t, 1, 1000, op);
+    $var: int64 seq1 <- opword(op) >&s 32;
+    $if (vmmu_contain_step(m, t, 1049, op) != 1) { $ret 10; }
+    $if (vmmu_contain_step(m, t, 1050, op) != 1 || hd(m, H_CONT_PARKS) != 1 || ((opword(op) >&s 8) & 0xFFFFFF) != 100 || (opword(op) >&s 32) != seq1 + 1) { $ret 11; }
+    $if (vmmu_contain_step(m, t, 1150, op) != 1 || ((opword(op) >&s 8) & 0xFFFFFF) != 200) { $ret 12; }
+    $if (vmmu_contain_step(m, t, 1350, op) != 1 || ((opword(op) >&s 8) & 0xFFFFFF) != 400) { $ret 13; }
+    $if (hd(m, H_STAT_DRAIN_ORD) != 5) { $ret 14; }
+    $if (vmmu_contain_step(m, t, 1750, op) != 2 || hd(m, H_BYPASS_DELTA) != 1 || mig_active(m, j)) { $ret 15; }
+    # ---- escalation two to three: the shadow copy is rolled back (a mapping made after the copy is gone, the data of the older one is intact)
+    $var: int64 v <- vmmu_snapshot_take(m, t);
+    $if (v < 1) { $ret 16; }
+    $var: int64 h2 <- vmmu_map_new(m, t, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, 0);
+    vmmu_store64(m, 1, vmmu_handle_ptr(m, h), 222);
+    $if (vmmu_contain_step(m, t, 1800, op) != 2) { $ret 17; }
+    $if (vmmu_contain_step(m, t, 1750 + 200, op) != 3 || hd(m, H_STAT_ROLLBACKS) != 1) { $ret 18; }
+    $if (vmmu_resolve(m, 1, vmmu_handle_ptr(m, h2), 8, ACC_READ) >= 0) { $ret 19; }
+    $if (tables_verify(m) != 0) { $ret 20; }
+    # ---- recovery back down: healthy report and the quiet time step one level at a time
+    $if (vmmu_contain_step(m, t, 2300, op) != 3) { $ret 21; }
+    vmmu_contain_healthy(m, true);
+    $if (vmmu_contain_step(m, t, 2100, op) != 3) { $ret 22; }
+    $if (vmmu_contain_step(m, t, 2300, op) != 2 || hd(m, H_BYPASS_DELTA) != 1) { $ret 23; }
+    vmmu_contain_healthy(m, true);
+    $if (vmmu_contain_step(m, t, 2400, op) != 2) { $ret 24; }
+    $if (vmmu_contain_step(m, t, 2500, op) != 1 || hd(m, H_BYPASS_DELTA) != 0) { $ret 25; }
+    vmmu_contain_healthy(m, true);
+    $if (vmmu_contain_step(m, t, 2500, op) != 0 || hd(m, H_FALLBACK_LEVEL) != 0) { $ret 26; }
+    # the unit works again
+    $if (vmmu_map_new(m, t, 1, TIER_DRAM, 4096, 4096, PERM_R, 0) <= 0) { $ret 27; }
+    # ---- level three without a shadow copy goes to containment (level four): a checkpoint exists and a resume is needed
+    $if (vmmu_contain_raise(m, t, 3, 5000, op) != 4 || hd(m, H_QUIESCED) == 0 || hd(m, H_CKPT_SEQ) == 0) { $ret 28; }
+    $if (vmmu_contain_step(m, t, 9000, op) != 4) { $ret 29; }
+    $if (vmmu_resume(m, t) != 0 || hd(m, H_FALLBACK_LEVEL) != 0) { $ret 30; }
+    # level two directly, level five directly
+    $if (vmmu_contain_raise(m, t, 2, 6000, op) != 2 || hd(m, H_BYPASS_DELTA) != 1 || vmmu_contain_raise(m, t, 1, 6001, op) != 2) { $ret 31; }
+    $if (vmmu_contain_raise(m, t, 5, 6002, op) != 5 || hd(m, H_FALLBACK_LEVEL) != 5) { $ret 32; }
+    vmmu_resume(m, t);
+    $if (hd(m, H_BYPASS_DELTA) != 0) { $ret 33; }
+    $ret 0;
+}

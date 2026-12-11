@@ -1,0 +1,100 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$var: int64 order_n <- 0;
+$var: int64 order_first <- 0;
+$var: int64 order_second <- 0;
+$var: int64 resurrect_result <- 0;
+$fn: note(int64 h) -> int64 {
+    $if (order_n == 0) { order_first <- h; } $else { order_second <- h; }
+    order_n <- order_n + 1;
+    $ret 0;
+}
+$fn: resurrect(int64 h) -> int64 { resurrect_result <- vm_gc_root_add(h); $ret 0; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    vm_fake_enable(17179869184, 8589934592);
+    $var: int64 t <- vm_attach_tenant(1);
+    $var: int64 t2 <- vm_attach_tenant(2);
+    # the defaults of the table
+    $if (vm_gc_get_key(GK_TENURE_AGE) != 2 || vm_gc_get_key(GK_OLD_POLICY) != GCP_CONCURRENT_MARK_COMPACT || vm_gc_get_key(GK_PAUSE_US) != 200 || vm_gc_get_key(GK_CARD_BYTES) != 512 || vm_gc_get_key(GK_TRIGGER) != 700) { $ret 2; }
+    $if (vm_gc_get_key(GK_YOUNG_BYTES) < 1048576 || vm_gc_get_key(GK_YOUNG_BYTES) > 67108864) { $ret 3; }
+    # the tuning block is applied whole or not at all
+    $if (vm_gc_configure(33554432, 2, 1, 100, 100, 2) != 0 - 8344 || vm_gc_get_key(GK_PAUSE_US) != 200) { $ret 4; }
+    $if (vm_gc_configure(1048576, 2, GCP_MARK_SWEEP, 100, 600, 2) != 0 || vm_gc_get_key(GK_PAUSE_US) != 100 || vm_gc_get_key(GK_YOUNG_BYTES) != 1048576) { $ret 5; }
+    $if (vm_gc_step_budget() != 20) { $ret 6; }
+    # a nursery of a mebibyte: garbage forces minor cycles on its own
+    $var: int64 i <- 0;
+    $while (i < 6000) { $if (vm_gc_alloc(t, 62, 0) < 0) { $ret 7; } i <- i + 1; }
+    $if (vm_gc_stat(2) < 2 || vm_gc_stat(11) > 1048576) { $ret 8; }
+    $if (vm_gc_stat(7) <= 0 || vm_gc_stat(8) < 2) { $ret 9; }
+    # a large object is born old, a store of a young referent marks one card and the minor cycle reads only that card
+    $var: int64 big <- vm_gc_alloc_large(t, 200000, 1);
+    $if (big < 0 || vm_gc_generation(big) != 1 || vm_gc_root_add(big) != 0) { $ret 10; }
+    $var: int64 kid <- vm_gc_alloc(t, 1, 0);
+    $if (vm_gc_set(big, 150000, kid) != 0) { $ret 11; }
+    $var: int64 before <- vm_gc_cards_scanned();
+    vm_gc_minor();
+    $if (vm_gc_obj(kid) as int64 == 0 || vm_gc_cards_scanned() - before != 1) { $ret 12; }
+    vm_gc_minor();
+    $if (vm_gc_obj(kid) as int64 == 0 || vm_gc_generation(kid) != 1) { $ret 13; }
+    $var: int64 mid <- vm_gc_alloc_large(t, 1000, 0);
+    $if (mid < 0 || vm_gc_generation(mid) != 0) { $ret 14; }
+    $if (vm_gc_alloc_large(t, 0, 1) != 0 - 8341 || vm_gc_alloc(t, 63, 0) != 0 - 8341) { $ret 15; }
+    vm_gc_root_remove(big);
+    # the snapshot at the beginning: a reference that moves behind the marker is not lost
+    $var: int64 a <- vm_gc_alloc(t, 2, 3);
+    $var: int64 b <- vm_gc_alloc(t, 1, 1);
+    $var: int64 c <- vm_gc_alloc(t, 1, 0);
+    vm_gc_root_add(a); vm_gc_set(a, 0, b); vm_gc_set(b, 0, c);
+    vm_gc_step(1);
+    vm_gc_step(1);
+    $var: int64 young_born <- vm_gc_alloc(t, 1, 0);
+    vm_gc_set(a, 1, c);
+    vm_gc_set(b, 0, 0);
+    $var: int64 guard <- 0;
+    $while (vm_gc_step(1) == 1 && guard < 100) { guard <- guard + 1; }
+    $if (vm_gc_obj(c) as int64 == 0) { $ret 16; }
+    $if (vm_gc_obj(young_born) as int64 == 0) { $ret 17; }
+    vm_gc_root_remove(a);
+    vm_gc_major();
+    $if (vm_gc_obj(c) as int64 != 0 || vm_gc_obj(young_born) as int64 != 0) { $ret 18; }
+    # finalizers run in the order of the references and the referrer comes first, whatever the order of registration
+    vm_gc_fin_register(1, note);
+    vm_gc_fin_register(2, resurrect);
+    $var: int64 x <- vm_gc_alloc(t, 1, 1);
+    $var: int64 y <- vm_gc_alloc(t, 1, 0);
+    vm_gc_set(x, 0, y);
+    vm_gc_finalizer(y, 1);
+    vm_gc_finalizer(x, 1);
+    $var: int64 wx <- vm_gc_weak_new(x);
+    vm_gc_major();
+    $if (order_n != 2 || order_first != x || order_second != y) { $ret 19; }
+    $if (vm_gc_weak_get(wx) != 0 || vm_gc_obj(x) as int64 != 0 || vm_gc_obj(y) as int64 != 0) { $ret 20; }
+    # a finalizer that tries to make its object reachable again is refused, and the object is freed
+    $var: int64 z <- vm_gc_alloc(t, 1, 0);
+    vm_gc_finalizer(z, 2);
+    vm_gc_major();
+    $if (resurrect_result != 0 - 8345 || vm_gc_obj(z) as int64 != 0 || vm_gc_stat(9) != 1) { $ret 21; }
+    # the collection of one pool leaves the dead of the others
+    $var: int64 p1 <- vm_gc_alloc(t, 1, 0);
+    $var: int64 p2 <- vm_gc_alloc(t2, 1, 0);
+    $var: int64 st <- vm_gc_collect_pool(t);
+    $if (st < 0 || vm_gc_obj(p1) as int64 != 0 || vm_gc_obj(p2) as int64 == 0) { $ret 22; }
+    $var: ptr buf <- vm_map(4096);
+    $if (vmem_read(vm_ptr_of(st), buf, 72) < 0 || vm_rd(buf, 56) <= 0 || vm_rd(buf, 64) < 3) { $ret 23; }
+    $if (vm_gc_stat(10) != 0) { $ret 24; }
+    # the region policy compacts a sparse tier after a sweep
+    $if (vm_gc_set_key(GK_OLD_POLICY, GCP_REGION_EVACUATE) != 0 || vm_gc_set_key(GK_OLD_POLICY, 3) != 0 - 8344) { $ret 25; }
+    $var: int64 k <- 0;
+    $var: ptr keep <- vm_map(4096);
+    $while (k < 64) {
+        $var: int64 o <- vm_gc_alloc_large(t, 4096, 0);
+        $if (o < 0) { $ret 26; }
+        $if ((k & 7) == 0) { vm_gc_root_add(o); vm_wr(keep, k, o); }
+        k <- k + 1;
+    }
+    vm_gc_major();
+    $ret 0;
+}

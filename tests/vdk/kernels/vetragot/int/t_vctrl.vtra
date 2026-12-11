@@ -1,0 +1,89 @@
+# what the bridge of the controller does: its own verifier first, then the verified record goes to the table
+$fn: flatten(d: &Decision, rec: ptr) -> void {
+    g_zero(rec, DR_SIZE);
+    gs64(rec, DR_EPOCH, d.epoch as uint64); gs64(rec, DR_WORK, d.work_id as uint64); gs64(rec, DR_SEQ, d.seq as uint64);
+    gs64(rec, DR_NRES, d.nres as uint64); gs64(rec, DR_NPRE, d.nprefetch as uint64);
+    $var: int64 k <- 0;
+    $while (k < d.nres && k < 8) {
+        gs64(rec, DR_RES + (k as uint64) * 32, d.res_ext[k] as uint64); gs64(rec, DR_RES + (k as uint64) * 32 + 8, d.res_state[k] as uint64);
+        gs64(rec, DR_RES + (k as uint64) * 32 + 16, d.res_dev[k] as uint64); gs64(rec, DR_RES + (k as uint64) * 32 + 24, d.res_how[k] as uint64);
+        k <- k + 1;
+    }
+    k <- 0;
+    $while (k < d.nprefetch && k < 8) { gs64(rec, DR_PRE + (k as uint64) * 8, d.prefetch[k] as uint64); k <- k + 1; }
+}
+$fn: got_apply_decision(ptr g, uint64 session, d: &Decision) -> int64 {
+    $var: int64 v <- ctl.verify_decision(d, got_epoch(g) as int64);
+    $if (v != 0) { decision_reject(g, 1, d.work_id as uint64); $ret v; }
+    $var: ptr rec <- padd(g, G_SCR_MISC + 1900);
+    flatten(d, rec);
+    $ret got_apply_flat(g, session, rec) as int64;
+}
+$fn: got_publish_epoch(ptr g) -> int64 { ctl.set_epoch(got_epoch(g) as int64); $ret got_epoch(g) as int64; }
+$fn: mk(ptr g, d: &mut Decision, ext: uint64, state: int64, dev: int64) -> void {
+    d.work_id <- 1;
+    d.device <- dev;
+    d.nres <- 1;
+    d.res_ext[0] <- ext as int64;
+    d.res_state[0] <- state;
+    d.res_dev[0] <- dev;
+    d.res_how[0] <- 0;
+    ctl.sign_decision(d);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr g <- $sys_mmap(268435456) as ptr;
+    $if (vg_setup(g, 8192, 20) != E_NONE) { $ret 1; }
+    $var: uint64 s <- vg_session(g);
+    $var: ptr sc <- $sys_mmap(4194304) as ptr;
+    $var: ptr err <- sc;
+    $var: ptr out <- sc + 1024;
+    $var: ptr cm <- sc + 3072;
+    $var: ptr key <- sc + 4000;
+    $var: uint64 ki <- 0;
+    $while (ki < 32) { gs8(key, ki, ki * 7 + 1); ki <- ki + 1; }
+    order_key_install(g, s, key);
+    $if (ctl.bind(0x5eed, got_epoch(g) as int64) != 0) { $ret 2; }
+    $var: uint64 h1 <- got_bind(g, 0, 0, TIER_DRAM, 0, 8192, 0, err);
+    $var: Decision d;
+    # a decision of the controller is checked with its own verifier and executed on the replica machine
+    mk(g, &mut d, h1, 2, 2);
+    $if (got_apply_decision(g, s, &d) != 0) { $ret 3; }
+    $if (repl_state(g, h1, 0) != RS_MIGRATING || repl_state(g, h1, 2) != RS_MIGRATING || command_depth(g) != 2) { $ret 4; }
+    $if (!command(g, cm) || gl64(cm, 0) != RC_MAP || !command(g, cm) || gl64(cm, 0) != RC_COPY || gl64(cm, 16) != 0 || (gl64(cm, 24) & 0xFFFF) != 2) { $ret 5; }
+    $if (res_report(g, s, h1, 0, 1) != E_NONE || repl_state(g, h1, 2) != RS_DEVICE || repl_state(g, h1, 0) != RS_ABSENT) { $ret 6; }
+    # an altered decision is rejected, nothing changes
+    mk(g, &mut d, h1, 1, 0);
+    d.res_dev[0] <- 3;
+    $if (got_apply_decision(g, s, &d) != ERR_UC_DECISION_REJECTED || repl_state(g, h1, 3) != RS_ABSENT || command_depth(g) != 0) { $ret 7; }
+    # a decision made against an older epoch is rejected and goes back; after the controller learns the epoch a new one passes
+    mk(g, &mut d, h1, 1, 0);
+    $if (rot_run(g, s) != E_NONE) { $ret 8; }
+    $if (got_apply_decision(g, s, &d) != ERR_UC_DECISION_REJECTED) { $ret 9; }
+    $if (got_publish_epoch(g) != got_epoch(g) as int64) { $ret 10; }
+    mk(g, &mut d, h1, 1, 0);
+    $if (got_apply_decision(g, s, &d) != 0 || repl_state(g, h1, 2) != RS_MIGRATING || repl_state(g, h1, 0) != RS_MIGRATING) { $ret 11; }
+    $if (res_report(g, s, h1, 2, 0) != E_NONE || repl_state(g, h1, 2) != RS_DEVICE || repl_state(g, h1, 0) != RS_ABSENT) { $ret 12; }
+    # an extent the table does not know is refused after the check; an alias maps the number of the controller to a handle
+    mk(g, &mut d, 99999, 1, 0);
+    $if (got_apply_decision(g, s, &d) == 0) { $ret 13; }
+    $var: uint64 h2 <- got_bind(g, 0, 0, TIER_DRAM, 0, 4096, 0, err);
+    $if (alias_set(g, s, 7, h2) != E_NONE || alias_get(g, 7) != h2 || alias_get(g, 8) != 8) { $ret 14; }
+    mk(g, &mut d, 7, 1, 0);
+    $if (got_apply_decision(g, s, &d) != 0 || repl_state(g, h2, 0) != RS_HOST) { $ret 15; }
+    # a read only copy ends with both shared, and a device that is lost cannot be a destination
+    mk(g, &mut d, 7, 3, 4);
+    $if (got_apply_decision(g, s, &d) != 0 || repl_state(g, h2, 4) != RS_MIGRATING) { $ret 16; }
+    $if (res_report(g, s, h2, 0, 1) != E_NONE || repl_state(g, h2, 4) != RS_SHARED_RO || repl_state(g, h2, 0) != RS_SHARED_RO) { $ret 17; }
+    device_event(g, s, 5, DE_LOST);
+    mk(g, &mut d, 7, 2, 5);
+    $if (got_apply_decision(g, s, &d) == 0 && repl_state(g, h2, 5) != RS_ABSENT) { $ret 18; }
+    # evicting through a decision
+    mk(g, &mut d, 7, 0, 4);
+    $if (got_apply_decision(g, s, &d) != 0 || repl_state(g, h2, 4) != RS_EVICTING) { $ret 19; }
+    # the complete hooks for the bridge of the controller
+    $if (port_health(g) != E_NONE) { $ret 20; }
+    port_status(g, out);
+    $if (gl64(out, 216) < 1 || gl64(out, 224) < 5) { $ret 21; }
+    $if (port_quiesce(g, s) != E_NONE || port_resume(g, s) != E_NONE || port_reset(g, s) != E_NONE || port_on_signal(g, s, 14) != E_NONE) { $ret 22; }
+    $ret 0;
+}

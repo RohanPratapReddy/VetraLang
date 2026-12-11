@@ -1,0 +1,53 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    $var: int64 t <- vm_attach_tenant(5);
+    vm_ecc_enable();
+    # the code
+    $var: ptr tmp <- $sys_mmap(4096) as ptr;
+    $var: int64 w <- 0x0123456789ABCDEF;
+    $var: int64 chk <- rs_encode(w);
+    $if (rs_check(w, chk, tmp) != RS_OK) { $ret 2; }
+    $var: int64 bit <- 0;
+    $while (bit < 64) {
+        $if (rs_check(w ^ (1 <&s bit), chk, tmp) != RS_CORRECTED) { $ret 3; }
+        $if (load_i64(tmp) != w) { $ret 4; }
+        bit <- bit + 1;
+    }
+    bit <- 0;
+    $while (bit < 8) {
+        $if (rs_check(w, chk ^ (1 <&s bit), tmp) != RS_CORRECTED) { $ret 5; }
+        bit <- bit + 1;
+    }
+    $if (rs_check(w ^ 0x30, chk, tmp) != RS_DETECTED) { $ret 6; }
+    $if (rs_check(w ^ 0x1, chk ^ 0x2, tmp) != RS_DETECTED) { $ret 7; }
+    # a buffer of three pages, written through memory, protected after the refresh
+    $var: int64 h <- vm_alloc(t, 12288, 2, 4096);
+    $if (h <= 0) { $ret 8; }
+    $var: int64 phys <- vm_row_phys(vm_tt_find(h));
+    $var: int64 i <- 0;
+    $while (i < 1536) { store_i64(vm_p(phys + i * 8), i * 11 + 5); i <- i + 1; }
+    vm_ecc_refresh_tier(2);
+    $if (vm_ecc_scrub(2, 0, 100000) != 0) { $ret 9; }
+    # one flipped bit is corrected
+    vm_inject_bitflip(phys + 800, 3);
+    $if (vm_ecc_scrub(2, 0, 100000) != 1) { $ret 10; }
+    $if (load_i64(vm_p(phys + 800)) != 100 * 11 + 5) { $ret 11; }
+    $if (vm_ecc_ce_total() != 1) { $ret 12; }
+    # two flipped bits of one word are rebuilt from the parity of the group
+    vm_inject_double(phys + 4096 + 16, 1, 40);
+    $if (vm_ecc_scrub(2, 0, 100000) != 1) { $ret 13; }
+    $if (load_i64(vm_p(phys + 4096 + 16)) != (512 + 2) * 11 + 5) { $ret 14; }
+    $if (vm_ecc_due_total() != 1) { $ret 15; }
+    # the control words: triple redundancy
+    vm_tmr_commit();
+    vm_inject_control_flip(4, 9);
+    $if (vm_tmr_vote() < 1) { $ret 16; }
+    $if (vm_rd(vm_ctl(), VC_TRANS_CAP) != 65536) { $ret 17; }
+    # a damaged translation record is repaired from its mirrors
+    vm_inject_row_corrupt(h, 3);
+    $if (vm_tt_find(h) as int64 == 0) { $ret 18; }
+    $if (vm_rd(vm_tt_find(h), TR_LEN) != 12288) { $ret 19; }
+    $ret 0;
+}

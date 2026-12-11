@@ -1,0 +1,14 @@
+$struct: Cfg { int64 a; int64 b; }
+$var: int32 counter <- 40;
+$var: Cfg cfg;
+$var: float64 ratio <- 1.5;
+$var: Arr[uint8:4] bytes;
+$fn: bump() -> void { counter += 1; cfg.a <- cfg.a + 1; bytes[2] <- 9; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    bump(); bump();
+    $var: int64 r <- counter as int64 + cfg.a + bytes[2] as int64;
+    $if (ratio == 1.5) { r <- r + 100; }
+    ratio <- 2.5;
+    $if (ratio == 2.5) { r <- r + 1000; }
+    $ret r - 1000;
+}

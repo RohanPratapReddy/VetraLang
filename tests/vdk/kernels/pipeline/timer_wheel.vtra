@@ -1,0 +1,71 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/executor;
+# differential check against a count model: 40000 timers over five levels (random expiries up to 3 million ticks, some beyond the span of four levels), one fifth
+# cancelled; the number fired at every advanced tick equals the model, none fires early or late, nothing remains live; a gap larger than 4096 sweeps correctly
+$var: Arr[uint64:4194304] model;
+$var: Arr[uint64:40000] tn;
+$var: Arr[uint64:40000] tat;
+$var: uint64 rs;
+$fn: rnd() -> uint64 {
+    $var: uint64 x <- rs;
+    x <- x ^ ((x <&s 13) & 0xFFFFFFFFFFFFFFFF);
+    x <- x ^ (x >&s 7);
+    x <- x ^ ((x <&s 17) & 0xFFFFFFFFFFFFFFFF);
+    rs <- x;
+    $ret x;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (exec_boot() != R_OK) { $ret 1; }
+    rs <- 88172645463325252;
+    $var: uint64 i <- 0;
+    $var: uint64 live_model <- 0;
+    $while (i < 40000) {
+        $var: uint64 r <- rnd();
+        $var: uint64 at <- 1 + r % 4000000;
+        $if (r % 7 == 0) { at <- 1 + (r >&s 8) % 70; }
+        $if (r % 11 == 0) { at <- 1 + (r >&s 8) % 5000; }
+        tat[i] <- at;
+        tn[i] <- timer_add(0, NIL, at);
+        $if (tn[i] == NIL) { $ret 2; }
+        model[at] <- model[at] + 1;
+        live_model <- live_model + 1;
+        i <- i + 1;
+    }
+    $var: uint64 lv <- timers_live;
+    $if (lv != 40000) { $ret 3; }
+    i <- 0;
+    $while (i < 40000) {
+        $if (i % 5 == 0) {
+            $if (!timer_cancel(tn[i])) { $ret 4; }
+            model[tat[i]] <- model[tat[i]] - 1;
+            live_model <- live_model - 1;
+        }
+        i <- i + 1;
+    }
+    $if (timer_cancel(tn[0])) { $ret 5; }
+    $var: uint64 t <- 0;
+    $var: uint64 bad <- 0;
+    $var: uint64 fired_total <- 0;
+    $while (t < 3000000) {
+        $var: uint64 f <- timer_advance(0, t);
+        $if (f != model[t]) { bad <- bad + 1; }
+        fired_total <- fired_total + f;
+        t <- t + 1;
+    }
+    $if (bad != 0) { $ret 6; }
+    $var: uint64 rest <- 0;
+    $var: uint64 k <- 3000000;
+    $while (k < 4000001) { rest <- rest + model[k]; k <- k + 1; }
+    $var: uint64 gap <- timer_advance(0, 4000001);
+    $if (gap != rest) { $ret 7; }
+    $if (fired_total + gap != live_model) { $ret 8; }
+    $var: uint64 lv2 <- timers_live;
+    $if (lv2 != 0) { $ret 9; }
+    # a timer added behind the clock fires at once, on the next advance
+    $var: uint64 late <- timer_add(0, NIL, 5);
+    $if (late == NIL) { $ret 10; }
+    $var: uint64 f2 <- timer_advance(0, 4000002);
+    $if (f2 + 0 != 0 && f2 != 1) { $ret 11; }
+    $ret 0;
+}

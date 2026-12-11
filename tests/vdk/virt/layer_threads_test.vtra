@@ -1,0 +1,66 @@
+$lang: 6;
+# layer_threads_test.vtra : threads unpacking Zstandard layers at once share one decoder workspace and each gets its own layer back.
+$import: ../../../vetra/others/virt/container;
+$import: ../../../vetra/vdk/vre/vlib/_base/concurrency/execution/threads;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/compression/zstd/decoder;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/compression/zstd/encoder;
+
+$static: CompZstdEnc encoder;
+$static: CompZstd scratch;
+$static: Arr[uint8:65536] stored_0;
+$static: Arr[uint8:65536] stored_1;
+$static: Arr[uint8:65536] stored_2;
+$static: Arr[uint64:3] stored_size;
+
+# contents that differ by seed
+$fn: sample(seed: uint64) -> $list[uint8] {
+    $var: $list[uint8] t <- [];
+    $var: uint64 i <- 0;
+    $while (i < 200000) { t.push((((i // (7 + seed)) * (seed + 3)) & 255) as uint8); i <- i + 1; }
+    $ret t;
+}
+
+# compressed before any thread starts: the encoder workspace is not shared
+$fn: prepare(seed: uint64, buf: &mut [uint8]) -> void {
+    $var: $list[uint8] plain <- sample(seed);
+    $var: Arr[uint8:1] none;
+    $var: uint64 n <- 0;
+    $assert(compress_zstd_compress_ws(&encoder, &scratch, plain[0:plain.len()], buf, none[0:0], 3, true, &n) == 0);
+    stored_size[seed] <- n;
+}
+
+$fn: worker(seed: uint64) -> int64 {
+    $var: $list[uint8] plain <- sample(seed);
+    $var: $list[uint8] packed <- [];
+    $var: uint64 i <- 0;
+    $while (i < stored_size[seed]) {
+        $if (seed == 0) { packed.push(stored_0[i]); } $else if (seed == 1) { packed.push(stored_1[i]); } $else { packed.push(stored_2[i]); }
+        i <- i + 1;
+    }
+    $var: ImageLayer stored <- ImageLayer { diff_id: container_sha256_digest(&packed), size_bytes: packed.len() };
+    $var: str diff <- container_sha256_digest(&plain);
+    i <- 0;
+    $while (i < 8) {
+        $var: Result[$list[uint8], ContainerFault] r <- container_unpack_layer(&stored, &packed, diff, 1048576);
+        $if (r.is_err()) { $ret 2; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+$test: "threads_take_turns" {
+    prepare(0, stored_0[0:65536]);
+    prepare(1, stored_1[0:65536]);
+    prepare(2, stored_2[0:65536]);
+    $var: ConcThread a;
+    $var: ConcThread b;
+    $var: ConcThread c;
+    $assert(conc_thread_spawn(&a, &worker, 0, 8388608) == 0);
+    $assert(conc_thread_spawn(&b, &worker, 1, 8388608) == 0);
+    $assert(conc_thread_spawn(&c, &worker, 2, 8388608) == 0);
+    $var: int64 ra <- 9;
+    $var: int64 rb <- 9;
+    $var: int64 rc <- 9;
+    $assert(conc_thread_join(&a, 0, &ra) == 0 && conc_thread_join(&b, 0, &rb) == 0 && conc_thread_join(&c, 0, &rc) == 0);
+    $assert(ra == 0 && rb == 0 && rc == 0);
+}

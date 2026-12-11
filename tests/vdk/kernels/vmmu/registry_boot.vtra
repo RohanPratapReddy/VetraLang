@@ -1,0 +1,43 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/kernel;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/registry::{ Phase0DunderRegistry, DunderError, DunderKernelWord64, pack_dunder_kernel_word64 };
+$fn: word(uint8 op, uint8 bank, uint32 id) -> uint64 {
+    $ret pack_dunder_kernel_word64(DunderKernelWord64 { obj_kind: 0, lifecycle_op: op, priv_scope: 0, width_or_arch: 0, det_seal: 1, exec_class: 1, domain_bank: bank, abi_rev: 1, dunder_or_kernel_id: id });
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Phase0DunderRegistry reg <- Phase0DunderRegistry::new_closed();
+    # the three table dunders of the unit
+    $var: VmmuKernel vk <- VmmuKernel::bootstrap_singletons(&mut reg).unwrap();
+    $if (!vk.stackpointer_bound || !vk.trans_table_bound || !vk.ref_table_bound || vk.token == 0) { $ret 1; }
+    # a second binding of the same singletons is a duplicate
+    $if (VmmuKernel::bootstrap_singletons(&mut reg).is_ok()) { $ret 2; }
+    # the seven absorbed dunders: the registry binds them and the unit checks the width law and the once-only rule
+    $var: VmemDunderKernel vd <- VmemDunderKernel::bootstrap_singletons(&mut reg).unwrap();
+    $if (vd.bound_count != 7 || vd.token != vk.token) { $ret 3; }
+    $if (VmemDunderKernel::bootstrap_singletons(&mut reg).is_ok()) { $ret 4; }
+    # valid values for each id
+    $if (vd.apply_config(1537, 0x3F, 80).is_err()) { $ret 5; }
+    $if (vd.apply_config(1538, 0x10000000, 0x1000000).is_err()) { $ret 6; }
+    $if (vd.apply_config(1539, 4096, 8).is_err()) { $ret 7; }
+    $if (vd.apply_config(1540, 1, 4096).is_err()) { $ret 8; }
+    $if (vd.apply_config(1541, 30, 128).is_err()) { $ret 9; }
+    $if (vd.apply_config(1542, 0x10000000, 0x10000).is_err() || vd.partition_count() != 1) { $ret 10; }
+    # once only: a second value of the same dunder is refused
+    $if (vd.apply_config(1537, 0x3F, 80).is_ok() || vd.apply_config(1539, 4096, 8).is_ok()) { $ret 11; }
+    # invalid values: overlap, misaligned partition, bad ids
+    $if (vd.apply_config(1542, 0x10000000, 0x10000).is_ok() || vd.apply_config(1542, 0x10100800, 0x10000).is_ok()) { $ret 12; }
+    $if (vd.apply_config(1536, 1, 1).is_ok() || vd.apply_config(1544, 1, 1).is_ok()) { $ret 13; }
+    # the direct partition needs a probed queue: refused with the code of the unit
+    $if (vd.apply_config(1543, 0x20000000, 16).is_ok()) { $ret 14; }
+    # wire dispatch: bank 6 reaches the unit, another bank is not ours
+    $if (vd.dispatch_0x03(word(0, 6, 1539), 4096, 8).is_ok()) { $ret 15; }
+    $if (vd.dispatch_0x03(word(0, 5, 1539), 4096, 8).is_ok()) { $ret 16; }
+    $if (vd.dispatch_count != 1) { $ret 17; }
+    # the supervision surface of the unit through the adapter
+    $if (vk.health() < 0 || vk.quiesce() != 0 || vk.resume() != 0) { $ret 18; }
+    $var: int64 h <- vk.map_logical_block(VmmuTier::Tier2Dram, 1, 4096, 1);
+    $if (h <= 0) { $ret 19; }
+    $if (vk.dispatch_0x03(word(3, 3, 1), 0, 0).is_err()) { $ret 20; }
+    $if (vd.close_root() != 0) { $ret 21; }
+    $ret 0;
+}

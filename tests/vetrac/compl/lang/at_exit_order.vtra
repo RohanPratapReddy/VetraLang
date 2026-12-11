@@ -1,0 +1,18 @@
+# hooks run after the entry function returns, the last registered first; one registered while they run runs next
+$var: int64 trace <- 0;
+$fn: note(int64 k) -> void { trace <- trace * 10 + k; }
+# registered first, so it runs last: it turns the order seen into the exit status
+$fn: verdict() -> void {
+    $if (trace == 9432) { process_exit(0); }
+    process_exit(1);
+}
+$fn: second() -> void { note(2); }
+$fn: later() -> void { note(3); }
+$fn: third() -> void { note(4); at_exit(later); }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (!at_exit(verdict)) { $ret 2; }
+    at_exit(second);
+    at_exit(third);
+    note(9);
+    $ret 5;
+}

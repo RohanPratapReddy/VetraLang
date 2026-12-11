@@ -1,0 +1,218 @@
+$lang: 6;
+# Optimizers, their wrappers, schedules, loss scaling and clipping: hand computed first steps, descent on a quadratic for
+# every optimizer, and the state each keeps apart from the parameters. The exit status is the number of the failed case.
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/ag/ty::{ Tensor, AgFault };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/ag/op::{
+    OptCfg, ParamGroup, Optimizer, SamOptimizer, Lookahead, EmaWeights, Schedule, lr_at, ReducePlateau, GradScaler, global_norm,
+    clip_value, clip_global_norm
+};
+
+$fn: near(a: float64, b: float64) -> bool { $ret a - b < 0.00001 && b - a < 0.00001; }
+
+$fn: one_param(v: float64) -> ParamGroup {
+    $var: $list[float64] d <- [v];
+    $var: $list[Tensor] ps <- [Tensor::from_vec(d)];
+    $ret ParamGroup::new(ps);
+}
+
+$fn: stepped(o: &mut Optimizer, g: &mut ParamGroup, lr: float64) -> bool {
+    $match: o.step(g, lr) {
+        Result[bool, AgFault]::Ok(b) => { $ret true; }
+        Result[bool, AgFault]::Err(e) => { }
+    }
+    $ret false;
+}
+
+# momentum SGD, Adam, AdamW and Lion from w = 1 with gradient 0.5
+$fn: by_hand() -> int32 {
+    $var: ParamGroup g <- one_param(1.0);
+    $var: Optimizer s <- Optimizer::new(OptCfg::sgd(), &g);
+    g.grads[0].data[0] <- 0.5;
+    $if (!stepped(&mut s, &mut g, 0.1) || !near(g.params[0].data[0], 0.95)) { $ret 1; }
+    $if (!stepped(&mut s, &mut g, 0.1) || !near(g.params[0].data[0], 0.855)) { $ret 2; }
+    $var: ParamGroup a <- one_param(1.0);
+    $var: Optimizer ad <- Optimizer::new(OptCfg::adam(), &a);
+    a.grads[0].data[0] <- 0.5;
+    $if (!stepped(&mut ad, &mut a, 0.001) || !near(a.params[0].data[0], 0.999)) { $ret 3; }
+    $var: ParamGroup w <- one_param(1.0);
+    $var: Optimizer aw <- Optimizer::new(OptCfg::adamw(), &w);
+    w.grads[0].data[0] <- 0.5;
+    $if (!stepped(&mut aw, &mut w, 0.001) || !near(w.params[0].data[0], 0.99899)) { $ret 4; }
+    $var: ParamGroup l <- one_param(1.0);
+    $var: Optimizer li <- Optimizer::new(OptCfg::lion(), &l);
+    l.grads[0].data[0] <- 0.5;
+    $if (!stepped(&mut li, &mut l, 0.001) || !near(l.params[0].data[0], 0.9989)) { $ret 5; }
+    # an excluded parameter has no decay
+    $var: ParamGroup x <- one_param(1.0);
+    x.wd_exclude[0] <- 1;
+    $var: Optimizer xw <- Optimizer::new(OptCfg::adamw(), &x);
+    x.grads[0].data[0] <- 0.5;
+    $if (!stepped(&mut xw, &mut x, 0.001) || !near(x.params[0].data[0], 0.999)) { $ret 6; }
+    # Adam-mini with one element per block steps like AdamW without decay
+    $var: ParamGroup m <- one_param(1.0);
+    $var: Optimizer am <- Optimizer::new(OptCfg::base(20), &m);
+    m.grads[0].data[0] <- 0.5;
+    $if (!stepped(&mut am, &mut m, 0.001) || !near(m.params[0].data[0], 0.999)) { $ret 7; }
+    $ret 0;
+}
+
+# one frozen parameter refuses the whole step: nothing moves
+$fn: frozen() -> int32 {
+    $var: $list[float64] d <- [1.0];
+    $var: $list[float64] f <- [2.0];
+    $var: $list[Tensor] ps <- [Tensor::from_vec(d), Tensor::from_vec(f)];
+    $var: ParamGroup g <- ParamGroup::new(ps);
+    g.frozen[1] <- 1;
+    g.grads[0].data[0] <- 0.5;
+    g.grads[1].data[0] <- 0.5;
+    $var: Optimizer s <- Optimizer::new(OptCfg::sgd(), &g);
+    $if (stepped(&mut s, &mut g, 0.1)) { $ret 10; }
+    $if (g.params[0].data[0] != 1.0 || g.params[1].data[0] != 2.0 || s.state.step != 0) { $ret 11; }
+    $ret 0;
+}
+
+# distance from the minimum at 3 of every element after descending 0.5 (w - 3)^2
+$fn: distance(kind: uint8, lr: float64, steps: uint32, matrix: bool) -> float64 {
+    $var: $list[float64] d <- [0.0, 1.0, 5.0, 2.0];
+    $var: $list[uint64] shape <- [4];
+    $if (matrix) { shape <- [2, 2]; }
+    $var: $list[Tensor] ps <- [Tensor { shape: shape, data: d }];
+    $var: ParamGroup g <- ParamGroup::new(ps);
+    $var: OptCfg c <- OptCfg::base(kind);
+    $if (kind == 0 || kind == 14 || kind == 17) { c.momentum <- 0.9; }
+    $if (kind == 3) { c.eps <- 0.000001; c.rho <- 0.9; }
+    $if (kind == 12) { c.beta2 <- 0.9; }
+    $var: Optimizer o <- Optimizer::new(c, &g);
+    $var: uint32 t <- 0;
+    $while (t < steps) {
+        $var: uint64 j <- 0;
+        $while (j < 4) { g.grads[0].data[j] <- g.params[0].data[j] - 3.0; j <- j + 1; }
+        $if (!stepped(&mut o, &mut g, lr)) { $ret 1000.0; }
+        t <- t + 1;
+    }
+    $var: float64 worst <- 0.0;
+    $var: uint64 j <- 0;
+    $while (j < 4) {
+        $var: float64 e <- g.params[0].data[j] - 3.0;
+        $if (e < 0.0) { e <- 0.0 - e; }
+        $if (!(e <= 1000.0)) { $ret 1000.0; }
+        $if (e > worst) { worst <- e; }
+        j <- j + 1;
+    }
+    $ret worst;
+}
+
+# every optimizer ends close to the minimum; the case is 20 + its kind
+$fn: descent() -> int32 {
+    $if (!(distance(0, 0.01, 600, false) < 0.1)) { $ret 20; }
+    $if (!(distance(1, 0.5, 600, false) < 0.2)) { $ret 21; }
+    $if (!(distance(2, 0.01, 800, false) < 0.1)) { $ret 22; }
+    $if (!(distance(3, 1.0, 3000, false) < 0.5)) { $ret 23; }
+    $if (!(distance(4, 0.05, 600, false) < 0.1)) { $ret 24; }
+    $if (!(distance(5, 0.05, 600, false) < 0.1)) { $ret 25; }
+    $if (!(distance(6, 0.05, 600, false) < 0.1)) { $ret 26; }
+    $if (!(distance(7, 0.05, 600, false) < 0.1)) { $ret 27; }
+    $if (!(distance(8, 0.05, 600, false) < 0.1)) { $ret 28; }
+    $if (!(distance(9, 0.05, 600, false) < 0.1)) { $ret 29; }
+    $if (!(distance(10, 0.05, 600, false) < 0.2)) { $ret 30; }
+    $if (!(distance(11, 0.05, 600, false) < 0.2)) { $ret 31; }
+    # sign steps: the error ends within the swing of the momentum
+    $if (!(distance(12, 0.01, 600, false) < 1.0)) { $ret 32; }
+    $if (!(distance(13, 0.01, 800, false) < 0.2)) { $ret 33; }
+    $if (!(distance(14, 0.001, 800, false) < 0.5)) { $ret 34; }
+    $if (!(distance(16, 0.2, 800, false) < 0.2)) { $ret 36; }
+    $if (!(distance(17, 0.05, 800, false) < 0.2)) { $ret 37; }
+    # learning rate free: the distance estimate has to grow from 1e-6
+    $if (!(distance(18, 1.0, 600, false) < 0.5)) { $ret 38; }
+    $if (!(distance(19, 0.1, 600, false) < 0.2)) { $ret 39; }
+    $if (!(distance(20, 0.05, 600, false) < 0.1)) { $ret 40; }
+    $if (!(distance(10, 0.05, 600, true) < 0.3)) { $ret 41; }
+    $if (!(distance(16, 0.2, 800, true) < 0.3)) { $ret 42; }
+    $if (!(distance(17, 0.01, 800, true) < 0.5)) { $ret 43; }
+    $if (!(distance(20, 0.05, 600, true) < 0.2)) { $ret 44; }
+    $ret 0;
+}
+
+# the wrappers keep weights of their own
+$fn: wrappers() -> int32 {
+    $var: ParamGroup g <- one_param(1.0);
+    $var: Lookahead la <- Lookahead::new(&g, 2, 0.5);
+    $var: EmaWeights ema <- EmaWeights::new(&g, 0.5, false);
+    g.params[0].data[0] <- 3.0;
+    $if (la.slow[0].data[0] != 1.0 || ema.avg[0].data[0] != 1.0) { $ret 50; }
+    ema.update(&g);
+    $if (g.params[0].data[0] != 3.0 || ema.avg[0].data[0] != 2.0) { $ret 51; }
+    $if (la.after_step(&mut g) || g.params[0].data[0] != 3.0) { $ret 52; }
+    $if (!la.after_step(&mut g) || g.params[0].data[0] != 2.0 || la.slow[0].data[0] != 2.0) { $ret 53; }
+    # SAM climbs by rho along the gradient and returns before the base step
+    $var: ParamGroup s <- one_param(1.0);
+    $var: SamOptimizer sam <- SamOptimizer::new(&s, 0.05, false);
+    $var: Optimizer base <- Optimizer::new(OptCfg::sgd(), &s);
+    s.grads[0].data[0] <- 0.5;
+    $match: sam.first_step(&mut s) {
+        Result[float64, AgFault]::Ok(n) => { $if (!near(s.params[0].data[0], 1.05)) { $ret 54; } }
+        Result[float64, AgFault]::Err(e) => { $ret 55; }
+    }
+    $match: sam.second_step(&mut s, &mut base, 0.1) {
+        Result[bool, AgFault]::Ok(b) => { $if (!near(s.params[0].data[0], 0.95)) { $ret 56; } }
+        Result[bool, AgFault]::Err(e) => { $ret 57; }
+    }
+    $ret 0;
+}
+
+$fn: schedules() -> int32 {
+    $var: Schedule c <- Schedule::cosine(1.0, 10, 110);
+    $if (!near(lr_at(&c, 5), 0.5) || !near(lr_at(&c, 10), 1.0) || !near(lr_at(&c, 60), 0.5) || !near(lr_at(&c, 110), 0.0)) { $ret 60; }
+    $var: Schedule st <- Schedule::base(1, 1.0);
+    st.step_size <- 10;
+    $if (!near(lr_at(&st, 9), 1.0) || !near(lr_at(&st, 25), 0.01)) { $ret 61; }
+    $var: Schedule cy <- Schedule::base(8, 1.0);
+    cy.step_size <- 10;
+    cy.eta_min <- 0.0;
+    cy.eta_max <- 1.0;
+    $if (!near(lr_at(&cy, 0), 0.0) || !near(lr_at(&cy, 10), 1.0) || !near(lr_at(&cy, 15), 0.5) || !near(lr_at(&cy, 20), 0.0)) { $ret 62; }
+    $var: ReducePlateau p <- ReducePlateau::new(1.0);
+    p.patience <- 1;
+    p.observe(5.0);
+    $if (!near(p.observe(5.0), 1.0) || !near(p.observe(5.0), 0.1)) { $ret 63; }
+    $ret 0;
+}
+
+$fn: scaling() -> int32 {
+    $var: GradScaler sc <- GradScaler::new(4.0, 2.0, 0.5, 2);
+    $var: $list[float64] d <- [8.0, -4.0];
+    $var: $list[Tensor] gs <- [Tensor::from_vec(d)];
+    $if (!sc.unscale(&mut gs) || gs[0].data[0] != 2.0 || gs[0].data[1] != -1.0) { $ret 70; }
+    sc.on_clean_step();
+    sc.on_clean_step();
+    $if (sc.scale != 8.0) { $ret 71; }
+    $var: uint32 i <- 0;
+    $var: bool floor_met <- false;
+    $while (i < 20) {
+        $match: sc.on_overflow() { Result[bool, AgFault]::Ok(b) => { } Result[bool, AgFault]::Err(e) => { floor_met <- true; } }
+        i <- i + 1;
+    }
+    $if (!floor_met) { $ret 72; }
+    $var: $list[float64] e <- [3.0, 4.0];
+    $var: $list[Tensor] hs <- [Tensor::from_vec(e)];
+    $if (!near(global_norm(&hs), 5.0)) { $ret 73; }
+    clip_global_norm(&mut hs, 1.0);
+    $if (!near(global_norm(&hs), 1.0)) { $ret 74; }
+    clip_value(&mut hs, 0.7);
+    $if (!near(hs[0].data[1], 0.7) || !near(hs[0].data[0], 0.6)) { $ret 75; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: int32 r <- by_hand();
+    $if (r != 0) { $ret r; }
+    r <- frozen();
+    $if (r != 0) { $ret r; }
+    r <- wrappers();
+    $if (r != 0) { $ret r; }
+    r <- schedules();
+    $if (r != 0) { $ret r; }
+    r <- scaling();
+    $if (r != 0) { $ret r; }
+    $ret descent();
+}

@@ -1,0 +1,40 @@
+$lang: 6;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/math/calculus_diffeq_symbolic;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/math/core;
+
+$fn: near(a: float64, b: float64, within: float64) -> bool { $ret math_abs_f64(a - b) <= within; }
+
+$test: "elementary_domains" {
+    $assert(math_floor_f64(-1.5) == -2.0 && math_ceil_f64(-1.5) == -1.0);
+    $assert(math_floor_f64(1000000000000000000000000000000.0) == 1000000000000000000000000000000.0);
+    $assert(math_floor_f64(math_inf_f64()) == math_inf_f64());
+    $assert(math_is_nan_f64(math_floor_f64(math_nan_f64())));
+    $assert(math_is_nan_f64(math_asin_f64(1.5)) && math_is_nan_f64(math_acos_f64(-1.5)));
+    $assert(near(math_asin_f64(1.0), MATH_HALF_PI, 0.000000001));
+    $assert(math_is_nan_f64(math_sin_f64(math_inf_f64())));
+    $assert(math_is_nan_f64(math_atan2_f64(math_nan_f64(), 0.0)));
+    $assert(math_tan_f64(MATH_HALF_PI) > 1000000000.0 || math_tan_f64(MATH_HALF_PI) < -1000000000.0);
+}
+
+$test: "calculus_kernels" {
+    $var: Arr[float64:3] square <- [0.0, 0.0, 3.0];
+    $assert(near(calc_gauss_five_polynomial(0.0, 1.0, square[0:3]), 1.0, 0.000000001));
+    $assert(near(calc_runge_kutta_linear(-1.0, 1.0, 1.0, 40), math_exp_f64(-1.0), 0.000001));
+    $assert(math_is_nan_f64(calc_runge_kutta_linear(-1.0, 1.0, 1.0, 0)));
+    $var: Arr[CalcNode:3] nodes;
+    nodes[0] <- CalcNode { kind: CALC_NODE_VARIABLE, left: 0, right: 0, value: 0.0 };
+    nodes[1] <- CalcNode { kind: CALC_NODE_CONSTANT, left: 0, right: 0, value: 2.0 };
+    nodes[2] <- CalcNode { kind: CALC_NODE_MULTIPLY, left: 0, right: 1, value: 0.0 };
+    $var: Arr[float64:3] work;
+    $assert(calc_expression_value(nodes[0:3], 4.0, work[0:3]) == 8.0);
+    $assert(math_is_nan_f64(calc_expression_value(nodes[0:3], 4.0, work[0:2])));
+    nodes[2] <- CalcNode { kind: CALC_NODE_ADD, left: 2, right: 0, value: 0.0 };
+    $assert(math_is_nan_f64(calc_expression_value(nodes[0:3], 4.0, work[0:3])));
+    $var: Arr[float64:3] u <- [0.0, 1.0, 0.0];
+    $assert(!calc_heat_explicit_step(u[0:3], 0.6));
+    $assert(calc_heat_explicit_step(u[0:3], 0.25) && u[1] == 0.5);
+    $var: Arr[float64:9] grid <- [1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+    $var: Arr[float64:9] source <- [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    $assert(calc_gauss_seidel_poisson(grid[0:9], source[0:9], 3, 3, 1) && grid[4] == 1.0);
+    $assert(!calc_gauss_seidel_poisson(grid[0:9], source[0:9], 3, 4, 1));
+}

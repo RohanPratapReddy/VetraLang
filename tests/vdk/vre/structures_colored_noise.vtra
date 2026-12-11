@@ -1,0 +1,36 @@
+$lang: 6;
+# shaped noise: scale, mean and the slope of the spectrum
+
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/vpi;
+$static: uint64 word <- 7;
+
+# a multiplicative step with wrapping arithmetic; the top bits give the fraction
+$fn: draw() -> float64 {
+    word <- word *% 6364136223846793005 +% 1442695040888963407;
+    $ret ((word >&s 11) as float64) / 9007199254740992.0;
+}
+
+$fn: low_over_high(exponent: float64) -> float64 {
+    word <- 7;
+    $var: $list[float64] x <- source_colored_noise(draw, 4096, exponent, 2.0);
+    $var: float64 power <- 0.0;
+    $var: float64 mean <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < x.len()) { power <- power + x[i] * x[i]; mean <- mean + x[i]; i <- i + 1; }
+    $assert(r_abs(power / 4096.0 - 4.0) < 0.000000001);
+    $assert(r_abs(mean / 4096.0) < 0.000000001);
+    # the squared first differences measure the share of the high frequencies
+    $var: float64 steps <- 0.0;
+    i <- 1;
+    $while (i < x.len()) { steps <- steps + (x[i] - x[i - 1]) * (x[i] - x[i - 1]); i <- i + 1; }
+    $ret power / steps;
+}
+
+$test: "a steeper exponent moves the power to low frequencies" {
+    $var: float64 white <- low_over_high(0.0);
+    $var: float64 pink <- low_over_high(1.0);
+    $var: float64 brown <- low_over_high(2.0);
+    $assert(white > 0.4 && white < 0.6);
+    $assert(pink > 2.0 * white);
+    $assert(brown > 5.0 * pink);
+}

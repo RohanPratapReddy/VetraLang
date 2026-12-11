@@ -1,0 +1,63 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/executor;
+# one schedule: routines of mixed lanes are spawned on 4 workers; the fallback engages; the lock-step order must be (lane, arrival); every routine runs once;
+# the handles complete once; after FB_QUIET_TICKS quiet ticks the system is back to running
+$var: Arr[uint64:64] ran;
+$var: Arr[uint64:64] order;
+$fn: one(seed: uint64) -> int64 {
+    $if (seed == 1000 && exec_boot() != R_OK) { $ret 1; }
+    $var: uint64 w <- 0;
+    $while (w < 4) { $if (seed == 1000 && worker_attach(w) != R_OK) { $ret 2; } w <- w + 1; }
+    $var: uint64 n <- 24;
+    $var: uint64 i <- 0;
+    $var: uint64 s <- seed;
+    $while (i < n) {
+        s <- (s * 1103515245 + 12345) % 2147483648;
+        $var: uint64 lane <- (s >&s 16) % 4;
+        $var: uint64 r <- routine_new(KIND_ROUTINE, lane, i + 1, 0);
+        $if (r == NIL) { $ret 3; }
+        order[i] <- r;
+        routine_start((s >&s 8) % 4, r, 10);
+        i <- i + 1;
+    }
+    $if (fallback_engage(11) != R_OK) { $ret 4; }
+    $var: uint64 sstate <- sup_state;
+    $if (sstate != SUP_FALLBACK) { $ret 5; }
+    $var: uint64 init <- fb_n;
+    $var: uint64 last_key <- 0;
+    $var: uint64 count <- 0;
+    $var: uint64 rid <- fallback_next();
+    $while (rid != NIL && count < 100) {
+        $var: uint64 row <- rid & 0xFFFFFFFF;
+        $var: uint64 key <- (r_lane[row] <&s 56) | (r_seq[row] & 0x00FFFFFFFFFFFFFF);
+        $if (count < init && key < last_key) { $ret 6; }
+        last_key <- key;
+        $if (ran[row & 63] != 0) { $ret 7; }
+        ran[row & 63] <- 1;
+        sched_run_begin(0, rid, 12);
+        routine_finish(0, 0);
+        count <- count + 1;
+        rid <- fallback_next();
+    }
+    $if (count != n) { $ret 8; }
+    $var: uint64 q <- 0;
+    $var: bool back <- false;
+    $while (q < 12 && !back) { back <- fallback_quiet_tick(20 + q, true); q <- q + 1; }
+    $if (!back) { $ret 9; }
+    $if (q != FB_QUIET_TICKS) { $ret 10; }
+    $var: uint64 st2 <- sup_state;
+    $if (st2 != SUP_RUNNING) { $ret 11; }
+    $ret 0;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: uint64 k <- 0;
+    $while (k < 6) {
+        $var: int64 r <- one(1000 + k * 7919);
+        $if (r != 0) { $ret (r + 20 * (k as int64)); }
+        $var: uint64 z <- 0;
+        $while (z < 64) { ran[z] <- 0; z <- z + 1; }
+        k <- k + 1;
+    }
+    $ret 0;
+}

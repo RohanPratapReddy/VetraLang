@@ -1,0 +1,95 @@
+$lang: 6;
+# wasm_artifact_test.vtra : the serialized form of a module against bytes computed outside this code (SHA-256, CRC-32 and HMAC-SHA-256 of another
+# implementation) for the empty module and the key 0..31.
+$import: ../../../vetra/others/virt/wasm;
+
+$fn: nibble(c: uint8) -> uint8 {
+    $if (c >= 48 && c <= 57) { $ret c - 48; }
+    $ret c - 87;
+}
+
+$fn: from_hex(s: str) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.length) { out.push(nibble(s.byte_at(i)) * 16 + nibble(s.byte_at(i + 1))); i <- i + 2; }
+    $ret out;
+}
+
+$fn: empty_module() -> $list[uint8] {
+    $ret [0, 97, 115, 109, 1, 0, 0, 0];
+}
+
+$fn: key(first: uint8) -> $list[uint8] {
+    $var: $list[uint8] k <- [];
+    $var: uint64 i <- 0;
+    $while (i < 32) { k.push(first + i as uint8); i <- i + 1; }
+    $ret k;
+}
+
+$fn: reference() -> $list[uint8] {
+    $ret from_hex("0076776172740001d2fd810107516493fd09a02b96bbf9e438f03abe31b375d1a08605276651321608000000000000000061736d01000000c52ff87f78f86ec5dc2ebe25e94b842f628a2289db1e577774b08c0614973e66705bc82a");
+}
+
+$fn: refused(a: &$list[uint8], k: &$list[uint8]) -> bool {
+    $var: Result[$list[uint8], WasmFault] r <- WasmModule_deserialize(a, k);
+    $if (r.is_ok()) { $ret false; }
+    $ret r.unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_COMPILE_FAILED;
+}
+
+$fn: same(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+$test: "the_artifact_agrees_with_the_reference_and_loads" {
+    $var: $list[uint8] m <- empty_module();
+    $var: $list[uint8] k <- key(0);
+    $var: $list[uint8] a <- WasmModule_serialize(&m, &k).unwrap();
+    $var: $list[uint8] want <- reference();
+    $assert(a.len() == 92 && same(&a, &want));
+    $var: $list[uint8] back <- WasmModule_deserialize(&a, &k).unwrap();
+    $assert(same(&back, &m));
+}
+
+$test: "any_changed_or_missing_byte_is_refused" {
+    $var: $list[uint8] k <- key(0);
+    $var: uint64 at <- 0;
+    $while (at < 92) {
+        $var: $list[uint8] a <- reference();
+        a[at] <- a[at] ^ 1;
+        $assert(refused(&a, &k));
+        at <- at + 1;
+    }
+    $var: $list[uint8] short <- reference();
+    short.pop();
+    $assert(refused(&short, &k));
+    $var: $list[uint8] long <- reference();
+    long.push(0);
+    $assert(refused(&long, &k));
+    $var: $list[uint8] nothing <- [];
+    $assert(refused(&nothing, &k));
+}
+
+$test: "keys_and_modules_that_do_not_fit_are_refused" {
+    $var: $list[uint8] a <- reference();
+    $var: $list[uint8] other <- key(1);
+    $assert(refused(&a, &other));
+    $var: $list[uint8] short_key <- [1, 2, 3];
+    $assert(refused(&a, &short_key));
+    $var: $list[uint8] m <- empty_module();
+    $assert(WasmModule_serialize(&m, &short_key).is_err());
+    $var: $list[uint8] k <- key(0);
+    $var: $list[uint8] broken <- [0, 97, 115, 109, 2, 0, 0, 0];
+    $assert(WasmModule_serialize(&broken, &k).is_err());
+}
+
+# artifacts whose MAC agrees: one with a wrong CRC, one made for another engine
+$test: "a_right_mac_does_not_excuse_the_rest" {
+    $var: $list[uint8] k <- key(0);
+    $var: $list[uint8] bad_sum <- from_hex("0076776172740001d2fd810107516493fd09a02b96bbf9e438f03abe31b375d1a08605276651321608000000000000000061736d01000000c42ff87f772f9506571868151cc170d71a3bf2e775fb8715235d71ba620b83a2b9163e99");
+    $assert(refused(&bad_sum, &k));
+    $var: $list[uint8] other_engine <- from_hex("0076776172740001d3fd810107516493fd09a02b96bbf9e438f03abe31b375d1a08605276651321608000000000000000061736d0100000019c34942b4c82ea66dcf45f194459b8988eef4d6e2a5e5b042701848b4547438094130a4");
+    $assert(refused(&other_engine, &k));
+}

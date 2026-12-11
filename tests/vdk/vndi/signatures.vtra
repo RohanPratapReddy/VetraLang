@@ -1,0 +1,27 @@
+$lang: 6;
+# the signer of the file test: signatures made with the host openssl (an implementation independent of the verifier
+# under test) over the exact statements, with a throwaway key whose private half was thrown away. Lines of
+# fixtures/signatures: "public <key>" and "<statement> <signature>", all in hexadecimal.
+$import: ./host;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+$fn: fixture_value(str key) -> str {
+    $match (vndi_read_file(test_folder() + "/fixtures/signatures", 262144)) {
+        Err(_) => { $ret ""; }
+        Ok(b) => {
+            $var: $list[str] lines <- vndi_split(vndi_list_str(&b), 10);
+            $var: uint64 i <- 0;
+            $while (i < lines.len()) {
+                $var: $list[str] words <- vndi_split(lines[i], 32);
+                $if (words.len() == 2 && words[0] == key) { $ret words[1]; }
+                i <- i + 1;
+            }
+            $ret "";
+        }
+    }
+}
+
+$fn: public_key_hex() -> str { $ret fixture_value("public"); }
+
+# empty when no signature of exactly this statement is recorded
+$fn: signature_of(str statement) -> str { $ret fixture_value(statement); }

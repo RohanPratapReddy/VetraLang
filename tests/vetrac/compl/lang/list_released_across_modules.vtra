@@ -1,0 +1,19 @@
+# lists made and read by functions of another module are released: the facts about a function hold for every later module
+$import: ./list_modules/makes::{ numbers, total };
+$fn: once(seed: uint64) -> uint64 {
+    $var: $list[uint64] xs <- numbers(seed);
+    $ret total(&xs);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 sum <- 0;
+    $while (n < 60000) { sum <- sum + once(n); n <- n + 1; }
+    $var: Arr[uint64:18] usage;
+    $if ($sys_call(98, 0, (&usage) as ptr) != 0) { $ret 2; }
+    $if (usage[4] > 40000) { $ret 3; }
+    $var: uint64 want <- 0;
+    n <- 0;
+    $while (n < 60000) { want <- want + 16 * n + 120; n <- n + 1; }
+    $if (sum != want) { $ret 1; }
+    $ret 0;
+}

@@ -1,0 +1,547 @@
+$lang: 6;
+# certificate chains of the sealed container packages of vetrac/encrypt/typed: the certificate vectors of docs/platform/seal and the same
+# chain, narrowing and whole verification questions as the trust test of the front end build (the cases that need a trust file are not
+# asked here: these packages read none). All seeds are published RFC 8032 test keys.
+# Exit status 0, or the number (from 1, in order of execution) of the first answer that differs; 250 if the number of answers is not 47.
+$import: ../../../../vetra/vdk/tools/vetrac/encrypt/typed/foundation;
+$import: ../../../../vetra/vdk/tools/vetrac/encrypt/typed/container;
+$import: ../../../../vetra/vdk/tools/vetrac/encrypt/typed/envelope;
+$import: ../../../../vetra/vdk/tools/vetrac/encrypt/typed/policy;
+$import: ../../../../vetra/vdk/tools/vetrac/encrypt/typed/pipeline;
+$import: ../../../../vetra/vdk/tools/vetrac/encrypt/typed/producer;
+$import: ../../../../vetra/vdk/vre/vlib/stdlib/crypto/primitives/curve;
+
+$struct: Tally { uint64 run; uint64 first_failed; }
+
+$fn: expect(&mut Tally n, bool good) {
+    n.run <- n.run + 1;
+    $if (!good && n.first_failed == 0) { n.first_failed <- n.run; }
+    $ret;
+}
+
+$fn: nibble(uint64 c) -> uint64 {
+    $if (c >= 48 && c <= 57) { $ret c - 48; }
+    $ret c - 87;
+}
+
+$fn: unhex(&[uint8] out, uint64 at, str text) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i * 2 + 1 < text.len()) {
+        out[at + i] <- ((nibble(text.byte_at(i * 2) as uint64) <&s 4) | nibble(text.byte_at(i * 2 + 1) as uint64)) as uint8;
+        i += 1;
+    }
+    $ret at + i;
+}
+
+$fn: shows(&[uint8] got, uint64 at, str want) -> bool {
+    $var: uint64 i <- 0;
+    $while (i * 2 + 1 < want.len()) {
+        $if (got[at + i] as uint64 != ((nibble(want.byte_at(i * 2) as uint64) <&s 4) | nibble(want.byte_at(i * 2 + 1) as uint64))) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn: root_seed(&[uint8] out) { $var: uint64 n <- unhex(out, 0, "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"); $ret; }
+$fn: root_key(&[uint8] out) { $var: uint64 n <- unhex(out, 0, "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"); $ret; }
+$fn: officer_seed(&[uint8] out) { $var: uint64 n <- unhex(out, 0, "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"); $ret; }
+$fn: officer_key(&[uint8] out) { $var: uint64 n <- unhex(out, 0, "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"); $ret; }
+$fn: organization_seed(&[uint8] out) { $var: uint64 n <- unhex(out, 0, "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7"); $ret; }
+$fn: organization_key(&[uint8] out) { $var: uint64 n <- unhex(out, 0, "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025"); $ret; }
+
+# the root and organization certificate vectors (277 and 273 bytes)
+$fn: root_vector(&[uint8] out) -> uint64 {
+    $var: uint64 at <- unhex(out, 0, "56434552540d0a1a01000000c1000000010002000000010002001000");
+    at <- unhex(out, at, "0000a27d06670aa96ff4afd83b49012a577a030020000000d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
+    at <- unhex(out, at, "04000f0000005665747261205465737420526f6f74050020000000d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
+    at <- unhex(out, at, "06000f0000005665747261205465737420526f6f7407000800000000b95569000000000800080000008053f96e00000000");
+    at <- unhex(out, at, "090004000000ff0000000a00010000000101004000");
+    $ret unhex(out, at, "acbfac5bfa435d668315d67a021d579314454217a2ec8fef9d10273e8ac08a8a1f3dc8d594bf2aec050210ebd6130571fa948f18d795d8de22ed39075e8a8d08");
+}
+
+$fn: organization_vector(&[uint8] out) -> uint64 {
+    $var: uint64 at <- unhex(out, 0, "56434552540d0a1a01000000bd000000010002000000010002001000");
+    at <- unhex(out, at, "000089dc07fb5d14b123637e7d8c867939ed030020000000fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025");
+    at <- unhex(out, at, "04000b00000041636d65204f7267204341050020000000d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
+    at <- unhex(out, at, "06000f0000005665747261205465737420526f6f7407000800000000b95569000000000800080000000020186d00000000");
+    at <- unhex(out, at, "090004000000c30000000a00010000000001004000");
+    $ret unhex(out, at, "525b1062f26ee19eea35ca93aaccb490a8dc52b5fe4e08d09d276d35fbfbec69ddfbec2f396f4f48ef1890caa46dae81169d822f41ecc415846855c97d990e0a");
+}
+
+$fn: signature_after(&[uint8] out, uint64 at, &[uint8] seed, str domain, &[uint8] body) -> uint64 {
+    $var: Arr[uint8:1024] message;
+    $var: Arr[uint8:32] public;
+    $var: Arr[uint8:64] secret;
+    $var: Arr[uint8:64] sig;
+    $var: uint64 m <- vseal_put_domain(message[0:1024], 0, domain);
+    m <- vseal_put_bytes(message[0:1024], m, body);
+    $if (ed25519_keypair(seed, secret[0:64], public[0:32]) != 0 || ed25519_sign(secret[0:64], message[0:m], sig[0:64]) != 0) { $ret 0; }
+    vseal_put_le(out, at, 1, 2);
+    vseal_put_le(out, at + 2, 64, 2);
+    $ret vseal_put_bytes(out, at + 4, sig[0:64]);
+}
+
+# a certificate with any issuer and subject; an end certificate when authority is false; extra is the constraints value (may be empty)
+$fn: issued(&[uint8] out, &[uint8] issuer_seed, &[uint8] subject, str name, bool authority, uint64 path_len, &[uint8] extra) -> uint64 {
+    $var: Arr[uint8:768] body;
+    $var: Arr[uint8:32] issuer;
+    $var: Arr[uint8:16] serial;
+    $var: Arr[uint8:32] text;
+    $var: uint64 i <- 0;
+    $while (i < 16) { serial[i] <- 0x33; i += 1; }
+    $if (ed25519_public_key(issuer_seed, issuer[0:32]) != 0) { $ret 0; }
+    $var: uint64 at <- vseal_tlv_number(body[0:768], 0, 1, 1, 2);
+    at <- vseal_tlv(body[0:768], at, 2, serial[0:16]);
+    at <- vseal_tlv(body[0:768], at, 3, subject);
+    vseal_put_le(body[0:768], at, 4, 2);
+    vseal_put_le(body[0:768], at + 2, name.len(), 4);
+    at <- vseal_put_text(body[0:768], at + 6, name);
+    at <- vseal_tlv(body[0:768], at, 5, issuer[0:32]);
+    $var: uint64 n <- vseal_put_text(text[0:32], 0, "issuer");
+    at <- vseal_tlv(body[0:768], at, 6, text[0:n]);
+    at <- vseal_tlv_number(body[0:768], at, 7, 1767225600, 8);
+    at <- vseal_tlv_number(body[0:768], at, 8, 1830297600, 8);
+    $if (authority) {
+        at <- vseal_tlv_number(body[0:768], at, 9, 129, 4);
+        at <- vseal_tlv_number(body[0:768], at, 10, path_len, 1);
+    } $else {
+        at <- vseal_tlv_number(body[0:768], at, 9, 1, 4);
+    }
+    $if (extra.len() != 0) { at <- vseal_tlv(body[0:768], at, 11, extra); }
+    n <- vseal_put_text(out, 0, "VCERT\r\n\x1a");
+    vseal_put_le(out, 8, 1, 2);
+    vseal_put_le(out, 10, 0, 2);
+    vseal_put_le(out, 12, at, 4);
+    n <- vseal_put_bytes(out, 16, body[0:at]);
+    $ret signature_after(out, n, issuer_seed, "vetra-seal/v1/keycert", body[0:at]);
+}
+
+# one constraint entry holding a list of one text
+$fn: text_constraint(&[uint8] out, uint64 tag, str text) -> uint64 {
+    vseal_put_le(out, 0, tag, 1);
+    vseal_put_le(out, 1, 3 + text.len(), 2);
+    vseal_put_le(out, 3, 1, 2);
+    vseal_put_le(out, 5, text.len(), 1);
+    $ret vseal_put_text(out, 6, text);
+}
+
+$fn: pair_constraint(&[uint8] out, uint64 tag, str first, str second) -> uint64 {
+    vseal_put_le(out, 0, tag, 1);
+    vseal_put_le(out, 1, 4 + first.len() + second.len(), 2);
+    vseal_put_le(out, 3, 2, 2);
+    vseal_put_le(out, 5, first.len(), 1);
+    $var: uint64 at <- vseal_put_text(out, 6, first);
+    vseal_put_le(out, at, second.len(), 1);
+    $ret vseal_put_text(out, at + 1, second);
+}
+
+# a sign only container of one small section signed with seed and carrying the certificate (may be empty); returns its length
+$fn: sample(&[uint8] seed, &[uint8] certificate, &[uint8] file) -> uint64 {
+    $var: VsealPlan p;
+    $var: VsealWhy why;
+    $var: Arr[uint8:23] data;
+    $var: Arr[uint8:1] none;
+    $var: Arr[uint8:20608] work;
+    $var: uint64 length <- 0;
+    vseal_plan_clear(&mut p);
+    vseal_why_clear(&mut why);
+    $var: uint64 at <- vseal_put_text(data[0:23], 0, "section bytes of a test");
+    p.product_len <- vseal_put_text(p.product[0:256], 0, "org.example.demo");
+    p.version_len <- vseal_put_text(p.version[0:64], 0, "1.0.0");
+    p.toolchain_len <- vseal_put_text(p.toolchain[0:1024], 0, "vetrac/test");
+    at <- unhex(p.targets[0:8192], 0, "010000000101010103000000000000000000000016");
+    p.targets_len <- vseal_put_text(p.targets[0:8192], at, "x86_64-pc-windows-msvc");
+    p.counter <- 1;
+    p.signed_at <- 1800000000;
+    p.scopes <- 2;
+    p.section_count <- 1;
+    p.section_id[0] <- 1;
+    p.section_kind[0] <- 5;
+    p.section_target[0] <- 0;
+    p.section_len[0] <- 23;
+    at <- vseal_put_bytes(p.publisher_seed[0:32], 0, seed);
+    at <- unhex(p.container_id[0:16], 0, "000102030405060708090a0b0c0d0e0f");
+    $if (vseal_assemble(&p, data[0:23], none[0:0], none[0:0], certificate, file, work[0:20608], &mut length, &mut why) != VSEAL_OK) { $ret 0; }
+    $ret length;
+}
+
+# structure, signatures, then the certificate chain called directly; -1 when the container was not built
+$fn: chain_code(&[uint8] file, &VsealTrust t, &[uint8] evidence) -> int64 {
+    $var: VsealView v;
+    $var: VsealWhy why;
+    $var: Arr[uint8:20608] work;
+    vseal_why_clear(&mut why);
+    $if (file.len() == 0) { $ret -1; }
+    $var: int64 r <- vseal_parse(&mut v, file, &mut why);
+    $if (r != VSEAL_OK) { $ret r; }
+    r <- vseal_check_signatures(&v, file, work[0:20608], &mut why);
+    $if (r != VSEAL_OK) { $ret r; }
+    $ret vseal_check_chain(&mut v, file, t, evidence, work[0:20608], &mut why);
+}
+
+# the whole verification, as a command runs it
+$fn: full_code(&[uint8] file, &VsealTrust t, &[uint8] evidence) -> int64 {
+    $var: VsealView v;
+    $var: VsealWhy why;
+    $var: Arr[uint8:20608] work;
+    vseal_why_clear(&mut why);
+    $if (file.len() == 0) { $ret -1; }
+    $ret vseal_verify_chained(&mut v, file, t, evidence, work[0:20608], &mut why);
+}
+
+# the root pinned as organization key, soft revocation, every scope certifiable
+$fn: organization_trust(&mut VsealTrust t) {
+    $var: Arr[uint8:32] key;
+    vseal_trust_clear(t);
+    t.now <- 1800000100;
+    t.scopes <- 2;
+    t.may <- 255;
+    t.soft <- true;
+    root_key(key[0:32]);
+    $var: bool added <- vseal_trust_organization(t, key[0:32]);
+    $ret;
+}
+
+$fn: pinned_root(&mut VsealTrust t) {
+    $var: Arr[uint8:32] key;
+    vseal_trust_clear(t);
+    t.now <- 1800000100;
+    t.scopes <- 2;
+    root_key(key[0:32]);
+    $var: bool added <- vseal_trust_anchor(t, key[0:32]);
+    $ret;
+}
+
+# a revocation list of the root that revokes the certificate with serial (hex) issued by the root
+$fn: root_list(&[uint8] out, str serial) -> uint64 {
+    $var: Arr[uint8:160] body;
+    $var: Arr[uint8:32] seed;
+    $var: Arr[uint8:32] key;
+    $var: Arr[uint8:16] id;
+    $var: Arr[uint8:16] value;
+    root_seed(seed[0:32]);
+    root_key(key[0:32]);
+    $if (!vseal_key_id(key[0:32], id[0:16])) { $ret 0; }
+    $var: uint64 n <- unhex(value[0:16], 0, serial);
+    $var: uint64 at <- vseal_tlv_number(body[0:160], 0, 1, 1, 8);
+    at <- vseal_tlv_number(body[0:160], at, 2, 1800000000, 8);
+    at <- vseal_tlv_number(body[0:160], at, 3, 1829000000, 8);
+    at <- vseal_tlv(body[0:160], at, 4, key[0:32]);
+    vseal_put_le(body[0:160], at, 5, 2);
+    vseal_put_le(body[0:160], at + 2, 46, 4);
+    vseal_put_le(body[0:160], at + 6, 1, 4);
+    vseal_put_le(body[0:160], at + 10, 1, 1);
+    vseal_put_le(body[0:160], at + 11, 1800000000, 8);
+    vseal_put_le(body[0:160], at + 19, 1, 1);
+    n <- vseal_put_bytes(body[0:160], at + 20, id[0:16]);
+    $var: uint64 size <- vseal_put_bytes(body[0:160], n, value[0:16]);
+    n <- vseal_put_text(out, 0, "VRLIST\r\n");
+    vseal_put_le(out, 8, 1, 2);
+    vseal_put_le(out, 10, 0, 2);
+    vseal_put_le(out, 12, size, 4);
+    n <- vseal_put_bytes(out, 16, body[0:size]);
+    $ret signature_after(out, n, seed[0:32], "vetra-seal/v1/revoke", body[0:size]);
+}
+
+$fn: parses_and_verifies(&[uint8] d, uint64 n) -> bool {
+    $var: VsealCert c;
+    $var: Arr[uint8:512] work;
+    $if (!vseal_cert_parse(&mut c, d, 0, n)) { $ret false; }
+    $ret vseal_cert_signed(&c, d, work[0:512]);
+}
+
+$fn: certificate_vectors(&mut Tally n) {
+    $var: Arr[uint8:512] root;
+    $var: Arr[uint8:512] org;
+    $var: Arr[uint8:32] digest;
+    $var: uint64 r <- root_vector(root[0:512]);
+    $var: uint64 o <- organization_vector(org[0:512]);
+    expect(n, vseal_sha256(root[0:r], digest[0:32]) && shows(digest[0:32], 0, "c012e24596eda5682b38a7fe54435f2f944bde3dd46ce96972b4857dcb43c31d"));
+    expect(n, vseal_sha256(org[0:o], digest[0:32]) && shows(digest[0:32], 0, "2c7e57146198aacf84df363d817230a28a1b335c60b9e0fbac1d261823f8664e"));
+    expect(n, parses_and_verifies(root[0:512], r));
+    expect(n, parses_and_verifies(org[0:512], o));
+    org[o - 1] <- org[o - 1] ^ 1;
+    expect(n, !parses_and_verifies(org[0:512], o));
+    org[o - 1] <- org[o - 1] ^ 1;
+    org[o - 69] <- org[o - 69] ^ 1;
+    expect(n, !parses_and_verifies(org[0:512], o));
+    $ret;
+}
+
+# the organization certificate signs the container with its own key
+$fn: organization_chain(&mut Tally n, &[uint8] evidence) {
+    $var: Arr[uint8:512] org;
+    $var: Arr[uint8:4096] good;
+    $var: Arr[uint8:4096] other;
+    $var: Arr[uint8:32] seed;
+    $var: Arr[uint8:32] key;
+    $var: Arr[uint8:256] unrelated;
+    $var: Arr[uint8:256] revokes;
+    $var: VsealTrust t;
+    $var: uint64 o <- organization_vector(org[0:512]);
+    organization_seed(seed[0:32]);
+    $var: uint64 g <- sample(seed[0:32], org[0:o], good[0:4096]);
+    $var: uint64 u <- root_list(unrelated[0:256], "22222222222222222222222222222222");
+    $var: uint64 k <- root_list(revokes[0:256], "89dc07fb5d14b123637e7d8c867939ed");
+    organization_trust(&mut t);
+    expect(n, chain_code(good[0:g], &t, evidence) == VSEAL_OK);
+    organization_trust(&mut t); t.has_org <- false;
+    expect(n, chain_code(good[0:g], &t, evidence) == VSEAL_UNTRUSTED_SIGNER);
+    organization_trust(&mut t); t.soft <- false;
+    expect(n, chain_code(good[0:g], &t, evidence) == VSEAL_SIGNER_REVOKED);
+    organization_trust(&mut t); t.soft <- false;
+    $var: bool kept <- vseal_trust_list(&mut t, evidence, unrelated[0:u]);
+    expect(n, kept && chain_code(good[0:g], &t, evidence) == VSEAL_OK);
+    organization_trust(&mut t); t.soft <- false; t.now <- 1829000001;
+    kept <- vseal_trust_list(&mut t, evidence, unrelated[0:u]);
+    expect(n, kept && chain_code(good[0:g], &t, evidence) == VSEAL_SIGNER_REVOKED);
+    organization_trust(&mut t);
+    kept <- vseal_trust_list(&mut t, evidence, revokes[0:k]);
+    expect(n, kept && chain_code(good[0:g], &t, evidence) == VSEAL_SIGNER_REVOKED);
+    organization_trust(&mut t); t.has_org <- false;
+    officer_key(key[0:32]);
+    kept <- vseal_trust_organization(&mut t, key[0:32]);
+    expect(n, kept && chain_code(good[0:g], &t, evidence) == VSEAL_UNTRUSTED_SIGNER);
+    organization_trust(&mut t); t.may <- 0;
+    expect(n, chain_code(good[0:g], &t, evidence) == VSEAL_UNTRUSTED_SIGNER);
+    organization_trust(&mut t); t.may <- 2;
+    expect(n, chain_code(good[0:g], &t, evidence) == VSEAL_UNTRUSTED_SIGNER);
+    organization_trust(&mut t); t.now <- 1830298000;
+    expect(n, chain_code(good[0:g], &t, evidence) == VSEAL_EXPIRED);
+    organization_trust(&mut t); t.now <- 1767225000;
+    expect(n, chain_code(good[0:g], &t, evidence) == VSEAL_EXPIRED);
+    organization_trust(&mut t);
+    organization_key(key[0:32]);
+    kept <- vseal_trust_revoke(&mut t, key[0:32]);
+    expect(n, kept && chain_code(good[0:g], &t, evidence) == VSEAL_SIGNER_REVOKED);
+    organization_trust(&mut t);
+    root_key(key[0:32]);
+    kept <- vseal_trust_revoke(&mut t, key[0:32]);
+    expect(n, kept && chain_code(good[0:g], &t, evidence) == VSEAL_SIGNER_REVOKED);
+    organization_trust(&mut t);
+    root_seed(seed[0:32]);
+    $var: uint64 w <- sample(seed[0:32], org[0:o], other[0:4096]);
+    expect(n, chain_code(other[0:w], &t, evidence) == VSEAL_UNTRUSTED_SIGNER);
+    organization_seed(seed[0:32]);
+    org[o - 1] <- org[o - 1] ^ 1;
+    w <- sample(seed[0:32], org[0:o], other[0:4096]);
+    expect(n, chain_code(other[0:w], &t, evidence) == VSEAL_UNTRUSTED_SIGNER);
+    $ret;
+}
+
+# root, organization, signer
+$fn: signer_chain_code(&[uint8] extra, &[uint8] evidence, &[uint8] intermediate) -> int64 {
+    $var: Arr[uint8:1024] leaf;
+    $var: Arr[uint8:4096] file;
+    $var: Arr[uint8:32] seed;
+    $var: Arr[uint8:32] signer;
+    $var: Arr[uint8:32] key;
+    $var: VsealTrust t;
+    organization_seed(seed[0:32]);
+    officer_key(key[0:32]);
+    $var: uint64 c <- issued(leaf[0:1024], seed[0:32], key[0:32], "Acme Build Signer", false, 0, extra);
+    officer_seed(signer[0:32]);
+    $var: uint64 f <- sample(signer[0:32], leaf[0:c], file[0:4096]);
+    organization_trust(&mut t);
+    $if (intermediate.len() != 0) { $if (!vseal_trust_certificate(&mut t, evidence, intermediate)) { $ret -1; } }
+    $ret chain_code(file[0:f], &t, evidence);
+}
+
+# the same with a revoked key of the intermediate (mode 1) or a list that revokes it (mode 2)
+$fn: revoked_intermediate(uint64 mode, &[uint8] evidence, &[uint8] intermediate) -> int64 {
+    $var: Arr[uint8:1024] leaf;
+    $var: Arr[uint8:4096] file;
+    $var: Arr[uint8:32] seed;
+    $var: Arr[uint8:32] signer;
+    $var: Arr[uint8:32] key;
+    $var: Arr[uint8:256] list;
+    $var: Arr[uint8:1] none;
+    $var: VsealTrust t;
+    organization_seed(seed[0:32]);
+    officer_key(key[0:32]);
+    $var: uint64 c <- issued(leaf[0:1024], seed[0:32], key[0:32], "Acme Build Signer", false, 0, none[0:0]);
+    officer_seed(signer[0:32]);
+    $var: uint64 f <- sample(signer[0:32], leaf[0:c], file[0:4096]);
+    organization_trust(&mut t);
+    $var: bool good <- vseal_trust_certificate(&mut t, evidence, intermediate);
+    $if (mode == 1) {
+        organization_key(key[0:32]);
+        good <- good && vseal_trust_revoke(&mut t, key[0:32]);
+    } $else {
+        $var: uint64 k <- root_list(list[0:256], "89dc07fb5d14b123637e7d8c867939ed");
+        good <- good && vseal_trust_list(&mut t, evidence, list[0:k]);
+    }
+    $if (!good) { $ret -1; }
+    $ret chain_code(file[0:f], &t, evidence);
+}
+
+$fn: signer_chains(&mut Tally n, &[uint8] evidence) {
+    $var: Arr[uint8:512] org;
+    $var: Arr[uint8:128] extra;
+    $var: Arr[uint8:1] none;
+    $var: uint64 o <- organization_vector(org[0:512]);
+    expect(n, signer_chain_code(none[0:0], evidence, org[0:o]) == VSEAL_OK);
+    expect(n, signer_chain_code(none[0:0], evidence, none[0:0]) == VSEAL_UNTRUSTED_SIGNER);
+    org[o - 1] <- org[o - 1] ^ 1;
+    expect(n, signer_chain_code(none[0:0], evidence, org[0:o]) == VSEAL_UNTRUSTED_SIGNER);
+    org[o - 1] <- org[o - 1] ^ 1;
+    expect(n, revoked_intermediate(1, evidence, org[0:o]) == VSEAL_SIGNER_REVOKED);
+    expect(n, revoked_intermediate(2, evidence, org[0:o]) == VSEAL_SIGNER_REVOKED);
+    $var: uint64 e <- text_constraint(extra[0:128], 1, "org.example.");
+    expect(n, signer_chain_code(extra[0:e], evidence, org[0:o]) == VSEAL_OK);
+    e <- text_constraint(extra[0:128], 1, "com.other.");
+    expect(n, signer_chain_code(extra[0:e], evidence, org[0:o]) == VSEAL_UNTRUSTED_SIGNER);
+    e <- text_constraint(extra[0:128], 3, "demo");
+    expect(n, signer_chain_code(extra[0:e], evidence, org[0:o]) == VSEAL_UNTRUSTED_SIGNER);
+    $ret;
+}
+
+$fn: filled_seed(&[uint8] out, uint8 fill) {
+    $var: uint64 i <- 0;
+    $while (i < 32) { out[i] <- fill; i += 1; }
+    $ret;
+}
+
+# root pinned, one authority issued by it (organization key), a second one below, then the signer (officer key)
+$fn: two_authorities(&[uint8] first_extra, &[uint8] second_extra, &[uint8] evidence) -> int64 {
+    $var: Arr[uint8:32] top;
+    $var: Arr[uint8:32] org_seed;
+    $var: Arr[uint8:32] middle;
+    $var: Arr[uint8:32] signer;
+    $var: Arr[uint8:32] key;
+    $var: Arr[uint8:1024] first;
+    $var: Arr[uint8:1024] second;
+    $var: Arr[uint8:1024] leaf;
+    $var: Arr[uint8:4096] file;
+    $var: Arr[uint8:1] none;
+    $var: VsealTrust t;
+    root_seed(top[0:32]);
+    organization_seed(org_seed[0:32]);
+    filled_seed(middle[0:32], 7);
+    officer_seed(signer[0:32]);
+    organization_key(key[0:32]);
+    $var: uint64 a <- issued(first[0:1024], top[0:32], key[0:32], "Acme Org CA", true, 2, first_extra);
+    $if (ed25519_public_key(middle[0:32], key[0:32]) != 0) { $ret -1; }
+    $var: uint64 b <- issued(second[0:1024], org_seed[0:32], key[0:32], "Acme Build CA", true, 1, second_extra);
+    officer_key(key[0:32]);
+    $var: uint64 c <- issued(leaf[0:1024], middle[0:32], key[0:32], "Acme Build Signer", false, 0, none[0:0]);
+    $var: uint64 f <- sample(signer[0:32], leaf[0:c], file[0:4096]);
+    organization_trust(&mut t);
+    $if (!vseal_trust_certificate(&mut t, evidence, second[0:b]) || !vseal_trust_certificate(&mut t, evidence, first[0:a])) { $ret -1; }
+    $ret chain_code(file[0:f], &t, evidence);
+}
+
+# three authorities where the middle one states no names: the lowest one is still held to the names of the highest
+$fn: three_authorities(str lowest_name, &[uint8] evidence) -> int64 {
+    $var: Arr[uint8:32] top;
+    $var: Arr[uint8:32] org_seed;
+    $var: Arr[uint8:32] second_seed;
+    $var: Arr[uint8:32] third_seed;
+    $var: Arr[uint8:32] signer;
+    $var: Arr[uint8:32] key;
+    $var: Arr[uint8:1024] first;
+    $var: Arr[uint8:1024] second;
+    $var: Arr[uint8:1024] third;
+    $var: Arr[uint8:1024] leaf;
+    $var: Arr[uint8:4096] file;
+    $var: Arr[uint8:128] names;
+    $var: Arr[uint8:1] none;
+    $var: VsealTrust t;
+    root_seed(top[0:32]);
+    organization_seed(org_seed[0:32]);
+    filled_seed(second_seed[0:32], 7);
+    filled_seed(third_seed[0:32], 9);
+    officer_seed(signer[0:32]);
+    organization_key(key[0:32]);
+    $var: uint64 e <- text_constraint(names[0:128], 2, "Acme");
+    $var: uint64 a <- issued(first[0:1024], top[0:32], key[0:32], "Acme Org CA", true, 3, names[0:e]);
+    $if (ed25519_public_key(second_seed[0:32], key[0:32]) != 0) { $ret -1; }
+    $var: uint64 b <- issued(second[0:1024], org_seed[0:32], key[0:32], "Acme Build CA", true, 2, none[0:0]);
+    $if (ed25519_public_key(third_seed[0:32], key[0:32]) != 0) { $ret -1; }
+    $var: uint64 d <- issued(third[0:1024], second_seed[0:32], key[0:32], lowest_name, true, 1, none[0:0]);
+    officer_key(key[0:32]);
+    $var: uint64 c <- issued(leaf[0:1024], third_seed[0:32], key[0:32], "Acme Build Signer", false, 0, none[0:0]);
+    $var: uint64 f <- sample(signer[0:32], leaf[0:c], file[0:4096]);
+    organization_trust(&mut t);
+    $if (!vseal_trust_certificate(&mut t, evidence, first[0:a]) || !vseal_trust_certificate(&mut t, evidence, second[0:b]) || !vseal_trust_certificate(&mut t, evidence, third[0:d])) { $ret -1; }
+    $ret chain_code(file[0:f], &t, evidence);
+}
+
+$fn: narrowing_lists(&mut Tally n, &[uint8] evidence) {
+    $var: Arr[uint8:128] first;
+    $var: Arr[uint8:128] second;
+    $var: uint64 a <- text_constraint(first[0:128], 2, "Acme");
+    $var: uint64 b <- text_constraint(second[0:128], 2, "Acme Build");
+    expect(n, two_authorities(first[0:a], second[0:b], evidence) == VSEAL_OK);
+    b <- pair_constraint(second[0:128], 2, "Acme", "Other");
+    expect(n, two_authorities(first[0:a], second[0:b], evidence) == VSEAL_UNTRUSTED_SIGNER);
+    b <- text_constraint(second[0:128], 2, "");
+    expect(n, two_authorities(first[0:a], second[0:b], evidence) == VSEAL_UNTRUSTED_SIGNER);
+    a <- text_constraint(first[0:128], 1, "org.example.");
+    b <- text_constraint(second[0:128], 1, "org.example.d");
+    expect(n, two_authorities(first[0:a], second[0:b], evidence) == VSEAL_OK);
+    b <- pair_constraint(second[0:128], 1, "org.example.", "com.other.");
+    expect(n, two_authorities(first[0:a], second[0:b], evidence) == VSEAL_UNTRUSTED_SIGNER);
+    expect(n, three_authorities("Acme Release CA", evidence) == VSEAL_OK);
+    expect(n, three_authorities("Other Release CA", evidence) == VSEAL_UNTRUSTED_SIGNER);
+    $ret;
+}
+
+$fn: whole_verification(&mut Tally n, &[uint8] evidence) {
+    $var: Arr[uint8:512] org;
+    $var: Arr[uint8:4096] good;
+    $var: Arr[uint8:4096] plain;
+    $var: Arr[uint8:32] seed;
+    $var: Arr[uint8:32] key;
+    $var: Arr[uint8:256] unrelated;
+    $var: Arr[uint8:1] none;
+    $var: VsealTrust t;
+    $var: uint64 o <- organization_vector(org[0:512]);
+    organization_seed(seed[0:32]);
+    $var: uint64 g <- sample(seed[0:32], org[0:o], good[0:4096]);
+    $var: uint64 u <- root_list(unrelated[0:256], "22222222222222222222222222222222");
+    organization_trust(&mut t);
+    expect(n, full_code(good[0:g], &t, evidence) == VSEAL_OK);
+    pinned_root(&mut t);
+    expect(n, full_code(good[0:g], &t, evidence) == VSEAL_UNTRUSTED_SIGNER);
+    pinned_root(&mut t);
+    organization_key(key[0:32]);
+    $var: bool kept <- vseal_trust_anchor(&mut t, key[0:32]);
+    expect(n, kept && full_code(good[0:g], &t, evidence) == VSEAL_UNTRUSTED_SIGNER);
+    organization_trust(&mut t); t.soft <- false;
+    expect(n, full_code(good[0:g], &t, evidence) == VSEAL_SIGNER_REVOKED);
+    organization_trust(&mut t); t.soft <- false;
+    kept <- vseal_trust_list(&mut t, evidence, unrelated[0:u]);
+    expect(n, kept && full_code(good[0:g], &t, evidence) == VSEAL_OK);
+    organization_trust(&mut t); t.min_counter <- 2;
+    expect(n, full_code(good[0:g], &t, evidence) == VSEAL_ROLLBACK);
+    organization_trust(&mut t); t.scopes <- 1;
+    expect(n, full_code(good[0:g], &t, evidence) == VSEAL_SCOPE_DENIED);
+    organization_trust(&mut t);
+    good[64 + 44] <- good[64 + 44] ^ 1;
+    expect(n, full_code(good[0:g], &t, evidence) == VSEAL_SIGNATURE_INVALID);
+    root_seed(seed[0:32]);
+    $var: uint64 p <- sample(seed[0:32], none[0:0], plain[0:4096]);
+    pinned_root(&mut t);
+    expect(n, full_code(plain[0:p], &t, evidence) == VSEAL_OK);
+    organization_trust(&mut t);
+    expect(n, full_code(plain[0:p], &t, evidence) == VSEAL_UNTRUSTED_SIGNER);
+    pinned_root(&mut t); t.deferred <- 1;
+    expect(n, full_code(plain[0:p], &t, evidence) == VSEAL_SIGNER_REVOKED);
+    $ret;
+}
+
+$fn: main() -> int64 {
+    $var: Tally n;
+    $var: Arr[uint8:73728] evidence;
+    n.run <- 0;
+    n.first_failed <- 0;
+    certificate_vectors(&mut n);
+    organization_chain(&mut n, evidence[0:73728]);
+    signer_chains(&mut n, evidence[0:73728]);
+    narrowing_lists(&mut n, evidence[0:73728]);
+    whole_verification(&mut n, evidence[0:73728]);
+    $if (n.first_failed != 0) { $ret n.first_failed as int64; }
+    $if (n.run != 47) { $ret 250; }
+    $ret 0;
+}

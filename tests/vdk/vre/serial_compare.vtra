@@ -1,0 +1,44 @@
+$lang: 6;
+# serial_compare.vtra : the serially compared counters of _base/sync/supervisor_sync where the difference is negative or the counter wraps. The
+# exit status is the number of the failed case.
+$import: ../../../vetra/vdk/vre/vlib/_base/sync/vpi;
+
+$fn:"at_address"(uint64 address) -> &mut uint8 { $unsafe { $ret address as ptr as &mut uint8; } }
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: Arr[uint64:64] words;
+    $var: uint64 i <- 0;
+    $while (i < 64) { words[i] <- 0; i += 1; }
+    $var: &uint8 a <- at_address((((&words[0]) as ptr as uint64) + 63) & ~63);
+    $var: uint64 v <- 0;
+    $if (bounded_ring_new(a, 4) != SSYNC_OK) { $ret 1; }
+    # empty, then filled and drained over several turns
+    $if (bounded_ring_try_pop(a, &mut v) != ring_status::ring_empty as int64) { $ret 2; }
+    $var: uint64 turn <- 0;
+    $while (turn < 5) {
+        i <- 0;
+        $while (i < 4) { $if (bounded_ring_try_push(a, turn * 10 + i) != ring_status::ok as int64) { $ret 3; } i += 1; }
+        $if (bounded_ring_try_push(a, 99) != ring_status::ring_full as int64) { $ret 4; }
+        i <- 0;
+        $while (i < 4) { $if (bounded_ring_try_pop(a, &mut v) != ring_status::ok as int64 || v != turn * 10 + i) { $ret 5; } i += 1; }
+        $if (bounded_ring_try_pop(a, &mut v) != ring_status::ring_empty as int64) { $ret 6; }
+        turn += 1;
+    }
+    # a token that wrapped is still newer; an older one is not
+    $if (!fencing_newer(2, 1) || fencing_newer(1, 2) || fencing_newer(5, 5) || !fencing_newer(3, 0xFFFFFFFFFFFFFFF0) || fencing_newer(0xFFFFFFFFFFFFFFF0, 3)) { $ret 7; }
+    $if (heartbeat_init(a, 10, 3, 100) != SSYNC_OK) { $ret 8; }
+    # a clock that goes back counts no miss and does not move the last beat
+    $if (heartbeat_missed(a, 50) != 0 || heartbeat_beat(a, 50) != SSYNC_OK || heartbeat_last(a) != 100 || heartbeat_missed(a, 135) != 3) { $ret 9; }
+    $if (heartbeat_init(a, 10, 3, 0xFFFFFFFFFFFFFFF6) != SSYNC_OK || heartbeat_missed(a, 10) != 2 || heartbeat_beat(a, 10) != SSYNC_OK || heartbeat_last(a) != 10) { $ret 10; }
+    # a lease that expired is free for the next holder; a time to live that would read as past is refused; a clock that wrapped still orders
+    $var: uint64 token <- 0;
+    $var: uint64 owner <- 0;
+    $var: uint64 left <- 0;
+    $if (lease_init(a) != SSYNC_OK || lease_acquire(a, 5, 100, 1000, &mut token) != SSYNC_OK) { $ret 11; }
+    $if (lease_held_at(a, 5000) || lease_state(a, 5000, &mut owner, &mut token, &mut left) != SSYNC_OK || owner != 0 || left != 0) { $ret 12; }
+    $if (lease_renew(a, 5, token, 100, 5000) != SSYNC_E_LEASE_LOST || lease_acquire(a, 6, 100, 5000, &mut token) != SSYNC_OK || token != 2) { $ret 13; }
+    $if (lease_acquire(a, 6, 0xFFFFFFFFFFFFFFFF, 5000, &mut token) != SSYNC_E_BOUND || lease_renew(a, 6, 2, 0x8000000000000000, 5000) != SSYNC_E_BOUND) { $ret 14; }
+    $if (lease_acquire(a, 6, 100, 0xFFFFFFFFFFFFFFF0, &mut token) != SSYNC_OK) { $ret 15; }
+    $if (!lease_held_at(a, 10) || lease_state(a, 10, &mut owner, &mut token, &mut left) != SSYNC_OK || owner != 6 || left != 74 || lease_held_at(a, 90)) { $ret 16; }
+    $ret 0;
+}

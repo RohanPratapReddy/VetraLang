@@ -1,0 +1,111 @@
+$lang: 6;
+# higher_order.vtra : the retry, memo, once, breaker, timing and rate policies, the combinators and the flag arithmetic of
+# _base/generics/higher_order_functions. The exit status is 100 (policies), 150 (combinators) or 200 (flags) plus the failed check.
+$import: ../../../vetra/vdk/vre/vlib/_base/generics/higher_order_functions/decorator_errors;
+$import: ../../../vetra/vdk/vre/vlib/_base/generics/higher_order_functions/decorator_policy;
+$import: ../../../vetra/vdk/vre/vlib/_base/generics/higher_order_functions/decorator_wrappers;
+$import: ../../../vetra/vdk/vre/vlib/_base/generics/higher_order_functions/function_combinators;
+$import: ../../../vetra/vdk/vre/vlib/_base/generics/higher_order_functions/function_errors;
+$import: ../../../vetra/vdk/vre/vlib/_base/generics/higher_order_functions/function_flags;
+
+$static: int64 calls;
+$static: uint64 ticks;
+
+$fn: third_time(attempt: int64) -> int64 { calls += 1; $if (attempt < 3) { $ret 5; } $ret 0; }
+$fn: square(x: int64) -> int64 { calls += 1; $ret x * x; }
+$fn: seven() -> int64 { calls += 1; $ret 7; }
+$fn: fine() -> int64 { $ret 0; }
+$fn: clock() -> uint64 { ticks += 5; $ret ticks; }
+$fn: half() -> uint64 { $ret 500; }
+$fn: add(a: int64, b: int64) -> int64 { $ret a + b; }
+$fn: negate(a: int64) -> int64 { $ret 0 - a; }
+
+$fn: policies() -> int64 {
+    $if (dec_check_retry(0) != DEC_E_INVALID_PARAM || dec_check_retry(1) != DEC_OK) { $ret 1; }
+    $if (dec_retry_delay_ms(100, 0) != 0 || dec_retry_delay_ms(100, 1) != 100 || dec_retry_delay_ms(100, 4) != 800 || dec_retry_delay_ms(100, 64) != 30000) { $ret 2; }
+    # values at the ends of the range neither trap nor run for ever
+    $if (dec_retry_delay_ms(0xFFFFFFFFFFFFFFFF, 2) != 30000 || dec_retry_delay_ms(0, 0xFFFFFFFFFFFFFFFF) != 0) { $ret 3; }
+    $var: TokenBucket b;
+    $if (dec_bucket_init(&mut b, 0, 1, 0) != DEC_E_INVALID_PARAM || dec_bucket_init(&mut b, 0xFFFFFFFFFFFFFFFF, 0, 0) != DEC_E_INVALID_PARAM || dec_bucket_init(&mut b, 1, 0xFFFFFFFFFFFFFFFF, 0) != DEC_E_INVALID_PARAM) { $ret 4; }
+    $if (dec_bucket_init(&mut b, 2, 2, 1000) != DEC_OK) { $ret 5; }
+    $if (dec_bucket_acquire(&mut b, 1000) != DEC_OK || dec_bucket_acquire(&mut b, 1000) != DEC_OK || dec_bucket_acquire(&mut b, 1000) != DEC_E_RATE_LIMITED) { $ret 6; }
+    $if (dec_bucket_wait_ms(&mut b, 1000) != 500 || dec_bucket_acquire(&mut b, 1499) != DEC_E_RATE_LIMITED || dec_bucket_acquire(&mut b, 1500) != DEC_OK) { $ret 7; }
+    # a very long pause fills the bucket and no more
+    $if (dec_bucket_wait_ms(&mut b, 0xFFFFFFFFFFFFFFFF) != 0 || b.milli != b.burst_milli) { $ret 8; }
+    $if (dec_bucket_init(&mut b, 18446744073709551, 1, 0) != DEC_OK || dec_bucket_acquire(&mut b, 0) != DEC_OK || dec_bucket_acquire(&mut b, 1000000) != DEC_OK) { $ret 9; }
+    $var: uint64 delay <- 0;
+    $var: int64 last <- 0;
+    calls <- 0;
+    $if (dec_retry(third_time, 5, 10, &mut delay, &mut last) != DEC_OK || calls != 3 || delay != 30 || last != 0) { $ret 10; }
+    $if (dec_retry(third_time, 2, 10, &mut delay, &mut last) == DEC_OK || last != 5) { $ret 11; }
+    $var: MemoTable m;
+    dec_memo_init(&mut m);
+    calls <- 0;
+    $if (dec_memo_call(&mut m, 4, square) != 16 || dec_memo_call(&mut m, 4, square) != 16 || calls != 1 || m.hits != 1) { $ret 12; }
+    $var: int64 k <- 100;
+    $while (k < 140) { $if (dec_memo_call(&mut m, k, square) != k * k) { $ret 13; } k += 1; }
+    $var: OnceCell o;
+    o.done <- 0;
+    calls <- 0;
+    $if (dec_once_call(&mut o, seven) != 7 || dec_once_call(&mut o, seven) != 7 || calls != 1) { $ret 14; }
+    $var: Breaker br;
+    $if (dec_breaker_init(&mut br, 0) != DEC_E_INVALID_PARAM || dec_breaker_init(&mut br, 2) != DEC_OK) { $ret 15; }
+    calls <- 0;
+    $if (dec_breaker_call(&mut br, seven) != 7 || dec_breaker_call(&mut br, fine) != 0 || dec_breaker_call(&mut br, seven) != 7 || dec_breaker_call(&mut br, seven) != 7) { $ret 16; }
+    $if (dec_breaker_call(&mut br, seven) != DEC_E_RATE_LIMITED || calls != 3) { $ret 17; }
+    $var: uint64 elapsed <- 0;
+    $if (dec_timed_call(clock, square, 3, &mut elapsed) != 9 || elapsed != 5) { $ret 18; }
+    dec_bucket_init(&mut b, 1, 1, 0);
+    $var: int64 out <- 0;
+    $if (dec_rate_limited_call(&mut b, 0, square, 6, &mut out) != DEC_OK || out != 36 || dec_rate_limited_call(&mut b, 0, square, 7, &mut out) != DEC_E_RATE_LIMITED || out != 36) { $ret 19; }
+    $if (dec_retry_delay_jitter_ms(100, 2, half) != 100) { $ret 20; }
+    $ret 0;
+}
+
+$fn: combinators() -> int64 {
+    $var: Arr[int64:4] a;
+    a[0] <- 1; a[1] <- 2; a[2] <- 3; a[3] <- 4;
+    $var: int64 out <- 0;
+    $if (ft_reduce(&mut a[0:4], add, &mut out) != 0 || out != 10 || ft_reduce(&mut a[0:0], add, &mut out) == 0) { $ret 1; }
+    $if (ft_partial_call[int64, int64, int64](add, 2, 3) != 5 || ft_compose_call[int64, int64, int64](square, negate, 3) != -9) { $ret 2; }
+    $var: LruCache c;
+    ft_lru_init(&mut c);
+    calls <- 0;
+    $var: int64 k <- 0;
+    $while (k < 8) { ft_lru_call(&mut c, k, square); k += 1; }
+    ft_lru_call(&mut c, 0, square);
+    ft_lru_call(&mut c, 8, square);
+    # 1 was the oldest and is gone, 0 stayed
+    $if (calls != 9 || ft_lru_call(&mut c, 0, square) != 0 || calls != 9 || ft_lru_call(&mut c, 1, square) != 1 || calls != 10) { $ret 3; }
+    $var: Arr[uint64:2] idx;
+    idx[0] <- 0; idx[1] <- 1;
+    $var: int64 count <- 1;
+    $while (ft_next_combination(&mut idx[0:2], 4) == 1) { count += 1; }
+    $if (count != 6 || idx[0] != 2 || idx[1] != 3 || ft_next_combination(&mut idx[0:2], 1) != 0) { $ret 4; }
+    $ret 0;
+}
+
+$fn: flags() -> int64 {
+    $var: uint64 out <- 0;
+    $var: bool is_flag <- false;
+    $if (ft_flag_check(3, 5, FLAG_STRICT, &mut out, &mut is_flag) != FUNC_E_UNKNOWN_FLAG_BITS) { $ret 1; }
+    $if (ft_flag_check(3, 5, FLAG_CONFORM, &mut out, &mut is_flag) != 0 || out != 1 || !is_flag) { $ret 2; }
+    $if (ft_flag_check(3, 5, FLAG_EJECT, &mut out, &mut is_flag) != 0 || out != 5 || is_flag) { $ret 3; }
+    $if (ft_flag_check(3, 5, FLAG_KEEP, &mut out, &mut is_flag) != 0 || out != 5 || !is_flag) { $ret 4; }
+    $if (ft_flag_check(3, 1, 4, &mut out, &mut is_flag) != FUNC_E_INVALID_ARGUMENT) { $ret 5; }
+    $if (ft_flag_complement(7, 2) != 5 || !ft_flag_contains(7, 3) || ft_flag_contains(1, 3) || !ft_flag_is_canonical(8) || ft_flag_is_canonical(0) || ft_flag_is_canonical(6)) { $ret 6; }
+    $var: Arr[uint64:2] m;
+    $if (ft_flag_members(0x8000000000000005, &mut m[0:2]) != 3 || m[0] != 1 || m[1] != 4) { $ret 7; }
+    $if (ft_flag_auto_next(0) != 1 || ft_flag_auto_next(5) != 8 || ft_flag_auto_next(0x8000000000000000) != 0) { $ret 8; }
+    $ret 0;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: int64 bad <- policies();
+    $if (bad != 0) { $ret 100 + bad; }
+    bad <- combinators();
+    $if (bad != 0) { $ret 150 + bad; }
+    bad <- flags();
+    $if (bad != 0) { $ret 200 + bad; }
+    $ret 0;
+}

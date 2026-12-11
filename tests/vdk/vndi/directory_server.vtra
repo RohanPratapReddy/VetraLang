@@ -1,0 +1,378 @@
+$lang: 6;
+# a directory server of the test's own on a loopback port, run beside directory_lookup. It answers by the first level of
+# the searched name: some replies are proper, the others are the replies a hostile server would send. It ends by itself
+# when no connection and no request arrives for twenty seconds.
+$import: ./expect;
+$import: ./signatures;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+$fn: waiting(int64 d, uint64 milliseconds) -> bool {
+    $var: Arr[uint64:1] slot;
+    slot[0] <- (d as uint64) | (1 <&s 32);
+    $ret vndi_os_call(vndi_os_poll, (&slot) as ptr as int64, 1, milliseconds as int64, 0, 0) > 0;
+}
+
+$fn: framed(uint64 id, uint8 tag, &$list[uint8] op, &$list[uint8] controls) -> $list[uint8] {
+    $var: $list[uint8] message;
+    vndi_ber_put_number(&mut message, 2, id);
+    vndi_ber_put(&mut message, tag, op);
+    $if (controls.len() > 0) { vndi_ber_put(&mut message, 160, controls); }
+    $var: $list[uint8] out;
+    vndi_ber_put(&mut out, 48, &message);
+    $ret out;
+}
+
+$fn: attribute_item(&mut $list[uint8] list, str id, str value) -> void {
+    $var: $list[uint8] values;
+    vndi_ber_put_text(&mut values, 4, value);
+    $var: $list[uint8] one;
+    vndi_ber_put_text(&mut one, 4, id);
+    vndi_ber_put(&mut one, 49, &values);
+    vndi_ber_put(list, 48, &one);
+}
+
+$fn: entry(uint64 id, str dn, &$list[uint8] attributes) -> $list[uint8] {
+    $var: $list[uint8] op;
+    vndi_ber_put_text(&mut op, 4, dn);
+    vndi_ber_put(&mut op, 48, attributes);
+    $var: $list[uint8] none;
+    $ret framed(id, 100, &op, &none);
+}
+
+$fn: bytes_item(&mut $list[uint8] list, str id, &$list[uint8] value) -> void {
+    $var: $list[uint8] values;
+    vndi_ber_put(&mut values, 4, value);
+    $var: $list[uint8] one;
+    vndi_ber_put_text(&mut one, 4, id);
+    vndi_ber_put(&mut one, 49, &values);
+    vndi_ber_put(list, 48, &one);
+}
+
+$fn: labelled(str label) -> record_value {
+    $var: schema_descriptor s <- schema_descriptor::new(1000, "thing", 1).text("label", 64);
+    $var: record_writer w <- record_writer::begin(&s);
+    $match (w.text(label)) { Ok(_) => { } Err(_) => { say("writer refused\n"); } }
+    $match (w.finish()) { Err(_) => { say("finish refused\n"); $var: record_value none; $ret none; } Ok(r) => { $ret r; } }
+}
+
+# what the publisher of a directory record signs: the record under one name of the mount "far". The times are those
+# of the client's virtual clock, so the recorded signature stays good.
+$fn: statement_for(str name, &record_value r) -> $list[uint8] {
+    $var: record_statement s;
+    s.mount_identity <- "far";
+    s.full_name <- name;
+    s.kind <- value_kind::record_kind as uint64;
+    s.schema_number <- 1000;
+    s.schema_version <- 1;
+    s.value_digest <- vndi_digest(&r.encoded);
+    s.sequence <- 1900000000000000000;
+    s.issued_at <- 1900000000;
+    s.expires_at <- 1900001000;
+    s.signer_id <- "tester";
+    $ret vndi_statement_bytes(&s);
+}
+
+# an entry holding a record of the schema the client registers; when covered names an entry, the record carries the
+# recorded signature of the statement for that name and the value "served"
+$fn: record_entry(uint64 id, str dn, str value, str covered, bool extra) -> $list[uint8] {
+    $var: record_value r <- labelled(value);
+    $var: $list[uint8] list;
+    $if (extra) { attribute_item(&mut list, "title", "words nobody signed"); }
+    attribute_item(&mut list, "vetra-record-schema", "1000.1");
+    bytes_item(&mut list, "vetra-record", &r.encoded);
+    $if (covered != "") {
+        $var: record_value signed <- labelled("served");
+        $var: $list[uint8] statement <- statement_for(covered, &signed);
+        $var: str hex <- vndi_hex(&statement);
+        $var: str found <- signature_of(hex);
+        $if (found == "") { say("SIGN " + hex + "\n"); }
+        $else {
+            $var: $list[uint8] signature <- unhex(found);
+            bytes_item(&mut list, "vetra-record-statement", &statement);
+            bytes_item(&mut list, "vetra-record-signature", &signature);
+        }
+    }
+    $ret entry(id, dn, &list);
+}
+
+$fn: person(uint64 id, str dn, str common) -> $list[uint8] {
+    $var: $list[uint8] list;
+    attribute_item(&mut list, "objectClass", "person");
+    attribute_item(&mut list, "cn", common);
+    $ret entry(id, dn, &list);
+}
+
+$fn: done_message(uint64 id, uint64 result, str diagnostic, &$list[uint8] controls) -> $list[uint8] {
+    $var: $list[uint8] op;
+    vndi_ber_put_number(&mut op, 10, result);
+    vndi_ber_put_text(&mut op, 4, "");
+    vndi_ber_put_text(&mut op, 4, diagnostic);
+    $ret framed(id, 101, &op, controls);
+}
+
+$fn: paged_control(str oid, bool critical, str cookie) -> $list[uint8] {
+    $var: $list[uint8] fields;
+    vndi_ber_put_number(&mut fields, 2, 0);
+    vndi_ber_put_text(&mut fields, 4, cookie);
+    $var: $list[uint8] value;
+    vndi_ber_put(&mut value, 48, &fields);
+    $var: $list[uint8] control;
+    vndi_ber_put_text(&mut control, 4, oid);
+    $if (critical) { $var: $list[uint8] yes; yes.push(255); vndi_ber_put(&mut control, 1, &yes); }
+    vndi_ber_put(&mut control, 4, &value);
+    $var: $list[uint8] out;
+    vndi_ber_put(&mut out, 48, &control);
+    $ret out;
+}
+
+$fn: send(int64 d, &$list[uint8] m) -> void { vndi_write_descriptor(d, m); }
+
+$fn: finish(int64 d, uint64 id) -> void {
+    $var: $list[uint8] none;
+    $var: $list[uint8] m <- done_message(id, 0, "", &none);
+    send(d, &m);
+}
+
+$struct: asked { uint64 id; uint8 tag; str base; uint64 scope; uint8 filter_tag; str asserted; str cookie; }
+
+# the parts of a request the replies depend on; false when the bytes are not a request the test understands
+$fn: parse(&$list[uint8] m, &mut asked a) -> Result[bool, naming_fault] {
+    $var: uint64 p <- 0;
+    $var: ber_item outer <- vndi_ber_expect(m, &mut p, m.len(), 48)?;
+    $var: uint64 q <- outer.first;
+    $var: ber_item number <- vndi_ber_expect(m, &mut q, outer.past, 2)?;
+    a.id <- vndi_ber_number(m, &number)?;
+    $var: ber_item op <- vndi_ber_next(m, &mut q, outer.past)?;
+    a.tag <- op.tag;
+    $if (op.tag != 99) { $ret Ok(true); }
+    $var: uint64 r <- op.first;
+    $var: ber_item base <- vndi_ber_expect(m, &mut r, op.past, 4)?;
+    a.base <- vndi_ber_text(m, &base)?;
+    $var: ber_item scope <- vndi_ber_expect(m, &mut r, op.past, 10)?;
+    a.scope <- vndi_ber_number(m, &scope)?;
+    $var: uint64 skipped <- 0;
+    $while (skipped < 4) { vndi_ber_next(m, &mut r, op.past)?; skipped <- skipped + 1; }
+    $var: ber_item filter_item <- vndi_ber_next(m, &mut r, op.past)?;
+    a.filter_tag <- filter_item.tag;
+    $if (filter_item.tag == 163) {
+        $var: uint64 f <- filter_item.first;
+        vndi_ber_expect(m, &mut f, filter_item.past, 4)?;
+        $var: ber_item value <- vndi_ber_expect(m, &mut f, filter_item.past, 4)?;
+        a.asserted <- vndi_ber_text(m, &value)?;
+    }
+    $if (q < outer.past) {
+        $var: ber_item controls <- vndi_ber_expect(m, &mut q, outer.past, 160)?;
+        $var: uint64 c <- controls.first;
+        $while (c < controls.past) {
+            $var: ber_item one <- vndi_ber_expect(m, &mut c, controls.past, 48)?;
+            $var: uint64 i <- one.first;
+            $var: ber_item oid <- vndi_ber_expect(m, &mut i, one.past, 4)?;
+            $if (vndi_ber_text(m, &oid)? != vndi_ldap_paged_control) { $continue; }
+            $while (i < one.past) {
+                $var: ber_item next <- vndi_ber_next(m, &mut i, one.past)?;
+                $if (next.tag != 4) { $continue; }
+                $var: uint64 v <- next.first;
+                $var: ber_item fields <- vndi_ber_expect(m, &mut v, next.past, 48)?;
+                $var: uint64 w <- fields.first;
+                vndi_ber_expect(m, &mut w, fields.past, 2)?;
+                $var: ber_item cookie <- vndi_ber_expect(m, &mut w, fields.past, 4)?;
+                a.cookie <- vndi_ber_text(m, &cookie)?;
+            }
+        }
+    }
+    $ret Ok(true);
+}
+
+$fn: starts(str text, str head) -> bool {
+    $var: $list[uint8] t <- vndi_bytes_of(text);
+    $var: $list[uint8] h <- vndi_bytes_of(head);
+    $if (h.len() > t.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < h.len()) { $if (t[i] != h[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+# false when the connection is to be closed
+$fn: answer(int64 d, &asked a) -> bool {
+    $var: $list[uint8] none;
+    $if (a.tag == 119) {
+        $var: $list[uint8] op;
+        vndi_ber_put_number(&mut op, 10, 0);
+        vndi_ber_put_text(&mut op, 4, "");
+        vndi_ber_put_text(&mut op, 4, "");
+        vndi_ber_put_text(&mut op, 139, "dn:cn=tester,dc=test");
+        $var: $list[uint8] m <- framed(a.id, 120, &op, &none);
+        send(d, &m);
+        $ret true;
+    }
+    $if (a.tag != 99) { $ret false; }
+    $if (starts(a.base, "ou=") && a.scope == 0) {
+        $var: $list[uint8] list;
+        attribute_item(&mut list, "objectClass", "organizationalUnit");
+        $var: $list[uint8] m <- entry(a.id, a.base, &list);
+        send(d, &m);
+        finish(d, a.id);
+    } $else $if (starts(a.base, "cn=thing,")) {
+        $var: $list[uint8] m <- record_entry(a.id, a.base, "served", "", false);
+        send(d, &m);
+        finish(d, a.id);
+    } $else $if (starts(a.base, "cn=signed,")) {
+        $var: $list[uint8] m <- record_entry(a.id, a.base, "served", "cn=signed", a.asserted == "extra");
+        send(d, &m);
+        finish(d, a.id);
+    } $else $if (starts(a.base, "cn=moved,")) {
+        # the proper statement of another entry
+        $var: $list[uint8] m <- record_entry(a.id, a.base, "served", "cn=signed", false);
+        send(d, &m);
+        finish(d, a.id);
+    } $else $if (starts(a.base, "cn=swapped,")) {
+        # a proper statement for this name over another value
+        $var: $list[uint8] m <- record_entry(a.id, a.base, "other", "cn=swapped", false);
+        send(d, &m);
+        finish(d, a.id);
+    } $else $if (starts(a.base, "cn=alice,")) {
+        $var: $list[uint8] list;
+        attribute_item(&mut list, "objectClass", "person");
+        attribute_item(&mut list, "cn", "alice");
+        attribute_item(&mut list, "sn", "${jndi:ldap://203.0.113.9:1389/a}");
+        attribute_item(&mut list, "userPassword", "hidden");
+        $var: $list[uint8] m <- entry(a.id, a.base, &list);
+        send(d, &m);
+        finish(d, a.id);
+    } $else $if (starts(a.base, "cn=record,")) {
+        $var: $list[uint8] list;
+        attribute_item(&mut list, "vetra-record-schema", "4000000.1");
+        attribute_item(&mut list, "vetra-record", "anything");
+        $var: $list[uint8] m <- entry(a.id, a.base, &list);
+        send(d, &m);
+        finish(d, a.id);
+    } $else $if (starts(a.base, "cn=nobody,")) {
+        $var: $list[uint8] m <- done_message(a.id, 32, "${jndi:ldap://203.0.113.9:1389/b}", &none);
+        send(d, &m);
+    } $else $if (starts(a.base, "cn=wrongid,")) {
+        finish(d, a.id + 7);
+    } $else $if (starts(a.base, "cn=outside,")) {
+        $var: $list[uint8] m <- person(a.id, "cn=evil,dc=elsewhere", "evil");
+        send(d, &m);
+        finish(d, a.id);
+    } $else $if (starts(a.base, "cn=huge,")) {
+        $var: $list[uint8] m;
+        m.push(48); m.push(131); m.push(255); m.push(255); m.push(255);
+        send(d, &m);
+    } $else $if (starts(a.base, "cn=referred,")) {
+        $var: $list[uint8] op;
+        vndi_ber_put_text(&mut op, 4, "ldap://203.0.113.9:1389/dc=test");
+        $var: $list[uint8] m <- framed(a.id, 115, &op, &none);
+        send(d, &m);
+        finish(d, a.id);
+    } $else $if (starts(a.base, "cn=critical,")) {
+        $var: $list[uint8] controls <- paged_control("1.3.6.1.4.1.99999.1", true, "");
+        $var: $list[uint8] m <- done_message(a.id, 0, "", &controls);
+        send(d, &m);
+    } $else $if (starts(a.base, "cn=gone,")) {
+        $var: $list[uint8] op;
+        vndi_ber_put_number(&mut op, 10, 52);
+        vndi_ber_put_text(&mut op, 4, "");
+        vndi_ber_put_text(&mut op, 4, "closing");
+        vndi_ber_put_text(&mut op, 138, vndi_ldap_disconnection_notice);
+        $var: $list[uint8] m <- framed(0, 120, &op, &none);
+        send(d, &m);
+    } $else $if (starts(a.base, "cn=garbage,")) {
+        $var: $list[uint8] m <- vndi_bytes_of("<html>not a directory</html>");
+        send(d, &m);
+    } $else $if (starts(a.base, "cn=cut,")) {
+        $var: $list[uint8] m;
+        m.push(48); m.push(40); m.push(2); m.push(1);
+        send(d, &m);
+        $ret false;
+    } $else $if (starts(a.base, "cn=quiet,")) {
+        $ret true;
+    } $else $if (starts(a.base, "cn=flood,")) {
+        $var: $list[uint8] op;
+        vndi_ber_put_number(&mut op, 10, 0);
+        $var: $list[uint8] notice <- framed(0, 120, &op, &none);
+        $var: $list[uint8] m;
+        $var: uint64 i <- 0;
+        $while (i < 20000) { vndi_bytes_append(&mut m, &notice); i <- i + 1; }
+        send(d, &m);
+    } $else $if (starts(a.base, "ou=list,") && a.scope == 1) {
+        $if (a.cookie == "") {
+            $var: $list[uint8] one <- person(a.id, "cn=first," + a.base, "first");
+            $var: $list[uint8] two <- person(a.id, "cn=second," + a.base, "second");
+            send(d, &one);
+            send(d, &two);
+            $var: $list[uint8] controls <- paged_control(vndi_ldap_paged_control, false, "following");
+            $var: $list[uint8] m <- done_message(a.id, 0, "", &controls);
+            send(d, &m);
+        } $else {
+            $if (a.cookie == "following") { $var: $list[uint8] three <- person(a.id, "cn=third," + a.base, "third"); send(d, &three); }
+            $var: $list[uint8] controls <- paged_control(vndi_ldap_paged_control, false, "");
+            $var: $list[uint8] m <- done_message(a.id, 0, "", &controls);
+            send(d, &m);
+        }
+    } $else $if (starts(a.base, "ou=mixed,")) {
+        $var: $list[uint8] good <- person(a.id, "cn=inside," + a.base, "inside");
+        $var: $list[uint8] bad <- person(a.id, "cn=evil,dc=elsewhere", "evil");
+        send(d, &good);
+        send(d, &bad);
+        finish(d, a.id);
+    } $else $if (starts(a.base, "ou=inject,")) {
+        # one entry only when the asserted value arrived as the value of one equality assertion, byte for byte
+        $if (a.filter_tag == 163 && a.asserted == "*)(cn=*") {
+            $var: $list[uint8] m <- person(a.id, "cn=literal," + a.base, "literal");
+            send(d, &m);
+        }
+        finish(d, a.id);
+    } $else {
+        $var: $list[uint8] m <- done_message(a.id, 32, "", &none);
+        send(d, &m);
+    }
+    $ret true;
+}
+
+$fn: serve(int64 d) -> void {
+    $var: $list[uint8] buffered;
+    $while (waiting(d, 20000)) {
+        $var: Arr[uint8:4096] chunk;
+        $var: int64 got <- vndi_os_call(vndi_os_read, d, (&chunk) as ptr as int64, 4096, 0, 0);
+        $if (got <= 0) { $ret; }
+        $var: uint64 i <- 0;
+        $while (i < got as uint64) { buffered.push(chunk[i]); i <- i + 1; }
+        $while (true) {
+            $var: uint64 size <- 0;
+            $match (vndi_ldap_frame(&buffered, 65536)) { Ok(n) => { size <- n; } Err(_) => { say("bad request\n"); $ret; } }
+            $if (size == 0) { $break; }
+            $var: $list[uint8] m <- vndi_bytes_slice(&buffered, 0, size);
+            buffered <- vndi_bytes_slice(&buffered, size, buffered.len() - size);
+            $var: asked a;
+            $match (parse(&m, &mut a)) { Ok(_) => { } Err(_) => { say("bad request\n"); $ret; } }
+            say("asked " + a.base + "\n");
+            $if (!answer(d, &a)) { $ret; }
+        }
+    }
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 d <- vndi_os_call(vndi_os_socket, 2, 1, 0, 0, 0);
+    $if (d < 0) { say("no socket\n"); $ret 1; }
+    $var: Arr[uint32:1] one;
+    one[0] <- 1;
+    vndi_os_call(vndi_os_setsockopt, d, 1, 2, (&one) as ptr as int64, 4);
+    $var: Arr[uint8:16] name;
+    $var: uint64 i <- 0;
+    $while (i < 16) { name[i] <- 0; i <- i + 1; }
+    name[0] <- 2; name[2] <- 185; name[3] <- 10; name[4] <- 127; name[7] <- 1;
+    $if (vndi_os_call(vndi_os_bind, d, (&name) as ptr as int64, 16, 0, 0) != 0) { say("port taken\n"); $ret 1; }
+    $if (vndi_os_call(vndi_os_listen, d, 4, 0, 0, 0) != 0) { say("no listen\n"); $ret 1; }
+    say("listening\n");
+    $var: uint64 served <- 0;
+    $while (served < 64 && waiting(d, 20000)) {
+        $var: int64 c <- vndi_os_call(vndi_os_accept, d, 0, 0, 0, 0);
+        $if (c < 0) { $continue; }
+        serve(c);
+        vndi_close_descriptor(c);
+        served <- served + 1;
+    }
+    say("connections " + str_from_u64(served) + "\n");
+    $ret 0;
+}

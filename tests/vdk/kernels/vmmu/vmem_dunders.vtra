@@ -1,0 +1,82 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: bind(ptr m, ptr name, bool hw) -> int64 { $ret dun_bind(m, g_tok, name, mm_cstr_len(name), hw); }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit(ARCH_X86_4, 2, 4096);
+    $var: int64 tok <- g_tok;
+    # the width law and the registry
+    $if (dun_inner_len("__vmem_tiers__", 14) != 10 || dun_inner_len("__vmem_addr_partition_map__", 27) != 23) { $ret 1; }
+    $if (dun_width_class(12) != 0 || dun_width_class(13) != 1 || dun_width_class(28) != 1 || dun_width_class(29) != 2 || dun_width_class(60) != 2 || dun_width_class(61) != 0 - 1) { $ret 2; }
+    $if (bind(m, "__main__", false) != DE_LEGACY) { $ret 3; }
+    $if (bind(m, "__vmem_nothing__", false) != DE_UNREGISTERED) { $ret 4; }
+    $if (bind(m, "__vmem_tier5_nvme_direct_io_partition_table__", false) != DE_NORMAL_USAGE) { $ret 5; }
+    $if (dun_bind(m, 12345, "__vmem_tiers__", 14, false) != E_FORBIDDEN_GOT_ACCESS) { $ret 6; }
+    # no value is accepted before all seven names are bound
+    $if (dun_apply(m, tok, 0x0601, 63, 80, true, false) != DE_NORMAL_USAGE) { $ret 7; }
+    $if (bind(m, "__vmem_tiers__", false) != 0 || bind(m, "__vmem_addrs__", false) != 0 || bind(m, "__vmem_slabs__", false) != 0) { $ret 8; }
+    $if (bind(m, "__vmem_numa__", false) != 0 || bind(m, "__vmem_dfrag__", false) != 0 || bind(m, "__vmem_addr_partition_map__", false) != 0) { $ret 9; }
+    $if (bind(m, "__vmem_tiers__", false) != DE_DUPLICATE) { $ret 10; }
+    $if (dun_all_bound(m)) { $ret 11; }
+    $if (bind(m, "__vmem_tier5_nvme_direct_io_partition_table__", true) != 0 || !dun_all_bound(m)) { $ret 12; }
+    # tiers: mask of the six canonical bits, the default home must stay, watermark above 40
+    $if (dun_apply(m, tok, 0x0601, 0, 80, true, false) != E_POLICY_INVALID) { $ret 13; }
+    $if (dun_apply(m, tok, 0x0601, 64 | 4, 80, true, false) != E_POLICY_INVALID) { $ret 14; }
+    $if (dun_apply(m, tok, 0x0601, 1 | 2, 80, true, false) != E_POLICY_INVALID) { $ret 15; }
+    $if (dun_apply(m, tok, 0x0601, 63, 40, true, false) != E_POLICY_INVALID) { $ret 16; }
+    $if (dun_apply(m, tok, 0x0601, 63, 100, true, false) != E_POLICY_INVALID) { $ret 17; }
+    $if (dun_apply(m, tok, 0x0601, 63, 85, false, false) != E_POLICY_VIOLATION) { $ret 18; }
+    $if (dun_apply(m, tok, 0x0601, 63 - 8, 85, true, false) != 0) { $ret 19; }
+    $if (!tier_absent(m, TIER_CXL) || dget(m, D_WATERMARK) != 85) { $ret 20; }
+    $if (dun_apply(m, tok, 0x0601, 63, 85, true, false) != DE_DUPLICATE) { $ret 21; }
+    # addresses: alignment, overflow, mode
+    $if (dun_apply(m, tok, 0x0602, 0x10001, 0x100000, true, false) != E_INVALID_ALIGNMENT) { $ret 22; }
+    $if (dun_apply(m, tok, 0x0602, 0x10000000, (3 <&s 62) | 0x100000, true, false) != E_POLICY_INVALID) { $ret 23; }
+    $if (dun_apply(m, tok, 0x0602, 0x10000000, 0, true, false) != E_INVALID_ALIGNMENT) { $ret 24; }
+    $if (dun_apply(m, tok, 0x0602, 0x00FFFFFFFFFFF000, 0x100000, true, false) != E_SIZE_OVERFLOW) { $ret 25; }
+    $if (dun_apply(m, tok, 0x0602, 0x10000000, (1 <&s 62) | 0x40000000, true, false) != 0 || dget(m, D_ADDR_MODE) != 1 || hd(m, H_ADDR_MODE) != 1) { $ret 26; }
+    # slabs, numa (against the probed nodes), dfrag
+    $if (dun_apply(m, tok, 0x0603, 3000, 8, true, false) != E_INVALID_ALIGNMENT || dun_apply(m, tok, 0x0603, 4096, 0, true, false) != E_POLICY_INVALID) { $ret 27; }
+    $if (dun_apply(m, tok, 0x0603, 1 <&s 21, 8, true, false) != 0) { $ret 28; }
+    $if (dun_apply(m, tok, 0x0604, 2, 4096, true, false) != E_POLICY_INVALID) { $ret 29; }
+    $if (dun_set_probe(m, tok, 2, 4) != 0) { $ret 30; }
+    $if (dun_apply(m, tok, 0x0604, 4, 4096, true, false) != E_POLICY_INVALID) { $ret 31; }
+    $if (dun_apply(m, tok, 0x0604, 3, 5000, true, false) != E_INVALID_ALIGNMENT) { $ret 32; }
+    $if (dun_apply(m, tok, 0x0604, 3, 8192, true, false) != 0) { $ret 33; }
+    $if (dun_apply(m, tok, 0x0605, 5, 64, true, false) != E_POLICY_INVALID || dun_apply(m, tok, 0x0605, 30, 0, true, false) != E_POLICY_INVALID) { $ret 34; }
+    $if (dun_apply(m, tok, 0x0605, 30, 128, true, false) != 0 || hd(m, H_FRAG_HIGH_PCT) != 30) { $ret 35; }
+    # partitions: aligned, inside the window, no overlap; direct partitions need the hardware root, tier 5, a probed queue and no multiplication overflow
+    $if (dun_apply(m, tok, 0x0606, 0x10000000, 0x10000, true, false) != 0 || dget(m, D_NPART) != 1) { $ret 36; }
+    $if (dun_apply(m, tok, 0x0606, 0x10100800, 0x10000, true, false) != E_INVALID_ALIGNMENT) { $ret 37; }
+    $if (dun_apply(m, tok, 0x0606, 0x10001000, 0x10000, true, false) != E_POLICY_VIOLATION) { $ret 38; }
+    $if (dun_apply(m, tok, 0x0606, 0x100000, 0x10000, true, false) != E_POLICY_INVALID) { $ret 39; }
+    $if (dun_apply(m, tok, 0x0606, 0x50000000, 0x10000, true, false) != E_POLICY_INVALID) { $ret 40; }
+    $if (dun_apply(m, tok, 0x0607, 0x20000000, 16, true, false) != DE_NORMAL_USAGE) { $ret 41; }
+    $if (dun_apply(m, tok, 0x0607, 0x20000000, (9 <&s 48) | 16, true, true) != E_CAPABILITY_INVALID) { $ret 42; }
+    $if (dun_apply(m, tok, 0x0607, 0x20000000, 0x7FFFFFFFFFFF, true, true) != E_SIZE_OVERFLOW) { $ret 43; }
+    $if (dun_apply(m, tok, 0x0607, 0x20000000, 0, true, true) != E_POLICY_INVALID) { $ret 44; }
+    $if (dun_apply(m, tok, 0x0607, 0x20000000, (2 <&s 48) | 16, true, true) != 0 || dget(m, D_NPART) != 2 || dget(m, D_NVME_QID) != 2) { $ret 45; }
+    $if (load_i64(dun_part_row(m, 1) + 8) != 16 * 4096 || load_i64(dun_part_row(m, 1) + 24) != 1) { $ret 46; }
+    $if (dun_apply(m, tok, 0x0607, 0x20008000, 16, true, true) != E_POLICY_VIOLATION) { $ret 47; }
+    # the state machine of the dunders and the kernel dispatch word
+    $if (dget(m, D_FSM) != DFSM_NVME) { $ret 48; }
+    $if (dun_fsm_step(m, 5) != 0 || dun_fsm_step(m, 2) != 0 || dun_fsm_step(m, 5) != E_POLICY_VIOLATION || dun_fsm_step(m, 3) != 0) { $ret 49; }
+    $var: uint64 word <- (3 <&s 56) | (6 <&s 36) | 0x0603;
+    $if (dun_dispatch(m, tok, word, 4096, 8, true, false) != DE_DUPLICATE) { $ret 50; }
+    $if (dun_dispatch(m, tok, (2 <&s 56) | (6 <&s 36) | 0x0603, 1, 1, true, false) != DE_UNREGISTERED) { $ret 51; }
+    $if (dun_dispatch(m, tok, (3 <&s 56) | (5 <&s 36) | 0x0603, 1, 1, true, false) != DE_UNREGISTERED) { $ret 52; }
+    # once the package root closed, binding is over
+    dun_close_root(m, tok);
+    $var: ptr n <- mk_unit(ARCH_X86_4, 1, 1024);
+    dun_close_root(n, g_tok);
+    $if (dun_bind(n, g_tok, "__vmem_numa__", 13, false) != DE_NORMAL_USAGE) { $ret 53; }
+    # the logical window set by the dunder bounds the mappings
+    $var: ptr w <- mk_unit(ARCH_X86_4, 1, 2048);
+    $var: int64 t2 <- g_tok;
+    dun_bind(w, t2, "__vmem_tiers__", 14, false); dun_bind(w, t2, "__vmem_addrs__", 14, false); dun_bind(w, t2, "__vmem_slabs__", 14, false);
+    dun_bind(w, t2, "__vmem_numa__", 13, false); dun_bind(w, t2, "__vmem_dfrag__", 14, false); dun_bind(w, t2, "__vmem_addr_partition_map__", 27, false);
+    dun_bind(w, t2, "__vmem_tier5_nvme_direct_io_partition_table__", 45, true);
+    $if (dun_apply(w, t2, 0x0602, 0x20000000, 0x4000, true, false) != 0) { $ret 54; }
+    $if (vmmu_map_new(w, t2, 1, TIER_DRAM, 4096, 4096, PERM_R, 0) <= 0) { $ret 55; }
+    $if (vmmu_map_new(w, t2, 1, TIER_DRAM, 16384, 4096, PERM_R, 0) != 0 - E_SIZE_OVERFLOW) { $ret 56; }
+    $ret 0;
+}

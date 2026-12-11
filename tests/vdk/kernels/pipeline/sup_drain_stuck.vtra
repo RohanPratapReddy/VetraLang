@@ -1,0 +1,56 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/executor;
+$fn: begin(w: uint64, now: uint64) -> uint64 {
+    $var: uint64 r <- routine_new(KIND_ROUTINE, LANE_STANDARD, 1, 0);
+    routine_start(w, r, now);
+    $var: uint64 p <- sched_pick(w, now);
+    $if (p != r) { $ret NIL; }
+    sched_run_begin(w, p, now);
+    $ret r;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (exec_boot() != R_OK || worker_attach(0) != R_OK || worker_attach(1) != R_OK) { $ret 1; }
+    sup_drain_grace_default <- 5;
+    $var: uint64 stuck <- begin(0, 10);
+    $if (stuck == NIL) { $ret 2; }
+    $var: uint64 hs <- handle_new(0, stuck);
+    r_handle[stuck & 0xFFFFFFFF] <- hs;
+    handle_started(hs);
+    $var: uint64 q1 <- routine_new(KIND_ROUTINE, LANE_STANDARD, 2, 0);
+    $var: uint64 q2 <- routine_new(KIND_ROUTINE, LANE_STANDARD, 3, 0);
+    $var: int64 s1 <- routine_start(1, q1, 10);
+    $var: int64 s2 <- routine_start(1, q2, 10);
+    $if (s1 != R_OK) { $ret 3; }
+    $if (s2 != R_OK) { $ret 4; }
+    $var: int64 sg <- sup_on_signal(SIG_TERM, 10);
+    $var: uint64 st <- sup_state;
+    $if (sg != R_OK) { $ret 5; }
+    $if (st != SUP_DRAINING) { $ret 6; }
+    $var: uint64 late <- routine_new(KIND_ROUTINE, LANE_STANDARD, 4, 0);
+    $var: int64 sl <- routine_start(1, late, 11);
+    $var: uint64 le <- last_error;
+    $if (sl != R_DENIED) { $ret 7; }
+    $if (le != 9450) { $ret 8; }
+    $var: uint64 left1 <- sup_drain_poll(12);
+    $if (left1 != 4) { $ret 9; }
+    $var: uint64 p1 <- sched_pick(1, 13);
+    sched_run_begin(1, p1, 13);
+    routine_finish(1, 0);
+    $var: uint64 p2 <- sched_pick(1, 13);
+    sched_run_begin(1, p2, 13);
+    routine_finish(1, 0);
+    $var: uint64 left2 <- sup_drain_poll(14);
+    $if (left2 != 2) { $ret 10; }
+    $var: uint64 left3 <- sup_drain_poll(16);
+    $var: uint64 st3 <- sup_state;
+    $if (st3 != SUP_DRAINED) { $ret 11; }
+    $if (left3 != 0) { $ret 12; }
+    $var: uint64 hst <- handle_poll(hs);
+    $var: uint64 her <- handle_error(hs);
+    $if (hst != HS_FAILED) { $ret 13; }
+    $if (her != 9456) { $ret 14; }
+    $var: uint64 ws <- w_state[0];
+    $if (ws != WS_CRASHED) { $ret 15; }
+    $ret 0;
+}

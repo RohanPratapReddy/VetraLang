@@ -1,0 +1,93 @@
+$lang: 6;
+# flags: --float=scalar
+# Sorting, selection and search on several shapes of input, and the execution state machine.
+$import: ../../../../../vetra/vdk/engines/dsa/vpi;
+
+$var: Arr[int64:5000] data;
+$var: Arr[int64:5000] copy;
+
+# shapes: random, ascending, descending, all equal, few values, organ pipe
+$fn: shaped(a: &mut [int64], count: uint64, shape: uint64) -> void {
+    $var: uint64 seed <- 12345;
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        seed <- seed *% 6364136223846793005 +% 1442695040888963407;
+        $var: int64 v <- (seed >&s 40) as int64;
+        $if (shape == 1) { v <- i as int64; }
+        $if (shape == 2) { v <- (count - i) as int64; }
+        $if (shape == 3) { v <- 7; }
+        $if (shape == 4) { v <- ((seed >&s 40) % 3) as int64; }
+        $if (shape == 5) {
+            v <- i as int64;
+            $if (i > count // 2) { v <- (count - i) as int64; }
+        }
+        a[i] <- v;
+        i <- i + 1;
+    }
+}
+
+$fn: sum_of(a: &[int64], count: uint64) -> int64 {
+    $var: int64 s <- 0;
+    $var: uint64 i <- 0;
+    $while (i < count) { s <- s +% a[i] *% a[i]; i <- i + 1; }
+    $ret s;
+}
+
+$fn: sorting(a: &mut Arr[int64:5000], b: &mut Arr[int64:5000]) -> int32 {
+    $var: DsaEngineConfig c;
+    dsa_default_config(&mut c, 1);
+    $if (dsa_check_config(&c) != DsaError::Ok) { $ret 1; }
+    $var: Arr[uint64:6] counts <- [0, 1, 17, 33, 1000, 5000];
+    $var: uint64 shape <- 0;
+    $while (shape < 6) {
+        $var: uint64 n <- 0;
+        $while (n < 6) {
+            $var: uint64 count <- counts[n];
+            shaped(a, count, shape);
+            $var: int64 before <- sum_of(a, count);
+            $var: DsaSortTier tier <- DsaSortTier::Insertion;
+            $if (dsa_sort_i64(a, count, &c, &mut tier) != DsaError::Ok) { $ret 2; }
+            $if (!dsa_is_sorted_i64(a, count) || sum_of(a, count) != before) { $ret 3; }
+            $if (count > 0) {
+                shaped(b, count, shape);
+                $var: uint64 k <- (count * 3) // 7;
+                $var: int64 got <- 0;
+                $if (dsa_select_i64(b, count, k, &mut got) != DsaError::Ok || got != a[k]) { $ret 4; }
+                $var: uint64 at <- 0;
+                $if (dsa_find_i64(a, count, a[k], true, &c, &mut at) != DsaError::Ok || a[at] != a[k]) { $ret 5; }
+                $if (dsa_find_i64(a, count, -5, true, &c, &mut at) != DsaError::NotFound) { $ret 6; }
+            }
+            n <- n + 1;
+        }
+        shape <- shape + 1;
+    }
+    # the heap sort fallback on its own
+    shaped(a, 5000, 0);
+    dsa_heap_sort(a, 0, 5000);
+    $if (!dsa_is_sorted_i64(a, 5000)) { $ret 7; }
+    $var: DsaSortTier tier <- DsaSortTier::Insertion;
+    $var: int64 got <- 0;
+    $if (dsa_sort_i64(a, 5000, &c, &mut tier) != DsaError::Ok || tier != DsaSortTier::AlreadySorted) { $ret 8; }
+    $if (dsa_sort_i64(a, 5001, &c, &mut tier) != DsaError::OutOfBounds) { $ret 9; }
+    $if (dsa_select_i64(a, 0, 0, &mut got) != DsaError::EmptyContainer) { $ret 10; }
+    $if (dsa_select_i64(a, 3, 3, &mut got) != DsaError::OutOfBounds) { $ret 11; }
+    $ret 0;
+}
+
+$fn: machine() -> int32 {
+    $var: DsaEngineExecutionFSM m;
+    dsa_fsm_init(&mut m, 100);
+    $if (dsa_fsm_fire(&mut m, DsaEvent::SubmitCompute, 4) != DsaError::Ok || m.task_id != 4) { $ret 20; }
+    $if (dsa_fsm_fire(&mut m, DsaEvent::ParkAsync, 1000) != DsaError::Ok) { $ret 21; }
+    $if (dsa_fsm_check_timeout(&mut m, 1100) != DsaError::Ok || dsa_fsm_check_timeout(&mut m, 1101) != DsaError::AsyncTimeout) { $ret 22; }
+    $if (m.state != DsaExecState::Fault || dsa_fsm_fire(&mut m, DsaEvent::Reset, 0) != DsaError::Ok) { $ret 23; }
+    $if (dsa_fsm_fire(&mut m, DsaEvent::Complete, 0) != DsaError::InvalidEvent || m.state != DsaExecState::Fault) { $ret 24; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: int32 code <- 0;
+    $unsafe { code <- sorting(&mut data, &mut copy); }
+    $if (code != 0) { $ret code; }
+    $ret machine();
+}

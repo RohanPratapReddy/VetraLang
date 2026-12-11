@@ -1,0 +1,7 @@
+# ERR: "@repr(soa)" splits the array of N elements into N-row columns, and the columns of all the rows have to fill N * sizeof(P) exactly.
+# A struct whose fields leave padding inside the value (int32 then int64 is the smallest case) cannot tile: the column of "b" would start
+# at a byte the last row of "a" already uses, or the tail would be dead space the next row's column 0 cannot reach. The attribute is
+# refused with the fix: make the value pad-free (an explicit field of the missing width) or keep @repr(C) and read fields out of the record
+# (inheritance-and-composition.md 8.3)
+@repr(soa) $struct: Padded { int32 tag; int64 value; }
+$fn: main(int64 argc, ptr argv) -> int64 { $ret 0; }

@@ -1,0 +1,34 @@
+$lang: 6;
+# llvm_accepted.vtra : the textual modules (printed by clang at three levels of optimisation, and written by hand) verify, build and end with
+# the status of the native build. A module with a file "name.refusal" uses a form that is refused by name, and must be refused with it.
+# A sealed module gives its input back byte for byte; languages without a front end are refused.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+$import: harness::*;
+
+$fn: main() -> int64 {
+    $var: $list[str] names <- stems("llvm/accepted", ".ll");
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: str name <- names[i];
+        $var: str source <- name + ".ll";
+        copy_file(fixture("llvm/accepted/" + source), source);
+        $var: str refusal <- fixture("llvm/accepted/" + name + ".refusal");
+        $if (present(refusal)) {
+            refused(source, ["llvm", source], first_line_of(refusal));
+        } $else $if (lowered(source, ["llvm", source, "--words", "out.words"])) {
+            behaves(source, recorded(fixture("llvm/accepted/" + name + ".status")), "");
+        }
+        i <- i + 1;
+    }
+    recovers("recovery", ["llvm", "operations.ll"], "operations.ll");
+    $var: $list[str] languages <- ["javascript", "typescript", "python", "ruby"];
+    $var: str sample <- fixture("llvm/accepted/calls_and_globals.c");
+    i <- 0;
+    $while (i < languages.len()) {
+        refused(languages[i], [languages[i], sample], "ERR_TRL_LANGUAGE_NOT_LOWERED");
+        i <- i + 1;
+    }
+    $ret finish();
+}

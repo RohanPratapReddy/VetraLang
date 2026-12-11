@@ -1,0 +1,156 @@
+# no panic fuzz: random operations on the whole public surface, in range and out of range; the process must not trap and the invariants must hold throughout
+$var: uint64 FZ <- 88172645463325252;
+$var: int64 FZ_ONLY <- 0 - 1;
+$fn: fz() -> uint64 {
+    $var: uint64 x <- FZ;
+    x <- x ^ (x <&s 13);
+    x <- x ^ (x >&s 7);
+    x <- x ^ (x <&s 17);
+    FZ <- x;
+    $ret x;
+}
+$fn: fr(lo: int64, hi: int64) -> int64 { $ret lo + (fz() % ((hi - lo + 1) as uint64)) as int64; }
+$fn: fuzz_round(seed: uint64, steps: int64) -> int64 {
+    fresh(seed);
+    FZ <- seed * 2654435761 + 1;
+    boot_ecosystem();
+    $var: int64 cpu <- add_cpu_dev(8, 1000, 64000000000, true);
+    $var: int64 g0 <- add_gpu_dev(0, 4, 24000000000, true);
+    $var: int64 g1 <- add_gpu_dev(1, 4, 8000000000, false);
+    $var: int64 ex0 <- ctl.ext_new(1000000, 100, 0);
+    $var: int64 ex1 <- ctl.ext_new(50000000, 100, XF_SECRET);
+    ctl.map_extent(ex0, cpu, TIER_DRAM, 1000000);
+    ctl.replica_event(ex0, cpu, RE_MAP_DONE, 0, 0);
+    ctl.boot_begin();
+    $var: int64 t <- 1;
+    $var: int64 step <- 0;
+    $while (step < steps) {
+        $var: int64 op <- fr(0, 31);
+        $if (FZ_ONLY >= 0) { op <- FZ_ONLY; }
+        $var: int64 rv <- 0;
+        $match (op) {
+            0 => {
+                $var: WorkNode n <- new_node(fr(1, 6), fr(0, 65535), fr(0, 100000000), fr(0, 100000), fr(0, 1000000000), fr(0, 3000000000));
+                n.lane <- fr(0 - 1, 4);
+                n.hint_kind <- fr(0, 4); n.hint_strict <- fr(0, 1); n.hint_dev <- fr(0 - 2, 6);
+                n.req_caps <- fr(0, 255) * fr(0, 1);
+                n.task_group <- fr(0, 3) * 100;
+                n.compilable <- fr(0, 1);
+                n.code_ready_mask <- fr(0 - 1, 7);
+                n.saved_bytes <- fr(0, 1000000); n.recompute_mflops <- fr(0, 100000);
+                $if (fr(0, 3) == 0) { add_acc(&mut n, ctl.ext[ex0].id, fr(1, 2)); }
+                $if (fr(0, 5) == 0) { add_acc(&mut n, ctl.ext[ex1].id, fr(1, 2)); }
+                ctl.submit_node(&n);
+            }
+            1 => {
+                $var: Arr[Decision:64] ds;
+                $var: int64 nd <- ctl.decide_ready(A_LO, A_HI, &mut ds, fr(0, 64));
+                $var: int64 q <- 0;
+                $while (q < 3 && q < nd) {
+                    $var: Packet pk;
+                    ctl.route(A_LO, A_HI, &ds[q], &mut pk);
+                    $if (fr(0, 3) == 0) { ds[q].device <- fr(0 - 1, 5); ctl.verify_decision(&ds[q], ctl.epoch); }
+                    q <- q + 1;
+                }
+            }
+            2 => {
+                $var: Completion c;
+                c.work_id <- fr(0, 60); c.status <- fr(0, 3) * fr(0, 9930); c.t_start_ns <- fr(0, 1000); c.t_end_ns <- fr(0, 100000000); c.bytes_moved <- fr(0, 1000000); c.result_extent <- 0; c.occupancy_pm <- fr(0, 1000); c.queue_wait_ns <- fr(0, 1000);
+                ctl.report(A_LO, A_HI, &c);
+            }
+            3 => { ctl.device_event(A_LO, A_HI, fr(0 - 2, 5), fr(0, 20), fr(0 - 100, 2000)); }
+            4 => { ctl.external_pressure(A_LO, A_HI, fr(0 - 1, 7), fr(0 - 2, 5), fr(0 - 1000, 70000000000)); }
+            5 => { ctl.error_row(A_LO, A_HI, fr(0, 9999), fr(0, 65535), fr(0 - 3, 20)); ctl.drain_errors(); }
+            6 => { ctl.signal_send(fr(0 - 2, 70), fr(0 - 2, 70), fr(0 - 2, 70), t); }
+            7 => { ctl.syscall(fr(0 - 2, 70), fr(0 - 3, 20), fr(0 - 5, 5000), fr(0 - 5, 5000), fr(0 - 5, 70), t, &mut rv); }
+            8 => { ctl.bus_send(fr(0 - 2, 70), fr(0 - 2, 70), fr(0, 6), fr(0, 8), fr(0, 100), fr(0, 4), fr(0, 3) * (t + fr(0, 9)), fr(0, 3), t); ctl.bus_pump(t); }
+            9 => { ctl.lock_try(fr(0 - 1, 70), fr(0 - 1, 20), t); }
+            10 => { ctl.lock_release(fr(0 - 1, 70), fr(0 - 1, 20)); }
+            11 => { ctl.irq_raise(fr(0 - 2, 70)); ctl.irq_route_set(fr(0 - 2, 70), fr(0 - 2, 70)); ctl.irq_mask(fr(0 - 2, 70), fr(0, 1) == 1); }
+            12 => { ctl.fault(fr(0 - 2, 70), fr(0, 12), fr(0, 99), t); }
+            13 => { ctl.scale_tick(A_LO, A_HI); }
+            14 => { ctl.sigterm(fr(0 - 2, 70), t, fr(0, 20)); }
+            15 => { ctl.restart_party(fr(0 - 2, 70), t); }
+            16 => { ctl.heartbeat(fr(0 - 2, 70), t, fr(0, 100)); }
+            17 => {
+                $var: Packet p;
+                $var: int64 ln <- fr(0, PACKET_MAX);
+                $var: int64 b <- 0;
+                p.clear();
+                $while (b < ln) { p.b[b] <- (fz() & 255) as uint8; b <- b + 1; }
+                p.len <- ln;
+                $if (fr(0, 1) == 1) { p.put16(0, PACKET_MAGIC); p.put32(4, ln); p.seal_crc(); }
+                $var: Command cm;
+                ctl.validate_packet(&p);
+                ctl.unpack_command(&p, &mut cm);
+                ctl.check_packet(&p, fr(0, 5));
+                $var: Completion cc;
+                ctl.parse_completion(&p, &mut cc);
+            }
+            18 => { $var: FastWord f; fast_word_decode(fz(), &mut f); }
+            19 => { ctl.token_issue(fr(0, 300), fr(0, 7), fr(0, 65535), fr(0, 5), fr(0, 20), fr(0, 100)); ctl.token_check(fr(0 - 1, 40), fr(0 - 2, 70), fr(0 - 3, 70), fr(0, 20)); }
+            20 => { ctl.cancel(A_LO, A_HI, fr(0, 60), fr(0, 1) == 1); ctl.deadline_check(fr(0, 100) * 1000000); }
+            21 => { ctl.compile_done(fr(0, 6), fr(0 - 1, 5), fr(0, 1) == 1); }
+            22 => { $var: ResView rv2; ctl.residency_query(A_LO, A_HI, fr(0, 5), &mut rv2); }
+            23 => {
+                $if (fr(0, 9) == 0) { ctl.shutdown_begin(t, fr(0, 8)); }
+                $if (fr(0, 9) == 1) { ctl.set_epoch(ctl.epoch + 1); }
+                $if (fr(0, 12) == 2) { ctl.thaw(); }
+                $if (fr(0, 12) == 3) { ctl.set_determinism(fr(0, 3)); }
+            }
+            24 => { ctl.cfg_set(fr(0, 20), fr(0, 100)); ctl.signal_mask(fr(0 - 1, 70), fr(0, 65535)); }
+            25 => { ctl.reject_decision(fr(0, 60)); ctl.kv_plan(fr(0 - 1, 4), &SIM_NONE, 0, &SIM_NONE, 0, &SIM_NONE, 0); }
+            26 => {
+                $var: Command cm2;
+                cm2.op <- fr(0, 140); cm2.ext <- fr(0, 9); cm2.device <- fr(0, 5); cm2.dst_device <- fr(0, 5); cm2.bytes <- fr(0, 99999); cm2.kind <- fr(0, 9); cm2.tier <- fr(0, 6); cm2.flag <- fr(0, 2); cm2.weight <- fr(0, 255); cm2.fn_hash <- fr(0, 99);
+                $var: Packet p2;
+                ctl.pack_command(&cm2, &mut p2);
+                ctl.command(A_LO, A_HI, fr(0 - 1, 300), &mut p2);
+            }
+            27 => {
+                $var: int64 cc <- ctl.coll_begin(fr(0 - 1, 8), fr(0 - 1, 70000), fr(0 - 2, 20), fr(0 - 5, 100000000), fr(0 - 1, 3), fr(0 - 1, 2));
+                $if (cc >= 0) { ctl.coll_start(cc, fr(0 - 1, 5)); }
+            }
+            28 => {
+                $var: int64 ci <- fr(0 - 2, 9);
+                ctl.coll_report(ci, fr(0 - 1, 4), fr(0 - 3, 130), fr(0, 1));
+                ctl.coll_replan(fr(0 - 2, 9), fr(0 - 3, 20));
+                ctl.coll_release(fr(0 - 2, 9));
+                ctl.coll_verify(fr(0 - 2, 9), fr(0, 3));
+                ctl.coll_device_lost(fr(0 - 1, 20));
+            }
+            29 => {
+                ctl.lane_feed(fr(0 - 1, 5), fr(0 - 5, 100), fr(0 - 5, 20000), fr(0 - 5, 1200));
+                ctl.rate_feed(fr(0 - 1, 6), fr(0 - 5, 200), fr(0 - 5, 200), fr(0 - 5, 50), fr(0 - 5, 100), fr(0 - 5, 1200));
+                ctl.lane_eval();
+            }
+            30 => {
+                $var: uint64 fw <- ((fr(0, 255) as uint64) <&s 56) | (((fr(0, 65535) as uint64) & 65535) <&s 40) | ((fz() & 4294967295) as uint64);
+                $if (fr(0, 3) == 0) { fw <- ((1 as uint64) <&s 56) | ((fz() & 72057594037927935) as uint64); }
+                ctl.fast_ctrl(fw, fr(0 - 2, 70), t);
+                ctl.chain_set(fr(0 - 2, 20), fw);
+                ctl.fast_desc_set(fr(0 - 2, 20), fr(0 - 2, 100000));
+            }
+            _ => { t <- run_ticks(t, fr(1, 4)); }
+        }
+        t <- t + 1;
+        $if (step % 5 == 0) { ctl.supervise_tick(t); }
+        $if (step % 10 == 0 || op == 12) {
+            $var: int64 iv <- ctl.check_invariants();
+            $if (iv != 0) { $ret iv; }
+        }
+        step <- step + 1;
+    }
+    $ret ctl.check_invariants();
+}
+$var: Arr[int64:16] SIM_NONE;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (argc >= 2) { FZ_ONLY <- argc - 2; }
+    $var: int64 s <- 0;
+    $while (s < 4) {
+        $var: int64 r <- fuzz_round((1000 + s * 77) as uint64, 1500);
+        $if (r != 0) { $ret 100 + r % 150; }
+        s <- s + 1;
+    }
+    $ret 0;
+}

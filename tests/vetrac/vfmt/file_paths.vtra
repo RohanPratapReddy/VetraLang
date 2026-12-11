@@ -1,0 +1,23 @@
+$lang: 6;
+# file_paths.vtra : the formatter keeps the file path of an import, and the formatted program still compiles and runs.
+
+$import: ../../../vetra/vdk/tools/vfmt/vfmt::*;
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../../vdk/tools/support/command::*;
+
+$fn: tool(args: $list[str]) -> int64 {
+    $if (command_begin("") == 0) {
+        $sys_exit(main(args.len() as int64, command_block(&args)));
+    }
+    $ret command_end();
+}
+
+$test: "a file path survives writing" {
+    put("lib/seven.vtra", "$lang: 6;\n$fn: seven() -> int64 {\n    $ret 7;\n}\n");
+    put("user/m.vtra", "$lang: 6;\n$import: ../lib/seven::*;\n$fn: main(argc: int64, argv: ptr) -> int64 {\n  $ret seven();\n}\n");
+    assert(tool(["vfmt", "--write", "user/m.vtra"]) == 0);
+    assert(text_of("user/m.vtra").contains("$import: ../lib/seven::*;\n"));
+    h_unlink("user/m.x");
+    assert(program([installed_compiler(), "--prelude=" + environment_value("VETRA_ROOT") + "/vetra/vdk/tools/vetrac/compl/prelude.vtra", "user/m.vtra", "-o", "user/m.x"], 120) == 0);
+    assert(program(["user/m.x"], 60) == 7);
+}

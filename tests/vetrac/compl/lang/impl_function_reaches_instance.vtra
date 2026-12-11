@@ -1,0 +1,17 @@
+$struct: Cell { int64 v <- 4; }
+$impl: Cell {
+    $fn: "twice"() -> int64 { $ret $cslf.v * 2; }
+    $fn: "bump"(by: int64 <- 1) -> void { $cslf.v <- $cslf.v + by; }
+    $fn: "shown"() -> str { $ret f"<{$cslf.v}>"; }
+    $fn: "listed"($cslf) -> int64 { $ret $cslf.v; }
+    $fn: "of"(n: int64) -> Cell { $ret Cell { v: n }; }
+}
+$trait: Sized { $mtd: size() -> int64; }
+$impl: Sized for Cell { $fn: "size"() -> int64 { $ret $cslf.v + 100; } }
+$fn: main() -> int64 {
+    $var: Cell c <- Cell::of(5);
+    c.bump();
+    c.bump(2);
+    $if (c.shown() != "<8>") { $ret 1; }
+    $ret c.twice() + c.listed() + c.size() - 100;
+}

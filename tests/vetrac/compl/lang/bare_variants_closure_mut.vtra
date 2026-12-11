@@ -1,0 +1,12 @@
+$fn: f(x: int64) -> Option[int64] { $if (x > 0) { $ret Some(x); } $ret None; }
+$fn: g(x: int64) -> Result[int64, int64] { $if (x > 0) { $ret Ok(x); } $ret Err(0 - 1); }
+$fn: ap(f: Fn(int64) -> int64, x: int64) -> int64 { $ret f(x); }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Option[int64] o <- f(4);
+    $if (o.unwrap() != 4) { $ret 1; }
+    $if (!f(0).is_none()) { $ret 2; }
+    $var: int64 k <- 1;
+    $var: int64 r <- ap($lambda (a: int64) -> int64: { k += a; $ret k; }, 7);
+    $if (r != 8) { $ret 3; }
+    $ret 0;
+}

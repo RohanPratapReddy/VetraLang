@@ -1,0 +1,115 @@
+$lang: 6;
+# generated waveforms, the stateful loop blocks and the wavelets, against closed forms and published filter taps
+
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/vpi;
+
+$fn: near(a: float64, b: float64, tol: float64) -> bool { $ret r_abs(a - b) <= tol; }
+
+$test: "square, sawtooth, pulse train and sinc shapes" {
+    $var: $list[float64] at <- [0.0, 1.5707963267948966, 3.2, 4.8];
+    $var: $list[float64] q <- source_square(&at, 0.5);
+    $assert(q[0] == 1.0 && q[1] == 1.0 && q[2] == -1.0 && q[3] == -1.0);
+    $var: $list[float64] s <- source_sawtooth(&at, 1.0);
+    $assert(near(s[0], -1.0, 0.000000000001));
+    $assert(near(s[1], -0.5, 0.000000000001));
+    $var: $list[float64] bad <- source_square(&at, 1.5);
+    $assert(bad.len() == 0);
+    $var: $list[float64] p <- source_pulse_train(7, 3, 1);
+    $assert(p[0] == 1.0 && p[1] == 0.0 && p[3] == 1.0 && p[6] == 1.0);
+    $var: $list[float64] times <- [0.0, 0.5, 1.0];
+    $var: $list[float64] c <- source_sinc_pulse(&times);
+    $assert(c[0] == 1.0);
+    $assert(near(c[1], 0.6366197723675814, 0.000000000001));
+    $assert(near(c[2], 0.0, 0.000000000001));
+}
+
+$test: "pulses and sweeps" {
+    $var: $list[float64] times <- [0.0, 0.25, 0.5];
+    $var: $list[float64] g <- source_gaussian_pulse(&times, 1.0, 0.5, -6.0);
+    $assert(g[0] == 1.0);
+    $assert(g[2] < 0.0 && g[2] > -1.0);
+    # a constant polynomial frequency is a plain tone
+    $var: $list[float64] two <- [2.0];
+    $var: $list[float64] tone <- source_polynomial_sweep(&two, &times, 0.0);
+    $assert(near(tone[1], -1.0, 0.000000000001));
+    $assert(near(tone[2], 1.0, 0.000000000001));
+    $var: $list[float64] level <- source_hyperbolic_sweep(3.0, 3.0, 1.0, 12.0);
+    $assert(level.len() == 12);
+    $assert(near(level[2], -1.0, 0.000000000001));
+    $var: $list[float64] moving <- source_hyperbolic_sweep(2.0, 4.0, 1.0, 100.0);
+    $assert(moving.len() == 100 && moving[0] == 1.0);
+}
+
+$test: "the oscillator turns by its step and refuses frequencies at half the rate" {
+    $var: Oscillator o <- oscillator_make(1.0, 4.0).unwrap();
+    $var: Cplx a <- oscillator_next(&mut o);
+    $var: Cplx b <- oscillator_next(&mut o);
+    $assert(near(a.re, 1.0, 0.000000000001));
+    $assert(near(b.im, 1.0, 0.000000000001));
+    $var: uint64 i <- 0;
+    $while (i < 6) { b <- oscillator_next(&mut o); i <- i + 1; }
+    $assert(near(b.im, -1.0, 0.000000000001));
+    $assert(oscillator_make(2.0, 4.0).is_err());
+    $assert(oscillator_retune(&mut o, 1.5).is_err());
+    $var: Oscillator back <- oscillator_make(-1.0, 4.0).unwrap();
+    b <- oscillator_next(&mut back);
+    b <- oscillator_next(&mut back);
+    $assert(near(b.im, -1.0, 0.000000000001));
+}
+
+$test: "the phase loop locks onto a tone and the gain control reaches its level" {
+    $var: PhaseLoop track <- phase_loop_make(0.05, 0.7071).unwrap();
+    $var: uint64 i <- 0;
+    $var: float64 last <- 1.0;
+    $while (i < 2000) {
+        $var: PhaseStep s <- phase_loop_step(&mut track, cx_polar(1.0, 0.3 + 0.02 * (i as float64)));
+        last <- s.error;
+        i <- i + 1;
+    }
+    $assert(phase_loop_locked(&track));
+    $assert(r_abs(last) < 0.000001);
+    $assert(near(track.frequency, 0.02, 0.000001));
+    $assert(phase_loop_make(0.6, 0.7).is_err());
+    $var: GainControl gain <- gain_control_make(1.0, 20.0, 20.0).unwrap();
+    $var: Cplx out <- cx_zero();
+    i <- 0;
+    $while (i < 1000) { out <- gain_control_step(&mut gain, cx_real(0.01)); i <- i + 1; }
+    $assert(near(out.re, 1.0, 0.000001));
+}
+
+$test: "the orthogonal filters match the closed forms and a split joins back" {
+    $var: $list[float64] one <- wavelet_orthogonal_filter(1).unwrap();
+    $assert(one.len() == 2);
+    $assert(near(one[0], 0.7071067811865476, 0.000000000001));
+    $var: $list[float64] two <- wavelet_orthogonal_filter(2).unwrap();
+    $assert(two.len() == 4);
+    $assert(near(two[0], 0.48296291314453416, 0.000000000001));
+    $assert(near(two[1], 0.8365163037378079, 0.000000000001));
+    $assert(near(two[2], 0.22414386804201339, 0.000000000001));
+    $assert(near(two[3], -0.12940952255126037, 0.000000000001));
+    $var: $list[float64] ten <- wavelet_orthogonal_filter(10).unwrap();
+    $assert(ten.len() == 20);
+    $assert(near(ten[0], 0.026670057901, 0.00000001));
+    $assert(wavelet_orthogonal_filter(11).is_err());
+    $var: $list[float64] detail <- wavelet_detail_filter(&two);
+    $var: $list[float64] x <- [1.0, 4.0, -2.0, 0.5, 3.0, 3.0, -1.0, 2.0];
+    $var: WaveletBands bands <- wavelet_split(&x, &two, &detail).unwrap();
+    $var: $list[float64] y <- wavelet_join(&bands, &two, &detail).unwrap();
+    $var: uint64 i <- 0;
+    $while (i < 8) { $assert(near(y[i], x[i], 0.000000000001)); i <- i + 1; }
+}
+
+$test: "the transforms peak where the signal has the matching feature" {
+    $var: $list[float64] x <- [];
+    $var: uint64 i <- 0;
+    $while (i < 64) { $var: float64 v <- 0.0; $if (i == 20) { v <- 1.0; } x.push(v); i <- i + 1; }
+    $var: $list[float64] widths <- [1.0, 2.0];
+    $var: WaveletPlane p <- wavelet_transform_second_derivative(&x, &widths).unwrap();
+    $assert(p.rows == 2 && p.columns == 64);
+    $var: uint64 best <- 0;
+    i <- 0;
+    $while (i < 64) { $if (p.values[i].re > p.values[best].re) { best <- i; } i <- i + 1; }
+    $assert(best == 19 || best == 20);
+    $var: WaveletPlane t <- wavelet_transform_tone(&x, &widths, 5.0).unwrap();
+    $assert(cx_abs(t.values[64 + 20]) > cx_abs(t.values[64 + 40]));
+}

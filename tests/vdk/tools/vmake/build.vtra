@@ -1,0 +1,255 @@
+$lang: 6;
+# build.vtra : the build driver: staleness by content, no shell, a declared environment, outputs only on success, and refused build files.
+
+$import: ../../../../vetra/vdk/tools/vmake/vmake::*;
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+
+$fn: tool(args: $list[str]) -> int64 {
+    $if (command_begin("") == 0) {
+        $sys_exit(main(args.len() as int64, command_block(&args)));
+    }
+    $ret command_end();
+}
+$fn: vmake_in(folder: str, more: $list[str]) -> int64 {
+    $var: $list[str] args <- ["vmake", "-C", folder];
+    $var: uint64 i <- 0;
+    $while (i < more.len()) {
+        args.push(more[i]);
+        i <- i + 1;
+    }
+    $ret tool(args);
+}
+$fn: plain(folder: str) -> int64 {
+    $var: $list[str] none <- [];
+    $ret vmake_in(folder, none);
+}
+$fn: quoted_text(s: str) -> str {
+    $ret "\"" + s + "\"";
+}
+
+$fn: base_project() -> void {
+    h_remove_tree("base", 0);
+    put("base/build.vtramk", "__mk_default_target__ <- \"all\";\n__mk_artifact_dir__ <- \"./out\";\n$mk_phony: [\"all\"];\n$mk_target: \"all\" { $mk_depends: [\"out/joined\"]; }\n$mk_target: \"out/joined\" {\n    $mk_depends: [\"out/a.copy\", \"out/b.copy\"];\n    $mk_rule: { $exec: f\"sh join.sh {$mk_out[0]} {$mk_in}\"; }\n}\n$mk_pattern: \"out/%.copy\" <- \"src/%.txt\" {\n    $mk_depends: [\"src/%.txt\"];\n    $mk_rule: { $exec: f\"cp {$mk_in[0]} {$mk_out[0]}\"; }\n}\n$mk_clean: { $std::fs::remove_dir_all(\"out\"); }\n");
+    put("base/join.sh", "out=\"$1\"; shift; cat \"$@\" > \"$out\"\n");
+    put("base/src/a.txt", "A\n");
+    put("base/src/b.txt", "B\n");
+}
+
+$test: "a build runs once and again only for changed contents" {
+    base_project();
+    assert(vmake_in("base", ["-q"]) == 1);
+    assert(vmake_in("base", ["-n"]) == 0);
+    assert(printed("cp src/a.txt out/a.copy"));
+    assert(!present("base/out"));
+    assert(plain("base") == 0);
+    assert(printed("3 rules run"));
+    assert(text_of("base/out/joined") == "A\nB\n");
+    assert(plain("base") == 0);
+    assert(printed("0 rules run"));
+    assert($sys_call(132, h_cstr("base/src/a.txt"), 0) == 0);
+    assert(plain("base") == 0);
+    assert(printed("0 rules run"));
+    assert(vmake_in("base", ["-q"]) == 0);
+    put("base/src/a.txt", "AA\n");
+    assert(vmake_in("base", ["--explain-rebuild"]) == 0);
+    assert(printed("2 rules run") && printed("# out/a.copy: input-changed"));
+    assert(text_of("base/out/joined") == "AA\nB\n");
+    put("base/out/joined", "tampered\n");
+    assert(vmake_in("base", ["--explain-rebuild"]) == 0);
+    assert(printed("output-changed"));
+    assert(text_of("base/out/joined") == "AA\nB\n");
+    h_unlink("base/out/b.copy");
+    assert(vmake_in("base", ["--explain-rebuild"]) == 0);
+    assert(printed("out/b.copy: output-missing") && printed("1 rules run"));
+    assert(vmake_in("base", ["-B"]) == 0);
+    assert(printed("3 rules run"));
+    assert(vmake_in("base", ["--dump-dag=json"]) == 0);
+    assert(printed("[\"out/joined\",\"out/a.copy\"]"));
+    assert(vmake_in("base", ["--clean"]) == 0);
+    assert(!present("base/out"));
+}
+
+$test: "unbuilt options and unknown names are refused" {
+    base_project();
+    assert(vmake_in("base", ["--remote-cache=elsewhere"]) == 2);
+    assert(vmake_in("base", ["--sandbox=strict"]) == 2);
+    assert(vmake_in("base", ["-j", "0"]) == 2);
+    assert(vmake_in("base", ["NOPE=one"]) == 3);
+    assert(complained("ERR_MK_020"));
+    assert(vmake_in("base", ["nothing_makes_this"]) == 3);
+    assert(complained("ERR_CLI_BUILD_FILE_MISSING"));
+}
+
+$test: "a value with shell characters stays one argument of the rule" {
+    h_remove_tree("words", 0);
+    put("words/build.vtramk", "$mk_var: WORD = \"plain\";\n$mk_target: \"made\" { $mk_rule: { $exec: f\"sh args.sh {$mk_out[0]} {WORD}\"; } }\n");
+    put("words/args.sh", "out=\"$1\"; shift; printf \"%s|\" \"$@\" > \"$out\"\n");
+    assert(vmake_in("words", ["WORD=a b; touch pwned $(touch pwned_too)"]) == 0);
+    assert(text_of("words/made") == "a b; touch pwned $(touch pwned_too)|");
+    assert(!present("words/pwned") && !present("words/pwned_too"));
+}
+
+$test: "rules see the declared environment only" {
+    h_remove_tree("env", 0);
+    put("env/build.vtramk", "$mk_allow_env: [\"TMPDIR\"];\n$mk_env: { $SET: \"declared\"; };\n$mk_target: \"made\" { $mk_rule: { $exec: f\"sh env.sh {$mk_out[0]}\"; } }\n");
+    put("env/env.sh", "echo \"${TMPDIR:-none},$SET,${HOME:-none}\" > \"$1\"\n");
+    assert(plain("env") == 0);
+    $var: str passed <- environment_value("TMPDIR");
+    $if (passed.length == 0) {
+        passed <- "none";
+    }
+    assert(text_of("env/made") == passed + ",declared,none\n");
+}
+
+$fn: vmake_with(folder: str, added: $list[str]) -> int64 {
+    $var: $list[str] args <- ["vmake", "-C", folder];
+    $if (command_begin("") == 0) {
+        $sys_exit(main(args.len() as int64, command_block_with(&args, &added)));
+    }
+    $ret command_end();
+}
+
+$test: "an allowed value is part of the key and others do not pass" {
+    h_remove_tree("allowed", 0);
+    put("allowed/build.vtramk", "$mk_allow_env: [\"PASSED\"];\n$mk_target: \"made\" { $mk_rule: { $exec: f\"sh env.sh {$mk_out[0]}\"; } }\n");
+    put("allowed/env.sh", "echo \"$PASSED,$HIDDEN\" > \"$1\"\n");
+    assert(vmake_with("allowed", ["PASSED=yes", "HIDDEN=leak"]) == 0);
+    assert(text_of("allowed/made") == "yes,\n");
+    assert(vmake_with("allowed", ["PASSED=other", "HIDDEN=leak"]) == 0);
+    assert(printed("1 rules run"));
+    assert(text_of("allowed/made") == "other,\n");
+}
+
+# no name below the folder holds the mark of a temporary output
+$fn: no_temporary(folder: str) -> bool {
+    $var: $list[str] names <- [];
+    assert(h_list_dir(folder, 1000, &mut names));
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $if (names[i].contains(".tmp.")) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$test: "a finished build leaves no temporary" {
+    base_project();
+    assert(plain("base") == 0);
+    assert(no_temporary("base/out"));
+}
+
+$test: "a failed rule leaves no partial output, and keep going finishes the rest" {
+    h_remove_tree("failing", 0);
+    put("failing/build.vtramk", "$mk_target: \"made\" { $mk_rule: { $exec: f\"sh half.sh {$mk_out[0]}\"; } }\n");
+    put("failing/half.sh", "echo half > \"$1\"; exit 9\n");
+    assert(plain("failing") == 1);
+    assert(complained("ERR_CLI_RULE_FAILED"));
+    $var: $list[str] names <- [];
+    assert(h_list_dir("failing", 100, &mut names));
+    assert(names.len() == 2);
+    $var: str both <- "$mk_phony: [\"all\"];\n$mk_target: \"all\" { $mk_depends: [\"bad\", \"good\"]; }\n$mk_target: \"bad\" { $mk_rule: { $exec: \"false\"; } }\n$mk_target: \"good\" { $mk_rule: { $exec: f\"touch {$mk_out[0]}\"; } }\n";
+    h_remove_tree("keep", 0);
+    put("keep/build.vtramk", both);
+    assert(vmake_in("keep", ["-k"]) == 1);
+    assert(present("keep/good"));
+    h_remove_tree("stop", 0);
+    put("stop/build.vtramk", both);
+    assert(plain("stop") == 1);
+    assert(!present("stop/good"));
+    h_remove_tree("forgetful", 0);
+    put("forgetful/build.vtramk", "$mk_target: \"made\" { $mk_rule: { $exec: \"true\"; } }\n");
+    assert(plain("forgetful") == 1);
+    assert(complained("ERR_MK_018"));
+}
+
+$test: "globs are sorted and a new match rebuilds" {
+    h_remove_tree("globs", 0);
+    put("globs/build.vtramk", "$mk_target: \"list\" { $mk_depends: [\"in/**/*.x\"]; $mk_rule: { $exec: f\"sh list.sh {$mk_out[0]} {$mk_in}\"; } }\n");
+    put("globs/in/b.x", "b");
+    put("globs/in/deep/a.x", "a");
+    put("globs/in/c.y", "c");
+    put("globs/list.sh", "out=\"$1\"; shift; echo \"$@\" > \"$out\"\n");
+    assert(plain("globs") == 0);
+    assert(text_of("globs/list") == "in/b.x in/deep/a.x\n");
+    put("globs/in/new.x", "n");
+    assert(plain("globs") == 0);
+    assert(printed("1 rules run"));
+}
+
+$test: "an included file contributes targets" {
+    h_remove_tree("include", 0);
+    put("include/build.vtramk", "$mk_include: [\"part.vtramk\"];\n");
+    put("include/part.vtramk", "$mk_target: \"made\" { $mk_rule: { $exec: f\"touch {$mk_out[0]}\"; } }\n");
+    assert(vmake_in("include", ["made"]) == 0);
+    assert(present("include/made"));
+}
+
+# the build file text in a folder of its own: the status, with the mark in the standard error
+$fn: refused(folder: str, text: str, target: str, status: int64, mark: str) -> bool {
+    h_remove_tree(folder, 0);
+    put(folder + "/build.vtramk", text);
+    $var: $list[str] more <- [];
+    $if (target.length > 0) {
+        more.push(target);
+    }
+    $ret vmake_in(folder, more) == status && complained(mark);
+}
+
+$test: "refused build files" {
+    assert(refused("cycle", "$mk_target: \"a\" { $mk_depends: [\"b\"]; $mk_rule: { $exec: \"true\"; } }\n$mk_target: \"b\" { $mk_depends: [\"a\"]; $mk_rule: { $exec: \"true\"; } }\n", "a", 1, "ERR_CLI_DEPENDS_CYCLE"));
+    assert(refused("twice", "$mk_target: \"a\" { }\n$mk_target: \"a\" { }\n", "a", 3, "ERR_MK_017"));
+    assert(refused("late", "$mk_phony: [\"a\"];\n__mk_jobs__ <- 2;\n", "a", 3, "ERR_MK_001"));
+    assert(refused("inside", "$mk_target: \"a\" { __mk_jobs__ <- 2; }\n", "a", 3, "ERR_MK_002"));
+    assert(refused("unknown", "__mk_nope__ <- 2;\n", "", 3, "ERR_MK_004"));
+    assert(refused("strict", "__mk_strict__ <- true;\n", "", 3, "ERR_MK_008"));
+    assert(refused("absolute", "$mk_target: \"/made\" { }\n", "", 3, "ERR_MK_022"));
+    assert(refused("escape", "$mk_target: \"a\" { $mk_depends: [\"../secret\"]; }\n", "a", 3, "ERR_MK_022"));
+    assert(refused("clean_up", "$mk_clean: { $std::fs::remove_dir_all(\"..\"); }\n", "", 3, "ERR_MK_022"));
+    assert(refused("clean_all", "$mk_clean: { $std::fs::remove_dir_all(\".\"); }\n", "", 3, "$mk_clean"));
+    assert(refused("statement", "$mk_target: \"a\" { $mk_pre: { $std::fs::remove_dir_all(\"x\"); } }\n", "a", 3, "println"));
+    assert(refused("construct", "$mk_watch: true;\n", "", 3, "not built"));
+    assert(refused("verify_word", "$mk_verify: maybe;\n", "", 3, "true; or false"));
+    assert(refused("version", "$mk_toolchain: { $compiler: \"true\"; $vetrac_version: \"^1.0\"; }\n", "", 1, "ERR_MK_021"));
+    assert(refused("linker", "$mk_toolchain: { $compiler: \"true\"; $linker: \"ld\"; }\n", "", 1, "ERR_MK_021"));
+    assert(refused("nameless", "$mk_toolchain: { $target: \"x86_64\"; }\n", "", 1, "ERR_MK_021"));
+    assert(refused("compiler", "$mk_toolchain: { $compiler: \"no_compiler_has_this_name\"; }\n$mk_target: \"a\" { }\n", "a", 1, "ERR_MK_021"));
+    assert(refused("target", "$mk_toolchain: { $compiler: \"true\"; $target: \"z80\"; }\n$mk_target: \"a\" { }\n", "a", 1, "ERR_MK_021"));
+    assert(refused("code", "$fn: f() -> void { }\n", "", 3, "expected"));
+    assert(refused("phony", "$mk_phony: [\"a\"];\n$mk_target: \"a\" { $mk_outputs: [\"f\"]; }\n", "a", 3, "ERR_MK_026"));
+    assert(refused("self", "$mk_include: [\"build.vtramk\"];\n", "", 3, "ERR_MK_003"));
+    assert(refused("open", "$mk_target: \"a\" {\n", "a", 3, "vmake:"));
+}
+
+$test: "a verified build runs its rules only after the check passes" {
+    h_remove_tree("checked", 0);
+    put("checked/build.vtramk", "$mk_verify: true;\n$mk_target: \"made\" { $mk_rule: { $exec: f\"touch {$mk_out[0]}\"; } }\n");
+    # the stand-ins for vetra only report a status
+    assert(vmake_in("checked", ["--checker=/bin/false"]) == 1);
+    assert(complained("ERR_MK_008: vetra check failed"));
+    assert(!present("checked/made"));
+    assert(vmake_in("checked", ["--checker=nothing_by_this_name"]) == 1);
+    assert(complained("cannot be run"));
+    assert(plain("checked") == 1);
+    assert(!present("checked/made"));
+    assert(vmake_in("checked", ["-n", "--checker=/bin/false"]) == 0);
+    assert(printed("vetra check"));
+    assert(vmake_in("checked", ["-q"]) == 1);
+    assert(vmake_in("checked", ["--checker=/bin/true"]) == 0);
+    assert(present("checked/made"));
+    put("checked/build.vtramk", "$mk_verify: false;\n$mk_target: \"made\" { $mk_rule: { $exec: f\"touch {$mk_out[0]}\"; } }\n");
+    assert(vmake_in("checked", ["-B"]) == 0);
+}
+
+$test: "cleaning does not follow a link out of the build" {
+    h_remove_tree("linked", 0);
+    h_remove_tree("outside", 0);
+    put("outside/keep/file", "x");
+    put("linked/build.vtramk", "$mk_clean: { $std::fs::remove_dir_all(\"link/keep\"); }\n");
+    link_to("../outside", "linked/link");
+    assert(vmake_in("linked", ["--clean"]) == 1);
+    assert(complained("ERR_CLI_OUTPUT_PATH_INVALID"));
+    assert(present("outside/keep/file"));
+}

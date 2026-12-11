@@ -1,0 +1,43 @@
+$lang: 6;
+# package_resolution : the directory-package model of vre_modules (facade lookup order, legacy spellings, ambiguity, reserved name, interface record,
+# child addressability, init entry order and sequence).
+$import: ./expect;
+$import: ../../../vetra/vdk/vre/foundation/modules/vpi;
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Tally tally;
+    $var: VreVpiFacade f;
+    $var: VreVpiInterface ifc;
+    $var: Arr[uint8:16] ord;
+    $var: str mods <- "codec\nwire|pub\nframe|super\n";
+    expect_named(&mut tally, "file_module_only", vre_vpi_resolve("net.vtra\nnet/part.vtra\n", "net", &f) == 0 && f.kind == VRE_VPI_KIND_FILE && f.warnings == 0);
+    expect_named(&mut tally, "package_only", vre_vpi_resolve("net/vpi.vtra\nnet/codec.vtra\n", "net", &f) == 0 && f.kind == VRE_VPI_KIND_PACKAGE && f.warnings == 0);
+    expect_named(&mut tally, "both_forms_ambiguous", vre_vpi_resolve("net.vtra\nnet/vpi.vtra\n", "net", &f) == VRE_VPI_E_AMBIGUOUS);
+    expect_named(&mut tally, "pk_beside_mod_ambiguous", vre_vpi_resolve("net/vpi.vtra\nnet/mod.vtra\n", "net", &f) == VRE_VPI_E_AMBIGUOUS);
+    expect_named(&mut tally, "pk_beside_index_ambiguous", vre_vpi_resolve("net/index.vtra\nnet/vpi.vtra\n", "net", &f) == VRE_VPI_E_AMBIGUOUS);
+    expect_named(&mut tally, "legacy_mod_warns", vre_vpi_resolve("net/mod.vtra\n", "net", &f) == 0 && f.kind == VRE_VPI_KIND_LEGACY_MOD && f.warnings == 1);
+    expect_named(&mut tally, "legacy_mod_before_index", vre_vpi_resolve("net/index.vtra\nnet/mod.vtra\n", "net", &f) == 0 && f.kind == VRE_VPI_KIND_LEGACY_MOD);
+    expect_named(&mut tally, "legacy_index_warns", vre_vpi_resolve("net/index.vtra\n", "net", &f) == 0 && f.kind == VRE_VPI_KIND_LEGACY_INDEX && f.warnings == 1);
+    expect_named(&mut tally, "file_beside_legacy", vre_vpi_resolve("net.vtra\nnet/mod.vtra\n", "net", &f) == VRE_VPI_E_LEGACY_AMBIGUOUS);
+    expect_named(&mut tally, "plain_folder_not_a_package", vre_vpi_resolve("scratch/notes.vtra\n", "scratch", &f) == VRE_VPI_E_NOT_A_PACKAGE);
+    expect_named(&mut tally, "missing_is_module_not_found", vre_vpi_resolve("net.vtra\n", "other", &f) == VRE_E_MODULE_NOT_FOUND);
+    expect_named(&mut tally, "name_prefix_is_not_a_match", vre_vpi_resolve("network.vtra\nnetwork/vpi.vtra\n", "net", &f) == VRE_E_MODULE_NOT_FOUND);
+    expect_named(&mut tally, "reserved_pk", vre_vpi_resolve("vpi.vtra\n", "pk", &f) == VRE_VPI_E_RESERVED);
+    expect_named(&mut tally, "interface_parse", vre_vpi_iface_parse(mods, "decode,Frame", true, &ifc) == 0 && ifc.children == 3 && ifc.has_init == 1);
+    expect_named(&mut tally, "child_index_declaration_order", vre_vpi_child_index(&ifc, "codec") == 0 && vre_vpi_child_index(&ifc, "frame") == 2 && vre_vpi_child_index(&ifc, "none") == -1);
+    expect_named(&mut tally, "only_pub_child_addressable", vre_vpi_child_addressable(&ifc, "wire") && vre_vpi_child_addressable(&ifc, "codec") == false && vre_vpi_child_addressable(&ifc, "frame") == false);
+    expect_named(&mut tally, "export_surface_is_facade_list", vre_vpi_exports(&ifc, "decode") && vre_vpi_exports(&ifc, "Frame") && vre_vpi_exports(&ifc, "parse") == false);
+    expect_named(&mut tally, "interface_duplicate_child", vre_vpi_iface_parse("a\nb|pub\na\n", "", false, &ifc) == VRE_VPI_E_DUPLICATE);
+    expect_named(&mut tally, "interface_reserved_child", vre_vpi_iface_parse("a\npk\n", "", false, &ifc) == VRE_VPI_E_RESERVED);
+    vre_vpi_iface_parse(mods, "decode", true, &ifc);
+    expect_named(&mut tally, "order_without_edges_is_declaration", vre_vpi_init_order(&ifc, "", ord[0:16]) == 3 && ord[0] == 0 && ord[1] == 1 && ord[2] == 2);
+    expect_named(&mut tally, "order_dependency_first", vre_vpi_init_order(&ifc, "codec>wire\n", ord[0:16]) == 3 && ord[0] == 1 && ord[1] == 0 && ord[2] == 2);
+    expect_named(&mut tally, "order_ties_by_declaration", vre_vpi_init_order(&ifc, "codec>frame\nwire>frame\n", ord[0:16]) == 3 && ord[0] == 2 && ord[1] == 0 && ord[2] == 1);
+    expect_named(&mut tally, "order_external_edge_ignored", vre_vpi_init_order(&ifc, "codec>elsewhere\n", ord[0:16]) == 3 && ord[0] == 0);
+    expect_named(&mut tally, "order_cycle", vre_vpi_init_order(&ifc, "codec>wire\nwire>codec\n", ord[0:16]) == VRE_VPI_E_CYCLE);
+    expect_named(&mut tally, "order_self_import_cycle", vre_vpi_init_order(&ifc, "frame>frame\n", ord[0:16]) == VRE_VPI_E_CYCLE);
+    expect_named(&mut tally, "entry_sequence", vre_vpi_entry_count(&ifc, 2) == 7 && vre_vpi_entry_kind(&ifc, 2, 1) == 0 && vre_vpi_entry_kind(&ifc, 2, 2) == 1 && vre_vpi_entry_kind(&ifc, 2, 3) == 2 && vre_vpi_entry_kind(&ifc, 2, 5) == 2 && vre_vpi_entry_kind(&ifc, 2, 6) == 3);
+    vre_vpi_iface_parse(mods, "decode", false, &ifc);
+    expect_named(&mut tally, "entry_count_without_init", vre_vpi_entry_count(&ifc, 0) == 4);
+    $ret expect_end(&tally);
+}

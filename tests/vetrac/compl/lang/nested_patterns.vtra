@@ -1,0 +1,9 @@
+$enum: In { A(int64), B }
+$enum: Out { X(In), Y }
+$fn: f(o: Out) -> int64 { $match: o { Out::X(In::A(v)) => { $ret v; } Out::X(In::B) => { $ret 1; } Out::Y => { $ret 2; } } $ret 0; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (f(Out::X(In::A(9))) != 9) { $ret 1; }
+    $if (f(Out::X(In::B)) != 1) { $ret 2; }
+    $if (f(Out::Y) != 2) { $ret 3; }
+    $ret 0;
+}

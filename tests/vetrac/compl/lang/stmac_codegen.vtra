@@ -1,0 +1,32 @@
+$struct: $state_idle { $field: uint8 id; }
+$struct: $state_run { $field: uint8 id; }
+$struct: $state_done { $field: uint8 id; }
+$stmac: ($name <- "job_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_idle;
+    $transition: ($from <- &$state_idle, $to <- &$state_run, $guard <- (start == true)) { $current_state <- &$state_run; }
+    $transition: ($from <- &$state_run, $to <- &$state_done, $guard <- (progress >= 3 && !stop)) { $current_state <- &$state_done; }
+}
+$var: int64 log <- 0;
+$fn: note() -> void { log += 1; }
+$stmac: ticker {
+    $init: $state_idle;
+    $state_idle -> $state_run : note();
+    $state_run -> $state_done : note();
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: job_fsm j;
+    j.init();
+    $var: int64 r <- 0;
+    $if (!j.step()) { r <- r + 1; }
+    j.start <- true;
+    $if (j.step() && j.is_in(1)) { r <- r + 2; }
+    j.progress <- 5;
+    j.stop <- false;
+    $if (j.step() && j.state() == 2 && j.prev_state == 1) { r <- r + 4; }
+    $if (!j.step()) { r <- r + 8; }
+    $var: ticker t;
+    t.init();
+    t.step(); t.step();
+    $if (t.is_in(2)) { r <- r + 16; }
+    $ret r + log;
+}

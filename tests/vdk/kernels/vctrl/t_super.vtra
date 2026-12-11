@@ -1,0 +1,134 @@
+# the supervisor: ordered boot and shutdown, restart of every kernel with state reconstruction, restart limits, poison, watchdog and escalation, livelock, sigterm trees
+$fn: main(int64 argc, ptr argv) -> int64 {
+    boot_ctl(81);
+    boot_ecosystem();
+    $var: int64 ex <- 4;
+    $var: int64 dm <- 5;
+    # ---- the boot order: the memory unit, then the offset table, the pipeline, then executions and daemons; a party starts only when its dependencies run
+    sim.health[PARTY_VMMU] <- 1;
+    $if (ctl.boot_begin() != 0) { $ret 1; }
+    $var: int64 t <- run_ticks(1, 3);
+    $if (sim.resets[PARTY_VMMU] != 1 || sim.resets[PARTY_VETRAGOT] != 0 || sim.resets[ex] != 0) { $ret 2; }
+    $if (ctl.party_state(PARTY_VMMU) != PS_STARTING) { $ret 3; }
+    sim.health[PARTY_VMMU] <- 0;
+    t <- run_ticks(t, 12);
+    $if (!ctl.boot_complete()) { $ret 4; }
+    $if (!(sim.start_seq[PARTY_VMMU] < sim.start_seq[PARTY_VETRAGOT] && sim.start_seq[PARTY_VETRAGOT] < sim.start_seq[PARTY_PIPELINE] && sim.start_seq[PARTY_PIPELINE] < sim.start_seq[ex] && sim.start_seq[PARTY_PIPELINE] < sim.start_seq[dm])) { $ret 5; }
+    $for (i in 0..6) { $if (i != 3 && ctl.party_state(i) != PS_RUNNING) { $ret 6; } }
+    $if (ctl.check_invariants() != 0) { $ret 7; }
+    # ---- a crash of each kernel is contained, restarted after a backoff, its state is rebuilt, and the dependents keep running
+    $var: Completion cp;
+    $var: WorkNode wk <- new_node(1, WC_DATA_PARALLEL | WC_IDEMPOTENT, 100, 1, 10, 10);
+    $var: int64 cpu <- add_cpu_dev(8, 1000, 64000000000, false);
+    $var: int64 sw <- ctl.submit_node(&wk);
+    $var: Decision d;
+    decide_one(sw, &mut d);
+    $if (ctl.work[sw].state != WS_DECIDED) { $ret 8; }
+    $if (ctl.fault(PARTY_PIPELINE, FK_CRASH, ERR_UC_PARTY_STATE, t) != EL_RESTART) { $ret 9; }
+    $if (ctl.party_state(PARTY_PIPELINE) != PS_RESTARTING || ctl.party[PARTY_PIPELINE].incarnation != 2) { $ret 10; }
+    $var: int64 before <- sim.resets[PARTY_PIPELINE];
+    t <- run_ticks(t, 12);
+    $if (ctl.party_state(PARTY_PIPELINE) != PS_RUNNING || sim.resets[PARTY_PIPELINE] != before + 1) { $ret 11; }
+    $if (ctl.work[sw].state != WS_SUBMITTED || ctl.dev[cpu].queue_depth != 0) { $ret 12; }
+    # the offset table: a transfer in flight is restored, a damaged record is sealed again
+    $var: int64 e <- ctl.ext_new(1000, 1, 0);
+    ctl.map_extent(e, cpu, TIER_DRAM, 1000);
+    ctl.replica_event(e, cpu, RE_MAP_DONE, 0, 0);
+    $var: int64 cpu2 <- ctl.first_cpu();
+    ctl.ext[e].repl_state[0] <- RS_MIGRATING;
+    ctl.ext[e].repl_prev[0] <- RS_HOST_OWNED;
+    $if (ctl.fault(PARTY_VETRAGOT, FK_HANG, ERR_UC_TIMEOUT, t) != EL_RESTART) { $ret 13; }
+    $if (ctl.party_state(PARTY_PIPELINE) != PS_RUNNING) { $ret 14; }
+    t <- run_ticks(t, 12);
+    $if (ctl.party_state(PARTY_VETRAGOT) != PS_RUNNING || ctl.ext[e].repl_state[0] != RS_HOST_OWNED || !ctl.extent_intact(e)) { $ret 15; }
+    # the memory unit: the usage of the pools is recomputed from the replicas
+    ctl.bud[BUDGET_HOST_BASE + TIER_DRAM].used <- 123456789;
+    ctl.fault(PARTY_VMMU, FK_CRASH, ERR_UC_PARTY_STATE, t);
+    t <- run_ticks(t, 12);
+    $if (ctl.party_state(PARTY_VMMU) != PS_RUNNING || ctl.bud[BUDGET_HOST_BASE + TIER_DRAM].used != 1000) { $ret 16; }
+    $if (ctl.check_invariants() != 0) { $ret 17; }
+    # ---- the restart limit: an execution that keeps failing is poisoned, its tenant is cleaned; a kernel is never given up (the system degrades)
+    $var: WorkNode tw <- new_node(2, WC_DATA_PARALLEL, 100, 1, 10, 10);
+    tw.task_group <- 100;
+    $var: int64 stw <- ctl.submit_node(&tw);
+    $var: int64 tk <- ctl.token_issue(100, 1, 255, 1, 10, 0);
+    $var: int64 k <- 0;
+    $while (k < 5 && ctl.party_state(ex) != PS_POISONED) {
+        ctl.fault(ex, FK_CRASH, ERR_UC_PARTY_STATE, t);
+        t <- run_ticks(t, 6);
+        k <- k + 1;
+    }
+    $if (ctl.party_state(ex) != PS_POISONED || ctl.party[ex].poisoned != 1) { $ret 18; }
+    $if (ctl.work[stw].state != WS_CANCELLED || ctl.token_check(tk, 0, OP_LAUNCH, 2) != ERR_UC_CAPABILITY_DENIED) { $ret 19; }
+    $if (ctl.party_state(dm) != PS_RUNNING) { $ret 20; }
+    $if (ctl.degraded_all != 0) { $ret 21; }
+    $var: int64 kk <- 0;
+    $while (kk < 8) {
+        ctl.fault(PARTY_VMMU, FK_CRASH, ERR_UC_PARTY_STATE, t);
+        t <- run_ticks(t, 6);
+        kk <- kk + 1;
+    }
+    $if (ctl.party_state(PARTY_VMMU) == PS_POISONED || ctl.degraded_all != 1 || ctl.sync_mode != 1) { $ret 22; }
+    # ---- the watchdog: silent parties become suspect, the ladder runs, a heartbeat recovers a suspect party
+    fresh(82);
+    boot_ecosystem();
+    ctl.boot_begin();
+    t <- run_ticks(1, 15);
+    $if (!ctl.boot_complete()) { $ret 23; }
+    sim.mute[dm] <- 1;
+    t <- run_ticks(t, 9);
+    $if (ctl.party_state(dm) != PS_SUSPECT) { $ret 24; }
+    $if (sim.sig_seen[dm] == 0 || (sim.sig_seen[dm] & (1 <&s SIG_ALRM)) == 0) { $ret 25; }
+    sim.mute[dm] <- 0;
+    t <- run_ticks(t, 1);
+    $if (ctl.party_state(dm) != PS_RUNNING || ctl.party[dm].esc_level != 0) { $ret 26; }
+    # silence for long: the party is failed and restarted
+    sim.mute[dm] <- 1;
+    t <- run_ticks(t, 40);
+    $if (ctl.party[dm].incarnation < 2 || ctl.n.party_faults < 1) { $ret 27; }
+    # ---- a livelock: heartbeats keep coming, progress stands still
+    fresh(83);
+    boot_ecosystem();
+    ctl.boot_begin();
+    t <- run_ticks(1, 15);
+    sim.frozen[ex] <- 1;
+    t <- run_ticks(t, 50);
+    $if (ctl.n.livelocks < 1) { $ret 28; }
+    # ---- the ordered shutdown: executions and daemons first, then the pipeline, the offset table, the memory unit
+    fresh(84);
+    boot_ecosystem();
+    ctl.boot_begin();
+    t <- run_ticks(1, 15);
+    $if (!ctl.boot_complete()) { $ret 29; }
+    $if (ctl.shutdown_begin(t, 6) != 0) { $ret 30; }
+    t <- run_ticks(t, 30);
+    $if (!ctl.shutdown_complete()) { $ret 31; }
+    $if (!(sim.drain_seq[ex] < sim.drain_seq[PARTY_PIPELINE] && sim.drain_seq[dm] < sim.drain_seq[PARTY_PIPELINE] && sim.drain_seq[PARTY_PIPELINE] < sim.drain_seq[PARTY_VETRAGOT] && sim.drain_seq[PARTY_VETRAGOT] < sim.drain_seq[PARTY_VMMU])) { $ret 32; }
+    $for (i in 0..6) { $if (i != 3 && ctl.party_state(i) != PS_STOPPED) { $ret 33; } }
+    # ---- sigterm with a stuck party: the grace period passes and the party is stopped by force; the others stop gracefully
+    fresh(85);
+    boot_ecosystem();
+    ctl.boot_begin();
+    t <- run_ticks(1, 15);
+    sim.stuck[dm] <- 1;
+    ctl.shutdown_begin(t, 5);
+    t <- run_ticks(t, 40);
+    $if (!ctl.shutdown_complete() || ctl.n.forced_stops < 1 || ctl.party_state(dm) != PS_STOPPED) { $ret 34; }
+    $if (sim.drains[ex] != 1 || ctl.party[ex].term_state == 3) { $ret 35; }
+    # ---- sigterm through a process tree: the leaves are told first
+    fresh(86);
+    boot_ecosystem();
+    ctl.boot_begin();
+    t <- run_ticks(1, 15);
+    $var: int64 pa <- ctl.party_register(PK_EXEC, 1, PARTY_VCTRL, 0, 200, 4, 3);
+    $var: int64 pb <- ctl.party_register(PK_EXEC, 2, pa, 0, 200, 4, 3);
+    $var: int64 pc <- ctl.party_register(PK_EXEC, 3, pb, 0, 200, 4, 3);
+    $for (i in 6..9) { bind_sim(i); ctl.party_event(i, PE_START); ctl.party_event(i, PE_STARTED); }
+    $if (ctl.sigterm(pa, t, 6) != 3) { $ret 36; }
+    $if (!(sim.drain_seq[pc] < sim.drain_seq[pb] && sim.drain_seq[pb] < sim.drain_seq[pa])) { $ret 37; }
+    t <- run_ticks(t, 4);
+    $if (ctl.party_state(pa) != PS_STOPPED || ctl.party_state(pb) != PS_STOPPED || ctl.party_state(pc) != PS_STOPPED) { $ret 38; }
+    $if (ctl.party_state(ex) != PS_RUNNING) { $ret 39; }
+    $if (ctl.check_invariants() != 0) { $ret 40; }
+    $ret 0;
+}

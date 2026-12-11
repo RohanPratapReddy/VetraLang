@@ -1,0 +1,125 @@
+$lang: 6;
+# install, upgrade, rollback, removal, recovery and trimming below a scratch directory
+$import: ../../../vetra/vdk/vre/foundation/layout/status;
+$import: ../../../vetra/vdk/vre/foundation/files/confined;
+$import: ../../../vetra/vdk/vre/delivery/install/executor;
+$import: ../../../vetra/vdk/vre/settings/profiles/trim;
+$import: ../../../vetra/vdk/vre/settings/policy/documents;
+$import: ../../../vetra/vdk/vre/vlib/vndi/foundation;
+$import: ../../../vetra/vdk/vre/delivery/integrity/release_check;
+$import: ./expect;
+$import: ./tree_fixture;
+
+$fn: request(str source, str trust) -> VreInstallRequest {
+    $var: VreInstallRequest q;
+    q.source <- source; q.trust <- trust; q.allow_unsigned <- false; q.force <- false; q.set_default <- true;
+    q.now <- 1800000000;
+    $ret q;
+}
+
+$fn: read_text(int64 d, str rel) -> str {
+    $var: $list[uint8] b;
+    $if (!vre_at_load(d, rel, 1048576, &mut b)) { $ret "<absent>"; }
+    $ret vndi_list_str(&b);
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Tally t;
+    fx_setup();
+    $var: $list[uint8] raw;
+    expect(&mut t, vre_file_load("it/trust.yml", 65536, &mut raw), "trust file");
+    $var: str trust <- "";
+    expect(&mut t, vre_trust_document(&raw, &mut trust) == VRE_OK, "trust document");
+    $var: str scope <- "it/scope";
+    $var: int64 d <- vre_dir_open(scope);
+    expect(&mut t, d >= 0, "scope");
+    $var: VreInstallResult r;
+    $var: VreInstallRequest q <- request("it/one", trust);
+    q.set_default <- false;
+    expect(&mut t, vre_install(scope, &q, &mut r) == VRE_OK, "install first");
+    expect(&mut t, !r.unchanged && r.files == 138, "files copied");
+    expect(&mut t, vre_at_kind(d, "current") == VRE_KIND_ABSENT, "default never implicit");
+    q.set_default <- true;
+    expect(&mut t, vre_install(scope, &q, &mut r) == VRE_OK && r.unchanged, "same build is a no-op");
+    expect(&mut t, vre_scope_current(d) == "1.0.0", "default set on request");
+    expect(&mut t, vre_at_kind(d, "current") == VRE_KIND_OTHER && vre_at_kind(d, "current.pending") == VRE_KIND_ABSENT, "current is a link");
+    expect(&mut t, read_text(d, ".install.yml").contains("default: true"), "record");
+
+    q <- request("it/forged", trust);
+    expect(&mut t, vre_install(scope, &q, &mut r) == VRE_E_TRUST, "signature of an unknown key refused");
+    q <- request("it/unsigned", trust);
+    expect(&mut t, vre_install(scope, &q, &mut r) == VRE_E_TRUST, "unsigned refused");
+    q <- request("it/two", "");
+    expect(&mut t, vre_install(scope, &q, &mut r) == VRE_E_TRUST, "no trusted signer refused");
+    q <- request("it/two", trust);
+    q.now <- 1900000000;
+    expect(&mut t, vre_install(scope, &q, &mut r) == VRE_E_TRUST, "signer outside its window refused");
+    q <- request("it/tampered", trust);
+    expect(&mut t, vre_install(scope, &q, &mut r) == VRE_E_VERIFY_REJECT, "changed file refused");
+    q <- request("it/linked", trust);
+    expect(&mut t, vre_install(scope, &q, &mut r) == VRE_E_VERIFY_REJECT, "link in the source refused");
+    expect(&mut t, vre_at_kind(d, "1.1.0") == VRE_KIND_ABSENT && vre_at_kind(d, "1.1.0.partial") == VRE_KIND_ABSENT && vre_at_kind(d, ".vre-journal") == VRE_KIND_ABSENT, "nothing left by refusals");
+
+    $var: $list[uint8] mine <- vndi_bytes_of("limits: { arena: 64M }\n");
+    expect(&mut t, vre_at_store(d, "1.0.0/conf/limits.yml", &mine, 420), "operator edit");
+    # an interrupted installation is cleaned by the next operation
+    expect(&mut t, vre_at_mkdirs(d, "9.9.9.partial/bin"), "stale partial");
+    $var: $list[uint8] journal <- vndi_bytes_of("install 9.9.9");
+    expect(&mut t, vre_at_store(d, ".vre-journal", &journal, 420), "stale journal");
+    q <- request("it/two", trust);
+    q.set_default <- false;
+    expect(&mut t, vre_install(scope, &q, &mut r) == VRE_OK, "upgrade side by side");
+    expect(&mut t, r.kept_configuration == 1, "one operator file kept");
+    expect(&mut t, read_text(d, "1.1.0/conf/limits.yml") == "limits: { arena: 64M }\n", "operator configuration carried");
+    expect(&mut t, read_text(d, "1.1.0/conf/limits.yml.new") == "limits: { arena: 128M }\n", "new default beside it");
+    expect(&mut t, read_text(d, "1.0.0/bin/vre") == "program 1.0.0\n", "old home untouched");
+    expect(&mut t, vre_at_kind(d, "9.9.9.partial") == VRE_KIND_ABSENT && vre_at_kind(d, ".vre-journal") == VRE_KIND_ABSENT, "recovered");
+
+    expect(&mut t, vre_select_default(scope, "7.0.0") == VRE_E_NOT_INSTALLED, "default must be installed");
+    expect(&mut t, vre_select_default(scope, "1.1.0") == VRE_OK && vre_scope_current(d) == "1.1.0" && read_text(d, "previous") == "1.0.0", "switch");
+    expect(&mut t, vre_roll_back(scope, true) == VRE_E_CKPT_INTEGRITY, "rollback after a resume refused");
+    expect(&mut t, vre_roll_back(scope, false) == VRE_OK && vre_scope_current(d) == "1.0.0", "rollback");
+    # a pointer somebody else made to a place outside names no default, and the next switch replaces it
+    expect(&mut t, vre_at_unlink(d, "current", false), "link removed");
+    fx_link(d, "../two", "current");
+    expect(&mut t, vre_scope_current(d) == "", "a link that leaves the scope is not read");
+    $var: uint64 unknown_left <- 0;
+    expect(&mut t, vre_remove_runtime(scope, "1.1.0", false, false, &unknown_left) == VRE_E_INSTALL_CONFLICT, "nothing removed while the default is unknown");
+    expect(&mut t, vre_select_default(scope, "1.0.0") == VRE_OK && vre_scope_current(d) == "1.0.0", "replaced");
+    # a scope written with the earlier file: its default is still protected, and the next switch makes the link
+    expect(&mut t, vre_at_unlink(d, "current", false) && vre_scope_write(d, "current", "1.1.0\n") && vre_scope_current(d) == "1.1.0", "the earlier file is read");
+    expect(&mut t, vre_remove_runtime(scope, "1.1.0", false, false, &unknown_left) == VRE_E_INSTALL_CONFLICT, "default of an earlier scope not removed");
+    expect(&mut t, vre_select_default(scope, "1.1.0") == VRE_OK && vre_at_kind(d, "current") == VRE_KIND_OTHER && vre_scope_current(d) == "1.1.0", "same default becomes a link");
+    expect(&mut t, vre_at_unlink(d, "current", false) && vre_scope_write(d, "current", "not a version") && vre_scope_current(d) == "", "a file that names no version");
+    expect(&mut t, vre_remove_runtime(scope, "1.1.0", false, false, &unknown_left) == VRE_E_INSTALL_CONFLICT, "unreadable default refuses removal");
+    expect(&mut t, vre_select_default(scope, "1.0.0") == VRE_OK && vre_scope_current(d) == "1.0.0", "link again");
+
+    q <- request("it/other_build", trust);
+    expect(&mut t, vre_install(scope, &q, &mut r) == VRE_E_INSTALL_CONFLICT, "same version other content");
+    q.force <- true;
+    q.set_default <- false;
+    expect(&mut t, vre_install(scope, &q, &mut r) == VRE_OK && read_text(d, "1.0.0/bin/vre") == "program rebuilt\n", "forced replacement");
+    expect(&mut t, vre_at_kind(d, "1.0.0.replaced") == VRE_KIND_ABSENT, "replaced removed");
+
+    $var: uint64 left <- 0;
+    expect(&mut t, vre_remove_runtime(scope, "1.0.0", false, false, &left) == VRE_E_INSTALL_CONFLICT, "default not removed");
+    expect(&mut t, vre_remove_runtime(scope, "5.0.0", false, false, &left) == VRE_E_INSTALL_CONFLICT, "unknown not removed");
+    expect(&mut t, vre_remove_runtime(scope, "../it", false, false, &left) == VRE_E_INSTALL_CONFLICT, "no escape");
+    $var: $list[uint8] note <- vndi_bytes_of("mine\n");
+    expect(&mut t, vre_at_store(d, "1.1.0/lib/note", &note, 420), "operator file");
+    expect(&mut t, vre_remove_runtime(scope, "1.1.0", false, false, &left) == VRE_OK && left == 2, "operator files kept and counted");
+    expect(&mut t, read_text(d, "1.1.0/lib/note") == "mine\n" && vre_at_kind(d, "1.1.0/bin") == VRE_KIND_ABSENT, "shipped removed");
+    expect(&mut t, !read_text(d, ".install.yml").contains("1.1.0"), "record updated");
+
+    $var: VreTrimResult trimmed;
+    expect(&mut t, vre_trim("it/two", "it/trim", "$std::regex,$std:$file:json", &mut trimmed) == VRE_OK, "trim");
+    expect(&mut t, trimmed.modules == trimmed.libraries && trimmed.modules > 26 && trimmed.modules < 60, "trim closure");
+    $var: int64 small <- vre_dir_open("it/trim");
+    $var: VreCheck check;
+    expect(&mut t, vre_release_verify(small, "", false, 1800000000, &mut check) == VRE_OK, "trimmed tree verifies");
+    expect(&mut t, vre_release_verify(small, "", true, 1800000000, &mut check) == VRE_E_TRUST, "trimmed tree is unsigned");
+    expect(&mut t, vre_at_kind(small, "share/certs/ca-bundle.pem") == VRE_KIND_ABSENT, "no certificates without the transport module");
+    expect(&mut t, vre_trim("it/two", "it/trim", "regex", &mut trimmed) == VRE_E_INSTALL_CONFLICT, "target must be empty");
+    expect(&mut t, vre_trim("it/two", "it/trim_none", "$std::nothing", &mut trimmed) == VRE_E_MODULE_NOT_FOUND, "unknown module");
+    $ret expect_end(&t);
+}

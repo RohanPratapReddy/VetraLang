@@ -1,0 +1,56 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: hexbyte(ptr s, int64 i) -> int64 {
+    $var: int64 a <- load_u8(s + i * 2) as int64;
+    $var: int64 b <- load_u8(s + i * 2 + 1) as int64;
+    $if (a > 96) { a <- a - 87; } $else { a <- a - 48; }
+    $if (b > 96) { b <- b - 87; } $else { b <- b - 48; }
+    $ret a * 16 + b;
+}
+$fn: unhex(ptr dst, ptr s, int64 n) -> void { $var: int64 i <- 0; $while (i < n) { store_u8(dst + i, hexbyte(s, i) as uint8); i <- i + 1; } }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Arr[int64:4] key;
+    $var: ptr k <- (&key) as ptr;
+    unhex(k, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", 32);
+    $var: Arr[int64:2] nonce;
+    $var: ptr n <- (&nonce) as ptr;
+    unhex(n, "000000090000004a00000000", 12);
+    $var: Arr[int64:8] out;
+    $var: ptr o <- (&out) as ptr;
+    chacha_block(k, 1, n, o);
+    # RFC 8439 2.3.2: the block starts with 10 f1 e7 e4 d1 3b 59 15 50 0f dd 1f a3 20 71 c4
+    $if (load_u8(o) != 0x10 || load_u8(o + 1) != 0xf1 || load_u8(o + 2) != 0xe7 || load_u8(o + 3) != 0xe4) { $ret 1; }
+    $if (load_u8(o + 8) != 0x50 || load_u8(o + 15) != 0xc4 || load_u8(o + 63) != 0x4e) { $ret 2; }
+    # RFC 8439 2.5.2: the tag of "Cryptographic Forum Research Group"
+    $var: Arr[int64:4] pk;
+    $var: ptr pkey <- (&pk) as ptr;
+    unhex(pkey, "85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b", 32);
+    $var: ptr msg <- "Cryptographic Forum Research Group";
+    $var: Arr[int64:2] tag;
+    $var: ptr t <- (&tag) as ptr;
+    poly1305(pkey, msg, 34, t);
+    $var: Arr[int64:2] want;
+    $var: ptr w <- (&want) as ptr;
+    unhex(w, "a8061dc1305136c6c22b8baf0c0127a9", 16);
+    $if (!mm_eq(t, w, 16)) { $ret 3; }
+    # AEAD round trip, tamper detection (ciphertext, aad, nonce)
+    $var: Arr[int64:16] data;
+    $var: ptr d <- (&data) as ptr;
+    mm_copy(d, "the checkpoint of the unit is sealed", 36);
+    $var: ptr aad <- "header of the slot";
+    $var: Arr[int64:2] tg;
+    $var: ptr tgp <- (&tg) as ptr;
+    aead_seal(k, n, aad, 18, d, 36, tgp);
+    $if (mm_eq(d, "the checkpoint of the unit is sealed", 36)) { $ret 4; }
+    $var: Arr[int64:16] bad;
+    $var: ptr b <- (&bad) as ptr;
+    mm_copy(b, d, 36);
+    store_u8(b + 5, ((load_u8(b + 5) as int64) ^ 1) as uint8);
+    $if (aead_open(k, n, aad, 18, b, 36, tgp)) { $ret 5; }
+    $if (aead_open(k, n, "header of the sloT", 18, d, 36, tgp) != false) { $ret 6; }
+    store_u8(n, 1);
+    $if (aead_open(k, n, aad, 18, d, 36, tgp)) { $ret 7; }
+    store_u8(n, 0);
+    $if (!aead_open(k, n, aad, 18, d, 36, tgp)) { $ret 8; }
+    $if (!mm_eq(d, "the checkpoint of the unit is sealed", 36)) { $ret 9; }
+    $ret 0;
+}

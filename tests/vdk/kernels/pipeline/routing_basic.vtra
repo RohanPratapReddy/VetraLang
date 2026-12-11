@@ -1,0 +1,113 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/executor;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/routing;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (routing_boot() != R_OK) { $ret 1; }
+    # packets: seal, validate, corrupt
+    $var: uint64 p <- pk_alloc();
+    $if (p == NIL) { $ret 2; }
+    pk_header(p, OP_FENCE, 0, 8, 77, 0, Q_SUBMIT, 1, 2, 0, 5, 0, 100);
+    pk_seal(p);
+    $var: int64 v0 <- pk_validate(p);
+    $if (v0 != 0) { $ret 3; }
+    pk_put8(p, 20, 0xAA);
+    $var: int64 v1 <- pk_validate(p);
+    $if (v1 == 0) { $ret 4; }
+    pk_free(p);
+    $var: uint64 live0 <- pk_live;
+    $if (live0 != 0) { $ret 5; }
+    # an unknown command and a payload too short are malformed
+    $var: uint64 q <- pk_alloc();
+    pk_header(q, 99, 0, 8, 1, 0, 0, 0, 0, 0, 0, 0, 0);
+    pk_seal(q);
+    $var: int64 v2 <- pk_validate(q);
+    $if (v2 == 0) { $ret 6; }
+    pk_header(q, OP_LAUNCH, 0, 4, 1, 0, 0, 0, 0, 0, 0, 0, 0);
+    pk_seal(q);
+    $var: int64 v3 <- pk_validate(q);
+    $if (v3 == 0) { $ret 7; }
+    pk_free(q);
+    # queues: limit answers a full code, done queue never refuses
+    $var: uint64 i <- 0;
+    $var: uint64 refused <- 0;
+    $while (i < 80) { $if (q_push(Q_COMPUTE, i) != R_OK) { refused <- refused + 1; } i <- i + 1; }
+    $if (refused != 16) { $ret 8; }
+    $var: uint64 first <- q_pop(Q_COMPUTE);
+    $if (first != 0) { $ret 9; }
+    i <- 0;
+    $var: uint64 drefused <- 0;
+    $while (i < 2000) { $if (q_push(Q_DONE, i) != R_OK) { drefused <- drefused + 1; } i <- i + 1; }
+    $if (drefused != 0) { $ret 10; }
+    $var: uint64 dn <- q_depth(Q_DONE);
+    $if (dn != 2000) { $ret 11; }
+    $var: uint64 k <- 0;
+    $var: uint64 bad <- 0;
+    $while (k < 2000) { $if (q_pop(Q_DONE) != k) { bad <- bad + 1; } k <- k + 1; }
+    $if (bad != 0) { $ret 12; }
+    # capabilities
+    cap_set_key(5, 6);
+    $var: uint64 c <- cap_mint(1, 3, 0xFFFF, 0, 1000, 9);
+    $if (c == NIL) { $ret 13; }
+    cap_add_range(c, 100, 200);
+    $if (cap_check(c, OP_FENCE, 1, 150, 10) != 0) { $ret 14; }
+    $if (cap_check(c, OP_FENCE, 1, 250, 10) == 0) { $ret 15; }
+    $if (cap_check(c, OP_FENCE, 5, 150, 10) == 0) { $ret 16; }
+    $if (cap_check(c, 20, 1, 150, 10) == 0) { $ret 17; }
+    $if (cap_check(c, OP_FENCE, 1, 150, 2000) == 0) { $ret 18; }
+    cap_dmask[c] <- 0xFF;
+    $if (cap_check(c, OP_FENCE, 5, 150, 10) == 0) { $ret 19; }
+    cap_revoke(c);
+    $if (cap_check(c, OP_FENCE, 1, 150, 10) == 0) { $ret 20; }
+    # work items
+    $var: uint64 c2 <- cap_mint(1, 0xFF, 0xFFFF, 0, 0, 10);
+    grp_boot(1, 2, 0, 0);
+    $var: WorkResult wa <- work_submit(OP_LAUNCH, LANE_STANDARD, 1, c2, 1, 0, 0, 0, 5);
+    $if (wa.status != 0) { $ret 21; }
+    $var: WorkResult wb <- work_submit(OP_LAUNCH, LANE_STANDARD, 1, c2, 1, 0, 0, 0, 5);
+    $if (wb.status != 0) { $ret 22; }
+    $var: WorkResult wc <- work_submit(OP_LAUNCH, LANE_STANDARD, 1, c2, 1, 0, 0, 0, 5);
+    $if (wc.status == 0) { $ret 23; }
+    $if (work_state(wa.work) != WI_SUBMITTED) { $ret 24; }
+    $if (work_dep(wb.work, wa.work) != R_OK) { $ret 25; }
+    $if (work_dep(wa.work, wb.work) != R_CYCLE) { $ret 26; }
+    $if (work_go(wa.work) != R_OK) { $ret 27; }
+    $if (wi_event(wa.work, WV_DECISION, 0) != R_OK) { $ret 28; }
+    $if (wi_event(wa.work, WV_STARTED, 0) == R_OK) { $ret 29; }
+    $if (wi_event(wa.work, WV_DECISION, 0) == R_OK) { $ret 30; }
+    $if (wi_event(wa.work, WV_ENQUEUED, 0) != R_OK) { $ret 31; }
+    $if (wi_event(wa.work, WV_STARTED, 0) != R_OK) { $ret 32; }
+    $if (device_complete(wa.work, OP_LAUNCH, 0, 1, 2, 0, 555) != R_OK) { $ret 33; }
+    $if (done_drain(8) != 1) { $ret 34; }
+    $if (work_state(wa.work) != WI_DONE) { $ret 35; }
+    $var: uint64 hs <- handle_poll(wa.work);
+    $if (hs != HS_DONE) { $ret 36; }
+    # exactly once: a second completion changes nothing
+    device_complete(wa.work, OP_LAUNCH, 9448, 1, 2, 0, 0);
+    done_drain(8);
+    $if (work_state(wa.work) != WI_DONE) { $ret 37; }
+    # a cancelled item with a child cancels the child
+    $var: WorkResult pa <- work_submit(OP_LAUNCH, LANE_STANDARD, 0, c2, 1, 0, 0, 0, 5);
+    $var: WorkResult ch <- work_submit(OP_LAUNCH, LANE_STANDARD, 0, c2, 1, pa.work, 0, 0, 5);
+    $if (pa.status != 0 || ch.status != 0) { $ret 38; }
+    $var: uint64 nc <- work_cancel(pa.work, true);
+    $if (nc != 2) { $ret 39; }
+    $if (work_state(ch.work) != WI_CANCELLED) { $ret 40; }
+    # device machine: lost fails running non idempotent work
+    $var: WorkResult dw <- work_submit(OP_LAUNCH, LANE_STANDARD, 0, c2, 3, 0, 0, 0, 5);
+    wi_event(dw.work, WV_DECISION, 0); wi_event(dw.work, WV_ENQUEUED, 0); wi_event(dw.work, WV_STARTED, 0);
+    dv_event(3, DE_PROBED); dv_event(3, DE_CAPS_READY);
+    $if (dv_state[3] != DV_READY) { $ret 41; }
+    $if (dv_event(3, DE_LOST) != R_OK) { $ret 42; }
+    $if (work_state(dw.work) != WI_FAILED) { $ret 43; }
+    $if (dv_event(3, DE_THERMAL_OK) == R_OK) { $ret 44; }
+    $if (dv_event(3, DE_REPROBE_OK) != R_OK) { $ret 45; }
+    # transfer machine
+    xf_new(1);
+    $if (xf_event(1, XE_START, true) == R_OK) { $ret 46; }
+    xf_event(1, XE_ISSUE, true); xf_event(1, XE_START, true); xf_event(1, XE_LANDED, true);
+    $if (xf_src_authoritative[1] != 1) { $ret 47; }
+    xf_event(1, XE_VERIFIED, true);
+    $if (xf_state[1] != XF_DONE || xf_src_authoritative[1] != 0) { $ret 48; }
+    $ret 0;
+}

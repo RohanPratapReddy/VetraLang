@@ -1,0 +1,69 @@
+$lang: 6;
+# removal of a whole scope, host availability and probes, anchors in a trust file and the strict revocation policy
+$import: ../../../vetra/vdk/vre/foundation/layout/status;
+$import: ../../../vetra/vdk/vre/foundation/files/confined;
+$import: ../../../vetra/vdk/vre/delivery/install/executor;
+$import: ../../../vetra/vdk/vre/delivery/install/uninstall;
+$import: ../../../vetra/vdk/vre/foundation/module_catalog/hosts;
+$import: ../../../vetra/vdk/vre/operation/diagnostics/probes;
+$import: ../../../vetra/vdk/vre/settings/policy/documents;
+$import: ../../../vetra/vdk/vre/settings/policy/trust;
+$import: ../../../vetra/vdk/vre/delivery/integrity/release_check;
+$import: ../../../vetra/vdk/vre/vlib/vndi/foundation;
+$import: ./expect;
+$import: ./tree_fixture;
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Tally t;
+    fx_setup();
+    $var: $list[uint8] raw;
+    $var: str trust <- "";
+    expect(&mut t, vre_file_load("it/trust.yml", 65536, &mut raw) && vre_trust_document(&raw, &mut trust) == VRE_OK, "trust");
+    $var: str scope_path <- "it/scope";
+    $var: VreInstallRequest q;
+    q.source <- "it/one"; q.trust <- trust; q.allow_unsigned <- false; q.force <- false; q.set_default <- true; q.now <- 1800000000;
+    $var: VreInstallResult r;
+    $var: uint64 removed <- 0;
+    $var: uint64 left <- 0;
+    expect(&mut t, vre_uninstall_scope(scope_path, false, false, &mut removed, &mut left) == VRE_E_NOT_INSTALLED, "empty scope");
+    expect(&mut t, vre_install(scope_path, &q, &mut r) == VRE_OK, "first");
+    q.source <- "it/two";
+    expect(&mut t, vre_install(scope_path, &q, &mut r) == VRE_OK, "second");
+    $var: int64 d <- vre_dir_open(scope_path);
+    $var: $list[uint8] mine <- vndi_bytes_of("mine\n");
+    expect(&mut t, vre_at_store(d, "1.0.0/operator.txt", &mine, 420) && vre_at_store(d, "unrelated.txt", &mine, 420), "operator files");
+    expect(&mut t, vre_uninstall_scope(scope_path, false, false, &mut removed, &mut left) == VRE_OK && removed == 2 && left == 1, "scope removed, operator file kept");
+    expect(&mut t, vre_at_kind(d, "1.0.0/operator.txt") == VRE_KIND_FILE && vre_at_kind(d, "unrelated.txt") == VRE_KIND_FILE, "kept");
+    expect(&mut t, vre_at_kind(d, "1.1.0") == VRE_KIND_ABSENT && vre_at_kind(d, "current") == VRE_KIND_ABSENT && vre_at_kind(d, ".install.yml") == VRE_KIND_ABSENT && vre_at_kind(d, ".vre-journal") == VRE_KIND_ABSENT, "records gone");
+
+    expect(&mut t, vre_host_availability("nvme", "x86_64-pc-windows-msvc") == VRE_HOST_PARTIAL && vre_host_availability("npu", "x86_64-apple-darwin") == VRE_HOST_NO && vre_host_availability("gpu", "x86_64-unknown-linux-gnu") == VRE_HOST_DEVICE && vre_host_availability("fs", "aarch64-apple-darwin") == VRE_HOST_YES, "availability table");
+    expect(&mut t, vre_host_availability("fs", "mips-unknown") == VRE_HOST_UNKNOWN && vre_host_availability("warp", "aarch64-apple-darwin") == VRE_HOST_UNKNOWN, "unknown rows");
+    $var: VreProbes p <- vre_probe_host("it/no_group", "it/one");
+    expect(&mut t, p.entropy == VRE_PROBE_PRESENT && p.control_groups == VRE_PROBE_ABSENT && p.certificates == VRE_PROBE_PRESENT && p.executable_memory == VRE_PROBE_PRESENT, "probes");
+
+    $var: $list[uint8] with_anchors <- vndi_bytes_copy(&raw);
+    $var: $list[uint8] more <- vndi_bytes_of("anchors:\n  - { kind: registry-index, name: official, key: \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\" }\n  - { kind: revocation-feed, url: \"https://example.invalid/vrl\", key: \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\", max_age: \"7d\" }\n");
+    vndi_bytes_append(&mut with_anchors, &more);
+    $var: str anchored <- "";
+    expect(&mut t, vre_trust_document(&with_anchors, &mut anchored) == VRE_OK && anchored.contains("anchor.official=") && anchored.contains("revocation_feed=configured"), "anchors");
+    $var: $list[uint8] odd <- vndi_bytes_copy(&raw);
+    $var: $list[uint8] unknown <- vndi_bytes_of("anchors:\n  - { kind: other, key: \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\" }\n");
+    vndi_bytes_append(&mut odd, &unknown);
+    $var: str none <- "";
+    expect(&mut t, vre_trust_document(&odd, &mut none) == VRE_E_TRUST, "unknown anchor kind refused");
+    $var: int64 tree <- vre_dir_open("it/one");
+    $var: VreCheck check;
+    expect(&mut t, vre_release_verify(tree, anchored, true, 1800000000, &mut check) == VRE_OK, "soft revocation accepts");
+    $var: $list[uint8] policy <- vndi_bytes_of("version: 1\nrevocation: strict\n");
+    $var: str strict <- anchored;
+    expect(&mut t, vre_seal_policy_document(&policy, &mut strict) == VRE_OK && vre_release_verify(tree, strict, true, 1800000000, &mut check) == VRE_E_TRUST, "strict revocation fails closed");
+    $var: uint64 why <- 0;
+    expect(&mut t, vre_trust_check(strict, "acme-release", "image", 1800000000, 0, &why) == VRE_E_TRUST && why == 7, "reason");
+    $var: $list[uint8] loose <- vndi_bytes_of("version: 1\nrevocation: maybe\n");
+    expect(&mut t, vre_seal_policy_document(&loose, &mut strict) == VRE_E_TRUST, "unknown mode refused");
+    # a host that forbids it: this process asks the kernel to refuse memory that becomes executable (prctl PR_SET_MDWE), which cannot be undone,
+    # so it is the last thing the test does
+    expect(&mut t, $sys_call(157, 65, 1, 0, 0, 0) == 0, "the rule set for this process");
+    expect(&mut t, vre_probe_executable_memory() == VRE_PROBE_ABSENT, "executable memory refused");
+    $ret expect_end(&t);
+}

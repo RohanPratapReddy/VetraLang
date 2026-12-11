@@ -1,0 +1,31 @@
+# the ladder of inheritance-and-composition.md 3.1 and 4.2 read at compile time: "$lv_of[T]()" is the level of a class in its
+# hierarchy, "$depth_of[T, M]()" how many levels below the declaring class the member still reaches, "$reaches[T, M]()" whether it
+# does at all. The three read the class tables, so "$comptime" is the only place they are legal (ERR_OOP_009 elsewhere)
+$cls: ($name <- "Base") {
+    if $pcls { $iht::$all; };
+    $var: int64 value;
+    $mtd: $init(int64 v) { $cslf.value <- v; }
+    $mtd: get() -> int64 { $ret $cslf.value; }
+}
+$cls: ($name <- "Mid"; $parent <- "Base") {
+    if $chcls { $iht::$all; };
+}
+$cls: ($name <- "Leaf"; $parent <- "Mid") {
+    if $chcls { $iht::$all; };
+}
+$comptime $fn: ladder_ok() -> int64 {
+    $if ($lv_of[Base]() != 0) { $ret 1; }
+    $if ($lv_of[Mid]() != 1) { $ret 2; }
+    $if ($lv_of[Leaf]() != 2) { $ret 3; }
+    # "$all" reaches to the budget (7 by default), so the member is still present at every level the hierarchy has
+    $if ($depth_of[Leaf, value]() < 1) { $ret 4; }
+    $if (!$reaches[Leaf, value]()) { $ret 5; }
+    $if (!$reaches[Mid, get]()) { $ret 6; }
+    $ret 0;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 bad <- $comptime ladder_ok();
+    $if (bad != 0) { $ret bad; }
+    $var: Leaf l <- Leaf(3);
+    $ret l.get() - 3;
+}

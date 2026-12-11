@@ -1,0 +1,226 @@
+$lang: 6;
+# a registry mount over a brokered channel: the host side of the library answers in this process, so every message,
+# manifest and signature check of both sides runs. Nothing leaves the program. The signer answers from recorded
+# signatures; an unknown statement is printed (line "SIGN ...") and refused.
+$import: ./expect;
+$import: ./disk;
+$import: ./signatures;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+# what the channel does besides carrying messages
+$const: uint8 honest <- 0;
+$const: uint8 alters_record <- 1;
+$const: uint8 answers_another_name <- 2;
+$const: uint8 hung_up <- 3;
+
+$var: uint8 conduct <- 0;
+$var: uint8 image_byte <- 7;
+$var: uint64 sent_messages <- 0;
+$var: $list[uint8] waiting <- [];
+
+$struct: registry_host { registry_table table; registry_caller caller; }
+
+$var: registry_host host;
+
+$fn: image_of(uint8 byte) -> $list[uint8] {
+    $var: $list[uint8] out;
+    $var: uint64 i <- 0;
+    $while (i < 64) { out.push(byte); i <- i + 1; }
+    $ret out;
+}
+
+$fn: identify(&mut $list[uint8] out) -> bool {
+    $var: $list[uint8] image <- image_of(image_byte);
+    $var: uint64 i <- 0;
+    $while (i < image.len()) { out.push(image[i]); i <- i + 1; }
+    $ret true;
+}
+
+# the first place of a text inside bytes
+$fn: place_of(&$list[uint8] bytes, str text) -> Option[uint64] {
+    $var: $list[uint8] wanted <- vndi_bytes_of(text);
+    $var: uint64 at <- 0;
+    $while (at + wanted.len() <= bytes.len()) {
+        $var: uint64 k <- 0;
+        $while (k < wanted.len() && bytes[at + k] == wanted[k]) { k <- k + 1; }
+        $if (k == wanted.len()) { $ret Some(at); }
+        at <- at + 1;
+    }
+    $ret None;
+}
+
+$fn: send(&$list[uint8] message) -> bool {
+    sent_messages <- sent_messages + 1;
+    $if (conduct == hung_up) { $ret false; }
+    $match (vndi_registry_serve(&mut host.table, &host.caller, message, base_ns)) {
+        Err(_) => { $var: $list[uint8] nothing; waiting <- nothing; }
+        Ok(reply) => {
+            $var: $list[uint8] out <- vndi_bytes_copy(&reply);
+            $if (conduct == alters_record) { $match (place_of(&out, "payload")) { Some(at) => { out[at] <- out[at] ^ 1; } None => { } } }
+            $if (conduct == answers_another_name) { $match (place_of(&out, "alpha")) { Some(at) => { out[at] <- out[at] ^ 1; } None => { } } }
+            waiting <- out;
+        }
+    }
+    $ret true;
+}
+
+$fn: receive(&mut $list[uint8] out) -> uint8 {
+    $if (waiting.len() == 0) { $ret vndi_channel_closed; }
+    $var: uint64 i <- 0;
+    $while (i < waiting.len()) { out.push(waiting[i]); i <- i + 1; }
+    $var: $list[uint8] nothing;
+    waiting <- nothing;
+    $ret vndi_channel_message;
+}
+
+$fn: shut() -> bool { $ret true; }
+
+$fn: new_host(naming_privilege level) -> void {
+    host.caller.program_identity <- "tester";
+    host.caller.level <- level;
+}
+
+# the signed manifest of the provider; empty when no signature of exactly this body is recorded
+$fn: manifest() -> $list[uint8] {
+    $var: $list[uint8] fields;
+    vndi_pack_text(&mut fields, "vndi_provider_manifest");
+    vndi_pack_text(&mut fields, "prov");
+    vndi_pack_text(&mut fields, "/run/registry");
+    $var: $list[uint8] image <- image_of(7);
+    vndi_pack_blob(&mut fields, &image);
+    vndi_pack_text(&mut fields, "tester");
+    vndi_pack_number(&mut fields, 2000000000);
+    $var: $list[uint8] body;
+    vndi_pack_struct(&mut body, &fields);
+    $var: $list[uint8] signature;
+    $if (!sign(&body, &mut signature)) { $var: $list[uint8] nothing; $ret nothing; }
+    $var: uint64 i <- 0;
+    $while (i < signature.len()) { body.push(signature[i]); i <- i + 1; }
+    $ret body;
+}
+
+$fn: policy_text() -> str {
+    $ret "version: 1\nschemes:\n  - scheme: registry\nrecord_signers:\n  - { id: tester, public_key: \"" + public_key_hex() + "\", mounts: [ \"reg\" ] }\nprovider_signers:\n  - { id: tester, public_key: \"" + public_key_hex() + "\" }\nprograms:\n  - match: { signer: \"tester\" }\n    level: administrator\n    grant: [ \"naming:lookup:registry:///\", \"naming:list:registry:///\", \"naming:bind:registry:///\", \"naming:modify:registry:///\" ]\n";
+}
+
+$fn: open_registry(&mut tally t, &$list[uint8] content) -> Result[naming_session, naming_fault] {
+    $var: $list[uint8] text <- vndi_bytes_of(policy_text());
+    $var: session_environment environment <- session_environment::default();
+    environment.clock <- vndi_clock::manual(base_ns);
+    $match (naming_policy::from_text(&text)) {
+        Err(f) => { expect(t, "policy " + str_from_u64(f.code as uint64), false); $ret Err(f); }
+        Ok(p) => { environment.policy <- p; }
+    }
+    $var: record_signer signer;
+    signer.signer_id <- "tester";
+    signer.sign <- sign;
+    environment.signer <- Some(signer);
+    $var: broker_binding binding;
+    binding.manifest <- vndi_bytes_copy(content);
+    binding.channel.identify <- identify;
+    binding.channel.send <- send;
+    binding.channel.receive <- receive;
+    binding.channel.shut <- shut;
+    environment.brokers.push(binding);
+    $var: naming_grant grant;
+    $match (grant_from_policy(&environment.policy, "tester", "")) {
+        Err(f) => { expect(t, "grant " + str_from_u64(f.code as uint64), false); $ret Err(f); }
+        Ok(g) => { grant <- g; }
+    }
+    $var: naming_config config;
+    $match (naming_config::from_text("naming:\n  mounts:\n    - prefix: reg\n      url: \"registry:///\"\n      provider: prov\n      mode: read_write\n")) {
+        Err(f) => { expect(t, "config " + str_from_u64(f.code as uint64), false); $ret Err(f); }
+        Ok(c) => { config <- c; }
+    }
+    $var: schema_descriptor s <- schema();
+    $match (config.schemas.add(&s)) { Ok(_) => { } Err(_) => { expect(t, "schema", false); } }
+    $ret open_session(&config, &grant, &environment);
+}
+
+# the label found under a name, or "!" and the fault code
+$async $fn: found(&mut tally t, &$list[uint8] content, str text) -> str {
+    $match (open_registry(t, content)) {
+        Err(f) => { $ret "?" + str_from_u64(f.code as uint64); }
+        Ok(s) => {
+            $var: context root <- s.root();
+            $var: operation_options opt;
+            $var: composite_name n <- name_of(text);
+            $var: str outcome <- "";
+            $match ($await vndi_lookup(&root, &n, &opt)) { Err(f) => { outcome <- "!" + str_from_u64(f.code as uint64); } Ok(v) => { outcome <- label_of(&v.record); } }
+            s.close();
+            $ret outcome;
+        }
+    }
+}
+
+$fn: fault_text(str mark, vndi_error code) -> str { $ret mark + str_from_u64(code as uint64); }
+
+$async $fn: bound_and_read(&mut tally t, &$list[uint8] content) -> bool {
+    $var: operation_options opt;
+    $var: composite_name alpha <- name_of("reg/shared/alpha");
+    $var: composite_name above <- name_of("reg/shared");
+    $var: composite_name reserved <- name_of("reg/runtime/beta");
+    $var: record_value one <- thing("payload");
+    $match (open_registry(t, content)) {
+        Err(f) => { expect(t, "registry_open " + str_from_u64(f.code as uint64), false); $ret false; }
+        Ok(s) => {
+            $var: context root <- s.root();
+            $match ($await vndi_bind(&root, &alpha, &one, &opt)) { Ok(_) => { expect(t, "registry_bound", true); } Err(f) => { expect(t, "registry_bound " + str_from_u64(f.code as uint64), false); } }
+            # the host authorises again, whatever the grant of the caller allowed
+            $match ($await vndi_bind(&root, &reserved, &one, &opt)) { Ok(_) => { expect(t, "reserved_zone_refused", false); } Err(f) => { expect(t, "reserved_zone_refused " + str_from_u64(f.code as uint64), f.code == vndi_error::ERR_VNDI_PERMISSION_DENIED); } }
+            $match ($await vndi_bind(&root, &alpha, &one, &opt)) { Ok(_) => { expect(t, "bound_twice_refused", false); } Err(f) => { expect(t, "bound_twice_refused " + str_from_u64(f.code as uint64), f.code == vndi_error::ERR_VNDI_ALREADY_BOUND); } }
+            $var: page_request page;
+            $match ($await vndi_list(&root, &above, &page, &opt)) { Ok(p) => { expect(t, "registry_listed", p.entries.len() == 1); } Err(f) => { expect(t, "registry_listed " + str_from_u64(f.code as uint64), false); } }
+            # a first bind below contexts that only it implies; nothing under a binding, no binding over a context
+            $var: composite_name deep <- name_of("reg/shared/team/app/svc");
+            $var: composite_name under <- name_of("reg/shared/alpha/inner");
+            $var: composite_name over <- name_of("reg/shared/team");
+            $match ($await vndi_bind(&root, &deep, &one, &opt)) { Ok(_) => { expect(t, "deep_bound", true); } Err(f) => { expect(t, "deep_bound " + str_from_u64(f.code as uint64), false); } }
+            $match ($await vndi_lookup(&root, &deep, &opt)) { Ok(v) => { expect(t, "deep_read", label_of(&v.record) == "payload"); } Err(f) => { expect(t, "deep_read " + str_from_u64(f.code as uint64), false); } }
+            $match ($await vndi_bind(&root, &under, &one, &opt)) { Ok(_) => { expect(t, "under_binding_refused", false); } Err(f) => { expect(t, "under_binding_refused " + str_from_u64(f.code as uint64), f.code == vndi_error::ERR_VNDI_NOT_CONTEXT); } }
+            $match ($await vndi_bind(&root, &over, &one, &opt)) { Ok(_) => { expect(t, "over_context_refused", false); } Err(f) => { expect(t, "over_context_refused " + str_from_u64(f.code as uint64), f.code == vndi_error::ERR_VNDI_ALREADY_BOUND); } }
+            s.close();
+        }
+    }
+    $var: str read <- $await found(t, content, "reg/shared/alpha");
+    expect(t, "registry_read " + read, read == "payload");
+    $ret true;
+}
+
+$async $fn: hostile_channel(&mut tally t, &$list[uint8] content) -> bool {
+    conduct <- alters_record;
+    $var: str altered <- $await found(t, content, "reg/shared/alpha");
+    expect(t, "altered_record_refused " + altered, altered == fault_text("!", vndi_error::ERR_VNDI_SIGNATURE_INVALID));
+    conduct <- answers_another_name;
+    $var: str other <- $await found(t, content, "reg/shared/alpha");
+    expect(t, "other_name_refused " + other, other == fault_text("!", vndi_error::ERR_VNDI_PROVIDER_FAULT));
+    conduct <- hung_up;
+    $var: str silent <- $await found(t, content, "reg/shared/alpha");
+    expect(t, "hung_up_reported " + silent, silent == fault_text("!", vndi_error::ERR_VNDI_COMMUNICATION_FAILED));
+    conduct <- honest;
+    # another program at the other end of the channel is not spoken to
+    image_byte <- 8;
+    $var: uint64 before <- sent_messages;
+    $var: str stranger <- $await found(t, content, "reg/shared/alpha");
+    expect(t, "other_image_refused " + stranger, stranger == fault_text("!", vndi_error::ERR_VNDI_PROVIDER_UNTRUSTED));
+    expect(t, "nothing_sent_to_other_image", sent_messages == before);
+    image_byte <- 7;
+    $var: $list[uint8] forged <- vndi_bytes_copy(content);
+    forged[forged.len() - 1] <- forged[forged.len() - 1] ^ 1;
+    $var: str unsigned_manifest <- $await found(t, &forged, "reg/shared/alpha");
+    expect(t, "forged_manifest_refused " + unsigned_manifest, unsigned_manifest == fault_text("?", vndi_error::ERR_VNDI_PROVIDER_UNTRUSTED));
+    $var: str again <- $await found(t, content, "reg/shared/alpha");
+    expect(t, "honest_again " + again, again == "payload");
+    $ret true;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: tally t;
+    $if (public_key_hex().len() == 0) { say("fixtures/signatures not found: set VETRA_TEST_DIR to the folder of this test\n"); $ret 1; }
+    new_host(naming_privilege::administrator_level);
+    $var: $list[uint8] content <- manifest();
+    $if (content.len() == 0) { $ret 1; }
+    expect(&mut t, "bound_ran", $await bound_and_read(&mut t, &content));
+    expect(&mut t, "hostile_ran", $await hostile_channel(&mut t, &content));
+    $ret done(&t);
+}

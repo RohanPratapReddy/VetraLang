@@ -1,0 +1,94 @@
+$lang: 6;
+# Blocks of several classes packed and read back, and the refusals of a damaged entry. The exit status is the number of
+# the failed case.
+$import: ../../../../../vetra/vdk/engines/compression/vpi;
+
+$var: BlockWs workspace;
+$var: Arr[uint8:4096] source;
+$var: Arr[uint8:4096] filtered;
+$var: Arr[uint8:8192] trial;
+$var: Arr[uint8:4096] stored;
+$var: Arr[uint8:4096] scratch;
+$var: Arr[uint8:4096] back;
+
+$fn: same(a: &[uint8], b: &[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+# 0 text, 1 executable header with a counter in every fourth byte, 2 noise, 3 a ZIP header on zeros
+$fn: fill(d: &mut [uint8], kind: uint64) -> void {
+    $var: uint64 i <- 0;
+    $var: uint64 state <- 12345;
+    $while (i < d.len()) {
+        $if (kind == 0) { d[i] <- (97 + (i % 7)) as uint8; }
+        $else $if (kind == 1) { d[i] <- 0; $if ((i % 4) == 0) { d[i] <- ((i // 4) & 255) as uint8; } }
+        $else $if (kind == 2) {
+            state <- state *% 6364136223846793005 +% 1442695040888963407;
+            d[i] <- (state >&s 56) as uint8;
+        }
+        $else { d[i] <- 0; }
+        i <- i + 1;
+    }
+    $if (kind == 1) { d[0] <- 127; d[1] <- 69; d[2] <- 76; d[3] <- 70; }
+    $if (kind == 3) { d[0] <- 80; d[1] <- 75; d[2] <- 3; d[3] <- 4; }
+}
+
+$fn: round(ws: &mut BlockWs, src: &mut [uint8], f: &mut [uint8], t: &mut [uint8], s: &mut [uint8], sc: &mut [uint8], out: &mut [uint8], kind: uint64, n: uint64, entry: &mut BlockDirEntry) -> int32 {
+    fill(&mut src[0:n], kind);
+    $var: int64 st <- block_pack(ws, &src[0:n], f, t, s, 77, entry);
+    $if (st != 0) { $ret 1; }
+    $if (entry.offset != 77 || entry.orig_len != (n as uint32)) { $ret 2; }
+    $var: uint64 kept <- entry.stored_len as uint64;
+    st <- block_unpack(entry, &s[0:kept], sc, out);
+    $if (st != 0) { $ret 3; }
+    $if (!same(&src[0:n], &out[0:n])) { $ret 4; }
+    $ret 0;
+}
+
+$fn: run(ws: &mut BlockWs, src: &mut [uint8], f: &mut [uint8], t: &mut [uint8], s: &mut [uint8], sc: &mut [uint8], out: &mut [uint8]) -> int32 {
+    $var: BlockDirEntry e;
+    $var: int32 r <- round(ws, src, f, t, s, sc, out, 0, 4096, &mut e);
+    $if (r != 0) { $ret 10 + r; }
+    $if (e.codec == CodecId::RawStore || e.stored_len > 200 || e.filter != BlockFilter::Unfiltered) { $ret 15; }
+    r <- round(ws, src, f, t, s, sc, out, 1, 4096, &mut e);
+    $if (r != 0) { $ret 20 + r; }
+    $if (e.codec == CodecId::RawStore || e.filter != BlockFilter::Plane4) { $ret 25; }
+    r <- round(ws, src, f, t, s, sc, out, 2, 4000, &mut e);
+    $if (r != 0) { $ret 30 + r; }
+    $if (e.codec != CodecId::RawStore || e.stored_len != 4000) { $ret 35; }
+    r <- round(ws, src, f, t, s, sc, out, 3, 1000, &mut e);
+    $if (r != 0) { $ret 40 + r; }
+    $if (e.codec != CodecId::RawStore) { $ret 45; }
+    r <- round(ws, src, f, t, s, sc, out, 0, 0, &mut e);
+    $if (r != 0) { $ret 50 + r; }
+    r <- round(ws, src, f, t, s, sc, out, 0, 3000, &mut e);
+    $if (r != 0) { $ret 60 + r; }
+    $var: uint64 kept <- e.stored_len as uint64;
+    e.crc32c <- e.crc32c ^ 1;
+    $if (block_unpack(&e, &s[0:kept], sc, out) != ERR_COMP_CHECKSUM_MISMATCH) { $ret 70; }
+    e.crc32c <- e.crc32c ^ 1;
+    $if (block_unpack(&e, &s[0:kept - 1], sc, out) != ERR_COMP_TRUNCATED_STREAM) { $ret 71; }
+    e.orig_len <- 5000;
+    $if (block_unpack(&e, &s[0:kept], sc, out) != ERR_COMP_DST_BUFFER_TOO_SMALL) { $ret 72; }
+    e.orig_len <- 100;
+    $if (block_unpack(&e, &s[0:kept], sc, out) == 0) { $ret 73; }
+    $if (block_pack(ws, &src[0:100], f, &mut t[0:10], s, 0, &mut e) != ERR_COMP_DST_BUFFER_TOO_SMALL) { $ret 74; }
+    # the two filters undo themselves
+    fill(&mut src[0:999], 2);
+    block_filter_apply(BlockFilter::Delta, &src[0:999], f);
+    block_filter_undo(BlockFilter::Delta, &f[0:999], out);
+    $if (!same(&src[0:999], &out[0:999])) { $ret 75; }
+    block_filter_apply(BlockFilter::Plane4, &src[0:999], f);
+    block_filter_undo(BlockFilter::Plane4, &f[0:999], out);
+    $if (!same(&src[0:999], &out[0:999])) { $ret 76; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: int32 code <- 0;
+    $unsafe { code <- run(&mut workspace, &mut source, &mut filtered, &mut trial, &mut stored, &mut scratch, &mut back); }
+    $ret code;
+}

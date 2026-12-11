@@ -1,0 +1,12 @@
+$const: uint32 KEEP <- ~0x7F;
+$fn: clear(uint32 a) -> uint32 { $ret a & ~0x7F; }
+$fn: top(uint64 v) -> uint64 { $ret v & (0xFFFFFFFFFFFFFFFF ^ (0x8FFFFF <&s 13)); }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (clear(0x1FF) != 0x180 || KEEP != 0xFFFFFF80) { $ret 1; }
+    $if (top(0xFFFFFFFFFFFFFFFF) != 0xFFFFFFEE00001FFF) { $ret 2; }
+    $var: uint8 b <- ~0; $if (b != 255) { $ret 3; }
+    $var: int64 s <- ~0 - 1; $if (s != -2) { $ret 4; }
+    $var: uint64 u <- ~7 & ~1; $if (u != 0xFFFFFFFFFFFFFFF8) { $ret 5; }
+    $var: int32 i <- ~5; $if (i != -6) { $ret 6; }
+    $ret 0;
+}

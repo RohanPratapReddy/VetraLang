@@ -1,0 +1,128 @@
+$lang: 6;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/xml_html/common;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/xml_html/parse;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/xml_html/write;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/property_list/reader;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/property_list/writer;
+
+$fn: same(text: &[uint8], want: &[uint8]) -> bool {
+    $if (text.len() != want.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < text.len()) { $if (text[i] != want[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$test: "written_lists_read_back" {
+    $var: PlistWriter w;
+    $var: Arr[uint8:1024] out;
+    $assert(plist_write_begin(&mut w, out[0:1024]) == XML_OK);
+    plist_write_open(&mut w, out[0:1024], true);
+    plist_write_key(&mut w, out[0:1024], "a<&>");
+    plist_write_string(&mut w, out[0:1024], "x</string>&\r\n");
+    plist_write_key(&mut w, out[0:1024], "n");
+    plist_write_integer(&mut w, out[0:1024], -9223372036854775807 - 1);
+    plist_write_key(&mut w, out[0:1024], "list");
+    plist_write_open(&mut w, out[0:1024], false);
+    plist_write_boolean(&mut w, out[0:1024], true);
+    plist_write_integer(&mut w, out[0:1024], 0);
+    plist_write_data(&mut w, out[0:1024], "hello");
+    plist_write_data(&mut w, out[0:1024], "");
+    plist_write_close(&mut w, out[0:1024]);
+    plist_write_close(&mut w, out[0:1024]);
+    $var: uint64 n <- 0;
+    $assert(plist_write_end(&mut w, out[0:1024], &mut n) == XML_OK && n > 0);
+
+    $var: Arr[XNode:64] nodes;
+    $var: Arr[XAttr:8] attributes;
+    $var: Arr[uint8:2048] arena;
+    $var: XDoc d;
+    $var: XError e;
+    xml_doc_init(&d, nodes[0:64], attributes[0:8], arena[0:2048], XML_STRICT, 0);
+    $assert(xml_parse(&d, out[0:n], &e) == XML_OK);
+    $var: uint64 top <- 0;
+    $assert(plist_check(&d, &top) == XML_OK && plist_kind(&d, top) == PLIST_DICTIONARY);
+    $var: Arr[uint8:64] text;
+    $var: int64 got <- xml_text_content(&d, plist_lookup(&d, top, "a<&>"), text[0:64]);
+    $assert(got > 0 && same(text[0:got as uint64], "x</string>&\r\n"));
+    $var: int64 v <- 0;
+    $assert(plist_integer(&d, plist_lookup(&d, top, "n"), &v) && v == -9223372036854775807 - 1);
+    $var: uint64 list <- plist_lookup(&d, top, "list");
+    $assert(plist_integer(&d, plist_item(&d, list, 1), &v) && v == 0);
+    $var: uint64 m <- 0;
+    $assert(plist_data(&d, plist_item(&d, list, 2), text[0:64], &mut m) && same(text[0:m], "hello"));
+    $assert(plist_data(&d, plist_item(&d, list, 3), text[0:64], &mut m) && m == 0);
+    $assert(!plist_data(&d, plist_item(&d, list, 2), text[0:4], &mut m) && m == 0);
+}
+
+$test: "dates_are_written_and_read" {
+    $var: PlistWriter w;
+    $var: Arr[uint8:512] out;
+    $var: Arr[int64:5] values <- [0, -1, 951782400, -62167219200, 253402300799];
+    plist_write_begin(&mut w, out[0:512]);
+    plist_write_open(&mut w, out[0:512], false);
+    $var: uint64 i <- 0;
+    $while (i < 5) { $assert(plist_write_date(&mut w, out[0:512], values[i]) == XML_OK); i += 1; }
+    plist_write_close(&mut w, out[0:512]);
+    $var: uint64 n <- 0;
+    $assert(plist_write_end(&mut w, out[0:512], &mut n) == XML_OK);
+    $var: Arr[XNode:32] nodes;
+    $var: Arr[XAttr:4] attributes;
+    $var: Arr[uint8:1024] arena;
+    $var: XDoc d;
+    $var: XError e;
+    xml_doc_init(&d, nodes[0:32], attributes[0:4], arena[0:1024], XML_STRICT, 0);
+    $assert(xml_parse(&d, out[0:n], &e) == XML_OK);
+    $var: uint64 top <- 0;
+    $assert(plist_check(&d, &top) == XML_OK);
+    $var: int64 v <- 0;
+    i <- 0;
+    $while (i < 5) { $assert(plist_date(&d, plist_item(&d, top, i), &mut v) && v == values[i]); i += 1; }
+    $var: Arr[uint8:64] text;
+    $var: int64 got <- xml_text_content(&d, plist_item(&d, top, 2), text[0:64]);
+    $assert(got == 20 && same(text[0:20], "2000-02-29T00:00:00Z"));
+    got <- xml_text_content(&d, plist_item(&d, top, 1), text[0:64]);
+    $assert(got == 20 && same(text[0:20], "1969-12-31T23:59:59Z"));
+    plist_write_begin(&mut w, out[0:512]);
+    $assert(plist_write_date(&mut w, out[0:512], 253402300800) == ERR_PLIST_SHAPE);
+    xml_doc_init(&d, nodes[0:32], attributes[0:4], arena[0:1024], XML_STRICT, 0);
+    $assert(xml_parse(&d, "<plist><array><date>1900-02-29T00:00:00Z</date><date>2001-13-01T00:00:00Z</date><date>2001-01-01T24:00:00Z</date><date>2001-01-01 00:00:00Z</date><date>2001-01-01T00:00:00</date></array></plist>", &e) == XML_OK);
+    $assert(plist_check(&d, &top) == XML_OK);
+    i <- 0;
+    $while (i < 5) { $assert(!plist_date(&d, plist_item(&d, top, i), &mut v) && v == 0); i += 1; }
+}
+
+$test: "damaged_data_is_refused" {
+    $var: Arr[XNode:32] nodes;
+    $var: Arr[XAttr:4] attributes;
+    $var: Arr[uint8:512] arena;
+    $var: XDoc d;
+    $var: XError e;
+    xml_doc_init(&d, nodes[0:32], attributes[0:4], arena[0:512], XML_STRICT, 0);
+    $assert(xml_parse(&d, "<plist><array><data>aGk=</data><data>aGl=</data><data>aGk</data><data>a===</data><data>aGk=aGk=</data><data> a G k = </data></array></plist>", &e) == XML_OK);
+    $var: uint64 top <- 0;
+    $assert(plist_check(&d, &top) == XML_OK);
+    $var: Arr[uint8:16] out;
+    $var: uint64 m <- 0;
+    $assert(plist_data(&d, plist_item(&d, top, 0), out[0:16], &mut m) && m == 2 && out[0] == 'h' && out[1] == 'i');
+    $var: uint64 i <- 1;
+    $while (i < 5) { $assert(!plist_data(&d, plist_item(&d, top, i), out[0:16], &mut m) && m == 0); i += 1; }
+    $assert(plist_data(&d, plist_item(&d, top, 5), out[0:16], &mut m) && m == 2);
+}
+
+$test: "misuse_and_a_full_buffer_stay_refused" {
+    $var: PlistWriter w;
+    $var: Arr[uint8:256] out;
+    $var: uint64 n <- 0;
+    plist_write_begin(&mut w, out[0:256]);
+    plist_write_open(&mut w, out[0:256], true);
+    $assert(plist_write_string(&mut w, out[0:256], "no key") == ERR_PLIST_SHAPE);
+    $assert(plist_write_close(&mut w, out[0:256]) == ERR_PLIST_SHAPE);
+    $assert(plist_write_end(&mut w, out[0:256], &mut n) == ERR_PLIST_SHAPE && n == 0);
+    plist_write_begin(&mut w, out[0:256]);
+    plist_write_boolean(&mut w, out[0:256], false);
+    $assert(plist_write_boolean(&mut w, out[0:256], false) == ERR_PLIST_SHAPE);
+    $assert(plist_write_begin(&mut w, out[0:20]) == ERR_XML_HTML_SIZE_LIMIT);
+    $assert(plist_write_end(&mut w, out[0:20], &mut n) == ERR_XML_HTML_SIZE_LIMIT && n == 0);
+    plist_write_begin(&mut w, out[0:256]);
+    $assert(plist_write_end(&mut w, out[0:256], &mut n) == ERR_PLIST_SHAPE);
+}

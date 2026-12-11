@@ -1,0 +1,136 @@
+$lang: 6;
+# commands.vtra : the digest tool: published known answers, digest files that are never replaced or written through a link, byte comparison.
+
+$import: ../../../../vetra/vdk/tools/vdigest/vdigest::*;
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+
+$const: str ABC <- "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+$const: str EMPTY <- "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+$fn: tool(args: $list[str]) -> int64 {
+    $if (command_begin("") == 0) {
+        $sys_exit(main(args.len() as int64, command_block(&args)));
+    }
+    $ret command_end();
+}
+
+$test: "published known answers" {
+    put("abc", "abc");
+    put("empty", "");
+    put("two_blocks", "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq");
+    put("digits", "123456789");
+    assert(tool(["vdigest", "sha256", "abc", "empty", "two_blocks"]) == 0);
+    assert(printed(ABC + "  abc\n"));
+    assert(printed(EMPTY + "  empty\n"));
+    assert(printed("248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1  two_blocks\n"));
+    # the check value of the Castagnoli polynomial
+    assert(tool(["vdigest", "crc32c", "digits", "empty"]) == 0);
+    assert(text_of("last.out") == "e3069283  digits\n00000000  empty\n");
+}
+
+$test: "digests of long inputs cross block and read boundaries" {
+    $var: $list[uint8] bytes <- [];
+    $var: uint64 i <- 0;
+    $while (i < 1000000) {
+        bytes.push(97);
+        i <- i + 1;
+    }
+    put_bytes("million", &bytes);
+    assert(tool(["vdigest", "sha256", "million"]) == 0);
+    assert(printed("cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"));
+}
+
+# the bit at a time form of the Castagnoli check value, as a second opinion
+$fn: slow_crc(bytes: &$list[uint8]) -> uint32 {
+    $var: uint32 value <- 4294967295;
+    $var: uint64 i <- 0;
+    $while (i < bytes.len()) {
+        value <- value ^ bytes[i] as uint32;
+        $var: uint64 bit <- 0;
+        $while (bit < 8) {
+            $if (value % 2 == 1) {
+                value <- (value // 2) ^ 2197175160;
+            } $else {
+                value <- value // 2;
+            }
+            bit <- bit + 1;
+        }
+        i <- i + 1;
+    }
+    $ret value ^ 4294967295;
+}
+$fn: hex_word(v: uint32) -> str {
+    $var: str digits <- "0123456789abcdef";
+    $var: str s <- "";
+    $var: uint32 rest <- v;
+    $var: uint64 i <- 0;
+    $while (i < 8) {
+        $var: uint64 d <- (rest % 16) as uint64;
+        s <- digits.slice(d, d + 1) + s;
+        rest <- rest // 16;
+        i <- i + 1;
+    }
+    $ret s;
+}
+
+$test: "digests around the block boundaries agree with another program and another method" {
+    $var: Arr[uint64:11] sizes <- [0, 1, 55, 56, 63, 64, 65, 4095, 4096, 4097, 100000];
+    $var: uint64 k <- 0;
+    $while (k < 11) {
+        $var: $list[uint8] data <- [];
+        $var: uint64 i <- 0;
+        $while (i < sizes[k]) {
+            data.push(((i * 131 + i // 7 + k) % 256) as uint8);
+            i <- i + 1;
+        }
+        put_bytes("data", &data);
+        assert(program(["/usr/bin/sha256sum", "data"], 60) == 0);
+        $var: str theirs <- text_of("last.out");
+        assert(tool(["vdigest", "sha256", "data"]) == 0);
+        assert(text_of("last.out") == theirs);
+        assert(tool(["vdigest", "crc32c", "data"]) == 0);
+        assert(text_of("last.out") == hex_word(slow_crc(&data)) + "  data\n");
+        k <- k + 1;
+    }
+}
+
+$test: "a record is checked and never replaced" {
+    put("one", "abc");
+    h_unlink("one.sha256");
+    assert(tool(["vdigest", "check", "one"]) == 7);
+    assert(tool(["vdigest", "record", "one"]) == 0);
+    assert(text_of("one.sha256") == ABC + "  one\n");
+    assert(tool(["vdigest", "record", "one"]) == 0);
+    assert(tool(["vdigest", "check", "one"]) == 0);
+    assert(tool(["vdigest", "check", "one", "sha256:" + ABC]) == 0);
+    assert(tool(["vdigest", "check", "one", EMPTY]) == 7);
+    assert(tool(["vdigest", "check", "one", "abc"]) == 2);
+    put("one", "changed");
+    assert(tool(["vdigest", "check", "one"]) == 7);
+    assert(tool(["vdigest", "record", "one"]) == 7);
+    assert(text_of("one.sha256") == ABC + "  one\n");
+    put("one.sha256", ABC + "  another\n");
+    put("one", "abc");
+    assert(tool(["vdigest", "check", "one"]) == 7);
+}
+
+$test: "a record is not written through a link" {
+    put("target", "keep");
+    put("linked", "x");
+    link_to("target", "linked.sha256");
+    assert(tool(["vdigest", "record", "linked"]) != 0);
+    assert(text_of("target") == "keep");
+}
+
+$test: "byte comparison names the first difference" {
+    put("left", "abc");
+    put("right", "abd");
+    put("longer", "abcd");
+    assert(tool(["vdigest", "compare", "left", "left"]) == 0);
+    assert(tool(["vdigest", "compare", "left", "right"]) == 7);
+    assert(complained("byte 2"));
+    assert(tool(["vdigest", "compare", "left", "longer"]) == 7);
+    assert(tool(["vdigest", "sha256", "absent"]) == 1);
+    assert(tool(["vdigest", "nonsense", "left"]) == 2);
+}

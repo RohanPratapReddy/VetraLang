@@ -1,0 +1,247 @@
+$lang: 6;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/address_translation/vpi;
+
+$fn:"put_four"(&mut [uint8] b, uint64 at, uint64 v) {
+    nat_put_word(b, at, (v >&s 16) & 0xFFFF);
+    nat_put_word(b, at + 2, v & 0xFFFF);
+    $ret;
+}
+
+# the sum of the pseudo header of version four
+$fn:"pseudo_sum"(&[uint8] p, uint64 total) -> uint64 { $ret nat_fold(nat_sum(p[12:20]) + (p[9] as uint64) + total - 20); }
+
+$fn:"seal"(&mut [uint8] p, uint64 total) {
+    $var: uint64 protocol <- p[9] as uint64;
+    $var: uint64 at <- 36;
+    nat_put_word(p, 10, 0);
+    nat_put_word(p, 10, nat_checksum(p[0:20]));
+    $if (protocol == 17) { at <- 26; }
+    $if (protocol == 1) { at <- 22; }
+    nat_put_word(p, at, 0);
+    $if (protocol == 1) { nat_put_word(p, at, nat_checksum(p[20:total])); }
+    $else { nat_put_word(p, at, 0xFFFF - nat_fold(pseudo_sum(p, total) + nat_sum(p[20:total]))); }
+    $ret;
+}
+
+$fn:"sums_hold"(&[uint8] p, uint64 total) -> bool {
+    $if (nat_sum(p[0:20]) != 0xFFFF) { $ret false; }
+    $if (p[9] == 1) { $ret nat_sum(p[20:total]) == 0xFFFF; }
+    $ret nat_fold(pseudo_sum(p, total) + nat_sum(p[20:total])) == 0xFFFF;
+}
+
+$fn:"packet"(&mut [uint8] p,uint64 protocol, uint64 source, uint64 source_port, uint64 destination, uint64 destination_port, uint64 total) {
+    $var: uint64 i <- 0;
+    $while (i < p.len()) { p[i] <- 0; i += 1; }
+    p[0] <- 0x45;
+    nat_put_word(p, 2, total);
+    p[8] <- 64;
+    p[9] <- protocol as uint8;
+    put_four(p, 12, source);
+    put_four(p, 16, destination);
+    $if (protocol == 1) {
+        p[20] <- 8;
+        nat_put_word(p, 24, source_port);
+    } $else {
+        nat_put_word(p, 20, source_port);
+        nat_put_word(p, 22, destination_port);
+        $if (protocol == 17) { nat_put_word(p, 24, total - 20); }
+        $else { p[32] <- 0x50; p[33] <- 2; }
+    }
+    seal(p, total);
+    $ret;
+}
+
+$const: uint64 INSIDE <- 0x0A000005;
+$const: uint64 PEER <- 0xC6336407;
+$const: uint64 OUTSIDE <- 0xCB007109;
+
+$test: "engine_translates_both_ways_and_ends_sessions" {
+    $var: Arr[NatBinding:8] slots;
+    $var: Arr[uint64:8] forward;
+    $var: Arr[uint64:8] reverse;
+    $var: Arr[NatSession:8] sessions;
+    $var: Arr[uint64:4] quota;
+    $var: NatPermission all <- NatPermission { operations: 255, domain: 1, elevated: false };
+    $var: NatEngine e;
+    $assert(nat_engine_init(&e, slots[0:8], forward[0:8], reverse[0:8], sessions[0:8], quota[0:4], OUTSIDE, 20000, 20010, 2, &all) == 0);
+    $var: Arr[uint8:40] p;
+    packet(p[0:40], 17, INSIDE, 5000, PEER, 53, 32);
+    $assert(nat_engine_forward(&e, p[0:32], &all, 7, 100) == 0);
+    $assert(sums_hold(p[0:32], 32));
+    $assert(nat_address_at(p[0:32], 12) == OUTSIDE);
+    $var: uint64 mapped <- nat_word(p[0:32], 20);
+    $assert(mapped >= 20000 && mapped <= 20010);
+    $assert(e.stats.active == 1);
+    $var: Arr[uint8:40] r;
+    packet(r[0:40], 17, PEER, 53, OUTSIDE, mapped, 32);
+    $assert(nat_engine_reverse(&e, r[0:32], 101) == 0);
+    $assert(sums_hold(r[0:32], 32));
+    $assert(nat_address_at(r[0:32], 16) == INSIDE && nat_word(r[0:32], 22) == 5000);
+    # another peer is not let in
+    packet(r[0:40], 17, PEER + 1, 53, OUTSIDE, mapped, 32);
+    $assert(nat_engine_reverse(&e, r[0:32], 101) == NAT_NOT_TRANSLATED);
+    # a stream segment in the middle of a connection opens nothing
+    packet(r[0:40], 6, INSIDE, 6000, PEER, 443, 40);
+    r[33] <- 16;
+    seal(r[0:40], 40);
+    $assert(nat_engine_forward(&e, r[0:40], &all, 1, 102) == ERR_NAT_TCP_STATE_INVALID);
+    packet(r[0:40], 6, INSIDE, 6000, PEER, 443, 40);
+    $assert(nat_engine_forward(&e, r[0:40], &all, 1, 102) == 0 && sums_hold(r[0:40], 40));
+    # the limit per host
+    packet(r[0:40], 17, INSIDE, 5001, PEER, 53, 32);
+    $assert(nat_engine_forward(&e, r[0:32], &all, 3, 102) == ERR_NAT_PORT_BLOCK_QUOTA_EXCEEDED);
+    $assert(e.stats.active == 2 && e.datagram.used == 1);
+    # a broken header checksum changes nothing
+    packet(r[0:40], 17, INSIDE, 5000, PEER, 53, 32);
+    r[8] <- 63;
+    $assert(nat_engine_forward(&e, r[0:32], &all, 3, 102) == ERR_NAT_CHECKSUM_INVALID);
+    # through our own address
+    packet(r[0:40], 17, INSIDE, 5000, OUTSIDE, 80, 32);
+    $assert(nat_engine_forward(&e, r[0:32], &all, 3, 102) == ERR_NAT_HAIRPIN_LOOP);
+    $var: uint64 first <- 0;
+    $while (first < 8 && (slots[first].live == 0 || slots[first].flow.protocol != 17)) { first += 1; }
+    $var: uint64 id <- nat_session_id(&e, first);
+    $assert(nat_engine_revoke(&e, id) == 0);
+    $assert(nat_engine_revoke(&e, id) == ERR_NAT_BINDING_NOT_FOUND);
+    packet(r[0:40], 17, PEER, 53, OUTSIDE, mapped, 32);
+    $assert(nat_engine_reverse(&e, r[0:32], 103) == NAT_NOT_TRANSLATED);
+    $assert(nat_engine_expire(&e, 100000, 100) == 1);
+    $assert(e.stats.active == 0 && e.stream.used == 0 && e.datagram.used == 0);
+}
+
+$test: "error_message_is_translated_with_its_carried_packet" {
+    $var: Arr[NatBinding:4] slots;
+    $var: Arr[uint64:4] forward;
+    $var: Arr[uint64:4] reverse;
+    $var: NatTable t;
+    $assert(nat_table_init(&t, slots[0:4], forward[0:4], reverse[0:4]) == 0);
+    $var: NatFlow f <- NatFlow { protocol: 17, inside: INSIDE, inside_port: 5000, peer: PEER, peer_port: 53 };
+    $var: uint64 slot <- 0;
+    $assert(nat_create(&t, &f, OUTSIDE, 20001, 1, &slot) == 0);
+    $var: Arr[uint8:40] original;
+    packet(original[0:40], 17, OUTSIDE, 20001, PEER, 53, 32);
+    $var: Arr[uint8:64] e;
+    $var: uint64 i <- 0;
+    $while (i < 64) { e[i] <- 0; i += 1; }
+    e[0] <- 0x45; nat_put_word(e[0:64], 2, 56); e[8] <- 60; e[9] <- 1;
+    put_four(e[0:64], 12, 0xC0000201); put_four(e[0:64], 16, OUTSIDE);
+    e[20] <- 3; e[21] <- 3;
+    i <- 0;
+    $while (i < 28) { e[28 + i] <- original[i]; i += 1; }
+    nat_put_word(e[0:64], 10, nat_checksum(e[0:20]));
+    nat_put_word(e[0:64], 22, nat_checksum(e[20:56]));
+    $var: uint64 found <- 99;
+    $assert(nat_error_inward(&t, e[0:56], &found) == 0);
+    $assert(found == slot);
+    $assert(nat_sum(e[0:20]) == 0xFFFF && nat_sum(e[20:56]) == 0xFFFF && nat_sum(e[28:48]) == 0xFFFF);
+    $assert(nat_address_at(e[0:64], 16) == INSIDE && nat_address_at(e[0:64], 40) == INSIDE && nat_word(e[0:64], 48) == 5000);
+    # translated back by the outward direction
+    put_four(e[0:64], 12, INSIDE); put_four(e[0:64], 16, 0xC0000201);
+    $var: Arr[uint8:40] delivered;
+    packet(delivered[0:40], 17, PEER, 53, INSIDE, 5000, 32);
+    i <- 0;
+    $while (i < 28) { e[28 + i] <- delivered[i]; i += 1; }
+    nat_put_word(e[0:64], 10, 0); nat_put_word(e[0:64], 10, nat_checksum(e[0:20]));
+    nat_put_word(e[0:64], 22, 0); nat_put_word(e[0:64], 22, nat_checksum(e[20:56]));
+    $assert(nat_error_outward(&t, e[0:56], &found) == 0);
+    $assert(nat_address_at(e[0:64], 12) == OUTSIDE && nat_address_at(e[0:64], 44) == OUTSIDE && nat_word(e[0:64], 50) == 20001);
+    $assert(nat_sum(e[0:20]) == 0xFFFF && nat_sum(e[20:56]) == 0xFFFF && nat_sum(e[28:48]) == 0xFFFF);
+    # unmatched and truncated messages are refused
+    $assert(nat_error_outward(&t, e[0:56], &found) == ERR_NAT_ICMP_ERROR_UNMATCHED);
+    $assert(nat_error_inward(&t, e[0:40], &found) == ERR_NAT_MALFORMED_PACKET_HEADER);
+}
+
+$test: "later_fragments_follow_the_first" {
+    $var: Arr[NatFragment:2] cache;
+    nat_fragment_init(cache[0:2]);
+    $var: Arr[uint8:40] p;
+    packet(p[0:40], 17, INSIDE, 5000, PEER, 53, 32);
+    nat_put_word(p[0:40], 4, 77); nat_put_word(p[0:40], 6, 4);
+    nat_put_word(p[0:40], 10, 0); nat_put_word(p[0:40], 10, nat_checksum(p[0:20]));
+    $assert(nat_fragment_rewrite(cache[0:2], p[0:32], 10) == ERR_NAT_FRAGMENT_REASSEMBLY_FAILED);
+    $assert(nat_fragment_remember(cache[0:2], INSIDE, PEER, 77, 17, 0, OUTSIDE, 10) == 0);
+    $assert(nat_fragment_rewrite(cache[0:2], p[0:32], 11) == 0);
+    $assert(nat_address_at(p[0:40], 12) == OUTSIDE && nat_sum(p[0:20]) == 0xFFFF);
+    put_four(p[0:40], 12, INSIDE);
+    nat_put_word(p[0:40], 10, 0); nat_put_word(p[0:40], 10, nat_checksum(p[0:20]));
+    $assert(nat_fragment_rewrite(cache[0:2], p[0:32], 40) == ERR_NAT_FRAGMENT_REASSEMBLY_FAILED);
+}
+
+$test: "headers_exchange_between_versions" {
+    $var: Arr[uint8:64] four;
+    $var: Arr[uint8:96] six;
+    $var: Arr[uint8:64] back;
+    $var: Arr[uint8:16] a;
+    $var: Arr[uint8:16] b;
+    $var: uint64 i <- 0;
+    $while (i < 16) { a[i] <- (i + 1) as uint8; b[i] <- (200 - i) as uint8; i += 1; }
+    $var: uint64 length <- 0;
+    $var: uint64 protocol <- 0;
+    $var: Arr[uint64:3] protocols;
+    protocols[0] <- 6; protocols[1] <- 17; protocols[2] <- 1;
+    $var: uint64 k <- 0;
+    $while (k < 3) {
+        protocol <- protocols[k];
+        packet(four[0:64], protocol, INSIDE, 5000, PEER, 53, 44);
+        $assert(nat_four_to_six(four[0:44], a[0:16], b[0:16], six[0:96], &length) == 0);
+        $assert(length == 64);
+        $var: uint64 next <- six[6] as uint64;
+        $assert(nat_fold(nat_sum(six[8:40]) + 24 + next + nat_sum(six[40:64])) == 0xFFFF);
+        $var: Arr[uint8:4] s;
+        $var: Arr[uint8:4] d;
+        i <- 0;
+        $while (i < 4) { s[i] <- four[12 + i]; d[i] <- four[16 + i]; i += 1; }
+        $assert(nat_six_to_four(six[0:64], s[0:4], d[0:4], 9, back[0:64], &length) == 0);
+        $assert(length == 44 && sums_hold(back[0:44], 44));
+        $assert(back[8] == 62);
+        $assert(nat_six_to_four(six[0:50], s[0:4], d[0:4], 9, back[0:64], &length) == ERR_NAT_MALFORMED_PACKET_HEADER);
+        k += 1;
+    }
+}
+
+$test: "mapping_server_grants_renews_and_refuses" {
+    $var: Arr[NatMapping:4] entries;
+    $var: Arr[uint8:16] external;
+    $var: Arr[uint8:16] client;
+    $var: Arr[uint8:12] nonce;
+    $var: Arr[uint8:16] none;
+    $var: uint64 i <- 0;
+    $while (i < 16) { external[i] <- 1; client[i] <- 2; none[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < 12) { nonce[i] <- (i + 3) as uint8; i += 1; }
+    $var: NatPorts stream;
+    $var: NatPorts datagram;
+    $assert(nat_ports_init(&stream, 30000, 30003) == 0 && nat_ports_init(&datagram, 30000, 30003) == 0);
+    $var: NatMappingServer s;
+    $assert(nat_mapping_server_init(&s, entries[0:4], external[0:16], 3600, 2, 1000) == 0);
+    $var: NatPermission all <- NatPermission { operations: 255, domain: 1, elevated: false };
+    $var: Arr[uint8:60] q;
+    $var: Arr[uint8:60] a;
+    $var: uint64 length <- 0;
+    $var: uint64 code <- 0;
+    $assert(nat_mapping_request(client[0:16], nonce[0:12], 6, 8443, 30002, none[0:16], 7200, q[0:60]) == 0);
+    $assert(nat_mapping_serve(&s, &stream, &datagram, q[0:60], client[0:16], &all, 5, 1001, a[0:60], &length, &code) == 0 && code == 0);
+    $var: uint64 result <- 0;
+    $var: uint64 lifetime <- 0;
+    $var: uint64 epoch <- 0;
+    $var: uint64 port <- 0;
+    $var: Arr[uint8:16] got;
+    $assert(nat_mapping_answer(a[0:60], nonce[0:12], 6, 8443, &result, &lifetime, &epoch, &port, got[0:16]) == 0);
+    $assert(lifetime == 3600 && port == 30002 && epoch == 1 && got[0] == 1);
+    $var: Arr[uint8:16] who;
+    $var: uint64 inside <- 0;
+    $assert(nat_mapping_lookup(&s, 6, 30002, 1002, who[0:16], &inside) && inside == 8443 && who[3] == 2);
+    # another nonce cannot take it over
+    q[24] <- 99;
+    $assert(nat_mapping_serve(&s, &stream, &datagram, q[0:60], client[0:16], &all, 5, 1002, a[0:60], &length, &code) == 0 && code == NAT_RESULT_NOT_AUTHORIZED);
+    q[24] <- nonce[0];
+    # a forged client address
+    $assert(nat_mapping_serve(&s, &stream, &datagram, q[0:60], external[0:16], &all, 5, 1002, a[0:60], &length, &code) == 0 && code == NAT_RESULT_ADDRESS_MISMATCH);
+    # short and answering datagrams are dropped
+    $assert(nat_mapping_serve(&s, &stream, &datagram, q[0:24], client[0:16], &all, 5, 1002, a[0:60], &length, &code) == ERR_NAT_MALFORMED_PACKET_HEADER);
+    $assert(nat_mapping_serve(&s, &stream, &datagram, a[0:60], client[0:16], &all, 5, 1002, a[0:60], &length, &code) == ERR_NAT_MALFORMED_PACKET_HEADER);
+    # removal
+    $assert(nat_mapping_request(client[0:16], nonce[0:12], 6, 8443, 0, none[0:16], 0, q[0:60]) == 0);
+    $assert(nat_mapping_serve(&s, &stream, &datagram, q[0:60], client[0:16], &all, 5, 1003, a[0:60], &length, &code) == 0 && code == 0);
+    $assert(!nat_mapping_lookup(&s, 6, 30002, 1003, who[0:16], &inside) && stream.used == 0);
+}

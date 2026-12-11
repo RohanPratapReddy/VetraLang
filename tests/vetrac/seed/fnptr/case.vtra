@@ -1,0 +1,49 @@
+$fn: put(ptr b, int64 k, int64 v) -> void { store_i64(b + k * 8, v); }
+
+$fn: add_one(int64 x) -> int64 { $ret x + 1; }
+$fn: mul_two(int64 x, int64 y) -> int64 { $ret x * y; }
+$fn: six(int64 a, int64 b, int64 c, int64 d, int64 e, int64 f) -> int64 { $ret a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6; }
+$fn: square(double x) -> double { $ret x * x; }
+$fn: halve(double x) -> double { $ret x / 2.0; }
+$fn: bump(ptr cell) -> void { store_i64(cell, load_i64(cell) + 10); }
+
+$fn: apply_twice(int64 fp, int64 x) -> int64 { $ret call_ptr(fp, call_ptr(fp, x)); }
+$fn: apply_d(int64 fp, double x) -> double { $ret call_ptr_double(fp, x); }
+
+$fn: integrate(int64 fp, double a, double b, int64 n) -> double {
+    $var: double h <- (b - a) / n;
+    $var: double s <- 0.0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: double x <- a + h * (i + 0.5);
+        s <- s + call_ptr_double(fp, x);
+        i <- i + 1;
+    }
+    $ret s * h;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr b <- $sys_mmap(4096);
+    $var: int64 f <- fn_addr(add_one);
+    put(b, 0, call_ptr(f, 41));
+    put(b, 1, apply_twice(fn_addr(add_one), 5));
+    put(b, 2, call_ptr(fn_addr(mul_two), 6, 7));
+    put(b, 3, call_ptr(fn_addr(six), 1, 2, 3, 4, 5, 6));
+    put(b, 4, f_bits(apply_d(fn_addr(square), 1.5)));
+    put(b, 5, f_bits(apply_d(fn_addr(halve), 9.0)));
+    $var: ptr cell <- b + 1024;
+    store_i64(cell, 1);
+    call_ptr(fn_addr(bump), cell);
+    call_ptr(fn_addr(bump), cell);
+    put(b, 6, load_i64(cell));
+    put(b, 7, fn_addr(add_one) == f);
+    put(b, 8, f_bits(integrate(fn_addr(square), 0.0, 3.0, 3000)));
+    put(b, 9, f_bits(call_ptr_double(fn_addr(halve), 5.0) + 1.0));
+    $var: int64 t <- fn_addr(mul_two);
+    $var: int64 sel <- 0;
+    $if (argc > 5) { sel <- 1; }
+    $if (sel == 0) { t <- fn_addr(add_one); }
+    put(b, 10, call_ptr(t, 99, 2));
+    $var: int64 w <- $sys_write(1, b, 88);
+    $ret 0;
+}

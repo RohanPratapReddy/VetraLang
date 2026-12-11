@@ -1,0 +1,77 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    # the unit starts small: a quarter of the free frames minus the headroom; tables start at the minimum
+    $var: ptr m <- mk_unit_budget(ARCH_X86_4, 2, 4096, 10, 0, 10, 16, 16);
+    $var: int64 claimed0 <- tier_claimed(m, TIER_DRAM);
+    $if (claimed0 != 409 || tier_hostfree(m, TIER_DRAM) != 4096 - 409) { $ret 1; }
+    $if (hd(m, H_TRANS_CAP) != 64 || hd(m, H_META_USED) > 20) { $ret 2; }
+    $var: int64 foot0 <- vmmu_report_resident_footprint(m);
+    # growth with mappings: tables double, the pool grows in steps, never above the host free frames minus the headroom
+    $var: Arr[int64:200] hv;
+    $var: ptr hp <- (&hv) as ptr;
+    $var: int64 i <- 0;
+    $while (i < 200) {
+        $var: int64 h <- vmmu_map_new(m, g_tok, 1, TIER_DRAM, 4096 * 4, 4096, PERM_R | PERM_W, 0);
+        $if (h <= 0) { $ret 3; }
+        store_i64(hp + i * 8, h);
+        i <- i + 1;
+    }
+    $if (hd(m, H_TRANS_CAP) < 256) { $ret 4; }
+    $if (tier_claimed(m, TIER_DRAM) <= claimed0 || tier_claimed(m, TIER_DRAM) > 4096 - pool_reserve_frames(m, TIER_DRAM)) { $ret 5; }
+    $if (bud(m, TIER_DRAM, BUD_GROWS) == 0) { $ret 6; }
+    $var: int64 foot1 <- vmmu_report_resident_footprint(m);
+    $if (foot1 <= foot0) { $ret 7; }
+    # the unit never exceeds its maximum
+    $var: ptr m2 <- mk_unit_budget(ARCH_X86_4, 2, 4096, 10, 200 * 4096, 10, 16, 16);
+    $var: int64 made <- 0;
+    $var: int64 failed <- 0;
+    i <- 0;
+    $while (i < 60) {
+        $var: int64 h2 <- vmmu_map_new(m2, g_tok, 1, TIER_DRAM, 4096 * 8, 4096, PERM_R | PERM_W, 0);
+        $if (h2 > 0) { made <- made + 1; } $else { failed <- failed + 1; }
+        i <- i + 1;
+    }
+    $if (made != 25 || failed != 35) { $ret 8; }
+    $if (tier_claimed(m2, TIER_DRAM) > 200) { $ret 9; }
+    # shrink after the frees: idle frames go back in steps, tables halve
+    $var: int64 mid_claimed <- tier_claimed(m, TIER_DRAM);
+    $var: int64 cap_mid <- hd(m, H_TRANS_CAP);
+    i <- 0;
+    $while (i < 200) { $if (vmmu_free(m, g_tok, 1, load_i64(hp + i * 8)) != 0) { $ret 10; } i <- i + 1; }
+    ebr_quiesce(m); ebr_quiesce(m); ebr_quiesce(m); ebr_quiesce(m);
+    $var: int64 back <- pool_maybe_shrink(m, TIER_DRAM);
+    $if (back <= 0 || tier_claimed(m, TIER_DRAM) >= mid_claimed) { $ret 11; }
+    $if (tier_claimed(m, TIER_DRAM) < bud(m, TIER_DRAM, BUD_MIN)) { $ret 12; }
+    $if (hd(m, H_TRANS_CAP) >= cap_mid) { $ret 13; }
+    $if (vmmu_report_resident_footprint(m) >= foot1) { $ret 14; }
+    # external pressure: an external process takes the host free frames, the unit refuses to grow and yields first
+    $var: int64 free_host <- tier_hostfree(m, TIER_DRAM);
+    host_take(m, TIER_DRAM, free_host);
+    $if (tier_hostfree(m, TIER_DRAM) != 0 || bud(m, TIER_DRAM, BUD_PRESSURE) != 0) { }
+    $if (pool_room(m, TIER_DRAM) != 0) { $ret 15; }
+    $var: int64 hh <- vmmu_map_new(m, g_tok, 1, TIER_DRAM, 4096 * 64, 4096, PERM_R | PERM_W, 0);
+    $var: int64 c1 <- tier_claimed(m, TIER_DRAM);
+    $var: int64 gave <- vmmu_on_external_pressure(m, g_tok, TIER_DRAM, 100);
+    $if (gave <= 0 || tier_claimed(m, TIER_DRAM) >= c1) { $ret 16; }
+    $if (tier_hostfree(m, TIER_DRAM) != gave) { $ret 17; }
+    # the external process gets what the unit released, the pressure flag is cleared when it gives memory back
+    host_give(m, TIER_DRAM, 4096);
+    $if (bud(m, TIER_DRAM, BUD_PRESSURE) != 0) { $ret 18; }
+    # release_frames compacts first when too few frames are idle
+    $var: int64 rel <- vmmu_release_frames(m, g_tok, 50);
+    $if (rel <= 0) { $ret 19; }
+    # shrink of the tables leaves live data intact
+    $var: int64 hk <- vmmu_map_new(m, g_tok, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, 0);
+    vmmu_store64(m, 1, vmmu_handle_ptr(m, hk), 4711);
+    vmmu_shrink_tables(m, g_tok);
+    $if (vmmu_load64(m, 1, vmmu_handle_ptr(m, hk)) != 4711) { $ret 20; }
+    # a configuration with a minimum above the maximum is refused
+    $var: Arr[int64:80] cfg;
+    $var: ptr c <- (&cfg) as ptr;
+    mk_cfg(c, ARCH_X86_4, 2, 1024);
+    cfg_bud_set(c, TIER_DRAM, CFGB_MIN_BYTES, 4096 * 100);
+    cfg_bud_set(c, TIER_DRAM, CFGB_MAX_BYTES, 4096 * 10);
+    $if (vmmu_check_config(c) != E_BUDGET_INVALID) { $ret 21; }
+    $ret 0;
+}

@@ -1,0 +1,32 @@
+$struct: P { int64 x; int32 y; uint8 z; }
+$struct: Q { P p; int64 w; Arr[int32:3] a; }
+$fn: make(int64 x, int32 y, uint8 z) -> P {
+    $var: P p;
+    p.x <- x; p.y <- y; p.z <- z;
+    $ret p;
+}
+$fn: bump(P p) -> P {
+    $ret __agg_put__(p, 0, __agg_get__(p, 0) + 1);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: P a <- make(10, 20, 3);
+    $if (__agg_get__(a, 0) != 10) { $ret 1; }
+    $if (__agg_get__(a, 1) != 20) { $ret 2; }
+    $if (__agg_get__(a, 2) != 3) { $ret 3; }
+    $var: P b <- __agg_put__(a, 1, 99);
+    $if (b.y != 99 || b.x != 10 || b.z != 3) { $ret 4; }
+    $if (a.y != 20) { $ret 5; }
+    $var: P c <- bump(bump(b));
+    $if (c.x != 12 || c.y != 99) { $ret 6; }
+    $var: Q q;
+    q.p <- c; q.w <- 5; q.a[0] <- 1; q.a[1] <- 2; q.a[2] <- 3;
+    $if (__agg_get__(q, 1) != 5) { $ret 7; }
+    $var: Q r <- __agg_put__(q, 1, 77);
+    $if (r.w != 77 || r.p.x != 12 || r.a[2] != 3) { $ret 8; }
+    $var: Arr[int32:3] arr;
+    arr[0] <- 4; arr[1] <- 5; arr[2] <- 6;
+    $var: Arr[int32:3] arr2 <- __agg_put__(arr, 2, 60);
+    $if (arr2[2] != 60 || arr2[0] != 4 || __agg_get__(arr2, 1) != 5) { $ret 9; }
+    $if (arr[2] != 6) { $ret 10; }
+    $ret 0;
+}

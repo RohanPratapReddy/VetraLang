@@ -1,0 +1,55 @@
+$lang: 6;
+# the registry host in a program of its own, on a loopback port, run beside registry_remote. Every connection starts
+# with the digest the host claims for its image; then each frame is one request. A request the host refuses outright
+# closes the connection. It ends by itself when no connection arrives for twenty seconds.
+$import: ./expect;
+$import: ./wire;
+$import: ./disk;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+$struct: registry_host { registry_table table; registry_caller caller; }
+
+$var: registry_host host;
+
+$fn: serve(int64 d) -> uint64 {
+    $var: $list[uint8] image;
+    $var: uint64 i <- 0;
+    $while (i < 64) { image.push(7); i <- i + 1; }
+    $if (!put_frame(d, &image)) { $ret 0; }
+    $var: uint64 served <- 0;
+    $while (ready(d, 20000)) {
+        $var: $list[uint8] request;
+        $if (!take_frame(d, &mut request)) { $break; }
+        $match (vndi_registry_serve(&mut host.table, &host.caller, &request, base_ns)) {
+            Err(f) => { say("refused " + str_from_u64(f.code as uint64) + "\n"); $break; }
+            Ok(reply) => { $if (!put_frame(d, &reply)) { $break; } served <- served + 1; }
+        }
+    }
+    $ret served;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    host.caller.program_identity <- "tester";
+    host.caller.level <- naming_privilege::administrator_level;
+    $var: int64 d <- vndi_os_call(vndi_os_socket, 2, 1, 0, 0, 0);
+    $if (d < 0) { say("no socket\n"); $ret 1; }
+    $var: Arr[uint32:1] one;
+    one[0] <- 1;
+    vndi_os_call(vndi_os_setsockopt, d, 1, 2, (&one) as ptr as int64, 4);
+    $var: Arr[uint8:16] name;
+    address_of(47371, &mut name);
+    $if (vndi_os_call(vndi_os_bind, d, (&name) as ptr as int64, 16, 0, 0) != 0) { say("port taken\n"); $ret 1; }
+    $if (vndi_os_call(vndi_os_listen, d, 4, 0, 0, 0) != 0) { say("no listen\n"); $ret 1; }
+    say("listening\n");
+    $var: uint64 connections <- 0;
+    $var: uint64 requests <- 0;
+    $while (connections < 32 && ready(d, 20000)) {
+        $var: int64 c <- vndi_os_call(vndi_os_accept, d, 0, 0, 0, 0);
+        $if (c < 0) { $continue; }
+        requests <- requests + serve(c);
+        vndi_close_descriptor(c);
+        connections <- connections + 1;
+        say("connection " + str_from_u64(connections) + " requests " + str_from_u64(requests) + "\n");
+    }
+    $ret 0;
+}

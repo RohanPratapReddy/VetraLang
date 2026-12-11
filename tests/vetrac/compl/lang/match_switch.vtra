@@ -1,0 +1,67 @@
+$fn: classify(x: int64) -> int64 {
+    $match (x) {
+        0 => { $ret 10; }
+        1 => { $ret 11; }
+        2 | 3 => { $ret 12; }
+        7 => { $ret 17; }
+        100 => { $ret 20; }
+        0 - 5 => { $ret 25; }
+        _ => { $ret 99; }
+    }
+    $ret 98;
+}
+$fn: small(b: uint8) -> int64 {
+    $var: int64 r <- 0;
+    $match (b) {
+        200 => { r <- 1; }
+        201 => { r <- 2; }
+        255 => { r <- 3; }
+        0 => { r <- 4; }
+        _ => { r <- 5; }
+    }
+    $ret r;
+}
+$fn: dup(x: int64) -> int64 {
+    $match (x) {
+        4 => { $ret 1; }
+        5 => { $ret 2; }
+        4 => { $ret 3; }
+        6 => { $ret 4; }
+        _ => { $ret 0; }
+    }
+    $ret 7;
+}
+$fn: nodefault(x: int32) -> int64 {
+    $var: int64 r <- 50;
+    $match (x) {
+        1 => { r <- 1; }
+        2 => { r <- 2; }
+        3 => { r <- 3; }
+        4 => { r <- 4; }
+    }
+    $ret r;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 bad <- 0;
+    $if (classify(0) != 10) { bad <- bad + 1; }
+    $if (classify(1) != 11) { bad <- bad + 1; }
+    $if (classify(2) != 12) { bad <- bad + 1; }
+    $if (classify(3) != 12) { bad <- bad + 1; }
+    $if (classify(4) != 99) { bad <- bad + 1; }
+    $if (classify(7) != 17) { bad <- bad + 1; }
+    $if (classify(100) != 20) { bad <- bad + 1; }
+    $if (classify(0 - 5) != 25) { bad <- bad + 1; }
+    $if (classify(0 - 6) != 99) { bad <- bad + 1; }
+    $if (small(200) != 1) { bad <- bad + 1; }
+    $if (small(201) != 2) { bad <- bad + 1; }
+    $if (small(255) != 3) { bad <- bad + 1; }
+    $if (small(0) != 4) { bad <- bad + 1; }
+    $if (small(128) != 5) { bad <- bad + 1; }
+    $if (dup(4) != 1) { bad <- bad + 1; }
+    $if (dup(5) != 2) { bad <- bad + 1; }
+    $if (dup(6) != 4) { bad <- bad + 1; }
+    $if (dup(7) != 0) { bad <- bad + 1; }
+    $if (nodefault(3) != 3) { bad <- bad + 1; }
+    $if (nodefault(9) != 50) { bad <- bad + 1; }
+    $ret bad;
+}

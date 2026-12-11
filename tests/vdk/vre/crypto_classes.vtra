@@ -1,0 +1,88 @@
+$lang: 6;
+# crypto_classes.vtra : the classes of _base/crypto over the fixed form primitives (compl only): the smoke tests of the library, an HMAC key
+# longer than a block (RFC 4231 case 6), one keyed HMAC used twice, and the error cases of the XChaCha20-Poly1305 class.
+$import: ../../../vetra/vdk/vre/vlib/_base/crypto/vpi;
+
+$fn: fill(n: uint64, v: uint8) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(v); i <- i + 1; }
+    $ret out;
+}
+
+$fn: text(p: ptr) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 b <- 0;
+    $loop {
+        $unsafe { b <- load_u8(p + i as int64) as uint64; }
+        $if (b == 0) { $break; }
+        out.push(b as uint8);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: mac_cases() -> int64 {
+    $var: $list[uint8] long_key <- fill(131, 0xAA);
+    $var: $list[uint8] msg <- text("Test Using Larger Than Block-Size Key - Hash Key First\0");
+    $var: $list[uint8] tag <- HmacSha256::compute(&long_key, &msg);
+    $if (tag.len() != 32 || tag[0] != 0x60 || tag[1] != 0xE4 || tag[2] != 0x31 || tag[3] != 0x59 || tag[31] != 0x54) { $ret 11; }
+    $var: HmacSha256 hm <- HmacSha256::new(&long_key);
+    $var: $list[uint8] first <- hm.mac(&msg);
+    $var: $list[uint8] second <- hm.mac(&msg);
+    $if (!ct_bytes_eq(&first, &tag) || !ct_bytes_eq(&second, &tag)) { $ret 12; }
+    hm.wipe();
+    $var: $list[uint8] after <- hm.mac(&msg);
+    $if (ct_bytes_eq(&after, &tag)) { $ret 13; }
+    $var: $list[uint8] none <- [];
+    $if (!ct_bytes_eq(&none, &none) || ct_bytes_eq(&none, &tag)) { $ret 14; }
+    zeroize_bytes(&mut tag);
+    $if (tag[0] != 0 || tag[31] != 0) { $ret 15; }
+    $ret 0;
+}
+
+$fn: aead_cases() -> int64 {
+    $var: $list[uint8] key <- fill(32, 7);
+    $var: $list[uint8] nonce <- fill(24, 9);
+    $var: $list[uint8] aad <- [];
+    $var: $list[uint8] plain <- [];
+    $var: $list[uint8] sealed <- [];
+    $var: int64 result <- 0;
+    $match: XChaCha20Poly1305Aead::new(&key) {
+        Result[XChaCha20Poly1305Aead, CipherError]::Ok(box) => {
+            $match: box.seal(&nonce, &plain, &aad) {
+                Result[$list[uint8], CipherError]::Ok(s) => { sealed <- s; },
+                Result[$list[uint8], CipherError]::Err(_) => { result <- 21; }
+            }
+            $if (result == 0 && sealed.len() != 16) { result <- 22; }
+            $if (result == 0) {
+                $match: box.open(&nonce, &sealed, &aad) {
+                    Result[$list[uint8], CipherError]::Ok(p) => { $if (p.len() != 0) { result <- 23; } },
+                    Result[$list[uint8], CipherError]::Err(_) => { result <- 24; }
+                }
+            }
+            $var: $list[uint8] short <- fill(15, 0);
+            $match: box.open(&nonce, &short, &aad) {
+                Result[$list[uint8], CipherError]::Ok(_) => { result <- 25; },
+                Result[$list[uint8], CipherError]::Err(e) => { $if (e != CipherError::ERR_CIPHER_TAG_MISMATCH) { result <- 26; } }
+            }
+            $var: $list[uint8] bad <- fill(12, 0);
+            $match: box.seal(&bad, &plain, &aad) {
+                Result[$list[uint8], CipherError]::Ok(_) => { result <- 27; },
+                Result[$list[uint8], CipherError]::Err(e) => { $if (e != CipherError::ERR_CIPHER_BAD_NONCE_LENGTH) { result <- 28; } }
+            }
+        },
+        Result[XChaCha20Poly1305Aead, CipherError]::Err(_) => { result <- 29; }
+    }
+    $ret result;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $if (!crypto_core_smoke_test()) { $ret 1; }
+    $if (!crypto_hash_mac_kdf_smoke_test()) { $ret 2; }
+    $if (!crypto_ciphers_signatures_rng_smoke_test()) { $ret 3; }
+    $var: int64 r <- mac_cases();
+    $if (r == 0) { r <- aead_cases(); }
+    $ret r;
+}

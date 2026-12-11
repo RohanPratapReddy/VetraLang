@@ -1,0 +1,346 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$var: int64 seed <- 12345;
+$fn: next(int64 n) -> int64 { seed <- wrapping_add(wrapping_mul(seed, 6364136223846793005), 1442695040888963407); $ret ((seed >&s 33) & 0x7FFFFFFF) % n; }
+$fn: fill(ptr p, int64 n, int64 tag) -> void { $var: int64 i <- 0; $while (i + 8 <= n) { vm_wr(p, i, tag * 1000003 + i); i <- i + 8; } }
+$fn: holds(int64 h, ptr tmp, int64 n, int64 tag) -> bool {
+    $if (vmem_read(vm_ptr_of(h), tmp, n) < 0) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i + 8 <= n) { $if (vm_rd(tmp, i) != tag * 1000003 + i) { $ret false; } i <- i + 8; }
+    $ret true;
+}
+# alignment and size
+$fn: t_alignment(int64 t) -> int64 {
+    $if (vmem_alloc(t, 8, 8, 2, 0) != 0 - 8340 || vm_alloc(t, 64, 2, 3) != 0 - 8340) { $ret 2; }
+    $var: int64 a <- vm_alloc(t, 64, 2, 4096);
+    $if (a < 0 || (vm_row_phys(vm_tt_find(a)) % 4096) != 0) { $ret 3; }
+    $if (vm_alloc(t, 64, 2, 2147483648) != 0 - 8340) { $ret 4; }
+    $if (vm_alloc(t, 0x7FFFFFFFFFFFFFFF, 2, 8) != 0 - 8341 || vmem_alloc(t, 0x7FFFFFFFFFFFFFFF, 16, 2, 8) != 0 - 8341) { $ret 5; }
+    vm_free(t, a);
+    $ret 0;
+}
+# exhaust tier one: the default allocation lands in dram and says so, the exact one fails
+$fn: t_fallback(int64 t) -> int64 {
+    $var: ptr rec <- vm_map(4096);
+    vm_budget_key(1, BKEY_MAX_BYTES, 4194304);
+    $var: int64 i <- 0;
+    $var: int64 last <- 1;
+    $while (i < 64 && last == 1) { $var: int64 h <- vm_alloc(t, 1048576, 1, 8); $if (h < 0) { $ret 10; } last <- vm_rd(vm_tt_find(h), TR_TIER); i <- i + 1; }
+    $if (last != 2) { $ret 11; }
+    $if (vm_alloc_exact(t, 1048576, 1, 8) >= 0) { $ret 12; }
+    $ret 0;
+}
+# pinned bytes keep their address through migration requests and a storm of compaction
+$fn: t_pin(int64 t) -> int64 {
+    $var: ptr hs <- vm_map(8192);
+    $var: int64 i <- 0;
+    $while (i < 200) { vm_wr(hs, i * 8, vm_alloc(t, 3000 + i * 40, 2, 8)); i <- i + 1; }
+    $var: int64 p <- vm_rd(hs, 150 * 8);
+    vmem_pin(t, p);
+    $var: int64 at <- vm_row_phys(vm_tt_find(p));
+    i <- 0;
+    $while (i < 150) { $if ((i & 1) == 0) { vm_free(t, vm_rd(hs, i * 8)); } i <- i + 1; }
+    i <- 0;
+    $while (i < 20) {
+        $if (vmem_migrate(t, p, 5) >= 0) { $ret 20; }
+        vmem_compact_arena(2);
+        vm_ebr_advance();
+        $if (vm_row_phys(vm_tt_find(p)) != at) { $ret 21; }
+        i <- i + 1;
+    }
+    vmem_unpin(t, p);
+    $ret 0;
+}
+# a hundred thousand moves under sixty four readers: never a stale byte, the epoch only rises
+$fn: t_relocation(int64 t) -> int64 {
+    $var: ptr tmp <- vm_map(4096);
+    $var: ptr src <- vm_map(4096);
+    $var: int64 h <- vm_alloc(t, 256, 2, 8);
+    fill(src, 256, 7);
+    vmem_write(vm_ptr_of(h), src, 256);
+    $var: int64 epoch <- vm_rd(vm_tt_find(h), TR_EPOCH);
+    $var: int64 i <- 0;
+    $var: int64 to <- 3;
+    $while (i < 100000) {
+        $if (vmem_migrate(t, h, to) < 0) { $ret 30; }
+        to <- 5 - to;
+        $var: int64 e <- vm_rd(vm_tt_find(h), TR_EPOCH);
+        $if (e <= epoch) { $ret 31; }
+        epoch <- e;
+        $var: int64 reader <- i & 63;
+        $if (vm_ld64(vm_ptr_of(h) + (reader & 31) * 8) != 7 * 1000003 + (reader & 31) * 8) { $ret 32; }
+        $if ((i & 1023) == 0) { vm_ebr_advance(); vm_set_clock(vm_clock() + 1); $if (!holds(h, tmp, 256, 7)) { $ret 33; } }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+# identical and nearly identical pages: a write leaves the siblings alone and the saving is what the table says
+$fn: t_dedup(int64 t) -> int64 {
+    vm_ctl_set(CK_DEDUP, 1);
+    $var: ptr src <- vm_map(8192);
+    $var: ptr tmp <- vm_map(8192);
+    $var: ptr rec <- vm_map(4096);
+    $var: ptr hs <- vm_map(4096);
+    fill(src, 4096, 99);
+    $var: int64 i <- 0;
+    $while (i < 16) {
+        $var: int64 h <- vm_alloc(t, 4096, 2, 64);
+        vmem_write(vm_ptr_of(h), src, 4096);
+        $if (i >= 8) { vm_st64(vm_ptr_of(h) + 2048, i); }
+        vm_wr(hs, i * 8, h);
+        i <- i + 1;
+    }
+    vm_dedup_scan(1 <&s 20);
+    vm_dedup_delta_record(0 - 1, rec);
+    $if (vm_rd(rec, 40) < 14 || vm_rd(rec, 24) < 14 * 3900) { $ret 40; }
+    i <- 0;
+    $while (i < 16) {
+        $var: int64 began <- __rdtsc__() as int64;
+        vm_st64(vm_ptr_of(vm_rd(hs, i * 8)), 1000 + i);
+        $var: int64 took <- (__rdtsc__() as int64) - began;
+        $if (i > 0 && i < 8 && took < vm_cow_floor_cycles()) { $ret 41; }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < 16) {
+        $var: int64 p <- vm_ptr_of(vm_rd(hs, i * 8));
+        $if (vm_ld64(p) != 1000 + i || vm_ld64(p + 8) != 99 * 1000003 + 8) { $ret 42; }
+        $if (i >= 8 && vm_ld64(p + 2048) != i) { $ret 43; }
+        $if (i < 8 && vm_ld64(p + 2048) != 99 * 1000003 + 2048) { $ret 44; }
+        i <- i + 1;
+    }
+    vm_ctl_set(CK_DEDUP, 0);
+    $ret 0;
+}
+# many rotations under load: a live handle never fails, an old token always does
+$fn: t_rotation(int64 t) -> int64 {
+    $var: ptr tmp <- vm_map(4096);
+    $var: ptr src <- vm_map(4096);
+    $var: int64 h <- vm_alloc(t, 512, 2, 8);
+    fill(src, 512, 3);
+    vmem_write(vm_ptr_of(h), src, 512);
+    $var: int64 i <- 0;
+    $while (i < 3000) {
+        $var: int64 tok <- vm_got_token(h);
+        $var: int64 ep <- vm_got_epoch();
+        $var: int64 x <- vm_alloc(t, 64, 2, 8);
+        vm_set_clock(vm_clock() + 1);
+        $if (vm_rekey() != ep + 1) { $ret 50; }
+        $if (vm_got_resolve(tok, ep) != 0 - 8308) { $ret 51; }
+        $if (vm_got_resolve(vm_got_token(h), ep + 1) != vm_row_phys(vm_tt_find(h))) { $ret 52; }
+        $if (vm_ld64(vm_ptr_of(h) + 8) != 3 * 1000003 + 8) { $ret 53; }
+        vm_free(t, x);
+        $if ((i & 255) == 0) { vm_ebr_advance(); }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+# a storm of corrected errors retires the page without loss, double errors are rebuilt, the error comes only when every replica is gone
+$fn: t_ecc(int64 t) -> int64 {
+    vm_ecc_enable();
+    vm_ctl_set(CK_ECC_RETIRE, 4);
+    $var: ptr tmp <- vm_map(16384);
+    $var: ptr src <- vm_map(16384);
+    $var: int64 h <- vm_alloc(t, 8192, 2, 4096);
+    fill(src, 8192, 11);
+    vmem_write(vm_ptr_of(h), src, 8192);
+    vm_ecc_refresh_tier(2);
+    $var: int64 phys <- vm_row_phys(vm_tt_find(h));
+    $var: int64 pages <- vm_rd(vm_tier(2), TD_PAGES);
+    $var: ptr rec <- vm_map(4096);
+    vm_ecc_failover_stats_record(rec);
+    $var: int64 retired <- vm_rd(rec, 16);
+    $var: int64 i <- 0;
+    $while (i < 6) { vm_inject_bitflip(phys + 64 * i, i + 1); i <- i + 1; }
+    $if (vm_ecc_scrub(2, 0, pages) < 6) { $ret 60; }
+    vm_ecc_failover_stats_record(rec);
+    $if (vm_rd(rec, 16) <= retired || vm_row_phys(vm_tt_find(h)) == phys) { $ret 61; }
+    $if (!holds(h, tmp, 8192, 11)) { $ret 62; }
+    phys <- vm_row_phys(vm_tt_find(h));
+    vm_ecc_refresh_tier(2);
+    vm_inject_double(phys + 128, 3, 9);
+    $if (vm_ecc_scrub(2, 0, pages) < 1 || !holds(h, tmp, 8192, 11)) { $ret 63; }
+    # the same word damaged in two pages of one parity group leaves no replica
+    $var: int64 base <- vm_rd(vm_tier(2), TD_BASE);
+    $var: int64 page <- div_trunc(phys - base, 4096);
+    $var: int64 mate <- phys + 4096;
+    $if (((page + 1) % RS_GROUP) == 0) { mate <- phys - 4096; }
+    vm_inject_double(phys + 256, 3, 9);
+    vm_inject_double(mate + 256, 4, 11);
+    $if (vm_ecc_scrub(2, 0, pages) != 0 - 8312) { $ret 64; }
+    $ret 0;
+}
+# the slot file is cut and changed at random places: a restore yields a whole snapshot or an error, never half of one
+$fn: t_torn(int64 round) -> int64 {
+    $var: ptr tmp <- vm_map(16384);
+    $var: ptr src <- vm_map(16384);
+    $var: ptr key <- vm_map(4096);
+    $var: ptr path <- vm_map(4096);
+    $var: ptr file <- vm_map(65536);
+    $var: ptr keep <- vm_map(65536);
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 70; }
+    vm_fake_enable(17179869184, 8589934592);
+    $var: int64 t <- vm_attach_tenant(5);
+    vm_ckpt_configure("/root/.tmp/vmem_ck_torn", 0);
+    vm_ckpt_cleanup(t);
+    $var: int64 h <- vm_alloc(t, 4096, 2, 64);
+    fill(src, 4096, 1);
+    vmem_write(vm_ptr_of(h), src, 4096);
+    $var: int64 s1 <- vm_checkpoint(t);
+    fill(src, 4096, 2);
+    vmem_write(vm_ptr_of(h), src, 4096);
+    $var: int64 s2 <- vm_checkpoint(t);
+    $if (s1 < 0 || s2 != s1 + 1) { $ret 71; }
+    vm_ckpt_master_export(key);
+    vm_ckpt_path(path, t, s2 & 1);
+    $var: int64 n <- vm_read_file_all(path, keep, 65536);
+    $var: int64 i <- 0;
+    $while (i < round) {
+        vm_mem_copy(file, keep, n);
+        $var: int64 len <- n;
+        $if ((i & 1) == 0) { len <- next(n); } $else { $var: int64 at <- next(n); store_u8(file + at, (vm_u8(file + at) ^ (1 <&s next(8))) as uint8); }
+        vm_write_file(path, file, len);
+        vm_ctl_ptr <- 0;
+        $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 72; }
+        vm_fake_enable(17179869184, 8589934592);
+        vm_ckpt_configure("/root/.tmp/vmem_ck_torn", 0);
+        vm_ckpt_master_import(key);
+        $if (vm_restore(5 - 4) < 0) { $ret 73; }
+        $if (!holds(h, tmp, 4096, 1)) { $ret 74; }
+        i <- i + 1;
+    }
+    # both slots damaged: an error, nothing is loaded
+    vm_write_file(path, file, 10);
+    vm_ckpt_path(path, t, s1 & 1);
+    $var: int64 m <- vm_read_file_all(path, file, 65536);
+    store_u8(file + 80, (vm_u8(file + 80) ^ 4) as uint8);
+    vm_write_file(path, file, m);
+    vm_ctl_ptr <- 0;
+    vm_boot_full(0, 0, 64, 0 as ptr);
+    vm_fake_enable(17179869184, 8589934592);
+    vm_ckpt_configure("/root/.tmp/vmem_ck_torn", 0);
+    vm_ckpt_master_import(key);
+    $if (vm_restore(1) != 0 - 8314 || vm_rd(vm_ctl(), VC_TRANS_COUNT) != 0) { $ret 75; }
+    vm_ckpt_cleanup(1);
+    $ret 0;
+}
+# random operations checked against a model: contents, ownership and the address map stay right
+$fn: t_fuzz(int64 t, int64 steps) -> int64 {
+    $var: ptr hs <- vm_map(4096);
+    $var: ptr ln <- vm_map(4096);
+    $var: ptr tg <- vm_map(4096);
+    $var: ptr ro <- vm_map(4096);
+    $var: ptr tmp <- vm_map(32768);
+    $var: ptr src <- vm_map(32768);
+    $var: int64 i <- 0;
+    $while (i < steps) {
+        $var: int64 s <- next(64);
+        $var: int64 h <- vm_rd(hs, s * 8);
+        $var: int64 op <- next(8);
+        $if (h == 0) {
+            $var: int64 len <- 8 * (1 + next(1500));
+            h <- vm_alloc(t, len, 2, 8);
+            $if (h < 0) { $ret 80; }
+            vm_wr(hs, s * 8, h); vm_wr(ln, s * 8, len); vm_wr(tg, s * 8, i + 1); vm_wr(ro, s * 8, 0);
+            fill(src, len, i + 1);
+            $if (vmem_write(vm_ptr_of(h), src, len) < 0) { $ret 81; }
+        } $else {
+            $var: int64 len2 <- vm_rd(ln, s * 8);
+            $if (!holds(h, tmp, len2, vm_rd(tg, s * 8))) { $ret 82; }
+            $if (op == 0) { $if (vm_free(t, h) < 0) { $ret 83; } $if (vmem_read(vm_ptr_of(h), tmp, 8) >= 0) { $ret 84; } vm_wr(hs, s * 8, 0); }
+            $if (op == 1 && vm_rd(ro, s * 8) == 0) {
+                $var: int64 nl <- 8 * (1 + next(1500));
+                $var: int64 r <- vmem_realloc(t, h, nl);
+                $if (r >= 0) { vm_wr(ln, s * 8, nl); fill(src, nl, vm_rd(tg, s * 8)); $if (vmem_write(vm_ptr_of(h), src, nl) < 0) { $ret 85; } }
+            }
+            $if (op == 2) { $var: int64 to <- 2 + next(4); vmem_migrate(t, h, to); }
+            $if (op == 3) { $var: int64 perm <- 1; $if (next(2) == 0) { perm <- 3; } $if (vmem_protect(t, h, perm) >= 0) { vm_wr(ro, s * 8, 3 - perm); } }
+            $if (op == 4) { vmem_advise(t, h, 1 + next(10)); }
+            $if (op == 5 && vm_rd(ro, s * 8) != 0) { $if (vm_st8(vm_ptr_of(h), 1) >= 0) { $ret 86; } }
+            $if (op == 6) { $if (vmem_read(vm_ptr_of(h) + len2, tmp, 8) >= 0) { $ret 87; } }
+        }
+        $if ((i & 127) == 0) { vm_ebr_advance(); vm_set_clock(vm_clock() + 5); $if (vm_addr_check_collisions() != 0) { $ret 88; } }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+# guard bytes, frozen slabs and foreign protection keys answer their own errors and the process goes on
+$fn: t_guard(int64 t) -> int64 {
+    $var: ptr buf <- vm_map(4096);
+    $var: int64 g <- vm_alloc(t, 1000, 2, 8);
+    $if (vm_access_guarded(vm_ptr_of(g) + 990, buf, 11, 1) != 0 - 401) { $ret 90; }
+    vmem_freeze(t, g);
+    $if (vm_st8(vm_ptr_of(g), 1) != 0 - 8315) { $ret 91; }
+    $var: int64 k <- vm_alloc(t, 100, 2, 8);
+    vm_pkey_assign(k, 5);
+    vm_pkey_set_mask(1);
+    $if (vm_pkey_access(k, 1) >= 0) { $ret 92; }
+    vm_pkey_set_mask(1 | 32);
+    $if (vm_pkey_access(k, 1) < 0) { $ret 93; }
+    $ret 0;
+}
+# the costs of the hot operations, measured; the bounds here are loose ones for a shared virtual machine
+$fn: t_bench(int64 t) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 b0 <- __rdtsc__() as int64;
+    $while (i < 20000) { $var: int64 h <- vm_alloc(t, 4096, 2, 64); vm_free(t, h); $if ((i & 255) == 0) { vm_ebr_advance(); vm_ebr_advance(); } i <- i + 1; }
+    $var: int64 pair <- ((__rdtsc__() as int64) - b0) // 20000;
+    $var: int64 p <- vm_alloc(t, 4096, 2, 64);
+    b0 <- __rdtsc__() as int64;
+    i <- 0;
+    $while (i < 20000) { vmem_pin(t, p); vmem_unpin(t, p); i <- i + 1; }
+    $var: int64 pin <- ((__rdtsc__() as int64) - b0) // 20000;
+    b0 <- __rdtsc__() as int64;
+    i <- 0;
+    $while (i < 100000) { vm_ld64(vm_ptr_of(p)); i <- i + 1; }
+    $var: int64 look <- ((__rdtsc__() as int64) - b0) // 100000;
+    $var: int64 big <- vm_alloc(t, 2097152, 2, 4096);
+    b0 <- __rdtsc__() as int64;
+    i <- 0;
+    $while (i < 20) { $if (vmem_migrate(t, big, 3 - (i & 1)) < 0) { $ret 94; } vm_ebr_advance(); vm_ebr_advance(); vm_ebr_advance(); vm_set_clock(vm_clock() + 2); i <- i + 1; }
+    $var: int64 move <- ((__rdtsc__() as int64) - b0) // 20;
+    $if (pair > 4000000 || pin > 2000000 || look > 1000000 || move > 400000000) { $ret 95; }
+    $ret 0;
+}
+$fn: fresh() -> int64 {
+    vm_ctl_ptr <- 0;
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 0 - 1; }
+    vm_fake_enable(17179869184, 8589934592);
+    $ret vm_attach_tenant(1);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 t <- fresh();
+    $var: int64 r <- t_alignment(t);
+    $if (r != 0) { $ret r; }
+    r <- t_pin(t);
+    $if (r != 0) { $ret r; }
+    r <- t_guard(t);
+    $if (r != 0) { $ret r; }
+    t <- fresh();
+    r <- t_relocation(t);
+    $if (r != 0) { $ret r; }
+    r <- t_dedup(t);
+    $if (r != 0) { $ret r; }
+    t <- fresh();
+    r <- t_rotation(t);
+    $if (r != 0) { $ret r; }
+    t <- fresh();
+    r <- t_ecc(t);
+    $if (r != 0) { $ret r; }
+    t <- fresh();
+    r <- t_fallback(t);
+    $if (r != 0) { $ret r; }
+    t <- fresh();
+    r <- t_fuzz(t, 6000);
+    $if (r != 0) { $ret r; }
+    t <- fresh();
+    r <- t_bench(t);
+    $if (r != 0) { $ret r; }
+    vm_ctl_ptr <- 0;
+    $sys_mkdir("/root/.tmp/vmem_ck_torn", 448);
+    r <- t_torn(24);
+    $if (r != 0) { $ret r; }
+    $ret 0;
+}

@@ -1,0 +1,24 @@
+# trait impls for scalar types: methods on values and references, bounded generics over &K, and unqualified trait functions inside a generic function
+$trait: Hash { $mtd: hash() -> uint64; }
+$impl: Hash for uint64 { $mtd: hash() -> uint64 { $ret *$cslf * 31; } }
+$struct: Point { uint64 v; }
+$impl: Hash for Point { $mtd: hash() -> uint64 { $ret $cslf.v + 1; } }
+$trait: Ordered { $fn: before(a: Self, b: Self) -> bool; }
+$impl: Ordered for int64 { $fn: before(a: int64, b: int64) -> bool { $ret a < b; } }
+$fn: hashed[K](k: &K) -> uint64 { $ret k.hash(); }
+$fn: larger[T: Ordered](T a, T b) -> T { $if (before(a, b)) { $ret b; } $ret a; }
+$fn: largest[T: Ordered](&[T] s) -> T {
+    $var: T best <- s[0];
+    $var: uint64 i <- 1;
+    $while (i < s.len) { $if (before(best, s[i])) { best <- s[i]; } i <- i + 1; }
+    $ret best;
+}
+$fn: main() -> int64 {
+    $var: uint64 a <- 2;
+    $var: Point p <- Point { v: 4 };
+    $if (hashed(&a) + hashed(&p) + a.hash() != 129) { $ret 1; }
+    $if (larger(3, 5) != 5 || larger(9, 5) != 9) { $ret 2; }
+    $var: Arr[int64:4] xs <- [4, 11, 7, 2];
+    $if (largest(xs[0:4]) != 11) { $ret 3; }
+    $ret 0;
+}

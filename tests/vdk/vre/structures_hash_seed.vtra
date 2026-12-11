@@ -1,0 +1,74 @@
+$lang: 6;
+# the process seed of the library hash tables: the keyed text hash against published values, the
+# repeatable and the table forms of the hasher, and hashed maps whose keys differ only in high bits
+
+$import: ../../../vetra/vdk/vre/vlib/_base/container/ds/core;
+$import: ../../../vetra/vdk/vre/vlib/_base/container/ds/assoc_flat/associative;
+$import: ../../../vetra/vdk/vre/vlib/_base/container/ds/ecosystem/java_ecosystem_ext;
+$import: ../../../vetra/vdk/vre/vlib/_base/container/ds/ecosystem/java_systems_containers;
+
+$fn: counted_bytes(n: uint64) -> str {
+    $var: $list[uint8] xs <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { xs.push(i as uint8); i <- i + 1; }
+    $ret dsa_list_text(&xs);
+}
+
+$test: "the keyed text hash matches the published values of two and four rounds" {
+    $var: uint64 k0 <- 0x0706050403020100;
+    $var: uint64 k1 <- 0x0F0E0D0C0B0A0908;
+    $assert(dsa_siphash(counted_bytes(0), k0, k1, 2, 4) == 0x726FDB47DD0E0E31);
+    $assert(dsa_siphash(counted_bytes(8), k0, k1, 2, 4) == 0x93F5F5799A932462);
+    $assert(dsa_siphash(counted_bytes(15), k0, k1, 2, 4) == 0xA129CA6149BE45E5);
+}
+
+$test: "the process seed is drawn once and text and integer hashes use it" {
+    $var: uint64 first <- dsa_process_seed();
+    $var: uint64 second <- dsa_process_seed_second();
+    $assert(first != 0 && second != 0 && first != second);
+    $assert(dsa_process_seed() == first);
+    $assert(dsa_process_seed_second() == second);
+    $var: str a <- "colliding";
+    $assert(a.hash() == dsa_siphash("colliding", first, second, 1, 3));
+    $assert(a.hash() != dsa_siphash("colliding", 0, 0, 1, 3));
+    $assert(dsa_table_hash(7) == dsa_table_hash(7));
+    $assert(dsa_table_hash(7) != dsa_table_hash(8));
+    $var: $list[uint8] long <- [97, 98, 99, 100, 101, 102, 103, 104, 105];
+    $assert(dsa_table_hash_bytes(&long) == dsa_siphash("abcdefghi", first, second, 1, 3));
+}
+
+$test: "a given seed repeats and the table form takes the process seed" {
+    $var: SplitMix64Hasher a <- SplitMix64Hasher::new(42);
+    $var: SplitMix64Hasher b <- SplitMix64Hasher::new(42);
+    $var: SplitMix64Hasher c <- SplitMix64Hasher::new(43);
+    $assert(a.hash_u64(5) == b.hash_u64(5));
+    $assert(a.hash_str("key") == b.hash_str("key"));
+    $assert(a.hash_str("key") != c.hash_str("key"));
+    $var: SplitMix64Hasher t <- SplitMix64Hasher::for_table();
+    $assert(t.state == dsa_process_seed());
+}
+
+$test: "hashed maps keep every key when the keys differ only in high bits" {
+    $var: UnorderedMap[uint64, uint64] m <- UnorderedMap[uint64, uint64]::new();
+    $var: TroveTLongIntHashMap trove <- TroveTLongIntHashMap::new();
+    $var: KolobokeLongLongMap koloboke <- KolobokeLongLongMap::new();
+    $var: JdkIdentityHashMap[uint64] identity <- JdkIdentityHashMap[uint64]::new(4096);
+    $var: uint64 i <- 1;
+    $while (i <= 1000) {
+        m.insert(i <&s 40, i);
+        trove.put((i <&s 40) as int64, i as int32);
+        koloboke.put((i <&s 40) as int64, i as int64);
+        identity.put(i <&s 40, i);
+        i <- i + 1;
+    }
+    i <- 1;
+    $var: uint64 found <- 0;
+    $while (i <= 1000) {
+        $assert(trove.get((i <&s 40) as int64) == (i as int32));
+        $assert(koloboke.get((i <&s 40) as int64) == (i as int64));
+        $match: m.find(i <&s 40) { Option[uint64]::Some(v) => { $if (v == i) { found <- found + 1; } }, Option[uint64]::None => {} }
+        $match: identity.get(i <&s 40) { Option[uint64]::Some(v) => { $if (v == i) { found <- found + 1; } }, Option[uint64]::None => {} }
+        i <- i + 1;
+    }
+    $assert(found == 2000);
+}

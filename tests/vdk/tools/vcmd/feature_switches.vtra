@@ -1,0 +1,45 @@
+$lang: 6;
+# feature_switches.vtra : the feature switches on the command line of `vetra`: the compiler words they become and what is refused before
+# anything runs. Only words are built here; no helper runs and nothing is written.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../../../../vetra/vdk/tools/vcmd/matrix/report::*;
+$import: ../../../../vetra/vdk/tools/vcmd/matrix/globals::*;
+$import: ../../../../vetra/vdk/tools/vcmd/matrix/switches::*;
+
+$fn: asked(disable: $list[str], enable: $list[str], kernel: uint64, out: &mut $list[str]) -> int64 {
+    $var: Ctx c <- ctx_new();
+    $ret sw_arguments(&mut c, &disable, &enable, kernel, out);
+}
+$fn: refused(disable: $list[str], enable: $list[str], kernel: uint64) -> bool {
+    $var: $list[str] out <- [];
+    $ret asked(disable, enable, kernel, &mut out) != ST_OK && out.len() == 0;
+}
+
+$test: "the switches become the words of the compiler, the preset first" {
+    $var: $list[str] out <- [];
+    $var: $list[str] disable <- ["floats,simd", "gpu"];
+    $var: $list[str] enable <- ["async"];
+    $assert(asked(disable, enable, 1, &mut out) == ST_OK);
+    $assert(out.len() == 4);
+    $assert(out[0] == "--preset=kernel");
+    $assert(out[1] == "--disable=floats,simd");
+    $assert(out[2] == "--disable=gpu");
+    $assert(out[3] == "--enable=async");
+}
+$test: "unknown and empty names are refused, borrow checking and memory safety among them" {
+    $var: $list[str] none <- [];
+    $assert(refused(["gadgets"], none, 0));
+    $assert(refused(["borrow_checking"], none, 0));
+    $assert(refused(["memory_safety"], none, 0));
+    $assert(refused(["floats,"], none, 0));
+    $assert(refused(none, ["gadgets"], 0));
+}
+$test: "contradicting requests are refused" {
+    $var: $list[str] none <- [];
+    $assert(refused(["floats"], ["floats"], 0));
+    $assert(refused(none, ["containers"], 1));
+    $assert(refused(none, ["generics"], 1));
+    $assert(refused(none, ["python_layout"], 0));
+    $assert(refused(none, ["dynamic_values"], 0));
+}

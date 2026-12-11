@@ -1,0 +1,165 @@
+$lang: 6;
+# The kernels written for both compilers answer bit for bit what the kernels of the math engine core answer.
+# compl only: the core uses lists. The exit status is the number of the failed case.
+$import: ../../../../vetra/vdk/engines/math/core/vpi;
+$import: ../../../../vetra/vdk/engines/math/plain/vpi;
+
+$fn: same(a: float64, b: float64) -> bool { $ret a.to_bits() == b.to_bits() || (a != a && b != b); }
+
+$fn: numbers() -> int32 {
+    $var: uint64 n <- 0;
+    $while (n < 3000) {
+        $if (disc_is_prime_mr(n) != plain_is_prime(n)) { $ret 1; }
+        $if (disc_pollard_rho(n) != plain_pollard_rho(n)) { $ret 2; }
+        $if (disc_tonelli_shanks(n, 1009) != plain_sqrt_mod(n, 1009)) { $ret 3; }
+        $if (disc_mod_inv(n $as int64, 360) != plain_inverse_mod(n $as int64, 360)) { $ret 4; }
+        n <- n + 1;
+    }
+    # operands of both signs: the quotient of the extended Euclid is cut toward zero in both
+    $var: int64 a <- -40;
+    $while (a <= 40) {
+        $var: int64 m <- -13;
+        $while (m <= 13) {
+            $var: $list[int64] g <- disc_ext_gcd(a, m);
+            $var: PlainBezout b;
+            plain_ext_gcd(a, m, &mut b);
+            $if (g[0] != b.gcd || g[1] != b.s || g[2] != b.t) { $ret 7; }
+            $if (m != 0 && disc_mod_inv(a, m) != plain_inverse_mod(a, m)) { $ret 8; }
+            m <- m + 1;
+        }
+        a <- a + 1;
+    }
+    $if (disc_pollard_rho(600851475143) != plain_pollard_rho(600851475143)) { $ret 5; }
+    $if (disc_is_prime_mr(18446744073709551557) != plain_is_prime(18446744073709551557)) { $ret 6; }
+    $ret 0;
+}
+
+$fn: recurrences() -> int32 {
+    $var: $list[float64] s <- [2.0, 3.0];
+    $var: uint64 i <- 2;
+    $while (i < 20) { s.push(s[i - 1] - 0.5 * s[i - 2] + 0.25); i <- i + 1; }
+    $var: PlainSeq p;
+    $if (!plain_seq_zero(&mut p, 0)) { $ret 10; }
+    i <- 0;
+    $while (i < s.len()) { $if (!plain_seq_push(&mut p, s[i])) { $ret 10; } i <- i + 1; }
+    $var: $list[float64] a <- disc_berlekamp_massey(&s, 0.000000001);
+    $var: PlainSeq b;
+    $if (!plain_find_recurrence(&p, 0.000000001, &mut b)) { $ret 11; }
+    $if (a.len() != b.len) { $ret 12; }
+    i <- 0;
+    $while (i < b.len) { $if (!same(a[i], b.at[i])) { $ret 13; } i <- i + 1; }
+    $var: float64 v <- 0.0;
+    $if (!plain_recurrence_term(&b, &p, 60, &mut v) || !same(v, disc_linear_recurrence(&a, &s, 60))) { $ret 14; }
+    $ret 0;
+}
+
+$fn: fill(x: &mut $list[Complex64], p: &mut PlainSignal, n: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 re <- ((i * 7) % 11) $as float64;
+        $var: float64 im <- ((i * 5) % 13) $as float64 * 0.25;
+        x.push(c64(re, im));
+        p.re[i] <- re;
+        p.im[i] <- im;
+        i <- i + 1;
+    }
+    p.len <- n;
+}
+
+$fn: matches(a: &$list[Complex64], b: &PlainSignal) -> bool {
+    $if (a.len() != b.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < b.len) {
+        $if (!same(a[i].re, b.re[i]) || !same(a[i].im, b.im[i])) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: transforms() -> int32 {
+    $var: $list[Complex64] x <- [];
+    $var: PlainSignal p;
+    fill(&mut x, &mut p, 64);
+    $var: $list[Complex64] f <- num_fft_radix2(&x);
+    $if (!plain_fft(&mut p, false) || !matches(&f, &p)) { $ret 20; }
+    $var: $list[Complex64] y <- [];
+    $var: PlainSignal q;
+    fill(&mut y, &mut q, 37);
+    $var: PlainSignal out;
+    $var: $list[Complex64] g <- num_fft_bluestein(&y);
+    $if (!plain_fft_any(&q, &mut out) || !matches(&g, &out)) { $ret 21; }
+    $var: $list[Complex64] h <- num_dft(&y);
+    plain_dft(&q, &mut out);
+    $if (!matches(&h, &out)) { $ret 22; }
+    $ret 0;
+}
+
+$fn: agree(a: &$list[float64], b: &PlainSeq) -> bool {
+    $if (a.len() != b.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < b.len) { $if (!same(a[i], b.at[i])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+$fn: reals() -> int32 {
+    $var: $list[float64] a <- [1.5, -2.0, 0.25, 4.0, 3.0, 0.0, -1.0, 8.0];
+    $var: PlainSeq p;
+    $if (!plain_seq_zero(&mut p, 0)) { $ret 30; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (!plain_seq_push(&mut p, a[i])) { $ret 30; } i <- i + 1; }
+    $var: PlainSeq out;
+    $var: $list[float64] c <- num_convolve_fft(&a, &a);
+    $if (!plain_convolve(&p, &p, &mut out) || !agree(&c, &out)) { $ret 31; }
+    $var: $list[float64] d <- num_dct2(&a);
+    plain_dct2(&p, &mut out);
+    $if (!agree(&d, &out)) { $ret 32; }
+    $var: $list[float64] w <- num_dwt_haar(&a);
+    $if (!plain_haar(&p, &mut out) || !agree(&w, &out)) { $ret 33; }
+    $var: $list[float64] h <- num_fwht(&a);
+    $if (!plain_fwht(&mut p) || !agree(&h, &p)) { $ret 34; }
+    $ret 0;
+}
+
+$fn: f_square(x: float64) -> float64 { $ret x * x; }
+$fn: f_magnitude(x: float64) -> float64 { $ret plain_abs(x); }
+$fn: f_wave(x: float64) -> float64 { $ret plain_sin(3.0 * x) + plain_exp(x); }
+$fn: f_step(x: float64) -> float64 { $if (x < 0.3) { $ret 0.0; } $ret 1.0; }
+$fn: f_root(x: float64) -> float64 { $ret plain_sqrt(plain_abs(x)); }
+$fn: f_inverse_root(x: float64) -> float64 { $ret 1.0 / plain_sqrt(x); }
+$fn: f_ripple(x: float64) -> float64 { $if (x == 0.0) { $ret 0.0; } $ret x * plain_sin(1.0 / x); }
+
+$fn: one_grad(f: $fn(float64) -> float64, x: float64) -> bool {
+    $var: DiffResult a <- num_grad_guarded(f, x, 0.0, 0.0, 0.0);
+    $var: PlainDiff b;
+    plain_grad(f, x, 0.0, 0.0, 0.0, &mut b);
+    $if ((a.status $as uint8) != (b.status $as uint8)) { $ret false; }
+    $ret same(a.value, b.value) && same(a.g_left, b.g_left) && same(a.g_right, b.g_right) && same(a.err_bound, b.err_bound);
+}
+
+$fn: one_quad(a: QuadResult, b: &PlainQuad) -> bool {
+    $ret same(a.value, b.value) && same(a.err_bound, b.err_bound) && a.evals == b.evals && a.converged == b.converged;
+}
+
+$fn: calculus() -> int32 {
+    $if (!one_grad(f_square, 3.0) || !one_grad(f_magnitude, 0.0) || !one_grad(f_wave, 0.7)) { $ret 40; }
+    $if (!one_grad(f_step, 0.3) || !one_grad(f_root, 0.0) || !one_grad(f_ripple, 0.0) || !one_grad(f_inverse_root, 0.0)) { $ret 41; }
+    $if (!same(num_grad2_guarded(f_wave, 0.4, 0.0), plain_grad_second(f_wave, 0.4, 0.0))) { $ret 42; }
+    $var: PlainQuad q;
+    plain_quad_adaptive(f_wave, 0.0, 3.0, 0.0000000001, 8, &mut q);
+    $if (!one_quad(num_quad_adaptive(f_wave, 0.0, 3.0, 0.0000000001, 8), &q)) { $ret 43; }
+    plain_quad_tanh_sinh(f_inverse_root, 0.0, 1.0, 45, 0.08, &mut q);
+    $if (!one_quad(num_quad_tanh_sinh(f_inverse_root, 0.0, 1.0, 45, 0.08), &q)) { $ret 44; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: int32 r <- numbers();
+    $if (r != 0) { $ret r; }
+    r <- recurrences();
+    $if (r != 0) { $ret r; }
+    r <- transforms();
+    $if (r != 0) { $ret r; }
+    r <- reals();
+    $if (r != 0) { $ret r; }
+    $ret calculus();
+}

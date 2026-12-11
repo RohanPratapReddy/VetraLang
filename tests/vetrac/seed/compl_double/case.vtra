@@ -1,0 +1,88 @@
+$lang: 6;
+$struct: pair { double x; double y; int64 tag; }
+$fn: half(v: double) -> double { $ret v * 0.5; }
+$fn: scale(v: double, k: int64) -> double { $ret v * k; }
+$fn: whole(k: int64) -> int64 { $ret k; }
+$fn: early(n: int64) -> int64 { $ret f_bits(late(n)); }
+$fn: late(v: double) -> double { $ret v + 1; }
+$fn: poly(x: double) -> double {
+    $var: double r <- 0.0;
+    $var: int64 i <- 0;
+    $while (i < 6) { r <- r * x + 3.0; i <- i + 1; }
+    $ret r;
+}
+$fn: newton(a: double) -> double {
+    $var: double g <- a;
+    $var: int64 i <- 0;
+    $while (i < 40) { g <- (g + a / g) * 0.5; i <- i + 1; }
+    $ret g;
+}
+$fn: sum_to(n: int64) -> double {
+    $var: double s <- 0;
+    $var: int64 i <- 1;
+    $while (i <= n) { s <- s + 1.0 / i; i <- i + 1; }
+    $ret s;
+}
+$fn: classify(v: double) -> int64 {
+    $if (v < 0.0) { $ret 1; }
+    $if (v == 0.0) { $ret 2; }
+    $if (v > 100) { $ret 3; }
+    $ret 4;
+}
+$fn: array_sum(a: ptr, n: int64) -> double {
+    $var: double s <- 0.0;
+    $var: int64 i <- 0;
+    $while (i < n) { s <- s + load_f64(a + i * 8); i <- i + 1; }
+    $ret s;
+}
+$fn: fields(a: double, b: int64) -> double {
+    $var: pair p;
+    p.x <- a;
+    p.y <- b;
+    p.tag <- 7;
+    $ret p.x * p.y + p.tag;
+}
+$fn: narrow(v: double) -> int64 { $var: int64 k <- v; $ret k; }
+$fn: widen(k: int64) -> double { $var: double d <- k; $ret d / 2; }
+$fn: negate(v: double) -> double { $ret -v; }
+$fn: fma_word(a: double, b: double, c: double) -> double { $ret f_fma(a, b, c); }
+$fn: words(a: double, b: double) -> int64 {
+    $var: int64 r <- 0;
+    $if (f_lt(a, b)) { r <- r + 1; }
+    $if (f_isnan(a - a)) { r <- r + 2; }
+    $if (f_ge(f_sqrt(b), 1.0)) { r <- r + 4; }
+    $if (f_floor(a) == 1.0 && f_ceil(a) == 2.0) { r <- r + 8; }
+    r <- r + to_int(f_round(b)) * 16;
+    $ret r;
+}
+$fn: ints(a: int64, b: int64) -> int64 {
+    $var: int64 r <- a * 3 - b / 2 + a % 5;
+    $if (a != b && !(a == 0) || b == 9) { r <- r + 1000; }
+    r <- r + (a & 12) + (a | 1) + (a ^ b) + (~a) + (a <&s 2) + (b >&s 1);
+    $if (a >= b) { r <- r + 100000; } $else $if (a <= 3) { r <- r + 200000; } $else { r <- r + 300000; }
+    $ret r;
+}
+$fn: loops(n: int64) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 acc <- 0;
+    $while (i < n) {
+        i <- i + 1;
+        $if (i == 3) { $continue; }
+        $if (i > 8) { $break; }
+        acc <- acc + i;
+    }
+    $ret acc;
+}
+$fn: add_one(v: double) -> double { $ret v + 1.0; }
+$fn: twice(f: ptr, v: double) -> double { $ret call_ptr_double(f, call_ptr_double(f, v)); }
+$fn: via_pointer(v: double) -> double { $ret twice(fn_addr(add_one), v); }
+$fn: sum6(a: int64, b: int64, c: int64, d: int64, e: int64, f: int64) -> int64 { $ret a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6; }
+$fn: indirect_int() -> int64 { $ret call_ptr(fn_addr(sum6), 1, 2, 3, 4, 5, 6); }
+$fn: mixed(a: double, b: int64, c: double) -> double { $ret a * b + c; }
+$fn: callee_mix() -> double { $ret mixed(2, 3.9, 1); }
+$fn: forward_caller(k: int64) -> double { $ret fwd(k, 2); }
+$fn: fwd(a: double, b: double) -> double { $ret a / b; }
+$fn: main(argc: int64, argv: ptr) -> int64 { $ret 0; }
+$fn: conv_ret() -> int64 { $ret 7.9; }
+$fn: conv_ret_d() -> double { $ret 3; }
+$fn: neg_whole() -> int64 { $ret whole(0 - 9.99); }

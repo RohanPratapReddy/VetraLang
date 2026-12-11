@@ -1,0 +1,39 @@
+# constructors of classes: Type.$build and Type::$build, defaults, a fallible constructor, a constructor inside a constructor
+$cls: ($name <- "Counter") {
+    $attr: step: int64 = 2;
+    $attr: total: int64;
+    $build: (int64 first, int64 times = 3) {
+        $var: int64 i <- 0;
+        $while (i < times) { $cslf.total <- $cslf.total + first; i <- i + 1; }
+    }
+    $mtd: get() -> int64 { $ret $cslf.total + $cslf.step; }
+}
+$enum: BuildError : uint8 { TooBig = 1 }
+$cls: ($name <- "Small") {
+    $attr: value: int64;
+    $build: (int64 v) -> Result[Small, BuildError] {
+        $if (v > 9) { $ret Result[Small, BuildError]::Err(BuildError::TooBig); }
+        $cslf.value <- v;
+        $ret Result[Small, BuildError]::Ok($cslf);
+    }
+}
+$cls: ($name <- "Pair") {
+    $attr: left: Counter;
+    $build: () { $cslf.left <- Counter.$build(10); }
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Counter c <- Counter.$build(5);
+    $if (c.get() != 17) { $ret 1; }
+    $var: Counter d <- Counter::$build(5, 1);
+    $if (d.get() != 7) { $ret 2; }
+    $var: int64 seen <- 0;
+    $match: Small::$build(4) {
+        Result[Small, BuildError]::Ok(s) => { seen <- s.value; },
+        Result[Small, BuildError]::Err(_) => { $ret 3; }
+    }
+    $if (seen != 4) { $ret 4; }
+    $if (Small::$build(40).is_ok()) { $ret 5; }
+    $var: Pair p <- Pair.$build();
+    $if (p.left.get() != 32) { $ret 6; }
+    $ret 0;
+}

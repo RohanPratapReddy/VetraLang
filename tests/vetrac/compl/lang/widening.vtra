@@ -1,0 +1,29 @@
+# the lossless widening set of datatypes,buffers,registers-and-containers.md 14.1, and exact comparison across signedness
+$fn: half(float64 x) -> float64 { $ret x / 2; }
+$fn: wide(float32 x) -> float64 { $ret x; }
+$fn: ints() -> bool {
+    $var: int8 a <- -3;
+    $var: uint64 big <- 18446744073709551615;
+    $var: uint32 u <- 7;
+    $var: int64 s <- u;
+    $var: int16 m <- -1;
+    $var: uint16 w <- 40000;
+    $var: int8 n <- -5;
+    $ret a < big && big > a && !(big < a) && big != a && !(a == big) && a <= big && s == 7 && m < u && u > m && w > n && big >= m;
+}
+$fn: floats() -> bool {
+    $var: int32 i <- 100001;
+    $var: uint8 b <- 200;
+    $var: float32 f <- b;
+    $var: float64 d <- i;
+    $var: float64 x <- d * 2 + b;
+    $var: float32 g <- f * b;
+    $var: float64 y <- f + i;
+    $var: float64 z <- i * 0.5 + f;
+    $ret x == 200202.0 && g == 40000.0 && y == 100201.0 && z == 50200.5 && half(i) == 50000.5 && wide(f) == 200.0 && i > 2.5 && f < d;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (!ints()) { $ret 1; }
+    $if (!floats()) { $ret 2; }
+    $ret 0;
+}

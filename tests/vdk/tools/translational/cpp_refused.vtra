@@ -1,0 +1,20 @@
+$lang: 6;
+# cpp_refused.vtra : C++ constructs outside the supported set are refused with the text their first line asks for and leave no output.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+$import: harness::*;
+
+$fn: main() -> int64 {
+    $var: $list[str] names <- stems("cpp/refused", ".cpp");
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: str name <- names[i];
+        $var: str source <- name + ".cpp";
+        copy_file(fixture("cpp/refused/" + source), source);
+        $var: str tree <- fixture("cpp/refused/" + name + ".tree.json");
+        refused(source, ["cpp", source, "--tree", tree], expectation(source, "// expect: ", "ERR_TRL"));
+        i <- i + 1;
+    }
+    $ret finish();
+}

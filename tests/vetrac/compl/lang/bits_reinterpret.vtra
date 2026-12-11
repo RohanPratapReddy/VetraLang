@@ -1,0 +1,52 @@
+# the fast inverse square root: the bits of a float32 are read as an integer and back
+$fn: inverse_sqrt(float32 number) -> float32 {
+    $var: float32 half <- number * 0.5f32;
+    $var: float32 y <- number;
+    $var: int32 i <*&> y;
+    i <- 0x5f3759df - (i >&s 1);
+    y <*&> i;
+    y <- y * (1.5f32 - half * y * y);
+    $ret y;
+}
+$struct: Words { uint32 lo; uint32 hi; }
+$fn: main() -> int64 {
+    $var: float32 one <- 1.0f32;
+    $var: uint32 u <*&> one;
+    $if (u != 0x3f800000) { $ret 1; }
+    # the results of the original after its single Newton step, bit for bit
+    $if (bitcast<uint32>(inverse_sqrt(4.0f32)) != 0x3eff910f) { $ret 2; }
+    $if (bitcast<uint32>(inverse_sqrt(2.0f32)) != 0x3f34f95e) { $ret 14; }
+    $if (bitcast<uint32>(inverse_sqrt(0.15625f32)) != 0x4021a191) { $ret 15; }
+    $var: float64 d <- 2.0;
+    $var: uint64 w <- bitcast<uint64>(d);
+    $if (w != 0x4000000000000000) { $ret 3; }
+    $if ($bitcast<float64>(w) != 2.0) { $ret 4; }
+    w <&*> d;
+    $if (d != 2.0) { $ret 5; }
+    d <&*> w;
+    $var: Words s <*&> w;
+    $if (s.lo != 0 || s.hi != 0x40000000) { $ret 6; }
+    s.hi <- 0x3ff00000;
+    s <&*> d;
+    $if (d != 1.0) { $ret 7; }
+    $var: Arr[uint8:4] bytes;
+    bytes <*&> u;
+    $if (bytes[3] != 0x3f || bytes[0] != 0) { $ret 8; }
+    bytes[0] <- 1;
+    bytes <&*> s.lo;
+    $if (s.lo != 0x3f800001) { $ret 9; }
+    # a copy, never a second name
+    $var: int32 k <*&> one;
+    k <- 0;
+    $if (one != 1.0f32) { $ret 10; }
+    $var: $list[uint32] l;
+    l.push(0);
+    l[0] <*&> one;
+    $if (l[0] != 0x3f800000) { $ret 11; }
+    (u + 1) <&*> one;
+    $var: uint32 next <*&> one;
+    $if (next != u + 1) { $ret 12; }
+    $var: int8 minus <- -1;
+    $if (bitcast<uint8>(minus) != 255) { $ret 13; }
+    $ret 0;
+}

@@ -1,0 +1,11 @@
+$struct: View { &uint64 at; }
+$fn: make(x: &uint64) -> Result[View, int64] { $ret Result[View, int64]::Ok(View { at: x }); }
+$fn: bad() -> Result[View, int64] {
+    $var: uint64 x <- 5;
+    $var: View v <- make(&x)?;
+    $ret Result[View, int64]::Ok(v);
+}
+$fn: main() -> int64 {
+    $match (bad()) { Result[View, int64]::Ok(v) => { $ret (*v.at) as int64; }, Result[View, int64]::Err(e) => { } }
+    $ret 0;
+}

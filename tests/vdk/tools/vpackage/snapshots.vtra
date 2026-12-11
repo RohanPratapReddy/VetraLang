@@ -1,0 +1,220 @@
+$lang: 6;
+# snapshots.vtra : signed indexes of the package tool (vulnerability fix VF-13): an index that nothing signs is refused unless the trust file
+# opts out, and a signed index refuses hidden, replayed, expired and unsigned versions.
+
+$import: ../../../../vetra/vdk/tools/vpackage/registry::*;
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+$import: ./world::*;
+
+$fn: count_of(text: str, part: str) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: str rest <- text;
+    $loop {
+        $var: int64 at <- rest.find(part);
+        $if (at < 0) {
+            $break;
+        }
+        n <- n + 1;
+        rest <- rest.slice(at as uint64 + part.length, rest.length);
+    }
+    $ret n;
+}
+
+# a registry with alpha 1.0.0 and the project "user" that needs it
+$fn: alpha_world() -> void {
+    h_remove_tree("reg", 0);
+    h_remove_tree("user", 0);
+    h_remove_tree("alpha", 0);
+    manifest("alpha", "alpha", "1.0.0", "");
+    assert(publish("alpha", SECRET) == 0);
+    manifest("user", "user", "0.1.0", "\"alpha\":\"^1.0\"");
+}
+$fn: snapshot_until(until: str) -> void {
+    assert(tool(["vpackage", "snapshot", "alpha", "--registry=reg", until]) == 0);
+    # the text to sign is read from the output before any other command replaces it
+    $var: str signature <- crypto_sign(SECOND, asked_hex());
+    $var: str key <- crypto_one("edpub", SECOND);
+    assert(tool(["vpackage", "snapshot", "alpha", "--registry=reg", until, "--key=" + key, "--signature=" + signature]) == 0);
+}
+
+$test: "an index that nothing signs is refused unless the trust file opts out" {
+    world();
+    $var: str key <- crypto_one("edpub", SECRET);
+    put("keys_only", "ed25519 " + key + " *\n");
+    put("bare", "ed25519 " + key + "\nindex unsigned\n");
+    assert(sync("app", "bare") == 8);
+    assert(complained("names a key and no package") && complained("'ed25519 <key> alpha acme/*'"));
+    assert(!present("app/pkg.lock"));
+    assert(sync("app", "keys_only") == 8);
+    assert(complained("would be read unsigned"));
+    assert(!present("app/pkg.lock") && !present("app/target/packages/bee-1.0.0"));
+    assert(tool(["vpackage", "sync", "--project=app", "--registry=reg"]) == 8);
+    assert(complained("would be read unsigned"));
+    assert(tool(["vpackage", "update", "--dry-run", "--project=app", "--registry=reg", "--trust=keys_only"]) == 8);
+    $var: str before <- text_of("app/registrar.pkg.yml");
+    assert(tool(["vpackage", "add", "dee@^1.2", "--project=app", "--registry=reg", "--trust=keys_only"]) != 0);
+    assert(text_of("app/registrar.pkg.yml") == before && !present("app/pkg.lock"));
+    put("both", "ed25519 " + key + " *\nindex ed25519 " + crypto_one("edpub", SECOND) + " *\nindex unsigned\n");
+    assert(sync("app", "both") == 8);
+    assert(complained("contradicts"));
+    # a package of a folder beside the project reads no index
+    h_remove_tree("lone", 0);
+    manifest("lone", "lone", "0.1.0", "\"local-thing\":{\"path\":\"../loc\"}");
+    assert(tool(["vpackage", "sync", "--project=lone"]) == 0);
+    assert(sync("app", "trust") == 0);
+    assert(complained("index unsigned"));
+}
+
+$test: "a trust file may ask every snapshot for an end" {
+    alpha_world();
+    $var: str key <- crypto_one("edpub", SECRET);
+    $var: str index_key <- crypto_one("edpub", SECOND);
+    put("ends", "ed25519 " + key + " *\nindex ed25519 " + index_key + " *\nindex ends\n");
+    put("alone", "ed25519 " + key + " *\nindex ends\n");
+    assert(snapshot("alpha", SECOND) == 0);
+    assert(sync("user", "ends") == 8);
+    assert(complained("states no end"));
+    assert(sync("user", "alone") == 8);
+    assert(complained("without an index key"));
+    snapshot_until("--until=" + str_from_i64(h_now() + 3600));
+    assert(sync("user", "ends") == 0);
+}
+
+$test: "a snapshot with an end is refused after it" {
+    alpha_world();
+    $var: str key <- crypto_one("edpub", SECRET);
+    put("signed", "ed25519 " + key + " *\nindex ed25519 " + crypto_one("edpub", SECOND) + " *\n");
+    assert(tool(["vpackage", "snapshot", "alpha", "--registry=reg", "--until=1000"]) == 8);
+    assert(complained("moment to come"));
+    snapshot_until("--until=" + str_from_i64(h_now() + 3600));
+    assert(text_of(rg_snapshot_path("reg", "alpha")).contains(" until="));
+    assert(sync("user", "signed") == 0);
+    # an end that is changed or taken away no longer carries the signature; an end that has passed refuses
+    $var: str line <- text_of(rg_snapshot_path("reg", "alpha"));
+    $var: int64 at <- line.find(" until=");
+    $var: str rest <- line.slice(at as uint64 + 1, line.length);
+    $var: int64 gap <- rest.find(" ");
+    $var: str head <- line.slice(0, at as uint64);
+    $var: str tail <- rest.slice(gap as uint64, rest.length);
+    h_unlink("user/pkg.seen");
+    put(rg_snapshot_path("reg", "alpha"), head + tail);
+    assert(sync("user", "signed") == 8);
+    assert(complained("does not verify"));
+    put(rg_snapshot_path("reg", "alpha"), head + " until=1000" + tail);
+    assert(sync("user", "signed") == 8);
+    assert(complained("has expired"));
+}
+
+$test: "listings verify under a trust file, and a proposed requirement comes only from a verified index" {
+    alpha_world();
+    $var: str key <- crypto_one("edpub", SECRET);
+    put("signed", "ed25519 " + key + " *\nindex ed25519 " + crypto_one("edpub", SECOND) + " *\n");
+    put("records", "ed25519 " + key + " *\nindex unsigned\n");
+    put("stranger", "ed25519 " + crypto_one("edpub", SECOND) + " *\nindex unsigned\n");
+    assert(tool(["vpackage", "info", "alpha", "--registry=reg"]) == 0);
+    assert(printed("nothing verified") && printed("alpha 1.0.0"));
+    assert(tool(["vpackage", "info", "alpha", "--registry=reg", "--trust=records"]) == 0);
+    assert(printed("the index is unsigned") && printed("alpha 1.0.0"));
+    assert(tool(["vpackage", "info", "alpha", "--registry=reg", "--trust=stranger"]) == 8);
+    assert(complained("not trusted") && !printed("alpha 1.0.0"));
+    assert(tool(["vpackage", "info", "alpha", "--registry=reg", "--trust=signed"]) == 8);
+    assert(complained("no readable signed snapshot"));
+    assert(tool(["vpackage", "search", "lph", "--registry=reg", "--trust=signed"]) == 8);
+    assert(!printed("alpha\n"));
+    assert(snapshot("alpha", SECOND) == 0);
+    assert(tool(["vpackage", "info", "alpha", "--registry=reg", "--trust=signed"]) == 0);
+    assert(printed("index and record signatures verified"));
+    assert(tool(["vpackage", "search", "lph", "--registry=reg", "--trust=signed"]) == 0);
+    assert(count_of(text_of("last.out"), "alpha\n") == 1);
+    assert(!present("pkg.seen"));
+    h_remove_tree("taker", 0);
+    manifest("taker", "taker", "0.1.0", "");
+    $var: str before <- text_of("taker/registrar.pkg.yml");
+    assert(tool(["vpackage", "add", "alpha", "--project=taker", "--registry=reg"]) == 8);
+    assert(complained("would be read unsigned"));
+    assert(tool(["vpackage", "add", "alpha", "--project=taker", "--registry=reg", "--trust=stranger"]) == 8);
+    assert(text_of("taker/registrar.pkg.yml") == before);
+    assert(tool(["vpackage", "add", "alpha", "--project=taker", "--registry=reg", "--trust=signed"]) == 0);
+    assert(text_of("taker/registrar.pkg.yml").contains("^1.0.0"));
+    # publishing says that the signed snapshot no longer covers the index
+    h_remove_tree("alpha", 0);
+    manifest("alpha", "alpha", "1.1.0", "");
+    assert(publish("alpha", SECRET) == 0);
+    assert(printed("stale until a new one is signed"));
+    assert(tool(["vpackage", "add", "alpha", "--workspace-dep", "--project=taker", "--registry=reg", "--trust=signed"]) != 0);
+}
+
+$test: "a signed index refuses hidden, replayed and unsigned versions" {
+    alpha_world();
+    $var: str key <- crypto_one("edpub", SECRET);
+    $var: str index_key <- crypto_one("edpub", SECOND);
+    put("plain", "ed25519 " + key + " *\nindex unsigned\n");
+    put("signed", "ed25519 " + key + " alpha\nindex ed25519 " + index_key + " al*\n");
+    assert(sync("user", "plain") == 0);
+    assert(complained("index unsigned"));
+    assert(sync("user", "signed") == 8);
+    assert(complained("no readable signed snapshot"));
+    assert(snapshot("alpha", SECOND) == 0);
+    assert(sync("user", "signed") == 0);
+    assert(present("user/pkg.seen"));
+    $var: str index <- rg_index_path("reg", "alpha");
+    $var: str old_index <- text_of(index);
+    $var: str old_snapshot <- text_of(rg_snapshot_path("reg", "alpha"));
+    h_remove_tree("alpha", 0);
+    manifest("alpha", "alpha", "1.1.0", "");
+    assert(publish("alpha", SECRET) == 0);
+    assert(sync("user", "signed") == 8);
+    assert(complained("not the one that its snapshot signs"));
+    assert(snapshot("alpha", SECOND) == 0);
+    assert(sync("user", "signed") == 0);
+    $var: str new_index <- text_of(index);
+    $var: str new_snapshot <- text_of(rg_snapshot_path("reg", "alpha"));
+    put(index, old_index);
+    put(rg_snapshot_path("reg", "alpha"), old_snapshot);
+    assert(sync("user", "signed") == 8);
+    assert(complained("is older"));
+    # a snapshot that is taken away is refused too
+    put(index, new_index);
+    h_unlink(rg_snapshot_path("reg", "alpha"));
+    assert(sync("user", "signed") == 8);
+    assert(complained("no readable signed snapshot"));
+    # a snapshot with another signature is refused and not remembered
+    $var: str forged <- new_snapshot.slice(0, new_snapshot.length - 129);
+    $var: uint64 i <- 0;
+    $while (i < 64) {
+        forged <- forged + "ab";
+        i <- i + 1;
+    }
+    put(rg_snapshot_path("reg", "alpha"), forged + "\n");
+    h_unlink("user/pkg.seen");
+    assert(sync("user", "signed") == 8);
+    assert(complained("does not verify"));
+    assert(!present("user/pkg.seen"));
+    put(rg_snapshot_path("reg", "alpha"), new_snapshot);
+
+    assert(tool(["vpackage", "yank", "alpha", "1.1.0", "--registry=reg"]) == 0);
+    assert(printed("stale"));
+    assert(tool(["vpackage", "yank", "alpha", "1.1.0", "--registry=reg"]) != 0);
+    assert(tool(["vpackage", "yank", "alpha", "9.9.9", "--registry=reg"]) != 0);
+    assert(sync("user", "signed") == 8);
+    assert(snapshot("alpha", SECOND) == 0);
+    h_remove_tree("late", 0);
+    manifest("late", "late", "0.1.0", "\"alpha\":\"^1.1\"");
+    assert(sync("late", "signed") != 0);
+    assert(complained("ERR_PKG_005"));
+    assert(tool(["vpackage", "info", "alpha", "--registry=reg"]) == 0);
+    assert(printed("alpha 1.1.0") && printed("(withdrawn)"));
+    assert(tool(["vpackage", "unyank", "alpha", "1.1.0", "--registry=reg"]) == 0);
+    assert(tool(["vpackage", "search", "lph", "--registry=reg"]) == 0);
+    assert(count_of(text_of("last.out"), "alpha\n") == 1);
+    assert(tool(["vpackage", "info", "../alpha", "--registry=reg"]) != 0);
+    assert(complained("ERR_PKG_003"));
+    assert(snapshot("alpha", SECOND) == 0);
+    put("narrow", "ed25519 " + key + " other*\nindex ed25519 " + index_key + " *\n");
+    assert(sync("late", "narrow") == 8);
+    assert(complained("not trusted for this name"));
+    put("narrow_index", "ed25519 " + key + " *\nindex ed25519 " + index_key + " other*\n");
+    assert(sync("late", "narrow_index") == 8);
+    assert(complained("not trusted for this index"));
+}

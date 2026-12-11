@@ -1,0 +1,11 @@
+# while a reference to an element behind a field is held, a method that changes the variable is refused
+$struct: Bag { $list[int64] xs; }
+$impl: Bag {
+    $mtd: grow() -> int64 { $cslf.xs.push(1); $ret 7; }
+}
+$fn: main() -> int64 {
+    $var: Bag b <- Bag { xs: [0, 0] };
+    $var: &mut int64 r <- &mut b.xs[1];
+    *r <- b.grow();
+    $ret b.xs[1];
+}

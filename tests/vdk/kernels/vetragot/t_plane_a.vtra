@@ -1,0 +1,175 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/plane;
+$import: h;
+$fn: fillp(ptr p, uint64 n, uint64 seed) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { gs8(p, i, ((i * 13 + seed * 5) & 255)); i <- i + 1; }
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr g <- $sys_mmap(268435456) as ptr;
+    $if (vg_setup(g, 8192, 20) != E_NONE) { $ret 1; }
+    $var: uint64 s <- vg_session(g);
+    $var: ptr sc <- $sys_mmap(4194304) as ptr;
+    $var: ptr err <- sc;
+    $var: ptr out <- sc + 100;
+    $var: ptr d1 <- sc + 65536;
+    $var: ptr d2 <- sc + 131072;
+    fillp(d1, 4096, 3);
+    # ---- the request ring: submit, pump, poll
+    $var: uint64 c1 <- plane_submit(g, OP_BIND, 0, 0, 4096, TIER_DRAM, 0, err);
+    $if (c1 == 0 || gl64(err, 0) != E_NONE) { $ret 2; }
+    $if (plane_poll(g, c1, out) != E_NONE || gl64(out, 0) != 1) { $ret 3; }
+    $if (plane_pump(g, s + 1, 10) != E_FORBIDDEN_GOT) { $ret 4; }
+    $if (plane_pump(g, s, 10) != 1) { $ret 5; }
+    $if (plane_poll(g, c1, out) != E_NONE || gl64(out, 0) != 2 || gl64(out, 8) == 0) { $ret 6; }
+    $var: uint64 h <- gl64(out, 8);
+    plane_release_completion(g, c1);
+    $if (plane_poll(g, c1, out) != E_TRANS_MISS) { $ret 7; }
+    $var: uint64 c2 <- plane_submit(g, OP_WRITE, 0, h, 0, ptr_u(d1), 4096, err);
+    $var: uint64 c3 <- plane_submit(g, OP_READ, 0, h, 0, ptr_u(d2), 4096, err);
+    $var: uint64 c4 <- plane_submit(g, OP_FREE, 0, h + 1000, 0, 0, 0, err);
+    $if (c2 == 0 || c3 == 0 || c4 == 0) { $ret 8; }
+    $if (plane_pump(g, s, 10) != 3) { $ret 9; }
+    $if (!g_equal(d1, d2, 4096)) { $ret 10; }
+    $if (plane_poll(g, c4, out) != E_TRANS_MISS || gl64(out, 0) != 3) { $ret 11; }
+    $if (op_exec_class(OP_FREE) != 2 || op_exec_class(OP_READ) != 0 || op_exec_class(OP_BIND) != 1) { $ret 12; }
+    # a ring that fills: level one of the ladder, background work is shed, the ring grows and shrinks
+    $var: uint64 i <- 0;
+    $var: uint64 fails <- 0;
+    $while (i < 200) {
+        $if (plane_submit(g, OP_PIN, 0, h, 0, 0, 0, err) == 0) { fails <- fails + 1; }
+        i <- i + 1;
+    }
+    $if (gl64(g, G_SUP + 40) < 1) { $ret 13; }
+    $if (!rq_resize(g, 128) || rq_cap(g) != 128) { $ret 13; }
+    $var: uint64 cd <- plane_submit(g, OP_DEDUP, 0, 0, 10, 0, 0, err);
+    $while (rq_len(g) > 0) { plane_pump(g, s, 50); }
+    plane_pump(g, s, 1); plane_pump(g, s, 1);
+    $if (rq_cap(g) > 64) { $ret 14; }
+    $if (cd != 0) { $if (plane_poll(g, cd, out) != E_ROUTE_SATURATED && gl64(g, G_SHED) == 1) { $ret 15; } }
+    $if (gl64(g, G_FB_LEVEL) != 0 && gl64(g, G_FB_LEVEL) != 1) { $ret 16; }
+    # unpin everything that was pinned
+    $var: uint64 pins <- gl64(owner_row(g, 0, h, err), R_PIN) & 0xFFFFFFFF;
+    $var: uint64 pk <- 0;
+    $while (pk < pins) { got_unpin(g, 0, h); pk <- pk + 1; }
+    # ---- clones
+    $if (clone_tick(g, s, 40000, 100000) != E_POLICY_INVALID) { $ret 17; }
+    $if (clone_init(g, s, 8) != E_NONE) { $ret 18; }
+    $var: uint64 now <- 1000000;
+    $var: uint64 r1 <- 0;
+    $var: uint64 tk <- 0;
+    $while (tk < 6 && clone_count(g) < 4) {
+        now <- now + 20000;
+        r1 <- clone_tick(g, s, 65536, now);
+        tk <- tk + 1;
+    }
+    $if (clone_count(g) != 4) { $ret 19; }
+    # at the bound a burst is a typed refusal
+    now <- now + 20000;
+    $if (clone_tick(g, s, 65536, now) != E_CLONE_POOL) { $ret 20; }
+    # the handles spread over the shards
+    $var: uint64 seen <- 0;
+    i <- 1;
+    $while (i < 200) { seen <- seen | (1 <&s shard_of(g, i)); i <- i + 1; }
+    $if (seen == 1 || seen == 0) { $ret 21; }
+    # a clone that does not beat loses its lease
+    clone_beat(g, 1, now + 10); clone_beat(g, 2, now + 10);
+    $var: uint64 rv <- clone_watchdog(g, s, now + 1000);
+    $if (rv != 3 && rv != 1) { $ret 22; }
+    $if (clone_count(g) + rv != 4) { $ret 23; }
+    # low load for 500 ms: the newest half goes
+    $var: uint64 live0 <- clone_count(g);
+    $var: uint64 q <- 0;
+    now <- now + 100000;
+    $while (q < 40) { now <- now + 20000; clone_tick(g, s, 0, now); q <- q + 1; }
+    $if (clone_count(g) >= live0 && live0 > 1) { $ret 24; }
+    $if (clone_count(g) < 1) { $ret 25; }
+    # ---- the state machine
+    $if (fsm_state(g) != ST_IDLE) { $ret 26; }
+    $if (!fsm_rotation(g)) { $ret 27; }
+    $if (fsm_step(g, 0) != ST_IDLE || fsm_step(g, GD_TIMER) != ST_IDLE) { $ret 28; }
+    $if (fsm_step(g, GD_RING_OVER) != ST_CATA) { $ret 29; }
+    $if (fsm_step(g, GD_CONTAINED) != ST_IDLE) { $ret 30; }
+    $if (fsm_step(g, GD_TAMPER) != ST_ILLEGAL || fsm_step(g, GD_TRAP_HANDLED) != ST_IDLE) { $ret 31; }
+    $if (fsm_step(g, GD_BURST) != ST_SPAWN || fsm_step(g, GD_SHARD_FLIP) != ST_IDLE) { $ret 32; }
+    $if (fsm_step(g, GD_COOLDOWN) != ST_DRAIN || fsm_step(g, GD_RING_DRAINED) != ST_IDLE) { $ret 33; }
+    $if (fsm_step(g, GD_ECC) != ST_ECC || fsm_step(g, GD_ECC_DONE) != ST_IDLE) { $ret 34; }
+    $if (fsm_step(g, GD_CKPT_TIMER) != ST_CKPT || fsm_step(g, GD_SLOT_FLIPPED) != ST_IDLE) { $ret 35; }
+    $if (fsm_step(g, GD_OOM) != ST_FLUSHING || fsm_step(g, GD_GAPS) != ST_SLIDING) { $ret 36; }
+    $if (fsm_step(g, GD_HEADROOM_LOW) != ST_STREAM || fsm_step(g, GD_CPUFULL) != ST_REROUTE) { $ret 37; }
+    $if (fsm_step(g, GD_HANDOFF) != ST_BACKPATCH || fsm_step(g, GD_REFS_DONE) != ST_COMMIT || fsm_step(g, GD_BARRIER) != ST_IDLE) { $ret 38; }
+    $if (fsm_step(g, GD_SHADOW_READY) != ST_SHADOW || fsm_step(g, GD_SHARED_WRITE) != ST_DEDUP || fsm_step(g, GD_COW_DONE) != ST_BACKPATCH) { $ret 39; }
+    $if (fsm_step(g, GD_REFS_DONE) != ST_COMMIT || fsm_step(g, GD_BARRIER) != ST_IDLE) { $ret 40; }
+    $if (fsm_transitions(g) < 20) { $ret 41; }
+    # ---- supervision
+    $var: ptr st <- sc + 2000;
+    sup_status(g, st);
+    $if (gl64(st, 120) != 1 || sup_health(g) != E_NONE) { $ret 42; }
+    $if (sup_quiesce(g, s + 1) != E_FORBIDDEN_GOT) { $ret 43; }
+    $if (plane_submit(g, OP_PIN, 0, h, 0, 0, 0, err) == 0) { $ret 44; }
+    $if (sup_quiesce(g, s) != E_NONE) { $ret 45; }
+    $if (plane_submit(g, OP_PIN, 0, h, 0, 0, 0, err) != 0 || gl64(err, 0) != E_QUEUE_FULL) { $ret 46; }
+    $if (sup_health(g) != E_NOT_RUNNING) { $ret 47; }
+    $if (sup_drain(g, s, 100) != 0 || gl64(g, G_RUN) != RUN_QUIESCED) { $ret 48; }
+    $if (sup_resume(g, s) != E_NONE || gl64(g, G_RUN) != RUN_RUNNING) { $ret 49; }
+    $if (sup_health(g) != E_NONE) { $ret 50; }
+    $var: uint64 ep <- got_epoch(g);
+    $if (sup_on_signal(g, s, SIG_HUP) != E_NONE || got_epoch(g) != ep + 1) { $ret 51; }
+    $if (sup_on_signal(g, s, SIG_USR1) != E_NONE) { $ret 52; }
+    $if (sup_on_signal(g, s, 63) != E_NONE || gl64(g, G_SIG + 8) != 1) { $ret 53; }
+    $if (sup_on_signal(g, s, SIG_STOP) != E_NONE || gl64(g, G_RUN) == RUN_RUNNING) { $ret 54; }
+    $if (sup_on_signal(g, s, SIG_CONT) != E_NONE || gl64(g, G_RUN) != RUN_RUNNING) { $ret 55; }
+    $if (sup_on_signal(g, s + 1, SIG_TERM) != E_FORBIDDEN_GOT) { $ret 56; }
+    # a reset keeps the data of the handles
+    plane_submit(g, OP_PIN, 0, h, 0, 0, 0, err);
+    $if (sup_reset(g, s) != E_NONE || rq_len(g) != 0 || clone_count(g) > 1) { $ret 57; }
+    g_zero(d2, 4096);
+    $if (got_read(g, 0, h, 0, d2, 4096) != E_NONE || !g_equal(d1, d2, 4096)) { $ret 58; }
+    # ---- signed orders
+    $var: ptr key <- sc + 3000;
+    $var: uint64 ki <- 0;
+    $while (ki < 32) { gs8(key, ki, ki * 3 + 1); ki <- ki + 1; }
+    $var: ptr ord <- sc + 3100;
+    order_make(g, 1, ORD_ROTATE, 0, 0, 77, ord);
+    $if (got_order_accept(g, ord) != E_ORDER_REJECTED) { $ret 59; }
+    $if (order_key_install(g, s + 1, key) != E_FORBIDDEN_GOT) { $ret 60; }
+    $if (order_key_install(g, s, key) != E_NONE) { $ret 61; }
+    order_make(g, 1, ORD_ROTATE, 0, 0, 77, ord);
+    ep <- got_epoch(g);
+    $if (got_order_accept(g, ord) != E_NONE || got_epoch(g) != ep + 1) { $ret 62; }
+    # a replay and a forged tag are rejected
+    $if (got_order_accept(g, ord) != E_ORDER_REJECTED) { $ret 63; }
+    order_make(g, 2, ORD_QUIESCE, 0, 0, 77, ord);
+    gs8(ord, 20, gl8(ord, 20) ^ 1);
+    $if (got_order_accept(g, ord) != E_ORDER_REJECTED) { $ret 64; }
+    order_make(g, 2, ORD_QUIESCE, 0, 0, 77, ord);
+    gs8(ord, 50, gl8(ord, 50) ^ 8);
+    $if (got_order_accept(g, ord) != E_ORDER_REJECTED) { $ret 65; }
+    order_make(g, 2, ORD_QUIESCE, 0, 0, 77, ord);
+    $if (got_order_accept(g, ord) != E_NONE || gl64(g, G_RUN) == RUN_RUNNING) { $ret 66; }
+    order_make(g, 3, ORD_RESUME, 0, 0, 77, ord);
+    $if (got_order_accept(g, ord) != E_NONE || gl64(g, G_RUN) != RUN_RUNNING) { $ret 67; }
+    order_make(g, 3, ORD_RESUME, 0, 0, 77, ord);
+    $if (got_order_accept(g, ord) != E_ORDER_REJECTED) { $ret 68; }
+    $if (gl64(g, G_ORDREJ) != 5 || gl64(g, G_ORDOK) != 3) { $ret 69; }
+    order_make(g, 4, 99, 0, 0, 77, ord);
+    $if (got_order_accept(g, ord) != E_POLICY_INVALID) { $ret 70; }
+    # the ring zero session of the caller is not changed by an order
+    $if (!ring0_ok(g, s)) { $ret 71; }
+    # ---- device fault (level 4)
+    $var: uint64 hv <- got_bind(g, 0, 0, TIER_VRAM, 3, 8192, 0, err);
+    $if (hv == 0) { $ret 72; }
+    fillp(d1, 4096, 9);
+    $if (got_write(g, 0, hv, 0, d1, 4096) != E_NONE) { $ret 73; }
+    $if (plane_device_fault(g, s, 3) != E_TIER_UNAVAILABLE) { $ret 74; }
+    $if (plane_device_add(g, s, 3) != E_NONE) { $ret 75; }
+    $if (plane_device_fault(g, s, 3) != E_NONE || gl64(g, G_FB_LEVEL) != 4) { $ret 76; }
+    $var: ptr phv <- sc + 4000;
+    $if (got_resolve_page(g, s, hv, 0, phv) != E_NONE || pb_tier_of(gl64(phv, 0)) != TIER_DRAM) { $ret 77; }
+    g_zero(d2, 4096);
+    $if (got_read(g, 0, hv, 0, d2, 4096) != E_NONE || !g_equal(d1, d2, 4096)) { $ret 78; }
+    $if (sup_health(g) != E_CATASTROPHIC) { $ret 79; }
+    $if (plane_device_recover(g, s, 3) != E_NONE || gl64(g, G_FB_LEVEL) != 0) { $ret 80; }
+    $ret 0;
+}

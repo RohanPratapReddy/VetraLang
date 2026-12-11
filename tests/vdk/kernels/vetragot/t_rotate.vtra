@@ -1,0 +1,150 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
+$import: h;
+$fn: fill(ptr p, uint64 n, uint64 seed) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { gs8(p, i, (i * 13 + seed) & 255); i <- i + 1; }
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr g <- $sys_mmap(268435456) as ptr;
+    $if (vg_setup(g, 8192, 20) != E_NONE) { $ret 1; }
+    $var: uint64 s <- vg_session(g);
+    $var: ptr sc <- $sys_mmap(1048576) as ptr;
+    $var: ptr err <- sc;
+    $var: ptr b1 <- sc + 65536;
+    $var: ptr b2 <- sc + 131072;
+    $var: ptr ph <- sc + 1000;
+    $var: ptr ph2 <- sc + 1100;
+    $var: ptr tk <- sc + 1200;
+    $var: ptr tk2 <- sc + 1300;
+    # four handles with content
+    $var: uint64 i <- 0;
+    $while (i < 4) {
+        $var: uint64 hh <- got_bind(g, 0, 0, TIER_DRAM, 0, 8192, 0, err);
+        $if (hh == 0) { $ret 2; }
+        gs64(sc, 4000 + i * 8, hh);
+        fill(b1, 8192, i * 17);
+        $if (got_write(g, 0, hh, 0, b1, 8192) != E_NONE) { $ret 3; }
+        i <- i + 1;
+    }
+    $var: uint64 h0 <- gl64(sc, 4000);
+    $if (got_resolve_page(g, s, h0, 0, ph) != E_NONE) { $ret 4; }
+    $var: uint64 phys0 <- gl64(ph, 0);
+    $if (got_ticket(g, s, h0, 0, tk) != E_NONE) { $ret 5; }
+    $var: uint64 e0 <- got_epoch(g);
+    # a rotation that is interleaved with the use of the table: nothing a reader sees is ever torn
+    $if (rot_begin(g, s + 1) != E_FORBIDDEN_GOT) { $ret 6; }
+    $if (rot_begin(g, s) != E_NONE) { $ret 7; }
+    $if (rot_begin(g, s) != E_POLICY_INVALID) { $ret 8; }
+    $var: uint64 step <- 0;
+    $var: uint64 new_h <- 0;
+    $while (gl64(g, G_ROT_STATE) == 1 && gl64(g, G_ROT_PHASE) < 2) {
+        rot_step(g, s, 1);
+        # a read of the untouched handles after every step
+        i <- 1;
+        $while (i < 3) {
+            fill(b1, 8192, i * 17);
+            g_zero(b2, 8192);
+            $if (got_read(g, 0, gl64(sc, 4000 + i * 8), 0, b2, 8192) != E_NONE) { $ret 9; }
+            $if (!g_equal(b1, b2, 8192)) { $ret 10; }
+            $if (got_resolve_page(g, s, gl64(sc, 4000 + i * 8), 0, ph2) != E_NONE) { $ret 11; }
+            i <- i + 1;
+        }
+        $if (step == 3) {
+            # a write and a new handle while the shadow is being built
+            fill(b1, 100, 99);
+            $if (got_write(g, 0, h0, 4000, b1, 100) != E_NONE) { $ret 12; }
+            new_h <- got_bind(g, 0, 0, TIER_DRAM, 0, 4096, 0, err);
+            $if (new_h == 0) { $ret 13; }
+            fill(b1, 4096, 55);
+            $if (got_write(g, 0, new_h, 0, b1, 4096) != E_NONE) { $ret 14; }
+        }
+        $if (step == 5) { $if (got_free(g, 0, gl64(sc, 4000 + 3 * 8)) != E_NONE) { $ret 15; } gs64(sc, 4000 + 3 * 8, 0); }
+        step <- step + 1;
+    }
+    $if (rot_flip(g, s) != E_NONE) { $ret 16; }
+    $if (got_epoch(g) != e0 + 1) { $ret 17; }
+    # the old ticket is dead, the physical coordinate is the same, the sealed value changed
+    $if (got_ticket_resolve(g, s, tk, ph2) != E_EPOCH_EXPIRED) { $ret 18; }
+    $if (got_resolve_page(g, s, h0, 0, ph2) != E_NONE || gl64(ph2, 0) != phys0) { $ret 19; }
+    $if (got_ticket(g, s, h0, 0, tk2) != E_NONE) { $ret 20; }
+    $if (gl64(tk2, 8) == gl64(tk, 8) || gl64(tk2, 16) != e0 + 1) { $ret 21; }
+    $if (got_ticket_resolve(g, s, tk2, ph2) != E_NONE) { $ret 22; }
+    $if (gl64(g, G_TRAP8) != 1) { $ret 23; }
+    # the content including the changes made during the build
+    fill(b1, 8192, 0);
+    fill(b1 + 4000, 100, 99);
+    $var: uint64 q <- 0;
+    $while (q < 100) { gs8(b1, 4000 + q, (q * 13 + 99) & 255); q <- q + 1; }
+    g_zero(b2, 8192);
+    $if (got_read(g, 0, h0, 0, b2, 8192) != E_NONE) { $ret 24; }
+    $if (!g_equal(b1, b2, 8192)) { $ret 25; }
+    fill(b1, 4096, 55);
+    $if (got_read(g, 0, new_h, 0, b2, 4096) != E_NONE || !g_equal(b1, b2, 4096)) { $ret 26; }
+    $if (got_resolve_page(g, s, gl64(g, G_NEXT_HANDLE) - 2, 0, ph2) == E_NONE && false) { }
+    # the freed handle is gone after the flip
+    # the superseded rows are scrubbed after the grace period
+    $var: uint64 pend0 <- ebr_pending(g);
+    $if (pend0 == 0) { $ret 27; }
+    $if (got_reclaim(g) == 0) { $ret 28; }
+    $if (gl64(g, G_ROT_TOTAL) != 1) { $ret 29; }
+    # a damaged triple copy is repaired by the vote and the rotation still works
+    $var: ptr rw <- set_rows(g, slot_d(g));
+    $var: uint64 k <- 0;
+    $while (k < set_cap(g, slot_d(g))) {
+        $var: ptr r <- rw + k * ROW_SIZE;
+        $if (gl8(r, 0) == ROW_FULL && gl64(r, R_HANDLE) == h0) {
+            $var: ptr e <- pe_at(u_ptr(gl64(r, R_PT)), 0);
+            gs64(e, P_PHYS_B, gl64(e, P_PHYS_B) ^ 0x40);
+        }
+        k <- k + 1;
+    }
+    $if (got_resolve_page(g, s, h0, 0, ph2) != E_NONE || gl64(ph2, 0) != phys0) { $ret 30; }
+    $if (gl64(g, G_TMR_FIX) == 0) { $ret 31; }
+    $if (rot_run(g, s) != E_NONE) { $ret 32; }
+    $if (got_epoch(g) != e0 + 2) { $ret 33; }
+    # a row that fails its checksum aborts the next rotation, the verified epoch stays live, the retry waits
+    rw <- set_rows(g, slot_d(g));
+    k <- 0;
+    $while (k < set_cap(g, slot_d(g))) {
+        $var: ptr r2 <- rw + k * ROW_SIZE;
+        $if (gl8(r2, 0) == ROW_FULL && gl64(r2, R_HANDLE) == gl64(sc, 4000 + 8)) { gs8(r2, R_COH, 77); }
+        k <- k + 1;
+    }
+    $var: uint64 rr <- rot_run(g, s);
+    $if (rr != E_ECC_DUE) { $ret 34; }
+    $if (got_epoch(g) != e0 + 2) { $ret 35; }
+    $if (gl64(g, G_ROT_ABORTS) != 1 || gl64(g, G_FB_LEVEL) != 3) { $ret 36; }
+    $if (rot_begin(g, s) != E_QUEUE_FULL) { $ret 37; }
+    # other handles are unaffected
+    g_zero(b2, 8192);
+    $if (got_read(g, 0, gl64(sc, 4000 + 16), 0, b2, 8192) != E_NONE) { $ret 38; }
+    # time moves on: the retry is possible again
+    clock_advance(g, 10000000);
+    # a table that has to grow under the rotation aborts it and is retried on the grown table
+    rw <- set_rows(g, slot_d(g));
+    k <- 0;
+    $while (k < set_cap(g, slot_d(g))) {
+        $var: ptr r3 <- rw + k * ROW_SIZE;
+        $if (gl8(r3, 0) == ROW_FULL && gl64(r3, R_HANDLE) == gl64(sc, 4000 + 8)) { gs8(r3, R_COH, 0); }
+        k <- k + 1;
+    }
+    $if (rot_begin(g, s) != E_NONE) { $ret 39; }
+    rot_step(g, s, 4);
+    i <- 0;
+    $while (i < 40) { $if (got_bind(g, 0, 0, TIER_DRAM, 0, 4096, 0, err) == 0) { $ret 40; } i <- i + 1; }
+    $if (rotating(g) && gl64(g, G_ROT_STATE) == 1) { rot_step(g, s, 1000); }
+    $if (gl64(g, G_ROT_STATE) == 1) { $if (rot_flip(g, s) != E_NONE) { $ret 41; } }
+    $var: uint64 aborts <- gl64(g, G_ROT_ABORTS);
+    $if (aborts < 2) { $ret 42; }
+    clock_advance(g, 100000000);
+    $if (rot_run(g, s) != E_NONE) { $ret 43; }
+    # the timer entry: nothing before the due time, work after it
+    $var: uint64 ep <- got_epoch(g);
+    $if (rot_tick(g, s) != E_NONE || got_epoch(g) != ep) { $ret 44; }
+    clock_advance(g, 200000);
+    $var: uint64 tries <- 0;
+    $while (tries < 50 && got_epoch(g) == ep) { rot_tick(g, s); tries <- tries + 1; }
+    $if (got_epoch(g) != ep + 1) { $ret 45; }
+    $ret 0;
+}

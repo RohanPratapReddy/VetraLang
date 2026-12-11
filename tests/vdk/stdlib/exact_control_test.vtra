@@ -1,0 +1,46 @@
+$lang: 6;
+# exact control, integer polynomial, tensor shape and fixed transform results keep their values after index conversions
+$import: ../../../vetra/vdk/vre/vlib/stdlib/math/vpi;
+
+$test: "series_and_stability" {
+    $var: Arr[int64:2] n1;
+    $var: Arr[int64:2] d1;
+    $var: Arr[int64:3] n;
+    $var: Arr[int64:3] d;
+    n1[0] <- 1; n1[1] <- 1; d1[0] <- 2; d1[1] <- 1;
+    $assert(ctl_tf_series(n1[0:2], d1[0:2], n1[0:2], d1[0:2], n[0:3], d[0:3]) == 0);
+    $assert(n[0] == 1 && n[1] == 2 && n[2] == 1 && d[0] == 4 && d[1] == 4 && d[2] == 1);
+    # s^2 + 3 s + 2 is stable, s^2 - 1 is not
+    $var: Arr[int64:3] p;
+    $var: Arr[int64:9] w;
+    $var: Arr[int64:9] w2;
+    p[0] <- 1; p[1] <- 3; p[2] <- 2;
+    $assert(ctl_routh_stable(p[0:3], 3, w[0:9], w2[0:9]) == 0);
+    p[1] <- 0; p[2] <- -1;
+    $assert(ctl_routh_stable(p[0:3], 3, w[0:9], w2[0:9]) != 0);
+    # z - 1/2 scaled: 2 z - 1 has its root inside the circle, z - 2 has not
+    $var: Arr[int64:2] q;
+    q[0] <- -1; q[1] <- 2;
+    $assert(ctl_jury_stable(q[0:2], 2, w[0:2]) == 0);
+    q[0] <- -2; q[1] <- 1;
+    $assert(ctl_jury_stable(q[0:2], 2, w[0:2]) != 0);
+}
+
+$test: "shapes_and_transforms" {
+    $var: Arr[int64:4] a;
+    $var: Arr[int64:4] out;
+    $var: Arr[int64:2] shape;
+    $var: Arr[int64:2] perm;
+    $var: Arr[int64:2] idx;
+    $var: Arr[int64:2] st;
+    a[0] <- 1; a[1] <- 2; a[2] <- 3; a[3] <- 4; shape[0] <- 2; shape[1] <- 2; perm[0] <- 1; perm[1] <- 0;
+    $assert(ten_transpose_nd(a[0:4], shape[0:2], 2, perm[0:2], out[0:4], idx[0:2], st[0:2]) == 0);
+    $assert(out[0] == 1 && out[1] == 3 && out[2] == 2 && out[3] == 4);
+    $assert(ten_sum_axis(a[0:4], shape[0:2], 2, 1, out[0:2]) == 0 && out[0] == 3 && out[1] == 7);
+    $var: Arr[int64:4] re;
+    $var: Arr[int64:4] im;
+    $var: uint64 i <- 0;
+    $while (i < 4) { re[i] <- 4294967296; im[i] <- 0; i <- i + 1; }
+    $assert(tr_fft_fx(re[0:4], im[0:4], 4, false) == 0);
+    $assert(re[0] > 17179800000 && re[0] < 17179940000 && re[1] < 100000 && re[1] > -100000);
+}

@@ -1,0 +1,21 @@
+$struct: P { int64 a; }
+$fn: two() -> (int64, str) { $ret [4, "four"]; }
+$fn: pair() -> (int64, int64) { $ret (1, 2); }
+$fn: boxed() -> (P, $list[int64]) {
+    $var: $list[int64] xs;
+    xs.push(9);
+    $ret [P(5), xs];
+}
+$fn: main() -> int64 {
+    $var: (a, b) <- two();
+    $if (a != 4 || b != "four") { $ret 1; }
+    $var: int64 x <- 0;
+    $var: int64 y <- 0;
+    (x, y) <- pair();
+    $if (x != 1 || y != 2) { $ret 2; }
+    (x, y) = (y, x);
+    $if (x != 2 || y != 1) { $ret 3; }
+    $var: (p, v) <- boxed();
+    $var: (_, d) <- pair();
+    $ret p.a + v[0] + d;
+}

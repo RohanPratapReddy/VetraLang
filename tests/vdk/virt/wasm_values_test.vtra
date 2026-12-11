@@ -1,0 +1,294 @@
+$lang: 6;
+# wasm_values_test.vtra : multiple results, block types by index, reference values, several tables and the table instructions, over modules assembled here.
+$import: ../../../vetra/others/virt/wasm;
+
+$fn: append(out: &mut $list[uint8], part: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < part.len()) { out.push(part[i]); i <- i + 1; }
+}
+
+$fn: section(out: &mut $list[uint8], id: uint8, part: &$list[uint8]) -> void {
+    $if (part.len() == 0) { $ret; }
+    $assert(part.len() < 16384);
+    out.push(id);
+    $if (part.len() < 128) {
+        out.push(part.len() as uint8);
+    } $else {
+        out.push((128 + part.len() % 128) as uint8);
+        out.push((part.len() // 128) as uint8);
+    }
+    append(out, part);
+}
+
+# a function body without locals; the final end is added
+$fn: body(out: &mut $list[uint8], code: &$list[uint8]) -> void {
+    $assert(code.len() < 126);
+    out.push((code.len() + 2) as uint8);
+    out.push(0);
+    append(out, code);
+    out.push(0x0B);
+}
+
+# the types of every module here:
+# 0 () -> i32, 1 (i32 i32) -> (i32 i32), 2 (i32) -> i32, 3 () -> (i32 i64 i32), 4 (i32 i32) -> i32, 5 () -> (), 6 (funcref) -> funcref,
+# 7 (externref) -> i32, 8 (externref) -> externref
+$fn: types() -> $list[uint8] {
+    $ret [9, 0x60, 0, 1, 0x7F, 0x60, 2, 0x7F, 0x7F, 2, 0x7F, 0x7F, 0x60, 1, 0x7F, 1, 0x7F, 0x60, 0, 3, 0x7F, 0x7E, 0x7F, 0x60, 2, 0x7F, 0x7F, 1, 0x7F,
+        0x60, 0, 0, 0x60, 1, 0x70, 1, 0x70, 0x60, 1, 0x6F, 1, 0x7F, 0x60, 1, 0x6F, 1, 0x6F];
+}
+
+# one function "f" of type `type_index`, with the tables and the element section given
+$fn: single(type_index: uint8, tables: &$list[uint8], elements: &$list[uint8], code: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] m <- [0, 97, 115, 109, 1, 0, 0, 0];
+    $var: $list[uint8] t <- types();
+    section(&mut m, 1, &t);
+    $var: $list[uint8] f <- [1];
+    f.push(type_index);
+    section(&mut m, 3, &f);
+    section(&mut m, 4, tables);
+    $var: $list[uint8] e <- [1, 1, 102, 0, 0];
+    section(&mut m, 7, &e);
+    section(&mut m, 9, elements);
+    $var: $list[uint8] c <- [1];
+    body(&mut c, code);
+    section(&mut m, 10, &c);
+    $ret m;
+}
+
+$fn: plain(type_index: uint8, code: $list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] none <- [];
+    $ret single(type_index, &none, &none, &code);
+}
+
+$fn: results(image: $list[uint8], args: &$list[uint64]) -> $list[uint64] {
+    $var: WasmInstance i <- WasmInstance_new(image, ResourceLimits_default()).unwrap();
+    $ret WasmInstance_invoke(&mut i, "f", args).unwrap();
+}
+
+$fn: one(image: $list[uint8], args: &$list[uint64]) -> uint64 {
+    $var: $list[uint64] r <- results(image, args);
+    $assert(r.len() == 1);
+    $ret r[0];
+}
+
+$fn: refusal(image: $list[uint8]) -> VirtWasmError {
+    $ret WasmModule_validate(image).unwrap_err().code;
+}
+
+$fn: ill_typed(type_index: uint8, code: $list[uint8]) -> bool {
+    $ret refusal(plain(type_index, code)) == VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED;
+}
+
+$test: "several_results" {
+    $var: $list[uint64] none <- [];
+    # swap
+    $var: $list[uint64] pair <- [3, 4];
+    $var: $list[uint64] r <- results(plain(1, [0x20, 1, 0x20, 0]), &pair);
+    $assert(r.len() == 2 && r[0] == 4 && r[1] == 3);
+    # three results of different types, with values left below them by return
+    $var: $list[uint64] s <- results(plain(3, [0x41, 9, 0x41, 1, 0x42, 2, 0x41, 3, 0x0F]), &none);
+    $assert(s.len() == 3 && s[0] == 1 && s[1] == 2 && s[2] == 3);
+    # a function of several results is not for the single result call
+    $var: WasmInstance i <- WasmInstance_new(plain(1, [0x20, 1, 0x20, 0]), ResourceLimits_default()).unwrap();
+    $assert(WasmInstance_call(&mut i, "f", &pair).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED);
+    $assert(ill_typed(1, [0x20, 0]) && ill_typed(3, [0x41, 1, 0x41, 2, 0x41, 3]));
+}
+
+$test: "blocks_with_types" {
+    $var: $list[uint64] pair <- [10, 3];
+    # a block that takes two operands and gives them back, then subtracts
+    $assert(one(plain(4, [0x20, 0, 0x20, 1, 0x02, 1, 0x0B, 0x6B]), &pair) == 7);
+    # a branch out of a block with two results drops what lies between
+    $assert(one(plain(4, [0x41, 50, 0x02, 3, 0x41, 63, 0x20, 0, 0x42, 5, 0x20, 1, 0x0C, 0, 0x0B, 0x1A, 0x1A, 0x1A]), &pair) == 50);
+    # an if with parameters, with and without else
+    $var: $list[uint8] chosen <- [0x20, 0, 0x20, 1, 0x20, 0, 0x04, 1, 0x05, 0x21, 0, 0x21, 1, 0x20, 0, 0x20, 1, 0x0B, 0x6B];
+    $assert(one(plain(4, chosen.clone()), &pair) == 7);
+    $var: $list[uint64] zero <- [0, 3];
+    $assert(one(plain(4, chosen.clone()), &zero) == 3);
+    $assert(one(plain(4, [0x20, 0, 0x20, 1, 0x20, 0, 0x04, 1, 0x1A, 0x1A, 0x41, 1, 0x41, 1, 0x0B, 0x6B]), &zero) == 0xFFFFFFFD);
+    # a loop with a parameter counts it down: br_if hands it back to the start
+    $var: $list[uint64] five <- [5];
+    $assert(one(plain(2, [0x20, 0, 0x03, 2, 0x41, 1, 0x6B, 0x22, 0, 0x20, 0, 0x0D, 0, 0x0B]), &five) == 0);
+    # br_table to labels of two values each
+    $var: $list[uint8] pick <- [0x02, 1, 0x02, 1, 0x20, 0, 0x20, 1, 0x20, 0, 0x0E, 1, 0, 1, 0x0B, 0x6A, 0x41, 0, 0x0B, 0x6B];
+    $var: $list[uint8] framed <- [0x41, 0, 0x41, 0];
+    append(&mut framed, &pick);
+    $var: $list[uint64] inner <- [0, 4];
+    $var: $list[uint64] outer <- [20, 4];
+    $assert(one(plain(4, framed.clone()), &inner) == 4);
+    $assert(one(plain(4, framed.clone()), &outer) == 16);
+    # a type index that does not exist, missing parameters, an if without else that changes the types
+    $assert(ill_typed(0, [0x41, 1, 0x02, 9, 0x0B]) && ill_typed(0, [0x41, 1, 0x02, 1, 0x0B, 0x6A]));
+    $assert(WasmModule_validate(plain(0, [0x41, 1, 0x41, 1, 0x04, 2, 0x42, 1, 0x1A, 0x0B])).is_ok() && ill_typed(0, [0x41, 1, 0x04, 0, 0x41, 1, 0x0B]));
+}
+
+$test: "bounded_arity_work" {
+    # a type of a thousand results, entered again and again by a block of that type that never returns
+    $var: $list[uint8] m <- [0, 97, 115, 109, 1, 0, 0, 0];
+    $var: $list[uint8] t <- [2, 0x60, 0, 0, 0x60, 0, 0xE8, 0x07];
+    $var: uint64 i <- 0;
+    $while (i < 1000) { t.push(0x7F); i <- i + 1; }
+    section(&mut m, 1, &t);
+    $var: $list[uint8] f <- [1, 0];
+    section(&mut m, 3, &f);
+    $var: $list[uint8] code <- [0];
+    i <- 0;
+    $while (i < 3000) { code.push(0x02); code.push(1); code.push(0x00); code.push(0x0B); code.push(0x00); i <- i + 1; }
+    code.push(0x0B);
+    $var: $list[uint8] c <- [1];
+    c.push((128 + code.len() % 128) as uint8);
+    c.push((code.len() // 128) as uint8);
+    append(&mut c, &code);
+    section(&mut m, 10, &c);
+    $assert(refusal(m) == VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED);
+}
+
+$test: "reference_values" {
+    $var: $list[uint64] none <- [];
+    # ref.null and ref.is_null, typed select
+    $assert(one(plain(0, [0xD0, 0x70, 0xD1]), &none) == 1);
+    $var: $list[uint64] handle <- [41];
+    $assert(one(plain(7, [0x20, 0, 0xD1]), &handle) == 0);
+    $assert(one(plain(8, [0x20, 0, 0xD0, 0x6F, 0x41, 1, 0x1C, 1, 0x6F]), &handle) == 41);
+    $assert(one(plain(8, [0x20, 0, 0xD0, 0x6F, 0x41, 0, 0x1C, 1, 0x6F]), &handle) == 0);
+    # an export names function 0, so it may be referred to
+    $var: $list[uint64] null <- [0];
+    $assert(one(plain(6, [0xD2, 0]), &null) == 1);
+    # a function reference from the host must name a function
+    $var: WasmInstance i <- WasmInstance_new(plain(6, [0x20, 0]), ResourceLimits_default()).unwrap();
+    $var: $list[uint64] known <- [1];
+    $var: $list[uint64] unknown <- [2];
+    $assert(WasmInstance_call(&mut i, "f", &known).unwrap() == 1);
+    $assert(WasmInstance_call(&mut i, "f", &unknown).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED);
+    # select without a type refuses references; a null test of a number; kinds do not mix
+    $assert(ill_typed(8, [0x20, 0, 0x20, 0, 0x41, 1, 0x1B]) && ill_typed(0, [0x41, 0, 0xD1]) && ill_typed(8, [0xD0, 0x70]));
+    $assert(ill_typed(0, [0x41, 1, 0x41, 2, 0x41, 1, 0x1C, 2, 0x7F, 0x7F]) && ill_typed(0, [0xD2, 5, 0x1A, 0x41, 0]));
+}
+
+# table 0: 4 slots of functions, at most 6; table 1: 2 slots of host references without a maximum
+$fn: two_tables() -> $list[uint8] {
+    $ret [2, 0x70, 1, 4, 6, 0x6F, 0, 2];
+}
+
+$fn: over_tables(type_index: uint8, elements: &$list[uint8], code: $list[uint8], args: &$list[uint64]) -> Result[$list[uint64], WasmFault] {
+    $var: $list[uint8] t <- two_tables();
+    $var: WasmInstance i <- WasmInstance_new(single(type_index, &t, elements, &code), ResourceLimits_default()).unwrap();
+    $ret WasmInstance_invoke(&mut i, "f", args);
+}
+
+$test: "table_instructions" {
+    $var: $list[uint8] none <- [];
+    $var: $list[uint64] value <- [77];
+    # set slot 1 of table 1 and read it back
+    $assert(over_tables(8, &none, [0x41, 1, 0x20, 0, 0x26, 1, 0x41, 1, 0x25, 1], &value).unwrap()[0] == 77);
+    $assert(over_tables(8, &none, [0x41, 2, 0x25, 1], &value).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_TABLE_ACCESS_FAULT);
+    $assert(over_tables(8, &none, [0x41, 2, 0x20, 0, 0x26, 1, 0x20, 0], &value).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_TABLE_ACCESS_FAULT);
+    # grow answers the old size; the new slots hold the value; size follows
+    $assert(over_tables(8, &none, [0x20, 0, 0x41, 3, 0xFC, 15, 1, 0x1A, 0x41, 4, 0x25, 1], &value).unwrap()[0] == 77);
+    $assert(over_tables(7, &none, [0x20, 0, 0x41, 3, 0xFC, 15, 1, 0xFC, 16, 1, 0x6A], &value).unwrap()[0] == 7);
+    # beyond the declared maximum of table 0, and beyond the limit over all tables: minus one, nothing changes
+    $assert(over_tables(7, &none, [0xD0, 0x70, 0x41, 3, 0xFC, 15, 0, 0xFC, 16, 0, 0x6A], &value).unwrap()[0] == 3);
+    $assert(over_tables(7, &none, [0x20, 0, 0x41, 0xFB, 0xFF, 0x03, 0xFC, 15, 1], &value).unwrap()[0] == 0xFFFFFFFF);
+    # fill, with the end of the range checked first
+    $assert(over_tables(8, &none, [0x41, 0, 0x20, 0, 0x41, 2, 0xFC, 17, 1, 0x41, 1, 0x25, 1], &value).unwrap()[0] == 77);
+    $assert(over_tables(8, &none, [0x41, 1, 0x20, 0, 0x41, 2, 0xFC, 17, 1, 0x20, 0], &value).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_TABLE_ACCESS_FAULT);
+    # kinds must agree
+    $var: $list[uint8] t <- two_tables();
+    $var: $list[uint8] mixed <- [0x41, 0, 0xD0, 0x70, 0x26, 1, 0x20, 0];
+    $assert(refusal(single(8, &t, &none, &mixed)) == VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED);
+    $var: $list[uint8] across <- [0x41, 0, 0x41, 0, 0x41, 1, 0xFC, 14, 0, 1, 0x20, 0];
+    $assert(refusal(single(8, &t, &none, &across)) == VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED);
+    $var: $list[uint8] absent <- [0x41, 0, 0x25, 2];
+    $assert(refusal(single(8, &t, &none, &absent)) == VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED);
+}
+
+$test: "element_forms" {
+    $var: $list[uint64] none <- [0];
+    # form 0 and form 2 place function 0, form 4 and form 6 an expression, form 6 also into table 1
+    $var: $list[uint8] zero <- [1, 0, 0x41, 1, 0x0B, 1, 0];
+    $assert(over_tables(6, &zero, [0x41, 1, 0x25, 0], &none).unwrap()[0] == 1);
+    $var: $list[uint8] two <- [1, 2, 0, 0x41, 2, 0x0B, 0, 1, 0];
+    $assert(over_tables(6, &two, [0x41, 2, 0x25, 0], &none).unwrap()[0] == 1);
+    $var: $list[uint8] four <- [1, 4, 0x41, 0, 0x0B, 2, 0xD0, 0x70, 0x0B, 0xD2, 0, 0x0B];
+    $assert(over_tables(6, &four, [0x41, 1, 0x25, 0], &none).unwrap()[0] == 1);
+    $assert(over_tables(6, &four, [0x41, 0, 0x25, 0], &none).unwrap()[0] == 0);
+    $var: $list[uint8] six <- [1, 6, 1, 0x41, 1, 0x0B, 0x6F, 1, 0xD0, 0x6F, 0x0B];
+    $assert(over_tables(6, &six, [0x41, 1, 0x25, 1, 0x1A, 0x20, 0], &none).unwrap()[0] == 0);
+    # a passive segment of expressions, copied by table.init; a declarative one only declares
+    $var: $list[uint8] passive <- [1, 5, 0x70, 1, 0xD2, 0, 0x0B];
+    $assert(over_tables(6, &passive, [0x41, 3, 0x41, 0, 0x41, 1, 0xFC, 12, 0, 0, 0x41, 3, 0x25, 0], &none).unwrap()[0] == 1);
+    $var: $list[uint8] declarative <- [1, 7, 0x70, 1, 0xD2, 0, 0x0B];
+    $assert(over_tables(6, &declarative, [0x41, 0, 0x41, 0, 0x41, 1, 0xFC, 12, 0, 0, 0x20, 0], &none).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_TABLE_ACCESS_FAULT);
+    # an active segment of another kind than its table
+    $var: $list[uint8] t <- two_tables();
+    $var: $list[uint8] wrong <- [1, 6, 1, 0x41, 0, 0x0B, 0x70, 0];
+    $var: $list[uint8] keep <- [0x20, 0];
+    $assert(refusal(single(6, &t, &wrong, &keep)) == VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED);
+}
+
+# two functions: "f" calls slot 0 of table 1 through type 1, the second swaps; globals hold a reference to it
+$fn: indirect() -> $list[uint8] {
+    $var: $list[uint8] m <- [0, 97, 115, 109, 1, 0, 0, 0];
+    $var: $list[uint8] t <- types();
+    section(&mut m, 1, &t);
+    $var: $list[uint8] f <- [2, 4, 1];
+    section(&mut m, 3, &f);
+    $var: $list[uint8] tables <- [2, 0x6F, 0, 1, 0x70, 0, 1];
+    section(&mut m, 4, &tables);
+    $var: $list[uint8] globals <- [1, 0x70, 0, 0xD2, 1, 0x0B];
+    section(&mut m, 6, &globals);
+    $var: $list[uint8] e <- [1, 1, 102, 0, 0];
+    section(&mut m, 7, &e);
+    $var: $list[uint8] c <- [2];
+    $var: $list[uint8] caller <- [0x41, 0, 0x23, 0, 0x26, 1, 0x20, 0, 0x20, 1, 0x41, 0, 0x11, 1, 1, 0x6B];
+    body(&mut c, &caller);
+    $var: $list[uint8] swap <- [0x20, 1, 0x20, 0];
+    body(&mut c, &swap);
+    section(&mut m, 10, &c);
+    $ret m;
+}
+
+$test: "indirect_through_second_table" {
+    $var: $list[uint64] pair <- [10, 3];
+    $assert(one(indirect(), &pair) == 0xFFFFFFF9);
+}
+
+# a host function that answers the reference word in its state
+$fn: answer(state: &mut $list[uint64], args: &$list[uint64], memory: &mut $list[uint8]) -> HostReply {
+    $ret HostReply { trap: false, value: state[0], fuel: 0 };
+}
+
+# "f" calls the import () -> funcref and tests the answer for null
+$fn: importing() -> $list[uint8] {
+    $var: $list[uint8] m <- [0, 97, 115, 109, 1, 0, 0, 0];
+    $var: $list[uint8] t <- [2, 0x60, 0, 1, 0x70, 0x60, 0, 1, 0x7F];
+    section(&mut m, 1, &t);
+    $var: $list[uint8] imports <- [1, 1, 104, 1, 103, 0, 0];
+    section(&mut m, 2, &imports);
+    $var: $list[uint8] f <- [1, 1];
+    section(&mut m, 3, &f);
+    $var: $list[uint8] e <- [1, 1, 102, 0, 1];
+    section(&mut m, 7, &e);
+    $var: $list[uint8] c <- [1];
+    $var: $list[uint8] code <- [0x10, 0, 0xD1];
+    body(&mut c, &code);
+    section(&mut m, 10, &c);
+    $ret m;
+}
+
+$fn: hosted(word: uint64) -> Result[uint64, WasmFault] {
+    $var: Linker l <- Linker_new();
+    $var: $list[uint8] p <- [];
+    $var: $list[uint8] r <- [0x70];
+    $var: $list[uint64] state <- [];
+    state.push(word);
+    Linker_define_func(&mut l, "h", "g", p, r, answer, state).unwrap();
+    $var: WasmInstance i <- WasmInstance_link(importing(), ResourceLimits_default(), &l).unwrap();
+    $var: $list[uint64] none <- [];
+    $ret WasmInstance_call(&mut i, "f", &none);
+}
+
+$test: "host_references" {
+    $assert(hosted(0).unwrap() == 1 && hosted(2).unwrap() == 0);
+    $assert(hosted(3).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_HOST_FUNCTION_TRAP);
+}

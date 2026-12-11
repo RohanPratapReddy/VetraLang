@@ -1,0 +1,105 @@
+# Oracle driver: runs every vector row through the in-compiler encoder and compares with the oracle bytes.
+# Usage: oracle_driver <forms.bin> <vectors.bin> ; prints "rows N match M mismatch K", exit 0 only if K == 0.
+$fn: od_print(int64 fd, ptr s) -> void {
+    $var: int64 n <- 0;
+    $while (load_u8(s + n) != 0) { n <- n + 1; }
+    $sys_write(fd, s, n);
+}
+
+$fn: od_num(ptr buf, int64 v0) -> void {
+    $var: int64 v <- v0;
+    $var: int64 n <- 0;
+    $if (v == 0) { store_u8(buf + 31, 48); n <- 1; }
+    $while (v > 0) {
+        store_u8(buf + 31 - n, 48 + v % 10);
+        v <- v // 10;
+        n <- n + 1;
+    }
+    $sys_write(1, buf + 32 - n, n);
+}
+
+$fn: od_load(ptr path, ptr dst) -> int64 {
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) { $ret 0 - 1; }
+    $var: int64 total <- 0;
+    $loop {
+        $var: int64 n <- $sys_read(fd, dst + total, 1048576);
+        $if (n <= 0) { $break; }
+        total <- total + n;
+    }
+    $sys_close(fd);
+    $ret total;
+}
+
+$fn: od_hex(ptr buf, ptr p, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 b <- load_u8(p + i);
+        $var: int64 hi <- b // 16;
+        $var: int64 lo <- b % 16;
+        $if (hi < 10) { store_u8(buf + i * 3, 48 + hi); } $else { store_u8(buf + i * 3, 87 + hi); }
+        $if (lo < 10) { store_u8(buf + i * 3 + 1, 48 + lo); } $else { store_u8(buf + i * 3 + 1, 87 + lo); }
+        store_u8(buf + i * 3 + 2, 32);
+        i <- i + 1;
+    }
+    store_u8(buf + n * 3, 0);
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (argc < 3) { od_print(2, "usage: oracle_driver forms.bin vectors.bin\n"); $ret 2; }
+    $var: ptr heap <- $sys_mmap(134217728);
+    $var: ptr forms <- heap;
+    $var: ptr vecs <- heap + 4194304;
+    $var: ptr out <- heap + 100663296;
+    $var: ptr tmp <- heap + 100663296 + 4096;
+    $if (od_load(load_i64(argv + 8), forms) < 0) { od_print(2, "cannot read forms\n"); $ret 2; }
+    $if (od_load(load_i64(argv + 16), vecs) < 0) { od_print(2, "cannot read vectors\n"); $ret 2; }
+    $var: int64 rows <- load_i64(vecs);
+    $var: ptr p <- vecs + 8;
+    $var: int64 good <- 0;
+    $var: int64 bad <- 0;
+    $var: int64 r <- 0;
+    $while (r < rows) {
+        $var: int64 fi <- load_i64(p);
+        $var: int64 attr <- load_i64(p + 8);
+        $var: int64 nops <- load_i64(p + 16);
+        $var: int64 el <- load_i64(p + 24);
+        $var: ptr ops <- p + 32;
+        $var: ptr exp <- p + 32 + nops * 48;
+        $var: ptr rec <- forms + load_i64(forms + 8 + fi * 8);
+        $var: int64 got <- simd_encode(rec, ops, nops, attr, out);
+        $var: int64 same <- 0;
+        $if (got == el) {
+            same <- 1;
+            $var: int64 i <- 0;
+            $while (i < el) {
+                $if (load_u8(out + i) != load_u8(exp + i)) { same <- 0; }
+                i <- i + 1;
+            }
+        }
+        $if (same == 1) { good <- good + 1; } $else {
+            bad <- bad + 1;
+            $if (bad <= 5) {
+                od_print(1, "MISMATCH form ");
+                od_num(tmp + 1024, fi);
+                od_print(1, " want ");
+                od_hex(tmp, exp, el);
+                od_print(1, tmp);
+                od_print(1, " got ");
+                $if (got > 0) { od_hex(tmp, out, got); od_print(1, tmp); } $else { od_print(1, "(error)"); }
+                od_print(1, "\n");
+            }
+        }
+        p <- p + ((32 + nops * 48 + el + 7) // 8) * 8;
+        r <- r + 1;
+    }
+    od_print(1, "rows ");
+    od_num(tmp + 1024, rows);
+    od_print(1, " match ");
+    od_num(tmp + 1024, good);
+    od_print(1, " mismatch ");
+    od_num(tmp + 1024, bad);
+    od_print(1, "\n");
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}

@@ -1,0 +1,75 @@
+$var: int64 trace <- 0;
+$fn: note(int64 d) -> void { trace <- trace * 10 + d; }
+$fn: basic() -> int64 {
+    trace <- 0;
+    $defer note(1);
+    $defer note(2);
+    note(3);
+    $ret 0;
+}
+$fn: early(int64 x) -> int64 {
+    trace <- 0;
+    $defer note(9);
+    $if (x > 0) { $defer note(7); $ret 5; }
+    note(4);
+    $ret 6;
+}
+$fn: thrower() -> int64 { $throw 3, 77; }
+$fn: unwinds() -> int64 {
+    trace <- 0;
+    $var: int64 r <- 0;
+    $try {
+        $defer note(1);
+        $defer note(2);
+        r <- thrower();
+        note(5);
+    } $catch (e: 3) { r <- e; note(8); }
+    $ret r;
+}
+$fn: loops() -> int64 {
+    trace <- 0;
+    $var: int64 i <- 0;
+    $while (i < 4) {
+        $defer note(1);
+        i <- i + 1;
+        $if (i == 2) { $continue; }
+        $if (i == 4) { $break; }
+        note(5);
+    }
+    $ret i;
+}
+$fn: ret_in_try() -> int64 {
+    trace <- 0;
+    $defer note(1);
+    $try {
+        $drop note(2);
+        $ret 4;
+    } $catch (e) { note(9); }
+    $ret 0;
+}
+$fn: leaf() -> int64 { $defer note(3); $throw 5, 1; }
+$fn: caller() -> int64 {
+    trace <- 0;
+    $var: int64 r <- 0;
+    $try { r <- leaf(); } $catch (e: 5) { r <- 40 + e; note(4); }
+    $ret r;
+}
+$fn: block_defer() -> int64 {
+    trace <- 0;
+    $defer { note(1); note(2); }
+    note(3);
+    $ret 0;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    basic();
+    $if (trace != 321) { $ret 1; }
+    $if (early(1) != 5 || trace != 79) { $ret 2; }
+    $if (early(0) != 6 || trace != 49) { $ret 3; }
+    $if (unwinds() != 77 || trace != 218) { $ret 4; }
+    $if (loops() != 4 || trace != 511511) { $ret 5; }
+    $if (ret_in_try() != 4 || trace != 21) { $ret 6; }
+    $if (caller() != 41 || trace != 34) { $ret 7; }
+    block_defer();
+    $if (trace != 312) { $ret 8; }
+    $ret 0;
+}

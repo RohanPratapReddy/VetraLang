@@ -1,0 +1,19 @@
+$lang: 6;
+# llvm_refused.vtra : modules outside the supported forms are refused with the cause their first line asks for (without such a line, the
+# input form) and leave no output.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+$import: harness::*;
+
+$fn: main() -> int64 {
+    $var: $list[str] names <- stems("llvm/refused", "");
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: str source <- names[i];
+        copy_file(fixture("llvm/refused/" + source), source);
+        refused(source, ["llvm", source], expectation(source, "; expect: ", "ERR_LLVM_INPUT_FORM_UNSUPPORTED"));
+        i <- i + 1;
+    }
+    $ret finish();
+}

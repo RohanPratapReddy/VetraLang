@@ -1,0 +1,95 @@
+$lang: 6;
+# what calls cost, printed in microseconds per call: reads of a memory mount (the copies the library makes of what it
+# hands out) and reads of a signed file store, with and without trust marks kept in a file under its lock. The numbers
+# are measurements for this machine; the only expectations are that every call succeeds.
+$import: ./expect;
+$import: ./disk;
+$import: ./signatures;
+$import: ./host;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+$fn: now() -> uint64 { $var: vndi_clock c <- vndi_clock::system(); $ret c.monotonic_ns(); }
+
+$fn: report(str what, uint64 began, uint64 calls) -> void {
+    $var: uint64 spent <- (now() - began) // calls;
+    say(what + ": " + str_from_u64(spent // 1000) + " us per call over " + str_from_u64(calls) + "\n");
+}
+
+$async $fn: copies(&mut tally t) -> bool {
+    $var: naming_config config;
+    $match (naming_config::from_text("naming:\n  mounts:\n    - prefix: app\n      url: \"memory://app/\"\n      mode: read_write\n")) { Ok(c) => { config <- c; } Err(_) => { expect(t, "config", false); $ret false; } }
+    $var: schema_descriptor d <- schema();
+    $match (config.schemas.add(&d)) { Ok(_) => { } Err(_) => { expect(t, "schema", false); } }
+    $var: naming_grant grant <- naming_grant::local_only();
+    $var: session_environment environment <- session_environment::default();
+    $match (open_session(&config, &grant, &environment)) {
+        Err(f) => { expect(t, "open " + str_from_u64(f.code as uint64), false); $ret false; }
+        Ok(s) => {
+            $var: context root <- s.root();
+            $var: operation_options opt;
+            $var: record_value one <- thing("one");
+            $var: attribute_set wide;
+            $var: $list[uint8] value <- pattern(1024);
+            $var: uint64 i <- 0;
+            $while (i < 32) {
+                $match (attribute::of("a" + str_from_u64(i), &value)) { Ok(a) => { $match (wide.put(&a)) { Ok(_) => { } Err(_) => { expect(t, "put", false); } } } Err(_) => { expect(t, "attribute", false); } }
+                i <- i + 1;
+            }
+            i <- 0;
+            $while (i < 100) {
+                $var: composite_name n <- name_of("app/n" + str_from_u64(i));
+                $match ($await vndi_bind_entry(&root, &n, Some(vndi_record_copy(&one)), &wide, &opt)) { Ok(_) => { } Err(f) => { expect(t, "bind " + str_from_u64(f.code as uint64), false); $ret false; } }
+                i <- i + 1;
+            }
+            $var: composite_name first <- name_of("app/n0");
+            $var: uint64 failures <- 0;
+            $var: uint64 began <- now();
+            i <- 0;
+            $while (i < 1000) { $match ($await vndi_lookup(&root, &first, &opt)) { Ok(_) => { } Err(_) => { failures <- failures + 1; } } i <- i + 1; }
+            report("memory lookup of an entry with 32 KiB of attributes", began, 1000);
+            $var: attribute_selection every;
+            began <- now();
+            i <- 0;
+            $while (i < 200) { $match ($await vndi_get_attributes(&root, &first, &every, &opt)) { Ok(_) => { } Err(_) => { failures <- failures + 1; } } i <- i + 1; }
+            report("memory attributes of that entry", began, 200);
+            $var: composite_name app <- name_of("app");
+            $var: page_request page;
+            began <- now();
+            i <- 0;
+            $while (i < 20) { $match ($await vndi_list(&root, &app, &page, &opt)) { Ok(p) => { $if (p.entries.len() != 100) { failures <- failures + 1; } } Err(_) => { failures <- failures + 1; } } i <- i + 1; }
+            report("memory list of 100 such entries", began, 20);
+            expect(t, "memory_reads", failures == 0);
+            s.close();
+        }
+    }
+    $ret true;
+}
+
+$async $fn: signed_reads(&mut tally t, str what, str extra, uint64 at_ns) -> bool {
+    $var: str policy <- store_policy() + signer_policy() + extra + "programs:\n  - match: { signer: \"tester\" }\n    level: administrator\n    grant: [ \"naming:lookup:file:///\", \"naming:bind:file:///\" ]\n";
+    $var: Option[naming_session] opened <- open_store(t, at_ns, policy, true);
+    $if (opened.is_none()) { $ret false; }
+    $var: naming_session s <- opened.unwrap();
+    $var: context root <- s.root();
+    $var: operation_options opt;
+    $var: composite_name item <- name_of("disk/" + what);
+    $var: record_value one <- thing("one");
+    $match ($await vndi_bind(&root, &item, &one, &opt)) { Ok(_) => { } Err(f) => { expect(t, "bind " + str_from_u64(f.code as uint64), false); } }
+    $var: uint64 failures <- 0;
+    $var: uint64 began <- now();
+    $var: uint64 i <- 0;
+    $while (i < 100) { $match ($await vndi_lookup(&root, &item, &opt)) { Ok(_) => { } Err(_) => { failures <- failures + 1; } } i <- i + 1; }
+    report("signed file lookup, " + what, began, 100);
+    expect(t, what, failures == 0);
+    s.close();
+    $ret true;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: tally t;
+    expect(&mut t, "memory", $await copies(&mut t));
+    expect(&mut t, "prepared", make_folder(area()) && make_folder(area() + "/root"));
+    expect(&mut t, "plain", $await signed_reads(&mut t, "marks_in_memory", "", base_ns));
+    expect(&mut t, "kept", $await signed_reads(&mut t, "marks_in_a_file", "trust_state: \"" + area() + "/marks\"\n", base_ns + 1000000000));
+    $ret done(&t);
+}

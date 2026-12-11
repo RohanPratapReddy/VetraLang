@@ -1,0 +1,41 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$fn: send(int64 op, int64 arg, int64 seq, int64 epoch) -> int64 {
+    $var: int64 w <- vm_order_pack(op, arg, seq);
+    $ret vm_order_accept(w, vm_order_mac(w, epoch), epoch);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    vm_fake_enable(17179869184, 8589934592);
+    $var: int64 t <- vm_attach_tenant(9001);
+    # without a key every order is refused
+    $if (send(OP_QUIESCE, 0, 1, 1) != 0 - 9924) { $ret 2; }
+    $if (vm_ctrl_inject_order(ORD_QUIESCE) < 0) { $ret 3; }
+    vm_tick(100);
+    $if (vm_alloc(t, 64, 2, 16) >= 0) { $ret 4; }
+    vmem_resume();
+    vm_order_set_key(0x1122334455667788, 0x1AABBCCDDEEFF00, 7);
+    # the unsigned way in is closed once there is a key
+    $if (vm_ctrl_inject_order(ORD_QUIESCE) != 0 - 9924) { $ret 5; }
+    # a good order, a replay, a lower sequence, a wrong epoch, a wrong mac
+    $if (send(OP_QUIESCE, 0, 1, 7) < 0) { $ret 6; }
+    $if (vm_alloc(t, 64, 2, 16) >= 0) { $ret 7; }
+    $if (send(OP_QUIESCE, 0, 1, 7) != 0 - 9924) { $ret 8; }
+    $if (send(OP_RESUME, 0, 1, 7) != 0 - 9924) { $ret 9; }
+    $if (send(OP_RESUME, 0, 2, 8) != 0 - 9924) { $ret 10; }
+    $var: int64 w <- vm_order_pack(OP_RESUME, 0, 3);
+    $if (vm_order_accept(w, vm_order_mac(w, 7) ^ 1, 7) != 0 - 9924) { $ret 11; }
+    $if (vm_order_accept(w ^ 256, vm_order_mac(w, 7), 7) != 0 - 9924) { $ret 12; }
+    $if (vm_alloc(t, 64, 2, 16) >= 0) { $ret 13; }
+    $if (send(OP_RESUME, 0, 4, 7) < 0 || vm_alloc(t, 64, 2, 16) < 0) { $ret 14; }
+    $if (vm_order_stat(0) != 2 || vm_order_stat(1) < 6) { $ret 15; }
+    # more operations: rekey, compaction, a signal, an unknown operation
+    $if (send(OP_REKEY, 0, 5, 7) < 0 || send(OP_COMPACT, 2, 6, 7) < 0 || send(OP_SIGNAL, 10, 7, 7) < 0) { $ret 16; }
+    $if (send(200, 0, 8, 7) >= 0) { $ret 17; }
+    # the mac is the mac of the key: a fixed value for the fixed key (the other kernels check the same function)
+    $var: int64 m0 <- vm_order_mac(0x0102030405060708, 7);
+    $if (m0 != rs_siphash_word(0x1122334455667788, 0x1AABBCCDDEEFF00, 0x0102030405060708 ^ 7) as int64) { $ret 18; }
+    $ret 0;
+}

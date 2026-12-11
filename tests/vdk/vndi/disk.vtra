@@ -1,0 +1,88 @@
+$lang: 6;
+# what the tests of the signed file store share: one folder of their own below the working folder, one record schema,
+# a signer answering from recorded signatures and sessions under a given policy. An unknown statement is printed
+# (line "SIGN ...") and refused. The virtual clock makes the statements repeatable; they do not depend on where the
+# folder lies.
+$import: ./expect;
+$import: ./host;
+$import: ./signatures;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+$const: uint64 base_ns <- 1900000000000000000;
+
+$fn: name_of(str text) -> composite_name {
+    $match (composite_name::parse(text)) { Err(_) => { say("bad name " + text + "\n"); $var: composite_name none; $ret none; } Ok(n) => { $ret n; } }
+}
+$fn: sign(&$list[uint8] statement, &mut $list[uint8] signature) -> bool {
+    $var: str hex <- vndi_hex(statement);
+    $var: str found <- signature_of(hex);
+    $if (found.len() == 0) { say("SIGN " + hex + "\n"); $ret false; }
+    $var: $list[uint8] bytes <- unhex(found);
+    $var: uint64 i <- 0;
+    $while (i < bytes.len()) { signature.push(bytes[i]); i <- i + 1; }
+    $ret true;
+}
+$fn: area() -> str { $ret working_folder() + "/naming_files_" + str_from_u64(vndi_os_call(vndi_os_getpid, 0, 0, 0, 0, 0) as uint64); }
+$fn: config_text() -> str {
+    $ret "naming:\n  mounts:\n    - prefix: disk\n      url: \"file:///\"\n      mode: read_write\n      options:\n        root: \"" + area() + "/root\"\n";
+}
+# the part of a policy that opens the store; signers, anchors and the rest are appended by the caller
+$fn: store_policy() -> str { $ret "version: 1\nschemes:\n  - scheme: file\n    roots: [ \"" + area() + "\" ]\n"; }
+$fn: signer_policy() -> str { $ret "record_signers:\n  - { id: tester, public_key: \"" + public_key_hex() + "\", mounts: [ \"disk\" ] }\n"; }
+
+$fn: schema() -> schema_descriptor { $ret schema_descriptor::new(1000, "thing", 1).text("label", 64); }
+$fn: thing(str label) -> record_value {
+    $var: schema_descriptor s <- schema();
+    $var: record_writer w <- record_writer::begin(&s);
+    $match (w.text(label)) { Ok(_) => { } Err(_) => { say("writer refused\n"); } }
+    $match (w.finish()) { Err(_) => { say("finish refused\n"); $var: record_value none; $ret none; } Ok(r) => { $ret r; } }
+}
+$fn: label_of(&record_value r) -> str {
+    $var: schema_descriptor s <- schema();
+    $match (vndi_record_verify(&s, r)) {
+        Err(_) => { $ret "?"; }
+        Ok(v) => { $match (v.text(0)) { Err(_) => { $ret "?"; } Ok(t) => { $ret t; } } }
+    }
+}
+
+$fn: open_store(&mut tally t, uint64 at_ns, str policy, bool signing) -> Option[naming_session] {
+    $var: $list[uint8] text <- vndi_bytes_of(policy);
+    $var: session_environment environment <- session_environment::default();
+    environment.clock <- vndi_clock::manual(at_ns);
+    $match (naming_policy::from_text(&text)) {
+        Err(f) => { expect(t, "policy " + str_from_u64(f.code as uint64), false); $ret None; }
+        Ok(p) => { environment.policy <- p; }
+    }
+    $if (signing) { $var: record_signer signer; signer.signer_id <- "tester"; signer.sign <- sign; environment.signer <- Some(signer); }
+    $var: naming_grant grant;
+    $match (grant_from_policy(&environment.policy, "tester", "")) {
+        Err(f) => { expect(t, "grant " + str_from_u64(f.code as uint64), false); $ret None; }
+        Ok(g) => { grant <- g; }
+    }
+    $var: naming_config config;
+    $match (naming_config::from_text(config_text())) {
+        Err(f) => { expect(t, "config " + str_from_u64(f.code as uint64), false); $ret None; }
+        Ok(c) => { config <- c; }
+    }
+    $var: schema_descriptor s <- schema();
+    $match (config.schemas.add(&s)) { Ok(_) => { } Err(_) => { expect(t, "schema", false); } }
+    $match (open_session(&config, &grant, &environment)) {
+        Err(f) => { expect(t, "open " + str_from_u64(f.code as uint64), false); $ret None; }
+        Ok(v) => { $ret Some(v); }
+    }
+}
+
+$fn: stored(str leaf) -> $list[uint8] {
+    $match (vndi_read_file(area() + "/root/" + leaf, 262144)) {
+        Err(_) => { say("cannot read stored entry\n"); $var: $list[uint8] none; $ret none; }
+        Ok(b) => { $ret b; }
+    }
+}
+$fn: replace_file(str at, &$list[uint8] content) -> bool {
+    $var: int64 d <- vndi_open_at(vndi_at_working_directory, at, vndi_open_write | vndi_open_create | vndi_open_truncate, 384);
+    $if (d < 0) { $ret false; }
+    $var: bool ok <- vndi_write_descriptor(d, content);
+    vndi_close_descriptor(d);
+    $ret ok;
+}
+$fn: overwrite(str leaf, &$list[uint8] content) -> bool { $ret replace_file(area() + "/root/" + leaf, content); }

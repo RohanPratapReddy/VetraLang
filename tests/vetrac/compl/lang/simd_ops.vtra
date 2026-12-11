@@ -1,0 +1,18 @@
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Arr[uint8:16] a;
+    $var: Arr[uint8:16] b;
+    $var: Arr[uint8:16] d;
+    $var: int64 i <- 0;
+    $while (i < 16) { a[i] <- (i * 3) as uint8; b[i] <- 200 as uint8; i <- i + 1; }
+    __simd_add8__((&d) as ptr, (&a) as ptr, (&b) as ptr);
+    $var: int64 r <- 0;
+    $if (d[0] == 200 && d[1] == 203 && d[5] == 215) { r <- r + 1; }
+    $if (d[10] == 230 && d[15] == 245) { r <- r + 2; }
+    __simd_sub8__((&d) as ptr, (&d) as ptr, (&a) as ptr);
+    $if (d[3] == 200) { r <- r + 4; }
+    __simd_cmpeq8__((&d) as ptr, (&d) as ptr, (&b) as ptr);
+    $if (__simd_movemask__((&d) as ptr) == 65535) { r <- r + 8; }
+    __simd_xor__((&d) as ptr, (&d) as ptr, (&d) as ptr);
+    $if (d[7] == 0 && __simd_movemask__((&d) as ptr) == 0) { r <- r + 16; }
+    $ret r;
+}

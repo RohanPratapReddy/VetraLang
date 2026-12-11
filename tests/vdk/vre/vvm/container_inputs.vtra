@@ -1,0 +1,234 @@
+$lang: 6;
+# Malformed, truncated and changed containers against the executor of the container of compl.
+# usage: container_inputs <container_run> <good.vbf> <work folder> [start of the sample]
+# The good file comes from "compl --emit-vbf" of a small program that uses no files. Every case writes <work folder>/case.vbf and
+# runs the executor in a child with core dumps off, no file growth when the case is run, and a time limit.
+#   truncations, one byte too long, every byte changed       the file is refused: status 65 and a message "[ERR_"
+#   64 sections                                              refused the same way
+#   payload bytes changed with both hashes made right        the verifier alone (--verify-only) ends with 0, 65 or 70;
+#                                                            a file that verifies is also run and must not end by a signal
+# The compiler sources are used as a library for the hashes (see the .prof file).
+
+$fn: say(ptr s) -> void { $var: int64 n <- 0; $while (load_u8(s + n) != 0) { n <- n + 1; } $sys_write(1, s, n); }
+$fn: say_num(ptr cx, int64 v) -> void { out_dec(cx, 1, v); }
+$fn: join(ptr out, ptr a, ptr b) -> void {
+    $var: int64 k <- 0;
+    $var: int64 i <- 0;
+    $while (load_u8(a + i) != 0) { store_u8(out + k, load_u8(a + i)); k <- k + 1; i <- i + 1; }
+    i <- 0;
+    $while (load_u8(b + i) != 0) { store_u8(out + k, load_u8(b + i)); k <- k + 1; i <- i + 1; }
+    store_u8(out + k, 0);
+}
+
+# state words: 0 runner, 8 case file, 16 message file, 24 good bytes, 32 good length, 40 case buffer, 48 cases, 56 failures,
+# 64 section layout of the good file, 72 section count, 80 mutants that verified, 88 compiler block
+$fn: g(ptr st, int64 off) -> int64 { $ret load_i64(st + off); }
+$fn: p(ptr st, int64 off, int64 v) -> void { store_i64(st + off, v); }
+
+$fn: restore(ptr st) -> void {
+    mem_copy(g(st, 40) as ptr, g(st, 24) as ptr, g(st, 32) + 64);
+}
+$fn: write_case(ptr st, int64 n) -> void {
+    $var: int64 fd <- $sys_open(g(st, 8) as ptr, 577, 420);
+    $if (fd < 0) { say("cannot write the case file\n"); $sys_exit(1); }
+    $if (n > 0) { $sys_write(fd, g(st, 40) as ptr, n); }
+    $sys_close(fd);
+}
+
+# mode 0: the executor verifies only; mode 1: it runs the file. The result is the status, or 1000 + the signal.
+$fn: run_case(ptr st, int64 mode) -> int64 {
+    $var: ptr av <- (st + 256) as ptr;
+    $var: int64 k <- 1;
+    store_i64(av, g(st, 0));
+    $if (mode == 0) { store_i64(av + k * 8, "--verify-only" as int64); k <- k + 1; }
+    store_i64(av + k * 8, g(st, 8)); k <- k + 1;
+    store_i64(av + k * 8, 0);
+    store_i64(st + 320, 0);
+    $var: int64 pid <- $sys_call(57);
+    $if (pid == 0) {
+        $var: ptr lim <- (st + 384) as ptr;
+        store_i64(lim, 1); store_i64(lim + 8, 1);
+        $sys_call(160, 4, lim as int64);
+        $sys_call(37, 20);
+        $var: int64 nul <- $sys_open("/dev/null", 1, 0);
+        $var: int64 out <- nul;
+        $if (mode == 0) { out <- $sys_open(g(st, 16) as ptr, 577, 420); }
+        $sys_call(33, nul, 1);
+        $sys_call(33, out, 2);
+        $if (mode == 1) { store_i64(lim, 0); store_i64(lim + 8, 0); $sys_call(160, 1, lim as int64); }
+        $sys_call(59, g(st, 0), av as int64, (st + 320) as int64);
+        $sys_exit(99);
+    }
+    $var: ptr ws <- (st + 400) as ptr;
+    store_i64(ws, 0);
+    $sys_call(61, pid, ws as int64, 0, 0);
+    $var: int64 w <- load_i64(ws) & 0xFFFF;
+    $if ((w & 127) != 0) { $ret 1000 + (w & 127); }
+    $ret (w >&s 8) & 255;
+}
+$fn: message_ok(ptr st) -> bool {
+    $var: ptr b <- (st + 1024) as ptr;
+    store_i64(b, 0);
+    $var: int64 fd <- $sys_open(g(st, 16) as ptr, 0, 0);
+    $if (fd < 0) { $ret false; }
+    $var: int64 n <- $sys_read(fd, b, 4000);
+    $sys_close(fd);
+    # a diagnostic of the checks of the compiler may stand before the line of the executor
+    $var: int64 i <- 0;
+    $while (i + 5 <= n) {
+        $if (load_u8(b + i) == 91 && load_u8(b + i + 1) == 69 && load_u8(b + i + 2) == 82 && load_u8(b + i + 3) == 82 && load_u8(b + i + 4) == 95) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: fail(ptr st, ptr what, int64 at, int64 status) -> void {
+    p(st, 56, g(st, 56) + 1);
+    $if (g(st, 56) <= 20) { $var: ptr cx <- g(st, 88) as ptr; say("FAIL "); say(what); say(" "); say_num(cx, at); say(" status "); say_num(cx, status); say("\n"); }
+}
+$fn: refused(ptr st, ptr what, int64 at, int64 n) -> void {
+    p(st, 48, g(st, 48) + 1);
+    write_case(st, n);
+    $var: int64 s <- run_case(st, 0);
+    $if (s != 65) { fail(st, what, at, s); }
+    $else $if (!message_ok(st)) { fail(st, what, at, 0 - 1); }
+}
+
+# makes both hashes of the case buffer right (in a child, which keeps the memory of this process unchanged) and writes the case
+$fn: write_rehashed(ptr st) -> void {
+    $var: int64 pid <- $sys_call(57);
+    $if (pid == 0) {
+        $var: ptr cx <- g(st, 88) as ptr;
+        $var: ptr file <- g(st, 40) as ptr;
+        $var: ptr good <- g(st, 24) as ptr;
+        $var: ptr secs <- g(st, 64) as ptr;
+        $var: ptr tmp <- arena_alloc(cx, 8192);
+        $var: int64 count <- g(st, 72);
+        $var: int64 i <- 0;
+        $while (i < count) {
+            wr(tmp, 8 + i * 32, rd(secs, 8 + i * 32)); wr(tmp, 16 + i * 32, rd(secs, 16 + i * 32));
+            wr(tmp, 24 + i * 32, (file as int64) + (rd(secs, 24 + i * 32) - (good as int64))); wr(tmp, 32 + i * 32, rd(secs, 32 + i * 32));
+            i <- i + 1;
+        }
+        wr(tmp, 0, count);
+        container_hashes(cx, get_le(file + 8, 2) | (get_le(file + 10, 2) <&s 16), get_le(file + 14, 2), get_le(file + 16, 4), get_le(file + 20, 4), tmp);
+        mem_copy(file + 32, tmp + 2048, 32);
+        mem_copy(file + 64, tmp + 2080, 32);
+        write_case(st, g(st, 32));
+        $sys_exit(0);
+    }
+    $var: ptr ws <- (st + 408) as ptr;
+    store_i64(ws, 0);
+    $sys_call(61, pid, ws as int64, 0, 0);
+    $if (load_i64(ws) != 0) { say("cannot make the hashes\n"); $sys_exit(1); }
+}
+$fn: changed(ptr st, int64 at, int64 value) -> void {
+    $var: ptr file <- g(st, 40) as ptr;
+    restore(st);
+    $if ((load_u8(file + at) as int64) == value) { $ret; }
+    store_u8(file + at, value as uint8);
+    write_rehashed(st);
+    p(st, 48, g(st, 48) + 1);
+    $var: int64 s <- run_case(st, 0);
+    $if (s != 0 && s != 65 && s != 70) { fail(st, "verifying a changed payload byte", at, s); $ret; }
+    $if (s != 0) { $ret; }
+    p(st, 80, g(st, 80) + 1);
+    $var: int64 r <- run_case(st, 1);
+    # 14 is the time limit (a changed program may loop), 25 the limit on file growth
+    $if (r >= 1000 && r != 1014 && r != 1025) { fail(st, "running a changed payload byte", at, r); }
+    $else $if (r == 99) { fail(st, "running a changed payload byte", at, r); }
+}
+
+$fn: many_sections(ptr st) -> void {
+    $var: ptr file <- g(st, 40) as ptr;
+    restore(st);
+    $var: int64 off <- 96;
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        # kind 32768 + i (three bytes), optional, one byte
+        $var: int64 k <- 32768 + i;
+        store_u8(file + off, ((k & 127) | 128) as uint8);
+        store_u8(file + off + 1, (((k >&s 7) & 127) | 128) as uint8);
+        store_u8(file + off + 2, (k >&s 14) as uint8);
+        store_u8(file + off + 3, 1);
+        store_u8(file + off + 4, 1);
+        off <- off + 5;
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < 64) { store_u8(file + off, 7); off <- off + 1; i <- i + 1; }
+    put_le(file + 16, 0, 4);
+    put_le(file + 24, off, 4);
+    put_le(file + 28, 64, 2);
+    refused(st, "a table of sections", 64, off);
+}
+
+$fn: container_inputs_main(int64 argc, ptr argv) -> int64 {
+    $if (argc < 4) {
+        say("SKIP container_inputs: usage <container_run> <good.vbf> <work folder>\n");
+        $ret 0;
+    }
+    $var: ptr st <- $sys_mmap(65536) as ptr;
+    $var: ptr cx <- $sys_mmap(65536) as ptr;
+    init_compiler(cx);
+    p(st, 88, cx as int64);
+    p(st, 0, load_i64(argv + 8));
+    $var: ptr work <- load_i64(argv + 24) as ptr;
+    join(st + 4096, work, "/case.vbf"); p(st, 8, (st + 4096) as int64);
+    join(st + 8192, work, "/case.msg"); p(st, 16, (st + 8192) as int64);
+    p(st, 24, $sys_mmap(2097152) as int64);
+    p(st, 40, $sys_mmap(2097152) as int64);
+    $var: int64 fd <- $sys_open(load_i64(argv + 16) as ptr, 0, 0);
+    $if (fd < 0) { say("cannot open the good file\n"); $ret 1; }
+    $var: int64 len <- $sys_read(fd, g(st, 24) as ptr, 1048576);
+    $sys_close(fd);
+    $if (len < 96) { say("the good file is too short\n"); $ret 1; }
+    p(st, 32, len);
+    p(st, 64, $sys_mmap(8192) as int64);
+    $var: int64 count <- vbf_check(cx, g(st, 24) as ptr, len, g(st, 64) as ptr);
+    $if (count < 0) { say("the good file does not pass the check of the container\n"); $ret 1; }
+    p(st, 72, count);
+    restore(st);
+    write_case(st, len);
+    $if (run_case(st, 0) != 0) { say("the good file does not verify\n"); $ret 1; }
+
+    $var: int64 n <- 0;
+    $while (n < len) {
+        restore(st);
+        refused(st, "truncated to", n, n);
+        $if (n < 200) { n <- n + 1; } $else { n <- n + 29; }
+    }
+    restore(st);
+    refused(st, "truncated to", len - 1, len - 1);
+    refused(st, "one byte too long", len + 1, len + 1);
+    n <- 0;
+    $while (n < len) {
+        $var: ptr file <- g(st, 40) as ptr;
+        restore(st);
+        store_u8(file + n, (load_u8(file + n) ^ 1) as uint8);
+        refused(st, "one bit changed at byte", n, len);
+        $if (n < 200) { n <- n + 1; } $else { n <- n + 13; }
+    }
+    many_sections(st);
+    # payload bytes with right hashes
+    $var: ptr secs <- g(st, 64) as ptr;
+    $var: int64 first <- rd(secs, 24) - g(st, 24);
+    # a large file is sampled; the fourth argument chooses another starting byte of the sample
+    $var: int64 stride <- 1 + (len - first) // 1500;
+    $var: int64 shift <- 0;
+    $if (argc > 4) { $var: ptr a <- load_i64(argv + 32) as ptr; $var: int64 k <- 0; $while (load_u8(a + k) != 0) { shift <- shift * 10 + (load_u8(a + k) as int64) - 48; k <- k + 1; } }
+    n <- first + shift % stride;
+    $while (n < len) {
+        $var: int64 old <- load_u8((g(st, 24) + n) as ptr) as int64;
+        changed(st, n, 0);
+        changed(st, n, 255);
+        changed(st, n, (old + 1) & 255);
+        changed(st, n, old ^ 128);
+        changed(st, n, 127);
+        n <- n + stride;
+    }
+    say("container_inputs: cases "); say_num(cx, g(st, 48));
+    say(", changed files that verified "); say_num(cx, g(st, 80));
+    say(", failed "); say_num(cx, g(st, 56)); say("\n");
+    $if (g(st, 56) != 0) { $ret 1; }
+    $ret 0;
+}

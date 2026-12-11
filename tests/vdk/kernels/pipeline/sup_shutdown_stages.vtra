@@ -1,0 +1,30 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/executor;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (exec_boot() != R_OK || worker_attach(0) != R_OK) { $ret 1; }
+    $var: uint64 r <- routine_new(KIND_ROUTINE, LANE_STANDARD, 1, 0);
+    routine_start(0, r, 1);
+    $var: uint64 p <- sched_pick(0, 2);
+    sched_run_begin(0, p, 2);
+    routine_finish(0, 0);
+    $var: int64 b <- shutdown_begin(20, 5);
+    $if (b != R_OK) { $ret 2; }
+    $var: int64 b2 <- shutdown_begin(21, 5);
+    $if (b2 != R_BAD_STATE) { $ret 3; }
+    $var: uint64 n <- 0;
+    $var: uint64 stage <- 0;
+    $while (n < 10 && stage != SD_CLOSED) { stage <- shutdown_poll(21 + n); n <- n + 1; }
+    $if (stage != SD_CLOSED) { $ret 4; }
+    $var: uint64 ss <- sup_state;
+    $if (ss != SUP_STOPPED) { $ret 5; }
+    $var: uint64 vf <- vmem_flushes;
+    $if (vf != 1) { $ret 6; }
+    $var: uint64 od <- owners_dropped;
+    $if (od == 0) { $ret 7; }
+    # after the shutdown nothing is spawned
+    $var: uint64 late <- routine_new(KIND_ROUTINE, LANE_STANDARD, 2, 0);
+    $var: int64 sl <- routine_start(0, late, 30);
+    $if (sl != R_DENIED) { $ret 8; }
+    $ret 0;
+}

@@ -1,0 +1,46 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (kernel_boot_storage() != R_OK || waitlist_boot() != R_OK) { $ret 1; }
+    th_attach(0);
+    pl_set_budget(40000000);
+    # tasks are made in advance (the interrupt path only submits them)
+    $var: uint64 ids0 <- 0;
+    $var: Arr[uint64:400] ids;
+    $var: uint64 i <- 0;
+    $while (i < 400) { ids[i] <- task_new(LANE_KERNEL, i, 0, 0); $if (ids[i] == NIL) { $ret 2; } i <- i + 1; }
+    # the kernel lane stands at the last position of its segment: the next position needs a new segment
+    pipe_test_position(LANE_KERNEL, 255);
+    $var: uint64 inst0 <- seg_installs[LANE_KERNEL];
+    $var: uint64 growth0 <- pool_grows[POOL_OVF];
+    $var: uint64 chunks0 <- pool_committed[POOL_OVF];
+    pl_on_pressure(2);
+    $if (pipe_submit_isr(ids[0]) != R_OK) { $ret 3; }
+    $var: uint64 diverted <- 0;
+    i <- 1;
+    $while (i < 330) {
+        $var: int64 r <- pipe_submit_isr(ids[i]);
+        $if (r == R_DIVERTED) { diverted <- diverted + 1; }
+        $if (r != R_DIVERTED && r != R_CAPACITY) { $ret 4; }
+        i <- i + 1;
+    }
+    # nothing was installed on the interrupt path: no segment, no pool chunk; the base chunk and the emergency reserve took the records
+    $if (seg_installs[LANE_KERNEL] != inst0) { $ret 5; }
+    $if (pool_grows[POOL_OVF] != growth0 || pool_committed[POOL_OVF] != chunks0) { $ret 6; }
+    $if (emg_used_total == 0) { $ret 7; }
+    $if (growth_wanted[LANE_KERNEL] != 1) { $ret 8; }
+    $if (diverted < 256) { $ret 9; }
+    # the interrupt top half with a wake: same rule
+    irq_register(0x30, 1, 1, 0, 0);
+    $if (th_append_wake(0, 0x30, 1, NIL) != R_OK) { $ret 11; }
+    $if (pool_grows[POOL_OVF] != growth0) { $ret 12; }
+    # pressure released: the bottom half grows and drains, nothing is lost
+    pl_on_pressure(0);
+    kernel_tick();
+    pipe_grow_tick();
+    $var: uint64 moved <- 0;
+    $var: uint64 guard <- 0;
+    $while (guard < 20) { moved <- moved + ovf_drain(1000); pipe_scan(LANE_KERNEL, 64); guard <- guard + 1; }
+    $if (moved < diverted) { $ret 13; }
+    $ret 0;
+}

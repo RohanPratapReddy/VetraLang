@@ -1,0 +1,46 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit(ARCH_X86_4, 4, 1024);
+    $if (m as int64 == 0) { $ret 1; }
+    # a user without the token cannot reach the tables
+    $if (vmmu_map_new(m, 12345, 1, TIER_DRAM, 8192, 16, PERM_R | PERM_W, 0) != 0 - E_FORBIDDEN_GOT_ACCESS) { $ret 2; }
+    $if (vmmu_token(m) != 0) { $ret 3; }
+    $var: int64 h <- vmmu_map_new(m, g_tok, 1, TIER_DRAM, 10000, 64, PERM_R | PERM_W, 0);
+    $if (h <= 0) { $ret 4; }
+    $var: int64 p <- vmmu_handle_ptr(m, h);
+    $if (vmmu_handle_len(m, h) != 10000) { $ret 5; }
+    $if (vmmu_store64(m, 1, p, 0x1122334455667788) != 0) { $ret 6; }
+    $if (vmmu_load64(m, 1, p) != 0x1122334455667788) { $ret 7; }
+    $if (vmmu_store64(m, 1, p + 9992, 42) != 0) { $ret 8; }
+    $if (vmmu_load64(m, 1, p + 9992) != 42) { $ret 9; }
+    # out of bounds, wrong tenant, wrong colour
+    $if (vmmu_store64(m, 1, p + 10000, 1) != E_OUT_OF_BOUNDS && vmmu_store64(m, 1, p + 10000, 1) != E_ADDR_TRANS_MISS && vmmu_store64(m, 1, p + 10000, 1) != E_STALE_ADDR_REF) { $ret 10; }
+    vmmu_load64(m, 2, p);
+    $if (hd(m, H_LAST_ERR) != E_NOT_OWNER) { $ret 11; }
+    vmmu_load64(m, 1, p ^ (1 <&s 56));
+    $if (hd(m, H_LAST_ERR) != E_TAG_MISMATCH) { $ret 12; }
+    # a forged pointer outside the window is a forbidden physical address; an address of the window that was never mapped is a miss
+    vmmu_load64(m, 1, 0x1000);
+    $if (hd(m, H_LAST_ERR) != E_FORBIDDEN_PHYS_ADDR) { $ret 13; }
+    # alignment and size checks
+    $if (vmmu_map_new(m, g_tok, 1, TIER_DRAM, 100, 24, PERM_R, 0) != 0 - E_INVALID_ALIGNMENT) { $ret 14; }
+    $if (vmmu_map_new(m, g_tok, 1, TIER_DRAM, 0, 16, PERM_R, 0) != 0 - E_SIZE_OVERFLOW) { $ret 15; }
+    $if (vmmu_map_new(m, g_tok, 1, TIER_DRAM, 100, 16, PERM_R | PERM_W | PERM_X, 0) != 0 - E_WX_VIOLATION) { $ret 16; }
+    $if (vmmu_map_new(m, g_tok, 1, TIER_ZRAM, 100, 16, PERM_R, FL_SECRET) != 0 - E_POLICY_VIOLATION) { $ret 17; }
+    # free: references die, the stale pointer is reported, a double free is refused
+    $var: int64 rs <- vmmu_ref_register(m, g_tok, h, 0, BK_SHARED, 0);
+    $if (rs <= 0 || vmmu_ref_check(m, rs) != 0) { $ret 18; }
+    $if (vmmu_free(m, g_tok, 2, h) != E_NOT_OWNER) { $ret 19; }
+    $if (vmmu_free(m, g_tok, 1, h) != 0) { $ret 20; }
+    $if (vmmu_ref_check(m, rs) != E_STALE_ADDR_REF) { $ret 21; }
+    vmmu_load64(m, 1, p);
+    $if (hd(m, H_LAST_ERR) != E_STALE_ADDR_REF) { $ret 22; }
+    $if (vmmu_free(m, g_tok, 1, h) != E_STALE_ADDR_REF) { $ret 23; }
+    # the frames come back after the grace period
+    $var: int64 before <- tier_free(m, TIER_DRAM);
+    ebr_quiesce(m);
+    $if (tier_free(m, TIER_DRAM) <= before) { $ret 24; }
+    $if (tr_count(m) != 0) { $ret 25; }
+    $ret 0;
+}

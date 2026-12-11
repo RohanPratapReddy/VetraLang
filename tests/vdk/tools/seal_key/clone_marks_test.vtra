@@ -1,0 +1,79 @@
+$lang: 6;
+# the marks a copy of a virtual machine changes: which network cards count, their order, and the Windows subsystem
+$import: ../../../../vetra/vdk/tools/vetrac/seal/recipe;
+$import: ../../../../vetra/vdk/tools/vetrac/seal/host;
+
+$fn: put(&mut [uint8] out, str text) {
+    $var: uint64 i <- 0;
+    $while (i < text.len()) { out[i] <- text.byte_at(i) as uint8; i += 1; }
+}
+
+$fn: counts(str address, uint8 assignment, bool virtio) -> bool {
+    $var: Arr[uint8:17] a;
+    put(a[0:17], address);
+    $ret seal_card_counts(a[0:17], assignment, virtio);
+}
+
+$fn: add(&SealCards cards, str address) {
+    $var: Arr[uint8:17] a;
+    put(a[0:17], address);
+    seal_card_add(cards, a[0:17]);
+}
+
+$fn: at(&SealCards cards, uint64 index, str address) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < 17) {
+        $if (cards.text[index * 17 + i] != address.byte_at(i) as uint8) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn: windows(str release) -> bool {
+    $var: Arr[uint8:64] text;
+    put(text[0:64], release);
+    $ret seal_windows_subsystem(text[0:64], release.len());
+}
+
+$test: "cards_that_count" {
+    $assert(counts("52:54:00:12:34:56", 48, false));
+    $assert(counts("00:0c:29:12:34:56", 48, false));
+    $assert(counts("aa:bb:cc:12:34:56", 48, true));
+    # a physical card, and an address that was assigned at random
+    $assert(!counts("a4:bb:6d:12:34:56", 48, false));
+    $assert(!counts("52:54:00:12:34:56", 51, true));
+}
+
+$test: "card_order" {
+    $var: SealCards cards;
+    cards.count <- 0;
+    add(&cards, "52:54:00:00:00:03");
+    add(&cards, "00:16:3e:00:00:09");
+    add(&cards, "52:54:00:00:00:01");
+    $assert(cards.count == 3);
+    $assert(at(&cards, 0, "00:16:3e:00:00:09"));
+    $assert(at(&cards, 1, "52:54:00:00:00:01"));
+    $assert(at(&cards, 2, "52:54:00:00:00:03"));
+}
+
+$test: "full_card_list" {
+    $var: SealCards cards;
+    $var: Arr[uint8:17] a;
+    $var: uint64 i <- 0;
+    cards.count <- 0;
+    put(a[0:17], "52:54:00:00:00:00");
+    $while (i < 20) {
+        a[16] <- (116 - i) as uint8;
+        seal_card_add(&cards, a[0:17]);
+        i += 1;
+    }
+    $assert(cards.count == 16);
+    $assert(cards.text[16] == 97);
+    $assert(cards.text[15 * 17 + 16] == 112);
+}
+
+$test: "windows_subsystem" {
+    $assert(windows("5.15.153.1-microsoft-standard-WSL2"));
+    $assert(windows("4.4.0-19041-Microsoft"));
+    $assert(!windows("7.0.0-44-generic"));
+}

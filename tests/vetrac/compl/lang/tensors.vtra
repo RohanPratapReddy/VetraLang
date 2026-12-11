@@ -1,0 +1,30 @@
+# vectors, matrices and tensors
+$fn: near(a: float64, b: float64) -> bool { $var: float64 d <- a - b; $ret d < 0.000001 && d > -0.000001; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: $matrix[float64:2,2] a;
+    $var: $matrix[float64:2,2] b;
+    $var: $matrix[float64:2,2] c <- a + b;
+    $if (c.len() != 4 || c.get(3) != 0.0) { $ret 1; }
+    *a.at2(0, 0) <- 1.0; *a.at2(0, 1) <- 2.0; *a.at2(1, 0) <- 3.0; *a.at2(1, 1) <- 4.0;
+    b <- $matrix[float64:2,2]::ones();
+    $var: $matrix[float64:2,2] p <- a @ b;
+    $if (p.get(0) != 3.0 || p.get(3) != 7.0) { $ret 2; }
+    $if (a.transpose().get(1) != 3.0) { $ret 3; }
+    $var: $tensor[f32, [2, 3, 4]] t1 <- $tensor[f32, [2, 3, 4]]::ones();
+    $var: $tensor[f32, [2, 4, 5]] t2 <- $tensor[f32, [2, 4, 5]]::ones();
+    $var: $tensor[f32, [2, 3, 5]] t3 <- t1 @ t2;
+    $if (t3.ndim() != 3 || t3.len() != 30 || t3.get(29) != 4.0) { $ret 4; }
+    $var: $tensor[float64] x <- $tensor[float64, [2, 3]]::full(2.0);
+    $var: $tensor[float64] row <- x.sum(axis: 1, keepdims: true);
+    $if (row.len() != 2 || row.get(1) != 6.0 || x.sum().item() != 12.0 || x.max().item() != 2.0) { $ret 5; }
+    $var: $tensor[float64] e <- (x - row).exp();
+    $if (!near(e.get(0), 0.01831563888873418)) { $ret 6; }
+    $var: $vector[int64:3] v <- $vector[int64:3]::ones();
+    v.put(2, 5);
+    $if ((v * v).sum().item() != 27 || (v @ v).item() != 27) { $ret 7; }
+    $var: $tensor[float64, [100, 100]] n <- $tensor[float64, [100, 100]]::randn();
+    $var: float64 mean <- n.sum().item() / 10000.0;
+    $var: float64 var_ <- (n * n).sum().item() / 10000.0;
+    $if (mean > 0.05 || mean < -0.05 || var_ > 1.1 || var_ < 0.9) { $ret 8; }
+    $ret 0;
+}

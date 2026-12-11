@@ -1,0 +1,39 @@
+$fn: sum(&[int64] s) -> int64 {
+    $var: int64 t <- 0;
+    $for x in s { t <- t + x; }
+    $ret t;
+}
+$fn: bump(&mut [int64] s) -> void { s[0] <- s[0] + 100; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: $arr[int64, 5] a <- [1, 2, 3, 4, 5];
+    $var: &[int64] mid <- &a[1..3];
+    $if (mid.len() != 2 || mid[0] != 2 || mid[1] != 3) { $ret 1; }
+    $if (sum(&a) != 15) { $ret 2; }
+    $if (sum(&a[..=1]) != 3) { $ret 3; }
+    $if (sum(&a[3..]) != 9) { $ret 4; }
+    $if (sum(&a[..]) != 15) { $ret 5; }
+    $if (sum(a[1:4]) != 9) { $ret 6; }
+    bump(&mut a[2..4]);
+    $if (a[2] != 103) { $ret 7; }
+    $if (a.len() != 5) { $ret 8; }
+    $var: $list[int64] l;
+    l.push(10); l.push(20); l.push(30);
+    $if (sum(&l) != 60 || sum(&l[1..]) != 50) { $ret 9; }
+    $var: &[int64] again <- mid[1..];
+    $if (again.len() != 1 || again[0] != 103) { $ret 10; }
+    $var: str s <- "hello world";
+    $if (s[0..5] != "hello" || s[6..] != "world" || s[..=0] != "h") { $ret 11; }
+    $var: str part <- s[1..3];
+    $if (part.len() != 2) { $ret 12; }
+    $var: &mut [int64] all <- &mut a;
+    all.reverse();
+    $if (a[0] != 5 || a[4] != 1) { $ret 13; }
+    $var: $list[int64] copy <- all[0..2].to_list();
+    $if (copy.len() != 2) { $ret 14; }
+    $var: uint64 from <- 1;
+    $if (f"{&a[from..from + 2]:?}" != "[4, 103]") { $ret 15; }
+    $var: [int32; 3] t <- [7, 8, 9];
+    $if (t[2] != 9) { $ret 16; }
+    $match: all.get(9) { Option::Some(v) => { $ret 17; } _ => {} }
+    $ret 0;
+}

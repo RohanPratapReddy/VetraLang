@@ -1,0 +1,27 @@
+$lang: 6;
+# Admission guards, suspicion, eviction, drain and quarantine of one node.
+$import: ../../../../../vetra/vdk/engines/system_mesh/vpi;
+
+$fn: life(n: &mut SwarmNodeLifecycleFSM) -> int32 {
+    mesh_node_init(n, 5, 2);
+    $if (mesh_node_fire(n, NodeEvent::DaemonsReady, 1) != MeshError::Ok) { $ret 1; }
+    $if (mesh_node_deadline_passed(n, 30000) || !mesh_node_deadline_passed(n, 30001)) { $ret 2; }
+    $if (mesh_node_fire(n, NodeEvent::SpiffeAttested, 2) != MeshError::Ok || !n.attested) { $ret 3; }
+    $if (mesh_node_fire(n, NodeEvent::QuorumAdmitted, 3) != MeshError::GuardRefused || n.phase != NodePhase::Pending) { $ret 4; }
+    n.has_overlay_address <- true;
+    $if (mesh_node_fire(n, NodeEvent::QuorumAdmitted, 4) != MeshError::Ok || n.phase != NodePhase::Active) { $ret 5; }
+    $if (mesh_node_fire(n, NodeEvent::SwimPingMiss, 5) != MeshError::Ok || n.missed_heartbeats != 1) { $ret 6; }
+    $if (mesh_node_fire(n, NodeEvent::WitnessEvict, 6) != MeshError::GuardRefused) { $ret 7; }
+    $var: uint32 i <- 0;
+    $while (i < 4) { mesh_node_fire(n, NodeEvent::SwimPingMiss, 7); i <- i + 1; }
+    $if (mesh_node_fire(n, NodeEvent::WitnessEvict, 8) != MeshError::Ok || n.phase != NodePhase::Evicted) { $ret 8; }
+    $if (mesh_node_fire(n, NodeEvent::OperatorDrain, 9) != MeshError::InvalidEvent || n.phase != NodePhase::Evicted) { $ret 9; }
+    $if (mesh_node_fire(n, NodeEvent::HardReset, 10) != MeshError::Ok || n.phase != NodePhase::Booting || n.attested) { $ret 10; }
+    $if (mesh_node_fire(n, NodeEvent::SecurityBreach, 11) != MeshError::Ok || n.phase != NodePhase::Quarantined || n.lease_epoch != 1) { $ret 11; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: SwarmNodeLifecycleFSM n;
+    $ret life(&mut n);
+}

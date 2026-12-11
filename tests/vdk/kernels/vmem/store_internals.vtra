@@ -1,0 +1,108 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    $var: int64 N <- 4000;
+    $var: ptr src <- $sys_mmap(1 <&s 20) as ptr;
+    $var: ptr out <- $sys_mmap(1 <&s 20) as ptr;
+    $var: ptr pb <- $sys_mmap(1 <&s 18) as ptr;
+    $var: ptr pay <- $sys_mmap(1 <&s 20) as ptr;
+    $var: ptr res <- $sys_mmap(4096) as ptr;
+    $var: int64 i <- 0;
+    $var: int64 x <- 3;
+    $while (i < N) { x <- (x * 1103515245 + 12345) & 0x7FFFFFFF; store_u8(src + i, (97 + (x >&s 16) % 6) as uint8); i <- i + 1; }
+    # the ranking: counts descending, then the value; the ids are the ranks; the width follows the alphabet
+    $var: ptr tab <- $sys_mmap(1 <&s 23) as ptr;
+    $var: ptr arr <- $sys_mmap(1 <&s 21) as ptr;
+    $var: ptr idt <- $sys_mmap(1 <&s 23) as ptr;
+    $var: int64 distinct <- st_unit_hist(src, N, 1, tab);
+    $if (distinct != 6) { $ret 2; }
+    $var: int64 np <- st_hist_pairs(tab, arr);
+    st_pair_sort_rank(arr, np);
+    i <- 1;
+    $while (i < np) { $if (vm_rd(arr, i * 16) > vm_rd(arr, (i - 1) * 16)) { $ret 3; } i <- i + 1; }
+    st_id_table(arr, np, idt);
+    $if (st_id_of(idt, vm_rd(arr, 8)) != 0 || st_id_of(idt, vm_rd(arr, 8 + (np - 1) * 16)) != np - 1) { $ret 4; }
+    $if (st_rank_bits(6, 0) != 3 || st_rank_bits(16, 0) != 4 || st_rank_bits(200, 0) < 8) { $ret 5; }
+    # rank pack round trip and the scan in the packed domain
+    $if (st_enc_rank_pack(src, N, 1, 0, pb, pay, 1 <&s 20, res) < 0) { $ret 6; }
+    $var: int64 plen <- vm_rd(res, 0);
+    $var: int64 paylen <- vm_rd(res, 8);
+    $if (st_dec_rank_pack(pb, plen, pay, paylen, N, N, out) < 0 || !vm_mem_eq(out, src, N)) { $ret 7; }
+    $var: ptr pat <- $sys_mmap(4096) as ptr;
+    vm_mem_copy(pat, src + 50, 4);
+    $if (st_scan_rank_pack(pb, pay, N, pat, 4) != st_count_bytes(src, N, pat, 4)) { $ret 8; }
+    vm_mem_copy(pat, "zzzz", 4);
+    $if (st_scan_rank_pack(pb, pay, N, pat, 4) != 0) { $ret 9; }
+    # for, delta and codebook forms
+    $var: ptr lanes <- $sys_mmap(1 <&s 18) as ptr;
+    i <- 0;
+    $while (i < 500) { vm_wr32(lanes, i * 4, 1000 + i * 3 + (i % 7)); i <- i + 1; }
+    $if (st_enc_for_pack(lanes, 2000, 4, 0, pb, pay, 1 <&s 20, res) < 0 || st_dec_for_pack(pb, vm_rd(res, 0), pay, vm_rd(res, 8), 500, 2000, out) < 0 || !vm_mem_eq(out, lanes, 2000)) { $ret 10; }
+    $if (st_enc_delta_pack(lanes, 2000, 4, 0, pb, pay, 1 <&s 20, res) < 0) { $ret 11; }
+    $var: int64 dpl <- vm_rd(res, 0);
+    $var: int64 dpy <- vm_rd(res, 8);
+    $if (st_dec_delta_pack(pb, dpl, pay, dpy, 500, 2000, out) < 0 || !vm_mem_eq(out, lanes, 2000)) { $ret 12; }
+    store_u8(pb + 2, (vm_u8(pb + 2) + 1) as uint8);
+    $if (st_dec_delta_pack(pb, dpl, pay, dpy, 500, 2000, out) >= 0) { $ret 13; }
+    i <- 0;
+    $while (i < 500) { vm_wr32(lanes, i * 4, 7 + (i % 5) * 1000); i <- i + 1; }
+    $if (st_enc_codebook(lanes, 2000, 4, pb, 65535, pay, 1 <&s 20, res) < 0 || st_dec_codebook(pb, vm_rd(res, 0), pay, vm_rd(res, 8), 500, 2000, out) < 0 || !vm_mem_eq(out, lanes, 2000)) { $ret 14; }
+    # the token scan
+    $var: ptr fr <- $sys_mmap(1 <&s 20) as ptr;
+    $var: ptr text <- $sys_mmap(1 <&s 18) as ptr;
+    vm_mem_copy(text, "the quick brown fox jumps over the lazy dog the quick red fox ", 62);
+    i <- 0;
+    $while (i < 20) { vm_mem_copy(text + 62 + i * 62, text, 62); i <- i + 1; }
+    $var: int64 tl <- st_compress_token(text, 62 * 21, fr, 1 <&s 20, 0);
+    $var: ptr hdr <- $sys_mmap(4096) as ptr;
+    $if (tl < 0 || st_frame_parse(fr, tl, hdr) < 0) { $ret 15; }
+    $var: ptr tp <- vm_p(vm_rd(hdr, FH_PARAMS));
+    $var: ptr ty <- vm_p(vm_rd(hdr, FH_PAYLOAD));
+    vm_mem_copy(pat, "quick red", 9);
+    $if (st_scan_token(tp, vm_rd(hdr, FH_PLEN), ty, vm_rd(hdr, FH_ELEMS), pat, 9) < 0) { $ret 16; }
+    vm_mem_copy(pat, "slow", 4);
+    $if (st_scan_token(tp, vm_rd(hdr, FH_PLEN), ty, vm_rd(hdr, FH_ELEMS), pat, 4) != 0 - 1) { $ret 17; }
+    # lengths are checked in the subtraction form; frames with a lying header are refused
+    $if (!st_range_ok(0, 10, 10) || st_range_ok(1, 10, 10) || st_range_ok(0 - 1, 1, 10) || st_range_ok(5, 0x7FFFFFFFFFFFFFFF, 10) || vm_range_ok(10, 1, 10)) { $ret 18; }
+    $var: int64 rl <- st_compress_with(CD_RLE, src, 100, 1, 0, fr, 1 <&s 20, 0);
+    $if (rl < 0 || st_frame_parse(fr, rl, hdr) < 0) { $ret 19; }
+    $var: ptr bad <- $sys_mmap(1 <&s 20) as ptr;
+    vm_mem_copy(bad, fr, rl);
+    st_wr32(bad, 8, 0x7FFFFFFF);
+    $if (st_frame_parse(bad, rl, hdr) != 0 - 8384 && st_frame_parse(bad, rl, hdr) != 0 - 8380) { $ret 20; }
+    vm_mem_copy(bad, fr, rl); st_wr32(bad, 20, 0xFFFFFFF0);
+    $if (st_frame_parse(bad, rl, hdr) != 0 - 8380) { $ret 21; }
+    vm_mem_copy(bad, fr, rl); store_u8(bad + 4, 9);
+    $if (st_frame_parse(bad, rl, hdr) != 0 - 8380) { $ret 22; }
+    $if (st_frame_parse(fr, rl - 1, hdr) != 0 - 8380 || st_frame_parse(fr, 10, hdr) != 0 - 8380) { $ret 23; }
+    # the caps of the ratio per codec
+    $if (st_codec_ratio(CD_RAW) != 1 || st_codec_ratio(CD_RLE) != 65 || st_codec_ratio(CD_RANS) != 64 || st_codec_ratio(CD_VLZ) != 1024 || st_codec_ratio(CD_ZSTD) != 32768 || st_codec_ratio(CD_REPAIR) != 256 || st_codec_ratio(CD_TOKEN_RANK) != 16) { $ret 24; }
+    # decoders refuse a hostile body with a status
+    $if (st_dec_vlz(pay, 1, 10, out) >= 0 || st_dec_repair(pb, 5, pay, 10, 3, 10, out) >= 0 || st_dec_rans(pb, 0, pay, 4, 10, 10, out) >= 0) { $ret 25; }
+    $if (st_dec_vlz(pay, 0, 0, out) >= 0) { $ret 26; }
+    store_u8(pay, 3); store_u8(pay + 1, 1); store_u8(pay + 2, 2); store_u8(pay + 3, 3); store_u8(pay + 4, 200); store_u8(pay + 5, 0);
+    $if (st_dec_vlz(pay, 6, 10, out) >= 0) { $ret 27; }
+    # the structure checks of the succinct forms
+    $var: ptr bits <- $sys_mmap(4096) as ptr;
+    vm_mem_zero(bits, 64);
+    $if (st_louds_check(bits, 3) >= 0 || st_louds_check(bits, 2) >= 0) { $ret 28; }
+    st_bits_put(bits, 0, 1, 1);
+    $if (st_bp_check(bits, 3) >= 0) { $ret 34; }
+    $var: int64 wl <- st_compress_wavelet(src, 500, fr, 1 <&s 20, 0, CD_WAVELET);
+    $var: int64 hr <- st_frame_parse(fr, wl, hdr);
+    $var: ptr wp <- vm_p(vm_rd(hdr, FH_PAYLOAD));
+    $if (wl < 0 || hr < 0 || st_wm_check(wp, vm_rd(hdr, FH_PAYLEN), 500) < 0 || st_wm_check(wp, vm_rd(hdr, FH_PAYLEN) - 1, 500) >= 0) { $ret 29; }
+    store_u8(wp, (vm_u8(wp) ^ 255) as uint8);
+    $if (st_wm_check(wp, vm_rd(hdr, FH_PAYLEN), 500) >= 0) { $ret 30; }
+    $var: int64 fl <- st_compress_fm(src, 200, fr, 1 <&s 20, 0);
+    st_frame_parse(fr, fl, hdr);
+    $var: ptr fp <- vm_p(vm_rd(hdr, FH_PAYLOAD));
+    $if (st_dec_fm(tp, 0, fp, vm_rd(hdr, FH_PAYLEN) - 3, 200, 200, out) >= 0 || st_dec_fm(tp, 0, fp, vm_rd(hdr, FH_PAYLEN), 200, 200, out) < 0 || !vm_mem_eq(out, src, 200)) { $ret 31; }
+    vm_wr32(vm_p(0 + (fp as int64)), 0, 0);
+    $if (st_dec_fm(tp, 0, fp, vm_rd(hdr, FH_PAYLEN), 200, 200, out) >= 0) { $ret 32; }
+    $if (st_dec_csr(pb, 4, pay, 4, 1, 12, out) >= 0 || st_dec_csr(pb, 8, pay, 4, 1, 12, out) >= 0) { $ret 33; }
+    $ret 0;
+}

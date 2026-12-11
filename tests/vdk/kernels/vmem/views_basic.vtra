@@ -1,0 +1,53 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    vm_fake_enable(17179869184, 8589934592);
+    $var: int64 t <- vm_attach_tenant(7001);
+    $var: int64 N <- 6000;
+    $var: ptr src <- $sys_mmap(1 <&s 16) as ptr;
+    $var: int64 i <- 0;
+    $while (i < N) { store_u8(src + i, (97 + ((i * 7 + i // 5) % 6)) as uint8); i <- i + 1; }
+    $var: int64 h <- vm_alloc(t, N, 2, 16);
+    $if (vmem_write(vm_ptr_of(h), src, N) < 0) { $ret 2; }
+    $if (vm_level_of(h) != CL_RAW) { $ret 3; }
+    $if (vmem_migrate(t, h, 4) < 0) { $ret 4; }
+    $var: int64 lv <- vm_level_of(h);
+    $if (lv != CL_SCAN && lv != CL_PACKED) { $ret 5; }
+    # views over the compressed handle
+    $var: int64 v <- vm_view_open(h, 100, 2000);
+    $if (v < 0) { $ret 6; }
+    $if (vm_view_get(v, 5) != vm_u8(src + 105)) { $ret 7; }
+    $var: ptr back <- $sys_mmap(1 <&s 16) as ptr;
+    $if (vm_view_decode_slice(v, 10, 500, back, 500) != 500 || !vm_mem_eq(back, src + 110, 500)) { $ret 8; }
+    $if (vm_view_decode_slice(v, 1990, 20, back, 500) >= 0) { $ret 9; }
+    $if (vm_view_decode_slice(v, 0, 100, back, 50) != 0 - 8395) { $ret 10; }
+    $var: int64 sub <- vm_view_sub(v, 500, 100);
+    $if (sub < 0 || vm_view_get(sub, 0) != vm_u8(src + 600)) { $ret 11; }
+    $if (vm_view_sub(v, 1999, 5) >= 0) { $ret 12; }
+    $var: ptr pat <- $sys_mmap(4096) as ptr;
+    vm_mem_copy(pat, src + 200, 6);
+    $var: int64 want <- st_count_bytes(src + 100, 2000, pat, 6);
+    $if (vm_view_count(v, pat, 6) != want) { $ret 13; }
+    $var: int64 whole <- vm_view_open(h, 0, N);
+    $if (vm_view_count(whole, pat, 6) != st_count_bytes(src, N, pat, 6)) { $ret 14; }
+    # a mutable window: edit, commit; the handle changes level (a write promotes) and the view stays valid by positions
+    $var: ptr scratch <- $sys_mmap(1 <&s 16) as ptr;
+    $if (vm_view_open_mut(v, scratch, 4000) != 2000) { $ret 15; }
+    store_u8(scratch + 3, 33);
+    $if (vm_view_commit(v, scratch) < 0) { $ret 16; }
+    $if (vm_level_of(h) != CL_RAW) { $ret 17; }
+    $if (vm_view_get(v, 3) != 33) { $ret 18; }
+    $if (vm_u8(scratch + 3) != 0) { $ret 19; }
+    # abort drops the scratch zeroed
+    vm_view_open_mut(v, scratch, 4000);
+    vm_view_abort(v, scratch);
+    $if (vm_u8(scratch + 3) != 0 || vm_u8(scratch + 5) != 0) { $ret 20; }
+    # free ends the view: it is stale
+    vm_free(t, h);
+    $if (vm_view_get(v, 0) >= 0) { $ret 21; }
+    $if (vm_view_close(v) < 0) { $ret 22; }
+    $ret 0;
+}

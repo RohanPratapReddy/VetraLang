@@ -1,0 +1,433 @@
+# Tests of vetra/vdk/tools/vetrac/encrypt against the vectors of docs/platform/seal (test vectors document). Built by run_seal_tests.sh,
+# which appends this unit (with its main) to the front end unit. All seeds here are published RFC 8032 test keys.
+
+$const: int64 COUNT_FAILED <- 0;
+$const: int64 COUNT_PASSED <- 8;
+
+$fn: expect(ptr n, bool good, ptr what) -> void {
+    $if (good) { store_i64(n + COUNT_PASSED, load_i64(n + COUNT_PASSED) + 1); $ret; }
+    store_i64(n + COUNT_FAILED, load_i64(n + COUNT_FAILED) + 1);
+    out_str(2, "FAIL "); out_str(2, what); out_str(2, "\n");
+}
+$fn: unhex(ptr cx, ptr text) -> ptr {
+    $var: int64 n <- str_len(text) / 2;
+    $var: ptr b <- arena_alloc(cx, n + 16);
+    $if (!seal_hex_exact(text, b, n)) { out_str(2, "bad hex in test\n"); $sys_exit(3); }
+    $ret b;
+}
+$fn: same(ptr cx, ptr got, ptr text) -> bool { $ret mem_eq(got, unhex(cx, text), str_len(text) / 2); }
+$fn: publisher_seed(ptr cx) -> ptr { $ret unhex(cx, "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"); }
+$fn: recipient_seed(ptr cx) -> ptr { $ret unhex(cx, "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"); }
+$fn: publisher_key(ptr cx) -> ptr { $ret unhex(cx, "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"); }
+$fn: recipient_key(ptr cx) -> ptr { $ret unhex(cx, "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"); }
+
+# the 156 byte module of docs/platform/vbf, worked example, row by row
+$fn: put_row(ptr cx, ptr w, ptr row) -> void { seal_put(w, unhex(cx, row), str_len(row) / 2); }
+$fn: demo_module(ptr cx) -> ptr {
+    $var: ptr w <- seal_writer(cx, 256);
+    put_row(cx, w, "895642460d0a1a0a0200000060000200");
+    put_row(cx, w, "00000000000000009c00000005000000");
+    put_row(cx, w, "fe299cd4fc32ee46594931a2c0535b50");
+    put_row(cx, w, "9cffd9b0b605ebafc91c972af04068c3");
+    put_row(cx, w, "c1e03789c134cd7ae26b82292e5e237e");
+    put_row(cx, w, "8173e3208cde2bcbf9d66e2d30d5b5d4");
+    put_row(cx, w, "0100070300070600030700030a001900");
+    put_row(cx, w, "0000450000000201200b010000010001");
+    put_row(cx, w, "010001181a000101020101ee01040004");
+    put_row(cx, w, "200201c30201010602010004");
+    $ret seal_bytes(w);
+}
+$fn: example_targets(ptr cx) -> ptr {
+    $var: ptr w <- seal_writer(cx, 64);
+    seal_put(w, unhex(cx, "010000000101010103000000000000000000000016"), 21);
+    seal_put_text(w, "x86_64-pc-windows-msvc");
+    $ret w;
+}
+$fn: example_portable(ptr cx) -> ptr {
+    $var: ptr w <- seal_writer(cx, 128);
+    seal_put(w, unhex(cx, "0200000000000000010001000201"), 14);
+    seal_put(w, unhex(cx, "9c00000000000000"), 8);
+    seal_put(w, unhex(cx, "fe299cd4fc32ee46594931a2c0535b509cffd9b0b605ebafc91c972af04068c3"), 32);
+    seal_put(w, unhex(cx, "c1e03789c134cd7ae26b82292e5e237e8173e3208cde2bcbf9d66e2d30d5b5d4"), 32);
+    seal_put(w, unhex(cx, "34290b25be8f02f977984f00529342680ebcf69c4bd95eb43b1c9a0d8adc8774"), 32);
+    $ret seal_bytes(w);
+}
+# the description of the worked example; sections and recipients can be changed by the caller before assembling
+$fn: example_plan(ptr cx) -> ptr {
+    $var: ptr plan <- arena_alloc(cx, PLAN_SIZE);
+    $var: ptr s <- arena_alloc(cx, PLAN_SECTION_SIZE * 4);
+    store_i64(s, 1); store_i64(s + 8, 1); store_i64(s + 16, 65535);
+    store_i64(s + 24, demo_module(cx) as int64); store_i64(s + 32, 156);
+    mem_copy(s + 40, unhex(cx, "909192939495969798999a9b9c9d9e9f"), 16);
+    store_i64(plan + PLAN_PRODUCT, "org.example.demo" as int64);
+    store_i64(plan + PLAN_VERSION, "1.0.0" as int64);
+    store_i64(plan + PLAN_COUNTER, 1);
+    store_i64(plan + PLAN_SIGNED_AT, 1800000000);
+    store_i64(plan + PLAN_SCOPES, 2);
+    store_i64(plan + PLAN_SEG_LOG, 16);
+    store_i64(plan + PLAN_TOOLCHAIN, "vetrac/0.1.0+demo" as int64);
+    $var: ptr t <- example_targets(cx);
+    store_i64(plan + PLAN_TARGETS, seal_bytes(t) as int64);
+    store_i64(plan + PLAN_TARGETS_LEN, seal_size(t));
+    store_i64(plan + PLAN_PORTABLE, example_portable(cx) as int64);
+    store_i64(plan + PLAN_SECTION_COUNT, 1);
+    store_i64(plan + PLAN_SECTIONS, s as int64);
+    store_i64(plan + PLAN_PUBLISHER_SEED, publisher_seed(cx) as int64);
+    store_i64(plan + PLAN_RECIPIENT_COUNT, 1);
+    store_i64(plan + PLAN_RECIPIENTS, recipient_key(cx) as int64);
+    store_i64(plan + PLAN_CONTAINER_ID, unhex(cx, "000102030405060708090a0b0c0d0e0f") as int64);
+    store_i64(plan + PLAN_CONTENT_KEY, unhex(cx, "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f") as int64);
+    store_i64(plan + PLAN_EPHEMERALS, unhex(cx, "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf") as int64);
+    $ret plan;
+}
+$fn: build(ptr cx, ptr plan, ptr n) -> ptr {
+    $var: ptr result <- arena_alloc(cx, 16);
+    $var: ptr why <- arena_alloc(cx, 8);
+    $var: int64 r <- seal_assemble(cx, plan, result, why);
+    $if (r != SEAL_OK) { out_str(2, "assemble refused: "); out_str(2, seal_reason(why)); out_str(2, "\n"); expect(n, false, "assemble"); $sys_exit(3); }
+    $ret result;
+}
+$fn: pinned(ptr cx) -> ptr {
+    $var: ptr t <- seal_trust_new(cx);
+    store_i64(t + TRUST_NOW, 1800000100);
+    store_i64(t + TRUST_SCOPES, 2);
+    seal_trust_anchor(cx, t, publisher_key(cx));
+    $ret t;
+}
+$fn: verify_code(ptr cx, ptr file, ptr t) -> int64 {
+    $var: ptr box <- arena_alloc(cx, BOX_SIZE);
+    $var: ptr why <- arena_alloc(cx, 8);
+    $ret seal_verify(cx, box, file, t, why);
+}
+# verify, open the content key with `seed` and open section 0 into out
+$fn: open_code(ptr cx, ptr file, ptr seed, ptr out) -> int64 {
+    $var: ptr box <- arena_alloc(cx, BOX_SIZE);
+    $var: ptr why <- arena_alloc(cx, 8);
+    $var: int64 r <- seal_verify(cx, box, file, pinned(cx), why);
+    $if (r != SEAL_OK) { $ret r; }
+    $var: ptr key <- arena_alloc(cx, 32);
+    r <- seal_content_key(cx, box, seed, key, why);
+    $if (r != SEAL_OK) { $ret r; }
+    $var: ptr request <- arena_alloc(cx, 16);
+    store_i64(request + 8, key as int64);
+    $ret seal_open_section(cx, box, request, out, why);
+}
+$fn: copy_file(ptr cx, ptr file) -> ptr {
+    $var: ptr f <- arena_alloc(cx, 16);
+    $var: int64 n <- load_i64(file + 8);
+    $var: ptr b <- arena_alloc(cx, n + 16);
+    mem_copy(b, load_i64(file) as ptr, n);
+    store_i64(f, b as int64); store_i64(f + 8, n);
+    $ret f;
+}
+$fn: flip(ptr file, int64 at, int64 bit) -> void {
+    $var: ptr p <- (load_i64(file) + at) as ptr;
+    store_u8(p, ((load_u8(p) as int64) ^ (1 <&s bit)) as uint8);
+}
+$fn: repair_header(ptr file) -> void { $var: ptr h <- load_i64(file) as ptr; wr32(h, 60, seal_crc32c(h, 60)); }
+
+$fn: primitive_known_answers(ptr cx, ptr n) -> void {
+    expect(n, seal_crc32c("123456789", 9) == 0xe3069283, "checksum_check_value");
+    $var: ptr pk <- arena_alloc(cx, 32);
+    ed25519_pub(cx, publisher_seed(cx), pk);
+    expect(n, mem_eq(pk, publisher_key(cx), 32), "publisher_public_key");
+    ed25519_pub(cx, recipient_seed(cx), pk);
+    expect(n, mem_eq(pk, recipient_key(cx), 32), "recipient_public_key");
+    $var: ptr id <- arena_alloc(cx, 16);
+    dcv_key_id(cx, publisher_key(cx), id);
+    expect(n, same(cx, id, "e087db5504a0f9e8767a92df774635cf"), "publisher_key_id");
+    dcv_key_id(cx, recipient_key(cx), id);
+    expect(n, same(cx, id, "ab70650468b2236b6b12b35d7a4e1905"), "recipient_key_id");
+    $var: ptr u <- arena_alloc(cx, 32);
+    ed_to_x25519(cx, publisher_key(cx), u);
+    expect(n, same(cx, u, "d85e07ec22b0ad881537c2f44d662d1a143cf830c57aca4305d85c7a90f6b62e"), "publisher_conversion");
+    ed_to_x25519(cx, recipient_key(cx), u);
+    expect(n, same(cx, u, "25c704c594b88afc00a76b69d1ed2b984d7e22550f3ed0802d04fbcd07d38d47"), "recipient_conversion");
+    $var: ptr a <- arena_alloc(cx, 32);
+    $var: ptr sig <- arena_alloc(cx, 64);
+    store_i64(a, publisher_seed(cx) as int64); store_i64(a + 8, "" as int64); store_i64(a + 16, 0); store_i64(a + 24, sig as int64);
+    ed25519_sign(cx, a);
+    expect(n, same(cx, sig, "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"), "signature_of_empty_message");
+    expect(n, seal_verify_strict(cx, publisher_key(cx), "", 0, sig), "strict_accepts_good_signature");
+    # adding the group order to S gives the classic malleable twin
+    $var: ptr twin <- arena_alloc(cx, 64);
+    mem_copy(twin, sig, 64);
+    $var: ptr order <- unhex(cx, "edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010");
+    $var: int64 carry <- 0;
+    $var: int64 i <- 0;
+    $while (i < 32) { $var: int64 v <- (load_u8(twin + 32 + i) as int64) + (load_u8(order + i) as int64) + carry; store_u8(twin + 32 + i, v as uint8); carry <- v >&s 8; i <- i + 1; }
+    expect(n, !seal_verify_strict(cx, publisher_key(cx), "", 0, twin), "strict_refuses_high_scalar");
+    $var: ptr small <- unhex(cx, "0100000000000000000000000000000000000000000000000000000000000000");
+    expect(n, !seal_verify_strict(cx, small, "", 0, sig), "strict_refuses_small_order_key");
+    mem_copy(twin, sig, 64); mem_copy(twin, small, 32);
+    expect(n, !seal_verify_strict(cx, publisher_key(cx), "", 0, twin), "strict_refuses_small_order_point");
+    $var: ptr commit <- arena_alloc(cx, 32);
+    seal_key_commitment(cx, unhex(cx, "000102030405060708090a0b0c0d0e0f"), unhex(cx, "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"), commit);
+    expect(n, same(cx, commit, "cc3dd6f928eeb967e6e61b6ad7e2feadce9dbf0f1ac896fed52496c8b5193b26"), "key_commitment_value");
+    $var: ptr key <- arena_alloc(cx, 32);
+    seal_section_key(cx, unhex(cx, "000102030405060708090a0b0c0d0e0f"), unhex(cx, "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"), unhex(cx, "01000100"), key);
+    expect(n, same(cx, key, "38ee299345bdcb57b772d3c65eac7cdc02108754814b1da36c33324d3cdba0d8"), "section_key_value");
+}
+
+$fn: worked_example(ptr cx, ptr n) -> void {
+    $var: ptr digest <- arena_alloc(cx, 32);
+    sha256(cx, demo_module(cx), 156, digest);
+    expect(n, same(cx, digest, "80a892b952e73a15c2ade04813654db6958f3e8b4572e893e8ee5c2bca1b5a99"), "module_fixture_digest");
+    $var: ptr file <- build(cx, example_plan(cx), n);
+    $var: ptr bytes <- load_i64(file) as ptr;
+    expect(n, load_i64(file + 8) == 1104, "worked_example_length");
+    sha256(cx, bytes + 64, 484, digest);
+    expect(n, same(cx, digest, "ff7316b7447692a2697d92cb7b2ab8f96a24d2443922aa0c7798938a3a17a4c4"), "worked_example_manifest_digest");
+    expect(n, same(cx, bytes, "565345414c0d0a1a01000000010001008003000040000000e40100004002000070000000c00200006800000040030000200000000100010001000000842ce6be"), "worked_example_header");
+    expect(n, same(cx, bytes + 704, "6800010000000000ab70650468b2236b6b12b35d7a4e1905605a725d2a4adfeeb1a29e17edd621c1b7593ee8cdbc44ac6c4ab6e2f805d23cb6a845b2ad038209c4343eba4e1db36723f72961002005515917d0128d969d7835a137dab831777043220c2e8bcd9ac6"), "worked_example_wrap_record");
+    expect(n, same(cx, bytes + 1072, "565345414c54524c000000000000000030040000000000006001a75a00000000"), "worked_example_trailer");
+    sha256(cx, bytes, 1104, digest);
+    expect(n, same(cx, digest, "c41310faf4b628fa41abc4403aa3dd2b7e030274a62afdcb0b2ad8c62029110d"), "worked_example_file_digest");
+    expect(n, verify_code(cx, file, pinned(cx)) == SEAL_OK, "worked_example_verifies");
+    $var: ptr out <- arena_alloc(cx, 256);
+    expect(n, open_code(cx, file, recipient_seed(cx), out) == SEAL_OK && mem_eq(out, demo_module(cx), 156), "worked_example_opens");
+    write_file(cx, "worked_example.vseal", bytes, 1104);
+}
+
+$fn: negative_vectors(ptr cx, ptr n) -> void {
+    $var: ptr good <- build(cx, example_plan(cx), n);
+    $var: ptr out <- arena_alloc(cx, 256);
+    # a flip inside a value keeps the manifest canonical, so the signature is the first failing check
+    $var: ptr f <- copy_file(cx, good); flip(f, 64 + 44, 0);
+    expect(n, verify_code(cx, f, pinned(cx)) == SEAL_SIGNATURE_INVALID, "flipped_manifest_value_bit");
+    # manifest byte 100, the example of the document, is a tag byte in the 484 byte manifest and already fails the canonical form
+    f <- copy_file(cx, good); flip(f, 64 + 100, 0);
+    expect(n, verify_code(cx, f, pinned(cx)) == SEAL_CONTAINER_INVALID, "flipped_manifest_tag_bit");
+    f <- copy_file(cx, good); flip(f, 14, 1);
+    expect(n, verify_code(cx, f, pinned(cx)) == SEAL_CONTAINER_INVALID, "flipped_header_flag");
+    f <- copy_file(cx, good); flip(f, 900, 3);
+    expect(n, verify_code(cx, f, pinned(cx)) == SEAL_MANIFEST_MISMATCH, "flipped_section_bit");
+    expect(n, open_code(cx, good, publisher_seed(cx), out) == SEAL_NO_RECIPIENT, "key_without_wrap");
+    f <- copy_file(cx, good); mem_copy((load_i64(f) + 704 + 8) as ptr, unhex(cx, "e087db5504a0f9e8767a92df774635cf"), 16);
+    expect(n, open_code(cx, f, publisher_seed(cx), out) == SEAL_DECRYPT_FAILED, "wrong_key_for_wrap");
+    # the only segment opened as if it were not the last one
+    $var: ptr box <- arena_alloc(cx, BOX_SIZE);
+    $var: ptr why <- arena_alloc(cx, 8);
+    seal_parse(box, load_i64(good) as ptr, 1104, why);
+    $var: ptr key <- arena_alloc(cx, 32);
+    seal_section_key(cx, load_i64(box + BOX_ID) as ptr, unhex(cx, "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"), seal_section_entry(box, 0), key);
+    $var: ptr a <- seal_segment_args(cx, load_i64(box + BOX_ID) as ptr, seal_section_entry(box, 0), key, 0, 0);
+    store_i64(a + 32, seal_section_data(box, 0) as int64); store_i64(a + 40, 172); store_i64(a + 48, out as int64);
+    expect(n, aead_open(cx, a) == 0, "segment_not_marked_last");
+    f <- copy_file(cx, good); wr16(load_i64(f) as ptr, 54, 0); wr32(load_i64(f) as ptr, 40, 0); repair_header(f);
+    expect(n, verify_code(cx, f, pinned(cx)) == SEAL_CONTAINER_INVALID, "wrap_records_removed");
+    f <- copy_file(cx, good); wr16(load_i64(f) as ptr, 12, 2); repair_header(f);
+    expect(n, verify_code(cx, f, pinned(cx)) == SEAL_UNSUPPORTED_SUITE, "other_suite");
+    $var: ptr nobody <- seal_trust_new(cx);
+    store_i64(nobody + TRUST_NOW, 1800000100);
+    expect(n, verify_code(cx, good, nobody) == SEAL_UNTRUSTED_SIGNER, "signer_not_trusted");
+    seal_trust_anchor(cx, nobody, recipient_key(cx));
+    expect(n, verify_code(cx, good, nobody) == SEAL_UNTRUSTED_SIGNER, "other_signer_trusted");
+    # a different content key wrapped for the same recipient: the commitment refuses it
+    $var: ptr context <- arena_alloc(cx, 24);
+    store_i64(context, load_i64(box + BOX_ID)); store_i64(context + 8, seal_manifest_ptr(box) as int64); store_i64(context + 16, load_i64(box + BOX_MANIFEST_LEN));
+    $var: ptr secrets <- arena_alloc(cx, 16);
+    store_i64(secrets, unhex(cx, "5555555555555555555555555555555555555555555555555555555555555555") as int64);
+    store_i64(secrets + 8, unhex(cx, "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf") as int64);
+    f <- copy_file(cx, good);
+    seal_wrap_create(cx, context, recipient_key(cx), secrets, (load_i64(f) + 704) as ptr);
+    expect(n, open_code(cx, f, recipient_seed(cx), out) == SEAL_DECRYPT_FAILED, "other_content_key_wrapped");
+    $var: ptr t <- pinned(cx); store_i64(t + TRUST_SCOPES, 1);
+    expect(n, verify_code(cx, good, t) == SEAL_SCOPE_DENIED, "scope_not_intended");
+    t <- pinned(cx); store_i64(t + TRUST_MIN_COUNTER, 2);
+    expect(n, verify_code(cx, good, t) == SEAL_ROLLBACK, "old_release_counter");
+    t <- pinned(cx); seal_trust_revoke(t, publisher_key(cx));
+    expect(n, verify_code(cx, good, t) == SEAL_SIGNER_REVOKED, "revoked_publisher");
+    t <- pinned(cx); store_i64(t + TRUST_STRICT, 1);
+    expect(n, verify_code(cx, good, t) == SEAL_SIGNER_REVOKED, "strict_without_revocation_data");
+    $var: ptr plan <- example_plan(cx);
+    store_i64(plan + PLAN_NOT_AFTER, 1800000050);
+    expect(n, verify_code(cx, build(cx, plan, n), pinned(cx)) == SEAL_EXPIRED, "expired_container");
+    # cut at every length
+    $var: int64 len <- 0;
+    $var: bool all <- true;
+    f <- copy_file(cx, good);
+    t <- pinned(cx);
+    $while (len < 1104) {
+        store_i64(f + 8, len);
+        $var: int64 mark <- arena_mark(cx);
+        $if (verify_code(cx, f, t) == SEAL_OK) { all <- false; }
+        arena_release(cx, mark);
+        len <- len + 1;
+    }
+    expect(n, all, "every_truncation_refused");
+}
+
+# single bit flips: every bit of the header and of the trailer, one bit of every other byte (a verification costs about a fifth of a
+# second). Each must be refused, except the unsigned group flag of the wrap record (byte 707, bit 0), which must give the same plaintext.
+$fn: flip_is_tried(int64 at, int64 bit) -> bool {
+    $if (at < 64 || at >= 1072) { $ret true; }
+    $if (at == 707) { $ret bit == 0; }
+    $ret bit == at % 8;
+}
+$fn: every_byte(ptr cx, ptr n) -> void {
+    $var: ptr good <- build(cx, example_plan(cx), n);
+    $var: int64 at <- 0;
+    $var: int64 accepted <- 0;
+    $var: bool honest <- true;
+    $var: ptr module <- demo_module(cx);
+    $var: ptr f <- copy_file(cx, good);
+    $while (at < 1104) {
+        $var: int64 bit <- 0;
+        $while (bit < 8) {
+            $if (flip_is_tried(at, bit)) {
+                flip(f, at, bit);
+                $var: int64 mark <- arena_mark(cx);
+                $var: ptr out <- arena_alloc(cx, 256);
+                $if (open_code(cx, f, recipient_seed(cx), out) == SEAL_OK) {
+                    accepted <- accepted + 1;
+                    $if (at != 707 || bit != 0 || !mem_eq(out, module, 156)) { honest <- false; out_str(2, "accepted flip at "); out_dec(cx, 2, at); out_str(2, "\n"); }
+                }
+                arena_release(cx, mark);
+                flip(f, at, bit);
+            }
+            bit <- bit + 1;
+        }
+        at <- at + 1;
+    }
+    expect(n, honest && accepted == 1, "single_bit_flips");
+    # header bits with a repaired checksum: only a higher minor version may still verify
+    at <- 0;
+    honest <- true;
+    $while (at < 60) {
+        $var: int64 turn <- 0;
+        $while (turn < 8) {
+            $var: int64 mark <- arena_mark(cx);
+            $var: ptr g <- copy_file(cx, good);
+            flip(g, at, turn); repair_header(g);
+            $if (verify_code(cx, g, pinned(cx)) == SEAL_OK && at != 10 && at != 11) { honest <- false; out_str(2, "accepted header flip at "); out_dec(cx, 2, at); out_str(2, "\n"); }
+            arena_release(cx, mark);
+            turn <- turn + 1;
+        }
+        at <- at + 1;
+    }
+    expect(n, honest, "header_flips_with_repaired_checksum");
+}
+
+# round trips beyond the example: sign only, several segments, an empty section, two recipients, fresh random values
+$fn: round_trips(ptr cx, ptr n) -> void {
+    $var: ptr plan <- example_plan(cx);
+    store_i64(plan + PLAN_RECIPIENT_COUNT, 0);
+    $var: ptr f <- build(cx, plan, n);
+    expect(n, verify_code(cx, f, pinned(cx)) == SEAL_OK, "sign_only_verifies");
+    $var: int64 size <- 10000;
+    $var: ptr big <- arena_alloc(cx, size);
+    $var: int64 i <- 0;
+    $while (i < size) { store_u8(big + i, (i % 251) as uint8); i <- i + 1; }
+    plan <- example_plan(cx);
+    $var: ptr s <- load_i64(plan + PLAN_SECTIONS) as ptr;
+    store_i64(s + PLAN_SECTION_SIZE, 2); store_i64(s + PLAN_SECTION_SIZE + 8, 5); store_i64(s + PLAN_SECTION_SIZE + 16, 0);
+    store_i64(s + PLAN_SECTION_SIZE + 24, big as int64); store_i64(s + PLAN_SECTION_SIZE + 32, size);
+    store_i64(s + 2 * PLAN_SECTION_SIZE, 3); store_i64(s + 2 * PLAN_SECTION_SIZE + 8, 5); store_i64(s + 2 * PLAN_SECTION_SIZE + 16, 0);
+    store_i64(s + 2 * PLAN_SECTION_SIZE + 24, big as int64); store_i64(s + 2 * PLAN_SECTION_SIZE + 32, 0);
+    store_i64(plan + PLAN_SECTION_COUNT, 3);
+    store_i64(plan + PLAN_SEG_LOG, 12);
+    $var: ptr who <- arena_alloc(cx, 64);
+    mem_copy(who, publisher_key(cx), 32); mem_copy(who + 32, recipient_key(cx), 32);
+    store_i64(plan + PLAN_RECIPIENTS, who as int64);
+    store_i64(plan + PLAN_RECIPIENT_COUNT, 2);
+    $var: ptr why <- arena_alloc(cx, 8);
+    expect(n, seal_draw_random(cx, plan, why) == SEAL_OK, "random_values_drawn");
+    f <- build(cx, plan, n);
+    $var: ptr box <- arena_alloc(cx, BOX_SIZE);
+    expect(n, seal_verify(cx, box, f, pinned(cx), why) == SEAL_OK, "several_sections_verify");
+    $var: ptr key <- arena_alloc(cx, 32);
+    expect(n, seal_content_key(cx, box, publisher_seed(cx), key, why) == SEAL_OK, "first_recipient_opens");
+    expect(n, seal_content_key(cx, box, recipient_seed(cx), key, why) == SEAL_OK, "second_recipient_opens");
+    $var: ptr out <- arena_alloc(cx, size + 16);
+    $var: ptr request <- arena_alloc(cx, 16);
+    store_i64(request, 1); store_i64(request + 8, key as int64);
+    expect(n, seal_open_section(cx, box, request, out, why) == SEAL_OK && mem_eq(out, big, size), "several_segment_section_opens");
+    store_i64(request, 2);
+    expect(n, seal_open_section(cx, box, request, out, why) == SEAL_OK, "empty_section_opens");
+    # a damaged last segment releases nothing, not even the earlier segments
+    store_i64(request, 1);
+    $var: ptr data <- seal_section_data(box, 1);
+    store_u8(data + size + 40, ((load_u8(data + size + 40) as int64) ^ 1) as uint8);
+    expect(n, seal_open_section(cx, box, request, out, why) == SEAL_DECRYPT_FAILED && seal_ct_zero(out, size), "damaged_segment_releases_nothing");
+    plan <- example_plan(cx);
+    s <- load_i64(plan + PLAN_SECTIONS) as ptr;
+    store_i64(s + 8, 4);
+    store_i64(plan + PLAN_PORTABLE, 0);
+    expect(n, verify_code(cx, build(cx, plan, n), pinned(cx)) == SEAL_OK, "debug_section_verifies");
+    plan <- example_plan(cx);
+    store_i64(plan + PLAN_RECIPIENTS, unhex(cx, "0100000000000000000000000000000000000000000000000000000000000000") as int64);
+    $var: ptr result <- arena_alloc(cx, 16);
+    expect(n, seal_assemble(cx, plan, result, why) == SEAL_NO_RECIPIENT && load_i64(result) == 0, "small_order_recipient_refused");
+}
+
+# a revocation list signed with the publisher seed, revoking `revoked`
+$fn: revocation_list(ptr cx, ptr revoked, int64 next_update) -> ptr {
+    $var: ptr body <- seal_writer(cx, 256);
+    seal_tlv_int(cx, body, 1, 1, 8);
+    seal_tlv_int(cx, body, 2, 1800000000, 8);
+    seal_tlv_int(cx, body, 3, next_update, 8);
+    seal_tlv(body, 4, publisher_key(cx), 32);
+    seal_put_le(body, 5, 2); seal_put_le(body, 46, 4); seal_put_le(body, 1, 4);
+    seal_put_le(body, 2, 1); seal_put_le(body, 1800000000, 8); seal_put_le(body, 1, 1); seal_put(body, revoked, 32);
+    $var: ptr w <- seal_writer(cx, 512);
+    seal_put_text(w, "VRLIST"); seal_put_le(w, 13, 1); seal_put_le(w, 10, 1);
+    seal_put_le(w, 1, 2); seal_put_le(w, 0, 2); seal_put_le(w, seal_size(body), 4);
+    seal_put(w, seal_bytes(body), seal_size(body));
+    seal_put_le(w, 1, 2); seal_put_le(w, 64, 2);
+    $var: ptr msg <- seal_writer(cx, 512);
+    seal_put_domain(msg, "vetra-seal/v1/revoke");
+    seal_put(msg, seal_bytes(body), seal_size(body));
+    $var: ptr a <- arena_alloc(cx, 32);
+    $var: ptr sig <- arena_alloc(cx, 64);
+    store_i64(a, publisher_seed(cx) as int64); store_i64(a + 8, seal_bytes(msg) as int64); store_i64(a + 16, seal_size(msg)); store_i64(a + 24, sig as int64);
+    ed25519_sign(cx, a);
+    seal_put(w, sig, 64);
+    $ret w;
+}
+$fn: revocation_lists(ptr cx, ptr n) -> void {
+    $var: ptr good <- build(cx, example_plan(cx), n);
+    $var: ptr why <- arena_alloc(cx, 8);
+    $var: ptr other <- revocation_list(cx, recipient_key(cx), 1900000000);
+    $var: ptr t <- pinned(cx); store_i64(t + TRUST_STRICT, 1);
+    expect(n, seal_load_revocation(cx, t, seal_bytes(other), seal_size(other), why) == SEAL_OK && verify_code(cx, good, t) == SEAL_OK, "fresh_list_satisfies_strict");
+    $var: ptr mine <- revocation_list(cx, publisher_key(cx), 1900000000);
+    t <- pinned(cx);
+    expect(n, seal_load_revocation(cx, t, seal_bytes(mine), seal_size(mine), why) == SEAL_OK && verify_code(cx, good, t) == SEAL_SIGNER_REVOKED, "list_revokes_publisher");
+    $var: ptr stale <- revocation_list(cx, recipient_key(cx), 1800000001);
+    t <- pinned(cx); store_i64(t + TRUST_STRICT, 1);
+    expect(n, seal_load_revocation(cx, t, seal_bytes(stale), seal_size(stale), why) == SEAL_OK && verify_code(cx, good, t) == SEAL_SIGNER_REVOKED, "stale_list_fails_strict");
+    t <- seal_trust_new(cx);
+    expect(n, seal_load_revocation(cx, t, seal_bytes(other), seal_size(other), why) == SEAL_SIGNER_REVOKED, "list_from_unknown_issuer");
+    t <- pinned(cx);
+    $var: int64 at <- 0;
+    $var: bool all <- true;
+    $while (at < seal_size(other)) {
+        $if (at != 10 && at != 11) {
+            $var: ptr p <- seal_bytes(other) + at;
+            store_u8(p, ((load_u8(p) as int64) ^ 1) as uint8);
+            $var: int64 mark <- arena_mark(cx);
+            $if (seal_load_revocation(cx, t, seal_bytes(other), seal_size(other), why) == SEAL_OK) { all <- false; out_str(2, "accepted list flip at "); out_dec(cx, 2, at); out_str(2, "\n"); }
+            arena_release(cx, mark);
+            store_u8(p, ((load_u8(p) as int64) ^ 1) as uint8);
+        }
+        at <- at + 1;
+    }
+    expect(n, all, "damaged_list_refused");
+    write_file(cx, "revokes_publisher.vrl", seal_bytes(mine), seal_size(mine));
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr cx <- $sys_mmap(65536) as ptr;
+    init_compiler(cx);
+    $var: ptr n <- arena_alloc(cx, 16);
+    primitive_known_answers(cx, n);
+    worked_example(cx, n);
+    negative_vectors(cx, n);
+    every_byte(cx, n);
+    round_trips(cx, n);
+    revocation_lists(cx, n);
+    out_str(1, "passed "); out_dec(cx, 1, load_i64(n + COUNT_PASSED)); out_str(1, " failed "); out_dec(cx, 1, load_i64(n + COUNT_FAILED)); out_str(1, "\n");
+    $if (load_i64(n + COUNT_FAILED) != 0) { $ret 1; }
+    $ret 0;
+}

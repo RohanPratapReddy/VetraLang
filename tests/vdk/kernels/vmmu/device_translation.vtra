@@ -1,0 +1,61 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit(ARCH_X86_4, 2, 2048);
+    $var: int64 cpu_as <- vmmu_as_create(m, g_tok, ARCH_X86_4, 1);
+    $var: int64 gpu <- vmmu_dev_attach(m, g_tok, NODE_GPU, ARCH_GPU_FLAT, 1);
+    $var: int64 mpu <- vmmu_dev_attach(m, g_tok, NODE_MPU, ARCH_MPU_FLAT, 1);
+    $var: int64 nic <- vmmu_dev_attach(m, g_tok, NODE_DMA, ARCH_X86_5, 1);
+    $if (gpu < 0 || mpu < 0 || nic < 0) { $ret 1; }
+    $var: int64 h <- vmmu_map_new(m, g_tok, 1, TIER_DRAM, 3 * 4096, 4096, PERM_R | PERM_W, 0);
+    $var: int64 p <- vmmu_handle_ptr(m, h);
+    $var: int64 va <- ptr_offset(p);
+    hw_store64(m, 0, cpu_as, p + 4096 + 8, 0xFEED);
+    # an unpinned mapping is not visible to devices
+    $if (vmmu_dev_map(m, g_tok, gpu, h) != 0 - E_POLICY_VIOLATION) { $ret 2; }
+    $if (vmmu_pin(m, g_tok, 1, h) != h) { $ret 3; }
+    $var: int64 bg <- vmmu_dev_map(m, g_tok, gpu, h);
+    $var: int64 bm <- vmmu_dev_map(m, g_tok, mpu, h);
+    $var: int64 bn <- vmmu_dev_map(m, g_tok, nic, h);
+    $if (bg <= 0 || bm <= 0 || bn <= 0) { $ret 4; }
+    # the bus handle carries no address and is checked: forged, wrong device, expired
+    $if (vmmu_bus_resolve(m, gpu, bg) != h) { $ret 5; }
+    $if (vmmu_bus_resolve(m, mpu, bg) != 0 - E_FORBIDDEN_PHYS_ADDR) { $ret 6; }
+    $if (vmmu_bus_resolve(m, gpu, bg ^ (1 <&s 41)) != 0 - E_FORBIDDEN_PHYS_ADDR) { $ret 7; }
+    # each device kind reads the same word through its own page table (round trip with the processor)
+    $var: int64 pa_g <- dev_access(m, gpu, va + 4096 + 8, 8, false);
+    $var: int64 pa_m <- dev_access(m, mpu, va + 4096 + 8, 8, false);
+    $var: int64 pa_n <- dev_access(m, nic, va + 4096 + 8, 8, false);
+    $if (pa_g < 0 || pa_g != pa_m || pa_g != pa_n) { $ret 8; }
+    $if (pm_r64(m, pa_g & (0 - 8)) != 0xFEED) { $ret 9; }
+    # reverse translation: the physical byte back to the mapping and the logical address
+    $var: int64 rh <- vmmu_reverse_translate(m, g_tok, pa_g);
+    $if (rh != h) { $ret 10; }
+    $if (ptr_offset(vmmu_reverse_logical(m, g_tok, pa_g)) != va + 4096 + 8) { $ret 11; }
+    $if (vmmu_reverse_translate(m, 777, pa_g) != 0 - E_FORBIDDEN_GOT_ACCESS) { $ret 12; }
+    $if (vmmu_reverse_translate(m, g_tok, hd(m, H_FRAMES) * PAGE_BYTES + 5) != 0 - E_FORBIDDEN_PHYS_ADDR) { $ret 13; }
+    # the cache of the device: the second access hits, the invalidation drops it
+    $if (dev_atc_valid(m, gpu) != 1) { $ret 14; }
+    $if (dev_atc_inval(m, gpu, va, 3 * 4096) != 1 || dev_atc_valid(m, gpu) != 0) { $ret 15; }
+    # a DMA copy between two ranges of the mapping
+    $var: int64 k <- 0;
+    $while (k < 512) { vmmu_store64(m, 1, p + k * 8, k + 1); k <- k + 1; }
+    $if (dev_dma_copy(m, nic, va + 2 * 4096, va, 4096) != 4096) { $ret 16; }
+    $if (vmmu_load64(m, 1, p + 2 * 4096 + 800) != 101) { $ret 17; }
+    # outside of what is mapped: miss, forged outside of the window
+    $if (dev_access(m, gpu, va + 3 * 4096 + 4096, 8, false) >= 0) { $ret 18; }
+    $if (dev_access(m, gpu, 0x1000, 8, false) != 0 - E_FORBIDDEN_PHYS_ADDR) { $ret 19; }
+    # a write needs the permission
+    vmmu_dev_unmap(m, g_tok, gpu, h);
+    $if (dev_access(m, gpu, va, 8, false) >= 0) { $ret 20; }
+    $if (vmmu_protect(m, g_tok, 1, h, PERM_R) != 0) { $ret 21; }
+    $var: int64 b2 <- vmmu_dev_map(m, g_tok, gpu, h);
+    $if (dev_access(m, gpu, va, 8, true) != 0 - E_PROTECTION_CONFLICT) { $ret 22; }
+    $if (dev_access(m, gpu, va, 8, false) < 0) { $ret 23; }
+    # a rotation of the sealed offsets expires the bus handle
+    $var: int64 b3 <- vmmu_dev_map(m, g_tok, nic, h) * 0 + bn;
+    got_rekey(m, g_tok);
+    $if (vmmu_bus_resolve(m, nic, b3) != 0 - E_GOT_EPOCH_EXPIRED) { $ret 24; }
+    $if (vmmu_bus_resolve(m, gpu, b2) != 0 - E_GOT_EPOCH_EXPIRED) { $ret 25; }
+    $ret 0;
+}

@@ -1,0 +1,75 @@
+# the user layer kernels behind wrappers with plain integer signatures (their constants clash with the controller's names)
+$var: ptr ug <- 0 as ptr;
+$var: uint64 us <- 0;
+$var: int64 uh0 <- 0;
+$var: int64 uh1 <- 0;
+$var: ptr um <- 0 as ptr;
+$var: int64 utok <- 0;
+$fn: s_boot() -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    vm_fake_enable(17179869184, 8589934592);
+    $if (vm_bridge_attach(16384) < 0 || vm_bridge_bound() != 1) { $ret 2; }
+    $var: int64 t <- vm_attach_tenant(5001);
+    $var: int64 x <- vm_alloc(t, 5000, 2, 16);
+    $var: int64 y <- vm_alloc(t, 300, 2, 16);
+    $var: int64 z <- vm_alloc(t, 70000, 2, 16);
+    $if (x < 0 || y < 0 || z < 0) { $ret 3; }
+    ug <- vm_bridge_table();
+    us <- ring0_enter(ug, got_credential(ug));
+    $if (us == 0) { $ret 4; }
+    $var: uint64 d <- set_base(active_set(ug));
+    $var: uint64 nh <- 0;
+    $var: uint64 ri <- 0;
+    $while (ri < set_cap(ug, d) && nh < 2) {
+        $var: ptr r <- set_rows(ug, d) + ri * ROW_SIZE;
+        $if (gl8(r, 0) == ROW_FULL) { $if (nh == 0) { uh0 <- gl64(r, 8) as int64; } $else { uh1 <- gl64(r, 8) as int64; } nh <- nh + 1; }
+        ri <- ri + 1;
+    }
+    $if (nh < 2) { $ret 5; }
+    $var: Arr[int64:80] cfg;
+    $var: ptr c <- (&cfg) as ptr;
+    vmmu_default_config(c, ARCH_X86_4, 2, 2048, 11);
+    $var: int64 e0 <- 0;
+    um <- vmmu_create(c, (&e0) as ptr);
+    $if (um as int64 == 0) { $ret 6; }
+    utok <- vmmu_token(um);
+    $if (exec_boot() != 0) { $ret 7; }
+    $ret 0;
+}
+$fn: s_vmmu() -> ptr { $ret um; }
+$fn: s_vmmu_token() -> int64 { $ret utok; }
+$fn: s_got() -> ptr { $ret ug; }
+$fn: s_session() -> uint64 { $ret us; }
+$fn: s_alias(ext: int64) -> int64 { $ret got_alias(ext, uh0); }
+$fn: s_apply(rec: ptr) -> int64 { $ret got_apply_rec(rec); }
+$fn: s_health() -> int64 { $var: int64 r <- vmmu_health(um) + port_health(ug) as int64;
+    $if (vmem_health() < 0) { r <- r + 1; }
+    $ret r; }
+$fn: s_repl(dev: int64) -> int64 { $ret repl_state(ug, uh0 as uint64, dev as uint64) as int64; }
+$fn: s_report() -> int64 { $ret res_report(ug, us, uh0 as uint64, 0 as uint64, 1 as uint64) as int64; }
+$fn: s_vmem_current() -> int64 { $ret vm_stat(1, 0, 0); }
+$var: Arr[int64:4] prbuf;
+$fn: s_keys(k0: int64, k1: int64, epoch: int64) -> int64 { $ret vmmu_set_order_key(um, utok, k0, k1, epoch); }
+$fn: s_pressure(seq: int64) -> int64 { $ret vmmu_pressure_order(um, utok, seq, (&prbuf) as ptr); }
+$fn: s_pr_word() -> int64 { $ret prbuf[0]; }
+$fn: s_pr_mac() -> int64 { $ret prbuf[1]; }
+$fn: s_pr_epoch() -> int64 { $ret prbuf[2]; }
+$fn: s_vmmu_level() -> int64 { $ret vmmu_pressure_level(um); }
+# the surfaces of the unit for the mirrors and the caches: events, seal epoch, translation cache geometry and tuning
+$fn: s_vmmu_misc() -> int64 {
+    $var: Arr[int64:16] ev;
+    $if (vmmu_events_since(um, 0, (&ev) as ptr, 4) < 0) { $ret 1; }
+    $if (vmmu_event_head(um) < 0 || vmmu_seal_epoch(um) < 0) { $ret 2; }
+    $var: int64 sets <- vmmu_tlb_resize(um, utok, 64, 4);
+    $if (sets != 64) { $ret 3; }
+    $if (vmmu_tlb_tune(um, utok, true) < 0) { $ret 4; }
+    $ret 0;
+}
+$fn: s_vm_tick(now: int64) -> int64 { $ret vm_tick(now); }
+$fn: s_vm_grant(tier: int64, req: int64) -> int64 { $ret vm_ad_ctrl_budget(tier, req); }
+$fn: s_vm_status() -> int64 { $ret vmem_status(); }
+$fn: s_vm_event(kind: int64, a: int64, b: int64) -> int64 { $ret vm_ad_ctrl_event(kind, a, b); }
+$fn: s_alias2(ext: int64) -> int64 { $ret got_alias(ext, uh1); }
+$fn: s_repl2(dev: int64) -> int64 { $ret repl_state(ug, uh1 as uint64, dev as uint64) as int64; }
+$fn: s_report2() -> int64 { $ret res_report(ug, us, uh1 as uint64, 0 as uint64, 1 as uint64) as int64; }
+$fn: s_apply_raw(rec: ptr) -> int64 { $ret got_apply_rec(rec); }

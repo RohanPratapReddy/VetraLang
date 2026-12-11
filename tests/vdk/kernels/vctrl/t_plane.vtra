@@ -1,0 +1,204 @@
+# the control plane: signals (mask, coalesce, storms, permissions), internal interrupts, syscalls, daemons, the command bus, locks and deadlocks, containment, configuration
+$fn: main(int64 argc, ptr argv) -> int64 {
+    boot_ctl(91);
+    boot_ecosystem();
+    $var: int64 ex <- 4;
+    $var: int64 dm <- 5;
+    ctl.boot_begin();
+    $var: int64 t <- run_ticks(1, 15);
+    $if (!ctl.boot_complete()) { $ret 1; }
+    # ---- signals: delivery in the order of the numbers, a masked signal waits, coalescing, the unmaskable ones
+    $if (ctl.signal_send(PARTY_VCTRL, ex, SIG_USR1, t) != 0 || ctl.signal_send(PARTY_VCTRL, ex, SIG_HUP, t) != 0) { $ret 2; }
+    $if (ctl.signal_send(PARTY_VCTRL, ex, SIG_USR1, t) != 0 || ctl.n.signals_coalesced != 1) { $ret 3; }
+    $var: int64 before <- sim.sig_total[ex];
+    $if (ctl.signal_deliver(ex) != 2 || sim.sig_total[ex] != before + 2) { $ret 4; }
+    $if (sim.sig_last[ex] != SIG_USR1) { $ret 5; }
+    ctl.signal_mask(ex, 1 <&s SIG_HUP);
+    ctl.signal_send(PARTY_VCTRL, ex, SIG_HUP, t);
+    $if (ctl.signal_deliver(ex) != 0) { $ret 6; }
+    ctl.signal_mask(ex, 0);
+    $if (ctl.signal_deliver(ex) != 1) { $ret 7; }
+    ctl.signal_mask(ex, 0 - 1);
+    $if ((ctl.party[ex].sig_mask & ((1 <&s SIG_KILL) | (1 <&s SIG_STOP))) != 0) { $ret 8; }
+    ctl.signal_mask(ex, 0);
+    # real time signals are queued in order up to a bound
+    $var: int64 k <- 0;
+    $var: int64 full <- 0;
+    $while (k < 12) {
+        $if (ctl.signal_send(PARTY_VCTRL, dm, SIG_RT_BASE + k, t) != 0) { full <- full + 1; }
+        k <- k + 1;
+    }
+    $if (full != 4 || ctl.party[dm].nrtq != 8) { $ret 9; }
+    $var: int64 bt <- sim.sig_total[dm];
+    $if (ctl.signal_deliver(dm) != 8 || sim.sig_last[dm] != SIG_RT_BASE + 7) { $ret 10; }
+    # permissions: a party may signal its own tenant and children, not another tenant
+    $var: int64 other <- ctl.party_register(PK_EXEC, 9, PARTY_VCTRL, 0, 300, 4, 3);
+    bind_sim(other);
+    ctl.party_event(other, PE_START); ctl.party_event(other, PE_STARTED);
+    $if (ctl.signal_send(ex, other, SIG_USR1, t) != ERR_UC_CAPABILITY_DENIED) { $ret 11; }
+    $if (ctl.signal_send(PARTY_VMMU, other, SIG_USR1, t) != 0) { $ret 12; }
+    $if (ctl.signal_send(ex, ex, SIG_USR1, t) != 0) { $ret 13; }
+    # the kill signal acts at once, on the controller itself it is refused
+    $if (ctl.signal_send(PARTY_VCTRL, other, SIG_KILL, t) != 0 || ctl.party_state(other) != PS_STOPPED) { $ret 14; }
+    $if (ctl.signal_send(PARTY_VMMU, PARTY_VCTRL, SIG_KILL, t) != ERR_UC_PARTY_STATE) { $ret 15; }
+    $if (ctl.signal_send(PARTY_VCTRL, ex, 99, t) != ERR_UC_PACKET_MALFORMED || ctl.signal_send(PARTY_VCTRL, 40, SIG_TERM, t) != ERR_UC_PARTY_UNKNOWN) { $ret 16; }
+    # stop and continue
+    ctl.signal_send(PARTY_VCTRL, dm, SIG_STOP, t);
+    $if (ctl.party_state(dm) != PS_QUIESCING) { $ret 17; }
+    ctl.signal_send(PARTY_VCTRL, dm, SIG_CONT, t);
+    $if (ctl.party_state(dm) != PS_RUNNING) { $ret 18; }
+    # ---- a signal storm: the budget is exhausted, the excess is dropped, the sender is contained
+    $var: int64 kid <- ctl.party_register(PK_EXEC, 8, ex, 0, 100, 4, 3);
+    bind_sim(kid);
+    ctl.party_event(kid, PE_START); ctl.party_event(kid, PE_STARTED);
+    $var: int64 sent <- 0;
+    $var: int64 stormed <- 0;
+    $while (sent < 60) {
+        $var: int64 r <- ctl.signal_send(kid, ex, SIG_USR1 + (sent % 3), t);
+        $if (r == ERR_UC_STORM) { stormed <- stormed + 1; }
+        sent <- sent + 1;
+    }
+    $if (stormed < 10 || ctl.n.signals_dropped < 10) { $ret 19; }
+    $if (ctl.party[kid].sig_mask == 0 || ctl.party_state(kid) != PS_DEGRADED) { $ret 20; }
+    $if (ctl.party_state(ex) != PS_RUNNING) { $ret 21; }
+    # ---- internal interrupts: routing, masking, coalescing, bottom half budget, a party that is down
+    $if (ctl.irq_route_set(5, ex) != 0 || ctl.irq_route_set(70, ex) != ERR_UC_PACKET_MALFORMED) { $ret 22; }
+    ctl.irq_raise(5); ctl.irq_raise(5); ctl.irq_raise(5);
+    $var: int64 bs <- sim.sig_total[ex];
+    $if (ctl.irq_dispatch(t) != 1 || sim.sig_total[ex] != bs + 1 || sim.sig_last[ex] != 1005) { $ret 23; }
+    ctl.irq_mask(5, true);
+    ctl.irq_raise(5);
+    $if (ctl.irq_dispatch(t) != 0) { $ret 24; }
+    ctl.irq_mask(5, false);
+    $if (ctl.irq_dispatch(t) != 1) { $ret 25; }
+    $var: int64 v <- 0;
+    $while (v < 40) { ctl.irq_route_set(v, ex); ctl.irq_raise(v); v <- v + 1; }
+    $if (ctl.irq_dispatch(t) != IRQ_BUDGET) { $ret 26; }
+    $if (ctl.irq_dispatch(t) != IRQ_BUDGET) { $ret 27; }
+    ctl.irq_route_set(33, other);
+    ctl.irq_raise(33);
+    ctl.irq_dispatch(t);
+    $if (ctl.irq_dispatch(t) < 0 || ctl.irq_dropped < 1) { $ret 28; }
+    # ---- syscalls: validation, the table, permissions, spawn, submit, wait, exit, reap
+    $var: int64 rv <- 0;
+    $if (ctl.syscall(ex, 99, 0, 0, 0, t, &mut rv) != ERR_UC_NOSYS || ctl.syscall(ex, 0 - 1, 0, 0, 0, t, &mut rv) != ERR_UC_NOSYS) { $ret 29; }
+    $if (ctl.syscall(50, SYS_YIELD, 0, 0, 0, t, &mut rv) != ERR_UC_PARTY_UNKNOWN) { $ret 30; }
+    $if (ctl.syscall(other, SYS_YIELD, 0, 0, 0, t, &mut rv) != ERR_UC_PARTY_STATE) { $ret 31; }
+    $if (ctl.syscall(ex, SYS_TIME, 0, 0, 0, 777, &mut rv) != 0 || rv != 777) { $ret 32; }
+    $if (ctl.syscall(ex, SYS_SPAWN, PK_DAEMON, 4242, 0, t, &mut rv) != 0 || rv < 6 || ctl.party_state(rv) != PS_RUNNING || ctl.party[rv].parent != ex) { $ret 33; }
+    $var: int64 child <- rv;
+    $if (ctl.syscall(ex, SYS_SPAWN, 77, 0, 0, t, &mut rv) != ERR_UC_CAPABILITY_DENIED) { $ret 34; }
+    $if (ctl.syscall(ex, SYS_WAIT, 1000, 0, 0, t, &mut rv) != 0 || rv != t + RESTART_WINDOW) { $ret 35; }
+    $var: int64 cpu <- add_cpu_dev(8, 1000, 64000000000, false);
+    $if (ctl.syscall(ex, SYS_SUBMIT, 100000, 1000, WC_DATA_PARALLEL | WC_IDEMPOTENT, t, &mut rv) != 0 || rv <= 0) { $ret 36; }
+    $var: int64 wid <- rv;
+    $var: int64 wi <- ctl.find_work(wid);
+    $if (ctl.work[wi].task_group != 100) { $ret 37; }
+    $if (ctl.syscall(dm, SYS_CANCEL, wid, 0, 0, t, &mut rv) != ERR_UC_CAPABILITY_DENIED) { $ret 38; }
+    $if (ctl.syscall(ex, SYS_CANCEL, wid, 0, 0, t, &mut rv) != ERR_UC_CANCELLED || ctl.work[wi].state != WS_CANCELLED) { $ret 39; }
+    $if (ctl.syscall(ex, SYS_KILL, dm, SIG_USR1, 0, t, &mut rv) != ERR_UC_CAPABILITY_DENIED) { $ret 40; }
+    $if (ctl.syscall(ex, SYS_KILL, child, SIG_TERM, 0, t, &mut rv) != 0) { $ret 41; }
+    $if (ctl.syscall(ex, SYS_HEARTBEAT, 5, 0, 0, t, &mut rv) != 0) { $ret 42; }
+    $if (ctl.syscall(ex, SYS_GETSTATE, child, 0, 0, t, &mut rv) != 0 || rv != PS_RUNNING) { $ret 43; }
+    $if (ctl.syscall(ex, SYS_GETSTATE, dm, 0, 0, t, &mut rv) != ERR_UC_CAPABILITY_DENIED) { $ret 44; }
+    $if (ctl.syscall(ex, SYS_SUBSCRIBE, 50, 0, 0, t, &mut rv) != 0 || ctl.irq_route[50] != ex) { $ret 45; }
+    $if (ctl.syscall(dm, SYS_SUBSCRIBE, 50, 0, 0, t, &mut rv) != ERR_UC_CAPABILITY_DENIED) { $ret 46; }
+    $if (ctl.syscall(child, SYS_EXIT, 7, 0, 0, t, &mut rv) != 0 || ctl.party_state(child) != PS_STOPPED) { $ret 47; }
+    $if (ctl.syscall(dm, SYS_REAP, child, 0, 0, t, &mut rv) != ERR_UC_PARTY_UNKNOWN) { $ret 48; }
+    $if (ctl.syscall(ex, SYS_REAP, child, 0, 0, t, &mut rv) != 0 || rv != 7 || ctl.party_ok(child)) { $ret 49; }
+    $if (ctl.syscall(ex, SYS_ADOPT, dm, 0, 0, t, &mut rv) != ERR_UC_CAPABILITY_DENIED) { $ret 50; }
+    $if (ctl.n.syscalls < 20 || ctl.n.syscalls_denied < 6) { $ret 51; }
+    # ---- the command bus: order, acknowledgement, idempotent keys, causal order, retries and expiry, stale orders
+    fresh(92);
+    boot_ecosystem();
+    ctl.boot_begin();
+    t <- run_ticks(1, 15);
+    $var: int64 s1 <- ctl.bus_send(PARTY_VCTRL, ex, MT_ORDER, 1, 0, 0, 0, 0, t);
+    $var: int64 s2 <- ctl.bus_send(PARTY_VCTRL, ex, MT_ORDER, 3, 0, 0, 0, s1, t);
+    $if (s1 <= 0 || s2 != s1 + 1) { $ret 52; }
+    $if (ctl.bus_state(s2) != MS_PENDING) { $ret 53; }
+    ctl.bus_pump(t);
+    $if (ctl.bus_state(s1) != MS_ACKED || ctl.bus_state(s2) != MS_ACKED || sim.quiesces[ex] < 1 || ctl.party_state(ex) != PS_RUNNING) { $ret 54; }
+    $var: int64 s3 <- ctl.bus_send(PARTY_VCTRL, dm, MT_NOTIFY, SIG_USR1, 0, 555, 0, 0, t);
+    $var: int64 s4 <- ctl.bus_send(PARTY_VCTRL, dm, MT_NOTIFY, SIG_USR1, 0, 555, 0, 0, t);
+    $if (s4 != s3) { $ret 55; }
+    # a party down: retried with growing delay, then failed; a deadline expires the message
+    ctl.force_stop(dm);
+    $var: int64 s5 <- ctl.bus_send(PARTY_VCTRL, dm, MT_NOTIFY, SIG_USR1, 0, 0, 0, 0, t);
+    $var: int64 tt <- t;
+    $while (tt < t + 80) { ctl.bus_pump(tt); tt <- tt + 1; }
+    $if (ctl.bus_state(s5) != MS_FAILED || ctl.n.bus_retries < 3) { $ret 56; }
+    $var: int64 s6 <- ctl.bus_send(PARTY_VCTRL, 40, MT_QUERY, 0, 0, 0, 0, 0, t);
+    $if (s6 != ERR_UC_PARTY_UNKNOWN) { $ret 57; }
+    $var: int64 s7 <- ctl.bus_send(PARTY_VCTRL, dm, MT_NOTIFY, 1, 0, 0, t + 3, 0, t);
+    ctl.bus_pump(t + 10);
+    $if (ctl.bus_state(s7) != MS_EXPIRED || ctl.n.bus_expired < 1) { $ret 58; }
+    # an order made against an older membership is refused
+    $var: int64 s8 <- ctl.bus_send(PARTY_VCTRL, ex, MT_ORDER, 3, 0, 0, 0, 0, t);
+    ctl.bump_membership(); ctl.bump_membership(); ctl.bump_membership();
+    ctl.bus_pump(t + 100);
+    $if (ctl.bus_state(s8) != MS_FAILED) { $ret 59; }
+    # the bus never blocks: a full queue answers with a typed error
+    $var: int64 n <- 0;
+    $var: int64 fullc <- 0;
+    $while (n < 140) {
+        $if (ctl.bus_send(PARTY_VCTRL, ex, MT_NOTIFY, 1, n, 0, 0, 0, t) == ERR_UC_QUEUE_FULL) { fullc <- fullc + 1; }
+        n <- n + 1;
+    }
+    $if (fullc < 5) { $ret 60; }
+    # ---- locks: grant, queue, hand over, the order graph, a deadlock is found and broken at once
+    fresh(93);
+    boot_ecosystem();
+    ctl.boot_begin();
+    t <- run_ticks(1, 15);
+    $var: int64 p6 <- ctl.party_register(PK_EXEC, 6, PARTY_VCTRL, 0, 400, 4, 3);
+    bind_sim(p6);
+    ctl.party_event(p6, PE_START); ctl.party_event(p6, PE_STARTED);
+    $if (ctl.lock_try(ex, 1, t) != 0 || ctl.lock_try(dm, 1, t) != 1 || ctl.party[dm].waiting_lock != 1) { $ret 61; }
+    $if (ctl.lock_release(ex, 1) != 0 || ctl.lock[1].holder != dm || ctl.party[dm].waiting_lock != 0 - 1) { $ret 62; }
+    $if (ctl.lock_release(ex, 1) != ERR_UC_PARTY_STATE) { $ret 63; }
+    ctl.lock_release(dm, 1);
+    $if (ctl.lock_try(ex, 2, t) != 0 || ctl.lock_try(dm, 3, t) != 0) { $ret 64; }
+    $if (ctl.lock_try(ex, 3, t) != 1) { $ret 65; }
+    $var: int64 dr <- ctl.lock_try(dm, 2, t);
+    $if (dr != ERR_UC_DEADLOCK && dr != 1) { $ret 66; }
+    $if (ctl.n.deadlocks < 1 || ctl.n.party_faults < 1) { $ret 67; }
+    $if (ctl.check_invariants() != 0) { $ret 68; }
+    # a lock order inversion is noticed
+    ctl.release_locks(ex); ctl.release_locks(dm);
+    ctl.lock_try(p6, 5, t); ctl.lock_try(p6, 6, t);
+    ctl.release_locks(p6);
+    ctl.lock_try(p6, 6, t);
+    $var: int64 ne <- ctl.nev;
+    ctl.lock_try(p6, 5, t);
+    $if (ctl.nev <= ne) { $ret 69; }
+    # ---- configuration and membership: versions, lagging parties catch up by heartbeat, no waiting
+    $var: int64 ver <- 0;
+    $if (ctl.cfg_set(7, 100) != 1 || ctl.cfg_set(7, 101) != 2 || ctl.cfg_get(7, &mut ver) != 101 || ver != 2) { $ret 70; }
+    $if (ctl.lagging() < 1 || ctl.converged()) { $ret 71; }
+    t <- run_ticks(t, 2);
+    $if (!ctl.converged()) { $ret 72; }
+    # ---- fault containment: a security fault in one tenant touches nothing of another
+    fresh(94);
+    boot_ecosystem();
+    ctl.boot_begin();
+    t <- run_ticks(1, 15);
+    $var: int64 cpu2 <- add_cpu_dev(8, 1000, 64000000000, false);
+    $var: WorkNode wa <- new_node(1, WC_DATA_PARALLEL, 100, 1, 10, 10);
+    wa.task_group <- 100;
+    $var: WorkNode wb <- new_node(2, WC_DATA_PARALLEL, 100, 1, 10, 10);
+    wb.task_group <- 101;
+    $var: int64 swa <- ctl.submit_node(&wa);
+    $var: int64 swb <- ctl.submit_node(&wb);
+    $var: int64 tka <- ctl.token_issue(100, 1, 255, 1, 5, 0);
+    $var: int64 tkb <- ctl.token_issue(101, 1, 255, 1, 5, 0);
+    $if (ctl.fault(ex, FK_SECURITY, ERR_UC_KERNEL_SIGNATURE, t) != EL_QUARANTINE) { $ret 73; }
+    $if (ctl.party_state(ex) != PS_POISONED || ctl.work[swa].state != WS_CANCELLED || ctl.token_check(tka, 0, OP_LAUNCH, 2) != ERR_UC_CAPABILITY_DENIED) { $ret 74; }
+    $if (ctl.work[swb].state != WS_SUBMITTED || ctl.token_check(tkb, 0, OP_LAUNCH, 2) != 0 || ctl.party_state(dm) != PS_RUNNING) { $ret 75; }
+    $if (ctl.syscall(ex, SYS_YIELD, 0, 0, 0, t, &mut rv) != ERR_UC_PARTY_STATE) { $ret 76; }
+    # a storm contains the sender; a fault of the controller itself degrades the system, it does not stop
+    ctl.fault(PARTY_VCTRL, FK_CRASH, ERR_UC_PARTY_STATE, t);
+    $if (ctl.degraded_all != 1 || ctl.sync_mode != 1) { $ret 77; }
+    $if (ctl.check_invariants() != 0) { $ret 78; }
+    $ret 0;
+}

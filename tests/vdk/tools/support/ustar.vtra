@@ -1,0 +1,78 @@
+$lang: 6;
+# ustar.vtra : helper of the tool tests: archive headers made by hand, for archives that no honest writer produces.
+
+$fn: set_text(block: &mut $list[uint8], at: uint64, text: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < text.length) {
+        block[at + i] <- text.byte_at(i);
+        i <- i + 1;
+    }
+}
+$fn: octal(value: uint64, digits: uint64) -> str {
+    $var: str s <- "";
+    $var: uint64 v <- value;
+    $var: uint64 i <- 0;
+    $while (i < digits) {
+        s <- str_from_u64(v % 8) + s;
+        v <- v // 8;
+        i <- i + 1;
+    }
+    $ret s;
+}
+$fn: seal_header(a: &mut $list[uint8], at: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < 8) {
+        a[at + 148 + i] <- 32;
+        i <- i + 1;
+    }
+    $var: uint64 sum <- 0;
+    i <- 0;
+    $while (i < 512) {
+        sum <- sum + a[at + i] as uint64;
+        i <- i + 1;
+    }
+    set_text(a, at + 148, octal(sum, 6));
+    a[at + 154] <- 0;
+    a[at + 155] <- 32;
+}
+# appends one entry: kind is the ustar type byte; a body follows a regular file only
+$fn: entry(a: &mut $list[uint8], name: str, kind: uint8, body: str, link: str) -> void {
+    $var: uint64 at <- a.len();
+    $var: uint64 i <- 0;
+    $while (i < 512) {
+        a.push(0);
+        i <- i + 1;
+    }
+    $var: uint64 size <- 0;
+    $if (kind == 48) {
+        size <- body.length;
+    }
+    set_text(a, at, name);
+    set_text(a, at + 100, "0000644");
+    set_text(a, at + 108, "0000000");
+    set_text(a, at + 116, "0000000");
+    set_text(a, at + 124, octal(size, 11));
+    set_text(a, at + 136, "00000000000");
+    a[at + 156] <- kind;
+    set_text(a, at + 157, link);
+    set_text(a, at + 257, "ustar");
+    set_text(a, at + 263, "00");
+    seal_header(a, at);
+    i <- 0;
+    $while (i < size) {
+        a.push(body.byte_at(i));
+        i <- i + 1;
+    }
+    $while (a.len() % 512 != 0) {
+        a.push(0);
+    }
+}
+$fn: finish(a: &mut $list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < 1024) {
+        a.push(0);
+        i <- i + 1;
+    }
+}
+
+$export: $all;

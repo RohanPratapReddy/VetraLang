@@ -1,0 +1,161 @@
+$lang: 6;
+# an enforced directory schema on a memory mount: definitions are parsed from server text, and a write that does not
+# fit is refused with nothing changed, including a change or replacement that would take every attribute away
+$import: ./expect;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+$fn: name_of(str text) -> composite_name {
+    $match (composite_name::parse(text)) { Ok(n) => { $ret n; } Err(_) => { say("bad name " + text + "\n"); $var: composite_name none; $ret none; } }
+}
+
+$fn: rules() -> directory_schema {
+    $var: directory_schema s <- directory_schema::empty();
+    $var: $list[$list[uint8]] attributes;
+    attributes.push(vndi_bytes_of("( 2.5.4.0 NAME 'objectClass' )"));
+    attributes.push(vndi_bytes_of("( 2.5.4.3 NAME 'cn' SINGLE-VALUE )"));
+    attributes.push(vndi_bytes_of("( 2.5.4.4 NAME 'sn' )"));
+    attributes.push(vndi_bytes_of("( 2.5.4.13 NAME 'description' )"));
+    $var: uint64 i <- 0;
+    $while (i < attributes.len()) { s.add_attribute_definition(&attributes[i]); i <- i + 1; }
+    $var: $list[uint8] person <- vndi_bytes_of("( 2.5.6.6 NAME 'person' STRUCTURAL MUST ( cn $ sn ) MAY description )");
+    s.add_class_definition(&person);
+    $ret s;
+}
+
+$fn: with(&mut attribute_set set, str id, str value) -> void {
+    $var: $list[uint8] v <- vndi_bytes_of(value);
+    $match (attribute::of(id, &v)) {
+        Err(_) => { say("attribute refused\n"); }
+        Ok(a) => { $match (set.put(&a)) { Ok(_) => { } Err(_) => { say("put refused\n"); } } }
+    }
+}
+
+# one more value of an attribute the set already has
+$fn: one_more(&mut attribute_set set, str id, str value) -> void {
+    $match (set.put_text(id, value)) { Ok(_) => { } Err(_) => { say("value refused\n"); } }
+}
+
+$fn: person(str common) -> attribute_set {
+    $var: attribute_set a;
+    with(&mut a, "objectClass", "person");
+    with(&mut a, "cn", common);
+    with(&mut a, "sn", "of " + common);
+    $ret a;
+}
+
+$fn: added(&attribute a) -> attribute_change {
+    $var: attribute_change c;
+    c.kind <- change_kind::add_change;
+    c.value <- vndi_attribute_copy(a);
+    $ret c;
+}
+
+$fn: removed(str id) -> attribute_change {
+    $var: attribute a;
+    a.id <- id;
+    $var: attribute_change c;
+    c.kind <- change_kind::remove_change;
+    c.value <- a;
+    $ret c;
+}
+
+$async $fn: bound(&context root, str text, &attribute_set a) -> uint64 {
+    $var: composite_name n <- name_of(text);
+    $var: operation_options opt;
+    $var: Option[record_value] none <- None;
+    $match ($await vndi_bind_entry(root, &n, none, a, &opt)) { Ok(_) => { $ret 0; } Err(f) => { $ret f.code as uint64; } }
+}
+
+$async $fn: replaced(&context root, str text, &attribute_set a) -> uint64 {
+    $var: composite_name n <- name_of(text);
+    $var: operation_options opt;
+    $var: Option[record_value] none <- None;
+    $var: attribute_update update <- attribute_update::keep();
+    update.kind <- vndi_update_replace_all;
+    update.replacement <- a.copy();
+    $var: expectation any <- expectation::unconditional();
+    $match ($await vndi_rebind_entry(root, &n, none, &update, &any, &opt)) { Ok(_) => { $ret 0; } Err(f) => { $ret f.code as uint64; } }
+}
+
+$async $fn: attributes_of(&context root, str text) -> uint64 {
+    $var: composite_name n <- name_of(text);
+    $var: operation_options opt;
+    $var: attribute_selection every;
+    $match ($await vndi_get_attributes(root, &n, &every, &opt)) { Ok(a) => { $ret a.count(); } Err(_) => { $ret 99; } }
+}
+
+$async $fn: run(&mut tally t) -> bool {
+    $var: $list[uint8] text <- vndi_bytes_of("version: 1\nschemes:\n  - scheme: memory\nprograms:\n  - match: { signer: \"tester\" }\n    level: administrator\n    grant: [ \"naming:lookup:memory://app/\", \"naming:bind:memory://app/\", \"naming:modify:memory://app/\", \"naming:administer:memory://app/\" ]\n");
+    $var: session_environment environment <- session_environment::default();
+    $match (naming_policy::from_text(&text)) { Ok(p) => { environment.policy <- p; } Err(f) => { expect(t, "policy " + str_from_u64(f.code as uint64), false); $ret false; } }
+    $var: naming_grant grant;
+    $match (grant_from_policy(&environment.policy, "tester", "")) { Ok(g) => { grant <- g; } Err(f) => { expect(t, "grant " + str_from_u64(f.code as uint64), false); $ret false; } }
+    $var: naming_config config;
+    $match (naming_config::from_text("naming:\n  mounts:\n    - prefix: app\n      url: \"memory://app/\"\n      mode: read_write\n")) { Ok(c) => { config <- c; } Err(f) => { expect(t, "config " + str_from_u64(f.code as uint64), false); $ret false; } }
+    $match (open_session(&config, &grant, &environment)) {
+        Err(f) => { expect(t, "open " + str_from_u64(f.code as uint64), false); $ret false; }
+        Ok(s) => {
+            $var: context root <- s.root();
+            $var: operation_options opt;
+            $var: composite_name app <- name_of("app");
+            $var: directory_schema held <- rules();
+            expect(t, "definitions_parsed", held.skipped == 0 && held.attributes.len() == 4 && held.classes.len() == 1);
+            $match ($await vndi_lookup(&root, &app, &opt)) {
+                Err(f) => { expect(t, "mount " + str_from_u64(f.code as uint64), false); }
+                Ok(v) => {
+                    $match (v.child) {
+                        None => { expect(t, "mount_context", false); }
+                        Some(inner) => {
+                            $match (vndi_enforce_schema(&inner, &held)) { Ok(_) => { expect(t, "enforced", true); } Err(f) => { expect(t, "enforced " + str_from_u64(f.code as uint64), false); } }
+                        }
+                    }
+                }
+            }
+            $var: uint64 violation <- vndi_error::ERR_VNDI_SCHEMA_VIOLATION as uint64;
+            $var: attribute_set ada <- person("ada");
+            expect(t, "fitting_entry_bound", $await bound(&root, "app/ada", &ada) == 0);
+            $var: attribute_set no_class;
+            with(&mut no_class, "cn", "x");
+            expect(t, "no_class_refused", $await bound(&root, "app/a", &no_class) == violation);
+            $var: attribute_set missing;
+            with(&mut missing, "objectClass", "person");
+            with(&mut missing, "cn", "x");
+            expect(t, "missing_required_refused", $await bound(&root, "app/b", &missing) == violation);
+            $var: attribute_set foreign <- person("x");
+            with(&mut foreign, "mail", "x@example.test");
+            expect(t, "unknown_attribute_refused", $await bound(&root, "app/c", &foreign) == violation);
+            $var: attribute_set strange <- person("x");
+            one_more(&mut strange, "objectClass", "javaNamingReference");
+            $var: uint64 odd <- $await bound(&root, "app/d", &strange);
+            expect(t, "unknown_class_refused " + str_from_u64(odd), odd == violation);
+            $var: composite_name entry <- name_of("app/ada");
+            $var: expectation any <- expectation::unconditional();
+            $var: $list[uint8] second <- vndi_bytes_of("other");
+            $var: $list[attribute_change] surplus;
+            $match (attribute::of("cn", &second)) { Ok(a) => { surplus.push(added(&a)); } Err(_) => { } }
+            $match ($await vndi_modify_attributes(&root, &entry, &surplus, &any, &opt)) { Ok(_) => { expect(t, "second_single_value_refused", false); } Err(f) => { expect(t, "second_single_value_refused " + str_from_u64(f.code as uint64), f.code == vndi_error::ERR_VNDI_SCHEMA_VIOLATION); } }
+            $var: attribute_set nothing;
+            expect(t, "replacement_by_nothing_refused", $await replaced(&root, "app/ada", &nothing) == violation);
+            $var: $list[attribute_change] strip;
+            $var: $list[str] ids;
+            ids.push("objectClass"); ids.push("cn"); ids.push("sn");
+            $var: uint64 i <- 0;
+            $while (i < ids.len()) {
+                strip.push(removed(ids[i]));
+                i <- i + 1;
+            }
+            $match ($await vndi_modify_attributes(&root, &entry, &strip, &any, &opt)) { Ok(_) => { expect(t, "removal_of_all_refused", false); } Err(f) => { expect(t, "removal_of_all_refused " + str_from_u64(f.code as uint64), f.code == vndi_error::ERR_VNDI_SCHEMA_VIOLATION); } }
+            expect(t, "entry_unchanged", $await attributes_of(&root, "app/ada") == 3);
+            $var: attribute_set grace <- person("grace");
+            expect(t, "fitting_replacement", $await replaced(&root, "app/ada", &grace) == 0);
+            s.close();
+        }
+    }
+    $ret true;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: tally t;
+    expect(&mut t, "ran", $await run(&mut t));
+    $ret done(&t);
+}

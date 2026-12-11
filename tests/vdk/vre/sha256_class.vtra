@@ -1,0 +1,78 @@
+$lang: 6;
+# sha256_class.vtra : the list form SHA-256 of _base/crypto (compl only): the FIPS 180 examples, no input, input given in pieces of
+# every size up to 130 bytes, a digest taken in the middle of a stream, and the same digest taken twice. The exit status is the number
+# of the failed case.
+$import: ../../../vetra/vdk/vre/vlib/_base/crypto/vpi;
+
+$fn: nib(c: uint8) -> uint8 { $if (c >= 97) { $ret c - 87; } $ret c - 48; }
+
+$fn: bytes_of(s: str) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+    $ret o;
+}
+
+$fn: is_hex(got: &$list[uint8], want: str) -> bool {
+    $var: uint64 i <- 0;
+    $if (got.len() * 2 != want.len) { $ret false; }
+    $while (i < got.len()) {
+        $if (got[i] != ((nib(want[2 * i]) <&s 4) | nib(want[2 * i + 1]))) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: same(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len() != b.len()) { $ret false; }
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+$fn: examples() -> int64 {
+    $var: $list[uint8] none <- [];
+    $var: $list[uint8] abc <- bytes_of("abc");
+    $var: $list[uint8] long <- bytes_of("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq");
+    $var: $list[uint8] d0 <- Sha256Hasher::oneshot(&none);
+    $var: $list[uint8] d1 <- Sha256Hasher::oneshot(&abc);
+    $var: $list[uint8] d2 <- Sha256Hasher::oneshot(&long);
+    $if (!is_hex(&d0, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")) { $ret 1; }
+    $if (!is_hex(&d1, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")) { $ret 2; }
+    $if (!is_hex(&d2, "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")) { $ret 3; }
+    $ret 0;
+}
+
+$fn: pieces() -> int64 {
+    $var: $list[uint8] whole <- [];
+    $var: uint64 i <- 0;
+    $while (i < 400) { whole.push(((7 * i + 3) % 256) as uint8); i <- i + 1; }
+    $var: $list[uint8] want <- Sha256Hasher::oneshot(&whole);
+    $var: uint64 size <- 1;
+    $while (size <= 130) {
+        $var: Sha256Hasher h <- Sha256Hasher::new();
+        $var: uint64 at <- 0;
+        $while (at < whole.len()) {
+            $var: $list[uint8] piece <- [];
+            $var: uint64 k <- 0;
+            $while (k < size && at < whole.len()) { piece.push(whole[at]); at <- at + 1; k <- k + 1; }
+            h.update(&piece);
+            # a digest in the middle leaves the stream as it was
+            $var: $list[uint8] passing <- h.finalize();
+            $if (passing.len() != 32) { $ret 10; }
+        }
+        $var: $list[uint8] first <- h.finalize();
+        $var: $list[uint8] second <- h.finalize();
+        $if (!same(&first, &want)) { $ret 11; }
+        $if (!same(&second, &want)) { $ret 12; }
+        h.wipe();
+        size <- size + 1;
+    }
+    $ret 0;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: int64 st <- examples();
+    $if (st == 0) { st <- pieces(); }
+    $ret st;
+}

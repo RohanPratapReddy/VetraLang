@@ -1,0 +1,55 @@
+$lang: 6;
+# signing_memory.vtra : what ten Ed25519 signatures keep. The peak resident size of the process (VmHWM of /proc/self/status) stays below 150 MB
+# (about 90 MB when written; about 420 MB when the field arithmetic sliced its lists). Run it with a memory cap.
+$import: ../../../vetra/vdk/vre/vlib/_base/crypto/core;
+$import: ../../../vetra/vdk/vre/vlib/_base/crypto/ciphers_signatures_rng;
+
+# the peak resident size in kB, 0 when it cannot be read
+$fn: peak_kb() -> uint64 {
+    $var: str path <- "/proc/self/status";
+    $var: int64 fd <- $sys_call(2, path.ptr, 0, 0);
+    $if (fd < 0) { $ret 0; }
+    $var: Arr[uint8:4096] text;
+    $var: int64 n <- $sys_call(0, fd, text[0:4096].ptr, 4096);
+    $sys_call(3, fd);
+    $var: str key <- "VmHWM:";
+    $var: uint64 i <- 0;
+    $while (n > 0 && i + 6 < n as uint64) {
+        $var: uint64 j <- 0;
+        $while (j < 6 && text[i + j] == key[j]) { j += 1; }
+        $if (j == 6) {
+            $var: uint64 k <- i + 6;
+            $var: uint64 v <- 0;
+            $while (k < n as uint64 && (text[k] == ' ' || text[k] == 9)) { k += 1; }
+            $while (k < n as uint64 && text[k] >= '0' && text[k] <= '9') { v <- v * 10 + (text[k] - '0') as uint64; k += 1; }
+            $ret v;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: $list[uint8] seed <- [];
+    $var: uint64 i <- 0;
+    $while (i < 32) { seed.push(i as uint8); i <- i + 1; }
+    $var: $list[uint8] msg <- [1, 2, 3];
+    $var: int64 status <- 0;
+    $match (Ed25519Signer::from_seed(&seed)) {
+        Result[Ed25519Signer, DhEccError]::Ok(sg) => {
+            $var: $list[uint8] first <- sg.sign(&msg);
+            i <- 0;
+            $while (i < 9) {
+                $var: $list[uint8] again <- sg.sign(&msg);
+                $if (!ct_bytes_eq(&first, &again)) { status <- 2; }
+                i <- i + 1;
+            }
+        },
+        Result[Ed25519Signer, DhEccError]::Err(_) => { status <- 1; }
+    }
+    $if (status != 0) { $ret status; }
+    $var: uint64 kb <- peak_kb();
+    $if (kb == 0) { $ret 3; }
+    $if (kb > 150000) { $ret 4; }
+    $ret 0;
+}

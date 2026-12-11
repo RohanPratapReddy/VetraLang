@@ -1,0 +1,63 @@
+$lang: 6;
+$import: ../../../vetra/others/virt/hypervisor;
+
+$test: "processor_rules" {
+    $var: ResetState s <- virt_reset_state(0x600);
+    $assert(s.rip == 0xFFF0 && s.cr0 == 0x60000010 && s.cs.base == 0xFFFF0000 && SegmentReg_present(&s.cs) && SegmentReg_type(&s.cs) == 11);
+    $assert(vmx_adjust_controls(0x80, 0x000000FF00000016).unwrap() == 0x96);
+    $assert(vmx_adjust_controls(0x100, 0x000000FF00000016).unwrap_err().at == 0x100);
+    $assert(vmx_check_fixed_bits(0x80000021, 0x80000021, 0xFFFFFFFF, 0).is_ok());
+    $assert(vmx_check_fixed_bits(0x20, 0x80000021, 0xFFFFFFFF, 0).is_err());
+    $assert(vmx_check_fixed_bits(0x20, 0x80000021, 0xFFFFFFFF, 0x80000001).is_ok());
+    $assert(vmx_check_region(0x1000, 4, 4).is_ok() && vmx_check_region(0x1008, 4, 4).is_err() && vmx_check_region(0x1000, 3, 4).is_err());
+    $var: InjectedEvent e <- InjectedEvent { vector: 14, kind: 3, has_error_code: true, error_code: 2, instruction_length: 0 };
+    $assert(vmx_event_word(&e).unwrap() == 0x80000B0E);
+    e.has_error_code <- false;
+    $assert(vmx_event_word(&e).is_err());
+    $var: InjectedEvent n <- InjectedEvent { vector: 3, kind: 2, has_error_code: false, error_code: 0, instruction_length: 0 };
+    $assert(vmx_event_word(&n).is_err());
+    $assert(vcpu_state_next(VcpuState::Halted, VcpuSignal::InterruptPending).unwrap() == VcpuState::GuestExecuting);
+    $assert(vcpu_state_next(VcpuState::Destroyed, VcpuSignal::EntryOk).is_none());
+}
+
+$test: "exits" {
+    $var: IoExit io <- vm_exit_decode_io(0x03F80003).unwrap();
+    $assert(io.port == 0x3F8 && io.size == 4 && io.is_write && !io.repeated);
+    io <- vm_exit_decode_io(0x00600038).unwrap();
+    $assert(io.port == 0x60 && io.size == 1 && !io.is_write && io.string_operation && io.repeated);
+    $assert(vm_exit_decode_io(2).is_err());
+    $var: EptExit v <- vm_exit_decode_ept(0x8A);
+    $assert(v.write && !v.read && v.permitted == 1 && v.linear_address_valid);
+    $var: VmExitInformation x <- VmExitInformation { exit_reason: 10, exit_qualification: 0, guest_linear_address: 0, guest_physical_address: 0, instruction_length: 2 };
+    $assert(vm_exit_next_rip(&x, 100).unwrap() == 102);
+    x.exit_reason <- 48;
+    $assert(vm_exit_next_rip(&x, 100).unwrap() == 100);
+    x.exit_reason <- 0x80000021;
+    $assert(vm_exit_classify(&x).unwrap() == ExitAction::EntryFailure);
+    x.exit_reason <- 99;
+    $assert(vm_exit_classify(&x).unwrap_err().code == HypervisorError::ERR_HYPERVISOR_UNHANDLED_VM_EXIT);
+    x.exit_reason <- 30;
+    x.instruction_length <- 0;
+    $assert(vm_exit_next_rip(&x, 100).is_err());
+}
+
+$test: "machine_tables" {
+    $var: MachineLayout m <- MachineLayout_new();
+    $var: GuestMemoryRegion r <- GuestMemoryRegion { slot: 1, guest_phys_addr: 0, size_bytes: 0x40000000, host_virt_addr: 0x7F0000000000, read_only: false, log_dirty: true };
+    $assert(MachineLayout_set_memory_region(&mut m, &r).is_ok());
+    r.slot <- 2;
+    r.guest_phys_addr <- 0x3FFFF000;
+    $assert(MachineLayout_set_memory_region(&mut m, &r).unwrap_err().code == HypervisorError::ERR_HYPERVISOR_MEMORY_REGION_OVERLAP);
+    $assert(MachineLayout_attach_device(&mut m, DeviceRange { device_id: "uart", is_mmio: false, base: 0x3F8, length: 8 }).is_ok());
+    $assert(MachineLayout_attach_device(&mut m, DeviceRange { device_id: "blk", is_mmio: true, base: 0xD0000000, length: 0x1000 }).is_ok());
+    $assert(MachineLayout_attach_device(&mut m, DeviceRange { device_id: "bad", is_mmio: true, base: 0x1000, length: 0x1000 }).is_err());
+    $assert(MachineLayout_attach_device(&mut m, DeviceRange { device_id: "com", is_mmio: false, base: 0x3FF, length: 2 }).is_err());
+    $assert(MachineLayout_attach_device(&mut m, DeviceRange { device_id: "wide", is_mmio: false, base: 0xFFFF, length: 2 }).is_err());
+    r.guest_phys_addr <- 0xD0000000;
+    $assert(MachineLayout_set_memory_region(&mut m, &r).is_err());
+    $assert(MachineLayout_route(&m, false, 0x3F8, 1).unwrap() == "uart" && MachineLayout_route(&m, false, 0x3FF, 2).is_none());
+    $assert(kvm_get_api_version_request() == 0xAE00 && kvm_create_vcpu_request() == 0xAE41 && kvm_set_user_memory_region_request() == 0x4020AE46);
+    $var: $list[uint8] b <- kvm_memory_region_bytes(&r);
+    $assert(b.len() == 32 && b[0] == 2 && b[4] == 1 && b[11] == 0xD0);
+    $assert(Hypervisor_detect().unwrap_err().code == HypervisorError::ERR_HYPERVISOR_BACKEND_UNAVAILABLE);
+}

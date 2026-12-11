@@ -1,0 +1,187 @@
+$lang: 6;
+# binary_property_list_test.vtra : the binary property list reader over 207 bytes written by the plistlib module of
+# Python 3 (a dictionary with a string beyond the basic plane, integers up to 8 bytes with a negative one, truth
+# values, a real, 20 bytes of data, a date, an empty dictionary and a non ASCII key), then damaged copies: every
+# truncation, every single byte replaced, a self referring array and nesting past the limit. The exit status is the
+# number of the failed case.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/property_list/binary_reader;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/property_list/reader;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/xml_html/common;
+
+$fn: nib(c: uint8) -> uint8 { $if (c >= 97) { $ret c - 87; } $ret c - 48; }
+
+$fn: unhex(out: &mut [uint8], at: uint64, text: str) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (2 * i + 1 < text.len) { out[at + i] <- (nib(text[2 * i]) <&s 4) | nib(text[2 * i + 1]); i += 1; }
+    $ret at + i;
+}
+
+$fn: same(got: &[uint8], want: str) -> bool {
+    $var: uint64 i <- 0;
+    $if (got.len() * 2 != want.len) { $ret false; }
+    $while (i < got.len()) { $if (got[i] != ((nib(want[2 * i]) <&s 4) | nib(want[2 * i + 1]))) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn: sample(out: &mut [uint8]) -> uint64 {
+    $var: uint64 n <- 0;
+    n <- unhex(out, n, "62706c6973743030d6010203040506070811121314546e616d65546c69737454626c6f62547768656e55656d707479");
+    n <- unhex(out, n, "6300e9007400e96600dc006e002020acd834dd1ea8090a0b0c0d0e0f10100113fffffffffffffffe11012c1200011170");
+    n <- unhex(out, n, "13000000012a05f2000908233ff80000000000004f1014000102030405060708090a0b0c0d0e0f101112133341c86166");
+    n <- unhex(out, n, "d4000000d055706c61696e08151a1f24292f36434c4e575a5f68696a738a9394000000000000010100000000000000");
+    n <- unhex(out, n, "150000000000000000000000000000009a");
+    $ret n;
+}
+
+$fn: values(data: &[uint8]) -> int64 {
+    $var: PlistBinary b;
+    $var: PlistValue v;
+    $var: Arr[uint8:64] marks;
+    $var: Arr[uint8:64] out;
+    $var: uint64 n <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 inner <- 0;
+    $if (plist_binary_open(data, &mut b) != XML_OK || b.objects != 21 || b.top != 0) { $ret 1; }
+    $if (plist_binary_check(data, &b, &mut marks[0:64]) != XML_OK) { $ret 2; }
+    $if (plist_binary_value(data, &b, b.top, &mut v) != XML_OK || v.kind != PLIST_DICTIONARY || v.count != 6) { $ret 3; }
+    # the string: U+00DC n space U+20AC U+1D11E
+    $if (!plist_binary_lookup(data, &b, b.top, "name", &mut at) || plist_binary_value(data, &b, at, &mut v) != XML_OK) { $ret 4; }
+    $if (!plist_binary_text(data, &v, &mut out[0:64], &mut n) || !same(out[0:n], "c39c6e20e282acf09d849e")) { $ret 5; }
+    $if (plist_binary_text(data, &v, &mut out[0:10], &mut n) || n != 0) { $ret 6; }
+    $if (!plist_binary_lookup(data, &b, b.top, "list", &mut at) || plist_binary_value(data, &b, at, &mut v) != XML_OK || v.count != 8) { $ret 7; }
+    $if (!plist_binary_item(data, &b, at, 0, &mut inner) || plist_binary_value(data, &b, inner, &mut v) != XML_OK || v.integer != 1) { $ret 8; }
+    $if (!plist_binary_item(data, &b, at, 1, &mut inner) || plist_binary_value(data, &b, inner, &mut v) != XML_OK || v.integer != -2) { $ret 9; }
+    $if (!plist_binary_item(data, &b, at, 2, &mut inner) || plist_binary_value(data, &b, inner, &mut v) != XML_OK || v.integer != 300) { $ret 10; }
+    $if (!plist_binary_item(data, &b, at, 3, &mut inner) || plist_binary_value(data, &b, inner, &mut v) != XML_OK || v.integer != 70000) { $ret 11; }
+    $if (!plist_binary_item(data, &b, at, 4, &mut inner) || plist_binary_value(data, &b, inner, &mut v) != XML_OK || v.integer != 5000000000) { $ret 12; }
+    $if (!plist_binary_item(data, &b, at, 5, &mut inner) || plist_binary_value(data, &b, inner, &mut v) != XML_OK || v.kind != PLIST_BOOLEAN || !v.truth) { $ret 13; }
+    $if (!plist_binary_item(data, &b, at, 6, &mut inner) || plist_binary_value(data, &b, inner, &mut v) != XML_OK || v.kind != PLIST_BOOLEAN || v.truth) { $ret 14; }
+    $if (!plist_binary_item(data, &b, at, 7, &mut inner) || plist_binary_value(data, &b, inner, &mut v) != XML_OK || v.kind != PLIST_REAL || v.real != 1.5) { $ret 15; }
+    $if (plist_binary_item(data, &b, at, 8, &mut inner)) { $ret 16; }
+    $if (!plist_binary_lookup(data, &b, b.top, "blob", &mut at) || plist_binary_value(data, &b, at, &mut v) != XML_OK) { $ret 17; }
+    $if (!plist_binary_bytes(data, &v, &mut out[0:64], &mut n) || !same(out[0:n], "000102030405060708090a0b0c0d0e0f10111213")) { $ret 18; }
+    $if (!plist_binary_lookup(data, &b, b.top, "when", &mut at) || plist_binary_value(data, &b, at, &mut v) != XML_OK) { $ret 19; }
+    $if (v.kind != PLIST_DATE || v.real != 1796380200.0) { $ret 20; }
+    $if (!plist_binary_lookup(data, &b, b.top, "empty", &mut at) || plist_binary_value(data, &b, at, &mut v) != XML_OK || v.kind != PLIST_DICTIONARY || v.count != 0) { $ret 21; }
+    # the key U+00E9 t U+00E9
+    n <- unhex(&mut out[0:64], 0, "c3a974c3a9");
+    $if (!plist_binary_lookup(data, &b, b.top, out[0:n], &mut at) || plist_binary_value(data, &b, at, &mut v) != XML_OK) { $ret 22; }
+    $if (!plist_binary_text(data, &v, &mut out[0:64], &mut n) || !same(out[0:n], "706c61696e")) { $ret 23; }
+    $if (plist_binary_lookup(data, &b, b.top, "absent", &mut at)) { $ret 24; }
+    $if (plist_binary_check(data, &b, &mut marks[0:20]) != ERR_XML_HTML_SIZE_LIMIT) { $ret 25; }
+    $ret 0;
+}
+
+# whatever the bytes are, opening, checking and reading every object must come back with a status
+$fn: walk(data: &[uint8]) -> bool {
+    $var: PlistBinary b;
+    $var: PlistValue v;
+    $var: Arr[uint8:256] marks;
+    $var: Arr[uint8:64] out;
+    $var: uint64 n <- 0;
+    $var: uint64 o <- 0;
+    $var: uint64 at <- 0;
+    $if (plist_binary_open(data, &mut b) != XML_OK) { $ret false; }
+    $var: bool good <- plist_binary_check(data, &b, &mut marks[0:256]) == XML_OK;
+    $while (o < b.objects && o < 64) {
+        $if (plist_binary_value(data, &b, o, &mut v) == XML_OK) {
+            plist_binary_text(data, &v, &mut out[0:64], &mut n);
+            plist_binary_bytes(data, &v, &mut out[0:64], &mut n);
+            plist_binary_item(data, &b, o, 0, &mut at);
+            plist_binary_lookup(data, &b, o, "name", &mut at);
+        }
+        o += 1;
+    }
+    $ret good;
+}
+
+$fn: damaged(data: &[uint8]) -> int64 {
+    $var: Arr[uint8:256] copy;
+    $var: uint64 cut <- 0;
+    $while (cut < data.len()) {
+        $if (walk(data[0:cut])) { $ret 30; }
+        cut += 1;
+    }
+    $var: uint64 at <- 0;
+    $while (at < data.len()) {
+        $var: uint64 value <- 0;
+        $while (value < 256) {
+            $var: uint64 i <- 0;
+            $while (i < data.len()) { copy[i] <- data[i]; i += 1; }
+            copy[at] <- value as uint8;
+            walk(copy[0:data.len()]);
+            value += 1;
+        }
+        at += 1;
+    }
+    $ret 0;
+}
+
+# a list made here: header, the objects, an offset table with one byte entries and the trailer
+$fn: close(out: &mut [uint8], end: uint64, offsets: &[uint8], count: uint64) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- end;
+    $while (i < count) { out[n] <- offsets[i]; n += 1; i += 1; }
+    i <- 0;
+    $while (i < 32) { out[n + i] <- 0; i += 1; }
+    out[n + 6] <- 1;
+    out[n + 7] <- 1;
+    out[n + 15] <- count as uint8;
+    out[n + 31] <- end as uint8;
+    $ret n + 32;
+}
+
+# count arrays, each holding the next one, the last one empty
+$fn: chain(count: uint64) -> bool {
+    $var: Arr[uint8:512] out;
+    $var: Arr[uint8:128] offsets;
+    $var: Arr[uint8:128] marks;
+    $var: PlistBinary b;
+    $var: uint64 n <- unhex(&mut out[0:512], 0, "62706c6973743030");
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        offsets[i] <- n as uint8;
+        $if (i + 1 < count) { out[n] <- 0xA1; out[n + 1] <- (i + 1) as uint8; n += 2; }
+        $else { out[n] <- 0xA0; n += 1; }
+        i += 1;
+    }
+    n <- close(&mut out[0:512], n, offsets[0:128], count);
+    $if (plist_binary_open(out[0:n], &mut b) != XML_OK) { $ret false; }
+    $ret plist_binary_check(out[0:n], &b, &mut marks[0:128]) == XML_OK;
+}
+
+$fn: shapes() -> int64 {
+    $var: Arr[uint8:64] out;
+    $var: Arr[uint8:4] offsets;
+    $var: Arr[uint8:4] marks;
+    $var: PlistBinary b;
+    # an array that holds itself
+    $var: uint64 n <- unhex(&mut out[0:64], 0, "62706c6973743030a100");
+    offsets[0] <- 8;
+    n <- close(&mut out[0:64], n, offsets[0:4], 1);
+    $if (plist_binary_open(out[0:n], &mut b) != XML_OK || plist_binary_check(out[0:n], &b, &mut marks[0:4]) != ERR_PLIST_BINARY) { $ret 40; }
+    # a dictionary whose key is a number
+    n <- unhex(&mut out[0:64], 0, "62706c6973743030d101011005");
+    offsets[0] <- 8;
+    offsets[1] <- 11;
+    n <- close(&mut out[0:64], n, offsets[0:4], 2);
+    $if (plist_binary_open(out[0:n], &mut b) != XML_OK || plist_binary_check(out[0:n], &b, &mut marks[0:4]) != ERR_PLIST_BINARY) { $ret 41; }
+    $if (!chain(64)) { $ret 43; }
+    $if (chain(65)) { $ret 44; }
+    # a surrogate without its partner
+    n <- unhex(&mut out[0:64], 0, "62706c697374303061d800");
+    offsets[0] <- 8;
+    n <- close(&mut out[0:64], n, offsets[0:4], 1);
+    $if (plist_binary_open(out[0:n], &mut b) != XML_OK || plist_binary_check(out[0:n], &b, &mut marks[0:4]) != ERR_PLIST_BINARY) { $ret 42; }
+    $ret 0;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: Arr[uint8:256] data;
+    $var: uint64 n <- sample(&mut data[0:256]);
+    $if (n != 207) { $ret 50; }
+    $var: int64 st <- values(data[0:n]);
+    $if (st == 0) { st <- damaged(data[0:n]); }
+    $if (st == 0) { st <- shapes(); }
+    $ret st;
+}

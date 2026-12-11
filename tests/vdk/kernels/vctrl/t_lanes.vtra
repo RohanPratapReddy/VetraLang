@@ -1,0 +1,204 @@
+# the coupling with the waitlist kernel: lanes and rate classes seen through feeds and through a port, hysteresis, shedding, cost term, no starvation
+$var: int64 fl_wait <- 0;
+$var: int64 fl_fill <- 0;
+$var: int64 fr_tokens <- 100;
+$var: int64 fr_denied <- 0;
+$fn: port_lane(l: int64, which: int64) -> int64 {
+    $if (l == 1 && which == 1) { $ret fl_wait; }
+    $if (l == 1 && which == 2) { $ret fl_fill; }
+    $ret 0;
+}
+$fn: port_rate(c: int64, which: int64) -> int64 {
+    $if (which == 0) { $ret fr_tokens; }
+    $if (which == 1) { $ret 100; }
+    $if (which == 2) { $ret 10; }
+    $if (which == 3) { $ret fr_denied; }
+    $ret 1000;
+}
+$fn: item(h: int64, lane: int64, deadline: int64) -> int64 {
+    $var: WorkNode n <- new_node(h, WC_ELEMENTWISE | WC_DATA_PARALLEL, 1048576, 1, 4194304, 4194304);
+    n.lane <- lane;
+    n.deadline_ns <- deadline;
+    $ret ctl.submit_node(&n);
+}
+$fn: calm(a: int64, b: int64) -> void {
+    $for (d in 0..2) { ctl.dev[d].queue_depth <- 0; ctl.dev[d].queue_ns <- 0; ctl.dev[d].inflight <- 0; }
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    boot_ctl(81);
+    $var: int64 cpu <- add_cpu_dev(16, 2000, 64000000000, true);
+    $var: int64 gpu <- add_gpu_dev(0, 4, 24000000000, false);
+    $var: Decision d;
+    $for (l in 0..LANES_N) { ctl.lane_feed(l, 0, 0, 0); }
+    # ---- hysteresis of a lane: three hot ticks to enter, six cool ticks to leave, a flapping lane never enters
+    $var: int64 g0 <- ctl.gen;
+    ctl.lane_feed(1, 40, 9000, 900);
+    ctl.lane_eval(); ctl.lane_eval();
+    $if (ctl.x.lv[1].hot != 0) { $ret 1; }
+    ctl.lane_eval();
+    $if (ctl.x.lv[1].hot != 1 || ctl.n2.lane_flips != 1 || ctl.gen == g0) { $ret 2; }
+    ctl.lane_feed(1, 5, 1000, 100);
+    $for (i in 0..5) { ctl.lane_eval(); }
+    $if (ctl.x.lv[1].hot != 1) { $ret 3; }
+    ctl.lane_eval();
+    $if (ctl.x.lv[1].hot != 0 || ctl.n2.lane_flips != 2) { $ret 4; }
+    $for (i in 0..12) {
+        $if (i % 2 == 0) { ctl.lane_feed(1, 40, 9000, 900); } $else { ctl.lane_feed(1, 5, 1000, 100); }
+        ctl.lane_eval();
+    }
+    $if (ctl.x.lv[1].hot != 0 || ctl.n2.lane_flips != 2) { $ret 5; }
+    # ---- a hot critical lane sheds the lower lanes, never the critical one, never an item past the starvation bound, an item with a deadline goes on
+    ctl.lane_feed(1, 40, 9000, 900);
+    $for (i in 0..3) { ctl.lane_eval(); }
+    $if (ctl.x.lv[1].hot != 1) { $ret 6; }
+    $var: int64 sp0 <- item(2001, LANE_P0, 0);
+    $var: int64 sp1 <- item(2002, LANE_P1, 0);
+    $var: int64 sp1d <- item(2003, LANE_P1, 5000000);
+    $var: int64 sp2 <- item(2004, LANE_P2, 0);
+    $if (decide_one(sp0, &mut d) != 1 || d.status != 0) { $ret 7; }
+    decide_one(sp1, &mut d);
+    $if (d.status != ERR_UC_BACKPRESSURE || (d.flags & DF_LANE_SHED) == 0 || d.retry_after_us < 1) { $ret 8; }
+    $if (decide_one(sp1d, &mut d) != 1 || d.status != 0) { $ret 9; }
+    decide_one(sp2, &mut d);
+    $if (d.status != ERR_UC_BACKPRESSURE || (d.flags & DF_LANE_SHED) == 0) { $ret 10; }
+    $if (ctl.n2.lane_sheds < 2) { $ret 11; }
+    ctl.work[sp2].wait_ticks <- STARVATION_BOUND;
+    $if (decide_one(sp2, &mut d) != 1 || d.status != 0) { $ret 12; }
+    # the signed decision of a shed item still verifies (the refusal is part of the record)
+    ctl.lane_feed(1, 5, 1000, 100);
+    $for (i in 0..6) { ctl.lane_eval(); }
+    $if (ctl.x.lv[1].hot != 0) { $ret 13; }
+    $var: int64 sp3 <- item(2005, LANE_P2, 0);
+    $if (decide_one(sp3, &mut d) != 1 || d.status != 0) { $ret 14; }
+    # the background lane itself hot sheds background work only
+    ctl.lane_feed(3, 90, 12000, 950);
+    $for (i in 0..3) { ctl.lane_eval(); }
+    $var: int64 bg <- item(2006, LANE_P2, 0);
+    $var: int64 st <- item(2007, LANE_P1, 0);
+    decide_one(bg, &mut d);
+    $if (d.status != ERR_UC_BACKPRESSURE) { $ret 15; }
+    $if (decide_one(st, &mut d) != 1 || d.status != 0) { $ret 16; }
+    ctl.lane_feed(3, 0, 0, 0);
+    $for (i in 0..6) { ctl.lane_eval(); }
+    # ---- the rate class: a limited class costs more, placement moves, and comes back with hysteresis
+    $var: int64 found <- 0 - 1;
+    $var: int64 el <- GPU_MIN_ELEMS * 2;
+    $var: int64 before_gpu <- 0;
+    $var: int64 before_cpu <- 0;
+    ctl.rate_feed(RC_GPU, 100, 100, 10, 0, 1000);
+    ctl.rate_feed(RC_CPU, 100, 100, 10, 0, 1000);
+    $for (i in 0..200) {
+        $if (found < 0) {
+            $var: WorkNode pr <- new_node(3000, WC_ELEMENTWISE | WC_DATA_PARALLEL, el, 1, el * 4, el * 4);
+            ctl.x.rv[RC_GPU].limited <- 0;
+            $var: int64 tg <- ctl.total_ns(&pr, gpu);
+            $var: int64 tc <- ctl.total_ns(&pr, cpu);
+            ctl.x.rv[RC_GPU].limited <- 1;
+            ctl.x.rv[RC_GPU].tokens <- 0;
+            $var: int64 tg2 <- ctl.total_ns(&pr, gpu);
+            ctl.x.rv[RC_GPU].limited <- 0;
+            ctl.x.rv[RC_GPU].tokens <- 100;
+            $if (tg + tg / 6 < tc && tc < tg2) { found <- el; before_gpu <- tg; before_cpu <- tc; }
+            el <- el + el / 8 + 1;
+        }
+    }
+    $if (found < 0) { $ret 17; }
+    $var: WorkNode pm <- new_node(3001, WC_ELEMENTWISE | WC_DATA_PARALLEL, found, 1, found * 4, found * 4);
+    $var: int64 wm <- ctl.submit_node(&pm);
+    calm(0, 0);
+    $if (decide_one(wm, &mut d) != 1 || d.device != gpu) { $ret 18; }
+    calm(0, 0);
+    before_gpu <- ctl.total_ns(&pm, gpu);
+    before_cpu <- ctl.total_ns(&pm, cpu);
+    ctl.rate_feed(RC_GPU, 0, 100, 10, 8, 1000);
+    ctl.lane_eval();
+    $if (ctl.x.rv[RC_GPU].limited != 0) { $ret 19; }
+    ctl.rate_feed(RC_GPU, 0, 100, 10, 16, 1000);
+    ctl.lane_eval();
+    $if (ctl.x.rv[RC_GPU].limited != 1) { $ret 20; }
+    $if (ctl.total_ns(&pm, gpu) <= before_gpu || ctl.total_ns(&pm, cpu) != before_cpu) { $ret 21; }
+    calm(0, 0);
+    $var: WorkNode pm2 <- new_node(3002, WC_ELEMENTWISE | WC_DATA_PARALLEL, found, 1, found * 4, found * 4);
+    $var: int64 wm2 <- ctl.submit_node(&pm2);
+    calm(0, 0);
+    $if (decide_one(wm2, &mut d) != 1 || d.device != cpu) { $ret 22; }
+    # tokens come back: still limited for three ticks, then the class is free and placement returns
+    ctl.rate_feed(RC_GPU, 90, 100, 10, 16, 1000);
+    $for (i in 0..3) { ctl.lane_eval(); }
+    $if (ctl.x.rv[RC_GPU].limited != 1) { $ret 23; }
+    ctl.lane_eval();
+    $if (ctl.x.rv[RC_GPU].limited != 0 || ctl.n2.rate_flips != 2) { $ret 24; }
+    $var: WorkNode pm3 <- new_node(3003, WC_ELEMENTWISE | WC_DATA_PARALLEL, found, 1, found * 4, found * 4);
+    $var: int64 wm3 <- ctl.submit_node(&pm3);
+    calm(0, 0);
+    $if (decide_one(wm3, &mut d) != 1 || d.device != gpu) { $ret 25; }
+    # ---- every class without tokens: a background item waits, the others go on (marked as limited)
+    $for (c in 0..RATE_N) { ctl.rate_feed(c, 0, 100, 10, 40, 1000); }
+    $for (i in 0..2) { ctl.lane_eval(); }
+    $var: int64 b2 <- item(4001, LANE_P2, 0);
+    $var: int64 n1 <- item(4002, LANE_P1, 0);
+    decide_one(b2, &mut d);
+    $if (d.status != ERR_UC_BACKPRESSURE || (d.flags & DF_RATE_LIMITED) == 0) { $ret 26; }
+    $if (decide_one(n1, &mut d) != 1 || d.status != 0 || (d.flags & DF_RATE_LIMITED) == 0) { $ret 27; }
+    $if (ctl.n2.rate_blocks < 1) { $ret 28; }
+    $for (c in 0..RATE_N) { ctl.rate_feed(c, 100, 100, 10, 40, 1000); }
+    $for (i in 0..5) { ctl.lane_eval(); }
+    # ---- the action of the backpressure block: pause waits longer, drop cancels, reroute sends the item to the host pools
+    ctl.lane_feed(1, 40, 9000, 900);
+    $for (i in 0..3) { ctl.lane_eval(); }
+    calm(0, 0);
+    $if (ctl.lane_action_set(LA_PAUSE) != 0) { $ret 40; }
+    $var: int64 pa <- item(5001, LANE_P2, 0);
+    decide_one(pa, &mut d);
+    $if (d.status != ERR_UC_BACKPRESSURE || d.retry_after_us < 9000 * LANE_EXIT_TICKS) { $ret 41; }
+    ctl.lane_action_set(LA_DROP);
+    $var: int64 pb <- item(5002, LANE_P2, 0);
+    decide_one(pb, &mut d);
+    $if (d.status != ERR_UC_CANCELLED || (d.flags & DF_LANE_SHED) == 0 || ctl.x.lane_action != LA_DROP || ctl.n2.lane_drops != 1) { $ret 42; }
+    ctl.lane_action_set(LA_REROUTE);
+    $var: int64 pc <- item(5003, LANE_P2, 0);
+    $if (decide_one(pc, &mut d) != 1 || d.status != 0 || d.device != cpu || ctl.n2.lane_reroutes != 1) { $ret 43; }
+    $if (ctl.lane_action_set(9) != ERR_UC_PACKET_MALFORMED) { $ret 44; }
+    ctl.lane_action_set(LA_THROTTLE);
+    ctl.lane_feed(1, 5, 1000, 100);
+    $for (i in 0..6) { ctl.lane_eval(); }
+    $if (ctl.x.lv[1].hot != 0) { $ret 45; }
+    # ---- the load of the host: the CPU pools give way after two high ticks, the lower lanes yield, everything returns after four low ticks
+    calm(0, 0);
+    $var: int64 cpu_before <- ctl.dev[cpu].derate_pm;
+    ctl.os_pressure_set(200);
+    ctl.lane_eval();
+    $if (ctl.x.os_on != 0) { $ret 46; }
+    ctl.lane_eval();
+    $if (ctl.x.os_on != 1 || ctl.n2.os_flips != 1 || ctl.dev[cpu].derate_pm >= cpu_before || ctl.dev[gpu].derate_pm != 1000) { $ret 47; }
+    $var: int64 po <- item(5004, LANE_P2, 0);
+    $var: int64 ps <- item(5005, LANE_P1, 0);
+    decide_one(po, &mut d);
+    $if (d.status != ERR_UC_BACKPRESSURE) { $ret 48; }
+    calm(0, 0);
+    $if (decide_one(ps, &mut d) != 1 || d.status != 0) { $ret 49; }
+    ctl.os_pressure_set(240);
+    ctl.lane_eval();
+    $var: int64 ps2 <- item(5006, LANE_P1, 0);
+    decide_one(ps2, &mut d);
+    $if (d.status != ERR_UC_BACKPRESSURE) { $ret 50; }
+    ctl.os_pressure_set(50);
+    $for (i in 0..3) { ctl.lane_eval(); }
+    $if (ctl.x.os_on != 1) { $ret 51; }
+    ctl.lane_eval();
+    $if (ctl.x.os_on != 0 || ctl.dev[cpu].derate_pm != cpu_before) { $ret 52; }
+    # ---- through the port: the supervision tick samples the waitlist kernel
+    ctl.x.pport.lane_stat <- port_lane;
+    ctl.x.pport.rate_stat <- port_rate;
+    ctl.x.pport.bound <- 1;
+    fl_wait <- 9000;
+    fl_fill <- 900;
+    $for (i in 0..4) { ctl.supervise_tick(100 + i); }
+    $if (ctl.x.lv[1].hot != 1 || ctl.x.lv[1].wait_milli != 9000) { $ret 29; }
+    fr_tokens <- 0;
+    fr_denied <- 10;
+    $for (i in 0..3) { ctl.supervise_tick(110 + i); }
+    $if (ctl.x.rv[RC_GPU].limited != 1) { $ret 30; }
+    $if (ctl.check_invariants() != 0) { $ret 31; }
+    $ret 0;
+}

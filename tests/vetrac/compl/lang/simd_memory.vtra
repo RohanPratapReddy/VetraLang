@@ -1,0 +1,37 @@
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Arr[uint32:8] data; $var: Arr[uint32:8] out; $var: Arr[uint32:8] out2;
+    $var: Arr[uint32:4] idx; $var: Arr[uint32:4] msk; $var: Arr[uint32:4] pas; $var: Arr[uint32:4] d; $var: Arr[uint32:4] src;
+    $var: Arr[uint64:4] data64; $var: Arr[uint64:2] i64v; $var: Arr[uint64:2] m64; $var: Arr[uint64:2] p64; $var: Arr[uint64:2] d64;
+    $var: int64 bad <- 0;
+    $var: int64 k <- 0;
+    $while (k < 8) { data[k] <- (100 + k) as uint32; out[k] <- 0; out2[k] <- 0; k <- k + 1; }
+    # gather: lane i reads data[idx[i]] when its mask lane is set, else takes the pass-through lane
+    idx[0] <- 7; idx[1] <- 0; idx[2] <- 3; idx[3] <- 3;
+    msk[0] <- 4294967295; msk[1] <- 0; msk[2] <- 4294967295; msk[3] <- 4294967295;
+    pas[0] <- 1; pas[1] <- 2; pas[2] <- 3; pas[3] <- 4;
+    __simd_gather32__((&d) as ptr, (&data) as ptr, (&idx) as ptr, (&msk) as ptr, (&pas) as ptr);
+    $if (d[0] != 107 || d[1] != 2 || d[2] != 103 || d[3] != 103) { bad <- bad + 1; }
+    # scatter: active lanes store in order, a later lane wins on one address
+    src[0] <- 10; src[1] <- 20; src[2] <- 30; src[3] <- 40;
+    idx[0] <- 2; idx[1] <- 0; idx[2] <- 2; idx[3] <- 1;
+    msk[1] <- 4294967295; msk[3] <- 0;
+    __simd_scatter32__((&src) as ptr, (&out) as ptr, (&idx) as ptr, (&msk) as ptr);
+    $if (out[0] != 20 || out[1] != 0 || out[2] != 30 || out[3] != 0) { bad <- bad + 1; }
+    # masked load and store
+    msk[0] <- 4294967295; msk[1] <- 0; msk[2] <- 4294967295; msk[3] <- 0;
+    pas[0] <- 9; pas[1] <- 9; pas[2] <- 9; pas[3] <- 9;
+    __simd_maskload32__((&d) as ptr, (&data) as ptr, (&msk) as ptr, (&pas) as ptr);
+    $if (d[0] != 100 || d[1] != 9 || d[2] != 102 || d[3] != 9) { bad <- bad + 1; }
+    msk[0] <- 0; msk[1] <- 4294967295; msk[2] <- 0; msk[3] <- 4294967295;
+    __simd_maskstore32__((&src) as ptr, (&out2) as ptr, (&msk) as ptr);
+    $if (out2[0] != 0 || out2[1] != 20 || out2[2] != 0 || out2[3] != 40) { bad <- bad + 1; }
+    # 64-bit lanes
+    k <- 0;
+    $while (k < 4) { data64[k] <- (1000 + k) as uint64; k <- k + 1; }
+    i64v[0] <- 3; i64v[1] <- 1;
+    m64[0] <- 18446744073709551615; m64[1] <- 18446744073709551615;
+    p64[0] <- 5; p64[1] <- 6;
+    __simd_gather64__((&d64) as ptr, (&data64) as ptr, (&i64v) as ptr, (&m64) as ptr, (&p64) as ptr);
+    $if (d64[0] != 1003 || d64[1] != 1001) { bad <- bad + 1; }
+    $ret bad;
+}

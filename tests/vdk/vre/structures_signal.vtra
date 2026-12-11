@@ -1,0 +1,227 @@
+$lang: 6;
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/recursive;
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/finite;
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/sampling;
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/conversion;
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/windows;
+$import: ../../../vetra/vdk/vre/vlib/_base/math/kernel/real;
+$import: ../../../vetra/vdk/vre/vlib/_base/math/kernel/cplx;
+
+$fn: near(a: float64, b: float64, t: float64) -> bool { $ret r_abs(a - b) <= t; }
+$fn: size_at(c: &SectionCascade, w: float64) -> float64 { $ret cx_abs(cascade_response(c, w)); }
+$fn: db(x: float64) -> float64 { $ret 20.0 * r_log_base(x, 10.0); }
+
+$test: "second order maximally flat low pass at a quarter of the rate" {
+    $var: SectionCascade c <- maximally_flat_low_pass(2, 0.25, 1.0).unwrap();
+    $assert(c.sections.len() == 1);
+    $var: FilterSection s <- c.sections[0];
+    $assert(near(s.b0, 0.2929, 0.0001));
+    $assert(near(s.b1, 0.5858, 0.0001));
+    $assert(near(s.a1, 0.0, 0.0001));
+    $assert(near(s.a2, 0.1716, 0.0001));
+}
+
+$test: "maximally flat designs lose three decibels at the cutoff" {
+    $var: SectionCascade c <- maximally_flat_low_pass(4, 0.1, 1.0).unwrap();
+    $assert(near(db(size_at(&c, 0.0)), 0.0, 0.000001));
+    $assert(near(db(size_at(&c, 0.6283185307179586)), -3.0103, 0.001));
+    $assert(near(db(size_at(&c, 1.2566370614359172)), -28.0, 0.1));
+    $assert(cascade_is_stable(&c));
+    $var: SectionCascade h <- maximally_flat_high_pass(5, 0.1, 1.0).unwrap();
+    $assert(near(db(size_at(&h, 3.141592653589793)), 0.0, 0.000001));
+    $assert(near(db(size_at(&h, 0.6283185307179586)), -3.0103, 0.001));
+    $assert(size_at(&h, 0.0) < 0.000001);
+}
+
+$test: "equal ripple designs lose the ripple at the cutoff" {
+    $var: SectionCascade even <- equal_ripple_low_pass(4, 1.0, 0.1, 1.0).unwrap();
+    $assert(near(db(size_at(&even, 0.0)), -1.0, 0.000001));
+    $assert(near(db(size_at(&even, 0.6283185307179586)), -1.0, 0.000001));
+    $var: SectionCascade odd <- equal_ripple_low_pass(3, 0.5, 0.2, 1.0).unwrap();
+    $assert(near(db(size_at(&odd, 0.0)), 0.0, 0.000001));
+    $assert(near(db(size_at(&odd, 1.2566370614359172)), -0.5, 0.000001));
+    $var: SectionCascade high <- equal_ripple_high_pass(3, 0.5, 0.2, 1.0).unwrap();
+    $assert(near(db(size_at(&high, 3.141592653589793)), 0.0, 0.000001));
+    $assert(near(db(size_at(&high, 1.2566370614359172)), -0.5, 0.000001));
+    $assert(cascade_is_stable(&high));
+}
+
+$test: "order estimates meet their requirement and refuse impossible ones" {
+    $var: uint64 n <- maximally_flat_order(0.1, 0.2, 3.0103, 27.9, 1.0).unwrap();
+    $assert(n == 4);
+    $var: uint64 m <- equal_ripple_order(0.1, 0.2, 1.0, 40.0, 1.0).unwrap();
+    $var: SectionCascade c <- equal_ripple_low_pass(m, 1.0, 0.1, 1.0).unwrap();
+    $assert(db(size_at(&c, 1.2566370614359172)) <= -40.0);
+    $var: SectionCascade less <- equal_ripple_low_pass(m - 1, 1.0, 0.1, 1.0).unwrap();
+    $assert(db(size_at(&less, 1.2566370614359172)) > -40.0);
+    $assert(maximally_flat_order(0.1, 0.1, 1.0, 40.0, 1.0).is_err());
+    $assert(maximally_flat_low_pass(0, 0.1, 1.0).is_err());
+    $assert(maximally_flat_low_pass(2, 0.5, 1.0).is_err());
+}
+
+$test: "filtering in pieces equals filtering at once and both general forms agree" {
+    $var: SectionCascade c <- maximally_flat_low_pass(3, 0.1, 1.0).unwrap();
+    $var: $list[float64] x <- [1.0, -2.0, 3.0, 0.5, 4.0, -1.0, 2.0, 2.0];
+    $var: $list[float64] whole <- cascade_filter(&c, &x);
+    $var: $list[float64] a <- [1.0, -2.0, 3.0];
+    $var: $list[float64] b <- [0.5, 4.0, -1.0, 2.0, 2.0];
+    $var: $list[float64] rest <- [];
+    $var: Filtered one <- cascade_filter_from(&c, &a, &rest).unwrap();
+    $var: Filtered two <- cascade_filter_from(&c, &b, &one.state).unwrap();
+    $assert(near(two.output[4], whole[7], 0.000000000001));
+    $var: $list[float64] top <- [1.0, 1.0];
+    $var: $list[float64] low <- [2.0, -1.0, 0.5];
+    $var: Filtered d <- direct_filter(&top, &low, &x, &rest).unwrap();
+    $assert(near(d.output[0], 0.5, 0.000000000001));
+    $assert(near(d.output[1], -0.25, 0.000000000001));
+    $var: $list[float64] settled <- direct_filter_settled(&top, &low).unwrap();
+    $var: $list[float64] ones <- [1.0, 1.0, 1.0];
+    $var: Filtered s <- direct_filter(&top, &low, &ones, &settled).unwrap();
+    $assert(near(s.output[0], 4.0 / 3.0, 0.000000000001));
+    $assert(near(s.output[2], 4.0 / 3.0, 0.000000000001));
+}
+
+$test: "filtering both ways keeps a constant in place" {
+    $var: SectionCascade c <- maximally_flat_low_pass(4, 0.1, 1.0).unwrap();
+    $var: $list[float64] x <- [];
+    $var: uint64 i <- 0;
+    $while (i < 64) { x.push(5.0); i <- i + 1; }
+    $var: $list[float64] y <- cascade_filter_both_ways(&c, &x, 15).unwrap();
+    $assert(y.len() == 64);
+    $assert(near(y[0], 5.0, 0.000000001));
+    $assert(near(y[63], 5.0, 0.000000001));
+    $assert(cascade_filter_both_ways(&c, &x, 64).is_err());
+}
+
+$test: "equalizer sections" {
+    $var: FilterSection p <- equalizer_section(EqualizerKind::Peaking, 0.1, 2.0, 6.0, 1.0).unwrap();
+    $var: $list[FilterSection] l <- [p];
+    $var: SectionCascade c <- SectionCascade { sections: l, gain: 1.0 };
+    $assert(near(db(size_at(&c, 0.6283185307179586)), 6.0, 0.000001));
+    $assert(near(db(size_at(&c, 0.0)), 0.0, 0.000001));
+    $var: FilterSection low <- equalizer_section(EqualizerKind::LowShelf, 0.1, 0.7071, 4.0, 1.0).unwrap();
+    $var: $list[FilterSection] ls <- [low];
+    $var: SectionCascade lc <- SectionCascade { sections: ls, gain: 1.0 };
+    $assert(near(db(size_at(&lc, 0.0)), 4.0, 0.000001));
+    $assert(near(db(size_at(&lc, 3.141592653589793)), 0.0, 0.000001));
+    $var: FilterSection hi <- equalizer_section(EqualizerKind::HighShelf, 0.1, 0.7071, 4.0, 1.0).unwrap();
+    $var: $list[FilterSection] hs <- [hi];
+    $var: SectionCascade hc <- SectionCascade { sections: hs, gain: 1.0 };
+    $assert(near(db(size_at(&hc, 3.141592653589793)), 4.0, 0.000001));
+    $assert(near(db(size_at(&hc, 0.0)), 0.0, 0.000001));
+    $assert(constant_blocking_section(1.0).is_err());
+}
+
+$test: "convolution shapes, correlation and deconvolution" {
+    $var: $list[float64] x <- [1.0, 2.0, 3.0, 4.0];
+    $var: $list[float64] h <- [1.0, 0.0, -1.0];
+    $var: $list[float64] full <- signal_convolve(&x, &h, ConvolveShape::Full);
+    $assert(full.len() == 6);
+    $assert(full[0] == 1.0 && full[2] == 2.0 && full[5] == -4.0);
+    $var: $list[float64] same <- signal_convolve(&x, &h, ConvolveShape::Same);
+    $assert(same.len() == 4 && same[0] == 2.0 && same[3] == -3.0);
+    $var: $list[float64] valid <- signal_convolve(&x, &h, ConvolveShape::Valid);
+    $assert(valid.len() == 2 && valid[0] == 2.0 && valid[1] == 2.0);
+    $var: $list[float64] swapped <- signal_convolve(&h, &x, ConvolveShape::Valid);
+    $assert(swapped.len() == 2);
+    $var: $list[float64] round <- signal_convolve_circular(&x, &h, 4);
+    $assert(round[0] == -2.0 && round[1] == -2.0 && round[2] == 2.0);
+    $var: $list[float64] self_match <- signal_correlation_coefficients(&x, &x).unwrap();
+    $assert(near(self_match[3], 1.0, 0.000000000001));
+    $var: Deconvolved d <- signal_deconvolve(&full, &h).unwrap();
+    $assert(d.quotient.len() == 4 && d.quotient[3] == 4.0 && d.remainder[5] == 0.0);
+}
+
+$test: "windowed filters" {
+    $var: $list[float64] w <- window_weighted_cosine(31, false);
+    $var: $list[float64] lp <- finite_low_pass(0.2, 1.0, &w).unwrap();
+    $assert(near(cx_abs(taps_response(&lp, 0.0)), 1.0, 0.000000001));
+    $assert(cx_abs(taps_response(&lp, 2.5)) < 0.01);
+    $assert(tap_symmetry(&lp, 0.000000001) == TapSymmetry::OddSymmetric);
+    $var: $list[float64] hp <- finite_high_pass(0.2, 1.0, &w).unwrap();
+    $assert(near(cx_abs(taps_response(&hp, 3.141592653589793)), 1.0, 0.000000001));
+    $assert(cx_abs(taps_response(&hp, 0.2)) < 0.01);
+    $var: $list[float64] bp <- finite_band_pass(0.1, 0.3, 1.0, &w).unwrap();
+    $assert(near(cx_abs(taps_response(&bp, 1.2566370614359172)), 1.0, 0.000000001));
+    $var: $list[float64] bs <- finite_band_stop(0.1, 0.3, 1.0, &w).unwrap();
+    $assert(near(cx_abs(taps_response(&bs, 0.0)), 1.0, 0.000000001));
+    $assert(cx_abs(taps_response(&bs, 1.2566370614359172)) < 0.02);
+    $var: $list[float64] even <- window_weighted_cosine(30, false);
+    $assert(finite_high_pass(0.2, 1.0, &even).is_err());
+    $var: $list[float64] hb <- finite_half_band(&w).unwrap();
+    $assert(hb[15] == 0.5 && hb[13] == 0.0 && hb[17] == 0.0);
+    $assert(near(cx_abs(taps_response(&hb, 0.0)), 1.0, 0.000000001));
+    $var: $list[float64] rc <- raised_cosine_taps(33, 0.5, 4).unwrap();
+    $assert(near(rc[16], 1.0, 0.000000001));
+    $assert(near(rc[20], 0.0, 0.000000001) && near(rc[24], 0.0, 0.000000001));
+}
+
+$test: "median and rate changing filtering" {
+    $var: $list[float64] x <- [1.0, 9.0, 2.0, 3.0, 100.0, 4.0];
+    $var: $list[float64] m <- running_median(&x, 3).unwrap();
+    $assert(m[0] == 1.0 && m[1] == 2.0 && m[4] == 4.0 && m[5] == 4.0);
+    $var: $list[float64] h <- [1.0, 1.0];
+    $var: $list[float64] s <- [1.0, 2.0, 3.0];
+    $var: $list[float64] held <- expand_filter_keep(&h, &s, 2, 1).unwrap();
+    $assert(held.len() == 6 && held[0] == 1.0 && held[1] == 1.0 && held[2] == 2.0 && held[5] == 3.0);
+    $var: $list[float64] third <- expand_filter_keep(&h, &s, 2, 3).unwrap();
+    $assert(third.len() == 2 && third[0] == 1.0 && third[1] == 2.0);
+}
+
+$test: "sampling zones and rate change" {
+    $var: AliasReport a <- alias_report(70.0, 40.0).unwrap();
+    $assert(near(a.apparent, 10.0, 0.000000001) && a.zone == 4 && a.inverted);
+    $assert(band_sampling_is_valid(65.0, 75.0, 40.0).unwrap());
+    $assert(!band_sampling_is_valid(65.0, 75.0, 45.0).unwrap());
+    $assert(near(band_sampling_lowest_rate(65.0, 75.0).unwrap(), 150.0 / 7.0, 0.000000001));
+    $var: $list[float64] x <- [];
+    $var: uint64 i <- 0;
+    $while (i < 200) { x.push(r_sin(0.05 * (i as float64))); i <- i + 1; }
+    $var: $list[float64] y <- change_rate(&x, 3, 2, 5.0).unwrap();
+    $assert(y.len() == 300);
+    $assert(near(y[150], r_sin(0.05 * 100.0), 0.002));
+    $assert(near(y[151], r_sin(0.05 * 151.0 * 2.0 / 3.0), 0.002));
+    $assert(near(value_band_limited(&x, 100.5, 32, 8.6).unwrap(), r_sin(0.05 * 100.5), 0.001));
+    $assert(near(value_linear(&x, 100.5).unwrap(), (x[100] + x[101]) / 2.0, 0.000000000001));
+    $assert(value_held(&x, 100.9).unwrap() == x[100]);
+    $var: $list[float64] z <- insert_zeros(&x, 3).unwrap();
+    $assert(z.len() == 600 && z[3] == x[1] && z[4] == 0.0);
+    $var: $list[float64] k <- keep_every(&z, 3, 0).unwrap();
+    $assert(k.len() == 200 && k[7] == x[7]);
+}
+
+$test: "periodogram of uneven samples peaks at the tone" {
+    $var: $list[float64] t <- [];
+    $var: $list[float64] v <- [];
+    $var: uint64 i <- 0;
+    $while (i < 100) {
+        $var: float64 at <- (i as float64) + 0.3 * r_sin((i as float64) * 1.7);
+        t.push(at);
+        v.push(r_cos(0.9 * at));
+        i <- i + 1;
+    }
+    $var: $list[float64] f <- [0.9, 1.4, 0.0];
+    $var: $list[float64] p <- uneven_periodogram(&t, &v, &f).unwrap();
+    $assert(near(p[0], 25.0, 1.5));
+    $assert(p[1] < 3.0);
+    $assert(near(p[2], 0.5, 0.05));
+}
+
+$test: "converter relations" {
+    $assert(near(quantization_ratio_ideal(16), 98.09, 0.02));
+    $assert(near(effective_bits(90.0), 14.657, 0.01));
+    $assert(near(jitter_ratio_limit(100000000.0, 0.000000000001).unwrap(), 64.0, 0.05));
+    $assert(near(oversampling_gain(64.0).unwrap(), 18.06, 0.01));
+    $assert(near(quantization_ratio_ideal(1) + shaped_oversampling_gain(2, 64.0).unwrap(), 85.2, 0.05));
+    $assert(near(held_output_droop(0.5, 1.0).unwrap(), -3.92, 0.01));
+    $assert(near(held_output_droop(0.25, 1.0).unwrap(), -0.91, 0.01));
+    $var: Quantized q <- quantize_uniform(0.3, 3, 1.0, QuantizerKind::MidTread).unwrap();
+    $assert(q.code == 1 && q.value == 0.25 && !q.clipped);
+    $var: Quantized r <- quantize_uniform(0.3, 3, 1.0, QuantizerKind::MidRise).unwrap();
+    $assert(r.code == 1 && r.value == 0.375);
+    $var: Quantized c <- quantize_uniform(-7.0, 3, 1.0, QuantizerKind::MidTread).unwrap();
+    $assert(c.code == -4 && c.clipped);
+    $var: $list[float64] levels <- [0.0, 1.0, 2.5, 3.0];
+    $var: StepErrors e <- converter_step_errors(&levels).unwrap();
+    $assert(near(e.step, 1.0, 0.000000000001) && near(e.differential[1], 0.5, 0.000000000001) && near(e.integral[2], 0.5, 0.000000000001));
+}

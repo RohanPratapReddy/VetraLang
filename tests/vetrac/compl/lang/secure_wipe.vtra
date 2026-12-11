@@ -1,0 +1,10 @@
+# secure_zero stores exactly the count of bytes, for every count across the word and byte parts
+$fn: main() -> int64 {
+    $var: Arr[uint8:40] a;
+    $for (n in 0..34) {
+        $for (i in 0..40) { a[i] <- 255; }
+        secure_zero((&a[0]) as ptr, n as uint64);
+        $for (i in 0..40) { $var: uint8 w <- 255; $if (i < n) { w <- 0; } $if (a[i] != w) { $ret 1; } }
+    }
+    $ret 0;
+}

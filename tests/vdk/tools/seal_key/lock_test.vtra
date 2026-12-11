@@ -1,0 +1,97 @@
+$lang: 6;
+# the password on a private key: the published Argon2 vectors (RFC 9106 section 5), then protecting, opening and refusing
+$import: ../../../../vetra/vdk/vre/vlib/stdlib/crypto/primitives/hash;
+$import: ../../../../vetra/vdk/tools/vetrac/seal/recipe;
+$import: ../../../../vetra/vdk/tools/vetrac/seal/host;
+$import: ../../../../vetra/vdk/tools/vetrac/seal/lock;
+$import: ../../../../vetra/vdk/tools/vetrac/seal/keys;
+$import: ../../../../vetra/vdk/tools/vetrac/seal/ask;
+
+$fn: put(&mut [uint8] out, str text) {
+    $var: uint64 i <- 0;
+    $while (i < text.len()) { out[i] <- text.byte_at(i) as uint8; i += 1; }
+}
+
+$fn: vector(Argon2Variant variant, str want) -> bool {
+    $var: Arr[uint8:32] password;
+    $var: Arr[uint8:16] salt;
+    $var: Arr[uint8:8] secret;
+    $var: Arr[uint8:12] data;
+    $var: Arr[uint8:32] tag;
+    $var: Arr[uint8:65] shown;
+    $var: Arr[uint64:4096] work;
+    $var: SealRecord r;
+    $var: uint64 i <- 0;
+    $while (i < 32) { password[i] <- 1; i += 1; }
+    i <- 0; $while (i < 16) { salt[i] <- 2; i += 1; }
+    i <- 0; $while (i < 8) { secret[i] <- 3; i += 1; }
+    i <- 0; $while (i < 12) { data[i] <- 4; i += 1; }
+    $if (argon2_derive(variant, password[0:32], salt[0:16], secret[0:8], data[0:12], 32, 3, 4, tag[0:32], work[0:4096]) != 0) { $ret false; }
+    r.used <- 0;
+    r.full <- false;
+    seal_record_hex(&r, shown[0:65], tag[0:32]);
+    i <- 0;
+    $while (i < 64) { $if (shown[i] != want.byte_at(i) as uint8) { $ret false; } i += 1; }
+    $ret r.used == 64;
+}
+
+$test: "published_vectors" {
+    $assert(vector(Argon2Variant::Argon2d, "512b391b6f1162975371d30919734294f868e3be3984f3c1a13a4db9fabe4acb"));
+    $assert(vector(Argon2Variant::Argon2i, "c814d9d1dc7f37aa13f0d77f2494bda1c8de6b016dd388d29952a4c4672b6ce8"));
+    $assert(vector(Argon2Variant::Argon2id, "0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659"));
+    $assert(seal_lock_check());
+}
+
+$test: "password_lines" {
+    $var: Arr[uint8:32] data;
+    $var: Arr[uint8:256] out;
+    put(data[0:32], "correct horse\nrest");
+    $assert(seal_ask_line(data[0:32], 18, out[0:256]) == 13);
+    data[3] <- 3;
+    $assert(seal_ask_line(data[0:32], 18, out[0:256]) == SEAL_ASK_NONE);
+}
+
+$test: "protected_key" {
+    $var: Arr[uint8:16] index;
+    $var: Arr[uint8:32] id;
+    $var: Arr[uint8:32] seed;
+    $var: Arr[uint8:32] plain;
+    $var: Arr[uint8:32] good;
+    $var: Arr[uint8:32] wrong;
+    $var: Arr[uint8:4096] path;
+    $var: Arr[uint8:2048] text;
+    $var: bool locked <- false;
+    $var: uint64 i <- 0;
+    $var: int64 n <- 0;
+    $while (i < 16) { index[i] <- i as uint8; i += 1; }
+    put(good[0:32], "a long password");
+    put(wrong[0:32], "another passwor");
+    $assert(seal_path(path[0:4096], "locked_key", ""));
+    n <- seal_make_folder(path[0:4096], 448);
+    n <- 0;
+    $assert(seal_key_retire("locked_key"));
+    $assert(seal_key_create(".", "locked_key", "test", index[0:16], id[0:32]) == SEAL_KEY_OK);
+    $assert(seal_key_load("locked_key", plain[0:32]) == SEAL_KEY_OK);
+    $assert(seal_key_protect("locked_key", good[0:0], good[0:15]) == SEAL_KEY_OK);
+    $assert(seal_key_load("locked_key", seed[0:32]) == SEAL_KEY_LOCKED);
+    $assert(seal_key_open("locked_key", wrong[0:15], seed[0:32], &locked) == SEAL_KEY_PASSWORD);
+    $assert(locked);
+    i <- 0; $while (i < 32) { $assert(seed[i] == 0); i += 1; }
+    $assert(seal_key_open("locked_key", good[0:15], seed[0:32], &locked) == SEAL_KEY_OK);
+    i <- 0; $while (i < 32) { $assert(seed[i] == plain[i]); i += 1; }
+    # the file holds no plain seed
+    $assert(seal_path(path[0:4096], "locked_key", "install_key.private"));
+    n <- seal_load(path[0:4096], text[0:2048]);
+    $assert(n > 0);
+    $assert(!seal_field(text[0:n as uint64], "seed", seed[0:32]));
+    # a changed ciphertext is refused
+    i <- 0;
+    $while (i + 7 < n as uint64) {
+        $if (text[i] == 115 && text[i + 1] == 101 && text[i + 2] == 97 && text[i + 3] == 108 && text[i + 4] == 101 && text[i + 5] == 100 && text[i + 6] == 61) { $break; }
+        i += 1;
+    }
+    $if (text[i + 7] == 48) { text[i + 7] <- 49; } $else { text[i + 7] <- 48; }
+    $assert(seal_store("locked_key", "install_key.private", text[0:n as uint64], 384));
+    $assert(seal_key_open("locked_key", good[0:15], seed[0:32], &locked) == SEAL_KEY_PASSWORD);
+    $assert(seal_key_retire("locked_key"));
+}

@@ -1,0 +1,23 @@
+$lang: 6;
+# rust_accepted.vtra : the recorded MIR dumps of the accepted Rust samples verify, build and end with the status of the native build; sealed to
+# a recipient they come back byte for byte.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+$import: harness::*;
+
+$fn: main() -> int64 {
+    $var: $list[str] names <- stems("rust/accepted", ".mir");
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: str name <- names[i];
+        $var: str input <- name + ".mir";
+        copy_file(fixture("rust/accepted/" + input), input);
+        $if (lowered(input, ["rust", input])) {
+            behaves(input, recorded(fixture("rust/accepted/" + name + ".status")), "");
+        }
+        recovers(input, ["rust", input], input);
+        i <- i + 1;
+    }
+    $ret finish();
+}

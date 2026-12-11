@@ -1,0 +1,68 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/executor;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/routing;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (routing_boot() != R_OK) { $ret 1; }
+    sup_set_order_key(31, 47);
+    sup_set_epoch(9);
+    cap_set_key(1, 2);
+    $var: uint64 c <- cap_mint(1, 0xFF, 0xFFFFFF, 0, 0, 3);
+    $var: WorkResult a <- work_submit(OP_LAUNCH, LANE_STANDARD, 0, c, 1, 0, 0, 0, 1);
+    $var: WorkResult b <- work_submit(OP_LAUNCH, LANE_STANDARD, 0, c, 1, 0, 0, 0, 1);
+    $if (a.status != 0 || b.status != 0) { $ret 2; }
+    # a signed decision is accepted and queued; a stale epoch, a forged seal and a replay are rejected with E9924 and one re-decision request each
+    $var: uint64 m1 <- decision_mac(a.work, 1, 1, 9);
+    $if (route_decision(a.work, 1, 1, 1, 9, m1) != R_OK) { $ret 3; }
+    $if (q_depth(Q_COMPUTE) != 1) { $ret 4; }
+    $if (work_state(a.work) != WI_QUEUED) { $ret 5; }
+    $var: uint64 m2 <- decision_mac(b.work, 1, 2, 8);
+    $if (route_decision(b.work, 1, 1, 2, 8, m2) != R_DENIED) { $ret 6; }
+    $var: uint64 le <- last_error;
+    $if (le != 9924) { $ret 7; }
+    $if (route_decision(b.work, 1, 1, 2, 9, m1) != R_DENIED) { $ret 8; }
+    $if (route_decision(b.work, 1, 1, 1, 9, decision_mac(b.work, 1, 1, 9)) != R_DENIED) { $ret 9; }
+    $var: uint64 rr <- redecide_requests;
+    $if (rr != 3) { $ret 10; }
+    $if (q_depth(Q_DECIDE) != 3) { $ret 11; }
+    $if (route_decision(b.work, 2, 0, 3, 9, decision_mac(b.work, 2, 3, 9)) != R_OK) { $ret 12; }
+    $if (!dlog_verify()) { $ret 13; }
+    $var: uint64 dn <- dlog_n;
+    $if (dn != 2) { $ret 14; }
+    dlog_hash[0] <- dlog_hash[0] ^ 1;
+    $if (dlog_verify()) { $ret 15; }
+    dlog_hash[0] <- dlog_hash[0] ^ 1;
+    # commands
+    $if (route_command(OP_COPY, c, 1, 5, 2) != R_OK) { $ret 16; }
+    $if (route_command(OP_LAUNCH, c, 1, 5, 2) == R_OK) { $ret 17; }
+    cap_revoke(c);
+    $if (route_command(OP_MAP, c, 1, 5, 2) == R_OK) { $ret 18; }
+    $if (q_depth(Q_COPY) != 1) { $ret 19; }
+    # reports and device events
+    report_completion(77, 100, 4096);
+    $if (report_take() != 77) { $ret 20; }
+    $if (report_take() != NIL) { $ret 21; }
+    $if (route_device_event(2, DE_PROBED) != R_OK) { $ret 22; }
+    $if (route_device_event(2, DE_THERMAL_HIGH) == R_OK) { $ret 23; }
+    # predictor: a repeating sequence 1 2 3 1 2 3 is learned; the staged set records hits and near misses and drops old entries
+    $var: uint64 i <- 0;
+    $while (i < 12) { spec_observe(i % 3 + 1, (i + 1) % 3 + 1); i <- i + 1; }
+    $if (spec_best(1) != 2) { $ret 24; }
+    $if (spec_predict(1, 4) != 4) { $ret 25; }
+    $if (!staged_resolve(2)) { $ret 26; }
+    $if (staged_resolve(9)) { $ret 27; }
+    $var: uint64 nm <- stg_near;
+    $if (nm == 0) { $ret 28; }
+    $var: uint64 r <- 0;
+    $while (r < 5) { staged_resolve(9); r <- r + 1; }
+    $if (stg_n != 0) { $ret 29; }
+    # client classes
+    $if (client_define(3, LANE_CRITICAL, RC_IO, 0) != R_OK) { $ret 30; }
+    $if (client_define(99, 0, 0, 0) == R_OK) { $ret 31; }
+    $var: uint64 c2 <- cap_mint(1, 0xFF, 0xFFFFFF, 0, 0, 4);
+    $var: WorkResult w <- client_submit(3, 0, c2, 1, OP_LAUNCH, 5);
+    $if (w.status != 0) { $ret 32; }
+    $var: WorkResult wbad <- client_submit(7, 0, c2, 1, OP_LAUNCH, 5);
+    $if (wbad.status == 0) { $ret 33; }
+    $ret 0;
+}

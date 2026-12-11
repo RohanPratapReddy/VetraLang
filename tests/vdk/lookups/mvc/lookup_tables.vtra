@@ -1,0 +1,72 @@
+$lang: 6;
+# Generated lookup tables read back under mvc: every head name finds its own id, in a small package and in the
+# derivative catalog, and accessors answer zero or an empty text past the end.
+$import: ../../../../vetra/vdk/lookups/math/discrete/transformations/ntt/vpi;
+$import: ../../../../vetra/vdk/lookups/math/calculus/grad/vpi;
+
+$fn: text_length(text: ptr) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 c <- 1;
+    $while (c != 0) {
+        $unsafe { c <- load_u8(text + (n as int64)) as uint64; }
+        $if (c != 0) { n <- n + 1; }
+    }
+    $ret n;
+}
+
+$fn: ntt_heads() -> int64 {
+    $var: uint64 i <- 1;
+    $while (i <= (NTT_HEAD_COUNT as uint64)) {
+        $var: ptr name <- ntt_a_hdt(i);
+        $if ((ntt_lk_find_head_text(name, text_length(name)) as uint64) != i) { $ret 1; }
+        i <- i + 1;
+    }
+    $if (ntt_lk_find_head_text("no such head name", 17) != 0) { $ret 2; }
+    $if (text_length(ntt_a_hdt(1000000)) != 0) { $ret 3; }
+    $if (ntt_a_rkk(1000000) != 0) { $ret 4; }
+    $ret 0;
+}
+
+$fn: grad_key(tag: uint64, text: ptr) -> uint64 {
+    $var: uint64 h <- (14695981039346656037 ^ tag) *% 1099511628211;
+    $var: uint64 n <- text_length(text);
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 b <- 0;
+        $unsafe { b <- load_u8(text + (i as int64)) as uint64; }
+        $if (b != 32) { h <- (h ^ b) *% 1099511628211; }
+        i <- i + 1;
+    }
+    $if (h == 0) { $ret 1; }
+    $ret h;
+}
+
+$fn: grad_head(k: uint64) -> uint32 {
+    $var: uint64 i1 <- k & GRAD_HK_MASK;
+    $if (grad_a_hkk1(i1) == k) { $ret grad_a_hkr1(i1); }
+    $var: uint64 i2 <- ((k >&s 32) ^ ((k >&s 17) *% GRAD_HK_SEED)) & GRAD_HK_MASK;
+    $if (grad_a_hkk2(i2) == k) { $ret grad_a_hkr2(i2); }
+    $ret 0;
+}
+
+$fn: grad_heads() -> int64 {
+    $var: uint64 found <- 0;
+    # in the derivative catalog head ids count from one and the name table from zero
+    $var: uint64 i <- 0;
+    $while (i < (GRAD_HEAD_COUNT as uint64)) {
+        $var: uint32 id <- grad_head(grad_key(3, grad_a_hdt(i)));
+        $if ((id as uint64) == i + 1) { found <- found + 1; }
+        i <- i + 1;
+    }
+    $if (found != (GRAD_HEAD_COUNT as uint64)) { $ret 5; }
+    # the row tables end where the data ends
+    $if (grad_a_rkk((GRAD_RULE_ROWS as uint64) + 1) != 0) { $ret 6; }
+    $if (grad_a_xkk(1000000) != 0) { $ret 7; }
+    $ret 0;
+}
+
+$fn: main() -> int64 {
+    $var: int64 r <- ntt_heads();
+    $if (r != 0) { $ret r; }
+    $ret grad_heads();
+}

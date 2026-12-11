@@ -1,0 +1,81 @@
+$lang: 6;
+# documentation.vtra : the documentation tool: public items with their comments and signatures, record and text forms, output that is never
+# written over.
+
+$import: ../../../../vetra/vdk/tools/vetradoc/vetradoc::*;
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+
+$fn: tool(args: $list[str]) -> int64 {
+    $if (command_begin("") == 0) {
+        $sys_exit(main(args.len() as int64, command_block(&args)));
+    }
+    $ret command_end();
+}
+$fn: sources() -> void {
+    put("shapes/m.vtra", "$lang: 6;\n# the module of the shapes\n\n# ---- shapes --------------------\n# a point\n$struct: Point {\n    int64 x;\n}\n# the sum of ``` two\n$pub $fn: add(a: int64, b: int64) -> int64 {\n    $ret a + b;\n}\n$fn: _hidden() -> void {\n}\n$impl: Point {\n    # moves\n    $mtd: shift(self) -> void {\n        \"\"\"inside \"text\".\"\"\"\n    }\n}\n$const: int64 LIMIT <- 4;\n");
+}
+
+$test: "record form lists the public items" {
+    sources();
+    assert(tool(["vetradoc", "--format=json", "shapes"]) == 0);
+    assert(printed("\"LIMIT\"") && printed("\"Point\"") && printed("\"Point::shift\"") && printed("\"add\""));
+    assert(!printed("_hidden"));
+    assert(printed("a point\\n"));
+    assert(printed("int64 x;"));
+    assert(printed("$pub $fn: add(a: int64, b: int64) -> int64"));
+    assert(printed("sum"));
+    assert(printed("moves"));
+    assert(printed("inside \\\"text\\\"."));
+}
+
+$test: "text form, private items and refusals" {
+    sources();
+    assert(tool(["vetradoc", "shapes"]) == 0);
+    assert(printed("## function `add`") && printed("the module of the shapes"));
+    assert(!printed("_hidden"));
+    assert(tool(["vetradoc", "--document-private-items", "shapes"]) == 0);
+    assert(printed("_hidden"));
+    h_unlink("page.md");
+    assert(tool(["vetradoc", "--output=page.md", "shapes"]) == 0);
+    assert(tool(["vetradoc", "--output=page.md", "shapes"]) == 1);
+    assert(tool(["vetradoc", "--test", "shapes"]) == 2);
+}
+
+$test: "the page escapes every text, links its index and loads nothing" {
+    sources();
+    put("hostile/<b>.vtra", "$lang: 6;\n# <script>alert('x')</script> & more\n$fn: twice(a: str) -> bool {\n    $ret a == \"</pre><img src=x>\";\n}\n$impl: One {\n    $mtd: put(self) -> void {\n    }\n}\n$impl: One {\n    $mtd: put(self) -> void {\n    }\n}\n");
+    assert(tool(["vetradoc", "--format=html", "shapes", "hostile"]) == 0);
+    assert(printed("<!DOCTYPE html>") && printed("</html>") && printed("default-src 'none'"));
+    assert(printed("<li><a href=\"#m0\">shapes/m.vtra</a></li>") && printed("<section id=\"m1\">"));
+    assert(printed("<li><a href=\"#m0.add\">function add</a></li>") && printed("<h3 id=\"m0.add\">function add</h3>"));
+    assert(printed("<h3 id=\"m1.One::put.2\">"));
+    assert(printed("&lt;b&gt;.vtra") && printed("&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt; &amp; more"));
+    assert(!printed("<script") && !printed("<img") && !printed("<b>"));
+    assert(printed("prefers-color-scheme"));
+    assert(tool(["vetradoc", "--format=html", "--theme=dark", "shapes"]) == 0);
+    assert(!printed("prefers-color-scheme") && printed("--paper:#16181c"));
+    put("torn/one.vtra", "$lang: 6;\n$fn: f() -> void {\n    $var: str s <- \"open;\n}\n");
+    assert(tool(["vetradoc", "--format=html", "torn", "shapes"]) == 1);
+    assert(printed("could not be documented") && printed("</html>"));
+    assert(tool(["vetradoc", "--theme=dark", "shapes"]) == 2);
+    assert(tool(["vetradoc", "--format=html", "--theme=blue", "shapes"]) == 2);
+    assert(tool(["vetradoc", "--scratch=s", "shapes"]) == 2);
+}
+
+$test: "--test hands the sources to the runner beside the tool and gives a failed doctest its own status" {
+    sources();
+    # the tool under test is this program, so its runner is looked for beside it: first none, then a stand-in
+    $var: str runner <- h_join(h_program_folder(), "vtest");
+    h_unlink(runner);
+    assert(tool(["vetradoc", "--test", "shapes"]) == 2);
+    assert(complained("needs vtest beside"));
+    assert(tool(["vetradoc", "--test", "--format=md", "shapes"]) == 2);
+    put("stand_in.vtra", "$lang: 6;\n$fn: main(argc: int64, argv: ptr) -> int64 {\n    $var: int64 i <- 1;\n    $var: bool failing <- false;\n    $while (i < argc) {\n        $var: ptr p <- 0 as ptr;\n        $unsafe {\n            p <- load_i64(argv + i * 8) as ptr;\n        }\n        $var: uint64 n <- 0;\n        $unsafe {\n            $while (load_u8(p + n) != 0) {\n                n <- n + 1;\n            }\n        }\n        $sys_write(1, p, n as int64);\n        $var: str end <- \"\\n\";\n        $sys_write(1, end.data, 1);\n        failing <- failing || n == 7;\n        i <- i + 1;\n    }\n    $if (failing) {\n        $ret 4;\n    }\n    $ret 0;\n}\n");
+    assert(program([installed_compiler(), "stand_in.vtra", "-o", runner], 120) == 0);
+    assert(tool(["vetradoc", "--test", "--scratch=s", "--profile=release", "shapes"]) == 0);
+    assert(printed("--doc\n--scratch=s\n--profile=release\nshapes\n"));
+    # a seven byte name makes the stand-in report a failed test
+    assert(tool(["vetradoc", "--test", "missing"]) == 11);
+    h_unlink(runner);
+}

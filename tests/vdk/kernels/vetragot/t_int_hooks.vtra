@@ -1,0 +1,67 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/plane;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/exec;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/residency;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/controller;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/ports;
+$import: h;
+# the shapes of the controller's bridge: every hook returns the code of the callee (0 healthy or done), the signal word is party * 4096 + signal
+$fn: br_sig(int64 v) -> int64 { $ret rem_trunc(v, 4096); }
+$fn: got_h(ptr g) -> int64 { $ret port_health(g) as int64; }
+$fn: got_q(ptr g, uint64 s) -> int64 { $ret port_quiesce(g, s) as int64; }
+$fn: got_d(ptr g, uint64 s) -> int64 { $ret port_drain(g, s, 64) as int64; }
+$fn: got_r(ptr g, uint64 s) -> int64 { $ret port_resume(g, s) as int64; }
+$fn: got_x(ptr g, uint64 s) -> int64 { $ret port_reset(g, s) as int64; }
+$fn: got_s(ptr g, uint64 s, int64 v) -> int64 { $ret port_on_signal(g, s, br_sig(v) as uint64) as int64; }
+$fn: ld_ok(ptr g, uint64 exec, uint64 node) -> uint64 { $ret E_NONE; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr g <- $sys_mmap(268435456) as ptr;
+    $if (vg_setup(g, 8192, 20) != E_NONE) { $ret 1; }
+    $var: uint64 s <- vg_session(g);
+    $var: ptr sc <- $sys_mmap(1048576) as ptr;
+    $var: ptr err <- sc;
+    $var: ptr cnt <- sc + 64;
+    $var: ptr out <- sc + 512;
+    # boot: reset, resume, then the health hook decides when the party is up
+    $if (got_x(g, s) != 0 || got_r(g, s) != 0 || got_h(g) != 0) { $ret 2; }
+    # an execution with an engine in flight; the controller quiesces: the drain reports what is left until the calls have left
+    $var: uint64 x <- exec_create(g, s, 0, 0, err);
+    $var: uint64 n <- dep_declare(g, s, x, NK_MODULE, 1, 0, 0, 0, 0, err);
+    $var: uint64 b <- engine_bind(g, s, x, EG_EXEC, 0, 64, err);
+    $if (dep_resolve(g, s, x, ld_ok, cnt) != E_NONE || exec_start(g, s, x) != E_NONE || engine_enter(g, b) != E_NONE) { $ret 3; }
+    $if (got_q(g, s) != 0 || got_d(g, s) != 1) { $ret 4; }
+    $if (engine_enter(g, b) != E_ENGINE_UNBOUND) { $ret 5; }
+    $if (engine_leave(g, b) != E_NONE || got_d(g, s) != 0) { $ret 6; }
+    $if (got_r(g, s) != 0 || exec_state(g, x) != XS_READY || engine_enter(g, b) != E_NONE) { $ret 7; }
+    engine_leave(g, b);
+    # a fault: the health hook says so, the controller restarts the party (reset, resume) and the health hook is clean again after the rebuild
+    $var: ptr nr <- set_rows(g, G_NODESET) + set_find(g, G_NODESET, n) * ROW_SIZE;
+    gs8(nr, 90, gl8(nr, 90) ^ 0x33);
+    $if (got_h(g) == 0) { $ret 8; }
+    $if (got_x(g, s) != 0 || got_r(g, s) != 0) { $ret 9; }
+    $if (exec_rebuild(g, s, x) != E_NONE) { $ret 10; }
+    $if (dep_resolve(g, s, x, ld_ok, cnt) != E_NONE || got_h(g) != 0) { $ret 11; }
+    # signals as the controller sends them: party 1, a rotation tick (14), a scrub (10), pressure (12), stop and continue (19, 18), an unknown one
+    $if (got_s(g, s, 4096 + 14) != 0 || got_s(g, s, 4096 + 10) != 0 || got_s(g, s, 4096 + 12) != 0) { $ret 12; }
+    $if (got_s(g, s, 4096 + 19) != 0 || got_h(g) == 0 || got_s(g, s, 4096 + 18) != 0 || got_h(g) != 0) { $ret 13; }
+    $if (got_s(g, s, 4096 + 63) != 0) { $ret 14; }
+    # the term signal ends the work cleanly (the table keeps its data)
+    $if (got_s(g, s, 4096 + 15) != 0 || got_r(g, s) != 0 || got_h(g) != 0) { $ret 15; }
+    port_status(g, out);
+    $if (gl64(out, 0) != RUN_RUNNING || gl64(out, 200) < 1) { $ret 16; }
+    # the epoch of the table is what the controller signs decisions against: it moves with a rotation
+    $var: uint64 e0 <- got_epoch(g);
+    $if (rot_run(g, s) != E_NONE || got_epoch(g) != e0 + 1) { $ret 17; }
+    # signed orders for the executions (the controller's second channel)
+    $var: ptr key <- sc + 2048;
+    $var: uint64 ki <- 0;
+    $while (ki < 32) { gs8(key, ki, 11 + ki * 3); ki <- ki + 1; }
+    order_key_install(g, s, key);
+    $var: ptr ord <- sc + 3000;
+    order_make(g, 1, ORD_EXEC_QUIESCE, x, 0, 1, ord);
+    $if (exec_order_accept(g, ord) != E_NONE || exec_state(g, x) != XS_SUSPENDED) { $ret 18; }
+    order_make(g, 2, ORD_EXEC_RESUME, x, 0, 1, ord);
+    $if (exec_order_accept(g, ord) != E_NONE || exec_state(g, x) != XS_READY) { $ret 19; }
+    $ret 0;
+}

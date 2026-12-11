@@ -1,0 +1,20 @@
+# ERR_OOP_027 (E11223): a flattened class joins no table, so it cannot be observed through a dynamic ("dyn") view either: the boundary
+# is a composition edge, not a class relation, and the trait table would have to describe a layout the class no longer has
+# (inheritance-and-composition.md 7.1, 7.2). The fix is a $fn field, or a hand-written composition (Section 11.1)
+$trait: Show { $mtd: show() -> int64; }
+$cls: ($name <- "Base") {
+    if $pcls { $idep:set <- 2; $idep:mode <- "flatten"; $iht::$all; };
+    $var: int64 value;
+}
+$cls: ($name <- "Kid"; $parent <- "Base") { $var: int64 y; }
+$cls: ($name <- "Deep"; $parent <- "Kid") { $var: int64 z; }
+$cls: ($name <- "Flat"; $parent <- "Deep") { $var: int64 w; }
+$impl: Show for Flat {
+    $mtd: show() -> int64 { $ret $cslf.w; }
+}
+$fn: look(s: &dyn Show) -> int64 { $ret s.show(); }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Flat f;
+    # the cut is at budget + 1 = L3, so Flat is a composition and this dynamic view cannot be formed
+    $ret look(&f);
+}

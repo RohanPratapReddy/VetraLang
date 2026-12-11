@@ -1,0 +1,134 @@
+$lang: 6;
+$import: ../../../vetra/others/virt/cgroup;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/services;
+$import: ../../../vetra/vdk/vre/vlib/_base/sys/process_sandbox/quota;
+
+$test: "limits_plan" {
+    $var: CgroupLimitConfig c <- CgroupLimitConfig_none();
+    $assert(CgroupLimitConfig_plan(&c, LIMIT_MAX).unwrap().len() == 0);
+    c.cpu_quota_us <- Option[uint64]::Some(200000);
+    c.memory_max_bytes <- Option[uint64]::Some(4294967296);
+    c.memory_high_bytes <- Option[uint64]::Some(3758096384);
+    c.pids_max <- Option[uint64]::Some(LIMIT_MAX);
+    c.cpuset_partition <- Option[str]::Some("root");
+    c.cpuset_cpus <- Option[str]::Some("0-3,8");
+    $var: $list[CgroupWrite] p <- CgroupLimitConfig_plan(&c, LIMIT_MAX).unwrap();
+    $assert(p[0].file == "cpu.max" && p[0].value == "200000");
+    $assert(p[1].file == "memory.high" && p[2].file == "memory.max" && p[2].value == "4294967296");
+    $assert(p[3].file == "pids.max" && p[3].value == "max");
+    $assert(p[p.len() - 1].file == "cpuset.cpus.partition");
+    p <- CgroupLimitConfig_plan(&c, 1000).unwrap();
+    $assert(p[1].file == "memory.max");
+    c.memory_high_bytes <- Option[uint64]::Some(5000000000);
+    $assert(CgroupLimitConfig_plan(&c, 0).unwrap_err().detail == "memory_high_bytes");
+    c.memory_high_bytes <- Option[uint64]::None;
+    c.cpu_weight <- Option[uint64]::Some(10001);
+    $assert(CgroupLimitConfig_validate(&c).unwrap_err().code == CgroupError::ERR_CGROUP_INVALID_LIMIT);
+    c.cpu_weight <- Option[uint64]::None;
+    c.cpuset_cpus <- Option[str]::Some("3-1");
+    $assert(CgroupLimitConfig_validate(&c).unwrap_err().code == CgroupError::ERR_CGROUP_INVALID_CPUSET);
+    $var: $list[uint64] outer <- cgroup_parse_cpuset("0-3,4-7,10").unwrap();
+    $var: $list[uint64] a <- cgroup_parse_cpuset("2-6,10").unwrap();
+    $var: $list[uint64] b <- cgroup_parse_cpuset("7-8").unwrap();
+    $assert(cgroup_cpuset_within(&a, &outer) && !cgroup_cpuset_within(&b, &outer));
+    $assert(cgroup_parse_cpuset("1,1").is_none() && cgroup_parse_cpuset("").is_none() && cgroup_parse_cpuset("0-").is_none());
+    $var: IoThrottleRule r <- IoThrottleRule { major: 8, minor: 0, rbps: 52428800, wbps: LIMIT_MAX, riops: 1, wiops: 2 };
+    $assert(IoThrottleRule_line(&r) == "8:0 rbps=52428800 wbps=max riops=1 wiops=2");
+    $assert(cgroup_weight_of_shares(2) == 1 && cgroup_weight_of_shares(262144) == 10000 && cgroup_weight_of_shares(1024) == 39 && cgroup_weight_of_shares(0) == 1);
+    $assert(cgroup_valid_name("vm-1") && !cgroup_valid_name("..") && !cgroup_valid_name("a/b") && !cgroup_valid_file("../x") && cgroup_valid_file("rdma.max"));
+}
+
+$test: "file_texts" {
+    $var: CpuUsageStats s <- cgroup_parse_cpu_stat("usage_usec 90\nuser_usec 60\nsystem_usec 30\nnr_periods 100\nnr_throttled 40\nnew_key 1\n").unwrap();
+    $assert(s.usage_usec == 90 && s.nr_throttled == 40 && s.burst_usec == 0);
+    $var: CpuUsageStats z <- cgroup_parse_cpu_stat("").unwrap();
+    $assert(cgroup_cpu_saturated(&z, &s) && !cgroup_cpu_saturated(&s, &z));
+    $assert(cgroup_parse_cpu_stat("usage_usec x\n").is_err());
+    $assert(cgroup_parse_memory_events("low 0\nhigh 7\nmax 0\noom 1\noom_kill 1\n").unwrap().high == 7);
+    $assert(cgroup_parse_events("populated 1\nfrozen 0\n").unwrap().populated);
+    $assert(cgroup_parse_value("max\n").unwrap() == LIMIT_MAX && cgroup_parse_value("12\n").unwrap() == 12 && cgroup_parse_value("12\n13\n").is_err());
+    $assert(cgroup_parse_value("18446744073709551616\n").is_err());
+    $assert(cgroup_parse_id_list("1\n22\n").unwrap().len() == 2);
+    $var: PsiStats p <- cgroup_parse_pressure("some avg10=1.50 avg60=0.00 avg300=12.03 total=99\nfull avg10=0.01 avg60=0.00 avg300=0.00 total=1\n").unwrap();
+    $assert(p.some.avg10 == 150 && p.some.avg300 == 1203 && p.full.unwrap().avg10 == 1);
+    $assert(cgroup_parse_pressure("").unwrap_err().code == CgroupError::ERR_CGROUP_PSI_UNAVAILABLE);
+    $assert(cgroup_parse_pressure("some avg10=1 avg60=0.00 avg300=0.00 total=0\n").is_err());
+}
+
+$test: "state_and_refusals" {
+    $assert(cgroup_state_next(CgroupState::SoftThrottling, CgroupSignal::OomEventSeen).unwrap() == CgroupState::OomTerminating);
+    $assert(cgroup_state_next(CgroupState::NodeCreated, CgroupSignal::FreezeRequested).is_none());
+    $assert(CgroupV2Manager_create_cgroup("x").unwrap_err().code == CgroupError::ERR_CGROUP_NOT_SUPPORTED);
+    $assert(CgroupV2Manager_create_cgroup("../x").unwrap_err().code == CgroupError::ERR_CGROUP_INVALID_LIMIT);
+}
+
+# ordinary files in a folder below the working directory stand in for a group; no control group is involved
+$fn: path_bytes(p: str, out: &mut $list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < p.length) { out.push(p.byte_at(i)); i <- i + 1; }
+    out.push(0);
+}
+$fn: fixture(file: str, text: str) -> void {
+    $var: str full <- "cgroup_fixture/group/" + file;
+    $var: $list[uint8] p <- [];
+    path_bytes(full, &mut p);
+    $var: int64 fd <- os_sys_open(p[0:p.len()], 0x241, 0x180);
+    $assert(fd >= 0);
+    $if (text.length != 0) { $assert(os_sys_write(fd, text) == text.length as int64); }
+    os_sys_close(fd);
+}
+$fn: make_folder(name: str) -> void {
+    $var: $list[uint8] p <- [];
+    path_bytes(name, &mut p);
+    os_sys_mkdir(p[0:p.len()], 0x1C0);
+}
+
+$test: "writes_through_the_controller" {
+    make_folder("cgroup_fixture");
+    make_folder("cgroup_fixture/group");
+    fixture("cgroup.controllers", "cpu memory\n");
+    fixture("memory.high", "max\n");
+    fixture("memory.max", "");
+    fixture("cpu.max", "");
+    $var: QuotaController q;
+    $assert(cgroup_open("cgroup_fixture", "absent", &mut q).unwrap_err().code == CgroupError::ERR_CGROUP_NOT_FOUND);
+    $assert(cgroup_open("cgroup_fixture", "../group", &mut q).is_err());
+    $assert(cgroup_open("cgroup_fixture", "group", &mut q).is_ok());
+    $var: CgroupLimitConfig c <- CgroupLimitConfig_none();
+    c.cpu_quota_us <- Option[uint64]::Some(200000);
+    c.memory_max_bytes <- Option[uint64]::Some(8192);
+    c.memory_high_bytes <- Option[uint64]::Some(4096);
+    $assert(CgroupV2Manager_apply_limits(&q, &c).unwrap() == 3);
+    $assert(cgroup_read_file(&q, "cpu.max").unwrap() == "200000");
+    $assert(cgroup_read_file(&q, "memory.max").unwrap() == "8192");
+    # a missing file stops the plan and names the file
+    c <- CgroupLimitConfig_none();
+    c.pids_max <- Option[uint64]::Some(4);
+    $var: CgroupFault f <- CgroupV2Manager_apply_limits(&q, &c).unwrap_err();
+    $assert(f.code == CgroupError::ERR_CGROUP_NOT_FOUND && f.detail == "pids.max");
+    $assert(cgroup_read_file(&q, "pids.max").unwrap_err().code == CgroupError::ERR_CGROUP_NOT_FOUND);
+    # a name that cannot fit behind the longest root is refused before anything is written
+    $var: QuotaController far;
+    $assert(cgroup_open("cgroup_fixture", "group", &mut far).is_ok());
+    far.root_len <- CGROUP_MAX_ROOT;
+    $assert(cgroup_file_fits(&far, "a.bcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstu") && !cgroup_file_fits(&far, "a.bcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxy"));
+    # one bad entry: nothing at all is written
+    fixture("cpu.weight", "");
+    $var: $list[CgroupWrite] w <- [];
+    w.push(CgroupWrite { file: "cpu.weight", value: "5" });
+    w.push(CgroupWrite { file: "../escape.x", value: "1" });
+    $assert(cgroup_write_plan(&q, &w).is_err());
+    $assert(cgroup_read_file(&q, "cpu.weight").unwrap() == "");
+    w[1] <- CgroupWrite { file: "memory.low", value: "1\n2" };
+    $assert(cgroup_write_plan(&q, &w).is_err());
+    $assert(cgroup_read_file(&q, "../cgroup.controllers").is_err());
+}
+
+$test: "period_alone_is_refused" {
+    $var: CgroupLimitConfig c <- CgroupLimitConfig_none();
+    c.cpu_period_us <- Option[uint64]::Some(50000);
+    $assert(CgroupLimitConfig_plan(&c, LIMIT_MAX).unwrap_err().detail == "cpu_period_us");
+    c.cpu_quota_us <- Option[uint64]::Some(LIMIT_MAX);
+    $var: $list[CgroupWrite] p <- CgroupLimitConfig_plan(&c, LIMIT_MAX).unwrap();
+    $assert(p[0].value == "max 50000");
+}

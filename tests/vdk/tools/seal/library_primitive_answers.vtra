@@ -1,0 +1,192 @@
+$lang: 6;
+# published answers and refusals of the library primitives that code sealing depends on: SHA-2, HKDF-SHA256, HChaCha20,
+# XChaCha20-Poly1305, X25519 (RFC 7748), Ed25519 (RFC 8032) and the key checks that strict verification needs.
+# Exit status 0, or the number of the first answer that differs.
+$import: ../../../../vetra/vdk/vre/vlib/stdlib/crypto/primitives/curve;
+$import: ../../../../vetra/vdk/vre/vlib/stdlib/crypto/primitives/cipher;
+$import: ../../../../vetra/vdk/vre/vlib/stdlib/crypto/primitives/hash;
+
+$fn: nibble(uint64 c) -> uint64 {
+    $if (c >= 48 && c <= 57) { $ret c - 48; }
+    $ret c - 87;
+}
+
+$fn: unhex(&[uint8] out, str text) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i * 2 + 1 < text.len()) {
+        out[i] <- ((nibble(text.byte_at(i * 2) as uint64) <&s 4) | nibble(text.byte_at(i * 2 + 1) as uint64)) as uint8;
+        i += 1;
+    }
+    $ret i;
+}
+
+$fn: is(&[uint8] got, str want) -> bool {
+    $var: uint64 i <- 0;
+    $if (got.len() * 2 != want.len()) { $ret false; }
+    $while (i < got.len()) {
+        $if (got[i] as uint64 != ((nibble(want.byte_at(i * 2) as uint64) <&s 4) | nibble(want.byte_at(i * 2 + 1) as uint64))) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn: text_into(&[uint8] out, str text) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < text.len()) { out[i] <- text.byte_at(i) as uint8; i += 1; }
+    $ret i;
+}
+
+$fn: hashes_and_derivation() -> int64 {
+    $var: Arr[uint8:64] d;
+    $var: Arr[uint8:3] abc;
+    text_into(abc[0:3], "abc");
+    $if (hash_oneshot(HashAlg::Sha256, abc[0:3], d[0:32]) != 0 || !is(d[0:32], "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")) { $ret 1; }
+    $if (hash_oneshot(HashAlg::Sha512, abc[0:3], d[0:64]) != 0 || !is(d[0:64], "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f")) { $ret 2; }
+    $var: Arr[uint8:22] ikm;
+    $var: Arr[uint8:13] salt;
+    $var: Arr[uint8:10] info;
+    $var: Arr[uint8:42] okm;
+    unhex(ikm[0:22], "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b");
+    unhex(salt[0:13], "000102030405060708090a0b0c");
+    unhex(info[0:10], "f0f1f2f3f4f5f6f7f8f9");
+    $if (hkdf_derive(HashAlg::Sha256, salt[0:13], ikm[0:22], info[0:10], okm[0:42]) != 0) { $ret 3; }
+    $if (!is(okm[0:42], "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865")) { $ret 4; }
+    $ret 0;
+}
+
+$fn: extended_nonce_cipher() -> int64 {
+    $var: Arr[uint8:32] key;
+    $var: Arr[uint8:16] short_nonce;
+    $var: Arr[uint8:32] sub;
+    $var: uint64 i <- 0;
+    $while (i < 32) { key[i] <- i as uint8; i += 1; }
+    unhex(short_nonce[0:16], "000000090000004a0000000031415927");
+    $if (hchacha20(key[0:32], short_nonce[0:16], sub[0:32]) != 0 || !is(sub[0:32], "82413b4227b27bfed30e42508a877d73a0f9e4d58a74a853c12ec41326d3ecdc")) { $ret 10; }
+    $var: Arr[uint8:24] nonce;
+    $var: Arr[uint8:12] aad;
+    $var: Arr[uint8:114] plain;
+    $var: Arr[uint8:114] sealed;
+    $var: Arr[uint8:114] opened;
+    $var: Arr[uint8:16] tag;
+    i <- 0;
+    $while (i < 32) { key[i] <- (128 + i) as uint8; i += 1; }
+    i <- 0;
+    $while (i < 24) { nonce[i] <- (64 + i) as uint8; i += 1; }
+    unhex(aad[0:12], "50515253c0c1c2c3c4c5c6c7");
+    $if (text_into(plain[0:114], "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.") != 114) { $ret 11; }
+    $if (xchacha_poly_seal(key[0:32], nonce[0:24], aad[0:12], plain[0:114], sealed[0:114], tag[0:16]) != 0) { $ret 12; }
+    $if (!is(sealed[0:16], "bd6d179d3e83d43b9576579493c0e939")) { $ret 13; }
+    $if (!is(tag[0:16], "c0875924c1c7987947deafd8780acf49")) { $ret 14; }
+    $if (xchacha_poly_open(key[0:32], nonce[0:24], aad[0:12], sealed[0:114], tag[0:16], opened[0:114]) != 0) { $ret 15; }
+    i <- 0;
+    $while (i < 114) { $if (opened[i] != plain[i]) { $ret 16; } i += 1; }
+    tag[15] <- tag[15] ^ 1;
+    $if (xchacha_poly_open(key[0:32], nonce[0:24], aad[0:12], sealed[0:114], tag[0:16], opened[0:114]) == 0) { $ret 17; }
+    i <- 0;
+    $while (i < 114) { $if (opened[i] != 0) { $ret 18; } i += 1; }
+    $ret 0;
+}
+
+$fn: key_agreement() -> int64 {
+    $var: Arr[uint8:32] k;
+    $var: Arr[uint8:32] u;
+    $var: Arr[uint8:32] out;
+    unhex(k[0:32], "a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4");
+    unhex(u[0:32], "e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c");
+    $if (x25519(out[0:32], k[0:32], u[0:32]) != 0 || !is(out[0:32], "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552")) { $ret 20; }
+    unhex(k[0:32], "4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d");
+    unhex(u[0:32], "e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493");
+    $if (x25519(out[0:32], k[0:32], u[0:32]) != 0 || !is(out[0:32], "95cbde9476e8907d7aade45cb4b873f88b595a68799fa152e6f8f7647aac7957")) { $ret 21; }
+    unhex(k[0:32], "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+    $if (x25519_base(out[0:32], k[0:32]) != 0 || !is(out[0:32], "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")) { $ret 22; }
+    unhex(u[0:32], "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
+    $if (x25519_agree(k[0:32], u[0:32], out[0:32]) != 0 || !is(out[0:32], "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742")) { $ret 23; }
+    # the iterated answer of the standard after a thousand rounds
+    $var: Arr[uint8:32] next;
+    $var: uint64 i <- 0;
+    unhex(k[0:32], "0900000000000000000000000000000000000000000000000000000000000000");
+    unhex(u[0:32], "0900000000000000000000000000000000000000000000000000000000000000");
+    $while (i < 1000) {
+        x25519(next[0:32], k[0:32], u[0:32]);
+        $var: uint64 j <- 0;
+        $while (j < 32) { u[j] <- k[j]; k[j] <- next[j]; j += 1; }
+        i += 1;
+    }
+    $if (!is(k[0:32], "684cf59ba83309552800ef566f2f4d3c1c3887c49360e3875f2eb94d99532c51")) { $ret 24; }
+    # a point of small order gives an all zero secret, which agreement refuses
+    $var: uint64 j <- 0;
+    $while (j < 32) { u[j] <- 0; j += 1; }
+    $if (x25519_agree(k[0:32], u[0:32], out[0:32]) == 0) { $ret 25; }
+    $ret 0;
+}
+
+$fn: signature_case(str seed_hex, str key_hex, str message_hex, str signature_hex) -> int64 {
+    $var: Arr[uint8:32] seed;
+    $var: Arr[uint8:32] pk;
+    $var: Arr[uint8:64] sk;
+    $var: Arr[uint8:8] message;
+    $var: Arr[uint8:64] sig;
+    unhex(seed[0:32], seed_hex);
+    $var: uint64 n <- unhex(message[0:8], message_hex);
+    $if (ed25519_keypair(seed[0:32], sk[0:64], pk[0:32]) != 0 || !is(pk[0:32], key_hex)) { $ret 1; }
+    $if (ed25519_sign(sk[0:64], message[0:n], sig[0:64]) != 0 || !is(sig[0:64], signature_hex)) { $ret 2; }
+    $if (ed25519_verify(pk[0:32], message[0:n], sig[0:64]) != 0) { $ret 3; }
+    sig[5] <- sig[5] ^ 1;
+    $if (ed25519_verify(pk[0:32], message[0:n], sig[0:64]) == 0) { $ret 4; }
+    sig[5] <- sig[5] ^ 1;
+    # the twin with the group order added to the scalar
+    $var: Arr[uint8:32] order;
+    $var: uint64 carry <- 0;
+    $var: uint64 i <- 0;
+    unhex(order[0:32], "edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010");
+    $while (i < 32) {
+        $var: uint64 v <- (sig[32 + i] as uint64) + (order[i] as uint64) + carry;
+        sig[32 + i] <- (v & 255) as uint8;
+        carry <- v >&s 8;
+        i += 1;
+    }
+    $if (ed25519_verify(pk[0:32], message[0:n], sig[0:64]) == 0) { $ret 5; }
+    $ret 0;
+}
+
+$fn: signatures() -> int64 {
+    $var: int64 r <- signature_case("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60", "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "", "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b");
+    $if (r != 0) { $ret 30 + r; }
+    r <- signature_case("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb", "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", "72", "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00");
+    $if (r != 0) { $ret 40 + r; }
+    r <- signature_case("c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7", "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025", "af82", "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a");
+    $if (r != 0) { $ret 50 + r; }
+    $ret 0;
+}
+
+$fn: key_checks() -> int64 {
+    $var: Arr[uint8:32] k;
+    $var: Arr[uint8:32] u;
+    unhex(k[0:32], "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
+    $if (!ed25519_pk_is_valid(k[0:32]) || ed25519_is_small_order(k[0:32])) { $ret 60; }
+    $if (ed25519_pk_to_x25519(k[0:32], u[0:32]) != 0 || !is(u[0:32], "d85e07ec22b0ad881537c2f44d662d1a143cf830c57aca4305d85c7a90f6b62e")) { $ret 61; }
+    unhex(k[0:32], "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c");
+    $if (ed25519_pk_to_x25519(k[0:32], u[0:32]) != 0 || !is(u[0:32], "25c704c594b88afc00a76b69d1ed2b984d7e22550f3ed0802d04fbcd07d38d47")) { $ret 62; }
+    # the identity, the point of order two and two points of order eight: never usable
+    unhex(k[0:32], "0100000000000000000000000000000000000000000000000000000000000000");
+    $if (!ed25519_is_small_order(k[0:32])) { $ret 63; }
+    unhex(k[0:32], "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f");
+    $if (!ed25519_is_small_order(k[0:32])) { $ret 64; }
+    unhex(k[0:32], "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05");
+    $if (!ed25519_is_small_order(k[0:32])) { $ret 65; }
+    unhex(k[0:32], "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a");
+    $if (!ed25519_is_small_order(k[0:32])) { $ret 66; }
+    # y equal to the field prime is not canonical
+    unhex(k[0:32], "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f");
+    $if (ed25519_pk_is_valid(k[0:32])) { $ret 67; }
+    $ret 0;
+}
+
+$fn: main() -> int64 {
+    $var: int64 r <- hashes_and_derivation();
+    $if (r == 0) { r <- extended_nonce_cipher(); }
+    $if (r == 0) { r <- key_agreement(); }
+    $if (r == 0) { r <- signatures(); }
+    $if (r == 0) { r <- key_checks(); }
+    $ret r;
+}

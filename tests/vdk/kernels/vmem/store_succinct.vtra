@@ -1,0 +1,49 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$fn: text(ptr p, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) { store_u8(p + i, (97 + ((i * 7 + i // 5) % 6)) as uint8); i <- i + 1; }
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    $var: int64 N <- 3000;
+    $var: ptr src <- $sys_mmap(1 <&s 20) as ptr;
+    $var: ptr back <- $sys_mmap(1 <&s 20) as ptr;
+    $var: ptr fr <- $sys_mmap(1 <&s 21) as ptr;
+    text(src, N);
+    # wavelet
+    $var: int64 fl <- st_compress_wavelet(src, N, fr, 1 <&s 21, 1, CD_WAVELET);
+    $if (fl < 0) { $ret 2; }
+    $if (st_decode(fr, fl, back, N + 64) != N || !vm_mem_eq(src, back, N)) { $ret 3; }
+    $var: ptr wm <- fr + ST_HEADER;
+    $var: int64 want <- 0;
+    $var: int64 i <- 0;
+    $while (i < 1500) { $if (vm_u8(src + i) == 99) { want <- want + 1; } i <- i + 1; }
+    $if (st_wm_rank(wm, N, 99, 1500) != want) { $ret 4; }
+    $if (st_wm_access(wm, N, 777) != vm_u8(src + 777)) { $ret 5; }
+    store_u8(fr + ST_HEADER + 40, (vm_u8(fr + ST_HEADER + 40) ^ 1) as uint8);
+    $if (st_decode(fr, fl, back, N + 64) >= 0) { $ret 6; }
+    # fm index
+    fl <- st_compress_fm(src, N, fr, 1 <&s 21, 1);
+    $if (fl < 0) { $ret 7; }
+    $if (st_decode(fr, fl, back, N + 64) != N || !vm_mem_eq(src, back, N)) { $ret 8; }
+    $var: ptr fp <- fr + ST_HEADER;
+    $var: ptr pat <- $sys_mmap(4096) as ptr;
+    vm_mem_copy(pat, src + 100, 6);
+    $var: int64 brute <- 0;
+    i <- 0;
+    $while (i + 6 <= N) { $if (vm_mem_eq(src + i, pat, 6)) { brute <- brute + 1; } i <- i + 1; }
+    $if (st_fm_count(fp, N, pat, 6) != brute || brute < 1) { $ret 9; }
+    $var: ptr locs <- $sys_mmap(1 <&s 16) as ptr;
+    $var: int64 nl <- st_fm_locate(fp, N, pat, 6, locs, 10000);
+    $if (nl != brute) { $ret 10; }
+    $var: int64 k <- 0;
+    $while (k < nl) { $if (!vm_mem_eq(src + vm_rd32(locs, k * 4), pat, 6)) { $ret 11; } k <- k + 1; }
+    vm_mem_copy(pat, "zzzz", 4);
+    $if (st_fm_count(fp, N, pat, 4) != 0) { $ret 12; }
+    store_u8(fr + ST_HEADER + 2000, (vm_u8(fr + ST_HEADER + 2000) ^ 4) as uint8);
+    $if (st_decode(fr, fl, back, N + 64) >= 0 && vm_mem_eq(src, back, N)) { $ret 13; }
+    $ret 0;
+}

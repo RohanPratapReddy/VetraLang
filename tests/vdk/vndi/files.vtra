@@ -1,0 +1,259 @@
+$lang: 6;
+# the file provider under a policy root made below the working folder: authority, signed records and links,
+# persistence, rollback, expiry, transplanted entries, containment and damaged content.
+# The signer answers from recorded signatures; an unknown statement is printed (line "SIGN ...") and refused. The
+# virtual clock makes the statements repeatable; they do not depend on where the folder lies.
+$import: ./expect;
+$import: ./host;
+$import: ./disk;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+# one good root and hostile neighbours. Entry files carry the provider's encoded form: the letter e and the component
+$fn: prepare() -> bool {
+    $var: str a <- area();
+    $var: $list[uint8] junk <- vndi_bytes_of("not a packed entry");
+    $var: $list[uint8] outside <- vndi_bytes_of("outside");
+    $if (!make_folder(a) || !make_folder(a + "/root") || !make_folder(a + "/elsewhere")) { $ret false; }
+    $ret make_file(a + "/elsewhere/esecret", &outside) && junk.len() > 0;
+}
+# hostile entries planted inside a context that was created properly
+$fn: plant() -> bool {
+    $var: str a <- area();
+    $var: $list[uint8] junk <- vndi_bytes_of("not a packed entry");
+    $if (!make_file(a + "/root/ec/edamaged", &junk)) { $ret false; }
+    $ret make_link("../../elsewhere/esecret", a + "/root/ec/eescape") && make_link("../../elsewhere", a + "/root/ec/edoor") && make_pipe(a + "/root/ec/epipe");
+}
+$fn: open_disk(&mut tally t, uint64 at_ns, bool trusting, bool signing) -> Option[naming_session] {
+    $var: str policy <- store_policy();
+    $if (trusting) { policy <- policy + signer_policy(); }
+    $ret open_store(t, at_ns, policy + "programs:\n  - match: { signer: \"tester\" }\n    grant: [ \"naming:lookup:file:///\", \"naming:list:file:///\", \"naming:bind:file:///\", \"naming:modify:file:///\" ]\n", signing);
+}
+
+# one lookup in a fresh session: 0 for the wanted label, otherwise the fault code, 1 for another value
+$async $fn: read_item(&mut tally t, uint64 at_ns, bool trusting, str wanted) -> uint64 {
+    $var: Option[naming_session] opened <- open_disk(t, at_ns, trusting, false);
+    $if (opened.is_none()) { $ret 2; }
+    $var: naming_session s <- opened.unwrap();
+    $var: context root <- s.root();
+    $var: operation_options opt;
+    $var: composite_name item <- name_of("disk/item");
+    $var: uint64 outcome <- 1;
+    $match ($await vndi_lookup(&root, &item, &opt)) {
+        Err(f) => { outcome <- f.code as uint64; }
+        Ok(v) => { $if (v.kind == value_kind::record_kind && label_of(&v.record) == wanted) { outcome <- 0; } }
+    }
+    s.close();
+    $ret outcome;
+}
+
+# refused for what the entry is: an answer of "not found" would mean the hostile entry was never reached
+$async $fn: refused(&context root, str text) -> bool {
+    $var: operation_options opt;
+    $var: composite_name n <- name_of(text);
+    $match ($await vndi_lookup(root, &n, &opt)) {
+        Err(f) => { $ret f.code != vndi_error::ERR_VNDI_NAME_NOT_FOUND; }
+        Ok(_) => { $ret false; }
+    }
+}
+
+$async $fn: run(&mut tally t) -> bool {
+    $var: operation_options opt;
+    $var: composite_name item <- name_of("disk/item");
+    $var: composite_name disk <- name_of("disk");
+    $var: record_value one <- thing("one");
+    $var: record_value two <- thing("two");
+
+    # without a signer a write fails closed
+    $var: Option[naming_session] unsigned_session <- open_disk(t, base_ns, true, false);
+    $if (unsigned_session.is_none()) { $ret false; }
+    $var: naming_session u <- unsigned_session.unwrap();
+    $var: context u_root <- u.root();
+    $match ($await vndi_bind(&u_root, &item, &one, &opt)) { Ok(_) => { expect(t, "unsigned_write", false); } Err(f) => { expect(t, "unsigned_write", f.code == vndi_error::ERR_VNDI_INTEGRITY_REQUIRED); } }
+    u.close();
+
+    $var: Option[naming_session] first <- open_disk(t, base_ns, true, true);
+    $if (first.is_none()) { $ret false; }
+    $var: naming_session s <- first.unwrap();
+    $var: context root <- s.root();
+    $match ($await vndi_bind(&root, &item, &one, &opt)) { Ok(_) => { expect(t, "bind", true); } Err(f) => { expect(t, "bind " + str_from_u64(f.code as uint64), false); } }
+    $match ($await vndi_bind(&root, &item, &one, &opt)) { Ok(_) => { expect(t, "bind_twice", false); } Err(f) => { expect(t, "bind_twice", f.code == vndi_error::ERR_VNDI_ALREADY_BOUND); } }
+    $var: composite_name holder <- name_of("disk/c");
+    $match ($await vndi_create_subcontext(&root, &holder, &opt)) { Ok(_) => { expect(t, "context_created", true); } Err(f) => { expect(t, "context_created " + str_from_u64(f.code as uint64), false); } }
+    expect(t, "planted", plant());
+    # no unbind or administration authority outside the grant
+    $var: grant_restriction reading <- grant_restriction::nothing();
+    $match (reading.allow("naming:lookup:file:///")) { Ok(_) => { } Err(_) => { expect(t, "restriction", false); } }
+    $var: naming_session weak <- s.restrict(&reading);
+    $var: context weak_root <- weak.root();
+    $var: expectation any <- expectation::unconditional();
+    $match ($await vndi_unbind(&weak_root, &item, &any, &opt)) { Ok(_) => { expect(t, "unbind_denied", false); } Err(f) => { expect(t, "unbind_denied", f.code == vndi_error::ERR_VNDI_CAPABILITY_DENIED); } }
+    s.close();
+
+    expect(t, "persisted_and_verified", $await read_item(t, base_ns + 1000000000, true, "one") == 0);
+    expect(t, "untrusted_signer", $await read_item(t, base_ns + 1000000000, false, "one") == vndi_error::ERR_VNDI_SIGNER_UNTRUSTED as uint64);
+    expect(t, "expired", $await read_item(t, base_ns + 4000000000000000000, true, "one") == vndi_error::ERR_VNDI_RECORD_EXPIRED as uint64);
+
+    $var: Option[naming_session] second <- open_disk(t, base_ns + 10000000000, true, true);
+    $if (second.is_none()) { $ret false; }
+    $var: naming_session again <- second.unwrap();
+    $var: context back <- again.root();
+    $var: $list[uint8] old_bytes <- stored("eitem");
+    $match ($await vndi_lookup(&back, &item, &opt)) {
+        Err(f) => { expect(t, "lookup_before_rebind " + str_from_u64(f.code as uint64), false); }
+        Ok(v) => {
+            $var: expectation exact <- expectation::version(v.version);
+            $match ($await vndi_rebind(&back, &item, &two, &exact, &opt)) { Ok(_) => { expect(t, "rebind", true); } Err(f) => { expect(t, "rebind " + str_from_u64(f.code as uint64), false); } }
+        }
+    }
+    $match ($await vndi_lookup(&back, &item, &opt)) { Err(f) => { expect(t, "newer " + str_from_u64(f.code as uint64), false); } Ok(v) => { expect(t, "newer", label_of(&v.record) == "two"); } }
+    $var: $list[uint8] new_bytes <- stored("eitem");
+    expect(t, "replaced_old", overwrite("eitem", &old_bytes));
+    $match ($await vndi_lookup(&back, &item, &opt)) { Ok(_) => { expect(t, "rollback", false); } Err(f) => { expect(t, "rollback " + str_from_u64(f.code as uint64), f.code == vndi_error::ERR_VNDI_ROLLBACK_DETECTED || f.code == vndi_error::ERR_VNDI_RECORD_QUARANTINED); } }
+    again.close();
+    # one flipped bit anywhere in the stored entry is never returned as a value
+    $var: uint64 at <- 0;
+    $var: uint64 accepted <- 0;
+    $var: uint64 tried <- 0;
+    $var: uint64 same <- 0;
+    $while (at < new_bytes.len()) {
+        $var: $list[uint8] bent <- vndi_bytes_slice(&new_bytes, 0, new_bytes.len());
+        bent[at] <- bent[at] ^ 1;
+        $if (overwrite("eitem", &bent)) {
+            tried <- tried + 1;
+            # neither another value nor the signed one under an altered entry is accepted
+            $var: uint64 outcome <- $await read_item(t, base_ns + 20000000000, true, "two");
+            $if (outcome == 1) { accepted <- accepted + 1; say("another value after a flip at " + str_from_u64(at) + "\n"); }
+            $if (outcome == 0) { same <- same + 1; }
+        }
+        at <- at + 1;
+    }
+    say("flips " + str_from_u64(tried) + " same signed value " + str_from_u64(same) + "\n");
+    expect(t, "bit_flips_refused", tried > 200 && accepted == 0 && same == 0);
+    expect(t, "restored", overwrite("eitem", &new_bytes) && $await read_item(t, base_ns + 20000000000, true, "two") == 0);
+
+    # containment and damaged content
+    $var: Option[naming_session] third <- open_disk(t, base_ns + 30000000000, true, false);
+    $if (third.is_none()) { $ret false; }
+    $var: naming_session c <- third.unwrap();
+    $var: context croot <- c.root();
+    expect(t, "damaged_refused", $await refused(&croot, "disk/c/damaged"));
+    expect(t, "symlink_refused", $await refused(&croot, "disk/c/escape"));
+    expect(t, "symlink_directory_refused", $await refused(&croot, "disk/c/door/secret"));
+    expect(t, "pipe_refused", $await refused(&croot, "disk/c/pipe"));
+    $var: page_request page;
+    $match ($await vndi_list(&croot, &disk, &page, &opt)) { Ok(p) => { expect(t, "list_has_item", p.entries.len() == 2); } Err(f) => { expect(t, "list " + str_from_u64(f.code as uint64), false); } }
+    # one hostile entry fails the whole listing of its context
+    $var: composite_name hostile <- name_of("disk/c");
+    $match ($await vndi_list(&croot, &hostile, &page, &opt)) { Ok(_) => { expect(t, "hostile_listing_refused", false); } Err(_) => { expect(t, "hostile_listing_refused", true); } }
+    c.close();
+    $ret true;
+}
+
+# the stored bytes of one entry placed under another name, as anyone able to write the store could do
+$fn: transplant(str from, str to) -> bool {
+    $var: $list[uint8] content <- stored(from);
+    $ret content.len() > 0 && make_file(area() + "/root/" + to, &content);
+}
+
+$async $fn: follow_code(&context root, str text) -> uint64 {
+    $var: operation_options opt;
+    $var: composite_name n <- name_of(text);
+    $match ($await vndi_lookup(root, &n, &opt)) {
+        Err(f) => { $ret f.code as uint64; }
+        Ok(v) => { $if (v.kind == value_kind::record_kind && label_of(&v.record) == "two") { $ret 0; } $ret 1; }
+    }
+}
+
+# the signed link followed in a session of its own
+$async $fn: follow_alias(&mut tally t, uint64 at_ns) -> uint64 {
+    $var: Option[naming_session] opened <- open_disk(t, at_ns, true, false);
+    $if (opened.is_none()) { $ret 2; }
+    $var: naming_session s <- opened.unwrap();
+    $var: context root <- s.root();
+    $var: uint64 outcome <- $await follow_code(&root, "disk/alias");
+    s.close();
+    $ret outcome;
+}
+
+# store poisoning: a link or a record that was not signed for the name it sits under is never believed
+$async $fn: poisoning(&mut tally t) -> bool {
+    $var: operation_options opt;
+    $var: composite_name item <- name_of("disk/item");
+    $var: composite_name alias <- name_of("disk/alias");
+    $var: Option[naming_session] unsigned_session <- open_disk(t, base_ns + 40000000000, true, false);
+    $if (unsigned_session.is_none()) { $ret false; }
+    $var: naming_session u <- unsigned_session.unwrap();
+    $var: context u_root <- u.root();
+    $match ($await vndi_bind_link(&u_root, &alias, &item, &opt)) { Ok(_) => { expect(t, "unsigned_link_write", false); } Err(f) => { expect(t, "unsigned_link_write " + str_from_u64(f.code as uint64), f.code == vndi_error::ERR_VNDI_INTEGRITY_REQUIRED); } }
+    u.close();
+
+    $var: Option[naming_session] signing <- open_disk(t, base_ns + 50000000000, true, true);
+    $if (signing.is_none()) { $ret false; }
+    $var: naming_session s <- signing.unwrap();
+    $var: context root <- s.root();
+    $match ($await vndi_bind_link(&root, &alias, &item, &opt)) { Ok(_) => { expect(t, "link_bound", true); } Err(f) => { expect(t, "link_bound " + str_from_u64(f.code as uint64), false); } }
+    expect(t, "signed_link_followed", $await follow_code(&root, "disk/alias") == 0);
+    $match ($await vndi_lookup_link(&root, &alias, &opt)) { Ok(v) => { expect(t, "link_origin_signed", v.origin.kind == vndi_origin_signed); } Err(f) => { expect(t, "lookup_link " + str_from_u64(f.code as uint64), false); } }
+    expect(t, "copy_link", transplant("ealias", "eshadow"));
+    expect(t, "copy_record", transplant("eitem", "eimpostor"));
+    expect(t, "link_under_other_name", $await follow_code(&root, "disk/shadow") == vndi_error::ERR_VNDI_SIGNATURE_INVALID as uint64);
+    expect(t, "record_under_other_name", $await follow_code(&root, "disk/impostor") == vndi_error::ERR_VNDI_SIGNATURE_INVALID as uint64);
+    # the planted copy is quarantined under its own name only: the originals stay in service
+    expect(t, "originals_stay_readable", $await follow_code(&root, "disk/item") == 0 && $await follow_code(&root, "disk/alias") == 0);
+    $var: composite_name shadow <- name_of("disk/shadow");
+    $match ($await vndi_lookup_link(&root, &shadow, &opt)) { Ok(_) => { expect(t, "other_name_link_hidden", false); } Err(f) => { expect(t, "other_name_link_hidden", f.code == vndi_error::ERR_VNDI_RECORD_QUARANTINED); } }
+    # the listing says it is partial and never shows the planted rows
+    $var: composite_name disk <- name_of("disk");
+    $var: page_request page;
+    $match ($await vndi_list(&root, &disk, &page, &opt)) {
+        Err(f) => { expect(t, "list_after_planting " + str_from_u64(f.code as uint64), false); }
+        Ok(p) => {
+            $var: bool planted <- false;
+            $var: uint64 i <- 0;
+            $while (i < p.entries.len()) {
+                $var: str leaf <- p.entries[i].name.to_text();
+                $if (leaf == "shadow" || leaf == "impostor") { planted <- true; }
+                i <- i + 1;
+            }
+            expect(t, "planted_rows_hidden", !planted && p.entries.len() == 3 && p.state == completeness::partial);
+        }
+    }
+    # one flipped bit anywhere in the stored link never leads anywhere else
+    s.close();
+    $var: $list[uint8] link_bytes <- stored("ealias");
+    $var: uint64 at <- 0;
+    $var: uint64 elsewhere <- 0;
+    $var: uint64 same <- 0;
+    $while (at < link_bytes.len()) {
+        $var: $list[uint8] bent <- vndi_bytes_slice(&link_bytes, 0, link_bytes.len());
+        bent[at] <- bent[at] ^ 1;
+        $if (overwrite("ealias", &bent)) {
+            $var: uint64 outcome <- $await follow_alias(t, base_ns + 55000000000);
+            $if (outcome == 1) { elsewhere <- elsewhere + 1; say("another answer after a link flip at " + str_from_u64(at) + "\n"); }
+            $if (outcome == 0) { same <- same + 1; }
+        }
+        at <- at + 1;
+    }
+    say("link flips " + str_from_u64(link_bytes.len()) + " same signed target " + str_from_u64(same) + "\n");
+    expect(t, "link_flips_refused", link_bytes.len() > 100 && elsewhere == 0 && same < 24);
+    expect(t, "link_restored", overwrite("ealias", &link_bytes) && $await follow_alias(t, base_ns + 55000000000) == 0);
+
+    $var: Option[naming_session] distrusting <- open_disk(t, base_ns + 60000000000, false, false);
+    $if (distrusting.is_none()) { $ret false; }
+    $var: naming_session d <- distrusting.unwrap();
+    $var: context d_root <- d.root();
+    expect(t, "untrusted_link", $await follow_code(&d_root, "disk/alias") == vndi_error::ERR_VNDI_SIGNER_UNTRUSTED as uint64);
+    d.close();
+    $ret true;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: tally t;
+    $var: bool made <- prepare();
+    expect(&mut t, "prepared", made);
+    $var: bool ran <- $await run(&mut t);
+    $var: bool poisoned <- $await poisoning(&mut t);
+    expect(&mut t, "poisoning_ran", poisoned);
+    expect(&mut t, "ran", ran);
+    $ret done(&t);
+}

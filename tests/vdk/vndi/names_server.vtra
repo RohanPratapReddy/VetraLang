@@ -1,0 +1,120 @@
+$lang: 6;
+# a name server of the test's own on a loopback port, run beside names_lookup. Before each true reply it sends datagrams
+# that do not answer the question that was asked; for a name starting with "mute" it sends only those. It ends by itself
+# when nothing arrives for twenty seconds.
+$import: ./expect;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+# send to and receive from, with the flags argument held at zero
+$fn: datagram(int64 number, int64 descriptor, int64 data, int64 length, int64 peer, int64 peer_length) -> int64 {
+    $var: int64 r <- 0;
+    $unsafe {
+        $asm: ($target <- "x86_64", $in <- (number, descriptor, data, length, peer, peer_length), $out <- r) {
+            mov rax, rdi
+            mov rdi, rsi
+            mov rsi, rdx
+            mov rdx, rcx
+            xor r10, r10
+            syscall
+        }
+    }
+    $ret r;
+}
+
+$fn: waiting(int64 d, uint64 milliseconds) -> bool {
+    $var: Arr[uint64:1] slot;
+    slot[0] <- (d as uint64) | (1 <&s 32);
+    $ret vndi_os_call(vndi_os_poll, (&slot) as ptr as int64, 1, milliseconds as int64, 0, 0) > 0;
+}
+
+# the one of two descriptors that has a datagram, or -1 when neither gets one in time
+$fn: either(int64 first, int64 second, uint64 milliseconds) -> int64 {
+    $var: Arr[uint64:2] slots;
+    slots[0] <- (first as uint64) | (1 <&s 32);
+    slots[1] <- (second as uint64) | (1 <&s 32);
+    $if (vndi_os_call(vndi_os_poll, (&slots) as ptr as int64, 2, milliseconds as int64, 0, 0) <= 0) { $ret -1; }
+    $if (waiting(first, 0)) { $ret first; }
+    $ret second;
+}
+
+$fn: send(int64 d, &$list[uint8] m, int64 peer, int64 peer_length) -> void {
+    $var: Arr[uint8:512] out;
+    $var: uint64 i <- 0;
+    $while (i < m.len() && i < 512) { out[i] <- m[i]; i <- i + 1; }
+    datagram(44, d, (&out) as ptr as int64, i as int64, peer, peer_length);
+}
+
+# header, the question of the query, one address record owned by the question name
+$fn: reply(&$list[uint8] q, uint64 question_end, uint8 high, uint8 low, uint8 flags, uint8 last) -> $list[uint8] {
+    $var: $list[uint8] m;
+    m.push(high); m.push(low); m.push(flags); m.push(128);
+    # one answer for a question about an address, none for any other type
+    $var: bool address <- q[question_end - 4] == 0 && q[question_end - 3] == 1;
+    $var: uint8 answers <- 0;
+    $if (address) { answers <- 1; }
+    m.push(0); m.push(1); m.push(0); m.push(answers); m.push(0); m.push(0); m.push(0); m.push(0);
+    $var: uint64 i <- 12;
+    $while (i < question_end) { m.push(q[i]); i <- i + 1; }
+    $if (!address) { $ret m; }
+    m.push(192); m.push(12); m.push(0); m.push(1); m.push(0); m.push(1);
+    m.push(0); m.push(0); m.push(0); m.push(60); m.push(0); m.push(4);
+    m.push(192); m.push(0); m.push(2); m.push(last);
+    $ret m;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 d <- vndi_os_call(vndi_os_socket, 2, 2, 0, 0, 0);
+    $if (d < 0) { say("no socket\n"); $ret 1; }
+    $var: Arr[uint8:16] name;
+    $var: uint64 i <- 0;
+    $while (i < 16) { name[i] <- 0; i <- i + 1; }
+    name[0] <- 2; name[2] <- 185; name[3] <- 9; name[4] <- 127; name[7] <- 1;
+    $if (vndi_os_call(vndi_os_bind, d, (&name) as ptr as int64, 16, 0, 0) != 0) { say("port taken\n"); $ret 1; }
+    # the same service on the loopback address of the sixth version
+    $var: int64 six <- vndi_os_call(vndi_os_socket, 10, 2, 0, 0, 0);
+    $var: Arr[uint8:28] far;
+    i <- 0;
+    $while (i < 28) { far[i] <- 0; i <- i + 1; }
+    far[0] <- 10; far[2] <- 185; far[3] <- 9; far[23] <- 1;
+    $if (six < 0 || vndi_os_call(vndi_os_bind, six, (&far) as ptr as int64, 28, 0, 0) != 0) { say("port taken\n"); $ret 1; }
+    say("listening\n");
+    $var: uint64 served <- 0;
+    $while (served < 64) {
+        $var: int64 from <- either(d, six, 20000);
+        $if (from < 0) { $break; }
+        $var: Arr[uint8:512] buffer;
+        $var: Arr[uint8:28] peer;
+        $var: Arr[uint32:1] length;
+        length[0] <- 28;
+        $var: int64 got <- datagram(45, from, (&buffer) as ptr as int64, 512, (&peer) as ptr as int64, (&length) as ptr as int64);
+        $if (got < 17) { $continue; }
+        $var: $list[uint8] q;
+        i <- 0;
+        $while (i < got as uint64) { q.push(buffer[i]); i <- i + 1; }
+        $var: uint64 at <- 12;
+        $while (at < q.len() && q[at] != 0) { at <- at + 1 + q[at] as uint64; }
+        $var: uint64 question_end <- at + 5;
+        $if (question_end > q.len()) { $continue; }
+        $var: int64 to <- (&peer) as ptr as int64;
+        $var: int64 size <- length[0] as int64;
+        $var: bool mute <- q[12] >= 4 && q[13] == 109 && q[14] == 117 && q[15] == 116 && q[16] == 101;
+        # a name starting with "long" gets a reply marked as truncated
+        $var: bool long <- q[12] >= 4 && q[13] == 108 && q[14] == 111 && q[15] == 110 && q[16] == 103;
+        $var: $list[uint8] short;
+        short.push(q[0]); short.push(q[1]); short.push(133);
+        send(from, &short, to, size);
+        $var: $list[uint8] wrong_id <- reply(&q, question_end, q[0], q[1] ^ 1, 133, 66);
+        send(from, &wrong_id, to, size);
+        $var: $list[uint8] not_reply <- reply(&q, question_end, q[0], q[1], 5, 67);
+        send(from, &not_reply, to, size);
+        $var: $list[uint8] other <- reply(&q, question_end, q[0], q[1], 133, 68);
+        other[13] <- other[13] ^ 1;
+        send(from, &other, to, size);
+        $var: uint8 flags <- 133;
+        $if (long) { flags <- 135; }
+        $if (!mute) { $var: $list[uint8] right <- reply(&q, question_end, q[0], q[1], flags, 7); send(from, &right, to, size); }
+        served <- served + 1;
+    }
+    say("served " + str_from_u64(served) + "\n");
+    $ret 0;
+}

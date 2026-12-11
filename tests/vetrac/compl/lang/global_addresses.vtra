@@ -1,0 +1,31 @@
+# global initial values hold addresses of globals, array elements and functions, read back and called through them
+$var: int64 counter <- 41;
+$static: Arr[int64:4] table <- [10, 20, 30, 40];
+$var: ptr pc <- &counter;
+$var: &int64 third <- &table[2];
+$var: ptr whole <- &table;
+$var: ptr later <- &after;
+$var: int64 after <- 7;
+$fn: add_one(int64 x) -> int64 { $ret x + 1; }
+$fn: twice(int64 x) -> int64 { $ret x * 2; }
+$struct:Op {
+    str name;
+    $fn(int64) -> int64 run;
+    ptr slot;
+}
+$static: Arr[Op:2] ops <- [Op { name: "inc", run: add_one, slot: &counter }, Op { name: "dbl", run: twice, slot: later_fn }];
+$static: $fn(int64) -> int64 chosen <- twice;
+$var: ptr raw <- add_one;
+$static: Arr[ptr:2] both <- [&counter, &after];
+$fn: later_fn() -> void { }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $unsafe {
+        $if (load_i64(pc) != 41) { $ret 1; }
+        store_i64(pc, 42);
+        $if (counter != 42 || *third != 30 || load_i64(whole + 8) != 20 || load_i64(later) != 7) { $ret 2; }
+        $if ((ops[0].run)(1) != 2 || (ops[1].run)(21) != 42 || chosen(4) != 8 || load_i64(ops[0].slot) != 42) { $ret 3; }
+        $if (load_i64(load_i64((&both[1]) as ptr) as ptr) != 7 || raw as int64 == 0) { $ret 4; }
+    }
+    $if (ops[1].name != "dbl") { $ret 5; }
+    $ret 0;
+}

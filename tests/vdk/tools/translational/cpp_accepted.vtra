@@ -1,0 +1,23 @@
+$lang: 6;
+# cpp_accepted.vtra : every accepted C++ sample, lowered from the recorded syntax tree of clang, verifies, builds and ends with the status of
+# the native build.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+$import: harness::*;
+
+$fn: main() -> int64 {
+    $var: $list[str] names <- stems("cpp/accepted", ".cpp");
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: str name <- names[i];
+        $var: str source <- name + ".cpp";
+        copy_file(fixture("cpp/accepted/" + source), source);
+        $var: str tree <- fixture("cpp/accepted/" + name + ".tree.json");
+        $if (lowered(source, ["cpp", source, "--tree", tree])) {
+            behaves(source, recorded(fixture("cpp/accepted/" + name + ".status")), "");
+        }
+        i <- i + 1;
+    }
+    $ret finish();
+}

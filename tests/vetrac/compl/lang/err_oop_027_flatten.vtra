@@ -1,0 +1,18 @@
+# ERR_OOP_027 (E11223): plain "$idep:mode <- "flatten"" now compiles (see cls_flatten_layout), and the relation across the cut is
+# refused rather than silently different: a flattened class is a composition of the class above it, not a class below it, so an
+# upcast to the boundary class is ERR_OOP_027 and the fix is to compose by hand (inheritance-and-composition.md 7.2, 11.1)
+$cls: ($name <- "Base") {
+    if $pcls { $idep:set <- 4; $idep:mode <- "flatten"; $iht::$all; };
+    $var: int64 value;
+}
+$cls: ($name <- "Kid"; $parent <- "Base") { $var: int64 y; }
+$cls: ($name <- "Deep"; $parent <- "Kid") { $var: int64 z; }
+$cls: ($name <- "Further"; $parent <- "Deep") { $var: int64 w; }
+$cls: ($name <- "Flat"; $parent <- "Further") { $var: int64 v; }
+$cls: ($name <- "Flo"; $parent <- "Flat") { $var: int64 u; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Flo f;
+    # Flo is budget + 1: the boundary is real, so this reference cannot be formed
+    $var: &Flat p <- &f;
+    $ret 0;
+}

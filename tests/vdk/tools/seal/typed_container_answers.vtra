@@ -1,0 +1,623 @@
+$lang: 6;
+# the sealed container packages of vetrac/encrypt/typed against the vectors of docs/platform/seal: the same questions and the same answers
+# as the known answer test of the front end build (worked example byte for byte, negative vectors, truncations, bit flips, round trips,
+# revocation lists). All seeds here are published RFC 8032 test keys.
+# Exit status 0, or the number (from 1, in order of execution) of the first answer that differs; 250 if the number of answers is not 58.
+$import: ../../../../vetra/vdk/tools/vetrac/encrypt/typed/foundation;
+$import: ../../../../vetra/vdk/tools/vetrac/encrypt/typed/container;
+$import: ../../../../vetra/vdk/tools/vetrac/encrypt/typed/envelope;
+$import: ../../../../vetra/vdk/tools/vetrac/encrypt/typed/policy;
+$import: ../../../../vetra/vdk/tools/vetrac/encrypt/typed/pipeline;
+$import: ../../../../vetra/vdk/tools/vetrac/encrypt/typed/producer;
+$import: ../../../../vetra/vdk/vre/vlib/stdlib/crypto/primitives/curve;
+$import: ../../../../vetra/vdk/vre/vlib/stdlib/crypto/primitives/cipher;
+
+$struct: Tally { uint64 run; uint64 first_failed; }
+
+$fn: expect(&mut Tally n, bool good) {
+    n.run <- n.run + 1;
+    $if (!good && n.first_failed == 0) { n.first_failed <- n.run; }
+    $ret;
+}
+
+$fn: nibble(uint64 c) -> uint64 {
+    $if (c >= 48 && c <= 57) { $ret c - 48; }
+    $ret c - 87;
+}
+
+$fn: unhex(&[uint8] out, uint64 at, str text) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i * 2 + 1 < text.len()) {
+        out[at + i] <- ((nibble(text.byte_at(i * 2) as uint64) <&s 4) | nibble(text.byte_at(i * 2 + 1) as uint64)) as uint8;
+        i += 1;
+    }
+    $ret at + i;
+}
+
+# the bytes of got from `at` are the ones written in want
+$fn: shows(&[uint8] got, uint64 at, str want) -> bool {
+    $var: uint64 i <- 0;
+    $while (i * 2 + 1 < want.len()) {
+        $if (got[at + i] as uint64 != ((nibble(want.byte_at(i * 2) as uint64) <&s 4) | nibble(want.byte_at(i * 2 + 1) as uint64))) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn: publisher_seed(&[uint8] out) { $var: uint64 n <- unhex(out, 0, "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"); $ret; }
+$fn: recipient_seed(&[uint8] out) { $var: uint64 n <- unhex(out, 0, "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"); $ret; }
+$fn: publisher_key(&[uint8] out) { $var: uint64 n <- unhex(out, 0, "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"); $ret; }
+$fn: recipient_key(&[uint8] out) { $var: uint64 n <- unhex(out, 0, "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"); $ret; }
+$fn: container_id(&[uint8] out) { $var: uint64 n <- unhex(out, 0, "000102030405060708090a0b0c0d0e0f"); $ret; }
+$fn: content_key(&[uint8] out) { $var: uint64 n <- unhex(out, 0, "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"); $ret; }
+$fn: ephemeral_secret(&[uint8] out) { $var: uint64 n <- unhex(out, 0, "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf"); $ret; }
+
+# the 156 byte module of docs/platform/vbf, worked example, row by row
+$fn: demo_module(&[uint8] out) -> uint64 {
+    $var: uint64 at <- unhex(out, 0, "895642460d0a1a0a0200000060000200");
+    at <- unhex(out, at, "00000000000000009c00000005000000");
+    at <- unhex(out, at, "fe299cd4fc32ee46594931a2c0535b50");
+    at <- unhex(out, at, "9cffd9b0b605ebafc91c972af04068c3");
+    at <- unhex(out, at, "c1e03789c134cd7ae26b82292e5e237e");
+    at <- unhex(out, at, "8173e3208cde2bcbf9d66e2d30d5b5d4");
+    at <- unhex(out, at, "0100070300070600030700030a001900");
+    at <- unhex(out, at, "0000450000000201200b010000010001");
+    at <- unhex(out, at, "010001181a000101020101ee01040004");
+    $ret unhex(out, at, "200201c30201010602010004");
+}
+
+# the description of the worked example; sections and recipients can be changed by the caller before assembling
+$fn: example_plan(&mut VsealPlan p) {
+    vseal_plan_clear(p);
+    p.product_len <- vseal_put_text(p.product[0:256], 0, "org.example.demo");
+    p.version_len <- vseal_put_text(p.version[0:64], 0, "1.0.0");
+    p.toolchain_len <- vseal_put_text(p.toolchain[0:1024], 0, "vetrac/0.1.0+demo");
+    $var: uint64 at <- unhex(p.targets[0:8192], 0, "010000000101010103000000000000000000000016");
+    p.targets_len <- vseal_put_text(p.targets[0:8192], at, "x86_64-pc-windows-msvc");
+    at <- unhex(p.portable[0:118], 0, "0200000000000000010001000201");
+    at <- unhex(p.portable[0:118], at, "9c00000000000000");
+    at <- unhex(p.portable[0:118], at, "fe299cd4fc32ee46594931a2c0535b509cffd9b0b605ebafc91c972af04068c3");
+    at <- unhex(p.portable[0:118], at, "c1e03789c134cd7ae26b82292e5e237e8173e3208cde2bcbf9d66e2d30d5b5d4");
+    at <- unhex(p.portable[0:118], at, "34290b25be8f02f977984f00529342680ebcf69c4bd95eb43b1c9a0d8adc8774");
+    p.has_portable <- true;
+    p.counter <- 1;
+    p.signed_at <- 1800000000;
+    p.scopes <- 2;
+    p.seg_log <- 16;
+    p.section_count <- 1;
+    p.section_id[0] <- 1;
+    p.section_kind[0] <- 1;
+    p.section_target[0] <- 65535;
+    p.section_len[0] <- 156;
+    at <- unhex(p.nonce_prefixes[0:1024], 0, "909192939495969798999a9b9c9d9e9f");
+    publisher_seed(p.publisher_seed[0:32]);
+    p.recipient_count <- 1;
+    container_id(p.container_id[0:16]);
+    content_key(p.content_key[0:32]);
+    $ret;
+}
+
+# builds the example as it stands into file (at least 2048 bytes); returns the length, 0 if the builder refused
+$fn: build_example(&VsealPlan p, &[uint8] file) -> uint64 {
+    $var: Arr[uint8:156] module;
+    $var: Arr[uint8:32] who;
+    $var: Arr[uint8:32] ephemeral;
+    $var: Arr[uint8:1] none;
+    $var: Arr[uint8:20608] work;
+    $var: VsealWhy why;
+    $var: uint64 length <- 0;
+    $var: uint64 n <- demo_module(module[0:156]);
+    recipient_key(who[0:32]);
+    ephemeral_secret(ephemeral[0:32]);
+    vseal_why_clear(&mut why);
+    $var: uint64 wanted <- p.recipient_count * 32;
+    $if (vseal_assemble(p, module[0:156], who[0:wanted], ephemeral[0:wanted], none[0:0], file, work[0:20608], &mut length,&mut why) != VSEAL_OK) { $ret 0; }
+    $ret length;
+}
+
+$fn: pinned(&mut VsealTrust t) {
+    $var: Arr[uint8:32] key;
+    vseal_trust_clear(t);
+    t.now <- 1800000100;
+    t.scopes <- 2;
+    publisher_key(key[0:32]);
+    $var: bool added <- vseal_trust_anchor(t, key[0:32]);
+    $ret;
+}
+
+$fn: verify_code(&[uint8] file, &VsealTrust t) -> int64 {
+    $var: VsealView v;
+    $var: VsealWhy why;
+    $var: Arr[uint8:20608] work;
+    vseal_why_clear(&mut why);
+    $ret vseal_verify(&mut v,file, t, work[0:20608], &mut why);
+}
+
+$fn: verify_pinned(&[uint8] file) -> int64 {
+    $var: VsealTrust t;
+    pinned(&mut t);
+    $ret verify_code(file, &t);
+}
+
+# verify, open the content key with the seed and open section 0 into out (its exact length)
+$fn: open_code(&[uint8] file, &[uint8] seed, &[uint8] out) -> int64 {
+    $var: VsealTrust t;
+    $var: VsealView v;
+    $var: VsealWhy why;
+    $var: Arr[uint8:20608] work;
+    $var: Arr[uint8:32] key;
+    pinned(&mut t);
+    vseal_why_clear(&mut why);
+    $var: int64 r <- vseal_verify(&mut v,file, &t, work[0:20608], &mut why);
+    $if (r != VSEAL_OK) { $ret r; }
+    r <- vseal_content_key(&v, file, seed, key[0:32], &mut why);
+    $if (r != VSEAL_OK) { $ret r; }
+    $ret vseal_open_section(&v, file, 0, key[0:32], out, &mut why);
+}
+
+$fn: copy_into(&[uint8] to, &[uint8] from) {
+    $var: uint64 n <- vseal_put_bytes(to, 0, from);
+    $ret;
+}
+
+$fn: flip(&[uint8] file, uint64 at, uint64 bit) {
+    file[at] <- file[at] ^ ((1 <&s bit) as uint8);
+    $ret;
+}
+
+$fn: repair_header(&[uint8] file) {
+    vseal_put_le(file, 60, vseal_crc32c(file, 0, 60), 4);
+    $ret;
+}
+
+$fn: digest_shows(&[uint8] data, str want) -> bool {
+    $var: Arr[uint8:32] d;
+    $if (!vseal_sha256(data, d[0:32])) { $ret false; }
+    $ret shows(d[0:32], 0, want);
+}
+
+$fn: primitive_known_answers(&mut Tally n) {
+    $var: Arr[uint8:32] seed;
+    $var: Arr[uint8:32] key;
+    $var: Arr[uint8:32] pk;
+    $var: Arr[uint8:16] id;
+    $var: Arr[uint8:32] u;
+    $var: Arr[uint8:64] secret;
+    $var: Arr[uint8:64] sig;
+    $var: Arr[uint8:64] twin;
+    $var: Arr[uint8:32] order;
+    $var: Arr[uint8:32] small;
+    $var: Arr[uint8:16] cid;
+    $var: Arr[uint8:32] content;
+    $var: Arr[uint8:4] head;
+    $var: Arr[uint8:32] derived;
+    $var: Arr[uint8:9] digits;
+    $var: Arr[uint8:1] none;
+    $var: uint64 at <- vseal_put_text(digits[0:9], 0, "123456789");
+    expect(n, vseal_crc32c(digits[0:9], 0, 9) == 0xe3069283);
+    publisher_seed(seed[0:32]);
+    publisher_key(key[0:32]);
+    expect(n, ed25519_public_key(seed[0:32], pk[0:32]) == 0 && vseal_same(pk[0:32], 0, key[0:32], 0, 32));
+    recipient_seed(seed[0:32]);
+    recipient_key(key[0:32]);
+    expect(n, ed25519_public_key(seed[0:32], pk[0:32]) == 0 && vseal_same(pk[0:32], 0, key[0:32], 0, 32));
+    publisher_key(key[0:32]);
+    expect(n, vseal_key_id(key[0:32], id[0:16]) && shows(id[0:16], 0, "e087db5504a0f9e8767a92df774635cf"));
+    expect(n, ed25519_pk_to_x25519(key[0:32], u[0:32]) == 0 && shows(u[0:32], 0, "d85e07ec22b0ad881537c2f44d662d1a143cf830c57aca4305d85c7a90f6b62e"));
+    recipient_key(key[0:32]);
+    expect(n, vseal_key_id(key[0:32], id[0:16]) && shows(id[0:16], 0, "ab70650468b2236b6b12b35d7a4e1905"));
+    expect(n, ed25519_pk_to_x25519(key[0:32], u[0:32]) == 0 && shows(u[0:32], 0, "25c704c594b88afc00a76b69d1ed2b984d7e22550f3ed0802d04fbcd07d38d47"));
+    publisher_seed(seed[0:32]);
+    publisher_key(key[0:32]);
+    expect(n, ed25519_keypair(seed[0:32], secret[0:64], pk[0:32]) == 0 && ed25519_sign(secret[0:64], none[0:0], sig[0:64]) == 0 && shows(sig[0:64], 0, "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"));
+    expect(n, vseal_verify_strict(key[0:32], none[0:0], sig[0:64]));
+    # adding the group order to S gives the classic malleable twin
+    copy_into(twin[0:64], sig[0:64]);
+    at <- unhex(order[0:32], 0, "edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010");
+    $var: uint64 carry <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 32) {
+        $var: uint64 v <- (twin[32 + i] as uint64) + (order[i] as uint64) + carry;
+        twin[32 + i] <- (v & 255) as uint8;
+        carry <- v >&s 8;
+        i += 1;
+    }
+    expect(n, !vseal_verify_strict(key[0:32], none[0:0], twin[0:64]));
+    at <- unhex(small[0:32], 0, "0100000000000000000000000000000000000000000000000000000000000000");
+    expect(n, !vseal_verify_strict(small[0:32], none[0:0], sig[0:64]));
+    copy_into(twin[0:64], sig[0:64]);
+    copy_into(twin[0:32], small[0:32]);
+    expect(n, !vseal_verify_strict(key[0:32], none[0:0], twin[0:64]));
+    container_id(cid[0:16]);
+    content_key(content[0:32]);
+    expect(n, vseal_key_commitment(cid[0:16], content[0:32], derived[0:32]) && shows(derived[0:32], 0, "cc3dd6f928eeb967e6e61b6ad7e2feadce9dbf0f1ac896fed52496c8b5193b26"));
+    at <- unhex(head[0:4], 0, "01000100");
+    expect(n, vseal_section_key(cid[0:16], content[0:32], head[0:4], derived[0:32]) && shows(derived[0:32], 0, "38ee299345bdcb57b772d3c65eac7cdc02108754814b1da36c33324d3cdba0d8"));
+    $ret;
+}
+
+$fn: worked_example(&mut Tally n) {
+    $var: Arr[uint8:156] module;
+    $var: Arr[uint8:2048] file;
+    $var: Arr[uint8:156] out;
+    $var: Arr[uint8:32] seed;
+    $var: VsealPlan p;
+    $var: uint64 m <- demo_module(module[0:156]);
+    expect(n, m == 156 && digest_shows(module[0:156], "80a892b952e73a15c2ade04813654db6958f3e8b4572e893e8ee5c2bca1b5a99"));
+    example_plan(&mut p);
+    $var: uint64 length <- build_example(&p, file[0:2048]);
+    expect(n, length == 1104);
+    expect(n, digest_shows(file[64:548], "ff7316b7447692a2697d92cb7b2ab8f96a24d2443922aa0c7798938a3a17a4c4"));
+    expect(n, shows(file[0:2048], 0, "565345414c0d0a1a01000000010001008003000040000000e40100004002000070000000c00200006800000040030000200000000100010001000000842ce6be"));
+    expect(n, shows(file[0:2048], 704, "6800010000000000ab70650468b2236b6b12b35d7a4e1905605a725d2a4adfeeb1a29e17edd621c1b7593ee8cdbc44ac6c4ab6e2f805d23cb6a845b2ad038209c4343eba4e1db36723f72961002005515917d0128d969d7835a137dab831777043220c2e8bcd9ac6"));
+    expect(n, shows(file[0:2048], 1072, "565345414c54524c000000000000000030040000000000006001a75a00000000"));
+    expect(n, digest_shows(file[0:1104], "c41310faf4b628fa41abc4403aa3dd2b7e030274a62afdcb0b2ad8c62029110d"));
+    expect(n, verify_pinned(file[0:1104]) == VSEAL_OK);
+    recipient_seed(seed[0:32]);
+    expect(n, open_code(file[0:1104], seed[0:32], out[0:156]) == VSEAL_OK && vseal_same(out[0:156], 0, module[0:156], 0, 156));
+    $ret;
+}
+
+$fn: negative_files(&mut Tally n, &[uint8] good) {
+    $var: Arr[uint8:1104] f;
+    $var: Arr[uint8:156] out;
+    $var: Arr[uint8:32] seed;
+    $var: Arr[uint8:16] id;
+    # a flip inside a value keeps the manifest canonical, so the signature is the first failing check
+    copy_into(f[0:1104], good); flip(f[0:1104], 64 + 44, 0);
+    expect(n, verify_pinned(f[0:1104]) == VSEAL_SIGNATURE_INVALID);
+    # manifest byte 100, the example of the document, is a tag byte in the 484 byte manifest and already fails the canonical form
+    copy_into(f[0:1104], good); flip(f[0:1104], 64 + 100, 0);
+    expect(n, verify_pinned(f[0:1104]) == VSEAL_CONTAINER_INVALID);
+    copy_into(f[0:1104], good); flip(f[0:1104], 14, 1);
+    expect(n, verify_pinned(f[0:1104]) == VSEAL_CONTAINER_INVALID);
+    copy_into(f[0:1104], good); flip(f[0:1104], 900, 3);
+    expect(n, verify_pinned(f[0:1104]) == VSEAL_MANIFEST_MISMATCH);
+    publisher_seed(seed[0:32]);
+    expect(n, open_code(good, seed[0:32], out[0:156]) == VSEAL_NO_RECIPIENT);
+    copy_into(f[0:1104], good);
+    $var: uint64 at <- unhex(id[0:16], 0, "e087db5504a0f9e8767a92df774635cf");
+    at <- vseal_put_bytes(f[0:1104], 704 + 8, id[0:16]);
+    expect(n, open_code(f[0:1104], seed[0:32], out[0:156]) == VSEAL_DECRYPT_FAILED);
+    $ret;
+}
+
+# the only segment opened as if it were not the last one
+$fn: not_marked_last(&[uint8] good) -> bool {
+    $var: VsealView v;
+    $var: VsealWhy why;
+    $var: Arr[uint8:16] cid;
+    $var: Arr[uint8:32] content;
+    $var: Arr[uint8:32] key;
+    $var: Arr[uint8:24] nonce;
+    $var: Arr[uint8:53] aad;
+    $var: Arr[uint8:156] out;
+    vseal_why_clear(&mut why);
+    $if (vseal_parse(&mut v,good, &mut why) != VSEAL_OK) { $ret false; }
+    container_id(cid[0:16]);
+    content_key(content[0:32]);
+    $var: uint64 e <- vseal_section_entry_at(&v, 0);
+    $var: uint64 d <- vseal_section_data_at(&v, good, 0);
+    $if (!vseal_section_key(cid[0:16], content[0:32], good[e:(e + 4)], key[0:32])) { $ret false; }
+    vseal_segment_labels(cid[0:16], good[e:(e + 104)], 0, 1, nonce[0:24], aad[0:53]);
+    $if (xchacha_poly_open(key[0:32], nonce[0:24], aad[0:53], good[d:(d + 156)], good[(d + 156):(d + 172)], out[0:156]) != 0) { $ret false; }
+    vseal_segment_labels(cid[0:16], good[e:(e + 104)], 0, 0, nonce[0:24], aad[0:53]);
+    $ret xchacha_poly_open(key[0:32], nonce[0:24], aad[0:53], good[d:(d + 156)], good[(d + 156):(d + 172)], out[0:156]) != 0;
+}
+
+# a different content key wrapped for the same recipient: the commitment refuses it
+$fn: other_content_key(&[uint8] good) -> bool {
+    $var: VsealView v;
+    $var: VsealWhy why;
+    $var: Arr[uint8:1104] f;
+    $var: Arr[uint8:32] who;
+    $var: Arr[uint8:32] other;
+    $var: Arr[uint8:32] ephemeral;
+    $var: Arr[uint8:32] seed;
+    $var: Arr[uint8:156] out;
+    $var: Arr[uint8:104] record;
+    vseal_why_clear(&mut why);
+    copy_into(f[0:1104], good);
+    $if (vseal_parse(&mut v,good, &mut why) != VSEAL_OK) { $ret false; }
+    recipient_key(who[0:32]);
+    ephemeral_secret(ephemeral[0:32]);
+    $var: uint64 i <- 0;
+    $while (i < 32) { other[i] <- 0x55; i += 1; }
+    $var: uint64 m <- vseal_manifest_at(&v);
+    $if (!vseal_wrap_create(good[v.id_at:(v.id_at + 16)], good[m:(m + v.manifest_len)], who[0:32], other[0:32], ephemeral[0:32], record[0:104])) { $ret false; }
+    i <- vseal_put_bytes(f[0:1104], 704, record[0:104]);
+    recipient_seed(seed[0:32]);
+    $ret open_code(f[0:1104], seed[0:32], out[0:156]) == VSEAL_DECRYPT_FAILED;
+}
+
+$fn: negative_trust(&mut Tally n, &[uint8] good) {
+    $var: VsealTrust t;
+    $var: VsealPlan p;
+    $var: Arr[uint8:32] key;
+    $var: Arr[uint8:2048] expired;
+    vseal_trust_clear(&mut t);
+    t.now <- 1800000100;
+    expect(n, verify_code(good, &t) == VSEAL_UNTRUSTED_SIGNER);
+    recipient_key(key[0:32]);
+    $var: bool added <- vseal_trust_anchor(&mut t,key[0:32]);
+    expect(n, added && verify_code(good, &t) == VSEAL_UNTRUSTED_SIGNER);
+    expect(n, other_content_key(good));
+    pinned(&mut t); t.scopes <- 1;
+    expect(n, verify_code(good, &t) == VSEAL_SCOPE_DENIED);
+    pinned(&mut t); t.min_counter <- 2;
+    expect(n, verify_code(good, &t) == VSEAL_ROLLBACK);
+    pinned(&mut t);
+    publisher_key(key[0:32]);
+    added <- vseal_trust_revoke(&mut t,key[0:32]);
+    expect(n, added && verify_code(good, &t) == VSEAL_SIGNER_REVOKED);
+    pinned(&mut t); t.strict <- true;
+    expect(n, verify_code(good, &t) == VSEAL_SIGNER_REVOKED);
+    example_plan(&mut p);
+    p.not_after <- 1800000050;
+    $var: uint64 length <- build_example(&p, expired[0:2048]);
+    expect(n, length != 0 && verify_pinned(expired[0:length]) == VSEAL_EXPIRED);
+    $ret;
+}
+
+# cut at every length
+$fn: every_truncation(&[uint8] good) -> bool {
+    $var: VsealTrust t;
+    $var: uint64 len <- 0;
+    $var: bool all <- true;
+    pinned(&mut t);
+    $while (len < 1104) {
+        $if (verify_code(good[0:len], &t) == VSEAL_OK) { all <- false; }
+        len += 1;
+    }
+    $ret all;
+}
+
+$fn: negative_vectors(&mut Tally n) {
+    $var: Arr[uint8:2048] good;
+    $var: VsealPlan p;
+    example_plan(&mut p);
+    $var: uint64 length <- build_example(&p, good[0:2048]);
+    $if (length != 1104) { expect(n, false); $ret; }
+    negative_files(n, good[0:1104]);
+    expect(n, not_marked_last(good[0:1104]));
+    $var: Arr[uint8:1104] f;
+    copy_into(f[0:1104], good[0:1104]);
+    vseal_put_le(f[0:1104], 54, 0, 2);
+    vseal_put_le(f[0:1104], 40, 0, 4);
+    repair_header(f[0:1104]);
+    expect(n, verify_pinned(f[0:1104]) == VSEAL_CONTAINER_INVALID);
+    copy_into(f[0:1104], good[0:1104]);
+    vseal_put_le(f[0:1104], 12, 2, 2);
+    repair_header(f[0:1104]);
+    expect(n, verify_pinned(f[0:1104]) == VSEAL_UNSUPPORTED_SUITE);
+    negative_trust(n, good[0:1104]);
+    expect(n, every_truncation(good[0:1104]));
+    $ret;
+}
+
+# single bit flips: every bit of the header and of the trailer, one bit of every other byte. Each must be refused, except the unsigned
+# group flag of the wrap record (byte 707, bit 0), which must give the same plaintext.
+$fn: flip_is_tried(uint64 at, uint64 bit) -> bool {
+    $if (at < 64 || at >= 1072) { $ret true; }
+    $if (at == 707) { $ret bit == 0; }
+    $ret bit == at % 8;
+}
+
+$fn: every_byte(&mut Tally n) {
+    $var: Arr[uint8:2048] f;
+    $var: Arr[uint8:156] module;
+    $var: Arr[uint8:156] out;
+    $var: Arr[uint8:32] seed;
+    $var: VsealPlan p;
+    example_plan(&mut p);
+    $var: uint64 length <- build_example(&p, f[0:2048]);
+    $var: uint64 m <- demo_module(module[0:156]);
+    recipient_seed(seed[0:32]);
+    $var: uint64 at <- 0;
+    $var: uint64 accepted <- 0;
+    $var: bool honest <- length == 1104;
+    $while (at < 1104) {
+        $var: uint64 bit <- 0;
+        $while (bit < 8) {
+            $if (flip_is_tried(at, bit)) {
+                flip(f[0:1104], at, bit);
+                $if (open_code(f[0:1104], seed[0:32], out[0:156]) == VSEAL_OK) {
+                    accepted += 1;
+                    $if (at != 707 || bit != 0 || !vseal_same(out[0:156], 0, module[0:156], 0, 156)) { honest <- false; }
+                }
+                flip(f[0:1104], at, bit);
+            }
+            bit += 1;
+        }
+        at += 1;
+    }
+    expect(n, honest && accepted == 1);
+    # header bits with a repaired checksum: only a higher minor version may still verify
+    at <- 0;
+    honest <- true;
+    $var: Arr[uint8:1104] g;
+    $while (at < 60) {
+        $var: uint64 turn <- 0;
+        $while (turn < 8) {
+            copy_into(g[0:1104], f[0:1104]);
+            flip(g[0:1104], at, turn);
+            repair_header(g[0:1104]);
+            $if (verify_pinned(g[0:1104]) == VSEAL_OK && at != 10 && at != 11) { honest <- false; }
+            turn += 1;
+        }
+        at += 1;
+    }
+    expect(n, honest);
+    $ret;
+}
+
+# several segments, an empty section, two recipients, fresh random values
+$fn: several_sections(&mut Tally n) {
+    $var: Arr[uint8:10156] data;
+    $var: Arr[uint8:64] who;
+    $var: Arr[uint8:64] ephemerals;
+    $var: Arr[uint8:1] none;
+    $var: Arr[uint8:16384] file;
+    $var: Arr[uint8:20608] work;
+    $var: Arr[uint8:32] seed;
+    $var: Arr[uint8:32] key;
+    $var: Arr[uint8:10000] out;
+    $var: VsealPlan p;
+    $var: VsealView v;
+    $var: VsealTrust t;
+    $var: VsealWhy why;
+    $var: uint64 length <- 0;
+    $var: uint64 m <- demo_module(data[0:156]);
+    $var: uint64 i <- 0;
+    $while (i < 10000) { data[156 + i] <- (i % 251) as uint8; i += 1; }
+    example_plan(&mut p);
+    p.section_id[1] <- 2; p.section_kind[1] <- 5; p.section_target[1] <- 0; p.section_len[1] <- 10000;
+    p.section_id[2] <- 3; p.section_kind[2] <- 5; p.section_target[2] <- 0; p.section_len[2] <- 0;
+    p.section_count <- 3;
+    p.seg_log <- 12;
+    publisher_key(who[0:32]);
+    recipient_key(who[32:64]);
+    p.recipient_count <- 2;
+    vseal_why_clear(&mut why);
+    expect(n, vseal_draw_random(&mut p,ephemerals[0:64], &mut why) == VSEAL_OK);
+    $var: int64 built <- vseal_assemble(&p, data[0:10156], who[0:64], ephemerals[0:64], none[0:0], file[0:16384], work[0:20608], &mut length,&mut why);
+    pinned(&mut t);
+    expect(n, built == VSEAL_OK && vseal_verify(&mut v,file[0:length], &t, work[0:20608], &mut why) == VSEAL_OK);
+    publisher_seed(seed[0:32]);
+    expect(n, vseal_content_key(&v, file[0:length], seed[0:32], key[0:32], &mut why) == VSEAL_OK);
+    recipient_seed(seed[0:32]);
+    expect(n, vseal_content_key(&v, file[0:length], seed[0:32], key[0:32], &mut why) == VSEAL_OK);
+    expect(n, vseal_open_section(&v, file[0:length], 1, key[0:32], out[0:10000], &mut why) == VSEAL_OK && vseal_same(out[0:10000], 0, data[0:10156], 156, 10000));
+    expect(n, vseal_open_section(&v, file[0:length], 2, key[0:32], out[0:0], &mut why) == VSEAL_OK);
+    # a damaged last segment releases nothing, not even the earlier segments
+    $var: uint64 d <- vseal_section_data_at(&v, file[0:length], 1);
+    file[d + 10040] <- file[d + 10040] ^ 1;
+    expect(n, vseal_open_section(&v, file[0:length], 1, key[0:32], out[0:10000], &mut why) == VSEAL_DECRYPT_FAILED && vseal_zero_range(out[0:10000], 0, 10000));
+    $ret;
+}
+
+$fn: round_trips(&mut Tally n) {
+    $var: Arr[uint8:2048] file;
+    $var: Arr[uint8:156] module;
+    $var: Arr[uint8:32] who;
+    $var: Arr[uint8:32] ephemeral;
+    $var: Arr[uint8:1] none;
+    $var: Arr[uint8:20608] work;
+    $var: VsealPlan p;
+    $var: VsealWhy why;
+    example_plan(&mut p);
+    p.recipient_count <- 0;
+    $var: uint64 length <- build_example(&p, file[0:2048]);
+    expect(n, length != 0 && verify_pinned(file[0:length]) == VSEAL_OK);
+    several_sections(n);
+    example_plan(&mut p);
+    p.section_kind[0] <- 4;
+    p.has_portable <- false;
+    length <- build_example(&p, file[0:2048]);
+    expect(n, length != 0 && verify_pinned(file[0:length]) == VSEAL_OK);
+    example_plan(&mut p);
+    $var: uint64 at <- unhex(who[0:32], 0, "0100000000000000000000000000000000000000000000000000000000000000");
+    at <- demo_module(module[0:156]);
+    ephemeral_secret(ephemeral[0:32]);
+    vseal_why_clear(&mut why);
+    length <- 1;
+    $var: int64 r <- vseal_assemble(&p, module[0:156], who[0:32], ephemeral[0:32], none[0:0], file[0:2048], work[0:20608], &mut length,&mut why);
+    expect(n, r == VSEAL_NO_RECIPIENT && length == 0 && vseal_zero_range(file[0:2048], 0, 2048));
+    $ret;
+}
+
+# a revocation list signed with the publisher seed, revoking `revoked`; returns its length, 0 if it could not be signed
+$fn: revocation_list(&[uint8] out, &[uint8] revoked, uint64 next_update) -> uint64 {
+    $var: Arr[uint8:160] body;
+    $var: Arr[uint8:192] message;
+    $var: Arr[uint8:32] seed;
+    $var: Arr[uint8:32] key;
+    $var: Arr[uint8:32] pk;
+    $var: Arr[uint8:64] secret;
+    $var: Arr[uint8:64] sig;
+    publisher_seed(seed[0:32]);
+    publisher_key(key[0:32]);
+    $var: uint64 at <- vseal_tlv_number(body[0:160], 0, 1, 1, 8);
+    at <- vseal_tlv_number(body[0:160], at, 2, 1800000000, 8);
+    at <- vseal_tlv_number(body[0:160], at, 3, next_update, 8);
+    at <- vseal_tlv(body[0:160], at, 4, key[0:32]);
+    vseal_put_le(body[0:160], at, 5, 2);
+    vseal_put_le(body[0:160], at + 2, 46, 4);
+    vseal_put_le(body[0:160], at + 6, 1, 4);
+    vseal_put_le(body[0:160], at + 10, 2, 1);
+    vseal_put_le(body[0:160], at + 11, 1800000000, 8);
+    vseal_put_le(body[0:160], at + 19, 1, 1);
+    $var: uint64 size <- vseal_put_bytes(body[0:160], at + 20, revoked);
+    at <- vseal_put_text(out, 0, "VRLIST\r\n");
+    vseal_put_le(out, 8, 1, 2);
+    vseal_put_le(out, 10, 0, 2);
+    vseal_put_le(out, 12, size, 4);
+    at <- vseal_put_bytes(out, 16, body[0:size]);
+    vseal_put_le(out, at, 1, 2);
+    vseal_put_le(out, at + 2, 64, 2);
+    $var: uint64 m <- vseal_put_domain(message[0:192], 0, "vetra-seal/v1/revoke");
+    m <- vseal_put_bytes(message[0:192], m, body[0:size]);
+    $if (ed25519_keypair(seed[0:32], secret[0:64], pk[0:32]) != 0 || ed25519_sign(secret[0:64], message[0:m], sig[0:64]) != 0) { $ret 0; }
+    $ret vseal_put_bytes(out, at + 4, sig[0:64]);
+}
+
+$fn: load_list(&mut VsealTrust t, &[uint8] list) -> int64 {
+    $var: VsealWhy why;
+    $var: Arr[uint8:512] work;
+    vseal_why_clear(&mut why);
+    $ret vseal_load_revocation(t, list, work[0:512], &mut why);
+}
+
+$fn: revocation_lists(&mut Tally n) {
+    $var: Arr[uint8:2048] good;
+    $var: Arr[uint8:256] other;
+    $var: Arr[uint8:256] mine;
+    $var: Arr[uint8:256] stale;
+    $var: Arr[uint8:32] key;
+    $var: VsealPlan p;
+    $var: VsealTrust t;
+    example_plan(&mut p);
+    $var: uint64 length <- build_example(&p, good[0:2048]);
+    recipient_key(key[0:32]);
+    $var: uint64 o <- revocation_list(other[0:256], key[0:32], 1900000000);
+    pinned(&mut t); t.strict <- true;
+    expect(n, load_list(&mut t,other[0:o]) == VSEAL_OK && verify_code(good[0:length], &t) == VSEAL_OK);
+    publisher_key(key[0:32]);
+    $var: uint64 mn <- revocation_list(mine[0:256], key[0:32], 1900000000);
+    pinned(&mut t);
+    expect(n, load_list(&mut t,mine[0:mn]) == VSEAL_OK && verify_code(good[0:length], &t) == VSEAL_SIGNER_REVOKED);
+    recipient_key(key[0:32]);
+    $var: uint64 s <- revocation_list(stale[0:256], key[0:32], 1800000001);
+    pinned(&mut t); t.strict <- true;
+    expect(n, load_list(&mut t,stale[0:s]) == VSEAL_OK && verify_code(good[0:length], &t) == VSEAL_SIGNER_REVOKED);
+    vseal_trust_clear(&mut t);
+    expect(n, load_list(&mut t,other[0:o]) == VSEAL_SIGNER_REVOKED);
+    pinned(&mut t);
+    $var: uint64 at <- 0;
+    $var: bool all <- o != 0;
+    $while (at < o) {
+        $if (at != 10 && at != 11) {
+            flip(other[0:o], at, 0);
+            $if (load_list(&mut t,other[0:o]) == VSEAL_OK) { all <- false; }
+            flip(other[0:o], at, 0);
+        }
+        at += 1;
+    }
+    expect(n, all);
+    $ret;
+}
+
+$fn: main() -> int64 {
+    $var: Tally n;
+    n.run <- 0;
+    n.first_failed <- 0;
+    primitive_known_answers(&mut n);
+    worked_example(&mut n);
+    negative_vectors(&mut n);
+    every_byte(&mut n);
+    round_trips(&mut n);
+    revocation_lists(&mut n);
+    $if (n.first_failed != 0) { $ret n.first_failed as int64; }
+    $if (n.run != 58) { $ret 250; }
+    $ret 0;
+}

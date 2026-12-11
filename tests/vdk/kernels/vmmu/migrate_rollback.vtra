@@ -1,0 +1,45 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit(ARCH_X86_4, 2, 4096);
+    $var: int64 t <- g_tok;
+    $var: int64 as <- vmmu_as_create(m, t, ARCH_X86_4, 1);
+    $var: int64 h <- vmmu_map_new(m, t, 1, TIER_DRAM, 4 * 4096, 4096, PERM_R | PERM_W, 0);
+    $var: int64 p <- vmmu_handle_ptr(m, h);
+    $var: int64 k <- 0;
+    $while (k < 4) { hw_store64(m, 0, as, p + k * 4096, 500 + k); k <- k + 1; }
+    $var: int64 pfn0 <- vmmu_handle_pfn(m, t, h);
+    $var: int64 free0 <- tier_free(m, TIER_VRAM);
+    # a move that succeeds is committed and the copy is gone
+    $if (vmmu_migrate_safe(m, t, 1, h, TIER_VRAM) != 0 || vmmu_handle_tier(m, h) != TIER_VRAM || hd(m, H_SNAP_BASE) != 0 || hd(m, H_STAT_ROLLBACKS) != 0) { $ret 1; }
+    $if (vmmu_migrate_safe(m, t, 1, h, TIER_DRAM) != 0) { $ret 2; }
+    ebr_quiesce(m); ebr_quiesce(m); ebr_quiesce(m);
+    $var: int64 pfn1 <- vmmu_handle_pfn(m, t, h);
+    free0 <- tier_free(m, TIER_VRAM);
+    # a move that fails while copying: aborted, rolled back, data intact
+    hs(m, H_MIG_FAIL_AT, 1);
+    $if (vmmu_migrate_safe(m, t, 1, h, TIER_VRAM) != E_BACKEND_CALL_FAILED || hd(m, H_STAT_ROLLBACKS) != 1) { $ret 3; }
+    $if (vmmu_handle_tier(m, h) != TIER_DRAM || vmmu_handle_pfn(m, t, h) != pfn1 || mig_active_count(m) != 0) { $ret 4; }
+    # a move that fails after the table commit (half done): the tables and the page tables are back to the old frames
+    hs(m, H_MIG_FAIL_AT, 2);
+    $if (vmmu_migrate_safe(m, t, 1, h, TIER_VRAM) != E_BACKEND_CALL_FAILED || hd(m, H_STAT_ROLLBACKS) != 2) { $ret 5; }
+    $if (vmmu_handle_tier(m, h) != TIER_DRAM || vmmu_handle_pfn(m, t, h) != pfn1) { $ret 6; }
+    $if (tables_verify(m) != 0 || tier_free(m, TIER_VRAM) != free0) { $ret 7; }
+    k <- 0;
+    $while (k < 4) { $if (hw_load64(m, 1, as, vmmu_handle_ptr(m, h) + k * 4096) != 500 + k) { $ret 8 + k; } k <- k + 1; }
+    hw_store64(m, 0, as, vmmu_handle_ptr(m, h), 9);
+    $if (hw_load64(m, 1, as, vmmu_handle_ptr(m, h)) != 9) { $ret 13; }
+    # without a failure the same move works again
+    hs(m, H_MIG_FAIL_AT, 0);
+    $if (vmmu_migrate_safe(m, t, 1, h, TIER_VRAM) != 0 || vmmu_handle_tier(m, h) != TIER_VRAM || hw_load64(m, 1, as, vmmu_handle_ptr(m, h) + 4096) != 501) { $ret 14; }
+    # a double fault with a copy held: the rollback comes first, then the containment
+    $var: int64 v <- vmmu_snapshot_take(m, t);
+    $var: int64 h2 <- vmmu_map_new(m, t, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, 0);
+    hs(m, H_IN_FAULT, 1);
+    $if (pf_handle(m, as, vmmu_handle_ptr(m, h), ACC_READ) != E_CATASTROPHIC_FALLBACK || hd(m, H_STAT_ROLLBACKS) != 3) { $ret 15; }
+    hs(m, H_IN_FAULT, 0);
+    $if (hd(m, H_FALLBACK_LEVEL) != 4 || vmmu_resolve(m, 1, vmmu_handle_ptr(m, h2), 8, ACC_READ) >= 0) { $ret 16; }
+    vmmu_resume(m, t);
+    $if (hw_load64(m, 1, as, vmmu_handle_ptr(m, h) + 4096) != 501) { $ret 17; }
+    $ret 0;
+}

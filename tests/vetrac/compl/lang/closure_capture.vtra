@@ -1,0 +1,12 @@
+$fn: apply(f: Fn(int64) -> int64, x: int64) -> int64 { $ret f(x); }
+$fn: twice(f: Fn(int64) -> int64, x: int64) -> int64 { $ret f(f(x)); }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 k <- 5;
+    $var: int64 m <- 2;
+    $var: Fn(int64) -> int64 add <- $lambda(int64 x) -> int64: x + k;
+    $var: int64 r <- apply(add, 10) + apply($lambda(int64 v) -> int64: v * m + k, 3);
+    r <- r + twice($lambda(int64 v) -> int64: v + m, 0);
+    k <- 100;
+    r <- r + add(1);
+    $ret r;
+}

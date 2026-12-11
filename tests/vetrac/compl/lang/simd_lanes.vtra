@@ -1,0 +1,71 @@
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Arr[uint8:16] a; $var: Arr[uint8:16] b; $var: Arr[uint8:16] m; $var: Arr[uint8:16] d;
+    $var: Arr[uint32:4] w; $var: Arr[uint32:4] x; $var: Arr[uint32:4] y;
+    $var: int64 bad <- 0;
+    $var: int64 k <- 0;
+    $while (k < 16) {
+        a[k] <- ((k * 13 + 5) & 255) as uint8;
+        b[k] <- ((k * 29 + 200) & 255) as uint8;
+        $if (k % 3 == 0) { m[k] <- 255; } $else { m[k] <- 0; }
+        k <- k + 1;
+    }
+    # lane reads
+    $if (__simd_lane8_0__((&a) as ptr) != a[0]) { bad <- bad + 1; }
+    $if (__simd_lane8_3__((&a) as ptr) != a[3]) { bad <- bad + 1; }
+    $if (__simd_lane8_15__((&b) as ptr) != b[15]) { bad <- bad + 1; }
+    # reductions of byte lanes
+    $var: int64 sum <- 0; $var: int64 hi <- 0; $var: int64 lo <- 255; $var: int64 xr <- 0;
+    k <- 0;
+    $while (k < 16) {
+        sum <- sum + a[k];
+        $if (a[k] > hi) { hi <- a[k]; }
+        $if (a[k] < lo) { lo <- a[k]; }
+        xr <- xr ^ a[k];
+        k <- k + 1;
+    }
+    $if (__simd_reduce_add8__((&a) as ptr) != (sum & 255) as uint8) { bad <- bad + 1; }
+    $if (__simd_reduce_umax8__((&a) as ptr) != hi as uint8) { bad <- bad + 1; }
+    $if (__simd_reduce_umin8__((&a) as ptr) != lo as uint8) { bad <- bad + 1; }
+    $if (__simd_reduce_xor8__((&a) as ptr) != xr as uint8) { bad <- bad + 1; }
+    # 32-bit lanes: 4000000000 is negative as a signed lane
+    w[0] <- 5; w[1] <- 4000000000; w[2] <- 7; w[3] <- 9;
+    $if (__simd_reduce_umax32__((&w) as ptr) != 4000000000) { bad <- bad + 1; }
+    $if (__simd_reduce_smax32__((&w) as ptr) != 9) { bad <- bad + 1; }
+    $if (__simd_reduce_smin32__((&w) as ptr) != 4000000000) { bad <- bad + 1; }
+    $if (__simd_reduce_umin32__((&w) as ptr) != 5) { bad <- bad + 1; }
+    $if (__simd_reduce_add32__((&w) as ptr) != 4000000021) { bad <- bad + 1; }
+    $if (__simd_lane32_1__((&w) as ptr) != 4000000000) { bad <- bad + 1; }
+    # lane write
+    __simd_put8_4__((&d) as ptr, (&a) as ptr, 99 as uint8);
+    k <- 0;
+    $while (k < 16) {
+        $if (k == 4) { $if (d[k] != 99) { bad <- bad + 1; } } $else { $if (d[k] != a[k]) { bad <- bad + 1; } }
+        k <- k + 1;
+    }
+    # select by a mask block
+    __simd_select8__((&d) as ptr, (&m) as ptr, (&a) as ptr, (&b) as ptr);
+    k <- 0;
+    $while (k < 16) {
+        $if (m[k] == 255) { $if (d[k] != a[k]) { bad <- bad + 1; } } $else { $if (d[k] != b[k]) { bad <- bad + 1; } }
+        k <- k + 1;
+    }
+    # interleaves
+    __simd_zip_lo8__((&d) as ptr, (&a) as ptr, (&b) as ptr);
+    k <- 0;
+    $while (k < 8) {
+        $if (d[2 * k] != a[k]) { bad <- bad + 1; }
+        $if (d[2 * k + 1] != b[k]) { bad <- bad + 1; }
+        k <- k + 1;
+    }
+    __simd_zip_hi8__((&d) as ptr, (&a) as ptr, (&b) as ptr);
+    k <- 0;
+    $while (k < 8) {
+        $if (d[2 * k] != a[8 + k]) { bad <- bad + 1; }
+        $if (d[2 * k + 1] != b[8 + k]) { bad <- bad + 1; }
+        k <- k + 1;
+    }
+    x[0] <- 10; x[1] <- 11; x[2] <- 12; x[3] <- 13;
+    __simd_zip_hi32__((&y) as ptr, (&w) as ptr, (&x) as ptr);
+    $if (y[0] != 7 || y[1] != 12 || y[2] != 9 || y[3] != 13) { bad <- bad + 1; }
+    $ret bad;
+}

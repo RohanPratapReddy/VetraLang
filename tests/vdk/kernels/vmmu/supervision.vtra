@@ -1,0 +1,86 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit(ARCH_X86_4, 2, 2048);
+    $var: int64 tok <- g_tok;
+    $var: int64 as <- vmmu_as_create(m, tok, ARCH_X86_4, 1);
+    $var: int64 gpu <- vmmu_dev_attach(m, tok, NODE_GPU, ARCH_GPU_FLAT, 1);
+    $var: int64 h <- vmmu_map_new(m, tok, 1, TIER_DRAM, 4 * 4096, 4096, PERM_R | PERM_W, 0);
+    vmmu_store64(m, 1, vmmu_handle_ptr(m, h), 31337);
+    $if (vmmu_health(m) != 0) { $ret 1; }
+    $var: Arr[int64:16] st;
+    $var: ptr sp <- (&st) as ptr;
+    vmmu_status(m, sp);
+    $if (load_i64(sp) != SUP_RUNNING || load_i64(sp + 16) != 1) { $ret 2; }
+    # a migration in flight is aborted by the quiesce (the source stays authoritative), devices lose their caches, new work is refused
+    vmmu_pin(m, tok, 1, h);
+    vmmu_dev_map(m, tok, gpu, h);
+    dev_access(m, gpu, ptr_offset(vmmu_handle_ptr(m, h)), 8, false);
+    vmmu_unpin(m, tok, 1, h);
+    $var: int64 j <- mig_plan(m, tok, 1, h, TIER_VRAM, MM_MIGRATE, 0 - 1);
+    $if (j < 0 || mig_copy(m, j) != 0) { $ret 3; }
+    $if ((vmmu_health(m) & HF_MIGRATING) == 0) { $ret 4; }
+    $if (vmmu_quiesce(m, tok) != 1) { $ret 5; }
+    $if (vmmu_sup_state(m) != SUP_QUIESCED || mj(m, j, M_STATE) != MS_ABORTED) { $ret 6; }
+    $if (dev_atc_valid(m, gpu) != 0 || (vmmu_health(m) & HF_QUIESCED) == 0) { $ret 7; }
+    $if ((vmmu_handle_flags(m, h) & FL_MIGRATING) != 0 || vmmu_handle_tier(m, h) != TIER_DRAM) { $ret 8; }
+    $if (vmmu_load64(m, 1, vmmu_handle_ptr(m, h)) != 31337) { $ret 9; }
+    $if (vmmu_map_new(m, tok, 1, TIER_DRAM, 4096, 4096, PERM_R, 0) != 0 - E_POLICY_VIOLATION) { $ret 10; }
+    $if (mig_plan(m, tok, 1, h, TIER_VRAM, MM_MIGRATE, 0 - 1) != 0 - E_POLICY_VIOLATION) { $ret 11; }
+    $if (vmmu_resume(m, tok) != 0 || vmmu_sup_state(m) != SUP_RUNNING) { $ret 12; }
+    $if (vmmu_map_new(m, tok, 1, TIER_DRAM, 4096, 4096, PERM_R, 0) <= 0) { $ret 13; }
+    # drain returns what can be returned
+    $var: int64 g <- vmmu_map_new(m, tok, 1, TIER_DRAM, 4 * 4096, 4096, PERM_R | PERM_W, 0);
+    vmmu_free(m, tok, 1, g);
+    $var: int64 back <- vmmu_drain(m, tok);
+    $if (back < 0 || vmmu_sup_state(m) != SUP_DRAINED) { $ret 14; }
+    vmmu_resume(m, tok);
+    # signals
+    $if (vmmu_on_signal(m, tok, 99) != E_POLICY_INVALID) { $ret 15; }
+    $if (vmmu_on_signal(m, 5, SIG_TERM) != E_FORBIDDEN_GOT_ACCESS) { $ret 16; }
+    $if (vmmu_on_signal(m, tok, SIG_STOP) != 0 || vmmu_sup_state(m) != SUP_QUIESCED) { $ret 17; }
+    $if (vmmu_on_signal(m, tok, SIG_CONT) != 0 || vmmu_sup_state(m) != SUP_RUNNING) { $ret 18; }
+    $if (vmmu_on_signal(m, tok, SIG_USR2) != 0) { $ret 19; }
+    # signed orders: wrong mac, stale epoch and replay are rejected with E9924 and change nothing
+    vmmu_set_order_key(m, tok, 0x1111222233334444, 0x5555666677778888, 7);
+    $var: int64 w1 <- order_pack(OP_QUIESCE, 0, 1);
+    $if (vmmu_order_accept(m, w1, order_mac(m, w1, 7) ^ 1, 7) != E_ORDER_REJECTED || vmmu_sup_state(m) != SUP_RUNNING) { $ret 20; }
+    $if (vmmu_order_accept(m, w1, order_mac(m, w1, 6), 6) != E_ORDER_REJECTED) { $ret 21; }
+    $if (vmmu_order_accept(m, w1, order_mac(m, w1, 7), 7) != 0 || vmmu_sup_state(m) != SUP_QUIESCED) { $ret 22; }
+    $if (vmmu_order_accept(m, w1, order_mac(m, w1, 7), 7) != E_ORDER_REJECTED) { $ret 23; }
+    $var: int64 w2 <- order_pack(OP_RESUME, 0, 2);
+    $if (vmmu_order_accept(m, w2, order_mac(m, w2, 7), 7) != 0 || vmmu_sup_state(m) != SUP_RUNNING) { $ret 24; }
+    $var: int64 w0 <- order_pack(OP_RESUME, 0, 2);
+    $if (vmmu_order_accept(m, w0, order_mac(m, w0, 7), 7) != E_ORDER_REJECTED) { $ret 25; }
+    $if (hd(m, H_ORDERS_REJECTED) < 4) { $ret 26; }
+    # power failure: the window is too small -> E8313, large enough -> the checkpoint is written
+    $if (vmmu_power_fail(m, tok, 100) != E_SHUTDOWN_CHECKPOINT) { $ret 27; }
+    vmmu_resume(m, tok);
+    $if (vmmu_power_fail(m, tok, 100000000) != 0 || vmmu_checkpoint_seq(m) < 1) { $ret 28; }
+    vmmu_resume(m, tok);
+    # corruption of the control block (one copy), of a translation row (shadow restore) and of an extent row: health shows it, reset repairs it
+    vmmu_enable_shadow(m, tok);
+    store_i64(ctl_b(m) + C_EPOCH * 8, 12345);
+    $if ((vmmu_health(m) & HF_CTL_DAMAGED) == 0) { $ret 29; }
+    $var: int64 ti <- tr_find(m, h);
+    store_i64(tr_row(m, ti) + W_LEN * 8, 1);
+    $if (tables_verify(m) == 0) { $ret 30; }
+    $var: int64 fixed <- vmmu_reset(m, tok);
+    $if (fixed < 2 || tables_verify(m) != 0 || (vmmu_health(m) & HF_CTL_DAMAGED) != 0) { $ret 31; }
+    $if (vmmu_handle_len(m, h) != 4 * 4096) { $ret 32; }
+    $if (vmmu_load64(m, 1, vmmu_handle_ptr(m, h)) != 31337) { $ret 33; }
+    # without the replica the row is rebuilt from the extent and the logical index; both lost: rebuilt from the checkpoint
+    $var: int64 hh <- vmmu_map_new(m, tok, 1, TIER_DRAM, 2 * 4096, 4096, PERM_R | PERM_W, 0);
+    vmmu_store64(m, 1, vmmu_handle_ptr(m, hh), 999);
+    $var: int64 seq <- vmmu_checkpoint(m, tok);
+    $if (seq < 0) { $ret 34; }
+    $var: int64 tj <- tr_find(m, hh);
+    mm_zero(tr_row(m, tj), TROW);
+    mm_zero(shw_row(m, tj), TROW);
+    mm_zero(ex_row(m, ex_find(m, hh)), EROW);
+    $if (tables_verify(m) == 0) { $ret 35; }
+    $var: int64 n <- vmmu_reset(m, tok);
+    $if (n < 0 || tables_verify(m) != 0) { $ret 36; }
+    $if (vmmu_load64(m, 1, vmmu_handle_ptr(m, hh)) != 999 || vmmu_load64(m, 1, vmmu_handle_ptr(m, h)) != 31337) { $ret 37; }
+    $ret 0;
+}

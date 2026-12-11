@@ -1,0 +1,44 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr g <- $sys_mmap(134217728) as ptr;
+    $if (got_boot(g, 134217728, 7, 0, 0) != E_REG_UNBOUND) { $ret 1; }
+    $if (got_boot(g, 1000, 7, 0, 1) != E_POLICY_INVALID) { $ret 2; }
+    $if (got_boot(g, 134217728, 7, 0, 1) != E_NONE) { $ret 3; }
+    $if (got_epoch(g) != 1) { $ret 4; }
+    $var: uint64 cred <- got_credential(g);
+    $if (ring0_enter(g, cred + 1) != 0) { $ret 5; }
+    $var: uint64 s <- ring0_enter(g, cred);
+    $if (s == 0 || !ring0_ok(g, s)) { $ret 6; }
+    $if (ring0_ok(g, s + 1)) { $ret 7; }
+    $if (got_configure(g, s + 1, 50, 500, 100, 250, 8) != E_FORBIDDEN_GOT) { $ret 8; }
+    $if (got_configure(g, s, 50, 500, 100, 250, 8) != E_NONE) { $ret 9; }
+    # tiers: 4096 free pages in dram, 1024 in the others
+    $if (got_tier_init(g, s + 1, TIER_DRAM, 4096) != E_FORBIDDEN_GOT) { $ret 10; }
+    $if (got_tier_init(g, s, TIER_DRAM, 4096) != E_NONE) { $ret 11; }
+    $if (got_tier_init(g, s, TIER_ZRAM, 1024) != E_NONE) { $ret 12; }
+    $if (got_tier_init(g, s, TIER_STORAGE, 1024) != E_NONE) { $ret 13; }
+    $if (got_budget_apply(g, s) != E_NONE) { $ret 14; }
+    # the budget is a small share of what is free, not all of it
+    $if (pb_budget(g, TIER_DRAM) >= 4095 // 4) { $ret 15; }
+    $if (pb_budget(g, TIER_DRAM) < 2) { $ret 16; }
+    ring0_exit(g, s);
+    $if (ring0_ok(g, s)) { $ret 17; }
+    $if (user_peek_table(g, 0) != E_FORBIDDEN_GOT) { $ret 18; }
+    $if (user_forge_phys(g, 0x1234) != E_FORBIDDEN_PHYS) { $ret 19; }
+    $if (gl64(g, G_TRAP6) != 3 || gl64(g, G_TRAP7) != 1) { $ret 20; }
+    $if (host_attach(g, 77) != E_NONE) { $ret 21; }
+    $if (host_attach(g, 77) != E_NONE) { $ret 22; }
+    $if (host_attach(g, 78) != E_HOST_COLLISION) { $ret 23; }
+    $var: ptr err <- g + 20000;
+    $var: uint64 bt <- budget_max_pages(g);
+    $var: uint64 t0 <- tenant_attach(g, 1, 2, 3, 4, bt // 2, 100, err);
+    $if (t0 != 0 || gl64(err, 0) != E_NONE) { $ret 24; }
+    $var: uint64 t1 <- tenant_attach(g, 1, 2, 3, 5, bt // 4, 100, err);
+    $if (t1 != 1) { $ret 25; }
+    $if (tenant_attach(g, 1, 2, 3, 4, 1, 100, err) != NO_ROW) { $ret 26; }
+    # quotas never sum past the budget
+    $if (tenant_attach(g, 1, 2, 3, 6, bt, 100, err) != NO_ROW || gl64(err, 0) != E_QUOTA_SUM) { $ret 27; }
+    $if (gl64(ten_rec(g, 0), TN_LBASE) == gl64(ten_rec(g, 1), TN_LBASE)) { $ret 28; }
+    $ret 0;
+}

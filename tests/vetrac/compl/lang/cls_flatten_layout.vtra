@@ -1,0 +1,69 @@
+# the flatten transform of inheritance-and-composition.md 7: "$idep:set <- 4" with "$idep:mode <- \"flatten\"" builds every class of the
+# subtree (budget + 1 = L5 and deeper) as a composition of the class above it. Phase A keeps the bytes: the prefix is still the parent's
+# fields, every own field keeps its offset and sizeof does not move. The layout is therefore assertable against a golden, and a class inside
+# the budget still converts to an ancestor as before. What changes is the relation across the cut (ERR_OOP_027, see
+# err_oop_027_flatten_ref and err_oop_027_flatten_dyn).
+# Reach inside the subtree is the ladder's business, not the flatten's: a field is reached by a class a level or two below the one that
+# declares it, which is what the window the fixture states grants.
+$cls: ($name <- "L0") {
+    if $pcls { $idep:set <- 4; $idep:mode <- "flatten"; $iht::$all; };
+    $attr: a: int64;
+    $mtd: root_id() -> int64 { $ret $cslf.a + 1000; }
+}
+$cls: ($name <- "L1"; $parent <- "L0") { if $chcls { $iht::$all; }; $attr: b: int64; }
+$cls: ($name <- "L2"; $parent <- "L1") { if $chcls { $iht::$all; }; $attr: c: int64; }
+$cls: ($name <- "L3"; $parent <- "L2") { if $chcls { $iht::$all; }; $attr: d: int64; }
+# L4 holds the boundary: it is the last ordinary class, and it declares the state and the method its children still reach
+$cls: ($name <- "L4"; $parent <- "L3") {
+    if $chcls { $iht::$all; };
+    $attr: e: int64;
+    $mtd: near_id() -> int64 { $ret $cslf.e + 100; }
+}
+# L5 is budget + 1 = the first flattened class; L6 is deeper in the flattened subtree
+$cls: ($name <- "L5"; $parent <- "L4") { if $chcls { $iht::$all; }; $attr: f: int64; }
+$cls: ($name <- "L6"; $parent <- "L5") { if $chcls { $iht::$all; }; $attr: g: int64; }
+$comptime $fn: layout_ok() -> int64 {
+    # every level adds one int64: the flatten moves no byte
+    $if ($sizeof(L0) != 8) { $ret 1; }
+    $if ($sizeof(L1) != 16) { $ret 2; }
+    $if ($sizeof(L2) != 24) { $ret 3; }
+    $if ($sizeof(L3) != 32) { $ret 4; }
+    $if ($sizeof(L4) != 40) { $ret 5; }
+    $if ($sizeof(L5) != 48) { $ret 6; }
+    $if ($sizeof(L6) != 56) { $ret 7; }
+    # the invariant the phase rests on: the flattened class is still the parent plus its own field
+    $if ($sizeof(L5) != $sizeof(L4) + 8) { $ret 8; }
+    $if ($sizeof(L6) != $sizeof(L5) + 8) { $ret 9; }
+    # and the offsets do not move either: an own field of a flattened class still sits after the whole parent
+    $if (offset_of(L5, f) != $sizeof(L4)) { $ret 10; }
+    $if (offset_of(L6, g) != $sizeof(L5)) { $ret 11; }
+    $ret 0;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 bad <- $comptime layout_ok();
+    $if (bad != 0) { $ret bad; }
+    # the first flattened class: its own field, and the boundary class's field and method one level up
+    $var: L5 x;
+    x.e <- 5;
+    x.f <- 6;
+    $if (x.near_id() != 105) { $ret 20; }
+    $if (x.f + x.e != 11) { $ret 21; }
+    # the deepest flattened class reaches what its embedded parent holds
+    $var: L6 y;
+    y.e <- 40;
+    y.f <- 8;
+    y.g <- 7;
+    $if (y.near_id() != 140) { $ret 22; }
+    $if (y.g + y.f != 15) { $ret 23; }
+    # a class inside the budget is untouched: L4 still converts to L0, and the root's method still runs
+    $var: L4 z;
+    z.d <- 3;
+    $var: &L0 zr <- &z;
+    $if (zr.root_id() != 1000) { $ret 24; }
+    $if (zr.a != 0) { $ret 25; }
+    # construction goes through the chain and every level's own field is set
+    $var: L6 w <- L6();
+    w.g <- 1;
+    $if (w.g != 1) { $ret 26; }
+    $ret 0;
+}

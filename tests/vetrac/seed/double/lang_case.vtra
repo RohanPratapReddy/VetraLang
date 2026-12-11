@@ -1,0 +1,82 @@
+$lang: 6;
+$struct: pair { double x; double y; int64 tag; }
+$cls: Acc {
+    double total;
+    $mtd: add(double v) -> void { $cslf.total <- $cslf.total + v; }
+    $mtd: get() -> int64 { $ret f_bits($cslf.total); }
+}
+$fn: put(ptr b, int64 k, int64 v) -> void { store_i64(b + k * 8, v); }
+$fn: half(double v) -> double { $ret v * 0.5; }
+$fn: scale(double v, int64 k) -> double { $ret v * k; }
+$fn: whole(int64 k) -> int64 { $ret k; }
+$fn: early(int64 n) -> int64 { $ret f_bits(late(n)); }
+$fn: late(double v) -> double { $ret v + 1; }
+$fn: poly(double x) -> double {
+    $var: double r <- 0.0;
+    $var: int64 i <- 0;
+    $while (i < 6) { r <- r * x + 3.0; i <- i + 1; }
+    $ret r;
+}
+$fn: newton(double a) -> double {
+    $var: double g <- a;
+    $var: int64 i <- 0;
+    $while (i < 40) { g <- (g + a / g) * 0.5; i <- i + 1; }
+    $ret g;
+}
+$fn: sum_to(int64 n) -> double {
+    $var: double s <- 0;
+    $var: int64 i <- 1;
+    $while (i <= n) { s <- s + 1.0 / i; i <- i + 1; }
+    $ret s;
+}
+$fn: classify(double v) -> int64 {
+    $if (v < 0.0) { $ret 1; }
+    $if (v == 0.0) { $ret 2; }
+    $if (v > 100) { $ret 3; }
+    $ret 4;
+}
+$fn: array_sum(ptr a, int64 n) -> double {
+    $var: double s <- 0.0;
+    $var: int64 i <- 0;
+    $while (i < n) { s <- s + load_f64(a + i * 8); i <- i + 1; }
+    $ret s;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr b <- $sys_mmap(8192);
+    put(b, 0, f_bits(half(5)));
+    put(b, 1, f_bits(half(3.0)));
+    put(b, 2, f_bits(scale(1.25, 3)));
+    put(b, 3, f_bits(scale(2, 2.9)));
+    put(b, 4, whole(9.99));
+    put(b, 5, whole(0 - 9.99));
+    put(b, 6, early(4));
+    put(b, 7, f_bits(poly(1.5)));
+    put(b, 8, f_bits(newton(2.0)));
+    put(b, 9, f_bits(sum_to(100)));
+    put(b, 10, classify(0 - 1.5));
+    put(b, 11, classify(0.0));
+    put(b, 12, classify(150));
+    put(b, 13, classify(7.5));
+    $var: pair p;
+    p.x <- 1.5;
+    p.y <- 2;
+    p.tag <- 7;
+    put(b, 14, f_bits(p.x + p.y));
+    put(b, 15, p.tag);
+    put(b, 16, p.x < p.y);
+    $var: Acc a;
+    a.total <- 0.0;
+    a.add(0.25); a.add(0.5); a.add(1.0);
+    put(b, 17, a.get());
+    $var: int64 k <- 7.9;
+    put(b, 18, k);
+    $var: double d <- 3;
+    put(b, 19, f_bits(d / 2));
+    put(b, 20, f_bits(d - d));
+    $var: ptr arr <- b + 4096;
+    store_f64(arr, 1.5); store_f64(arr + 8, 2.25); store_f64(arr + 16, 0 - 0.75);
+    put(b, 21, f_bits(array_sum(arr, 3)));
+    put(b, 22, f_bits(f_fma(2.0, 3.0, 1.0)));
+    $var: int64 w <- $sys_write(1, b, 184);
+    $ret 0;
+}

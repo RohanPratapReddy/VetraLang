@@ -1,0 +1,100 @@
+# the residency directory: the replica machine, transfers, versions, coherence, tokens, integrity, secrets, eviction
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (repl_next(RS_ABSENT, RE_MAP_DONE, 1, 0, 0) != RS_HOST_OWNED || repl_next(RS_ABSENT, RE_MAP_DONE, 0, 0, 0) != RS_DEVICE_OWNED) { $ret 1; }
+    $if (repl_next(RS_HOST_OWNED, RE_COPY_START, 1, 0, 0) != RS_MIGRATING || repl_next(RS_DEVICE_OWNED, RE_COPY_START, 0, 0, 0) != RS_MIGRATING) { $ret 2; }
+    $if (repl_next(RS_MIGRATING, RE_COPY_DONE, 0, 1, 0) != RS_SHARED_READONLY || repl_next(RS_MIGRATING, RE_COPY_DONE, 0, 0, 1) != RS_DEVICE_OWNED || repl_next(RS_MIGRATING, RE_COPY_DONE, 1, 0, 1) != RS_HOST_OWNED) { $ret 3; }
+    $if (repl_next(RS_MIGRATING, RE_FAULT, 0, 0, 0) != 0 - 2) { $ret 4; }
+    $if (repl_next(RS_SHARED_READONLY, RE_WRITE, 1, 0, 0) != RS_HOST_OWNED || repl_next(RS_SHARED_READONLY, RE_WRITE, 0, 0, 0) != RS_MIGRATING) { $ret 5; }
+    $if (repl_next(RS_HOST_OWNED, RE_EVICT, 1, 0, 0) != RS_COMPRESSED || repl_next(RS_COMPRESSED, RE_COMPRESS_DONE, 1, 0, 0) != RS_HOST_OWNED || repl_next(RS_EVICTING, RE_ZEROIZED, 0, 0, 0) != RS_ABSENT) { $ret 6; }
+    $if (repl_next(RS_ABSENT, RE_READ, 0, 0, 0) != 0 - 1 || repl_next(RS_EVICTING, RE_READ, 0, 0, 0) != 0 - 1 || repl_next(RS_ABSENT, RE_EVICT, 0, 0, 0) != 0 - 1) { $ret 7; }
+    boot_ctl(41);
+    $var: int64 cpu <- add_cpu_dev(8, 1000, 64000000000, false);
+    $var: int64 g0 <- add_gpu_dev(0, 4, 24000000000, true);
+    $var: int64 g1 <- add_gpu_dev(1, 4, 24000000000, true);
+    $var: int64 e <- ctl.ext_new(8388608, 5, 0);
+    $if (ctl.map_extent(e, cpu, TIER_DRAM, 8388608) != 0) { $ret 8; }
+    $if (ctl.replica_event(e, cpu, RE_MAP_DONE, 0, 0) != 0 || ctl.ext[e].repl_state[0] != RS_HOST_OWNED) { $ret 9; }
+    $if (ctl.map_extent(e, g0, TIER_VRAM, 9999999999) != ERR_UC_MAP_OUT_OF_BOUNDS) { $ret 10; }
+    $if (ctl.map_extent(e, g0, TIER_VRAM, 8388608) != 0) { $ret 11; }
+    # a read copy: the source stays authoritative until the copy is done, both end shared, the version stays
+    $if (ctl.transfer_start(e, cpu, g0) != 0) { $ret 12; }
+    $if (ctl.repl_state_of(e, cpu) != RS_MIGRATING || ctl.repl_state_of(e, g0) != RS_MIGRATING) { $ret 13; }
+    $if (ctl.transfer_done(e, cpu, g0, 0) != 0) { $ret 14; }
+    $if (ctl.repl_state_of(e, cpu) != RS_SHARED_READONLY || ctl.repl_state_of(e, g0) != RS_SHARED_READONLY || ctl.ext[e].version != 1) { $ret 15; }
+    $if (ctl.resident_bytes(e, g0) != 8388608) { $ret 16; }
+    # a write by the device: the others are invalidated and the version moves on
+    $if (ctl.record_write(e, g0) != 0) { $ret 17; }
+    $if (ctl.repl_state_of(e, g0) != RS_DEVICE_OWNED || ctl.repl_state_of(e, cpu) != RS_ABSENT || ctl.ext[e].version != 2) { $ret 18; }
+    $if (ctl.resident_bytes(e, cpu) != 0) { $ret 19; }
+    # a failed transfer leaves the source authoritative
+    $if (ctl.transfer_start(e, g0, cpu) != 0) { $ret 20; }
+    $if (ctl.transfer_fault(e, g0, cpu) != ERR_UC_COPY_FAILED) { $ret 21; }
+    $if (ctl.repl_state_of(e, g0) != RS_DEVICE_OWNED || ctl.repl_state_of(e, cpu) != RS_ABSENT) { $ret 22; }
+    # a transfer from an absent replica, and a write on an absent replica, are conflicts
+    $if (ctl.transfer_start(e, cpu, g1) != ERR_UC_RESIDENCY_CONFLICT) { $ret 23; }
+    $if (ctl.record_write(e, cpu) != ERR_UC_RESIDENCY_CONFLICT) { $ret 24; }
+    # two owners of one version is a coherence violation (and the write is refused)
+    ctl.ext[e].repl_state[ctl.repl_find(e, cpu)] <- RS_HOST_OWNED;
+    ctl.ext[e].repl_version[ctl.repl_find(e, cpu)] <- ctl.ext[e].version;
+    ctl.seal_extent(e);
+    $if (ctl.record_write(e, g0) != ERR_UC_COHERENCE_VIOLATION) { $ret 25; }
+    $if (ctl.check_invariants() == 0) { $ret 26; }
+    ctl.ext[e].repl_state[ctl.repl_find(e, cpu)] <- RS_ABSENT;
+    ctl.seal_extent(e);
+    $if (ctl.check_invariants() != 0) { $ret 27; }
+    # the residency query is a copy, and it refuses an extent whose record was altered
+    $var: ResView rv;
+    $if (ctl.residency_query(A_LO, A_HI, ctl.ext[e].id, &mut rv) != 0 || rv.version != 2 || rv.nrepl != 2) { $ret 28; }
+    $if (rv.state[ctl.repl_find(e, g0)] != RS_DEVICE_OWNED) { $ret 29; }
+    $if (ctl.residency_query(A_LO, A_HI, 99999, &mut rv) != ERR_UC_MAP_OUT_OF_BOUNDS) { $ret 30; }
+    ctl.ext[e].bytes <- ctl.ext[e].bytes + 1;
+    $if (ctl.residency_query(A_LO, A_HI, ctl.ext[e].id, &mut rv) != ERR_UC_COHERENCE_VIOLATION) { $ret 31; }
+    ctl.ext[e].bytes <- ctl.ext[e].bytes - 1;
+    $if (ctl.residency_query(A_LO, A_HI, ctl.ext[e].id, &mut rv) != 0) { $ret 32; }
+    # a launch with a stale version, and with an unknown extent
+    $var: WorkNode n <- new_node(1, WC_DATA_PARALLEL, 10, 1, 10, 10);
+    add_acc(&mut n, ctl.ext[e].id, ACC_READ);
+    $var: int64 ns <- ctl.submit_node(&n);
+    $if (ctl.launch_check(ns) != ERR_UC_VERSION_STALE) { $ret 33; }
+    ctl.work[ns].acc[0].version <- 2;
+    $if (ctl.launch_check(ns) != 0) { $ret 34; }
+    ctl.work[ns].acc[0].ext <- 777;
+    $if (ctl.launch_check(ns) != ERR_UC_MAP_OUT_OF_BOUNDS) { $ret 35; }
+    # secrets never go to the compressed or the storage tiers
+    $var: int64 sec <- ctl.ext_new(1048576, 5, XF_SECRET);
+    $if (ctl.map_extent(sec, cpu, TIER_ZRAM, 1048576) != ERR_UC_RESIDENCY_CONFLICT) { $ret 36; }
+    $if (ctl.map_extent(sec, cpu, TIER_STORAGE, 1048576) != ERR_UC_RESIDENCY_CONFLICT) { $ret 37; }
+    $if (ctl.map_extent(sec, cpu, TIER_DRAM, 1048576) != 0) { $ret 38; }
+    # capability tokens
+    $var: int64 tk <- ctl.token_issue(5, 3, (1 <&s OP_LAUNCH) | (1 <&s OP_COPY), 1, 3, 0);
+    $if (tk <= 0) { $ret 39; }
+    $if (ctl.token_check(tk, 0, OP_LAUNCH, 2) != 0 || ctl.token_check(tk, 1, OP_COPY, 3) != 0) { $ret 40; }
+    $if (ctl.token_check(tk, 2, OP_LAUNCH, 2) != ERR_UC_CAPABILITY_DENIED) { $ret 41; }
+    $if (ctl.token_check(tk, 0, OP_COMPILE, 2) != ERR_UC_CAPABILITY_DENIED) { $ret 42; }
+    $if (ctl.token_check(tk, 0, OP_LAUNCH, 9) != ERR_UC_CAPABILITY_DENIED) { $ret 43; }
+    $if (ctl.token_check(tk + 99, 0, OP_LAUNCH, 2) != ERR_UC_CAPABILITY_DENIED) { $ret 44; }
+    $var: int64 tslot <- ctl.token_find(tk);
+    ctl.tok[tslot].device_mask <- 15;
+    $if (ctl.token_check(tk, 2, OP_LAUNCH, 2) != ERR_UC_CAPABILITY_DENIED) { $ret 45; }
+    ctl.tok[tslot].device_mask <- 3;
+    $if (ctl.token_check(tk, 0, OP_LAUNCH, 2) != 0) { $ret 46; }
+    $var: int64 tk2 <- ctl.token_issue(6, 1, 1 <&s OP_LAUNCH, 1, 9, 5);
+    ctl.tick <- 6;
+    $if (ctl.token_check(tk2, 0, OP_LAUNCH, 2) != ERR_UC_CAPABILITY_DENIED) { $ret 47; }
+    ctl.token_revoke(tk);
+    $if (ctl.token_check(tk, 0, OP_LAUNCH, 2) != ERR_UC_CAPABILITY_DENIED) { $ret 48; }
+    # a packet that names a token
+    $var: Command cm;
+    cm.op <- OP_MAP; cm.work_id <- 3; cm.ext <- 2; cm.device <- 0; cm.tier <- 2; cm.bytes <- 10; cm.flag <- 0;
+    $var: Packet p;
+    ctl.pack_command(&cm, &mut p);
+    $if (ctl.check_packet(&p, 2) != ERR_UC_CAPABILITY_DENIED) { $ret 49; }
+    $var: int64 tk3 <- ctl.token_issue(7, 1, 1 <&s OP_MAP, 1, 9, 0);
+    p.put64(32, tk3);
+    p.seal_crc();
+    $if (ctl.check_packet(&p, 2) != 0) { $ret 50; }
+    $if (!ctl.packet_fresh(&p)) { $ret 51; }
+    ctl.set_epoch(ctl.epoch + 1);
+    $if (ctl.packet_fresh(&p)) { $ret 52; }
+    $ret 0;
+}

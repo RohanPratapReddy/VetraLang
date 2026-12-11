@@ -1,0 +1,20 @@
+$lang: 6;
+# derivative and integral catalog binding layers link, and a function without an implementation gives not-a-number
+
+$import: ../../../vetra/vdk/vre/vlib/_base/math/calculus/grad/bd::{ gs_abs_1, gs_abs_2 };
+$import: ../../../vetra/vdk/vre/vlib/_base/math/calculus/integral/xd1::{ x_3_d };
+
+$test: "an implemented binding gives its value" {
+    $assert(gs_abs_1(-2.5) == 2.5);
+}
+
+$test: "an unimplemented binding gives not a number" {
+    $var: float64 v <- gs_abs_2(1.0, 2.0);
+    $assert(v != v);
+}
+
+$test: "an integral catalog function links and runs" {
+    $var: $list[float64] p <- [3.0];
+    $var: $list[$fn(float64) -> float64] fs <- [];
+    $assert(x_3_d(2.0, &p, &fs) == 6.0);
+}

@@ -1,0 +1,58 @@
+$lang: 6;
+# log_line_format_test.vtra : one log line after a template (log_records/line_format). The expected lines of the first
+# four cases were produced with the formatter of the Python logging module. The others check that values cannot end or
+# forge a line and that bad templates, levels and short buffers are refused. The exit status is the number of the failed case.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/log_records/line_format;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/log_records/level_configuration;
+
+$fn: same(out: &[uint8], length: uint64, want: &[uint8]) -> bool {
+    $if (length != want.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < length) { $if (out[i] != want[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn: gives(template: &[uint8], logger: &[uint8], level: uint64, message: &[uint8], time_text: &[uint8], want: &[uint8]) -> bool {
+    $var: Arr[uint8:256] out;
+    $var: uint64 length <- 99;
+    $if (log_format_line(template, logger, level, message, time_text, &mut out[0:256], &mut length) != LOG_FORMAT_OK) { $ret false; }
+    $ret same(out[0:256], length, want);
+}
+
+$fn: refused(template: &[uint8], level: uint64, room: uint64, reason: uint64) -> bool {
+    $var: Arr[uint8:64] out;
+    $var: uint64 length <- 99;
+    $var: uint64 status <- log_format_line(template, "n", level, "message", "t", &mut out[0:room], &mut length);
+    $ret status == reason && length == 0;
+}
+
+$fn: main() -> int64 {
+    $if (!gives("%(asctime)s %(levelname)-8s|%(name)12s| %(message)s 100%%", "app.db", LOG_LEVEL_WARNING, "slow query", "2026-12-05 10:00:00",
+        "2026-12-05 10:00:00 WARNING |      app.db| slow query 100%")) { $ret 1; }
+    $if (!gives("[%(levelname)10s] %(name)-4s%(message)s", "été", LOG_LEVEL_ERROR, "naïve €", "t", "[     ERROR] été naïve €")) { $ret 2; }
+    $if (!gives("%(levelname)s:%(name)s:%(message)s", "root", LOG_LEVEL_DEBUG, "a\tb", "t", "DEBUG:root:a\tb")) { $ret 3; }
+    $if (!gives("%(levelname)-3s.", "x", LOG_LEVEL_CRITICAL, "", "t", "CRITICAL.")) { $ret 4; }
+    # line breaks, other control characters and separators stay inside the one line
+    $if (!gives("%(message)s", "n", LOG_LEVEL_INFO, "a\nINFO forged\r\n", "t", "a\\nINFO forged\\r\\n")) { $ret 5; }
+    $var: Arr[uint8:8] raw;
+    raw[0] <- 0; raw[1] <- 27; raw[2] <- 0xE2; raw[3] <- 0x80; raw[4] <- 0xA8; raw[5] <- 0xC2; raw[6] <- 0x85; raw[7] <- 0xFF;
+    $if (!gives("%(name)s", raw[0:8], LOG_LEVEL_INFO, "m", "t", "\\x00\\x1b\\u2028\\x85\\xff")) { $ret 6; }
+    # the width counts the characters as written
+    $if (!gives("%(message)4s|", "n", LOG_LEVEL_INFO, "\n", "t", "  \\n|")) { $ret 7; }
+    $if (!refused("%(pathname)s", LOG_LEVEL_INFO, 64, LOG_FORMAT_SYNTAX)) { $ret 8; }
+    $if (!refused("%s", LOG_LEVEL_INFO, 64, LOG_FORMAT_SYNTAX)) { $ret 9; }
+    $if (!refused("%(name)d", LOG_LEVEL_INFO, 64, LOG_FORMAT_SYNTAX)) { $ret 10; }
+    $if (!refused("%(name", LOG_LEVEL_INFO, 64, LOG_FORMAT_SYNTAX)) { $ret 11; }
+    $if (!refused("%(name)257s", LOG_LEVEL_INFO, 64, LOG_FORMAT_SYNTAX)) { $ret 12; }
+    $if (!refused("%(name)99999999999999999999s", LOG_LEVEL_INFO, 64, LOG_FORMAT_SYNTAX)) { $ret 13; }
+    $if (!refused("one\ntwo", LOG_LEVEL_INFO, 64, LOG_FORMAT_SYNTAX)) { $ret 14; }
+    $if (!refused("trailing %", LOG_LEVEL_INFO, 64, LOG_FORMAT_SYNTAX)) { $ret 15; }
+    $if (!refused("%(message)s", LOG_LEVEL_OFF, 64, LOG_FORMAT_LEVEL)) { $ret 16; }
+    $if (!refused("%(message)s", 0, 64, LOG_FORMAT_LEVEL)) { $ret 17; }
+    $if (!refused("%(message)s", LOG_LEVEL_INFO, 6, LOG_FORMAT_SPACE)) { $ret 18; }
+    $if (!refused("%(name)200s", LOG_LEVEL_INFO, 64, LOG_FORMAT_SPACE)) { $ret 19; }
+    $var: Arr[uint8:64] out;
+    $var: uint64 length <- 0;
+    $if (log_format_line("%(message)s", "n", LOG_LEVEL_INFO, "seven..", "t", &mut out[0:7], &mut length) != LOG_FORMAT_OK || length != 7) { $ret 20; }
+    $ret 0;
+}

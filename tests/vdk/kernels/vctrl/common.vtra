@@ -1,0 +1,178 @@
+
+# ---- the common set up of the cases ------------------------------------------------------------------------------------------------------------------------
+$var: uint64 A_LO <- 0;
+$var: uint64 A_HI <- 0;
+$fn: boot_ctl(seed: uint64) -> void {
+    ctl.bind(seed, 1);
+    A_LO <- ctl.authority_lo();
+    A_HI <- ctl.authority_hi();
+    ctl.supervisor_init(4, 8, 2);
+    fab_reset(seed);
+    ctl.port.set_budget <- fab_set_budget;
+    ctl.port.budget_stats <- fab_budget_stats;
+    ctl.port.bound <- 1;
+}
+$fn: fresh(seed: uint64) -> void {
+    ctl.unbind(ctl.authority_lo(), ctl.authority_hi());
+    boot_ctl(seed);
+}
+# physical memory of a pool as the fabric knows it (what is free at the start)
+$fn: fab_pool(slot: int64, bytes: int64) -> void { fab.phys[slot] <- bytes; }
+$fn: add_cpu_dev(cores: int64, gflops: int64, mem: int64, amx: bool) -> int64 {
+    $var: Caps c;
+    caps_cpu(&mut c, 0, cores, gflops, mem, amx);
+    fab_pool(BUDGET_HOST_BASE + TIER_DRAM, mem);
+    $var: int64 d <- ctl.add_device(&c);
+    ctl.bring_up(d);
+    $ret d;
+}
+$fn: add_gpu_dev(ordinal: int64, tflops: int64, vram: int64, peer: bool) -> int64 {
+    $var: Caps c;
+    caps_gpu_discrete(&mut c, ordinal, 80, tflops, vram, peer);
+    $var: int64 d <- ctl.add_device(&c);
+    fab_pool(d, vram);
+    ctl.init_device_budget(d);
+    ctl.bring_up(d);
+    $ret d;
+}
+$fn: add_unified_dev(tflops: int64, shared: int64) -> int64 {
+    $var: Caps c;
+    caps_gpu_unified(&mut c, 0, 16, tflops, shared);
+    $var: int64 d <- ctl.add_device(&c);
+    ctl.bring_up(d);
+    $ret d;
+}
+$fn: new_node(fn_hash: int64, klass: int64, elems: int64, mflops: int64, bin: int64, bout: int64) -> WorkNode {
+    $var: WorkNode n;
+    n.work_id <- 0;
+    n.fn_hash <- fn_hash;
+    n.kind <- KIND_KERNEL;
+    n.klass <- klass;
+    n.elems <- elems;
+    n.mflops <- mflops;
+    n.bytes_in <- bin;
+    n.bytes_out <- bout;
+    n.nacc <- 0;
+    n.ndeps <- 0;
+    n.lane <- LANE_P1;
+    n.hint_kind <- HINT_ANY;
+    n.hint_dev <- 0;
+    n.hint_strict <- 0;
+    n.deadline_ns <- 0;
+    n.req_caps <- 0;
+    n.task_group <- 0;
+    n.shape_bucket <- 0;
+    n.compilable <- 0;
+    n.code_ready_mask <- 0 - 1;
+    n.saved_bytes <- 0;
+    n.recompute_mflops <- 0;
+    n.task_cap <- 0;
+    $ret n;
+}
+$fn: add_acc(n: &mut WorkNode, ext_id: int64, kind: int64) -> void {
+    n.acc[n.nacc].ext <- ext_id;
+    n.acc[n.nacc].version <- 1;
+    n.acc[n.nacc].kind <- kind;
+    n.nacc <- n.nacc + 1;
+}
+# decide one item and return its decision (the item index in the table is returned through slot)
+$fn: decide_one(w: int64, out: &mut Decision) -> int64 {
+    $var: Arr[int64:64] idx;
+    $var: Arr[Decision:64] ds;
+    idx[0] <- w;
+    $var: int64 r <- ctl.decide(A_LO, A_HI, &idx, 1, &mut ds);
+    *out <- ds[0];
+    $ret r;
+}
+
+# ---- simulated parties: behaviours behind the supervision hooks (health, quiesce, drain, resume, reset, on_signal, status) ----------------------------------
+$struct: Sim {
+    Arr[int64:64] health;
+    Arr[int64:64] status_rc;
+    Arr[int64:64] quiesce_rc;
+    Arr[int64:64] drain_rc;
+    Arr[int64:64] stuck;
+    Arr[int64:64] resets;
+    Arr[int64:64] resumes;
+    Arr[int64:64] quiesces;
+    Arr[int64:64] drains;
+    Arr[int64:64] sig_total;
+    Arr[int64:64] sig_last;
+    Arr[int64:64] sig_seen;
+    Arr[int64:64] start_seq;
+    Arr[int64:64] drain_seq;
+    Arr[int64:64] sig_rc;
+    Arr[int64:64] mute;
+    Arr[int64:64] frozen;
+    Arr[int64:64] prog;
+    int64 seq;
+}
+$var: Sim sim;
+$fn: sim_clear() -> void {
+    $for (i in 0..64) {
+        sim.health[i] <- 0; sim.status_rc[i] <- 1; sim.quiesce_rc[i] <- 0; sim.drain_rc[i] <- 0; sim.stuck[i] <- 0;
+        sim.resets[i] <- 0; sim.resumes[i] <- 0; sim.quiesces[i] <- 0; sim.drains[i] <- 0; sim.sig_total[i] <- 0; sim.sig_last[i] <- 0; sim.sig_seen[i] <- 0;
+        sim.start_seq[i] <- 0; sim.drain_seq[i] <- 0; sim.sig_rc[i] <- 0; sim.mute[i] <- 0; sim.frozen[i] <- 0; sim.prog[i] <- 0;
+    }
+    sim.seq <- 1;
+}
+$fn: sim_health(pid: int64) -> int64 { $ret sim.health[pid]; }
+$fn: sim_quiesce(pid: int64) -> int64 { sim.quiesces[pid] <- sim.quiesces[pid] + 1; $ret sim.quiesce_rc[pid]; }
+$fn: sim_drain(pid: int64) -> int64 {
+    sim.drains[pid] <- sim.drains[pid] + 1;
+    sim.drain_seq[pid] <- sim.seq;
+    sim.seq <- sim.seq + 1;
+    $if (sim.stuck[pid] == 0) { sim.status_rc[pid] <- 0; }
+    $ret sim.drain_rc[pid];
+}
+$fn: sim_resume(pid: int64) -> int64 { sim.resumes[pid] <- sim.resumes[pid] + 1; $ret 0; }
+$fn: sim_reset(pid: int64) -> int64 {
+    sim.resets[pid] <- sim.resets[pid] + 1;
+    sim.start_seq[pid] <- sim.seq;
+    sim.seq <- sim.seq + 1;
+    sim.status_rc[pid] <- 1;
+    $ret 0;
+}
+$fn: sim_signal(arg: int64) -> int64 {
+    $var: int64 pid <- div_trunc(arg, 4096);
+    $var: int64 sig <- arg % 4096;
+    sim.sig_total[pid] <- sim.sig_total[pid] + 1;
+    sim.sig_last[pid] <- sig;
+    $if (sig < 63) { sim.sig_seen[pid] <- sim.sig_seen[pid] | (1 <&s sig); }
+    $ret sim.sig_rc[pid];
+}
+$fn: sim_status(pid: int64) -> int64 { $ret sim.status_rc[pid]; }
+$fn: bind_sim(pid: int64) -> void {
+    ctl.party[pid].port.health <- sim_health;
+    ctl.party[pid].port.quiesce <- sim_quiesce;
+    ctl.party[pid].port.drain <- sim_drain;
+    ctl.party[pid].port.resume <- sim_resume;
+    ctl.party[pid].port.reset <- sim_reset;
+    ctl.party[pid].port.on_signal <- sim_signal;
+    ctl.party[pid].port.status <- sim_status;
+    ctl.party[pid].port.bound <- 1;
+}
+# the three kernels with simulated hooks, an execution (4) and a daemon (5) above the pipeline
+$fn: boot_ecosystem() -> void {
+    sim_clear();
+    $for (i in 0..3) { bind_sim(i); }
+    $var: int64 ex <- ctl.party_register(PK_EXEC, 4444, PARTY_VCTRL, 0, 100, 4, 3);
+    $var: int64 dm <- ctl.party_register(PK_DAEMON, 5555, PARTY_VCTRL, 0, 101, 4, 3);
+    bind_sim(ex);
+    bind_sim(dm);
+}
+# the simulated parties send their heartbeats (unless muted; a frozen party reports no progress) and the supervisor ticks
+$fn: run_ticks(from: int64, count: int64) -> int64 {
+    $var: int64 t <- from;
+    $while (t < from + count) {
+        $for (p in 0..PARTY_MAX) {
+            $if (p != PARTY_VCTRL && ctl.party_live(p) && sim.mute[p] == 0) {
+                $if (sim.frozen[p] == 0) { sim.prog[p] <- sim.prog[p] + 1; }
+                ctl.heartbeat(p, t, sim.prog[p]);
+            }
+        }
+        ctl.supervise_tick(t);
+        t <- t + 1;
+    }
+    $ret t;
+}

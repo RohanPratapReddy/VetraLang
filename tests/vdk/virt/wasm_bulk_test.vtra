@@ -1,0 +1,152 @@
+$lang: 6;
+# wasm_bulk_test.vtra : passive and declarative segments, memory.init, data.drop, table.init, elem.drop and table.copy, over a module assembled here.
+$import: ../../../vetra/others/virt/wasm;
+
+$fn: section(out: &mut $list[uint8], id: uint8, part: &$list[uint8]) -> void {
+    $assert(part.len() < 128);
+    out.push(id);
+    out.push(part.len() as uint8);
+    $var: uint64 i <- 0;
+    $while (i < part.len()) { out.push(part[i]); i <- i + 1; }
+}
+
+$fn: body(out: &mut $list[uint8], code: &$list[uint8]) -> void {
+    out.push((code.len() + 2) as uint8);
+    out.push(0);
+    $var: uint64 i <- 0;
+    $while (i < code.len()) { out.push(code[i]); i <- i + 1; }
+    out.push(0x0B);
+}
+
+# the three operands, then the instruction behind the prefix with its immediates
+$fn: bulk(out: &mut $list[uint8], tail: &$list[uint8]) -> void {
+    $var: $list[uint8] code <- [0x20, 0, 0x20, 1, 0x20, 2, 0xFC];
+    $var: uint64 i <- 0;
+    $while (i < tail.len()) { code.push(tail[i]); i <- i + 1; }
+    body(out, &code);
+}
+
+# functions a to i: memory.init of segment 0 and of segment 1, data.drop 0, table.init 0, elem.drop 0, table.copy, two constants (7 and 9) and an indirect
+# call of the slot given. `count` is the data count section, 255 for none.
+$fn: assembled(count: uint8, elements: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] m <- [0, 97, 115, 109, 1, 0, 0, 0];
+    $var: $list[uint8] types <- [3, 0x60, 3, 0x7F, 0x7F, 0x7F, 0, 0x60, 0, 1, 0x7F, 0x60, 1, 0x7F, 1, 0x7F];
+    section(&mut m, 1, &types);
+    $var: $list[uint8] functions <- [9, 0, 0, 0, 0, 0, 0, 1, 1, 2];
+    section(&mut m, 3, &functions);
+    $var: $list[uint8] table <- [1, 0x70, 0, 8];
+    section(&mut m, 4, &table);
+    $var: $list[uint8] memory <- [1, 0, 1];
+    section(&mut m, 5, &memory);
+    $var: $list[uint8] exports <- [9];
+    $var: uint8 k <- 0;
+    $while (k < 9) { exports.push(1); exports.push(97 + k); exports.push(0); exports.push(k); k <- k + 1; }
+    section(&mut m, 7, &exports);
+    section(&mut m, 9, elements);
+    $if (count != 255) { $var: $list[uint8] announced <- []; announced.push(count); section(&mut m, 12, &announced); }
+    $var: $list[uint8] code <- [9];
+    $var: $list[uint8] a <- [8, 0, 0];
+    bulk(&mut code, &a);
+    $var: $list[uint8] b <- [8, 1, 0];
+    bulk(&mut code, &b);
+    $var: $list[uint8] c <- [0xFC, 9, 0];
+    body(&mut code, &c);
+    $var: $list[uint8] d <- [12, 0, 0];
+    bulk(&mut code, &d);
+    $var: $list[uint8] e <- [0xFC, 13, 0];
+    body(&mut code, &e);
+    $var: $list[uint8] f <- [14, 0, 0];
+    bulk(&mut code, &f);
+    $var: $list[uint8] g <- [0x41, 7];
+    body(&mut code, &g);
+    $var: $list[uint8] h <- [0x41, 9];
+    body(&mut code, &h);
+    $var: $list[uint8] i <- [0x20, 0, 0x11, 1, 0];
+    body(&mut code, &i);
+    section(&mut m, 10, &code);
+    # a passive segment of four bytes, an active one of two at 32
+    $var: $list[uint8] data <- [2, 1, 4, 1, 2, 3, 4, 0, 0x41, 32, 0x0B, 2, 5, 6];
+    section(&mut m, 11, &data);
+    $ret m;
+}
+
+# a passive segment (functions g and h), a declarative one, and an active one in the form that names the table (h at 6)
+$fn: segments() -> $list[uint8] {
+    $ret [3, 1, 0, 2, 6, 7, 3, 0, 1, 6, 2, 0, 0x41, 6, 0x0B, 0, 1, 7];
+}
+
+$fn: instance() -> WasmInstance {
+    $var: $list[uint8] s <- segments();
+    $ret WasmInstance_new(assembled(2, &s), ResourceLimits_default()).unwrap();
+}
+
+$fn: three(i: &mut WasmInstance, name: str, a: uint64, b: uint64, c: uint64) -> Result[uint64, WasmFault] {
+    $var: $list[uint64] args <- [];
+    args.push(a);
+    args.push(b);
+    args.push(c);
+    $ret WasmInstance_call(i, name, &args);
+}
+
+$fn: slot(i: &mut WasmInstance, at: uint64) -> uint64 {
+    $var: $list[uint64] args <- [];
+    args.push(at);
+    $match (WasmInstance_call(i, "i", &args)) {
+        Ok(v) => { $ret v; }
+        Err(e) => { $assert(e.code == VirtWasmError::ERR_VIRT_WASM_TABLE_ACCESS_FAULT); $ret 0; }
+    }
+}
+
+$test: "memory_init_and_data_drop" {
+    $var: WasmInstance i <- instance();
+    $assert(i.memory[32] == 5 && i.memory[33] == 6 && i.memory[0] == 0);
+    three(&mut i, "a", 10, 1, 3).unwrap();
+    $assert(i.memory[9] == 0 && i.memory[10] == 2 && i.memory[12] == 4 && i.memory[13] == 0);
+    $assert(three(&mut i, "a", 0, 2, 3).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_LINEAR_MEMORY_OUT_OF_BOUNDS && i.memory[0] == 0);
+    $assert(three(&mut i, "a", 65534, 0, 4).is_err() && i.memory[65534] == 0);
+    $assert(three(&mut i, "a", 65536, 4, 0).is_ok() && three(&mut i, "a", 0, 5, 0).is_err() && three(&mut i, "a", 65537, 0, 0).is_err());
+    # an active segment is dropped once it was placed
+    $assert(three(&mut i, "b", 0, 0, 0).is_ok() && three(&mut i, "b", 0, 0, 1).is_err());
+    three(&mut i, "c", 0, 0, 0).unwrap();
+    $assert(three(&mut i, "a", 0, 0, 1).is_err() && three(&mut i, "a", 0, 0, 0).is_ok() && i.memory[10] == 2);
+}
+
+$test: "table_init_copy_and_elem_drop" {
+    $var: WasmInstance i <- instance();
+    $assert(slot(&mut i, 6) == 9 && slot(&mut i, 0) == 0);
+    three(&mut i, "d", 0, 0, 2).unwrap();
+    $assert(slot(&mut i, 0) == 7 && slot(&mut i, 1) == 9 && slot(&mut i, 2) == 0);
+    three(&mut i, "f", 2, 0, 1).unwrap();
+    $assert(slot(&mut i, 2) == 7);
+    # overlapping, upwards and downwards
+    three(&mut i, "f", 1, 0, 3).unwrap();
+    $assert(slot(&mut i, 1) == 7 && slot(&mut i, 2) == 9 && slot(&mut i, 3) == 7);
+    three(&mut i, "f", 0, 1, 3).unwrap();
+    $assert(slot(&mut i, 0) == 7 && slot(&mut i, 1) == 9 && slot(&mut i, 2) == 7);
+    $assert(three(&mut i, "d", 7, 0, 2).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_TABLE_ACCESS_FAULT && slot(&mut i, 7) == 0);
+    $assert(three(&mut i, "d", 0, 1, 2).is_err() && three(&mut i, "f", 6, 0, 3).is_err() && three(&mut i, "f", 8, 8, 0).is_ok());
+    three(&mut i, "e", 0, 0, 0).unwrap();
+    $assert(three(&mut i, "d", 0, 0, 1).is_err() && three(&mut i, "d", 0, 0, 0).is_ok() && slot(&mut i, 0) == 7);
+}
+
+$test: "refused_modules" {
+    $var: $list[uint8] s <- segments();
+    # a data count that does not match, and memory.init without the section
+    $assert(WasmModule_validate(assembled(3, &s)).is_err());
+    $assert(WasmModule_validate(assembled(1, &s)).is_err() && WasmModule_validate(assembled(255, &s)).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED);
+    # a segment of expressions is read, but table.init into a table of functions refuses one of host references; another element kind, another table, no
+    # segment for table.init
+    $var: $list[uint8] expressions <- [1, 5, 0x70, 0];
+    $assert(WasmModule_validate(assembled(2, &expressions)).is_ok());
+    $var: $list[uint8] hosts <- [1, 5, 0x6F, 0];
+    $assert(WasmModule_validate(assembled(2, &hosts)).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED);
+    $var: $list[uint8] kind <- [1, 1, 1, 0];
+    $assert(WasmModule_validate(assembled(2, &kind)).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_UNSUPPORTED_PROPOSAL);
+    $var: $list[uint8] table <- [1, 2, 1, 0x41, 0, 0x0B, 0, 0];
+    $assert(WasmModule_validate(assembled(2, &table)).is_err());
+    $var: $list[uint8] none <- [0];
+    $assert(WasmModule_validate(assembled(2, &none)).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED);
+    # an active segment that does not fit stops instantiation
+    $var: $list[uint8] far <- [1, 0, 0x41, 8, 0x0B, 1, 6];
+    $assert(WasmInstance_new(assembled(2, &far), ResourceLimits_default()).is_err());
+}

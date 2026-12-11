@@ -1,0 +1,124 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    vm_fake_enable(17179869184, 8589934592);
+    $var: int64 t <- vm_attach_tenant(1);
+    $var: ptr rec <- vm_map(8192);
+    # lanes: the hot lane first, the middle and background lanes share by weight and nobody starves
+    $if (vm_tc_enqueue(3, 0, 10) != 0 - 8344 || vm_tc_link_set(TCL_STORAGE, 100) != 0 - 8344) { $ret 2; }
+    vm_tc_link_set(TCL_STORAGE, 1 <&s 30); vm_tc_link_set(TCL_CPU_GPU, 1 <&s 30);
+    $var: int64 hot <- vm_tc_enqueue(0, TCL_CPU_GPU, 8192);
+    $var: int64 mid <- vm_tc_enqueue(1, TCL_CPU_GPU, 1 <&s 22);
+    $var: int64 bg <- vm_tc_enqueue(2, TCL_STORAGE, 1 <&s 22);
+    $if (vm_tc_dispatch(8192) != 8192 || vm_tc_served(0) != 8192 || vm_tc_served(1) != 0) { $ret 3; }
+    vm_set_clock(100000);
+    vm_tc_dispatch(655360);
+    $if (vm_tc_served(1) <= vm_tc_served(2) || vm_tc_served(2) <= 0) { $ret 4; }
+    $var: int64 before <- vm_tc_served(2);
+    $var: int64 i <- 0;
+    $while (i < 8) { vm_set_clock(100000 + i * 50); vm_tc_dispatch(4096); i <- i + 1; }
+    $if (vm_tc_served(2) <= before) { $ret 5; }
+    $if (vm_tc_complete(hot) != 0) { $ret 6; }
+    $if (vm_tc_complete(mid) <= 0 || vm_tc_complete(hot) >= 0) { $ret 7; }
+    $var: int64 round <- 0;
+    $var: int64 left <- 1;
+    $while (left > 0 && round < 4000) { vm_set_clock(200000 + round * 1000); vm_tc_dispatch(1 <&s 23); left <- vm_tc_complete(bg); round <- round + 1; }
+    $if (left != 0) { $ret 44; }
+    left <- vm_tc_complete(mid);
+    $while (left > 0 && round < 8000) { vm_tc_dispatch(1 <&s 23); left <- vm_tc_complete(mid); round <- round + 1; }
+    $if (left > 0) { $ret 45; }
+    # credits: above the watermark compute moves first, data waits when it cannot
+    vm_tc_link_set(TCL_POOL, 8192);
+    $var: int64 p <- vm_tc_enqueue(1, TCL_POOL, 65536);
+    vm_tc_dispatch(1 <&s 20);
+    $if (vm_tc_util_milli(TCL_POOL) < 850 || vm_tc_action(TCL_POOL) != TCA_REROUTE) { $ret 8; }
+    vmem_set_elastic_policy(1, 900, 900, 900, 0, 1, 1);
+    $if (vm_tc_action(TCL_POOL) != TCA_THROTTLE) { $ret 9; }
+    vm_tc_complete(p);
+    $if (vm_tc_action(TCL_POOL) != TCA_ADMIT) { $ret 10; }
+    $if (vm_tc_link_of(1, 2) != TCL_CPU_GPU || vm_tc_link_of(1, 1) != TCL_DEVICE || vm_tc_link_of(2, 5) != TCL_STORAGE || vm_tc_link_of(2, 3) != TCL_POOL) { $ret 11; }
+    # completion interrupts wake what waits, the ring never allocates and counts what it drops
+    $var: int64 h <- vm_alloc(t, 4096, 2, 64);
+    $if (vm_xfer_begin(h) != 0 || vm_page_valid(h)) { $ret 12; }
+    $var: int64 k <- vm_cont_park(h);
+    $if (vm_cont_state(k) != CONT_FROZEN || vm_cont_release(k) >= 0) { $ret 13; }
+    vm_isr_post(IRK_FILLED, h);
+    $if (vm_isr_bottom() != 1 || !vm_page_valid(h) || vm_cont_state(k) != CONT_READY || vm_cont_release(k) != 0) { $ret 14; }
+    $var: int64 d <- vm_dma_begin(t, h);
+    $if (d < 0) { $ret 15; }
+    vm_isr_post(IRK_DMA_DONE, d);
+    $if (vm_isr_bottom() != 1 || vm_ad_info(h, HI_PINS) != 0) { $ret 16; }
+    i <- 0;
+    $while (i < 300) { vm_isr_post(IRK_FILLED, 0 - 5); i <- i + 1; }
+    $if (vm_isr_dropped() != 44 || vm_isr_bottom() != 256) { $ret 17; }
+    # a shared pin lasts until the last holder drops it
+    $if (vm_pin_into_shared(t, h) >= 0) { $ret 18; }
+    vmem_pin(t, h);
+    $var: int64 s <- vm_pin_into_shared(t, h);
+    $if (s < 0 || vm_pin_share_clone(s) != 2 || vm_pin_share_drop(s) != 1 || vm_ad_info(h, HI_PINS) != 1) { $ret 19; }
+    $if (vm_pin_share_drop(s) != 0 || vm_ad_info(h, HI_PINS) != 0 || vm_pin_share_drop(s) >= 0) { $ret 20; }
+    # numbered borrow diagnostics
+    $var: int64 b <- vm_borrow(t, h, BK_SHARED, 1);
+    $if (vm_borrow_check(h, BOP_ASSIGN) != 0 - 2002 || vm_borrow_check(h, BOP_MOVE) != 0 - 2003 || vm_borrow_check(h, BOP_EXCLUSIVE) != 0 - 2001) { $ret 21; }
+    $if (vm_borrow_check(h, BOP_AWAIT) != 0 || vm_borrow_check(h, BOP_SHARE) != 0 - 2008 || vm_borrow_check(h, BOP_FOREIGN) != 0 - 2009) { $ret 22; }
+    vm_borrow_release(b);
+    b <- vm_borrow(t, h, BK_EXCL, 1);
+    $if (vm_borrow_check(h, BOP_AWAIT) != 0 - 2006 || vm_borrow_check(h, BOP_SEND) != 0 - 2007) { $ret 23; }
+    vm_borrow_release(b);
+    $if (vm_borrow_check(h, BOP_ASSIGN) != 0 || vm_borrow_check(999999, BOP_USE) != 0 - 2004) { $ret 24; }
+    $if (vm_u8(vm_borrow_diag_name(2009)) != 69 || vm_u8(vm_borrow_diag_name(1)) != 0) { $ret 25; }
+    # containers: empty owns nothing, growth doubles from the minimum
+    $if (vm_grow_capacity(CT_STR, 0, 1) != 16 || vm_grow_capacity(CT_LIST, 0, 1) != 8 || vm_grow_capacity(CT_LIST, 8, 9) != 16 || vm_grow_capacity(CT_STACK, 8, 100) != 100 || vm_grow_capacity(CT_STR, 32, 10) != 32) { $ret 26; }
+    $var: int64 c <- vm_container_reserve(t, 0, CT_LIST, 0, 0, 8, rec);
+    $if (c != 0 || vm_rd(rec, 0) != 0) { $ret 27; }
+    c <- vm_container_reserve(t, 0, CT_LIST, 0, 3, 8, rec);
+    $if (c <= 0 || vm_rd(rec, 0) != 8 || vm_rd(vm_tt_find(c), TR_LEN) != 88) { $ret 28; }
+    $if (vm_container_reserve(t, c, CT_LIST, 8, 9, 8, rec) != c || vm_rd(vm_tt_find(c), TR_LEN) != 152 || vm_container_header(CT_STACK) != 32) { $ret 29; }
+    # the hash of the standard and the release record
+    $var: ptr dg <- vm_map(4096);
+    vm_sha256("abc", 3, dg);
+    $if (vm_u8(dg) != 0xba || vm_u8(dg + 1) != 0x78 || vm_u8(dg + 31) != 0xad) { $ret 30; }
+    vm_sha256("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 56, dg);
+    $if (vm_u8(dg) != 0x24 || vm_u8(dg + 31) != 0xc1) { $ret 31; }
+    $var: ptr rel <- vm_map(8192);
+    vm_release_begin(rel, 8192);
+    $if (vm_release_add(rel, 8192, 0, "/abs/name", "x", 1, 0) >= 0) { $ret 32; }
+    vm_release_add(rel, 8192, 0, "core.vtra", "x", 1, 0);
+    vm_release_add(rel, 8192, 1, "unit_a", "y", 1, 1);
+    vm_release_add(rel, 8192, 1, "unit_b", "z", 1, 0);
+    vm_release_add(rel, 8192, 1, "unit_c", "w", 1, 0);
+    $if (vm_release_finish(rel, 8192) != 0 || vm_rd(rel, REL_LEN) < 200) { $ret 33; }
+    $var: int64 n <- vm_rd(rel, REL_LEN);
+    $if (vm_u8(rel + REL_TEXT + n - 4) != 51 || vm_u8(rel + REL_TEXT + n - 3) != 51 || vm_u8(rel + REL_TEXT + n - 2) != 51) { $ret 34; }
+    # pool keys: only the named node opens, an old epoch or a changed byte does not
+    $var: ptr master <- vm_map(4096);
+    vm_random_bytes(master, 32);
+    $var: ptr fr <- vm_map(8192);
+    $var: ptr plain <- vm_map(8192);
+    $var: int64 fl <- vm_pool_seal(master, 7, 1, 2, 5, 1, "segment data here", 17, fr, 8192);
+    $if (fl != 97 || vm_pool_open(master, 2, 5, fr, fl, plain, 8192) != 17 || vm_u8(plain) != 115) { $ret 35; }
+    $if (vm_pool_open(master, 3, 5, fr, fl, plain, 8192) != 0 - 8348 || vm_pool_open(master, 2, 6, fr, fl, plain, 8192) != 0 - 8308) { $ret 36; }
+    store_u8(fr + 70, (vm_u8(fr + 70) ^ 1) as uint8);
+    $if (vm_pool_open(master, 2, 5, fr, fl, plain, 8192) != 0 - 8314) { $ret 37; }
+    $var: ptr k1 <- vm_map(4096);
+    $var: ptr k2 <- vm_map(4096);
+    vm_pool_key(k1, master, 7, 1, 2, 5); vm_pool_key(k2, master, 7, 2, 1, 5);
+    $if (!vm_mem_eq(k1, k2, 32)) { $ret 38; }
+    vm_pool_key(k2, master, 8, 1, 2, 5);
+    $if (vm_mem_eq(k1, k2, 32)) { $ret 39; }
+    # capability objects: rights only narrow, a name cannot climb, a guess opens nothing
+    $sys_mkdir("/root/.tmp/vmem_cap_dir", 448);
+    $var: int64 wf <- $sys_open("/root/.tmp/vmem_cap_dir/data.bin", 0x241, 0x180);
+    $sys_write(wf, "capability", 10); $sys_close(wf);
+    $var: int64 cap <- vm_scap_dir("/root/.tmp/vmem_cap_dir", SCR_READ | SCR_MAP);
+    $var: int64 m <- vm_scap_map(cap, t, "data.bin", 0, 10, MAP_READ);
+    $if (cap <= 0 || m < 0 || vm_ld8(vm_ptr_of(m)) != 99) { $ret 40; }
+    $if (vm_scap_map(cap, t, "data.bin", 0, 10, MAP_SHARED_WRITE) >= 0 || vm_scap_map(cap, t, "..", 0, 10, MAP_READ) >= 0 || vm_scap_map(cap, t, "a/b", 0, 10, MAP_READ) >= 0) { $ret 41; }
+    $if (vm_scap_narrow(cap, SCR_WRITE) >= 0 || vm_scap_map(cap + 256, t, "data.bin", 0, 10, MAP_READ) >= 0) { $ret 42; }
+    $var: int64 ro <- vm_scap_narrow(cap, SCR_READ);
+    $if (ro <= 0 || vm_scap_map(ro, t, "data.bin", 0, 10, MAP_READ) >= 0 || vm_scap_drop(cap) != 0 || vm_scap_map(cap, t, "data.bin", 0, 10, MAP_READ) >= 0) { $ret 43; }
+    $ret 0;
+}

@@ -1,0 +1,215 @@
+# placement: the worked example on four configurations, hints, feasibility, class defaults, locality, tie break, load balance, determinism modes, cache, signing, log
+$fn: main(int64 argc, ptr argv) -> int64 {
+    # ---- configuration A: a CPU only host, everything runs on the CPU, nothing is copied
+    boot_ctl(21);
+    $var: int64 cpu <- add_cpu_dev(16, 2000, 64000000000, true);
+    $var: WorkNode n1 <- new_node(101, WC_MATMUL | WC_COMPUTE_BOUND | WC_DATA_PARALLEL, 1048576, 8600, 71303168, 4194304);
+    $var: WorkNode n2 <- new_node(102, WC_ELEMENTWISE | WC_DATA_PARALLEL, 1048576, 1, 4194304, 4194304);
+    $var: int64 s1 <- ctl.submit_node(&n1);
+    $var: int64 s2 <- ctl.submit_node(&n2);
+    $var: Decision d;
+    $if (decide_one(s1, &mut d) != 1 || d.device != cpu) { $ret 1; }
+    $if (decide_one(s2, &mut d) != 1 || d.device != cpu) { $ret 2; }
+    $if (ctl.verify_decision(&d, ctl.epoch) != 0) { $ret 3; }
+    $var: int64 ncopy <- 0;
+    $for (i in 0..ctl.ncmd) { $if (ctl.cmd[i].op == OP_COPY) { ncopy <- ncopy + 1; } }
+    $if (ncopy != 0) { $ret 4; }
+    # ---- configuration C: a discrete GPU, the chain runs on the GPU, the big weight is copied, the small input is viewed over pinned memory
+    fresh(22);
+    cpu <- add_cpu_dev(16, 2000, 64000000000, true);
+    $var: int64 gpu <- add_gpu_dev(0, 4, 24000000000, false);
+    $var: int64 ew <- ctl.ext_new(67108864, 7, 0);
+    $var: int64 ex <- ctl.ext_new(4194304, 7, 0);
+    $var: int64 eo <- ctl.ext_new(4194304, 7, 0);
+    ctl.map_extent(ew, cpu, TIER_DRAM, 67108864);
+    ctl.replica_event(ew, cpu, RE_MAP_DONE, 0, 0);
+    ctl.map_extent(ex, cpu, TIER_DRAM, 4194304);
+    ctl.replica_event(ex, cpu, RE_MAP_DONE, 0, 0);
+    $var: WorkNode mm <- new_node(201, WC_MATMUL | WC_COMPUTE_BOUND | WC_DATA_PARALLEL, 1048576, 8600, 71303168, 4194304);
+    add_acc(&mut mm, ctl.ext[ew].id, ACC_READ);
+    add_acc(&mut mm, ctl.ext[ex].id, ACC_READ);
+    add_acc(&mut mm, ctl.ext[eo].id, ACC_WRITE);
+    $var: int64 sm <- ctl.submit_node(&mm);
+    $if (decide_one(sm, &mut d) != 1 || d.device != gpu) { $ret 5; }
+    $if (d.nres != 3) { $ret 6; }
+    $if (d.res_how[0] != ACCESS_COPY) { $ret 7; }
+    $if (d.res_how[1] != ACCESS_PINNED_VIEW) { $ret 8; }
+    $var: int64 hasmap <- 0;
+    $var: int64 hascopy <- 0;
+    $for (i in 0..ctl.ncmd) {
+        $if (ctl.cmd[i].op == OP_MAP && ctl.cmd[i].ext == ctl.ext[ew].id) { hasmap <- 1; }
+        $if (ctl.cmd[i].op == OP_COPY && ctl.cmd[i].ext == ctl.ext[ew].id && ctl.cmd[i].kind == CK_H2D) { hascopy <- 1; }
+    }
+    $if (hasmap != 1 || hascopy != 1) { $ret 9; }
+    $if (ctl.ext[ew].repl_state[ctl.repl_find(ew, cpu)] != RS_MIGRATING) { $ret 10; }
+    # the budget was charged for what the device holds
+    $if (ctl.bud[gpu].used < 67108864) { $ret 11; }
+    # ---- configuration B: unified memory, a zero copy view and no copy packet
+    fresh(23);
+    cpu <- add_cpu_dev(8, 1000, 32000000000, false);
+    $var: int64 agx <- add_unified_dev(10, 32000000000);
+    ew <- ctl.ext_new(67108864, 7, 0);
+    ctl.map_extent(ew, cpu, TIER_DRAM, 67108864);
+    ctl.replica_event(ew, cpu, RE_MAP_DONE, 0, 0);
+    mm <- new_node(301, WC_MATMUL | WC_COMPUTE_BOUND | WC_DATA_PARALLEL, 1048576, 8600, 67108864, 4194304);
+    add_acc(&mut mm, ctl.ext[ew].id, ACC_READ);
+    sm <- ctl.submit_node(&mm);
+    $if (decide_one(sm, &mut d) != 1 || d.device != agx) { $ret 12; }
+    $if (d.res_how[0] != ACCESS_ZERO_COPY) { $ret 13; }
+    ncopy <- 0;
+    $for (i in 0..ctl.ncmd) { $if (ctl.cmd[i].op == OP_COPY) { ncopy <- ncopy + 1; } }
+    $if (ncopy != 0) { $ret 14; }
+    # ---- configuration D: CPU workers plus a GPU: class defaults, hints, feasibility
+    fresh(24);
+    cpu <- add_cpu_dev(16, 2000, 64000000000, false);
+    gpu <- add_gpu_dev(0, 4, 24000000000, false);
+    $var: WorkNode ctlw <- new_node(401, WC_CONTROL_HEAVY | WC_SEQUENTIAL, 100, 0, 1024, 1024);
+    $var: WorkNode small <- new_node(402, WC_ELEMENTWISE | WC_DATA_PARALLEL, 1000, 1, 4000, 4000);
+    $var: WorkNode big <- new_node(403, WC_DATA_PARALLEL | WC_ELEMENTWISE, 16777216, 2000, 67108864, 67108864);
+    $var: WorkNode io <- new_node(404, WC_IO, 10, 0, 100, 100);
+    $var: int64 a1 <- ctl.submit_node(&ctlw);
+    $var: int64 a2 <- ctl.submit_node(&small);
+    $var: int64 a3 <- ctl.submit_node(&big);
+    $var: int64 a4 <- ctl.submit_node(&io);
+    $if (decide_one(a1, &mut d) != 1 || d.device != cpu || d.why != WHY_CLASS_DEFAULT) { $ret 15; }
+    $if (decide_one(a2, &mut d) != 1 || d.device != cpu) { $ret 16; }
+    $if (decide_one(a3, &mut d) != 1 || d.device != gpu) { $ret 17; }
+    $if (decide_one(a4, &mut d) != 1 || d.device != cpu) { $ret 18; }
+    # strict hints: honoured, or E9921 / E9902
+    $var: WorkNode h1 <- new_node(405, WC_DATA_PARALLEL, 16777216, 2000, 1000, 1000);
+    h1.hint_kind <- HINT_CPU; h1.hint_strict <- 1;
+    $var: int64 hs1 <- ctl.submit_node(&h1);
+    $if (decide_one(hs1, &mut d) != 1 || d.device != cpu || d.why != WHY_STRICT_HINT) { $ret 19; }
+    $var: WorkNode h2 <- new_node(406, WC_DATA_PARALLEL, 16, 1, 100, 100);
+    h2.hint_kind <- HINT_DEVICE; h2.hint_dev <- 5; h2.hint_strict <- 1;
+    $var: int64 hs2 <- ctl.submit_node(&h2);
+    $if (decide_one(hs2, &mut d) != 0 || d.status != ERR_UC_NO_PLACEMENT || d.sig_lo != 0) { $ret 20; }
+    $var: WorkNode h3 <- new_node(407, WC_DATA_PARALLEL, 16777216, 100, 100, 100);
+    h3.hint_kind <- HINT_GPU; h3.hint_strict <- 1; h3.req_caps <- CAP_SPARSE;
+    $var: int64 hs3 <- ctl.submit_node(&h3);
+    $if (decide_one(hs3, &mut d) != 0 || d.status != ERR_UC_CAPABILITY_MISSING) { $ret 21; }
+    # a missing castable format is a cast path on the accelerator, a missing hard capability rules the device out
+    $var: WorkNode h4 <- new_node(408, WC_DATA_PARALLEL, 16777216, 2000, 1000, 1000);
+    h4.req_caps <- CAP_FP8;
+    $var: int64 hs4 <- ctl.submit_node(&h4);
+    $if (decide_one(hs4, &mut d) != 1) { $ret 22; }
+    $if (d.device == gpu && (d.flags & DF_CAST_PATH) == 0) { $ret 23; }
+    # a GPU queue past its target depth spills an eligible data parallel item to an idle CPU
+    ctl.dev[gpu].queue_depth <- 50;
+    $var: WorkNode sp <- new_node(409, WC_DATA_PARALLEL | WC_ELEMENTWISE, 16777216, 2000, 1000, 1000);
+    $var: int64 sps <- ctl.submit_node(&sp);
+    $if (decide_one(sps, &mut d) != 1 || d.device != cpu || d.why != WHY_SPILL_CPU) { $ret 24; }
+    $if (ctl.n.spills < 1) { $ret 25; }
+    ctl.dev[gpu].queue_depth <- 0;
+    # backpressure when the queue is at capacity and there is no alternative
+    ctl.dev[cpu].status <- DEV_DRAINING;
+    ctl.dev[gpu].queue_depth <- 1000;
+    $var: WorkNode bp <- new_node(410, WC_DATA_PARALLEL, 16777216, 2000, 1000, 1000);
+    $var: int64 bps <- ctl.submit_node(&bp);
+    $var: int64 rr <- decide_one(bps, &mut d);
+    $if (rr != 0 || d.status != ERR_UC_BACKPRESSURE || d.retry_after_us < 1) { $ret 26; }
+    ctl.dev[cpu].status <- DEV_READY;
+    ctl.dev[gpu].queue_depth <- 0;
+    $if (ctl.check_invariants() != 0) { $ret 27; }
+    # ---- tie break and locality: two equal GPUs
+    fresh(25);
+    cpu <- add_cpu_dev(16, 2000, 64000000000, false);
+    $var: int64 g0 <- add_gpu_dev(0, 4, 24000000000, false);
+    $var: int64 g1 <- add_gpu_dev(1, 4, 24000000000, false);
+    $var: WorkNode t1 <- new_node(501, WC_MATMUL | WC_DATA_PARALLEL, 1048576, 8600, 1000, 1000);
+    $var: int64 ts1 <- ctl.submit_node(&t1);
+    $if (decide_one(ts1, &mut d) != 1 || d.device != g0) { $ret 28; }
+    ctl.dev[g0].queue_depth <- 0; ctl.dev[g0].queue_ns <- 0; ctl.dev[g0].inflight <- 0;
+    ctl.dev[g0].thermal_pm <- 500;
+    $var: WorkNode t2 <- new_node(502, WC_MATMUL | WC_DATA_PARALLEL, 1048576, 8600, 1000, 1000);
+    t2.shape_bucket <- 3;
+    $var: int64 ts2 <- ctl.submit_node(&t2);
+    $var: int64 sg <- ctl.submit_node(&t2);
+    $if (decide_one(ts2, &mut d) != 1 || d.device != g1) { $ret 29; }
+    # the data on the second GPU wins a near tie
+    fresh(26);
+    cpu <- add_cpu_dev(16, 2000, 64000000000, false);
+    g0 <- add_gpu_dev(0, 4, 24000000000, false);
+    g1 <- add_gpu_dev(1, 4, 24000000000, false);
+    $var: int64 eloc <- ctl.ext_new(33554432, 7, 0);
+    ctl.map_extent(eloc, g1, TIER_VRAM, 33554432);
+    ctl.replica_event(eloc, g1, RE_MAP_DONE, 0, 0);
+    ctl.ext[eloc].repl_state[ctl.repl_find(eloc, g1)] <- RS_DEVICE_OWNED;
+    ctl.seal_extent(eloc);
+    $var: WorkNode t3 <- new_node(503, WC_MATMUL | WC_DATA_PARALLEL, 1048576, 8600, 33554432, 1000);
+    add_acc(&mut t3, ctl.ext[eloc].id, ACC_READ);
+    $var: int64 ts3 <- ctl.submit_node(&t3);
+    $if (decide_one(ts3, &mut d) != 1 || d.device != g1) { $ret 30; }
+    # ---- determinism modes
+    fresh(27);
+    cpu <- add_cpu_dev(16, 2000, 64000000000, false);
+    gpu <- add_gpu_dev(0, 4, 24000000000, false);
+    ctl.set_determinism(DET_EXACT);
+    $var: WorkNode e1 <- new_node(601, WC_MATMUL | WC_DATA_PARALLEL, 16777216, 8600, 1000, 1000);
+    $var: int64 es1 <- ctl.submit_node(&e1);
+    $if (decide_one(es1, &mut d) != 1 || d.device != cpu) { $ret 31; }
+    ctl.dev[gpu].caps.flags <- ctl.dev[gpu].caps.flags | CAP_EXACT_KERNELS;
+    ctl.invalidate_cache();
+    $var: WorkNode e2 <- new_node(602, WC_MATMUL | WC_DATA_PARALLEL, 16777216, 8600, 1000, 1000);
+    $var: int64 es2 <- ctl.submit_node(&e2);
+    $if (decide_one(es2, &mut d) != 1 || d.device != gpu) { $ret 32; }
+    ctl.set_determinism(DET_REPRODUCIBLE);
+    $var: WorkNode r1 <- new_node(603, WC_MATMUL | WC_DATA_PARALLEL, 16777216, 8600, 1000, 1000);
+    $var: int64 rs1 <- ctl.submit_node(&r1);
+    decide_one(rs1, &mut d);
+    $var: int64 firstdev <- d.device;
+    # the load changes, the recorded placement is kept
+    ctl.dev[firstdev].queue_ns <- 900000000;
+    $var: WorkNode r2 <- new_node(603, WC_MATMUL | WC_DATA_PARALLEL, 16777216, 8600, 1000, 1000);
+    $var: int64 rs2 <- ctl.submit_node(&r2);
+    $if (decide_one(rs2, &mut d) != 1 || d.device != firstdev || d.why != WHY_REPLAY) { $ret 33; }
+    ctl.set_determinism(DET_FAST);
+    $if (ctl.set_determinism(9) != ERR_UC_DETERMINISM) { $ret 34; }
+    # ---- the cache of placements, dropped by an event
+    fresh(28);
+    cpu <- add_cpu_dev(16, 2000, 64000000000, false);
+    gpu <- add_gpu_dev(0, 4, 24000000000, false);
+    $var: WorkNode c1 <- new_node(701, WC_DATA_PARALLEL | WC_ELEMENTWISE, 16777216, 2000, 1000, 1000);
+    $var: int64 cs1 <- ctl.submit_node(&c1);
+    decide_one(cs1, &mut d);
+    $var: WorkNode c2 <- new_node(701, WC_DATA_PARALLEL | WC_ELEMENTWISE, 16777216, 2000, 1000, 1000);
+    $var: int64 cs2 <- ctl.submit_node(&c2);
+    decide_one(cs2, &mut d);
+    $if (ctl.n.cache_hits != 1 || d.why != WHY_CACHE) { $ret 35; }
+    ctl.device_event(A_LO, A_HI, gpu, EV_THERMAL_HIGH, 100);
+    $var: WorkNode c3 <- new_node(701, WC_DATA_PARALLEL | WC_ELEMENTWISE, 16777216, 2000, 1000, 1000);
+    $var: int64 cs3 <- ctl.submit_node(&c3);
+    decide_one(cs3, &mut d);
+    $if (ctl.n.cache_hits != 1) { $ret 36; }
+    # ---- signing: forged, altered, stale and unsigned decisions are rejected; the rejection sends the item back
+    $var: Decision good <- d;
+    $if (ctl.verify_decision(&good, ctl.epoch) != 0) { $ret 37; }
+    $var: Decision bad <- good;
+    bad.device <- good.device + 1;
+    $if (ctl.verify_decision(&bad, ctl.epoch) != ERR_UC_DECISION_REJECTED) { $ret 38; }
+    bad <- good;
+    bad.sig_lo <- bad.sig_lo ^ 1;
+    $if (ctl.verify_decision(&bad, ctl.epoch) != ERR_UC_DECISION_REJECTED) { $ret 39; }
+    bad <- good;
+    bad.sig_hi <- 0; bad.sig_lo <- 0;
+    $if (ctl.verify_decision(&bad, ctl.epoch) != ERR_UC_DECISION_REJECTED) { $ret 40; }
+    $if (ctl.verify_decision(&good, ctl.epoch + 1) != ERR_UC_DECISION_REJECTED || ctl.n.stale_epoch < 1) { $ret 41; }
+    $var: int64 wid <- good.work_id;
+    $if (ctl.reject_decision(wid) != 0) { $ret 42; }
+    $var: int64 wi <- ctl.find_work(wid);
+    $if (ctl.work[wi].state != WS_SUBMITTED || ctl.work[wi].attempt != 1 || ctl.n.redecided != 1) { $ret 43; }
+    # a route builds the launch order only from a good decision
+    $var: Packet pk;
+    $var: Decision again;
+    $if (decide_one(wi, &mut again) != 1) { $ret 44; }
+    $if (ctl.route(A_LO, A_HI, &again, &mut pk) != 0 || ctl.validate_packet(&pk) != 0 || pk.get8(2) != OP_LAUNCH) { $ret 45; }
+    $var: Decision forged <- again;
+    forged.lane <- 2;
+    $if (ctl.route(A_LO, A_HI, &forged, &mut pk) != ERR_UC_DECISION_REJECTED) { $ret 46; }
+    $if (ctl.route(1, 2, &again, &mut pk) != 808) { $ret 47; }
+    # ---- the log chain
+    $if (ctl.verify_log() != 0 || ctl.nlog < 3) { $ret 48; }
+    ctl.log[1].device <- ctl.log[1].device + 1;
+    $if (ctl.verify_log() == 0) { $ret 49; }
+    $ret 0;
+}

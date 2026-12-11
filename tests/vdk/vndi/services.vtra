@@ -1,0 +1,171 @@
+$lang: 6;
+# the wider surface over memory and local providers: typed bindings, imports, namespaces across sessions, search
+# across mounts, commands including recursive removal, health, audit and metrics
+$import: ./expect;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+$struct: person { str label; }
+$fn: encode_person(&person p, &mut record_writer w) -> Result[bool, naming_fault] { $ret w.text(p.label); }
+$fn: decode_person(&record_view v) -> Result[person, naming_fault] {
+    $var: person p;
+    p.label <- v.text(0)?;
+    $ret Ok(p);
+}
+$fn: schema() -> schema_descriptor { $ret schema_descriptor::new(1000, "person", 1).text("label", 64); }
+$fn: codec_of() -> record_codec[person] {
+    $var: record_codec[person] c;
+    c.schema <- schema();
+    c.encode <- encode_person;
+    c.decode <- decode_person;
+    $ret c;
+}
+$fn: name_of(str text) -> composite_name {
+    $match (composite_name::parse(text)) { Err(_) => { say("bad name " + text + "\n"); $var: composite_name none; $ret none; } Ok(n) => { $ret n; } }
+}
+$fn: words(str line) -> $list[str] {
+    $var: $list[str] out;
+    $var: uint64 first <- 0;
+    $var: uint64 i <- 0;
+    $while (i <= line.len()) {
+        $if (i == line.len() || line.byte_at(i) == 32) { $if (i > first) { out.push(vndi_sub(line, first, i)); } first <- i + 1; }
+        i <- i + 1;
+    }
+    $ret out;
+}
+$fn: open_memory(&mut tally t) -> Option[naming_session] {
+    $var: naming_config config;
+    $match (naming_config::from_text("naming:\n  mounts:\n    - prefix: app\n      url: \"memory://app/\"\n      mode: read_write\n    - prefix: shared\n      url: \"local://board/\"\n      mode: read_write\n    - prefix: app/inner\n      url: \"memory://inner/\"\n      mode: read_write\n")) {
+        Err(f) => { expect(t, "config " + str_from_u64(f.code as uint64), false); $ret None; }
+        Ok(c) => { config <- c; }
+    }
+    $var: schema_descriptor s <- schema();
+    $match (config.schemas.add(&s)) { Ok(_) => { } Err(_) => { expect(t, "schema", false); } }
+    $var: naming_grant grant <- naming_grant::local_only();
+    $var: session_environment environment <- session_environment::default();
+    $match (open_session(&config, &grant, &environment)) {
+        Err(f) => { expect(t, "open " + str_from_u64(f.code as uint64), false); $ret None; }
+        Ok(v) => { $ret Some(v); }
+    }
+}
+$async $fn: command(&naming_session s, str line) -> command_result {
+    $var: $list[str] w <- words(line);
+    $ret $await vndi_command(s, &w);
+}
+$async $fn: exists(&context root, str text) -> bool {
+    $var: operation_options opt;
+    $var: composite_name n <- name_of(text);
+    $match ($await vndi_lookup_link(root, &n, &opt)) { Err(_) => { $ret false; } Ok(_) => { $ret true; } }
+}
+
+$async $fn: run(&mut tally t) -> bool {
+    $var: operation_options opt;
+    $var: Option[naming_session] first <- open_memory(t);
+    $var: Option[naming_session] second <- open_memory(t);
+    $if (first.is_none() || second.is_none()) { $ret false; }
+    $var: naming_session s <- first.unwrap();
+    $var: naming_session other <- second.unwrap();
+    $var: context root <- s.root();
+    $var: context far <- other.root();
+
+    # typed bindings
+    $var: record_codec[person] codec <- codec_of();
+    $var: person ada;
+    ada.label <- "ada";
+    $var: composite_name typed <- name_of("app/ada");
+    $match ($await vndi_bind_as[person](&root, &typed, &codec, &ada, &opt)) { Ok(_) => { expect(t, "bind_as", true); } Err(f) => { expect(t, "bind_as " + str_from_u64(f.code as uint64), false); } }
+    $match ($await vndi_lookup_as[person](&root, &typed, &codec, &opt)) { Err(f) => { expect(t, "lookup_as " + str_from_u64(f.code as uint64), false); } Ok(p) => { expect(t, "lookup_as", p.label == "ada"); } }
+    $var: record_codec[person] stranger <- codec_of();
+    stranger.schema <- schema_descriptor::new(1001, "person", 1).text("label", 64);
+    $match ($await vndi_lookup_as[person](&root, &typed, &stranger, &opt)) { Ok(_) => { expect(t, "wrong_type", false); } Err(_) => { expect(t, "wrong_type", true); } }
+
+    # memory is private to its session, local is one namespace per process and label
+    expect(t, "memory_private", !$await exists(&far, "app/ada"));
+    $var: composite_name note <- name_of("shared/note");
+    $match ($await vndi_bind_as[person](&root, &note, &codec, &ada, &opt)) { Ok(_) => { } Err(f) => { expect(t, "bind_shared " + str_from_u64(f.code as uint64), false); } }
+    expect(t, "local_shared", $await exists(&far, "shared/note"));
+
+    # search across mounts only when asked
+    $var: composite_name entry <- name_of("app/inner/entry");
+    $var: attribute_set attributes;
+    $match (attributes.put_text("cn", "deep")) { Ok(_) => { } Err(_) => { } }
+    $match ($await vndi_bind_entry(&root, &entry, None, &attributes, &opt)) { Ok(_) => { expect(t, "bind_inner", true); } Err(f) => { expect(t, "bind_inner " + str_from_u64(f.code as uint64), false); } }
+    $var: composite_name app <- name_of("app");
+    $var: filter deep;
+    $match (filter::parse("(cn=deep)")) { Err(_) => { expect(t, "filter", false); } Ok(q) => { deep <- q; } }
+    $var: search_controls controls <- search_controls::default();
+    controls.scope <- search_scope::subtree;
+    $match ($await vndi_search(&root, &app, &deep, &controls, &opt)) { Err(f) => { expect(t, "search " + str_from_u64(f.code as uint64), false); } Ok(p) => { expect(t, "search_stays_in_mount", p.entries.len() == 0); } }
+    controls.cross_mounts <- true;
+    $match ($await vndi_search(&root, &app, &deep, &controls, &opt)) { Err(f) => { expect(t, "search_across " + str_from_u64(f.code as uint64), false); } Ok(p) => { expect(t, "search_across_crosses", p.entries.len() == 1); } }
+
+    # imports: nothing is written by a dry run, a refused file writes nothing
+    $var: composite_name stage <- name_of("app/stage");
+    $match ($await vndi_create_subcontext(&root, &stage, &opt)) { Ok(_) => { } Err(_) => { expect(t, "stage", false); } }
+    $var: $list[uint8] text <- vndi_bytes_of("dn: cn=ada\ncn: ada\n\ndn: cn=bob\ncn: bob\n");
+    $match (vndi_parse_ldif(&text)) {
+        Err(_) => { expect(t, "ldif", false); }
+        Ok(parsed) => {
+            $var: pending_set pending <- parsed;
+            $var: context target <- vndi_child_context(&root, &stage);
+            $match ($await vndi_import_apply(&target, &pending, true, &opt)) { Err(_) => { expect(t, "dry_run", false); } Ok(r) => { expect(t, "dry_run", r.planned == 2 && r.written == 0); } }
+            expect(t, "dry_run_wrote_nothing", !$await exists(&root, "app/stage/cn=ada"));
+            $match ($await vndi_import_apply(&target, &pending, false, &opt)) { Err(f) => { expect(t, "import " + str_from_u64(f.code as uint64), false); } Ok(r) => { expect(t, "import", r.written == 2); } }
+            expect(t, "imported", $await exists(&root, "app/stage/cn=ada"));
+            $match ($await vndi_import_apply(&target, &pending, false, &opt)) { Ok(_) => { expect(t, "import_never_overwrites", false); } Err(f) => { expect(t, "import_never_overwrites", f.code == vndi_error::ERR_VNDI_ALREADY_BOUND); } }
+        }
+    }
+
+    # commands
+    $var: command_result r <- $await command(&s, "lookup app/ada");
+    expect(t, "command_lookup", r.exit_code == 0 && r.lines.len() == 1);
+    r <- $await command(&s, "list app --limit 2");
+    # two bindings of the page, and the mount point below this context beside them
+    expect(t, "command_list", r.exit_code == 0 && r.lines.len() == 3);
+    r <- $await command(&s, "mkctx app/tree");
+    expect(t, "command_mkctx", r.exit_code == 0);
+    r <- $await command(&s, "mkctx app/tree/branch");
+    r <- $await command(&s, "link app/tree/branch/outward app/ada");
+    expect(t, "command_link", r.exit_code == 0);
+    r <- $await command(&s, "rename app/ada app/tree/branch/ada");
+    expect(t, "command_rename", r.exit_code == 0);
+    r <- $await command(&s, "link app/tree/branch/kept app/stage/cn=bob");
+    r <- $await command(&s, "rmctx app/tree");
+    expect(t, "rmctx_needs_empty", r.exit_code != 0);
+    r <- $await command(&s, "rmctx app/tree --recursive");
+    expect(t, "rmctx_plan", r.exit_code == 0 && r.lines.len() == 5 && $await exists(&root, "app/tree/branch/ada"));
+    r <- $await command(&s, "rmctx app/tree --recursive --yes --dry-run");
+    expect(t, "rmctx_dry_run_wins", r.exit_code == 0 && $await exists(&root, "app/tree/branch/ada"));
+    r <- $await command(&s, "unbind app/tree --recursive --yes");
+    expect(t, "recursive_only_for_contexts", r.exit_code == 2);
+    r <- $await command(&s, "rmctx app --recursive --yes");
+    expect(t, "rmctx_not_over_mounts", r.exit_code != 0 && $await exists(&root, "app/tree/branch/ada"));
+    r <- $await command(&s, "rmctx shared --recursive --yes");
+    expect(t, "rmctx_not_a_mount", r.exit_code != 0 && $await exists(&root, "shared/note"));
+    r <- $await command(&s, "rmctx app/tree --recursive --yes");
+    expect(t, "rmctx_removes", r.exit_code == 0 && r.lines.len() == 5 && !$await exists(&root, "app/tree"));
+    expect(t, "link_target_survives", $await exists(&root, "app/stage/cn=bob"));
+    r <- $await command(&s, "policy show");
+    expect(t, "command_policy", r.exit_code == 0 && r.lines.len() > 5);
+    r <- $await command(&s, "cache stats");
+    expect(t, "command_cache", r.exit_code == 0 && r.lines.len() == 2);
+    r <- $await command(&s, "doctor");
+    expect(t, "command_doctor", r.exit_code == 0 && r.lines.len() == 3);
+    r <- $await command(&s, "frobnicate");
+    expect(t, "command_unknown", r.exit_code != 0);
+    r <- $await command(&s, "lookup app/stage --evil x");
+    expect(t, "command_unknown_flag", r.exit_code == 2);
+
+    $match (vndi_health(&s)) { Err(_) => { expect(t, "health", false); } Ok(h) => { expect(t, "health", h.len() == 3); } }
+    $var: $list[metric_row] rows <- s.metrics();
+    expect(t, "metrics", rows.len() > 0);
+    s.close();
+    other.close();
+    $ret true;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: tally t;
+    $var: bool ran <- $await run(&mut t);
+    expect(&mut t, "ran", ran);
+    $ret done(&t);
+}

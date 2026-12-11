@@ -1,0 +1,78 @@
+$var: int64 trail <- 0;
+$fn: mark(v: int64) -> void { trail <- trail * 10 + v; }
+$stmac: "engine" {
+    $state:: $struct: {
+        $state_idle    { u32 id = 0; }
+        $state_run     { u32 id = 1; u64 jobs; }
+        $state_done    { u32 id = 2; }
+        $state_fault   { u32 id = 3; }
+    };
+    $stdef: {
+        $n = 4;
+        $state_idle, $state_run, $state_done, $state_fault
+    }
+    $stvar: {
+        u32 budget;
+        u32 used;
+        u32 dropped;
+        u32 last;
+    }
+    $stmtd: {
+        $mtd: tripped() -> bool { $ret used >= budget; }
+        $mtd: note(c: u32) -> void { last <- c; }
+    }
+    $stev: {
+        ev_go(limit: u32);
+        ev_work(units: u32);
+        ev_finish;
+        ev_cancel;
+        ev_jump(target: $state);
+    }
+    $stinit: $state_idle
+    $stend:  $state_done
+    $sthooks: {
+        $on_enter($state_run)                     { mark(1); }
+        $on_exit($state_run)                      { mark(2); }
+        $on_transition($state_idle -> $state_run) { budget <- limit; used <- 0; mark(3); }
+        $on_stay($state_run)                      { mark(4); }
+        $on_timeout($state_run, 500ms)            { mark(5); }
+    }
+    $stgph: {
+        $state_idle -> $state_run   on ev_go;
+        $state_run  -> $state_run   on ev_work if (!tripped()) { used <- used + units; $state_run.jobs <- $state_run.jobs + 1; };
+        $state_run  -> $state_fault on ev_work else;
+        $state_run  -> $state_done  on ev_finish if (used > 0);
+        $state_fault -> $state_idle after 2s;
+        *           -> $state_idle  on ev_cancel;
+        any         -> *            on ev_jump(target: $state);
+    }
+    $sterr: {
+        on_invalid_event: { dropped <- dropped + 1; ignore; }
+    }
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: engine e;
+    e.init();
+    $if (e.ev_finish() || e.dropped != 1) { $ret 1; }
+    $if (!e.ev_go(10) || e.state() != 1 || e.budget != 10 || trail != 31) { $ret 2; }
+    trail <- 0;
+    $if (!e.ev_work(6) || !e.ev_work(6) || e.used != 12 || trail != 0) { $ret 3; }
+    $if (e.sd_1.jobs != 2) { $ret 4; }
+    $if (!e.ev_work(1) || e.state() != 3 || trail != 2) { $ret 5; }
+    $if (e.tick(1000000000)) { $ret 6; }
+    $if (!e.tick(1000000000) || e.state() != 0) { $ret 7; }
+    trail <- 0;
+    e.ev_go(3);
+    trail <- 0;
+    e.tick(600000000);
+    $if (trail != 54) { $ret 8; }
+    $if (!e.ev_cancel() || e.state() != 0) { $ret 9; }
+    $if (!e.ev_jump(1) || e.state() != 1) { $ret 10; }
+    $if (e.ev_jump(99)) { $ret 11; }
+    e.ev_work(1);
+    $if (!e.ev_finish() || !e.done()) { $ret 12; }
+    $if (e.ev_cancel()) { $ret 13; }
+    e.restart();
+    $if (e.done() || e.state() != 0) { $ret 14; }
+    $ret 0;
+}

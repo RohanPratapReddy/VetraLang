@@ -1,0 +1,52 @@
+$enum: Weight : uint8 { Light <- 1, Heavy <- 2 }
+$impl: Weight {
+    $mtd: num() -> uint8 { $ret $cslf as uint8; }
+    $mtd: heavy() -> bool { $ret $cslf == Weight::Heavy; }
+}
+$struct: First { int64 v; }
+$struct: Second { int64 w; }
+$struct: Later { int64 left; int64 polls; }
+
+$fn: "poll"(&mut Later f) -> int64 {
+    f.polls <- f.polls + 1;
+    $if (f.left > 0) { f.left <- f.left - 1; $ret 0; }
+    $ret 1;
+}
+$async $fn: wait_for_it() -> int64 {
+    $var: Later y <- Later { left: 2, polls: 0 };
+    $await y;
+    $ret y.polls;
+}
+
+$fn: twice(x: uint64) -> int64 { $ret (x * 2) as int64; }
+$fn: run($fn(uint64) -> int64 f) -> int64 {
+    $if (f == 0) { $ret 0; }
+    $if ((f as uint64) == 0) { $ret 0; }
+    $ret f(4);
+}
+$fn: first_of(set: &[&First]) -> int64 { $ret set[0].v; }
+$fn: second_of(set: &[&Second]) -> int64 { $ret set[0].w; }
+$fn: through(p: &&uint8) -> int64 { $ret (**p) as int64; }
+$fn: head(p: & &[uint8]) -> int64 { $ret (*p)[0] as int64; }
+
+$fn: main() -> int64 {
+    $var: int64 sum <- 1
+        + 2;
+    $var: Weight w <- Weight::Heavy;
+    $if (!w.heavy()) { $ret 100; }
+    sum <- sum + w.num() as int64 + Weight::Light.num() as int64;
+    sum <- sum + run(twice);
+    $var: First a <- First { v: 3 };
+    $var: Second b <- Second { w: 4 };
+    $var: [&First; 1] x <- [&a];
+    $var: [&Second; 1] y <- [&b];
+    sum <- sum + first_of(&x) + second_of(&y);
+    $var: uint8 byte <- 5;
+    $var: &uint8 r <- &byte;
+    sum <- sum + through(&r);
+    $var: [uint8; 2] pair <- [6, 1];
+    $var: &[uint8] view <- &pair;
+    sum <- sum + head(&view);
+    sum <- sum + await wait_for_it();
+    $ret sum;
+}

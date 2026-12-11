@@ -1,0 +1,289 @@
+$lang: 6;
+# trust that outlives a session and administration of it: the kept high water marks against rollback, signed revocation
+# lists, release from quarantine and synchronized entries passing the checks of a read.
+$import: ./expect;
+$import: ./host;
+$import: ./disk;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+$const: uint64 base_seconds <- 1900000000;
+
+$fn: rules(str extra) -> str {
+    $ret store_policy() + signer_policy() + extra + "programs:\n  - match: { signer: \"tester\" }\n    level: administrator\n    grant: [ \"naming:lookup:file:///\", \"naming:list:file:///\", \"naming:search:file:///\", \"naming:bind:file:///\", \"naming:modify:file:///\", \"naming:watch:file:///\", \"naming:administer:file:///\" ]\n";
+}
+$fn: marked(str file) -> str { $ret "trust_state: \"" + area() + "/" + file + "\"\n"; }
+$fn: revoking() -> str {
+    $ret "trust_anchors:\n  - { id: anchor, file: \"" + area() + "/anchor\" }\nrevocation: { file: \"" + area() + "/revoked\", max_age: \"24h\" }\n";
+}
+
+# one lookup of disk/item in a fresh session: 0 for the wanted label, otherwise the fault code, 1 for another value,
+# 2 when no session opens
+$async $fn: read_under(&mut tally t, uint64 at_ns, str policy, str wanted) -> uint64 {
+    $var: $list[uint8] text <- vndi_bytes_of(policy);
+    $var: session_environment environment <- session_environment::default();
+    environment.clock <- vndi_clock::manual(at_ns);
+    $match (naming_policy::from_text(&text)) { Err(_) => { expect(t, "policy", false); $ret 2; } Ok(p) => { environment.policy <- p; } }
+    $var: naming_grant grant;
+    $match (grant_from_policy(&environment.policy, "tester", "")) { Err(_) => { expect(t, "grant", false); $ret 2; } Ok(g) => { grant <- g; } }
+    $var: naming_config config;
+    $match (naming_config::from_text(config_text())) { Err(_) => { expect(t, "config", false); $ret 2; } Ok(c) => { config <- c; } }
+    $var: schema_descriptor d <- schema();
+    $match (config.schemas.add(&d)) { Ok(_) => { } Err(_) => { expect(t, "schema", false); } }
+    $var: naming_session s;
+    $match (open_session(&config, &grant, &environment)) { Err(_) => { $ret 2; } Ok(v) => { s <- v; } }
+    $var: context root <- s.root();
+    $var: operation_options opt;
+    $var: composite_name item <- name_of("disk/item");
+    $var: uint64 outcome <- 1;
+    $match ($await vndi_lookup(&root, &item, &opt)) {
+        Err(f) => { outcome <- f.code as uint64; }
+        Ok(v) => { $if (v.kind == value_kind::record_kind && label_of(&v.record) == wanted) { outcome <- 0; } }
+    }
+    s.close();
+    $ret outcome;
+}
+
+# a revocation list: its bytes followed by the signature of the anchor, written where policy names it
+$fn: publish(uint64 sequence, uint64 valid_until, str signer, &$list[uint8] digest, bool damaged) -> bool {
+    $var: $list[uint8] body;
+    vndi_pack_text(&mut body, "vndi_revocation_list");
+    vndi_pack_number(&mut body, sequence);
+    vndi_pack_number(&mut body, base_seconds);
+    vndi_pack_number(&mut body, valid_until);
+    $var: $list[uint8] signers;
+    $if (signer.len() > 0) { vndi_pack_text(&mut signers, signer); }
+    vndi_pack_struct(&mut body, &signers);
+    $var: $list[uint8] digests;
+    $if (digest.len() > 0) { vndi_pack_blob(&mut digests, digest); }
+    vndi_pack_struct(&mut body, &digests);
+    $var: $list[uint8] list;
+    vndi_pack_struct(&mut list, &body);
+    $var: $list[uint8] signature;
+    $if (!sign(&list, &mut signature)) { $ret false; }
+    $if (damaged) { signature[10] <- signature[10] ^ 1; }
+    $var: uint64 i <- 0;
+    $while (i < signature.len()) { list.push(signature[i]); i <- i + 1; }
+    $ret replace_file(area() + "/revoked", &list);
+}
+
+$async $fn: kept_marks(&mut tally t) -> bool {
+    $var: operation_options opt;
+    $var: composite_name item <- name_of("disk/item");
+    $var: record_value one <- thing("one");
+    $var: record_value two <- thing("two");
+    $var: str keeping <- rules(marked("marks"));
+    $var: Option[naming_session] opened <- open_store(t, base_ns + 1000000000, keeping, true);
+    $if (opened.is_none()) { $ret false; }
+    $var: naming_session s <- opened.unwrap();
+    $var: context root <- s.root();
+    $match ($await vndi_bind(&root, &item, &one, &opt)) { Ok(_) => { } Err(f) => { expect(t, "bind " + str_from_u64(f.code as uint64), false); } }
+    expect(t, "first_read", $await read_under(t, base_ns + 2000000000, keeping, "one") == 0);
+    $var: $list[uint8] old_bytes <- stored("eitem");
+    s.close();
+    $var: Option[naming_session] later <- open_store(t, base_ns + 2500000000, keeping, true);
+    $if (later.is_none()) { $ret false; }
+    $var: naming_session n <- later.unwrap();
+    $var: context n_root <- n.root();
+    $match ($await vndi_lookup(&n_root, &item, &opt)) {
+        Err(f) => { expect(t, "lookup " + str_from_u64(f.code as uint64), false); }
+        Ok(v) => {
+            $var: expectation exact <- expectation::version(v.version);
+            $match ($await vndi_rebind(&n_root, &item, &two, &exact, &opt)) { Ok(_) => { } Err(f) => { expect(t, "rebind " + str_from_u64(f.code as uint64), false); } }
+        }
+    }
+    n.close();
+    expect(t, "newer_read", $await read_under(t, base_ns + 3000000000, keeping, "two") == 0);
+    $var: $list[uint8] new_bytes <- stored("eitem");
+    expect(t, "older_put_back", overwrite("eitem", &old_bytes));
+    expect(t, "rollback_across_sessions", $await read_under(t, base_ns + 4000000000, keeping, "one") == vndi_error::ERR_VNDI_ROLLBACK_DETECTED as uint64);
+    # without kept marks a new session cannot know, which is why policy can keep them
+    expect(t, "unmarked_session_reads_old", $await read_under(t, base_ns + 4000000000, rules(""), "one") == 0);
+    expect(t, "newer_put_back", overwrite("eitem", &new_bytes) && $await read_under(t, base_ns + 5000000000, keeping, "two") == 0);
+    $var: $list[uint8] junk <- vndi_bytes_of("not marks");
+    expect(t, "marks_damaged", replace_file(area() + "/marks", &junk));
+    expect(t, "damaged_marks_never_empty", $await read_under(t, base_ns + 6000000000, keeping, "two") != 0);
+    $ret true;
+}
+
+$async $fn: revocation(&mut tally t) -> bool {
+    $var: $list[uint8] key <- vndi_bytes_of(public_key_hex());
+    expect(t, "anchor_written", replace_file(area() + "/anchor", &key));
+    $var: str policy <- rules(marked("revocation_marks") + revoking());
+    $var: record_value two <- thing("two");
+    $var: $list[uint8] none;
+    $var: $list[uint8] digest <- vndi_digest(&two.encoded);
+    $var: uint64 revoked <- vndi_error::ERR_VNDI_REVOKED as uint64;
+    $var: uint64 at <- base_ns + 7000000000;
+    expect(t, "missing_list_refuses", $await read_under(t, at, policy, "two") == revoked);
+    expect(t, "clean_list", publish(2, base_seconds + 100000, "", &none, false) && $await read_under(t, at, policy, "two") == 0);
+    expect(t, "forged_list_refuses", publish(3, base_seconds + 100000, "", &none, true) && $await read_under(t, at, policy, "two") == revoked);
+    expect(t, "revoked_signer", publish(4, base_seconds + 100000, "tester", &none, false) && $await read_under(t, at, policy, "two") == revoked);
+    expect(t, "older_list_refused_later", publish(2, base_seconds + 100000, "", &none, false) && $await read_under(t, at, policy, "two") == revoked);
+    expect(t, "revoked_digest", publish(5, base_seconds + 100000, "", &digest, false) && $await read_under(t, at, policy, "two") == revoked);
+    expect(t, "newer_clean_list", publish(6, base_seconds + 100000, "", &none, false) && $await read_under(t, at, policy, "two") == 0);
+    expect(t, "list_past_validity", publish(7, base_seconds + 1, "", &none, false) && $await read_under(t, at, policy, "two") == revoked);
+    expect(t, "list_past_maximum_age", publish(8, base_seconds + 400000, "", &none, false) && $await read_under(t, base_ns + 100000000000000, policy, "two") == revoked);
+    $ret true;
+}
+
+$async $fn: quarantine(&mut tally t) -> bool {
+    $var: operation_options opt;
+    $var: composite_name item <- name_of("disk/item");
+    $var: record_value two <- thing("two");
+    $var: $list[uint8] digest <- vndi_digest(&two.encoded);
+    $var: $list[uint8] good <- stored("eitem");
+    $var: $list[uint8] bent <- good.clone();
+    bent[bent.len() - 8] <- bent[bent.len() - 8] ^ 1;
+    $var: Option[naming_session] opened <- open_store(t, base_ns + 8000000000, rules(""), false);
+    $if (opened.is_none()) { $ret false; }
+    $var: naming_session s <- opened.unwrap();
+    $var: context root <- s.root();
+    expect(t, "tampered_written", overwrite("eitem", &bent));
+    $match ($await vndi_lookup(&root, &item, &opt)) { Ok(_) => { expect(t, "tampered_refused", false); } Err(f) => { expect(t, "tampered_refused " + str_from_u64(f.code as uint64), f.code == vndi_error::ERR_VNDI_SIGNATURE_INVALID); } }
+    expect(t, "restored", overwrite("eitem", &good));
+    $match ($await vndi_lookup(&root, &item, &opt)) { Ok(_) => { expect(t, "still_quarantined", false); } Err(f) => { expect(t, "still_quarantined", f.code == vndi_error::ERR_VNDI_RECORD_QUARANTINED); } }
+    $var: grant_restriction reading <- grant_restriction::nothing();
+    $match (reading.allow("naming:lookup:file:///")) { Ok(_) => { } Err(_) => { expect(t, "restriction", false); } }
+    $var: naming_session weak <- s.restrict(&reading);
+    $match (vndi_quarantine_release(&weak, &item, &digest)) { Ok(_) => { expect(t, "release_needs_administer", false); } Err(f) => { expect(t, "release_needs_administer", f.code == vndi_error::ERR_VNDI_CAPABILITY_DENIED); } }
+    $match (vndi_quarantine_release(&s, &item, &digest)) { Ok(found) => { expect(t, "released", found); } Err(f) => { expect(t, "released " + str_from_u64(f.code as uint64), false); } }
+    $match ($await vndi_lookup(&root, &item, &opt)) { Ok(v) => { expect(t, "read_after_release", label_of(&v.record) == "two"); } Err(f) => { expect(t, "read_after_release " + str_from_u64(f.code as uint64), false); } }
+    # release overrides no check: the tampered copy fails again
+    expect(t, "tampered_again", overwrite("eitem", &bent));
+    $match ($await vndi_lookup(&root, &item, &opt)) { Ok(_) => { expect(t, "tampered_still_refused", false); } Err(f) => { expect(t, "tampered_still_refused", f.code == vndi_error::ERR_VNDI_SIGNATURE_INVALID || f.code == vndi_error::ERR_VNDI_RECORD_QUARANTINED); } }
+    expect(t, "restored_again", overwrite("eitem", &good));
+    s.close();
+    $ret true;
+}
+
+# an entry as a synchronization stream would deliver it, from the stored bytes, under the given name
+$fn: delivered(str name, bool damaged) -> sync_entry {
+    $var: sync_entry out;
+    out.name <- name_of(name);
+    $var: $list[uint8] bytes <- stored("eitem");
+    $match (vndi_file_unpack(&bytes)) {
+        Err(_) => { say("stored entry unreadable\n"); }
+        Ok(e) => {
+            out.record <- vndi_record_copy(&e.value.record);
+            out.envelope <- vndi_envelope_copy(&e.envelope);
+        }
+    }
+    $if (damaged) { out.envelope.signature[3] <- out.envelope.signature[3] ^ 1; }
+    $ret out;
+}
+
+$async $fn: ingestion(&mut tally t) -> bool {
+    $var: Option[naming_session] opened <- open_store(t, base_ns + 9000000000, rules(""), false);
+    $if (opened.is_none()) { $ret false; }
+    $var: naming_session s <- opened.unwrap();
+    $var: context root <- s.root();
+    $var: $list[sync_entry] batch;
+    batch.push(delivered("disk/item", false));
+    batch.push(delivered("disk/elsewhere", false));
+    batch.push(delivered("disk/item", true));
+    # an attribute the statement does not cover
+    $var: sync_entry added <- delivered("disk/item", false);
+    $match (added.attributes.put_text("role", "admin")) { Ok(_) => { } Err(_) => { expect(t, "attribute", false); } }
+    batch.push(added);
+    $var: $list[uint8] resume <- vndi_bytes_of("mark");
+    $match (vndi_sync_ingest(&root, &batch, &resume)) {
+        Err(f) => { expect(t, "ingest " + str_from_u64(f.code as uint64), false); }
+        Ok(r) => { expect(t, "only_the_signed_entry_enters", r.accepted.len() == 1 && r.refused == 3 && r.origins.len() == 1); }
+    }
+    s.close();
+    $ret true;
+}
+
+# the stored entry with another version number, everything signed left as it was
+$fn: renumbered(&$list[uint8] source, bool incarnation) -> $list[uint8] {
+    $match (vndi_file_unpack(source)) {
+        Err(_) => { say("stored entry unreadable\n"); $var: $list[uint8] none; $ret none; }
+        Ok(found) => {
+            $var: provider_entry e <- found;
+            $if (incarnation) { e.version.incarnation <- e.version.incarnation ^ 1; }
+            $else { e.version.generation <- e.version.generation + 1; }
+            $ret vndi_file_pack(&e);
+        }
+    }
+}
+$fn: stored_end() -> uint64 {
+    $var: $list[uint8] bytes <- stored("eitem");
+    $match (vndi_file_unpack(&bytes)) {
+        Err(_) => { $ret 0; }
+        Ok(e) => { $match (vndi_statement_decode(&e.envelope.statement)) { Err(_) => { $ret 0; } Ok(s) => { $ret s.expires_at; } } }
+    }
+}
+
+# versions of signed bindings come from the signed statement: the store cannot choose them
+$async $fn: versions(&mut tally t) -> bool {
+    $var: operation_options opt;
+    $var: composite_name item <- name_of("disk/item");
+    $var: composite_name disk <- name_of("disk");
+    $var: uint64 invalid <- vndi_error::ERR_VNDI_SIGNATURE_INVALID as uint64;
+    $var: $list[uint8] good <- stored("eitem");
+    $var: $list[uint8] raised <- renumbered(&good, false);
+    $var: $list[uint8] reborn <- renumbered(&good, true);
+    expect(t, "raised_generation_refused", overwrite("eitem", &raised) && $await read_under(t, base_ns + 10000000000, rules(""), "two") == invalid);
+    expect(t, "other_incarnation_refused", overwrite("eitem", &reborn) && $await read_under(t, base_ns + 10000000000, rules(""), "two") == invalid);
+    # neither a listing nor a search that asks for no values passes the altered version on
+    $var: Option[naming_session] looking <- open_store(t, base_ns + 10000000000, rules(""), false);
+    $if (looking.is_none()) { $ret false; }
+    $var: naming_session l <- looking.unwrap();
+    $var: context l_root <- l.root();
+    $var: page_request page;
+    $match ($await vndi_list(&l_root, &disk, &page, &opt)) { Ok(p) => { expect(t, "altered_row_not_listed", p.entries.len() == 0 && p.state == completeness::partial); } Err(f) => { expect(t, "list " + str_from_u64(f.code as uint64), false); } }
+    l.close();
+    $var: Option[naming_session] searching <- open_store(t, base_ns + 10000000000, rules(""), false);
+    $if (searching.is_none()) { $ret false; }
+    $var: naming_session f <- searching.unwrap();
+    $var: context f_root <- f.root();
+    $var: search_controls controls <- search_controls::default();
+    controls.with_value <- false;
+    $match (filter::parse("(!(absent=x))")) {
+        Err(_) => { expect(t, "filter", false); }
+        Ok(q) => { $match ($await vndi_search(&f_root, &disk, &q, &controls, &opt)) { Ok(p) => { expect(t, "altered_row_not_found", p.entries.len() == 0 && p.state == completeness::partial); } Err(e) => { expect(t, "search " + str_from_u64(e.code as uint64), false); } } }
+    }
+    f.close();
+    expect(t, "version_restored", overwrite("eitem", &good) && $await read_under(t, base_ns + 10000000000, rules(""), "two") == 0);
+
+    # a change of attributes signs the unchanged record again: a new version, the same end of life
+    $var: uint64 end_before <- stored_end();
+    $var: attribute_change change;
+    change.kind <- change_kind::add_change;
+    change.value.id <- "note";
+    change.value.values.push(vndi_bytes_of("kept"));
+    $var: $list[attribute_change] changes;
+    changes.push(change);
+    $var: expectation any;
+    $var: Option[naming_session] bare <- open_store(t, base_ns + 11000000000, rules(""), false);
+    $if (bare.is_none()) { $ret false; }
+    $var: naming_session b <- bare.unwrap();
+    $var: context b_root <- b.root();
+    $match ($await vndi_modify_attributes(&b_root, &item, &changes, &any, &opt)) { Ok(_) => { expect(t, "unsigned_change_refused", false); } Err(e) => { expect(t, "unsigned_change_refused", e.code == vndi_error::ERR_VNDI_INTEGRITY_REQUIRED); } }
+    b.close();
+    $var: Option[naming_session] changing <- open_store(t, base_ns + 11000000000, rules(""), true);
+    $if (changing.is_none()) { $ret false; }
+    $var: naming_session c <- changing.unwrap();
+    $var: context c_root <- c.root();
+    $var: binding_version before;
+    $match ($await vndi_lookup(&c_root, &item, &opt)) { Ok(v) => { before <- v.version; } Err(e) => { expect(t, "before " + str_from_u64(e.code as uint64), false); } }
+    $var: binding_version after;
+    $var: expectation exact <- expectation::version(before);
+    $match ($await vndi_modify_attributes(&c_root, &item, &changes, &exact, &opt)) { Ok(v) => { after <- v; expect(t, "changed", !vndi_version_equal(before, after)); } Err(e) => { expect(t, "changed " + str_from_u64(e.code as uint64), false); } }
+    $match ($await vndi_lookup(&c_root, &item, &opt)) { Ok(v) => { expect(t, "read_after_change", vndi_version_equal(v.version, after) && label_of(&v.record) == "two"); } Err(e) => { expect(t, "read_after_change " + str_from_u64(e.code as uint64), false); } }
+    $match ($await vndi_modify_attributes(&c_root, &item, &changes, &exact, &opt)) { Ok(_) => { expect(t, "stale_change_refused", false); } Err(e) => { expect(t, "stale_change_refused", e.code == vndi_error::ERR_VNDI_VERSION_CONFLICT); } }
+    c.close();
+    expect(t, "end_of_life_kept", end_before > 0 && stored_end() == end_before);
+    $ret true;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: tally t;
+    expect(&mut t, "prepared", make_folder(area()) && make_folder(area() + "/root"));
+    expect(&mut t, "marks_ran", $await kept_marks(&mut t));
+    expect(&mut t, "revocation_ran", $await revocation(&mut t));
+    expect(&mut t, "quarantine_ran", $await quarantine(&mut t));
+    expect(&mut t, "ingestion_ran", $await ingestion(&mut t));
+    expect(&mut t, "versions_ran", $await versions(&mut t));
+    $ret done(&t);
+}

@@ -1,0 +1,142 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$var: int64 g_fin;
+$fn: fin_one(int64 h) -> int64 { g_fin <- g_fin + 1; $ret 0; }
+$fn: lazy_init() -> int64 { g_fin <- g_fin + 100; $ret 4242; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    vm_fake_enable(17179869184, 8589934592);
+    $var: int64 t <- vm_attach_tenant(11001);
+    $var: int64 t2 <- vm_attach_tenant(11002);
+    # atomics: orders are checked, the word is aligned, compare and swap returns the old value
+    $var: int64 a <- vm_alloc(t, 64, 2, 16);
+    $var: int64 p <- vm_ptr_of(a);
+    $if (vm_atomic_store(p, 5, 4) < 0 || vm_atomic_load(p, 1) != 5 || vm_atomic_add(p, 3, 3) != 5 || vm_atomic_load(p, 0) != 8) { $ret 2; }
+    $if (vm_atomic_cas(p, 8, 20, 4, 0) != 8 || vm_atomic_load(p, 4) != 20 || vm_atomic_cas(p, 8, 30, 4, 0) != 20 || vm_atomic_load(p, 4) != 20) { $ret 3; }
+    $if (vm_atomic_xchg(p, 7, 4) != 20) { $ret 4; }
+    $if (vm_atomic_load(p, 2) >= 0 || vm_atomic_store(p, 1, 1) >= 0 || vm_atomic_cas(p, 0, 1, 0, 4) >= 0) { $ret 5; }
+    $if (vm_atomic_load(p + 4, 4) != 0 - 8340 && vm_atomic_load(p + 4, 4) >= 0) { $ret 6; }
+    # shared and weak
+    $var: int64 s <- vm_shared_new(t, 32);
+    vm_shared_clone(s);
+    $var: int64 w <- vm_weak_new(s);
+    $if (vm_shared_count(s, 0) != 2 || vm_shared_count(s, 1) != 1) { $ret 7; }
+    vm_shared_drop(t, s);
+    $if (vm_weak_upgrade(w) < 0) { $ret 8; }
+    vm_shared_drop(t, s); vm_shared_drop(t, s);
+    $if (vm_weak_upgrade(w) >= 0) { $ret 9; }
+    $if (vm_weak_drop(t, w) < 0) { $ret 10; }
+    # unique
+    $var: int64 u <- vm_alloc(t, 64, 2, 16);
+    $var: int64 raw <- vm_unique_into_raw(t, u);
+    $if (raw != vm_ptr_of(u) || vm_unique_get(u) >= 0 || vm_unique_into_raw(t, u) >= 0) { $ret 11; }
+    $if (vm_unique_from_raw(t, raw + 8) >= 0 || vm_unique_from_raw(t, raw) != u || vm_unique_get(u) < 0) { $ret 12; }
+    # refcell: readers share, a writer is alone
+    $var: int64 rc <- vm_refcell_new(t, 16);
+    $if (vm_refcell_borrow(rc) < 0 || vm_refcell_borrow(rc) < 0 || vm_refcell_borrow_mut(rc) >= 0) { $ret 13; }
+    vm_refcell_release(rc); vm_refcell_release(rc);
+    $if (vm_refcell_borrow_mut(rc) < 0 || vm_refcell_borrow(rc) >= 0) { $ret 14; }
+    vm_refcell_release(rc);
+    # once and lazy cells
+    $var: int64 oc <- vm_once_new(t);
+    $if (vm_once_get(oc) >= 0 || vm_once_set(oc, 9) < 0 || vm_once_set(oc, 10) >= 0 || vm_once_get(oc) != 9) { $ret 15; }
+    $var: int64 lz <- vm_once_new(t);
+    g_fin <- 0;
+    $if (vm_lazy_get(lz, lazy_init) != 4242 || vm_lazy_get(lz, lazy_init) != 4242 || g_fin != 100) { $ret 16; }
+    # scopes: reverse order for locals, declaration order for the fields of a struct, temporaries at the end of the statement
+    $var: int64 sc <- vm_scope_open(t);
+    $var: int64 l1 <- vm_alloc(t, 64, 2, 16);
+    $var: int64 l2 <- vm_alloc(t, 64, 2, 16);
+    $var: int64 tmp <- vm_alloc(t, 64, 2, 16);
+    $var: int64 f1 <- vm_alloc(t, 64, 2, 16);
+    $var: int64 f2 <- vm_alloc(t, 64, 2, 16);
+    vm_scope_own(sc, l1); vm_scope_own(sc, l2); vm_scope_temp(sc, tmp); vm_scope_own_field(sc, f1); vm_scope_own_field(sc, f2);
+    $if (vm_scope_end_statement(sc) != 0) { $ret 17; }
+    $if (vm_tt_find(tmp) != 0 as ptr && !vm_row_has(vm_tt_find(tmp), VM_F_FREED)) { $ret 18; }
+    $if (vm_scope_close(sc) != 0) { $ret 19; }
+    $if (!vm_row_has(vm_tt_find(l1), VM_F_FREED) || !vm_row_has(vm_tt_find(f2), VM_F_FREED)) { $ret 20; }
+    # a limit of live bytes of a tenant
+    vm_tenant_limit_set(t2, 1000);
+    $if (vm_alloc(t2, 600, 2, 16) < 0 || vm_alloc(t2, 600, 2, 16) != 0 - 8359) { $ret 21; }
+    vm_tenant_limit_set(t2, 0);
+    $if (vm_alloc(t2, 600, 2, 16) < 0) { $ret 22; }
+    # collector: a weak reference dies with the object, a finalizer runs once and cannot resurrect, the statistics come back as a handle
+    $var: int64 o1 <- vm_gc_alloc(t, 1, 0);
+    $var: int64 o2 <- vm_gc_alloc(t, 1, 0);
+    $var: int64 wk <- vm_gc_weak_new(o1);
+    $if (vm_gc_weak_get(wk) != o1) { $ret 23; }
+    vm_gc_fin_register(0, fin_one);
+    vm_gc_finalizer(o2, 0);
+    g_fin <- 0;
+    vm_gc_major();
+    $if (vm_gc_weak_get(wk) != 0 || g_fin != 1 || vm_gc_obj(o2) as int64 != 0) { $ret 24; }
+    vm_gc_major();
+    $if (vm_gc_obj(o2) as int64 != 0 || g_fin != 1) { $ret 25; }
+    $var: int64 st <- vm_gc_collect(t, 1);
+    $var: ptr buf <- $sys_mmap(4096) as ptr;
+    $if (st < 0 || vmem_read(vm_ptr_of(st), buf, 56) < 0 || vm_rd(buf, 24) < 3) { $ret 26; }
+    # safepoint
+    $if (vm_safepoint_poll() != 0) { $ret 27; }
+    vm_safepoint_request();
+    $if (vm_safepoint_poll() != 1 || vm_safepoint_count() != 2) { $ret 28; }
+    # cache maintenance and unified memory
+    $if (vm_cache_clean(p, 64) < 0 || vm_cache_flush(p, 64) < 0 || vm_cache_zero(p, 64) < 0 || vm_cache_prefetch(p, 64) < 0 || vm_atomic_load(p, 4) != 0) { $ret 29; }
+    $var: int64 c0 <- vm_plan_cost(1, 2, 4096);
+    vm_unified_set(1);
+    $if (!vm_unified() || vm_plan_cost(1, 2, 4096) != 0 || vm_plan_cost(2, 4, 4096) == 0) { $ret 30; }
+    vm_unified_set(0);
+    $if (vm_plan_cost(1, 2, 4096) != c0) { $ret 31; }
+    # constant tables
+    vm_mem_copy(buf, "table", 5);
+    $var: int64 sh <- vm_static_alloc(t, buf, 5);
+    $if (sh < 0 || vm_free(t, sh) >= 0 || vmem_write(vm_ptr_of(sh), buf, 5) >= 0) { $ret 32; }
+    # regions: the outer outlives the inner, an object of a region cannot be moved out, static data outlives all
+    $var: int64 r1 <- vm_region_open(t, 0);
+    $var: int64 r2 <- vm_region_open(t, r1);
+    $if (!vm_region_outlives(r1, r2) || vm_region_outlives(r2, r1) || !vm_region_outlives(0, r2)) { $ret 33; }
+    $var: int64 ro <- vm_region_alloc(r2, 64, 2);
+    $if (vm_move(t, t2, ro) != 0 - 8366) { $ret 34; }
+    vm_region_close(r2); vm_region_close(r1);
+    # diagnostics at run time
+    $var: int64 d <- vm_alloc(t, 64, 2, 16);
+    $var: int64 b1 <- vm_borrow(t, d, BK_SHARED, 1);
+    $if (vm_assign_check(d) != 0 - 8373 || vm_write_checked(vm_ptr_of(d), buf, 5) != 0 - 8373) { $ret 35; }
+    $if (vm_borrow_await(b1) != 0 - 8375) { $ret 36; }
+    $if (vm_move_through_ref(b1, t2) != 0 - 8374) { $ret 37; }
+    vm_borrow_release(b1);
+    $if (vm_assign_check(d) != 0 || vm_write_checked(vm_ptr_of(d), buf, 5) < 0) { $ret 38; }
+    vmem_pin(t, d);
+    $var: int64 b2 <- vm_borrow(t, d, BK_SHARED, 1);
+    $if (vm_borrow_await(b2) != 0) { $ret 39; }
+    vm_borrow_release(b2); vmem_unpin(t, d);
+    $if (vm_unsafe_deref(vm_ptr_of(d), buf, 5, 0) != 0 - 8376) { $ret 40; }
+    vm_unsafe_enter();
+    $if (vm_unsafe_deref(vm_ptr_of(d), buf, 5, 0) < 0) { $ret 41; }
+    vm_unsafe_leave();
+    $var: int64 ch <- vm_alloc(t, 64, 2, 16);
+    $if (vm_chan_send(t, t2, ch) < 0 || vm_use_check(t, ch) != 0 - 2104) { $ret 42; }
+    $var: int64 mv <- vm_alloc(t, 64, 2, 16);
+    vm_move(t, t2, mv);
+    $if (vm_use_check(t, mv) != 0 - 382) { $ret 43; }
+    $if (vm_diag_name(8373) as int64 == 0) { $ret 44; }
+    $if (vm_elision(1, 0) != 0 || vm_elision(3, 1) != 0 || vm_elision(0, 0) != 0 - 2 || vm_elision(2, 0) != 0 - 8377) { $ret 47; }
+    # the free list of a fresh slab page is not in address order, and a freed handle changes its colour
+    $var: int64 i <- 0;
+    $var: int64 inorder <- 0;
+    $var: int64 prev <- 0;
+    $while (i < 30) {
+        $var: int64 h <- vm_alloc(t, 48, 2, 16);
+        $var: int64 ph <- vm_row_phys(vm_tt_find(h));
+        $if (i > 0 && ph == prev + 64) { inorder <- inorder + 1; }
+        prev <- ph;
+        i <- i + 1;
+    }
+    $if (inorder > 20) { $ret 45; }
+    $var: int64 cc <- vm_alloc(t, 64, 2, 16);
+    $var: int64 col <- vm_rd(vm_tt_find(cc), TR_COLOUR);
+    vm_free(t, cc);
+    $if (vm_rd(vm_tt_find(cc), TR_COLOUR) == col) { $ret 46; }
+    $ret 0;
+}

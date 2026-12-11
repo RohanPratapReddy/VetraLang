@@ -1,0 +1,43 @@
+$fn: slurp(ptr path, ptr buf, int64 cap) -> int64 {
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) { $ret 0 - 1; }
+    $var: int64 n <- $sys_read(fd, buf, cap);
+    $sys_close(fd);
+    $ret n;
+}
+
+$fn: put_dec(int64 v) -> void {
+    $var: ptr b <- $sys_mmap(64);
+    $var: int64 n <- 0;
+    $var: int64 t <- v;
+    $if (t == 0) { store_u8(b, 48); n <- 1; }
+    $var: ptr rev <- b + 32;
+    $while (t > 0) { store_u8(rev + n, 48 + t % 10); t <- t / 10; n <- n + 1; }
+    $var: int64 i <- 0;
+    $while (i < n) { store_u8(b + i, load_u8(rev + n - 1 - i)); i <- i + 1; }
+    $sys_write(1, b, n);
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr forms <- $sys_mmap(1048576);
+    $var: ptr vecs <- $sys_mmap(4194304);
+    $if (slurp(load_i64(argv + 8), forms, 1048576) < 8) { $ret 2; }
+    $if (slurp(load_i64(argv + 16), vecs, 4194304) < 8) { $ret 2; }
+    $var: int64 n <- load_i64(vecs);
+    $var: int64 ok <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vecs + 8 + i * 40;
+        $var: int64 fi <- isa_u32(r, 0);
+        $var: int64 want <- isa_u32(r, 1);
+        $if (isa_encode(forms, fi, r + 8) == want) { ok <- ok + 1; }
+        i <- i + 1;
+    }
+    $var: int64 w1 <- $sys_write(1, "rows ", 5);
+    put_dec(n);
+    $var: int64 w2 <- $sys_write(1, " match ", 7);
+    put_dec(ok);
+    $var: int64 w3 <- $sys_write(1, "\n", 1);
+    $if (ok == n) { $ret 0; }
+    $ret 1;
+}

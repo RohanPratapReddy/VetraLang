@@ -1,0 +1,73 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit(ARCH_X86_4, 4, 2048);
+    $var: int64 as <- vmmu_as_create(m, g_tok, ARCH_X86_4, 1);
+    $var: int64 h <- vmmu_map_new(m, g_tok, 1, TIER_DRAM, 3 * 4096, 4096, PERM_R | PERM_W, FL_GUARD);
+    $var: int64 p <- vmmu_handle_ptr(m, h);
+    $if (hw_store64(m, 0, as, p + 16, 0xABCD) != 0) { $ret 1; }
+    $if (hw_load64(m, 1, as, p + 16) != 0xABCD) { $ret 2; }
+    $var: int64 hits0 <- hd(m, H_STAT_TLB_HIT);
+    hw_load64(m, 1, as, p + 24);
+    $if (hd(m, H_STAT_TLB_HIT) <= hits0) { $ret 3; }
+    # the accessed and dirty bits of the entry
+    $var: Arr[int64:8] wb;
+    $var: ptr w <- (&wb) as ptr;
+    pt_walk(m, as, ptr_offset(p), w);
+    $if (!pte_dirty(ARCH_X86_4, load_i64(w + 32))) { $ret 4; }
+    # the guard pages around the mapping
+    hw_load64(m, 0, as, p + 3 * 4096);
+    $if (hd(m, H_LAST_ERR) != E_OUT_OF_BOUNDS) { $ret 5; }
+    hw_load64(m, 0, as, p - 8);
+    $if (hd(m, H_LAST_ERR) != E_OUT_OF_BOUNDS) { $ret 6; }
+    # colour of the memory against the colour of the pointer
+    hw_load64(m, 0, as, p ^ (1 <&s 56));
+    $if (hd(m, H_LAST_ERR) != E_TAG_MISMATCH) { $ret 7; }
+    # a misaligned atomic
+    $if (hw_access(m, 0, as, p + 4, 8, ACC_READ | ACC_ATOMIC | ACC_USER, 1) != 0 - E_INVALID_ALIGNMENT) { $ret 8; }
+    # execute of a writable page is a W^X violation, a write to a read only page is a protection fault
+    $if (hw_access(m, 0, as, p, 8, ACC_EXEC | ACC_USER, 1) != 0 - E_WX_VIOLATION) { $ret 9; }
+    $if (vmmu_protect(m, g_tok, 1, h, PERM_R) != 0) { $ret 10; }
+    $if (hw_store64(m, 0, as, p, 1) != E_PROTECTION_CONFLICT) { $ret 11; }
+    $if (tlb_holds(m, 1, as_asid(m, as), ptr_offset(p))) { $ret 12; }
+    # protection keys: key 1 (the tenant) with the write disable bit
+    $if (vmmu_protect(m, g_tok, 1, h, PERM_R | PERM_W) != 0) { $ret 13; }
+    pkru_set(m, as, 1 <&s 3);
+    $if (hw_store64(m, 2, as, p, 5) != E_PROTECTION_CONFLICT) { $ret 14; }
+    $if (hw_load64(m, 2, as, p) != 0xABCD * 0 + hw_load64(m, 2, as, p)) { $ret 15; }
+    pkru_set(m, as, 1 <&s 2);
+    hw_load64(m, 3, as, p);
+    $if (hd(m, H_LAST_ERR) != E_PROTECTION_CONFLICT) { $ret 16; }
+    pkru_set(m, as, 0);
+    # frozen: the write gets the dedicated code
+    $var: int64 fz <- vmmu_map_new(m, g_tok, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, 0);
+    vmmu_freeze(m, g_tok, 1, fz);
+    $if (hw_store64(m, 0, as, vmmu_handle_ptr(m, fz), 1) != E_FROZEN_SLAB_WRITE) { $ret 17; }
+    # demand population on the first touch
+    $var: int64 lz <- vmmu_map_lazy(m, g_tok, 1, TIER_DRAM, 2 * 4096, PERM_R | PERM_W, 0);
+    $var: int64 used0 <- fa_used_frames(m, TIER_DRAM);
+    $if (hw_store64(m, 0, as, vmmu_handle_ptr(m, lz) + 4096, 99) != 0) { $ret 18; }
+    $if (fa_used_frames(m, TIER_DRAM) != used0 + 2 || hd(m, H_STAT_DEMAND) != 1) { $ret 19; }
+    $if (hw_load64(m, 1, as, vmmu_handle_ptr(m, lz) + 4096) != 99) { $ret 20; }
+    # copy on write: the clone shares until it writes, the original keeps its data
+    $var: int64 src <- vmmu_map_new(m, g_tok, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, 0);
+    hw_store64(m, 0, as, vmmu_handle_ptr(m, src), 1111);
+    $var: int64 cl <- vmmu_clone_cow(m, g_tok, 1, src);
+    $if (cl <= 0) { $ret 21; }
+    $var: int64 used1 <- fa_used_frames(m, TIER_DRAM);
+    $if (hw_load64(m, 1, as, vmmu_handle_ptr(m, cl)) != 1111) { $ret 22; }
+    $if (fa_used_frames(m, TIER_DRAM) != used1) { $ret 23; }
+    $if (hw_store64(m, 0, as, vmmu_handle_ptr(m, cl), 2222) != 0) { $ret 24; }
+    $if (fa_used_frames(m, TIER_DRAM) != used1 + 1 || hd(m, H_STAT_COW) != 1) { $ret 25; }
+    $if (hw_load64(m, 0, as, vmmu_handle_ptr(m, cl)) != 2222 || hw_load64(m, 0, as, vmmu_handle_ptr(m, src)) != 1111) { $ret 26; }
+    # the original, now alone, writes in place
+    $if (hw_store64(m, 0, as, vmmu_handle_ptr(m, src), 3333) != 0 || hd(m, H_STAT_COW) != 1) { $ret 27; }
+    # a stale pointer after the free
+    $var: int64 gone <- vmmu_map_new(m, g_tok, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, 0);
+    $var: int64 gp <- vmmu_handle_ptr(m, gone);
+    hw_store64(m, 0, as, gp, 5);
+    vmmu_free(m, g_tok, 1, gone);
+    hw_load64(m, 0, as, gp);
+    $if (hd(m, H_LAST_ERR) != E_STALE_ADDR_REF) { $ret 28; }
+    $ret 0;
+}

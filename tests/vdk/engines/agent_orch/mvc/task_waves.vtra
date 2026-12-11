@@ -1,0 +1,43 @@
+$lang: 6;
+# Waves of a task graph, failure propagation, the step guard and the orchestration states.
+$import: ../../../../../vetra/vdk/engines/agent_orch/vpi;
+
+$var: RewooPlan held;
+
+$fn: waves(p: &mut RewooPlan) -> int32 {
+    rewoo_init(p);
+    $if (rewoo_add(p, 30) != OrchError::Ok || rewoo_add(p, 10) != OrchError::Ok || rewoo_add(p, 20) != OrchError::Ok || rewoo_add(p, 40) != OrchError::Ok) { $ret 1; }
+    $if (rewoo_add(p, 10) != OrchError::DuplicateTask) { $ret 2; }
+    $if (rewoo_depend(p, 30, 20) != OrchError::Ok || rewoo_depend(p, 20, 10) != OrchError::Ok) { $ret 3; }
+    $var: uint32 n <- 0;
+    $if (rewoo_assign_waves(p, &mut n) != OrchError::Ok || n != 3) { $ret 4; }
+    $if (p.tasks[0].wave != 2 || p.tasks[1].wave != 0 || p.tasks[2].wave != 1 || p.tasks[3].wave != 0) { $ret 5; }
+    $if (rewoo_report(p, 20, true) != OrchError::NotReady || rewoo_report(p, 10, false) != OrchError::Ok) { $ret 6; }
+    $if (p.tasks[2].status != TaskStatus::Skipped || p.tasks[0].status != TaskStatus::Skipped) { $ret 7; }
+    $var: HybridSkeletonBrainOrchestratorFSM m;
+    orch_init(&mut m);
+    $if (orch_fire(&mut m, OrchEvent::Start, p) != OrchError::Ok || orch_fire(&mut m, OrchEvent::PlanAccepted, p) != OrchError::Ok) { $ret 8; }
+    $if (orch_fire(&mut m, OrchEvent::WavesFinished, p) != OrchError::NotReady) { $ret 9; }
+    $if (rewoo_report(p, 40, true) != OrchError::Ok || !rewoo_finished(p)) { $ret 10; }
+    $if (orch_fire(&mut m, OrchEvent::WavesFinished, p) != OrchError::Ok || orch_fire(&mut m, OrchEvent::AnswerReady, p) != OrchError::Ok) { $ret 11; }
+    $if (m.state != HybridOrchState::Done || orch_fire(&mut m, OrchEvent::Abort, p) != OrchError::InvalidEvent) { $ret 12; }
+    rewoo_init(p);
+    rewoo_add(p, 1);
+    rewoo_add(p, 2);
+    rewoo_depend(p, 1, 2);
+    rewoo_depend(p, 2, 1);
+    $if (rewoo_assign_waves(p, &mut n) != OrchError::DependencyCycle) { $ret 13; }
+    rewoo_depend(p, 2, 9);
+    $if (rewoo_assign_waves(p, &mut n) != OrchError::UnknownDependency) { $ret 14; }
+    $var: CodeActGuard g;
+    codeact_init(&mut g, 5, 1);
+    $if (codeact_admit_step(&mut g, 2) != OrchError::CapabilityDenied || codeact_admit_step(&mut g, 4) != OrchError::Ok) { $ret 15; }
+    $if (codeact_admit_step(&mut g, 4) != OrchError::StepBudgetSpent) { $ret 16; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: int32 code <- 0;
+    $unsafe { code <- waves(&mut held); }
+    $ret code;
+}

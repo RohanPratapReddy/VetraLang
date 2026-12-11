@@ -1,0 +1,18 @@
+$lang: 6;
+# wasi_random_test.vtra : the seeded random bytes of preview one against the system digest tool: SHA-256 of seed 7 and draw 0, then of seed 7 and draw 1.
+$import: ../../../vetra/others/virt/wasm;
+$import: ../../../vetra/others/virt/common/text;
+
+$test: "seeded_bytes_agree_with_reference_digests" {
+    $var: WasiConfig config <- WasiConfig_default();
+    config.deterministic <- true;
+    config.random_seed <- 7;
+    $var: WasiState state <- WasiState_new(config);
+    $var: $list[uint8] memory <- [];
+    $var: uint64 i <- 0;
+    $while (i < 64) { memory.push(0); i <- i + 1; }
+    $var: $list[uint64] args <- [0, 64];
+    $var: WasiReply reply <- wasi_call(&mut state, wasi_function("random_get"), &args, &mut memory).unwrap();
+    $assert(reply.errno == 0);
+    $assert(virt_hex(&memory) == "76108f84396dc2d72ce275fdb0e0ef37b229b2898bf5a31d576fea11a766a42b70bed0fe3b332b7b0468b742e709ccafb169be47b6ebdd993b030e9ad5afbc89");
+}

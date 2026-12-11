@@ -1,0 +1,18 @@
+# a callee that is given a view to write into and a local to report through keeps neither: the local is allowed
+$struct: Top { &mut [uint64] items; uint64 used; }
+$fn: offer(t: &mut Top, item: uint64, evicted: &mut uint64) -> void {
+    *evicted <- t.items[0];
+    t.items[0] <- item;
+    t.used <- t.used + 1;
+}
+$fn: merge(t: &mut Top, item: uint64) -> uint64 {
+    $var: uint64 ev <- 0;
+    offer(t, item, &mut ev);
+    $ret ev;
+}
+$fn: main() -> int64 {
+    $var: Arr[uint64:2] a <- [4, 0];
+    $var: Top t <- Top { items: &mut a[0..2], used: 0 };
+    $var: uint64 old <- merge(&mut t, 9);
+    $ret (old * 10 + t.items[0] + t.used) as int64;
+}

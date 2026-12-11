@@ -1,0 +1,118 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    vm_fake_enable(17179869184, 8589934592);
+    $var: int64 t <- vm_attach_tenant(4001);
+    $var: int64 h <- vm_alloc(t, 1000, 2, 8);
+    $var: int64 p <- vm_ptr_of(h);
+    $var: ptr buf <- $sys_mmap(65536) as ptr;
+    # classification of accesses
+    $if (vm_access_classify(p, 1000, 0) != 0) { $ret 2; }
+    $if (vm_access_classify(p, 1001, 0) != FK_GUARD_HIT + 1) { $ret 3; }
+    $if (vm_access_guarded(p + 990, buf, 11, 0) != 0 - 401) { $ret 4; }
+    $if (vm_fault_kind_count(FK_GUARD_HIT) != 1 || vm_fault_last_address() != p + 990) { $ret 5; }
+    $if (vm_access_guarded(p, buf, 100, 1) < 0) { $ret 6; }
+    $if (vm_access_classify(p ^ (3 <&s 56), 8, 0) != FK_TAG_MISMATCH + 1) { $ret 7; }
+    $if (vm_access_classify(vm_ptr_make(2, 0, 123456789), 8, 0) != FK_UNMAPPED + 1) { $ret 8; }
+    $var: int64 fz <- vm_alloc(t, 64, 2, 8);
+    vmem_freeze(t, fz);
+    $if (vm_access_classify(vm_ptr_of(fz), 8, 1) != FK_KEY_VIOLATION + 1) { $ret 9; }
+    vm_free(t, h);
+    $var: int64 fk <- vm_access_classify(p, 8, 0);
+    $if (fk != FK_STALE + 1 && fk != FK_UNMAPPED + 1) { $ret 10; }
+    $if (vm_fault_from_signal(11, 2, 0) != FK_GUARD_HIT || vm_fault_from_signal(11, 1, 0) != FK_UNMAPPED || vm_fault_from_signal(7, 4, 0) != FK_ECC_UNCORRECTABLE) { $ret 11; }
+    $if (vm_fault_translate(FK_ECC_UNCORRECTABLE, 0, 0) != 0 - 8312) { $ret 12; }
+    # key domains
+    $var: int64 k <- vm_alloc(t, 64, 2, 8);
+    vm_pkey_assign(k, 3);
+    vm_pkey_set_mask(1);
+    $if (vm_pkey_access(k, 0) >= 0) { $ret 13; }
+    vm_pkey_set_mask(9);
+    $if (vm_pkey_access(k, 0) < 0) { $ret 14; }
+    # free memory invariant
+    $if (vm_free_memory_check() != 0) { $ret 15; }
+    $if (vm_intr_cycle(vm_rd(vm_ctl(), VC_NOW_MS) + 10) < 0 || vm_intr_cycles() != 1) { $ret 16; }
+    # rules for decoded data
+    $if (vm_range_ok(1, 0x7FFFFFFFFFFFFFFF, 100) || !vm_range_ok(10, 90, 100) || vm_range_ok(10, 91, 100) || vm_range_ok(0 - 1, 1, 100)) { $ret 17; }
+    $var: ptr ok <- $sys_mmap(4096) as ptr;
+    vm_checked_mul(0x100000000, 0x100000000, ok);
+    $if (vm_rd(ok, 0) != 0) { $ret 18; }
+    vm_checked_add(0x7FFFFFFFFFFFFFFF, 1, ok);
+    $if (vm_rd(ok, 0) != 0) { $ret 19; }
+    $if (vm_checked_mul(1000, 1000, ok) != 1000000 || vm_rd(ok, 0) != 1) { $ret 20; }
+    $var: ptr txt <- $sys_mmap(4096) as ptr;
+    vm_mem_copy(txt, "a${jndi}\x1b[0m%n", 14);
+    $var: ptr out <- $sys_mmap(4096) as ptr;
+    $var: int64 w <- vm_inert_text(txt, 14, out);
+    $var: int64 i <- 0;
+    $while (i < w) { $if (vm_u8(out + i) < 32 || vm_u8(out + i) > 126) { $ret 21; } i <- i + 1; }
+    $if (vm_parse_strict("123", 3) != 123 || vm_parse_strict("12a", 3) >= 0 || vm_parse_strict("", 0) >= 0 || vm_parse_strict("-1", 2) >= 0 || vm_parse_strict("1234567890123456789", 19) >= 0) { $ret 22; }
+    # graphs of rules: a chain is fine, a cycle and a reference past the table are refused
+    $var: ptr g <- $sys_mmap(4096) as ptr;
+    vm_wr(g, 0, 2); vm_wr(g, 8, 3); vm_wr(g, 16, 3); vm_wr(g, 24, 0); vm_wr(g, 32, 0); vm_wr(g, 40, 0);
+    $if (vm_rule_graph_check(g, 3, 8) < 0) { $ret 23; }
+    vm_wr(g, 32, 1);
+    $if (vm_rule_graph_check(g, 3, 8) != 0 - 8372) { $ret 24; }
+    vm_wr(g, 32, 0); vm_wr(g, 40, 9);
+    $if (vm_rule_graph_check(g, 3, 8) != 0 - 8372) { $ret 25; }
+    vm_wr(g, 40, 0);
+    $if (vm_rule_graph_check(g, 3, 1) != 0 - 8372) { $ret 26; }
+    # scratch quota
+    $var: int64 lim <- vm_scratch_limit();
+    $if (vm_scratch_acquire(t, lim + 1) as int64 != 0 || vm_last_error() != 8388) { $ret 27; }
+    $var: ptr sc <- vm_scratch_acquire(t, 8192);
+    $if (sc as int64 == 0 || vm_scratch_live(t) != 8192) { $ret 28; }
+    vm_scratch_release(t, sc, 8192);
+    $if (vm_scratch_live(t) != 0) { $ret 29; }
+    # sealed frames
+    $var: ptr key <- $sys_mmap(4096) as ptr;
+    vm_random_bytes(key, 32);
+    $var: ptr src <- $sys_mmap(4096) as ptr;
+    vm_mem_copy(src, "hello frame hello frame hello", 29);
+    $var: ptr fr <- $sys_mmap(8192) as ptr;
+    $var: int64 fl <- vm_frame_seal(key, src, 29, t, 5, fr);
+    $var: ptr pt <- $sys_mmap(4096) as ptr;
+    $if (vm_frame_open_sealed(key, fr, fl, t, 5, pt) != 29 || !vm_mem_eq(pt, src, 29)) { $ret 30; }
+    $if (vm_frame_open_sealed(key, fr, fl, t, 6, pt) != 0 - 8393) { $ret 31; }
+    $if (vm_frame_open_sealed(key, fr, fl, t + 1, 5, pt) != 0 - 8393) { $ret 32; }
+    store_u8(fr + 50, (vm_u8(fr + 50) ^ 1) as uint8);
+    $if (vm_frame_open_sealed(key, fr, fl, t, 5, pt) != 0 - 8393) { $ret 33; }
+    $if (vm_frame_open_sealed(key, fr, 10, t, 5, pt) != 0 - 8380) { $ret 34; }
+    # send rules
+    $var: int64 s <- vm_alloc(t, 64, 2, 8);
+    $if (vm_send_check(s, UNIT_GPU, 0) >= 0) { $ret 35; }
+    $if (vm_send_check(s, UNIT_GPU, 1) < 0) { $ret 36; }
+    $var: int64 sb <- vm_borrow(t, s, BK_SHARED, 1);
+    $if (vm_send_check(s, UNIT_GPU, 1) >= 0) { $ret 37; }
+    vm_borrow_release(sb);
+    vmem_freeze(t, s);
+    $if (vm_send_check(s, UNIT_GPU, 0) < 0 || !vm_sync_ok(s)) { $ret 38; }
+    # zeroed allocation, stats, info, prefetch
+    $var: int64 z <- vmem_alloc_zeroed(t, 100, 2, 8);
+    vmem_read(vm_ptr_of(z), buf, 100);
+    $if (!st_is_zero(buf, 100)) { $ret 39; }
+    $var: ptr st <- $sys_mmap(4096) as ptr;
+    $if (vmem_stats(2, st) < 0 || vm_rd(st, 8) <= 0) { $ret 40; }
+    $if (vmem_tier_info(2, st) < 0 || vm_rd(st, 32) != 1) { $ret 41; }
+    $if (vm_prefetch(t, z, 4, 2) < 0) { $ret 42; }
+    # quantized slabs
+    $var: int64 q <- vm_quant_alloc(t, 1000, 3, 64);
+    $if (q < 0) { $ret 43; }
+    i <- 0;
+    $while (i < 1000) { $if (vm_quant_put(q, i, i % 8) < 0) { $ret 44; } i <- i + 1; }
+    i <- 0;
+    $while (i < 1000) { $if (vm_quant_get(q, i) != i % 8) { $ret 45; } i <- i + 1; }
+    $if (vm_quant_put(q, 5, 8) >= 0 || vm_quant_get(q, 1000) >= 0) { $ret 46; }
+    vm_quant_set_scale(q, 0, 2000000);
+    $if (vm_quant_value(q, 4) != 0 || vm_quant_value(q, 6) != 1000000) { $ret 47; }
+    # paged state
+    $var: int64 ps <- vm_paged_new(t, 6, 8192, 2);
+    $if (ps < 0) { $ret 48; }
+    i <- 0;
+    $while (i < 6) { $if (vm_paged_touch(t, ps, i, 100 + i) < 0) { $ret 49; } i <- i + 1; }
+    $if (vm_paged_resident(ps) != 2) { $ret 50; }
+    $ret 0;
+}

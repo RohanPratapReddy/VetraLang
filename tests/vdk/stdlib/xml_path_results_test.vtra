@@ -1,0 +1,100 @@
+$lang: 6;
+# xml_path_results_test.vtra : text and attribute results and joined paths of file/xml_html/path. The expected orders
+# follow the document: <r> holds a text, <a k='1' m='2'>, which holds a text and <b k='3'> with a character data
+# section, and <c> with a text.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/xml_html/common;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/xml_html/parse;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/xml_html/write;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/xml_html/path;
+
+$static: Arr[XNode:64] nodes;
+$static: Arr[XAttr:32] attributes;
+$static: Arr[uint8:2048] arena;
+$static: XDoc d;
+$static: XPath p;
+$static: Arr[uint64:16] found;
+
+$fn: load() -> bool {
+    $var: XError e;
+    xml_doc_init(&d, nodes[0:64], attributes[0:32], arena[0:2048], XML_STRICT, 0);
+    $ret xml_parse(&d, "<r>one<a k='1' m='2'>two<b k='3'><![CDATA[three]]></b></a><c>four</c></r>", &e) == XML_OK;
+}
+
+# the number of matches, 99 on any failure
+$fn: select(path: &[uint8], result: uint64) -> uint64 {
+    $var: uint64 n <- 0;
+    $if (xml_path_compile(&p, path) != XML_OK || xml_path_result(&p) != result) { $ret 99; }
+    $if (xml_path_select(&d, &p, d.root, found[0:16], &n) != XML_OK) { $ret 99; }
+    $ret n;
+}
+
+# the texts of the matches one after another, each followed by ";"
+$fn: reads(path: &[uint8], result: uint64, want: &[uint8]) -> bool {
+    $var: uint64 n <- select(path, result);
+    $if (n == 99) { $ret false; }
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: Arr[uint8:32] text;
+        $var: uint64 size <- 0;
+        $if (result == XML_PATH_ATTRIBUTES) {
+            $var: &[uint8] v <- xml_attr_value(&d, found[i]);
+            $while (size < v.len()) { text[size] <- v[size]; size += 1; }
+        } $else {
+            $var: &[uint8] v <- xml_text_of(&d, found[i]);
+            $while (size < v.len()) { text[size] <- v[size]; size += 1; }
+        }
+        $var: uint64 k <- 0;
+        $while (k < size) { $if (at >= want.len() || want[at] != text[k]) { $ret false; } at += 1; k += 1; }
+        $if (at >= want.len() || want[at] != ';') { $ret false; }
+        at += 1;
+        i += 1;
+    }
+    $ret at == want.len();
+}
+
+$test: "text_results" {
+    $assert(load());
+    $assert(reads("/r/text()", XML_PATH_TEXTS, "one;"));
+    $assert(reads("//text()", XML_PATH_TEXTS, "one;two;three;four;"));
+    $assert(reads("/r//text()", XML_PATH_TEXTS, "one;two;three;four;"));
+    $assert(reads("r/a/text()", XML_PATH_TEXTS, "two;"));
+    $assert(reads("r/a//text()", XML_PATH_TEXTS, "two;three;"));
+    $assert(reads("text()", XML_PATH_TEXTS, ""));
+    $assert(reads("r/c/text() | //b/text()", XML_PATH_TEXTS, "three;four;"));
+    $assert(reads("//a//text()|r/a/text()", XML_PATH_TEXTS, "two;three;"));
+}
+
+$test: "attribute_results" {
+    $assert(load());
+    $assert(reads("/r/a/@k", XML_PATH_ATTRIBUTES, "1;"));
+    $assert(reads("//*/@k", XML_PATH_ATTRIBUTES, "1;3;"));
+    $assert(reads("//a/@m|//a/@k", XML_PATH_ATTRIBUTES, "2;1;"));
+    $assert(reads("//a/@k|r/a/@k", XML_PATH_ATTRIBUTES, "1;"));
+    $assert(reads("//b[@k='3']/@k", XML_PATH_ATTRIBUTES, "3;"));
+    $assert(reads("//c/@k", XML_PATH_ATTRIBUTES, ""));
+}
+
+$test: "joined_element_paths" {
+    $assert(load());
+    $assert(select("//c|//b", XML_PATH_ELEMENTS) == 2 && found[0] < found[1]);
+    $assert(select("//b | r/a/b", XML_PATH_ELEMENTS) == 1);
+    $assert(select("r/a[1]|r/c[1]|r/*[2]", XML_PATH_ELEMENTS) == 2);
+    $assert(select("a|b|c|r", XML_PATH_ELEMENTS) == 1);
+}
+
+$test: "refused_paths" {
+    $assert(load());
+    $var: Arr[str:16] bad <- ["a|", "|a", "a||b", "a |", " a", "a b", "a|@k", "@k", "//@k", "a//@k", "a/@", "a/text()/b", "a/@k/b", "a|a/text()", "a()", "a/text"];
+    $var: uint64 i <- 0;
+    $while (i < 15) { $assert(xml_path_compile(&p, bad[i]) == ERR_XML_HTML_PATH); i += 1; }
+    # "text" without brackets is the name of an element
+    $assert(xml_path_compile(&p, bad[15]) == XML_OK && xml_path_result(&p) == XML_PATH_ELEMENTS);
+    $var: uint64 n <- 5;
+    $assert(xml_path_compile(&p, "a|") == ERR_XML_HTML_PATH && xml_path_select(&d, &p, d.root, found[0:16], &n) == ERR_XML_HTML_PATH && n == 0);
+    $assert(xml_path_compile(&p, "a|b|c|d|e|f|g|h") == XML_OK);
+    $assert(xml_path_compile(&p, "a|b|c|d|e|f|g|h|i") == ERR_XML_HTML_PATH);
+    $assert(xml_path_compile(&p, "a/a/a/a/a/a/a/a|a/a/a/a/a/a/a/a") == XML_OK);
+    $assert(xml_path_compile(&p, "a/a/a/a/a/a/a/a|a/a/a/a/a/a/a/a/a") == ERR_XML_HTML_PATH);
+    $assert(xml_path_compile(&p, "//text()") == XML_OK && xml_path_select(&d, &p, d.root, found[0:2], &n) == ERR_XML_HTML_SIZE_LIMIT);
+}

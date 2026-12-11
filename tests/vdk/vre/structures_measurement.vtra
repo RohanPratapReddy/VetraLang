@@ -1,0 +1,84 @@
+$lang: 6;
+# sine fits, capture ratios, histogram linearity, noise shaping and dithered quantisation
+
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/vpi;
+
+$fn: near(a: float64, b: float64, tol: float64) -> bool { $ret r_abs(a - b) <= tol; }
+
+$fn: tone(count: uint64, hertz: float64, third: float64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $var: float64 a <- 6.283185307179586 * hertz * (i as float64) / 1000.0;
+        out.push(0.25 + 2.0 * r_cos(a + 0.7) + third * r_cos(3.0 * a));
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$test: "the sine fits recover amplitude, frequency, phase and offset" {
+    $var: $list[float64] x <- tone(512, 71.3, 0.0);
+    $var: SineFit known <- sine_fit_at(&x, 1000.0, 71.3).unwrap();
+    $assert(near(known.amplitude, 2.0, 0.000000001));
+    $assert(near(known.phase, 0.7, 0.000000001));
+    $assert(near(known.offset, 0.25, 0.000000001));
+    $var: SineFit found <- sine_fit(&x, 1000.0, 70.8, 30).unwrap();
+    $assert(near(found.hertz, 71.3, 0.0000001));
+    $assert(near(found.phase, 0.7, 0.0000001));
+    $assert(found.residual < 0.0000001);
+    $assert(sine_fit_at(&x, 1000.0, 600.0).is_err());
+}
+
+$test: "a capture with a third harmonic reports its level" {
+    $var: $list[float64] x <- tone(1000, 71.0, 0.02);
+    $var: SineCapture c <- sine_capture(&x, 1000.0, 71.0).unwrap();
+    $assert(near(c.harmonic_level, -40.0, 0.01));
+    $assert(near(c.noise_and_distortion_ratio, 40.0, 0.01));
+    $assert(c.noise_ratio > 120.0);
+    $assert(c.harmonics == 5);
+}
+
+$test: "the histogram of an ideal converter shows equal steps" {
+    $var: $list[int64] codes <- [];
+    $var: uint64 i <- 0;
+    $while (i < 100000) {
+        $var: float64 v <- 4.4 * r_sin(0.7390851 * (i as float64));
+        $var: int64 c <- r_floor(v) as int64;
+        $if (c < -4) { c <- -4; }
+        $if (c > 3) { c <- 3; }
+        codes.push(c);
+        i <- i + 1;
+    }
+    $var: StepErrors e <- sine_histogram_linearity(&codes, -4, 3).unwrap();
+    $assert(e.differential.len() == 6);
+    i <- 0;
+    $while (i < 6) { $assert(r_abs(e.differential[i]) < 0.02); i <- i + 1; }
+    $assert(sine_histogram_linearity(&codes, -4, 4).is_err());
+}
+
+$test: "the average of the one bit stream follows the input" {
+    $var: $list[float64] x <- [];
+    $var: uint64 i <- 0;
+    $while (i < 4000) { x.push(0.3); i <- i + 1; }
+    $var: uint64 order <- 1;
+    $while (order <= 2) {
+        $var: $list[float64] y <- noise_shaping_stream(&x, order).unwrap();
+        $var: float64 sum <- 0.0;
+        i <- 0;
+        $while (i < 4000) { sum <- sum + y[i]; i <- i + 1; }
+        $assert(near(sum / 4000.0, 0.3, 0.002));
+        order <- order + 1;
+    }
+    $assert(noise_shaping_stream(&x, 3).is_err());
+}
+
+$fn: halves() -> float64 { $ret 0.5; }
+
+$test: "dither of two equal fractions leaves the quantiser as it is" {
+    $var: $list[float64] x <- [0.26, -0.26];
+    $var: $list[Quantized] q <- quantize_dithered(&x, 4, 1.0, QuantizerKind::MidTread, halves).unwrap();
+    $var: Quantized plain <- quantize_uniform(0.26, 4, 1.0, QuantizerKind::MidTread).unwrap();
+    $assert(q.len() == 2);
+    $var: Quantized first <- q[0];
+    $assert(first.code == plain.code);
+}

@@ -1,0 +1,57 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/plane;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/exec;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/residency;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/controller;
+$import: h;
+$fn: rec1(ptr rec, uint64 epoch, uint64 ext, uint64 state, uint64 dev) -> void {
+    g_zero(rec, DR_SIZE);
+    gs64(rec, DR_EPOCH, epoch); gs64(rec, DR_NRES, 1);
+    gs64(rec, DR_RES, ext); gs64(rec, DR_RES + 8, state); gs64(rec, DR_RES + 16, dev);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr g <- $sys_mmap(268435456) as ptr;
+    $if (vg_setup(g, 8192, 20) != E_NONE) { $ret 1; }
+    $var: uint64 s <- vg_session(g);
+    $var: ptr sc <- $sys_mmap(1048576) as ptr;
+    $var: ptr err <- sc;
+    $var: ptr rec <- sc + 1024;
+    $var: uint64 h1 <- got_bind(g, 0, 0, TIER_DRAM, 0, 8192, 0, err);
+    $var: uint64 h2 <- got_bind(g, 0, 0, TIER_DRAM, 0, 4096, 0, err);
+    # no alias: the number of the controller is NOT a handle, even when a handle has that number
+    $if (alias_get(g, h1) != 0 || alias_get(g, 12345) != 0) { $ret 2; }
+    rec1(rec, got_epoch(g), h1, RS_HOST, 0);
+    $if (got_apply_flat(g, s, rec) != E_TRANS_MISS || repl_state(g, h1, 0) != RS_ABSENT || command_depth(g) != 0) { $ret 3; }
+    # an alias to another handle: the number goes where it was aliased to, never to the handle with the same number
+    $if (alias_set(g, s, h1, h2) != E_NONE || alias_get(g, h1) != h2) { $ret 4; }
+    rec1(rec, got_epoch(g), h1, RS_HOST, 0);
+    $if (got_apply_flat(g, s, rec) != E_NONE || repl_state(g, h2, 0) != RS_HOST || repl_state(g, h1, 0) != RS_ABSENT) { $ret 5; }
+    # refused aliases: the session, zero numbers, a handle that does not exist
+    $if (alias_set(g, s + 1, 7, h1) != E_FORBIDDEN_GOT || alias_set(g, s, 0, h1) != E_TRANS_MISS || alias_set(g, s, 7, 0) != E_TRANS_MISS || alias_set(g, s, 7, 99999) != E_TRANS_MISS) { $ret 6; }
+    $if (alias_get(g, 7) != 0) { $ret 7; }
+    # the alias survives a rotation (handles keep their numbers), a decision of the old epoch does not
+    $var: uint64 old <- got_epoch(g);
+    $if (alias_set(g, s, 7, h1) != E_NONE || rot_run(g, s) != E_NONE || alias_get(g, 7) != h1) { $ret 8; }
+    rec1(rec, old, 7, RS_HOST, 0);
+    $if (got_apply_flat(g, s, rec) != E_ORDER_REJECTED || repl_state(g, h1, 0) != RS_ABSENT) { $ret 9; }
+    rec1(rec, got_epoch(g), 7, RS_HOST, 0);
+    $if (got_apply_flat(g, s, rec) != E_NONE || repl_state(g, h1, 0) != RS_HOST) { $ret 10; }
+    # removal: the number is refused again
+    alias_drop(g, 7);
+    $if (alias_get(g, 7) != 0) { $ret 11; }
+    rec1(rec, got_epoch(g), 7, RS_DEVICE, 2);
+    $if (got_apply_flat(g, s, rec) != E_TRANS_MISS) { $ret 12; }
+    # a stale alias (its handle was freed) is refused and removed, and a new handle that got the same number is not reached through it
+    $if (alias_set(g, s, 8, h2) != E_NONE || got_free(g, 0, h2) != E_NONE) { $ret 13; }
+    $if (alias_get(g, 8) != 0 || ht_first(g, G_HT_ALIAS, 8) != NO_ROW) { $ret 14; }
+    # a prefetch hint for an unaliased extent refuses the whole decision, nothing is executed in part
+    rec1(rec, got_epoch(g), 7 + 0, RS_HOST, 0);
+    $if (alias_set(g, s, 7, h1) != E_NONE) { $ret 15; }
+    gs64(rec, DR_NPRE, 1); gs64(rec, DR_PRE, 424242);
+    $var: uint64 depth <- command_depth(g);
+    $if (got_apply_flat(g, s, rec) != E_TRANS_MISS || command_depth(g) != depth) { $ret 16; }
+    gs64(rec, DR_PRE, 7);
+    $if (got_apply_flat(g, s, rec) != E_NONE) { $ret 17; }
+    $ret 0;
+}

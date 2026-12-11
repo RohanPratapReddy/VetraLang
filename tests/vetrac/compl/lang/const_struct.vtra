@@ -1,0 +1,9 @@
+$enum: K { A, B }
+$struct: In { uint8 x; uint16 y; }
+$struct: Cfg { K kind; uint32 grain; str name; In inner; float64 f; uint32 dflt = 7; }
+$const: Cfg C1 <- Cfg { kind: K::B, grain: 4096, name: "cfg", inner: In { x: 3, y: 500 }, f: 2.5 };
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 r <- C1.grain as int64 // 4096 + C1.inner.x as int64 + C1.name.len() as int64 + C1.dflt as int64;
+    $if (C1.f == 2.5 && C1.kind == K::B) { r <- r + 10; }
+    $ret r;
+}

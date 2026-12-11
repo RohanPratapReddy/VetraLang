@@ -1,0 +1,272 @@
+$lang: 6;
+# limits.vtra : $mk_timeout, $mk_dyndeps and dependencies that change while their rule runs. The rules run host programs through sh.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../../../../vetra/vdk/tools/vmake/vmake::*;
+$import: ../support/command::*;
+
+$fn: vmake_in(folder: str, more: $list[str]) -> int64 {
+    $var: $list[str] args <- ["vmake", "-C", folder];
+    $var: uint64 i <- 0;
+    $while (i < more.len()) {
+        args.push(more[i]);
+        i <- i + 1;
+    }
+    $if (command_begin("") == 0) {
+        $sys_exit(main(args.len() as int64, command_block(&args)));
+    }
+    $ret command_end();
+}
+$fn: pause(seconds: str) -> void {
+    assert(program(["/bin/sleep", seconds], 30) == 0);
+}
+# fifty milliseconds without another program, which would take the output files from a build that is running
+$fn: nap() -> void {
+    $var: int64 time <- $sys_mmap(4096);
+    $unsafe {
+        store_i64((time as ptr) + 8, 50000000);
+        $sys_call(35, time as ptr, 0);
+    }
+}
+
+$fn: slow_project(folder: str, script: str, limit: str) -> void {
+    h_remove_tree(folder, 0);
+    put(folder + "/build.vtramk", "$mk_target: \"made\" { " + limit + " $mk_rule: { $exec: f\"sh slow.sh {$mk_out[0]}\"; } }\n");
+    put(folder + "/slow.sh", script);
+}
+
+$test: "a rule within its time succeeds and one over it is ended with all it started" {
+    slow_project("quick", "echo done > \"$1\"\n", "$mk_timeout: 20;");
+    assert(vmake_in("quick", []) == 0);
+    assert(text_of("quick/made") == "done\n");
+    slow_project("confined", "echo done > \"$1\"\n", "$mk_timeout: 20;");
+    assert(vmake_in("confined", ["--sandbox=on"]) == 0);
+    assert(text_of("confined/made") == "done\n");
+    slow_project("held", "sleep 30; echo done > \"$1\"\n", "$mk_timeout: 1;");
+    assert(vmake_in("held", ["--sandbox=on"]) == 1);
+    assert(complained("ERR_MK_028"));
+    slow_project("slow", "( sleep 3; echo late > survivor ) &\nsleep 30; echo done > \"$1\"\n", "$mk_timeout: 1;");
+    $var: int64 before <- h_now();
+    assert(vmake_in("slow", []) == 1);
+    assert(h_now() - before < 15);
+    assert(complained("ERR_MK_028") && complained("of 1 seconds"));
+    assert(!present("slow/made"));
+    pause("3");
+    assert(!present("slow/survivor"));
+    # a rule that does not heed the request is killed after five seconds
+    slow_project("deaf", "trap '' TERM\nsleep 30; echo done > \"$1\"\n", "$mk_timeout: 1;");
+    before <- h_now();
+    assert(vmake_in("deaf", ["-j", "2"]) == 1);
+    assert(h_now() - before >= 5 && h_now() - before < 20);
+    assert(complained("ERR_MK_028"));
+}
+
+# sets what the process does with a signal: 0 the default, 1 ignore
+$fn: disposition(signal: int64, handler: int64) -> void {
+    $var: int64 act <- $sys_mmap(4096);
+    $unsafe {
+        store_i64(act as ptr, handler);
+        assert($sys_call(13, signal, act as ptr, 0, 8) == 0);
+    }
+}
+
+# a timed build in a group of its own gets the signal, as from a terminal, once its rule is up: the status of the build
+$fn: signalled(folder: str, jobs: str, signal: int64, handler: int64) -> int64 {
+    slow_project(folder, "echo up > up\n( sleep 3; echo late > survivor ) &\nsleep 2; echo done > \"$1\"\n", "$mk_parallel_safe: true; $mk_timeout: 60;");
+    $var: $list[str] args <- ["vmake", "-C", folder, "-j", jobs];
+    $if (command_begin("") == 0) {
+        $sys_call(109, 0, 0);
+        disposition(signal, handler);
+        $sys_exit(main(args.len() as int64, command_block(&args)));
+    }
+    $var: uint64 waited <- 0;
+    $while (waited < 200 && !present(folder + "/up")) {
+        nap();
+        waited <- waited + 1;
+    }
+    assert(present(folder + "/up"));
+    assert($sys_call(62, 0 - command_child, signal) == 0);
+    $ret command_end();
+}
+
+$test: "a signal from the terminal ends a timed rule" {
+    assert(signalled("interrupted", "1", 2, 0) == 130);
+    assert(signalled("terminated", "1", 15, 0) == 143);
+    assert(signalled("hung", "2", 1, 0) == 129);
+    pause("4");
+    assert(!present("interrupted/survivor") && !present("interrupted/made"));
+    assert(!present("terminated/survivor") && !present("hung/survivor"));
+    # an ignored signal stays ignored
+    assert(signalled("kept", "1", 1, 1) == 0);
+    assert(present("kept/made"));
+}
+
+# a build in a group of its own whose two rules wait, one of them with a child in a session of its own; the signal goes to the build's
+# first process alone: its status
+$fn: alone(folder: str, jobs: str, limit: str, signal: int64) -> int64 {
+    h_remove_tree(folder, 0);
+    put(folder + "/build.vtramk", "$mk_phony: [\"all\"];\n$mk_target: \"all\" { $mk_depends: [\"left\", \"right\"]; }\n$mk_target: \"left\" { $mk_parallel_safe: true; " + limit + " $mk_rule: { $exec: f\"sh slow.sh {$mk_out[0]} left\"; } }\n$mk_target: \"right\" { $mk_parallel_safe: true; " + limit + " $mk_rule: { $exec: f\"sh slow.sh {$mk_out[0]} right\"; } }\n");
+    put(folder + "/slow.sh", "/usr/bin/setsid sh -c \"sleep 3; echo late > survivor_$2\" &\n( sleep 3; echo late > behind_$2 ) &\necho up > up_$2\nsleep 2; echo done > \"$1\"\n");
+    $var: $list[str] args <- ["vmake", "-C", folder, "-j", jobs];
+    $if (command_begin("") == 0) {
+        $sys_call(109, 0, 0);
+        # SIGKILL has no disposition to set
+        $if (signal != 9) {
+            disposition(signal, 0);
+        }
+        $sys_exit(main(args.len() as int64, command_block(&args)));
+    }
+    $var: uint64 waited <- 0;
+    $while (waited < 200 && !(present(folder + "/up_left") && (jobs == "1" || present(folder + "/up_right")))) {
+        nap();
+        waited <- waited + 1;
+    }
+    assert(present(folder + "/up_left"));
+    assert($sys_call(62, command_child, signal) == 0);
+    $ret command_end();
+}
+
+# nothing of the two rules ran on
+$fn: silent(folder: str) -> bool {
+    $ret !present(folder + "/survivor_left") && !present(folder + "/survivor_right") && !present(folder + "/behind_left") && !present(folder + "/behind_right") && !present(folder + "/left") && !present(folder + "/right");
+}
+
+$test: "a signal sent to the build process alone reaches the commands" {
+    assert(alone("one", "1", "", 15) == 143);
+    assert(alone("two", "2", "", 15) == 143);
+    assert(alone("timed", "2", "$mk_timeout: 60;", 2) == 130);
+    assert(alone("hang", "2", "", 1) == 129);
+    pause("4");
+    assert(silent("one") && silent("two") && silent("timed") && silent("hang"));
+    # even a signal that no process can hold back
+    assert(alone("killed", "1", "", 9) == 137);
+    assert(alone("killed_beside", "2", "$mk_timeout: 60;", 9) == 137);
+    pause("4");
+    assert(silent("killed") && silent("killed_beside"));
+}
+
+$test: "a time limit ends what left the group of the command" {
+    slow_project("flown", "/usr/bin/setsid sh -c \"sleep 3; echo late > survivor\" &\nsleep 30; echo done > \"$1\"\n", "$mk_timeout: 1;");
+    assert(vmake_in("flown", []) == 1);
+    assert(complained("ERR_MK_028"));
+    pause("3");
+    assert(!present("flown/survivor"));
+    # what a command that ended well leaves running stays
+    slow_project("daemon", "( sleep 1; echo late > survivor ) &\necho done > \"$1\"\n", "$mk_timeout: 10;");
+    assert(vmake_in("daemon", []) == 0);
+    pause("2");
+    assert(present("daemon/survivor"));
+}
+
+$test: "a time limit that is no positive count is refused" {
+    slow_project("zero", "", "$mk_timeout: 0;");
+    assert(vmake_in("zero", []) == 3);
+    assert(complained("ERR_MK_004"));
+    slow_project("text", "", "$mk_timeout: \"soon\";");
+    assert(vmake_in("text", []) == 3);
+}
+
+$test: "a dependency that changes while its rule runs makes it run again" {
+    h_remove_tree("moving", 0);
+    put("moving/build.vtramk", "$mk_target: \"made\" { $mk_depfile: \"made.d\"; $mk_rule: { $exec: f\"sh make.sh {$mk_out[0]}\"; } }\n");
+    put("moving/head.h", "one\n");
+    put("moving/make.sh", "cat head.h > \"$1\"; echo \"made: head.h\" > made.d; if [ -e again ]; then rm again; echo two > head.h; fi\n");
+    put("moving/again", "");
+    assert(vmake_in("moving", []) == 0);
+    assert(complained("head.h changed while the rule ran"));
+    assert(text_of("moving/made") == "one\n");
+    assert(vmake_in("moving", ["--explain-rebuild"]) == 0);
+    assert(printed("discovered-input-changed") && printed("1 rules run"));
+    assert(!complained("changed while"));
+    assert(text_of("moving/made") == "two\n");
+    assert(vmake_in("moving", []) == 0);
+    assert(printed("0 rules run"));
+    # files written just before the run are not taken for changed ones, nor are those of earlier rules
+    h_remove_tree("fresh", 0);
+    put("fresh/build.vtramk", "$mk_target: \"made\" { $mk_depends: [\"gen.h\"]; $mk_depfile: \"made.d\"; $mk_rule: { $exec: f\"sh make.sh {$mk_out[0]}\"; } }\n$mk_target: \"gen.h\" { $mk_rule: { $exec: f\"sh gen.sh {$mk_out[0]}\"; } }\n");
+    put("fresh/gen.sh", "echo generated > \"$1\"\n");
+    put("fresh/make.sh", "cat gen.h plain.h > \"$1\"; echo \"made: gen.h plain.h\" > made.d\n");
+    put("fresh/plain.h", "plain\n");
+    assert(vmake_in("fresh", []) == 0);
+    assert(!complained("changed while"));
+    assert(vmake_in("fresh", []) == 0);
+    assert(printed("0 rules run"));
+    # a declared input is hashed before the rule starts
+    h_remove_tree("declared", 0);
+    put("declared/build.vtramk", "$mk_target: \"made\" { $mk_depends: [\"source\"]; $mk_rule: { $exec: f\"sh make.sh {$mk_out[0]}\"; } }\n");
+    put("declared/source", "one\n");
+    put("declared/make.sh", "cat source > \"$1\"; if [ -e again ]; then rm again; echo two > source; fi\n");
+    put("declared/again", "");
+    assert(vmake_in("declared", []) == 0);
+    assert(vmake_in("declared", []) == 0);
+    assert(printed("1 rules run"));
+    assert(text_of("declared/made") == "two\n");
+}
+
+# "app" depends on the scan, whose output says what else app needs: a generated part and a plain file
+$fn: scan_project(folder: str, edges: str) -> void {
+    h_remove_tree(folder, 0);
+    put(folder + "/build.vtramk", "$mk_target: \"app\" { $mk_depends: [\"scan.vdyn\"]; $mk_rule: { $exec: f\"sh app.sh {$mk_out[0]}\"; } }\n$mk_target: \"scan.vdyn\" { $mk_dyndeps: \"scan.vdyn\"; $mk_parallel_safe: true; $mk_depends: [\"edges\"]; $mk_rule: { $exec: f\"cp edges {$mk_out[0]}\"; } }\n$mk_target: \"part\" { $mk_parallel_safe: true; $mk_depends: [\"part.src\"]; $mk_rule: { $exec: f\"cp part.src {$mk_out[0]}\"; } }\n");
+    put(folder + "/edges", edges);
+    put(folder + "/part.src", "part\n");
+    put(folder + "/extra", "extra\n");
+    put(folder + "/app.sh", "cat part extra 2>/dev/null > \"$1\"; true\n");
+}
+
+$test: "the dependencies a rule writes are built first and are inputs" {
+    scan_project("one", "app: part extra\nelsewhere: nothing\n");
+    assert(vmake_in("one", []) == 0);
+    assert(text_of("one/app") == "part\nextra\n");
+    assert(printed("3 rules run"));
+    assert(vmake_in("one", []) == 0);
+    assert(printed("0 rules run"));
+    put("one/extra", "more\n");
+    assert(vmake_in("one", ["-q"]) == 1);
+    assert(vmake_in("one", []) == 0);
+    assert(text_of("one/app") == "part\nmore\n");
+    put("one/part.src", "new\n");
+    assert(vmake_in("one", []) == 0);
+    assert(printed("2 rules run"));
+    assert(text_of("one/app") == "new\nmore\n");
+    scan_project("beside", "app: part extra\n");
+    assert(vmake_in("beside", ["-j", "4"]) == 0);
+    assert(text_of("beside/app") == "part\nextra\n");
+    assert(vmake_in("beside", ["-j", "4"]) == 0);
+    assert(printed("0 rules run"));
+    scan_project("nothing", "");
+    assert(vmake_in("nothing", []) == 0);
+    assert(printed("2 rules run"));
+}
+
+$test: "dependencies that cannot be followed are refused" {
+    scan_project("missing", "app: nowhere\n");
+    assert(vmake_in("missing", []) != 0);
+    assert(complained("no rule makes nowhere"));
+    scan_project("outside", "app: ../x\n");
+    assert(vmake_in("outside", []) != 0);
+    assert(complained("ERR_MK_022"));
+    scan_project("stranger", "part: extra\n");
+    assert(vmake_in("stranger", ["app", "part"]) != 0);
+    assert(complained("ERR_MK_025") && complained("does not depend on"));
+    scan_project("circle", "app: app\n");
+    assert(vmake_in("circle", []) == 1);
+    assert(complained("ERR_CLI_DEPENDS_CYCLE"));
+    assert(vmake_in("circle", ["-j", "2"]) == 1);
+    assert(complained("ERR_CLI_DEPENDS_CYCLE"));
+    scan_project("garbled", "nonsense\n");
+    assert(vmake_in("garbled", []) != 0);
+    assert(complained("ERR_MK_025"));
+    # an action is not started by what a rule writes, though what has to be made first is
+    h_remove_tree("action", 0);
+    put("action/build.vtramk", "$mk_phony: [\"wipe\"];\n$mk_target: \"wipe\" { $mk_rule: { $exec: \"touch wiped\"; } }\n$mk_target: \"app\" { $mk_depends: [\"scan.vdyn\"]; $mk_rule: { $exec: f\"touch {$mk_out[0]}\"; } }\n$mk_target: \"scan.vdyn\" { $mk_dyndeps: \"scan.vdyn\"; $mk_rule: { $exec: f\"cp edges {$mk_out[0]}\"; } }\n");
+    put("action/edges", "app: wipe\n");
+    assert(vmake_in("action", ["app"]) == 1);
+    assert(complained("ERR_MK_025") && complained("names the phony target wipe"));
+    assert(!present("action/wiped") && !present("action/app"));
+    assert(vmake_in("action", ["-j", "2", "app"]) == 1);
+    assert(!present("action/wiped"));
+    h_remove_tree("unmade", 0);
+    put("unmade/build.vtramk", "$mk_target: \"made\" { $mk_dyndeps: \"other.vdyn\"; $mk_rule: { $exec: \"true\"; } }\n");
+    assert(vmake_in("unmade", []) == 3);
+    assert(complained("names none of the outputs"));
+}

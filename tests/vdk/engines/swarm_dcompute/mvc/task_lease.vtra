@@ -1,0 +1,36 @@
+$lang: 6;
+# A task lease through central assignment, checkpoint, handoff, expiry and election, with fencing.
+$import: ../../../../../vetra/vdk/engines/swarm_dcompute/vpi;
+
+$fn: handoff(l: &mut DComputeTaskLease) -> int32 {
+    lease_init(l);
+    $if (lease_ack(l, 4, 0) != LeaseError::InvalidTransition) { $ret 1; }
+    $if (lease_submit(l) != LeaseError::Ok || lease_ack(l, 4, 100) != LeaseError::Ok) { $ret 2; }
+    $if (l.holder != 4 || l.epoch != 1) { $ret 3; }
+    $if (lease_heartbeat(l, 5, 1, 200) != LeaseError::NotHolder || lease_heartbeat(l, 4, 0, 200) != LeaseError::FencedEpoch) { $ret 4; }
+    $if (lease_heartbeat(l, 4, 2, 200) != LeaseError::FencedEpoch) { $ret 5; }
+    $if (lease_handoff_commit(l, 200) != LeaseError::NoCheckpoint) { $ret 6; }
+    $if (lease_checkpoint_start(l, 4, 1, 200) != LeaseError::Ok || lease_checkpoint_commit(l, 4, 1, 300) != LeaseError::Ok) { $ret 7; }
+    $if (lease_handoff_propose(l, 4, 1, 4, 300) != LeaseError::InvalidArgument) { $ret 8; }
+    $if (lease_handoff_propose(l, 4, 1, 9, 300) != LeaseError::Ok || lease_handoff_ready(l, 8) != LeaseError::NotHolder) { $ret 9; }
+    $if (lease_handoff_ready(l, 9) != LeaseError::Ok || lease_handoff_commit(l, 400) != LeaseError::Ok) { $ret 10; }
+    $if (l.holder != 9 || l.epoch != 2 || l.state != LeaseState::Running) { $ret 11; }
+    $if (lease_expire(l, 500) != LeaseError::LeaseStillLive) { $ret 12; }
+    $if (lease_heartbeat(l, 9, 2, 400 + LEASE_TTL_MS) != LeaseError::LeaseExpired) { $ret 13; }
+    $if (lease_expire(l, 400 + LEASE_TTL_MS) != LeaseError::Ok || l.holder != 0) { $ret 14; }
+    $if (lease_claim(l, 7, 65) != LeaseError::InvalidArgument || lease_claim(l, 7, 3) != LeaseError::Ok) { $ret 15; }
+    $if (lease_vote(l, 1, 7, 9) != LeaseError::FencedEpoch || lease_vote(l, 1, 7, 3) != LeaseError::Ok) { $ret 16; }
+    $if (lease_vote(l, 1, 7, 3) != LeaseError::DuplicateVote || lease_grant(l, 20000) != LeaseError::QuorumNotMet) { $ret 17; }
+    # a vote for another candidate of the same epoch is not counted
+    $if (lease_vote(l, 2, 8, 3) != LeaseError::WrongCandidate || lease_grant(l, 20000) != LeaseError::QuorumNotMet) { $ret 22; }
+    $if (lease_vote(l, 2, 7, 3) != LeaseError::Ok || lease_grant(l, 20000) != LeaseError::Ok) { $ret 18; }
+    $if (l.holder != 7 || l.epoch != 3) { $ret 19; }
+    $if (lease_finish(l, 7, 3, 20001, true) != LeaseError::Ok || l.state != LeaseState::Succeeded) { $ret 20; }
+    $if (lease_cancel(l) != LeaseError::InvalidTransition) { $ret 21; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: DComputeTaskLease l;
+    $ret handoff(&mut l);
+}

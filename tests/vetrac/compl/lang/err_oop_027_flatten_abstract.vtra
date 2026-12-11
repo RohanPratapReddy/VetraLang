@@ -1,0 +1,17 @@
+# ERR_OOP_027 (E11223): what does not survive the cut, 7.2 of inheritance-and-composition.md. A "$virtual" member declared inside a flattened
+# subtree would need a slot in a table the class no longer joins, and a trait implementation would need a table describing a layout the class
+# no longer has. Both are refused where they are written, not silently dropped: the fix is a $fn field (7.1 step 3) or a hand-written
+# composition (11.1)
+$cls: ($name <- "Base") {
+    if $pcls { $idep:set <- 2; $idep:mode <- "flatten"; $iht::$all; };
+    $attr: a: int64;
+}
+$cls: ($name <- "Kid"; $parent <- "Base") { if $chcls { $iht::$all; }; $attr: b: int64; }
+$cls: ($name <- "Deep"; $parent <- "Kid") { if $chcls { $iht::$all; }; $attr: c: int64; }
+# Flat is budget + 1 = a composition, so this member asks for a slot it cannot have
+$cls: ($name <- "Flat"; $parent <- "Deep") {
+    if $chcls { $iht::$all; };
+    $attr: d: int64;
+    $virtual $mtd: fire(v: int64) -> int64 { $ret v; }
+}
+$fn: main(int64 argc, ptr argv) -> int64 { $ret 0; }

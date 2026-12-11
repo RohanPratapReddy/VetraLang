@@ -1,0 +1,168 @@
+# real cross-kernel scenario: the controller supervises the offset table, the memory management unit, the pipeline and the unified memory engine through the bridge
+$fn: pulse(from: int64, count: int64) -> int64 {
+    $var: int64 t <- from;
+    $while (t < from + count) {
+        $for (p in 0..PARTY_MAX) { $if (p != PARTY_VCTRL && ctl.party_live(p)) { ctl.heartbeat(p, t, t); } }
+        ctl.supervise_tick(t);
+        t <- t + 1;
+    }
+    $ret t;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 b <- s_boot();
+    $if (b != 0) { $ret 10 + b; }
+    boot_ctl(11);
+    bind_budget_port();
+    bind_vmmu(PARTY_VMMU, s_vmmu(), s_vmmu_token());
+    bind_got(PARTY_VETRAGOT, s_got(), s_session());
+    bind_pipeline(PARTY_PIPELINE);
+    bind_pipeline_lanes();
+    $var: int64 dm <- ctl.party_register(PK_DAEMON, 7777, PARTY_VCTRL, 0, 100, 4, 3);
+    bind_vmem(dm);
+    $if (s_health() != 0) { $ret 20; }
+    $if (ctl.boot_begin() != 0) { $ret 21; }
+    $var: int64 t <- pulse(1, 20);
+    $for (i in 0..3) { $if (ctl.party_state(i) != PS_RUNNING) { $ret 22 + i; } }
+    $if (ctl.party_state(dm) != PS_RUNNING) { $ret 26; }
+    $if (ctl.check_invariants() != 0) { $ret 27; }
+    # the lanes and the rate classes of the real waitlist kernel are sampled by the tick
+    $if (ctl.x.rv[RC_GPU].cap <= 0 || ctl.x.rv[RC_CPU].cap <= 0) { $ret 52; }
+    # the memory management unit signs a pressure order with its own key; the waitlist kernel accepts it once, refuses a replay, a forged mac and an old epoch
+    $if (s_keys(1111, 2222, 7) != 0) { $ret 53; }
+    pl_set_keys(1111, 2222, 7);
+    $if (s_pressure(5) != 0) { $ret 54; }
+    $var: int64 pw <- s_pr_word();
+    $var: int64 pm <- s_pr_mac();
+    $if (pl_accept(pw, pm, s_pr_epoch(), t) != 0) { $ret 55; }
+    $if (pl_accept(pw, pm, s_pr_epoch(), t) == 0) { $ret 56; }
+    $if (s_pressure(6) != 0 || pl_accept(s_pr_word(), s_pr_mac() ^ 1, s_pr_epoch(), t) == 0) { $ret 57; }
+    $if (s_pressure(7) != 0 || pl_accept(s_pr_word(), s_pr_mac(), s_pr_epoch() - 1, t) == 0) { $ret 58; }
+    $if (s_vmmu_level() < 0 || s_vmmu_level() > 3) { $ret 59; }
+    $if (s_vmmu_misc() != 0) { $ret 60; }
+    # the fabric side: the kernel word reaches the controller through the published entry
+    $if (vctrl_boot(11) != 0) { $ret 61; }
+    $var: VctrlKernel vk;
+    vk.bound <- true;
+    $match: vk.dispatch_0x03((3 <&s 56) | 0x0104, 0, 0) {
+        Result[uint64, DunderError]::Ok(v) => { $if (v != ctl.epoch as uint64) { $ret 62; } },
+        Result[uint64, DunderError]::Err(e) => { $ret 63; }
+    }
+    $match: vk.dispatch_0x03((3 <&s 56) | (7 <&s 50) | 0x0104, 0, 0) {
+        Result[uint64, DunderError]::Ok(v) => { $ret 64; },
+        Result[uint64, DunderError]::Err(e) => { }
+    }
+    # a stop signal reaches the real pipeline; continue brings it back
+    $if (ctl.signal_send(PARTY_VCTRL, PARTY_PIPELINE, SIG_STOP, t) < 0) { $ret 28; }
+    t <- pulse(t, 3);
+    $if (ctl.signal_send(PARTY_VCTRL, PARTY_PIPELINE, SIG_CONT, t) < 0) { $ret 29; }
+    t <- pulse(t, 6);
+    $if (ctl.check_invariants() != 0) { $ret 30; }
+    # crash of the real pipeline and of the real offset table: each restarts through its reset and resume hooks and runs again; the others are not touched
+    $if (ctl.fault(PARTY_PIPELINE, FK_CRASH, ERR_UC_PARTY_STATE, t) != EL_RESTART) { $ret 44; }
+    $if (ctl.fault(PARTY_VETRAGOT, FK_HANG, ERR_UC_TIMEOUT, t + 1) != EL_RESTART) { $ret 45; }
+    t <- pulse(t + 2, 30);
+    $for (i in 0..3) { $if (ctl.party_state(i) != PS_RUNNING) { $ret 46 + i; } }
+    $if (ctl.party[PARTY_PIPELINE].incarnation < 2 || ctl.party[PARTY_VETRAGOT].incarnation < 2) { $ret 49; }
+    $if (s_health() != 0) { $ret 50; }
+    $if (ctl.check_invariants() != 0) { $ret 51; }
+    # a decision signed by the controller drives the replicas of the real offset table
+    $var: int64 cpu <- add_cpu_dev(16, 2000, 64000000000, true);
+    $var: int64 gpu <- add_gpu_dev(0, 4, 24000000000, false);
+    $var: int64 ew <- ctl.ext_new(67108864, 7, 0);
+    ctl.map_extent(ew, cpu, TIER_DRAM, 67108864);
+    ctl.replica_event(ew, cpu, RE_MAP_DONE, 0, 0);
+    $if (s_alias(ctl.ext[ew].id) != 0) { $ret 31; }
+    $var: WorkNode mm <- new_node(201, WC_MATMUL | WC_COMPUTE_BOUND | WC_DATA_PARALLEL, 1048576, 8600, 71303168, 4194304);
+    add_acc(&mut mm, ctl.ext[ew].id, ACC_READ);
+    $var: int64 sm <- ctl.submit_node(&mm);
+    $var: Decision d;
+    $if (decide_one(sm, &mut d) != 1 || d.device != gpu) { $ret 32; }
+    $if (br_record(&mut d) != 0) { $ret 33; }
+    $if (s_apply(br_record_ptr()) != 0) { $ret 34; }
+    # the source stays authoritative until the transfer is reported; a read copy ends shared
+    $if (s_repl(gpu) != 4) { $ret 35; }
+    $if (s_repl(cpu) != 4) { $ret 36; }
+    $if (s_report() != 0) { $ret 37; }
+    $if (s_repl(gpu) != 3 || (s_repl(cpu) != 1 && s_repl(cpu) != 3)) { $ret 74; }
+    # a write copy ends with one owner
+    $var: int64 ew2 <- ctl.ext_new(4194304, 7, 0);
+    ctl.map_extent(ew2, cpu, TIER_DRAM, 4194304);
+    ctl.replica_event(ew2, cpu, RE_MAP_DONE, 0, 0);
+    $if (s_alias2(ctl.ext[ew2].id) != 0) { $ret 75; }
+    $var: WorkNode wr <- new_node(202, WC_MATMUL | WC_COMPUTE_BOUND | WC_DATA_PARALLEL, 1048576, 8600, 71303168, 4194304);
+    add_acc(&mut wr, ctl.ext[ew2].id, ACC_WRITE);
+    $var: int64 swr <- ctl.submit_node(&wr);
+    $var: Decision dw;
+    $if (decide_one(swr, &mut dw) != 1 || dw.device != gpu || dw.nres != 1 || dw.res_state[0] != RS_DEVICE_OWNED) { $ret 76; }
+    $if (br_record(&mut dw) != 0 || s_apply(br_record_ptr()) != 0) { $ret 77; }
+    $if (s_repl2(cpu) != 4 || s_repl2(gpu) != 4) { $ret 78; }
+    $if (s_report2() != 0) { $ret 79; }
+    $if (s_repl2(gpu) != 2 || s_repl2(cpu) != 0) { $ret 80; }
+    # a record of another epoch is refused by the table itself and nothing is executed, an unknown extent refuses the whole record
+    $var: WorkNode rd <- new_node(203, WC_MATMUL | WC_COMPUTE_BOUND | WC_DATA_PARALLEL, 1048576, 8600, 71303168, 4194304);
+    $var: int64 ew3 <- ctl.ext_new(4194304, 7, 0);
+    ctl.map_extent(ew3, cpu, TIER_DRAM, 4194304);
+    ctl.replica_event(ew3, cpu, RE_MAP_DONE, 0, 0);
+    add_acc(&mut rd, ctl.ext[ew3].id, ACC_READ);
+    $var: int64 srd <- ctl.submit_node(&rd);
+    $var: Decision dr;
+    $if (decide_one(srd, &mut dr) != 1 || br_record(&mut dr) != 0) { $ret 81; }
+    $var: ptr rp <- br_record_ptr();
+    store_i64(rp, dr.epoch - 1);
+    $if (s_apply_raw(rp) == 0) { $ret 82; }
+    store_i64(rp, dr.epoch);
+    store_i64(rp + 40, 999999);
+    $if (s_apply_raw(rp) == 0) { $ret 83; }
+    # a decision of an older epoch is refused before it leaves the controller; an old one after an epoch change is refused by the verifier
+    $var: Decision stale <- d;
+    stale.epoch <- d.epoch - 1;
+    $if (br_record(&mut stale) == 0) { $ret 38; }
+    # the placement interface of the fabric, through the published entry: the controller decides, the order carries its tag, a changed tag is refused
+    $var: DeviceTelemetry tel;
+    tel.cpu_load_pct <- 10; tel.gpu_load_pct <- 20; tel.vram_used_pct <- 30; tel.dram_used_pct <- 40; tel.gpu_available <- true; tel.npu_available <- false;
+    $match: vk.decide_and_sign(4242, true, tel) {
+        Result[PlacementOrder, DunderError]::Ok(o) => {
+            $match: vk.verify_order(o) {
+                Result[bool, DunderError]::Ok(b) => {},
+                Result[bool, DunderError]::Err(e) => { $ret 90; }
+            }
+            $var: PlacementOrder bad <- o;
+            bad.signature <- o.signature ^ 1;
+            $match: vk.verify_order(bad) {
+                Result[bool, DunderError]::Ok(b) => { $ret 91; },
+                Result[bool, DunderError]::Err(e) => {}
+            }
+        },
+        Result[PlacementOrder, DunderError]::Err(e) => { $ret 92; }
+    }
+    $if (vk.report() == 0) { $ret 93; }
+    # the engine's side: it reports to the controller, polls its orders, asks it for grants and sends heartbeats
+    $if (vmem_publish_controller(dm) != 0) { $ret 65; }
+    $var: int64 ev0 <- ctl.n2.vm_events;
+    s_vm_event(6, 1, 2);
+    $if (ctl.n2.vm_events != ev0 + 1 || ctl.x.vm_ev_count[6] != 1) { $ret 66; }
+    $var: int64 bm0 <- ctl.n2.vm_beats;
+    s_vm_tick(1000);
+    $if (ctl.n2.vm_beats <= bm0) { $ret 67; }
+    $var: int64 st0 <- s_vm_status();
+    $if (ctl.vmem_push_order(VO_QUIESCE) != 0) { $ret 68; }
+    s_vm_tick(1001);
+    $if (ctl.n2.vm_orders < 1 || s_vm_status() == st0) { $ret 69; }
+    ctl.vmem_push_order(VO_RESUME);
+    s_vm_tick(1002);
+    $if (ctl.x.vq_head != ctl.x.vq_tail) { $ret 70; }
+    $var: int64 gr <- s_vm_grant(TIER_DRAM, 1 <&s 50);
+    $if (gr >= (1 <&s 50) || gr < 0 || ctl.n2.vm_clamped < 1) { $ret 71; }
+    $if (s_vm_grant(TIER_DRAM, 4096) != 4096) { $ret 72; }
+    # the elastic budget: the order reaches the real engine
+    $var: int64 sr <- ctl.port.set_budget(TIER_DRAM, 0, 1 <&s 30);
+    $if (sr < 0 && s_vmem_current() < 0) { $ret 39; }
+    # ordered shutdown reaches the real hooks and every party stops
+    $if (ctl.shutdown_begin(t, 8) != 0) { $ret 40; }
+    t <- pulse(t, 60);
+    $if (!ctl.shutdown_complete()) { $ret 41; }
+    $if (ctl.check_invariants() != 0) { $ret 42; }
+    # the real kernels were told to stop: the offset table no longer reports healthy
+    $if (s_health() == 0) { $ret 43; }
+    $ret 0;
+}

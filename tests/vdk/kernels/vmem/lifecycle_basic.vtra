@@ -1,0 +1,133 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    vm_fake_enable(17179869184, 8589934592);
+    $var: int64 t <- vm_attach_tenant(1);
+    $var: int64 t2 <- vm_attach_tenant(2);
+    $var: ptr rec <- vm_map(4096);
+    # rotation: jitter bounds, an unfinished shadow keeps the epoch and doubles the back-off
+    $var: int64 ep <- vm_got_epoch();
+    vm_set_clock(1000);
+    $if (vm_rekey() < 0 || vm_got_epoch() != ep + 1) { $ret 2; }
+    $if (vm_rekey_due_us() < 1050000 || vm_rekey_due_us() > 1050500) { $ret 3; }
+    vm_rekey_inject_failure(2);
+    $if (vm_rekey() >= 0 || vm_got_epoch() != ep + 1 || vm_rekey_backoff() != 1 || vm_fsm_state() != CS_IDLE) { $ret 4; }
+    $if (vm_rekey_due_us() < 1100000) { $ret 5; }
+    $if (vm_rekey() >= 0 || vm_rekey_backoff() != 2 || vm_rekey_due_us() < 1200000 || vm_rekey_aborts() != 2) { $ret 6; }
+    $if (vm_rekey() < 0 || vm_rekey_backoff() != 0 || vm_got_epoch() != ep + 2) { $ret 7; }
+    # clones: the default bound is half of the processors, a full pool fails only when the ring is full, a silent clone loses its shards
+    $if (vm_clone_default_max() < 1 || vm_clone_default_max() > 16) { $ret 8; }
+    $if (vm_clone_configure(1, 200, 250, 500, 1, 4) != 0 - 8344 || vm_clone_configure(1, 750, 250, 500, 2, 2) != 0) { $ret 9; }
+    $if (vm_clone_scale(800, 10) != 2) { $ret 10; }
+    $if (vm_clone_scale(900, 40) != 2) { $ret 11; }
+    $if (vm_clone_scale(1000, 60) != 0 - 8311) { $ret 12; }
+    vm_clone_heartbeat(0, 100); vm_clone_heartbeat(1, 100);
+    $if (vm_clone_supervise(130) != 0) { $ret 13; }
+    vm_clone_heartbeat(0, 200);
+    $if (vm_clone_supervise(210) != 1 || vm_clone_shard_owner(0) != 0 || vm_clone_shard_owner(0x7FFFFFFFFFFFFFF) != 0) { $ret 14; }
+    vm_clone_counts_record(rec);
+    $if (vm_rd(rec, 8) != 2 || vm_rd(rec, 16) < 2 || vm_rd(rec, 24) != 1) { $ret 15; }
+    # deduplication stays inside a tenant unless both objects are declared shared immutable and the tenants allow each other
+    $var: ptr src <- vm_map(8192);
+    $var: int64 i <- 0;
+    $while (i < 1024) { vm_wr(src, i * 8, i * 2654435761); i <- i + 1; }
+    vm_ctl_set(CK_DEDUP, 1);
+    $var: int64 a <- vm_alloc(t, 8192, 2, 64);
+    $var: int64 b <- vm_alloc(t2, 8192, 2, 64);
+    vmem_write(vm_ptr_of(a), src, 8192); vmem_write(vm_ptr_of(b), src, 8192);
+    vm_dedup_scan(1 <&s 20);
+    vm_dedup_delta_record(0 - 1, rec);
+    $if (vm_rd(rec, 40) != 0) { $ret 16; }
+    $if (vm_declare_shared_immutable(t, a) != 0 - 8346 && vm_declare_shared_immutable(t, a) >= 0) { $ret 17; }
+    $var: int64 c <- vm_alloc(t, 4096, 2, 64);
+    $var: int64 d <- vm_alloc(t2, 4096, 2, 64);
+    vmem_write(vm_ptr_of(c), src + 4096, 4096); vmem_write(vm_ptr_of(d), src + 4096, 4096);
+    vmem_freeze(t, c); vmem_freeze(t2, d);
+    $if (vm_declare_shared_immutable(t, c) != 0 || vm_declare_shared_immutable(t2, d) != 0) { $ret 18; }
+    vm_dedup_scan(1 <&s 20);
+    vm_dedup_delta_record(0 - 1, rec);
+    $if (vm_rd(rec, 40) != 0) { $ret 19; }
+    vm_dedup_acl_allow(t, t2); vm_dedup_acl_allow(t2, t);
+    vm_dedup_scan(1 <&s 20);
+    vm_dedup_delta_record(0 - 1, rec);
+    $if (vm_rd(rec, 40) != 1 || vm_rd(rec, 24) != 4096 || vm_rd(rec, 32) != 1) { $ret 20; }
+    # a write to a shared page takes at least the latency floor and is counted
+    $var: int64 e <- vm_alloc(t, 8192, 2, 64);
+    $var: int64 f <- vm_alloc(t, 8192, 2, 64);
+    vmem_write(vm_ptr_of(e), src, 8192); vmem_write(vm_ptr_of(f), src, 8192);
+    vm_dedup_scan(1 <&s 20);
+    vm_dedup_delta_record(0 - 1, rec);
+    $var: int64 splits <- vm_rd(rec, 48);
+    $var: int64 sharers <- vm_rd(rec, 40);
+    $if (sharers < 2) { $ret 21; }
+    $if (vm_cow_floor_us() != 8 || vm_cow_set_floor_us(50) != 0) { $ret 22; }
+    $var: int64 began <- __rdtsc__() as int64;
+    vm_st8(vm_ptr_of(f), 7);
+    vm_st8(vm_ptr_of(e), 9);
+    $var: int64 took <- (__rdtsc__() as int64) - began;
+    vm_dedup_delta_record(0 - 1, rec);
+    $if (vm_rd(rec, 48) <= splits || took < vm_cow_floor_cycles()) { $ret 23; }
+    $if (vm_configure_delta_dedup(1, 1, 0) != 0 - 8344 || vm_configure_delta_dedup(1, 1, 250) != 0 || vm_dedup_patch_limit(4096) != 127) { $ret 24; }
+    # correctable errors retire a page only when the threshold is reached inside one window
+    vm_ecc_enable();
+    $if (vm_ecc_window_ms() != 3600000 || vm_ecc_set_window_s(10) != 0) { $ret 25; }
+    vm_set_clock(100000);
+    $var: int64 base <- vm_rd(vm_tier(2), TD_BASE);
+    vm_ecc_account(2, 900, 5, base);
+    $if (vm_ecc_page_count(2, 900) != 5) { $ret 26; }
+    vm_set_clock(120000);
+    vm_ecc_account(2, 900, 5, base);
+    $if (vm_ecc_page_count(2, 900) != 5) { $ret 27; }
+    vm_ecc_account(2, 900, 3, base);
+    vm_ecc_failover_stats_record(rec);
+    $if (vm_ecc_page_count(2, 900) != 0 || vm_rd(rec, 16) != 1) { $ret 28; }
+    # quantized slabs: packed weights read back, the frozen base refuses writes, the optimizer state moves behind the step
+    $var: ptr codes <- vm_map(4096);
+    i <- 0;
+    $while (i < 1000) { store_u8(codes + i, (i % 13) as uint8); i <- i + 1; }
+    $var: ptr qd <- vm_map(4096);
+    $var: int64 q <- vm_qslab_pack(t, "nf4", 4, 64, 1, codes, 1000, qd);
+    $if (q < 0 || vm_rd(qd, QD_PKEY) != QPK_FROZEN_BASE || vm_rd(qd, QD_FORMAT) != QF_NF4) { $ret 29; }
+    $if (vm_qslab_weight(q, 12) != 12 || vm_qslab_weight(q, 999) != 999 % 13) { $ret 30; }
+    $if (vm_st8(vm_ptr_of(q), 1) != 0 - 8315) { $ret 31; }
+    $var: int64 q3 <- vm_qslab_pack(t, "gptq", 3, 32, 0, codes, 100, 0 as ptr);
+    $if (q3 < 0 || vm_qslab_weight(q3, 5) != 5 || vm_qslab_weight(q3, 15) != 2) { $ret 32; }
+    $if (vm_qslab_pack(t, "int2", 4, 32, 0, codes, 8, 0 as ptr) != 0 - 8344 || vm_qslab_pack(t, "zzz", 4, 32, 0, codes, 8, 0 as ptr) != 0 - 8344) { $ret 33; }
+    $var: ptr ctrl <- vm_map(4096);
+    vm_qlora_ctrl_init(ctrl, t, 16);
+    $var: int64 ad <- vm_qlora_adapter(ctrl, 2048, q);
+    $if (ad < 0 || vm_st8(vm_ptr_of(ad), 1) != 0) { $ret 34; }
+    $var: int64 opt <- vm_alloc(t, 4096, 2, 64);
+    $var: int64 next <- vmem_qlora_async_step(ctrl, q, ad, opt);
+    $if (next != 2 || vm_aq_pending() < 1) { $ret 35; }
+    vm_pump(64);
+    $if (vm_rd(vm_tt_find(opt), TR_TIER) != VM_T1_VRAM) { $ret 36; }
+    # the life of a snapshot: retention counted forward only, reaped when over, destroyed at a clean end
+    $sys_mkdir("/root/.tmp/vmem_ck_life", 448);
+    $if (vm_ckpt_configure("/root/.tmp/vmem_ck_life", 0) < 0) { $ret 37; }
+    $if (vm_ctl_set(CK_CKPT_INTERVAL, 100) != 0 - 8344) { $ret 38; }
+    vm_set_wall_s(1000000);
+    vm_ckpt_lifecycle(1, 5, 1, 0);
+    $if (vm_ckpt_retention_s() != 1800) { $ret 39; }
+    $if (vm_checkpoint(t) < 0) { $ret 40; }
+    $if (vm_restore_probe(t, rec) != 0 || vm_rd(rec, 24) != CK_RUNNING || vm_rd(rec, 32) != 0 - 1) { $ret 41; }
+    $if (vm_ckpt_task_end(t, 0) != 0) { $ret 42; }
+    vm_set_wall_s(1001000);
+    $if (vm_restore_probe(t, rec) != 0 || vm_rd(rec, 32) != 800) { $ret 43; }
+    vm_set_wall_s(5000);
+    $if (vm_restore_probe(t, rec) != 0 || vm_rd(rec, 32) != 800) { $ret 44; }
+    vm_set_wall_s(5900);
+    $if (vm_restore_probe(t, rec) != 0 - 8354) { $ret 45; }
+    $if (vm_checkpoint(t) < 0 || vm_ckpt_task_end(t, 1) != 1) { $ret 46; }
+    $if (vm_restore_probe(t, rec) >= 0) { $ret 47; }
+    vm_ckpt_lifecycle(1, 86400, 1, 1);
+    vm_checkpoint(t);
+    $var: int64 seq <- vm_rd(vm_ctl(), VC_AUX + VA_CKPT_SEQ);
+    $if (vm_ckpt_periodic(vm_clock() + 100) != 0 || vm_ckpt_periodic(vm_clock() + 300) != 1) { $ret 48; }
+    $if (vm_rd(vm_ctl(), VC_AUX + VA_CKPT_SEQ) != seq + 1) { $ret 49; }
+    vm_ckpt_cleanup(t);
+    $ret 0;
+}

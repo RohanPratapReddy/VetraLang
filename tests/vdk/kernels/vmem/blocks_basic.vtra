@@ -1,0 +1,62 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    $var: int64 N <- 5000;
+    $var: ptr src <- $sys_mmap(1 <&s 18) as ptr;
+    $var: int64 i <- 0;
+    $var: int64 x <- 3;
+    $while (i < N) { x <- (x * 1103515245 + 12345) & 0x7FFFFFFF; store_u8(src + i, (97 + (x >&s 16) % 5) as uint8); i <- i + 1; }
+    $var: ptr o0 <- $sys_mmap(1 <&s 20) as ptr;
+    $var: ptr o1 <- $sys_mmap(1 <&s 20) as ptr;
+    $var: ptr o2 <- $sys_mmap(1 <&s 20) as ptr;
+    $var: int64 l0 <- st_nb_encode(src, N, 1024, 8, 1, 0, o0, 1 <&s 20);
+    $var: int64 l1 <- st_nb_encode(src, N, 1024, 8, 4, 1, o1, 1 <&s 20);
+    $var: int64 l2 <- st_nb_encode(src, N, 1024, 8, 3, 2, o2, 1 <&s 20);
+    $if (l0 < 0 || l0 != l1 || l0 != l2 || !vm_mem_eq(o0, o1, l0) || !vm_mem_eq(o0, o2, l0)) { $ret 2; }
+    $var: ptr view <- $sys_mmap(4096) as ptr;
+    $if (st_nb_open(o0, l0, view) < 0 || vm_rd(view, 0) != 5 || vm_rd(view, 16) != N) { $ret 3; }
+    $var: ptr back <- $sys_mmap(1 <&s 18) as ptr;
+    $if (st_nb_read(view, 900, 2500, back, 2500) != 2500 || !vm_mem_eq(back, src + 900, 2500)) { $ret 4; }
+    $if (st_nb_read(view, 4990, 20, back, 20) >= 0 || st_nb_read(view, 0, N, back, 10) >= 0) { $ret 5; }
+    $if (l0 - 64 - 5 * 32 - 4 > N * 3 // 4) { $ret 6; }
+    # an incompressible block is stored
+    $var: ptr rnd <- $sys_mmap(1 <&s 16) as ptr;
+    vm_random_bytes(rnd, 2000);
+    $var: int64 lr <- st_nb_encode(rnd, 2000, 1024, 8, 2, 0, o0, 1 <&s 20);
+    $var: ptr v2 <- $sys_mmap(4096) as ptr;
+    $if (lr < 0 || st_nb_open(o0, lr, v2) < 0 || vm_u8(vm_p(vm_rd(v2, 40)) + 27) != 1 || st_nb_read(v2, 0, 2000, back, 2000) != 2000 || !vm_mem_eq(back, rnd, 2000)) { $ret 7; }
+    # hostile: every byte of the header and the directory, one byte of the data, a truncation
+    $var: ptr work <- $sys_mmap(1 <&s 20) as ptr;
+    $var: int64 dir_len <- 64 + 5 * 32 + 4;
+    i <- 0;
+    $while (i < dir_len) {
+        vm_mem_copy(work, o1, l0);
+        store_u8(work + i, (vm_u8(work + i) ^ 8) as uint8);
+        $if (st_nb_open(work, l0, v2) >= 0) { $ret 8; }
+        i <- i + 1;
+    }
+    vm_mem_copy(work, o1, l0);
+    store_u8(work + dir_len + 10, (vm_u8(work + dir_len + 10) ^ 1) as uint8);
+    $if (st_nb_open(work, l0, v2) < 0 || st_nb_read(v2, 0, 1024, back, 1024) >= 0) { $ret 9; }
+    $if (st_nb_open(o1, l0 - 1, v2) >= 0) { $ret 10; }
+    # a block set of the transformer predictor needs its own provider
+    vm_mem_copy(work, o1, l0); store_u8(work + 6, 1);
+    $if (st_nb_open(work, l0, v2) != 0 - 8390) { $ret 11; }
+    # classifier
+    $var: ptr cl <- $sys_mmap(4096) as ptr;
+    $var: ptr elf <- $sys_mmap(4096) as ptr;
+    vm_wr32(elf, 0, 0x464C457F); store_u8(elf + 4, 2); store_u8(elf + 5, 1); st_wr16(elf, 18, 0xB7);
+    $if (st_classify(elf, 64, cl) != 2 || vm_rd(cl, 8) != 2) { $ret 12; }
+    $var: ptr pe <- $sys_mmap(4096) as ptr;
+    store_u8(pe, 77); store_u8(pe + 1, 90); st_wr32(pe, 60, 128); vm_wr32(pe, 128, 0x00004550); st_wr16(pe, 132, 0x8664);
+    $if (st_classify(pe, 256, cl) != 4 || vm_rd(cl, 8) != 1) { $ret 13; }
+    $if (st_classify(src, 1000, cl) != 1) { $ret 14; }
+    vm_wr32(elf, 0, 0xFD2FB528);
+    $if (st_classify(elf, 64, cl) != 5) { $ret 15; }
+    vm_random_bytes(rnd, 100);
+    $if (st_classify(rnd, 100, cl) != 0) { $ret 16; }
+    $ret 0;
+}

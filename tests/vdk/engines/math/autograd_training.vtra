@@ -1,0 +1,115 @@
+$lang: 6;
+# Training over an autograd graph: guarded micro steps reduce a loss, backward reads the parameters as they are,
+# checkpoints hold their own copy through a rollback and later steps, the waitlist keeps its order without tokens, and
+# the side effects of the label overlay and detach stay off the caller's tensors. The exit status is the failed case.
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/gst/ty::{ GstConfig, GstFault };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/gst/dp::{ AstArena, AstFunction, GradientTree };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/gst/tx::{ EvalEnv, parse_eval_text };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/gst/sv::{ GstAsyncService };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/ag/ty::{ Tensor, AgFault };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/ag/cx::{ AutogradContext };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/ag/ex::{ LeafBinding, GraphHandle };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/ag/hi::{ stop_gradient };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/ag/al::{ ForwardForwardEngine };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/ag/op::{ OptCfg, ParamGroup, Optimizer, AutogradEngine, AutogradEngineCfg, GradScaler };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/ag/fs::{ ParamGraph, ClipPolicy, RecoveryManager, BackpropWaitlist, AsyncBackpropCoordinator, train_micro_step };
+
+# w is slot 0 (the parameter), x is slot 1 (the input)
+$fn: graph() -> Option[ParamGraph] {
+    $var: EvalEnv env <- EvalEnv::new();
+    env.add("w", 1, 0, 0);
+    env.add("x", 0, 1, 0);
+    $var: AstArena arena <- AstArena::new();
+    $match: parse_eval_text("sum((w * x - 3.0) * (w * x - 3.0))", env, 4096, &arena, 99) {
+        Result[AstFunction, GstFault]::Ok(f) => { arena.functions.push(f); }
+        Result[AstFunction, GstFault]::Err(e) => { $ret Option[ParamGraph]::None; }
+    }
+    $var: $list[uint32] wrt <- [0];
+    $var: $list[uint32] slots <- [0];
+    $var: $list[float64] ones <- [1.0, 1.0];
+    $var: $list[LeafBinding] binds <- [];
+    binds.push(LeafBinding { slot: 1, value: Tensor::from_vec(ones) });
+    $ret Option[ParamGraph]::Some(ParamGraph {
+        svc: GstAsyncService::start(GradientTree::open(7), GstConfig::default_config()), arena: arena, def_id: 99,
+        wrt: wrt, binds: binds, handle: GraphHandle::new(0, false), ctx: AutogradContext::new(1), slot_of_param: slots
+    });
+}
+
+$fn: near(a: float64, b: float64, t: float64) -> bool { $ret a - b < t && b - a < t; }
+
+$fn: train() -> int32 {
+    $match: graph() {
+        Option[ParamGraph]::Some(made) => {
+            $var: ParamGraph g <- made;
+            $var: $list[float64] w0 <- [0.0, 1.0];
+            $var: $list[Tensor] ps <- [Tensor::from_vec(w0)];
+            $var: ParamGroup grp <- ParamGroup::new(ps);
+            $var: Optimizer opt <- Optimizer::new(OptCfg::sgd(), &grp);
+            $var: AutogradEngine eng <- AutogradEngine::new(AutogradEngineCfg::default_cfg(), GradScaler::for_precision(0));
+            $var: RecoveryManager rec <- RecoveryManager::new(2);
+            $var: uint64 first <- rec.checkpoint(&grp, 0);
+            $var: uint32 i <- 0;
+            $while (i < 200) {
+                $match: train_micro_step(&mut g, &mut grp, &mut eng, &mut opt, &rec, ClipPolicy::global_norm(100.0), 0.02) {
+                    Result[float64, AgFault]::Ok(n) => { }
+                    Result[float64, AgFault]::Err(e) => { $ret 2; }
+                }
+                $var: uint64 j <- 0;
+                $while (j < grp.grads[0].data.len()) { grp.grads[0].data[j] <- 0.0; j <- j + 1; }
+                i <- i + 1;
+            }
+            $if (!near(grp.params[0].data[0], 3.0, 0.01) || !near(grp.params[0].data[1], 3.0, 0.01)) { $ret 3; }
+            $match: rec.rollback(&mut grp, first) {
+                Result[uint64, AgFault]::Ok(step) => { }
+                Result[uint64, AgFault]::Err(e) => { $ret 4; }
+            }
+            $if (grp.params[0].data[0] != 0.0 || grp.params[0].data[1] != 1.0) { $ret 5; }
+            grp.params[0].data[0] <- 7.0;
+            $match: rec.rollback(&mut grp, first) {
+                Result[uint64, AgFault]::Ok(step) => { }
+                Result[uint64, AgFault]::Err(e) => { $ret 6; }
+            }
+            $if (grp.params[0].data[0] != 0.0) { $ret 7; }
+            $ret 0;
+        }
+        Option[ParamGraph]::None => { }
+    }
+    $ret 1;
+}
+
+$fn: waiting() -> int32 {
+    $var: AsyncBackpropCoordinator c <- AsyncBackpropCoordinator::new(0, 1);
+    c.waitlist.enqueue(5, 1, 0);
+    c.waitlist.enqueue(6, 1, 0);
+    $match: c.schedule_next() { Option[uint32]::Some(l) => { $ret 10; } Option[uint32]::None => { } }
+    c.limiter.capacity <- 4;
+    c.limiter.tick();
+    $match: c.schedule_next() { Option[uint32]::Some(l) => { $if (l != 5) { $ret 11; } } Option[uint32]::None => { $ret 12; } }
+    c.limiter.tick();
+    $match: c.schedule_next() { Option[uint32]::Some(l) => { $if (l != 6) { $ret 13; } } Option[uint32]::None => { $ret 14; } }
+    # nothing waits: no token is spent
+    c.limiter.tick();
+    $match: c.schedule_next() { Option[uint32]::Some(l) => { $ret 15; } Option[uint32]::None => { } }
+    $if (c.limiter.tokens != 1) { $ret 16; }
+    $ret 0;
+}
+
+$fn: own_copies() -> int32 {
+    $var: $list[float64] d <- [5.0, 6.0, 7.0];
+    $var: Tensor x <- Tensor::from_vec(d);
+    $var: Tensor o <- ForwardForwardEngine::overlay_label(&x, 1, 2);
+    $if (o.data[0] != 0.0 || o.data[1] != 1.0 || o.data[2] != 7.0) { $ret 20; }
+    $if (x.data[0] != 5.0 || x.data[1] != 6.0) { $ret 21; }
+    $var: Tensor s <- stop_gradient(&x);
+    s.data[2] <- 1.0;
+    $if (x.data[2] != 7.0) { $ret 22; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: int32 r <- train();
+    $if (r != 0) { $ret r; }
+    r <- waiting();
+    $if (r != 0) { $ret r; }
+    $ret own_copies();
+}

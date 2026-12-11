@@ -1,0 +1,171 @@
+$lang: 6;
+# enclave_chain_test.vtra : the certificate chain and revocation lists above the key that signs evidence. The files under fixtures/enclave_chain were made with
+# openssl: test authorities shaped like the vendors' (P-256 three step chain for SGX and TDX; RSA 4096 with PSS and a P-384 chip key for SEV-SNP), certificates
+# valid 2025 to 2045, lists current in December 2026. Nothing here is vendor material.
+$import: ../../../vetra/others/virt/enclave;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/services;
+
+$const: uint64 NOW <- 1797292800;
+$static: Arr[uint8:65536] environment;
+
+# the folder the runner names in VETRA_TEST_DIR, or "."
+$fn: folder() -> $list[uint8] {
+    $var: Arr[uint8:19] name;
+    $var: str source <- "/proc/self/environ";
+    $var: uint64 i <- 0;
+    $while (i < 18) { name[i] <- source.byte_at(i); i <- i + 1; }
+    name[18] <- 0;
+    $var: $list[uint8] out <- [46];
+    $var: int64 fd <- os_sys_open(name[0:19], 0, 0);
+    $assert(fd >= 0);
+    $var: int64 got <- 0;
+    $loop {
+        $var: int64 n <- os_sys_read(fd, environment[got as uint64:65536]);
+        $assert(n >= 0);
+        $if (n == 0) { $break; }
+        got <- got + n;
+    }
+    os_sys_close(fd);
+    $var: str want <- "VETRA_TEST_DIR=";
+    $var: uint64 from <- 0;
+    i <- 0;
+    $while (i < got as uint64) {
+        $if (environment[i] == 0) {
+            $var: bool same <- i - from > 15;
+            $var: uint64 k <- 0;
+            $while (same && k < 15) { same <- environment[from + k] == want.byte_at(k); k <- k + 1; }
+            $if (same) {
+                out <- [];
+                k <- from + 15;
+                $while (k < i) { out.push(environment[k]); k <- k + 1; }
+            }
+            from <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: load(file: str) -> $list[uint8] {
+    $var: $list[uint8] path <- folder();
+    $var: str middle <- "/fixtures/enclave_chain/";
+    $var: uint64 i <- 0;
+    $while (i < middle.length) { path.push(middle.byte_at(i)); i <- i + 1; }
+    i <- 0;
+    $while (i < file.length) { path.push(file.byte_at(i)); i <- i + 1; }
+    path.push(0);
+    $var: int64 fd <- os_sys_open(path[0:path.len()], 0, 0);
+    $assert(fd >= 0);
+    $var: Arr[uint8:8192] part;
+    $var: int64 got <- os_sys_read(fd, part[0:8192]);
+    os_sys_close(fd);
+    $assert(got > 0 && got < 8192);
+    $var: $list[uint8] out <- [];
+    i <- 0;
+    $while (i < got as uint64) { out.push(part[i]); i <- i + 1; }
+    $ret out;
+}
+
+$fn: outcome(r: Result[bool, EnclaveFault]) -> uint64 {
+    $if (r.is_ok()) { $ret 0; }
+    $ret r.unwrap_err().code as uint64;
+}
+
+$fn: intel(quote: str, roots: str, lists: str, now: uint64) -> uint64 {
+    $var: $list[uint8] q <- load(quote);
+    $var: $list[uint8] r <- load(roots);
+    $var: $list[uint8] l <- load(lists);
+    $ret outcome(enclave_check_intel_chain(&q, &r, &l, now));
+}
+
+$fn: amd(chain: str, roots: str, lists: str, now: uint64) -> uint64 {
+    $var: $list[uint8] q <- load("snp.report");
+    $var: $list[uint8] c <- load(chain);
+    $var: $list[uint8] r <- load(roots);
+    $var: $list[uint8] l <- load(lists);
+    $ret outcome(enclave_check_snp_chain(&q, &c, &r, &l, now));
+}
+
+$fn: invalid() -> uint64 { $ret EnclaveError::ERR_ENCLAVE_QUOTE_SIGNATURE_INVALID as uint64; }
+$fn: unavailable() -> uint64 { $ret EnclaveError::ERR_ENCLAVE_COLLATERAL_UNAVAILABLE as uint64; }
+$fn: revoked() -> uint64 { $ret EnclaveError::ERR_ENCLAVE_COLLATERAL_REVOKED as uint64; }
+
+$test: "intel_chains_that_hold" {
+    $assert(intel("sgx.quote", "intel_root.der", "intel_lists.der", NOW) == 0);
+    $assert(intel("tdx.quote", "intel_root.der", "intel_lists.der", NOW) == 0);
+    # the root may be absent from the quote; the caller's may be one of several
+    $assert(intel("sgx_without_root.quote", "intel_root.der", "intel_lists.der", NOW) == 0);
+    $assert(intel("sgx.quote", "other_then_root.der", "intel_lists.der", NOW) == 0);
+}
+
+$test: "intel_without_roots_or_lists" {
+    $var: $list[uint8] q <- load("sgx.quote");
+    $var: $list[uint8] r <- load("intel_root.der");
+    $var: $list[uint8] l <- load("intel_lists.der");
+    $var: $list[uint8] none <- [];
+    $assert(outcome(enclave_check_intel_chain(&q, &none, &l, NOW)) == unavailable());
+    $assert(outcome(enclave_check_intel_chain(&q, &r, &none, NOW)) == unavailable());
+    # the quote's own root is not trusted for being carried
+    $assert(intel("sgx.quote", "other_root.der", "intel_lists.der", NOW) == invalid());
+    $assert(intel("sgx.quote", "intel_root.der", "intel_root_list_only.der", NOW) == unavailable());
+    $assert(intel("sgx.quote", "intel_root.der", "intel_leaf_list_only.der", NOW) == unavailable());
+    # a list under the authority's name signed by someone else counts for nothing
+    $assert(intel("sgx.quote", "intel_root.der", "intel_lists_impostor.der", NOW) == unavailable());
+    l.pop();
+    $assert(outcome(enclave_check_intel_chain(&q, &r, &l, NOW)) == unavailable());
+}
+
+$test: "intel_revocation_and_time" {
+    $assert(intel("sgx.quote", "intel_root.der", "intel_lists_leaf_revoked.der", NOW) == revoked());
+    $assert(intel("sgx.quote", "intel_root.der", "intel_lists_authority_revoked.der", NOW) == revoked());
+    # after and before the lists' period, the certificates still valid
+    $assert(intel("sgx.quote", "intel_root.der", "intel_lists.der", 1811808000) == unavailable());
+    $assert(intel("sgx.quote", "intel_root.der", "intel_lists.der", 1796000000) == unavailable());
+    # a certificate once named stays revoked
+    $assert(intel("sgx.quote", "intel_root.der", "intel_lists_leaf_revoked.der", 1811808000) == revoked());
+    $assert(intel("sgx.quote", "intel_root.der", "intel_lists.der", 1717200000) == invalid());
+}
+
+$test: "intel_wrong_chains" {
+    $assert(intel("sgx_other_signer.quote", "intel_root.der", "intel_lists.der", NOW) == invalid());
+    $assert(intel("sgx_authority_leaf.quote", "intel_root.der", "intel_lists.der", NOW) == invalid());
+    $assert(intel("sgx_short.quote", "intel_root.der", "intel_lists.der", NOW) == invalid());
+    $assert(intel("sgx_leaf_only.quote", "intel_root.der", "intel_lists.der", NOW) == invalid());
+    $assert(intel("sgx_other_type.quote", "intel_root.der", "intel_lists.der", NOW) == unavailable());
+}
+
+$test: "intel_altered_quote" {
+    $var: $list[uint8] q <- load("sgx.quote");
+    $var: $list[uint8] r <- load("intel_root.der");
+    $var: $list[uint8] l <- load("intel_lists.der");
+    q[100] <- q[100] ^ 1;
+    $assert(outcome(enclave_check_intel_chain(&q, &r, &l, NOW)) == invalid());
+    q[100] <- q[100] ^ 1;
+    # inside the first certificate's text
+    $var: $list[uint8] text <- enclave_intel_certification(&q).unwrap();
+    $var: uint64 inside <- q.len() - text.len() + 200;
+    q[inside] <- 33;
+    $assert(outcome(enclave_check_intel_chain(&q, &r, &l, NOW)) == invalid());
+    $var: $list[uint8] junk <- [106, 117, 110, 107];
+    $var: $list[uint8] empty <- [10, 0];
+    $assert(enclave_pem_certificates(&junk).is_err() && enclave_pem_certificates(&empty).is_err());
+}
+
+$test: "amd_chains" {
+    $assert(amd("amd_chain.der", "amd_root.der", "amd_lists.der", NOW) == 0);
+    $assert(amd("amd_chain_with_root.der", "amd_root.der", "amd_lists.der", NOW) == 0);
+    $assert(amd("amd_chain.der", "intel_root.der", "amd_lists.der", NOW) == invalid());
+    $assert(amd("amd_chain.der", "amd_root.der", "intel_lists.der", NOW) == unavailable());
+    $assert(amd("amd_chain.der", "amd_root.der", "amd_lists.der", 1811808000) == unavailable());
+    $assert(amd("amd_chain.der", "amd_root.der", "amd_lists_ask_revoked.der", NOW) == revoked());
+    $assert(amd("amd_chain.der", "amd_root.der", "amd_lists_vcek_revoked.der", NOW) == revoked());
+}
+
+$test: "amd_altered_report" {
+    $var: $list[uint8] q <- load("snp.report");
+    $var: $list[uint8] c <- load("amd_chain.der");
+    $var: $list[uint8] r <- load("amd_root.der");
+    $var: $list[uint8] l <- load("amd_lists.der");
+    q[0x90] <- q[0x90] ^ 1;
+    $assert(outcome(enclave_check_snp_chain(&q, &c, &r, &l, NOW)) == invalid());
+}

@@ -1,0 +1,155 @@
+$lang: 6;
+$import: ../../../vetra/others/virt/virtio;
+$import: ../../../vetra/others/virt/memory;
+
+$fn: setup() -> GuestMemoryMap {
+    $var: GuestMemoryMap m <- GuestMemoryMap_new();
+    GuestMemoryMap_add_slot(&mut m, MemSlot { slot_id: 0, guest_phys_start: 0, size: 0x4000, host_addr: 0, read_only: false }).unwrap();
+    $ret m;
+}
+$fn: desc(m: &mut GuestMemoryMap, table: uint64, i: uint64, addr: uint64, len: uint64, flags: uint64, next: uint64) -> void {
+    GuestMemoryMap_write(m, table + i * 16, 8, addr).unwrap();
+    GuestMemoryMap_write(m, table + i * 16 + 8, 4, len).unwrap();
+    GuestMemoryMap_write(m, table + i * 16 + 12, 2, flags).unwrap();
+    GuestMemoryMap_write(m, table + i * 16 + 14, 2, next).unwrap();
+}
+$fn: config() -> QueueConfig {
+    $ret QueueConfig { queue_size: 8, event_idx: false, indirect: true, desc_table_gpa: 0, avail_ring_gpa: 0x100, used_ring_gpa: 0x200 };
+}
+$fn: publish(m: &mut GuestMemoryMap, slot: uint64, head: uint64) -> void {
+    GuestMemoryMap_write(m, 0x104 + slot * 2, 2, head).unwrap();
+    GuestMemoryMap_write(m, 0x102, 2, slot + 1).unwrap();
+}
+# a block request: header at 0x1000, data at 0x1100, status at 0x1400
+$fn: request(m: &mut GuestMemoryMap, kind: uint64, sector: uint64, data_flags: uint64) -> void {
+    GuestMemoryMap_write(m, 0x1000, 4, kind).unwrap();
+    GuestMemoryMap_write(m, 0x1008, 8, sector).unwrap();
+    desc(m, 0, 0, 0x1000, 16, 1, 1);
+    desc(m, 0, 1, 0x1100, 512, 1 | data_flags, 2);
+    desc(m, 0, 2, 0x1400, 1, 2, 0);
+}
+
+$test: "split_ring_block" {
+    $var: GuestMemoryMap m <- setup();
+    $var: SplitVirtqueue q <- SplitVirtqueue_new(config(), &m).unwrap();
+    $var: VirtioBlockDevice d <- VirtioBlockDevice_new(4, false, "disk0");
+    $assert(SplitVirtqueue_pop(&mut q, &m).unwrap().is_none());
+    GuestMemoryMap_write(&mut m, 0x1100, 8, 0x1122334455667788).unwrap();
+    request(&mut m, VIRTIO_BLK_T_OUT, 2, 0);
+    publish(&mut m, 0, 0);
+    $var: DescriptorChain c <- SplitVirtqueue_pop(&mut q, &m).unwrap().unwrap();
+    $assert(c.total_readable == 528 && c.total_writable == 1);
+    $assert(VirtioBlockDevice_handle(&mut d, &c, &mut m).unwrap() == 1);
+    $assert(d.disk[1024] == 0x88 && d.disk[1031] == 0x11);
+    $assert(SplitVirtqueue_push_used(&mut q, &mut m, c.head, 1).is_ok());
+    $assert(GuestMemoryMap_read(&m, 0x202, 2).unwrap() == 1 && GuestMemoryMap_read(&m, 0x208, 4).unwrap() == 1);
+    $assert(SplitVirtqueue_should_notify(&mut q, &m).unwrap());
+    $assert(!SplitVirtqueue_should_notify(&mut q, &m).unwrap());
+    GuestMemoryMap_write(&mut m, 0x1100, 8, 0).unwrap();
+    request(&mut m, VIRTIO_BLK_T_IN, 2, 2);
+    publish(&mut m, 1, 0);
+    c <- SplitVirtqueue_pop(&mut q, &m).unwrap().unwrap();
+    $assert(VirtioBlockDevice_handle(&mut d, &c, &mut m).unwrap() == 513);
+    $assert(GuestMemoryMap_read(&m, 0x1100, 8).unwrap() == 0x1122334455667788);
+    request(&mut m, VIRTIO_BLK_T_IN, 4, 2);
+    publish(&mut m, 2, 0);
+    c <- SplitVirtqueue_pop(&mut q, &m).unwrap().unwrap();
+    $assert(VirtioBlockDevice_handle(&mut d, &c, &mut m).unwrap() == 1);
+    $assert(GuestMemoryMap_read(&m, 0x1400, 1).unwrap() == 1 && d.errors == 1);
+}
+
+$test: "split_ring_hostile" {
+    $var: GuestMemoryMap m <- setup();
+    $var: QueueConfig bad <- config();
+    bad.queue_size <- 6;
+    $assert(SplitVirtqueue_new(bad, &m).unwrap_err().code == VirtioError::ERR_VIRTIO_INVALID_QUEUE_SIZE);
+    $var: SplitVirtqueue q <- SplitVirtqueue_new(config(), &m).unwrap();
+    desc(&mut m, 0, 0, 0x1000, 4, 1, 1);
+    desc(&mut m, 0, 1, 0x1000, 4, 1, 0);
+    publish(&mut m, 0, 0);
+    $assert(SplitVirtqueue_pop(&mut q, &m).unwrap_err().code == VirtioError::ERR_VIRTIO_DESCRIPTOR_CHAIN_LOOP);
+    desc(&mut m, 0, 0, 0x3FFF, 4, 0, 0);
+    $assert(SplitVirtqueue_pop(&mut q, &m).unwrap_err().code == VirtioError::ERR_VIRTIO_GUEST_ADDRESS_TRANSLATION_FAILED);
+    desc(&mut m, 0, 0, 0x1000, 4, 3, 1);
+    desc(&mut m, 0, 1, 0x1000, 4, 0, 0);
+    $assert(SplitVirtqueue_pop(&mut q, &m).unwrap_err().code == VirtioError::ERR_VIRTIO_MALFORMED_REQUEST);
+    desc(&mut m, 0, 0, 0x2000, 32, 4, 0);
+    desc(&mut m, 0x2000, 0, 0x1000, 4, 1, 1);
+    desc(&mut m, 0x2000, 1, 0x1100, 8, 2, 0);
+    $var: DescriptorChain c <- SplitVirtqueue_pop(&mut q, &m).unwrap().unwrap();
+    $assert(c.total_readable == 4 && c.total_writable == 8);
+    GuestMemoryMap_write(&mut m, 0x102, 2, 100).unwrap();
+    $assert(SplitVirtqueue_pop(&mut q, &m).is_err());
+    $assert(vring_need_event(5, 6, 5) && !vring_need_event(6, 6, 5) && vring_need_event(65535, 1, 65534));
+}
+
+$test: "packed_ring" {
+    $var: GuestMemoryMap m <- setup();
+    $var: PackedVirtqueue q <- PackedVirtqueue_new(4, 0x800, &m).unwrap();
+    $assert(PackedVirtqueue_pop(&mut q, &m).unwrap().is_none());
+    $var: uint64 round <- 0;
+    $var: bool wrap <- true;
+    $var: uint64 at <- 0;
+    $while (round < 6) {
+        $var: uint64 k <- 0;
+        $while (k < 3) {
+            $var: uint64 here <- at;
+            $var: uint64 flags <- 32768;
+            $if (wrap) { flags <- 128; }
+            $if (k < 2) { flags <- flags | 1; } $else { flags <- flags | 2; }
+            GuestMemoryMap_write(&mut m, 0x800 + here * 16, 8, 0x1000).unwrap();
+            GuestMemoryMap_write(&mut m, 0x800 + here * 16 + 8, 4, 4).unwrap();
+            GuestMemoryMap_write(&mut m, 0x800 + here * 16 + 12, 2, round).unwrap();
+            GuestMemoryMap_write(&mut m, 0x800 + here * 16 + 14, 2, flags).unwrap();
+            at <- at + 1;
+            $if (at == 4) { at <- 0; wrap <- !wrap; }
+            k <- k + 1;
+        }
+        $var: PackedChain c <- PackedVirtqueue_pop(&mut q, &m).unwrap().unwrap();
+        $assert(c.slots == 3 && c.id as uint64 == round && c.buffers.total_readable == 8);
+        $assert(PackedVirtqueue_push_used(&mut q, &mut m, c.id, c.slots, 4).is_ok());
+        $assert(PackedVirtqueue_pop(&mut q, &m).unwrap().is_none());
+        round <- round + 1;
+    }
+}
+
+$test: "mmio_sequence" {
+    $var: GuestMemoryMap m <- setup();
+    $var: VirtioMmioDevice d <- VirtioMmioDevice_new(2, 0, 1, 256, []);
+    $assert(VirtioMmioDevice_read(&d, 0, 4).unwrap() == VIRTIO_MMIO_MAGIC);
+    $assert(VirtioMmioDevice_write(&mut d, 0x70, 4, 2).unwrap_err().code == VirtioError::ERR_VIRTIO_INVALID_STATUS_TRANSITION);
+    VirtioMmioDevice_write(&mut d, 0x70, 4, 1).unwrap();
+    VirtioMmioDevice_write(&mut d, 0x70, 4, 3).unwrap();
+    $assert(VirtioMmioDevice_write(&mut d, 0x70, 4, 11).unwrap_err().code == VirtioError::ERR_VIRTIO_FEATURE_NEGOTIATION_FAILED);
+    VirtioMmioDevice_write(&mut d, 0x24, 4, 1).unwrap();
+    VirtioMmioDevice_write(&mut d, 0x20, 4, 1).unwrap();
+    VirtioMmioDevice_write(&mut d, 0x70, 4, 11).unwrap();
+    $assert(VirtioMmioDevice_queue(&d, 0, &m).is_err());
+    VirtioMmioDevice_write(&mut d, 0x38, 4, 8).unwrap();
+    VirtioMmioDevice_write(&mut d, 0x90, 4, 0x100).unwrap();
+    VirtioMmioDevice_write(&mut d, 0xA0, 4, 0x200).unwrap();
+    VirtioMmioDevice_write(&mut d, 0x44, 4, 1).unwrap();
+    VirtioMmioDevice_write(&mut d, 0x70, 4, 15).unwrap();
+    $assert(VirtioMmioDevice_queue(&d, 0, &m).is_ok());
+    $assert(VirtioMmioDevice_write(&mut d, 0x38, 4, 4).is_err());
+    VirtioMmioDevice_write(&mut d, 0x70, 4, 0).unwrap();
+    $assert(d.status == 0 && d.queues[0].ready == 0);
+    $var: VirtioNetHeader h <- VirtioNetHeader { flags: 1, gso_type: 0, hdr_len: 0, gso_size: 0, csum_start: 34, csum_offset: 16, num_buffers: 1 };
+    $var: $list[uint8] b <- VirtioNetHeader_encode(&h);
+    $assert(b.len() == 12 && VirtioNetHeader_decode(&b).unwrap().csum_start == 34);
+    $assert(virtio_open_vhost_net().is_err());
+}
+
+$test: "outstanding_chains_bounded" {
+    $var: GuestMemoryMap m <- setup();
+    $var: SplitVirtqueue q <- SplitVirtqueue_new(config(), &m).unwrap();
+    request(&mut m, VIRTIO_BLK_T_OUT, 0, 0);
+    $var: uint64 i <- 0;
+    $while (i < 8) {
+        publish(&mut m, i, 0);
+        $assert(SplitVirtqueue_pop(&mut q, &m).unwrap().is_some());
+        i <- i + 1;
+    }
+    publish(&mut m, 8, 0);
+    $assert(SplitVirtqueue_pop(&mut q, &m).unwrap_err().code == VirtioError::ERR_VIRTIO_QUEUE_FULL);
+}

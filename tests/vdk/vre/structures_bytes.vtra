@@ -1,0 +1,115 @@
+$lang: 6;
+$import: ../../../vetra/vdk/vre/vlib/_base/container/byte/byte::{
+    Byte4, Byte8, Byte16, Byte32, Byte64, ByteBlock, ByteWidthKind, ByteCompressionCodec,
+    HexError, Base64Error, HexDecodeResult, Base64DecodeResult, byte_width_bytes,
+    byte_crc32c, byte_xxhash64, bytes_to_hex, bytes_from_hex, bytes_to_base64, bytes_from_base64,
+    byte_lib_smoke_test
+};
+
+$test: "unit self check" {
+    $assert(byte_lib_smoke_test());
+    $assert(byte_width_bytes(ByteWidthKind::Byte4) == 1);
+    $assert(byte_width_bytes(ByteWidthKind::Byte1k) == 128);
+}
+
+$test: "bytes: shifts, rotates, counts, operators and change in place" {
+    $var: Byte8 b <- Byte8::from_u8(0x96);
+    $var: Byte8 up <- b.shl(4);
+    $var: Byte8 turned <- b.rotr(3);
+    $assert(up.raw == 0x60);
+    $assert(turned.raw == 0xD2);
+    $var: Byte8 same <- b.rotl(8);
+    $assert(same.raw == 0x96);
+    $assert(b.leading_ones() == 1);
+    $assert(b.trailing_zeros() == 1);
+    $var: Byte8 both <- b & Byte8::from_u8(0x0F);
+    $assert(both.raw == 0x06);
+    b.set_bit_(0).clear_bit_(7).toggle_bit_(1);
+    $assert(b.raw == 0x15);
+    $assert(b.to_i8() == 21);
+    $var: Byte8 negative <- Byte8::from_i8(-1);
+    $assert(negative.raw == 255);
+    $var: Byte8 other <- Byte8::ct_select(false, b, negative);
+    $assert(other.raw == 255);
+    $var: Byte4 n <- Byte4::from_u8(0x9);
+    $var: Byte4 nr <- n.rotl(1);
+    $assert(nr.raw == 0x3);
+    $assert(n.leading_ones() == 1);
+    $assert(n.parity());
+}
+
+$test: "wider words: byte order and counts" {
+    $var: Byte16 w <- Byte16::from_uint(0x1234);
+    $var: $list[uint8] big <- w.to_be_bytes();
+    $var: Byte16 again <- Byte16::from_be_bytes(&big);
+    $assert(again.raw == 0x1234);
+    $var: Byte32 t <- Byte32::from_uint(0x80000001);
+    $var: Byte32 rolled <- t.rotl(1);
+    $assert(rolled.raw == 3);
+    $var: Byte64 q <- Byte64::from_uint(1);
+    $assert(q.leading_zeros() == 63);
+    $assert(q.leading_ones() == 0);
+    $var: Byte64 r <- q.reverse_bits();
+    $assert(r.raw == 0x8000000000000000);
+    $assert(r.trailing_zeros() == 63);
+}
+
+$test: "published checksum values" {
+    $var: $list[uint8] none <- [];
+    $assert(byte_xxhash64(&none, 0) == 0xEF46DB3751D8E999);
+    $var: $list[uint8] abc <- [97, 98, 99];
+    $assert(byte_xxhash64(&abc, 0) == 0x44BC2CF5AD770999);
+    $var: str long_text <- "Nobody inspects the spammish repetition";
+    $var: $list[uint8] long_bytes <- [];
+    $var: uint64 i <- 0;
+    $while (i < long_text.len()) { long_bytes.push(long_text.byte_at(i)); i <- i + 1; }
+    $assert(byte_xxhash64(&long_bytes, 0) == 0xFBCEA83C8A378BF1);
+    $var: $list[uint8] digits <- [49, 50, 51, 52, 53, 54, 55, 56, 57];
+    $assert(byte_crc32c(&digits) == 0xE3069283);
+}
+
+$test: "text codecs: round trips and refusals" {
+    $var: $list[uint8] word <- [102, 111];
+    $var: $list[uint8] coded <- bytes_to_base64(&word);
+    $assert(coded.len() == 4);
+    $assert(coded[0] == 90 && coded[1] == 109 && coded[2] == 56 && coded[3] == 61);
+    $var: $list[uint8] loose <- [90, 109, 57, 61];
+    $var: Base64DecodeResult refused <- bytes_from_base64(&loose);
+    $assert(refused.err == Base64Error::NonZeroTrailingBits);
+    $var: $list[uint8] short_text <- [90, 109, 56];
+    $var: Base64DecodeResult unpadded <- bytes_from_base64(&short_text);
+    $assert(unpadded.err == Base64Error::InvalidLength);
+    $var: $list[uint8] odd <- [65];
+    $var: HexDecodeResult h <- bytes_from_hex(&odd);
+    $assert(h.err == HexError::OddLength);
+    $var: $list[uint8] wrong <- [65, 71];
+    $var: HexDecodeResult g <- bytes_from_hex(&wrong);
+    $assert(g.err == HexError::InvalidHexChar);
+}
+
+$test: "wide blocks: shifts across bytes, copies and secrecy" {
+    $var: ByteBlock b <- ByteBlock::from_bytes([0x81, 0x00], false);
+    $var: ByteBlock left <- b.shl(1);
+    $assert(left.data[0] == 0x02 && left.data[1] == 0x01);
+    $var: ByteBlock right <- b.shr(7);
+    $assert(right.data[0] == 0x01 && right.data[1] == 0x00);
+    $var: ByteBlock round <- b.rotr(1);
+    $assert(round.data[0] == 0x40 && round.data[1] == 0x80);
+    $var: ByteBlock gone <- b.shl(16);
+    $assert(gone.data[0] == 0 && gone.data[1] == 0);
+    $var: $list[uint8] taken <- b.as_bytes();
+    taken[0] <- 7;
+    $assert(b.data[0] == 0x81);
+    $var: $list[uint8] src <- [1, 2, 3];
+    b.copy_from_slice_(1, &src);
+    $assert(b.data[0] == 0x81 && b.data[1] == 1);
+    $var: $list[ByteBlock] parts <- b.split_blocks(18446744073709551615);
+    $assert(parts.len() == 1);
+    $var: ByteBlock s <- ByteBlock::zeros_secret(2);
+    $var: ByteBlock mixed <- b.bitxor(&s);
+    $assert(mixed.is_secret);
+    $assert(mixed.compression_codec() == ByteCompressionCodec::UncompressedSecret);
+    $assert(mixed.ct_eq(&b));
+    mixed.zeroize_();
+    $assert(mixed.count_ones() == 0);
+}

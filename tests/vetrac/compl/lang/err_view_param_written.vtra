@@ -1,0 +1,12 @@
+# a reading view handed to a plain slice parameter that is written further down, through another function declared later
+$fn: pass(x: [int64]) -> void { change(x); }
+$fn: spoil(x: &[int64]) -> void { pass(x); }
+$fn: change(y: [int64]) -> void {
+    $var: [int64] z <- y;
+    z[0] <- 5;
+}
+$fn: main() -> int64 {
+    $var: [int64; 2] a <- [1, 2];
+    spoil(&a);
+    $ret a[0];
+}

@@ -1,0 +1,169 @@
+$lang: 6;
+# value_forms.vtra : the records with reference fields, taken as values by a program (by_value of their packages) and used. The exit status is
+# 10 * the failed group + the failed check.
+$import: ../../../vetra/vdk/vre/vlib/_base/mem/allocation/allocators/by_value;
+$import: ../../../vetra/vdk/vre/vlib/_base/mem/allocation/composition/by_value;
+$import: ../../../vetra/vdk/vre/vlib/_base/mem/memory/ops_casting/by_value;
+$import: ../../../vetra/vdk/vre/vlib/_base/mem/memory/resources/by_value;
+$import: ../../../vetra/vdk/vre/vlib/_base/sync/primitives/base/by_value;
+$import: ../../../vetra/vdk/vre/vlib/_base/stdio/by_value;
+$import: ../../../vetra/vdk/vre/vlib/_base/stdio/direct/by_value;
+
+$static: uint64 dropped;
+$fn: count_drop(p: &uint8) -> void { dropped += 1; }
+
+# allocators, the Allocator over them and a statistics layer on top
+$fn: allocators() -> int64 {
+    $match (StackAllocator_make(4096)) {
+        Result[StackAllocator, int64]::Ok(made) => {
+            $var: StackAllocator s <- made;
+            $var: Allocator a <- StackAllocator_allocator(&mut s);
+            $var: StatsAllocator st <- StatsAllocator_make(&mut a);
+            $var: Allocator top <- StatsAllocator_allocator(&mut st);
+            $var: Arr[uint8:1] seed;
+            $var: &uint8 p <- &seed[0];
+            $if (Allocator_allocate(&mut top, 64, 8, &mut p) != 0) { $ret 2; }
+            $if ((p as uint64) == (&seed[0] as uint64)) { $ret 3; }
+            $if (Allocator_allocate(&mut top, 100000, 8, &mut p) == 0) { $ret 4; }
+        },
+        Result[StackAllocator, int64]::Err(e) => { $ret 1; }
+    }
+    $match (ArenaAllocator_make(1024)) {
+        Result[ArenaAllocator, int64]::Ok(made) => {
+            $var: ArenaAllocator s <- made;
+            $var: Arr[uint8:1] seed;
+            $var: &uint8 p <- &seed[0];
+            $if (ArenaAllocator_alloc(&mut s, 1000, 8, &mut p) != 0) { $ret 6; }
+            $if (ArenaAllocator_alloc(&mut s, 1000, 8, &mut p) == 0) { $ret 7; }
+        },
+        Result[ArenaAllocator, int64]::Err(e) => { $ret 5; }
+    }
+    $match (SlabAllocator_make(32, 8, 1)) {
+        Result[SlabAllocator, int64]::Ok(made) => {
+            $var: SlabAllocator s <- made;
+            $var: Arr[uint8:1] seed;
+            $var: &uint8 p <- &seed[0];
+            $if (SlabAllocator_allocate(&mut s, &mut p) != 0) { $ret 9; }
+            $if (SlabAllocator_live_objects(&mut s) != 1) { $ret 9; }
+        },
+        Result[SlabAllocator, int64]::Err(e) => { $ret 8; }
+    }
+    # a refused initializer gives no record
+    $match (SlabAllocator_make(0, 8, 1)) {
+        Result[SlabAllocator, int64]::Ok(made) => { $ret 8; },
+        Result[SlabAllocator, int64]::Err(e) => { $if (e == 0) { $ret 8; } }
+    }
+    $match (PoolAllocator_make(0, 0)) {
+        Result[PoolAllocator, int64]::Ok(made) => { $ret 8; },
+        Result[PoolAllocator, int64]::Err(e) => { }
+    }
+    $match (BuddyAllocator_make(64, 4096)) {
+        Result[BuddyAllocator, int64]::Ok(made) => {
+            $var: BuddyAllocator b <- made;
+            $var: Arr[uint8:1] seed;
+            $var: &uint8 p <- &seed[0];
+            $if (BuddyAllocator_allocate(&mut b, 128, &mut p) != 0) { $ret 9; }
+            $if (BuddyAllocator_deallocate(&mut b, p) != 0) { $ret 9; }
+        },
+        Result[BuddyAllocator, int64]::Err(e) => { $ret 9; }
+    }
+    $ret 0;
+}
+
+$fn: cells_and_pointers() -> int64 {
+    $var: Arr[uint8:8] store;
+    $var: Arr[uint8:8] value;
+    $var: uint64 i <- 0;
+    $while (i < 8) { value[i] <- (i + 1) as uint8; i += 1; }
+    $var: OnceCell c <- OnceCell_make(&mut store[0], 8);
+    $if (!OnceCell_set(&mut c, &value[0])) { $ret 1; }
+    $if (OnceCell_set(&mut c, &value[0])) { $ret 2; }
+    $if (store[7] != 8) { $ret 3; }
+    $var: WeakPtr w <- WeakPtr_make();
+    $if (!WeakPtr_expired(&mut w) || WeakPtr_use_count(&mut w) != 0) { $ret 4; }
+    $match (SharedPtr_make(new_delete_resource(), 24, 8, count_drop)) {
+        Result[SharedPtr, int64]::Ok(made) => {
+            $var: SharedPtr s <- made;
+            $if (SharedPtr_use_count(&mut s) != 1) { $ret 6; }
+            $if (SharedPtr_reset(&mut s) != 0) { $ret 7; }
+            $if (dropped != 1 || SharedPtr_use_count(&mut s) != 0) { $ret 8; }
+        },
+        Result[SharedPtr, int64]::Err(e) => { $ret 5; }
+    }
+    $ret 0;
+}
+
+$fn: ring_and_streams() -> int64 {
+    $var: Arr[uint64:16] slots;
+    $unsafe {
+        $match (MpmcRing_make((&mut slots[0]) as ptr as &uint8, 4)) {
+            Result[MpmcRing, int64]::Ok(made) => {
+                $var: MpmcRing r <- made;
+                $var: uint64 got <- 0;
+                $if (!MpmcRing_push(&mut r, 41) || !MpmcRing_push(&mut r, 42)) { $ret 2; }
+                $if (!MpmcRing_pop(&mut r, &mut got) || got != 41) { $ret 3; }
+            },
+            Result[MpmcRing, int64]::Err(e) => { $ret 1; }
+        }
+    }
+    $var: Arr[uint8:16] pipe_store;
+    $var: Arr[uint8:16] back;
+    $match (MemPipe_make(&mut pipe_store[0:16])) {
+        Result[MemPipe, int64]::Ok(made) => {
+            $var: MemPipe p <- made;
+            $if (MemPipe_write(&mut p, "abc", 0) != 3) { $ret 5; }
+            MemPipe_close_write(&mut p);
+            $if (MemPipe_read(&mut p, &mut back[0:16], 0) != 3) { $ret 6; }
+            $if (back[0] != 'a' || back[2] != 'c') { $ret 7; }
+        },
+        Result[MemPipe, int64]::Err(e) => { $ret 4; }
+    }
+    $match (MemPipe_make(&mut pipe_store[0:0])) {
+        Result[MemPipe, int64]::Ok(made) => { $ret 8; },
+        Result[MemPipe, int64]::Err(e) => { }
+    }
+    $var: InputHistory history;
+    $var: LineEditor editor <- LineEditor_make(&mut history);
+    $if (LineEditor_cursor(&mut editor) != 0) { $ret 9; }
+    $ret 0;
+}
+
+$fn: files() -> int64 {
+    $var: str path <- "value_forms_probe.txt";
+    $var: str text <- "one\ntwo\nthree\n";
+    $var: int64 fd <- $sys_call(2, path.ptr, 577, 384);
+    $if (fd < 0) { $ret 1; }
+    $if ($sys_call(1, fd, text.ptr, text.len) != text.len as int64) { $ret 1; }
+    $sys_call(3, fd);
+    $var: IoFile f;
+    $if (IoFile_open(&mut f, path, 0, 0) < 0) { $ret 2; }
+    $var: SectionReader section <- SectionReader_make(&mut f, 4, 3);
+    $var: Arr[uint8:16] got;
+    $if (SectionReader_read(&mut section, &mut got[0:16]) != 3) { $ret 3; }
+    $if (got[0] != 't' || got[2] != 'o') { $ret 4; }
+    $if (SectionReader_read(&mut section, &mut got[0:16]) != 0) { $ret 5; }
+    $var: Arr[uint8:64] store;
+    $match (ReverseLines_make(&mut f, &mut store[0:64])) {
+        Result[ReverseLines, int64]::Ok(made) => {
+            $var: ReverseLines lines <- made;
+            $var: str line <- "";
+            $if (ReverseLines_next(&mut lines, &mut line) != 1 || line != "three") { $ret 7; }
+            $if (ReverseLines_next(&mut lines, &mut line) != 1 || line != "two") { $ret 8; }
+        },
+        Result[ReverseLines, int64]::Err(e) => { $ret 6; }
+    }
+    $sys_call(87, path.ptr);
+    $ret 0;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: int64 bad <- allocators();
+    $if (bad != 0) { $ret 10 + bad; }
+    bad <- cells_and_pointers();
+    $if (bad != 0) { $ret 20 + bad; }
+    bad <- ring_and_streams();
+    $if (bad != 0) { $ret 30 + bad; }
+    bad <- files();
+    $if (bad != 0) { $ret 40 + bad; }
+    $ret 0;
+}

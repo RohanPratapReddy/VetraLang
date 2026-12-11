@@ -1,0 +1,32 @@
+$lang: 6;
+# hw_access.vtra : the register field helpers, the load and store of the register window and the byte copy of the streaming mappings of hw/driver, and
+# the slice identity of operator_funcs, over caller memory. The exit status is the number of the first failed case.
+$import: ../../../vetra/vdk/vre/vlib/_base/hw/driver/logic;
+$import: ../../../vetra/vdk/vre/vlib/_base/hw/driver/mmio/window;
+$import: ../../../vetra/vdk/vre/vlib/_base/hw/driver/dma/streaming;
+$import: ../../../vetra/vdk/vre/vlib/_base/generics/operator_funcs/compare;
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Arr[uint8:16] a;
+    $var: Arr[uint8:16] b;
+    $var: Arr[int64:4] v;
+    $var: MmioWindow w;
+    $var: uint64 got <- 0;
+    $var: uint64 i <- 0;
+    $if (driver_field_mask(4, 8) != 0xFF0 || driver_field_mask(0, 64) != 0xFFFFFFFFFFFFFFFF) { $ret 1; }
+    $if (driver_field_set(0xFFFF, 4, 8, 0) != 0xF00F) { $ret 2; }
+    $if (driver_align_up(13, 8) != 16 || driver_align_down(13, 8) != 8) { $ret 3; }
+    $if (driver_reg_apply_write(3, 0xF0, 0x30) != 0xC0) { $ret 4; }
+    $if (mmio_window_over(&mut w, (&a[0]) as ptr as uint64, 16) != 0) { $ret 5; }
+    $if (mmio_window_write(&mut w, 8, 8, 0x8877665544332211) != 0 || a[8] != 0x11 || a[15] != 0x88) { $ret 6; }
+    $if (mmio_window_read(&mut w, 8, 8, &mut got) != 0 || got != 0x8877665544332211) { $ret 7; }
+    $if (mmio_window_write(&mut w, 0, 8, 0xFFFFFFFFFFFFFFFF) != 0 || mmio_window_read(&mut w, 0, 8, &mut got) != 0 || got != 0xFFFFFFFFFFFFFFFF) { $ret 8; }
+    $if (mmio_window_write(&mut w, 2, 2, 0xBEEF) != 0 || a[2] != 0xEF || a[3] != 0xBE || a[4] != 0xFF) { $ret 9; }
+    $if (mmio_window_read(&mut w, 12, 4, &mut got) != 0 || got != 0x88776655) { $ret 10; }
+    $if (mmio_window_read(&mut w, 15, 1, &mut got) != 0 || got != 0x88) { $ret 11; }
+    $if (mmio_window_read(&mut w, 16, 1, &mut got) == 0) { $ret 12; }
+    dma_copy_bytes((&b[0]) as ptr as uint64, (&a[0]) as ptr as uint64, 16);
+    $while (i < 16) { $if (a[i] != b[i]) { $ret 13; } i += 1; }
+    $if (!op_is_slice(v[0:4], v[0:4]) || op_is_slice(v[0:4], v[1:4]) || op_is_slice(v[0:4], v[0:3])) { $ret 14; }
+    $ret 0;
+}

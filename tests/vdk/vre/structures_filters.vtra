@@ -1,0 +1,56 @@
+$lang: 6;
+# membership filters whose probe positions are stepped by a wrapping sum, and the colour refinement
+# behind the graph hashes, whose colours span the whole word
+
+$import: ../../../vetra/vdk/vre/vlib/_base/algorithm/ecosystem/go_systems_algo;
+$import: ../../../vetra/vdk/vre/vlib/_base/algorithm/graph/cycles_centrality_tree;
+$import: ../../../vetra/vdk/vre/vlib/_base/container/ds/ecosystem/cpp_systems_containers;
+
+$fn: numbered_key(n: uint64) -> $list[uint8] {
+    $var: $list[uint8] k <- [(n % 256) as uint8, ((n // 256) % 256) as uint8, 7, 91];
+    $ret k;
+}
+
+$test: "every key put into the byte key filter is reported as possibly present" {
+    $var: $list[$list[uint8]] keys <- [];
+    $var: uint64 i <- 0;
+    $while (i < 200) { keys.push(numbered_key(i)); i <- i + 1; }
+    $var: LevelDbBloomFilterPolicy filter <- LevelDbBloomFilterPolicy::new(10);
+    filter.create_filter(&keys);
+    $var: uint64 found <- 0;
+    i <- 0;
+    $while (i < 200) { $var: $list[uint8] k <- numbered_key(i); $if (filter.key_may_match(&k)) { found <- found + 1; } i <- i + 1; }
+    $assert(found == 200);
+    $var: uint64 mistaken <- 0;
+    i <- 1000;
+    $while (i < 2000) { $var: $list[uint8] k <- numbered_key(i); $if (filter.key_may_match(&k)) { mistaken <- mistaken + 1; } i <- i + 1; }
+    $assert(mistaken < 60);
+}
+
+$test: "probes whose start and step pass the half word are stepped without a fault" {
+    $var: $list[uint8] full <- [255, 255, 255, 255, 255, 255, 255, 255];
+    $assert(pebble_table_bloom_may_contain(&full, 6, 4294967295));
+    $assert(pebble_table_bloom_may_contain(&full, 30, 2863311530));
+    $var: $list[uint8] none <- [0, 0, 0, 0, 0, 0, 0, 0];
+    $assert(!pebble_table_bloom_may_contain(&none, 6, 4294967295));
+}
+
+$test: "the refined colouring of a long path gives equal hashes to relabelled copies" {
+    $var: $list[AlgoEdge] forward <- [];
+    $var: $list[AlgoEdge] backward <- [];
+    $var: uint64 i <- 0;
+    $while (i < 6) {
+        forward.push(AlgoEdge { u: i, v: i + 1, weight: 1.0 });
+        backward.push(AlgoEdge { u: 6 - i, v: 5 - i, weight: 1.0 });
+        i <- i + 1;
+    }
+    $var: (uint64, uint64) a <- weisfeiler_lehman_graph_hash(7, &forward, 3);
+    $var: (uint64, uint64) b <- weisfeiler_lehman_graph_hash(7, &backward, 3);
+    $assert(a.0 == b.0);
+    $assert(a.1 == b.1);
+    $var: ($list[uint64], (uint64, uint64)) c <- bliss_canonical_labeling(7, &forward);
+    $var: ($list[uint64], (uint64, uint64)) d <- bliss_canonical_labeling(7, &backward);
+    $var: (uint64, uint64) first <- c.1;
+    $var: (uint64, uint64) second <- d.1;
+    $assert(first.0 == second.0);
+}

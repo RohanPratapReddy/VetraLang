@@ -1,0 +1,45 @@
+$lang: 6;
+# c_refused.vtra : C constructs outside the supported set are refused with the text their first line asks for and leave no output; so are
+# syntax trees that belong to another source, are cut short, are nested without end, are missing or are not trees.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+$import: harness::*;
+
+$fn: main() -> int64 {
+    $var: $list[str] names <- stems("c/refused", ".c");
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: str name <- names[i];
+        $var: str source <- name + ".c";
+        copy_file(fixture("c/refused/" + source), source);
+        $var: str tree <- fixture("c/refused/" + name + ".tree.json");
+        refused(source, ["c", source, "--tree", tree], expectation(source, "// expect: ", "ERR_TRL"));
+        i <- i + 1;
+    }
+
+    copy_file(fixture("c/accepted/statements.c"), "statements.c");
+    copy_file(fixture("c/accepted/statements.tree.json"), "tree.json");
+    put("other.c", "\n\n" + text_of("statements.c"));
+    $var: $list[uint8] whole <- bytes_of("tree.json");
+    $var: $list[uint8] cut <- [];
+    $var: uint64 n <- 0;
+    $while (n < 5000 && n < whole.len()) {
+        cut.push(whole[n]);
+        n <- n + 1;
+    }
+    put_bytes("cut.json", &cut);
+    $var: $list[uint8] deep <- [];
+    n <- 0;
+    $while (n < 100000) {
+        deep.push(91 as uint8);
+        n <- n + 1;
+    }
+    put_bytes("deep.json", &deep);
+    refused("another source", ["c", "other.c", "--tree", "tree.json"], "does not belong");
+    refused("cut tree", ["c", "statements.c", "--tree", "cut.json"], "ERR_TRL_SYNTAX");
+    refused("endless nesting", ["c", "statements.c", "--tree", "deep.json"], "ERR_TRL_NESTING_LIMIT");
+    refused("missing tree", ["c", "statements.c", "--tree", "missing.json"], "ERR_TRL_INPUT_UNREADABLE");
+    refused("source as tree", ["c", "statements.c", "--tree", "statements.c"], "ERR_TRL_SYNTAX");
+    $ret finish();
+}

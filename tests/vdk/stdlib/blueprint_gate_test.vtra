@@ -1,0 +1,27 @@
+$lang: 6;
+# gated blueprint run and the packed identifier and frame bytes
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/blueprints/blueprints;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/ids;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/dcompute;
+
+$fn: fail_second(blueprint: uint64, step: uint64) -> int64 { $if (step == 1) { $ret 7; } $ret 0; }
+
+$test: "the_gate_decides_whether_steps_run" {
+    $var: LoomBpGate gate <- LoomBpGate { open: 0, cancel: 0 };
+    $var: bool waiting <- false;
+    $assert(loom_bp_run_gated(0, &gate, fail_second, &waiting) == 0 && waiting);
+    gate.open <- 1;
+    $assert(loom_bp_run_gated(0, &gate, fail_second, &waiting) == 7 && !waiting);
+    gate.cancel <- 1;
+    $assert(loom_bp_run_gated(0, &gate, fail_second, &waiting) == ERR_LOOM_CANCELLED);
+}
+
+$test: "identifier_and_frame_bytes" {
+    $var: Arr[uint8:16] id;
+    $assert(sd_uuid7_pack(id[0:16], 0x010203040506, 0xABC, 5) == SD_OK);
+    $assert(id[0] == 1 && id[5] == 6 && id[6] == 0x7A && id[7] == 0xBC && id[8] == 0x80 && id[15] == 5);
+    $assert(sd_uuid7_ms(id[0:16]) == 0x010203040506);
+    $var: Arr[uint8:10] frame;
+    $assert(sd_frame_write(frame[0:10], 3, 0x0102, 0x03040506) == SD_OK);
+    $assert(frame[3] == 3 && frame[4] == 1 && frame[5] == 2 && frame[6] == 3 && frame[9] == 6);
+}

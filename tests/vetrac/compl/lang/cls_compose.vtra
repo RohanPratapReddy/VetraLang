@@ -1,0 +1,37 @@
+# "$compose: [HeaderInfo]" (inheritance-and-composition.md 5.1): each listed struct becomes one embedded attribute, named by the
+# snake_case form of its type name, plus the alias form "$compose: [HeaderInfo <- "hdr"]". The "$pub" fields of the composed
+# struct are promoted to the outer type as a shorthand for "$cslf.<member>.<name>" with the same offset and the same storage
+$struct: HeaderInfo {
+    $pub $var: uint8 version;
+    $pub $var: uint16 flags;
+    $var: uint32 secret;
+}
+$struct: PayloadData {
+    $pub $var: int64 count;
+    $var: int64 spare;
+}
+$struct: Pack {
+    $compose: [HeaderInfo, PayloadData <- "body"];
+    $var: int64 tail;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Pack p;
+    # the promoted names write the embedded values
+    p.version <- 3;
+    p.flags <- 7;
+    p.count <- 11;
+    # and the embedded attribute reaches the same bytes
+    $if (p.header_info.version != 3) { $ret 1; }
+    $if (p.header_info.flags != 7) { $ret 2; }
+    $if (p.body.count != 11) { $ret 3; }
+    # a non-"$pub" field is not promoted, and is reached only through its attribute
+    p.header_info.secret <- 5;
+    p.body.spare <- 9;
+    p.tail <- 40;
+    $if (p.header_info.secret != 5 || p.body.spare != 9) { $ret 4; }
+    # the layout: HeaderInfo 8 bytes, PayloadData 16, tail at 24, size 32
+    $if ($sizeof(HeaderInfo) != 8) { $ret 5; }
+    $if ($sizeof(PayloadData) != 16) { $ret 6; }
+    $if ($sizeof(Pack) != 32) { $ret 7; }
+    $ret 0;
+}

@@ -1,0 +1,107 @@
+$lang: 6;
+# platform_netrc.vtra : the text and header readers of _base/os/platform_info, its host probes, and the netrc parser of
+# _base/os/user_credentials. The exit status is 100 (platform), 150 (host) or 200 (netrc) plus the failed check.
+$import: ../../../vetra/vdk/vre/vlib/_base/os/platform_info/text;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/platform_info/binary;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/platform_info/probe;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/user_credentials/netrc;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/user_credentials/errors;
+
+$static: Arr[uint8:128] out;
+$static: Arr[uint8:128] rel;
+$static: Arr[uint8:512] big;
+
+$fn: is(a: &[uint8], n: int64, b: str) -> bool {
+    $if (n != b.len as int64) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < b.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn: texts() -> int64 {
+    $if (platform_os_family("Linux") != OS_LINUX || platform_os_family("NetBSD") != OS_BSD || platform_os_family("linux") != OS_OTHER) { $ret 1; }
+    $if (!is(out[0:128], platform_string("Linux", "7.0", "x86_64", false, &mut out[0:128]), "Linux-7.0-x86_64")) { $ret 2; }
+    $if (!is(out[0:128], platform_string("Linux", "", "x86_64", true, &mut out[0:128]), "Linux")) { $ret 3; }
+    $if (platform_string("Linux", "7.0", "x86_64", false, &mut out[0:8]) != -1) { $ret 4; }
+    $var: int64 both <- platform_system_alias("SunOS", "5.11", &mut out[0:128], &mut rel[0:128]);
+    $if (!is(out[0:128], both >&s 32, "Solaris") || !is(rel[0:128], both & 0xFFFFFFFF, "2.11")) { $ret 5; }
+    both <- platform_system_alias("SunOS", "53", &mut out[0:128], &mut rel[0:128]);
+    $if (!is(rel[0:128], both & 0xFFFFFFFF, "50")) { $ret 6; }
+    both <- platform_system_alias("Darwin", "23.1", &mut out[0:128], &mut rel[0:128]);
+    $if (!is(out[0:128], both >&s 32, "macOS") || !is(rel[0:128], both & 0xFFFFFFFF, "23.1")) { $ret 7; }
+    # a release with a major number that no system has is left as it is
+    both <- platform_system_alias("SunOS", "99999999999999999999999.1", &mut out[0:128], &mut rel[0:128]);
+    $if (!is(out[0:128], both >&s 32, "SunOS") || !is(rel[0:128], both & 0xFFFFFFFF, "99999999999999999999999.1")) { $ret 8; }
+    $if (!is(out[0:128], platform_endianness(&mut out[0:128]), "little") || !is(out[0:128], platform_runtime_implementation(&mut out[0:128]), "vetra")) { $ret 9; }
+    $var: str file <- "# c\nNAME=\"A \\\"b\\\"\"\nID=debian x\nEMPTY=\n";
+    $if (!is(out[0:128], platform_os_release_get(file, "NAME", &mut out[0:128]), "A \"b\"")) { $ret 10; }
+    $if (!is(out[0:128], platform_os_release_get(file, "ID", &mut out[0:128]), "debian") || platform_os_release_get(file, "EMPTY", &mut out[0:128]) != 0) { $ret 11; }
+    $if (platform_os_release_get(file, "I", &mut out[0:128]) != -1 || platform_os_release_get(file, "NAME", &mut out[0:2]) != -2) { $ret 12; }
+    $if (platform_os_release_pick(true, true) != 0 || platform_os_release_pick(false, true) != 1 || platform_os_release_pick(false, false) >= 0) { $ret 13; }
+    $var: Arr[uint8:70] h;
+    $var: uint64 bits <- 0;
+    $var: uint64 link <- 0;
+    $if (platform_architecture(h[0:19], &mut bits, &mut link) >= 0) { $ret 14; }
+    h[0] <- 127; h[1] <- 'E'; h[2] <- 'L'; h[3] <- 'F'; h[4] <- 2;
+    $if (platform_architecture(h[0:20], &mut bits, &mut link) != 0 || bits != 64 || link != LINK_ELF) { $ret 15; }
+    h[0] <- 'M'; h[1] <- 'Z'; h[0x3C] <- 0x40; h[0x40] <- 'P'; h[0x41] <- 'E'; h[0x42] <- 0; h[0x43] <- 0; h[0x44] <- 0x64; h[0x45] <- 0x86;
+    $if (platform_architecture(h[0:70], &mut bits, &mut link) != 0 || bits != 64 || link != LINK_PE) { $ret 16; }
+    h[0x3C] <- 0xFF; h[0x3F] <- 0xFF;
+    $if (platform_architecture(h[0:70], &mut bits, &mut link) != 0 || bits != 0 || link != LINK_UNKNOWN) { $ret 17; }
+    $if (!is(out[0:128], platform_bits_text(32, &mut out[0:128]), "32bit") || !is(out[0:128], platform_linkage_text(LINK_MACHO, &mut out[0:128]), "Mach-O")) { $ret 18; }
+    $var: uint64 major <- 0;
+    $var: uint64 minor <- 0;
+    $if (platform_libc_glibc("x GLIBC_2.9 GLIBC_2.34 GLIBC_PRIVATE", &mut major, &mut minor) != 1 || major != 2 || minor != 34) { $ret 19; }
+    # bytes of a file are not trusted: a number too long to hold is no tag
+    $if (platform_libc_glibc("GLIBC_99999999999999999999999.1 GLIBC_2.99999999999999999999999", &mut major, &mut minor) != 0) { $ret 20; }
+    $ret 0;
+}
+
+$fn: host() -> int64 {
+    $var: int64 n <- platform_system(&mut out[0:128]);
+    $if (!is(out[0:128], n, "Linux")) { $ret 1; }
+    # platform_uname answers 0 and fills six fields of 65 bytes
+    $if (platform_machine(&mut out[0:128]) <= 0 || platform_release(&mut out[0:128]) <= 0 || platform_node(&mut out[0:128]) < 0 || platform_version(&mut out[0:128]) <= 0) { $ret 2; }
+    $if (platform_uname(&mut big[0:512]) != 0 || big[0] != 'L' ||platform_uname(&mut big[0:389]) >= 0) { $ret 3; }
+    $if (platform_system(&mut out[0:3]) >= 0 || platform_refresh() != 0 || platform_system(&mut out[0:128]) != 5) { $ret 4; }
+    $if (platform_cpu_count() <= 0) { $ret 5; }
+    $var: uint64 len <- 0;
+    $if (platform_mac_ver("<key>ProductVersion</key>\n<string>14.2.1</string>", &mut out[0:128], &mut len) != 0 || !is(out[0:128], len as int64, "14.2.1")) { $ret 6; }
+    $if (platform_mac_ver("<key>Other</key>", &mut out[0:128], &mut len) >= 0) { $ret 7; }
+    $if (!is(out[0:128], platform_android_prop("a=1\nro.x=yes\n", "ro.x", &mut out[0:128]), "yes") || platform_android_prop("a=1\n", "b", &mut out[0:128]) != -1) { $ret 8; }
+    $if (platform_win32_ver() != 0 || platform_win32_edition() != 0 || platform_win32_is_iot() || platform_java_ver() != 0 || platform_ios_ver() != 0) { $ret 9; }
+    $ret 0;
+}
+
+$fn: field(text: str, e: &mut CredEntry, which: uint64, want: str) -> bool {
+    $var: &[uint8] got <- cred_entry_field(text, e, which);
+    $ret is(got, got.len as int64, want);
+}
+
+$fn: netrc() -> int64 {
+    $var: str text <- "# c\nmachine a.example login u password \"p w\"\nmacdef m\nmachine not.this\n\nmachine b user v account x\ndefault login d password q\n";
+    $var: Arr[CredEntry:4] e;
+    $var: CredNetrc n;
+    $if (cred_netrc_parse(text, &mut e[0:4], &mut n) != 0 || n.count != 3 || n.macro_count != 1) { $ret 1; }
+    $if (cred_netrc_authenticators(text, &mut e[0:4], &mut n, "b") != 1 || cred_netrc_authenticators(text, &mut e[0:4], &mut n, "not.this") != 2) { $ret 2; }
+    $if (!field(text, &mut e[0], CRED_F_MACHINE, "a.example") || !field(text, &mut e[0], CRED_F_PASSWORD, "p w") || !field(text, &mut e[1], CRED_F_LOGIN, "v") || !field(text, &mut e[1], CRED_F_ACCOUNT, "x")) { $ret 3; }
+    $if (e[1].has_password || !e[2].is_default) { $ret 4; }
+    $if (cred_netrc_parse(text, &mut e[0:2], &mut n) != CRED_E_NETRC_PARSE) { $ret 5; }
+    $if (cred_netrc_parse("machine a password \"open", &mut e[0:4], &mut n) != CRED_E_NETRC_PARSE) { $ret 6; }
+    $if (cred_netrc_parse("login u", &mut e[0:4], &mut n) != CRED_E_NETRC_PARSE || cred_netrc_parse("machine", &mut e[0:4], &mut n) != CRED_E_NETRC_PARSE) { $ret 7; }
+    $if (cred_netrc_parse("machine a\n\nbogus", &mut e[0:4], &mut n) != CRED_E_NETRC_PARSE || n.err_line != 3) { $ret 8; }
+    $if (cred_netrc_parse("", &mut e[0:4], &mut n) != 0 || n.count != 0 || cred_netrc_authenticators("", &mut e[0:4], &mut n, "a") != -1) { $ret 9; }
+    $if (cred_netrc_check_mode(384, true, false) != 0 || cred_netrc_check_mode(420, true, false) != CRED_E_NETRC_PERMISSIONS) { $ret 10; }
+    $if (cred_netrc_check_mode(420, false, false) != 0 || cred_netrc_check_mode(384, false, true) != CRED_E_NETRC_PERMISSIONS) { $ret 11; }
+    $ret 0;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: int64 bad <- texts();
+    $if (bad != 0) { $ret 100 + bad; }
+    bad <- host();
+    $if (bad != 0) { $ret 150 + bad; }
+    bad <- netrc();
+    $if (bad != 0) { $ret 200 + bad; }
+    $ret 0;
+}

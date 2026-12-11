@@ -1,0 +1,130 @@
+$lang: 6;
+# connection_process_output_test.vtra : the forked connection processes of backend over loopback. Standard output is a pipe,
+# so it is block buffered: a line the parent has pending before the fork must come out once and a line the handler prints in
+# the connection process must come out. An end of process hook of the parent runs once and not in the connection process; a
+# hook the handler registers there runs once. A child of the program that is not a connection process ends before the serve
+# loop runs and must still be there for the program to wait for. The exit status is the number of the failed case.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/backend/service/server/connection;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/backend/service/server/listener;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/backend/service/context;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/backend/service/middleware/layer;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/services;
+$import: ../../../vetra/vdk/vre/vlib/_base/stdio/direct/console;
+
+$static: BkeServer server;
+$static: BkeStack stack;
+$static: int64 hook_pipe <- 0;
+
+$fn: mark(letter: uint8) -> void {
+    $var: Arr[uint8:1] one;
+    one[0] <- letter;
+    os_sys_write(hook_pipe, one[0:1]);
+}
+
+$fn: parent_hook() -> void { mark('h'); }
+
+$fn: child_hook() -> void { mark('k'); }
+
+$fn:"answer"(&BkeCtx c) -> int64 {
+    $if (!at_exit(child_hook)) { $ret bke_ctx_reply(c, 500, "text/plain", "full"); }
+    io_print("child line\n");
+    $ret bke_ctx_reply(c, 200, "text/plain", "done");
+}
+
+$fn: client(port: uint64) -> int64 {
+    $var: NetSocket s;
+    $var: Arr[uint8:16] addr;
+    $var: uint64 family <- 0;
+    $var: Arr[uint8:512] reply;
+    $var: uint64 got <- 0;
+    $if (net_resolve_address("127.0.0.1", addr[0:16], &family) != 0) { $ret 1; }
+    $if (net_socket_open(&s, AF_INET, SOCK_STREAM) != 0) { $ret 1; }
+    $if (net_socket_connect_timeout(&s, AF_INET, addr[0:16], port, 5000) != 0) { $ret 1; }
+    $if (net_socket_send_all(&s, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", 5000) != 0) { $ret 1; }
+    $if (net_socket_recv_timeout(&s, reply[0:512], &got, 5000) != 0 || got < 12) { $ret 1; }
+    net_socket_close(&s);
+    $ret 0;
+}
+
+$fn: pipe_ends(fds: &[uint8], at: uint64) -> int64 {
+    $ret (fds[at] as int64) | ((fds[at + 1] as int64) <&s 8) | ((fds[at + 2] as int64) <&s 16) | ((fds[at + 3] as int64) <&s 24);
+}
+
+$fn: times(text: &[uint8], word: str) -> uint64 {
+    $var: uint64 found <- 0;
+    $var: uint64 i <- 0;
+    $while (i + word.len <= text.len()) {
+        $var: uint64 k <- 0;
+        $while (k < word.len && text[i + k] == word[k]) { k <- k + 1; }
+        $if (k == word.len) { found <- found + 1; }
+        i <- i + 1;
+    }
+    $ret found;
+}
+
+# the part run in its own process, whose standard output and hook marks go into pipes
+$fn: serve_once() -> int64 {
+    io_print("parent line\n");
+    $if (!at_exit(parent_hook)) { $ret 2; }
+    bke_http_server(&server);
+    bke_stack_init(&stack);
+    server.fork_per_conn <- 1;
+    $if (bke_listen(&server, "127.0.0.1", 0, 4) != 0) { $ret 3; }
+    # two children of the program itself: the client, and one that ends at once with its own status
+    $var: int64 asker <- os_sys_fork();
+    $if (asker == 0) { os_sys_exit(client(server.port)); }
+    $var: int64 other <- os_sys_fork();
+    $if (other == 0) { os_sys_exit(7); }
+    $if (asker < 0 || other < 0) { $ret 4; }
+    os_sys_sleep_ns(100000000);
+    $if (bke_serve(&server, &stack, &answer, 1) != 0) { $ret 5; }
+    bke_server_close(&server);
+    $if (server.children != 0 || server.served != 0) { $ret 8; }
+    $var: int64 status <- 0;
+    $if (os_sys_wait(asker, &status, 0) != asker || status != 0) { $ret 6; }
+    $if (os_sys_wait(other, &status, 0) != other || status != 7 * 256) { $ret 7; }
+    $ret 0;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: Arr[uint8:8] out_fds;
+    $var: Arr[uint8:8] hook_fds;
+    $var: Arr[uint8:4096] out;
+    $var: Arr[uint8:64] marks;
+    $if (os_sys_pipe(out_fds[0:8]) < 0 || os_sys_pipe(hook_fds[0:8]) < 0) { $ret 10; }
+    $var: int64 pid <- os_sys_fork();
+    $if (pid == 0) {
+        os_sys_dup_onto(pipe_ends(out_fds[0:8], 4), 1);
+        os_sys_close(pipe_ends(out_fds[0:8], 0));
+        os_sys_close(pipe_ends(out_fds[0:8], 4));
+        os_sys_close(pipe_ends(hook_fds[0:8], 0));
+        hook_pipe <- pipe_ends(hook_fds[0:8], 4);
+        # process_exit runs the hooks this process registers, flush included
+        process_exit(serve_once());
+    }
+    $if (pid < 0) { $ret 11; }
+    os_sys_close(pipe_ends(out_fds[0:8], 4));
+    os_sys_close(pipe_ends(hook_fds[0:8], 4));
+    $var: uint64 n <- 0;
+    $var: int64 r <- 1;
+    $while (r > 0 && n < 4096) {
+        r <- os_sys_read(pipe_ends(out_fds[0:8], 0), out[n:4096]);
+        $if (r > 0) { n <- n + r as uint64; }
+    }
+    $var: uint64 m <- 0;
+    r <- 1;
+    $while (r > 0 && m < 64) {
+        r <- os_sys_read(pipe_ends(hook_fds[0:8], 0), marks[m:64]);
+        $if (r > 0) { m <- m + r as uint64; }
+    }
+    $var: int64 status <- 0;
+    $if (os_sys_wait(pid, &status, 0) != pid) { $ret 12; }
+    # the status of a process that ended by itself carries its exit code in the second byte
+    $if (status != 0) { $ret 20 + status // 256; }
+    $if (times(out[0:n], "parent line\n") != 1) { $ret 14; }
+    $if (times(out[0:n], "child line\n") != 1) { $ret 15; }
+    # one mark of the parent's hook and one of the hook registered in the connection process
+    $if (m != 2 || times(marks[0:m], "h") != 1 || times(marks[0:m], "k") != 1) { $ret 16; }
+    $ret 0;
+}

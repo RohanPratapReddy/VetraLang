@@ -1,0 +1,149 @@
+$lang: 6;
+# binary_property_list_writer_test.vtra : writes a binary property list with every value kind, reads it back with the
+# reader, prints it as hexadecimal text (for a comparison with another implementation made outside the tree) and walks
+# the refusals: text that is not UTF-8, a missing object, a number as a key, nesting past the limit, a short buffer and a
+# short offset array. The exit status is the number of the failed case.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/property_list/binary_writer;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/property_list/binary_reader;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/property_list/reader;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/xml_html/common;
+$import: ../../../vetra/vdk/vre/vlib/_base/stdio/direct/console;
+
+$buf[uint8:4096] image;
+$buf[uint64:512] places;
+$static: PlistBinaryWriter w;
+
+$fn: nib(c: uint8) -> uint8 { $if (c >= 97) { $ret c - 87; } $ret c - 48; }
+
+$fn: unhex(out: &mut [uint8], text: str) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (2 * i + 1 < text.len) { out[i] <- (nib(text[2 * i]) <&s 4) | nib(text[2 * i + 1]); i += 1; }
+    $ret i;
+}
+
+$fn: show(data: &[uint8]) {
+    $var: str digits <- "0123456789abcdef";
+    $var: uint64 i <- 0;
+    $while (i < data.len()) {
+        io_putchar(digits[(data[i] // 16) as uint64] as uint64);
+        io_putchar(digits[(data[i] % 16) as uint64] as uint64);
+        i += 1;
+    }
+    io_putchar(10);
+}
+
+$fn: build(length: &mut uint64) -> int64 {
+    $var: Arr[uint8:300] bytes;
+    $var: Arr[uint8:64] wide;
+    $var: Arr[uint64:8] keys;
+    $var: Arr[uint64:8] values;
+    $var: Arr[uint64:20] items;
+    $var: uint64 i <- 0;
+    $while (i < 300) { bytes[i] <- (i % 256) as uint8; i += 1; }
+    # U+00DC n space U+20AC U+1D11E
+    $var: uint64 wn <- unhex(&mut wide[0:64], "c39c6e20e282acf09d849e");
+    $if (plist_binary_write_begin(&mut w, image[0:4096]) != XML_OK) { $ret 1; }
+    plist_binary_write_string(&mut w, image[0:4096], places[0:512], "text", &mut keys[0]);
+    plist_binary_write_string(&mut w, image[0:4096], places[0:512], wide[0:wn], &mut values[0]);
+    plist_binary_write_string(&mut w, image[0:4096], places[0:512], "numbers", &mut keys[1]);
+    plist_binary_write_integer(&mut w, image[0:4096], places[0:512], 0, &mut items[0]);
+    plist_binary_write_integer(&mut w, image[0:4096], places[0:512], 255, &mut items[1]);
+    plist_binary_write_integer(&mut w, image[0:4096], places[0:512], 256, &mut items[2]);
+    plist_binary_write_integer(&mut w, image[0:4096], places[0:512], 65536, &mut items[3]);
+    plist_binary_write_integer(&mut w, image[0:4096], places[0:512], 5000000000, &mut items[4]);
+    plist_binary_write_integer(&mut w, image[0:4096], places[0:512], -2, &mut items[5]);
+    plist_binary_write_integer(&mut w, image[0:4096], places[0:512], -9223372036854775807 - 1, &mut items[6]);
+    plist_binary_write_boolean(&mut w, image[0:4096], places[0:512], true, &mut items[7]);
+    plist_binary_write_boolean(&mut w, image[0:4096], places[0:512], false, &mut items[8]);
+    plist_binary_write_real(&mut w, image[0:4096], places[0:512], 1.5, &mut items[9]);
+    i <- 10;
+    $while (i < 18) { items[i] <- items[1]; i += 1; }
+    plist_binary_write_array(&mut w, image[0:4096], places[0:512], items[0:18], &mut values[1]);
+    plist_binary_write_string(&mut w, image[0:4096], places[0:512], "blob", &mut keys[2]);
+    plist_binary_write_data(&mut w, image[0:4096], places[0:512], bytes[0:300], &mut values[2]);
+    plist_binary_write_string(&mut w, image[0:4096], places[0:512], "when", &mut keys[3]);
+    plist_binary_write_date(&mut w, image[0:4096], places[0:512], 1796380200.0, &mut values[3]);
+    plist_binary_write_string(&mut w, image[0:4096], places[0:512], "empty", &mut keys[4]);
+    plist_binary_write_dictionary(&mut w, image[0:4096], places[0:512], keys[0:0], values[0:0], &mut values[4]);
+    $var: uint64 top <- 0;
+    $if (plist_binary_write_dictionary(&mut w, image[0:4096], places[0:512], keys[0:5], values[0:5], &mut top) != XML_OK) { $ret 2; }
+    $if (plist_binary_write_end(&mut w, image[0:4096], places[0:512], top, length) != XML_OK) { $ret 3; }
+    $ret 0;
+}
+
+$fn: read_back(data: &[uint8]) -> int64 {
+    $var: PlistBinary b;
+    $var: PlistValue v;
+    $var: Arr[uint8:128] marks;
+    $var: Arr[uint8:320] out;
+    $var: uint64 at <- 0;
+    $var: uint64 item <- 0;
+    $var: uint64 n <- 0;
+    $if (plist_binary_open(data, &mut b) != XML_OK || plist_binary_check(data, &b, &mut marks[0:128]) != XML_OK) { $ret 10; }
+    $if (!plist_binary_lookup(data, &b, b.top, "text", &mut at) || plist_binary_value(data, &b, at, &mut v) != XML_OK) { $ret 11; }
+    $if (!plist_binary_text(data, &v, &mut out[0:320], &mut n) || n != 11 || out[0] != 0xC3 || out[10] != 0x9E) { $ret 12; }
+    $if (!plist_binary_lookup(data, &b, b.top, "numbers", &mut at) || plist_binary_value(data, &b, at, &mut v) != XML_OK || v.count != 18) { $ret 13; }
+    $if (!plist_binary_item(data, &b, at, 4, &mut item) || plist_binary_value(data, &b, item, &mut v) != XML_OK || v.integer != 5000000000) { $ret 14; }
+    $if (!plist_binary_item(data, &b, at, 6, &mut item) || plist_binary_value(data, &b, item, &mut v) != XML_OK || v.integer != -9223372036854775807 - 1) { $ret 15; }
+    $if (!plist_binary_lookup(data, &b, b.top, "blob", &mut at) || plist_binary_value(data, &b, at, &mut v) != XML_OK) { $ret 16; }
+    $if (!plist_binary_bytes(data, &v, &mut out[0:320], &mut n) || n != 300 || out[299] != 43) { $ret 17; }
+    $if (!plist_binary_lookup(data, &b, b.top, "when", &mut at) || plist_binary_value(data, &b, at, &mut v) != XML_OK || v.real != 1796380200.0) { $ret 18; }
+    $ret 0;
+}
+
+$fn: refusals() -> int64 {
+    $var: Arr[uint8:64] small;
+    $var: Arr[uint8:4] bad;
+    $var: Arr[uint64:4] named;
+    $var: uint64 object <- 0;
+    $var: uint64 number <- 0;
+    $var: uint64 n <- 0;
+    # a lone continuation byte
+    bad[0] <- 0x80;
+    plist_binary_write_begin(&mut w, image[0:4096]);
+    $if (plist_binary_write_string(&mut w, image[0:4096], places[0:512], bad[0:1], &mut object) != ERR_PLIST_BINARY) { $ret 20; }
+    # the failure stays
+    $if (plist_binary_write_boolean(&mut w, image[0:4096], places[0:512], true, &mut object) != ERR_PLIST_BINARY) { $ret 21; }
+    plist_binary_write_begin(&mut w, image[0:4096]);
+    named[0] <- 3;
+    $if (plist_binary_write_array(&mut w, image[0:4096], places[0:512], named[0:1], &mut object) != ERR_PLIST_BINARY) { $ret 22; }
+    plist_binary_write_begin(&mut w, image[0:4096]);
+    plist_binary_write_integer(&mut w, image[0:4096], places[0:512], 7, &mut number);
+    named[0] <- number;
+    $if (plist_binary_write_dictionary(&mut w, image[0:4096], places[0:512], named[0:1], named[0:1], &mut object) != ERR_PLIST_BINARY) { $ret 23; }
+    # 63 arrays around a number are 64 levels; one more is refused
+    plist_binary_write_begin(&mut w, image[0:4096]);
+    plist_binary_write_integer(&mut w, image[0:4096], places[0:512], 7, &mut object);
+    $var: uint64 i <- 0;
+    $while (i < 63) {
+        named[0] <- object;
+        $if (plist_binary_write_array(&mut w, image[0:4096], places[0:512], named[0:1], &mut object) != XML_OK) { $ret 24; }
+        i += 1;
+    }
+    $var: Arr[uint8:128] marks;
+    $var: PlistBinary b;
+    $var: PlistBinaryWriter held <- w;
+    $if (plist_binary_write_end(&mut w, image[0:4096], places[0:512], object, &mut n) != XML_OK) { $ret 25; }
+    $if (plist_binary_open(image[0:n], &mut b) != XML_OK || plist_binary_check(image[0:n], &b, &mut marks[0:128]) != XML_OK) { $ret 26; }
+    $if (plist_binary_write_end(&mut w, image[0:4096], places[0:512], object, &mut n) != ERR_PLIST_BINARY) { $ret 27; }
+    w <- held;
+    named[0] <- object;
+    $if (plist_binary_write_array(&mut w, image[0:4096], places[0:512], named[0:1], &mut object) != ERR_PLIST_BINARY) { $ret 28; }
+    $if (plist_binary_write_begin(&mut w, small[0:4]) != ERR_XML_HTML_SIZE_LIMIT) { $ret 29; }
+    plist_binary_write_begin(&mut w, small[0:12]);
+    plist_binary_write_boolean(&mut w, small[0:12], places[0:512], true, &mut object);
+    $if (plist_binary_write_end(&mut w, small[0:12], places[0:512], object, &mut n) != ERR_XML_HTML_SIZE_LIMIT || n != 0) { $ret 30; }
+    plist_binary_write_begin(&mut w, image[0:4096]);
+    plist_binary_write_boolean(&mut w, image[0:4096], places[0:1], true, &mut object);
+    $if (plist_binary_write_boolean(&mut w, image[0:4096], places[0:1], true, &mut object) != ERR_XML_HTML_SIZE_LIMIT) { $ret 31; }
+    $ret 0;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: uint64 n <- 0;
+    $var: int64 st <- build(&mut n);
+    $if (st == 0) { st <- read_back(image[0:n]); }
+    $if (st == 0) { show(image[0:n]); }
+    $if (st == 0) { st <- refusals(); }
+    $ret st;
+}

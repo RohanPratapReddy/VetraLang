@@ -1,0 +1,22 @@
+$lang: 6;
+# rust_refused.vtra : MIR dumps with constructs outside the supported set are refused with the text the first line of their source asks for;
+# dumps that are cut or altered are lowered or refused, never a crash.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+$import: harness::*;
+
+$fn: main() -> int64 {
+    $var: $list[str] names <- stems("rust/refused", ".mir");
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: str name <- names[i];
+        $var: str input <- name + ".mir";
+        copy_file(fixture("rust/refused/" + input), input);
+        refused(input, ["rust", input], expectation(fixture("rust/refused/" + name + ".rs"), "// expect: ", "ERR_TRL"));
+        i <- i + 1;
+    }
+    survives_damage("damaged dumps", ["rust", "damaged.mir"], fixture("rust/accepted/numbers.mir"), "damaged.mir", 300, true);
+    survives_damage("damaged array dumps", ["rust", "damaged.mir"], fixture("rust/accepted/arrays.mir"), "damaged.mir", 300, true);
+    $ret finish();
+}

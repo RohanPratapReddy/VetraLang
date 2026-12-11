@@ -1,0 +1,40 @@
+$fn: pow_two(uint32 n) -> uint128 { $ret (1 as uint128) <&s n; }
+$struct: Pair { uint128 a; int128 b; }
+$fn: main() -> int64 {
+    $var: uint128 one <- 1;
+    $var: uint128 big <- pow_two(100);
+    $if ((big >&s 100) as uint64 != 1) { $ret 1; }
+    $if (big as uint64 != 0) { $ret 2; }
+    $var: uint128 m <- 18446744073709551615;
+    $var: uint128 sq <- m * m;
+    $if ((sq >&s 64) as uint64 != 18446744073709551614 || sq as uint64 != 1) { $ret 3; }
+    $if (sq // m != m || sq % m != 0 as uint128) { $ret 4; }
+    $var: uint128 q <- big // (3 as uint128);
+    $if (q * (3 as uint128) + big % (3 as uint128) != big) { $ret 5; }
+    $var: uint128 wide_divisor <- (one <&s 80) + one;
+    $var: uint128 top <- ~(0 as uint128);
+    $var: uint128 d <- top // wide_divisor;
+    $if (d * wide_divisor + top % wide_divisor != top || top % wide_divisor >= wide_divisor) { $ret 6; }
+    $if (!(big > m && m < big && big >= big && one <= m && one == 1 && one != 2)) { $ret 7; }
+    $var: int128 s <- -7;
+    $var: int128 two <- 2;
+    $if (s // two != -4 || s % two != 1) { $ret 8; }
+    $if (-s != 7 || s * s != 49 || s >&s 1 != -4) { $ret 9; }
+    $if (s >= two || -s <= two) { $ret 10; }
+    $if (s as int64 != -7 || s as float64 != -7.0) { $ret 11; }
+    $var: float64 f <- 1.0e30;
+    $var: uint128 from <- f as uint128;
+    $if (from as float64 != f) { $ret 12; }
+    $var: Pair p <- Pair { a: big, b: s };
+    p.a <- p.a + one;
+    $if (p.a - big != one || p.b + 7 != 0) { $ret 13; }
+    $var: $list[uint128] l;
+    l.push(big);
+    l.push(5);
+    $if (l[0] + l[1] != big + 5) { $ret 14; }
+    $if ((big & m) != 0 as uint128 || ((big | one) ^ big) != one) { $ret 15; }
+    $var: int64 small <- -3;
+    $if ((small as int128) * s != 21) { $ret 16; }
+    $if ((~(0 as uint128) +% one) != 0 as uint128) { $ret 17; }
+    $ret 0;
+}

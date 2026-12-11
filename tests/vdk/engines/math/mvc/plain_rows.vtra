@@ -1,0 +1,48 @@
+$lang: 6;
+# flags: --float=scalar
+# Catalog rows evaluated by the engines written for both compilers. Rule 211 of the differential equation catalog has the
+# variable r and the parameters v, G, M, a for both cells: the answer is G M (2/r - 1/a), and the input cell v squared.
+# The exit status is the number of the failed case.
+$import: ../../../../../vetra/vdk/engines/math/calculus/differential-equations/ode/plain;
+$import: ../../../../../vetra/vdk/engines/math/discrete/math/number-theory/plain;
+
+$fn: main() -> int32 {
+    $var: MpkArgs p;
+    $var: MpkCalls fs;
+    p.at[0] <- 9.0;
+    p.at[1] <- 2.0;
+    p.at[2] <- 3.0;
+    p.at[3] <- 4.0;
+    p.len <- 4;
+    fs.len <- 0;
+    $var: PlainPlan plan;
+    ode_plain_eval(false, 211, 0.5, &p, &fs, &mut plan);
+    $if (!plan.is_numeric || plan.value != 22.5) { $ret 1; }
+    $if (plan.status != PlainPlanStatus::SolvedClosedForm || plan.stamp != PlainStamp::CatalogUnchecked) { $ret 2; }
+    $var: float64 given <- 0.0;
+    $if (ode_peval_r(211, 0, 0.5, &p, &fs, &mut given) != MPK_VALUE) { $ret 3; }
+    # the power goes through the logarithm, so the square is not exact
+    $if (given - 81.0 > 0.000000001 || 81.0 - given > 0.000000001) { $ret 10; }
+
+    # fewer arguments than the row takes, a row past the end and row zero are unsupported
+    p.len <- 2;
+    ode_plain_eval(false, 211, 0.5, &p, &fs, &mut plan);
+    $if (plan.status != PlainPlanStatus::Unsupported || plan.is_numeric) { $ret 4; }
+    p.len <- 4;
+    ode_plain_eval(false, 1000000, 0.5, &p, &fs, &mut plan);
+    $if (plan.status != PlainPlanStatus::Unsupported || plan.is_numeric) { $ret 5; }
+    ode_plain_eval(true, 0, 0.5, &p, &fs, &mut plan);
+    $if (plan.status != PlainPlanStatus::Unsupported || plan.is_numeric) { $ret 6; }
+
+    # a division by zero is undetermined
+    p.at[3] <- 0.0;
+    ode_plain_eval(false, 211, 0.5, &p, &fs, &mut plan);
+    $if (plan.status != PlainPlanStatus::Undetermined || plan.is_numeric) { $ret 7; }
+
+    # an expression no row has is unsupported, in two engines linked into one program
+    ode_plain_solve("no such expression", 18, 0.5, &p, &fs, &mut plan);
+    $if (plan.status != PlainPlanStatus::Unsupported) { $ret 8; }
+    numth_plain_solve("no such expression", 18, 0.5, &p, &fs, &mut plan);
+    $if (plan.status != PlainPlanStatus::Unsupported) { $ret 9; }
+    $ret 0;
+}

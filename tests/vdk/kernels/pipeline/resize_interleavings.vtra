@@ -1,0 +1,77 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+# two producers claim across the end of a segment while another actor installs the next segment and the dispatcher consumes: every interleaving of the first
+# STEPS steps is explored, then the actors are run to completion; each record must be consumed exactly once
+$const: uint64 STEPS <- 8;
+$var: Arr[uint64:4] a_state;
+$var: Arr[uint64:4] a_snap_word;
+$var: Arr[uint64:4] a_snap_pos;
+$var: Arr[uint64:4] a_snap_epoch;
+$var: uint64 retries_total;
+$const: uint64 LANE <- 1;
+$fn: snap_of(a: uint64) -> ClaimSnap {
+    $var: ClaimSnap s;
+    s.word <- a_snap_word[a]; s.pos <- a_snap_pos[a]; s.epoch <- a_snap_epoch[a]; s.status <- R_OK;
+    $ret s;
+}
+$fn: producer_step(a: uint64) -> void {
+    $var: uint64 st <- a_state[a];
+    $if (st == 0) {
+        $var: ClaimSnap s <- wl_claim_load(LANE);
+        a_snap_word[a] <- s.word; a_snap_pos[a] <- s.pos; a_snap_epoch[a] <- s.epoch;
+        $if (s.status == R_OK) { a_state[a] <- 1; }
+        $else $if (s.status == R_NO_SEGMENT) { a_state[a] <- 2; }
+        $else { retries_total <- retries_total + 1; }
+    } $else $if (st == 1) {
+        $var: ClaimSnap s1 <- snap_of(a);
+        $if (wl_claim_commit(LANE, s1) == R_OK) { a_state[a] <- 3; } $else { a_state[a] <- 0; }
+    } $else $if (st == 2) {
+        seg_install(LANE, a_snap_pos[a] >&s SEG_SHIFT);
+        a_state[a] <- 0;
+    } $else $if (st == 3) {
+        wl_publish(LANE, a_snap_pos[a], 1001 + a, 0, 0, a, 0, 0);
+        a_state[a] <- 4;
+    }
+}
+$fn: actor_step(a: uint64) -> void {
+    $if (a < 2) { producer_step(a); $ret; }
+    $if (a == 2) {
+        $if (a_state[2] == 0) { seg_install(LANE, 1); a_state[2] <- 1; }
+        $ret;
+    }
+    pipe_scan(LANE, 1);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (kernel_boot_storage() != R_OK || waitlist_boot() != R_OK) { $ret 1; }
+    pl_set_budget(40000000);
+    $var: uint64 total <- 1;
+    $var: uint64 i <- 0;
+    $while (i < STEPS) { total <- total * 4; i <- i + 1; }
+    $var: uint64 code <- 0;
+    $var: uint64 bad <- 0;
+    $while (code < total && bad == 0) {
+        pipe_test_position(LANE, 255);
+        tap_count <- 0;
+        a_state[0] <- 0; a_state[1] <- 0; a_state[2] <- 0; a_state[3] <- 0;
+        $var: uint64 c <- code;
+        $var: uint64 s <- 0;
+        $while (s < STEPS) { actor_step(c & 3); c <- c >&s 2; s <- s + 1; }
+        # completion: producers and the installer finish, then the dispatcher consumes everything
+        $var: uint64 g <- 0;
+        $while (g < 12) { producer_step(0); producer_step(1); actor_step(2); g <- g + 1; }
+        $var: uint64 d <- 0;
+        $while (d < 8) { pipe_scan(LANE, 8); d <- d + 1; }
+        $if (a_state[0] != 4 || a_state[1] != 4) { bad <- 1; }
+        $if (tap_count != 2) { bad <- 2; }
+        $if (bad == 0) {
+            $var: uint64 x <- tap_instr[0];
+            $var: uint64 y <- tap_instr[1];
+            $if (!((x == 1001 && y == 1002) || (x == 1002 && y == 1001))) { bad <- 3; }
+            $if (tap_pos[0] == tap_pos[1]) { bad <- 4; }
+            $if (slot_pos(LANE) != 257 || wdeq[LANE] != 257) { bad <- 5; }
+        }
+        code <- code + 1;
+    }
+    $if (bad != 0) { $ret 10 + bad as int64; }
+    $ret 0;
+}

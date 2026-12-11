@@ -1,0 +1,114 @@
+$lang: 6;
+# vectors.vtra : every vector of the conformance suite of the formatter specification (source, canonical text) is formatted, compared and
+# formatted again. The vectors are read from the specification in the installed tree ($VETRA_ROOT/docs).
+
+$import: ../../../vetra/vdk/tools/vfmt/vfmt::*;
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../../vdk/tools/support/command::*;
+
+$fn: specification() -> str {
+    $var: str root <- environment_value("VETRA_ROOT");
+    assert(root.length > 0);
+    $var: str text <- text_of(root + "/docs/platform/vdk/21-vetra-fmt-formatter-specification.md");
+    $var: int64 from <- text.find("\n# 14. The Conformance Suite");
+    assert(from > 0);
+    $var: str rest <- text.slice(from as uint64 + 1, text.length);
+    $var: int64 to <- rest.find("\n# 15.");
+    assert(to > 0);
+    $ret rest.slice(0, to as uint64 + 1);
+}
+
+$fn: same_bytes(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) {
+        $ret false;
+    }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $if (a[i] != b[i]) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# the source of the mark-and-line-end vector: a byte order mark and CRLF line ends
+$fn: marked(source: str) -> $list[uint8] {
+    $var: $list[uint8] out <- [239, 187, 191];
+    $var: uint64 i <- 0;
+    $while (i < source.length) {
+        $if (source.byte_at(i) == 10) {
+            out.push(13);
+        }
+        out.push(source.byte_at(i));
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: check_vector(name: str, source: str, canonical: str) -> bool {
+    $var: $list[uint8] input <- h_bytes(source);
+    $if (name == "V17") {
+        input <- marked(source);
+    }
+    $var: bool ok <- true;
+    $var: $list[uint8] out <- format_text(input, &mut ok);
+    $var: $list[uint8] want <- h_bytes(canonical);
+    $if (!ok || !same_bytes(&out, &want)) {
+        h_out("differs: " + name + "\n");
+        $ret false;
+    }
+    $var: $list[uint8] again <- format_text(h_bytes(canonical), &mut ok);
+    $if (!ok || !same_bytes(&again, &want)) {
+        h_out("not idempotent: " + name + "\n");
+        $ret false;
+    }
+    $ret true;
+}
+
+$test: "the vectors of the specification" {
+    $var: $list[str] lines <- h_split(specification(), 10);
+    $var: str name <- "";
+    $var: str source <- "";
+    $var: str block <- "";
+    $var: bool inside <- false;
+    $var: uint64 blocks <- 0;
+    $var: uint64 vectors <- 0;
+    $var: uint64 failures <- 0;
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: str line <- lines[i];
+        i <- i + 1;
+        $if (line == "```") {
+            $if (!inside) {
+                inside <- true;
+                block <- "";
+                $continue;
+            }
+            inside <- false;
+            blocks <- blocks + 1;
+            $if (blocks == 1) {
+                source <- block;
+            }
+            $if (blocks == 2 && name.length > 0) {
+                vectors <- vectors + 1;
+                $if (!check_vector(name, source, block)) {
+                    failures <- failures + 1;
+                }
+            }
+            $continue;
+        }
+        $if (inside) {
+            block <- block + line + "\n";
+            $continue;
+        }
+        $if (line.starts_with("**V")) {
+            $var: int64 end <- line.find(".**");
+            assert(end > 2);
+            name <- line.slice(2, end as uint64);
+            blocks <- 0;
+        }
+    }
+    assert(vectors >= 29);
+    assert(failures == 0);
+}

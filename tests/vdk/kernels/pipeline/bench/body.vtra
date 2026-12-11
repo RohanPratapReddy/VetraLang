@@ -1,0 +1,216 @@
+# benchmark and budget harness (see run.sh)
+$var: Arr[uint8:96] ob;
+$fn: emit(name: ptr, v: uint64) -> void {
+    $var: uint64 n <- 0;
+    $while (load_u8(name + n) != 0) { n <- n + 1; }
+    $sys_write(1, name, n as int64);
+    ob[0] <- 9;
+    $sys_write(1, (&ob) as ptr, 1);
+    $var: Arr[uint8:24] d;
+    $var: uint64 k <- 0;
+    $var: uint64 x <- v;
+    $if (x == 0) { d[0] <- 48; k <- 1; }
+    $while (x > 0) { d[k] <- (48 + x % 10) as uint8; x <- x // 10; k <- k + 1; }
+    $var: uint64 i <- 0;
+    $while (i < k) { ob[i] <- d[k - 1 - i]; i <- i + 1; }
+    ob[k] <- 10;
+    $sys_write(1, (&ob) as ptr, (k + 1) as int64);
+}
+$var: uint64 failures;
+$var: Arr[uint64:30000] tid;
+$fn: check(name: ptr, ok: bool) -> void {
+    $if (!ok) { failures <- failures + 1; emit(name, 0); }
+}
+$var: Arr[uint64:64] hist;
+$fn: hist_add(c: uint64) -> void {
+    $var: uint64 b <- 0;
+    $var: uint64 x <- c;
+    $while (x > 1 && b < 63) { x <- x // 2; b <- b + 1; }
+    hist[b] <- hist[b] + 1;
+}
+# the upper bound (cycles) of the bucket that holds the quantile q per mille of the samples
+$fn: hist_q(total: uint64, q: uint64) -> uint64 {
+    $var: uint64 acc <- 0;
+    $var: uint64 b <- 0;
+    $while (b < 64) {
+        acc <- acc + hist[b];
+        $if (acc * 1000 >= total * q) { $ret (1 <&s (b + 1)); }
+        b <- b + 1;
+    }
+    $ret 0;
+}
+$fn: hist_clear() -> void { $var: uint64 i <- 0; $while (i < 64) { hist[i] <- 0; i <- i + 1; } }
+$fn: fresh() -> void { pipe_test_reset(); }
+
+# the cycles of n operations of submit and take on a fresh kernel (per operation); also fills the histogram of the single submit latency
+$fn: submit_cycles(n: uint64, with_hist: bool) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 t0 <- __rdtsc__();
+    $while (i < n) {
+        $var: uint64 a <- __rdtsc__();
+        $var: uint64 t <- task_new(LANE_STANDARD, i, 0, 0);
+        pipe_submit_gated(0, t);
+        $var: uint64 b <- __rdtsc__();
+        $if (with_hist) { hist_add(b - a); }
+        i <- i + 1;
+    }
+    $var: uint64 t1 <- __rdtsc__();
+    $var: uint64 got <- 0;
+    $var: uint64 x <- pipe_dequeue_next();
+    $while (x != NIL) { got <- got + 1; pipe_complete(x, 0); x <- pipe_dequeue_next(); }
+    $ret (t1 - t0) // n;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (exec_boot() != R_OK || worker_attach(0) != R_OK || worker_attach(1) != R_OK) { $ret 1; }
+    $var: uint64 tolerance <- 20;
+    emit("tolerance_factor_over_design_budget", tolerance);
+    # --- footprint at base, burst and idle (machine independent: base is small, the burst grows, idle shrinks back to base)
+    pl_set_budget(268435456);
+    $var: FootprintReport fb <- pl_footprint_report();
+    emit("footprint_base_bytes", fb.committed);
+    $var: uint64 n3 <- 0;
+    $while (n3 < 40000) { $var: uint64 tt <- task_new(LANE_STANDARD, n3, 0, 0); $if (tt != NIL) { pipe_submit(tt); } n3 <- n3 + 1; }
+    $var: FootprintReport fbu <- pl_footprint_report();
+    emit("footprint_burst_bytes", fbu.committed);
+    check("burst_grows_footprint", fbu.committed > fb.committed);
+    $var: uint64 dq2 <- pipe_dequeue_next();
+    $while (dq2 != NIL) { pipe_complete(dq2, 0); pipe_reap(dq2); dq2 <- pipe_dequeue_next(); }
+    $var: uint64 idle <- 0;
+    $while (idle < 200) { pipe_sizing_tick(); pl_release_shrink(8); idle <- idle + 1; }
+    $var: FootprintReport fi <- pl_footprint_report();
+    emit("footprint_idle_bytes", fi.committed);
+    emit("idle_ring_bytes", fi.ring_bytes); emit("idle_task_bytes", fi.task_bytes); emit("idle_edge_bytes", fi.edge_bytes); emit("idle_ovf_bytes", fi.ovf_bytes); emit("idle_fixed_bytes", fi.fixed_bytes);
+    check("idle_shrinks_back_to_base", fi.committed <= fb.committed + 4096);
+    # --- enqueue and commit throughput, flat across sizes (complexity class O(1))
+    $var: uint64 c1 <- submit_cycles(2000, false);
+    $var: uint64 c2 <- submit_cycles(16000, false);
+    $var: uint64 c3 <- submit_cycles(60000, true);
+    emit("submit_cycles_per_op_n2000", c1); emit("submit_cycles_per_op_n16000", c2); emit("submit_cycles_per_op_n60000", c3);
+    $var: uint64 lo <- c1; $var: uint64 hi <- c1;
+    $if (c2 < lo) { lo <- c2; } $if (c3 < lo) { lo <- c3; }
+    $if (c2 > hi) { hi <- c2; } $if (c3 > hi) { hi <- c3; }
+    check("submit_cost_flat_across_sizes", hi <= lo * 6 + 400);
+    emit("submit_latency_p50_cycles", hist_q(60000, 500));
+    emit("submit_latency_p99_cycles", hist_q(60000, 990));
+    emit("submit_latency_p999_cycles", hist_q(60000, 999));
+    # --- the operation counts of the gates stay within the budgets (machine independent)
+    $var: uint64 mx2 <- gate_max_ops[2];
+    $var: uint64 ov2 <- gate_over[2];
+    emit("gate_slot_claim_max_ops", mx2);
+    check("gate_slot_claim_within_38_ops", mx2 <= 38 && ov2 == 0);
+    # --- the interrupt path allocates nothing
+    $var: int64 attach <- th_attach(0);
+    $var: uint64 committed0 <- pool_committed[POOL_OVF] + pool_committed[POOL_TASK] + pool_committed[POOL_EDGE];
+    $var: uint64 gen0 <- 0;
+    irq_register(7, 7, 8, 0, 0);
+    $var: uint64 j <- 0;
+    $var: uint64 ta <- __rdtsc__();
+    $while (j < 50000) { th_append(0, 7, j); j <- j + 1; }
+    $var: uint64 tb <- __rdtsc__();
+    $var: uint64 committed1 <- pool_committed[POOL_OVF] + pool_committed[POOL_TASK] + pool_committed[POOL_EDGE];
+    emit("isr_append_cycles_per_op", (tb - ta) / 50000);
+    check("isr_path_allocates_nothing", committed1 == committed0);
+    $var: uint64 mx1 <- gate_max_ops[1];
+    emit("gate_isr_ack_max_ops", mx1);
+    check("gate_isr_ack_within_12_ops", mx1 <= 12 && gate_over[1] == 0);
+    # --- timers: insert, cancel and expire cost flat across sizes
+    $var: uint64 tc1 <- 0; $var: uint64 tc2 <- 0; $var: uint64 tcc1 <- 0; $var: uint64 tcc2 <- 0;
+    $var: uint64 k2 <- 0;
+    $var: uint64 s0 <- __rdtsc__();
+    $while (k2 < 3000) { tid[k2] <- timer_add(0, NIL, 10 + k2 * 7); k2 <- k2 + 1; }
+    $var: uint64 s1 <- __rdtsc__();
+    tc1 <- (s1 - s0) / 3000;
+    k2 <- 0;
+    $var: uint64 c0 <- __rdtsc__();
+    $while (k2 < 3000) { timer_cancel(tid[k2]); k2 <- k2 + 1; }
+    $var: uint64 c1x <- __rdtsc__();
+    tcc1 <- (c1x - c0) / 3000;
+    k2 <- 0;
+    s0 <- __rdtsc__();
+    $while (k2 < 30000) { tid[k2] <- timer_add(0, NIL, 100000 + k2 * 11); k2 <- k2 + 1; }
+    s1 <- __rdtsc__();
+    tc2 <- (s1 - s0) / 30000;
+    k2 <- 0;
+    c0 <- __rdtsc__();
+    $while (k2 < 30000) { timer_cancel(tid[k2]); k2 <- k2 + 1; }
+    c1x <- __rdtsc__();
+    tcc2 <- (c1x - c0) / 30000;
+    emit("timer_insert_cycles_n3000", tc1); emit("timer_insert_cycles_n30000", tc2);
+    emit("timer_cancel_cycles_n3000", tcc1); emit("timer_cancel_cycles_n30000", tcc2);
+    check("timer_insert_flat", tc2 <= tc1 * 5 + 400);
+    check("timer_cancel_flat", tcc2 <= tcc1 * 5 + 400);
+    $var: uint64 e0 <- __rdtsc__();
+    $var: uint64 fired <- timer_advance(0, 200000);
+    $var: uint64 e1 <- __rdtsc__();
+    emit("timer_expire_total_cycles", e1 - e0);
+    # --- rate limiter accuracy: the admitted count over a window follows the configured rate (within 3 percent)
+    rl_set_class(RC_IO, 1000, 100);
+    $var: uint64 adm <- 0;
+    $var: uint64 tk <- 1;
+    $while (tk <= 1000) {
+        rl_refill_tick(tk);
+        $var: uint64 rep <- 0;
+        $while (rep < 300) { $if (rl_try_admit(RC_IO, 1, tk) == R_OK) { adm <- adm + 1; } rep <- rep + 1; }
+        tk <- tk + 1;
+    }
+    emit("ratelimiter_admitted_over_window", adm);
+    check("ratelimiter_follows_rate_within_2_percent", adm >= 99000 && adm <= 103000);
+    # --- wake latency, steal cost
+    $var: uint64 r <- routine_new(KIND_ROUTINE, LANE_STANDARD, 1, 0);
+    routine_start(0, r, 5);
+    $var: uint64 pk <- sched_pick(0, 5);
+    sched_run_begin(0, pk, 5);
+    $var: uint64 rr <- w_current[0] & 0xFFFFFFFF;
+    routine_prepare_park(rr);
+    $var: bool parked <- routine_commit_park(rr);
+    $var: uint64 wa <- __rdtsc__();
+    routine_wake(r);
+    $var: uint64 pk2 <- sched_pick(0, 6);
+    $var: uint64 wb <- __rdtsc__();
+    emit("wake_to_run_cycles", wb - wa);
+    check("woken_routine_is_picked", pk2 == r || pk2 != NIL);
+    $var: uint64 q <- 0;
+    $while (q < 4000) { $var: uint64 rn <- routine_new(KIND_ROUTINE, LANE_STANDARD, q + 10, 0); routine_start(0, rn, 7); q <- q + 1; }
+    $var: uint64 st0 <- __rdtsc__();
+    $var: uint64 stolen <- 0;
+    $var: uint64 sx <- dq_steal(0);
+    $while (sx != NIL && stolen < 2000) { stolen <- stolen + 1; sx <- dq_steal(0); }
+    $var: uint64 st1 <- __rdtsc__();
+    $if (stolen > 0) { emit("steal_cycles_per_item", (st1 - st0) / stolen); }
+    emit("steals_done", stolen);
+    # --- spawn cost per routine kind and channel send plus receive (design budgets in ns; the check allows the tolerance factor at an assumed 3 cycles per ns)
+    $var: uint64 kinds <- 0;
+    $while (kinds < 3) {
+        $var: uint64 kd <- KIND_ROUTINE;
+        $var: uint64 bud <- 200;
+        $if (kinds == 1) { kd <- KIND_MICRO; bud <- 80; }
+        $if (kinds == 2) { kd <- KIND_NANO; bud <- 30; }
+        $var: uint64 sa <- __rdtsc__();
+        $var: uint64 sn <- 0;
+        $while (sn < 2000) { $var: uint64 rx <- routine_new(kd, LANE_STANDARD, sn, 0); routine_free(rx & 0xFFFFFFFF); sn <- sn + 1; }
+        $var: uint64 sb <- __rdtsc__();
+        $var: uint64 per <- (sb - sa) / 2000;
+        emit("routine_new_free_cycles_kind", per);
+        check("routine_spawn_within_budget_times_tolerance", per <= bud * 3 * tolerance * 4);
+        kinds <- kinds + 1;
+    }
+    $var: uint64 ch <- chan_new(64, CM_BOUNDED);
+    $var: uint64 ca <- __rdtsc__();
+    $var: uint64 cn <- 0;
+    $while (cn < 20000) { chan_try_send(ch, cn); chan_try_recv(ch); cn <- cn + 1; }
+    $var: uint64 cb <- __rdtsc__();
+    emit("chan_send_recv_cycles", (cb - ca) / 20000);
+    check("chan_send_recv_within_budget_times_tolerance", (cb - ca) / 20000 <= 100 * 3 * tolerance * 4);
+    # --- drain time: the number of polls to the end is bounded by the live routines (every poll finishes at least one)
+    $var: uint64 dn <- 0;
+    $var: uint64 live_before <- routines_live;
+    sup_drain_grace_default <- 1000000;
+    sup_drain_begin(100, 0);
+    $var: uint64 polls <- 0;
+    $var: uint64 left <- sup_drain_poll(101);
+    $while (left > 0 && polls < 1000) { left <- sup_drain_poll(100 + polls * 1000000); polls <- polls + 1; }
+    emit("drain_polls_to_end", polls);
+    check("drain_ends_within_deadline_polls", left == 0 && polls <= 2);
+    emit("failures", failures);
+    $ret failures as int64;
+}

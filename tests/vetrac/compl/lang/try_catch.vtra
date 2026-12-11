@@ -1,0 +1,33 @@
+$fn: deep(int64 n) -> int64 {
+    $if (n == 0) { $throw 7; }
+    $ret deep(n - 1) + 1;
+}
+$fn: guarded(int64 n) -> int64 {
+    $var: int64 r <- 0 - 1;
+    $try { r <- deep(n); } $catch (e) { r <- 100 + e; }
+    $ret r;
+}
+$fn: early(int64 n) -> int64 {
+    $try {
+        $if (n > 0) { $ret 5; }
+        $throw 9;
+    } $catch (e) { $ret e; }
+    $ret 0;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 total <- 0;
+    total <- total + guarded(3);
+    $var: int64 i <- 0;
+    $while (i < 3) {
+        $try {
+            $if (i == 1) { $throw 50; }
+            total <- total + 1;
+        } $catch (e) { total <- total + e; }
+        i <- i + 1;
+    }
+    $try {
+        $try { $throw 3; } $catch (a) { $throw a + 1; }
+    } $catch (b) { total <- total + b; }
+    total <- total + early(1) + early(0);
+    $ret total;
+}

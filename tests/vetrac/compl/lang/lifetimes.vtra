@@ -1,0 +1,24 @@
+$struct: TextWindow['a] {
+    &'a str head;
+    &'a str tail;
+}
+$fn: pick_longer['a](&'a str lhs, &'a str rhs) -> &'a str {
+    $if ((*lhs).length >= (*rhs).length) { $ret lhs; }
+    $ret rhs;
+}
+$fn: first['a, 'b: 'a](x: &'a int64, y: &'b int64) -> &'a int64 { $ret x; }
+$fn: only[$lifetime 'a](x: &'a int64) -> &'a int64 { $ret x; }
+$fn: same(x: &int64) -> &int64 { $ret x; }
+$fn: head(TextWindow['_] w) -> uint64 { $ret (*w.head).length; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 a <- 3;
+    $var: int64 b <- 4;
+    $var: &int64 r <- first(&a, &b);
+    $if (*r != 3 || *only(&b) != 4 || *same(&b) != 4) { $ret 1; }
+    $var: str s <- "hi";
+    $var: str t <- "longer";
+    $if ((*pick_longer(&s, &t)).length != 6) { $ret 2; }
+    $var: TextWindow w <- TextWindow { head: &t, tail: &s };
+    $if (head(w) != 6) { $ret 3; }
+    $ret 0;
+}

@@ -1,0 +1,115 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/bridge;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/plane;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/exec;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/residency;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/controller;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/ports;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/adapters;
+$fn: ld_ok(ptr g, uint64 exec, uint64 node) -> uint64 { $ret E_NONE; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    vm_fake_enable(17179869184, 8589934592);
+    $if (vm_bridge_attach(16384) < 0 || vm_bridge_bound() != 1) { $ret 2; }
+    $var: int64 t <- vm_attach_tenant(5001);
+    $var: int64 a <- vm_alloc(t, 5000, 2, 16);
+    $var: int64 b <- vm_alloc(t, 300, 2, 16);
+    $var: int64 c <- vm_alloc(t, 70000, 2, 16);
+    $if (a < 0 || b < 0 || c < 0) { $ret 3; }
+    $var: ptr buf <- $sys_mmap(1 <&s 17) as ptr;
+    $var: int64 i <- 0;
+    $while (i < 5000) { store_u8(buf + i, ((i * 3) & 255) as uint8); i <- i + 1; }
+    $if (vmem_write(vm_ptr_of(a), buf, 5000) < 0 || vmem_write(vm_ptr_of(c), buf, 5000) < 0) { $ret 4; }
+    # the table the bridge booted: my modules work on the same instance (my own session for the rest; the one of the bridge is put back at the end)
+    $var: ptr g <- vm_bridge_table();
+    $var: uint64 old <- gl64(g, G_SESSION);
+    $var: uint64 s <- ring0_enter(g, got_credential(g));
+    $if (s == 0) { $ret 5; }
+    $var: uint64 d <- set_base(active_set(g));
+    $if (set_count(g, d) < 3) { $ret 6; }
+    # the handles of the table (the first three rows): data nodes of one execution
+    $var: ptr hs <- $sys_mmap(4096) as ptr;
+    $var: uint64 nh <- 0;
+    $var: uint64 ten <- 0;
+    $var: uint64 ri <- 0;
+    $while (ri < set_cap(g, d) && nh < 3) {
+        $var: ptr r <- set_rows(g, d) + ri * ROW_SIZE;
+        $if (gl8(r, 0) == ROW_FULL) { gs64(hs, nh * 8, gl64(r, 8)); ten <- gl16(r, R_TENANT); nh <- nh + 1; }
+        ri <- ri + 1;
+    }
+    $var: ptr err <- $sys_mmap(4096) as ptr;
+    $var: ptr cnt <- err + 64;
+    $var: uint64 x <- exec_create(g, s, ten, 0, err);
+    $if (x == 0) { $ret 7; }
+    $var: uint64 m <- dep_declare(g, s, x, NK_MODULE, 1, 0, 0, 0, 0, err);
+    $var: uint64 n0 <- dep_declare(g, s, x, NK_DATA, 2, NF_RESIDENT, 0, gl64(hs, 0), 0, err);
+    $var: uint64 n1 <- dep_declare(g, s, x, NK_DATA, 3, 0, 0, gl64(hs, 8), 0, err);
+    $if (m == 0 || n0 == 0 || n1 == 0) { $ret 8; }
+    dep_edge(g, s, x, m, n0, EK_DATA); dep_edge(g, s, x, m, n1, EK_DATA);
+    $if (dep_resolve(g, s, x, ld_ok, cnt) != E_NONE || exec_start(g, s, x) != E_NONE) { $ret 9; }
+    $var: ptr res <- err + 256;
+    $if (exec_residency(g, s, res, 8) != 2) { $ret 10; }
+    # a rotation of the table keeps the nodes ready and the bridge's data readable
+    $if (rot_run(g, s) != E_NONE) { $ret 11; }
+    $if (dep_state(g, x, n0) != NS_READY || exec_health(g, x) != E_NONE) { $ret 12; }
+    # residency: a copy of the first handle to a device, in the replica machine
+    $var: ptr rec <- err + 1024;
+    g_zero(rec, DR_SIZE);
+    $if (alias_set(g, s, gl64(hs, 0), gl64(hs, 0)) != E_NONE) { $ret 40; }
+    gs64(rec, DR_EPOCH, got_epoch(g)); gs64(rec, DR_NRES, 1);
+    gs64(rec, DR_RES, gl64(hs, 0)); gs64(rec, DR_RES + 8, RS_DEVICE); gs64(rec, DR_RES + 16, 2);
+    $if (got_apply_flat(g, s, rec) != E_NONE || repl_state(g, gl64(hs, 0), 2) != RS_MIGRATING) { $ret 13; }
+    $if (res_report(g, s, gl64(hs, 0), 0, 1) != E_NONE || repl_state(g, gl64(hs, 0), 2) != RS_DEVICE) { $ret 14; }
+    gs64(rec, DR_EPOCH, got_epoch(g) - 1);
+    $if (got_apply_flat(g, s, rec) != (E_ORDER_REJECTED as uint64)) { $ret 15; }
+    # the supervision hooks over the whole table, then a dedup scan of what the bridge holds (the same content was written twice)
+    $var: ptr cmdb <- err + 3072;
+    $while (command(g, cmdb)) { }
+    $if (port_health(g) != E_NONE) { $ret 16; }
+    $if (port_quiesce(g, s) != E_NONE || port_drain(g, s, 64) != 0 || port_resume(g, s) != E_NONE) { $ret 17; }
+    $if (rep_sync(g, s) != E_NONE || set_count(g, G_REPSET) < 3) { $ret 18; }
+    # the checkpoint of this table restores into a fresh kernel with the same handles
+    $var: ptr key <- err + 2048;
+    $var: uint64 ki <- 0;
+    $while (ki < 32) { gs8(key, ki, 3 + ki * 5); ki <- ki + 1; }
+    $if (ck_key_install(g, s, key) != E_NONE) { $ret 19; }
+    $var: ptr blob <- $sys_mmap(8388608) as ptr;
+    $var: uint64 len <- got_ckpt_encode(g, s, NO_ROW, blob, 8388608, err);
+    $if (len == 0) { $ret 20; }
+    $var: ptr g2 <- $sys_mmap(268435456) as ptr;
+    $if (got_boot(g2, 268435456, 3, 0, 1) != E_NONE) { $ret 21; }
+    $var: uint64 s2 <- ring0_enter(g2, got_credential(g2));
+    got_tier_init(g2, s2, 2, 16384); got_tier_init(g2, s2, 4, 8192); got_tier_init(g2, s2, 5, 8192); got_tier_init(g2, s2, 1, 8192);
+    got_budget_keys(g2, s2, 0, 20, 262144, 0, 80, 10, 262144, 262144);
+    got_budget_apply(g2, s2);
+    host_attach(g2, 99);
+    ck_key_install(g2, s2, key);
+    $if (got_ckpt_restore(g2, s2, blob, len, err) == 0 && gl64(err, 0) != E_NONE) { $ret 22; }
+    $if (set_find(g2, set_base(active_set(g2)), gl64(hs, 0)) == NO_ROW || set_find(g2, set_base(active_set(g2)), gl64(hs, 8)) == NO_ROW) { $ret 23; }
+    # the bridge still works with its own session
+    $if (exec_end(g, s, x) != E_NONE) { $ret 24; }
+    gs64(g, G_SESSION, old);
+    $var: int64 e2 <- vm_alloc(t, 4096, 2, 16);
+    $if (e2 < 0 || vm_ad_got_rotate() < 0) { $ret 25; }
+    $if (vm_bridge_stat(3) < 0) { $ret 26; }
+    # the real adapters of the offset table behind the slots of the layer above (attached with the session of the bridge)
+    $if (got_adapters_attach(g, old) != E_NONE) { $ret 27; }
+    vm_adapter_got_replace(ad_seal, ad_unseal, ad_rotate, ad_dedup_lookup, ad_dedup_register, ad_dependency);
+    $var: int64 tok <- vm_ad_got_seal(123456789);
+    $if (tok <= 0 || vm_ad_got_unseal(tok) != 123456789) { $ret 28; }
+    $var: int64 ep0 <- vm_ad_got_rotate();
+    $if (ep0 <= 0 || vm_ad_got_unseal(tok) >= 0) { $ret 29; }
+    $var: uint64 hh <- gl64(hs, 0);
+    $if (vm_ad_dedup_lookup(77, 4096) != 0 || vm_ad_dedup_register(77, 4096, hh as int64) != 0 || vm_ad_dedup_lookup(77, 4096) != (hh as int64) || vm_ad_dedup_lookup(77, 8192) != 0) { $ret 30; }
+    $if (vm_ad_dedup_register(78, 4096, 999999) >= 0) { $ret 31; }
+    $if (vm_ad_dependency(900, hh as int64, 1) != 1 || vm_ad_dependency(900, gl64(hs, 8) as int64, 3) != 2 || vm_ad_dependency(900, hh as int64, 9) >= 0) { $ret 32; }
+    $var: uint64 ax <- ad_exec_of(g, 900);
+    $if (ax == 0 || gl64(xrow(g, ax), X_NODES) != 3 || vm_ad_dependency(901, 999999, 1) >= 0) { $ret 33; }
+    $ret 0;
+}

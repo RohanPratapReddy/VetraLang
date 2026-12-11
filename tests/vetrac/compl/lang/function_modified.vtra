@@ -1,0 +1,42 @@
+$fn: twice(int64 x) -> int64 { $ret x * 2; }
+$fn: before_it() -> int64 { $ret twice(3); }
+
+# a bare modification replaces the function everywhere; "$fslf" is the function as it was
+@fn: $name <- "twice"
+{
+    @body: {
+        $var: int64 was <- $fslf;
+        $ret was + 1;
+    }
+}
+@fn: "twice"
+{
+    @args: (int64 x, int64 extra <- 100)
+    @body: {
+        $var: int64 was <- $fslf;
+        $ret was + extra;
+    }
+}
+# an overload leaves the function and adds a version
+$overload <- "0.0.1"
+@fn: $name <- "twice"
+{
+    @args: (int64 x)
+    @body: { $ret x * 1000; }
+}
+$override:$name <- "0.0.2"
+@fn: "twice"
+{
+    @body: {
+        $var: int64 was <- $fslf;
+        $ret was * 10;
+    }
+}
+$fn: main() -> int64 {
+    $if (before_it() != 107) { $ret 1; }
+    $if (twice(1, 0) != 3) { $ret 2; }
+    $if ("twice.0.0.1"(2) != 2000) { $ret 3; }
+    $if ($fn:"twice"(4) != 109) { $ret 4; }
+    $var: int64 v <- "twice.0.0.2"(1, 2);
+    $ret v;
+}

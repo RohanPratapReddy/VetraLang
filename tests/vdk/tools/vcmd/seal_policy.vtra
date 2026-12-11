@@ -1,0 +1,138 @@
+$lang: 6;
+# The seal policy of an installation: what its file may say, the floor and the ceiling, and a file that cannot be trusted. The test writes
+# its files below the folder it runs in.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../../../../vetra/vdk/tools/vcmd/matrix/policy::*;
+$import: ../../../../vetra/vdk/tools/vcmd/matrix/report::*;
+$import: ../../../../vetra/vdk/tools/vcmd/matrix/globals::*;
+
+$fn: parses(text: str) -> bool {
+    $var: Policy p <- policy_none();
+    $ret policy_parse(text, &mut p).length == 0;
+}
+
+$fn: mode_of(path: str, mode: int64) -> bool {
+    $ret $sys_call(90, h_cstr(path), mode) == 0;
+}
+
+$fn: installation(name: str, text: str) -> bool {
+    $if (!h_mkdir_all(name + "/conf/policy") || !h_mkdir_all(name + "/bin/vetra_libexec")) {
+        $ret false;
+    }
+    $var: $list[uint8] bytes <- h_bytes(text);
+    $ret h_write_atomic(name + "/conf/policy/seal.yml", &bytes, 420) && mode_of(name, 493) && mode_of(name + "/conf", 493) && mode_of(name + "/conf/policy", 493) && mode_of(name + "/conf/policy/seal.yml", 420);
+}
+
+$test: "the documented policy is read" {
+    $var: Policy p <- policy_none();
+    $var: str text <- "version: 1\nfloor:                       # scopes that users cannot turn off\n  internal: false\n  share: true\n  cross: false\nceiling:\n  allow_cross: false\n  allow_export: false\n  allow_key_backup: false\n  allow_no_seal_flag: false\nmin_suite: 1\nrevocation: strict\nrecovery_recipient: \"pubkey-alias\"\n";
+    $assert(policy_parse(text, &mut p).length == 0);
+    $assert(p.present == 1);
+    $assert(p.floor == "share");
+    $assert(p.allow_cross == 0);
+    $assert(p.allow_no_seal_flag == 0);
+    $assert(p.strict_revocation == 1);
+}
+
+$test: "what cannot be understood or enforced is refused" {
+    $assert(!parses(""));
+    $assert(!parses("floor:\n  share: true\n"));
+    $assert(!parses("version: 2\n"));
+    $assert(!parses("version: 1\nmin_suite: 2\n"));
+    $assert(!parses("version: 1\nfloor: {share: true}\n"));
+    $assert(!parses("version: 1\nfloor:\n  share: yes\n"));
+    $assert(!parses("version: 1\nfloor:\n  shared: true\n"));
+    $assert(!parses("version: 1\nfloor:\n  share: true\n  share: false\n"));
+    $assert(!parses("version: 1\nfloor:\n  share: true\nfloor:\n  cross: true\n"));
+    $assert(!parses("version: 1\n  share: true\n"));
+    $assert(!parses("version: 1\nfloor:\n  cross: true\nceiling:\n  allow_cross: false\n"));
+    $assert(!parses("version: 1\nsurprise: 1\n"));
+    $assert(parses("version: 1\n"));
+}
+
+$test: "the floor joins what was asked and the ceiling only forbids" {
+    $var: Policy p <- policy_none();
+    $assert(policy_parse("version: 1\nfloor:\n  share: true\nceiling:\n  allow_cross: false\n", &mut p).length == 0);
+    $var: str out <- "";
+    $assert(policy_effective(&p, "", &mut out).length == 0);
+    $assert(out == "share");
+    $assert(policy_effective(&p, "off", &mut out).length == 0);
+    $assert(out == "share");
+    $assert(policy_effective(&p, "internal", &mut out).length == 0);
+    $assert(out == "internal,share");
+    $assert(policy_effective(&p, "cross", &mut out).length > 0);
+}
+
+$test: "no file is no policy, and a file others can write stops the command" {
+    $var: Policy p <- policy_none();
+    $assert(h_mkdir_all("bare_install/bin/vetra_libexec"));
+    $assert(policy_load("bare_install/bin", &mut p).length == 0);
+    $assert(p.present == 0);
+    $assert(installation("floor_install", "version: 1\nfloor:\n  internal: true\n"));
+    $assert(policy_load("floor_install/bin", &mut p).length == 0);
+    $assert(p.present == 1);
+    $assert(p.floor == "internal");
+    $assert(mode_of("floor_install/conf/policy/seal.yml", 438));
+    $var: Policy q <- policy_none();
+    $assert(policy_load("floor_install/bin", &mut q).length > 0);
+    $assert(mode_of("floor_install/conf/policy/seal.yml", 420));
+    $assert(mode_of("floor_install/conf/policy", 511));
+    $assert(policy_load("floor_install/bin", &mut q).length > 0);
+    $assert(mode_of("floor_install/conf/policy", 493));
+}
+
+$test: "the policy is that of the runtime home above bin, and a file beside vetra stops the command" {
+    $assert(policy_home("a/bin") == "a");
+    $assert(policy_home("/x/y/bin") == "/x/y");
+    $assert(policy_home("a/sbin") == "");
+    $assert(policy_home("a") == "");
+    $assert(installation("moved_install", "version: 1\nfloor:\n  share: true\n"));
+    $assert(installation("moved_install/bin", "version: 1\n"));
+    $var: Policy p <- policy_none();
+    $var: str fault <- policy_load("moved_install/bin", &mut p);
+    $assert(fault.contains("move it to moved_install/conf/policy/seal.yml"));
+    $assert(p.present == 0);
+    # without a bin folder there is no runtime home: nothing is read, and a file at the old place still stops the command
+    $assert(installation("loose", "version: 1\nfloor:\n  share: true\n"));
+    $var: Policy q <- policy_none();
+    $assert(policy_load("loose", &mut q).contains("no longer read beside vetra"));
+    $var: Policy r <- policy_none();
+    $assert(h_mkdir_all("flat/tools"));
+    $assert(policy_load("flat/tools", &mut r).length == 0);
+    $assert(r.present == 0);
+    # a link left at the old place counts as a file there
+    $assert(h_mkdir_all("linked/bin/conf/policy"));
+    $assert($sys_call(88, h_cstr("nowhere"), h_cstr("linked/bin/conf/policy/seal.yml")) == 0 || h_stat("linked/bin/conf/policy/seal.yml").kind != H_MISSING);
+    $var: Policy s <- policy_none();
+    $assert(policy_load("linked/bin", &mut s).length > 0);
+}
+
+$test: "a floor stays on under --no-seal" {
+    $assert(installation("kept_install", "version: 1\nfloor:\n  share: true\n"));
+    $var: Ctx c <- ctx_new();
+    c.tools <- "kept_install/bin/vetra_libexec";
+    c.no_seal <- 1;
+    $assert(resolve_scopes(&mut c) == ST_OK);
+    $assert(c.seal == "share");
+    $assert(c.warnings > 0);
+}
+
+$test: "a ceiling forbids the cross scope" {
+    $assert(installation("ceiling_install", "version: 1\nceiling:\n  allow_cross: false\n"));
+    $var: Ctx c <- ctx_new();
+    c.tools <- "ceiling_install/bin/vetra_libexec";
+    c.seal <- "cross";
+    c.seal_given <- 1;
+    $assert(resolve_scopes(&mut c) == ST_FAILURE);
+}
+
+$test: "--no-seal is not honoured when the policy says so" {
+    $assert(installation("strict_install", "version: 1\nceiling:\n  allow_no_seal_flag: false\n"));
+    $var: Ctx c <- ctx_new();
+    c.tools <- "strict_install/bin/vetra_libexec";
+    c.no_seal <- 1;
+    c.host.push("VETRA_SEAL=internal");
+    $assert(resolve_scopes(&mut c) == ST_OK);
+    $assert(c.seal == "internal");
+}

@@ -1,0 +1,30 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (kernel_boot_storage() != R_OK) { $ret 1; }
+    $if (waitlist_boot() != R_OK) { $ret 2; }
+    $var: uint64 a <- task_new(LANE_STANDARD, 1, 0, 0);
+    $var: uint64 b <- task_new(LANE_STANDARD, 2, 0, 0);
+    $var: uint64 c <- task_new(LANE_KERNEL, 3, 0, 0);
+    $if (pipe_add_dep(a, b) != R_OK) { $ret 3; }
+    $if (pipe_submit(b) != R_OK) { $ret 4; }
+    $if (pipe_submit(a) != R_OK) { $ret 5; }
+    $if (pipe_submit(c) != R_OK) { $ret 6; }
+    $var: uint64 n1 <- pipe_dequeue_next();
+    $if (n1 == NIL || (n1 & 0xFFFFFFFF) != (c & 0xFFFFFFFF)) { $ret 7; }
+    $var: uint64 n2 <- pipe_dequeue_next();
+    $if (n2 == NIL || (n2 & 0xFFFFFFFF) != (a & 0xFFFFFFFF)) { $ret 8; }
+    $if (pipe_dequeue_next() != NIL) { $ret 9; }
+    $if (pipe_complete(n2, 0) != R_OK) { $ret 10; }
+    $var: uint64 n3 <- pipe_dequeue_next();
+    $if (n3 == NIL || (n3 & 0xFFFFFFFF) != (b & 0xFFFFFFFF)) { $ret 11; }
+    $if (pipe_freeze() != 4) { $ret 12; }
+    $if (pipe_freeze() != 0) { $ret 13; }
+    $var: uint64 d <- task_new(LANE_STANDARD, 4, 0, 0);
+    $if (pipe_submit(d) != R_DIVERTED) { $ret 14; }
+    $if (pipe_thaw() != 4) { $ret 15; }
+    $if (ovf_drain(10) != 1) { $ret 16; }
+    $var: uint64 n4 <- pipe_dequeue_next();
+    $if (n4 == NIL || (n4 & 0xFFFFFFFF) != (d & 0xFFFFFFFF)) { $ret 17; }
+    $ret 0;
+}

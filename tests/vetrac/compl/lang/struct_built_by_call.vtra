@@ -1,0 +1,21 @@
+$struct: P { int64 a; int64 b <- 7; str c <- "x"; }
+$impl: P {
+    $fn: "me"() -> &$cslf { $ret $cslf; }
+    $fn: "fresh"() -> $cslf { $ret P(100); }
+}
+$fn: main() -> int64 {
+    $var: P p <- P(1, 2, "y");
+    $var: P q <- P(a <- 3, c <- "z");
+    $var: P r <- P(4, b = 5);
+    $var: P s <- $struct: "P"(6);
+    $var: P t <- $struct: "P";
+    $var: P u <- P { a <- 8, b: 9 };
+    $var: P v <- P();
+    $if (p.a != 1 || p.b != 2 || p.c != "y") { $ret 1; }
+    $if (q.a != 3 || q.b != 7 || q.c != "z") { $ret 2; }
+    $if (r.a != 4 || r.b != 5) { $ret 3; }
+    $if (s.a != 6 || s.b != 7 || t.a != 0 || t.b != 7) { $ret 4; }
+    $if (u.a != 8 || u.b != 9 || v.b != 7) { $ret 5; }
+    $if (p.me().b != 2 || P::fresh().a != 100) { $ret 6; }
+    $ret 0;
+}

@@ -1,0 +1,25 @@
+$lang: 6;
+# java_accepted.vtra : the class files of the accepted Java samples verify, build and end with the status and the first line of standard
+# error that the Java runtime gave; recovery of a binary input is refused.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+$import: harness::*;
+
+$fn: main() -> int64 {
+    $var: str recipient <- recovery_recipient();
+    $var: $list[str] names <- stems("java/accepted", ".class");
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: str name <- names[i];
+        $var: str input <- name + ".class";
+        copy_file(fixture("java/accepted/" + input), input);
+        $if (lowered(input, ["java", input])) {
+            behaves(input, recorded(fixture("java/accepted/" + name + ".status")),
+                first_line_of(fixture("java/accepted/" + name + ".first_line")));
+        }
+        refused(name + " recovery", ["java", input, "--recipient", recipient], "ERR_TRL_RECOVERY_FAILED");
+        i <- i + 1;
+    }
+    $ret finish();
+}

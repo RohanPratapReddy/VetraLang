@@ -1,0 +1,299 @@
+$lang: 6;
+# runner.vtra : the test tool: listing, one process per test, time limits, filters, attributes, and attributes that are refused. Tests are
+# compiled by the installed compiler ($VETRA_ROOT/bin/compl).
+
+$import: ../../../../vetra/vdk/tools/vtest/vtest::*;
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../../../../vetra/vdk/tools/tool_support/report_text::*;
+$import: ../support/command::*;
+
+$fn: tool(args: $list[str]) -> int64 {
+    $if (command_begin("") == 0) {
+        $sys_exit(main(args.len() as int64, command_block(&args)));
+    }
+    $ret command_end();
+}
+# a run over a folder with the installed compiler and the scratch folder "scratch"
+$fn: run(more: $list[str]) -> int64 {
+    $var: $list[str] args <- ["vtest", "--compiler=" + installed_compiler(), "--scratch=scratch"];
+    $var: uint64 i <- 0;
+    $while (i < more.len()) {
+        args.push(more[i]);
+        i <- i + 1;
+    }
+    $ret tool(args);
+}
+$fn: cases() -> void {
+    put("lib/seven.vtra", "$lang: 6;\n$fn: seven() -> int64 {\n    $ret 7;\n}\n");
+    put("cases/all.vtra", "$lang: 6;\n$import: ../lib/seven::*;\n$fn: main(argc: int64, argv: ptr) -> int64 {\n    $ret 9;\n}\n$test: \"adds up\" {\n    $assert(seven() == 7);\n}\n$test: \"goes wrong\" {\n    $assert(seven() == 8);\n}\n$test: \"loops\" {\n    $while (true) {\n    }\n}\n");
+}
+
+$test: "listing, running, filters and the scratch folder" {
+    cases();
+    assert(tool(["vtest", "--list", "cases"]) == 0);
+    assert(printed("cases/all.vtra: adds up") && printed("cases/all.vtra: goes wrong") && printed("cases/all.vtra: loops"));
+    assert(run(["--timeout=2", "cases"]) == 4);
+    assert(printed("ok    cases/all.vtra: adds up"));
+    assert(printed("1 passed, 2 failed, 0 not built"));
+    assert(printed("(exit 101)") && printed("timed out"));
+    $var: $list[str] left <- [];
+    assert(h_list_dir("scratch", 100, &mut left));
+    assert(left.len() == 0);
+    assert(run(["cases", "adds"]) == 0);
+    assert(printed("2 filtered out"));
+    assert(run(["--exact", "--fail-if-empty", "cases", "adds"]) == 4);
+    assert(run(["--fail-fast", "--skip=loops", "cases"]) == 4);
+    assert(printed("1 passed, 1 failed"));
+    assert(tool(["vtest", "--bench", "cases"]) == 2);
+}
+
+$test: "a test that does not compile is reported as not built" {
+    put("broken/one.vtra", "$lang: 6;\n$test: \"no such name\" {\n    $assert(missing() == 1);\n}\n");
+    assert(run(["broken"]) == 1);
+    assert(printed("1 not built"));
+}
+
+$test: "fences of docstrings" {
+    put("docs/one.vtra", "$lang: 6;\n$fn: main(argc: int64, argv: ptr) -> int64 {\n    $ret 9;\n}\n$fn: double(x: int64) -> int64 {\n    \"\"\"\n    Twice x.\n\n    ```vetra\n    assert(double(2) == 4);\n    ```\n\n    ```text\n    not run\n    ```\n\n    ```vetra\n    assert(double(2) == 5);\n    ```\n    \"\"\"\n    $ret x * 2;\n}\n$fn: triple(x: int64) -> int64 {\n    '''\n    ```vetra\n    $test: \"its own\" {\n        assert(triple(1) == 3);\n    }\n    ```\n    '''\n    $ret x * 3;\n}\n$test: \"not a doctest\" {\n    $panic(\"ran\");\n}\n");
+    assert(tool(["vtest", "--doc", "--list", "docs"]) == 0);
+    assert(printed("docs/one.vtra: doc::double") && printed("doc::double#2") && printed("doc::triple") && !printed("not a doctest"));
+    assert(run(["--doc", "docs"]) == 4);
+    assert(printed("ok    docs/one.vtra: doc::double"));
+    assert(printed("FAIL  docs/one.vtra: doc::double#2 (exit 101)"));
+    assert(printed("ok    docs/one.vtra: doc::triple"));
+    assert(printed("2 passed, 1 failed, 0 not built"));
+    assert(run(["--doc", "docs", "triple"]) == 0);
+    put("open/one.vtra", "$lang: 6;\n$fn: f() -> int64 {\n    \"\"\"\n    ```vetra\n    assert(true);\n    \"\"\"\n    $ret 0;\n}\n");
+    assert(run(["--doc", "open"]) == 1);
+    assert(printed("not closed"));
+}
+
+$test: "records for other programs" {
+    put("said/one.vtra", "$lang: 6;\n$test: \"holds <a&b>\" {\n    assert(true);\n}\n$test: \"breaks\" {\n    $panic(\"a \\\"quoted\\\" <word>\");\n}\n@ignore(\"not <now>\")\n$test: \"left\" {\n    assert(true);\n}\n");
+    assert(run(["--message-format=json", "said"]) == 4);
+    assert(printed("{\"event\":\"suite_started\",\"files\":1}"));
+    assert(printed("{\"event\":\"test_ok\",\"file\":\"said/one.vtra\",\"name\":\"holds <a&b>\"}"));
+    assert(printed("\"event\":\"test_failed\"") && printed("a \\\"quoted\\\" <word>"));
+    assert(printed("\"event\":\"test_ignored\""));
+    assert(printed("{\"event\":\"suite_finished\",\"passed\":1,\"failed\":1,\"not_built\":0,\"ignored\":1,\"filtered_out\":0}"));
+    assert(!printed("ok    ") && !printed("1 passed"));
+    put("report.xml", "old");
+    assert(run(["--junit=report.xml", "said"]) == 4);
+    assert(printed("1 passed, 1 failed"));
+    $var: str xml <- text_of("report.xml");
+    assert(xml.starts_with("<?xml") && xml.contains("tests=\"3\" failures=\"1\" errors=\"0\" skipped=\"1\""));
+    assert(xml.contains("name=\"holds &lt;a&amp;b&gt;\"/>") && xml.contains("&quot;quoted&quot; &lt;word&gt;"));
+    assert(xml.contains("<skipped message=\"not &lt;now&gt;\"/>") && xml.ends_with("</testsuite>\n"));
+    $var: $list[str] left <- [];
+    assert(h_list_dir("scratch", 100, &mut left));
+    assert(left.len() == 0);
+    put("unmade/one.vtra", "$lang: 6;\n$test: \"no such name\" {\n    assert(missing() == 1);\n}\n");
+    assert(run(["--junit=report.xml", "unmade"]) == 1);
+    assert(text_of("report.xml").contains("<error message=\"the compiler ended with "));
+    assert(run(["--junit=cases/x/report.xml", "said"]) == 1);
+    assert(complained("cannot write the report"));
+    assert(run(["--list", "--junit=report.xml", "said"]) == 2);
+    # bytes that are no character do not reach a record
+    $var: $list[uint8] bytes <- [97, 255, 192, 175, 0, 226, 130, 172];
+    $var: str odd <- h_str_range(&bytes, 0, bytes.len());
+    assert(rt_json(odd) == "\"a???\\u0000€\"");
+    assert(rt_xml(odd) == "a????€");
+}
+
+# the order in which the names a, b, ... stand in the text, as their positions
+$fn: order_of(text: str) -> str {
+    $var: str order <- "";
+    $var: $list[str] lines <- h_split(text, 10);
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $if (lines[i].contains("many/all.vtra: ")) {
+            order <- order + lines[i].slice(lines[i].length - 1, lines[i].length);
+        }
+        i <- i + 1;
+    }
+    $ret order;
+}
+$fn: listed(seed: str) -> str {
+    assert(run(["--list", "--seed=" + seed, "many"]) == 0);
+    assert(printed("shuffled with seed " + seed));
+    $ret order_of(text_of("last.out"));
+}
+
+# eight tests that pass, named a to h
+$fn: eight() -> void {
+    $var: str text <- "$lang: 6;\n";
+    $var: $list[str] names <- ["a", "b", "c", "d", "e", "f", "g", "h"];
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        text <- text + "$test: \"" + names[i] + "\" {\n    assert(true);\n}\n";
+        i <- i + 1;
+    }
+    put("many/all.vtra", text);
+}
+
+$test: "a shuffled order follows from the seed" {
+    eight();
+    assert(run(["--list", "many"]) == 0);
+    assert(order_of(text_of("last.out")) == "abcdefgh");
+    $var: str one <- listed("1");
+    assert(one.length == 8 && listed("1") == one);
+    assert(!(listed("2") == one) || !(listed("3") == one));
+    assert(!(one == "abcdefgh") || !(listed("2") == "abcdefgh"));
+    assert(run(["--seed=5", "many"]) == 0);
+    assert(printed("shuffled with seed 5") && printed("8 passed"));
+    $var: str ran <- order_of(text_of("last.out"));
+    assert(ran == listed("5"));
+    assert(run(["--shuffle", "many", "a"]) == 0);
+    assert(printed("shuffled with seed "));
+    assert(run(["--seed=x", "many"]) == 2);
+}
+
+# a test that leaves a mark and passes only when the other mark shows while it runs; it uses system calls alone (creat, access, nanosleep)
+$fn: meeting(own: str, other: str) -> str {
+    $ret "$test: \"" + own + "\" {\n    $var: str mine <- \"mark_" + own + "\";\n    $var: str theirs <- \"mark_" + other + "\";\n    assert($sys_call(85, mine.data, 420) >= 0);\n    $var: int64 pause <- $sys_mmap(4096);\n    $unsafe {\n        store_i64((pause as ptr) + 8, 50000000);\n    }\n    $var: uint64 n <- 0;\n    $while (n < 120 && $sys_call(21, theirs.data, 0) != 0) {\n        $sys_call(35, pause, 0);\n        n <- n + 1;\n    }\n    assert($sys_call(21, theirs.data, 0) == 0);\n}\n";
+}
+$fn: forget_marks() -> void {
+    h_unlink("mark_left");
+    h_unlink("mark_right");
+}
+
+$test: "tests run beside each other when asked, and are told in the order of the schedule" {
+    put("meet/all.vtra", "$lang: 6;\n" + meeting("left", "right") + "@ignore(\"later\")\n$test: \"between\" {\n}\n" + meeting("right", "left"));
+    # the two meet through marks in the folder they share, where one at a time is the default
+    forget_marks();
+    assert(run(["--shared-folder", "meet"]) == 4);
+    assert(printed("FAIL  meet/all.vtra: left") && printed("ok    meet/all.vtra: right"));
+    forget_marks();
+    assert(run(["--shared-folder", "--test-threads=2", "--junit=report.xml", "meet"]) == 0);
+    $var: str told <- text_of("last.out");
+    assert(told.find("meet/all.vtra: left") < told.find("meet/all.vtra: between") && told.find("meet/all.vtra: between") < told.find("meet/all.vtra: right"));
+    assert(printed("2 passed, 0 failed, 0 not built, 1 ignored"));
+    $var: str xml <- text_of("report.xml");
+    assert(xml.contains("tests=\"3\"") && xml.find("name=\"left\"") < xml.find("name=\"right\""));
+    $var: $list[str] left <- [];
+    assert(h_list_dir("scratch", 100, &mut left));
+    assert(left.len() == 0);
+    cases();
+    assert(run(["--test-threads=3", "--timeout=2", "cases"]) == 4);
+    assert(printed("1 passed, 2 failed, 0 not built"));
+    eight();
+    assert(run(["--test-threads=auto", "many"]) == 0);
+    assert(printed("8 passed"));
+    put("unmade/two.vtra", "$lang: 6;\n$test: \"no such name\" {\n    assert(missing() == 1);\n}\n$test: \"no other\" {\n    assert(missing() == 2);\n}\n$test: \"nor this\" {\n    assert(missing() == 3);\n}\n");
+    assert(run(["--test-threads=2", "unmade/two.vtra"]) == 1);
+    assert(!printed("nor this"));
+    assert(run(["--test-threads=0", "many"]) == 2);
+}
+
+# a test that creates the file "mine", which must not exist, and stays long enough to overlap with its twins
+$fn: claiming(name: str) -> str {
+    $ret "$test: \"" + name + "\" {\n    $var: str mine <- \"mine\";\n    # create, exclusive, write only\n    assert($sys_open(mine.data, 193, 420) >= 0);\n    $var: int64 pause <- $sys_mmap(4096);\n    $unsafe {\n        store_i64((pause as ptr) + 8, 100000000);\n    }\n    $sys_call(35, pause, 0);\n}\n";
+}
+
+# a test that creates a file next to its own program, which must not exist, and stays long enough to overlap with its twins
+$fn: beside(name: str) -> str {
+    $ret "$test: \"" + name + "\" {\n    $var: str link <- \"/proc/self/exe\";\n    $var: int64 path <- $sys_mmap(8192);\n    $var: int64 pause <- $sys_mmap(4096);\n    $unsafe {\n        $var: int64 n <- $sys_call(89, link.data, path as ptr, 4096);\n        assert(n > 0);\n        $while (load_u8((path as ptr) + n - 1) != 47) {\n            n <- n - 1;\n        }\n        store_u8((path as ptr) + n, 109);\n        store_u8((path as ptr) + n + 1, 0);\n        assert($sys_open(path as ptr, 193, 420) >= 0);\n        store_i64((pause as ptr) + 8, 100000000);\n    }\n    $sys_call(35, pause, 0);\n}\n";
+}
+
+$test: "each test has a working folder of its own, empty and removed after it" {
+    $var: str text <- "$lang: 6;\n";
+    $var: $list[str] names <- ["a", "b", "c", "d", "e", "f"];
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        text <- text + claiming(names[i]);
+        i <- i + 1;
+    }
+    put("alone/all.vtra", text);
+    h_unlink("mine");
+    assert(run(["--test-threads=1", "alone"]) == 0);
+    assert(printed("6 passed"));
+    assert(!present("mine"));
+    # as many at once as there are processors when nothing is said
+    assert(run(["alone"]) == 0);
+    assert(printed("6 passed"));
+    # what a test puts beside its program is its own
+    put("beside/all.vtra", "$lang: 6;\n" + beside("one") + beside("two") + beside("three"));
+    assert(run(["beside"]) == 0);
+    assert(printed("3 passed"));
+    i <- 0;
+    $while (i < 3) {
+        assert(run(["--test-threads=6", "alone"]) == 0);
+        assert(printed("6 passed"));
+        i <- i + 1;
+    }
+    $var: $list[str] left <- [];
+    assert(h_list_dir("scratch", 100, &mut left));
+    assert(left.len() == 0);
+    assert(run(["--shared-folder", "alone"]) == 4);
+    assert(printed("1 passed, 5 failed"));
+    assert(present("mine"));
+    h_unlink("mine");
+
+    # what the test is told, and links it leaves behind are removed without what they point to
+    h_remove_tree("precious", 0);
+    put("precious/kept", "kept\n");
+    put("told_of/one.vtra", "$lang: 6;\n$test: \"looks\" {\n    $var: str own <- \"/proc/self/environ\";\n    $var: str copy <- \"../../environment\";\n    $var: str target <- \"../../precious\";\n    $var: str link <- \"link\";\n    $var: str deep <- \"deep\";\n    $var: str inner <- \"deep/link\";\n    $var: str farther <- \"../../../precious\";\n    $var: int64 buffer <- $sys_mmap(8192);\n    $var: int64 from <- $sys_open(own.data, 0, 0);\n    $var: int64 to <- $sys_open(copy.data, 577, 420);\n    assert(from >= 0 && to >= 0);\n    $unsafe {\n        $var: int64 n <- $sys_read(from, buffer as ptr, 8192);\n        assert($sys_call(1, to, buffer as ptr, n) == n);\n    }\n    assert($sys_call(88, target.data, link.data) == 0);\n    assert($sys_call(83, deep.data, 448) == 0);\n    assert($sys_call(88, farther.data, inner.data) == 0);\n}\n");
+    h_unlink("environment");
+    assert(run(["told_of"]) == 0);
+    $var: str told <- text_of("environment");
+    assert(told.contains("VETRA_TEST_SOURCE_FOLDER=" + working_folder() + "/told_of"));
+    assert(told.contains("VETRA_TEST_START_FOLDER=" + working_folder()));
+    assert(told.contains("TMPDIR=" + working_folder() + "/scratch/case_") && told.contains(".work"));
+    assert(text_of("precious/kept") == "kept\n");
+    $var: $list[str] rest <- [];
+    assert(h_list_dir("scratch", 100, &mut rest));
+    assert(rest.len() == 0);
+}
+
+$test: "the Test Anything Protocol and SARIF" {
+    put("told/one.vtra", "$lang: 6;\n$test: \"holds #1\" {\n    assert(true);\n}\n$test: \"breaks\" {\n    $panic(\"a \\\"quoted\\\" word\");\n}\n@ignore(\"not now\")\n$test: \"left\" {\n    assert(true);\n}\n");
+    assert(run(["--tap", "told"]) == 4);
+    assert(printed("TAP version 13\n"));
+    assert(printed("\nok 1 - told/one.vtra: holds \\#1\n"));
+    assert(printed("\nnot ok 2 - told/one.vtra: breaks\n# exit 101\n"));
+    assert(printed("\nok 3 - told/one.vtra: left # SKIP not now\n"));
+    assert(printed("\n1..3\n# 1 passed, 1 failed"));
+    assert(!printed("ok    "));
+    assert(run(["--tap", "--test-threads=3", "told"]) == 4);
+    assert(printed("\nnot ok 2 - told/one.vtra: breaks\n") && printed("\n1..3\n"));
+    assert(run(["--sarif", "told"]) == 4);
+    $var: str one <- text_of("last.out");
+    assert(one.starts_with("{\"$schema\":") && one.ends_with("]}]}\n") && one.contains("\"version\":\"2.1.0\""));
+    assert(one.contains("\"ruleId\":\"test_failed\"") && one.contains("\"uri\":\"told/one.vtra\"") && one.contains("\"startLine\":5"));
+    assert(!one.contains("holds #1") && !one.contains("passed"));
+    assert(run(["--sarif-out=found.sarif", "--test-threads=2", "told"]) == 4);
+    assert(printed("1 passed, 1 failed"));
+    assert(text_of("found.sarif").contains("\"ruleId\":\"test_failed\""));
+    eight();
+    assert(run(["--sarif-out=found.sarif", "many"]) == 0);
+    assert(text_of("found.sarif").contains("\"results\":[]}]}"));
+    assert(run(["--sarif", "--tap", "told"]) == 2);
+    assert(run(["--message-format=json", "--tap", "told"]) == 2);
+    assert(run(["--list", "--tap", "told"]) == 2);
+    $var: $list[str] left <- [];
+    assert(h_list_dir("scratch", 100, &mut left));
+    assert(left.len() == 0);
+}
+
+$test: "attributes" {
+    put("marks/all.vtra", "$lang: 6;\n@should_panic(expected: \"kaboom\")\n$test: \"panics\" {\n    $panic(\"kaboom here\");\n}\n@should_panic\n$test: \"quiet\" {\n    assert(true);\n}\n@ignore(\"slow one\")\n$test: \"skipped\" {\n    $panic(\"ran\");\n}\n@timeout(1s)\n$test: \"forever\" {\n    $while (true) {\n    }\n}\n@should_panic(expected: \"other\")\n$test: \"wrong_text\" {\n    $panic(\"kaboom here\");\n}\n");
+    assert(run(["marks"]) == 4);
+    assert(printed("ok    marks/all.vtra: panics"));
+    assert(printed("quiet (ended without the panic"));
+    assert(printed("wrong_text (panicked without the expected text)"));
+    assert(printed("skip  marks/all.vtra: skipped (ignored: slow one)"));
+    assert(printed("1 ignored"));
+    assert(printed("forever (timed out)"));
+    assert(run(["--ignored", "marks", "skipped"]) == 4);
+    assert(printed("FAIL  marks/all.vtra: skipped"));
+    # only the ignored test, or it beside the others
+    assert(run(["--ignored", "marks"]) == 4);
+    assert(printed("0 passed, 1 failed") && !printed("quiet"));
+    assert(run(["--include-ignored", "marks", "ski"]) == 4);
+    assert(printed("0 passed, 1 failed"));
+    assert(run(["--include-ignored", "--no-fail-fast", "marks"]) == 4);
+    assert(printed("1 passed, 4 failed"));
+    put("unbuilt/one.vtra", "$lang: 6;\n@flaky(retries: 2)\n$test: \"marked\" {\n    assert(true);\n}\n");
+    assert(run(["unbuilt"]) == 1);
+    assert(printed("is not built"));
+}

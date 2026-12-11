@@ -1,0 +1,23 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/executor;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (exec_boot() != R_OK) { $ret 1; }
+    $var: uint64 i <- 0;
+    $while (i < 10000) { sup_signal_post(SIG_USR1); i <- i + 1; }
+    $var: uint64 n1 <- sup_signal_tick(2);
+    $var: uint64 req <- sup_status_requests;
+    $var: uint64 cnt <- sup_sig_count[SIG_USR1];
+    $if (n1 != 1) { $ret 2; }
+    $if (req != 1) { $ret 3; }
+    $if (cnt != 10000) { $ret 4; }
+    $var: uint64 n2 <- sup_signal_tick(3);
+    $if (n2 != 0) { $ret 5; }
+    # many different signals in one tick: each is acted on once
+    sup_signal_post(SIG_HUP); sup_signal_post(SIG_HUP); sup_signal_post(SIG_CHLD); sup_signal_post(SIG_USR1); sup_signal_post(63);
+    $var: uint64 n3 <- sup_signal_tick(4);
+    $if (n3 != 4) { $ret 6; }
+    $var: uint64 rl <- sup_reloads;
+    $if (rl != 1) { $ret 7; }
+    $ret 0;
+}

@@ -1,0 +1,55 @@
+$lang: 6;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/edge_ingress/errors;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/edge_ingress/load_balancing;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/edge_ingress/ring_hashing;
+
+$static: Arr[LbRingPoint:1024] ring;
+
+$test: "keys_move_only_from_a_target_that_stops" {
+    $var: Arr[LbTarget:4] targets;
+    $assert(lb_target_init(&targets[0], lb_hash("alpha", 1), 1) == 0);
+    $assert(lb_target_init(&targets[1], lb_hash("beta", 1), 1) == 0);
+    $assert(lb_target_init(&targets[2], lb_hash("gamma", 1), 2) == 0);
+    $assert(lb_target_init(&targets[3], lb_hash("drained", 1), 0) == 0);
+    $var: uint64 n <- 0;
+    $assert(lb_ring_build(targets[0:4], 200, ring[0:1024], &mut n) == 0 && n == 800);
+    $var: uint64 i <- 1;
+    $while (i < n) { $assert(ring[i - 1].at <= ring[i].at); i += 1; }
+    $var: Arr[uint64:400] before;
+    $var: Arr[uint64:4] share;
+    $var: uint64 chosen <- 9;
+    i <- 0;
+    $while (i < 400) {
+        $assert(lb_ring_pick(ring[0:n], targets[0:4], lb_second_hash(i), 10, &mut chosen) == 0 && chosen < 3);
+        before[i] <- chosen;
+        share[chosen] += 1;
+        i += 1;
+    }
+    # the target of weight two takes about half
+    $assert(share[0] > 50 && share[1] > 50 && share[2] > 140 && share[2] < 260);
+    targets[1].healthy <- false;
+    $var: uint64 moved <- 0;
+    i <- 0;
+    $while (i < 400) {
+        $assert(lb_ring_pick(ring[0:n], targets[0:4], lb_second_hash(i), 10, &mut chosen) == 0 && chosen != 1);
+        $if (before[i] != 1) { $assert(chosen == before[i]); } $else { moved += 1; }
+        i += 1;
+    }
+    $assert(moved == share[1]);
+    # a hash past the last point wraps to the first
+    $assert(lb_ring_pick(ring[0:n], targets[0:4], 0xFFFFFFFFFFFFFFFF, 10, &mut chosen) == 0);
+}
+
+$test: "ring_limits_are_refused" {
+    $var: Arr[LbTarget:2] targets;
+    lb_target_init(&targets[0], 1, 1);
+    lb_target_init(&targets[1], 2, 1);
+    $var: uint64 n <- 7;
+    $var: uint64 chosen <- 0;
+    $assert(lb_ring_build(targets[0:2], 0, ring[0:1024], &mut n) == ERR_EDGE_INVALID_CONFIG && n == 0);
+    $assert(lb_ring_build(targets[0:2], 1025, ring[0:1024], &mut n) == ERR_EDGE_INVALID_CONFIG);
+    $assert(lb_ring_build(targets[0:2], 600, ring[0:1024], &mut n) == ERR_EDGE_INVALID_CONFIG);
+    $assert(lb_ring_pick(ring[0:0], targets[0:2], 5, 0, &mut chosen) == ERR_EDGE_INVALID_CONFIG);
+    targets[0].weight <- 0; targets[1].weight <- 0;
+    $assert(lb_ring_build(targets[0:2], 4, ring[0:1024], &mut n) == ERR_EDGE_NO_HEALTHY_UPSTREAMS);
+}

@@ -1,0 +1,42 @@
+$lang: 6;
+# rational approximants of continuous and sampled delays
+
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/vpi;
+
+$fn: near(a: float64, b: float64, tol: float64) -> bool { $ret r_abs(a - b) <= tol; }
+
+$fn: at(c: &$list[float64], x: Cplx) -> Cplx {
+    $var: Cplx v <- cx_zero();
+    $var: uint64 i <- 0;
+    $while (i < c.len()) { v <- cx_add(cx_mul(v, x), cx_real(c[i])); i <- i + 1; }
+    $ret v;
+}
+
+$test: "the continuous approximant is all pass and follows the delay" {
+    $var: DelayRatio r <- delay_approximant(0.5, 3).unwrap();
+    $assert(near(r.denominator[3], 1.0, 0.0) && near(r.denominator[2], 0.25, 0.000000000001));
+    $assert(near(r.denominator[1], 0.025, 0.000000000001) && near(r.denominator[0], 0.125 / 120.0, 0.000000000001));
+    $var: float64 w <- 0.5;
+    # the phase error grows with the seventh power of the product, still below a ten thousandth at 1.25
+    $while (w <= 2.5) {
+        $var: Cplx h <- cx_div(at(&r.numerator, cx(0.0, w)), at(&r.denominator, cx(0.0, w)));
+        $assert(near(cx_abs(h), 1.0, 0.000000000001));
+        $assert(cx_close(h, cx(r_cos(0.5 * w), -r_sin(0.5 * w)), 0.0001));
+        w <- w + 0.5;
+    }
+    $assert(delay_approximant(0.0, 3).is_err());
+}
+
+$test: "the fractional delay filter is all pass with the wanted delay at low frequencies" {
+    $var: DelayRatio r <- fractional_delay_filter(2.4, 3).unwrap();
+    $assert(roots_inside_unit_circle(&r.denominator).unwrap());
+    $var: float64 w <- 0.01;
+    # both lists run in rising powers of the delay, so they are read in the inverse variable
+    $var: Cplx x <- cx(r_cos(w), -r_sin(w));
+    $var: $list[float64] top <- [r.numerator[3], r.numerator[2], r.numerator[1], r.numerator[0]];
+    $var: $list[float64] bottom <- [r.denominator[3], r.denominator[2], r.denominator[1], r.denominator[0]];
+    $var: Cplx h <- cx_div(at(&top, x), at(&bottom, x));
+    $assert(near(cx_abs(h), 1.0, 0.000000000001));
+    $assert(cx_close(h, cx(r_cos(2.4 * w), -r_sin(2.4 * w)), 0.000000001));
+    $assert(fractional_delay_filter(1.5, 3).is_err());
+}

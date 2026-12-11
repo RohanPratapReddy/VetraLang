@@ -1,0 +1,32 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (kernel_boot_storage() != R_OK) { $ret 1; }
+    gate_ledger_init();
+    th_attach(0); th_attach(1); th_attach(2);
+    $if (irq_register(0x30, 7, 8, 0, 0) != R_OK) { $ret 2; }
+    $if (irq_register(0x30, 7, 8, 0, 0) != R_BAD_STATE) { $ret 3; }
+    $if (irq_register(0xFA, 1, 1, 0, 0) != R_DENIED) { $ret 4; }
+    $if (th_append(0, 0x30, 99) != R_OK) { $ret 5; }
+    $if (th_append(0, 0x31, 1) != R_OK) { $ret 6; }
+    $if (th_drain(0, 10) != 1) { $ret 7; }
+    $if (bh_vec[0] != 0x30 || bh_id[0] != 8 || bh_status[0] != 99) { $ret 8; }
+    $if (irq_unregistered_hits[0x31] != 1) { $ret 9; }
+    irq_disable(1);
+    th_append(1, 0x30, 5);
+    $if (th_depth(1) != 0) { $ret 10; }
+    $if (irq_enable(1) != 1) { $ret 11; }
+    $if (th_depth(1) != 1) { $ret 12; }
+    storm_limit <- 3; storm_count[0x30] <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 8) { th_append(2, 0x30, i); i <- i + 1; }
+    $if (storm_trips != 1 || storm_masked[0x30] != 1) { $ret 13; }
+    $if (th_depth(2) != 3) { $ret 14; }
+    th_drain(2, 100); th_drain(1, 100);
+    $if (storm_tick() != 0 || storm_masked[0x30] != 0) { $ret 15; }
+    $if (gate_over[GATE_ISR_ACK] != 0 || gate_max_ops[GATE_ISR_ACK] == 0) { $ret 16; }
+    cycle_boot();
+    $if (cycle_tick(1) != 8) { $ret 17; }
+    $if (cycle_tick(5) != 10) { $ret 18; }
+    $ret 0;
+}

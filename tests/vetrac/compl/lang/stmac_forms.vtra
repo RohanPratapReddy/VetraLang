@@ -1,0 +1,13 @@
+$struct: $state_a { $field: uint8 id; }
+$struct: $state_b { $field: uint8 id; }
+$fn: go() -> void {}
+$stmac: flow_fsm {
+    $init: $state_a;
+    $state_a -> $state_b : go();
+    $state_b -> $state_a : go();
+}
+$stmac: ($name <- "other"; $model <- "finite-state-machines") {
+    $current_state: &$state_a;
+    $transition: ($from <- &$state_a, $to <- &$state_b, $guard <- (ready == true)) { $current_state <- &$state_b; }
+}
+$fn: main(int64 argc, ptr argv) -> int64 { $ret 3; }

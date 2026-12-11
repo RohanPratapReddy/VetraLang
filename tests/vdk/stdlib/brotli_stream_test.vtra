@@ -1,0 +1,23 @@
+$lang: 6;
+# vectors made by the reference encoder of the format (quality 11, window 18, generic mode)
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/brotli_stream/vpi;
+
+$static: Arr[uint16:392438] codes;
+
+$test: "decodes_streams_and_refuses_damage" {
+    $var: Arr[uint8:1] empty <- [6];
+    $var: Arr[uint8:21] words <- [19, 22, 0, 248, 141, 148, 110, 222, 68, 85, 134, 150, 108, 32, 111, 33, 79, 28, 224, 56, 0];
+    $var: Arr[uint8:12] pairs <- [19, 31, 3, 248, 165, 194, 196, 162, 178, 48, 0, 155];
+    $var: Arr[uint8:900] out;
+    $var: uint64 n <- 9;
+    $assert(brotli_decompress(empty[0:1], "", out[0:900], codes[0:392438], &n) == 0 && n == 0);
+    $assert(brotli_decompress(words[0:20], "", out[0:900], codes[0:392438], &n) == 0 && n == 23);
+    $assert(out[0] == 'h' && out[5] == ' ' && out[22] == 'o');
+    $assert(brotli_decompress(pairs[0:12], "", out[0:900], codes[0:392438], &n) == 0 && n == 800);
+    $var: uint64 i <- 0;
+    $while (i < 800) { $assert(out[i] == 'a' + (i % 2) as uint8); i += 1; }
+    $assert(brotli_decompress(pairs[0:12], "", out[0:799], codes[0:392438], &n) != 0 && n == 0);
+    $assert(brotli_decompress(words[0:19], "", out[0:900], codes[0:392438], &n) != 0);
+    $assert(brotli_decompress(words[0:21], "", out[0:900], codes[0:392438], &n) != 0);
+    $assert(brotli_decompress(words[0:20], "not the dictionary", out[0:900], codes[0:392438], &n) != 0);
+}

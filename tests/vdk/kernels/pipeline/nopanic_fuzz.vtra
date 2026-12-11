@@ -1,0 +1,73 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/executor;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/routing;
+$var: uint64 rs;
+$fn: rnd() -> uint64 {
+    $var: uint64 x <- rs;
+    x <- x ^ ((x <&s 13) & 0xFFFFFFFFFFFFFFFF);
+    x <- x ^ (x >&s 7);
+    x <- x ^ ((x <&s 17) & 0xFFFFFFFFFFFFFFFF);
+    rs <- x;
+    $ret x;
+}
+$fn: pick(n: uint64) -> uint64 {
+    $var: uint64 r <- rnd();
+    $var: uint64 m <- r % 8;
+    $if (m == 0) { $ret NIL; }
+    $if (m == 1) { $ret r; }
+    $if (m == 2) { $ret n + (r % 4); }
+    $ret r % (n + 1);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (routing_boot() != R_OK) { $ret 1; }
+    rs <- 88172645463325252;
+    $var: uint64 i <- 0;
+    $while (i < 20000) {
+        $var: uint64 w <- pick(8);
+        $var: uint64 a <- pick(4096);
+        $var: uint64 b <- pick(4096);
+        $var: uint64 op <- rnd() % 40;
+        $if (op == 0) { worker_attach(w); }
+        $if (op == 1) { routine_new(a, b, rnd(), 0); }
+        $if (op == 2) { routine_start(w, a, i); }
+        $if (op == 3) { sched_pick(w, i); }
+        $if (op == 4) { sched_run_begin(w, a, i); }
+        $if (op == 5) { routine_finish(w, a); }
+        $if (op == 6) { handle_poll(a); }
+        $if (op == 7) { handle_complete(a, b, 0); }
+        $if (op == 8) { handle_started(a); }
+        $if (op == 9) { handle_cancel(a); }
+        $if (op == 10) { handle_drop(a); }
+        $if (op == 11) { chan_try_send(a, b); }
+        $if (op == 12) { chan_try_recv(a); }
+        $if (op == 13) { chan_len(a); }
+        $if (op == 14) { pipe_add_dep(a, b); }
+        $if (op == 15) { pipe_submit(a); }
+        $if (op == 16) { pipe_cancel(a); }
+        $if (op == 17) { pipe_complete(a, b); }
+        $if (op == 18) { worker_fault(w, a, i); }
+        $if (op == 19) { worker_restart(w, i); }
+        $if (op == 20) { sup_on_signal(a, i); }
+        $if (op == 21) { order_accept(a, b, rnd(), i); }
+        $if (op == 22) { pl_on_pressure(a); }
+        $if (op == 23) { cap_check(a, b, w, NIL, i); }
+        $if (op == 25) { dv_event(a, b); }
+        $if (op == 26) { xf_event(a, b, true); }
+        $if (op == 27) { q_push(a, b); }
+        $if (op == 28) { q_pop(a); }
+        $if (op == 29) { pk_validate(a); }
+        $if (op == 30) { wi_event(a, b, 0); }
+        $if (op == 31) { work_cancel(a, true); }
+        $if (op == 32) { rl_try_admit(a, b, i); }
+        $if (op == 33) { sup_health(i); }
+        $if (op == 34) { pool_free(a, b); }
+        $if (op == 35) { th_attach(a); }
+        $if (op == 36) { handle_await(w, a, i, i + b % 5); }
+        $if (op == 37) { grp_admit(a); }
+        $if (op == 38) { cap_mint(a, b, rnd(), rnd(), 0, 1); }
+        $if (op == 39) { sup_signal_post(a); }
+        i <- i + 1;
+    }
+    $ret 0;
+}

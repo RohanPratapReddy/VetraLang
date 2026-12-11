@@ -1,0 +1,20 @@
+# an outer loop drives the routines itself, as a worker of an executor would
+$fn: sleeper($chan[int64, cap: 8] out, int64 k) -> void {
+    sleep_ns((k as uint64 + 1) * 500000);
+    out <- k;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: $chan[int64, cap: 8] out;
+    $for (k in 0..4) { ~> $routine:"sleeper"(out, k as int64); }
+    $var: int64 seen <- 0;
+    $var: int64 idle <- 0;
+    $while (seen < 4) {
+        $if (routine_step()) { $continue; }
+        $match (out.try_recv()) {
+            Some(v) => { $if (v != seen) { $ret 1; } seen <- seen + 1; }
+            None => { idle <- idle + 1; sleep_ns(routine_next_timer_ns() // 2 + 1000); }
+        }
+    }
+    $if (idle == 0) { $ret 2; }
+    $ret 0;
+}

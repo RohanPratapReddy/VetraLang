@@ -1,0 +1,40 @@
+$lang: 6;
+# pi groups, containers of quantities and dimension homogeneity give the expected records after index conversions
+$import: ../../../vetra/vdk/vre/vlib/stdlib/science/units/vpi;
+
+$test: "pendulum_has_one_dimensionless_product" {
+    # period, length, gravity, mass over (L M T I Th N J D)
+    $var: Arr[int64:32] dims;
+    $var: Arr[int64:16] basis;
+    $var: int64 rank <- 0;
+    $var: int64 count <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 32) { dims[i] <- 0; i <- i + 1; }
+    dims[2] <- 1; dims[8] <- 1; dims[16] <- 1; dims[18] <- -2; dims[25] <- 1;
+    $assert(un_pi_groups(dims[0:32], 4, basis[0:16], &rank, &count) == UN_OK);
+    $assert(rank == 3 && count == 1);
+    $assert(basis[0] == 2 && basis[1] == -1 && basis[2] == 1 && basis[3] == 0);
+}
+
+$test: "container_elements_keep_their_slots" {
+    $var: Arr[int64:24] q;
+    $var: Arr[int64:24] back;
+    $var: Arr[int64:72] box;
+    un_q_zero(q[0:24]);
+    q[0] <- 7; q[4] <- 1;
+    $assert(un_c_init(box[0:72], 2, 0, 0, q[0:24]) == UN_OK);
+    $assert(un_c_put(box[0:72], 1, q[0:24]) == UN_OK);
+    $assert(un_c_get(box[0:72], 1, back[0:24]) == UN_OK);
+    $assert(back[0] == 7 && back[4] == 1 && back[12] == 1);
+    $assert(box[48] == 7 && box[24] != 7);
+    $assert(un_c_get(box[0:72], 2, back[0:24]) == ERR_UNIT_BAD_ARGUMENT);
+}
+
+$test: "terms_of_a_sum_share_a_dimension" {
+    $var: Arr[int64:48] recs;
+    un_q_zero(recs[0:24]);
+    un_q_zero(recs[24:48]);
+    $assert(un_dim_check_terms(recs[0:48], 2) == UN_OK);
+    recs[28] <- 1;
+    $assert(un_dim_check_terms(recs[0:48], 2) == ERR_UNIT_DIMENSION_MISMATCH);
+}

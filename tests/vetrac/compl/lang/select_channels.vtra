@@ -1,0 +1,159 @@
+# waiting on several channels, the operator forms of send and receive, patterns without the enum name
+$struct: Pair { int64 a; int64 b; }
+
+$async $fn: produce($chan[int64, cap: 4] out, int64 base, int64 n) -> void {
+    for ($var: int64 k in 0..n) { out <- base + k; }
+    out.close();
+}
+
+# drains two channels, whichever is ready; stops when both are closed
+$fn: merge($chan[int64] a, $chan[int64] b) -> int64 {
+    $var: int64 sum <- 0;
+    $var: bool a_open <- true;
+    $var: bool b_open <- true;
+    $var: $chan[int64] never;
+    $while (a_open || b_open) {
+        $select {
+            case v <- a: {
+                $match (v) {
+                    Some(x) => { sum <- sum + x; }
+                    None => { a_open <- false; a <- never; }
+                }
+            }
+            case v <- b: {
+                $match (v) {
+                    Some(x) => { sum <- sum + x; }
+                    None => { b_open <- false; b <- never; }
+                }
+            }
+        }
+    }
+    $ret sum;
+}
+
+$fn: default_runs() -> bool {
+    $var: $chan[int64] c;
+    $var: int64 hit <- 0;
+    $select {
+        case v <- c: { hit <- 1; }
+        $default: { hit <- 2; }
+    }
+    $ret hit == 2;
+}
+
+$fn: send_arm() -> bool {
+    $var: $chan[int64, cap: 1] c;
+    $var: int64 sent <- 0;
+    $var: int64 full <- 0;
+    $for (i in 0..3) {
+        $select {
+            case c <- 10 + i as int64: { sent <- sent + 1; }
+            $default: { full <- full + 1; }
+        }
+    }
+    $var: int64 got <- 0;
+    got <- c;
+    $ret sent == 1 && full == 2 && got == 10;
+}
+
+$fn: timer_arm() -> bool {
+    $var: $chan[int64] c;
+    $var: int64 fired <- 0;
+    $select {
+        case v <- c: { fired <- 1; }
+        case $timeout(2ms): { fired <- 2; }
+    }
+    $ret fired == 2;
+}
+
+$fn: late_sender($chan[int64, cap: 0] c) -> void {
+    sleep_ns(1000000);
+    c <- 77;
+}
+# the timer loses against a sender that is quicker; unbuffered channels meet a selecting side from either direction
+$fn: unbuffered() -> bool {
+    $var: $chan[int64, cap: 0] c;
+    $var: $handle[bool] h <- $spawn late_sender(c);
+    $var: int64 got <- 0;
+    $select {
+        case v <- c: { got <- v.unwrap(); }
+        case $timeout(2s): { got <- 1; }
+    }
+    $await h;
+    $if (got != 77) { $ret false; }
+    $var: $chan[int64, cap: 0] d;
+    $var: $handle[int64] r <- $spawn take_one(d);
+    $select {
+        case d <- 5: { got <- 2; }
+        case $timeout(2s): { got <- 3; }
+    }
+    $ret got == 2 && $await r == 5;
+}
+$fn: take_one($chan[int64, cap: 0] d) -> int64 { $var: int64 v <- d; $ret v; }
+
+$fn: select_in_routine($chan[int64, cap: 0] work, $chan[bool] quit, $chan[int64] out) -> void {
+    $var: int64 total <- 0;
+    $loop {
+        $select {
+            case w <- work: { total <- total + w.unwrap_or(0); }
+            case _ <- quit: { out <- total; $ret; }
+        }
+    }
+}
+$fn: feeder() -> bool {
+    $var: $chan[int64, cap: 0] work;
+    $var: $chan[bool] quit;
+    $var: $chan[int64] out;
+    ~> $routine:"select_in_routine"(work, quit, out);
+    $for (i in 1..101) { work <- i as int64; }
+    quit <- true;
+    $var: int64 total <- out;
+    $ret total == 5050;
+}
+
+# many selecting routines over shared channels
+$fn: relay($chan[int64, cap: 8] a, $chan[int64, cap: 8] b, $chan[int64, cap: 8] out, int64 n) -> void {
+    $for (i in 0..n) {
+        $select {
+            case x <- a: { out <- x.unwrap(); }
+            case y <- b: { out <- y.unwrap(); }
+        }
+    }
+}
+$fn: crowd() -> bool {
+    $var: $chan[int64, cap: 8] a;
+    $var: $chan[int64, cap: 8] b;
+    $var: $chan[int64, cap: 8] out;
+    $for (i in 0..200) { ~> $routine:"relay"(a, b, out, 20); }
+    $var: $handle[bool] pa <- $spawn pump(a, 2000);
+    $var: $handle[bool] pb <- $spawn pump(b, 2000);
+    $var: int64 sum <- 0;
+    $for (i in 0..4000) { $var: int64 v <- out; sum <- sum + v; }
+    $await pa; $await pb;
+    $ret sum == 3998000;
+}
+$fn: pump($chan[int64, cap: 8] c, int64 n) -> void { $for (i in 0..n) { c <- i as int64; } }
+
+$fn: compare_options() -> bool {
+    $var: Option[float64] a <- Some(1.5);
+    $var: Option[float64] n <- None;
+    $var: Result[int64, bool] r <- Ok(3);
+    $var: (int64, bool) t <- (4, true);
+    $ret a == Some(1.5) && a != n && n == None && r == Ok(3) && r != Err(false) && t == (4, true) && t != (4, false);
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: $chan[int64, cap: 4] pa;
+    $var: $chan[int64, cap: 4] pb;
+    ~> $routine:"produce"(pa, 0, 100);
+    ~> $routine:"produce"(pb, 1000, 50);
+    $if (merge(pa, pb) != 56175) { $ret 1; }
+    $if (!default_runs()) { $ret 2; }
+    $if (!send_arm()) { $ret 3; }
+    $if (!timer_arm()) { $ret 4; }
+    $if (!unbuffered()) { $ret 5; }
+    $if (!feeder()) { $ret 6; }
+    $if (!crowd()) { $ret 7; }
+    $if (!compare_options()) { $ret 8; }
+    $ret 0;
+}

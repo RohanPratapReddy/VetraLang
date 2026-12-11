@@ -1,0 +1,26 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    $if (vm_checkpoint(0) != 0 - 8313) { $ret 7; }
+    $sys_mkdir("/root/.tmp/vmem_ck_empty", 0x1ED);
+    $if (vm_ckpt_configure("/root/.tmp/vmem_ck_empty", 0) < 0) { $ret 2; }
+    # no snapshot in the zone: the restore says so and keeps nothing
+    $if (vm_restore(0) != 0 - 8354) { $ret 3; }
+    $if (vm_rd(vm_ctl(), VC_TRANS_COUNT) != 0) { $ret 4; }
+    # a pinned secret cannot be read by another tenant, a missing tenant has no handle
+    $var: int64 t <- vm_attach_tenant(1);
+    $var: int64 sec <- vm_alloc_secret(t, 64);
+    $if (vm_alloc(t + 100, 64, 2, 8) != 0 - 8348) { $ret 5; }
+    $sys_mkdir("/root/.tmp/vmem_ck_tiny", 0x1ED);
+    $if (vm_ckpt_configure("/root/.tmp/vmem_ck_tiny", 100) < 0) { $ret 8; }
+    $var: int64 big <- vm_alloc(t, 65536, 2, 8);
+    $var: ptr rnd <- $sys_mmap(1 <&s 17) as ptr;
+    vm_random_bytes(rnd, 65536);
+    vmem_write(vm_ptr_of(big), rnd, 65536);
+    $if (vm_checkpoint(0) != 0 - 8317) { $ret 9; }
+    $if (vm_alloc_ex(t, 64, 4, 8, VM_F_SECRET, 1) >= 0) { $ret 6; }
+    $ret 0;
+}

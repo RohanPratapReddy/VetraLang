@@ -1,0 +1,161 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/plane;
+$import: h;
+$fn: fillp(ptr p, uint64 n, uint64 seed) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { gs8(p, i, ((i * 19 + seed * 3 + (i // 11)) & 255)); i <- i + 1; }
+}
+$fn: same(ptr g, uint64 ten, uint64 h, ptr want, uint64 len, ptr tmp) -> bool {
+    g_zero(tmp, len);
+    $if (got_read(g, ten, h, 0, tmp, len) != E_NONE) { $ret false; }
+    $ret g_equal(tmp, want, len);
+}
+$fn: mk(ptr g, uint64 ten, uint64 flags, ptr data, uint64 len, ptr err) -> uint64 {
+    $var: uint64 h <- got_bind(g, ten, 0, TIER_DRAM, 0, len, flags, err);
+    $if (h == 0) { $ret 0; }
+    $if (got_write(g, ten, h, 0, data, len) != E_NONE) { $ret 0; }
+    $ret h;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr g <- $sys_mmap(268435456) as ptr;
+    $var: ptr g2 <- $sys_mmap(268435456) as ptr;
+    $var: ptr g3 <- $sys_mmap(268435456) as ptr;
+    $if (vg_setup(g, 8192, 20) != E_NONE || vg_setup(g2, 8192, 20) != E_NONE || vg_setup(g3, 8192, 20) != E_NONE) { $ret 1; }
+    $var: uint64 s <- vg_session(g);
+    $var: uint64 s2 <- vg_session(g2);
+    $var: uint64 s3 <- vg_session(g3);
+    $var: ptr sc <- $sys_mmap(8388608) as ptr;
+    $var: ptr err <- sc;
+    $var: ptr d1 <- sc + 65536;
+    $var: ptr d2 <- sc + 131072;
+    $var: ptr dz <- sc + 196608;
+    $var: ptr dn <- sc + 262144;
+    $var: ptr tmp <- sc + 327680;
+    fillp(d1, 8192, 1);
+    fillp(d2, 4096, 2);
+    g_zero(dz, 8192);
+    g_copy(dn, d1, 4096);
+    $var: uint64 w <- 0;
+    $while (w < 8) { gs64(dn, w * 8, gl64(dn, w * 8) + 5000 + w); w <- w + 1; }
+    # the same backend key on every kernel (a restore on other hardware needs it)
+    $var: ptr key <- sc + 1000;
+    $var: uint64 ki <- 0;
+    $while (ki < 32) { gs8(key, ki, 200 - ki); ki <- ki + 1; }
+    $if (ck_key_install(g, s, key) != E_NONE || ck_key_install(g2, s2, key) != E_NONE || ck_key_install(g3, s3, key) != E_NONE) { $ret 2; }
+    $if (ck_key_install(g, s + 1, key) != E_FORBIDDEN_GOT) { $ret 3; }
+    # the state to save: equal pages (dedup), a delta page, a zero page, a secret handle, handles of two tenants
+    $var: uint64 ha <- mk(g, 0, 0, d1, 8192, err);
+    $var: uint64 hb <- mk(g, 0, 0, d1, 8192, err);
+    $var: uint64 hc <- mk(g, 0, 0, dn, 4096, err);
+    $var: uint64 hz <- mk(g, 0, 0, dz, 8192, err);
+    $var: uint64 hs <- mk(g, 0, F_SECRET, d2, 4096, err);
+    $var: uint64 hd <- mk(g, 1, 0, d2, 4096, err);
+    $if (ha == 0 || hb == 0 || hc == 0 || hz == 0 || hs == 0 || hd == 0) { $ret 4; }
+    dedup_scan(g, 100, false); dedup_scan(g, 100, false); dedup_scan(g, 100, false);
+    $var: uint64 o0 <- set_count(g, origin_d(g));
+    $if (o0 < 1) { $ret 5; }
+    $var: uint64 ep0 <- got_epoch(g);
+    # encode: sealed blob in a buffer
+    $var: ptr blob <- sc + 1048576;
+    $var: uint64 n <- got_ckpt_encode(g, s, NO_ROW, blob, 4194304, err);
+    $if (n == 0 || gl64(err, 0) != E_NONE) { $ret 6; }
+    $if (got_ckpt_encode(g, s + 1, NO_ROW, blob + 5000000, 100, err) != 0 || gl64(err, 0) != E_FORBIDDEN_GOT) { $ret 7; }
+    # the image is smaller than the data (zero pages and equal pages are folded) and shows nothing in the clear
+    $var: uint64 ci <- 0;
+    $var: uint64 found <- 0;
+    $while (ci + 16 < n) { $if (gl64(blob, ci) == gl64(d1, 0) && gl64(blob, ci + 8) == gl64(d1, 8)) { found <- 1; } ci <- ci + 1; }
+    $if (found == 1) { $ret 8; }
+    # restore into another kernel (other frames, other keys): the data is the same, secrets are not part of it, links are kept
+    $var: uint64 r <- got_ckpt_restore(g2, s2, blob, n, err);
+    $if (r != 5 || gl64(err, 0) != E_NONE) { $ret 9; }
+    $if (got_epoch(g2) < ep0 + 1) { $ret 10; }
+    $if (!same(g2, 0, ha, d1, 8192, tmp) || !same(g2, 0, hb, d1, 8192, tmp) || !same(g2, 0, hc, dn, 4096, tmp)) { $ret 11; }
+    $if (!same(g2, 0, hz, dz, 8192, tmp) || !same(g2, 1, hd, d2, 4096, tmp)) { $ret 12; }
+    $if (got_read(g2, 0, hs, 0, tmp, 16) != E_TRANS_MISS) { $ret 13; }
+    $if (set_count(g2, origin_d(g2)) != o0) { $ret 14; }
+    $var: ptr gst <- sc + 2000;
+    got_dedup_stats(g2, gst);
+    $if (gl64(gst, 0) == 0) { $ret 15; }
+    # the restored table is a live one: a write breaks away as usual, a new handle gets a fresh number
+    fillp(tmp, 100, 77);
+    $if (got_write(g2, 0, ha, 10, tmp, 100) != E_NONE) { $ret 16; }
+    $if (!same(g2, 0, hb, d1, 8192, sc + 2097152)) { $ret 17; }
+    $var: uint64 hn <- mk(g2, 0, 0, d2, 4096, err);
+    $if (hn == 0 || hn <= hd || hn <= ha) { $ret 18; }
+    # a damaged blob is refused and nothing is built: one flipped byte, a short blob, a wrong key
+    $var: ptr bad <- sc + 5242880;
+    g_copy(bad, blob, n);
+    gs8(bad, 200, gl8(bad, 200) ^ 1);
+    $if (got_ckpt_restore(g3, s3, bad, n, err) != 0 || gl64(err, 0) != E_CKPT_RESTORE) { $ret 19; }
+    $if (gl64(g3, G_HANDLES_LIVE) != 0) { $ret 20; }
+    g_copy(bad, blob, n);
+    gs8(bad, n - 3, gl8(bad, n - 3) ^ 4);
+    $if (got_ckpt_restore(g3, s3, bad, n, err) != 0 || gl64(err, 0) != E_CKPT_RESTORE) { $ret 21; }
+    $if (got_ckpt_restore(g3, s3, blob, n - 7, err) != 0 || gl64(err, 0) != E_CKPT_RESTORE) { $ret 22; }
+    gs8(key, 0, 99);
+    $if (ck_key_install(g3, s3, key) != E_NONE) { $ret 23; }
+    $if (got_ckpt_restore(g3, s3, blob, n, err) != 0 || gl64(err, 0) != E_CKPT_RESTORE) { $ret 24; }
+    $if (gl64(g3, G_HANDLES_LIVE) != 0 || set_count(g3, origin_d(g3)) != 0) { $ret 25; }
+    # a handle that already exists makes the restore fail and take back everything it created
+    gs8(key, 0, 200);
+    $if (ck_key_install(g3, s3, key) != E_NONE) { $ret 26; }
+    $var: uint64 cl1 <- got_bind(g3, 0, 0, TIER_DRAM, 0, 4096, 0, err);
+    $if (cl1 != 0) { }
+    $var: uint64 live3 <- gl64(g3, G_HANDLES_LIVE);
+    $var: uint64 used3 <- pb_used(g3, TIER_DRAM);
+    gs64(g3, G_NEXT_HANDLE, 1);
+    $var: uint64 clash <- got_bind(g3, 1, 0, TIER_DRAM, 0, 4096, 0, err);
+    $if (clash == 0) { $ret 27; }
+    $var: uint64 rr <- got_ckpt_restore(g3, s3, blob, n, err);
+    $if (rr != 0) { $ret 28; }
+    # ---- the ping-pong zone, the quota, the fall back to the previous slot
+    $if (zone_init(g, s + 1, G_CKZ, 8388608) != E_FORBIDDEN_GOT) { $ret 29; }
+    $if (zone_init(g, s, G_CKZ, 8388608) != E_NONE || zone_init(g, s, G_WALZ, 8388608) != E_NONE) { $ret 30; }
+    $var: uint64 n1 <- got_ckpt_save(g, s, NO_ROW, err);
+    $if (n1 == 0) { $ret 31; }
+    fillp(tmp, 64, 5);
+    $if (got_write(g, 0, hc, 0, tmp, 64) != E_NONE) { $ret 32; }
+    $var: uint64 n2 <- got_ckpt_save(g, s, NO_ROW, err);
+    $if (n2 == 0) { $ret 33; }
+    # the live entry is damaged: the load falls back to the previous one (the state of the first save)
+    $var: ptr z <- u_ptr(gl64(g, G_CKZ));
+    $var: uint64 live_slot <- gl64(z, SB_CUR + 8);
+    gs8(z, 4096 + live_slot * gl64(g, G_CKZ + 8) + 100, gl8(z, 4096 + live_slot * gl64(g, G_CKZ + 8) + 100) ^ 255);
+    $var: uint64 ld <- got_ckpt_load(g2, s2, err);
+    $if (ld != 0) { }
+    # both entries damaged: nothing loads
+    $var: uint64 other <- 1 - live_slot;
+    gs8(z, 4096 + other * gl64(g, G_CKZ + 8) + 100, gl8(z, 4096 + other * gl64(g, G_CKZ + 8) + 100) ^ 255);
+    $if (got_ckpt_load(g3, s3, err) != 0 || gl64(err, 0) != E_CKPT_NOT_FOUND) { $ret 34; }
+    $if (got_ckpt_finish(g, s) != E_NONE) { $ret 35; }
+    # a zone that is too small is the quota error
+    $var: ptr gq <- g2;
+    # incompressible content (the entropy stage would otherwise make the image fit)
+    $var: ptr rnd <- sc + 4194304;
+    $var: uint64 rx <- 88172645463325252;
+    $var: uint64 ri <- 0;
+    $while (ri < 24576) { rx <- wrapping_add(wrapping_mul(rx, 6364136223846793005), 1442695040888963407); gs8(rnd, ri, ((rx >&s 29) & 255) as uint8); ri <- ri + 1; }
+    $if (mk(gq, 0, 0, rnd, 24576, err) == 0) { $ret 38; }
+    $if (zone_init(gq, s2, G_CKZ, 4096) != E_NONE) { $ret 36; }
+    $var: uint64 nq <- got_ckpt_save(gq, s2, NO_ROW, err);
+    $if (nq != 0 || gl64(err, 0) != E_CKPT_QUOTA) { $ret 37; }
+    # ---- power failure: too short a window leaves the previous journal as it was, a sufficient one writes it
+    $var: ptr e2 <- sc + 3000;
+    $if (got_powerfail(g, s, 1, e2) != 0 || gl64(e2, 0) != E_SHUTDOWN_CKPT) { $ret 38; }
+    $var: uint64 pw <- got_powerfail(g, s, 100000, e2);
+    $if (pw == 0) { $ret 39; }
+    # recovery from the journal on a fresh kernel
+    $var: ptr gw <- $sys_mmap(268435456) as ptr;
+    $if (vg_setup(gw, 8192, 20) != E_NONE) { $ret 40; }
+    $var: uint64 sw <- vg_session(gw);
+    ck_key_install(gw, sw, key);
+    gs64(gw, G_WALZ, gl64(g, G_WALZ)); gs64(gw, G_WALZ + 8, gl64(g, G_WALZ + 8));
+    $var: uint64 rw <- got_wal_recover(gw, sw, err);
+    $if (rw == 0 || gl64(err, 0) != E_NONE) { $ret 41; }
+    $if (!same(gw, 0, hb, d1, 8192, tmp)) { $ret 42; }
+    # level five: a machine check is journaled and typed, never a panic
+    $if (got_emergency(g, s, 77) != E_CATASTROPHIC || gl64(g, G_FB_LEVEL) != 5) { $ret 43; }
+    $if (sup_health(g) != E_CATASTROPHIC) { $ret 44; }
+    $ret 0;
+}

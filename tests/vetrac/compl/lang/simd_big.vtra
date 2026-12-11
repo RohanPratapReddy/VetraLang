@@ -1,0 +1,19 @@
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Arr[uint8:128] a;
+    $var: Arr[uint8:128] b;
+    $var: Arr[uint8:128] d;
+    $var: int64 i <- 0;
+    $while (i < 128) { a[i] <- (i + 1) as uint8; b[i] <- 2 as uint8; i <- i + 1; }
+    __simd128_add8__((&d) as ptr, (&a) as ptr, (&b) as ptr);
+    $if (d[0] != 3 || d[127] != 130) { $ret 1; }
+    $var: Arr[uint8:256] e;
+    $var: Arr[uint8:256] f;
+    $var: Arr[uint8:256] g;
+    i <- 0;
+    $while (i < 256) { e[i] <- 1 as uint8; f[i] <- 4 as uint8; i <- i + 1; }
+    __simd256_sub8__((&g) as ptr, (&f) as ptr, (&e) as ptr);
+    $if (g[0] != 3 || g[255] != 3) { $ret 2; }
+    __simd128_put32_3__((&d) as ptr, (&a) as ptr, 1000 as uint32);
+    $if (__simd128_lane32_3__((&d) as ptr) != 1000) { $ret 3; }
+    $ret 0;
+}

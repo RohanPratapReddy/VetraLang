@@ -1,0 +1,82 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    vm_fake_enable(17179869184, 8589934592);
+    $var: int64 t <- vm_attach_tenant(1);
+    $var: ptr rec <- vm_map(4096);
+    $var: ptr src <- vm_map(8192);
+    $var: int64 i <- 0;
+    $while (i < 1024) { vm_wr(src, i * 8, i * 77 + 1); i <- i + 1; }
+    # allocation forms and the size check
+    $if (vmem_alloc(t, 1 <&s 40, 1 <&s 30, 2, 8) != 0 - 8341) { $ret 2; }
+    $var: int64 a <- vmem_alloc(t, 1024, 8, 2, 64);
+    $var: int64 b <- vmem_alloc_exact(t, 1024, 8, 2, 64);
+    $var: int64 s <- vmem_alloc_secret(t, 32);
+    $if (a < 0 || b < 0 || s < 0 || vmem_mlock(t, s) < 0) { $ret 3; }
+    $var: int64 pa <- vm_ptr_of(a);
+    $var: int64 pb <- vm_ptr_of(b);
+    vmem_write(pa, src, 8192);
+    $if (vmem_tier_of(pa) != 2 || vmem_mode() != vm_rd(vm_ctl(), VC_ADDR_MODE) || vmem_tier_of(0) >= 0) { $ret 4; }
+    $if (vmem_migrate_region(t, pa, 8192, 5, 3, 0) != 0 - 8344 || vmem_migrate_region(t, pa, 8193, 2, 3, 0) >= 0) { $ret 5; }
+    $if (vmem_migrate_region(t, pa, 8192, 2, 5, 0) < 0 || vmem_tier_of(pa) != 5) { $ret 6; }
+    $if (vmem_prefetch(t, pa, 8192, 2) < 0) { $ret 7; }
+    vm_pump(16);
+    $if (vmem_tier_of(pa) != 2) { $ret 8; }
+    $if (vmem_pin_pages(t, pa, 8192, 1) < 0 || vmem_migrate_region(t, pa, 8192, 2, 5, 0) >= 0 || vmem_unpin_pages(t, pa, 8192) < 0) { $ret 9; }
+    $if (vmem_dma_copy(t, pb, pa, 8192) != 8192 || vm_ld64(pb + 8) != 78) { $ret 10; }
+    $if (vmem_flush_cache(t, pb, 64, 1) < 0) { $ret 11; }
+    # introspection and compaction
+    $var: int64 k <- 0;
+    $var: ptr hs <- vm_map(4096);
+    $while (k < 32) { vm_wr(hs, k * 8, vmem_alloc(t, 65536, 1, 2, 4096)); k <- k + 1; }
+    k <- 0;
+    $while (k < 31) { vm_free(t, vm_rd(hs, k * 8)); k <- k + 1; }
+    $if (vmem_flush_completed_vars(2, 0) >= 0 || vmem_flush_completed_vars(2, 1) < 0) { $ret 12; }
+    $if (vmem_compact_contiguous(2, 1, rec) != 0 || vm_rd(rec, 40) <= 0) { $ret 13; }
+    $if (vmem_compact_arena(2) < 0 || vmem_stack_snapshot(2, rec) != 0 || vm_rd(rec, 16) <= 0 || vm_rd(rec, 8) < vm_rd(rec, 16) - 4096) { $ret 14; }
+    $if (vmem_oom_headroom_bytes(2) <= 0) { $ret 15; }
+    $if (vmem_translate_addr(pa, rec) != 0 || vm_rd(rec, 0) != a || vm_rd(rec, 24) != 8192) { $ret 16; }
+    $var: int64 slot <- vm_ref_add(a, 1, 0, 1);
+    $if (slot < 0) { $ret 17; }
+    $var: int64 ep <- vm_rd(vm_tt_find(a), TR_EPOCH);
+    $if (vmem_verify_ref_epoch(slot, ep, rec) != 0 || vm_rd(rec, 8) != a || vmem_verify_ref_epoch(slot, ep + 1, rec) >= 0) { $ret 18; }
+    # routing, saturation and the mesh
+    $if (vmem_set_elastic_policy(0, 850, 850, 850, 1, 1, 1) != 0 - 8344 || vmem_set_elastic_policy(1, 900, 900, 900, 1, 1, 1) != 0) { $ret 19; }
+    $var: int64 kind <- vmem_sample_saturation(rec);
+    $if (kind < 0 || kind > 4 || vm_rd(rec, 16) < 0 || vm_rd(rec, 16) > 1000) { $ret 20; }
+    $if (vmem_route_compute_and_tier(t, pa, 8192, UNIT_CPU, 2, rec) != 0 || vm_rd(rec, 48) != 0 || vm_rd(rec, 32) != 2) { $ret 21; }
+    $if (vmem_enable_hetero_mesh_coexec(1, 0, 0, 1, 50, 50, 0) != 0 - 8344 || vmem_enable_hetero_mesh_coexec(1, 1, 0, 1, 60, 40, 0) != 0) { $ret 22; }
+    $var: ptr dst <- vm_map(8192);
+    $if (vmem_cross_fetch_coherent(pa, 64, UNIT_CPU, 2, dst, rec) != 0 || vm_rd(dst, 8) != 78) { $ret 23; }
+    $if (vmem_cross_fetch_coherent(pa, 64, UNIT_CPU, 3, dst, rec) >= 0) { $ret 24; }
+    $if (vmem_got_rotation_status(rec) != 0 || vm_rd(rec, 0) < 1 || vm_rd(rec, 32) != 1) { $ret 25; }
+    $if (vmem_dedup_delta_stats(0 - 1, rec) != 0 || vm_rd(rec, 0) <= 0) { $ret 26; }
+    $if (vmem_configure_delta_dedup(1, 0, 200) != 0 || vm_dedup_delta_on()) { $ret 27; }
+    $if (vmem_set_async_perf_policy(15, 250, 0, 1, 1, 1) != 0 - 8344 || vmem_set_async_perf_policy(15, 250, 1, 1, 1, 1) != 0) { $ret 28; }
+    $if (vmem_host_singleton_status(rec) != 0 || vm_rd(rec, 8) < 1 || vm_rd(rec, 16) != 1) { $ret 29; }
+    $if (vmem_configure_async_clones(1, 750, 250, 500, 1, 4) != 0 || vmem_active_clone_counts(rec) != 0 || vm_rd(rec, 8) != 1) { $ret 30; }
+    $if (vmem_catastrophic_fallback_status() != 0) { $ret 31; }
+    vm_fallback_one();
+    $if (vmem_catastrophic_fallback_status() != 1) { $ret 32; }
+    vmem_catastrophic_fallback_clear();
+    # the declared policy of protection and snapshots, then a snapshot with its manifest
+    $var: ptr pol <- vm_map(4096);
+    vm_wr(pol, 0, 2); vm_wr(pol, 8, 100); vm_wr(pol, 16, 4); vm_wr(pol, 24, 1); vm_wr(pol, 32, 0); vm_wr(pol, 40, 100); vm_wr(pol, 48, 1); vm_wr(pol, 56, 1); vm_wr(pol, 64, 1); vm_wr(pol, 72, 1); vm_wr(pol, 80, 1); vm_wr(pol, 88, 86400); vm_wr(pol, 96, 1); vm_wr(pol, 104, 1);
+    $if (vmem_configure_ecc_and_checkpoint(pol) != 0 - 8344) { $ret 33; }
+    vm_wr(pol, 40, 250); vm_wr(pol, 64, 0);
+    $if (vmem_configure_ecc_and_checkpoint(pol) != 0 - 8345) { $ret 34; }
+    vm_wr(pol, 64, 1);
+    $if (vmem_configure_ecc_and_checkpoint(pol) != 0 || vm_ckpt_retention_s() != 86400) { $ret 35; }
+    $if (vmem_ecc_failover_stats(rec) != 0 || vm_rd(rec, 8) != 0) { $ret 36; }
+    $sys_mkdir("/root/.tmp/vmem_ck_facade", 448);
+    vm_ckpt_configure("/root/.tmp/vmem_ck_facade", 0);
+    $if (vmem_trigger_hw_checkpoint(t, rec) != 0 || vm_rd(rec, 16) <= 8192 || vm_rd(rec, 24) <= 0 || vm_rd(rec, 32) != 1 || vm_rd(rec, 40) != 0) { $ret 37; }
+    $if (vmem_checkpoint(t) < 2 || vmem_restore(t, 7) != 0 - 8344) { $ret 38; }
+    $if (vmem_restore_probe(t, rec) != 0 || vm_rd(rec, 0) < 2) { $ret 39; }
+    vm_ckpt_cleanup(t);
+    $if (vmem_resume_hw_checkpoint(t, 0, rec) >= 0) { $ret 40; }
+    $ret 0;
+}

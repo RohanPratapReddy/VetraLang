@@ -1,0 +1,15 @@
+$static: uint64 g;
+$static: &uint64 cur;
+$struct: Holder { &uint64 at; }
+$fn: set(x: &uint64) -> void { cur <- x; }
+$fn: via_field(h: &Holder) -> void { set(h.at); }
+$fn: fill() -> void {
+    $var: uint64 x <- 5;
+    $var: Holder h <- Holder { at: &x };
+    via_field(&h);
+}
+$fn: main() -> int64 {
+    cur <- &g;
+    fill();
+    $ret (*cur) as int64;
+}

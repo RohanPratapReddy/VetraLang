@@ -1,0 +1,316 @@
+$lang: 6;
+# commands.vtra : the package tool over folder registries: selection and lock, refusals before anything is unpacked, add, remove and update, and
+# a verdict that neither the environment nor the command line can choose. Signed indexes are tested in snapshots.vtra.
+
+$import: ../../../../vetra/vdk/tools/vpackage/registry::*;
+$import: ../../../../vetra/vdk/tools/vpackage/manifest::*;
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../../../../vetra/vdk/tools/tool_support/digest::*;
+$import: ../support/command::*;
+$import: ../support/ustar::*;
+$import: ./world::*;
+
+# a sync from an empty cache that must fail with the status and the mark, with nothing unpacked
+$fn: refused_sync(project: str, trust: str, mark: str) -> bool {
+    h_remove_tree(project + "/target", 0);
+    $ret sync(project, trust) == 8 && complained(mark) && !present(project + "/target/packages/bee-1.0.0");
+}
+
+$test: "a new project, and names that are refused" {
+    h_remove_tree("fresh", 0);
+    assert(tool(["vpackage", "new", "fresh"]) == 0);
+    assert(present("fresh/src/main.vtra") && present("fresh/.gitignore"));
+    assert(tool(["vpackage", "new", "fresh"]) == 2);
+    assert(tool(["vpackage", "new", "Bad"]) == 2);
+    assert(tool(["vpackage", "check", "--project=fresh"]) == 0);
+    assert(printed("fresh 0.1.0"));
+    assert(tool(["vpackage", "login"]) == 2);
+    put("block/registrar.pkg.yml", "$package:\n  $name: \"x\"\n");
+    assert(tool(["vpackage", "check", "--project=block"]) == 3);
+    assert(complained("$name"));
+}
+
+$test: "selection, lock, cache and verification" {
+    world();
+    h_remove_tree("dee", 0);
+    manifest("dee", "dee", "1.4.0", "");
+    assert(publish("dee", SECRET) == 3);
+    assert(sync("app", "trust") == 0);
+    $var: str lock <- text_of("app/pkg.lock");
+    # the greatest of the lower bounds, not the newest
+    assert(lock.contains("1.3.1") && !lock.contains("1.4.0") && !lock.contains("1.2.0"));
+    assert(!lock.contains(working_folder()));
+    assert(present("app/target/packages/dee-1.3.1.vpkg") && !present("app/target/packages/dee-1.4.0.vpkg"));
+    # published archives are Zstandard frames, and the folder beside the cached one holds the unpacked files
+    assert(program(["/bin/sh", "-c", "zstd -q -d -c app/target/packages/dee-1.3.1.vpkg > dee.tar && grep -q registrar.pkg.yml dee.tar"], 30) == 0);
+    assert(tool(["vpackage", "sync", "--project=app", "--registry=reg", "--trust=trust", "--locked"]) == 0);
+    assert(text_of("app/pkg.lock") == lock);
+    assert(tool(["vpackage", "verify", "--project=app"]) == 0);
+    assert(tool(["vpackage", "tree", "--project=app"]) == 0);
+    assert(printed("dee 1.3.1 (registry+default)"));
+    put("app/target/packages/dee-1.3.1/src/lib.vtra", "changed\n");
+    assert(tool(["vpackage", "verify", "--project=app"]) == 8);
+    assert(sync("app", "trust") == 8);
+    h_remove_tree("app/target", 0);
+    put("loc/src/lib.vtra", "# another content\n");
+    assert(tool(["vpackage", "sync", "--project=app", "--registry=reg", "--trust=trust", "--locked"]) == 3);
+    assert(sync("app", "trust") == 0);
+}
+
+$test: "nothing is unpacked without a verified signature" {
+    world();
+    assert(tool(["vpackage", "sync", "--project=app", "--registry=reg"]) == 8);
+    assert(tool(["vpackage", "sync", "--project=app", "--registry=https://example.invalid"]) == 8);
+    assert(complained("no network"));
+    put("stranger", "ed25519 " + crypto_one("edpub", SECOND) + " *\nindex unsigned\n");
+    assert(refused_sync("app", "stranger", "not trusted"));
+
+    $var: str index <- rg_index_path("reg", "bee");
+    $var: str kept <- text_of(index);
+    # a record whose signature is changed in one digit, whatever the environment or the command line names as a verifier
+    $var: int64 mark <- kept.find(",\"sig\":\"");
+    assert(mark >= 0);
+    $var: uint64 digit <- mark as uint64 + 8;
+    $var: str other <- "0";
+    $if (kept.byte_at(digit) == 48) {
+        other <- "1";
+    }
+    put(index, kept.slice(0, digit) + other + kept.slice(digit + 1, kept.length));
+    assert(refused_sync("app", "trust", "does not verify"));
+    assert(tool_with(["vpackage", "sync", "--project=app", "--registry=reg", "--trust=trust"], ["VETRA_VERIFIER=/bin/true"]) == 8);
+    assert(tool(["vpackage", "sync", "--project=app", "--registry=reg", "--trust=trust", "--verifier=/bin/true"]) == 8);
+    assert(complained("does not verify"));
+    assert(!present("app/target/packages/bee-1.0.0"));
+    $var: int64 at <- kept.find("^1.2");
+    assert(at >= 0);
+    put(index, kept.slice(0, at as uint64) + "^1.4" + kept.slice(at as uint64 + 4, kept.length));
+    assert(refused_sync("app", "trust", "ERR_PKG_010"));
+    at <- kept.find(",\"sig\":");
+    assert(at >= 0);
+    put(index, kept.slice(0, at as uint64) + "}\n");
+    assert(refused_sync("app", "trust", "not signed"));
+    put(index, kept);
+    $var: str archive <- rg_archive_path("reg", "bee", "1.0.0");
+    $var: $list[uint8] bytes <- [];
+    assert(h_read_file(archive, 1048576, &mut bytes) == H_READ_OK);
+    bytes[bytes.len() // 2] <- bytes[bytes.len() // 2] ^ 1;
+    put_bytes(archive, &bytes);
+    assert(refused_sync("app", "trust", "ERR_PKG_008"));
+}
+
+$test: "a signed archive that leaves its folder is still refused" {
+    h_remove_tree("reg", 0);
+    h_remove_tree("host", 0);
+    $var: $list[uint8] data <- [];
+    entry(&mut data, "registrar.pkg.yml", 48, "{\"$package\":{\"$name\":\"bad\",\"$version\":\"1.0.0\",\"$edition\":\"2026\"}}", "");
+    entry(&mut data, "../../escape", 48, "x", "");
+    finish(&mut data);
+    $var: str checksum <- "sha256:" + digest_sha256(&data);
+    put_bytes(rg_archive_path("reg", "bad", "1.0.0"), &data);
+    $var: $list[Dependency] none <- [];
+    $var: str message <- rg_signed_message(rg_canonical("bad", "1.0.0", checksum, &none));
+    $var: str signature <- crypto_sign(SECRET, h_hex(message.data, message.length));
+    $var: str key <- crypto_one("edpub", SECRET);
+    put(rg_index_path("reg", "bad"), "{\"name\":\"bad\",\"vers\":\"1.0.0\",\"deps\":[],\"cksum\":\"" + checksum + "\",\"v\":1,\"key\":\"" + key + "\",\"sig\":\"" + signature + "\"}\n");
+    put("trust", "ed25519 " + key + " *\nindex unsigned\n");
+    manifest("host", "host", "0.1.0", "\"bad\":\"^1\"");
+    assert(sync("host", "trust") == 8);
+    assert(complained("ERR_CLI_ARCHIVE_REJECTED"));
+    assert(!present("escape") && !present("host/escape") && !present("host/target/escape"));
+}
+
+# the dependencies of a project of its own give a refusal with the mark
+$fn: refused_manifest(dependencies: str, mark: str) -> bool {
+    h_remove_tree("errs", 0);
+    manifest("errs", "errs", "0.1.0", dependencies);
+    $var: int64 status <- sync("errs", "trust");
+    $ret (status == 3 || status == 8) && complained(mark);
+}
+
+$test: "manifests and requirements that are refused" {
+    world();
+    assert(refused_manifest("\"dee\":\">=1.0.0, <1.2.0\",\"bee\":\"^1.0\"", "ERR_PKG_005"));
+    assert(refused_manifest("\"dee\":\"^1.9\"", "ERR_PKG_005"));
+    assert(refused_manifest("\"std-x\":\"^1\"", "ERR_PKG_003"));
+    assert(refused_manifest("\"dee\":\"^^1\"", "ERR_PKG_004"));
+    put("errs/registrar.pkg.yml", "{\"$package\":{\"$name\":\"errs\",\"$version\":\"0.1.0\",\"$edition\":\"2026\"},\"$scripts\":{\"install\":\"x\"}}\n");
+    assert(sync("errs", "trust") == 3);
+    assert(complained("ERR_PKG_002"));
+    h_remove_tree("one", 0);
+    h_remove_tree("two", 0);
+    manifest("one", "cyc-one", "0.1.0", "\"cyc-two\":{\"path\":\"../two\"}");
+    manifest("two", "cyc-two", "0.1.0", "\"cyc-one\":{\"path\":\"../one\"}");
+    assert(sync("one", "trust") == 3);
+    assert(complained("ERR_PKG_006") || complained("ERR_PKG_015"));
+}
+
+$fn: change(command: str, spec: str) -> int64 {
+    $ret tool(["vpackage", command, spec, "--project=app", "--registry=reg", "--trust=trust"]);
+}
+
+$test: "add and remove edit one dependency and keep the rest of the manifest" {
+    world();
+    put("app/registrar.pkg.yml", "{\n  \"$package\": {\"$name\": \"app\", \"$version\": \"0.1.0\", \"$edition\": \"2026\"},\n  \"$dependencies\": {\n    \"bee\": \"^1.0\"\n  }\n}\n");
+    $var: str first <- text_of("app/registrar.pkg.yml");
+    assert(change("add", "cee") == 0);
+    assert(text_of("app/registrar.pkg.yml").contains("\n    \"bee\": \"^1.0\",\n    \"cee\": \"^2.1.0\"\n  }\n}\n"));
+    # names are looked for with their quotes: a checksum may spell them
+    assert(text_of("app/pkg.lock").contains("\"cee\""));
+    assert(change("add", "cee") == 3);
+    $var: str grown <- text_of("app/registrar.pkg.yml");
+    # a dependency that cannot be resolved leaves the manifest as it was
+    assert(change("add", "dee@^1.9") == 3);
+    assert(complained("the manifest was not changed"));
+    assert(text_of("app/registrar.pkg.yml") == grown);
+    assert(change("add", "../x") == 3);
+    assert(change("remove", "absent") == 3);
+    assert(change("remove", "cee") == 0);
+    assert(text_of("app/registrar.pkg.yml") == first);
+    assert(!text_of("app/pkg.lock").contains("\"cee\""));
+    assert(change("remove", "bee") == 0);
+    assert(tool(["vpackage", "check", "--project=app"]) == 0);
+    assert(printed("0 dependencies"));
+    assert(change("add", "dee@^1.2") == 0);
+    assert(text_of("app/registrar.pkg.yml").contains("\"dee\": \"^1.2\""));
+    assert(tool(["vpackage", "add", "bee", "--dev", "--project=app", "--registry=reg", "--trust=trust"]) == 0);
+    assert(text_of("app/registrar.pkg.yml").contains("\"$dev_dependencies\": {\"bee\": \"^1.0.0\"}"));
+}
+
+$fn: update(words: $list[str]) -> int64 {
+    $var: $list[str] args <- ["vpackage", "update", "--project=app", "--registry=reg", "--trust=trust"];
+    $var: uint64 i <- 0;
+    $while (i < words.len()) {
+        args.push(words[i]);
+        i <- i + 1;
+    }
+    $ret tool(args);
+}
+
+$test: "update raises locked versions within the class and only on request" {
+    world();
+    assert(sync("app", "trust") == 0);
+    $var: str lock <- text_of("app/pkg.lock");
+    assert(lock.contains("1.3.1") && !lock.contains("1.4.0"));
+    assert(update(["--dry-run"]) == 0);
+    assert(printed("dee 1.3.1 -> 1.4.0"));
+    assert(text_of("app/pkg.lock") == lock);
+    assert(update(["--locked"]) == 3);
+    assert(update(["absent"]) == 3);
+    assert(update(["bee"]) == 0);
+    assert(text_of("app/pkg.lock") == lock);
+    assert(update(["dee"]) == 0);
+    assert(text_of("app/pkg.lock").contains("1.4.0"));
+    assert(present("app/target/packages/dee-1.4.0.vpkg"));
+    # the raised version stays on the next sync
+    $var: str raised <- text_of("app/pkg.lock");
+    assert(sync("app", "trust") == 0);
+    assert(text_of("app/pkg.lock") == raised);
+    # a version of another compatibility class and a withdrawn version are not taken
+    h_remove_tree("dee", 0);
+    manifest("dee", "dee", "2.0.0", "");
+    assert(publish("dee", SECRET) == 0);
+    h_remove_tree("dee", 0);
+    manifest("dee", "dee", "1.5.0", "");
+    assert(publish("dee", SECRET) == 0);
+    assert(tool(["vpackage", "yank", "dee", "1.5.0", "--registry=reg"]) == 0);
+    assert(update([]) == 0);
+    assert(text_of("app/pkg.lock") == raised);
+    # an upper bound elsewhere in the graph refuses the raise and writes nothing
+    assert(tool(["vpackage", "unyank", "dee", "1.5.0", "--registry=reg"]) == 0);
+    manifest("loc", "local-thing", "0.3.0", "\"dee\":\">=1.0.0, <1.5.0\"");
+    assert(sync("app", "trust") == 0);
+    $var: str bounded <- text_of("app/pkg.lock");
+    assert(update([]) == 3);
+    assert(complained("ERR_PKG_005"));
+    assert(text_of("app/pkg.lock") == bounded);
+}
+
+$test: "update --aggressive also raises what the named packages require" {
+    h_remove_tree("reg", 0);
+    h_remove_tree("app", 0);
+    $var: $list[str] names <- ["leaf", "mid", "top"];
+    $var: $list[str] needs <- ["", "\"leaf\":\"^1.0\"", "\"mid\":\"^1.0\""];
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        h_remove_tree(names[i], 0);
+        manifest(names[i], names[i], "1.0.0", needs[i]);
+        assert(publish(names[i], SECRET) == 0);
+        i <- i + 1;
+    }
+    manifest("app", "app", "0.1.0", "\"top\":\"^1.0\"");
+    put("trust", "ed25519 " + crypto_one("edpub", SECRET) + " *\nindex unsigned\n");
+    assert(sync("app", "trust") == 0);
+    i <- 0;
+    $while (i < names.len()) {
+        h_remove_tree(names[i], 0);
+        manifest(names[i], names[i], "1.1.0", needs[i]);
+        assert(publish(names[i], SECRET) == 0);
+        i <- i + 1;
+    }
+    assert(update(["top", "--dry-run"]) == 0);
+    assert(printed("top 1.0.0 -> 1.1.0") && !printed("mid") && !printed("leaf"));
+    assert(update(["top", "--aggressive"]) == 0);
+    assert(printed("top 1.0.0 -> 1.1.0") && printed("mid 1.0.0 -> 1.1.0") && printed("leaf 1.0.0 -> 1.1.0"));
+    assert(update(["top", "--aggressive", "--precise=1.1.0"]) == 2);
+    assert(change("add", "--aggressive") == 2);
+}
+
+$test: "update --breaking rewrites a requirement and puts the manifest back when that cannot be resolved" {
+    world();
+    assert(sync("app", "trust") == 0);
+    $var: str text <- text_of("app/registrar.pkg.yml");
+    $var: str lock <- text_of("app/pkg.lock");
+    assert(update(["--breaking"]) == 0);
+    assert(printed("no requirement has a release"));
+    h_remove_tree("bee", 0);
+    manifest("bee", "bee", "2.0.0", "\"dee\":\"^1.2\"");
+    assert(publish("bee", SECRET) == 0);
+    assert(update(["--breaking", "--dry-run"]) == 0);
+    assert(printed("bee ^1.0 -> ^2.0.0") && printed("nothing is written"));
+    assert(text_of("app/registrar.pkg.yml") == text && text_of("app/pkg.lock") == lock);
+    assert(update(["--breaking", "cee"]) == 0);
+    assert(text_of("app/registrar.pkg.yml") == text);
+    assert(update(["--breaking", "local-thing"]) == 3);
+    assert(update(["--breaking", "absent"]) == 3);
+    assert(update(["--breaking", "--locked"]) == 3);
+    assert(update(["--breaking", "--aggressive"]) == 2);
+    assert(update(["--breaking", "bee"]) == 0);
+    assert(text_of("app/registrar.pkg.yml").contains("\"bee\":\"^2.0.0\",\"cee\":\"^2.0\""));
+    assert(text_of("app/pkg.lock").contains("2.0.0"));
+    # a later class whose requirements cannot be met leaves the manifest and the lock
+    h_remove_tree("cee", 0);
+    manifest("cee", "cee", "3.0.0", "\"dee\":\"^9.0\"");
+    assert(publish("cee", SECRET) == 0);
+    text <- text_of("app/registrar.pkg.yml");
+    lock <- text_of("app/pkg.lock");
+    assert(update(["--breaking"]) == 3);
+    assert(complained("the manifest was not changed"));
+    assert(text_of("app/registrar.pkg.yml") == text && text_of("app/pkg.lock") == lock);
+}
+
+$test: "update --precise pins one name to a version that every requirement admits" {
+    world();
+    assert(sync("app", "trust") == 0);
+    $var: str lock <- text_of("app/pkg.lock");
+    assert(update(["dee", "--precise=1.4.0", "--dry-run"]) == 0);
+    assert(printed("dee 1.3.1 -> 1.4.0") && text_of("app/pkg.lock") == lock);
+    assert(update(["dee", "--precise=1.4.0"]) == 0);
+    assert(text_of("app/pkg.lock").contains("1.4.0"));
+    # downwards, to the greatest of the lower bounds, and the pin stays on the next sync
+    assert(update(["dee", "--precise=1.3.1"]) == 0);
+    assert(text_of("app/pkg.lock") == lock);
+    assert(sync("app", "trust") == 0);
+    assert(text_of("app/pkg.lock") == lock);
+    # below a requirement, not published, another class, not selected, withdrawn: nothing is written
+    assert(update(["dee", "--precise=1.2.0"]) == 3 && complained("not admitted by the requirement"));
+    assert(update(["dee", "--precise=1.9.0"]) == 3 && complained("ERR_PKG_005"));
+    assert(update(["dee", "--precise=2.0.0"]) == 3 && complained("compatibility class"));
+    assert(update(["absent", "--precise=1.0.0"]) == 3);
+    assert(tool(["vpackage", "yank", "dee", "1.4.0", "--registry=reg"]) == 0);
+    assert(update(["dee", "--precise=1.4.0"]) == 3 && complained("withdrawn"));
+    assert(text_of("app/pkg.lock") == lock);
+    assert(update(["--precise=1.4.0"]) == 2);
+    assert(update(["dee", "bee", "--precise=1.4.0"]) == 2);
+    assert(update(["dee", "--precise=newest"]) == 2);
+    assert(change("add", "--precise=1.4.0") == 2);
+}

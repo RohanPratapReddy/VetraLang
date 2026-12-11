@@ -1,0 +1,32 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit(ARCH_X86_4, 2, 2048);
+    $var: int64 t <- g_tok;
+    $var: int64 h <- vmmu_map_new(m, t, 1, TIER_DRAM, 4 * 4096, 4096, PERM_R | PERM_W, 0);
+    vmmu_store64(m, 1, vmmu_handle_ptr(m, h), 5);
+    # stack pointer view
+    $var: Arr[int64:8] sn;
+    $var: ptr s <- (&sn) as ptr;
+    $if (vmmu_sp_snapshot(m, TIER_DRAM, s) != 0 || load_i64(s + 16) != 4 * 4096 || load_i64(s + 8) < 4 * 4096 || load_i64(s + 32) <= 0) { $ret 1; }
+    $if (vmmu_sp_snapshot(m, 9, s) != E_TIER_UNAVAILABLE) { $ret 2; }
+    # interval: 250 ms default and floor, a checkpoint only when the interval has passed
+    $if (vmmu_checkpoint_policy(m, t, 100, 1800000) != E_POLICY_INVALID || vmmu_checkpoint_policy(m, t, 250, 1000) != E_POLICY_INVALID) { $ret 3; }
+    $if (vmmu_checkpoint_tick(m, t, 1000) != 1) { $ret 4; }
+    $if (vmmu_checkpoint_tick(m, t, 1100) != 0 || vmmu_checkpoint_tick(m, t, 1249) != 0) { $ret 5; }
+    $if (vmmu_checkpoint_tick(m, t, 1251) != 2) { $ret 6; }
+    $if (vmmu_checkpoint_tick(m, 3, 5000) != 0 - E_FORBIDDEN_GOT_ACCESS) { $ret 7; }
+    $if (vmmu_checkpoint_policy(m, t, 500, 1800000) != 0 || vmmu_checkpoint_tick(m, t, 1600) != 0 || vmmu_checkpoint_tick(m, t, 1760) != 3) { $ret 8; }
+    # containment takes no periodic checkpoint
+    vmmu_contain(m, t, 2);
+    $if (vmmu_checkpoint_tick(m, t, 9000) != 0) { $ret 9; }
+    vmmu_resume(m, t);
+    # a faulted end keeps the slots until the retention time, a clean end deletes them at once
+    $if (vmmu_checkpoint_finish(m, t, false, 10000) != 0 || hd(m, H_CKPT_BASE) == 0) { $ret 10; }
+    $if (vmmu_checkpoint_reap(m, t, 20000) != 0 || hd(m, H_CKPT_BASE) == 0) { $ret 11; }
+    $if (vmmu_checkpoint_reap(m, t, 10000 + 1800000) != 1 || hd(m, H_CKPT_BASE) != 0 || hd(m, H_STAT_CKPT_REAPED) != 1) { $ret 12; }
+    vmmu_checkpoint_tick(m, t, 20000000);
+    $if (hd(m, H_CKPT_BASE) == 0) { $ret 13; }
+    $if (vmmu_checkpoint_finish(m, t, true, 20000100) != 0 || hd(m, H_CKPT_BASE) != 0) { $ret 14; }
+    $ret 0;
+}

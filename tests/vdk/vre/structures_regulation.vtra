@@ -1,0 +1,105 @@
+$lang: 6;
+# stability criteria, step measures, the sampled controller and its tuning rules
+
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/vpi;
+
+$fn: near(a: float64, b: float64, tol: float64) -> bool { $ret r_abs(a - b) <= tol; }
+
+$test: "the routh table counts roots in the right half and on the axis" {
+    $var: $list[float64] good <- [1.0, 6.0, 11.0, 6.0];
+    $var: RouthResult a <- routh_table(&good).unwrap();
+    $assert(a.stable && a.right_half == 0 && a.on_axis == 0);
+    $assert(near(a.first_column[2], 10.0, 0.000000000001));
+    # a zero leading entry
+    $var: $list[float64] zero <- [1.0, 1.0, 2.0, 2.0, 3.0];
+    $var: RouthResult b <- routh_table(&zero).unwrap();
+    $assert(!b.stable && b.right_half == 2 && b.on_axis == 0);
+    # (s^2 + 4)(s + 1): a pair on the axis
+    $var: $list[float64] pair <- [1.0, 1.0, 4.0, 4.0];
+    $var: RouthResult c <- routh_table(&pair).unwrap();
+    $assert(!c.stable && c.right_half == 0 && c.on_axis == 2);
+    $assert(c.auxiliary.len() == 3 && near(c.auxiliary[2] / c.auxiliary[0], 4.0, 0.000000000001));
+    # (s^2 - 1)(s + 2): a real pair about the origin
+    $var: $list[float64] real <- [1.0, 2.0, -1.0, -2.0];
+    $var: RouthResult d <- routh_table(&real).unwrap();
+    $assert(d.right_half == 1 && d.on_axis == 0);
+}
+
+$test: "the unit circle test" {
+    $var: $list[float64] inside <- [1.0, -1.1, 0.3];
+    $var: $list[float64] outside <- [1.0, -2.5, 1.0];
+    $var: $list[float64] edge <- [1.0, -1.0];
+    $assert(roots_inside_unit_circle(&inside).unwrap());
+    $assert(!roots_inside_unit_circle(&outside).unwrap());
+    $assert(!roots_inside_unit_circle(&edge).unwrap());
+}
+
+$test: "measures of a first order step response" {
+    $var: $list[float64] y <- [];
+    $var: uint64 i <- 0;
+    $while (i < 1000) { y.push(1.0 - r_exp(-0.01 * (i as float64))); i <- i + 1; }
+    $var: StepMeasures m <- step_measures(&y, 0.01, 1.0, 0.02).unwrap();
+    $assert(near(m.rise_time, 2.1972245773362196, 0.001));
+    $assert(near(m.settling_time, 3.92, 0.011));
+    $assert(m.overshoot == 0.0);
+}
+
+$test: "the controller reaches the setpoint of a first order process" {
+    $var: ControllerGains g <- controller_gains(2.0, 1.0, 0.1);
+    $var: Controller c <- controller_make(g, 0.01).unwrap();
+    $var: float64 y <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < 3000) {
+        $var: float64 u <- controller_update(&mut c, 1.0, y, 0.0);
+        y <- y + 0.01 * (u - y);
+        i <- i + 1;
+    }
+    $assert(near(y, 1.0, 0.001));
+}
+
+$test: "limits hold and the integrator does not wind up" {
+    $var: ControllerGains g <- controller_gains(1.0, 5.0, 0.0);
+    g.low <- -1.0;
+    g.high <- 1.0;
+    g.guard <- WindupGuard::Clamping;
+    $var: Controller c <- controller_make(g, 0.1).unwrap();
+    $var: uint64 i <- 0;
+    $while (i < 100) { $assert(controller_update(&mut c, 10.0, 0.0, 0.0) <= 1.0); i <- i + 1; }
+    $assert(r_abs(c.integral_state) < 1.0);
+    $assert(controller_update(&mut c, -10.0, 0.0, 0.0) == -1.0);
+}
+
+$test: "the incremental form and the slew limit" {
+    $var: ControllerGains g <- controller_gains(1.0, 1.0, 0.0);
+    g.guard <- WindupGuard::Incremental;
+    $var: Controller c <- controller_make(g, 0.1).unwrap();
+    $assert(near(controller_update(&mut c, 1.0, 0.0, 0.5), 1.6, 0.000000000001));
+    $assert(near(controller_update(&mut c, 1.0, 0.0, 0.5), 1.7, 0.000000000001));
+    $var: ControllerGains s <- controller_gains(1.0, 0.0, 0.0);
+    s.slew <- 1.0;
+    $var: Controller d <- controller_make(s, 0.1).unwrap();
+    $assert(near(controller_update(&mut d, 5.0, 0.0, 0.0), 0.1, 0.000000000001));
+    $assert(near(controller_update(&mut d, 5.0, 0.0, 0.0), 0.2, 0.000000000001));
+}
+
+$test: "return from manual operation starts at the manual output" {
+    $var: Controller c <- controller_make(controller_gains(2.0, 1.0, 0.0), 0.1).unwrap();
+    $assert(controller_resume(&mut c, 3.0, 1.0, 0.5, 0.25).unwrap());
+    $assert(near(controller_update(&mut c, 1.0, 0.5, 0.25), 3.0, 0.000000000001));
+}
+
+$test: "tuning rules" {
+    $var: TunedGains s <- tune_from_closed_loop(1.8, 12.0, 0.0, 2.5, 3.0).unwrap();
+    $assert(near(s.gain, 1.2121212121212122, 0.000000000001) && s.integral_time == 12.0);
+    $var: TunedGains z <- tune_from_curve(CurveRule::ReactionCurve, ControllerTerms::Full, 2.0, 10.0, 1.0).unwrap();
+    $assert(near(z.gain, 6.0, 0.000000000001) && z.integral_time == 2.0 && z.derivative_time == 0.5);
+    $var: TunedGains u <- tune_from_ultimate(CycleRule::UltimateClassic, ControllerTerms::Full, 10.0, 4.0).unwrap();
+    $assert(u.gain == 6.0 && u.integral_time == 2.0 && u.derivative_time == 0.5);
+    $var: TunedGains p <- tune_from_ultimate(CycleRule::UltimateClassic, ControllerTerms::Proportional, 10.0, 4.0).unwrap();
+    $var: ControllerGains g <- gains_from_times(&p).unwrap();
+    $assert(g.proportional == 5.0 && g.integral == 0.0);
+    $assert(tune_from_curve(CurveRule::DelayRatio, ControllerTerms::Proportional, 1.0, 1.0, 1.0).is_err());
+    $var: TunedGains cc <- tune_from_curve(CurveRule::DelayRatio, ControllerTerms::ProportionalIntegral, 1.0, 1.0, 1.0).unwrap();
+    $assert(near(cc.gain, 0.9833333333333333, 0.000000000001) && near(cc.integral_time, 1.1379310344827587, 0.000000000001));
+    $assert(near(ultimate_gain_from_relay(1.0, 2.0, 0.0).unwrap(), 0.6366197723675814, 0.000000000001));
+}

@@ -1,0 +1,97 @@
+$lang: 6;
+# handing a key folder on: what strip removes, what it refuses to call stripped, and where the tool takes its installation from.
+# Files are written below the folder the test runs in.
+$import: ../../../../vetra/vdk/tools/vetrac/seal/recipe;
+$import: ../../../../vetra/vdk/tools/vetrac/seal/host;
+$import: ../../../../vetra/vdk/tools/vetrac/seal/keys;
+
+$fn: put(&mut [uint8] out, str text) {
+    $var: uint64 i <- 0;
+    $while (i < text.len()) { out[i] <- text.byte_at(i) as uint8; i += 1; }
+}
+
+$fn: folder(str name) {
+    $var: Arr[uint8:4096] path;
+    $var: int64 n <- 0;
+    $if (seal_path(path[0:4096], name, "")) { n <- seal_make_folder(path[0:4096], 448); }
+}
+
+$fn: present(str where, str name) -> bool {
+    $var: Arr[uint8:4096] path;
+    $var: Arr[uint8:144] state;
+    $if (!seal_path(path[0:4096], where, name)) { $ret false; }
+    $ret $sys_call(6, (&path) as ptr, (&state) as ptr, 0) == 0;
+}
+
+$fn: make(str where) -> bool {
+    $var: Arr[uint8:16] index;
+    $var: Arr[uint8:32] id;
+    $var: uint64 i <- 0;
+    $while (i < 16) { index[i] <- i as uint8; i += 1; }
+    folder(where);
+    $ret seal_key_create(".", where, "test", index[0:16], id[0:32]) == SEAL_KEY_OK;
+}
+
+$fn: root_length(str program) -> uint64 {
+    $var: Arr[uint8:256] text;
+    put(text[0:256], program);
+    $ret seal_root_length(text[0:program.len()]);
+}
+
+$test: "strip_removes_every_private_file" {
+    $assert(make("handed_on"));
+    $var: Arr[uint8:4] body;
+    put(body[0:4], "seed");
+    $assert(seal_store("handed_on", "draft", body[0:4], 384));
+    $var: Arr[uint8:4096] from;
+    $var: Arr[uint8:4096] to;
+    $assert(seal_path(from[0:4096], "handed_on", "draft"));
+    $assert(seal_path(to[0:4096], "handed_on", "install_key.private.new"));
+    $assert(seal_rename(from[0:4096], to[0:4096]) == 0);
+    $assert(present("handed_on", "record.txt"));
+    $assert(seal_key_strip("handed_on") == SEAL_KEY_OK);
+    $assert(!present("handed_on", "install_key.private"));
+    $assert(!present("handed_on", "install_key.private.new"));
+    $assert(!present("handed_on", "record.txt"));
+    $assert(!present("handed_on", "install_key.public"));
+    # nothing is left: asking again is not a failure
+    $assert(seal_key_strip("handed_on") == SEAL_KEY_OK);
+}
+
+$test: "strip_needs_the_folder" {
+    $assert(seal_key_strip("no_such_folder") == SEAL_KEY_ABSENT);
+    $assert(seal_key_strip("no_such_folder/below") == SEAL_KEY_ABSENT);
+    $var: Arr[uint8:4] body;
+    put(body[0:4], "file");
+    $assert(seal_store(".", "a_file", body[0:4], 384));
+    $assert(seal_key_strip("a_file") == SEAL_KEY_ABSENT);
+}
+
+$test: "strip_does_not_vouch_for_a_linked_key" {
+    $assert(make("pointed"));
+    $var: Arr[uint8:4096] from;
+    $var: Arr[uint8:4096] to;
+    $assert(seal_path(from[0:4096], "pointed", "install_key.private"));
+    $assert(seal_path(to[0:4096], "pointed", "elsewhere"));
+    $assert(seal_rename(from[0:4096], to[0:4096]) == 0);
+    $var: Arr[uint8:16] target;
+    put(target[0:10], "elsewhere");
+    target[9] <- 0;
+    $assert($sys_call(88, (&target) as ptr, (&from) as ptr, 0, 0, 0) == 0);
+    $assert(seal_key_strip("pointed") == SEAL_KEY_EXPOSED);
+    $assert(present("pointed", "install_key.private"));
+    $assert(present("pointed", "elsewhere"));
+    $assert(present("pointed", "record.txt"));
+}
+
+$test: "installation_from_the_program_path" {
+    $assert(root_length("/srv/vetra/bin/vetra_key") == 10);
+    $assert(root_length("/srv/vetra/bin/vetra_libexec/vetra_key") == 10);
+    $assert(root_length("/srv/vetra/build/vetra_key") == 0);
+    $assert(root_length("/srv/vetra/vetra_libexec/vetra_key") == 0);
+    $assert(root_length("/bin/vetra_key") == 0);
+    $assert(root_length("vetra_key") == 0);
+    # a test program lies in no installation
+    $var: Arr[uint8:4096] own;
+    $assert(seal_own_root(own[0:4096]) == 0);
+}

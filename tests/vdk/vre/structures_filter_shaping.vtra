@@ -1,0 +1,72 @@
+$lang: 6;
+# antisymmetric filters, the sampled response design, minimum phase and the cascaded integrator filters
+
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/vpi;
+
+$fn: near(a: float64, b: float64, tol: float64) -> bool { $ret r_abs(a - b) <= tol; }
+
+$test: "the quarter turn filter passes the middle of the band with unit gain" {
+    $var: $list[float64] w <- window_raised_cosine(63, false);
+    $var: $list[float64] h <- quadrature_taps(&w).unwrap();
+    $assert(h[31] == 0.0);
+    $assert(near(h[32], -h[30], 0.000000000000001));
+    $assert(near(cx_abs(taps_response(&h, 1.5707963267948966)), 1.0, 0.005));
+    $var: $list[float64] even <- window_rectangular(8);
+    $assert(quadrature_taps(&even).is_err());
+}
+
+$test: "the differentiator has a magnitude equal to the frequency" {
+    $var: $list[float64] w <- window_raised_cosine(64, false);
+    $var: $list[float64] h <- differentiator_taps(1.0, &w).unwrap();
+    $assert(near(cx_abs(taps_response(&h, 1.0)), 1.0, 0.005));
+    $assert(near(cx_abs(taps_response(&h, 2.0)), 2.0, 0.01));
+    # a rising ramp has a positive derivative
+    $var: float64 slope <- 0.0;
+    $var: uint64 k <- 0;
+    $while (k < 64) { slope <- slope + h[k] * (100.0 - (k as float64)); k <- k + 1; }
+    $assert(near(slope, 1.0, 0.01));
+    $var: $list[float64] odd <- window_raised_cosine(63, false);
+    $assert(differentiator_taps(1.0, &odd).is_err());
+    $assert(differentiator_taps(0.8, &odd).is_ok());
+}
+
+$test: "the sampled response design follows its curve" {
+    $var: $list[float64] f <- [0.0, 0.4, 0.6, 1.0];
+    $var: $list[float64] g <- [1.0, 1.0, 0.0, 0.0];
+    $var: $list[float64] w <- window_weighted_cosine(101, false);
+    $var: $list[float64] h <- sampled_response_taps(&f, &g, &w).unwrap();
+    $assert(near(h[0], h[100], 0.000000000001));
+    $assert(near(cx_abs(taps_response(&h, 0.5)), 1.0, 0.005));
+    $assert(near(cx_abs(taps_response(&h, 1.5707963267948966)), 0.5, 0.01));
+    $assert(cx_abs(taps_response(&h, 2.5)) < 0.005);
+    $var: $list[float64] up <- [0.0, 0.0, 1.0, 1.0];
+    $var: $list[float64] even <- window_weighted_cosine(100, false);
+    $assert(sampled_response_taps(&f, &up, &even).is_err());
+}
+
+$test: "the minimum phase filter keeps the magnitude and moves the energy forward" {
+    # zeros at two and one half radius two: the reflected filter has both inside
+    $var: $list[float64] h <- [1.0, -2.5, 1.0];
+    $var: $list[float64] m <- minimum_phase_taps(&h, 1024).unwrap();
+    $assert(near(m[0], 2.0, 0.000001));
+    $assert(near(m[1], -2.0, 0.000001));
+    $assert(near(m[2], 0.5, 0.000001));
+    $var: float64 w <- 0.1;
+    $while (w < 3.1) {
+        $assert(near(cx_abs(taps_response(&m, w)), cx_abs(taps_response(&h, w)), 0.000001));
+        w <- w + 0.4;
+    }
+}
+
+$test: "cascaded integrators and combs equal the repeated moving sum" {
+    $var: $list[int64] x <- [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+    $var: $list[int64] y <- integrator_comb_decimate(&x, 3, 1, 2).unwrap();
+    $assert(y.len() == 4);
+    $assert(y[0] == 6 && y[1] == 9 && y[3] == 9);
+    $var: $list[int64] z <- [5, -2, 0];
+    $var: $list[int64] u <- integrator_comb_interpolate(&z, 3, 1, 1).unwrap();
+    $assert(u.len() == 9);
+    $assert(u[0] == 5 && u[2] == 5 && u[3] == -2 && u[5] == -2 && u[8] == 0);
+    $var: $list[int64] big <- [1000000000000];
+    $assert(integrator_comb_decimate(&big, 1000, 1, 4).is_err());
+}

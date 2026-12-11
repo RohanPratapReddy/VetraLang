@@ -1,0 +1,33 @@
+$lang: 6;
+# unsigned_negation.vtra : places in _base that take the two's complement of an unsigned magnitude, which a plain "0 - v" traps on in the dev
+# profile: lowest set bit, casts to signed types, integers read from and written to text, bencode and JSON. The exit status is the failed check.
+$import: ../../../vetra/vdk/vre/vlib/_base/mem/memory/ops_casting/bits;
+$import: ../../../vetra/vdk/vre/vlib/_base/mem/memory/ops_casting/casts;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/strings_format/charconv;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/codec/json;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/clib/text/convert;
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: uint64 one <- argc as uint64;
+    $if (parallel_deposit_u8(one as uint8 + 4, 0xF0) != 0x50 || parallel_extract_u8(0x50, 0xF0) != 5) { $ret 1; }
+    $if (isolate_lowest_bit_u8(12) != 4 || isolate_lowest_bit_u64(one <&s 63) != one <&s 63 || isolate_lowest_bit_u64(0) != 0) { $ret 2; }
+    $var: int64 low <- -9223372036854775807 - one as int64;
+    $if (saturating_cast_i8(wide_i64(low)) != -128 || saturating_cast_i64(wide_i64(low)) != low || saturating_cast_i64(wide_i64(-5)) != -5) { $ret 3; }
+    $if (saturating_cast_i16(wide_i64(-40000)) != -32768 || saturating_cast_i32(wide_i8(-128)) != -128) { $ret 4; }
+    $var: int64 v <- 0;
+    $var: FromCharsResult r;
+    cc_from_chars_i64("-42", 10, &mut v, &mut r);
+    $if (r.ok != 1 || v != -42) { $ret 5; }
+    cc_from_chars_i64("-9223372036854775808", 10, &mut v, &mut r);
+    $if (r.ok != 1 || v != low) { $ret 6; }
+    $if (enc_json_number_i64("-2", &mut v) != 0 || v != -2) { $ret 7; }
+    $if (enc_json_number_i64("-9223372036854775808", &mut v) != 0 || v != low) { $ret 8; }
+    $var: CStrtol s;
+    c_strtol("-7", 10, &mut s);
+    $if (s.value != -7) { $ret 9; }
+    $var: Arr[uint8:72] text;
+    $var: ToCharsResult w;
+    cc_to_chars_i64(-42, 10, &mut text[0:72], &mut w);
+    $if (w.ok != 1 || w.written != 3 || text[0] != '-' || text[2] != '2') { $ret 10; }
+    $ret 0;
+}

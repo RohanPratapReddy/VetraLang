@@ -1,0 +1,42 @@
+$lang: 6;
+# a subquery inside an expression is written through the context's writer; model and column names are found by their bytes
+$import: ../../../vetra/vdk/vre/vlib/stdlib/db/orm/vpi;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/db/core/vpi;
+
+$test: "membership_in_a_subquery" {
+    $var: Arr[SqlNode:32] nodes;
+    $var: SqlAst x;
+    $var: Arr[uint8:256] buf;
+    $var: DbSink out;
+    $var: Arr[DbParam:4] binds;
+    sql_ast_init(&x, nodes[0:32]);
+    $var: uint64 inner <- sql_select(&x);
+    sql_sel_col(&x, inner, sql_col(&x, "u", "b"));
+    sql_sel_from(&x, inner, sql_table(&x, "u", ""));
+    $var: uint64 outer <- sql_select(&x);
+    sql_sel_col(&x, outer, sql_col(&x, "t", "a"));
+    sql_sel_from(&x, outer, sql_table(&x, "t", ""));
+    sql_sel_where(&x, outer, sql_in(&x, sql_col(&x, "t", "a"), inner, 0));
+    dbs_init(&out, buf[0:256]);
+    $var: SqlCtx c <- sql_ctx_new(&x, &out, DB_SQLITE, binds[0:4]);
+    $assert(sql_render(&c, outer) == 0);
+    $assert(dbs_eq(dbs_text(&out), "SELECT t.a FROM t WHERE t.a IN (SELECT u.b FROM u)"));
+}
+
+$test: "names_are_compared_by_their_bytes" {
+    $var: Arr[SqlTable:4] tables;
+    $var: Arr[SqlColumn:8] cols;
+    $var: Arr[SqlConstraint:2] cons;
+    $var: Arr[OrmModel:4] models;
+    $var: OrmReg r;
+    orm_reg_init(&r, tables[0:4], cols[0:8], cons[0:2], models[0:4]);
+    $assert(orm_model_add(&r, "User", "users") == 0);
+    $assert(orm_field_add(&r, "id", SQL_T_INTEGER, SQL_F_PK) == 0);
+    $assert(orm_model_add(&r, "Usen", "usens") == 1);
+    $assert(orm_field_add(&r, "id", SQL_T_INTEGER, SQL_F_PK) == 1);
+    $assert(orm_model_by_name(&r, "Usen") == 1);
+    $assert(orm_model_by_name(&r, "Use") == -1);
+    $assert(orm_validate(&r) == 0);
+    $assert(orm_field_add(&r, "id", SQL_T_TEXT, 0) == 2);
+    $assert(orm_validate(&r) == ERR_ORM_MAPPING_INVALID);
+}

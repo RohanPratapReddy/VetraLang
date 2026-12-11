@@ -1,0 +1,127 @@
+$lang: 6;
+# serial_forms.vtra : _base/encoding/serialization_marshal. One value tree goes through the JSON, MessagePack, CBOR, marshal and container forms
+# and comes back the same; every cut and every altered byte of each form is read without a trap. The exit status is 10 * the group + the check.
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/serialization_marshal/tree;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/serialization_marshal/json_form;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/serialization_marshal/wire_form;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/serialization_marshal/marshal;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/serialization_marshal/marshal_container;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/value_container/base/errors;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/value_container/base/format/limits;
+
+$static: Arr[SerNode:64] nodes;
+$static: Arr[uint8:512] arena;
+$static: Arr[SerNode:64] other_nodes;
+$static: Arr[uint8:512] other_arena;
+$static: Arr[uint8:512] text;
+$static: Arr[uint8:512] again;
+$static: Arr[uint8:512] form;
+$static: Arr[uint8:512] cut;
+$static: Arr[uint8:1024] body;
+
+$fn: source() -> str { $ret "{\"a\":[1,-2,18446744073709551615,true,false,null,\"x\\ny\",1.5],\"b\":{}}"; }
+
+$fn: equal(a: &[uint8], b: &[uint8]) -> bool {
+    $if (a.len != b.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# decodes form[0:n] of the kind into the second tree
+$fn: decode(kind: uint64, n: uint64, d: &mut SerDoc, e: &mut SerError) -> int64 {
+    ser_doc_init(d, &mut other_nodes[0:64], &mut other_arena[0:512], 8);
+    $if (kind == 0) { $ret ser_json_parse(d, cut[0:n], e); }
+    $if (kind == 1) { $ret ser_mp_parse(d, cut[0:n], e); }
+    $if (kind == 2) { $ret ser_cbor_parse(d, cut[0:n], e); }
+    $if (kind == 3) { $ret ser_marshal_decode(d, cut[0:n], e); }
+    $var: ValueLimits lim;
+    value_container_limits_make(VALUE_CONTAINER_LAYOUT_BYTES, VALUE_CONTAINER_CLASS_UNTRUSTED, &mut lim);
+    $var: uint64 end <- 0;
+    $ret ser_from_container(&mut lim, cut[0:n], 0, d, &mut end);
+}
+
+$fn: one(kind: uint64, d: &mut SerDoc, json_len: int64) -> int64 {
+    $var: SerError e;
+    $var: int64 n <- 0;
+    $if (kind == 0) { n <- ser_json_write(d, &mut form[0:512], &mut e); }
+    $if (kind == 1) { n <- ser_mp_write(d, &mut form[0:512], &mut e); }
+    $if (kind == 2) { n <- ser_cbor_write(d, &mut form[0:512], &mut e); }
+    $if (kind == 3) { n <- ser_marshal_encode(d, &mut form[0:512], &mut e); }
+    $if (kind == 4) {
+        $var: ValueLimits lim;
+        value_container_limits_make(VALUE_CONTAINER_LAYOUT_BYTES, VALUE_CONTAINER_CLASS_UNTRUSTED, &mut lim);
+        $var: uint64 end <- 0;
+        $if (ser_to_container(&mut lim, d, &mut body[0:1024], &mut form[0:512], 0, &mut end) != VALUE_CONTAINER_OK) { $ret 1; }
+        # the end of a container value is counted in bits
+        n <- ((end + 7) // 8) as int64;
+    }
+    $if (n <= 0) { $ret 1; }
+    $var: uint64 len <- n as uint64;
+    $var: uint64 i <- 0;
+    $while (i < len) { cut[i] <- form[i]; i += 1; }
+    $var: SerDoc back;
+    $if (decode(kind, len, &mut back, &mut e) != 0) { $ret 2; }
+    $var: int64 m <- ser_json_write(&mut back, &mut again[0:512], &mut e);
+    $if (m != json_len || !equal(again[0:m as uint64], text[0:m as uint64])) { $ret 3; }
+    # every cut is refused; a cut text may still be a value only for the empty text, which is none
+    i <- 0;
+    $while (i < len) {
+        $if (decode(kind, i, &mut back, &mut e) == 0) { $ret 4; }
+        i += 1;
+    }
+    # every byte replaced in turn: any answer, no trap, and an accepted tree can be written
+    i <- 0;
+    $while (i < len) {
+        $var: uint64 v <- 0;
+        $while (v < 256) {
+            cut[i] <- v as uint8;
+            $if (decode(kind, len, &mut back, &mut e) == 0) { ser_json_write(&mut back, &mut again[0:512], &mut e); }
+            v += 1;
+        }
+        cut[i] <- form[i];
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: SerDoc d;
+    ser_doc_init(&mut d, &mut nodes[0:64], &mut arena[0:512], 0);
+    $var: SerError e;
+    $if (ser_json_parse(&mut d, source(), &mut e) != 0) { $ret 1; }
+    $var: int64 n <- ser_json_write(&mut d, &mut text[0:512], &mut e);
+    $if (n != source().len as int64 || !equal(text[0:n as uint64], source())) { $ret 2; }
+    $var: uint64 kind <- 0;
+    $while (kind < 5) {
+        $if (kind != 1 && kind != 2) {
+            $var: int64 bad <- one(kind, &mut d, n);
+            $if (bad != 0) { $ret 10 * (kind as int64 + 1) + bad; }
+        }
+        kind += 1;
+    }
+    # numbers kept as text have no MessagePack or CBOR form; without them both carry the tree
+    $if (ser_mp_write(&mut d, &mut form[0:512], &mut e) >= 0 || e.kind != SER_ERR_UNSUPPORTED) { $ret 66; }
+    $if (ser_cbor_write(&mut d, &mut form[0:512], &mut e) >= 0 || e.kind != SER_ERR_UNSUPPORTED) { $ret 67; }
+    $var: str plain <- "{\"a\":[1,-2,-9223372036854775808,9223372036854775807,true,false,null,\"x\\ny\"],\"b\":{}}";
+    ser_doc_init(&mut d, &mut nodes[0:64], &mut arena[0:512], 0);
+    $if (ser_json_parse(&mut d, plain, &mut e) != 0) { $ret 68; }
+    n <- ser_json_write(&mut d, &mut text[0:512], &mut e);
+    $if (n != plain.len as int64 || !equal(text[0:n as uint64], plain)) { $ret 69; }
+    kind <- 0;
+    $while (kind < 5) {
+        $var: int64 bad <- one(kind, &mut d, n);
+        $if (bad != 0) { $ret 100 + 10 * (kind as int64 + 1) + bad; }
+        kind += 1;
+    }
+    # limits: depth, node table, output
+    $var: SerDoc small;
+    ser_doc_init(&mut small, &mut other_nodes[0:64], &mut other_arena[0:512], 3);
+    $if (ser_json_parse(&mut small, "[[[[1]]]]", &mut e) == 0 || e.kind != SER_ERR_DEPTH) { $ret 61; }
+    ser_doc_init(&mut small, &mut other_nodes[0:3], &mut other_arena[0:512], 0);
+    $if (ser_json_parse(&mut small, "[1,2,3,4]", &mut e) == 0 || e.kind != SER_ERR_LIMIT) { $ret 62; }
+    $if (ser_json_write(&mut d, &mut again[0:5], &mut e) >= 0 || ser_marshal_encode(&mut d, &mut again[0:5], &mut e) >= 0) { $ret 63; }
+    $if (ser_mp_write(&mut d, &mut again[0:5], &mut e) >= 0 || ser_cbor_write(&mut d, &mut again[0:5], &mut e) >= 0) { $ret 64; }
+    $if (ser_error_id(SER_ERR_DEPTH) != SER_ERR_DEPTH || ser_error_message(SER_ERR_TRAILING).len == 0) { $ret 65; }
+    $ret 0;
+}

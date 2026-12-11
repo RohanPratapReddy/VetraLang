@@ -1,0 +1,25 @@
+$lang: 6;
+# integer quotients of negative operands in the raster and sound units are cut toward zero.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/raster_images/pixels;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/sound_samples/samples;
+
+$fn: filtered(sample: uint8) -> uint8 {
+    $var: RasterImage image <- raster_new(1, 1, 1).unwrap();
+    image.samples[0] <- sample;
+    $var: $list[int64] kernel <- [-3];
+    $var: RasterImage out <- raster_convolve(&image, &kernel, 1, 2, 100).unwrap();
+    $ret out.samples[0];
+}
+
+$test: "negative_weighted_sums_are_cut_toward_zero" {
+    # -3 / 2 gives -1 when cut toward zero and -2 when floored
+    assert_eq(filtered(1), 99);
+    assert_eq(filtered(0), 100);
+}
+
+$test: "negative_averages_are_cut_toward_zero" {
+    $var: $list[int16] pair <- [-1, -2];
+    $var: $list[int16] mono <- sound_mix_to_one(&pair, 2).unwrap();
+    assert_eq(mono.len(), 1);
+    assert_eq(mono[0], -1);
+}

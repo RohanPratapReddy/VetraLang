@@ -1,0 +1,22 @@
+# the reach guard of inheritance-and-composition.md 4.1 on the AoT side: a store into an inherited attribute through a base reference
+# is "rw" while the object's level is still at or above the level that grants it. The vtable of every polymorphic class carries its
+# level at word -1, so the check is one load and one compare; a write at a level that no longer grants it traps instead of silently
+# corrupting the parent's state
+$cls: ($name <- "Base") {
+    if $pcls { $iht::$all { value -> $depth <- 1; }; };
+    $var: int64 value;
+    $mtd: $init(int64 v) { $cslf.value <- v; }
+    $mtd: poke(int64 v) -> void { $cslf.value <- v; }
+    $mtd: get() -> int64 { $ret $cslf.value; }
+}
+$cls: ($name <- "Kid"; $parent <- "Base") {
+    if $chcls { $iht::$all; };
+}
+$fn: touch(b: &mut Base) -> void { b.poke(42); }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Kid k <- Kid(1);
+    # the level of the object (L1) is still inside the window the parent's $depth of 1 gives, so the write is legal
+    touch(&mut k);
+    $if (k.get() != 42) { $ret 1; }
+    $ret 0;
+}

@@ -1,0 +1,39 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit(ARCH_X86_4, 2, 2048);
+    $var: int64 t <- g_tok;
+    # frames in every present tier
+    $var: int64 tier <- 0;
+    $while (tier < TIER_COUNT) {
+        $if (!tier_absent(m, tier)) {
+            $var: int64 f <- allocate_frames(m, t, tier, 4, 1, 77);
+            $if (f < 0 || fm_state(m, f) != FS_USED) { $ret 1 + tier; }
+            $if (free_frames(m, t, f, 4) != 0 || fm_state(m, f) != FS_FREE) { $ret 10 + tier; }
+        }
+        tier <- tier + 1;
+    }
+    $if (allocate_frames(m, 12345, TIER_DRAM, 1, 1, 1) >= 0) { $ret 20; }
+    $if (free_frames(m, t, tier_first(m, TIER_DRAM), 1) != E_ALLOCATED_SPACE_VIOLATION) { $ret 21; }
+    # the pool moves with resize_tier and never below the minimum
+    $var: int64 c0 <- tier_claimed(m, TIER_DRAM);
+    $if (resize_tier(m, t, TIER_DRAM, c0 + 64) != c0 + 64 || resize_tier(m, t, TIER_DRAM, c0) != c0) { $ret 22; }
+    $if (resize_tier(m, t, TIER_DRAM, 0) < bud(m, TIER_DRAM, BUD_MIN)) { $ret 23; }
+    # map, translate, reverse translate, pin, shootdown, retire, compact, unmap
+    $var: int64 h <- map(m, t, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, 0);
+    $if (h <= 0) { $ret 24; }
+    $var: int64 p <- vmmu_handle_ptr(m, h);
+    $var: int64 pa <- translate(m, 1, p, 8, ACC_READ);
+    $if (pa < 0 || reverse_translate(m, t, pa) < 0) { $ret 25; }
+    $if (pin(m, t, 1, h) != h) { $ret 26; }
+    $if (shootdown(m, t, 1, ptr_offset(p), 4096) != 0) { $ret 27; }
+    $if (compact(m, t, TIER_DRAM) < 0) { $ret 28; }
+    $if (translate(m, 2, p, 8, ACC_READ) >= 0) { $ret 29; }
+    vmmu_unpin(m, t, 1, h);
+    $if (unmap(m, t, 1, h) != 0) { $ret 30; }
+    $if (translate(m, 1, p, 8, ACC_READ) >= 0) { $ret 31; }
+    $var: int64 h2 <- map(m, t, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, 0);
+    $var: int64 pf <- vmmu_handle_pfn(m, t, h2);
+    $if (retire(m, t, pf) != 0 || fm_state(m, pf) != FS_RETIRED) { $ret 32; }
+    $ret 0;
+}

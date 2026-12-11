@@ -1,0 +1,26 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/executor;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/routing;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (routing_boot() != R_OK) { $ret 1; }
+    $if (worker_attach(1) != R_OK) { $ret 2; }
+    # priority inheritance and the stack classes
+    $var: uint64 own <- routine_new(KIND_ROUTINE, LANE_BACKGROUND, 9, 0);
+    $if (prio_boost(own, LANE_CRITICAL) != R_OK) { $ret 40; }
+    $var: uint64 lb <- r_lane[own & 0xFFFFFFFF];
+    $if (lb != LANE_CRITICAL) { $ret 41; }
+    prio_restore(own);
+    $var: uint64 la <- r_lane[own & 0xFFFFFFFF];
+    $if (la != LANE_BACKGROUND) { $ret 42; }
+    $var: uint64 sr <- routine_new(KIND_ROUTINE, LANE_STANDARD, 10, 0);
+    routine_start(1, sr, 50);
+    $var: uint64 sp <- sched_pick(1, 50);
+    sched_run_begin(1, sp, 50);
+    $if (routine_stack_check(1, 10000) != R_OK) { $ret 43; }
+    $if (routine_stack_check(1, 20000) != R_DENIED) { $ret 44; }
+    $var: uint64 le2 <- last_error;
+    $if (le2 != 9444) { $ret 45; }
+    $if (fallback_request(9) == R_OK || fallback_request(FR_STORM) != R_OK) { $ret 46; }
+    $ret 0;
+}

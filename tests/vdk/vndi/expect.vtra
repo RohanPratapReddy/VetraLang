@@ -1,0 +1,28 @@
+$lang: 6;
+# the assertion helper of the naming tests: one line per failed expectation and a count at the end
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+$struct: tally { uint64 passed; uint64 failed; }
+
+$fn: say(str text) -> void {
+    $var: $list[uint8] b <- vndi_bytes_of(text);
+    vndi_write_descriptor(1, &b);
+}
+$fn: expect(&mut tally t, str name, bool ok) -> void {
+    $if (ok) { t.passed <- t.passed + 1; }
+    $else { t.failed <- t.failed + 1; say("FAIL " + name + "\n"); }
+}
+$fn: done(&tally t) -> int64 {
+    say("passed " + str_from_u64(t.passed) + " failed " + str_from_u64(t.failed) + "\n");
+    $if (t.failed == 0 && t.passed > 0) { $ret 0; }
+    $ret 1;
+}
+$fn: unhex(str s) -> $list[uint8] {
+    $match (vndi_hex_decode(s)) { Some(b) => { $ret b; } None => { say("bad hex in test\n"); $var: $list[uint8] none; $ret none; } }
+}
+$fn: pattern(uint64 n) -> $list[uint8] {
+    $var: $list[uint8] out;
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(((i * 7 + 3) & 255) as uint8); i <- i + 1; }
+    $ret out;
+}

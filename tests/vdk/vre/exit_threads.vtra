@@ -1,0 +1,100 @@
+$lang: 6;
+# exit_threads.vtra : the library exit registries used by several threads. Registration races fill the table exactly once, every accepted handler
+# runs once, and a process whose other threads keep registering still ends. The exit status is 100 for the races, 200 for the endings, plus the
+# failed check.
+$import: ../../../vetra/vdk/vre/vlib/_base/errors/runtime/handling;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/clib/system/process;
+$import: ../../../vetra/vdk/vre/vlib/_base/concurrency/execution/threads;
+$import: ../../../vetra/vdk/vre/vlib/_base/sync/primitives/base/word_ops;
+
+$static: Arr[ConcThread:4] workers;
+$static: uint64 gate;
+$static: uint64 ran;
+$static: uint64 c_ran;
+
+$fn: tally() -> void { ran += 1; }
+$fn: c_tally() -> void { c_ran += 1; }
+
+$fn: gate_word() -> &mut uint8 { $unsafe { $ret (&mut gate) as ptr as &mut uint8; } }
+$fn: wait_gate() -> void { $while (atomic_load_u64(gate_word()) == 0) { conc_this_thread_yield(); } }
+
+# offers twenty registrations to each table; the result is the number accepted, library in the low half, c in the high half
+$fn: offer(arg: uint64) -> int64 {
+    wait_gate();
+    $var: int64 accepted <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 20) {
+        $if (at_exit(tally) == ERRS_OK) { accepted += 1; }
+        $if (c_atexit(c_tally) == 0) { accepted += 65536; }
+        i += 1;
+    }
+    $ret accepted;
+}
+
+$fn: races() -> int64 {
+    $var: uint64 round <- 0;
+    $while (round < 100) {
+        atomic_store_u64(gate_word(), 0);
+        ran <- 0;
+        c_ran <- 0;
+        $var: uint64 i <- 0;
+        $while (i < 4) { $if (conc_thread_spawn(&mut workers[i], offer, i, 65536) != 0) { $ret 1; } i += 1; }
+        atomic_store_u64(gate_word(), 1);
+        $var: int64 total <- 0;
+        i <- 0;
+        $while (i < 4) {
+            $var: int64 got <- 0;
+            $if (conc_thread_join(&mut workers[i], 5000000000, &mut got) != 0) { $ret 2; }
+            total += got;
+            i += 1;
+        }
+        $var: int64 library <- total % 65536;
+        $var: int64 c <- total // 65536;
+        $if (library != 32) { $ret 3; }
+        # the c table is emptied only at the end of the process: the first round fills it
+        $if ((round == 0 && c != 32) || (round != 0 && c != 0)) { $ret 4; }
+        $if (at_exit_run() != 32 || ran != 32 || at_exit_run() != 0) { $ret 5; }
+        round += 1;
+    }
+    $ret 0;
+}
+
+$fn: keep_offering(arg: uint64) -> int64 {
+    $loop {
+        at_exit(tally);
+        c_atexit(c_tally);
+    }
+    $ret 0;
+}
+
+# a child whose threads never stop registering ends through the library exit; it must end, with its status
+$fn: ending(kind: uint64) -> int64 {
+    $var: int64 pid <- $sys_call(57);
+    $if (pid == 0) {
+        $sys_call(37, 5);
+        at_exit(tally);
+        c_atexit(c_tally);
+        $var: uint64 i <- 0;
+        $while (i < 3) { $if (conc_thread_spawn(&mut workers[i], keep_offering, i, 65536) != 0) { $sys_exit(9); } i += 1; }
+        conc_this_thread_sleep_ns(2000000);
+        $if (kind == 0) { exit_process(7); }
+        c_exit(7);
+        $sys_exit(8);
+    }
+    $var: Arr[uint32:1] status;
+    $if ($sys_call(61, pid, status.ptr, 0, 0) != pid) { $ret 1; }
+    $if (status[0] != 7 * 256) { $ret 2; }
+    $ret 0;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: int64 bad <- races();
+    $if (bad != 0) { $ret 100 + bad; }
+    $var: uint64 i <- 0;
+    $while (i < 40) {
+        bad <- ending(i % 2);
+        $if (bad != 0) { $ret 200 + bad * 10 + (i % 2) as int64; }
+        i += 1;
+    }
+    $ret 0;
+}

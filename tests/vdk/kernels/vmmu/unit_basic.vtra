@@ -1,0 +1,57 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: make() -> ptr {
+    $var: Arr[int64:80] cfg;
+    vmmu_default_config((&cfg) as ptr, ARCH_X86_4, 4, 512, 7);
+    $var: int64 e <- 0;
+    $ret vmmu_create((&cfg) as ptr, (&e) as ptr);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- make();
+    $if (!vmmu_valid(m)) { $ret 1; }
+    # CRC32C of "123456789" is 0xE3069283
+    $var: ptr s <- "123456789";
+    $if (mm_crc32c(m, s, 9, 0) != 0xE3069283) { $ret 2; }
+    # ECC: a clean word, a single flipped data bit is corrected, two flipped bits are detected
+    pm_w64(m, 4096, 0x1122334455667788);
+    $if (pm_r64(m, 4096) != 0x1122334455667788 || hd(m, H_PM_STATUS) != 0) { $ret 3; }
+    $var: int64 b <- 0;
+    $while (b < 64) {
+        pm_w64(m, 8192, 0x0123456789ABCDEF);
+        pm_inject_data(m, 8192, b);
+        $var: int64 v <- pm_r64(m, 8192);
+        $if (v != 0x0123456789ABCDEF || hd(m, H_PM_STATUS) != 1) { $ret 10 + b; }
+        $if (pm_r64(m, 8192) != 0x0123456789ABCDEF || hd(m, H_PM_STATUS) != 0) { $ret 100; }
+        b <- b + 1;
+    }
+    b <- 0;
+    $while (b < 8) {
+        pm_w64(m, 8192, 0x0123456789ABCDEF);
+        pm_inject_ecc(m, 8192, b);
+        $var: int64 v2 <- pm_r64(m, 8192);
+        $if (v2 != 0x0123456789ABCDEF || hd(m, H_PM_STATUS) != 1) { $ret 120 + b; }
+        b <- b + 1;
+    }
+    pm_w64(m, 8192, 0x0123456789ABCDEF);
+    pm_inject_data(m, 8192, 3);
+    pm_inject_data(m, 8192, 41);
+    pm_r64(m, 8192);
+    $if (hd(m, H_PM_STATUS) != 2) { $ret 130; }
+    # TMR of the control block
+    ctl_set(m, C_EPOCH, 77);
+    store_i64(ctl_b(m) + C_EPOCH * 8, 5);
+    $if (ctl_get(m, C_EPOCH) != 77) { $ret 140; }
+    $if (ctl_scrub(m) != 1) { $ret 141; }
+    $if (load_i64(ctl_b(m) + C_EPOCH * 8) != 77) { $ret 142; }
+    # the pool starts as a part of the free frames and grows on demand
+    $if (tier_claimed(m, TIER_DRAM) != 128 || tier_free(m, TIER_DRAM) != 128 || tier_hostfree(m, TIER_DRAM) != 384) { $ret 150; }
+    $var: int64 p0 <- fa_alloc(m, TIER_DRAM, 4, 1, 9);
+    $if (p0 < 0 || tier_free(m, TIER_DRAM) != 124) { $ret 151; }
+    $var: int64 p1 <- fa_alloc(m, TIER_DRAM, 200, 1, 9);
+    $if (p1 >= 0) { $ret 152; }
+    p1 <- fa_alloc_budget(m, TIER_DRAM, 200, 1, 9);
+    $if (p1 < 0 || tier_claimed(m, TIER_DRAM) <= 128) { $ret 153; }
+    $if (tier_claimed(m, TIER_DRAM) > 512 - 51) { $ret 154; }
+    fa_release(m, p1, 200, true);
+    fa_release(m, p0, 4, true);
+    $ret 0;
+}

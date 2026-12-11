@@ -1,0 +1,98 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$fn: fl(int64 v, int64 d) -> int64 { $ret st_f32_bits((v as float32) / (d as float32)); }
+$fn: fabsd(ptr a, ptr b, int64 i) -> float32 { $ret st_fabs(st_f32_make(vm_rd32(a, i * 4)) - st_f32_make(vm_rd32(b, i * 4))); }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    # half precision
+    $if (st_f16_from_bits(st_f32_bits(1.0)) != 0x3C00 || st_f16_from_bits(st_f32_bits(65504.0)) != 0x7BFF || st_f16_from_bits(0xC0000000) != 0xC000) { $ret 2; }
+    $if (st_f16_to_bits(0x3C00) != st_f32_bits(1.0) || st_f16_to_bits(0x0001) != st_f32_bits(st_f32_make(0x33800000))) { $ret 3; }
+    $var: int64 R <- 3;
+    $var: int64 C <- 70;
+    $var: ptr src <- $sys_mmap(1 <&s 20) as ptr;
+    $var: ptr back <- $sys_mmap(1 <&s 20) as ptr;
+    $var: ptr back2 <- $sys_mmap(1 <&s 20) as ptr;
+    $var: ptr fr <- $sys_mmap(1 <&s 21) as ptr;
+    $var: int64 i <- 0;
+    $while (i < R * C) { vm_wr32(src, i * 4, fl(((i * 37) % 2001) - 1000, 16)); i <- i + 1; }
+    # every tier, symmetric, asymmetric and planar: the error is at most half the scale (plus the rounding of the half scale)
+    $var: int64 tier <- 1;
+    $while (tier <= 6) {
+        $var: int64 fm <- 0;
+        $while (fm < 4) {
+            $var: int64 fln <- st_compress_qblock(src, R, C, tier, 5, fm, fr, 1 <&s 21, 1);
+            $if (fln < 0) { $ret 10 + tier; }
+            $if (st_decode(fr, fln, back, R * C * 4 + 64) != R * C * 4) { $ret 20 + tier; }
+            # idempotent: encoding the decoded tensor again and decoding gives the same values
+            $var: int64 f2 <- st_compress_qblock(back, R, C, tier, 5, fm, fr, 1 <&s 21, 1);
+            $if (f2 < 0 || st_decode(fr, f2, back2, R * C * 4 + 64) != R * C * 4) { $ret 30 + tier; }
+            $var: int64 bad <- 0;
+            $var: float32 worst <- 0.0;
+            i <- 0;
+            $while (i < R * C) { $var: float32 e <- fabsd(src, back, i); $if (e > worst) { worst <- e; } i <- i + 1; }
+            $var: float32 absmax <- 125.0;
+            $var: float32 bound <- absmax / (st_tier_qmax(tier) as float32) * 0.5 * 1.02 + 0.01;
+            $if ((fm & 1) != 0) { bound <- absmax * 2.0 / ((((1 <&s st_tier_bits(tier)) - 1)) as float32) * 0.5 * 1.05 + 0.1; }
+            $if (worst > bound) { $ret 40 + tier; }
+            fm <- fm + 1;
+        }
+        tier <- tier + 1;
+    }
+    # a group of zeros has a zero scale and decodes to zeros
+    vm_mem_zero(src, 400);
+    $var: int64 fz <- st_compress_qblock(src, 1, 64, 4, 5, 0, fr, 1 <&s 21, 1);
+    $if (fz < 0 || st_decode(fr, fz, back, 300) != 256 || !st_is_zero(back, 256)) { $ret 50; }
+    # not a number and infinity are refused; bad parameters are refused
+    vm_wr32(src, 8, 0x7FC00000);
+    $if (st_compress_qblock(src, 1, 64, 4, 5, 0, fr, 1 <&s 21, 1) != 0 - 8391) { $ret 51; }
+    $if (st_compress_qblock(src, 1, 64, 9, 5, 0, fr, 1 <&s 21, 1) >= 0 || st_compress_qblock(src, 1, 64, 4, 1, 0, fr, 1 <&s 21, 1) >= 0) { $ret 52; }
+    # outliers: mode one keeps the largest of a group, mode two keeps whole columns, both to half float precision
+    i <- 0;
+    $while (i < R * C) { vm_wr32(src, i * 4, fl(((i * 37) % 21) - 10, 4)); i <- i + 1; }
+    vm_wr32(src, 5 * 4, fl(6000, 1));
+    vm_wr32(src, (C + 40) * 4, fl(0 - 4000, 1));
+    $var: int64 fo <- st_compress_qoutlier(src, R, C, 4, 5, 0, 1, 1, 6.0, fr, 1 <&s 21, 1);
+    $if (fo < 0 || st_decode(fr, fo, back, R * C * 4 + 64) != R * C * 4) { $ret 53; }
+    $if (fabsd(src, back, 5) > 4.0 || fabsd(src, back, C + 40) > 4.0) { $ret 54; }
+    $var: int64 plain <- st_compress_qblock(src, R, C, 4, 5, 0, fr, 1 <&s 21, 0);
+    $var: int64 fo2 <- st_compress_qoutlier(src, R, C, 4, 5, 0, 2, 0, 100.0, fr, 1 <&s 21, 1);
+    $if (fo2 < 0 || st_decode(fr, fo2, back2, R * C * 4 + 64) != R * C * 4) { $ret 55; }
+    $if (fabsd(src, back2, 5) > 4.0 || fabsd(src, back2, C + 40) > 4.0) { $ret 56; }
+    # the other elements are better than without the outlier columns
+    $var: float32 w1 <- 0.0;
+    $var: float32 w2 <- 0.0;
+    $var: int64 plain_len <- st_compress_qblock(src, R, C, 4, 5, 0, fr, 1 <&s 21, 1);
+    $var: ptr back3 <- $sys_mmap(1 <&s 20) as ptr;
+    st_decode(fr, plain_len, back3, R * C * 4 + 64);
+    i <- 0;
+    $while (i < R * C) { $if (i % C != 5 && i != C + 40) { $var: float32 a <- fabsd(src, back2, i); $var: float32 b <- fabsd(src, back3, i); $if (a > w1) { w1 <- a; } $if (b > w2) { w2 <- b; } } i <- i + 1; }
+    $if (!(w1 < w2)) { $ret 57; }
+    # codebook with sixteen levels
+    $var: ptr tab <- $sys_mmap(4096) as ptr;
+    i <- 0;
+    $while (i < 16) { vm_wr16(tab, i * 2, st_f16_from_bits(st_f32_bits(((i - 8) as float32) / 8.0))); i <- i + 1; }
+    i <- 0;
+    $while (i < R * C) { vm_wr32(src, i * 4, fl(((i * 29) % 17) - 8, 8)); i <- i + 1; }
+    $var: int64 fcb <- st_compress_qcodebook(src, R, C, 4, 5, tab, fr, 1 <&s 21, 1);
+    $if (fcb < 0 || st_decode(fr, fcb, back, R * C * 4 + 64) != R * C * 4) { $ret 58; }
+    i <- 0;
+    $while (i < R * C) { $if (fabsd(src, back, i) > 0.13) { $ret 59; } i <- i + 1; }
+    # micro floats: values that the format holds come back exactly; a huge value saturates
+    $var: int64 fmt <- 1;
+    $while (fmt <= 3) {
+        i <- 0;
+        $while (i < 16) { vm_wr32(src, i * 4, st_f32_bits(st_mf_val_to_f(st_mf_decode(i * 7 % ((1 <&s (st_mf_eb(fmt) + st_mf_mb(fmt))) - 1), fmt)))); i <- i + 1; }
+        vm_wr32(src, 15 * 4, st_f32_bits(1000000.0));
+        $var: int64 fm2 <- st_compress_micro(src, 64, fmt, fr, 1 <&s 21, 1);
+        $if (fm2 < 0 || st_decode(fr, fm2, back, 300) != 64) { $ret 60 + fmt; }
+        i <- 0;
+        $while (i < 14) { $if (vm_rd32(back, i * 4) != vm_rd32(src, i * 4)) { $ret 64 + fmt; } i <- i + 1; }
+        $var: int64 maxc <- (1 <&s (st_mf_eb(fmt) + st_mf_mb(fmt))) - 1;
+        $if (vm_rd32(back, 15 * 4) != st_mf_decode(maxc, fmt)) { $ret 68 + fmt; }
+        fmt <- fmt + 1;
+    }
+    $ret 0;
+}
+$fn: st_mf_val_to_f(int64 bits) -> float32 { $ret st_f32_make(bits); }

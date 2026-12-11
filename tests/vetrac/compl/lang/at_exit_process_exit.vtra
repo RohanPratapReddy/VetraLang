@@ -1,0 +1,11 @@
+$fn: say(ptr s) -> void { $sys_write(1, s, 1); }
+$fn: first() -> void { say("a"); }
+$fn: leave() -> void { say("b"); process_exit(7); }
+$fn: deep(int64 n) -> void { $if (n == 0) { process_exit(3); } deep(n - 1); }
+$main {
+    at_exit(first);
+    at_exit(leave);
+    say("m");
+    deep(4);
+    say("x");
+}

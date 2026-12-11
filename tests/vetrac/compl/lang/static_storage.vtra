@@ -1,0 +1,46 @@
+# module level static storage: scalars, arrays with constant elements, nested arrays, records and text, read and written
+$const: uint32 STEP <- 3;
+$struct:Pair {
+    int64 a;
+    str name;
+}
+$static: uint64 hits;
+$static: uint64 limit <- 40;
+$static: bool open <- true;
+$static: Arr[uint32:4] round_k <- [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, STEP
+];
+$static: Arr[uint8:5] bytes <- [1, 2, 3, 4, 5];
+$static: Arr[int64:3] signed_k <- [-1, 2, -3];
+$static: Arr[Arr[uint16:2]:2] grid <- [[1, 2], [3, 4]];
+$static: Arr[int64:1000] zeroed;
+$static: Arr[uint8:16] none <- [];
+$static: str title <- "static text";
+$static: Pair pair <- Pair { a: 9, name: "nine" };
+$static: Arr[str:2] words <- ["one", "three"];
+
+$fn: bump() -> uint64 { hits <- hits + 1; $ret hits; }
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    bump();
+    bump();
+    $if (bump() != 3) { $ret 1; }
+    $if (limit != 40 || !open) { $ret 2; }
+    $if (round_k[0] != 0x428a2f98 || round_k[2] != 0xb5c0fbcf || round_k[3] != 3) { $ret 3; }
+    $var: uint64 sum <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 5) { sum <- sum + (bytes[i] as uint64); i <- i + 1; }
+    $if (sum != 15) { $ret 4; }
+    bytes[4] <- 50;
+    $if (bytes[4] != 50) { $ret 5; }
+    $if (signed_k[0] + signed_k[1] + signed_k[2] != -2) { $ret 6; }
+    $if (grid[1][0] != 3 || grid[0][1] != 2) { $ret 7; }
+    zeroed[999] <- 7;
+    $if (zeroed[999] + zeroed[0] != 7 || none[15] != 0) { $ret 8; }
+    $if (title != "static text" || title.len() != 11) { $ret 9; }
+    $if (pair.a != 9 || pair.name != "nine") { $ret 10; }
+    $if (words[0] != "one" || words[1] != "three") { $ret 11; }
+    title <- words[1];
+    $if (title != "three") { $ret 12; }
+    $ret 0;
+}

@@ -1,0 +1,137 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
+$import: h;
+$fn: fillp(ptr p, uint64 n, uint64 seed) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { gs8(p, i, ((i * 31 + seed * 7 + (i // 7)) & 255)); i <- i + 1; }
+}
+$fn: bind_write(ptr g, uint64 ten, uint64 flags, ptr data, uint64 len, ptr err) -> uint64 {
+    $var: uint64 h <- got_bind(g, ten, 0, TIER_DRAM, 0, len, flags, err);
+    $if (h == 0) { $ret 0; }
+    $if (got_write(g, ten, h, 0, data, len) != E_NONE) { $ret 0; }
+    $ret h;
+}
+$fn: same(ptr g, uint64 ten, uint64 h, ptr want, uint64 len, ptr tmp) -> bool {
+    g_zero(tmp, len);
+    $if (got_read(g, ten, h, 0, tmp, len) != E_NONE) { $ret false; }
+    $ret g_equal(tmp, want, len);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr g <- $sys_mmap(268435456) as ptr;
+    $if (vg_setup(g, 8192, 20) != E_NONE) { $ret 1; }
+    $var: uint64 s <- vg_session(g);
+    $var: ptr sc <- $sys_mmap(4194304) as ptr;
+    $var: ptr err <- sc;
+    $var: ptr dp <- sc + 65536;      # content of A and B: pages P and Q
+    $var: ptr dc <- sc + 131072;     # content of C: P with sixteen words changed
+    $var: ptr tmp <- sc + 262144;
+    $var: ptr big <- sc + 524288;
+    fillp(dp, 4096, 1);
+    fillp(dp + 4096, 4096, 2);
+    g_copy(dc, dp, 4096);
+    $var: uint64 w <- 0;
+    $while (w < 16) { gs64(dc, w * 8, gl64(dc, w * 8) + 1000 + w); w <- w + 1; }
+    $var: uint64 used0 <- pb_used(g, TIER_DRAM);
+    $var: uint64 ha <- bind_write(g, 0, 0, dp, 8192, err);
+    $var: uint64 hb <- bind_write(g, 0, 0, dp, 8192, err);
+    $var: uint64 hc <- bind_write(g, 0, 0, dc, 4096, err);
+    $var: uint64 hd <- bind_write(g, 1, 0, dp, 8192, err);
+    $var: uint64 hs <- bind_write(g, 0, F_SECRET, dp, 8192, err);
+    $var: uint64 hp <- bind_write(g, 0, 0, dp, 8192, err);
+    $if (ha == 0 || hb == 0 || hc == 0 || hd == 0 || hs == 0 || hp == 0) { $ret 2; }
+    $if (got_pin(g, 0, hp) != E_NONE) { $ret 3; }
+    $var: uint64 used1 <- pb_used(g, TIER_DRAM);
+    $if (used1 != used0 + 2 + 2 + 1 + 2 + 2 + 2) { $ret 4; }
+    # the scanner: the P family (A0, B0, C0) and the Q family (A1, B1) share two origins; D (other tenant), S (secret) and P (pinned) stay alone
+    $var: uint64 looked <- dedup_scan(g, 100, false);
+    $if (looked == 0) { $ret 5; }
+    $var: uint64 pass <- 0;
+    $while (pass < 3) { dedup_scan(g, 100, false); pass <- pass + 1; }
+    $var: ptr st <- sc + 1000;
+    got_dedup_stats(g, st);
+    $if (gl64(st, 8) != 2) { $ret 6; }
+    $if (gl64(st, 16) + gl64(st, 24) != 5) { $ret 7; }
+    $if (gl64(st, 24) < 1) { $ret 8; }
+    $if (gl64(st, 0) < 4 * 4096) { $ret 9; }
+    got_reclaim(g);
+    $if (pb_used(g, TIER_DRAM) > used1 - 3) { $ret 10; }
+    # nothing changed for the readers
+    $if (!same(g, 0, ha, dp, 8192, tmp)) { $ret 11; }
+    $if (!same(g, 0, hb, dp, 8192, tmp)) { $ret 12; }
+    $if (!same(g, 0, hc, dc, 4096, tmp)) { $ret 13; }
+    $if (!same(g, 1, hd, dp, 8192, tmp)) { $ret 14; }
+    $if (!same(g, 0, hs, dp, 8192, tmp)) { $ret 15; }
+    # a secret handle, a pinned handle and another tenant's handle were never linked
+    $var: ptr rs <- owner_row(g, 0, hs, err);
+    $var: uint64 pi <- 0;
+    $while (pi < 2) {
+        $if (gl8(pe_at(u_ptr(gl64(rs, R_PT)), pi), P_MODE) != DM_STANDALONE) { $ret 16; }
+        pi <- pi + 1;
+    }
+    $var: ptr rd <- owner_row(g, 1, hd, err);
+    $if (gl8(pe_at(u_ptr(gl64(rd, R_PT)), 0), P_MODE) != DM_STANDALONE) { $ret 17; }
+    $var: ptr rpn <- owner_row(g, 0, hp, err);
+    $if (gl8(pe_at(u_ptr(gl64(rpn, R_PT)), 0), P_MODE) != DM_STANDALONE) { $ret 18; }
+    # copy on write: a write to B changes only B, and costs exactly the floor in time
+    fillp(tmp, 100, 77);
+    $var: uint64 t0 <- clock_us(g);
+    $if (got_write(g, 0, hb, 50, tmp, 100) != E_NONE) { $ret 19; }
+    $if (clock_us(g) - t0 != 8) { $ret 20; }
+    $var: ptr exp <- sc + 786432;
+    $var: ptr expc <- sc + 1048576;
+    $var: ptr dx <- sc + 1310720;
+    fillp(dx, 4096, 3);
+    g_copy(exp, dp, 8192);
+    g_copy(exp + 50, tmp, 100);
+    $if (!same(g, 0, hb, exp, 8192, big)) { $ret 21; }
+    $if (!same(g, 0, ha, dp, 8192, big)) { $ret 22; }
+    $if (!same(g, 0, hc, dc, 4096, big)) { $ret 23; }
+    # a small change to the delta page C stays a delta (in threshold) and costs the same floor
+    t0 <- clock_us(g);
+    fillp(tmp, 8, 5);
+    $if (got_write(g, 0, hc, 3000, tmp, 8) != E_NONE) { $ret 24; }
+    $if (clock_us(g) - t0 != 8) { $ret 25; }
+    g_copy(expc, dc, 4096);
+    g_copy(expc + 3000, tmp, 8);
+    $if (!same(g, 0, hc, expc, 4096, big)) { $ret 26; }
+    $if (!same(g, 0, ha, dp, 8192, big)) { $ret 27; }
+    # a divergent write (the whole page changes): the page gets a frame of its own, the origin stays for the others
+    $var: uint64 o0 <- gl64(st, 8);
+    fillp(big, 4096, 200);
+    t0 <- clock_us(g);
+    $if (got_write(g, 0, ha, 0, big, 4096) != E_NONE) { $ret 28; }
+    $if (clock_us(g) - t0 != 8) { $ret 29; }
+    $if (!same(g, 0, ha, big, 4096, tmp)) { $ret 30; }
+    $if (!same(g, 0, hb, exp, 8192, tmp)) { $ret 31; }
+    $if (!same(g, 0, hc, expc, 4096, tmp)) { $ret 32; }
+    $if (stat_get(g, ST_COW) < 1) { $ret 33; }
+    # cross tenant: only immutable shared objects that allow each other are linked
+    $var: uint64 he <- bind_write(g, 0, F_SHARED_IMMUT, dx, 4096, err);
+    $var: uint64 hf <- bind_write(g, 1, F_SHARED_IMMUT, dx, 4096, err);
+    $var: uint64 hg <- bind_write(g, 0, F_SHARED_IMMUT, dx, 4096, err);
+    $if (he == 0 || hf == 0 || hg == 0) { $ret 34; }
+    $var: uint64 lk0 <- stat_get(g, ST_LINKED);
+    dedup_scan(g, 100, false); dedup_scan(g, 100, false);
+    # without the ACL tenant 1 has no link to tenant 0's origins
+    $var: ptr rf <- owner_row(g, 1, hf, err);
+    $if (gl8(pe_at(u_ptr(gl64(rf, R_PT)), 0), P_MODE) != DM_STANDALONE) { $ret 35; }
+    $if (tenant_allow(g, 0, 1) != E_NONE || tenant_allow(g, 1, 0) != E_NONE) { $ret 36; }
+    dedup_scan(g, 100, false); dedup_scan(g, 100, false);
+    $if (gl8(pe_at(u_ptr(gl64(rf, R_PT)), 0), P_MODE) == DM_STANDALONE) { $ret 37; }
+    $if (!same(g, 1, hf, dx, 4096, tmp)) { $ret 38; }
+    # tenant 1 writes: its copy breaks away, tenant 0 sees nothing
+    fillp(tmp, 64, 9);
+    $if (got_write(g, 1, hf, 0, tmp, 64) != E_NONE) { $ret 39; }
+    $if (!same(g, 0, he, dx, 4096, big)) { $ret 40; }
+    $if (!same(g, 0, hg, dx, 4096, big)) { $ret 41; }
+    # freeing everything gives the frames back: no origin is left, the pages are back to the start
+    $if (got_free(g, 0, ha) != E_NONE || got_free(g, 0, hb) != E_NONE || got_free(g, 0, hc) != E_NONE) { $ret 42; }
+    $if (got_free(g, 1, hd) != E_NONE || got_free(g, 0, hs) != E_NONE) { $ret 43; }
+    $if (got_unpin(g, 0, hp) != E_NONE || got_free(g, 0, hp) != E_NONE) { $ret 44; }
+    $if (got_free(g, 0, he) != E_NONE || got_free(g, 1, hf) != E_NONE || got_free(g, 0, hg) != E_NONE) { $ret 45; }
+    got_reclaim(g); got_reclaim(g);
+    $if (set_count(g, origin_d(g)) != 0) { $ret 46; }
+    $if (stat_get(g, ST_LINKED) != 0 || stat_get(g, ST_DELTA_LINKED) != 0 || stat_get(g, ST_DELTA_BYTES) != 0) { $ret 47; }
+    $if (pb_used(g, TIER_DRAM) != used0) { $ret 48; }
+    $ret 0;
+}

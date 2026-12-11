@@ -1,0 +1,17 @@
+$async $fn: double_it(x: int64) -> $handle[int64] { $ret $handle[int64]::ready(x * 2); }
+$struct: Svc { int64 base; }
+$impl: Svc {
+    $async $mtd: add(n: int64) -> $handle[int64] { $ret $handle[int64]::ready($cslf.base + n); }
+}
+$async $fn: both(x: int64) -> $handle[int64] {
+    $var: int64 a <- $await double_it(x);
+    $var: Svc s;
+    s.base <- 100;
+    $var: int64 b <- $await s.add(a);
+    $ret $handle[int64]::ready(b);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: $handle[int64] h <- both(5);
+    $if (h.is_ready()) { $ret ($await h) - 100; }
+    $ret 0;
+}

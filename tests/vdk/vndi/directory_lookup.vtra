@@ -1,0 +1,194 @@
+$lang: 6;
+# the directory protocol over loopback against the test's own server (directory_server, started beside this program):
+# lookups, pages, searches and the identity question, then the replies of a hostile server. Nothing a reply names is
+# contacted or run.
+$import: ./expect;
+$import: ./signatures;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+$fn: under(str level) -> composite_name {
+    $var: composite_name n;
+    n.parts.push("far");
+    n.parts.push(level);
+    $ret n;
+}
+
+$async $fn: code_of(&context root, str level, &operation_options opt) -> uint64 {
+    $var: composite_name n <- under(level);
+    $match ($await vndi_lookup(root, &n, opt)) { Ok(_) => { $ret 0; } Err(f) => { $ret f.code as uint64; } }
+}
+
+$async $fn: refused(&mut tally t, &context root, str name, str level, vndi_error want, &operation_options opt) -> bool {
+    $var: uint64 got <- $await code_of(root, level, opt);
+    expect(t, name + " " + str_from_u64(got), got == want as uint64);
+    $ret true;
+}
+
+$async $fn: entry_origin(&mut tally t, &context root, str asked, &operation_options opt) -> uint64 {
+    $var: composite_name signed <- under("cn=signed");
+    $var: search_controls controls <- search_controls::default();
+    controls.scope <- search_scope::object;
+    $match (filter::parse(asked)) {
+        Err(_) => { expect(t, "filter", false); }
+        Ok(q) => {
+            $match ($await vndi_search(root, &signed, &q, &controls, opt)) {
+                Err(f) => { expect(t, "search_signed " + str_from_u64(f.code as uint64), false); }
+                Ok(p) => { $if (p.entries.len() == 1) { $ret p.entries[0].origin.kind as uint64; } expect(t, "one_entry", false); }
+            }
+        }
+    }
+    $ret 1000;
+}
+
+$async $fn: proper(&mut tally t, &naming_session s) -> bool {
+    $var: context root <- s.root();
+    $var: operation_options opt <- operation_options::default();
+    $var: composite_name alice <- under("cn=alice");
+    $match ($await vndi_lookup(&root, &alice, &opt)) {
+        Err(f) => { expect(t, "lookup " + str_from_u64(f.code as uint64), false); }
+        Ok(v) => {
+            expect(t, "entry_is_a_context", v.kind == value_kind::context_kind);
+            expect(t, "directory_not_signed", v.origin.kind != vndi_origin_signed);
+        }
+    }
+    $var: attribute_selection every;
+    $match ($await vndi_get_attributes(&root, &alice, &every, &opt)) {
+        Err(f) => { expect(t, "attributes " + str_from_u64(f.code as uint64), false); }
+        Ok(found) => {
+            $match (found.get("sn")) {
+                None => { expect(t, "sn_present", false); }
+                Some(a) => { expect(t, "expression_kept_as_bytes", a.values.len() == 1 && vndi_list_str(&a.values[0]) == "${jndi:ldap://203.0.113.9:1389/a}"); }
+            }
+            expect(t, "secret_attribute_withheld", found.get("userPassword").is_none());
+        }
+    }
+    $var: composite_name people <- under("ou=list");
+    $var: page_request page;
+    page.size <- 2;
+    $var: Option[cursor] next <- None;
+    $match ($await vndi_list(&root, &people, &page, &opt)) {
+        Err(f) => { expect(t, "list " + str_from_u64(f.code as uint64), false); }
+        Ok(p) => { expect(t, "first_page", p.entries.len() == 2 && p.state == completeness::more); next <- vndi_cursor_copy(&p.next); }
+    }
+    page.after <- next;
+    $match ($await vndi_list(&root, &people, &page, &opt)) {
+        Err(f) => { expect(t, "list_next " + str_from_u64(f.code as uint64), false); }
+        Ok(p) => { expect(t, "cookie_returned_to_server", p.entries.len() == 1 && p.state == completeness::complete); }
+    }
+    $var: composite_name mixed <- under("ou=mixed");
+    $var: page_request whole;
+    $match ($await vndi_list(&root, &mixed, &whole, &opt)) {
+        Err(f) => { expect(t, "mixed " + str_from_u64(f.code as uint64), false); }
+        Ok(p) => { expect(t, "outside_entry_left_out", p.entries.len() == 1 && p.state == completeness::partial); }
+    }
+    $var: composite_name inject <- under("ou=inject");
+    $var: $list[filter_argument] injected;
+    injected.push(filter_argument::text("*)(cn=*"));
+    $var: search_controls controls <- search_controls::default();
+    $match (filter::template("(cn={0})", &injected)) {
+        Err(_) => { expect(t, "template", false); }
+        Ok(q) => {
+            $match ($await vndi_search(&root, &inject, &q, &controls, &opt)) {
+                Err(f) => { expect(t, "search " + str_from_u64(f.code as uint64), false); }
+                Ok(p) => { expect(t, "filter_value_stays_one_value", p.entries.len() == 1); }
+            }
+        }
+    }
+    $await refused(t, &root, "unsigned_record_refused", "cn=thing", vndi_error::ERR_VNDI_INTEGRITY_REQUIRED, &opt);
+    $await refused(t, &root, "statement_of_another_entry", "cn=moved", vndi_error::ERR_VNDI_SIGNATURE_INVALID, &opt);
+    $await refused(t, &root, "value_not_the_signed_one", "cn=swapped", vndi_error::ERR_VNDI_SIGNATURE_INVALID, &opt);
+    $var: composite_name signed <- under("cn=signed");
+    $match ($await vndi_lookup(&root, &signed, &opt)) {
+        Err(f) => { expect(t, "record " + str_from_u64(f.code as uint64), false); }
+        Ok(v) => {
+            $var: schema_descriptor s <- schema_descriptor::new(1000, "thing", 1).text("label", 64);
+            $var: str label <- "?";
+            $match (vndi_record_verify(&s, &v.record)) {
+                Err(_) => { }
+                Ok(view) => { $match (view.text(0)) { Ok(x) => { label <- x; } Err(_) => { } } }
+            }
+            expect(t, "record_read", v.kind == value_kind::record_kind && label == "served");
+            expect(t, "record_signed", v.origin.kind == vndi_origin_signed);
+        }
+    }
+    expect(t, "entry_of_the_record_alone_is_signed", $await entry_origin(t, &root, "(cn=signed)", &opt) == vndi_origin_signed as uint64);
+    expect(t, "unsigned_attributes_lower_the_origin", $await entry_origin(t, &root, "(cn=extra)", &opt) == vndi_origin_unauthenticated as uint64);
+    $match ($await vndi_lookup(&root, &people, &opt)) {
+        Err(f) => { expect(t, "people " + str_from_u64(f.code as uint64), false); }
+        Ok(v) => {
+            $match (v.child) {
+                None => { expect(t, "child_context", false); }
+                Some(inner) => {
+                    $var: extended_request who;
+                    who.kind <- vndi_extended_who_am_i;
+                    $match ($await vndi_extended(&inner, &who, &opt)) {
+                        Err(f) => { expect(t, "who " + str_from_u64(f.code as uint64), false); }
+                        Ok(_) => { expect(t, "identity_answered", true); }
+                    }
+                }
+            }
+        }
+    }
+    $ret true;
+}
+
+$async $fn: hostile(&mut tally t, &naming_session s) -> bool {
+    $var: context root <- s.root();
+    $var: operation_options opt <- operation_options::default();
+    $var: composite_name nobody <- under("cn=nobody");
+    $match ($await vndi_lookup(&root, &nobody, &opt)) {
+        Ok(_) => { expect(t, "missing", false); }
+        Err(f) => {
+            expect(t, "missing " + str_from_u64(f.code as uint64), f.code == vndi_error::ERR_VNDI_NAME_NOT_FOUND);
+            expect(t, "diagnostic_held_apart", f.remote_text.is_some());
+        }
+    }
+    $await refused(t, &root, "unsigned_foreign_record", "cn=record", vndi_error::ERR_VNDI_INTEGRITY_REQUIRED, &opt);
+    $await refused(t, &root, "wrong_message_number", "cn=wrongid", vndi_error::ERR_VNDI_PROTOCOL_VIOLATION, &opt);
+    $await refused(t, &root, "entry_outside_base", "cn=outside", vndi_error::ERR_VNDI_ANSWER_REJECTED, &opt);
+    $await refused(t, &root, "length_beyond_limit", "cn=huge", vndi_error::ERR_VNDI_SIZE_LIMIT, &opt);
+    $await refused(t, &root, "referral_not_followed", "cn=referred", vndi_error::ERR_VNDI_REFERRAL, &opt);
+    $await refused(t, &root, "unknown_critical_control", "cn=critical", vndi_error::ERR_VNDI_CONTROL_UNSUPPORTED, &opt);
+    $await refused(t, &root, "disconnection_notice", "cn=gone", vndi_error::ERR_VNDI_COMMUNICATION_FAILED, &opt);
+    $await refused(t, &root, "not_the_protocol", "cn=garbage", vndi_error::ERR_VNDI_PROTOCOL_VIOLATION, &opt);
+    $await refused(t, &root, "closed_mid_message", "cn=cut", vndi_error::ERR_VNDI_COMMUNICATION_FAILED, &opt);
+    $await refused(t, &root, "endless_notices", "cn=flood", vndi_error::ERR_VNDI_SIZE_LIMIT, &opt);
+    $var: operation_options brief <- operation_options::default();
+    brief.deadline_ns <- Some(700000000);
+    $await refused(t, &root, "silent_server", "cn=quiet", vndi_error::ERR_VNDI_TIME_LIMIT, &brief);
+    # the connection was dropped after each of these; a proper question still gets its answer
+    $var: uint64 after <- $await code_of(&root, "cn=alice", &opt);
+    expect(t, "answers_after_hostile " + str_from_u64(after), after == 0);
+    $ret true;
+}
+
+$async $fn: run(&mut tally t) -> bool {
+    $var: str signers <- "record_signers:\n  - { id: tester, public_key: \"" + public_key_hex() + "\", mounts: [ \"far\" ] }\n";
+    $var: $list[uint8] text <- vndi_bytes_of("version: 1\nschemes:\n  - scheme: ldap\n    endpoints: [ \"127.0.0.1:47370\" ]\n    addresses: [ \"127.0.0.0/8\" ]\n    cleartext: true\nprograms:\n  - match: { signer: \"tester\" }\n    level: application\n    grant: [ \"naming:lookup:ldap://127.0.0.1:47370/\", \"naming:list:ldap://127.0.0.1:47370/\", \"naming:search:ldap://127.0.0.1:47370/\" ]\n" + signers);
+    $var: session_environment environment <- session_environment::default();
+    environment.clock <- vndi_clock::manual(1900000000000000000);
+    $match (naming_policy::from_text(&text)) { Ok(p) => { environment.policy <- p; } Err(f) => { expect(t, "policy " + str_from_u64(f.code as uint64), false); $ret false; } }
+    $var: naming_grant grant;
+    $match (grant_from_policy(&environment.policy, "tester", "")) { Ok(g) => { grant <- g; } Err(f) => { expect(t, "grant " + str_from_u64(f.code as uint64), false); $ret false; } }
+    $var: naming_config config;
+    $match (naming_config::from_text("naming:\n  tls: cleartext_where_policy_allows\n  mounts:\n    - prefix: far\n      url: \"ldap://127.0.0.1:47370/\"\n      options:\n        base: \"dc=test\"\n")) { Ok(c) => { config <- c; } Err(f) => { expect(t, "config " + str_from_u64(f.code as uint64), false); $ret false; } }
+    $var: schema_descriptor thing <- schema_descriptor::new(1000, "thing", 1).text("label", 64);
+    $match (config.schemas.add(&thing)) { Ok(_) => { } Err(_) => { expect(t, "schema", false); } }
+    $match (open_session(&config, &grant, &environment)) {
+        Err(f) => { expect(t, "open " + str_from_u64(f.code as uint64), false); $ret false; }
+        Ok(s) => { $await proper(t, &s); s.close(); }
+    }
+    # the hostile replies need a running clock: a silent server is only ever given up on when time passes
+    environment.clock <- vndi_clock::system();
+    $match (open_session(&config, &grant, &environment)) {
+        Err(f) => { expect(t, "open_again " + str_from_u64(f.code as uint64), false); $ret false; }
+        Ok(s) => { $await hostile(t, &s); s.close(); }
+    }
+    $ret true;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: tally t;
+    expect(&mut t, "ran", $await run(&mut t));
+    $ret done(&t);
+}

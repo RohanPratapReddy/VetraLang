@@ -1,0 +1,117 @@
+$lang: 6;
+# wasm_prefixed_test.vtra : saturating truncation, memory.copy and memory.fill.
+$import: ../../../vetra/others/virt/wasm;
+
+$fn: section(out: &mut $list[uint8], id: uint8, part: &$list[uint8]) -> void {
+    $assert(part.len() < 128);
+    out.push(id);
+    out.push(part.len() as uint8);
+    $var: uint64 i <- 0;
+    $while (i < part.len()) { out.push(part[i]); i <- i + 1; }
+}
+
+# one function "f" of the given parameter types and result type (0 for none), a memory of one page when asked, the code without its final end
+$fn: module(params: &$list[uint8], result: uint8, memory: bool, code: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] m <- [0, 97, 115, 109, 1, 0, 0, 0];
+    $var: $list[uint8] t <- [1, 0x60];
+    t.push(params.len() as uint8);
+    $var: uint64 i <- 0;
+    $while (i < params.len()) { t.push(params[i]); i <- i + 1; }
+    $if (result == 0) { t.push(0); } $else { t.push(1); t.push(result); }
+    section(&mut m, 1, &t);
+    $var: $list[uint8] f <- [1, 0];
+    section(&mut m, 3, &f);
+    $if (memory) { $var: $list[uint8] mm <- [1, 0, 1]; section(&mut m, 5, &mm); }
+    $var: $list[uint8] e <- [1, 1, 102, 0, 0];
+    section(&mut m, 7, &e);
+    $var: $list[uint8] c <- [1];
+    c.push((code.len() + 2) as uint8);
+    c.push(0);
+    i <- 0;
+    $while (i < code.len()) { c.push(code[i]); i <- i + 1; }
+    c.push(0x0B);
+    section(&mut m, 10, &c);
+    $ret m;
+}
+
+$fn: truncate(sub: uint8, from: uint8, to: uint8, a: uint64) -> uint64 {
+    $var: $list[uint8] p <- [];
+    p.push(from);
+    $var: $list[uint8] code <- [0x20, 0, 0xFC];
+    code.push(sub);
+    $var: WasmInstance i <- WasmInstance_new(module(&p, to, false, &code), ResourceLimits_default()).unwrap();
+    $var: $list[uint64] args <- [];
+    args.push(a);
+    $ret WasmInstance_call(&mut i, "f", &args).unwrap();
+}
+
+$test: "saturating_truncation" {
+    # 32 bit float to i32, signed and unsigned: 3.75, -3.75, not a number, both infinities, 2^32
+    $assert(truncate(0, 0x7D, 0x7F, 0x40700000) == 3 && truncate(0, 0x7D, 0x7F, 0xC0700000) == 0xFFFFFFFD);
+    $assert(truncate(0, 0x7D, 0x7F, 0x7FC00000) == 0 && truncate(0, 0x7D, 0x7F, 0x7F800000) == 0x7FFFFFFF && truncate(0, 0x7D, 0x7F, 0xFF800000) == 0x80000000);
+    $assert(truncate(1, 0x7D, 0x7F, 0xC0700000) == 0 && truncate(1, 0x7D, 0x7F, 0x4F800000) == 0xFFFFFFFF && truncate(1, 0x7D, 0x7F, 0x4F000000) == 0x80000000);
+    # 64 bit float to i32
+    $assert(truncate(2, 0x7C, 0x7F, 0x7E37E43C8800759C) == 0x7FFFFFFF && truncate(3, 0x7C, 0x7F, 0x41EFFFFFFFE00000) == 0xFFFFFFFF);
+    # to i64
+    $assert(truncate(4, 0x7D, 0x7E, 0xFF800000) == 0x8000000000000000 && truncate(5, 0x7D, 0x7E, 0x7F800000) == 0xFFFFFFFFFFFFFFFF);
+    $assert(truncate(6, 0x7C, 0x7E, 0x43E0000000000000) == 0x7FFFFFFFFFFFFFFF && truncate(6, 0x7C, 0x7E, 0xC3E0000000000000) == 0x8000000000000000);
+    $assert(truncate(7, 0x7C, 0x7E, 0x43E0000000000000) == 0x8000000000000000 && truncate(7, 0x7C, 0x7E, 0x7FF8000000000000) == 0);
+}
+
+# (to, from or byte, count) -> the instruction
+$fn: mover(sub: uint8) -> WasmInstance {
+    $var: $list[uint8] p <- [0x7F, 0x7F, 0x7F];
+    $var: $list[uint8] code <- [0x20, 0, 0x20, 1, 0x20, 2, 0xFC];
+    code.push(sub);
+    code.push(0);
+    $if (sub == 10) { code.push(0); }
+    $ret WasmInstance_new(module(&p, 0, true, &code), ResourceLimits_default()).unwrap();
+}
+
+$fn: move(i: &mut WasmInstance, a: uint64, b: uint64, c: uint64) -> Result[uint64, WasmFault] {
+    $var: $list[uint64] args <- [];
+    args.push(a);
+    args.push(b);
+    args.push(c);
+    $ret WasmInstance_call(i, "f", &args);
+}
+
+$test: "memory_fill_and_copy" {
+    $var: WasmInstance f <- mover(11);
+    move(&mut f, 10, 0x1AB, 4).unwrap();
+    $assert(f.memory[9] == 0 && f.memory[10] == 0xAB && f.memory[13] == 0xAB && f.memory[14] == 0);
+    $assert(move(&mut f, 65532, 1, 5).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_LINEAR_MEMORY_OUT_OF_BOUNDS && f.memory[65532] == 0);
+    move(&mut f, 65536, 1, 0).unwrap();
+    $assert(move(&mut f, 65537, 1, 0).is_err() && move(&mut f, 0xFFFFFFFF, 1, 0xFFFFFFFF).is_err());
+    $var: WasmInstance c <- mover(10);
+    $var: uint64 k <- 0;
+    $while (k < 8) { c.memory[k] <- (k + 1) as uint8; k <- k + 1; }
+    # overlapping, both directions
+    move(&mut c, 2, 0, 6).unwrap();
+    $assert(c.memory[2] == 1 && c.memory[7] == 6 && c.memory[1] == 2);
+    move(&mut c, 0, 2, 6).unwrap();
+    $assert(c.memory[0] == 1 && c.memory[5] == 6);
+    $assert(move(&mut c, 0, 65535, 2).is_err() && move(&mut c, 65535, 0, 2).is_err() && c.memory[65535] == 0);
+}
+
+$test: "work_costs_fuel" {
+    $var: $list[uint8] p <- [0x7F, 0x7F, 0x7F];
+    $var: $list[uint8] code <- [0x20, 0, 0x20, 1, 0x20, 2, 0xFC, 11, 0];
+    $var: ResourceLimits limits <- ResourceLimits_default();
+    limits.fuel <- 100;
+    $var: WasmInstance f <- WasmInstance_new(module(&p, 0, true, &code), limits).unwrap();
+    $assert(move(&mut f, 0, 1, 65536).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_FUEL_EXHAUSTED && f.memory[0] == 0);
+}
+
+$test: "refused_forms" {
+    $var: $list[uint8] p <- [0x7F, 0x7F, 0x7F];
+    $var: $list[uint8] fill <- [0x20, 0, 0x20, 1, 0x20, 2, 0xFC, 11, 0];
+    # without a memory, a memory other than zero, memory.init without a data count section, operands missing
+    $assert(WasmModule_validate(module(&p, 0, false, &fill)).is_err());
+    $var: $list[uint8] other <- [0x20, 0, 0x20, 1, 0x20, 2, 0xFC, 11, 1];
+    $assert(WasmModule_validate(module(&p, 0, true, &other)).is_err());
+    $var: $list[uint8] init <- [0xFC, 8, 0, 0];
+    $assert(WasmModule_validate(module(&p, 0, true, &init)).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED);
+    $var: $list[uint8] short <- [0x20, 0, 0x20, 1, 0xFC, 10, 0, 0];
+    $assert(WasmModule_validate(module(&p, 0, true, &short)).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED);
+}

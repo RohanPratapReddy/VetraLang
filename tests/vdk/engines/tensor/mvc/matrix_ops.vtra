@@ -1,0 +1,57 @@
+$lang: 6;
+# flags: --float=scalar
+# Products, softmax, normalization, symmetric eigenvalues and einsum on small matrices.
+$import: ../../../../../vetra/vdk/engines/tensor/vpi;
+$import: ../../../../../vetra/vdk/engines/math/plain/elem;
+
+$var: TensorF64 left;
+$var: TensorF64 right;
+$var: TensorF64 made;
+
+$fn: near(a: float64, b: float64) -> bool { $ret plain_abs(a - b) < 0.000001; }
+
+$fn: products(a: &mut TensorF64, b: &mut TensorF64, out: &mut TensorF64) -> int32 {
+    $var: PlainSeq d;
+    d.len <- 0;
+    plain_seq_push(&mut d, 2.0);
+    plain_seq_push(&mut d, 1.0);
+    plain_seq_push(&mut d, 1.0);
+    plain_seq_push(&mut d, 2.0);
+    $if (tensor_from_rows(a, 2, 2, &d) != TensorError::Ok || tensor_from_rows(b, 2, 3, &d) != TensorError::ShapeMismatch) { $ret 1; }
+    tensor_transpose(a, b);
+    $if (tensor_matmul(a, b, out) != TensorError::Ok || !near(tensor_at(out, 0, 0), 5.0) || !near(tensor_at(out, 0, 1), 4.0)) { $ret 2; }
+    $if (tensor_elemul(a, b, out) != TensorError::Ok || !near(tensor_at(out, 1, 1), 4.0)) { $ret 3; }
+    $var: float64 dot <- 0.0;
+    $if (tensor_dot(&d, &d, &mut dot) != TensorError::Ok || !near(dot, 10.0)) { $ret 4; }
+    $if (tensor_outer(&d, &d, out) != TensorError::Ok || out.rows != 4 || !near(tensor_at(out, 0, 3), 4.0)) { $ret 5; }
+    $var: PlainSeq eigs;
+    $if (tensor_eig_sym(a, 30, &mut eigs) != TensorError::Ok || eigs.len != 2 || !near(eigs.at[0], 3.0) || !near(eigs.at[1], 1.0)) { $ret 6; }
+    $if (tensor_diag_matmul(&eigs, a, out) != TensorError::Ok || !near(tensor_at(out, 0, 0), 6.0) || !near(tensor_at(out, 1, 0), 1.0)) { $ret 7; }
+    $if (einsum_eval("ij,jk->ik", 9, a, b, out) != TensorError::Ok || !near(tensor_at(out, 1, 1), 5.0)) { $ret 8; }
+    $if (einsum_eval("ii->", 4, a, b, out) != TensorError::Ok || out.rows != 1 || !near(tensor_at(out, 0, 0), 4.0)) { $ret 9; }
+    $if (einsum_eval("ij->j", 5, a, b, out) != TensorError::Ok || out.rows != 2 || out.cols != 1 || !near(tensor_at(out, 0, 0), 3.0)) { $ret 10; }
+    $if (einsum_eval("ij->k", 5, a, b, out) != TensorError::InvalidEinsum || einsum_eval("ij,jk,kl->il", 12, a, b, out) != TensorError::InvalidEinsum) { $ret 11; }
+    $if (einsum_eval("ij-", 3, a, b, out) != TensorError::InvalidEinsum || einsum_eval("ij->ii", 6, a, b, out) != TensorError::InvalidEinsum) { $ret 12; }
+    $if (tensor_zeros(out, 65, 64) != TensorError::CapacityReached) { $ret 13; }
+    $ret 0;
+}
+
+$fn: vectors() -> int32 {
+    $var: PlainSeq x;
+    $var: PlainSeq y;
+    x.len <- 0;
+    plain_seq_push(&mut x, 1.0);
+    plain_seq_push(&mut x, 1.0);
+    $if (tensor_softmax(&x, &mut y) != TensorError::Ok || !near(y.at[0], 0.5) || !near(y.at[1], 0.5)) { $ret 20; }
+    x.at[1] <- 3.0;
+    $if (tensor_layer_norm(&x, 0.0000000001, &mut y) != TensorError::Ok || !near(y.at[0], -1.0) || !near(y.at[1], 1.0)) { $ret 21; }
+    $if (tensor_layer_norm(&x, 0.0, &mut y) != TensorError::ShapeMismatch || y.len != 0) { $ret 22; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: int32 code <- 0;
+    $unsafe { code <- products(&mut left, &mut right, &mut made); }
+    $if (code != 0) { $ret code; }
+    $ret vectors();
+}

@@ -1,0 +1,101 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$fn: fl(int64 v, int64 d) -> int64 { $ret st_f32_bits((v as float32) / (d as float32)); }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    $var: ptr data <- $sys_mmap(1 <&s 21) as ptr;
+    $var: ptr img <- $sys_mmap(1 <&s 22) as ptr;
+    $var: ptr back <- $sys_mmap(1 <&s 21) as ptr;
+    $var: ptr td <- $sys_mmap(4096) as ptr;
+    $var: ptr names <- $sys_mmap(4096) as ptr;
+    $var: ptr mid <- $sys_mmap(4096) as ptr;
+    vm_random_bytes(mid, 32);
+    vm_mem_copy(names, "embed.weightlayer0.attn.qlayer0.norm", 36);
+    # three tensors: a 64 x 100 matrix, a 64 x 64 matrix, a vector of 100 floats; bytes by a generator
+    $var: int64 x <- 7;
+    $var: int64 off <- 0;
+    $var: int64 sizes0 <- 64 * 100 * 4;
+    $var: int64 sizes1 <- 64 * 64 * 4;
+    $var: int64 sizes2 <- 100 * 4;
+    $var: int64 t <- 0;
+    $while (t < 3) {
+        $var: int64 sz <- sizes0;
+        $if (t == 1) { sz <- sizes1; } $if (t == 2) { sz <- sizes2; }
+        $var: int64 j <- 0;
+        $while (j < sz // 4) { x <- (x * 1103515245 + 12345) & 0x7FFFFFFF; vm_wr32(data, off + j * 4, fl((x >&s 12) % 2001 - 1000, 64)); j <- j + 1; }
+        $var: ptr d <- td + t * WI_REC;
+        vm_wr(d, 8, 11); vm_wr(d, 16, 5); vm_wr(d, 24, 2); vm_wr(d, 32, sz // 4 // 64); vm_wr(d, 40, 64); vm_wr(d, 64, 0); vm_wr(d, 72, 0); vm_wr(d, 80, 2); vm_wr(d, 88, 5); vm_wr(d, 96, 1); vm_wr(d, 104, sz);
+        off <- off + st_wimg_padded(sz);
+        t <- t + 1;
+    }
+    vm_wr(td, 0, (names as int64)); vm_wr(td, 8, 12);
+    vm_wr(td + WI_REC, 0, (names as int64) + 12); vm_wr(td + WI_REC, 8, 18);
+    vm_wr(td + WI_REC * 2, 0, (names as int64) + 30); vm_wr(td + WI_REC * 2, 8, 6);
+    $var: int64 il <- st_wimg_write(mid, 1, 4, 0, 1, 3, td, data, 4096, img, 1 <&s 22);
+    $if (il < 0) { $ret 2; }
+    $var: ptr view <- $sys_mmap(4096) as ptr;
+    $if (st_wimg_open(img, il, view) < 0) { $ret 3; }
+    $if (vm_rd(view, 0) != SK_WEIGHT || vm_rd(view, 80) != 3) { $ret 4; }
+    $var: ptr e <- $sys_mmap(4096) as ptr;
+    $var: int64 ix <- st_wimg_find(img, view, names + 12, 18, e);
+    $if (ix != 1 || vm_rd(e, 72) != sizes1) { $ret 5; }
+    # a window of a tensor, decoded from its tiles only
+    $if (st_wimg_read(img, view, 1, 1000, 3000, back, 3000) != 3000) { $ret 6; }
+    $if (!vm_mem_eq(back, data + st_wimg_padded(sizes0) + 1000, 3000)) { $ret 7; }
+    $if (st_wimg_read(img, view, 2, 0, sizes2, back, sizes2) != sizes2 || !vm_mem_eq(back, data + st_wimg_padded(sizes0) + st_wimg_padded(sizes1), sizes2)) { $ret 8; }
+    $if (st_wimg_read(img, view, 2, 1, sizes2, back, sizes2) >= 0) { $ret 9; }
+    $var: ptr plan <- $sys_mmap(4096) as ptr;
+    $if (st_wimg_recall_plan(img, view, 1, 2, plan, 100) < 2) { $ret 10; }
+    # hostile: every byte of the table and header flipped, a truncation
+    $var: ptr work <- $sys_mmap(1 <&s 22) as ptr;
+    $var: int64 tb <- vm_rd(view, 64);
+    $var: int64 tl <- vm_rd(view, 72);
+    $var: int64 i <- 0;
+    $while (i < tl) {
+        vm_mem_copy(work, img, il);
+        store_u8(work + tb + i, (vm_u8(work + tb + i) ^ 2) as uint8);
+        $if (st_wimg_open(work, il, view) >= 0) { $ret 11; }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < 64) {
+        vm_mem_copy(work, img, il);
+        store_u8(work + i, (vm_u8(work + i) ^ 2) as uint8);
+        $if (st_wimg_open(work, il, view) >= 0) { $ret 12; }
+        i <- i + 1;
+    }
+    $if (st_wimg_open(img, il - 10, view) >= 0) { $ret 13; }
+    # kv cache: the plan keeps the first and the newest tokens exact; keys per channel, values per token
+    $var: ptr pr <- $sys_mmap(4096) as ptr;
+    $if (st_kv_plan(200, 4, 128, 32, pr) != 64 || vm_rd(pr, 0) != 4 || vm_rd(pr, 8) != 68 || st_kv_plan(100, 4, 128, 32, pr) != 0) { $ret 14; }
+    $var: int64 tokens <- 64;
+    $var: int64 dim <- 32;
+    i <- 0;
+    $while (i < tokens * dim) { x <- (x * 1103515245 + 12345) & 0x7FFFFFFF; vm_wr32(data, i * 4, fl((x >&s 12) % 401 - 200, 16)); i <- i + 1; }
+    $var: ptr fr <- $sys_mmap(1 <&s 20) as ptr;
+    $var: int64 kf <- st_kv_keys_encode(data, tokens, dim, 4, 5, fr, 1 <&s 20, 1);
+    $if (kf < 0 || kf > tokens * dim * 4 // 3) { $ret 15; }
+    $if (st_kv_keys_decode(fr, kf, tokens, dim, back) < 0) { $ret 16; }
+    $var: float32 worst <- 0.0;
+    i <- 0;
+    $while (i < tokens * dim) { $var: float32 er <- st_fabs(st_f32_make(vm_rd32(data, i * 4)) - st_f32_make(vm_rd32(back, i * 4))); $if (er > worst) { worst <- er; } i <- i + 1; }
+    $if (worst > 2.5) { $ret 17; }
+    $var: int64 vf <- st_kv_values_encode(data, tokens, dim, 1, 5, fr, 1 <&s 20, 1);
+    $if (vf < 0 || st_kv_values_decode(fr, vf, tokens, dim, back) < 0) { $ret 18; }
+    worst <- 0.0;
+    i <- 0;
+    $while (i < tokens * dim) { $var: float32 er2 <- st_fabs(st_f32_make(vm_rd32(data, i * 4)) - st_f32_make(vm_rd32(back, i * 4))); $if (er2 > worst) { worst <- er2; } i <- i + 1; }
+    $if (worst > 0.2) { $ret 19; }
+    # the recurrent state never goes lossy: exact round trip
+    $var: int64 rf <- st_recurrent_store(data, tokens * dim * 4, fr, 1 <&s 20);
+    $if (rf < 0 || st_decode(fr, rf, back, tokens * dim * 4 + 64) != tokens * dim * 4 || !vm_mem_eq(data, back, tokens * dim * 4)) { $ret 20; }
+    $if (st_codec_lossy(vm_u8(fr + 5))) { $ret 21; }
+    # activations: lossless chain exact; lossy with outlier columns bounded
+    $var: int64 af <- st_act_lossless(data, tokens * dim * 4, fr, 1 <&s 20);
+    $if (af < 0 || st_decode(fr, af, back, tokens * dim * 4 + 64) != tokens * dim * 4 || !vm_mem_eq(data, back, tokens * dim * 4)) { $ret 22; }
+    $var: int64 aq <- st_act_quant(data, tokens, dim, 5, 100.0, fr, 1 <&s 20);
+    $if (aq < 0 || st_decode(fr, aq, back, tokens * dim * 4 + 64) != tokens * dim * 4) { $ret 23; }
+    $ret 0;
+}

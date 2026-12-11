@@ -1,0 +1,135 @@
+$lang: 6;
+# Roots, dense linear algebra and series acceleration written for both compilers answer bit for bit what the kernels of
+# the math engine core answer. compl only: the core uses lists. The exit status is the number of the failed case.
+$import: ../../../../vetra/vdk/engines/math/core/vpi;
+$import: ../../../../vetra/vdk/engines/math/plain/vpi;
+
+$fn: same(a: float64, b: float64) -> bool { $ret a.to_bits() == b.to_bits() || (a != a && b != b); }
+
+$fn: copy(s: &$list[float64], p: &mut PlainSeq) -> bool {
+    $if (!plain_seq_zero(p, 0)) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < s.len()) { $if (!plain_seq_push(p, s[i])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+$fn: equal(s: &$list[float64], p: &PlainSeq) -> bool {
+    $if (s.len() != p.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < p.len) { $if (!same(s[i], p.at[i])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+$fn: roots_of(c: &$list[float64]) -> bool {
+    $var: PlainSeq p;
+    $var: PlainSignal r;
+    $if (!copy(c, &mut p)) { $ret false; }
+    $var: $list[Complex64] old <- num_poly_roots_aberth(c, 80);
+    $var: bool ok <- plain_poly_roots(&p, 80, &mut r);
+    $if (ok != (old.len() > 0)) { $ret false; }
+    $if (r.len != old.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < r.len) { $if (!same(old[i].re, r.re[i]) || !same(old[i].im, r.im[i])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+# a diagonally weighted symmetric matrix of side n, and a singular one when weight is zero
+$fn: matrix(n: uint64, weight: float64) -> $list[float64] {
+    $var: $list[float64] a <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- 0;
+        $while (j < n) {
+            $var: float64 v <- ((i * j + i + j) % 7) $as float64 * 0.125;
+            $if (i == j) { v <- v + weight + (i $as float64); }
+            $if (weight == 0.0) { v <- 1.0; }
+            a.push(v);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret a;
+}
+
+$fn: dense(n: uint64, weight: float64) -> int32 {
+    $var: $list[float64] a <- matrix(n, weight);
+    $var: $list[float64] b <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { b.push((i $as float64) - 1.5); i <- i + 1; }
+    $var: PlainSeq pa;
+    $var: PlainSeq pb;
+    $var: PlainSeq px;
+    $if (!copy(&a, &mut pa) || !copy(&b, &mut pb)) { $ret 1; }
+
+    $var: $list[float64] lu <- num_mat_lu_solve(&a, &b, n);
+    $if (plain_solve_dense(&pa, &pb, n, &mut px) != (lu.len() > 0)) { $ret 2; }
+    $if (!equal(&lu, &px)) { $ret 3; }
+
+    $var: $list[float64] cg <- num_mat_cg(&a, &b, n, 0.0000000001, 200);
+    $if (plain_solve_gradient(&pa, &pb, n, 0.0000000001, 200, &mut px) != (cg.len() > 0)) { $ret 4; }
+    $if (!equal(&cg, &px)) { $ret 5; }
+
+    $var: $list[float64] eig <- num_eigen_jacobi_sym(&a, n, 30);
+    $if (plain_symmetric_eigenvalues(&pa, n, 30, &mut px) != (eig.len() > 0)) { $ret 6; }
+    $if (!equal(&eig, &px)) { $ret 7; }
+    $ret 0;
+}
+
+# partial sums of the series with terms sign^k / (k+1)^power
+$fn: series(count: uint64, sign: float64, power: uint64) -> bool {
+    $var: $list[float64] s <- [];
+    $var: float64 sum <- 0.0;
+    $var: float64 flip <- 1.0;
+    $var: uint64 k <- 0;
+    $while (k < count) {
+        $var: float64 d <- 1.0;
+        $var: uint64 m <- 0;
+        $while (m < power) { d <- d * ((k + 1) $as float64); m <- m + 1; }
+        sum <- sum + flip / d;
+        flip <- flip * sign;
+        s.push(sum);
+        k <- k + 1;
+    }
+    $var: PlainSeq p;
+    $if (!copy(&s, &mut p)) { $ret false; }
+    $var: QuadResult old <- num_series_accelerate(&s);
+    $var: PlainLimit now;
+    plain_series_limit(&p, &mut now);
+    $ret same(old.value, now.value) && same(old.err_bound, now.err_bound) && old.converged == now.converged;
+}
+
+$fn: main() -> int32 {
+    $var: $list[float64] cubic <- [-6.0, 11.0, -6.0, 1.0];
+    $var: $list[float64] pairs <- [1.0, 0.0, 2.0, 0.0, 1.0];
+    $var: $list[float64] wide <- [-120.0, 274.0, -225.0, 85.0, -15.0, 1.0];
+    $var: $list[float64] far <- [-1000000.0, 0.0, 1.0];
+    $var: $list[float64] constant <- [3.0];
+    $if (!roots_of(&cubic)) { $ret 10; }
+    $if (!roots_of(&pairs)) { $ret 11; }
+    $if (!roots_of(&wide)) { $ret 12; }
+    $if (!roots_of(&far)) { $ret 13; }
+    $if (!roots_of(&constant)) { $ret 14; }
+
+    $var: uint64 n <- 1;
+    $while (n <= 8) {
+        $var: int32 r <- dense(n, 3.0);
+        $if (r != 0) { $ret 20 + r; }
+        n <- n + 1;
+    }
+    $var: int32 r <- dense(4, 0.0);
+    $if (r != 0) { $ret 30 + r; }
+    r <- dense(3, -9.0);
+    $if (r != 0) { $ret 40 + r; }
+    r <- dense(64, 80.0);
+    $if (r != 0) { $ret 50 + r; }
+
+    n <- 3;
+    $while (n <= 30) {
+        $if (!series(n, -1.0, 1)) { $ret 60; }
+        $if (!series(n, 1.0, 2)) { $ret 61; }
+        $if (!series(n, 1.0, 1)) { $ret 62; }
+        $if (!series(n, -1.0, 3)) { $ret 63; }
+        n <- n + 1;
+    }
+    $ret 0;
+}

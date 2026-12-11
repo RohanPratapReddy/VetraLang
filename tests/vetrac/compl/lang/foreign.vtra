@@ -1,0 +1,42 @@
+$extern: "c" {
+    $fn: strlen(s: ptr) -> uint64;
+    $fn: getpid() -> int32;
+    $fn: abs(x: int32) -> int32;
+    $fn: atoi(s: *const char8) -> int32;
+    $fn: printf(fmt: ptr, ...) -> int32;
+    @link_name("sqrt")
+    $fn: "csqrt"(x: float64) -> float64;
+    $fn: pow(x: float64, y: float64) -> float64;
+    $fn: powf(x: float32, y: float32) -> float32;
+}
+$extern: "c" $fn: strtoul(s: ptr, end: ptr, base: int32) -> uint64;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $unsafe {
+        $if (strlen(c"hello") != 5) { $ret 1; }
+        $if (getpid() <= 0) { $ret 2; }
+        $if (abs(-7) != 7 || atoi(c"-42") != -42) { $ret 3; }
+        $if (csqrt(81.0) != 9.0 || pow(2.0, 10.0) != 1024.0) { $ret 4; }
+        $if (powf(3.0, 2.0) != 9.0) { $ret 5; }
+        $if (strtoul(c"ff", 0 as ptr, 16) != 255) { $ret 6; }
+        $if (printf(c"%s", c"") != 0) { $ret 7; }
+    }
+    $var: int64 a <- 40;
+    $var: int64 r <- 0;
+    $var: uint64 t <- 0;
+    $unsafe {
+        $asm: ($target <- "x86_64", $in <- (a, 2), $out <- r) {
+            mov rax, rdi   # the first input
+            add rax, rsi
+            nop; pause
+        }
+        $asm: ($target <- "x86_64", $out <- t) { rdtsc; shl rdx, 32; or rax, rdx }
+        $asm: ($target <- "aarch64") { yield }
+    }
+    $if (r != 42) { $ret 8; }
+    $if (t == 0) { $ret 9; }
+    $var: int64 flag <- 0;
+    $unsafe { flag <- poke(0); }
+    $if (flag != 1) { $ret 10; }
+    $ret 0;
+}
+$unsafe $fn: poke(int64 n) -> int64 { $ret n + 1; }

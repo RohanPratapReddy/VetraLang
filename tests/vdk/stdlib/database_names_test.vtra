@@ -1,0 +1,24 @@
+$lang: 6;
+# names, keys and lock tokens are compared by their bytes; database error kinds are statuses
+$import: ../../../vetra/vdk/vre/vlib/stdlib/db/core/vpi;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/db/nosql/vpi;
+
+$test: "lock_token_must_match_byte_for_byte" {
+    $var: NsKv kv;
+    $var: Arr[uint8:256] arena;
+    $var: Arr[NsKvEnt:8] entries;
+    nskv_init(&kv, arena[0:256], entries[0:8]);
+    $assert(nskv_lock(&kv, "job", "alpha", 10) == 0);
+    $assert(nskv_lock(&kv, "job", "alphb", 10) == ERR_NOSQL_LOCK_NOT_OWNED);
+    $assert(nskv_unlock(&kv, "job", "alph") == ERR_NOSQL_LOCK_NOT_OWNED);
+    $assert(nskv_lock(&kv, "job", "alpha", 10) == 0);
+    $assert(nskv_unlock(&kv, "job", "alpha") == 0);
+    $assert(!nskv_exists(&kv, "job"));
+}
+
+$test: "state_codes_give_error_kinds" {
+    $assert(db_sqlstate_kind("40001") == ERR_DB_SERIALIZATION_FAILURE);
+    $assert(db_sqlstate_kind("23505") == ERR_DB_INTEGRITY);
+    $assert(db_sqlstate_kind("00000") == 0);
+    $assert(db_error_retryable(ERR_DB_DEADLOCK_DETECTED) && !db_error_retryable(ERR_DB_DATA));
+}

@@ -1,0 +1,55 @@
+$lang: 6;
+# a two bus load flow, a leapfrog field step, a number theoretic convolution and a partial fraction keep their values after index conversions
+$import: ../../../vetra/vdk/vre/vlib/stdlib/science/physics/vpi;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/math/numerics/float/transform/vpi;
+
+$fn:"near"(float64 a, float64 b) -> bool { $ret a - b < 0.000001 && b - a < 0.000001; }
+
+$test: "two_bus_load_flow_converges_to_its_mismatch" {
+    $var: Arr[int64:2] kind;
+    $var: Arr[float64:4] g;
+    $var: Arr[float64:4] b;
+    $var: Arr[float64:2] p;
+    $var: Arr[float64:2] q;
+    $var: Arr[float64:2] v;
+    $var: Arr[float64:2] th;
+    $var: Arr[float64:32] work;
+    $var: int64 iters <- 0;
+    kind[0] <- 0; kind[1] <- 2;
+    g[0] <- 0.0; g[1] <- 0.0; g[2] <- 0.0; g[3] <- 0.0;
+    b[0] <- -10.0; b[1] <- 10.0; b[2] <- 10.0; b[3] <- -10.0;
+    p[0] <- 0.0; p[1] <- -0.5; q[0] <- 0.0; q[1] <- -0.2;
+    v[0] <- 1.0; v[1] <- 1.0; th[0] <- 0.0; th[1] <- 0.0;
+    $assert(ele_newton_raphson(2, kind[0:2], g[0:4], b[0:4], p[0:2], q[0:2], v[0:2], th[0:2], 0.000000001, 20, work[0:32], &iters) == SCF_OK);
+    # P = 10 v sin(th), Q = 10 v v - 10 v cos(th)
+    $assert(near(10.0 * v[1] * num_sin(th[1]), -0.5));
+    $assert(near(10.0 * v[1] * v[1] - 10.0 * v[1] * num_cos(th[1]), -0.2));
+}
+
+$test: "field_step_moves_the_neighbour_difference" {
+    $var: Arr[float64:3] ez;
+    $var: Arr[float64:3] hy;
+    ez[0] <- 0.0; ez[1] <- 1.0; ez[2] <- 0.0; hy[0] <- 0.0; hy[1] <- 0.0; hy[2] <- 0.0;
+    $assert(mec_lorentz_gamma(0.0, 1.0, &ez[0]) == SCF_OK);
+    ez[0] <- 0.0;
+    $assert(edy_fdtd_step_float(ez[0:3], hy[0:3], 0.5) == SCF_OK);
+    $assert(near(hy[0], 0.5) && near(hy[1], -0.5) && near(ez[1], 0.5));
+}
+
+$test: "exact_convolution_and_residues" {
+    $var: Arr[int64:2] a;
+    $var: Arr[int64:3] c;
+    a[0] <- 1; a[1] <- 1;
+    $assert(tr_ntt_convolve_exact(a[0:2], a[0:2], c[0:3]) == 0);
+    $assert(c[0] == 1 && c[1] == 2 && c[2] == 1);
+    $var: Arr[float64:1] num;
+    $var: Arr[float64:2] den;
+    $var: Arr[float64:1] rre;
+    $var: Arr[float64:1] rim;
+    $var: Arr[float64:1] pre;
+    $var: Arr[float64:1] pim;
+    $var: Arr[float64:1] k;
+    num[0] <- 2.0; den[0] <- 1.0; den[1] <- -0.5;
+    $assert(tr_residuez(num[0:1], den[0:2], 0.000001, rre[0:1], rim[0:1], pre[0:1], pim[0:1], k[0:0]) == 0);
+    $assert(near(pre[0], 0.5) && near(rre[0], 2.0));
+}

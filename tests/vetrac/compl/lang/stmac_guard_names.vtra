@@ -1,0 +1,25 @@
+$enum: Policy { Sequenced, Parallel }
+$struct: $state_a { uint32 id; }
+$struct: $state_b { uint32 id; }
+$struct: $state_c { uint32 id; }
+$stmac: ($name <- "machine"; $model <- "graph") {
+    $current_state: &$state_a;
+    $transition: ($from <- &$state_a, $to <- &$state_b, $guard <- (current_node == goal_node)) {
+        $current_state <- &$state_b;
+    }
+    $transition: ($from <- &$state_b, $to <- &$state_c, $guard <- (policy == Policy::Parallel || policy == Policy::Sequenced)) {
+        $current_state <- &$state_c;
+    }
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: machine m; m.init();
+    m.current_node <- 1; m.goal_node <- 2;
+    m.step();
+    $if (m.state() != 0) { $ret 1; }
+    m.goal_node <- 1; m.policy <- Policy::Parallel;
+    m.step();
+    $if (m.state() != 1) { $ret 2; }
+    m.step();
+    $if (m.state() != 2) { $ret 3; }
+    $ret 0;
+}

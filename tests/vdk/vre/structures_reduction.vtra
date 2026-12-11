@@ -1,0 +1,64 @@
+$lang: 6;
+# partial fractions, system zeros and balanced reduction
+
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/vpi;
+
+$fn: near(a: float64, b: float64, tol: float64) -> bool { $ret r_abs(a - b) <= tol; }
+
+$test: "partial fractions of a ratio recombine to it" {
+    # (2 s^2 + 9 s + 11) / (s^2 + 3 s + 2) = 2 + 4 / (s + 1) - 1 / (s + 2)
+    $var: $list[float64] num <- [2.0, 9.0, 11.0];
+    $var: $list[float64] den <- [1.0, 3.0, 2.0];
+    $var: PartialFractions f <- partial_fractions(&num, &den).unwrap();
+    $assert(f.direct.len() == 1 && near(f.direct[0], 2.0, 0.000000000001));
+    $var: uint64 i <- 0;
+    $while (i < 2) {
+        $var: float64 want <- 4.0;
+        $if (f.poles[i].re < -1.5) { want <- -1.0; }
+        $assert(near(f.residues[i].re, want, 0.000000001));
+        i <- i + 1;
+    }
+    $var: Cplx v <- partial_fractions_value(&f, cx(0.0, 1.0));
+    $assert(cx_close(v, cx_div(cx(9.0, 9.0), cx(1.0, 3.0)), 0.000000001));
+    $var: $list[float64] twice <- [1.0, 2.0, 1.0];
+    $assert(partial_fractions(&num, &twice).is_err());
+}
+
+$test: "the zeros of a system are the roots of its numerator" {
+    $var: $list[float64] num <- [1.0, 5.0, 6.0];
+    $var: $list[float64] den <- [1.0, 6.0, 11.0, 6.5];
+    $var: StateSpace s <- state_space_from_transfer(&num, &den, 0.0).unwrap();
+    $var: $list[Cplx] z <- state_space_zeros(&s, 0, 0).unwrap();
+    $assert(z.len() == 2);
+    $assert(near(z[0].re + z[1].re, -5.0, 0.000000001));
+    $assert(near(z[0].re * z[1].re, 6.0, 0.000000001));
+}
+
+$test: "balanced reduction keeps the strong states within its bound" {
+    # two slow strong modes and one fast weak one
+    $var: $list[float64] a <- [-1.0, 0.0, 0.0, 0.0, -2.0, 0.0, 0.0, 0.0, -50.0];
+    $var: $list[float64] b <- [1.0, 1.0, 0.2];
+    $var: $list[float64] c <- [1.0, 1.0, 0.2];
+    $var: $list[float64] d <- [0.0];
+    $var: StateSpace s <- state_space_make(&a, &b, &c, &d, 3, 1, 1, 0.0).unwrap();
+    $var: ReducedSystem all <- state_space_balanced_reduction(&s, 3).unwrap();
+    $var: ReducedSystem two <- state_space_balanced_reduction(&s, 2).unwrap();
+    $assert(all.hankel[0] > all.hankel[1] && all.hankel[1] > all.hankel[2]);
+    $assert(all.discarded_bound == 0.0);
+    $assert(near(two.discarded_bound, 2.0 * all.hankel[2], 0.000000000001));
+    $var: float64 w <- 0.1;
+    $while (w < 200.0) {
+        $var: $list[Cplx] full <- state_space_response(&s, w).unwrap();
+        $var: $list[Cplx] same <- state_space_response(&all.system, w).unwrap();
+        $var: $list[Cplx] less <- state_space_response(&two.system, w).unwrap();
+        $assert(cx_close(full[0], same[0], 0.000001));
+        $assert(cx_abs(cx_sub(full[0], less[0])) <= two.discarded_bound * 1.000001);
+        w <- w * 3.0;
+    }
+    # a balanced system has equal diagonal gramians holding the singular values
+    $var: $list[float64] wc <- state_space_controllability_gramian(&all.system).unwrap();
+    $var: $list[float64] wo <- state_space_observability_gramian(&all.system).unwrap();
+    $assert(near(wc[0], all.hankel[0], 0.000001) && near(wo[0], all.hankel[0], 0.000001));
+    $assert(near(wc[1], 0.0, 0.000001));
+    $assert(state_space_balanced_reduction(&s, 4).is_err());
+}

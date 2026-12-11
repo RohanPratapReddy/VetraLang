@@ -1,0 +1,44 @@
+$lang: 6;
+# the registry file of the toolchain is dumped, the text is read back into the library builder and written again: the bytes must be the same, since
+# the file was made by another tool
+$import: ../../../vetra/vdk/vre/vlib/_base/errors/errors;
+$import: ../../../vetra/vdk/vre/operation/registry/verifier;
+$import: ../../../vetra/vdk/vre/operation/registry/writer;
+$import: ../../../vetra/vdk/vre/operation/registry/view;
+$import: ../../../vetra/vdk/vre/foundation/files/confined;
+$import: ../../../vetra/vdk/vre/vlib/vndi/foundation;
+$import: ./expect;
+$import: ./tree_fixture;
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Tally t;
+    $var: $list[uint8] f;
+    expect(&mut t, vre_file_load(fx_data("../../../vetra/vdk/lookups/errors.vrg"), 4194304, &mut f), "load");
+    $var: $list[uint8] dump;
+    expect(&mut t, vre_registry_dump(&f, &mut dump) == VRG_E_OK, "dump");
+    $var: str text <- vndi_list_str(&dump);
+    $var: VrgRegistryBuilder b <- VrgRegistryBuilder::new();
+    $var: uint64 line <- 0;
+    $var: int64 st <- vre_registry_seed_read(text, &mut b, &mut line);
+    expect(&mut t, st == VRG_E_OK && b.modules.len() == 39 && b.bands.len() == 89 && b.rows.len() == 1997, "seed read");
+    $var: $list[uint8] again;
+    st <- vre_registry_build(&b, &mut again);
+    expect(&mut t, st == VRG_E_OK, "build");
+    expect(&mut t, again.len() == f.len(), "same length");
+    expect(&mut t, vndi_bytes_equal(&again, &f), "same bytes");
+    $var: $list[uint8] table;
+    expect(&mut t, vre_registry_document_table(&f, &mut table) == VRG_E_OK && table.len() > 1000, "document tables");
+
+    $var: VrgRegistryBuilder bad <- VrgRegistryBuilder::new();
+    expect(&mut t, vre_registry_seed_read("R\t0\t1\tA_NAME\t0\t0\t2\t0\t0\t0\t0\t1\t0\t1\t1\t2\t0\nR\t0\t2\tA_NAME\t0\t0\t2\t0\t0\t0\t0\t1\t0\t1\t1\t2\t0\n", &mut bad, &mut line) == VRG_E_DUPLICATE_NAME && line == 2, "repeated name refused");
+    $var: VrgRegistryBuilder empty <- VrgRegistryBuilder::new();
+    expect(&mut t, vre_registry_build(&empty, &mut again) != VRG_E_OK, "empty registry refused");
+    $var: VrgRegistryBuilder one <- VrgRegistryBuilder::new();
+    expect(&mut t, vre_registry_seed_read("N\t0\t1\t9\t0\t0\tshared\nR\t0\t4\tSMALL_ERROR\t0\t0\t2\t0\t0\t0\t0\t1\t0\t1\t1\t2\t0\n", &mut one, &mut line) == VRG_E_OK, "small seed");
+    $var: $list[uint8] small;
+    expect(&mut t, vre_registry_build(&one, &mut small) == VRG_E_OK && vre_registry_find_name(&small, "SMALL_ERROR") == 0 && vre_registry_find_code(&small, 4) == 0, "small registry built and searched");
+    $var: VrgRegistryBuilder outside <- VrgRegistryBuilder::new();
+    vre_registry_seed_read("N\t0\t5\t9\t0\t0\tshared\nR\t0\t4\tSMALL_ERROR\t0\t0\t2\t0\t0\t0\t0\t1\t0\t1\t1\t2\t0\n", &mut outside, &mut line);
+    expect(&mut t, vre_registry_build(&outside, &mut small) == VRG_E_BAND_RANGE, "row outside its band refused");
+    $ret expect_end(&t);
+}

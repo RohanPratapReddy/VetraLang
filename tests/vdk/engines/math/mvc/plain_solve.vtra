@@ -1,0 +1,60 @@
+$lang: 6;
+# flags: --float=scalar
+# the plain solvers against known answers; the exit status is the failed case
+$import: ../../../../../vetra/vdk/engines/math/plain/elem;
+$import: ../../../../../vetra/vdk/engines/math/plain/calculus;
+$import: ../../../../../vetra/vdk/engines/math/plain/solve;
+
+$fn: square(x: float64) -> float64 { $ret x * x - 2.0; }
+$fn: line(x: float64) -> float64 { $ret x; }
+$fn: grow(t: float64, y: float64) -> float64 { $ret y; }
+$fn: settle(t: float64, y: float64) -> float64 { $ret 0.0 - 20.0 * y; }
+$fn: spring(x: float64, y: float64, v: float64) -> float64 { $ret 0.0 - y; }
+$fn: image(s: float64) -> float64 { $ret 1.0 / (s + 1.0); }
+$fn: fx(x: float64, y: float64, z: float64) -> float64 { $ret 0.0 - y; }
+$fn: fy(x: float64, y: float64, z: float64) -> float64 { $ret x; }
+$fn: fz(x: float64, y: float64, z: float64) -> float64 { $ret z; }
+
+$fn: near(a: float64, b: float64, tol: float64) -> bool { $ret plain_abs(a - b) <= tol; }
+
+$fn: main() -> int32 {
+    $var: PlainRoot r;
+    plain_solve_ridders(square, 0.0, 2.0, 1.0e-12, 60, &mut r);
+    $if (!r.converged || !near(r.root, 1.4142135623730951, 1.0e-9)) { $ret 1; }
+    plain_solve_brent(square, 0.0, 2.0, 1.0e-12, 60, &mut r);
+    $if (!r.converged || !near(r.root, 1.4142135623730951, 1.0e-9)) { $ret 2; }
+    plain_solve_brent(square, 2.0, 3.0, 1.0e-12, 60, &mut r);
+    $if (r.converged) { $ret 3; }
+    $var: PlainQuad q;
+    plain_quad_romberg(square, 0.0, 3.0, 8, 1.0e-10, &mut q);
+    $if (!q.converged || !near(q.value, 3.0, 1.0e-9)) { $ret 4; }
+    # x sin(x) over 0 to pi is pi, x cos(x) is -2
+    $if (!near(plain_filon(line, 0.0, PLAIN_PI, 1.0, 64, true), PLAIN_PI, 1.0e-6)) { $ret 5; }
+    $if (!near(plain_filon(line, 0.0, PLAIN_PI, 1.0, 64, false), -2.0, 1.0e-6)) { $ret 6; }
+    $var: PlainOde o;
+    plain_ode_runge_kutta(grow, 0.0, 1.0, 1.0, 64, &mut o);
+    $if (!o.converged || !near(o.y_final, 2.718281828459045, 1.0e-7)) { $ret 7; }
+    plain_ode_dormand_prince(grow, 0.0, 1.0, 1.0, 1.0e-10, 4000, &mut o);
+    $if (!o.converged || !near(o.y_final, 2.718281828459045, 1.0e-7)) { $ret 8; }
+    plain_ode_backward(settle, 0.0, 1.0, 1.0, 200, true, &mut o);
+    $if (!o.converged || !near(o.y_final, 0.0, 1.0e-6)) { $ret 9; }
+    plain_ode_backward(settle, 0.0, 1.0, 1.0, 0, false, &mut o);
+    $if (o.converged) { $ret 10; }
+    # y'' = -y, y(0) = 0, y(1) = 1: the slope is 1 / sin(1)
+    plain_bvp_shooting(spring, 0.0, 0.0, 1.0, 1.0, -5.0, 5.0, 1.0e-10, &mut o);
+    $if (!o.converged || !near(o.y_final, 1.1883951057781212, 1.0e-6)) { $ret 11; }
+    $var: Arr[float64:5] u <- [0.0, 1.0, 2.0, 3.0, 4.0];
+    $var: Arr[float64:3] cp;
+    $var: Arr[float64:3] dp;
+    # a straight line is steady
+    $if (!plain_heat_crank_nicolson(&mut u, 1.0, 0.5, 0.1, 20, &mut cp, &mut dp) || !near(u[2], 2.0, 1.0e-12)) { $ret 12; }
+    $if (plain_heat_crank_nicolson(&mut u, 1.0, 0.5, 0.1, 1, &mut cp[0:2], &mut dp)) { $ret 13; }
+    plain_inv_laplace_stehfest_checked(image, 1.0, 0.0, &mut q);
+    $if (!q.converged || !near(q.value, 0.36787944117144233, 1.0e-3)) { $ret 14; }
+    $if (!near(plain_divergence(fx, fy, fz, 1.0, 2.0, 3.0, 0.001), 1.0, 1.0e-9)) { $ret 15; }
+    $var: Arr[float64:3] c;
+    $if (!plain_curl(fx, fy, fz, 1.0, 2.0, 3.0, 0.001, &mut c) || !near(c[2], 2.0, 1.0e-9)) { $ret 16; }
+    $var: Arr[float64:2] few;
+    $if (plain_curl(fx, fy, fz, 1.0, 2.0, 3.0, 0.001, &mut few)) { $ret 17; }
+    $ret 0;
+}

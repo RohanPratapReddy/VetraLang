@@ -1,0 +1,94 @@
+$lang: 6;
+# Higher derivatives through the recursive gradient tree, against the closed forms, and the shapes it refuses.
+# The exit status is the number of the failed case.
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/gst/ty::{ GstConfig, GstFault };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/gst/dp::{ AstArena, AstFunction, GradientTree };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/gst/tx::{ EvalEnv, parse_eval_text };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/gst/tr::{ GradShadowTree };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/gst/sv::{ GstAsyncService };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/ag/ty::{ Tensor, AgFault };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/ag/ex::{ LeafBinding, ForwardResult, gst_forward };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/ag/hi::{ RecursiveGradTree, build_recursive_tree };
+$import: ../../../../vetra/vdk/vre/vlib/stdlib/math/core::{ math_sin_f64, math_cos_f64 };
+
+$fn: near(a: float64, b: float64) -> bool { $ret a - b < 0.000001 && b - a < 0.000001; }
+
+# the closed forms of the derivatives of x sin x
+$fn: closed(d: uint32, x: float64) -> float64 {
+    $if (d == 1) { $ret math_sin_f64(x) + x * math_cos_f64(x); }
+    $if (d == 2) { $ret 2.0 * math_cos_f64(x) - x * math_sin_f64(x); }
+    $ret 0.0 - 3.0 * math_sin_f64(x) - x * math_cos_f64(x);
+}
+
+$fn: level(svc: &mut GstAsyncService, arena: &mut AstArena, id: uint64, d: uint32) -> int32 {
+    $var: $list[float64] at <- [0.3, 1.1];
+    $var: $list[LeafBinding] binds <- [];
+    binds.push(LeafBinding { slot: 0, value: Tensor::from_vec(at) });
+    $match: arena.function_of(id) {
+        Option[AstFunction]::Some(f) => {
+            $match: svc.build_function(arena, f) {
+                Result[GradShadowTree, GstFault]::Ok(tree) => {
+                    $match: gst_forward(&tree, arena, &binds) {
+                        Result[ForwardResult, AgFault]::Ok(w) => {
+                            $var: uint64 o <- tree.outputs[0] as uint64;
+                            $if (w.vals[o].data.len() != 2) { $ret 10 + (d as int32); }
+                            $if (!near(w.vals[o].data[0], closed(d, 0.3)) || !near(w.vals[o].data[1], closed(d, 1.1))) { $ret 20 + (d as int32); }
+                            $ret 0;
+                        }
+                        Result[ForwardResult, AgFault]::Err(e) => { $ret 30 + (d as int32); }
+                    }
+                }
+                Result[GradShadowTree, GstFault]::Err(e) => { $ret 40 + (d as int32); }
+            }
+        }
+        Option[AstFunction]::None => { }
+    }
+    $ret 50 + (d as int32);
+}
+
+$fn: levels(svc: &mut GstAsyncService, arena: &mut AstArena, t: &RecursiveGradTree) -> int32 {
+    $var: uint32 d <- 1;
+    $while (d <= 3) {
+        $var: int32 r <- level(svc, arena, t.levels[d as uint64].def_id, d);
+        $if (r != 0) { $ret r; }
+        d <- d + 1;
+    }
+    $ret 0;
+}
+
+# 0 when the tree of the order is built and checks, 1 when it is refused
+$fn: derive(text: str, order: uint32, check: bool) -> int32 {
+    $var: EvalEnv env <- EvalEnv::new();
+    env.add("x", 0, 0, 0);
+    $var: AstArena arena <- AstArena::new();
+    $match: parse_eval_text(text, env, 4096, &arena, 99) {
+        Result[AstFunction, GstFault]::Ok(f) => { arena.functions.push(f); }
+        Result[AstFunction, GstFault]::Err(e) => { $ret 2; }
+    }
+    $var: GstAsyncService svc <- GstAsyncService::start(GradientTree::open(7), GstConfig::default_config());
+    $var: $list[uint32] wrt <- [0];
+    $match: arena.function_of(99) {
+        Option[AstFunction]::Some(f) => {
+            $match: build_recursive_tree(&mut svc, &mut arena, f, &wrt, order, 3) {
+                Result[RecursiveGradTree, AgFault]::Ok(t) => {
+                    $if (check) { $ret levels(&mut svc, &mut arena, &t); }
+                    $ret 0;
+                }
+                Result[RecursiveGradTree, AgFault]::Err(e) => { $ret 1; }
+            }
+        }
+        Option[AstFunction]::None => { }
+    }
+    $ret 2;
+}
+
+$fn: main() -> int32 {
+    $var: int32 r <- derive("sum(sin(x) * x)", 3, true);
+    $if (r != 0) { $ret 100 + r; }
+    r <- derive("sum(sin(x) @* x)", 3, true);
+    $if (r != 0) { $ret 150 + r; }
+    $if (derive("sum(sin(x) * x)", 4, false) != 1) { $ret 1; }
+    $if (derive("sum(x @ x)", 1, false) != 1) { $ret 2; }
+    $if (derive("sum(x *@ x)", 1, false) != 1) { $ret 3; }
+    $ret 0;
+}

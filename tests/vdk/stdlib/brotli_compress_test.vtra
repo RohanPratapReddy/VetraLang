@@ -1,0 +1,79 @@
+$lang: 6;
+# brotli_compress_test.vtra : the compressing writer of file/brotli_stream. Its streams are read back by the decoder of
+# the same folder, are never larger than the stored form and are refused cleanly when the output buffer is too small.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/brotli_stream/vpi;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/compression/errors;
+
+$static: Arr[uint16:392438] codes;
+$static: Arr[uint32:81923] work;
+$static: Arr[uint8:200000] input;
+$static: Arr[uint8:200016] packed;
+$static: Arr[uint8:200000] output;
+
+# the size of the stream, or 0 when it does not come back as the input
+$fn: turns(n: uint64) -> uint64 {
+    $var: uint64 m <- 0;
+    $if (brotli_compress(input[0:n], packed[0:200016], work[0:81923], &mut m) != 0) { $ret 0; }
+    $if (m == 0 || m > brotli_store_size(n)) { $ret 0; }
+    $var: uint64 k <- 0;
+    $if (brotli_decompress(packed[0:m], "", output[0:200000], codes[0:392438], &k) != 0 || k != n) { $ret 0; }
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (output[i] != input[i]) { $ret 0; } i += 1; }
+    $ret m;
+}
+
+$fn: fill(kind: uint64) {
+    $var: uint64 state <- 12345;
+    $var: uint64 i <- 0;
+    $while (i < 200000) {
+        state <- (state * 1103515245 + 12345) % 2147483648;
+        $var: uint64 v <- state // 65536;
+        $if (kind == 0) { input[i] <- 'a'; }
+        $elif (kind == 1) { input[i] <- (v % 256) as uint8; }
+        $elif (kind == 2) { input[i] <- 'a' + (v % 2) as uint8; }
+        # text of a short period with a rare change
+        $else { input[i] <- (i % 97) as uint8; $if (v % 211 == 0) { input[i] <- (v % 256) as uint8; } }
+        i += 1;
+    }
+}
+
+$test: "short_inputs_come_back" {
+    fill(1);
+    $var: uint64 n <- 0;
+    $while (n <= 40) { $assert(turns(n) > 0); n += 1; }
+    fill(0);
+    n <- 0;
+    $while (n <= 40) { $assert(turns(n) > 0); n += 1; }
+}
+
+$test: "repeats_shrink_across_blocks" {
+    fill(0);
+    $var: uint64 m <- turns(65536);
+    $assert(m > 0 && m < 600);
+    m <- turns(65537);
+    $assert(m > 0 && m < 1200);
+    m <- turns(200000);
+    $assert(m > 0 && m < 2400);
+    fill(3);
+    m <- turns(200000);
+    $assert(m > 0 && m < 20000);
+    fill(2);
+    m <- turns(200000);
+    $assert(m > 0 && m < 80000);
+}
+
+$test: "noise_is_kept_as_it_is" {
+    fill(1);
+    $assert(turns(200000) == brotli_store_size(200000));
+}
+
+$test: "small_buffers_are_refused" {
+    fill(0);
+    $var: uint64 m <- 7;
+    $assert(brotli_compress(input[0:1000], packed[0:200016], work[0:81923], &mut m) == 0 && m > 0 && m < 1000);
+    $var: uint64 exact <- m;
+    $assert(brotli_compress(input[0:1000], packed[0:exact], work[0:81923], &mut m) == 0 && m == exact);
+    $assert(brotli_compress(input[0:1000], packed[0:exact - 1], work[0:81923], &mut m) == ERR_COMP_DST_BUFFER_TOO_SMALL && m == 0);
+    $assert(brotli_compress(input[0:1000], packed[0:0], work[0:81923], &mut m) == ERR_COMP_DST_BUFFER_TOO_SMALL && m == 0);
+    $assert(brotli_compress(input[0:1000], packed[0:200016], work[0:81922], &mut m) == ERR_COMP_DST_BUFFER_TOO_SMALL && m == 0);
+}

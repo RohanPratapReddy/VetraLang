@@ -1,0 +1,22 @@
+$struct: P { int64 x; int32 y; }
+$struct: Q { int64 w; P p; Arr[int32:3] a; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Q q;
+    q.w <- 5; q.p.x <- 10; q.p.y <- 20; q.a[0] <- 1; q.a[1] <- 2; q.a[2] <- 3;
+    $var: P p <- __agg_get__(q, 1);
+    $if (p.x != 10 || p.y != 20) { $ret 1; }
+    $var: P np;
+    np.x <- 77; np.y <- 88;
+    $var: Q r <- __agg_put__(q, 1, np);
+    $if (r.p.x != 77 || r.p.y != 88 || r.w != 5 || r.a[2] != 3) { $ret 2; }
+    $if (q.p.x != 10) { $ret 3; }
+    $var: Arr[int32:3] a <- __agg_get__(q, 2);
+    $if (a[1] != 2) { $ret 4; }
+    $var: Arr[int32:3] b;
+    b[0] <- 9; b[1] <- 8; b[2] <- 7;
+    $var: Q s <- __agg_put__(q, 2, b);
+    $if (s.a[0] != 9 || s.a[2] != 7 || s.p.y != 20) { $ret 5; }
+    $var: int64 y <- __agg_get__(__agg_get__(q, 1), 0);
+    $if (y != 10) { $ret 6; }
+    $ret 0;
+}

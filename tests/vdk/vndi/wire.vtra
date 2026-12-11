@@ -1,0 +1,58 @@
+$lang: 6;
+# framed messages over a loopback stream between two test programs: four bytes of length, then the message
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+$const: uint64 wire_limit <- 4194304;
+
+$fn: ready(int64 d, uint64 milliseconds) -> bool {
+    $var: Arr[uint64:1] slot;
+    slot[0] <- (d as uint64) | (1 <&s 32);
+    $ret vndi_os_call(vndi_os_poll, (&slot) as ptr as int64, 1, milliseconds as int64, 0, 0) > 0;
+}
+
+# false when the other side closes or stays silent for five seconds before all bytes arrived
+$fn: take(int64 d, uint64 n, &mut $list[uint8] out) -> bool {
+    $var: uint64 have <- 0;
+    $while (have < n) {
+        $if (!ready(d, 5000)) { $ret false; }
+        $var: Arr[uint8:4096] chunk;
+        $var: uint64 want <- n - have;
+        $if (want > 4096) { want <- 4096; }
+        $var: int64 got <- vndi_os_call(vndi_os_read, d, (&chunk) as ptr as int64, want as int64, 0, 0);
+        $if (got <= 0) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < got as uint64) { out.push(chunk[i]); i <- i + 1; }
+        have <- have + got as uint64;
+    }
+    $ret true;
+}
+
+$fn: put_frame(int64 d, &$list[uint8] message) -> bool {
+    $var: $list[uint8] out;
+    $var: uint64 n <- message.len();
+    out.push(((n >&s 24) & 255) as uint8);
+    out.push(((n >&s 16) & 255) as uint8);
+    out.push(((n >&s 8) & 255) as uint8);
+    out.push((n & 255) as uint8);
+    vndi_bytes_append(&mut out, message);
+    $ret vndi_write_descriptor(d, &out);
+}
+
+$fn: take_frame(int64 d, &mut $list[uint8] message) -> bool {
+    $var: $list[uint8] head;
+    $if (!take(d, 4, &mut head)) { $ret false; }
+    $var: uint64 n <- ((head[0] as uint64) <&s 24) | ((head[1] as uint64) <&s 16) | ((head[2] as uint64) <&s 8) | (head[3] as uint64);
+    $if (n > wire_limit) { $ret false; }
+    $ret take(d, n, message);
+}
+
+# the loopback address of the fourth version with a port
+$fn: address_of(uint64 port, &mut Arr[uint8:16] name) -> void {
+    $var: uint64 i <- 0;
+    $while (i < 16) { name[i] <- 0; i <- i + 1; }
+    name[0] <- 2;
+    name[2] <- (port >&s 8) as uint8;
+    name[3] <- (port & 255) as uint8;
+    name[4] <- 127;
+    name[7] <- 1;
+}

@@ -1,0 +1,71 @@
+$lang: 6;
+# flags: --float=scalar
+# The derivative catalog searches written for both compilers. The exit status is the number of the failed case.
+$import: ../../../../../vetra/vdk/engines/math/calculus/grad/plain;
+
+$fn: canon_is(data: ptr, length: uint64, word: ptr, count: uint64) -> bool {
+    $var: GradPlainName n;
+    $if (!grad_plain_canon(data, length, &mut n)) { $ret false; }
+    $ret grad_plain_is(&n, word, count);
+}
+
+$fn: case_square(x: float64) -> float64 { $ret x * x; }
+
+$fn: names() -> int32 {
+    $if (!canon_is("sin", 3, "sin", 3)) { $ret 1; }
+    $if (!canon_is("Math_Sin_F64", 12, "sin", 3)) { $ret 2; }
+    $if (!canon_is("np.arctanh", 10, "atanh", 5)) { $ret 3; }
+    $if (!canon_is("arccos''", 8, "acos", 4)) { $ret 4; }
+    $if (!canon_is("$log", 4, "ln", 2)) { $ret 5; }
+    $if (!canon_is("j_", 2, "j_", 2)) { $ret 6; }
+    $if (!canon_is("k_n", 3, "besselk", 7)) { $ret 7; }
+    $if (!canon_is("torch.sgn", 9, "sign", 4)) { $ret 8; }
+    $if (!canon_is("x_f", 3, "x", 1)) { $ret 9; }
+    $if (!canon_is("arcsech", 7, "asech", 5)) { $ret 10; }
+    $var: GradPlainName n;
+    $if (grad_plain_canon("sin", 129, &mut n)) { $ret 11; }
+    $ret 0;
+}
+
+$fn: catalog() -> int32 {
+    $var: GradPlainRange sine;
+    grad_plain_head("sin", 3, &mut sine);
+    $if (sine.hi <= sine.lo) { $ret 20; }
+    $var: GradPlainRange canon;
+    grad_plain_symbols("np.sin", 6, &mut canon);
+    $if (canon.hi <= canon.lo) { $ret 21; }
+    $var: GradPlainRange none;
+    grad_plain_head("no such head", 12, &mut none);
+    $if (none.hi != none.lo) { $ret 22; }
+    $if (grad_plain_find(0, "no such expression", 18) != 0) { $ret 23; }
+    $if (grad_plain_find(0, "normal_cdf_wrt_mu(x)", 20) != 111) { $ret 26; }
+    $var: uint32 gid <- grad_a_hdent(sine.lo);
+    $var: GradPlainRow row;
+    grad_plain_row(gid, &mut row);
+    $if (row.head == 0 || row.id != (gid & 2147483647)) { $ret 24; }
+    $var: uint32 sym <- grad_a_cnsym(canon.lo);
+    $var: GradPlainRange users;
+    grad_plain_rows_using(0, sym, &mut users);
+    $if (users.hi < users.lo) { $ret 25; }
+    $ret 0;
+}
+
+$fn: numbers() -> int32 {
+    $var: MpkArgs p;
+    $var: MpkCalls fs;
+    $var: PlainPlan plan;
+    p.len <- 0;
+    fs.at[0] <- case_square;
+    fs.len <- 1;
+    grad_plain_numeric(2.0, 0.0, &p, &fs, &mut plan);
+    $if (plan.status != PlainPlanStatus::SolvedNumeric || plain_abs(plan.value - 4.0) > 0.000001) { $ret 30; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: int32 code <- names();
+    $if (code != 0) { $ret code; }
+    code <- catalog();
+    $if (code != 0) { $ret code; }
+    $ret numbers();
+}

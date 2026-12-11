@@ -1,0 +1,47 @@
+$lang: 6;
+# application_dirs.vtra : appdir_path and appdir_env_clear for the three conventions. The exit status is the number of the first failed check.
+$import: ../../../vetra/vdk/vre/vlib/_base/os/application_dirs/paths;
+
+$static: Arr[uint8:128] out;
+$static: uint64 len;
+
+$fn: is(status: int64, expected: str) -> bool {
+    $if (status != APPDIR_OK || len != expected.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < len) { $if (out[i] != expected[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn: at(e: &mut AppDirEnv, platform: uint64, kind: uint64, author: str, version: str, roaming: bool) -> int64 {
+    $ret appdir_path(e, platform, kind, "app", author, version, roaming, 1000, &mut out[0:128], &mut len);
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: AppDirEnv e;
+    appdir_env_clear(&mut e);
+    $if (at(&mut e, APPDIR_LINUX, APPDIR_DATA, "", "", false) != APPDIR_ERR_NO_HOME) { $ret 1; }
+    $if (!is(at(&mut e, APPDIR_LINUX, APPDIR_RUNTIME, "", "", false), "/run/user/1000/app")) { $ret 2; }
+    $if (!is(at(&mut e, APPDIR_LINUX, APPDIR_SITE_CONFIG, "", "", false), "/etc/xdg/app")) { $ret 3; }
+    e.home <- "/home/u";
+    $if (!is(at(&mut e, APPDIR_LINUX, APPDIR_DATA, "", "2", false), "/home/u/.local/share/app/2")) { $ret 4; }
+    $if (!is(at(&mut e, APPDIR_LINUX, APPDIR_CONFIG, "", "", false), "/home/u/.config/app")) { $ret 5; }
+    $if (!is(at(&mut e, APPDIR_LINUX, APPDIR_CACHE, "", "", false), "/home/u/.cache/app")) { $ret 6; }
+    $if (!is(at(&mut e, APPDIR_LINUX, APPDIR_LOG, "", "", false), "/home/u/.local/state/app/log")) { $ret 7; }
+    e.xdg_data_home <- "/x";
+    e.xdg_runtime_dir <- "/r";
+    $if (!is(at(&mut e, APPDIR_LINUX, APPDIR_DATA, "", "", false), "/x/app")) { $ret 8; }
+    $if (!is(at(&mut e, APPDIR_LINUX, APPDIR_RUNTIME, "", "", false), "/r/app")) { $ret 9; }
+    $if (!is(at(&mut e, APPDIR_MACOS, APPDIR_CACHE, "", "", false), "/home/u/Library/Caches/app")) { $ret 10; }
+    $if (!is(at(&mut e, APPDIR_MACOS, APPDIR_SITE_DATA, "", "", false), "/Library/Application Support/app")) { $ret 11; }
+    $if (at(&mut e, APPDIR_WINDOWS, APPDIR_DATA, "", "", false) != APPDIR_ERR_NO_HOME) { $ret 12; }
+    e.local_appdata <- "L";
+    e.appdata <- "R";
+    $if (!is(at(&mut e, APPDIR_WINDOWS, APPDIR_DATA, "me", "", false), "L\\me\\app")) { $ret 13; }
+    $if (!is(at(&mut e, APPDIR_WINDOWS, APPDIR_CONFIG, "", "", true), "R\\app")) { $ret 14; }
+    $if (!is(at(&mut e, APPDIR_WINDOWS, APPDIR_CACHE, "", "", true), "L\\app\\Cache")) { $ret 15; }
+    $if (!is(at(&mut e, APPDIR_WINDOWS, APPDIR_LOG, "", "", false), "L\\app\\Logs")) { $ret 16; }
+    $if (at(&mut e, 3, APPDIR_DATA, "", "", false) != APPDIR_ERR_KIND || at(&mut e, APPDIR_LINUX, 8, "", "", false) != APPDIR_ERR_KIND) { $ret 17; }
+    # too small a buffer reports it and gives no length
+    $if (appdir_path(&mut e, APPDIR_LINUX, APPDIR_DATA, "app", "", "", false, 0, &mut out[0:3], &mut len) != APPDIR_ERR_FULL || len != 0) { $ret 18; }
+    $ret 0;
+}

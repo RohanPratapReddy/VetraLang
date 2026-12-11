@@ -1,0 +1,50 @@
+# Test driver: stdin holds an image of 8-byte words. word 0 = function id, words 1..6 = arguments (byte offsets for arrays,
+# raw bits for scalars), word 15 = result. The whole image is written back after the call.
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr buf <- $sys_mmap(33554432);
+    $var: int64 n <- 0;
+    $var: int64 got <- 1;
+    $while (got > 0) {
+        got <- $sys_read(0, buf + n, 16777216);
+        $if (got > 0) { n <- n + got; }
+    }
+    $var: int64 id <- load_i64(buf);
+    $var: ptr a1 <- buf + load_i64(buf + 8);
+    $var: ptr a2 <- buf + load_i64(buf + 16);
+    $var: ptr a3 <- buf + load_i64(buf + 24);
+    $var: ptr a4 <- buf + load_i64(buf + 32);
+    $var: ptr a5 <- buf + load_i64(buf + 40);
+    $var: int64 r1 <- load_i64(buf + 8);
+    $var: int64 r2 <- load_i64(buf + 16);
+    $var: int64 r3 <- load_i64(buf + 24);
+    $var: int64 r4 <- load_i64(buf + 32);
+    $var: int64 r5 <- load_i64(buf + 40);
+    $var: int64 r6 <- load_i64(buf + 48);
+    $var: int64 res <- 0;
+    $if (id == 0) { res <- f_bits(kern_dot_f64(a1, a2, r3)); }
+    $if (id == 1) { res <- f_bits(kern_sum_f64(a1, r2)); }
+    $if (id == 2) { res <- f_bits(kern_norm(a1, r2)); }
+    $if (id == 3) { res <- f_bits(kern_mean(a1, r2)); }
+    $if (id == 4) { res <- f_bits(kern_var(a1, r2, f_from_bits(r3))); }
+    $if (id == 5) { res <- f_bits(kern_std(a1, r2, f_from_bits(r3))); }
+    $if (id == 6) { res <- f_bits(kern_trace(a1, r2)); }
+    $if (id == 7) { kern_matmul_f64(a1, a2, a3, r4, r5, r6); }
+    $if (id == 8) { res <- kern_lu(a1, a2, r3); }
+    $if (id == 9) { res <- f_bits(kern_det(a1, r2, a3)); }
+    $if (id == 10) { res <- kern_solve(a1, a2, a3, r4, a5); }
+    $if (id == 11) { res <- kern_inv(a1, a2, r3, a4); }
+    $if (id == 12) { res <- kern_cholesky(a1, a2, r3); }
+    $if (id == 13) { res <- kern_qr(a1, a2, a3, r4, r5); }
+    $if (id == 14) { res <- kern_eig_sym(a1, a2, a3, r4); }
+    $if (id == 15) { res <- f_bits(kern_trapz(a1, a2, r3)); }
+    $if (id == 16) { res <- f_bits(kern_simpson(a1, r2, f_from_bits(r3))); }
+    $if (id == 17) { res <- f_bits(kern_interp(f_from_bits(r1), a2, a3, r4)); }
+    $if (id == 18) { res <- f_bits(kern_polyval(a1, r2, f_from_bits(r3))); }
+    $if (id == 19) { kern_diff_f64(a1, a2, r3); }
+    $if (id == 20) { kern_cross(a1, a2, a3); }
+    $if (id == 21) { res <- kern_fft(a1, a2, r3, r4); }
+    $if (id == 22) { res <- kern_poly_roots(a1, r2, a3, a4); }
+    store_i64(buf + 120, res);
+    $var: int64 w <- $sys_write(1, buf, n);
+    $ret 0;
+}

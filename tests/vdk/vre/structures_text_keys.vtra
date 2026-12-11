@@ -1,0 +1,24 @@
+$lang: 6;
+# a hashed map over text keys: equal text in other storage finds the entry, other text does not
+
+$import: ../../../vetra/vdk/vre/vlib/_base/container/ds/assoc_flat/associative;
+
+$fn: spelled(a: uint8, b: uint8, c: uint8) -> str {
+    $var: $list[uint8] xs <- [a, b, c];
+    $ret dsa_list_text(&xs);
+}
+
+$test: "a hashed map finds text keys by their bytes" {
+    $var: UnorderedMap[str, uint64] m <- UnorderedMap[str, uint64]::new(4);
+    m.insert("one", 1);
+    m.insert("two", 2);
+    m.insert("", 3);
+    $var: uint64 i <- 0;
+    $while (i < 20) { m.insert(spelled(107, (97 + i % 26) as uint8, 120), i); i <- i + 1; }
+    $assert(m.contains("one"));
+    $assert(m.contains(spelled(116, 119, 111)));
+    $assert(m.contains(""));
+    $assert(m.contains("kax"));
+    $assert(!m.contains("three"));
+    $assert(!m.contains("on"));
+}

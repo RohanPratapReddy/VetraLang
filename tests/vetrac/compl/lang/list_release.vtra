@@ -1,0 +1,18 @@
+# a released list gives its storage back, so that a loop of temporary lists stays small, and can be filled again
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 sum <- 0;
+    $var: int64 round <- 0;
+    $while (round < 200000) {
+        $var: $list[int64] t <- $list[int64]::new();
+        t.push(round);
+        sum <- sum + t[0];
+        t.release();
+        $if (t.len() != 0) { $ret 1; }
+        t.push(1);
+        sum <- sum + t[0];
+        t.release();
+        round <- round + 1;
+    }
+    $if (sum != 200000 * 199999 // 2 + 200000) { $ret 2; }
+    $ret 0;
+}

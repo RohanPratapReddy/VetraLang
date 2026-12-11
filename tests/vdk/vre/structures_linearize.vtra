@@ -1,0 +1,71 @@
+$lang: 6;
+# linearisation, equilibria, fixed step integration and describing functions of a pendulum and static nonlinearities
+
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/vpi;
+
+$fn: near(a: float64, b: float64, tol: float64) -> bool { $ret r_abs(a - b) <= tol; }
+
+# angle and speed of a damped pendulum driven by a torque
+$fn: swing(x: &$list[float64], u: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] out <- [x[1], -9.81 * r_sin(x[0]) - 0.5 * x[1] + u[0]];
+    $ret out;
+}
+
+$fn: angle(x: &$list[float64], u: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] out <- [x[0]];
+    $ret out;
+}
+
+$fn: decay(x: &$list[float64], u: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] out <- [u[0] - x[0]];
+    $ret out;
+}
+
+$test: "the linear model of a pendulum about an angle" {
+    $var: $list[float64] x <- [0.5, 0.0];
+    $var: $list[float64] u <- [0.0];
+    $var: LinearModel m <- linearize_at(swing, angle, &x, &u).unwrap();
+    $assert(near(m.system.a[0], 0.0, 0.000000001));
+    $assert(near(m.system.a[1], 1.0, 0.000000001));
+    $assert(near(m.system.a[2], -9.81 * r_cos(0.5), 0.000000001));
+    $assert(near(m.system.a[3], -0.5, 0.000000001));
+    $assert(near(m.system.b[1], 1.0, 0.000000001));
+    $assert(near(m.system.c[0], 1.0, 0.000000001));
+    $assert(near(m.rate[1], -9.81 * r_sin(0.5), 0.000000000001));
+}
+
+$test: "the equilibrium under a torque and the unstable one near the top" {
+    $var: $list[float64] u <- [4.905];
+    $var: $list[float64] start <- [0.2, 0.0];
+    $var: Equilibrium low <- find_equilibrium(swing, &start, &u, 0.0000000001, 100).unwrap();
+    $assert(near(low.state[0], 0.5235987755982989, 0.000000001));
+    $var: $list[float64] none <- [0.0];
+    $var: $list[float64] high <- [3.0, 0.0];
+    $var: Equilibrium top <- find_equilibrium(swing, &high, &none, 0.0000000001, 100).unwrap();
+    $assert(near(top.state[0], 3.141592653589793, 0.000000001));
+    $var: $list[float64] much <- [20.0];
+    $assert(find_equilibrium(swing, &start, &much, 0.0000000001, 100).is_err());
+}
+
+$test: "the fixed step rule follows an exponential" {
+    $var: $list[float64] start <- [0.0];
+    $var: $list[float64] inputs <- [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+    $var: $list[float64] path <- integrate_fixed_steps(decay, &start, &inputs, 1, 0.1).unwrap();
+    $assert(path.len() == 11);
+    $assert(near(path[10], 1.0 - r_exp(-1.0), 0.000001));
+}
+
+$test: "the describing functions agree with their limits" {
+    $var: Cplx r <- describing_relay(2.0, 1.0).unwrap();
+    $assert(near(r.re, 0.6366197723675814, 0.000000000001));
+    $var: Cplx s <- describing_saturation(0.5, 3.0, 1.0).unwrap();
+    $assert(s.re == 3.0);
+    $var: Cplx clipped <- describing_saturation(2.0, 3.0, 1.0).unwrap();
+    $var: Cplx dead <- describing_dead_zone(2.0, 3.0, 1.0).unwrap();
+    $assert(near(clipped.re + dead.re, 3.0, 0.000000000001));
+    $assert(clipped.re > 1.5 && clipped.re < 3.0);
+    $var: Cplx h <- describing_hysteresis_relay(2.0, 1.0, 1.0).unwrap();
+    $assert(near(h.im, -0.3183098861837907, 0.000000000001));
+    $assert(near(cx_abs(h), r.re, 0.000000000001));
+    $assert(describing_hysteresis_relay(1.0, 1.0, 2.0).is_err());
+}

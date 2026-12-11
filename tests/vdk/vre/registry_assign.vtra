@@ -1,0 +1,142 @@
+$lang: 6;
+# extraction, assignment and the tree check over a small source tree (fixtures/assign), copied below the working directory because the test adds
+# constants to it
+$import: ../../../vetra/vdk/vre/vlib/_base/errors/errors;
+$import: ../../../vetra/vdk/vre/operation/registry/verifier;
+$import: ../../../vetra/vdk/vre/operation/registry/writer;
+$import: ../../../vetra/vdk/vre/operation/registry/view;
+$import: ../../../vetra/vdk/vre/operation/registry/extract;
+$import: ../../../vetra/vdk/vre/operation/registry/assign;
+$import: ../../../vetra/vdk/vre/operation/registry/check;
+$import: ../../../vetra/vdk/vre/foundation/files/confined;
+$import: ../../../vetra/vdk/vre/vlib/vndi/foundation;
+$import: ./expect;
+$import: ./tree_fixture;
+
+$fn: scan(&$list[uint8] document, &mut VreScan s) -> bool {
+    vre_scan_document(document, s);
+    $var: int64 d <- vre_dir_open("it/tree");
+    $if (d < 0) { $ret false; }
+    $var: bool read <- vre_scan_tree(d, s);
+    vre_dir_close(d);
+    $ret read;
+}
+
+# the row of a name as "namespace local", or "none"
+$fn: placed(&$list[uint8] f, str name) -> str {
+    $var: int64 row <- vre_registry_find_name(f, name);
+    $if (row < 0) { $ret "none"; }
+    $var: VreRegistryRow found <- vre_registry_row(f, row as uint64);
+    $ret fx_join(fx_join(str_from_u64(found.code >&s 32), " "), str_from_u64(found.code & 4294967295));
+}
+
+# the fields of the dump line whose field at column holds key, joined by spaces over the wanted columns
+$fn: picked(str dump, str tag, uint64 column, str key, str wanted) -> str {
+    $var: $list[str] lines <- vndi_split(dump, 10);
+    $var: $list[str] columns <- vndi_split(wanted, 32);
+    $var: str out <- "";
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: $list[str] f <- vndi_split(lines[i], 9);
+        $if (f.len() > column && f[0] == tag && (key.len() == 0 || f[column] == key)) {
+            $var: uint64 k <- 0;
+            $while (k < columns.len()) {
+                $var: uint64 at <- vndi_parse_u64(columns[k], 64).unwrap();
+                $if (out.len() > 0) { out <- fx_join(out, " "); }
+                $if (at < f.len()) { out <- fx_join(out, f[at]); }
+                k <- k + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: heads(&$list[str] findings) -> str {
+    $var: str out <- "";
+    $var: uint64 i <- 0;
+    $while (i < findings.len()) {
+        $var: int64 space <- findings[i].find(" ");
+        $var: str head <- findings[i];
+        $if (space > 0) { head <- vndi_sub(findings[i], 0, space as uint64); }
+        out <- fx_join(fx_join(out, head), " ");
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# the document with the lines between the table marks replaced
+$fn: spliced(str document, str table) -> str {
+    $var: $list[str] lines <- vndi_split(document, 10);
+    $var: str out <- "";
+    $var: bool skip <- false;
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $if (lines[i].contains("table: end")) { skip <- false; }
+        $if (!skip) { out <- fx_join(fx_join(out, lines[i]), "\n"); }
+        $if (lines[i].contains("table: begin")) { out <- fx_join(out, table); skip <- true; }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: append(int64 d, str rel, str line) -> void {
+    $var: $list[uint8] b <- fx_load(d, rel);
+    $var: uint64 i <- 0;
+    $while (i < line.len()) { b.push(line.byte_at(i)); i <- i + 1; }
+    fx_write(d, rel, &b);
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Tally t;
+    fx_copy(fx_data("fixtures/assign"), "it");
+    $var: int64 base <- vre_dir_open("it");
+    $var: $list[uint8] document <- fx_load(base, "document.md");
+
+    $var: VreScan s;
+    expect(&mut t, scan(&document, &mut s), "scan");
+    $var: VrgRegistryBuilder b <- VrgRegistryBuilder::new();
+    $var: $list[str] collisions;
+    expect(&mut t, vre_assign(&s, &mut b, &mut collisions) == VRG_E_OK, "assign");
+    expect(&mut t, s.files == 3 && b.modules.len() == 2 && b.rows.len() == 7 && s.unparsed.len() == 1, "counts");
+    $var: $list[uint8] f;
+    expect(&mut t, vre_registry_build(&b, &mut f) == VRG_E_OK, "build");
+    $var: VreRegistryReport r;
+    expect(&mut t, vre_registry_verify(&f, &mut r) == VRG_E_OK, "verify");
+    expect(&mut t, placed(&f, "ERR_ALPHA_TIMEOUT") == "0 201", "declared band first");
+    expect(&mut t, placed(&f, "ERR_BETA_CORRUPT") == "1 201", "loser moves");
+    expect(&mut t, placed(&f, "ERR_ALPHA_OTHER") == "2 5000", "negative value taken absolute");
+    expect(&mut t, placed(&f, "ERR_ALPHA_HEX") == "0 16", "shared name has one row");
+    expect(&mut t, placed(&f, "ERR_BETA_RESERVED") == "1 150", "reserved band moves");
+    expect(&mut t, placed(&f, "BAND_RESERVED_100") == "0 100", "scaffolding row");
+    expect(&mut t, placed(&f, "ALPHA_E_NOENT") == "none", "mirrored system number absent");
+
+    $var: $list[uint8] dump_bytes;
+    expect(&mut t, vre_registry_dump(&f, &mut dump_bytes) == VRG_E_OK, "dump");
+    $var: str dump <- vndi_list_str(&dump_bytes);
+    expect(&mut t, picked(dump, "R", 3, "ERR_BETA_CORRUPT", "6 7 11 12 13 14 15") == "3 2 70 1 12 4 12", "fatal defaults");
+    expect(&mut t, picked(dump, "R", 3, "ERR_ALPHA_TIMEOUT", "8 7 13 14 15") == "2 4 8 8 4", "retry defaults");
+    expect(&mut t, picked(dump, "M", 0, "", "1 2") == "1 platform/beta/b 2 std/alpha", "modules");
+
+    $var: $list[str] findings;
+    vre_registry_check(&f, &s, &document, &mut findings);
+    expect(&mut t, heads(&findings) == "UNPARSED TABLE ", "findings against the old document");
+    $var: $list[uint8] table;
+    expect(&mut t, vre_registry_document_table(&f, &mut table) == VRG_E_OK, "tables");
+    $var: $list[uint8] current <- vndi_bytes_of(spliced(vndi_list_str(&document), vndi_list_str(&table)));
+    append(base, "tree/platform/beta/b.vtra", "$const: int64 ERR_GAMMA_NEW <- 77;\n");
+    $var: VreScan later;
+    expect(&mut t, scan(&current, &mut later), "scan again");
+    $var: $list[str] more;
+    vre_registry_check(&f, &later, &current, &mut more);
+    expect(&mut t, heads(&more) == "MISSING UNPARSED ", "an added constant is missing from the file");
+
+    append(base, "tree/platform/beta/b.vtra", "$const: int64 ERR_BETA_SECOND <- 203;\n");
+    $var: VreScan twice;
+    expect(&mut t, scan(&document, &mut twice), "scan with a second number");
+    $var: VrgRegistryBuilder refused <- VrgRegistryBuilder::new();
+    $var: $list[str] found;
+    expect(&mut t, vre_assign(&twice, &mut refused, &mut found) != VRG_E_OK, "one name with two numbers refused");
+    expect(&mut t, found.len() == 1 && found[0].starts_with("ERR_BETA_SECOND"), "the collision is listed");
+    $ret expect_end(&t);
+}

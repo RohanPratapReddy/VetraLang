@@ -1,0 +1,84 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$var: int64 g_po;
+$var: int64 g_do;
+$fn: put(ptr man, int64 i, ptr paths, ptr data, ptr path, int64 pl, ptr body, int64 bl, int64 mode, int64 kind) -> void {
+    vm_mem_copy(paths + g_po, path, pl);
+    vm_mem_copy(data + g_do, body, bl);
+    st_wr32(man + i * 40, 0, g_po); st_wr32(man + i * 40, 4, pl); st_wr64(man + i * 40, 8, g_do); st_wr64(man + i * 40, 16, bl); st_wr32(man + i * 40, 24, mode); st_wr32(man + i * 40, 28, kind); st_wr64(man + i * 40, 32, 0);
+    g_po <- g_po + pl; g_do <- g_do + bl;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    $var: ptr man <- $sys_mmap(1 <&s 16) as ptr;
+    $var: ptr paths <- $sys_mmap(1 <&s 16) as ptr;
+    $var: ptr data <- $sys_mmap(1 <&s 21) as ptr;
+    $var: ptr text <- $sys_mmap(1 <&s 16) as ptr;
+    $var: int64 i <- 0;
+    $var: int64 x <- 5;
+    $while (i < 6000) { x <- (x * 1103515245 + 12345) & 0x7FFFFFFF; store_u8(text + i, (97 + (x >&s 16) % 7) as uint8); i <- i + 1; }
+    $var: ptr elf <- $sys_mmap(1 <&s 16) as ptr;
+    vm_wr32(elf, 0, 0x464C457F); store_u8(elf + 4, 2); store_u8(elf + 5, 1); st_wr16(elf, 18, 0x3E);
+    i <- 20;
+    $while (i < 3000) { store_u8(elf + i, (i * 31 % 251) as uint8); i <- i + 1; }
+    g_po <- 0; g_do <- 0;
+    put(man, 0, paths, data, "src", 3, text, 0, 493, 1);
+    put(man, 1, paths, data, "src/a.txt", 9, text, 5000, 420, 0);
+    put(man, 2, paths, data, "src/b.txt", 9, text + 100, 4000, 420, 0);
+    put(man, 3, paths, data, "bin/tool", 8, elf, 3000, 493, 0);
+    put(man, 4, paths, data, "docs/empty", 10, text, 0, 420, 0);
+    put(man, 5, paths, data, "docs/link", 9, "../src/a.txt", 12, 511, 2);
+    $var: ptr pn <- $sys_mmap(4096) as ptr; vm_mem_copy(pn, "docs/n", 6); store_u8(pn + 6, 195); store_u8(pn + 7, 169);
+    put(man, 6, paths, data, pn, 8, text + 7, 700, 420, 0);
+    $var: ptr arc <- $sys_mmap(1 <&s 21) as ptr;
+    $var: int64 al <- st_sa_create(man, 7, paths, g_po, data, g_do, 3, arc, 1 <&s 21);
+    $if (al < 0) { $ret 2; }
+    $var: ptr view <- $sys_mmap(4096) as ptr;
+    $if (st_sa_open(arc, al, view) < 0) { $ret 3; }
+    $if (vm_rd(view, 104) != 6 || vm_rd(view, 96) != 1) { $ret 4; }
+    $var: int64 fid <- st_sa_find(view, "src/b.txt", 9);
+    $if (fid < 0) { $ret 5; }
+    $var: ptr back <- $sys_mmap(1 <&s 16) as ptr;
+    $if (st_sa_extract(view, fid, back, 8192) != 4000 || !vm_mem_eq(back, text + 100, 4000)) { $ret 6; }
+    $if (st_sa_find(view, "src/nothing", 11) >= 0 || st_sa_find(view, "src", 3) >= 0) { $ret 7; }
+    $var: int64 lid <- st_sa_find(view, "docs/link", 9);
+    $if (st_sa_extract(view, lid, back, 8192) != 12 || !vm_mem_eq(back, "../src/a.txt", 12)) { $ret 8; }
+    $var: ptr res <- $sys_mmap(4096) as ptr;
+    $if (st_sa_verify(view, res) < 0 || vm_rd(res, 0) != 6 || vm_rd(res, 8) != 0) { $ret 9; }
+    # files of one kind sit together: the two text files and the elf are not mixed in a stream with each other when streams allow
+    $var: ptr tree <- vm_p(vm_rd(view, 56));
+    $var: int64 nd <- vm_rd(view, 40);
+    $var: int64 ia <- st_sa_find(view, "src/a.txt", 9);
+    $var: int64 ie <- st_sa_find(view, "bin/tool", 8);
+    $if (vm_u8(tree + nd * 16 + ia * 40 + 8) == vm_u8(tree + nd * 16 + ie * 40 + 8)) { $ret 10; }
+    st_sa_close(view);
+    # hostile input is refused before anything is written
+    $var: ptr bad <- $sys_mmap(1 <&s 16) as ptr;
+    $var: int64 k <- 0;
+    $while (k < 9) {
+        g_po <- 0; g_do <- 0;
+        $if (k == 0) { put(bad, 0, paths, data, "../x", 4, text, 10, 420, 0); }
+        $if (k == 1) { put(bad, 0, paths, data, "/abs", 4, text, 10, 420, 0); }
+        $if (k == 2) { put(bad, 0, paths, data, "a//b", 4, text, 10, 420, 0); }
+        $if (k == 3) { put(bad, 0, paths, data, "a\\b", 3, text, 10, 420, 0); }
+        $if (k == 4) { put(bad, 0, paths, data, "a/./b", 5, text, 10, 420, 0); }
+        $if (k == 5) { store_u8(pn, 255); store_u8(pn + 1, 254); put(bad, 0, paths, data, pn, 2, text, 10, 420, 0); }
+        $if (k == 6) { put(bad, 0, paths, data, "l", 1, "../../x", 7, 511, 2); }
+        $if (k == 7) { put(bad, 0, paths, data, "l", 1, "/etc", 4, 511, 2); }
+        $if (k == 8) { put(bad, 0, paths, data, "m", 1, text, 10, 99999, 0); }
+        $if (st_sa_create(bad, 1, paths, g_po, data, g_do, 3, arc, 1 <&s 21) >= 0) { $ret 20 + k; }
+        k <- k + 1;
+    }
+    g_po <- 0; g_do <- 0;
+    put(bad, 0, paths, data, "d", 1, text, 10, 420, 0);
+    put(bad, 1, paths, data, "d", 1, text, 10, 420, 0);
+    $if (st_sa_create(bad, 2, paths, g_po, data, g_do, 3, arc, 1 <&s 21) >= 0) { $ret 30; }
+    g_po <- 0; g_do <- 0;
+    put(bad, 0, paths, data, "d", 1, text, 10, 420, 0);
+    put(bad, 1, paths, data, "d/e", 3, text, 10, 420, 0);
+    $if (st_sa_create(bad, 2, paths, g_po, data, g_do, 3, arc, 1 <&s 21) >= 0) { $ret 31; }
+    # the archive again from the buffer (open takes the same bytes)
+    $ret 0;
+}

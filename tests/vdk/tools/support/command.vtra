@@ -1,0 +1,190 @@
+$lang: 6;
+# command.vtra : helper of the tool tests. A tool is tested through its main function, run in a child process whose standard streams are files
+# below the working directory of the test; the test file declares
+#   $fn: tool(args: $list[str]) -> int64 { $if (command_begin("") == 0) { $sys_exit(main(args.len() as int64, command_block(&args))); } $ret command_end(); }
+# The output of the last command is in the files "last.out" and "last.err".
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+
+$static: int64 command_child <- 0;
+
+# the argument vector and the environment of a child, laid out as a program gets them
+$fn: command_block(args: &$list[str]) -> ptr {
+    $var: $list[str] none <- [];
+    $ret command_block_with(args, &none);
+}
+# the same with NAME=value lines added in front of the environment of the test
+$fn: command_block_with(args: &$list[str], added: &$list[str]) -> ptr {
+    $var: $list[str] env <- [];
+    $var: uint64 a <- 0;
+    $while (a < added.len()) {
+        env.push(added[a]);
+        a <- a + 1;
+    }
+    $var: $list[str] own <- environment_lines();
+    a <- 0;
+    $while (a < own.len()) {
+        env.push(own[a]);
+        a <- a + 1;
+    }
+    $unsafe {
+        $var: ptr block <- $sys_mmap(((args.len() + env.len() + 2) * 8) as int64) as ptr;
+        $var: uint64 i <- 0;
+        $while (i < args.len()) {
+            store_i64(block + i * 8, h_cstr(args[i]) as int64);
+            i <- i + 1;
+        }
+        store_i64(block + args.len() * 8, 0);
+        i <- 0;
+        $while (i < env.len()) {
+            store_i64(block + (args.len() + 1 + i) * 8, h_cstr(env[i]) as int64);
+            i <- i + 1;
+        }
+        store_i64(block + (args.len() + 1 + env.len()) * 8, 0);
+        $ret block;
+    }
+}
+
+# the environment of the test process
+$fn: environment_lines() -> $list[str] {
+    $var: $list[str] lines <- [];
+    $var: int64 fd <- $sys_open(h_cstr("/proc/self/environ"), 0, 0);
+    assert(fd >= 0);
+    $var: $list[uint8] all <- [];
+    $var: Arr[uint8:4096] chunk;
+    $loop {
+        $var: int64 got <- $sys_call(0, fd, &chunk[0], 4096);
+        $if (got <= 0) {
+            $break;
+        }
+        $var: uint64 i <- 0;
+        $while (i < got as uint64) {
+            all.push(chunk[i]);
+            i <- i + 1;
+        }
+    }
+    $sys_close(fd);
+    $var: uint64 from <- 0;
+    $var: uint64 i <- 0;
+    $while (i < all.len()) {
+        $if (all[i] == 0) {
+            lines.push(h_str_range(&all, from, i));
+            from <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $ret lines;
+}
+$fn: environment_value(name: str) -> str {
+    $var: str value <- environment_line(name);
+    # vtest hands a test its source folder and little else: the installed tree is the one that folder lies in
+    $if (value.length == 0 && name == "VETRA_ROOT") {
+        $var: str source <- environment_line("VETRA_TEST_SOURCE_FOLDER");
+        $var: int64 at <- source.find("/tests/");
+        $if (at > 0) {
+            value <- source.slice(0, at as uint64);
+        }
+    }
+    $ret value;
+}
+$fn: environment_line(name: str) -> str {
+    $var: $list[str] lines <- environment_lines();
+    $var: uint64 i <- 0;
+    $var: str head <- name + "=";
+    $while (i < lines.len()) {
+        $if (lines[i].starts_with(head)) {
+            $ret lines[i].slice(head.length, lines[i].length);
+        }
+        i <- i + 1;
+    }
+    $ret "";
+}
+
+# the absolute path of the working folder of the test
+$fn: working_folder() -> str {
+    $var: Arr[uint8:4096] path;
+    $var: int64 got <- $sys_call(79, &path[0], 4096);
+    assert(got > 1);
+    $var: $list[uint8] bytes <- [];
+    $var: uint64 i <- 0;
+    $while (i + 1 < got as uint64) {
+        bytes.push(path[i]);
+        i <- i + 1;
+    }
+    $ret h_str_range(&bytes, 0, bytes.len());
+}
+
+# the compiler that the workflow builds; a test that starts it fails when VETRA_ROOT does not name an installed tree
+$fn: installed_compiler() -> str {
+    $var: str root <- environment_value("VETRA_ROOT");
+    assert(root.length > 0);
+    $var: str compiler <- root + "/bin/compl";
+    assert(h_stat(compiler).kind != H_MISSING);
+    $ret compiler;
+}
+
+$fn: redirect(path: str, flags: int64, onto: int64) -> void {
+    $var: int64 fd <- $sys_open(h_cstr(path), flags, 420);
+    $if (fd < 0) {
+        $sys_exit(120);
+    }
+    $sys_call(33, fd, onto);
+    $sys_close(fd);
+}
+
+# 0 in the child, whose standard output and error now go to "last.out" and "last.err"; input names a file for the standard input
+$fn: command_begin(input: str) -> int64 {
+    command_child <- h_fork();
+    $if (command_child == 0) {
+        redirect("last.out", 577, 1);
+        redirect("last.err", 577, 2);
+        $if (input.length > 0) {
+            redirect(input, 0, 0);
+        }
+    }
+    $ret command_child;
+}
+# the exit status of the child
+$fn: command_end() -> int64 {
+    $ret h_wait(command_child);
+}
+
+# the exit status of another program, with its output in "last.out"; seconds bounds the run
+$fn: program(args: $list[str], seconds: int64) -> int64 {
+    h_unlink("last.out");
+    $ret h_run(&args, "last.out", seconds);
+}
+
+$fn: text_of(path: str) -> str {
+    $var: $list[uint8] bytes <- [];
+    $if (h_read_file(path, 16777216, &mut bytes) != H_READ_OK) {
+        $ret "";
+    }
+    $ret h_str_range(&bytes, 0, bytes.len());
+}
+$fn: printed(part: str) -> bool {
+    $ret text_of("last.out").contains(part);
+}
+$fn: complained(part: str) -> bool {
+    $ret text_of("last.err").contains(part);
+}
+$fn: put_bytes(path: str, bytes: &$list[uint8]) -> void {
+    assert(h_mkdir_all(h_parent(path)));
+    h_unlink(path);
+    assert(h_write_new(path, bytes.data, bytes.len(), 420));
+}
+$fn: put(path: str, text: str) -> void {
+    $var: $list[uint8] bytes <- h_bytes(text);
+    put_bytes(path, &bytes);
+}
+$fn: present(path: str) -> bool {
+    $ret h_stat(path).kind != H_MISSING;
+}
+$fn: link_to(target: str, name: str) -> void {
+    h_unlink(name);
+    $unsafe {
+        assert($sys_call(88, h_cstr(target), h_cstr(name)) == 0);
+    }
+}
+
+$export: $all;

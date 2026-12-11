@@ -1,0 +1,17 @@
+# reading through shared references, writing through mutable ones, and a shared reference variable that is pointed somewhere else
+$struct: P { int64 x; }
+$fn: sum(p: &$list[int64]) -> int64 { $ret p[0] + p[1] + p.len() as int64; }
+$fn: bump(q: &mut P) -> void { q.x <- q.x + 1; }
+$fn: grow(l: &mut $list[int64]) -> void { l.push(7); l[0] <- 10; }
+$fn: pass(l: &mut $list[int64]) -> void { grow(l); }
+$fn: main() -> int64 {
+    $var: $list[int64] a <- [1, 2];
+    pass(&mut a);
+    $var: P p;
+    bump(&mut p);
+    $var: P q;
+    $var: &P r <- &p;
+    $var: int64 first <- r.x;
+    r <- &q;
+    $ret sum(&a) + first + r.x - 16;
+}

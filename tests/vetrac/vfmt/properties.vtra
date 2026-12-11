@@ -1,0 +1,76 @@
+$lang: 6;
+# properties.vtra : formatting twice equals formatting once, on every language test of the installed tree.
+
+$import: ../../../vetra/vdk/tools/vfmt/vfmt::*;
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../../vdk/tools/support/command::*;
+$import: ./corpus::*;
+
+# every source below a folder
+$fn: below(folder: str, depth: uint64, found: &mut $list[str]) -> void {
+    $var: $list[str] names <- [];
+    assert(h_list_dir(folder, 5000, &mut names));
+    h_sort(&mut names);
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: str path <- folder + "/" + names[i];
+        $if (h_stat(path).kind == H_DIR && depth < 8) {
+            below(path, depth + 1, found);
+        } $elif (names[i].ends_with(".vtra")) {
+            found.push(path);
+        }
+        i <- i + 1;
+    }
+}
+
+$test: "formatting twice equals formatting once on the compiler sources" {
+    $var: $list[str] paths <- [];
+    below(environment_value("VETRA_ROOT") + "/vetra/vdk/tools/vetrac/compl", 0, &mut paths);
+    assert(paths.len() >= 20);
+    $var: uint64 failures <- 0;
+    $var: uint64 i <- 0;
+    $while (i < paths.len()) {
+        $var: bool ok <- true;
+        $var: $list[uint8] once <- format_text(contents(paths[i]), &mut ok);
+        $if (ok) {
+            $var: str first <- h_str_range(&once, 0, once.len());
+            $var: $list[uint8] twice <- format_text(once, &mut ok);
+            $if (!ok || h_str_range(&twice, 0, twice.len()) != first) {
+                h_out("not idempotent: " + paths[i] + "\n");
+                failures <- failures + 1;
+            }
+        } $else {
+            h_out("refused: " + paths[i] + "\n");
+            failures <- failures + 1;
+        }
+        i <- i + 1;
+    }
+    assert(failures == 0);
+}
+
+$test: "formatting twice equals formatting once" {
+    $var: $list[str] names <- sources();
+    assert(names.len() >= 100);
+    $var: uint64 failures <- 0;
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: bool ok <- true;
+        $var: $list[uint8] once <- format_text(contents(corpus() + "/" + names[i] + ".vtra"), &mut ok);
+        $if (!ok) {
+            # a source that is meant to be rejected may be refused
+            $if (!names[i].starts_with("err_") && !present(corpus() + "/" + names[i] + ".err")) {
+                h_out("refused: " + names[i] + "\n");
+                failures <- failures + 1;
+            }
+        } $else {
+            $var: str first <- h_str_range(&once, 0, once.len());
+            $var: $list[uint8] twice <- format_text(once, &mut ok);
+            $if (!ok || h_str_range(&twice, 0, twice.len()) != first) {
+                h_out("not idempotent: " + names[i] + "\n");
+                failures <- failures + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    assert(failures == 0);
+}

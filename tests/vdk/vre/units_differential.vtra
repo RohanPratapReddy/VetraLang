@@ -1,0 +1,116 @@
+$lang: 6;
+# size and duration values over strings drawn from a fixed seed, valid and malformed, against expectations built from the parts they were made of
+$import: ../../../vetra/vdk/vre/settings/config/units;
+$import: ../../../vetra/vdk/vre/foundation/files/confined;
+$import: ../../../vetra/vdk/vre/vlib/vndi/foundation;
+$import: ./expect;
+
+$static: uint64 state;
+
+$fn: draw(uint64 bound) -> uint64 {
+    state <- (state * 1103515245 + 12345) % 2147483648;
+    $ret (state // 65536) % bound;
+}
+
+# suffix and the factor it stands for, zero for a suffix that is refused
+$fn: size_suffix(uint64 i, &mut uint64 factor) -> str {
+    *factor <- 0;
+    $if (i == 0) { *factor <- 1; $ret ""; }
+    $if (i == 1) { *factor <- 1024; $ret "K"; }
+    $if (i == 2) { *factor <- 1048576; $ret "M"; }
+    $if (i == 3) { *factor <- 1073741824; $ret "G"; }
+    $if (i == 4) { *factor <- 1099511627776; $ret "T"; }
+    $if (i == 5) { *factor <- 1; $ret "B"; }
+    $if (i == 6) { *factor <- 1024; $ret "KB"; }
+    $if (i == 7) { *factor <- 1024; $ret "KiB"; }
+    $if (i == 8) { *factor <- 1048576; $ret "MiB"; }
+    $if (i == 9) { *factor <- 1073741824; $ret "GiB"; }
+    $if (i == 10) { *factor <- 1099511627776; $ret "TiB"; }
+    $if (i == 11) { *factor <- 1073741824; $ret "GB"; }
+    $if (i == 12) { *factor <- 1048576; $ret "MB"; }
+    $if (i == 13) { *factor <- 1099511627776; $ret "TB"; }
+    $if (i == 14) { $ret "iB"; }
+    $if (i == 15) { $ret "i"; }
+    $if (i == 16) { $ret "Ki"; }
+    $if (i == 17) { $ret "KK"; }
+    $if (i == 18) { $ret "k"; }
+    $if (i == 19) { $ret "X"; }
+    $if (i == 20) { $ret "b"; }
+    $ret "BK";
+}
+
+$fn: duration_suffix(uint64 i, &mut uint64 factor) -> str {
+    *factor <- 0;
+    $if (i == 0) { *factor <- 1; $ret "ms"; }
+    $if (i == 1) { *factor <- 1000; $ret "s"; }
+    $if (i == 2) { *factor <- 60000; $ret "m"; }
+    $if (i == 3) { *factor <- 3600000; $ret "h"; }
+    $if (i == 4) { *factor <- 86400000; $ret "d"; }
+    $if (i == 5) { $ret ""; }
+    $if (i == 6) { $ret "S"; }
+    $if (i == 7) { $ret "sm"; }
+    $if (i == 8) { $ret "ml"; }
+    $if (i == 9) { $ret "H"; }
+    $if (i == 10) { $ret "us"; }
+    $ret "w";
+}
+
+$fn: size_is(str s, bool good, uint64 want) -> bool {
+    $var: uint64 got <- 0;
+    $var: bool ok <- vre_size_parse(s, &got);
+    $if (!good) { $ret !ok; }
+    $ret ok && got == want;
+}
+
+$fn: duration_is(str s, bool good, uint64 want) -> bool {
+    $var: uint64 got <- 0;
+    $var: bool ok <- vre_dur_parse(s, &got);
+    $if (!good) { $ret !ok; }
+    $ret ok && got == want;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Tally t;
+    state <- 424242;
+    $var: uint64 wrong <- 0;
+    $var: uint64 accepted <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 600) {
+        $var: uint64 shape <- draw(8);
+        $var: bool digits <- shape != 0;
+        $var: uint64 value <- 0;
+        $if (shape > 1) { value <- draw(32768); }
+        $var: uint64 factor <- 0;
+        $var: str s <- "";
+        $if (digits) { s <- str_from_u64(value); }
+        s <- vre_text_join(s, size_suffix(draw(22), &mut factor));
+        $var: bool good <- digits && factor != 0;
+        $if (draw(30) == 0) { s <- vre_text_join("-", s); good <- false; }
+        $if (draw(30) == 0) { s <- vre_text_join(s, " "); good <- false; }
+        $if (good) { accepted <- accepted + 1; }
+        $if (!size_is(s, good, value * factor)) { wrong <- wrong + 1; expect_line(vre_text_join(s, " size\n")); }
+        i <- i + 1;
+    }
+    expect(&mut t, wrong == 0 && accepted > 100 && accepted < 500, "sizes");
+    wrong <- 0;
+    accepted <- 0;
+    i <- 0;
+    $while (i < 400) {
+        $var: bool digits <- draw(8) != 0;
+        $var: uint64 value <- draw(32768);
+        $var: uint64 factor <- 0;
+        $var: str s <- "";
+        $if (digits) { s <- str_from_u64(value); }
+        s <- vre_text_join(s, duration_suffix(draw(12), &mut factor));
+        $var: bool good <- digits && factor != 0;
+        $if (good) { accepted <- accepted + 1; }
+        $if (!duration_is(s, good, value * factor)) { wrong <- wrong + 1; expect_line(vre_text_join(s, " duration\n")); }
+        i <- i + 1;
+    }
+    expect(&mut t, wrong == 0 && accepted > 80 && accepted < 300, "durations");
+    expect(&mut t, size_is("9999999999999999999", true, 9999999999999999999) && size_is("16777215T", true, 18446742974197923840), "largest sizes");
+    expect(&mut t, size_is("16777216T", false, 0) && size_is("17179869184G", false, 0) && size_is("18014398509481984K", false, 0) && size_is("18446744073709551615", false, 0), "sizes past sixty four bits or nineteen digits");
+    expect(&mut t, size_is("9007199254740991K", true, 9223372036854774784), "large size with a suffix");
+    expect(&mut t, duration_is("213503982334d", true, 18446744073657600000) && duration_is("213503982335d", false, 0) && duration_is("18446744073709551616ms", false, 0), "duration edges");
+    $ret expect_end(&t);
+}

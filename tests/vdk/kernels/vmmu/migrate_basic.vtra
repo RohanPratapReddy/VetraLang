@@ -1,0 +1,88 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit(ARCH_X86_4, 4, 1024);
+    $var: int64 as <- vmmu_as_create(m, g_tok, ARCH_X86_4, 1);
+    $var: int64 asid <- as_asid(m, as);
+    $var: int64 h <- vmmu_map_new(m, g_tok, 1, TIER_DRAM, 4 * 4096, 4096, PERM_R | PERM_W, 0);
+    $if (h <= 0) { $ret 1; }
+    $var: int64 p <- vmmu_handle_ptr(m, h);
+    $var: int64 va <- ptr_offset(p);
+    $var: int64 k <- 0;
+    $while (k < 2048) { vmmu_store64(m, 1, p + k * 8, k * 3 + 1); k <- k + 1; }
+    $var: Arr[int64:8] wb;
+    $var: ptr w <- (&wb) as ptr;
+    $if (pt_walk(m, as, va, w) != FK_NONE) { $ret 2; }
+    $var: int64 oldpfn <- load_i64(w);
+    $if (oldpfn != vmmu_handle_pfn(m, g_tok, h)) { $ret 3; }
+    # a processor caches the translation
+    tlb_insert(m, 1, asid, va, oldpfn, CLASS_4K, PERM_R | PERM_W, 0);
+    $var: int64 free0 <- tier_free(m, TIER_DRAM);
+    $var: int64 epoch0 <- vmmu_handle_epoch(m, h);
+    # the steps of the protocol
+    $var: int64 j <- mig_plan(m, g_tok, 1, h, TIER_VRAM, MM_MIGRATE, 0 - 1);
+    $if (j < 0) { $ret 4; }
+    $if (mig_copy(m, j) != 0) { $ret 5; }
+    $if ((vmmu_handle_flags(m, h) & FL_MIGRATING) == 0) { $ret 6; }
+    # the program keeps writing while the copy is made: the source stays authoritative
+    $if (vmmu_store64(m, 1, p + 8, 999999) != 0) { $ret 7; }
+    $if (vmmu_store64(m, 1, p + 2 * 4096 + 16, 424242) != 0) { $ret 8; }
+    $if (mig_dirty_count(m, j) != 2) { $ret 9; }
+    $if (mig_catchup(m, j) != 0) { $ret 10; }
+    $if (mj(m, j, M_STATE) != MS_READY) { $ret 11; }
+    $if (mig_commit(m, j) != 0) { $ret 12; }
+    $if (vmmu_handle_tier(m, h) != TIER_VRAM) { $ret 13; }
+    $if (vmmu_handle_epoch(m, h) != epoch0 + 1) { $ret 14; }
+    # the logical address is the same, the colour of the pointer changed: the old pointer faults, the new one works
+    $var: int64 np <- vmmu_handle_ptr(m, h);
+    $if (ptr_offset(np) != va) { $ret 15; }
+    vmmu_load64(m, 1, p);
+    $if (hd(m, H_LAST_ERR) != E_TAG_MISMATCH) { $ret 16; }
+    $if (vmmu_load64(m, 1, np + 8) != 999999) { $ret 17; }
+    $if (vmmu_load64(m, 1, np + 2 * 4096 + 16) != 424242) { $ret 18; }
+    k <- 0;
+    $while (k < 2048) {
+        $var: int64 want <- k * 3 + 1;
+        $if (k == 1) { want <- 999999; }
+        $if (k == 2 * 512 + 2) { want <- 424242; }
+        $if (vmmu_load64(m, 1, np + k * 8) != want) { $ret 19; }
+        k <- k + 1;
+    }
+    # page tables and TLBs follow: the new frame, no stale translation anywhere
+    $if (pt_walk(m, as, va, w) != FK_NONE || load_i64(w) == oldpfn || load_i64(w) != vmmu_handle_pfn(m, g_tok, h)) { $ret 20; }
+    $if (tlb_holds(m, 1, asid, va)) { $ret 21; }
+    # the old frames return after the grace period
+    $if (tier_free(m, TIER_DRAM) != free0) { $ret 22; }
+    ebr_quiesce(m);
+    $if (tier_free(m, TIER_DRAM) != free0 + 4) { $ret 23; }
+    $if (fm_state(m, oldpfn) != FS_FREE) { $ret 24; }
+    # a pinned mapping is not moved, the planner reports it
+    $if (vmmu_pin(m, g_tok, 1, h) != h) { $ret 25; }
+    $if (mig_plan(m, g_tok, 1, h, TIER_DRAM, MM_MIGRATE, 0 - 1) != 0 - E_PINNED_RELOCATION) { $ret 26; }
+    $if (vmmu_free(m, g_tok, 1, h) != E_POLICY_VIOLATION) { $ret 27; }
+    $if (vmmu_unpin(m, g_tok, 1, h) != 0) { $ret 28; }
+    # a secret mapping never goes to the compressed tier or to storage
+    $var: int64 s <- vmmu_map_new(m, g_tok, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, FL_SECRET);
+    $if (mig_plan(m, g_tok, 1, s, TIER_ZRAM, MM_MIGRATE, 0 - 1) != 0 - E_POLICY_VIOLATION) { $ret 29; }
+    $if (mig_plan(m, g_tok, 1, s, TIER_STORAGE, MM_MIGRATE, 0 - 1) != 0 - E_POLICY_VIOLATION) { $ret 30; }
+    # another tenant cannot move it; a dead handle cannot be moved
+    $if (mig_plan(m, g_tok, 2, s, TIER_DRAM, MM_MIGRATE, 0 - 1) != 0 - E_NOT_OWNER) { $ret 31; }
+    # an abort leaves the source intact and the flags clear
+    $var: int64 q <- mig_plan(m, g_tok, 1, s, TIER_CXL, MM_MIGRATE, 0 - 1);
+    $if (q < 0 || mig_copy(m, q) != 0) { $ret 32; }
+    $var: int64 free1 <- tier_free(m, TIER_CXL);
+    $if (mig_abort(m, q, E_ELASTIC_ROUTE_SATURATED) != E_ELASTIC_ROUTE_SATURATED) { $ret 33; }
+    $if ((vmmu_handle_flags(m, s) & FL_MIGRATING) != 0 || vmmu_handle_tier(m, s) != TIER_DRAM) { $ret 34; }
+    $if (tier_free(m, TIER_CXL) <= free1 - 1) { $ret 35; }
+    # the cost budget of the background lane
+    hs(m, H_MIG_BUDGET_NS, 10);
+    $if (mig_plan(m, g_tok, 1, s, TIER_VRAM, MM_MIGRATE, 0 - 1) != 0 - E_ELASTIC_ROUTE_SATURATED) { $ret 36; }
+    hs(m, H_MIG_BUDGET_NS, 0);
+    # round trip with a heavy writer: the residue is copied while the writers wait
+    $var: int64 j2 <- mig_plan(m, g_tok, 1, s, TIER_CXL, MM_MIGRATE, 0 - 1);
+    mig_copy(m, j2);
+    vmmu_store64(m, 1, vmmu_handle_ptr(m, s), 7);
+    $if (mig_catchup(m, j2) != 0 || mig_commit(m, j2) != 0) { $ret 37; }
+    $if (vmmu_load64(m, 1, vmmu_handle_ptr(m, s)) != 7) { $ret 38; }
+    $ret 0;
+}

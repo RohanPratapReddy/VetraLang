@@ -1,0 +1,33 @@
+# 7.1 step 3 of inheritance-and-composition.md: a virtual member does not survive the cut (ERR_OOP_027, err_oop_027_flatten_abstract), so
+# the behaviour it carried is a function-pointer field instead: a "_vh_" hook the owner sets. It is a deliberate hook the owner retargets at
+# construction or later, not a hidden vtable: there is no slot, no table, and no header word
+$cls: ($name <- "Base") {
+    if $pcls { $idep:set <- 2; $idep:mode <- "flatten"; $iht::$all; };
+    $attr: a: int64;
+}
+$cls: ($name <- "Kid"; $parent <- "Base") { if $chcls { $iht::$all; }; $attr: b: int64; }
+# the budget is 2, so Deep is the last ordinary class and Flat (budget + 1) is the flattened one
+$cls: ($name <- "Deep"; $parent <- "Kid") { if $chcls { $iht::$all; }; $attr: c: int64; }
+$cls: ($name <- "Flat"; $parent <- "Deep") {
+    if $chcls { $iht::$all; };
+    $attr: d: int64;
+    # the form 7.1 step 3 spells: the virtual member becomes a field of the method's function type
+    $attr: _vh_fire: $fn(int64) -> int64;
+    $mtd: fire(v: int64) -> int64 { $ret $cslf._vh_fire(v) + 1; }
+}
+$fn: twice(int64 v) -> int64 { $ret v * 2; }
+$fn: thrice(int64 v) -> int64 { $ret v * 3; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Flat f;
+    f._vh_fire <- twice;
+    $if (f.fire(5) != 11) { $ret 1; }
+    # the owner retargets the hook, which is the whole point: a deliberate dispatch the class cannot see
+    f._vh_fire <- thrice;
+    $if (f.fire(5) != 16) { $ret 2; }
+    # no header: the flattened class is still the parent's prefix plus its own fields, hook and all
+    $if ($sizeof(Flat) != $sizeof(Deep) + 16) { $ret 3; }
+    $if (offset_of(Flat, d) != $sizeof(Deep)) { $ret 4; }
+    # and it joins no table, so the size of a polymorphic ancestor is not inherited: the hook is data, not a slot
+    $if (f.d != 0) { $ret 5; }
+    $ret 0;
+}

@@ -1,0 +1,130 @@
+$lang: 6;
+# virtio_control_test.vtra : the network control queue with its filters, and balloon free page reporting, over guest memory held in the test.
+$import: ../../../vetra/others/virt/virtio;
+$import: ../../../vetra/others/virt/memory;
+
+$fn: setup() -> GuestMemoryMap {
+    $var: GuestMemoryMap m <- GuestMemoryMap_new();
+    GuestMemoryMap_add_slot(&mut m, MemSlot { slot_id: 0, guest_phys_start: 0, size: 0x8000, host_addr: 0, read_only: false }).unwrap();
+    GuestMemoryMap_add_slot(&mut m, MemSlot { slot_id: 1, guest_phys_start: 0x10000, size: 0x2000, host_addr: 0, read_only: true }).unwrap();
+    $ret m;
+}
+
+# the command bytes at 0x100, the answer byte at 0x600
+$fn: command(c: &mut VirtioNetControl, d: &mut VirtioNetDevice, m: &mut GuestMemoryMap, bytes: &$list[uint8]) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < bytes.len()) { GuestMemoryMap_write(m, 0x100 + i, 1, bytes[i] as uint64).unwrap(); i <- i + 1; }
+    GuestMemoryMap_write(m, 0x600, 1, 99).unwrap();
+    $var: DescriptorChain chain <- DescriptorChain { head: 0, readable: [], writable: [], total_readable: bytes.len(), total_writable: 1 };
+    chain.readable.push(IoVec { gpa: 0x100, len: bytes.len() as uint32, device_writable: false });
+    chain.writable.push(IoVec { gpa: 0x600, len: 1, device_writable: true });
+    $assert(VirtioNetControl_handle(c, d, &chain, m).unwrap() == 1);
+    $ret GuestMemoryMap_read(m, 0x600, 1).unwrap();
+}
+
+$fn: ok(c: &mut VirtioNetControl, d: &mut VirtioNetDevice, m: &mut GuestMemoryMap, bytes: $list[uint8]) -> bool {
+    $ret command(c, d, m, &bytes) == 0;
+}
+$fn: refused(c: &mut VirtioNetControl, d: &mut VirtioNetDevice, m: &mut GuestMemoryMap, bytes: $list[uint8]) -> bool {
+    $ret command(c, d, m, &bytes) == 1;
+}
+
+# a frame to the destination, optionally tagged with a VLAN identifier (0 for none)
+$fn: frame(first: uint8, last: uint8, vlan: uint64) -> $list[uint8] {
+    $var: $list[uint8] f <- [first, 0, 0, 0, 0, last, 2, 0, 0, 0, 0, 9, 8, 0, 0, 0, 0, 0];
+    $if (vlan != 0) {
+        f[12] <- 0x81;
+        f[14] <- (vlan >&s 8) as uint8;
+        f[15] <- (vlan & 255) as uint8;
+    }
+    $ret f;
+}
+
+$fn: passes(c: &VirtioNetControl, d: &VirtioNetDevice, f: $list[uint8]) -> bool {
+    $ret VirtioNetControl_accepts(c, d, &f);
+}
+
+$fn: features() -> uint64 {
+    $var: uint64 one <- 1;
+    $ret (one <&s 17) | (one <&s 18) | (one <&s 19) | (one <&s 21) | (one <&s 22) | (one <&s 23);
+}
+
+$test: "network_control_commands" {
+    $var: GuestMemoryMap m <- setup();
+    $var: $list[uint8] mac <- [2, 0, 0, 0, 0, 1];
+    $var: VirtioNetDevice d <- VirtioNetDevice_new(mac).unwrap();
+    $var: VirtioNetControl c <- VirtioNetControl_new(features(), 4).unwrap();
+    $assert(VirtioNetControl_new(0, 4).is_err() && VirtioNetControl_new(features(), 0).is_err());
+    # own address and broadcast pass, others do not; a VLAN frame needs its identifier
+    $assert(passes(&c, &d, frame(2, 1, 0)) && !passes(&c, &d, frame(2, 2, 0)) && !passes(&c, &d, frame(1, 5, 0)));
+    $var: $list[uint8] broadcast <- [255, 255, 255, 255, 255, 255, 2, 0, 0, 0, 0, 9, 8, 0];
+    $assert(VirtioNetControl_accepts(&c, &d, &broadcast) && !passes(&c, &d, frame(2, 1, 100)));
+    $assert(ok(&mut c, &mut d, &mut m, [2, 0, 100, 0]) && ok(&mut c, &mut d, &mut m, [2, 0, 200, 0]) && passes(&c, &d, frame(2, 1, 100)));
+    $assert(ok(&mut c, &mut d, &mut m, [2, 1, 100, 0]) && !passes(&c, &d, frame(2, 1, 100)) && passes(&c, &d, frame(2, 1, 200)));
+    $assert(refused(&mut c, &mut d, &mut m, [2, 1, 100, 0]) && refused(&mut c, &mut d, &mut m, [2, 0, 0, 16]) && refused(&mut c, &mut d, &mut m, [2, 0, 1]));
+    # tables: one unicast and one multicast address
+    $assert(ok(&mut c, &mut d, &mut m, [1, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 2, 1, 0, 0, 0, 1, 0, 0, 0, 0, 5]));
+    $assert(passes(&c, &d, frame(2, 2, 0)) && passes(&c, &d, frame(1, 5, 0)) && !passes(&c, &d, frame(1, 6, 0)));
+    # a table that claims more than it holds, or more than the limit, changes nothing
+    $assert(refused(&mut c, &mut d, &mut m, [1, 0, 2, 0, 0, 0, 2, 0, 0, 0, 0, 3, 0, 0, 0, 0]) && refused(&mut c, &mut d, &mut m, [1, 0, 65, 0, 0, 0, 0, 0, 0, 0]));
+    $assert(passes(&c, &d, frame(2, 2, 0)));
+    # modes
+    $assert(ok(&mut c, &mut d, &mut m, [0, 1, 1]) && passes(&c, &d, frame(1, 6, 0)) && ok(&mut c, &mut d, &mut m, [0, 3, 1]) && !passes(&c, &d, frame(1, 5, 0)));
+    $assert(ok(&mut c, &mut d, &mut m, [0, 4, 1]) && !passes(&c, &d, frame(2, 1, 0)) && ok(&mut c, &mut d, &mut m, [0, 5, 1]) && !VirtioNetControl_accepts(&c, &d, &broadcast));
+    $assert(ok(&mut c, &mut d, &mut m, [0, 0, 1]) && passes(&c, &d, frame(2, 7, 300)) && VirtioNetControl_accepts(&c, &d, &broadcast));
+    $assert(refused(&mut c, &mut d, &mut m, [0, 0, 2]) && refused(&mut c, &mut d, &mut m, [0, 6, 1]) && refused(&mut c, &mut d, &mut m, [0, 0, 1, 0]));
+    # the device address; a group address is refused
+    $assert(refused(&mut c, &mut d, &mut m, [1, 1, 1, 0, 0, 0, 0, 1]) && ok(&mut c, &mut d, &mut m, [1, 1, 2, 0, 0, 0, 0, 7]));
+    $assert(VirtioNetDevice_config(&d)[5] == 7);
+    # queue pairs, announcement, unknown class
+    $assert(ok(&mut c, &mut d, &mut m, [4, 0, 4, 0]) && c.pairs == 4 && refused(&mut c, &mut d, &mut m, [4, 0, 5, 0]) && refused(&mut c, &mut d, &mut m, [4, 0, 0, 0]) && c.pairs == 4);
+    $assert(refused(&mut c, &mut d, &mut m, [3, 0]));
+    c.announce_pending <- true;
+    $assert(ok(&mut c, &mut d, &mut m, [3, 0]) && !c.announce_pending && refused(&mut c, &mut d, &mut m, [9, 0]));
+    $var: DescriptorChain short <- DescriptorChain { head: 0, readable: [], writable: [], total_readable: 1, total_writable: 1 };
+    $assert(VirtioNetControl_handle(&mut c, &mut d, &short, &mut m).is_err());
+}
+
+$test: "network_control_without_features" {
+    $var: GuestMemoryMap m <- setup();
+    $var: $list[uint8] mac <- [2, 0, 0, 0, 0, 1];
+    $var: VirtioNetDevice d <- VirtioNetDevice_new(mac).unwrap();
+    $var: uint64 one <- 1;
+    $var: VirtioNetControl c <- VirtioNetControl_new(one <&s 17, 4).unwrap();
+    $assert(refused(&mut c, &mut d, &mut m, [0, 0, 1]) && refused(&mut c, &mut d, &mut m, [2, 0, 100, 0]) && refused(&mut c, &mut d, &mut m, [4, 0, 2, 0]));
+    $assert(refused(&mut c, &mut d, &mut m, [1, 1, 2, 0, 0, 0, 0, 7]) && refused(&mut c, &mut d, &mut m, [1, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+    $assert(passes(&c, &d, frame(2, 9, 0)) && passes(&c, &d, frame(1, 9, 100)));
+}
+
+$fn: report(list: &$list[IoVec]) -> DescriptorChain {
+    $var: DescriptorChain c <- DescriptorChain { head: 0, readable: [], writable: [], total_readable: 0, total_writable: 0 };
+    $var: uint64 i <- 0;
+    $while (i < list.len()) {
+        c.writable.push(IoVec { gpa: list[i].gpa, len: list[i].len, device_writable: true });
+        c.total_writable <- c.total_writable + list[i].len as uint64;
+        i <- i + 1;
+    }
+    $ret c;
+}
+
+$fn: reported(m: &GuestMemoryMap, gpa: uint64, len: uint32) -> bool {
+    $var: $list[IoVec] l <- [];
+    l.push(IoVec { gpa: gpa, len: len, device_writable: true });
+    $var: DescriptorChain c <- report(&l);
+    $ret VirtioBalloonDevice_report(&c, m).is_ok();
+}
+
+$test: "free_page_reporting" {
+    $var: GuestMemoryMap m <- setup();
+    $var: $list[IoVec] l <- [];
+    l.push(IoVec { gpa: 0x1000, len: 0x2000, device_writable: true });
+    l.push(IoVec { gpa: 0x7000, len: 0x1000, device_writable: true });
+    $var: DescriptorChain c <- report(&l);
+    $var: $list[VirtioFreeRange] r <- VirtioBalloonDevice_report(&c, &m).unwrap();
+    $assert(r.len() == 2 && r[0].gpa == 0x1000 && r[0].length == 0x2000 && r[1].gpa == 0x7000);
+    # not page aligned, not whole pages, past a slot, outside memory, read only memory
+    $assert(!reported(&m, 0x1800, 0x1000) && !reported(&m, 0x1000, 0x800) && !reported(&m, 0x7000, 0x2000) && !reported(&m, 0x9000, 0x1000) && !reported(&m, 0x10000, 0x1000));
+    $var: $list[IoVec] none <- [];
+    $var: DescriptorChain empty <- report(&none);
+    $assert(VirtioBalloonDevice_report(&empty, &m).is_err());
+}

@@ -1,0 +1,35 @@
+$lang: 6;
+# error_messages_test.vtra : each package answers a text for its errors and says which ones the caller may retry, which end a machine, need a reset or are traps.
+$import: ../../../vetra/others/virt/cgroup;
+$import: ../../../vetra/others/virt/container;
+$import: ../../../vetra/others/virt/enclave;
+$import: ../../../vetra/others/virt/hypervisor;
+$import: ../../../vetra/others/virt/memory;
+$import: ../../../vetra/others/virt/sandbox;
+$import: ../../../vetra/others/virt/virtio;
+$import: ../../../vetra/others/virt/wasm;
+
+$test: "retryable" {
+    $assert(cgroup_error_is_retryable(CgroupError::ERR_CGROUP_NOT_EMPTY) && !cgroup_error_is_retryable(CgroupError::ERR_CGROUP_INVALID_LIMIT));
+    $assert(container_error_is_retryable(ContainerError::ERR_CONTAINER_VETH_SETUP_FAILED) && !container_error_is_retryable(ContainerError::ERR_CONTAINER_INVALID_CONFIG));
+    $assert(enclave_error_is_retryable(EnclaveError::ERR_ENCLAVE_DEVICE_UNAVAILABLE) && !enclave_error_is_retryable(EnclaveError::ERR_ENCLAVE_QUOTE_SIGNATURE_INVALID));
+}
+
+$test: "severity" {
+    $assert(hypervisor_error_is_fatal_for_vm(HypervisorError::ERR_HYPERVISOR_TRIPLE_FAULT) && !hypervisor_error_is_fatal_for_vm(HypervisorError::ERR_HYPERVISOR_EPT_VIOLATION));
+    $assert(virt_memory_error_is_fatal_for_vm(VirtMemoryError::ERR_VIRT_MEMORY_PERMISSION_FAULT) && !virt_memory_error_is_fatal_for_vm(VirtMemoryError::ERR_VIRT_MEMORY_INVALID_CONFIG));
+    $assert(virt_sandbox_error_is_security_event(VirtSandboxError::ERR_VIRT_SANDBOX_SECCOMP_NOTIFY_FAILED) && !virt_sandbox_error_is_security_event(VirtSandboxError::ERR_VIRT_SANDBOX_TIMEOUT));
+    $assert(virtio_error_needs_device_reset(VirtioError::ERR_VIRTIO_INDIRECT_TABLE_INVALID) && !virtio_error_needs_device_reset(VirtioError::ERR_VIRTIO_QUEUE_FULL));
+    $assert(virt_wasm_error_is_trap(VirtWasmError::ERR_VIRT_WASM_FUEL_EXHAUSTED) && !virt_wasm_error_is_trap(VirtWasmError::ERR_VIRT_WASM_PROC_EXIT));
+}
+
+$test: "texts" {
+    $assert(cgroup_error_message(CgroupError::ERR_CGROUP_CANCELLED) == "cancelled" && cgroup_error_message(CgroupError::ERR_CGROUP_NOT_FOUND) == "group or file not found");
+    $assert(container_error_message(ContainerError::ERR_CONTAINER_IMAGE_INVALID) == "invalid image");
+    $assert(enclave_error_message(EnclaveError::ERR_ENCLAVE_ROLLBACK_DETECTED) == "rollback detected");
+    $assert(hypervisor_error_message(HypervisorError::ERR_HYPERVISOR_INVALID_GPA) == "invalid guest physical address");
+    $assert(virt_memory_error_message(VirtMemoryError::ERR_VIRT_MEMORY_PERMISSION_FAULT) == "permission fault");
+    $assert(virt_sandbox_error_message(VirtSandboxError::ERR_VIRT_SANDBOX_PROFILE_INVALID) == "invalid profile");
+    $assert(virtio_error_message(VirtioError::ERR_VIRTIO_QUEUE_FULL) == "queue full");
+    $assert(virt_wasm_error_message(VirtWasmError::ERR_VIRT_WASM_UNREACHABLE_EXECUTED) == "unreachable executed");
+}

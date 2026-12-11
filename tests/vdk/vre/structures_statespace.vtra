@@ -1,0 +1,160 @@
+$lang: 6;
+# linear state space systems: the matrix exponential, transfer conversion, interconnection, discretisation,
+# simulation, the matrix equations, the regulator and pole placement, against values known in closed form
+
+$import: ../../../vetra/vdk/vre/vlib/_base/math/kernel/real;
+$import: ../../../vetra/vdk/vre/vlib/_base/math/kernel/cplx;
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/statespace;
+
+$fn: near(a: float64, b: float64, tol: float64) -> bool { $ret r_abs(a - b) <= tol; }
+
+$fn: lag(period: float64) -> StateSpace {
+    $var: $list[float64] a <- [-1.0];
+    $var: $list[float64] b <- [1.0];
+    $var: $list[float64] c <- [1.0];
+    $var: $list[float64] d <- [0.0];
+    $ret state_space_make(&a, &b, &c, &d, 1, 1, 1, period).unwrap();
+}
+
+$fn: double_integrator(period: float64) -> StateSpace {
+    $var: $list[float64] a <- [0.0, 1.0, 0.0, 0.0];
+    $var: $list[float64] b <- [0.0, 1.0];
+    $var: $list[float64] c <- [1.0, 0.0];
+    $var: $list[float64] d <- [0.0];
+    $ret state_space_make(&a, &b, &c, &d, 2, 1, 1, period).unwrap();
+}
+
+$test: "the exponential of a rotation generator is a rotation, also after scaling and squaring" {
+    $var: $list[float64] x <- [0.0, 1.0, -1.0, 0.0];
+    $var: $list[float64] e <- matrix_exponential(&x, 2).unwrap();
+    $assert(near(e[0], r_cos(1.0), 0.000000000000001));
+    $assert(near(e[1], r_sin(1.0), 0.000000000000001));
+    $var: $list[float64] big <- [0.0, 50.0, -50.0, 0.0];
+    $var: $list[float64] f <- matrix_exponential(&big, 2).unwrap();
+    $assert(near(f[0], r_cos(50.0), 0.00000000001));
+    $assert(near(f[2], -r_sin(50.0), 0.00000000001));
+    $assert(matrix_exponential(&x, 3).is_err());
+}
+
+$test: "a transfer ratio and its companion form describe the same system" {
+    $var: $list[float64] num <- [2.0, 3.0, 5.0];
+    $var: $list[float64] den <- [1.0, 4.0, 6.0];
+    $var: StateSpace s <- state_space_from_transfer(&num, &den, 0.0).unwrap();
+    $var: StateTransfer t <- state_space_transfer(&s, 0).unwrap();
+    $assert(near(t.denominator[0], 1.0, 0.000000000001));
+    $assert(near(t.denominator[1], 4.0, 0.000000000001));
+    $assert(near(t.denominator[2], 6.0, 0.000000000001));
+    $assert(near(t.numerators[0], 2.0, 0.000000000001));
+    $assert(near(t.numerators[1], 3.0, 0.000000000001));
+    $assert(near(t.numerators[2], 5.0, 0.000000000001));
+    $var: $list[Cplx] poles <- state_space_poles(&s).unwrap();
+    $assert(poles.len() == 2);
+    $assert(near(poles[0].re, -2.0, 0.000000001));
+    $assert(near(cx_abs(poles[0]), r_sqrt(6.0), 0.000000001));
+    $assert(state_space_is_stable(&s).unwrap());
+    $var: $list[float64] swap <- [0.0, 1.0, 1.0, 0.0];
+    $var: StateSpace turned <- state_space_change_basis(&s, &swap).unwrap();
+    $var: $list[Cplx] here <- state_space_response(&s, 1.7).unwrap();
+    $var: $list[Cplx] there <- state_space_response(&turned, 1.7).unwrap();
+    $assert(cx_close(here[0], there[0], 0.000000000001));
+}
+
+$test: "series, parallel and feedback agree with the algebra of the responses" {
+    $var: StateSpace one <- lag(0.0);
+    $var: $list[float64] num <- [1.0, 3.0];
+    $var: $list[float64] den <- [1.0, 2.0];
+    $var: StateSpace two <- state_space_from_transfer(&num, &den, 0.0).unwrap();
+    $var: $list[Cplx] g <- state_space_response(&one, 0.8).unwrap();
+    $var: $list[Cplx] h <- state_space_response(&two, 0.8).unwrap();
+    $var: StateSpace chain <- state_space_series(&one, &two).unwrap();
+    $var: $list[Cplx] c <- state_space_response(&chain, 0.8).unwrap();
+    $assert(cx_close(c[0], cx_mul(g[0], h[0]), 0.000000000001));
+    $var: StateSpace side <- state_space_parallel(&one, &two).unwrap();
+    $var: $list[Cplx] p <- state_space_response(&side, 0.8).unwrap();
+    $assert(cx_close(p[0], cx_add(g[0], h[0]), 0.000000000001));
+    $var: StateSpace loop <- state_space_feedback(&one, &two, true).unwrap();
+    $var: $list[Cplx] f <- state_space_response(&loop, 0.8).unwrap();
+    $assert(cx_close(f[0], cx_div(g[0], cx_add(cx_one(), cx_mul(g[0], h[0]))), 0.000000000001));
+}
+
+$test: "the held, ramp and blended equivalents of a first order lag" {
+    $var: StateSpace s <- lag(0.0);
+    $var: StateSpace held <- state_space_discretize_hold(&s, 0.5).unwrap();
+    $assert(near(held.a[0], r_exp(-0.5), 0.00000000000001));
+    $assert(near(held.b[0], 1.0 - r_exp(-0.5), 0.00000000000001));
+    $var: StateSpace bilinear <- state_space_discretize_blended(&s, 0.5, 0.5).unwrap();
+    $assert(near(bilinear.a[0], 0.6, 0.00000000000001));
+    $assert(near(bilinear.b[0], 0.4, 0.00000000000001));
+    $assert(near(bilinear.c[0], 0.8, 0.00000000000001));
+    $assert(near(bilinear.d[0], 0.2, 0.00000000000001));
+    $var: StateSpace forward <- state_space_discretize_blended(&s, 0.5, 0.0).unwrap();
+    $assert(near(forward.a[0], 0.5, 0.00000000000001));
+    # a ramp input is reproduced exactly by the ramp equivalent
+    $var: StateSpace ramp <- state_space_discretize_ramp(&s, 0.25).unwrap();
+    $var: $list[float64] u <- [0.0, 0.25, 0.5, 0.75, 1.0];
+    $var: $list[float64] rest <- [];
+    $var: StateRun run <- state_space_simulate(&ramp, &u, &rest).unwrap();
+    $assert(near(run.outputs[4], 1.0 - 1.0 + r_exp(-1.0), 0.000000000001));
+    $var: StateRun step <- state_space_step_response(&held, 0, 5).unwrap();
+    $assert(near(step.outputs[4], 1.0 - r_exp(-2.0), 0.000000000001));
+    $assert(state_space_discretize_hold(&held, 0.5).is_err());
+}
+
+$test: "reach, view, rank and the gramians" {
+    $var: StateSpace s <- double_integrator(0.0);
+    $var: $list[float64] reach <- state_space_controllability(&s).unwrap();
+    $assert(matrix_numerical_rank(&reach, 2, 2, 0.000000001).unwrap() == 2);
+    $var: $list[float64] view <- state_space_observability(&s).unwrap();
+    $assert(matrix_numerical_rank(&view, 2, 2, 0.000000001).unwrap() == 2);
+    $var: $list[float64] flat <- [1.0, 2.0, 2.0, 4.0];
+    $assert(matrix_numerical_rank(&flat, 2, 2, 0.000000001).unwrap() == 1);
+    $assert(!state_space_is_stable(&s).unwrap());
+    $assert(state_space_controllability_gramian(&s).is_err());
+    $var: StateSpace l <- lag(0.0);
+    $var: $list[float64] w <- state_space_controllability_gramian(&l).unwrap();
+    $assert(near(w[0], 0.5, 0.00000000000001));
+    $var: $list[float64] a <- [0.5];
+    $var: $list[float64] q <- [1.0];
+    $var: $list[float64] x <- matrix_lyapunov(&a, &q, 1, true).unwrap();
+    $assert(near(x[0], 4.0 / 3.0, 0.00000000000001));
+}
+
+$test: "the quadratic regulator in discrete and continuous time" {
+    $var: $list[float64] unit <- [1.0];
+    $var: $list[float64] zero <- [0.0];
+    $var: StateSpace sum <- state_space_make(&unit, &unit, &unit, &zero, 1, 1, 1, 1.0).unwrap();
+    $var: Regulator d <- state_space_regulator(&sum, &unit, &unit).unwrap();
+    $var: float64 golden <- 0.5 * (1.0 + r_sqrt(5.0));
+    $assert(near(d.cost[0], golden, 0.000000000001));
+    $assert(near(d.gain[0], golden / (1.0 + golden), 0.000000000001));
+    $var: StateSpace s <- double_integrator(0.0);
+    $var: $list[float64] q <- [1.0, 0.0, 0.0, 1.0];
+    $var: Regulator c <- state_space_regulator(&s, &q, &unit).unwrap();
+    $assert(near(c.cost[0], r_sqrt(3.0), 0.000000001));
+    $assert(near(c.cost[1], 1.0, 0.000000001));
+    $assert(near(c.gain[0], 1.0, 0.000000001));
+    $assert(near(c.gain[1], r_sqrt(3.0), 0.000000001));
+    $var: Regulator e <- state_space_estimator(&s, &q, &unit).unwrap();
+    $assert(near(e.gain[0], r_sqrt(3.0), 0.000000001));
+    $assert(near(e.gain[1], 1.0, 0.000000001));
+    # an unstable mode the input cannot reach has no regulator
+    $var: $list[float64] a <- [2.0, 0.0, 0.0, 0.5];
+    $var: $list[float64] b <- [0.0, 1.0];
+    $var: $list[float64] cc <- [1.0, 1.0];
+    $var: StateSpace stuck <- state_space_make(&a, &b, &cc, &zero, 2, 1, 1, 1.0).unwrap();
+    $assert(state_space_regulator(&stuck, &q, &unit).is_err());
+}
+
+$test: "placed poles become the poles of the closed loop" {
+    $var: StateSpace s <- double_integrator(0.0);
+    $var: $list[Cplx] wanted <- [cx_real(-1.0), cx_real(-2.0)];
+    $var: $list[float64] k <- state_space_place_poles(&s, &wanted).unwrap();
+    $assert(near(k[0], 2.0, 0.000000000001));
+    $assert(near(k[1], 3.0, 0.000000000001));
+    $var: $list[Cplx] pair <- [cx(-1.0, 1.0), cx(-1.0, -1.0)];
+    $var: $list[float64] m <- state_space_place_poles(&s, &pair).unwrap();
+    $assert(near(m[0], 2.0, 0.000000000001));
+    $assert(near(m[1], 2.0, 0.000000000001));
+    $var: $list[Cplx] lone <- [cx(-1.0, 1.0), cx(-1.0, 1.0)];
+    $assert(state_space_place_poles(&s, &lone).is_err());
+}

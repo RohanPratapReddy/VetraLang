@@ -1,0 +1,203 @@
+# device events, completion reports, cancellation, deadlines, compile orders, error triggers, the synchronous fallback, recompute, sharding, serving
+$fn: main(int64 argc, ptr argv) -> int64 {
+    boot_ctl(71);
+    $var: int64 cpu <- add_cpu_dev(16, 2000, 64000000000, false);
+    $var: int64 gpu <- add_gpu_dev(0, 4, 24000000000, false);
+    $var: Decision d;
+    # ---- thermal: a derate below the headroom limit, a stop below the stop level
+    $if (ctl.device_event(A_LO, A_HI, gpu, EV_THERMAL_HIGH, 100) != 0) { $ret 1; }
+    $if (ctl.dev[gpu].status != DEV_THROTTLED || ctl.dev[gpu].derate_pm != 666) { $ret 2; }
+    $var: WorkNode a <- new_node(1001, WC_MATMUL | WC_DATA_PARALLEL, 16777216, 8600, 1000, 1000);
+    $var: int64 t0 <- ctl.compute_ns(&a, gpu);
+    ctl.device_event(A_LO, A_HI, gpu, EV_THERMAL_OK, 900);
+    $if (ctl.dev[gpu].status != DEV_READY || ctl.dev[gpu].derate_pm != 1000) { $ret 3; }
+    $var: int64 t1 <- ctl.compute_ns(&a, gpu);
+    $if (t0 <= t1) { $ret 4; }
+    ctl.device_event(A_LO, A_HI, gpu, EV_THERMAL_HIGH, 120);
+    ctl.device_event(A_LO, A_HI, gpu, EV_THERMAL_HIGH, 30);
+    $if (ctl.dev[gpu].status != DEV_DRAINING || ctl.count_events_with(ERR_UC_THERMAL_THROTTLE) < 1) { $ret 5; }
+    $var: WorkNode b <- new_node(1002, WC_DATA_PARALLEL | WC_ELEMENTWISE, 16777216, 2000, 1000, 1000);
+    $var: int64 sb <- ctl.submit_node(&b);
+    $if (decide_one(sb, &mut d) != 1 || d.device != cpu) { $ret 6; }
+    ctl.device_event(A_LO, A_HI, gpu, EV_THERMAL_OK, 900);
+    $if (ctl.dev[gpu].status != DEV_READY) { $ret 7; }
+    # ---- a lost device: idempotent items are placed again, the others fail with their dependents
+    fresh(72);
+    cpu <- add_cpu_dev(16, 2000, 64000000000, false);
+    gpu <- add_gpu_dev(0, 4, 24000000000, false);
+    $var: int64 eg <- ctl.ext_new(1000000, 3, 0);
+    ctl.map_extent(eg, gpu, TIER_VRAM, 1000000);
+    ctl.replica_event(eg, gpu, RE_MAP_DONE, 0, 0);
+    $var: WorkNode ri <- new_node(1101, WC_MATMUL | WC_DATA_PARALLEL | WC_IDEMPOTENT, 16777216, 8600, 1000, 1000);
+    $var: WorkNode rn <- new_node(1102, WC_MATMUL | WC_DATA_PARALLEL, 16777216, 8600, 1000, 1000);
+    $var: WorkNode dep <- new_node(1103, WC_DATA_PARALLEL, 100, 1, 10, 10);
+    rn.work_id <- 900;
+    dep.deps[0] <- 900; dep.ndeps <- 1;
+    $var: int64 si <- ctl.submit_node(&ri);
+    $var: int64 sn <- ctl.submit_node(&rn);
+    $var: int64 sd <- ctl.submit_node(&dep);
+    ctl.submit_graph(sn, 2);
+    decide_one(si, &mut d);
+    $if (d.device != gpu) { $ret 8; }
+    decide_one(sn, &mut d);
+    $if (d.device != gpu) { $ret 9; }
+    $if (ctl.device_event(A_LO, A_HI, gpu, EV_LOST, 0) != 0) { $ret 10; }
+    $if (ctl.work[si].state != WS_SUBMITTED || ctl.work[si].attempt != 1 || ctl.n.replaced != 1) { $ret 11; }
+    $if (ctl.work[sn].state != WS_FAILED || ctl.work[sd].state != WS_CANCELLED) { $ret 12; }
+    $if (ctl.repl_state_of(eg, gpu) != RS_ABSENT || ctl.count_events_with(ERR_UC_DEVICE_LOST) < 2) { $ret 13; }
+    $if (ctl.usable(gpu) || ctl.dev[gpu].queue_depth != 0) { $ret 14; }
+    $if (decide_one(si, &mut d) != 1 || d.device != cpu) { $ret 15; }
+    ctl.device_event(A_LO, A_HI, gpu, EV_REPROBE_OK, 0);
+    $if (!ctl.usable(gpu)) { $ret 16; }
+    $if (ctl.check_invariants() != 0) { $ret 17; }
+    # ---- reports: errors retried for idempotent items up to the limit, failure of the others, the security fault revokes capabilities
+    fresh(73);
+    cpu <- add_cpu_dev(16, 2000, 64000000000, false);
+    $var: WorkNode ei <- new_node(1201, WC_DATA_PARALLEL | WC_IDEMPOTENT, 1000, 1, 10, 10);
+    $var: int64 se <- ctl.submit_node(&ei);
+    $var: Completion c;
+    c.work_id <- ctl.work[se].work_id; c.status <- ERR_UC_COPY_FAILED; c.t_start_ns <- 0; c.t_end_ns <- 0; c.bytes_moved <- 0; c.result_extent <- 0; c.occupancy_pm <- 0; c.queue_wait_ns <- 0;
+    $var: int64 tries <- 0;
+    $while (tries < 6 && ctl.work[se].state != WS_FAILED) {
+        decide_one(se, &mut d);
+        c.work_id <- ctl.work[se].work_id;
+        $if (ctl.report(A_LO, A_HI, &c) != 0) { $ret 18; }
+        tries <- tries + 1;
+    }
+    $if (ctl.work[se].state != WS_FAILED || tries != 4 || ctl.work[se].attempt != 3) { $ret 19; }
+    $var: WorkNode en <- new_node(1202, WC_DATA_PARALLEL, 1000, 1, 10, 10);
+    en.task_group <- 8;
+    $var: int64 tkn <- ctl.token_issue(8, 1, 255, 1, 10, 0);
+    $var: int64 sen <- ctl.submit_node(&en);
+    decide_one(sen, &mut d);
+    c.work_id <- ctl.work[sen].work_id; c.status <- ERR_UC_KERNEL_SIGNATURE;
+    ctl.report(A_LO, A_HI, &c);
+    $if (ctl.work[sen].state != WS_FAILED || ctl.token_check(tkn, 0, OP_LAUNCH, 2) != ERR_UC_CAPABILITY_DENIED) { $ret 20; }
+    $if (ctl.count_events_with(ERR_UC_KERNEL_SIGNATURE) < 1) { $ret 21; }
+    # ---- the profile corrects the cost model
+    fresh(74);
+    cpu <- add_cpu_dev(16, 2000, 64000000000, false);
+    gpu <- add_gpu_dev(0, 4, 24000000000, false);
+    $var: int64 round <- 0;
+    $var: int64 corr0 <- 1000;
+    $while (round < 6) {
+        $var: WorkNode pn <- new_node(1301, WC_MATMUL | WC_DATA_PARALLEL, 16777216, 8600, 1000, 1000);
+        $var: int64 sp <- ctl.submit_node(&pn);
+        decide_one(sp, &mut d);
+        c.work_id <- ctl.work[sp].work_id; c.status <- 0; c.t_start_ns <- 0; c.t_end_ns <- ctl.work[sp].est_ns * 8; c.occupancy_pm <- 600; c.queue_wait_ns <- 10; c.bytes_moved <- 100;
+        ctl.report(A_LO, A_HI, &c);
+        round <- round + 1;
+    }
+    $var: int64 pi <- ctl.profile_find(1301, ctl.work[ctl.find_work(c.work_id)].device, ctl.work[ctl.find_work(c.work_id)].shape_bucket);
+    $if (pi < 0 || ctl.prof[pi].count != 6 || ctl.prof[pi].eff_corr_pm >= 900 || ctl.prof[pi].eff_corr_pm < 250) { $ret 22; }
+    $if (ctl.prof[pi].mean_ns <= 0 || ctl.prof[pi].max_ns < ctl.prof[pi].mean_ns) { $ret 23; }
+    # ---- cancellation and deadlines
+    fresh(75);
+    cpu <- add_cpu_dev(16, 2000, 64000000000, false);
+    $var: WorkNode ka <- new_node(1401, WC_DATA_PARALLEL, 1000, 1, 10, 10);
+    ka.work_id <- 950;
+    $var: WorkNode kb <- new_node(1402, WC_DATA_PARALLEL, 1000, 1, 10, 10);
+    kb.deps[0] <- 950; kb.ndeps <- 1;
+    $var: int64 ska <- ctl.submit_node(&ka);
+    $var: int64 skb <- ctl.submit_node(&kb);
+    ctl.submit_graph(ska, 2);
+    decide_one(ska, &mut d);
+    $if (ctl.dev[cpu].queue_depth != 1) { $ret 24; }
+    $if (ctl.cancel(A_LO, A_HI, 950, true) != ERR_UC_CANCELLED) { $ret 25; }
+    $if (ctl.work[ska].state != WS_CANCELLED || ctl.work[skb].state != WS_CANCELLED || ctl.dev[cpu].queue_depth != 0) { $ret 26; }
+    $var: WorkNode dl <- new_node(1403, WC_DATA_PARALLEL, 1000, 1, 10, 10);
+    dl.deadline_ns <- 5000000;
+    $var: int64 sdl <- ctl.submit_node(&dl);
+    decide_one(sdl, &mut d);
+    $if (ctl.deadline_check(1000000) != 0) { $ret 27; }
+    $if (ctl.deadline_check(9000000) != 1 || ctl.work[sdl].state != WS_FAILED || ctl.count_events_with(ERR_UC_TIMEOUT) < 1) { $ret 28; }
+    $if (ctl.dev[cpu].queue_depth != 0) { $ret 29; }
+    # ---- the compile order: interim on the CPU, then the swap
+    fresh(76);
+    cpu <- add_cpu_dev(16, 2000, 64000000000, false);
+    gpu <- add_gpu_dev(0, 4, 24000000000, false);
+    $var: WorkNode cn <- new_node(1501, WC_MATMUL | WC_DATA_PARALLEL, 16777216, 8600, 1000, 1000);
+    cn.compilable <- 1;
+    cn.code_ready_mask <- 1;
+    $var: int64 scn <- ctl.submit_node(&cn);
+    $if (decide_one(scn, &mut d) != 1 || d.device != cpu || d.swap_to != gpu || (d.flags & DF_INTERIM) == 0) { $ret 30; }
+    $var: int64 ncomp <- 0;
+    $for (i in 0..ctl.ncmd) { $if (ctl.cmd[i].op == OP_COMPILE && ctl.cmd[i].fn_hash == 1501) { ncomp <- ncomp + 1; } }
+    $if (ncomp != 1) { $ret 31; }
+    $if (ctl.compile_done(1501, gpu, true) != 0) { $ret 32; }
+    $var: WorkNode cn2 <- new_node(1501, WC_MATMUL | WC_DATA_PARALLEL, 16777216, 8600, 1000, 1000);
+    cn2.compilable <- 1;
+    cn2.code_ready_mask <- 1 | (1 <&s gpu);
+    $var: int64 scn2 <- ctl.submit_node(&cn2);
+    $if (decide_one(scn2, &mut d) != 1 || d.device != gpu) { $ret 33; }
+    $if (ctl.compile_done(1501, gpu, false) != ERR_UC_COMPILE_FAILED) { $ret 34; }
+    # ---- error triggers and the synchronous fallback
+    fresh(77);
+    cpu <- add_cpu_dev(16, 2000, 64000000000, false);
+    gpu <- add_gpu_dev(0, 4, 24000000000, false);
+    ctl.error_row(A_LO, A_HI, ERR_UC_DEVICE_LOST, 0x2000 | (3 <&s 4) | 5, gpu);
+    ctl.error_row(A_LO, A_HI, ERR_UC_TIMEOUT, 0x2000 | (1 <&s 4) | 9, 0 - 1);
+    $if (ctl.drain_errors() != 2 || ctl.dev[gpu].status != DEV_LOST) { $ret 35; }
+    ctl.device_event(A_LO, A_HI, gpu, EV_REPROBE_OK, 0);
+    ctl.error_row(A_LO, A_HI, ERR_UC_FALLBACK_TAKEN, 0x2000 | (7 <&s 4) | 1, 0 - 1);
+    ctl.drain_errors();
+    $if (ctl.sync_mode != 1) { $ret 36; }
+    $var: WorkNode sy <- new_node(1601, WC_MATMUL | WC_DATA_PARALLEL, 16777216, 8600, 1000, 1000);
+    $var: int64 ssy <- ctl.submit_node(&sy);
+    $if (decide_one(ssy, &mut d) != 1 || d.device != cpu || (d.flags & DF_SYNC_MODE) == 0 || d.why != WHY_SYNC_MODE || d.nprefetch != 0) { $ret 37; }
+    $if (ctl.thaw() != 0 || ctl.sync_mode != 0) { $ret 38; }
+    $if (ctl.device_event(A_LO, A_HI, 0, EV_POWER_FAIL, 0) != 0 || ctl.sync_mode != 1 || ctl.state != CS_FROZEN) { $ret 39; }
+    $if (ctl.device_event(A_LO, A_HI, 0, EV_POWER_OK, 0) != 0 || ctl.sync_mode != 0) { $ret 40; }
+    # ---- recompute against spill under pressure
+    fresh(78);
+    cpu <- add_cpu_dev(16, 2000, 64000000000, false);
+    gpu <- add_gpu_dev(0, 4, 24000000000, false);
+    ctl.bud[gpu].used <- (ctl.bud[gpu].current / 100) * 95;
+    $var: WorkNode rc <- new_node(1701, WC_MATMUL | WC_DATA_PARALLEL | WC_BACKWARD, 16777216, 8600, 1000, 1000);
+    rc.saved_bytes <- 1000000000;
+    rc.recompute_mflops <- 100;
+    $var: int64 src <- ctl.submit_node(&rc);
+    $var: int64 gp <- ctl.pressure_pm(gpu);
+    $if (gp < PRESSURE_HIGH_PM) { $ret 41; }
+    ctl.dev[gpu].queue_depth <- 0;
+    $if (decide_one(src, &mut d) != 1) { $ret 42; }
+    $if (d.device == gpu && (d.flags & DF_RECOMPUTE) == 0) { $ret 43; }
+    # the other branch: a recompute that costs more than the spill
+    fresh(79);
+    cpu <- add_cpu_dev(16, 2000, 64000000000, false);
+    gpu <- add_gpu_dev(0, 4, 24000000000, false);
+    ctl.bud[gpu].used <- (ctl.bud[gpu].current / 100) * 95;
+    $var: WorkNode rc2 <- new_node(1702, WC_MATMUL | WC_DATA_PARALLEL | WC_BACKWARD, 16777216, 8600, 1000, 1000);
+    rc2.saved_bytes <- 1000;
+    rc2.recompute_mflops <- 8000000;
+    $var: int64 src2 <- ctl.submit_node(&rc2);
+    $var: int64 cm0 <- ctl.ncmd;
+    decide_one(src2, &mut d);
+    $if (d.device == gpu && (d.flags & DF_RECOMPUTE) != 0) { $ret 44; }
+    $var: int64 spills <- 0;
+    $for (i in cm0..ctl.ncmd) { $if (ctl.cmd[i].op == OP_COPY && ctl.cmd[i].kind == CK_COMPRESS) { spills <- spills + 1; } }
+    $if (d.device == gpu && spills != 1) { $ret 45; }
+    # ---- a data parallel item split over two accelerators: the shares sum to a thousand
+    fresh(80);
+    cpu <- add_cpu_dev(16, 2000, 64000000000, false);
+    $var: int64 g0 <- add_gpu_dev(0, 4, 24000000000, false);
+    $var: int64 g1 <- add_gpu_dev(1, 8, 24000000000, false);
+    $var: WorkNode sh <- new_node(1801, WC_DATA_PARALLEL | WC_ELEMENTWISE, 268435456, 400000, 1000, 1000);
+    $var: int64 ssh <- ctl.submit_node(&sh);
+    $if (decide_one(ssh, &mut d) != 1 || d.nshards != 2 || (d.flags & DF_SHARDED) == 0) { $ret 46; }
+    $if (d.shard_pm[0] + d.shard_pm[1] != PRIME_ONE || d.shard_pm[1] <= d.shard_pm[0]) { $ret 47; }
+    # serving: hot blocks hinted next use, cold blocks compressed, the next batch prefetched
+    $var: int64 b1 <- ctl.ext_new(1000000, 2, XF_KV_BLOCK);
+    $var: int64 b2 <- ctl.ext_new(1000000, 2, XF_KV_BLOCK);
+    $var: int64 b3 <- ctl.ext_new(1000000, 2, XF_KV_BLOCK);
+    $var: Arr[int64:16] hot;
+    $var: Arr[int64:16] cold;
+    $var: Arr[int64:16] nxt;
+    hot[0] <- ctl.ext[b1].id; cold[0] <- ctl.ext[b2].id; nxt[0] <- ctl.ext[b3].id;
+    $if (ctl.kv_plan(g0, &hot, 1, &cold, 1, &nxt, 1) != 3) { $ret 48; }
+    $var: Snapshot snap;
+    ctl.snapshot(&mut snap);
+    $if (snap.ndev != 3 || snap.decisions < 1 || snap.nlog < 1 || snap.chain_lo == 0) { $ret 49; }
+    $if (ctl.check_invariants() != 0) { $ret 50; }
+    $ret 0;
+}

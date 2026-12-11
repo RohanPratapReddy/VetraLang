@@ -1,0 +1,16 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+# conformance of the release rules: a length that lies about the object is answered with the bounds status and nothing is copied
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    vm_fake_enable(17179869184, 8589934592);
+    $var: int64 t <- vm_attach_tenant(1);
+    $var: int64 h <- vm_alloc(t, 64, 2, 8);
+    $var: ptr buf <- vm_map(8192);
+    $var: int64 r <- vmem_read(vm_ptr_of(h), buf, 4096);
+    $if (r >= 0) { $ret 2; }
+    $if (vm_bytes_of_count(0x7FFFFFFFFFFFFFFF, 16) >= 0) { $ret 3; }
+    $ret 0 - r - 300;
+}

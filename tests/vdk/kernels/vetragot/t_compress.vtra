@@ -1,0 +1,58 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/plane;
+$import: h;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr g <- $sys_mmap(268435456) as ptr;
+    $var: ptr g2 <- $sys_mmap(268435456) as ptr;
+    $if (vg_setup(g, 8192, 20) != E_NONE || vg_setup(g2, 8192, 20) != E_NONE) { $ret 1; }
+    $var: uint64 s <- vg_session(g);
+    $var: uint64 s2 <- vg_session(g2);
+    $var: ptr sc <- $sys_mmap(16777216) as ptr;
+    $var: ptr err <- sc;
+    $var: ptr d1 <- sc + 65536;
+    $var: ptr d2 <- sc + 131072;
+    $var: ptr tmp <- sc + 262144;
+    $var: ptr blob <- sc + 1048576;
+    $var: ptr key <- sc + 1000;
+    $var: uint64 ki <- 0;
+    $while (ki < 32) { gs8(key, ki, 90 + ki); ki <- ki + 1; }
+    ck_key_install(g, s, key); ck_key_install(g2, s2, key);
+    # skewed bytes from an alphabet of eight: no runs, a lot of entropy structure
+    $var: uint64 x <- 12345;
+    $var: uint64 i <- 0;
+    $while (i < 8192) { x <- wrapping_add(wrapping_mul(x, 6364136223846793005), 1442695040888963407); gs8(d1, i, 65 + ((x >&s 33) & 7)); i <- i + 1; }
+    g_copy(d2, d1, 8192);
+    $var: uint64 h1 <- got_bind(g, 0, 0, TIER_DRAM, 0, 8192, 0, err);
+    $var: uint64 h2 <- got_bind(g, 0, 0, TIER_DRAM, 0, 8192, 0, err);
+    $var: uint64 h3 <- got_bind(g, 0, 0, TIER_DRAM, 0, 16384, 0, err);
+    got_write(g, 0, h1, 0, d1, 8192);
+    got_write(g, 0, h2, 0, d2, 8192);
+    $var: uint64 n <- got_ckpt_encode(g, s, NO_ROW, blob, 4194304, err);
+    $if (n == 0) { $ret 2; }
+    # the entropy stage ran (version 2) and the blob is far smaller than the plain image
+    $if (gl32(blob, 4) != 2) { $ret 3; }
+    $if (n * 100 > gl64(blob, 8) * 60) { $ret 4; }
+    # restore into another kernel: the content and the zero handle come back
+    $if (got_ckpt_restore(g2, s2, blob, n, err) == 0 && gl64(err, 0) != E_NONE) { $ret 5; }
+    g_zero(tmp, 8192);
+    $if (got_read(g2, 0, h1, 0, tmp, 8192) != E_NONE || !g_equal(tmp, d1, 8192)) { $ret 6; }
+    g_zero(tmp, 8192);
+    $if (got_read(g2, 0, h2, 0, tmp, 8192) != E_NONE || !g_equal(tmp, d2, 8192)) { $ret 7; }
+    g_zero(tmp, 8192);
+    $if (got_read(g2, 0, h3, 0, tmp, 8192) != E_NONE || gl64(tmp, 0) != 0) { $ret 8; }
+    # tampering with the sealed bytes is refused
+    gs8(blob, 100, gl8(blob, 100) ^ 1);
+    $if (got_ckpt_restore(g2, s2, blob, n, err) != 0 && gl64(err, 0) == E_NONE) { $ret 9; }
+    $if (gl64(err, 0) != E_CKPT_RESTORE) { $ret 10; }
+    gs8(blob, 100, gl8(blob, 100) ^ 1);
+    # an image that is only zero pages is tiny
+    $var: ptr gz <- $sys_mmap(268435456) as ptr;
+    $if (vg_setup(gz, 8192, 20) != E_NONE) { $ret 11; }
+    $var: uint64 sz <- vg_session(gz);
+    ck_key_install(gz, sz, key);
+    got_bind(gz, 0, 0, TIER_DRAM, 0, 1048576, 0, err);
+    $var: uint64 nz <- got_ckpt_encode(gz, sz, NO_ROW, blob + 2097152, 1048576, err);
+    $if (nz == 0 || nz > 2048) { $ret 12; }
+    $ret 0;
+}

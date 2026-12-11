@@ -1,0 +1,83 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/executor;
+$fn: run_one(w: uint64, now: uint64) -> uint64 {
+    $var: uint64 r <- sched_pick(w, now);
+    $if (r != NIL) { sched_run_begin(w, r, now); }
+    $ret r;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (exec_boot() != R_OK || worker_attach(0) != R_OK) { $ret 1; }
+    # --- select: parks on two channels, the first arm that fires wins, both ready -> the lowest arm
+    $var: uint64 a <- chan_new(2, CM_BOUNDED);
+    $var: uint64 b <- chan_new(2, CM_BOUNDED);
+    $var: uint64 rt <- routine_new(KIND_ROUTINE, LANE_STANDARD, 1, 0);
+    $if (routine_start(0, rt, 0) != R_OK) { $ret 2; }
+    $if (run_one(0, 1) != rt) { $ret 3; }
+    sel_arm_kind[0] <- ARM_RECV; sel_arm_chan[0] <- a;
+    sel_arm_kind[1] <- ARM_RECV; sel_arm_chan[1] <- b;
+    $var: SelectResult s1 <- select_step(0, 2, NIL);
+    $if (s1.status != C_PARKED) { $ret 4; }
+    sched_run_end(0);
+    $if (chan_try_send(b, 9) != C_OK) { $ret 5; }
+    $if (r_state[rt & 0xFFFFFFFF] != RS_READY) { $ret 6; }
+    $if (run_one(0, 2) != rt) { $ret 7; }
+    $var: SelectResult s2 <- select_step(0, 2, s1.sid);
+    $if (s2.status != C_OK || s2.arm != 1 || s2.value != 9) { $ret 8; }
+    chan_try_send(a, 1); chan_try_send(b, 2);
+    $var: SelectResult s3 <- select_step(0, 2, NIL);
+    $if (s3.status != C_OK || s3.arm != 0 || s3.value != 1) { $ret 9; }
+    routine_finish(0, 0);
+    # --- reorder buffer: in-order retire with a commit width of two, a fault flushes the younger entries, a stale speculative epoch is dropped
+    rob_boot(0, 2);
+    $var: uint64 e0 <- rob_alloc(0); $var: uint64 e1 <- rob_alloc(0); $var: uint64 e2 <- rob_alloc(0); $var: uint64 e3 <- rob_alloc(0);
+    rob_complete(0, e1, false);
+    $if (rob_retire(0) != 0) { $ret 10; }
+    rob_complete(0, e0, false);
+    $if (rob_retire(0) != 2 || rob_retired[0] != 2) { $ret 11; }
+    rob_complete(0, e2, true);
+    $if (rob_retire(0) != 0 || rob_fault_idx[0] != e2 || rob_flushed[0] != 1 || rob_occupancy(0) != 0) { $ret 12; }
+    $var: uint64 e4 <- rob_alloc(0);
+    rob_flush_speculative(0);
+    rob_complete(0, e4, false);
+    $if (rob_retire(0) != 1 || rob_retired[0] != 2 || rob_order_violations != 0) { $ret 13; }
+    # latches and the forwarding slot
+    $if (latch_define(0, 2) != R_OK) { $ret 14; }
+    $if (latch_push(0, 1) != R_OK || latch_push(0, 2) != R_OK || latch_push(0, 3) != R_FULL || stage_can_advance(0)) { $ret 15; }
+    $var: uint64 lpv <- latch_take(0);
+    $if (lpv != 1 || !stage_can_advance(0)) { $ret 16; }
+    fwd_write(3, 77);
+    $var: uint64 frv <- fwd_get(3);
+    $if (frv != 77) { $ret 17; }
+    # --- elastic pool: grows under a backlog, shrinks back to the minimum when idle
+    $if (epool_boot(2, 1, 8, 4, 5) != R_OK) { $ret 18; }
+    $var: uint64 i <- 0;
+    $while (i < 40) { pipe_submit(task_new(LANE_STANDARD, i, 0, 0)); i <- i + 1; }
+    $var: uint64 tick <- 0;
+    $while (tick < 3) { kernel_tick(); epool_tick(kernel_now()); tick <- tick + 1; }
+    $var: uint64 wa <- workers_active;
+    $if (wa != 8) { $ret 19; }
+    $var: uint64 t <- pipe_dequeue_next();
+    $while (t != NIL) { pipe_complete(t, 0); pipe_reap(t); t <- pipe_dequeue_next(); }
+    tick <- 0;
+    $while (tick < 60) { kernel_tick(); epool_tick(kernel_now()); tick <- tick + 1; }
+    $if (workers_active != 1) { $ret 20; }
+    # --- give-away
+    $if (giveaway_tick(1, 300, 0, 0) != 1 || rl_throttle_div[RC_SPAWN] != 2) { $ret 21; }
+    $if (!giveaway_should_yield(0, 16, false) || giveaway_should_yield(0, 16, true)) { $ret 22; }
+    giveaway_tick(2, 0, 0, 0); giveaway_tick(3, 0, 0, 0);
+    $if (giveaway_tick(4, 0, 0, 0) != 0 || rl_throttle_div[RC_SPAWN] != 1) { $ret 23; }
+    # --- traffic controller
+    tc_boot();
+    $if (tc_set_qos(60, 30, 10) != R_OK || tc_set_qos(0, 50, 50) != R_BAD_ARG || last_error != 9446) { $ret 24; }
+    $if (tc_backpressure(3, 900) != BP_DROP || tc_admit(3) != R_DENIED || tc_dropped[3] != 1) { $ret 25; }
+    $if (tc_backpressure(3, 500) != BP_DROP) { $ret 26; }
+    $if (tc_backpressure(3, 300) != BP_NONE || tc_admit(3) != R_OK) { $ret 27; }
+    $if (tc_set_action(1, BP_DROP) != R_DENIED) { $ret 28; }
+    # --- stride scheduling 3 : 1
+    flow_set(0, 3); flow_set(1, 1);
+    i <- 0;
+    $while (i < 40) { $var: uint64 f <- flow_pick(); flow_account(f); i <- i + 1; }
+    $if (fl_served[0] < 29 || fl_served[0] > 31) { $ret 29; }
+    $ret 0;
+}

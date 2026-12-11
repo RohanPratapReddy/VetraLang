@@ -1,0 +1,23 @@
+$lang: 6;
+# prints the digest of the first n bytes of a fixed pattern for n from 0 to 200 and 100000; digest_lengths.out holds what the host digest tool gives
+$import: ../../../vetra/vdk/vre/delivery/integrity/digest;
+$import: ../../../vetra/vdk/vre/vlib/vndi/foundation;
+$import: ./expect;
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: uint64 n <- 0;
+    $while (n <= 200) {
+        $var: $list[uint8] data;
+        $var: uint64 i <- 0;
+        $while (i < n) { data.push((97 + i % 26) as uint8); i <- i + 1; }
+        expect_line(vre_digest_hex(&data));
+        expect_line("\n");
+        n <- n + 1;
+    }
+    $var: $list[uint8] big;
+    $var: uint64 k <- 0;
+    $while (k < 100000) { big.push((97 + k % 26) as uint8); k <- k + 1; }
+    expect_line(vre_digest_hex(&big));
+    expect_line("\n");
+    $ret 0;
+}

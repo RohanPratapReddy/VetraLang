@@ -1,0 +1,143 @@
+$lang: 6;
+# flags: --float=scalar
+# Known answers of the math kernels written for both compilers: number theory, recurrences, shortest paths, transforms,
+# guarded differentiation and quadrature. The exit status is the number of the failed case.
+$import: ../../../../../vetra/vdk/engines/math/plain/vpi;
+
+$fn: near(a: float64, b: float64, tol: float64) -> bool { $ret plain_abs(a - b) < tol; }
+
+$fn: numbers() -> int32 {
+    $if (!plain_is_prime(998244353) || plain_is_prime(1000001) || !plain_is_prime(2) || plain_is_prime(1)) { $ret 1; }
+    $var: uint64 f <- plain_pollard_rho(91);
+    $if (f != 7 && f != 13) { $ret 2; }
+    $var: int64 r <- plain_sqrt_mod(2, 7);
+    $if (r != 3 && r != 4) { $ret 3; }
+    $if (plain_sqrt_mod(3, 7) != -1 || plain_sqrt_mod(4, 15) != -1) { $ret 4; }
+    $if (plain_inverse_mod(3, 11) != 4 || plain_inverse_mod(2, 4) != -1) { $ret 5; }
+    $var: PlainBezout g;
+    plain_ext_gcd(240, 46, &mut g);
+    $if (g.gcd != 2 || 240 * g.s + 46 * g.t != 2) { $ret 6; }
+    $if (plain_mul_mod(18446744073709551557, 18446744073709551557, 18446744073709551558) != 1) { $ret 7; }
+    $ret 0;
+}
+
+# 1, 1, 2, 3, 5, 8, 13, 21
+$fn: fibonacci(s: &mut PlainSeq) -> void {
+    s.len <- 2;
+    s.at[0] <- 1.0;
+    s.at[1] <- 1.0;
+    $var: uint64 i <- 2;
+    $while (i < 8) {
+        s.at[i] <- s.at[i - 1] + s.at[i - 2];
+        s.len <- i + 1;
+        i <- i + 1;
+    }
+}
+
+$fn: recurrences() -> int32 {
+    $var: PlainSeq s;
+    $var: PlainSeq rec;
+    fibonacci(&mut s);
+    $if (!plain_find_recurrence(&s, 0.000000001, &mut rec)) { $ret 10; }
+    $if (rec.len != 2 || !near(rec.at[0], 1.0, 0.000000001) || !near(rec.at[1], 1.0, 0.000000001)) { $ret 11; }
+    $var: float64 v <- 0.0;
+    $if (!plain_recurrence_term(&rec, &s, 9, &mut v) || !near(v, 55.0, 0.000001)) { $ret 12; }
+    $if (!plain_recurrence_term(&rec, &s, 3, &mut v) || v != 3.0) { $ret 13; }
+    s.len <- 1;
+    $if (plain_recurrence_term(&rec, &s, 9, &mut v)) { $ret 14; }
+    $ret 0;
+}
+
+$fn: paths() -> int32 {
+    $var: PlainSeq adj;
+    $var: PlainSeq dist;
+    $if (!plain_seq_zero(&mut adj, 9)) { $ret 20; }
+    $var: uint64 i <- 0;
+    $while (i < 9) { adj.at[i] <- -1.0; i <- i + 1; }
+    adj.at[1] <- 4.0;
+    adj.at[2] <- 1.0;
+    adj.at[7] <- 2.0;
+    $if (!plain_shortest_paths(&adj, 3, 0, &mut dist)) { $ret 21; }
+    $if (dist.len != 3 || dist.at[0] != 0.0 || dist.at[1] != 3.0 || dist.at[2] != 1.0) { $ret 22; }
+    $if (plain_shortest_paths(&adj, 3, 3, &mut dist) || plain_shortest_paths(&adj, 4, 0, &mut dist)) { $ret 23; }
+    $ret 0;
+}
+
+$fn: ramp(x: &mut PlainSignal, n: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { x.re[i] <- (i + 1) as float64; x.im[i] <- 0.0; i <- i + 1; }
+    x.len <- n;
+}
+
+$fn: transforms() -> int32 {
+    $var: PlainSignal x;
+    ramp(&mut x, 4);
+    $if (!plain_fft(&mut x, false) || !near(x.re[0], 10.0, 0.000000001) || !near(x.re[2], -2.0, 0.000000001)) { $ret 30; }
+    $if (!plain_fft(&mut x, true) || !near(x.re[3], 4.0, 0.000000001) || !near(x.im[3], 0.0, 0.000000001)) { $ret 31; }
+    $var: PlainSignal five;
+    $var: PlainSignal got;
+    $var: PlainSignal want;
+    ramp(&mut five, 5);
+    $if (plain_fft(&mut five, false)) { $ret 32; }
+    $if (!plain_fft_any(&five, &mut got)) { $ret 33; }
+    plain_dft(&five, &mut want);
+    $var: uint64 i <- 0;
+    $while (i < 5) {
+        $if (!near(got.re[i], want.re[i], 0.000000001) || !near(got.im[i], want.im[i], 0.000000001)) { $ret 34; }
+        i <- i + 1;
+    }
+    $if (!near(got.re[0], 15.0, 0.000000001)) { $ret 35; }
+    ramp(&mut x, 2100);
+    $if (plain_fft_any(&x, &mut got)) { $ret 36; }
+    $ret 0;
+}
+
+$fn: reals() -> int32 {
+    $var: PlainSeq a;
+    $var: PlainSeq out;
+    a.len <- 2; a.at[0] <- 1.0; a.at[1] <- 1.0;
+    $if (!plain_convolve(&a, &a, &mut out) || out.len != 3 || !near(out.at[1], 2.0, 0.000000001)) { $ret 40; }
+    plain_dct2(&a, &mut out);
+    $if (out.len != 2 || !near(out.at[0], 2.0, 0.000000001) || !near(out.at[1], 0.0, 0.000000001)) { $ret 41; }
+    $if (!plain_haar(&a, &mut out) || !near(out.at[0], 1.4142135623730951, 0.000000001) || !near(out.at[1], 0.0, 0.000000001)) { $ret 42; }
+    $if (!plain_fwht(&mut a) || a.at[0] != 2.0 || a.at[1] != 0.0) { $ret 43; }
+    a.len <- 3;
+    $if (plain_fwht(&mut a)) { $ret 44; }
+    $ret 0;
+}
+
+$fn: square(x: float64) -> float64 { $ret x * x; }
+$fn: magnitude(x: float64) -> float64 { $ret plain_abs(x); }
+$fn: wave(x: float64) -> float64 { $ret plain_sin(x); }
+$fn: inverse_root(x: float64) -> float64 { $ret 1.0 / plain_sqrt(x); }
+
+$fn: calculus() -> int32 {
+    $var: PlainDiff d;
+    plain_grad(square, 3.0, 0.0, 0.0, 0.0, &mut d);
+    $if (d.status != PlainDiffStatus::Smooth || !near(d.value, 6.0, 0.0000001)) { $ret 50; }
+    plain_grad(magnitude, 0.0, 0.0, 0.0, 0.0, &mut d);
+    $if (d.status != PlainDiffStatus::CornerNonDiff || !near(d.g_left, -1.0, 0.000001) || !near(d.g_right, 1.0, 0.000001)) { $ret 51; }
+    plain_grad(inverse_root, 0.0, 0.0, 0.0, 0.0, &mut d);
+    $if (d.status != PlainDiffStatus::Undefined) { $ret 52; }
+    $if (!near(plain_grad_second(square, 1.0, 0.0), 2.0, 0.0001)) { $ret 53; }
+    $var: PlainQuad q;
+    plain_quad_adaptive(wave, 0.0, PLAIN_PI, 0.0000000001, 8, &mut q);
+    $if (!q.converged || !near(q.value, 2.0, 0.000000001)) { $ret 54; }
+    plain_quad_tanh_sinh(inverse_root, 0.0, 1.0, 45, 0.08, &mut q);
+    $if (!near(q.value, 2.0, 0.0001)) { $ret 55; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: int32 r <- numbers();
+    $if (r != 0) { $ret r; }
+    r <- recurrences();
+    $if (r != 0) { $ret r; }
+    r <- paths();
+    $if (r != 0) { $ret r; }
+    r <- transforms();
+    $if (r != 0) { $ret r; }
+    r <- reals();
+    $if (r != 0) { $ret r; }
+    $ret calculus();
+}

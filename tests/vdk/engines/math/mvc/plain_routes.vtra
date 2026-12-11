@@ -1,0 +1,113 @@
+$lang: 6;
+# flags: --float=scalar
+# The numeric routes, directly and through the engines after a table miss. The exit status is the number of the failed
+# case.
+$import: ../../../../../vetra/vdk/engines/math/calculus/integral/plain;
+$import: ../../../../../vetra/vdk/engines/math/calculus/limits/plain;
+$import: ../../../../../vetra/vdk/engines/math/math/series/plain;
+$import: ../../../../../vetra/vdk/engines/math/transforms/inv-laplacian/plain;
+$import: ../../../../../vetra/vdk/engines/math/transforms/inv-z-transform/plain;
+
+$fn: case_square(x: float64) -> float64 { $ret x * x; }
+$fn: case_corner(x: float64) -> float64 { $ret plain_abs(x); }
+$fn: case_sine(x: float64) -> float64 { $ret plain_sin(x); }
+$fn: case_line(x: float64) -> float64 { $ret x; }
+$fn: case_step(x: float64) -> float64 { $if (x < 0.0) { $ret -1.0; } $ret 1.0; }
+$fn: case_halves(k: float64) -> float64 { $ret plain_exp(k * (0.0 - PLAIN_LN2)); }
+$fn: case_ones(k: float64) -> float64 { $ret 1.0; }
+
+$fn: near(a: float64, b: float64, within: float64) -> bool { $ret plain_abs(a - b) <= within; }
+
+$fn: gave(plan: &PlainPlan, value: float64, within: float64) -> bool {
+    $ret plan.status == PlainPlanStatus::SolvedNumeric && plan.is_numeric && near(plan.value, value, within);
+}
+
+$fn: refused(plan: &PlainPlan, status: PlainPlanStatus) -> bool { $ret plan.status == status && !plan.is_numeric; }
+
+$fn: calculus(p: &mut MpkArgs, fs: &mut MpkCalls, plan: &mut PlainPlan) -> int32 {
+    p.len <- 0;
+    fs.len <- 0;
+    plain_route_grad(3.0, 0.0, p, fs, plan);
+    $if (!refused(plan, PlainPlanStatus::Unsupported)) { $ret 1; }
+    fs.at[0] <- case_square;
+    fs.len <- 1;
+    plain_route_grad(3.0, 0.0, p, fs, plan);
+    $if (!gave(plan, 6.0, 0.000001) || plan.stamp != PlainStamp::FallbackNumeric) { $ret 2; }
+    fs.at[0] <- case_corner;
+    plain_route_grad(0.0, 0.0, p, fs, plan);
+    $if (!refused(plan, PlainPlanStatus::Undetermined) || plan.value == plan.value) { $ret 3; }
+    p.at[0] <- 0.0;
+    p.at[1] <- 3.0;
+    p.len <- 2;
+    fs.at[0] <- case_square;
+    intg_plain_solve("no such row", 11, 0.0, p, fs, plan);
+    $if (!refused(plan, PlainPlanStatus::Unsupported)) { $ret 4; }
+    intg_plain_solve_numeric("no such row", 11, 0.0, 0.000000001, p, fs, plan);
+    $if (!gave(plan, 9.0, 0.00000001)) { $ret 5; }
+    fs.at[0] <- case_sine;
+    fs.at[1] <- case_line;
+    fs.len <- 2;
+    lim_plain_solve_numeric("no such row", 11, 0.0, 0.0, p, fs, plan);
+    $if (!gave(plan, 1.0, 0.00001)) { $ret 6; }
+    fs.at[0] <- case_step;
+    fs.len <- 1;
+    lim_plain_solve_numeric("no such row", 11, 0.0, 0.0, p, fs, plan);
+    $if (!refused(plan, PlainPlanStatus::Undetermined)) { $ret 7; }
+    fs.len <- 3;
+    lim_plain_solve_numeric("no such row", 11, 0.0, 0.0, p, fs, plan);
+    $if (!refused(plan, PlainPlanStatus::Unsupported)) { $ret 8; }
+    $ret 0;
+}
+
+$fn: sums(p: &mut MpkArgs, fs: &mut MpkCalls, plan: &mut PlainPlan) -> int32 {
+    fs.at[0] <- case_halves;
+    fs.len <- 1;
+    p.at[0] <- 30.0;
+    p.len <- 1;
+    ser_plain_solve_numeric("no such row", 11, 0.0, 0.0, p, fs, plan);
+    $if (!gave(plan, 2.0, 0.00000001)) { $ret 10; }
+    fs.at[0] <- case_ones;
+    ser_plain_solve_numeric("no such row", 11, 0.0, 0.0, p, fs, plan);
+    $if (plan.is_numeric && near(plan.value, 30.0, 0.5)) { $ret 11; }
+    p.at[0] <- 4.0;
+    ser_plain_solve_numeric("no such row", 11, 0.0, 0.0, p, fs, plan);
+    $if (!refused(plan, PlainPlanStatus::Unsupported)) { $ret 12; }
+    # 1 / ((s + 1)(s + 2))
+    p.at[0] <- 1.0;
+    p.at[1] <- 1.0;
+    p.at[2] <- -1.0;
+    p.at[3] <- -2.0;
+    p.len <- 4;
+    fs.len <- 0;
+    ilap_plain_solve_numeric("no such row", 11, 1.0, 0.0, p, fs, plan);
+    $if (!gave(plan, plain_exp(-1.0) - plain_exp(-2.0), 0.000000001) || plan.stamp != PlainStamp::NumericSpotChecked) { $ret 13; }
+    ilap_plain_solve_numeric("no such row", 11, -1.0, 0.0, p, fs, plan);
+    $if (!gave(plan, 0.0, 0.0)) { $ret 14; }
+    p.at[3] <- -1.0;
+    ilap_plain_solve_numeric("no such row", 11, 1.0, 0.0, p, fs, plan);
+    $if (!refused(plan, PlainPlanStatus::Unsupported)) { $ret 15; }
+    # z / (z - 1/2)
+    p.at[0] <- 2.0;
+    p.at[1] <- 0.0;
+    p.at[2] <- 1.0;
+    p.at[3] <- 0.5;
+    iztr_plain_solve_numeric("no such row", 11, 0.0, 0.0, p, fs, plan);
+    $if (!gave(plan, 1.0, 0.0)) { $ret 16; }
+    iztr_plain_solve_numeric("no such row", 11, 3.0, 0.0, p, fs, plan);
+    $if (!gave(plan, 0.125, 0.000000000001)) { $ret 17; }
+    iztr_plain_solve_numeric("no such row", 11, 1.5, 0.0, p, fs, plan);
+    $if (!refused(plan, PlainPlanStatus::Unsupported)) { $ret 18; }
+    # a numerator of the degree of the denominator has an impulse
+    ilap_plain_solve_numeric("no such row", 11, 1.0, 0.0, p, fs, plan);
+    $if (!refused(plan, PlainPlanStatus::Unsupported)) { $ret 19; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: MpkArgs p;
+    $var: MpkCalls fs;
+    $var: PlainPlan plan;
+    $var: int32 code <- calculus(&mut p, &mut fs, &mut plan);
+    $if (code != 0) { $ret code; }
+    $ret sums(&mut p, &mut fs, &mut plan);
+}

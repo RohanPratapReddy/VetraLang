@@ -1,0 +1,159 @@
+$lang: 6;
+# enclave_signatures_test.vtra : signatures of evidence against a given key. The quotes are built here from zero bytes and a few fields; keys and signatures were
+# made once with openssl over exactly those bytes (P-256 with SHA-256, P-384 with SHA-384). They are test keys: nothing here is real platform evidence.
+$import: ../../../vetra/others/virt/enclave;
+
+$fn: nibble(c: uint8) -> uint8 { $if (c >= 97) { $ret c - 87; } $ret c - 48; }
+
+$fn: unhex(text: str) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i + 1 < text.length) { out.push((nibble(text.byte_at(i)) <&s 4) | nibble(text.byte_at(i + 1))); i <- i + 2; }
+    $ret out;
+}
+
+$fn: append(out: &mut $list[uint8], part: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < part.len()) { out.push(part[i]); i <- i + 1; }
+}
+
+$fn: zeros(out: &mut $list[uint8], n: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(0); i <- i + 1; }
+}
+
+$fn: le(out: &mut $list[uint8], n: uint64, v: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(((v >&s (8 * i)) & 255) as uint8); i <- i + 1; }
+}
+
+$fn: attestation_key() -> $list[uint8] {
+    $ret unhex("cc5beaac500f57ea91c23a5062ede12edde5c52d87ddfccbd0ce4179af446c2610e889652445419f1f40e91771db86f64941777a61d3e7659e604f7aae27ac27");
+}
+$fn: platform_key() -> $list[uint8] {
+    $ret unhex("3973491d975fd6f7c5d3ab23eaf145f25fd91224dbfbfad79a528c87ef141e30ef51184a25f44aa09c79f4b6797fc357bafc2848b992b5d34b7fd5e9991da344");
+}
+$fn: chip_key() -> $list[uint8] {
+    $ret unhex("0dab4683ba6ac0f2b920cafde81cfd51a35ccc0cad57c74063794a843a4c218c82221511a5320e16a4d0edda54384cf939f06b6b6200609b33006aedab36bd5e3eeec6cfd63e9ff0fc6309f7fb52128b34d5376202771d2cf63894979889cd0a");
+}
+
+# the quoting enclave report, its signature, three bytes of authentication data
+$fn: qe_part(report_data: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    zeros(&mut out, 320);
+    append(&mut out, report_data);
+    zeros(&mut out, 32);
+    $var: $list[uint8] sig <- unhex("090b98d133df9222cec14e8e493ff1fbc4d7aa4ed54fcf311064658a600afb4ed3875ef9c0d4824f609c3b8ec9749f260f90c1beb3cb6e1e564082910e58ce0d");
+    append(&mut out, &sig);
+    le(&mut out, 2, 3);
+    $var: $list[uint8] auth <- [97, 98, 99];
+    append(&mut out, &auth);
+    # certification data: type 5 and four bytes standing for the certificates
+    le(&mut out, 2, 5);
+    le(&mut out, 4, 4);
+    zeros(&mut out, 4);
+    $ret out;
+}
+
+$fn: quote(tdx: bool) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 body <- 384;
+    $if (tdx) {
+        body <- 584;
+        le(&mut out, 2, 4);
+        le(&mut out, 2, 2);
+        le(&mut out, 4, 0x81);
+    } $else {
+        le(&mut out, 2, 3);
+        le(&mut out, 2, 2);
+        le(&mut out, 4, 0);
+    }
+    zeros(&mut out, 40 + body);
+    $var: str s <- "7a725f49a775090d515962ea5ad3e0d292cbe7ade3d13d77b6f73e4b997421806d6ffd61d727958e585c22754d935b2c47df3a2486c7d9fdecb4a0caf4d10102";
+    $if (tdx) { s <- "7625bc2ac5bbc03e8493c7c3b43d9ecadfc4bae904c254f478e5090352f0de3f65555429c25a4d4ee8e0fecf69c2884c73052d6777e9146cbc5247d8949965f7"; }
+    $var: $list[uint8] signature <- unhex(s);
+    $var: $list[uint8] key <- attestation_key();
+    append(&mut signature, &key);
+    $var: $list[uint8] digest <- signature_sha256(&bound_bytes());
+    $var: $list[uint8] qe <- qe_part(&digest);
+    $if (tdx) {
+        le(&mut signature, 2, 6);
+        le(&mut signature, 4, qe.len());
+    }
+    append(&mut signature, &qe);
+    le(&mut out, 4, signature.len());
+    append(&mut out, &signature);
+    $ret out;
+}
+
+$fn: bound_bytes() -> $list[uint8] {
+    $var: $list[uint8] bound <- attestation_key();
+    $var: $list[uint8] auth <- [97, 98, 99];
+    append(&mut bound, &auth);
+    $ret bound;
+}
+
+$fn: report() -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    le(&mut out, 4, 2);
+    zeros(&mut out, 0x30);
+    le(&mut out, 4, 1);
+    zeros(&mut out, 0x2A0 - 0x38);
+    $var: $list[uint8] sig <- unhex("855f8c2c2bb532dd9b9b1f8349a588e1dbfb18b59490816fa39a8daa2b8724928c5b862233959f5614def33702234461c8282b688d3f80e4cc8a27857a8afbacd19388877a33089870012225063aea1babe593538706f110b88d06cf65f06c66");
+    # the report holds r and s little endian in fields of 72 bytes
+    $var: uint64 part <- 0;
+    $while (part < 2) {
+        $var: uint64 i <- 48;
+        $while (i > 0) { i <- i - 1; out.push(sig[part * 48 + i]); }
+        zeros(&mut out, 24);
+        part <- part + 1;
+    }
+    zeros(&mut out, 1184 - out.len());
+    $ret out;
+}
+
+$fn: refused(raw: &$list[uint8], key: &$list[uint8]) -> bool {
+    $ret enclave_check_intel_signatures(raw, key).is_err();
+}
+
+$fn: changed(raw: &$list[uint8], at: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- raw.clone();
+    out[at] <- out[at] ^ 1;
+    $ret out;
+}
+
+$test: "sgx_and_tdx_quotes" {
+    $var: $list[uint8] key <- platform_key();
+    $var: uint64 which <- 0;
+    $while (which < 2) {
+        $var: $list[uint8] q <- quote(which == 1);
+        $assert(enclave_check_intel_signatures(&q, &key).is_ok());
+        $var: uint64 head <- 48 + 384;
+        $var: uint64 qe <- head + 4 + 128;
+        $if (which == 1) { head <- 48 + 584; qe <- head + 4 + 128 + 6; }
+        # a signed byte, the quote signature, the attestation key, the enclave report, its signature, the authentication data
+        $assert(refused(&changed(&q, 100), &key));
+        $assert(refused(&changed(&q, head + 4), &key));
+        $assert(refused(&changed(&q, head + 4 + 64), &key));
+        $assert(refused(&changed(&q, qe + 10), &key));
+        $assert(refused(&changed(&q, qe + 384), &key));
+        $assert(refused(&changed(&q, qe + 450), &key));
+        $assert(refused(&q, &attestation_key()));
+        $var: $list[uint8] short <- q.clone();
+        short.pop();
+        $assert(refused(&short, &key));
+        which <- which + 1;
+    }
+}
+
+$test: "snp_report" {
+    $var: $list[uint8] r <- report();
+    $var: $list[uint8] key <- chip_key();
+    $assert(enclave_check_snp_signature(&r, &key).is_ok());
+    $assert(enclave_check_snp_signature(&changed(&r, 0x90), &key).is_err());
+    $assert(enclave_check_snp_signature(&changed(&r, 0x2A0), &key).is_err());
+    $assert(enclave_check_snp_signature(&changed(&r, 0x2A0 + 60), &key).is_err());
+    $assert(enclave_check_snp_signature(&changed(&r, 0x2A0 + 72 + 5), &key).is_err());
+    $var: $list[uint8] other <- platform_key();
+    $assert(enclave_check_snp_signature(&r, &other).is_err());
+}

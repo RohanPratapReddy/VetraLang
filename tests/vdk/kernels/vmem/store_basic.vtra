@@ -1,0 +1,67 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$fn: pr(ptr tag, int64 tl, int64 v) -> void {
+    $var: ptr b <- $sys_mmap(64) as ptr;
+    $sys_write(2, tag, tl);
+    $var: int64 x <- v;
+    $if (x < 0) { store_u8(b, 45); $sys_write(2, b, 1); x <- 0 - x; }
+    $var: int64 n <- 0;
+    $var: int64 d <- 1;
+    $while (d * 10 <= x) { d <- d * 10; }
+    $while (d > 0) { store_u8(b + n, (48 + x // d) as uint8); n <- n + 1; x <- x % d; d <- d // 10; }
+    store_u8(b + n, 10); $sys_write(2, b, n + 1);
+}
+$fn: fill_text(ptr p, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) { store_u8(p + i, (97 + (i * 7 + i // 5) % 6) as uint8); i <- i + 1; }
+}
+$fn: round(int64 codec, ptr src, int64 n, int64 unit, int64 aux) -> int64 {
+    $var: ptr f <- $sys_mmap(n * 3 + 65536) as ptr;
+    $var: ptr back <- $sys_mmap(n + 4096) as ptr;
+    $var: int64 fl <- st_compress_with(codec, src, n, unit, aux, f, n * 3 + 65536, 1);
+    $if (fl < 0) { $ret 0 - fl; }
+    $var: int64 r <- st_decode(f, fl, back, n);
+    $if (r != n) { $ret 20000 + (0 - r); }
+    $if (!vm_mem_eq(src, back, n)) { $ret 30000; }
+    $ret 0;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    $var: int64 n <- 4000;
+    $var: ptr t <- $sys_mmap(65536) as ptr;
+    fill_text(t, n);
+    $var: int64 r <- 0;
+    r <- round(CD_RAW, t, n, 1, 0); $if (r != 0) { pr("case ", 5, 1); pr("err ", 4, r); $ret 1; }
+    r <- round(CD_RLE, t, n, 1, 0); $if (r != 0) { pr("case ", 5, 2); pr("err ", 4, r); $ret 2; }
+    r <- round(CD_LZ_FOUR, t, n, 1, 0); $if (r != 0) { pr("case ", 5, 3); pr("err ", 4, r); $ret 3; }
+    r <- round(CD_RANK_PACK, t, n, 1, 0); $if (r != 0) { pr("case ", 5, 4); pr("err ", 4, r); $ret 4; }
+    r <- round(CD_RANK_PACK, t, n, 1, 1); $if (r != 0) { pr("case ", 5, 5); pr("err ", 4, r); $ret 5; }
+    r <- round(CD_CODEBOOK, t, n, 1, 0); $if (r != 0) { pr("case ", 5, 6); pr("err ", 4, r); $ret 6; }
+    r <- round(CD_RANS, t, n, 1, 0); $if (r != 0) { pr("case ", 5, 7); pr("err ", 4, r); $ret 7; }
+    r <- round(CD_BYTE_SHUFFLE, t, n, 4, 0); $if (r != 0) { pr("case ", 5, 8); pr("err ", 4, r); $ret 8; }
+    r <- round(CD_XOR_STRIDE, t, n, 4, 2); $if (r != 0) { pr("case ", 5, 9); pr("err ", 4, r); $ret 9; }
+    r <- round(CD_SPARSE_MASK, t, n, 2, 0); $if (r != 0) { pr("case ", 5, 10); pr("err ", 4, r); $ret 10; }
+    # integers: increasing values
+    $var: ptr w <- $sys_mmap(65536) as ptr;
+    $var: int64 i <- 0;
+    $while (i < 1000) { store_i64(w + i * 8, 1000 + i * 3 + (i % 7)); i <- i + 1; }
+    r <- round(CD_FOR_PACK, w, 8000, 8, 0); $if (r != 0) { pr("case ", 5, 11); pr("err ", 4, r); $ret 11; }
+    r <- round(CD_DELTA_PACK, w, 8000, 8, 0); $if (r != 0) { pr("case ", 5, 12); pr("err ", 4, r); $ret 12; }
+    r <- round(CD_FOR_PACK, w, 8000, 4, 1); $if (r != 0) { pr("case ", 5, 13); pr("err ", 4, r); $ret 13; }
+    r <- round(CD_DELTA_PACK, w, 8000, 2, 1); $if (r != 0) { pr("case ", 5, 14); pr("err ", 4, r); $ret 14; }
+    # a zero page
+    $var: ptr z <- $sys_mmap(8192) as ptr;
+    r <- round(CD_ZERO, z, 4096, 1, 0); $if (r != 0) { pr("case ", 5, 15); pr("err ", 4, r); $ret 15; }
+    # a hostile frame: flipped byte of the payload is a checksum error, a truncated frame a bad frame
+    $var: ptr f <- $sys_mmap(65536) as ptr;
+    $var: int64 fl <- st_compress_with(CD_LZ_FOUR, t, n, 1, 0, f, 65536, 1);
+    $var: ptr back <- $sys_mmap(65536) as ptr;
+    store_u8(f + 40, (load_u8(f + 40) ^ 4) as uint8);
+    $if (st_decode(f, fl, back, 65536) != 0 - 8381) { $ret 1500; }
+    store_u8(f + 40, (load_u8(f + 40) ^ 4) as uint8);
+    $if (st_decode(f, fl - 1, back, 65536) != 0 - 8380) { $ret 1501; }
+    $if (st_decode(f, fl, back, 100) != 0 - 8384) { $ret 1502; }
+    store_u8(f, 0);
+    $if (st_decode(f, fl, back, 65536) != 0 - 8380) { $ret 1503; }
+    $ret 0;
+}

@@ -1,0 +1,71 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/executor;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/routing;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (routing_boot() != R_OK) { $ret 1; }
+    $if (worker_attach(0) != R_OK || worker_attach(1) != R_OK) { $ret 2; }
+    # telemetry: throughput EWMA moves, drop rate, steals and pressure are readable
+    telemetry_set_os_pressure(300);
+    telemetry_tick(1); telemetry_tick(2);
+    $var: Telemetry t <- telemetry_read();
+    $if (t.os_pressure != 44) { $ret 3; }
+    # await sets
+    $var: uint64 h1 <- handle_new(0, NIL);
+    $var: uint64 h2 <- handle_new(0, NIL);
+    $var: uint64 a <- aset_new();
+    aset_add(a, h1); aset_add(a, h2);
+    $if (aset_poll(a, true) != AW_PENDING) { $ret 10; }
+    handle_complete(h1, 0, 5);
+    $if (aset_poll(a, true) != AW_ANY_DONE) { $ret 11; }
+    $if (aset_poll(a, false) != AW_PENDING) { $ret 12; }
+    handle_complete(h2, 0, 6);
+    $if (aset_poll(a, false) != AW_ALL_DONE) { $ret 13; }
+    # error band
+    $if (!uc_code_known(9917) || uc_code_known(9929) || !uc_code_reserved(9985)) { $ret 14; }
+    $if (!fatal_event(9917, 1, 0) || fatal_event(9909, 1, 0)) { $ret 15; }
+    $var: int64 vm1 <- verify_module(false, true, 2, 0);
+    $if (vm1 != E_UC_KERNEL_NOT_SEALED) { $ret 16; }
+    $var: int64 vm2 <- verify_module(true, false, 2, 0);
+    $if (vm2 != E_UC_KERNEL_SIGNATURE_INVALID) { $ret 17; }
+    $if (verify_module(true, true, 2, 0) != 0) { $ret 18; }
+    $if (launch_args_valid(2, 4, 64, 0, 7) != 0) { $ret 19; }
+    $if (launch_args_valid(2, 0, 64, 0, 7) == 0) { $ret 20; }
+    # compile queue: dedupe, priority by lane
+    $if (compile_request(11, 1, 2, LANE_STANDARD, 100) != R_OK) { $ret 21; }
+    $if (compile_request(11, 1, 2, LANE_CRITICAL, 101) != R_DUPLICATE) { $ret 22; }
+    $if (compile_request(12, 1, 2, LANE_BACKGROUND, 102) != R_OK) { $ret 23; }
+    $if (compile_take() != 100) { $ret 24; }
+    $if (compile_take() != 102) { $ret 25; }
+    $if (compile_take() != NIL) { $ret 26; }
+    # decide batches of at most 64, retry hint
+    $var: uint64 i <- 0;
+    $while (i < 100) { q_push(Q_DECIDE, i + 1); i <- i + 1; }
+    $var: uint64 b1 <- decide_batch_take(0);
+    $if (b1 != 64) { $ret 27; }
+    $var: uint64 b2 <- decide_batch_take(0);
+    $if (b2 != 36) { $ret 28; }
+    $if (q_retry_after_us(Q_COMPUTE) != 0) { $ret 29; }
+    # packets are executed by command
+    cap_set_key(1, 2);
+    $var: uint64 c <- cap_mint(1, 0xFF, 0xFFFFFF, 0, 0, 5);
+    $var: uint64 pk <- pk_alloc();
+    pk_header(pk, OP_NOP, 0, 0, 5, 0, 0, 0, 0, 0, 0, c, 0);
+    pk_seal(pk);
+    $if (cmd_dispatch(pk, 10) != 0) { $ret 30; }
+    pk_header(pk, OP_LAUNCH, 0, 42, 6, 0, 0, 1, 0, 0, 0, c, 0);
+    pk_put(pk, PK_HEADER + 20, 1, 2); pk_put(pk, PK_HEADER + 8, 4, 4); pk_put(pk, PK_HEADER + 12, 64, 4);
+    pk_seal(pk);
+    $if (cmd_dispatch(pk, 10) != 0) { $ret 31; }
+    $if (q_depth(Q_COMPUTE) != 1) { $ret 32; }
+    pk_put8(pk, 30, 0x99);
+    $if (cmd_dispatch(pk, 10) == 0) { $ret 33; }
+    # fallback fault persisting across retries ends in the typed unrecoverable code
+    $if (fallback_engage(40) != R_OK) { $ret 34; }
+    $if (fallback_fault_event(41) != R_OK) { $ret 35; }
+    $if (fallback_fault_event(42) != R_OK) { $ret 36; }
+    $if (fallback_fault_event(43) != R_DENIED) { $ret 37; }
+    $var: uint64 le <- last_error;
+    $if (le != 8306) { $ret 38; }
+    $ret 0;
+}

@@ -1,0 +1,197 @@
+$lang: 6;
+# injection and poisoning refusals, after the attack table of the execution and ingestion security design: lookup
+# expressions stay text, process creation is not reachable, text from outside cannot choose a protocol, add a level or
+# reshape a query, spoofed or unrelated answers are rejected, internal addresses are refused, and the audit chain shows
+# alteration. Nothing here contacts any server.
+$import: ./expect;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+$fn: payload() -> str { $ret "${jndi:ldap://203.0.113.9:1389/a}"; }
+
+$fn: refused_number(int64 number) -> bool { $ret vndi_os_call(number, 0, 0, 0, 0, 0) == vndi_errno_perm; }
+
+$fn: url_refused(str s) -> bool { $match (naming_url::parse(s)) { Err(_) => { $ret true; } Ok(_) => { $ret false; } } }
+
+$fn: accept_code(str s) -> uint64 {
+    $var: $list[uint8] raw <- vndi_bytes_of(s);
+    $var: untrusted_url u <- untrusted_url::of_bytes(&raw);
+    $var: naming_grant grant <- naming_grant::local_only();
+    $match (u.accept(&grant)) { Err(f) => { $ret f.code as uint64; } Ok(_) => { $ret 0; } }
+}
+
+$fn: component_refused(str outside) -> bool {
+    $var: composite_name prefix;
+    prefix.parts.push("app");
+    $match (composite_name::from_untrusted(&prefix, outside, identifier_profile::single_script)) { Err(_) => { $ret true; } Ok(_) => { $ret false; } }
+}
+
+# outside text becomes exactly one component under the fixed prefix, whatever it holds
+$fn: stays_one_component(str outside) -> bool {
+    $var: composite_name prefix;
+    prefix.parts.push("app");
+    $match (composite_name::from_untrusted(&prefix, outside, identifier_profile::single_script)) {
+        Err(_) => { $ret false; }
+        Ok(n) => {
+            $var: composite_name made <- n;
+            $var: str written <- made.to_text();
+            $match (composite_name::parse(written)) {
+                Err(_) => { $ret false; }
+                Ok(back) => { $ret back.parts.len() == 2 && back.parts[1] == outside; }
+            }
+        }
+    }
+}
+
+$fn: one_level(str value) -> bool {
+    $var: $list[uint8] raw <- vndi_bytes_of(value);
+    $match (relative_name::of("cn", &raw)) {
+        Err(_) => { $ret false; }
+        Ok(level) => {
+            $var: relative_name l <- level;
+            $var: distinguished_name top <- distinguished_name::root();
+            $match (top.child(&l)) {
+                Err(_) => { $ret false; }
+                Ok(d) => {
+                    $var: distinguished_name made <- d;
+                    $match (distinguished_name::parse(made.to_text())) { Err(_) => { $ret false; } Ok(back) => { $ret back.size() == 1; } }
+                }
+            }
+        }
+    }
+}
+
+$fn: label_refused(str label) -> bool {
+    $var: $list[str] labels;
+    labels.push(label);
+    labels.push("test");
+    $match (vndi_dns_query(1, &labels, 1, false)) { Err(f) => { $ret f.code == vndi_error::ERR_VNDI_NAME_INVALID; } Ok(_) => { $ret false; } }
+}
+
+# a reply for host.test, type address, with one answer owned by the question name
+$fn: reply_head() -> str { $ret "12348580000100010000000004686f73740474657374000001" + "0001"; }
+$fn: dns_accepts(str hex, uint64 id, str asked, uint64 type_code) -> bool {
+    $var: $list[uint8] m <- unhex(hex);
+    $match (vndi_dns_parse(&m, id, asked, type_code)) { Err(_) => { $ret false; } Ok(_) => { $ret true; } }
+}
+
+# 1 when the text is an address that policy without a listed range refuses, 0 when it is allowed, 2 when unreadable
+$fn: address_class(str text) -> uint64 {
+    $match (vndi_parse_address(text)) {
+        None => { $ret 2; }
+        Some(a) => {
+            $var: ip_address x <- a;
+            $var: $list[address_range] none_listed;
+            $if (vndi_address_permitted(&x, &none_listed)) { $ret 0; }
+            $ret 1;
+        }
+    }
+}
+
+$fn: record_copy(&audit_record r) -> audit_record {
+    $var: audit_record c;
+    c.time_unix_ns <- r.time_unix_ns;
+    c.program_identity <- r.program_identity;
+    c.principal_digest <- r.principal_digest.clone();
+    c.action <- r.action;
+    c.scheme <- r.scheme;
+    c.authority <- r.authority;
+    c.name_text <- r.name_text;
+    c.code <- r.code;
+    c.version <- r.version;
+    c.previous_digest <- r.previous_digest.clone();
+    c.digest <- r.digest.clone();
+    $ret c;
+}
+
+$async $fn: audit_cases(&mut tally t) -> bool {
+    $var: naming_config config;
+    $match (naming_config::from_text("naming:\n  mounts:\n    - prefix: app\n      url: \"memory://app/\"\n      mode: read_write\n")) {
+        Err(_) => { $ret false; }
+        Ok(c) => { config <- c; }
+    }
+    $var: naming_grant grant <- naming_grant::local_only();
+    $var: session_environment environment <- session_environment::default();
+    $var: naming_session s;
+    $match (open_session(&config, &grant, &environment)) { Err(_) => { $ret false; } Ok(v) => { s <- v; } }
+    $var: context root <- s.root();
+    $var: operation_options opt;
+    $var: composite_name hostile;
+    hostile.parts.push("app");
+    hostile.parts.push(payload());
+    $match ($await vndi_create_subcontext(&root, &hostile, &opt)) { Ok(_) => { expect(t, "lookup_expression_is_a_name", true); } Err(_) => { expect(t, "lookup_expression_is_a_name", false); } }
+    $match ($await vndi_lookup(&root, &hostile, &opt)) { Ok(v) => { expect(t, "lookup_expression_is_inert", v.kind == value_kind::context_kind); } Err(_) => { expect(t, "lookup_expression_is_inert", false); } }
+    $var: grant_restriction reading <- grant_restriction::nothing();
+    $match (reading.allow("naming:lookup:memory://app/")) { Ok(_) => { } Err(_) => { expect(t, "restriction", false); } }
+    $var: naming_session weak <- s.restrict(&reading);
+    $var: context weak_root <- weak.root();
+    $var: composite_name second;
+    second.parts.push("app");
+    second.parts.push("other");
+    $match ($await vndi_create_subcontext(&weak_root, &second, &opt)) { Ok(_) => { expect(t, "unauthorised_write_refused", false); } Err(f) => { expect(t, "unauthorised_write_refused", f.code == vndi_error::ERR_VNDI_CAPABILITY_DENIED); } }
+    $match ($await vndi_create_subcontext(&root, &second, &opt)) { Ok(_) => { } Err(_) => { expect(t, "authorised_write", false); } }
+    $var: $list[audit_record] records <- s.drain_audit();
+    $var: bool denial_kept <- false;
+    $var: uint64 i <- 0;
+    $while (i < records.len()) { $if (records[i].code == vndi_error::ERR_VNDI_CAPABILITY_DENIED as uint64) { denial_kept <- true; } i <- i + 1; }
+    expect(t, "denial_audited", denial_kept);
+    expect(t, "audit_chain_holds", records.len() >= 3 && vndi_audit_chain_holds(&records));
+    records[1].name_text <- "app/innocent";
+    expect(t, "altered_audit_record_shows", !vndi_audit_chain_holds(&records));
+    $var: $list[audit_record] cut;
+    i <- 0;
+    $while (i < records.len()) { $if (i != 1) { cut.push(record_copy(&records[i])); } i <- i + 1; }
+    expect(t, "removed_audit_record_shows", !vndi_audit_chain_holds(&cut));
+    s.close();
+    $ret true;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: tally t;
+    # no process can be created, traced or replaced through the host gate of the library
+    expect(&mut t, "clone_unreachable", refused_number(56));
+    expect(&mut t, "fork_unreachable", refused_number(57) && refused_number(58));
+    expect(&mut t, "execute_unreachable", refused_number(59) && refused_number(322));
+    expect(&mut t, "trace_unreachable", refused_number(101));
+    expect(&mut t, "clone_extended_unreachable", refused_number(435));
+    # a lookup expression selects no protocol and no endpoint
+    expect(&mut t, "expression_is_no_url", url_refused(payload()));
+    expect(&mut t, "expression_in_authority", url_refused("ldap://${host}/a"));
+    expect(&mut t, "loader_schemes_unknown", url_refused("rmi://host.test/a") && url_refused("iiop://host.test/a") && url_refused("jar:file:///x"));
+    expect(&mut t, "expression_logged_as_text", vndi_escape_text(payload(), 256) == payload());
+    expect(&mut t, "url_from_data_needs_grant", accept_code("ldap://directory.test:389/a") == vndi_error::ERR_VNDI_CAPABILITY_DENIED as uint64);
+    expect(&mut t, "url_from_data_unknown_scheme", accept_code("http://directory.test/") == vndi_error::ERR_VNDI_SCHEME_UNKNOWN as uint64);
+    # text from outside is one component or nothing
+    expect(&mut t, "separator_stays_inside", stays_one_component("a/b") && stays_one_component(payload()) && stays_one_component("a\\\"b"));
+    expect(&mut t, "parent_step_refused", component_refused("..") && component_refused(".") && component_refused(""));
+    expect(&mut t, "control_bytes_refused", component_refused("a\nb") && component_refused("a\tb"));
+    expect(&mut t, "level_value_cannot_add_levels", one_level("x,dc=evil") && one_level("x+sn=y") && one_level("a\\") && one_level(" #lead "));
+    expect(&mut t, "label_injection_refused", label_refused("a.b") && label_refused("a b") && label_refused("") && label_refused("a\\.b"));
+    # answers that were not asked for
+    $var: str head <- reply_head();
+    $var: str address <- "0001000100000100" + "0004c0000201";
+    expect(&mut t, "asked_answer_accepted", dns_accepts(head + "c00c" + address, 4660, "host.test", 1));
+    expect(&mut t, "spoofed_identifier_rejected", !dns_accepts(head + "c00c" + address, 4661, "host.test", 1));
+    expect(&mut t, "other_question_rejected", !dns_accepts(head + "c00c" + address, 4660, "bank.test", 1));
+    expect(&mut t, "other_type_rejected", !dns_accepts(head + "c00c" + address, 4660, "host.test", 16));
+    expect(&mut t, "unrelated_owner_rejected", !dns_accepts(head + "0462616e6b047465737400" + address, 4660, "host.test", 1));
+    expect(&mut t, "pointer_loop_rejected", !dns_accepts(head + "c01b" + address, 4660, "host.test", 1));
+    expect(&mut t, "forward_pointer_rejected", !dns_accepts(head + "c030" + address, 4660, "host.test", 1));
+    # compressed input is never expanded
+    $var: $list[uint8] packed <- unhex("1f8b0800000000000003");
+    $match (vndi_parse_ldif(&packed)) { Ok(_) => { expect(&mut t, "compressed_import_refused", false); } Err(_) => { expect(&mut t, "compressed_import_refused", true); } }
+    # internal and metadata addresses need a listed range
+    expect(&mut t, "loopback_refused", address_class("127.0.0.1") == 1 && address_class("::1") == 1);
+    expect(&mut t, "metadata_refused", address_class("169.254.169.254") == 1 && address_class("::ffff:169.254.169.254") == 1);
+    expect(&mut t, "private_refused", address_class("10.1.2.3") == 1 && address_class("172.31.0.1") == 1 && address_class("192.168.1.1") == 1 && address_class("100.64.0.1") == 1 && address_class("fd00::1") == 1 && address_class("fe80::1") == 1);
+    expect(&mut t, "unspecified_and_multicast_refused", address_class("0.0.0.0") == 1 && address_class("224.0.0.1") == 1 && address_class("::") == 1 && address_class("ff02::1") == 1);
+    expect(&mut t, "translated_forms_refused", address_class("64:ff9b::a9fe:a9fe") == 1 && address_class("2002:7f00:1::1") == 1);
+    expect(&mut t, "public_allowed", address_class("8.8.8.8") == 0 && address_class("2606:4700::1111") == 0);
+    expect(&mut t, "short_dotted_form_refused", url_refused("ldap://127.1/"));
+    expect(&mut t, "integer_form_refused", url_refused("ldap://2130706433/"));
+    expect(&mut t, "hexadecimal_form_refused", url_refused("ldap://0x7f.0.0.1/") && url_refused("ldap://0x7f000001/"));
+    expect(&mut t, "octal_form_refused", url_refused("ldap://010.0.0.1/"));
+    expect(&mut t, "trailing_number_label_refused", url_refused("ldap://host.0x1/") && url_refused("ldap://1.2.3.4.5/"));
+    $var: bool ran <- $await audit_cases(&mut t);
+    expect(&mut t, "audit_ran", ran);
+    $ret done(&t);
+}

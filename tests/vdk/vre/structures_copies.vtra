@@ -1,0 +1,30 @@
+$lang: 6;
+$import: ../../../vetra/vdk/vre/vlib/_base/container/math/tensor/tensor::{ TensorF64 };
+$import: ../../../vetra/vdk/vre/vlib/_base/container/stmac/stmac::{
+    NfaGraph, DfaGraph, nfa_new, nfa_add_state, nfa_add_symbol,
+    nfa_to_dfa_subset, dfa_matches, dfa_is_equivalent
+};
+
+$test: "scaling a tensor leaves the source as it was" {
+    $var: TensorF64 t <- TensorF64::full([2], 3.0);
+    $var: TensorF64 s <- t.scale(2.0);
+    $assert(s.storage[0] == 6.0);
+    $assert(t.storage[0] == 3.0);
+    $var: TensorF64 e <- t.exp_elem();
+    $assert(e.storage[0] > 20.0);
+    $assert(t.storage[0] == 3.0);
+}
+
+$test: "comparing two automata changes neither" {
+    $var: NfaGraph nfa <- nfa_new();
+    $var: uint32 n0 <- nfa_add_state(&nfa, false);
+    $var: uint32 n1 <- nfa_add_state(&nfa, true);
+    nfa_add_symbol(&nfa, n0, n0, 0, 1);
+    nfa_add_symbol(&nfa, n0, n1, 1, 1);
+    $var: DfaGraph dfa <- nfa_to_dfa_subset(&nfa, 2);
+    $var: $list[uint32] word <- [0, 1];
+    $assert(dfa_matches(&dfa, &word));
+    $assert(dfa_is_equivalent(&dfa, &dfa));
+    $assert(dfa_is_equivalent(&dfa, &dfa));
+    $assert(dfa_matches(&dfa, &word));
+}

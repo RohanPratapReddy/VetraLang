@@ -1,0 +1,12 @@
+# a frame of many pages on the main stack is reserved page by page and works; the whole array is usable
+$fn: big(n: uint64) -> uint64 {
+    $var: Arr[uint64:60000] a;
+    a[0] <- 1; a[n] <- 5; a[59999] <- 2;
+    $ret a[n] + a[0] + a[59999];
+}
+$fn: medium(n: uint64) -> uint64 { $var: Arr[uint64:511] a; a[n] <- 3; $ret a[n]; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (big(40000) != 8) { $ret 1; }
+    $if (medium(500) != 3) { $ret 2; }
+    $ret 0;
+}

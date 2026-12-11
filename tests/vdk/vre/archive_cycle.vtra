@@ -1,0 +1,61 @@
+$lang: 6;
+# the runtime archive: deterministic packing of a fixture tree, installation from the archive with verification, archives made by the host tar and
+# zstd (fixtures/, made from the trees of tree_fixture.vtra: one with a content checksum, one without, one with a link entry, one with a name that
+# leaves the folder), and refusals.
+$import: ../../../vetra/vdk/vre/foundation/layout/status;
+$import: ../../../vetra/vdk/vre/foundation/files/confined;
+$import: ../../../vetra/vdk/vre/foundation/files/remove;
+$import: ../../../vetra/vdk/vre/delivery/install/executor;
+$import: ../../../vetra/vdk/vre/delivery/distribution/archive;
+$import: ../../../vetra/vdk/vre/vlib/vndi/foundation;
+$import: ./expect;
+$import: ./tree_fixture;
+
+$fn: from_archive(str path, str trust, &mut VreInstallResult r) -> int64 {
+    $var: VreInstallRequest q;
+    q.source <- ""; q.trust <- trust; q.allow_unsigned <- false; q.force <- false; q.set_default <- true; q.now <- FX_NOW;
+    $var: VreInstallResult out;
+    $var: int64 st <- vre_install_archive("it/scope", path, &q, &mut out);
+    *r <- out;
+    $ret st;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Tally t;
+    fx_setup();
+    $var: str trust <- fx_trust();
+    $var: int64 base <- vre_dir_open("it");
+    $var: int64 tree <- vre_dir_open("it/one");
+    $var: $list[uint8] first;
+    $var: $list[uint8] second;
+    expect(&mut t, vre_archive_pack(tree, &mut first) == VRE_OK, "pack");
+    expect(&mut t, vre_archive_pack(tree, &mut second) == VRE_OK && vndi_bytes_equal(&first, &second), "packing is deterministic");
+    expect(&mut t, first.len() > 8 && (first[4] & 4) != 0, "frame carries a content checksum");
+    fx_write(base, "one.tar.zst", &first);
+    expect(&mut t, vre_archive_name("1.0.0", "x86_64-unknown-linux-gnu", "full") == "vre-1.0.0-x86_64-unknown-linux-gnu-full.tar.zst", "name");
+    $var: VreInstallResult r;
+    expect(&mut t, from_archive("it/one.tar.zst", trust, &mut r) == VRE_OK && r.files == 138, "install from the archive");
+    $var: int64 scope <- vre_dir_open("it/scope");
+    expect(&mut t, vre_at_kind(scope, "1.0.0/bin/vre") == VRE_KIND_FILE && vre_at_kind(scope, ".unpack.partial") == VRE_KIND_ABSENT, "installed and cleared");
+    $var: int64 data <- vre_dir_open(fx_data("fixtures"));
+    expect(&mut t, data >= 0, "fixtures");
+    fx_copy_file(data, "host_two.tar.zst", base, "host_two.tar.zst");
+    fx_copy_file(data, "host_plain.tar.zst", base, "host_plain.tar.zst");
+    fx_copy_file(data, "host_linked.tar.zst", base, "host_linked.tar.zst");
+    fx_copy_file(data, "host_escape.tar.zst", base, "host_escape.tar.zst");
+    expect(&mut t, from_archive("it/host_two.tar.zst", trust, &mut r) == VRE_OK && r.version == "1.1.0", "archive of the host tools, with checksum");
+    expect(&mut t, from_archive("it/host_plain.tar.zst", trust, &mut r) == VRE_OK && r.unchanged, "archive of the host tools, without checksum");
+    $var: int64 tampered <- vre_dir_open("it/tampered");
+    $var: $list[uint8] changed;
+    expect(&mut t, vre_archive_pack(tampered, &mut changed) == VRE_OK, "pack a changed tree");
+    fx_write(base, "tampered.tar.zst", &changed);
+    expect(&mut t, from_archive("it/tampered.tar.zst", trust, &mut r) == VRE_E_VERIFY_REJECT, "changed content refused");
+    expect(&mut t, from_archive("it/host_escape.tar.zst", trust, &mut r) == VRE_E_VERIFY_REJECT, "name leaving the folder refused");
+    expect(&mut t, vre_at_kind(base, "escaped") == VRE_KIND_ABSENT && vre_at_kind(scope, "escaped") == VRE_KIND_ABSENT, "nothing escaped");
+    expect(&mut t, from_archive("it/host_linked.tar.zst", trust, &mut r) == VRE_E_VERIFY_REJECT, "link entry refused");
+    $var: $list[uint8] cut <- vndi_bytes_slice(&first, 0, first.len() // 2);
+    fx_write(base, "cut.tar.zst", &cut);
+    expect(&mut t, from_archive("it/cut.tar.zst", trust, &mut r) == VRE_E_VERIFY_REJECT, "truncated archive refused");
+    expect(&mut t, vre_at_kind(scope, ".unpack.partial") == VRE_KIND_ABSENT, "nothing left");
+    $ret expect_end(&t);
+}

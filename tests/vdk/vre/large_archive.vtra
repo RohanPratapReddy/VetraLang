@@ -1,0 +1,48 @@
+$lang: 6;
+# a runtime whose archive is larger than sixty four megabytes unpacked: packing in both forms, installation with verification
+$import: ../../../vetra/vdk/vre/foundation/layout/status;
+$import: ../../../vetra/vdk/vre/foundation/files/confined;
+$import: ../../../vetra/vdk/vre/delivery/install/executor;
+$import: ../../../vetra/vdk/vre/delivery/distribution/archive;
+$import: ../../../vetra/vdk/vre/vlib/vndi/foundation;
+$import: ./expect;
+$import: ./tree_fixture;
+
+# just above sixty four megabytes
+$const: uint64 LARGE <- 67200000;
+
+# one byte over and over: large, and cheap enough to pack within the time the testing workflow gives a run
+$fn: bulk(uint64 n) -> $list[uint8] {
+    $var: $list[uint8] out;
+    $while (out.len() < n) { out.push(0); }
+    $ret out;
+}
+
+$fn: from_archive(str path, str trust, &mut VreInstallResult r) -> int64 {
+    $var: VreInstallRequest q;
+    q.source <- ""; q.trust <- trust; q.allow_unsigned <- false; q.force <- false; q.set_default <- true; q.now <- FX_NOW;
+    $var: VreInstallResult out;
+    $var: int64 st <- vre_install_archive("it/scope", path, &q, &mut out);
+    *r <- out;
+    $ret st;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Tally t;
+    fx_setup();
+    $var: str trust <- fx_trust();
+    $var: int64 base <- vre_dir_open("it");
+    $var: int64 tree <- vre_dir_open("it/one");
+    $var: $list[uint8] content <- bulk(LARGE);
+    fx_write(tree, "lib/native/x86_64-unknown-linux-gnu/large.so", &content);
+    fx_seal(tree, "1.0.0", "", FX_SIGNER);
+    $var: $list[uint8] packed;
+    expect(&mut t, vre_archive_pack(tree, &mut packed) == VRE_OK && packed.len() < LARGE, "pack more than sixty four megabytes");
+    fx_write(base, "large.tar.zst", &packed);
+    $var: VreInstallResult r;
+    expect(&mut t, from_archive("it/large.tar.zst", trust, &mut r) == VRE_OK && r.files == 139, "install it");
+    $var: int64 scope <- vre_dir_open("it/scope");
+    $var: $list[uint8] installed;
+    expect(&mut t, vre_at_load(scope, "1.0.0/lib/native/x86_64-unknown-linux-gnu/large.so", LARGE + 1000, &mut installed) && vndi_bytes_equal(&installed, &content), "content as packed");
+    $ret expect_end(&t);
+}

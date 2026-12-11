@@ -1,0 +1,39 @@
+$lang: 6;
+# stability margins of loops whose crossovers are known in closed form
+
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/vpi;
+
+$fn: near(a: float64, b: float64, tol: float64) -> bool { $ret r_abs(a - b) <= tol; }
+
+$fn: cubic(gain: float64) -> StateSpace {
+    # gain over (s + 1) cubed
+    $var: $list[float64] num <- [gain];
+    $var: $list[float64] den <- [1.0, 3.0, 3.0, 1.0];
+    $ret state_space_from_transfer(&num, &den, 0.0).unwrap();
+}
+
+$test: "the margins of a triple lag" {
+    $var: StateSpace loop <- cubic(4.0);
+    $var: LoopMargins m <- state_space_margins(&loop, 0.01, 100.0, 400).unwrap();
+    # the phase reaches half a turn at the square root of three, where the magnitude is gain over eight
+    $assert(near(m.phase_crossover, r_sqrt(3.0), 0.000001));
+    $assert(near(m.gain_margin_decibels, 6.020599913279624, 0.000001));
+    $var: float64 wc <- r_sqrt(r_pow(16.0, 1.0 / 3.0) - 1.0);
+    $assert(near(m.gain_crossover, wc, 0.000001));
+    $assert(near(m.phase_margin_degrees, 180.0 - 3.0 * r_atan(wc) * 57.29577951308232, 0.0001));
+    $assert(near(m.delay_margin, m.phase_margin_degrees / 57.29577951308232 / wc, 0.000001));
+    $assert(m.closed_loop_stable);
+    $var: StateSpace hot <- cubic(10.0);
+    $var: LoopMargins h <- state_space_margins(&hot, 0.01, 100.0, 400).unwrap();
+    $assert(h.gain_margin_decibels < 0.0);
+    $assert(!h.closed_loop_stable);
+}
+
+$test: "a small gain has no crossover of magnitude" {
+    $var: StateSpace loop <- cubic(0.5);
+    $var: LoopMargins m <- state_space_margins(&loop, 0.01, 100.0, 200).unwrap();
+    $assert(m.gain_crossover == 0.0);
+    $assert(m.phase_margin_degrees == r_inf());
+    $assert(m.closed_loop_stable);
+    $assert(state_space_margins(&loop, 1.0, 0.5, 200).is_err());
+}

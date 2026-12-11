@@ -1,0 +1,103 @@
+$lang: 6;
+# byte_buffer_channels.vtra : the public functions of _base/vetra_io_nio. The exit status is the number of the first failed check.
+$import: ../../../vetra/vdk/vre/vlib/_base/vetra_io_nio/byte_buffer;
+$import: ../../../vetra/vdk/vre/vlib/_base/vetra_io_nio/channels;
+
+$fn: same(a: &[uint8], b: str) -> bool {
+    $if (a.len != b.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < b.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn: window() -> int64 {
+    $var: Arr[uint8:16] store;
+    $var: ByteBuffer b;
+    ByteBuffer_wrap(&mut b, &mut store[0:16]);
+    $if (ByteBuffer_capacity(&mut b) != 16 || ByteBuffer_remaining(&mut b) != 16 || !ByteBuffer_has_remaining(&mut b)) { $ret 1; }
+    # big endian is the order of a new window
+    $if (ByteBuffer_put(&mut b, 4, 0x01020304) != 0 || store[0] != 1 || store[3] != 4) { $ret 2; }
+    ByteBuffer_mark(&mut b);
+    $if (ByteBuffer_put_bytes(&mut b, "abc") != 0 || b.position != 7) { $ret 3; }
+    $if (ByteBuffer_reset(&mut b) != 0 || b.position != 4) { $ret 4; }
+    $if (ByteBuffer_set_position(&mut b, 7) != 0) { $ret 5; }
+    ByteBuffer_flip(&mut b);
+    $if (b.limit != 7 || b.position != 0) { $ret 6; }
+    $if (ByteBuffer_reset(&mut b) == 0) { $ret 7; }
+    $var: uint64 v <- 0;
+    $if (ByteBuffer_get(&mut b, 4, &mut v) != 0 || v != 0x01020304) { $ret 8; }
+    $if (!same(ByteBuffer_view(&mut b), "abc")) { $ret 9; }
+    $var: ByteBuffer rest;
+    ByteBuffer_slice(&mut b, &mut rest);
+    $if (ByteBuffer_remaining(&mut rest) != 3) { $ret 10; }
+    $var: Arr[uint8:3] out;
+    $if (ByteBuffer_get_bytes(&mut b, &mut out[0:3]) != 0 || !same(out[0:3], "abc")) { $ret 11; }
+    # nothing is read or written past the limit
+    $if (ByteBuffer_get(&mut b, 1, &mut v) == 0 || ByteBuffer_get_bytes(&mut b, &mut out[0:1]) == 0) { $ret 12; }
+    $if (ByteBuffer_put(&mut b, 1, 0) == 0 || ByteBuffer_put_bytes(&mut b, "x") == 0) { $ret 13; }
+    $if (ByteBuffer_get_at(&mut b, 4, 8, &mut v) == 0 || ByteBuffer_put_at(&mut b, 7, 1, 0) == 0) { $ret 14; }
+    $if (ByteBuffer_get_at(&mut b, 0, 0, &mut v) == 0 || ByteBuffer_get_at(&mut b, 0, 9, &mut v) == 0) { $ret 15; }
+    $if (ByteBuffer_set_position(&mut b, 8) == 0 || ByteBuffer_set_limit(&mut b, 17) == 0) { $ret 16; }
+    b.big_endian <- 0;
+    $if (ByteBuffer_get_at(&mut b, 0, 2, &mut v) != 0 || v != 0x0201) { $ret 17; }
+    ByteBuffer_rewind(&mut b);
+    $if (b.position != 0) { $ret 18; }
+    $if (ByteBuffer_set_position(&mut b, 4) != 0 || ByteBuffer_compact(&mut b) != 0) { $ret 19; }
+    $if (b.position != 3 || b.limit != 16 || !same(store[0:3], "abc")) { $ret 20; }
+    ByteBuffer_clear(&mut b);
+    $if (b.position != 0 || b.limit != 16) { $ret 21; }
+    b.read_only <- 1;
+    $if (ByteBuffer_put(&mut b, 1, 0) == 0 || ByteBuffer_put_bytes(&mut b, "x") == 0 || ByteBuffer_compact(&mut b) == 0) { $ret 22; }
+    $if (store[0] != 'a') { $ret 23; }
+    $ret 0;
+}
+
+$fn: channels() -> int64 {
+    $var: str path <- "byte_buffer_probe.bin";
+    $var: FileChannel c;
+    $if (FileChannel_open(&mut c, path, 578, 384) < 0) { $ret 1; }
+    $var: Arr[uint8:16] store;
+    $var: ByteBuffer b;
+    ByteBuffer_wrap(&mut b, &mut store[0:16]);
+    ByteBuffer_put_bytes(&mut b, "hello world");
+    ByteBuffer_flip(&mut b);
+    $if (FileChannel_write(&mut c, &mut b) != 11 || ByteBuffer_has_remaining(&mut b)) { $ret 2; }
+    ByteBuffer_clear(&mut b);
+    ByteBuffer_put_bytes(&mut b, "W");
+    ByteBuffer_flip(&mut b);
+    $if (FileChannel_write_at(&mut c, &mut b, 6) != 1) { $ret 3; }
+    ByteBuffer_clear(&mut b);
+    $if (FileChannel_read_at(&mut c, &mut b, 0) != 11 || !same(store[0:11], "hello World")) { $ret 4; }
+    # the end of input, then nothing more after truncating
+    ByteBuffer_clear(&mut b);
+    $if (FileChannel_read(&mut c, &mut b) != 0) { $ret 5; }
+    $if (FileChannel_truncate(&mut c, 5) != 0 || FileChannel_force(&mut c, true) != 0 || FileChannel_force(&mut c, false) != 0) { $ret 6; }
+    $if (FileChannel_read_at(&mut c, &mut b, 0) != 5) { $ret 7; }
+    $var: Arr[uint8:8] ends;
+    $var: int64 r <- 0;
+    $unsafe { r <- $sys_call(22, (&mut ends[0]) as ptr); }
+    $if (r < 0) { $ret 8; }
+    $var: int64 read_end <- (ends[0] as int64) | ((ends[1] as int64) <&s 8);
+    $var: int64 write_end <- (ends[4] as int64) | ((ends[5] as int64) <&s 8);
+    # transfer sends from the file position onwards
+    $var: FileChannel again;
+    $if (FileChannel_open(&mut again, path, 0, 0) < 0) { $ret 9; }
+    $if (FileChannel_transfer_to(&mut again, write_end, 5) != 5) { $ret 10; }
+    $var: Arr[uint8:8] got;
+    $if ($sys_call(0, read_end, got[0:8].ptr, 8) != 5 || !same(got[0:5], "hello")) { $ret 11; }
+    $if (FileChannel_set_blocking(&mut again, false) != 0) { $ret 12; }
+    $if (FileChannel_close(&mut again) != 0 || FileChannel_close(&mut c) != 0) { $ret 13; }
+    $if (FileChannel_force(&mut c, true) >= 0 || FileChannel_transfer_to(&mut c, write_end, 1) >= 0 || FileChannel_set_blocking(&mut c, true) >= 0) { $ret 14; }
+    $sys_call(3, read_end);
+    $sys_call(3, write_end);
+    $sys_call(87, path.ptr);
+    $ret 0;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: int64 bad <- window();
+    $if (bad != 0) { $ret bad; }
+    bad <- channels();
+    $if (bad != 0) { $ret 100 + bad; }
+    $ret 0;
+}

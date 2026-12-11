@@ -1,0 +1,133 @@
+$lang: 6;
+# a registry mount whose host is another program (registry_server, started beside this one), reached over a loopback
+# stream: what one session binds another reads, and the host's own authorisation holds. The image digest the host
+# sends is its own claim; identifying a real peer is the duty of the channel, which a loopback stream cannot do.
+$import: ./expect;
+$import: ./wire;
+$import: ./disk;
+$import: ./signatures;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+$var: int64 link <- -1;
+$var: uint64 identified <- 0;
+
+$fn: identify(&mut $list[uint8] out) -> bool {
+    $var: int64 d <- vndi_os_call(vndi_os_socket, 2, 1, 0, 0, 0);
+    $if (d < 0) { $ret false; }
+    $var: Arr[uint8:16] name;
+    address_of(47371, &mut name);
+    $if (vndi_os_call(vndi_os_connect, d, (&name) as ptr as int64, 16, 0, 0) != 0) { vndi_close_descriptor(d); $ret false; }
+    link <- d;
+    identified <- identified + 1;
+    $ret take_frame(d, out);
+}
+$fn: send(&$list[uint8] message) -> bool { $ret link >= 0 && put_frame(link, message); }
+$fn: receive(&mut $list[uint8] out) -> uint8 {
+    $if (link < 0 || !take_frame(link, out)) { $ret vndi_channel_closed; }
+    $ret vndi_channel_message;
+}
+$fn: shut() -> bool {
+    $if (link >= 0) { vndi_close_descriptor(link); }
+    link <- -1;
+    $ret true;
+}
+
+# the signed manifest of the provider; empty when no signature of exactly this body is recorded
+$fn: manifest() -> $list[uint8] {
+    $var: $list[uint8] fields;
+    vndi_pack_text(&mut fields, "vndi_provider_manifest");
+    vndi_pack_text(&mut fields, "prov");
+    vndi_pack_text(&mut fields, "/run/registry");
+    $var: $list[uint8] image;
+    $var: uint64 i <- 0;
+    $while (i < 64) { image.push(7); i <- i + 1; }
+    vndi_pack_blob(&mut fields, &image);
+    vndi_pack_text(&mut fields, "tester");
+    vndi_pack_number(&mut fields, 2000000000);
+    $var: $list[uint8] body;
+    vndi_pack_struct(&mut body, &fields);
+    $var: $list[uint8] signature;
+    $if (!sign(&body, &mut signature)) { $var: $list[uint8] nothing; $ret nothing; }
+    vndi_bytes_append(&mut body, &signature);
+    $ret body;
+}
+
+$fn: policy_text() -> str {
+    $ret "version: 1\nschemes:\n  - scheme: registry\nrecord_signers:\n  - { id: tester, public_key: \"" + public_key_hex() + "\", mounts: [ \"reg\" ] }\nprovider_signers:\n  - { id: tester, public_key: \"" + public_key_hex() + "\" }\nprograms:\n  - match: { signer: \"tester\" }\n    level: administrator\n    grant: [ \"naming:lookup:registry:///\", \"naming:list:registry:///\", \"naming:bind:registry:///\", \"naming:modify:registry:///\" ]\n";
+}
+
+$fn: open_registry(&mut tally t, &$list[uint8] content) -> Result[naming_session, naming_fault] {
+    $var: $list[uint8] text <- vndi_bytes_of(policy_text());
+    $var: session_environment environment <- session_environment::default();
+    environment.clock <- vndi_clock::manual(base_ns);
+    $match (naming_policy::from_text(&text)) {
+        Err(f) => { expect(t, "policy " + str_from_u64(f.code as uint64), false); $ret Err(f); }
+        Ok(p) => { environment.policy <- p; }
+    }
+    $var: record_signer signer;
+    signer.signer_id <- "tester";
+    signer.sign <- sign;
+    environment.signer <- Some(signer);
+    $var: broker_binding binding;
+    binding.manifest <- vndi_bytes_copy(content);
+    binding.channel.identify <- identify;
+    binding.channel.send <- send;
+    binding.channel.receive <- receive;
+    binding.channel.shut <- shut;
+    environment.brokers.push(binding);
+    $var: naming_grant grant;
+    $match (grant_from_policy(&environment.policy, "tester", "")) {
+        Err(f) => { expect(t, "grant " + str_from_u64(f.code as uint64), false); $ret Err(f); }
+        Ok(g) => { grant <- g; }
+    }
+    $var: naming_config config;
+    $match (naming_config::from_text("naming:\n  mounts:\n    - prefix: reg\n      url: \"registry:///\"\n      provider: prov\n      mode: read_write\n")) {
+        Err(f) => { expect(t, "config " + str_from_u64(f.code as uint64), false); $ret Err(f); }
+        Ok(c) => { config <- c; }
+    }
+    $var: schema_descriptor s <- schema();
+    $match (config.schemas.add(&s)) { Ok(_) => { } Err(_) => { expect(t, "schema", false); } }
+    $ret open_session(&config, &grant, &environment);
+}
+
+$async $fn: run(&mut tally t) -> bool {
+    $var: $list[uint8] content <- manifest();
+    $if (content.len() == 0) { expect(t, "manifest_signed", false); $ret false; }
+    $var: operation_options opt;
+    $var: composite_name alpha <- name_of("reg/shared/alpha");
+    $var: composite_name above <- name_of("reg/shared");
+    $var: composite_name reserved <- name_of("reg/runtime/beta");
+    $var: record_value one <- thing("payload");
+    $match (open_registry(t, &content)) {
+        Err(f) => { expect(t, "open " + str_from_u64(f.code as uint64), false); $ret false; }
+        Ok(s) => {
+            $var: context root <- s.root();
+            $match ($await vndi_bind(&root, &alpha, &one, &opt)) { Ok(_) => { expect(t, "bound_in_other_program", true); } Err(f) => { expect(t, "bound_in_other_program " + str_from_u64(f.code as uint64), false); } }
+            $match ($await vndi_bind(&root, &reserved, &one, &opt)) { Ok(_) => { expect(t, "reserved_zone_refused", false); } Err(f) => { expect(t, "reserved_zone_refused " + str_from_u64(f.code as uint64), f.code == vndi_error::ERR_VNDI_PERMISSION_DENIED); } }
+            $var: page_request page;
+            $match ($await vndi_list(&root, &above, &page, &opt)) { Ok(p) => { expect(t, "listed", p.entries.len() == 1); } Err(f) => { expect(t, "listed " + str_from_u64(f.code as uint64), false); } }
+            s.close();
+        }
+    }
+    # a second session over a new connection
+    $match (open_registry(t, &content)) {
+        Err(f) => { expect(t, "reopen " + str_from_u64(f.code as uint64), false); }
+        Ok(s) => {
+            $var: context root <- s.root();
+            $match ($await vndi_lookup(&root, &alpha, &opt)) { Ok(v) => { expect(t, "read_by_second_session", label_of(&v.record) == "payload" && v.origin.kind == vndi_origin_signed); } Err(f) => { expect(t, "read_by_second_session " + str_from_u64(f.code as uint64), false); } }
+            # the stream goes away under the session: the read is made again over a new stream, identified anew
+            shut();
+            $var: uint64 before <- identified;
+            $match ($await vndi_lookup(&root, &alpha, &opt)) { Ok(v) => { expect(t, "read_after_lost_stream", label_of(&v.record) == "payload"); } Err(f) => { expect(t, "read_after_lost_stream " + str_from_u64(f.code as uint64), false); } }
+            expect(t, "new_stream_identified", identified == before + 1);
+            s.close();
+        }
+    }
+    $ret true;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: tally t;
+    expect(&mut t, "ran", $await run(&mut t));
+    $ret done(&t);
+}

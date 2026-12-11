@@ -1,0 +1,59 @@
+$lang: 6;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/log_records/level_configuration;
+
+$test: "longest_rule_wins" {
+    $var: &[uint8] text <- "# kept records\nroot = error\r\n\nnet = info\n  net.transport.socket=debug # loud\nstore = off\n";
+    $var: LogLevels levels;
+    $var: uint64 line <- 9;
+    assert_eq(log_levels_parse(text, &mut levels, &mut line), LOG_LEVELS_OK);
+    assert_eq(line, 0);
+    assert_eq(log_level_of(text, &levels, "app"), LOG_LEVEL_ERROR);
+    assert_eq(log_level_of(text, &levels, "net"), LOG_LEVEL_INFO);
+    assert_eq(log_level_of(text, &levels, "net.transport"), LOG_LEVEL_INFO);
+    assert_eq(log_level_of(text, &levels, "net.transport.socket.read"), LOG_LEVEL_DEBUG);
+    assert_eq(log_level_of(text, &levels, "network"), LOG_LEVEL_ERROR);
+    $assert(log_level_admits(text, &levels, "net", LOG_LEVEL_WARNING) && !log_level_admits(text, &levels, "net", LOG_LEVEL_DEBUG));
+    $assert(!log_level_admits(text, &levels, "store.disk", LOG_LEVEL_CRITICAL));
+}
+
+$fn: refused(text: &[uint8], reason: uint64, at: uint64) -> bool {
+    $var: LogLevels levels;
+    $var: uint64 line <- 0;
+    $var: uint64 status <- log_levels_parse(text, &mut levels, &mut line);
+    $ret status == reason && line == at && levels.count == 0 && levels.root == LOG_LEVEL_WARNING;
+}
+
+$test: "damaged_texts_leave_no_rules" {
+    $assert(refused("a = info\nb = loud", LOG_LEVELS_UNKNOWN_LEVEL, 2));
+    $assert(refused("a = info\na = debug", LOG_LEVELS_REPEATED, 2));
+    $assert(refused("root = info\nroot = info", LOG_LEVELS_REPEATED, 2));
+    $assert(refused("a..b = info", LOG_LEVELS_SYNTAX, 1));
+    $assert(refused(".a = info", LOG_LEVELS_SYNTAX, 1));
+    $assert(refused("a. = info", LOG_LEVELS_SYNTAX, 1));
+    $assert(refused("a info", LOG_LEVELS_SYNTAX, 1));
+    $assert(refused("a = ", LOG_LEVELS_SYNTAX, 1));
+    $assert(refused("a = info extra", LOG_LEVELS_SYNTAX, 1));
+    $assert(refused("a = ext://os.system", LOG_LEVELS_SYNTAX, 1));
+    $var: LogLevels levels;
+    $var: uint64 line <- 0;
+    assert_eq(log_levels_parse("", &mut levels, &mut line), LOG_LEVELS_OK);
+    assert_eq(log_level_of("", &levels, "x"), LOG_LEVEL_WARNING);
+}
+
+$test: "more_rules_than_the_table_are_refused" {
+    $var: Arr[uint8:900] text;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 65) {
+        text[n] <- 'r'; text[n + 1] <- (48 + i // 10) as uint8; text[n + 2] <- (48 + i % 10) as uint8;
+        text[n + 3] <- '='; text[n + 4] <- 'o'; text[n + 5] <- 'f'; text[n + 6] <- 'f'; text[n + 7] <- '\n';
+        n += 8;
+        i += 1;
+    }
+    $var: LogLevels levels;
+    $var: uint64 line <- 0;
+    assert_eq(log_levels_parse(text[0:n], &mut levels, &mut line), LOG_LEVELS_LIMIT);
+    assert_eq(line, 65);
+    assert_eq(log_levels_parse(text[0:n - 8], &mut levels, &mut line), LOG_LEVELS_OK);
+    assert_eq(levels.count, 64);
+}

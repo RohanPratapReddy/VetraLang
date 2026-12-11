@@ -1,0 +1,44 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/registry::{ Phase0DunderRegistry, Phase0DunderEntry, DunderError };
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__nete__/kernel::{ NeteDunderKernel };
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__tc__/kernel::{ TcDunderKernel };
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__exec__/kernel::{ ExecDunderKernel };
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__comp__/kernel::{ CompDunderKernel };
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__autograd__/kernel::{ AutogradDunderKernel };
+# the fixed tables of the registry and the kernels: all 109 entries are found, bindings stay with the registry they were made in,
+# counts rise with each record and a full table refuses
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Phase0DunderRegistry reg <- Phase0DunderRegistry::new_closed();
+    $if (reg.count() != 109) { $ret 1; }
+    $if (reg.find_by_name("__dispatch_kernel__").is_err() || reg.find_by_name("__nowhere__").is_ok()) { $ret 2; }
+    $if (reg.find_by_id(0x0001).is_err() || reg.find_by_id(0x0F07).is_err()) { $ret 3; }
+    $var: NeteDunderKernel nete <- NeteDunderKernel::bootstrap_singletons(&mut reg).unwrap();
+    $if (NeteDunderKernel::bootstrap_singletons(&mut reg).is_ok()) { $ret 4; }
+    $match: reg.find_by_name("__nete_io__") {
+        Result[Phase0DunderEntry, DunderError]::Ok(e) => { $if (!e.bound) { $ret 5; } }
+        Result[Phase0DunderEntry, DunderError]::Err(_) => { $ret 6; }
+    }
+    $var: Phase0DunderRegistry other <- Phase0DunderRegistry::new_closed();
+    $if (NeteDunderKernel::bootstrap_singletons(&mut other).is_err()) { $ret 7; }
+    $var: uint64 i <- 0;
+    $while (i < 256) {
+        $if (nete.apply_config(0x0807, i, 4096).unwrap() != i + 1) { $ret 8; }
+        i <- i + 1;
+    }
+    $if (nete.apply_config(0x0807, 1, 1).is_ok() || nete.ring_count() != 256) { $ret 9; }
+    $if (nete.apply_config(0x0808, 1, 1).unwrap() != 1 || nete.parser_count() != 1) { $ret 10; }
+    $var: TcDunderKernel tc <- TcDunderKernel::bootstrap_singletons(&mut reg).unwrap();
+    $if (tc.apply_config(0x0201, 3, 1).unwrap() != 1 || tc.apply_config(0x0201, 4, 1).unwrap() != 2) { $ret 11; }
+    $if (tc.apply_config(0x0202, 5, 9).is_err() || tc.rings[0].peer_ring_id != 9 || tc.rings[1].peer_ring_id != 9) { $ret 12; }
+    $if (tc.rings[0].ring_id != 3 || tc.rings[1].ring_id != 4 || tc.rings[0].depth != 256) { $ret 13; }
+    $var: ExecDunderKernel exec <- ExecDunderKernel::bootstrap_singletons(&mut reg).unwrap();
+    $if (exec.apply_config(0x0102, 2, 7).unwrap() != 7 || exec.worker_total != 1 || exec.workers[0].worker_id != 0) { $ret 14; }
+    $var: CompDunderKernel comp <- CompDunderKernel::bootstrap_singletons(&mut reg).unwrap();
+    $if (comp.apply_config(0x0003, 5, 1).unwrap() != 5 || comp.apply_config(0x0003, 6, 2).unwrap() != 6) { $ret 15; }
+    $if (comp.pass_count != 2 || comp.passes[1].schedule_order != 1 || comp.passes[1].pass_id != 2) { $ret 16; }
+    $var: AutogradDunderKernel ag <- AutogradDunderKernel::bootstrap_singletons(&mut reg).unwrap();
+    $if (ag.apply_config(0x0707, 1, 2).unwrap() != 1 || ag.apply_config(0x0708, 3, 4).unwrap() != 1) { $ret 17; }
+    $if (ag.slot_count() != 1 || ag.jit_kernel_count() != 1) { $ret 18; }
+    # the mandatory pipeline was never bound here, so sealing refuses
+    $if (reg.verify_and_seal().is_ok()) { $ret 19; }
+    $ret 0;
+}

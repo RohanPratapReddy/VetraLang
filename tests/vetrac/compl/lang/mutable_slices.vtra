@@ -1,0 +1,14 @@
+# writing through "&mut [T]" parameters and variables, reading through "&[T]"
+$fn: wipe(d: &mut [uint8]) -> void { $var: uint64 i <- 0; $while (i < d.len()) { d[i] <- 0; i <- i + 1; } }
+$fn: twice(d: &mut [uint8]) -> void { wipe(d); d.fill(2); }
+$fn: sum(s: &[uint8]) -> int64 { $var: int64 t <- 0; $var: uint64 i <- 0; $while (i < s.len()) { t <- t + s[i] as int64; i <- i + 1; } $ret t; }
+$fn: main() -> int64 {
+    $var: $list[uint8] a <- [1, 2, 3, 4];
+    twice(&mut a);
+    wipe(&mut a[0..2]);
+    $var: &mut [uint8] m <- &mut a[2..4];
+    m[0] <- 5;
+    wipe(&mut a[3..4]);
+    $var: &[uint8] r <- &a[0..4];
+    $ret sum(r) + sum(&a) - 10;
+}

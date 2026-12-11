@@ -1,0 +1,142 @@
+# elastic budgets: the pool starts with a share of the free memory, grows and shrinks with the load, yields to the outside, never takes the headroom of the outside
+$fn: scale_digest() -> uint64 {
+    $var: uint64 h <- 0xcbf29ce484222325;
+    $for (i in 0..ctl.nscale) {
+        h <- wrapping_mul(h ^ (ctl.scale_log[i].kind as uint64), 0x100000001b3);
+        h <- wrapping_mul(h ^ (ctl.scale_log[i].to_bytes as uint64), 0x100000001b3);
+        h <- wrapping_mul(h ^ (ctl.scale_log[i].from_bytes as uint64), 0x100000001b3);
+        h <- wrapping_mul(h ^ (ctl.scale_log[i].reason as uint64), 0x100000001b3);
+    }
+    $ret h;
+}
+$fn: scenario() -> uint64 {
+    $var: int64 cpu <- add_cpu_dev(16, 2000, 64000000000, false);
+    $var: int64 gpu <- add_gpu_dev(0, 4, 24000000000, false);
+    $var: int64 k <- 0;
+    $while (k < 12) {
+        ctl.advance();
+        $var: WorkNode n <- new_node(800 + k, WC_DATA_PARALLEL | WC_ELEMENTWISE, 16777216, 2000, 1000, 1000000000 * (1 + k % 4));
+        $var: int64 s <- ctl.submit_node(&n);
+        $var: Decision d;
+        decide_one(s, &mut d);
+        $if (k % 5 == 4) { ctl.external_pressure(A_LO, A_HI, TIER_VRAM, gpu, 8000000000 + k * 500000000); }
+        $if (k % 5 == 0) { ctl.external_pressure(A_LO, A_HI, TIER_VRAM, gpu, 1000000000); }
+        ctl.scale_tick(A_LO, A_HI);
+        k <- k + 1;
+    }
+    $ret scale_digest();
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    boot_ctl(61);
+    $var: int64 cpu <- add_cpu_dev(16, 2000, 64000000000, false);
+    $var: int64 gpu <- add_gpu_dev(0, 4, 24000000000, false);
+    $var: int64 gi <- gpu;
+    # the start: a share of the free memory, never all of it, the memory controller was told
+    $if (ctl.bud[gi].valid != 1 || ctl.bud[gi].current != 2400000000) { $ret 1; }
+    $if (ctl.bud[gi].current >= ctl.bud[gi].phys_total || ctl.bud[gi].max_budget != 16800000000 || ctl.bud[gi].reserve != 6000000000) { $ret 2; }
+    $if (fab.bud[gi] != 2400000000 || fab.set_calls < 1) { $ret 3; }
+    $var: int64 hi <- BUDGET_HOST_BASE + TIER_DRAM;
+    $if (ctl.bud[hi].valid != 1 || ctl.bud[hi].current != 6400000000) { $ret 4; }
+    $if (ctl.bud_ceiling(gi) != 16800000000) { $ret 5; }
+    # growth for a decision that does not fit in the pool now: the order is signed, the memory controller follows
+    $var: WorkNode n <- new_node(901, WC_MATMUL | WC_DATA_PARALLEL, 16777216, 8600000, 1000, 5000000000);
+    $var: int64 s <- ctl.submit_node(&n);
+    $var: Decision d;
+    $if (decide_one(s, &mut d) != 1 || d.device != gpu || (d.flags & DF_GROW) == 0) { $ret 6; }
+    $if (ctl.bud[gi].current < 5000000000 || fab.bud[gi] != ctl.bud[gi].current || ctl.nscale < 1) { $ret 7; }
+    $if (ctl.verify_scale(ctl.nscale - 1) != 0) { $ret 8; }
+    $var: int64 last <- (ctl.nscale - 1) % SCALE_LOG_CAP;
+    ctl.scale_log[last].to_bytes <- ctl.scale_log[last].to_bytes + 1;
+    $if (ctl.verify_scale(ctl.nscale - 1) != ERR_UC_DECISION_REJECTED) { $ret 9; }
+    ctl.scale_log[last].to_bytes <- ctl.scale_log[last].to_bytes - 1;
+    $if (ctl.verify_scale(ctl.nscale - 1) != 0) { $ret 10; }
+    # a decision that needs more than the ceiling is not placed on that pool
+    $var: WorkNode huge <- new_node(902, WC_MATMUL | WC_DATA_PARALLEL, 16777216, 8600000, 1000, 20000000000);
+    $var: int64 sh <- ctl.submit_node(&huge);
+    $if (decide_one(sh, &mut d) != 1 || d.device == gpu && (d.flags & DF_TILED) == 0) { $ret 11; }
+    $if (ctl.bud[gi].current > ctl.bud_ceiling(gi)) { $ret 12; }
+    $if (ctl.check_invariants() != 0) { $ret 13; }
+    # idle: after several quiet ticks the pool shrinks (never below what is in use), and the cool-down stops a grow from following at once
+    fresh(62);
+    cpu <- add_cpu_dev(16, 2000, 64000000000, false);
+    gpu <- add_gpu_dev(0, 4, 24000000000, false);
+    gi <- gpu;
+    $var: int64 before <- ctl.bud[gi].current;
+    $var: int64 t <- 0;
+    $var: int64 shrinks <- 0;
+    $while (t < 30) {
+        ctl.advance();
+        $if (ctl.scale_tick(A_LO, A_HI) > 0) { shrinks <- shrinks + 1; }
+        t <- t + 1;
+    }
+    $if (shrinks < 1 || ctl.bud[gi].current >= before || ctl.bud[gi].current < ctl.cfg.min_floor) { $ret 14; }
+    $if (ctl.bud[gi].shrink_count < 1) { $ret 15; }
+    ctl.bud[gi].cooldown_until <- ctl.tick + 5;
+    ctl.bud[gi].last_dir <- 2;
+    $if (ctl.grow_for(gi, 100000000, false) != 0 - 3) { $ret 16; }
+    $if (ctl.grow_for(gi, 100000000, true) < 0) { $ret 17; }
+    # the outside takes memory: the pool yields first (demotes, shrinks), no new residency, the outside is never starved
+    fresh(63);
+    cpu <- add_cpu_dev(16, 2000, 64000000000, false);
+    gpu <- add_gpu_dev(0, 4, 24000000000, false);
+    gi <- gpu;
+    $var: int64 ex <- ctl.ext_new(1000000000, 5, 0);
+    ctl.map_extent(ex, gpu, TIER_VRAM, 1000000000);
+    ctl.replica_event(ex, gpu, RE_MAP_DONE, 0, 0);
+    ctl.charge(gi, 1000000000);
+    $if (ctl.external_pressure(A_LO, A_HI, TIER_VRAM, gpu, 22000000000) < 0 - 1) { $ret 18; }
+    fab.ext[gi] <- 22000000000;
+    $if (ctl.bud[gi].ext_used != 22000000000) { $ret 19; }
+    $if (ctl.bud[gi].current + ctl.bud[gi].ext_used > ctl.bud[gi].phys_total) { $ret 20; }
+    $if (fab.refusals != 0) { $ret 21; }
+    $if (ctl.n.yields < 1 || ctl.count_events_with(ERR_UC_YIELDING) < 1) { $ret 22; }
+    $var: WorkNode yw <- new_node(903, WC_DATA_PARALLEL | WC_ELEMENTWISE, 16777216, 2000, 1000, 500000000);
+    $var: int64 ys <- ctl.submit_node(&yw);
+    $if (decide_one(ys, &mut d) != 1 || d.device != cpu) { $ret 23; }
+    $if (ctl.check_invariants() != 0) { $ret 24; }
+    # the outside gives the memory back: the pool may grow again
+    ctl.external_pressure(A_LO, A_HI, TIER_VRAM, gpu, 0);
+    fab.ext[gi] <- 0;
+    $if (ctl.bud[gi].yielding != 0 || ctl.bud_can_grow(gi) <= 0) { $ret 25; }
+    # the memory controller refuses (the outside took memory it did not tell about): the pool stays as it was
+    fab.ext[gi] <- 23000000000;
+    $var: int64 cur <- ctl.bud[gi].current;
+    $var: int64 r <- ctl.grow_for(gi, 3000000000, true);
+    $if (r != 0 - 2 || ctl.bud[gi].current != cur || fab.refusals < 1) { $ret 26; }
+    fab.ext[gi] <- 0;
+    # the replay: the same load gives the same scale decisions
+    fresh(64);
+    $var: uint64 a <- scenario();
+    fresh(64);
+    $var: uint64 b <- scenario();
+    $if (a != b || ctl.nscale < 1) { $ret 27; }
+    $if (ctl.check_invariants() != 0) { $ret 28; }
+    # host pools of the other tiers start the same way and demotion goes to them: cold data to compressed memory, a secret only when another copy exists
+    fresh(65);
+    cpu <- add_cpu_dev(16, 2000, 64000000000, false);
+    $var: int64 zi <- ctl.add_host_tier(TIER_ZRAM, 16000000000, 5000);
+    $var: int64 si <- ctl.add_host_tier(TIER_STORAGE, 100000000000, 50000);
+    $if (zi != BUDGET_HOST_BASE + TIER_ZRAM || ctl.bud[zi].current != 1600000000) { $ret 29; }
+    $var: int64 hb <- BUDGET_HOST_BASE + TIER_DRAM;
+    $var: int64 cold <- ctl.ext_new(2000000000, 5, 0);
+    ctl.map_extent(cold, cpu, TIER_DRAM, 2000000000);
+    ctl.replica_event(cold, cpu, RE_MAP_DONE, 0, 0);
+    ctl.charge(hb, 2000000000);
+    ctl.tick <- 500;
+    $var: int64 secret <- ctl.ext_new(2000000000, 5, XF_SECRET);
+    ctl.map_extent(secret, cpu, TIER_DRAM, 2000000000);
+    ctl.replica_event(secret, cpu, RE_MAP_DONE, 0, 0);
+    ctl.charge(hb, 2000000000);
+    ctl.ext[cold].last_use <- 1;
+    ctl.ext[secret].last_use <- 1;
+    $var: int64 freed <- ctl.make_room(hb, 0, 1000000000);
+    $if (freed < 2000000000) { $ret 30; }
+    $if (ctl.repl_state_of(cold, cpu) != RS_COMPRESSED || ctl.ext[cold].repl_tier[0] != TIER_ZRAM) { $ret 31; }
+    $if (ctl.repl_state_of(secret, cpu) != RS_HOST_OWNED) { $ret 32; }
+    $if (ctl.bud[zi].used < 1) { $ret 33; }
+    $var: int64 hint <- 0;
+    $for (i in 0..ctl.ncmd) { $if (ctl.cmd[i].op == OP_HINT && ctl.cmd[i].kind == RH_COMPRESS) { hint <- hint + 1; } }
+    $if (hint < 1) { $ret 34; }
+    $if (ctl.check_invariants() != 0) { $ret 35; }
+    $ret 0;
+}

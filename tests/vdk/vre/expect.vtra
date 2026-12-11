@@ -1,0 +1,24 @@
+$lang: 6;
+# expect.vtra : the assertion helper of the runtime tests: prints one line per failed expectation and counts both.
+$import: ../../../vetra/vdk/vre/vlib/vndi/foundation;
+
+$struct: Tally { uint64 passed; uint64 failed; }
+
+$fn: expect_line(str text) -> void {
+    $var: $list[uint8] b <- vndi_bytes_of(text);
+    vndi_write_descriptor(1, &b);
+}
+$fn: expect(&mut Tally t, bool ok, str what) -> void {
+    $if (ok) { t.passed <- t.passed + 1; }
+    $else { t.failed <- t.failed + 1; expect_line("FAIL "); expect_line(what); expect_line("\n"); }
+}
+$fn: expect_end(&Tally t) -> int64 {
+    expect_line("passed ");
+    expect_line(str_from_u64(t.passed));
+    expect_line(" failed ");
+    expect_line(str_from_u64(t.failed));
+    expect_line("\n");
+    $if (t.failed == 0 && t.passed > 0) { $ret 0; }
+    $ret 1;
+}
+$fn: expect_named(&mut Tally t, str name, bool ok) -> void { expect(t, ok, name); }

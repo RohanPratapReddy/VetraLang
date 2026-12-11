@@ -1,0 +1,9 @@
+# a routine stack ends in one guard page: a frame larger than what is left faults in the guard (exit by SIGSEGV) instead of reaching memory beyond it
+$fn: big(n: uint64) -> uint64 { $var: Arr[uint64:32768] a; a[n] <- 5; $ret a[n]; }
+$async $fn: worker($chan[uint64] out, uint64 n) -> void { out.send(big(n)); }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: $chan[uint64] c <- $chan[uint64]::new(1);
+    ~> $routine:"worker"(c, 100);
+    $var: uint64 v <- c.recv().unwrap();
+    $ret v as int64;
+}

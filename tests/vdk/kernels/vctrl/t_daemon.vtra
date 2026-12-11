@@ -1,0 +1,100 @@
+# daemon control (spawn, adopt, reap, restart policy), the process tree, and every system call through its dispatch
+$fn: sys(caller: int64, num: int64, a0: int64, a1: int64, a2: int64, now: int64, ret: &mut int64) -> int64 { $ret ctl.syscall(caller, num, a0, a1, a2, now, ret); }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    fresh(71);
+    boot_ecosystem();
+    ctl.boot_begin();
+    $var: int64 t <- run_ticks(1, 20);
+    $var: int64 ex <- 4;
+    $var: int64 dm <- 5;
+    $var: int64 r <- 0;
+    # ---- the dispatch refuses what it cannot serve and counts it
+    $if (sys(40, SYS_YIELD, 0, 0, 0, t, &mut r) != ERR_UC_PARTY_UNKNOWN || sys(0 - 1, SYS_YIELD, 0, 0, 0, t, &mut r) != ERR_UC_PARTY_UNKNOWN) { $ret 1; }
+    $if (sys(ex, 0 - 1, 0, 0, 0, t, &mut r) != ERR_UC_NOSYS || sys(ex, SYS_MAX, 0, 0, 0, t, &mut r) != ERR_UC_NOSYS || sys(ex, 99, 0, 0, 0, t, &mut r) != ERR_UC_NOSYS) { $ret 2; }
+    $if (ctl.n.syscalls_denied < 5) { $ret 3; }
+    # ---- yield, time, wait, heartbeat
+    $if (sys(ex, SYS_YIELD, 0, 0, 0, t, &mut r) != 0 || r != 0) { $ret 4; }
+    $if (sys(ex, SYS_TIME, 0, 0, 0, t, &mut r) != 0 || r != t) { $ret 5; }
+    $if (sys(ex, SYS_WAIT, 5, 0, 0, t, &mut r) != 0 || r != t + 5) { $ret 6; }
+    $if (sys(ex, SYS_WAIT, 1000000, 0, 0, t, &mut r) != 0 || r != t + RESTART_WINDOW) { $ret 7; }
+    $if (sys(ex, SYS_HEARTBEAT, 1000, 0, 0, t, &mut r) != 0 || ctl.party[ex].progress != 1000) { $ret 8; }
+    # ---- spawn: kind checked, the child belongs to the caller and its tenant, runs at once; at most sixteen children
+    $if (sys(ex, SYS_SPAWN, PK_KERNEL, 1, 0, t, &mut r) != ERR_UC_CAPABILITY_DENIED) { $ret 9; }
+    $if (sys(ex, SYS_SPAWN, PK_DAEMON, 7001, 0, t, &mut r) != 0) { $ret 10; }
+    $var: int64 pa <- r;
+    $if (ctl.party_state(pa) != PS_RUNNING || ctl.party[pa].parent != ex || ctl.party[pa].tenant != ctl.party[ex].tenant) { $ret 11; }
+    $if (sys(pa, SYS_SPAWN, PK_EXEC, 7002, 0, t, &mut r) != 0) { $ret 12; }
+    $var: int64 ca <- r;
+    $if (sys(pa, SYS_SPAWN, PK_EXEC, 7003, 0, t, &mut r) != 0) { $ret 13; }
+    $var: int64 cb <- r;
+    $var: int64 made <- 0;
+    $for (i in 0..20) { $if (sys(ex, SYS_SPAWN, PK_EXEC, 7100 + i, 0, t, &mut r) == 0) { made <- made + 1; } }
+    $if (made > 15) { $ret 14; }
+    $if (sys(ex, SYS_SPAWN, PK_EXEC, 7999, 0, t, &mut r) != ERR_UC_QUEUE_FULL) { $ret 15; }
+    # ---- signal mask, kill, state: within the tenant and the tree
+    $if (sys(ex, SYS_SIGMASK, 0 - 1, 0, 0, t, &mut r) != 0 || (ctl.party[ex].sig_mask & ((1 <&s SIG_KILL) | (1 <&s SIG_STOP))) != 0) { $ret 16; }
+    $if (sys(ex, SYS_GETSTATE, pa, 0, 0, t, &mut r) != 0 || r != PS_RUNNING) { $ret 17; }
+    $if (sys(ex, SYS_GETSTATE, 40, 0, 0, t, &mut r) != ERR_UC_PARTY_UNKNOWN) { $ret 18; }
+    $if (sys(ex, SYS_KILL, dm, SIG_TERM, 0, t, &mut r) == 0) { $ret 19; }
+    $if (sys(ex, SYS_KILL, pa, 99, 0, t, &mut r) != ERR_UC_PACKET_MALFORMED) { $ret 20; }
+    # ---- submit and cancel: tenant bound
+    $if (sys(ex, SYS_SUBMIT, 8801, 1048576, WC_ELEMENTWISE | WC_DATA_PARALLEL, t, &mut r) != 0) { $ret 21; }
+    $var: int64 wid <- r;
+    $if (sys(ex, SYS_CANCEL, wid, 0, 0, t, &mut r) != ERR_UC_CANCELLED) { $ret 22; }
+    $if (sys(ex, SYS_CANCEL, wid, 0, 0, t, &mut r) != 0) { $ret 23; }
+    $if (sys(ex, SYS_CANCEL, 99999, 0, 0, t, &mut r) != ERR_UC_TARGET_UNKNOWN) { $ret 24; }
+    $if (sys(ex, SYS_SUBMIT, 8802, 1048576, WC_ELEMENTWISE, t, &mut r) != 0) { $ret 25; }
+    $var: int64 w2 <- r;
+    $if (sys(dm, SYS_CANCEL, w2, 0, 0, t, &mut r) == 0 || sys(dm, SYS_CANCEL, w2, 0, 0, t, &mut r) == ERR_UC_CANCELLED) { $ret 26; }
+    # ---- subscribe: a line is taken by the first party, another one is refused, out of range is malformed
+    $if (sys(ex, SYS_SUBSCRIBE, 20, 0, 0, t, &mut r) != 0) { $ret 27; }
+    $if (sys(dm, SYS_SUBSCRIBE, 20, 0, 0, t, &mut r) != ERR_UC_CAPABILITY_DENIED) { $ret 27; }
+    $if (sys(ex, SYS_SUBSCRIBE, 9999, 0, 0, t, &mut r) != ERR_UC_PACKET_MALFORMED) { $ret 28; }
+    # ---- adoption: a party whose parent lives cannot be adopted; when the parent exits its children go to the grandparent
+    $if (sys(dm, SYS_ADOPT, ca, 0, 0, t, &mut r) != ERR_UC_CAPABILITY_DENIED || sys(dm, SYS_ADOPT, 40, 0, 0, t, &mut r) != ERR_UC_PARTY_UNKNOWN) { $ret 29; }
+    $if (sys(pa, SYS_EXIT, 42, 0, 0, t, &mut r) != 0) { $ret 30; }
+    $if (ctl.party_state(pa) != PS_STOPPED || ctl.party[pa].exit_code != 42) { $ret 31; }
+    $if (ctl.party[ca].parent != ex || ctl.party[cb].parent != ex) { $ret 32; }
+    $if (sys(pa, SYS_YIELD, 0, 0, 0, t, &mut r) != ERR_UC_PARTY_STATE) { $ret 33; }
+    # ---- reap: only a stopped child of the caller, once, with its exit code; the slot is clean when it is used again
+    $if (sys(dm, SYS_REAP, pa, 0, 0, t, &mut r) != ERR_UC_PARTY_UNKNOWN) { $ret 34; }
+    $if (sys(ex, SYS_REAP, ca, 0, 0, t, &mut r) != ERR_UC_PARTY_STATE) { $ret 35; }
+    $if (sys(ex, SYS_REAP, pa, 0, 0, t, &mut r) != 0 || r != 42 || ctl.party[pa].state != PS_REAPED) { $ret 36; }
+    $if (sys(ex, SYS_REAP, pa, 0, 0, t, &mut r) != ERR_UC_PARTY_UNKNOWN) { $ret 37; }
+    $var: int64 again <- ctl.party_register(PK_DAEMON, 7777, PARTY_VCTRL, 0, 100, 4, 3);
+    $if (again < 0 || ctl.party[again].restarts != 0 || ctl.party[again].exit_code != 0 || ctl.party[again].state != PS_UNBORN) { $ret 38; }
+    # ---- daemon control: spawn by the controller, the restart policy with growing back off, the poison after the limit, the reap of the dead
+    $var: int64 dd <- ctl.daemon_spawn(PARTY_VCTRL, 8000, 4, 2);
+    $if (dd < 0) { $ret 39; }
+    ctl.party_event(dd, PE_START);
+    ctl.party_event(dd, PE_STARTED);
+    $var: int64 b1 <- ctl.backoff_ticks(dd);
+    $if (ctl.fault(dd, FK_CRASH, ERR_UC_PARTY_STATE, t) != EL_RESTART) { $ret 40; }
+    t <- run_ticks(t + 1, 10);
+    $if (ctl.party_state(dd) != PS_RUNNING || ctl.party[dd].incarnation < 2) { $ret 41; }
+    $if (ctl.fault(dd, FK_CRASH, ERR_UC_PARTY_STATE, t) != EL_RESTART) { $ret 42; }
+    t <- run_ticks(t + 1, 10);
+    $if (ctl.party_state(dd) != PS_RUNNING) { $ret 43; }
+    $var: int64 b3 <- ctl.backoff_ticks(dd);
+    $if (b3 < b1) { $ret 44; }
+    ctl.fault(dd, FK_CRASH, ERR_UC_PARTY_STATE, t);
+    t <- run_ticks(t + 1, 10);
+    $if (ctl.party_state(dd) != PS_POISONED) { $ret 45; }
+    $if (ctl.restart_party(dd, t) != ERR_UC_POISONED) { $ret 46; }
+    $if (sys(dd, SYS_YIELD, 0, 0, 0, t, &mut r) != ERR_UC_PARTY_STATE) { $ret 47; }
+    $var: int64 rr <- 0;
+    $if (ctl.daemon_reap(PARTY_VCTRL, dd, &mut rr) != 0 || ctl.party[dd].state != PS_REAPED) { $ret 48; }
+    # ---- the lifecycle commands of the execution engine: start, pause, restart, hlt
+    $var: int64 lp <- ctl.party_register(PK_EXEC, 9100, PARTY_VCTRL, 0, 4, 4, 3);
+    $if (ctl.lifecycle_cmd(PARTY_VCTRL, lp, 0, t) != 0 || ctl.party_state(lp) != PS_RUNNING) { $ret 50; }
+    $if (ctl.lifecycle_cmd(PARTY_VCTRL, lp, 1, t) != 0 || ctl.party_state(lp) != PS_QUIESCING) { $ret 51; }
+    $if (ctl.lifecycle_cmd(PARTY_VCTRL, lp, 0, t) != 0 || ctl.party_state(lp) != PS_RUNNING) { $ret 52; }
+    $if (ctl.lifecycle_cmd(PARTY_VCTRL, lp, 2, t) != 0 || ctl.party[lp].state != PS_RESTARTING) { $ret 53; }
+    t <- run_ticks(t, 12);
+    $if (ctl.party_state(lp) != PS_RUNNING) { $ret 54; }
+    $if (ctl.lifecycle_cmd(dm, lp, 3, t) != ERR_UC_CAPABILITY_DENIED || ctl.lifecycle_cmd(PARTY_VCTRL, lp, 9, t) != ERR_UC_PACKET_MALFORMED) { $ret 55; }
+    $if (ctl.lifecycle_cmd(PARTY_VCTRL, lp, 3, t) != 0 || ctl.party_state(lp) != PS_STOPPED) { $ret 56; }
+    $if (ctl.lifecycle_cmd(PARTY_VCTRL, 60, 0, t) != ERR_UC_PARTY_UNKNOWN) { $ret 57; }
+    $if (ctl.check_invariants() != 0) { $ret 49; }
+    $ret 0;
+}

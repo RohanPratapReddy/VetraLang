@@ -1,0 +1,79 @@
+$lang: 6;
+# Block sharing with copy on first write, cropping, refusals at the limits, and the engine state machine.
+$import: ../../../../../vetra/vdk/engines/cache/vpi;
+
+$var: KvBlockTable table;
+$var: PagedSequence one;
+$var: PagedSequence two;
+
+$fn: paging(t: &mut KvBlockTable, a: &mut PagedSequence, b: &mut PagedSequence) -> int32 {
+    $if (kv_table_init(t, 4097, 4) != CacheEngineError::CapacityReached) { $ret 1; }
+    $if (kv_table_init(t, 3, 0) != CacheEngineError::InvalidSlotDescriptor) { $ret 2; }
+    $if (kv_table_init(t, 3, 4) != CacheEngineError::Ok) { $ret 3; }
+    sequence_init(a);
+    $var: PagedAppend p;
+    $var: uint64 i <- 0;
+    $while (i < 6) {
+        $if (sequence_append_token(a, t, &mut p) != CacheEngineError::Ok) { $ret 4; }
+        i <- i + 1;
+    }
+    $if (a.count != 2 || a.tokens != 6 || p.block != 1 || p.offset != 1 || p.copy) { $ret 5; }
+    $if (sequence_fork(a, t, b) != CacheEngineError::Ok || t.refcounts[1] != 2 || b.tokens != 6) { $ret 6; }
+    $if (sequence_append_token(b, t, &mut p) != CacheEngineError::Ok || !p.copy || p.copy_from != 1 || p.block != 2) { $ret 7; }
+    $if (t.refcounts[1] != 1 || t.refcounts[0] != 2 || t.free_count != 0) { $ret 8; }
+    $while (b.tokens < 8) { sequence_append_token(b, t, &mut p); }
+    $if (sequence_append_token(b, t, &mut p) != CacheEngineError::OutOfBlocks || b.tokens != 8) { $ret 9; }
+    $if (sequence_crop_tail(b, t, 9) != CacheEngineError::RopeSlice) { $ret 10; }
+    $if (sequence_crop_tail(b, t, 4) != CacheEngineError::Ok || b.count != 1 || t.free_count != 1) { $ret 11; }
+    sequence_release(a, t);
+    sequence_release(b, t);
+    $if (t.free_count != 3 || t.refcounts[0] != 0) { $ret 12; }
+    # a sequence that names a block nobody holds is refused and takes nothing
+    a.count <- 1;
+    a.blocks[0] <- 2;
+    $if (sequence_fork(a, t, b) != CacheEngineError::CowViolation || b.count != 0 || t.free_count != 3) { $ret 13; }
+    $ret 0;
+}
+
+$fn: sizes() -> int32 {
+    $var: GeneralizedSlotDescriptor d;
+    d.arch <- SlotArchKind::TransformerKv;
+    d.num_layers <- 2;
+    d.num_heads <- 4;
+    d.head_dim <- 8;
+    d.block_tokens <- 16;
+    $var: uint64 n <- 0;
+    $if (slot_block_bytes(&d, 2, &mut n) != CacheEngineError::Ok || n != 4096) { $ret 20; }
+    d.arch <- SlotArchKind::SsmMamba;
+    $if (slot_block_bytes(&d, 2, &mut n) != CacheEngineError::Ok || n != 128) { $ret 21; }
+    d.arch <- SlotArchKind::HybridKvSsm;
+    $if (slot_block_bytes(&d, 2, &mut n) != CacheEngineError::InvalidSlotDescriptor) { $ret 22; }
+    d.arch <- SlotArchKind::TransformerKv;
+    d.num_layers <- 4294967295;
+    d.num_heads <- 4294967295;
+    $if (slot_block_bytes(&d, 4294967295, &mut n) != CacheEngineError::InvalidSlotDescriptor || n != 128) { $ret 23; }
+    $ret 0;
+}
+
+$fn: machine() -> int32 {
+    $var: CacheEngineExecutionFSM m;
+    cache_fsm_init(&mut m, 50);
+    $if (cache_fsm_fire(&mut m, CacheEvent::BeginPrefill, 1) != CacheEngineError::Ok) { $ret 30; }
+    cache_fsm_fire(&mut m, CacheEvent::UpdateStep, 0);
+    cache_fsm_fire(&mut m, CacheEvent::UpdateStep, 0);
+    $if (cache_fsm_fire(&mut m, CacheEvent::OffloadStart, 100) != CacheEngineError::Ok) { $ret 31; }
+    $if (cache_fsm_fire(&mut m, CacheEvent::IntrDone, 151) != CacheEngineError::BackendTimeout) { $ret 32; }
+    $if (cache_fsm_fire(&mut m, CacheEvent::LookupHit, 0) != CacheEngineError::Faulted) { $ret 33; }
+    $if (cache_fsm_fire(&mut m, CacheEvent::Reset, 0) != CacheEngineError::Ok || m.state != CacheState::ReadyLookup) { $ret 34; }
+    $if (cache_fsm_fire(&mut m, CacheEvent::Crop, 0) != CacheEngineError::InvalidEvent) { $ret 35; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: int32 code <- 0;
+    $unsafe { code <- paging(&mut table, &mut one, &mut two); }
+    $if (code != 0) { $ret code; }
+    code <- sizes();
+    $if (code != 0) { $ret code; }
+    $ret machine();
+}

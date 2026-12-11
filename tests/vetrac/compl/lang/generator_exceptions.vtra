@@ -1,0 +1,28 @@
+$fn: boom(int64 n) -> $iter[int64] {
+    $yld n;
+    $throw 3, n + 1;
+}
+$fn: guarded() -> $iter[int64] {
+    $try {
+        $yld 1;
+        $yld 2;
+        $throw 4, 40;
+    } $catch (p, k) { $yld p + k; }
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 seen <- 0;
+    $var: int64 got <- 0;
+    $try { $for (x in boom(7)) { seen <- seen + x; } }
+    $catch (p, k) { got <- p * 10 + k; }
+    $if (seen != 7 || got != 83) { $ret 1; }
+    # a handler inside the generator and a handler around the loop do not see each other's throws
+    $var: int64 outer <- 0;
+    $try {
+        $for (x in guarded()) { $if (x == 2) { $throw 9, 90; } }
+    } $catch (p, k) { outer <- p + k; }
+    $if (outer != 99) { $ret 2; }
+    $var: int64 sum <- 0;
+    $for (x in guarded()) { sum <- sum * 100 + x; }
+    $if (sum != 10244) { $ret 3; }
+    $ret 0;
+}

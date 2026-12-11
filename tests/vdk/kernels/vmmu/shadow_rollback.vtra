@@ -1,0 +1,76 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit(ARCH_X86_4, 2, 4096);
+    $var: int64 t <- g_tok;
+    $var: int64 as <- vmmu_as_create(m, t, ARCH_X86_4, 1);
+    $var: Arr[int64:8] hv;
+    $var: ptr hp <- (&hv) as ptr;
+    $var: int64 i <- 0;
+    $while (i < 8) {
+        $var: int64 h <- vmmu_map_new(m, t, 1, TIER_DRAM, 2 * 4096, 4096, PERM_R | PERM_W, 0);
+        store_i64(hp + i * 8, h);
+        hw_store64(m, 0, as, vmmu_handle_ptr(m, h), 1000 + i);
+        i <- i + 1;
+    }
+    $var: int64 free0 <- tier_free(m, TIER_DRAM);
+    $var: int64 claim0 <- tier_claimed(m, TIER_DRAM);
+    $if (vmmu_snapshot_rollback(m, t) != E_POLICY_VIOLATION || vmmu_snapshot_commit(m, t) != E_POLICY_VIOLATION) { $ret 1; }
+    $var: int64 v <- vmmu_snapshot_take(m, t);
+    $if (v < 1 || hd(m, H_SNAP_ACTIVE) != 1) { $ret 2; }
+    # changes after the copy: new mappings, a free, a migration, a write, a resize of the pool
+    $var: int64 n1 <- vmmu_map_new(m, t, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, 0);
+    hw_store64(m, 0, as, vmmu_handle_ptr(m, n1), 77);
+    $var: int64 tier0 <- vmmu_handle_tier(m, load_i64(hp));
+    $if (vmmu_free(m, t, 1, load_i64(hp + 8)) != 0) { $ret 3; }
+    ebr_quiesce(m); ebr_quiesce(m);
+    $if (vmmu_migrate(m, t, 1, load_i64(hp + 16), TIER_VRAM) != 0) { $ret 4; }
+    pool_grow(m, TIER_DRAM, 64);
+    $var: int64 k <- 0;
+    $while (k < 30) { vmmu_map_new(m, t, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, 0); k <- k + 1; }
+    # the rollback
+    $if (vmmu_snapshot_rollback(m, t) != 0 || hd(m, H_SNAP_ACTIVE) != 0 || hd(m, H_SNAP_BASE) != 0) { $ret 5; }
+    $if (tables_verify(m) != 0) { $ret 6; }
+    $if (tier_free(m, TIER_DRAM) != free0 || tier_claimed(m, TIER_DRAM) != claim0) { $ret 7; }
+    i <- 0;
+    $while (i < 8) { $if (hw_load64(m, 1, as, vmmu_handle_ptr(m, load_i64(hp + i * 8))) != 1000 + i) { $ret 8 + i; } i <- i + 1; }
+    $if (vmmu_handle_tier(m, load_i64(hp + 16)) != tier0) { $ret 20; }
+    $if (hw_load64(m, 0, as, vmmu_handle_ptr(m, n1)) != 0 || hd(m, H_LAST_ERR) == 0) { $ret 21; }
+    $if (vmmu_resolve(m, 1, vmmu_handle_ptr(m, n1), 8, ACC_READ) >= 0) { $ret 22; }
+    # handles and logical addresses are not reused
+    $var: int64 n2 <- vmmu_map_new(m, t, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, 0);
+    $if (n2 <= n1 || vmmu_handle_ptr(m, n2) == vmmu_handle_ptr(m, n1)) { $ret 23; }
+    # a freed mapping of the shadow is back in the same frames with its data
+    $if (vmmu_load64(m, 1, vmmu_handle_ptr(m, load_i64(hp + 8))) != 1001) { $ret 24; }
+    # budget: a copy that does not fit is refused, nothing changes
+    $var: int64 need <- snap_bytes_needed(m);
+    $if (vmmu_snapshot_limit(m, t, need - 1) != 0 || vmmu_snapshot_take(m, t) != 0 - E_BUDGET_EXCEEDED || hd(m, H_SNAP_BASE) != 0) { $ret 25; }
+    $if (vmmu_snapshot_limit(m, t, hd(m, H_META_PAGES) * 4096 + 1) != E_BUDGET_INVALID || vmmu_snapshot_limit(m, 3, 1) != E_FORBIDDEN_GOT_ACCESS) { $ret 26; }
+    vmmu_snapshot_limit(m, t, need * 2);
+    $var: int64 used0 <- hd(m, H_META_USED);
+    $if (vmmu_snapshot_take(m, t) < 1 || hd(m, H_META_USED) <= used0) { $ret 27; }
+    $if (vmmu_snapshot_commit(m, t) != 0 || hd(m, H_META_USED) > used0) { $ret 28; }
+    # a second copy replaces the first, the version rises
+    $var: int64 v1 <- vmmu_snapshot_take(m, t);
+    $var: int64 v2 <- vmmu_snapshot_take(m, t);
+    $if (v2 <= v1) { $ret 29; }
+    # TMR agreement: one damaged copy of the header words is outvoted; damage of the body or of the header makes the copy unusable (E8314), nothing is changed
+    store_i64(hd(m, H_TMR_A) as ptr + C_SNAP_CRC * 8, 12345);
+    $if (snap_verify(m) != 0) { $ret 30; }
+    $var: ptr body <- (snap_part(m, 0) + 20) as ptr;
+    $var: int64 keep <- load_i64(body);
+    store_i64(body, keep ^ 0x5555);
+    $var: int64 live0 <- tr_count(m);
+    $if (vmmu_snapshot_rollback(m, t) != E_CHECKPOINT_CORRUPT || tr_count(m) != live0 || hd(m, H_STAT_ROLLBACKS) != 1) { $ret 31; }
+    store_i64(body, keep);
+    $if (snap_verify(m) != 0) { $ret 32; }
+    store_i64(hd(m, H_SNAP_BASE) as ptr + SH_VERSION_W * 8, 99);
+    $if (snap_verify(m) != E_CHECKPOINT_CORRUPT) { $ret 33; }
+    store_i64(hd(m, H_SNAP_BASE) as ptr + SH_VERSION_W * 8, v2);
+    # frames that were retired since the copy refuse the rollback
+    $var: int64 victim <- vmmu_handle_pfn(m, t, load_i64(hp + 24));
+    $if (ecc_retire_frame(m, t, victim) != 0) { $ret 34; }
+    $if (vmmu_snapshot_rollback(m, t) != E_CHECKPOINT_CORRUPT) { $ret 35; }
+    vmmu_snapshot_commit(m, t);
+    $ret 0;
+}

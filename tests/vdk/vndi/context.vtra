@@ -1,0 +1,222 @@
+$lang: 6;
+# context and directory operations over the memory provider: bindings, versions, links, grants, search, secrets,
+# watches, audit, and the refusals each of them owes
+$import: ./expect;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+$const: uint32 thing_schema <- 1000;
+
+$fn: name_of(str text) -> composite_name {
+    $match (composite_name::parse(text)) { Ok(n) => { $ret n; } Err(_) => { say("bad name " + text + "\n"); $var: composite_name none; $ret none; } }
+}
+
+$fn: thing(str label) -> record_value {
+    $var: schema_descriptor s <- schema_descriptor::new(thing_schema, "thing", 1).text("label", 64);
+    $var: record_writer w <- record_writer::begin(&s);
+    $match (w.text(label)) { Ok(_) => { } Err(_) => { say("writer refused\n"); } }
+    $match (w.finish()) { Ok(r) => { $ret r; } Err(_) => { say("finish refused\n"); $var: record_value none; $ret none; } }
+}
+
+$fn: label_of(&record_value r) -> str {
+    $var: schema_descriptor s <- schema_descriptor::new(thing_schema, "thing", 1).text("label", 64);
+    $match (vndi_record_verify(&s, r)) {
+        Ok(v) => { $match (v.text(0)) { Ok(t) => { $ret t; } Err(_) => { $ret "?"; } } }
+        Err(_) => { $ret "?"; }
+    }
+}
+
+$fn: settings() -> naming_config {
+    $match (naming_config::from_text("naming:\n  mounts:\n    - prefix: app\n      url: \"memory://app/\"\n      mode: read_write\n    - prefix: fixed\n      url: \"memory://fixed/\"\n")) {
+        Err(f) => { say("config refused " + str_from_u64(f.code as uint64) + "\n"); $ret naming_config::empty(); }
+        Ok(c) => {
+            $var: naming_config out <- c;
+            $var: schema_descriptor s <- schema_descriptor::new(thing_schema, "thing", 1).text("label", 64);
+            $match (out.schemas.add(&s)) { Ok(_) => { } Err(_) => { say("schema refused\n"); } }
+            $ret out;
+        }
+    }
+}
+
+$async $fn: run(&mut tally t) -> bool {
+    $var: naming_config config <- settings();
+    $var: naming_grant grant <- naming_grant::local_only();
+    $var: session_environment environment <- session_environment::default();
+    $var: Result[naming_session, naming_fault] opened <- open_session(&config, &grant, &environment);
+    $var: naming_session s;
+    $match (opened) { Ok(v) => { s <- v; } Err(f) => { expect(t, "open " + str_from_u64(f.code as uint64), false); $ret false; } }
+    expect(t, "open", true);
+    $var: context root <- s.root();
+    $var: operation_options opt;
+    $var: composite_name a <- name_of("app/first");
+    $var: composite_name b <- name_of("app/second");
+    $var: record_value one <- thing("one");
+    $var: record_value two <- thing("two");
+
+    $var: binding_version first;
+    $match ($await vndi_bind(&root, &a, &one, &opt)) { Ok(v) => { first <- v; expect(t, "bind", true); } Err(f) => { expect(t, "bind " + str_from_u64(f.code as uint64), false); } }
+    $match ($await vndi_bind(&root, &a, &two, &opt)) { Ok(_) => { expect(t, "bind_twice", false); } Err(f) => { expect(t, "bind_twice", f.code == vndi_error::ERR_VNDI_ALREADY_BOUND); } }
+    $match ($await vndi_lookup(&root, &a, &opt)) {
+        Ok(v) => { expect(t, "lookup", v.kind == value_kind::record_kind && label_of(&v.record) == "one"); }
+        Err(f) => { expect(t, "lookup " + str_from_u64(f.code as uint64), false); }
+    }
+    $var: expectation exact <- expectation::version(first);
+    $match ($await vndi_rebind(&root, &a, &two, &exact, &opt)) { Ok(_) => { expect(t, "rebind_expected", true); } Err(_) => { expect(t, "rebind_expected", false); } }
+    $match ($await vndi_rebind(&root, &a, &one, &exact, &opt)) { Ok(_) => { expect(t, "rebind_stale", false); } Err(f) => { expect(t, "rebind_stale", f.code == vndi_error::ERR_VNDI_VERSION_CONFLICT); } }
+    $match ($await vndi_rename(&root, &a, &b, &opt)) { Ok(_) => { expect(t, "rename", true); } Err(f) => { expect(t, "rename " + str_from_u64(f.code as uint64), false); } }
+    $match ($await vndi_lookup(&root, &a, &opt)) { Ok(_) => { expect(t, "renamed_gone", false); } Err(f) => { expect(t, "renamed_gone", f.code == vndi_error::ERR_VNDI_NAME_NOT_FOUND); } }
+
+    $var: composite_name folder <- name_of("app/folder");
+    $var: composite_name inside <- name_of("app/folder/leaf");
+    $match ($await vndi_create_subcontext(&root, &folder, &opt)) { Ok(_) => { expect(t, "subcontext", true); } Err(_) => { expect(t, "subcontext", false); } }
+    $match ($await vndi_bind(&root, &inside, &one, &opt)) { Ok(_) => { expect(t, "bind_inside", true); } Err(_) => { expect(t, "bind_inside", false); } }
+    $match ($await vndi_destroy_subcontext(&root, &folder, &opt)) { Ok(_) => { expect(t, "destroy_full", false); } Err(f) => { expect(t, "destroy_full", f.code == vndi_error::ERR_VNDI_CONTEXT_NOT_EMPTY); } }
+
+    $var: composite_name app <- name_of("app");
+    $var: page_request page;
+    $match ($await vndi_list(&root, &app, &page, &opt)) { Ok(p) => { expect(t, "list", p.entries.len() == 2); } Err(f) => { expect(t, "list " + str_from_u64(f.code as uint64), false); } }
+    page.size <- 1;
+    $var: Option[cursor] next <- None;
+    $match ($await vndi_list(&root, &app, &page, &opt)) { Ok(p) => { next <- vndi_cursor_copy(&p.next); expect(t, "list_page", p.entries.len() == 1 && p.state == completeness::more); } Err(_) => { expect(t, "list_page", false); } }
+    page.after <- vndi_cursor_copy(&next);
+    $match ($await vndi_list(&root, &app, &page, &opt)) { Ok(p) => { expect(t, "list_next_page", p.entries.len() == 1); } Err(f) => { expect(t, "list_next_page " + str_from_u64(f.code as uint64), false); } }
+    $var: composite_name top;
+    $var: page_request other;
+    other.after <- next;
+    $match ($await vndi_list(&root, &top, &other, &opt)) { Ok(_) => { expect(t, "cursor_bound", false); } Err(f) => { expect(t, "cursor_bound", f.code == vndi_error::ERR_VNDI_CURSOR_EXPIRED); } }
+    $var: page_request whole;
+    $match ($await vndi_list(&root, &top, &whole, &opt)) { Ok(p) => { expect(t, "synthetic_root", p.entries.len() == 2); } Err(_) => { expect(t, "synthetic_root", false); } }
+
+    # links stay inside the mount and loops end
+    $var: composite_name link <- name_of("app/link");
+    $match ($await vndi_bind_link(&root, &link, &b, &opt)) { Ok(_) => { expect(t, "link", true); } Err(f) => { expect(t, "link " + str_from_u64(f.code as uint64), false); } }
+    $match ($await vndi_lookup(&root, &link, &opt)) { Ok(v) => { expect(t, "link_followed", v.kind == value_kind::record_kind && label_of(&v.record) == "two"); } Err(f) => { expect(t, "link_followed " + str_from_u64(f.code as uint64), false); } }
+    $match ($await vndi_lookup_link(&root, &link, &opt)) { Ok(v) => { expect(t, "link_itself", v.kind == value_kind::link_kind); } Err(_) => { expect(t, "link_itself", false); } }
+    $var: composite_name self <- name_of("app/round");
+    $match ($await vndi_bind_link(&root, &self, &self, &opt)) { Ok(_) => { } Err(_) => { } }
+    $match ($await vndi_lookup(&root, &self, &opt)) { Ok(_) => { expect(t, "link_loop", false); } Err(f) => { expect(t, "link_loop", f.code == vndi_error::ERR_VNDI_LINK_LOOP); } }
+    $var: composite_name foreign <- name_of("fixed/target");
+    $var: composite_name crossing <- name_of("app/crossing");
+    $match ($await vndi_bind_link(&root, &crossing, &foreign, &opt)) { Ok(_) => { expect(t, "link_across", false); } Err(f) => { expect(t, "link_across", f.code == vndi_error::ERR_VNDI_LINK_INVALID); } }
+
+    # mount rules
+    $match ($await vndi_bind(&root, &foreign, &one, &opt)) { Ok(_) => { expect(t, "read_only_mount", false); } Err(f) => { expect(t, "read_only_mount", f.code == vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED); } }
+    $var: composite_name outside <- name_of("nowhere/x");
+    $match ($await vndi_lookup(&root, &outside, &opt)) { Ok(_) => { expect(t, "unmounted", false); } Err(f) => { expect(t, "unmounted", f.code == vndi_error::ERR_VNDI_NAME_NOT_FOUND); } }
+    $match ($await vndi_unbind(&root, &app, &exact, &opt)) { Ok(_) => { expect(t, "mount_point_unbind", false); } Err(_) => { expect(t, "mount_point_unbind", true); } }
+
+    # a restriction attenuates and never widens
+    $var: grant_restriction narrow <- grant_restriction::nothing();
+    $match (narrow.allow("naming:lookup:memory://app/")) { Ok(_) => { } Err(f) => { expect(t, "capability_text " + str_from_u64(f.code as uint64), false); } }
+    $var: naming_session weak <- s.restrict(&narrow);
+    $var: context limited <- weak.root();
+    $match ($await vndi_lookup(&limited, &b, &opt)) { Ok(_) => { expect(t, "restricted_read", true); } Err(f) => { expect(t, "restricted_read " + str_from_u64(f.code as uint64), false); } }
+    $match ($await vndi_bind(&limited, &a, &one, &opt)) { Ok(_) => { expect(t, "restricted_write", false); } Err(f) => { expect(t, "restricted_write", f.code == vndi_error::ERR_VNDI_CAPABILITY_DENIED); } }
+    $var: composite_name app_mount <- name_of("app");
+    $var: naming_session without <- s.without_mount(&app_mount);
+    $var: context gone <- without.root();
+    $match ($await vndi_lookup(&gone, &b, &opt)) { Ok(_) => { expect(t, "removed_mount", false); } Err(f) => { expect(t, "removed_mount", f.code == vndi_error::ERR_VNDI_NAME_NOT_FOUND); } }
+    $var: naming_session frozen <- s.with_read_only_mount(&app_mount);
+    $var: context cold <- frozen.root();
+    $match ($await vndi_bind(&cold, &a, &one, &opt)) { Ok(_) => { expect(t, "frozen_mount", false); } Err(_) => { expect(t, "frozen_mount", true); } }
+
+    # watches
+    $var: watch_request request <- watch_request::default();
+    request.scope <- watch_scope::subtree;
+    $var: Result[watch, naming_fault] started <- $await vndi_watch(&root, &app, &request, &opt);
+    $match (started) {
+        Err(f) => { expect(t, "watch " + str_from_u64(f.code as uint64), false); }
+        Ok(v) => {
+            $var: watch w <- v;
+            $var: composite_name seen <- name_of("app/seen");
+            $match ($await vndi_bind(&root, &seen, &one, &opt)) { Ok(_) => { } Err(_) => { } }
+            $var: operation_options wait;
+            wait.deadline_ns <- Some(1000000000);
+            $match ($await vndi_watch_next(&mut w, &wait)) { Ok(e) => { expect(t, "watch_added", e.kind == event_kind::added); } Err(f) => { expect(t, "watch_added " + str_from_u64(f.code as uint64), false); } }
+            w.stop.cancel();
+            $match ($await vndi_watch_next(&mut w, &wait)) { Ok(e) => { expect(t, "watch_closed", e.kind == event_kind::closed); } Err(_) => { expect(t, "watch_closed", false); } }
+        }
+    }
+
+    # attributes, filters and secrets
+    $var: composite_name person <- name_of("app/person");
+    $var: attribute_set attributes;
+    $match (attributes.put_text("cn", "Ada")) { Ok(_) => { } Err(_) => { expect(t, "put", false); } }
+    $match (attributes.put_text("userPassword", "hidden")) { Ok(_) => { } Err(_) => { expect(t, "put_secret", false); } }
+    $match ($await vndi_bind_entry(&root, &person, None, &attributes, &opt)) { Ok(_) => { expect(t, "bind_entry", true); } Err(f) => { expect(t, "bind_entry " + str_from_u64(f.code as uint64), false); } }
+    $var: attribute_selection pick;
+    $match ($await vndi_get_attributes(&root, &person, &pick, &opt)) {
+        Ok(got) => { expect(t, "attributes", got.get("cn").is_some()); expect(t, "secret_hidden", got.get("userPassword").is_none()); }
+        Err(f) => { expect(t, "attributes " + str_from_u64(f.code as uint64), false); }
+    }
+    $var: $list[filter_argument] arguments;
+    arguments.push(filter_argument::text("Ada"));
+    $var: search_controls controls <- search_controls::default();
+    $match (filter::template("(cn={0})", &arguments)) {
+        Ok(q) => {
+            $match ($await vndi_search(&root, &app, &q, &controls, &opt)) { Ok(p) => { expect(t, "search", p.entries.len() == 1); } Err(f) => { expect(t, "search " + str_from_u64(f.code as uint64), false); } }
+        }
+        Err(_) => { expect(t, "template", false); }
+    }
+    $var: $list[filter_argument] injected;
+    injected.push(filter_argument::text("*)(cn=*"));
+    $match (filter::template("(cn={0})", &injected)) {
+        Ok(q) => {
+            $match ($await vndi_search(&root, &app, &q, &controls, &opt)) { Ok(p) => { expect(t, "injection_matches_nothing", p.entries.len() == 0); } Err(_) => { expect(t, "injection_search", false); } }
+        }
+        Err(_) => { expect(t, "injection_template", false); }
+    }
+    $match (filter::parse("(userPassword=hidden)")) {
+        Ok(q) => {
+            $match ($await vndi_search(&root, &app, &q, &controls, &opt)) { Ok(p) => { expect(t, "secret_not_searchable", p.entries.len() == 0); } Err(_) => { expect(t, "secret_search", false); } }
+        }
+        Err(_) => { expect(t, "secret_filter", false); }
+    }
+
+    # library cases
+    $var: composite_name scratch_name <- name_of("app/scratch");
+    $match ($await vndi_create_subcontext(&root, &scratch_name, &opt)) {
+        Ok(scratch) => {
+            $var: $list[check_result] kit <- $await vndi_conformance(&scratch, &opt);
+            $var: uint64 i <- 0;
+            $while (i < kit.len()) { expect(t, "kit_" + kit[i].case_name, kit[i].passed); i <- i + 1; }
+            $var: $list[check_result] inert <- $await vndi_security_corpus(&scratch, &opt);
+            i <- 0;
+            $while (i < inert.len()) { expect(t, "corpus_" + inert[i].case_name, inert[i].passed); i <- i + 1; }
+        }
+        Err(_) => { expect(t, "scratch", false); }
+    }
+
+    # commands never take secrets
+    $var: $list[str] words;
+    words.push("mount");
+    words.push("list");
+    $var: command_result listed <- $await vndi_command(&s, &words);
+    expect(t, "command_mounts", listed.exit_code == 0 && listed.lines.len() == 2);
+    $var: $list[str] secret_words;
+    secret_words.push("lookup");
+    secret_words.push("app/second");
+    secret_words.push("--password");
+    secret_words.push("x");
+    $var: command_result refused <- $await vndi_command(&s, &secret_words);
+    expect(t, "command_password_flag", refused.exit_code == 2);
+
+    $var: $list[audit_record] audit <- s.drain_audit();
+    expect(t, "audit_kept", audit.len() > 0);
+    expect(t, "audit_chain", vndi_audit_chain_holds(&audit));
+    weak.close();
+    $match ($await vndi_lookup(&limited, &b, &opt)) { Ok(_) => { expect(t, "child_closed", false); } Err(f) => { expect(t, "child_closed", f.code == vndi_error::ERR_VNDI_SESSION_CLOSED); } }
+    $match ($await vndi_lookup(&root, &b, &opt)) { Ok(_) => { expect(t, "parent_open", true); } Err(_) => { expect(t, "parent_open", false); } }
+    $var: naming_session again <- s.restrict(&narrow);
+    s.close();
+    s.close();
+    $var: context after <- again.root();
+    $match ($await vndi_lookup(&after, &b, &opt)) { Ok(_) => { expect(t, "closed_with_parent", false); } Err(f) => { expect(t, "closed_with_parent", f.code == vndi_error::ERR_VNDI_SESSION_CLOSED); } }
+    $ret true;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: tally t;
+    $var: bool ran <- $await run(&mut t);
+    expect(&mut t, "ran", ran);
+    $ret done(&t);
+}

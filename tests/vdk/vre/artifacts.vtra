@@ -1,0 +1,59 @@
+$lang: 6;
+# the std bundle and the native and device add-ons packed from a fixture tree: names, what each holds, determinism and refusals
+$import: ../../../vetra/vdk/vre/foundation/layout/status;
+$import: ../../../vetra/vdk/vre/foundation/files/confined;
+$import: ../../../vetra/vdk/vre/delivery/distribution/archive;
+$import: ../../../vetra/vdk/vre/delivery/distribution/artifacts;
+$import: ../../../vetra/vdk/vre/vlib/vndi/foundation;
+$import: ./expect;
+$import: ./tree_fixture;
+
+# unpacks into folder and lists what arrived
+$fn: contents(&$list[uint8] packed, str folder, &mut $list[str] out) -> bool {
+    $var: int64 d <- fx_folder(folder);
+    $var: uint64 files <- 0;
+    $var: bool ok <- vre_archive_unpack(packed, d, &mut files) == VRE_OK && vre_tree_files(d, out);
+    vre_dir_close(d);
+    $ret ok;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Tally t;
+    fx_tree("it/tree", "1.0.0", "", 0, "program\n");
+    $var: int64 tree <- vre_dir_open("it/tree");
+    fx_text(tree, "lib/native/x86_64-unknown-linux-gnu/libcore.so", "host\n");
+    fx_text(tree, "lib/native/PTX/kernels.ptx", "device\n");
+
+    expect(&mut t, vre_artifact_name(VRE_ARTIFACT_STD, "1.0.0", "") == "vre-std-1.0.0.tar.zst", "bundle name");
+    expect(&mut t, vre_artifact_name(VRE_ARTIFACT_NATIVE, "1.0.0", "x86_64-unknown-linux-gnu") == "vre-native-1.0.0-x86_64-unknown-linux-gnu.tar.zst", "native name");
+    expect(&mut t, vre_artifact_name(VRE_ARTIFACT_DEVICE, "1.0.0", "PTX") == "vre-device-PTX-1.0.0.tar.zst", "device name");
+    expect(&mut t, vre_artifact_name(VRE_ARTIFACT_NATIVE, "1.0.0", "../x") == "" && vre_artifact_name(VRE_ARTIFACT_STD, "one", "") == "" && vre_artifact_name(9, "1.0.0", "a") == "", "unusable names");
+
+    $var: $list[uint8] bundle;
+    $var: $list[uint8] again;
+    expect(&mut t, vre_artifact_pack(tree, VRE_ARTIFACT_STD, "", &mut bundle) == VRE_OK, "bundle");
+    expect(&mut t, vre_artifact_pack(tree, VRE_ARTIFACT_STD, "", &mut again) == VRE_OK && vndi_bytes_equal(&bundle, &again), "deterministic");
+    $var: $list[str] got;
+    expect(&mut t, contents(&bundle, "it/bundle", &mut got), "bundle unpacks");
+    $var: uint64 other <- 0;
+    $var: uint64 i <- 0;
+    $while (i < got.len()) {
+        $if (got[i] != "runtime.yml" && !got[i].starts_with("lib/std/")) { other <- other + 1; }
+        i <- i + 1;
+    }
+    expect(&mut t, got.len() == 130 && other == 0, "the libraries and the manifest only");
+
+    $var: $list[uint8] native;
+    $var: $list[str] host;
+    expect(&mut t, vre_artifact_pack(tree, VRE_ARTIFACT_NATIVE, "x86_64-unknown-linux-gnu", &mut native) == VRE_OK && contents(&native, "it/native", &mut host), "native add-on");
+    expect(&mut t, host.len() == 1 && host[0] == "lib/native/x86_64-unknown-linux-gnu/libcore.so", "its triple only");
+    $var: $list[uint8] device;
+    $var: $list[str] kernels;
+    expect(&mut t, vre_artifact_pack(tree, VRE_ARTIFACT_DEVICE, "PTX", &mut device) == VRE_OK && contents(&device, "it/device", &mut kernels) && kernels.len() == 1, "device add-on");
+
+    $var: $list[uint8] none;
+    expect(&mut t, vre_artifact_pack(tree, VRE_ARTIFACT_NATIVE, "aarch64-apple-darwin", &mut none) == VRE_E_MODULE_NOT_FOUND, "absent triple");
+    expect(&mut t, vre_artifact_pack(tree, VRE_ARTIFACT_DEVICE, "..", &mut none) == VRE_E_INSTALL_CONFLICT, "unusable target");
+    expect(&mut t, vre_artifact_pack(tree, 0, "", &mut none) == VRE_E_INSTALL_CONFLICT && none.len() == 0, "unknown kind");
+    $ret expect_end(&t);
+}

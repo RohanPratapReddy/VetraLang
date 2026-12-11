@@ -1,0 +1,224 @@
+$lang: 6;
+# tree_fixture.vtra : helper of the runtime tests. Writes unpacked runtime trees of the full profile below a folder of the working directory, with
+# placeholder library files, a real release list, build id and a signature by the library signer (checked against fixed signatures of the host tools in
+# tests/vulnerability/vre/release_trust.vtra), and a trust file naming that signer. Nothing is flushed.
+$import: ../../../vetra/vdk/vre/foundation/layout/status;
+$import: ../../../vetra/vdk/vre/foundation/layout/text;
+$import: ../../../vetra/vdk/vre/foundation/files/confined;
+$import: ../../../vetra/vdk/vre/foundation/files/remove;
+$import: ../../../vetra/vdk/vre/delivery/integrity/sums;
+$import: ../../../vetra/vdk/vre/delivery/integrity/signature;
+$import: ../../../vetra/vdk/vre/foundation/module_catalog/shipped;
+$import: ../../../vetra/vdk/vre/settings/policy/documents;
+$import: ../../../vetra/vdk/vre/vlib/_base/crypto/ciphers_signatures_rng;
+$import: ../../../vetra/vdk/vre/vlib/vndi/foundation;
+
+$const: uint64 FX_SIGNER <- 7;
+$const: uint64 FX_STRANGER <- 9;
+$const: uint64 FX_NOW <- 1800000000;
+
+$fn: fx_join(str a, str b) -> str { $ret vre_text_join(a, b); }
+
+$fn: fx_write(int64 d, str rel, &$list[uint8] content) -> void {
+    $var: str parent <- vre_parent_of(rel);
+    $if (parent.len() > 0 && parent != ".") { $assert(vre_at_mkdirs(d, parent)); }
+    vre_at_unlink(d, rel, false);
+    $var: int64 f <- vre_at_open(d, rel, vndi_open_write | vndi_open_create | vndi_open_exclusive, vre_file_mode(rel));
+    $assert(f >= 0);
+    $assert(vndi_write_descriptor(f, content));
+    vndi_close_descriptor(f);
+}
+$fn: fx_text(int64 d, str rel, str content) -> void {
+    $var: $list[uint8] b <- vndi_bytes_of(content);
+    fx_write(d, rel, &b);
+}
+
+# the folder dir below the working directory, made when missing
+$fn: fx_folder(str dir) -> int64 {
+    $var: int64 here <- vre_dir_open(".");
+    $assert(here >= 0 && vre_at_mkdirs(here, dir));
+    vre_dir_close(here);
+    $var: int64 d <- vre_dir_open(dir);
+    $assert(d >= 0);
+    $ret d;
+}
+
+$fn: fx_load(int64 d, str rel) -> $list[uint8] {
+    $var: $list[uint8] b;
+    $assert(vre_at_load(d, rel, 67108864, &mut b));
+    $ret b;
+}
+
+# the library signer of a fixture signer number: a test seed of thirty two bytes that each hold the number, never a key of anyone
+$fn: fx_signer(uint64 which) -> Ed25519Signer {
+    $var: $list[uint8] seed;
+    $var: uint64 i <- 0;
+    $while (i < 32) { seed.push(which as uint8); i <- i + 1; }
+    $ret Ed25519Signer::from_seed(&seed).unwrap();
+}
+
+$fn: fx_signature(uint64 which, &$list[uint8] message) -> $list[uint8] {
+    $var: Ed25519Signer signer <- fx_signer(which);
+    $ret signer.sign(message);
+}
+
+# signature of release.sums by one of the fixture signers
+$fn: fx_sign(int64 d, uint64 which) -> void {
+    $var: $list[uint8] sums <- fx_load(d, "release.sums");
+    $var: $list[uint8] message <- vre_release_message(&sums);
+    $var: $list[uint8] signature <- fx_signature(which, &message);
+    fx_write(d, "release.sums.sig", &signature);
+}
+
+$fn: fx_release_text(str version, str extra, str build) -> str {
+    $var: str s <- fx_join(fx_join("VRE_VERSION=", version), fx_join("\nVVM_VERSION=", version));
+    s <- fx_join(s, "\nISA_REV=1\nPROFILE_MASK=0x1\nEDITION=2026\nHOST_TRIPLE=x86_64-unknown-linux-gnu\nSTD_FAMILIES=core,math\nPROFILE=full\nTOOLCHAIN=vetra\n");
+    s <- fx_join(s, extra);
+    $ret fx_join(fx_join(s, "BUILD_ID="), fx_join(build, "\n"));
+}
+
+# writes the release file with its build id, the release list and, unless which is zero, the signature
+$fn: fx_seal(int64 d, str version, str extra, uint64 which) -> void {
+    vre_at_unlink(d, "release.sums", false);
+    vre_at_unlink(d, "release.sums.sig", false);
+    fx_text(d, "release", fx_release_text(version, extra, "pending"));
+    $var: $list[uint8] first;
+    $assert(vre_sums_build(d, &mut first));
+    $var: VreSumsList list;
+    $assert(vre_sums_parse(&first, &mut list));
+    fx_text(d, "release", fx_release_text(version, extra, vre_build_id(&list)));
+    $var: $list[uint8] final;
+    $assert(vre_sums_build(d, &mut final));
+    fx_write(d, "release.sums", &final);
+    $if (which != 0) { fx_sign(d, which); }
+}
+
+$fn: fx_tree(str dir, str version, str extra, uint64 which, str program) -> void {
+    $var: int64 d <- fx_folder(dir);
+    $var: str manifest <- fx_join(fx_join("runtime:\n  version: ", version), "\n  profile: full\n  modules:\n");
+    $var: uint64 i <- 0;
+    $while (i < vre_shipped_count()) {
+        $var: str row <- vre_shipped_row(i);
+        $var: str shipped <- vre_field(row, 7, 124);
+        $if (shipped.len() > 0 && shipped.byte_at(0) == 'Y') {
+            $var: str stem <- vre_field(row, 0, 124);
+            $var: str family <- vre_field(row, 1, 124);
+            manifest <- fx_join(manifest, fx_join(fx_join("    ", stem), fx_join(fx_join(": { family: ", family), " }\n")));
+            $var: str file <- fx_join(fx_join("lib/std/", family), fx_join(fx_join("/", stem), ".vlib"));
+            fx_text(d, file, fx_join(fx_join("library ", stem), fx_join(fx_join(" ", version), "\n")));
+        }
+        i <- i + 1;
+    }
+    fx_text(d, "runtime.yml", manifest);
+    fx_text(d, "bin/vre", program);
+    fx_text(d, "legal/LICENSE", "license\n");
+    fx_text(d, "share/certs/ca-bundle.pem", "bundle\n");
+    fx_text(d, "share/tz/zones", "zones\n");
+    fx_text(d, "conf/limits.yml", "limits: { arena: 128M }\n");
+    fx_text(d, "conf/vre.yml", "engine: { mode: tiered }\n");
+    fx_text(d, "conf/policy/capabilities.yml", "version: 1\ndefault_profile: \"$strict\"\n");
+    fx_seal(d, version, extra, which);
+    vre_dir_close(d);
+}
+
+$fn: fx_copy(str from, str to) -> void {
+    $var: int64 a <- vre_dir_open(from);
+    $assert(a >= 0);
+    $var: int64 b <- fx_folder(to);
+    $var: $list[str] files;
+    $assert(vre_at_walk(a, "", 0, &mut files));
+    $var: uint64 i <- 0;
+    $while (i < files.len()) {
+        $var: $list[uint8] content <- fx_load(a, files[i]);
+        fx_write(b, files[i], &content);
+        i <- i + 1;
+    }
+    vre_dir_close(a);
+    vre_dir_close(b);
+}
+
+# a symbolic link rel below d that names target; the host gate of the library offers none, the fixtures need one to be refused
+$fn: fx_link(int64 d, str target, str rel) -> void {
+    $var: ptr a <- vndi_c_text(target);
+    $var: ptr b <- vndi_c_text(rel);
+    $var: int64 number <- 266;
+    $var: int64 r <- 0;
+    $unsafe {
+        $asm: ($target <- "x86_64", $in <- (number, a as int64, d, b as int64), $out <- r) {
+            mov rax, rdi
+            mov rdi, rsi
+            mov rsi, rdx
+            mov rdx, rcx
+            syscall
+        }
+    }
+    vndi_c_release(a, target.len());
+    vndi_c_release(b, rel.len());
+    $assert(r == 0);
+}
+
+$fn: fx_trust_yaml() -> str {
+    # the public key of the seed of FX_SIGNER
+    $var: str s <- "version: 2\nsigners:\n  - id: acme-release\n    algorithm: ed25519\n    public_key: \"";
+    s <- fx_join(s, "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=");
+    $ret fx_join(s, "\"\n    scope: [ image, native ]\n    not_before: \"2026-01-01T00:00:00Z\"\n    not_after: \"2028-01-01T00:00:00Z\"\n");
+}
+
+# the flat trust text of the fixture trust file
+$fn: fx_trust() -> str {
+    $var: $list[uint8] raw <- vndi_bytes_of(fx_trust_yaml());
+    $var: str trust <- "";
+    $assert(vre_trust_document(&raw, &mut trust) == VRE_OK);
+    $ret trust;
+}
+
+# the trees most tests use, below it/ of the working directory
+$fn: fx_setup() -> void {
+    vre_dir_close(fx_folder("it/scope"));
+    vre_dir_close(fx_folder("it/trim"));
+    vre_dir_close(fx_folder("it/trim_none"));
+    $var: int64 base <- fx_folder("it");
+    fx_text(base, "trust.yml", fx_trust_yaml());
+    vre_dir_close(base);
+    fx_tree("it/one", "1.0.0", "", FX_SIGNER, "program 1.0.0\n");
+    fx_tree("it/two", "1.1.0", "", FX_SIGNER, "program 1.1.0\n");
+    fx_tree("it/forged", "1.2.0", "", FX_STRANGER, "program 1.2.0\n");
+    fx_tree("it/unsigned", "1.3.0", "", 0, "program 1.3.0\n");
+    # the same version with another content
+    fx_tree("it/other_build", "1.0.0", "", FX_SIGNER, "program rebuilt\n");
+    fx_copy("it/two", "it/tampered");
+    $var: int64 tampered <- fx_folder("it/tampered");
+    fx_text(tampered, "bin/vre", "changed\n");
+    vre_dir_close(tampered);
+    fx_copy("it/two", "it/linked");
+    $var: int64 linked <- fx_folder("it/linked");
+    fx_link(linked, "/etc/hostname", "lib/extra");
+    vre_dir_close(linked);
+}
+
+# a path below the folder of the running test: the test runner names that folder in VETRA_TEST_DIR
+$fn: fx_data(str rel) -> str {
+    $var: str folder <- ".";
+    $match (vndi_read_file("/proc/self/environ", 1048576)) {
+        Ok(b) => {
+            $var: $list[uint8] item;
+            $var: uint64 i <- 0;
+            $while (i < b.len()) {
+                $if (b[i] == 0) {
+                    $var: str line <- vndi_list_str(&item);
+                    $if (line.starts_with("VETRA_TEST_DIR=")) { folder <- vndi_sub(line, 15, line.len()); }
+                    $var: $list[uint8] fresh;
+                    item <- fresh;
+                } $else { item.push(b[i]); }
+                i <- i + 1;
+            }
+        }
+        Err(_) => { }
+    }
+    $ret fx_join(fx_join(folder, "/"), rel);
+}
+
+$fn: fx_copy_file(int64 from, str from_rel, int64 to, str to_rel) -> void {
+    $var: $list[uint8] content <- fx_load(from, from_rel);
+    fx_write(to, to_rel, &content);
+}

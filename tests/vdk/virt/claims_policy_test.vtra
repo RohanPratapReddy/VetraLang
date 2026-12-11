@@ -1,0 +1,61 @@
+$lang: 6;
+# claims_policy_test.vtra : claims checked against a policy with listed measurements and signers; the quote keeps its bytes after the check.
+$import: ../../../vetra/others/virt/enclave/policy;
+$import: ../../../vetra/others/virt/enclave/evidence;
+$import: ../../../vetra/others/virt/enclave/binding;
+$import: ../../../vetra/others/virt/common/text;
+
+$fn: filled(n: uint64, v: uint8) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(v); i <- i + 1; }
+    $ret out;
+}
+
+$fn: quote() -> AttestationQuote {
+    $var: EnclaveMeasurement m <- EnclaveMeasurement { platform_type: 1, measurement_digest: filled(32, 7), signer_digest: filled(32, 9), runtime_registers: [] };
+    $ret AttestationQuote {
+        version: 3, measurement: m, report_data: filled(64, 5), signature: filled(4, 1), signed_bytes: filled(4, 2),
+        isv_prod_id: 1, isv_svn: 2, tcb_svn: 0, debug: false
+    };
+}
+
+$fn: policy(measurement: uint8, signer: uint8) -> AttestationPolicy {
+    $var: AttestationPolicy p <- AttestationPolicy {
+        allowed_measurements: [], allowed_signers: [], min_tcb: 0, min_isv_svn: 1, allow_debug: false, allow_any_measurement: false
+    };
+    p.allowed_measurements.push(filled(32, 1));
+    p.allowed_measurements.push(filled(32, measurement));
+    p.allowed_signers.push(filled(32, signer));
+    $ret p;
+}
+
+$test: "listed_claims_are_accepted_twice" {
+    $var: AttestationQuote q <- quote();
+    $var: AttestationPolicy p <- policy(7, 9);
+    $var: $list[uint8] challenge <- filled(64, 5);
+    $assert(enclave_check_claims(&q, &p, &challenge).is_ok());
+    $assert(enclave_check_claims(&q, &p, &challenge).is_ok());
+    $assert(q.report_data.len() == 64 && q.measurement.measurement_digest[31] == 7 && q.measurement.signer_digest[31] == 9);
+    $assert(p.allowed_measurements.len() == 2 && p.allowed_measurements[1][0] == 7);
+}
+
+# the expected value is what the system digest tool answers for the length word, the key "abc" and sixteen bytes "n"
+$test: "key_binding_agrees_with_a_reference_digest" {
+    $var: $list[uint8] key <- [97, 98, 99];
+    $var: $list[uint8] nonce <- filled(16, 110);
+    $var: $list[uint8] d <- enclave_report_data_for_key(&key, &nonce).unwrap();
+    $assert(virt_hex(&d) == "4691f6358b4e0fbd1d25826d2c54d544b60245f1f71d9f186f3bdd60c0bfe93000e93b2c8d6cc37fe004295dc3ebececabfbde60ad2b107915b40ed16891a6cf");
+}
+
+$test: "unlisted_claims_are_refused" {
+    $var: AttestationQuote q <- quote();
+    $var: AttestationPolicy other_measurement <- policy(8, 9);
+    $var: AttestationPolicy other_signer <- policy(7, 8);
+    $var: AttestationPolicy listed <- policy(7, 9);
+    $var: $list[uint8] challenge <- filled(64, 5);
+    $var: $list[uint8] wrong <- filled(64, 6);
+    $assert(enclave_check_claims(&q, &other_measurement, &challenge).is_err());
+    $assert(enclave_check_claims(&q, &other_signer, &challenge).is_err());
+    $assert(enclave_check_claims(&q, &listed, &wrong).is_err());
+}

@@ -1,0 +1,92 @@
+$lang: 6;
+# frame.vtra : package archives as Zstandard frames. The host program zstd is the other side of the format.
+
+$import: ../../../../vetra/vdk/tools/vpackage/frame::*;
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+
+$fn: sample() -> $list[uint8] {
+    $var: $list[uint8] bytes <- [];
+    $var: uint64 i <- 0;
+    $while (i < 700000) {
+        bytes.push(((i % 251) ^ ((i // 4096) % 7)) as uint8);
+        i <- i + 1;
+    }
+    $ret bytes;
+}
+
+$fn: same(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) {
+        $ret false;
+    }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $if (a[i] != b[i]) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: shell(text: str) -> bool {
+    $ret program(["/bin/sh", "-c", text], 60) == 0;
+}
+
+$fn: stored(path: str) -> $list[uint8] {
+    $var: $list[uint8] bytes <- [];
+    assert(h_read_file(path, 60000000, &mut bytes) == H_READ_OK);
+    $ret bytes;
+}
+
+$test: "a frame is read back, by this unit and by the host program" {
+    $var: $list[uint8] plain <- sample();
+    $var: $list[uint8] framed <- [];
+    assert(fr_pack(&plain, &mut framed));
+    assert(fr_framed(&framed) && framed.len() < plain.len());
+    $var: $list[uint8] again <- [];
+    assert(fr_open(&framed, &mut again).length == 0);
+    assert(same(&plain, &again));
+    put_bytes("sample.plain", &plain);
+    put_bytes("sample.zst", &framed);
+    assert(shell("zstd -q -d -c sample.zst | cmp - sample.plain"));
+}
+
+$test: "frames of the host program are read" {
+    $var: $list[uint8] plain <- sample();
+    put_bytes("other.plain", &plain);
+    assert(shell("zstd -q -19 -c other.plain > other.zst"));
+    $var: $list[uint8] framed <- stored("other.zst");
+    $var: $list[uint8] again <- [];
+    assert(fr_open(&framed, &mut again).length == 0);
+    assert(same(&plain, &again));
+}
+
+$test: "bytes that are no frame pass unchanged" {
+    $var: $list[uint8] plain <- h_bytes("plain ustar text");
+    $var: $list[uint8] again <- [];
+    assert(fr_open(&plain, &mut again).length == 0);
+    assert(same(&plain, &again));
+}
+
+$test: "a damaged or cut frame is refused" {
+    $var: $list[uint8] plain <- sample();
+    $var: $list[uint8] framed <- [];
+    assert(fr_pack(&plain, &mut framed));
+    framed[framed.len() - 1] <- framed[framed.len() - 1] ^ 1;
+    $var: $list[uint8] again <- [];
+    assert(fr_open(&framed, &mut again).contains("ERR_CLI_ARCHIVE_REJECTED"));
+    assert(again.len() == 0);
+    framed.pop();
+    framed.pop();
+    assert(fr_open(&framed, &mut again).contains("ERR_CLI_ARCHIVE_REJECTED"));
+}
+
+$test: "a frame that unpacks past the limit is refused" {
+    assert(shell("head -c 53000000 /dev/zero | zstd -q -c > large.zst"));
+    $var: $list[uint8] framed <- stored("large.zst");
+    assert(framed.len() < 100000);
+    $var: $list[uint8] again <- [];
+    assert(fr_open(&framed, &mut again).contains("ERR_CLI_ARCHIVE_REJECTED"));
+    assert(again.len() == 0);
+}

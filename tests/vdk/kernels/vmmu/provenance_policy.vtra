@@ -1,0 +1,28 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit(ARCH_X86_4, 2, 2048);
+    $var: int64 t <- g_tok;
+    $var: int64 h <- vmmu_map_new(m, t, 1, TIER_DRAM, 8192, 4096, PERM_R | PERM_W, 0);
+    $var: int64 p <- vmmu_handle_ptr(m, h);
+    vmmu_store64(m, 1, p + 8, 99);
+    # an integer made from a pointer cannot come back before the provenance was exposed
+    $var: int64 addr <- ptr_offset(p) + 8;
+    $if (!ptr_poisoned(vmmu_with_exposed_provenance(m, 1, addr))) { $ret 1; }
+    $if (vmmu_expose_provenance(m, 2, p) >= 0) { $ret 2; }
+    $var: int64 a2 <- vmmu_expose_provenance(m, 1, p);
+    $if (a2 != ptr_offset(p)) { $ret 3; }
+    $var: int64 q <- vmmu_with_exposed_provenance(m, 1, addr);
+    $if (ptr_poisoned(q) || vmmu_load64(m, 1, q) != 99) { $ret 4; }
+    # another tenant, an address outside any mapping, a freed mapping: poisoned
+    $if (!ptr_poisoned(vmmu_with_exposed_provenance(m, 2, addr))) { $ret 5; }
+    $if (!ptr_poisoned(vmmu_with_exposed_provenance(m, 1, addr + 1000000))) { $ret 6; }
+    $if (vmmu_free(m, t, 1, h) != 0) { $ret 7; }
+    ebr_quiesce(m); ebr_quiesce(m); ebr_quiesce(m);
+    $if (!ptr_poisoned(vmmu_with_exposed_provenance(m, 1, addr))) { $ret 8; }
+    # poisoned pointers are refused by the access path and by the exposure call
+    vmmu_load64(m, 1, vmmu_with_exposed_provenance(m, 1, addr));
+    $if (hd(m, H_LAST_ERR) != E_POISONED_POINTER) { $ret 9; }
+    $if (vmmu_expose_provenance(m, 1, addr | POISON_BIT) != 0 - E_POISONED_POINTER) { $ret 10; }
+    $ret 0;
+}

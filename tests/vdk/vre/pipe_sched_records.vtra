@@ -1,0 +1,79 @@
+$lang: 6;
+# pipe_sched_records.vtra : the flowchart facade of _base/pipe over its engine, and the record forms of _base/concurrency/sched/container.
+# The exit status is 100 for the flowcharts, 200 for the records, plus the failed check.
+$import: ../../../vetra/vdk/vre/vlib/_base/pipe/pipe;
+$import: ../../../vetra/vdk/vre/vlib/_base/concurrency/sched/container;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/value_container/base/errors;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/value_container/base/format/limits;
+
+$static: FlowGraph graph;
+$static: FlowAnalysis analysis;
+$static: FlowReport report;
+$static: Arr[uint8:2048] first;
+$static: Arr[uint8:2048] second;
+
+$fn: starts(a: &[uint8], b: str) -> bool {
+    $if (a.len < b.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < b.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn: charts() -> int64 {
+    $var: str source <- "flowchart LR\n    a[Start] --> b[Work]\n    b --> c[End]\n";
+    $var: uint64 n <- 0;
+    $var: uint64 m <- 0;
+    $if (flowchart_compile(source.ptr, source.len, &mut graph, &mut analysis, &mut report) != FlowStatus::Ok) { $ret 1; }
+    $if (graph.node_count != 3 || report.entries != 1 || report.exits != 1 || report.cycles != 0 || report.ordered != 3) { $ret 2; }
+    # the canonical form reads back as itself
+    $if (flowchart_translate(source.ptr, source.len, FlowchartFormat::Mermaid, &mut graph, &mut first[0:2048], &mut n) != FlowStatus::Ok || !starts(first[0:n], "flowchart LR\n")) { $ret 3; }
+    $if (flowchart_translate((&mut first[0]) as ptr, n, FlowchartFormat::Mermaid, &mut graph, &mut second[0:2048], &mut m) != FlowStatus::Ok || m != n) { $ret 4; }
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (first[i] != second[i]) { $ret 4; } i += 1; }
+    $if (flowchart_render(&mut graph, FlowchartFormat::Dot, &mut second[0:2048], &mut m) != FlowStatus::Ok || !starts(second[0:m], "digraph flow {")) { $ret 5; }
+    $if (flowchart_render(&mut graph, FlowchartFormat::Dot, &mut second[0:20], &mut m) != FlowStatus::OutputFull || m != 0) { $ret 6; }
+    $var: str ring <- "flowchart TD\n    s --> a\n    a --> b\n    b --> a\n";
+    $if (flowchart_compile(ring.ptr, ring.len, &mut graph, &mut analysis, &mut report) != FlowStatus::UnguardedCycle || report.cycles != 1) { $ret 7; }
+    $var: str broken <- "flowchart TD\n    a[never closed --> b\n";
+    m <- 9;
+    $if (flowchart_translate(broken.ptr, broken.len, FlowchartFormat::Dot, &mut graph, &mut second[0:2048], &mut m) == FlowStatus::Ok || m != 0) { $ret 8; }
+    $ret 0;
+}
+
+$static: Arr[uint8:512] body;
+$static: Arr[uint8:512] wire;
+$static: Arr[uint8:64] payload;
+
+$fn: records() -> int64 {
+    $var: ValueLimits lim;
+    $if (value_container_limits_make(VALUE_CONTAINER_LAYOUT_BYTES, VALUE_CONTAINER_CLASS_UNTRUSTED, &mut lim) != VALUE_CONTAINER_OK) { $ret 1; }
+    $var: uint64 end <- 0;
+    $var: uint64 back <- 0;
+    $if (sched_container_job_record_encode(&mut lim, 7, 2, 1000, "work", &mut body[0:512], &mut wire[0:512], 0, &mut end) != VALUE_CONTAINER_OK || end == 0) { $ret 2; }
+    # ends are counted in bits
+    $var: uint64 size <- (end + 7) // 8;
+    $var: uint64 job <- 0;
+    $var: uint64 priority <- 0;
+    $var: uint64 deadline <- 0;
+    $var: uint64 len <- 0;
+    $if (sched_container_job_record_decode(&mut lim, wire[0:size], 0, &mut job, &mut priority, &mut deadline, &mut payload[0:64], &mut len, &mut back) != VALUE_CONTAINER_OK) { $ret 3; }
+    $if (job != 7 || priority != 2 || deadline != 1000 || len != 4 || payload[0] != 'w' || payload[3] != 'k' || back != end) { $ret 4; }
+    # a record of another schema, a cut record and a payload buffer that is too small are refused
+    $var: uint64 kind <- 0;
+    $var: uint64 at <- 0;
+    $if (sched_container_sched_event_decode(&mut lim, wire[0:size], 0, &mut job, &mut kind, &mut at, &mut back) == VALUE_CONTAINER_OK) { $ret 5; }
+    $if (sched_container_job_record_decode(&mut lim, wire[0:size - 8], 0, &mut job, &mut priority, &mut deadline, &mut payload[0:64], &mut len, &mut back) == VALUE_CONTAINER_OK) { $ret 6; }
+    $if (sched_container_job_record_decode(&mut lim, wire[0:size], 0, &mut job, &mut priority, &mut deadline, &mut payload[0:3], &mut len, &mut back) == VALUE_CONTAINER_OK) { $ret 7; }
+    $if (sched_container_sched_event_encode(&mut lim, 9, 3, 55, &mut body[0:512], &mut wire[0:512], 0, &mut end) != VALUE_CONTAINER_OK) { $ret 8; }
+    $if (sched_container_sched_event_decode(&mut lim, wire[0:(end + 7) // 8], 0, &mut job, &mut kind, &mut at, &mut back) != VALUE_CONTAINER_OK || job != 9 || kind != 3 || at != 55) { $ret 9; }
+    $if (sched_container_sched_event_encode(&mut lim, 9, 3, 55, &mut body[0:512], &mut wire[0:4], 0, &mut end) == VALUE_CONTAINER_OK) { $ret 10; }
+    $ret 0;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: int64 bad <- charts();
+    $if (bad != 0) { $ret 100 + bad; }
+    bad <- records();
+    $if (bad != 0) { $ret 200 + bad; }
+    $ret 0;
+}

@@ -1,0 +1,19 @@
+$lang: 6;
+# statements on an in memory database: rows reach the caller's capturing callback
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/sqlite_hdf_five_binary/sqlite/api;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/sqlite_hdf_five_binary/sqlite/btree;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/sqlite_hdf_five_binary/sqlite/common;
+
+$buf[uint8:65536] sq_image;
+
+$test: "selected_rows_reach_the_callback" {
+    $var: BfSqDb db;
+    $var: uint64 changes <- 0;
+    $var: int64 total <- 0;
+    $var: uint64 rows <- 0;
+    $assert(bfs_db_create(&db, sq_image[0:65536], 4096) == 0);
+    $assert(bf_sqlite_execute(&db, "create table t (a integer, b text); insert into t values (3, 'x'), (4, 'yz')", $lambda(r: &BfSqRow) -> int64: 0, &changes) == 0);
+    $assert(changes == 2);
+    $assert(bf_sqlite_execute(&db, "select a, b from t where a > 3", $lambda(r: &BfSqRow) -> int64: { total += r.iv[0] + (r.len[1] as int64); rows += 1; $ret 0; }, &changes) == 0);
+    $assert(rows == 1 && total == 6);
+}

@@ -1,0 +1,30 @@
+$lang: 6;
+# memory_order_test.vtra : every guest region keeps its own bytes while slots are added out of order, removed and moved, and while new storage is taken.
+$import: ../../../vetra/others/virt/memory;
+
+$fn: add(m: &mut GuestMemoryMap, id: uint32, start: uint64) -> void {
+    GuestMemoryMap_add_slot(m, MemSlot { slot_id: id, guest_phys_start: start, size: 0x1000, host_addr: 0, read_only: false }).unwrap();
+    GuestMemoryMap_write(m, start, 4, 0x1000 + id as uint64).unwrap();
+}
+
+$fn: mark(m: &GuestMemoryMap, start: uint64) -> uint64 {
+    $ret GuestMemoryMap_read(m, start, 4).unwrap() - 0x1000;
+}
+
+$test: "regions_keep_their_bytes" {
+    $var: GuestMemoryMap m <- GuestMemoryMap_new();
+    add(&mut m, 5, 0x50000);
+    add(&mut m, 1, 0x10000);
+    add(&mut m, 4, 0x40000);
+    add(&mut m, 2, 0x20000);
+    add(&mut m, 3, 0x30000);
+    $assert(mark(&m, 0x10000) == 1 && mark(&m, 0x20000) == 2 && mark(&m, 0x30000) == 3 && mark(&m, 0x40000) == 4 && mark(&m, 0x50000) == 5);
+    GuestMemoryMap_remove_slot(&mut m, 2).unwrap();
+    GuestMemoryMap_move_slot(&mut m, 5, 0).unwrap();
+    GuestMemoryMap_move_slot(&mut m, 1, 0x60000).unwrap();
+    add(&mut m, 6, 0x20000);
+    $var: uint64 i <- 0;
+    $while (i < 64) { $var: uint64 at <- 0x100000 + i * 0x1000; add(&mut m, (10 + i) as uint32, at); i <- i + 1; }
+    $assert(mark(&m, 0) == 5 && mark(&m, 0x20000) == 6 && mark(&m, 0x30000) == 3 && mark(&m, 0x40000) == 4 && mark(&m, 0x60000) == 1);
+    $assert(mark(&m, 0x100000) == 10 && mark(&m, 0x13F000) == 73 && GuestMemoryMap_read(&m, 0x50000, 4).is_err());
+}

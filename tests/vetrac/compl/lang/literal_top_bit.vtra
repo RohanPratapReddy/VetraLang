@@ -1,0 +1,14 @@
+$const: uint64 M <- 1 <&s 63;
+$fn: g() -> uint64 { $ret (1 <&s (8 * 8 - 1)); }
+$fn: h(uint64 v) -> uint64 { $ret v & ((1 <&s 63) - 1); }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (g() != M || (g() >&s 63) != 1) { $ret 1; }
+    $if (h(0xFFFFFFFFFFFFFFFF) != 0x7FFFFFFFFFFFFFFF) { $ret 2; }
+    $var: int64 s <- 1 <&s 63;
+    $if (s >= 0) { $ret 3; }
+    $var: int64 t <- (1 <&s 62) - 1;
+    $if (t != 4611686018427387903) { $ret 4; }
+    $var: uint64 u <- 1 <&s 63;
+    $if (u < M) { $ret 5; }
+    $ret 0;
+}

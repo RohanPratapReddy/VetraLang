@@ -1,0 +1,70 @@
+$lang: 6;
+# layout_only.vtra : a program compiled before and after formatting gives the same executable. A sample of the language tests of the installed
+# tree, spread over the whole list, is compiled with the installed compiler.
+
+$import: ../../../vetra/vdk/tools/vfmt/vfmt::*;
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../../vdk/tools/support/command::*;
+$import: ./corpus::*;
+
+$const: uint64 PAIRS <- 32;
+
+$fn: equal_files(a: str, b: str) -> bool {
+    $var: $list[uint8] x <- contents(a);
+    $var: $list[uint8] y <- contents(b);
+    $if (x.len() != y.len()) {
+        $ret false;
+    }
+    $var: uint64 i <- 0;
+    $while (i < x.len()) {
+        $if (x[i] != y[i]) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$test: "layout only: the executable of the formatted program is the same" {
+    $var: str compiler <- installed_compiler();
+    $var: str prelude <- "--prelude=" + environment_value("VETRA_ROOT") + "/vetra/vdk/tools/vetrac/compl/prelude.vtra";
+    $var: $list[str] names <- sources();
+    $var: uint64 step <- names.len() // (PAIRS * 2) + 1;
+    $var: uint64 compared <- 0;
+    $var: uint64 failures <- 0;
+    $var: uint64 i <- 0;
+    $while (i < names.len() && compared < PAIRS) {
+        $var: str name <- names[i];
+        i <- i + step;
+        $var: str source <- corpus() + "/" + name + ".vtra";
+        $if (present(corpus() + "/" + name + ".err") || present(corpus() + "/" + name + ".prof")) {
+            $continue;
+        }
+        $var: bool ok <- true;
+        $var: $list[uint8] formatted <- format_text(contents(source), &mut ok);
+        $if (!ok) {
+            $continue;
+        }
+        $var: $list[uint8] original <- contents(source);
+        put_bytes("before.vtra", &original);
+        put_bytes("after.vtra", &formatted);
+        h_unlink("before.x");
+        h_unlink("after.x");
+        # a program that imports files beside it does not compile from the scratch folder and is not compared
+        $if (program([compiler, prelude, "before.vtra", "-o", "before.x"], 120) != 0) {
+            $continue;
+        }
+        $if (program([compiler, prelude, "after.vtra", "-o", "after.x"], 120) != 0) {
+            h_out("formatted program does not compile: " + name + "\n");
+            failures <- failures + 1;
+            $continue;
+        }
+        compared <- compared + 1;
+        $if (!equal_files("before.x", "after.x")) {
+            h_out("different executable: " + name + "\n");
+            failures <- failures + 1;
+        }
+    }
+    assert(failures == 0);
+    assert(compared >= PAIRS // 2);
+}

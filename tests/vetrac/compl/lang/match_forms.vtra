@@ -1,0 +1,46 @@
+$fn: size_class(int64 x) -> int64 {
+    $match (x) {
+        0..=9 => { $ret 1; }
+        10..100 => { $ret 2; }
+        n if n < 0 => { $ret 3; }
+        n if n > 1000 => { $ret n - 1000; }
+        _ => { $ret 4; }
+    }
+    $ret 0;
+}
+$fn: divide(int64 a, int64 b) -> int64 {
+    $var: int64 r <- 0;
+    try {
+        if (b == 0) { error "DivisionByZeroError: divisor cannot be zero"; }
+        r <- a // b;
+    } except ("DivisionByZeroError") {
+        r <- 7;
+    } except ("OverflowError") {
+        r <- 8;
+    } catch (err) {
+        r <- 9;
+    }
+    $ret r;
+}
+$fn: other(int64 k) -> int64 {
+    $var: int64 r <- 0;
+    try {
+        if (k == 1) { error "OverflowError: too big"; }
+        if (k == 2) { error "Strange: ?"; }
+        r <- 1;
+    } except ("DivisionByZeroError") {
+        r <- 7;
+    } except ("OverflowError") {
+        r <- 8;
+    } catch (err) {
+        r <- 9;
+    }
+    $ret r;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    if (size_class(5) != 1 || size_class(9) != 1 || size_class(10) != 2 || size_class(99) != 2) { $ret 1; }
+    if (size_class(100) != 4 || size_class(0 - 5) != 3 || size_class(1005) != 5) { $ret 2; }
+    if (divide(10, 2) != 5 || divide(1, 0) != 7) { $ret 3; }
+    if (other(0) != 1 || other(1) != 8 || other(2) != 9) { $ret 4; }
+    $ret 0;
+}

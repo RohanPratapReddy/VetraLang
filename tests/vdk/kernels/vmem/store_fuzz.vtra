@@ -1,0 +1,79 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$fn: fbits(int64 v) -> int64 {
+    $var: int64 sign <- 0;
+    $var: int64 q <- v;
+    $if (q < 0) { q <- 0 - q; sign <- 2147483648; }
+    $if (q == 0) { $ret 0; }
+    $var: int64 nb <- vm_bitlen(q);
+    $ret sign | ((126 + nb) <&s 23) | ((q <&s (24 - nb)) & 8388607);
+}
+# every mutation of a frame (each byte flipped in three ways, each truncation, one trailing byte) must end with a status or the right data, never a fault
+$fn: fuzz_frame(ptr fr, int64 fl, ptr work, ptr back) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 i <- 0;
+    $while (i < fl && i < 400) {
+        $var: int64 k <- 0;
+        $while (k < 3) {
+            vm_mem_copy(work, fr, fl);
+            $if (k == 0) { store_u8(work + i, (vm_u8(work + i) ^ 1) as uint8); }
+            $if (k == 1) { store_u8(work + i, (vm_u8(work + i) ^ 128) as uint8); }
+            $if (k == 2) { store_u8(work + i, 255); }
+            st_decode(work, fl, back, 70000);
+            n <- n + 1;
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < fl && i < 400) { vm_mem_copy(work, fr, fl); st_decode(work, i, back, 70000); n <- n + 1; i <- i + 3; }
+    vm_mem_copy(work, fr, fl); store_u8(work + fl, 7);
+    st_decode(work, fl + 1, back, 70000);
+    $ret n;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    $var: ptr src <- $sys_mmap(1 <&s 20) as ptr;
+    $var: ptr back <- $sys_mmap(1 <&s 20) as ptr;
+    $var: ptr work <- $sys_mmap(1 <&s 20) as ptr;
+    $var: ptr fr <- $sys_mmap(1 <&s 21) as ptr;
+    $var: int64 i <- 0;
+    $var: int64 N <- 300;
+    $while (i < N) { store_u8(src + i, (97 + ((i * 7 + i // 5) % 6)) as uint8); i <- i + 1; }
+    $var: ptr tabq <- $sys_mmap(4096) as ptr;
+    $var: int64 tq <- 0;
+    $while (tq < 16) { vm_wr16(tabq, tq * 2, st_f16_from_bits(st_f32_bits(((tq - 8) as float32) / 8.0))); tq <- tq + 1; }
+    $var: int64 total <- 0;
+    $var: int64 fl <- 0;
+    fl <- st_compress_with(CD_RLE, src, N, 1, 0, fr, 1 <&s 21, 0); total <- total + fuzz_frame(fr, fl, work, back);
+    fl <- st_compress_with(CD_LZ_FOUR, src, N, 1, 0, fr, 1 <&s 21, 0); total <- total + fuzz_frame(fr, fl, work, back);
+    fl <- st_compress_with(CD_RANS, src, N, 1, 0, fr, 1 <&s 21, 0); total <- total + fuzz_frame(fr, fl, work, back);
+    fl <- st_compress_with(CD_RANK_PACK, src, N, 1, 0, fr, 1 <&s 21, 0); total <- total + fuzz_frame(fr, fl, work, back);
+    fl <- st_compress_with(CD_CODEBOOK, src, N, 1, 0, fr, 1 <&s 21, 0); total <- total + fuzz_frame(fr, fl, work, back);
+    fl <- st_compress_with(CD_FOR_PACK, src, N, 1, 0, fr, 1 <&s 21, 0); total <- total + fuzz_frame(fr, fl, work, back);
+    fl <- st_compress_with(CD_DELTA_PACK, src, N, 1, 0, fr, 1 <&s 21, 0); total <- total + fuzz_frame(fr, fl, work, back);
+    fl <- st_compress_with(CD_SPARSE_MASK, src, N, 1, 0, fr, 1 <&s 21, 0); total <- total + fuzz_frame(fr, fl, work, back);
+    fl <- st_compress_with(CD_BYTE_SHUFFLE, src, N, 4, 0, fr, 1 <&s 21, 0); total <- total + fuzz_frame(fr, fl, work, back);
+    fl <- st_compress_with(CD_XOR_STRIDE, src, N, 4, 1, fr, 1 <&s 21, 0); total <- total + fuzz_frame(fr, fl, work, back);
+    fl <- st_compress_soa(src, N, 4, fr, 1 <&s 21, 0); total <- total + fuzz_frame(fr, fl, work, back);
+    fl <- st_compress_chain(src, N, CD_BYTE_SHUFFLE, 4, 0, fr, 1 <&s 21, 0); total <- total + fuzz_frame(fr, fl, work, back);
+    fl <- st_compress_token(src, N, fr, 1 <&s 21, 0); total <- total + fuzz_frame(fr, fl, work, back);
+    fl <- st_compress_repair(src, N, fr, 1 <&s 21, 0); total <- total + fuzz_frame(fr, fl, work, back);
+    fl <- st_compress_wavelet(src, N, fr, 1 <&s 21, 0, CD_WAVELET); total <- total + fuzz_frame(fr, fl, work, back);
+    fl <- st_compress_fm(src, 100, fr, 1 <&s 21, 0); total <- total + fuzz_frame(fr, fl, work, back);
+    fl <- st_compress_ac(src, N, fr, 1 <&s 21, 0); total <- total + fuzz_frame(fr, fl, work, back);
+    $var: ptr bits <- $sys_mmap(4096) as ptr;
+    vm_mem_zero(bits, 64); st_bits_put(bits, 0, 1, 1); st_bits_put(bits, 1, 1, 1); st_bits_put(bits, 3, 1, 1);
+    fl <- st_compress_bits(CD_BALANCED, bits, 6, 64, fr, 1 <&s 21, 0); total <- total + fuzz_frame(fr, fl, work, back);
+    fl <- st_compress_bits(CD_BITVECTOR, bits, 6, 64, fr, 1 <&s 21, 0); total <- total + fuzz_frame(fr, fl, work, back);
+    i <- 0;
+    $while (i < 64) { vm_wr32(src, i * 4, fbits(i * 13 - 300)); i <- i + 1; }
+    fl <- st_compress_qblock(src, 1, 64, 4, 5, 0, fr, 1 <&s 21, 0); total <- total + fuzz_frame(fr, fl, work, back);
+    fl <- st_compress_qoutlier(src, 1, 64, 4, 5, 0, 1, 1, 5.0, fr, 1 <&s 21, 0); total <- total + fuzz_frame(fr, fl, work, back);
+    fl <- st_compress_micro(src, 256, 3, fr, 1 <&s 21, 0); total <- total + fuzz_frame(fr, fl, work, back);
+    fl <- st_compress_qcodebook(src, 1, 64, 4, 5, tabq, fr, 1 <&s 21, 0); total <- total + fuzz_frame(fr, fl, work, back);
+    $if (total < 1000) { $ret 2; }
+    $ret 0;
+}

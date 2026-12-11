@@ -2,15 +2,13 @@ $lang: 6;
 # ============================================================================
 # self test of the math engine kernels and routes
 # ============================================================================
-# Cases 1 to 15 are the original end to end cases of the router self test; 16 to 28 are
-# regressions for corrected faults. Every failing case is printed; the exit status is the
+# Cases 1 to 15 are the original end to end cases of the router self test; 16 to 27 are
+# regressions for corrected faults (the case on the derivative catalog is in catalog_reciprocal.vtra). Every failing case is printed; the exit status is the
 # number of failing cases. Case 10 is expected to fail until the method it asks for can meet
 # its tolerance; do not loosen it.
 $import: ../../../../vetra/vdk/engines/math/core/vpi;
 $import: ../../../../vetra/vdk/engines/math/router/vpi;
 $import: ../../../../vetra/vdk/vre/vlib/stdlib/math/core;
-$import: ../../../../vetra/vdk/vre/vlib/_base/math/calculus/grad/rd1::{ r_7_d };
-
 $fn: st_sq(x: float64) -> float64 { $ret x * x; }
 $fn: st_abs(x: float64) -> float64 { $ret math_abs_f64(x); }
 $fn: st_sin(x: float64) -> float64 { $ret math_sin_f64(x); }
@@ -32,10 +30,8 @@ $fn: st_gauss(x: float64) -> float64 { $ret math_exp_f64(0.0 - MATH_PI * x * x);
 $fn: st_inv_ln(x: float64) -> float64 { $ret 1.0 / math_ln_f64(math_abs_f64(x)); }
 $fn: st_lap_sin(s: Complex64) -> Complex64 { $ret c_div(c64(1.0, 0.0), c_add(c_mul(s, s), c64(1.0, 0.0))); }
 $fn: st_pow2(k: uint64) -> float64 { $ret eng_ipow(2.0, k $as int64); }
-$fn: st_sq1(x: float64) -> float64 { $ret x * x + 1.0; }
-$fn: st_dsq(x: float64) -> float64 { $ret 2.0 * x; }
 
-$fn: st_report(before: int64, after: int64, line: str, n: uint64) -> int64 {
+$fn: st_report(before: int64, after: int64, line: ptr, n: uint64) -> int64 {
     $if (after == before) { $sys_write(1, line, n); $ret 1; }
     $ret 0;
 }
@@ -283,14 +279,6 @@ $fn: st_case_27(passed_in: int64) -> int64 {
     $ret passed;
 }
 
-$fn: st_case_28(passed_in: int64) -> int64 {
-    $var: int64 passed <- passed_in;
-    # 28. Catalog reciprocal rule carries f'(x): d/dx 1/(x^2+1) at 1 = -0.5
-    $var: float64 rec <- r_7_d(1.0, &[0.0], &[st_sq1, st_dsq]);
-    $if (math_abs_f64(rec + 0.5) < 1.0e-12) { passed <- passed + 1; }
-    $ret passed;
-}
-
 $fn: run_all_math_engine_selftests() -> int64 {
     $var: int64 failed <- 0;
     failed <- failed + st_report(0, st_case_1(0), "FAIL case 1\n", 12);
@@ -320,7 +308,6 @@ $fn: run_all_math_engine_selftests() -> int64 {
     failed <- failed + st_report(0, st_case_25(0), "FAIL case 25\n", 13);
     failed <- failed + st_report(0, st_case_26(0), "FAIL case 26\n", 13);
     failed <- failed + st_report(0, st_case_27(0), "FAIL case 27\n", 13);
-    failed <- failed + st_report(0, st_case_28(0), "FAIL case 28\n", 13);
     $ret failed;
 }
 

@@ -1,0 +1,15 @@
+# ERR_OOP_030 (E11226): a bodyless "$abstract $mtd" carries a trapping body, so a base-typed call compiles and traps at run time
+# instead of failing to link. Here no permitted child overrides "area", so the call reaches the trap (exit 101 is the panic status of
+# the suite's other trap tests). The class is abstract on purpose: a hierarchy that instantiates it must override every such method
+$cls: ($name <- "Shape") {
+    $attr: sides: int64 = 4;
+    $abstract $mtd: area() -> int64;
+}
+$cls: ($name <- "Blank"; $parent <- "Shape") {
+    $attr: tag: int64 = 1;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Blank b;
+    $var: &Shape r <- &b;
+    $ret r.area();
+}

@@ -1,0 +1,43 @@
+$lang: 6;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/bytes;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/http_client/common;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/http_client/policy;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/http_client/form_data;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/http_client/public_suffix;
+
+$test: "parts_are_read_and_damage_refused" {
+    $var: &[uint8] body <- "pre\r\n--XY\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nhello\r\n--XY\r\ncontent-disposition: form-data; name=\"f\"; filename=\"x;\\\"y.txt\"\r\nContent-Type: text/plain\r\n\r\n\r\n--XY--\r\n";
+    $var: HcFormReader r;
+    $var: HcFormPart p;
+    $var: Arr[uint8:64] name;
+    $var: uint64 n <- 0;
+    $assert(hc_form_start(&r, "XY", body) == 0);
+    $assert(hc_form_next(&r, &p) == 0 && net_eq(p.content, "hello"));
+    $assert(hc_param_get(p.disposition, "name", name[0:64], &n) && net_eq(name[0:n], "a"));
+    $assert(hc_form_next(&r, &p) == 0 && p.content.len() == 0 && net_eq(p.content_type, "text/plain"));
+    $assert(hc_param_get(p.disposition, "filename", name[0:64], &n) && net_eq(name[0:n], "x;\"y.txt"));
+    $assert(hc_form_next(&r, &p) == HC_FORM_END);
+    $assert(hc_form_start(&r, "XY", body[0:body.len() - 12]) == 0);
+    $assert(hc_form_next(&r, &p) == 0);
+    $assert(hc_form_next(&r, &p) == ERR_HTTP_MULTIPART);
+    $assert(hc_form_next(&r, &p) == ERR_HTTP_MULTIPART);
+    $assert(hc_form_start(&r, "ZZ", body) == ERR_HTTP_MULTIPART);
+    $assert(hc_form_start(&r, "", body) == ERR_HTTP_MULTIPART);
+    $assert(hc_form_start(&r, "XY", "--XY\r\nContent-Type: a\r\n\r\nz\r\n--XY--") == 0);
+    $assert(hc_form_next(&r, &p) == ERR_HTTP_MULTIPART);
+    $assert(hc_form_start(&r, "XY", "--XY--") == 0 && hc_form_next(&r, &p) == HC_FORM_END);
+    $assert(hc_form_file_name_plain("a.txt") && !hc_form_file_name_plain("..") && !hc_form_file_name_plain("a/b"));
+}
+
+$test: "public_suffix_rules" {
+    $var: &[uint8] list <- "// list\ncom\nco.uk\nuk\n*.ck\n!www.ck\n";
+    $var: uint64 n <- 0;
+    $assert(hc_suffix_length("a.b.co.uk", list, &n) && n == 5);
+    $assert(hc_suffix_length("x.y.ck", list, &n) && n == 4);
+    $assert(hc_suffix_length("a.www.ck", list, &n) && n == 2);
+    $assert(hc_suffix_length("host.unknown", list, &n) && n == 7);
+    $assert(!hc_suffix_length("a..b", list, &n));
+    $assert(hc_registrable_domain("a.b.co.uk", list, &n) && n == 2);
+    $assert(!hc_registrable_domain("co.uk", list, &n));
+    $assert(hc_registrable_domain("www.ck", list, &n) && n == 0);
+}

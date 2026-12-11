@@ -1,0 +1,137 @@
+$lang: 6;
+# virtio_events_test.vtra : the multiport console handshake and port queues, and the vsock transport reset on the event queue, over guest memory held in the
+# test.
+$import: ../../../vetra/others/virt/virtio;
+$import: ../../../vetra/others/virt/memory;
+
+$fn: setup() -> GuestMemoryMap {
+    $var: GuestMemoryMap m <- GuestMemoryMap_new();
+    GuestMemoryMap_add_slot(&mut m, MemSlot { slot_id: 0, guest_phys_start: 0, size: 0x40000, host_addr: 0, read_only: false }).unwrap();
+    $ret m;
+}
+
+$fn: chain(gpa: uint64, len: uint64, writable: bool) -> DescriptorChain {
+    $var: DescriptorChain c <- DescriptorChain { head: 0, readable: [], writable: [], total_readable: 0, total_writable: 0 };
+    $if (writable) {
+        c.writable.push(IoVec { gpa: gpa, len: len as uint32, device_writable: true });
+        c.total_writable <- len;
+    } $else {
+        c.readable.push(IoVec { gpa: gpa, len: len as uint32, device_writable: false });
+        c.total_readable <- len;
+    }
+    $ret c;
+}
+
+$fn: put(m: &mut GuestMemoryMap, at: uint64, data: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < data.len()) { GuestMemoryMap_write(m, at + i, 1, data[i] as uint64).unwrap(); i <- i + 1; }
+}
+
+$fn: get(m: &GuestMemoryMap, at: uint64, n: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(GuestMemoryMap_read(m, at + i, 1).unwrap() as uint8); i <- i + 1; }
+    $ret out;
+}
+
+# the driver sends a control message
+$fn: control(d: &mut VirtioConsolePorts, m: &mut GuestMemoryMap, id: uint8, event: uint8, value: uint8) -> Result[uint32, VirtioFault] {
+    $var: $list[uint8] bytes <- [id, 0, 0, 0, event, 0, value, 0];
+    put(m, 0x100, &bytes);
+    $var: DescriptorChain c <- chain(0x100, 8, false);
+    $ret VirtioConsolePorts_control_transmit(d, &c, m);
+}
+
+# the next control message for the driver, empty for none
+$fn: told(d: &mut VirtioConsolePorts, m: &mut GuestMemoryMap) -> $list[uint8] {
+    $var: DescriptorChain c <- chain(0x1000, 512, true);
+    $var: uint64 n <- VirtioConsolePorts_control_receive(d, &c, m).unwrap() as uint64;
+    $ret get(m, 0x1000, n);
+}
+
+$fn: is(got: $list[uint8], id: uint8, event: uint8, value: uint8) -> bool {
+    $ret got.len() >= 8 && got[0] == id && got[4] == event && got[6] == value;
+}
+
+$test: "console_ports" {
+    $assert(VirtioConsolePorts_new(80, 25, 0).is_err() && VirtioConsolePorts_new(80, 25, 33).is_err());
+    $var: VirtioConsolePorts d <- VirtioConsolePorts_new(80, 25, 4).unwrap();
+    $var: $list[uint8] config <- VirtioConsolePorts_config(&d);
+    $assert(config.len() == 12 && config[0] == 80 && config[2] == 25 && config[4] == 4);
+    VirtioConsolePorts_add(&mut d, 0, "", true).unwrap();
+    VirtioConsolePorts_add(&mut d, 2, "agent", false).unwrap();
+    $assert(VirtioConsolePorts_add(&mut d, 2, "", false).is_err() && VirtioConsolePorts_add(&mut d, 4, "", false).is_err());
+    $assert(VirtioConsolePorts_receive_queue(0) == 0 && VirtioConsolePorts_receive_queue(1) == 4 && VirtioConsolePorts_receive_queue(2) == 6);
+    $var: GuestMemoryMap m <- setup();
+    $assert(told(&mut d, &mut m).len() == 0);
+    # nothing about a port is heard before the driver is ready
+    control(&mut d, &mut m, 0, 3, 1).unwrap();
+    $assert(told(&mut d, &mut m).len() == 0);
+    control(&mut d, &mut m, 0, 0, 1).unwrap();
+    $assert(is(told(&mut d, &mut m), 0, 1, 1) && is(told(&mut d, &mut m), 2, 1, 1) && told(&mut d, &mut m).len() == 0);
+    control(&mut d, &mut m, 0, 3, 1).unwrap();
+    $assert(is(told(&mut d, &mut m), 0, 4, 1));
+    VirtioConsolePorts_set_open(&mut d, 2, true).unwrap();
+    $assert(told(&mut d, &mut m).len() == 0);
+    control(&mut d, &mut m, 2, 3, 1).unwrap();
+    $var: $list[uint8] name <- told(&mut d, &mut m);
+    $assert(is(name.clone(), 2, 7, 1) && name.len() == 13 && name[8] == 97 && name[12] == 116);
+    $assert(is(told(&mut d, &mut m), 2, 6, 1));
+    # an unknown event and an unknown port are ignored
+    control(&mut d, &mut m, 2, 9, 1).unwrap();
+    control(&mut d, &mut m, 3, 3, 1).unwrap();
+    $assert(told(&mut d, &mut m).len() == 0);
+    # bytes wait until the guest opens the port
+    $var: $list[uint8] hello <- [104, 105];
+    VirtioConsolePorts_host_write(&mut d, 2, &hello).unwrap();
+    $var: DescriptorChain rx <- chain(0x2000, 16, true);
+    $assert(VirtioConsolePorts_receive(&mut d, 2, &rx, &mut m).unwrap() == 0);
+    control(&mut d, &mut m, 2, 6, 1).unwrap();
+    $assert(VirtioConsolePorts_receive(&mut d, 2, &rx, &mut m).unwrap() == 2 && get(&m, 0x2000, 2)[1] == 105);
+    put(&mut m, 0x3000, &hello);
+    $var: DescriptorChain tx <- chain(0x3000, 2, false);
+    VirtioConsolePorts_transmit(&mut d, 2, &tx, &m).unwrap();
+    $var: $list[uint8] out <- VirtioConsolePorts_take_output(&mut d, 2).unwrap();
+    $assert(out.len() == 2 && out[0] == 104 && VirtioConsolePorts_take_output(&mut d, 0).unwrap().len() == 0);
+    $assert(VirtioConsolePorts_transmit(&mut d, 1, &tx, &m).is_err());
+    # resize is for consoles only and carries columns and rows
+    $assert(VirtioConsolePorts_resize(&mut d, 2, 1, 1).is_err());
+    VirtioConsolePorts_resize(&mut d, 0, 100, 30).unwrap();
+    $var: DescriptorChain short <- chain(0x1000, 8, true);
+    $assert(VirtioConsolePorts_control_receive(&mut d, &short, &mut m).is_err());
+    $var: $list[uint8] size <- told(&mut d, &mut m);
+    $assert(is(size.clone(), 0, 5, 0) && size.len() == 12 && size[8] == 100 && size[10] == 30);
+    # ports added and removed while the driver is ready are announced; the others keep their order
+    VirtioConsolePorts_add(&mut d, 1, "", false).unwrap();
+    VirtioConsolePorts_add(&mut d, 3, "", false).unwrap();
+    VirtioConsolePorts_remove(&mut d, 2).unwrap();
+    $assert(is(told(&mut d, &mut m), 1, 1, 1) && is(told(&mut d, &mut m), 3, 1, 1) && is(told(&mut d, &mut m), 2, 2, 1));
+    $assert(d.ports.len() == 3 && d.ports[0].id == 0 && d.ports[1].id == 1 && d.ports[2].id == 3);
+    $assert(VirtioConsolePorts_receive(&mut d, 2, &rx, &mut m).is_err() && VirtioConsolePorts_remove(&mut d, 2).is_err());
+    # replies are bounded: the request that would not fit is refused unread
+    $var: uint64 taken <- 0;
+    $while (control(&mut d, &mut m, 0, 3, 1).is_ok()) { taken <- taken + 1; $assert(taken <= 256); }
+    $assert(d.pending.len() == 254 && control(&mut d, &mut m, 0, 3, 1).unwrap_err().code == VirtioError::ERR_VIRTIO_QUEUE_FULL);
+    # a driver that starts again is told of every port anew
+    control(&mut d, &mut m, 0, 0, 1).unwrap();
+    $assert(d.pending.len() == 3 && !d.ports[0].guest_ready);
+}
+
+$test: "vsock_transport_reset" {
+    $var: VirtioVsockDevice d <- VirtioVsockDevice_new(3).unwrap();
+    VirtioVsockDevice_listen(&mut d, 80).unwrap();
+    $var: uint64 id <- VirtioVsockDevice_connect_to_guest(&mut d, 22).unwrap();
+    $var: GuestMemoryMap m <- setup();
+    $var: DescriptorChain c <- chain(0x100, 8, true);
+    $assert(VirtioVsockDevice_event(&mut d, &c, &mut m).unwrap() == 0);
+    $assert(VirtioVsockDevice_reset_transport(&mut d, 2).is_err() && d.waiting == 1);
+    VirtioVsockDevice_reset_transport(&mut d, 5).unwrap();
+    $assert(!VirtioVsockDevice_is_open(&d, id) && VirtioVsockDevice_close(&mut d, id).is_err() && d.waiting == 0 && VirtioVsockDevice_config(&d)[0] == 5);
+    $var: DescriptorChain small <- chain(0x100, 3, true);
+    $assert(VirtioVsockDevice_event(&mut d, &small, &mut m).is_err());
+    GuestMemoryMap_write(&mut m, 0x100, 4, 0xFFFFFFFF).unwrap();
+    $assert(VirtioVsockDevice_event(&mut d, &c, &mut m).unwrap() == 4 && GuestMemoryMap_read(&m, 0x100, 4).unwrap() == 0);
+    $assert(VirtioVsockDevice_event(&mut d, &c, &mut m).unwrap() == 0);
+    # listening ports stay and the guest is reached again under its new context
+    $assert(VirtioVsockDevice_listen(&mut d, 80).is_err() && VirtioVsockDevice_connect_to_guest(&mut d, 22).is_ok() && d.waiting == 1);
+}

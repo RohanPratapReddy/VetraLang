@@ -1,0 +1,343 @@
+$lang: 6;
+# ipc_channels.vtra : the shared memory ring in one process, and the lane broker between a process and its child over an abstract unix socket.
+# The exit status is the number of the failed case.
+$import: ../../../vetra/vdk/vre/vlib/_base/sys/ipc/errors;
+$import: ../../../vetra/vdk/vre/vlib/_base/sys/ipc/wire;
+$import: ../../../vetra/vdk/vre/vlib/_base/sys/ipc/ticket;
+$import: ../../../vetra/vdk/vre/vlib/_base/sys/ipc/transport;
+$import: ../../../vetra/vdk/vre/vlib/_base/sys/ipc/lanes;
+$import: ../../../vetra/vdk/vre/vlib/_base/sys/ipc/ring;
+
+$fn: equal(a: &[uint8], b: str) -> bool {
+    $if (a.len != b.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < b.len) {
+        $if (a[i] != b[i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn: echo(&uint8 context, &ControlRequest request, &mut ControlResponse reply, &mut [uint8] buffer) -> int64 {
+    $var: uint64 i <- 0;
+    $if (request.payload.len > buffer.len) { $ret -1; }
+    $while (i < request.payload.len) {
+        buffer[i] <- request.payload[i];
+        i += 1;
+    }
+    reply.payload <- buffer[0:i];
+    $ret 0;
+}
+
+$fn: ring_cases() -> int64 {
+    $var: ShmRing ring;
+    $var: ShmRingConfig cfg;
+    $var: str name <- "ipc-channels-test";
+    cfg.name <- name;
+    cfg.capacity_bytes <- 65536;
+    cfg.multi_producer <- false;
+    cfg.huge_pages <- false;
+    cfg.slot_align <- 64;
+    $if (ShmRing_create(&cfg, &ring) != 0) { $ret 1; }
+    $var: Arr[uint8:256] out;
+    $var: FrameHeader got;
+    $if (ShmRing_copy_out(&ring, out[0:256], &got) != 0) { $ret 2; }
+    $var: ShmLease lease;
+    $var: FrameHeader header;
+    $var: uint64 round <- 0;
+    # enough records to wrap the 64 KiB data area several times
+    $while (round < 4000) {
+        $var: uint32 size <- (1 + round % 150) as uint32;
+        $if (!ShmRing_claim(&ring, size, &lease)) { $ret 3; }
+        $var: &mut [uint8] body <- ShmRing_lease_view(&ring, &lease);
+        $if (body.len != size as uint64) { $ret 4; }
+        body[0] <- (round & 0xFF) as uint8;
+        body[body.len - 1] <- ((round >&s 3) & 0xFF) as uint8;
+        header.sequence_number <- round as uint32;
+        ShmRing_commit(&ring, &lease, &header);
+        $var: uint64 at <- 0;
+        $var: uint64 length <- 0;
+        $if (ShmRing_peek(&ring, &at, &length) != 1 || length != size as uint64 + 16) { $ret 5; }
+        $var: &[uint8] frame <- ShmRing_view(&ring, at, length);
+        $if (frame[length - 1] != ((round >&s 3) & 0xFF) as uint8) { $ret 6; }
+        $if (size > 1 && frame[16] != (round & 0xFF) as uint8) { $ret 7; }
+        $if (ipc_get_u32(frame, 8) != round) { $ret 8; }
+        $if (ShmRing_release(&ring) != 0) { $ret 9; }
+        round += 1;
+    }
+    # a full ring refuses a claim, an aborted lease is skipped, a record larger than the ring never fits
+    $var: uint64 claimed <- 0;
+    $while (ShmRing_claim(&ring, 1000, &lease)) {
+        ShmRing_abort(&ring, &lease);
+        claimed += 1;
+        $if (claimed > 1000) { $ret 10; }
+    }
+    $if (claimed == 0) { $ret 11; }
+    $var: uint64 at <- 0;
+    $var: uint64 length <- 0;
+    $if (ShmRing_peek(&ring, &at, &length) != 0) { $ret 12; }
+    $if (!ShmRing_claim(&ring, 1000, &lease)) { $ret 13; }
+    ShmRing_abort(&ring, &lease);
+    $if (ShmRing_claim(&ring, 70000, &lease)) { $ret 14; }
+    # the checked copy accepts what commit wrote: a header of 16 bytes and the payload
+    $if (ShmRing_peek(&ring, &at, &length) != 0) { $ret 15; }
+    $if (!ShmRing_claim(&ring, 100, &lease)) { $ret 16; }
+    $var: &mut [uint8] last <- ShmRing_lease_view(&ring, &lease);
+    last[0] <- 7;
+    header.sequence_number <- 99;
+    ShmRing_commit(&ring, &lease, &header);
+    $var: int64 copied <- ShmRing_copy_out(&ring, out[0:256], &got);
+    $if (copied != 116) {
+        $if (copied == 0) { $ret 17; }
+        $ret 18;
+    }
+    $if (got.sequence_number != 99 || got.payload_length != 100 || out[16] != 7) { $ret 19; }
+    ShmRing_close(&ring);
+    $ret 0;
+}
+
+$fn: client(&MultiLaneIpcBroker broker, &[uint8] lane) -> int64 {
+    $var: Arr[uint8:8192] rx;
+    $var: Arr[uint8:8192] frame;
+    $var: Arr[uint8:8192] message;
+    $var: Arr[uint8:4096] response;
+    $var: Arr[uint8:8192] scratch;
+    $var: IpcExchange x;
+    x.frame <- frame[0:8192];
+    x.message <- message[0:8192];
+    x.response <- response[0:4096];
+    x.scratch <- scratch[0:8192];
+    $var: IpcConnection c;
+    $if (MultiLaneIpcBroker_connect(broker, lane, SocketKind::SeqPacket as uint8, true, rx[0:8192], &c) != 0) { $ret 31; }
+    $if (ipc_connection_ping(&c, &x, 5000) != 0) { $ret 32; }
+    $var: ControlRequest request;
+    $var: ControlResponse reply;
+    $var: CapabilityTicket ticket;
+    $var: str operation <- "echo";
+    $var: str payload <- "twelve bytes";
+    request.operation <- operation;
+    request.target_group <- operation[0:0];
+    request.headers <- operation[0:0];
+    request.header_count <- 0;
+    request.payload <- payload;
+    $if (MultiLaneIpcBroker_send_request_with(&c, &request, 5000, &ticket, false, &x, &reply) != 0) { $ret 33; }
+    $if (reply.status_code != 200 || !equal(reply.payload, "twelve bytes")) { $ret 34; }
+    $var: str missing <- "absent";
+    request.operation <- missing;
+    $if (MultiLaneIpcBroker_send_request_with(&c, &request, 5000, &ticket, false, &x, &reply) != 0) { $ret 35; }
+    $if (reply.status_code != 404) { $ret 36; }
+    ipc_connection_close(&c);
+    $ret 0;
+}
+
+$fn: broker_cases() -> int64 {
+    $var: MultiLaneIpcBroker broker;
+    $var: str directory <- ".";
+    $if (MultiLaneIpcBroker_new(&broker, directory) != 0) { $ret 20; }
+    # an abstract name is shared by the whole machine: the process number keeps runs apart
+    $var: Arr[uint8:16] lane;
+    $var: uint64 pid <- $sys_call(39) as uint64;
+    $var: uint64 i <- 0;
+    $while (i < 12) {
+        lane[i] <- (97 + ((pid >&s (i * 2)) & 3)) as uint8;
+        i += 1;
+    }
+    $var: Arr[uint32:1] allowed;
+    allowed[0] <- $sys_call(107) as uint32;
+    $var: LaneConfig cfg;
+    LaneConfig_default(&cfg, lane[0:12], LaneRole::Worker as uint8);
+    cfg.abstract_namespace <- true;
+    cfg.max_frame_bytes <- 8192;
+    # an abstract lane open to anyone is refused
+    $if (MultiLaneIpcBroker_bind_lane_with(&broker, &cfg) >= 0) { $ret 21; }
+    cfg.allowed_uids <- allowed[0:1];
+    $if (MultiLaneIpcBroker_bind_lane_with(&broker, &cfg) != 0) { $ret 22; }
+    $var: uint8 context <- 0;
+    $var: str operation <- "echo";
+    $if (MultiLaneIpcBroker_register_handler(&broker, operation, &echo, &context) != 0) { $ret 23; }
+    $var: int64 child <- $sys_call(57);
+    $if (child < 0) { $ret 24; }
+    $if (child == 0) { $sys_call(231, client(&broker, lane[0:12])); }
+    $var: Arr[uint8:8192] rx;
+    $var: Arr[uint8:8192] frame;
+    $var: Arr[uint8:8192] message;
+    $var: Arr[uint8:4096] response;
+    $var: Arr[uint8:8192] scratch;
+    $var: IpcExchange x;
+    x.frame <- frame[0:8192];
+    x.message <- message[0:8192];
+    x.response <- response[0:4096];
+    x.scratch <- scratch[0:8192];
+    $var: IpcConnection c;
+    $var: PeerIdentity peer;
+    $var: int64 result <- 0;
+    $if (MultiLaneIpcBroker_accept(&broker, lane[0:12], rx[0:8192], 5000, &c, &peer) != 0) { result <- 25; }
+    $if (result == 0) {
+        $var: uint64 served <- 0;
+        $loop {
+            $if (MultiLaneIpcBroker_serve_one(&broker, lane[0:12], &c, &peer, &x, 5000) < 0) { $break; }
+            served += 1;
+        }
+        $if (served != 3) { result <- 26; }
+        ipc_connection_close(&c);
+        ipc_peer_release(&peer);
+    }
+    $var: Arr[uint32:1] status;
+    $if ($sys_call(61, child, status.ptr, 0, 0) != child) { $ret 27; }
+    $if (status[0] != 0) { $ret ((status[0] >&s 8) & 0xFF) as int64; }
+    $var: LaneStats stats;
+    $if (!MultiLaneIpcBroker_lane_stats(&broker, lane[0:12], &stats) || stats.frames_in != 3 || stats.connections != 1) { $ret 28; }
+    $if (MultiLaneIpcBroker_unbind_lane(&broker, lane[0:12]) != 0) { $ret 29; }
+    $ret result;
+}
+
+$static: TicketValidator validator;
+$static: TicketIssuer issuer;
+$static: MultiLaneIpcBroker guarded;
+
+# the claims of a ticket for this user and the operation "echo", valid for a minute around now
+$fn: claims_for(&mut TicketClaims claims, &mut [uint8] operations, &mut [uint8] holder, &[uint8] id, uint64 uid, uint64 now) {
+    ipc_put_u16(operations, 0, 4);
+    $var: str name <- "echo";
+    ipc_copy(operations, 2, name);
+    $var: str prefix <- "uid:";
+    $var: uint64 n <- ipc_copy(holder, 0, prefix);
+    $var: Arr[uint8:20] digits;
+    $var: uint64 d <- 0;
+    $var: uint64 v <- uid;
+    $loop {
+        digits[d] <- (48 + v % 10) as uint8;
+        d += 1;
+        v <- v // 10;
+        $if (v == 0) { $break; }
+    }
+    $while (d > 0) {
+        d -= 1;
+        holder[n] <- digits[d];
+        n += 1;
+    }
+    claims.ticket_id <- id;
+    claims.granted_to_instance <- holder[0:n];
+    claims.permitted_operations <- operations[0:6];
+    claims.operation_count <- 1;
+    claims.not_before_timestamp <- now - 30;
+    claims.expires_at_timestamp <- now + 60;
+    claims.nonce <- 7001;
+    claims.uses_remaining <- 2;
+    claims.key_id <- 0;
+    $ret;
+}
+
+$fn: ticket_cases() -> int64 {
+    $var: Arr[uint8:32] seed;
+    $var: uint64 i <- 0;
+    $while (i < 32) { seed[i] <- (i * 7 + 3) as uint8; i += 1; }
+    $if (TicketIssuer_new(seed[0:32], 5, &mut issuer) != 0) { $ret 40; }
+    $var: Arr[uint8:32] public_key;
+    $if (TicketIssuer_public_key(&issuer, public_key[0:32]) != 32) { $ret 41; }
+    TicketValidator_init(&mut validator, 0);
+    $var: uint64 now <- ipc_now_secs();
+    $var: uint64 uid <- $sys_call(107) as uint64;
+    $var: Arr[uint8:16] operations;
+    $var: Arr[uint8:32] holder;
+    $var: str id <- "ticket-one";
+    $var: TicketClaims claims;
+    claims_for(&mut claims, operations[0:16], holder[0:32], id, uid, now);
+    $var: CapabilityTicket ticket;
+    $if (TicketIssuer_issue(&issuer, &claims, &mut ticket) != 0) { $ret 42; }
+    $var: PeerIdentity peer;
+    peer.creds.uid <- uid as uint32;
+    $var: str echo_name <- "echo";
+    $var: str other <- "erase";
+    $if (TicketValidator_verify_for_peer(&mut validator, &ticket, echo_name, &peer, echo_name[0:0], now) != IPC_E_TICKET_SIGNATURE_INVALID) { $ret 43; }
+    $if (TicketValidator_add_key(&mut validator, 5, public_key[0:32]) != 0) { $ret 44; }
+    $if (TicketValidator_verify_for_peer(&mut validator, &ticket, other, &peer, other[0:0], now) != IPC_E_TICKET_OPERATION_DENIED) { $ret 45; }
+    $if (TicketValidator_verify_for_peer(&mut validator, &ticket, echo_name, &peer, echo_name[0:0], now + 61) != IPC_E_TICKET_EXPIRED) { $ret 46; }
+    peer.creds.uid <- uid as uint32 + 1;
+    $if (TicketValidator_verify_for_peer(&mut validator, &ticket, echo_name, &peer, echo_name[0:0], now) != IPC_E_PEER_CRED_DENIED) { $ret 47; }
+    peer.creds.uid <- uid as uint32;
+    # two uses, then no more
+    $if (TicketValidator_verify_for_peer(&mut validator, &ticket, echo_name, &peer, echo_name[0:0], now) != 0) { $ret 48; }
+    $if (TicketValidator_verify_for_peer(&mut validator, &ticket, echo_name, &peer, echo_name[0:0], now) != 0) { $ret 49; }
+    $if (TicketValidator_verify_for_peer(&mut validator, &ticket, echo_name, &peer, echo_name[0:0], now) != IPC_E_TICKET_REVOKED) { $ret 50; }
+    # a changed claim breaks the signature
+    ticket.claims.uses_remaining <- 0;
+    $if (TicketValidator_verify_for_peer(&mut validator, &ticket, echo_name, &peer, echo_name[0:0], now) != IPC_E_TICKET_SIGNATURE_INVALID) { $ret 51; }
+
+    # over a lane that requires tickets: a second ticket is accepted, a request without one is refused
+    claims.nonce <- 7002;
+    $if (TicketIssuer_issue(&issuer, &claims, &mut ticket) != 0) { $ret 52; }
+    $var: str directory <- ".";
+    $if (MultiLaneIpcBroker_new(&mut guarded, directory) != 0) { $ret 53; }
+    $var: Arr[uint8:16] lane;
+    $var: uint64 pid <- $sys_call(39) as uint64;
+    i <- 0;
+    $while (i < 12) {
+        lane[i] <- (101 + ((pid >&s (i * 2)) & 3)) as uint8;
+        i += 1;
+    }
+    $var: Arr[uint32:1] allowed;
+    allowed[0] <- uid as uint32;
+    $var: LaneConfig cfg;
+    LaneConfig_default(&mut cfg, lane[0:12], LaneRole::Daemon as uint8);
+    cfg.abstract_namespace <- true;
+    cfg.max_frame_bytes <- 8192;
+    cfg.allowed_uids <- allowed[0:1];
+    # tickets are required of a daemon lane and need a validator
+    $if (MultiLaneIpcBroker_bind_lane_with(&mut guarded, &cfg) != IPC_E_INVALID_CONFIG) { $ret 54; }
+    MultiLaneIpcBroker_set_validator(&mut guarded, &mut validator);
+    $if (MultiLaneIpcBroker_bind_lane_with(&mut guarded, &cfg) != 0) { $ret 55; }
+    $var: uint8 context <- 0;
+    $if (MultiLaneIpcBroker_register_handler(&mut guarded, echo_name, &echo, &context) != 0) { $ret 56; }
+    $var: int64 child <- $sys_call(57);
+    $if (child < 0) { $ret 57; }
+    $var: Arr[uint8:8192] rx;
+    $var: Arr[uint8:8192] frame;
+    $var: Arr[uint8:8192] message;
+    $var: Arr[uint8:4096] response;
+    $var: Arr[uint8:8192] scratch;
+    $var: IpcExchange x;
+    x.frame <- frame[0:8192];
+    x.message <- message[0:8192];
+    x.response <- response[0:4096];
+    x.scratch <- scratch[0:8192];
+    $var: IpcConnection c;
+    $if (child == 0) {
+        $if (MultiLaneIpcBroker_connect(&mut guarded, lane[0:12], SocketKind::SeqPacket as uint8, true, rx[0:8192], &mut c) != 0) { $sys_call(231, 61); }
+        $var: ControlRequest request;
+        $var: ControlResponse reply;
+        $var: str payload <- "guarded";
+        request.operation <- echo_name;
+        request.target_group <- echo_name[0:0];
+        request.headers <- echo_name[0:0];
+        request.header_count <- 0;
+        request.payload <- payload;
+        $if (MultiLaneIpcBroker_send_request_with(&mut c, &request, 5000, &ticket, true, &mut x, &mut reply) != 0) { $sys_call(231, 62); }
+        $if (reply.status_code != 200 || !equal(reply.payload, "guarded")) { $sys_call(231, 63); }
+        $if (MultiLaneIpcBroker_send_request_with(&mut c, &request, 5000, &ticket, false, &mut x, &mut reply) != 0) { $sys_call(231, 64); }
+        $if (reply.status_code == 200) { $sys_call(231, 65); }
+        $sys_call(231, 0);
+    }
+    $var: PeerIdentity from;
+    $var: int64 result <- 0;
+    $if (MultiLaneIpcBroker_accept(&mut guarded, lane[0:12], rx[0:8192], 5000, &mut c, &mut from) != 0) { result <- 58; }
+    $if (result == 0) {
+        $if (MultiLaneIpcBroker_serve_one(&mut guarded, lane[0:12], &mut c, &from, &mut x, 5000) != FrameType::Request as int64) { result <- 59; }
+        $if (result == 0 && MultiLaneIpcBroker_serve_one(&mut guarded, lane[0:12], &mut c, &from, &mut x, 5000) != IPC_E_TICKET_OPERATION_DENIED) { result <- 60; }
+        ipc_connection_close(&mut c);
+        ipc_peer_release(&mut from);
+    }
+    $var: Arr[uint32:1] status;
+    $if ($sys_call(61, child, status.ptr, 0, 0) != child) { $ret 66; }
+    $if (status[0] != 0) { $ret ((status[0] >&s 8) & 0xFF) as int64; }
+    MultiLaneIpcBroker_unbind_lane(&mut guarded, lane[0:12]);
+    $ret result;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: int64 r <- ring_cases();
+    $if (r != 0) { $ret r; }
+    r <- broker_cases();
+    $if (r != 0) { $ret r; }
+    $ret ticket_cases();
+}

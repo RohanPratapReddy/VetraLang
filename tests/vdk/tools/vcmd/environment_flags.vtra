@@ -1,0 +1,63 @@
+$lang: 6;
+# `vetra` takes only harmless compiler words from VETRAC_FLAGS: a word that removes a check, reads another source, replaces the prelude,
+# widens trust or changes a protection scope has to stand on the command line (VF-21).
+
+$import: ../../../../vetra/vdk/tools/vcmd/matrix/report::*;
+$import: ../../../../vetra/vdk/tools/vcmd/matrix/compile::*;
+
+$fn: taken(text: str) -> int64 {
+    $var: Ctx c <- ctx_new();
+    $var: $list[str] out <- [];
+    $ret environment_flags(&mut c, text, &mut out);
+}
+
+$test: "words that weaken a compile are refused" {
+    $var: $list[str] words <- ["--privilege=off", "--no-privilege-check", "--bypass=permit", "--bypass-level=hosted", "--compiler-library", "--seed-dialect", "--legacy-shift", "--no-prelude", "--prelude=other.vtra", "--with=other.vtra", "--entry=other", "--sync=ignore", "--profile=release", "--seal=off", "--no-seal", "--test", "--lib", "other.vtra", "-o", "--config"];
+    $var: uint64 i <- 0;
+    $while (i < words.len()) {
+        $assert(taken(words[i]) == ST_USAGE);
+        $assert(taken("-O2 " + words[i]) == ST_USAGE);
+        i <- i + 1;
+    }
+}
+
+$test: "a quoted weakening word is refused" {
+    $assert(taken("'--privilege=off'") == ST_USAGE);
+    $assert(taken("--privilege\"=off\"") == ST_USAGE);
+}
+
+$test: "codegen words other than the level and no link time optimisation are refused" {
+    $assert(taken("-C /elsewhere") == ST_USAGE);
+    $assert(taken("-C lto=thin") == ST_USAGE);
+    $assert(taken("-C") == ST_USAGE);
+}
+
+$test: "harmless words are taken in order" {
+    $var: Ctx c <- ctx_new();
+    $var: $list[str] out <- [];
+    $assert(environment_flags(&mut c, "-O2 -C opt-level=1 --lto=off --check --stats", &mut out) == ST_OK);
+    $assert(out.len() == 6);
+    $assert(out[0] == "-O2");
+    $assert(out[1] == "-C");
+    $assert(out[2] == "opt-level=1");
+    $assert(out[5] == "--stats");
+}
+
+$test: "an empty variable adds nothing" {
+    $var: Ctx c <- ctx_new();
+    $var: $list[str] out <- [];
+    $assert(environment_flags(&mut c, "", &mut out) == ST_OK);
+    $assert(out.len() == 0);
+}
+
+$test: "an unterminated quote is refused" {
+    $assert(taken("'--check") == ST_USAGE);
+}
+
+$test: "the compile command refuses before it starts the compiler" {
+    $var: Ctx c <- ctx_new();
+    c.host.push("VETRAC_FLAGS=--privilege=off");
+    $var: $list[str] args <- ["absent.vtra", "--check"];
+    $assert(compile_command(&mut c, &args, CM_COMPILE) == ST_USAGE);
+    $assert(c.errors == 1);
+}

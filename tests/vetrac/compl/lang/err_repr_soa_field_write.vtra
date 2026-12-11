@@ -1,0 +1,9 @@
+# ERR: "a[i]" of an "@repr(soa)" array is a gathered copy of the row, not a place in the array, so a write to one of its fields would land in
+# the temporary and never reach a column. The write is refused with the fix: the column is named, "a.<field>[i] <- v", which writes exactly
+# the byte a read of "a[i].<field>" would have returned (inheritance-and-composition.md 8.3)
+@repr(soa) $struct: P { int64 a; int64 b; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Arr[P:4] v;
+    v[2].a <- 9;
+    $ret 0;
+}

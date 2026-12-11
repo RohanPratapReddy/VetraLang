@@ -1,0 +1,154 @@
+$lang: 6;
+# damaged wire and file input: valid seeds are mutated many times and fed to every decoder. A decoder may refuse or
+# accept, but the program must survive every case (an arithmetic or bounds trap would end it).
+$import: ./expect;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+$struct: noise { uint64 state; }
+$fn: next(&mut noise n, uint64 below) -> uint64 {
+    n.state <- n.state ^ (n.state <&s 13);
+    n.state <- n.state ^ (n.state >&s 7);
+    n.state <- n.state ^ (n.state <&s 17);
+    $ret n.state % below;
+}
+$fn: mutate(&mut noise n, &$list[uint8] seed) -> $list[uint8] {
+    $var: $list[uint8] out <- vndi_bytes_slice(seed, 0, seed.len());
+    $var: uint64 changes <- next(n, 6) + 1;
+    $var: uint64 i <- 0;
+    $while (i < changes) {
+        $var: uint64 kind <- next(n, 6);
+        $if (out.len() == 0) { out.push(next(n, 256) as uint8); }
+        $else $if (kind == 0) { $var: uint64 at <- next(n, out.len()); out[at] <- out[at] ^ ((1 <&s next(n, 8)) as uint8); }
+        $else $if (kind == 1) { out[next(n, out.len())] <- next(n, 256) as uint8; }
+        $else $if (kind == 2) { out[next(n, out.len())] <- 255; }
+        $else $if (kind == 3) { $var: uint64 cut <- next(n, out.len()) + 1; $var: uint64 k <- 0; $while (k < cut && out.len() > 0) { out.pop(); k <- k + 1; } }
+        $else $if (kind == 4) { out.push(next(n, 256) as uint8); }
+        $else { $var: uint64 at <- next(n, out.len()); $var: uint64 from <- next(n, out.len()); out[at] <- out[from]; }
+        i <- i + 1;
+    }
+    $ret out;
+}
+$fn: text_of(&$list[uint8] b) -> str { $ret vndi_list_str(b); }
+
+$fn: dns_seed() -> $list[uint8] {
+    # reply with one question for host.test, a canonical name and an address behind compression pointers
+    $ret unhex("123485800001000200000000" + "04686f7374047465737400" + "00010001" + "c00c0005000100000100000704616c6961c011" + "c027000100010000010000" + "04c0000201");
+}
+$fn: ldap_seed() -> $list[uint8] {
+    $var: $list[uint8] value;
+    vndi_ber_put_text(&mut value, 4, "ada");
+    $var: $list[uint8] one;
+    vndi_ber_put_text(&mut one, 4, "cn");
+    vndi_ber_put(&mut one, 49, &value);
+    $var: $list[uint8] list;
+    vndi_ber_put(&mut list, 48, &one);
+    $var: $list[uint8] op;
+    vndi_ber_put_text(&mut op, 4, "cn=ada,dc=test");
+    vndi_ber_put(&mut op, 48, &list);
+    $var: $list[uint8] body;
+    vndi_ber_put_number(&mut body, 2, 7);
+    vndi_ber_put(&mut body, 100, &op);
+    $var: $list[uint8] out;
+    vndi_ber_put(&mut out, 48, &body);
+    $ret out;
+}
+$fn: statement_seed() -> $list[uint8] {
+    $var: record_statement s;
+    s.mount_identity <- "disk";
+    s.full_name <- "disk/item";
+    s.schema_number <- 1000;
+    s.schema_version <- 1;
+    $var: $list[uint8] empty;
+    s.value_digest <- vndi_digest(&empty);
+    s.sequence <- 5;
+    s.issued_at <- 6;
+    s.expires_at <- 7;
+    s.signer_id <- "tester";
+    $ret vndi_statement_bytes(&s);
+}
+
+$fn: dns_case(&$list[uint8] m) -> bool { $match (vndi_dns_parse(m, 4660, "host.test", 1)) { Err(_) => { $ret false; } Ok(_) => { $ret true; } } }
+$fn: ldap_case(&$list[uint8] m) -> bool {
+    $match (vndi_ldap_frame(m, 65536)) { Err(_) => { } Ok(_) => { } }
+    $var: ldap_link l;
+    l.descriptor <- -1;
+    $var: ldap_answer a;
+    $match (vndi_ldap_consume(&mut l, m, 7, 10, &mut a)) { Err(_) => { $ret false; } Ok(_) => { $ret true; } }
+}
+$fn: statement_case(&$list[uint8] m) -> bool { $match (vndi_statement_decode(m)) { Err(_) => { $ret false; } Ok(_) => { $ret true; } } }
+$fn: file_case(&$list[uint8] m) -> bool { $match (vndi_file_unpack(m)) { Err(_) => { $ret false; } Ok(_) => { $ret true; } } }
+$fn: record_case(&$list[uint8] m) -> bool {
+    $var: schema_descriptor s <- schema_descriptor::new(1000, "thing", 1).text("label", 64);
+    $var: record_value r;
+    r.schema_number <- 1000;
+    r.schema_version <- 1;
+    r.encoded <- vndi_bytes_slice(m, 0, m.len());
+    $match (vndi_record_verify(&s, &r)) { Err(_) => { $ret false; } Ok(_) => { $ret true; } }
+}
+$fn: yaml_case(&$list[uint8] m) -> bool { $match (vndi_yaml_parse(m)) { Err(_) => { $ret false; } Ok(_) => { $ret true; } } }
+$fn: policy_case(&$list[uint8] m) -> bool { $match (naming_policy::from_text(m)) { Err(_) => { $ret false; } Ok(_) => { $ret true; } } }
+$fn: ldif_case(&$list[uint8] m) -> bool { $match (vndi_parse_ldif(m)) { Err(_) => { $ret false; } Ok(_) => { $ret true; } } }
+$fn: zone_case(&$list[uint8] m) -> bool {
+    $var: $list[str] origin;
+    origin.push("test");
+    $match (vndi_parse_zone(m, &origin)) { Err(_) => { $ret false; } Ok(_) => { $ret true; } }
+}
+$fn: url_case(&$list[uint8] m) -> bool { $match (naming_url::parse(text_of(m))) { Err(_) => { $ret false; } Ok(_) => { $ret true; } } }
+$fn: name_case(&$list[uint8] m) -> bool { $match (composite_name::parse(text_of(m))) { Err(_) => { $ret false; } Ok(_) => { $ret true; } } }
+$fn: dn_case(&$list[uint8] m) -> bool { $match (distinguished_name::parse(text_of(m))) { Err(_) => { $ret false; } Ok(_) => { $ret true; } } }
+$fn: filter_case(&$list[uint8] m) -> bool { $match (filter::parse(text_of(m))) { Err(_) => { $ret false; } Ok(q) => { $var: filter f <- q; $match (vndi_ldap_filter(&f)) { Err(_) => { } Ok(_) => { } } $ret true; } } }
+
+$fn: campaign(&mut tally t, &mut noise n, str label, &$list[uint8] seed, $fn(&$list[uint8]) -> bool decoder, uint64 rounds) -> void {
+    say(label + " ");
+    expect(t, label + "_seed", decoder(seed));
+    $var: uint64 accepted <- 0;
+    $var: uint64 i <- 0;
+    $var: $list[uint8] current <- vndi_bytes_slice(seed, 0, seed.len());
+    $while (i < rounds) {
+        $var: $list[uint8] m <- mutate(n, &current);
+        $if (decoder(&m)) { accepted <- accepted + 1; }
+        # now and then keep a damaged case as the next starting point, otherwise return to the seed
+        $if (next(n, 8) == 0 && m.len() < 4096) { current <- m; } $else $if (next(n, 8) == 0) { current <- vndi_bytes_slice(seed, 0, seed.len()); }
+        i <- i + 1;
+    }
+    say(str_from_u64(accepted) + "/" + str_from_u64(rounds) + " accepted\n");
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: tally t;
+    $var: noise n;
+    n.state <- 88172645463325252;
+    $var: uint64 rounds <- 4000;
+    $var: $list[uint8] s <- dns_seed();
+    campaign(&mut t, &mut n, "dns", &s, dns_case, rounds);
+    s <- ldap_seed();
+    campaign(&mut t, &mut n, "ldap", &s, ldap_case, rounds);
+    s <- statement_seed();
+    campaign(&mut t, &mut n, "statement", &s, statement_case, rounds);
+    $var: provider_entry e;
+    e.value.kind <- value_kind::context_kind;
+    s <- vndi_file_pack(&e);
+    campaign(&mut t, &mut n, "stored_entry", &s, file_case, rounds);
+    $var: schema_descriptor schema <- schema_descriptor::new(1000, "thing", 1).text("label", 64);
+    $var: record_writer w <- record_writer::begin(&schema);
+    $match (w.text("seed")) { Ok(_) => { } Err(_) => { } }
+    $match (w.finish()) { Err(_) => { expect(&mut t, "record_seed_build", false); } Ok(r) => { s <- vndi_bytes_slice(&r.encoded, 0, r.encoded.len()); } }
+    campaign(&mut t, &mut n, "record", &s, record_case, rounds);
+    s <- vndi_bytes_of("a:\n  b: [ \"c\", d ]\n  e:\n    - { f: 1 }\n    - g\n");
+    campaign(&mut t, &mut n, "yaml", &s, yaml_case, rounds);
+    s <- vndi_bytes_of("version: 1\nschemes:\n  - scheme: dns\n    endpoints: [ \"192.0.2.53:53\" ]\n    addresses: [ \"10.0.0.0/8\", \"fd00::/8\" ]\n");
+    campaign(&mut t, &mut n, "policy", &s, policy_case, rounds);
+    s <- vndi_bytes_of("version: 1\ndn: cn=ada,dc=test\ncn: a\n da\nsn:: YWRh\n\n");
+    campaign(&mut t, &mut n, "ldif", &s, ldif_case, rounds);
+    s <- vndi_bytes_of("$ORIGIN test.\n$TTL 300\nhost IN A 192.0.2.1\n  IN TXT \"a b\"\nmail 60 MX 10 host\n");
+    campaign(&mut t, &mut n, "zone", &s, zone_case, rounds);
+    s <- vndi_bytes_of("ldap://[fd00::1]:389/a/b");
+    campaign(&mut t, &mut n, "url", &s, url_case, rounds);
+    s <- vndi_bytes_of("a/\"b/c\"/d\\/e");
+    campaign(&mut t, &mut n, "name", &s, name_case, rounds);
+    s <- vndi_bytes_of("cn=a\\2cb+sn=c,dc=test");
+    campaign(&mut t, &mut n, "dn", &s, dn_case, rounds);
+    s <- vndi_bytes_of("(&(cn=a*b*c)(|(sn>=x)(!(o:dn:2.5.13.2:=\\28y))))");
+    campaign(&mut t, &mut n, "filter", &s, filter_case, rounds);
+    $ret done(&t);
+}

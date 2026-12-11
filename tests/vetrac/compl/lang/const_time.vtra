@@ -1,0 +1,31 @@
+$const_time $fn: mask(secret_choice: uint64) -> uint64 { $ret 0 - (secret_choice & 1); }
+$const_time $fn: choose($secret uint64 c, $secret uint64 a, $secret uint64 b) -> uint64 {
+    $ret ct_select(0 - (c & 1), a, b);
+}
+$const_time $fn: same($secret &[uint8] a, $secret &[uint8] b) -> bool {
+    $if (a.len != b.len) { $ret false; }
+    $var: uint64 acc <- 0;
+    $var: uint64 i <- 0;
+    $while (i < a.len) { acc <- acc | ((a[i] ^ b[i]) as uint64); i <- i + 1; }
+    $ret $declassify(acc) == 0;
+}
+$const_time $fn: open($secret uint64 v) -> uint64 { $ret $declassify(v); }
+$const_time $fn: under($secret uint64 a) -> uint64 { $ret a - 5; }
+$const_time $fn: wipe($secret &[uint8] a) { secure_zero(a.ptr, a.len); }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (choose(1, 10, 20) != 10 || choose(0, 10, 20) != 20) { $ret 1; }
+    $if (ct_mask_nonzero(0) != 0 || ct_mask_nonzero(7) != 0xFFFFFFFFFFFFFFFF) { $ret 2; }
+    $if (ct_mask_eq(3, 3) != 0xFFFFFFFFFFFFFFFF || ct_mask_eq(3, 4) != 0) { $ret 3; }
+    $var: uint64 big <- 0x8000000000000001; $var: uint64 one <- 1;
+    $if (ct_mask_lt(one, big) != 0xFFFFFFFFFFFFFFFF || ct_mask_lt(big, one) != 0 || ct_mask_lt(one, one) != 0 || ct_mask_lt(0, big) != 0xFFFFFFFFFFFFFFFF) { $ret 4; }
+    $var: Arr[uint8:4] x; $var: Arr[uint8:4] y; x[2] <- 9; y[2] <- 9;
+    $if (!same(x[0:4], y[0:4])) { $ret 5; }
+    y[3] <- 1;
+    $if (same(x[0:4], y[0:4])) { $ret 6; }
+    $if (open(4) != 4) { $ret 7; }
+    $if ($declassify(under(1)) != 0xFFFFFFFFFFFFFFFC) { $ret 8; }
+    wipe(x[0:4]);
+    $if (x[2] != 0) { $ret 9; }
+    $if (open(4) == 4) { $ret 0; }
+    $ret 10;
+}

@@ -1,0 +1,66 @@
+$lang: 6;
+# flags: --float=scalar
+# Summary, interval and change detection on known samples, and the state machine checks.
+$import: ../../../../../vetra/vdk/engines/testing/vpi;
+
+$var: BenchWork work;
+$var: StmacModel model;
+
+$fn: near(a: float64, b: float64, within: float64) -> bool {
+    $ret a - b <= within && b - a <= within;
+}
+
+$fn: statistics(w: &mut BenchWork) -> int32 {
+    $var: Arr[float64:10] base <- [10.0, 12.0, 11.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0];
+    $var: Arr[float64:10] slow <- [30.0, 32.0, 31.0, 33.0, 34.0, 35.0, 36.0, 37.0, 38.0, 90.0];
+    $var: BenchSummary s;
+    $if (bench_summarize(&base, 10, w, &mut s) != TestEngineError::Ok) { $ret 1; }
+    $if (s.minimum != 10.0 || s.maximum != 19.0 || !near(s.mean, 14.5, 0.000001) || !near(s.median, 14.5, 0.000001)) { $ret 2; }
+    $if (!near(s.q_first, 12.25, 0.000001) || !near(s.q_third, 16.75, 0.000001) || !near(s.std_dev, 3.02765035409749, 0.000001)) { $ret 3; }
+    $if (bench_summarize(&slow, 10, w, &mut s) != TestEngineError::Ok || s.severe_outliers != 1 || s.mild_outliers != 0) { $ret 4; }
+    $if (bench_summarize(&base, 1, w, &mut s) != TestEngineError::TooFewSamples) { $ret 5; }
+    $if (bench_summarize(&base, 11, w, &mut s) != TestEngineError::CapacityReached) { $ret 6; }
+    $var: ConfidenceInterval a;
+    $var: ConfidenceInterval b;
+    $if (bench_bootstrap_median(&base, 10, 500, 0.025, 7, w, &mut a) != TestEngineError::Ok) { $ret 7; }
+    $if (bench_bootstrap_median(&base, 10, 500, 0.025, 7, w, &mut b) != TestEngineError::Ok || a.low != b.low || a.high != b.high) { $ret 8; }
+    $if (!(a.low >= 10.0 && a.low < 14.5 && a.high > 14.5 && a.high <= 19.0)) { $ret 9; }
+    $if (bench_bootstrap_median(&base, 10, 99, 0.025, 7, w, &mut a) != TestEngineError::InvalidArgument) { $ret 10; }
+    $if (bench_bootstrap_median(&base, 10, 10001, 0.025, 7, w, &mut a) != TestEngineError::CapacityReached) { $ret 11; }
+    $var: BenchComparison c;
+    $if (bench_compare(&base, 10, &slow, 10, 0.05, w, &mut c) != TestEngineError::Ok || c.change != BenchChange::Regression) { $ret 12; }
+    # every current sample is larger: U is 100, the score 50 over the root of 175
+    $if (!near(c.p_value, 0.000157052, 0.000001)) { $ret 13; }
+    $if (bench_compare(&slow, 10, &base, 10, 0.05, w, &mut c) != TestEngineError::Ok || c.change != BenchChange::Improvement) { $ret 14; }
+    $if (bench_compare(&base, 10, &base, 10, 0.05, w, &mut c) != TestEngineError::Ok || c.change != BenchChange::Unchanged || !near(c.p_value, 1.0, 0.000001)) { $ret 15; }
+    $if (bench_compare(&base, 7, &slow, 10, 0.05, w, &mut c) != TestEngineError::TooFewSamples) { $ret 16; }
+    $var: float64 zero <- 0.0;
+    base[3] <- zero / zero;
+    $if (bench_compare(&base, 10, &slow, 10, 0.05, w, &mut c) != TestEngineError::InvalidArgument) { $ret 17; }
+    # erfc on both sides of the switch
+    $if (!near(bench_erfc(0.5), 0.479500122186953, 0.000000000001) || !near(bench_erfc(0.0), 1.0, 0.000000000001)) { $ret 18; }
+    $if (!near(bench_erfc(1.999999999), 0.004677735, 0.000000001) || !near(bench_erfc(2.0), 0.00467773498104727, 0.0000000000001)) { $ret 19; }
+    $ret 0;
+}
+
+$fn: machine(m: &mut StmacModel) -> int32 {
+    $if (stmac_init(m, 0, 0) != TestEngineError::StateOutOfRange || stmac_init(m, 257, 0) != TestEngineError::CapacityReached) { $ret 20; }
+    $if (stmac_init(m, 4, 0) != TestEngineError::Ok) { $ret 21; }
+    $if (stmac_declare(m, 0, 1, 5) != TestEngineError::Ok || stmac_declare(m, 1, 0, 6) != TestEngineError::Ok) { $ret 22; }
+    $if (stmac_declare(m, 3, 4, 0) != TestEngineError::StateOutOfRange || !stmac_deterministic(m)) { $ret 23; }
+    $var: Arr[uint32:1] states;
+    $if (stmac_unreachable(m, &mut states) != 2 || states[0] != 2) { $ret 24; }
+    $if (stmac_observe(m, 0, 1, 5) != TestEngineError::Ok || stmac_observe(m, 0, 1, 6) != TestEngineError::UndeclaredTransition) { $ret 25; }
+    $var: Arr[uint64:4] edges;
+    $if (stmac_uncovered(m, &mut edges) != 1 || edges[0] != 1) { $ret 26; }
+    $if (stmac_declare(m, 0, 2, 5) != TestEngineError::Ok || stmac_deterministic(m)) { $ret 27; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: int32 code <- 0;
+    $unsafe { code <- statistics(&mut work); }
+    $if (code != 0) { $ret code; }
+    $unsafe { code <- machine(&mut model); }
+    $ret code;
+}

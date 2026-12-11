@@ -1,0 +1,125 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$fn: text(ptr p, int64 n) -> void {
+    $var: int64 i <- 0;
+    $var: int64 k <- 0;
+    $while (i < n) {
+        $var: int64 w <- (k * 7 + k // 3) % 11;
+        $var: int64 j <- 0;
+        $while (j < 3 + w % 4 && i < n) { store_u8(p + i, (97 + (w + j) % 20) as uint8); i <- i + 1; j <- j + 1; }
+        $if (i < n) { store_u8(p + i, 32); i <- i + 1; }
+        k <- k + 1;
+    }
+}
+$fn: roundtrip(int64 codec, ptr src, int64 n, ptr fr, ptr back, int64 fcap) -> int64 {
+    $var: int64 fl <- 0;
+    $if (codec == CD_SOA_SPLIT) { fl <- st_compress_soa(src, n, 4, fr, fcap, 1); }
+    $if (codec == CD_CHAIN) { fl <- st_compress_chain(src, n, CD_BYTE_SHUFFLE, 4, 0, fr, fcap, 1); }
+    $if (codec == 40) { fl <- st_compress_chain(src, n, CD_XOR_STRIDE, 4, 1, fr, fcap, 1); }
+    $if (codec == CD_TOKEN_RANK) { fl <- st_compress_token(src, n, fr, fcap, 1); }
+    $if (codec == CD_REPAIR) { fl <- st_compress_repair(src, n, fr, fcap, 1); }
+    $if (fl < 0) { $ret 100; }
+    $var: int64 d <- st_decode(fr, fl, back, n + 64);
+    $if (d != n) { $ret 101; }
+    $if (!vm_mem_eq(src, back, n)) { $ret 102; }
+    $ret 0;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    $var: int64 N <- 20000;
+    $var: ptr src <- $sys_mmap(1 <&s 20) as ptr;
+    $var: ptr back <- $sys_mmap(1 <&s 20) as ptr;
+    $var: ptr fr <- $sys_mmap(1 <&s 21) as ptr;
+    text(src, N);
+    $var: int64 r <- roundtrip(CD_SOA_SPLIT, src, N, fr, back, 1 <&s 21);
+    $if (r != 0) { $ret 2; }
+    r <- roundtrip(CD_CHAIN, src, N, fr, back, 1 <&s 21);
+    $if (r != 0) { $ret 3; }
+    r <- roundtrip(40, src, N, fr, back, 1 <&s 21);
+    $if (r != 0) { $ret 4; }
+    r <- roundtrip(CD_TOKEN_RANK, src, N, fr, back, 1 <&s 21);
+    $if (r != 0) { $ret 5; }
+    $var: int64 tl <- st_compress_token(src, N, fr, 1 <&s 21, 0);
+    $if (tl <= 0 || tl > N // 2) { $ret 6; }
+    r <- roundtrip(CD_REPAIR, src, N, fr, back, 1 <&s 21);
+    $if (r != 0) { $ret 7; }
+    $var: int64 rl <- st_compress_repair(src, N, fr, 1 <&s 21, 0);
+    $if (rl <= 0 || rl > N * 3 // 4) { $ret 8; }
+    # zstd container and vlz through compress_with-like direct calls
+    $var: ptr pay <- $sys_mmap(1 <&s 21) as ptr;
+    $var: ptr noparam <- $sys_mmap(4096) as ptr;
+    $var: int64 pl <- st_enc_zstd(src, N, pay, 1 <&s 21);
+    $if (pl < 0) { $ret 9; }
+    $var: int64 fl <- st_frame_write(fr, 1 <&s 21, CD_ZSTD, ST_DTYPE_BYTES, 1, N, N, noparam, 0, pay, pl);
+    $if (st_decode(fr, fl, back, N + 64) != N || !vm_mem_eq(src, back, N)) { $ret 10; }
+    vm_mem_zero(back, 5000); 
+    $var: ptr zeros <- $sys_mmap(1 <&s 20) as ptr;
+    $var: int64 zi <- 0;
+    $while (zi < 300000) { store_u8(zeros + zi, 7); zi <- zi + 1; }
+    pl <- st_enc_zstd(zeros, 300000, pay, 1 <&s 21);
+    $if (pl > 100 || pl < 0) { $ret 11; }
+    fl <- st_frame_write(fr, 1 <&s 21, CD_ZSTD, ST_DTYPE_BYTES, 1, 300000, 300000, noparam, 0, pay, pl);
+    $if (st_decode(fr, fl, back, 300064) != 300000 || !vm_mem_eq(zeros, back, 300000)) { $ret 12; }
+    pl <- st_enc_vlz(src, N, pay, 1 <&s 21);
+    $if (pl <= 0 || pl > N * 3 // 4) { $ret 13; }
+    fl <- st_frame_write(fr, 1 <&s 21, CD_VLZ, ST_DTYPE_BYTES, 1, N, N, noparam, 0, pay, pl);
+    $if (st_decode(fr, fl, back, N + 64) != N || !vm_mem_eq(src, back, N)) { $ret 14; }
+    # a back reference past the start is refused
+    store_u8(pay, 0); store_u8(pay + 1, 2); store_u8(pay + 2, 9); store_u8(pay + 3, 0);
+    fl <- st_frame_write(fr, 1 <&s 21, CD_VLZ, ST_DTYPE_BYTES, 1, 5, 5, noparam, 0, pay, 4);
+    $if (st_decode(fr, fl, back, 100) >= 0) { $ret 15; }
+    # a frame of a compressed zstd block needs the provider
+    store_u8(pay + 9, 5); store_u8(pay + 10, 0); store_u8(pay + 11, 0);
+    st_wr32(pay, 0, 0xFD2FB528); store_u8(pay + 4, 0xA0); st_wr32(pay, 5, 5);
+    store_u8(pay + 9, 0x15); store_u8(pay + 10, 0); store_u8(pay + 11, 0);
+    fl <- st_frame_write(fr, 1 <&s 21, CD_ZSTD, ST_DTYPE_BYTES, 1, 5, 5, noparam, 0, pay, 13);
+    $if (st_decode(fr, fl, back, 100) != 0 - 8390) { $ret 16; }
+    # succinct: balanced parentheses and a tree
+    $var: ptr bits <- $sys_mmap(4096) as ptr;
+    vm_mem_zero(bits, 64);
+    st_bits_put(bits, 0, 1, 1); st_bits_put(bits, 1, 1, 1); st_bits_put(bits, 3, 1, 1);
+    fl <- st_compress_bits(CD_BALANCED, bits, 6, 64, fr, 1 <&s 21, 1);
+    $if (fl < 0) { $ret 17; }
+    $if (st_decode(fr, fl, back, 100) < 0) { $ret 18; }
+    $if (st_bp_find_close(bits, 6, 1) != 2 || st_bp_find_close(bits, 6, 0) != 5 || st_bp_enclose(bits, 6, 1) != 0) { $ret 19; }
+    vm_mem_zero(bits, 64);
+    st_bits_put(bits, 0, 1, 1);
+    fl <- st_compress_bits(CD_BALANCED, bits, 3, 64, fr, 1 <&s 21, 1);
+    $if (st_decode(fr, fl, back, 100) >= 0) { $ret 20; }
+    # louds of a tree: root with two children, the first with one child
+    $var: ptr deg <- $sys_mmap(4096) as ptr;
+    vm_wr32(deg, 0, 2); vm_wr32(deg, 4, 1); vm_wr32(deg, 8, 0); vm_wr32(deg, 12, 0);
+    $var: int64 nb <- st_louds_build(deg, 4, bits);
+    $if (nb != 9) { $ret 21; }
+    fl <- st_compress_bits(CD_LOUDS, bits, nb, 64, fr, 1 <&s 21, 1);
+    $if (fl < 0 || st_decode(fr, fl, back, 100) < 0) { $ret 22; }
+    $if (st_louds_degree(bits, nb, 64, 1) != 2 || st_louds_degree(bits, nb, 64, 2) != 1 || st_louds_degree(bits, nb, 64, 3) != 0) { $ret 23; }
+    $if (st_louds_first_child(bits, nb, 64, 1) != 2 || st_louds_first_child(bits, nb, 64, 2) != 4 || st_louds_first_child(bits, nb, 64, 3) != 0) { $ret 24; }
+    $if (st_louds_parent(bits, nb, 64, 2) != 1 || st_louds_parent(bits, nb, 64, 3) != 1 || st_louds_parent(bits, nb, 64, 4) != 2) { $ret 25; }
+    # csr rows
+    $var: ptr g <- $sys_mmap(1 <&s 16) as ptr;
+    $var: int64 nn <- 200;
+    st_wr32(g, 0, nn);
+    $var: int64 m <- 0;
+    $var: int64 v <- 0;
+    st_wr32(g, 8, 0);
+    $while (v < nn) {
+        $var: int64 e <- 0;
+        $while (e < v % 5) { st_wr32(g, 8 + (nn + 1) * 4 + m * 4, (v % 50) + e * 20); m <- m + 1; e <- e + 1; }
+        st_wr32(g, 8 + (v + 1) * 4, m);
+        v <- v + 1;
+    }
+    st_wr32(g, 4, m);
+    $var: int64 gl <- 8 + 4 * (nn + 1) + 4 * m;
+    fl <- st_compress_csr(g, gl, fr, 1 <&s 21, 1);
+    $if (fl < 0) { $ret 26 + 0 * 0 + (0 - fl) * 0; }
+    $if (st_decode(fr, fl, back, gl + 64) != gl || !vm_mem_eq(g, back, gl)) { $ret 27; }
+    $var: ptr cols <- $sys_mmap(4096) as ptr;
+    $var: ptr fh <- fr + 24;
+    $var: int64 dg <- st_csr_neighbors(fh, fh + 8, fl - 24 - 8 - 4, 77, cols);
+    $if (dg != 77 % 5) { $ret 28; }
+    $if (vm_rd32(cols, 0) != st_rd32(g, 8 + (nn + 1) * 4 + st_rd32(g, 8 + 77 * 4) * 4)) { $ret 29; }
+    $ret 0;
+}

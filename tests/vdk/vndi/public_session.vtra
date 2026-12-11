@@ -1,0 +1,189 @@
+$lang: 6;
+# behaviour of the public authority types and of the session operations that no other naming test calls
+$import: ./expect;
+$import: ./host;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+$fn: named(str text) -> composite_name {
+    $match (composite_name::parse(text)) { Err(_) => { say("bad name " + text + "\n"); $var: composite_name none; $ret none; } Ok(n) => { $ret n; } }
+}
+
+$fn: policy_text() -> str {
+    $ret "version: 1\nschemes:\n  - scheme: ldap\n    endpoints: [ \"127.0.0.1:47370\" ]\n    addresses: [ \"127.0.0.0/8\" ]\n    cleartext: true\n  - scheme: file\n    roots: [ \"/srv/naming\" ]\ncredentials:\n  - { id: main, source: key-store, key: alpha }\nprograms:\n  - match: { signer: \"tester\" }\n    level: administrator\n    grant: [ \"naming:lookup:memory://app/\", \"naming:list:memory://app/\", \"naming:search:memory://app/\", \"naming:bind:memory://app/\", \"naming:modify:memory://app/\", \"naming:administer:memory://app/\" ]\n";
+}
+
+$fn: fetch_secret(str key, &mut $list[uint8] out) -> bool {
+    $if (key != "alpha") { $ret false; }
+    $var: $list[uint8] b <- vndi_bytes_of("opened");
+    vndi_bytes_append(out, &b);
+    $ret true;
+}
+$fn: refuse_secret(str key, &mut $list[uint8] out) -> bool { $ret false; }
+
+$fn: authority(&mut tally t, &naming_policy policy) -> void {
+    $match (naming_url::parse("ldap://127.0.0.1:47370/")) { Ok(u) => { expect(t, "listed_url_permitted", policy.permits_url(&u)); } Err(_) => { expect(t, "url", false); } }
+    $match (naming_url::parse("ldap://127.0.0.1:47399/")) { Ok(u) => { expect(t, "unlisted_port_denied", !policy.permits_url(&u)); } Err(_) => { expect(t, "url", false); } }
+    $match (naming_url::parse("memory://app/")) { Ok(u) => { expect(t, "memory_needs_no_rule", policy.permits_url(&u)); } Err(_) => { expect(t, "url", false); } }
+    expect(t, "rule_for", policy.rule_for(naming_scheme::ldap_scheme, "127.0.0.1", 47370).is_some() && policy.rule_for(naming_scheme::ldap_scheme, "127.0.0.2", 47370).is_none() && policy.rule_for(naming_scheme::dns_scheme, "127.0.0.1", 47370).is_none());
+    expect(t, "roots", policy.permits_root("/srv/naming") && policy.permits_root("/srv/naming/deeper") && !policy.permits_root("/srv/namingx") && !policy.permits_root("/srv") && !policy.permits_root("/srv/naming/../x"));
+
+    $var: composite_name any <- named("x");
+    $var: naming_target memory <- vndi_target(naming_scheme::memory_scheme, "app", &any);
+    $var: naming_target remote <- vndi_target(naming_scheme::ldap_scheme, "127.0.0.1:47370", &any);
+    $var: naming_grant local <- naming_grant::local_only();
+    expect(t, "local_grant", local.permits(naming_action::bind_action, &memory) && !local.permits(naming_action::lookup_action, &remote) && !local.permits(naming_action::read_secret_action, &memory));
+    $match (local.require(naming_action::lookup_action, &remote)) { Ok(_) => { expect(t, "require_denies", false); } Err(f) => { expect(t, "require_denies", f.code == vndi_error::ERR_VNDI_CAPABILITY_DENIED); } }
+    $match (local.require(naming_action::lookup_action, &memory)) { Ok(_) => { expect(t, "require_allows", true); } Err(_) => { expect(t, "require_allows", false); } }
+    expect(t, "names_authority", local.names_authority(naming_scheme::memory_scheme, "app") && !local.names_authority(naming_scheme::ldap_scheme, "127.0.0.1:47370"));
+    $var: grant_restriction narrow <- grant_restriction::nothing();
+    $match (narrow.allow("naming:lookup")) { Ok(_) => { } Err(_) => { expect(t, "allow", false); } }
+    $match (narrow.allow("naming:bind")) { Ok(_) => { } Err(_) => { expect(t, "allow", false); } }
+    $match (narrow.forbid("naming:bind:memory://app/")) { Ok(_) => { } Err(_) => { expect(t, "forbid", false); } }
+    $match (narrow.forbid("bind everything")) { Ok(_) => { expect(t, "bad_capability_refused", false); } Err(_) => { expect(t, "bad_capability_refused", true); } }
+    $var: naming_grant less <- local.restrict(&narrow);
+    expect(t, "restriction", less.permits(naming_action::lookup_action, &memory) && !less.permits(naming_action::bind_action, &memory) && !less.permits(naming_action::list_action, &memory));
+    expect(t, "fingerprints_differ", less.fingerprint_text() != local.fingerprint_text() && local.fingerprint_text().starts_with("local"));
+    $match (naming_grant::from_runtime()) { Ok(_) => { expect(t, "runtime_grant_unsupported", false); } Err(f) => { expect(t, "runtime_grant_unsupported", f.code == vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED); } }
+    $match (naming_config::from_runtime()) { Ok(_) => { expect(t, "runtime_config_unsupported", false); } Err(f) => { expect(t, "runtime_config_unsupported", f.code == vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED); } }
+
+    $var: credential nobody <- credential::anonymous();
+    $var: credential outside <- credential::external_certificate();
+    expect(t, "credential_kinds", nobody.kind() == authentication_method::anonymous_method && outside.kind() == authentication_method::external_certificate_method);
+    $var: $list[uint8] secret <- vndi_bytes_of("word");
+    $var: $list[uint8] blank;
+    $match (credential::simple("ada", &blank)) { Ok(_) => { expect(t, "empty_secret_refused", false); } Err(_) => { expect(t, "empty_secret_refused", true); } }
+    $match (credential::scram("ada", &secret)) { Ok(c) => { expect(t, "scram", c.kind() == authentication_method::scram_sha_method); } Err(_) => { expect(t, "scram", false); } }
+    $match (credential::simple("ada", &secret)) {
+        Err(_) => { expect(t, "simple", false); }
+        Ok(made) => {
+            $var: credential c <- made;
+            $var: credential twin <- c.duplicate();
+            $var: $list[uint8] mine <- c.identity_digest();
+            $var: $list[uint8] theirs <- twin.identity_digest();
+            expect(t, "duplicate_same_identity", twin.kind() == authentication_method::simple_method && vndi_bytes_equal(&mine, &theirs));
+            c.discard();
+            $var: $list[uint8] after <- twin.identity_digest();
+            expect(t, "discard_leaves_the_duplicate", c.wiped && !twin.wiped && vndi_bytes_equal(&after, &theirs));
+            expect(t, "discard_wipes", c.secret.len() == 0 || c.secret[0] == 0);
+        }
+    }
+    $var: secret_source store;
+    store.fetch <- fetch_secret;
+    $match (credential::from_store(policy, "main", &store)) { Ok(c) => { expect(t, "from_store", c.kind() == authentication_method::simple_method && vndi_list_str(&c.secret) == "opened"); } Err(_) => { expect(t, "from_store", false); } }
+    $match (credential::from_store(policy, "other", &store)) { Ok(_) => { expect(t, "unlisted_credential", false); } Err(f) => { expect(t, "unlisted_credential", f.code == vndi_error::ERR_VNDI_AUTHENTICATION_FAILED); } }
+    $var: secret_source shut;
+    shut.fetch <- refuse_secret;
+    $match (credential::from_store(policy, "main", &shut)) { Ok(_) => { expect(t, "store_refusal", false); } Err(f) => { expect(t, "store_refusal", f.code == vndi_error::ERR_VNDI_AUTHENTICATION_FAILED); } }
+}
+
+$fn: providers(&mut tally t) -> void {
+    $var: provider_descriptor memory <- vndi_describe(vndi_provider_memory);
+    $var: provider_descriptor domain <- vndi_describe(vndi_provider_dns);
+    expect(t, "descriptors", memory.provider_name == "memory" && memory.features.bind && !domain.features.bind);
+    $var: provider_setup setup;
+    $match (naming_url::parse("memory://app/")) { Ok(u) => { setup.url <- u; } Err(_) => { expect(t, "url", false); } }
+    $match (vndi_connect(&setup)) { Ok(c) => { expect(t, "connect_memory", c.number == vndi_provider_memory); } Err(_) => { expect(t, "connect_memory", false); } }
+    $var: provider_setup files;
+    $match (naming_url::parse("file:///")) { Ok(u) => { files.url <- u; } Err(_) => { expect(t, "url", false); } }
+    files.file_root <- "/nonexistent/naming";
+    $match (vndi_connect(&files)) { Ok(_) => { expect(t, "missing_root_refused", false); } Err(_) => { expect(t, "missing_root_refused", true); } }
+}
+
+$async $fn: operations(&mut tally t, &naming_policy policy) -> bool {
+    $var: naming_config config;
+    $match (naming_config::from_text("naming:\n  mounts:\n    - prefix: app\n      url: \"memory://app/\"\n      mode: read_write\n")) { Ok(c) => { config <- c; } Err(_) => { expect(t, "config", false); $ret false; } }
+    $match (config.validate()) { Ok(_) => { expect(t, "config_valid", true); } Err(_) => { expect(t, "config_valid", false); } }
+    $var: mount_entry again <- vndi_mount_copy(&config.mounts[0]);
+    $match (config.add_mount(&again)) { Ok(_) => { expect(t, "mount_twice_refused", false); } Err(f) => { expect(t, "mount_twice_refused", f.code == vndi_error::ERR_VNDI_MOUNT_INVALID && config.mounts.len() == 1); } }
+    $var: uint64 deadline <- config.deadline_ns;
+    config.deadline_ns <- 0;
+    $match (config.validate()) { Ok(_) => { expect(t, "config_without_deadline", false); } Err(_) => { expect(t, "config_without_deadline", true); } }
+    config.deadline_ns <- deadline;
+
+    $var: session_environment environment <- session_environment::default();
+    environment.policy <- vndi_policy_again(t);
+    $var: naming_grant grant;
+    $match (grant_from_policy(&environment.policy, "tester", "")) { Ok(g) => { grant <- g; } Err(_) => { expect(t, "grant", false); $ret false; } }
+    $var: naming_session s;
+    $match (open_session(&config, &grant, &environment)) { Ok(v) => { s <- v; } Err(f) => { expect(t, "open " + str_from_u64(f.code as uint64), false); $ret false; } }
+    $var: context root <- s.root();
+    $var: operation_options opt;
+    $var: composite_name entry <- named("app/entry");
+    $var: attribute_set held <- attribute_set::empty();
+    $match (held.put_text("cn", "ada")) { Ok(_) => { } Err(_) => { } }
+    $match ($await vndi_bind_entry(&root, &entry, None, &held, &opt)) { Ok(_) => { } Err(f) => { expect(t, "bind " + str_from_u64(f.code as uint64), false); } }
+
+    $var: $list[uint8] ada <- vndi_bytes_of("ada");
+    $var: $list[uint8] bob <- vndi_bytes_of("bob");
+    $match ($await vndi_compare(&root, &entry, "cn", &ada, &opt)) { Ok(same) => { expect(t, "compare_equal", same); } Err(_) => { expect(t, "compare_equal", false); } }
+    $match ($await vndi_compare(&root, &entry, "cn", &bob, &opt)) { Ok(same) => { expect(t, "compare_differs", !same); } Err(_) => { expect(t, "compare_differs", false); } }
+    $match ($await vndi_compare(&root, &entry, "sn", &bob, &opt)) { Ok(_) => { expect(t, "compare_missing", false); } Err(f) => { expect(t, "compare_missing", f.code == vndi_error::ERR_VNDI_ATTRIBUTE_NOT_FOUND); } }
+
+    $var: composite_name app <- named("app");
+    $var: page_request page;
+    $match ($await vndi_list_bindings(&root, &app, &page, &opt)) { Ok(p) => { expect(t, "list_bindings", p.rows.len() == 1 && p.rows[0].name.to_text() == "entry" && p.state == completeness::complete); } Err(_) => { expect(t, "list_bindings", false); } }
+    $var: composite_name top;
+    $match ($await vndi_list_bindings(&root, &top, &page, &opt)) { Ok(p) => { expect(t, "mount_points_listed", p.rows.len() == 1 && p.rows[0].name.to_text() == "app"); } Err(_) => { expect(t, "mount_points_listed", false); } }
+
+    $match ($await vndi_schema_of(&root, &app, &opt)) { Ok(_) => { expect(t, "no_schema_yet", false); } Err(f) => { expect(t, "no_schema_yet", f.code == vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED); } }
+    $var: directory_schema rules <- directory_schema::empty();
+    $var: attribute_type a;
+    a.oid <- "1.2";
+    a.names.push("cn");
+    rules.attributes.push(a);
+    $var: context at <- vndi_child_context(&root, &app);
+    $match (vndi_enforce_schema(&at, &rules)) { Ok(_) => { } Err(f) => { expect(t, "enforce " + str_from_u64(f.code as uint64), false); } }
+    $match ($await vndi_schema_of(&root, &app, &opt)) { Ok(d) => { expect(t, "schema_of", d.attribute_position("cn").is_some()); } Err(f) => { expect(t, "schema_of " + str_from_u64(f.code as uint64), false); } }
+
+    $match (naming_url::parse("memory://app/inner")) {
+        Err(_) => { expect(t, "url", false); }
+        Ok(u) => { $match (vndi_resolve_url(&s, &u)) { Ok(c) => { expect(t, "resolve_url", c.base.to_text() == "app/inner"); } Err(_) => { expect(t, "resolve_url", false); } } }
+    }
+    $match (naming_url::parse("memory://elsewhere/")) {
+        Err(_) => { expect(t, "url", false); }
+        Ok(u) => { $match (vndi_resolve_url(&s, &u)) { Ok(_) => { expect(t, "unmounted_url_refused", false); } Err(f) => { expect(t, "unmounted_url_refused", f.code == vndi_error::ERR_VNDI_MOUNT_INVALID); } } }
+    }
+    $match (vndi_name_parser(&root, &app)) {
+        Ok(p) => { $match (p.parse("a/b")) { Ok(c) => { expect(t, "name_parser", c.size() == 2); } Err(_) => { expect(t, "name_parser", false); } } }
+        Err(_) => { expect(t, "name_parser", false); }
+    }
+    $var: composite_name tail <- named("leaf");
+    $match (vndi_compose(&tail, &app)) { Ok(n) => { expect(t, "compose", n.to_text() == "app/leaf"); } Err(_) => { expect(t, "compose", false); } }
+    $match (vndi_name_in_namespace(&at)) { Ok(n) => { expect(t, "name_in_namespace", n.to_text() == "app"); } Err(_) => { expect(t, "name_in_namespace", false); } }
+    $var: &mut session_state st <- vndi_state(&s);
+    $match (vndi_resolve(st, &entry)) { Ok(r) => { expect(t, "resolve", !r.synthetic && r.mount == 0 && r.provider_name.to_text() == "entry"); } Err(_) => { expect(t, "resolve", false); } }
+    $var: composite_name stray <- named("nowhere/x");
+    $match (vndi_resolve(st, &stray)) { Ok(_) => { expect(t, "resolve_unmounted", false); } Err(f) => { expect(t, "resolve_unmounted", f.code == vndi_error::ERR_VNDI_NAME_NOT_FOUND); } }
+
+    $var: credential nobody <- credential::anonymous();
+    $match (vndi_authenticate(&s, &app, &nobody)) { Ok(other) => { expect(t, "anonymous_session", true); other.close(); } Err(_) => { expect(t, "anonymous_session", false); } }
+    $var: $list[uint8] secret <- vndi_bytes_of("word");
+    $match (credential::simple("ada", &secret)) {
+        Err(_) => { expect(t, "simple", false); }
+        Ok(c) => { $match (vndi_authenticate(&s, &app, &c)) { Ok(_) => { expect(t, "secret_not_taken", false); } Err(f) => { expect(t, "secret_not_taken", f.code == vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED); } } }
+    }
+    $match (vndi_authenticate(&s, &stray, &nobody)) { Ok(_) => { expect(t, "unknown_mount", false); } Err(f) => { expect(t, "unknown_mount", f.code == vndi_error::ERR_VNDI_MOUNT_INVALID); } }
+    s.close();
+    $ret true;
+}
+
+$fn: vndi_policy_again(&mut tally t) -> naming_policy {
+    $var: $list[uint8] text <- vndi_bytes_of(policy_text());
+    $match (naming_policy::from_text(&text)) { Ok(p) => { $ret p; } Err(f) => { expect(t, "policy " + str_from_u64(f.code as uint64), false); $var: naming_policy none; $ret none; } }
+}
+
+$async $fn: run(&mut tally t) -> bool {
+    $var: str at <- working_folder() + "/naming_public_policy_" + str_from_u64(vndi_os_call(vndi_os_getpid, 0, 0, 0, 0, 0) as uint64);
+    $var: $list[uint8] text <- vndi_bytes_of(policy_text());
+    expect(t, "policy_written", make_file(at, &text));
+    $match (naming_policy::from_file(at)) { Ok(p) => { $var: naming_policy policy <- p; authority(t, &policy); expect(t, "operations_ran", $await operations(t, &policy)); } Err(f) => { expect(t, "from_file " + str_from_u64(f.code as uint64), false); } }
+    $match (naming_policy::from_file(at + "_absent")) { Ok(_) => { expect(t, "absent_policy_refused", false); } Err(_) => { expect(t, "absent_policy_refused", true); } }
+    providers(t);
+    $ret true;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: tally t;
+    expect(&mut t, "ran", $await run(&mut t));
+    $ret done(&t);
+}

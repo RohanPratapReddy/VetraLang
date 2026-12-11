@@ -1,0 +1,37 @@
+$enum: E { A(uint64), B(uint64), C(uint64, uint64) }
+$fn: make(uint64 k) -> Result[uint64, uint64] { $ret Err(k); }
+$fn: pick(uint64 k) -> E {
+    $if (k == 0) { $ret E::A(k + 1); }
+    $if (k == 1) { $ret E::B(k + 1); }
+    $ret E::C(k, k + 1);
+}
+$fn: two(uint64 a, uint64 b) -> uint64 {
+    $match (pick(a)) {
+        E::A(p) => { $match (pick(b)) { E::A(q) => { $ret p * 10 + q; } E::B(r) => { $ret p * 10 + r + 100; } E::C(x, y) => { $ret x + y + p; } } }
+        E::B(p) => { $match (pick(b)) { E::A(q) => { $ret p * 10 + q + 200; } _ => { $ret p; } } }
+        E::C(x, y) => { $ret x * 100 + y; }
+    }
+    $ret 999;
+}
+$fn: tup(uint64 a) -> uint64 {
+    $match ((a, a + 1)) {
+        (0, v) => { $match ((v, 7 as uint64)) { (1, w) => { $ret v + w; } (_, w) => { $ret w; } } }
+        (u, v) => { $ret u * 10 + v; }
+    }
+    $ret 999;
+}
+$fn: guarded(uint64 a) -> uint64 {
+    $var: uint64 got <- 0;
+    $match (make(a)) {
+        Ok(v) => { got <- v; }
+        Err(e) => { $match (make(e + 1)) { Ok(z) => { got <- z; } Err(z) => { got <- z + e; } } }
+    }
+    $ret got;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (two(0, 0) != 11 || two(0, 1) != 112 || two(0, 2) != 6) { $ret 1; }
+    $if (two(1, 0) != 221 || two(1, 1) != 2 || two(2, 0) != 203) { $ret 2; }
+    $if (tup(0) != 8 || tup(3) != 34) { $ret 3; }
+    $if (guarded(5) != 11 || guarded(2) != 5) { $ret 4; }
+    $ret 0;
+}

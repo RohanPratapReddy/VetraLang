@@ -1,0 +1,61 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+# every architecture: 4 KiB, 2 MiB and (where the format has it) 1 GiB leaves, permission round trips, reclaim of empty directories
+$fn: one_arch(int64 arch) -> int64 {
+    $var: ptr m <- mk_unit(arch, 2, 256);
+    $if (m as int64 == 0) { $ret 1; }
+    $var: int64 as <- vmmu_as_create(m, g_tok, arch, 1);
+    $if (as < 0) { $ret 2; }
+    $var: int64 used0 <- hd(m, H_META_USED);
+    $var: Arr[int64:8] wb;
+    $var: ptr w <- (&wb) as ptr;
+    # 4 KiB
+    $if (pt_map_page(m, as, 0x10000000, 1234, CLASS_4K, PERM_R | PERM_W | PERM_U, 5) != 0) { $ret 3; }
+    $if (pt_walk(m, as, 0x10000000 + 77, w) != FK_NONE) { $ret 4; }
+    $if (load_i64(w) != 1234 || load_i64(w + 8) != 0) { $ret 5; }
+    $var: int64 p <- load_i64(w + 16);
+    $if ((p & PERM_R) == 0 || (p & PERM_W) == 0 || (p & PERM_X) != 0 || (p & PERM_U) == 0) { $ret 6; }
+    $if (arch == ARCH_X86_4 || arch == ARCH_X86_5 || arch == ARCH_ARM64) { $if (load_i64(w + 24) != 5) { $ret 7; } }
+    # a second page in a far directory, then permission change
+    $if (pt_map_page(m, as, 0x20000000, 99, CLASS_4K, PERM_R | PERM_X, 0) != 0) { $ret 8; }
+    $if (pt_set_perms(m, as, 0x20000000, PERM_R | PERM_W, 0) != 0) { $ret 9; }
+    $if (pt_walk(m, as, 0x20000000, w) != FK_NONE) { $ret 10; }
+    $if ((load_i64(w + 16) & PERM_W) == 0 || (load_i64(w + 16) & PERM_X) != 0) { $ret 11; }
+    # double mapping is refused, unmapped address faults, address beyond the format is forged
+    $if (pt_map_page(m, as, 0x10000000, 5, CLASS_4K, PERM_R, 0) == 0) { $ret 12; }
+    $if (pt_walk(m, as, 0x30000000, w) != FK_UNMAPPED) { $ret 13; }
+    $if (pt_walk(m, as, 1 <&s 60, w) != FK_FORGED_PHYS) { $ret 14; }
+    # 2 MiB leaf (alignment of the virtual address and of the frame is required)
+    $if (pt_map_page(m, as, 0x30000100, 512, CLASS_2M, PERM_R, 0) != E_INVALID_ALIGNMENT) { $ret 15; }
+    $if (pt_map_page(m, as, 0x30000000, 512, CLASS_2M, PERM_R | PERM_W | PERM_U, 0) != 0) { $ret 16; }
+    $if (pt_walk(m, as, 0x30000000 + 0x1FF000, w) != FK_NONE || load_i64(w + 8) != 1 || load_i64(w) != 512) { $ret 17; }
+    $if (arch_max_class(arch) == CLASS_1G) {
+        $if (pt_map_page(m, as, 0x80000000, 262144, CLASS_1G, PERM_R, 0) != 0) { $ret 18; }
+        $if (pt_walk(m, as, 0x80000000 + 0x12345678, w) != FK_NONE || load_i64(w + 8) != 2) { $ret 19; }
+        $if (pt_unmap_page(m, as, 0x80000000) != 262144) { $ret 20; }
+    } $else {
+        $if (pt_map_page(m, as, 0x80000000, 262144, CLASS_1G, PERM_R, 0) == 0) { $ret 21; }
+    }
+    # range mapping picks the page classes, unmap reclaims the directories
+    $var: int64 rbase <- 0x100000000;
+    $if (arch_max_class(arch) != CLASS_1G) { rbase <- 0x0C000000; }
+    $if (pt_map_range(m, as, rbase, 1024, 1030, PERM_R | PERM_U, 0) != 0) { $ret 22; }
+    $if (pt_walk(m, as, rbase + 600 * 4096, w) != FK_NONE || load_i64(w + 8) != 1) { $ret 23; }
+    $if (pt_walk(m, as, rbase + 1029 * 4096, w) != FK_NONE || load_i64(w + 8) != 0) { $ret 24; }
+    $if (pt_unmap_range(m, as, rbase, 1030) != 1030) { $ret 25; }
+    pt_unmap_page(m, as, 0x10000000); pt_unmap_page(m, as, 0x20000000); pt_unmap_page(m, as, 0x30000000);
+    $if (as_table_pages(m, as) != 1) { $ret 26; }
+    $if (hd(m, H_META_USED) != used0) { $ret 27; }
+    $if (as_mapped_frames(m, as) != 0) { $ret 28; }
+    $if (vmmu_as_destroy(m, g_tok, as) != 0) { $ret 29; }
+    $ret 0;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 a <- 0;
+    $while (a < ARCH_COUNT) {
+        $var: int64 r <- one_arch(a);
+        $if (r != 0) { $ret r * 8 + a; }
+        a <- a + 1;
+    }
+    $ret 0;
+}

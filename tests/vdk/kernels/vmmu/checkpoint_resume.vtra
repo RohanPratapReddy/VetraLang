@@ -1,0 +1,85 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: fill(ptr m, int64 tenant, int64 h, int64 seed) -> void {
+    $var: int64 p <- vmmu_handle_ptr(m, h);
+    $var: int64 n <- vmmu_handle_len(m, h) // 8;
+    $var: int64 k <- 0;
+    $while (k < n) { $if (k % 7 != 3) { vmmu_store64(m, tenant, p + k * 8, seed + k * 13); } k <- k + 1; }
+}
+$fn: check(ptr m, int64 tenant, int64 h, int64 seed) -> bool {
+    $var: int64 p <- vmmu_handle_ptr(m, h);
+    $var: int64 n <- vmmu_handle_len(m, h) // 8;
+    $var: int64 k <- 0;
+    $while (k < n) {
+        $var: int64 want <- 0;
+        $if (k % 7 != 3) { want <- seed + k * 13; }
+        $if (vmmu_load64(m, tenant, p + k * 8) != want) { $ret false; }
+        k <- k + 1;
+    }
+    $ret true;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr a <- mk_unit(ARCH_X86_4, 2, 2048);
+    $var: int64 tok_a <- g_tok;
+    $var: int64 h1 <- vmmu_map_new(a, tok_a, 1, TIER_DRAM, 3 * 4096 + 100, 4096, PERM_R | PERM_W, FL_GUARD);
+    $var: int64 h2 <- vmmu_map_new(a, tok_a, 1, TIER_VRAM, 2 * 4096, 4096, PERM_R | PERM_W, 0);
+    $var: int64 hs <- vmmu_map_new(a, tok_a, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, FL_SECRET);
+    $var: int64 h3 <- vmmu_map_new(a, tok_a, 2, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, 0);
+    $if (h1 <= 0 || h2 <= 0 || hs <= 0 || h3 <= 0) { $ret 1; }
+    fill(a, 1, h1, 100); fill(a, 1, h2, 200); fill(a, 2, h3, 300);
+    vmmu_store64(a, 1, vmmu_handle_ptr(a, hs), 0x5EC12E7);
+    $var: int64 site <- vmmu_handle_ptr(a, h3);
+    $var: int64 rs <- vmmu_ref_register(a, tok_a, h1, site, BK_RAW, 0);
+    $if (rs <= 0) { $ret 2; }
+    # first checkpoint, then a change and a second one (the other slot)
+    $var: int64 s1 <- vmmu_checkpoint(a, tok_a);
+    $if (s1 != 1) { $ret 3; }
+    $if (!ckpt_slot_ok(a, 0) || ckpt_slot_ok(a, 1)) { $ret 4; }
+    vmmu_store64(a, 1, vmmu_handle_ptr(a, h1) + 24, 777);
+    $var: int64 s2 <- vmmu_checkpoint(a, tok_a);
+    $if (s2 != 2 || !ckpt_slot_ok(a, 1) || hd(a, H_CKPT_ACTIVE) != 1) { $ret 5; }
+    # the secret mapping is not in the image
+    $if (load_i64(ckpt_slot(a, 1) + 96) != 1) { $ret 6; }
+    # restore into another unit: other architecture, no VRAM, other size
+    $var: Arr[int64:80] cfg;
+    $var: ptr c <- (&cfg) as ptr;
+    vmmu_default_config(c, ARCH_ARM64, 3, 3000, 99);
+    store_i64(c + (CFG_FRAMES + TIER_VRAM) * 8, 0);
+    $var: int64 err <- 0;
+    $var: ptr b <- vmmu_create(c, (&err) as ptr);
+    $if (b as int64 == 0) { $ret 7; }
+    $var: int64 tok_b <- vmmu_token(b);
+    # the key of the sealed boot zone moves with the checkpoint (same machine key)
+    vmmu_set_boot_key(b, tok_b, hd(a, H_BOOT_KEY0), hd(a, H_BOOT_KEY1), hd(a, H_BOOT_KEY2), hd(a, H_BOOT_KEY3));
+    $var: int64 n <- vmmu_restore_from(b, tok_b, a);
+    $if (n != 3) { $ret 8; }
+    # the changed word of the second checkpoint is there, the rest of the first mapping too
+    $var: int64 p1 <- vmmu_handle_ptr(b, h1);
+    $if (vmmu_load64(b, 1, p1 + 24) != 777) { $ret 9; }
+    $if (ptr_offset(p1) != ptr_offset(vmmu_handle_ptr(a, h1))) { $ret 10; }
+    $if (vmmu_load64(b, 1, p1 + 8) != 113) { $ret 11; }
+    $if (vmmu_handle_tier(b, h2) != TIER_DRAM) { $ret 12; }
+    $if (vmmu_load64(b, 2, vmmu_handle_ptr(b, h3) + 8) != 313) { $ret 13; }
+    # the secret mapping did not come back; its handle is unknown
+    $if (tr_find(b, hs) >= 0) { $ret 14; }
+    # the reference table came back and refers to the restored mapping
+    $if (vmmu_ref_check(b, rs) != 0) { $ret 15; }
+    # guard pages came back
+    vmmu_load64(b, 1, p1 + 3 * 4096 + 4096);
+    $if (hd(b, H_LAST_ERR) != E_OUT_OF_BOUNDS) { $ret 16; }
+    # fresh sealed offsets were minted
+    $if (ctl_get(b, C_GOT_EPOCH) < 2) { $ret 17; }
+    # a damaged active slot: the other slot is used and its older image is restored (the word 777 is not in it)
+    store_u8(ckpt_slot(a, 1) + CK_HDR + 40, ((load_u8(ckpt_slot(a, 1) + CK_HDR + 40) as int64) ^ 1) as uint8);
+    $if (ckpt_slot_ok(a, 1) || !ckpt_slot_ok(a, 0)) { $ret 18; }
+    $if (ckpt_pick(a) != 0) { $ret 19; }
+    # both damaged: E8314 and nothing is loaded
+    store_u8(ckpt_slot(a, 0) + CK_HDR + 40, ((load_u8(ckpt_slot(a, 0) + CK_HDR + 40) as int64) ^ 1) as uint8);
+    $var: ptr d <- mk_unit(ARCH_X86_4, 2, 1024);
+    vmmu_set_boot_key(d, g_tok, hd(a, H_BOOT_KEY0), hd(a, H_BOOT_KEY1), hd(a, H_BOOT_KEY2), hd(a, H_BOOT_KEY3));
+    $if (vmmu_restore_from(d, g_tok, a) != 0 - E_CHECKPOINT_CORRUPT || tr_count(d) != 0) { $ret 20; }
+    # a unit with no checkpoint at all
+    $var: ptr e <- mk_unit(ARCH_X86_4, 2, 1024);
+    $if (vmmu_restore_from(d, g_tok, e) != 0 - E_CHECKPOINT_NOT_FOUND) { $ret 21; }
+    $ret 0;
+}

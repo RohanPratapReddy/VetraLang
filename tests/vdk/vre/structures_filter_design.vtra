@@ -1,0 +1,179 @@
+$lang: 6;
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/prototype;
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/optimal;
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/recursive;
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/finite;
+$import: ../../../vetra/vdk/vre/vlib/_base/math/kernel/real;
+$import: ../../../vetra/vdk/vre/vlib/_base/math/kernel/cplx;
+
+$fn: near(a: float64, b: float64, t: float64) -> bool { $ret r_abs(a - b) <= t; }
+
+# decibels at a frequency given in cycles per sample
+$fn: level(c: &SectionCascade, f: float64) -> float64 {
+    $var: float64 size <- cx_abs(cascade_response(c, 6.283185307179586 * f));
+    $if (size < 0.000000000000001) { $ret -300.0; }
+    $ret 20.0 * r_log_base(size, 10.0);
+}
+
+$fn: highest(c: &SectionCascade, from: float64, to: float64) -> float64 {
+    $var: float64 out <- -1000.0;
+    $var: uint64 i <- 0;
+    $while (i <= 600) { out <- r_max(out, level(c, from + (to - from) * (i as float64) / 600.0)); i <- i + 1; }
+    $ret out;
+}
+
+$fn: lowest(c: &SectionCascade, from: float64, to: float64) -> float64 {
+    $var: float64 out <- 1000.0;
+    $var: uint64 i <- 0;
+    $while (i <= 600) { out <- r_min(out, level(c, from + (to - from) * (i as float64) / 600.0)); i <- i + 1; }
+    $ret out;
+}
+
+$fn: request(family: FilterFamily, shape: BandShape, order: uint64, low: float64, high: float64) -> FilterRequest {
+    $ret FilterRequest { family: family, shape: shape, order: order, ripple: 1.0, depth: 40.0, low: low, high: high, rate: 1.0 };
+}
+
+$test: "prototype mapping agrees with the direct maximally flat design" {
+    $var: FilterRequest r <- request(FilterFamily::MaximallyFlat, BandShape::LowPass, 5, 0.1, 0.0);
+    $var: SectionCascade a <- design_filter(&r).unwrap();
+    $var: SectionCascade b <- maximally_flat_low_pass(5, 0.1, 1.0).unwrap();
+    $assert(near(level(&a, 0.03), level(&b, 0.03), 0.000001));
+    $assert(near(level(&a, 0.1), -3.0103, 0.001));
+    $assert(near(level(&a, 0.3), level(&b, 0.3), 0.000001));
+    $var: FilterRequest h <- request(FilterFamily::EqualRipple, BandShape::HighPass, 4, 0.2, 0.0);
+    $var: SectionCascade c <- design_filter(&h).unwrap();
+    $assert(near(level(&c, 0.2), -1.0, 0.000001) && near(level(&c, 0.5), -1.0, 0.000001));
+    $assert(highest(&c, 0.2, 0.5) < 0.000001 && lowest(&c, 0.2, 0.5) > -1.000001);
+}
+
+$test: "band pass and band stop" {
+    $var: FilterRequest p <- request(FilterFamily::MaximallyFlat, BandShape::BandPass, 3, 0.1, 0.2);
+    $var: SectionCascade c <- design_filter(&p).unwrap();
+    $assert(c.sections.len() == 3);
+    $assert(near(level(&c, 0.1), -3.0103, 0.001) && near(level(&c, 0.2), -3.0103, 0.001));
+    $assert(near(highest(&c, 0.1, 0.2), 0.0, 0.001));
+    $assert(level(&c, 0.0) < -200.0 && level(&c, 0.4) < -30.0);
+    $var: FilterRequest s <- request(FilterFamily::EqualRipple, BandShape::BandStop, 3, 0.1, 0.2);
+    $var: SectionCascade d <- design_filter(&s).unwrap();
+    $assert(near(level(&d, 0.1), -1.0, 0.000001) && near(level(&d, 0.2), -1.0, 0.000001));
+    $assert(near(level(&d, 0.0), 0.0, 0.000001) && highest(&d, 0.135, 0.145) < -30.0);
+}
+
+$test: "stop band ripple design reaches its depth from the edge on" {
+    $var: uint64 order <- 4;
+    $while (order <= 5) {
+        $var: FilterRequest r <- request(FilterFamily::InverseRipple, BandShape::LowPass, order, 0.2, 0.0);
+        $var: SectionCascade c <- design_filter(&r).unwrap();
+        $assert(near(level(&c, 0.0), 0.0, 0.000001));
+        $assert(near(level(&c, 0.2), -40.0, 0.000001));
+        $assert(highest(&c, 0.2, 0.5) < -39.999999);
+        order <- order + 1;
+    }
+}
+
+$test: "elliptic design holds the ripple and the depth" {
+    $var: uint64 order <- 1;
+    $while (order <= 7) {
+        $var: FilterRequest r <- request(FilterFamily::Elliptic, BandShape::LowPass, order, 0.15, 0.0);
+        $var: SectionCascade c <- design_filter(&r).unwrap();
+        $assert(near(level(&c, 0.15), -1.0, 0.00001));
+        $assert(highest(&c, 0.0, 0.15) < 0.00001 && lowest(&c, 0.0, 0.15) > -1.00001);
+        $if (order % 2 == 0) { $assert(near(level(&c, 0.0), -1.0, 0.00001)); } $else { $assert(near(level(&c, 0.0), 0.0, 0.00001)); }
+        order <- order + 1;
+    }
+    $var: uint64 n <- elliptic_order(0.15, 0.2, 1.0, 40.0, 1.0).unwrap();
+    $var: FilterRequest r <- request(FilterFamily::Elliptic, BandShape::LowPass, n, 0.15, 0.0);
+    $var: SectionCascade c <- design_filter(&r).unwrap();
+    $assert(highest(&c, 0.2, 0.5) < -39.9999);
+    $var: FilterRequest l <- request(FilterFamily::Elliptic, BandShape::LowPass, n - 1, 0.15, 0.0);
+    $var: SectionCascade d <- design_filter(&l).unwrap();
+    $assert(highest(&d, 0.2, 0.5) > -40.0);
+    $var: uint64 flat <- maximally_flat_order(0.15, 0.2, 1.0, 40.0, 1.0).unwrap();
+    $assert(n < flat);
+}
+
+$test: "constant delay prototypes" {
+    $var: PoleZero two <- constant_delay_prototype(2, DelayScaling::UnitDelay).unwrap();
+    $assert(near(two.poles[0].re, -1.5, 0.000000001) && near(r_abs(two.poles[0].im), 0.8660254037844386, 0.000000001));
+    $assert(near(two.gain, 3.0, 0.000000001));
+    $var: PoleZero m <- constant_delay_prototype(4, DelayScaling::UnitMagnitude).unwrap();
+    $var: float64 size <- m.gain;
+    $var: uint64 i <- 0;
+    $while (i < m.poles.len()) { size <- size / cx_abs(cx_sub(cx(0.0, 1.0), m.poles[i])); i <- i + 1; }
+    $assert(near(size, 0.7071067811865476, 0.000000001));
+    $var: PoleZero big <- constant_delay_prototype(20, DelayScaling::UnitDelay).unwrap();
+    # the delay at zero frequency is the sum of -re / |p| squared
+    $var: float64 delay <- 0.0;
+    i <- 0;
+    $while (i < big.poles.len()) { delay <- delay - big.poles[i].re / cx_norm_sq(big.poles[i]); i <- i + 1; }
+    $assert(near(delay, 1.0, 0.000001));
+    $var: FilterRequest r <- request(FilterFamily::ConstantDelay, BandShape::LowPass, 4, 0.1, 0.0);
+    $var: SectionCascade c <- design_filter(&r).unwrap();
+    $assert(near(level(&c, 0.0), 0.0, 0.000001) && near(level(&c, 0.1), -3.0103, 0.001));
+}
+
+$test: "refused designs" {
+    $var: FilterRequest a <- request(FilterFamily::MaximallyFlat, BandShape::BandPass, 3, 0.2, 0.1);
+    $assert(design_filter(&a).is_err());
+    $var: FilterRequest b <- request(FilterFamily::MaximallyFlat, BandShape::LowPass, 0, 0.1, 0.0);
+    $assert(design_filter(&b).is_err());
+    $assert(analog_prototype(FilterFamily::Elliptic, 4, 40.0, 1.0).is_err());
+    $assert(constant_delay_prototype(21, DelayScaling::UnitDelay).is_err());
+}
+
+$fn: amplitude(taps: &$list[float64], f: float64) -> float64 {
+    $var: float64 middle <- ((taps.len() - 1) as float64) / 2.0;
+    $var: float64 acc <- 0.0;
+    $var: uint64 n <- 0;
+    $while (n < taps.len()) { acc <- acc + taps[n] * r_cos(6.283185307179586 * f * ((n as float64) - middle)); n <- n + 1; }
+    $ret acc;
+}
+
+$fn: worst(taps: &$list[float64], from: float64, to: float64, gain: float64) -> float64 {
+    $var: float64 out <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i <= 1000) { out <- r_max(out, r_abs(amplitude(taps, from + (to - from) * (i as float64) / 1000.0) - gain)); i <- i + 1; }
+    $ret out;
+}
+
+$fn: low_pass_bands(stop_weight: float64) -> $list[DesignBand] {
+    $var: $list[DesignBand] out <- [DesignBand { low: 0.0, high: 0.2, gain: 1.0, weight: 1.0 }];
+    out.push(DesignBand { low: 0.3, high: 0.5, gain: 0.0, weight: stop_weight });
+    $ret out;
+}
+
+$test: "equal ripple finite filters of both parities" {
+    $var: $list[DesignBand] bands <- low_pass_bands(1.0);
+    $var: uint64 count <- 31;
+    $while (count <= 32) {
+        $var: EqualRippleTaps t <- equal_ripple_taps(count, &bands, 1.0, 16).unwrap();
+        $assert(t.taps.len() == count);
+        $assert(t.ripple > 0.0001 && t.ripple < 0.02);
+        $assert(near(worst(&t.taps, 0.0, 0.2, 1.0), t.ripple, 0.02 * t.ripple));
+        $assert(near(worst(&t.taps, 0.3, 0.5, 0.0), t.ripple, 0.02 * t.ripple));
+        count <- count + 1;
+    }
+    $var: $list[DesignBand] heavy <- low_pass_bands(10.0);
+    $var: EqualRippleTaps w <- equal_ripple_taps(41, &heavy, 1.0, 16).unwrap();
+    $assert(near(worst(&w.taps, 0.0, 0.2, 1.0), 10.0 * worst(&w.taps, 0.3, 0.5, 0.0), 0.03 * w.ripple));
+    $var: EqualRippleTaps long <- equal_ripple_taps(101, &bands, 1.0, 64).unwrap();
+    $assert(long.ripple < 0.0000001);
+    $assert(near(worst(&long.taps, 0.3, 0.5, 0.0), long.ripple, 0.02 * long.ripple));
+    $assert(near(worst(&long.taps, 0.0, 0.2, 1.0), long.ripple, 0.02 * long.ripple));
+}
+
+$test: "least squares finite filters" {
+    $var: $list[DesignBand] bands <- low_pass_bands(1.0);
+    $var: uint64 count <- 31;
+    $while (count <= 32) {
+        $var: $list[float64] t <- least_squares_taps(count, &bands, 1.0).unwrap();
+        $assert(t.len() == count && tap_symmetry(&t, 0.000000001) != TapSymmetry::General);
+        $assert(near(amplitude(&t, 0.0), 1.0, 0.01) && worst(&t, 0.3, 0.5, 0.0) < 0.03);
+        count <- count + 1;
+    }
+    # a single band over the whole range with gain one is the pure delay
+    $var: $list[DesignBand] all <- [DesignBand { low: 0.0, high: 0.5, gain: 1.0, weight: 1.0 }];
+    $var: $list[float64] d <- least_squares_taps(9, &all, 1.0).unwrap();
+    $assert(near(d[4], 1.0, 0.000000001) && near(d[0], 0.0, 0.000000001) && near(d[3], 0.0, 0.000000001));
+    $assert(least_squares_taps(10, &all, 1.0).is_err());
+}

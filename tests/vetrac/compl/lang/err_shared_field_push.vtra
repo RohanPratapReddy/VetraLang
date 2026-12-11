@@ -1,0 +1,9 @@
+# a container behind a shared reference held in a field cannot grow
+$struct: View { &$list[int64] items; }
+$fn: add(w: &mut View) -> void { w.items.push(1); }
+$fn: main() -> int64 {
+    $var: $list[int64] a <- [1];
+    $var: View w <- View { items: &a };
+    add(&mut w);
+    $ret a.len() as int64;
+}

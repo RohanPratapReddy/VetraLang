@@ -1,0 +1,15 @@
+$lang: 6;
+$import: ../../../vetra/others/virt;
+
+$test: "every_package_through_one_facade" {
+    $var: GuestMemoryMap map <- GuestMemoryMap_new();
+    $assert(GuestMemoryMap_add_slot(&mut map, MemSlot { slot_id: 0, guest_phys_start: 0, size: 4096, host_addr: 0, read_only: false }).is_ok());
+    $var: CgroupLimitConfig limits <- CgroupLimitConfig_none();
+    $assert(CgroupLimitConfig_validate(&limits).is_ok());
+    $assert(ImageReference_parse("alpine").is_ok());
+    $assert(enclave_state_next(EnclaveState::Unallocated, EnclaveSignal::PagesAdded).is_some());
+    $assert(kvm_run_request() == 0xAE80);
+    $assert(SecuritySandbox_lock_jail().is_err());
+    $var: ResourceLimits r <- ResourceLimits_default();
+    $assert(Hypervisor_detect().is_err());
+}

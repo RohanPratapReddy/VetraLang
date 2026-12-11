@@ -1,0 +1,55 @@
+$lang: 6;
+# concentrated tapers and the multitaper spectrum
+
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/vpi;
+
+$fn: near(a: float64, b: float64, tol: float64) -> bool { $ret r_abs(a - b) <= tol; }
+
+$fn: dot(s: &TaperSet, a: uint64, b: uint64) -> float64 {
+    $var: float64 sum <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < s.length) { sum <- sum + s.values[a * s.length + i] * s.values[b * s.length + i]; i <- i + 1; }
+    $ret sum;
+}
+
+$test: "the tapers are orthonormal and alternate in symmetry" {
+    $var: TaperSet s <- concentrated_tapers(128, 4.0, 6).unwrap();
+    $var: uint64 a <- 0;
+    $while (a < 6) {
+        $var: uint64 b <- 0;
+        $while (b < 6) {
+            $var: float64 want <- 0.0;
+            $if (a == b) { want <- 1.0; }
+            $assert(near(dot(&s, a, b), want, 0.0000000001));
+            b <- b + 1;
+        }
+        $var: float64 sign <- 1.0;
+        $if (a % 2 == 1) { sign <- -1.0; }
+        $assert(near(s.values[a * 128 + 3], sign * s.values[a * 128 + 124], 0.000001));
+        a <- a + 1;
+    }
+    $assert(s.eigenvalues[0] > s.eigenvalues[1] && s.eigenvalues[4] > s.eigenvalues[5]);
+    $assert(s.values[64] > 0.0);
+    # each is an eigenvector: the first row of the matrix applied to it
+    $var: float64 turn <- r_cos(6.283185307179586 * 4.0 / 128.0);
+    $var: float64 top <- 63.5 * 63.5 * turn * s.values[0] + 63.5 * s.values[1];
+    $assert(near(top, s.eigenvalues[0] * s.values[0], 0.000001));
+    $assert(concentrated_tapers(128, 64.0, 2).is_err());
+}
+
+$test: "the multitaper density of a tone carries its power around its frequency" {
+    $var: $list[float64] x <- [];
+    $var: uint64 i <- 0;
+    $while (i < 256) { x.push(3.0 * r_cos(6.283185307179586 * 40.0 * (i as float64) / 256.0 + 0.3)); i <- i + 1; }
+    $var: TaperSpectrum p <- multitaper_spectrum(&x, 3.0, 5, 256.0).unwrap();
+    $var: float64 all <- 0.0;
+    $var: float64 close <- 0.0;
+    i <- 0;
+    $while (i < p.density.len()) {
+        all <- all + p.density[i];
+        $if (i >= 36 && i <= 44) { close <- close + p.density[i]; }
+        i <- i + 1;
+    }
+    $assert(near(all, 4.5, 0.2));
+    $assert(close > 0.98 * all);
+}

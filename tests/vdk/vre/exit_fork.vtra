@@ -1,0 +1,117 @@
+$lang: 6;
+# exit_fork.vtra : the library exit registries and the console around fork and threads. The parent registers handlers and writes; a forked child
+# ends through the library exit functions and must run none of what it inherited, while what it registers and writes itself comes out. Each
+# scenario runs in a child whose standard output is a pipe. The exit status is 10 * the failed scenario + the failed check.
+$import: ../../../vetra/vdk/vre/vlib/_base/stdio/direct/console;
+$import: ../../../vetra/vdk/vre/vlib/_base/errors/runtime/handling;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/clib/system/process;
+
+$static: Arr[uint8:4096] got;
+$static: uint64 got_len;
+$static: int64 child_code;
+$static: int64 wait_status;
+
+$fn: say_parent() -> void { io_print("parent;"); }
+$fn: say_child() -> void { io_print("child;"); }
+
+$fn: wait_for(pid: int64) -> int64 {
+    $var: Arr[uint32:1] status;
+    $if ($sys_call(61, pid, status.ptr, 0, 0) != pid) { $ret -1; }
+    $ret status[0] as int64;
+}
+
+# the parent registers, writes and flushes, then forks; the inner child ends the way kind says
+$fn: scenario(kind: int64) -> int64 {
+    at_exit(say_parent);
+    c_atexit(say_parent);
+    io_print("start;");
+    io_flush_all();
+    $var: int64 pid <- $sys_call(57);
+    $if (pid == 0) {
+        $if (kind == 1) { exit_process(3); }
+        $if (kind == 2) { c_exit(3); }
+        $if (kind == 3) {
+            # a child that writes and returns: its own output comes out, no inherited hook runs
+            io_print("mine;");
+            $ret 3;
+        }
+        $if (kind == 4) {
+            at_exit(say_child);
+            exit_process(3);
+        }
+        $if (kind == 5) {
+            c_atexit(say_child);
+            c_exit(3);
+        }
+    }
+    $if (wait_for(pid) != 3 * 256) { $ret 1; }
+    io_print("done;");
+    $ret 0;
+}
+
+$fn: run(kind: int64) -> bool {
+    $var: Arr[uint8:8] ends;
+    $var: int64 r <- 0;
+    $unsafe { r <- $sys_call(22, (&mut ends[0]) as ptr); }
+    $var: int64 read_end <- (ends[0] as int64) | ((ends[1] as int64) <&s 8);
+    $var: int64 write_end <- (ends[4] as int64) | ((ends[5] as int64) <&s 8);
+    wait_status <- -1;
+    got_len <- 0;
+    $if (r < 0) { $ret false; }
+    $var: int64 child <- $sys_call(57);
+    $if (child == 0) {
+        $sys_call(33, write_end, 1);
+        $sys_call(3, read_end);
+        $sys_call(3, write_end);
+        child_code <- scenario(kind);
+        $ret true;
+    }
+    $sys_call(3, write_end);
+    $loop {
+        $var: int64 n <- 0;
+        $unsafe { n <- $sys_call(0, read_end, (&mut got[0]) as ptr + got_len as int64, 4096 - got_len); }
+        $if (n <= 0) { $break; }
+        got_len += n as uint64;
+        $if (got_len >= 4096) { $break; }
+    }
+    $sys_call(3, read_end);
+    wait_status <- wait_for(child);
+    $ret false;
+}
+
+$fn: same(expected: str) -> bool {
+    $if (got_len != expected.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < expected.len) {
+        $if (got[i] != expected[i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+# the registry under its lock, on one thread: it fills, refuses the next handler, runs each once and is empty (threads are not exercised here)
+$static: uint64 ran;
+$fn: tally() -> void { ran += 1; }
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $if (run(1)) { $ret child_code; }
+    $if (wait_status != 0 || !same("start;done;parent;parent;")) { $ret 11; }
+    $if (run(2)) { $ret child_code; }
+    $if (wait_status != 0 || !same("start;done;parent;parent;")) { $ret 21; }
+    $if (run(3)) { $ret child_code; }
+    $if (wait_status != 0 || !same("start;mine;done;parent;parent;")) { $ret 31; }
+    $if (run(4)) { $ret child_code; }
+    $if (wait_status != 0 || !same("start;child;done;parent;parent;")) { $ret 41; }
+    $if (run(5)) { $ret child_code; }
+    $if (wait_status != 0 || !same("start;child;done;parent;parent;")) { $ret 51; }
+
+    $var: uint64 i <- 0;
+    $while (i < 32) {
+        $if (at_exit(tally) != ERRS_OK) { $ret 61; }
+        i += 1;
+    }
+    $if (at_exit(tally) == ERRS_OK) { $ret 62; }
+    $if (at_exit_run() != 32 || ran != 32) { $ret 63; }
+    $if (at_exit_run() != 0) { $ret 64; }
+    $ret 0;
+}

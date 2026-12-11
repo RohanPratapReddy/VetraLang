@@ -1,0 +1,74 @@
+$lang: 6;
+# flags: --float=scalar
+# Supersteps with messages, an approval pause, checkpoint restore, and rank fusion.
+$import: ../../../../../vetra/vdk/engines/agent_graph/vpi;
+
+$var: PregelRun held;
+$var: RankFusion fused;
+
+$fn: steps(r: &mut PregelRun) -> int32 {
+    $if (pregel_init(r, 65, 4) != AgentGraphError::CapacityReached) { $ret 1; }
+    $if (pregel_init(r, 2, 40) != AgentGraphError::Ok) { $ret 2; }
+    $if (pregel_require_approval(r, 1) != AgentGraphError::Ok || pregel_runnable(r, 1)) { $ret 3; }
+    $if (pregel_set_value(r, 0, 7) != AgentGraphError::Ok || pregel_send(r, 0, 1, 42) != AgentGraphError::Ok) { $ret 4; }
+    $if (pregel_vote_halt(r, 0) != AgentGraphError::Ok) { $ret 5; }
+    $if (pregel_barrier(r) != AgentGraphError::HitlPaused || r.state != PregelState::HitlInterrupt) { $ret 6; }
+    $if (pregel_approve(r, 1) != AgentGraphError::Ok) { $ret 7; }
+    $var: uint64 cursor <- 0;
+    $var: uint32 from <- 9;
+    $var: int64 value <- 0;
+    $if (!pregel_next_message(r, 1, &mut cursor, &mut from, &mut value) || from != 0 || value != 42) { $ret 8; }
+    $if (pregel_next_message(r, 1, &mut cursor, &mut from, &mut value)) { $ret 9; }
+    $if (pregel_vote_halt(r, 1) != AgentGraphError::Ok || pregel_barrier(r) != AgentGraphError::Ok) { $ret 10; }
+    $if (r.state != PregelState::Completed || r.superstep != 2) { $ret 11; }
+    $if (pregel_restore(r, 0) != AgentGraphError::Ok || r.vertices[0].value != 0 || r.inbox_count != 0) { $ret 12; }
+    $if (pregel_restore(r, 2) != AgentGraphError::CheckpointMissing) { $ret 13; }
+    # the requirement was made after checkpoint 0, so the restored run asks again
+    $if (r.state != PregelState::HitlInterrupt || pregel_approve(r, 1) != AgentGraphError::Ok) { $ret 17; }
+    # only the last sixteen superstep starts are held
+    $var: uint64 i <- 0;
+    $while (i < 20) {
+        pregel_send(r, 0, 0, i as int64);
+        $if (pregel_barrier(r) != AgentGraphError::Ok) { $ret 14; }
+        i <- i + 1;
+    }
+    $if (pregel_restore(r, 4) != AgentGraphError::CheckpointMissing || pregel_restore(r, 5) != AgentGraphError::Ok) { $ret 15; }
+    $if (r.inbox_count != 1 || r.inbox[0].value != 4) { $ret 16; }
+    $ret 0;
+}
+
+# an approval given under a requirement made after the checkpoint does not carry over, with or without messages
+$fn: late_approval(r: &mut PregelRun) -> int32 {
+    $if (pregel_init(r, 2, 8) != AgentGraphError::Ok || pregel_barrier(r) != AgentGraphError::Ok) { $ret 30; }
+    $if (pregel_require_approval(r, 0) != AgentGraphError::Ok) { $ret 31; }
+    $if (pregel_barrier(r) != AgentGraphError::HitlPaused || pregel_approve(r, 0) != AgentGraphError::Ok) { $ret 32; }
+    $if (!pregel_runnable(r, 0)) { $ret 33; }
+    $if (pregel_restore(r, 0) != AgentGraphError::Ok || r.inbox_count != 0) { $ret 34; }
+    $if (r.state != PregelState::HitlInterrupt || r.vertices[0].approved || pregel_runnable(r, 0)) { $ret 35; }
+    $ret 0;
+}
+
+$fn: fusion(f: &mut RankFusion) -> int32 {
+    rrf_init(f);
+    rrf_add(f, 8, 1, 60.0);
+    rrf_add(f, 3, 2, 60.0);
+    rrf_add(f, 3, 1, 60.0);
+    rrf_add(f, 5, 2, 60.0);
+    rrf_sort(f);
+    $if (f.count != 3 || f.items[0].id != 3 || f.items[1].id != 8 || f.items[2].id != 5) { $ret 20; }
+    $if (f.items[0].score != rrf_score(2, 1, 60.0)) { $ret 21; }
+    $var: uint64 i <- 100;
+    $while (f.count < RRF_ITEM_CAPACITY) { rrf_add(f, i, 1, 60.0); i <- i + 1; }
+    $if (rrf_add(f, 7, 1, 60.0) || !rrf_add(f, 3, 1, 60.0)) { $ret 22; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: int32 code <- 0;
+    $unsafe { code <- steps(&mut held); }
+    $if (code != 0) { $ret code; }
+    $unsafe { code <- late_approval(&mut held); }
+    $if (code != 0) { $ret code; }
+    $unsafe { code <- fusion(&mut fused); }
+    $ret code;
+}

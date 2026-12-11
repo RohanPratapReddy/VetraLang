@@ -1,0 +1,29 @@
+# "$sealed ... $permits [A, B]" and "$abstract $mtd" (inheritance-and-composition.md 2.5, 3.4, 4.3): a sealed class has exactly the
+# children its list names, an abstract member has no body until a permitted class overrides it, and a call through "&Base" reaches
+# the override (the vtable slot). A bodyless method an override does not replace traps at run time with ERR_OOP_030
+$sealed $cls: ($name <- "Shape") $permits [Square, Tri] {
+    $attr: sides: int64 = 4;
+    $abstract $mtd: area() -> int64;
+    $mtd: describe() -> int64 { $ret $cslf.area() + $cslf.sides; }
+}
+$cls: ($name <- "Square"; $parent <- "Shape") {
+    $attr: edge: int64 = 5;
+    $mtd: area() -> int64 { $ret $cslf.edge * $cslf.edge; }
+}
+$cls: ($name <- "Tri"; $parent <- "Shape") {
+    $attr: base: int64 = 6;
+    $mtd: area() -> int64 { $ret $cslf.base * 2; }
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Square sq;
+    $var: Tri tr;
+    $var: &Shape r <- &sq;
+    $var: &Shape s <- &tr;
+    # the override is reached through the base reference, not the base's bodyless declaration
+    $if (r.area() != 25) { $ret 1; }
+    $if (s.area() != 12) { $ret 2; }
+    # a base method that calls $cslf.area() dispatches on the object
+    $if (sq.describe() != 29) { $ret 3; }
+    $if (tr.describe() != 16) { $ret 4; }
+    $ret 0;
+}

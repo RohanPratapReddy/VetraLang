@@ -1,0 +1,106 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/executor;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/routing;
+# direct calls of the entry points that the other tests reach only through wrappers: the park protocol, the preemption tick, the configuration keys, waiting on a set, the drain
+# order, the stack class setter, the gate wrapper with its nesting and budget rules
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (exec_boot() != R_OK || worker_attach(0) != R_OK) { $ret 1; }
+    # gates
+    $if (gate_enter(0, GATE_SLOT_CLAIM) != R_OK) { $ret 2; }
+    $if (gate_enter(0, GATE_ISR_ACK) != R_NESTED_GATE) { $ret 3; }
+    gate_ops(0, 5);
+    $if (gate_exit(0) != R_OK) { $ret 4; }
+    $if (gate_enter(0, GATE_SLOT_CLAIM) != R_OK) { $ret 5; }
+    gate_ops(0, 60);
+    $if (gate_exit(0) != R_OVER_BUDGET) { $ret 6; }
+    # park protocol: park, wake once, a second wake finds nothing parked
+    $var: uint64 r <- routine_new(KIND_ROUTINE, LANE_STANDARD, 1, 0);
+    routine_start(0, r, 1);
+    $var: uint64 p <- sched_pick(0, 1);
+    sched_run_begin(0, p, 1);
+    $var: uint64 row <- r & 0xFFFFFFFF;
+    routine_prepare_park(row);
+    $if (!routine_commit_park(row)) { $ret 7; }
+    $if (routine_wake(r) != R_OK) { $ret 8; }
+    # a waker between prepare and commit: the routine does not park
+    $var: uint64 r2 <- routine_new(KIND_ROUTINE, LANE_STANDARD, 2, 0);
+    routine_start(0, r2, 2);
+    $var: uint64 p2 <- sched_pick(0, 2);
+    sched_run_begin(0, p2, 2);
+    $var: uint64 row2 <- r2 & 0xFFFFFFFF;
+    routine_prepare_park(row2);
+    routine_wake(r2);
+    $if (routine_commit_park(row2)) { $ret 9; }
+    # preemption tick over the quantum asks the running routine to yield
+    $var: uint64 forced <- sched_preempt_tick(100000);
+    $if (forced > 1) { $ret 10; }
+    # configuration keys and the budget
+    $if (pl_config_set(CFG_HIGH_WM, 900) != R_OK) { $ret 11; }
+    $if (pl_config_set(CFG_COUNT + 5, 1) == R_OK) { $ret 12; }
+    $if (pl_set_budget(16777216) != R_OK) { $ret 13; }
+    $var: uint64 g <- bud_limit;
+    $if (g != 16777216) { $ret 14; }
+    # waiting on a set: ready at once, and the deadline in the past
+    $var: uint64 h1 <- handle_new(0, NIL);
+    $var: uint64 a <- aset_new();
+    aset_add(a, h1);
+    $if (aset_wait(0, a, false, 5, 0) == AWAIT_READY) { $ret 15; }
+    handle_complete(h1, 0, 1);
+    $if (aset_wait(0, a, false, 5, 0) != AWAIT_READY) { $ret 16; }
+    $var: uint64 h2 <- handle_new(0, NIL);
+    $var: uint64 b <- aset_new();
+    aset_add(b, h2);
+    $if (aset_wait(0, b, true, 100, 50) != AWAIT_TIMEOUT) { $ret 17; }
+    # stack class setter and a drain order
+    $if (routine_set_stack(r2, 2) != R_OK || routine_set_stack(r2, 9) == R_OK) { $ret 18; }
+    $if (sup_drain_begin(10, 5) != R_OK) { $ret 19; }
+    # inspection: depth per lane, mean wait, the snapshot of the lanes and the tap of the slot commit
+    $var: uint64 it <- task_new(LANE_CRITICAL, 77, 0, 0);
+    pipe_submit(it);
+    $var: PipeSnapshot sn <- pipe_snapshot();
+    $if (sn.depth_total == 0) { $ret 20; }
+    $var: uint64 dl <- pipe_depth_lane(LANE_CRITICAL);
+    $var: uint64 wm <- pipe_wait_mean_milli(LANE_CRITICAL);
+    $if (dl == 0 && sn.depth1 == 0 && sn.ready1 == 0) { $ret 21; }
+    $var: uint64 tp <- tap_count;
+    pipe_dequeue_next();
+    $var: uint64 tp2 <- tap_count;
+    $if (tp2 < tp) { $ret 22; }
+    # bounded waits (no primitive waits for another party): with every slot lock held by someone else a timer insert gives up with a typed failure after its bound, and a cancel
+    # still wins the state word and leaves a tombstone instead of waiting
+    $var: uint64 tid1 <- timer_add(0, NIL, 500);
+    $if (tid1 == NIL) { $ret 23; }
+    $var: uint64 li <- 0;
+    $while (li < 2560) { tw_lock[li] <- 1; li <- li + 1; }
+    $var: uint64 blocked_add <- timer_add(0, NIL, 600);
+    $var: uint64 tomb0 <- timers_tombstoned;
+    $var: bool cc <- timer_cancel(tid1);
+    $var: uint64 tomb1 <- timers_tombstoned;
+    li <- 0;
+    $while (li < 2560) { tw_lock[li] <- 0; li <- li + 1; }
+    $if (blocked_add != NIL) { $ret 24; }
+    $if (!cc || tomb1 != tomb0 + 1) { $ret 25; }
+    $if (!tw_try_lock(5, 4)) { $ret 26; }
+    $if (tw_try_lock(5, 4)) { $ret 27; }
+    tw_unlock(5);
+    # the diagnostics of a user mention of the dunder: function 0801, class 0802, struct 0803, alias 0804, legacy 0807, export 501, any other use 0808
+    $if (dunder_user_diagnostic(CTX_FUNCTION) != E_DUNDER_IN_FUNCTION) { $ret 28; }
+    $if (dunder_user_diagnostic(CTX_CLASS) != E_DUNDER_IN_CLASS) { $ret 29; }
+    $if (dunder_user_diagnostic(CTX_STRUCT) != E_DUNDER_IN_STRUCT) { $ret 30; }
+    $if (dunder_user_diagnostic(CTX_ALIAS) != E_DUNDER_DUPLICATE) { $ret 31; }
+    $if (dunder_user_diagnostic(CTX_LEGACY) != E_LEGACY_DUNDER) { $ret 32; }
+    $if (dunder_user_diagnostic(CTX_EXPORT) != E_MOD_EXPORT) { $ret 33; }
+    $if (dunder_user_diagnostic(CTX_USAGE) != E_DUNDER_USAGE) { $ret 34; }
+    $if (dunder_length_check(12, 128) != 0 || dunder_length_check(13, 128) == 0 || dunder_length_check(61, 512) == 0) { $ret 35; }
+    $if (engine_entry_allowed(PRIV_USER) || !engine_entry_allowed(PRIV_RING0)) { $ret 36; }
+    # cancellation and drop of a handle: the request is recorded, the handle completes with the cancelled code once, a drop releases it
+    $var: uint64 hc <- handle_new(0, NIL);
+    handle_cancel(hc);
+    $if (!handle_cancel_requested(hc)) { $ret 37; }
+    handle_complete(hc, 9910, 0);
+    $var: uint64 hce <- handle_error(hc);
+    $if (hce != 9910) { $ret 38; }
+    handle_drop(hc);
+    $ret 0;
+}

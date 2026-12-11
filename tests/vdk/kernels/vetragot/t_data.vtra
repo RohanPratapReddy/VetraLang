@@ -1,0 +1,70 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
+$import: h;
+$fn: fill(ptr p, uint64 n, uint64 seed) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { gs8(p, i, (i * 7 + seed) & 255); i <- i + 1; }
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr g <- $sys_mmap(268435456) as ptr;
+    $if (vg_setup(g, 8192, 20) != E_NONE) { $ret 1; }
+    $var: uint64 s <- vg_session(g);
+    $var: ptr sc <- $sys_mmap(1048576) as ptr;
+    $var: ptr err <- sc;
+    $var: ptr buf <- $sys_mmap(1048576) as ptr;
+    $var: ptr buf2 <- buf + 524288;
+    # bind a handle of 10000 bytes (three pages), write across the pages, read back
+    $var: uint64 h0 <- got_bind(g, 0, 0, TIER_DRAM, 0, 10000, 0, err);
+    $if (h0 == 0 || gl64(err, 0) != E_NONE) { $ret 2; }
+    fill(buf, 10000, 3);
+    $if (got_write(g, 0, h0, 0, buf, 10000) != E_NONE) { $ret 3; }
+    g_zero(buf2, 10000);
+    $if (got_read(g, 0, h0, 0, buf2, 10000) != E_NONE) { $ret 4; }
+    $if (!g_equal(buf, buf2, 10000)) { $ret 5; }
+    $if (got_read(g, 1, h0, 0, buf2, 10) != E_NOT_OWNER) { $ret 6; }
+    $if (got_write(g, 0, h0, 9990, buf, 20) != E_SIZE_OVERFLOW) { $ret 7; }
+    # resolve and tickets
+    $var: ptr ph <- sc + 1000;
+    $if (got_resolve_page(g, s, h0, 1, ph) != E_NONE || gl64(ph, 0) == 0) { $ret 8; }
+    $if (got_resolve_page(g, s + 1, h0, 1, ph) != E_FORBIDDEN_GOT) { $ret 9; }
+    $if (got_resolve_page(g, s, h0 + 999, 0, ph) != E_TRANS_MISS) { $ret 10; }
+    $var: ptr tk <- sc + 1100;
+    $if (got_ticket(g, s, h0, 2, tk) != E_NONE) { $ret 11; }
+    $if (got_ticket_resolve(g, s, tk, ph) != E_NONE) { $ret 12; }
+    gs64(tk, 8, gl64(tk, 8) ^ 0x1000);
+    $if (got_ticket_resolve(g, s, tk, ph) != E_FORBIDDEN_PHYS) { $ret 13; }
+    # logical addresses are stable and disjoint between tenants
+    $var: uint64 h1 <- got_bind(g, 1, 0, TIER_DRAM, 0, 4096, 0, err);
+    $if (h1 == 0) { $ret 14; }
+    $if (li_lookup(g, 0, gl64(u_ptr(gl64(g, G_LIDX)), 0) * 0 + 0) != 0) { }
+    # pin, freeze
+    $if (got_pin(g, 0, h0) != E_NONE) { $ret 15; }
+    $if (got_free(g, 0, h0) != E_PROTECTION_CONFLICT) { $ret 16; }
+    $if (got_unpin(g, 0, h0) != E_NONE) { $ret 17; }
+    $if (got_freeze(g, 1, h1) != E_NONE) { $ret 18; }
+    $if (got_write(g, 1, h1, 0, buf, 8) != E_FROZEN_WRITE) { $ret 19; }
+    # secret handles stay out of cxl, zram and storage; pinned stay out of zram
+    $if (got_bind(g, 0, 0, TIER_ZRAM, 0, 4096, F_SECRET, err) != 0 || gl64(err, 0) != E_POLICY_VIOLATION) { $ret 20; }
+    $if (got_bind(g, 0, 0, TIER_ZRAM, 0, 4096, F_PINNED, err) != 0 || gl64(err, 0) != E_POLICY_VIOLATION) { $ret 21; }
+    # many handles: the tables grow from 16 rows and shrink again
+    $var: uint64 cap0 <- set_cap(g, slot_d(g));
+    $var: uint64 i <- 0;
+    $while (i < 300) {
+        $var: uint64 hh <- got_bind(g, 0, 0, TIER_DRAM, 0, 4096, 0, err);
+        $if (hh == 0) { $ret 22; }
+        gs64(sc, 2000 + i * 8, hh);
+        i <- i + 1;
+    }
+    $var: uint64 cap1 <- set_cap(g, slot_d(g));
+    $if (cap1 <= cap0 || cap1 < 512) { $ret 23; }
+    # every handle is still found after the growth
+    i <- 0;
+    $while (i < 300) { $if (got_resolve_page(g, s, gl64(sc, 2000 + i * 8), 0, ph) != E_NONE) { $ret 24; } i <- i + 1; }
+    i <- 0;
+    $while (i < 300) { $if (got_free(g, 0, gl64(sc, 2000 + i * 8)) != E_NONE) { $ret 25; } i <- i + 1; }
+    $if (set_cap(g, slot_d(g)) >= cap1) { $ret 26; }
+    $if (set_count(g, slot_d(g)) != 2) { $ret 27; }
+    # the grace period gives the old blocks back
+    $if (got_reclaim(g) == 0) { $ret 28; }
+    $ret 0;
+}

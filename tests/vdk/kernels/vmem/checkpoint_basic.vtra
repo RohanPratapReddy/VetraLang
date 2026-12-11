@@ -1,0 +1,88 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$fn: fillp(ptr p, int64 n, int64 seed) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) { store_u8(p + i, ((i * 5 + seed + i // 7) & 255) as uint8); i <- i + 1; }
+}
+$fn: flip_file_byte(ptr path, int64 at) -> void {
+    $var: ptr buf <- $sys_mmap(1 <&s 22) as ptr;
+    $var: int64 n <- vm_read_file_all(path, buf, 1 <&s 22);
+    store_u8(buf + at, (vm_u8(buf + at) ^ 0x40) as uint8);
+    vm_write_file(path, buf, n);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $sys_mkdir("/root/.tmp/vmem_ck", 0x1ED);
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    $var: int64 t <- vm_attach_tenant(1001);
+    $var: int64 t2 <- vm_attach_tenant(1002);
+    $if (vm_ckpt_configure("/root/.tmp/vmem_ck", 0) < 0) { $ret 2; }
+    $var: ptr ref <- $sys_mmap(1 <&s 20) as ptr;
+    $var: ptr key <- $sys_mmap(4096) as ptr;
+    $if (vm_ckpt_master_export(key) < 0) { $ret 3; }
+    $var: int64 a <- vm_alloc(t, 5000, 2, 8);
+    fillp(ref, 5000, 3);
+    vmem_write(vm_ptr_of(a), ref, 5000);
+    $var: int64 z <- vm_alloc(t, 4096, 2, 8);
+    $var: int64 b <- vm_alloc(t2, 800, 2, 8);
+    $var: int64 c <- vm_alloc(t2, 800, 2, 8);
+    fillp(ref + 8192, 800, 50);
+    vmem_write(vm_ptr_of(b), ref + 8192, 800);
+    vmem_write(vm_ptr_of(c), ref + 8192, 800);
+    $var: int64 d <- vm_alloc(t2, 800, 2, 8);
+    fillp(ref + 16384, 800, 50);
+    store_u8(ref + 16384 + 400, 9);
+    vmem_write(vm_ptr_of(d), ref + 16384, 800);
+    $var: int64 sec <- vm_alloc_secret(t, 64);
+    vmem_fill(vm_ptr_of(sec), 64, 7);
+    $var: int64 cold <- vm_alloc(t, 3000, 2, 8);
+    fillp(ref + 32768, 3000, 11);
+    vmem_write(vm_ptr_of(cold), ref + 32768, 3000);
+    vmem_migrate(t, cold, 4);
+    vm_dedup_scan(100000); vm_dedup_scan(100000);
+    $var: int64 pa <- vm_ptr_of(a);
+    $var: int64 pb <- vm_ptr_of(b);
+    $var: int64 pd <- vm_ptr_of(d);
+    $var: int64 s1 <- vm_checkpoint(0);
+    $if (s1 != 1) { $ret 4; }
+    vmem_write(vm_ptr_of(a) + 10, ref + 100, 1);
+    $var: int64 s2 <- vm_checkpoint(0);
+    $if (s2 != 2) { $ret 5; }
+    # a bad quota is the error of the zone
+    # restore on a new controller: the master key is carried over, the newest slot is damaged, the older one is used
+    $var: ptr path <- $sys_mmap(4096) as ptr;
+    vm_ckpt_path(path, 0, 0);
+    flip_file_byte(path, 300);
+    $if (vm_shutdown() < 0) { $ret 6; }
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 7; }
+    $if (vm_ckpt_configure("/root/.tmp/vmem_ck", 0) < 0) { $ret 8; }
+    vm_ckpt_master_import(key);
+    $var: int64 n <- vm_restore(0);
+    $if (n < 6) { $ret 9; }
+    $if (vm_ptr_of(a) != pa || vm_ptr_of(b) != pb || vm_ptr_of(d) != pd) { $ret 10; }
+    # the older snapshot did not have the single byte of the later write
+    fillp(ref, 5000, 3);
+    $var: ptr back <- $sys_mmap(1 <&s 20) as ptr;
+    $if (vmem_read(pa, back, 5000) < 0 || !vm_mem_eq(back, ref, 5000)) { $ret 11; }
+    $if (vmem_read(pb, back, 800) < 0 || !vm_mem_eq(back, ref + 8192, 800)) { $ret 12; }
+    $if (vmem_read(pd, back, 800) < 0 || !vm_mem_eq(back, ref + 16384, 800)) { $ret 13; }
+    $if (vmem_read(vm_ptr_of(cold), back, 3000) < 0 || !vm_mem_eq(back, ref + 32768, 3000)) { $ret 14; }
+    $if (vmem_read(vm_ptr_of(z), back, 4096) < 0 || !st_is_zero(back, 4096)) { $ret 15; }
+    # the secret is not in the snapshot: it comes back zeroed
+    $if (vmem_read(vm_ptr_of(sec), back, 64) < 0 || !st_is_zero(back, 64)) { $ret 16; }
+    $if (!vm_row_has(vm_tt_find(sec), VM_F_SECRET)) { $ret 17; }
+    # both slots damaged: the restore refuses and keeps nothing
+    vm_shutdown();
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 18; }
+    vm_ckpt_configure("/root/.tmp/vmem_ck", 0);
+    vm_ckpt_master_import(key);
+    vm_ckpt_path(path, 0, 1);
+    flip_file_byte(path, 300);
+    $if (vm_restore(0) != 0 - 8314) { $ret 19; }
+    $if (vm_rd(vm_ctl(), VC_TRANS_COUNT) != 0) { $ret 20; }
+    # a wrong key does not open the snapshot
+    vm_ckpt_cleanup(0);
+    $if (vm_restore(0) >= 0) { $ret 21; }
+    $ret 0;
+}

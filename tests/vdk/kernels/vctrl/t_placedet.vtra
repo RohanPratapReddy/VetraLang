@@ -1,0 +1,32 @@
+# replay: the same inputs give the same decisions and the same log digest in two runs
+$fn: scenario() -> uint64 {
+    $var: int64 cpu <- add_cpu_dev(16, 2000, 64000000000, true);
+    $var: int64 g0 <- add_gpu_dev(0, 4, 24000000000, true);
+    $var: int64 g1 <- add_gpu_dev(1, 4, 24000000000, true);
+    $var: int64 e <- ctl.ext_new(16777216, 3, 0);
+    ctl.map_extent(e, cpu, TIER_DRAM, 16777216);
+    ctl.replica_event(e, cpu, RE_MAP_DONE, 0, 0);
+    $var: int64 k <- 0;
+    $while (k < 24) {
+        $var: WorkNode n <- new_node(900 + (k % 5), WC_DATA_PARALLEL | WC_ELEMENTWISE | (k % 3) * WC_MATMUL, 100000 + k * 70000, 50 + k * 300, 1000 + k, 1000);
+        $if (k % 4 == 0) { add_acc(&mut n, ctl.ext[e].id, ACC_READ); }
+        $var: int64 s <- ctl.submit_node(&n);
+        $var: Decision d;
+        decide_one(s, &mut d);
+        $if (k % 7 == 0) { ctl.device_event(A_LO, A_HI, g1, EV_THERMAL_HIGH, 400 - k * 10); }
+        $if (k % 9 == 0) { ctl.device_event(A_LO, A_HI, g1, EV_THERMAL_OK, 900); }
+        k <- k + 1;
+    }
+    $ret ctl.log_digest();
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    boot_ctl(31);
+    $var: uint64 a <- scenario();
+    fresh(31);
+    $var: uint64 b <- scenario();
+    $if (a != b || a == 0) { $ret 1; }
+    fresh(32);
+    $var: uint64 c <- scenario();
+    $if (c == a) { $ret 2; }
+    $ret 0;
+}

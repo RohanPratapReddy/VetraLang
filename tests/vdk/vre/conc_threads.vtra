@@ -1,0 +1,50 @@
+$lang: 6;
+# conc_threads.vtra : _base/concurrency/execution/threads over many rounds, in both profiles: start, argument, result, join, detach, and the
+# refusals. The exit status is the number of the failed case.
+$import: ../../../vetra/vdk/vre/vlib/_base/concurrency/execution/threads;
+$import: ../../../vetra/vdk/vre/vlib/_base/concurrency/execution/errors;
+$import: ../../../vetra/vdk/vre/vlib/_base/sync/primitives/base/word_ops;
+
+$static: Arr[ConcThread:8] workers;
+$static: uint64 sum;
+
+$fn: sum_word() -> &mut uint8 { $unsafe { $ret (&mut sum) as ptr as &mut uint8; } }
+
+# work with locals and calls on the stack of the thread
+$fn: twice(arg: uint64) -> int64 {
+    $var: Arr[uint64:64] local;
+    $var: uint64 i <- 0;
+    $while (i < 64) { local[i] <- arg + i; i += 1; }
+    atomic_fetch_add_u64(sum_word(), local[63] - 63);
+    $ret (arg * 2) as int64;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: uint64 round <- 0;
+    $var: uint64 expected <- 0;
+    $while (round < 500) {
+        $var: uint64 i <- 0;
+        $while (i < 8) {
+            $if (conc_thread_spawn(&mut workers[i], twice, round * 8 + i, 65536) != 0) { $ret 1; }
+            expected += round * 8 + i;
+            i += 1;
+        }
+        i <- 0;
+        $while (i < 8) {
+            $var: int64 got <- 0;
+            $if (conc_thread_join(&mut workers[i], 5000000000, &mut got) != 0) { $ret 2; }
+            $if (got != ((round * 8 + i) * 2) as int64) { $ret 3; }
+            $if (conc_thread_join(&mut workers[i], 0, &mut got) != CONC_E_NOT_JOINABLE) { $ret 4; }
+            i += 1;
+        }
+        round += 1;
+    }
+    $if (atomic_load_u64(sum_word()) != expected) { $ret 5; }
+    $if (conc_thread_spawn(&mut workers[0], twice, 1, 100) != CONC_E_INVALID_ARGUMENT) { $ret 6; }
+    $if (conc_thread_spawn(&mut workers[0], twice, 1, 0) != 0 || conc_thread_detach(&mut workers[0]) != 0) { $ret 7; }
+    $var: uint64 waited <- 0;
+    $var: uint64 reaped <- 0;
+    $while (reaped == 0 && waited < 5000) { reaped <- conc_threads_reap(); conc_this_thread_sleep_ns(1000000); waited += 1; }
+    $if (reaped != 1) { $ret 8; }
+    $ret 0;
+}

@@ -1,0 +1,99 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    # pointer words (compact_64), 128 and 256 bit addresses
+    $var: int64 pw <- ptr_pack(2, 9, 0x123456789A);
+    $if (ptr_tier(pw) != 2 || ptr_colour(pw) != 9 || ptr_offset(pw) != 0x123456789A) { $ret 1; }
+    $var: Arr[int64:4] ctx;
+    $var: ptr cx <- (&ctx) as ptr;
+    addr_make(cx, 0, 77, 5, 3);
+    $var: Arr[int64:4] a1;
+    $var: ptr a <- (&a1) as ptr;
+    addr_widen(a, cx, pw, 2);
+    $if (load_i64(a) != pw || load_i64(a + 8) != 77 || load_i64(a + 16) != 5 || load_i64(a + 24) != 3) { $ret 2; }
+    $if (!addr_narrow_ok(a, cx, 2) || addr_mode_bytes(0) != 8 || addr_mode_bytes(1) != 16 || addr_mode_bytes(2) != 32) { $ret 3; }
+    store_i64(a + 8, 78);
+    $if (addr_narrow_ok(a, cx, 1)) { $ret 4; }
+    # provenance: arithmetic inside the mapping keeps it, outside poisons the pointer
+    $var: ptr m <- mk_unit(ARCH_X86_4, 2, 4096);
+    $var: int64 h <- vmmu_map_new(m, g_tok, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, 0);
+    $var: int64 p <- vmmu_handle_ptr(m, h);
+    $if (ptr_poisoned(vmmu_ptr_add(m, p, 100)) || ptr_poisoned(vmmu_ptr_add(m, p, 4096))) { $ret 5; }
+    $var: int64 q <- vmmu_ptr_add(m, p, 4097);
+    $if (!ptr_poisoned(q) || !ptr_poisoned(vmmu_ptr_add(m, q, 0 - 100))) { $ret 6; }
+    vmmu_load64(m, 1, q);
+    $if (hd(m, H_LAST_ERR) != E_POISONED_POINTER) { $ret 7; }
+    # the host singleton: a second controller is refused with E8310
+    vmmu_host_release();
+    $var: Arr[int64:80] cfg;
+    $var: ptr c <- (&cfg) as ptr;
+    mk_cfg(c, ARCH_X86_4, 2, 1024);
+    $var: int64 err <- 0;
+    $var: ptr hu <- vmmu_host_create(c, (&err) as ptr);
+    $if (hu as int64 == 0 || vmmu_host_get() != hu || vmmu_host_token() == 0) { $ret 8; }
+    $if (vmmu_host_create(c, (&err) as ptr) as int64 != 0 || err != E_HOST_SINGLETON_COLLISION) { $ret 9; }
+    $if (vmmu_host_default(ARCH_ARM64) != hu) { $ret 10; }
+    vmmu_host_release();
+    # the free only law: frames of an external process or of the system cannot be adopted
+    $var: int64 t2 <- g_tok;
+    $var: int64 fpfn <- tier_first(m, TIER_DRAM) + 3000;
+    host_take(m, TIER_DRAM, 100);
+    $if (vmmu_adopt_frames(m, t2, TIER_DRAM, tier_first(m, TIER_DRAM) + tier_frames(m, TIER_DRAM) - 10, 5) != E_ALLOCATED_SPACE_VIOLATION) { $ret 11; }
+    $if (vmmu_mark_foreign(m, t2, TIER_DRAM, fpfn, 4) != 4) { $ret 12; }
+    $if (vmmu_adopt_frames(m, t2, TIER_DRAM, fpfn - 2, 4) != E_ALLOCATED_SPACE_VIOLATION) { $ret 13; }
+    $if (vmmu_adopt_frames(m, t2, TIER_DRAM, tier_first(m, TIER_DRAM) + 2000, 8) != 8) { $ret 14; }
+    $if (vmmu_adopt_frames(m, t2, TIER_DRAM, 0, 4) != E_ALLOCATED_SPACE_VIOLATION) { $ret 15; }
+    # retirement: the mapping moves and the frame is never used again
+    $var: int64 r1 <- vmmu_map_new(m, t2, 1, TIER_DRAM, 2 * 4096, 4096, PERM_R | PERM_W, 0);
+    vmmu_store64(m, 1, vmmu_handle_ptr(m, r1), 4242);
+    $var: int64 rpfn <- vmmu_handle_pfn(m, t2, r1);
+    $if (ecc_retire_frame(m, t2, rpfn) != 0) { $ret 16; }
+    $if (vmmu_handle_pfn(m, t2, r1) == rpfn || fm_state(m, rpfn) != FS_RETIRED || hd(m, H_RETIRED_PAGES) != 1) { $ret 17; }
+    $if (vmmu_load64(m, 1, vmmu_handle_ptr(m, r1)) != 4242) { $ret 18; }
+    ebr_quiesce(m);
+    $if (fm_state(m, rpfn) != FS_RETIRED) { $ret 19; }
+    $if (fm_state(m, rpfn + 1) != FS_FREE) { $ret 20; }
+    # a free frame is retired directly
+    $var: int64 ff <- fa_find(m, TIER_DRAM, 1, 1);
+    $var: int64 free0 <- tier_free(m, TIER_DRAM);
+    $if (ecc_retire_frame(m, t2, ff) != 0 || tier_free(m, TIER_DRAM) != free0 - 1 || fm_state(m, ff) != FS_RETIRED) { $ret 21; }
+    # catastrophic fallback
+    $if (vmmu_contain(m, t2, 0) != E_POLICY_INVALID) { $ret 22; }
+    $if (vmmu_contain(m, t2, 2) != E_CATASTROPHIC_FALLBACK || hd(m, H_FALLBACK_LEVEL) != 2 || (vmmu_health(m) & HF_FALLBACK) == 0) { $ret 23; }
+    vmmu_resume(m, t2);
+    $if (hd(m, H_FALLBACK_LEVEL) != 0) { $ret 24; }
+    # introspection, statistics, capabilities, classes
+    $var: Arr[int64:10] d;
+    $var: ptr dp <- (&d) as ptr;
+    $if (vmmu_describe(m, h, dp) != 0 || load_i64(dp) != TIER_DRAM || load_i64(dp + 16) != 0 || load_i64(dp + 24) != 4096) { $ret 25; }
+    vmmu_pin(m, t2, 1, h);
+    vmmu_describe(m, h, dp);
+    $if (load_i64(dp + 16) != 2) { $ret 26; }
+    vmmu_unpin(m, t2, 1, h);
+    vmmu_tier_stats(m, TIER_DRAM, dp);
+    $if (load_i64(dp) != tier_claimed(m, TIER_DRAM) * 4096 || load_i64(dp + 8) <= 0 || load_i64(dp + 32) < 1) { $ret 27; }
+    vmmu_capabilities(m, dp);
+    $if (load_i64(dp) != 4096 || (load_i64(dp + 24) & CAP_PKEY) == 0 || (load_i64(dp + 32) & 4) == 0 || load_i64(dp + 56) != 48) { $ret 28; }
+    $if (vmmu_op_class(OPC_TRANSLATE) != EXEC_COMPUTE || vmmu_op_class(OPC_MIGRATE) != EXEC_ASYNC || vmmu_op_class(OPC_COMMIT) != EXEC_GATE || vmmu_op_class(99) >= 0) { $ret 29; }
+    # numa tags
+    dun_set_probe(m, t2, 2, 2);
+    $if (vmmu_set_numa(m, t2, 1, h, 1) != E_POLICY_INVALID) { $ret 30; }
+    $if (vmmu_set_numa(m, t2, 1, h, 0) != 0 || vmmu_numa_of(m, h) != 0) { $ret 31; }
+    # pin quota
+    hs(m, H_PIN_QUOTA, 4096 + 100);
+    $var: int64 p1 <- vmmu_map_new(m, t2, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, 0);
+    $var: int64 p2 <- vmmu_map_new(m, t2, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, 0);
+    $if (vmmu_pin(m, t2, 1, p1) != p1 || vmmu_pin(m, t2, 1, p2) != 0 - E_PIN_QUOTA) { $ret 32; }
+    # the reader of a row that a writer holds retries and then gets E8302
+    $var: int64 ti <- tr_find(m, p2);
+    $var: ptr row <- tr_row(m, ti);
+    $if (!tr_write_begin(row)) { $ret 33; }
+    $var: Arr[int64:16] buf;
+    $if (tr_read(m, ti, (&buf) as ptr) != E_ILLEGAL_RELOCATED_ACCESS) { $ret 34; }
+    $if (hd(m, H_STAT_RETRIES) < 3) { $ret 35; }
+    tr_write_end(m, row);
+    $if (tr_read(m, ti, (&buf) as ptr) != 0) { $ret 36; }
+    # the seal of the tables
+    $if (vmmu_token(m) != 0 || priv(m, 1) != E_FORBIDDEN_GOT_ACCESS || hd(m, H_SEAL_VIOLATIONS) < 2) { $ret 37; }
+    $ret 0;
+}

@@ -1,0 +1,117 @@
+$lang: 6;
+# the installation key recipe: nearest primes, the fields of an instant, and the seed (expected values from an independent computation)
+$import: ../../../../vetra/vdk/tools/vetrac/seal/prime;
+$import: ../../../../vetra/vdk/tools/vetrac/seal/recipe;
+
+$fn: same(&[uint8] got, str want) -> bool {
+    $var: uint64 i <- 0;
+    $if (got.len() != want.len()) { $ret false; }
+    $while (i < got.len()) {
+        $if ((got[i] as uint64) != (want.byte_at(i) as uint64)) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn: hex_is(&[uint8] bytes, str want) -> bool {
+    $var: Arr[uint8:128] text;
+    $var: SealRecord r;
+    r.used <- 0;
+    r.full <- false;
+    seal_record_hex(&r, text[0:128], bytes);
+    $ret same(text[0:r.used], want);
+}
+
+$fn: nearest_is(uint64 a, uint64 b, uint64 c, uint64 d, uint64 e, uint64 f, uint64 g, uint64 h) -> bool {
+    $var: Arr[uint64:4] n;
+    $var: Arr[uint64:4] p;
+    n[0] <- a; n[1] <- b; n[2] <- c; n[3] <- d;
+    $if (seal_prime_nearest(p[0:4], n[0:4]) != SEAL_PRIME_OK) { $ret false; }
+    $ret p[0] == e && p[1] == f && p[2] == g && p[3] == h;
+}
+
+$test: "nearest_small" {
+    $assert(nearest_is(100, 0, 0, 0, 101, 0, 0, 0));
+    $assert(nearest_is(93, 0, 0, 0, 89, 0, 0, 0));
+    $assert(nearest_is(97, 0, 0, 0, 97, 0, 0, 0));
+    $assert(nearest_is(0, 0, 0, 0, 2, 0, 0, 0));
+    $assert(nearest_is(1, 0, 0, 0, 2, 0, 0, 0));
+}
+
+$test: "nearest_wide" {
+    $assert(nearest_is(0xFFFFFFFFFFFFFFEC, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0x7FFFFFFFFFFFFFFF,
+                       0xFFFFFFFFFFFFFFED, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0x7FFFFFFFFFFFFFFF));
+    $assert(nearest_is(0, 0, 0, 0x100, 0xFFFFFFFFFFFFFFB5, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFF));
+    $assert(nearest_is(0xFFFFFFFFFFFFFC18, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF,
+                       0xFFFFFFFFFFFFFBE3, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF));
+}
+
+$test: "instant_fields" {
+    $var: Arr[uint8:512] out;
+    $var: SealRecord r;
+    r.used <- 0;
+    r.full <- false;
+    $assert(seal_record_time(&r, out[0:512], 1796328123123456789, true, 300, false, "EST") == SEAL_RECIPE_OK);
+    $assert(same(out[0:r.used], "date=12:03:2026\ntime=15:02:03\nsubsecond=123:456:789\nzone=EST\noffset=-05:00\nsummer_time=0\nweekday=4\nyearday=337\nepoch_ns=1796328123123456789\n"));
+    r.used <- 0;
+    $assert(seal_record_time(&r, out[0:512], 1709164800000000000, false, 0, false, "UTC") == SEAL_RECIPE_OK);
+    $assert(same(out[0:r.used], "date=02:29:2024\ntime=00:00:00\nsubsecond=000:000:000\nzone=UTC\noffset=+00:00\nsummer_time=0\nweekday=4\nyearday=060\nepoch_ns=1709164800000000000\n"));
+    r.used <- 0;
+    $assert(seal_record_time(&r, out[0:512], 1704067199000000000, false, 0, true, "UTC") == SEAL_RECIPE_OK);
+    $assert(same(out[0:r.used], "date=12:31:2023\ntime=23:59:59\nsubsecond=000:000:000\nzone=UTC\noffset=+00:00\nsummer_time=1\nweekday=0\nyearday=365\nepoch_ns=1704067199000000000\n"));
+}
+
+$test: "instant_refusals" {
+    $var: Arr[uint8:512] out;
+    $var: Arr[uint8:16] short_out;
+    $var: SealRecord r;
+    r.used <- 0;
+    r.full <- false;
+    $assert(seal_record_time(&r, out[0:512], 1000000000, true, 300, false, "EST") == SEAL_RECIPE_INPUT);
+    $assert(seal_record_time(&r, out[0:512], 1796328123000000000, false, 2000, false, "X") == SEAL_RECIPE_INPUT);
+    r.used <- 0;
+    $assert(seal_record_time(&r, out[0:512], 1796328123000000000, false, 0, false, "UTC\nseed=0") == SEAL_RECIPE_INPUT);
+    r.used <- 0;
+    r.full <- false;
+    $assert(seal_record_time(&r, short_out[0:16], 1796328123000000000, false, 0, false, "UTC") == SEAL_RECIPE_FULL);
+}
+
+$test: "seed" {
+    $var: Arr[uint8:64] random;
+    $var: Arr[uint8:32] first;
+    $var: Arr[uint8:32] second;
+    $var: Arr[uint8:32] seed;
+    $var: Arr[uint8:32] record;
+    $var: str text <- "version=0.0.0\n";
+    $var: uint64 i <- 0;
+    $while (i < 64) { random[i] <- i as uint8; i += 1; }
+    i <- 0;
+    $while (i < text.len()) { record[i] <- text.byte_at(i) as uint8; i += 1; }
+    $assert(seal_recipe_seed(record[0:text.len()], random[0:64], first[0:32], second[0:32], seed[0:32]) == SEAL_RECIPE_OK);
+    $assert(hex_is(first[0:32], "a9f4631b30e9337cb2c276bcb2b46acaac8852c640a3f13f3c26737f90461465"));
+    $assert(hex_is(second[0:32], "e7ce9882f4d2609bb6d40329331ef801f9980d27222a40bb954a1738bd4467cd"));
+    $assert(hex_is(seed[0:32], "2d72ce74f69db7dda35b05b47da9cabe289869889c613d245041762037b265e3"));
+    random[63] <- 0;
+    $assert(seal_recipe_seed(record[0:text.len()], random[0:64], first[0:32], second[0:32], seed[0:32]) == SEAL_RECIPE_OK);
+    $assert(!hex_is(seed[0:32], "2d72ce74f69db7dda35b05b47da9cabe289869889c613d245041762037b265e3"));
+    $assert(seal_recipe_seed(record[0:text.len()], random[0:32], first[0:32], second[0:32], seed[0:32]) == SEAL_RECIPE_INPUT);
+    $assert(seal_recipe_seed(record[0:0], random[0:64], first[0:32], second[0:32], seed[0:32]) == SEAL_RECIPE_INPUT);
+}
+
+$fn: prime_is(uint64 a, uint64 b, uint64 c, uint64 d) -> bool {
+    $var: Arr[uint64:4] n;
+    n[0] <- a; n[1] <- b; n[2] <- c; n[3] <- d;
+    $ret seal_prime_test(n[0:4]);
+}
+
+$test: "primes_and_composites_past_the_sieve" {
+    # 2003 * 2011, both factors above the sieved primes
+    $assert(!prime_is(4028033, 0, 0, 0));
+    # 2^127 - 1 and 2^255 - 19
+    $assert(prime_is(0xFFFFFFFFFFFFFFFF, 0x7FFFFFFFFFFFFFFF, 0, 0));
+    $assert(prime_is(0xFFFFFFFFFFFFFFED, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0x7FFFFFFFFFFFFFFF));
+    # (2^127 - 1)^2
+    $assert(!prime_is(1, 0, 0xFFFFFFFFFFFFFFFF, 0x3FFFFFFFFFFFFFFF));
+    # 2^64 - 59 is the largest prime below 2^64
+    $assert(prime_is(0xFFFFFFFFFFFFFFC5, 0, 0, 0));
+}

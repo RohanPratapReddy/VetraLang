@@ -1,0 +1,117 @@
+$lang: 6;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/external_store_formats/errors;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/external_store_formats/document_reader;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/external_store_formats/document_writer;
+
+$test: "written_documents_read_back" {
+    $var: Arr[uint8:128] out;
+    $var: uint64 at <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 inner <- 0;
+    es_bson_open(out[0:128], &mut at, &mut start);
+    es_bson_nest(out[0:128], &mut at, "a", true, &mut inner);
+    es_bson_put_int32(out[0:128], &mut at, "0", -2147483648);
+    es_bson_put_int64(out[0:128], &mut at, "1", -9223372036854775807 - 1);
+    es_bson_close(out[0:128], &mut at, inner);
+    es_bson_put_text(out[0:128], &mut at, "t", "hi");
+    es_bson_put_boolean(out[0:128], &mut at, "b", true);
+    es_bson_put_null(out[0:128], &mut at, "z");
+    es_bson_put_int64(out[0:128], &mut at, "m", 9223372036854775807);
+    es_bson_close(out[0:128], &mut at, start);
+    $var: uint64 total <- 0;
+    assert_eq(es_bson_validate(out[0:at], &mut total), 0);
+    assert_eq(total, at);
+    $var: uint64 cursor <- 0;
+    $var: EsElement e;
+    $var: bool more <- false;
+    $var: int64 v <- 0;
+    assert_eq(es_bson_next(out[0:at], 0, &mut cursor, &mut e, &mut more), 0);
+    $assert(more && e.kind == ES_BSON_ARRAY && e.name_length == 1 && out[e.name_at] == 'a');
+    $var: uint64 walk <- 0;
+    $var: EsElement f;
+    assert_eq(es_bson_next(out[0:at], e.value_at, &mut walk, &mut f, &mut more), 0);
+    $assert(more && es_bson_integer(out[0:at], &f, &mut v) && v == -2147483648);
+    assert_eq(es_bson_next(out[0:at], e.value_at, &mut walk, &mut f, &mut more), 0);
+    $assert(more && es_bson_integer(out[0:at], &f, &mut v) && v == -9223372036854775807 - 1);
+    assert_eq(es_bson_next(out[0:at], e.value_at, &mut walk, &mut f, &mut more), 0);
+    $assert(!more);
+    assert_eq(es_bson_next(out[0:at], 0, &mut cursor, &mut e, &mut more), 0);
+    $assert(e.kind == ES_BSON_TEXT && e.value_length == 2 && out[e.value_at] == 'h' && !es_bson_integer(out[0:at], &e, &mut v));
+    es_bson_next(out[0:at], 0, &mut cursor, &mut e, &mut more);
+    $assert(e.kind == ES_BSON_BOOLEAN && out[e.value_at] == 1);
+    es_bson_next(out[0:at], 0, &mut cursor, &mut e, &mut more);
+    $assert(e.kind == ES_BSON_NULL);
+    es_bson_next(out[0:at], 0, &mut cursor, &mut e, &mut more);
+    $assert(es_bson_integer(out[0:at], &e, &mut v) && v == 9223372036854775807);
+    assert_eq(es_bson_next(out[0:at], 0, &mut cursor, &mut e, &mut more), 0);
+    $assert(!more);
+}
+
+$test: "floating_time_and_byte_values" {
+    $var: Arr[uint8:128] out;
+    $var: uint64 at <- 0;
+    $var: uint64 start <- 0;
+    $var: Arr[uint8:3] raw <- [1, 2, 3];
+    es_bson_open(out[0:128], &mut at, &mut start);
+    assert_eq(es_bson_put_double(out[0:128], &mut at, "d", 1.5), 0);
+    assert_eq(es_bson_put_date_time(out[0:128], &mut at, "t", -1000), 0);
+    assert_eq(es_bson_put_binary(out[0:128], &mut at, "b", 4, raw[0:3]), 0);
+    es_bson_close(out[0:128], &mut at, start);
+    $var: uint64 total <- 0;
+    assert_eq(es_bson_validate(out[0:at], &mut total), 0);
+    $var: uint64 cursor <- 0;
+    $var: EsElement e;
+    $var: bool more <- false;
+    $var: float64 d <- 0.0;
+    $var: int64 v <- 0;
+    es_bson_next(out[0:at], 0, &mut cursor, &mut e, &mut more);
+    $assert(e.kind == ES_BSON_DOUBLE && es_bson_double(out[0:at], &e, &mut d) && d == 1.5);
+    # 1.5 is stored low byte first
+    $assert(out[e.value_at] == 0 && out[e.value_at + 6] == 0xF8 && out[e.value_at + 7] == 0x3F);
+    es_bson_next(out[0:at], 0, &mut cursor, &mut e, &mut more);
+    $assert(e.kind == ES_BSON_DATE_TIME && es_bson_integer(out[0:at], &e, &mut v) && v == -1000);
+    $assert(!es_bson_double(out[0:at], &e, &mut d));
+    es_bson_next(out[0:at], 0, &mut cursor, &mut e, &mut more);
+    $assert(e.kind == ES_BSON_BINARY && e.subtype == 4 && e.value_length == 3 && out[e.value_at + 2] == 3);
+}
+
+$test: "damaged_documents_are_refused" {
+    # {"hello": "world"}
+    $var: Arr[uint8:22] good <- [0x16, 0, 0, 0, 2, 'h', 'e', 'l', 'l', 'o', 0, 6, 0, 0, 0, 'w', 'o', 'r', 'l', 'd', 0, 0];
+    $var: uint64 total <- 0;
+    assert_eq(es_bson_validate(good[0:22], &mut total), 0);
+    assert_eq(es_bson_validate(good[0:21], &mut total), ERR_EXT_WIRE_FORMAT_INVALID);
+    # every single byte changed to 255 or 0 is accepted or refused, never read out of bounds
+    $var: uint64 i <- 0;
+    $while (i < 22) {
+        $var: uint8 held <- good[i];
+        good[i] <- 255;
+        es_bson_validate(good[0:22], &mut total);
+        good[i] <- 0;
+        es_bson_validate(good[0:22], &mut total);
+        good[i] <- held;
+        i += 1;
+    }
+    good[11] <- 7;
+    assert_eq(es_bson_validate(good[0:22], &mut total), ERR_EXT_WIRE_FORMAT_INVALID);
+    good[11] <- 6;
+    good[4] <- 13;
+    assert_eq(es_bson_validate(good[0:22], &mut total), ERR_EXT_UNSUPPORTED);
+    # a nested length that reaches past its parent
+    $var: Arr[uint8:13] nested <- [13, 0, 0, 0, 3, 'a', 0, 6, 0, 0, 0, 0, 0];
+    assert_eq(es_bson_validate(nested[0:13], &mut total), ERR_EXT_WIRE_FORMAT_INVALID);
+    nested[7] <- 5;
+    assert_eq(es_bson_validate(nested[0:13], &mut total), 0);
+}
+
+$test: "deep_nesting_is_bounded" {
+    $var: Arr[uint8:512] out;
+    $var: Arr[uint64:40] starts;
+    $var: uint64 at <- 0;
+    es_bson_open(out[0:512], &mut at, &mut starts[0]);
+    $var: uint64 i <- 1;
+    $while (i < 33) { $var: uint64 s <- 0; es_bson_nest(out[0:512], &mut at, "d", false, &mut s); starts[i] <- s; i += 1; }
+    $while (i > 0) { i -= 1; es_bson_close(out[0:512], &mut at, starts[i]); }
+    $var: uint64 total <- 0;
+    assert_eq(es_bson_validate(out[0:at], &mut total), ERR_EXT_UNSUPPORTED);
+}

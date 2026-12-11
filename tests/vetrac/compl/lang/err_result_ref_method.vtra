@@ -1,0 +1,7 @@
+# a changing method on a result declared "&P" is refused, also behind a method that gives a reading reference
+$struct: P { int64 v; }
+$struct: Q { P p; }
+$impl: P { $mtd: bump() -> void { $cslf.v <- $cslf.v + 4; } }
+$impl: Q { $mtd: inner() -> &P { $ret &$cslf.p; } }
+$fn: f(q: &Q) -> void { q.inner().bump(); }
+$fn: main() -> int64 { $var: Q q <- Q { p: P { v: 1 } }; f(&q); $ret q.p.v; }

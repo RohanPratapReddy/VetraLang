@@ -1,0 +1,22 @@
+$fn: pair(x: uint64) -> (uint64, uint8) { $ret (x, 2); }
+$fn: wrapped(x: uint64) -> Result[(uint32, uint64), uint8] { $ret Result[(uint32, uint64), uint8]::Ok((x as uint32, 3)); }
+$fn: total(s: &$list[uint8]) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 t <- 0;
+    $while (i < s.len()) { t <- t + (s[i] as uint64); i <- i + 1; }
+    $ret t;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: (uint64, uint8) p <- pair(5);
+    $var: (int64, bool) q <- (7, true);
+    $var: int64 r <- (p.0 as int64) + (p.1 as int64) + q.0;
+    $match: wrapped(10) {
+        Result[(uint32, uint64), uint8]::Ok((a, b)) => { r <- r + (a as int64) + (b as int64); },
+        Result[(uint32, uint64), uint8]::Err(mut e) => { $ret 1; }
+    }
+    $var: $list[uint8] l <- [1, 2];
+    l <- [];
+    l.push(4);
+    r <- r + (l.len() as int64) + (total(&[10, 20, 30]) as int64);
+    $ret r;
+}

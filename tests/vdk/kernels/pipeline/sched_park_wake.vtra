@@ -1,0 +1,31 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/executor;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (exec_boot() != R_OK || worker_attach(0) != R_OK || worker_attach(1) != R_OK) { $ret 1; }
+    $var: uint64 a <- routine_new(KIND_ROUTINE, LANE_STANDARD, 5, 0);
+    $if (routine_start(0, a, 0) != R_OK) { $ret 2; }
+    $var: uint64 r <- sched_pick(0, 1);
+    $if (r != a) { $ret 3; }
+    $if (sched_run_begin(0, r, 1) != R_OK) { $ret 4; }
+    # handle: complete, await ready
+    $var: uint64 h <- handle_new(0, a);
+    handle_started(h);
+    $if (handle_complete(h, 0, 77) != R_OK) { $ret 5; }
+    $if (handle_await(0, h, 2, 0) != AWAIT_READY || handle_result(h) != 77) { $ret 6; }
+    # park and wake: channel recv parks, send wakes
+    $var: uint64 c <- chan_new(4, CM_BOUNDED);
+    $var: PopResult pr <- chan_recv(0, c);
+    $if (pr.status != C_PARKED) { $ret 7; }
+    sched_run_end(0);
+    $if (r_state[a & 0xFFFFFFFF] != RS_PARKED) { $ret 8; }
+    $if (chan_try_send(c, 42) != C_OK) { $ret 9; }
+    $if (r_state[a & 0xFFFFFFFF] != RS_READY) { $ret 10; }
+    $var: uint64 r2 <- sched_pick(0, 2);
+    $if (r2 != a) { $ret 11; }
+    sched_run_begin(0, r2, 2);
+    $var: PopResult pr2 <- chan_recv(0, c);
+    $if (pr2.status != C_OK || pr2.value != 42) { $ret 12; }
+    $if (routine_finish(0, 0) != R_OK) { $ret 13; }
+    $ret 0;
+}

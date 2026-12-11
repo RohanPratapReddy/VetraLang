@@ -1,0 +1,38 @@
+# a second thread that never finishes does not keep the process alive after the entry function returns. The thread is started by the raw clone
+# call: its stack is filled with the address it returns into, which depends on the fixed form of an assembly block's return
+$static: uint64 started;
+$fn: spin() -> void {
+    $unsafe { started <- 1; }
+    $while (true) { $var: int64 y <- $sys_call(24); }
+}
+$fn: clone_here(flags: uint64, stack: uint64) -> int64 {
+    $var: int64 r <- 0;
+    $unsafe {
+        $asm: ($target <- "x86_64", $in <- (flags, stack), $out <- r) {
+            xor rdx, rdx
+            xor r10, r10
+            xor r8, r8
+            mov rax, 56
+            syscall
+        }
+    }
+    $ret r;
+}
+$fn: main() -> int64 {
+    $var: int64 base <- $sys_call(9, 0, 262144, 3, 0x22, -1, 0);
+    $if (base < 0 && base > -4096) { $ret 1; }
+    $var: uint64 top <- ((base as uint64 + 262144 - 128) & ~15) + 8;
+    $var: $fn() -> void entry <- &spin;
+    $var: uint64 i <- 0;
+    $unsafe {
+        $while (i < 8) {
+            $var: &mut uint64 word <- (top + i * 8) as ptr as &mut uint64;
+            *word <- entry as ptr as uint64;
+            i <- i + 1;
+        }
+    }
+    # CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM
+    $if (clone_here(0x50F00, top) < 0) { $ret 2; }
+    $unsafe { $while (started == 0) { $var: int64 y <- $sys_call(24); } }
+    $ret 7;
+}

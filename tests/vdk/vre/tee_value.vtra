@@ -1,0 +1,38 @@
+$lang: 6;
+# tee_value.vtra : the tee stream of _base/streams/iostreams as a value, through its writer, and the smallest integer through the pretty printer's
+# digits. The exit status is the failed check.
+$import: ../../../vetra/vdk/vre/vlib/_base/streams/iostreams/memory;
+$import: ../../../vetra/vdk/vre/vlib/_base/streams/iostreams/adapt;
+$import: ../../../vetra/vdk/vre/vlib/_base/streams/iostreams/by_value;
+$import: ../../../vetra/vdk/vre/vlib/_base/diag/pretty_print/buffer;
+
+$static: OSpanStream left;
+$static: OSpanStream right;
+$static: Arr[uint8:16] a;
+$static: Arr[uint8:4] b;
+$static: Arr[uint8:32] digits;
+
+$fn: same(got: str, want: str) -> bool {
+    $if (got.len != want.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < got.len) { $if (got[i] != want[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    OSpanStream_new(&mut left, &mut a[0:16]);
+    OSpanStream_new(&mut right, &mut b[0:4]);
+    $var: TeeStream tee <- TeeStream_make(OSpanStream_os(&mut left), OSpanStream_os(&mut right));
+    $var: Writer out <- TeeStream_writer(&mut tee);
+    $var: str one <- "abc";
+    $if (out.write(out.ctx, one) != 3 || out.flush(out.ctx) < 0) { $ret 1; }
+    $if (!same(OSpanStream_str(&mut left), "abc") || !same(OSpanStream_str(&mut right), "abc")) { $ret 2; }
+    # the second stream is full: the failure is answered, the first has the bytes
+    $if (out.write(out.ctx, "defg") >= 0 || !same(OSpanStream_str(&mut left), "abcdefg")) { $ret 3; }
+    $var: int64 low <- -9223372036854775807 - argc;
+    $var: uint64 n <- pp_int_text(low, false, &mut digits[0:32]);
+    $if (n != 20 || digits[0] != '-' || digits[1] != '9' || digits[19] != '8') { $ret 4; }
+    n <- pp_int_text(-1234567, true, &mut digits[0:32]);
+    $if (n != 10 || digits[2] != '_') { $ret 5; }
+    $ret 0;
+}

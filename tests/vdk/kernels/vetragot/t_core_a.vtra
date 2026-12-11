@@ -1,0 +1,23 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr g <- $sys_mmap(1048576) as ptr;
+    gs64(g, G_HEAP_BASE, 65536); gs64(g, G_HEAP_CUR, 65536); gs64(g, G_HEAP_END, 1000000);
+    gs64(g, G_CRC_TAB, (g + 16384) as uint64);
+    crc_build(g);
+    $var: ptr m <- g + 40000;
+    store_u8(m, 49); store_u8(m+1, 50); store_u8(m+2, 51); store_u8(m+3, 52); store_u8(m+4, 53); store_u8(m+5, 54); store_u8(m+6, 55); store_u8(m+7, 56); store_u8(m+8, 57);
+    $if (crc32c(g, m, 9) != 0xE3069283) { $ret 1; }
+    # ChaCha20 block, RFC 8439 2.3.2
+    $var: ptr key <- g + 41000;
+    $var: uint64 i <- 0;
+    $while (i < 32) { store_u8(key + i, i as uint8); i <- i + 1; }
+    $var: ptr nonce <- g + 41100;
+    g_zero(nonce, 12);
+    store_u8(nonce + 3, 9); store_u8(nonce + 7, 0x4a);
+    $var: ptr out <- g + 41200;
+    chacha_block(key, 1, nonce, out, g + 42000);
+    $if (load_u32(out) != 0xe4e7f110) { $ret 2; }
+    $if (load_u32(out + 4) != 0x15593bd1) { $ret 3; }
+    $if (load_u32(out + 60) != 0x4e3c50a2) { $ret 4; }
+    $ret 0;
+}

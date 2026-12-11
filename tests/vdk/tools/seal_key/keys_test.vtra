@@ -1,0 +1,160 @@
+$lang: 6;
+# installation keys: the time zone reader, the key file fields, and one whole key: made, used, copied, retired.
+# Files are written below the folder the test runs in.
+$import: ../../../../vetra/vdk/vre/vlib/stdlib/crypto/advanced_schemes/lattice_sign;
+$import: ../../../../vetra/vdk/tools/vetrac/seal/recipe;
+$import: ../../../../vetra/vdk/tools/vetrac/seal/host;
+$import: ../../../../vetra/vdk/tools/vetrac/seal/keys;
+
+$fn: put(&mut [uint8] out, uint64 at, uint64 value, uint64 width) -> void {
+    $var: uint64 i <- 0;
+    $while (i < width) { out[at + i] <- ((value >&s ((width - 1 - i) * 8)) & 255) as uint8; i += 1; }
+}
+
+# a time zone file part: one transition at moment, two types (standard -05:00 "S", summer -04:00 "D"); returns the length
+$fn: zone_part(&mut [uint8] out,uint64 at, uint8 version, uint64 moment, uint64 width) -> uint64 {
+    put(out, at, 0x545A6966, 4);
+    out[at + 4] <- version;
+    put(out, at + 32, 1, 4);
+    put(out, at + 36, 2, 4);
+    put(out, at + 40, 4, 4);
+    $var: uint64 p <- at + 44;
+    put(out, p, moment, width);
+    p += width;
+    out[p] <- 1;
+    p += 1;
+    put(out, p, 4294967296 - 18000, 4);
+    out[p + 4] <- 0; out[p + 5] <- 0;
+    p += 6;
+    put(out, p, 4294967296 - 14400, 4);
+    out[p + 4] <- 1; out[p + 5] <- 2;
+    p += 6;
+    out[p] <- 83; out[p + 1] <- 0; out[p + 2] <- 68; out[p + 3] <- 0;
+    $ret p + 4 - at;
+}
+
+$test: "zone_first_version" {
+    $var: Arr[uint8:256] data;
+    $var: Arr[uint8:16] zone;
+    $var: SealZone z;
+    $var: uint64 i <- 0;
+    $while (i < 256) { data[i] <- 0; i += 1; }
+    $var: uint64 n <- zone_part(data[0:256], 0, 0, 1000, 4);
+    $assert(seal_zone_parse(data[0:n], 999, zone[0:16], &z));
+    $assert(z.west && z.minutes == 300 && !z.summer && z.name_length == 1 && zone[0] == 83);
+    $assert(seal_zone_parse(data[0:n], 1000, zone[0:16], &z));
+    $assert(z.west && z.minutes == 240 && z.summer && zone[0] == 68);
+    $assert(!seal_zone_parse(data[0:n - 1], 1000, zone[0:16], &z));
+    $assert(!seal_zone_parse(data[0:20], 1000, zone[0:16], &z));
+    data[0] <- 0;
+    $assert(!seal_zone_parse(data[0:n], 1000, zone[0:16], &z));
+}
+
+$test: "zone_second_part" {
+    $var: Arr[uint8:512] data;
+    $var: Arr[uint8:16] zone;
+    $var: SealZone z;
+    $var: uint64 i <- 0;
+    $while (i < 512) { data[i] <- 0; i += 1; }
+    $var: uint64 first <- zone_part(data[0:512], 0, 50, 5, 4);
+    $var: uint64 n <- first + zone_part(data[0:512], first, 50, 5000000000, 8);
+    $assert(seal_zone_parse(data[0:n], 4999999999, zone[0:16], &z));
+    $assert(z.minutes == 300);
+    $assert(seal_zone_parse(data[0:n], 5000000000, zone[0:16], &z));
+    $assert(z.minutes == 240 && z.summer);
+}
+
+$test: "fields" {
+    $var: Arr[uint8:32] text;
+    $var: Arr[uint8:2] out;
+    $var: SealRecord r;
+    r.used <- 0;
+    r.full <- false;
+    seal_record_text(&r, text[0:32], "a=1\nkey=0aff\nz=\n");
+    $assert(seal_field(text[0:r.used], "key", out[0:2]));
+    $assert(out[0] == 10 && out[1] == 255);
+    $assert(!seal_field(text[0:r.used], "ke", out[0:2]));
+    $assert(!seal_field(text[0:r.used], "a", out[0:2]));
+    $assert(!seal_field(text[0:r.used], "key", out[0:1]));
+    $assert(!seal_field(text[0:11], "key", out[0:2]));
+}
+
+# the public key made from the seed 00 01 .. 1f has the identifier OpenSSL 3.5 gives for the same seed
+$test: "known_public_key" {
+    $var: Arr[uint8:32] seed;
+    $var: Arr[uint8:2592] public_key;
+    $var: Arr[uint8:4896] secret_key;
+    $var: Arr[uint8:32] id;
+    $var: Arr[uint8:80] text;
+    $var: SealRecord r;
+    $var: uint64 i <- 0;
+    $while (i < 32) { seed[i] <- i as uint8; i += 1; }
+    $assert(pq_mldsa_keygen(SEAL_LEVEL, seed[0:32], public_key[0:2592], secret_key[0:4896]) == 0);
+    $assert(seal_key_id(public_key[0:2592], id[0:32]));
+    r.used <- 0;
+    r.full <- false;
+    seal_record_hex(&r, text[0:80], id[0:32]);
+    $var: str want <- "31ff0591a266672f9c8fcf07bab8a4377486e42592fb0788d6daa32e676568a9";
+    $assert(r.used == want.len());
+    i <- 0;
+    $while (i < r.used) { $assert(text[i] == want.byte_at(i)); i += 1; }
+}
+
+$test: "one_key" {
+    $var: Arr[uint8:4096] folder_path;
+    $var: Arr[uint8:4096] copy_path;
+    $var: Arr[uint8:4096] message;
+    $var: Arr[uint8:4096] public_path;
+    $var: Arr[uint8:4096] signature;
+    $var: Arr[uint8:4096] private_path;
+    $var: Arr[uint8:1024] text;
+    $var: Arr[uint8:16] index;
+    $var: Arr[uint8:32] id;
+    $var: Arr[uint8:32] signer;
+    $var: Arr[uint8:32] seed;
+    $var: Arr[uint8:5] body;
+    $var: uint64 i <- 0;
+    $var: int64 r <- 0;
+    $while (i < 16) { index[i] <- i as uint8; i += 1; }
+    $assert(seal_path(folder_path[0:4096], "keys_here", ""));
+    $assert(seal_path(copy_path[0:4096], "keys_copy", ""));
+    r <- seal_make_folder(folder_path[0:4096], 493);
+    r <- seal_make_folder(copy_path[0:4096], 493);
+    $assert(seal_key_retire("keys_here"));
+    $assert(seal_key_retire("keys_copy"));
+    $assert(seal_key_load("keys_here", seed[0:32]) == SEAL_KEY_ABSENT);
+
+    $assert(seal_key_create(".", "keys_here", "test", index[0:16], id[0:32]) == SEAL_KEY_OK);
+    $assert(seal_key_load("keys_here", seed[0:32]) == SEAL_KEY_OK);
+
+    body[0] <- 104; body[1] <- 101; body[2] <- 108; body[3] <- 108; body[4] <- 111;
+    $assert(seal_store("keys_here", "message", body[0:5], 420));
+    $assert(seal_path(message[0:4096], "keys_here", "message"));
+    $assert(seal_path(public_path[0:4096], "keys_here", "install_key.public"));
+    $assert(seal_path(signature[0:4096], "keys_here", "message.vetra_signature"));
+    $assert(seal_sign_file(seed[0:32], message[0:4096], "keys_here", "message.vetra_signature") == SEAL_KEY_OK);
+    $assert(seal_verify_file(message[0:4096], public_path[0:4096], signature[0:4096], signer[0:32]) == SEAL_KEY_OK);
+    i <- 0;
+    $while (i < 32) { $assert(signer[i] == id[i]); i += 1; }
+    body[0] <- 72;
+    $assert(seal_store("keys_here", "message", body[0:5], 420));
+    $assert(seal_verify_file(message[0:4096], public_path[0:4096], signature[0:4096], signer[0:32]) == SEAL_KEY_REFUSED);
+
+    # the same private file in another folder is a key made elsewhere
+    $assert(seal_path(private_path[0:4096], "keys_here", "install_key.private"));
+    $var: int64 n <- seal_load(private_path[0:4096], text[0:1024]);
+    $assert(n > 0);
+    $assert(seal_store("keys_copy", "install_key.private", text[0:n as uint64], 384));
+    $assert(seal_key_load("keys_copy", seed[0:32]) == SEAL_KEY_ELSEWHERE);
+    i <- 0;
+    $while (i < 32) { $assert(seed[i] == 0); i += 1; }
+
+    # a damaged private file is not used
+    $assert(seal_store("keys_copy", "install_key.private", text[0:40], 384));
+    $assert(seal_key_load("keys_copy", seed[0:32]) == SEAL_KEY_DAMAGED);
+
+    $assert(seal_key_retire("keys_copy"));
+    $assert(seal_key_load("keys_copy", seed[0:32]) == SEAL_KEY_ABSENT);
+    $assert(seal_key_retire("keys_here"));
+    $assert(seal_key_load("keys_here", seed[0:32]) == SEAL_KEY_ABSENT);
+}

@@ -1,0 +1,23 @@
+# a polymorphic class as the element of an array and as a global (Phase 2): the method table pointer and the attribute defaults are
+# written into the object wherever it is built -- an array element, an array literal, a global -- not only in a local declaration,
+# so "xs[0].area()" and "$var: Square g" return the overriding result instead of dereferencing a zero vptr
+$cls: ($name <- "Shape") {
+    $attr: sides: int64 = 4;
+    $abstract $mtd: area() -> int64;
+}
+$cls: ($name <- "Square"; $parent <- "Shape") {
+    $attr: edge: int64 = 3;
+    $mtd: area() -> int64 { $ret $cslf.edge * $cslf.edge; }
+}
+$var: Square g;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Arr[Square:3] xs;
+    # the defaults of every element are in place
+    $if (xs[1].edge != 3) { $ret 1; }
+    $if (xs[0].area() != 9) { $ret 2; }
+    $if (g.area() != 9) { $ret 3; }
+    $var: Arr[Square:2] lit <- [Square(), Square()];
+    $if (lit[1].area() != 9) { $ret 4; }
+    $var: &Shape r <- &xs[2];
+    $ret r.area() - 9;
+}

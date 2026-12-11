@@ -1,0 +1,76 @@
+$lang: 6;
+# The catalog searches of calculus/grad/plain answer as those of ./hs, ./cn and ./rs. The exit status is the number of
+# the failed case.
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/rs;
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/cn;
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/plain;
+
+$fn: same_name(name: str) -> bool {
+    $var: str want <- grad_canon(name);
+    $var: GradPlainName n;
+    $if (!grad_plain_canon(name.as_ptr(), name.length, &mut n)) { $ret false; }
+    $ret grad_plain_is(&n, want.as_ptr(), want.length);
+}
+
+$fn: same_head(name: str) -> bool {
+    $var: GradRange a <- grad_head_range(name);
+    $var: GradPlainRange b;
+    grad_plain_head(name.as_ptr(), name.length, &mut b);
+    $var: GradRange c <- grad_canon_range(name);
+    $var: GradPlainRange d;
+    grad_plain_symbols(name.as_ptr(), name.length, &mut d);
+    $ret a.lo == b.lo && a.hi == b.hi && c.lo == d.lo && c.hi == d.hi;
+}
+
+$fn: same_row(gid: uint32) -> bool {
+    $var: GradRowRef a <- grad_row(gid);
+    $var: GradPlainRow b;
+    grad_plain_row(gid, &mut b);
+    $if (a.sheet != b.sheet || a.id != b.id || a.kf != b.kf || a.kd != b.kd) { $ret false; }
+    $if (a.fi != b.fi || a.di != b.di || a.pn != b.pn || a.head != b.head) { $ret false; }
+    $if (grad_next_same(gid) != grad_plain_next(gid)) { $ret false; }
+    $var: uint8 side <- 0;
+    $while (side < 2) {
+        $var: GradRange l <- grad_link_range(a.sheet, a.id, side);
+        $var: GradPlainRange m;
+        grad_plain_links(b.sheet, b.id, side, &mut m);
+        $if (l.lo != m.lo || l.hi != m.hi) { $ret false; }
+        side <- side + 1;
+    }
+    $ret true;
+}
+
+$fn: same_text(text: str) -> bool {
+    $ret grad_find_expr(0, text) == grad_plain_find(0, text.as_ptr(), text.length)
+        && grad_find_expr(1, text) == grad_plain_find(1, text.as_ptr(), text.length);
+}
+
+$fn: main() -> int64 {
+    $var: $arr[str, 24] names <- [
+        "sin", "Math_Sin_F64", "np.arctanh", "arccos''", "$log", "j_", "k_n", "torch.sgn", "x_f", "math::pow",
+        "std::exp_f32", "numpy.fabs", "scipy.digamma", "f.sqrtf", "loggamma", "binomial", "erfcx", "arc", "arcfoo",
+        "y_0", "", "'", "gx_cosh", "no such name"
+    ];
+    $var: uint64 i <- 0;
+    $while (i < 24) {
+        $if (!same_name(names[i])) { $ret 100 + (i as int64); }
+        $if (!same_head(names[i])) { $ret 200 + (i as int64); }
+        i <- i + 1;
+    }
+    $var: uint32 id <- 1;
+    $while (id < 23817) {
+        $if (!same_row(id)) { $ret 1; }
+        id <- id + 37;
+    }
+    id <- 1;
+    $while (id < 127348) {
+        $if (!same_row(0x80000000 | id)) { $ret 2; }
+        id <- id + 101;
+    }
+    $if (!same_text("sin(x)") || !same_text("exp(x)") || !same_text("normal_cdf_wrt_mu(x)") || !same_text(" curl_curl_f ( x ) ")) { $ret 3; }
+    # the index is keyed by the variable and the expression
+    $if (grad_find_expr(0, "normal_cdf_wrt_mu(x)") != 111 || grad_find_expr(0, "C * f(x)") != 2) { $ret 4; }
+    $if (grad_find_expr(1, "d/ddy [dy / du * du / dx]") != (0x80000000 | 45845)) { $ret 5; }
+    $if (grad_find_expr_in(0, "y", "C") != 0 || grad_find_expr_in(0, "x", "C") != 1) { $ret 6; }
+    $ret 0;
+}

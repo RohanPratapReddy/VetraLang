@@ -1,0 +1,110 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/kernel;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/plane;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/registry::{ Phase0DunderRegistry, DunderError, DunderKernelWord64, pack_dunder_kernel_word64 };
+$fn: word(uint8 op, uint32 id) -> uint64 {
+    $ret pack_dunder_kernel_word64(DunderKernelWord64 { obj_kind: 1, lifecycle_op: op, priv_scope: 1, width_or_arch: 0, det_seal: 0, exec_class: 0, domain_bank: 6, abi_rev: 0, dunder_or_kernel_id: id });
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Phase0DunderRegistry reg <- Phase0DunderRegistry::new_closed();
+    $match: VetraGotKernel::bootstrap_singleton(&mut reg, 77) {
+        Result[VetraGotKernel, DunderError]::Err(e) => { $ret 1; },
+        Result[VetraGotKernel, DunderError]::Ok(k) => {
+            # the dunder is bound once
+            $match: VetraGotKernel::bootstrap_singleton(&mut reg, 78) {
+                Result[VetraGotKernel, DunderError]::Err(e) => {},
+                Result[VetraGotKernel, DunderError]::Ok(k2) => { $ret 2; }
+            }
+            $if (k.health() != 0 || k.trigger_target_mask() != 4) { $ret 3; }
+            $var: uint64 ep <- k.epoch();
+            # dispatch: epoch, health, residency count
+            $match: k.dispatch_0x03(word(0, 0x060B), 0, 0) {
+                Result[uint64, DunderError]::Err(e) => { $ret 4; },
+                Result[uint64, DunderError]::Ok(v) => { $if (v != ep) { $ret 5; } }
+            }
+            $match: k.dispatch_0x03(word(1, 0x060B), 0, 0) {
+                Result[uint64, DunderError]::Err(e) => { $ret 6; },
+                Result[uint64, DunderError]::Ok(v) => { $if (v != 0) { $ret 7; } }
+            }
+            $match: k.dispatch_0x03(word(2, 0x060B), 0, 0) {
+                Result[uint64, DunderError]::Err(e) => { $ret 8; },
+                Result[uint64, DunderError]::Ok(v) => { $if (v != 0) { $ret 9; } }
+            }
+            $match: k.dispatch_0x03(word(6, 0x060B), 0, 0) {
+                Result[uint64, DunderError]::Err(e) => {},
+                Result[uint64, DunderError]::Ok(v) => { $ret 10; }
+            }
+            # configuration through the dunder: rotation timing, dedup threshold, budget, replication
+            $match: k.dispatch_0x03(word(3, 0x0B01), 20, 5000) {
+                Result[uint64, DunderError]::Err(e) => { $ret 11; },
+                Result[uint64, DunderError]::Ok(v) => { $if (v != 20) { $ret 12; } }
+            }
+            $match: k.dispatch_0x03(word(3, 0x0B01), 0, 5000) {
+                Result[uint64, DunderError]::Err(e) => {},
+                Result[uint64, DunderError]::Ok(v) => { $ret 13; }
+            }
+            $match: k.dispatch_0x03(word(3, 0x0B02), 300, 4) {
+                Result[uint64, DunderError]::Err(e) => { $ret 14; },
+                Result[uint64, DunderError]::Ok(v) => {}
+            }
+            $match: k.dispatch_0x03(word(3, 0x0B02), 2000, 4) {
+                Result[uint64, DunderError]::Err(e) => {},
+                Result[uint64, DunderError]::Ok(v) => { $ret 15; }
+            }
+            $match: k.dispatch_0x03(word(3, 0x0B04), 6, 0) {
+                Result[uint64, DunderError]::Err(e) => { $ret 16; },
+                Result[uint64, DunderError]::Ok(v) => {}
+            }
+            $match: k.dispatch_0x03(word(3, 0x0B99), 1, 1) {
+                Result[uint64, DunderError]::Err(e) => {},
+                Result[uint64, DunderError]::Ok(v) => { $ret 17; }
+            }
+            $if (gl64(k.table, G_REKEY_MS) != 20 || gl64(k.table, G_JITTER_US) != 5000 || gl64(k.table, G_RATIO_MILLI) != 300 || gl64(k.table, G_COW_FLOOR_US) != 4) { $ret 18; }
+            # rotation, blocks and tickets through the methods
+            $match: k.rotate_epoch() {
+                Result[uint64, uint16]::Err(c) => { $ret 19; },
+                Result[uint64, uint16]::Ok(e2) => { $if (e2 != ep + 1) { $ret 20; } }
+            }
+            $var: uint64 handle <- 0;
+            $match: k.bind_block(0, 2, 8192, true) {
+                Result[uint64, uint16]::Err(c) => { $ret 21; },
+                Result[uint64, uint16]::Ok(h) => { handle <- h; }
+            }
+            $match: k.bind_block(0, 2, 8192, false) {
+                Result[uint64, uint16]::Err(c) => { $if (c != 8306) { $ret 22; } },
+                Result[uint64, uint16]::Ok(h) => { $ret 23; }
+            }
+            $match: k.resolve_page(handle, 0, k.epoch(), true) {
+                Result[uint64, uint16]::Err(c) => { $ret 24; },
+                Result[uint64, uint16]::Ok(t) => {}
+            }
+            $match: k.resolve_page(handle, 0, ep, true) {
+                Result[uint64, uint16]::Err(c) => { $if (c != 8308) { $ret 25; } },
+                Result[uint64, uint16]::Ok(t) => { $ret 26; }
+            }
+            # executions and engines
+            $var: uint64 x <- 0;
+            $match: k.execution_begin(0) {
+                Result[uint64, uint16]::Err(c) => { $ret 27; },
+                Result[uint64, uint16]::Ok(v) => { x <- v; }
+            }
+            $match: k.execution_bind_engine(x, 9, 4096) {
+                Result[uint64, uint16]::Err(c) => { $ret 28; },
+                Result[uint64, uint16]::Ok(b) => { $if (b == 0) { $ret 29; } }
+            }
+            $match: k.execution_bind_engine(x, 99, 4096) {
+                Result[uint64, uint16]::Err(c) => {},
+                Result[uint64, uint16]::Ok(b) => { $ret 30; }
+            }
+            # supervision: quiesce, drain, resume, reset, signal, status, the manifest of the checkpoint
+            $if (k.quiesce() != 0 || k.drain(64) != 0 || k.resume() != 0 || k.reset() != 0 || k.on_signal(14) != 0) { $ret 31; }
+            $var: GotAeadRecoveryManifest man <- k.seal_recovery_manifest(true);
+            $if (man.slot_count < 1 || man.seal_tag == 0 || !man.cross_hw_resumable) { $ret 32; }
+            $var: GotShardClone cl <- k.spawn_shard_clone(1);
+            $if (!cl.ring0_locked) { $ret 33; }
+            $if (!k.can_grow(2, 4096)) { $ret 34; }
+            $ret 0;
+        }
+    }
+}

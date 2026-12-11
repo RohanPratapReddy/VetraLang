@@ -1,0 +1,128 @@
+$lang: 6;
+# Transactions at three isolation levels, recovery from the log and its damaged tail, and slotted pages.
+$import: ../../../../../vetra/vdk/engines/database/vpi;
+
+$var: MvccStore store;
+$var: MvccStore rebuilt;
+$var: WalLog journal;
+$var: Txn one;
+$var: Txn two;
+$var: SlottedPage sheet;
+$var: PageRecord put_row;
+$var: PageRecord got_row;
+
+$fn: rows(db: &mut MvccStore, log: &mut WalLog, a: &mut Txn, b: &mut Txn) -> int32 {
+    mvcc_init(db);
+    wal_init(log);
+    $var: uint64 pos <- 0;
+    $var: bool found <- false;
+    $var: int64 v <- 0;
+    mvcc_begin(db, a, Isolation::Snapshot);
+    $if (txn_put(a, 20, 200) != DbError::Ok || txn_put(a, 10, 100) != DbError::Ok || txn_put(a, 20, 201) != DbError::Ok) { $ret 1; }
+    $if (mvcc_read(db, a, 20, &mut found, &mut v) != DbError::Ok || !found || v != 201) { $ret 2; }
+    mvcc_begin(db, b, Isolation::Snapshot);
+    $if (mvcc_commit(db, a, log, &mut pos) != DbError::Ok || pos != log.length || db.clock != 1 || db.key_count != 2) { $ret 3; }
+    $if (db.keys[0].key != 10 || db.keys[1].key != 20) { $ret 4; }
+    $if (mvcc_read(db, b, 10, &mut found, &mut v) != DbError::Ok || found) { $ret 5; }
+    txn_put(b, 10, 111);
+    $if (mvcc_commit(db, b, log, &mut pos) != DbError::TxnConflict || b.state != TxnState::Aborted) { $ret 6; }
+    $if (txn_put(b, 1, 1) != DbError::TxnNotActive) { $ret 7; }
+    mvcc_begin(db, a, Isolation::Serializable);
+    mvcc_begin(db, b, Isolation::ReadCommitted);
+    $if (mvcc_read(db, a, 10, &mut found, &mut v) != DbError::Ok || v != 100) { $ret 8; }
+    txn_delete(b, 10);
+    $if (mvcc_commit(db, b, log, &mut pos) != DbError::Ok) { $ret 9; }
+    txn_put(a, 30, 300);
+    $if (mvcc_commit(db, a, log, &mut pos) != DbError::TxnConflict) { $ret 10; }
+    $if (mvcc_read_at(db, 10, db.clock, &mut v)) { $ret 11; }
+    $if (!mvcc_read_at(db, 10, 1, &mut v) || v != 100) { $ret 12; }
+    $var: uint64 past <- log.length + 1;
+    $if (wal_mark_durable(log, past) != DbError::InvalidArgument || wal_mark_durable(log, pos) != DbError::Ok) { $ret 13; }
+    $ret 0;
+}
+
+$fn: recovery(db: &mut MvccStore, log: &mut WalLog) -> int32 {
+    $var: int64 v <- 0;
+    $if (mvcc_recover(db, log) != DbError::Ok || db.clock != 2 || db.version_count != 3) { $ret 20; }
+    $if (!mvcc_read_at(db, 20, 2, &mut v) || v != 201 || mvcc_read_at(db, 10, 2, &mut v)) { $ret 21; }
+    $if (mvcc_prune(db, 10, 2) != 1 || mvcc_read_at(db, 10, 1, &mut v)) { $ret 22; }
+    # damage in the last commit record cuts it off with its transaction
+    log.bytes[log.length - 1] <- log.bytes[log.length - 1] ^ 1;
+    $if (mvcc_recover(db, log) != DbError::Ok || db.clock != 1 || !mvcc_read_at(db, 10, 1, &mut v) || v != 100) { $ret 23; }
+    $var: WalRecord r;
+    $var: uint64 at <- 0;
+    $if (!wal_next(log, &mut at, &mut r) || r.rec_type != WalRecordType::Update || r.payload_length != 16) { $ret 24; }
+    $if (wal_decode(log, 1, &mut r) != DbError::WalCorrupt) { $ret 25; }
+    $ret 0;
+}
+
+# CRC32C of "123456789" is 0xE3069283
+$fn: checksum_known() -> bool {
+    $var: uint32 c <- 0xFFFFFFFF;
+    $var: uint8 i <- 0;
+    $while (i < 9) { c <- db_crc_byte(c, 49 + i); i <- i + 1; }
+    $ret (c ^ 0xFFFFFFFF) == 0xE3069283;
+}
+
+$fn: pages(p: &mut SlottedPage, put: &mut PageRecord, got: &mut PageRecord) -> int32 {
+    $if (page_init(p, 5000, 1, 2) != DbError::InvalidArgument || page_init(p, 4096, 7, 2) != DbError::Ok) { $ret 30; }
+    $var: uint64 i <- 0;
+    $while (i < 1000) { put.bytes[i] <- (i % 251) as uint8; i <- i + 1; }
+    put.length <- 1000;
+    $var: uint64 slot <- 9;
+    $if (page_insert(p, put, &mut slot) != DbError::Ok || slot != 0) { $ret 31; }
+    $if (page_insert(p, put, &mut slot) != DbError::Ok || page_insert(p, put, &mut slot) != DbError::Ok) { $ret 32; }
+    $if (page_insert(p, put, &mut slot) != DbError::Ok || page_insert(p, put, &mut slot) != DbError::PageFull) { $ret 33; }
+    page_seal(p, 5);
+    $if (page_verify(p, 7) != DbError::Ok || page_verify(p, 8) != DbError::PageCorrupt) { $ret 34; }
+    $if (page_read(p, 3, got) != DbError::Ok || got.length != 1000 || got.bytes[999] != put.bytes[999]) { $ret 35; }
+    $if (page_remove(p, 3) != DbError::Ok || page_read(p, 3, got) != DbError::KeyNotFound || page_read(p, 4, got) != DbError::KeyNotFound) { $ret 36; }
+    $if (page_verify(p, 7) != DbError::PageCorrupt) { $ret 37; }
+    page_put_le(p, 28, 2, 60000);
+    $if (page_read(p, 50000, got) != DbError::PageCorrupt || page_free_bytes(p) != 0) { $ret 38; }
+    $ret 0;
+}
+
+# transaction ids and timestamps at the top of their range are refused, from a log and in the store
+$fn: range_tops(db: &mut MvccStore, log: &mut WalLog, a: &mut Txn) -> int32 {
+    $var: WalRecord r;
+    r.rec_type <- WalRecordType::Abort;
+    r.flags <- 0;
+    r.txid <- MVCC_RESERVED;
+    r.prev_lsn <- WAL_NO_LSN;
+    r.page_id <- 0;
+    r.payload_length <- 0;
+    $var: uint64 lsn <- 0;
+    wal_init(log);
+    $if (wal_append(log, &r, &mut lsn) != DbError::Ok || mvcc_recover(db, log) != DbError::WalCorrupt) { $ret 40; }
+    r.txid <- MVCC_RESERVED - 1;
+    wal_init(log);
+    $if (wal_append(log, &r, &mut lsn) != DbError::Ok || mvcc_recover(db, log) != DbError::Ok) { $ret 41; }
+    $if (mvcc_begin(db, a, Isolation::Snapshot) != DbError::CapacityReached || a.state != TxnState::Aborted) { $ret 42; }
+    r.rec_type <- WalRecordType::Commit;
+    r.txid <- 1;
+    r.payload_length <- 8;
+    mvcc_put_word(&mut r, 0, MVCC_RESERVED);
+    wal_init(log);
+    $if (wal_append(log, &r, &mut lsn) != DbError::Ok || mvcc_recover(db, log) != DbError::WalCorrupt) { $ret 43; }
+    mvcc_put_word(&mut r, 0, MVCC_RESERVED - 1);
+    wal_init(log);
+    $if (wal_append(log, &r, &mut lsn) != DbError::Ok || mvcc_recover(db, log) != DbError::Ok) { $ret 44; }
+    $if (mvcc_begin(db, a, Isolation::Snapshot) != DbError::Ok || txn_put(a, 1, 1) != DbError::Ok) { $ret 45; }
+    $var: uint64 pos <- 0;
+    $if (mvcc_commit(db, a, log, &mut pos) != DbError::CapacityReached || a.state != TxnState::Active) { $ret 46; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: int32 code <- 0;
+    $if (!checksum_known()) { $ret 50; }
+    $unsafe { code <- rows(&mut store, &mut journal, &mut one, &mut two); }
+    $if (code != 0) { $ret code; }
+    $unsafe { code <- recovery(&mut rebuilt, &mut journal); }
+    $if (code != 0) { $ret code; }
+    $unsafe { code <- pages(&mut sheet, &mut put_row, &mut got_row); }
+    $if (code != 0) { $ret code; }
+    $unsafe { code <- range_tops(&mut rebuilt, &mut journal, &mut one); }
+    $ret code;
+}

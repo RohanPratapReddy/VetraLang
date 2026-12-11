@@ -1,0 +1,37 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit(ARCH_X86_4, 2, 4096);
+    $var: int64 t <- g_tok;
+    $var: int64 as <- vmmu_as_create(m, t, ARCH_X86_4, 1);
+    $var: int64 h <- vmmu_map_new(m, t, 1, TIER_DRAM, 4 * 4096, 4096, PERM_R | PERM_W, 0);
+    $var: int64 p <- vmmu_handle_ptr(m, h);
+    vmmu_store64(m, 1, p, 4321);
+    # a move in flight when the unit contains itself is aborted, nothing is lost
+    $var: int64 j <- mig_plan(m, t, 1, h, TIER_VRAM, MM_MIGRATE, 0 - 1);
+    $if (j < 0 || mig_copy(m, j) != 0 || !mig_active(m, j)) { $ret 1; }
+    $if (vmmu_contain(m, t, 4) != E_CATASTROPHIC_FALLBACK) { $ret 2; }
+    $if (mig_active(m, j) || mig_active_count(m) != 0) { $ret 3; }
+    $if (hd(m, H_FALLBACK_LEVEL) != 4 || hd(m, H_SUP_STATE) != SUP_FALLBACK || hd(m, H_QUIESCED) == 0) { $ret 4; }
+    $if ((vmmu_health(m) & HF_FALLBACK) == 0) { $ret 5; }
+    # a sealed checkpoint exists, the old mapping reads as before, new work is refused
+    $if (hd(m, H_CKPT_ACTIVE) == 0 && vmmu_checkpoint_seq(m) == 0) { $ret 6; }
+    $if (vmmu_load64(m, 1, p) != 4321 || vmmu_handle_tier(m, h) != TIER_DRAM) { $ret 7; }
+    $if (vmmu_map_new(m, t, 1, TIER_DRAM, 4096, 4096, PERM_R, 0) > 0) { $ret 8; }
+    # the level never goes down by itself, only a resume clears it
+    vmmu_contain(m, t, 2);
+    $if (hd(m, H_FALLBACK_LEVEL) != 4) { $ret 9; }
+    $if (vmmu_resume(m, t) != 0 || hd(m, H_FALLBACK_LEVEL) != 0 || vmmu_map_new(m, t, 1, TIER_DRAM, 4096, 4096, PERM_R, 0) <= 0) { $ret 10; }
+    # the move can be done again after the resume
+    $if (vmmu_migrate(m, t, 1, h, TIER_VRAM) != 0 || vmmu_load64(m, 1, vmmu_handle_ptr(m, h)) != 4321) { $ret 11; }
+    # a fault inside the handling of a fault is a double fault: E8309, the unit is contained and the flag is cleared by the resume
+    hs(m, H_IN_FAULT, 1);
+    $if (pf_handle(m, as, p, ACC_READ) != E_CATASTROPHIC_FALLBACK) { $ret 12; }
+    $if (hd(m, H_LAST_FAULT) != FK_DOUBLE || hd(m, H_FALLBACK_LEVEL) != 4) { $ret 13; }
+    hs(m, H_IN_FAULT, 0);
+    vmmu_resume(m, t);
+    $if (pf_handle(m, as, p, ACC_READ) == E_CATASTROPHIC_FALLBACK || hd(m, H_IN_FAULT) != 0) { $ret 14; }
+    # levels outside the range are refused
+    $if (vmmu_contain(m, t, 0) != E_POLICY_INVALID || vmmu_contain(m, t, 6) != E_POLICY_INVALID || vmmu_contain(m, 77, 3) != E_FORBIDDEN_GOT_ACCESS) { $ret 15; }
+    $ret 0;
+}

@@ -1,0 +1,106 @@
+$lang: 6;
+# process_table.vtra : the process table and the signal arbiter of _base/sys/process_sandbox with children of this test (no control group is touched).
+# The exit status is the number of the failed case.
+$import: ../../../vetra/vdk/vre/vlib/_base/sys/process_sandbox/errors;
+$import: ../../../vetra/vdk/vre/vlib/_base/sys/process_sandbox/table;
+$import: ../../../vetra/vdk/vre/vlib/_base/sys/process_sandbox/signals;
+
+$static: UniversalProcessTable table;
+$static: ProcessSignalArbiter arbiter;
+
+# a child that sleeps until a signal ends it; with ignore_term it survives the polite request
+$fn: sleeper(ignore_term: bool) -> int64 {
+    $var: int64 child <- $sys_call(57);
+    $if (child == 0) {
+        $if (ignore_term) {
+            $var: Arr[uint64:4] action;
+            action[0] <- 1;
+            $sys_call(13, 15, action.ptr, 0, 8);
+        }
+        $loop { $sys_call(34); }
+    }
+    # let the child set its handler before anyone signals it
+    $var: Arr[uint64:2] pause;
+    pause[1] <- 100000000;
+    $sys_call(35, pause.ptr, 0);
+    $ret child;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: NodePortLocator here;
+    $var: str node <- "node-a";
+    $if (NodePortLocator_set(&mut here, node, 7000) != 0) { $ret 1; }
+    $var: NodeCapacity capacity;
+    capacity.cpu_cores <- 4.0;
+    capacity.ram_bytes <- 1000000;
+    $if (UniversalProcessTable_new(&mut table, &here, 3, &capacity) != 0) { $ret 2; }
+
+    $var: ExtendedQuota quota;
+    ExtendedQuota_unlimited(&mut quota);
+    quota.base.max_cpu_cores <- 1.0;
+    quota.base.max_ram_bytes <- 600000;
+    $var: str name <- "worker";
+    $var: uint64 first <- 0;
+    $var: uint64 second <- 0;
+    $if (UniversalProcessTable_admit_checked(&mut table, name, &here, &quota, 1, 0, &mut first) != 0 || first == 0) { $ret 3; }
+    # the second one does not fit the node
+    $if (UniversalProcessTable_admit_checked(&mut table, name, &here, &quota, 1, 0, &mut second) != SYS_PROC_E_QUOTA_EXCEEDED) { $ret 4; }
+    quota.base.max_ram_bytes <- 300000;
+    $if (UniversalProcessTable_admit_checked(&mut table, name, &here, &quota, 1, first, &mut second) != 0 || second <= first) { $ret 5; }
+    # a node this table does not have, and a parent that does not exist
+    $var: NodePortLocator away;
+    $var: str other <- "node-b";
+    NodePortLocator_set(&mut away, other, 1);
+    $var: uint64 none <- 0;
+    $if (UniversalProcessTable_admit_checked(&mut table, name, &away, &quota, 1, 0, &mut none) != SYS_PROC_E_REMOTE_UNREACHABLE) { $ret 6; }
+    $if (UniversalProcessTable_admit_checked(&mut table, name, &here, &quota, 1, 12345, &mut none) != SYS_PROC_E_NOT_FOUND) { $ret 7; }
+
+    # a start needs a provisioned row
+    $var: int64 polite <- sleeper(false);
+    $if (UniversalProcessTable_exec_started(&mut table, first, polite) != SYS_PROC_E_INVALID_STATE) { $ret 8; }
+    $if (UniversalProcessTable_advance(&mut table, first, PROC_ROW_EVENT_SANDBOX_READY) != 0) { $ret 9; }
+    $if (UniversalProcessTable_exec_started(&mut table, first, polite) != 0) { $ret 10; }
+    # above nine tenths of the limit the row is throttled, below it runs again
+    $var: ProcessDescriptor d;
+    $if (UniversalProcessTable_update_resource_usage(&mut table, first, 5, 590000) != 0) { $ret 11; }
+    $if (!UniversalProcessTable_get_process(&mut table, first, &mut d) || d.state != PROC_ROW_QUOTA_THROTTLED) { $ret 12; }
+    $if (UniversalProcessTable_update_resource_usage(&mut table, first, 5, 1000) != 0) { $ret 13; }
+    $var: ExitStatus status;
+    $if (UniversalProcessTable_wait(&mut table, first, 20, &mut status) != SYS_PROC_E_TIMEOUT) { $ret 14; }
+
+    $var: int64 stubborn <- sleeper(true);
+    $if (UniversalProcessTable_advance(&mut table, second, PROC_ROW_EVENT_SANDBOX_READY) != 0) { $ret 15; }
+    $if (UniversalProcessTable_exec_started(&mut table, second, stubborn) != 0) { $ret 16; }
+
+    # draining the parent drains its child first: the child ignores the request and is killed, the parent ends on the request
+    ProcessSignalArbiter_new(&mut arbiter, &mut table);
+    $var: DrainPolicy policy;
+    DrainPolicy_default(&mut policy);
+    policy.grace_ms <- 200;
+    $if (ProcessSignalArbiter_drain(&mut arbiter, first, &policy, &mut status) != 0) { $ret 17; }
+    $if (status.exited || status.term_signal != 15) { $ret 18; }
+    $if (UniversalProcessTable_wait(&mut table, second, 0, &mut status) != 0 || status.term_signal != 9) { $ret 19; }
+    # a signal to a finished program is not delivered and is not an error
+    $var: TaskSignalEnvelope envelope;
+    envelope.target_process_id <- first;
+    envelope.signal_kind <- TASK_SIG_FORCE_KILL;
+    $var: bool delivered <- true;
+    $if (ProcessSignalArbiter_dispatch_signal(&mut arbiter, &envelope, &mut delivered) != 0 || delivered) { $ret 20; }
+    envelope.signal_kind <- TASK_SIG_QUOTA_THROTTLE;
+    $if (ProcessSignalArbiter_dispatch_signal(&mut arbiter, &envelope, &mut delivered) != SYS_PROC_E_UNSUPPORTED) { $ret 21; }
+
+    $if (UniversalProcessTable_reap(&mut table, first, &mut status) != 0 || status.term_signal != 15) { $ret 22; }
+    $if (UniversalProcessTable_reap(&mut table, first, &mut status) != SYS_PROC_E_INVALID_STATE) { $ret 23; }
+    $if (!UniversalProcessTable_get_process(&mut table, second, &mut d) || d.parent_id != 0) { $ret 24; }
+    # the reaped row no longer counts against the node
+    quota.base.max_ram_bytes <- 700000;
+    $if (UniversalProcessTable_admit_checked(&mut table, name, &here, &quota, 1, 0, &mut none) != 0) { $ret 25; }
+
+    # a program that ends by itself reports its exit status
+    $var: int64 quick <- $sys_call(57);
+    $if (quick == 0) { $sys_call(231, 42); }
+    $if (UniversalProcessTable_advance(&mut table, none, PROC_ROW_EVENT_SANDBOX_READY) != 0) { $ret 26; }
+    $if (UniversalProcessTable_exec_started(&mut table, none, quick) != 0) { $ret 27; }
+    $if (UniversalProcessTable_wait(&mut table, none, 5000, &mut status) != 0 || !status.exited || status.exit_code != 42) { $ret 28; }
+    $ret 0;
+}

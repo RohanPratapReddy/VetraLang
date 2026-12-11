@@ -1,0 +1,22 @@
+# a closure that captures nothing lives anywhere; a list of closures that capture stays inside the frame
+$struct: L { $list[Fn(int64) -> int64] fs; }
+$fn: make() -> L {
+    $var: L l;
+    l.fs.push($lambda(x: int64) -> int64: x + 1);
+    $ret l;
+}
+$fn: noise(n: int64) -> int64 { $var: Arr[int64:64] a; $for (i in 0..64) { a[i] <- n + i as int64; } $ret a[63]; }
+$fn: local() -> int64 {
+    $var: int64 k <- 3;
+    $var: $list[Fn(int64) -> int64] fs;
+    $var: Fn(int64) -> int64 f <- $lambda(x: int64) -> int64: x + k;
+    fs.push(f);
+    $ret fs[0](4) - 7;
+}
+$fn: main() -> int64 {
+    $var: L l <- make();
+    $var: int64 z <- noise(1000);
+    $if (l.fs[0](4) != 5) { $ret 1; }
+    $if (local() != 0) { $ret 2; }
+    $ret 0;
+}

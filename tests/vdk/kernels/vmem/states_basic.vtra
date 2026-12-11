@@ -1,0 +1,71 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    vm_fake_enable(17179869184, 8589934592);
+    $sys_mkdir("/root/.tmp/vmem_ck2", 0x1ED);
+    vm_ckpt_configure("/root/.tmp/vmem_ck2", 0);
+    $var: int64 t <- vm_attach_tenant(6001);
+    # the controller machine: the documented path and the refused edges
+    $var: int64 m <- vm_sm_new(SM_CONTROLLER);
+    $if (vm_sm_state(SM_CONTROLLER, m) != 0) { $ret 2; }
+    $if (vm_sm_fire(SM_CONTROLLER, m, 5) >= 0) { $ret 3; }
+    $if (vm_sm_fire(SM_CONTROLLER, m, 1) != 1 || vm_sm_fire(SM_CONTROLLER, m, 2) != 3 || vm_sm_fire(SM_CONTROLLER, m, 3) != 4 || vm_sm_fire(SM_CONTROLLER, m, 4) != 5) { $ret 4; }
+    $if (vm_sm_fire(SM_CONTROLLER, m, 1) >= 0 || vm_sm_state(SM_CONTROLLER, m) != 5) { $ret 5; }
+    $var: int64 m2 <- vm_sm_new(SM_CONTROLLER);
+    vm_sm_fire(SM_CONTROLLER, m2, 1);
+    $if (vm_sm_fire(SM_CONTROLLER, m2, 5) != 2) { $ret 6; }
+    # the lifecycle
+    $var: int64 l <- vm_sm_new(SM_LIFECYCLE);
+    $if (vm_sm_fire(SM_LIFECYCLE, l, 1) != 1 || vm_sm_fire(SM_LIFECYCLE, l, 2) != 2 || vm_sm_fire(SM_LIFECYCLE, l, 4) != 4 || vm_sm_fire(SM_LIFECYCLE, l, 5) != 3) { $ret 7; }
+    $var: int64 l2 <- vm_sm_new(SM_LIFECYCLE);
+    vm_sm_fire(SM_LIFECYCLE, l2, 1); vm_sm_fire(SM_LIFECYCLE, l2, 2);
+    $if (vm_sm_fire(SM_LIFECYCLE, l2, 6) != 5 || vm_sm_fire(SM_LIFECYCLE, l2, 7) != 6 || vm_sm_fire(SM_LIFECYCLE, l2, 8) != 1) { $ret 8; }
+    # the records of the states are read from a frozen arena that cannot be written
+    $if (vm_sm_descriptor(SM_LIFECYCLE, 5) != 5 || vm_sm_descriptor(SM_DMA, 2) != 2) { $ret 9; }
+    $var: ptr buf <- $sys_mmap(4096) as ptr;
+    $if (vmem_write(vm_ptr_of(vm_sm_arena()), buf, 8) >= 0) { $ret 10; }
+    # the staging of a transfer
+    $var: int64 h <- vm_alloc(t, 4096, 2, 64);
+    $var: int64 d <- vm_dma_begin(t, h);
+    $if (d < 0 || vm_sm_state(SM_DMA, d) != 1) { $ret 11; }
+    $if (vm_free(t, h) >= 0) { $ret 12; }
+    $if (vm_dma_complete(t, d) < 0) { $ret 13; }
+    $if (vm_free(t, h) < 0) { $ret 14; }
+    # gates: no allocation inside a top half handler, none during the flush of the last level
+    vm_isr_enter();
+    $if (vm_alloc(t, 64, 2, 16) >= 0) { $ret 15; }
+    vm_isr_leave();
+    $if (vm_alloc(t, 64, 2, 16) < 0) { $ret 16; }
+    # ladder
+    $var: int64 a <- vm_alloc(t, 1000, 2, 16);
+    $var: int64 b <- vm_alloc(t, 1000, 2, 16);
+    $var: ptr src <- $sys_mmap(4096) as ptr;
+    $var: int64 i <- 0;
+    $while (i < 1000) { store_u8(src + i, (i % 7) as uint8); i <- i + 1; }
+    vmem_write(vm_ptr_of(a), src, 1000); vmem_write(vm_ptr_of(b), src, 1000);
+    vm_dedup_scan(100000); vm_dedup_scan(100000);
+    $if (vm_fallback_ladder(1) < 0) { $ret 17; }
+    $if (vm_fallback_ladder(2) < 0) { $ret 18; }
+    $var: ptr back <- $sys_mmap(4096) as ptr;
+    $if (vmem_read(vm_ptr_of(b), back, 1000) < 0 || !vm_mem_eq(src, back, 1000)) { $ret 19; }
+    $if (vm_fallback_ladder(3) < 0) { $ret 20; }
+    $var: int64 z <- vm_alloc(t, 500, 1, 16);
+    $if (z < 0) { $ret 21; }
+    vm_fallback_ladder(4);
+    $if (vm_alloc_exact(t, 64, 1, 16) >= 0) { $ret 22; }
+    vm_unfreeze_accelerator();
+    $if (vm_fallback_ladder(5) != 0 - 8309) { $ret 23; }
+    $if (vm_alloc(t, 64, 2, 16) < 0) { $ret 24; }
+    # an infallible allocation of a size that nothing can satisfy is contained, not a crash
+    $if (vm_alloc_infallible(t, 1 <&s 44, 2, 16) >= 0) { $ret 25; }
+    # a new process: fresh tenant, own handles, same bytes
+    $var: int64 p <- vm_process_clone(t, 0x70726F63);
+    $if (p < 0 || p == t) { $ret 26; }
+    # the clock never goes back
+    vm_tick(5000); vm_tick(100);
+    $if (vm_rd(vm_ctl(), VC_NOW_MS) < 5000) { $ret 27; }
+    $ret 0;
+}

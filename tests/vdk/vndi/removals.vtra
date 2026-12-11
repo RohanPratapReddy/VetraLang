@@ -1,0 +1,381 @@
+$lang: 6;
+# removals in the signed file store (rule SS9) and the filling of search pages: a name a reader has accepted a
+# statement for cannot disappear without a signed removal, a removed statement cannot be put back, and a page holds as
+# many verified matches as were asked for while the store has them
+$import: ./expect;
+$import: ./host;
+$import: ./disk;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+# later writers have later clocks: a removal and what follows it must be newer than what was there
+$fn: open_disk(&mut tally t, uint64 at_ns, bool signing) -> Option[naming_session] {
+    $ret open_store(t, at_ns,store_policy() + signer_policy() + "programs:\n  - match: { signer: \"tester\" }\n    grant: [ \"naming:lookup:file:///\", \"naming:list:file:///\", \"naming:search:file:///\", \"naming:watch:file:///\", \"naming:bind:file:///\", \"naming:modify:file:///\" ]\n", signing);
+}
+
+$fn: drop_file(str at) -> bool {
+    $var: ptr c <- vndi_c_text(at);
+    $var: int64 r <- host_call(87, c as int64, 0, 0, 0);
+    vndi_c_release(c, at.len());
+    $ret r == 0;
+}
+
+$fn: move_away(str from, str to) -> bool {
+    $var: ptr a <- vndi_c_text(from);
+    $var: ptr b <- vndi_c_text(to);
+    $var: int64 r <- host_call(82, a as int64, b as int64, 0, 0);
+    vndi_c_release(a, from.len());
+    vndi_c_release(b, to.len());
+    $ret r == 0;
+}
+
+$fn: removal_path(str name) -> str {
+    $var: composite_name n <- name_of(name);
+    $ret area() + "/root/.removals/" + vndi_removal_leaf(&n);
+}
+
+# 0 when a record of the label is there, otherwise the fault code, 1 for another value
+$async $fn: seen(&context root, str text, str label) -> uint64 {
+    $var: operation_options opt;
+    $var: composite_name n <- name_of(text);
+    $match ($await vndi_lookup(root, &n, &opt)) {
+        Err(f) => { $ret f.code as uint64; }
+        Ok(v) => { $if (v.kind == value_kind::context_kind || label_of(&v.record) == label) { $ret 0; } $ret 1; }
+    }
+}
+
+$async $fn: put(&mut tally t, &context root, str text, str label) -> bool {
+    $var: operation_options opt;
+    $var: composite_name n <- name_of(text);
+    $var: record_value r <- thing(label);
+    $match ($await vndi_bind(root, &n, &r, &opt)) { Ok(_) => { $ret true; } Err(f) => { expect(t, "bind " + text + " " + str_from_u64(f.code as uint64), false); $ret false; } }
+}
+
+$async $fn: folder(&mut tally t, &context root, str text) -> bool {
+    $var: operation_options opt;
+    $var: composite_name n <- name_of(text);
+    $match ($await vndi_create_subcontext(root, &n, &opt)) { Ok(_) => { $ret true; } Err(f) => { expect(t, "folder " + text + " " + str_from_u64(f.code as uint64), false); $ret false; } }
+}
+
+$fn: listed_fault(&name_page p) -> uint64 {
+    $match (p.cause) { Some(f) => { $ret f.code as uint64; } None => { $ret 0; } }
+}
+
+# 1 removed, 2 nothing there, otherwise the fault code
+$async $fn: take(&context root, str text) -> uint64 {
+    $var: operation_options opt;
+    $var: expectation any;
+    $var: composite_name n <- name_of(text);
+    $match ($await vndi_unbind(root, &n, &any, &opt)) { Ok(was) => { $if (was) { $ret 1; } $ret 2; } Err(f) => { $ret f.code as uint64; } }
+}
+
+$async $fn: removals(&mut tally t, &context writer, &context remover, &context binder, &context reader, &context plain, &naming_session watching) -> bool {
+    $var: uint64 gone <- vndi_error::ERR_VNDI_NAME_NOT_FOUND as uint64;
+    $var: uint64 rolled <- vndi_error::ERR_VNDI_ROLLBACK_DETECTED as uint64;
+    $await put(t, writer, "disk/one", "first");
+    $await put(t, writer, "disk/two", "second");
+    $await folder(t, writer, "disk/box");
+    $await put(t, writer, "disk/box/inner", "third");
+    expect(t, "reader_reads", $await seen(reader, "disk/one", "first") == 0 && $await seen(reader, "disk/two", "second") == 0 && $await seen(reader, "disk/box/inner", "third") == 0);
+
+    $var: $list[uint8] old <- stored("eone");
+    expect(t, "unsigned_removal_refused", $await take(plain, "disk/one") == vndi_error::ERR_VNDI_INTEGRITY_REQUIRED as uint64);
+    expect(t, "absent_name_needs_no_signer", $await take(plain, "disk/never") == 2);
+    expect(t, "signed_removal", $await take(remover, "disk/one") == 1);
+    expect(t, "reader_accepts_removal", $await seen(reader, "disk/one", "first") == gone);
+    expect(t, "removed_statement_put_back", overwrite("eone", &old));
+    expect(t, "put_back_is_rollback_for_reader", $await seen(reader, "disk/one", "first") == rolled);
+    expect(t, "put_back_is_rollback_for_remover", $await seen(remover, "disk/one", "first") == rolled);
+    expect(t, "put_back_taken_out", drop_file(area() + "/root/eone"));
+    expect(t, "gone_again", $await seen(reader, "disk/one", "first") == gone);
+
+    # taken out behind the back of the library: whoever had accepted it sees that, whoever never saw it cannot
+    expect(t, "deleted_by_hand", drop_file(area() + "/root/etwo"));
+    expect(t, "silent_removal_detected", $await seen(reader, "disk/two", "second") == rolled);
+    expect(t, "fresh_reader_cannot_tell", $await seen(plain, "disk/two", "second") == gone);
+
+    # the removal of another name proves nothing
+    $var: composite_name one <- name_of("disk/one");
+    $match (vndi_read_file(removal_path("one"), 262144)) {
+        Err(_) => { expect(t, "removal_kept", false); }
+        Ok(proof) => {
+            expect(t, "removal_kept", true);
+            expect(t, "removal_copied", replace_file(removal_path("two"), &proof));
+            expect(t, "transplanted_removal_refused", $await seen(reader, "disk/two", "second") == vndi_error::ERR_VNDI_SIGNATURE_INVALID as uint64);
+        }
+    }
+
+    # removals outlive the folder they were made in; a watch sees a signed one as an ordinary removal
+    $var: operation_options opt;
+    $var: composite_name box <- name_of("disk/box");
+    $var: watch_request request <- watch_request::default();
+    request.scope <- watch_scope::one_level;
+    $match ($await vndi_watch(reader, &box, &request, &opt)) {
+        Err(f) => { expect(t, "watch_box " + str_from_u64(f.code as uint64), false); }
+        Ok(opened) => {
+            $var: watch w <- opened;
+            expect(t, "inner_removed", $await take(remover, "disk/box/inner") == 1);
+            forward(watching, 1000000000);
+            $var: uint64 proper <- $await next_event(&mut w);
+            expect(t, "watch_reports_proper_removal " + str_from_u64(proper), proper == (event_kind::removed as uint64 + 1) * 100000000000);
+        }
+    }
+    $match ($await vndi_destroy_subcontext(remover, &box, &opt)) { Ok(was) => { expect(t, "folder_removed", was); } Err(f) => { expect(t, "folder_removed " + str_from_u64(f.code as uint64), false); } }
+    expect(t, "inner_still_accounted", $await seen(reader, "disk/box/inner", "third") == gone);
+    expect(t, "folder_gone", $await seen(reader, "disk/box", "") == gone);
+
+    expect(t, "bound_again", $await put(t, binder, "disk/one", "again"));
+    # binding the name again takes the superseded removal away, so it cannot excuse the loss of the newer entry to a
+    # reader that has only seen the removal
+    $match (vndi_read_file(removal_path("one"), 262144)) { Ok(_) => { expect(t, "superseded_removal_dropped", false); } Err(_) => { expect(t, "superseded_removal_dropped", true); } }
+    $var: $list[uint8] newer <- stored("eone");
+    expect(t, "newer_entry_deleted_by_hand", drop_file(area() + "/root/eone"));
+    expect(t, "loss_of_newer_entry_detected", $await seen(reader, "disk/one", "again") == rolled);
+    expect(t, "newer_entry_put_back", overwrite("eone", &newer));
+    expect(t, "reader_reads_again", $await seen(reader, "disk/one", "again") == 0);
+
+    $var: composite_name disk <- name_of("disk");
+    $var: page_request page;
+    page.size <- 50;
+    # a listing says so too: first with the copied removal still there, then with nothing in its place
+    $match ($await vndi_list(writer, &disk, &page, &opt)) {
+        Ok(p) => { expect(t, "removals_not_listed", p.entries.len() == 1); }
+        Err(f) => { expect(t, "list " + str_from_u64(f.code as uint64), false); }
+    }
+    $match ($await vndi_list(reader, &disk, &page, &opt)) {
+        Ok(p) => { expect(t, "listing_refuses_copied_removal " + str_from_u64(listed_fault(&p)), listed_fault(&p) == vndi_error::ERR_VNDI_SIGNATURE_INVALID as uint64); }
+        Err(f) => { expect(t, "list " + str_from_u64(f.code as uint64), false); }
+    }
+    expect(t, "copied_removal_taken_out", drop_file(removal_path("two")));
+    $match ($await vndi_list(reader, &disk, &page, &opt)) {
+        Ok(p) => { expect(t, "listing_reports_silent_removal " + str_from_u64(listed_fault(&p)), p.state == completeness::partial && listed_fault(&p) == rolled); }
+        Err(f) => { expect(t, "list " + str_from_u64(f.code as uint64), false); }
+    }
+    $match ($await vndi_list(plain, &disk, &page, &opt)) {
+        Ok(p) => { expect(t, "fresh_listing_cannot_tell", p.state == completeness::complete); }
+        Err(f) => { expect(t, "list " + str_from_u64(f.code as uint64), false); }
+    }
+    $ret one.parts.len() == 2;
+}
+
+# one entry taken out by hand in the middle of a folder listed five at a time: exactly the page that covers it says so
+$async $fn: paged_listing(&mut tally t, &context writer) -> bool {
+    $var: operation_options opt;
+    $var: composite_name many <- name_of("disk/many");
+    expect(t, "taken_from_the_middle", drop_file(area() + "/root/emany/ek16"));
+    $var: page_request page;
+    page.size <- 5;
+    $var: uint64 pages <- 0;
+    $var: uint64 flagged <- 0;
+    $var: uint64 names <- 0;
+    $while (pages < 6) {
+        $match ($await vndi_list(writer, &many, &page, &opt)) {
+            Err(f) => { expect(t, "list_page " + str_from_u64(f.code as uint64), false); $ret false; }
+            Ok(p) => {
+                pages <- pages + 1;
+                names <- names + p.entries.len() as uint64;
+                $if (listed_fault(&p) != 0) { flagged <- flagged * 10 + pages; }
+                page.after <- vndi_cursor_copy(&p.next);
+                $if (p.next.is_none()) { $break; }
+            }
+        }
+    }
+    expect(t, "other_names_listed " + str_from_u64(names), names == 11);
+    expect(t, "only_the_covering_page " + str_from_u64(flagged), flagged == 2);
+    $ret true;
+}
+
+# 0 when the search was complete, otherwise the code of the first cause a page gave, 1 when a page was partial without
+$async $fn: search_verdict(&mut tally t, &context root, str base, search_scope scope) -> uint64 {
+    $var: operation_options opt;
+    $var: composite_name n <- name_of(base);
+    $var: search_controls controls <- search_controls::default();
+    controls.scope <- scope;
+    controls.page.size <- 3;
+    $var: uint64 pages <- 0;
+    $var: uint64 verdict <- 0;
+    $while (pages < 12) {
+        $match (filter::parse("(tag=even)")) {
+            Err(_) => { expect(t, "filter", false); $ret 1; }
+            Ok(wanted) => {
+                $var: search_request request;
+                request.query <- wanted;
+                request.controls <- vndi_controls_copy(&controls);
+                $match ($await vndi_run_search(root, &n, &request, &opt)) {
+                    Err(f) => { expect(t, "search " + str_from_u64(f.code as uint64), false); $ret 1; }
+                    Ok(p) => {
+                        pages <- pages + 1;
+                        $if (verdict == 0 && p.state == completeness::partial) {
+                            verdict <- 1;
+                            $match (p.cause) { Some(f) => { verdict <- f.code as uint64; } None => { } }
+                        }
+                        $match (p.next) { Some(c) => { controls.page.after <- Some(c); } None => { $break; } }
+                    }
+                }
+            }
+        }
+    }
+    $ret verdict;
+}
+
+# after the paged listing one entry of the folder is missing without a removal
+$async $fn: searches(&mut tally t, &context writer, &context plain) -> bool {
+    $var: uint64 rolled <- vndi_error::ERR_VNDI_ROLLBACK_DETECTED as uint64;
+    $var: uint64 level <- $await search_verdict(t, writer, "disk/many", search_scope::one_level);
+    expect(t, "search_reports_silent_removal " + str_from_u64(level), level == rolled);
+    $var: uint64 below <- $await search_verdict(t, writer, "disk", search_scope::subtree);
+    expect(t, "subtree_search_reports_silent_removal " + str_from_u64(below), below == rolled);
+    $var: uint64 fresh <- $await search_verdict(t, plain, "disk/many", search_scope::one_level);
+    expect(t, "fresh_search_cannot_tell " + str_from_u64(fresh), fresh == 0);
+    $ret true;
+}
+
+$fn: forward(&naming_session s, uint64 ns) -> void {
+    $var: &mut session_state st <- vndi_state(s);
+    st.environment.clock.advance(ns);
+}
+
+# the next event of a watch: its kind times one hundred thousand million plus the code of its cause, with one added in
+# front when it carries the earlier content; 1 when the call failed with the code kept in the same way
+$async $fn: next_event(&mut watch w) -> uint64 {
+    $var: operation_options opt;
+    opt.deadline_ns <- Some(1000000000);
+    $match ($await vndi_watch_next(w, &opt)) {
+        Err(f) => { $ret f.code as uint64; }
+        Ok(e) => {
+            $var: uint64 shape <- (e.kind as uint64 + 1) * 100000000000;
+            $match (e.cause) { Some(f) => { shape <- shape + f.code as uint64; } None => { } }
+            $match (e.before) { Some(b) => { $if (b.record.is_some() || b.attributes.is_some()) { shape <- shape + 1000000000000; } } None => { } }
+            $ret shape;
+        }
+    }
+}
+
+$async $fn: watches(&mut tally t, &naming_session owner, &context writer) -> bool {
+    $var: uint64 rolled <- vndi_error::ERR_VNDI_ROLLBACK_DETECTED as uint64;
+    $var: uint64 removed <- (event_kind::removed as uint64 + 1) * 100000000000;
+    $var: operation_options opt;
+    $var: composite_name many <- name_of("disk/many");
+    $var: watch_request request <- watch_request::default();
+    request.scope <- watch_scope::one_level;
+    $match ($await vndi_watch(writer, &many, &request, &opt)) {
+        Err(f) => { expect(t, "watch " + str_from_u64(f.code as uint64), false); $ret false; }
+        Ok(opened) => {
+            $var: watch w <- opened;
+            expect(t, "watched_entry_deleted_by_hand", drop_file(area() + "/root/emany/ek18"));
+            forward(owner, 1000000000);
+            $var: uint64 silent <- $await next_event(&mut w);
+            expect(t, "watch_reports_silent_removal " + str_from_u64(silent), silent == removed + rolled);
+            # the folder stays but its signed description goes: an altered context, refused and reported, and accepted
+            # again once the description is back
+            $var: $list[uint8] described <- stored("emany/context");
+            expect(t, "context_description_deleted", drop_file(area() + "/root/emany/context"));
+            forward(owner, 1000000000);
+            $var: uint64 bare <- $await next_event(&mut w);
+            $var: uint64 altered <- (event_kind::changed as uint64 + 1) * 100000000000;
+            expect(t, "bare_context_reported_as_changed " + str_from_u64(bare), bare == altered + vndi_error::ERR_VNDI_INTEGRITY_REQUIRED as uint64);
+            expect(t, "context_description_put_back", replace_file(area() + "/root/emany/context", &described));
+            forward(owner, 1000000000);
+            $var: uint64 healed <- $await next_event(&mut w);
+            expect(t, "context_accepted_again " + str_from_u64(healed), healed == altered);
+            expect(t, "watched_context_moved_away_by_hand", move_away(area() + "/root/emany", area() + "/moved_many"));
+            forward(owner, 1000000000);
+            $var: uint64 context_gone <- $await next_event(&mut w);
+            expect(t, "watch_refuses_vanished_context " + str_from_u64(context_gone), context_gone == rolled);
+            expect(t, "context_moved_back", move_away(area() + "/moved_many", area() + "/root/emany"));
+        }
+    }
+    # one watched entry rather than a context
+    $var: composite_name single <- name_of("disk/many/k13");
+    request.scope <- watch_scope::object;
+    $match ($await vndi_watch(writer, &single, &request, &opt)) {
+        Err(f) => { expect(t, "watch_single " + str_from_u64(f.code as uint64), false); $ret false; }
+        Ok(opened) => {
+            $var: watch w <- opened;
+            expect(t, "single_entry_deleted_by_hand", drop_file(area() + "/root/emany/ek13"));
+            forward(owner, 1000000000);
+            $var: uint64 silent <- $await next_event(&mut w);
+            expect(t, "object_watch_reports_silent_removal " + str_from_u64(silent), silent == removed + rolled);
+        }
+    }
+    $ret true;
+}
+
+# entries alternate between two labels, so a provider page filtered afterwards would hold only about half
+$async $fn: pages(&mut tally t, &context writer) -> bool {
+    $await folder(t, writer, "disk/many");
+    $var: uint64 i <- 0;
+    $while (i < 12) {
+        $var: str label <- "odd";
+        $if (i % 2 == 0) { label <- "even"; }
+        $var: str leaf <- "disk/many/k" + str_from_u64(i + 10);
+        $var: operation_options opt;
+        $var: composite_name n <- name_of(leaf);
+        $var: record_value r <- thing(label);
+        $var: attribute_set held;
+        $match (held.put_text("tag", label)) { Ok(_) => { } Err(_) => { expect(t, "attribute", false); } }
+        $match ($await vndi_bind_entry(writer, &n, Some(r), &held, &opt)) { Ok(_) => { } Err(f) => { expect(t, "bind_tagged " + str_from_u64(f.code as uint64), false); $ret false; } }
+        i <- i + 1;
+    }
+    $var: operation_options opt;
+    $var: composite_name many <- name_of("disk/many");
+    $var: search_controls controls <- search_controls::default();
+    controls.page.size <- 3;
+    $var: uint64 total <- 0;
+    $var: uint64 pages <- 0;
+    $var: bool short <- false;
+    $while (pages < 8) {
+        $match (filter::parse("(tag=even)")) {
+            Err(_) => { expect(t, "filter", false); $ret false; }
+            Ok(wanted) => {
+                $var: search_request request;
+                request.query <- wanted;
+                request.controls <- vndi_controls_copy(&controls);
+                $match ($await vndi_run_search(writer, &many, &request, &opt)) {
+                    Err(f) => { expect(t, "search " + str_from_u64(f.code as uint64), false); $ret false; }
+                    Ok(p) => {
+                        total <- total + p.entries.len() as uint64;
+                        pages <- pages + 1;
+                        $if (p.next.is_some() && p.entries.len() != 3) { short <- true; }
+                        $match (p.next) { Some(c) => { controls.page.after <- Some(c); } None => { $break; } }
+                    }
+                }
+            }
+        }
+    }
+    expect(t, "all_matches " + str_from_u64(total), total == 6);
+    expect(t, "pages_full", !short);
+    expect(t, "page_count " + str_from_u64(pages), pages <= 3);
+    $ret true;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: tally t;
+    $if (!make_folder(area()) || !make_folder(area() + "/root")) { say("no folder\n"); $ret 1; }
+    $var: Option[naming_session] writer <- open_disk(&mut t, base_ns, true);
+    $var: Option[naming_session] later <- open_disk(&mut t, base_ns + 5000000000, true);
+    $var: Option[naming_session] latest <- open_disk(&mut t, base_ns + 10000000000, true);
+    $var: Option[naming_session] reader <- open_disk(&mut t, base_ns, false);
+    $var: Option[naming_session] plain <- open_disk(&mut t, base_ns, false);
+    $if (writer.is_none() || later.is_none() || latest.is_none() || reader.is_none() || plain.is_none()) { say("no session\n"); $ret 1; }
+    $var: naming_session w <- writer.unwrap();
+    $var: naming_session m <- later.unwrap();
+    $var: naming_session b <- latest.unwrap();
+    $var: naming_session r <- reader.unwrap();
+    $var: naming_session p <- plain.unwrap();
+    $var: context wc <- w.root();
+    $var: context mc <- m.root();
+    $var: context bc <- b.root();
+    $var: context rc <- r.root();
+    $var: context pc <- p.root();
+    expect(&mut t, "removals_ran", $await removals(&mut t, &wc, &mc, &bc, &rc, &pc, &r));
+    expect(&mut t, "pages_ran", $await pages(&mut t, &wc));
+    expect(&mut t, "paged_listing_ran", $await paged_listing(&mut t, &wc));
+    expect(&mut t, "searches_ran", $await searches(&mut t, &wc, &pc));
+    expect(&mut t, "watches_ran", $await watches(&mut t, &w, &wc));
+    w.close();
+    m.close();
+    b.close();
+    r.close();
+    p.close();
+    $ret done(&t);
+}

@@ -1,0 +1,55 @@
+$lang: 6;
+# the registry check against the registry file of the toolchain (vetra/vdk/lookups/errors.vrg, written by another tool), lookups and damaged copies
+$import: ../../../vetra/vdk/vre/vlib/_base/errors/errors;
+$import: ../../../vetra/vdk/vre/operation/registry/verifier;
+$import: ../../../vetra/vdk/vre/foundation/files/confined;
+$import: ../../../vetra/vdk/vre/vlib/vndi/foundation;
+$import: ./expect;
+$import: ./tree_fixture;
+
+$fn: damaged(&$list[uint8] f, uint64 at) -> $list[uint8] {
+    $var: $list[uint8] c <- vndi_bytes_copy(f);
+    c[at] <- c[at] ^ 1;
+    $ret c;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Tally t;
+    $var: $list[uint8] f;
+    expect(&mut t, vre_file_load(fx_data("../../../vetra/vdk/lookups/errors.vrg"), 4194304, &mut f), "load");
+    $var: VreRegistryReport r;
+    $var: int64 st <- vre_registry_verify(&f, &mut r);
+    expect_line("status "); expect_line(str_from_i64(st)); expect_line(" at "); expect_line(str_from_u64(r.at)); expect_line("\n");
+    expect(&mut t, st == VRG_E_OK, "verify");
+    expect(&mut t, r.modules == 39 && r.bands == 89 && r.rows == 1997, "counts");
+    $if (st == VRG_E_OK) {
+        $var: uint64 i <- 0;
+        $var: uint64 bad <- 0;
+        $while (i < r.rows) {
+            $var: VreRegistryRow row <- vre_registry_row(&f, i);
+            $if (vre_registry_find_code(&f, row.code) != i as int64) { bad <- bad + 1; }
+            $var: int64 n <- vre_registry_find_name(&f, row.name);
+            $if (n < 0) { bad <- bad + 1; }
+            $else { $var: VreRegistryRow other <- vre_registry_row(&f, n as uint64); $if (other.name != row.name) { bad <- bad + 1; } }
+            i <- i + 1;
+        }
+        expect(&mut t, bad == 0, "every row found by code and by name");
+        expect(&mut t, vre_registry_find_name(&f, "NO_SUCH_ERROR_NAME") == -1, "absent name");
+        expect(&mut t, vre_registry_find_code(&f, 72057594037927936) == -1, "code outside the classifier");
+    }
+    $var: $list[uint8] magic <- damaged(&f, 0);
+    expect(&mut t, vre_registry_verify(&magic, &mut r) == VRG_E_MAGIC, "magic");
+    $var: $list[uint8] reserved <- damaged(&f, 200);
+    expect(&mut t, vre_registry_verify(&reserved, &mut r) == VRG_E_OFFSETS, "reserved header byte");
+    $var: $list[uint8] stored <- damaged(&f, 128);
+    expect(&mut t, vre_registry_verify(&stored, &mut r) == VRG_E_CORE_HASH, "stored core hash");
+    $var: $list[uint8] in_row <- damaged(&f, 3730);
+    expect(&mut t, vre_registry_verify(&in_row, &mut r) == VRG_E_CORE_HASH, "row byte");
+    $var: $list[uint8] in_pool <- damaged(&f, f.len() - 2);
+    expect(&mut t, vre_registry_verify(&in_pool, &mut r) == VRG_E_FULL_HASH, "pool byte");
+    $var: $list[uint8] short <- vndi_bytes_slice(&f, 0, f.len() - 8);
+    expect(&mut t, vre_registry_verify(&short, &mut r) != VRG_E_OK, "truncated");
+    $var: $list[uint8] tiny <- vndi_bytes_slice(&f, 0, 100);
+    expect(&mut t, vre_registry_verify(&tiny, &mut r) == VRG_E_TRUNCATED, "header cut");
+    $ret expect_end(&t);
+}

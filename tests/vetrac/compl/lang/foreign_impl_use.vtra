@@ -1,0 +1,15 @@
+# methods added by an $impl block to a structure of another module are found: in the using module, in a third module, on generic structures, as static functions and through a trait
+$import: ./foreign_impl/shape::{ Box, Wrap };
+$import: ./foreign_impl/ext::{ Named };
+$impl: Box { $mtd: area() -> int64 { $ret $cslf.w * $cslf.w; } }
+$fn: show[T: Named](x: &T) -> int64 { $ret x.tag(); }
+$fn: main() -> int64 {
+    $var: Box b <- Box { w: 3 };
+    $if (b.twice() != 6 || b.quad() != 12 || b.area() != 9 || b.own() != 3) { $ret 1; }
+    $var: Box u <- Box::unit();
+    $if (u.w != 1) { $ret 2; }
+    $var: Wrap[int64] w <- Wrap[int64] { v: 5 };
+    $if (w.get() != 5) { $ret 3; }
+    $if (show(&b) != 11) { $ret 4; }
+    $ret 0;
+}

@@ -1,0 +1,116 @@
+$lang: 6;
+# sched_images.vtra : _base/concurrency/sched/scheduler with a clock held by the test, and _base/os/container_images. The exit status is
+# 100 (scheduler), 200 (references) or 150 (documents) plus the failed check.
+$import: ../../../vetra/vdk/vre/vlib/_base/concurrency/sched/scheduler;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/container_images/refs;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/container_images/layout;
+
+$static: int64 clock;
+$static: uint64 order;
+
+$fn: now() -> int64 { $ret clock; }
+$fn: wait(ticks: int64) -> int64 { clock += ticks; $ret 0; }
+$fn: note(arg: int64) -> int64 { order <- order * 10 + arg as uint64; $ret 0; }
+$fn: refuse(arg: int64) -> int64 { $ret arg; }
+
+$fn: scheduling() -> int64 {
+    $var: Arr[SchedEvent:4] events;
+    $var: Scheduler s;
+    sched_init(&mut s, &mut events[0:4], &now, &wait);
+    clock <- 100;
+    order <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 d <- 0;
+    $if (!sched_empty(&mut s)) { $ret 1; }
+    $if (sched_enterabs(&mut s, 120, 1, &note, 4, &mut a) != SCHED_OK || sched_enterabs(&mut s, 110, 2, &note, 3, &mut b) != SCHED_OK) { $ret 2; }
+    $if (sched_enterabs(&mut s, 110, 1, &note, 1, &mut c) != SCHED_OK || sched_enter(&mut s, 10, 1, &note, 2, &mut d) != SCHED_OK) { $ret 3; }
+    $if (sched_enterabs(&mut s, 1, 1, &note, 9, &mut a) != SCHED_ERR_FULL || sched_len(&mut s) != 4) { $ret 4; }
+    $var: Arr[SchedEvent:4] listed;
+    $if (sched_queue(&mut s, &mut listed[0:4]) != 4 || listed[0].arg != 1 || listed[1].arg != 2 || listed[2].arg != 3 || listed[3].arg != 4) { $ret 5; }
+    $if (sched_len(&mut s) != 4) { $ret 6; }
+    # not due yet: nothing runs and the wait is reported
+    $var: int64 delay <- 0;
+    $var: bool waiting <- false;
+    $if (sched_run(&mut s, false, &mut delay, &mut waiting) != SCHED_OK || !waiting || delay != 10 || order != 0) { $ret 7; }
+    $if (sched_cancel(&mut s, b) != SCHED_OK || sched_cancel(&mut s, b) != SCHED_ERR_NOT_FOUND) { $ret 8; }
+    $if (sched_run(&mut s, true, &mut delay, &mut waiting) != SCHED_OK || waiting || order != 124 || clock != 120 || !sched_empty(&mut s)) { $ret 9; }
+    # a failing action stops the run and leaves the later events queued
+    sched_enterabs(&mut s, 120, 1, &refuse, 7, &mut a);
+    sched_enterabs(&mut s, 121, 1, &note, 5, &mut b);
+    $if (sched_run(&mut s, true, &mut delay, &mut waiting) != SCHED_ERR_ACTION || s.action_status != 7 || sched_len(&mut s) != 1) { $ret 10; }
+    # the clocks of the system
+    sched_init_default(&mut s, &mut events[0:4]);
+    $var: int64 before <- sched_time_monotonic();
+    order <- 0;
+    sched_enter(&mut s, 2000000, 1, &note, 6, &mut a);
+    $if (sched_run(&mut s, true, &mut delay, &mut waiting) != SCHED_OK || order != 6 || sched_time_monotonic() - before < 2000000) { $ret 11; }
+    $if (sched_delay_sleep(0) != 0) { $ret 12; }
+    $ret 0;
+}
+
+$fn: part(s: str, off: uint64, len: uint64, expected: str) -> bool {
+    $if (len != expected.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < len) { $if (s[off + i] != expected[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn: references() -> int64 {
+    $var: ImageRef r;
+    $var: str a <- "nginx";
+    $if (cont_image_parse(a, &mut r) != CONT_OK || !part(a, r.repo_off, r.repo_len, "nginx") || r.has_tag || r.has_digest || !r.implicit_library || r.registry_len != 0) { $ret 1; }
+    $var: str b <- "localhost:5000/team/app:v1";
+    $if (cont_image_parse(b, &mut r) != CONT_OK || !part(b, r.registry_off, r.registry_len, "localhost:5000") || !part(b, r.repo_off, r.repo_len, "team/app")) { $ret 2; }
+    $if (!r.has_tag || !part(b, r.tag_off, r.tag_len, "v1") || r.implicit_library) { $ret 3; }
+    $var: str c <- "ghcr.io/o/p@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    $if (cont_image_parse(c, &mut r) != CONT_OK || !r.has_digest || r.digest_len != 71 || !part(c, r.repo_off, r.repo_len, "o/p")) { $ret 4; }
+    $if (cont_image_parse("a@sha256:12", &mut r) != CONT_ERR_DIGEST || cont_image_parse("", &mut r) != CONT_ERR_SYNTAX) { $ret 5; }
+    $if (cont_image_parse("UPPER", &mut r) != CONT_ERR_SYNTAX || cont_image_parse("a:", &mut r) != CONT_ERR_SYNTAX || cont_image_parse("ghcr.io/", &mut r) != CONT_ERR_SYNTAX) { $ret 6; }
+    $var: int64 q <- 0;
+    $if (cont_quantity_milli("500m", &mut q) != CONT_OK || q != 500 || cont_quantity_milli("2", &mut q) != CONT_OK || q != 2000) { $ret 7; }
+    $if (cont_quantity_milli("1.5", &mut q) != CONT_OK || q != 1500 || cont_quantity_milli("1k", &mut q) != CONT_OK || q != 1000000) { $ret 8; }
+    $if (cont_quantity_milli("1Ki", &mut q) != CONT_OK || q != 1024000 || cont_quantity_milli("1Gi", &mut q) != CONT_OK || q != 1073741824000) { $ret 9; }
+    $if (cont_quantity_milli("m", &mut q) != CONT_ERR_SYNTAX || cont_quantity_milli("1x", &mut q) != CONT_ERR_SYNTAX || cont_quantity_milli("1Kib", &mut q) != CONT_ERR_SYNTAX) { $ret 10; }
+    $if (cont_quantity_milli("9999999999999", &mut q) != CONT_ERR_RANGE || cont_quantity_milli("999999999999T", &mut q) != CONT_ERR_RANGE) { $ret 11; }
+    # quantities that fit are accepted up to the end of int64
+    $if (cont_quantity_milli("10T", &mut q) != CONT_OK || q != 10000000000000000 || cont_quantity_milli("100Gi", &mut q) != CONT_OK || q != 107374182400000) { $ret 12; }
+    $if (cont_quantity_milli("8387Ti", &mut q) != CONT_OK || cont_quantity_milli("8388Ti", &mut q) != CONT_ERR_RANGE || cont_quantity_milli("1P", &mut q) != CONT_ERR_SYNTAX) { $ret 13; }
+    $ret 0;
+}
+
+$fn: documents() -> int64 {
+    $var: str d <- "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    $var: Arr[str:1] ids;
+    $var: Arr[str:1] command;
+    $var: Arr[str:1] environment;
+    ids[0] <- d;
+    command[0] <- "run";
+    environment[0] <- "A=\"b\"";
+    $var: Arr[uint8:512] out;
+    $var: uint64 n <- 0;
+    $if (cont_image_config("amd64", "linux", ids[0:1], command[0:1], environment[0:1], &mut out[0:512], &mut n) != CONT_OK) { $ret 1; }
+    $var: str head <- "{\"architecture\":\"amd64\",\"os\":\"linux\",\"config\":{\"Env\":[\"A=\\\"b\\\"\"],\"Cmd\":[\"run\"]},\"rootfs\":";
+    $var: uint64 i <- 0;
+    $while (i < head.len) { $if (out[i] != head[i]) { $ret 2; } i += 1; }
+    $if (out[n - 1] != '}') { $ret 3; }
+    $if (cont_image_config("amd\n64", "linux", ids[0:1], command[0:1], environment[0:1], &mut out[0:512], &mut n) != CONT_ERR_SYNTAX || n != 0) { $ret 4; }
+    $if (cont_image_config("amd64", "linux", ids[0:1], command[0:1], environment[0:1], &mut out[0:40], &mut n) != CONT_ERR_RANGE) { $ret 5; }
+    $var: Arr[ImageLayer:1] layers;
+    layers[0].digest <- d;
+    layers[0].size <- 12;
+    $if (cont_image_manifest(d, 7, layers[0:1], &mut out[0:512], &mut n) != CONT_OK || out[n - 1] != '}' || out[n - 4] != '2') { $ret 6; }
+    $if (cont_image_manifest("sha256:zz", 7, layers[0:1], &mut out[0:512], &mut n) != CONT_ERR_DIGEST) { $ret 7; }
+    $ret 0;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: int64 bad <- scheduling();
+    $if (bad != 0) { $ret 100 + bad; }
+    bad <- references();
+    $if (bad != 0) { $ret 200 + bad; }
+    bad <- documents();
+    $if (bad != 0) { $ret 150 + bad; }
+    $ret 0;
+}

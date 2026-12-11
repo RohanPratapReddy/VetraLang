@@ -1,0 +1,176 @@
+$lang: 6;
+# refusal of hostile program text and imported data: names, urls, distinguished names, filters, strict yaml, policy
+# and grants, imports and typed records
+$import: ./expect;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+$struct: person { str label; }
+
+$fn: encode_person(&person p, &mut record_writer w) -> Result[bool, naming_fault] { $ret w.text(p.label); }
+$fn: decode_person(&record_view v) -> Result[person, naming_fault] {
+    $var: person p;
+    p.label <- v.text(0)?;
+    $ret Ok(p);
+}
+
+$fn: name_ok(str s) -> bool { $match (composite_name::parse(s)) { Ok(_) => { $ret true; } Err(_) => { $ret false; } } }
+$fn: url_ok(str s) -> bool { $match (naming_url::parse(s)) { Ok(_) => { $ret true; } Err(_) => { $ret false; } } }
+$fn: dn_ok(str s) -> bool { $match (distinguished_name::parse(s)) { Ok(_) => { $ret true; } Err(_) => { $ret false; } } }
+$fn: filter_ok(str s) -> bool { $match (filter::parse(s)) { Ok(_) => { $ret true; } Err(_) => { $ret false; } } }
+$fn: yaml_ok(str s) -> bool { $var: $list[uint8] b <- vndi_bytes_of(s); $match (vndi_yaml_parse(&b)) { Ok(_) => { $ret true; } Err(_) => { $ret false; } } }
+$fn: policy_ok(str s) -> bool { $var: $list[uint8] b <- vndi_bytes_of(s); $match (naming_policy::from_text(&b)) { Ok(_) => { $ret true; } Err(_) => { $ret false; } } }
+$fn: config_ok(str s) -> bool { $match (naming_config::from_text(s)) { Ok(_) => { $ret true; } Err(_) => { $ret false; } } }
+$fn: ldif_entries(str s) -> int64 {
+    $var: $list[uint8] b <- vndi_bytes_of(s);
+    $match (vndi_parse_ldif(&b)) { Ok(p) => { $ret p.entries.len() as int64; } Err(f) => { $if (f.code == vndi_error::ERR_VNDI_IMPORT_REFUSED) { $ret -1; } $ret -2; } }
+}
+$fn: zone_entries(str s) -> int64 {
+    $var: $list[uint8] b <- vndi_bytes_of(s);
+    $var: $list[str] origin;
+    origin.push("test");
+    origin.push("example");
+    $match (vndi_parse_zone(&b, &origin)) { Ok(p) => { $ret p.entries.len() as int64; } Err(f) => { $if (f.code == vndi_error::ERR_VNDI_IMPORT_REFUSED) { $ret -1; } $ret -2; } }
+}
+$fn: deep(uint64 n) -> str { $var: str s <- "(a=b)"; $var: uint64 i <- 0; $while (i < n) { s <- "(!" + s + ")"; i <- i + 1; } $ret s; }
+$fn: repeated(str piece, uint64 n) -> str { $var: str s <- ""; $var: uint64 i <- 0; $while (i < n) { s <- s + piece; i <- i + 1; } $ret s; }
+
+$async $fn: search_code(&context root, str text) -> uint64 {
+    $var: operation_options opt;
+    $var: search_controls controls <- search_controls::default();
+    $var: composite_name base;
+    $match (composite_name::parse("far")) { Ok(n) => { base <- n; } Err(_) => { $ret 1; } }
+    $match (filter::parse(text)) {
+        Err(_) => { $ret 2; }
+        Ok(q) => { $match ($await vndi_search(root, &base, &q, &controls, &opt)) { Ok(_) => { $ret 0; } Err(f) => { $ret f.code as uint64; } } }
+    }
+    $ret 3;
+}
+
+# a directory server evaluates filters itself, so a probe of a secret value is refused before anything is sent. The
+# endpoint is a loopback port nothing listens on: a filter that may be sent fails there
+$async $fn: secret_probe_not_sent(&mut tally t) -> bool {
+    $var: $list[uint8] text <- vndi_bytes_of("version: 1\nschemes:\n  - scheme: ldap\n    endpoints: [ \"127.0.0.1:1\" ]\n    addresses: [ \"127.0.0.0/8\" ]\n    cleartext: true\nprograms:\n  - match: { signer: \"tester\" }\n    level: application\n    grant: [ \"naming:lookup:ldap://127.0.0.1:1/\", \"naming:search:ldap://127.0.0.1:1/\" ]\n");
+    $var: session_environment environment <- session_environment::default();
+    $match (naming_policy::from_text(&text)) { Ok(p) => { environment.policy <- p; } Err(f) => { expect(t, "probe_policy " + str_from_u64(f.code as uint64), false); $ret false; } }
+    $var: naming_grant grant;
+    $match (grant_from_policy(&environment.policy, "tester", "")) { Ok(g) => { grant <- g; } Err(f) => { expect(t, "probe_grant " + str_from_u64(f.code as uint64), false); $ret false; } }
+    $var: naming_config config;
+    $match (naming_config::from_text("naming:\n  tls: cleartext_where_policy_allows\n  mounts:\n    - prefix: far\n      url: \"ldap://127.0.0.1:1/\"\n")) { Ok(c) => { config <- c; } Err(_) => { expect(t, "probe_config", false); $ret false; } }
+    $match (open_session(&config, &grant, &environment)) {
+        Err(f) => { expect(t, "probe_open " + str_from_u64(f.code as uint64), false); $ret false; }
+        Ok(s) => {
+            $var: context root <- s.root();
+            $var: uint64 denied <- vndi_error::ERR_VNDI_CAPABILITY_DENIED as uint64;
+            expect(t, "secret_equality_not_sent", $await search_code(&root, "(userPassword=a)") == denied);
+            expect(t, "secret_substring_not_sent", $await search_code(&root, "(&(cn=x)(userPassword=a*))") == denied);
+            expect(t, "unnamed_rule_not_sent", $await search_code(&root, "(:caseExactMatch:=a)") == denied);
+            $var: uint64 plain <- $await search_code(&root, "(cn=a)");
+            expect(t, "plain_filter_reaches_the_endpoint " + str_from_u64(plain), plain != denied && plain > 3);
+            s.close();
+        }
+    }
+    $ret true;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: tally t;
+    # names
+    expect(&mut t, "name_plain", name_ok("a/b/c"));
+    expect(&mut t, "name_empty_component", !name_ok("a//b"));
+    expect(&mut t, "name_parent_step", !name_ok("a/../b"));
+    expect(&mut t, "name_control", !name_ok("a/\n"));
+    expect(&mut t, "name_long", !name_ok(repeated("abcdefgh", 4000)));
+    expect(&mut t, "name_deep", !name_ok(repeated("a/", 300) + "a"));
+    # urls
+    expect(&mut t, "url_memory", url_ok("memory://one/a/b"));
+    expect(&mut t, "url_unlabelled_memory", !url_ok("memory:///"));
+    expect(&mut t, "url_unknown_scheme", !url_ok("http://host.example/"));
+    expect(&mut t, "url_loader_scheme", !url_ok("rmi://host.example/x"));
+    expect(&mut t, "url_user_information", !url_ok("ldap://user@host.example/"));
+    expect(&mut t, "url_expansion", !url_ok("ldap://${host}/"));
+    expect(&mut t, "url_percent", !url_ok("ldap://host.example/%2e"));
+    expect(&mut t, "url_query", !url_ok("ldap://host.example/?x"));
+    expect(&mut t, "url_port_zero", !url_ok("ldap://host.example:0/"));
+    expect(&mut t, "url_port_large", !url_ok("ldap://host.example:65536/"));
+    # distinguished names and filters
+    expect(&mut t, "dn_plain", dn_ok("cn=Ada,dc=test,dc=example"));
+    expect(&mut t, "dn_bare", !dn_ok("justtext"));
+    expect(&mut t, "dn_dangling_escape", !dn_ok("cn=a\\"));
+    expect(&mut t, "filter_plain", filter_ok("(&(cn=a*)(!(sn=b)))"));
+    expect(&mut t, "filter_unbalanced", !filter_ok("(cn=a"));
+    expect(&mut t, "filter_trailing", !filter_ok("(cn=a)(cn=b)"));
+    expect(&mut t, "filter_deep", !filter_ok(deep(2000)));
+    # strict yaml
+    expect(&mut t, "yaml_plain", yaml_ok("a: 1\nb:\n  - c\n"));
+    expect(&mut t, "yaml_anchor", !yaml_ok("a: &x 1\nb: *x\n"));
+    expect(&mut t, "yaml_tag", !yaml_ok("a: !!python/object x\n"));
+    expect(&mut t, "yaml_duplicate_key", !yaml_ok("a: 1\na: 2\n"));
+    expect(&mut t, "yaml_two_documents", !yaml_ok("a: 1\n---\nb: 2\n"));
+    # configuration
+    expect(&mut t, "config_unknown_key", !config_ok("naming:\n  factory: x\n"));
+    expect(&mut t, "config_duplicate_prefix", !config_ok("naming:\n  mounts:\n    - prefix: a\n      url: \"memory://a/\"\n    - prefix: a\n      url: \"memory://b/\"\n"));
+    $var: naming_config base;
+    $match (naming_config::from_text("naming:\n  limits:\n    count: 10\n")) {
+        Err(_) => { expect(&mut t, "layer_base", false); }
+        Ok(c) => {
+            base <- c;
+            $match (base.layered("naming:\n  limits:\n    count: 5\n")) { Ok(n) => { expect(&mut t, "layer_narrows", n.limits.count_limit == 5); } Err(_) => { expect(&mut t, "layer_narrows", false); } }
+            $match (base.layered("naming:\n  limits:\n    count: 11\n")) { Ok(_) => { expect(&mut t, "layer_widens", false); } Err(f) => { expect(&mut t, "layer_widens", f.code == vndi_error::ERR_VNDI_CONFIGURATION_INVALID); } }
+        }
+    }
+    # policy and grants
+    expect(&mut t, "policy_plain", policy_ok("version: 1\nschemes:\n  - scheme: dns\n    endpoints: [ \"192.0.2.53:53\" ]\n    cleartext: true\n"));
+    expect(&mut t, "policy_wildcard", !policy_ok("version: 1\nschemes:\n  - scheme: ldaps\n    endpoints: [ \"*.example:636\" ]\n"));
+    expect(&mut t, "policy_unknown_key", !policy_ok("version: 1\nallow_all: true\n"));
+    expect(&mut t, "policy_no_version", !policy_ok("schemes:\n  - scheme: registry\n"));
+    $var: naming_policy closed <- naming_policy::deny_all();
+    $var: session_environment environment <- session_environment::default();
+    $var: naming_grant grant <- naming_grant::local_only();
+    $match (naming_config::from_text("naming:\n  mounts:\n    - prefix: far\n      url: \"ldap://directory.test.example:389/\"\n")) {
+        Err(_) => { expect(&mut t, "remote_config", false); }
+        Ok(c) => { $var: naming_config remote <- c; $match (open_session(&remote, &grant, &environment)) { Ok(_) => { expect(&mut t, "remote_denied", false); } Err(f) => { expect(&mut t, "remote_denied", f.code == vndi_error::ERR_VNDI_CAPABILITY_DENIED); } } }
+    }
+    $match (naming_config::from_text("naming:\n  mounts:\n    - prefix: disk\n      url: \"file:///\"\n      options:\n        root: \"/etc\"\n")) {
+        Err(_) => { expect(&mut t, "file_config", false); }
+        Ok(c) => { $var: naming_config disk <- c; $match (open_session(&disk, &grant, &environment)) { Ok(_) => { expect(&mut t, "file_denied", false); } Err(f) => { expect(&mut t, "file_denied", f.code == vndi_error::ERR_VNDI_CAPABILITY_DENIED); } } }
+    }
+    # imports
+    expect(&mut t, "ldif_plain", ldif_entries("dn: cn=ada,dc=test\ncn: ada\n\ndn: cn=bob,dc=test\ncn: bob\n") == 2);
+    expect(&mut t, "ldif_url_value", ldif_entries("dn: cn=ada,dc=test\njpegPhoto:< file:///etc/passwd\n") == -1);
+    expect(&mut t, "ldif_control", ldif_entries("dn: cn=ada,dc=test\ncontrol: 1.2.3 true\nchangetype: delete\n") == -1);
+    expect(&mut t, "ldif_modify", ldif_entries("dn: cn=ada,dc=test\nchangetype: modify\ndelete: cn\n") == -1);
+    expect(&mut t, "ldif_include", ldif_entries("include: file:///etc/passwd\n") == -1);
+    expect(&mut t, "zone_plain", zone_entries("$ORIGIN test.example.\n$TTL 300\nhost IN A 192.0.2.1\n") == 1);
+    expect(&mut t, "zone_include", zone_entries("$INCLUDE /etc/passwd\n") == -1);
+    expect(&mut t, "zone_generate", zone_entries("$GENERATE 1-100 host$ A 192.0.2.$\n") == -1);
+    expect(&mut t, "zone_outside", zone_entries("host.other.invalid. 300 IN A 192.0.2.1\n") == -1);
+    # records and typed codecs
+    $var: schema_descriptor schema <- schema_descriptor::new(1000, "person", 1).text("label", 16);
+    $var: schema_table table <- schema_table::empty();
+    $match (table.add(&schema)) { Ok(_) => { } Err(_) => { expect(&mut t, "schema", false); } }
+    $var: $list[uint8] good <- vndi_bytes_of("label: ada\n");
+    $match (vndi_record_from_yaml(&table, 1000, &good)) { Ok(_) => { expect(&mut t, "record_yaml", true); } Err(_) => { expect(&mut t, "record_yaml", false); } }
+    $var: $list[uint8] extra <- vndi_bytes_of("label: ada\nclass: Evil\n");
+    $match (vndi_record_from_yaml(&table, 1000, &extra)) { Ok(_) => { expect(&mut t, "record_extra_field", false); } Err(_) => { expect(&mut t, "record_extra_field", true); } }
+    $var: record_codec[person] codec;
+    codec.schema <- schema_descriptor::new(1000, "person", 1).text("label", 16);
+    codec.encode <- encode_person;
+    codec.decode <- decode_person;
+    $var: person ada;
+    ada.label <- "ada";
+    $match (record_encode[person](&codec, &ada)) {
+        Err(_) => { expect(&mut t, "codec_encode", false); }
+        Ok(r) => {
+            $var: record_value packed <- r;
+            $match (record_decode[person](&codec, &packed)) { Ok(p) => { expect(&mut t, "codec_round_trip", p.label == "ada"); } Err(_) => { expect(&mut t, "codec_round_trip", false); } }
+            # structure is checked here; integrity is the job of the signed record form, so a cut record is the case
+            packed.encoded.pop();
+            $match (record_decode[person](&codec, &packed)) { Ok(_) => { expect(&mut t, "codec_tampered", false); } Err(_) => { expect(&mut t, "codec_tampered", true); } }
+        }
+    }
+    $var: person long;
+    long.label <- repeated("x", 17);
+    $match (record_encode[person](&codec, &long)) { Ok(_) => { expect(&mut t, "codec_bound", false); } Err(_) => { expect(&mut t, "codec_bound", true); } }
+    expect(&mut t, "probe_ran", $await secret_probe_not_sent(&mut t));
+    $ret done(&t);
+}

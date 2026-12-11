@@ -1,0 +1,154 @@
+$lang: 6;
+# layer_extraction_test.vtra : layers written into folders made below the folder the test runs in. Archives are built here: ordinary entries by the writer of
+# the file libraries, other types by changing the type, link name and checksum of one of its headers.
+$import: ../../../vetra/others/virt/container;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/archive_bundle/common;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/archive_bundle/tar;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/services;
+
+$fn: bytes_of(s: str) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.length) { out.push(s.byte_at(i)); i <- i + 1; }
+    $ret out;
+}
+
+$fn: add(t: &mut $list[uint8], name: str, text: str, kind: uint8, link: str, mode: uint64) -> void {
+    $var: Arr[uint8:4096] buf;
+    $var: TarWriter w;
+    arc_tar_writer(&w, buf[0:4096]);
+    $var: $list[uint8] n <- bytes_of(name);
+    $var: $list[uint8] body <- bytes_of(text);
+    $assert(arc_tar_add(&w, n[0:n.len()], body[0:body.len()], ARC_FILE, mode, 0) == 0);
+    buf[156] <- kind;
+    $var: uint64 i <- 0;
+    $while (i < link.length) { buf[157 + i] <- link.byte_at(i); i <- i + 1; }
+    i <- 0;
+    $while (i < 8) { buf[148 + i] <- 32; i <- i + 1; }
+    $var: uint64 sum <- 0;
+    i <- 0;
+    $while (i < 512) { sum <- sum + (buf[i] as uint64); i <- i + 1; }
+    i <- 6;
+    $while (i > 0) { i <- i - 1; buf[148 + i] <- (48 + (sum & 7)) as uint8; sum <- sum >&s 3; }
+    buf[154] <- 0;
+    i <- 0;
+    $while (i < w.pos) { t.push(buf[i]); i <- i + 1; }
+}
+
+$fn: file(t: &mut $list[uint8], name: str, text: str) -> void { add(t, name, text, 48, "", 420); }
+$fn: folder(t: &mut $list[uint8], name: str) -> void { add(t, name, "", 53, "", 493); }
+$fn: symlink(t: &mut $list[uint8], name: str, target: str) -> void { add(t, name, "", 50, target, 511); }
+$fn: hardlink(t: &mut $list[uint8], name: str, target: str) -> void { add(t, name, "", 49, target, 420); }
+
+$fn: extract(t: &$list[uint8], into: str) -> Result[uint64, ContainerFault] {
+    $var: $list[uint8] full <- t.clone();
+    $var: uint64 i <- 0;
+    $while (i < 1024) { full.push(0); i <- i + 1; }
+    $var: ImageLayer layer <- ImageLayer { diff_id: container_sha256_digest(&full), size_bytes: full.len() };
+    $ret container_extract_layer(&layer, &full, into, 64);
+}
+
+$fn: terminated(path: str) -> $list[uint8] {
+    $var: $list[uint8] p <- bytes_of(path);
+    p.push(0);
+    $ret p;
+}
+
+$fn: make(path: str) -> void {
+    $var: $list[uint8] p <- terminated(path);
+    os_sys_mkdir(p[0:p.len()], 0x1C0);
+}
+
+# the file's content equals `text`
+$fn: holds(path: str, text: str) -> bool {
+    $var: $list[uint8] p <- terminated(path);
+    $var: int64 fd <- os_sys_open(p[0:p.len()], 0, 0);
+    $if (fd < 0) { $ret false; }
+    $var: Arr[uint8:256] buf;
+    $var: int64 n <- os_sys_read(fd, buf[0:256]);
+    os_sys_close(fd);
+    $if (n != text.length as int64) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < text.length) { $if (buf[i] != text.byte_at(i)) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+$fn: present(path: str) -> bool {
+    $var: $list[uint8] p <- terminated(path);
+    $var: StatResult st;
+    $ret os_sys_lstat(p[0:p.len()], &st) == 0;
+}
+
+$fn: mode_of(path: str) -> uint64 {
+    $var: $list[uint8] p <- terminated(path);
+    $var: StatResult st;
+    $assert(os_sys_lstat(p[0:p.len()], &st) == 0);
+    $ret st.st_mode as uint64;
+}
+
+$test: "tree_with_links" {
+    make("tree");
+    $var: $list[uint8] t <- [];
+    folder(&mut t, "bin/");
+    add(&mut t, "bin/tool", "run me", 48, "", 2541);
+    file(&mut t, "deep/er/note.txt", "hello");
+    symlink(&mut t, "shortcut", "bin/tool");
+    hardlink(&mut t, "copy", "bin/tool");
+    folder(&mut t, "deep/");
+    file(&mut t, "empty", "");
+    $assert(extract(&t, "tree").unwrap() == 7);
+    $assert(holds("tree/bin/tool", "run me") && holds("tree/deep/er/note.txt", "hello") && holds("tree/shortcut", "run me") && holds("tree/copy", "run me") && holds("tree/empty", ""));
+    # a symbolic link is a link; an execute bit gives 0755, the set user bit is dropped; others 0644 (the mask may take more away)
+    $assert((mode_of("tree/shortcut") & 0xF000) == 0xA000);
+    $assert((mode_of("tree/bin/tool") & 0xFC0) == 0x1C0 && (mode_of("tree/deep/er/note.txt") & 0x49) == 0);
+    # nothing is overwritten
+    $var: $list[uint8] again <- [];
+    file(&mut again, "deep/er/note.txt", "changed");
+    $assert(extract(&again, "tree").is_err() && holds("tree/deep/er/note.txt", "hello"));
+}
+
+$test: "refused_before_writing" {
+    make("clean");
+    $var: $list[uint8] t <- [];
+    file(&mut t, "first", "a");
+    file(&mut t, "gone/.wh.file", "");
+    $assert(extract(&t, "clean").unwrap_err().detail.starts_with("extract whiteout"));
+    $assert(!present("clean/first"));
+    $var: $list[uint8] out <- [];
+    file(&mut out, "first", "a");
+    symlink(&mut out, "up", "../escape");
+    $assert(extract(&out, "clean").is_err() && !present("clean/first"));
+    $var: $list[uint8] fine <- [];
+    file(&mut fine, "first", "a");
+    $assert(extract(&fine, "no_such_folder").is_err() && extract(&fine, "").is_err());
+}
+
+$test: "links_already_in_the_folder_are_not_followed" {
+    make("outside");
+    make("guarded");
+    $var: $list[uint8] target <- terminated("../outside");
+    $var: $list[uint8] name <- terminated("guarded/door");
+    os_sys_symlink(target[0:target.len()], name[0:name.len()]);
+    $assert(present("guarded/door"));
+    $var: $list[uint8] through <- [];
+    file(&mut through, "door/planted", "x");
+    $assert(extract(&through, "guarded").is_err() && !present("outside/planted"));
+    $var: $list[uint8] deeper <- [];
+    folder(&mut deeper, "door/sub/");
+    $assert(extract(&deeper, "guarded").is_err() && !present("outside/sub"));
+    $var: $list[uint8] onto <- [];
+    file(&mut onto, "door", "x");
+    $assert(extract(&onto, "guarded").is_err());
+    $var: $list[uint8] as_folder <- [];
+    folder(&mut as_folder, "door/");
+    $assert(extract(&as_folder, "guarded").is_err());
+    # the folder itself may not be a link
+    $var: $list[uint8] plain <- [];
+    file(&mut plain, "planted", "x");
+    $assert(extract(&plain, "guarded/door").is_err() && !present("outside/planted"));
+    # a layer's own link and then a file beneath its name is refused by the listing
+    $var: $list[uint8] own <- [];
+    symlink(&mut own, "way", "real");
+    file(&mut own, "way/planted", "x");
+    $assert(extract(&own, "guarded").is_err() && !present("guarded/way"));
+}

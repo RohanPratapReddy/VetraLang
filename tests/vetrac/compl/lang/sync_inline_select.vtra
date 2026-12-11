@@ -1,0 +1,26 @@
+# inline spawns, ordered select, fenced order
+$var: int64 log <- 0;
+$async $fn: slow(v: int64) -> void { sleep_ns(10000000 * v as uint64); log <- log * 10 + v; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    # <SYNC::$spawn:$inline::$order:[$seqcst, $fenced]>
+    ~> slow(2);
+    ~> slow(1);
+    # </SYNC::$spawn:$inline::$order:[$seqcst, $fenced]>
+    $if (log != 21) { $ret 1; }
+    $var: $chan[int64, cap: 2] a;
+    $var: $chan[int64, cap: 2] b;
+    a <- 1; b <- 2;
+    $var: int64 n <- 0;
+    $var: int64 i <- 0;
+    $while (i < 8) {
+        # <SYNC::$select:$ordered>
+        $select {
+            case v <- b: { n <- n * 10 + 2; b <- 2; }
+            case w <- a: { n <- n * 10 + 1; a <- 1; }
+        }
+        # </SYNC::$select:$ordered>
+        i <- i + 1;
+    }
+    $if (n != 22222222) { $ret 2; }
+    $ret 0;
+}

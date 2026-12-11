@@ -1,0 +1,42 @@
+# 7.1 step 1 of inheritance-and-composition.md: a flattened class embeds its parent as one value named "parent", and the embedded value is
+# the prefix the class already kept. "c.parent.<f>" and "c.<f>" must therefore reach the same bytes, and $keys lists "parent" first
+$cls: ($name <- "L0") {
+    if $pcls { $idep:set <- 2; $idep:mode <- "flatten"; $iht::$all; };
+    $attr: a: int64;
+}
+$cls: ($name <- "L1"; $parent <- "L0") { if $chcls { $iht::$all; }; $attr: b: int64; }
+$cls: ($name <- "L2"; $parent <- "L1") { if $chcls { $iht::$all; }; $attr: c: int64; }
+# L3 = budget + 1 is the flattened class
+$cls: ($name <- "L3"; $parent <- "L2") { if $chcls { $iht::$all; }; $attr: d: int64; }
+$comptime $fn: layout_ok() -> int64 {
+    # the field does not move a byte: the embedded parent is the prefix, and the own field follows it
+    $if ($sizeof(L3) != $sizeof(L2) + 8) { $ret 1; }
+    $if (offset_of(L3, d) != $sizeof(L2)) { $ret 2; }
+    $ret 0;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 bad <- $comptime layout_ok();
+    $if (bad != 0) { $ret bad; }
+    $var: L3 x;
+    x.d <- 4;
+    # the embedded parent is the object itself, at offset 0
+    $var: &L2 pr <- &x.parent;
+    $if (pr as ptr != &x as ptr) { $ret 10; }
+    $if (pr.b != 0) { $ret 11; }
+    # a write through the embedded value is the same byte as a write through the class
+    x.parent.b <- 7;
+    $if (x.b != 7) { $ret 12; }
+    x.b <- 9;
+    $if (x.parent.b != 9) { $ret 13; }
+    # and the embedded parent is a whole value of the parent type: sizeof and a nested step still hold
+    $if ($sizeof(L2) != 24) { $ret 14; }
+    x.parent.c <- 3;
+    $if (x.parent.c != 3) { $ret 15; }
+    # $keys lists the embedded parent first, then the class's own fields
+    $if (x.$keys.len() != 2) { $ret 16; }
+    $if (x.$keys[0] != "parent") { $ret 17; }
+    $if (x.$keys[1] != "d") { $ret 18; }
+    # the byte-identical invariant the whole phase rests on
+    $if ($sizeof(L3) != 32) { $ret 19; }
+    $ret 0;
+}

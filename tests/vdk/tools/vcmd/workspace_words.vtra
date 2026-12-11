@@ -1,0 +1,81 @@
+$lang: 6;
+# workspace_words.vtra : what `vetra` takes from a workspace: the sources of vetra test at the root, and the words that vetra pkg add and
+# remove inside a member give the package tool. Only words are built here; no helper runs. The test writes its manifests below the folder it
+# runs in.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../../../../vetra/vdk/tools/vcmd/matrix/report::*;
+$import: ../../../../vetra/vdk/tools/vcmd/matrix/globals::*;
+$import: ../../../../vetra/vdk/tools/vcmd/matrix/source::*;
+$import: ../../../../vetra/vdk/tools/vcmd/matrix/project::*;
+$import: ../support/command::*;
+
+$fn: package(name: str) -> str {
+    $ret "{\"$package\": {\"$name\": \"" + name + "\", \"$version\": \"1.0.0\", \"$edition\": \"2026\"}}";
+}
+$fn: world() -> void {
+    h_remove_tree("space", 0);
+    put("space/registrar.pkg.yml", "{\"$workspace\": {\"$members\": [\"apps/one\", \"two\", \"bare\"], \"$default_members\": [\"two\"]}}");
+    put("space/apps/one/registrar.pkg.yml", package("one"));
+    put("space/apps/one/src/main.vtra", "$lang: 6;\n");
+    put("space/apps/one/tests/a.vtra", "$lang: 6;\n");
+    put("space/two/registrar.pkg.yml", package("two"));
+    put("space/two/src/lib.vtra", "$lang: 6;\n");
+    put("space/bare/registrar.pkg.yml", package("bare"));
+}
+$fn: of(root: str) -> Ctx {
+    $var: Ctx c <- ctx_new();
+    c.root <- root;
+    $ret c;
+}
+$fn: taken(root: str, named: $list[str], every: bool, inputs: &mut $list[str]) -> int64 {
+    $var: Ctx c <- of(root);
+    $var: bool is <- false;
+    $ret member_sources(&mut c, &named, every, true, &mut is, inputs);
+}
+
+$test: "vetra test at a workspace root takes the default members, the named ones or all" {
+    world();
+    $var: str root <- working_folder() + "/space";
+    $var: $list[str] none <- [];
+    $var: $list[str] usual <- [];
+    $assert(taken(root, none, false, &mut usual) == ST_OK);
+    $assert(usual.len() == 1);
+    $assert(usual[0].ends_with("two/src"));
+    $var: $list[str] one <- [];
+    $assert(taken(root, ["one"], false, &mut one) == ST_OK);
+    $assert(one.len() == 2);
+    $assert(one[0].ends_with("apps/one/src") && one[1].ends_with("apps/one/tests"));
+    $var: $list[str] unnamed <- [];
+    $var: $list[str] all <- [];
+    $assert(taken(root, unnamed, true, &mut all) == ST_OK);
+    $assert(all.len() == 3);
+    $var: $list[str] empty <- [];
+    $assert(taken(root, ["bare"], false, &mut empty) == ST_OK);
+    $assert(empty.len() == 0);
+    $var: $list[str] refused <- [];
+    $assert(taken(root, ["three"], false, &mut refused) != ST_OK);
+    $assert(taken(root, ["one"], true, &mut refused) == ST_USAGE);
+    $assert(taken(root + "/two", ["two"], false, &mut refused) == ST_USAGE);
+    $assert(refused.len() == 0);
+}
+
+$test: "add inside a member edits it under the lock of the workspace; at the root it is refused" {
+    world();
+    $var: str root <- working_folder() + "/space";
+    $var: Ctx c <- of(root + "/apps/one");
+    $var: $list[str] full <- ["add", "--project=" + c.root, "--cache=" + c.root + "/target/packages", "dee"];
+    $assert(workspace_words(&mut c, "add", &mut full) == ST_OK);
+    $assert(full[1] == "--project=" + root);
+    $assert(full[2] == "--cache=" + root + "/target/packages");
+    $assert(full[3] == "dee");
+    $assert(full.len() == 8);
+    $assert(full[4] == "--member=apps/one" && full[5] == "--member=two" && full[6] == "--member=bare");
+    $assert(full[7] == "--edit=apps/one");
+    $var: Ctx d <- of(root + "/two");
+    $var: $list[str] other <- ["sync", "--project=" + d.root, "--cache=x"];
+    $assert(workspace_words(&mut d, "sync", &mut other) == ST_USAGE);
+    $var: Ctx e <- of(root);
+    $var: $list[str] top <- ["add", "--project=" + root, "--cache=x", "dee"];
+    $assert(workspace_words(&mut e, "add", &mut top) == ST_USAGE);
+}

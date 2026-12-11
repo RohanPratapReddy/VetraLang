@@ -1,0 +1,158 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/plane;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/exec;
+$import: h;
+# loaders: ready every node except the one named in the failing word of the control block (G_SCR_MISC + 1700); they count calls at +1708
+$fn: ld_ok(ptr g, uint64 exec, uint64 node) -> uint64 {
+    gs64(g, G_SCR_MISC + 1708, gl64(g, G_SCR_MISC + 1708) + 1);
+    $if (node == gl64(g, G_SCR_MISC + 1700)) { $ret E_TIER_UNAVAILABLE; }
+    $ret E_NONE;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr g <- $sys_mmap(268435456) as ptr;
+    $if (vg_setup(g, 8192, 20) != E_NONE) { $ret 1; }
+    $var: uint64 s <- vg_session(g);
+    $var: ptr sc <- $sys_mmap(4194304) as ptr;
+    $var: ptr err <- sc;
+    $var: ptr out <- sc + 100;
+    $var: ptr tk <- sc + 300;
+    $var: ptr dec <- sc + 400;
+    # an execution with modules, a library, an engine and data
+    $var: uint64 ex <- exec_create(g, s, 0, 0, err);
+    $if (ex == 0 || exec_state(g, ex) != XS_DECLARED) { $ret 2; }
+    $if (exec_create(g, s + 1, 0, 0, err) != 0 || gl64(err, 0) != E_FORBIDDEN_GOT) { $ret 3; }
+    $if (exec_create(g, s, 40, 0, err) != 0 || gl64(err, 0) != E_NOT_OWNER) { $ret 4; }
+    $var: uint64 hd <- got_bind(g, 0, 0, TIER_DRAM, 0, 8192, 0, err);
+    $var: uint64 bad <- got_bind(g, 1, 0, TIER_DRAM, 0, 4096, 0, err);
+    $var: uint64 nm <- dep_declare(g, s, ex, NK_MODULE, 0x1111, 0, 0, 0, 0, err);
+    $var: uint64 nl <- dep_declare(g, s, ex, NK_LIBRARY, 0x2222, 0, 0, 0, 0, err);
+    $var: uint64 nk <- dep_declare(g, s, ex, NK_KERNEL, 0x3333, 0, 0, 0, 0, err);
+    $var: uint64 nd <- dep_declare(g, s, ex, NK_DATA, 0x4444, NF_RESIDENT, 4, hd, 0, err);
+    $var: uint64 nz <- dep_declare(g, s, ex, NK_LIBRARY, 0x5555, NF_LAZY, 0, 0, 0, err);
+    $var: uint64 no <- dep_declare(g, s, ex, NK_PACKAGE, 0x6666, NF_OPTIONAL, 0, 0, 0, err);
+    $if (nm == 0 || nl == 0 || nk == 0 || nd == 0 || nz == 0 || no == 0) { $ret 5; }
+    $if (dep_declare(g, s, ex, NK_DATA, 0x7777, 0, 0, bad, 0, err) != 0 || gl64(err, 0) != E_NOT_OWNER) { $ret 6; }
+    $if (dep_declare(g, s, ex, 99, 1, 0, 0, 0, 0, err) != 0) { $ret 7; }
+    # the module needs the library and the kernel, the library needs the data, the lazy one needs the kernel
+    $if (dep_edge(g, s, ex, nm, nl, EK_HARD) != E_NONE || dep_edge(g, s, ex, nm, nk, EK_HARD) != E_NONE) { $ret 8; }
+    $if (dep_edge(g, s, ex, nl, nd, EK_DATA) != E_NONE || dep_edge(g, s, ex, nz, nk, EK_HARD) != E_NONE) { $ret 9; }
+    $if (dep_edge(g, s, ex, nm, no, EK_SOFT) != E_NONE) { $ret 10; }
+    # cycles are refused: a self edge, a direct and an indirect cycle; a soft edge may close a loop
+    $if (dep_edge(g, s, ex, nm, nm, EK_HARD) != E_DEP_CYCLE) { $ret 11; }
+    $if (dep_edge(g, s, ex, nl, nm, EK_HARD) != E_DEP_CYCLE) { $ret 12; }
+    $if (dep_edge(g, s, ex, nd, nm, EK_ORDER) != E_DEP_CYCLE) { $ret 13; }
+    $if (dep_edge(g, s, ex, nd, nm, EK_SOFT) != E_NONE) { $ret 14; }
+    $if (dep_edge(g, s, ex, nm, 9999, EK_HARD) != E_TRANS_MISS) { $ret 15; }
+    $if (dep_edge(g, s + 1, ex, nm, nl, EK_HARD) != E_FORBIDDEN_GOT) { $ret 16; }
+    # resolve: the non lazy nodes and what they need are loaded, in dependency order; the lazy one waits
+    gs64(g, G_SCR_MISC + 1700, 0);
+    gs64(g, G_SCR_MISC + 1708, 0);
+    $if (exec_ready(g, ex)) { $ret 17; }
+    $var: ptr cnt <- sc + 500;
+    $if (dep_resolve(g, s, ex, ld_ok, cnt) != E_NONE) { $ret 18; }
+    $if (gl64(cnt, 0) != 5 || gl64(g, G_SCR_MISC + 1708) != 5) { $ret 19; }
+    $if (exec_state(g, ex) != XS_READY || !exec_ready(g, ex)) { $ret 20; }
+    $if (dep_state(g, ex, nz) != NS_DECLARED || dep_state(g, ex, nm) != NS_READY) { $ret 21; }
+    # the scheduler's question
+    $var: ptr list <- sc + 600;
+    gs64(list, 0, nm); gs64(list, 8, nz); gs64(list, 16, nd); gs64(list, 24, 9999);
+    $if (deps_ready(g, ex, list, 4, out) != 2 || gl64(out, 0) != 5) { $ret 22; }
+    # a lazy node is loaded when asked for, with what it needs
+    $if (dep_request(g, s, ex, nz, ld_ok) != E_NONE || dep_state(g, ex, nz) != NS_READY) { $ret 23; }
+    # run, and the memory unit's question: what must stay resident
+    $if (exec_start(g, s, ex) != E_NONE || exec_state(g, ex) != XS_RUNNING) { $ret 24; }
+    $var: ptr res <- sc + 1000;
+    $if (exec_residency(g, s, res, 8) != 1 || gl64(res, 0) != hd || gl64(res, 24) != ex || (gl64(res, 16) & 3) != 3) { $ret 25; }
+    # a failing node fails what needs it (E8378) and the execution
+    $var: uint64 ex2 <- exec_create(g, s, 1, 0, err);
+    $var: uint64 a <- dep_declare(g, s, ex2, NK_MODULE, 1, 0, 0, 0, 0, err);
+    $var: uint64 b <- dep_declare(g, s, ex2, NK_LIBRARY, 2, 0, 0, 0, 0, err);
+    $var: uint64 c <- dep_declare(g, s, ex2, NK_LIBRARY, 3, 0, 0, 0, 0, err);
+    dep_edge(g, s, ex2, a, b, EK_HARD);
+    dep_edge(g, s, ex2, a, c, EK_HARD);
+    gs64(g, G_SCR_MISC + 1700, b);
+    $if (dep_resolve(g, s, ex2, ld_ok, cnt) != E_DEP_UNRESOLVED) { $ret 26; }
+    $if (dep_state(g, ex2, b) != NS_FAILED || dep_state(g, ex2, a) != NS_FAILED || exec_state(g, ex2) != XS_FAILED) { $ret 27; }
+    # an optional node may fail without failing the execution
+    gs64(g, G_SCR_MISC + 1700, no);
+    $var: uint64 ex3 <- exec_create(g, s, 0, 0, err);
+    $var: uint64 p <- dep_declare(g, s, ex3, NK_MODULE, 1, 0, 0, 0, 0, err);
+    $var: uint64 q <- dep_declare(g, s, ex3, NK_PACKAGE, 2, NF_OPTIONAL, 0, 0, 0, err);
+    dep_edge(g, s, ex3, p, q, EK_SOFT);
+    gs64(g, G_SCR_MISC + 1700, q);
+    $if (dep_resolve(g, s, ex3, ld_ok, cnt) != E_NONE || exec_state(g, ex3) != XS_READY) { $ret 28; }
+    $if (dep_state(g, ex3, q) != NS_FAILED || dep_state(g, ex3, p) != NS_READY) { $ret 29; }
+    gs64(g, G_SCR_MISC + 1700, 0);
+    # invalidation takes the dependents with it (through hard and data edges), not the independent nodes
+    $var: uint64 gen0 <- exec_generation(g, ex);
+    $if (dep_invalidate(g, s, ex, nd) != E_NONE) { $ret 30; }
+    $if (dep_state(g, ex, nd) != NS_INVALIDATED || dep_state(g, ex, nl) != NS_INVALIDATED || dep_state(g, ex, nm) != NS_INVALIDATED) { $ret 31; }
+    $if (dep_state(g, ex, nk) != NS_READY || exec_generation(g, ex) <= gen0) { $ret 32; }
+    $if (exec_ready(g, ex)) { $ret 33; }
+    $var: uint64 ver0 <- dep_version(g, ex, nd);
+    # rebind the data to another handle: only the invalid nodes are loaded again, in order
+    $var: uint64 hd2 <- got_bind(g, 0, 0, TIER_DRAM, 0, 4096, 0, err);
+    gs64(g, G_SCR_MISC + 1708, 0);
+    $if (dep_rebind(g, s, ex, nd, hd2, ld_ok, cnt) != E_NONE) { $ret 34; }
+    $if (gl64(g, G_SCR_MISC + 1708) != 3 || !exec_ready(g, ex)) { $ret 35; }
+    $if (dep_version(g, ex, nd) <= ver0) { $ret 36; }
+    # a compatible hot reload keeps the dependents ready
+    gs64(g, G_SCR_MISC + 1708, 0);
+    $if (dep_hot_reload(g, s, ex, nk, 77, true, ld_ok, cnt) != E_NONE) { $ret 37; }
+    $if (gl64(g, G_SCR_MISC + 1708) != 1 || dep_state(g, ex, nm) != NS_READY || !exec_ready(g, ex)) { $ret 38; }
+    $if (dep_hot_reload(g, s, ex, nk, 78, false, ld_ok, cnt) != E_NONE) { $ret 39; }
+    $if (!exec_ready(g, ex)) { $ret 40; }
+    # data in the wrong tier cannot be made ready: the node asks for tier 1 (vram), the handle lives in dram
+    $var: uint64 ex4 <- exec_create(g, s, 0, 0, err);
+    $var: uint64 dn <- dep_declare(g, s, ex4, NK_DATA, 5, 0, 2, hd, 0, err);
+    $if (dep_resolve(g, s, ex4, ld_ok, cnt) != E_DEP_UNRESOLVED || dep_state(g, ex4, dn) != NS_FAILED) { $ret 41; }
+    # migration: devices and data with a tier requirement are loaded again
+    $if (exec_migrate(g, s, ex, 3) != E_NONE || exec_state(g, ex) != XS_MIGRATING) { $ret 42; }
+    $if (dep_state(g, ex, nd) != NS_INVALIDATED) { $ret 43; }
+    $if (dep_resolve(g, s, ex, ld_ok, cnt) != E_NONE || exec_state(g, ex) != XS_READY) { $ret 44; }
+    # suspend and resume
+    $if (exec_start(g, s, ex) != E_NONE || exec_suspend(g, s, ex) != E_NONE || exec_ready(g, ex)) { $ret 45; }
+    $if (exec_unsuspend(g, s, ex) != E_NONE || exec_state(g, ex) != XS_READY) { $ret 46; }
+    # engines: bind during the execution, route a call, ask the sealed question, unbind with a call in flight
+    $var: uint64 bt <- engine_bind(g, s, ex, EG_TENSOR, 0, 4096, err);
+    $var: uint64 bi <- engine_bind(g, s, ex, EG_INTERP, 0, 8192, err);
+    $if (bt == 0 || bi == 0) { $ret 47; }
+    $if (engine_bind(g, s, ex, EG_TENSOR, 0, 0, err) != 0) { $ret 48; }
+    $if (engine_bind(g, s, ex, 99, 0, 0, err) != 0) { $ret 49; }
+    $if (engine_enter(g, bt) != E_ENGINE_UNBOUND) { $ret 50; }
+    $if (dep_resolve(g, s, ex, ld_ok, cnt) != E_NONE) { $ret 51; }
+    $if (engine_enter(g, bt) != E_NONE) { $ret 52; }
+    $if (engine_route(g, s, ex, 0xCA11, bt) != E_NONE || engine_route(g, s, ex, 0xCA12, bi) != E_NONE) { $ret 53; }
+    $if (got_lookup(g, s, ex, 0xCA11, tk) != E_NONE) { $ret 54; }
+    $if (got_lookup_resolve(g, s, ex, 0xCA11, tk, dec) != E_NONE || gl64(dec, 0) != bt || gl64(dec, 8) != EG_TENSOR || gl64(dec, 16) != 4096) { $ret 55; }
+    $if (got_lookup(g, s + 1, ex, 0xCA11, tk + 64) != E_FORBIDDEN_GOT) { $ret 56; }
+    $if (got_lookup(g, s, ex, 0xBAD, tk + 64) != E_ENGINE_UNBOUND) { $ret 57; }
+    # a forged ticket does not decode
+    gs64(tk + 64, 0, gl64(tk, 0) ^ 4); gs64(tk + 64, 8, gl64(tk, 8)); gs64(tk + 64, 16, gl64(tk, 16)); gs64(tk + 64, 24, gl64(tk, 24));
+    $if (got_lookup_resolve(g, s, ex, 0xCA11, tk + 64, dec) != E_FORBIDDEN_GOT) { $ret 58; }
+    # unbind with a call in flight: drains, nothing new enters, the last call completes it and invalidates what needed the engine
+    $var: ptr tn <- engine_node_of(g, ex, EG_TENSOR);
+    $var: uint64 tnid <- gl64(tn, N_ID);
+    $if (dep_edge(g, s, ex, nm, tnid, EK_HARD) != E_NONE) { $ret 59; }
+    $if (engine_unbind(g, s, ex, bt) != E_ENGINE_BUSY) { $ret 60; }
+    $if (engine_enter(g, bt) != E_ENGINE_UNBOUND || got_lookup(g, s, ex, 0xCA11, tk + 64) != E_ENGINE_UNBOUND) { $ret 61; }
+    $if (engine_inflight(g, bt) != 1) { $ret 62; }
+    $if (engine_leave(g, bt) != E_NONE || engine_inflight(g, bt) != 0) { $ret 63; }
+    $if (engine_enter(g, bt) != E_ENGINE_UNBOUND || ptr_u(engine_find(g, ex, EG_TENSOR)) != 0) { $ret 64; }
+    $if (dep_state(g, ex, nm) != NS_INVALIDATED || exec_ready(g, ex)) { $ret 65; }
+    # the other engine still serves; a stale ticket dies at rotation
+    $if (got_lookup(g, s, ex, 0xCA12, tk + 128) != E_NONE) { $ret 66; }
+    $if (rot_run(g, s) != E_NONE) { $ret 67; }
+    $if (got_lookup_resolve(g, s, ex, 0xCA12, tk + 128, dec) != E_EPOCH_EXPIRED) { $ret 68; }
+    $if (got_lookup(g, s, ex, 0xCA12, tk + 128) != E_NONE || got_lookup_resolve(g, s, ex, 0xCA12, tk + 128, dec) != E_NONE || gl64(dec, 8) != EG_INTERP) { $ret 69; }
+    # bind again and unbind with nothing in flight
+    $var: uint64 bt2 <- engine_bind(g, s, ex, EG_TENSOR, 0, 4096, err);
+    $if (bt2 == 0 || engine_unbind(g, s, ex, bt2) != E_NONE) { $ret 70; }
+    # the manifest is the replica: damage a node row, rebuild from it
+    $if (!manifest_ok(g, ex)) { $ret 71; }
+    $if (exec_end(g, s, ex) != E_NONE || exec_state(g, ex) != 0xFF) { $ret 72; }
+    $if (exec_end(g, s, ex2) != E_NONE || exec_end(g, s, ex3) != E_NONE || exec_end(g, s, ex4) != E_NONE) { $ret 73; }
+    $if (set_count(g, G_NODESET) != 0 || set_count(g, G_BNDSET) != 0 || set_count(g, G_EXSET) != 0 || set_count(g, G_MANSET) != 0) { $ret 74; }
+    $ret 0;
+}

@@ -1,0 +1,60 @@
+$fn: put(ptr b, int64 k, int64 v) -> void { store_i64(b + k * 8, v); }
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr b <- $sys_mmap(8192);
+    $var: ptr m <- b + 2048;
+    put(b, 0, popcnt(0));
+    put(b, 1, popcnt(255));
+    put(b, 2, popcnt(0 - 1));
+    put(b, 3, popcnt(0x123456789ABCDEF));
+    put(b, 4, lzcnt(0));
+    put(b, 5, lzcnt(1));
+    put(b, 6, lzcnt(0x8000000000000000));
+    put(b, 7, lzcnt(0x00F0000000000000));
+    put(b, 8, tzcnt(0));
+    put(b, 9, tzcnt(1));
+    put(b, 10, tzcnt(0x8000000000000000));
+    put(b, 11, tzcnt(0x1000));
+    put(b, 12, bswap(0x0102030405060708));
+    store_i64(m, 100);
+    put(b, 13, atomic_add(m, 5));
+    put(b, 14, load_i64(m));
+    put(b, 15, atomic_xchg(m, 7));
+    put(b, 16, atomic_load(m));
+    put(b, 17, atomic_cas(m, 7, 9));
+    put(b, 18, load_i64(m));
+    put(b, 19, atomic_cas(m, 7, 11));
+    put(b, 20, load_i64(m));
+    put(b, 21, atomic_store(m, 33));
+    put(b, 22, load_i64(m));
+    put(b, 23, fence());
+    put(b, 24, pause());
+    $var: ptr s <- m + 64;
+    $var: ptr d <- m + 128;
+    $var: int64 i <- 0;
+    $while (i < 40) { store_u8(s + i, i * 3 + 1); i <- i + 1; }
+    put(b, 25, mem_copy(d, s, 37));
+    put(b, 26, load_i64(d + 0));
+    put(b, 27, load_i64(d + 29));
+    put(b, 28, load_u8(d + 37));
+    put(b, 29, mem_fill(d, 171, 13));
+    put(b, 30, load_i64(d + 0));
+    put(b, 31, load_i64(d + 8));
+    $var: ptr va <- m + 256;
+    $var: ptr vb <- m + 272;
+    $var: ptr vd <- m + 288;
+    i <- 0;
+    $while (i < 16) { store_u8(va + i, 250 + i * 7); store_u8(vb + i, 3 + i * 11); i <- i + 1; }
+    put(b, 32, vec_add_i8(vd, va, vb)); put(b, 33, load_i64(vd)); put(b, 34, load_i64(vd + 8));
+    put(b, 35, vec_sub_i32(vd, va, vb)); put(b, 36, load_i64(vd)); put(b, 37, load_i64(vd + 8));
+    put(b, 38, vec_xor(vd, va, vb)); put(b, 39, load_i64(vd)); put(b, 40, load_i64(vd + 8));
+    put(b, 41, vec_add_i64(vd, va, vb)); put(b, 42, load_i64(vd)); put(b, 43, load_i64(vd + 8));
+    put(b, 44, vec_max_u8(vd, va, vb)); put(b, 45, load_i64(vd)); put(b, 46, load_i64(vd + 8));
+    put(b, 47, vec_cmpeq_i8(vd, va, va)); put(b, 48, load_i64(vd)); put(b, 49, load_i64(vd + 8));
+    put(b, 50, vec_movemask_i8(vb));
+    put(b, 51, vec_set1_i32(vd, 0x11223344)); put(b, 52, load_i64(vd)); put(b, 53, load_i64(vd + 8));
+    put(b, 54, vec_mullo_i16(vd, va, vb)); put(b, 55, load_i64(vd)); put(b, 56, load_i64(vd + 8));
+    put(b, 57, vec_sad_u8(vd, va, vb)); put(b, 58, load_i64(vd)); put(b, 59, load_i64(vd + 8));
+    $var: int64 w <- $sys_write(1, b, 480);
+    $ret 0;
+}

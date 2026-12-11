@@ -1,0 +1,25 @@
+# inherited construction (Phase 2): a child with no "$init" of its own is built through the parent's, and the result has the child's
+# type, so "$var: B b <- B(6)" type-checks. The chain may be longer than one level: every level is built in turn, so the defaults and
+# the method table of each intermediate class are in place before the child's region copies the parent's bytes
+$cls: ($name <- "Base") {
+    $var: int64 value;
+    $mtd: $init(int64 v) { $cslf.value <- v; }
+    $mtd: get() -> int64 { $ret $cslf.value; }
+}
+$cls: ($name <- "Kid"; $parent <- "Base") {
+    $var: int64 extra = 5;
+}
+$cls: ($name <- "Grand"; $parent <- "Kid") {
+    $var: int64 tag = 2;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Kid k <- Kid(6);
+    $if (k.get() != 6) { $ret 1; }
+    $if (k.extra != 5) { $ret 2; }
+    $var: Grand g <- Grand(6);
+    $if (g.get() != 6) { $ret 3; }
+    $if (g.extra != 5 || g.tag != 2) { $ret 4; }
+    # the layout is the parent prefix then the child's own fields
+    $if ($sizeof(Kid) != 16) { $ret 5; }
+    $ret 0;
+}

@@ -1,0 +1,23 @@
+# a hook belongs to the process that registered it: a forked child that ends through process_exit does not run it, and runs only its own
+$static: int64 trace;
+$fn: parent_hook() -> void { $if (trace != 0) { $sys_exit(90); } trace <- 1; $sys_write(1, "p", 1); }
+$fn: child_hook() -> void { $sys_write(1, "c", 1); }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (!at_exit(parent_hook)) { $ret 1; }
+    $var: int64 child <- $sys_call(57);
+    $if (child == 0) {
+        process_exit(11);
+    }
+    $var: Arr[uint32:2] status;
+    $var: int64 got <- $sys_call(61, child, (&status) as ptr, 0, 0);
+    $if (got != child || (status[0] >&s 8) != 11) { $ret 2; }
+    $if (trace != 0) { $ret 3; }
+    child <- $sys_call(57);
+    $if (child == 0) {
+        $if (!at_exit(child_hook)) { process_exit(5); }
+        process_exit(12);
+    }
+    got <- $sys_call(61, child, (&status) as ptr, 0, 0);
+    $if (got != child || (status[0] >&s 8) != 12) { $ret 4; }
+    $ret 0;
+}

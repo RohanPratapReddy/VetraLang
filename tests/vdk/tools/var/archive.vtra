@@ -1,0 +1,147 @@
+$lang: 6;
+# archive.vtra : the archive tool: deterministic ustar, extraction into a new folder, and hostile or damaged archives that are refused whole.
+
+$import: ../../../../vetra/vdk/tools/var/var::*;
+$import: ../../../../vetra/vdk/tools/var/archive::*;
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../../../../vetra/vdk/tools/tool_support/digest::*;
+$import: ../support/command::*;
+$import: ../support/ustar::*;
+
+$fn: tool(args: $list[str]) -> int64 {
+    $if (command_begin("") == 0) {
+        $sys_exit(main(args.len() as int64, command_block(&args)));
+    }
+    $ret command_end();
+}
+
+# the archive in a is refused by the tool and leaves nothing
+$fn: refused(a: &$list[uint8]) -> bool {
+    put_bytes("hostile.var", a);
+    $var: int64 status <- tool(["var", "extract", "hostile.var", "hostile_out"]);
+    $var: $list[str] names <- [];
+    assert(h_list_dir(".", 1000, &mut names));
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $if (names[i].starts_with("hostile_out")) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret status == 1 && complained("ERR_CLI_ARCHIVE_REJECTED");
+}
+$fn: refused_one(name: str, kind: uint8, body: str, link: str) -> bool {
+    $var: $list[uint8] a <- [];
+    entry(&mut a, name, kind, body, link);
+    finish(&mut a);
+    $ret refused(&a);
+}
+
+$fn: make_source() -> void {
+    put("src/b.txt", "bee\n");
+    put("src/sub/deep/a.txt", "deep\n");
+    put("src/zero", "");
+    put("src/run.sh", "x\n");
+    assert($sys_call(90, h_cstr("src/run.sh"), 493) == 0);
+    assert(h_mkdir_all("src/empty"));
+}
+
+$test: "an archive is deterministic, listed in order and never written over" {
+    make_source();
+    assert(tool(["var", "create", "one.var", "src"]) == 0);
+    $var: $list[uint8] one <- [];
+    assert(h_read_file("one.var", 1048576, &mut one) == H_READ_OK);
+    assert(printed("sha256:" + digest_sha256(&one)));
+    assert($sys_call(132, h_cstr("src/b.txt"), 0) == 0);
+    assert(tool(["var", "create", "two.var", "src"]) == 0);
+    assert(text_of("one.var") == text_of("two.var"));
+    assert(tool(["var", "create", "one.var", "src"]) == 1);
+    assert(tool(["var", "list", "one.var"]) == 0);
+    assert(text_of("last.out") == "b.txt\nempty/\nrun.sh\nsub/\nsub/deep/\nsub/deep/a.txt\nzero\n");
+}
+
+$test: "extraction makes a new folder with the contents and the run bit" {
+    make_source();
+    h_unlink("one.var");
+    assert(tool(["var", "create", "one.var", "src"]) == 0);
+    h_remove_tree("out", 0);
+    assert(tool(["var", "extract", "one.var", "out"]) == 0);
+    assert(text_of("out/sub/deep/a.txt") == "deep\n");
+    assert(text_of("out/b.txt") == "bee\n");
+    assert(present("out/empty") && present("out/zero"));
+    assert((h_stat("out/run.sh").mode & 73) != 0);
+    assert((h_stat("out/b.txt").mode & 73) == 0);
+    assert(tool(["var", "extract", "one.var", "out"]) == 1);
+    $var: $list[uint8] one <- [];
+    assert(h_read_file("one.var", 1048576, &mut one) == H_READ_OK);
+    assert(tool(["var", "verify", "one.var", "--sha256=" + digest_sha256(&one)]) == 0);
+    assert(tool(["var", "extract", "one.var", "other", "--sha256=" + digest_sha256_text("not it")]) == 1);
+    assert(!present("other"));
+    link_to("elsewhere", "src/link");
+    assert(tool(["var", "create", "linked.var", "src"]) == 1);
+    assert(!present("linked.var"));
+    h_unlink("src/link");
+}
+
+$test: "names that leave the destination are refused" {
+    assert(refused_one("../evil", 48, "x", ""));
+    assert(refused_one("a/../../evil", 48, "x", ""));
+    assert(refused_one("/evil", 48, "x", ""));
+    assert(refused_one("a/./b", 48, "x", ""));
+    assert(refused_one("a//b", 48, "x", ""));
+    assert(refused_one("a\\..\\b", 48, "x", ""));
+}
+
+$test: "links, pipes, repeated names and files used as folders are refused" {
+    assert(refused_one("l", 50, "", "elsewhere"));
+    assert(refused_one("l", 49, "", "x"));
+    assert(refused_one("p", 54, "", ""));
+    $var: $list[uint8] twice <- [];
+    entry(&mut twice, "a", 48, "1", "");
+    entry(&mut twice, "a", 48, "2", "");
+    finish(&mut twice);
+    assert(refused(&twice));
+    $var: $list[uint8] below <- [];
+    entry(&mut below, "a", 48, "1", "");
+    entry(&mut below, "a/b", 48, "2", "");
+    finish(&mut below);
+    assert(refused(&below));
+}
+
+$test: "damaged, truncated and compressed archives are refused" {
+    $var: $list[uint8] a <- [];
+    entry(&mut a, "a", 48, "contents", "");
+    finish(&mut a);
+    $var: uint64 i <- 0;
+    $while (i < 512) {
+        a.push(120);
+        i <- i + 1;
+    }
+    assert(refused(&a));
+    $var: $list[uint8] cut <- [];
+    i <- 0;
+    $while (i < 1024) {
+        cut.push(a[i]);
+        i <- i + 1;
+    }
+    assert(refused(&cut));
+    $var: $list[uint8] damaged <- [];
+    entry(&mut damaged, "a", 48, "contents", "");
+    finish(&mut damaged);
+    damaged[10] <- 90;
+    assert(refused(&damaged));
+    damaged[10] <- 0;
+    set_text(&mut damaged, 124, "77777777777");
+    seal_header(&mut damaged, 0);
+    assert(refused(&damaged));
+    $var: $list[uint8] packed <- [40, 181, 47, 253];
+    i <- 4;
+    $while (i < 2048) {
+        packed.push(0);
+        i <- i + 1;
+    }
+    put_bytes("packed.var", &packed);
+    assert(tool(["var", "verify", "packed.var"]) == 1);
+    assert(complained("compressed"));
+    assert(tool(["var", "frobnicate", "x"]) == 2);
+}

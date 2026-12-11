@@ -1,0 +1,146 @@
+$lang: 6;
+# executor_paths.vtra : the executor of vvm/exec/exec/vbfexec: accepted and refused cases of its gate commits, the free only guard,
+# tier promotion, work stealing settings and image runs. The exit status is the number of the failed check.
+$import: ../../../../vetra/vdk/vre/vvm/exec/interpreter/core;
+$import: ../../../../vetra/vdk/vre/vvm/exec/interpreter/vm;
+$import: ../../../../vetra/vdk/vre/vvm/exec/interpreter/jit;
+$import: ../../../../vetra/vdk/vre/vvm/exec/interpreter/vbfvm;
+$import: ../../../../vetra/vdk/vre/vvm/exec/interpreter/containers;
+$import: ../../../../vetra/vdk/vre/vvm/exec/exec/core;
+$import: ../../../../vetra/vdk/vre/vvm/exec/exec/vbfexec;
+
+$fn: tiers() -> int64 {
+    $var: HotnessCounter h <- HotnessCounter::new(7);
+    $if (h.recommended_tier() != TierKind::Tier1) { $ret 1; }
+    h.calls <- 1000;
+    $if (h.recommended_tier() != TierKind::Tier2Baseline) { $ret 2; }
+    h.calls <- 10000;
+    $if (h.recommended_tier() != TierKind::Tier3Opt) { $ret 3; }
+    h.pinned_interp <- true;
+    $if (h.recommended_tier() != TierKind::Tier1) { $ret 4; }
+    $ret 0;
+}
+
+$fn: guards() -> int64 {
+    $var: VbfExecutor ex <- VbfExecutor::new(Option[ExecMode]::None, ExecModel::SISE);
+    $if (ex.mode != ExecMode::Auto) { $ret 10; }
+    $match: ex.check_vmem_free_only(true) {
+        Result[bool, VmemFaultCode]::Ok(_) => {},
+        Result[bool, VmemFaultCode]::Err(_) => { $ret 11; }
+    }
+    $match: ex.check_vmem_free_only(false) {
+        Result[bool, VmemFaultCode]::Ok(_) => { $ret 12; },
+        Result[bool, VmemFaultCode]::Err(e) => { $if ((e as uint16) != 8316) { $ret 13; } }
+    }
+    $match: ex.commit_dfrag(4, 16) {
+        Result[uint64, ExecEngineError]::Ok(v) => { $if (v != 5) { $ret 14; } },
+        Result[uint64, ExecEngineError]::Err(_) => { $ret 15; }
+    }
+    # more operations than a gate admits
+    $match: ex.commit_dfrag(4, 257) {
+        Result[uint64, ExecEngineError]::Ok(_) => { $ret 16; },
+        Result[uint64, ExecEngineError]::Err(e) => { $if (e != ExecEngineError::ERR_EXEC_GATE_VIOLATION || (e as uint16) != 9458) { $ret 17; } }
+    }
+    $ret 0;
+}
+
+$fn: freezing() -> int64 {
+    $var: VbfExecutor ex <- VbfExecutor::new(Option[ExecMode]::Some(ExecMode::Interpret), ExecModel::SISE);
+    $var: ContainerRegistry reg <- ContainerRegistry::new();
+    $var: uint64 id <- reg.alloc(CTAG_LIST, 8, 4, 1).unwrap();
+    $match: ex.commit_freeze(reg, id) {
+        Result[ContainerRegistry, ExecEngineError]::Err(_) => { $ret 20; },
+        Result[ContainerRegistry, ExecEngineError]::Ok(sealed) => {
+            $var: ContainerRegistry s <- sealed;
+            $if (!s.is_frozen(id).unwrap()) { $ret 21; }
+            $if (s.push(id, 3).is_ok()) { $ret 22; }
+        }
+    }
+    $var: ContainerRegistry other <- ContainerRegistry::new();
+    $match: ex.commit_freeze(other, 999) {
+        Result[ContainerRegistry, ExecEngineError]::Ok(_) => { $ret 23; },
+        Result[ContainerRegistry, ExecEngineError]::Err(e) => { $if (e != ExecEngineError::ERR_EXEC_TRAP_UNHANDLED) { $ret 24; } }
+    }
+    $ret 0;
+}
+
+$fn: piecewise() -> int64 {
+    $var: VbfExecutor ex <- VbfExecutor::new(Option[ExecMode]::None, ExecModel::SISE);
+    $var: PiecewiseDesc pw <- PiecewiseDesc::new(1, 5);
+    $match: ex.commit_piecewise_add(pw, 0, 10, 2) {
+        Result[PiecewiseDesc, ExecEngineError]::Err(_) => { $ret 30; },
+        Result[PiecewiseDesc, ExecEngineError]::Ok(p) => { $if (p.branches.len() != 1) { $ret 31; } }
+    }
+    $var: PiecewiseDesc empty <- PiecewiseDesc::new(2, 5);
+    $match: ex.commit_piecewise_add(empty, 10, 0, 2) {
+        Result[PiecewiseDesc, ExecEngineError]::Ok(_) => { $ret 32; },
+        Result[PiecewiseDesc, ExecEngineError]::Err(e) => { $if (e != ExecEngineError::ERR_EXEC_TRAP_UNHANDLED) { $ret 33; } }
+    }
+    $var: PiecewiseDesc bare <- PiecewiseDesc::new(3, 5);
+    $if (ex.commit_piecewise_chg(bare, 0, 9).is_ok()) { $ret 34; }
+    $var: PiecewiseDesc bare2 <- PiecewiseDesc::new(4, 5);
+    $if (ex.commit_piecewise_rm(bare2, 0).is_ok()) { $ret 35; }
+    $var: PiecewiseDesc one <- PiecewiseDesc::new(5, 5);
+    $if (!one.add(0, 4, 2).is_ok()) { $ret 36; }
+    $match: ex.commit_piecewise_chg(one, 0, 9) {
+        Result[PiecewiseDesc, ExecEngineError]::Err(_) => { $ret 37; },
+        Result[PiecewiseDesc, ExecEngineError]::Ok(p) => { $if (p.branches[0].target_fn_uid != 9) { $ret 38; } }
+    }
+    $var: PiecewiseDesc two <- PiecewiseDesc::new(6, 5);
+    $if (!two.add(0, 4, 2).is_ok()) { $ret 39; }
+    $match: ex.commit_piecewise_rm(two, 0) {
+        Result[PiecewiseDesc, ExecEngineError]::Err(_) => { $ret 40; },
+        Result[PiecewiseDesc, ExecEngineError]::Ok(p) => { $if (p.branches.len() != 0) { $ret 41; } }
+    }
+    $ret 0;
+}
+
+$fn: promotion() -> int64 {
+    $var: TieredJitRuntime rt <- TieredJitRuntime::new();
+    $var: HotnessCounter h <- HotnessCounter::new(3);
+    $if (rt.try_promote(3, h, true).unwrap()) { $ret 50; }
+    h.calls <- 200;
+    $if (!rt.try_promote(3, h, true).unwrap()) { $ret 51; }
+    $if (rt.try_promote(4, h, false).is_ok()) { $ret 52; }
+    $if (rt.try_promote(4, h, true).unwrap()) { $ret 53; }
+    $ret 0;
+}
+
+$fn: fabric() -> int64 {
+    $var: VbfExecutor ex <- VbfExecutor::new(Option[ExecMode]::None, ExecModel::MIME);
+    $if (ex.place_work(1, false).is_ok()) { $ret 60; }
+    # without the ring zero boot no fabric is attached (executor_fabric.vtra holds the accepted case)
+    $if (ex.attach_fabric(0x5EED).is_ok()) { $ret 61; }
+    $if (ex.place_work(1, false).is_ok()) { $ret 62; }
+    $ret 0;
+}
+
+$fn: images() -> int64 {
+    $var: VbfExecutor ex <- VbfExecutor::new(Option[ExecMode]::Some(ExecMode::Interpret), ExecModel::SISE);
+    # an image with no words runs to the end without a step
+    $var: VbfVmImage none <- VbfVmImage::new($list[uint64]::new(), VmScopeDir::new(), $list[int64]::new(), 0, false);
+    $match: ex.execute_vbf_image(none, 16) {
+        Result[VbfExecStats, ExecEngineError]::Err(_) => { $ret 70; },
+        Result[VbfExecStats, ExecEngineError]::Ok(s) => { $if (s.steps_executed != 0 || s.native_enabled) { $ret 71; } }
+    }
+    # an unbalanced scope is refused by verification
+    $var: $list[uint64] words <- $list[uint64]::new();
+    words.push(0x20000000FFFFFFFF);
+    $var: VbfVmImage bad <- VbfVmImage::new(words, VmScopeDir::new(), $list[int64]::new(), 0, false);
+    $match: ex.execute_vbf_image(bad, 16) {
+        Result[VbfExecStats, ExecEngineError]::Ok(_) => { $ret 72; },
+        Result[VbfExecStats, ExecEngineError]::Err(e) => { $if (e != ExecEngineError::ERR_EXEC_VERIFY_FAILED || (e as uint16) != 9459) { $ret 73; } }
+    }
+    $ret 0;
+}
+
+$fn: main() -> int64 {
+    $var: int64 r <- tiers();
+    $if (r == 0) { r <- guards(); }
+    $if (r == 0) { r <- freezing(); }
+    $if (r == 0) { r <- piecewise(); }
+    $if (r == 0) { r <- promotion(); }
+    $if (r == 0) { r <- fabric(); }
+    $if (r == 0) { r <- images(); }
+    $ret r;
+}

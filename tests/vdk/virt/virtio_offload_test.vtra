@@ -1,0 +1,200 @@
+$lang: 6;
+# virtio_offload_test.vtra : virtio-net checksum completion, TCP segmentation, the transmit poll and merged receive buffers, over a ring held in the test.
+$import: ../../../vetra/others/virt/virtio;
+$import: ../../../vetra/others/virt/memory;
+
+$fn: setup() -> GuestMemoryMap {
+    $var: GuestMemoryMap m <- GuestMemoryMap_new();
+    GuestMemoryMap_add_slot(&mut m, MemSlot { slot_id: 0, guest_phys_start: 0, size: 0x40000, host_addr: 0, read_only: false }).unwrap();
+    $ret m;
+}
+
+$fn: put(m: &mut GuestMemoryMap, at: uint64, data: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < data.len()) { GuestMemoryMap_write(m, at + i, 1, data[i] as uint64).unwrap(); i <- i + 1; }
+}
+
+$fn: queue(m: &GuestMemoryMap) -> SplitVirtqueue {
+    $ret SplitVirtqueue_new(QueueConfig { queue_size: 8, event_idx: false, indirect: false, desc_table_gpa: 0x1000, avail_ring_gpa: 0x2000, used_ring_gpa: 0x3000 }, m).unwrap();
+}
+
+# makes descriptor `index`, one buffer, the `count`th available chain
+$fn: post(m: &mut GuestMemoryMap, count: uint64, index: uint64, gpa: uint64, len: uint64, writable: bool) -> void {
+    $var: uint64 d <- 0x1000 + 16 * index;
+    $var: uint64 flags <- 0;
+    $if (writable) { flags <- 2; }
+    GuestMemoryMap_write(m, d, 8, gpa).unwrap();
+    GuestMemoryMap_write(m, d + 8, 4, len).unwrap();
+    GuestMemoryMap_write(m, d + 12, 2, flags).unwrap();
+    GuestMemoryMap_write(m, 0x2000 + 4 + 2 * (count % 8), 2, index).unwrap();
+    GuestMemoryMap_write(m, 0x2000 + 2, 2, count + 1).unwrap();
+}
+
+$fn: used(m: &GuestMemoryMap) -> uint64 { $ret GuestMemoryMap_read(m, 0x3000 + 2, 2).unwrap(); }
+$fn: used_len(m: &GuestMemoryMap, slot: uint64) -> uint64 { $ret GuestMemoryMap_read(m, 0x3000 + 8 + 8 * slot, 4).unwrap(); }
+
+$fn: append(out: &mut $list[uint8], part: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < part.len()) { out.push(part[i]); i <- i + 1; }
+}
+
+# an IPv4 TCP frame: identification 0x0100, sequence 0xFFFFFFF0, flags CWR ACK PSH FIN, `n` payload bytes counting from 0
+$fn: tcp4(n: uint64) -> $list[uint8] {
+    $var: $list[uint8] f <- [2, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 2, 8, 0];
+    $var: $list[uint8] ip <- [0x45, 0, 0, 0, 1, 0, 0x40, 0, 64, 6, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2];
+    $var: $list[uint8] tcp <- [3, 0xE8, 0, 80, 0xFF, 0xFF, 0xFF, 0xF0, 0, 0, 0, 0, 0x50, 0x99, 0x20, 0, 0, 0, 0, 0];
+    append(&mut f, &ip);
+    append(&mut f, &tcp);
+    $var: uint64 i <- 0;
+    $while (i < n) { f.push((i & 255) as uint8); i <- i + 1; }
+    $ret f;
+}
+
+$fn: tcp6(n: uint64) -> $list[uint8] {
+    $var: $list[uint8] f <- [2, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 2, 0x86, 0xDD, 0x60, 0, 0, 0, 0, 0, 6, 64];
+    $var: uint64 i <- 0;
+    $while (i < 32) { f.push((i + 1) as uint8); i <- i + 1; }
+    $var: $list[uint8] tcp <- [3, 0xE8, 0, 80, 0, 0, 0, 7, 0, 0, 0, 0, 0x50, 0x10, 0x20, 0, 0, 0, 0, 0];
+    append(&mut f, &tcp);
+    i <- 0;
+    $while (i < n) { f.push((200 + i) as uint8); i <- i + 1; }
+    $ret f;
+}
+
+$fn: header(flags: uint8, gso: uint8, size: uint16, start: uint16, offset: uint16) -> $list[uint8] {
+    $var: VirtioNetHeader h <- VirtioNetHeader { flags: flags, gso_type: gso, hdr_len: 0, gso_size: size, csum_start: start, csum_offset: offset, num_buffers: 0 };
+    $ret VirtioNetHeader_encode(&h);
+}
+
+# transmits header and frame as one chain
+$fn: send(d: &mut VirtioNetDevice, features: uint64, head: $list[uint8], frame: &$list[uint8]) -> Result[$list[VirtioNetFrame], VirtioFault] {
+    $var: GuestMemoryMap m <- setup();
+    $var: $list[uint8] bytes <- head;
+    append(&mut bytes, frame);
+    put(&mut m, 0x8000, &bytes);
+    $var: DescriptorChain c <- DescriptorChain { head: 0, readable: [], writable: [], total_readable: bytes.len(), total_writable: 0 };
+    c.readable.push(IoVec { gpa: 0x8000, len: bytes.len() as uint32, device_writable: false });
+    $ret VirtioNetDevice_transmit_offload(d, features, &c, &m);
+}
+
+$fn: device() -> VirtioNetDevice {
+    $var: $list[uint8] mac <- [2, 0, 0, 0, 0, 9];
+    $ret VirtioNetDevice_new(mac).unwrap();
+}
+
+$fn: all() -> uint64 { $ret VirtioNetDevice_offered_features(); }
+
+$fn: be(f: &$list[uint8], at: uint64) -> uint64 { $ret net_get16(f, at); }
+
+# whether the TCP checksum of a segment holds, over the pseudo header with the addresses in [from, to)
+$fn: tcp_holds(f: &$list[uint8], from: uint64, to: uint64, l4: uint64) -> bool {
+    $var: uint64 end <- f.len();
+    $ret net_checksum(net_sum(f, l4, end, net_sum(f, from, to, 6 + end - l4))) == 0;
+}
+
+$test: "features_and_config" {
+    $assert(VirtioNetDevice_features_valid(all()) && VirtioNetDevice_features_valid(0));
+    $assert(!VirtioNetDevice_features_valid(net_bit(11)) && !VirtioNetDevice_features_valid(net_bit(8)) && !VirtioNetDevice_features_valid(net_bit(18)));
+    $var: VirtioNetDevice d <- device();
+    $var: $list[uint8] c <- VirtioNetDevice_config_extended(&d, 4, 1500).unwrap();
+    $assert(c.len() == 12 && c[8] == 4 && c[10] == 0xDC && c[11] == 5);
+    $assert(VirtioNetDevice_config_extended(&d, 0, 1500).is_err() && VirtioNetDevice_config_extended(&d, 1, 40).is_err());
+}
+
+$test: "checksums" {
+    # a worked header whose checksum is b861
+    $var: $list[uint8] known <- [0x45, 0, 0, 0x73, 0, 0, 0x40, 0, 0x40, 0x11, 0, 0, 0xC0, 0xA8, 0, 1, 0xC0, 0xA8, 0, 0xC7];
+    $assert(net_checksum(net_sum(&known, 0, 20, 0)) == 0xB861);
+    $var: VirtioNetDevice d <- device();
+    $var: $list[uint8] frame <- tcp4(5);
+    $var: $list[VirtioNetFrame] out <- send(&mut d, all(), header(1, 0, 0, 34, 16), &frame).unwrap();
+    $assert(out.len() == 1 && out[0].bytes.len() == frame.len() && net_checksum(net_sum(&out[0].bytes, 34, 59, 0)) == 0 && d.tx_packets == 1);
+    $assert(send(&mut d, 0, header(1, 0, 0, 34, 16), &frame).unwrap_err().code == VirtioError::ERR_VIRTIO_UNSUPPORTED_REQUEST);
+    $assert(send(&mut d, all(), header(2, 0, 0, 0, 0), &frame).is_err() && send(&mut d, all(), header(1, 0, 0, 58, 16), &frame).is_err());
+    $assert(send(&mut d, all(), header(1, 0, 0, 2, 0), &frame).is_err() && d.tx_packets == 1);
+}
+
+$test: "segmentation_over_internet_protocol_four" {
+    $var: VirtioNetDevice d <- device();
+    $var: $list[uint8] frame <- tcp4(25);
+    $var: $list[VirtioNetFrame] out <- send(&mut d, all(), header(1, 1, 10, 34, 16), &frame).unwrap();
+    $assert(out.len() == 3 && d.tx_packets == 3 && out[0].bytes.len() == 64 && out[1].bytes.len() == 64 && out[2].bytes.len() == 59);
+    $var: uint64 i <- 0;
+    $while (i < 3) {
+        $var: $list[uint8] s <- out[i].bytes.clone();
+        $assert(be(&s, 16) == s.len() - 14 && be(&s, 18) == 0x0100 + i);
+        $assert(net_checksum(net_sum(&s, 14, 34, 0)) == 0 && tcp_holds(&s, 26, 34, 34));
+        $assert(s[54] == (i * 10) as uint8);
+        i <- i + 1;
+    }
+    $assert(be(&out[0].bytes, 38) == 0xFFFF && be(&out[0].bytes, 40) == 0xFFF0 && be(&out[1].bytes, 40) == 0xFFFA);
+    $assert(be(&out[2].bytes, 38) == 0 && be(&out[2].bytes, 40) == 4);
+    $assert(out[0].bytes[47] == 0x90 && out[1].bytes[47] == 0x10 && out[2].bytes[47] == 0x19 && out[2].bytes[58] == 24);
+    # not negotiated, UDP, no size, no checksum request, a start that is not the TCP header, nothing to carry, the wrong protocol
+    $assert(send(&mut d, 1, header(1, 1, 10, 34, 16), &frame).is_err() && send(&mut d, all(), header(1, 3, 10, 34, 16), &frame).is_err());
+    $assert(send(&mut d, all(), header(1, 1, 0, 34, 16), &frame).is_err() && send(&mut d, all(), header(0, 1, 10, 34, 16), &frame).is_err());
+    $assert(send(&mut d, all(), header(1, 1, 10, 36, 16), &frame).is_err() && send(&mut d, all(), header(1, 4, 10, 34, 16), &frame).is_err());
+    $var: $list[uint8] empty <- tcp4(0);
+    $assert(send(&mut d, all(), header(1, 1, 10, 34, 16), &empty).is_err());
+    # more segments than the bound
+    $var: $list[uint8] long <- tcp4(1025);
+    $assert(send(&mut d, all(), header(1, 1, 1, 34, 16), &long).unwrap_err().code == VirtioError::ERR_VIRTIO_UNSUPPORTED_REQUEST);
+}
+
+$test: "segmentation_over_internet_protocol_six" {
+    $var: VirtioNetDevice d <- device();
+    $var: $list[uint8] frame <- tcp6(7);
+    $var: $list[VirtioNetFrame] out <- send(&mut d, all(), header(1, 4, 4, 54, 16), &frame).unwrap();
+    $assert(out.len() == 2 && out[0].bytes.len() == 78 && out[1].bytes.len() == 77);
+    $assert(be(&out[0].bytes, 18) == 24 && be(&out[1].bytes, 18) == 23 && be(&out[1].bytes, 60) == 11);
+    $assert(tcp_holds(&out[0].bytes, 22, 54, 54) && tcp_holds(&out[1].bytes, 22, 54, 54));
+    $assert(out[1].bytes[74] == 204);
+}
+
+$test: "transmit_poll" {
+    $var: VirtioNetDevice d <- device();
+    $var: GuestMemoryMap m <- setup();
+    $var: SplitVirtqueue q <- queue(&m);
+    $var: $list[uint8] good <- header(0, 0, 0, 0, 0);
+    $var: $list[uint8] frame <- tcp4(2);
+    append(&mut good, &frame);
+    $var: $list[uint8] bad <- header(2, 0, 0, 0, 0);
+    append(&mut bad, &frame);
+    put(&mut m, 0x8000, &good);
+    put(&mut m, 0x9000, &bad);
+    post(&mut m, 0, 0, 0x8000, good.len(), false);
+    post(&mut m, 1, 1, 0x9000, bad.len(), false);
+    $var: VirtioNetBatch first <- VirtioNetDevice_tx_poll(&mut d, all(), &mut q, &mut m, 1).unwrap();
+    $assert(first.chains == 1 && first.refused == 0 && first.frames.len() == 1 && first.frames[0].bytes.len() == 56);
+    $var: VirtioNetBatch rest <- VirtioNetDevice_tx_poll(&mut d, all(), &mut q, &mut m, 16).unwrap();
+    $assert(rest.chains == 1 && rest.refused == 1 && rest.frames.len() == 0 && used(&m) == 2 && used_len(&m, 0) == 0);
+}
+
+$test: "merged_receive" {
+    $var: VirtioNetDevice d <- device();
+    $var: GuestMemoryMap m <- setup();
+    $var: SplitVirtqueue q <- queue(&m);
+    $var: $list[uint8] frame <- tcp4(6);
+    $assert(frame.len() == 60);
+    # nothing posted
+    $assert(!VirtioNetDevice_rx_inject(&mut d, all(), &mut q, &mut m, &frame).unwrap() && d.rx_dropped == 1);
+    post(&mut m, 0, 0, 0x8000, 32, true);
+    # one buffer is not enough with or without merging, and stays available
+    $assert(!VirtioNetDevice_rx_inject(&mut d, all(), &mut q, &mut m, &frame).unwrap() && !VirtioNetDevice_rx_inject(&mut d, 0, &mut q, &mut m, &frame).unwrap());
+    $assert(d.rx_dropped == 3 && used(&m) == 0 && SplitVirtqueue_pending(&q, &m).unwrap() == 1 && q.in_flight == 0);
+    post(&mut m, 1, 1, 0x9000, 32, true);
+    post(&mut m, 2, 2, 0xA000, 64, true);
+    $assert(!VirtioNetDevice_rx_inject(&mut d, 0, &mut q, &mut m, &frame).unwrap() && used(&m) == 0);
+    $assert(VirtioNetDevice_rx_inject(&mut d, all(), &mut q, &mut m, &frame).unwrap() && d.rx_packets == 1);
+    $assert(used(&m) == 3 && used_len(&m, 0) == 32 && used_len(&m, 1) == 32 && used_len(&m, 2) == 8);
+    $assert(GuestMemoryMap_read(&m, 0x800A, 2).unwrap() == 3);
+    $assert(GuestMemoryMap_read(&m, 0x800C, 1).unwrap() == 2 && GuestMemoryMap_read(&m, 0xA007, 1).unwrap() == 5);
+    # what the guest did not accept is not handed to it
+    $var: VirtioNetHeader partial <- VirtioNetHeader { flags: 1, gso_type: 0, hdr_len: 0, gso_size: 0, csum_start: 34, csum_offset: 16, num_buffers: 0 };
+    $assert(VirtioNetDevice_receive_offload(&mut d, 0, &mut q, &mut m, &partial, &frame).is_err());
+    $var: VirtioNetHeader large <- VirtioNetHeader { flags: 1, gso_type: 1, hdr_len: 54, gso_size: 3, csum_start: 34, csum_offset: 16, num_buffers: 0 };
+    $assert(VirtioNetDevice_receive_offload(&mut d, net_bit(1), &mut q, &mut m, &large, &frame).is_err());
+    post(&mut m, 3, 3, 0xB000, 128, true);
+    $assert(VirtioNetDevice_receive_offload(&mut d, all(), &mut q, &mut m, &large, &frame).unwrap());
+    $assert(used_len(&m, 3) == 72 && GuestMemoryMap_read(&m, 0xB000, 2).unwrap() == 0x0101 && GuestMemoryMap_read(&m, 0xB00A, 2).unwrap() == 1);
+}

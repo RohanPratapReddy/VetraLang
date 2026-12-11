@@ -1,0 +1,108 @@
+$lang: 6;
+$import: ../../../vetra/others/virt/enclave;
+$import: ../../../vetra/others/virt/common/bytes;
+$import: ../../../vetra/others/virt/common/text;
+
+$fn: fill(raw: &mut $list[uint8], at: uint64, n: uint64, v: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { raw[at + i] <- v as uint8; i <- i + 1; }
+}
+
+$fn: intel_quote(version: uint64, tee: uint64, body: uint64) -> $list[uint8] {
+    $var: $list[uint8] raw <- virt_zeros(48 + body + 4 + 64);
+    virt_set_le(&mut raw, 0, 2, version);
+    virt_set_le(&mut raw, 4, 4, tee);
+    virt_set_le(&mut raw, 48 + body, 4, 64);
+    $ret raw;
+}
+
+$fn: open_policy() -> AttestationPolicy {
+    $ret AttestationPolicy { allowed_measurements: [], allowed_signers: [], min_tcb: 0, min_isv_svn: 0, allow_debug: false, allow_any_measurement: false };
+}
+
+$test: "sgx_claims" {
+    $var: $list[uint8] raw <- intel_quote(3, 0, 384);
+    fill(&mut raw, 48 + 64, 32, 7);
+    fill(&mut raw, 48 + 320, 64, 9);
+    virt_set_le(&mut raw, 48 + 258, 2, 5);
+    $var: AttestationQuote q <- enclave_parse_sgx_quote(&raw).unwrap();
+    $assert(q.isv_svn == 5 && !q.debug && q.measurement.measurement_digest.len() == 32 && q.signature.len() == 64);
+    $var: $list[uint8] nonce <- virt_zeros(64);
+    fill(&mut nonce, 0, 64, 9);
+    $var: AttestationPolicy p <- open_policy();
+    $assert(enclave_check_claims(&q, &p, &nonce).unwrap_err().code == EnclaveError::ERR_ENCLAVE_MEASUREMENT_MISMATCH);
+    $var: $list[uint8] want <- virt_zeros(32);
+    fill(&mut want, 0, 32, 7);
+    p.allowed_measurements.push(want);
+    $assert(enclave_check_claims(&q, &p, &nonce).is_ok());
+    $assert(AttestationClient_verify_evidence(&q, &p, &nonce).unwrap_err().code == EnclaveError::ERR_ENCLAVE_COLLATERAL_UNAVAILABLE);
+    p.min_isv_svn <- 6;
+    $assert(enclave_check_claims(&q, &p, &nonce).unwrap_err().code == EnclaveError::ERR_ENCLAVE_TCB_OUT_OF_DATE);
+    nonce[63] <- 0;
+    $assert(enclave_check_claims(&q, &p, &nonce).unwrap_err().code == EnclaveError::ERR_ENCLAVE_REPORT_DATA_MISMATCH);
+    raw[48 + 48] <- 2;
+    q <- enclave_parse_sgx_quote(&raw).unwrap();
+    $assert(enclave_check_claims(&q, &p, &nonce).unwrap_err().code == EnclaveError::ERR_ENCLAVE_DEBUG_ENCLAVE_REJECTED);
+    raw.push(0);
+    $assert(enclave_parse_sgx_quote(&raw).is_err());
+    $var: $list[uint8] short <- virt_zeros(40);
+    $assert(enclave_parse_sgx_quote(&short).is_err() && enclave_parse_tdx_quote(&short).is_err() && enclave_parse_snp_report(&short).is_err());
+}
+
+$test: "tdx_and_snp" {
+    $var: $list[uint8] raw <- intel_quote(4, 0x81, 584);
+    fill(&mut raw, 48 + 136, 48, 3);
+    fill(&mut raw, 48 + 472, 48, 4);
+    $var: AttestationQuote q <- enclave_parse_tdx_quote(&raw).unwrap();
+    $var: $list[uint8] last <- q.measurement.runtime_registers[3].clone();
+    $assert(q.measurement.measurement_digest[47] == 3 && last[0] == 4);
+    $assert(enclave_parse_sgx_quote(&raw).is_err());
+    $var: $list[uint8] snp <- virt_zeros(1184);
+    virt_set_le(&mut snp, 0, 4, 2);
+    virt_set_le(&mut snp, 0x34, 4, 1);
+    virt_set_le(&mut snp, 8, 8, 0xB0000);
+    virt_set_le(&mut snp, 0x180, 8, 0x0300000000000204);
+    q <- enclave_parse_snp_report(&snp).unwrap();
+    $assert(q.debug && q.tcb_svn == 0x0300000000000204 && q.signed_bytes.len() == 672);
+    $assert(enclave_tcb_at_least(q.tcb_svn, 0x0200000000000104) && !enclave_tcb_at_least(q.tcb_svn, 0x0000000000000005));
+}
+
+$test: "launch_and_sealing_rules" {
+    $var: EnclaveInitConfig c <- EnclaveInitConfig { platform: 1, base_virtual_address: 0x200000, size_bytes: 0x200000, max_threads: 4, enable_debug_mode: false };
+    $assert(EnclaveInitConfig_validate(&c).is_ok());
+    $assert(enclave_check_page(&c, 0x201000, 0, 5).is_ok() && enclave_check_page(&c, 0x201000, 0, 2).is_err() && enclave_check_page(&c, 0x400000, 0, 1).is_err());
+    $assert(ConfidentialEnclaveManager_create(&c).unwrap_err().code == EnclaveError::ERR_ENCLAVE_TEE_NOT_SUPPORTED);
+    c.size_bytes <- 0x300000;
+    $assert(EnclaveInitConfig_validate(&c).is_err());
+    $var: SealedDataEnvelope e <- SealedDataEnvelope { key_policy: 1, iv_nonce: virt_zeros(12), ciphertext_bytes: 10, auth_tag: virt_zeros(16), key_id: virt_zeros(32), isv_svn: 4, format_version: 1 };
+    $assert(SealedDataEnvelope_check(&e, 10, 5).is_ok() && SealedDataEnvelope_check(&e, 9, 5).is_err());
+    $assert(SealedDataEnvelope_check(&e, 10, 3).unwrap_err().code == EnclaveError::ERR_ENCLAVE_ROLLBACK_DETECTED);
+    $assert(enclave_state_next(EnclaveState::PagesLoaded, EnclaveSignal::EvidenceAccepted).is_none());
+}
+
+$fn: ascii(s: str) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.length) { out.push(s.byte_at(i)); i <- i + 1; }
+    $ret out;
+}
+
+# the expected value is sha512sum of the eight byte little endian length, the key and the nonce
+$test: "key_binding" {
+    $var: $list[uint8] key <- ascii("public-key");
+    $var: $list[uint8] nonce <- ascii("0123456789abcdef");
+    $var: $list[uint8] rd <- enclave_report_data_for_key(&key, &nonce).unwrap();
+    $assert(virt_hex(&rd) == "f84f47cd8a81b27d3194644be66655d9be29c541443fd1330a6086f99a4fbe3b1c1727f0fdbe2df74336ffb646ac2e1e7cbff5071d33d9afc1dc6046aedcfeb4");
+    $var: $list[uint8] raw <- intel_quote(3, 0, 384);
+    $var: uint64 i <- 0;
+    $while (i < 64) { raw[48 + 320 + i] <- rd[i]; i <- i + 1; }
+    $var: AttestationQuote q <- enclave_parse_sgx_quote(&raw).unwrap();
+    $var: AttestationPolicy p <- open_policy();
+    p.allow_any_measurement <- true;
+    $assert(enclave_check_key_claims(&q, &p, &key, &nonce).is_ok());
+    nonce[0] <- 49;
+    $assert(enclave_check_key_claims(&q, &p, &key, &nonce).unwrap_err().code == EnclaveError::ERR_ENCLAVE_REPORT_DATA_MISMATCH);
+    $var: $list[uint8] short <- ascii("0123456789abcde");
+    $var: $list[uint8] none <- [];
+    $assert(enclave_report_data_for_key(&key, &short).is_err() && enclave_report_data_for_key(&none, &nonce).is_err());
+}

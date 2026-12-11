@@ -1,0 +1,28 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+# helpers shared by the tests: a unit with a token
+$var: int64 g_tok <- 0;
+$fn: mk_cfg(ptr cfg, int64 arch, int64 cpus, int64 frames) -> void { vmmu_default_config(cfg, arch, cpus, frames, 11); }
+$fn: mk_unit(int64 arch, int64 cpus, int64 frames) -> ptr {
+    $var: Arr[int64:80] cfg;
+    $var: ptr c <- (&cfg) as ptr;
+    mk_cfg(c, arch, cpus, frames);
+    $var: int64 e <- 0;
+    $var: ptr m <- vmmu_create(c, (&e) as ptr);
+    $if (m as int64 != 0) { g_tok <- vmmu_token(m); }
+    $ret m;
+}
+# a unit with an explicit budget on tier 2: initial percent, maximum bytes (0 none), headroom percent, grow step, shrink step
+$fn: mk_unit_budget(int64 arch, int64 cpus, int64 frames, int64 init_pct, int64 max_bytes, int64 headroom, int64 grow, int64 shrink) -> ptr {
+    $var: Arr[int64:80] cfg;
+    $var: ptr c <- (&cfg) as ptr;
+    mk_cfg(c, arch, cpus, frames);
+    cfg_bud_set(c, TIER_DRAM, CFGB_INIT_PCT, init_pct);
+    cfg_bud_set(c, TIER_DRAM, CFGB_MAX_BYTES, max_bytes);
+    cfg_bud_set(c, TIER_DRAM, CFGB_HEADROOM, headroom);
+    cfg_bud_set(c, TIER_DRAM, CFGB_GROW, grow);
+    cfg_bud_set(c, TIER_DRAM, CFGB_SHRINK, shrink);
+    $var: int64 e <- 0;
+    $var: ptr m <- vmmu_create(c, (&e) as ptr);
+    $if (m as int64 != 0) { g_tok <- vmmu_token(m); }
+    $ret m;
+}

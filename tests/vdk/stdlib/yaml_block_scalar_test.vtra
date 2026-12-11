@@ -1,0 +1,81 @@
+$lang: 6;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/serialization_marshal;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/yaml_toml_ini/tree;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/yaml_toml_ini/yaml;
+
+$static: Arr[SerNode:64] nodes;
+$static: Arr[uint8:1024] arena;
+$static: Arr[uint64:128] scratch;
+
+$fn: same(text: &[uint8], want: &[uint8]) -> bool {
+    $if (text.len() != want.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < text.len()) { $if (text[i] != want[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# the text of a document written as one block scalar per place, written back in the writer's own form
+$fn: rewritten(src: &[uint8], want: &[uint8]) -> bool {
+    $var: SerDoc d;
+    $var: SerError e;
+    ser_doc_init(&d, nodes[0:64], arena[0:1024], 64);
+    $if (cfg_yaml_parse(&d, scratch[0:128], src, &e) != CFG_OK) { $ret false; }
+    $var: Arr[uint8:512] out;
+    $var: uint64 n <- 0;
+    $if (cfg_yaml_write(&d, out[0:512], &n) != CFG_OK) { $ret false; }
+    $ret same(out[0:n], want);
+}
+
+$fn: refused(src: &[uint8]) -> bool {
+    $var: SerDoc d;
+    $var: SerError e;
+    ser_doc_init(&d, nodes[0:64], arena[0:1024], 64);
+    $ret cfg_yaml_parse(&d, scratch[0:128], src, &e) != CFG_OK;
+}
+
+# each text must read the same as the same document with the scalar written in quotes
+$fn: reads_as(src: &[uint8], quoted: &[uint8]) -> bool {
+    $var: SerDoc d;
+    $var: SerError e;
+    $var: Arr[uint8:512] first;
+    $var: uint64 n <- 0;
+    $var: Arr[uint8:512] second;
+    $var: uint64 m <- 0;
+    ser_doc_init(&d, nodes[0:64], arena[0:1024], 64);
+    $if (cfg_yaml_parse(&d, scratch[0:128], src, &e) != CFG_OK) { $ret false; }
+    $if (cfg_yaml_write(&d, first[0:512], &n) != CFG_OK) { $ret false; }
+    ser_doc_init(&d, nodes[0:64], arena[0:1024], 64);
+    $if (cfg_yaml_parse(&d, scratch[0:128], quoted, &e) != CFG_OK) { $ret false; }
+    $if (cfg_yaml_write(&d, second[0:512], &m) != CFG_OK) { $ret false; }
+    $ret same(first[0:n], second[0:m]);
+}
+
+$test: "block_scalar_as_a_value" {
+    $assert(reads_as("k: |\n  one\n  two\n", "k: \"one\\ntwo\\n\"\n"));
+}
+
+$test: "block_scalar_as_a_sequence_item" {
+    $assert(reads_as("- |\n  one\n  two\n- x\n", "- \"one\\ntwo\\n\"\n- x\n"));
+    $assert(reads_as("- >-\n  one\n  two\n", "- \"one two\"\n"));
+    $assert(reads_as("k:\n  - |2 # kept\n      in\n  - x\n", "k:\n  - \"  in\\n\"\n  - x\n"));
+    $assert(reads_as("- - |-\n    deep\n- y\n", "- - deep\n- y\n"));
+    $assert(reads_as("- |\n- x\n", "- \"\"\n- x\n"));
+}
+
+$test: "block_scalar_on_its_own_line" {
+    $assert(reads_as("k:\n  |\n    one\nj: 2\n", "k: \"one\\n\"\nj: 2\n"));
+    $assert(reads_as("-\n  >\n  one\n  two\n- x\n", "- \"one two\\n\"\n- x\n"));
+    $assert(reads_as("|\n  top\n", "\"top\\n\"\n"));
+    $assert(reads_as("|2\n   top\n", "\"  top\\n\"\n"));
+}
+
+$test: "text_after_the_indicator_is_refused" {
+    $assert(refused("- |x\n"));
+    $assert(refused("k:\n  > one\n"));
+    $assert(refused("- | one\n"));
+    $assert(refused("- |\n    a\n  b\n"));
+}
+
+$test: "quoted_indicators_stay_text" {
+    $assert(rewritten("- \"|\"\n- \">\"\n", "- \"|\"\n- \">\"\n"));
+}

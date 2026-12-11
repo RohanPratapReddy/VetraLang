@@ -1,0 +1,92 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
+$import: h;
+$fn: fillp(ptr p, uint64 n, uint64 seed) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { gs8(p, i, ((i * 17 + seed * 3 + (i // 3)) & 255)); i <- i + 1; }
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr g <- $sys_mmap(268435456) as ptr;
+    # 4096 free dram pages, 5 percent to start, up to 80 percent, 10 percent stay free
+    $if (vg_setup(g, 4096, 5) != E_NONE) { $ret 1; }
+    $var: uint64 s <- vg_session(g);
+    $var: ptr sc <- $sys_mmap(4194304) as ptr;
+    $var: ptr err <- sc;
+    $var: ptr d1 <- sc + 65536;
+    $var: ptr tmp <- sc + 131072;
+    fillp(d1, 4096, 1);
+    $var: uint64 b0 <- pb_budget(g, TIER_DRAM);
+    $if (b0 >= 4095 // 4 || b0 < 100) { $ret 2; }
+    # the kernel does not hold more than its budget at any moment; the budget rises in steps while the code needs memory
+    $var: uint64 n <- 0;
+    $var: uint64 last_budget <- b0;
+    $var: uint64 grew <- 0;
+    $var: uint64 fails <- 0;
+    $while (n < 3500 && fails == 0) {
+        $var: uint64 hh <- got_bind(g, 0, 0, TIER_DRAM, 0, 4096, F_EXACT, err);
+        $if (hh == 0) { fails <- 1; }
+        $else {
+            $if (pb_used(g, TIER_DRAM) > pb_budget(g, TIER_DRAM)) { $ret 3; }
+            $if (pb_budget(g, TIER_DRAM) > last_budget) { grew <- grew + 1; last_budget <- pb_budget(g, TIER_DRAM); }
+            gs64(sc, 4000 + n * 8, hh);
+            n <- n + 1;
+        }
+    }
+    # growth stopped at the maximum (80 percent of the free pages) or at the headroom of the host, never beyond
+    $if (grew < 2) { $ret 4; }
+    $if (gl64(err, 0) != E_BUDGET_EXCEEDED && gl64(err, 0) != E_QUOTA_SUM && gl64(err, 0) != E_FALLBACK_EXHAUSTED) { $ret 5; }
+    $if (pb_budget(g, TIER_DRAM) > 4095 * 80 / 100 + 1) { $ret 6; }
+    $if (gl64(tr_rec(g, TIER_DRAM), 80) < gl64(tr_rec(g, TIER_DRAM), 88)) { $ret 7; }
+    $var: uint64 peak <- pb_budget(g, TIER_DRAM);
+    # the host takes memory back (pressure from another process): growth is refused, the headroom is respected
+    pb_report_external_free(g, TIER_DRAM, 10);
+    $if (got_can_grow(g, TIER_DRAM, 262144)) { $ret 8; }
+    $if (pb_grow_budget(g, TIER_DRAM, 64) != E_BUDGET_EXCEEDED) { $ret 9; }
+    pb_report_external_free(g, TIER_DRAM, 2000);
+    # a tenant quota is enforced (the tenant has a third of the budget at the start)
+    $var: ptr q <- ten_rec(g, 1);
+    $var: uint64 qp <- gl64(q, TN_QPAGES);
+    $var: uint64 big <- got_bind(g, 1, 0, TIER_DRAM, 0, (qp + 1) * 4096, 0, err);
+    $if (big != 0 || gl64(err, 0) != E_BUDGET_EXCEEDED) { $ret 10; }
+    # quotas never sum past the budget
+    $var: uint64 tc <- tenant_attach(g, 7, 7, 7, 7, budget_max_pages(g) + 1, 10, err);
+    $if (tc != NO_ROW || gl64(err, 0) != E_QUOTA_SUM) { $ret 11; }
+    # everything is freed: the budget goes back, the tables shrink, the scratch is returned
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (got_free(g, 0, gl64(sc, 4000 + i * 8)) != E_NONE) { $ret 12; } i <- i + 1; }
+    got_reclaim(g); got_reclaim(g);
+    $var: ptr fp0 <- sc + 3000000;
+    got_report_footprint(g, fp0);
+    $var: uint64 rel <- got_release_slots(g, s, 8);
+    $if (rel == 0) { $ret 13; }
+    $if (pb_budget(g, TIER_DRAM) >= peak) { $ret 14; }
+    $if (set_cap(g, slot_d(g)) > 64) { $ret 15; }
+    # the pre-staged pool for copy on write is part of the budget, not extra
+    $var: uint64 u0 <- pb_used(g, TIER_DRAM);
+    $if (cow_pool_refill(g, 4) != 4) { $ret 16; }
+    $if (pb_used(g, TIER_DRAM) != u0 + 4) { $ret 17; }
+    $if (pb_used(g, TIER_DRAM) > pb_budget(g, TIER_DRAM)) { $ret 18; }
+    $if (cow_pool_trim(g, 0) != 4) { $ret 19; }
+    $if (pb_used(g, TIER_DRAM) != u0) { $ret 20; }
+    # dedup first: duplicate pages are folded when the pressure rises, the used pages fall, the content stays
+    $var: uint64 dup <- 0;
+    $while (dup < 40) {
+        $var: uint64 hd <- got_bind(g, 0, 0, TIER_DRAM, 0, 4096, 0, err);
+        $if (hd == 0) { $ret 21; }
+        $if (got_write(g, 0, hd, 0, d1, 4096) != E_NONE) { $ret 22; }
+        gs64(sc, 5000 + dup * 8, hd);
+        dup <- dup + 1;
+    }
+    $var: uint64 used_before <- pb_used(g, TIER_DRAM);
+    $if (got_on_pressure(g, s + 1, 2) != E_FORBIDDEN_GOT) { $ret 23; }
+    $if (got_on_pressure(g, s, 2) != E_NONE) { $ret 24; }
+    got_reclaim(g); got_reclaim(g);
+    $if (pb_used(g, TIER_DRAM) + 30 > used_before) { $ret 25; }
+    $var: uint64 j <- 0;
+    $while (j < 40) { g_zero(tmp, 4096); $if (got_read(g, 0, gl64(sc, 5000 + j * 8), 0, tmp, 4096) != E_NONE || !g_equal(tmp, d1, 4096)) { $ret 26; } j <- j + 1; }
+    $if (got_pressure_level(g) != 2) { $ret 27; }
+    # the footprint report
+    got_report_footprint(g, fp0);
+    $if (gl64(fp0, 32 + 16 * 2) != pb_budget(g, TIER_DRAM) || gl64(fp0, 24 + 16 * 2) != pb_used(g, TIER_DRAM)) { $ret 28; }
+    $ret 0;
+}

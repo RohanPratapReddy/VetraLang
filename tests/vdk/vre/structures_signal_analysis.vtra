@@ -1,0 +1,164 @@
+$lang: 6;
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/toolbox;
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/spectrum;
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/adaptive;
+$import: ../../../vetra/vdk/vre/vlib/_base/math/signal/finite;
+$import: ../../../vetra/vdk/vre/vlib/_base/math/kernel/real;
+
+$fn: near(a: float64, b: float64, t: float64) -> bool { $ret r_abs(a - b) <= t; }
+
+$fn: noise(count: uint64, seed: uint64) -> $list[float64] {
+    $var: uint64 state <- seed;
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        state <- state *% 6364136223846793005 +% 1442695040888963407;
+        out.push(((state >&s 11) as float64) / 4503599627370496.0 - 1.0);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: tone(count: uint64, cycles: float64, amplitude: float64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < count) { out.push(amplitude * r_cos(6.283185307179586 * cycles * (i as float64))); i <- i + 1; }
+    $ret out;
+}
+
+$fn: ones(count: uint64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < count) { out.push(1.0); i <- i + 1; }
+    $ret out;
+}
+
+$test: "trend removal and smoothing weights" {
+    $var: $list[float64] x <- [];
+    $var: $list[float64] q <- [];
+    $var: uint64 i <- 0;
+    $while (i < 10) { x.push(2.0 + 3.0 * (i as float64)); q.push((i as float64) * (i as float64)); i <- i + 1; }
+    $var: $list[float64] flat <- remove_trend(&x, 1).unwrap();
+    $assert(near(flat[0], 0.0, 0.000000001) && near(flat[9], 0.0, 0.000000001));
+    $var: $list[float64] level <- remove_trend(&x, 0).unwrap();
+    $assert(near(level[0], -13.5, 0.000000001));
+    $var: $list[float64] w <- smoothing_weights(5, 2, 0, 2, 1.0).unwrap();
+    $assert(near(w[0] * 35.0, -3.0, 0.000000001) && near(w[1] * 35.0, 12.0, 0.000000001) && near(w[2] * 35.0, 17.0, 0.000000001));
+    $var: $list[float64] d <- smoothing_weights(5, 2, 1, 2, 1.0).unwrap();
+    $assert(near(d[0], -0.2, 0.000000001) && near(d[2], 0.0, 0.000000001) && near(d[4], 0.2, 0.000000001));
+    $var: $list[float64] dd <- smoothing_weights(5, 2, 2, 2, 1.0).unwrap();
+    $assert(near(dd[0] * 7.0, 2.0, 0.000000001) && near(dd[2] * 7.0, -2.0, 0.000000001));
+    $var: $list[float64] s <- polynomial_smooth(&q, 5, 2, 0, 1.0).unwrap();
+    $assert(near(s[0], 0.0, 0.000000001) && near(s[5], 25.0, 0.000000001) && near(s[9], 81.0, 0.000000001));
+    $var: $list[float64] slope <- polynomial_smooth(&q, 5, 2, 1, 1.0).unwrap();
+    $assert(near(slope[0], 0.0, 0.000000001) && near(slope[9], 18.0, 0.000000001));
+    $assert(polynomial_smooth(&q, 4, 2, 0, 1.0).is_err());
+    $assert(remove_trend(&x, 10).is_err());
+}
+
+$test: "phase unwrapping and peaks" {
+    $var: $list[float64] p <- [0.0, 3.0, -3.0, 0.0];
+    $var: $list[float64] u <- unwrap_angles(&p, 3.141592653589793);
+    $assert(near(u[2], 3.283185307179586, 0.000000001) && near(u[3], 6.283185307179586, 0.000000001));
+    $var: $list[float64] x <- [0.0, 1.0, 0.0, 3.0, 3.0, 3.0, 0.0, 2.0, 0.0, 5.0, 0.0];
+    $var: $list[uint64] all <- local_maxima(&x);
+    $assert(all.len() == 4 && all[1] == 4);
+    $var: PeakConditions want <- peak_conditions();
+    want.height_min <- 2.0;
+    want.distance <- 3;
+    $var: Peaks found <- find_peaks(&x, &want);
+    $assert(found.positions.len() == 2 && found.positions[0] == 4 && found.positions[1] == 9);
+    $assert(near(found.prominences[0], 3.0, 0.000000001) && near(found.widths[0], 3.0, 0.000000001));
+    $var: $list[float64] y <- [0.0, 2.0, 1.0, 3.0, 1.0, 0.0];
+    $var: $list[uint64] one <- relative_extrema(&y, 1, true).unwrap();
+    $assert(one.len() == 2 && one[0] == 1 && one[1] == 3);
+    $var: $list[uint64] two <- relative_extrema(&y, 2, true).unwrap();
+    $assert(two.len() == 1 && two[0] == 3);
+    $var: $list[float64] events <- [0.25, 1.25, 2.25];
+    $var: VectorStrength v <- vector_strength(&events, 1.0).unwrap();
+    $assert(near(v.strength, 1.0, 0.000000001) && near(v.phase, 1.5707963267948966, 0.000000001));
+}
+
+$test: "autoregressive models and splines" {
+    $var: $list[float64] r <- [1.0, 0.5, 0.25];
+    $var: Autoregression a <- autoregression_from_correlation(&r, 2).unwrap();
+    $assert(near(a.coefficients[1], -0.5, 0.000000001) && near(a.coefficients[2], 0.0, 0.000000001) && near(a.error_power, 0.75, 0.000000001));
+    $var: $list[float64] e <- noise(4000, 7);
+    $var: $list[float64] x <- [];
+    $var: float64 last <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < 4000) { last <- 0.8 * last + e[i]; x.push(last); i <- i + 1; }
+    $var: Autoregression b <- autoregression_from_samples(&x, 2).unwrap();
+    $assert(near(b.coefficients[1], -0.8, 0.06) && near(b.coefficients[2], 0.0, 0.06));
+    $var: $list[float64] unit <- [1.0];
+    $var: $list[float64] none <- [];
+    $var: Autoregression white <- Autoregression { coefficients: unit, reflections: none, error_power: 2.0 };
+    $assert(near(autoregression_density(&white, 0.3, 4.0).unwrap(), 0.5, 0.000000001));
+    $var: $list[float64] s <- [0.0, 1.0, 4.0, 9.0, 16.0];
+    $var: $list[float64] c <- cubic_spline_coefficients(&s);
+    $assert(near(cubic_spline_value(&c, 0.0).unwrap(), 0.0, 0.000000001));
+    $assert(near(cubic_spline_value(&c, 2.0).unwrap(), 4.0, 0.000000001));
+    $assert(near(cubic_spline_value(&c, 4.0).unwrap(), 16.0, 0.000000001));
+    $var: $list[float64] q <- quadratic_spline_coefficients(&s);
+    $assert(near((q[1] + 6.0 * q[2] + q[3]) / 8.0, 4.0, 0.000000001));
+    $assert(near((2.0 * q[3] + 6.0 * q[4]) / 8.0, 16.0, 0.000000001));
+}
+
+$test: "transforms of any length" {
+    $var: $list[float64] x <- [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    $var: $list[float64] z <- [0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    $var: ComplexSeries f <- series_transform(&x, &z, false).unwrap();
+    $assert(near(f.re[0], 21.0, 0.000000001) && near(f.re[3], -3.0, 0.000000001));
+    $assert(near(f.re[1], -3.0, 0.000000001) && near(f.im[1], 5.196152422706632, 0.000000001));
+    $var: ComplexSeries g <- series_transform(&f.re, &f.im, true).unwrap();
+    $assert(near(g.re[4], 5.0, 0.000000001) && near(g.im[4], 0.0, 0.000000001));
+    $var: $list[float64] y <- [1.0, -1.0, 1.0, -1.0];
+    $var: $list[float64] w <- [0.0, 0.0, 0.0, 0.0];
+    $var: ComplexSeries h <- series_transform(&y, &w, false).unwrap();
+    $assert(near(h.re[2], 4.0, 0.000000001) && near(h.re[0], 0.0, 0.000000001));
+    $assert(series_transform(&y, &z, false).is_err());
+}
+
+$test: "spectra of a tone" {
+    $var: $list[float64] x <- tone(256, 0.125, 2.0);
+    $var: $list[float64] w <- ones(64);
+    $var: SpectrumPlan plan <- SpectrumPlan { rate: 64.0, overlap: 32, trend: SegmentTrend::Keep, scaling: SpectrumScaling::Strength };
+    $var: PowerSpectrum s <- averaged_spectrum(&x, &w, &plan).unwrap();
+    $assert(s.segments == 7 && s.values.len() == 33);
+    $assert(near(s.values[8], 2.0, 0.000000001) && near(s.frequencies[8], 8.0, 0.000000001) && near(s.values[5], 0.0, 0.000000001));
+    $var: SpectrumPlan dense <- SpectrumPlan { rate: 64.0, overlap: 0, trend: SegmentTrend::Mean, scaling: SpectrumScaling::Density };
+    $var: PowerSpectrum d <- averaged_spectrum(&x, &w, &dense).unwrap();
+    $var: float64 total <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < d.values.len()) { total <- total + d.values[i]; i <- i + 1; }
+    $assert(near(total, 2.0, 0.000000001));
+    $var: PowerSpectrum c <- spectral_coherence(&x, &x, &w, &plan).unwrap();
+    $assert(near(c.values[8], 1.0, 0.000000001));
+    $var: $list[float64] short <- tone(64, 0.125, 2.0);
+    $assert(spectral_coherence(&short, &short, &w, &plan).is_err());
+    $var: PowerSpectrum one <- windowed_periodogram(&short, &w, 64.0, SpectrumScaling::Strength).unwrap();
+    $assert(near(one.values[8], 2.0, 0.000000001));
+}
+
+$test: "analytic signal of a tone" {
+    $var: $list[float64] x <- tone(60, 0.1, 3.0);
+    $var: $list[float64] e <- signal_envelope(&x).unwrap();
+    $assert(near(e[0], 3.0, 0.000000001) && near(e[31], 3.0, 0.000000001));
+    $var: $list[float64] f <- instantaneous_frequency(&x, 100.0).unwrap();
+    $assert(f.len() == 59 && near(f[0], 10.0, 0.000000001) && near(f[40], 10.0, 0.000000001));
+}
+
+$test: "adaptive filters identify a short response" {
+    $var: $list[float64] x <- noise(2000, 11);
+    $var: $list[float64] h <- [0.5, -0.3];
+    $var: $list[float64] d <- signal_convolve(&x, &h, ConvolveShape::Full);
+    d.pop();
+    $var: Adaptation plain <- least_mean_squares(&x, &d, 2, 0.05).unwrap();
+    $assert(near(plain.weights[0], 0.5, 0.000001) && near(plain.weights[1], -0.3, 0.000001));
+    $var: Adaptation scaled <- normalized_least_mean_squares(&x, &d, 2, 0.5, 0.000001).unwrap();
+    $assert(near(scaled.weights[0], 0.5, 0.000001) && near(scaled.weights[1], -0.3, 0.000001));
+    $var: Adaptation exact <- recursive_least_squares(&x, &d, 2, 1.0, 0.000001).unwrap();
+    $assert(near(exact.weights[0], 0.5, 0.00001) && near(exact.weights[1], -0.3, 0.00001));
+    $assert(least_mean_squares(&x, &d, 2, 100.0).is_err());
+    $assert(recursive_least_squares(&x, &d, 2, 0.0, 1.0).is_err());
+}

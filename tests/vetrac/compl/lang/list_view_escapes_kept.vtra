@@ -1,0 +1,85 @@
+# a view that leaves the function, by whatever way, keeps its list: nothing may be released under it
+$static: &[uint64] kept;
+$struct: Box { uint64 pad; &[uint64] view; }
+$fn: keep(s: &[uint64]) -> void { kept <- s; }
+$fn: through(s: &[uint64]) -> void { $var: &[uint64] t <- &s[0..1]; keep(t); }
+$fn: pass_on(s: &[uint64]) -> &[uint64] { $ret s; }
+$fn: stored() -> void {
+    $var: $list[uint64] xs;
+    xs.push(11);
+    keep(&xs[0..1]);
+}
+$fn: stored_deeper() -> void {
+    $var: $list[uint64] xs;
+    xs.push(12);
+    through(&xs[0..1]);
+}
+$fn: returned() -> &[uint64] {
+    $var: $list[uint64] xs;
+    xs.push(13);
+    $ret &xs[0..1];
+}
+$fn: returned_through() -> &[uint64] {
+    $var: $list[uint64] xs;
+    xs.push(14);
+    $var: &[uint64] s <- &xs[0..1];
+    $ret pass_on(s);
+}
+$fn: boxed() -> Box {
+    $var: $list[uint64] xs;
+    xs.push(15);
+    $var: Box b <- Box { pad: 1, view: &xs[0..1] };
+    $ret b;
+}
+$fn: in_list(out: &mut $list[&[uint64]]) -> void {
+    $var: $list[uint64] xs;
+    xs.push(16);
+    out.push(&xs[0..1]);
+}
+$fn: churn() -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 sum <- 0;
+    $while (n < 200) {
+        $var: $list[uint64] zs;
+        zs.push(99);
+        sum <- sum + zs[0];
+        n <- n + 1;
+    }
+    $ret sum;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    stored();
+    churn();
+    $if (kept[0] != 11) { $ret 1; }
+    stored_deeper();
+    churn();
+    $if (kept[0] != 12) { $ret 2; }
+    $var: &[uint64] r <- returned();
+    churn();
+    $if (r[0] != 13) { $ret 3; }
+    $var: &[uint64] q <- returned_through();
+    churn();
+    $if (q[0] != 14) { $ret 4; }
+    $var: Box b <- boxed();
+    churn();
+    $if (b.view[0] != 15) { $ret 5; }
+    $var: $list[&[uint64]] all;
+    in_list(&mut all);
+    churn();
+    $if (all[0][0] != 16) { $ret 6; }
+    # a view made in one turn of a loop and read in a later one
+    $var: Arr[uint64:1] first <- [0];
+    $var: &[uint64] s <- &first[0..1];
+    $var: uint64 sum <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 3) {
+        $var: $list[uint64] xs;
+        xs.push(i + 7);
+        $if (i == 0) { s <- &xs[0..1]; }
+        churn();
+        sum <- sum + s[0];
+        i <- i + 1;
+    }
+    $if (sum != 21) { $ret 7; }
+    $ret 0;
+}

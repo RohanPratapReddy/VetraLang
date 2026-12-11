@@ -1,0 +1,136 @@
+$lang: 6;
+# crypto_forms.vtra : published vectors of the fixed form crypto primitives of _base/crypto/fixed: HMAC-SHA-256 (RFC 4231 case 2),
+# HKDF-SHA-256 (RFC 5869 case 1), Poly1305 (RFC 8439 2.5.2), ChaCha20-Poly1305 (RFC 8439 2.8.2), XChaCha20-Poly1305
+# (draft-irtf-cfrg-xchacha A.3), X25519 (RFC 7748 6.1) and the system random source. The exit status is the number of the failed case.
+$import: ../../../vetra/vdk/vre/vlib/_base/crypto/fixed/wipe_compare;
+$import: ../../../vetra/vdk/vre/vlib/_base/crypto/fixed/mac_derive;
+$import: ../../../vetra/vdk/vre/vlib/_base/crypto/fixed/aead;
+$import: ../../../vetra/vdk/vre/vlib/_base/crypto/fixed/curve;
+$import: ../../../vetra/vdk/vre/vlib/_base/crypto/os_entropy;
+
+$fn: nibble(c: uint64) -> uint64 {
+    $if (c >= 97) { $ret c - 87; }
+    $ret c - 48;
+}
+
+$fn: byte_at(text: ptr, at: uint64) -> uint64 {
+    $var: uint64 v <- 0;
+    $unsafe { v <- load_u8(text + at as int64) as uint64; }
+    $ret v;
+}
+
+# lower case hex text of a pointer into dst; returns the number of bytes
+$fn: unhex(text: ptr, dst: &mut [uint8]) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 hi <- 0;
+    $while (byte_at(text, n * 2) != 0) {
+        hi <- nibble(byte_at(text, n * 2));
+        dst[n] <- ((hi <&s 4) | nibble(byte_at(text, n * 2 + 1))) as uint8;
+        n += 1;
+    }
+    $ret n;
+}
+
+$fn: same(a: &[uint8], text: ptr) -> bool {
+    $var: Arr[uint8:256] want;
+    $var: uint64 n <- unhex(text, &mut want[0:256]);
+    $if (n != a.len()) { $ret false; }
+    $ret crypto_bytes_equal(a, want[0:n]);
+}
+
+$fn: put(text: ptr, dst: &mut [uint8]) -> uint64 {
+    $var: uint64 n <- 0;
+    $while (byte_at(text, n) != 0) { dst[n] <- byte_at(text, n) as uint8; n += 1; }
+    $ret n;
+}
+
+$fn: mac_cases() -> int64 {
+    $var: Arr[uint8:64] key;
+    $var: Arr[uint8:64] msg;
+    $var: Arr[uint8:64] out;
+    $var: Arr[uint8:64] prk;
+    $var: Arr[uint8:64] info;
+    $var: uint64 k <- put("Jefe\0", &mut key[0:64]);
+    $var: uint64 m <- put("what do ya want for nothing?\0", &mut msg[0:64]);
+    crypto_hmac_sha256(key[0:k], msg[0:m], &mut out[0:32]);
+    $if (!same(out[0:32], "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843\0")) { $ret 1; }
+    $if (!crypto_hmac_sha256_verify(key[0:k], msg[0:m], out[0:32])) { $ret 2; }
+    out[31] <- out[31] ^ 1;
+    $if (crypto_hmac_sha256_verify(key[0:k], msg[0:m], out[0:32])) { $ret 3; }
+    k <- unhex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b\0", &mut key[0:64]);
+    m <- unhex("000102030405060708090a0b0c\0", &mut msg[0:64]);
+    $var: uint64 n <- unhex("f0f1f2f3f4f5f6f7f8f9\0", &mut info[0:64]);
+    crypto_hkdf_sha256_extract(msg[0:m], key[0:k], &mut prk[0:32]);
+    $if (!same(prk[0:32], "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5\0")) { $ret 4; }
+    $if (crypto_hkdf_sha256_expand(prk[0:32], info[0:n], &mut out[0:42]) != 0) { $ret 5; }
+    $if (!same(out[0:42], "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865\0")) { $ret 6; }
+    $ret 0;
+}
+
+$fn: aead_cases() -> int64 {
+    $var: Arr[uint8:32] key;
+    $var: Arr[uint8:24] nonce;
+    $var: Arr[uint8:16] aad;
+    $var: Arr[uint8:128] plain;
+    $var: Arr[uint8:144] sealed;
+    $var: Arr[uint8:128] back;
+    $var: Arr[uint8:16] tag;
+    $var: Arr[uint8:64] msg;
+    $var: uint64 m <- put("Cryptographic Forum Research Group\0", &mut msg[0:64]);
+    unhex("85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b\0", &mut key[0:32]);
+    $if (crypto_poly1305(key[0:32], msg[0:m], &mut tag[0:16]) != 0 || !same(tag[0:16], "a8061dc1305136c6c22b8baf0c0127a9\0")) { $ret 11; }
+    $var: uint64 n <- put("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.\0", &mut plain[0:128]);
+    unhex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f\0", &mut key[0:32]);
+    unhex("070000004041424344454647\0", &mut nonce[0:24]);
+    $var: uint64 a <- unhex("50515253c0c1c2c3c4c5c6c7\0", &mut aad[0:16]);
+    $if (crypto_chacha20_poly1305_seal(key[0:32], nonce[0:12], aad[0:a], plain[0:n], &mut sealed[0:144]) != 0) { $ret 12; }
+    $if (!same(sealed[0:16], "d31a8d34648e60db7b86afbc53ef7ec2\0")) { $ret 13; }
+    $if (!same(sealed[n:n + 16], "1ae10b594f09e26a7e902ecbd0600691\0")) { $ret 14; }
+    $if (crypto_chacha20_poly1305_open(key[0:32], nonce[0:12], aad[0:a], sealed[0:n + 16], &mut back[0:128]) != 0 || !crypto_bytes_equal(back[0:n], plain[0:n])) { $ret 15; }
+    sealed[3] <- sealed[3] ^ 1;
+    $if (crypto_chacha20_poly1305_open(key[0:32], nonce[0:12], aad[0:a], sealed[0:n + 16], &mut back[0:128]) != CRYPTO_FIXED_TAG_MISMATCH) { $ret 16; }
+    unhex("404142434445464748494a4b4c4d4e4f5051525354555657\0", &mut nonce[0:24]);
+    $if (crypto_xchacha20_poly1305_seal(key[0:32], nonce[0:24], aad[0:a], plain[0:n], &mut sealed[0:144]) != 0) { $ret 17; }
+    $if (!same(sealed[0:16], "bd6d179d3e83d43b9576579493c0e939\0")) { $ret 18; }
+    $if (!same(sealed[n:n + 16], "c0875924c1c7987947deafd8780acf49\0")) { $ret 19; }
+    crypto_bytes_wipe(&mut back[0:128]);
+    $if (back[0] != 0 || back[5] != 0) { $ret 20; }
+    $if (crypto_xchacha20_poly1305_open(key[0:32], nonce[0:24], aad[0:a], sealed[0:n + 16], &mut back[0:128]) != 0 || !crypto_bytes_equal(back[0:n], plain[0:n])) { $ret 21; }
+    $if (crypto_xchacha20_poly1305_seal(key[0:32], nonce[0:24], aad[0:a], plain[0:n], &mut sealed[0:n + 15]) != CRYPTO_FIXED_NO_ROOM) { $ret 22; }
+    $ret 0;
+}
+
+$fn: curve_cases() -> int64 {
+    $var: Arr[uint8:32] a;
+    $var: Arr[uint8:32] b;
+    $var: Arr[uint8:32] pa;
+    $var: Arr[uint8:32] pb;
+    $var: Arr[uint8:32] shared;
+    unhex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a\0", &mut a[0:32]);
+    unhex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb\0", &mut b[0:32]);
+    $if (crypto_x25519_public(a[0:32], &mut pa[0:32]) != 0 || !same(pa[0:32], "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a\0")) { $ret 31; }
+    $if (crypto_x25519_public(b[0:32], &mut pb[0:32]) != 0 || !same(pb[0:32], "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f\0")) { $ret 32; }
+    $if (crypto_x25519(a[0:32], pb[0:32], &mut shared[0:32]) != 0) { $ret 33; }
+    $if (!same(shared[0:32], "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742\0")) { $ret 34; }
+    crypto_bytes_wipe(&mut pb[0:32]);
+    $if (crypto_x25519(a[0:32], pb[0:32], &mut shared[0:32]) != CRYPTO_FIXED_WEAK_POINT) { $ret 35; }
+    $ret 0;
+}
+
+$fn: random_cases() -> int64 {
+    $var: Arr[uint8:64] a;
+    $var: Arr[uint8:64] b;
+    $var: uint64 v <- 0;
+    $if (crypto_os_random(&mut a[0:64]) != 0 || crypto_os_random(&mut b[0:64]) != 0) { $ret 41; }
+    $if (crypto_bytes_equal(a[0:64], b[0:64])) { $ret 42; }
+    $if (crypto_os_random_below(10, &mut v) != 0 || v >= 10) { $ret 43; }
+    $ret 0;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: int64 r <- mac_cases();
+    $if (r == 0) { r <- aead_cases(); }
+    $if (r == 0) { r <- curve_cases(); }
+    $if (r == 0) { r <- random_cases(); }
+    $ret r;
+}

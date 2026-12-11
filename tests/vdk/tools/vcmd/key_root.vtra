@@ -1,0 +1,58 @@
+$lang: 6;
+# key_root.vtra : which root `vetra keys` hands to the installation key tool: the one the user names, else the one of the installation that
+# holds `vetra`, else none and nothing is started. Only the words are built here; no key tool runs. The installations lie below the folder
+# the test runs in.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../../../../vetra/vdk/tools/vcmd/matrix/report::*;
+$import: ../../../../vetra/vdk/tools/vcmd/matrix/globals::*;
+$import: ../../../../vetra/vdk/tools/vcmd/matrix/protect::*;
+
+$fn: of(tools: str) -> Ctx {
+    $var: Ctx c <- ctx_new();
+    c.tools <- tools;
+    $ret c;
+}
+
+$test: "the root of a release installation is added after the word" {
+    $assert(h_mkdir_all("release/bin/vetra_libexec"));
+    $assert(h_mkdir_all("release/vetra/vdk/tools/vetrac/seal"));
+    $var: Ctx c <- of("release/bin/vetra_libexec");
+    $var: $list[str] given <- ["status", "--keys=elsewhere"];
+    $var: $list[str] words <- [];
+    $assert(key_words(&c, &given, &mut words).length == 0);
+    $assert(words.len() == 3);
+    $assert(words[0] == "status");
+    $assert(words[1] == "--root=release");
+    $assert(words[2] == "--keys=elsewhere");
+}
+
+$test: "a root that the user names is passed alone and unchanged" {
+    $var: Ctx c <- of("");
+    $var: $list[str] given <- ["init", "--root=chosen"];
+    $var: $list[str] words <- [];
+    $assert(key_words(&c, &given, &mut words).length == 0);
+    $assert(words.len() == 2);
+    $assert(words[1] == "--root=chosen");
+    $var: $list[str] empty <- ["init", "--root="];
+    $var: $list[str] none <- [];
+    $assert(key_words(&c, &empty, &mut none).length > 0);
+    $assert(none.len() == 0);
+}
+
+$test: "without a root that can be determined nothing is started" {
+    $assert(h_mkdir_all("loose/vetra_libexec"));
+    $assert(h_mkdir_all("loose/vetra/vdk/tools/vetrac/seal"));
+    $assert(h_mkdir_all("bare/bin/vetra_libexec"));
+    $var: $list[str] places <- ["", "loose/vetra_libexec", "bare/bin/vetra_libexec"];
+    $var: uint64 i <- 0;
+    $while (i < places.len()) {
+        $var: Ctx c <- of(places[i]);
+        $var: $list[str] given <- ["status", "--keys=elsewhere"];
+        $var: $list[str] words <- [];
+        $var: str fault <- key_words(&c, &given, &mut words);
+        $assert(fault.contains("cannot be determined"));
+        $assert(words.len() == 0);
+        i <- i + 1;
+    }
+}

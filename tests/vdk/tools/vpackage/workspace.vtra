@@ -1,0 +1,244 @@
+$lang: 6;
+# workspace.vtra : members of a workspace take dependencies, package values and lint levels from the root; what cannot be taken is refused;
+# add --workspace-dep writes the table of the root. Signatures are made and checked by the installed compiler ($VETRA_ROOT/bin/compl) with
+# a throwaway key. Everything is written below the folder the test runs in.
+
+$import: ../../../../vetra/vdk/tools/vpackage/vpackage::*;
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+
+$const: str SECRET <- "0707070707070707070707070707070707070707070707070707070707070707";
+
+$fn: tool(args: $list[str]) -> int64 {
+    $if (command_begin("") == 0) {
+        $sys_exit(main(args.len() as int64, command_block(&args)));
+    }
+    $ret command_end();
+}
+$fn: first_line() -> str {
+    $var: $list[str] lines <- h_split(text_of("last.out"), 10);
+    assert(lines.len() > 0 && lines[0].length >= 64);
+    $ret lines[0];
+}
+$fn: crypto_one(word: str, a: str) -> str {
+    assert(program([installed_compiler(), "--crypto", word, a], 60) == 0);
+    $ret first_line();
+}
+$fn: asked_hex() -> str {
+    $var: $list[str] lines <- h_split(text_of("last.out"), 10);
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $if (lines[i].starts_with("in hexadecimal: ")) {
+            $ret lines[i].slice(16, lines[i].length);
+        }
+        i <- i + 1;
+    }
+    assert(false);
+    $ret "";
+}
+$fn: plain(folder: str, name: str, version: str) -> void {
+    put(folder + "/registrar.pkg.yml", "{\"$package\":{\"$name\":\"" + name + "\",\"$version\":\"" + version + "\",\"$edition\":\"2026\",\"$license\":\"Apache-2.0\",\"$description\":\"test\"}}\n");
+    put(folder + "/src/lib.vtra", "# " + name + " " + version + "\n");
+}
+$fn: publish(folder: str) -> void {
+    $var: str at <- "--project=" + folder;
+    assert(tool(["vpackage", "publish", at, "--registry=reg"]) == 0);
+    $var: str hex <- asked_hex();
+    assert(program([installed_compiler(), "--crypto", "edsign", SECRET, hex], 60) == 0);
+    $var: str signature <- first_line();
+    assert(tool(["vpackage", "publish", at, "--registry=reg", "--key=" + crypto_one("edpub", SECRET), "--signature=" + signature]) == 0);
+}
+$fn: root_manifest(more: str) -> void {
+    put("space/registrar.pkg.yml", "{\n  \"$workspace\": {\n    \"$members\": [\"apps/*\", \"libs/shared\"],\n    \"$exclude\": [\"apps/old\"],\n    \"$workspace_package\": {\"$version\": \"1.4.0\", \"$edition\": \"2026\", \"$license\": \"Apache-2.0\"},\n    \"$workspace_lints\": {\"unused_var\": \"deny\", \"$missing_tier\": \"allow\"}" + more + "\n  }\n}\n");
+}
+$fn: member(folder: str, name: str, dependencies: str) -> void {
+    put(folder + "/registrar.pkg.yml", "{\"$package\":{\"$name\":\"" + name + "\",\"$version\":{\"workspace\":true},\"$edition\":{\"workspace\":true},\"$license\":{\"workspace\":true},\"$description\":\"test\"},\"$dependencies\":{" + dependencies + "},\"$lints\":{\"workspace\":true}}\n");
+    put(folder + "/src/lib.vtra", "# " + name + "\n");
+}
+$fn: table() -> str {
+    $ret ",\n    \"$workspace_dependencies\": {\n      \"bee\": \"^1.0\",\n      \"shared\": {\"path\": \"libs/shared\"}\n    }";
+}
+$fn: world() -> void {
+    h_remove_tree("reg", 0);
+    h_remove_tree("space", 0);
+    h_remove_tree("bee", 0);
+    h_remove_tree("dee", 0);
+    plain("dee", "dee", "2.1.0");
+    publish("dee");
+    plain("bee", "bee", "1.2.0");
+    publish("bee");
+    root_manifest(table());
+    member("space/apps/one", "one", "\"bee\":{\"workspace\":true},\"shared\":{\"workspace\":true}");
+    member("space/libs/shared", "shared", "");
+    put("trust", "# test key\ned25519 " + crypto_one("edpub", SECRET) + " *\nindex unsigned\n");
+}
+$fn: checked(folder: str) -> int64 {
+    $ret tool(["vpackage", "check", "--project=" + folder]);
+}
+$fn: shared_lock(word: str) -> int64 {
+    $ret tool(["vpackage", word, "--project=space", "--member=apps/one", "--member=libs/shared", "--registry=reg", "--trust=trust"]);
+}
+$fn: wanted(spec: str, more: str) -> int64 {
+    $var: $list[str] args <- ["vpackage", "add", spec, "--workspace-dep", "--project=space", "--registry=reg"];
+    $if (more.length > 0) {
+        args.push(more);
+    }
+    $ret tool(args);
+}
+
+$test: "a member takes its values from the workspace above it" {
+    world();
+    $var: Manifest m <- mf_empty();
+    assert(mf_load("space/apps/one", &mut m) == "");
+    assert(m.version == "1.4.0" && m.license == "Apache-2.0" && m.inherits == 1);
+    assert(m.dependencies.len() == 2);
+    assert(m.dependencies[0].name == "bee" && m.dependencies[0].requirement == "^1.0" && m.dependencies[0].kind == "normal");
+    assert(m.dependencies[1].path == "../../libs/shared");
+    assert(m.lint_rules.len() == 2 && m.lint_rules[0] == "unused_var" && m.lint_levels[0] == "deny");
+    assert(m.lint_rules[1] == "missing_tier" && m.lint_levels[1] == "allow");
+    # from inside the member, and by an absolute path
+    $var: Manifest again <- mf_empty();
+    assert(mf_load(h_join(working_folder(), "space/apps/one"), &mut again) == "" && again.version == "1.4.0");
+    assert(checked("space/apps/one") == 0);
+    assert(text_of("last.out").starts_with("one 1.4.0, 2 dependencies"));
+    assert(shared_lock("sync") == 0);
+    $var: str lock <- text_of("space/pkg.lock");
+    assert(lock.contains("path+libs/shared") && lock.contains("\"bee\""));
+    assert(!lock.contains(working_folder()));
+}
+
+$test: "a manifest without a folder or a workspace takes nothing" {
+    world();
+    $var: $list[uint8] src <- [];
+    assert(h_read_file("space/apps/one/registrar.pkg.yml", MF_MAX_BYTES, &mut src) == H_READ_OK);
+    $var: Manifest m <- mf_empty();
+    assert(mf_parse(&src, &mut m).contains("no workspace above"));
+    # excluded, not listed, and outside every workspace
+    member("space/apps/old", "old", "");
+    assert(checked("space/apps/old") == 3);
+    assert(complained("no workspace above"));
+    member("space/tools/stray", "stray", "");
+    assert(checked("space/tools/stray") == 3);
+    h_remove_tree("lone", 0);
+    member("lone", "lone", "");
+    assert(checked("lone") == 3);
+}
+
+$test: "what a member may not take or state is refused" {
+    world();
+    member("space/apps/one", "one", "\"cee\":{\"workspace\":true}");
+    assert(checked("space/apps/one") == 3);
+    assert(complained("ERR_PKG_005"));
+    member("space/apps/one", "one", "\"bee\":{\"workspace\":true,\"features\":[\"x\"]}");
+    assert(checked("space/apps/one") == 3);
+    assert(complained("ERR_PKG_002"));
+    member("space/apps/one", "one", "\"bee\":{\"workspace\":true,\"version\":\"^2\"}");
+    assert(checked("space/apps/one") == 3);
+    member("space/apps/one", "one", "\"bee\":{\"workspace\":false}");
+    assert(checked("space/apps/one") == 3);
+    assert(complained("can only be true"));
+    put("space/apps/one/registrar.pkg.yml", "{\"$package\":{\"$name\":{\"workspace\":true},\"$version\":\"1.0.0\",\"$edition\":\"2026\"}}\n");
+    assert(checked("space/apps/one") == 3);
+    assert(complained("cannot be taken"));
+    put("space/apps/one/registrar.pkg.yml", "{\"$package\":{\"$name\":\"one\",\"$version\":\"1.0.0\",\"$edition\":\"2026\",\"$repository\":{\"workspace\":true}}}\n");
+    assert(checked("space/apps/one") == 3);
+    assert(complained("states no $repository"));
+    put("space/apps/one/registrar.pkg.yml", "{\"$package\":{\"$name\":\"one\",\"$version\":\"1.0.0\",\"$edition\":\"2026\"},\"$lints\":{\"workspace\":true,\"unused_var\":\"warn\"}}\n");
+    assert(checked("space/apps/one") == 3);
+    put("space/apps/one/registrar.pkg.yml", "{\"$package\":{\"$name\":\"one\",\"$version\":\"1.0.0\",\"$edition\":\"2026\"},\"$lints\":{\"unused_var\":\"loud\"}}\n");
+    assert(checked("space/apps/one") == 3);
+    assert(complained("allow, warn, deny or forbid"));
+    put("space/apps/one/registrar.pkg.yml", "{\"$package\":{\"$name\":\"one\",\"$version\":\"1.0.0\",\"$edition\":\"2026\"},\"$lints\":{\"unused_var\":\"warn\"}}\n");
+    assert(checked("space/apps/one") == 0);
+}
+
+$test: "a faulty workspace table refuses every member that takes from it" {
+    world();
+    root_manifest(",\n    \"$workspace_dependencies\": {\"bee\": {\"workspace\": true}}");
+    assert(checked("space/apps/one") == 3);
+    assert(complained("ERR_PKG_002"));
+    root_manifest(",\n    \"$shared_settings\": {}");
+    assert(checked("space/apps/one") == 3);
+    put("space/registrar.pkg.yml", "{\"$workspace\":{\"$members\":[\"apps/*\"],\"$workspace_package\":{\"$min_vetra\":\"1.0.0\"}}}\n");
+    assert(checked("space/apps/one") == 3);
+    assert(complained("$min_vetra"));
+    put("space/registrar.pkg.yml", "{\"$workspace\":{\"$members\":[\"apps/*\"],}\n");
+    assert(checked("space/apps/one") == 3);
+    assert(complained("the workspace at "));
+}
+
+$fn: rooted(package: str, lints: str) -> str {
+    put("rooted/registrar.pkg.yml", "{" + package + "\"$workspace\":{\"$members\":[\"a\"],\"$workspace_lints\":{\"unused_variables\":\"deny\"}},\"$lints\":" + lints + "}\n");
+    $var: $list[uint8] src <- [];
+    assert(h_read_file("rooted/registrar.pkg.yml", MF_MAX_BYTES, &mut src) == H_READ_OK);
+    $var: Shared shared <- mf_shared_none();
+    $var: $list[Dependency] declared <- [];
+    $var: str fault <- mf_workspace(&src, &mut shared, &mut declared);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: Manifest m <- mf_empty();
+    assert(mf_own_lints(&shared, &mut m) == "");
+    assert(m.lint_rules.len() == 1);
+    $ret m.lint_rules[0] + "=" + m.lint_levels[0];
+}
+
+$test: "the root of a rooted workspace states levels of its own" {
+    $var: str package <- "\"$package\":{\"$name\":\"top\",\"$version\":\"1.0.0\",\"$edition\":\"2026\"},";
+    assert(rooted(package, "{\"non_snake_case\":\"allow\"}") == "non_snake_case=allow");
+    assert(rooted(package, "{\"workspace\":true}") == "unused_variables=deny");
+    assert(rooted(package, "{\"non_snake_case\":\"loud\"}").contains("allow, warn, deny or forbid"));
+    assert(rooted(package, "{\"workspace\":false}").contains("can only be true"));
+    assert(rooted("", "{\"non_snake_case\":\"allow\"}").contains("no $package"));
+}
+
+$test: "a package that takes from its workspace is not published" {
+    world();
+    assert(tool(["vpackage", "publish", "--project=space/libs/shared", "--registry=reg"]) == 3);
+    assert(complained("ERR_PKG_016"));
+    assert(tool(["vpackage", "check", "--publish", "--project=space/libs/shared"]) == 3);
+}
+
+$test: "add --workspace-dep writes the table of the root and nothing else" {
+    world();
+    root_manifest("");
+    $var: str before <- text_of("space/registrar.pkg.yml");
+    assert(wanted("dee@^2.0", "--locked") == 3);
+    assert(wanted("dee@what", "") == 3);
+    assert(complained("ERR_PKG_004"));
+    assert(wanted("std", "") == 3);
+    assert(wanted("dee", "--dev") == 2);
+    assert(wanted("dee", "--member=libs/shared") == 2);
+    assert(tool(["vpackage", "remove", "dee", "--workspace-dep", "--project=space"]) == 2);
+    assert(text_of("space/registrar.pkg.yml") == before);
+    # the table is made when there is none; without a requirement the newest release is taken
+    assert(wanted("dee", "") == 8);
+    assert(complained("would be read unsigned"));
+    assert(wanted("dee", "--trust=trust") == 0);
+    assert(text_of("space/registrar.pkg.yml").contains("\"$workspace_dependencies\": {\"dee\": \"^2.1.0\"}"));
+    assert(wanted("bee@^1.0", "") == 0);
+    $var: str after <- text_of("space/registrar.pkg.yml");
+    assert(after.contains("\"bee\": \"^1.0\"") && after.contains("\"$workspace_lints\""));
+    assert(wanted("bee@^1.1", "") == 3);
+    assert(complained("already"));
+    assert(text_of("space/registrar.pkg.yml") == after);
+    assert(!present("space/pkg.lock"));
+    member("space/apps/one", "one", "\"dee\":{\"workspace\":true}");
+    assert(shared_lock("sync") == 0);
+    assert(text_of("space/pkg.lock").contains("\"dee\""));
+    # a manifest that is no workspace root is left alone
+    assert(tool(["vpackage", "add", "bee@^1", "--workspace-dep", "--project=bee"]) == 3);
+    assert(complained("$workspace"));
+}
+
+$test: "add and remove edit a member that takes from the workspace" {
+    world();
+    assert(shared_lock("sync") == 0);
+    $var: str one <- text_of("space/libs/shared/registrar.pkg.yml");
+    assert(tool(["vpackage", "add", "dee@^2", "--project=space", "--member=apps/one", "--member=libs/shared", "--edit=libs/shared", "--registry=reg", "--trust=trust"]) == 0);
+    assert(text_of("space/libs/shared/registrar.pkg.yml").contains("dee"));
+    assert(tool(["vpackage", "remove", "dee", "--project=space", "--member=apps/one", "--member=libs/shared", "--edit=libs/shared", "--registry=reg", "--trust=trust"]) == 0);
+    $var: Manifest m <- mf_empty();
+    assert(mf_load("space/libs/shared", &mut m) == "" && m.dependencies.len() == 0);
+    assert(one.length > 0);
+}

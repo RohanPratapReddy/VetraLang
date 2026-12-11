@@ -1,0 +1,42 @@
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Arr[uint8:32] a; $var: Arr[uint8:32] b; $var: Arr[uint8:32] d;
+    $var: Arr[uint8:64] e; $var: Arr[uint8:64] f; $var: Arr[uint8:64] g;
+    $var: int64 bad <- 0;
+    $var: int64 k <- 0;
+    $while (k < 32) { a[k] <- ((k * 7 + 3) & 255) as uint8; b[k] <- ((k * 11 + 100) & 255) as uint8; k <- k + 1; }
+    $while (k < 64) { k <- k + 1; }
+    k <- 0;
+    $while (k < 64) { e[k] <- ((k * 5 + 1) & 255) as uint8; f[k] <- ((k * 3 + 250) & 255) as uint8; k <- k + 1; }
+    # lane-wise operations on 32 byte blocks
+    __simd32_add8__((&d) as ptr, (&a) as ptr, (&b) as ptr);
+    k <- 0;
+    $while (k < 32) { $if (d[k] != (((a[k] as int64) + (b[k] as int64)) & 255) as uint8) { bad <- bad + 1; } k <- k + 1; }
+    __simd32_xor__((&d) as ptr, (&a) as ptr, (&b) as ptr);
+    k <- 0;
+    $while (k < 32) { $if (d[k] != ((a[k] as int64) ^ (b[k] as int64)) as uint8) { bad <- bad + 1; } k <- k + 1; }
+    __simd32_cmpeq8__((&d) as ptr, (&a) as ptr, (&a) as ptr);
+    k <- 0;
+    $while (k < 32) { $if (d[k] != 255) { bad <- bad + 1; } k <- k + 1; }
+    # 64 byte blocks
+    __simd64_sub8__((&g) as ptr, (&e) as ptr, (&f) as ptr);
+    k <- 0;
+    $while (k < 64) { $if (g[k] != (((e[k] as int64) + 256 - (f[k] as int64)) & 255) as uint8) { bad <- bad + 1; } k <- k + 1; }
+    # lanes
+    $if (__simd32_lane8_20__((&a) as ptr) != a[20]) { bad <- bad + 1; }
+    $if (__simd64_lane8_63__((&e) as ptr) != e[63]) { bad <- bad + 1; }
+    $var: int64 sum <- 0;
+    k <- 0;
+    $while (k < 32) { sum <- sum + a[k]; k <- k + 1; }
+    $if (__simd32_reduce_add8__((&a) as ptr) != (sum & 255) as uint8) { bad <- bad + 1; }
+    __simd32_put8_31__((&d) as ptr, (&a) as ptr, 77 as uint8);
+    $if (d[31] != 77 || d[30] != a[30] || d[0] != a[0]) { bad <- bad + 1; }
+    __simd32_zip_hi8__((&d) as ptr, (&a) as ptr, (&b) as ptr);
+    k <- 0;
+    $while (k < 16) { $if (d[2 * k] != a[16 + k] || d[2 * k + 1] != b[16 + k]) { bad <- bad + 1; } k <- k + 1; }
+    # sign bits of 32 bytes
+    k <- 0;
+    $while (k < 32) { d[k] <- 0; k <- k + 1; }
+    d[0] <- 128; d[31] <- 255; d[9] <- 200;
+    $if (__simd32_movemask__((&d) as ptr) != 2147484161) { bad <- bad + 1; }
+    $ret bad;
+}

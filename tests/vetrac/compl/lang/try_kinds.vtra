@@ -1,0 +1,42 @@
+$fn: thrower(int64 k, int64 v) -> int64 {
+    $throw k, v;
+}
+$fn: classify(int64 k, int64 v) -> int64 {
+    $var: int64 r <- 0;
+    $try { thrower(k, v); }
+    $catch (a: 1) { r <- 10 + a; }
+    $catch (b: 2, kk) { r <- 20 + b + kk; }
+    $catch (c) $except (c > 100) { r <- 1000 + c; }
+    $catch (d, kd) { r <- 5000 + d + kd; }
+    $ret r;
+}
+$fn: inner_one(int64 k, int64 v) -> int64 {
+    $var: int64 r <- 0;
+    $try { thrower(k, v); } $catch (x: 1) { r <- x; }
+    $ret r;
+}
+$fn: outer(int64 k, int64 v) -> int64 {
+    $var: int64 r <- 0;
+    $try { r <- inner_one(k, v); }
+    $catch (e: 2) { r <- 300 + e; }
+    $catch (e2, kk) { r <- 400 + e2 + kk; }
+    $ret r;
+}
+$fn: replaced(int64 v) -> int64 {
+    $var: int64 r <- 0;
+    $try {
+        $try { $throw 4, v; } $catch (a: 4) { $throw 6, a + 1; }
+    } $catch (b: 6) { r <- b; }
+    $ret r;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (classify(1, 5) != 15) { $ret 1; }
+    $if (classify(2, 7) != 29) { $ret 2; }
+    $if (classify(3, 200) != 1200) { $ret 3; }
+    $if (classify(3, 50) != 5053) { $ret 4; }
+    $if (outer(1, 9) != 9) { $ret 5; }
+    $if (outer(2, 4) != 304) { $ret 6; }
+    $if (outer(7, 5) != 412) { $ret 7; }
+    $if (replaced(10) != 11) { $ret 8; }
+    $ret 0;
+}

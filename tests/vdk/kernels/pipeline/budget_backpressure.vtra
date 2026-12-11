@@ -1,0 +1,46 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (kernel_boot_storage() != R_OK || waitlist_boot() != R_OK) { $ret 1; }
+    rl_boot();
+    # a small budget: the base plus room for one more task chunk only
+    pl_set_budget(200000);
+    $var: uint64 made <- 0;
+    $var: uint64 refused <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 1200) {
+        $var: uint64 t <- task_new(LANE_STANDARD, i, 0, 0);
+        $if (t == NIL) { refused <- refused + 1; } $else { made <- made + 1; }
+        i <- i + 1;
+    }
+    $if (made < 256 || made >= 1200 || refused == 0) { $ret 2; }
+    $if (bud_denied == 0) { $ret 3; }
+    $var: FootprintReport r <- pl_footprint_report();
+    $if (r.committed > 200000) { $ret 4; }
+    # the denial is backpressure: the rate limiter sees a saturated queue
+    pipe_sizing_tick();
+    $if (rl_queue < 900 || rl_factor() > 100) { $ret 5; }
+    # pressure: no growth at all, the hook says so
+    pl_on_pressure(2);
+    $if (pl_can_grow(1)) { $ret 6; }
+    $if (rl_throttle_div[RC_SPAWN] != 2) { $ret 7; }
+    pl_on_pressure(3);
+    $if (fallback_requested != 1) { $ret 8; }
+    pl_on_pressure(0);
+    $if (rl_throttle_div[RC_SPAWN] != 1 || rl_pressure != 0) { $ret 9; }
+    # a larger budget again: growth resumes
+    pl_set_budget(8000000);
+    $var: uint64 more <- 0;
+    i <- 0;
+    $while (i < 300) { $if (task_new(LANE_STANDARD, i, 0, 0) != NIL) { more <- more + 1; } i <- i + 1; }
+    $if (more != 300) { $ret 10; }
+    # the release hook gives chunks back down to a target once the tasks are gone
+    $var: uint64 row <- 0;
+    $var: uint64 lim <- task_rows_limit();
+    $while (row < lim) { $if (task_state_now(row) == TS_NEW) { task_release(row); } row <- row + 1; }
+    $var: uint64 got <- pl_release_shrink(0);
+    $if (got == 0) { $ret 11; }
+    $var: FootprintReport r2 <- pl_footprint_report();
+    $if (r2.task_chunks != 1 || r2.committed >= r.committed) { $ret 12; }
+    $ret 0;
+}

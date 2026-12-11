@@ -1,0 +1,21 @@
+$lang: 6;
+# java_refused.vtra : class files with constructs outside the supported set are refused with the text the first line of their source asks for;
+# class files that are cut or altered are lowered or refused, never a crash.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+$import: harness::*;
+
+$fn: main() -> int64 {
+    $var: $list[str] names <- stems("java/refused", ".java");
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: str name <- names[i];
+        $var: str input <- name + ".class";
+        copy_file(fixture("java/refused/" + input), input);
+        refused(input, ["java", input], expectation(fixture("java/refused/" + name + ".java"), "// expect: ", "ERR_TRL"));
+        i <- i + 1;
+    }
+    survives_damage("damaged class files", ["java", "damaged.class"], fixture("java/accepted/Arithmetic.class"), "damaged.class", 300, false);
+    $ret finish();
+}

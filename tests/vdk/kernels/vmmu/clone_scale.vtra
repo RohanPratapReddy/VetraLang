@@ -1,0 +1,49 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit(ARCH_X86_4, 4, 2048);
+    $var: int64 t <- g_tok;
+    $var: int64 mx <- hd(m, H_CLONE_MAX);
+    $if (mx < 4 || hd(m, H_CLONES) != 1) { $ret 1; }
+    $if (vmmu_clone_signal(m, 9, 500, 1) != 0 - E_FORBIDDEN_GOT_ACCESS || vmmu_clone_signal(m, t, 2000, 1) != 0 - E_POLICY_INVALID) { $ret 2; }
+    # a quiet ring does not spawn; a rising fill above the mark doubles the clones up to the bound
+    $var: int64 now <- 10;
+    $var: int64 i <- 0;
+    $while (i < 5) { vmmu_clone_signal(m, t, 100, now); now <- now + 10; i <- i + 1; }
+    $if (hd(m, H_CLONES) != 1) { $ret 3; }
+    $var: int64 seen <- 1;
+    i <- 0;
+    $while (i < 30) {
+        vmmu_clone_signal(m, t, 950, now);
+        now <- now + 10;
+        $if (hd(m, H_CLONES) > seen) { $if (hd(m, H_CLONES) != mm_min(seen * 2, mx)) { $ret 4; } seen <- hd(m, H_CLONES); }
+        i <- i + 1;
+    }
+    $if (hd(m, H_CLONES) != mx) { $ret 5; }
+    # a saturated burst with every clone busy is the pool exhausted error
+    $var: int64 sat <- 0;
+    i <- 0;
+    $while (i < 10) { $if (vmmu_clone_signal(m, t, 1000, now) == 0 - E_CLONE_POOL_EXHAUSTED) { sat <- 1; } now <- now + 10; i <- i + 1; }
+    $if (sat != 1) { $ret 6; }
+    # shards: the high bits of the hash select a live clone
+    $if (vmmu_clone_shard(m, 0x0500000000000000) != 5 % mx || vmmu_clone_shard(m, 0) != 0) { $ret 7; }
+    # heartbeats: a clone that is silent for more than 50 us loses its lease and its shards go to the next clone
+    $var: int64 b <- 1;
+    $while (b < mx) { vmmu_clone_beat(m, b, 1000000); b <- b + 1; }
+    $if (vmmu_clone_watch(m, t, 1000040) != 0) { $ret 8; }
+    vmmu_clone_beat(m, 1, 1000100);
+    $if (vmmu_clone_watch(m, t, 1000130) != mx - 2) { $ret 9; }
+    $if (hd(m, H_STAT_REVOKED) != mx - 2 || hd(m, H_STAT_STEALS) != mx - 2) { $ret 10; }
+    $if (vmmu_clone_beat(m, 2, 1000200) == 0) { $ret 11; }
+    $if (vmmu_clone_shard(m, 0x0200000000000000) == 2) { $ret 12; }
+    # quiet time: after 500 ms below the solo mark the clones halve, once per cooldown
+    now <- now + 100;
+    $var: int64 start <- hd(m, H_CLONES);
+    i <- 0;
+    $while (i < 60) { vmmu_clone_signal(m, t, 0, now); now <- now + 10; i <- i + 1; }
+    $if (hd(m, H_CLONES) >= start || hd(m, H_CLONES) < 1) { $ret 13; }
+    i <- 0;
+    $while (i < 400) { vmmu_clone_signal(m, t, 0, now); now <- now + 10; i <- i + 1; }
+    $if (hd(m, H_CLONES) != 1) { $ret 14; }
+    $ret 0;
+}

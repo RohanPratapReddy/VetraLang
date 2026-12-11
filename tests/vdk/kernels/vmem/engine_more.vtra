@@ -1,0 +1,83 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    $var: int64 t <- vm_attach_tenant(2001);
+    $var: int64 t2 <- vm_attach_tenant(2002);
+    # collector: a rooted chain survives, garbage is freed, old to young store is remembered
+    $var: int64 a <- vm_gc_alloc(t, 2, 3);
+    $var: int64 b <- vm_gc_alloc(t, 2, 3);
+    $var: int64 junk <- vm_gc_alloc(t, 2, 3);
+    $if (a < 0 || b < 0 || junk < 0) { $ret 2; }
+    $if (vm_gc_set(a, 0, b) < 0) { $ret 3; }
+    $if (vm_gc_root_add(a) < 0) { $ret 4; }
+    $if (vm_gc_minor() != 1) { $ret 5; }
+    $if (vm_gc_obj(junk) as int64 != 0) { $ret 6; }
+    $if (vm_gc_obj(b) as int64 == 0) { $ret 7; }
+    vm_gc_minor();
+    $if (vm_gc_stat(1) < 2) { $ret 8; }
+    $var: int64 c <- vm_gc_alloc(t, 1, 1);
+    $if (vm_gc_set(b, 1, c) < 0) { $ret 9; }
+    $if (vm_gc_stat(6) < 1) { $ret 10; }
+    vm_gc_minor();
+    $if (vm_gc_obj(c) as int64 == 0) { $ret 11; }
+    $if (vm_gc_set(a, 5, 0) != 0 - 8305 && vm_gc_set(a, 5, 0) >= 0) { $ret 12; }
+    vm_gc_root_remove(a);
+    $var: int64 st <- 1;
+    $var: int64 guard <- 0;
+    $while (st == 1 && guard < 100) { st <- vm_gc_step(2); guard <- guard + 1; }
+    $if (vm_gc_obj(a) as int64 != 0 || vm_gc_obj(c) as int64 != 0) { $ret 13; }
+    # borrows
+    $var: int64 h <- vm_alloc(t, 1000, 2, 8);
+    $var: int64 s1 <- vm_borrow(t, h, BK_SHARED, 1);
+    $var: int64 s2 <- vm_borrow(t, h, BK_SHARED, 1);
+    $if (s1 < 0 || s2 < 0) { $ret 14; }
+    $if (vm_borrow(t, h, BK_EXCL, 1) >= 0) { $ret 15; }
+    vm_borrow_release(s1); vm_borrow_release(s2);
+    $var: int64 e1 <- vm_borrow(t, h, BK_EXCL, 1);
+    $if (e1 < 0) { $ret 16; }
+    $if (vm_borrow(t, h, BK_SHARED, 1) >= 0) { $ret 17; }
+    $if (vm_move(t, t2, h) >= 0) { $ret 18; }
+    vm_borrow_release(e1);
+    $var: ptr sp <- $sys_mmap(4096) as ptr;
+    $if (vm_borrow_split(t, h, 500, 1, sp) < 0) { $ret 19; }
+    $if (vm_borrow_range(t, h, BK_SHARED, 100, 10, 1) >= 0) { $ret 20; }
+    vm_borrow_release(vm_rd(sp, 0)); vm_borrow_release(vm_rd(sp, 8));
+    $var: int64 rs <- vm_borrow_reserve(t, h, 1);
+    $if (rs < 0 || vm_borrow_activate(rs) < 0) { $ret 21; }
+    vm_borrow_release(rs);
+    $if (vm_move(t, t2, h) < 0) { $ret 22; }
+    $if (vm_use_check(t, h) >= 0) { $ret 23; }
+    # regions
+    $var: int64 rg <- vm_region_open(t, 0);
+    $var: int64 rg2 <- vm_region_open(t, rg);
+    $var: int64 ro <- vm_region_alloc(rg2, 256, 2);
+    $if (ro < 0) { $ret 24; }
+    $var: int64 hold <- vm_borrow(t, ro, BK_SHARED, 1);
+    $if (vm_region_close(rg2) >= 0) { $ret 25; }
+    vm_borrow_release(hold);
+    $if (vm_region_close(rg2) < 0) { $ret 26; }
+    $if (vm_region_close(rg) < 0) { $ret 27; }
+    # traffic controller
+    $var: int64 g <- vm_alloc(t, 512, 2, 8);
+    $if (vm_route(UNIT_CPU, g) != ROUTE_DIRECT) { $ret 28; }
+    $var: ptr buf <- $sys_mmap(4096) as ptr;
+    $if (vm_cross_fetch(UNIT_CPU, vm_ptr_of(g), 64, buf, 1) < 0) { $ret 29; }
+    $if (vm_tc_routes(ROUTE_DIRECT) < 1) { $ret 30; }
+    $if (vm_addr_check_collisions() != 0) { $ret 31; }
+    # clones: doubling on a rising fill, drain of the newest half after half a second of calm
+    vm_clone_configure(1, 750, 250, 500, 1, 8);
+    $if (vm_clone_scale(900, 10) != 2) { $ret 32; }
+    $if (vm_clone_scale(950, 20) != 4) { $ret 33; }
+    $var: int64 tm <- 30;
+    $while (tm < 200) { vm_clone_scale(0, tm); tm <- tm + 20; }
+    $if (vm_clone_count() != 4) { $ret 34; }
+    $while (tm < 800) { vm_clone_scale(0, tm); tm <- tm + 20; }
+    $if (vm_clone_count() != 2) { $ret 35; }
+    $if (vm_clone_fault() >= 0 || vm_clone_count() != 1) { $ret 36; }
+    # population and huge pages
+    $if (vm_populate(g, POP_EAGER) < 1) { $ret 37; }
+    $ret 0;
+}

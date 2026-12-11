@@ -1,0 +1,124 @@
+$lang: 6;
+# codec_forms.vtra : published checksum values, LZ4 frame and DEFLATE round trips of _base/encoding/compression in the fixed form, so that
+# both compl and mvc build it. The exit status is the number of the failed case.
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/compression/errors;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/compression/support/checksum;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/compression/block/lz_four;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/compression/flate/deflate;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/compression/flate/inflate;
+
+$static: CompLz4 lz;
+
+$fn: checksum_cases() -> int64 {
+    $var: Arr[uint8:9] digits;
+    $var: uint64 i <- 0;
+    $while (i < 9) { digits[i] <- (49 + i) as uint8; i += 1; }
+    $if (compress_crc32(0, digits[0:9]) != 0xCBF43926) { $ret 1; }
+    $if (compress_crc32c(0, digits[0:9]) != 0xE3069283) { $ret 2; }
+    $if (compress_crc64(0, digits[0:9]) != 0x995DC9BBDF1939FA) { $ret 3; }
+    $if (compress_adler32(1, digits[0:9]) != 0x091E01DE) { $ret 4; }
+    $if (compress_xxh32(0, digits[0:0]) != 0x02CC5D05) { $ret 5; }
+    $if (compress_xxh64(0, digits[0:0]) != 0xEF46DB3751D8E999) { $ret 6; }
+    $var: uint64 head <- compress_crc32(0, digits[0:4]);
+    $var: uint64 tail <- compress_crc32(0, digits[4:9]);
+    $if (compress_crc32_combine(head, tail, 5) != 0xCBF43926) { $ret 7; }
+    head <- compress_adler32(1, digits[0:4]);
+    tail <- compress_adler32(1, digits[4:9]);
+    $if (compress_adler32_combine(head, tail, 5) != 0x091E01DE) { $ret 8; }
+    $if ((compress_bzcrc_update(0xFFFFFFFF, digits[0:9]) ^ 0xFFFFFFFF) != 0xFC891918) { $ret 9; }
+    $ret 0;
+}
+
+$fn: same_bytes(a: &[uint8], b: &[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn: lz_cases(ws: &mut CompLz4) -> int64 {
+    $var: Arr[uint8:4096] plain;
+    $var: Arr[uint8:8192] packed;
+    $var: Arr[uint8:4096] back;
+    $var: uint64 i <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 got <- 0;
+    $while (i < 4096) { plain[i] <- ((i % 251) ^ (i // 97)) as uint8; i += 1; }
+    $if (compress_lz4_frame_compress(ws, plain[0:4096], &mut packed[0:8192], 4, true, true, true, true, 0, &mut len) != 0) { $ret 11; }
+    $if (len == 0 || len >= 4096) { $ret 12; }
+    $if (compress_lz4_frame_decompress(packed[0:len], &mut back[0:4096], plain[0:0], 0, &mut got) != 0) { $ret 13; }
+    $if (got != 4096 || !same_bytes(plain[0:4096], back[0:4096])) { $ret 14; }
+    # one changed byte inside the first block is found by the block checksum
+    packed[24] <- packed[24] ^ 1;
+    $if (compress_lz4_frame_decompress(packed[0:len], &mut back[0:4096], plain[0:0], 0, &mut got) == 0) { $ret 15; }
+    $if (compress_lz4_compress_hc(ws, plain[0:4096], &mut packed[0:8192], 9, &mut len) != 0) { $ret 16; }
+    back[4095] <- 0;
+    $if (compress_lz4_decompress(packed[0:len], &mut back[0:4096], 0, &mut got) != 0 || got != 4096) { $ret 17; }
+    $if (!same_bytes(plain[0:4096], back[0:4096])) { $ret 20; }
+    $if (compress_lz4_decompress_partial(packed[0:len], &mut back[0:4096], 100, &mut got) != 0 || got != 100) { $ret 18; }
+    $if (compress_lz4_decompress(packed[0:len], &mut back[0:100], 0, &mut got) != ERR_COMP_DST_BUFFER_TOO_SMALL) { $ret 19; }
+    $ret 0;
+}
+
+$static: CompDeflate df;
+
+# the raw DEFLATE stream of "hello" as zlib writes it
+$const: Arr[uint8:7] HELLO <- [0xCB, 0x48, 0xCD, 0xC9, 0xC9, 0x07, 0x00];
+
+$fn: flate_round(ws: &mut CompDeflate, plain: &[uint8], packed: &mut [uint8], back: &mut [uint8], level: int64, strategy: uint64) -> uint64 {
+    $var: uint64 len <- 0;
+    $var: uint64 got <- 0;
+    $var: uint64 end <- 0;
+    $if (compress_deflate_raw(ws, plain, packed, level, strategy, &mut len) != 0 || len == 0) { $ret 0; }
+    $if (compress_inflate_raw(packed[0:len], 0, back, plain[0:0], 0, &mut end, &mut got) != 0) { $ret 0; }
+    $if (end != len || got != plain.len() || !same_bytes(plain, back[0:got])) { $ret 0; }
+    $ret len;
+}
+
+$static: Arr[uint8:200000] big;
+$static: Arr[uint8:210000] big_packed;
+$static: Arr[uint8:200000] big_back;
+
+$fn: flate_big(ws: &mut CompDeflate, plain: &mut [uint8], packed: &mut [uint8], back: &mut [uint8]) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 x <- 12345;
+    $var: uint64 len <- 0;
+    # text like stretches and noise, so that stored, fixed and dynamic blocks all occur
+    $while (i < plain.len()) {
+        x <- (x * 1103515245 + 12345) % 2147483648;
+        $if (i < 70000) { plain[i] <- (97 + (i % 13) + (x % 3)) as uint8; }
+        $else $if (i < 140000) { plain[i] <- ((x >&s 16) & 255) as uint8; }
+        $else { plain[i] <- 65; }
+        i += 1;
+    }
+    $if (flate_round(ws, plain, packed, back, 0, 0) == 0) { $ret 31; }
+    $if (flate_round(ws, plain, packed, back, 1, 0) == 0) { $ret 32; }
+    len <- flate_round(ws, plain, packed, back, 6, 0);
+    $if (len == 0 || len >= 150000) { $ret 33; }
+    $if (flate_round(ws, plain, packed, back, 9, 1) == 0) { $ret 34; }
+    $if (flate_round(ws, plain, packed, back, 6, 2) == 0) { $ret 35; }
+    $if (flate_round(ws, plain, packed, back, 6, 3) == 0) { $ret 36; }
+    $if (flate_round(ws, plain, packed, back, 6, 4) == 0) { $ret 37; }
+    $if (compress_deflate_raw(ws, plain, &mut packed[0:100], 6, 0, &mut len) != ERR_COMP_DST_BUFFER_TOO_SMALL) { $ret 38; }
+    $ret 0;
+}
+
+$fn: flate_small() -> int64 {
+    $var: Arr[uint8:7] src;
+    $var: Arr[uint8:16] out;
+    $var: uint64 i <- 0;
+    $var: uint64 got <- 0;
+    $while (i < 7) { src[i] <- HELLO[i]; i += 1; }
+    $if (compress_inflate(src[0:7], &mut out[0:16], 0, &mut got) != 0 || got != 5) { $ret 21; }
+    $if (out[0] != 104 || out[1] != 101 || out[2] != 108 || out[3] != 108 || out[4] != 111) { $ret 22; }
+    $if (compress_inflate(src[0:4], &mut out[0:16], 0, &mut got) != ERR_COMP_TRUNCATED_STREAM) { $ret 23; }
+    $if (compress_inflate(src[0:7], &mut out[0:3], 0, &mut got) != ERR_COMP_DST_BUFFER_TOO_SMALL) { $ret 24; }
+    $ret 0;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: int64 r <- checksum_cases();
+    $if (r == 0) { $unsafe { r <- lz_cases(&mut lz); } }
+    $if (r == 0) { r <- flate_small(); }
+    $if (r == 0) { $unsafe { r <- flate_big(&mut df, &mut big[0:200000], &mut big_packed[0:210000], &mut big_back[0:200000]); } }
+    $ret r;
+}

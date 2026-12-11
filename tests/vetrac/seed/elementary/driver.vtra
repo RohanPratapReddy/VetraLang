@@ -1,0 +1,60 @@
+# Test driver: reads 16-byte records (x, y) from standard input, applies the function chosen by argv[1], writes 8-byte results.
+$fn: fn_apply(int64 id, double x, double y) -> double {
+    $if (id == 0) { $ret kern_exp(x); }
+    $if (id == 1) { $ret kern_expm1(x); }
+    $if (id == 2) { $ret kern_exp2(x); }
+    $if (id == 3) { $ret kern_exp10(x); }
+    $if (id == 4) { $ret kern_log(x); }
+    $if (id == 5) { $ret kern_log1p(x); }
+    $if (id == 6) { $ret kern_log2(x); }
+    $if (id == 7) { $ret kern_log10(x); }
+    $if (id == 8) { $ret kern_sin(x); }
+    $if (id == 9) { $ret kern_cos(x); }
+    $if (id == 10) { $ret kern_tan(x); }
+    $if (id == 11) { $ret kern_atan(x); }
+    $if (id == 12) { $ret kern_atan2(x, y); }
+    $if (id == 13) { $ret kern_asin(x); }
+    $if (id == 14) { $ret kern_acos(x); }
+    $if (id == 15) { $ret kern_sinh(x); }
+    $if (id == 16) { $ret kern_cosh(x); }
+    $if (id == 17) { $ret kern_tanh(x); }
+    $if (id == 18) { $ret kern_asinh(x); }
+    $if (id == 19) { $ret kern_acosh(x); }
+    $if (id == 20) { $ret kern_atanh(x); }
+    $if (id == 21) { $ret kern_cbrt(x); }
+    $if (id == 22) { $ret kern_hypot(x, y); }
+    $if (id == 23) { $ret kern_fmod(x, y); }
+    $if (id == 24) { $ret kern_pow(x, y); }
+    $if (id == 25) { $ret kern_ldexp(x, to_int(y)); }
+    $if (id == 26) { $ret kern_frexp_mant(x); }
+    $if (id == 27) { $ret to_double(kern_frexp_exp(x)); }
+    $if (id == 28) { $ret kern_erf(x); }
+    $if (id == 29) { $ret kern_erfc(x); }
+    $if (id == 30) { $ret kern_lgamma(x); }
+    $ret 0.0;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr arg <- load_i64(argv + 8);
+    $var: int64 id <- 0;
+    $var: int64 i <- 0;
+    $while (load_u8(arg + i) != 0) { id <- id * 10 + (load_u8(arg + i) - 48); i <- i + 1; }
+    $var: ptr buf <- $sys_mmap(1048576);
+    $var: ptr out <- $sys_mmap(1048576);
+    $var: int64 n <- 0;
+    $var: int64 got <- 1;
+    $while (got > 0) {
+        got <- $sys_read(0, buf + n, 1048576 - n);
+        $if (got > 0) { n <- n + got; }
+    }
+    $var: int64 cnt <- n // 16;
+    $var: int64 k <- 0;
+    $while (k < cnt) {
+        $var: double x <- load_f64(buf + k * 16);
+        $var: double y <- load_f64(buf + k * 16 + 8);
+        store_f64(out + k * 8, fn_apply(id, x, y));
+        k <- k + 1;
+    }
+    $var: int64 w <- $sys_write(1, out, cnt * 8);
+    $ret 0;
+}

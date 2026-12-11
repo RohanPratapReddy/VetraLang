@@ -1,0 +1,39 @@
+$lang: 6;
+# Canonical names of the derivative catalog, the byte helpers they use, and the catalog lookups built on them.
+$import: ../../../../vetra/vdk/engines/math/core/vpi;
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/cn;
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/rs;
+
+$fn: names() -> int64 {
+    $if (grad_canon("sin") != "sin") { $ret 1; }
+    $if (grad_canon("Math_Sin_F64") != "sin") { $ret 2; }
+    $if (grad_canon("np.arctanh") != "atanh") { $ret 3; }
+    $if (grad_canon("arccos''") != "acos") { $ret 4; }
+    $if (grad_canon("$log") != "ln") { $ret 5; }
+    $if (grad_canon("j_") != "j_") { $ret 6; }
+    $if (grad_canon("k_n") != "besselk") { $ret 7; }
+    $if (grad_canon("torch.sgn") != "sign") { $ret 8; }
+    $if (grad_canon("x_f") != "x") { $ret 9; }
+    $if (eng_norm_expr(" a +\tb ") != "a+b") { $ret 10; }
+    $if (eng_norm_expr("ab") != "ab") { $ret 11; }
+    $if (!eng_is_placeholder_text("d/dx[name(x)]") || eng_is_placeholder_text("d/dx[name(y)]")) { $ret 12; }
+    $ret 0;
+}
+
+$fn: catalog() -> int64 {
+    # a head of the catalog has rows under its own name and under a spelling with the same canonical name
+    $var: GradRange sine <- grad_head_range("sin");
+    $if (sine.hi <= sine.lo) { $ret 20; }
+    $var: GradRange canon <- grad_canon_range("np.sin");
+    $if (canon.hi <= canon.lo) { $ret 21; }
+    $var: GradRange none <- grad_head_range("no such head");
+    $if (none.hi != none.lo) { $ret 22; }
+    $if (grad_find_expr(0, "no such expression") != 0) { $ret 23; }
+    $ret 0;
+}
+
+$fn: main() -> int64 {
+    $var: int64 r <- names();
+    $if (r != 0) { $ret r; }
+    $ret catalog();
+}

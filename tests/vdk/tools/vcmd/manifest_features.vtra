@@ -1,0 +1,210 @@
+$lang: 6;
+# What `vetra` takes from registrar.pkg.yml: the profiles of $profiles and the members of a $workspace, and the one word of pkg add and
+# remove. The test writes its manifests below the folder it runs in.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../../../../vetra/vdk/tools/vpackage/manifest::*;
+$import: ../../../../vetra/vdk/tools/vcmd/matrix/report::*;
+$import: ../../../../vetra/vdk/tools/vcmd/matrix/manifests::*;
+$import: ../../../../vetra/vdk/tools/vcmd/matrix/project::*;
+
+$fn: put(folder: str, text: str) -> bool {
+    $var: $list[uint8] bytes <- h_bytes(text);
+    $ret h_mkdir_all(folder) && h_write_atomic(folder + "/registrar.pkg.yml", &bytes, 420);
+}
+$fn: package(name: str) -> str {
+    $ret "{\"$package\": {\"$name\": \"" + name + "\", \"$version\": \"1.0.0\", \"$edition\": \"2026\"}}";
+}
+$fn: parses(text: str) -> bool {
+    $var: $list[uint8] bytes <- h_bytes(text);
+    $var: Manifest m <- mf_empty();
+    $ret mf_parse(&bytes, &mut m).length == 0;
+}
+$fn: with_profiles(profiles: str) -> str {
+    $ret "{\"$package\": {\"$name\": \"app\", \"$version\": \"1.0.0\", \"$edition\": \"2026\"}, \"$profiles\": " + profiles + "}";
+}
+$fn: planned(root: str, name: str, plan: &mut Plan) -> bool {
+    $ret mn_profile(root, name, plan).length == 0;
+}
+$fn: plan_new() -> Plan {
+    $ret Plan { base: "", level: "", deterministic: 0 };
+}
+$fn: listed_fault(root: str, w: &mut Workspace) -> str {
+    $var: bool is <- false;
+    $ret mn_workspace(root, &mut is, w);
+}
+$fn: faulted(root: str, text: str, mark: str) -> bool {
+    $if (!put(root, text)) {
+        $ret false;
+    }
+    $var: Workspace w <- mn_workspace_new();
+    $var: str fault <- listed_fault(root, &mut w);
+    $ret fault.length > 0 && fault.contains(mark);
+}
+
+$test: "the package tool accepts profiles of the known keys only" {
+    $assert(parses(with_profiles("{\"$dev\": {\"opt_level\": 1}, \"ci\": {\"inherits\": \"dev\", \"lto\": \"off\"}}")));
+    $assert(!parses(with_profiles("{\"dev\": {\"surprise\": 1}}")));
+    $assert(!parses(with_profiles("{\"$dev\": {}, \"dev\": {}}")));
+    $assert(!parses(with_profiles("{\"dev\": {\"opt_level\": [1]}}")));
+    $assert(!parses(with_profiles("[]")));
+}
+
+$test: "a custom profile follows inherits and the nearest setting wins" {
+    $assert(put("profiled", with_profiles("{\"$release\": {\"opt_level\": 2, \"lto\": \"off\"}, \"ci_fuzz\": {\"$inherits\": \"$release\", \"opt_level\": 1, \"deterministic\": true}}")));
+    $assert(mn_declares_profile("profiled", "ci_fuzz"));
+    $assert(!mn_declares_profile("profiled", "other"));
+    $var: Plan plan <- plan_new();
+    $assert(planned("profiled", "ci_fuzz", &mut plan));
+    $assert(plan.base == "release");
+    $assert(plan.level == "-O1");
+    $assert(plan.deterministic == 1);
+}
+
+$test: "a profile the compiler cannot honour is refused" {
+    $assert(put("refused_profiles", with_profiles("{\"dev\": {\"overflow_checks\": false}, \"loop_a\": {\"inherits\": \"loop_b\"}, \"loop_b\": {\"inherits\": \"loop_a\"}, \"rootless\": {\"opt_level\": 1}, \"thin\": {\"inherits\": \"release\", \"lto\": \"thin\"}, \"metal\": {\"inherits\": \"baremetal\"}}")));
+    $var: Plan a <- plan_new();
+    $assert(!planned("refused_profiles", "dev", &mut a));
+    $var: Plan b <- plan_new();
+    $assert(!planned("refused_profiles", "loop_a", &mut b));
+    $var: Plan d <- plan_new();
+    $assert(!planned("refused_profiles", "rootless", &mut d));
+    $var: Plan e <- plan_new();
+    $assert(!planned("refused_profiles", "thin", &mut e));
+    $var: Plan f <- plan_new();
+    $assert(!planned("refused_profiles", "metal", &mut f));
+    $var: Plan g <- plan_new();
+    $assert(!planned("", "realtime", &mut g));
+    $var: Plan h <- plan_new();
+    $assert(planned("", "dev", &mut h));
+}
+
+$test: "members are expanded in order and excluded ones left out" {
+    $assert(put("space", "{\"$workspace\": {\"$members\": [\"drivers/*\", \"tool\"], \"$exclude\": [\"drivers/old\"], \"$default_members\": [\"tool\"]}}"));
+    $assert(put("space/drivers/net", package("net")));
+    $assert(put("space/drivers/disk", package("disk")));
+    $assert(put("space/drivers/old", package("old")));
+    $assert(put("space/tool", package("tool")));
+    $var: Workspace w <- mn_workspace_new();
+    $var: bool is <- false;
+    $assert(mn_workspace("space", &mut is, &mut w).length == 0);
+    $assert(is);
+    $assert(w.paths.len() == 3);
+    $assert(w.paths[0] == "drivers/disk");
+    $assert(w.paths[1] == "drivers/net");
+    $assert(w.names[2] == "tool");
+    $assert(w.chosen.len() == 1);
+    $assert(w.chosen[0] == 2);
+}
+
+$test: "a member that is missing, leaves the root or repeats a name is refused" {
+    $assert(faulted("gone", "{\"$workspace\": {\"$members\": [\"nowhere\"]}}", "ERR_PKG_014"));
+    $assert(faulted("escape", "{\"$workspace\": {\"$members\": [\"../space/tool\"]}}", "ERR_PKG_014"));
+    $assert(put("twice/one", package("same")));
+    $assert(put("twice/two", package("same")));
+    $assert(faulted("twice", "{\"$workspace\": {\"$members\": [\"one\", \"two\"]}}", "ERR_PKG_015"));
+    $assert(faulted("extra", "{\"$workspace\": {\"$members\": [], \"$shared_settings\": {}}}", "$shared_settings"));
+    $assert(faulted("empty", "{\"$workspace\": {\"$members\": []}}", "no member"));
+    $assert(faulted("block", "$workspace:\n  $members: [\"a\"]\n", "JSON form"));
+}
+
+$test: "a workspace marks members with dependencies and names each member below the root" {
+    $assert(put("needy", "{\"$workspace\": {\"$members\": [\"one\", \"two\"]}, \"$package\": {\"$name\": \"top\", \"$version\": \"1.0.0\", \"$edition\": \"2026\"}}"));
+    $assert(put("needy/one", "{\"$package\": {\"$name\": \"one\", \"$version\": \"1.0.0\", \"$edition\": \"2026\"}, \"$dependencies\": {\"dee\": \"^1.0\"}}"));
+    $assert(put("needy/two", package("two")));
+    $var: Workspace w <- mn_workspace_new();
+    $assert(listed_fault("needy", &mut w).length == 0);
+    $assert(w.dependent == 1);
+    $var: $list[str] words <- [];
+    mn_member_words(&w, &mut words);
+    $assert(words.len() == 2);
+    $assert(words[0] == "--member=one");
+    $assert(words[1] == "--member=two");
+    $assert(put("idle", "{\"$workspace\": {\"$members\": [\"one\"]}}"));
+    $assert(put("idle/one", package("one")));
+    $var: Workspace x <- mn_workspace_new();
+    $assert(listed_fault("idle", &mut x).length == 0);
+    $assert(x.dependent == 0);
+}
+
+$test: "the profile of the tests is implied, inherits dev and is taken by test only" {
+    $var: Plan bare <- plan_new();
+    $assert(mn_test_profile("", "test", &mut bare).length == 0);
+    $assert(bare.base == "dev");
+    $assert(put("quiet", package("quiet")));
+    $var: Plan plain <- plan_new();
+    $assert(mn_test_profile("quiet", "test", &mut plain).length == 0);
+    $assert(plain.base == "dev");
+    $assert(put("tuned", with_profiles("{\"$dev\": {\"opt_level\": 1}, \"$test\": {\"deterministic\": true}, \"slow\": {\"inherits\": \"test\"}, \"fast\": {\"inherits\": \"release\", \"opt_level\": 3}}")));
+    $var: Plan tuned <- plan_new();
+    $assert(mn_test_profile("tuned", "test", &mut tuned).length == 0);
+    $assert(tuned.base == "dev");
+    $assert(tuned.level == "-O1");
+    $assert(tuned.deterministic == 1);
+    $var: Plan slow <- plan_new();
+    $assert(mn_test_profile("tuned", "slow", &mut slow).length == 0);
+    $assert(slow.base == "dev");
+    $var: Plan fast <- plan_new();
+    $assert(mn_test_profile("tuned", "fast", &mut fast).length == 0);
+    $assert(fast.base == "release");
+    $assert(fast.level == "-O3");
+    $var: Plan other <- plan_new();
+    $assert(!planned("tuned", "test", &mut other));
+    $var: Plan again <- plan_new();
+    $assert(!planned("tuned", "slow", &mut again));
+    $assert(put("moved", with_profiles("{\"$test\": {\"inherits\": \"release\"}}")));
+    $var: Plan moved <- plan_new();
+    $assert(mn_test_profile("moved", "test", &mut moved).length == 0);
+    $assert(moved.base == "release");
+}
+
+$test: "a profile descends from the ones in its chain of inherits" {
+    $assert(put("chains", with_profiles("{\"metal\": {\"inherits\": \"baremetal\"}, \"deep\": {\"inherits\": \"metal\"}, \"plain\": {\"inherits\": \"release\"}, \"ring\": {\"inherits\": \"ring\"}}")));
+    $assert(mn_descends("chains", "deep", "baremetal"));
+    $assert(mn_descends("", "baremetal", "baremetal"));
+    $assert(!mn_descends("chains", "plain", "baremetal"));
+    $assert(!mn_descends("chains", "ring", "baremetal"));
+}
+
+$test: "a member takes the root of its workspace, an excluded folder its own" {
+    $var: Arr[uint8:4096] path;
+    $var: int64 got <- $sys_call(79, &path[0], 4096);
+    $assert(got > 1);
+    $var: $list[uint8] bytes <- [];
+    $var: uint64 i <- 0;
+    $while (i + 1 < got as uint64) {
+        bytes.push(path[i]);
+        i <- i + 1;
+    }
+    $var: str base <- h_str_range(&bytes, 0, bytes.len()) + "/rooted";
+    $assert(put("rooted", "{\"$workspace\": {\"$members\": [\"in\", \"out\"], \"$exclude\": [\"out\"]}}"));
+    $assert(put("rooted/in", package("in")));
+    $assert(put("rooted/out", package("out")));
+    $var: str fault <- "";
+    $assert(mn_profile_root(base + "/in", &mut fault) == base);
+    $assert(mn_profile_root(base + "/out", &mut fault) == base + "/out");
+    $assert(fault.length == 0);
+}
+
+$test: "a package without $workspace is no workspace" {
+    $assert(put("plain", package("plain")));
+    $var: Workspace w <- mn_workspace_new();
+    $var: bool is <- true;
+    $assert(mn_workspace("plain", &mut is, &mut w).length == 0);
+    $assert(!is);
+}
+
+$test: "add takes one name with one requirement, remove a name alone" {
+    $var: Ctx c <- ctx_new();
+    $var: str spec <- "";
+    $var: $list[str] one <- ["dee"];
+    $assert(change_word(&mut c, "add", &one, "^1.0", &mut spec) == ST_OK);
+    $assert(spec == "dee@^1.0");
+    $var: $list[str] marked <- ["dee@1.2.0"];
+    $assert(change_word(&mut c, "add", &marked, "", &mut spec) == ST_OK);
+    $assert(spec == "dee@1.2.0");
+    $assert(change_word(&mut c, "add", &marked, "^1.0", &mut spec) == ST_USAGE);
+    $assert(change_word(&mut c, "remove", &marked, "", &mut spec) == ST_USAGE);
+    $var: $list[str] two <- ["dee", "ee"];
+    $assert(change_word(&mut c, "add", &two, "", &mut spec) == ST_USAGE);
+}

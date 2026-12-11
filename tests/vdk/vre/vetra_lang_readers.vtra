@@ -1,0 +1,25 @@
+$lang: 6;
+# the little endian stream readers and the byte order mark check of the language package; the exit status is the number of the failed case
+$import: ../../../vetra/vdk/vre/vlib/_base/vetra_lang/lang_services/stream_readers;
+$import: ../../../vetra/vdk/vre/vlib/_base/vetra_lang/lang_services/tokenize;
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: Arr[uint8:12] b;
+    $var: uint64 i <- 0;
+    $while (i < 12) { b[i] <- 0xFF; i <- i + 1; }
+    b[0] <- 0x01; b[1] <- 0x02; b[2] <- 0x03; b[3] <- 0x04;
+    $var: uint64 v <- 0;
+    $var: int64 s <- 0;
+    $if (read_uint4(b[0:12], 0, &mut v) != 4 || v != 0x04030201) { $ret 1; }
+    $if (read_uint8(b[0:12], 4, &mut v) != 8 || v != 0xFFFFFFFFFFFFFFFF) { $ret 2; }
+    $if (read_uint8(b[0:12], 5, &mut v) != 0 - 14746) { $ret 3; }
+    $if (read_uint1(b[0:12], 0xFFFFFFFFFFFFFFFF, &mut v) != 0 - 14746) { $ret 4; }
+    $if (read_int4(b[0:12], 8, &mut s) != 4 || s != 0 - 1) { $ret 5; }
+    b[0] <- 0xEF; b[1] <- 0xBB; b[2] <- 0xBF;
+    $if (detect_encoding_bom(b[0:12]) != 3) { $ret 6; }
+    $if (detect_encoding_bom(b[1:12]) != 0) { $ret 7; }
+    $if (detect_encoding_bom(b[8:12]) != 0) { $ret 8; }
+    b[0] <- 0xFF; b[1] <- 0xFE;
+    $if (detect_encoding_bom(b[0:2]) != 0 - 14746) { $ret 9; }
+    $ret 0;
+}

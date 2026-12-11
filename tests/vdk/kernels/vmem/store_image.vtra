@@ -1,0 +1,84 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    $var: int64 N <- 20000;
+    $var: ptr src <- $sys_mmap(1 <&s 20) as ptr;
+    $var: ptr img <- $sys_mmap(1 <&s 21) as ptr;
+    $var: ptr back <- $sys_mmap(1 <&s 20) as ptr;
+    $var: int64 i <- 0;
+    $while (i < N) { store_u8(src + i, (97 + ((i * 7 + i // 5) % 6)) as uint8); i <- i + 1; }
+    # selection: a zero segment, a short one, the secret, the scan goal
+    $var: ptr zer <- $sys_mmap(1 <&s 16) as ptr;
+    $var: ptr fr <- $sys_mmap(1 <&s 21) as ptr;
+    $var: int64 fl <- st_select(zer, 4096, DT_BYTE, 1, 0, GOAL_BALANCED, 0, 1, 0, fr, 1 <&s 21);
+    $if (fl < 0 || vm_u8(fr + 5) != CD_ZERO) { $ret 2; }
+    fl <- st_select(src, 40, DT_BYTE, 1, 0, GOAL_BALANCED, 0, 1, 0, fr, 1 <&s 21);
+    $if (fl < 0 || vm_u8(fr + 5) != CD_RAW) { $ret 3; }
+    $if (st_select(src, 4096, DT_BYTE, 1, 0, GOAL_BALANCED, 0, 1, 1, fr, 1 <&s 21) != 0 - 8392) { $ret 4; }
+    fl <- st_select(src, N, DT_CHAR, 1, 0, GOAL_SCAN, 0, 1, 0, fr, 1 <&s 21);
+    $if (fl < 0 || !st_codec_scan(vm_u8(fr + 5)) || fl > N * 3 // 4) { $ret 5; }
+    $var: int64 fl2 <- st_select(src, N, DT_CHAR, 1, 0, GOAL_SIZE, 0, 1, 0, fr, 1 <&s 21);
+    $if (fl2 < 0 || fl2 > fl) { $ret 6; }
+    # an image: write, open, decode windows, find across borders
+    $var: int64 il <- st_img_write(src, N, SK_HYBRID, 4096, DT_CHAR, 1, 0, GOAL_BALANCED, img, 1 <&s 21);
+    $if (il < 0) { $ret 7; }
+    $var: ptr view <- $sys_mmap(4096) as ptr;
+    $if (st_img_open(img, il, view) < 0) { $ret 8; }
+    $if (vm_rd(view, 16) != 5 || vm_rd(view, 24) != N) { $ret 9; }
+    $if (st_img_decode_slice(view, 3000, 7000, back, 7000) != 7000 || !vm_mem_eq(back, src + 3000, 7000)) { $ret 10; }
+    $if (st_img_decode_slice(view, N - 10, 11, back, 100) >= 0) { $ret 11; }
+    $if (st_img_decode_slice(view, 5, 100, back, 50) != 0 - 8395) { $ret 12; }
+    $if (st_img_decode_slice(view, 0 - 1, 1, back, 100) >= 0 || st_img_decode_slice(view, 1, 0x7FFFFFFFFFFFFFFF, back, 100) >= 0) { $ret 13; }
+    $var: ptr pat <- $sys_mmap(4096) as ptr;
+    vm_mem_copy(pat, src + 4090, 12);
+    $var: int64 brute <- 0;
+    i <- 0;
+    $while (i + 12 <= N) { $if (vm_mem_eq(src + i, pat, 12)) { brute <- brute + 1; } i <- i + 1; }
+    $var: ptr found <- $sys_mmap(4096) as ptr;
+    $var: ptr offs <- $sys_mmap(1 <&s 16) as ptr;
+    $var: int64 w <- st_img_find(view, pat, 12, 0, offs, 8192, found);
+    $if (w != brute || vm_rd(found, 0) != brute || brute < 1) { $ret 14; }
+    $var: int64 hit <- 0;
+    i <- 0;
+    $while (i < w) { $if (vm_rd(offs, i * 8) == 4090) { hit <- 1; } i <- i + 1; }
+    $if (hit != 1) { $ret 15; }
+    $if (st_img_count(view, pat, 12) != brute) { $ret 16; }
+    $if (st_img_get(view, 4095) != vm_u8(src + 4095) || st_img_get(view, 4096) != vm_u8(src + 4096)) { $ret 17; }
+    # hostile images: every byte of the header and the directory flipped, a truncation
+    $var: ptr work <- $sys_mmap(1 <&s 21) as ptr;
+    i <- 0;
+    $while (i < 64 + 5 * 24 + 4) {
+        vm_mem_copy(work, img, il);
+        store_u8(work + i, (vm_u8(work + i) ^ 1) as uint8);
+        $if (st_img_open(work, il, view) >= 0) { $ret 18; }
+        i <- i + 1;
+    }
+    $if (st_img_open(img, il - 70, view) >= 0) { $ret 19; }
+    # lanes: a column of 32 bit values in a small range
+    $var: int64 M <- 1000;
+    i <- 0;
+    $while (i < M) { vm_wr32(src, i * 4, 100000 + (i * 37) % 900); i <- i + 1; }
+    fl <- st_select(src, M * 4, DT_UINT, 4, 0, GOAL_BALANCED, 0, 1, 0, fr, 1 <&s 21);
+    $if (fl < 0 || fl > M * 2) { $ret 20; }
+    $if (st_lanes_get(fr, fl, 500, 4) != 100000 + (500 * 37) % 900) { $ret 21; }
+    $var: int64 eq <- 0;
+    $var: int64 rg <- 0;
+    $var: int64 mn <- 0x7FFFFFFFFFFF;
+    $var: int64 mx <- 0;
+    $var: int64 sm <- 0;
+    i <- 0;
+    $while (i < M) {
+        $var: int64 v <- 100000 + (i * 37) % 900;
+        $if (v == 100100) { eq <- eq + 1; }
+        $if (v >= 100200 && v <= 100300) { rg <- rg + 1; }
+        $if (v < mn) { mn <- v; } $if (v > mx) { mx <- v; }
+        sm <- sm + v;
+        i <- i + 1;
+    }
+    $if (st_lanes_scan(fr, fl, 4, 0, 100100, 0) != eq || st_lanes_scan(fr, fl, 4, 1, 100200, 100300) != rg) { $ret 22; }
+    $if (st_lanes_scan(fr, fl, 4, 2, 0, 0) != mn || st_lanes_scan(fr, fl, 4, 3, 0, 0) != mx || st_lanes_scan(fr, fl, 4, 4, 0, 0) != sm) { $ret 23; }
+    $ret 0;
+}

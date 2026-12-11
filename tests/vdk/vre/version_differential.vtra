@@ -1,0 +1,78 @@
+$lang: 6;
+# version parsing and order over strings drawn from a fixed seed, one to three parts with an optional tail after a hyphen and malformed forms, against
+# expectations built from the parts they were made of
+$import: ../../../vetra/vdk/vre/foundation/layout/text;
+$import: ../../../vetra/vdk/vre/foundation/files/confined;
+$import: ../../../vetra/vdk/vre/vlib/vndi/foundation;
+$import: ./expect;
+
+$static: uint64 state;
+
+$fn: draw(uint64 bound) -> uint64 {
+    state <- (state * 1103515245 + 12345) % 2147483648;
+    $ret (state // 65536) % bound;
+}
+
+$struct: Made { str text; bool good; uint64 major; uint64 minor; uint64 patch; }
+
+$fn: make() -> Made {
+    $var: uint64 parts <- 1 + draw(3);
+    $var: uint64 a <- draw(30);
+    $var: uint64 b <- 0;
+    $var: uint64 c <- 0;
+    $var: str s <- str_from_u64(a);
+    $if (parts > 1) { b <- draw(30); s <- vre_text_join(vre_text_join(s, "."), str_from_u64(b)); }
+    $if (parts > 2) { c <- draw(30); s <- vre_text_join(vre_text_join(s, "."), str_from_u64(c)); }
+    $var: bool good <- true;
+    $var: uint64 change <- draw(25);
+    # two more parts leave at most three only after a single one, and then they are the second and third
+    $if (change == 0) { s <- vre_text_join(s, ".7.1"); good <- parts == 1; $if (good) { b <- 7; c <- 1; } }
+    $if (change == 1) { s <- vre_text_join("x", s); good <- false; }
+    $if (change == 2) { s <- vre_text_join(s, "."); good <- false; }
+    $if (change == 3) { s <- ""; good <- false; }
+    $if (change == 4) { s <- vre_text_join("-", s); good <- false; }
+    $if (change == 5) { s <- vre_text_join(s, " "); good <- false; }
+    $if (change != 5 && draw(4) == 0) { s <- vre_text_join(vre_text_join(s, "-rc."), str_from_u64(draw(5))); }
+    $ret Made { text: s, good: good, major: a, minor: b, patch: c };
+}
+
+# -1, 0 or 1 from one number that holds the three parts
+$fn: rank(&Made m) -> uint64 { $ret m.major * 1000000 + m.minor * 1000 + m.patch; }
+
+$fn: agree(&Made x, &Made y) -> bool {
+    $var: VreVer a;
+    $var: VreVer b;
+    $var: bool pa <- vre_ver_parse(x.text, &a);
+    $var: bool pb <- vre_ver_parse(y.text, &b);
+    $if (pa != x.good || pb != y.good) { $ret false; }
+    $if (!pa || !pb) { $ret true; }
+    $var: int64 want <- 0;
+    $if (rank(x) < rank(y)) { want <- -1; }
+    $if (rank(x) > rank(y)) { want <- 1; }
+    $ret vre_ver_cmp(&a, &b) == want && vre_ver_cmp(&b, &a) == 0 - want && vre_ver_cmp(&a, &a) == 0;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Tally t;
+    state <- 777;
+    $var: uint64 wrong <- 0;
+    $var: uint64 compared <- 0;
+    $var: uint64 refused <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 600) {
+        $var: uint64 before <- state;
+        $var: Made x <- make();
+        # one pair in six holds the same version twice
+        $if (draw(6) == 0) { $var: uint64 after <- state; state <- before; $var: Made y <- make(); state <- after;
+            $if (!agree(&x, &y)) { wrong <- wrong + 1; expect_line(vre_text_join(x.text, " twice\n")); } }
+        $else {
+            $var: Made y <- make();
+            $if (x.good && y.good) { compared <- compared + 1; } $else { refused <- refused + 1; }
+            $if (!agree(&x, &y)) { wrong <- wrong + 1; expect_line(vre_text_join(vre_text_join(x.text, " "), vre_text_join(y.text, "\n"))); }
+        }
+        i <- i + 1;
+    }
+    expect(&mut t, wrong == 0, "parse and order");
+    expect(&mut t, compared > 200 && refused > 50, "both kinds drawn");
+    $ret expect_end(&t);
+}

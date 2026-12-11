@@ -1,0 +1,66 @@
+# lists made by calls, lent to functions that keep them private, replaced, and used as temporaries are released; what is still named is not
+$fn: zero() -> $list[uint64] { $ret [0, 0, 0, 0, 0, 0, 0, 0]; }
+$fn: copy(a: &$list[uint64]) -> $list[uint64] {
+    $var: $list[uint64] o <- zero();
+    $var: uint64 i <- 0;
+    $while (i < 8) { o[i] <- a[i]; i <- i + 1; }
+    $ret o;
+}
+$fn: carry(o: &mut $list[uint64]) -> void { o[0] <- o[0] + 1; }
+$fn: add(a: &$list[uint64], b: &$list[uint64]) -> $list[uint64] {
+    $var: $list[uint64] o <- zero();
+    $var: uint64 i <- 0;
+    $while (i < 8) { o[i] <- a[i] + b[i]; i <- i + 1; }
+    carry(&mut o);
+    $ret o;
+}
+$fn: big(k: uint64) -> $list[uint64] {
+    $var: $list[uint64] t <- [];
+    $var: uint64 i <- 0;
+    $while (i < 2000) { t.push(k + i); i <- i + 1; }
+    $ret t;
+}
+$fn: twice(a: &$list[uint64]) -> $list[uint64] { $ret add(a, a); }
+$fn: first(a: &$list[uint64]) -> uint64 { $ret a[0]; }
+# keeps what it is given
+$struct: Keep { $list[uint64] held; }
+$fn: keep(a: $list[uint64]) -> Keep { $ret Keep { held: a }; }
+$fn: pick(a: &$list[uint64]) -> &uint64 { $ret &a[1]; }
+$fn: chain(rounds: uint64) -> uint64 {
+    $var: $list[uint64] x <- big(1);
+    $var: $list[uint64] y <- copy(&x);
+    $var: uint64 n <- 0;
+    $while (n < rounds) {
+        $var: $list[uint64] s <- add(&x, &y);
+        x <- twice(&s);
+        y <- add(&x, &add(&s, &y));
+        x <- copy(&x);
+        n <- n + 1;
+    }
+    $ret x[0] + y[7] + first(&big(5));
+}
+$fn: kept(k: uint64) -> uint64 {
+    $var: Keep held <- keep(big(k));
+    $var: $list[uint64] a <- big(k + 1);
+    $var: &uint64 r <- pick(&a);
+    $var: Keep other <- keep(big(k + 2));
+    $ret held.held[3] + *r + other.held[0];
+}
+$fn: main() -> int64 {
+    $var: uint64 want <- chain(3);
+    $var: uint64 n <- 0;
+    $while (n < 800) {
+        $if (chain(3) != want) { $ret 1; }
+        $if (first(&big(n)) != n) { $ret 2; }
+        $if (kept(n) != n + 3 + n + 2 + n + 2) { $ret 3; }
+        $var: $list[uint64] z <- big(n);
+        z <- big(n + 7);
+        $if (z[0] != n + 7) { $ret 4; }
+        $var: $list[uint64] w <- z.clone();
+        $var: $list[uint64] e <- $list[uint64]::new();
+        e.push(w[1]);
+        $if (e[0] != n + 8 || w.len() != z.len()) { $ret 5; }
+        n <- n + 1;
+    }
+    $ret 0;
+}

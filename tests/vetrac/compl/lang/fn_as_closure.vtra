@@ -1,0 +1,23 @@
+# a function named where a closure type is declared
+$struct: Big { int64 a; int64 b; int64 c; }
+$struct: H[T] { Fn(T) -> uint64 hash_fn; }
+$fn: id(h: uint64) -> uint64 { $ret h; }
+$fn: add3(a: int64, b: int64, c: int64) -> int64 { $ret a * 100 + b * 10 + c; }
+$fn: mk(k: int64) -> Big { $ret Big { a: k, b: k + 1, c: k + 2 }; }
+$fn: sum(b: Big) -> int64 { $ret b.a + b.b + b.c; }
+$fn: set(x: &mut int64) -> void { *x <- 9; }
+$fn: make() -> H[uint64] { $ret H[uint64] { hash_fn: id }; }
+$fn: run3(f: Fn(int64, int64, int64) -> int64) -> int64 { $ret f(1, 2, 3); }
+$fn: runb(f: Fn(int64) -> Big) -> int64 { $var: Big b <- f(4); $ret b.a + b.c; }
+$fn: runs(f: Fn(Big) -> int64) -> int64 { $ret f(Big { a: 1, b: 2, c: 3 }); }
+$fn: runv(f: Fn(&mut int64) -> void) -> int64 { $var: int64 x <- 0; f(&mut x); $ret x; }
+$fn: main() -> int64 {
+    $var: H[uint64] h <- make();
+    $var: Fn(uint64) -> uint64 g <- h.hash_fn;
+    $if (g(7) != 7) { $ret 1; }
+    $if (run3(add3) != 123 || run3(add3) != 123) { $ret 2; }
+    $if (runb(mk) != 10) { $ret 3; }
+    $if (runs(sum) != 6) { $ret 4; }
+    $if (runv(set) != 9) { $ret 5; }
+    $ret 0;
+}

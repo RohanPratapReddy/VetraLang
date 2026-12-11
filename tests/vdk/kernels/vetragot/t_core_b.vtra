@@ -1,0 +1,99 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
+$fn: boot(ptr g) -> void {
+    gs64(g, G_HEAP_BASE, (g + 65536) as uint64); gs64(g, G_HEAP_CUR, (g + 65536) as uint64); gs64(g, G_HEAP_END, (g + 16000000) as uint64);
+    gs64(g, G_CRC_TAB, (g + 20480) as uint64);
+    crc_build(g);
+    ecc_build(g);
+    gs64(g, G_HASH_KEY, 0x1234ABCD);
+    rng_init(g, 42, 0);
+    ebr_init(g);
+}
+$fn: put_key(ptr k) -> void {
+    store_u64(k, 0x336d555778bed685); store_u64(k + 8, 0xa806d542fe52447f);
+    store_u64(k + 16, 0xfdb20dfb8a800301); store_u64(k + 24, 0x1bf54941aff6bf4a);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr g <- $sys_mmap(16777216) as ptr;
+    boot(g);
+    # poly1305, RFC 8439 2.5.2
+    $var: ptr kb <- g + 30000;
+    put_key(kb);
+    $var: ptr msg <- "Cryptographic Forum Research Group";
+    $var: ptr tag <- g + 30200;
+    poly1305(kb, msg, 34, tag);
+    $if (gl32(tag, 0) != 0xc11d06a8) { $ret 1; }
+    $if (gl32(tag, 4) != 0xc6365130) { $ret 2; }
+    $if (gl32(tag, 8) != 0xaf8b2bc2) { $ret 3; }
+    $if (gl32(tag, 12) != 0xa927010c) { $ret 4; }
+    # the CSPRNG is deterministic for one seed and differs between seeds
+    $var: uint64 a <- rng_u64(g);
+    $var: uint64 b <- rng_u64(g);
+    $if (a == b) { $ret 5; }
+    gs64(g, G_RNG_MODE, 0);
+    rng_init(g, 42, 0);
+    $if (rng_u64(g) != a) { $ret 6; }
+    rng_init(g, 43, 0);
+    $if (rng_u64(g) == a) { $ret 7; }
+    # rng_below stays below its bound and covers every value of a small range
+    $var: uint64 seen <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 400) { $var: uint64 v <- rng_below(g, 10); $if (v >= 10) { $ret 8; } seen <- seen | (1 <&s v); i <- i + 1; }
+    $if (seen != 1023) { $ret 9; }
+    # ECC: a clean word, one flipped bit corrected, two flipped bits detected
+    $var: ptr wout <- g + 31000;
+    $var: uint64 w <- 0x0123456789ABCDEF;
+    $var: uint64 st <- ecc_encode(g, w);
+    $if (ecc_decode(g, w, st, wout) != 0) { $ret 10; }
+    i <- 0;
+    $while (i < 64) {
+        $if (ecc_decode(g, w ^ (1 <&s i), st, wout) != 1) { $ret 11; }
+        $if (gl64(wout, 0) != w) { $ret 12; }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < 7) {
+        $if (ecc_decode(g, w, st ^ (1 <&s i), wout) != 1) { $ret 13; }
+        $if (gl64(wout, 0) != w) { $ret 14; }
+        i <- i + 1;
+    }
+    $if (ecc_decode(g, w, st ^ 128, wout) != 1) { $ret 15; }
+    $if (ecc_decode(g, w ^ 0x30, st, wout) != 2) { $ret 16; }
+    $if (ecc_decode(g, w ^ 0x8000000000000001, st, wout) != 2) { $ret 17; }
+    # the backend: allocate, write, read, flip one bit (corrected), flip two (DUE), quarantine
+    $if (pb_init(g, TIER_DRAM, 64) != E_NONE) { $ret 18; }
+    $var: uint64 p <- pb_alloc(g, TIER_DRAM, 0, 2);
+    $if (p == 0) { $ret 19; }
+    $var: ptr src <- g + 40000;
+    $var: ptr dst <- g + 50000;
+    i <- 0;
+    $while (i < 100) { gs8(src, i, i * 3 + 1); i <- i + 1; }
+    $if (pb_write(g, p + 5, src, 100) != E_NONE) { $ret 20; }
+    $if (pb_read(g, p + 5, dst, 100) != E_NONE) { $ret 21; }
+    $if (!g_equal(src, dst, 100)) { $ret 22; }
+    pb_inject_flip(g, p + 5, 13);
+    g_zero(dst, 100);
+    $if (pb_read(g, p + 5, dst, 100) != E_NONE) { $ret 23; }
+    $if (!g_equal(src, dst, 100)) { $ret 24; }
+    $if (gl64(g, G_PB_CE) != 1) { $ret 25; }
+    pb_inject_flip(g, p + 5, 20);
+    pb_inject_flip(g, p + 5, 21);
+    $if (pb_read(g, p + 5, dst, 100) != E_ECC_DUE) { $ret 26; }
+    pb_quarantine(g, p);
+    $if (pb_read(g, p + 5, dst, 100) != E_QUARANTINED_BANK) { $ret 27; }
+    $var: uint64 p2 <- pb_alloc(g, TIER_DRAM, 0, 1);
+    $if (p2 == 0 || pb_page_of(p2) == pb_page_of(p)) { $ret 28; }
+    # EBR: a reader that has not caught up holds the reclamation back
+    $var: ptr blk <- heap_alloc(g, 100);
+    gs64(blk, 0, 77);
+    ebr_enter(g, 3);
+    $if (!ebr_retire(g, 0, ptr_u(blk), 100)) { $ret 29; }
+    $if (ebr_advance(g)) { }
+    $if (ebr_collect(g) != 0) { $ret 30; }
+    $if (ebr_advance(g)) { $ret 31; }
+    ebr_exit(g, 3);
+    $if (!ebr_advance(g)) { $ret 32; }
+    $if (!ebr_advance(g)) { $ret 33; }
+    $if (ebr_collect(g) != 1) { $ret 34; }
+    $if (gl64(blk, 0) != 0) { $ret 35; }
+    $ret 0;
+}

@@ -1,0 +1,12 @@
+$fn: ap(f: Fn(int64) -> int64, x: int64) -> int64 { $ret f(x); }
+$fn: mk(base: int64) -> Fn(int64) -> int64 { $ret $lambda move (a: int64) -> int64: { base += a; $ret base; }; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 k <- 1;
+    $var: int64 r <- ap($lambda (a: int64) -> int64: { k += a; $ret k; }, 7);
+    $if (r != 8 || k != 8) { $ret 1; }
+    $var: int64 r2 <- ap($lambda (a: int64) -> int64: { k <- k * a; $ret k + 1; }, 2);
+    $if (k != 16 || r2 != 17) { $ret 2; }
+    $var: Fn(int64) -> int64 g <- mk(10);
+    $if (g(1) != 11 || g(1) != 12) { $ret 3; }
+    $ret 0;
+}

@@ -1,0 +1,63 @@
+$lang: 6;
+# sandbox.vtra : --sandbox=on refuses sockets and tracing to the rules and still runs them; a toggle rebuilds. Needs a kernel that lets a
+# process filter its own system calls.
+
+$import: ../../../../vetra/vdk/tools/vmake/vmake::*;
+$import: ../../../../vetra/vdk/tools/vmake/sandbox::*;
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+
+$fn: tool(args: $list[str]) -> int64 {
+    $if (command_begin("") == 0) {
+        $sys_exit(main(args.len() as int64, command_block(&args)));
+    }
+    $ret command_end();
+}
+
+# the calls of a confined child: every socket and a trace are refused, an ordinary call still works
+$fn: confined_calls() -> int64 {
+    $var: int64 child <- h_fork();
+    $if (child == 0) {
+        $if (!sb_enter()) {
+            $sys_exit(1);
+        }
+        # internet, local and packet sockets
+        $if (!($sys_call(41, 2, 1, 0) == 0 - 1 && $sys_call(41, 1, 1, 0) == 0 - 1 && $sys_call(41, 17, 3, 0) == 0 - 1)) {
+            $sys_exit(2);
+        }
+        # PTRACE_ATTACH to the parent, io_uring_setup
+        $if (!($sys_call(101, 16, 1, 0, 0) == 0 - 1 && $sys_call(425, 1, 0) == 0 - 1)) {
+            $sys_exit(3);
+        }
+        $if ($sys_call(39) <= 0) {
+            $sys_exit(4);
+        }
+        $sys_exit(0);
+    }
+    $ret h_wait(child);
+}
+
+$test: "a confined process opens no socket" {
+    assert(sb_available());
+    assert(confined_calls() == 0);
+}
+
+$test: "the caller itself stays free" {
+    $var: int64 fd <- $sys_call(41, 2, 1, 0);
+    assert(fd >= 0);
+    $sys_close(fd);
+}
+
+$test: "rules run confined, and the toggle rebuilds" {
+    h_remove_tree("confined", 0);
+    put("confined/build.vtramk", "__mk_default_target__ <- \"out/copy\";\n__mk_artifact_dir__ <- \"./out\";\n$mk_target: \"out/copy\" {\n    $mk_depends: [\"in.txt\"];\n    $mk_rule: { $exec: f\"cp {$mk_in[0]} {$mk_out[0]}\"; }\n}\n");
+    put("confined/in.txt", "A\n");
+    assert(tool(["vmake", "-C", "confined", "--sandbox=on"]) == 0);
+    assert(printed("1 rules run"));
+    assert(text_of("confined/out/copy") == "A\n");
+    assert(tool(["vmake", "-C", "confined", "--sandbox=on"]) == 0);
+    assert(printed("0 rules run"));
+    assert(tool(["vmake", "-C", "confined"]) == 0);
+    assert(printed("1 rules run"));
+    assert(tool(["vmake", "-C", "confined", "--sandbox=strict"]) == 2);
+}

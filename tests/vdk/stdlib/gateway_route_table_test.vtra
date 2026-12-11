@@ -1,0 +1,108 @@
+$lang: 6;
+# gateway_route_table_test.vtra : route selection of net/edge_ingress/route_table after section 4.1 of the edge library
+# design: hosts, exact before template before the longest prefix, method refusal without falling back, priorities,
+# conflicts and refused input.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/edge_ingress/route_table;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/edge_ingress/errors;
+
+$static: GwTable t;
+$static: GwMatch m;
+
+$const: uint64 GET <- 1;
+$const: uint64 PUT <- 2;
+
+# the cluster of the route a request gets, or 1000 plus the status
+$fn: goes(host: &[uint8], method: uint64, path: &[uint8]) -> int64 {
+    $var: int64 status <- gw_route_match(&t, host, method, path, &mut m);
+    $if (status != 0) { $ret 1000 + status; }
+    $ret gw_route_cluster(&t, m.route) as int64;
+}
+
+$fn: value_is(path: &[uint8], k: uint64, want: &[uint8]) -> bool {
+    $if (k >= m.params || m.param_length[k] != want.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < want.len()) { $if (path[m.param_at[k] + i] != want[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn: table() {
+    gw_table_clear(&mut t);
+    $assert(gw_route_add(&mut t, "", "/v1/", GW_PREFIX, GET | PUT, 0, 1) == 0);
+    $assert(gw_route_add(&mut t, "", "/v1/users", GW_PREFIX, GET, 0, 2) == 0);
+    $assert(gw_route_add(&mut t, "", "/v1/users/{id}/orders/{oid}", GW_TEMPLATE, GET, 5, 3) == 0);
+    $assert(gw_route_add(&mut t, "", "/v1/users/me/orders/{oid}", GW_TEMPLATE, GET, 1, 4) == 0);
+    $assert(gw_route_add(&mut t, "", "/v1/ping", GW_EXACT, GET, 0, 5) == 0);
+    $assert(gw_route_add(&mut t, "", "/v1/ping", GW_EXACT, PUT, 0, 6) == 0);
+    $assert(gw_route_add(&mut t, "*.example.com", "/", GW_PREFIX, GET, 0, 7) == 0);
+    $assert(gw_route_add(&mut t, "*.api.example.com", "/", GW_PREFIX, GET, 0, 8) == 0);
+    $assert(gw_route_add(&mut t, "Www.Example.com", "/", GW_PREFIX, GET, 0, 9) == 0);
+}
+
+$test: "paths_follow_the_precedence" {
+    table();
+    $assert(goes("h", GET, "/v1/ping") == 5);
+    $assert(goes("h", PUT, "/v1/ping") == 6);
+    $assert(goes("h", GET, "/v1/pings") == 1);
+    $assert(goes("h", GET, "/v1/users") == 2);
+    $assert(goes("h", GET, "/v1/users/7") == 2);
+    $assert(goes("h", GET, "/v1/usersx") == 1);
+    $assert(goes("h", GET, "/v1/users/7/orders/9") == 3 && m.params == 2);
+    $assert(value_is("/v1/users/7/orders/9", 0, "7") && value_is("/v1/users/7/orders/9", 1, "9"));
+    $assert(gw_param_name(&t, m.route, 1).len() == 3 && gw_param_name(&t, m.route, 2).len() == 0);
+    $assert(goes("h", GET, "/v1/users/me/orders/9") == 4 && m.params == 1);
+    $assert(goes("h", GET, "/v1/users//") == 1000 + ERR_EDGE_INVALID_CONFIG);
+    $assert(goes("h", GET, "/v1/users/7/orders/") == 2);
+    $assert(goes("h", GET, "/v2") == 1000 + ERR_EDGE_GATEWAY_ROUTE_NOT_FOUND);
+}
+
+$test: "hosts_come_first" {
+    table();
+    $assert(goes("a.example.com", GET, "/v1/ping") == 7);
+    $assert(goes("A.API.example.COM", GET, "/v1/ping") == 8);
+    $assert(goes("www.example.com", GET, "/v1/ping") == 9);
+    $assert(goes("example.com", GET, "/v1/ping") == 5);
+    $assert(goes(".example.com", GET, "/v1/ping") == 5);
+}
+
+$test: "a_wrong_method_does_not_fall_back" {
+    table();
+    $assert(goes("h", PUT, "/v1/users/7") == 1000 + GW_METHOD_NOT_ALLOWED && m.allowed == GET);
+    $assert(goes("h", 4, "/v1/ping") == 1000 + GW_METHOD_NOT_ALLOWED && m.allowed == (GET | PUT));
+}
+
+$test: "conflicts_and_refused_routes" {
+    table();
+    $assert(gw_route_add(&mut t, "", "/v1/ping", GW_EXACT, GET, 9, 1) == ERR_EDGE_ROUTE_CONFLICT);
+    $assert(gw_route_add(&mut t, "www.EXAMPLE.com", "/", GW_PREFIX, GET, 9, 1) == ERR_EDGE_ROUTE_CONFLICT);
+    $assert(gw_route_add(&mut t, "", "/v1/users/{a}/orders/{b}", GW_TEMPLATE, GET, 9, 1) == ERR_EDGE_ROUTE_CONFLICT);
+    $assert(gw_route_add(&mut t, "", "/v1/{kind}/7/orders/{b}", GW_TEMPLATE, GET, 5, 1) == ERR_EDGE_ROUTE_CONFLICT);
+    $assert(gw_route_add(&mut t, "", "/v1/{kind}/7/orders/{b}", GW_TEMPLATE, PUT, 5, 1) == 0);
+    $assert(gw_route_add(&mut t, "", "/v1/{kind}/7/items/{b}", GW_TEMPLATE, GET, 5, 1) == 0);
+    $assert(gw_route_add(&mut t, "", "/a", GW_EXACT, 0, 0, 1) == ERR_EDGE_INVALID_CONFIG);
+    $assert(gw_route_add(&mut t, "", "a", GW_EXACT, GET, 0, 1) == ERR_EDGE_INVALID_CONFIG);
+    $assert(gw_route_add(&mut t, "", "/a/../b", GW_EXACT, GET, 0, 1) == ERR_EDGE_INVALID_CONFIG);
+    $assert(gw_route_add(&mut t, "", "/{a", GW_TEMPLATE, GET, 0, 1) == ERR_EDGE_INVALID_CONFIG);
+    $assert(gw_route_add(&mut t, "", "/x{a}", GW_TEMPLATE, GET, 0, 1) == ERR_EDGE_INVALID_CONFIG);
+    $assert(gw_route_add(&mut t, "", "/{}", GW_TEMPLATE, GET, 0, 1) == ERR_EDGE_INVALID_CONFIG);
+    $assert(gw_route_add(&mut t, "", "/{a}/{b}/{c}/{d}/{e}/{f}/{g}/{h}/{i}", GW_TEMPLATE, GET, 0, 1) == ERR_EDGE_INVALID_CONFIG);
+    $assert(gw_route_add(&mut t, "a*b", "/", GW_EXACT, GET, 0, 1) == ERR_EDGE_INVALID_CONFIG);
+    $assert(gw_route_add(&mut t, "h:80", "/", GW_EXACT, GET, 0, 1) == ERR_EDGE_INVALID_CONFIG);
+    $assert(goes("h", GET, "/v1/./ping") == 1000 + ERR_EDGE_INVALID_CONFIG);
+    $assert(goes("h", GET, "/v1/ping?x") == 1000 + ERR_EDGE_INVALID_CONFIG);
+    $assert(goes("h h", GET, "/v1/ping") == 1000 + ERR_EDGE_INVALID_CONFIG);
+}
+
+$test: "a_full_table_is_refused" {
+    gw_table_clear(&mut t);
+    $var: Arr[uint8:4] path;
+    path[0] <- '/';
+    $var: uint64 i <- 0;
+    $while (i < 64) {
+        path[1] <- 'a' + (i // 8) as uint8;
+        path[2] <- 'a' + (i % 8) as uint8;
+        $assert(gw_route_add(&mut t, "", path[0:3], GW_EXACT, GET, 0, i) == 0);
+        i += 1;
+    }
+    $assert(gw_route_add(&mut t, "", "/last", GW_EXACT, GET, 0, 1) == ERR_EDGE_INVALID_CONFIG);
+    $assert(goes("", GET, "/hh") == 63);
+}

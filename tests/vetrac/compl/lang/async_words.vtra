@@ -1,0 +1,29 @@
+# the async words of the library: a promise and its future, a request with a time limit, a semaphore and an interval
+$async $fn: twice(int64 n) -> int64 { sleep_ns(1000000); $ret n * 2; }
+
+$main: {
+    $var: $promise[int64] p <- $promise[int64]::new();
+    $var: $future[int64] f <- p.future();
+    $var: int64 total <- 0;
+    $if (!f.is_ready()) { total <- total + 1; }
+    p.fulfil(20);
+    $match: $present f { Option::Some(v) => { total <- total + *v; } _ => { } }
+    $var: bool settled <- false;
+    $match: $past f { Option::Some(done) => { settled <- !done.failed(); } _ => { } }
+    $if (settled) { total <- total + 1; }
+    total <- total + $await f;
+
+    $var: $request[int64] r <- $request[int64]::submit(twice(4));
+    $if (r.wait_ns(1000000000)) { total <- total + $await r; }
+
+    $var: $semaphore gate <- $semaphore::new(1);
+    gate.acquire();
+    $if (!gate.try_acquire()) { total <- total + 1; }
+    gate.release();
+    gate.close();
+
+    $var: $interval beat <- $interval::new(1000000);
+    beat.tick();
+    beat.tick();
+    $sys_exit(total);
+}

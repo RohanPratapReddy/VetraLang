@@ -1,0 +1,33 @@
+$lang: 6;
+# corpus.vtra : helper of the formatter property tests: the language tests of the installed tree ($VETRA_ROOT/tests).
+
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../../vdk/tools/support/command::*;
+
+$fn: corpus() -> str {
+    $var: str root <- environment_value("VETRA_ROOT");
+    assert(root.length > 0);
+    $ret root + "/tests/vetrac/compl/lang";
+}
+# the names of the sources without their suffix, sorted
+$fn: sources() -> $list[str] {
+    $var: $list[str] names <- [];
+    assert(h_list_dir(corpus(), 5000, &mut names));
+    h_sort(&mut names);
+    $var: $list[str] found <- [];
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $if (names[i].ends_with(".vtra")) {
+            found.push(names[i].slice(0, names[i].length - 5));
+        }
+        i <- i + 1;
+    }
+    $ret found;
+}
+$fn: contents(path: str) -> $list[uint8] {
+    $var: $list[uint8] bytes <- [];
+    assert(h_read_file(path, 16777216, &mut bytes) == H_READ_OK);
+    $ret bytes;
+}
+
+$export: $all;

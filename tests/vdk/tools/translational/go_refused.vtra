@@ -1,0 +1,24 @@
+$lang: 6;
+# go_refused.vtra : Go sources outside the supported part, and invalid ones, are refused with the text the first line of the sample asks for;
+# sources that are cut or altered are lowered or refused, never a crash.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+$import: harness::*;
+
+$fn: main() -> int64 {
+    $var: $list[str] names <- stems("go/refused", ".go");
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: str name <- names[i];
+        $var: str input <- name + ".go";
+        copy_file(fixture("go/refused/" + input), input);
+        refused(input, ["go", input], expectation(fixture("go/refused/" + input), "// expect: ", "ERR_TRL"));
+        i <- i + 1;
+    }
+    survives_damage("damaged sources", ["go", "damaged.go"], fixture("go/accepted/arithmetic.go"), "damaged.go", 300, true);
+    survives_damage("damaged structures", ["go", "damaged.go"], fixture("go/accepted/structures.go"), "damaged.go", 300, true);
+    survives_damage("damaged strings", ["go", "damaged.go"], fixture("go/accepted/strings.go"), "damaged.go", 300, true);
+    survives_damage("damaged slices", ["go", "damaged.go"], fixture("go/accepted/slices.go"), "damaged.go", 300, true);
+    $ret finish();
+}

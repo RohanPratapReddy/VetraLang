@@ -1,0 +1,65 @@
+$lang: 6;
+# lookups over loopback against the test's own name server (names_server, started beside this program), over both
+# versions of the network protocol: datagrams that do not answer the question are passed over and do not end the
+# lookup; when nothing else arrives it ends in a failure; a reply marked as truncated is refused, not read in part
+$import: ./expect;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+$fn: far(str leaf) -> composite_name {
+    $var: composite_name n;
+    n.parts.push("far");
+    n.parts.push(leaf);
+    $ret n;
+}
+
+$async $fn: lookups(&mut tally t, str server, str range) -> bool {
+    $var: $list[uint8] text <- vndi_bytes_of("version: 1\nschemes:\n  - scheme: dns\n    endpoints: [ \"" + server + "\" ]\n    addresses: [ \"" + range + "\" ]\n    cleartext: true\nprograms:\n  - match: { signer: \"tester\" }\n    level: application\n    grant: [ \"naming:lookup:dns://" + server + "/\" ]\n");
+    $var: session_environment environment <- session_environment::default();
+    $match (naming_policy::from_text(&text)) { Ok(p) => { environment.policy <- p; } Err(f) => { expect(t, "policy " + str_from_u64(f.code as uint64), false); $ret false; } }
+    $var: naming_grant grant;
+    $match (grant_from_policy(&environment.policy, "tester", "")) { Ok(g) => { grant <- g; } Err(f) => { expect(t, "grant " + str_from_u64(f.code as uint64), false); $ret false; } }
+    $var: naming_config config;
+    $match (naming_config::from_text("naming:\n  tls: cleartext_where_policy_allows\n  mounts:\n    - prefix: far\n      url: \"dns://" + server + "/test\"\n")) { Ok(c) => { config <- c; } Err(f) => { expect(t, "config " + str_from_u64(f.code as uint64), false); $ret false; } }
+    $match (open_session(&config, &grant, &environment)) {
+        Err(f) => { expect(t, "open " + str_from_u64(f.code as uint64), false); $ret false; }
+        Ok(s) => {
+            $var: context root <- s.root();
+            $var: operation_options opt <- operation_options::default();
+            $var: attribute_selection pick;
+            pick.kind <- vndi_select_named;
+            pick.names.push("A");
+            $var: composite_name host <- far("host");
+            $match ($await vndi_get_attributes(&root, &host, &pick, &opt)) {
+                Err(f) => { expect(t, server + " answered_after_strays " + str_from_u64(f.code as uint64), false); }
+                Ok(found) => {
+                    $match (found.get("A")) {
+                        None => { expect(t, server + " address_present", false); }
+                        Some(a) => {
+                            expect(t, server + " only_the_true_answer", a.values.len() == 1);
+                            expect(t, server + " the_true_address", a.values.len() == 1 && vndi_list_str(&a.values[0]) == "192.0.2.7");
+                        }
+                    }
+                }
+            }
+            $var: composite_name silent <- far("mute");
+            $match ($await vndi_get_attributes(&root, &silent, &pick, &opt)) {
+                Ok(_) => { expect(t, server + " strays_alone_give_nothing", false); }
+                Err(f) => { expect(t, server + " strays_alone_give_nothing " + str_from_u64(f.code as uint64), f.code == vndi_error::ERR_VNDI_ANSWER_REJECTED); }
+            }
+            $var: composite_name long <- far("long");
+            $match ($await vndi_get_attributes(&root, &long, &pick, &opt)) {
+                Ok(_) => { expect(t, server + " truncated_reply_refused", false); }
+                Err(f) => { expect(t, server + " truncated_reply_refused " + str_from_u64(f.code as uint64), f.code == vndi_error::ERR_VNDI_SIZE_LIMIT); }
+            }
+            s.close();
+        }
+    }
+    $ret true;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: tally t;
+    expect(&mut t, "ran", $await lookups(&mut t, "127.0.0.1:47369", "127.0.0.0/8"));
+    expect(&mut t, "ran_over_six", $await lookups(&mut t, "[::1]:47369", "::1/128"));
+    $ret done(&t);
+}

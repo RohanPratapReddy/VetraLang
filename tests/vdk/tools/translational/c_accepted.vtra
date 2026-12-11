@@ -1,0 +1,24 @@
+$lang: 6;
+# c_accepted.vtra : every accepted C sample, lowered from the recorded syntax tree of clang, verifies, builds and ends with the status of the
+# native build; sealed to a recipient it gives its source back byte for byte.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+$import: harness::*;
+
+$fn: main() -> int64 {
+    $var: $list[str] names <- stems("c/accepted", ".c");
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: str name <- names[i];
+        $var: str source <- name + ".c";
+        copy_file(fixture("c/accepted/" + source), source);
+        $var: str tree <- fixture("c/accepted/" + name + ".tree.json");
+        $if (lowered(source, ["c", source, "--tree", tree, "--words", "out.words"])) {
+            behaves(source, recorded(fixture("c/accepted/" + name + ".status")), "");
+        }
+        recovers(source, ["c", source, "--tree", tree], source);
+        i <- i + 1;
+    }
+    $ret finish();
+}

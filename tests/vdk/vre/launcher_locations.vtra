@@ -1,0 +1,80 @@
+$lang: 6;
+# the launcher takes no runtime home or configuration from the current directory: relative names in argv and in the environment are not searched
+$import: ../../../vetra/vdk/vre/foundation/layout/status;
+$import: ../../../vetra/vdk/vre/foundation/layout/home;
+$import: ../../../vetra/vdk/vre/foundation/files/confined;
+$import: ../../../vetra/vdk/vre/operation/launcher/context;
+$import: ../../../vetra/vdk/vre/operation/launcher/process;
+$import: ../../../vetra/vdk/vre/vlib/vndi/foundation;
+$import: ./expect;
+$import: ./tree_fixture;
+
+# status of the home search with the given binary name and environment; no flag and no system home
+$fn: found(str binary, str environment, &mut uint64 warned) -> int64 {
+    $var: VreHost host;
+    host.environment <- environment; host.arguments <- "info"; host.binary <- binary; host.system_home <- ""; host.directory <- "";
+    $var: VreContext c;
+    $var: int64 st <- vre_context_parse(&mut c, &host);
+    $if (st != VRE_OK) { $ret st; }
+    st <- vre_context_home(&mut c, &host);
+    *warned <- c.warnings.len();
+    $ret st;
+}
+
+$fn: aux(&mut $list[uint8] out, uint64 kind, uint64 value) -> void {
+    $var: uint64 v <- kind;
+    $var: uint64 i <- 0;
+    $while (i < 8) { out.push((v % 256) as uint8); v <- v // 256; i <- i + 1; }
+    v <- value;
+    i <- 0;
+    $while (i < 8) { out.push((v % 256) as uint8); v <- v // 256; i <- i + 1; }
+}
+$fn: mapped(&$list[uint8] auxv, str maps) -> str {
+    $var: $list[uint8] text <- vndi_bytes_of(maps);
+    $ret vre_executable_of(auxv, &text);
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Tally t;
+    fx_setup();
+    expect(&mut t, vre_home_of_binary("./bin/vre") == "" && vre_home_of_binary("it/one/bin/vre") == "", "relative program name gives no home");
+    expect(&mut t, vre_home_of_binary("/srv/rt/bin/vre") == "/srv/rt", "absolute program name gives its home");
+    expect(&mut t, vre_absolute_or_none("it/one") == "" && vre_absolute_or_none("/srv/rt") == "/srv/rt", "absolute locations only");
+    $var: uint64 warned <- 0;
+    expect(&mut t, found("it/one/bin/vre", "", &mut warned) == VRE_E_NO_HOME, "tree below the current directory named by argv");
+    expect(&mut t, found("vre", "VETRA_RUNTIME_HOME=it/one\n", &mut warned) == VRE_E_NO_HOME && warned == 1, "relative VETRA_RUNTIME_HOME ignored");
+    expect(&mut t, found("vre", "VETRA_RUNTIME_OPTIONS=--runtime-home it/one\n", &mut warned) == VRE_E_BAD_FLAG, "relative home from the environment options refused");
+    vre_dir_close(fx_folder("it/chain/runtimes/1.0.0"));
+    fx_copy("it/one", "it/chain/runtimes/1.0.0");
+    $var: int64 chain <- fx_folder("it/chain/runtimes");
+    expect(&mut t, vndi_link_make(chain, "current", "1.0.0") == 0, "default linked");
+    expect(&mut t, found("vre", "VETRA_HOME=it/chain\n", &mut warned) == VRE_E_NO_HOME && warned == 1, "relative VETRA_HOME ignored");
+    expect(&mut t, vre_home_current("it/chain") == "it/chain/runtimes/1.0.0", "current runtime of a toolchain home");
+    expect(&mut t, vre_follow_current("it/chain/runtimes/current") == "it/chain/runtimes/1.0.0" && vre_follow_current("it/one") == "it/one", "current followed");
+    $var: $list[str] candidates;
+    candidates.push("it/chain/runtimes/current"); candidates.push(""); candidates.push(""); candidates.push(""); candidates.push("");
+    $var: VreHome home;
+    expect(&mut t, vre_home_find(true, &candidates, &mut home) == VRE_OK && home.path == "it/chain/runtimes/1.0.0", "a home named through current is pinned");
+    expect(&mut t, vre_at_unlink(chain, "current", false), "unlinked");
+    fx_link(chain, "/nowhere", "current");
+    expect(&mut t, vre_home_current("it/chain") == "" && vre_home_find(true, &candidates, &mut home) == VRE_E_BAD_FLAG, "an absolute link is not followed");
+    # the file of an earlier scope still names the default
+    expect(&mut t, vre_at_unlink(chain, "current", false), "unlinked again");
+    fx_text(chain, "current", "1.0.0\n");
+    expect(&mut t, vre_home_current("it/chain") == "it/chain/runtimes/1.0.0", "earlier file of a toolchain home");
+    vre_dir_close(chain);
+    # the executable of this very program, from the maps of the kernel
+    $var: str own <- vre_own_executable();
+    expect(&mut t, own.starts_with("/") && own.len() > 8 && vndi_sub(own, own.len() - 8, own.len()) == "/program", "own executable");
+    # a vector that names the entry 0x400200, and maps around it
+    $var: $list[uint8] auxv;
+    aux(&mut auxv, 6, 4096); aux(&mut auxv, 9, 4194816); aux(&mut auxv, 0, 0);
+    expect(&mut t, mapped(&auxv, "00400000-00577000 r-xp 00000000 08:04 12      /srv/rt/bin/vre\n") == "/srv/rt/bin/vre", "path of the entry mapping");
+    expect(&mut t, mapped(&auxv, "00200000-00300000 r-xp 00000000 08:04 11   /lib/other\n00400000-00577000 r-xp 00000000 08:04 12 /srv/rt one/bin/vre\n") == "/srv/rt one/bin/vre", "other mappings passed over, spaces kept");
+    expect(&mut t, mapped(&auxv, "00400000-00577000 rw-p 00000000 08:04 12 /srv/rt/bin/vre\n") == "", "a mapping that is not executable");
+    expect(&mut t, mapped(&auxv, "00400000-00577000 r-xp 00000000 08:04 12 /srv/rt/bin/vre (deleted)\n") == "" && mapped(&auxv, "00400000-00577000 r-xp 00000000 08:04 12 /srv/a\\012b/bin/vre\n") == "", "removed and escaped paths refused");
+    expect(&mut t, mapped(&auxv, "00400000-00577000 r-xp 00000000 00:00 0 [vdso]\n") == "" && mapped(&auxv, "") == "", "no file, no path");
+    $var: $list[uint8] none;
+    expect(&mut t, mapped(&none, "00400000-00577000 r-xp 00000000 08:04 12 /srv/rt/bin/vre\n") == "", "no entry address, no path");
+    $ret expect_end(&t);
+}

@@ -1,0 +1,43 @@
+$lang: 6;
+# emit_samples.vtra : the reverse direction over the accepted samples: each is lowered, and the C unit emitted from the module, built by the
+# installed clang, behaves like the program of the back end. Damaged modules are emitted or refused, never a crash. Needs clang on PATH.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+$import: harness::*;
+
+# the samples of a language whose provider output is recorded; tree says that the language takes a syntax tree
+$fn: samples(folder: str, language: str, ending: str, tree: bool) -> void {
+    $var: $list[str] names <- stems(folder, ending);
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: str input <- names[i] + ending;
+        copy_file(fixture(folder + "/" + input), input);
+        $var: $list[str] args <- [language, input];
+        $if (tree) {
+            args.push("--tree");
+            args.push(fixture(folder + "/" + names[i] + ".tree.json"));
+        }
+        $if (lowered(input, args)) {
+            h_unlink("in.vbf");
+            assert(h_rename("out.vbf", "in.vbf"));
+            emission_agrees(input);
+        }
+        i <- i + 1;
+    }
+}
+
+$fn: main() -> int64 {
+    samples("c/accepted", "c", ".c", true);
+    samples("cpp/accepted", "cpp", ".cpp", true);
+    samples("java/accepted", "java", ".class", false);
+    samples("rust/accepted", "rust", ".mir", false);
+    samples("go/accepted", "go", ".go", false);
+    copy_file(fixture("c/accepted/static_addresses.c"), "static_addresses.c");
+    $if (lowered("whole module", ["c", "static_addresses.c", "--tree", fixture("c/accepted/static_addresses.tree.json")])) {
+        h_unlink("whole.vbf");
+        assert(h_rename("out.vbf", "whole.vbf"));
+        survives_damage("damaged modules", ["emit-c", "damaged.vbf"], "whole.vbf", "damaged.vbf", 200, false);
+    }
+    $ret finish();
+}

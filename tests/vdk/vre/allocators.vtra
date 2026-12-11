@@ -1,0 +1,153 @@
+$lang: 6;
+# allocators.vtra : the allocators of vlib after they were written over computed addresses: arena, stack, pool, slab, buddy, TLSF and the guarded and
+# leak tracking wrappers. The exit status is the number of the failed case.
+$import: ../../../vetra/vdk/vre/vlib/_base/mem/allocation/allocators/arena;
+$import: ../../../vetra/vdk/vre/vlib/_base/mem/allocation/allocators/stack;
+$import: ../../../vetra/vdk/vre/vlib/_base/mem/allocation/allocators/pool;
+$import: ../../../vetra/vdk/vre/vlib/_base/mem/allocation/allocators/slab;
+$import: ../../../vetra/vdk/vre/vlib/_base/mem/allocation/allocators/buddy;
+$import: ../../../vetra/vdk/vre/vlib/_base/mem/allocation/allocators/tlsf;
+$import: ../../../vetra/vdk/vre/vlib/_base/mem/allocation/composition/combinators;
+$import: ../../../vetra/vdk/vre/vlib/_base/mem/allocation/tracking/diag;
+$import: ../../../vetra/vdk/vre/vlib/_base/mem/allocation/lifetime;
+
+$static: ArenaAllocator arena;
+$static: StackAllocator stack;
+$static: PoolAllocator pool;
+$static: SlabAllocator slab;
+$static: BuddyAllocator buddy;
+$static: TlsfAllocator tlsf;
+$static: GuardedAllocator guarded;
+$static: LeakTracker tracker;
+$static: Allocator inner;
+$static: Allocator outer;
+$static: Allocator watched;
+
+# writes a pattern over n bytes and reads it back
+$fn:"fill_check"(&uint8 p, uint64 n, uint8 seed) -> bool {
+    $var: uint64 i <- 0;
+    memi_fill(p, n, seed);
+    $while (i < n) { $if (*memi_at(p, i) != seed) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"arena_cases"() -> int64 {
+    $var: &uint8 a <- memi_null();
+    $var: &uint8 b <- memi_null();
+    $if (ArenaAllocator_new(&arena, 4096) != 0) { $ret 1; }
+    $if (ArenaAllocator_alloc(&arena, 100, 8, &a) != 0 || ArenaAllocator_alloc(&arena, 100, 64, &b) != 0) { $ret 2; }
+    $if (((b as uint64) & 63) != 0 || (b as uint64) < (a as uint64) + 100) { $ret 3; }
+    $if (ArenaAllocator_alloc(&arena, 8000, 8, &a) == 0) { $ret 4; }
+    ArenaAllocator_reset(&arena);
+    $if (ArenaAllocator_bytes_allocated(&arena) != 0) { $ret 5; }
+    $ret 0;
+}
+
+$fn:"stack_cases"() -> int64 {
+    $var: &uint8 a <- memi_null();
+    $if (StackAllocator_new(&stack, 4096) != 0) { $ret 11; }
+    $var: StackMarker m <- StackAllocator_marker(&stack);
+    $if (StackAllocator_push_alloc(&stack, 64, 16, &a) != 0 || !fill_check(a, 64, 7)) { $ret 12; }
+    $if (StackAllocator_pop_to(&stack, m) != 0 || stack.off != 0) { $ret 13; }
+    $ret 0;
+}
+
+$fn:"pool_cases"() -> int64 {
+    $var: &uint8 a <- memi_null();
+    $var: &uint8 b <- memi_null();
+    $if (PoolAllocator_new(&pool, 32, 4) != 0) { $ret 21; }
+    $if (PoolAllocator_alloc_chunk(&pool, &a) != 0 || PoolAllocator_alloc_chunk(&pool, &b) != 0) { $ret 22; }
+    $if (!fill_check(a, 32, 1) || !fill_check(b, 32, 2) || *a != 1) { $ret 23; }
+    $if (PoolAllocator_free_chunk(&pool, a) != 0 || PoolAllocator_free_chunk(&pool, a) == 0) { $ret 24; }
+    $if (PoolAllocator_check(&pool) != 0 || PoolAllocator_free_chunks(&pool) != 3) { $ret 25; }
+    # chunks too small for a pointer use the index list
+    $if (PoolAllocator_new(&pool, 2, 3) != 0) { $ret 26; }
+    $if (PoolAllocator_alloc_chunk(&pool, &a) != 0 || PoolAllocator_free_chunk(&pool, a) != 0) { $ret 27; }
+    $if (PoolAllocator_alloc_chunk(&pool, &b) != 0 || (a as uint64) != (b as uint64) || PoolAllocator_check(&pool) != 0) { $ret 28; }
+    $ret 0;
+}
+
+$fn:"slab_cases"() -> int64 {
+    $var: &uint8 a <- memi_null();
+    $var: &uint8 b <- memi_null();
+    $if (SlabAllocator_new(&slab, 48, 16, 1) != 0) { $ret 31; }
+    $if (SlabAllocator_allocate(&slab, &a) != 0 || SlabAllocator_allocate(&slab, &b) != 0) { $ret 32; }
+    $if (!fill_check(a, 48, 3) || !fill_check(b, 48, 4) || *a != 3) { $ret 33; }
+    $if (SlabAllocator_deallocate(&slab, a) != 0 || SlabAllocator_deallocate(&slab, a) == 0) { $ret 34; }
+    $if (SlabAllocator_live_objects(&slab) != 1 || !SlabAllocator_owns(&slab, b)) { $ret 35; }
+    $ret 0;
+}
+
+$fn:"buddy_cases"() -> int64 {
+    $var: &uint8 a <- memi_null();
+    $var: &uint8 b <- memi_null();
+    $if (BuddyAllocator_new(&buddy, 64, 4096) != 0) { $ret 41; }
+    $if (BuddyAllocator_allocate(&buddy, 100, &a) != 0 || BuddyAllocator_allocate(&buddy, 1000, &b) != 0) { $ret 42; }
+    $if (BuddyAllocator_block_size_of(&buddy, a) != 128 || BuddyAllocator_block_size_of(&buddy, b) != 1024) { $ret 43; }
+    $if (!fill_check(a, 128, 5) || !fill_check(b, 1024, 6) || *a != 5) { $ret 44; }
+    $if (BuddyAllocator_deallocate(&buddy, a) != 0 || BuddyAllocator_deallocate(&buddy, b) != 0) { $ret 45; }
+    $if (BuddyAllocator_largest_free_block(&buddy) != 4096) { $ret 46; }
+    $ret 0;
+}
+
+$fn:"tlsf_cases"() -> int64 {
+    $var: &uint8 a <- memi_null();
+    $var: &uint8 b <- memi_null();
+    $var: &uint8 c <- memi_null();
+    $if (TlsfAllocator_new(&tlsf, 65536) != 0) { $ret 51; }
+    $var: uint64 whole <- TlsfAllocator_free_bytes(&tlsf);
+    $if (TlsfAllocator_allocate(&tlsf, 100, 8, &a) != 0 || TlsfAllocator_allocate(&tlsf, 500, 256, &b) != 0) { $ret 52; }
+    $if (((b as uint64) & 255) != 0 || !fill_check(a, 100, 8) || !fill_check(b, 500, 9) || *a != 8) { $ret 53; }
+    $if (TlsfAllocator_check_integrity(&tlsf) != 0) { $ret 54; }
+    $if (TlsfAllocator_reallocate(&tlsf, a, 3000, &c) != 0 || *memi_at(c, 99) != 8) { $ret 55; }
+    $if (TlsfAllocator_deallocate(&tlsf, b) != 0 || TlsfAllocator_deallocate(&tlsf, c) != 0) { $ret 56; }
+    $if (TlsfAllocator_deallocate(&tlsf, c) == 0) { $ret 57; }
+    $if (TlsfAllocator_check_integrity(&tlsf) != 0 || TlsfAllocator_free_bytes(&tlsf) != whole) { $ret 58; }
+    $ret 0;
+}
+
+$fn:"wrapper_cases"() -> int64 {
+    $var: &uint8 a <- memi_null();
+    $if (TlsfAllocator_new(&tlsf, 65536) != 0) { $ret 61; }
+    TlsfAllocator_as_allocator(&tlsf, &inner);
+    $if (GuardedAllocator_new(&guarded, &inner, 8, 4) != 0) { $ret 62; }
+    GuardedAllocator_as_allocator(&guarded, &outer);
+    $if (LeakTracker_attach(&tracker, &outer, 4) != 0) { $ret 63; }
+    LeakTracker_as_allocator(&tracker, &watched);
+    $if (Allocator_allocate(&watched, 40, 16, &a) != 0 || !fill_check(a, 40, 2)) { $ret 64; }
+    $if (GuardedAllocator_verify_all(&guarded) != 0 || LeakTracker_assert_no_leaks(&tracker) == 0) { $ret 65; }
+    # one byte past the block lands in the back canary
+    memi_fill(memi_at(a, 40), 1, 0);
+    $if (GuardedAllocator_verify_all(&guarded) == 0) { $ret 66; }
+    $if (Allocator_deallocate(&watched, a, 40, 16) == 0) { $ret 67; }
+    $ret 0;
+}
+
+$static: CowBytes cow;
+
+$fn:"heap_cases"() -> int64 {
+    $var: &uint8 a <- memi_null();
+    $var: &uint8 b <- memi_null();
+    $var: &uint8 w <- memi_null();
+    heap_trace_start();
+    $if (heap_allocate_zeroed(200, &a) != 0 || *memi_at(a, 199) != 0) { $ret 71; }
+    $if (!fill_check(a, 200, 11) || heap_reallocate(a, 9000, &b) != 0 || *memi_at(b, 199) != 11) { $ret 72; }
+    CowBytes_borrow(&cow, "borrowed");
+    $if (CowBytes_is_owned(&cow) || CowBytes_to_mut(&cow, &w) != 0 || !CowBytes_is_owned(&cow)) { $ret 73; }
+    $if (*w != 'b' || *memi_at(w, 7) != 'd') { $ret 74; }
+    $if (CowBytes_release(&cow) != 0 || heap_free(b) != 0 || heap_free(b) == 0) { $ret 75; }
+    heap_trace_stop();
+    $ret 0;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 r <- arena_cases();
+    $if (r == 0) { r <- stack_cases(); }
+    $if (r == 0) { r <- pool_cases(); }
+    $if (r == 0) { r <- slab_cases(); }
+    $if (r == 0) { r <- buddy_cases(); }
+    $if (r == 0) { r <- tlsf_cases(); }
+    $if (r == 0) { r <- wrapper_cases(); }
+    $if (r == 0) { r <- heap_cases(); }
+    $ret r;
+}

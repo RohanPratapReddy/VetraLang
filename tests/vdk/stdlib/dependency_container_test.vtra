@@ -1,0 +1,24 @@
+$lang: 6;
+# a container resolves dependencies, a pinned value stands in without its factory, disposal runs only where asked
+$import: ../../../vetra/vdk/vre/vlib/stdlib/backend/service/server/di;
+
+$fn:"make_seven"(&[uint64] deps) -> uint64 { $ret 7; }
+$fn:"make_double"(&[uint64] deps) -> uint64 { $ret deps[0] * 2; }
+$fn:"refuse_dispose"(uint64 v) -> int64 { $ret 9; }
+
+$test: "dependencies_overrides_and_disposal" {
+    $var: BkeDi d;
+    $var: BkeDiScope s;
+    $var: Arr[uint64:1] on_base;
+    $var: uint64 got <- 0;
+    on_base[0] <- 1;
+    bke_di_new(&d);
+    bke_di_scope_begin(&s);
+    $assert(bke_di_register(&d, 1, BKE_DI_TRANSIENT, on_base[0:0], make_seven, refuse_dispose, false) == 0);
+    $assert(bke_di_register(&d, 2, BKE_DI_SINGLETON, on_base[0:1], make_double, refuse_dispose, true) == 0);
+    $assert(bke_di_override(&d, 1, 21) == 0);
+    $assert(bke_di_resolve(&d, &s, 2, &got) == 0 && got == 42);
+    $assert(bke_di_resolve(&d, &s, 3, &got) == ERR_BACKEND_DI_MISSING_PROVIDER);
+    $assert(bke_di_dispose(&d) == 9);
+    $assert(bke_di_dispose(&d) == 0);
+}

@@ -1,0 +1,24 @@
+# "@cls:" modifications of a class: a method added, a method defined anew, and an overload that leaves the class as it is
+$cls: "Meter" {
+    $attr: int64 total;
+    $mtd: $init(int64 start) { $cslf.total <- start; }
+    $mtd: "read"() -> int64 { $ret $cslf.total; }
+}
+
+@cls: "Meter" {
+    $mtd: "add"(int64 n) { $cslf.total <- $cslf.total + n; }
+    @mtd: "read"() -> int64 { $ret $cslf.total * 2; }
+}
+
+$overload <- "wide"
+@cls: "Meter" {
+    @mtd: "read"() -> int64 { $ret $cslf.total * 3; }
+}
+
+$main: {
+    $var: Meter m <- Meter(5);
+    m.add(2);
+    $var: int64 doubled <- m.read();
+    $var: int64 tripled <- "Meter.wide"(4).read();
+    $sys_exit(doubled + tripled);
+}

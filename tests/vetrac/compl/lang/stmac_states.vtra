@@ -1,0 +1,44 @@
+$struct: $state_off { int32 id <- 0; }
+$struct: Boot { int32 id <- 1; int32 need <- 100; }
+$struct: Ready { int32 id <- 2; }
+$var: int64 outs <- 0;
+$var: int64 symbol <- 0;
+$fn: emit(v: int64) -> void { outs <- outs * 10 + v; }
+$stmac: ($name <- "seq"; $model <- finite-state-machines){
+    $states: [$struct:$state_off, $struct:Boot, $struct:Ready];
+    $init: $struct:$state_off;
+
+    $transition: (from: $state_off, to: Boot, on: trigger, if: pwr === true);
+    $transition: (from: Boot, to: Ready, on: clock, if: progress >= Boot.need, out: emit(7));
+    $transition: (from: Ready, to: $state_off, on: trigger, if: pwr === false);
+    $transition: (from: Ready, on: poke, out: emit(3));
+}
+$stmac: dfa {
+    $states: [$struct:$state_off, $struct:Boot];
+    $init: $struct:$state_off;
+    $transition: (from: $state_off, to: Boot, on: clock, if: symbol === 1);
+    $transition: (from: Boot, to: $state_off, on: clock, if: symbol === 0);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: seq m;
+    m.init();
+    $if (m.trigger()) { $ret 1; }
+    m.pwr <- true;
+    $if (m.clock()) { $ret 2; }
+    $if (!m.trigger() || !m.is_in(1)) { $ret 3; }
+    m.progress <- 99;
+    $if (m.clock()) { $ret 4; }
+    m.progress <- 100;
+    $if (!m.clock() || m.state() != 2 || outs != 7) { $ret 5; }
+    $if (!m.poke() || m.state() != 2 || outs != 73) { $ret 6; }
+    m.pwr <- false;
+    $if (!m.trigger() || m.state() != 0 || m.prev_state != 2) { $ret 7; }
+    $var: dfa d;
+    d.init();
+    symbol <- 1;
+    $if (!d.clock() || d.state() != 1) { $ret 8; }
+    $if (d.clock()) { $ret 9; }
+    symbol <- 0;
+    $if (!d.clock() || d.state() != 0 || d.transitions != 2) { $ret 10; }
+    $ret 0;
+}

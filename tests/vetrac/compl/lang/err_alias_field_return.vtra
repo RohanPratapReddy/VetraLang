@@ -1,0 +1,10 @@
+# a method cannot hand out a second name for a list field
+$fn: mk() -> $list[int64] { $var: $list[int64] v <- $list[int64]::new(); v.push(7); $ret v; }
+$struct: S { $list[int64] items; }
+$impl: S { $mtd: get() -> $list[int64] { $ret $cslf.items; } }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: S s <- S { items: mk() };
+    $var: $list[int64] c <- s.get();
+    s.items[0] <- 9;
+    $ret c[0];
+}

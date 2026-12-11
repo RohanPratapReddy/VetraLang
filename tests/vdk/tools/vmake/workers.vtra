@@ -1,0 +1,116 @@
+$lang: 6;
+# workers.vtra : parallel rules of the build driver, $mk_pre and $mk_post, and $mk_toolchain. The rules run host programs through sh.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../../../../vetra/vdk/tools/tool_support/digest::*;
+$import: ../../../../vetra/vdk/tools/vmake/vmake::*;
+$import: ../support/command::*;
+
+$fn: vmake_in(folder: str, more: $list[str]) -> int64 {
+    $var: $list[str] args <- ["vmake", "-C", folder];
+    $var: uint64 i <- 0;
+    $while (i < more.len()) {
+        args.push(more[i]);
+        i <- i + 1;
+    }
+    $if (command_begin("") == 0) {
+        $sys_exit(main(args.len() as int64, command_block(&args)));
+    }
+    $ret command_end();
+}
+
+# a rule that marks its start and succeeds only if the other rule starts while it runs
+$fn: meeting(own: str, other: str, together: str) -> str {
+    $ret "$mk_target: \"" + own + "\" { $mk_parallel_safe: " + together + "; $mk_rule: { $exec: f\"sh meet.sh {$mk_out[0]} " + own + " " + other + "\"; } }\n";
+}
+
+$fn: meeting_project(folder: str, together: str, head: str) -> void {
+    h_remove_tree(folder, 0);
+    put(folder + "/build.vtramk", head + "$mk_phony: [\"all\"];\n$mk_target: \"all\" { $mk_depends: [\"left\", \"right\"]; }\n" + meeting("left", "right", together) + meeting("right", "left", together));
+    put(folder + "/meet.sh", "touch \"started_$2\"; n=0; while [ ! -e \"started_$3\" ]; do n=$((n+1)); if [ $n -gt 40 ]; then exit 1; fi; sleep 0.05; done; echo met > \"$1\"\n");
+}
+
+$test: "parallel safe rules run beside each other with two jobs" {
+    meeting_project("beside", "true", "");
+    assert(vmake_in("beside", ["-j", "2"]) == 0);
+    assert(present("beside/left") && present("beside/right"));
+    assert(printed("3 rules run") || printed("2 rules run"));
+    assert(vmake_in("beside", ["-j", "2"]) == 0);
+    assert(printed("0 failed"));
+}
+
+$test: "the jobs of the build file count and auto is accepted" {
+    meeting_project("declared", "true", "__mk_jobs__ <- 4;\n");
+    assert(vmake_in("declared", []) == 0);
+    meeting_project("processors", "true", "");
+    $if (h_processors() > 1) {
+        assert(vmake_in("processors", ["-j", "auto"]) == 0);
+    }
+}
+
+$test: "rules that do not declare it run alone" {
+    meeting_project("alone", "false", "");
+    assert(vmake_in("alone", ["-j", "4", "-k"]) == 1);
+    # the first gave up before the second began, which then found its mark
+    assert(!present("alone/left") && present("alone/right"));
+    meeting_project("single", "true", "");
+    assert(vmake_in("single", []) == 1);
+    assert(!present("single/right"));
+}
+
+$test: "a failing worker is reported and nothing further starts without keep going" {
+    $var: str text <- "$mk_phony: [\"all\"];\n$mk_target: \"all\" { $mk_depends: [\"bad\", \"after\"]; }\n$mk_target: \"bad\" { $mk_parallel_safe: true; $mk_rule: { $exec: \"false\"; } }\n$mk_target: \"after\" { $mk_depends: [\"good\"]; $mk_parallel_safe: true; $mk_rule: { $exec: f\"touch {$mk_out[0]}\"; } }\n$mk_target: \"good\" { $mk_parallel_safe: true; $mk_rule: { $exec: f\"sh slow.sh {$mk_out[0]}\"; } }\n";
+    h_remove_tree("broken", 0);
+    put("broken/build.vtramk", text);
+    put("broken/slow.sh", "sleep 3; echo done > \"$1\"\n");
+    assert(vmake_in("broken", ["-j", "2"]) == 1);
+    assert(complained("ERR_CLI_RULE_FAILED"));
+    assert(present("broken/good") && !present("broken/after"));
+    h_remove_tree("kept", 0);
+    put("kept/build.vtramk", text);
+    put("kept/slow.sh", "sleep 0.1; echo done > \"$1\"\n");
+    assert(vmake_in("kept", ["-j", "2", "-k"]) == 1);
+    assert(present("kept/after"));
+    assert(printed("1 failed"));
+}
+
+$test: "steps before and after a rule" {
+    h_remove_tree("steps", 0);
+    put("steps/build.vtramk", "$mk_target: \"made\" { $mk_pre: { $std::io::println(\"before it\"); $exec: \"touch early\"; } $mk_rule: { $exec: f\"sh make.sh {$mk_out[0]}\"; } $mk_post: { $std::io::println(f\"sealed {$mk_out[0]} {$mk_sha256}\"); } }\n");
+    put("steps/make.sh", "test -e early && printf made > \"$1\"\n");
+    assert(vmake_in("steps", []) == 0);
+    assert(printed("before it"));
+    $var: $list[uint8] bytes <- h_bytes("made");
+    assert(printed("sealed made " + digest_sha256(&bytes)));
+    assert(vmake_in("steps", []) == 0);
+    assert(!printed("before it"));
+    assert(printed("0 rules run"));
+}
+
+$test: "a failing step after a rule leaves the target stale" {
+    h_remove_tree("checked", 0);
+    put("checked/build.vtramk", "$mk_target: \"made\" { $mk_rule: { $exec: f\"touch {$mk_out[0]}\"; } $mk_post: { $exec: \"sh check.sh\"; } }\n");
+    put("checked/check.sh", "test -e allowed\n");
+    assert(vmake_in("checked", []) == 1);
+    assert(vmake_in("checked", []) == 1);
+    put("checked/allowed", "");
+    assert(vmake_in("checked", []) == 0);
+    assert(printed("1 rules run"));
+    assert(vmake_in("checked", []) == 0);
+    assert(printed("0 rules run"));
+}
+
+$test: "the compiler of the toolchain is resolved and is part of the key" {
+    h_remove_tree("chain", 0);
+    put("chain/build.vtramk", "$mk_var: ARCH = __mk_arch__;\n$mk_toolchain: { $compiler: \"tools/cc\"; $target: ARCH; $profile: __mk_prof__; }\n$mk_target: \"made\" { $mk_rule: { $exec: f\"tools/cc {$mk_out[0]}\"; } }\n");
+    put("chain/tools/cc", "#!/bin/sh\necho one > \"$1\"\n");
+    $var: $list[str] mode <- ["/bin/chmod", "755", "chain/tools/cc"];
+    assert(h_run(&mode, "", 10) == 0);
+    assert(vmake_in("chain", []) == 0);
+    assert(vmake_in("chain", []) == 0);
+    assert(printed("0 rules run"));
+    put("chain/tools/cc", "#!/bin/sh\necho two > \"$1\"\n");
+    assert(h_run(&mode, "", 10) == 0);
+    assert(vmake_in("chain", []) == 0);
+    assert(printed("1 rules run"));
+}

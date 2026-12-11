@@ -1,0 +1,248 @@
+$lang: 6;
+# stdio_exit.vtra : what reaches standard output when a process ends. Each scenario runs in a forked child whose descriptors are pipes (or a file, or
+# /dev/full); the parent compares the bytes and the wait status. The exit status is 10 * the failed scenario + the failed check.
+$import: ../../../vetra/vdk/vre/vlib/_base/stdio/direct/console;
+$import: ../../../vetra/vdk/vre/vlib/_base/stdio/direct/printing;
+$import: ../../../vetra/vdk/vre/vlib/_base/errors/runtime/handling;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/clib/system/process;
+$import: ../../../vetra/vdk/vre/vlib/_base/sys/cli_args/exit_process;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/process/host/info;
+
+$static: Arr[uint8:262144] got_out;
+$static: Arr[uint8:4096] got_err;
+
+$fn: say_bye() -> void { println("bye"); }
+$fn: say_see_you() -> void { println("see you"); }
+
+# the part of the child: what it does before main returns
+$fn: scenario(which: int64, argc: int64) -> int64 {
+    $if (which == 1) {
+        # the program of the finding: nothing but a print
+        io_println("hello");
+        $ret 0;
+    }
+    $if (which == 2) {
+        io_print("no line feed");
+        io_eprint("e");
+        io_set_buffer_mode(2, BufferMode::BlockBuffered, 0);
+        io_eprint("held");
+        $ret 7;
+    }
+    $if (which == 3) {
+        print("explicit");
+        process_exit(3);
+    }
+    $if (which == 4) {
+        at_exit(say_bye);
+        println("first");
+        exit_process(4);
+    }
+    $if (which == 5) {
+        # registered before the first write, so this handler runs after the streams were written once
+        at_exit(say_bye);
+        println("first");
+        $ret 5;
+    }
+    $if (which == 6) {
+        println("first");
+        c_atexit(say_see_you);
+        c_exit(6);
+    }
+    $if (which == 7) {
+        c_atexit(say_see_you);
+        println("first");
+        $ret 17;
+    }
+    $if (which == 8) {
+        print("cli");
+        cli_exit_process(8);
+    }
+    $if (which == 9) {
+        print("info");
+        process_info_api_exit(9);
+    }
+    $if (which == 10) {
+        # the raw call runs nothing
+        println("dropped");
+        $sys_exit(10);
+    }
+    $if (which == 11) {
+        # a trap: what is buffered is lost, standard error was already written
+        println("dropped");
+        eprintln("seen");
+        $var: Arr[uint8:4] four;
+        $var: uint64 past <- argc as uint64 + 10;
+        four[past] <- 1;
+        $ret 0;
+    }
+    $if (which == 12) {
+        # more than the buffer holds, in order and complete
+        $var: uint64 i <- 0;
+        $while (i < 20000) {
+            println("0123456789");
+            i += 1;
+        }
+        $ret 0;
+    }
+    $if (which == 13) {
+        quick_exit_process(13);
+    }
+    $ret 99;
+}
+
+$fn: pipe_ends(&mut int64 read_end, &mut int64 write_end) -> bool {
+    $var: Arr[uint8:8] ends;
+    $var: int64 r <- 0;
+    $unsafe { r <- $sys_call(22, (&mut ends[0]) as ptr); }
+    $if (r < 0) { $ret false; }
+    *read_end <- (ends[0] as int64) | ((ends[1] as int64) <&s 8);
+    *write_end <- (ends[4] as int64) | ((ends[5] as int64) <&s 8);
+    $ret true;
+}
+
+$fn: drain(fd: int64, into: &mut [uint8]) -> uint64 {
+    $var: uint64 have <- 0;
+    $loop {
+        $var: int64 n <- 0;
+        $unsafe { n <- $sys_call(0, fd, (&mut into[0]) as ptr + have as int64, into.len - have); }
+        $if (n <= 0) { $break; }
+        have += n as uint64;
+        $if (have >= into.len) { $break; }
+    }
+    $sys_call(3, fd);
+    $ret have;
+}
+
+$fn: same(a: &[uint8], b: str) -> bool {
+    $if (a.len != b.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < b.len) {
+        $if (a[i] != b[i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+# runs scenario which with pipes: the wait status, or -1; the lengths read come back
+$static: uint64 out_len;
+$static: uint64 err_len;
+$static: bool in_child;
+$static: int64 child_code;
+
+# true in the child, whose main must now return child_code; false in the parent with the results filled in
+$static: int64 wait_status;
+$fn: run(which: int64, argc: int64) -> bool {
+    $var: int64 or_ <- 0;
+    $var: int64 ow <- 0;
+    $var: int64 er <- 0;
+    $var: int64 ew <- 0;
+    wait_status <- -1;
+    $if (!pipe_ends(&mut or_, &mut ow) || !pipe_ends(&mut er, &mut ew)) { $ret false; }
+    $var: int64 child <- $sys_call(57);
+    $if (child == 0) {
+        $sys_call(33, ow, 1);
+        $sys_call(33, ew, 2);
+        $sys_call(3, or_);
+        $sys_call(3, er);
+        $sys_call(3, ow);
+        $sys_call(3, ew);
+        child_code <- scenario(which, argc);
+        $ret true;
+    }
+    $sys_call(3, ow);
+    $sys_call(3, ew);
+    out_len <- drain(or_, &mut got_out[0:262144]);
+    err_len <- drain(er, &mut got_err[0:4096]);
+    $var: Arr[uint32:1] status;
+    $if ($sys_call(61, child, status.ptr, 0, 0) == child) { wait_status <- status[0] as int64; }
+    $ret false;
+}
+
+$fn: expect(code: int64, out: str, err: str) -> int64 {
+    $if (wait_status != code * 256) { $ret 1; }
+    $if (!same(got_out[0:out_len], out)) { $ret 2; }
+    $if (!same(got_err[0:err_len], err)) { $ret 3; }
+    $ret 0;
+}
+
+# a child whose standard output is the file or device at path
+$fn: run_into(path: str, which: int64, argc: int64) -> bool {
+    $var: int64 er <- 0;
+    $var: int64 ew <- 0;
+    wait_status <- -1;
+    $if (!pipe_ends(&mut er, &mut ew)) { $ret false; }
+    $var: int64 child <- $sys_call(57);
+    $if (child == 0) {
+        $var: int64 fd <- $sys_call(2, path.ptr, 577, 384);
+        $sys_call(33, fd, 1);
+        $sys_call(33, ew, 2);
+        $sys_call(3, er);
+        $sys_call(3, ew);
+        child_code <- scenario(which, argc);
+        $ret true;
+    }
+    $sys_call(3, ew);
+    err_len <- drain(er, &mut got_err[0:4096]);
+    $var: Arr[uint32:1] status;
+    $if ($sys_call(61, child, status.ptr, 0, 0) == child) { wait_status <- status[0] as int64; }
+    $ret false;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: int64 bad <- 0;
+
+    $if (run(1, argc)) { $ret child_code; }
+    bad <- expect(0, "hello\n", ""); $if (bad != 0) { $ret 10 + bad; }
+    $if (run(2, argc)) { $ret child_code; }
+    bad <- expect(7, "no line feed", "eheld"); $if (bad != 0) { $ret 20 + bad; }
+    $if (run(3, argc)) { $ret child_code; }
+    bad <- expect(3, "explicit", ""); $if (bad != 0) { $ret 30 + bad; }
+    $if (run(4, argc)) { $ret child_code; }
+    bad <- expect(4, "first\nbye\n", ""); $if (bad != 0) { $ret 40 + bad; }
+    $if (run(5, argc)) { $ret child_code; }
+    bad <- expect(5, "first\nbye\n", ""); $if (bad != 0) { $ret 50 + bad; }
+    $if (run(6, argc)) { $ret child_code; }
+    bad <- expect(6, "first\nsee you\n", ""); $if (bad != 0) { $ret 60 + bad; }
+    $if (run(7, argc)) { $ret child_code; }
+    bad <- expect(17, "first\nsee you\n", ""); $if (bad != 0) { $ret 70 + bad; }
+    $if (run(8, argc)) { $ret child_code; }
+    bad <- expect(8, "cli", ""); $if (bad != 0) { $ret 80 + bad; }
+    $if (run(9, argc)) { $ret child_code; }
+    bad <- expect(9, "info", ""); $if (bad != 0) { $ret 90 + bad; }
+    $if (run(10, argc)) { $ret child_code; }
+    bad <- expect(10, "", ""); $if (bad != 0) { $ret 100 + bad; }
+
+    $if (run(11, argc)) { $ret child_code; }
+    $if (wait_status == 0 || out_len != 0) { $ret 111; }
+    # standard error holds the line written before the trap, then whatever the runtime says about it
+    $if (err_len < 5 || !same(got_err[0:5], "seen\n")) { $ret 112; }
+
+    $if (run(12, argc)) { $ret child_code; }
+    $if (wait_status != 0 || out_len != 220000) { $ret 121; }
+    $var: uint64 i <- 0;
+    $var: str line <- "0123456789\n";
+    $while (i < out_len) {
+        $if (got_out[i] != line[i % 11]) { $ret 122; }
+        i += 1;
+    }
+
+    $if (run(13, argc)) { $ret child_code; }
+    bad <- expect(13, "", ""); $if (bad != 0) { $ret 130 + bad; }
+
+    # a file receives the same bytes
+    $var: str path <- "stdio_exit_probe.out";
+    $if (run_into(path, 1, argc)) { $ret child_code; }
+    $if (wait_status != 0 || err_len != 0) { $ret 141; }
+    $var: int64 fd <- $sys_call(2, path.ptr, 0, 0);
+    $if (fd < 0) { $ret 142; }
+    out_len <- drain(fd, &mut got_out[0:4096]);
+    $sys_call(87, path.ptr);
+    $if (!same(got_out[0:out_len], "hello\n")) { $ret 143; }
+
+    # output that cannot be written at the end is reported, and the status says so
+    $var: str full <- "/dev/full";
+    $if (run_into(full, 1, argc)) { $ret child_code; }
+    $if (wait_status != 120 * 256) { $ret 151; }
+    $if (!same(got_err[0:err_len], "stdio: buffered output could not be written at the end of the process\n")) { $ret 152; }
+    $ret 0;
+}

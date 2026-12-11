@@ -1,0 +1,47 @@
+$lang: 6;
+# the dense solver, the symmetric eigen decomposition, both matrix products and a contraction give known values after index conversions
+$import: ../../../vetra/vdk/vre/vlib/stdlib/math/linalg_float/vpi;
+
+$fn:"near"(float64 a, float64 b) -> bool { $ret a - b < 0.000001 && b - a < 0.000001; }
+
+$test: "solve_and_eigen" {
+    $var: Arr[float64:4] a;
+    $var: Arr[float64:2] b;
+    $var: Arr[float64:2] x;
+    $var: Arr[float64:64] work;
+    $var: int64 iters <- 0;
+    a[0] <- 4.0; a[1] <- 1.0; a[2] <- 1.0; a[3] <- 3.0; b[0] <- 1.0; b[1] <- 2.0;
+    $assert(ldec_solve_preconditioned_krylov_pipeline(2, a[0:4], b[0:2], x[0:2], work[0:64], &iters) == 0);
+    $assert(near(x[0], 1.0 / 11.0) && near(x[1], 7.0 / 11.0));
+    $var: Arr[float64:2] vals;
+    $var: Arr[float64:4] vecs;
+    a[0] <- 2.0; a[1] <- 1.0; a[2] <- 1.0; a[3] <- 2.0;
+    $assert(ldec_eigh_jacobi(2, a[0:4], vals[0:2], vecs[0:4], work[0:64], &iters) == 0);
+    $assert(near(vals[0], 1.0) && near(vals[1], 3.0));
+    $assert(near(vecs[1], vecs[3]) && near(vecs[0], 0.0 - vecs[2]));
+}
+
+$test: "products_and_contraction" {
+    $var: Arr[float64:4] a;
+    $var: Arr[float64:4] b;
+    $var: Arr[float64:4] c;
+    $var: Arr[float64:4] d;
+    a[0] <- 1.0; a[1] <- 2.0; a[2] <- 3.0; a[3] <- 4.0; b[0] <- 5.0; b[1] <- 6.0; b[2] <- 7.0; b[3] <- 8.0;
+    $assert(vmat_execute_tiled_gemm_pipeline(a[0:4], 2, 2, b[0:4], 2, 2, c[0:4]) == 0);
+    $assert(mten_dispatch_mixed_precision_gemm(a[0:4], 2, 2, b[0:4], 2, 2, d[0:4]) == 0);
+    $assert(c[0] == 19.0 && c[1] == 22.0 && c[2] == 43.0 && c[3] == 50.0 && d[0] == 19.0 && d[3] == 50.0);
+    $var: Arr[float64:8] data;
+    $var: Arr[int64:4] shapes;
+    $var: Arr[int64:2] ranks;
+    $var: Arr[float64:4] out;
+    $var: Arr[int64:8] os;
+    $var: Arr[int64:292] scratch;
+    $var: int64 rank <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 4) { data[i] <- a[i]; data[i + 4] <- b[i]; shapes[i] <- 2; i <- i + 1; }
+    ranks[0] <- 2; ranks[1] <- 2;
+    $assert(ten_execute_einsum_contraction_pipeline("ij,jk->ik", 2, data[0:8], shapes[0:4], ranks[0:2], out[0:4], os[0:8], &rank, scratch[0:292]) == 0);
+    $assert(rank == 2 && os[0] == 2 && os[1] == 2 && out[0] == 19.0 && out[1] == 22.0 && out[2] == 43.0 && out[3] == 50.0);
+    $assert(ten_execute_einsum_contraction_pipeline("ii", 1, data[0:4], shapes[0:2], ranks[0:1], out[0:4], os[0:8], &rank, scratch[0:292]) == 0);
+    $assert(rank == 0 && out[0] == 5.0);
+}

@@ -1,0 +1,2 @@
+; expect: ERR_TRL_INPUT_ENCODING
+; ÿ

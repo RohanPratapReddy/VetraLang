@@ -1,0 +1,14 @@
+$struct: Op { $fn(int64, int64) -> int64 f; int64 bias; }
+$fn: add(a: int64, b: int64) -> int64 { $ret a + b; }
+$fn: mul(a: int64, b: int64) -> int64 { $ret a * b; }
+$fn: apply(g: $fn(int64, int64) -> int64, x: int64, y: int64) -> int64 { $ret g(x, y); }
+$fn: scale(h: $fn(float64) -> float64, v: float64) -> float64 { $ret h(v); }
+$fn: twice(v: float64) -> float64 { $ret v * 2.0; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Op o;
+    o.f <- mul;
+    o.bias <- 1;
+    $var: int64 r <- apply(add, 3, 4) + o.f(5, 6) + o.bias;
+    $if (scale(twice, 1.5) == 3.0) { r <- r + 100; }
+    $ret r;
+}

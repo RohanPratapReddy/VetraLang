@@ -1,0 +1,32 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (kernel_boot_storage() != R_OK || waitlist_boot() != R_OK) { $ret 1; }
+    rl_boot();
+    $var: uint64 i <- 0;
+    $var: uint64 ok <- 0;
+    $while (i < 300) { $if (rl_try_admit(RC_CPU_KERNEL, 1, 0) == R_OK) { ok <- ok + 1; } i <- i + 1; }
+    $if (ok != 256) { $ret 2; }
+    $if (rl_last_reason != 2) { $ret 3; }
+    rl_refill_tick(1);
+    $if (rl_tokens(RC_CPU_KERNEL) != 64) { $ret 4; }
+    rl_bus <- 950;
+    $if (rl_try_admit(RC_CPU_KERNEL, 1, 1) != R_DENIED || rl_last_reason != 1) { $ret 5; }
+    rl_bus <- 0;
+    rl_halve(RC_CPU_KERNEL);
+    rl_refill_tick(2);
+    $if (rl_tokens(RC_CPU_KERNEL) != 96) { $ret 6; }
+    # diversion
+    rl_set_class(RC_SPAWN, 1, 0);
+    $var: uint64 a <- task_new(LANE_STANDARD, 1, 0, 0);
+    $var: uint64 b <- task_new(LANE_STANDARD, 2, 0, 0);
+    $if (pipe_submit_limited(a, RC_SPAWN, 1, 5) != R_OK) { $ret 7; }
+    $if (pipe_submit_limited(b, RC_SPAWN, 1, 5) != R_DIVERTED) { $ret 8; }
+    $var: PipeSnapshot s <- pipe_snapshot();
+    $if (s.overflow != 1 || s.depth_ring != 1) { $ret 9; }
+    $if (ovf_drain(10) != 1) { $ret 10; }
+    $var: uint64 n1 <- pipe_dequeue_next();
+    $var: uint64 n2 <- pipe_dequeue_next();
+    $if ((n1 & 0xFFFFFFFF) != (a & 0xFFFFFFFF) || (n2 & 0xFFFFFFFF) != (b & 0xFFFFFFFF)) { $ret 11; }
+    $ret 0;
+}

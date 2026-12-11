@@ -1,0 +1,51 @@
+# 8.3 of inheritance-and-composition.md: the single-value form of "@repr(soa)". A row is not storage in the array, so "a[i]" gathers the
+# columns at i into a fresh value of the struct and "a[i] <- p" scatters it back field by field; "for (p in a)" gathers per iteration. The
+# gathered value is an ordinary P, so reading its fields, copying it into a local and passing it to a function all work unchanged
+@repr(soa) $struct: P { int64 a; int64 b; }
+@repr(soa) $struct: Pt { f64 x; f64 y; }
+$fn: sum(P p) -> int64 { $ret p.a + p.b; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Arr[P:4] v;
+    v.a[0] <- 10; v.b[0] <- 20;
+    v.a[1] <- 11; v.b[1] <- 21;
+    v.a[2] <- 12; v.b[2] <- 22;
+    v.a[3] <- 13; v.b[3] <- 23;
+    # gather: a whole row as a value, built from the columns
+    $var: P p <- v[2];
+    $if (p.a != 12) { $ret 1; }
+    $if (p.b != 22) { $ret 2; }
+    # the value is a copy: changing it leaves the array alone
+    p.a <- 99;
+    $if (v.a[2] != 12) { $ret 3; }
+    # and a gathered value reaches a function as any struct does
+    $if (sum(v[1]) != 32) { $ret 4; }
+    # scatter: a whole row written back, field by field
+    v[2] <- P { a: 50, b: 60 };
+    $if (v.a[2] != 50) { $ret 5; }
+    $if (v.b[2] != 60) { $ret 6; }
+    # scatter of a gathered row round-trips
+    $var: P t <- v[0];
+    t.a <- 77;
+    v[0] <- t;
+    $if (v.a[0] != 77) { $ret 7; }
+    $if (v.b[0] != 20) { $ret 8; }
+    # a neighbouring row is untouched by a scatter
+    $if (v.a[1] != 11) { $ret 9; }
+    $if (v.a[3] != 13) { $ret 10; }
+    # iteration gathers per element
+    $var: int64 s <- 0;
+    for (q in v) { s <- s + q.a + q.b; }
+    $if (s != 77 + 20 + 32 + 50 + 60 + 13 + 23) { $ret 11; }
+    # the layout of the array did not change: N * sizeof(P)
+    $if ($sizeof(Arr[P:4]) != 4 * $sizeof(P)) { $ret 12; }
+    $var: Arr[Pt:2] pts;
+    pts.x[0] <- 1.5; pts.y[0] <- 2.5;
+    $var: Pt q <- pts[0];
+    $if (q.x != 1.5) { $ret 13; }
+    $if (q.y != 2.5) { $ret 14; }
+    $var: Pt r <- Pt { x: 8.0, y: 9.0 };
+    pts[1] <- r;
+    $if (pts.x[1] != 8.0) { $ret 15; }
+    $if (pts.y[1] != 9.0) { $ret 16; }
+    $ret 0;
+}

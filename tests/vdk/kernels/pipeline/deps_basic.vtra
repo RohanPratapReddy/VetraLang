@@ -1,0 +1,10 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (kernel_boot_storage() != R_OK) { $ret 1; }
+    $var: uint64 a <- task_new(2, 7, 0, 0);
+    $var: uint64 b <- task_new(2, 8, 0, 0);
+    $if (pipe_add_dep(a, b) != R_OK) { $ret 2; }
+    $if (pipe_add_dep(b, a) != R_CYCLE) { $ret 3; }
+    $ret 0;
+}

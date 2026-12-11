@@ -1,0 +1,115 @@
+$lang: 6;
+# the symbolic link calls of the host call list: a link is made and read only directly in an opened folder, only to a
+# path that stays below that folder, and never through another link; the same holds for a caller of the bare gate
+$import: ./expect;
+$import: ./host;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+$fn: made(int64 root, str rel, str target) -> int64 { $ret vndi_link_make(root, rel, target); }
+
+$fn: read_is(int64 root, str rel, str wanted) -> bool {
+    $var: str target <- "";
+    $ret vndi_link_read(root, rel, &mut target) == 0 && target == wanted;
+}
+
+# the number a read gives, and 1 should a refused read hand text out all the same
+$fn: read_gives(int64 root, str rel) -> int64 {
+    $var: str target <- "";
+    $var: int64 r <- vndi_link_read(root, rel, &mut target);
+    $if (r != 0 && target.len() != 0) { $ret 1; }
+    $ret r;
+}
+
+# the bare gate, as a program that does not use the confined functions calls it
+$fn: bare_make(str target, int64 folder, str leaf) -> int64 {
+    $var: ptr t <- vndi_c_text(target);
+    $var: ptr c <- vndi_c_text(leaf);
+    $var: int64 r <- vndi_os_call(vndi_os_symlinkat, t as int64, folder, c as int64, 0, 0);
+    vndi_c_release(t, target.len());
+    vndi_c_release(c, leaf.len());
+    $ret r;
+}
+
+$fn: bare_read(int64 folder, str leaf) -> int64 {
+    $var: ptr c <- vndi_c_text(leaf);
+    $var: Arr[uint8:64] buffer;
+    $var: int64 r <- vndi_os_call(vndi_os_readlinkat, folder, c as int64, (&buffer) as ptr as int64, 64, 0);
+    vndi_c_release(c, leaf.len());
+    $ret r;
+}
+
+$fn: absent(str at) -> bool {
+    $var: int64 d <- vndi_open_at(vndi_at_working_directory, at, vndi_open_path_only | vndi_open_nofollow, 0);
+    $if (d >= 0) { vndi_close_descriptor(d); $ret false; }
+    $ret d == vndi_errno_noent;
+}
+
+$fn: long_text(uint64 n) -> str {
+    $var: $list[uint8] b;
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (i % 100 == 99) { b.push(47); } $else { b.push(97); } i <- i + 1; }
+    $ret vndi_list_str(&b);
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: tally t;
+    $var: str area <- working_folder() + "/naming_links_" + str_from_u64(vndi_os_call(vndi_os_getpid, 0, 0, 0, 0, 0) as uint64);
+    $var: str home <- area + "/home";
+    expect(&mut t, "prepared", make_folder(area) && make_folder(home) && make_folder(home + "/older") && make_folder(home + "/newer") && make_folder(home + "/older/inner"));
+    $var: int64 root <- vndi_open_at(vndi_at_working_directory, home, vndi_open_directory | vndi_open_nofollow, 0);
+    expect(&mut t, "opened", root >= 0);
+
+    expect(&mut t, "link_made", made(root, "current", "older") == 0);
+    expect(&mut t, "link_read", read_is(root, "current", "older"));
+    expect(&mut t, "existing_name_kept", made(root, "current", "newer") == vndi_errno_exist && read_is(root, "current", "older"));
+    expect(&mut t, "link_in_folder", made(root, "older/alias", "inner") == 0 && read_is(root, "older/alias", "inner"));
+    expect(&mut t, "target_may_appear_later", made(root, "coming", "later/one") == 0 && read_is(root, "coming", "later/one"));
+
+    # how a current link is moved: a fresh link renamed over it
+    expect(&mut t, "fresh_link", made(root, "next", "newer") == 0);
+    $var: ptr from <- vndi_c_text("next");
+    $var: ptr to <- vndi_c_text("current");
+    expect(&mut t, "renamed_over", vndi_os_call(vndi_os_renameat, root, from as int64, root, to as int64, 0) == 0 && read_is(root, "current", "newer"));
+    vndi_c_release(from, 4);
+    vndi_c_release(to, 7);
+
+    expect(&mut t, "absolute_target_refused", made(root, "a", "/etc") == vndi_errno_inval);
+    expect(&mut t, "parent_target_refused", made(root, "a", "..") == vndi_errno_inval);
+    expect(&mut t, "climbing_target_refused", made(root, "a", "older/../../x") == vndi_errno_inval);
+    expect(&mut t, "dot_target_refused", made(root, "a", "./older") == vndi_errno_inval);
+    expect(&mut t, "empty_target_refused", made(root, "a", "") == vndi_errno_inval);
+    expect(&mut t, "empty_component_refused", made(root, "a", "older//inner") == vndi_errno_inval);
+    expect(&mut t, "trailing_separator_refused", made(root, "a", "older/") == vndi_errno_inval);
+    expect(&mut t, "long_target_refused", made(root, "a", long_text(5000)) == vndi_errno_inval);
+    expect(&mut t, "absolute_name_refused", made(root, home + "/a", "older") == vndi_errno_inval);
+    expect(&mut t, "climbing_name_refused", made(root, "../a", "older") == vndi_errno_inval && absent(area + "/a"));
+    expect(&mut t, "target_through_a_link_refused", made(root, "a", "current") == vndi_errno_loop);
+    expect(&mut t, "nothing_was_made", absent(home + "/a"));
+
+    # links somebody else planted: nothing goes through them, and a target that leaves the folder is not handed out
+    expect(&mut t, "planted", make_link(area, home + "/outside") && make_link("..", home + "/above") && make_link("/etc/passwd", home + "/secrets"));
+    expect(&mut t, "make_through_planted_link_refused", made(root, "outside/a", "older") < 0 && absent(area + "/a"));
+    expect(&mut t, "make_into_planted_target_refused", made(root, "b", "outside/home") < 0 && absent(home + "/b"));
+    expect(&mut t, "read_through_planted_link_refused", read_gives(root, "outside/home") < 0);
+    expect(&mut t, "absolute_planted_target_withheld", read_gives(root, "secrets") == vndi_errno_cross_device);
+    expect(&mut t, "climbing_planted_target_withheld", read_gives(root, "above") == vndi_errno_cross_device && read_gives(root, "outside") == vndi_errno_cross_device);
+    expect(&mut t, "plain_folder_is_no_link", read_gives(root, "older") == vndi_errno_inval);
+    expect(&mut t, "missing_link", read_gives(root, "nothing") == vndi_errno_noent);
+
+    # the gate itself holds the same lines
+    expect(&mut t, "gate_working_folder_refused", bare_make("older", vndi_at_working_directory, "naming_gate_link") == vndi_errno_perm && absent(working_folder() + "/naming_gate_link"));
+    expect(&mut t, "gate_disguised_working_folder_refused", bare_make("older", 4294967196, "naming_gate_link") == vndi_errno_perm && absent(working_folder() + "/naming_gate_link"));
+    expect(&mut t, "gate_absolute_name_refused", bare_make("older", root, area + "/c") == vndi_errno_perm && absent(area + "/c"));
+    expect(&mut t, "gate_path_name_refused", bare_make("older", root, "older/c") == vndi_errno_perm && absent(home + "/older/c"));
+    expect(&mut t, "gate_parent_name_refused", bare_make("older", root, "..") == vndi_errno_perm);
+    expect(&mut t, "gate_absolute_target_refused", bare_make("/etc", root, "c") == vndi_errno_perm && absent(home + "/c"));
+    expect(&mut t, "gate_climbing_target_refused", bare_make("older/../..", root, "c") == vndi_errno_perm);
+    expect(&mut t, "gate_endless_text_refused", bare_make(long_text(5000), root, "c") == vndi_errno_perm);
+    expect(&mut t, "gate_null_text_refused", vndi_os_call(vndi_os_symlinkat, 0, root, 0, 0, 0) == vndi_errno_perm);
+    expect(&mut t, "gate_read_working_folder_refused", bare_read(vndi_at_working_directory, "x") == vndi_errno_perm);
+    expect(&mut t, "gate_read_path_refused", bare_read(root, "outside/home") == vndi_errno_perm && bare_read(root, "/proc/self/exe") == vndi_errno_perm);
+    expect(&mut t, "gate_read_of_the_folder_itself_refused", bare_read(root, "") == vndi_errno_perm);
+    expect(&mut t, "gate_allows_the_confined_form", bare_make("older", root, "c") == 0 && bare_read(root, "c") == 5);
+    vndi_close_descriptor(root);
+    $ret done(&t);
+}

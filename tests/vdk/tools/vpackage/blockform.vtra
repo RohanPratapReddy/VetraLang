@@ -1,0 +1,90 @@
+$lang: 6;
+# blockform.vtra : a manifest in the YAML block form reads like its JSON form, what the reader does not take is refused, and no command
+# rewrites such a manifest.
+
+$import: ../../../../vetra/vdk/tools/vpackage/vpackage::*;
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+
+$fn: tool(args: $list[str]) -> int64 {
+    $if (command_begin("") == 0) {
+        $sys_exit(main(args.len() as int64, command_block(&args)));
+    }
+    $ret command_end();
+}
+$fn: read(text: str, m: &mut Manifest) -> str {
+    $var: $list[uint8] src <- h_bytes(text);
+    $ret mf_parse(&src, m);
+}
+$fn: refused(text: str, mark: str) -> bool {
+    $var: Manifest m <- mf_empty();
+    $var: str fault <- read(text, &mut m);
+    $ret fault.starts_with("ERR_PKG_") && fault.contains(mark);
+}
+
+$const: str HEAD <- "$package:\n  $name: shapes\n  $version: 1.2.0\n  $edition: \"2026\"\n";
+
+$test: "a block manifest reads like the JSON form" {
+    $var: Manifest m <- mf_empty();
+    $var: str fault <- read("# a package\n---\n" + HEAD + "  $description: 'says \"hello\" # not a comment'   # a comment\n  $license: Apache-2.0\n  $publish: false\n  $keywords:\n  - one\n  - two\n$dependencies:\n  first: ^1.2\n  second: \"2.0.1\"\n$profiles:\n  dev:\n    $opt_level: 1\n$lints:\n  unused_variables: deny\n", &mut m);
+    assert(fault.length == 0);
+    assert(m.name == "shapes" && m.version == "1.2.0" && m.license == "Apache-2.0");
+    assert(m.description == "says \"hello\" # not a comment");
+    assert(m.publishable == 0);
+    assert(m.dependencies.len() == 2);
+    assert(m.dependencies[0].alias == "first" && m.dependencies[1].alias == "second");
+    assert(m.lint_rules.len() == 1 && m.lint_rules[0] == "unused_variables" && m.lint_levels[0] == "deny");
+}
+
+$test: "a literal block and a flow mapping are values like any other" {
+    $var: Manifest m <- mf_empty();
+    assert(read(HEAD + "  $description: |-\n    first line\n    second \\ line\n$dependencies: {first: \"1.0\"}\n", &mut m).length == 0);
+    assert(m.description == "first line\nsecond \\ line");
+    assert(m.dependencies.len() == 1);
+}
+
+$test: "what the reader does not take is refused" {
+    assert(refused(HEAD + "  $license: &one MIT\n", "anchors"));
+    assert(refused(HEAD + "  $license: !!str MIT\n", "tags"));
+    assert(refused(HEAD + "  $name: twice\n", "twice"));
+    assert(refused(HEAD + "---\n$dependencies: {}\n", "block form"));
+    assert(refused(HEAD + "\t$license: MIT\n", "block form"));
+    assert(refused(HEAD + "  $license: >=1\n", "block form"));
+    assert(refused("- one\n- two\n", "not a map"));
+    assert(refused("# nothing\n", "not a map"));
+    assert(refused(HEAD + "  $surprise: 1\n", "$surprise"));
+    # a number is no version text, and the edition is a string
+    assert(refused("$package:\n  $name: shapes\n  $version: 1.5\n  $edition: \"2026\"\n", "$version"));
+    assert(refused("$package:\n  $name: shapes\n  $version: 1.0.0\n  $edition: 2026\n", "$edition"));
+}
+
+$test: "a very large document is refused without more storage" {
+    $var: $list[uint8] src <- h_bytes(HEAD + "$dependencies:\n");
+    $var: uint64 i <- 0;
+    $while (i < 40000) {
+        h_push_str(&mut src, "  p" + str_from_u64(i) + ": \"1.0\"\n");
+        i <- i + 1;
+    }
+    $var: Manifest m <- mf_empty();
+    $var: str fault <- mf_parse(&src, &mut m);
+    assert(fault.contains("too large"));
+}
+
+$test: "a block workspace root gives its members what they take" {
+    h_remove_tree("ws", 0);
+    put("ws/registrar.pkg.yml", "$workspace:\n  $members:\n  - leaf\n  $workspace_package:\n    $version: 3.1.0\n");
+    put("ws/leaf/registrar.pkg.yml", "$package:\n  $name: leaf\n  $version: {workspace: true}\n  $edition: \"2026\"\n");
+    $var: Manifest m <- mf_empty();
+    assert(mf_load("ws/leaf", &mut m).length == 0);
+    assert(m.version == "3.1.0");
+}
+
+$test: "no command rewrites a block manifest" {
+    h_remove_tree("kept", 0);
+    put("kept/registrar.pkg.yml", HEAD);
+    assert(tool(["vpackage", "add", "other@1.0", "--project=kept"]) == 3);
+    assert(complained("block form"));
+    assert(tool(["vpackage", "remove", "other", "--project=kept"]) == 3);
+    assert(tool(["vpackage", "update", "--breaking", "--project=kept"]) == 3);
+    assert(text_of("kept/registrar.pkg.yml") == HEAD);
+}

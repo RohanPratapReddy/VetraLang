@@ -1,0 +1,17 @@
+# reading through results declared "&T" and "&[T]" stays free, and a "&mut" result may be written
+$struct: P { int64 v; }
+$struct: Q { P p; }
+$impl: P { $mtd: twice() -> int64 { $ret $cslf.v * 2; } }
+$impl: Q { $mtd: inner() -> &P { $ret &$cslf.p; } }
+$fn: get(a: &P) -> &P { $ret a; }
+$fn: own(a: &mut P) -> &mut P { $ret a; }
+$fn: view(a: &[int64]) -> &[int64] { $ret a; }
+$fn: sum(a: &[int64]) -> int64 { $ret a[0] + a[1]; }
+$fn: main() -> int64 {
+    $var: Q q <- Q { p: P { v: 3 } };
+    $var: [int64; 2] a <- [10, 20];
+    own(&mut q.p).v <- 4;
+    $var: P c <- P { v: get(&q.p).v };
+    c.v <- c.v + 1;
+    $ret get(&q.p).v + get(&q.p).twice() + q.inner().twice() + q.inner().v + view(&a)[1] + sum(view(&a)) + c.v;
+}

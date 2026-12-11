@@ -1,0 +1,51 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit_budget(ARCH_X86_4, 2, 2048, 10, 0, 10, 16, 16);
+    $var: int64 t <- g_tok;
+    $if (vmmu_pressure_level(m) != 0) { $ret 1; }
+    $var: int64 b0 <- vmmu_client_budget(m, TIER_DRAM, 10);
+    $if (b0 <= 0 || vmmu_client_budget(m, TIER_DRAM, 101) >= 0 || vmmu_client_budget(m, 9, 10) >= 0) { $ret 2; }
+    # signed pressure order: the unit accepts its own signature once and refuses a replay
+    vmmu_set_order_key(m, t, 11, 22, 5);
+    $var: Arr[int64:4] o;
+    $var: ptr op <- (&o) as ptr;
+    $if (vmmu_pressure_order(m, t, 1, op) != 0) { $ret 3; }
+    $if ((load_i64(op) & 255) != 7 || ((load_i64(op) >&s 8) & 0xFFFFFF) != 0) { $ret 4; }
+    $if (vmmu_pressure_order(m, 5, 1, op) != E_FORBIDDEN_GOT_ACCESS) { $ret 5; }
+    # pressure grows with the hold of the pool: a hard external demand makes the level two
+    vmmu_on_external_pressure(m, t, TIER_DRAM, 1000000);
+    $if (vmmu_pressure_level(m) < 2) { $ret 6; }
+    vmmu_pressure_order(m, t, 2, op);
+    $if (((load_i64(op) >&s 8) & 0xFFFFFF) < 2) { $ret 7; }
+    $if (vmmu_order_accept(m, load_i64(op), load_i64(op + 8), load_i64(op + 16)) != 0) { $ret 8; }
+    $if (vmmu_order_accept(m, load_i64(op), load_i64(op + 8), load_i64(op + 16)) != E_ORDER_REJECTED) { $ret 9; }
+    # containment is critical
+    vmmu_contain(m, t, 3);
+    $if (vmmu_pressure_level(m) != 3) { $ret 10; }
+    vmmu_resume(m, t);
+    # the event feed for a mirror table: map, retire, migrate are visible after a head sequence
+    $var: int64 head <- vmmu_event_head(m);
+    $var: int64 h <- vmmu_map_new(m, t, 1, TIER_DRAM, 4096, 4096, PERM_R | PERM_W, 0);
+    $var: int64 fr <- vmmu_frame_of(m, t, 1, h);
+    $if (fr <= 0 || vmmu_frame_of(m, t, 2, h) >= 0 || vmmu_frame_of(m, 3, 1, h) >= 0) { $ret 11; }
+    $if (fr != vmmu_handle_pfn(m, t, h)) { $ret 12; }
+    $var: int64 ep0 <- vmmu_seal_epoch(m);
+    $if (vmmu_migrate(m, t, 1, h, TIER_VRAM) != 0) { $ret 13; }
+    $if (ecc_retire_frame(m, t, vmmu_handle_pfn(m, t, h)) != 0) { $ret 14; }
+    $var: Arr[int64:64] ev;
+    $var: ptr ep <- (&ev) as ptr;
+    $var: int64 n <- vmmu_events_since(m, head, ep, 8);
+    $if (n < 2) { $ret 15; }
+    $var: int64 sawmig <- 0;
+    $var: int64 sawret <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (load_i64(ep + i * 32 + 8) == EV_MIGRATE) { sawmig <- 1; }
+        $if (load_i64(ep + i * 32 + 8) == EV_RETIRE_PAGE) { sawret <- 1; }
+        i <- i + 1;
+    }
+    $if (sawmig != 1 || sawret != 1) { $ret 16; }
+    $if (vmmu_events_since(m, vmmu_event_head(m), ep, 8) != 0) { $ret 17; }
+    $ret 0;
+}

@@ -1,0 +1,51 @@
+$lang: 6;
+# modular arithmetic without wide integers, range disjointness, and removal from a randomized search tree
+
+$import: ../../../vetra/vdk/vre/vlib/_base/algorithm/math_nt/number_theory;
+$import: ../../../vetra/vdk/vre/vlib/_base/algorithm/math_nt/randomized_offline;
+$import: ../../../vetra/vdk/vre/vlib/_base/algorithm/ecosystem/cpp_systems_algo;
+$import: ../../../vetra/vdk/vre/vlib/_base/container/ds/tree/treap;
+
+$test: "products and sums stay exact above half the word" {
+    # 2^64 - 59 is prime; (m - 1) squared is one modulo m
+    $var: uint64 m <- 18446744073709551557;
+    $assert(mod_mul_u128_safe(m - 1, m - 1, m) == 1);
+    $assert(mod_mul_u128_safe(m - 1, 2, m) == m - 2);
+    $assert(mod_mul_u128_safe(5, 7, 0) == 0);
+}
+
+$test: "two congruences are combined" {
+    $var: int64 root <- 0;
+    $var: int64 period <- 0;
+    $match: crt_solve_pair(2, 3, 3, 5) {
+        Result[(int64, int64), AlgoError]::Ok(sol) => { root <- sol.0; period <- sol.1; },
+        Result[(int64, int64), AlgoError]::Err(_) => {}
+    }
+    $assert(root == 8);
+    $assert(period == 15);
+}
+
+$test: "a fingerprint is the polynomial value of the words" {
+    $var: uint64 got <- 0;
+    $match: karp_rabin_fingerprint_u64(&[1, 2, 3], 10, 1000003) {
+        Result[uint64, AlgoError]::Ok(v) => { got <- v; },
+        Result[uint64, AlgoError]::Err(_) => {}
+    }
+    $assert(got == 123);
+}
+
+$test: "ranges at the ends of the offset space do not overlap" {
+    $assert(llvm_alias_must_modref(1, -9223372036854775807, 8, 1, 9223372036854775807, 8) == LlvmAliasModRefKind::NoAlias);
+    $assert(llvm_alias_must_modref(1, 0, 8, 1, 8, 8) == LlvmAliasModRefKind::NoAlias);
+    $assert(llvm_alias_must_modref(1, 0, 8, 1, 7, 8) == LlvmAliasModRefKind::PartialAlias);
+    $assert(llvm_alias_must_modref(1, 4, 8, 1, 4, 8) == LlvmAliasModRefKind::MustAlias);
+}
+
+$test: "removal reports whether the key was present" {
+    $var: Treap[int64, int64] t <- Treap[int64, int64]::new();
+    t.insert(5, 50);
+    t.insert(9, 90);
+    $assert(t.erase(5));
+    $assert(!t.erase(5));
+    $assert(!t.erase(7));
+}

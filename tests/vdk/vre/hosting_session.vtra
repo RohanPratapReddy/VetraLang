@@ -1,0 +1,49 @@
+$lang: 6;
+# the session state machine of the hosting interface with a host that records changes and may refuse output
+$import: ../../../vetra/vdk/vre/operation/hosting/session;
+$import: ../../../vetra/vdk/vre/vlib/vndi/foundation;
+$import: ./expect;
+
+$struct: Recorder { int64 refuse; uint64 last; uint64 changes; uint64 offered; }
+
+$impl: VreSessionHost for Recorder {
+    $mtd: on_output(bytes: uint64) -> int64 { $if (bytes > 0) { $cslf.offered <- $cslf.offered + 1; } $ret $cslf.refuse; }
+    $mtd: on_state(state: uint64) -> void { $cslf.last <- state; $cslf.changes <- $cslf.changes + 1; }
+}
+
+$fn: fresh() -> Recorder { $ret Recorder { refuse: 0, last: 0, changes: 0, offered: 0 }; }
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Tally t;
+    $var: VreSession s;
+    $var: Recorder h <- fresh();
+    vre_session_init(&mut s, 100);
+    expect(&mut t, vre_session_account(&mut s, &mut h, 5) == VRE_SESSION_BAD_MOVE && h.offered == 0, "output before start");
+    expect(&mut t, vre_session_start(&mut s, &mut h) == VRE_SESSION_OK && h.last == VRE_SESSION_RUNNING, "start");
+    expect(&mut t, vre_session_start(&mut s, &mut h) == VRE_SESSION_BAD_MOVE && h.changes == 1, "start twice");
+    expect(&mut t, vre_session_account(&mut s, &mut h, 60) == VRE_SESSION_OK && vre_session_account(&mut s, &mut h, 30) == VRE_SESSION_OK && s.output == 90, "account");
+    h.refuse <- 7;
+    expect(&mut t, vre_session_account(&mut s, &mut h, 1) == 7 && s.output == 90 && s.state == VRE_SESSION_RUNNING, "host refuses");
+    h.refuse <- 0;
+    expect(&mut t, vre_session_pause(&mut s, &mut h) == VRE_SESSION_OK && vre_session_account(&mut s, &mut h, 1) == VRE_SESSION_BAD_MOVE, "paused takes no output");
+    expect(&mut t, vre_session_finish(&mut s, &mut h) == VRE_SESSION_BAD_MOVE && vre_session_resume(&mut s, &mut h) == VRE_SESSION_OK, "resume before finish");
+    expect(&mut t, vre_session_account(&mut s, &mut h, 11) == VRE_SESSION_OUTPUT_LIMIT && s.state == VRE_SESSION_FAILED && h.last == VRE_SESSION_FAILED, "limit");
+    expect(&mut t, vre_session_fail(&mut s, &mut h) == VRE_SESSION_BAD_MOVE && vre_session_resume(&mut s, &mut h) == VRE_SESSION_BAD_MOVE, "failed stays failed");
+
+    $var: VreSession open;
+    $var: Recorder g <- fresh();
+    vre_session_init(&mut open, 0);
+    expect(&mut t, vre_session_fail(&mut open, &mut g) == VRE_SESSION_OK && open.state == VRE_SESSION_FAILED, "a created session may fail");
+    vre_session_init(&mut open, 0);
+    vre_session_start(&mut open, &mut g);
+    expect(&mut t, vre_session_account(&mut open, &mut g, 18446744073709551615) == VRE_SESSION_OK, "no limit");
+    expect(&mut t, vre_session_account(&mut open, &mut g, 1) == VRE_SESSION_OUTPUT_LIMIT, "the count never wraps");
+    vre_session_init(&mut open, 100);
+    vre_session_start(&mut open, &mut g);
+    vre_session_account(&mut open, &mut g, 50);
+    expect(&mut t, vre_session_account(&mut open, &mut g, 18446744073709551615) == VRE_SESSION_OUTPUT_LIMIT, "a huge amount does not pass the limit");
+    vre_session_init(&mut open, 100);
+    vre_session_start(&mut open, &mut g);
+    expect(&mut t, vre_session_account(&mut open, &mut g, 100) == VRE_SESSION_OK && vre_session_finish(&mut open, &mut g) == VRE_SESSION_OK && vre_session_fail(&mut open, &mut g) == VRE_SESSION_BAD_MOVE, "exactly the limit, then finished");
+    $ret expect_end(&t);
+}

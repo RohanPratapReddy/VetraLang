@@ -1,0 +1,61 @@
+$lang: 6;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/external_store_formats/errors;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/external_store_formats/models;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/external_store_formats/document_writer;
+
+$test: "writes_the_published_example" {
+    # {"hello": "world"} as given by the format's own description
+    $var: Arr[uint8:22] want <- [0x16, 0, 0, 0, 2, 'h', 'e', 'l', 'l', 'o', 0, 6, 0, 0, 0, 'w', 'o', 'r', 'l', 'd', 0, 0];
+    $var: Arr[uint8:5] world <- ['w', 'o', 'r', 'l', 'd'];
+    $var: Arr[uint8:64] out;
+    $var: uint64 at <- 0;
+    $var: uint64 start <- 0;
+    assert_eq(es_bson_open(out[0:64], &mut at, &mut start), 0);
+    assert_eq(es_bson_put_text(out[0:64], &mut at, "hello", world[0:5]), 0);
+    assert_eq(es_bson_close(out[0:64], &mut at, start), 0);
+    assert_eq(at, 22);
+    $var: uint64 i <- 0;
+    $while (i < 22) { assert_eq(out[i], want[i]); i += 1; }
+    $var: uint64 total <- 0;
+    assert_eq(es_bson_read(out[0:22], &total), 0);
+    assert_eq(total, 22);
+}
+
+$test: "nests_arrays_and_stores_negative_numbers" {
+    $var: Arr[uint8:64] out;
+    $var: uint64 at <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 inner <- 0;
+    assert_eq(es_bson_open(out[0:64], &mut at, &mut start), 0);
+    assert_eq(es_bson_nest(out[0:64], &mut at, "a", true, &mut inner), 0);
+    assert_eq(es_bson_put_int32(out[0:64], &mut at, "0", -2), 0);
+    assert_eq(es_bson_close(out[0:64], &mut at, inner), 0);
+    assert_eq(es_bson_put_int64(out[0:64], &mut at, "n", -1), 0);
+    assert_eq(es_bson_close(out[0:64], &mut at, start), 0);
+    # outer length 4 + (3 + 12) + (3 + 8) + 1
+    assert_eq(at, 31);
+    assert_eq(out[0], 31);
+    assert_eq(out[4], 4);
+    assert_eq(out[7], 12);
+    assert_eq(out[11], 16);
+    assert_eq(out[14], 0xFE);
+    assert_eq(out[17], 0xFF);
+    assert_eq(out[19], 18);
+    assert_eq(out[22], 0xFF);
+    assert_eq(out[29], 0xFF);
+    assert_eq(out[30], 0);
+}
+
+$test: "a_full_buffer_is_refused_without_writing" {
+    $var: Arr[uint8:10] out;
+    $var: uint64 at <- 0;
+    $var: uint64 start <- 0;
+    assert_eq(es_bson_open(out[0:10], &mut at, &mut start), 0);
+    assert_eq(es_bson_put_int64(out[0:10], &mut at, "n", 5), ERR_EXT_CONVERSION_INCOMPATIBLE);
+    assert_eq(at, 4);
+    assert_eq(es_bson_put_boolean(out[0:10], &mut at, "b", true), 0);
+    assert_eq(es_bson_put_null(out[0:10], &mut at, "z"), ERR_EXT_CONVERSION_INCOMPATIBLE);
+    assert_eq(at, 8);
+    assert_eq(es_bson_close(out[0:10], &mut at, start), 0);
+    assert_eq(es_bson_close(out[0:10], &mut at, 7), ERR_EXT_WIRE_FORMAT_INVALID);
+}

@@ -1,0 +1,83 @@
+$lang: 6;
+# the supervisor synchronizer layouts in caller storage and the buffered channels; the exit status is the number of the failed case
+$import: ../../../vetra/vdk/vre/vlib/_base/sync/vpi;
+
+$static: uint64 ipi_seen;
+
+$fn:"on_done"(uint64 callback, uint64 argument) -> int64 { ipi_seen <- callback * 1000 + argument; $ret 0; }
+
+$fn:"at_address"(uint64 address) -> &mut uint8 { $unsafe { $ret address as ptr as &mut uint8; } }
+# the next 64 byte boundary inside words
+$fn:"aligned"(&mut [uint64] words) -> &mut uint8 { $ret at_address(((words.ptr as uint64) + 63) & ~63); }
+
+$fn:"rings"(&uint8 a) -> int64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $if (bounded_ring_new(a, 4) != SSYNC_OK) { $ret 1; }
+    $while (i < 4) { $if (bounded_ring_try_push(a, 100 + i) != ring_status::ok as int64) { $ret 2; } i += 1; }
+    $if (bounded_ring_try_push(a, 9) != ring_status::ring_full as int64) { $ret 3; }
+    $if (bounded_ring_try_pop(a, &mut v) != ring_status::ok as int64 || v != 100) { $ret 4; }
+    $if (bounded_ring_depth_hint(a) != 3) { $ret 5; }
+    $if (spsc_ring_new(a, 2) != SSYNC_OK) { $ret 6; }
+    $if (spsc_ring_push(a, 7) != ring_status::ok as int64 || spsc_ring_pop(a, &mut v) != ring_status::ok as int64 || v != 7) { $ret 7; }
+    $ret 0;
+}
+
+$fn:"cells"(&uint8 a) -> int64 {
+    $var: Arr[uint64:2] src;
+    $var: Arr[uint64:2] dst;
+    $var: uint64 token <- 0;
+    src[0] <- 11; src[1] <- 22; dst[0] <- 0; dst[1] <- 0;
+    seq_cell_new(a);
+    $if (seq_write_begin_once(a, &mut token) != SSYNC_OK) { $ret 11; }
+    seq_write_end(a, token, at_address((&src[0]) as ptr as uint64), 2);
+    $if (seq_read_bounded(a, 8, at_address((&dst[0]) as ptr as uint64), 2) != SSYNC_OK || dst[0] != 11 || dst[1] != 22) { $ret 12; }
+    $ret 0;
+}
+
+$fn:"owners"(&uint8 a) -> int64 {
+    $var: uint64 token <- 0;
+    $var: uint64 other <- 0;
+    $if (lease_init(a) != SSYNC_OK) { $ret 21; }
+    $if (lease_acquire(a, 5, 100, 1000, &mut token) != SSYNC_OK || token != 1) { $ret 22; }
+    $if (lease_acquire(a, 6, 100, 1050, &mut other) != SSYNC_E_LEASE_HELD) { $ret 23; }
+    $if (lease_acquire(a, 6, 100, 2000, &mut other) != SSYNC_OK || other != 2) { $ret 24; }
+    $if (lease_release(a, 5, token) != SSYNC_E_LEASE_LOST) { $ret 25; }
+    $if (fencing_init(a) != SSYNC_OK || fencing_issue(a, &mut token) != SSYNC_OK || fencing_accept(a, token) != SSYNC_OK) { $ret 26; }
+    $if (fencing_accept(a, 0) != SSYNC_E_FENCE_STALE || fencing_high_mark(a) != token) { $ret 27; }
+    $if (heartbeat_init(a, 10, 3, 100) != SSYNC_OK || heartbeat_check(a, 120) != SSYNC_OK) { $ret 28; }
+    $if (heartbeat_check(a, 131) != SSYNC_E_HEARTBEAT_MISSED || heartbeat_beat(a, 131) != SSYNC_OK || heartbeat_count(a) != 1) { $ret 29; }
+    $ret 0;
+}
+
+$fn:"channels"() -> int64 {
+    $var: Channel c;
+    $var: Broadcast b;
+    $var: Arr[uint64:2] store;
+    $var: Arr[uint64:2] kept;
+    $var: uint64 item <- 0;
+    $var: uint64 cursor <- 0;
+    Channel_init(&mut c, store[0:2]);
+    $if (Channel_try_send(&mut c, 41) != SYNC_OK || Channel_try_send(&mut c, 42) != SYNC_OK) { $ret 31; }
+    $if (Channel_try_send(&mut c, 43) != SYNC_E_CHANNEL_FULL) { $ret 32; }
+    $if (Channel_try_recv(&mut c, &mut item) != SYNC_OK || item != 41) { $ret 33; }
+    $if (Broadcast_init(&mut b, kept[0:2]) != SYNC_OK) { $ret 34; }
+    $if (Broadcast_send(&mut b, 1) != SYNC_OK || Broadcast_send(&mut b, 2) != SYNC_OK || Broadcast_send(&mut b, 3) != SYNC_OK) { $ret 35; }
+    $if (Broadcast_recv(&mut b, &mut cursor, &mut item, 1000) != SYNC_E_LAGGED || cursor != 1) { $ret 36; }
+    $if (Broadcast_recv(&mut b, &mut cursor, &mut item, 1000) != SYNC_OK || item != 2) { $ret 37; }
+    $ret 0;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: Arr[uint64:64] words;
+    $var: uint64 i <- 0;
+    $var: int64 r <- 0;
+    $while (i < 64) { words[i] <- 0; i += 1; }
+    r <- rings(aligned(words[0:64]));
+    $if (r != 0) { $ret r; }
+    r <- cells(aligned(words[0:64]));
+    $if (r != 0) { $ret r; }
+    r <- owners(aligned(words[0:64]));
+    $if (r != 0) { $ret r; }
+    $ret channels();
+}

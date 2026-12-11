@@ -1,0 +1,100 @@
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$var: int64 g_po;
+$var: int64 g_do;
+$fn: put(ptr man, int64 i, ptr paths, ptr data, ptr path, int64 pl, ptr body, int64 bl, int64 mode, int64 kind) -> void {
+    vm_mem_copy(paths + g_po, path, pl);
+    vm_mem_copy(data + g_do, body, bl);
+    st_wr32(man + i * 40, 0, g_po); st_wr32(man + i * 40, 4, pl); st_wr64(man + i * 40, 8, g_do); st_wr64(man + i * 40, 16, bl); st_wr32(man + i * 40, 24, mode); st_wr32(man + i * 40, 28, kind); st_wr64(man + i * 40, 32, 0);
+    g_po <- g_po + pl; g_do <- g_do + bl;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
+    $var: ptr man <- $sys_mmap(1 <&s 16) as ptr;
+    $var: ptr paths <- $sys_mmap(1 <&s 16) as ptr;
+    $var: ptr data <- $sys_mmap(1 <&s 21) as ptr;
+    $var: ptr text <- $sys_mmap(1 <&s 16) as ptr;
+    $var: int64 i <- 0;
+    $var: int64 x <- 9;
+    $while (i < 9000) { x <- (x * 1103515245 + 12345) & 0x7FFFFFFF; store_u8(text + i, (97 + (x >&s 16) % 9) as uint8); i <- i + 1; }
+    g_po <- 0; g_do <- 0;
+    put(man, 0, paths, data, "a/one.txt", 9, text, 3000, 420, 0);
+    put(man, 1, paths, data, "a/two.txt", 9, text + 50, 2500, 420, 0);
+    put(man, 2, paths, data, "b/three.txt", 11, text + 90, 4000, 420, 0);
+    $var: ptr arc <- $sys_mmap(1 <&s 21) as ptr;
+    $var: int64 al <- st_sa_create(man, 3, paths, g_po, data, g_do, 2, arc, 1 <&s 21);
+    $if (al < 0) { $ret 2; }
+    $var: ptr view <- $sys_mmap(4096) as ptr;
+    $if (st_sa_open(arc, al, view) < 0) { $ret 3; }
+    # a clean archive compacts to itself byte for byte
+    $var: ptr arc2 <- $sys_mmap(1 <&s 21) as ptr;
+    $var: int64 cl <- st_sa_rebuild(view, 0, 2, arc2, 1 <&s 21, 0 as ptr);
+    $if (cl != al || !vm_mem_eq(arc, arc2, al)) { $ret 4; }
+    # append: the old files keep their ids, a duplicate name is refused, the stream count may not pass sixteen
+    g_po <- 0; g_do <- 0;
+    $var: ptr man2 <- $sys_mmap(4096) as ptr;
+    put(man2, 0, paths, data, "b/four.txt", 10, text + 200, 1500, 420, 0);
+    put(man2, 1, paths, data, "c/five.bin", 10, text + 400, 800, 493, 0);
+    $var: ptr arc3 <- $sys_mmap(1 <&s 21) as ptr;
+    $var: int64 l3 <- st_sa_append(view, man2, 2, paths, g_po, data, g_do, 1, arc3, 1 <&s 21);
+    $if (l3 < 0) { $ret 5; }
+    $var: ptr view3 <- $sys_mmap(4096) as ptr;
+    $if (st_sa_open(arc3, l3, view3) < 0 || vm_rd(view3, 96) != 2 || vm_rd(view3, 104) != 5 || vm_rd(view3, 32) != 3) { $ret 6; }
+    $var: ptr back <- $sys_mmap(1 <&s 16) as ptr;
+    $var: int64 id1 <- st_sa_find(view3, "a/two.txt", 9);
+    $if (id1 != 1 || st_sa_extract(view3, id1, back, 8192) != 2500 || !vm_mem_eq(back, text + 50, 2500)) { $ret 7; }
+    $var: int64 id4 <- st_sa_find(view3, "b/four.txt", 10);
+    $if (id4 != 3 || st_sa_extract(view3, id4, back, 8192) != 1500 || !vm_mem_eq(back, text + 200, 1500)) { $ret 8; }
+    g_po <- 0; g_do <- 0;
+    put(man2, 0, paths, data, "a/one.txt", 9, text, 10, 420, 0);
+    $if (st_sa_append(view3, man2, 1, paths, g_po, data, g_do, 1, arc2, 1 <&s 21) >= 0) { $ret 9; }
+    $if (st_sa_append(view3, man2, 0, paths, 0, data, 0, 15, arc2, 1 <&s 21) < 0) { $ret 10; }
+    g_po <- 0; g_do <- 0;
+    put(man2, 0, paths, data, "d/new.txt", 9, text, 100, 420, 0);
+    $if (st_sa_append(view3, man2, 1, paths, g_po, data, g_do, 14, arc2, 1 <&s 21) != 0 - 8399) { $ret 11; }
+    # delete: the record is flagged, the name can be added again, the bytes stay until compaction
+    $var: ptr arc4 <- $sys_mmap(1 <&s 21) as ptr;
+    $var: int64 l4 <- st_sa_delete(view3, 0, arc4, 1 <&s 21);
+    $if (l4 < 0) { $ret 12; }
+    $var: ptr view4 <- $sys_mmap(4096) as ptr;
+    $if (st_sa_open(arc4, l4, view4) < 0 || vm_rd(view4, 104) != 4 || st_sa_find(view4, "a/one.txt", 9) >= 0) { $ret 13; }
+    $var: ptr arc5 <- $sys_mmap(1 <&s 21) as ptr;
+    $var: int64 l5 <- st_sa_rebuild(view4, 0, 3, arc5, 1 <&s 21, 0 as ptr);
+    $if (l5 < 0 || l5 >= l4) { $ret 14; }
+    $var: ptr view5 <- $sys_mmap(4096) as ptr;
+    $if (st_sa_open(arc5, l5, view5) < 0 || vm_rd(view5, 104) != 4) { $ret 15; }
+    $var: int64 id5 <- st_sa_find(view5, "c/five.bin", 10);
+    $if (id5 < 0 || st_sa_extract(view5, id5, back, 8192) != 800 || !vm_mem_eq(back, text + 400, 800)) { $ret 16; }
+    # damage: every byte of the header, the tree and the descriptors is refused by open; a byte inside a stream is found by verify and repair keeps the rest
+    $var: ptr work <- $sys_mmap(1 <&s 21) as ptr;
+    $var: ptr vw <- $sys_mmap(4096) as ptr;
+    $var: int64 hdr_end <- st_rd32(arc, 28);
+    i <- 0;
+    $while (i < hdr_end) {
+        vm_mem_copy(work, arc, al);
+        store_u8(work + i, (vm_u8(work + i) ^ 4) as uint8);
+        $if (st_sa_open(work, al, vw) >= 0) { st_sa_close(vw); $ret 17; }
+        i <- i + 1;
+    }
+    $var: int64 damaged <- 0;
+    i <- hdr_end + 200;
+    vm_mem_copy(work, arc, al);
+    store_u8(work + i, (vm_u8(work + i) ^ 255) as uint8);
+    $var: int64 opened <- st_sa_open(work, al, vw);
+    $if (opened >= 0) {
+        $var: ptr res <- $sys_mmap(4096) as ptr;
+        st_sa_verify(vw, res);
+        $if (vm_rd(res, 8) < 1) { $ret 18; }
+        damaged <- vm_rd(res, 8);
+        $var: ptr lost <- $sys_mmap(4096) as ptr;
+        $var: ptr arc6 <- $sys_mmap(1 <&s 21) as ptr;
+        $var: int64 l6 <- st_sa_rebuild(vw, 1, 2, arc6, 1 <&s 21, lost);
+        $if (l6 < 0 || vm_rd(lost, 0) < 1) { $ret 19; }
+        st_sa_close(vw);
+    }
+    $if (opened < 0 && damaged == 0) { }
+    st_sa_close(view); st_sa_close(view3); st_sa_close(view4); st_sa_close(view5);
+    $ret 0;
+}

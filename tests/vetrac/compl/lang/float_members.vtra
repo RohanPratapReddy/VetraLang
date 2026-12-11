@@ -1,0 +1,20 @@
+$fn: pick(float64 x) -> uint64 { $ret x.to_bits(); }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: float64 a <- 1.5;
+    $var: float32 b <- 2.0;
+    $var: int64 s <- 0;
+    $if (a.to_bits() == 0x3FF8000000000000) { s <- s + 1; }
+    $if (pick(a + a) == 0x4008000000000000) { s <- s + 2; }
+    $if (b.to_bits() == 0x40000000) { s <- s + 4; }
+    $var: float64 z <- 0.0;
+    $var: float64 n <- z / z;
+    $var: float64 inf <- 1.0 / z;
+    $if (n.is_nan() && !a.is_nan()) { s <- s + 8; }
+    $if (inf.is_infinite() && !n.is_infinite()) { s <- s + 16; }
+    $if (a.is_finite() && !inf.is_finite() && !n.is_finite()) { s <- s + 32; }
+    $var: float64 m <- 0.0 - 2.5;
+    $if (m.abs() == 2.5) { s <- s + 64; }
+    $var: bool less <- a < m.abs();
+    $if (less) { s <- s + 128; }
+    $ret s - 255;
+}

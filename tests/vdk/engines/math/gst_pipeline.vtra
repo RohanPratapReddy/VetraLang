@@ -1,0 +1,119 @@
+$lang: 6;
+# The gradient shadow tree from expression text to emitted program: lexing and parsing, the service with its plan cache,
+# the stages by hand, refusals, and einsum. The exit status is the number of the failed case.
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/gst/ty::{ GstConfig, GstError, GstFault, GradPlan };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/gst/dp::{ AstArena, AstFunction, GradientTree };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/gst/tr::{ GradShadowTree };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/gst/tx::{ EvalEnv, parse_eval_text, parse_einsum, einsum_backward, EinsumEq, EinsumBackward };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/gst/pn::{ PlanOptions };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/gst/em::{ GradProgram, lower_plan, emit_bytecode, emit_vir };
+$import: ../../../../vetra/vdk/engines/math/calculus/grad/gst/sv::{ GstAsyncService };
+
+$fn: two_inputs() -> EvalEnv {
+    $var: EvalEnv env <- EvalEnv::new();
+    env.add("x", 0, 0, 0);
+    env.add("y", 0, 1, 0);
+    $ret env;
+}
+
+# the steps of the plan for a text, or 0 when it is refused
+$fn: steps_of(svc: &mut GstAsyncService, text: str) -> uint32 {
+    $match: svc.eval_plan(text, two_inputs(), 0, PlanOptions::reverse()) {
+        Result[GradPlan, GstFault]::Ok(p) => { $ret p.n_steps; }
+        Result[GradPlan, GstFault]::Err(e) => { }
+    }
+    $ret 0;
+}
+
+$fn: service() -> int32 {
+    $var: GstAsyncService svc <- GstAsyncService::start(GradientTree::open(7), GstConfig::default_config());
+    $var: uint32 simple <- steps_of(&mut svc, "x * y");
+    $if (simple == 0) { $ret 1; }
+    $var: uint32 longer <- steps_of(&mut svc, "x * y + sin(x)");
+    $if (longer <= simple) { $ret 2; }
+    $var: uint64 hits <- svc.stats.plan_cache_hits as uint64;
+    $if (steps_of(&mut svc, "x*y+sin( x )") != longer) { $ret 3; }
+    $if (svc.stats.plan_cache_hits as uint64 != hits + 1) { $ret 4; }
+    $if (steps_of(&mut svc, "x * (") != 0) { $ret 5; }
+    $if (steps_of(&mut svc, "x y") != 0) { $ret 6; }
+    $if (steps_of(&mut svc, "") != 0) { $ret 7; }
+    # the queue is drained after refusals as after answers
+    $if (svc.pending != 0) { $ret 8; }
+    $var: uint64 i <- 0;
+    $while (i < 40) {
+        $if (steps_of(&mut svc, "x * (") != 0) { $ret 9; }
+        i <- i + 1;
+    }
+    $if (steps_of(&mut svc, "exp(x) / y") == 0) { $ret 10; }
+    $ret 0;
+}
+
+$fn: emitted(svc: &mut GstAsyncService, arena: &AstArena, id: uint64) -> int32 {
+    $var: $list[uint32] wrt <- [];
+    $match: svc.plan(arena, id, &wrt, 0, PlanOptions::reverse()) {
+        Result[GradPlan, GstFault]::Ok(plan) => {
+            $match: svc.build(arena, id) {
+                Result[GradShadowTree, GstFault]::Ok(tree) => {
+                    $var: GradProgram p <- lower_plan(&plan, &tree);
+                    $if (p.code.len() == 0) { $ret 22; }
+                    $var: $list[uint8] code <- emit_bytecode(&p);
+                    $var: $list[uint8] vir <- emit_vir(&p);
+                    $if (code.len() == 0 || vir.len() == 0) { $ret 23; }
+                    $ret 0;
+                }
+                Result[GradShadowTree, GstFault]::Err(e) => { $ret 21; }
+            }
+        }
+        Result[GradPlan, GstFault]::Err(e) => { $ret 20; }
+    }
+    $ret 24;
+}
+
+$fn: stages() -> int32 {
+    $var: GstAsyncService svc <- GstAsyncService::start(GradientTree::open(7), GstConfig::default_config());
+    $var: AstArena arena <- AstArena::new();
+    $match: parse_eval_text("tanh(x) * y - x", two_inputs(), 4096, &arena, 99) {
+        Result[AstFunction, GstFault]::Ok(f) => { arena.functions.push(f); }
+        Result[AstFunction, GstFault]::Err(e) => { $ret 25; }
+    }
+    $ret emitted(&mut svc, &arena, 99);
+}
+
+$fn: einsum() -> int32 {
+    $match: parse_einsum("i j, j k -> i k") {
+        Result[EinsumEq, GstFault]::Ok(eq) => { $if (eq.ins.len() != 2 || eq.out != "ik") { $ret 30; } }
+        Result[EinsumEq, GstFault]::Err(e) => { $ret 31; }
+    }
+    $match: parse_einsum("i j, j 1 -> i") {
+        Result[EinsumEq, GstFault]::Ok(eq) => { $ret 32; }
+        Result[EinsumEq, GstFault]::Err(e) => { }
+    }
+    # an output label no operand has is refused when a backward equation is asked for
+    $match: parse_einsum("i j -> q") {
+        Result[EinsumEq, GstFault]::Ok(eq) => {
+            $match: einsum_backward(&eq, 0) {
+                Result[EinsumBackward, GstFault]::Ok(b) => { $ret 33; }
+                Result[EinsumBackward, GstFault]::Err(f) => { }
+            }
+        }
+        Result[EinsumEq, GstFault]::Err(e) => { }
+    }
+    $match: parse_einsum("ij,jk->ik") {
+        Result[EinsumEq, GstFault]::Ok(eq) => {
+            $match: einsum_backward(&eq, 0) {
+                Result[EinsumBackward, GstFault]::Ok(b) => { $if (b.eq != "ik,jk->ij") { $ret 34; } }
+                Result[EinsumBackward, GstFault]::Err(f) => { $ret 35; }
+            }
+        }
+        Result[EinsumEq, GstFault]::Err(e) => { $ret 36; }
+    }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: int32 r <- service();
+    $if (r != 0) { $ret r; }
+    r <- stages();
+    $if (r != 0) { $ret r; }
+    $ret einsum();
+}

@@ -1,0 +1,20 @@
+$struct: Bag { $list[int64] items; int64 count; }
+$impl: Bag {
+    $mtd: head() -> &int64 { $ret &$cslf.items[0]; }
+    $mtd: add(x: int64) -> void { $cslf.items.push(x); }
+}
+$fn: first(l: &$list[int64]) -> &int64 { $ret &l[0]; }
+$fn: main() -> int64 {
+    $var: Bag b;
+    b.add(20);
+    $var: int64 sum <- 0;
+    { $var: &int64 r <- b.head(); sum <- sum + *r; }
+    b.add(1);
+    { $var: &int64 s <- first(&b.items); sum <- sum + *s; }
+    b.add(2);
+    $var: $list[int64] a;
+    a.push(2);
+    { $var: &int64 t <- first(&a); sum <- sum + *t; }
+    a.push(3);
+    $ret sum;
+}

@@ -1,0 +1,64 @@
+$lang: 6;
+# flags: --float=scalar
+# The number theory catalog searches and shadow tree written for both compilers: every head name finds its own id, blanks
+# do not count in an expression, and the tree and the text refuse what does not fit. The exit status is the failed case.
+$import: ../../../../../vetra/vdk/engines/math/discrete/math/number-theory/plain;
+
+$fn: text_length(text: ptr) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 c <- 1;
+    $while (c != 0) {
+        $unsafe { c <- load_u8(text + (n as int64)) as uint64; }
+        $if (c != 0) { n <- n + 1; }
+    }
+    $ret n;
+}
+
+$fn: heads() -> int32 {
+    $var: uint64 i <- 1;
+    $while (i <= (NUMTH_HEAD_COUNT as uint64)) {
+        $var: ptr name <- numth_a_hdt(i);
+        $if ((numth_plain_head(name, text_length(name)) as uint64) != i) { $ret 1; }
+        i <- i + 1;
+    }
+    $if (numth_plain_head("no such head name", 17) != 0) { $ret 2; }
+    $if (numth_plain_symbol("no such symbol", 14) != 0) { $ret 3; }
+    $ret 0;
+}
+
+$fn: text() -> int32 {
+    $var: PlainText a;
+    $var: PlainText b;
+    $if (!plain_text_normalise(" a +\tb\n", 7, &mut a) || !plain_text_normalise("a+b", 3, &mut b)) { $ret 10; }
+    $if (a.len != 3 || plain_text_hash(&a, LK_SEED) != plain_text_hash(&b, LK_SEED)) { $ret 11; }
+    $if (plain_text_hash(&b, LK_SEED) != lk_hash_bytes("a+b", 3, LK_SEED)) { $ret 12; }
+    $if (numth_plain_row("no such expression", 18) != 0) { $ret 13; }
+    $ret 0;
+}
+
+$fn: tree() -> int32 {
+    $var: PlainTree t;
+    plain_tree_clear(&mut t);
+    $var: uint64 i <- 0;
+    $while (i < PLAIN_TREE_NODES) {
+        $if (numth_plain_add_node(&mut t, i as uint32, 0, "a + b", 5) != (i as int64)) { $ret 20; }
+        i <- i + 1;
+    }
+    $if (numth_plain_add_node(&mut t, 0, 0, "a", 1) != -1) { $ret 21; }
+    $if (t.nodes[255].ast_id != 255 || t.nodes[255].head_hash != lk_hash_bytes("a+b", 3, LK_SEED)) { $ret 22; }
+    $var: uint32 lo <- 0;
+    $var: uint32 hi <- 0;
+    numth_plain_range(0, &mut lo, &mut hi);
+    $if (hi <= lo) { $ret 23; }
+    numth_plain_range(1000000000, &mut lo, &mut hi);
+    $if (hi != 0 || lo != 0) { $ret 24; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: int32 r <- heads();
+    $if (r != 0) { $ret r; }
+    r <- text();
+    $if (r != 0) { $ret r; }
+    $ret tree();
+}

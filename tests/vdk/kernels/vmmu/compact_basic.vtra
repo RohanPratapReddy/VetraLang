@@ -1,0 +1,62 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit_budget(ARCH_X86_4, 2, 2048, 10, 0, 10, 8, 8);
+    $var: int64 as <- vmmu_as_create(m, g_tok, ARCH_X86_4, 1);
+    $var: Arr[int64:24] hs_;
+    $var: ptr hv <- (&hs_) as ptr;
+    $var: int64 i <- 0;
+    $while (i < 24) {
+        $var: int64 h <- vmmu_map_new(m, g_tok, 1, TIER_DRAM, 8 * 4096, 4096, PERM_R | PERM_W, 0);
+        $if (h <= 0) { $ret 1; }
+        store_i64(hv + i * 8, h);
+        $var: int64 p <- vmmu_handle_ptr(m, h);
+        $var: int64 k <- 0;
+        $while (k < 8) { vmmu_store64(m, 1, p + k * 4096, i * 1000 + k); k <- k + 1; }
+        i <- i + 1;
+    }
+    # every other mapping is freed: the arena is full of holes
+    i <- 0;
+    $while (i < 24) { $if (i % 2 == 1) { $if (vmmu_free(m, g_tok, 1, load_i64(hv + i * 8)) != 0) { $ret 2; } } i <- i + 1; }
+    ebr_quiesce(m);
+    sp_update(m);
+    $var: int64 frag0 <- fa_frag_pct(m, TIER_DRAM);
+    $if (frag0 <= hd(m, H_FRAG_HIGH_PCT)) { $ret 3; }
+    $var: int64 sp0 <- sp_offset(m, TIER_DRAM);
+    # a pinned mapping stays where it is
+    $if (vmmu_pin(m, g_tok, 1, load_i64(hv + 22 * 8)) < 0) { $ret 4; }
+    $var: int64 pinned_pfn <- vmmu_handle_pfn(m, g_tok, load_i64(hv + 22 * 8));
+    $var: int64 claimed0 <- tier_claimed(m, TIER_DRAM);
+    $var: int64 mv <- compact_cycle(m, g_tok, TIER_DRAM);
+    $if (mv <= 0) { $ret 5; }
+    $if (vmmu_handle_pfn(m, g_tok, load_i64(hv + 22 * 8)) != pinned_pfn) { $ret 6; }
+    $if (fa_frag_pct(m, TIER_DRAM) >= frag0) { $ret 7; }
+    $if (sp_offset(m, TIER_DRAM) >= sp0 + 1) { $ret 8; }
+    # the data of every live mapping survived the moves (the pointer values are the current ones)
+    i <- 0;
+    $while (i < 24) {
+        $if (i % 2 == 0) {
+            $var: int64 hh <- load_i64(hv + i * 8);
+            $var: int64 pp <- vmmu_handle_ptr(m, hh);
+            $var: int64 kk <- 0;
+            $while (kk < 8) { $if (vmmu_load64(m, 1, pp + kk * 4096) != i * 1000 + kk) { $ret 9; } kk <- kk + 1; }
+        }
+        i <- i + 1;
+    }
+    $if (vmmu_unpin(m, g_tok, 1, load_i64(hv + 22 * 8)) != 0) { $ret 10; }
+    # compaction hands idle frames back to the host
+    $if (tier_claimed(m, TIER_DRAM) > claimed0) { $ret 11; }
+    # the state machine
+    $if (cmp_state(m) != CS_IDLE) { $ret 12; }
+    $if (cmp_fire(m, G_SLIDE_OK) == 0) { $ret 13; }
+    $if (cmp_cycle(m, g_tok, G_PRESSURE) <= 0 || cmp_state(m) != CS_IDLE) { $ret 14; }
+    $if (cmp_cycle(m, g_tok, G_REKEY_TIMER) != 6 || cmp_state(m) != CS_IDLE) { $ret 15; }
+    # the rotation sealed every row again under the next epoch and the data is still readable
+    $if (ctl_get(m, C_GOT_EPOCH) != 2) { $ret 16; }
+    $var: int64 h0 <- load_i64(hv);
+    $if (vmmu_load64(m, 1, vmmu_handle_ptr(m, h0)) != 0) { $ret 17; }
+    $if (got_check_epoch(m, 1) != E_GOT_EPOCH_EXPIRED || got_check_epoch(m, 2) != 0) { $ret 18; }
+    $if (cmp_cycle(m, g_tok, G_BURST) != 2 || hd(m, H_CLONES) != 2) { $ret 19; }
+    $if (cmp_cycle(m, g_tok, G_SOLO_COOLDOWN) != 2 || hd(m, H_CLONES) != 1) { $ret 20; }
+    $ret 0;
+}

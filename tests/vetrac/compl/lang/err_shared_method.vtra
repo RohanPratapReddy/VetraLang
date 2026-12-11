@@ -1,0 +1,8 @@
+# a method that changes the object it is called on is refused through a shared reference, also when the change is made by another method it calls
+$struct: Counter { int64 n; }
+$impl: Counter {
+    $mtd: bump() -> void { $cslf.n <- $cslf.n + 1; }
+    $mtd: twice() -> void { $cslf.bump(); $cslf.bump(); }
+}
+$fn: f(c: &Counter) -> void { c.twice(); }
+$fn: main() -> int64 { $var: Counter c; f(&c); $ret c.n; }

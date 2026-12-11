@@ -1,0 +1,55 @@
+# 8.3 of inheritance-and-composition.md: an "@repr(soa)" struct is the declarative spelling of the split layout. The value of the struct is
+# unchanged (sizeof(P), every field at its own offset); what the attribute changes is the layout of "Arr[P:N]": one column per field, the N
+# elements of a column contiguous, so a pass that reads one field touches one stream. "a.x" is a zero-copy array view over the column and
+# "a.x[i]" writes the same byte an element's field would
+@repr(soa) $struct: P { f64 x; f64 y; f64 vx; f64 vy; }
+@repr(soa) $struct: Mix { int64 id; f64 w; int32 tag; int32 pad; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    # the layout of the value is untouched: the attribute is about arrays of it
+    $if ($sizeof(P) != 32) { $ret 1; }
+    $if (offset_of(P, vy) != 24) { $ret 2; }
+    # the layout of the array is untouched too: N * sizeof(P), which is what keeps globals and memcpy honest
+    $if ($sizeof(Arr[P:4]) != 128) { $ret 3; }
+    $if ($sizeof(Arr[Mix:8]) != 8 * $sizeof(Mix)) { $ret 4; }
+    $var: Arr[P:4] a;
+    # a column is an array of the field's type with one element per row
+    $if (a.x.$len != 4) { $ret 5; }
+    a.x[0] <- 1.5;
+    a.y[0] <- 2.5;
+    a.vx[3] <- 9.0;
+    a.vy[3] <- 8.0;
+    $if (a.x[0] != 1.5) { $ret 6; }
+    $if (a.y[0] != 2.5) { $ret 7; }
+    $if (a.vx[3] != 9.0) { $ret 8; }
+    $if (a.vy[3] != 8.0) { $ret 9; }
+    # an untouched row is zero, and the columns are independent of one another
+    $if (a.x[3] != 0.0) { $ret 10; }
+    $if (a.y[3] != 0.0) { $ret 11; }
+    a.x[2] <- 3.5;
+    $if (a.y[2] != 0.0) { $ret 12; }
+    $if (a.vy[3] != 8.0) { $ret 13; }
+    # the column view is a place in the array: writing one row never disturbs the neighbouring row of the same column
+    a.x[1] <- 4.5;
+    $if (a.x[0] != 1.5 || a.x[2] != 3.5 || a.x[1] != 4.5) { $ret 14; }
+    # the split is real, not a rename: the column of x is the first N elements of the storage, the column of y the next N
+    $var: ptr base <- &a as ptr;
+    $var: f64 w0 <- 0.0; $var: f64 w4 <- 0.0; $var: f64 w7 <- 0.0;
+    $unsafe {
+        w0 <- *(base as &f64);
+        w4 <- *((base + 32) as &f64);
+        w7 <- *((base + 120) as &f64);
+    }
+    $if (w0 != 1.5) { $ret 15; }
+    $if (w4 != 2.5) { $ret 16; }
+    $if (w7 != 8.0) { $ret 17; }
+    # an array whose struct nests other fields keeps its own column order
+    $var: Arr[Mix:8] m;
+    m.id[1] <- 7;
+    m.w[1] <- 0.5;
+    m.tag[1] <- 3;
+    $if (m.id[1] != 7) { $ret 18; }
+    $if (m.w[1] != 0.5) { $ret 19; }
+    $if (m.tag[1] != 3) { $ret 20; }
+    $if (m.id[0] != 0) { $ret 21; }
+    $ret 0;
+}

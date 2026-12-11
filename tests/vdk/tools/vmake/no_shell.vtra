@@ -1,0 +1,47 @@
+$lang: 6;
+# no_shell.vtra : the build driver cuts a command into words before values are filled in (VP-VDK-03), refuses paths that leave the build
+# folder, and does not treat a folder reached through a link as part of the build.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../../../../vetra/vdk/tools/vmake/read::*;
+$import: ../../../../vetra/vdk/tools/vmake/graph::*;
+
+$fn: options() -> Options {
+    $var: $list[Setting] given <- [];
+    $var: $list[str] host <- [];
+    $ret Options { given: given, host: host, always: 0, dry: 0, question: 0, keep: 0, silent: 0, explain: 0, sandbox: 0, jobs: 1 };
+}
+
+$test: "a value with shell characters stays one word" {
+    $var: Build b <- mk_new();
+    mk_set(&mut b.vars, "WORD", mk_text_value("text", "a b; rm -r x $(y) 'z'"));
+    $var: Options o <- options();
+    $var: $list[str] inputs <- ["in one", "two"];
+    $var: $list[str] outputs <- ["made"];
+    $var: $list[str] words <- [];
+    assert(mk_words(&b, &o, "tool -o {$mk_out[0]} x={WORD} {$mk_in}", 1, &inputs, &outputs, "", &mut words).length == 0);
+    assert(words.len() == 6);
+    assert(words[2] == "made");
+    assert(words[3] == "x=a b; rm -r x $(y) 'z'");
+    assert(words[4] == "in one");
+    assert(words[5] == "two");
+}
+
+$test: "paths that leave the build folder are refused" {
+    assert(mk_path_ok("a/b"));
+    assert(!mk_path_ok("/etc/x"));
+    assert(!mk_path_ok("a/../../x"));
+    assert(!mk_path_ok(""));
+}
+
+$test: "a folder behind a link is outside the build" {
+    assert(h_mkdir_all("real/inner"));
+    assert(h_mkdir_all("elsewhere/inner"));
+    h_unlink("linked");
+    $var: ptr target <- h_cstr("elsewhere");
+    $var: ptr name <- h_cstr("linked");
+    assert($sys_call(88, target, name) == 0);
+    assert(gr_reached_directly("real/inner"));
+    assert(gr_reached_directly("absent/inner"));
+    assert(!gr_reached_directly("linked/inner"));
+}

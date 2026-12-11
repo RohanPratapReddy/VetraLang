@@ -1,0 +1,271 @@
+$lang: 6;
+# Malformed and truncated inputs of the first stage runners.
+# usage: loader_inputs first <vbf_run> <good.vbf> <work folder>
+#        loader_inputs machine <vvm> <good.vbf> <work folder>
+# The good file is the first stage bytecode of a program that ends with status 42 (smoke2.vtra of the seed tree). Every case writes
+# <work folder>/case.bin and runs the runner on it in a child with core dumps off and a time limit. A refused input must end with
+# status 65 and a message that starts with "[ERR_"; no case may end by a signal.
+# The sweep over every word runs for "first" only: vbf_run keeps a program inside its own memory, the machine does not.
+
+$fn: len_of(ptr s) -> int64 { $var: int64 n <- 0; $while (load_u8(s + n) != 0) { n <- n + 1; } $ret n; }
+$fn: say(ptr s) -> void { $sys_write(1, s, len_of(s)); }
+$fn: say_num(int64 v) -> void {
+    $var: ptr b <- $sys_mmap(4096);
+    $var: int64 neg <- 0;
+    $if (v < 0) { neg <- 1; v <- 0 - v; }
+    $var: int64 p <- 40;
+    $if (v == 0) { store_u8(b + p, 48); p <- p - 1; }
+    $while (v > 0) { store_u8(b + p, 48 + v % 10); v <- v // 10; p <- p - 1; }
+    $if (neg == 1) { store_u8(b + p, 45); p <- p - 1; }
+    $sys_write(1, b + p + 1, 40 - p);
+    $sys_call(11, b as int64, 4096, 0);
+}
+$fn: same(ptr a, ptr b) -> int64 {
+    $var: int64 i <- 0;
+    $while (load_u8(a + i) != 0) { $if (load_u8(a + i) != load_u8(b + i)) { $ret 0; } i <- i + 1; }
+    $if (load_u8(b + i) != 0) { $ret 0; }
+    $ret 1;
+}
+$fn: join(ptr out, ptr a, ptr b) -> void {
+    $var: int64 k <- 0;
+    $var: int64 i <- 0;
+    $while (load_u8(a + i) != 0) { store_u8(out + k, load_u8(a + i)); k <- k + 1; i <- i + 1; }
+    i <- 0;
+    $while (load_u8(b + i) != 0) { store_u8(out + k, load_u8(b + i)); k <- k + 1; i <- i + 1; }
+    store_u8(out + k, 0);
+}
+
+# state: 0 runner, 8 case file, 16 message file, 24 good bytes, 32 good length, 40 case buffer, 48 cases, 56 failures, 64 option or 0, 72 machine
+$fn: g(ptr st, int64 off) -> int64 { $ret load_i64(st + off); }
+$fn: p(ptr st, int64 off, int64 v) -> void { store_i64(st + off, v); }
+
+# runs the runner on the first n bytes of the case buffer; the result is the status, or 1000 + the signal
+$fn: run_case(ptr st, int64 n) -> int64 {
+    $var: int64 fd <- $sys_open(g(st, 8) as ptr, 577, 420);
+    $if (fd < 0) { say("cannot write the case file\n"); $sys_exit(1); }
+    $if (n > 0) { $sys_write(fd, g(st, 40) as ptr, n); }
+    $sys_close(fd);
+    $var: ptr av <- (st + 256) as ptr;
+    $var: int64 k <- 0;
+    store_i64(av, g(st, 0)); k <- 1;
+    $if (g(st, 64) != 0) { store_i64(av + k * 8, g(st, 64)); k <- k + 1; }
+    store_i64(av + k * 8, g(st, 8)); k <- k + 1;
+    store_i64(av + k * 8, 0);
+    store_i64(st + 320, 0);
+    $var: int64 pid <- $sys_call(57);
+    $if (pid == 0) {
+        $var: ptr lim <- (st + 384) as ptr;
+        store_i64(lim, 1); store_i64(lim + 8, 1);
+        $sys_call(160, 4, lim as int64);
+        $sys_call(37, 20);
+        $var: int64 out <- $sys_open(g(st, 16) as ptr, 577, 420);
+        $sys_call(33, out, 1);
+        $sys_call(33, out, 2);
+        $sys_call(59, g(st, 0), av as int64, (st + 320) as int64);
+        $sys_exit(99);
+    }
+    $var: ptr ws <- (st + 400) as ptr;
+    store_i64(ws, 0);
+    $sys_call(61, pid, ws as int64, 0, 0);
+    $var: int64 w <- load_i64(ws) & 0xFFFF;
+    $if ((w & 127) != 0) { $ret 1000 + (w & 127); }
+    $ret (w >&s 8) & 255;
+}
+
+$fn: message_ok(ptr st) -> int64 {
+    $var: ptr b <- (st + 1024) as ptr;
+    store_i64(b, 0);
+    $var: int64 fd <- $sys_open(g(st, 16) as ptr, 0, 0);
+    $if (fd < 0) { $ret 0; }
+    $var: int64 n <- $sys_read(fd, b, 5);
+    $sys_close(fd);
+    $if (n < 5) { $ret 0; }
+    $if (load_u8(b) != 91 || load_u8(b + 1) != 69 || load_u8(b + 2) != 82 || load_u8(b + 3) != 82 || load_u8(b + 4) != 95) { $ret 0; }
+    $ret 1;
+}
+
+$fn: fail(ptr st, ptr what, int64 at, int64 status) -> void {
+    p(st, 56, g(st, 56) + 1);
+    $if (g(st, 56) <= 20) { say("FAIL "); say(what); say(" "); say_num(at); say(" status "); say_num(status); say("\n"); }
+}
+$fn: refused(ptr st, ptr what, int64 at, int64 n) -> void {
+    p(st, 48, g(st, 48) + 1);
+    $var: int64 s <- run_case(st, n);
+    $if (s != 65) { fail(st, what, at, s); }
+    $else $if (message_ok(st) == 0) { fail(st, what, at, 0 - 1); }
+}
+# a changed file may still be a program: any status, never a signal
+$fn: survives(ptr st, ptr what, int64 at, int64 n) -> void {
+    p(st, 48, g(st, 48) + 1);
+    $var: int64 s <- run_case(st, n);
+    $if (s >= 1000) { fail(st, what, at, s); }
+    $else $if (s == 99) { fail(st, what, at, s); }
+}
+$fn: restore(ptr st) -> void {
+    $var: ptr from <- g(st, 24) as ptr;
+    $var: ptr to <- g(st, 40) as ptr;
+    $var: int64 i <- 0;
+    $while (i < g(st, 32) + 64) { store_u8(to + i, load_u8(from + i)); i <- i + 1; }
+}
+$fn: put(ptr st, int64 off, int64 v) -> void { store_i64((g(st, 40) + off) as ptr, v); }
+$fn: get(ptr st, int64 off) -> int64 { $ret load_i64((g(st, 24) + off) as ptr); }
+
+# index of the first operation word with this operation, or -1
+$fn: find_op(ptr st, int64 op) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < get(st, 8)) {
+        $var: int64 w <- get(st, 48 + i * 8);
+        $var: int64 pay <- w & 0xFFFFFFFF;
+        $if (((w >&s 56) & 0xFF) == 0x20) { $if (((w >&s 40) & 0xFFFF) == 2) { $if (((w >&s 32) & 0xFF) == op) {
+            $if (pay != 0xFFFFFFFF) { $if (pay != 0xFFFFFFFE) { $ret i; } }
+        } } }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+$fn: set_word(ptr st, int64 i, int64 w) -> void { put(st, 48 + i * 8, w); }
+$fn: op_word(int64 op, int64 pay) -> int64 { $ret (0x20 <&s 56) | ((0x200 | op) <&s 32) | (pay & 0xFFFFFFFF); }
+
+$fn: operand_case(ptr st, ptr what, int64 op, int64 newop, int64 pay) -> void {
+    $var: int64 i <- find_op(st, op);
+    $if (i < 0) { fail(st, "the good file lacks operation", op, 0); $ret; }
+    restore(st);
+    set_word(st, i, op_word(newop, pay));
+    refused(st, what, i, g(st, 32));
+}
+
+$fn: structural(ptr st) -> void {
+    $var: int64 len <- g(st, 32);
+    $var: int64 wc <- get(st, 8);
+    $var: int64 sc <- get(st, 16);
+    $var: int64 cc <- get(st, 24);
+    $var: int64 machine <- g(st, 72);
+    restore(st);
+    # truncations: the header, each section end, the last byte
+    $var: int64 n <- 0;
+    $while (n < 49) { refused(st, "truncated to", n, n); n <- n + 1; }
+    refused(st, "truncated to", 48 + wc * 8 - 1, 48 + wc * 8 - 1);
+    refused(st, "truncated to", 48 + wc * 8, 48 + wc * 8);
+    refused(st, "truncated to", 48 + wc * 8 + sc * 24 - 1, 48 + wc * 8 + sc * 24 - 1);
+    refused(st, "truncated to", 48 + wc * 8 + sc * 24 + cc * 8 - 1, 48 + wc * 8 + sc * 24 + cc * 8 - 1);
+    refused(st, "truncated to", len - 1, len - 1);
+    n <- 53;
+    $while (n < len) { refused(st, "truncated to", n, n); n <- n + 97; }
+    $if (machine == 0) { refused(st, "one byte too long", len + 1, len + 1); }
+    # magic and version
+    $var: int64 i <- 0;
+    $while (i < 4) {
+        restore(st);
+        store_u8((g(st, 40) + i) as ptr, load_u8((g(st, 24) + i) as ptr) ^ 0x20);
+        refused(st, "magic byte", i, len);
+        i <- i + 1;
+    }
+    restore(st);
+    store_u8((g(st, 40) + 4) as ptr, 9);
+    refused(st, "version", 9, len);
+    # the counts of the header
+    i <- 8;
+    $while (i <= 32) {
+        restore(st); put(st, i, 0 - 1); refused(st, "count -1 at", i, len);
+        restore(st); put(st, i, 1 <&s 61); refused(st, "count 2^61 at", i, len);
+        restore(st); put(st, i, 1 <&s 62); refused(st, "count 2^62 at", i, len);
+        restore(st); put(st, i, 0x7FFFFFFFFFFFFFFF); refused(st, "largest count at", i, len);
+        restore(st); put(st, i, (1 <&s 61) + get(st, i)); refused(st, "count plus 2^61 at", i, len);
+        restore(st); put(st, i, get(st, i) + 1); refused(st, "count plus one at", i, len);
+        restore(st); put(st, i, get(st, i) + 100000000); refused(st, "count plus 1e8 at", i, len);
+        i <- i + 8;
+    }
+    # the entry
+    restore(st); put(st, 40, 0 - 1); refused(st, "entry", 0 - 1, len);
+    restore(st); put(st, 40, 9999); refused(st, "entry", 9999, len);
+    restore(st); put(st, 40, 65536); refused(st, "entry", 65536, len);
+    restore(st); put(st, 40, 1 <&s 40); refused(st, "entry", 1 <&s 40, len);
+    # operands outside their tables
+    operand_case(st, "constant outside the pool at", 2, 2, 0x7FFFFFF0);
+    operand_case(st, "string outside the data at", 2, 3, 0x7FFFFFF0);
+    operand_case(st, "unknown operation at", 2, 99, 0);
+    operand_case(st, "jump to nowhere at", 21, 21, 30000);
+    operand_case(st, "jump label out of range at", 21, 21, 0x7FFFFFF0);
+    operand_case(st, "call of an absent function at", 17, 17, 9000);
+    operand_case(st, "endless parameter list at", 1, 1, 0xFFFFFF00);
+    operand_case(st, "endless indirect argument list at", 2, 31, 0xFFFFFF00);
+    # a constant count that makes the section sum wrap, with a constant index far outside the file
+    $var: int64 c <- find_op(st, 2);
+    $if (c >= 0) {
+        restore(st);
+        put(st, 24, 1 <&s 61);
+        set_word(st, c, op_word(2, 0x7FFFFFF0));
+        refused(st, "wrapping constant count at", c, len);
+    }
+}
+
+# vbf_run only: scope words and every single word changed
+$fn: sweep(ptr st) -> void {
+    $var: int64 len <- g(st, 32);
+    $var: int64 wc <- get(st, 8);
+    $var: int64 i <- 0;
+    $while (i < wc) {
+        $var: int64 w <- get(st, 48 + i * 8);
+        $var: int64 pay <- w & 0xFFFFFFFF;
+        restore(st); set_word(st, i, 0 - 1); survives(st, "all bits set in word", i, len);
+        restore(st); set_word(st, i, 0); survives(st, "zero word", i, len);
+        $if (pay == 0xFFFFFFFE || pay == 0xFFFFFFFF) {
+            restore(st); set_word(st, i, w | (0x3FFFFF <&s 32)); refused(st, "scope index outside the table at", i, len);
+            restore(st); set_word(st, i, w & (0 - 1 - (0x3FFFFF <&s 32))); refused(st, "scope index zero at", i, len);
+        } $else {
+            restore(st); set_word(st, i, (w & (0 - 1 - 0xFFFFFFFF)) | 0x7FFFFFF0); survives(st, "large operand in word", i, len);
+            restore(st); set_word(st, i, (w & (0 - 1 - 0xFFFFFFFF)) | 3000); survives(st, "operand 3000 in word", i, len);
+            $if (((w >&s 40) & 0xFFFFFF) == 0x200002) {
+                $var: int64 op <- 1;
+                $while (op < 32) {
+                    $if (op != 18) { restore(st); set_word(st, i, op_word(op, pay)); survives(st, "other operation in word", i, len); }
+                    op <- op + 3;
+                }
+                restore(st); set_word(st, i, op_word(14, 64)); survives(st, "a load in word", i, len);
+                restore(st); set_word(st, i, op_word(15, 64)); survives(st, "a store in word", i, len);
+                restore(st); set_word(st, i, op_word(26, 0)); survives(st, "a pop in word", i, len);
+            }
+        }
+        i <- i + 1;
+    }
+    # the scope table and the constants
+    i <- 48 + wc * 8;
+    $while (i + 8 <= len) {
+        restore(st); put(st, i, 0 - 1); survives(st, "all bits set at byte", i, len);
+        restore(st); put(st, i, 1 <&s 40); survives(st, "a large value at byte", i, len);
+        i <- i + 8;
+    }
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (argc < 5) {
+        say("SKIP loader_inputs: usage first|machine <runner> <good.vbf> <work folder>\n");
+        $ret 0;
+    }
+    $var: ptr st <- $sys_mmap(65536);
+    $var: ptr kind <- load_i64(argv + 8) as ptr;
+    p(st, 0, load_i64(argv + 16));
+    $var: ptr work <- load_i64(argv + 32) as ptr;
+    join(st + 4096, work, "/case.bin"); p(st, 8, (st + 4096) as int64);
+    join(st + 8192, work, "/case.msg"); p(st, 16, (st + 8192) as int64);
+    p(st, 24, $sys_mmap(2097152) as int64);
+    p(st, 40, $sys_mmap(2097152) as int64);
+    $var: int64 fd <- $sys_open(load_i64(argv + 24) as ptr, 0, 0);
+    $if (fd < 0) { say("cannot open the good file\n"); $ret 1; }
+    $var: int64 len <- $sys_read(fd, g(st, 24) as ptr, 1048576);
+    $sys_close(fd);
+    $if (len < 64) { say("the good file is too short\n"); $ret 1; }
+    p(st, 32, len);
+    $if (same(kind, "machine") == 1) { p(st, 72, 1); }
+    restore(st);
+    $var: int64 base <- run_case(st, len);
+    $if (base != 42) { say("the good file did not end with 42: "); say_num(base); say("\n"); $ret 1; }
+    structural(st);
+    $if (g(st, 72) == 0) {
+        p(st, 64, "--max-steps=20000" as int64);
+        sweep(st);
+    }
+    say("loader_inputs "); say(kind); say(": cases "); say_num(g(st, 48)); say(", failed "); say_num(g(st, 56)); say("\n");
+    $if (g(st, 56) != 0) { $ret 1; }
+    $ret 0;
+}

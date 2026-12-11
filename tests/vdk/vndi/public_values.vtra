@@ -1,0 +1,402 @@
+$lang: 6;
+# behaviour of the public value types of naming: names and syntaxes, urls, untrusted text, faults, clocks, records,
+# attributes, directory schemas, filters and the small per call values
+$import: ./expect;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+$fn: named(str text) -> composite_name {
+    $match (composite_name::parse(text)) { Err(_) => { say("bad name " + text + "\n"); $var: composite_name none; $ret none; } Ok(n) => { $ret n; } }
+}
+$fn: same_text(&Option[composite_name] n, str wanted) -> bool {
+    $match (*n) { Some(x) => { $ret x.to_text() == wanted; } None => { $ret false; } }
+}
+$fn: word_is(Option[str] got, str wanted) -> bool {
+    $match (got) { Some(x) => { $ret x == wanted; } None => { $ret false; } }
+}
+$fn: bytes_are(&$list[uint8] got, str wanted) -> bool { $ret vndi_list_str(got) == wanted; }
+
+$fn: names(&mut tally t) -> void {
+    $var: composite_name n <- named("a/b/c");
+    $var: composite_name head <- named("a/b");
+    $var: composite_name tail <- named("b/c");
+    $var: composite_name none <- composite_name::empty();
+    expect(t, "empty", none.is_empty() && !n.is_empty() && none.leaf() == "" && none.parent().is_none());
+    expect(t, "component", word_is(n.component(1), "b") && n.component(3).is_none());
+    expect(t, "leaf", n.leaf() == "c");
+    $var: Option[composite_name] up <- n.parent();
+    expect(t, "parent", same_text(&up, "a/b"));
+    $var: Option[composite_name] first <- n.prefix(1);
+    $var: Option[composite_name] rest <- n.suffix(1);
+    expect(t, "prefix_and_suffix", same_text(&first, "a") && same_text(&rest, "b/c") && n.prefix(4).is_none() && n.suffix(4).is_none());
+    expect(t, "ends_with", n.ends_with(&tail) && !n.ends_with(&head) && !tail.ends_with(&n));
+    expect(t, "equals", head.equals(&head) && !head.equals(&n) && !head.equals(&tail));
+    $match (head.join(&tail)) { Ok(j) => { expect(t, "join", j.to_text() == "a/b/b/c"); } Err(_) => { expect(t, "join", false); } }
+    expect(t, "log_text", n.to_log_text() == "a/b/c");
+    $var: $list[str] parts;
+    parts.push("one");
+    parts.push("two");
+    expect(t, "join_text", vndi_join(&parts, ", ") == "one, two");
+
+    $var: name_syntax plain <- composite_syntax();
+    $var: name_syntax levels <- distinguished_syntax();
+    $var: name_syntax labels <- dns_syntax();
+    $var: name_syntax paths <- path_syntax();
+    $var: name_syntax flat <- flat_syntax();
+    $match (compound_name::parse("www.example.org", &labels)) { Ok(c) => { expect(t, "labels_most_significant_first", word_is(c.component(0), "org") && c.component(3).is_none()); } Err(_) => { expect(t, "labels", false); } }
+    $match (compound_name::parse("cn=ada,dc=test", &levels)) { Ok(c) => { expect(t, "levels_most_significant_first", word_is(c.component(0), "dc=test")); } Err(_) => { expect(t, "levels", false); } }
+    $match (compound_name::parse("a/b", &paths)) { Ok(c) => { expect(t, "path_order", word_is(c.component(0), "a")); } Err(_) => { expect(t, "path", false); } }
+    $match (compound_name::parse("a/b", &plain)) { Ok(c) => { expect(t, "plain_order", word_is(c.component(1), "b")); } Err(_) => { expect(t, "plain", false); } }
+    $match (compound_name::parse("a/b.c", &flat)) { Ok(c) => { expect(t, "flat_is_one_part", word_is(c.component(0), "a/b.c")); } Err(_) => { expect(t, "flat", false); } }
+    $match (compound_name::parse("a..b", &labels)) { Ok(_) => { expect(t, "empty_label_refused", false); } Err(_) => { expect(t, "empty_label_refused", true); } }
+    $var: name_parser one;
+    one.syntax <- composite_syntax();
+    one.provider_number <- 1;
+    $var: name_parser two;
+    two.syntax <- composite_syntax();
+    two.provider_number <- 1;
+    $var: bool alike <- one.equals(&two);
+    two.syntax <- dns_syntax();
+    expect(t, "parser_equals", alike && !one.equals(&two));
+}
+
+$fn: distinguished(&mut tally t) -> void {
+    $var: $list[uint8] ada <- vndi_bytes_of("ada");
+    $var: $list[uint8] sur <- vndi_bytes_of("byron");
+    $match (relative_name::of("cn", &ada)) {
+        Err(_) => { expect(t, "relative", false); }
+        Ok(r) => {
+            $match (r.also("sn", &sur)) { Ok(both) => { expect(t, "relative_also", both.to_text() == "cn=ada+sn=byron" && r.to_text() == "cn=ada"); } Err(_) => { expect(t, "relative_also", false); } }
+            $match (r.also("not a type", &sur)) { Ok(_) => { expect(t, "relative_type_refused", false); } Err(_) => { expect(t, "relative_type_refused", true); } }
+        }
+    }
+    $match (distinguished_name::parse("cn=ada,ou=people,dc=test")) {
+        Err(_) => { expect(t, "distinguished", false); }
+        Ok(d) => {
+            $match (d.level(0)) { Some(l) => { expect(t, "top_level", l.to_text() == "dc=test"); } None => { expect(t, "top_level", false); } }
+            expect(t, "no_such_level", d.level(3).is_none());
+            $match (d.parent()) { Some(p) => { expect(t, "distinguished_parent", p.to_text() == "ou=people,dc=test" && d.is_under(&p) && !p.is_under(&d) && !p.equals(&d)); } None => { expect(t, "distinguished_parent", false); } }
+            expect(t, "distinguished_equals", d.equals(&d));
+        }
+    }
+    $var: distinguished_name root <- distinguished_name::root();
+    expect(t, "root_has_no_parent", root.parent().is_none());
+}
+
+$fn: urls_and_text(&mut tally t) -> void {
+    $match (naming_url::parse("ldap://example.org:1389/a/b")) {
+        Err(_) => { expect(t, "url", false); }
+        Ok(u) => {
+            expect(t, "url_parts", u.scheme() == naming_scheme::ldap_scheme && word_is(u.host(), "example.org") && u.name().to_text() == "a/b");
+            $match (u.port()) { Some(p) => { expect(t, "url_port", p == 1389); } None => { expect(t, "url_port", false); } }
+            expect(t, "url_authority", u.authority_text() == "example.org:1389");
+            $match (naming_url::parse("ldap://example.org:1389/other")) { Ok(v) => { expect(t, "same_authority", u.same_authority(&v)); } Err(_) => { expect(t, "same_authority", false); } }
+            $match (naming_url::parse("ldap://example.org:1390/a/b")) { Ok(v) => { expect(t, "other_port", !u.same_authority(&v)); } Err(_) => { expect(t, "other_port", false); } }
+        }
+    }
+    $match (naming_url::parse("memory://app/")) { Ok(u) => { expect(t, "local_url_has_no_port", u.port().is_none() && u.authority_text() == "app"); } Err(_) => { expect(t, "memory_url", false); } }
+
+    $var: $list[uint8] hostile <- vndi_bytes_of("x");
+    hostile.push(27);
+    hostile.push(10);
+    $var: untrusted_text u <- untrusted_text::of_bytes(&hostile, 64);
+    $var: $list[uint8] copied <- u.bytes();
+    expect(t, "text_bytes", copied.len() == 3 && copied[1] == 27);
+    $var: str shown <- u.escaped();
+    $var: bool clean <- shown.len() > 3;
+    $var: uint64 i <- 0;
+    $while (i < shown.len()) { $if (shown.byte_at(i) < 32) { clean <- false; } i <- i + 1; }
+    expect(t, "text_escaped", clean);
+    $match (u.checked(identifier_profile::ascii)) { Ok(_) => { expect(t, "control_bytes_refused", false); } Err(_) => { expect(t, "control_bytes_refused", true); } }
+    $var: $list[uint8] fine <- vndi_bytes_of("fine");
+    $var: untrusted_text f <- untrusted_text::of_bytes(&fine, 64);
+    $match (f.checked(identifier_profile::ascii)) { Ok(s) => { expect(t, "checked", s == "fine"); } Err(_) => { expect(t, "checked", false); } }
+    $var: untrusted_url link <- untrusted_url::of_bytes(&hostile);
+    $var: $list[uint8] kept <- link.bytes();
+    expect(t, "url_bytes", kept.len() == 3 && link.escaped() == shown);
+
+    $var: naming_fault lost <- naming_fault::of(vndi_error::ERR_VNDI_COMMUNICATION_FAILED);
+    $var: naming_fault absent <- naming_fault::of(vndi_error::ERR_VNDI_NAME_NOT_FOUND);
+    expect(t, "retryable", lost.retryable() && !absent.retryable());
+    $var: naming_fault said <- vndi_fail_remote(vndi_error::ERR_VNDI_NAME_NOT_FOUND, &hostile);
+    $var: str line <- said.describe();
+    clean <- line.starts_with("ERR_VNDI_");
+    i <- 0;
+    $while (i < line.len()) { $if (line.byte_at(i) < 32) { clean <- false; } i <- i + 1; }
+    expect(t, "description_holds_no_raw_byte", clean);
+}
+
+$fn: small_values(&mut tally t) -> void {
+    $var: vndi_clock c <- vndi_clock::manual(5000000000);
+    expect(t, "manual_clock", c.unix_ns() == 5000000000 && c.unix_seconds() == 5);
+    c.advance(2000000000);
+    expect(t, "clock_advances", c.unix_seconds() == 7);
+    $var: vndi_clock real <- vndi_clock::system();
+    expect(t, "system_clock", real.unix_seconds() > 1000000000);
+    $var: cancel_token token <- cancel_token::new();
+    $var: bool before <- token.is_cancelled();
+    token.cancel();
+    expect(t, "cancel_token", !before && token.is_cancelled());
+    $var: call_budget budget;
+    budget.clock <- vndi_clock::manual(1000);
+    budget.deadline_at_ns <- 100;
+    expect(t, "budget_remaining", budget.remaining_ns() == 99);
+    $match (budget.check()) { Ok(_) => { expect(t, "budget_open", true); } Err(_) => { expect(t, "budget_open", false); } }
+    budget.cancel <- Some(token);
+    $match (budget.check()) { Ok(_) => { expect(t, "budget_cancelled", false); } Err(f) => { expect(t, "budget_cancelled", f.code == vndi_error::ERR_VNDI_CANCELLED); } }
+    $var: cancel_token calm <- cancel_token::new();
+    budget.cancel <- Some(calm);
+    budget.clock.advance(500);
+    expect(t, "budget_spent", budget.remaining_ns() == 0);
+    $match (budget.check()) { Ok(_) => { expect(t, "budget_late", false); } Err(f) => { expect(t, "budget_late", f.code == vndi_error::ERR_VNDI_TIME_LIMIT); } }
+
+    $var: retry_policy r <- retry_policy::default();
+    r.jitter <- false;
+    expect(t, "backoff_doubles", r.backoff_ns(1, 0) == 100000000 && r.backoff_ns(2, 0) == 200000000 && r.backoff_ns(40, 0) == 2000000000);
+    r.jitter <- true;
+    $var: uint64 w <- r.backoff_ns(2, 123456789);
+    expect(t, "backoff_jitter_bounded", w >= 100000000 && w <= 200000000);
+
+    $var: binding_version v <- vndi_version(1, 2);
+    $var: expectation absent <- expectation::absent();
+    $var: expectation present <- expectation::present();
+    $match (absent.test(false, v)) { Ok(_) => { expect(t, "absent_holds", true); } Err(_) => { expect(t, "absent_holds", false); } }
+    $match (absent.test(true, v)) { Ok(_) => { expect(t, "absent_fails", false); } Err(f) => { expect(t, "absent_fails", f.code == vndi_error::ERR_VNDI_ALREADY_BOUND); } }
+    $match (present.test(true, v)) { Ok(_) => { expect(t, "present_holds", true); } Err(_) => { expect(t, "present_holds", false); } }
+    $match (present.test(false, v)) { Ok(_) => { expect(t, "present_fails", false); } Err(f) => { expect(t, "present_fails", f.code == vndi_error::ERR_VNDI_VERSION_CONFLICT); } }
+
+    $var: watch_request w_all <- watch_request::default();
+    $var: watch_request w_one <- watch_request::default();
+    w_one.kinds.push(event_kind::removed);
+    expect(t, "watch_wants", w_all.wants(event_kind::added) && w_one.wants(event_kind::removed) && !w_one.wants(event_kind::added) && w_one.wants(event_kind::lost) && w_one.wants(event_kind::closed));
+
+    $var: request_control paged <- request_control::paged(25, true);
+    expect(t, "paged_control", paged.kind == vndi_control_paged && paged.page_size == 25 && paged.critical);
+    $var: $list[sort_key] keys;
+    $var: sort_key k;
+    k.attribute_id <- "cn";
+    k.descending <- true;
+    keys.push(k);
+    $var: request_control sorted <- request_control::sort(&keys, false);
+    expect(t, "sort_control", sorted.kind == vndi_control_sort && sorted.keys.len() == 1 && !sorted.critical);
+    $var: request_control referral <- request_control::manage_referral(true);
+    $var: request_control secrets <- request_control::password_policy();
+    expect(t, "other_controls", referral.kind == vndi_control_manage_referral && referral.critical && secrets.kind == vndi_control_password_policy && !secrets.critical);
+
+    $match (idempotency_key::fresh()) {
+        Err(_) => { expect(t, "fresh_key", false); }
+        Ok(a) => { $match (idempotency_key::fresh()) { Ok(b) => { expect(t, "fresh_key", a.token.len() == 16 && !vndi_bytes_equal(&a.token, &b.token)); } Err(_) => { expect(t, "fresh_key", false); } } }
+    }
+}
+
+$fn: records(&mut tally t) -> void {
+    $var: $list[uint8] packed;
+    vndi_pack_number(&mut packed, 41);
+    vndi_pack_flag(&mut packed, true);
+    $var: $list[uint8] raw <- vndi_bytes_of("raw");
+    vndi_pack_blob(&mut packed, &raw);
+    $var: $list[uint8] inside;
+    vndi_pack_number(&mut inside, 7);
+    vndi_pack_struct(&mut packed, &inside);
+    $var: pack_reader p <- vndi_pack_open(&packed);
+    $match (p.flag()) { Ok(_) => { expect(t, "wrong_kind_refused", false); } Err(_) => { expect(t, "wrong_kind_refused", true); } }
+    $match (p.number()) { Ok(n) => { expect(t, "read_number", n == 41); } Err(_) => { expect(t, "read_number", false); } }
+    $match (p.flag()) { Ok(b) => { expect(t, "read_flag", b); } Err(_) => { expect(t, "read_flag", false); } }
+    $match (p.blob(2)) { Ok(_) => { expect(t, "blob_ceiling", false); } Err(f) => { expect(t, "blob_ceiling", f.code == vndi_error::ERR_VNDI_SIZE_LIMIT); } }
+    $match (p.blob(8)) { Ok(b) => { expect(t, "read_blob", bytes_are(&b, "raw")); } Err(_) => { expect(t, "read_blob", false); } }
+    $match (p.require_finished()) { Ok(_) => { expect(t, "not_yet_finished", false); } Err(_) => { expect(t, "not_yet_finished", !p.finished()); } }
+    $match (p.group()) {
+        Err(_) => { expect(t, "group", false); }
+        Ok(g) => { $var: pack_reader child <- g; $match (child.number()) { Ok(n) => { expect(t, "group", n == 7 && child.finished()); } Err(_) => { expect(t, "group", false); } } }
+    }
+    $match (p.require_finished()) { Ok(_) => { expect(t, "finished", p.finished()); } Err(_) => { expect(t, "finished", false); } }
+    $match (p.expect(0, 0, 0)) { Ok(_) => { expect(t, "nothing_left", false); } Err(_) => { expect(t, "nothing_left", true); } }
+
+    $var: schema_descriptor s <- schema_descriptor::new(1000, "thing", 1).bytes("raw", 8).uint("size", 1, 5).flag("on");
+    $var: schema_descriptor again <- schema_descriptor::new(1000, "thing", 1).bytes("raw", 8).uint("size", 1, 5).flag("on");
+    $var: schema_descriptor wider <- schema_descriptor::new(1000, "thing", 1).bytes("raw", 9).uint("size", 1, 5).flag("on");
+    expect(t, "schema_equals", s.equals(&again) && !s.equals(&wider));
+    $var: schema_table table <- schema_table::empty();
+    $match (table.add(&s)) { Ok(_) => { expect(t, "schema_added", table.find(1000, 1).is_some() && table.find(1000, 2).is_none()); } Err(_) => { expect(t, "schema_added", false); } }
+    $var: schema_table frozen <- table.freeze();
+    expect(t, "frozen_table", frozen.find(1000, 1).is_some() && frozen.find(vndi_schema_service_reference, 1).is_some());
+    $match (frozen.add(&wider)) { Ok(_) => { expect(t, "frozen_takes_nothing", false); } Err(_) => { expect(t, "frozen_takes_nothing", true); } }
+
+    $var: record_writer w <- record_writer::begin(&s);
+    $match (w.slot(field_kind::bytes_field)) { Ok(at) => { expect(t, "first_slot", at == 0); } Err(_) => { expect(t, "first_slot", false); } }
+    $var: bool wrote <- false;
+    $match (w.bytes(&raw)) { Ok(_) => { $match (w.uint(3)) { Ok(_) => { $match (w.flag(true)) { Ok(_) => { wrote <- true; } Err(_) => { } } } Err(_) => { } } } Err(_) => { } }
+    expect(t, "written", wrote);
+    $match (w.finish()) {
+        Err(_) => { expect(t, "record", false); }
+        Ok(value) => {
+            $match (vndi_record_verify(&s, &value)) {
+                Err(_) => { expect(t, "verified", false); }
+                Ok(view) => {
+                    $match (view.bytes(0)) { Ok(b) => { expect(t, "view_bytes", bytes_are(&b, "raw")); } Err(_) => { expect(t, "view_bytes", false); } }
+                    $match (view.uint(1)) { Ok(n) => { expect(t, "view_number", n == 3); } Err(_) => { expect(t, "view_number", false); } }
+                    $match (view.flag(2)) { Ok(b) => { expect(t, "view_flag", b); } Err(_) => { expect(t, "view_flag", false); } }
+                    $match (view.uint(0)) { Ok(_) => { expect(t, "view_kind_held", false); } Err(_) => { expect(t, "view_kind_held", true); } }
+                    $match (view.flag(9)) { Ok(_) => { expect(t, "view_bound_held", false); } Err(_) => { expect(t, "view_bound_held", true); } }
+                }
+            }
+        }
+    }
+    $var: record_writer bad <- record_writer::begin(&s);
+    $match (bad.bytes(&raw)) { Ok(_) => { } Err(_) => { expect(t, "bytes_again", false); } }
+    $match (bad.uint(6)) { Ok(_) => { expect(t, "out_of_range_refused", false); } Err(_) => { expect(t, "out_of_range_refused", true); } }
+    $match (bad.finish()) { Ok(_) => { expect(t, "broken_record_not_finished", false); } Err(_) => { expect(t, "broken_record_not_finished", true); } }
+
+    $var: service_reference ref;
+    ref.service_name <- "billing";
+    ref.protocol <- service_protocol::https_protocol;
+    $var: service_endpoint e;
+    e.host <- "billing.example.org";
+    e.port <- 443;
+    e.security <- transport_security::tls_transport;
+    ref.endpoints.push(e);
+    $match (ref.to_record()) {
+        Err(_) => { expect(t, "reference_record", false); }
+        Ok(value) => {
+            $match (service_reference::from_record(&value)) {
+                Ok(back) => { expect(t, "reference_round", back.service_name == "billing" && back.endpoints.len() == 1 && back.endpoints[0].port == 443 && back.endpoints[0].host == "billing.example.org"); }
+                Err(_) => { expect(t, "reference_round", false); }
+            }
+        }
+    }
+    $var: service_endpoint odd;
+    odd.host <- "bad host/..";
+    odd.port <- 1;
+    ref.endpoints.push(odd);
+    $match (ref.to_record()) { Ok(_) => { expect(t, "bad_endpoint_refused", false); } Err(_) => { expect(t, "bad_endpoint_refused", true); } }
+}
+
+$fn: kind_of(str oid, str name, bool operational, bool secret) -> attribute_type {
+    $var: attribute_type a;
+    a.oid <- oid;
+    a.names.push(name);
+    a.operational <- operational;
+    a.secret <- secret;
+    $ret a;
+}
+
+$fn: violates(&directory_schema d, &attribute_set a) -> bool {
+    $match (d.validate_entry(a)) { Ok(_) => { $ret false; } Err(f) => { $ret f.code == vndi_error::ERR_VNDI_SCHEMA_VIOLATION; } }
+}
+
+$fn: text_set(str id, str value) -> attribute_set {
+    $var: attribute_set a <- attribute_set::empty();
+    $match (a.put_text(id, value)) { Ok(_) => { } Err(_) => { say("attribute refused\n"); } }
+    $ret a;
+}
+
+$fn: attributes(&mut tally t) -> void {
+    $var: $list[str] wanted;
+    wanted.push("CN");
+    wanted.push("sn");
+    $var: attribute_selection some <- attribute_selection::named(&wanted);
+    $var: attribute_selection every <- attribute_selection::all_user_and_operational();
+    expect(t, "selections", some.kind == vndi_select_named && some.key_text() == "1,cn,sn" && every.kind == vndi_select_everything && every.key_text() != some.key_text());
+    $var: $list[uint8] one <- vndi_bytes_of("one");
+    $var: $list[uint8] two <- vndi_bytes_of("two");
+    $match (attribute::of("cn", &one)) {
+        Err(_) => { expect(t, "attribute", false); }
+        Ok(made) => {
+            $var: attribute a <- made;
+            $match (a.also(&two)) { Ok(_) => { expect(t, "second_value", a.values.len() == 2); } Err(_) => { expect(t, "second_value", false); } }
+            $match (a.also(&two)) { Ok(_) => { expect(t, "value_twice_refused", false); } Err(_) => { expect(t, "value_twice_refused", a.values.len() == 2); } }
+        }
+    }
+    $var: attribute_set held <- text_set("cn", "ada");
+    $match (held.put_text("userPassword", "hidden")) { Ok(_) => { } Err(_) => { expect(t, "secret_put", false); } }
+    $match (held.position("USERPASSWORD")) { Some(at) => { expect(t, "position_ignores_case", at == 1); } None => { expect(t, "position_ignores_case", false); } }
+    expect(t, "no_position", held.position("sn").is_none());
+    $var: uint64 small <- text_set("cn", "a").byte_size();
+    $var: uint64 large <- text_set("cn", "abcdefgh").byte_size();
+    expect(t, "byte_size", large == small + 7);
+    $match (held.check()) { Ok(_) => { expect(t, "checks", true); } Err(_) => { expect(t, "checks", false); } }
+    $var: attribute_set open <- held.without_secrets();
+    expect(t, "secrets", held.has_secret() && !open.has_secret() && open.count() == 1);
+    $var: attribute_set hollow;
+    $match (attribute::empty("cn")) { Ok(a) => { $match (hollow.put(&a)) { Ok(_) => { } Err(_) => { } } } Err(_) => { } }
+    $match (hollow.check()) { Ok(_) => { expect(t, "attribute_without_value_refused", false); } Err(_) => { expect(t, "attribute_without_value_refused", hollow.count() == 1); } }
+
+    $var: directory_schema d <- directory_schema::empty();
+    $var: attribute_type classes <- kind_of("1.1", "objectClass", false, false);
+    $var: attribute_type cn <- kind_of("1.2", "cn", false, false);
+    $var: attribute_type stamp <- kind_of("1.3", "createTimestamp", true, false);
+    $var: attribute_type pin <- kind_of("1.4", "pin", false, true);
+    d.attributes.push(classes);
+    d.attributes.push(cn);
+    d.attributes.push(stamp);
+    d.attributes.push(pin);
+    $var: object_class person;
+    person.oid <- "2.1";
+    person.names.push("person");
+    person.kind <- class_kind::structural;
+    person.required.push("cn");
+    d.classes.push(person);
+    $match (d.attribute_position("CN")) { Some(i) => { expect(t, "attribute_position", i == 1 && d.attribute_position("1.3").is_some() && d.attribute_position("nothing").is_none()); } None => { expect(t, "attribute_position", false); } }
+    $match (d.class_position("Person")) { Some(i) => { expect(t, "class_position", i == 0 && d.class_position("robot").is_none()); } None => { expect(t, "class_position", false); } }
+    $var: $list[str] operational <- d.operational_names();
+    expect(t, "operational_names", operational.len() == 1 && operational[0] == "createTimestamp");
+    expect(t, "secret_by_schema_and_by_name", d.is_secret("pin") && d.is_secret("userPassword") && !d.is_secret("cn"));
+    $var: attribute_set entry <- text_set("objectClass", "person");
+    expect(t, "required_missing", violates(&d, &entry));
+    $match (entry.put_text("cn", "ada")) { Ok(_) => { } Err(_) => { } }
+    $match (d.validate_entry(&entry)) { Ok(_) => { expect(t, "entry_valid", true); } Err(_) => { expect(t, "entry_valid", false); } }
+    $match (entry.put_text("unknown", "x")) { Ok(_) => { } Err(_) => { } }
+    expect(t, "unknown_attribute", violates(&d, &entry));
+    $var: attribute_set classless <- text_set("cn", "ada");
+    expect(t, "no_class", violates(&d, &classless));
+    $var: attribute_set robot <- text_set("objectClass", "robot");
+    expect(t, "unknown_class", violates(&d, &robot));
+}
+
+$fn: shaped(&filter f, str wanted) -> bool {
+    $match (f.check()) { Ok(_) => { $ret f.shape() == wanted; } Err(_) => { $ret false; } }
+}
+$fn: unusable(&filter f) -> bool {
+    $match (f.check()) { Ok(_) => { $ret false; } Err(_) => { $ret f.shape() == "(invalid)"; } }
+}
+
+$fn: filters(&mut tally t) -> void {
+    $var: $list[uint8] v <- vndi_bytes_of("a)(b=*");
+    $var: filter eq <- filter::equals("cn", &v);
+    $var: filter has <- filter::present("cn");
+    $var: filter low <- filter::at_least("size", &v);
+    $var: filter high <- filter::at_most("size", &v);
+    $var: filter near <- filter::approximate("cn", &v);
+    $var: $list[$list[uint8]] middle;
+    $var: filter part <- filter::substring("cn", Some(vndi_bytes_of("a")), &middle, None);
+    $var: filter ruled <- filter::extensible("cn", "caseExactMatch", &v, false);
+    expect(t, "value_never_in_shape", shaped(&eq, "(cn=?)"));
+    expect(t, "leaf_shapes", shaped(&has, "(cn=*)") && shaped(&low, "(size>=?)") && shaped(&high, "(size<=?)") && shaped(&near, "(cn~=?)") && shaped(&part, "(cn=?*?)") && shaped(&ruled, "(cn:=?)"));
+    $var: $list[filter] both;
+    both.push(vndi_filter_copy(&eq));
+    both.push(vndi_filter_copy(&has));
+    $var: filter all <- filter::all_of(&both);
+    $var: filter any <- filter::any_of(&both);
+    $var: filter no <- filter::negate(&has);
+    expect(t, "joined_shapes", shaped(&all, "(&(cn=?)(cn=*))") && shaped(&any, "(|(cn=?)(cn=*))") && shaped(&no, "(!(cn=*))"));
+    $var: filter injected <- filter::present("cn)(x=*");
+    $var: filter nothing <- filter::substring("cn", None, &middle, None);
+    $var: $list[filter] empty_parts;
+    $var: filter hollow <- filter::all_of(&empty_parts);
+    $var: filter spread <- filter::negate(&injected);
+    expect(t, "bad_filters_unusable", unusable(&injected) && unusable(&nothing) && unusable(&hollow) && unusable(&spread));
+    $var: $list[filter_argument] args;
+    args.push(filter_argument::bytes(&v));
+    $match (filter::template("(cn={0})", &args)) { Ok(q) => { $var: filter made <- q; expect(t, "bytes_argument_stays_one_value", shaped(&made, "(cn=?)") && bytes_are(&made.nodes[0].content, "a)(b=*")); } Err(_) => { expect(t, "bytes_argument", false); } }
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: tally t;
+    names(&mut t);
+    distinguished(&mut t);
+    urls_and_text(&mut t);
+    small_values(&mut t);
+    records(&mut t);
+    attributes(&mut t);
+    filters(&mut t);
+    $ret done(&t);
+}

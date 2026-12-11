@@ -1,0 +1,69 @@
+# insertion-ordered dictionaries and sets
+$enum: Colour { Red, Green }
+$struct: Key { int32 a; str name; }
+$@derive(PartialEq)
+$struct: Id { uint32 n; (int64, bool) tail; }
+
+$fn: strings() -> bool {
+    $var: $dict[str, int64] d <- { "http": 80, "https": 443 };
+    d.put("ftp", 21);
+    d.put("http", 8080);
+    $var: str half <- "ht";
+    $var: str built <- f"{half}{1}";
+    $var: str same <- f"{half}tp";
+    $if (d.len() != 3 || d["http"] != 8080 || d.get(same) != Some(8080) || d.contains(built)) { $ret false; }
+    d["ftp"] <- 20;
+    $var: int64 order <- 0;
+    for (k in d) { order <- order * 100 + k.length as int64; }
+    $if (order != 40503) { $ret false; }
+    $if (d.remove("http") != Some(8080) || d.remove("http") != None) { $ret false; }
+    $ret d.len() == 2 && d["https"] == 443 && d["ftp"] == 20;
+}
+
+$fn: many() -> bool {
+    $var: $dict[uint64, uint64] d;
+    $for (i in 0..5000) { d.put(i as uint64 * 7, i as uint64); }
+    $if (d.len() != 5000) { $ret false; }
+    $for (i in 0..5000) { $if (i % 3 == 0) { d.remove(i as uint64 * 7); } }
+    $var: uint64 sum <- 0;
+    $for (i in 0..5000) { sum <- sum + d.get_or_default(i as uint64 * 7, 0); }
+    $var: uint64 want <- 0;
+    $for (i in 0..5000) { $if (i % 3 != 0) { want <- want + i as uint64; } }
+    $for (i in 0..2000) { d.put(i as uint64 * 7, 1); }
+    $ret sum == want && d.len() == 5000 - 1667 + 667;
+}
+
+$fn: composite() -> bool {
+    $var: $dict[(int64, Colour), int64] d;
+    d.put((1, Colour::Red), 5);
+    d.put((1, Colour::Green), 6);
+    $var: $dict[Option[int64], bool] o;
+    o.put(Some(1), true);
+    o.put(None, false);
+    $var: $dict[Id, int64] ids;
+    $var: Id x; x.n <- 4; x.tail <- (9, true);
+    ids.put(x, 1);
+    $var: Id y; y.n <- 4; y.tail <- (9, true);
+    $ret d[(1, Colour::Green)] == 6 && d.len() == 2 && o.get(None) == Some(false) && o.len() == 2 && ids.contains(y);
+}
+
+$fn: sets() -> bool {
+    $own $set[int32] active = [1, 2, 3, 4];
+    $own $set[int32] healthy = [3, 4, 5, 6];
+    $set[int32] online = active & healthy;
+    $set[int32] all = active | healthy;
+    $var: $set[int32] only <- active - healthy;
+    $var: $set[int32] either <- active ^ healthy;
+    $var: $set[int32] expect <- [3, 4];
+    $var: int64 sum <- 0;
+    for (v in all) { sum <- sum + v as int64; }
+    $ret online == expect && all.len() == 6 && sum == 21 && only.contains(1) && !only.contains(3) && either.len() == 4 && active.insert(9) && !active.insert(9) && active.remove(9) && !active.remove(9);
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (!strings()) { $ret 1; }
+    $if (!many()) { $ret 2; }
+    $if (!composite()) { $ret 3; }
+    $if (!sets()) { $ret 4; }
+    $ret 0;
+}

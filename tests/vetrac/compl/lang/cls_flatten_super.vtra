@@ -1,0 +1,32 @@
+# 7.1 steps 2 and 4 of inheritance-and-composition.md: in a flattened class "$super.m(..)" is the parent's method on the embedded value at
+# offset 0, "$super.$init(..)" builds that value, and the method-call spelling at the call site does not change. The class keeps the order it
+# already used: the parent's state first, then the own fields. An override across the cut is not part of this: that is ERR_OOP_027
+# (err_oop_027_flatten_ref), so Flat reaches the parent's method through "$super." and calls its own by name
+$cls: ($name <- "Base") {
+    if $pcls { $idep:set <- 2; $idep:mode <- "flatten"; $iht::$all; };
+    $attr: a: int64;
+    $mtd: tag() -> int64 { $ret 10 + $cslf.a; }
+}
+$cls: ($name <- "Kid"; $parent <- "Base") { if $chcls { $iht::$all; }; $attr: b: int64; }
+# the budget is 2, so Deep is the last ordinary class; it states the constructor the flattened class runs through "$super."
+$cls: ($name <- "Deep"; $parent <- "Kid") { if $chcls { $iht::$all; }; $attr: c: int64; $mtd: $init(v: int64) { $cslf.c <- v; } }
+# Flat is budget + 1: it embeds Deep at offset 0
+$cls: ($name <- "Flat"; $parent <- "Deep") {
+    if $chcls { $iht::$all; };
+    $attr: d: int64;
+    $mtd: $init(v: int64, w: int64) { $super.$init(v); $cslf.d <- w; }
+    $mtd: deep_tag() -> int64 { $ret $super.tag() + 1; }
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Flat f <- Flat(5, 6);
+    # the parent's constructor wrote the embedded prefix through $super.$init, and the class wrote its own field
+    $if (f.c != 5) { $ret 1; }
+    $if (f.d != 6) { $ret 2; }
+    # the parent's method runs on the embedded value, and the owner's method adds to it
+    $if (f.deep_tag() != 11) { $ret 3; }
+    $var: &Deep pd <- &f.parent;
+    $if (pd.tag() != 10) { $ret 4; }
+    # the layout still does not move: the embedded value is whole and the own field follows it
+    $if ($sizeof(Flat) != $sizeof(Deep) + 8) { $ret 5; }
+    $ret 0;
+}

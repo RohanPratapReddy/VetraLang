@@ -1,0 +1,101 @@
+$lang: 6;
+# the plain solvers answer what those of the math core answer, to the last bit; the exit status is the failed case
+$import: ../../../../vetra/vdk/engines/math/core/vpi;
+$import: ../../../../vetra/vdk/engines/math/plain/vpi;
+
+$fn: cubic(x: float64) -> float64 { $ret x * x * x - 2.0 * x - 5.0; }
+$fn: bump(x: float64) -> float64 { $ret 1.0 / (1.0 + x * x); }
+$fn: decay(t: float64, y: float64) -> float64 { $ret t - 2.0 * y; }
+$fn: stiff(t: float64, y: float64) -> float64 { $ret 0.0 - 50.0 * (y - t * t); }
+$fn: blow(t: float64, y: float64) -> float64 { $ret y * y; }
+$fn: spring(x: float64, y: float64, v: float64) -> float64 { $ret 0.0 - y; }
+$fn: image(s: float64) -> float64 { $ret 1.0 / (s + 1.0); }
+$fn: fa(x: float64, y: float64, z: float64) -> float64 { $ret x * y + z * z; }
+$fn: fb(x: float64, y: float64, z: float64) -> float64 { $ret y * z - x * x * x; }
+$fn: fc(x: float64, y: float64, z: float64) -> float64 { $ret z * x + y; }
+
+$fn: same(a: float64, b: float64) -> bool { $ret a == b || (a != a && b != b); }
+
+$fn: root_same(a: RootResult, r: &PlainRoot) -> bool {
+    $ret same(a.root, r.root) && same(a.residual, r.residual) && a.iters == r.iters && a.converged == r.converged;
+}
+
+$fn: quad_same(a: QuadResult, r: &PlainQuad) -> bool {
+    $ret same(a.value, r.value) && same(a.err_bound, r.err_bound) && a.evals == r.evals && a.converged == r.converged;
+}
+
+$fn: ode_same(a: OdeResult, r: &PlainOde) -> bool {
+    $ret same(a.y_final, r.y_final) && same(a.err_bound, r.err_bound) && a.steps == r.steps && a.converged == r.converged;
+}
+
+$fn: main() -> int32 {
+    $var: PlainRoot r;
+    $var: uint64 i <- 0;
+    $while (i < 8) {
+        $var: float64 lo <- 0.5 + (i as float64) * 0.35;
+        plain_solve_ridders(cubic, lo, 3.0, 1.0e-12, 60, &mut r);
+        $if (!root_same(num_solve_ridders(cubic, lo, 3.0, 1.0e-12, 60), &r)) { $ret 1; }
+        plain_solve_brent(cubic, lo, 3.0, 1.0e-12, 60, &mut r);
+        $if (!root_same(num_solve_brent(cubic, lo, 3.0, 1.0e-12, 60), &r)) { $ret 2; }
+        i <- i + 1;
+    }
+    $var: PlainQuad q;
+    i <- 0;
+    $while (i < 14) {
+        plain_quad_romberg(bump, -1.0, 2.0, i, 1.0e-10, &mut q);
+        $if (!quad_same(num_quad_romberg(bump, -1.0, 2.0, i, 1.0e-10), &q)) { $ret 3; }
+        $var: float64 w <- (i as float64) * 1.7;
+        $if (!same(num_quad_filon_cos(bump, 0.0, 3.0, w, i), plain_filon(bump, 0.0, 3.0, w, i, false))) { $ret 4; }
+        $if (!same(num_quad_filon_sin(bump, 0.0, 3.0, w, i), plain_filon(bump, 0.0, 3.0, w, i, true))) { $ret 5; }
+        i <- i + 1;
+    }
+    $var: PlainOde o;
+    i <- 0;
+    $while (i < 6) {
+        plain_ode_runge_kutta(decay, 0.0, 1.0, 2.0, i * 7, &mut o);
+        $if (!ode_same(num_ode_rk4(decay, 0.0, 1.0, 2.0, i * 7), &o)) { $ret 6; }
+        $var: float64 end <- (i as float64) - 2.0;
+        plain_ode_dormand_prince(decay, 0.0, 1.0, end, 1.0e-9, 4000, &mut o);
+        $if (!ode_same(num_ode_rk45(decay, 0.0, 1.0, end, 1.0e-9, 4000), &o)) { $ret 7; }
+        plain_ode_backward(stiff, 0.0, 1.0, 1.0, i * 11, false, &mut o);
+        $if (!ode_same(num_ode_bdf1(stiff, 0.0, 1.0, 1.0, i * 11), &o)) { $ret 8; }
+        plain_ode_backward(stiff, 0.0, 1.0, 1.0, i * 11, true, &mut o);
+        $if (!ode_same(num_ode_bdf2(stiff, 0.0, 1.0, 1.0, i * 11), &o)) { $ret 9; }
+        i <- i + 1;
+    }
+    plain_ode_backward(stiff, 0.0, 1.0, 1.0, 1, true, &mut o);
+    $if (!ode_same(num_ode_bdf2(stiff, 0.0, 1.0, 1.0, 1), &o)) { $ret 10; }
+    plain_ode_dormand_prince(blow, 0.0, 1.0, 2.0, 1.0e-8, 500, &mut o);
+    $if (!ode_same(num_ode_rk45(blow, 0.0, 1.0, 2.0, 1.0e-8, 500), &o)) { $ret 11; }
+    plain_bvp_shooting(spring, 0.0, 0.0, 1.0, 1.0, -5.0, 5.0, 1.0e-9, &mut o);
+    $if (!ode_same(num_bvp_shooting(spring, 0.0, 0.0, 1.0, 1.0, -5.0, 5.0, 1.0e-9), &o) || !o.converged) { $ret 12; }
+    plain_bvp_shooting(spring, 0.0, 0.0, 1.0, 1.0, 4.0, 5.0, 1.0e-9, &mut o);
+    $if (!ode_same(num_bvp_shooting(spring, 0.0, 0.0, 1.0, 1.0, 4.0, 5.0, 1.0e-9), &o)) { $ret 13; }
+    $var: uint64 n <- 2;
+    $while (n < 8) {
+        $var: Arr[float64:8] u;
+        $var: Arr[float64:8] cp;
+        $var: Arr[float64:8] dp;
+        $var: $list[float64] u0 <- [];
+        i <- 0;
+        $while (i < n) { u[i] <- (i as float64) * (i as float64) - 1.0; u0.push(u[i]); i <- i + 1; }
+        $if (!plain_heat_crank_nicolson(&mut u[0:n], 0.7, 0.1, 0.02, 9, &mut cp, &mut dp)) { $ret 14; }
+        $var: $list[float64] got <- num_pde_heat_cn(&u0, 0.7, 0.1, 0.02, 9);
+        i <- 0;
+        $while (i < n) { $if (!same(got[i], u[i])) { $ret 15; } i <- i + 1; }
+        n <- n + 1;
+    }
+    i <- 0;
+    $while (i < 22) {
+        $if (!same(num_stehfest_order(image, 1.3, i), plain_inv_laplace_stehfest(image, 1.3, i))) { $ret 16; }
+        i <- i + 1;
+    }
+    plain_inv_laplace_stehfest_checked(image, 1.0, 0.0, &mut q);
+    $if (!quad_same(num_inv_laplace_stehfest_checked(image, 1.0, 0.0), &q) || !q.converged) { $ret 17; }
+    $if (!same(num_div_3d(fa, fb, fc, 0.3, 1.1, -0.7, 0.001), plain_divergence(fa, fb, fc, 0.3, 1.1, -0.7, 0.001))) { $ret 18; }
+    $var: Arr[float64:3] c;
+    $if (!plain_curl(fa, fb, fc, 0.3, 1.1, -0.7, 0.001, &mut c)) { $ret 19; }
+    $var: $list[float64] want <- num_curl_3d(fa, fb, fc, 0.3, 1.1, -0.7, 0.001);
+    $if (!same(want[0], c[0]) || !same(want[1], c[1]) || !same(want[2], c[2])) { $ret 20; }
+    $ret 0;
+}

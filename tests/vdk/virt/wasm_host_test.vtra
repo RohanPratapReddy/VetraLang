@@ -1,0 +1,296 @@
+$lang: 6;
+# wasm_host_test.vtra : floating point instructions, imported host functions and the offered wasi functions of the virtualization WebAssembly library.
+$import: ../../../vetra/others/virt/wasm;
+
+$fn: put(out: &mut $list[uint8], part: $list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < part.len()) { out.push(part[i]); i <- i + 1; }
+}
+# every section and body here is shorter than 128 bytes
+$fn: section(out: &mut $list[uint8], id: uint8, part: $list[uint8]) -> void {
+    $assert(part.len() < 128);
+    out.push(id);
+    out.push(part.len() as uint8);
+    put(out, part);
+}
+$fn: name_bytes(out: &mut $list[uint8], s: str) -> void {
+    out.push(s.length as uint8);
+    $var: uint64 i <- 0;
+    $while (i < s.length) { out.push(s.byte_at(i)); i <- i + 1; }
+}
+# a code section with one body without locals
+$fn: one_body(out: &mut $list[uint8], code: $list[uint8]) -> void {
+    $var: $list[uint8] c <- [1];
+    c.push((code.len() + 2) as uint8);
+    c.push(0);
+    put(&mut c, code);
+    c.push(0x0B);
+    section(out, 10, c);
+}
+$fn: header() -> $list[uint8] {
+    $ret [0, 97, 115, 109, 1, 0, 0, 0];
+}
+$fn: export_function(out: &mut $list[uint8], s: str, index: uint8) -> void {
+    $var: $list[uint8] e <- [1];
+    name_bytes(&mut e, s);
+    e.push(0);
+    e.push(index);
+    section(out, 7, e);
+}
+
+$fn: call(i: &mut WasmInstance, s: str, a: uint64, b: uint64) -> Result[uint64, WasmFault] {
+    $var: $list[uint64] args <- [];
+    args.push(a);
+    args.push(b);
+    $ret WasmInstance_call(i, s, &args);
+}
+
+$test: "rounding_and_conversions" {
+    # one third, 32 bit
+    $assert(wasm_float_binary(3, 0x3F800000, 0x40400000, 32) == 0x3EAAAAAB);
+    $assert(wasm_float_unary(6, 0x40000000, 32) == 0x3FB504F3);
+    $assert(wasm_float_unary(6, 0x4000000000000000, 64) == 0x3FF6A09E667F3BCD);
+    $assert(wasm_demote(0x3FB999999999999A) == 0x3DCCCCCD);
+    # smallest 32 bit subnormal, and half of it which ties to zero
+    $assert(wasm_promote(1) == 0x36A0000000000000 && wasm_demote(0x36A0000000000000) == 1);
+    $assert(wasm_demote(0x3690000000000000) == 0 && wasm_demote(0x3690000000000001) == 1);
+    # the largest finite value and the first that rounds to infinity
+    $assert(wasm_demote(0x47EFFFFFEFFFFFFF) == 0x7F7FFFFF && wasm_demote(0x47EFFFFFF0000000) == 0x7F800000);
+    $assert(wasm_int_to_float(16777217, 64, false, 32) == 0x4B800000 && wasm_int_to_float(16777219, 64, false, 32) == 0x4B800002);
+    $assert(wasm_int_to_float(0xFFFFFFFFFFFFFFFF, 64, false, 64) == 0x43F0000000000000);
+    $assert(wasm_int_to_float(0xFFFFFFFFFFFFFFFF, 64, false, 32) == 0x5F800000);
+    $assert(wasm_int_to_float(0x8000000000000000, 64, true, 64) == 0xC3E0000000000000);
+    $assert(wasm_int_to_float(0xFFFFFFFF, 32, true, 32) == 0xBF800000 && wasm_int_to_float(0xFFFFFFFF, 32, false, 32) == 0x4F800000);
+    # every finite 32 bit value survives widening and narrowing
+    $var: uint64 x <- 1;
+    $var: uint64 n <- 0;
+    $while (n < 20000) {
+        x <- (x * 1103515245 + 12345) & 0xFFFFFFFF;
+        $if (!wasm_is_nan(x, 32)) { $assert(wasm_demote(wasm_promote(x)) == x); }
+        n <- n + 1;
+    }
+}
+
+$test: "integral_rounding_and_special_values" {
+    # up, down, toward zero, nearest even
+    $assert(wasm_round(3, 0x40200000, 32) == 0x40000000 && wasm_round(3, 0xC0200000, 32) == 0xC0000000 && wasm_round(3, 0x40600000, 32) == 0x40800000);
+    $assert(wasm_round(0, 0xBF000000, 32) == 0x80000000 && wasm_round(1, 0xBF000000, 32) == 0xBF800000);
+    $assert(wasm_round(0, 0x3F000000, 32) == 0x3F800000 && wasm_round(3, 0x3F000000, 32) == 0 && wasm_round(3, 0x3F400000, 32) == 0x3F800000);
+    $assert(wasm_round(2, 0xC00CCCCCCCCCCCCD, 64) == 0xC008000000000000 && wasm_round(0, 0x400CCCCCCCCCCCCD, 64) == 0x4010000000000000);
+    $assert(wasm_round(1, 0x3FF8000000000000, 64) == 0x3FF0000000000000 && wasm_round(3, 0x3FF8000000000000, 64) == 0x4000000000000000);
+    $assert(wasm_float_binary(4, 0, 0x80000000, 32) == 0x80000000 && wasm_float_binary(5, 0, 0x80000000, 32) == 0);
+    $assert(wasm_float_binary(4, 0x3F800000, 0x7FC00001, 32) == 0x7FC00000);
+    $assert(wasm_float_binary(0, 0x7FF0000000000000, 0xFFF0000000000000, 64) == 0x7FF8000000000000);
+    $assert(wasm_float_unary(1, 0x7FC00001, 32) == 0xFFC00001 && wasm_float_binary(6, 0x3F800000, 0x80000000, 32) == 0xBF800000);
+    $assert(wasm_float_compare(0, 0x7FC00000, 0x7FC00000, 32) == 0 && wasm_float_compare(1, 0x7FC00000, 0, 32) == 1);
+    $assert(wasm_float_compare(0, 0, 0x80000000, 32) == 1 && wasm_float_compare(2, 0xBF800000, 0, 32) == 1);
+    $assert(wasm_float_to_int(0xBFF3333333333333, 64, 32, true, 0).unwrap() == 0xFFFFFFFF);
+    $assert(wasm_float_to_int(0xBFECCCCCCCCCCCCD, 64, 32, false, 0).unwrap() == 0);
+    $assert(wasm_float_to_int(0xBFF0000000000000, 64, 32, false, 0).is_err());
+    $assert(wasm_float_to_int(0x41E0000000000000, 64, 32, true, 0).is_err() && wasm_float_to_int(0xC1E0000000000000, 64, 32, true, 0).unwrap() == 0x80000000);
+    $assert(wasm_float_to_int(0x41EFFFFFFFE00000, 64, 32, false, 0).unwrap() == 0xFFFFFFFF && wasm_float_to_int(0x41F0000000000000, 64, 32, false, 0).is_err());
+    $assert(wasm_float_to_int(0x43E0000000000000, 64, 64, false, 0).unwrap() == 0x8000000000000000 && wasm_float_to_int(0x43F0000000000000, 64, 64, false, 0).is_err());
+    $assert(wasm_float_to_int(0x7FC00000, 32, 64, true, 0).is_err() && wasm_float_to_int(0x7F800000, 32, 64, true, 0).is_err());
+}
+
+# sqrt(a / b) over 64 bit floats
+$fn: root_of_quotient() -> $list[uint8] {
+    $var: $list[uint8] m <- header();
+    section(&mut m, 1, [1, 0x60, 2, 0x7C, 0x7C, 1, 0x7C]);
+    section(&mut m, 3, [1, 0]);
+    export_function(&mut m, "q", 0);
+    one_body(&mut m, [0x20, 0, 0x20, 1, 0xA3, 0x9F]);
+    $ret m;
+}
+
+# stores the global 1.5, loads it, doubles it and truncates; the parameters are not used
+$fn: through_memory() -> $list[uint8] {
+    $var: $list[uint8] m <- header();
+    section(&mut m, 1, [1, 0x60, 2, 0x7F, 0x7F, 1, 0x7F]);
+    section(&mut m, 3, [1, 0]);
+    section(&mut m, 5, [1, 0, 1]);
+    section(&mut m, 6, [1, 0x7D, 0, 0x43, 0, 0, 0xC0, 0x3F, 0x0B]);
+    export_function(&mut m, "t", 0);
+    one_body(&mut m, [0x41, 0, 0x23, 0, 0x38, 2, 0, 0x41, 0, 0x2A, 2, 0, 0x43, 0, 0, 0, 0x40, 0x94, 0xA8]);
+    $ret m;
+}
+
+$test: "float_modules" {
+    $var: WasmInstance a <- WasmInstance_new(root_of_quotient(), ResourceLimits_default()).unwrap();
+    $assert(call(&mut a, "q", 0x4032000000000000, 0x4000000000000000).unwrap() == 0x4008000000000000);
+    $var: WasmInstance b <- WasmInstance_new(through_memory(), ResourceLimits_default()).unwrap();
+    $assert(call(&mut b, "t", 0, 0).unwrap() == 3);
+    # a 64 bit operand where a 32 bit one is wanted
+    $var: $list[uint8] bad <- header();
+    section(&mut bad, 1, [1, 0x60, 2, 0x7C, 0x7C, 1, 0x7D]);
+    section(&mut bad, 3, [1, 0]);
+    one_body(&mut bad, [0x20, 0, 0x20, 1, 0x92]);
+    $assert(WasmModule_validate(bad).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED);
+}
+
+# imports env.add of (i32 i32) -> i32; "f" calls it, "g" exports the import itself
+$fn: caller_module() -> $list[uint8] {
+    $var: $list[uint8] m <- header();
+    section(&mut m, 1, [1, 0x60, 2, 0x7F, 0x7F, 1, 0x7F]);
+    $var: $list[uint8] i <- [1];
+    name_bytes(&mut i, "env");
+    name_bytes(&mut i, "add");
+    i.push(0);
+    i.push(0);
+    section(&mut m, 2, i);
+    section(&mut m, 3, [1, 0]);
+    section(&mut m, 7, [2, 1, 102, 0, 1, 1, 103, 0, 0]);
+    one_body(&mut m, [0x20, 0, 0x20, 1, 0x10, 0]);
+    $ret m;
+}
+
+$fn: add_host(state: &mut $list[uint64], args: &$list[uint64], mem: &mut $list[uint8]) -> HostReply {
+    state[0] <- state[0] + 1;
+    $if (args[0] == 999) { $ret HostReply { trap: true, value: 0, fuel: 0 }; }
+    $if (args[0] == 998) { $ret HostReply { trap: false, value: 0, fuel: 100000000 }; }
+    $ret host_reply(0x100000000 + args[0] + args[1]);
+}
+
+$fn: none_host(state: &mut $list[uint64], args: &$list[uint64], mem: &mut $list[uint8]) -> HostReply {
+    $ret host_reply(0);
+}
+
+# the linker leaves this function, so that a definition is shown to survive its maker
+$fn: adder() -> Linker {
+    $var: Linker l <- Linker_new();
+    $var: $list[uint8] p <- [0x7F, 0x7F];
+    $var: $list[uint8] r <- [0x7F];
+    $var: $list[uint64] counter <- [0];
+    Linker_define_func(&mut l, "env", "add", p, r, &add_host, counter).unwrap();
+    $ret l;
+}
+
+$test: "host_functions" {
+    $var: Linker l <- adder();
+    $var: WasmInstance i <- WasmInstance_link(caller_module(), ResourceLimits_default(), &l).unwrap();
+    # an i32 answer is cut to 32 bits
+    $assert(call(&mut i, "f", 2, 40).unwrap() == 42);
+    $assert(call(&mut i, "g", 5, 6).unwrap() == 11);
+    $assert(call(&mut i, "f", 999, 0).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_HOST_FUNCTION_TRAP);
+    $assert(call(&mut i, "f", 998, 0).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_FUEL_EXHAUSTED);
+    $assert(call(&mut i, "f", 1, 1).unwrap() == 2);
+    $assert(WasmInstance_host_state(&i, "env", "add")[0] == 5);
+    # a second instance starts from the linker's state
+    $var: WasmInstance j <- WasmInstance_link(caller_module(), ResourceLimits_default(), &l).unwrap();
+    $assert(WasmInstance_host_state(&j, "env", "add")[0] == 0);
+    $assert(WasmInstance_new(caller_module(), ResourceLimits_default()).is_err());
+    $assert(WasmModule_validate(caller_module()).is_ok());
+    $var: $list[uint8] p <- [0x7F, 0x7F];
+    $var: $list[uint8] r <- [0x7F];
+    $var: $list[uint64] empty <- [];
+    $assert(Linker_define_func(&mut l, "env", "add", p, r, &none_host, empty).is_err());
+    # a definition with another signature
+    $var: Linker other <- Linker_new();
+    $var: $list[uint8] p64 <- [0x7E, 0x7E];
+    $var: $list[uint8] r64 <- [0x7E];
+    $var: $list[uint64] empty64 <- [];
+    Linker_define_func(&mut other, "env", "add", p64, r64, &none_host, empty64).unwrap();
+    $assert(WasmInstance_link(caller_module(), ResourceLimits_default(), &other).is_err());
+    # a name that is not UTF-8
+    $var: $list[uint8] bad <- caller_module();
+    $var: uint64 k <- 0;
+    $while (!(bad[k] == 101 && bad[k + 1] == 110 && bad[k + 2] == 118)) { k <- k + 1; }
+    bad[k] <- 0xC0;
+    $assert(WasmModule_validate(bad).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_MALFORMED_MODULE);
+}
+
+# writes "hello" to standard output through fd_write, then exits with code 7
+$fn: hello_module() -> $list[uint8] {
+    $var: $list[uint8] m <- header();
+    section(&mut m, 1, [3, 0x60, 4, 0x7F, 0x7F, 0x7F, 0x7F, 1, 0x7F, 0x60, 1, 0x7F, 0, 0x60, 0, 0]);
+    $var: $list[uint8] i <- [2];
+    name_bytes(&mut i, "wasi_snapshot_preview1");
+    name_bytes(&mut i, "fd_write");
+    i.push(0);
+    i.push(0);
+    name_bytes(&mut i, "wasi_snapshot_preview1");
+    name_bytes(&mut i, "proc_exit");
+    i.push(0);
+    i.push(1);
+    section(&mut m, 2, i);
+    section(&mut m, 3, [1, 2]);
+    section(&mut m, 5, [1, 0, 1]);
+    export_function(&mut m, "m", 2);
+    one_body(&mut m, [0x41, 1, 0x41, 0, 0x41, 1, 0x41, 8, 0x10, 0, 0x1A, 0x41, 7, 0x10, 1]);
+    section(&mut m, 11, [1, 0, 0x41, 0, 0x0B, 21, 16, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 104, 101, 108, 108, 111]);
+    $ret m;
+}
+
+$test: "wasi_program" {
+    $var: Linker l <- Linker_new();
+    Linker_define_wasi_preview1(&mut l, WasiConfig_default()).unwrap();
+    $var: WasmInstance i <- WasmInstance_link(hello_module(), ResourceLimits_default(), &l).unwrap();
+    $var: $list[uint64] none <- [];
+    $var: WasmFault f <- WasmInstance_call(&mut i, "m", &none).unwrap_err();
+    $assert(f.code == VirtWasmError::ERR_VIRT_WASM_PROC_EXIT && f.at == 7);
+    $var: $list[uint8] out <- WasmInstance_stdout(&i);
+    $assert(out.len() == 5 && out[0] == 104 && out[4] == 111 && WasmInstance_stderr(&i).len() == 0);
+    $assert(WasmInstance_exit_code(&i).unwrap() == 7);
+    $assert(WasmInstance_new(hello_module(), ResourceLimits_default()).is_err());
+}
+
+$fn: zeros(n: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(0); i <- i + 1; }
+    $ret out;
+}
+
+$fn: errno(w: &mut WasiState, id: uint64, a: uint64, b: uint64, c: uint64, d: uint64, mem: &mut $list[uint8]) -> uint64 {
+    $var: $list[uint64] args <- [];
+    args.push(a);
+    args.push(b);
+    args.push(c);
+    args.push(d);
+    $ret wasi_call(w, id, &args, mem).unwrap().errno;
+}
+
+$test: "wasi_calls" {
+    $var: WasiConfig c <- WasiConfig_default();
+    c.args.push("run");
+    c.env.push("K=v");
+    c.stdin.push(120);
+    c.stdin.push(121);
+    c.max_output <- 4;
+    c.deterministic <- true;
+    c.random_seed <- 5;
+    $assert(WasiConfig_valid(&c));
+    $var: WasiState w <- WasiState_new(c);
+    $var: $list[uint8] m <- zeros(256);
+    $assert(errno(&mut w, wasi_function("args_sizes_get"), 0, 4, 0, 0, &mut m) == 0 && m[0] == 1 && m[4] == 4);
+    $assert(errno(&mut w, wasi_function("environ_get"), 8, 16, 0, 0, &mut m) == 0 && m[8] == 16 && m[16] == 75 && m[19] == 0);
+    $assert(errno(&mut w, wasi_function("args_get"), 254, 16, 0, 0, &mut m) == WASI_EFAULT);
+    # one buffer of 8 bytes at 64: standard input gives two
+    m[32] <- 64;
+    m[36] <- 8;
+    $assert(errno(&mut w, wasi_function("fd_read"), 0, 32, 1, 40, &mut m) == 0 && m[40] == 2 && m[64] == 120 && m[65] == 121);
+    $assert(errno(&mut w, wasi_function("fd_write"), 1, 32, 1, 40, &mut m) == WASI_ENOSPC);
+    m[36] <- 3;
+    $assert(errno(&mut w, wasi_function("fd_write"), 2, 32, 1, 40, &mut m) == 0 && w.stderr.len() == 3);
+    $assert(errno(&mut w, wasi_function("fd_write"), 0, 32, 1, 40, &mut m) == WASI_EBADF && errno(&mut w, wasi_function("fd_write"), 3, 32, 1, 40, &mut m) == WASI_EBADF);
+    m[36] <- 255;
+    $assert(errno(&mut w, wasi_function("fd_write"), 1, 32, 1, 40, &mut m) == WASI_EFAULT);
+    $assert(errno(&mut w, wasi_function("fd_close"), 2, 0, 0, 0, &mut m) == 0 && errno(&mut w, wasi_function("fd_close"), 2, 0, 0, 0, &mut m) == WASI_EBADF);
+    $assert(errno(&mut w, wasi_function("path_open"), 3, 0, 0, 0, &mut m) == WASI_EBADF);
+    # the same seed gives the same bytes
+    $var: WasiConfig d <- WasiConfig_default();
+    d.deterministic <- true;
+    d.random_seed <- 5;
+    $var: WasiState again <- WasiState_new(d);
+    $var: $list[uint8] m2 <- zeros(256);
+    $assert(errno(&mut w, wasi_function("random_get"), 128, 40, 0, 0, &mut m) == 0 && errno(&mut again, wasi_function("random_get"), 128, 40, 0, 0, &mut m2) == 0);
+    $var: uint64 k <- 128;
+    $var: uint64 differ <- 0;
+    $while (k < 168) { $assert(m[k] == m2[k]); $if (m[k] != 0) { differ <- differ + 1; } k <- k + 1; }
+    $assert(differ > 20 && m[168] == 0);
+    $var: $list[uint64] none <- [];
+    $assert(wasi_call(&mut w, wasi_function("sock_send"), &none, &mut m).unwrap_err().code == VirtWasmError::ERR_VIRT_WASM_WASI_CAPABILITY_DENIED);
+    $var: WasiConfig odd <- WasiConfig_default();
+    odd.env.push("novalue");
+    $assert(!WasiConfig_valid(&odd));
+}

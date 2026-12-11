@@ -1,0 +1,85 @@
+$lang: 6;
+# host calls of the naming tests: where the test runs, where its data lies, and the links, pipes and folders a hostile
+# file store needs. The library itself cannot create links or pipes.
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+$fn: host_call(int64 number, int64 first, int64 second, int64 third, int64 fourth) -> int64 {
+    $var: int64 r <- 0;
+    $unsafe {
+        $asm: ($target <- "x86_64", $in <- (number, first, second, third, fourth), $out <- r) {
+            mov rax, rdi
+            mov rdi, rsi
+            mov rsi, rdx
+            mov rdx, rcx
+            mov r10, r8
+            syscall
+        }
+    }
+    $ret r;
+}
+
+# the folder the test program was started in, empty when the host does not say
+$fn: working_folder() -> str {
+    $var: ptr cell <- vndi_heap_cell(4096);
+    $var: int64 n <- host_call(79, cell as int64, 4095, 0, 0);
+    $var: $list[uint8] text;
+    $var: uint64 i <- 0;
+    $while (n > 1 && i + 1 < n as uint64) {
+        $var: uint8 byte <- 0;
+        $unsafe { byte <- load_u8(cell + i); }
+        text.push(byte);
+        i <- i + 1;
+    }
+    vndi_c_release(cell, 4096);
+    $ret vndi_list_str(&text);
+}
+
+# the folder of the test sources, which the test runner names in VETRA_TEST_DIR
+$fn: test_folder() -> str {
+    $var: str folder <- ".";
+    $match (vndi_read_file("/proc/self/environ", 1048576)) {
+        Err(_) => { }
+        Ok(b) => {
+            $var: $list[str] entries <- vndi_split(vndi_list_str(&b), 0);
+            $var: uint64 i <- 0;
+            $while (i < entries.len()) {
+                $var: str line <- entries[i];
+                $if (line.starts_with("VETRA_TEST_DIR=")) { folder <- vndi_sub(line, 15, line.len()); }
+                i <- i + 1;
+            }
+        }
+    }
+    $ret folder;
+}
+
+$fn: make_folder(str at) -> bool {
+    $var: ptr c <- vndi_c_text(at);
+    $var: int64 r <- host_call(258, vndi_at_working_directory, c as int64, 448, 0);
+    vndi_c_release(c, at.len());
+    $ret r == 0;
+}
+
+$fn: make_link(str target, str at) -> bool {
+    $var: ptr t <- vndi_c_text(target);
+    $var: ptr c <- vndi_c_text(at);
+    $var: int64 r <- host_call(266, t as int64, vndi_at_working_directory, c as int64, 0);
+    vndi_c_release(t, target.len());
+    vndi_c_release(c, at.len());
+    $ret r == 0;
+}
+
+# a named pipe: reading it without care would wait for ever
+$fn: make_pipe(str at) -> bool {
+    $var: ptr c <- vndi_c_text(at);
+    $var: int64 r <- host_call(259, vndi_at_working_directory, c as int64, 4480, 0);
+    vndi_c_release(c, at.len());
+    $ret r == 0;
+}
+
+$fn: make_file(str at, &$list[uint8] content) -> bool {
+    $var: int64 d <- vndi_open_at(vndi_at_working_directory, at, vndi_open_write | vndi_open_create | vndi_open_exclusive, 384);
+    $if (d < 0) { $ret false; }
+    $var: bool ok <- vndi_write_descriptor(d, content);
+    vndi_close_descriptor(d);
+    $ret ok;
+}

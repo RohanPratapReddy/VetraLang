@@ -1,0 +1,58 @@
+$lang: 6;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/xml_html/common;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/xml_html/parse;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/xml_html/write;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/xml_html/path;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/property_list/reader;
+
+$test: "paths_select_in_document_order" {
+    $var: Arr[XNode:64] nodes;
+    $var: Arr[XAttr:32] attributes;
+    $var: Arr[uint8:2048] arena;
+    $var: XDoc d;
+    $var: XError e;
+    xml_doc_init(&d, nodes[0:64], attributes[0:32], arena[0:2048], XML_STRICT, 0);
+    $assert(xml_parse(&d, "<r><a k='1'><b/><b k='2'><b/></b></a><c><a><b/></a></c></r>", &e) == XML_OK);
+    $var: XPath p;
+    $var: Arr[uint64:16] out;
+    $var: uint64 n <- 0;
+    $assert(xml_path_compile(&p, "/r/a/b") == XML_OK && xml_path_select(&d, &p, d.root, out[0:16], &n) == XML_OK && n == 2);
+    $assert(xml_path_compile(&p, "//b") == XML_OK && xml_path_select(&d, &p, d.root, out[0:16], &n) == XML_OK && n == 4);
+    $assert(out[0] < out[1] && out[1] < out[2] && out[2] < out[3]);
+    $assert(xml_path_compile(&p, "//a//b") == XML_OK && xml_path_select(&d, &p, d.root, out[0:16], &n) == XML_OK && n == 4);
+    $assert(xml_path_compile(&p, "r/*/b[2]") == XML_OK && xml_path_select(&d, &p, d.root, out[0:16], &n) == XML_OK && n == 1);
+    $assert(xml_path_compile(&p, "//b[@k='2']/b") == XML_OK && xml_path_select(&d, &p, d.root, out[0:16], &n) == XML_OK && n == 1);
+    $assert(xml_path_compile(&p, "//*[@k]") == XML_OK && xml_path_select(&d, &p, d.root, out[0:16], &n) == XML_OK && n == 2);
+    $assert(xml_path_compile(&p, "//b") == XML_OK && xml_path_select(&d, &p, d.root, out[0:3], &n) == ERR_XML_HTML_SIZE_LIMIT);
+    $assert(xml_path_compile(&p, "") == ERR_XML_HTML_PATH && xml_path_compile(&p, "/a[0]") == ERR_XML_HTML_PATH);
+    $assert(xml_path_compile(&p, "//a[1]") == ERR_XML_HTML_PATH && xml_path_compile(&p, "/a[@k='x]") == ERR_XML_HTML_PATH);
+    $assert(xml_path_compile(&p, "/a//") == ERR_XML_HTML_PATH && xml_path_compile(&p, "/a/b[") == ERR_XML_HTML_PATH);
+}
+
+$test: "property_list_text_form" {
+    $var: Arr[XNode:64] nodes;
+    $var: Arr[XAttr:8] attributes;
+    $var: Arr[uint8:2048] arena;
+    $var: XDoc d;
+    $var: XError e;
+    xml_doc_init(&d, nodes[0:64], attributes[0:8], arena[0:2048], XML_STRICT, 0);
+    $assert(xml_parse(&d, "<plist version='1.0'><dict> <key>n</key><integer>-9223372036854775808</integer><key>l</key><array><true/><string>x</string></array></dict></plist>", &e) == XML_OK);
+    $var: uint64 top <- 0;
+    $assert(plist_check(&d, &top) == XML_OK && plist_kind(&d, top) == PLIST_DICTIONARY);
+    $var: int64 v <- 0;
+    $assert(plist_integer(&d, plist_lookup(&d, top, "n"), &v) && v == -9223372036854775807 - 1);
+    $var: uint64 list <- plist_lookup(&d, top, "l");
+    $var: bool b <- false;
+    $assert(plist_boolean(&d, plist_item(&d, list, 0), &b) && b);
+    $assert(plist_kind(&d, plist_item(&d, list, 1)) == PLIST_STRING && plist_item(&d, list, 2) == 0);
+    $assert(plist_lookup(&d, top, "missing") == 0);
+    xml_doc_init(&d, nodes[0:64], attributes[0:8], arena[0:2048], XML_STRICT, 0);
+    $assert(xml_parse(&d, "<plist><dict><key>a</key></dict></plist>", &e) == XML_OK);
+    $assert(plist_check(&d, &top) == ERR_PLIST_SHAPE);
+    xml_doc_init(&d, nodes[0:64], attributes[0:8], arena[0:2048], XML_STRICT, 0);
+    $assert(xml_parse(&d, "<plist><array><string><true/></string></array></plist>", &e) == XML_OK);
+    $assert(plist_check(&d, &top) == ERR_PLIST_SHAPE);
+    xml_doc_init(&d, nodes[0:64], attributes[0:8], arena[0:2048], XML_STRICT, 0);
+    $assert(xml_parse(&d, "<plist><integer>9223372036854775808</integer></plist>", &e) == XML_OK);
+    $assert(plist_check(&d, &top) == XML_OK && !plist_integer(&d, top, &v));
+}

@@ -1,0 +1,79 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/executor;
+# start a routine on worker w and run it (flags as given)
+$fn: begin(w: uint64, flags: uint64, now: uint64) -> uint64 {
+    $var: uint64 r <- routine_new(KIND_ROUTINE, LANE_STANDARD, 1, flags);
+    routine_start(w, r, now);
+    $var: uint64 p <- sched_pick(w, now);
+    $if (p != r) { $ret NIL; }
+    sched_run_begin(w, p, now);
+    $ret r;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (exec_boot() != R_OK || worker_attach(0) != R_OK || worker_attach(1) != R_OK) { $ret 1; }
+    # --- a worker crash: an idempotent routine is requeued and finished by the other worker, a plain one fails with the typed code, the worker restarts after its backoff
+    $var: uint64 a <- begin(0, RF_IDEMPOTENT, 1);
+    $if (a == NIL) { $ret 2; }
+    $var: uint64 ha <- handle_new(0, a);
+    r_handle[a & 0xFFFFFFFF] <- ha;
+    handle_started(ha);
+    $if (worker_fault(0, FAULT_CRASH, 2) == 0) { $ret 3; }
+    $if (w_state[0] != WS_CRASHED || r_state[a & 0xFFFFFFFF] != RS_READY || routines_requeued != 1) { $ret 4; }
+    $var: uint64 p <- sched_pick(1, 3);
+    $if (p != a) { $ret 5; }
+    sched_run_begin(1, p, 3);
+    $if (routine_finish(1, 0) != R_OK || handle_poll(ha) != HS_DONE) { $ret 6; }
+    $var: uint64 b <- begin(1, 0, 4);
+    $var: uint64 hb <- handle_new(0, b);
+    r_handle[b & 0xFFFFFFFF] <- hb;
+    handle_started(hb);
+    worker_fault(1, FAULT_CRASH, 5);
+    $if (r_state[b & 0xFFFFFFFF] != RS_FAILED || handle_poll(hb) != HS_FAILED || handle_error(hb) != 9448) { $ret 7; }
+    $if (workers_active != 0) { $ret 8; }
+    $if (worker_restart(0, 3) != R_RETRY) { $ret 9; }
+    $if (worker_restart(0, 100) != R_OK || w_state[0] != WS_IDLE || workers_restarted != 1) { $ret 10; }
+    # the scheduler survives with no worker: nothing is dispatched, nothing panics
+    $if (sched_pick(1, 6) != NIL) { $ret 11; }
+    $if (worker_restart(1, 100) != R_OK) { $ret 12; }
+    # --- quarantine after repeated failures
+    $var: uint64 k <- 0;
+    $while (k < 6) {
+        $var: uint64 rr <- begin(0, 0, 200 + k);
+        $if (rr == NIL) { $break; }
+        worker_fault(0, FAULT_CRASH, 200 + k);
+        worker_restart(0, 100000);
+        k <- k + 1;
+    }
+    $if (w_state[0] != WS_QUARANTINED || workers_quarantined == 0) { $ret 13; }
+    $if (worker_restart(0, 100000) != R_BAD_STATE) { $ret 14; }
+    # --- quiesce under load: the worker finishes its slice, parks at the safepoint; a stuck worker is contained at the deadline
+    sup_reset(300);
+    $if (w_state[0] != WS_IDLE) { $ret 15; }
+    $var: uint64 r1 <- begin(0, RF_IDEMPOTENT, 301);
+    $var: uint64 r2 <- begin(1, 0, 301);
+    $if (r1 == NIL || r2 == NIL) { $ret 16; }
+    $if (sup_quiesce_begin(301, 305) != R_OK) { $ret 17; }
+    $if (sup_quiesce_poll(302) != 0) { $ret 18; }
+    sched_run_end(0);
+    r_state[r1 & 0xFFFFFFFF] <- RS_DONE;
+    $if (sched_pick(0, 303) != NIL || w_safepoint[0] != 1) { $ret 19; }
+    $if (sup_quiesce_poll(304) != 0) { $ret 20; }
+    $if (sup_quiesce_poll(306) != 2 || sup_stuck != 1) { $ret 21; }
+    $if (r_state[r2 & 0xFFFFFFFF] != RS_FAILED) { $ret 22; }
+    $if (sup_resume(307) != R_OK || sup_state != SUP_RUNNING) { $ret 23; }
+    # --- watchdog: a routine that cannot be preempted and runs too long is a contained fault; the heartbeat report shows it and the worker comes back
+    worker_restart(1, 100000);
+    hang_limit <- 4;
+    $var: uint64 r3 <- begin(1, 0, 400);
+    $if (r3 == NIL) { $ret 24; }
+    $if (wd_scan(402) != 0) { $ret 25; }
+    $var: Heartbeat hbt <- hb_report(406);
+    $if (hbt.hung != 1) { $ret 26; }
+    $if (wd_scan(406) != 1 || w_state[1] != WS_CRASHED) { $ret 27; }
+    $var: uint64 seq0 <- hb_seq;
+    wd_scan(500);
+    $if (hb_seq != seq0 + 1 || w_state[1] != WS_IDLE) { $ret 28; }
+    $if (sup_health(501) != 1 && sup_health(501) != 0) { $ret 29; }
+    $ret 0;
+}

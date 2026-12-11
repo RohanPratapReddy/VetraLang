@@ -1,0 +1,515 @@
+# Tests of certificate chains and the trust file of vetra/vdk/tools/vetrac/encrypt, and the published known answers of the cipher,
+# derivation and agreement functions. A separate program with its own main, built by run_seal_tests.sh on the front end unit. All seeds
+# are published RFC 8032 test keys; the certificate files are the byte vectors of the design, extracted by the runner.
+
+$const: int64 CHECKS_FAILED <- 0;
+$const: int64 CHECKS_PASSED <- 8;
+
+$fn: verdict(ptr n, bool good, ptr what) -> void {
+    $if (good) { store_i64(n + CHECKS_PASSED, load_i64(n + CHECKS_PASSED) + 1); $ret; }
+    store_i64(n + CHECKS_FAILED, load_i64(n + CHECKS_FAILED) + 1);
+    out_str(2, "FAIL "); out_str(2, what); out_str(2, "\n");
+}
+$fn: bytes_of(ptr cx, ptr text) -> ptr {
+    $var: int64 n <- str_len(text) / 2;
+    $var: ptr b <- arena_alloc(cx, n + 16);
+    $if (!seal_hex_exact(text, b, n)) { out_str(2, "bad hex in test\n"); $sys_exit(3); }
+    $ret b;
+}
+$fn: equals_hex(ptr cx, ptr got, ptr text) -> bool { $ret mem_eq(got, bytes_of(cx, text), str_len(text) / 2); }
+$fn: root_seed(ptr cx) -> ptr { $ret bytes_of(cx, "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"); }
+$fn: root_key(ptr cx) -> ptr { $ret bytes_of(cx, "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"); }
+$fn: officer_seed(ptr cx) -> ptr { $ret bytes_of(cx, "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"); }
+$fn: officer_key(ptr cx) -> ptr { $ret bytes_of(cx, "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"); }
+$fn: organization_seed(ptr cx) -> ptr { $ret bytes_of(cx, "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7"); }
+$fn: organization_key(ptr cx) -> ptr { $ret bytes_of(cx, "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025"); }
+
+# ---- published known answers ----------------------------------------------------------------------------------------------------------
+$fn: published_answers(ptr cx, ptr n) -> void {
+    $var: ptr key <- arena_alloc(cx, 64);
+    $var: int64 i <- 0;
+    $while (i < 32) { store_u8(key + i, i as uint8); i <- i + 1; }
+    $var: ptr out <- arena_alloc(cx, 32);
+    hchacha20(cx, key, bytes_of(cx, "000000090000004a0000000031415927"), out);
+    verdict(n, equals_hex(cx, out, "82413b4227b27bfed30e42508a877d73a0f9e4d58a74a853c12ec41326d3ecdc"), "subkey_function_published_answer");
+    i <- 0;
+    $while (i < 32) { store_u8(key + i, (128 + i) as uint8); i <- i + 1; }
+    $var: ptr nonce <- arena_alloc(cx, 32);
+    i <- 0;
+    $while (i < 24) { store_u8(nonce + i, (64 + i) as uint8); i <- i + 1; }
+    $var: ptr text <- "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+    $var: int64 len <- str_len(text);
+    verdict(n, len == 114, "cipher_plaintext_length");
+    $var: ptr sealed <- arena_alloc(cx, 160);
+    $var: ptr a <- arena_alloc(cx, 64);
+    store_i64(a, key as int64); store_i64(a + 8, nonce as int64);
+    store_i64(a + 16, bytes_of(cx, "50515253c0c1c2c3c4c5c6c7") as int64); store_i64(a + 24, 12);
+    store_i64(a + 32, text as int64); store_i64(a + 40, len); store_i64(a + 48, sealed as int64);
+    aead_seal(cx, a);
+    verdict(n, equals_hex(cx, sealed, "bd6d179d3e83d43b9576579493c0e939"), "cipher_published_start");
+    verdict(n, equals_hex(cx, sealed + 114, "c0875924c1c7987947deafd8780acf49"), "cipher_published_tag");
+    $var: ptr plain <- arena_alloc(cx, 160);
+    store_i64(a + 32, sealed as int64); store_i64(a + 40, 130); store_i64(a + 48, plain as int64);
+    verdict(n, aead_open(cx, a) == 1 && mem_eq(plain, text, 114), "cipher_opens");
+    store_u8(sealed + 129, ((load_u8(sealed + 129) as int64) ^ 1) as uint8);
+    verdict(n, aead_open(cx, a) == 0, "cipher_damaged_tag_refused");
+    $var: ptr ikm <- bytes_of(cx, "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b");
+    $var: ptr d <- arena_alloc(cx, 32);
+    $var: ptr okm <- arena_alloc(cx, 64);
+    store_i64(d, bytes_of(cx, "f0f1f2f3f4f5f6f7f8f9") as int64); store_i64(d + 8, 10); store_i64(d + 16, 42); store_i64(d + 24, okm as int64);
+    hkdf_sha256(cx, bytes_of(cx, "000102030405060708090a0b0c"), 13, ikm, 22, d);
+    verdict(n, equals_hex(cx, okm, "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"), "derivation_published_answer");
+    $var: ptr alice <- bytes_of(cx, "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+    $var: ptr bob_public <- bytes_of(cx, "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
+    $var: ptr q <- arena_alloc(cx, 32);
+    x25519_base(cx, q, alice);
+    verdict(n, equals_hex(cx, q, "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"), "agreement_public_answer");
+    x25519(cx, q, alice, bob_public);
+    verdict(n, equals_hex(cx, q, "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"), "agreement_shared_answer");
+}
+
+# ---- containers with certificates -----------------------------------------------------------------------------------------------------
+# a sign only container of one small section, signed with seed and carrying the certificate file (out: 0 pointer, 8 length), or none
+$fn: sample(ptr cx, ptr seed, ptr certificate) -> ptr {
+    $var: ptr plan <- arena_alloc(cx, PLAN_SIZE);
+    mem_zero(plan, PLAN_SIZE);
+    $var: ptr s <- arena_alloc(cx, PLAN_SECTION_SIZE);
+    mem_zero(s, PLAN_SECTION_SIZE);
+    store_i64(s, 1); store_i64(s + 8, 5); store_i64(s + 16, 0);
+    store_i64(s + 24, "section bytes of a test" as int64); store_i64(s + 32, 23);
+    $var: ptr targets <- seal_writer(cx, 64);
+    seal_put(targets, bytes_of(cx, "010000000101010103000000000000000000000016"), 21);
+    seal_put_text(targets, "x86_64-pc-windows-msvc");
+    store_i64(plan + PLAN_PRODUCT, "org.example.demo" as int64);
+    store_i64(plan + PLAN_VERSION, "1.0.0" as int64);
+    store_i64(plan + PLAN_COUNTER, 1);
+    store_i64(plan + PLAN_SIGNED_AT, 1800000000);
+    store_i64(plan + PLAN_SCOPES, 2);
+    store_i64(plan + PLAN_SEG_LOG, 16);
+    store_i64(plan + PLAN_TOOLCHAIN, "vetrac/test" as int64);
+    store_i64(plan + PLAN_TARGETS, seal_bytes(targets) as int64);
+    store_i64(plan + PLAN_TARGETS_LEN, seal_size(targets));
+    store_i64(plan + PLAN_SECTION_COUNT, 1);
+    store_i64(plan + PLAN_SECTIONS, s as int64);
+    store_i64(plan + PLAN_PUBLISHER_SEED, seed as int64);
+    store_i64(plan + PLAN_CONTAINER_ID, bytes_of(cx, "000102030405060708090a0b0c0d0e0f") as int64);
+    $if (certificate as int64 != 0) {
+        store_i64(plan + PLAN_CERTIFICATE, load_i64(certificate));
+        store_i64(plan + PLAN_CERTIFICATE_LEN, load_i64(certificate + 8));
+    }
+    $var: ptr result <- arena_alloc(cx, 16);
+    $var: ptr why <- arena_alloc(cx, 8);
+    $if (seal_assemble(cx, plan, result, why) != SEAL_OK) { out_str(2, "assemble refused: "); out_str(2, seal_reason(why)); out_str(2, "\n"); $sys_exit(3); }
+    $ret result;
+}
+# the whole verification, as a command runs it
+$fn: full_code(ptr cx, ptr file, ptr t) -> int64 {
+    $var: ptr box <- arena_alloc(cx, BOX_SIZE);
+    $var: ptr why <- arena_alloc(cx, 8);
+    $ret seal_verify(cx, box, file, t, why);
+}
+# structure, signatures, then the certificate chain and the trust file called directly
+$fn: chain_code(ptr cx, ptr file, ptr t) -> int64 {
+    $var: ptr box <- arena_alloc(cx, BOX_SIZE);
+    $var: ptr why <- arena_alloc(cx, 8);
+    $var: int64 r <- seal_parse(box, load_i64(file) as ptr, load_i64(file + 8), why);
+    $if (r != SEAL_OK) { $ret r; }
+    r <- seal_check_signatures(cx, box, why);
+    $if (r != SEAL_OK) { $ret r; }
+    r <- seal_check_chain(cx, box, t, why);
+    $if (r != SEAL_OK) { $ret r; }
+    $ret seal_check_store(cx, box, t, why);
+}
+# the root pinned as organization key, soft revocation, every scope certifiable
+$fn: organization_trust(ptr cx) -> ptr {
+    $var: ptr t <- seal_trust_new(cx);
+    store_i64(t + TRUST_NOW, 1800000100);
+    store_i64(t + TRUST_SCOPES, 2);
+    seal_trust_organization(cx, t, root_key(cx));
+    store_i64(t + TRUST_MAY, 255);
+    store_i64(t + TRUST_SOFT_CHOSEN, 1);
+    $ret t;
+}
+$fn: pinned_root(ptr cx) -> ptr {
+    $var: ptr t <- seal_trust_new(cx);
+    store_i64(t + TRUST_NOW, 1800000100);
+    store_i64(t + TRUST_SCOPES, 2);
+    seal_trust_anchor(cx, t, root_key(cx));
+    $ret t;
+}
+$fn: with_certificate(ptr t, ptr file) -> ptr { seal_trust_certificate(t, load_i64(file) as ptr, load_i64(file + 8)); $ret t; }
+$fn: vector_file(ptr cx, ptr path) -> ptr {
+    $var: ptr f <- arena_alloc(cx, 16);
+    $if (!cmd_read(cx, path, f)) { out_str(2, "missing vector file "); out_str(2, path); out_str(2, "\n"); $sys_exit(3); }
+    $ret f;
+}
+$fn: damaged(ptr cx, ptr file, int64 at) -> ptr {
+    $var: ptr f <- arena_alloc(cx, 16);
+    $var: int64 n <- load_i64(file + 8);
+    $var: ptr b <- arena_alloc(cx, n + 16);
+    mem_copy(b, load_i64(file) as ptr, n);
+    store_u8(b + at, ((load_u8(b + at) as int64) ^ 1) as uint8);
+    store_i64(f, b as int64); store_i64(f + 8, n);
+    $ret f;
+}
+$fn: append_signature(ptr cx, ptr w, ptr seed, ptr domain, ptr body) -> void {
+    $var: ptr msg <- seal_writer(cx, seal_size(body) + 64);
+    seal_put_domain(msg, domain);
+    seal_put(msg, seal_bytes(body), seal_size(body));
+    $var: ptr a <- arena_alloc(cx, 32);
+    $var: ptr sig <- arena_alloc(cx, 64);
+    store_i64(a, seed as int64); store_i64(a + 8, seal_bytes(msg) as int64); store_i64(a + 16, seal_size(msg)); store_i64(a + 24, sig as int64);
+    ed25519_sign(cx, a);
+    seal_put_le(w, 1, 2); seal_put_le(w, 64, 2);
+    seal_put(w, sig, 64);
+}
+# a certificate issued by the organization to the officer key with scope seal-sign; extra is the constraints value or 0
+$fn: signer_certificate(ptr cx, ptr extra) -> ptr {
+    $var: ptr body <- seal_writer(cx, 512);
+    seal_tlv_int(cx, body, 1, 1, 2);
+    seal_tlv(body, 2, bytes_of(cx, "11111111111111111111111111111111"), 16);
+    seal_tlv(body, 3, officer_key(cx), 32);
+    seal_tlv(body, 4, "Acme Build Signer", 17);
+    seal_tlv(body, 5, organization_key(cx), 32);
+    seal_tlv(body, 6, "Acme Org CA", 11);
+    seal_tlv_int(cx, body, 7, 1767225600, 8);
+    seal_tlv_int(cx, body, 8, 1830297600, 8);
+    seal_tlv_int(cx, body, 9, 1, 4);
+    $if (extra as int64 != 0) { seal_tlv(body, 11, seal_bytes(extra), seal_size(extra)); }
+    $var: ptr w <- seal_writer(cx, 1024);
+    seal_put_text(w, "VCERT"); seal_put_le(w, 13, 1); seal_put_le(w, 10, 1); seal_put_le(w, 26, 1);
+    seal_put_le(w, 1, 2); seal_put_le(w, 0, 2); seal_put_le(w, seal_size(body), 4);
+    seal_put(w, seal_bytes(body), seal_size(body));
+    append_signature(cx, w, organization_seed(cx), "vetra-seal/v1/keycert", body);
+    $ret w;
+}
+# one constraint entry holding a list of one string
+$fn: text_constraint(ptr cx, int64 tag, ptr text) -> ptr {
+    $var: ptr w <- seal_writer(cx, 128);
+    seal_put_le(w, tag, 1); seal_put_le(w, 3 + str_len(text), 2); seal_put_le(w, 1, 2); seal_put_le(w, str_len(text), 1);
+    seal_put_text(w, text);
+    $ret w;
+}
+# a revocation list of the root that revokes the certificate with `serial` issued by the root
+$fn: root_list(ptr cx, ptr serial, ptr path) -> void {
+    $var: ptr id <- arena_alloc(cx, 16);
+    dcv_key_id(cx, root_key(cx), id);
+    $var: ptr body <- seal_writer(cx, 256);
+    seal_tlv_int(cx, body, 1, 1, 8);
+    seal_tlv_int(cx, body, 2, 1800000000, 8);
+    seal_tlv_int(cx, body, 3, 1829000000, 8);
+    seal_tlv(body, 4, root_key(cx), 32);
+    seal_put_le(body, 5, 2); seal_put_le(body, 46, 4); seal_put_le(body, 1, 4);
+    seal_put_le(body, 1, 1); seal_put_le(body, 1800000000, 8); seal_put_le(body, 1, 1); seal_put(body, id, 16); seal_put(body, serial, 16);
+    $var: ptr w <- seal_writer(cx, 512);
+    seal_put_text(w, "VRLIST"); seal_put_le(w, 13, 1); seal_put_le(w, 10, 1);
+    seal_put_le(w, 1, 2); seal_put_le(w, 0, 2); seal_put_le(w, seal_size(body), 4);
+    seal_put(w, seal_bytes(body), seal_size(body));
+    append_signature(cx, w, root_seed(cx), "vetra-seal/v1/revoke", body);
+    write_file(cx, path, seal_bytes(w), seal_size(w));
+}
+
+$fn: certificate_vectors(ptr cx, ptr n) -> void {
+    $var: ptr root <- vector_file(cx, "root.vc");
+    $var: ptr org <- vector_file(cx, "org.vc");
+    $var: ptr officer <- vector_file(cx, "holder.vc");
+    $var: ptr digest <- arena_alloc(cx, 32);
+    sha256(cx, load_i64(root) as ptr, load_i64(root + 8) as uint64, digest);
+    verdict(n, equals_hex(cx, digest, "c012e24596eda5682b38a7fe54435f2f944bde3dd46ce96972b4857dcb43c31d"), "root_vector_identifier");
+    sha256(cx, load_i64(org) as ptr, load_i64(org + 8) as uint64, digest);
+    verdict(n, equals_hex(cx, digest, "2c7e57146198aacf84df363d817230a28a1b335c60b9e0fbac1d261823f8664e"), "organization_vector_identifier");
+    sha256(cx, load_i64(officer) as ptr, load_i64(officer + 8) as uint64, digest);
+    verdict(n, equals_hex(cx, digest, "3d2193a25e425c17fe87022bf2707cb670122fbea94b78861b252223cbb728fd"), "officer_vector_identifier");
+    $var: ptr vc <- arena_alloc(cx, VC_SIZE);
+    verdict(n, vc_parse(cx, load_i64(root) as ptr, load_i64(root + 8), vc) == 0 && vc_verify_sig(cx, vc, root_key(cx)), "root_vector_verifies");
+    verdict(n, vc_parse(cx, load_i64(org) as ptr, load_i64(org + 8), vc) == 0 && vc_verify_sig(cx, vc, root_key(cx)), "organization_vector_verifies");
+    verdict(n, vc_parse(cx, load_i64(officer) as ptr, load_i64(officer + 8), vc) == 0 && vc_verify_sig(cx, vc, organization_key(cx)), "officer_vector_verifies");
+    verdict(n, !vc_verify_sig(cx, vc, root_key(cx)), "officer_vector_wrong_issuer");
+    $var: ptr bad <- damaged(cx, officer, load_i64(officer + 8) - 1);
+    verdict(n, vc_parse(cx, load_i64(bad) as ptr, load_i64(bad + 8), vc) == 0 && !vc_verify_sig(cx, vc, organization_key(cx)), "officer_vector_flipped_signature");
+    bad <- damaged(cx, officer, load_i64(officer + 8) - 69);
+    $var: bool parsed <- vc_parse(cx, load_i64(bad) as ptr, load_i64(bad + 8), vc) == 0;
+    $var: bool refused <- true;
+    $if (parsed) { refused <- !vc_verify_sig(cx, vc, organization_key(cx)); }
+    verdict(n, refused, "officer_vector_flipped_body");
+}
+
+$fn: certificate_chains(ptr cx, ptr n) -> void {
+    $var: ptr org <- vector_file(cx, "org.vc");
+    $var: ptr officer <- vector_file(cx, "holder.vc");
+    $var: ptr good <- sample(cx, organization_seed(cx), org);
+    verdict(n, chain_code(cx, good, organization_trust(cx)) == SEAL_OK, "certified_signer_accepted");
+    write_file(cx, "organization_signed.vseal", load_i64(good) as ptr, load_i64(good + 8));
+    $var: ptr t <- organization_trust(cx); store_i64(t + TRUST_ORG, 0);
+    verdict(n, chain_code(cx, good, t) == SEAL_UNTRUSTED_SIGNER, "certificate_without_organization_key");
+    t <- organization_trust(cx); store_i64(t + TRUST_SOFT_CHOSEN, 0);
+    verdict(n, chain_code(cx, good, t) == SEAL_SIGNER_REVOKED, "chain_without_revocation_data_is_strict");
+    root_list(cx, bytes_of(cx, "22222222222222222222222222222222"), "unrelated.vrl");
+    root_list(cx, bytes_of(cx, "89dc07fb5d14b123637e7d8c867939ed"), "revokes_organization.vrl");
+    t <- organization_trust(cx); store_i64(t + TRUST_SOFT_CHOSEN, 0); seal_trust_list_path(t, "unrelated.vrl");
+    verdict(n, chain_code(cx, good, t) == SEAL_OK, "fresh_list_satisfies_chain");
+    t <- organization_trust(cx); store_i64(t + TRUST_SOFT_CHOSEN, 0); store_i64(t + TRUST_NOW, 1829000001); seal_trust_list_path(t, "unrelated.vrl");
+    verdict(n, chain_code(cx, good, t) == SEAL_SIGNER_REVOKED, "stale_list_fails_chain");
+    t <- organization_trust(cx); seal_trust_list_path(t, "revokes_organization.vrl");
+    verdict(n, chain_code(cx, good, t) == SEAL_SIGNER_REVOKED, "revoked_certificate_serial");
+    t <- organization_trust(cx); seal_trust_list_path(t, "absent.vrl");
+    verdict(n, chain_code(cx, good, t) == SEAL_SIGNER_REVOKED, "unreadable_list_refuses_chain");
+    t <- organization_trust(cx); store_i64(t + TRUST_ORG, 0); seal_trust_organization(cx, t, officer_key(cx));
+    verdict(n, chain_code(cx, good, t) == SEAL_UNTRUSTED_SIGNER, "other_organization_key");
+    t <- organization_trust(cx); store_i64(t + TRUST_MAY, 0);
+    verdict(n, chain_code(cx, good, t) == SEAL_UNTRUSTED_SIGNER, "nothing_certifiable");
+    t <- organization_trust(cx); store_i64(t + TRUST_MAY, 2);
+    verdict(n, chain_code(cx, good, t) == SEAL_UNTRUSTED_SIGNER, "scope_not_certifiable");
+    t <- organization_trust(cx); store_i64(t + TRUST_NOW, 1830298000);
+    verdict(n, chain_code(cx, good, t) == SEAL_EXPIRED, "certificate_expired");
+    t <- organization_trust(cx); store_i64(t + TRUST_NOW, 1767225000);
+    verdict(n, chain_code(cx, good, t) == SEAL_EXPIRED, "certificate_not_yet_valid");
+    t <- organization_trust(cx); seal_trust_revoke(t, organization_key(cx));
+    verdict(n, chain_code(cx, good, t) == SEAL_SIGNER_REVOKED, "revoked_certified_key");
+    t <- organization_trust(cx); seal_trust_revoke(t, root_key(cx));
+    verdict(n, chain_code(cx, good, t) == SEAL_SIGNER_REVOKED, "revoked_organization_key");
+    verdict(n, chain_code(cx, sample(cx, root_seed(cx), org), organization_trust(cx)) == SEAL_UNTRUSTED_SIGNER, "certificate_of_another_key");
+    $var: ptr bad <- damaged(cx, org, load_i64(org + 8) - 1);
+    verdict(n, chain_code(cx, sample(cx, organization_seed(cx), bad), organization_trust(cx)) == SEAL_UNTRUSTED_SIGNER, "damaged_certificate_signature");
+    verdict(n, chain_code(cx, sample(cx, officer_seed(cx), officer), with_certificate(organization_trust(cx), org)) == SEAL_UNTRUSTED_SIGNER, "recovery_constraints_refused");
+    # two levels: root, organization, signer
+    $var: ptr leaf <- sample(cx, officer_seed(cx), signer_certificate(cx, 0 as ptr));
+    verdict(n, chain_code(cx, leaf, with_certificate(organization_trust(cx), org)) == SEAL_OK, "two_level_chain_accepted");
+    verdict(n, chain_code(cx, leaf, organization_trust(cx)) == SEAL_UNTRUSTED_SIGNER, "missing_intermediate");
+    verdict(n, chain_code(cx, leaf, with_certificate(organization_trust(cx), damaged(cx, org, load_i64(org + 8) - 1))) == SEAL_UNTRUSTED_SIGNER, "damaged_intermediate");
+    t <- with_certificate(organization_trust(cx), org); seal_trust_revoke(t, organization_key(cx));
+    verdict(n, chain_code(cx, leaf, t) == SEAL_SIGNER_REVOKED, "revoked_intermediate_key");
+    t <- with_certificate(organization_trust(cx), org); seal_trust_list_path(t, "revokes_organization.vrl");
+    verdict(n, chain_code(cx, leaf, t) == SEAL_SIGNER_REVOKED, "revoked_intermediate_serial");
+    $var: ptr f <- sample(cx, officer_seed(cx), signer_certificate(cx, text_constraint(cx, 1, "org.example.")));
+    verdict(n, chain_code(cx, f, with_certificate(organization_trust(cx), org)) == SEAL_OK, "product_prefix_covers");
+    f <- sample(cx, officer_seed(cx), signer_certificate(cx, text_constraint(cx, 1, "com.other.")));
+    verdict(n, chain_code(cx, f, with_certificate(organization_trust(cx), org)) == SEAL_UNTRUSTED_SIGNER, "product_prefix_refuses");
+    f <- sample(cx, officer_seed(cx), signer_certificate(cx, text_constraint(cx, 3, "demo")));
+    verdict(n, chain_code(cx, f, with_certificate(organization_trust(cx), org)) == SEAL_UNTRUSTED_SIGNER, "unenforced_constraint_refused");
+}
+
+# ---- lists that widen those of a higher authority ---------------------------------------------------------------------------------------
+# a certificate with any issuer and subject; path_len below zero makes it an end certificate; extra is the constraints value or 0
+$fn: issued_certificate(ptr cx, ptr issuer_seed, ptr subject_key, ptr name, int64 path_len, ptr extra) -> ptr {
+    $var: ptr issuer_key <- arena_alloc(cx, 32);
+    ed25519_pub(cx, issuer_seed, issuer_key);
+    $var: ptr body <- seal_writer(cx, 512);
+    seal_tlv_int(cx, body, 1, 1, 2);
+    seal_tlv(body, 2, bytes_of(cx, "33333333333333333333333333333333"), 16);
+    seal_tlv(body, 3, subject_key, 32);
+    seal_tlv(body, 4, name, str_len(name));
+    seal_tlv(body, 5, issuer_key, 32);
+    seal_tlv(body, 6, "issuer", 6);
+    seal_tlv_int(cx, body, 7, 1767225600, 8);
+    seal_tlv_int(cx, body, 8, 1830297600, 8);
+    $if (path_len < 0) { seal_tlv_int(cx, body, 9, 1, 4); }
+    $else { seal_tlv_int(cx, body, 9, 129, 4); seal_tlv_int(cx, body, 10, path_len, 1); }
+    $if (extra as int64 != 0) { seal_tlv(body, 11, seal_bytes(extra), seal_size(extra)); }
+    $var: ptr w <- seal_writer(cx, 1024);
+    seal_put_text(w, "VCERT"); seal_put_le(w, 13, 1); seal_put_le(w, 10, 1); seal_put_le(w, 26, 1);
+    seal_put_le(w, 1, 2); seal_put_le(w, 0, 2); seal_put_le(w, seal_size(body), 4);
+    seal_put(w, seal_bytes(body), seal_size(body));
+    append_signature(cx, w, issuer_seed, "vetra-seal/v1/keycert", body);
+    $var: ptr file <- arena_alloc(cx, 16);
+    store_i64(file, seal_bytes(w) as int64); store_i64(file + 8, seal_size(w));
+    $ret file;
+}
+$fn: pair_constraint(ptr cx, int64 tag, ptr first, ptr second) -> ptr {
+    $var: ptr w <- seal_writer(cx, 256);
+    seal_put_le(w, tag, 1); seal_put_le(w, 4 + str_len(first) + str_len(second), 2); seal_put_le(w, 2, 2);
+    seal_put_le(w, str_len(first), 1); seal_put_text(w, first);
+    seal_put_le(w, str_len(second), 1); seal_put_text(w, second);
+    $ret w;
+}
+$fn: throwaway_seed(ptr cx, int64 fill) -> ptr {
+    $var: ptr s <- arena_alloc(cx, 32);
+    $var: int64 i <- 0;
+    $while (i < 32) { store_u8(s + i, fill as uint8); i <- i + 1; }
+    $ret s;
+}
+$fn: public_of(ptr cx, ptr seed) -> ptr {
+    $var: ptr k <- arena_alloc(cx, 32);
+    ed25519_pub(cx, seed, k);
+    $ret k;
+}
+# root pinned, one authority issued by it (organization key), a second one below, then the signer (officer key)
+$fn: two_authorities(ptr cx, ptr first_extra, ptr second_extra) -> int64 {
+    $var: ptr middle <- throwaway_seed(cx, 7);
+    $var: ptr first <- issued_certificate(cx, root_seed(cx), organization_key(cx), "Acme Org CA", 2, first_extra);
+    $var: ptr second <- issued_certificate(cx, organization_seed(cx), public_of(cx, middle), "Acme Build CA", 1, second_extra);
+    $var: ptr leaf <- issued_certificate(cx, middle, officer_key(cx), "Acme Build Signer", 0 - 1, 0 as ptr);
+    $var: ptr signed <- sample(cx, officer_seed(cx), leaf);
+    $ret chain_code(cx, signed, with_certificate(with_certificate(organization_trust(cx), second), first));
+}
+# three authorities where the middle one states no names: the lowest one is still held to the names of the highest
+$fn: three_authorities(ptr cx, ptr lowest_name) -> int64 {
+    $var: ptr second_seed <- throwaway_seed(cx, 7);
+    $var: ptr third_seed <- throwaway_seed(cx, 9);
+    $var: ptr first <- issued_certificate(cx, root_seed(cx), organization_key(cx), "Acme Org CA", 3, text_constraint(cx, 2, "Acme"));
+    $var: ptr second <- issued_certificate(cx, organization_seed(cx), public_of(cx, second_seed), "Acme Build CA", 2, 0 as ptr);
+    $var: ptr third <- issued_certificate(cx, second_seed, public_of(cx, third_seed), lowest_name, 1, 0 as ptr);
+    $var: ptr leaf <- issued_certificate(cx, third_seed, officer_key(cx), "Acme Build Signer", 0 - 1, 0 as ptr);
+    $var: ptr signed <- sample(cx, officer_seed(cx), leaf);
+    $ret chain_code(cx, signed, with_certificate(with_certificate(with_certificate(organization_trust(cx), first), second), third));
+}
+$fn: narrowing_lists(ptr cx, ptr n) -> void {
+    verdict(n, two_authorities(cx, text_constraint(cx, 2, "Acme"), text_constraint(cx, 2, "Acme Build")) == SEAL_OK, "narrower_names_accepted");
+    verdict(n, two_authorities(cx, text_constraint(cx, 2, "Acme"), pair_constraint(cx, 2, "Acme", "Other")) == SEAL_UNTRUSTED_SIGNER, "wider_names_refused");
+    verdict(n, two_authorities(cx, text_constraint(cx, 2, "Acme"), text_constraint(cx, 2, "")) == SEAL_UNTRUSTED_SIGNER, "empty_name_prefix_refused");
+    verdict(n, two_authorities(cx, text_constraint(cx, 1, "org.example."), text_constraint(cx, 1, "org.example.d")) == SEAL_OK, "narrower_products_accepted");
+    verdict(n, two_authorities(cx, text_constraint(cx, 1, "org.example."), pair_constraint(cx, 1, "org.example.", "com.other.")) == SEAL_UNTRUSTED_SIGNER, "wider_products_refused");
+    verdict(n, three_authorities(cx, "Acme Release CA") == SEAL_OK, "inherited_names_accepted");
+    verdict(n, three_authorities(cx, "Other Release CA") == SEAL_UNTRUSTED_SIGNER, "inherited_names_hold_below");
+}
+
+# ---- the trust file -------------------------------------------------------------------------------------------------------------------
+$fn: release_signer() -> ptr { $ret "  - id: release\n    algorithm: ed25519\n    public_key: \"11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\"\n    key_id: \"e087db5504a0f9e8767a92df774635cf\"\n"; }
+
+$fn: joined(ptr cx, ptr a, ptr b, ptr c) -> ptr {
+    $var: ptr w <- seal_writer(cx, 4096);
+    seal_put_text(w, a); seal_put_text(w, b); seal_put_text(w, c);
+    $ret w;
+}
+$fn: with_file(ptr cx, ptr t, ptr w) -> ptr {
+    $var: ptr store <- store_parse(cx, seal_bytes(w), seal_size(w));
+    $if (store as int64 == 0) { out_str(2, "trust file of a test refused\n"); $sys_exit(3); }
+    store_i64(t + TRUST_STORE, store as int64);
+    $ret t;
+}
+$fn: signer_file(ptr cx, ptr rest) -> ptr { $ret joined(cx, "version: 2\nsigners:\n", release_signer(), rest); }
+$fn: refused_text(ptr cx, ptr text) -> bool { $ret store_parse(cx, text, str_len(text)) as int64 == 0; }
+$fn: refused_writer(ptr cx, ptr w) -> bool { $ret store_parse(cx, seal_bytes(w), seal_size(w)) as int64 == 0; }
+# a pinned publisher checked against the trust file
+$fn: store_code(ptr cx, ptr file, ptr t) -> int64 {
+    $var: ptr box <- arena_alloc(cx, BOX_SIZE);
+    $var: ptr why <- arena_alloc(cx, 8);
+    $var: int64 r <- seal_parse(box, load_i64(file) as ptr, load_i64(file + 8), why);
+    $if (r != SEAL_OK) { $ret r; }
+    r <- seal_check_signatures(cx, box, why);
+    $if (r != SEAL_OK) { $ret r; }
+    r <- seal_check_pinned(box, t, why);
+    $if (r != SEAL_OK) { $ret r; }
+    $ret seal_check_store(cx, box, t, why);
+}
+
+$fn: trust_files(ptr cx, ptr n) -> void {
+    $var: ptr good <- sample(cx, root_seed(cx), 0 as ptr);
+    write_file(cx, "root_signed.vseal", load_i64(good) as ptr, load_i64(good + 8));
+    $var: ptr v <- arena_alloc(cx, VALUE_SIZE);
+    store_i64(v, "2026-01-01T00:00:00Z" as int64); store_i64(v + 8, 20);
+    verdict(n, store_time(v) == 1767225600, "time_notation");
+    store_i64(v, "2028-12-31T00:00:00Z" as int64);
+    verdict(n, store_time(v) == 1861833600, "time_notation_after_leap_year");
+    store_i64(v, "2027-02-29T00:00:00Z" as int64);
+    verdict(n, store_time(v) < 0, "impossible_date_refused");
+    $var: ptr whole <- "# comment\nversion: 2\nlocal:\n  installation_key: \"e087db5504a0f9e8767a92df774635cf\"   # hint\nsigners:\n  - id: release\n    public_key: \"11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\"\n    scope: [ image, native, seal-sign ]\n    not_before: \"2026-01-01T00:00:00Z\"\n    not_after:  \"2028-01-01T00:00:00Z\"\n    max_release_counter: 1\n    certified_by: acme\nrecipients:\n  - id: group\n    public_key: \"/FHNjmIYoaONpH7QAjDwWAgW7RO6MwOsXeuRFUiQgCU=\"\n    role: group\n    purpose: [ seal-recipient ]\norganizations:\n- { id: acme, public_key: \"/FHNjmIYoaONpH7QAjDwWAgW7RO6MwOsXeuRFUiQgCU=\", may_certify: [ seal-sign ] }\nrevoked: []\nanchors:\n  - { kind: revocation-feed, url: \"https://example.invalid/vrl\", key: x, max_age: \"7d\" }\n";
+    verdict(n, !refused_text(cx, whole), "document_shaped_file_read");
+    # the document shaped file names a revocation feed; nothing fetches or ages a feed, so its use is refused
+    verdict(n, store_code(cx, good, with_file(cx, pinned_root(cx), joined(cx, whole, "", ""))) == SEAL_SIGNER_REVOKED, "feed_anchor_refused_at_use");
+    $var: ptr listed <- signer_file(cx, "    scope: [ image, native, seal-sign ]\n    max_release_counter: 1\nanchors:\n  - { kind: registry-index, name: official, key: x }\n");
+    verdict(n, store_code(cx, good, with_file(cx, pinned_root(cx), listed)) == SEAL_OK, "listed_signer_accepted");
+    verdict(n, refused_text(cx, "version: 2\nanchors:\n  - kind: something-else\n"), "unknown_anchor_kind_refused");
+    $var: ptr nobody <- seal_trust_new(cx); store_i64(nobody + TRUST_NOW, 1800000100);
+    verdict(n, store_code(cx, good, with_file(cx, nobody, joined(cx, whole, "", ""))) == SEAL_UNTRUSTED_SIGNER, "file_adds_no_trust");
+    $var: ptr t <- with_file(cx, pinned_root(cx), signer_file(cx, "    scope: [ image, native ]\n"));
+    verdict(n, store_code(cx, good, t) == SEAL_UNTRUSTED_SIGNER, "file_narrows_scope");
+    t <- with_file(cx, pinned_root(cx), signer_file(cx, "    scope: [ seal-sign ]\n    not_after: \"2027-01-01T00:00:00Z\"\n"));
+    verdict(n, store_code(cx, good, t) == SEAL_EXPIRED, "file_signer_expired");
+    t <- with_file(cx, pinned_root(cx), signer_file(cx, "    scope: [ seal-sign ]\n    not_before: \"2027-06-01T00:00:00Z\"\n"));
+    verdict(n, store_code(cx, good, t) == SEAL_EXPIRED, "file_signer_not_yet_valid");
+    t <- with_file(cx, pinned_root(cx), signer_file(cx, "    scope: [ seal-sign ]\n    max_release_counter: 2\n"));
+    verdict(n, store_code(cx, good, t) == SEAL_ROLLBACK, "stored_counter_refuses_older_release");
+    $var: ptr w <- signer_file(cx, "    scope: [ seal-sign ]\nrevoked:\n  - { id: old, key_id: \"e087db5504a0f9e8767a92df774635cf\", reason: \"key compromise\", revoked_at: \"2026-06-01T00:00:00Z\" }\n");
+    verdict(n, store_code(cx, good, with_file(cx, pinned_root(cx), w)) == SEAL_SIGNER_REVOKED, "file_revokes_publisher");
+    write_file(cx, "revoking.yml", seal_bytes(w), seal_size(w));
+    w <- signer_file(cx, "    scope: [ seal-sign ]\n");
+    write_file(cx, "allowing.yml", seal_bytes(w), seal_size(w));
+    $var: ptr org <- vector_file(cx, "org.vc");
+    $var: ptr chained <- sample(cx, organization_seed(cx), org);
+    w <- joined(cx, "version: 2\norganizations:\n  - id: root\n    public_key: \"11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\"\n", "    may_certify: [ seal-recipient ]\n", "");
+    verdict(n, chain_code(cx, chained, with_file(cx, organization_trust(cx), w)) == SEAL_UNTRUSTED_SIGNER, "file_narrows_organization");
+    write_file(cx, "narrowing.yml", seal_bytes(w), seal_size(w));
+    w <- joined(cx, "version: 2\nrevoked:\n  - key_id: \"d5b55f45b90a7b2195b79877dd2c3fbe\"\n", "", "");
+    verdict(n, chain_code(cx, chained, with_file(cx, organization_trust(cx), w)) == SEAL_SIGNER_REVOKED, "file_revokes_certified_key");
+    w <- joined(cx, "version: 2\nrevoked:\n  - key_id: \"e087db5504a0f9e8767a92df774635cf\"\n", "", "");
+    verdict(n, chain_code(cx, chained, with_file(cx, organization_trust(cx), w)) == SEAL_SIGNER_REVOKED, "file_revokes_organization_key");
+    $var: ptr plain <- sample(cx, officer_seed(cx), signer_certificate(cx, 0 as ptr));
+    w <- joined(cx, "version: 2\norganizations:\n  - id: middle\n    public_key: \"/FHNjmIYoaONpH7QAjDwWAgW7RO6MwOsXeuRFUiQgCU=\"\n", "    may_certify: [ seal-recipient ]\n", "");
+    verdict(n, chain_code(cx, plain, with_file(cx, with_certificate(organization_trust(cx), org), w)) == SEAL_UNTRUSTED_SIGNER, "file_narrows_intermediate");
+    w <- joined(cx, "version: 2\norganizations:\n  - id: middle\n    public_key: \"/FHNjmIYoaONpH7QAjDwWAgW7RO6MwOsXeuRFUiQgCU=\"\n", "    may_certify: [ seal-sign ]\n", "");
+    verdict(n, chain_code(cx, plain, with_file(cx, with_certificate(organization_trust(cx), org), w)) == SEAL_OK, "file_allows_intermediate");
+    verdict(n, refused_text(cx, ""), "empty_file_refused");
+    verdict(n, refused_text(cx, "signers: []\nversion: 2\n"), "version_must_come_first");
+    verdict(n, refused_text(cx, "version: 1\n"), "first_version_refused");
+    verdict(n, refused_text(cx, "version: 2\nextra: []\n"), "unknown_section_refused");
+    verdict(n, refused_text(cx, "version: 2\nrevoked: []\nrevoked: []\n"), "repeated_section_refused");
+    verdict(n, refused_text(cx, "version: 2\nrevoked:\n"), "section_without_entries_refused");
+    verdict(n, refused_text(cx, "version: 2\nrevoked:\n  - id: only\n"), "revocation_without_key_refused");
+    verdict(n, refused_text(cx, "version: 2\nrevoked:\n\t- key_id: \"e087db5504a0f9e8767a92df774635cf\"\n"), "tab_refused");
+    verdict(n, refused_text(cx, "version: 2\nrevoked:\n  - key_id: \"e087db5504a0f9e8767a92df774635cf\"\n     reason: x\n"), "wrong_depth_refused");
+    verdict(n, refused_text(cx, "version: 2\nrevoked:\n  - key_id: \"e087db5504a0f9e8767a92df774635cf\"\n    surprise: x\n"), "unknown_key_refused");
+    verdict(n, refused_text(cx, "version: 2\nrevoked:\n  - { key_id: \"e087db5504a0f9e8767a92df774635cf\" } trailing\n"), "trailing_text_refused");
+    verdict(n, refused_text(cx, "version: 2\nrevoked: [ x ]\n"), "inline_entries_refused");
+    verdict(n, refused_text(cx, "version: 2\nrevoked:\n  - key_id: *alias\n"), "alias_refused");
+    # a revocation hidden behind indentation must refuse the file, never be skipped
+    verdict(n, refused_text(cx, "version: 2\nanchors:\n  - kind: registry-index\n  revoked:\n"), "indented_section_refused");
+    verdict(n, refused_text(cx, "version: 2\n  revoked:\n  - key_id: \"e087db5504a0f9e8767a92df774635cf\"\n"), "indented_first_section_refused");
+    w <- signer_file(cx, "    scope: [ seal-sign ]\n  - id: again\n    public_key: \"11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\"\n    scope: [ seal-sign ]\n");
+    verdict(n, refused_writer(cx, w), "repeated_signer_refused");
+    w <- signer_file(cx, "    scope: [ seal-everything ]\n");
+    verdict(n, refused_writer(cx, w), "unknown_scope_refused");
+    verdict(n, refused_writer(cx, signer_file(cx, "")), "signer_without_scope_refused");
+    verdict(n, refused_text(cx, "version: 2\nsigners:\n  - id: a\n    public_key: \"11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURp=\"\n    scope: [ seal-sign ]\n"), "loose_base_sixty_four_refused");
+    verdict(n, refused_text(cx, "version: 2\nsigners:\n  - id: a\n    public_key: \"11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\"\n    key_id: \"ab70650468b2236b6b12b35d7a4e1905\"\n    scope: [ seal-sign ]\n"), "wrong_key_id_refused");
+    # every truncation of a good file is read or refused without a fault
+    $var: int64 len <- str_len(whole);
+    $var: int64 i <- 0;
+    $while (i < len) { $var: int64 mark <- arena_mark(cx); store_parse(cx, whole, i); arena_release(cx, mark); i <- i + 1; }
+    verdict(n, i == len, "truncated_files_are_survived");
+}
+
+# ---- the same through the whole verification that the commands run ----------------------------------------------------------------------
+$fn: whole_verification(ptr cx, ptr n) -> void {
+    $var: ptr org <- vector_file(cx, "org.vc");
+    $var: ptr good <- sample(cx, organization_seed(cx), org);
+    verdict(n, full_code(cx, good, organization_trust(cx)) == SEAL_OK, "whole_certified_signer_verifies");
+    verdict(n, full_code(cx, good, pinned_root(cx)) == SEAL_UNTRUSTED_SIGNER, "whole_certificate_without_organization_key");
+    $var: ptr t <- pinned_root(cx); seal_trust_anchor(cx, t, organization_key(cx));
+    verdict(n, full_code(cx, good, t) == SEAL_UNTRUSTED_SIGNER, "whole_pinned_signer_does_not_skip_chain");
+    t <- organization_trust(cx); store_i64(t + TRUST_SOFT_CHOSEN, 0);
+    verdict(n, full_code(cx, good, t) == SEAL_SIGNER_REVOKED, "whole_chain_strict_by_default");
+    t <- organization_trust(cx); store_i64(t + TRUST_SOFT_CHOSEN, 0); seal_trust_list_path(t, "unrelated.vrl");
+    verdict(n, full_code(cx, good, t) == SEAL_OK, "whole_fresh_list_satisfies_chain");
+    t <- organization_trust(cx); store_i64(t + TRUST_MIN_COUNTER, 2);
+    verdict(n, full_code(cx, good, t) == SEAL_ROLLBACK, "whole_certified_old_counter");
+    t <- organization_trust(cx); store_i64(t + TRUST_SCOPES, 1);
+    verdict(n, full_code(cx, good, t) == SEAL_SCOPE_DENIED, "whole_certified_scope_not_intended");
+    verdict(n, full_code(cx, damaged(cx, good, 64 + 44), organization_trust(cx)) == SEAL_SIGNATURE_INVALID, "whole_certified_damaged_manifest");
+    $var: ptr plain <- sample(cx, root_seed(cx), 0 as ptr);
+    verdict(n, full_code(cx, plain, pinned_root(cx)) == SEAL_OK, "whole_pinned_still_verifies");
+    verdict(n, full_code(cx, plain, organization_trust(cx)) == SEAL_UNTRUSTED_SIGNER, "whole_organization_key_pins_no_signer");
+    t <- pinned_root(cx); store_i64(t + TRUST_DEFERRED, 1);
+    verdict(n, full_code(cx, plain, t) == SEAL_SIGNER_REVOKED, "whole_deferred_list_refuses_pinned_signer");
+    t <- with_file(cx, pinned_root(cx), signer_file(cx, "    scope: [ image ]\n"));
+    verdict(n, full_code(cx, plain, t) == SEAL_UNTRUSTED_SIGNER, "whole_file_narrows_pinned_signer");
+    t <- with_file(cx, organization_trust(cx), joined(cx, "version: 2\nrevoked:\n  - key_id: \"d5b55f45b90a7b2195b79877dd2c3fbe\"\n", "", ""));
+    verdict(n, full_code(cx, good, t) == SEAL_SIGNER_REVOKED, "whole_file_revokes_certified_signer");
+    t <- with_file(cx, organization_trust(cx), signer_file(cx, "    scope: [ seal-sign ]\nanchors:\n  - { kind: revocation-feed, url: x, key: x }\n"));
+    verdict(n, full_code(cx, good, t) == SEAL_SIGNER_REVOKED, "whole_feed_refuses_certified_signer");
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr cx <- $sys_mmap(65536) as ptr;
+    init_compiler(cx);
+    $var: ptr n <- arena_alloc(cx, 16);
+    published_answers(cx, n);
+    certificate_vectors(cx, n);
+    certificate_chains(cx, n);
+    narrowing_lists(cx, n);
+    trust_files(cx, n);
+    whole_verification(cx, n);
+    out_str(1, "trust: passed "); out_dec(cx, 1, load_i64(n + CHECKS_PASSED)); out_str(1, " failed "); out_dec(cx, 1, load_i64(n + CHECKS_FAILED)); out_str(1, "\n");
+    $if (load_i64(n + CHECKS_FAILED) != 0) { $ret 1; }
+    $ret 0;
+}

@@ -1,0 +1,103 @@
+$lang: 6;
+# Reading, refusals, analysis, building and the two written forms of a flowchart.
+$import: ../../../../../vetra/vdk/engines/pipe/graph/vpi;
+
+$var: FlowGraph chart;
+$var: FlowGraph again;
+$var: FlowAnalysis found;
+$var: Arr[uint8:4096] page;
+$var: Arr[uint8:4096] second_page;
+
+$fn: text_is(g: &FlowGraph, at: uint64, length: uint64, word: ptr, word_length: uint64) -> bool {
+    $if (length != word_length) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < length) {
+        $if ((g.text[at + i] as int64) != flow_byte(word, word_length, i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: refused(g: &mut FlowGraph, source: ptr, length: uint64, status: FlowStatus) -> bool {
+    $if (flow_read(source, length, g) != status) { $ret false; }
+    $ret g.node_count == 0 && g.edge_count == 0;
+}
+
+$fn: reading(g: &mut FlowGraph, a: &mut FlowAnalysis) -> int32 {
+    $if (flow_read("%% first\nflowchart LR\n  A([\"go (now)\"]) --> B{ ok? }\n  B -->|yes| C[[run]] ; B -.->|no| D[(log)]\n  C ==> E((end1)); D ---E\n", 123, g) != FlowStatus::Ok) { $ret 1; }
+    $if (g.side != FlowSide::LeftRight || g.node_count != 5 || g.edge_count != 5) { $ret 2; }
+    $if (!text_is(g, g.nodes[0].label_at, g.nodes[0].label_length, "go (now)", 8) || g.nodes[0].form != FlowForm::Stadium) { $ret 3; }
+    $if (!text_is(g, g.nodes[1].label_at, g.nodes[1].label_length, "ok?", 3) || g.nodes[1].form != FlowForm::Diamond) { $ret 4; }
+    $if (g.nodes[2].form != FlowForm::Subroutine || g.nodes[3].form != FlowForm::Cylinder || g.nodes[4].form != FlowForm::Circle) { $ret 5; }
+    $if (g.edges[2].stroke != FlowStroke::Dotted || g.edges[3].stroke != FlowStroke::Thick || g.edges[4].arrow) { $ret 6; }
+    $var: FlowReport r;
+    $if (flow_check_runnable(g, a, &mut r) != FlowStatus::Ok) { $ret 7; }
+    $if (r.entries != 1 || r.entry != 0 || r.exits != 1 || r.unreachable != 0 || r.cycles != 0 || r.ordered != 5) { $ret 8; }
+    $if (a.rank[0] != 0 || a.rank[1] != 1 || a.rank[2] != 2 || a.rank[3] != 2 || a.rank[4] != 3) { $ret 9; }
+    # groups expand left major, a longer link asks for more ranks, a later form replaces the mention
+    $if (flow_read("graph\nA & B ---> C & D\nC{{c}}\n", 30, g) != FlowStatus::Ok || g.edge_count != 4) { $ret 10; }
+    $if (g.edges[1].from != 0 || g.edges[1].to != 3 || g.edges[2].from != 1 || g.edges[0].span != 2 || g.nodes[2].form != FlowForm::Hexagon) { $ret 11; }
+    $if (flow_check_runnable(g, a, &mut r) != FlowStatus::NoEntry || r.entries != 2) { $ret 12; }
+    # a cycle, a self loop, and nodes that nothing reaches
+    $if (flow_read("graph TD\nS-->A-->B-->A\nC-->C\nD~~~S\n", 35, g) != FlowStatus::Ok) { $ret 13; }
+    $if (flow_check_runnable(g, a, &mut r) != FlowStatus::UnguardedCycle || r.cycles != 2 || r.unreachable != 1) { $ret 14; }
+    $if (a.component[1] != a.component[2] || a.component[0] == a.component[1] || r.ordered != 2) { $ret 15; }
+    $if (flow_read("graph TD\nA{q}-->B\nA-->C\n", 24, g) != FlowStatus::Ok) { $ret 16; }
+    $if (flow_check_runnable(g, a, &mut r) != FlowStatus::DecisionNotExhaustive) { $ret 17; }
+    $ret 0;
+}
+
+$fn: refusals(g: &mut FlowGraph) -> int32 {
+    $if (!refused(g, "sequenceDiagram\n", 16, FlowStatus::Unsupported)) { $ret 30; }
+    $if (!refused(g, "graph TD\nsubgraph x\n", 20, FlowStatus::Unsupported) || g.error_line != 2) { $ret 31; }
+    $if (!refused(g, "graph TD\nA[open\n", 16, FlowStatus::UnclosedShape)) { $ret 32; }
+    $if (!refused(g, "graph TD\nA-->B x\n", 17, FlowStatus::AmbiguousToken)) { $ret 33; }
+    $if (!refused(g, "graph TD\nA -- t --> B\n", 22, FlowStatus::Unsupported)) { $ret 34; }
+    $if (!refused(g, "graph TD\nA --o B\n", 17, FlowStatus::Unsupported)) { $ret 35; }
+    $if (!refused(g, "graph TD\nA[/x/]\n", 16, FlowStatus::UnknownShape)) { $ret 36; }
+    $if (!refused(g, "%%{init}%%\ngraph\n", 17, FlowStatus::Unsupported)) { $ret 37; }
+    # an overlong form of '/'
+    $var: Arr[uint8:8] overlong <- [103, 114, 97, 112, 104, 10, 0xC0, 0xAF];
+    $var: ptr bad <- (&overlong[0]) as ptr;
+    $if (!refused(g, bad, 8, FlowStatus::InvalidUtf8)) { $ret 38; }
+    $if (!refused(g, "graph\n", 65537, FlowStatus::InputTooLarge)) { $ret 39; }
+    $ret 0;
+}
+
+$fn: writing(g: &mut FlowGraph, back: &mut FlowGraph, one: &mut Arr[uint8:4096], two: &mut Arr[uint8:4096]) -> int32 {
+    flow_init(g, FlowSide::BottomUp);
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $if (flow_add_node(g, "in", 2, "a|b \\ c", 7, FlowForm::Rounded, &mut a) != FlowStatus::Ok) { $ret 50; }
+    $if (flow_add_node(g, "in", 2, "x", 1, FlowForm::Rect, &mut b) != FlowStatus::DuplicateNode) { $ret 51; }
+    $if (flow_add_node(g, "o t", 3, "x", 1, FlowForm::Rect, &mut b) != FlowStatus::AmbiguousToken) { $ret 52; }
+    $if (flow_add_node(g, "out", 3, "done", 4, FlowForm::DoubleCircle, &mut b) != FlowStatus::Ok) { $ret 53; }
+    $if (flow_add_edge(g, a, 2, FlowStroke::Solid, true, 1, "", 0) != FlowStatus::PortMismatch) { $ret 54; }
+    $if (flow_add_edge(g, a, b, FlowStroke::Dotted, true, 3, "p|q", 3) != FlowStatus::Ok) { $ret 55; }
+    $if (flow_add_edge(g, a, b, FlowStroke::Thick, false, 1, "", 0) != FlowStatus::Ok) { $ret 56; }
+    $var: uint64 n <- 0;
+    $if (flow_to_mermaid(g, one, &mut n) != FlowStatus::Ok) { $ret 57; }
+    $var: ptr as_bytes <- (&one[0]) as ptr;
+    $if (flow_read(as_bytes, n, back) != FlowStatus::Ok) { $ret 58; }
+    $var: uint64 m <- 0;
+    $if (flow_to_mermaid(back, two, &mut m) != FlowStatus::Ok || m != n) { $ret 59; }
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (one[i] != two[i]) { $ret 60; } i <- i + 1; }
+    $if (back.side != FlowSide::BottomUp || back.edges[0].span != 3 || back.nodes[1].form != FlowForm::DoubleCircle) { $ret 61; }
+    $if (flow_to_dot(g, one, &mut n) != FlowStatus::Ok || n == 0 || one[n - 2] != 125) { $ret 62; }
+    $var: Arr[uint8:8] small;
+    $if (flow_to_dot(g, &mut small, &mut n) != FlowStatus::OutputFull || n != 0) { $ret 63; }
+    g.edges[0].to <- 9;
+    $if (flow_to_mermaid(g, one, &mut n) != FlowStatus::PortMismatch) { $ret 64; }
+    $ret 0;
+}
+
+$fn: main() -> int32 {
+    $var: int32 code <- 0;
+    $unsafe { code <- reading(&mut chart, &mut found); }
+    $if (code != 0) { $ret code; }
+    $unsafe { code <- refusals(&mut chart); }
+    $if (code != 0) { $ret code; }
+    $unsafe { code <- writing(&mut chart, &mut again, &mut page, &mut second_page); }
+    $ret code;
+}

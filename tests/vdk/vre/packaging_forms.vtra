@@ -1,0 +1,103 @@
+$lang: 6;
+# the Windows zip form of the runtime archive and the Debian family package: deterministic packing of a fixture tree, installation from the zip with
+# verification, damaged archives, and the refusals of the package builder. The two package files are written below it/ for reading with host tools.
+$import: ../../../vetra/vdk/vre/foundation/layout/status;
+$import: ../../../vetra/vdk/vre/foundation/files/confined;
+$import: ../../../vetra/vdk/vre/delivery/install/executor;
+$import: ../../../vetra/vdk/vre/delivery/distribution/archive;
+$import: ../../../vetra/vdk/vre/delivery/distribution/debian;
+$import: ../../../vetra/vdk/vre/vlib/vndi/foundation;
+$import: ./expect;
+$import: ./tree_fixture;
+
+$fn: from_archive(str path, str trust, &mut VreInstallResult r) -> int64 {
+    $var: VreInstallRequest q;
+    q.source <- ""; q.trust <- trust; q.allow_unsigned <- false; q.force <- false; q.set_default <- true; q.now <- FX_NOW;
+    $var: VreInstallResult out;
+    $var: int64 st <- vre_install_archive("it/scope", path, &q, &mut out);
+    *r <- out;
+    $ret st;
+}
+
+$fn: package_of(str folder, str trust, str maintainer, &mut str name, &mut $list[uint8] out) -> int64 {
+    $var: VrePackageRequest q;
+    q.trust <- trust; q.allow_unsigned <- false; q.now <- FX_NOW; q.maintainer <- maintainer;
+    $var: int64 d <- vre_dir_open(folder);
+    $var: int64 st <- vre_debian_package(d, &q, name, out);
+    vre_dir_close(d);
+    $ret st;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Tally t;
+    fx_setup();
+    $var: str trust <- fx_trust();
+    $var: int64 base <- vre_dir_open("it");
+    $var: int64 tree <- vre_dir_open("it/one");
+    expect(&mut t, vre_archive_name("1.0.0", "x86_64-pc-windows-msvc", "full") == "vre-1.0.0-x86_64-pc-windows-msvc-full.zip", "windows name");
+    $var: $list[uint8] first;
+    $var: $list[uint8] second;
+    expect(&mut t, vre_zip_pack(tree, &mut first) == VRE_OK && vre_is_zip(&first), "zip pack");
+    expect(&mut t, vre_zip_pack(tree, &mut second) == VRE_OK && vndi_bytes_equal(&first, &second), "zip packing is deterministic");
+    fx_write(base, "one.zip", &first);
+    $var: VreInstallResult r;
+    expect(&mut t, from_archive("it/one.zip", trust, &mut r) == VRE_OK && r.files == 138 && r.version == "1.0.0", "install from the zip");
+    $var: int64 scope <- vre_dir_open("it/scope");
+    expect(&mut t, vre_at_kind(scope, "1.0.0/bin/vre") == VRE_KIND_FILE && vre_at_kind(scope, ".unpack.partial") == VRE_KIND_ABSENT, "installed and cleared");
+    $var: int64 tampered <- vre_dir_open("it/tampered");
+    $var: $list[uint8] changed;
+    expect(&mut t, vre_zip_pack(tampered, &mut changed) == VRE_OK, "zip of a changed tree");
+    fx_write(base, "tampered.zip", &changed);
+    expect(&mut t, from_archive("it/tampered.zip", trust, &mut r) == VRE_E_VERIFY_REJECT, "changed content refused");
+    # one byte of the first entry's data: the name of the first file starts at offset 30
+    $var: $list[uint8] damaged;
+    vndi_bytes_append(&mut damaged, &first);
+    $var: uint64 data <- 30 + (damaged[26] as uint64) + 2;
+    damaged[data] <- damaged[data] ^ 1;
+    fx_write(base, "damaged.zip", &damaged);
+    expect(&mut t, from_archive("it/damaged.zip", trust, &mut r) == VRE_E_VERIFY_REJECT, "damaged entry refused");
+    $var: $list[uint8] cut <- vndi_bytes_slice(&first, 0, first.len() // 2);
+    fx_write(base, "cut.zip", &cut);
+    expect(&mut t, from_archive("it/cut.zip", trust, &mut r) == VRE_E_VERIFY_REJECT, "truncated zip refused");
+    # a name that leaves the folder: the first entry renamed in both headers
+    $var: $list[str] one;
+    fx_text(base, "plain/zz/escaped", "x");
+    one.push("zz/escaped");
+    $var: int64 plain <- vre_dir_open("it/plain");
+    $var: $list[uint8] escape;
+    expect(&mut t, vre_zip_pack_paths(plain, &one, &mut escape) == VRE_OK, "zip of one file");
+    $var: uint64 at <- 0;
+    $var: uint64 renamed <- 0;
+    $while (at + 2 < escape.len()) {
+        $if (escape[at] == 'z' && escape[at + 1] == 'z' && escape[at + 2] == '/') { escape[at] <- '.'; escape[at + 1] <- '.'; renamed <- renamed + 1; }
+        at <- at + 1;
+    }
+    fx_write(base, "escape.zip", &escape);
+    expect(&mut t, renamed == 2 && from_archive("it/escape.zip", trust, &mut r) == VRE_E_VERIFY_REJECT, "name leaving the folder refused");
+    expect(&mut t, vre_at_kind(base, "escaped") == VRE_KIND_ABSENT && vre_at_kind(scope, "escaped") == VRE_KIND_ABSENT, "nothing escaped");
+
+    $var: str name <- "";
+    $var: $list[uint8] package;
+    $var: $list[uint8] again;
+    expect(&mut t, package_of("it/one", trust, "release team", &mut name, &mut package) == VRE_OK && name == "vetra-vre-1_1.0.0_amd64.deb", "debian package");
+    expect(&mut t, package_of("it/one", trust, "release team", &mut name, &mut again) == VRE_OK && vndi_bytes_equal(&package, &again), "packaging is deterministic");
+    $var: $list[uint8] magic <- vndi_bytes_of("!<arch>\ndebian-binary   ");
+    $var: $list[uint8] head <- vndi_bytes_slice(&package, 0, magic.len());
+    expect(&mut t, vndi_bytes_equal(&head, &magic), "ar header");
+    fx_write(base, "runtime.deb", &package);
+    expect(&mut t, package_of("it/tampered", trust, "release team", &mut name, &mut again) == VRE_E_VERIFY_REJECT, "changed tree not packaged");
+    expect(&mut t, package_of("it/unsigned", trust, "release team", &mut name, &mut again) == VRE_E_TRUST, "unsigned tree not packaged");
+    expect(&mut t, package_of("it/forged", trust, "release team", &mut name, &mut again) == VRE_E_TRUST, "tree of another signer not packaged");
+    expect(&mut t, package_of("it/one", trust, "a\nDepends: x", &mut name, &mut again) == VRE_E_BAD_FLAG, "maintainer with a line break refused");
+    $var: int64 changed_conf <- fx_folder("it/conf_changed");
+    vre_dir_close(changed_conf);
+    fx_copy("it/one", "it/conf_changed");
+    $var: int64 conf <- vre_dir_open("it/conf_changed");
+    fx_text(conf, "conf/vre.yml", "engine: { mode: interpreted }\n");
+    expect(&mut t, package_of("it/conf_changed", trust, "release team", &mut name, &mut again) == VRE_E_VERIFY_REJECT, "changed configuration not packaged");
+    expect(&mut t, vre_debian_version_ok("1.0.0") && !vre_debian_version_ok("1..0") && !vre_debian_version_ok("1.0;x") && vre_debian_arch("x86_64-pc-windows-msvc") == "", "version and architecture rules");
+    $var: $list[uint8] meta;
+    expect(&mut t, vre_debian_meta("1.0.0", "amd64", "release team", &mut meta) == VRE_OK, "meta package");
+    fx_write(base, "meta.deb", &meta);
+    $ret expect_end(&t);
+}

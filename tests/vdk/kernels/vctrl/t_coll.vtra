@@ -1,0 +1,213 @@
+# collectives over several devices: plans by the cost model, the shapes of the algorithms, a dataflow check of every plan, determinism, signed plans,
+# a device that drops mid-collective, failed steps, budgets, deadlines
+$fn: pop(m: int64) -> int64 { $var: int64 n <- 0; $for (i in 0..16) { $if (((m >&s i) & 1) == 1) { n <- n + 1; } } $ret n; }
+# the dataflow of a plan: the contributions each device holds after every round (the union of what its senders held at the start of the round)
+$fn: flow_ok(c: int64) -> int64 {
+    $var: Arr[int64:16] acc;
+    $var: Arr[int64:16] snap;
+    $for (i in 0..16) { acc[i] <- 1 <&s i; }
+    $var: int64 full <- ctl.x.coll[c].live_mask;
+    $for (i in 0..16) { $if (((full >&s i) & 1) == 0) { acc[i] <- 0; } }
+    $for (rd in 0..ctl.x.coll[c].nrounds) {
+        $for (i in 0..16) { snap[i] <- acc[i]; }
+        $for (s in 0..ctl.x.coll[c].nsteps) {
+            $if (ctl.x.coll[c].step[s].round == rd) {
+                $var: int64 sr <- ctl.x.coll[c].step[s].src;
+                $var: int64 ds <- ctl.x.coll[c].step[s].dst;
+                $if (((full >&s sr) & 1) == 0 || ((full >&s ds) & 1) == 0) { $ret 0; }
+                acc[ds] <- acc[ds] | snap[sr];
+            }
+        }
+    }
+    $var: int64 k <- ctl.x.coll[c].kind;
+    $var: int64 root <- ctl.x.coll[c].root;
+    $for (i in 0..16) {
+        $if (((full >&s i) & 1) == 1) {
+            $if (k == COLL_ALLREDUCE || k == COLL_ALLGATHER || k == COLL_REDUCE_SCATTER) { $if (acc[i] != full) { $ret 0; } }
+            $if (k == COLL_BROADCAST || k == COLL_SCATTER) { $if (((acc[i] >&s root) & 1) == 0) { $ret 0; } }
+        }
+    }
+    $if (k == COLL_REDUCE || k == COLL_GATHER) { $if (acc[root] != full) { $ret 0; } }
+    $ret 1;
+}
+$fn: sent(c: int64, dev: int64) -> int64 {
+    $var: int64 t <- 0;
+    $for (s in 0..ctl.x.coll[c].nsteps) { $if (ctl.x.coll[c].step[s].src == dev) { t <- t + ctl.x.coll[c].step[s].bytes; } }
+    $ret t;
+}
+$fn: recvd(c: int64, dev: int64) -> int64 {
+    $var: int64 t <- 0;
+    $for (s in 0..ctl.x.coll[c].nsteps) { $if (ctl.x.coll[c].step[s].dst == dev) { t <- t + ctl.x.coll[c].step[s].bytes; } }
+    $ret t;
+}
+$fn: finish_all(c: int64) -> int64 {
+    $var: int64 guard <- 0;
+    $while (ctl.x.coll[c].state == CLS_RUNNING && guard < 400) {
+        $var: int64 rd <- ctl.x.coll[c].round;
+        $var: int64 at <- ctl.x.coll[c].attempt;
+        $for (s in 0..ctl.x.coll[c].nsteps) {
+            $if (ctl.x.coll[c].state == CLS_RUNNING && ctl.x.coll[c].step[s].round == rd && ctl.x.coll[c].step[s].done == 0) { ctl.coll_report(c, at, s, 1); }
+        }
+        guard <- guard + 1;
+    }
+    $ret ctl.x.coll[c].state;
+}
+$fn: rig() -> int64 {
+    # a CPU pool and four GPUs with peer paths (mask of devices 0..4)
+    $var: int64 cpu <- add_cpu_dev(16, 2000, 64000000000, true);
+    $for (i in 0..4) { add_gpu_dev(i, 4, 24000000000, true); }
+    $ret cpu;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    boot_ctl(91);
+    rig();
+    $var: int64 all <- 31;
+    $var: int64 gpus <- 30;
+    # ---- the shape and the dataflow of every kind over several sizes of the group (non power of two included), with every root
+    $var: Arr[int64:8] masks;
+    masks[0] <- 3; masks[1] <- 7; masks[2] <- 15; masks[3] <- 31; masks[4] <- 30; masks[5] <- 28;
+    $for (mi in 0..6) {
+        $for (k in 0..7) {
+            $for (rt in 0..2) {
+                $var: int64 root <- 0 - 1;
+                $if (rt == 1) { root <- 1; }
+                $var: int64 c <- ctl.coll_begin(k, masks[mi], root, 16777216, 1, 1);
+                $if (c < 0) { $ret 1; }
+                $if (flow_ok(c) != 1) { $ret 2 + k; }
+                $if (ctl.x.coll[c].nsteps < 1 || ctl.x.coll[c].nsteps > COLL_MAX_STEPS) { $ret 10; }
+                $if (ctl.coll_verify(c, ctl.epoch) != 0) { $ret 11; }
+                ctl.coll_release(c);
+            }
+        }
+    }
+    # ---- the cost model: latency bound sizes avoid the ring, bandwidth bound sizes take it (peer GPUs)
+    $var: int64 small <- ctl.coll_begin(COLL_ALLREDUCE, gpus, 0 - 1, 1024, 1, 1);
+    $var: int64 big <- ctl.coll_begin(COLL_ALLREDUCE, gpus, 0 - 1, 4294967296, 1, 1);
+    $if (small < 0 || big < 0) { $ret 12; }
+    $if (ctl.x.coll[small].algo == COLA_RING) { $ret 13; }
+    $if (ctl.x.coll[big].algo != COLA_RING) { $ret 14; }
+    $if (ctl.x.coll[big].est_ns <= ctl.x.coll[small].est_ns) { $ret 15; }
+    # the ring moves 2 (p - 1) / p of the vector per device
+    $var: int64 p <- pop(gpus);
+    $var: int64 d0 <- 1;
+    $if (sent(big, d0) != 2 * (p - 1) * (4294967296 / p) || recvd(big, d0) != sent(big, d0)) { $ret 16; }
+    ctl.coll_release(small);
+    ctl.coll_release(big);
+    # ---- rooted kinds: the root never receives a broadcast, every other device receives exactly the vector
+    $var: int64 bc <- ctl.coll_begin(COLL_BROADCAST, all, 2, 1048576, 1, 1);
+    $if (bc < 0 || ctl.x.coll[bc].root != 2) { $ret 17; }
+    $if (recvd(bc, 2) != 0) { $ret 18; }
+    $for (i in 0..5) { $if (i != 2 && recvd(bc, i) != 1048576) { $ret 19; } }
+    ctl.coll_release(bc);
+    # ---- a group of one device or an unusable member is refused
+    $if (ctl.coll_begin(COLL_ALLREDUCE, 1, 0 - 1, 1024, 1, 1) != ERR_UC_COLL_NO_ROUTE) { $ret 20; }
+    $if (ctl.coll_begin(COLL_ALLREDUCE, 7 | (1 <&s 12), 0 - 1, 1024, 1, 0) != ERR_UC_COLL_NO_ROUTE) { $ret 21; }
+    $if (ctl.coll_begin(99, all, 0 - 1, 1024, 1, 1) != ERR_UC_COLL_BAD || ctl.coll_begin(COLL_ALLREDUCE, all, 0 - 1, 0, 1, 1) != ERR_UC_COLL_BAD) { $ret 22; }
+    # ---- running: commands go out round by round, the round advances when all its steps are reported, the budget scratch comes back
+    $var: int64 used0 <- ctl.bud[ctl.bud_idx(1)].used;
+    $var: int64 r1 <- ctl.coll_begin(COLL_ALLREDUCE, gpus, 0 - 1, 67108864, 1, 1);
+    $if (r1 < 0 || ctl.bud[ctl.bud_idx(1)].used <= used0) { $ret 23; }
+    $var: int64 n0 <- ctl.ncmd;
+    $if (ctl.coll_start(r1, 0) != 0 || ctl.x.coll[r1].state != CLS_RUNNING || ctl.ncmd <= n0 || ctl.cmd[n0].op != OP_COPY) { $ret 24; }
+    $var: int64 st <- finish_all(r1);
+    $if (st != CLS_DONE || ctl.n2.coll_done != 1) { $ret 25; }
+    $if (ctl.bud[ctl.bud_idx(1)].used != used0) { $ret 26; }
+    $if (ctl.coll_report(r1, 0, 0, 1) != ERR_UC_COLL_BAD) { $ret 27; }
+    ctl.coll_release(r1);
+    # ---- a device drops mid-collective: the survivors continue with a new plan, the old attempt is stale, the operation ends done
+    $var: int64 r2 <- ctl.coll_begin(COLL_ALLREDUCE, gpus, 0 - 1, 67108864, 1, 1);
+    ctl.coll_start(r2, 0);
+    $var: int64 first <- 0;
+    $for (s in 0..ctl.x.coll[r2].nsteps) { $if (first == 0 && ctl.x.coll[r2].step[s].round == 0) { ctl.coll_report(r2, 0, s, 1); first <- 1; } }
+    $if (ctl.device_event(A_LO, A_HI, 2, 5, 0) != 0) { $ret 28; }
+    $if (ctl.x.coll[r2].attempt != 1 || ctl.x.coll[r2].state != CLS_RUNNING || ((ctl.x.coll[r2].live_mask >&s 2) & 1) == 1 || ctl.n2.coll_replans != 1) { $ret 29; }
+    $if (ctl.coll_report(r2, 0, 0, 1) != ERR_UC_STALE_ORDER) { $ret 30; }
+    $if (flow_ok(r2) != 1 || pop(ctl.x.coll[r2].live_mask) != 3) { $ret 31; }
+    $if (ctl.coll_verify(r2, ctl.epoch) != 0) { $ret 32; }
+    $if (finish_all(r2) != CLS_DONE) { $ret 33; }
+    ctl.coll_release(r2);
+    # without permission to shrink the operation ends with a typed code and gives its scratch back
+    $var: int64 used1 <- ctl.bud[ctl.bud_idx(1)].used;
+    $var: int64 r3 <- ctl.coll_begin(COLL_ALLREDUCE, 25, 0 - 1, 1048576, 1, 0);
+    $if (r3 < 0) { $ret 34; }
+    ctl.coll_start(r3, 0);
+    ctl.device_event(A_LO, A_HI, 3, 5, 0);
+    $if (ctl.x.coll[r3].state != CLS_FAILED || ctl.x.coll[r3].status != ERR_UC_COLL_ABORTED || ctl.bud[ctl.bud_idx(1)].used != used1) { $ret 35; }
+    ctl.coll_release(r3);
+    # a broadcast loses its only source: it fails; a reduce loses its root: the root moves
+    $var: int64 r4 <- ctl.coll_begin(COLL_BROADCAST, 19, 4, 1048576, 1, 1);
+    $if (r4 < 0) { $ret 36; }
+    ctl.coll_start(r4, 0);
+    ctl.device_event(A_LO, A_HI, 4, 5, 0);
+    $if (ctl.x.coll[r4].state != CLS_FAILED) { $ret 37; }
+    ctl.coll_release(r4);
+    ctl.device_event(A_LO, A_HI, 2, 6, 0);
+    ctl.device_event(A_LO, A_HI, 3, 6, 0);
+    ctl.device_event(A_LO, A_HI, 4, 6, 0);
+    $var: int64 r5 <- ctl.coll_begin(COLL_REDUCE, 19, 1, 1048576, 1, 1);
+    ctl.coll_start(r5, 0);
+    ctl.device_event(A_LO, A_HI, 1, 5, 0);
+    $if (ctl.x.coll[r5].state != CLS_RUNNING || ctl.x.coll[r5].root == 1 || flow_ok(r5) != 1) { $ret 38; }
+    $if (finish_all(r5) != CLS_DONE) { $ret 39; }
+    ctl.coll_release(r5);
+    # ---- a device back, a failed step is retried on a new plan, three failures end it
+    ctl.device_event(A_LO, A_HI, 1, 6, 0);
+    $var: int64 r6 <- ctl.coll_begin(COLL_ALLGATHER, 15, 0 - 1, 1048576, 1, 1);
+    $if (r6 < 0) { $ret 40; }
+    ctl.coll_start(r6, 0);
+    $if (ctl.coll_report(r6, 0, 0, 0) != 0 || ctl.x.coll[r6].attempt != 1 || ctl.x.coll[r6].state != CLS_RUNNING) { $ret 41; }
+    ctl.coll_report(r6, 1, 0, 0);
+    ctl.coll_report(r6, 2, 0, 0);
+    $if (ctl.coll_report(r6, 3, 0, 0) != ERR_UC_COLL_ABORTED || ctl.x.coll[r6].state != CLS_FAILED) { $ret 42; }
+    ctl.coll_release(r6);
+    # ---- signed plans: an altered plan and a plan of an older epoch are refused by the consumer, the tick makes a stale running plan again
+    $var: int64 r7 <- ctl.coll_begin(COLL_BROADCAST, 7, 0, 4096, 1, 1);
+    $var: int64 saved <- ctl.x.coll[r7].step[0].bytes;
+    ctl.x.coll[r7].step[0].bytes <- saved + 1;
+    $if (ctl.coll_verify(r7, ctl.epoch) != ERR_UC_DECISION_REJECTED) { $ret 43; }
+    ctl.x.coll[r7].step[0].bytes <- saved;
+    $if (ctl.coll_verify(r7, ctl.epoch) != 0) { $ret 44; }
+    ctl.coll_start(r7, 0);
+    ctl.set_epoch(ctl.epoch + 1);
+    $if (ctl.coll_verify(r7, ctl.epoch) != ERR_UC_STALE_ORDER) { $ret 45; }
+    ctl.supervise_tick(ctl.tick + 1);
+    $if (ctl.x.coll[r7].attempt != 1 || ctl.coll_verify(r7, ctl.epoch) != 0) { $ret 46; }
+    ctl.coll_release(r7);
+    # ---- a deadline ends a collective that does not finish
+    $var: int64 r8 <- ctl.coll_begin(COLL_ALLREDUCE, 15, 0 - 1, 1048576, 1, 1);
+    ctl.coll_start(r8, 3);
+    $for (i in 0..6) { ctl.supervise_tick(ctl.tick + 1); }
+    $if (ctl.x.coll[r8].state != CLS_FAILED || ctl.x.coll[r8].status != ERR_UC_TIMEOUT) { $ret 47; }
+    ctl.coll_release(r8);
+    # ---- a collective that does not fit the budgets is refused and leaves nothing behind
+    $var: int64 used2 <- ctl.bud[ctl.bud_idx(1)].used;
+    $if (ctl.coll_begin(COLL_ALLGATHER, 15, 0 - 1, 20000000000, 1, 1) != ERR_UC_BUDGET_EXCEEDED || ctl.bud[ctl.bud_idx(1)].used != used2) { $ret 48; }
+    # ---- the strict modes take the canonical tree and the same plan every time; the fast mode is deterministic too
+    ctl.set_determinism(DET_REPRODUCIBLE);
+    $var: int64 e1 <- ctl.coll_begin(COLL_ALLREDUCE, 31, 0 - 1, 16777216, 1, 1);
+    $var: uint64 g1 <- ctl.x.coll[e1].sig_lo;
+    $if (ctl.x.coll[e1].algo != COLA_TREE || ctl.x.coll[e1].root != 0) { $ret 49; }
+    ctl.coll_release(e1);
+    $var: int64 e2 <- ctl.coll_begin(COLL_ALLREDUCE, 31, 0 - 1, 16777216, 1, 1);
+    $if (ctl.x.coll[e2].algo != COLA_TREE || flow_ok(e2) != 1) { $ret 50; }
+    ctl.coll_release(e2);
+    ctl.set_determinism(DET_EXACT);
+    $var: int64 e3 <- ctl.coll_begin(COLL_REDUCE, 31, 3, 1048576, 1, 1);
+    $if (ctl.x.coll[e3].algo != COLA_TREE || ctl.x.coll[e3].root != 0) { $ret 51; }
+    ctl.coll_release(e3);
+    $if (ctl.check_invariants() != 0) { $ret 52; }
+    # the history digest is reproducible: the same sequence on a fresh controller gives the same digest
+    fresh(91);
+    rig();
+    $var: int64 x1 <- ctl.coll_begin(COLL_ALLREDUCE, gpus, 0 - 1, 1048576, 1, 1);
+    ctl.coll_start(x1, 0);
+    finish_all(x1);
+    $var: uint64 dg1 <- ctl.coll_digest();
+    fresh(91);
+    rig();
+    $var: int64 x2 <- ctl.coll_begin(COLL_ALLREDUCE, gpus, 0 - 1, 1048576, 1, 1);
+    ctl.coll_start(x2, 0);
+    finish_all(x2);
+    $if (ctl.coll_digest() != dg1) { $ret 53; }
+    $ret 0;
+}

@@ -1,0 +1,71 @@
+$lang: 6;
+# known answers: SHA-512 and Ed25519 verification. Published values (FIPS 180-4 examples, RFC 8032 section 7.1) were
+# confirmed with sha512sum and openssl; the further vectors were produced with openssl over a throwaway key.
+$import: ./expect;
+$import: ../../../vetra/vdk/vre/vlib/vndi/vpi;
+
+$fn: sha(&mut tally t, str name, &$list[uint8] input, str wanted) -> void {
+    $var: $list[uint8] d <- vndi_digest(input);
+    expect(t, name, vndi_hex(&d) == wanted);
+}
+$fn: ed(&mut tally t, str name, str key, &$list[uint8] message, str signature, bool wanted) -> void {
+    $var: $list[uint8] k <- unhex(key);
+    $var: $list[uint8] s <- unhex(signature);
+    expect(t, name, vndi_signature_verifies(&k, message, &s) == wanted);
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: tally t;
+    $var: $list[uint8] empty;
+    sha(&mut t, "sha_empty", &empty, "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e");
+    $var: $list[uint8] abc <- vndi_bytes_of("abc");
+    sha(&mut t, "sha_abc", &abc, "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f");
+    $var: $list[uint8] two <- vndi_bytes_of("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu");
+    sha(&mut t, "sha_two_blocks", &two, "8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909");
+    $var: $list[uint8] million;
+    $var: uint64 i <- 0;
+    $while (i < 1000000) { million.push(97); i <- i + 1; }
+    sha(&mut t, "sha_million", &million, "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973ebde0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b");
+    $var: $list[uint8] mb <- pattern(1);
+    sha(&mut t, "sha_len_b", &mb, "e45bf5817ddf94aa2f7a407071f0eedc6beb98f768b4cd33d1176d44d1563a45a5d7212290eb7670c6786b13591aedac86478993895e8b24e612014abaa6ba04");
+    ed(&mut t, "ed_len_b", "7c93176798b9c2b0e2c4b366b9798d7571cd2e321e25fb80a6555c739e2ebdfe", &mb, "67f8a92a573a31ad47f663e2f0cc8a975308ffdb47adb413a16885bc64addd025d42145e2fc76df8cc5775ec51368bf78c2381453ef7bc958a7f0ef2a650e30f", true);
+    $var: $list[uint8] mbbb <- pattern(111);
+    sha(&mut t, "sha_len_bbb", &mbbb, "68cffa6d0d76f309c9ce0d35280939f8e25990c43b7b086ccdf709be35b07d4ddba599541ff2b1c19d34ea49aeafb9659adb7ac3c0b078bb30a22d57fc6687ef");
+    ed(&mut t, "ed_len_bbb", "7c93176798b9c2b0e2c4b366b9798d7571cd2e321e25fb80a6555c739e2ebdfe", &mbbb, "7045b819b924af221f4d0480c52648c0e1378e718826f7c13bddc707648d2ce26863d761a219ab4189fb48893597cbc813a6396358093ea15c12f6da72d88d06", true);
+    $var: $list[uint8] mbbc <- pattern(112);
+    sha(&mut t, "sha_len_bbc", &mbbc, "d0865c524d1dddf7c23b799c413f5adcd7caefd3f66a9b49750ec81066012c25a8bcf94ddea6dc525691673097ca40e0101e897fc97218cfdb0704084e2bef4b");
+    ed(&mut t, "ed_len_bbc", "7c93176798b9c2b0e2c4b366b9798d7571cd2e321e25fb80a6555c739e2ebdfe", &mbbc, "121c2d7c168def0e7020492d4e1a86cc0966f2696c751fe3e69ee315dbf8d285b70983d026ee54b016cd9c9c20301aee332a1238f6a3db7f996f298c52415b0a", true);
+    $var: $list[uint8] mbch <- pattern(127);
+    sha(&mut t, "sha_len_bch", &mbch, "e0b6a20f1c0c88970a9340152cd5a1c1ecf3d3b8de55102741879438079473540133b812706e5dbec322c8c9523b6fc8c6d16ee626e87ad5fe3d2916afedc369");
+    ed(&mut t, "ed_len_bch", "7c93176798b9c2b0e2c4b366b9798d7571cd2e321e25fb80a6555c739e2ebdfe", &mbch, "194e988b3ccb28999be86b6a2df239622d190de375ad36249dc7fb5733ff75ea264cb353b16d796e2225d455293db37bb181d38db72da62e429f16b799195a0e", true);
+    $var: $list[uint8] mbci <- pattern(128);
+    sha(&mut t, "sha_len_bci", &mbci, "99b16f17aa0b969a5b8f08f367719d516e330ccd2660b6f0688ec031dbc783de50a1cd185a2568dba75070a2403d17d4741d163578515dfd2ff756ddfe4d47b1");
+    ed(&mut t, "ed_len_bci", "7c93176798b9c2b0e2c4b366b9798d7571cd2e321e25fb80a6555c739e2ebdfe", &mbci, "6e9b3ff579258dd2fd2f945309c5983bc645d03ad042f68628725ad321e9c11c238873acb377224f3431f2209dd4b774eff443a94025479dc4571d1c29a4da06", true);
+    $var: $list[uint8] mbcj <- pattern(129);
+    sha(&mut t, "sha_len_bcj", &mbcj, "a1556e29185778aa5991e34b8884c840d589f0fbb4b8ed590e51e9ac4eb03a008125000db2671f8fe7f485b59a77b518670078ecb41a54b4cd02a7f1d2ca4c6d");
+    ed(&mut t, "ed_len_bcj", "7c93176798b9c2b0e2c4b366b9798d7571cd2e321e25fb80a6555c739e2ebdfe", &mbcj, "640dcc881daf48b7972a421d75d5b023c2f5883863ccef596ce6414284b4a8a9d99fee905bf55b1cf98517c8ab925c722def0139ba1a357c19db2cf7559d160e", true);
+    $var: $list[uint8] mcaa <- pattern(200);
+    sha(&mut t, "sha_len_caa", &mcaa, "cca3c0276046ef9f2897bdfc3ec330f77f4959914b1462bd581b232ddb3e9aa98acf5f5a2b21c7f49d2e43721daa61a2b5cee6af6052dfeb766e66ddb0d1719c");
+    ed(&mut t, "ed_len_caa", "7c93176798b9c2b0e2c4b366b9798d7571cd2e321e25fb80a6555c739e2ebdfe", &mcaa, "c9233baa945b2745bb1829f797a06388700e4ed4c8482d519cea6830b97595146b81a9a1b9fbe4f282b5c64c88b4da73094d536bc8a6cc75a735594e31cf2402", true);
+    $var: $list[uint8] mbacd <- pattern(1023);
+    sha(&mut t, "sha_len_bacd", &mbacd, "1169362cb4ee931cdd6985640996cb911374f8c8e2cd81b5f53faf8d0a705455a718a7dfe734db639b630f161c09b04ee98c7a03442006f7a87680da1f7c9df6");
+    ed(&mut t, "ed_len_bacd", "7c93176798b9c2b0e2c4b366b9798d7571cd2e321e25fb80a6555c739e2ebdfe", &mbacd, "cc2ab4e32f85a4953f45f7aca75e973211c0eecca1028f6523d0eef879977474854bfa103bad82a322c7e64ad1267513ff7656c4a7966b06c6a2e2ff3f6e590d", true);
+    $var: $list[uint8] one <- unhex("72");
+    $var: $list[uint8] pair <- unhex("af82");
+    $var: $list[uint8] hashed <- vndi_digest(&abc);
+    ed(&mut t, "rfc_first", "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", &empty, "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b", true);
+    ed(&mut t, "rfc_second", "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", &one, "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00", true);
+    ed(&mut t, "rfc_third", "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025", &pair, "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a", true);
+    ed(&mut t, "rfc_hashed_abc", "ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf", &hashed, "dc2a4459e7369633a52b1bf277839a00201009a3efbf3ecb69bea2186c26b58909351fc9ac90b3ecfdfbc7c66431e0303dca179c138ac17ad9bef1177331a704", true);
+    # refusals
+    ed(&mut t, "wrong_message", "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", &pair, "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00", false);
+    ed(&mut t, "wrong_key", "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025", &one, "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00", false);
+    ed(&mut t, "flipped_point", "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", &one, "93a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00", false);
+    ed(&mut t, "flipped_scalar", "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", &one, "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da095ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00", false);
+    # the same equation with the scalar raised by the group order must be refused (malleability)
+    ed(&mut t, "scalar_above_order", "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", &one, "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69daf52db7415978abc61b2c2eb6aeebfca0387b2eaeb4302aeeb00d291612bb0c10", false);
+    ed(&mut t, "short_signature", "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", &one, "92a009a9", false);
+    ed(&mut t, "short_key", "3d4017c3", &one, "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00", false);
+    ed(&mut t, "key_not_canonical", "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", &one, "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00", false);
+    $ret done(&t);
+}

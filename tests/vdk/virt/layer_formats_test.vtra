@@ -1,0 +1,214 @@
+$lang: 6;
+# layer_formats_test.vtra : layers with links and extended headers, and compressed layers. The archives are built in the test: ordinary entries by the writer of
+# the file libraries, and headers it does not write by changing the type, link name and checksum of one of its headers.
+$import: ../../../vetra/others/virt/container;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/archive_bundle/common;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/archive_bundle/tar;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/compression/errors;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/compression/flate/deflate;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/compression/flate/zlib_gzip;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/compression/zstd/decoder;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/compression/zstd/encoder;
+
+$static: CompDeflate workspace;
+
+$fn: bytes_of(s: str) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.length) { out.push(s.byte_at(i)); i <- i + 1; }
+    $ret out;
+}
+
+# appends one entry made by the library writer, then gives it a type and a link name
+$fn: add(t: &mut $list[uint8], name: str, body: &$list[uint8], kind: uint8, link: str) -> void {
+    $var: Arr[uint8:4096] buf;
+    $var: TarWriter w;
+    arc_tar_writer(&w, buf[0:4096]);
+    $var: $list[uint8] n <- bytes_of(name);
+    $assert(arc_tar_add(&w, n[0:n.len()], body[0:body.len()], ARC_FILE, 0x1A4, 0) == 0);
+    buf[156] <- kind;
+    $var: uint64 i <- 0;
+    $while (i < link.length) { buf[157 + i] <- link.byte_at(i); i <- i + 1; }
+    i <- 0;
+    $while (i < 8) { buf[148 + i] <- 32; i <- i + 1; }
+    $var: uint64 sum <- 0;
+    i <- 0;
+    $while (i < 512) { sum <- sum + (buf[i] as uint64); i <- i + 1; }
+    i <- 6;
+    $while (i > 0) { i <- i - 1; buf[148 + i] <- (48 + (sum & 7)) as uint8; sum <- sum >&s 3; }
+    buf[154] <- 0;
+    i <- 0;
+    $while (i < w.pos) { t.push(buf[i]); i <- i + 1; }
+}
+
+$fn: file(t: &mut $list[uint8], name: str) -> void {
+    $var: $list[uint8] body <- [120];
+    add(t, name, &body, 48, "");
+}
+$fn: symlink(t: &mut $list[uint8], name: str, target: str) -> void {
+    $var: $list[uint8] body <- [];
+    add(t, name, &body, 50, target);
+}
+$fn: hardlink(t: &mut $list[uint8], name: str, target: str) -> void {
+    $var: $list[uint8] body <- [];
+    add(t, name, &body, 49, target);
+}
+$fn: extended(t: &mut $list[uint8], kind: uint8, text: str) -> void {
+    $var: $list[uint8] body <- bytes_of(text);
+    add(t, "extended", &body, kind, "");
+}
+
+$fn: list(t: &$list[uint8]) -> Result[LayerListing, ContainerFault] {
+    $var: $list[uint8] full <- t.clone();
+    $var: uint64 i <- 0;
+    $while (i < 1024) { full.push(0); i <- i + 1; }
+    $var: ImageLayer layer <- ImageLayer { diff_id: container_sha256_digest(&full), size_bytes: full.len() };
+    $ret container_list_layer(&layer, &full, 64);
+}
+
+$fn: refused(t: &$list[uint8]) -> bool {
+    $ret list(t).is_err();
+}
+
+$test: "links_inside_the_layer" {
+    $var: $list[uint8] t <- [];
+    file(&mut t, "bin/tool");
+    symlink(&mut t, "bin/alias", "tool");
+    symlink(&mut t, "usr/tool", "../bin/tool");
+    hardlink(&mut t, "bin/second", "bin/tool");
+    hardlink(&mut t, "bin/third", "./bin/second");
+    $var: LayerListing l <- list(&t).unwrap();
+    $assert(l.entries.len() == 5 && l.links.len() == 4);
+    $assert(!l.links[0].hard && l.links[0].path == "bin/alias" && l.links[0].target == "tool");
+    $assert(l.links[3].hard && l.links[3].target == "bin/second");
+}
+
+$test: "links_that_leave_or_mislead" {
+    $var: $list[uint8] a <- [];
+    symlink(&mut a, "x", "/etc/passwd");
+    $var: $list[uint8] b <- [];
+    symlink(&mut b, "d/x", "../../outside");
+    # an entry under a link, before and after it
+    $var: $list[uint8] c <- [];
+    symlink(&mut c, "d", "e");
+    file(&mut c, "d/f");
+    $var: $list[uint8] d <- [];
+    file(&mut d, "d/f");
+    symlink(&mut d, "d", "e");
+    # one link through another: lexically inside, in fact outside
+    $var: $list[uint8] e <- [];
+    symlink(&mut e, "second", "first/..");
+    symlink(&mut e, "first", ".");
+    $var: $list[uint8] f <- [];
+    symlink(&mut f, "x", "a");
+    symlink(&mut f, "x", "b");
+    $var: $list[uint8] g <- [];
+    file(&mut g, "x");
+    symlink(&mut g, "x", "a");
+    # hard links name earlier files only
+    $var: $list[uint8] h <- [];
+    hardlink(&mut h, "x", "later");
+    file(&mut h, "later");
+    $var: $list[uint8] i <- [];
+    symlink(&mut i, "s", "a");
+    hardlink(&mut i, "x", "s");
+    $var: $list[uint8] j <- [];
+    file(&mut j, "x");
+    hardlink(&mut j, "y", "../x");
+    $assert(refused(&a) && refused(&b) && refused(&c) && refused(&d));
+    $assert(refused(&e) && refused(&f) && refused(&g));
+    $assert(refused(&h) && refused(&i) && refused(&j));
+    # devices and sparse files stay refused
+    $var: $list[uint8] k <- [];
+    $var: $list[uint8] none <- [];
+    add(&mut k, "dev", &none, 51, "");
+    $var: $list[uint8] m <- [];
+    add(&mut m, "sparse", &none, 83, "");
+    $assert(refused(&k) && refused(&m));
+}
+
+$test: "extended_headers" {
+    $var: $list[uint8] t <- [];
+    extended(&mut t, 120, "20 path=a/very/long\n13 mtime=1.5\n");
+    file(&mut t, "short");
+    extended(&mut t, 76, "gnu/long/name");
+    extended(&mut t, 75, "name");
+    symlink(&mut t, "cut", "cut");
+    extended(&mut t, 103, "14 comment=ab\n");
+    file(&mut t, "plain");
+    $var: LayerListing l <- list(&t).unwrap();
+    $assert(l.entries.len() == 3 && l.entries[0].path == "a/very/long" && l.entries[2].path == "plain");
+    $assert(l.links.len() == 1 && l.links[0].path == "gnu/long/name" && l.links[0].target == "name");
+    # a path that climbs out is judged like any entry name
+    $var: $list[uint8] a <- [];
+    extended(&mut a, 120, "14 path=../up\n");
+    file(&mut a, "short");
+    # a size record, a wrong length, a header with nothing after it, a global path and two paths
+    $var: $list[uint8] b <- [];
+    extended(&mut b, 120, "10 size=9\n");
+    file(&mut b, "short");
+    $var: $list[uint8] c <- [];
+    extended(&mut c, 120, "99 path=a\n");
+    file(&mut c, "short");
+    $var: $list[uint8] d <- [];
+    extended(&mut d, 120, "10 path=a\n");
+    $var: $list[uint8] e <- [];
+    extended(&mut e, 103, "10 path=a\n");
+    file(&mut e, "short");
+    $var: $list[uint8] f <- [];
+    extended(&mut f, 76, "one");
+    extended(&mut f, 120, "10 path=a\n");
+    file(&mut f, "short");
+    $var: $list[uint8] g <- [];
+    extended(&mut g, 75, "target");
+    file(&mut g, "short");
+    $assert(refused(&a) && refused(&b) && refused(&c) && refused(&d));
+    $assert(refused(&e) && refused(&f) && refused(&g));
+}
+
+$fn: record(data: &$list[uint8]) -> ImageLayer {
+    $ret ImageLayer { diff_id: container_sha256_digest(data), size_bytes: data.len() };
+}
+
+$fn: sample() -> $list[uint8] {
+    $var: $list[uint8] t <- [];
+    $var: uint64 i <- 0;
+    # compresses far better than the first guess of room
+    $while (i < 600000) { t.push((i // 5000) as uint8); i <- i + 1; }
+    $ret t;
+}
+
+$test: "gzip_layer" {
+    $var: $list[uint8] plain <- sample();
+    $var: Arr[uint8:65536] buf;
+    $var: uint64 n <- 0;
+    $assert(compress_gzip_compress(&mut workspace, plain[0:plain.len()], buf[0:65536], 6, 0, &mut n) == 0);
+    $var: $list[uint8] packed <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { packed.push(buf[i]); i <- i + 1; }
+    $assert(container_layer_compression(&packed) == LayerCompression::Gzip);
+    $var: ImageLayer stored <- record(&packed);
+    $var: str diff <- container_sha256_digest(&plain);
+    $var: $list[uint8] out <- container_unpack_layer(&stored, &packed, diff, 1048576).unwrap();
+    $assert(out.len() == plain.len() && out[599999] == plain[599999]);
+    $assert(container_unpack_layer(&stored, &packed, diff, 100000).unwrap_err().detail == "layer compression");
+    $assert(container_unpack_layer(&stored, &packed, stored.diff_id, 1048576).unwrap_err().detail == "layer diff_id");
+    packed[n - 1] <- packed[n - 1] ^ 1;
+    $assert(container_unpack_layer(&stored, &packed, diff, 1048576).unwrap_err().detail == "layer digest");
+}
+
+$test: "zstd_and_plain_layers" {
+    $var: $list[uint8] plain <- sample();
+    $var: Arr[uint8:65536] buf;
+    $var: uint64 n <- 0;
+    $assert(compress_zstd_compress(plain[0:plain.len()], buf[0:65536], 3, true, &n) == 0);
+    $var: $list[uint8] packed <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { packed.push(buf[i]); i <- i + 1; }
+    $assert(container_layer_compression(&packed) == LayerCompression::Zstd);
+    $var: ImageLayer stored <- record(&packed);
+    $var: str diff <- container_sha256_digest(&plain);
+    $assert(container_unpack_layer(&stored, &packed, diff, 1048576).unwrap().len() == plain.len());
+    $var: ImageLayer same <- record(&plain);
+    $assert(container_unpack_layer(&same, &plain, diff, 1048576).is_err());
+}

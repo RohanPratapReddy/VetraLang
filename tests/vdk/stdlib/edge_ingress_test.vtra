@@ -1,0 +1,111 @@
+$lang: 6;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/edge_ingress/vpi;
+
+$test: "rotation_and_weighted_choice" {
+    $var: Arr[LbTarget:3] t;
+    $assert(lb_target_init(&t[0], lb_hash("a", 1), 5) == 0 && lb_target_init(&t[1], lb_hash("b", 1), 1) == 0 && lb_target_init(&t[2], lb_hash("c", 1), 1) == 0);
+    $var: Arr[uint64:3] seen;
+    seen[0] <- 0; seen[1] <- 0; seen[2] <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 run <- 0;
+    $var: uint64 longest <- 0;
+    $while (i < 70) {
+        $assert(lb_pick_rotation(t[0:3], 0, &c) == 0);
+        seen[c] += 1;
+        $if (c == 0) { run += 1; $if (run > longest) { longest <- run; } } $else { run <- 0; }
+        i += 1;
+    }
+    $assert(seen[0] == 50 && seen[1] == 10 && seen[2] == 10 && longest < 5);
+    t[0].inflight <- 9;
+    $assert(lb_pick_two_choices(t[0:2], 0, 0, &c) == 0 && c == 1);
+    t[0].active <- 10; t[1].active <- 1; t[2].active <- 3;
+    $assert(lb_pick_fewest_connections(t[0:3], 0, &c) == 0 && c == 1);
+    $assert(lb_pick_weighted(t[0:3], 6, 0, &c) == 0 && c == 2);
+    t[0].weight <- 0; t[1].weight <- 0; t[2].weight <- 0;
+    $assert(lb_pick_rotation(t[0:3], 0, &c) == ERR_EDGE_NO_HEALTHY_UPSTREAMS);
+    $assert(lb_pick_two_choices(t[0:3], 77, 0, &c) == ERR_EDGE_NO_HEALTHY_UPSTREAMS);
+}
+
+$test: "lookup_table_and_ejection" {
+    $var: Arr[LbTarget:4] t;
+    $var: Arr[uint64:4] next;
+    $var: Arr[uint32:503] table;
+    $var: Arr[uint64:4] seen;
+    $var: uint64 i <- 0;
+    $var: Arr[uint8:1] name;
+    $while (i < 4) { name[0] <- (i + 65) as uint8; lb_target_init(&t[i], lb_hash(name[0:1], 7), 1); seen[i] <- 0; i += 1; }
+    $assert(lb_table_build(t[0:4], table[0:503], next[0:4], 0) == 0);
+    i <- 0;
+    $while (i < 503) { seen[table[i]] += 1; i += 1; }
+    $assert(seen[0] >= 125 && seen[0] <= 126 && seen[3] >= 125 && seen[3] <= 126);
+    $assert(lb_table_build(t[0:4], table[0:500], next[0:4], 0) == ERR_EDGE_INVALID_CONFIG);
+    $var: LbHealthPolicy p;
+    lb_health_policy_default(&p);
+    i <- 0;
+    $while (i < 4) { $assert(!lb_report_status(t[0:4], 2, 503, &p, 1000)); i += 1; }
+    $assert(lb_report_status(t[0:4], 2, 503, &p, 1000) && t[2].ejected_until == 31000);
+    $var: uint64 c <- 0;
+    i <- 0;
+    $while (i < 200) { $assert(lb_table_pick(table[0:503], t[0:4], i * 977, 2000, &c) == 0 && c != 2); i += 1; }
+    lb_report_probe(&t[0], &p, false); lb_report_probe(&t[0], &p, false); lb_report_probe(&t[0], &p, false);
+    $assert(!t[0].healthy);
+    # below half healthy, health is ignored
+    t[1].healthy <- false;
+    $assert(lb_panic(t[0:4], 2000));
+    lb_report_probe(&t[0], &p, true); lb_report_probe(&t[0], &p, true);
+    $assert(t[0].healthy && !lb_panic(t[0:4], 2000));
+}
+
+$test: "bucket_and_windows" {
+    $var: Arr[RlEntry:8] entries;
+    $var: RlPolicy p <- RlPolicy { strategy: RL_TOKEN_BUCKET, limit: 3, per_second: 1, window_ms: 0 };
+    $var: RlLimiter r;
+    $assert(rl_init(&r, entries[0:8], &p, 5) == 0);
+    $var: RlDecision d;
+    $assert(rl_acquire(&r, "k", 3, 1000, &d) == 0 && d.remaining == 0);
+    $assert(rl_acquire(&r, "k", 1, 1500, &d) == ERR_EDGE_RATE_LIMIT_EXCEEDED && d.retry_after_ms == 500);
+    $assert(rl_acquire(&r, "k", 1, 2000, &d) == 0);
+    $assert(rl_acquire(&r, "k", 4, 9000, &d) == ERR_EDGE_RATE_LIMIT_EXCEEDED && d.retry_after_ms == RL_NEVER);
+    # new keys cannot push out an entry that has not recovered
+    $var: Arr[uint8:2] key;
+    $var: uint64 i <- 0;
+    key[0] <- 'x';
+    $while (i < 7) { key[1] <- i as uint8; $assert(rl_acquire(&r, key[0:2], 3, 2000, &d) == 0); i += 1; }
+    key[1] <- 99;
+    $assert(rl_acquire(&r, key[0:2], 1, 2000, &d) == ERR_EDGE_RATE_LIMIT_EXCEEDED);
+    $assert(rl_acquire(&r, "k", 1, 2000, &d) == ERR_EDGE_RATE_LIMIT_EXCEEDED);
+    $assert(rl_acquire(&r, key[0:2], 1, 60000, &d) == 0);
+    p.strategy <- RL_FIXED_WINDOW; p.limit <- 10; p.window_ms <- 1000;
+    $assert(rl_init(&r, entries[0:8], &p, 5) == 0);
+    $assert(rl_acquire(&r, "k", 10, 500, &d) == 0);
+    $assert(rl_acquire(&r, "k", 1, 999, &d) == ERR_EDGE_RATE_LIMIT_EXCEEDED && d.retry_after_ms == 1);
+    $assert(rl_acquire(&r, "k", 10, 1000, &d) == 0);
+    p.strategy <- RL_SLIDING_WINDOW;
+    $assert(rl_init(&r, entries[0:8], &p, 5) == 0);
+    $assert(rl_acquire(&r, "k", 10, 500, &d) == 0);
+    $assert(rl_acquire(&r, "k", 1, 1000, &d) == ERR_EDGE_RATE_LIMIT_EXCEEDED && d.retry_after_ms == 100);
+    $assert(rl_acquire(&r, "k", 1, 1100, &d) == 0);
+    $assert(rl_acquire(&r, "k", 10, 5000, &d) == 0);
+}
+
+$test: "filter_rules_are_checked_and_written" {
+    $var: Arr[FwRule:2] r;
+    $var: Arr[uint64:2] order;
+    $var: Arr[uint8:600] out;
+    $var: uint64 n <- 0;
+    r[0] <- FwRule { priority: 20, source: "", destination: "", port: 0, protocol: 0, action: FW_DROP, states: 0, interface: "", per_second: 0 };
+    r[1] <- FwRule { priority: 10, source: "10.1.2.3/8", destination: "", port: 443, protocol: FW_STREAM, action: FW_ACCEPT, states: 1, interface: "eth0", per_second: 100 };
+    $assert(fw_rules_write("edge", r[0:2], order[0:2], out[0:600], &n) == 0);
+    $assert(net_find(out[0:n], "iifname \"eth0\" ip saddr 10.0.0.0/8 tcp dport 443 ct state new limit rate 100/second accept\n    drop\n  }", 0) >= 0);
+    $assert(fw_rules_write("edge; flush ruleset", r[0:2], order[0:2], out[0:600], &n) == ERR_EDGE_INVALID_CONFIG);
+    r[1].interface <- "a\" accept";
+    $assert(fw_rules_write("edge", r[0:2], order[0:2], out[0:600], &n) == ERR_EDGE_INVALID_CONFIG);
+    r[1].interface <- "";
+    r[1].source <- "10.0.0.0/8 accept";
+    $assert(fw_rules_write("edge", r[0:2], order[0:2], out[0:600], &n) == ERR_EDGE_INVALID_CONFIG);
+    r[1] <- FwRule { priority: 20, source: "", destination: "", port: 0, protocol: 0, action: FW_ACCEPT, states: 0, interface: "", per_second: 0 };
+    $var: uint64 at <- 0;
+    $assert(fw_rules_check(r[0:2], &at) == ERR_EDGE_FIREWALL_RULE_CONFLICT && at == 20);
+    $assert(fw_rules_apply(out[0:n]) == ERR_EDGE_NOT_SUPPORTED);
+}

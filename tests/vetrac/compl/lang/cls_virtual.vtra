@@ -1,0 +1,23 @@
+$cls: ($name <- "Shape") {
+    $attr: sides: int64 = 0;
+    $mtd: area() -> int64 { $ret 0; }
+    $mtd: describe() -> int64 { $ret $cslf.area() + $cslf.sides; }
+}
+$cls: ($name <- "Square"; $parent <- "Shape") {
+    $attr: edge: int64 = 4;
+    $mtd: area() -> int64 { $ret $cslf.edge * $cslf.edge; }
+}
+$cls: ($name <- "Tri"; $parent <- "Shape") {
+    $attr: base: int64 = 6;
+    $mtd: area() -> int64 { $ret $cslf.base * 2; }
+}
+$fn: total(s: &Shape) -> int64 { $ret s.area() + 1000; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Square sq;
+    $var: Tri tr;
+    $var: Shape sh;
+    $var: &Shape r1 <- &sq;
+    $var: &Shape r2 <- &tr;
+    $var: int64 r <- r1.area() + r2.area() + sh.area() + sq.describe();
+    $ret r + total(r2) - 1000;
+}

@@ -1,0 +1,21 @@
+# inheritance statements with chosen members and a depth, "$_" members of the declaring class
+$cls: Account {
+    if $pcls { $idep:set <- 2; $iht::$all; $iht:$attr{ _limit; }; };
+    $var: int64 balance;
+    $var: int64 _limit;
+    $var: int64 $_seed;
+    $mtd: $init(initial: int64) { $cslf.balance <- initial; $cslf._limit <- 7; $cslf.$_seed <- 1; }
+    $mtd: get() -> int64 { $ret $cslf.balance + $cslf.$_seed; }
+    $mtd: $_secret() -> int64 { $ret $cslf.$_seed; }
+}
+$cls: ($name <- "Savings"; $parent <- "Account") {
+    if $chcls { $iht{ $mtd: get; $attr: balance; $attr: _limit; } };
+    $var: int64 rate;
+    $mtd: $init(initial: int64) { $super.$init(initial); $cslf.rate <- 2; }
+    $mtd: both() -> int64 { $ret $cslf.balance + $cslf.rate + $cslf._limit; }
+}
+$main: {
+    $var: Account a <- Account(1);
+    $var: Savings s <- Savings(5);
+    $sys_exit(s.both() + s.get() + a.$_secret() + a.$_seed);
+}

@@ -1,0 +1,34 @@
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit(ARCH_X86_4, 4, 256);
+    $var: int64 as <- vmmu_as_create(m, g_tok, ARCH_X86_4, 1);
+    $var: int64 asid <- as_asid(m, as);
+    $var: Arr[int64:4] o;
+    $var: ptr out <- (&o) as ptr;
+    $var: int64 c <- 0;
+    $while (c < 4) { tlb_insert(m, c, asid, 0x10000000, 77, CLASS_4K, PERM_R | PERM_W, 0); tlb_insert(m, c, asid, 0x20000000, 88, CLASS_2M, PERM_R, 0); c <- c + 1; }
+    $if (!tlb_lookup(m, 2, asid, 0x10000abc, out) || load_i64(out) != 77) { $ret 1; }
+    $if (!tlb_lookup(m, 3, asid, 0x20000000 + 0x1FFFFF, out) || load_i64(out + 8) != CLASS_2M) { $ret 2; }
+    $if (tlb_lookup(m, 3, asid + 1, 0x10000abc, out)) { $ret 3; }
+    # a shootdown in steps: the initiator is clean at once, the others keep the old translation until they service the request
+    $var: int64 seq <- shoot_post(m, 0, asid, 0x10000000, 4096, SK_PAGE);
+    $if (tlb_holds(m, 0, asid, 0x10000000)) { $ret 4; }
+    $if (!tlb_holds(m, 1, asid, 0x10000000) || !tlb_holds(m, 3, asid, 0x10000000)) { $ret 5; }
+    $if (shoot_acked(m, 0, seq)) { $ret 6; }
+    shoot_service(m, 1);
+    $if (tlb_holds(m, 1, asid, 0x10000000) || !tlb_holds(m, 2, asid, 0x10000000)) { $ret 7; }
+    $if (shoot_acked(m, 0, seq)) { $ret 8; }
+    shoot_service(m, 2); shoot_service(m, 3);
+    $if (!shoot_acked(m, 0, seq) || tlb_holds(m, 3, asid, 0x10000000)) { $ret 9; }
+    $if (shoot_service(m, 3)) { $ret 10; }
+    # the 2 MiB entry was not in the range and stays
+    $if (!tlb_holds(m, 2, asid, 0x20000000)) { $ret 11; }
+    # complete protocol, asid wide and all
+    $if (shoot_all(m, 1, asid, 0, 0, SK_ASID) != 0) { $ret 12; }
+    c <- 0;
+    $var: int64 live <- 0;
+    $while (c < 4) { live <- live + tlb_valid_count(m, c); c <- c + 1; }
+    $if (live != 0) { $ret 13; }
+    $ret 0;
+}

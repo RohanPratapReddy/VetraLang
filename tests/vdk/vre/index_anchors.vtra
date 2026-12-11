@@ -1,0 +1,88 @@
+$lang: 6;
+# a signed index snapshot of the package tool's form checked against the registry-index anchors of a trust file
+$import: ../../../vetra/vdk/vre/foundation/layout/status;
+$import: ../../../vetra/vdk/vre/foundation/files/confined;
+$import: ../../../vetra/vdk/vre/settings/policy/documents;
+$import: ../../../vetra/vdk/vre/delivery/integrity/digest;
+$import: ../../../vetra/vdk/vre/delivery/integrity/index_snapshot;
+$import: ../../../vetra/vdk/vre/vlib/_base/crypto/ciphers_signatures_rng;
+$import: ../../../vetra/vdk/vre/vlib/vndi/foundation;
+$import: ./expect;
+$import: ./tree_fixture;
+
+$const: str INDEX <- "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n";
+
+$fn: hex(&$list[uint8] bytes) -> str {
+    $var: $list[uint8] out;
+    $var: uint64 i <- 0;
+    $while (i < bytes.len()) {
+        $var: uint8 high <- bytes[i] // 16;
+        $var: uint8 low <- bytes[i] % 16;
+        $if (high < 10) { out.push(48 + high); } $else { out.push(87 + high); }
+        $if (low < 10) { out.push(48 + low); } $else { out.push(87 + low); }
+        i <- i + 1;
+    }
+    $ret vndi_list_str(&out);
+}
+
+# the public key of a fixture signer
+$fn: public_of(uint64 which) -> $list[uint8] {
+    $var: Ed25519Signer signer <- fx_signer(which);
+    $ret signer.public_key();
+}
+
+# the snapshot line of the index under the signer, with an optional end
+$fn: line(uint64 which, str package, uint64 sequence, &$list[uint8] index, uint64 until) -> $list[uint8] {
+    $var: str digest <- vre_digest_hex(index);
+    $var: $list[uint8] message <- vndi_bytes_of(vre_snapshot_message(package, sequence, digest, until));
+    $var: $list[uint8] signature <- fx_signature(which, &message);
+    $var: $list[uint8] key <- public_of(which);
+    $var: str s <- fx_join(fx_join("vpkg-index ", package), fx_join(" ", str_from_u64(sequence)));
+    s <- fx_join(s, fx_join(" sha256:", digest));
+    $if (until > 0) { s <- fx_join(s, fx_join(" until=", str_from_u64(until))); }
+    s <- fx_join(s, fx_join(" ", hex(&key)));
+    s <- fx_join(s, fx_join(" ", fx_join(hex(&signature), "\n")));
+    $ret vndi_bytes_of(s);
+}
+
+$fn: check(str trust, str registry, str package, &$list[uint8] index, &$list[uint8] snapshot, uint64 sequence, str digest) -> int64 {
+    $var: VreSnapshot seen <- VreSnapshot { sequence: sequence, digest: digest, until: 0 };
+    $var: VreSnapshot out;
+    $ret vre_index_snapshot_check(trust, registry, package, index, snapshot, FX_NOW, &seen, &mut out);
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Tally t;
+    $var: str yaml <- "version: 2\nanchors:\n  - kind: registry-index\n    name: official\n    key: \"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\"\n";
+    $var: $list[uint8] raw <- vndi_bytes_of(yaml);
+    $var: str trust <- "";
+    expect(&mut t, vre_trust_document(&raw, &mut trust) == VRE_OK && trust.contains("anchor.official="), "trust file with an anchor");
+    $var: $list[uint8] index <- vndi_bytes_of(INDEX);
+    $var: $list[uint8] other <- vndi_bytes_of("another index\n");
+    $var: str digest <- vre_digest_hex(&index);
+    $var: $list[uint8] good <- line(FX_SIGNER, "demo", 3, &index, 0);
+    expect(&mut t, vre_snapshot_message("demo", 3, "ab", 0) == "vetra-vpkg-index name:demo seq:3 sha256:ab" && vre_snapshot_message("demo", 3, "ab", 9) == "vetra-vpkg-index name:demo seq:3 sha256:ab until:9", "signed text of the package tool");
+    $var: VreSnapshot none <- VreSnapshot { sequence: 0, digest: "", until: 0 };
+    $var: VreSnapshot out;
+    expect(&mut t, vre_index_snapshot_check(trust, "official", "demo", &index, &good, FX_NOW, &none, &mut out) == VRE_OK && out.sequence == 3 && out.digest == digest, "signed by the anchor");
+    expect(&mut t, check(trust, "official", "demo", &other, &good, 0, "") == VRE_E_TRUST, "other index bytes");
+    expect(&mut t, check(trust, "official", "other", &index, &good, 0, "") == VRE_E_TRUST, "snapshot of another package");
+    expect(&mut t, check(trust, "mirror", "demo", &index, &good, 0, "") == VRE_E_TRUST, "registry without an anchor");
+    expect(&mut t, check(trust, "offic", "demo", &index, &good, 0, "") == VRE_E_TRUST, "a shorter registry name is another registry");
+    $var: $list[uint8] stranger <- line(FX_STRANGER, "demo", 3, &index, 0);
+    expect(&mut t, check(trust, "official", "demo", &index, &stranger, 0, "") == VRE_E_TRUST, "a key that is no anchor");
+    expect(&mut t, check(trust, "official", "demo", &index, &good, 3, digest) == VRE_OK && check(trust, "official", "demo", &index, &good, 2, "x") == VRE_OK, "same or newer than seen");
+    expect(&mut t, check(trust, "official", "demo", &index, &good, 4, digest) == VRE_E_TRUST, "older than seen");
+    expect(&mut t, check(trust, "official", "demo", &index, &good, 3, vre_digest_hex(&other)) == VRE_E_TRUST, "two indexes under one sequence");
+    $var: $list[uint8] open <- line(FX_SIGNER, "demo", 3, &index, FX_NOW + 1);
+    $var: $list[uint8] ended <- line(FX_SIGNER, "demo", 3, &index, FX_NOW);
+    expect(&mut t, check(trust, "official", "demo", &index, &open, 0, "") == VRE_OK && check(trust, "official", "demo", &index, &ended, 0, "") == VRE_E_TRUST, "end of a snapshot");
+    # the signature covers the sequence: the number alone cannot be raised
+    $var: $list[uint8] raised <- vndi_bytes_slice(&good, 0, good.len());
+    expect(&mut t, raised[16] == '3', "place of the sequence");
+    raised[16] <- '4';
+    expect(&mut t, check(trust, "official", "demo", &index, &raised, 0, "") == VRE_E_TRUST, "changed sequence");
+    $var: $list[uint8] cut <- vndi_bytes_slice(&good, 0, good.len() - 1);
+    expect(&mut t, check(trust, "official", "demo", &index, &cut, 0, "") == VRE_E_TRUST, "line without its end");
+    $ret expect_end(&t);
+}

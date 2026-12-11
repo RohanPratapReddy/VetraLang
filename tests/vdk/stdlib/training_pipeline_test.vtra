@@ -1,0 +1,50 @@
+$lang: 6;
+# the loss graph, the simplex projection, the low rank update and the reverse tape give the same values after index conversions
+$import: ../../../vetra/vdk/vre/vlib/stdlib/ml_dl/deep_learning/base/training/vpi;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/ml_dl/deep_learning/base/tensors/vpi;
+
+$fn:"near"(float64 a, float64 b) -> bool { $ret a - b < 0.000001 && b - a < 0.000001; }
+
+$test: "loss_graph_and_cycle" {
+    $var: Arr[float64:3] val;
+    $var: Arr[int64:2] src;
+    $var: Arr[int64:2] dst;
+    $var: Arr[float64:2] ew;
+    $var: Arr[int64:6] work;
+    $var: float64 out <- 0.0;
+    val[0] <- 2.0; val[1] <- 3.0; val[2] <- 0.0;
+    src[0] <- 0; dst[0] <- 2; ew[0] <- 2.0;
+    src[1] <- 1; dst[1] <- 2; ew[1] <- 1.0;
+    $assert(trn_loss_pipeline(3, val[0:3], 2, src[0:2], dst[0:2], ew[0:2], work[0:6], 2, &out) == 0 && near(out, 7.0));
+    src[1] <- 2; dst[1] <- 0;
+    $assert(trn_loss_pipeline(3, val[0:3], 2, src[0:2], dst[0:2], ew[0:2], work[0:6], 2, &out) == ERR_TRN_LOSS_GRAPH_CYCLE);
+}
+
+$test: "simplex_projection_and_low_rank_update" {
+    $var: Arr[float64:2] w;
+    $var: Arr[float64:2] work;
+    w[0] <- 0.5; w[1] <- 0.9;
+    $assert(trn_constraint_project(w[0:2], 2, 1.0, 0.0, work[0:2]) == 0);
+    $assert(near(w[0], 0.3) && near(w[1], 0.7));
+    $var: Arr[float64:2] base;
+    $var: Arr[float64:2] a;
+    $var: Arr[float64:1] b;
+    $var: Arr[float64:2] out;
+    base[0] <- 1.0; base[1] <- 1.0; a[0] <- 2.0; a[1] <- 3.0; b[0] <- 5.0;
+    $assert(trn_lora_apply(base[0:2], 1, 2, a[0:2], b[0:1], 1, 1.0, out[0:2]) == 0);
+    $assert(near(out[0], 11.0) && near(out[1], 16.0));
+}
+
+$test: "square_has_twice_the_value_as_gradient" {
+    $var: Arr[int64:4] ops;
+    $var: Arr[int64:4] ia;
+    $var: Arr[int64:4] ib;
+    $var: Arr[float64:4] val;
+    $var: Arr[float64:4] grad;
+    $var: int64 n <- 0;
+    $assert(dlc_tape_node(ops[0:4], ia[0:4], ib[0:4], val[0:4], &n, DLC_OP_LEAF, 0, 0, 3.0) == 0);
+    $assert(dlc_tape_node(ops[0:4], ia[0:4], ib[0:4], val[0:4], &n, DLC_OP_MUL, 0, 0, 0.0) == 0);
+    $assert(dlc_backward(ops[0:4], ia[0:4], ib[0:4], val[0:4], grad[0:4], n, 1) == 0);
+    $assert(near(val[1], 9.0) && near(grad[0], 6.0));
+    $assert(dlc_tape_node(ops[0:4], ia[0:4], ib[0:4], val[0:4], &n, DLC_OP_NEG, 5, 0, 0.0) == ERR_DLC_SHAPE_MISMATCH);
+}
