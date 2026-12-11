@@ -48,6 +48,12 @@ $const: int64 OP_PATH <- 143;
 $const: int64 OP_WADD <- 150;
 $const: int64 OP_WSUB <- 151;
 $const: int64 OP_WMUL <- 152;
+# "(a, b) <-- (1, 2)": a group assignment from the names on the left to the values on the right
+$const: int64 OP_LGROUP <- 153;
+# "(1, 2) --> (a, b)": the same, written with the values on the left
+$const: int64 OP_RGROUP <- 154;
+# "((a, b), (c, d)) <--- ((1, 2), (3, 4))": the nested form
+$const: int64 OP_NEST <- 155;
 # a compound assignment is OP_COMPOUND + the code of its operator
 $const: int64 OP_COMPOUND <- 1000;
 
@@ -204,11 +210,15 @@ $fn: lex_escape(ptr cx, ptr lx, ptr s, int64 p) -> int64 {
 $fn: lex_string(ptr cx, ptr lx, ptr s, int64 n, int64 start) -> void {
     $var: ptr b <- buf_new(cx, 32);
     $var: int64 p <- start + 1;
+    # a docstring is written with three quotes on each side and may hold line breaks
+    $var: bool triple <- byte_at(s, start + 1) == 34 && byte_at(s, start + 2) == 34;
+    $if (triple) { p <- start + 3; }
     $loop {
         $if (p >= n) { lex_fail(cx, lx, start, "unterminated_string", "unterminated string literal"); }
         $var: int64 c <- byte_at(s, p);
-        $if (c == 34) { p <- p + 1; $break; }
-        $if (c == 10) { lex_fail(cx, lx, p, "unterminated_string", "line break inside a string literal"); }
+        $if (triple && c == 34 && byte_at(s, p + 1) == 34 && byte_at(s, p + 2) == 34) { p <- p + 3; $break; }
+        $if (!triple && c == 34) { p <- p + 1; $break; }
+        $if (!triple && c == 10) { lex_fail(cx, lx, p, "unterminated_string", "line break inside a string literal"); }
         $if (c == 92) { c <- lex_escape(cx, lx, s, p + 1); p <- rd(lx, LX_POS); } $else { p <- p + 1; }
         buf_byte(cx, b, c);
     }
@@ -398,10 +408,18 @@ $fn: lex_punct(ptr cx, ptr lx, ptr s, int64 p) -> void {
     $var: int64 f <- 0;
     $if (e != 0) { f <- byte_at(s, p + 3); }
     $if (c == 60) {
+        # the group marks come first: "<--" and "<---" begin with "<-", which is OP_ASSIGN
+        $if (d == 45 && e == 45) { $if (f == 45) { punct(lx, s, p, 4, OP_NEST); } $else { punct(lx, s, p, 3, OP_LGROUP); } $ret; }
         $if (d == 45) { punct(lx, s, p, 2, OP_ASSIGN); $ret; }
         $if (d == 38 && e == 115) { $if (f == 61) { punct(lx, s, p, 4, OP_COMPOUND + OP_SHL); } $else { punct(lx, s, p, 3, OP_SHL); } $ret; }
         $if (d == 61) { punct(lx, s, p, 2, OP_LE); $ret; }
         $if (d == 60 || d == 38) { lex_fail(cx, lx, p, "unsupported_construct", "this operator is not part of mvc (shifts are <&s and >&s)"); }
+    }
+    $if (c == 45) {
+        $if (d == 45 && e == 62) { punct(lx, s, p, 3, OP_RGROUP); $ret; }
+        $if (d == 62) { punct(lx, s, p, 2, OP_ARROW); $ret; }
+        $if (d == 37) { punct(lx, s, p, 2, OP_WSUB); $ret; }
+        $if (d == 61) { punct(lx, s, p, 2, OP_COMPOUND + 45); $ret; }
     }
     $if (c == 62) {
         $if (d == 38 && e == 115) { $if (f == 61) { punct(lx, s, p, 4, OP_COMPOUND + OP_SHR); } $else { punct(lx, s, p, 3, OP_SHR); } $ret; }
@@ -412,11 +430,6 @@ $fn: lex_punct(ptr cx, ptr lx, ptr s, int64 p) -> void {
         $if (d == 37) { punct(lx, s, p, 2, OP_WADD); $ret; }
         $if (d == 61) { punct(lx, s, p, 2, OP_COMPOUND + 43); $ret; }
         $if (d == 43) { lex_fail(cx, lx, p, "unsupported_construct", "++ is not part of mvc"); }
-    }
-    $if (c == 45) {
-        $if (d == 62) { punct(lx, s, p, 2, OP_ARROW); $ret; }
-        $if (d == 37) { punct(lx, s, p, 2, OP_WSUB); $ret; }
-        $if (d == 61) { punct(lx, s, p, 2, OP_COMPOUND + 45); $ret; }
     }
     $if (c == 42) {
         $if (d == 37) { punct(lx, s, p, 2, OP_WMUL); $ret; }

@@ -2987,3 +2987,42 @@ $enum: E { A <- 1; B <- 1; }
 # [$sync]: [$all]
 $enum: E { M1 <- 0; M2 <- 1; }
 $fn: main() -> int32 { $var: E e <- 7 as E; $ret 42; }
+=== group_count_mismatch | bad_group |
+# [$sync]: [$all]
+$fn: main() -> int32 { $var: int32 a <- 0; $var: int32 b <- 0; (a, b) <-- (1, 2, 3); $ret 42; }
+=== group_nested_unbalanced | bad_group |
+# [$sync]: [$all]
+$fn: main() -> int32 { $var: int32 a <- 0; $var: int32 b <- 0; ((a, b)) <--- (1, 2); $ret 42; }
+=== group_target_not_place | not_assignable |
+# [$sync]: [$all]
+$fn: main() -> int32 { (1, 2) <-- (3, 4); $ret 42; }
+=== group_constant_target | assign_to_constant |
+# [$sync]: [$all]
+$const: int32:N <- 1;
+$fn: main() -> int32 { $var: int32 a <- 0; (a, N) <-- (1, 2); $ret 42; }
+=== named_constant_no_value | expected_token |
+# [$sync]: [$all]
+$const: $name <- "N";
+$fn: main() -> int32 { $ret 42; }
+=== generic_type_square | unsupported_construct |
+# [$sync]: [$all]
+$var: Box[int64] item;
+=== generic_type_brace | expected_name |
+# [$sync]: [$all]
+$var: Box{int64} item;
+=== quoted_enum_unknown | unknown_name |
+# [$sync]: [$all]
+$enum: E { M1 <- 0; }
+$fn: main() -> int32 { $var: int32 v <- "E"::Nope as int32; $ret v; }
+=== quoted_path_not_enum | unsupported_construct |
+# [$sync]: [$all]
+$struct: S { int32 a; }
+$fn: main() -> int32 { $var: int32 v <- "S"::a as int32; $ret v; }
+=== size_of_with_argument | expected_token |
+# [$sync]: [$all]
+$struct: P { int32 a; }
+$fn: main() -> int32 { $ret size_of[P](3) as int32; }
+=== dollar_void_returns_value | no_value |
+# [$sync]: [$all]
+$fn: nothing() -> $void { $ret; }
+$fn: main() -> int32 { $var: int32 v <- nothing(); $ret v; }

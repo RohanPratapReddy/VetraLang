@@ -1,0 +1,54 @@
+# [$sync]: [$all]
+$lang: 6;
+# flags: --float=scalar
+# status: 42
+# the alternative spellings of the conventions: a type first, a bare name, a value on the left of ->, group assignments, named and
+# quoted constants, "name: type" fields, "int32[4]" and "int32{4}" arrays, "$struct:" field types, $ named structures, a zero sized
+# structure with size_of[T](), "$void" results, a docstring, and quoted enum paths
+$const: int32: ANSWER <- 32;
+$const: $name <- "NAMED" <- 10;
+$struct: Pair { a: int32; b: int32; }
+$struct: Grid { int32[4] flat; int32{2} pair; }
+$struct: Outer { $struct: Pair inner; }
+$struct: $state_a { $type_id: uint32; $tier: uint8; }
+$struct: $state_empty {}
+$enum: Choice { M1 <- 0; M2 <- 1; M3 <- 2; }
+$fn: nothing() -> $void { $ret; }
+$fn: quoted() -> int32 { $ret "Choice"::M3 as int32; }
+$fn: dollared() -> int32 { $ret $enum:"Choice"::M3 as int32; }
+$fn: main() -> int32 {
+    """a docstring as the first statement of the body states what the function is for"""
+    int32 count = 10;
+    float64 rate <- 0.05;
+    $if (rate != 0.05) { $ret 5; }
+    $var: int32 a <- 0;
+    $var: int32 b <- 0;
+    $var: int32 c <- 0;
+    $var: int32 d <- 0;
+    (a, b, c, d) <-- (1, 2, 3, 4);
+    ((a, b), (c, d)) <--- ((5, 6), (7, 8));
+    (9, 10, 11, 12) --> (a, b, c, d);
+    42 -> count;
+    out = count;
+    $if (out != 42) { $ret 1; }
+    $if (a + b + c + d != 42) { $ret 2; }
+    nothing();
+    $var: Pair p;
+    p.a <- 1;
+    p.b <- 2;
+    $var: Outer o;
+    o.inner.a <- 3;
+    o.inner.b <- 4;
+    $var: Grid g;
+    g.flat[3] <- 5;
+    g.pair[1] <- 6;
+    $var: $state_a s;
+    s.$type_id <- 7;
+    s.$tier <- 8;
+    $if (size_of[$state_empty]() != 0 || align_of[$state_empty]() < 1) { $ret 3; }
+    $if (quoted() != 2 || dollared() != 2) { $ret 4; }
+    $var: int32 total <- ANSWER + NAMED + p.a + p.b + o.inner.a + o.inner.b + g.flat[3] + g.pair[1];
+    # 32 + 10 + 1 + 2 + 3 + 4 + 5 + 6
+    $if (total != 63) { $ret 6; }
+    $ret 42;
+}

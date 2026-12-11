@@ -707,6 +707,14 @@ $fn: lower_expression(ptr cx, ptr n, ptr want) -> ptr {
     $if (k == NE_BOOL) { $ret constant(cx, t_bool(cx), rd(n, N_A), 0); }
     $if (k == NE_FLOAT) { $ret float_literal(cx, n); }
     $if (k == NE_STR) {
+        # a text that names a module level constant is that constant: "$const: int32:N <- 42;" is read back as "N"
+        $var: int64 q <- sym_intern(cx, rdp(n, N_A), rd(n, N_B));
+        $var: ptr g <- global_find(cx, q);
+        $if (g as int64 != 0 && rd(g, G_KIND) == GK_CONST) {
+            $var: ptr named <- node(cx, rdp(n, N_TOK), NE_NAME, rdp(n, N_TOK));
+            wr(named, N_A, q);
+            $ret lower_name(cx, named);
+        }
         $var: int64 s <- add_string(cx, rdp(n, N_A), rd(n, N_B));
         $ret temporary(cx, t_ptr(cx), ir_value(cx, at, IR_STRING, s, 0, 0, 8));
     }

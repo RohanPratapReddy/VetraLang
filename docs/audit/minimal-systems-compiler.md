@@ -1485,3 +1485,43 @@ reachable by reference.
 `run/trap_forged.vtra` forged an out-of-range enum with `(argc + 6) as Side`, which the enum cast rule now refuses. It forges the value
 through `$unsafe` raw memory instead (`store_u8` through `&s` cast to `ptr`), so it still builds cleanly and still traps with status 101 on the
 exhaustive `$match`.
+
+## 2026-12-10: the alternative spellings (Stage 1)
+
+Twenty-one spellings of the conventions now compile, and each lowers to a node that was already there: the parser and the lexer changed,
+the middle end only where a group must materialise temporaries. `mvc` rebuilds itself byte for byte, the gap check passes 21/21 for this
+stage and 5/5 for the refusals of the pass before, the `-S` output of 88 run tests is byte identical to the binary before it, and the test
+suite gains `run/spellings.vtra` and eleven refusal cases.
+
+| Form | Written | Lowered to |
+| :--- | :--- | :--- |
+| a type first, `=` declaring a new name | `int32 count = 42;`, `float64 rate <- 0.05;`, `$struct: P p <- ...` | `ND_VAR` with its type; `parse_type_first` |
+| a bare declaration, type taken from the value | `out = 42;` | `ND_VAR` with no type (`inferred_type` takes the value's type) |
+| a value on the left of the arrow | `42 -> a;` | `NS_ASSIGN` with the sides swapped |
+| a group assignment | `(a, b) <-- (1, 2);`, `(1, 2) --> (a, b);`, `((a, b), (c, d)) <--- ((1, 2), (3, 4));` | `NS_PAIR_ASSIGN`: every right side lowered into a temporary first, then every target stored (`lower_pair_assign`) |
+| a constant named in quotes | `$const: $name <- "N" <- 42;` | `ND_CONST` whose name is the interned text |
+| a colon between the type and the name | `$const: int32:N <- 42;` | `parse_binding` takes the optional `:` |
+| a constant read by its quoted name | `$const:"N"`, `"N"` | `NE_NAME` of the interned text; a text that names a module constant at lowering is that constant |
+| a field named first | `a: int32;` | `ND_PARAM` with the same field record |
+| an array type in brackets or braces | `int32[4] v;`, `int32{4} v;` | `NT_ARRAY`, the spelling of `Arr[int32:4]` |
+| a structure named in a type position | `$struct: I i;` | `NT_NAME` of the structure |
+| `$`-prefixed type and field names | `$struct: $state_a { $type_id: uint32; $tier: uint8; }` | the `$` stays part of the symbol; `s.$type_id` reads it back |
+| a zero sized structure | `$struct: $state_empty {}` | size 0, `size_of[T]()` and `align_of[T]()` answer 0 and 1 |
+| a `$`-prefixed type in a type position | `$var: $state_empty e;` | `NT_NAME`, only for a type the program declared |
+| a result of `$void` | `$fn: nothing() -> $void` | the same node `void` produces |
+| a docstring | `"""doc"""` or `"doc"` as the first statement of a body | nothing; the lexer reads the triple quoted text and `parse_block` drops it |
+| a quoted enum path | `"E"::M3`, `$enum:"E"::M3` | `NE_PATH` of the interned text |
+
+Two details worth their own note. `text_alone` decides whether a text at the head of a body is documentation or a value: a text that a
+call, a path, a field or an index follows is a value (`"f"()`, `"E"::M3`), anything else is documentation. And `at_type_word` accepts a
+`$word` as a type only when a `$struct`, `$union` or `$enum` declaration of that name has already been read, so a keyword that reaches
+`parse_type` keeps the diagnostic it had (`$list[int64]` is still refused as a generic type, not read as a structure).
+
+Groups are the one form with real lowering: all values of one level are lowered into temporaries, left to right and before any store, so
+that `(a, b) <-- (b, a)` swaps without a temporary of the program's own, and a nested level recurses with the same rule. A count
+mismatch, a nested level on one side only, a target that is no place and a target that is a constant are refused (`bad_group`,
+`not_assignable`, `assign_to_constant`).
+
+The refusal cases are `group_count_mismatch`, `group_nested_unbalanced`, `group_target_not_place`, `group_constant_target`,
+`named_constant_no_value`, `generic_type_square`, `generic_type_brace`, `quoted_enum_unknown`, `quoted_path_not_enum`,
+`size_of_with_argument` and `dollar_void_returns_value`.

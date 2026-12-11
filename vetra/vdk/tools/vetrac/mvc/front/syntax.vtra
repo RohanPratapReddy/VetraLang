@@ -70,6 +70,8 @@ $const: int64 NE_ANY <- 74;
 $const: int64 NE_TIME <- 75;
 # "$task_group(count) { }", "$shield { }", "$detach storage <- call;", "$backpressure channel;"
 $const: int64 NS_GROUP <- 76;
+# "(a, b) <-- (1, 2)": a group assignment, the targets on one side and the values on the other
+$const: int64 NS_PAIR_ASSIGN <- 80;
 $const: int64 NS_SHIELD <- 77;
 $const: int64 NS_DETACH <- 78;
 $const: int64 NS_BACK <- 79;
@@ -542,6 +544,20 @@ $fn: parse_abi_name(ptr cx, ptr ps) -> bool {
     $if (rd(cx, X_TARGET) != TARGET_X86_64) { fail(cx, at, "unsupported_target", "sysv64 and win64 are conventions of x86_64; other targets have \"C\" only"); }
     $ret str_eq(w, "win64");
 }
+# whether the $-prefixed word at the cursor names a type the program declared with a leading $ ("$struct: $state_empty {}"). Until that
+# declaration is read the word is no type, so a keyword that reaches parse_type keeps its own diagnostic
+$fn: at_type_word(ptr cx, ptr ps) -> bool {
+    $var: int64 sym <- tok_val(ps);
+    $var: ptr decls <- rdp(cx, X_DECLS);
+    $var: int64 i <- 0;
+    $while (i < list_len(decls)) {
+        $var: ptr d <- list_get(decls, i) as ptr;
+        $var: int64 k <- rd(d, N_KIND);
+        $if (rd(d, N_A) == sym && (k == ND_STRUCT || k == ND_UNION || k == ND_ENUM)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
 $fn: parse_type(ptr cx, ptr ps) -> ptr {
     $var: ptr at <- tok(ps);
     enter(cx, ps);
@@ -614,11 +630,42 @@ $fn: parse_type(ptr cx, ptr ps) -> ptr {
         expect(cx, ps, 58, ": of Arr[type:count]");
         wrp(n, N_B, parse_expr(cx, ps));
         expect(cx, ps, 93, "] of Arr[type:count]");
+    } $else $if (tok_kind(ps) == T_WORD && (at_word(cx, ps, "$void") || (at_word(cx, ps, "$struct") && rd(tok(ps) + TK_BYTES, TK_KIND) == T_PUNCT && rd(tok(ps) + TK_BYTES, TK_VAL) == 58))) {
+        # "$void" is the result type of a function that answers nothing; "$struct: Name" names a structure in a type position
+        $if (at_word(cx, ps, "$void")) {
+            advance(ps);
+            n <- node(cx, ps, NT_NAME, at);
+            wr(n, N_A, sym_of(cx, "void"));
+        } $else {
+            advance(ps);
+            advance(ps);
+            n <- node(cx, ps, NT_NAME, at);
+            $if (tok_kind(ps) == T_STR) { wr(n, N_A, sym_intern(cx, tok_val(ps) as ptr, rd(tok(ps), TK_FLAGS))); }
+            $else $if (tok_kind(ps) == T_IDENT) { wr(n, N_A, tok_val(ps)); }
+            $else { fail(cx, tok(ps), "expected_type", "a structure name is expected after $struct:"); }
+            advance(ps);
+        }
     } $else $if (tok_kind(ps) == T_IDENT) {
         n <- node(cx, ps, NT_NAME, at);
         wr(n, N_A, tok_val(ps));
         advance(ps);
-        $if (at_punct(ps, 91) || at_punct(ps, 60)) { fail(cx, tok(ps), "unsupported_construct", "generic types are not part of mvc (arrays are Arr[type:count])"); }
+        # "int32[4]" and "int32{4}" are the array type Arr[int32:4]. A brace follows the result type of a function header, so a brace
+        # count must be a literal number to be one; anything else in the brackets is a generic type, refused
+        $if (at_punct(ps, 91) || (at_punct(ps, 123) && rd(tok(ps) + TK_BYTES, TK_KIND) == T_INT)) {
+            $var: int64 close <- 93;
+            $if (at_punct(ps, 123)) { close <- 125; }
+            $var: ptr open <- tok(ps);
+            $var: ptr count_tok <- open + TK_BYTES;
+            $var: ptr shut <- count_tok + TK_BYTES;
+            $if (rd(count_tok, TK_KIND) != T_INT || rd(shut, TK_KIND) != T_PUNCT || rd(shut, TK_VAL) != close) { fail(cx, open, "unsupported_construct", "generic types are not part of mvc (arrays are Arr[type:count], int32[4] or int32{4})"); }
+            advance(ps);
+            $var: ptr count <- parse_expr(cx, ps);
+            expect(cx, ps, close, "] or } after the count of an array type");
+            $var: ptr a <- node(cx, ps, NT_ARRAY, at);
+            wrp(a, N_A, n);
+            wrp(a, N_B, count);
+            n <- a;
+        }
     } $else $if (tok_kind(ps) == T_STR) {
         # a version of a struct is named in quotes: "Name.x.y.z"
         n <- node(cx, ps, NT_NAME, at);
@@ -626,6 +673,11 @@ $fn: parse_type(ptr cx, ptr ps) -> ptr {
         advance(ps);
     } $else $if (at_punct(ps, 38) || at_punct(ps, OP_ANDAND)) {
         fail(cx, at, "borrow_stored", "a reference stands only as the type of a parameter, a local variable or a result, and there are no references to references");
+    } $else $if (tok_kind(ps) == T_WORD && at_type_word(cx, ps)) {
+        # "$state_empty": a structure the program declared with a leading $, as the conventions name state structures
+        n <- node(cx, ps, NT_NAME, at);
+        wr(n, N_A, tok_val(ps));
+        advance(ps);
     } $else $if (tok_kind(ps) == T_WORD) {
         refuse_word(cx, ps);
     } $else {
@@ -825,7 +877,8 @@ $fn: parse_postfix(ptr cx, ptr ps) -> ptr {
         } $else $if (accept(ps, 46)) {
             $var: ptr n <- node(cx, ps, NE_FIELD, at);
             wrp(n, N_A, v);
-            wr(n, N_B, expect_name(cx, ps));
+            # a field may be named with a leading $ ("$type_id"), which expect_name does not take
+            $if (tok_kind(ps) == T_WORD) { wr(n, N_B, field_name(cx, ps)); } $else { wr(n, N_B, expect_name(cx, ps)); }
             taller(cx, n, v);
             v <- n;
         } $else { $break; }
@@ -857,12 +910,20 @@ $fn: parse_primary(ptr cx, ptr ps) -> ptr {
         $ret n;
     }
     $if (k == T_STR) {
-        # a text before "(" names a function, as a version "name.x.y.z" has to be written
+        # a text before "(" names a function, as a version "name.x.y.z" has to be written; after "::" it names an enum
         $var: ptr after <- at + TK_BYTES;
         $if (rd(after, TK_KIND) == T_PUNCT && rd(after, TK_VAL) == 40) {
             $var: ptr n <- node(cx, ps, NE_NAME, at);
             wr(n, N_A, sym_intern(cx, tok_val(ps) as ptr, rd(at, TK_FLAGS)));
             advance(ps);
+            $ret n;
+        }
+        $if (rd(after, TK_KIND) == T_PUNCT && rd(after, TK_VAL) == OP_PATH) {
+            $var: ptr n <- node(cx, ps, NE_PATH, at);
+            wr(n, N_A, sym_intern(cx, tok_val(ps) as ptr, rd(at, TK_FLAGS)));
+            advance(ps);
+            advance(ps);
+            wr(n, N_B, expect_name(cx, ps));
             $ret n;
         }
         $var: ptr n <- node(cx, ps, NE_STR, at);
@@ -903,9 +964,28 @@ $fn: parse_primary(ptr cx, ptr ps) -> ptr {
             $if (at_word(cx, ps, "$alignof")) { kind <- NE_ALIGNOF; }
             advance(ps);
             $var: ptr n <- node(cx, ps, kind, at);
-            expect(cx, ps, 40, "(");
+            expect(cx, ps, 40, "( of $sizeof");
             wrp(n, N_B, parse_type(cx, ps));
             expect(cx, ps, 41, ")");
+            $ret n;
+        }
+        # "$const:"N"" names a constant in quotes; "$enum:"E"::M3" names an enum and one of its variants
+        $var: ptr sep <- at + TK_BYTES;
+        $if ((at_word(cx, ps, "$const") || at_word(cx, ps, "$enum")) && rd(sep, TK_KIND) == T_PUNCT && rd(sep, TK_VAL) == 58 && rd(sep + TK_BYTES, TK_KIND) == T_STR) {
+            $var: bool variant <- at_word(cx, ps, "$enum");
+            advance(ps);
+            advance(ps);
+            $var: int64 q <- sym_intern(cx, tok_val(ps) as ptr, rd(tok(ps), TK_FLAGS));
+            advance(ps);
+            $if (variant) {
+                $if (!accept(ps, OP_PATH)) { fail(cx, tok(ps), "expected_token", ":: and a variant after $enum:\"E\""); }
+                $var: ptr n <- node(cx, ps, NE_PATH, at);
+                wr(n, N_A, q);
+                wr(n, N_B, expect_name(cx, ps));
+                $ret n;
+            }
+            $var: ptr n <- node(cx, ps, NE_NAME, at);
+            wr(n, N_A, q);
             $ret n;
         }
         # $fn: "name"(...) is the call written out
@@ -950,6 +1030,20 @@ $fn: parse_primary(ptr cx, ptr ps) -> ptr {
             expect(cx, ps, 44, ", before the field name");
             wr(n, N_A, expect_name(cx, ps));
             expect(cx, ps, 41, ")");
+            $ret n;
+        }
+        $if (at_word(cx, ps, "size_of") || at_word(cx, ps, "align_of")) {
+            # "size_of[T]()" is the same question as "$sizeof(T)"
+            $var: int64 kind <- NE_SIZEOF;
+            $if (at_word(cx, ps, "align_of")) { kind <- NE_ALIGNOF; }
+            advance(ps);
+            $var: ptr n <- node(cx, ps, kind, at);
+            expect(cx, ps, 91, "[ of size_of[T]()");
+            wrp(n, N_B, parse_type(cx, ps));
+            expect(cx, ps, 93, "] of size_of[T]()");
+            $if (!at_punct(ps, 40)) { fail(cx, tok(ps), "expected_token", "size_of[T]() takes no argument: write the empty parentheses"); }
+            advance(ps);
+            expect(cx, ps, 41, ") of size_of[T]()");
             $ret n;
         }
         $var: int64 s <- tok_val(ps);
@@ -998,7 +1092,18 @@ $fn: parse_binding(ptr cx, ptr ps, int64 kind, ptr at) -> ptr {
     $if (at_word(cx, ps, "$semaphore")) { maker <- "$semaphore"; }
     $if (at_word(cx, ps, "$interval")) { maker <- "$interval"; }
     $var: bool channel <- at_word(cx, ps, "$chan");
+    # "$const: $name <- "N" <- 42": the constant is named in quotes, as the changes name it
+    $if (accept_name_word(cx, ps)) {
+        $var: ptr nx <- tok(ps) + TK_BYTES;
+        $if (tok_kind(ps) != T_STR || rd(nx, TK_KIND) != T_PUNCT || rd(nx, TK_VAL) != OP_ASSIGN) { fail(cx, tok(ps), "expected_token", "a name in quotes and its value: $name <- \"N\" <- value"); }
+        wr(n, N_A, quoted_name(cx, ps));
+        advance(ps);
+        wrp(n, N_C, parse_expr(cx, ps));
+        $ret n;
+    }
     $if (!untyped) { wrp(n, N_B, parse_reference_type(cx, ps)); }
+    # "$const: int32:N <- 1": a colon may stand between the type and the name
+    accept(ps, 58);
     wr(n, N_A, expect_name(cx, ps));
     $if (channel && rd(rdp(n, N_B), N_KIND) == NT_CHAN && rd(rdp(n, N_B), N_B) == 0) {
         $if (!accept(ps, OP_ASSIGN)) { fail(cx, tok(ps), "expected_token", "a channel states its room: $chan[T, cap: N], or <- $chan::new(N)"); }
@@ -1015,12 +1120,22 @@ $fn: parse_binding(ptr cx, ptr ps, int64 kind, ptr at) -> ptr {
     $if (untyped && rd(n, N_C) == 0) { fail(cx, at, "missing_type", "a variable without a value needs a type"); }
     $ret n;
 }
+# whether the text at the cursor stands alone as a statement: it is documentation, which generates nothing. A text that a call or a path
+# follows ("f"()) is a value, not documentation
+$fn: text_alone(ptr cx, ptr ps) -> bool {
+    $var: ptr nx <- tok(ps) + TK_BYTES;
+    $if (rd(nx, TK_KIND) != T_PUNCT) { $ret true; }
+    $var: int64 v <- rd(nx, TK_VAL);
+    $ret v != 40 && v != OP_PATH && v != 46 && v != 91;
+}
 $fn: parse_block(ptr cx, ptr ps) -> ptr {
     $var: ptr at <- expect(cx, ps, 123, "{");
     enter(cx, ps);
     $var: ptr n <- node(cx, ps, NS_BLOCK, at);
     $var: ptr cell <- alloc(cx, 16);
     wr(ps, PS_DEPTH, rd(ps, PS_DEPTH) + 1);
+    # a text alone as the first statement of a body documents it and generates nothing
+    $if (tok_kind(ps) == T_STR && text_alone(cx, ps)) { advance(ps); }
     $loop {
         $if (at_punct(ps, 125)) { $break; }
         $if (tok_kind(ps) == T_EOF) { fail(cx, at, "expected_token", "this block is not closed"); }
@@ -1516,9 +1631,153 @@ $fn: saved_register_bit(ptr cx, ptr at, ptr r) -> int64 {
     $if (starts_with(r, "x19") || starts_with(r, "x2") || starts_with(r, "s")) { fail(cx, at, "bad_assembly", "clobbering preserved registers is supported on x86_64 only"); }
     $ret 0;
 }
+# "(a, b) <-- (1, 2)": whether the parenthesised group at the cursor is followed by a group mark. Only the token scan looks ahead; the
+# parse itself happens in parse_group_assignment
+$fn: group_follows(ptr cx, ptr ps) -> bool {
+    $var: ptr t <- tok(ps);
+    $var: int64 depth <- 0;
+    $var: int64 i <- 0;
+    $while (i < 4096) {
+        $var: int64 k <- rd(t, TK_KIND);
+        $if (k == T_EOF) { $ret false; }
+        $if (k == T_PUNCT) {
+            $var: int64 v <- rd(t, TK_VAL);
+            $if (v == 40) { depth <- depth + 1; }
+            $else $if (v == 41) { depth <- depth - 1; $if (depth == 0) { $var: ptr nx <- t + TK_BYTES; $ret rd(nx, TK_KIND) == T_PUNCT && (rd(nx, TK_VAL) == OP_LGROUP || rd(nx, TK_VAL) == OP_RGROUP || rd(nx, TK_VAL) == OP_NEST); } }
+            $else $if (v == 59 || v == 123 || v == 125) { $ret false; }
+        }
+        t <- t + TK_BYTES;
+        i <- i + 1;
+    }
+    $ret false;
+}
+# the names or values of one level of a group: "a" or "(a, b)" or "((a, b), (c, d))"
+$fn: parse_group_side(ptr cx, ptr ps, ptr owner) -> ptr {
+    $if (!at_punct(ps, 40)) {
+        $var: ptr cell <- alloc(cx, 16);
+        $var: ptr item <- node(cx, ps, NE_ITEM, tok(ps));
+        wrp(item, N_A, parse_expr(cx, ps));
+        taller(cx, owner, rdp(item, N_A));
+        chain(cell, item);
+        $ret rd(cell, 0) as ptr;
+    }
+    advance(ps);
+    $var: ptr cell <- alloc(cx, 16);
+    $loop {
+        $var: ptr item <- node(cx, ps, NE_ITEM, tok(ps));
+        $if (at_punct(ps, 40) && group_side_nested(cx, ps)) { $var: ptr inner <- node(cx, ps, NE_ITEM, tok(ps)); wrp(inner, N_A, parse_group_side(cx, ps, owner)); chain(cell, inner); }
+        $else { wrp(item, N_A, parse_expr(cx, ps)); taller(cx, owner, rdp(item, N_A)); chain(cell, item); }
+        $if (!accept(ps, 44)) { $break; }
+    }
+    expect(cx, ps, 41, ") of the group");
+    $ret rd(cell, 0) as ptr;
+}
+# whether a "(" at the cursor opens one level of a group rather than an expression
+$fn: group_side_nested(ptr cx, ptr ps) -> bool {
+    $var: ptr t <- tok(ps) + TK_BYTES;
+    $var: int64 depth <- 1;
+    $var: int64 i <- 0;
+    $while (i < 4096) {
+        $var: int64 k <- rd(t, TK_KIND);
+        $if (k == T_EOF) { $ret false; }
+        $if (k == T_PUNCT) {
+            $var: int64 v <- rd(t, TK_VAL);
+            $if (v == 40) { depth <- depth + 1; }
+            $else $if (v == 41) { depth <- depth - 1; $if (depth == 0) { $ret true; } }
+            $else $if (v == 59 || v == 123 || v == 125) { $ret false; }
+        }
+        t <- t + TK_BYTES;
+        i <- i + 1;
+    }
+    $ret false;
+}
+# "(a, b, c) <-- (10, 12, 20)", "(10, 12, 20) --> (a, b, c)" and "((a, b), (c, d)) <--- ((10, 12), (15, 5))": every value on the right is
+# lowered before any name is stored, so that a swap needs no temporary of its own
+$fn: parse_group_assignment(ptr cx, ptr ps, ptr at) -> ptr {
+    enter(cx, ps);
+    $var: ptr n <- node(cx, ps, NS_PAIR_ASSIGN, at);
+    $var: ptr left <- parse_group_side(cx, ps, n);
+    $var: int64 mark <- tok_val(ps);
+    $if (!at_punct(ps, OP_LGROUP) && !at_punct(ps, OP_RGROUP) && !at_punct(ps, OP_NEST)) { fail(cx, tok(ps), "bad_group", "a group takes values from a group: (a, b) <-- (1, 2), (1, 2) --> (a, b) or ((a, b), (c, d)) <--- ((1, 2), (3, 4))"); }
+    advance(ps);
+    $var: ptr right <- parse_group_side(cx, ps, n);
+    # the arrow decides which side names the places: "<--" and "<---" take the names on the left, "-->", the values on the left
+    $if (mark == OP_RGROUP) { wrp(n, N_A, right); wrp(n, N_B, left); }
+    $else { wrp(n, N_A, left); wrp(n, N_B, right); }
+    taller(cx, n, rdp(n, N_A));
+    taller(cx, n, rdp(n, N_B));
+    end_statement(cx, ps);
+    leave(ps);
+    $ret n;
+}
+# whether the name at the cursor is a type: a basic type or a declared $struct/$union/$enum. Only reads the table, so it is safe before
+# the first layout
+$fn: names_a_type(ptr cx, int64 sym) -> bool {
+    $var: ptr g <- global_find(cx, sym);
+    $ret g as int64 != 0 && rd(g, G_KIND) == GK_TYPE;
+}
+# "int32 count = 42;", "float64 rate <- 0.05;" and "$struct: P p <- P(...)": a new variable declared with its type first. The type is
+# followed by a name and then "=" (a new name) or "<-"
+$fn: at_type_first(ptr cx, ptr ps) -> bool {
+    $var: int64 k <- tok_kind(ps);
+    $var: bool typed <- false;
+    $if (k == T_IDENT) { typed <- names_a_type(cx, tok_val(ps)); }
+    $else $if (k == T_WORD) { typed <- at_word(cx, ps, "$struct"); }
+    $if (!typed) { $ret false; }
+    # a type alone as the expression of a statement ("P(x);") or a path ("P::a") is not a declaration
+    $var: ptr t <- tok(ps) + TK_BYTES;
+    $if (typed && k == T_IDENT) {
+        $if (rd(t, TK_KIND) == T_PUNCT && (rd(t, TK_VAL) == 40 || rd(t, TK_VAL) == OP_PATH || rd(t, TK_VAL) == 91 || rd(t, TK_VAL) == 123 || rd(t, TK_VAL) == 46 || rd(t, TK_VAL) == 59 || rd(t, TK_VAL) == 61)) { $ret false; }
+    }
+    $if (rd(t, TK_KIND) != T_IDENT) { $ret false; }
+    $var: ptr after <- t + TK_BYTES;
+    $if (rd(after, TK_KIND) != T_PUNCT) { $ret false; }
+    $var: int64 o <- rd(after, TK_VAL);
+    $ret o == OP_ASSIGN || o == 61;
+}
+# "out = 42;" with no type: a new variable whose type is the type of its value. An assignment to a name that exists stays "<-"
+$fn: at_bare_declaration(ptr cx, ptr ps) -> bool {
+    $if (tok_kind(ps) != T_IDENT) { $ret false; }
+    $var: ptr nx <- tok(ps) + TK_BYTES;
+    $if (rd(nx, TK_KIND) != T_PUNCT || rd(nx, TK_VAL) != 61) { $ret false; }
+    $ret local_find(cx, tok_val(ps)) as int64 == 0 && global_find(cx, tok_val(ps)) as int64 == 0;
+}
+$fn: parse_type_first(ptr cx, ptr ps, ptr at) -> ptr {
+    $var: ptr n <- node(cx, ps, ND_VAR, at);
+    $if (at_word(cx, ps, "$struct")) {
+        advance(ps);
+        expect(cx, ps, 58, ": after $struct in a declaration");
+        $var: ptr t <- node(cx, ps, NT_NAME, tok(ps));
+        $if (tok_kind(ps) != T_IDENT && tok_kind(ps) != T_STR) { fail(cx, tok(ps), "expected_type", "a name is expected after $struct:"); }
+        $if (tok_kind(ps) == T_STR) { wr(t, N_A, sym_intern(cx, tok_val(ps) as ptr, rd(tok(ps), TK_FLAGS))); }
+        $else { wr(t, N_A, tok_val(ps)); }
+        advance(ps);
+        wrp(n, N_B, t);
+    } $else {
+        wrp(n, N_B, parse_reference_type(cx, ps));
+    }
+    wr(n, N_A, expect_name(cx, ps));
+    $if (!accept(ps, OP_ASSIGN) && !accept(ps, 61)) { fail(cx, tok(ps), "expected_token", "= or <- after the name of the variable"); }
+    wrp(n, N_C, parse_expr(cx, ps));
+    end_statement(cx, ps);
+    $ret n;
+}
+$fn: parse_bare_declaration(ptr cx, ptr ps, ptr at) -> ptr {
+    $var: ptr n <- node(cx, ps, ND_VAR, at);
+    wr(n, N_A, expect_name(cx, ps));
+    $if (!accept(ps, 61)) { fail(cx, tok(ps), "expected_token", "= after the name of the variable"); }
+    wrp(n, N_C, parse_expr(cx, ps));
+    end_statement(cx, ps);
+    $ret n;
+}
 $fn: parse_statement(ptr cx, ptr ps) -> ptr {
     $var: ptr at <- tok(ps);
     $if (at_punct(ps, 123)) { $ret parse_block(cx, ps); }
+    # a group assignment: "(a, b) <-- (1, 2)", "(1, 2) --> (a, b)", "((a, b), (c, d)) <--- ((1, 2), (3, 4))"
+    $if (at_punct(ps, 40) && group_follows(cx, ps)) { $ret parse_group_assignment(cx, ps, at); }
+    # "int32 count = 42;" and "out = 42;": a new variable, its type first or taken from its value
+    $if (at_type_first(cx, ps)) { $ret parse_type_first(cx, ps, at); }
+    $if (at_bare_declaration(cx, ps)) { $ret parse_bare_declaration(cx, ps, at); }
     $if (at_change(cx, ps)) { fail(cx, at, "unsupported_construct", "@struct and @fn changes stand between the declarations of a module"); }
     $if (tok_kind(ps) == T_WORD) {
         $if (accept_word(cx, ps, "$var")) { $var: ptr n <- parse_binding(cx, ps, ND_VAR, at); end_statement(cx, ps); $ret n; }
@@ -1602,6 +1861,14 @@ $fn: parse_statement(ptr cx, ptr ps) -> ptr {
         wrp(n, N_TOK, advance(ps));
         $if (op >= OP_COMPOUND) { wr(n, N_C, op - OP_COMPOUND); }
         wrp(n, N_B, parse_expr(cx, ps));
+    } $else $if (tok_kind(ps) == T_PUNCT && tok_val(ps) == OP_ARROW) {
+        # "42 -> a": the value on the left, the name that takes it on the right, which is the same statement as "a <- 42"
+        wr(n, N_KIND, NS_ASSIGN);
+        wrp(n, N_TOK, advance(ps));
+        wrp(n, N_A, parse_expr(cx, ps));
+        wrp(n, N_B, e);
+        end_statement(cx, ps);
+        $ret n;
     } $else $if (at_punct(ps, 61)) {
         fail(cx, tok(ps), "expected_token", "assignment is written with <-");
     }
@@ -1746,22 +2013,50 @@ $fn: parse_parameters(ptr cx, ptr ps) -> ptr {
     expect(cx, ps, 41, ") of the parameter list");
     $ret rdp(cell, 0);
 }
-# "attributes type name;" of a struct or union
+# "attributes type name;" of a struct or union, also "attributes name: type;"
 $fn: parse_member(ptr cx, ptr ps) -> ptr {
     $var: ptr fa <- parse_attributes(cx, ps);
-    $if (tok_kind(ps) == T_WORD && !at_word(cx, ps, "$fn")) { refuse_word(cx, ps); }
+    $if (tok_kind(ps) == T_WORD && !at_word(cx, ps, "$fn") && !at_word(cx, ps, "$struct") && !field_name_word(cx, ps)) { refuse_word(cx, ps); }
     $var: ptr f <- node(cx, ps, ND_PARAM, tok(ps));
     wrp(f, N_ATTR, fa);
-    wrp(f, N_B, parse_type(cx, ps));
-    # written before a field, @abi belongs to its function pointer type (a table of firmware services)
-    $if (fa as int64 != 0 && (rd(fa, AT_BITS) & ATTR_WIN64) != 0) {
-        $if (rd(rdp(f, N_B), N_KIND) != NT_FN) { fail(cx, rdp(fa, AT_TOKEN), "bad_attribute", "@abi stands before a function pointer"); }
-        wr(rdp(f, N_B), N_A, 1);
+    # "name: type" and "$type_id: u32" read the name first when the name is followed by a colon
+    $var: ptr nx <- tok(ps) + TK_BYTES;
+    $var: bool named <- (tok_kind(ps) == T_IDENT || field_name_word(cx, ps)) && rd(nx, TK_KIND) == T_PUNCT && rd(nx, TK_VAL) == 58;
+    $if (named) {
+        wr(f, N_A, field_name(cx, ps));
+        advance(ps);
+        wrp(f, N_B, parse_type(cx, ps));
+    } $else {
+        wrp(f, N_B, parse_type(cx, ps));
+        # written before a field, @abi belongs to its function pointer type (a table of firmware services)
+        $if (fa as int64 != 0 && (rd(fa, AT_BITS) & ATTR_WIN64) != 0) {
+            $if (rd(rdp(f, N_B), N_KIND) != NT_FN) { fail(cx, rdp(fa, AT_TOKEN), "bad_attribute", "@abi stands before a function pointer"); }
+            wr(rdp(f, N_B), N_A, 1);
+        }
+        wrp(f, N_TOK, tok(ps));
+        wr(f, N_A, field_name(cx, ps));
     }
-    wrp(f, N_TOK, tok(ps));
-    wr(f, N_A, expect_name(cx, ps));
     expect(cx, ps, 59, "; after the field");
     $ret f;
+}
+# whether the word at the cursor is the $-prefixed name of a field: "$type_id: u32" and the like. The only type prefix that a member can
+# start with and that also holds a colon is "$struct:", so a "$word:" that is not "$struct:" names a field
+$fn: field_name_word(ptr cx, ptr ps) -> bool {
+    $if (tok_kind(ps) != T_WORD) { $ret false; }
+    $var: ptr nx <- tok(ps) + TK_BYTES;
+    $if (rd(nx, TK_KIND) != T_PUNCT || rd(nx, TK_VAL) != 58) { $ret false; }
+    $ret !at_word(cx, ps, "$struct");
+}
+# the name of a field: a plain identifier or a $-prefixed word, whose $ becomes part of the name
+$fn: field_name(ptr cx, ptr ps) -> int64 {
+    $if (tok_kind(ps) == T_WORD) {
+        $var: int64 s <- tok_val(ps);
+        advance(ps);
+        $var: int64 st <- s;
+        $if (reserved_name(cx, st)) { fail_name(cx, tok(ps), "reserved_name", "names of the form __x__ are reserved for the compiler and the engines", st); }
+        $ret st;
+    }
+    $ret expect_name(cx, ps);
 }
 $fn: parse_aggregate(ptr cx, ptr ps, int64 kind, ptr attrs, ptr at) -> void {
     expect(cx, ps, 58, ": after $struct or $union");
@@ -1770,6 +2065,10 @@ $fn: parse_aggregate(ptr cx, ptr ps, int64 kind, ptr attrs, ptr at) -> void {
     $if (accept_name_word(cx, ps) || tok_kind(ps) == T_STR) {
         wrp(n, N_TOK, tok(ps));
         wr(n, N_A, quoted_name(cx, ps));
+    } $else $if (tok_kind(ps) == T_WORD) {
+        # "$struct: $state_a": the state structures of the conventions name themselves with a leading $
+        wrp(n, N_TOK, tok(ps));
+        wr(n, N_A, field_name(cx, ps));
     } $else {
         wrp(n, N_TOK, tok(ps));
         wr(n, N_A, expect_name(cx, ps));

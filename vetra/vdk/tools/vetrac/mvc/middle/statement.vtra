@@ -136,7 +136,13 @@ $fn: store_value(ptr cx, ptr at, int64 address, ptr t, ptr n) -> void {
 $fn: inferred_type(ptr cx, ptr at, ptr v) -> ptr {
     $var: ptr t <- type_of(v);
     $if (mode_of(v) == V_NONE) { fail(cx, at, "no_value", "this expression has no value"); }
-    $if (ty_is_literal(t)) { $if (rd(v, VL_BIG) != 0) { $ret t_u64(cx); } $ret t_i64(cx); }
+    # an integer literal with no context takes int32 when it fits, and otherwise the narrowest signed type that holds it
+    $if (ty_is_literal(t)) {
+        $if (rd(v, VL_BIG) != 0) { $ret t_u64(cx); }
+        $var: int64 x <- rd(v, VL_V);
+        $if (x >= 0 - 2147483648 && x <= 2147483647) { $ret rdp(cx, X_TI32); }
+        $ret t_i64(cx);
+    }
     $if (ty_is_float_literal(t)) { $ret t_f64(cx); }
     $if (ty_is_aggregate(t)) { fail(cx, at, "aggregate_value", "structures, unions and arrays are not copied by value (pass a pointer)"); }
     $ret t;
@@ -209,6 +215,56 @@ $fn: constant_target(ptr cx, ptr n) -> bool {
     $var: ptr g <- global_find(cx, rd(n, N_A));
     $if (g as int64 == 0) { $ret false; }
     $ret rd(g, G_KIND) == GK_CONST || (rd(g, G_KIND) == GK_VAR && rd(rdp(g, G_DECL), N_KIND) == ND_CONST);
+}
+# "(a, b) <-- (1, 2)": every value on the right is lowered into a temporary before any name is stored, so that a swap needs no temporary
+# of its own. Nested groups recurse with the same rule
+$fn: lower_pair_assign(ptr cx, ptr n) -> void {
+    $var: ptr at <- rdp(n, N_TOK);
+    pair_level(cx, at, rdp(n, N_A), rdp(n, N_B));
+}
+# the targets in left and the values in right, both lists of NE_ITEM; an item whose N_A is a list of items is one more level
+$fn: pair_level(ptr cx, ptr at, ptr left, ptr right) -> void {
+    # first every value, in the written order and before any store, so a target can hold a value of a later one
+    $var: ptr held <- list_new(cx);
+    $var: ptr l <- left;
+    $var: ptr r <- right;
+    $while (l as int64 != 0 && r as int64 != 0) {
+        $if (is_pair_level(l) || is_pair_level(r)) {
+            $if (!is_pair_level(l) || !is_pair_level(r)) { fail(cx, at, "bad_group", "a nested group on one side needs a nested group on the other"); }
+        } $else {
+            $var: ptr v <- settle(cx, at, lower(cx, rdp(r, N_A), 0 as ptr));
+            list_push(cx, held, v as int64);
+        }
+        l <- rdp(l, N_NEXT);
+        r <- rdp(r, N_NEXT);
+    }
+    $if (l as int64 != 0 || r as int64 != 0) { fail(cx, at, "bad_group", "both sides of a group assignment name the same number of places and values"); }
+    # then every target, in the written order, each taking the value lowered for it
+    l <- left;
+    r <- right;
+    $var: int64 i <- 0;
+    $while (l as int64 != 0) {
+        $if (is_pair_level(l)) {
+            # the item of a nested group holds that group's list of items in N_A
+            pair_level(cx, at, rdp(l, N_A), rdp(r, N_A));
+        } $else {
+            $var: ptr target <- lower(cx, rdp(l, N_A), 0 as ptr);
+            $if (constant_target(cx, rdp(l, N_A))) { fail(cx, at, "assign_to_constant", "a constant cannot be assigned"); }
+            $if (mode_of(target) != V_ADDRESS) { fail(cx, at, "not_assignable", "this cannot be assigned"); }
+            $var: ptr value <- list_get(held, i) as ptr;
+            $var: ptr want <- type_of(target);
+            $if (ty_is_aggregate(want)) { fail(cx, at, "aggregate_value", "structures, unions and arrays are not copied by value (pass a pointer)"); }
+            store_scalar(cx, at, rd(target, VL_V), want, convert(cx, at, value, want));
+        }
+        l <- rdp(l, N_NEXT);
+        r <- rdp(r, N_NEXT);
+        i <- i + 1;
+    }
+}
+# whether an item of a group holds one more level of the group
+$fn: is_pair_level(ptr a) -> bool {
+    $var: int64 k <- rd(a, N_KIND);
+    $ret k == NE_ITEM && rd(a, N_A) != 0 && rd(rdp(a, N_A), N_KIND) == NE_ITEM;
 }
 $fn: lower_assignment(ptr cx, ptr n) -> void {
     $var: ptr at <- rdp(n, N_TOK);
@@ -538,6 +594,7 @@ $fn: lower_statement(ptr cx, ptr n) -> bool {
     $else $if (k == NS_FOR) { ends <- lower_for(cx, n); }
     $else $if (k == NS_YLD) { generator_yield(cx, n); }
     $else $if (k == NS_GROUP) { ends <- lower_group(cx, n); }
+    $else $if (k == NS_PAIR_ASSIGN) { lower_pair_assign(cx, n); }
     $else $if (k == NS_SHIELD) { ends <- lower_shield(cx, n); }
     $else $if (k == NS_DETACH) { async_detach(cx, n); }
     $else $if (k == NS_BACK) { channel_backpressure(cx, n); }
