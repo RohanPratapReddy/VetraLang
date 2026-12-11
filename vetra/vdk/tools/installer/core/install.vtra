@@ -158,7 +158,47 @@ $fn: inst_verify(ptr cx, ptr prefix, ptr work_dir) -> int64 {
     $ret 0;
 }
 
+# An install prefix is removable only when it carries a file inst_deploy writes,
+# AND it is provably not the root directory. The root test is inode based, not
+# string based: no spelling (//, /./, /usr/.., /tmp/..) can disguise the root
+# inode, whereas a string compare would let `--prefix=////` through whenever a
+# marker happened to exist at /share/vetra. This check performs no writes, so it
+# is safe to run before kg_strip and before any unlink.
+$fn: inst_dev_ino(ptr cx, ptr path, ptr out_dev, ptr out_ino) -> int64 {
+    $var: ptr st <- in_alloc(cx, 256);
+    $if ($sys_call(6, path, st) != 0) { $ret 0; }  # stat(2); follows the path
+    in_wr(out_dev, 0, load_i64(st));               # st_dev at offset 0
+    in_wr(out_ino, 0, load_i64(st + 8));           # st_ino at offset 8
+    $ret 1;
+}
+
+$fn: inst_is_install_prefix(ptr cx, ptr prefix) -> int64 {
+    $if (prefix as int64 == 0) { $ret 0; }
+    $if (in_len(prefix) == 0) { $ret 0; }
+
+    # Root inode check first: catches /, ////, /./, /tmp/.., /usr/.. and every other
+    # alias of "/" regardless of spelling.
+    $var: ptr root_dev <- in_alloc(cx, 8);
+    $var: ptr root_ino <- in_alloc(cx, 8);
+    $var: ptr p_dev <- in_alloc(cx, 8);
+    $var: ptr p_ino <- in_alloc(cx, 8);
+    $if (inst_dev_ino(cx, "/", root_dev, root_ino) == 0) { $ret 0; }
+    $if (inst_dev_ino(cx, prefix, p_dev, p_ino) == 0) { $ret 0; }
+    $if (load_i64(root_dev) == load_i64(p_dev) && load_i64(root_ino) == load_i64(p_ino)) { $ret 0; }
+
+    $if (in_exists(in_join(cx, in_join(cx, prefix, "share/vetra"), "install-manifest.json"))) { $ret 1; }
+    $if (in_exists(in_join(cx, in_join(cx, prefix, "bin"), "vetra_libexec"))) { $ret 1; }
+    $ret 0;
+}
+
 $fn: inst_uninstall(ptr cx, ptr prefix, ptr bin_dir) -> int64 {
+    # Fail closed BEFORE any destructive action: no key removal, no unlink, no rm -rf.
+    $if (inst_is_install_prefix(cx, prefix) == 0) {
+        in_err("[vetra-installer] uninstall refused: ");
+        in_err(prefix);
+        in_err(" is not a Vetra install prefix (no share/vetra/install-manifest.json or bin/vetra_libexec)\n");
+        $ret 2;
+    }
     in_log(cx, in_cat2(cx, "Uninstalling Vetra ecosystem from ", prefix));
     kg_strip(cx, prefix);
     $if (bin_dir as int64 != 0) {

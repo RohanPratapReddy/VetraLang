@@ -315,6 +315,11 @@ $fn: in_copy_tree(ptr cx, ptr src, ptr dst, int64 depth) -> bool {
 
 # Recursive directory removal (does NOT follow symlinks)
 $fn: in_rm_rf(ptr cx, ptr path, int64 depth) -> void {
+    # Defensive floor: a top-level call must never target nothing or the root dir.
+    $if (depth == 0) {
+        $if (path as int64 == 0) { $ret; }
+        $if (in_len(path) == 0 || in_eq(path, "/")) { $ret; }
+    }
     $if (depth > 32) { $ret; }
     $var: int64 kind <- in_lstat_kind(cx, path);
     $if (kind == 0) { $ret; }
