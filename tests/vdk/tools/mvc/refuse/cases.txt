@@ -114,9 +114,9 @@ $fn: go() -> void { $fence(MemoryOrder::SeqCst); }
 $fn: go() -> void { $sys_write(1, 0 as ptr, 0); }
 === load_release | bad_memory_order | --profile=kernel
 $fn: go(*uint32 p) -> uint32 { $ret atomic_load(p, MemoryOrder::Release); }
-=== struct_value | aggregate_value |
-$struct: Pair { int64 a; int64 b; }
-$fn: go(Pair p) -> void { }
+=== array_value | aggregate_value |
+# [$sync]: [$all]
+$fn: go(Arr[int64:2] p) -> void { }
 === recursive_struct | recursive_type |
 $struct: Loop { Loop inner; }
 === constant_cycle | constant_cycle |
@@ -205,12 +205,36 @@ $fn: go() -> void { 1 <- 2; }
 === call_assign | not_assignable |
 $fn: one() -> int64 { $ret 1; }
 $fn: go() -> void { one() <- 2; }
-=== struct_copy | aggregate_value |
+=== struct_into_array | aggregate_value |
+# [$sync]: [$all]
 $struct: Pair { int64 a; int64 b; }
-$fn: go(*Pair p, *Pair q) -> void { *p <- *q; }
-=== struct_return | aggregate_value |
+$fn: go() -> void { $var: Pair p; $var: Arr[int64:2] a <- p; }
+=== struct_extern_value | aggregate_value |
+# [$sync]: [$all]
 $struct: Pair { int64 a; int64 b; }
-$fn: go(*Pair p) -> Pair { $ret *p; }
+$extern: "C" $fn: go(Pair p) -> void;
+=== struct_extern_return | aggregate_value |
+# [$sync]: [$all]
+$struct: Pair { int64 a; int64 b; }
+$extern: "C" $fn: go() -> Pair;
+=== struct_interrupt_value | aggregate_value | --profile=kernel
+# [$sync]: [$all]
+$struct: Pair { int64 a; int64 b; }
+@interrupt
+$fn: go(Pair p) -> void { }
+=== struct_naked_value | aggregate_value | --profile=kernel
+# [$sync]: [$all]
+$struct: Pair { int64 a; int64 b; }
+@naked
+$fn: go(Pair p) -> void { }
+=== struct_async_value | aggregate_value |
+# [$sync]: [$all]
+$struct: Pair { int64 a; int64 b; }
+$async $fn: go(Pair p) -> void { }
+=== struct_async_return | aggregate_value |
+# [$sync]: [$all]
+$struct: Pair { int64 a; int64 b; }
+$async $fn: go() -> Pair { $var: Pair p; $ret p; }
 === array_return | aggregate_value |
 $fn: go() -> Arr[int64:2] { $var: Arr[int64:2] a; $ret a; }
 === array_scalar | aggregate_value |

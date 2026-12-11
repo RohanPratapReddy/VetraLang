@@ -1,0 +1,79 @@
+# [$sync]: [$all]
+$lang: 6;
+# status: 42
+# structures as values: a copy, a construction by position or by name (bare and with "$struct:"), a brace literal, field defaults,
+# passing and returning a structure by value (through a pointer the caller lends, which is not the C convention), and the two whole
+# structure updates "p.a(40)" and "p.chg({a: 40})"
+$struct: P { int32 a; int32 b; }
+$struct: D { int32 a; int32 b <- 2; }
+$struct: N { int32 a <- 40; int32 b <- 2; }
+$struct: Inner { int32 v <- 1; }
+$struct: Outer { Inner in; int32 w <- 2; }
+
+$fn: sum(P p) -> int32 { $ret p.a + p.b; }
+$fn: make(int32 a, int32 b) -> P {
+    $var: P p;
+    p.a <- a;
+    p.b <- b;
+    $ret p;
+}
+$fn: widen(D d) -> int32 { $ret d.a + d.b; }
+
+$fn: main() -> int32 {
+    $var: P p;
+    p.a <- 40;
+    p.b <- 2;
+    # a copy, not a move: p is still there
+    $var: P q <- p;
+    $if (q.a != 40 || q.b != 2) { $ret 1; }
+    $if (p.a + p.b != 42) { $ret 2; }
+    # an assignment copies too
+    $var: P r;
+    r <- p;
+    $if (r.a + r.b != 42) { $ret 3; }
+
+    # a construction, by position and by name, bare and with "$struct:"
+    $var: P by_position <- P(40, 2);
+    $if (by_position.a + by_position.b != 42) { $ret 4; }
+    $var: P by_dollar <- $struct: "P"(40, 2);
+    $if (by_dollar.a + by_dollar.b != 42) { $ret 5; }
+    $var: P named <- P(a <- 40, b <- 2);
+    $if (named.a + named.b != 42) { $ret 6; }
+    $var: P named_dollar <- $struct: "P"(a <- 40, b <- 2);
+    $if (named_dollar.a + named_dollar.b != 42) { $ret 7; }
+    $var: P literal <- P { a: 40, b: 2 };
+    $if (literal.a + literal.b != 42) { $ret 8; }
+
+    # field defaults: all of them, and one the named construction leaves out
+    $var: N defaults;
+    $if (defaults.a + defaults.b != 42) { $ret 9; }
+    $var: D partial <- D(a <- 40);
+    $if (widen(partial) != 42) { $ret 10; }
+    $var: Outer nested;
+    $if (nested.in.v + nested.w != 3) { $ret 11; }
+
+    # passed and returned by value
+    $if (sum(p) != 42) { $ret 12; }
+    $var: P made <- make(40, 2);
+    $if (made.a + made.b != 42) { $ret 13; }
+    $if (sum(make(20, 22)) != 42) { $ret 14; }
+
+    # the same through a function pointer
+    $var: $fn(P) -> int32 f <- sum;
+    $if (f(p) != 42) { $ret 15; }
+    $var: $fn(int32, int32) -> P g <- make;
+    $var: P via_pointer <- g(40, 2);
+    $if (via_pointer.a + via_pointer.b != 42) { $ret 16; }
+
+    # the two whole structure updates
+    $var: P updated;
+    updated.b <- 2;
+    updated <- updated.a(40);
+    $if (updated.a + updated.b != 42) { $ret 17; }
+    $var: P changed;
+    changed.b <- 2;
+    changed.chg({a: 40});
+    $if (changed.a + changed.b != 42) { $ret 18; }
+
+    $ret 42;
+}

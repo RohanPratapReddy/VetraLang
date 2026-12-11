@@ -24,6 +24,13 @@ $fn: expression_as(ptr cx, ptr a, ptr t) -> int64 {
 }
 # argument k converted to type t. argument(call, k) walks the list: a call of unbounded length walks its items instead
 $fn: argument_as(ptr cx, ptr call, int64 k, ptr t) -> int64 { $ret expression_as(cx, argument(call, k), t); }
+# a structure passed by value: a copy in the caller's own frame, whose address is the argument
+$fn: by_value_argument(ptr cx, ptr at, ptr n, ptr t) -> int64 {
+    $var: int64 held <- frame_space(cx, at, ty_size(t), ty_align(t));
+    $var: int64 slot <- local_address(cx, at, held);
+    store_aggregate(cx, at, slot, t, n);
+    $ret slot;
+}
 # argument k as a machine word: integers, pointers and bools
 $fn: argument_word(ptr cx, ptr call, int64 k) -> int64 { $ret expression_word(cx, argument(call, k)); }
 $fn: expression_word(ptr cx, ptr a) -> int64 {
@@ -130,12 +137,25 @@ $fn: call_of(ptr cx, ptr n, ptr fnt, ptr name, int64 target, bool extend) -> ptr
     need_arguments(cx, n, list_len(params));
     $var: ptr temps <- list_new(cx);
     $var: ptr widths <- list_new(cx);
+    # a structure returned by value is written to a temporary of the caller's frame, whose address is the hidden first argument
+    $var: ptr r <- rdp(fnt, TY_RETURN);
+    $var: bool result_in_frame <- aggregate_value_kind(r);    $var: int64 result_slot <- -1;
     $var: int64 k <- 0;
+    $if (result_in_frame) {
+        $var: int64 held <- frame_space(cx, at, ty_size(r), ty_align(r));
+        result_slot <- local_address(cx, at, held);
+        list_push(cx, temps, result_slot);
+        list_push(cx, widths, word_bytes(cx));
+    }
     $var: ptr item <- rdp(n, N_B);
     $while (k < list_len(params)) {
         $var: ptr p <- list_get(params, k) as ptr;
         $if (ty_kind(p) == K_VIEW) { slice_argument(cx, rdp(item, N_A), p, temps, widths); }
-        $else {
+        $else $if (aggregate_value_kind(p)) {
+            # a structure is copied into the caller's frame, and its address is passed
+            list_push(cx, temps, by_value_argument(cx, at, rdp(item, N_A), p));
+            list_push(cx, widths, word_bytes(cx));
+        } $else {
             list_push(cx, temps, expression_as(cx, rdp(item, N_A), p));
             list_push(cx, widths, width_of(p));
         }
@@ -143,12 +163,16 @@ $fn: call_of(ptr cx, ptr n, ptr fnt, ptr name, int64 target, bool extend) -> ptr
         k <- k + 1;
     }
     emit_arguments_as(cx, at, temps, widths);
-    $var: ptr r <- rdp(fnt, TY_RETURN);
     $var: int64 convention <- 0;
     $if (rd(fnt, TY_ABI) != 0) { convention <- W_WIN64; }
     $if (ty_kind(r) == K_VOID) {
         ir_emit(cx, at, IR_CALL, 0 - 1, name as int64, target, list_len(temps), 8 | convention);
         $ret value(cx, V_NONE, r, 0);
+    }
+    # the callee wrote the structure into the frame slot; the value is that place
+    $if (result_in_frame) {
+        ir_emit(cx, at, IR_CALL, 0 - 1, name as int64, target, list_len(temps), 8 | convention);
+        $ret value(cx, V_ADDRESS, r, result_slot);
     }
     $var: int64 d <- 0;
     $if (ty_is_wide(r)) { d <- ir_wide(cx, at); }
@@ -162,8 +186,52 @@ $fn: call_of(ptr cx, ptr n, ptr fnt, ptr name, int64 target, bool extend) -> ptr
     $if ((extend || sign_extends_words(cx)) &&!ty_is_float(r) && ty_size(r) < 8) { d <- ir_value(cx, at, IR_EXTEND, d, 0, 0, width_of(r)); }
     $ret temporary(cx, r, d);
 }
-$fn: call_indirect(ptr cx, ptr n, ptr v) -> ptr {
+# "p.a(40)": a copy of the structure p with the field a changed. "p.chg({a: 40, b: 2})": p itself changed in place. Both name a field of a
+# structure, so a call of a function pointer that happens to share the name of a field is a field only when the base is no structure
+$fn: structure_update(ptr cx, ptr n, ptr callee) -> ptr {
     $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr base <- lower(cx, rdp(callee, N_A), 0 as ptr);
+    $var: ptr t <- type_of(base);
+    $if (ty_kind(t) != K_STRUCT && ty_kind(t) != K_UNION) { $ret 0 as ptr; }
+    $if (rd(callee, N_FLAGS) == NF_THROUGH) { $ret 0 as ptr; }
+    $var: int64 w <- rd(callee, N_B);
+    $if (str_eq(sym_text(cx, w), "chg")) { $ret structure_change(cx, n, base, t); }
+    $var: ptr fd <- find_field(t, w);
+    $if (fd as int64 == 0) { $ret 0 as ptr; }
+    # a field of function type is called, not assigned: "h.len()" reaches the function, not the field
+    $var: ptr ft <- rdp(fd, FD_TYPE);
+    $if (ty_kind(ft) == K_FN || (ty_kind(ft) == K_PTR && ty_kind(rdp(ft, TY_ELEM)) == K_FN)) { $ret 0 as ptr; }
+    # a copy: the value is the place of a fresh object of the same type in the caller's frame
+    need_arguments(cx, n, 1);
+    $if (mode_of(base) != V_ADDRESS) { fail(cx, at, "not_addressable", "a change of a field starts from a place: a variable, a field or an element"); }
+    $var: int64 held <- frame_space(cx, at, ty_size(t), ty_align(t));
+    $var: int64 copy <- local_address(cx, at, held);
+    copy_bytes(cx, at, copy, rd(base, VL_V), ty_size(t));
+    store_value(cx, at, add_offset(cx, at, copy, rd(fd, FD_OFFSET)), rdp(fd, FD_TYPE), argument(n, 0));
+    $ret value(cx, V_ADDRESS, t, copy);
+}
+# "p.chg({a: 40, b: 2})": the named fields of the structure p take new values, in place
+$fn: structure_change(ptr cx, ptr n, ptr base, ptr t) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    need_arguments(cx, n, 1);
+    $if (mode_of(base) != V_ADDRESS) { fail(cx, at, "not_addressable", "a change in place needs a place: a variable, a field or an element"); }
+    $var: ptr fields <- rdp(n, N_B);
+    $var: ptr item <- 0 as ptr;
+    $if (fields as int64 != 0) { item <- rdp(fields, N_A); }
+    $if (item as int64 == 0 || rd(item, N_KIND) != NE_LIST) { fail(cx, at, "bad_construction", "chg takes a list of the fields it changes: p.chg({a: 40})"); }
+    $var: ptr entry <- rdp(item, N_A);
+    $if (entry as int64 == 0) { $ret value(cx, V_NONE, t_void(cx), 0); }
+    $while (entry as int64 != 0) {
+        $var: int64 f <- rd(entry, N_C);
+        $if (f == 0) { fail(cx, rdp(entry, N_TOK), "bad_construction", "every field of a change is named: {a: 40}"); }
+        $var: ptr fd <- find_field(t, f);
+        $if (fd as int64 == 0) { fail_name(cx, rdp(entry, N_TOK), "unknown_field", "this structure has no such field", f); }
+        store_value(cx, at, add_offset(cx, at, rd(base, VL_V), rd(fd, FD_OFFSET)), rdp(fd, FD_TYPE), rdp(entry, N_A));
+        entry <- rdp(entry, N_NEXT);
+    }
+    $ret value(cx, V_NONE, t_void(cx), 0);
+}
+$fn: call_indirect(ptr cx, ptr n, ptr v) -> ptr {    $var: ptr at <- rdp(n, N_TOK);
     $var: ptr t <- type_of(v);
     $if (ty_kind(t) != K_FN) { fail_types(cx, at, "not_callable", "this is not a function", t, 0 as ptr); }
     $var: int64 target <- load_value(cx, at, v);
@@ -193,6 +261,11 @@ $fn: lower_call(ptr cx, ptr n) -> ptr {
     }
     $if (time_path(cx, callee) != 0) { $ret time_path_call(cx, n, time_path(cx, callee)); }
     $if (rd(callee, N_KIND) == NE_PATH) { fail(cx, at, "unsupported_construct", "associated functions and methods are not part of mvc"); }
+    # "p.a(40)" is a copy of p with a changed, and "p.chg({a: 40})" changes p in place
+    $if (rd(callee, N_KIND) == NE_FIELD) {
+        $var: ptr update <- structure_update(cx, n, callee);
+        $if (update as int64 != 0) { $ret update; }
+    }
     $if (rd(callee, N_KIND) == NE_FIELD && str_eq(sym_text(cx, rd(callee, N_B)), "next")) {
         $var: ptr source <- task_local(cx, rdp(callee, N_A));
         $if (source as int64 != 0 && task_kind(source) == TQ_ITER) { $ret generator_next(cx, n, source); }

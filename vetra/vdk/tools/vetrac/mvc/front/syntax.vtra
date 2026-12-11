@@ -72,6 +72,11 @@ $const: int64 NE_TIME <- 75;
 $const: int64 NS_GROUP <- 76;
 # "(a, b) <-- (1, 2)": a group assignment, the targets on one side and the values on the other
 $const: int64 NS_PAIR_ASSIGN <- 80;
+# "P(40, 2)", "P(a <- 40, b <- 2)", "P { a: 40, b: 2 }", "$struct: "P"(40, 2)": a structure built in place. The type is in the first
+# operand; the second holds a list of NE_ITEM, each with a name in the first operand when it is named (0 when the values are positional)
+$const: int64 NE_NEW <- 81;
+# "p.chg({a: 40})": a structure changed in place
+$const: int64 NS_CHG <- 82;
 $const: int64 NS_SHIELD <- 77;
 $const: int64 NS_DETACH <- 78;
 $const: int64 NS_BACK <- 79;
@@ -119,6 +124,8 @@ $const: int64 NF_THROUGH <- 16;
 $const: int64 NF_VIEW <- 32;
 # set on the "x.len" node of a call that lowering took for the length of a slice or array
 $const: int64 NF_LENGTH <- 64;
+# set on a parameter that is a structure passed by value: the caller copies it and passes its address
+$const: int64 NF_BY_VALUE <- 256;
 
 # flags of declarations
 $const: int64 FL_EXTERN <- 1;
@@ -885,8 +892,49 @@ $fn: parse_postfix(ptr cx, ptr ps) -> ptr {
     }
     $ret v;
 }
-$fn: parse_primary(ptr cx, ptr ps) -> ptr {
-    $var: ptr at <- tok(ps);
+# whether sym names a structure the program declared: "P(40, 2)" is a construction then, and a call otherwise
+$fn: at_struct_name(ptr cx, ptr at, int64 sym) -> bool {
+    $var: ptr decls <- rdp(cx, X_DECLS);
+    $var: int64 i <- 0;
+    $while (i < list_len(decls)) {
+        $var: ptr d <- list_get(decls, i) as ptr;
+        $var: int64 k <- rd(d, N_KIND);
+        $if (rd(d, N_A) == sym && (k == ND_STRUCT || k == ND_UNION)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# "P(40, 2)", "P(a <- 40, b <- 2)", "P { a: 40, b: 2 }": a construction of the structure named sym. A named value has its name in the
+# item's first operand; the positional ones leave it 0
+$fn: parse_construction(ptr cx, ptr ps, ptr at, int64 sym) -> ptr {
+    $var: ptr n <- node(cx, ps, NE_NEW, at);
+    wr(n, N_A, sym);
+    $var: bool braces <- at_punct(ps, 123);
+    advance(ps);
+    $var: ptr cell <- alloc(cx, 16);
+    $var: bool named <- false;
+    $var: bool positional <- false;
+    $while (!at_punct(ps, 41) && !at_punct(ps, 125)) {
+        $var: ptr item <- node(cx, ps, NE_ITEM, tok(ps));
+        # "a: 40" and "a <- 40" name the field; anything else is a value in the order of the fields
+        $var: ptr nx <- tok(ps) + TK_BYTES;
+        $var: bool as_name <- (tok_kind(ps) == T_IDENT || field_name_word(cx, ps)) && rd(nx, TK_KIND) == T_PUNCT && (rd(nx, TK_VAL) == 58 || rd(nx, TK_VAL) == OP_ASSIGN);
+        $if (as_name) {
+            wr(item, N_C, field_name(cx, ps));
+            advance(ps);
+            named <- true;
+        } $else { positional <- true; }
+        wrp(item, N_A, parse_expr(cx, ps));
+        chain(cell, item);
+        $if (!accept(ps, 44)) { $break; }
+    }
+    wr(n, N_B, rd(cell, 0));
+    $if (named && positional) { fail(cx, at, "bad_construction", "a construction names every value or none: P(a <- 40, b <- 2) or P(40, 2)"); }
+    $if (!braces) { expect(cx, ps, 41, ") after the values of the construction"); }
+    $else { expect(cx, ps, 125, "} after the values of the construction"); }
+    $ret n;
+}
+$fn: parse_primary(ptr cx, ptr ps) -> ptr {    $var: ptr at <- tok(ps);
     $var: int64 k <- tok_kind(ps);
     $if (k == T_FLOAT) {
         floating_allowed(cx, at);
@@ -936,6 +984,25 @@ $fn: parse_primary(ptr cx, ptr ps) -> ptr {
         $var: ptr v <- parse_expr(cx, ps);
         expect(cx, ps, 41, ")");
         $ret v;
+    }
+    # "{a: 40, b: 2}": the named fields of a change in place. A "$struct" block starts a statement, so a "{" here is such a list
+    $if (accept(ps, 123)) {
+        $var: ptr cell <- alloc(cx, 16);
+        $while (!at_punct(ps, 125)) {
+            $var: ptr item <- node(cx, ps, NE_ITEM, tok(ps));
+            $var: ptr nx <- tok(ps) + TK_BYTES;
+            $if ((tok_kind(ps) == T_IDENT || field_name_word(cx, ps)) && rd(nx, TK_KIND) == T_PUNCT && (rd(nx, TK_VAL) == 58 || rd(nx, TK_VAL) == OP_ASSIGN)) {
+                wr(item, N_C, field_name(cx, ps));
+                advance(ps);
+            }
+            wrp(item, N_A, parse_expr(cx, ps));
+            chain(cell, item);
+            $if (!accept(ps, 44)) { $break; }
+        }
+        expect(cx, ps, 125, "} after the fields of the change");
+        $var: ptr n <- node(cx, ps, NE_LIST, at);
+        wr(n, N_A, rd(cell, 0));
+        $ret n;
     }
     $if (accept(ps, 91)) {
         $var: ptr cell <- alloc(cx, 16);
@@ -999,6 +1066,16 @@ $fn: parse_primary(ptr cx, ptr ps) -> ptr {
             $if (!at_punct(ps, 40)) { fail(cx, tok(ps), "expected_token", "( of the call"); }
             $ret n;
         }
+        # "$struct: "P"(40, 2)" builds a structure in place, as "P(40, 2)" does
+        $var: ptr scolon <- at + TK_BYTES;
+        $if (at_word(cx, ps, "$struct") && rd(scolon, TK_KIND) == T_PUNCT && rd(scolon, TK_VAL) == 58 && rd(scolon + TK_BYTES, TK_KIND) == T_STR) {
+            advance(ps);
+            advance(ps);
+            $var: int64 q <- sym_intern(cx, tok_val(ps) as ptr, rd(tok(ps), TK_FLAGS));
+            advance(ps);
+            $if (!at_punct(ps, 40) && !at_punct(ps, 123)) { fail(cx, tok(ps), "expected_token", "( or { of a structure built in place"); }
+            $ret parse_construction(cx, ps, at, q);
+        }
         $if (at_word(cx, ps, "$fslf")) {
             $if (rd(ps, PS_CHANGE) == 0) { fail(cx, at, "bad_change", "$fslf stands only in the new body of an @fn change"); }
             $var: ptr n <- node(cx, ps, NE_NAME, at);
@@ -1054,6 +1131,8 @@ $fn: parse_primary(ptr cx, ptr ps) -> ptr {
             wr(n, N_B, expect_name(cx, ps));
             $ret n;
         }
+        # "P(40, 2)" of a structure is a construction, not a call: the name says which ("at_struct_name")
+        $if (at_struct_name(cx, at, s) && (at_punct(ps, 40) || at_punct(ps, 123))) { $ret parse_construction(cx, ps, at, s); }
         $if (tok_kind(ps) == T_STR && rd(tok(ps), TK_OFF) == rd(at, TK_OFF) + rd(at, TK_LEN)) { fail(cx, at, "unsupported_construct", "prefixed and formatted strings are not part of mvc"); }
         $var: ptr n <- node(cx, ps, NE_NAME, at);
         wr(n, N_A, s);
@@ -2026,6 +2105,7 @@ $fn: parse_member(ptr cx, ptr ps) -> ptr {
         wr(f, N_A, field_name(cx, ps));
         advance(ps);
         wrp(f, N_B, parse_type(cx, ps));
+        parse_member_value(cx, ps, f);
     } $else {
         wrp(f, N_B, parse_type(cx, ps));
         # written before a field, @abi belongs to its function pointer type (a table of firmware services)
@@ -2035,9 +2115,15 @@ $fn: parse_member(ptr cx, ptr ps) -> ptr {
         }
         wrp(f, N_TOK, tok(ps));
         wr(f, N_A, field_name(cx, ps));
+        parse_member_value(cx, ps, f);
     }
     expect(cx, ps, 59, "; after the field");
     $ret f;
+}
+# "int32 b <- 2;" in a structure: a default value, evaluated at each construction
+$fn: parse_member_value(ptr cx, ptr ps, ptr f) -> void {
+    $if (!accept(ps, OP_ASSIGN)) { $ret; }
+    wrp(f, N_C, parse_expr(cx, ps));
 }
 # whether the word at the cursor is the $-prefixed name of a field: "$type_id: u32" and the like. The only type prefix that a member can
 # start with and that also holds a colon is "$struct:", so a "$word:" that is not "$struct:" names a field

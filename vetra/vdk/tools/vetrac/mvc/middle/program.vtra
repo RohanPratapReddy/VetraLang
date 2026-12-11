@@ -227,6 +227,12 @@ $fn: slice_parameter(ptr cx, ptr decl, ptr p) -> ptr {
     $if (ty_size(elem) == 0) { fail(cx, rdp(p, N_TOK), "bad_variable", "a slice of this element type has no size"); }
     $ret ty_view(cx, elem);
 }
+# whether a function is built in another language or entered by the hardware, so that it follows the C ABI or none
+$fn: foreign_callable(ptr cx, ptr decl) -> bool {
+    $if ((rd(decl, N_FLAGS) & FL_EXTERN) != 0) { $ret true; }
+    $var: ptr attrs <- rdp(decl, N_ATTR);
+    $ret attrs as int64 != 0 && (rd(attrs, AT_BITS) & (ATTR_INTERRUPT | ATTR_WIN64 | ATTR_NAKED)) != 0;
+}
 $fn: resolve_signature(ptr cx, ptr g) -> void {
     $if (!begin_resolving(cx, g)) { $ret; }
     $var: ptr decl <- rdp(g, G_DECL);
@@ -240,7 +246,13 @@ $fn: resolve_signature(ptr cx, ptr g) -> void {
         $else $if (task_type_kind(rdp(p, N_B)) != 0) { pt <- t_ptr(cx); }
         $else {
             pt <- resolve_type(cx, rdp(p, N_B));
-            $if (ty_is_aggregate(pt)) { fail(cx, rdp(p, N_TOK), "aggregate_value", "a structure, union or array is passed as a pointer"); }
+            # a structure or a union is passed by value: the caller copies it into its own frame and passes the address. A foreign or
+            # interrupt function keeps the rule that it is not the C ABI
+            $if (aggregate_value_kind(pt)) {
+                $if (foreign_callable(cx, decl)) { fail(cx, rdp(p, N_TOK), "aggregate_value", "$extern, @abi, @naked and @interrupt functions take no structure by value (pass a pointer)"); }
+                # an async function takes its parameters through the task it is started with, which holds scalars and pointers
+                $if ((rd(decl, N_FLAGS) & FL_ASYNC) != 0) { fail(cx, rdp(p, N_TOK), "aggregate_value", "$async functions take no structure by value (pass a pointer): their parameters travel in a task"); }
+            } $else $if (ty_is_aggregate(pt)) { fail(cx, rdp(p, N_TOK), "aggregate_value", "an array, a slice or a channel is passed as a pointer"); }
         }
         $if (ty_size(pt) == 0) { fail(cx, rdp(p, N_TOK), "bad_variable", "a parameter of this type has no size"); }
         list_push(cx, params, pt as int64);
@@ -250,8 +262,16 @@ $fn: resolve_signature(ptr cx, ptr g) -> void {
     wrp(t, TY_RETURN, t_void(cx));
     $if (rd(decl, N_C) != 0) {
         $var: ptr r <- resolve_type(cx, rdp(decl, N_C));
-        $if (ty_is_aggregate(r)) { fail(cx, rdp(decl, N_TOK), "aggregate_value", "a structure, union or array is returned through a pointer"); }
-        wrp(t, TY_RETURN, r);
+        # a structure or a union is returned by value: the caller passes the address it is written to, as a hidden first parameter
+            $if (aggregate_value_kind(r)) {
+                # a structure returned by value: the address it is written to is a hidden first word of the convention
+                $if (foreign_callable(cx, decl)) { fail(cx, rdp(decl, N_TOK), "aggregate_value", "$extern, @abi, @naked and @interrupt functions return no structure by value (return through a pointer)"); }
+                # a task carries no structure out: its result is a scalar or a pointer, as its parameters are
+                $if ((rd(decl, N_FLAGS) & FL_ASYNC) != 0) { fail(cx, rdp(decl, N_TOK), "aggregate_value", "$async functions return no structure by value (return through a pointer): their result travels in a task"); }
+                wr(t, TY_STATE, rd(t, TY_STATE) | 16);
+                wrp(t, TY_RETURN, r);
+            } $else $if (ty_is_aggregate(r)) { fail(cx, rdp(decl, N_TOK), "aggregate_value", "an array, a slice or a channel is returned through a pointer"); }
+        $else { wrp(t, TY_RETURN, r); }
     }
     $var: ptr attrs <- rdp(decl, N_ATTR);
     $if (attrs as int64 != 0 && (rd(attrs, AT_BITS) & ATTR_WIN64) != 0) { win64_signature(cx, rdp(decl, N_TOK), t); }
@@ -344,12 +364,26 @@ $fn: lower_function(ptr cx, ptr g) -> void {
     $var: int64 k <- 0;
     # the place among the passed words: a slice takes two
     $var: int64 word <- 0;
+    # a structure returned by value arrives by a hidden first pointer, which the result is written through
+    $if ((rd(t, TY_STATE) & 16) != 0) {
+        $var: ptr rt <- rdp(t, TY_RETURN);
+        $var: ptr holder <- local_add(cx, at, sym_of(cx, "$result"), t_ptr(cx));
+        wr(holder, LC_OFFSET, frame_space(cx, at, word_bytes(cx), word_bytes(cx)));
+        ir_emit(cx, at, IR_PARAMETER, 0, rd(holder, LC_OFFSET), 0, 0, word_bytes(cx));
+        wrp(cx, X_RESULT_POINTER, holder);
+        word <- 1;
+    }
     # an asynchronous function receives its task alone
     $if (asynchronous) { async_begin(cx, g, decl, t, bits); p <- 0 as ptr; }
     $while (p as int64 != 0) {
         $var: ptr pt <- list_get(params, k) as ptr;
-        $var: ptr l <- local_add(cx, rdp(p, N_TOK), rd(p, N_A), pt);
-        wr(l, LC_OFFSET, frame_space(cx, rdp(p, N_TOK), ty_size(pt), ty_align(pt)));
+        # a structure passed by value holds the address of the caller's copy in one word
+        $var: bool copied <- aggregate_value_kind(pt);
+        $var: ptr held <- pt;
+        $if (copied) { held <- t_ptr(cx); }
+        $var: ptr l <- local_add(cx, rdp(p, N_TOK), rd(p, N_A), held);
+        $if (copied) { wr(l, LC_OFFSET, frame_space(cx, rdp(p, N_TOK), word_bytes(cx), word_bytes(cx))); wr(l, LC_BY_VALUE, 1); wrp(l, LC_TYPE, pt); }
+        $else { wr(l, LC_OFFSET, frame_space(cx, rdp(p, N_TOK), ty_size(held), ty_align(held))); }
         $if (reference_kind(rdp(p, N_B)) != 0) { wr(l, LC_REFERENCE, 1); }
         task_parameter(cx, l, rdp(p, N_B));
         $if (ty_kind(pt) == K_VIEW) {
@@ -357,7 +391,7 @@ $fn: lower_function(ptr cx, ptr g) -> void {
             ir_emit(cx, rdp(p, N_TOK), IR_PARAMETER, 0, rd(l, LC_OFFSET) - word_bytes(cx), 0, word + 1, word_bytes(cx));
             word <- word + 2;
         } $else {
-            ir_emit(cx, rdp(p, N_TOK), IR_PARAMETER, 0, rd(l, LC_OFFSET), 0, word, width_of(pt));
+            ir_emit(cx, rdp(p, N_TOK), IR_PARAMETER, 0, rd(l, LC_OFFSET), 0, word, width_of(held));
             word <- word + 1;
         }
         p <- rdp(p, N_NEXT);

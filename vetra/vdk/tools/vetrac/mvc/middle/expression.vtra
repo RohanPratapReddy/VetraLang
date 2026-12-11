@@ -34,12 +34,13 @@ $const: int64 LC_OFFSET <- 16;
 $const: int64 LC_CONST <- 24;
 $const: int64 LC_VALUE <- 32;
 $const: int64 LC_BIG <- 40;
-$const: int64 LC_BYTES <- 88;
+$const: int64 LC_BYTES <- 96;
 # for a local that names a task: what is known of it (middle/tasks)
 $const: int64 LC_TASK <- 80;
+# a parameter that is a structure passed by value holds the address of the caller's copy: it is reached through it
+$const: int64 LC_BY_VALUE <- 88;
 # the name was declared as a reference ("&" or "&mut"): a referenced array is indexed through it
-$const: int64 LC_REFERENCE <- 72;
-# the scope the name belongs to, its place there, and the entry of the same name it covers
+$const: int64 LC_REFERENCE <- 72;# the scope the name belongs to, its place there, and the entry of the same name it covers
 $const: int64 LC_OWNER <- 48;
 $const: int64 LC_INDEX <- 56;
 $const: int64 LC_SHADOWED <- 64;
@@ -87,6 +88,8 @@ $fn: checks(ptr cx) -> int64 {
     $ret w;
 }
 
+# a structure or a union, the only aggregates that are values: an array is filled element by element, and a slice and a channel are not values
+$fn: aggregate_value_kind(ptr t) -> bool { $ret ty_kind(t) == K_STRUCT || ty_kind(t) == K_UNION; }
 $fn: load_value(ptr cx, ptr at, ptr v) -> int64 {
     $var: ptr t <- type_of(v);
     $var: int64 m <- mode_of(v);
@@ -540,6 +543,11 @@ $fn: lower_name(ptr cx, ptr n) -> ptr {
         $if (rd(l, LC_CONST) != 0) { $ret constant(cx, rdp(l, LC_TYPE), rd(l, LC_VALUE), rd(l, LC_BIG)); }
         # the name of a task is the pointer to it
         $if (rdp(l, LC_TASK) as int64 != 0) { $ret temporary(cx, rdp(l, LC_TYPE), task_address(cx, at, l)); }
+        # a structure passed by value stands at the address the caller passed
+        $if (rd(l, LC_BY_VALUE) != 0) {
+            $var: int64 slot <- ir_value(cx, at, IR_LOCAL, rd(l, LC_OFFSET), 0, 0, word_bytes(cx));
+            $ret value(cx, V_ADDRESS, rdp(l, LC_TYPE), ir_value(cx, at, IR_LOAD, slot, 0, 0, word_bytes(cx)));
+        }
         $ret value(cx, V_ADDRESS, rdp(l, LC_TYPE), ir_value(cx, at, IR_LOCAL, rd(l, LC_OFFSET), 0, 0, 8));
     }
     $var: ptr g <- global_find(cx, sym);
@@ -753,6 +761,8 @@ $fn: lower_expression(ptr cx, ptr n, ptr want) -> ptr {
     }
     $if (k == NE_FIELD) { $ret lower_field(cx, n); }
     $if (k == NE_INDEX) { $ret lower_index(cx, n); }
+    # a construction takes its place in the object it fills: "store_value" reads it there
+    $if (k == NE_NEW) { fail(cx, rdp(n, N_TOK), "aggregate_value", "a construction is an initial value or an assignment, not a value of its own (mvc copies no structure into a temporary)"); }
     $if (k == NE_CALL) { $ret lower_call(cx, n); }
     $if (k == NE_AWAIT) { $ret async_await(cx, n); }
     $if (k == NE_RACE) { $ret async_race(cx, n); }

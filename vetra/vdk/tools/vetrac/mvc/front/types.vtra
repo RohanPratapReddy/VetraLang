@@ -49,7 +49,8 @@ $const: int64 TM_DEADLINE <- 3;
 $const: int64 FD_SYM <- 0;
 $const: int64 FD_TYPE <- 8;
 $const: int64 FD_OFFSET <- 16;
-$const: int64 FD_BYTES <- 24;
+$const: int64 FD_DEFAULT <- 24;
+$const: int64 FD_BYTES <- 32;
 
 # module level name: kind, declaration, state, type, value, literal flag, the type is known (functions, variables)
 $const: int64 G_KIND <- 0;
@@ -471,6 +472,8 @@ $fn: layout(ptr cx, ptr at, ptr t) -> void {
         map_put(cx, names, rd(f, N_A), fd as int64);
         wr(fd, FD_SYM, rd(f, N_A));
         wrp(fd, FD_TYPE, ft);
+        # the default of the field, kept with it so that a structure built without a value for it needs no second walk
+        $if (rd(f, N_C) != 0) { wrp(fd, FD_DEFAULT, rdp(f, N_C)); }
         $if (ty_kind(t) == K_UNION) {
             $if (ty_size(ft) > size) { size <- ty_size(ft); }
         } $else {

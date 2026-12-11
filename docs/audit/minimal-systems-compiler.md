@@ -71,7 +71,9 @@ Choices for the owner: `char8` unsigned (chosen); `float80` on x86-64 only (chos
 
 * One flat namespace for all modules; a source file named like an imported module resolves to itself.
 * No `$bypass` manifest file (`--bypass=permit` or `refuse` only).
-* Structures are not passed or returned by value and there are no structure literals.
+* Structures and unions are passed and returned by value in mvc's own convention (the caller copies an argument into its own frame and
+  passes its address; a result is written through a hidden first pointer). They are still refused by value in `$extern`, `@abi`,
+  `@naked`, `@interrupt` and `$async` functions, which are not that convention.
 * No floating constant folding.
 * Clobber lists of `$asm` save registers on x86-64 only (on the other targets a clobbered preserved register is refused), and the text of an
   assembly block is opaque to mvc: its errors come from the assembler.
@@ -660,7 +662,7 @@ Not run again: `compl`'s test layer, `differential.py`, `traps.py` and `subset.s
 1. Let the workflow's emulator job run and fix what it finds; interrupt entry and the unit switch off still need a system emulator or a
    machine.
 2. A user library for ARM64 and RISC-V 64, if the owner wants hosted programs there.
-3. A `$bypass` manifest; structures by value, if the owner wants them.
+3. A `$bypass` manifest.
 4. Run the firmware and kernel libraries under an emulator on a machine that has one.
 
 ## Checks that are not Vetra tests
@@ -906,9 +908,10 @@ Section 11): `--target=avrrc` and the chips `attiny4`, `5`, `9`, `10`, `20`, `40
 therefore gone.
 
 Review of the back ends written since the testing stop, each file below read whole for 64 bit arithmetic, shifts, division, comparisons,
-signed and unsigned conversions, argument and parameter places, atomics, interrupt entries and stack tests. Structures, unions and arrays are
-never passed or copied by value, and floating point reaches only the back ends of `x86_64`, `arm64` and `riscv64`, so neither occurs in the
-files below. Six defects were found and fixed (ca14b1d7d and the commit of this note).
+signed and unsigned conversions, argument and parameter places, atomics, interrupt entries and stack tests. Structures and unions by value
+reach the back ends only as the caller's copy and the hidden result pointer (scalars and addresses), and floating point reaches only the
+back ends of `x86_64`, `arm64` and `riscv64`, so neither occurs in the files below. Six defects were found and fixed (ca14b1d7d and the
+commit of this note).
 
 | Files under `vetra/vdk/tools/vetrac/mvc/` | Result |
 | :--- | :--- |
@@ -1525,3 +1528,32 @@ mismatch, a nested level on one side only, a target that is no place and a targe
 The refusal cases are `group_count_mismatch`, `group_nested_unbalanced`, `group_target_not_place`, `group_constant_target`,
 `named_constant_no_value`, `generic_type_square`, `generic_type_brace`, `quoted_enum_unknown`, `quoted_path_not_enum`,
 `size_of_with_argument` and `dollar_void_returns_value`.
+
+## 2026-12-11: structures as values (Stage 2)
+
+Thirteen forms make a structure or a union usable as a value. No back end changed: a copy is `IR_COPY` (the copy the back ends already
+emit for an aggregate assignment, not a `memcpy` call), an argument by value is a pointer to a copy in the caller's frame, and a result by
+value is written through a hidden first pointer parameter. `mvc` rebuilds itself byte for byte, the gap check passes 13/13 for this stage,
+21/21 and 5/5 for the two stages before, and the test suite gains `run/struct_values.vtra`.
+
+| Form | Written | Lowered to |
+| :--- | :--- | :--- |
+| a copy | `$var: P q <- p;`, `q <- p;` | `fill_construction` for a construction, `IR_COPY` of `$sizeof(P)` bytes for a value of the same type, `fill_defaults` for no initial value |
+| a construction by position | `P(40, 2)`, `$struct: "P"(40, 2)` | `NE_NEW`: a store of every field in declared order (`fill_construction`) |
+| a construction by name | `P(a <- 40, b <- 2)`, `$struct: "P"(a <- 40, b <- 2)` | `NE_NEW` with the field symbol on every item; a field given twice or an unknown field is refused |
+| a brace literal | `P { a: 40, b: 2 }` | `NE_NEW`, the same items with `:` instead of `<-` |
+| a construction with no declared type | `out = $struct: "P"(40, 2);` | `construction_type` reads the type from the name before the variable is declared |
+| field defaults | `$struct: P { int32 a <- 40; int32 b <- 2; }` | kept in the field record (`FD_DEFAULT`) and stored at every construction, and for `$var: P p;`; a nested structure field starts from the defaults of its own type |
+| passed by value | `$fn: sum(P p) -> int32` | the caller copies the argument into its frame and passes the address; the parameter holds one pointer (`LC_BY_VALUE`) |
+| returned by value | `$fn: make() -> P` | hidden first pointer parameter (`X_RESULT_POINTER`); the result is written through it and returned in the result register |
+| passed and returned through a function pointer | `$fn(P) -> int32`, `$fn(int32, int32) -> P` | the same, since the rule is part of the type |
+| a whole structure update, call style | `p <- p.a(40);` | a copy of `p` in a fresh frame slot with `a` stored, as the value (`structure_update`) |
+| a whole structure update in place | `p.chg({a: 40});` | a store of each named field into `p` (`structure_change`) |
+
+A structure by value is refused where mvc is not the convention: `$extern`, `@abi`, `@naked` and `@interrupt` functions (not the C ABI) and
+`$async` functions (their parameters and result travel in a task, which holds scalars and pointers). Arrays and slices stay refused by value.
+The borrow check needed no change: a copy is a read of the source, which is how `look` already walks a value, and `q <- p` is an ordinary
+assignment; an exclusive borrow of `p` still refuses the copy, and a move still refuses the use of the moved place.
+
+The refusal cases are `array_value`, `struct_into_array`, `struct_extern_value`, `struct_extern_return`, `struct_interrupt_value`,
+`struct_async_value` and `struct_async_return`.

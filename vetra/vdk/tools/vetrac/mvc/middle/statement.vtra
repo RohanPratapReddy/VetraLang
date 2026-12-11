@@ -77,11 +77,111 @@ $fn: store_scalar(ptr cx, ptr at, int64 address, ptr t, ptr v) -> void {
 }
 $fn: zero_constant(ptr v) -> bool { $ret mode_of(v) == V_CONST && !floating_kind(type_of(v)) && rd(v, VL_V) == 0; }
 $fn: item_count(ptr item) -> int64 { $ret argument_count(item); }
-# writes the initial value n (an expression or an array literal) to the object of type t at the address in a temporary
-$fn: store_value(ptr cx, ptr at, int64 address, ptr t, ptr n) -> void {
+# copies size bytes from source to address, without a call: the IR has the copy the back ends already emit
+$fn: copy_bytes(ptr cx, ptr at, int64 address, int64 source, int64 size) -> void {
+    $if (size <= 0) { $ret; }
+    ir_emit(cx, at, IR_COPY, 0, address, source, size, 8);
+}
+# a copy of a place of an aggregate type: the value is the address of the source, which stays where it is
+$fn: aggregate_place(ptr cx, ptr at, ptr n, ptr t) -> int64 {
+    $var: ptr v <- lower(cx, n, t);
+    $if (mode_of(v) == V_ADDRESS) { $ret rd(v, VL_V); }
+    $if (mode_of(v) == V_CONST) { fail(cx, at, "aggregate_value", "this value is not a structure or a union"); }
+    fail(cx, at, "not_addressable", "this value has no address to copy from");
+    $ret 0;
+}# a construction, a copy or a defaulted start of the structure t at address: each field in declaration order
+$fn: store_aggregate(ptr cx, ptr at, int64 address, ptr t, ptr n) -> void {
+    layout(cx, at, t);
     $var: int64 k <- rd(n, N_KIND);
+    $if (k == NE_NEW) { fill_construction(cx, at, address, t, n); $ret; }
+    $if (k == NE_LIST) { fail(cx, at, "bad_construction", "a structure is built with its name or from another of its type, not from a list"); }
+    # a value of the same type: a memory copy of its bytes
+    $var: int64 source <- aggregate_place(cx, at, n, t);
+    copy_bytes(cx, at, address, source, ty_size(t));
+}
+# a structure that starts with no initial value: each field takes its default, or starts at zero when it has none
+$fn: fill_defaults(ptr cx, ptr at, int64 address, ptr t) -> void {
+    $var: ptr fields <- rdp(t, TY_FIELDS);
+    # a walk of the declaration would make a structure with many fields a quadratic job: the field record keeps its own default
+    $var: bool any <- false;
+    $var: int64 i <- 0;
+    $while (i < list_len(fields)) {
+        $if (rdp(list_get(fields, i) as ptr, FD_DEFAULT) != 0) { any <- true; }
+        i <- i + 1;
+    }
+    $if (!any) { ir_emit(cx, at, IR_ZERO, 0, address, 0, ty_size(t), 8); $ret; }
+    i <- 0;
+    $while (i < list_len(fields)) {
+        $var: ptr fd <- list_get(fields, i) as ptr;
+        store_field(cx, at, address, fd, rdp(fd, FD_DEFAULT));
+        i <- i + 1;
+    }
+}
+# the fields of the structure t at address from the construction n: named values by name, positional ones in order, and the fields a
+# named construction leaves out take their default
+$fn: fill_construction(ptr cx, ptr at, int64 address, ptr t, ptr n) -> void {
+    $if (ty_kind(t) == K_UNION) { fail(cx, at, "bad_construction", "a union is built by storing one of its fields, not with a construction"); }
+    $var: ptr fields <- rdp(t, TY_FIELDS);
+    $var: ptr seen <- map_new(cx);
+    $var: ptr item <- rdp(n, N_B);
+    $var: int64 index <- 0;
+    $var: bool named <- false;
+    $if (item as int64 != 0 && rd(item, N_C) != 0) { named <- true; }
+    $while (item as int64 != 0) {
+        $var: ptr fd <- 0 as ptr;
+        $if (named) {
+            $var: int64 f <- rd(item, N_C);
+            fd <- find_field(t, f);
+            $if (fd as int64 == 0) { fail_name(cx, rdp(item, N_TOK), "unknown_field", "this structure has no such field", f); }
+            $if (map_find(seen, f) as int64 != 0) { fail_name(cx, rdp(item, N_TOK), "duplicate_definition", "this field is given twice", f); }
+            map_put(cx, seen, f, 1);
+        } $else {
+            $if (index >= list_len(fields)) { fail(cx, rdp(item, N_TOK), "bad_construction", "more values than the structure has fields"); }
+            $if (list_len(fields) != item_count(rdp(n, N_B))) { fail(cx, rdp(n, N_TOK), "bad_construction", "a construction without names gives one value for every field"); }
+            fd <- list_get(fields, index) as ptr;
+        }
+        store_field(cx, at, address, fd, rdp(item, N_A));
+        item <- rdp(item, N_NEXT);
+        index <- index + 1;
+    }
+    $if (!named) { $ret; }
+    # every field the construction leaves out takes its default, or starts at zero when it has none
+    $var: int64 i <- 0;
+    $while (i < list_len(fields)) {
+        $var: ptr fd <- list_get(fields, i) as ptr;
+        $if (map_find(seen, rd(fd, FD_SYM)) as int64 == 0) { store_field(cx, at, address, fd, rdp(fd, FD_DEFAULT)); }
+        i <- i + 1;
+    }
+}
+# the value a field takes when a construction leaves it out: its default, or 0
+$fn: field_default(ptr cx, ptr t, ptr fd) -> ptr {
+    $ret rdp(fd, FD_DEFAULT);
+}
+# field fd of the structure at address takes the value n, or its default, or 0. A field of structure type that has no value of its own
+# starts from the defaults of its own type, so that nested defaults are applied as they are written
+$fn: store_field(ptr cx, ptr at, int64 address, ptr fd, ptr n) -> void {
+    $var: int64 offset <- add_offset(cx, at, address, rd(fd, FD_OFFSET));
+    $var: ptr ft <- rdp(fd, FD_TYPE);
+    $if (n as int64 == 0) {
+        $if (aggregate_value_kind(ft)) { fill_defaults(cx, at, offset, ft); $ret; }
+        ir_emit(cx, at, IR_ZERO, 0, offset, 0, ty_size(ft), 8);
+        $ret;
+    }
+    store_value(cx, at, offset, ft, n);
+}
+# the type a structure built with a construction has: the one its name declares
+$fn: construction_type(ptr cx, ptr at, ptr n) -> ptr {
+    $var: ptr g <- global_find(cx, rd(n, N_A));
+    $if (g as int64 == 0 || rd(g, G_KIND) != GK_TYPE) { fail_name(cx, at, "unknown_name", "this construction names no structure", rd(n, N_A)); }
+    $var: ptr t <- rdp(g, G_TYPE);
+    $if (!aggregate_value_kind(t)) { fail(cx, at, "bad_construction", "only a structure or a union is built with a construction"); }
+    layout(cx, at, t);
+    $ret t;
+}
+# writes the initial value n (an expression or an array literal) to the object of type t at the address in a temporary
+$fn: store_value(ptr cx, ptr at, int64 address, ptr t, ptr n) -> void {    $var: int64 k <- rd(n, N_KIND);
     $if (ty_kind(t) != K_ARRAY) {
-        $if (ty_is_aggregate(t)) { fail(cx, at, "aggregate_value", "a structure or union is filled field by field"); }
+        $if (ty_is_aggregate(t)) { store_aggregate(cx, at, address, t, n); $ret; }
         store_scalar(cx, at, address, t, settle(cx, at, lower(cx, n, t)));
         $ret;
     }
@@ -144,7 +244,9 @@ $fn: inferred_type(ptr cx, ptr at, ptr v) -> ptr {
         $ret t_i64(cx);
     }
     $if (ty_is_float_literal(t)) { $ret t_f64(cx); }
-    $if (ty_is_aggregate(t)) { fail(cx, at, "aggregate_value", "structures, unions and arrays are not copied by value (pass a pointer)"); }
+    # a structure or a union is a value of its own type (mvc copies its bytes, field by field at a construction)
+    $if (aggregate_value_kind(t)) { $ret t; }
+    $if (ty_is_aggregate(t)) { fail(cx, at, "aggregate_value", "arrays, slices and channels are not copied by value (pass a pointer)"); }
     $ret t;
 }
 # whether a binding written without a type is a reference when it starts as this value, by the rule of the borrow check (inferred_kind)
@@ -168,11 +270,25 @@ $fn: lower_variable(ptr cx, ptr n) -> void {
     $if (task_type_kind(rdp(n, N_B)) != 0) { task_declare(cx, n); $ret; }
     $if ((rd(n, N_FLAGS) & NF_MADE) != 0) { permit_variable(cx, n); $ret; }
     $if (rd(n, N_B) == 0) {
+        # a construction with no declared type takes the type of its name
+        $if (rd(init, N_KIND) == NE_NEW) {
+            $var: ptr t <- construction_type(cx, at, init);
+            $var: ptr l <- local_add(cx, at, sym, t);
+            wr(l, LC_OFFSET, frame_space(cx, at, ty_size(t), ty_align(t)));
+            store_value(cx, at, local_address(cx, at, rd(l, LC_OFFSET)), t, init);
+            $ret;
+        }
         $var: ptr v <- settle(cx, at, lower(cx, init, 0 as ptr));
         $var: ptr t <- inferred_type(cx, at, v);
-        $var: int64 d <- load_value(cx, at, convert(cx, at, v, t));
         $var: ptr l <- local_add(cx, at, sym, t);
         wr(l, LC_OFFSET, frame_space(cx, at, ty_size(t), ty_align(t)));
+        # a structure or a union copied into the new variable
+        $if (aggregate_value_kind(t)) {
+            $if (mode_of(v) != V_ADDRESS) { fail(cx, at, "not_addressable", "this value has no address to copy from"); }
+            copy_bytes(cx, at, local_address(cx, at, rd(l, LC_OFFSET)), rd(v, VL_V), ty_size(t));
+            $ret;
+        }
+        $var: int64 d <- load_value(cx, at, convert(cx, at, v, t));
         ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, rd(l, LC_OFFSET)), d, 0, width_of(t));
         $if (reference_initial(cx, init)) { wr(l, LC_REFERENCE, 1); }
         $ret;
@@ -182,9 +298,13 @@ $fn: lower_variable(ptr cx, ptr n) -> void {
     $var: int64 offset <- frame_space(cx, at, ty_size(t), ty_align(t));
     $if (ty_kind(t) == K_CHAN && init as int64 != 0) { fail(cx, at, "bad_channel", "a channel starts empty and open: it has no initial value"); }
     # the initial value is lowered before the name exists, so it can refer to an outer variable of the same name
-    $if (ty_is_aggregate(t)) {
+    $if (ty_is_aggregate(t) && !aggregate_value_kind(t)) {
         $if (init as int64 == 0) { ir_emit(cx, at, IR_ZERO, 0, local_address(cx, at, offset), 0, ty_size(t), 8); }
         $else { store_value(cx, at, local_address(cx, at, offset), t, init); }
+    } $else $if (aggregate_value_kind(t)) {
+        # a structure starts from its field defaults, or at zero when it has none, and takes the initial value when it has one
+        $if (init as int64 != 0) { store_aggregate(cx, at, local_address(cx, at, offset), t, init); }
+        $else { fill_defaults(cx, at, local_address(cx, at, offset), t); }
     } $else {
         $var: ptr v <- constant(cx, t, 0, 0);
         $if (init as int64 != 0) { v <- convert(cx, at, settle(cx, at, lower(cx, init, t)), t); }
@@ -385,6 +505,21 @@ $fn: lower_jump(ptr cx, ptr n, bool leave_loop) -> void {
     $if (leave_loop) { wr(loop, LP_BROKEN, 1); ir_jump(cx, at, rd(loop, LP_END)); }
     $else { ir_jump(cx, at, rd(loop, LP_NEXT)); }
 }
+# the value of a structure returned by value: it is written through the hidden pointer, and that pointer is the result
+$fn: lower_aggregate_return(ptr cx, ptr n, ptr at, ptr t) -> void {
+    $var: ptr holder <- rdp(cx, X_RESULT_POINTER);
+    $if (holder as int64 == 0) { fail(cx, at, "aggregate_value", "a structure is returned by value only from a function declared to return one"); }
+    $var: int64 slot <- ir_value(cx, at, IR_LOCAL, rd(holder, LC_OFFSET), 0, 0, word_bytes(cx));
+    $var: int64 target <- ir_value(cx, at, IR_LOAD, slot, 0, 0, word_bytes(cx));
+    store_aggregate(cx, at, target, t, rdp(n, N_A));
+    $if (defer_count(cx) == 0) {
+        ir_emit(cx, at, IR_RETURN, 0, target, 0, 0, word_bytes(cx));
+        $ret;
+    }
+    defers_run(cx, at, 0);
+    wr(cx, X_TEMP, 0);
+    ir_emit(cx, at, IR_RETURN, 0, target, 0, 0, word_bytes(cx));
+}
 $fn: lower_return(ptr cx, ptr n) -> void {
     $if (rd(cx, X_IN_DEFER) != 0) { fail(cx, rdp(n, N_TOK), "defer_escapes", "a $defer block does not leave itself: no $break or $continue of a loop around it, no $ret"); }
     $if (rd(cx, X_SHIELD) != 0) { fail(cx, rdp(n, N_TOK), "shield_escapes", "a $shield block is left at its end: no $break or $continue of a loop around it, no $ret"); }
@@ -399,6 +534,11 @@ $fn: lower_return(ptr cx, ptr n) -> void {
         $ret;
     }
     $if (rd(n, N_A) == 0) { fail(cx, at, "missing_value", "this function returns a value"); }
+    # a structure returned by value is written through the hidden first pointer, and the function returns that pointer
+    $if (aggregate_value_kind(t)) {
+        lower_aggregate_return(cx, n, at, t);
+        $ret;
+    }
     $var: ptr v <- convert(cx, at, settle(cx, at, lower(cx, rdp(n, N_A), t)), t);
     $if (defer_count(cx) == 0) {
         ir_emit(cx, at, IR_RETURN, 0, load_value(cx, at, v), 0, 0, width_of(t) | result_in_address(cx, t));
