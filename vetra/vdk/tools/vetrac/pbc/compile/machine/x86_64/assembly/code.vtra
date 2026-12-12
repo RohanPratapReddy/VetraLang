@@ -881,6 +881,11 @@ $fn: x_instruction(ptr cx, ptr xf, ptr i) -> void {
         $if (size_of_width(w) == 4) { x_from(cx, xf, "sqrtss", a, "%xmm0"); out_line(cx, "    movd %xmm0, %eax"); }
         $else { x_from(cx, xf, "sqrtsd", a, "%xmm0"); out_line(cx, "    movq %xmm0, %rax"); }
         x_put(cx, xf, "%rax", d);
+    } $else $if (op == IR_TIMESTAMP) {
+        out_line(cx, "    rdtsc");
+        out_line(cx, "    shlq $32, %rdx");
+        out_line(cx, "    orq %rdx, %rax");
+        x_put(cx, xf, "%rax", d);
     } $else $if (op == IR_VECTOR) {
         x_get(cx, xf, a, "%rdi");
         x_get(cx, xf, b, "%rsi");

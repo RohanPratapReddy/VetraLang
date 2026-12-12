@@ -1,0 +1,38 @@
+# [$sync]: [$all]
+$lang: 6;
+# the names of the targets and their numbers. Copied, not yet wired.
+# the targets that the command line knows (index: name); a target is built when its back end is part of the compiler (see main)
+$fn: target_find(ptr s, int64 n) -> int64 {
+    $if (name_is(s, n, "x86_64-linux") || name_is(s, n, "x86_64-unknown-linux-gnu") || name_is(s, n, "x86_64-linux-gnu")) { $ret 0; }
+    $if (name_is(s, n, "aarch64-linux") || name_is(s, n, "aarch64-unknown-linux-gnu") || name_is(s, n, "arm64-linux")) { $ret 1; }
+    $if (name_is(s, n, "riscv64-linux") || name_is(s, n, "riscv64gc-unknown-linux-gnu")) { $ret 2; }
+    $if (name_is(s, n, "x86_64-windows") || name_is(s, n, "x86_64-pc-windows-msvc")) { $ret 3; }
+    $if (name_is(s, n, "aarch64-windows") || name_is(s, n, "aarch64-pc-windows-msvc")) { $ret 4; }
+    $if (name_is(s, n, "x86_64-macos") || name_is(s, n, "x86_64-apple-darwin")) { $ret 5; }
+    $if (name_is(s, n, "aarch64-macos") || name_is(s, n, "aarch64-apple-darwin")) { $ret 6; }
+    $if (name_is(s, n, "x86_64-freebsd") || name_is(s, n, "x86_64-unknown-freebsd")) { $ret 7; }
+    $if (name_is(s, n, "aarch64-freebsd") || name_is(s, n, "aarch64-unknown-freebsd")) { $ret 8; }
+    $if (name_is(s, n, "x86_64-netbsd") || name_is(s, n, "x86_64-unknown-netbsd")) { $ret 9; }
+    $if (name_is(s, n, "x86_64-openbsd") || name_is(s, n, "x86_64-unknown-openbsd")) { $ret 10; }
+    $if (name_is(s, n, "aarch64-netbsd") || name_is(s, n, "aarch64-unknown-netbsd")) { $ret 11; }
+    $if (name_is(s, n, "aarch64-openbsd") || name_is(s, n, "aarch64-unknown-openbsd")) { $ret 12; }
+    $if (name_is(s, n, "aarch64-android") || name_is(s, n, "aarch64-linux-android")) { $ret 13; }
+    $if (name_is(s, n, "aarch64-ios") || name_is(s, n, "aarch64-apple-ios")) { $ret 14; }
+    $if (name_is(s, n, "aarch64-ios-simulator") || name_is(s, n, "aarch64-apple-ios-sim")) { $ret 15; }
+    $if (name_is(s, n, "nvptx64") || name_is(s, n, "nvptx64-nvidia-cuda")) { $ret 16; }
+    $if (name_is(s, n, "amdgcn") || name_is(s, n, "amdgcn-amd-amdhsa")) { $ret 17; }
+    $ret 0 - 1;
+}
+$fn: target_name(int64 t) -> ptr {
+    $if (t == 0) { $ret "x86_64-linux"; } $if (t == 1) { $ret "aarch64-linux"; } $if (t == 2) { $ret "riscv64-linux"; }
+    $if (t == 3) { $ret "x86_64-windows"; } $if (t == 4) { $ret "aarch64-windows"; } $if (t == 5) { $ret "x86_64-macos"; }
+    $if (t == 6) { $ret "aarch64-macos"; } $if (t == 7) { $ret "x86_64-freebsd"; }
+    $if (t == 8) { $ret "aarch64-freebsd"; }
+    $if (t == 9) { $ret "x86_64-netbsd"; }
+    $if (t == 10) { $ret "x86_64-openbsd"; } $if (t == 11) { $ret "aarch64-netbsd"; }
+    $if (t == 12) { $ret "aarch64-openbsd"; }
+    $if (t == 14) { $ret "aarch64-ios"; } $if (t == 15) { $ret "aarch64-ios-simulator"; }
+    $if (t == 16) { $ret "nvptx64"; }
+    $if (t == 17) { $ret "amdgcn"; }
+    $ret "aarch64-android";
+}

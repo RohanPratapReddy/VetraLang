@@ -1,0 +1,14 @@
+$fn: opaque(x: uint64) -> uint64 { $ret x; }
+$fn: main() -> int64 {
+    $var: [uint64; 2] a <- [1, 7];
+    $var: int64 r <- 0;
+    $unsafe {
+        $var: ptr p <- (&a[0]) as ptr;
+        __atomic_store64__(p, opaque(0x100000005));
+        $if (__atomic_load64__(p) == 0x100000005) { r <- r + 1; }
+        $if (__atomic_add64__(p, opaque(3)) == 0x100000005) { r <- r + 2; }
+        $if (__atomic_xchg64__(p, opaque(9)) == 0x100000008) { r <- r + 4; }
+        $if (__atomic_cas64__(p, opaque(9), opaque(0x200000000)) == 9 && a[0] == 0x200000000 && a[1] == 7) { r <- r + 8; }
+    }
+    $ret r;
+}

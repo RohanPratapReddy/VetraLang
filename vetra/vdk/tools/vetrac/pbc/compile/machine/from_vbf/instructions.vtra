@@ -213,6 +213,7 @@ $fn: na_cast(ptr n, int64 d, int64 a, int64 ty, int64 imm) -> void {
 $fn: na_atomic(ptr n, int64 d, int64 ty, int64 sub) -> void {
     $var: int64 w <- 4;
     $if (ty == T_U64) { w <- 8; }
+    $if (na_small(n) && w == 8 && sub >= 1 && sub <= 5) { na_refuse(n, "an atomic operation on 8 bytes, which a 32 bit core does not have"); }
     $if (na_big_endian(n) && sub >= 1 && sub <= 5) { na_refuse(n, "an atomic operation on powerpc, whose memory the program keeps little endian"); }
     $if (sub == 1) { na_op(n, IR_ATOMIC_LOAD, d, na_arg(n, 0), 0, MO_SEQCST, w); $ret; }
     $if (sub == 2) { na_op(n, IR_ATOMIC_STORE, 0, na_arg(n, 0), na_arg(n, 1), MO_SEQCST, w); $ret; }
@@ -230,7 +231,10 @@ $fn: na_atomic(ptr n, int64 d, int64 ty, int64 sub) -> void {
     }
     $if (sub == 5) { na_op(n, IR_ATOMIC_EXCHANGE_IF, d, na_arg(n, 0), na_arg(n, 1), na_arg(n, 2), w); $ret; }
     $if (sub == 6) { na_op(n, IR_FENCE, 0, 0, 0, MO_SEQCST, 0); $ret; }
-    $if (sub == 7) { na_refuse(n, "reading the processor time stamp counter"); }
+    $if (sub == 7) {
+        $if (na_small(n)) { na_refuse(n, "reading the time counter on riscv32 or powerpc firmware"); }
+        na_op(n, IR_TIMESTAMP, d, 0, 0, 0, 8); $ret;
+    }
     $if (sub == 8) { $ret; }
     na_refuse(n, "a 16 byte atomic operation");
 }

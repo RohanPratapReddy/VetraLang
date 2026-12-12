@@ -26,8 +26,7 @@ $fn: lowered_for(name: str, target: str, output: str) -> bool {
     }
     $ret true;
 }
-$fn: behaves(name: str) -> void {
-    $var: str source <- environment_value("VETRA_ROOT") + "/tests/vetrac/compl/lang/" + name + ".vtra";
+$fn: behaves(name: str, source: str) -> void {
     $if (!module_of(name, source)) { $ret; }
     $var: int64 native <- run(["./p.host"], 10);
     $if (!lowered_for(name, "--target=x86_64", "p.s")) { $ret; }
@@ -72,7 +71,14 @@ $fn: main() -> int64 {
     $var: $list[str] programs <- ["try_catch", "try_kinds", "drop_auto", "simd_ops", "simd_lanes", "simd_blocks", "simd_wide", "simd_big", "simd_memory", "vectors"];
     $var: uint64 i <- 0;
     $while (i < programs.len()) {
-        behaves(programs[i]);
+        behaves(programs[i], environment_value("VETRA_ROOT") + "/tests/vetrac/compl/lang/" + programs[i] + ".vtra");
+        i <- i + 1;
+    }
+    # one program for each kind of operation the compiler tests do not reach alone
+    $var: $list[str] audit <- ["indirect", "sqrt64", "copyclear", "satcast", "fencepause", "a64", "rdtsc"];
+    i <- 0;
+    $while (i < audit.len()) {
+        behaves(audit[i], fixture("emit_asm/" + audit[i] + ".vtra"));
         i <- i + 1;
     }
     firmware();

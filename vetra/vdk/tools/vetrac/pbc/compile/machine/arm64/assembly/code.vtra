@@ -711,6 +711,9 @@ $fn: arm_instruction(ptr cx, ptr af, ptr i) -> void {
         arm_float_get(cx, af, a, size_of_width(w), "0");
         $if (size_of_width(w) == 4) { out_line(cx, "    fsqrt s0, s0"); } $else { out_line(cx, "    fsqrt d0, d0"); }
         arm_float_put(cx, af, size_of_width(w), d);
+    } $else $if (op == IR_TIMESTAMP) {
+        out_line(cx, "    mrs x9, cntvct_el0");
+        arm_put(cx, af, "x9", d);
     } $else $if (op == IR_VECTOR) {
         arm_get(cx, af, a, "x9");
         arm_get(cx, af, b, "x10");

@@ -23,6 +23,8 @@ Vetra uses **64-bit portable VBF (VIR bytecode)** as the canonical boundary betw
 What a target cannot do is an error that names it:
 
 - `riscv32` and `powerpc` build firmware: no floating point and no system calls. `powerpc` also has no atomic operations here, because the program keeps its memory little endian.
+- 16 byte atomic operations are not lowered: `compl` leaves the code section out of a container that holds one, so the lowering refuses it.
+- 8 byte atomic operations are refused on `riscv32` and `powerpc`; reading the time counter is refused there too and works on the 64 bit targets.
 - SIMD gather, scatter and masked load or store in block form are refused.
 - GPU operations need a GPU target.
 - An unknown chip name is refused. A chip whose memory sizes depend on the board needs a description of your own that takes it as its base:
