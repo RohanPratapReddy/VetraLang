@@ -135,7 +135,13 @@ $fn: arm_traps(ptr cx) -> void {
     $var: int64 kind <- 1;
     $while (kind <= TRAP_NULL) {
         # a development program has a stub for every trap instead of the shared blocks
-        $if (trap_used(cx, kind) && rd(cx, X_RUNTIME) == 0) {
+        $if (trap_used(cx, kind) && trap_status(cx, kind) != 0) {
+            out_line(cx, "    .text");
+            out_with(cx, ".Ltrap", kind, ":");
+            out_with(cx, "    mov x0, #", trap_status(cx, kind), "");
+            out_line(cx, "    mov x8, #93");
+            out_line(cx, "    svc #0");
+        } $else $if (trap_used(cx, kind) && rd(cx, X_RUNTIME) == 0) {
             any <- true;
             $if (hosted) { arm_message(cx, ".Ltrapmsg", kind, trap_message(kind)); }
             out_line(cx, "    .text");

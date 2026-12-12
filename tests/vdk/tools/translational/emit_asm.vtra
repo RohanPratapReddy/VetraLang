@@ -1,0 +1,81 @@
+$lang: 6;
+# emit_asm.vtra : the lowering of a module into assembly. For x86_64 the program that is assembled and linked behaves like the one the compiler
+# builds; the other core architectures, a named chip and a graphics processor give their output; what a target cannot do is refused. Needs the
+# host assembler and linker.
+
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../support/command::*;
+$import: harness::*;
+
+$fn: compiler() -> str { $ret environment_value("VETRA_ROOT") + "/bin/compl"; }
+
+# builds source into the module "p.vbf" and the program "p.host"
+$fn: module_of(name: str, source: str) -> bool {
+    h_unlink("p.vbf");
+    $if (run([compiler(), "--emit-vbf", "p.vbf", source, "-o", "p.host"], 60) != 0 || !present("p.vbf")) {
+        bad(name, "the compiler does not build it");
+        $ret false;
+    }
+    $ret true;
+}
+$fn: lowered_for(name: str, target: str, output: str) -> bool {
+    h_unlink(output);
+    $if (run([lowering(), "emit-asm", "p.vbf", target, "-o", output], 60) != 0 || !present(output)) {
+        bad(name, "not lowered with " + target);
+        $ret false;
+    }
+    $ret true;
+}
+$fn: behaves(name: str) -> void {
+    $var: str source <- environment_value("VETRA_ROOT") + "/tests/vetrac/compl/lang/" + name + ".vtra";
+    $if (!module_of(name, source)) { $ret; }
+    $var: int64 native <- run(["./p.host"], 10);
+    $if (!lowered_for(name, "--target=x86_64", "p.s")) { $ret; }
+    $if (run(["/usr/bin/as", "p.s", "-o", "p.o"], 60) != 0 || run(["/usr/bin/ld", "p.o", "-o", "p.asm"], 60) != 0) {
+        bad(name, "the assembly does not build");
+        $ret;
+    }
+    $if (run(["./p.asm"], 20) == native) { good(); } $else { bad(name, "another exit status than the native program"); }
+    $if (lowered_for(name, "--target=arm64", "arm.s")) { good(); }
+    $if (lowered_for(name, "--target=riscv64", "rv.s")) { good(); }
+}
+$fn: refused(name: str, option: str, part: str) -> void {
+    h_unlink("x.s");
+    $if (run([lowering(), "emit-asm", "p.vbf", option, "-o", "x.s"], 60) != 0 && complained(part) && !present("x.s")) { good(); }
+    $else { bad(name, "not refused with " + option); }
+}
+# firmware: integers only, no system calls
+$fn: firmware() -> void {
+    put("firmware.vtra", "$fn: twice(int64 x) -> int64 { $ret x * 2; }\n$fn: main() -> int64 { $ret twice(21); }\n");
+    $if (!module_of("firmware", "firmware.vtra")) { $ret; }
+    $if (lowered_for("firmware", "--target=riscv32", "r.s")) { good(); }
+    $if (lowered_for("firmware", "--target=powerpc", "p32.s")) { good(); }
+    $if (lowered_for("a chip", "--chip=esp32c3", "chip.s")) {
+        $if (present("chip.s.ld")) { good(); } $else { bad("a chip", "no linker script"); }
+    }
+    refused("a misspelled chip", "--chip=esp32c33", "unknown chip");
+}
+$fn: graphics() -> void {
+    put("kernel.vtra", "$fn: main() -> int64 {\n    $var: int64 x <- __gpu_tid_x__() as int64;\n    __gpu_barrier__();\n    $ret x;\n}\n");
+    h_unlink("p.vbf");
+    $if (run([compiler(), "--target=nvptx64", "--emit-vbf", "p.vbf", "kernel.vtra", "-o", "direct.ptx"], 60) != 0) {
+        bad("a kernel", "the compiler does not build it");
+        $ret;
+    }
+    $if (lowered_for("a kernel", "--target=nvptx64", "kernel.ptx")) {
+        $if (same_files("kernel.ptx", "direct.ptx")) { good(); } $else { bad("a kernel", "another PTX than the compiler writes"); }
+    }
+    refused("a kernel on a processor", "--target=x86_64", "needs a GPU target");
+}
+
+$fn: main() -> int64 {
+    $var: $list[str] programs <- ["try_catch", "try_kinds", "drop_auto", "simd_ops", "simd_lanes", "simd_blocks", "simd_wide", "simd_big", "simd_memory", "vectors"];
+    $var: uint64 i <- 0;
+    $while (i < programs.len()) {
+        behaves(programs[i]);
+        i <- i + 1;
+    }
+    firmware();
+    graphics();
+    $ret finish();
+}

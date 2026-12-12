@@ -1,0 +1,390 @@
+# ============================================================================
+# One decoded VBF instruction -> the intermediate form the native back ends read
+# ============================================================================
+# A decoded function keeps its variables in numbered slots of 8 bytes and its values in numbered temporaries. Both carry over as they are:
+# slot s lies 8 * (1 + s) bytes below the frame base, and temporary t stays temporary t. What one instruction needs beyond that takes new
+# temporaries above them. An instruction without a translation stops the lowering with a message; none is ever left out.
+
+# the state of one lowering
+$const: int64 NA_E <- 0;
+$const: int64 NA_CX <- 8;
+$const: int64 NA_M <- 16;
+$const: int64 NA_ARGS <- 24;
+$const: int64 NA_TEMPS <- 32;
+$const: int64 NA_BYTES <- 40;
+$const: int64 NA_MAX_ARGS <- 64;
+# labels the translation adds lie above every label of a decoded function
+$const: int64 NA_FIRST_LABEL <- 1000000;
+
+$fn: na_m(ptr n) -> ptr { $ret rd(n, NA_M) as ptr; }
+$fn: na_refuse(ptr n, ptr what) -> void { va_refuse(rd(n, NA_E) as ptr, what); }
+
+$fn: na_op(ptr n, int64 op, int64 d, int64 a, int64 b, int64 c, int64 w) -> void { ir_emit(na_m(n), 0 as ptr, op, d, a, b, c, w); }
+$fn: na_value(ptr n, int64 op, int64 a, int64 b, int64 c, int64 w) -> int64 { $ret ir_value(na_m(n), 0 as ptr, op, a, b, c, w); }
+$fn: na_constant(ptr n, int64 v) -> int64 { $ret na_value(n, IR_CONST, v, 0, 0, 8); }
+$fn: na_label(ptr n) -> int64 { $ret ir_label(na_m(n)); }
+$fn: na_mark(ptr n, int64 l) -> void { na_op(n, IR_LABEL, 0, 0, 0, l, 0); }
+$fn: na_jump(ptr n, int64 l) -> void { na_op(n, IR_JUMP, 0, 0, 0, l, 0); }
+$fn: na_jump_zero(ptr n, int64 t, int64 l) -> void { na_op(n, IR_JUMP_ZERO, 0, t, 0, l, 8); }
+$fn: na_jump_not_zero(ptr n, int64 t, int64 l) -> void { na_op(n, IR_JUMP_NOT_ZERO, 0, t, 0, l, 8); }
+# d <- a, all 8 bytes
+$fn: na_move(ptr n, int64 d, int64 a) -> void { na_op(n, IR_EXTEND, d, a, 0, 0, 8); }
+$fn: na_binary(ptr n, int64 op, int64 a, int64 b, int64 w) -> int64 { $ret na_value(n, IR_BINARY, a, b, op, w); }
+$fn: na_compare(ptr n, int64 cond, int64 a, int64 b, int64 w) -> int64 { $ret na_value(n, IR_COMPARE, a, b, cond, w); }
+$fn: na_float_compare(ptr n, int64 cond, int64 a, int64 b, int64 w) -> int64 { $ret na_value(n, IR_FLOAT_COMPARE, a, b, cond, w); }
+
+# the width word of a machine type: bytes and signedness, and the float mark
+$fn: na_width(ptr n, int64 ty) -> int64 {
+    $if (ty == T_F32) { $ret 4 | W_FLOAT; }
+    $if (ty == T_F64) { $ret 8 | W_FLOAT; }
+    $var: int64 bits <- ty_bits(ty);
+    $var: int64 bytes <- bits / 8;
+    $if (bits <= 8) { bytes <- 1; }
+    $if (bytes != 1 && bytes != 2 && bytes != 4 && bytes != 8) { na_refuse(n, "a value wider than 8 bytes"); }
+    $if (ty_is_signed(ty)) { $ret bytes | W_SIGNED; }
+    $ret bytes;
+}
+
+# the address of slot s
+$fn: na_slot(ptr n, int64 s) -> int64 { $ret na_value(n, IR_LOCAL, 8 * (1 + s), 0, 0, 8); }
+$fn: na_symbol(ptr n, ptr name, int64 offset) -> int64 {
+    $var: int64 base <- na_value(n, IR_SYMBOL, name as int64, 0, 0, 8);
+    $if (offset == 0) { $ret base; }
+    $var: int64 k <- na_constant(n, offset);
+    $ret na_binary(n, B_ADD, base, k, 8);
+}
+$fn: na_function_name(ptr n, int64 f) -> ptr {
+    $var: ptr m <- na_m(n);
+    $var: ptr b <- buf_new(m, 24);
+    buf_str(m, b, "vf");
+    buf_dec(m, b, f);
+    buf_byte(m, b, 0);
+    $ret buf_data(b);
+}
+# argument k of the call that is being collected
+$fn: na_arg(ptr n, int64 k) -> int64 { $ret rd(rd(n, NA_ARGS) as ptr, k * 8); }
+$fn: na_pass(ptr n, int64 count) -> void {
+    $var: int64 k <- 0;
+    $while (k < count) { na_op(n, IR_ARGUMENT, 0, na_arg(n, k), 0, 0, 8); k <- k + 1; }
+}
+
+$fn: na_trap_kind(int64 kind) -> int64 {
+    $if (kind == 1) { $ret native_TRAP_OVERFLOW; }
+    $if (kind == 2) { $ret TRAP_DIVIDE; }
+    # a match without a matching arm and an address out of reach have no kind of their own in the back ends: they take two that the translation
+    # never uses for anything else (see trap_status in native/layout)
+    $if (kind == 3) { $ret TRAP_SHIFT; }
+    $if (kind == 5) { $ret native_TRAP_BOUNDS; }
+    $if (kind == 6) { $ret TRAP_NULL; }
+    $ret TRAP_UNDEFINED;
+}
+
+# ---- arithmetic -------------------------------------------------------------------------------------------------------------------------
+$fn: na_integer_op(ptr n, int64 op) -> int64 {
+    $if (op == VO_ADD) { $ret B_ADD; }
+    $if (op == VO_SUB) { $ret B_SUB; }
+    $if (op == VO_MUL) { $ret B_MUL; }
+    $if (op == VO_AND) { $ret B_AND; }
+    $if (op == VO_OR) { $ret B_OR; }
+    $if (op == VO_XOR) { $ret B_XOR; }
+    $if (op == VO_SHL) { $ret B_SHL; }
+    $if (op == VO_SHR) { $ret B_SHR; }
+    na_refuse(n, "this arithmetic operation");
+    $ret 0;
+}
+# rotate: the two shifted halves joined
+$fn: na_rotate(ptr n, int64 d, int64 op, int64 ty, int64 a, int64 b) -> void {
+    $var: int64 w <- na_width(n, ty);
+    $var: int64 plain <- w & 255;
+    $var: int64 bits <- plain * 8;
+    $var: int64 value <- na_value(n, IR_EXTEND, a, 0, 0, plain);
+    $var: int64 mask <- na_constant(n, bits - 1);
+    $var: int64 count <- na_binary(n, B_AND, b, mask, 8);
+    $var: int64 whole <- na_constant(n, bits);
+    $var: int64 rest <- na_binary(n, B_SUB, whole, count, 8);
+    $var: int64 other <- na_binary(n, B_AND, rest, mask, 8);
+    $var: int64 first <- B_SHL;
+    $var: int64 second <- B_SHR;
+    $if (op == VO_ROR) { first <- B_SHR; second <- B_SHL; }
+    $var: int64 x <- na_binary(n, first, value, count, plain);
+    $var: int64 y <- na_binary(n, second, value, other, plain);
+    $var: int64 joined <- na_binary(n, B_OR, x, y, 8);
+    na_op(n, IR_EXTEND, d, joined, 0, 0, w);
+}
+# a float comparison. predicate 0 follows the operator; 1 to 14 are the predicates of the core by number
+$fn: na_float_predicate(ptr n, int64 d, int64 op, int64 predicate, int64 a, int64 b, int64 w) -> void {
+    $var: int64 p <- predicate;
+    $if (p == 0) {
+        p <- 1;
+        $if (op == VO_NE) { p <- 14; } $else $if (op == VO_LT) { p <- 4; } $else $if (op == VO_LE) { p <- 5; } $else $if (op == VO_GT) { p <- 2; } $else $if (op == VO_GE) { p <- 3; }
+    }
+    $if (p == 1) { na_op(n, IR_FLOAT_COMPARE, d, a, b, C_EQ, w); $ret; }
+    $if (p == 2) { na_op(n, IR_FLOAT_COMPARE, d, a, b, C_GT, w); $ret; }
+    $if (p == 3) { na_op(n, IR_FLOAT_COMPARE, d, a, b, C_GE, w); $ret; }
+    $if (p == 4) { na_op(n, IR_FLOAT_COMPARE, d, a, b, C_LT, w); $ret; }
+    $if (p == 5) { na_op(n, IR_FLOAT_COMPARE, d, a, b, C_LE, w); $ret; }
+    $if (p == 14) { na_op(n, IR_FLOAT_COMPARE, d, a, b, C_NE, w); $ret; }
+    $var: int64 one <- na_constant(n, 1);
+    # 10 to 13, true when unordered: the opposite of the ordered comparison the other way round
+    $if (p >= 10 && p <= 13) {
+        $var: int64 cond <- C_LE;
+        $if (p == 11) { cond <- C_LT; } $else $if (p == 12) { cond <- C_GE; } $else $if (p == 13) { cond <- C_GT; }
+        $var: int64 t <- na_float_compare(n, cond, a, b, w);
+        na_op(n, IR_BINARY, d, t, one, B_XOR, 8);
+        $ret;
+    }
+    # 7 ordered, 8 unordered: a value equals itself unless it is not a number
+    $if (p == 7 || p == 8) {
+        $var: int64 x <- na_float_compare(n, C_EQ, a, a, w);
+        $var: int64 y <- na_float_compare(n, C_EQ, b, b, w);
+        $var: int64 both <- na_binary(n, B_AND, x, y, 8);
+        $if (p == 7) { na_move(n, d, both); } $else { na_op(n, IR_BINARY, d, both, one, B_XOR, 8); }
+        $ret;
+    }
+    # 6 ordered and unequal, 9 unordered or equal
+    $var: int64 lt <- na_float_compare(n, C_LT, a, b, w);
+    $var: int64 gt <- na_float_compare(n, C_GT, a, b, w);
+    $var: int64 unequal <- na_binary(n, B_OR, lt, gt, 8);
+    $if (p == 6) { na_move(n, d, unequal); } $else { na_op(n, IR_BINARY, d, unequal, one, B_XOR, 8); }
+}
+# the bits of the double 2 to the power k
+$fn: na_power_of_two(int64 k) -> int64 { $ret (1023 + k) <&s 52; }
+# float to integer, saturating: not a number gives 0, a value past a limit gives the limit
+$fn: na_saturate(ptr n, int64 d, int64 a, int64 from, int64 ty) -> void {
+    $var: int64 w <- na_width(n, ty);
+    $var: int64 bits <- (w & 255) * 8;
+    $var: bool negative <- ty_is_signed(ty);
+    $var: int64 f64 <- 8 | W_FLOAT;
+    $var: int64 value <- a;
+    $if (from != f64) { value <- na_value(n, IR_FLOAT_CONVERT, a, from, 0, f64); }
+    $var: int64 done <- na_label(n);
+    $var: int64 ordered <- na_label(n);
+    $var: int64 above <- na_label(n);
+    $var: int64 below <- na_label(n);
+    $var: int64 same <- na_float_compare(n, C_EQ, value, value, f64);
+    na_jump_not_zero(n, same, ordered);
+    $var: int64 zero <- na_constant(n, 0);
+    na_move(n, d, zero);
+    na_jump(n, done);
+    na_mark(n, ordered);
+    $var: int64 low_bits <- 0;
+    $var: int64 high_bits <- na_power_of_two(bits);
+    $var: int64 low <- 0;
+    $var: int64 high <- (0 - 1);
+    $if (bits < 64) { high <- (1 <&s bits) - 1; }
+    $if (negative) {
+        low_bits <- na_power_of_two(bits - 1) | ((0 - 9223372036854775807) - 1);
+        high_bits <- na_power_of_two(bits - 1);
+        high <- 9223372036854775807;
+        $if (bits < 64) { high <- (1 <&s (bits - 1)) - 1; }
+        low <- (0 - high) - 1;
+    }
+    $var: int64 low_limit <- na_constant(n, low_bits);
+    $var: int64 is_low <- na_float_compare(n, C_LE, value, low_limit, f64);
+    na_jump_not_zero(n, is_low, below);
+    $var: int64 high_limit <- na_constant(n, high_bits);
+    $var: int64 is_high <- na_float_compare(n, C_GE, value, high_limit, f64);
+    na_jump_not_zero(n, is_high, above);
+    na_op(n, IR_FLOAT_CONVERT, d, value, f64, 0, w);
+    na_jump(n, done);
+    na_mark(n, below);
+    $var: int64 least <- na_constant(n, low);
+    na_move(n, d, least);
+    na_jump(n, done);
+    na_mark(n, above);
+    $var: int64 most <- na_constant(n, high);
+    na_move(n, d, most);
+    na_mark(n, done);
+}
+$fn: na_cast(ptr n, int64 d, int64 a, int64 ty, int64 imm) -> void {
+    $var: ptr cx <- rd(n, NA_CX) as ptr;
+    $var: int64 source <- ty_mach(cx, imm & (CAST_SAT - 1));
+    $var: bool to_float <- ty_is_float(ty);
+    $var: bool from_float <- ty_is_float(source);
+    $if (!to_float && !from_float) { na_op(n, IR_EXTEND, d, a, 0, 0, na_width(n, ty)); $ret; }
+    $var: int64 from <- na_width(n, source);
+    $var: int64 to <- na_width(n, ty);
+    $if (to_float) { na_op(n, IR_FLOAT_CONVERT, d, a, from, 0, to); $ret; }
+    $if (imm >= CAST_SAT) { na_saturate(n, d, a, from, ty); $ret; }
+    na_op(n, IR_FLOAT_CONVERT, d, a, from, 0, to | W_CHECK_OVERFLOW);
+}
+
+# ---- atomics ----------------------------------------------------------------------------------------------------------------------------
+$fn: na_atomic(ptr n, int64 d, int64 ty, int64 sub) -> void {
+    $var: int64 w <- 4;
+    $if (ty == T_U64) { w <- 8; }
+    $if (na_big_endian(n) && sub >= 1 && sub <= 5) { na_refuse(n, "an atomic operation on powerpc, whose memory the program keeps little endian"); }
+    $if (sub == 1) { na_op(n, IR_ATOMIC_LOAD, d, na_arg(n, 0), 0, MO_SEQCST, w); $ret; }
+    $if (sub == 2) { na_op(n, IR_ATOMIC_STORE, 0, na_arg(n, 0), na_arg(n, 1), MO_SEQCST, w); $ret; }
+    $if (sub == 3) { na_op(n, IR_ATOMIC_ADD, d, na_arg(n, 0), na_arg(n, 1), MO_SEQCST, w); $ret; }
+    $if (sub == 4) {
+        # exchange: compare and exchange until the value did not change in between
+        $var: int64 again <- na_label(n);
+        na_mark(n, again);
+        $var: int64 seen <- na_value(n, IR_ATOMIC_LOAD, na_arg(n, 0), 0, MO_SEQCST, w);
+        $var: int64 found <- na_value(n, IR_ATOMIC_EXCHANGE_IF, na_arg(n, 0), seen, na_arg(n, 1), w);
+        $var: int64 same <- na_compare(n, C_EQ, found, seen, w);
+        na_jump_zero(n, same, again);
+        na_move(n, d, seen);
+        $ret;
+    }
+    $if (sub == 5) { na_op(n, IR_ATOMIC_EXCHANGE_IF, d, na_arg(n, 0), na_arg(n, 1), na_arg(n, 2), w); $ret; }
+    $if (sub == 6) { na_op(n, IR_FENCE, 0, 0, 0, MO_SEQCST, 0); $ret; }
+    $if (sub == 7) { na_refuse(n, "reading the processor time stamp counter"); }
+    $if (sub == 8) { $ret; }
+    na_refuse(n, "a 16 byte atomic operation");
+}
+
+# ---- system calls -----------------------------------------------------------------------------------------------------------------------
+# exchanges the head of the chain of exception handlers, which the data image keeps in its last 16 bytes
+$fn: na_swap_handlers(ptr n, int64 d) -> void {
+    $var: ptr cx <- rd(n, NA_CX) as ptr;
+    $var: int64 cell <- na_symbol(n, "vx_data", rd(cx, Y_GSIZE) - 16);
+    $var: int64 old <- ir_temp(na_m(n), 0 as ptr);
+    na_load(n, old, cell, 8);
+    na_store(n, cell, na_arg(n, 0), 8);
+    na_move(n, d, old);
+}
+$fn: na_system_call(ptr n, int64 d, int64 number, int64 count) -> void {
+    $if (number == SYS_EXC_SWAP) { na_swap_handlers(n, d); $ret; }
+    $if (na_small(n)) { na_refuse(n, "a system call: riscv32 and powerpc build firmware, which has no operating system to call"); }
+    $var: ptr temps <- arena_alloc(rd(n, NA_CX) as ptr, 64);
+    $var: int64 total <- count;
+    $var: int64 call <- number;
+    $var: int64 k <- 0;
+    $while (k < count && k < 6) { wr(temps, k * 8, na_arg(n, k)); k <- k + 1; }
+    $if (number == 109 && count == 3) {
+        # memory at a fixed address: private, anonymous, fixed
+        call <- 9; total <- 6;
+        wr(temps, 24, na_constant(n, 0x32));
+        wr(temps, 32, na_constant(n, 0 - 1));
+        wr(temps, 40, na_constant(n, 0));
+    } $else $if (number == 9 && count == 1) {
+        # memory of a given length, wherever the system puts it: read and write, private, anonymous
+        total <- 6;
+        wr(temps, 8, na_arg(n, 0));
+        wr(temps, 0, na_constant(n, 0));
+        wr(temps, 16, na_constant(n, 3));
+        wr(temps, 24, na_constant(n, 0x22));
+        wr(temps, 32, na_constant(n, 0 - 1));
+        wr(temps, 40, na_constant(n, 0));
+    }
+    $var: ptr named <- arena_alloc(rd(n, NA_CX) as ptr, 8);
+    wr(named, 0, call);
+    total <- na_relative_call(n, named, temps, total);
+    $var: int64 code <- na_constant(n, na_system_number(n, rd(named, 0)));
+    na_op(n, IR_ARGUMENT, 0, code, 0, 0, 8);
+    k <- 0;
+    $while (k < total) { na_op(n, IR_ARGUMENT, 0, rd(temps, k * 8), 0, 0, 8); k <- k + 1; }
+    na_op(n, IR_SYSCALL, d, 0, 0, total + 1, 8);
+}
+
+# ---- one instruction --------------------------------------------------------------------------------------------------------------------
+$fn: na_instruction(ptr n, ptr r) -> void {
+    $var: ptr cx <- rd(n, NA_CX) as ptr;
+    $var: ptr m <- na_m(n);
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 d <- rd(r, 16);
+    $var: int64 a <- rd(r, 24);
+    $var: int64 b <- rd(r, 32);
+    $var: int64 imm <- rd(r, 40);
+    wr(m, X_TEMP, rd(n, NA_TEMPS));
+    $if (op == VO_CONST) { na_op(n, IR_CONST, d, imm, 0, 0, 8); $ret; }
+    $if (op == VO_COPY || op == VO_BITCAST) {
+        $if (op == VO_COPY) { na_move(n, d, a); } $else { na_op(n, IR_EXTEND, d, a, 0, 0, na_width(n, ty) & 255); }
+        $ret;
+    }
+    $if (op == VO_LDLOC) { na_load(n, d, na_slot(n, imm), 8); $ret; }
+    $if (op == VO_STLOC) { na_store(n, na_slot(n, imm), a, 8); $ret; }
+    $if (op == VO_LEASLOT) { na_op(n, IR_LOCAL, d, 8 * (imm + b), 0, 0, 8); $ret; }
+    $if (na_small(n) && (ty_is_float(ty) || (op == VO_CAST && ty_is_float(ty_mach(cx, imm & (CAST_SAT - 1)))) || op == VO_FSQRT)) {
+        na_refuse(n, "floating point, which riscv32 and powerpc firmware does not have");
+    }
+    $if (ty_is_float(ty)) {
+        $if (op >= VO_ADD && op <= VO_MUL) { na_op(n, IR_FLOAT_BINARY, d, a, b, na_integer_op(n, op), na_width(n, ty)); $ret; }
+        $if (op == VO_DIV) { na_op(n, IR_FLOAT_BINARY, d, a, b, B_DIVIDE, na_width(n, ty)); $ret; }
+        $if (op == VO_NEG) { na_op(n, IR_FLOAT_NEGATE, d, a, 0, 0, na_width(n, ty)); $ret; }
+        $if (op >= VO_EQ && op <= VO_GE) { na_float_predicate(n, d, op, imm, a, b, na_width(n, ty)); $ret; }
+    }
+    $if (op == VO_CAST) { na_cast(n, d, a, ty, imm); $ret; }
+    $if (op == VO_ADD || op == VO_SUB || op == VO_MUL) {
+        $var: int64 w <- na_width(n, ty);
+        $if (imm == 1) { w <- w | W_CHECK_OVERFLOW; }
+        na_op(n, IR_BINARY, d, a, b, na_integer_op(n, op), w); $ret;
+    }
+    $if (op == VO_AND || op == VO_OR || op == VO_XOR) { na_op(n, IR_BINARY, d, a, b, na_integer_op(n, op), na_width(n, ty)); $ret; }
+    $if (op == VO_DIV || op == VO_FDIV) {
+        $var: int64 w <- na_width(n, ty) | W_CHECK_DIVIDE;
+        $if (imm == 1) { w <- w | W_CHECK_OVERFLOW; }
+        $var: int64 kind <- B_DIVIDE;
+        $if (op == VO_FDIV) { kind <- B_FLOOR_DIVIDE; }
+        na_op(n, IR_BINARY, d, a, b, kind, w); $ret;
+    }
+    $if (op == VO_REM) {
+        # the truncating remainder traps for the lowest value divided by -1; the floor remainder gives 0
+        $var: int64 w <- na_width(n, ty) | W_CHECK_DIVIDE;
+        $if (imm == REM_TRUNC && ty_is_signed(ty)) {
+            $var: int64 plain <- na_width(n, ty);
+            $var: int64 minus <- na_constant(n, 0 - 1);
+            $var: int64 negated <- na_compare(n, C_EQ, b, minus, plain);
+            $var: int64 safe <- na_label(n);
+            na_jump_zero(n, negated, safe);
+            # the quotient by -1 overflows exactly when the remainder has to trap
+            na_binary(n, B_DIVIDE, a, b, plain | W_CHECK_DIVIDE | W_CHECK_OVERFLOW);
+            na_mark(n, safe);
+        }
+        $var: int64 kind <- B_REMAINDER;
+        $if (imm != REM_TRUNC && ty_is_signed(ty)) { kind <- B_FLOOR_REMAINDER; }
+        na_op(n, IR_BINARY, d, a, b, kind, w); $ret;
+    }
+    $if (op == VO_SHL || op == VO_SHR) { na_op(n, IR_BINARY, d, a, b, na_integer_op(n, op), na_width(n, ty) | W_SHIFT_FILL); $ret; }
+    $if (op == VO_ROL || op == VO_ROR) { na_rotate(n, d, op, ty, a, b); $ret; }
+    $if (op == VO_NEG) { na_op(n, IR_NEGATE, d, a, 0, 0, na_width(n, ty)); $ret; }
+    $if (op == VO_NOT) { na_op(n, IR_INVERT, d, a, 0, 0, na_width(n, ty)); $ret; }
+    $if (op == VO_LNOT) { na_op(n, IR_BINARY, d, a, na_constant(n, 1), B_XOR, 8); $ret; }
+    $if (op >= VO_EQ && op <= VO_GE) { na_op(n, IR_COMPARE, d, a, b, C_EQ + (op - VO_EQ), na_width(n, ty)); $ret; }
+    $if (op == VO_LOAD) { na_load(n, d, a, na_width(n, ty) & (255 | W_SIGNED)); $ret; }
+    $if (op == VO_STORE) { na_store(n, a, b, na_width(n, ty) & 255); $ret; }
+    $if (op == VO_ARG) {
+        $if (imm < 0 || imm >= NA_MAX_ARGS) { na_refuse(n, "a call with this many arguments"); }
+        wr(rd(n, NA_ARGS) as ptr, imm * 8, a); $ret;
+    }
+    $if (op == VO_CALL) {
+        na_pass(n, b);
+        na_op(n, IR_CALL, d, na_function_name(n, imm) as int64, 0, b, 8); $ret;
+    }
+    $if (op == VO_CALLI) {
+        na_pass(n, b);
+        na_op(n, IR_CALL, d, 0, a, b, 8); $ret;
+    }
+    $if (op == VO_FNADDR) { na_op(n, IR_SYMBOL, d, na_function_name(n, imm) as int64, 0, 0, 8); $ret; }
+    $if (op == VO_STRADDR) { na_move(n, d, na_symbol(n, "vx_pool", imm)); $ret; }
+    $if (op == VO_GADDR) { na_move(n, d, na_symbol(n, "vx_data", imm)); $ret; }
+    $if (op == VO_MEMCPY) { na_op(n, IR_COPY, 0, a, b, imm, 8); $ret; }
+    $if (op == VO_MEMZERO) { na_op(n, IR_ZERO, 0, a, 0, imm, 8); $ret; }
+    $if (op == VO_LABEL) { na_mark(n, imm); $ret; }
+    $if (op == VO_JMP) { na_jump(n, imm); $ret; }
+    $if (op == VO_BRZ) { na_jump_zero(n, a, imm); $ret; }
+    $if (op == VO_BRNZ) { na_jump_not_zero(n, a, imm); $ret; }
+    $if (op == VO_RET) {
+        $var: int64 result <- a;
+        $if (a == 0) { result <- 0 - 1; }
+        na_op(n, IR_RETURN, 0, result, 0, 0, 8); $ret;
+    }
+    $if (op == VO_TRAP) { na_op(n, IR_TRAP, 0, 0, 0, na_trap_kind(imm), 0); $ret; }
+    $if (op == VO_ATOMIC) { na_atomic(n, d, ty, imm); $ret; }
+    $if (op == VO_SYSCALL) { na_system_call(n, d, imm, b); $ret; }
+    $if (op == VO_FSQRT && imm == 1) {
+        # the absolute value: the sign bit cleared
+        $var: int64 mask <- 9223372036854775807;
+        $if (ty == T_F32) { mask <- 2147483647; }
+        na_op(n, IR_BINARY, d, a, na_constant(n, mask), B_AND, 8); $ret;
+    }
+    $if (op == VO_FSQRT) { na_square_root(n, d, a, ty); $ret; }
+    $if (op == VO_SIMD || op == VO_SIMDMASK) { na_simd(n, op, d, b, imm); $ret; }
+    $if (op == VO_LAND) { na_op(n, IR_LANDING, 0, a, 0, imm, 8); $ret; }
+    $if (op == VO_JUMPREC) { na_op(n, IR_RESUME, 0, a, 0, 0, 8); $ret; }
+    $if (op == VO_GPU || op == VO_GPU_VOID) { na_refuse(n, "a GPU operation, which needs a GPU target (nvptx64, amdgcn or spirv)"); }
+    na_refuse(n, "an operation without a translation");
+}

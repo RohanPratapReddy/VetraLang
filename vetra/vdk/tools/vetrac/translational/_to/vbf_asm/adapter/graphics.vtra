@@ -1,0 +1,35 @@
+# ============================================================================
+# A graphics processor: the functions of the container go to the emitters of compl for PTX, AMD GCN and SPIR-V
+# ============================================================================
+
+# the target of compl for a target name, or -1 when it is not a graphics processor
+$fn: na_gpu_target(ptr name) -> int64 {
+    $var: int64 k <- str_len(name);
+    $if (name_is(name, k, "nvptx64") || name_is(name, k, "nvptx64-nvidia-cuda")) { $ret PTX_TARGET; }
+    $if (name_is(name, k, "amdgcn") || name_is(name, k, "amdgcn-amd-amdhsa")) { $ret AMDGCN_TARGET; }
+    $if (name_is(name, k, "spirv") || name_is(name, k, "spirv64")) { $ret SPIRV_TARGET; }
+    $ret 0 - 1;
+}
+# PTX is text; the others are binary modules. An operation the emitter cannot express is reported by it
+$fn: na_gpu_emit(ptr tl, ptr e, ptr vx, ptr nat, int64 target, ptr out_len) -> ptr {
+    $var: ptr cx <- va_cx(e);
+    $var: int64 count <- rd(cx, Y_FN_COUNT);
+    $var: ptr places <- perm_alloc(cx, count * 16 + 16);
+    $var: ptr wanted <- perm_alloc(cx, count * 8 + 8);
+    na_bodies(tl, cx, vx, nat, places, count, wanted);
+    wr(cx, C_TARGET, target);
+    be_begin(cx);
+    $var: int64 f <- 0;
+    $while (f < count) {
+        $if (rd(wanted, f * 8) != 0) {
+            $var: int64 mark <- na_decode(tl, cx, vx, nat, places, f, false);
+            be_function(cx, f);
+            vir_end(cx, mark);
+        }
+        f <- f + 1;
+    }
+    $if (rd(cx, C_ERRORS) == 0) { be_finish(cx); }
+    $if (rd(cx, C_ERRORS) > 0) { trl_fail(tl, 0 - 1, TE_UNSUPPORTED, "the graphics processor target cannot express this module"); }
+    wr(out_len, 0, rd(cx, X_LEN));
+    $ret rd(cx, X_CODE) as ptr;
+}

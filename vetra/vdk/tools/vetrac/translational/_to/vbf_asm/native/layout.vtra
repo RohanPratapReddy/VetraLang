@@ -3,6 +3,41 @@ $lang: 6;
 # mvc: what the back ends share: the text being written, static data, strings and the messages of traps.
 
 $const: int64 X_OUT <- 424;
+# operations only a program lowered from a VBF container uses (adapter/); mvc writes none of them
+$const: int64 IR_LANDING <- 64;
+$const: int64 IR_RESUME <- 65;
+$const: int64 IR_SQRT <- 66;
+# one vector instruction over blocks of memory: a, b and c hold the addresses of the destination and the two sources, d is the size of the
+# blocks in bytes (a multiple of 16) and w the operation, numbered by the second byte of its SSE2 encoding
+$const: int64 IR_VECTOR <- 67;
+$fn: vector_name_x86(int64 code) -> ptr {
+    $if (code == 0xFC) { $ret "paddb"; } $if (code == 0xFD) { $ret "paddw"; } $if (code == 0xFE) { $ret "paddd"; } $if (code == 0xD4) { $ret "paddq"; }
+    $if (code == 0xF8) { $ret "psubb"; } $if (code == 0xF9) { $ret "psubw"; } $if (code == 0xFA) { $ret "psubd"; } $if (code == 0xFB) { $ret "psubq"; }
+    $if (code == 0xDB) { $ret "pand"; } $if (code == 0xEB) { $ret "por"; } $if (code == 0xEF) { $ret "pxor"; } $if (code == 0xD5) { $ret "pmullw"; }
+    $if (code == 0x74) { $ret "pcmpeqb"; } $if (code == 0x75) { $ret "pcmpeqw"; } $ret "pcmpeqd";
+}
+$fn: vector_line_neon(int64 code) -> ptr {
+    $if (code == 0xFC) { $ret "    add v0.16b, v0.16b, v1.16b"; } $if (code == 0xFD) { $ret "    add v0.8h, v0.8h, v1.8h"; }
+    $if (code == 0xFE) { $ret "    add v0.4s, v0.4s, v1.4s"; } $if (code == 0xD4) { $ret "    add v0.2d, v0.2d, v1.2d"; }
+    $if (code == 0xF8) { $ret "    sub v0.16b, v0.16b, v1.16b"; } $if (code == 0xF9) { $ret "    sub v0.8h, v0.8h, v1.8h"; }
+    $if (code == 0xFA) { $ret "    sub v0.4s, v0.4s, v1.4s"; } $if (code == 0xFB) { $ret "    sub v0.2d, v0.2d, v1.2d"; }
+    $if (code == 0xDB) { $ret "    and v0.16b, v0.16b, v1.16b"; } $if (code == 0xEB) { $ret "    orr v0.16b, v0.16b, v1.16b"; }
+    $if (code == 0xEF) { $ret "    eor v0.16b, v0.16b, v1.16b"; } $if (code == 0xD5) { $ret "    mul v0.8h, v0.8h, v1.8h"; }
+    $if (code == 0x74) { $ret "    cmeq v0.16b, v0.16b, v1.16b"; } $if (code == 0x75) { $ret "    cmeq v0.8h, v0.8h, v1.8h"; }
+    $ret "    cmeq v0.4s, v0.4s, v1.4s";
+}
+# set for such a program: a trap then ends it with the status the same program has when compl builds it
+$const: int64 X_STATUS_TRAPS <- 131064;
+# that status, or 0 for a program of mvc. The shift and null kinds stand for "no arm matched" and "address out of reach" there
+$fn: trap_status(ptr cx, int64 kind) -> int64 {
+    $if (rd(cx, X_STATUS_TRAPS) == 0) { $ret 0; }
+    $if (kind == TRAP_OVERFLOW || kind == TRAP_CONVERSION) { $ret 133; }
+    $if (kind == TRAP_DIVIDE) { $ret 134; }
+    $if (kind == TRAP_SHIFT) { $ret 135; }
+    $if (kind == TRAP_BOUNDS) { $ret 137; }
+    $if (kind == TRAP_NULL) { $ret 138; }
+    $ret 136;
+}
 $const: int64 X_TRAPS <- 432;
 
 # a location of a calling convention: kind and number (register index or byte offset on the stack)

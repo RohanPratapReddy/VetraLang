@@ -265,13 +265,25 @@ $fn: va_emit_entry(ptr e) -> void {
 }
 
 # Main entrypoint: emit native chip assembly from the VBF container in tl
-$fn: va_emit(ptr tl, ptr target_name, ptr chip_name, ptr out_len) -> ptr {
+$fn: va_emit(ptr tl, ptr target_name, ptr chip_name, ptr script, ptr out_len) -> ptr {
     $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    # a chip whose description names a core architecture is built by its native back end; the table below serves the other chips
+    $var: ptr native_chip <- 0 as ptr;
     $if (chip_name as int64 != 0) {
-        $var: ptr chip_isa <- va_chip_resolve_target(cx, chip_name);
-        $if (chip_isa as int64 != 0) { target_name <- chip_isa; }
+        $if (na_chip_described(chip_name) && na_chip_target(chip_name) >= 0) {
+            native_chip <- chip_name;
+        } $else {
+            $var: ptr chip_isa <- va_chip_resolve_target(cx, chip_name);
+            $if (chip_isa as int64 == 0) { trl_fail_name(tl, 0 - 1, TE_UNSUPPORTED, "unknown chip for emit-asm:", chip_name); }
+            target_name <- chip_isa;
+            $if (na_target(target_name) >= 0) { trl_fail_name(tl, 0 - 1, TE_UNSUPPORTED, "there is no description of this chip, which start up code and a linker script need:", chip_name); }
+        }
     }
+    $if (native_chip as int64 != 0) { target_name <- na_target_name(na_chip_target(native_chip)); }
+    # a graphics processor has no row in the table below; the row of the host only holds the state of the reading
+    $var: int64 gpu <- na_gpu_target(target_name);
     $var: ptr d <- va_lookup_isa(cx, target_name);
+    $if (gpu >= 0) { d <- va_lookup_isa(cx, "x86_64"); }
     $if (d as int64 == 0) { trl_fail_name(tl, 0 - 1, TE_UNSUPPORTED, "unknown target ISA for emit-asm:", target_name); }
     $var: ptr e <- arena_alloc(cx, VA_SIZE);
     mem_zero(e, VA_SIZE);
@@ -285,6 +297,9 @@ $fn: va_emit(ptr tl, ptr target_name, ptr chip_name, ptr out_len) -> ptr {
     $if (core_verify(cx, rd(tl, TL_SRC) as ptr, rd(tl, TL_LEN), 0) != 0) { trl_fail(tl, 0 - 1, TE_VERIFY, "the container does not pass the verifier"); }
     $var: ptr vx <- rd(cx, Y_VX) as ptr;
     $var: ptr nat <- va_tables(e, vx);
+    $if (gpu >= 0) { $ret na_gpu_emit(tl, e, vx, nat, gpu, out_len); }
+    # the core architectures go through the native back ends; the table below serves the rest
+    $if (na_target(target_name) >= 0) { $ret na_emit(tl, e, vx, nat, na_target(target_name), native_chip, script, out_len); }
     $var: int64 nimp <- rd(vx, 40);
     $var: int64 nloc <- rd(cx, Y_FN_COUNT);
     va_s(e, rd(d, VA_ISA_COMMENT) as ptr);

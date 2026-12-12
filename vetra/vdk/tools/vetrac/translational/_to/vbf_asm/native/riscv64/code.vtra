@@ -728,5 +728,24 @@ $fn: rv_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_FLOAT_COMPARE) { rv_float_compare(cx, rf, d, a, b, c, w); }
     $else $if (op == IR_FLOAT_CONVERT) { rv_float_convert(cx, rf, d, a, b, w); }
     $else $if (op == IR_FLOAT_NEGATE) { rv_float_negate(cx, rf, d, a, w); }
+    $else $if (op == IR_LANDING) {
+        rv_get(cx, rf, a, "t0");
+        out_line(cx, "    sd sp, 8(t0)");
+        out_line(cx, "    sd s0, 16(t0)");
+        out_text(cx, "    la t1, ");
+        rv_local_label(cx, rf, "b", c);
+        out_byte(cx, 10);
+        out_line(cx, "    sd t1, 24(t0)");
+    } $else $if (op == IR_RESUME) {
+        rv_get(cx, rf, a, "t0");
+        out_line(cx, "    ld sp, 8(t0)");
+        out_line(cx, "    ld s0, 16(t0)");
+        out_line(cx, "    ld t1, 24(t0)");
+        out_line(cx, "    jr t1");
+    } $else $if (op == IR_SQRT) {
+        rv_float_get(cx, rf, a, size_of_width(w), "ft0");
+        $if (size_of_width(w) == 4) { out_line(cx, "    fsqrt.s ft0, ft0"); } $else { out_line(cx, "    fsqrt.d ft0, ft0"); }
+        rv_float_put(cx, rf, size_of_width(w), "ft0", d);
+    }
     $else { die("mvc: unknown instruction"); }
 }

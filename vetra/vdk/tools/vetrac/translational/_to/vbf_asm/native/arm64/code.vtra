@@ -691,5 +691,40 @@ $fn: arm_instruction(ptr cx, ptr af, ptr i) -> void {
     $else $if (op == IR_FLOAT_COMPARE) { arm_float_compare(cx, af, d, a, b, c, w); }
     $else $if (op == IR_FLOAT_CONVERT) { arm_float_convert(cx, af, d, a, b, w); }
     $else $if (op == IR_FLOAT_NEGATE) { arm_float_negate(cx, af, d, a, w); }
+    $else $if (op == IR_LANDING) {
+        arm_get(cx, af, a, "x9");
+        out_line(cx, "    mov x10, sp");
+        out_line(cx, "    str x10, [x9, #8]");
+        out_line(cx, "    str x29, [x9, #16]");
+        out_text(cx, "    adr x10, ");
+        arm_local_label(cx, af, "b", c);
+        out_byte(cx, 10);
+        out_line(cx, "    str x10, [x9, #24]");
+    } $else $if (op == IR_RESUME) {
+        arm_get(cx, af, a, "x9");
+        out_line(cx, "    ldr x10, [x9, #8]");
+        out_line(cx, "    mov sp, x10");
+        out_line(cx, "    ldr x29, [x9, #16]");
+        out_line(cx, "    ldr x10, [x9, #24]");
+        out_line(cx, "    br x10");
+    } $else $if (op == IR_SQRT) {
+        arm_float_get(cx, af, a, size_of_width(w), "0");
+        $if (size_of_width(w) == 4) { out_line(cx, "    fsqrt s0, s0"); } $else { out_line(cx, "    fsqrt d0, d0"); }
+        arm_float_put(cx, af, size_of_width(w), d);
+    } $else $if (op == IR_VECTOR) {
+        arm_get(cx, af, a, "x9");
+        arm_get(cx, af, b, "x10");
+        arm_get(cx, af, c, "x11");
+        out_line(cx, "    .arch armv8-a+fp+simd");
+        $var: int64 offset <- 0;
+        $while (offset < d) {
+            out_with(cx, "    ldr q0, [x10, #", offset, "]");
+            out_with(cx, "    ldr q1, [x11, #", offset, "]");
+            out_line(cx, vector_line_neon(w));
+            out_with(cx, "    str q0, [x9, #", offset, "]");
+            offset <- offset + 16;
+        }
+        out_line(cx, "    .arch armv8-a+nosimd");
+    }
     $else { die("mvc: unknown instruction"); }
 }

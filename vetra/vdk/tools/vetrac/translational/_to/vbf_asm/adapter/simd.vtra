@@ -1,0 +1,171 @@
+# ============================================================================
+# SIMD operations: lane by lane, which every target has, and as vector instructions where the work is the same in every lane
+# ============================================================================
+# An operation works on blocks of 16, 32, 64, 128 or 256 bytes whose addresses are its arguments. The code carries the operation in its low
+# 12 bits and the block size above them. An operation that builds a block out of lanes at other positions writes it into a scratch area of the
+# frame first, because the destination may be one of the sources.
+
+$const: int64 NA_SCRATCH <- 256;
+
+# the address base + offset
+$fn: na_at(ptr n, int64 base, int64 offset) -> int64 {
+    $if (offset == 0) { $ret base; }
+    $var: int64 k <- na_constant(n, offset);
+    $ret na_binary(n, B_ADD, base, k, 8);
+}
+$fn: na_lane(ptr n, int64 base, int64 size, int64 k, bool signed_lane) -> int64 {
+    $var: int64 at <- na_at(n, base, k * size);
+    $var: int64 w <- size;
+    $if (signed_lane) { w <- size | W_SIGNED; }
+    $var: int64 d <- ir_temp(na_m(n), 0 as ptr);
+    na_load(n, d, at, w);
+    $ret d;
+}
+$fn: na_put_lane(ptr n, int64 base, int64 size, int64 k, int64 value) -> void {
+    $var: int64 at <- na_at(n, base, k * size);
+    na_store(n, at, value, size);
+}
+# the scratch area of the function being translated
+$fn: na_scratch(ptr n) -> int64 {
+    $var: ptr cx <- rd(n, NA_CX) as ptr;
+    $ret na_value(n, IR_LOCAL, 8 * rd(cx, V_NSLOT) + NA_SCRATCH, 0, 0, 8);
+}
+# every operation of the form (destination, a, b) that combines lane k of a with lane k of b
+$fn: na_pairs(ptr n, int64 code, int64 bytes) -> void {
+    $var: int64 size <- 8;
+    $var: int64 op <- 0;
+    $var: bool equal <- false;
+    $if (code == 0xFC) { size <- 1; op <- B_ADD; }
+    $else $if (code == 0xFD) { size <- 2; op <- B_ADD; }
+    $else $if (code == 0xFE) { size <- 4; op <- B_ADD; }
+    $else $if (code == 0xD4) { op <- B_ADD; }
+    $else $if (code == 0xF8) { size <- 1; op <- B_SUB; }
+    $else $if (code == 0xF9) { size <- 2; op <- B_SUB; }
+    $else $if (code == 0xFA) { size <- 4; op <- B_SUB; }
+    $else $if (code == 0xFB) { op <- B_SUB; }
+    $else $if (code == 0xDB) { op <- B_AND; }
+    $else $if (code == 0xEB) { op <- B_OR; }
+    $else $if (code == 0xEF) { op <- B_XOR; }
+    $else $if (code == 0xD5) { size <- 2; op <- B_MUL; }
+    $else $if (code == 0x74) { size <- 1; equal <- true; }
+    $else $if (code == 0x75) { size <- 2; equal <- true; }
+    $else $if (code == 0x76) { size <- 4; equal <- true; }
+    $else { na_refuse(n, "this SIMD operation"); }
+    # SSE2 and NEON do the whole of 16 bytes at once; the other targets go lane by lane
+    $var: int64 target <- rd(na_m(n), X_TARGET);
+    $if (target == TARGET_X86_64 || target == TARGET_ARM64) { na_op(n, IR_VECTOR, bytes, na_arg(n, 0), na_arg(n, 1), na_arg(n, 2), code); $ret; }
+    $var: int64 k <- 0;
+    $while (k < bytes / size) {
+        $var: int64 x <- na_lane(n, na_arg(n, 1), size, k, false);
+        $var: int64 y <- na_lane(n, na_arg(n, 2), size, k, false);
+        $var: int64 r <- 0;
+        $if (equal) {
+            # every bit of the lane set when the lanes are equal
+            $var: int64 same <- na_compare(n, C_EQ, x, y, size);
+            r <- na_value(n, IR_NEGATE, same, 0, 0, 8);
+        } $else { r <- na_binary(n, op, x, y, size); }
+        na_put_lane(n, na_arg(n, 0), size, k, r);
+        k <- k + 1;
+    }
+}
+# the lanes of a block combined into one value: 0 add, 1 mul, 2 and, 3 or, 4 xor, 5 smin, 6 smax, 7 umax, 8 umin
+$fn: na_reduce(ptr n, int64 d, int64 how, int64 size, int64 bytes) -> void {
+    $var: bool signed_lane <- how == 5 || how == 6;
+    $var: int64 total <- na_lane(n, na_arg(n, 0), size, 0, signed_lane);
+    $var: int64 k <- 1;
+    $while (k < bytes / size) {
+        $var: int64 x <- na_lane(n, na_arg(n, 0), size, k, signed_lane);
+        $if (how <= 4) {
+            $var: int64 op <- B_ADD;
+            $if (how == 1) { op <- B_MUL; } $else $if (how == 2) { op <- B_AND; } $else $if (how == 3) { op <- B_OR; } $else $if (how == 4) { op <- B_XOR; }
+            na_op(n, IR_BINARY, total, total, x, op, 8);
+        } $else {
+            # keep the total unless the lane is below it (the two minima) or above it (the two maxima)
+            $var: int64 cond <- C_LT;
+            $if (how == 6 || how == 7) { cond <- C_GT; }
+            $var: int64 w <- 8;
+            $if (signed_lane) { w <- 8 | W_SIGNED; }
+            $var: int64 better <- na_compare(n, cond, x, total, w);
+            $var: int64 keep <- na_label(n);
+            na_jump_zero(n, better, keep);
+            na_move(n, total, x);
+            na_mark(n, keep);
+        }
+        k <- k + 1;
+    }
+    na_op(n, IR_EXTEND, d, total, 0, 0, size);
+}
+$fn: na_simd(ptr n, int64 op, int64 d, int64 count, int64 imm) -> void {
+    $var: int64 code <- imm & 4095;
+    $var: int64 bytes <- 16 <&s (imm >&s 12);
+    $if (bytes > NA_SCRATCH || bytes < 16) { na_refuse(n, "a SIMD block of this size"); }
+    $if (code == 0xD7) {
+        # the top bit of every byte, byte k giving bit k
+        $if (bytes > 64) { na_refuse(n, "the mask of a block above 64 bytes"); }
+        $var: int64 mask <- na_constant(n, 0);
+        $var: int64 seven <- na_constant(n, 7);
+        $var: int64 k <- 0;
+        $while (k < bytes) {
+            $var: int64 byte <- na_lane(n, na_arg(n, 0), 1, k, false);
+            $var: int64 top <- na_binary(n, B_SHR, byte, seven, 8);
+            $var: int64 place <- na_constant(n, k);
+            $var: int64 moved <- na_binary(n, B_SHL, top, place, 8);
+            na_op(n, IR_BINARY, mask, mask, moved, B_OR, 8);
+            k <- k + 1;
+        }
+        na_move(n, d, mask);
+        $ret;
+    }
+    $if (code < 0x100) { na_pairs(n, code, bytes); $ret; }
+    $if (code < 0x200) {
+        # read one lane
+        $var: int64 size <- 1 <&s ((code - 0x100) / 64);
+        na_move(n, d, na_lane(n, na_arg(n, 0), size, (code - 0x100) % 64, false));
+        $ret;
+    }
+    $if (code < 0x300) {
+        # (destination, a, value): a copy of a with one lane replaced
+        $var: int64 size <- 1 <&s ((code - 0x200) / 64);
+        $var: int64 scratch <- na_scratch(n);
+        na_op(n, IR_COPY, 0, scratch, na_arg(n, 1), bytes, 8);
+        na_put_lane(n, scratch, size, (code - 0x200) % 64, na_arg(n, 2));
+        na_op(n, IR_COPY, 0, na_arg(n, 0), scratch, bytes, 8);
+        $ret;
+    }
+    $if (code < 0x330) { na_reduce(n, d, (code - 0x300) / 4, 1 <&s ((code - 0x300) % 4), bytes); $ret; }
+    $if (code < 0x334) {
+        # (destination, mask, a, b): the lane of a where the mask lane is not zero, else that of b
+        $var: int64 size <- 1 <&s (code - 0x330);
+        $var: int64 scratch <- na_scratch(n);
+        $var: int64 k <- 0;
+        $while (k < bytes / size) {
+            $var: int64 chosen <- na_lane(n, na_arg(n, 1), size, k, false);
+            $var: int64 value <- na_lane(n, na_arg(n, 2), size, k, false);
+            $var: int64 keep <- na_label(n);
+            na_jump_not_zero(n, chosen, keep);
+            $var: int64 other <- na_lane(n, na_arg(n, 3), size, k, false);
+            na_move(n, value, other);
+            na_mark(n, keep);
+            na_put_lane(n, scratch, size, k, value);
+            k <- k + 1;
+        }
+        na_op(n, IR_COPY, 0, na_arg(n, 0), scratch, bytes, 8);
+        $ret;
+    }
+    $if (code >= 0x340 && code < 0x348) {
+        # (destination, a, b): lanes of a and b in turn, from the low or the high half
+        $var: int64 size <- 1 <&s ((code - 0x340) % 4);
+        $var: int64 lanes <- bytes / size;
+        $var: int64 half <- ((code - 0x340) / 4) * (lanes / 2);
+        $var: int64 scratch <- na_scratch(n);
+        $var: int64 j <- 0;
+        $while (j < lanes) {
+            $var: int64 x <- na_lane(n, na_arg(n, 1 + j % 2), size, j / 2 + half, false);
+            na_put_lane(n, scratch, size, j, x);
+            j <- j + 1;
+        }
+        na_op(n, IR_COPY, 0, na_arg(n, 0), scratch, bytes, 8);
+        $ret;
+    }
+    na_refuse(n, "a SIMD gather, scatter, or masked load or store");
+}

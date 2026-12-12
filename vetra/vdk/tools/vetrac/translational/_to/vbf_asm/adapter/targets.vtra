@@ -1,0 +1,176 @@
+# ============================================================================
+# What differs between targets: byte order, system call numbers, the entry of a program, and the operations a back end lacks
+# ============================================================================
+
+# the target of the back ends for a target name, or -1 when no native back end serves it
+$fn: na_target(ptr name) -> int64 {
+    $var: int64 k <- native_str_len(name);
+    $if (name_is(name, k, "x86_64") || name_is(name, k, "amd64")) { $ret TARGET_X86_64; }
+    $if (name_is(name, k, "arm64") || name_is(name, k, "aarch64")) { $ret TARGET_ARM64; }
+    $if (name_is(name, k, "riscv64") || name_is(name, k, "rv64")) { $ret TARGET_RISCV64; }
+    $if (name_is(name, k, "riscv32") || name_is(name, k, "rv32")) { $ret TARGET_RISCV32; }
+    $if (name_is(name, k, "powerpc") || name_is(name, k, "ppc")) { $ret TARGET_POWERPC; }
+    $ret 0 - 1;
+}
+$fn: na_target_name(int64 t) -> ptr {
+    $if (t == TARGET_ARM64) { $ret "arm64"; }
+    $if (t == TARGET_RISCV64) { $ret "riscv64"; }
+    $if (t == TARGET_RISCV32) { $ret "riscv32"; }
+    $if (t == TARGET_POWERPC) { $ret "powerpc"; }
+    $ret "x86_64";
+}
+# the 32 bit back ends serve firmware: no system calls and no floating point
+$fn: na_small(ptr n) -> bool { $var: int64 t <- rd(na_m(n), X_TARGET); $ret t == TARGET_RISCV32 || t == TARGET_POWERPC; }
+$fn: na_big_endian(ptr n) -> bool { $ret rd(na_m(n), X_TARGET) == TARGET_POWERPC; }
+
+# ---- memory -----------------------------------------------------------------------------------------------------------------------------
+# A container holds its data little endian. The program keeps all of its memory that way on every target, so a big endian target turns the
+# bytes round at each load and store.
+$fn: na_swap(ptr n, int64 v, int64 size) -> int64 {
+    $var: int64 whole <- na_constant(n, 0);
+    $var: int64 byte <- na_constant(n, 255);
+    $var: int64 i <- 0;
+    $while (i < size) {
+        $var: int64 down <- na_constant(n, 8 * i);
+        $var: int64 low <- na_binary(n, B_SHR, v, down, 8);
+        $var: int64 part <- na_binary(n, B_AND, low, byte, 8);
+        $var: int64 up <- na_constant(n, 8 * (size - 1 - i));
+        $var: int64 moved <- na_binary(n, B_SHL, part, up, 8);
+        na_op(n, IR_BINARY, whole, whole, moved, B_OR, 8);
+        i <- i + 1;
+    }
+    $ret whole;
+}
+$fn: na_load(ptr n, int64 d, int64 address, int64 w) -> void {
+    $var: int64 size <- w & 255;
+    $if (!na_big_endian(n) || size == 1) { na_op(n, IR_LOAD, d, address, 0, 0, w); $ret; }
+    $var: int64 raw <- na_value(n, IR_LOAD, address, 0, 0, size);
+    $var: int64 turned <- na_swap(n, raw, size);
+    na_op(n, IR_EXTEND, d, turned, 0, 0, w);
+}
+$fn: na_store(ptr n, int64 address, int64 value, int64 size) -> void {
+    $if (!na_big_endian(n) || size == 1) { na_op(n, IR_STORE, 0, address, value, 0, size); $ret; }
+    $var: int64 turned <- na_swap(n, value, size);
+    na_op(n, IR_STORE, 0, address, turned, 0, size);
+}
+
+# ---- system calls -----------------------------------------------------------------------------------------------------------------------
+# a program is written with the Linux numbers of x86_64; 64 bit ARM and RISC-V share another table. -1: no such call there
+$fn: na_generic_number(int64 k) -> int64 {
+    $if (k == 0) { $ret 63; } $if (k == 1) { $ret 64; } $if (k == 3) { $ret 57; } $if (k == 5) { $ret 80; } $if (k == 8) { $ret 62; }
+    $if (k == 9) { $ret 222; } $if (k == 10) { $ret 226; } $if (k == 11) { $ret 215; } $if (k == 12) { $ret 214; } $if (k == 13) { $ret 134; }
+    $if (k == 14) { $ret 135; } $if (k == 16) { $ret 29; } $if (k == 17) { $ret 67; } $if (k == 18) { $ret 68; } $if (k == 24) { $ret 124; }
+    $if (k == 25) { $ret 216; } $if (k == 28) { $ret 233; } $if (k == 32) { $ret 23; } $if (k == 35) { $ret 101; } $if (k == 39) { $ret 172; }
+    $if (k == 41) { $ret 198; } $if (k == 42) { $ret 203; } $if (k == 43) { $ret 202; } $if (k == 44) { $ret 206; } $if (k == 45) { $ret 207; }
+    $if (k == 48) { $ret 210; } $if (k == 49) { $ret 200; } $if (k == 50) { $ret 201; } $if (k == 54) { $ret 208; } $if (k == 55) { $ret 209; }
+    $if (k == 56) { $ret 220; } $if (k == 59) { $ret 221; } $if (k == 60) { $ret 93; } $if (k == 61) { $ret 260; } $if (k == 62) { $ret 129; }
+    $if (k == 63) { $ret 160; } $if (k == 72) { $ret 25; } $if (k == 73) { $ret 32; } $if (k == 74) { $ret 82; } $if (k == 75) { $ret 83; }
+    $if (k == 77) { $ret 46; } $if (k == 79) { $ret 17; } $if (k == 80) { $ret 49; } $if (k == 81) { $ret 50; } $if (k == 91) { $ret 52; }
+    $if (k == 93) { $ret 55; } $if (k == 95) { $ret 166; } $if (k == 96) { $ret 169; } $if (k == 97) { $ret 163; } $if (k == 102) { $ret 174; }
+    $if (k == 104) { $ret 176; } $if (k == 107) { $ret 175; } $if (k == 108) { $ret 177; } $if (k == 110) { $ret 173; } $if (k == 131) { $ret 132; }
+    $if (k == 157) { $ret 167; } $if (k == 186) { $ret 178; } $if (k == 202) { $ret 98; } $if (k == 203) { $ret 122; } $if (k == 204) { $ret 123; }
+    $if (k == 217) { $ret 61; } $if (k == 228) { $ret 113; } $if (k == 230) { $ret 115; } $if (k == 231) { $ret 94; } $if (k == 233) { $ret 21; }
+    $if (k == 234) { $ret 131; } $if (k == 257) { $ret 56; } $if (k == 258) { $ret 34; } $if (k == 260) { $ret 54; } $if (k == 262) { $ret 79; }
+    $if (k == 263) { $ret 35; } $if (k == 264) { $ret 38; } $if (k == 265) { $ret 37; } $if (k == 266) { $ret 36; } $if (k == 267) { $ret 78; }
+    $if (k == 268) { $ret 53; } $if (k == 269) { $ret 48; } $if (k == 271) { $ret 73; } $if (k == 280) { $ret 88; } $if (k == 281) { $ret 22; }
+    $if (k == 288) { $ret 242; } $if (k == 290) { $ret 19; } $if (k == 291) { $ret 20; } $if (k == 292) { $ret 24; } $if (k == 293) { $ret 59; }
+    $if (k == 295) { $ret 69; } $if (k == 296) { $ret 70; } $if (k == 302) { $ret 261; } $if (k == 318) { $ret 278; } $if (k == 319) { $ret 279; }
+    $if (k == 332) { $ret 291; }
+    $ret 0 - 1;
+}
+# The calls that the second table has only in the form relative to a directory are rewritten to it: temps holds the arguments, the return
+# value is the new count, and call receives the number
+$fn: na_relative_call(ptr n, ptr call, ptr temps, int64 count) -> int64 {
+    $if (rd(na_m(n), X_TARGET) == TARGET_X86_64) { $ret count; }
+    $var: int64 k <- rd(call, 0);
+    $if (k != 2 && k != 82 && k != 83 && k != 84 && k != 87) { $ret count; }
+    $var: int64 here <- na_constant(n, 0 - 100);
+    $var: int64 first <- rd(temps, 0);
+    $var: int64 second <- rd(temps, 8);
+    $var: int64 third <- rd(temps, 16);
+    wr(temps, 0, here);
+    wr(temps, 8, first);
+    $if (k == 2) { wr(call, 0, 257); wr(temps, 16, second); wr(temps, 24, third); $ret count + 1; }
+    $if (k == 83) { wr(call, 0, 258); wr(temps, 16, second); $ret count + 1; }
+    $if (k == 82) { wr(call, 0, 264); wr(temps, 16, here); wr(temps, 24, second); $ret 4; }
+    wr(call, 0, 263);
+    $var: int64 flags <- 0;
+    $if (k == 84) { flags <- 512; }
+    wr(temps, 16, na_constant(n, flags));
+    $ret 3;
+}
+$fn: na_system_number(ptr n, int64 number) -> int64 {
+    $if (rd(na_m(n), X_TARGET) == TARGET_X86_64) { $ret number; }
+    $var: int64 k <- na_generic_number(number);
+    $if (k < 0) { na_refuse(n, "a system call that this architecture does not have"); }
+    $ret k;
+}
+
+# ---- the entry of a program -------------------------------------------------------------------------------------------------------------
+# argc and argv come from the stack, and the result of the entry function is the exit status. A 32 bit target is firmware: there is no
+# system to leave to, so the program calls the entry function with no arguments and then stays.
+$fn: na_entry(ptr n, int64 f) -> void {
+    $var: ptr m <- na_m(n);
+    $var: int64 t <- rd(m, X_TARGET);
+    $var: ptr name <- na_function_name(n, f);
+    out_line(m, "    .text");
+    out_line(m, "    .globl _start");
+    out_line(m, "_start:");
+    $if (t == TARGET_X86_64) {
+        out_line(m, "    movq (%rsp), %rdi");
+        out_line(m, "    leaq 8(%rsp), %rsi");
+        out_line(m, "    andq $-16, %rsp");
+        out_named(m, "    call ", name, "");
+        out_line(m, "    movq %rax, %rdi");
+        out_line(m, "    movl $60, %eax");
+        out_line(m, "    syscall");
+    } $else $if (t == TARGET_ARM64) {
+        out_line(m, "    ldr x0, [sp]");
+        out_line(m, "    add x1, sp, #8");
+        out_named(m, "    bl ", name, "");
+        out_line(m, "    mov x8, #93");
+        out_line(m, "    svc #0");
+    } $else $if (t == TARGET_RISCV64) {
+        out_line(m, "    ld a0, 0(sp)");
+        out_line(m, "    addi a1, sp, 8");
+        out_named(m, "    call ", name, "");
+        out_line(m, "    li a7, 93");
+        out_line(m, "    ecall");
+    } $else $if (t == TARGET_RISCV32) {
+        out_line(m, "    li a0, 0");
+        out_line(m, "    li a1, 0");
+        out_line(m, "    li a2, 0");
+        out_line(m, "    li a3, 0");
+        out_named(m, "    call ", name, "");
+        out_line(m, "1:  j 1b");
+    } $else {
+        na_turn_addresses(n);
+        out_line(m, "    li %r3, 0");
+        out_line(m, "    li %r4, 0");
+        out_line(m, "    li %r5, 0");
+        out_line(m, "    li %r6, 0");
+        out_named(m, "    bl ", name, "");
+        out_line(m, "1:  b 1b");
+    }
+}
+# on a big endian target the linker writes each address in the data the wrong way round for the program: turn them before it starts
+$fn: na_turn_addresses(ptr n) -> void {
+    $var: ptr cx <- rd(n, NA_CX) as ptr;
+    $var: ptr m <- na_m(n);
+    $var: int64 i <- 0;
+    $while (i < rd(cx, Y_NRELOC)) {
+        $var: int64 at <- rd(rd(cx, Y_RELOC) as ptr, i * 16);
+        $var: ptr base <- "vx_pool+";
+        $if (at >= RELOC_GLOBAL) { at <- at - RELOC_GLOBAL; base <- "vx_data+"; }
+        out_text(m, "    lis %r4, ");
+        out_text(m, base);
+        out_with(m, "", at, "@ha");
+        out_text(m, "    addi %r4, %r4, ");
+        out_text(m, base);
+        out_with(m, "", at, "@l");
+        out_line(m, "    lwz %r5, 0(%r4)");
+        out_line(m, "    stwbrx %r5, 0, %r4");
+        i <- i + 1;
+    }
+}
+$fn: na_square_root(ptr n, int64 d, int64 a, int64 ty) -> void { na_op(n, IR_SQRT, d, a, 0, 0, na_width(n, ty)); }

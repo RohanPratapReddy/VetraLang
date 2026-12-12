@@ -1,0 +1,58 @@
+# ============================================================================
+# A named chip: its description gives the target and the memory, and the output gains start up code and a linker script
+# ============================================================================
+
+# a context that reads chip descriptions: those shipped in the library, or a file named by its path
+$fn: na_chip_reader(ptr m, ptr name) -> void {
+    wrp(m, X_LIBRARY, library_root());
+    wrp(m, X_CHIP_NAME, name);
+    wrp(m, X_CHIP_SETS, list_new(m));
+}
+# whether the name has a description: a chip that has none is left to the table of the other targets
+$fn: na_chip_described(ptr name) -> bool {
+    $if (chip_path_word(name)) { $ret true; }
+    $if (!chip_name_good(name)) { $ret false; }
+    $var: ptr m <- na_context(TARGET_X86_64);
+    $var: ptr registry <- join_text(m, library_root(), "/chips.chips");
+    $if (chip_from_registry(m, registry, name) as int64 != 0) { $ret true; }
+    $ret native_read_file(m, chip_file(m, join_text(m, library_root(), "/chips"), name)) as int64 != 0;
+}
+# the target of a described chip, or -1 when no native back end serves it
+$fn: na_chip_target(ptr name) -> int64 {
+    $var: ptr m <- na_context(TARGET_X86_64);
+    na_chip_reader(m, name);
+    wrp(m, X_CHIP, list_new(m));
+    chip_load(m, name, 0);
+    $ret na_target(chip_need(m, "target"));
+}
+# the start up code calls main: it enters the entry function with no arguments
+$fn: na_chip_entry(ptr n, int64 f) -> void {
+    $var: ptr m <- na_m(n);
+    $var: int64 t <- rd(m, X_TARGET);
+    $var: ptr name <- na_function_name(n, f);
+    out_line(m, "    .text");
+    out_line(m, "    .globl main");
+    out_line(m, "main:");
+    $if (t == TARGET_POWERPC) {
+        na_turn_addresses(n);
+        out_line(m, "    li %r3, 0");
+        out_line(m, "    li %r4, 0");
+        out_line(m, "    li %r5, 0");
+        out_line(m, "    li %r6, 0");
+        out_named(m, "    b ", name, "");
+    } $else $if (t == TARGET_RISCV32 || t == TARGET_RISCV64) {
+        out_line(m, "    li a0, 0");
+        out_line(m, "    li a1, 0");
+        out_line(m, "    li a2, 0");
+        out_line(m, "    li a3, 0");
+        out_named(m, "    tail ", name, "");
+    } $else $if (t == TARGET_ARM64) {
+        out_line(m, "    mov x0, #0");
+        out_line(m, "    mov x1, #0");
+        out_named(m, "    b ", name, "");
+    } $else {
+        out_line(m, "    xorl %edi, %edi");
+        out_line(m, "    xorl %esi, %esi");
+        out_named(m, "    jmp ", name, "");
+    }
+}

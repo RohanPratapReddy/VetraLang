@@ -3,7 +3,40 @@
 Vetra uses **64-bit portable VBF (VIR bytecode)** as the canonical boundary between frontends (`compl` and `mvc`) and chip backends:
 
 - **`mvc`** is dedicated to **OS, Firmware, Kernels, and Drivers** on the **4 core systems architectures**: `x86_64`, `arm64` (`aarch64`), `powerpc`, and `riscv64` / `riscv32`. It also supports `--emit-vbf` to emit verified 64-bit VBF after running all `mvc` safety, borrow, and static checks.
-- **`vtra_lower emit-asm`** (`translational/_to/vbf_asm/`) lowers any verified 64-bit VBF container directly to chip-native assembly via a **table-driven ISA Instruction Linker Table** — covering **all 29 ISAs** (including `x86_64`, `arm64`, `powerpc`, `riscv64`, `riscv32`, and all 24 embedded MCU/MPU/DSP ISAs) and all **140 `.chip` definitions** with zero source-level workarounds.
+- **`vtra_lower emit-asm`** (`translational/_to/vbf_asm/`) lowers any verified 64-bit VBF container directly to chip-native assembly via a **table-driven ISA Instruction Linker Table** — covering **all 29 ISAs** (including `x86_64`, `arm64`, `powerpc`, `riscv64`, `riscv32`, and all 24 embedded MCU/MPU/DSP ISAs) and all **140 `.chip` definitions**. What each target is verified to do is in the table below.
+
+---
+
+## How each target is built
+
+| Target | Path | What is checked |
+|---|---|---|
+| `x86_64` | native back end | the program behaves like the one `compl` builds |
+| `arm64`, `riscv64` | native back end | the output assembles; it has not been run |
+| `riscv32`, `powerpc` | native back end, firmware | the output assembles; integers only |
+| a described chip (`--chip`) | native back end, start up code, linker script `<unit.s>.ld` | assembles and links; never run on hardware |
+| `nvptx64` | the PTX emitter of `compl` | the same text `compl --target=nvptx64` writes; never run on a GPU |
+| `amdgcn` | the GCN emitter of `compl` | takes what that emitter takes, which does not include the `__gpu_` operations |
+| `spirv` | the SPIR-V emitter of `compl` | a module is written; it has not been validated |
+| every other ISA | table-driven lowering | not yet known to give output that assembles |
+
+What a target cannot do is an error that names it:
+
+- `riscv32` and `powerpc` build firmware: no floating point and no system calls. `powerpc` also has no atomic operations here, because the program keeps its memory little endian.
+- SIMD gather, scatter and masked load or store in block form are refused.
+- GPU operations need a GPU target.
+- An unknown chip name is refused. A chip whose memory sizes depend on the board needs a description of your own that takes it as its base:
+
+```
+base: fe310
+code.size: 4M
+```
+
+SIMD operations on two blocks use SSE2 on `x86_64` and NEON on `arm64`; everything else goes lane by lane. Exceptions work on all five core architectures.
+
+GPU operations travel in a container as calls to native imports in namespace 3, one for each operation.
+
+Building the lowering program links the sources of `mvc`, whose back ends are in `translational/_to/vbf_asm/native/`. The translation from VBF into their intermediate form is in `translational/_to/vbf_asm/adapter/`.
 
 ---
 

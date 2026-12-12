@@ -1,0 +1,205 @@
+# ============================================================================
+# A whole container -> assembly: every function, the data image with its addresses, and the entry
+# ============================================================================
+
+# a context for the back ends, set up the way mvc sets one up for a hosted program
+$fn: na_context(int64 target) -> ptr {
+    $var: ptr m <- $sys_mmap(CONTEXT_BYTES) as ptr;
+    native_arena_init(m);
+    native_sym_init(m);
+    # the 32 bit back ends build firmware
+    $var: bool small <- target == TARGET_RISCV32 || target == TARGET_POWERPC;
+    $if (small) { wr(m, X_PROFILE, PROFILE_FIRMWARE); } $else { wr(m, X_PROFILE, PROFILE_USER); }
+    wr(m, X_TARGET, target);
+    wr(m, X_CHECKS, 1);
+    # a container may hold floating point arithmetic
+    $if (!small) { wr(m, native_X_FLOAT, 1); }
+    types_init(m);
+    program_init(m);
+    wrp(m, X_DECLS, list_new(m));
+    wr(m, X_STATUS_TRAPS, 1);
+    wr(m, X_LABELS, NA_FIRST_LABEL);
+    $ret m;
+}
+# the decoded function that the compiler context holds now, as number f
+$fn: na_function(ptr n, int64 f) -> void {
+    $var: ptr cx <- rd(n, NA_CX) as ptr;
+    $var: ptr m <- na_m(n);
+    $var: ptr fr <- fn_rec(cx, f);
+    $var: int64 slots <- rd(cx, V_NSLOT);
+    $var: int64 temps <- rd(cx, V_NTEMP);
+    $var: int64 params <- rd(fr, 24) + rd(fr, 112);
+    $var: ptr record <- alloc(m, IF_BYTES);
+    wrp(record, IF_NAME, na_function_name(n, f));
+    wrp(record, IF_CODE, buf_new(m, 4096));
+    # the scratch area of the SIMD operations, only where there are some
+    $var: int64 scratch <- 0;
+    $var: int64 at <- 0;
+    $while (at < rd(cx, V_COUNT)) {
+        $if (rd(vir_rec(cx, at), 0) == VO_SIMD) { scratch <- NA_SCRATCH; }
+        at <- at + 1;
+    }
+    wr(record, IF_LOCALS, 8 * slots + scratch);
+    wr(record, IF_TEMPS, temps);
+    wrp(m, X_FN, record);
+    wr(n, NA_TEMPS, temps);
+    wr(m, X_TEMP, temps);
+    # parameters arrive as 8 byte words and take the first slots
+    $var: int64 k <- 0;
+    $while (k < params) { na_op(n, IR_PARAMETER, 0, 8 * (1 + k), 0, k, 8); k <- k + 1; }
+    # on a big endian target the words are turned to the order the program keeps its memory in
+    k <- 0;
+    $while (k < params && na_big_endian(n)) {
+        wr(m, X_TEMP, temps);
+        $var: int64 place <- na_slot(n, k);
+        $var: int64 word <- na_value(n, IR_LOAD, place, 0, 0, 8);
+        na_store(n, place, word, 8);
+        k <- k + 1;
+    }
+    $var: int64 count <- rd(cx, V_COUNT);
+    $var: int64 i <- 0;
+    $while (i < count) { na_instruction(n, vir_rec(cx, i)); i <- i + 1; }
+    # a function whose last instruction is not a return falls out with 0
+    $var: int64 zero <- na_constant(n, 0);
+    na_op(n, IR_RETURN, 0, zero, 0, 0, 8);
+    list_push(m, rdp(m, X_FUNCTIONS), record as int64);
+}
+# one address in the data: 8 bytes in the container, of which a 32 bit target uses the first 4
+$fn: na_address(ptr n, bool in_data, int64 target) -> void {
+    $var: ptr m <- na_m(n);
+    $if (na_small(n)) { out_text(m, "    .long "); } $else { out_text(m, "    .quad "); }
+    $if (in_data && target >= RELOC_DATA) { out_with(m, "vx_data+", target - RELOC_DATA, ""); }
+    $else $if (target >= RELOC_FN) { out_line(m, na_function_name(n, target - RELOC_FN)); }
+    $else { out_with(m, "vx_pool+", target, ""); }
+    $if (na_small(n)) { out_line(m, "    .long 0"); }
+}
+$fn: na_blob(ptr n, ptr section, ptr label, bool in_data, int64 size, ptr data, int64 given) -> void {
+    $var: ptr cx <- rd(n, NA_CX) as ptr;
+    $var: ptr m <- na_m(n);
+    out_line(m, section);
+    out_line(m, "    .p2align 4");
+    out_named(m, "", label, ":");
+    $var: int64 pos <- 0;
+    $while (pos < given) {
+        $var: int64 target <- va_find_reloc(cx, in_data, pos);
+        $if (target >= 0) { na_address(n, in_data, target); pos <- pos + 8; }
+        $else { out_with(m, "    .byte ", load_u8(data + pos) as int64, ""); pos <- pos + 1; }
+    }
+    $var: int64 room <- size;
+    $if (room == 0) { room <- 1; }
+    $if (room > pos) { out_with(m, "    .zero ", room - pos, ""); }
+}
+# ---- what the program reaches -------------------------------------------------------------------------------------------------------------
+# A container carries the whole run time library of its compiler. Only the functions reached from the entry, or whose address lies in the
+# data, are lowered: the rest would make the output many times larger, and would ask a small target for operations the program never uses.
+
+# decodes function f, whose body is at the position that places holds for it; the caller releases it with vir_end. vector: the target has
+# instructions for operations on whole blocks
+$fn: na_decode(ptr tl, ptr cx, ptr vx, ptr nat, ptr places, int64 f, bool vector) -> int64 {
+    wr(cx, B_RPOS, rd(places, f * 16)); wr(cx, B_REND, rd(vx, 128) + rd(vx, 136)); wr(cx, B_RERR, 0);
+    $var: int64 before <- rd(cx, C_TARGET);
+    $if (vector) { wr(cx, C_TARGET, LW_KEEP_BLOCKS); }
+    $var: int64 mark <- lw_function(cx, vx, nat, rd(vx, 40) + f, rd(places, f * 16) as ptr, rd(places, f * 16 + 8));
+    wr(cx, C_TARGET, before);
+    $if (mark < 0) { trl_fail(tl, 0 - 1, TE_VERIFY, "a function body of the container cannot be read"); }
+    $ret mark;
+}
+$fn: na_want(ptr wanted, ptr queue, ptr length, int64 count, int64 f) -> void {
+    $if (f < 0 || f >= count) { $ret; }
+    $if (rd(wanted, f * 8) != 0) { $ret; }
+    wr(wanted, f * 8, 1);
+    wr(queue, rd(length, 0) * 8, f);
+    wr(length, 0, rd(length, 0) + 1);
+}
+# marks in wanted every function that is lowered
+$fn: na_reachable(ptr tl, ptr cx, ptr vx, ptr nat, ptr places, int64 count, ptr wanted) -> void {
+    $var: ptr queue <- perm_alloc(cx, count * 8 + 8);
+    $var: ptr length <- perm_alloc(cx, 8);
+    wr(length, 0, 0);
+    na_want(wanted, queue, length, count, rd(cx, B_ENTRY) - 1);
+    $var: int64 i <- 0;
+    $while (i < rd(cx, Y_NRELOC)) {
+        $var: int64 at <- rd(rd(cx, Y_RELOC) as ptr, i * 16);
+        $var: int64 target <- rd(rd(cx, Y_RELOC) as ptr, i * 16 + 8);
+        $if (target >= RELOC_FN && !(at >= RELOC_GLOBAL && target >= RELOC_DATA)) { na_want(wanted, queue, length, count, target - RELOC_FN); }
+        i <- i + 1;
+    }
+    $var: int64 done <- 0;
+    $while (done < rd(length, 0)) {
+        $var: int64 mark <- na_decode(tl, cx, vx, nat, places, rd(queue, done * 8), false);
+        $var: int64 k <- 0;
+        $while (k < rd(cx, V_COUNT)) {
+            $var: ptr r <- vir_rec(cx, k);
+            $if (rd(r, 0) == VO_CALL || rd(r, 0) == VO_FNADDR) { na_want(wanted, queue, length, count, rd(r, 40)); }
+            k <- k + 1;
+        }
+        vir_end(cx, mark);
+        done <- done + 1;
+    }
+}
+# where each function body lies, and which functions are lowered
+$fn: na_bodies(ptr tl, ptr cx, ptr vx, ptr nat, ptr places, int64 count, ptr wanted) -> void {
+    wr(cx, B_RPOS, rd(vx, 128)); wr(cx, B_REND, rd(vx, 128) + rd(vx, 136)); wr(cx, B_RERR, 0);
+    $var: int64 f <- 0;
+    $while (f < count) {
+        $var: int64 length <- br_uleb(cx, 5) as int64;
+        wr(places, f * 16, rd(cx, B_RPOS));
+        wr(places, f * 16 + 8, length);
+        wr(wanted, f * 8, 0);
+        wr(cx, B_RPOS, rd(cx, B_RPOS) + length);
+        f <- f + 1;
+    }
+    na_reachable(tl, cx, vx, nat, places, count, wanted);
+}
+# the assembly of the container that va_tables has read, for a target with a native back end. chip is 0 or the name of a described chip, whose
+# linker script is then left in script: its address and its length
+$fn: na_emit(ptr tl, ptr e, ptr vx, ptr nat, int64 target, ptr chip, ptr script, ptr out_len) -> ptr {
+    $var: ptr cx <- va_cx(e);
+    $var: ptr n <- arena_alloc(cx, NA_BYTES);
+    wr(n, NA_E, e as int64);
+    wr(n, NA_CX, cx as int64);
+    $var: ptr context <- na_context(target);
+    $if (chip as int64 != 0) {
+        na_chip_reader(context, chip);
+        chip_apply(context);
+        # a trap of firmware has no system to leave to
+        wr(context, X_STATUS_TRAPS, 0);
+    }
+    wr(n, NA_M, context as int64);
+    wr(n, NA_ARGS, arena_alloc(cx, NA_MAX_ARGS * 8) as int64);
+    $var: ptr m <- na_m(n);
+    $var: int64 count <- rd(cx, Y_FN_COUNT);
+    $var: ptr places <- perm_alloc(cx, count * 16 + 16);
+    $var: ptr wanted <- perm_alloc(cx, count * 8 + 8);
+    na_bodies(tl, cx, vx, nat, places, count, wanted);
+    $var: int64 f <- 0;
+    $while (f < count) {
+        $if (rd(wanted, f * 8) != 0) {
+            $var: int64 mark <- na_decode(tl, cx, vx, nat, places, f, target == TARGET_X86_64 || target == TARGET_ARM64);
+            na_function(n, f);
+            vir_end(cx, mark);
+        }
+        f <- f + 1;
+    }
+    $if (rd(cx, C_ERRORS) > 0) { trl_fail(tl, 0 - 1, TE_VERIFY, "the module could not be lowered"); }
+    $var: ptr text <- emit_assembly(m);
+    $var: int64 entry <- rd(cx, B_ENTRY) - 1;
+    $if (entry >= count) { va_invalid(e, "an entry that is not a function"); }
+    $if (chip as int64 == 0) {
+        $if (entry >= 0) { na_entry(n, entry); }
+    } $else $if (chip_starts(m)) {
+        $if (entry < 0) { va_refuse(e, "a container with no entry, which the start up code of a chip calls"); }
+        na_chip_entry(n, entry);
+        chip_startup(m, text);
+        $var: ptr made <- chip_script(m);
+        wr(script, 0, buf_data(made) as int64);
+        wr(script, 8, buf_len(made));
+    }
+    # the addresses in the pool of a big endian program are turned when it starts, so the pool is writable there
+    $var: ptr constants <- "    .section .rodata";
+    $if (na_big_endian(n)) { constants <- "    .data"; }
+    na_blob(n, constants, "vx_pool", false, rd(cx, Y_STR_LEN), rd(cx, Y_STR_BASE) as ptr, rd(cx, Y_STR_LEN));
+    na_blob(n, "    .data", "vx_data", true, rd(cx, Y_GSIZE), rd(cx, Y_GDATA) as ptr, rd(cx, Y_GINIT));
+    wr(out_len, 0, buf_len(text));
+    $ret buf_data(text);
+}

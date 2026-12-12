@@ -2626,6 +2626,20 @@ $fn: fl_instr(ptr fx, int64 i) -> int64 {
         h <- fl_e(fx, 0xC0, 0, 0, 0, nu);
         wr(fl_rec(fx, h), 48, fl_args(fx, 0, b, i) as int64);
     }
+    $else $if (op == VO_GPU || op == VO_GPU_VOID) {
+        $var: ptr mxg <- rd(fx, 88) as ptr;
+        $var: int64 key <- 0 - 1;
+        $if (imm >= 0 && imm < NATIVE_GPU_OPERATIONS) { key <- NATIVE_GPU + imm; }
+        $if (key < 0 || b != gpu_arity(imm) || rd(rd(mxg, 48) as ptr, key * 8) < 0 || rd(rd(mxg, 24) as ptr, key * 8) != b + 1) { fl_unsup(fx, op); $ret 0; }
+        $var: int64 q3 <- 0;
+        $while (q3 < b) {
+            $if (rd(rd(mxg, 32) as ptr, (key * 8 + q3) * 8) != vir_temp_type(cx, rd(vir_rec(cx, i - b + q3), 24))) { fl_unsup(fx, op); $ret 0; }
+            q3 <- q3 + 1;
+        }
+        h <- fl_e(fx, 0xC0, 0, 0, 0, rd(rd(mxg, 48) as ptr, key * 8));
+        wr(fl_rec(fx, h), 48, fl_args(fx, 0, b, i) as int64);
+        $if (op == VO_GPU_VOID) { wr(fl_rec(fx, h), 56, 0); }
+    }
     $else $if (op == VO_ATOMIC) {
         $var: ptr atl <- fl_args(fx, 0, b, i);
         $var: int64 tyt <- fl_t(fx, ty);
@@ -4396,11 +4410,11 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
     $var: ptr uidfi <- arena_alloc(cx, (nfr + 1) * 8);
     $var: ptr mx <- arena_alloc(cx, 256);
     mem_zero(mx, 256);
-    wr(mx, 24, arena_alloc(cx, 2048 * 8) as int64); wr(mx, 32, arena_alloc(cx, 2048 * 8 * 8) as int64);
-    wr(mx, 40, arena_alloc(cx, 2048 * 8) as int64); wr(mx, 48, arena_alloc(cx, 2048 * 8) as int64);
-    mem_zero(rd(mx, 24) as ptr, 16384); mem_zero(rd(mx, 40) as ptr, 16384);
+    wr(mx, 24, arena_alloc(cx, NATIVE_KEYS * 8) as int64); wr(mx, 32, arena_alloc(cx, NATIVE_KEYS * 8 * 8) as int64);
+    wr(mx, 40, arena_alloc(cx, NATIVE_KEYS * 8) as int64); wr(mx, 48, arena_alloc(cx, NATIVE_KEYS * 8) as int64);
+    mem_zero(rd(mx, 24) as ptr, NATIVE_KEYS * 8); mem_zero(rd(mx, 40) as ptr, NATIVE_KEYS * 8);
     $var: int64 uz <- 0;
-    $while (uz < 2048) { wr(rd(mx, 48) as ptr, uz * 8, 0 - 1); uz <- uz + 1; }
+    $while (uz < NATIVE_KEYS) { wr(rd(mx, 48) as ptr, uz * 8, 0 - 1); uz <- uz + 1; }
     # the distinct string offsets (at most the length of the pool) and a table from offset to entry
     $var: int64 scap <- rd(cx, Y_STR_LEN) + 65536;
     $if (scap > 4194304) { scap <- 4194304; }
@@ -4425,9 +4439,11 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
             $var: int64 sn <- 0 - 1;
             $if (rd(vr, 0) == VO_SYSCALL && rd(vr, 40) >= 0 && rd(vr, 40) < 1024) { sn <- rd(vr, 40); }
             $if (rd(vr, 0) == VO_ATOMIC && rd(vr, 40) >= 7 && rd(vr, 40) <= 12) { sn <- 1024 + rd(vr, 40) - 6; }
+            $if ((rd(vr, 0) == VO_GPU || rd(vr, 0) == VO_GPU_VOID) && rd(vr, 40) >= 0 && rd(vr, 40) < NATIVE_GPU_OPERATIONS) { sn <- NATIVE_GPU + rd(vr, 40); }
             $if (sn >= 0 && rd(vr, 32) <= 6 && rd(rd(mx, 24) as ptr, sn * 8) == 0) {
                 wr(rd(mx, 24) as ptr, sn * 8, rd(vr, 32) + 1);
                 wr(rd(mx, 40) as ptr, sn * 8, ty_mach(cx, rd(vr, 8)));
+                $if (rd(vr, 0) == VO_GPU_VOID) { wr(rd(mx, 40) as ptr, sn * 8, T_VOID); }
                 $var: int64 sq <- 0;
                 $while (sq < rd(vr, 32)) { wr(rd(mx, 32) as ptr, (sn * 8 + sq) * 8, vir_temp_type(cx, rd(vir_rec(cx, vi - rd(vr, 32) + sq), 24))); sq <- sq + 1; }
             }
@@ -4440,7 +4456,7 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
     # the native services come first (docs/platform/vbf/4 Section 7.3): one import row per used system call number, ascending
     $var: int64 nimp <- 0;
     $var: int64 sc <- 0;
-    $while (sc < 2048) { $if (rd(rd(mx, 24) as ptr, sc * 8) != 0) { wr(rd(mx, 48) as ptr, sc * 8, nimp); nimp <- nimp + 1; } sc <- sc + 1; }
+    $while (sc < NATIVE_KEYS) { $if (rd(rd(mx, 24) as ptr, sc * 8) != 0) { wr(rd(mx, 48) as ptr, sc * 8, nimp); nimp <- nimp + 1; } sc <- sc + 1; }
     z <- 0;
     $while (z <= total) { $if (rd(fi2uid, z * 8) >= 0) { wr(fi2uid, z * 8, rd(fi2uid, z * 8) + nimp); } z <- z + 1; }
     # the entity rows: kind, provisional type, capability class
@@ -4460,7 +4476,7 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
     $var: ptr rowc <- arena_alloc(cx, nrow * 8 + 8);
     $var: int64 ri <- 0;
     sc <- 0;
-    $while (sc < 2048) {
+    $while (sc < NATIVE_KEYS) {
         $if (rd(rd(mx, 24) as ptr, sc * 8) != 0) {
             $var: int64 na <- rd(rd(mx, 24) as ptr, sc * 8) - 1;
             $var: ptr nids <- arena_alloc(cx, (na + 1) * 8);
@@ -4659,21 +4675,25 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
     $var: ptr clb <- clas_build(cx, tab, nw, fi2uid);
     $if (clb as int64 != 0) { vbf_extra(cx, 12, bb_ptr(clb), bb_len(clb) as int64); }
     $if (nimp > 0) {
-        # NATIVE module entries: namespace 1 is the Linux system call table (ordinal = call number), namespace 2 the processor services (ordinal 1 time stamp, 2 pause);
+        # NATIVE module entries: namespace 1 is the Linux system call table (ordinal = call number), namespace 2 the processor services (ordinal 1 time stamp, 2 pause),
+        # namespace 3 the operations of a graphics processor (ordinal = the number of the operation, as in gpu_arity);
         # the namespace numbers are PENDING CONVENTION R14-VBF2-09
         $var: ptr im <- bw_new(cx, nimp * 4 + 64);
         $var: int64 nsx <- 0;
         $var: int64 ns1 <- 0;
         $var: int64 ns2 <- 0;
+        $var: int64 ns3 <- 0;
         sc <- 0;
-        $while (sc < 1024) { $if (rd(rd(mx, 24) as ptr, sc * 8) != 0) { ns1 <- ns1 + 1; } $if (rd(rd(mx, 24) as ptr, (sc + 1024) * 8) != 0) { ns2 <- ns2 + 1; } sc <- sc + 1; }
+        $while (sc < 1024) { $if (rd(rd(mx, 24) as ptr, sc * 8) != 0) { ns1 <- ns1 + 1; } $if (rd(rd(mx, 24) as ptr, (sc + 1024) * 8) != 0) { ns2 <- ns2 + 1; } $if (rd(rd(mx, 24) as ptr, (sc + NATIVE_GPU) * 8) != 0) { ns3 <- ns3 + 1; } sc <- sc + 1; }
         $if (ns1 > 0) { nsx <- nsx + 1; }
         $if (ns2 > 0) { nsx <- nsx + 1; }
+        $if (ns3 > 0) { nsx <- nsx + 1; }
         bwu(im, nsx as uint64);
         $var: int64 nsi <- 0;
-        $while (nsi < 2) {
+        $while (nsi < 3) {
             $var: int64 cntn <- ns1;
             $if (nsi == 1) { cntn <- ns2; }
+            $if (nsi == 2) { cntn <- ns3; }
             $if (cntn > 0) {
                 bb_u8(im, 1); bb_le(im, (nsi + 1) as uint64, 4); bwu(im, cntn as uint64);
                 $var: int64 prevn <- 0 - 1;
@@ -4723,6 +4743,25 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
 # vx: 0 type count, 8 type records (VC_REC each, the layout of the interner), 16 row count, 24 row kinds, 32 row types, 40 import rows, 48 constant count,
 #     56 constant blob index, 64 constant offset, 72 blob count, 80 blob sizes, 88 canonical flag, 96 type operand order (array), 104 its count,
 #     112 constants in order of use (array), 120 its count, 128 FLOW payload, 136 FLOW length, 144 entry row, 152 function count, 160 native count
+# the keys of the native services: 1024 numbers for each namespace
+$const: int64 NATIVE_GPU <- 2048;
+$const: int64 NATIVE_KEYS <- 3072;
+# the operations of a graphics processor, numbered as the compiler numbers its __gpu_ functions: what each takes and gives
+$const: int64 NATIVE_GPU_OPERATIONS <- 35;
+$fn: gpu_arity(int64 op) -> int64 {
+    $if (op == 23 || op == 24 || op == 25 || op == 31 || op == 32 || op == 34) { $ret 2; }
+    $if (op == 26 || op == 29 || op == 30) { $ret 1; }
+    $if (op == 27 || op == 28) { $ret 3; }
+    $if (op == 33) { $ret 4; }
+    $ret 0;
+}
+$fn: gpu_void(int64 op) -> bool { $ret (op >= 20 && op <= 22) || (op >= 31 && op <= 34); }
+$fn: gpu_result(int64 op) -> int64 {
+    $if (op == 14) { $ret T_PTR; }
+    $if (op == 23 || op == 24 || op == 27 || op == 29 || op == 30) { $ret T_F32; }
+    $if (op == 25 || op == 28) { $ret T_F64; }
+    $ret T_U64;
+}
 $const: int64 CK_INT <- 1;
 $const: int64 CK_FLT <- 2;
 $const: int64 CK_PTR <- 3;
@@ -6292,6 +6331,9 @@ $fn: lw_vdef(ptr ls, int64 temp, int64 key) -> void {
     lw_define(ls, temp, T_PTR);
     wr(rd(ls, 208) as ptr, v * 8, key);
 }
+# a value of the target setting under which a decoder that serves another back end keeps a two operand operation on whole blocks as one
+# instruction, as for riscv64, rather than one for every lane
+$const: int64 LW_KEEP_BLOCKS <- 99;
 $fn: lw_vec(ptr ls, int64 op, ptr pf) -> int64 {
     $var: ptr cx <- rd(ls, 0) as ptr;
     $var: ptr vx <- rd(ls, 8) as ptr;
@@ -6591,7 +6633,7 @@ $fn: lw_vec(ptr ls, int64 op, ptr pf) -> int64 {
     $var: int64 o1v <- lw_v(ls, o1);
     $var: int64 res <- lw_vregion(cx, vbt);
     $var: int64 rkey <- k0;
-    $if (target_rv(cx) && !ty_is_float(emt) && (vbt == 16 || vbt == 32 || vbt == 64 || vbt == 128 || vbt == 256)) {
+    $if ((target_rv(cx) || rd(cx, C_TARGET) == LW_KEEP_BLOCKS) && !ty_is_float(emt) && (vbt == 16 || vbt == 32 || vbt == 64 || vbt == 128 || vbt == 256)) {
         $var: int64 bsz <- 0;
         $if (vbt == 32) { bsz <- 1; } $else $if (vbt == 64) { bsz <- 2; } $else $if (vbt == 128) { bsz <- 3; } $else $if (vbt == 256) { bsz <- 4; }
         $var: int64 boc <- 0;
@@ -7149,7 +7191,15 @@ $fn: lw_instr(ptr ls, int64 op, ptr pf) -> int64 {
         lw_args(ls, cx, rd(pf, 72), rd(pf, 80) as ptr, hid);
         $if (ent < rd(vx, 40)) {
             # a native service
-            $if (key >= 1024) {
+            $if (key >= NATIVE_GPU) {
+                $var: int64 gop <- key - NATIVE_GPU;
+                $if (gop >= NATIVE_GPU_OPERATIONS || rd(pf, 72) != gpu_arity(gop)) { fatal(cx, "a graphics processor operation that does not exist, or with another number of arguments", 39); }
+                $if (gpu_void(gop)) { vir_emit(cx, VO_GPU_VOID | (T_U8 <&s 8), 0, 0, rd(pf, 72), gop); $ret 0; }
+                $var: int64 grt <- gpu_result(gop);
+                res <- vir_def(cx, VO_GPU | (grt <&s 8), grt, 0, rd(pf, 72), gop);
+                rmt <- ret_mt;
+                $if (ret_mt == T_VOID) { rmt <- 0 - 1; }
+            } $else $if (key >= 1024) {
                 $var: int64 sub2 <- key - 1024 + 6;
                 $var: int64 nsa2 <- 0;
                 $if (sub2 >= 9) { nsa2 <- rd(pf, 72); }

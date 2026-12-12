@@ -30,7 +30,7 @@ $fn: trl_emit_c(int64 argc, ptr argv) -> int64 {
     trl_write(tl, load_i64(argv + 32) as ptr, text, rd(n, 0));
     $ret 0;
 }
-# `emit-asm <module.vbf> --target <isa> [--chip <name>] -o <unit.s>`
+# `emit-asm <module.vbf> --target <isa> [--chip <name>] -o <unit.s>`; a described chip also gets its linker script, <unit.s>.ld
 $fn: trl_emit_asm(int64 argc, ptr argv) -> int64 {
     $if (argc < 5) { trl_usage(); $ret 2; }
     $var: ptr input <- load_i64(argv + 16) as ptr;
@@ -58,8 +58,18 @@ $fn: trl_emit_asm(int64 argc, ptr argv) -> int64 {
     $var: ptr cx <- rd(tl, TL_CX) as ptr;
     trl_read_binary(tl, input, VA_MAX_INPUT);
     $var: ptr n <- arena_alloc(cx, 8);
-    $var: ptr text <- va_emit(tl, target, chip, n);
+    $var: ptr script <- arena_alloc(cx, 16);
+    wr(script, 0, 0); wr(script, 8, 0);
+    $var: ptr text <- va_emit(tl, target, chip, script, n);
     trl_write(tl, output, text, rd(n, 0));
+    # the linker script of a chip goes beside the assembly
+    $if (rd(script, 8) != 0) {
+        $var: int64 length <- str_len(output);
+        $var: ptr path <- arena_alloc(cx, length + 4);
+        mem_copy(path, output, length);
+        mem_copy(path + length, ".ld\0", 4);
+        trl_write(tl, path, rd(script, 0) as ptr, rd(script, 8));
+    }
     $ret 0;
 }
 $fn: trl_run(int64 argc, ptr argv) -> int64 {

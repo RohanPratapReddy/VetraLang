@@ -858,5 +858,24 @@ $fn: ppc_instruction(ptr cx, ptr rf, ptr i) -> void {
         ppc_check_below(cx, TRAP_BOUNDS);
     } $else $if (op == IR_ASSEMBLY) { ppc_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { ppc_trap(cx, c); }
+    $else $if (op == IR_LANDING) {
+        ppc_low(cx, rf, a, "%r4");
+        out_line(cx, "    stw %r1, 8(%r4)");
+        out_line(cx, "    stw %r31, 16(%r4)");
+        out_text(cx, "    lis %r5, ");
+        rv_local_label(cx, rf, "b", c);
+        out_line(cx, "@ha");
+        out_text(cx, "    addi %r5, %r5, ");
+        rv_local_label(cx, rf, "b", c);
+        out_line(cx, "@l");
+        out_line(cx, "    stw %r5, 24(%r4)");
+    } $else $if (op == IR_RESUME) {
+        ppc_low(cx, rf, a, "%r4");
+        out_line(cx, "    lwz %r5, 24(%r4)");
+        out_line(cx, "    mtctr %r5");
+        out_line(cx, "    lwz %r1, 8(%r4)");
+        out_line(cx, "    lwz %r31, 16(%r4)");
+        out_line(cx, "    bctr");
+    }
     $else { die("mvc: an instruction the PowerPC back end does not have"); }
 }

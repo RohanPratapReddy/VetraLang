@@ -684,5 +684,20 @@ $fn: r32_instruction(ptr cx, ptr rf, ptr i) -> void {
         r32_check_below(cx, "t0", "t1", "t2", "t3", TRAP_BOUNDS);
     } $else $if (op == IR_ASSEMBLY) { r32_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { r32_trap(cx, c); }
+    $else $if (op == IR_LANDING) {
+        r32_low(cx, rf, a, "t0");
+        out_line(cx, "    sw sp, 8(t0)");
+        out_line(cx, "    sw s0, 16(t0)");
+        out_text(cx, "    la t1, ");
+        rv_local_label(cx, rf, "b", c);
+        out_byte(cx, 10);
+        out_line(cx, "    sw t1, 24(t0)");
+    } $else $if (op == IR_RESUME) {
+        r32_low(cx, rf, a, "t0");
+        out_line(cx, "    lw sp, 8(t0)");
+        out_line(cx, "    lw s0, 16(t0)");
+        out_line(cx, "    lw t1, 24(t0)");
+        out_line(cx, "    jr t1");
+    }
     $else { die("mvc: an instruction the riscv32 back end does not have"); }
 }

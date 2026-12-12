@@ -863,5 +863,38 @@ $fn: x_instruction(ptr cx, ptr xf, ptr i) -> void {
     $else $if (op == IR_FLOAT_COMPARE) { x_float_compare(cx, xf, d, a, b, c, w); }
     $else $if (op == IR_FLOAT_CONVERT) { x_float_convert(cx, xf, d, a, b, w); }
     $else $if (op == IR_FLOAT_NEGATE) { x_float_negate(cx, xf, d, a, w); }
+    $else $if (op == IR_LANDING) {
+        # the stack, the frame and the address of the label go into the record at a, whose first word is the link to the next one
+        x_get(cx, xf, a, "%rdi");
+        out_line(cx, "    movq %rsp, 8(%rdi)");
+        out_line(cx, "    movq %rbp, 16(%rdi)");
+        out_text(cx, "    leaq ");
+        x_local_label(cx, xf, "b", c);
+        out_line(cx, "(%rip), %rax");
+        out_line(cx, "    movq %rax, 24(%rdi)");
+    } $else $if (op == IR_RESUME) {
+        x_get(cx, xf, a, "%rdi");
+        out_line(cx, "    movq 8(%rdi), %rsp");
+        out_line(cx, "    movq 16(%rdi), %rbp");
+        out_line(cx, "    jmpq *24(%rdi)");
+    } $else $if (op == IR_SQRT) {
+        $if (size_of_width(w) == 4) { x_from(cx, xf, "sqrtss", a, "%xmm0"); out_line(cx, "    movd %xmm0, %eax"); }
+        $else { x_from(cx, xf, "sqrtsd", a, "%xmm0"); out_line(cx, "    movq %xmm0, %rax"); }
+        x_put(cx, xf, "%rax", d);
+    } $else $if (op == IR_VECTOR) {
+        x_get(cx, xf, a, "%rdi");
+        x_get(cx, xf, b, "%rsi");
+        x_get(cx, xf, c, "%rdx");
+        $var: int64 offset <- 0;
+        $while (offset < d) {
+            out_with(cx, "    movdqu ", offset, "(%rsi), %xmm0");
+            out_with(cx, "    movdqu ", offset, "(%rdx), %xmm1");
+            out_text(cx, "    ");
+            out_text(cx, vector_name_x86(w));
+            out_line(cx, " %xmm1, %xmm0");
+            out_with(cx, "    movdqu %xmm0, ", offset, "(%rdi)");
+            offset <- offset + 16;
+        }
+    }
     $else { die("mvc: unknown instruction"); }
 }
