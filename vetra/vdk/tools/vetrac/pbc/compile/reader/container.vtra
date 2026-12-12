@@ -1,0 +1,108 @@
+# [$sync]: [$all]
+$lang: 6;
+# reading the sections of a VBF container for the back ends: the imports, the module open and the meta section.
+
+# the whole back end for one container; returns 0 on success
+# the number of import rows (kinds 8 to 11) of an entity table: they precede the local entities
+$fn: enty_imports(ptr p, int64 n) -> int64 {
+    $if (p as int64 == 0) { $ret 0; }
+    $var: int64 pos <- 0;
+    $var: int64 cnt <- 0;
+    $var: int64 sh <- 0;
+    $loop { $var: int64 x <- load_u8(p + pos); pos <- pos + 1; cnt <- cnt | ((x & 127) <&s sh); sh <- sh + 7; $if (x < 128 || pos >= n) { $break; } }
+    $var: int64 imp <- 0;
+    $var: int64 r <- 0;
+    $while (r < cnt && pos < n) {
+        $var: int64 b0 <- load_u8(p + pos); pos <- pos + 1;
+        # the import rows come first: the first local row ends the count
+        $if ((b0 & 15) < 8) { $break; }
+        $while (pos < n && load_u8(p + pos) >= 128) { pos <- pos + 1; }
+        pos <- pos + 1;
+        $if ((b0 & 15) >= 8) { imp <- imp + 1; }
+        $if ((b0 & 15) == 10) { pos <- pos + 1; }
+        $if ((b0 & 32) != 0) { $while (pos < n && load_u8(p + pos) >= 128) { pos <- pos + 1; } pos <- pos + 1; }
+        r <- r + 1;
+    }
+    $ret imp;
+}
+# checks the container and reads what every back end needs: META, the function table, the entry; returns 0, or 1 after a diagnostic
+$fn: module_open(ptr cx, ptr file, int64 len) -> int64 {
+    $var: ptr secs <- arena_alloc(cx, 4096);
+    $var: int64 n <- vbf_check(cx, file, len, secs);
+    $if (n < 0) { $ret 1; }
+    $var: ptr meta <- 0 as ptr;
+    $var: int64 meta_len <- 0;
+    $var: ptr virb <- 0 as ptr;
+    $var: int64 virb_len <- 0;
+    $var: ptr enty <- 0 as ptr;
+    $var: int64 enty_len <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 kind <- rd(secs, 8 + i * 32);
+        $if (kind == VBF_KIND_META) { meta <- rd(secs, 24 + i * 32) as ptr; meta_len <- rd(secs, 32 + i * 32); }
+        $if (kind == VBF_KIND_VIRB) { virb <- rd(secs, 24 + i * 32) as ptr; virb_len <- rd(secs, 32 + i * 32); }
+        $if (kind == 6) { enty <- rd(secs, 24 + i * 32) as ptr; enty_len <- rd(secs, 32 + i * 32); }
+        i <- i + 1;
+    }
+    $if (meta as int64 == 0 || virb as int64 == 0) { br_fail(cx, "a required section is missing"); $ret 1; }
+    $if (!read_meta(cx, meta, meta_len)) { $ret 1; }
+    # the function table is rebuilt from the module alone
+    wr(cx, C_FNIDX, 0);
+    fn_table_clear(cx);
+    wr(cx, Y_FN_COUNT, 0);
+    $var: int64 nf <- virb_open(cx, virb, virb_len);
+    $if (nf < 0) { $ret 1; }
+    $var: int64 total <- rd(cx, Y_FN_COUNT);
+    wr(cx, RD_NF, nf); wr(cx, RD_TOTAL, total); wr(cx, RD_BODY, rd(cx, B_RPOS));
+    # pass 1: signatures of all functions (a call is verified against its callee)
+    $var: ptr uidmap <- arena_alloc(cx, nf * 8 + 8);
+    $var: int64 k <- 0;
+    $while (k < nf) {
+        $var: int64 mark <- vir_begin(cx, 0);
+        $var: int64 uid <- virb_function(cx, total);
+        vir_end(cx, mark);
+        $if (uid < 0) { $ret 1; }
+        wr(uidmap, k * 8, uid);
+        k <- k + 1;
+    }
+    $if (rd(cx, B_ENTRY) > 0) {
+        wr(cx, B_ENTRY, rd(cx, B_ENTRY) - enty_imports(enty, enty_len));
+        $if (rd(cx, B_ENTRY) < 1) { br_fail(cx, "the entry is not a local function"); $ret 1; }
+        $if (rd(cx, B_ENTRY) > nf) { br_fail(cx, "the entry is not a function of the module"); $ret 1; }
+        wr(cx, B_ENTRY, rd(uidmap, (rd(cx, B_ENTRY) - 1) * 8) + 1);
+    }
+    $if (br_left(cx) != 0) { br_fail(cx, "trailing bytes after the last function"); $ret 1; }
+    $ret 0;
+}
+
+# ============================================================================
+# SECTION: type declarations and layouts (was ptype.vtra)
+# ============================================================================
+# compl: type syntax and declarations (attributes, references, arrays, structs, enums).
+
+# META: version, pof, pointer width, language, entry
+$fn: read_meta(ptr cx, ptr p, int64 n) -> bool {
+    wr(cx, B_RERR, 0);
+    wr(cx, B_RPOS, p as int64); wr(cx, B_REND, (p + n) as int64);
+    br_uleb(cx, 5); br_uleb(cx, 5); br_uleb(cx, 5);
+    $var: int64 pof <- br_byte(cx);
+    $var: int64 pw <- br_uleb(cx, 5) as int64;
+    br_uleb(cx, 5);
+    $var: int64 entry <- br_uleb(cx, 5) as int64;
+    $if (rd(cx, B_RERR) != 0) { $ret false; }
+    $if (br_left(cx) != 0) { br_fail(cx, "trailing bytes in META"); $ret false; }
+    $if (pw != 64) { br_fail(cx, "this back end needs a 64-bit module"); $ret false; }
+    $if ((pof & 128) != 0 || ((pof >&s 5) & 3) != 0) { br_fail(cx, "this back end needs a little-endian module"); $ret false; }
+    wr(cx, B_ENTRY, entry);
+    $ret true;
+}
+
+# does the container carry the function bodies of the core (section 10)?
+$fn: vbf_has_flow(ptr cx, ptr file, int64 len) -> bool {
+    $var: ptr secs <- arena_alloc(cx, 4096);
+    $var: int64 n <- vbf_check(cx, file, len, secs);
+    $if (n < 0) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i < n) { $if (rd(secs, 8 + i * 32) == 10) { $ret true; } i <- i + 1; }
+    $ret false;
+}

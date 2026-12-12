@@ -359,7 +359,7 @@ $fn: vbf_command(c: &mut Ctx, args: &$list[str]) -> int64 {
             $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", "the output names the input");
         }
         $var: $list[str] full <- ["--from-vbf", m.files[0], "-o", m.output];
-        $ret compiler_module(c, &full);
+        $ret run_tool(c, "compile_native", &full, c.json == 1);
     }
     $if (m.level != "bytes" || m.output.length > 0) {
         $ret bad_flag(c, "only vbf diff --level=bytes is built");
@@ -412,6 +412,10 @@ $fn: dcvbf_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         }
         full.push("-o");
         full.push(m.output);
+    }
+    # the inspection of a DCVBF module is done by pbc (it reads the recovery sections); verify and strip stay with compl
+    $if (sub == "inspect") {
+        $ret run_tool(c, "pbc", &full, c.json == 1);
     }
     $ret compiler_module(c, &full);
 }

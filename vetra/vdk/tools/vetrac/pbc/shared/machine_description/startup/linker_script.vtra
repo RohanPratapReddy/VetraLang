@@ -1,10 +1,9 @@
 # [$sync]: [$all]
 $lang: 6;
 # moved out of mvc: the linker script of the 32 bit chips as it was with every target, with its sections for code in flash (mvc/chip)
-# Not built: no vpi.vtra lists this file.
 
 # the 32 bit chips. Order in the code memory: boot block of the chip (rp2040), vector table, boot block (rp2350), start up code, code.
-$fn: chip_script_wide(ptr cx, ptr b) -> void {
+$fn: startup_script_wide(ptr cx, ptr b) -> void {
     $var: bool loaded <- chip_is(cx, "data.load", "loaded");
     $if (!loaded && !chip_is(cx, "data.load", "copy")) { chip_bad_value(cx, "data.load", "copy or loaded"); }
     $var: ptr boot <- chip_need(cx, "boot");
@@ -43,7 +42,7 @@ $fn: chip_script_wide(ptr cx, ptr b) -> void {
     $else { chip_line(cx, b, "  .vectors : { KEEP(*(.vectors)) } > code"); }
     $if (str_eq(boot, "rp2350")) { chip_line(cx, b, "  .boot : { KEEP(*(.mvc.boot)) } > code"); }
     # the literals of Xtensa code are loaded from below the instruction that reads them
-    $if (chip_flash(cx)) { chip_flash_sections(cx, b); }
+    $if (chip_flash(cx)) { startup_flash_sections(cx, b); }
     $else $if (rd(cx, X_TARGET) == TARGET_XTENSA) { chip_line(cx, b, "  .text : ALIGN(4) { *(.literal .literal.* .mvc.init.literal .text.*.literal .iram1.literal .iram1.*.literal) KEEP(*(.mvc.init)) *(.iram1 .iram1.*) *(.text .text.*) . = ALIGN(8); } > code"); }
     $else { chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.text .text.*) . = ALIGN(8); } > code"); }
     $if (loaded) {
@@ -69,7 +68,7 @@ $fn: chip_script_wide(ptr cx, ptr b) -> void {
     chip_line(cx, b, "}");
 }
 
-$fn: chip_flash_sections(ptr cx, ptr b) -> void {
+$fn: startup_flash_sections(ptr cx, ptr b) -> void {
     $var: bool xtensa <- rd(cx, X_TARGET) == TARGET_XTENSA;
     # the vector table may end anywhere, and the start up code asks for no alignment of its own: the literals need a multiple of 4
     $if (xtensa) { chip_line(cx, b, "  .text : ALIGN(4) { *(.mvc.init.literal .iram1.literal .iram1.*.literal) KEEP(*(.mvc.init)) *(.iram1 .iram1.*) . = ALIGN(8); } > code"); }

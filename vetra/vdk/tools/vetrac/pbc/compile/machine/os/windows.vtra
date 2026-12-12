@@ -1,39 +1,3 @@
-# [$sync]: [$all]
-# compl: Windows on x86-64 (target number 4). WRITTEN, NEVER RUN ON WINDOWS. The instruction selection, frames and calls between compiled
-# functions are those of the x86-64 back end. Windows has no stable system call numbers, so a program calls no kernel directly: the calls the
-# intermediate code names by their x86-64 Linux numbers go to routines of this file, which call the documented functions of "kernel32.dll" and
-# "bcrypt.dll" through the import table of the image, or they are refused by name.
-# Values: constants from the mingw-w64 headers (winbase.h, winnt.h, winerror.h, bcrypt.h); the image layout from the PE format as those headers
-# declare it. The routines below were written in assembly, assembled on an x86-64 Linux host and copied here as bytes; "!x" is a call through
-# the import table, x the letter of the import ('a' the first). A routine keeps rdi, rsi, rdx, r10, r8 and r9, as the Linux kernel does.
-#
-# What a program gets, in the numbers of the intermediate code:
-#   read, write       descriptors 0 to 2 are the standard handles, any other is a handle plus 3; at most 2^30 bytes a call; a closed pipe reads
-#                     as the end of the input
-#   open, openat      openat from the current directory only; access mode, O_CREAT, O_EXCL, O_TRUNC, O_LARGEFILE and O_CLOEXEC, every other
-#                     flag is refused (-22); the permission bits are NOT applied (the file takes what its folder gives); the path is read in
-#                     the code page of the process
-#   close             handles only; closing 0 to 2 does nothing
-#   lseek             SetFilePointerEx (SEEK_SET, SEEK_CUR, SEEK_END)
-#   ftruncate         SetFilePointerEx + SetEndOfFile, restoring the original file pointer
-#   fsync, fdatasync  FlushFileBuffers
-#   unlink, rename    DeleteFileA; MoveFileExA with MOVEFILE_REPLACE_EXISTING
-#   mkdir, rmdir      CreateDirectoryA (mode ignored); RemoveDirectoryA
-#   chdir, getcwd     SetCurrentDirectoryA; GetCurrentDirectoryA (returns length including NUL)
-#   access            GetFileAttributesA (checks existence, and read-only bit on non-directories for W_OK)
-#   dup               DuplicateHandle via GetCurrentProcess (returns handle + 3)
-#   mmap              anonymous private memory chosen by the system only, committed at once
-#   munmap            the pages are decommitted; their addresses stay reserved and are not given out again
-#   mprotect          none, read, read and write, execute, read and execute, all
-#   sched_yield, getpid, gettid, exit and exit_group (both end the process), getrandom (the system's preferred generator, at most 16 MiB)
-#   clock_gettime     real time (from the file time, whose epoch is 369 years before 1970) and monotonic (performance counter)
-#   time              GetSystemTimeAsFileTime converted to Unix seconds, stored to *tloc if non-null
-#   nanosleep         whole milliseconds, rounded up
-# Not written: everything else (directory listing, stat/file info, sockets, signals, events, waiting, process and thread creation), foreign
-# symbols, "$asm" blocks that enter a kernel. Not examined: calls made while running on a stack of a generator or routine (the system knows
-# the bounds of the first stack only), structured exception handling (the image has no unwind tables: a fault ends the process).
-$const: int64 WIN_X86 <- 4;
-$const: int64 WIN_A64 <- 5;
 # the preferred base of the ARM64 image, which the system may move: the image lists every address stored in it
 $const: int64 WIN_A64_BASE <- 5368709120;
 $const: int64 WIN_STATE_SLOT <- 56;
@@ -51,8 +15,6 @@ $const: int64 WIN_NAMES <- 688;
 $const: int64 WS_IMPORTS <- 0;
 $const: int64 WS_ROUTINE <- 8;
 
-$fn: target_win_a64(ptr cx) -> bool { $ret rd(cx, C_TARGET) == WIN_A64; }
-$fn: target_win(ptr cx) -> bool { $ret rd(cx, C_TARGET) == WIN_X86 || target_win_a64(cx); }
 $fn: win_image_base(ptr cx) -> int64 { $if (target_win_a64(cx)) { $ret WIN_A64_BASE; } $ret ELF_BASE; }
 # the address of the byte at offset 0 of the code buffer: a Windows image maps the buffer one page after its base, behind its headers
 $fn: be_base(ptr cx) -> int64 { $if (target_win(cx)) { $ret win_image_base(cx) + WIN_RVA; } $ret ELF_BASE; }

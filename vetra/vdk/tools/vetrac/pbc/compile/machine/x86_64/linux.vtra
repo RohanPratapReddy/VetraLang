@@ -695,7 +695,6 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
 # Moves the stack pointer down by the frame. Stacks of threads and routines end in one guard page, so a large frame is taken a page at a time and every page
 # is read on the way (r10 counts the pages; it carries no argument): the first access beyond the stack lands in the guard and faults. A frame below the limit
 # cannot pass the guard, because every call and the push of rbp write at the stack pointer.
-$const: int64 PROBE_LIMIT <- 4080;
 $fn: frame_reserve(ptr cx, int64 frame) -> void {
     $if (frame <= PROBE_LIMIT) { ebytes3(cx, 0x48, 0x81, 0xEC); e32(cx, frame); $ret; }
     $if (frame >= 4096) {

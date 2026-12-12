@@ -109,14 +109,48 @@ jobs:
             done
             printf '$fn: prelude_path() -> ptr { $ret "%s/prelude.vtra"; }\n' "$COMPL_DIR" >> "$out"
           }
+          # pbc is the compiler parts without main.vtra, followed by the files of pbc/command/vpi.vtra
+          PBC_DIR="$COMPL_DIR/../pbc"
+          join_pbc() {
+            mode="$1"; out="$2"
+            printf '%s\n' "$TAG" > "$out"
+            for p in $(sed -n -E "s/^\\\$module: ([^;]+);[[:space:]]*#[[:space:]]*(both|$mode)[[:space:]]*\$/\\1/p" "$COMPL_DIR/vpi.vtra"); do
+              [ "$p" = main.vtra ] && continue
+              case $(sed -n 1p "$COMPL_DIR/$p") in
+                '# [$sync]: [$all]'* | '# [$async]: [$all]'*) ;;
+                *) printf '%s\n' "$TAG" >> "$out" ;;
+              esac
+              cat "$COMPL_DIR/$p" >> "$out"; printf '\n' >> "$out"
+            done
+            for p in $(sed -n -E 's/^\$module: ([^;]+);.*$/\1/p' "$PBC_DIR/command/vpi.vtra"); do
+              case $(sed -n 1p "$PBC_DIR/command/$p.vtra") in
+                '# [$sync]: [$all]'* | '# [$async]: [$all]'*) ;;
+                *) printf '%s\n' "$TAG" >> "$out" ;;
+              esac
+              cat "$PBC_DIR/command/$p.vtra" >> "$out"; printf '\n' >> "$out"
+            done
+            printf '$fn: prelude_path() -> ptr { $ret "%s/prelude.vtra"; }\n' "$COMPL_DIR" >> "$out"
+          }
           join_compl boot "$WORK/s3/compl_boot.vtra"
           join_compl full "$WORK/s3/compl_full.vtra"
+          join_pbc boot "$WORK/s3/pbc_boot.vtra"
+          join_pbc full "$WORK/s3/pbc_full.vtra"
           "$WORK/s2/dec" "$WORK/s3/compl_boot.vtra" -o "$WORK/s3/compl_boot"
-          "$WORK/s3/compl_boot" --seed-dialect --profile=release "$WORK/s3/compl_full.vtra" -o "$WORK/s3/compl_s2"
-          "$WORK/s3/compl_s2" --seed-dialect --profile=release "$WORK/s3/compl_full.vtra" -o "$VETRA_ROOT/bin/compl"
+          "$WORK/s2/dec" "$WORK/s3/pbc_boot.vtra" -o "$WORK/s3/pbc_boot"
+          # compl writes a container, pbc makes the program from it: one stage is both steps
+          stage() {
+            "$1" --seed-dialect --profile=release --emit-vbf "$WORK/s3/$3.vbf" "$WORK/s3/compl_full.vtra" -o "$WORK/s3/$3.vbf"
+            "$2" --profile=release "$WORK/s3/$3.vbf" -o "$WORK/s3/$3"
+            "$1" --seed-dialect --profile=release --emit-vbf "$WORK/s3/$4.vbf" "$WORK/s3/pbc_full.vtra" -o "$WORK/s3/$4.vbf"
+            "$2" --profile=release "$WORK/s3/$4.vbf" -o "$WORK/s3/$4"
+          }
+          stage "$WORK/s3/compl_boot" "$WORK/s3/pbc_boot" compl_s2 pbc_s2
+          stage "$WORK/s3/compl_s2" "$WORK/s3/pbc_s2" compl_s3 pbc_s3
+          cp "$WORK/s3/compl_s3" "$VETRA_ROOT/bin/compl"
+          cp "$WORK/s3/pbc_s3" "$VETRA_ROOT/bin/pbc"
 
           mkdir -p tc_out
-          cp "$VETRA_ROOT/bin/compl" tc_out/
+          cp "$VETRA_ROOT/bin/compl" "$VETRA_ROOT/bin/pbc" tc_out/
           ls -lh tc_out/
 
       - uses: actions/upload-artifact@v4
@@ -164,7 +198,7 @@ jobs:
         if: inputs.targets == '' || inputs.targets == 'all' || inputs.targets == matrix.group
         run: |
           set -eu
-          chmod +x tc_in/compl
+          chmod +x tc_in/compl tc_in/pbc
           sudo sysctl -w vm.overcommit_memory=1
           OUT_DIR="dist/${{ matrix.arch }}/${{ matrix.os_dir }}"
           OUT_BIN="$OUT_DIR/vetra-installer${{ matrix.ext }}"
@@ -187,7 +221,7 @@ jobs:
           else
             SPAWN="$PWD/vetra/vdk/tools/installer/core/platform/spawn_posix.vtra"
           fi
-          ./tc_in/compl --prelude="$PRELUDE" --target="${{ matrix.target }}" --with="$META" --with="$SPAWN" --seed-dialect --profile=release "$SRC" -o "$OUT_BIN"
+          COMPL="$PWD/tc_in/compl" sh vetra/vdk/tools/vetrac/compile_native.sh --prelude="$PRELUDE" --target="${{ matrix.target }}" --with="$META" --with="$SPAWN" --seed-dialect --profile=release "$SRC" -o "$OUT_BIN"
           chmod +x "$OUT_BIN" || true
           ls -lh "$OUT_BIN"
           file "$OUT_BIN" || true

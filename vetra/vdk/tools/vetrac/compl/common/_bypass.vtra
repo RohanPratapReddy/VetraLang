@@ -908,7 +908,8 @@ $fn: bare_put_num(ptr b, ptr at, int64 v, int64 base) -> void {
         d <- d / base;
     }
 }
-# writes "<artifact>.bare-audit.vcf" (or --bypass-report) after the artifact: gate, level, hashes and one row per region
+# writes "<artifact>.bare-audit.vcf" (or --bypass-report) after the container: gate, level, hashes and one row per region; the hash is that of the container
+# compl wrote (the program is made later, from the container, and compile_native.sh adds the line artifact_sha256 for it)
 $fn: bare_audit(ptr cx) -> bool {
     $if (!bare_active(cx)) { $ret true; }
     $var: ptr s <- rd(cx, C_BARE) as ptr;
@@ -928,7 +929,7 @@ $fn: bare_audit(ptr cx) -> bool {
     bare_puts(b, at, "\nmanifest_sha256 = "); bare_put(b, at, bare_sha_hex(cx, man, rd(cx, C_TMP_LEN)), 64);
     $var: ptr art <- read_file(cx, out);
     $if (art as int64 == 0) { $ret false; }
-    bare_puts(b, at, "\nartifact_sha256 = "); bare_put(b, at, bare_sha_hex(cx, art, rd(cx, C_TMP_LEN)), 64);
+    bare_puts(b, at, "\ncontainer_sha256 = "); bare_put(b, at, bare_sha_hex(cx, art, rd(cx, C_TMP_LEN)), 64);
     bare_puts(b, at, "\n\n[regions]\n# @row: path | sha256 | first_line | last_line | form | kernel_mask | axis_mask | level\n");
     $var: int64 k <- 0;
     $while (k < rd(s, BS_NREG)) {

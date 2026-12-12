@@ -75,28 +75,16 @@ $fn: va_chip_resolve_target(ptr cx, ptr chip_arg) -> ptr {
             $ret va_chip_field(cx, buf, n, "target");
         }
     }
-    # 2. Look up [chip_arg] in the unified chips.chips registry (relative to prelude_path or CWD)
-    $var: ptr reg_path <- "vetra/vdk/tools/vetrac/mvc/library/chips.chips";
+    # 2. Look up [chip_arg] in the unified chips.chips registry that lies beside the machine descriptions of pbc
+    $var: ptr root <- pbc_root();
+    $var: ptr tail <- "/shared/machine_description/chips.chips";
+    $var: int64 rlen <- str_len(root);
+    $var: int64 tlen <- str_len(tail);
+    $var: ptr reg_path <- arena_alloc(cx, rlen + tlen + 1);
+    mem_copy(reg_path, root, rlen);
+    mem_copy(reg_path + rlen, tail, tlen);
+    store_u8(reg_path + rlen + tlen, 0 as uint8);
     $var: int64 rfd <- $sys_open(reg_path, 0, 0);
-    $if (rfd < 0) {
-        $var: ptr pp <- prelude_path();
-        $var: int64 plen <- str_len(pp);
-        $var: int64 slash <- plen - 1;
-        $while (slash >= 0 && load_u8(pp + slash) != 47) { slash <- slash - 1; }
-        $if (slash > 0) {
-            slash <- slash - 1;
-            $while (slash >= 0 && load_u8(pp + slash) != 47) { slash <- slash - 1; }
-            $if (slash >= 0) {
-                $var: ptr tail <- "/mvc/library/chips.chips";
-                $var: int64 tlen <- str_len(tail);
-                $var: ptr cand <- arena_alloc(cx, slash + tlen + 1);
-                mem_copy(cand, pp, slash);
-                mem_copy(cand + slash, tail, tlen);
-                store_u8(cand + slash + tlen, 0 as uint8);
-                rfd <- $sys_open(cand, 0, 0);
-            }
-        }
-    }
     $if (rfd < 0) { $ret 0 as ptr; }
     $var: ptr rbuf <- arena_alloc(cx, 131072);
     $var: int64 rn <- $sys_read(rfd, rbuf, 131071);

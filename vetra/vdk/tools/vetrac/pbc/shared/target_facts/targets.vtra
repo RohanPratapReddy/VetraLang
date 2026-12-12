@@ -1,0 +1,154 @@
+# [$sync]: [$all]
+$lang: 6;
+# the numbers of the targets and the questions about the target in use. The front ends need them (conditional compilation by target), so they are
+# shared and the back ends read them from here.
+
+$const: int64 PTX_TARGET <- 17;
+
+$fn: target_ptx(ptr cx) -> bool { $ret rd(cx, C_TARGET) == PTX_TARGET; }
+
+# ptx_state layout (256 bytes, pointer stored in X_TRAP):
+#   0  fn_cap          8  fn_bufs         16 fn_lens         24 fn_defs
+#   32 fn_callees_off  40 fn_callees_cnt  48 callees         56 callees_len
+#   64 fn_err_pos      72 fn_err_msg      80 cur_buf         88 cur_len
+#   96 cur_cap        104 cur_fi         112 cur_frame      120 cur_is_entry
+#  128 cur_is_prelude 136 cur_lbl        144 need_entry_ret 152 entry_called
+#  160 sm_ver         168 sm_accel       176 min_ptx_ver    184 need_shared
+#  192 is_fat         200 tier_list      208 tier_cnt       216 baseline_cc
+#  224 use_mma        232 use_sync_warp  240 use_cp_async   248 use_f64_atom
+
+$const: int64 AMDGCN_TARGET <- 18;
+
+$fn: target_amd(ptr cx) -> bool { $ret rd(cx, C_TARGET) == AMDGCN_TARGET; }
+
+# amd_state layout (240 bytes, pointer stored in X_TRAP):
+#    0 fn_cap           8 fn_bufs         16 fn_lens         24 fn_defs
+#   32 fn_callees_off  40 fn_callees_cnt  48 callees         56 callees_len
+#   64 fn_err_pos      72 fn_err_msg      80 cur_buf         88 cur_len
+#   96 cur_cap        104 cur_fi         112 cur_frame      120 cur_is_entry
+#  128 cur_is_prelude 136 need_entry_ret 144 pcfix_buf      152 pcfix_len
+#  160 fn_pcfix_off   168 fn_pcfix_cnt   176 fn_text_off    184 fn_frame_sz
+#  192 out_buf        200 out_len        208 max_frame      216 entry_ret_off
+#  224 cur_jfix_cnt   232 fn_entry_called
+#
+# pcfix record (24 bytes each):
+#   0: offset inside function buffer of s_getpc_b64 (literal deltas at +8 and +16)
+#   8: kind (0 = fn addr/call, 1 = rodata offset, 2 = data offset, 3 = entry_ret)
+#  16: target (fi for kind 0; byte offset for kind 1/2; 0 for kind 3)
+
+$const: int64 SPIRV_TARGET <- 19;
+
+$fn: target_spirv(ptr cx) -> bool { $ret rd(cx, C_TARGET) == SPIRV_TARGET; }
+
+# SPIR-V binary opcodes
+$const: int64 SPV_MAGIC          <- 0x07230203;
+$const: int64 SPV_VER_13         <- 0x00010300;
+$const: int64 SPV_VER_15         <- 0x00010500;
+$const: int64 SPV_VER_16         <- 0x00010600;
+$const: int64 SPV_GEN_VETRA      <- 0x56545200;
+
+# Android on ARM64: the Linux kernel, so the ARM64 Linux image and calls; what differs is named where it is asked (aarch64_linux.vtra,
+# bytecode/cfg.vtra)
+$const: int64 AN_A64 <- 14;
+# [$sync]: [$all]
+# compl: FreeBSD on x86-64 (target number 8). WRITTEN, NEVER RUN ON FREEBSD. The instruction selection, frames and calls are those of the
+# x86-64 back end; what differs is the kernel. The intermediate code names calls by their x86-64 Linux numbers and passes Linux flag and error
+# values, so every call is translated here or refused by name: nothing reaches the FreeBSD kernel under a Linux number.
+# Values: "sys/sys/syscall.h", "fcntl.h", "mman.h", "errno.h", "_clock_id.h" and "random.h" of release 14.1, and "sys/amd64/amd64/
+# exec_machdep.c" for the state a program starts in.
+$const: int64 FB_X86 <- 8;
+# the same systems on ARM64 (machinecode/bsd_arm64.vtra)
+$const: int64 FB_A64 <- 9;
+$const: int64 NB_X86 <- 10;
+$const: int64 NB_A64 <- 12;
+$const: int64 OB_X86 <- 11;
+$const: int64 OB_A64 <- 13;
+$fn: target_android(ptr cx) -> bool { $ret rd(cx, C_TARGET) == AN_A64; }
+
+$fn: target_fbsd(ptr cx) -> bool { $ret rd(cx, C_TARGET) == FB_X86 || rd(cx, C_TARGET) == FB_A64; }
+# a BSD kernel on x86-64: a failed call sets the carry flag and returns a positive error number; "exit" is call number 1
+$fn: target_bsd(ptr cx) -> bool { $ret target_fbsd(cx) || target_nbsd(cx) || target_obsd(cx); }
+# [$sync]: [$all]
+# compl: macOS on x86-64 (target number 6) and on Apple silicon (7). WRITTEN, NEVER RUN ON A MAC. The instruction selection, frames and
+# calls between compiled functions are those of the x86-64 and the ARM64 back ends. A program calls no kernel directly: the calls the
+# intermediate code names by their x86-64 Linux numbers go to routines of this file, which call the functions of "libSystem" through a table
+# the system's loader fills, or they are refused by name.
+# The image is a position independent Mach-O executable with an ad hoc code signature this file computes: SHA-256 of every 4096 bytes, no
+# identity, no key. Nothing of an Apple developer account is used, and the signature proves nothing about who built the program.
+# Layout and values: "mach-o/loader.h", "mach/machine.h", "osfmk/kern/cs_blobs.h", "bsd/sys/fcntl.h", "mman.h", "errno.h" and the checks of
+# the kernel's loader and of dyld, read from the published sources of Apple on 2026-12-05; clock numbers from "time.h" of its C library.
+#
+# What a program gets, in the numbers of the intermediate code:
+#   read, write, pread, pwrite, readv, writev, close, lseek, dup, dup2, pipe, fsync, fdatasync (as fsync), ftruncate
+#   open, openat      the flags are translated; O_DIRECT and every flag without a counterpart refuse the call (-22)
+#   chdir, getcwd, mkdir, rmdir, unlink, rename, readlink, access, chmod, fchmod, umask
+#   socket, bind, listen, accept, connect, sendto, recvfrom, shutdown, setsockopt, getsockopt, getsockname, getpeername
+#                     domain/option/msg-flag values translated; SOCK_NONBLOCK/SOCK_CLOEXEC and unknown domains/options/flags refuse (-22)
+#   fork, execve, wait4 (options translated), kill (signal numbers translated)
+#   mmap              flags translated; "fixed without replacing" refuses the call
+#   munmap, mprotect  the pages of Apple silicon are 16384 bytes: an address that is not a multiple of that is refused by the system
+#   sched_yield, getpid, getppid, getuid, getgid, geteuid, getegid, gettid, exit and exit_group (both end the process)
+#   getrandom         "getentropy", at most 256 bytes a call
+#   clock_gettime     real time and monotonic; time; nanosleep
+#   $extern           symbols bound from libSystem when the program starts; on Apple silicon a variadic function is refused (its variadic
+#                     arguments travel on the stack there, which is not written)
+# Not written: file information (stat), directory entries, signal handlers, events, thread creation, "$asm" blocks that enter a
+# kernel. Not examined: coroutines and routines (their stack switch is x86-64 code written into a page at run time and their guard page is
+# 4096 bytes, neither of which Apple silicon takes).
+$const: int64 MAC_X86 <- 6;
+$const: int64 MAC_A64 <- 7;
+# iOS on a device (15) and in the simulator (16). A device starts only images signed by Apple's certificates: the ad hoc signature written
+# here is not enough on a device that is not changed
+$const: int64 MAC_IOS <- 15;
+$const: int64 MAC_IOS_SIM <- 16;
+$fn: target_ios(ptr cx) -> bool { $ret rd(cx, C_TARGET) == MAC_IOS || rd(cx, C_TARGET) == MAC_IOS_SIM; }
+$fn: target_mac_x86(ptr cx) -> bool { $ret rd(cx, C_TARGET) == MAC_X86; }
+# Apple's ARM64 systems: macOS on Apple silicon, iOS and its simulator share the instructions, the calling rules and the image
+$fn: target_mac_a64(ptr cx) -> bool { $ret rd(cx, C_TARGET) == MAC_A64 || target_ios(cx); }
+$fn: target_mac(ptr cx) -> bool { $ret target_mac_x86(cx) || target_mac_a64(cx); }
+# [$sync]: [$all]
+# compl: Windows on x86-64 (target number 4). WRITTEN, NEVER RUN ON WINDOWS. The instruction selection, frames and calls between compiled
+# functions are those of the x86-64 back end. Windows has no stable system call numbers, so a program calls no kernel directly: the calls the
+# intermediate code names by their x86-64 Linux numbers go to routines of this file, which call the documented functions of "kernel32.dll" and
+# "bcrypt.dll" through the import table of the image, or they are refused by name.
+# Values: constants from the mingw-w64 headers (winbase.h, winnt.h, winerror.h, bcrypt.h); the image layout from the PE format as those headers
+# declare it. The routines below were written in assembly, assembled on an x86-64 Linux host and copied here as bytes; "!x" is a call through
+# the import table, x the letter of the import ('a' the first). A routine keeps rdi, rsi, rdx, r10, r8 and r9, as the Linux kernel does.
+#
+# What a program gets, in the numbers of the intermediate code:
+#   read, write       descriptors 0 to 2 are the standard handles, any other is a handle plus 3; at most 2^30 bytes a call; a closed pipe reads
+#                     as the end of the input
+#   open, openat      openat from the current directory only; access mode, O_CREAT, O_EXCL, O_TRUNC, O_LARGEFILE and O_CLOEXEC, every other
+#                     flag is refused (-22); the permission bits are NOT applied (the file takes what its folder gives); the path is read in
+#                     the code page of the process
+#   close             handles only; closing 0 to 2 does nothing
+#   lseek             SetFilePointerEx (SEEK_SET, SEEK_CUR, SEEK_END)
+#   ftruncate         SetFilePointerEx + SetEndOfFile, restoring the original file pointer
+#   fsync, fdatasync  FlushFileBuffers
+#   unlink, rename    DeleteFileA; MoveFileExA with MOVEFILE_REPLACE_EXISTING
+#   mkdir, rmdir      CreateDirectoryA (mode ignored); RemoveDirectoryA
+#   chdir, getcwd     SetCurrentDirectoryA; GetCurrentDirectoryA (returns length including NUL)
+#   access            GetFileAttributesA (checks existence, and read-only bit on non-directories for W_OK)
+#   dup               DuplicateHandle via GetCurrentProcess (returns handle + 3)
+#   mmap              anonymous private memory chosen by the system only, committed at once
+#   munmap            the pages are decommitted; their addresses stay reserved and are not given out again
+#   mprotect          none, read, read and write, execute, read and execute, all
+#   sched_yield, getpid, gettid, exit and exit_group (both end the process), getrandom (the system's preferred generator, at most 16 MiB)
+#   clock_gettime     real time (from the file time, whose epoch is 369 years before 1970) and monotonic (performance counter)
+#   time              GetSystemTimeAsFileTime converted to Unix seconds, stored to *tloc if non-null
+#   nanosleep         whole milliseconds, rounded up
+# Not written: everything else (directory listing, stat/file info, sockets, signals, events, waiting, process and thread creation), foreign
+# symbols, "$asm" blocks that enter a kernel. Not examined: calls made while running on a stack of a generator or routine (the system knows
+# the bounds of the first stack only), structured exception handling (the image has no unwind tables: a fault ends the process).
+$const: int64 WIN_X86 <- 4;
+$const: int64 WIN_A64 <- 5;
+$fn: target_win_a64(ptr cx) -> bool { $ret rd(cx, C_TARGET) == WIN_A64; }
+$fn: target_win(ptr cx) -> bool { $ret rd(cx, C_TARGET) == WIN_X86 || target_win_a64(cx); }
+$fn: target_a64(ptr cx) -> bool { $ret rd(cx, C_TARGET) == 2 || rd(cx, C_TARGET) == FB_A64 || rd(cx, C_TARGET) == NB_A64 || rd(cx, C_TARGET) == OB_A64 || rd(cx, C_TARGET) == AN_A64 || target_mac_a64(cx) || target_win_a64(cx); }
+
+$fn: target_rv(ptr cx) -> bool { $ret rd(cx, C_TARGET) == 3; }
+
+$fn: target_nbsd(ptr cx) -> bool { $ret rd(cx, C_TARGET) == NB_X86 || rd(cx, C_TARGET) == NB_A64; }
+
+$fn: target_obsd(ptr cx) -> bool { $ret rd(cx, C_TARGET) == OB_X86 || rd(cx, C_TARGET) == OB_A64; }
+

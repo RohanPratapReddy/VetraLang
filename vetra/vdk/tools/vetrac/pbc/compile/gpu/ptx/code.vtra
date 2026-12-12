@@ -11,23 +11,9 @@
 # offsets. Device helpers are emitted as .visible .func with .param .b64 ABI;
 # the entry function is emitted as .visible .entry (without a return parameter;
 # if it returns a scalar, the value is stored to .global __vetra_entry_ret).
-# Unreferenced host prelude functions are omitted; any reachable host-only
+# Functions the entry does not reach are omitted (the container does not say which ones the library supplied); any reachable host-only
 # operation ($sys_* syscalls, $extern, $asm, host SIMD, exception unwinding,
 # 128-bit atomics) is refused cleanly by name with E_UNSUPPORTED.
-
-$const: int64 PTX_TARGET <- 17;
-
-$fn: target_ptx(ptr cx) -> bool { $ret rd(cx, C_TARGET) == PTX_TARGET; }
-
-# ptx_state layout (256 bytes, pointer stored in X_TRAP):
-#   0  fn_cap          8  fn_bufs         16 fn_lens         24 fn_defs
-#   32 fn_callees_off  40 fn_callees_cnt  48 callees         56 callees_len
-#   64 fn_err_pos      72 fn_err_msg      80 cur_buf         88 cur_len
-#   96 cur_cap        104 cur_fi         112 cur_frame      120 cur_is_entry
-#  128 cur_is_prelude 136 cur_lbl        144 need_entry_ret 152 entry_called
-#  160 sm_ver         168 sm_accel       176 min_ptx_ver    184 need_shared
-#  192 is_fat         200 tier_list      208 tier_cnt       216 baseline_cc
-#  224 use_mma        232 use_sync_warp  240 use_cp_async   248 use_f64_atom
 
 $fn: ptx_state(ptr cx) -> ptr { $ret rd(cx, X_TRAP) as ptr; }
 
@@ -166,7 +152,7 @@ $fn: ptx_fn_name(ptr cx, int64 fi) -> void {
     $var: ptr nm <- rd(fr, 0) as ptr;
     $var: int64 nl <- rd(fr, 8);
     $var: int64 entry_fi <- rd(cx, B_ENTRY) - 1;
-    $if (fi == entry_fi && nl == 0 && rd(cx, C_FROM_VBF) == 0) {
+    $if (fi == entry_fi && nl == 0) {
         $if (rd(cx, C_ENTRY) != 0) { nm <- rd(cx, C_ENTRY) as ptr; nl <- str_len(nm); }
         $else { nm <- "main"; nl <- 4; }
     }
@@ -1238,7 +1224,8 @@ $fn: ptx_gen_function(ptr cx, int64 fi) -> void {
     $var: ptr fr <- fn_rec(cx, fi);
     $var: int64 entry_fi <- rd(cx, B_ENTRY) - 1;
     $var: bool is_entry <- fi == entry_fi;
-    $var: bool is_pre <- rd(cx, C_FROM_VBF) == 0 && rd(cx, P_PRELUDE) >= 0 && rd(fr, 128) == rd(cx, P_PRELUDE) && !is_entry;
+    # only the entry and what it reaches are emitted: an unsupported construct in any other function is reported when the entry reaches it
+    $var: bool is_pre <- !is_entry;
     $var: int64 ns <- rd(cx, V_NSLOT);
     $var: int64 nt <- rd(cx, V_NTEMP);
     wr(cx, X_NS, ns);
@@ -1466,7 +1453,7 @@ $fn: ptx_finish(ptr cx) -> void {
     $if (entry_fi < 0 || entry_fi >= nf || rd(defs, entry_fi * 8) == 0) { diag_emit(cx, E_ENTRY_MISSING, 0, 0); $ret; }
     $if (rd(ps, 152) != 0) { diag_emit(cx, E_UNSUPPORTED, 0, "calling the PTX .entry function directly is not permitted in PTX ISA 7.8"); $ret; }
 
-    # reachability: all non-prelude functions + entry, plus transitively called prelude functions
+    # reachability: the entry and every function it calls, directly or not
     $var: ptr reach <- arena_alloc(cx, nf * 8);
     $var: ptr queue <- arena_alloc(cx, nf * 8);
     $var: int64 qh <- 0;
@@ -1475,7 +1462,7 @@ $fn: ptx_finish(ptr cx) -> void {
     $while (i < nf) {
         $if (rd(defs, i * 8) != 0) {
             $var: ptr fr <- fn_rec(cx, i);
-            $var: bool is_pre <- rd(cx, C_FROM_VBF) == 0 && rd(cx, P_PRELUDE) >= 0 && rd(fr, 128) == rd(cx, P_PRELUDE) && i != entry_fi;
+            $var: bool is_pre <- i != entry_fi;
             $if (!is_pre) {
                 wr(reach, i * 8, 1);
                 wr(queue, qt * 8, i);

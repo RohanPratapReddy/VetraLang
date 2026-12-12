@@ -37,28 +37,9 @@
 #   Slot s -> fp - 8*(1+s); temp t -> fp - 8*(ns+t); leaslot -> fp - 8*(imm+b).
 #   Caller fp is saved at [fp + 8], return PC at [fp + 0].
 #
-# Unreferenced host prelude functions are omitted; any reachable host-only
+# Functions the entry does not reach are omitted (the container does not say which ones the library supplied); any reachable host-only
 # operation ($sys_* syscalls, $extern, $asm, host SIMD, exception unwinding,
 # 128-bit atomics) is refused cleanly by name with E_UNSUPPORTED.
-
-$const: int64 AMDGCN_TARGET <- 18;
-
-$fn: target_amd(ptr cx) -> bool { $ret rd(cx, C_TARGET) == AMDGCN_TARGET; }
-
-# amd_state layout (240 bytes, pointer stored in X_TRAP):
-#    0 fn_cap           8 fn_bufs         16 fn_lens         24 fn_defs
-#   32 fn_callees_off  40 fn_callees_cnt  48 callees         56 callees_len
-#   64 fn_err_pos      72 fn_err_msg      80 cur_buf         88 cur_len
-#   96 cur_cap        104 cur_fi         112 cur_frame      120 cur_is_entry
-#  128 cur_is_prelude 136 need_entry_ret 144 pcfix_buf      152 pcfix_len
-#  160 fn_pcfix_off   168 fn_pcfix_cnt   176 fn_text_off    184 fn_frame_sz
-#  192 out_buf        200 out_len        208 max_frame      216 entry_ret_off
-#  224 cur_jfix_cnt   232 fn_entry_called
-#
-# pcfix record (24 bytes each):
-#   0: offset inside function buffer of s_getpc_b64 (literal deltas at +8 and +16)
-#   8: kind (0 = fn addr/call, 1 = rodata offset, 2 = data offset, 3 = entry_ret)
-#  16: target (fi for kind 0; byte offset for kind 1/2; 0 for kind 3)
 
 $fn: amd_state(ptr cx) -> ptr { $ret rd(cx, X_TRAP) as ptr; }
 
@@ -1039,7 +1020,8 @@ $fn: amd_gen_function(ptr cx, int64 fi) -> void {
     $var: ptr fr <- fn_rec(cx, fi);
     $var: int64 entry_fi <- rd(cx, B_ENTRY) - 1;
     $var: bool is_entry <- fi == entry_fi;
-    $var: bool is_pre <- rd(cx, C_FROM_VBF) == 0 && rd(cx, P_PRELUDE) >= 0 && rd(fr, 128) == rd(cx, P_PRELUDE) && !is_entry;
+    # only the entry and what it reaches are emitted: an unsupported construct in any other function is reported when the entry reaches it
+    $var: bool is_pre <- !is_entry;
     $var: int64 ns <- rd(cx, V_NSLOT);
     $var: int64 nt <- rd(cx, V_NTEMP);
     wr(cx, X_NS, ns);
@@ -1149,7 +1131,7 @@ $fn: amd_fn_sym_name(ptr cx, int64 fi, ptr dst, bool kd_suffix) -> int64 {
     $var: ptr nm <- rd(fr, 0) as ptr;
     $var: int64 nl <- rd(fr, 8);
     $var: int64 entry_fi <- rd(cx, B_ENTRY) - 1;
-    $if (fi == entry_fi && nl == 0 && rd(cx, C_FROM_VBF) == 0) {
+    $if (fi == entry_fi && nl == 0) {
         $if (rd(cx, C_ENTRY) != 0) { nm <- rd(cx, C_ENTRY) as ptr; nl <- str_len(nm); }
         $else { nm <- "main"; nl <- 4; }
     }
@@ -1268,7 +1250,7 @@ $fn: amd_finish(ptr cx) -> void {
     $var: ptr defs <- rd(st, 24) as ptr;
     $if (entry_fi < 0 || entry_fi >= nf || rd(defs, entry_fi * 8) == 0) { diag_emit(cx, E_ENTRY_MISSING, 0, 0); $ret; }
 
-    # reachability: all non-prelude functions + entry, plus transitively called prelude functions
+    # reachability: the entry and every function it calls, directly or not
     $var: ptr reach <- arena_alloc(cx, nf * 8);
     $var: ptr queue <- arena_alloc(cx, nf * 8);
     mem_zero(reach, nf * 8);
@@ -1278,7 +1260,7 @@ $fn: amd_finish(ptr cx) -> void {
     $while (i < nf) {
         $if (rd(defs, i * 8) != 0) {
             $var: ptr fr <- fn_rec(cx, i);
-            $var: bool is_pre <- rd(cx, C_FROM_VBF) == 0 && rd(cx, P_PRELUDE) >= 0 && rd(fr, 128) == rd(cx, P_PRELUDE) && i != entry_fi;
+            $var: bool is_pre <- i != entry_fi;
             $if (!is_pre) {
                 wr(reach, i * 8, 1);
                 wr(queue, qt * 8, i);

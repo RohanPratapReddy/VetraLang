@@ -414,3 +414,12 @@ $fn: dcv_approvals(ptr cx, ptr st, int64 argc, ptr argv, ptr seed, ptr k1, ptr k
     wr(facts, 0, n); wr(facts, 8, ids as int64);
     $ret 3;
 }
+
+# pbc --dcv-verify FILE [--seed HEX [--raw-key]]: the report of compl (structure, hashes, manifest), then the recovery that the seed allows
+$fn: dcv_verify_recover_cli(ptr cx, int64 argc, ptr argv) -> int64 {
+    $var: int64 rc <- dcv_verify_report(cx, argc, argv);
+    $if (rc != 0) { $ret rc; }
+    $var: ptr seedh <- vc_opt(argc, argv, "--seed");
+    $if (seedh as int64 != 0) { $ret dcv_recover_cli(cx, argc, argv); }
+    $ret 0;
+}

@@ -1,33 +1,12 @@
-# [$sync]: [$all]
-# compl: FreeBSD on x86-64 (target number 8). WRITTEN, NEVER RUN ON FREEBSD. The instruction selection, frames and calls are those of the
-# x86-64 back end; what differs is the kernel. The intermediate code names calls by their x86-64 Linux numbers and passes Linux flag and error
-# values, so every call is translated here or refused by name: nothing reaches the FreeBSD kernel under a Linux number.
-# Values: "sys/sys/syscall.h", "fcntl.h", "mman.h", "errno.h", "_clock_id.h" and "random.h" of release 14.1, and "sys/amd64/amd64/
-# exec_machdep.c" for the state a program starts in.
-$const: int64 FB_X86 <- 8;
 # the place of the code that turns a failed call into a negative Linux error number (in the table of trap places)
 $const: int64 FB_RET_SLOT <- 48;
 $const: int64 FB_ERRNO_LAST <- 97;
 # the same limit and the target number of NetBSD and OpenBSD (machinecode/netbsd.vtra, openbsd.vtra), here because a constant is defined
 # before its use
 $const: int64 NB_ERRNO_LAST <- 98;
-$const: int64 NB_X86 <- 10;
 $const: int64 OB_ERRNO_LAST <- 95;
-$const: int64 OB_X86 <- 11;
-# the same systems on ARM64 (machinecode/bsd_arm64.vtra)
-$const: int64 FB_A64 <- 9;
-$const: int64 NB_A64 <- 12;
-$const: int64 OB_A64 <- 13;
-# Android on ARM64: the Linux kernel, so the ARM64 Linux image and calls; what differs is named where it is asked (aarch64_linux.vtra,
-# bytecode/cfg.vtra)
-$const: int64 AN_A64 <- 14;
-$fn: target_android(ptr cx) -> bool { $ret rd(cx, C_TARGET) == AN_A64; }
-
-$fn: target_fbsd(ptr cx) -> bool { $ret rd(cx, C_TARGET) == FB_X86 || rd(cx, C_TARGET) == FB_A64; }
 # the byte of the ELF header that names the system (EI_OSABI): 9 is FreeBSD, whose kernel knows a static image by it
 $fn: be_osabi(ptr cx) -> int64 { $if (target_fbsd(cx)) { $ret 9; } $ret 0; }
-# a BSD kernel on x86-64: a failed call sets the carry flag and returns a positive error number; "exit" is call number 1
-$fn: target_bsd(ptr cx) -> bool { $ret target_fbsd(cx) || target_nbsd(cx) || target_obsd(cx); }
 $fn: bsd_errno_last(ptr cx) -> int64 { $if (target_nbsd(cx)) { $ret NB_ERRNO_LAST; } $if (target_obsd(cx)) { $ret OB_ERRNO_LAST; } $ret FB_ERRNO_LAST; }
 $fn: bsd_errno(ptr cx, int64 n) -> int64 { $if (target_nbsd(cx)) { $ret nb_errno(n); } $if (target_obsd(cx)) { $ret ob_errno(n); } $ret fb_errno(n); }
 
@@ -136,19 +115,6 @@ $fn: fb_map_flags(ptr cx) -> int64 {
     fb_flag(cx, 0x100000, 0x4010);
     ebytes2(cx, 0xF7, 0xC1); e32(cx, ~(0x1 | 0x2 | 0x10 | 0x20 | 0x4000 | 0x8000 | 0x20000 | 0x100000));
     $ret fb_refuse_if(cx);
-}
-# an assembled block that enters the kernel by itself would do it under x86-64 Linux numbers: it is refused. The bytes are searched for
-# "syscall", "sysenter" and "int 0x80" wherever they stand
-$fn: fb_asm_check(ptr cx, ptr b, int64 n, int64 pos) -> void {
-    $if (!target_bsd(cx) && !target_win(cx) && !target_mac(cx)) { $ret; }
-    $var: int64 i <- 0;
-    $while (i + 1 < n) {
-        $var: int64 w <- (load_u8(b + i) as int64) <&s 8 | (load_u8(b + i + 1) as int64);
-        $if ((w == 0x0F05 || w == 0x0F34 || w == 0xCD80) && target_mac(cx)) { diag_emit(cx, E_UNSUPPORTED, pos, "$asm that enters the kernel on macos (leave the block out of this build and use $sys_call)"); $ret; }
-        $if ((w == 0x0F05 || w == 0x0F34 || w == 0xCD80) && target_win(cx)) { diag_emit(cx, E_UNSUPPORTED, pos, "$asm that enters the kernel on x86_64-windows (leave the block out of this build and use $sys_call)"); $ret; }
-        $if (w == 0x0F05 || w == 0x0F34 || w == 0xCD80) { diag_emit(cx, E_UNSUPPORTED, pos, "$asm that enters the kernel on a BSD target (leave the block out of this build and use $sys_call)"); $ret; }
-        i <- i + 1;
-    }
 }
 # socket(domain, type, protocol) on x86-64 BSD/macOS: AF_UNSPEC/AF_UNIX/AF_INET (0..2) stay, AF_INET6 (10) -> af6;
 # type 1..5 stays, anything else (including SOCK_NONBLOCK/SOCK_CLOEXEC) refuses with -22

@@ -182,3 +182,66 @@ $fn: produce(ptr cx, ptr cf, ptr text) -> bool {
     $if (!done) { remove_partial(cx, output); }
     $ret done;
 }
+$fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
+    $var: int64 target <- rd(cx, X_TARGET);
+    # system assembler for core architectures (x86_64, arm64, powerpc, riscv)
+    # Mach-O and COFF objects: the assembler of clang writes them
+    $if (!elf_objects(cx)) {
+        $var: ptr triple <- "--target=x86_64-apple-macos10.15";
+        $if (system_apple(cx) && target == TARGET_ARM64) { triple <- "--target=arm64-apple-macos11"; }
+        $if (system_windows(cx)) {
+            triple <- "--target=x86_64-pc-windows-gnu";
+            $if (target == TARGET_ARM64) { triple <- "--target=aarch64-pc-windows-gnu"; }
+        }
+        $var: ptr l <- command_list(cx, rdp(cf, CF_CLANG));
+        add_word(cx, l, triple);
+        add_word(cx, l, "-c");
+        add_word(cx, l, "-o");
+        add_word(cx, l, object);
+        add_word(cx, l, source);
+        $ret run_tool(cx, l, "assembling");
+    }
+    $if (target == TARGET_X86_64) {
+        $var: ptr l <- command_list(cx, rdp(cf, CF_ASSEMBLER));
+        add_word(cx, l, "--64");
+        add_word(cx, l, "-o");
+        add_word(cx, l, object);
+        add_word(cx, l, source);
+        $ret run_tool(cx, l, "assembling");
+    }
+    $var: ptr l <- command_list(cx, rdp(cf, CF_CLANG));
+    $if (target == TARGET_ARM64) { add_word(cx, l, "--target=aarch64-unknown-none-elf"); }
+    $else $if (target == TARGET_RISCV32) {
+        add_word(cx, l, "--target=riscv32-unknown-elf");
+        $if (rdp(cx, X_ASSEMBLER_CPU) as int64 != 0) { add_word(cx, l, rdp(cx, X_ASSEMBLER_CPU)); }
+        $else { add_word(cx, l, "-march=rv32imac_zicsr_zifencei"); }
+        $if (rv_lacks(cx, RV_EMBEDDED)) { add_word(cx, l, "-mabi=ilp32e"); }
+        $else $if (rv_float_bytes(cx) == 8) { add_word(cx, l, "-mabi=ilp32d"); }
+        $else $if (rv_float_bytes(cx) == 4) { add_word(cx, l, "-mabi=ilp32f"); }
+        $else { add_word(cx, l, "-mabi=ilp32"); }
+        add_word(cx, l, "-mno-relax");
+    }
+    $else $if (target == TARGET_POWERPC) {
+        add_word(cx, l, "--target=powerpc-unknown-eabi");
+        add_word(cx, l, "-mcpu=ppc");
+        add_word(cx, l, "-msoft-float");
+    }
+    $else {
+        add_word(cx, l, "--target=riscv64-unknown-elf");
+        # without --float=scalar: no floating registers, and the integer calling convention
+        $if (rd(cx, X_FLOAT) == 0) {
+            add_word(cx, l, "-march=rv64imac_zicsr_zifencei");
+            add_word(cx, l, "-mabi=lp64");
+        } $else {
+            add_word(cx, l, "-march=rv64gc");
+            add_word(cx, l, "-mabi=lp64d");
+        }
+        # no relaxation marks: the object is linked as it is written
+        add_word(cx, l, "-mno-relax");
+    }
+    add_word(cx, l, "-c");
+    add_word(cx, l, "-o");
+    add_word(cx, l, object);
+    add_word(cx, l, source);
+    $ret run_tool(cx, l, "assembling");
+}

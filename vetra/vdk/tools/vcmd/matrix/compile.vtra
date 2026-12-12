@@ -565,7 +565,8 @@ $fn: produce(c: &mut Ctx, common: &$list[str], input: str, binary: str, vbf: str
         args.push("-o");
         args.push(binary);
     }
-    $var: int64 status <- run_tool(c, "compl", &args, c.json == 1);
+    # compl makes the container and pbc the program: compile_native runs both
+    $var: int64 status <- run_tool(c, "compile_native", &args, c.json == 1);
     $ret compiler_status(c, status);
 }
 
@@ -663,7 +664,7 @@ $fn: build_unit(c: &mut Ctx, u: &mut Unit, mode: uint64) -> int64 {
         common.push(u.from);
         common.push("-o");
         common.push(u.output);
-        $ret compiler_status(c, run_tool(c, "compl", &common, c.json == 1));
+        $ret compiler_status(c, run_tool(c, "compile_native", &common, c.json == 1));
     }
     $if (u.inputs.len() > 1) {
         $ret bad_flag(c, "one input per invocation");

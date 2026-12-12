@@ -88,10 +88,13 @@ $fn: ext_thunk(ptr cx, ptr rec, int64 off) -> void {
 # block that starts a thread returns twice, the second time on a stack it made): push rbx, r12, r13, r14, r15; the body; pop them in reverse order;
 # zero extend a narrow result in rax; ret. Nothing is taken from or through rbp after the body
 $fn: asm_thunk(ptr cx, ptr rec) -> void {
+    # the block is assembled here: the record holds its text (compile/machine/x86_64/inline_asm.vtra)
+    $var: ptr code <- arena_alloc(cx, ASM_MAX);
+    $var: int64 len <- asm_record(cx, rec, code);
+    $if (len < 0) { len <- 0; }
     eb(cx, 0x53); ebytes4(cx, 0x41, 0x54, 0x41, 0x55); ebytes4(cx, 0x41, 0x56, 0x41, 0x57);
-    $var: int64 len <- rd(rec, 40);
     $var: int64 i <- 0;
-    $while (i < len) { eb(cx, load_u8(rec + 48 + i) as int64); i <- i + 1; }
+    $while (i < len) { eb(cx, load_u8(code + i) as int64); i <- i + 1; }
     ebytes4(cx, 0x41, 0x5F, 0x41, 0x5E); ebytes4(cx, 0x41, 0x5D, 0x41, 0x5C); eb(cx, 0x5B);
     $var: int64 w <- rd(rec, 16);
     $if (w == 1) { ebytes3(cx, 0x0F, 0xB6, 0xC0); } $else $if (w == 2) { ebytes3(cx, 0x0F, 0xB7, 0xC0); } $else $if (w == 4) { ebytes2(cx, 0x89, 0xC0); }

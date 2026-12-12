@@ -1,4 +1,4 @@
-# Builds and releases the two compilers: compl (the main compiler) and mvc (the minimal systems compiler).
+# Builds and releases the compilers: compl (source to the VBF container), pbc (the container to machine code) and mvc (the minimal systems compiler).
 # Branch model: dev -> main (CI and tests) -> v* (releases). This workflow runs when main is merged into any version branch
 # (v followed by a digit, such as v0.0.0 or v1.2.0). A manual run on such a branch does the same. release.yml releases the rest of Vetra
 # after this workflow succeeds.
@@ -69,14 +69,16 @@ jobs:
           build="$VETRA_ROOT/vetra/vdk/tools/vcmd/build_compl.sh"
           sh "$build" "$VETRA_ROOT/bin/compl"
           rm -rf "$TMPDIR"/compl_toolchain_*
-          sh "$build" "$RUNNER_TEMP/compl_again"
-          cmp "$VETRA_ROOT/bin/compl" "$RUNNER_TEMP/compl_again"
+          # the build writes pbc beside the compiler: compl makes the container, pbc the program
+          sh "$build" "$RUNNER_TEMP/again/compl"
+          cmp "$VETRA_ROOT/bin/compl" "$RUNNER_TEMP/again/compl"
+          cmp "$VETRA_ROOT/bin/pbc" "$RUNNER_TEMP/again/pbc"
 
       - name: Check compl on a program
         run: |
           work="$RUNNER_TEMP/smoke"; mkdir -p "$work"; cd "$work"
           printf '$lang: 6;\n\n$fn: main(int64 argc, ptr argv) -> int64 {\n    $sys_write(1, "release check\\n", 14);\n    $ret 42;\n}\n' > check.vtra
-          "$VETRA_ROOT/bin/compl" check.vtra -o check
+          COMPL="$VETRA_ROOT/bin/compl" sh "$VETRA_ROOT/vetra/vdk/tools/vetrac/compile_native.sh" check.vtra -o check
           status=0; ./check > out.txt || status=$?
           test "$status" -eq 42
           grep -qx 'release check' out.txt
@@ -107,7 +109,7 @@ jobs:
           version=${TAG#toolchain-}
           echo "${version%-*}" > "$VETRA_ROOT/VERSION"
           cd "$VETRA_ROOT/vetra/vdk/tools/vetrac/seal"
-          "$VETRA_ROOT/bin/compl" --prelude="$VETRA_ROOT/vetra/vdk/tools/vetrac/compl/prelude.vtra" --profile=release program.vtra -o "$VETRA_ROOT/bin/vetra_key"
+          COMPL="$VETRA_ROOT/bin/compl" sh "$VETRA_ROOT/vetra/vdk/tools/vetrac/compile_native.sh" --prelude="$VETRA_ROOT/vetra/vdk/tools/vetrac/compl/prelude.vtra" --profile=release program.vtra -o "$VETRA_ROOT/bin/vetra_key"
 
       - name: Package
         env:
@@ -119,13 +121,14 @@ jobs:
           mkdir -p out
           name="vetra-toolchain-${TAG#toolchain-}-x86_64-linux.tar.gz"
           tar -C /opt --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner -cf - \
-            vetra/LICENSE vetra/NOTICE vetra/VERSION vetra/bin/compl vetra/bin/mvc vetra/bin/vetra_key \
+            vetra/LICENSE vetra/NOTICE vetra/VERSION vetra/bin/compl vetra/bin/pbc vetra/bin/mvc vetra/bin/vetra_key \
             vetra/vetra/vdk/tools/vcmd/build_compl.sh vetra/vetra/vdk/tools/vfmt vetra/vetra/vdk/tools/vetrac/seal \
-            vetra/vetra/vdk/tools/vetrac/compl vetra/vetra/vdk/tools/vetrac/mvc vetra/vetra/vdk/tools/vetrac/seed \
+            vetra/vetra/vdk/tools/vetrac/compl vetra/vetra/vdk/tools/vetrac/pbc vetra/vetra/vdk/tools/vetrac/compile_native.sh vetra/vetra/vdk/tools/vetrac/mvc vetra/vetra/vdk/tools/vetrac/seed \
             | gzip -n > "out/$name"
           cp "$VETRA_ROOT/bin/compl" out/compl-x86_64-linux
+          cp "$VETRA_ROOT/bin/pbc" out/pbc-x86_64-linux
           cp "$VETRA_ROOT/bin/mvc" out/mvc-x86_64-linux
-          (cd out && sha256sum "$name" compl-x86_64-linux mvc-x86_64-linux > SHA256SUMS && cat SHA256SUMS)
+          (cd out && sha256sum "$name" compl-x86_64-linux pbc-x86_64-linux mvc-x86_64-linux > SHA256SUMS && cat SHA256SUMS)
 
       - uses: actions/upload-artifact@v7
         with:

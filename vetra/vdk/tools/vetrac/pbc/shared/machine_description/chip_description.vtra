@@ -140,7 +140,7 @@ $fn: chip_path_word(ptr name) -> bool {
     $ret ends_with(name, ".chip");
 }
 $fn: chip_file(ptr cx, ptr folder, ptr name) -> ptr { $ret join_text(cx, join_text(cx, folder, "/"), join_text(cx, name, ".chip")); }
-# extract the "[name]" section from the unified library/chips.chips registry
+# extract the "[name]" section from the unified chips.chips registry (shared/machine_description)
 $fn: chip_from_registry(ptr cx, ptr reg_path, ptr name) -> ptr {
     $var: ptr file <- read_file(cx, reg_path);
     $if (file as int64 == 0) { $ret 0 as ptr; }
@@ -186,12 +186,12 @@ $fn: chip_text(ptr cx, ptr name, ptr found) -> ptr {
         $var: ptr own <- read_file(cx, path);
         $if (own as int64 != 0) { wrp(found, 0, path); $ret own; }
     }
-    $var: ptr reg_path <- join_text(cx, rdp(cx, X_LIBRARY), "/chips.chips");
+    $var: ptr reg_path <- join_text(cx, pbc_root(), "/shared/machine_description/chips.chips");
     $var: ptr reg_text <- chip_from_registry(cx, reg_path, name);
     $if (reg_text as int64 != 0) { wrp(found, 0, reg_path); $ret reg_text; }
     $var: ptr path <- chip_file(cx, join_text(cx, rdp(cx, X_LIBRARY), "/chips"), name);
     $var: ptr text <- read_file(cx, path);
-    $if (text as int64 == 0) { chip_refuse(cx, "unknown_chip", "no description of the chip ", name, ": mvc ships those in library/chips.chips (see docs/platform/vdk/29-mvc-chips.md); describe another one in a file and name it, or its folder with --chip-folder"); }
+    $if (text as int64 == 0) { chip_refuse(cx, "unknown_chip", "no description of the chip ", name, ": pbc ships those in shared/machine_description/chips.chips (see docs/platform/vdk/29-mvc-chips.md); describe another one in a file and name it, or its folder with --chip-folder"); }
     wrp(found, 0, path);
     $ret text;
 }

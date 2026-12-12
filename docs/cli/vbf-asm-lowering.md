@@ -3,7 +3,7 @@
 Vetra uses **64-bit portable VBF (VIR bytecode)** as the canonical boundary between frontends (`compl` and `mvc`) and chip backends:
 
 - **`mvc`** is dedicated to **OS, Firmware, Kernels, and Drivers** on the **4 core systems architectures**: `x86_64`, `arm64` (`aarch64`), `powerpc`, and `riscv64` / `riscv32`. It also supports `--emit-vbf` to emit verified 64-bit VBF after running all `mvc` safety, borrow, and static checks.
-- **`vtra_lower emit-asm`** (`translational/_to/vbf_asm/`) lowers any verified 64-bit VBF container directly to chip-native assembly via a **table-driven ISA Instruction Linker Table** — covering **all 29 ISAs** (including `x86_64`, `arm64`, `powerpc`, `riscv64`, `riscv32`, and all 24 embedded MCU/MPU/DSP ISAs) and all **140 `.chip` definitions**. What each target is verified to do is in the table below.
+- **`vtra_lower emit-asm`** (the lowering modules in `vetrac/pbc/compile/lowering/` and `vetrac/pbc/compile/machine/from_vbf/`; the program is built by `translational/_from/build_lowering.sh`) lowers any verified 64-bit VBF container directly to chip-native assembly via a **table-driven ISA Instruction Linker Table** — covering **all 29 ISAs** (including `x86_64`, `arm64`, `powerpc`, `riscv64`, `riscv32`, and all 24 embedded MCU/MPU/DSP ISAs) and all **140 `.chip` definitions**. What each target is verified to do is in the table below.
 
 ---
 
@@ -47,7 +47,7 @@ Building the lowering program links the sources of `mvc`, whose back ends are in
 ### 1. From High-Level Vetra (`compl`)
 ```sh
 # Step 1: Compile high-level Vetra (generics, structs, classes, floats, etc.) to 64-bit VBF
-compl --emit-vbf app.vbf app.vtra -o app_host
+compl app.vtra -o app.vbf
 
 # Step 2: Lower 64-bit VBF directly to chip-native assembly
 vtra_lower emit-asm app.vbf --target=x86_64 -o app.s

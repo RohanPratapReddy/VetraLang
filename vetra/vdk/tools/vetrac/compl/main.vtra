@@ -1,0 +1,321 @@
+# [$sync]: [$all]
+$lang: 6;
+# compl: the command line. It reads Vetra source and writes a VBF or DCVBF container, and nothing else; turning a container into machine code is the
+# work of pbc (vetrac/pbc).
+
+$fn: driver_usage() -> void {
+    out_str(2, "usage: compl [options] input.vtra -o output\n");
+    out_str(2, "  --test                   add a main that runs the test blocks\n");
+    out_str(2, "  --privilege=off          test and loader mode (alias --no-privilege-check): privilege lattice errors become warnings; not for production images\n");
+    out_str(2, "  --poison                 fill every stack frame with 0xAB at function entry (finds slots read before they are written)\n");
+    out_str(2, "  --library-copies         refuse \"<- *reference\" of a value that holds containers in the libraries of the tree too\n");
+    out_str(2, "  --integer-slash          refuse \"/\" between integers in the libraries and tools of the tree too\n");
+    out_str(2, "  --strict-tree            the ownership and shared reference rules of programs for the libraries, engines, kernels and tools of the tree too\n");
+    out_str(2, "  --disable=name,name      switch language features off in the program: exceptions classes inheritance dynamic_dispatch containers\n                           generics state_machines async floats simd tensors gpu python_layout dynamic_values\n  --enable=name            switch on a feature that is off by default (python_layout, dynamic_values)\n  --preset=kernel          the kernel rules for the program (always on for the kernels of the tree)\n");
+    out_str(2, "  -o file                  the VBF container (DCVBF with --emit-dcvbf); a machine code file is made from it by pbc\n  --target=name            x86_64-linux (default); aarch64-linux, riscv64-linux, x86_64 and aarch64 -freebsd,\n                           -netbsd, -openbsd, aarch64-android, x86_64 and aarch64 -windows and\n                           -macos, aarch64-ios, aarch64-ios-simulator, nvptx64, amdgcn: the target the\n                           conditional compilation ($cfg, $asm $target) sees; pbc takes the same name\n");
+    out_str(2, "  --profile=dev|release    checks of the generated code\n  --check                  compile and check, write nothing\n  --ssa                    block parameters from the frame slots\n");
+    out_str(2, "  --emit-vbf file          write the VBF container (the same as -o)\n  --emit-dcvbf             write the DCVBF recovery sections\n  --no-tree                no source tree sections\n");
+    out_str(2, "  --lib                    a library (no main)\n  --no-prelude             without the prelude\n  --stats                  statistics\n  --help                   this text\n");
+    out_str(2, "  --bypass=gate            bare metal bypass tags: refuse (default), report, check, shadow, permit\n  --bypass-level=level     highest hosting level of permit and check\n  --bypass-manifest=file   the files that may hold tags, with their hashes\n  --bypass-report=file     where the audit record of a permit build goes\n");
+    out_str(2, "  --sync=gate              sync tags: honor (default), report, check, refuse\n  --sync-max-wait=scope    ceiling of the wait scope: task (default), worker, process\n  --sync-manifest=file     the files of dependencies that may hold sync tags\n  --sync-report=file       where the sync report of a build goes\n");
+    out_str(2, "  --with=file              a module whose names every module sees (repeatable, 8 at most)\n");
+    out_str(1, "  --compiler-library       the sources of this compiler are such a module (for front ends; with --seed-dialect and --entry)\n");
+    out_str(2, "  --entry=name             the entry function (default main)\n  --source-language=n      the language byte of META (default 6, Vetra)\n");
+}
+
+# writes the finished container to --emit-vbf FILE, else to -o FILE; nothing is written by --check. Returns false when the file cannot be written.
+$fn: container_out(ptr cx) -> bool {
+    $if ((rd(cx, C_FLAGS) & F_CHECK) != 0) { $ret true; }
+    $var: int64 path <- rd(cx, C_EMIT_VBF);
+    $if (path == 0) { path <- rd(cx, C_OUT_PATH); }
+    $if (path == 0) { $ret true; }
+    $ret write_file(cx, path as ptr, rd(cx, B_FILE) as ptr, rd(cx, B_FLEN));
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr cx <- $sys_mmap(65536) as ptr;
+    init_compiler(cx);
+    # the working directory (PWD of the environment) makes relative module paths absolute for the identity of modules
+    $var: int64 envi <- argc + 1;
+    $loop {
+        $var: ptr ev <- load_i64(argv + envi * 8) as ptr;
+        $if (ev as int64 == 0) { $break; }
+        $if (mem_eq(ev, "PWD=", 4) && load_u8(ev + 4) == 47) { wr(cx, C_CWD, (ev + 4) as int64); }
+        $else $if (mem_eq(ev, "VETRA_LIB_PATH=", 15)) {
+            $var: ptr vp <- ev + 15;
+            $var: int64 vi <- 0;
+            $var: int64 vn <- str_len(vp);
+            $while (vi < vn) {
+                $var: int64 vs <- vi;
+                $while (vi < vn && load_u8(vp + vi) != 58) { vi <- vi + 1; }
+                $if (vi > vs) {
+                    $var: ptr seg <- perm_alloc(cx, (vi - vs) + 2);
+                    mem_copy(seg, vp + vs, vi - vs);
+                    store_u8(seg + (vi - vs), 0);
+                    lib_path_add(cx, seg);
+                }
+                vi <- vi + 1;
+            }
+        }
+        envi <- envi + 1;
+    }
+    $if (argc > 2) { $var: ptr cr1 <- load_i64(argv + 8) as ptr; $if (name_is(cr1, str_len(cr1), "--crypto")) { $ret crypto_cli(cx, argc, argv); } $if (name_is(cr1, str_len(cr1), "--verify-core")) { $ret core_verify_cli(cx, argc, argv); }
+        $if (name_is(cr1, str_len(cr1), "--vc-issue")) { $ret vc_issue_cli(cx, argc, argv); }
+        $if (name_is(cr1, str_len(cr1), "--vc-verify")) { $ret vc_verify_cli(cx, argc, argv); }
+        $if (name_is(cr1, str_len(cr1), "--tree-check")) { $ret tr_check_cli(cx, argc, argv); }
+        $if (name_is(cr1, str_len(cr1), "--dcv-strip")) { $ret dcv_strip_cli(cx, argc, argv); }
+        $if (name_is(cr1, str_len(cr1), "--dcv-verify")) { $ret dcv_verify_cli(cx, argc, argv); }
+        $if (name_is(cr1, str_len(cr1), "--dcv-rewrap")) { $ret dcv_rewrap_cli(cx, argc, argv); }
+        $if (name_is(cr1, str_len(cr1), "--dcv-approve")) { $ret dcv_approve_cli(cx, argc, argv); } }
+    $var: int64 i <- 1;
+    $while (i < argc) {
+        $var: ptr arg <- load_i64(argv + i * 8) as ptr;
+        $if (name_is(arg, str_len(arg), "-o")) { i <- i + 1; $if (i >= argc) { out_str(2, "compl: -o needs a file name\n"); $ret 2; } wr(cx, C_OUT_PATH, load_i64(argv + i * 8)); }
+        $else $if (name_is(arg, str_len(arg), "--seed-dialect")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_SEED); }
+        $else $if (name_is(arg, str_len(arg), "--compiler-library")) { wr(cx, C_COMPLIB, 1); }
+        $else $if (str_len(arg) > 8 && mem_eq(arg, "--entry=", 8)) { wr(cx, C_ENTRY, (arg + 8) as int64); }
+        $else $if (str_len(arg) > 18 && mem_eq(arg, "--source-language=", 18)) {
+            $var: int64 lv <- 0;
+            $var: int64 li <- 18;
+            $while (li < str_len(arg) && load_u8(arg + li) >= 48 && load_u8(arg + li) <= 57 && lv < 256) { lv <- lv * 10 + load_u8(arg + li) as int64 - 48; li <- li + 1; }
+            $if (li != str_len(arg) || lv < 1 || lv > 127) { out_str(2, "compl: --source-language takes a language id from 1 to 127\n"); $ret 2; }
+            wr(cx, C_LANG, lv);
+        }
+        $else $if (str_len(arg) > 7 && mem_eq(arg, "--with=", 7)) {
+            $if (rd(cx, C_NWITH) >= 8) { out_str(2, "compl: more than 8 --with files\n"); $ret 2; }
+            wr(cx, C_WITHP + rd(cx, C_NWITH) * 8, (arg + 7) as int64); wr(cx, C_NWITH, rd(cx, C_NWITH) + 1);
+        }
+        $else $if (str_len(arg) >= 6 && mem_eq(arg, "--sync", 6)) {
+            $var: int64 yo <- sy_option(cx, arg);
+            $if (yo == 0) { out_str(2, "compl: unknown option '"); out_str(2, arg); out_str(2, "' (see --help)\n"); $ret 2; }
+            $if (yo == 2) { $ret 2; }
+        }
+        $else $if (str_len(arg) >= 8 && mem_eq(arg, "--bypass", 8)) {
+            $var: int64 bo <- bare_option(cx, arg);
+            $if (bo == 0) { out_str(2, "compl: unknown option '"); out_str(2, arg); out_str(2, "' (see --help)\n"); $ret 2; }
+            $if (bo == 2) { $ret 2; }
+        }
+        $else $if (name_is(arg, str_len(arg), "--stats")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_STATS); }
+        $else $if (name_is(arg, str_len(arg), "--lib")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_LIB); }
+        $else $if (name_is(arg, str_len(arg), "--legacy-shift")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_LEGACY_SHIFT); }
+        $else $if (name_is(arg, str_len(arg), "--dump-tokens")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_DUMP_TOKENS); }
+        $else $if (name_is(arg, str_len(arg), "--emit-dcvbf")) { wr(cx, C_DCV, 1); wr(cx, Y_XREQ, FEAT_DCV); }
+        $else $if (name_is(arg, str_len(arg), "--emit-tree")) { wr(cx, C_TREE, 1); }
+        $else $if (name_is(arg, str_len(arg), "--no-tree")) { wr(cx, C_TREE, 2); }
+        $else $if (name_is(arg, str_len(arg), "--ssa")) { wr(cx, C_SSA, 1); }
+        $else $if (name_is(arg, str_len(arg), "--fmt=vfmt")) { wr(cx, C_FMTID, 1); }
+        $else $if (name_is(arg, str_len(arg), "--recipient-vc")) { i <- i + 1; wr(cx, C_RVC, load_i64(argv + i * 8)); }
+        $else $if (name_is(arg, str_len(arg), "--may-certify") || name_is(arg, str_len(arg), "--revocation") || name_is(arg, str_len(arg), "--vrl") || name_is(arg, str_len(arg), "--revoked-key")) {
+            i <- i + 1;
+            $var: ptr tv0 <- 0 as ptr;
+            $if (i < argc) { tv0 <- load_i64(argv + i * 8) as ptr; }
+            $if (vc_trust_arg(cx, arg, tv0) == 2) { $ret 2; }
+        }
+        $else $if (name_is(arg, str_len(arg), "--anchor")) { i <- i + 1; wr(cx, C_ANCHOR, load_i64(argv + i * 8)); }
+        $else $if (name_is(arg, str_len(arg), "--authority")) { i <- i + 1; wr(cx, C_AUTHH, load_i64(argv + i * 8)); }
+        $else $if (name_is(arg, str_len(arg), "--at")) { i <- i + 1; wr(cx, C_AT, vc_num(load_i64(argv + i * 8) as ptr)); }
+        $else $if (name_is(arg, str_len(arg), "--chain")) {
+            i <- i + 1;
+            $if (rd(cx, C_CHAINS) == 0) { wr(cx, C_CHAINS, arena_alloc(cx, 16 * 8) as int64); }
+            $if (rd(cx, C_NCHAIN) < 16) { wr(rd(cx, C_CHAINS) as ptr, rd(cx, C_NCHAIN) * 8, load_i64(argv + i * 8)); wr(cx, C_NCHAIN, rd(cx, C_NCHAIN) + 1); }
+        }
+        $else $if (name_is(arg, str_len(arg), "--share-recipient")) {
+            i <- i + 1;
+            $if (rd(cx, C_SHARES) == 0) { wr(cx, C_SHARES, arena_alloc(cx, 16 * 8) as int64); }
+            $if (rd(cx, C_NSHARES) < 16) { wr(rd(cx, C_SHARES) as ptr, rd(cx, C_NSHARES) * 8, load_i64(argv + i * 8)); wr(cx, C_NSHARES, rd(cx, C_NSHARES) + 1); }
+        }
+        $else $if (name_is(arg, str_len(arg), "--threshold")) { i <- i + 1; wr(cx, C_THR, vc_num(load_i64(argv + i * 8) as ptr)); }
+        $else $if (name_is(arg, str_len(arg), "--publisher")) { i <- i + 1; wr(cx, C_PUBL, load_i64(argv + i * 8)); }
+        $else $if (name_is(arg, str_len(arg), "--product")) { i <- i + 1; wr(cx, C_PROD, load_i64(argv + i * 8)); }
+        $else $if (name_is(arg, str_len(arg), "--recipient-tier1")) { i <- i + 1; wr(cx, C_RECIP1, load_i64(argv + i * 8)); }
+        $else $if (name_is(arg, str_len(arg), "--recipient")) { i <- i + 1; wr(cx, C_RECIP, load_i64(argv + i * 8)); }
+        $else $if (name_is(arg, str_len(arg), "--emit-vbf")) { i <- i + 1; wr(cx, C_EMIT_VBF, load_i64(argv + i * 8)); }
+        $else $if (name_is(arg, str_len(arg), "--no-prelude")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_NO_PRELUDE); }
+        $else $if (str_len(arg) > 10 && mem_eq(arg, "--prelude=", 10)) { wr(cx, C_PRELUDE_PATH, (arg + 10) as int64); }
+        $else $if (name_is(arg, str_len(arg), "--profile=release")) { wr(cx, P_DEV, 0); }
+        $else $if (name_is(arg, str_len(arg), "--profile=dev")) { wr(cx, P_DEV, 1); }
+        $else $if (name_is(arg, str_len(arg), "--check")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_CHECK); }
+        $else $if (name_is(arg, str_len(arg), "--privilege=off") || name_is(arg, str_len(arg), "--no-privilege-check")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_NOPRIV); }
+        $else $if (name_is(arg, str_len(arg), "--poison")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_POISON); }
+        $else $if (name_is(arg, str_len(arg), "--warn=no-inherit")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_NOINHLINT); }
+        $else $if (name_is(arg, str_len(arg), "--warn=inherit")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) & (0 - 1 - F_NOINHLINT)); }
+        $else $if (name_is(arg, str_len(arg), "--library-copies")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_LIBCOPY); }
+        $else $if (name_is(arg, str_len(arg), "--integer-slash")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_INTSLASH); }
+        $else $if (name_is(arg, str_len(arg), "--strict-tree")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_STRICTTREE); }
+        $else $if (name_is(arg, str_len(arg), "--symlink-policy=realpath")) { wr(cx, C_SYMPOL, 0); }
+        $else $if (name_is(arg, str_len(arg), "--symlink-policy=logical")) { wr(cx, C_SYMPOL, 1); }
+        $else $if (name_is(arg, str_len(arg), "--symlink-policy=refuse")) { wr(cx, C_SYMPOL, 2); }
+        $else $if (str_len(arg) > 17 && mem_eq(arg, "--symlink-policy=", 17)) { out_str(2, "compl: --symlink-policy takes realpath, logical, or refuse\n"); $ret 2; }
+        $else $if (str_len(arg) > 11 && mem_eq(arg, "--lib-path=", 11)) { lib_path_add(cx, (arg + 11) as ptr); }
+        $else $if (name_is(arg, str_len(arg), "--lib-path")) {
+            i <- i + 1;
+            $if (i >= argc) { out_str(2, "compl: --lib-path needs a directory\n"); $ret 2; }
+            lib_path_add(cx, load_i64(argv + i * 8) as ptr);
+        }
+        $else $if (name_is(arg, str_len(arg), "--preset=kernel")) { wr(cx, C_SWOFF, rd(cx, C_SWOFF) | SW_KERNEL); }
+        $else $if (str_len(arg) > 10 && mem_eq(arg, "--disable=", 10)) {
+            $var: int64 swb <- switch_list((arg + 10) as ptr);
+            $if (swb < 0) { $ret 2; }
+            wr(cx, C_SWOFF, rd(cx, C_SWOFF) | swb);
+        }
+        $else $if (str_len(arg) > 9 && mem_eq(arg, "--enable=", 9)) {
+            $var: int64 swe <- switch_list((arg + 9) as ptr);
+            $if (swe < 0) { $ret 2; }
+            # every other switch is on unless "--disable" or a preset takes it away
+            $if ((swe & SW_DYNAMIC_VALUES) != 0) { out_str(2, "compl: dynamic_values: values without a static type exist only in python style sources run by the interpreter; native compilation refuses them\n"); $ret 2; }
+            $if ((swe & SW_PYTHON_LAYOUT) != 0) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_LAYOUT); }
+        }
+        $else $if (name_is(arg, str_len(arg), "--test")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_TEST); }
+        $else $if (name_is(arg, str_len(arg), "--help") || name_is(arg, str_len(arg), "-h")) { driver_usage(); $ret 0; }
+        $else $if (name_is(arg, str_len(arg), "--target") || (str_len(arg) > 9 && mem_eq(arg, "--target=", 9))) {
+            $var: ptr tv <- (arg + 9) as ptr;
+            $if (name_is(arg, str_len(arg), "--target")) {
+                i <- i + 1;
+                $if (i >= argc) { out_str(2, "compl: --target needs a target name\n"); $ret 2; }
+                tv <- load_i64(argv + i * 8) as ptr;
+            }
+            $var: int64 tg <- target_find(tv, str_len(tv));
+            $if (tg == 0 - 1) { out_str(2, "compl: unknown target '"); out_str(2, tv); out_str(2, "' (known: x86_64-linux, aarch64-linux, riscv64-linux, x86_64-windows, aarch64-windows, x86_64-macos, aarch64-macos, x86_64-freebsd, aarch64-freebsd, x86_64-netbsd, x86_64-openbsd, aarch64-netbsd, aarch64-openbsd, aarch64-android, aarch64-ios, aarch64-ios-simulator, nvptx64, amdgcn)\n"); $ret 2; }
+            wr(cx, C_TARGET, tg + 1);
+        }
+        $else $if (str_len(arg) > 1 && load_u8(arg) == 45) { out_str(2, "compl: unknown option '"); out_str(2, arg); out_str(2, "' (see --help)\n"); $ret 2; }
+        $else { wr(cx, C_IN_PATH, arg as int64); }
+        i <- i + 1;
+    }
+    $if (rd(cx, C_TREE) == 0 && rd(cx, C_DCV) == 1) { wr(cx, C_TREE, 1); }
+    $if (rd(cx, C_TREE) == 2) { wr(cx, C_TREE, 0); }
+    $if (rd(cx, C_IN_PATH) == 0) { out_str(2, "usage: compl [--profile=dev|release] [--dump-tokens] input.vtra -o output.vbf\n"); $ret 2; }
+    $var: int64 pre <- 0 - 1;
+    $if ((rd(cx, C_FLAGS) & F_NO_PRELUDE) == 0) {
+        $var: ptr pp <- prelude_path();
+        $if (rd(cx, C_PRELUDE_PATH) != 0) { pp <- rd(cx, C_PRELUDE_PATH) as ptr; }
+        pre <- mod_load(cx, pp);
+        $if (pre < 0) { out_str(2, "compl: cannot read the prelude (use --prelude=path or --no-prelude)\n"); $ret 2; }
+        wr(cx, P_PRELUDE, pre);
+    }
+    $var: ptr tp <- prelude_path();
+    $if (rd(cx, C_PRELUDE_PATH) != 0) { tp <- rd(cx, C_PRELUDE_PATH) as ptr; }
+    trust_root_set(cx, tp);
+    $var: int64 root <- mod_load(cx, rd(cx, C_IN_PATH) as ptr);
+    $if (root < 0) {
+        $var: int64 rerr <- rd(cx, C_TMP_ERR);
+        $if (rerr == 0 - 40) { out_str(2, "compl: circular symbolic link (ELOOP) on input file\n"); }
+        $else $if (rerr == 0 - 98) { out_str(2, "compl: broken (dangling) symbolic link on input file\n"); }
+        $else $if (rerr == 0 - 99) { out_str(2, "compl: symbolic link refused by --symlink-policy=refuse\n"); }
+        $else { out_str(2, "compl: cannot read the input file\n"); }
+        $ret 2;
+    }
+    wr(cx, C_ROOTM, root + 1);
+    mod_select(cx, root);
+    $if ((rd(cx, C_FLAGS) & F_DUMP_TOKENS) != 0) { dump_tokens(cx); $ret 0; }
+    $if (pre >= 0) { discover(cx, pre); }
+    $var: int64 sw <- 0 - 1;
+    $if ((rd(cx, C_FLAGS) & F_SEED) != 0) {
+        # the first-stage word table: functions written in the language, visible to every module (seedwords.vtra beside the prelude)
+        $var: ptr bp <- prelude_path();
+        $if (rd(cx, C_PRELUDE_PATH) != 0) { bp <- rd(cx, C_PRELUDE_PATH) as ptr; }
+        $var: int64 bl <- str_len(bp);
+        $var: int64 sl <- bl;
+        $while (sl > 0 && load_u8(bp + sl - 1) != 47) { sl <- sl - 1; }
+        $var: ptr swp <- arena_alloc(cx, sl + 24);
+        mem_copy(swp, bp, sl);
+        mem_copy(swp + sl, "seedwords.vtra", 14);
+        store_u8(swp + sl + 14, 0);
+        sw <- mod_load(cx, swp);
+        $if (sw < 0) { out_str(2, "compl: cannot read seedwords.vtra\n"); $ret 2; }
+        discover(cx, sw);
+    }
+    discover(cx, root);
+    # the --with files
+    $var: int64 wi <- 0;
+    $while (wi < rd(cx, C_NWITH)) {
+        $var: int64 wm <- mod_load(cx, rd(cx, C_WITHP + wi * 8) as ptr);
+        $if (wm < 0) { out_str(2, "compl: cannot read a --with file\n"); $ret 2; }
+        wr(cx, C_WITHM + wi * 8, wm);
+        discover(cx, wm);
+        wi <- wi + 1;
+    }
+    $var: int64 libm <- 0 - 1;
+    $if (rd(cx, C_COMPLIB) != 0) {
+        libm <- library_load(cx);
+        $if (libm < 0) { out_str(2, "compl: cannot read the sources of the compiler (they lie beside the prelude)\n"); $ret 2; }
+    }
+    gen_stmacs(cx);
+    # the bypass tags of all modules are paired and the gate decides before any code is generated
+    bare_resolve(cx);
+    sync_resolve(cx, root);
+    wi <- 0;
+    $while (wi < rd(cx, C_NWITH)) {
+        $var: int64 jk <- 0;
+        $while (jk < rd(cx, M_COUNT)) { $if (jk != sw && jk != rd(cx, C_WITHM + wi * 8)) { imp_add(cx, jk, 0 as ptr, 0, rd(cx, C_WITHM + wi * 8), 1); } jk <- jk + 1; }
+        wi <- wi + 1;
+    }
+    $if (libm >= 0) {
+        $var: int64 lk <- 0;
+        $while (lk < rd(cx, M_COUNT)) { $if (lk != sw && lk != libm) { imp_add(cx, lk, 0 as ptr, 0, libm, 1); } lk <- lk + 1; }
+    }
+    $if (sw >= 0) {
+        $var: int64 ik <- 0;
+        $while (ik < rd(cx, M_COUNT)) { $if (ik != sw) { imp_add(cx, ik, 0 as ptr, 0, sw, 1); } ik <- ik + 1; }
+    }
+    $var: int64 nm <- rd(cx, M_COUNT);
+    $var: int64 k <- 0;
+    $while (k < nm) { mod_select(cx, k); prescan_types(cx); k <- k + 1; }
+    k <- 0;
+    $while (k < rd(cx, M_NORDER)) { mod_select(cx, rd(rd(cx, M_ORDER) as ptr, k * 8)); prescan_decls(cx); k <- k + 1; }
+    k <- 0;
+    $while (k < nm) { mod_select(cx, k); prescan_sigs(cx); k <- k + 1; }
+    # every override is judged once the whole unit's declarations are known, whether or not a class is instantiated
+    k <- 0;
+    $while (k < nm) { mod_select(cx, k); cls_override_audit(cx); k <- k + 1; }
+    global_late(cx);
+    vbf_begin(cx);
+    # the image was built without the privilege lattice check: a marker string in the data lets a verifier refuse it for sealed or production use
+    $if ((rd(cx, C_FLAGS) & F_NOPRIV) != 0) { str_pool_add(cx, "VETRA-PRIVILEGE-CHECK-OFF", 25); }
+    $if (bare_active(cx)) { str_pool_add(cx, "VETRA-BYPASS", 12); }
+    k <- 0;
+    $while (k < rd(cx, M_NORDER)) { mod_select(cx, rd(rd(cx, M_ORDER) as ptr, k * 8)); parse_top_level(cx); k <- k + 1; }
+    compile_instances(cx);
+    gen_thunks(cx);
+    $if ((rd(cx, C_FLAGS) & F_TEST) != 0 && rd(cx, C_ERRORS) == 0) { gen_test_main(cx, root); }
+    mod_select(cx, root);
+    check_defined(cx);
+    # the inherit_* lints of inheritance-and-composition.md 9 run over the finished class tables
+    check_inheritance_lints(cx);
+    check_flatten_report(cx);
+    ring0_recursion_check(cx);
+    recv_verify(cx);
+    keep_verify(cx);
+    hl_verify(cx);
+    slw_verify(cx);
+    sync_verify(cx);
+    mod_select(cx, root);
+    $if ((rd(cx, C_FLAGS) & F_STATS) != 0) {
+        out_str(2, "arena bytes: "); out_dec(cx, 2, rd(cx, C_ARENA_NEXT) - rd(cx, C_ARENA_BASE));
+        out_str(2, "  persistent bytes: "); out_dec(cx, 2, rd(cx, C_PERM_NEXT) - (rd(cx, C_PERM_END) - 4294967296)); out_str(2, "\n");
+    }
+    $if (rd(cx, C_ERRORS) == 0) {
+        $var: ptr entry <- rd(cx, C_ENTRY) as ptr;
+        $if (entry as int64 == 0) { entry <- "main"; }
+        $var: int64 mi <- fn_find_mod(cx, entry, str_len(entry), root);
+        $if (mi < 0 && rd(cx, C_ENTRY) != 0) { mi <- fn_find(cx, entry, str_len(entry)); }
+        $if ((rd(cx, C_FLAGS) & F_LIB) != 0) {
+            # a library has no entry: only the container is produced
+            vbf_finish(cx, 0);
+            $if (!container_out(cx)) { out_str(2, "compl: cannot write the VBF file\n"); $ret 2; }
+        }
+        $else $if (mi < 0) { diag_emit(cx, E_ENTRY_MISSING, 0, 0); }
+        $else {
+            mi <- gen_main_entry(cx, mi, root);
+            vbf_finish(cx, mi + 1);
+            $if (!container_out(cx)) { out_str(2, "compl: cannot write the VBF file\n"); $ret 2; }
+            $if (rd(cx, C_OUT_PATH) != 0 && (rd(cx, C_FLAGS) & F_CHECK) == 0 && rd(cx, C_ERRORS) == 0) {
+                $if (!bare_audit(cx)) { out_str(2, "compl: cannot write the bypass audit record\n"); $ret 2; }
+                $if (!sync_audit(cx)) { out_str(2, "compl: cannot write the sync report\n"); $ret 2; }
+            }
+        }
+    }
+    $if (rd(cx, C_ERRORS) > 0) { $ret 1; }
+    $ret 0;
+}
+

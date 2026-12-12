@@ -12,8 +12,6 @@
 # Not written for this target, and refused by name: foreign symbols ("$extern"), "$asm" blocks, 128 bit atomics,
 # signal actions and epoll calls, system calls without a translation, sync regions that carry a target list.
 
-$fn: target_rv(ptr cx) -> bool { $ret rd(cx, C_TARGET) == 3; }
-
 # ---- instruction forms ------------------------------------------------------------------------------------------------------
 $fn: rv_r(ptr cx, int64 op, int64 f3, int64 f7, int64 d, int64 s1, int64 s2) -> void { e32(cx, op | (d <&s 7) | (f3 <&s 12) | (s1 <&s 15) | (s2 <&s 20) | (f7 <&s 25)); }
 $fn: rv_i(ptr cx, int64 op, int64 f3, int64 d, int64 s1, int64 imm) -> void { e32(cx, op | (d <&s 7) | (f3 <&s 12) | (s1 <&s 15) | ((imm & 0xFFF) <&s 20)); }
@@ -419,7 +417,7 @@ $fn: rv_amo(ptr cx, int64 f5, bool wide, int64 d, int64 addr, int64 val) -> void
     $if (wide) { f3 <- 3; }
     rv_r(cx, 0x2F, f3, (f5 <&s 2) | 3, d, addr, val);
 }
-$fn: rv_fence(ptr cx) -> void { e32(cx, 0x0330000F); }
+$fn: rv_fence_word(ptr cx) -> void { e32(cx, 0x0330000F); }
 $fn: rv_gen_atomic(ptr cx, ptr r) -> void {
     $var: int64 ty <- ty_mach(cx, rd(r, 8));
     $var: int64 sub <- rd(r, 40);
@@ -428,7 +426,7 @@ $fn: rv_gen_atomic(ptr cx, ptr r) -> void {
     $if (sub >= 9 && sub <= 12) { diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "a 128 bit atomic operation on riscv64-linux (the base instruction set has none)"); $ret; }
     $if (sub == 1) {
         # fence rw,rw; load; fence r,rw
-        rv_fence(cx);
+        rv_fence_word(cx);
         $if (wide) { rv_load(cx, 3, 10, 10, 0); } $else { rv_load(cx, 6, 10, 10, 0); }
         e32(cx, 0x0230000F);
     }
@@ -436,7 +434,7 @@ $fn: rv_gen_atomic(ptr cx, ptr r) -> void {
         # fence rw,w; store; fence rw,rw
         e32(cx, 0x0310000F);
         $if (wide) { rv_s(cx, 3, 11, 10, 0); } $else { rv_s(cx, 2, 11, 10, 0); }
-        rv_fence(cx);
+        rv_fence_word(cx);
     }
     $else $if (sub == 3 || sub == 4) {
         $var: int64 f5 <- 1;
@@ -459,7 +457,7 @@ $fn: rv_gen_atomic(ptr cx, ptr r) -> void {
     # the time counter ("rdtime"), the spin hint ("pause") and the full fence
     $else $if (sub == 7) { e32(cx, 0xC0102573); }
     $else $if (sub == 8) { e32(cx, 0x0100000F); }
-    $else { rv_fence(cx); }
+    $else { rv_fence_word(cx); }
     $if (vir_atomic_result(sub)) { rv_st(cx, rd(r, 16)); }
 }
 # ---- system calls ---------------------------------------------------------------------------------------------------------------

@@ -41,9 +41,9 @@ $fn: dcv_extra_hash(ptr cx, ptr secs, ptr out) -> void {
     sha_final(c, out);
 }
 
-# compl --dcv-verify FILE [--seed HEX [--raw-key]]: the structure, the hashes and the manifest are checked (check 18), the three hashes are printed; with a seed the recovery
-# is run without writing files, so the sections are decrypted and the fidelity is verified
-$fn: dcv_verify_cli(ptr cx, int64 argc, ptr argv) -> int64 {
+# compl --dcv-verify FILE: the structure, the hashes and the manifest are checked (check 18) and the three hashes are printed. The recovery that a seed
+# allows (decrypting the sections and verifying the fidelity) is done by pbc: pbc --dcv-verify FILE --seed ... does both.
+$fn: dcv_verify_report(ptr cx, int64 argc, ptr argv) -> int64 {
     $var: ptr fp <- load_i64(argv + 16) as ptr;
     $var: ptr data <- read_file(cx, fp);
     $if (data as int64 == 0) { out_str(2, "compl: cannot read the file\n"); $ret 2; }
@@ -56,8 +56,13 @@ $fn: dcv_verify_cli(ptr cx, int64 argc, ptr argv) -> int64 {
     out_str(1, "\nfull_hash: "); dct_hex(data + 64, 32);
     out_str(1, "\ndcvbf_extra_hash: "); dct_hex(xh, 32);
     out_str(1, "\nverified: structure and hashes\n");
+    $ret 0;
+}
+$fn: dcv_verify_cli(ptr cx, int64 argc, ptr argv) -> int64 {
+    $var: int64 rc <- dcv_verify_report(cx, argc, argv);
+    $if (rc != 0) { $ret rc; }
     $var: ptr seedh <- vc_opt(argc, argv, "--seed");
-    $if (seedh as int64 != 0) { $ret dcv_recover_cli(cx, argc, argv); }
+    $if (seedh as int64 != 0) { out_str(2, "compl: the recovery with a seed is done by pbc: pbc --dcv-verify FILE --seed ...\n"); $ret 2; }
     $ret 0;
 }
 
@@ -197,17 +202,6 @@ $fn: g8_mul(int64 a, int64 b) -> int64 {
     }
     $ret r;
 }
-$fn: g8_inv(int64 a) -> int64 {
-    $var: int64 r <- 1;
-    $var: int64 base <- a;
-    $var: int64 e <- 254;
-    $while (e > 0) {
-        $if ((e & 1) == 1) { r <- g8_mul(r, base); }
-        base <- g8_mul(base, base);
-        e <- e >&s 1;
-    }
-    $ret r;
-}
 # splits the 32 byte key into n shares of 32 bytes (share i belongs to the point x = i + 1, byte by byte over GF(2^8)) so that k shares rebuild it; 1 on success
 $fn: dcv_split(ptr cx, ptr key, int64 n, int64 k, ptr out) -> int64 {
     $var: ptr co <- arena_alloc(cx, 32 * k + 16);
@@ -232,34 +226,6 @@ $fn: dcv_split(ptr cx, ptr key, int64 n, int64 k, ptr out) -> int64 {
     }
     $ret 1;
 }
-# k shares (idx[i] is the index 1 .. 255, shares at i * 32) give the key at x = 0
-$fn: dcv_combine(ptr cx, ptr idx, ptr shares, int64 k, ptr out) -> void {
-    $var: ptr lag <- arena_alloc(cx, k * 8 + 8);
-    $var: int64 i <- 0;
-    $while (i < k) {
-        $var: int64 num <- 1;
-        $var: int64 den <- 1;
-        $var: int64 j <- 0;
-        $while (j < k) {
-            $if (j != i) {
-                num <- g8_mul(num, load_i64(idx + j * 8));
-                den <- g8_mul(den, load_i64(idx + i * 8) ^ load_i64(idx + j * 8));
-            }
-            j <- j + 1;
-        }
-        store_i64(lag + i * 8, g8_mul(num, g8_inv(den)));
-        i <- i + 1;
-    }
-    $var: int64 b <- 0;
-    $while (b < 32) {
-        $var: int64 acc <- 0;
-        i <- 0;
-        $while (i < k) { acc <- acc ^ g8_mul(load_u8(shares + i * 32 + b), load_i64(lag + i * 8)); i <- i + 1; }
-        store_u8(out + b, acc as uint8);
-        b <- b + 1;
-    }
-}
-
 # lower case hexadecimal of n bytes into out (2n bytes and a NUL)
 $fn: dct_hex_to(ptr out, ptr p, int64 n) -> void {
     $var: ptr d <- "0123456789abcdef";
@@ -287,52 +253,6 @@ $fn: dct_module_path(ptr cx, ptr name) -> ptr {
     store_u8(o + w, 0);
     $ret o;
 }
-# the facts of the tier 1 text for the constraint match: vv 64 the module paths (array of C strings), 72 their count, 80 the publisher key id (16 bytes), 88 the product.
-# The strings of RTX1 are: the names, the file names, optional "vetra-pub:" and "vetra-prod:" strings, and the tool line last.
-$fn: dcv_tier1_facts(ptr cx, ptr st, ptr k1, ptr vv) -> int64 {
-    $var: ptr o58 <- arena_alloc(cx, 16);
-    $if (dcv_plain(cx, st, 58, k1, 0 as ptr, 0, o58) != 0) { $ret 1; }
-    $var: ptr tx <- rd(o58, 0) as ptr;
-    $var: int64 txl <- rd(o58 + 8, 0);
-    $var: ptr o52 <- arena_alloc(cx, 16);
-    $var: int64 nnames <- 0;
-    $if (dcv_plain(cx, st, 52, k1, 0 as ptr, 0, o52) == 0) {
-        wr(cx, B_RPOS, rd(o52, 0)); wr(cx, B_REND, rd(o52, 0) + rd(o52 + 8, 0)); wr(cx, B_RERR, 0);
-        nnames <- br_uleb(cx, 5) as int64;
-    }
-    $var: ptr o50 <- arena_alloc(cx, 16);
-    $if (dcv_plain(cx, st, 50, k1, 0 as ptr, 0, o50) != 0) { $ret 1; }
-    wr(cx, B_RPOS, rd(o50, 0)); wr(cx, B_REND, rd(o50, 0) + rd(o50 + 8, 0)); wr(cx, B_RERR, 0);
-    $var: int64 nfiles <- br_uleb(cx, 5) as int64;
-    $var: int64 pos <- 0;
-    $var: int64 si <- 0;
-    $while (si < nnames && pos < txl) { pos <- pos + str_len((tx + pos) as ptr) + 1; si <- si + 1; }
-    $var: ptr mods <- arena_alloc(cx, nfiles * 8 + 8);
-    $var: int64 nm <- 0;
-    si <- 0;
-    $while (si < nfiles && pos < txl) {
-        wr(mods, nm * 8, dct_module_path(cx, (tx + pos) as ptr) as int64);
-        nm <- nm + 1;
-        pos <- pos + str_len((tx + pos) as ptr) + 1;
-        si <- si + 1;
-    }
-    wr(vv, 64, mods as int64); wr(vv, 72, nm);
-    # the strings before the tool line
-    $while (pos < txl) {
-        $var: ptr sp <- (tx + pos) as ptr;
-        $var: int64 sl <- str_len(sp);
-        $if (pos + sl + 1 < txl) {
-            $if (sl == 42 && mem_eq(sp, "vetra-pub:", 10)) {
-                $var: ptr lp <- arena_alloc(cx, 16);
-                wr(vv, 80, hex_decode(cx, sp + 10, lp) as int64);
-            }
-            $if (sl > 11 && mem_eq(sp, "vetra-prod:", 11)) { wr(vv, 88, (sp + 11) as int64); }
-        }
-        pos <- pos + sl + 1;
-    }
-    $ret 0;
-}
-
 # the approval file (268 bytes): "DCVAPR01", rec_id, plain core hash, tier, share index, threshold, 0, the approver key, the requester key, the wrap record of the
 # share (ephemeral key and 48 bytes), and the approver's signature over "vetra-dcvbf/v1/approval" NUL and the first 204 bytes
 $const: int64 AP_BODY <- 204;
@@ -441,70 +361,3 @@ $fn: dcv_approve_cli(ptr cx, int64 argc, ptr argv) -> int64 {
     $ret 0;
 }
 
-# the keys from approvals: every `--approval FILE` of the command line is checked (module, key, signature) and opened with the requester's seed; threshold distinct
-# shares rebuild the master key, which the commitment of the manifest must confirm. Returns 3 (both keys) or 0; the key ids of the approvers go to facts (count, ids).
-$fn: dcv_approvals(ptr cx, ptr st, int64 argc, ptr argv, ptr seed, ptr k1, ptr k2, ptr facts) -> int64 {
-    wr(facts, 0, 0); wr(facts, 8, 0);
-    $var: ptr pub <- arena_alloc(cx, 32);
-    ed25519_pub(cx, seed, pub);
-    $var: ptr rx <- arena_alloc(cx, 32);
-    ed_to_x25519(cx, pub, rx);
-    $var: ptr kid <- arena_alloc(cx, 16);
-    dcv_key_id(cx, pub, kid);
-    $var: ptr idx <- arena_alloc(cx, 16 * 8);
-    $var: ptr shares <- arena_alloc(cx, 16 * 32);
-    $var: ptr ids <- arena_alloc(cx, 16 * 16);
-    $var: int64 n <- 0;
-    $var: int64 thr <- 0;
-    $var: ptr d <- arena_alloc(cx, 128);
-    $var: int64 ai <- 2;
-    $while (ai + 1 < argc) {
-        $var: ptr a <- load_i64(argv + ai * 8) as ptr;
-        $if (name_is(a, str_len(a), "--approval") && n < 16) {
-            $var: ptr fd <- read_file(cx, load_i64(argv + (ai + 1) * 8) as ptr);
-            $var: int64 fl <- rd(cx, C_TMP_LEN);
-            $if (fd as int64 == 0 || fl != AP_SIZE || !mem_eq(fd, "DCVAPR01", 8)) { out_str(2, "compl: warning: an approval file is unreadable and is ignored\n"); }
-            $else $if (!mem_eq(fd + 8, rd(st, 64) as ptr, 16) || !mem_eq(fd + 24, rd(st, 72) as ptr, 32) || load_u8(fd + 56) != 2 || !mem_eq(fd + 92, pub, 32)) {
-                out_str(2, "compl: warning: an approval is for another module or another requester and is ignored\n");
-            } $else {
-                $var: ptr m <- arena_alloc(cx, AP_BODY + 32);
-                mem_copy(m, "vetra-dcvbf/v1/approval", 24);
-                mem_copy(m + 24, fd, AP_BODY);
-                $var: ptr va <- arena_alloc(cx, 64);
-                store_i64(va, (fd + 60) as int64); store_i64(va + 8, m as int64); store_i64(va + 16, (AP_BODY + 24) as int64); store_i64(va + 24, (fd + AP_BODY) as int64);
-                $if (ed25519_verify(cx, va) != 1) { out_str(2, "compl: warning: an approval signature does not verify and is ignored\n"); }
-                $else {
-                    $var: int64 si <- load_u8(fd + 57);
-                    $var: int64 dup <- 0;
-                    $var: int64 q <- 0;
-                    $while (q < n) { $if (load_i64(idx + q * 8) == si) { dup <- 1; } q <- q + 1; }
-                    $if (dup == 0 && si > 0) {
-                        store_i64(d, rx as int64); store_i64(d + 8, seed as int64); store_i64(d + 16, 1); store_i64(d + 24, rd(st, 64)); store_i64(d + 32, rd(st, 160));
-                        store_i64(d + 40, 2); store_i64(d + 48, (shares + n * 32) as int64); store_i64(d + 56, kid as int64); store_i64(d + 64, (fd + 124) as int64);
-                        $if (dcv_unwrap(cx, d) == 1) {
-                            store_i64(idx + n * 8, si);
-                            $if (thr == 0) { thr <- load_u8(fd + 58); }
-                            $if (load_u8(fd + 58) == thr) {
-                                $var: ptr akid <- arena_alloc(cx, 16);
-                                dcv_key_id(cx, fd + 60, akid);
-                                mem_copy(ids + n * 16, akid, 16);
-                                n <- n + 1;
-                            }
-                        } $else { out_str(2, "compl: warning: an approval does not open with this key and is ignored\n"); }
-                    }
-                }
-            }
-        }
-        ai <- ai + 1;
-    }
-    $if (n == 0 || thr == 0 || n < thr) { $ret 0; }
-    $var: ptr key <- arena_alloc(cx, 32);
-    dcv_combine(cx, idx, shares, thr, key);
-    $var: ptr cm <- arena_alloc(cx, 32);
-    dcv_commit(cx, key, rd(st, 64) as ptr, 2, cm);
-    $if (!mem_eq(cm, rd(st, 96) as ptr, 32)) { out_str(2, "compl: the approvals do not rebuild the key (ERR_DCV_KEY_COMMIT_FAILED)\n"); $ret 0; }
-    mem_copy(k2, key, 32);
-    dcv_tier_key(cx, key, rd(st, 64) as ptr, 1, k1);
-    wr(facts, 0, n); wr(facts, 8, ids as int64);
-    $ret 3;
-}
