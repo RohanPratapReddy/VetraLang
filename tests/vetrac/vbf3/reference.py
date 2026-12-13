@@ -257,6 +257,10 @@ def parse(data):
         tables.append(dict(kind=kind, flags=tflags, rows=rows, first_id=first_id, last_id=last_id,
                            row_size=rsize, ncol=ncol, fcol=fcol, nchunk=nchunk, fchunk=fchunk,
                            rpc=rpc, doff=doff, dend=dend, raw=raw, ref_width=refw, hash=t[128:160]))
+        if i < SLOT_COUNT:
+            need(kind == SLOTS[i], "table kind")
+        else:
+            need((kind >> 56) == 5 and tflags & 2, "table kind")
         need(refw in (0, 1, 2, 4), "reference width")
         need(fcol + ncol <= ccount, "column range")
         need(fchunk + nchunk <= kcount, "chunk range")
@@ -270,9 +274,10 @@ def parse(data):
         need(seg >= base, "chunk before blob_base")
         need(seg <= poff and poff + rawlen <= seg + stored, "payload outside its segment")
         chunks.append(dict(table=tb, id=cid, first=frow, rows=crow, seg=seg, payload=poff, stored=stored, raw=rawlen))
-    spans = sorted((c["seg"], c["seg"] + c["stored"]) for c in chunks)
-    for a, b in zip(spans, spans[1:]):
-        need(a[1] <= b[0], "chunks overlap")
+    previous_end = base
+    for c in chunks:
+        need(c["seg"] >= previous_end, "chunks overlap")
+        previous_end = c["seg"] + c["stored"]
     for t in tables:
         mine = chunks[t["fchunk"]:t["fchunk"] + t["nchunk"]]
         need(sum(c["rows"] for c in mine) == t["rows"], "chunk rows do not add up")

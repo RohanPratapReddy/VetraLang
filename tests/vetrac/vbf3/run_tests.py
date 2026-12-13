@@ -9,10 +9,19 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import reference as r
 
 failed = 0
+emitted = []
+emit_dir = sys.argv[2] if len(sys.argv) == 3 and sys.argv[1] == "--emit" else None
+if emit_dir:
+    os.makedirs(emit_dir, exist_ok=True)
 
 
 def expect_refused(name, data, why):
     global failed
+    if emit_dir:
+        fname = "".join(ch if ch.isalpha() else "_" for ch in name) + ".vbf"
+        open(os.path.join(emit_dir, fname), "wb").write(data)
+        emitted.append("%s|%s" % (fname, why))
+        return
     try:
         r.check(data)
     except r.Refusal as e:
@@ -86,6 +95,7 @@ struct_cases = [
     ("chunk before blobs", patched(good, kdo + 24, 64, "<Q"), "chunk before blob_base"),
     ("payload outside segment", patched(good, kdo + 32, struct.unpack_from("<Q", good, kdo + 24)[0] + 8192, "<Q"), "payload outside"),
     ("chunks overlap", patched(good, kdo + 40, struct.unpack_from("<Q", good, kdo + 40)[0] + 64, "<Q"), "chunks overlap"),
+    ("kind of a slot", patched(good, slot0, 7, "<Q"), "table kind"),
     ("rows do not add up", patched(good, kdo + 16, 5, "<I"), "chunk rows"),
     ("chunk of another table", patched(good, kdo + 128, 0, "<I"), "another table"),
 ]
@@ -103,5 +113,9 @@ expect_refused("full hash changed", patched(good, 160, 0, "<B"), "full_hash")
 leaves_a, core_a, full_a = r.recompute_hashes(good, p)
 assert core_a == p["core_hash"] and full_a == p["full_hash"]
 
+if emit_dir:
+    open(os.path.join(emit_dir, "manifest.txt"), "w").write("\n".join(emitted) + "\n")
+    print("wrote %d damaged copies" % len(emitted))
+    sys.exit(0)
 print("vbf3 reference tests:", "FAILED %d" % failed if failed else "all passed (%d cases)" % (len(cases) + len(struct_cases) + 3))
 sys.exit(1 if failed else 0)

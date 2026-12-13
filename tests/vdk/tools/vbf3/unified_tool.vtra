@@ -1,0 +1,137 @@
+# [$sync]: [$all]
+$lang: 6;
+# The tool of the unified container test: joined by run.sh with pbc/shared/container/unified.vtra into one unit.
+#   write <file>   writes the minimal vector with the library (same bytes as tests/vetrac/vbf3/vectors/minimal.vbf)
+#   check <file>   validates a container and its hashes: prints "ok" or "refused: <rule>"
+#   sha <file>     prints the SHA-256 of a file
+$fn: tool_map(int64 n) -> ptr { $var: int64 a <- $sys_call(9, 0, n, 3, 0x4022, 0 - 1, 0); $ret a as ptr; }
+$fn: tool_len(ptr s) -> int64 { $var: int64 n <- 0; $while (load_u8(s + n) != 0) { n <- n + 1; } $ret n; }
+$fn: tool_say(ptr s) -> void { $sys_write(1, s, tool_len(s)); }
+$fn: tool_read(ptr path, ptr buf, int64 cap) -> int64 {
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) { $ret 0 - 1; }
+    $var: int64 n <- 0;
+    $loop {
+        $var: int64 r <- $sys_read(fd, buf + n, cap - n);
+        $if (r <= 0) { $break; }
+        n <- n + r;
+    }
+    $sys_close(fd);
+    $ret n;
+}
+$fn: tool_write(ptr path, ptr data, int64 n) -> bool {
+    $var: int64 fd <- $sys_open(path, 577, 420);
+    $if (fd < 0) { $ret false; }
+    $var: int64 done <- 0;
+    $while (done < n) {
+        $var: int64 r <- $sys_write(fd, data + done, n - done);
+        $if (r <= 0) { $sys_close(fd); $ret false; }
+        done <- done + r;
+    }
+    $sys_close(fd);
+    $ret true;
+}
+$fn: tool_hex(ptr digest) -> void {
+    $var: ptr line <- tool_map(4096);
+    $var: int64 i <- 0;
+    $while (i < 32) {
+        $var: int64 b <- load_u8(digest + i);
+        $var: int64 hi <- b >&s 4;
+        $var: int64 lo <- b & 15;
+        $if (hi < 10) { store_u8(line + i * 2, (48 + hi) as uint8); } $else { store_u8(line + i * 2, (87 + hi) as uint8); }
+        $if (lo < 10) { store_u8(line + i * 2 + 1, (48 + lo) as uint8); } $else { store_u8(line + i * 2 + 1, (87 + lo) as uint8); }
+        i <- i + 1;
+    }
+    store_u8(line + 64, 10);
+    $sys_write(1, line, 65);
+}
+# the decimal numbers of a text such as "16 16 8", into out as 64 bit slots; returns how many
+$fn: tool_numbers(ptr s, ptr out) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 v <- 0;
+    $var: bool in_number <- false;
+    $var: int64 i <- 0;
+    $loop {
+        $var: int64 c <- load_u8(s + i);
+        $if (c >= 48 && c <= 57) { v <- v * 10 + (c - 48); in_number <- true; }
+        $else {
+            $if (in_number) { store_i64(out + n * 8, v); n <- n + 1; v <- 0; in_number <- false; }
+            $if (c == 0) { $break; }
+        }
+        i <- i + 1;
+    }
+    $ret n;
+}
+$fn: tool_columns(ptr w, ptr widths, ptr offsets) -> int64 {
+    $var: ptr a <- tool_map(1024);
+    $var: ptr b <- tool_map(1024);
+    $var: int64 n <- tool_numbers(widths, a);
+    tool_numbers(offsets, b);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 code <- unified_column_add(w, load_i64(a + i * 8), load_i64(b + i * 8));
+        $if (code != 0) { $ret code; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+# the minimal module: module facts (one row) and two type rows; every other table is empty. Returns the file length, or minus the error code.
+$fn: tool_minimal(ptr buf, int64 cap) -> int64 {
+    $var: ptr w <- tool_map(UNIFIED_WRITER_SIZE);
+    $var: ptr scratch <- tool_map(UNIFIED_SCRATCH);
+    $var: ptr rows <- tool_map(4096);
+    $var: int64 code <- unified_writer_start(w, buf, cap, scratch, 20, 32, 4);
+    $if (code != 0) { $ret 0 - code; }
+    # module facts: version 0.0.1, profile release, little endian, pointer width 64, language level 6, no entry, flag library
+    unified_put(rows, 4, 1, 2);
+    unified_put(rows, 8, 1, 1);
+    unified_put(rows, 10, 64, 2);
+    unified_put(rows, 12, 6, 2);
+    unified_put(rows, 20, 1, 4);
+    code <- unified_table_open(w, 0, 32);
+    $if (code != 0) { $ret 0 - code; }
+    code <- tool_columns(w, "16 16 16 8 8 16 16 32 32", "0 2 4 8 9 10 12 16 20");
+    $if (code != 0) { $ret 0 - code; }
+    code <- unified_chunk_add(w, 1, rows, 32);
+    $if (code != 0) { $ret 0 - code; }
+    # types: int of 32 bits, void
+    $var: ptr types <- rows + 64;
+    unified_put(types, 0, 1, 1);
+    unified_put(types, 4, 32, 4);
+    unified_put(types, 16, 9, 1);
+    code <- unified_table_open(w, 2, 16);
+    $if (code != 0) { $ret 0 - code; }
+    code <- tool_columns(w, "8 8 32 32 32", "0 1 4 8 12");
+    $if (code != 0) { $ret 0 - code; }
+    code <- unified_chunk_add(w, 2, types, 32);
+    $if (code != 0) { $ret 0 - code; }
+    code <- unified_close(w, 0x800, UNIFIED_FLAG_LIBRARY);
+    $if (code != 0) { $ret 0 - code; }
+    $ret unified_writer_length(w);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (argc < 3) { tool_say("usage: tool write|check|sha <file>\n"); $ret 2; }
+    $var: ptr command <- (load_i64(argv + 8) as ptr);
+    $var: ptr path <- (load_i64(argv + 16) as ptr);
+    $var: ptr buf <- tool_map(33554432);
+    $var: ptr scratch <- tool_map(UNIFIED_SCRATCH);
+    $if (load_u8(command) == 119) {
+        $var: int64 length <- tool_minimal(buf, 33554432);
+        $if (length <= 0) { tool_say("writer refused: "); tool_say(unified_error_text(0 - length)); tool_say("\n"); $ret 1; }
+        $if (!tool_write(path, buf, length)) { tool_say("cannot write the file\n"); $ret 2; }
+        $ret 0;
+    }
+    $var: int64 n <- tool_read(path, buf, 33554432);
+    $if (n < 0) { tool_say("cannot read the file\n"); $ret 2; }
+    $if (load_u8(command) == 115) {
+        $var: ptr digest <- tool_map(64);
+        unified_sha(scratch, buf, n, digest);
+        tool_hex(digest);
+        $ret 0;
+    }
+    $var: int64 bad <- unified_check(buf, n, scratch);
+    $if (bad == 0) { bad <- unified_verify(buf, n, scratch, tool_map(64)); }
+    $if (bad != 0) { tool_say("refused: "); tool_say(unified_error_text(bad)); tool_say("\n"); $ret 1; }
+    tool_say("ok\n");
+    $ret 0;
+}
