@@ -1,0 +1,84 @@
+# VBF v3 build plan: one container for compl, mvc and pbc
+
+Status: plan, written 2026-12-13. Target format: `.dmp/.vbf/vbf-v3-unified-container.md` (draft of 2026-12-12; decisions 1 to 6 confirmed by the owner). Nothing in this plan is built yet. Nothing here is a measurement; where a size or a speed matters the plan says what to measure.
+
+Today (audited 2026-12-13, see [not-done.md](not-done.md)): compl and mvc write VBF 2.0 and DCVBF 2.0; mvc uses private core section kinds 21 to 24; the reader of pbc accepts major 2 and ignores the minor. No revision 2.1 to 2.4 is implemented anywhere.
+
+## 1. What changes, by file
+
+Line counts are today's, to show size, not effort.
+
+| Role | File | Lines | What changes |
+| :--- | :--- | --: | :--- |
+| **writer** (compl) | `pbc/shared/container/vir.vtra` `vbf_begin`, `vbf_add_function`, `vbf_extra`, `vbf_finish`, `container_hashes` | 2416 | compl links this file from pbc (`compl/vpi.vtra`); the section writer becomes the v3 writer, the 56-byte VIR records become a view over the `GOT` arrays |
+| writer (compl, recovery) | `compl/bytecode/dcvbf.vtra` | 468 | sections 48 to 59 become recovery tables (sub-domain `0004`); feature bit 12 stays |
+| writer (pbc front ends) | `pbc/translate/_from/base/container.vtra` and the language lowerings that call `vbf_begin` | | same writer, through the shared library |
+| writer (mvc) | `mvc/output/container.vtra`, `vbf.vtra` | 1160 | replaced: mvc's own container writer is dropped; mvc fills the shared library from its intermediate form; private kinds 21 to 24 disappear |
+| writer (bootstrap) | `pbc/compile/seed/V1bs/container.vtra`, `seed/v0.0.1/**` | | the seed writes the container that the first compl and pbc read; see decision D2 |
+| **reader** (pbc) | `pbc/compile/reader/container.vtra` (`module_open`), `pbc/shared/container/vir.vtra` (`vbf_check`, `virb_open`, `virb_function`), `pbc/compile/reader/run.vtra` | 108 + | one reader of the preamble, directories and chunks; produces the same VIR the back ends use now |
+| reader (back ends) | `pbc/compile/machine/from_vbf/virb.vtra`, `module.vtra`, `x86_64/linux.vtra` and the other direct writers that read VIR | | only where they touch the section layout; the instruction lowering is unchanged |
+| reader (recovery) | `pbc/shared/container/recovery_core.vtra`, `recovery_tools.vtra`, `compl/bytecode/dcvbf_tools.vtra` | 10468 + | the recovery code reads its sections by kind number; it moves to table lookups. This is the largest single file |
+| reader (executor) | `vdk/vre/vvm/exec/runner/vbf_run.vtra`, `container_run.vtra` | 541 + | read through the shared library |
+| identity and seal | `container_hashes`, `seal` tools, `installer/core/{install,bootstrap}.vtra`, `vre/vlib/_base/ucf`, `vre/operation/registry/view.vtra` | | `core_hash` changes definition (`VBF3core`); every signature and pin over a core hash is recomputed |
+| spec-aligned engine | `compl/bytecode/vbf/vbf_unified_engine.vtra` (2839, "v2.2", not linked by compl) | 2839 | retire it, or make it the v3 verifier (decision D5); the lexer and `vcf` tools stay |
+| tests | `tests/vetrac/compl/vbf/*`, `flow_check.py`, `dcvbf_check.py`, `verify_check.py`, `tests/vdk/tools/mvc/*`, `tests/vdk/tools/pbc/*` | | rewritten against v3; plus the new differential tests of section 4 |
+| docs | `docs/platform/vbf/*`, `docs/platform/dcvbf/*`, `docs/audit/*` | | the draft becomes the normative text; old revision notes are marked superseded |
+
+## 2. Decisions the plan needs (recommended default first)
+
+| # | Question | Recommended |
+| :-: | :--- | :--- |
+| D1 | Transition: does pbc read v2 while v3 is being brought in? | **Yes, until the cutover step; then the v2 reader and writer are deleted.** Writers move to v3 only after every reader reads v3, so no tool ever meets a file it cannot read. The end state is v3 only, as asked |
+| D2 | The bootstrap seed writes which format? | **v2 until the first v3 compl and pbc exist, then the seed is regenerated from a v3 build.** The seed chain (`vcmd/build_compl.sh`, `build_pbc.sh`, `build_mvc.sh`, kept under the ignored `.dmp/.scripts`) must be updated by hand and cannot be committed |
+| D3 | Where does the shared library live? | `vetra/vdk/tools/vetrac/pbc/shared/container/` (compl already links it from there); mvc needs the module added to its own list of units (`mvc/vpi.vtra` and its build script) |
+| D4 | Result dtype of an operation (open item 9 of the draft): a shape item, or in the 24-bit word header? | **In the word header** (the draft's alternative): the word dictionary becomes (operation, flags, result dtype) triples. VIR needs result types and this adds no per-operation column. Measure the size once the writer exists |
+| D5 | `vbf_unified_engine.vtra` | **Retire it** after the shared library passes the vector tests; it describes v2.2, which is superseded |
+| D6 | Which tables may a firmware profile omit (open item 6) | decide with the first mvc firmware build (step F); default: all non-core tables, `GOW`/`GSH` shape tables must stay |
+| D7 | Compression and encryption wrappers in the first cut | **Off.** Segments are plain UVCF; `zstd`/`VLZ`/sealed/encrypted wrappers are added after the plain path is verified |
+
+## 3. Steps, in dependency order
+
+Each step ends with its tests and is committed locally on `staging`; nothing is pushed or merged without the owner's word. Sizes: S about a day, M a few days, L a week or more (an honest guess, not a measurement).
+
+**Step A: close the spec (S).** Settle D4 and D6 in the draft; move it into `docs/platform/vbf/` as the normative v3 text (new numbered files, old ones marked superseded); write the byte-exact test vectors with an independent script (python is allowed in tests): a small module's preamble, directories, one chunk, the three hashes. Exit: a reader written from the text alone can parse the vectors.
+
+**Step B: container core library (L).** New module in `pbc/shared/container/` (Vetra only): preamble and directory records as structures; the one validation pass of section 13 of the draft; the writer (reserve directories, append 64-byte aligned UVCF segments, close and back-patch); `directory_hash`, leaf, `core_hash`, `full_hash`. Tests: round trip; one negative test for every validation rule (count overflow, offset outside the file, misaligned segment, overlapping chunks, id ranges that disagree, unknown required feature, unknown mandatory table); hash vectors from step A.
+
+**Step C: structure tables (M).** `GMT`, `GMI`, `GIT`, `GTT`, `GCT`, `GVT`, `GFT`, `GAT`, `GRA`, `GBH`, `BIND`, and `GNT`, `GDM` as non-core. A mapping from each v2 section to its table, with the visibility column of `EXPT`. Tests: a v2 module read and re-written as v3 keeps every entity, type and constant (compared through a dump).
+
+**Step D: code table `GOT` and the DIT (L).** Shape extraction (operation plus operand pattern, operands as distances, global items and block deltas), module tables `GOW`, `GDK`, `GSH`, `GSO`, per-chunk ranking (`local`, `idx`, `full`, bitsets, checkpoints), the chunk writer that closes early when the local table would pass 254 entries, and the reader with packed 16-byte shape records. Deliverable API: `got_function(cx, f)` that yields the same VIR records the back ends consume today (so back ends do not change). Tests: encode then decode every function of the real corpus (`tests/vetrac/compl/lang/*`, the compiler itself) and compare record by record; random access checks (`value id`, `block`, `escape rank` against a linear walk). Measures to take here, closing open item 7: size against today's `FLOW`, ns per operation, directory validation time.
+
+**Step E: compl writer (M).** `vbf_begin` to `vbf_finish` and `container_hashes` call the library; the recovery emission in `dcvbf.vtra` writes recovery tables (sub-domain `0004`) with feature bit 12. Keep an option to write v2 until the cutover step (D1). Tests: `flow_check.py`, `dcvbf_check.py`, `verify_check.py` ported.
+
+**Step F: pbc reader and back ends (L).** `module_open`, `vbf_check`, `virb_open`, `virb_function` read v3 and fall back to the v2 path by `major` (D1); `from_vbf` and the direct writers keep reading VIR. The recovery code (`recovery_core.vtra`) moves from section kinds to table lookups, file by file. Tests: the existing `run.sh` of `tests/vdk/tools/pbc/reference` and the full compl test list through a v3 container.
+
+**Step G: mvc writer (L).** mvc fills the library from its intermediate form: operations into `GOT` (its IR becomes a view, as the draft says), symbols and attributes into `GVT`/`GFT` and `GAT`, the start-up text and linker script into `GBH` with `GAT` keys, the target facts into `GMT`, the recovery form into real recovery tables (today it is a manifest with no sections). The private kinds 21 to 24 and `mvc/output/container.vtra` are deleted. Decide D6 here. Tests: `tests/vdk/tools/mvc/run_tests.sh` with the output read by the v3 reader.
+
+**Step H: other writers and readers (M).** `pbc/translate/_from/base/container.vtra` and the language lowerings; the executor (`vbf_run.vtra`, `container_run.vtra`); `ucf.vtra`; `registry/view.vtra`; installer; the translational engine fixtures. Each is a small change once the library exists.
+
+**Step I: identity and seal (M).** New hash definitions are live from step B; this step recomputes everything that pins a core hash: seal signatures and test vectors, installer pins, `vdigest`, `vpackage`, the fixed-point check of the bootstrap. Tests: the seal conformance vectors of `tests/vdk/tools/seal`.
+
+**Step J: differential acceptance (M).** The strongest check: for every program of the corpus, `compl` to v2 and to v3, then `pbc` to machine code, and require byte-identical programs; the same for mvc. Then the bootstrap fixed point: the compiler built by the v3 chain equals the compiler built by the next generation of itself.
+
+**Step K: cutover and removal (S).** Make v3 the default and only writer; delete the v2 writer, the v2 reader, `vbf_unified_engine.vtra` (D5) and the private mvc writer; regenerate the seed (D2); update the build scripts and the docs; run the whole test list. Exit: no source file names a v2 section kind.
+
+## 4. Acceptance (done means all of these)
+
+1. compl, mvc and every pbc front end write only v3 (`major 3`, `minor 0`, preamble 192 bytes); a v2 file is refused with a message that says so.
+2. One reader, one writer, in one library, used by all tools; no tool has a private layout.
+3. Byte-identical machine code for the whole corpus against the v2 build (step J), and the bootstrap fixed point holds.
+4. Every validation rule has a failing test; a fuzzed directory never causes an access outside the file.
+5. The numbers the draft left open (open item 7) are measured and written into the spec: size against `FLOW`, ns per operation, validation time, the other tables.
+6. Docs: the draft is the normative text; the superseded revisions are marked; `docs/audit` states what was and was not measured.
+
+## 5. Risks
+
+- **Bootstrap.** The seed chain writes the container that the first compiler reads; changing the format forces a regenerated seed and an updated, uncommitted `.dmp/.scripts` set. Mitigation: D1 and D2, and keeping a v2 path until the first complete v3 build.
+- **`recovery_core.vtra` (10468 lines).** The recovery code assumes section kinds; it is the longest single migration and the likeliest to hide a dependency on byte layout.
+- **Result types.** The shape coding was measured without implicit result types; folding them in changes the size (D4); the plan measures it in step D rather than assuming.
+- **Hash identity.** Every signed or pinned artifact changes at once (step I); do it in one commit series, not piecemeal.
+- **Scale of tests.** Step J compiles the whole corpus twice; with one heavy process at a time this is hours, not minutes.
+
+## 6. First things to do
+
+Steps A and B can start now and change nothing that exists: they add a spec text, a library and its tests. Everything after B depends on it.
