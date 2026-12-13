@@ -82,3 +82,7 @@ Each step ends with its tests and is committed locally on `staging`; nothing is 
 ## 6. First things to do
 
 Steps A and B can start now and change nothing that exists: they add a spec text, a library and its tests. Everything after B depends on it.
+
+## 7. Progress
+
+- **Step A done (2026-12-13).** The draft is now the normative text `docs/platform/vbf/37-v3-unified-container.md`, with ten rulings (section 0) that close the gaps found while writing byte vectors: the four shape tables take slots 12 to 15; chunk rows are a byte run; hash encodings, `payload_offset`, mapped layout and chunk size limits are fixed; D4 (result dtype in the word header) and D6 (firmware profile may omit non-core tables only) are settled. An independent reference writer, reader and validator (`tests/vetrac/vbf3/reference.py`), the vector `vectors/minimal.vbf` with its hashes, and 30 tests (`run_tests.py`: the vector is accepted, every damaged copy is refused for the named rule) are in the repository. Not yet in the vector: SoA and multi-chunk tables, a `GOT` chunk, wrappers; they come with steps B and D.
