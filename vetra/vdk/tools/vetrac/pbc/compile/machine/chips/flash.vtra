@@ -14,25 +14,7 @@ $lang: 6;
 #
 # Never linked or booted.
 
-$fn: chip_flash_given(ptr cx) -> bool { $ret chip_has(cx, "flash.code.origin") || chip_has(cx, "flash.code.size") || chip_has(cx, "flash.data.origin") || chip_has(cx, "flash.data.size"); }
-# whether the constants and strings of a build with code in flash lie in flash too: in every form but that of the ESP8266
 $fn: chip_flash_constants(ptr cx) -> bool { $ret chip_flash(cx) && chip_has(cx, "flash.data.origin"); }
-# once the target and the convention of the chip are known
-$fn: chip_flash_apply(ptr cx) -> void {
-    $if (chip_has(cx, "esp.cache")) { chip_bad_value(cx, "esp.cache", "no value: it belongs to a chip mvc does not build for"); }
-    $if (!chip_flash_given(cx)) { $ret; }
-    $var: bool riscv <- rd(cx, X_TARGET) == TARGET_RISCV32 && chip_is(cx, "startup", "riscv") && (chip_is(cx, "trap", "table") || chip_is(cx, "trap", "direct"));
-    $if (!riscv) { chip_bad_value(cx, "flash.code.origin", "code and constants in flash are written for RV32 (trap table or direct) with the start up code of mvc (esp32c3-flash, esp32c6-flash)"); }
-    $if (!chip_is(cx, "data.load", "loaded") || !chip_is(cx, "boot", "none")) { chip_bad_value(cx, "flash.code.origin", "it goes with data.load: loaded and boot: none, as the boot loader in flash loads the internal memories"); }
-    $var: int64 code <- chip_number(cx, "flash.code.origin");
-    $var: int64 data <- chip_number(cx, "flash.data.origin");
-    $if (chip_number(cx, "flash.code.size") == 0 || (code & 3) != 0) { chip_bad_value(cx, "flash.code.origin", "a multiple of 4, with a size that is not 0"); }
-    # the constants are the first segment of the image, behind its header of 24 bytes and the 8 bytes of the segment
-    $if (chip_number(cx, "flash.data.size") < 256 || (data & 0xffff) != 32) { chip_bad_value(cx, "flash.data.origin", "32 bytes past a multiple of 64 KiB, where the first segment of an image lies in its page, with room for the 256 bytes of the application description"); }
-    wr(cx, X_CHIP_FLASH, 1);
-}
-
-# ---- sections of functions --------------------------------------------------------------------------------------------------------------
 $fn: name_begins(ptr text, ptr stem) -> bool {
     $var: int64 i <- 0;
     $while (byte_at(stem, i) != 0) {

@@ -88,7 +88,7 @@ chain. The refusal reason of a chain names the failing rule instead of one gener
 Not ported yet: the trust file (`policy/store_syntax`, `policy/store`; the typed packages read none), the `seal` and `keys` commands and a
 program with a main. So the 103 and 79 check suites still run against the seed units only.
 
-Seed suites run again on 2026-12-04 (`run_seal_tests.sh`, `vre`, `mvc` and `vtra_lower` skipped): 58 of 58, 103 of 103, command line 78
+Seed suites run again on 2026-12-04 (`run_seal_tests.sh`, `vre`, `mvc` and `pbc` skipped): 58 of 58, 103 of 103, command line 78
 of 79. The failing check expects `vetra keys init` to refuse; since commit 31af4e55e it is forwarded to `vetra_key`. **Do not run
 `run_command_tests.sh` as it stands:** that check names no `--root`, so the run created a test installation key under the default root
 (`/opt/vetra/vetra/vdk/tools/vetrac/seal/key/`, 2026-12-04 01:33 UTC; `/opt/vetra` did not exist before). It is left in place for the

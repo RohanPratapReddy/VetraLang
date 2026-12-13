@@ -16,19 +16,19 @@ Refused with `error[moved_to_pbc]`: `-S`, `-c`, `--link`, `-T`, `--pic`, `--gc-s
 ## What was run on 2026-12-13
 
 - mvc built from the trimmed sources with compl and pbc (`build_mvc.sh`, whole chain, two programs byte identical, plus the container of its own unit).
-- `mvc build` of a program returning 7 wrote a 97 KB container; `vtra_lower build` of it gave a program that returned 7. `-S`, `-c`, `--link`, `--ld=x`, `--pic`, `-T` and `run` each printed the `moved_to_pbc` error. `nano-debug` printed its findings count and said nothing was run.
+- `mvc build` of a program returning 7 wrote a 97 KB container; `pbc build` of it gave a program that returned 7. `-S`, `-c`, `--link`, `--ld=x`, `--pic`, `-T` and `run` each printed the `moved_to_pbc` error. `nano-debug` printed its findings count and said nothing was run.
 - Development build: 145,976 byte program; production: 9,016 bytes.
 - The 636 refusal cases (`tests/vdk/tools/mvc/refuse`) were run against the new mvc with the old runner's flags: 222 passed, 414 failed. 106 of the failures print `unmarked_function` (the cases carry no `# [$sync]: [$all]` tag, which the runner does not add); many others name targets (`armv4t`, `avr`, `avrrc`, ...) that mvc refused before this pass (`moved_to_vbf_asm`). Which of the 414 the pass caused was not separated. 20 cases that name a removed option were moved out.
 
 ## Tests (`tests/vdk/tools/mvc`)
 
-64 programs in `run/`, 7 in `compare/`, 616 refusal cases, `link/` (two scripts: `library_images.sh`, `script_layout.sh`) and the helpers `differential.py`, `fuzz.py`, `traps.py`, `subset.sh`, `bootstrap.sh`. All now build with `mvc build` and make the program with `vtra_lower build`. Not one of them was run through `run_tests.sh` in this pass. `bootstrap.sh` still describes the old chain (compl core built by mvc) and was not changed.
+64 programs in `run/`, 7 in `compare/`, 616 refusal cases, `link/` (two scripts: `library_images.sh`, `script_layout.sh`) and the helpers `differential.py`, `fuzz.py`, `traps.py`, `subset.sh`, `bootstrap.sh`. All now build with `mvc build` and make the program with `pbc build`. Not one of them was run through `run_tests.sh` in this pass. `bootstrap.sh` still describes the old chain (compl core built by mvc) and was not changed.
 
 ## Structure
 
 `common`, `front` (lexer, syntax, tags, types, floating, changes), `middle` (borrow, hooks, marks, tasks, generators, findings, nano, ...), `library` (core, development, devices, kernel, rtos, user), `chip`, `output` (`container`, `vbf`, `artifact`), `command`. 14,937 lines under `mvc/*/`. `middle/inference.vtra` is another session's untracked file.
 
-The unit of mvc still names pbc modules: the machine back ends, `pbc/compile/machine/common/*`, the image writers, the linker and the address patchers (`mvc/vpi.vtra`, `mvc/output/vpi.vtra`). They are dead code in the mvc program and are needed by `vtra_lower`, which is built from this same unit; see [not-done.md](not-done.md) for what splitting them out takes.
+The unit of mvc names no machine back end any more: its own files, `pbc/shared/machine_description/build_context.vtra` (what the files share with the back ends), `sha256` and `chip_description`. The back ends that read mvc's intermediate form belong to the pbc program (`pbc/command/vpi.vtra`, tag `native`).
 
 ## Not known
 

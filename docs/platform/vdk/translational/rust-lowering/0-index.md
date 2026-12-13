@@ -20,7 +20,7 @@
 
 | Component | What was seen |
 | :--- | :--- |
-| `vetra/vdk/tools/vetrac/translational/core.vtra` | a stub bridge: `translate_foreign_to_vbf` returns success for any non-empty text and emits only one `0x04` word; `compile_foreign_unit` returns the single byte `0xC3`; no Rust front end |
+| `vetra/vdk/tools/vetrac/pbc/translate/core.vtra` | a stub bridge: `translate_foreign_to_vbf` returns success for any non-empty text and emits only one `0x04` word; `compile_foreign_unit` returns the single byte `0xC3`; no Rust front end |
 | `vetra/vdk/tools/vetrac/compl/bytecode/compiler.vtra` | compiles **Vetra** source; its VBF writer states that it writes sections `META` and `VIRB` (kind 21, provisional) "until the SSA FLOW form exists"; feature constants include `EH`, `ATOMIC`, `VECTOR`, `DCV`. No `PGLM`, `FTYP` or `FRIT` writer was found by text search |
 | Rust-related library sources | Vetra-written parity libraries such as `_base/container/ds/polyglot/rust_go_std.vtra` and `_base/algorithm/polyglot/rust_iter_slice.vtra`; their equivalence with Rust was not tested here |
 

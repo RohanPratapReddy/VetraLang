@@ -14,7 +14,7 @@ Upper 32 bits: classifier and header. Lower 32 bits: payload or index. Payloads 
 
 This set follows the framing, header fields, operand templates and record shapes of the C and C++ set ([`../c-and-cpp-lowering/9-vbf-and-dcvbf-emission-and-source-maps.md`](../c-and-cpp-lowering/9-vbf-and-dcvbf-emission-and-source-maps.md) Sections 9.1 to 9.6 and 9.8) so that a later shared scheme renumbers both by replacing one half word. The disagreements between documents recorded there (D1 to D12) apply here unchanged. The byte form is what current tools read; the word form is derived from the same functions by the deterministic transcoding of that Section 9.8.
 
-One further disagreement, also recorded as RSX-07 in the Rust set: `lower_foreign_0x04_word` in `vetra/vdk/tools/vetrac/translational/core.vtra` places the language at word bit 44, the header table at bits 47:42. This set follows the table.
+One further disagreement, also recorded as RSX-07 in the Rust set: `lower_foreign_0x04_word` in `vetra/vdk/tools/vetrac/pbc/translate/core.vtra` places the language at word bit 44, the header table at bits 47:42. This set follows the table.
 
 ## 14.2 Classifiers
 

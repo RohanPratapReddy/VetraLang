@@ -1,6 +1,6 @@
 #!/bin/sh
-# Tests of mvc. Usage: sh run_tests.sh [mvc [vtra_lower]]  (without an argument mvc is built with compl and pbc; vtra_lower is the program of
-# translational/_from/build_lowering.sh, by default $VETRA_ROOT/bin/vtra_lower). mvc writes the VBF container only: programs are made from it by vtra_lower.
+# Tests of mvc. Usage: sh run_tests.sh [mvc [pbc]]  (without an argument mvc is built with compl and pbc; pbc is the program of
+# vcmd/build_compl.sh (it builds the whole pbc beside compl), by default $VETRA_ROOT/bin/pbc). mvc writes the VBF container only: programs are made from it by pbc.
 # Runs only user space programs it builds itself; scratch lies under $TMPDIR, which must be set.
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -23,11 +23,11 @@ else
     MVC=$W/mvc
 fi
 
-LOWER=${2:-${VETRA_ROOT:-$HERE/../../../..}/bin/vtra_lower}
-[ -x "$LOWER" ] || { echo "run_tests.sh: no vtra_lower at $LOWER (build it with translational/_from/build_lowering.sh)"; exit 1; }
+LOWER=${2:-${VETRA_ROOT:-$HERE/../../../..}/bin/pbc}
+[ -x "$LOWER" ] || { echo "run_tests.sh: no pbc at $LOWER (vcmd/build_compl.sh builds it beside compl)"; exit 1; }
 # of the words of a flags line, those that name the target of the program: the rest are for mvc
 lower_flags() { for w in $1; do case $w in --target=*|--chip=*) printf '%s ' "$w" ;; esac; done; }
-# the program of a source: mvc writes the container, vtra_lower makes the program
+# the program of a source: mvc writes the container, pbc makes the program
 make_program() { # source output flags [objects]
     _src=$1; _out=$2; _flags=$3; shift 3
     "$MVC" build $_flags "$_src" -o "$_out.vbf" || return 1

@@ -1,238 +1,4 @@
 # [$sync]: [$all]
-# ============================================================================
-# SECTION: exact decimal to binary floating point
-# ============================================================================
-# compl: exact decimal to binary floating point (round to nearest even) with arbitrary-precision integers.
-# A number is an array of 32-bit limbs held in 64-bit words, least significant first; word FL_LIMBS holds the used length.
-$const: int64 FL_LIMBS <- 160;
-$const: int64 C_FSCR <- 144;
-$const: int64 FL_DIGITS <- 780;
-
-$fn: bn_at(ptr cx, int64 which) -> ptr {
-    $var: ptr s <- rd(cx, C_FSCR) as ptr;
-    $if (s as int64 == 0) { s <- perm_alloc(cx, 4 * (FL_LIMBS + 1) * 8); wr(cx, C_FSCR, s as int64); }
-    $ret s + which * (FL_LIMBS + 1) * 8;
-}
-$fn: bn_clear(ptr b) -> void { wr(b, FL_LIMBS * 8, 0); }
-$fn: bn_len(ptr b) -> int64 { $ret rd(b, FL_LIMBS * 8); }
-$fn: bn_trim(ptr b) -> void {
-    $var: int64 n <- bn_len(b);
-    $while (n > 0 && rd(b, (n - 1) * 8) == 0) { n <- n - 1; }
-    wr(b, FL_LIMBS * 8, n);
-}
-$fn: bn_is_zero(ptr b) -> bool { $ret bn_len(b) == 0; }
-# b = b * m + add  (m below 2^32)
-$fn: bn_mul_small(ptr b, uint64 m, uint64 add) -> void {
-    $var: uint64 carry <- add;
-    $var: int64 i <- 0;
-    $var: int64 n <- bn_len(b);
-    $while (i < n) {
-        $var: uint64 t <- (rd(b, i * 8) as uint64) * m + carry;
-        wr(b, i * 8, (t & 0xFFFFFFFF) as int64);
-        carry <- t >&s 32;
-        i <- i + 1;
-    }
-    $if (carry != 0) {
-        $if (n < FL_LIMBS) { wr(b, n * 8, carry as int64); wr(b, FL_LIMBS * 8, n + 1); }
-    }
-}
-$fn: bn_bitlen(ptr b) -> int64 {
-    $var: int64 n <- bn_len(b);
-    $if (n == 0) { $ret 0; }
-    $var: uint64 top <- rd(b, (n - 1) * 8) as uint64;
-    $var: int64 k <- 0;
-    $while (top != 0) { top <- top >&s 1; k <- k + 1; }
-    $ret (n - 1) * 32 + k;
-}
-$fn: bn_bit(ptr b, int64 i) -> int64 {
-    $if (i < 0) { $ret 0; }
-    $var: int64 w <- i / 32;
-    $if (w >= bn_len(b)) { $ret 0; }
-    $ret (rd(b, w * 8) >&s (i % 32)) & 1;
-}
-# any bit set below position i
-$fn: bn_any_below(ptr b, int64 i) -> bool {
-    $if (i <= 0) { $ret false; }
-    $var: int64 w <- i / 32;
-    $var: int64 k <- 0;
-    $while (k < w && k < bn_len(b)) { $if (rd(b, k * 8) != 0) { $ret true; } k <- k + 1; }
-    $if (w < bn_len(b)) {
-        $var: int64 mask <- (1 <&s (i % 32)) - 1;
-        $if ((rd(b, w * 8) & mask) != 0) { $ret true; }
-    }
-    $ret false;
-}
-$fn: bn_shl(ptr b, int64 s) -> void {
-    $if (bn_len(b) == 0 || s == 0) { $ret; }
-    $var: int64 ws <- s / 32;
-    $var: int64 bs <- s % 32;
-    $var: int64 n <- bn_len(b);
-    $var: int64 z <- n;
-    $while (z <= n + ws + 1 && z < FL_LIMBS) { wr(b, z * 8, 0); z <- z + 1; }
-    $var: int64 i <- n - 1;
-    $while (i >= 0) {
-        $var: uint64 v <- (rd(b, i * 8) as uint64) <&s bs;
-        $if (i + ws + 1 < FL_LIMBS) { wr(b, (i + ws + 1) * 8, rd(b, (i + ws + 1) * 8) | (v >&s 32) as int64); }
-        $if (i + ws < FL_LIMBS) { wr(b, (i + ws) * 8, (v & 0xFFFFFFFF) as int64); }
-        i <- i - 1;
-    }
-    $var: int64 k <- 0;
-    $while (k < ws) { wr(b, k * 8, 0); k <- k + 1; }
-    $var: int64 nl <- n + ws + 1;
-    $if (nl > FL_LIMBS) { nl <- FL_LIMBS; }
-    wr(b, FL_LIMBS * 8, nl);
-    bn_trim(b);
-}
-$fn: bn_cmp(ptr a, ptr b) -> int64 {
-    $var: int64 na <- bn_len(a);
-    $var: int64 nb <- bn_len(b);
-    $if (na != nb) { $if (na > nb) { $ret 1; } $ret 0 - 1; }
-    $var: int64 i <- na - 1;
-    $while (i >= 0) {
-        $var: int64 x <- rd(a, i * 8);
-        $var: int64 y <- rd(b, i * 8);
-        $if (x != y) { $if (x > y) { $ret 1; } $ret 0 - 1; }
-        i <- i - 1;
-    }
-    $ret 0;
-}
-# a = a - b (a >= b)
-$fn: bn_sub(ptr a, ptr b) -> void {
-    $var: int64 borrow <- 0;
-    $var: int64 i <- 0;
-    $var: int64 n <- bn_len(a);
-    $while (i < n) {
-        $var: int64 x <- rd(a, i * 8) - borrow;
-        $var: int64 y <- 0;
-        $if (i < bn_len(b)) { y <- rd(b, i * 8); }
-        $if (x < y) { x <- x + 4294967296; borrow <- 1; } $else { borrow <- 0; }
-        wr(a, i * 8, x - y);
-        i <- i + 1;
-    }
-    bn_trim(a);
-}
-$fn: bn_set_bit(ptr b, int64 i) -> void {
-    $var: int64 w <- i / 32;
-    $var: int64 k <- bn_len(b);
-    $while (k <= w && k < FL_LIMBS) { wr(b, k * 8, 0); k <- k + 1; }
-    $if (w >= FL_LIMBS) { $ret; }
-    wr(b, w * 8, rd(b, w * 8) | (1 <&s (i % 32)));
-    $if (w + 1 > bn_len(b)) { wr(b, FL_LIMBS * 8, w + 1); }
-}
-# r = r << 1 | bit
-$fn: bn_shl1_or(ptr r, int64 bit) -> void {
-    $if (bn_len(r) == 0) { $if (bit == 0) { $ret; } wr(r, 0, 1); wr(r, FL_LIMBS * 8, 1); $ret; }
-    bn_mul_small(r, 2, bit as uint64);
-}
-# q = n / d, r = n mod d (bit serial)
-$fn: bn_divmod(ptr n, ptr d, ptr q, ptr r) -> void {
-    bn_clear(q); bn_clear(r);
-    $var: int64 i <- bn_bitlen(n) - 1;
-    $while (i >= 0) {
-        bn_shl1_or(r, bn_bit(n, i));
-        $if (bn_cmp(r, d) >= 0) { bn_sub(r, d); bn_set_bit(q, i); }
-        i <- i - 1;
-    }
-    bn_trim(q);
-}
-
-# the bits of the float with value v * 2^-sh (v a bignum, sticky = nonzero bits below v), format 64 or 32; the sign is added by the caller
-$fn: fl_pack(ptr v, int64 sh, int64 sticky, int64 fmt) -> int64 {
-    $var: int64 L <- bn_bitlen(v);
-    $if (L == 0) { $ret 0; }
-    $var: int64 p <- 53;
-    $var: int64 emin <- -1022;
-    $var: int64 emax <- 1023;
-    $var: int64 bias <- 1023;
-    $if (fmt == 32) { p <- 24; emin <- -126; emax <- 127; bias <- 127; }
-    $var: int64 e <- L - 1 - sh;
-    $var: int64 nb <- p;
-    $if (e < emin) { nb <- p - (emin - e); }
-    $if (nb < 0) { $ret 0; }
-    $var: int64 kept <- 0;
-    $var: int64 i <- 0;
-    $while (i < nb) { kept <- (kept <&s 1) | bn_bit(v, L - 1 - i); i <- i + 1; }
-    $var: int64 rb <- bn_bit(v, L - 1 - nb);
-    $var: int64 rest <- sticky;
-    $if (bn_any_below(v, L - 1 - nb)) { rest <- 1; }
-    $if (rb == 1 && (rest == 1 || (kept & 1) == 1)) { kept <- kept + 1; }
-    $if (e < emin) { $ret kept; }
-    $if (kept == (1 <&s p)) { kept <- 1 <&s (p - 1); e <- e + 1; }
-    $if (e > emax) { $ret ((2 * bias + 1) <&s (p - 1)); }
-    $ret ((e + bias) <&s (p - 1)) | (kept - (1 <&s (p - 1)));
-}
-
-$fn: fl_inf(int64 fmt) -> int64 { $if (fmt == 32) { $ret 255 <&s 23; } $ret 2047 <&s 52; }
-
-# decimal text (digits, '_', one '.', optional exponent) to bits; text covers the number only, no sign and no suffix
-$fn: dec_to_float_bits(ptr cx, ptr s, int64 n, int64 fmt) -> int64 {
-    $var: ptr N <- bn_at(cx, 0);
-    bn_clear(N);
-    $var: int64 nd <- 0;
-    $var: int64 fe <- 0;
-    $var: int64 drop_int <- 0;
-    $var: int64 after <- 0;
-    $var: int64 sticky_dig <- 0;
-    $var: int64 ex <- 0;
-    $var: int64 i <- 0;
-    $while (i < n) {
-        $var: int64 c <- load_u8(s + i);
-        $if (c == 46) { after <- 1; }
-        $else $if (c == 101 || c == 69) {
-            $var: int64 sg <- 1;
-            i <- i + 1;
-            $if (i < n && load_u8(s + i) == 45) { sg <- 0 - 1; i <- i + 1; }
-            $else $if (i < n && load_u8(s + i) == 43) { i <- i + 1; }
-            $while (i < n) {
-                $var: int64 dd <- load_u8(s + i) - 48;
-                $if (dd >= 0 && dd <= 9 && ex < 100000) { ex <- ex * 10 + dd; }
-                i <- i + 1;
-            }
-            ex <- ex * sg;
-            $break;
-        }
-        $else $if (c >= 48 && c <= 57) {
-            $var: int64 d <- c - 48;
-            $if (nd == 0 && d == 0) { $if (after == 1) { fe <- fe + 1; } }
-            $else $if (nd >= FL_DIGITS) {
-                $if (d != 0) { sticky_dig <- 1; }
-                $if (after == 0) { drop_int <- drop_int + 1; }
-            } $else {
-                bn_mul_small(N, 10, d as uint64);
-                nd <- nd + 1;
-                $if (after == 1) { fe <- fe + 1; }
-            }
-        }
-        i <- i + 1;
-    }
-    $if (bn_is_zero(N)) { $ret 0; }
-    $if (sticky_dig == 1) { bn_mul_small(N, 10, 1); nd <- nd + 1; drop_int <- drop_int - 1; }
-    $var: int64 e10 <- ex - fe + drop_int;
-    $if (nd + e10 > 310) { $ret fl_inf(fmt); }
-    $if (nd + e10 < -330) { $ret 0; }
-    $if (e10 >= 0) {
-        $var: int64 k <- e10;
-        $while (k >= 9) { bn_mul_small(N, 1000000000, 0); k <- k - 9; }
-        $while (k > 0) { bn_mul_small(N, 10, 0); k <- k - 1; }
-        $ret fl_pack(N, 0, 0, fmt);
-    }
-    $var: ptr D <- bn_at(cx, 1);
-    bn_clear(D); wr(D, 0, 1); wr(D, FL_LIMBS * 8, 1);
-    $var: int64 kk <- 0 - e10;
-    $while (kk >= 9) { bn_mul_small(D, 1000000000, 0); kk <- kk - 9; }
-    $while (kk > 0) { bn_mul_small(D, 10, 0); kk <- kk - 1; }
-    $var: int64 sft <- bn_bitlen(D) - bn_bitlen(N) + 66;
-    $if (sft < 0) { sft <- 0; }
-    bn_shl(N, sft);
-    $var: ptr Q <- bn_at(cx, 2);
-    $var: ptr R <- bn_at(cx, 3);
-    bn_divmod(N, D, Q, R);
-    $var: int64 st <- 0;
-    $if (!bn_is_zero(R)) { st <- 1; }
-    $ret fl_pack(Q, sft, st, fmt);
-}
-
-# an integer (as a signed 64-bit value) to float bits
 $fn: int_to_float_bits(ptr cx, int64 v, int64 fmt) -> int64 {
     $var: ptr N <- bn_at(cx, 0);
     bn_clear(N);
@@ -304,17 +70,7 @@ $fn: op1(int64 a) -> int64 { $ret a; }
 $fn: op2(int64 a, int64 b) -> int64 { $ret a | (b <&s 8); }
 $fn: op3(int64 a, int64 b, int64 c) -> int64 { $ret a | (b <&s 8) | (c <&s 16); }
 
-$fn: is_digit(int64 c) -> bool { $ret c >= 48 && c <= 57; }
 $fn: is_hex(int64 c) -> bool { $ret (c >= 48 && c <= 57) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70); }
-$fn: is_alpha(int64 c) -> bool { $ret (c >= 97 && c <= 122) || (c >= 65 && c <= 90); }
-$fn: is_idstart(int64 c) -> bool { $ret is_alpha(c) || c == 95; }
-$fn: is_idchar(int64 c) -> bool { $ret is_alpha(c) || c == 95 || (c >= 48 && c <= 57); }
-$fn: hex_val(int64 c) -> int64 {
-    $if (c >= 48 && c <= 57) { $ret c - 48; }
-    $if (c >= 97 && c <= 102) { $ret c - 87; }
-    $ret c - 55;
-}
-
 $fn: lex_at(ptr cx, int64 off) -> int64 {
     $var: int64 p <- rd(cx, L_POS) + off;
     $if (p >= rd(cx, C_SRC_END) - rd(cx, C_SRC)) { $ret 0; }
@@ -916,48 +672,10 @@ $fn: tok_is_word(ptr cx, ptr lit) -> bool {
     $ret name_is(tok_ptr(cx), tok_len(cx), lit);
 }
 
-# ============================================================================
-# SECTION: types (was types.vtra)
-# ============================================================================
-# compl: types. A type is a small integer. Primitive ids are fixed; user types start at T_USER.
-$const: int64 T_VOID <- 0;
-$const: int64 T_BOOL <- 1;
-$const: int64 T_I8 <- 2;
-$const: int64 T_I16 <- 3;
-$const: int64 T_I32 <- 4;
-$const: int64 T_I64 <- 5;
-$const: int64 T_U8 <- 6;
-$const: int64 T_U16 <- 7;
-$const: int64 T_U32 <- 8;
-$const: int64 T_U64 <- 9;
-$const: int64 T_F32 <- 10;
-$const: int64 T_F64 <- 11;
-$const: int64 T_PTR <- 12;
 $const: int64 T_ILIT <- 13;
-$const: int64 T_NEVER <- 14;
 $const: int64 T_ERR <- 15;
 $const: int64 T_SLIT <- 16;
 $const: int64 T_FLIT <- 17;
-$const: int64 T_USER <- 32;
-
-$fn: ty_is_int(int64 t) -> bool { $ret t >= T_I8 && t <= T_U64; }
-$fn: ty_is_signed(int64 t) -> bool { $ret t >= T_I8 && t <= T_I64; }
-$fn: ty_is_unsigned(int64 t) -> bool { $ret t >= T_U8 && t <= T_U64; }
-$fn: ty_is_float(int64 t) -> bool { $ret t == T_F32 || t == T_F64; }
-$fn: ty_bits(int64 t) -> int64 {
-    $match (t) {
-        1 => { $ret 8; }
-        2 => { $ret 8; }
-        6 => { $ret 8; }
-        3 => { $ret 16; }
-        7 => { $ret 16; }
-        4 => { $ret 32; }
-        8 => { $ret 32; }
-        10 => { $ret 32; }
-        _ => { $ret 64; }
-    }
-    $ret 64;
-}
 $fn: ty_size(int64 t) -> int64 { $ret ty_bits(t) / 8; }
 
 # the dtype names of the conventions (the documented aliases included); -1 when the name is not a type
@@ -1034,36 +752,11 @@ $fn: ty_normalize(int64 t, int64 v) -> int64 {
     $ret v;
 }
 
-# ---- the user type table ---------------------------------------------------------------------------
-# record (96 bytes) at id * 96 (64 body offset, 72 state 0 pending 1 in progress 2 complete): 0 kind, 8 size, 16 align, 24 name ptr, 32 name len, 40 a, 48 b, 56 c
-# struct: a = fields (48-byte entries: name ptr, len, type, offset, attr flags), b = count; 176 is the element count + 1 of a tuple type (0 for any other type)
-# enum: a = underlying type, b = variants (32-byte entries: name ptr, len, value), c = count
-# array: a = element type, b = count; reference: a = pointee, b = 1 when mutable
-$const: int64 TK_PRIM <- 0;
-$const: int64 TK_STRUCT <- 1;
-$const: int64 TK_ENUM <- 2;
-$const: int64 TK_ARRAY <- 3;
 $const: int64 TK_REF <- 4;
 $const: int64 TK_VAR <- 5;
-$const: int64 TK_TRAIT <- 6;
-$const: int64 TK_ALIAS <- 7;
 $const: int64 TK_FNPTR <- 8;
-$const: int64 Y_TYPES <- 1400;
-$const: int64 Y_NTYPES <- 1408;
-$const: int64 MAX_TYPES <- 16384;
-$const: int64 TY_REC <- 192;
-# 0, or for a slice type for reading only ("&[T]" written inside another type) the slice type it was made of
 $const: int64 TY_READS <- 184;
 
-$fn: tyt_init(ptr cx) -> void {
-    wr(cx, Y_TYPES, arena_alloc(cx, MAX_TYPES * TY_REC) as int64);
-    wr(cx, Y_NTYPES, T_USER);
-}
-$fn: ty_rec(ptr cx, int64 t) -> ptr { $ret (rd(cx, Y_TYPES) + t * TY_REC) as ptr; }
-$fn: ty_kind(ptr cx, int64 t) -> int64 {
-    $if (t < T_USER) { $ret TK_PRIM; }
-    $ret rd(ty_rec(cx, t), 0);
-}
 $fn: ty_new(ptr cx, int64 kind, ptr name, int64 len) -> int64 {
     $var: int64 id <- rd(cx, Y_NTYPES);
     $if (id >= MAX_TYPES) { fatal(cx, "too many types", 14); }
@@ -1072,114 +765,11 @@ $fn: ty_new(ptr cx, int64 kind, ptr name, int64 len) -> int64 {
     wr(cx, Y_NTYPES, id + 1);
     $ret id;
 }
-# a struct or enum by name; -1 when there is none
-$fn: ty_find_mod(ptr cx, ptr name, int64 len, int64 mod) -> int64 {
-    # walked by stride: the name length decides before anything else is read
-    $var: int64 i <- T_USER;
-    $var: int64 n <- rd(cx, Y_NTYPES);
-    $var: ptr r <- ty_rec(cx, i);
-    $while (i < n) {
-        $if (load_i64(r + 32) == len) {
-            $var: int64 k <- load_i64(r);
-            $if ((k == TK_STRUCT || k == TK_ENUM || k == TK_ALIAS) && load_i64(r + 80) == mod && mem_eq(load_i64(r + 24) as ptr, name, len)) {
-                $if (k == TK_ALIAS) { $ret load_i64(r + 40); }
-                $ret i;
-            }
-        }
-        r <- r + TY_REC;
-        i <- i + 1;
-    }
-    $ret -1;
-}
-# a name that a module does not define itself but imports from another (a package facade re-exports what it imports): kind 0 function, 1 type, 2 constant, 3 trait
-$fn: find_in_mod(ptr cx, int64 kind, ptr name, int64 len, int64 mod) -> int64 {
-    $if (kind == 0) { $ret fn_find_mod(cx, name, len, mod); }
-    $if (kind == 1) { $ret ty_find_mod(cx, name, len, mod); }
-    $if (kind == 2) { $ret const_find_mod(cx, name, len, mod); }
-    $ret ty_find_trait_mod(cx, name, len, mod);
-}
-# Name lookups walk the imports of one module and the constants of one name; both tables only grow, so each keeps chains that a lookup brings up to
-# date: [0] records indexed, then the chain heads and tails (record + 1) and the next link (record + 1) of every record.
-$const: int64 C_IMPIDX <- 1472;
-$const: int64 C_CONSTIDX <- 1480;
-$const: int64 CONST_BUCKETS <- 65536;
-$fn: chain_add(ptr x, int64 buckets, int64 b, int64 i) -> void {
-    $var: ptr tail <- x + 8 + buckets * 8 + b * 8;
-    $var: int64 last <- load_i64(tail);
-    $if (last == 0) { store_i64(x + 8 + b * 8, i + 1); } $else { store_i64(x + 8 + buckets * 16 + (last - 1) * 8, i + 1); }
-    store_i64(tail, i + 1);
-}
-# the first import record of module mod, and the one after record i: in record order, -1 at the end
-$fn: imp_first(ptr cx, int64 mod) -> int64 {
-    $var: ptr x <- rd(cx, C_IMPIDX) as ptr;
-    $var: int64 i <- load_i64(x);
-    $while (i < rd(cx, M_NIMPORTS)) { chain_add(x, MAX_MODULES, rd(imp_rec(cx, i), 0), i); i <- i + 1; }
-    store_i64(x, i);
-    $ret load_i64(x + 8 + mod * 8) - 1;
-}
-$fn: imp_next(ptr cx, int64 i) -> int64 { $ret load_i64(rd(cx, C_IMPIDX) as ptr + 8 + MAX_MODULES * 16 + i * 8) - 1; }
-# the modules already searched in one lookup: (lookup number * 8 + depth) for each module
-$fn: reexport_seen(ptr cx, int64 mod, int64 depth) -> bool {
-    $if (rd(cx, C_SEEN) == 0) { wr(cx, C_SEEN, perm_alloc(cx, MAX_MODULES * 8) as int64); }
-    $var: ptr slot <- rd(cx, C_SEEN) as ptr + mod * 8;
-    $var: int64 have <- load_i64(slot);
-    $if (have / 8 == rd(cx, C_LOOKUP) && have % 8 <= depth) { $ret true; }
-    store_i64(slot, rd(cx, C_LOOKUP) * 8 + depth);
-    $ret false;
-}
-$fn: find_reexported(ptr cx, int64 kind, ptr name, int64 len, int64 mod, int64 depth) -> int64 {
-    $if (depth >= 4) { $ret 0 - 1; }
-    $if (depth == 0) { wr(cx, C_LOOKUP, rd(cx, C_LOOKUP) + 1); }
-    $var: int64 i <- imp_first(cx, mod);
-    $while (i >= 0) {
-        $var: ptr e <- imp_rec(cx, i);
-        $if (rd(e, 32) == 1 || (rd(e, 16) == len && mem_eq(rd(e, 8) as ptr, name, len))) {
-            $var: int64 to <- rd(e, 24);
-            $if (!reexport_seen(cx, to, depth)) {
-                $var: int64 f <- find_in_mod(cx, kind, name, len, to);
-                $if (f >= 0) { $ret f; }
-                f <- find_reexported(cx, kind, name, len, to, depth + 1);
-                $if (f >= 0) { $ret f; }
-            }
-        }
-        i <- imp_next(cx, i);
-    }
-    $ret 0 - 1;
-}
-$fn: ty_find_named(ptr cx, ptr name, int64 len) -> int64 {
-    $var: int64 m <- rd(cx, P_MOD);
-    $var: int64 f <- ty_find_mod(cx, name, len, m);
-    $if (f >= 0) { $ret f; }
-    $var: int64 i <- imp_first(cx, m);
-    $while (i >= 0) {
-        $var: ptr e <- imp_rec(cx, i);
-        $if (rd(e, 32) == 1 || (rd(e, 16) == len && mem_eq(rd(e, 8) as ptr, name, len))) {
-            f <- ty_find_mod(cx, name, len, rd(e, 24));
-            $if (f >= 0) { $ret f; }
-            f <- find_reexported(cx, 1, name, len, rd(e, 24), 0);
-            $if (f >= 0) { $ret f; }
-        }
-        i <- imp_next(cx, i);
-    }
-    $var: int64 pm <- rd(cx, P_PRELUDE);
-    $if (pm >= 0 && pm != m) { $ret ty_find_mod(cx, name, len, pm); }
-    $ret -1;
-}
 $fn: ty_is_ref(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_REF; }
 $fn: ty_is_struct(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_STRUCT; }
 $fn: ty_is_enum(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_ENUM && rd(ty_rec(cx, t), 88) == 0; }
 $fn: ty_is_array(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_ARRAY; }
-# aggregates are held in memory and travel as an address
-$fn: ty_is_tagged(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_ENUM && rd(ty_rec(cx, t), 88) == 1; }
-$fn: ty_is_aggr(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_STRUCT || ty_kind(cx, t) == TK_ARRAY || ty_is_tagged(cx, t); }
 $fn: ty_pointee(ptr cx, int64 t) -> int64 { $ret rd(ty_rec(cx, t), 40); }
-# the machine type of a source type: what a VIR temporary of that type holds
-$fn: ty_mach(ptr cx, int64 t) -> int64 {
-    $if (t < T_USER) { $ret t; }
-    $var: int64 k <- rd(ty_rec(cx, t), 0);
-    $if (k == TK_ENUM && rd(ty_rec(cx, t), 88) == 0) { $ret ty_mach(cx, rd(ty_rec(cx, t), 40)); }
-    $ret T_PTR;
-}
 $fn: ty_size_of(ptr cx, int64 t) -> int64 {
     $if (t < T_USER) { $if (t == T_VOID || t == T_NEVER || t == T_ERR) { $ret 0; } $ret ty_size(t); }
     $ret rd(ty_rec(cx, t), 8);
@@ -1373,17 +963,6 @@ $fn: ty_enum_find(ptr cx, int64 t, ptr name, int64 len) -> int64 {
     $ret -1;
 }
 
-# a trait by name (in this module, what it imports, the prelude)
-$fn: ty_find_trait_mod(ptr cx, ptr name, int64 len, int64 mod) -> int64 {
-    $var: int64 i <- T_USER;
-    $var: int64 n <- rd(cx, Y_NTYPES);
-    $while (i < n) {
-        $var: ptr r <- ty_rec(cx, i);
-        $if (rd(r, 0) == TK_TRAIT && rd(r, 80) == mod && rd(r, 32) == len && mem_eq(rd(r, 24) as ptr, name, len)) { $ret i; }
-        i <- i + 1;
-    }
-    $ret -1;
-}
 $fn: ty_find_trait(ptr cx, ptr name, int64 len) -> int64 {
     $var: int64 m <- rd(cx, P_MOD);
     $var: int64 f <- ty_find_trait_mod(cx, name, len, m);
@@ -1404,34 +983,7 @@ $fn: ty_find_trait(ptr cx, ptr name, int64 len) -> int64 {
     $ret -1;
 }
 
-# ============================================================================
-# SECTION: symbols, constants, globals, class hierarchies (was sym.vtra)
-# ============================================================================
-# compl: symbol tables. Functions, constants and the locals of the function being compiled.
-$const: int64 Y_FN_TABLE <- 1280;
-$const: int64 Y_FN_COUNT <- 1288;
-$const: int64 Y_CONST_TABLE <- 1296;
-$const: int64 Y_CONST_COUNT <- 1304;
-$const: int64 Y_LOC_TABLE <- 1312;
 $const: int64 Y_LOC_COUNT <- 1320;
-$const: int64 Y_STR_BASE <- 1328;
-$const: int64 Y_STR_LEN <- 1336;
-$const: int64 Y_STR_CAP <- 1344;
-$const: int64 MAX_FNS <- 1048576;
-$const: int64 MAX_CONSTS <- 1048576;
-$const: int64 MAX_LOCALS <- 4096;
-$const: int64 MAX_SLOTS <- 262144;
-$const: int64 FN_REC <- 320;
-# per function of the libraries: the slice parameters whose declared type is a type parameter (a value of the container or object they belong to), a bit per parameter
-$const: int64 FN_TSTORE <- 312;
-# per function: what a later caller may rely on about its lists (bit 0 the result is a new list, bit k + 1 parameter k is kept private)
-$const: int64 FN_LREL <- 296;
-# per function of a program source: the plain "[T]" parameters it writes, a bit per parameter
-$const: int64 FN_SLW <- 304;
-# per function: parameters declared "&[T]" (reading only) and "&mut [T]", a bit per parameter; the slice types themselves do not differ
-$const: int64 FN_SHSLICES <- 280;
-$const: int64 FN_MUTSLICES <- 288;
-# bit of FN_SHSLICES (above every parameter): the result is declared "&[T]"
 $const: int64 FN_RET_SHARED <- 62;
 # what the last slice type written was: 0 by value, 1 "&[T]", 2 "&mut [T]"
 $const: int64 C_SLKIND <- 1376;
@@ -1448,74 +1000,11 @@ $fn: fn_value_type(ptr cx, ptr fr) -> int64 {
     $while (k < np) { wr(ps, k * 8, fn_ptype(fr, k)); k <- k + 1; }
     $ret ty_fnptr(cx, rd(fr, 16), np, ps, rd(fr, FN_MUTSLICES));
 }
-$const: int64 MAX_PARAMS <- 24;
-$const: int64 CONST_REC <- 64;
-$const: int64 Y_GSIZE <- 1704;
-$const: int64 Y_GINIT <- 1712;
-$const: int64 Y_GDATA <- 1720;
-$const: int64 G_CAP <- 268435456;
-$const: int64 Y_RELOC <- 1736;
-$const: int64 Y_NRELOC <- 1744;
-$const: int64 RELOC_CAP <- 4194304;
-# a relocation at or above this position is one of the global data image (its target is an offset in the string pool)
-$const: int64 RELOC_GLOBAL <- 4294967296;
-# the target of a data relocation: below this an offset in the string pool, from here a function index, from RELOC_DATA an offset in the global data;
-# RELOC_LATE marks an entry of the late list that is not resolved yet
-$const: int64 RELOC_FN <- 8589934592;
-$const: int64 RELOC_DATA <- 17179869184;
 $const: int64 RELOC_LATE <- 34359738368;
 $const: int64 LATE_MAX <- 1048576;
 $const: int64 LATE_REC <- 56;
-$const: int64 LOC_REC <- 64;
-# 1 for a variable declared "&[T]"
 $const: int64 LOC_SHSLICE <- 56;
 
-# function record: 0 name ptr, 8 name len, 16 return type, 24 parameter count, 32 state (1 declared, 2 defined), 40 code offset,
-# 48 hash, 56..103 parameter types (6), 104 declaration offset, 216 expansion origin (offset + 1 of the invocation site, 0 for none), 224 module of the site, 232 module of the source text of the body + 1 (a decorator wrapper reads its body from the decorator's module), 0 for the module of the function
-$fn: sym_init(ptr cx) -> void {
-    wr(cx, Y_FN_TABLE, arena_alloc(cx, MAX_FNS * FN_REC) as int64);
-    wr(cx, Y_CONST_TABLE, arena_alloc(cx, MAX_CONSTS * CONST_REC) as int64);
-    wr(cx, C_CONSTIDX, arena_alloc(cx, 8 + CONST_BUCKETS * 16 + MAX_CONSTS * 8) as int64);
-    wr(cx, Y_LOC_TABLE, arena_alloc(cx, MAX_LOCALS * LOC_REC) as int64);
-    wr(cx, Y_STR_CAP, 268435456);
-    wr(cx, Y_STR_BASE, arena_alloc(cx, rd(cx, Y_STR_CAP)) as int64);
-}
-$fn: fn_rec(ptr cx, int64 i) -> ptr { $ret (rd(cx, Y_FN_TABLE) + i * FN_REC) as ptr; }
-# empties the records in use (the ones beyond the count were never written), before a module's own table is built
-$fn: fn_table_clear(ptr cx) -> void { mem_zero(rd(cx, Y_FN_TABLE) as ptr, rd(cx, Y_FN_COUNT) * FN_REC); }
-# exact lookup inside one module
-# the lookup index of the function table: 0 number of records indexed, then FN_BUCKETS chain heads (record + 1), then the next link of every record.
-# Records are added at the end and keep their name and module; a table that shrank is indexed again
-$const: int64 FN_BUCKETS <- 262144;
-$fn: fn_index(ptr cx) -> ptr {
-    $if (rd(cx, C_FNIDX) == 0) { wr(cx, C_FNIDX, perm_alloc(cx, (1 + FN_BUCKETS + MAX_FNS) * 8) as int64); }
-    $var: ptr x <- rd(cx, C_FNIDX) as ptr;
-    $var: int64 have <- rd(x, 0);
-    $var: int64 n <- rd(cx, Y_FN_COUNT);
-    $if (n < have) { mem_zero(x, (1 + FN_BUCKETS) * 8); have <- 0; }
-    $while (have < n) {
-        $var: int64 b <- rd(fn_rec(cx, have), 48) & (FN_BUCKETS - 1);
-        wr(x, (1 + FN_BUCKETS + have) * 8, rd(x, (1 + b) * 8));
-        wr(x, (1 + b) * 8, have + 1);
-        have <- have + 1;
-    }
-    wr(x, 0, have);
-    $ret x;
-}
-$fn: fn_find_mod(ptr cx, ptr name, int64 len, int64 mod) -> int64 {
-    $var: int64 h <- hash_bytes(name, len);
-    $var: ptr x <- fn_index(cx);
-    $var: int64 k <- rd(x, (1 + (h & (FN_BUCKETS - 1))) * 8);
-    # chains run from the newest record to the oldest: the oldest match wins
-    $var: int64 found <- 0 - 1;
-    $while (k > 0) {
-        $var: ptr r <- fn_rec(cx, k - 1);
-        $if (rd(r, 48) == h && rd(r, 128) == mod && rd(r, 8) == len && mem_eq(rd(r, 0) as ptr, name, len)) { found <- k - 1; }
-        k <- rd(x, (1 + FN_BUCKETS + k - 1) * 8);
-    }
-    $ret found;
-}
-# scoped lookup: the current module first, then what it imports
 $fn: fn_find(ptr cx, ptr name, int64 len) -> int64 {
     $var: int64 m <- rd(cx, P_MOD);
     $var: int64 f <- fn_find_mod(cx, name, len, m);
@@ -1535,9 +1024,6 @@ $fn: fn_find(ptr cx, ptr name, int64 len) -> int64 {
     $if (pm >= 0 && pm != m) { $ret fn_find_mod(cx, name, len, pm); }
     $ret -1;
 }
-$fn: imp_rec(ptr cx, int64 i) -> ptr { $ret (rd(cx, M_IMPORTS) + i * 40) as ptr; }
-# adds a function (or returns the existing declaration); the name must stay alive (it points into the source)
-# "__name__" is reserved for the engine settings written at the top of a file: no function, method, field, parameter or variable declares one
 $fn: dunder_check(ptr cx, ptr name, int64 len, int64 at, bool member) -> void {
     $if (len < 5 || rd(cx, P_MOD) == rd(cx, P_PRELUDE)) { $ret; }
     $if (load_u8(name) != 95 || load_u8(name + 1) != 95 || load_u8(name + len - 1) != 95 || load_u8(name + len - 2) != 95) { $ret; }
@@ -1546,43 +1032,10 @@ $fn: dunder_check(ptr cx, ptr name, int64 len, int64 at, bool member) -> void {
     $if (member) { diag_emit(cx, E_DUNDER_MEMBER, at, "write \"$_name_$\" for a member that is neither inherited nor reached from outside"); }
     $else { diag_emit(cx, E_DUNDER_FUNCTION, at, 0 as ptr); }
 }
-$fn: fn_add(ptr cx, ptr name, int64 len, int64 off) -> int64 {
-    $var: int64 n <- rd(cx, Y_FN_COUNT);
-    $if (n >= MAX_FNS) { fatal(cx, "too many functions", 18); }
-    $var: ptr r <- fn_rec(cx, n);
-    wr(r, 0, name as int64); wr(r, 8, len); wr(r, 16, T_VOID); wr(r, 24, 0); wr(r, 32, 1); wr(r, 40, -1);
-    wr(r, FN_SHSLICES, 0); wr(r, FN_MUTSLICES, 0); wr(r, FN_LREL, 0); wr(r, FN_SLW, 0); wr(r, FN_TSTORE, 0);
-    wr(r, 48, hash_bytes(name, len)); wr(r, 104, off); wr(r, 216, rd(cx, P_ORG)); wr(r, 224, rd(cx, P_ORGMOD)); wr(r, 232, 0); wr(r, 128, rd(cx, P_MOD)); wr(r, 112, 0); wr(r, 120, 0); wr(r, 136, 0); wr(r, 144, 0); wr(r, 152, 0); wr(r, 160, 0); wr(r, 168, 0); wr(r, 176, 0); wr(r, 264, 0);
-    wr(cx, Y_FN_COUNT, n + 1);
-    $ret n;
-}
-
-$fn: const_rec(ptr cx, int64 i) -> ptr { $ret (rd(cx, Y_CONST_TABLE) + i * CONST_REC) as ptr; }
-# the constant records whose name has the hash h (among others of its bucket): in record order, -1 at the end
-$fn: const_first(ptr cx, int64 h) -> int64 {
-    $var: ptr x <- rd(cx, C_CONSTIDX) as ptr;
-    $var: int64 i <- load_i64(x);
-    $while (i < rd(cx, Y_CONST_COUNT)) { chain_add(x, CONST_BUCKETS, load_i64(const_rec(cx, i) + 32) & (CONST_BUCKETS - 1), i); i <- i + 1; }
-    store_i64(x, i);
-    $ret load_i64(x + 8 + (h & (CONST_BUCKETS - 1)) * 8) - 1;
-}
-$fn: const_next(ptr cx, int64 i) -> int64 { $ret load_i64(rd(cx, C_CONSTIDX) as ptr + 8 + CONST_BUCKETS * 16 + i * 8) - 1; }
-# no constant of any module has a name with the hash h: no import needs to be looked at
 $fn: const_unnamed(ptr cx, int64 h) -> bool {
     $var: int64 i <- const_first(cx, h);
     $while (i >= 0) { $if (load_i64(const_rec(cx, i) + 32) == h) { $ret false; } i <- const_next(cx, i); }
     $ret true;
-}
-# constant record: 0 name ptr, 8 len, 16 type, 24 value, 32 hash, 40 big flag
-$fn: const_find_mod(ptr cx, ptr name, int64 len, int64 mod) -> int64 {
-    $var: int64 h <- hash_bytes(name, len);
-    $var: int64 i <- const_first(cx, h);
-    $while (i >= 0) {
-        $var: ptr r <- const_rec(cx, i);
-        $if (load_i64(r + 32) == h) { $if (load_i64(r + 48) == mod && load_i64(r + 8) == len && mem_eq(load_i64(r) as ptr, name, len)) { $ret i; } }
-        i <- const_next(cx, i);
-    }
-    $ret -1;
 }
 $fn: const_find(ptr cx, ptr name, int64 len) -> int64 {
     $if (const_unnamed(cx, hash_bytes(name, len))) { $ret -1; }
@@ -1642,21 +1095,6 @@ $fn: loc_pop_to(ptr cx, int64 depth) -> void {
     wr(cx, Y_LOC_COUNT, n);
 }
 
-# string literals live in a read-only data pool; returns the offset of the NUL-terminated copy
-$fn: str_pool_add(ptr cx, ptr p, int64 n) -> int64 {
-    $var: int64 at <- rd(cx, Y_STR_LEN);
-    $if (at + n + 1 > rd(cx, Y_STR_CAP)) { fatal(cx, "string pool exhausted", 20); }
-    mem_copy(rd(cx, Y_STR_BASE) as ptr + at, p, n);
-    store_u8(rd(cx, Y_STR_BASE) as ptr + at + n, 0);
-    wr(cx, Y_STR_LEN, at + n + 1);
-    $ret at;
-}
-
-# ---- global variables: a constant-table entry of kind 1 whose value is the offset in the data image -----------------------------------
-# The data image has a low zone and, from G_LOW_END, a zone for large zeroed objects: the file stores the image up to the last byte that is not zero, so a large zeroed
-# buffer placed between initialised globals would make the container and the program carry all its zeros.
-$const: int64 Y_GLOW <- 1352;
-$const: int64 G_LOW_END <- 1048576;
 $const: int64 G_BIG <- 4096;
 # the offset of a new object of sz bytes; zeroed means that nothing of it is stored in the image (-1 when the image is full)
 $fn: global_place(ptr cx, int64 al, int64 sz, bool zeroed) -> int64 {
@@ -1697,23 +1135,6 @@ $fn: global_new(ptr cx, ptr name, int64 len, int64 ty, bool zeroed) -> int64 {
     $ret off;
 }
 
-# parameter types of a function (the receiver and a hidden struct-return pointer are counted by the caller)
-$fn: fn_ptype(ptr fr, int64 k) -> int64 { $ret rd(rd(fr, 200) as ptr, k * 8); }
-$fn: fn_set_ptype(ptr cx, ptr fr, int64 k, int64 t) -> void {
-    $if (rd(fr, 200) == 0) { wr(fr, 200, perm_alloc(cx, MAX_PARAMS * 8) as int64); }
-    wr(rd(fr, 200) as ptr, k * 8, t);
-}
-
-# a pointer stored in the read-only data that must hold the address of another pool offset (applied when the image is laid out)
-$fn: reloc_add(ptr cx, int64 at, int64 target) -> void {
-    $if (rd(cx, Y_RELOC) == 0) { wr(cx, Y_RELOC, perm_alloc(cx, RELOC_CAP * 16) as int64); }
-    $var: int64 n <- rd(cx, Y_NRELOC);
-    $if (n >= RELOC_CAP) { fatal(cx, "too many data relocations", 25); }
-    wr(rd(cx, Y_RELOC) as ptr, n * 16, at); wr(rd(cx, Y_RELOC) as ptr, n * 16 + 8, target);
-    wr(cx, Y_NRELOC, n + 1);
-}
-
-# default values of parameters: a lexer position per parameter (0 when there is none), kept in a persistent array at record offset 208
 $fn: fn_pdef(ptr fr, int64 k) -> int64 {
     $if (rd(fr, 208) == 0) { $ret 0; }
     $ret rd(rd(fr, 208) as ptr, k * 8);
@@ -1734,17 +1155,6 @@ $fn: cmn_add(ptr cx, int64 tid, ptr name, int64 len, int64 at) -> void {
     wr(e, 0, tid); wr(e, 8, perm_copy(cx, name, len) as int64); wr(e, 16, len); wr(e, 24, at);
     wr(cx, Y_NCMN, n + 1);
 }
-# the parent class of a class (looked up from the module that declares it), or -1
-$fn: cls_parent(ptr cx, int64 tid) -> int64 {
-    $var: ptr r <- ty_rec(cx, tid);
-    $if (rd(r, 136) == 0 || rd(r, 144) == 0) { $ret 0 - 1; }
-    $var: int64 home <- rd(cx, P_MOD);
-    wr(cx, P_MOD, rd(r, 80));
-    $var: int64 p <- ty_find_named(cx, rd(r, 152) as ptr, rd(r, 144));
-    wr(cx, P_MOD, home);
-    $if (p < T_USER || p == tid) { $ret 0 - 1; }
-    $ret p;
-}
 $fn: cls_root(ptr cx, int64 tid) -> int64 {
     $var: int64 t <- tid;
     $var: int64 guard <- 0;
@@ -1758,14 +1168,6 @@ $fn: cls_root(ptr cx, int64 tid) -> int64 {
     $ret t;
 }
 
-# ---- the class metadata of docs/conventions/inheritance-and-composition.md: one 128-byte record per type id, in a side table (C_CLMETA) so
-# that neither the 192-byte type record nor the 48-byte field entry changes. It holds the modifiers of the class ($abstract, $sealed, $final,
-# $permits), the budget/ceiling/mode of $idep, and the per-member descriptor rows of the "$pcls" block (offsets 48..67) and of the "$chcls"
-# block (72..91). A record exists only for a class that states something.
-$fn: clm_rec(ptr cx, int64 t) -> ptr {
-    $if (t < T_USER || rd(cx, C_CLMETA) == 0) { $ret 0 as ptr; }
-    $ret rd(rd(cx, C_CLMETA) as ptr, t * 8) as ptr;
-}
 $fn: clm_new(ptr cx, int64 t) -> ptr {
     $if (t < T_USER) { $ret 0 as ptr; }
     $var: ptr r <- clm_rec(cx, t);
@@ -1785,44 +1187,6 @@ $fn: clm_flags(ptr cx, int64 t) -> int64 {
     $var: ptr r <- clm_rec(cx, t);
     $if (r as int64 == 0) { $ret 0; }
     $ret rd(r, 0);
-}
-# the level of the class in its hierarchy: the root is 0, its child 1, and so on (Section 3.1)
-$fn: cls_level(ptr cx, int64 tid) -> int64 {
-    $var: int64 t <- tid;
-    $var: int64 lv <- 0;
-    $var: int64 guard <- 0;
-    $loop {
-        $var: int64 p <- cls_parent(cx, t);
-        $if (p < 0 || guard > 64) { $break; }
-        lv <- lv + 1; t <- p; guard <- guard + 1;
-    }
-    $ret lv;
-}
-# the deepest absolute level of the hierarchy that participates: the nearest ancestor-or-self that states "$idep:set", else 7
-$fn: cls_budget(ptr cx, int64 tid) -> int64 {
-    $var: int64 t <- tid;
-    $var: int64 guard <- 0;
-    $while (t >= T_USER && guard < 64) {
-        $var: ptr r <- clm_rec(cx, t);
-        $if (r as int64 != 0 && rd(r, 8) != 0) { $ret rd(r, 8) - 1; }
-        $if (r as int64 != 0 && (rd(r, 0) & CLF_UNBOUNDED) != 0) { $ret INH_BUDGET_DEFAULT; }
-        t <- cls_parent(cx, t);
-        guard <- guard + 1;
-    }
-    $ret INH_BUDGET_DEFAULT;
-}
-# the build ceiling, 0 (refuse), 1 (seal) or 2 (flatten), inherited like the budget
-$fn: cls_mode(ptr cx, int64 tid) -> int64 {
-    $var: int64 t <- tid;
-    $var: int64 guard <- 0;
-    $var: int64 mode <- 0;
-    $while (t >= T_USER && guard < 64) {
-        $var: ptr r <- clm_rec(cx, t);
-        $if (r as int64 != 0 && rd(r, 16) != 0) { $ret rd(r, 16); }
-        t <- cls_parent(cx, t);
-        guard <- guard + 1;
-    }
-    $ret mode;
 }
 $fn: cls_ceiling(ptr cx, int64 tid) -> int64 {
     $var: int64 t <- tid;
@@ -1926,51 +1290,12 @@ $fn: cls_flatten_boundary(ptr cx, int64 from, int64 to) -> int64 {
 # module record (64 bytes): 0 path ptr, 8 source ptr, 16 size, 24 state (0 new, 1 in progress, 2 done), 32 privilege level, 40 privilege declarations, 48 linked,
 # 56 table of generated text that follows the file in the source buffer, else 0 (0 size of the file, 8 count; per piece: 16 offset in the source, 24 offset of the declaration it came from)
 
-# the size of the file of module m, without the generated text (derived impls) that follows it in the source buffer
-$fn: mod_file_size(ptr cx, int64 m) -> int64 { $var: ptr r <- mod_rec(cx, m); $if (rd(r, 56) != 0) { $ret rd(rd(r, 56) as ptr, 0); } $ret rd(r, 16); }
-# the offset of the declaration that the generated text at offset off of module m came from; -1 when off lies inside the file
-$fn: mod_gen_origin(ptr cx, int64 m, int64 off) -> int64 {
-    $var: ptr r <- mod_rec(cx, m);
-    $if (rd(r, 56) == 0 || off < mod_file_size(cx, m)) { $ret 0 - 1; }
-    $var: ptr t <- rd(r, 56) as ptr;
-    $var: int64 best <- 0 - 1;
-    $var: int64 i <- 0;
-    $while (i < rd(t, 8)) { $if (rd(t, 16 + i * 16) <= off) { best <- rd(t, 24 + i * 16); } i <- i + 1; }
-    $ret best;
-}
-
-$fn: mod_rec(ptr cx, int64 i) -> ptr { $ret (rd(cx, M_TABLE) + i * 64) as ptr; }
-
-$fn: mod_init(ptr cx) -> void {
-    wr(cx, M_TABLE, arena_alloc(cx, MAX_MODULES * 64) as int64);
-    wr(cx, M_IMPORTS, arena_alloc(cx, MAX_IMPORTS * 40) as int64);
-    wr(cx, C_IMPIDX, arena_alloc(cx, 8 + MAX_MODULES * 16 + MAX_IMPORTS * 8) as int64);
-    wr(cx, M_ORDER, arena_alloc(cx, MAX_MODULES * 8) as int64);
-    wr(cx, M_COUNT, 0); wr(cx, M_NIMPORTS, 0); wr(cx, M_NORDER, 0);
-    wr(cx, 1496, 0);
-}
-
-# makes module i the current source: the lexer reads it and diagnostics name it
-$fn: mod_select(ptr cx, int64 i) -> void {
-    $var: ptr m <- mod_rec(cx, i);
-    wr(cx, C_SRC, rd(m, 8)); wr(cx, C_SRC_END, rd(m, 8) + rd(m, 16)); wr(cx, C_FILE, rd(m, 0)); wr(cx, P_MOD, i);
-    wr(cx, C_DERIVE, rd(m, 56));
-    $if (rd(cx, C_LAYMAP) != 0) { wr(cx, C_LAYCUR, rd(rd(cx, C_LAYMAP) as ptr, i * 8)); } $else { wr(cx, C_LAYCUR, 0); }
-}
-
-# the identity of a module is its canonical path: made absolute with the working directory (PWD of the environment), "." and ".." segments and doubled slashes removed;
-# every spelling of one file (absolute, relative, through ../) gives the same string
-$const: int64 C_CWD <- 3216;
 $const: int64 C_CAPREF <- 3248;
 $const: int64 P_MOVE <- 3256;
 $const: int64 C_CAPADDR <- 3264;
-$const: int64 C_MCAN <- 3224;
 $const: int64 C_SYMPOL <- 4096;
 $const: int64 C_MDEV <- 4104;
 $const: int64 C_MINO <- 4112;
-$const: int64 C_TMP_ERR <- 4120;
-$const: int64 C_TMP_DEV <- 4128;
-$const: int64 C_TMP_INO <- 4136;
 $const: int64 C_LIBPATHS <- 4144;
 $const: int64 C_NLIBP <- 4152;
 
@@ -2084,53 +1409,6 @@ $fn: path_realpath(ptr cx, ptr path) -> ptr {
     store_u8(res + olen, 0);
     $ret res;
 }
-$fn: path_canon(ptr cx, ptr path) -> ptr {
-    $var: int64 il <- str_len(path);
-    $var: int64 cl <- 0;
-    $var: ptr cwd <- rd(cx, C_CWD) as ptr;
-    $if (load_u8(path) != 47 && cwd as int64 != 0) { cl <- str_len(cwd); }
-    $var: ptr tmp <- arena_alloc(cx, cl + il + 8);
-    $var: int64 n <- 0;
-    $if (cl > 0) { mem_copy(tmp, cwd, cl); n <- cl; store_u8(tmp + n, 47); n <- n + 1; }
-    mem_copy(tmp + n, path, il); n <- n + il;
-    store_u8(tmp + n, 0);
-    $var: ptr out <- arena_alloc(cx, n + 8);
-    $var: int64 o <- 0;
-    $var: int64 abs <- 0;
-    $if (n > 0 && load_u8(tmp) == 47) { abs <- 1; }
-    $var: int64 i <- abs;
-    $while (i <= n) {
-        $var: int64 s <- i;
-        $while (i < n && load_u8(tmp + i) != 47) { i <- i + 1; }
-        $var: int64 sl <- i - s;
-        $if (sl == 0 || (sl == 1 && load_u8(tmp + s) == 46)) { }
-        $else $if (sl == 2 && load_u8(tmp + s) == 46 && load_u8(tmp + s + 1) == 46) {
-            $if (o > 0) {
-                $var: int64 b <- o - 1;
-                $while (b > 0 && load_u8(out + b - 1) != 47) { b <- b - 1; }
-                $if (!(o - b == 3 && load_u8(out + b) == 46 && load_u8(out + b + 1) == 46 && load_u8(out + b + 2) == 47)) { o <- b; } $else { mem_copy(out + o, "../", 3); o <- o + 3; }
-            } $else { $if (abs == 0) { mem_copy(out + o, "../", 3); o <- o + 3; } }
-        } $else {
-            mem_copy(out + o, tmp + s, sl); o <- o + sl;
-            $if (i < n) { store_u8(out + o, 47); o <- o + 1; }
-        }
-        i <- i + 1;
-    }
-    $if (o > 0 && load_u8(out + o - 1) == 47) { o <- o - 1; }
-    store_u8(out + o, 0);
-    $if (abs == 1) {
-        # keep the leading slash: the segments were copied without it
-        $var: ptr ab <- arena_alloc(cx, o + 8);
-        store_u8(ab, 47);
-        mem_copy(ab + 1, out, o);
-        store_u8(ab + 1 + o, 0);
-        $ret ab;
-    }
-    $ret out;
-}
-# The sources of the toolchain tree that holds the prelude (the directory "vetra" above "vdk/tools/vetrac/compl/prelude.vtra": library, engines,
-# kernels and tools, which are distributed and sealed with the compiler) use raw memory without writing "$unsafe". C_TRUSTROOT holds the canonical
-# path of that directory, with its final slash, or 0 when the prelude does not stand in such a tree.
 $const: int64 C_TRUSTROOT <- 3808;
 $fn: trust_root_set(ptr cx, ptr prelude) -> void {
     $var: ptr tail <- "/vdk/tools/vetrac/compl/prelude.vtra";
@@ -2631,140 +1909,6 @@ $fn: ring0_recursion_check(ptr cx) -> void {
     }
 }
 
-# ============================================================================
-# SECTION: intermediate code and its verifier (was vir.vtra)
-# ============================================================================
-# compl: VIR, the typed linear intermediate form of one function. Temporaries (vregs) are defined once and used after their definition;
-# locals are slots read and written by LDLOC/STLOC. Control flow is labels and jumps. The verifier checks all of that.
-$const: int64 VO_CONST <- 1;
-$const: int64 VO_COPY <- 2;
-$const: int64 VO_LDLOC <- 3;
-$const: int64 VO_STLOC <- 4;
-$const: int64 VO_ADD <- 5;
-$const: int64 VO_SUB <- 6;
-$const: int64 VO_MUL <- 7;
-$const: int64 VO_DIV <- 8;
-$const: int64 VO_REM <- 9;
-$const: int64 VO_FDIV <- 10;
-$const: int64 VO_AND <- 11;
-$const: int64 VO_OR <- 12;
-$const: int64 VO_XOR <- 13;
-$const: int64 VO_SHL <- 14;
-$const: int64 VO_SHR <- 15;
-$const: int64 VO_ROL <- 16;
-$const: int64 VO_ROR <- 17;
-$const: int64 VO_NEG <- 18;
-$const: int64 VO_NOT <- 19;
-$const: int64 VO_LNOT <- 20;
-$const: int64 VO_EQ <- 21;
-$const: int64 VO_NE <- 22;
-$const: int64 VO_LT <- 23;
-$const: int64 VO_LE <- 24;
-$const: int64 VO_GT <- 25;
-$const: int64 VO_GE <- 26;
-$const: int64 VO_CAST <- 27;
-$const: int64 VO_LOAD <- 28;
-$const: int64 VO_STORE <- 29;
-$const: int64 VO_ARG <- 30;
-$const: int64 VO_CALL <- 31;
-$const: int64 VO_RET <- 32;
-$const: int64 VO_LABEL <- 33;
-$const: int64 VO_JMP <- 34;
-$const: int64 VO_BRZ <- 35;
-$const: int64 VO_BRNZ <- 36;
-$const: int64 VO_STRADDR <- 37;
-$const: int64 VO_SYSCALL <- 38;
-$const: int64 VO_TRAP <- 39;
-$const: int64 VO_LEASLOT <- 40;
-$const: int64 VO_MEMCPY <- 41;
-$const: int64 VO_MEMZERO <- 42;
-$const: int64 VO_FNADDR <- 43;
-$const: int64 VO_CALLI <- 44;
-$const: int64 VO_GADDR <- 45;
-$const: int64 VO_ATOMIC <- 46;
-$const: int64 VO_BITCAST <- 47;
-$const: int64 VO_FSQRT <- 48;
-$const: int64 VO_SIMD <- 49;
-$const: int64 VO_SIMDMASK <- 50;
-$const: int64 VO_TRY <- 51;
-$const: int64 VO_TRYEND <- 52;
-$const: int64 VO_THROW <- 53;
-$const: int64 VO_CATCH <- 54;
-$const: int64 VO_LAND <- 55;
-$const: int64 VO_JUMPREC <- 56;
-$const: int64 VO_AGGGET <- 57;
-$const: int64 VO_AGGPUT <- 58;
-$const: int64 VO_GPU <- 59;
-$const: int64 VO_GPU_VOID <- 60;
-$const: int64 VO_MAX <- 61;
-# VO_LEASLOT: dst = address of a frame region (imm = first slot, b = number of slots); VO_MEMCPY: copy imm bytes from b to a;
-# VO_MEMZERO: clear imm bytes at a
-# VO_ADD/SUB/MUL carry imm = 1 when the operation traps on overflow
-
-$const: int64 V_BUF <- 1792;
-$const: int64 V_COUNT <- 1800;
-$const: int64 V_CAP <- 1808;
-$const: int64 V_NTEMP <- 1816;
-$const: int64 V_NLABEL <- 1824;
-$const: int64 V_TEMPTY <- 1832;
-$const: int64 V_SLOTTY <- 1840;
-$const: int64 V_NSLOT <- 1848;
-$const: int64 V_LABDEF <- 1856;
-$const: int64 V_FN <- 1880;
-$const: int64 V_SRCOFF <- 1888;
-$const: int64 V_REC <- 56;
-$const: int64 V_MAX_INSTR <- 524288;
-$const: int64 V_MAX_TEMP <- 262144;
-$const: int64 V_MAX_LABEL <- 65536;
-
-# a TRAP kind in imm
-$const: int64 TRAP_OVERFLOW <- 1;
-$const: int64 TRAP_DIVZERO <- 2;
-$const: int64 TRAP_NOMATCH <- 3;
-$const: int64 TRAP_UNREACHABLE <- 4;
-
-# the instruction buffers of a function are kept between functions (one set per nesting depth, in the persistent area) and only the part that a function used is cleared
-# when it is finished: clearing the whole buffers (more than 30 MB) after every function was the larger part of the time per function
-$const: int64 C_VDEPTH <- 3168;
-$const: int64 C_VPOOL <- 3176;
-$const: int64 V_POOL_DEPTH <- 16;
-$fn: vir_begin(ptr cx, int64 fn_idx) -> int64 {
-    # returns the arena mark to release after the function is finished
-    $var: int64 m <- arena_mark(cx);
-    $var: int64 d <- rd(cx, C_VDEPTH);
-    $if (d >= V_POOL_DEPTH) { fatal(cx, "functions nested too deep", 25); }
-    $if (rd(cx, C_VPOOL) == 0) { wr(cx, C_VPOOL, perm_alloc(cx, V_POOL_DEPTH * 40) as int64); }
-    $var: ptr e <- (rd(cx, C_VPOOL) + d * 40) as ptr;
-    $if (rd(e, 0) == 0) {
-        wr(e, 0, perm_alloc(cx, V_MAX_INSTR * V_REC) as int64);
-        wr(e, 8, perm_alloc(cx, V_MAX_TEMP * 8) as int64);
-        wr(e, 16, perm_alloc(cx, MAX_SLOTS * 8) as int64);
-        wr(e, 24, perm_alloc(cx, V_MAX_LABEL * 8) as int64);
-        wr(e, 32, perm_alloc(cx, MAX_SLOTS * 8) as int64);
-    }
-    wr(cx, C_VDEPTH, d + 1);
-    wr(cx, V_BUF, rd(e, 0)); wr(cx, V_COUNT, 0); wr(cx, V_CAP, V_MAX_INSTR);
-    wr(cx, V_TEMPTY, rd(e, 8)); wr(cx, V_SLOTTY, rd(e, 16)); wr(cx, V_LABDEF, rd(e, 24));
-    wr(cx, V_NTEMP, 1); wr(cx, V_NLABEL, 0); wr(cx, V_NSLOT, 0); wr(cx, V_FN, fn_idx);
-    $ret m;
-}
-$fn: vir_clear(ptr p, int64 n) -> void {
-    $var: int64 i <- 0;
-    $while (i + 8 <= n) { store_i64(p + i, 0); i <- i + 8; }
-    $while (i < n) { store_u8(p + i, 0); i <- i + 1; }
-}
-$fn: vir_end(ptr cx, int64 mark) -> void {
-    $var: int64 d <- rd(cx, C_VDEPTH);
-    $if (d > 0) {
-        vir_clear(rd(cx, V_BUF) as ptr, (rd(cx, V_COUNT) + 1) * V_REC);
-        vir_clear(rd(cx, V_TEMPTY) as ptr, (rd(cx, V_NTEMP) + 1) * 8);
-        vir_clear(rd(cx, V_SLOTTY) as ptr, (rd(cx, V_NSLOT) + 1) * 8);
-        vir_clear(rd(cx, V_LABDEF) as ptr, (rd(cx, V_NLABEL) + 1) * 8);
-        vir_clear(rd((rd(cx, C_VPOOL) + (d - 1) * 40) as ptr, 32) as ptr, (rd(cx, V_NSLOT) + 1) * 8);
-        wr(cx, C_VDEPTH, d - 1);
-    }
-    arena_release(cx, mark);
-}
 $fn: vir_regty(ptr cx, int64 s, int64 ty) -> void {
     $var: int64 d <- rd(cx, C_VDEPTH);
     $if (d > 0 && s >= 0 && s < MAX_SLOTS) { wr(rd((rd(cx, C_VPOOL) + (d - 1) * 40) as ptr, 32) as ptr, s * 8, ty); }
@@ -2775,525 +1919,6 @@ $fn: vir_get_regty(ptr cx, int64 s) -> int64 {
     $ret rd(rd((rd(cx, C_VPOOL) + (d - 1) * 40) as ptr, 32) as ptr, s * 8);
 }
 
-$fn: vir_rec(ptr cx, int64 i) -> ptr { $ret (rd(cx, V_BUF) + i * V_REC) as ptr; }
-$fn: vir_new_temp(ptr cx, int64 ty) -> int64 {
-    $var: int64 t <- rd(cx, V_NTEMP);
-    $if (t >= V_MAX_TEMP) { fatal(cx, "function too large (temporaries)", 32); }
-    wr(rd(cx, V_TEMPTY) as ptr, t * 8, ty);
-    wr(cx, V_NTEMP, t + 1);
-    $ret t;
-}
-$fn: vir_temp_type(ptr cx, int64 t) -> int64 { $ret ty_mach(cx, rd(rd(cx, V_TEMPTY) as ptr, t * 8)); }
-$fn: vir_new_label(ptr cx) -> int64 {
-    $var: int64 l <- rd(cx, V_NLABEL);
-    $if (l >= V_MAX_LABEL) { fatal(cx, "function too large (labels)", 27); }
-    wr(cx, V_NLABEL, l + 1);
-    $ret l;
-}
-$fn: vir_slot_type(ptr cx, int64 s) -> int64 { $ret ty_mach(cx, rd(rd(cx, V_SLOTTY) as ptr, s * 8)); }
-# a frame region of n slots (aggregates live in memory); returns its first slot
-$fn: vir_new_region(ptr cx, int64 n) -> int64 {
-    $var: int64 s <- rd(cx, V_NSLOT);
-    # a region of two or more slots starts on a 16-byte boundary (its address is rbp - 8 * (first + count)): atomics on 16 bytes and block moves need it
-    $if (n >= 2 && (s + n) % 2 == 1 && s + n + 1 <= MAX_SLOTS) {
-        wr(rd(cx, V_SLOTTY) as ptr, s * 8, T_I64);
-        s <- s + 1;
-    }
-    $if (s + n > MAX_SLOTS) { $ret 0 - 1; }
-    $var: int64 i <- 0;
-    $while (i < n) { wr(rd(cx, V_SLOTTY) as ptr, (s + i) * 8, T_I64); i <- i + 1; }
-    wr(cx, V_NSLOT, s + n);
-    $ret s;
-}
-# a fresh frame slot of the given type (locals, parameters and hidden temporaries all get one)
-$fn: vir_new_slot(ptr cx, int64 ty) -> int64 {
-    $var: int64 s <- rd(cx, V_NSLOT);
-    $if (s >= MAX_SLOTS) { $ret -1; }
-    wr(rd(cx, V_SLOTTY) as ptr, s * 8, ty);
-    wr(cx, V_NSLOT, s + 1);
-    $ret s;
-}
-$fn: vir_set_slot(ptr cx, int64 s, int64 ty) -> void {
-    wr(rd(cx, V_SLOTTY) as ptr, s * 8, ty);
-    $if (s >= rd(cx, V_NSLOT)) { wr(cx, V_NSLOT, s + 1); }
-}
-
-# appends an instruction; returns its dst
-$fn: vir_emit(ptr cx, int64 opty, int64 dst, int64 a, int64 b, int64 imm) -> int64 {
-    $var: int64 op <- opty & 255;
-    $var: int64 ty <- opty >&s 8;
-    $var: int64 n <- rd(cx, V_COUNT);
-    $if (n >= V_MAX_INSTR) { fatal(cx, "function too large (instructions)", 33); }
-    $var: ptr r <- vir_rec(cx, n);
-    wr(r, 0, op); wr(r, 8, ty); wr(r, 16, dst); wr(r, 24, a); wr(r, 32, b); wr(r, 40, imm); wr(r, 48, rd(cx, V_SRCOFF));
-    wr(cx, V_COUNT, n + 1);
-    $ret dst;
-}
-# an instruction with a fresh result temporary of type rty
-$fn: vir_def(ptr cx, int64 opty, int64 rty, int64 a, int64 b, int64 imm) -> int64 {
-    $var: int64 d <- vir_new_temp(cx, rty);
-    vir_emit(cx, opty, d, a, b, imm);
-    $ret d;
-}
-
-# ---- verifier ---------------------------------------------------------------------------------------
-$fn: vfail(ptr cx, ptr r, ptr what) -> void { diag_emit(cx, E_VERIFY, rd(r, 48), what); }
-
-# atomic operations that produce a value: load, add, exchange, compare-exchange
-$fn: vir_atomic_result(int64 sub) -> bool { $ret sub == 1 || sub == 3 || sub == 4 || sub == 5 || sub == 7 || sub == 9 || sub == 10; }
-# the closed set of packed operations (the second opcode byte of the 66 0F form): add and subtract by lane width, logic, equality, 16-bit multiply
-$fn: simd_opcode_ok(int64 c) -> bool {
-    $if (c >= 0x100) { $ret c < 0x324 || (c >= 0x330 && c < 0x334) || (c >= 0x340 && c < 0x348) || (c >= 0x350 && c < 0x354) || (c >= 0x360 && c < 0x364) || (c >= 0x370 && c < 0x374); }
-    $ret c == 0xFC || c == 0xFD || c == 0xFE || c == 0xD4 || c == 0xF8 || c == 0xF9 || c == 0xFA || c == 0xFB || c == 0xDB || c == 0xEB || c == 0xEF || c == 0x74 || c == 0x75 || c == 0x76 || c == 0xD5 || c == 0xD7;
-}
-$fn: vop_uses_a(int64 op) -> bool {
-    $ret op == VO_COPY || op == VO_STLOC || (op >= VO_ADD && op <= VO_LNOT) || (op >= VO_EQ && op <= VO_STORE) || op == VO_ARG || op == VO_BRZ || op == VO_BRNZ || op == VO_MEMCPY || op == VO_MEMZERO || op == VO_CALLI || op == VO_BITCAST || op == VO_FSQRT || op == VO_THROW || op == VO_LAND || op == VO_JUMPREC;
-}
-$fn: vop_uses_b(int64 op) -> bool {
-    $ret (op >= VO_ADD && op <= VO_ROR) || (op >= VO_EQ && op <= VO_GE) || op == VO_STORE || op == VO_MEMCPY;
-}
-$fn: vop_defines(int64 op) -> bool {
-    $ret op == VO_CONST || op == VO_COPY || op == VO_LDLOC || (op >= VO_ADD && op <= VO_NOT) || op == VO_LNOT || (op >= VO_EQ && op <= VO_LOAD) || op == VO_STRADDR || op == VO_SYSCALL || (op == VO_CALL) || op == VO_LEASLOT || op == VO_FNADDR || op == VO_CALLI || op == VO_GADDR || op == VO_BITCAST || op == VO_FSQRT || op == VO_SIMDMASK || op == VO_CATCH || op == VO_AGGGET || op == VO_GPU;
-}
-
-# added to the source type in a conversion record: the conversion saturates (not-a-number gives 0) instead of trapping
-$const: int64 CAST_SAT <- 1099511627776;
-# the mark of a remainder record that takes the sign of the dividend
-$const: int64 REM_TRUNC <- 2;
-# checks one function; returns the number of failures. nparams/ptypes come from the function record.
-$fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
-    $var: int64 bad <- 0;
-    $var: int64 n <- rd(cx, V_COUNT);
-    $var: ptr fr <- fn_rec(cx, fn_idx);
-    $var: int64 ret_ty <- ty_mach(cx, rd(fr, 16));
-    $if (rd(fr, 112) == 1) { ret_ty <- T_PTR; }
-    $var: int64 nlabels <- rd(cx, V_NLABEL);
-    $var: ptr lab <- rd(cx, V_LABDEF) as ptr;
-    $var: ptr defd <- arena_alloc(cx, rd(cx, V_NTEMP) * 8 + 8);
-    $var: int64 i <- 0;
-    $var: int64 nargs <- 0;
-    $var: int64 argstart <- 0;
-    $if (n == 0) { diag_emit(cx, E_VERIFY, 0, "empty function"); $ret 1; }
-    # pass 1: labels
-    $while (i < n) {
-        $var: ptr r <- vir_rec(cx, i);
-        $if (rd(r, 0) == VO_LABEL) {
-            $var: int64 l <- rd(r, 40);
-            $if (l < 0 || l >= nlabels) { vfail(cx, r, "label out of range"); bad <- bad + 1; }
-            $else $if (rd(lab, l * 8) != 0) { vfail(cx, r, "label defined twice"); bad <- bad + 1; }
-            $else { wr(lab, l * 8, 1); }
-        }
-        i <- i + 1;
-    }
-    # pass 2: operands, types, definitions
-    i <- 0;
-    $while (i < n) {
-        $var: ptr r <- vir_rec(cx, i);
-        $var: int64 op <- rd(r, 0);
-        $var: int64 ty <- ty_mach(cx, rd(r, 8));
-        $var: int64 dst <- rd(r, 16);
-        $var: int64 a <- rd(r, 24);
-        $var: int64 b <- rd(r, 32);
-        $var: int64 imm <- rd(r, 40);
-        $if (op < 1 || op >= VO_MAX) { vfail(cx, r, "unknown operation"); bad <- bad + 1; i <- i + 1; $continue; }
-        $if (vop_uses_a(op)) {
-            $if (a < 1 || a >= rd(cx, V_NTEMP)) { vfail(cx, r, "operand a is not a temporary"); bad <- bad + 1; }
-            $else $if (rd(defd, a * 8) == 0) { vfail(cx, r, "operand a used before its definition"); bad <- bad + 1; }
-        }
-        $if (vop_uses_b(op)) {
-            $if (b < 1 || b >= rd(cx, V_NTEMP)) { vfail(cx, r, "operand b is not a temporary"); bad <- bad + 1; }
-            $else $if (rd(defd, b * 8) == 0) { vfail(cx, r, "operand b used before its definition"); bad <- bad + 1; }
-        }
-        $if (vop_defines(op) || (op == VO_ATOMIC && vir_atomic_result(imm))) {
-            $if (dst < 1 || dst >= rd(cx, V_NTEMP)) { vfail(cx, r, "bad destination"); bad <- bad + 1; }
-            $else $if (rd(defd, dst * 8) != 0) { vfail(cx, r, "temporary defined twice"); bad <- bad + 1; }
-            $else { wr(defd, dst * 8, 1); }
-        }
-        # types
-        $if (op >= VO_ADD && op <= VO_XOR) {
-            $if (ty_is_float(ty)) {
-                $if (!(op == VO_ADD || op == VO_SUB || op == VO_MUL || op == VO_DIV)) { vfail(cx, r, "this operation does not apply to floating point"); bad <- bad + 1; }
-            } $else $if (!ty_is_int(ty) && ty != T_PTR) { vfail(cx, r, "arithmetic needs an integer type"); bad <- bad + 1; }
-            $if (vir_temp_type(cx, a) != ty || vir_temp_type(cx, b) != ty) { vfail(cx, r, "operand types differ from the operation type"); bad <- bad + 1; }
-            $if (vir_temp_type(cx, dst) != ty) { vfail(cx, r, "result type differs from the operation type"); bad <- bad + 1; }
-        }
-        $if (op >= VO_SHL && op <= VO_ROR) {
-            $if (!ty_is_int(ty)) { vfail(cx, r, "shift needs an integer type"); bad <- bad + 1; }
-            $if (vir_temp_type(cx, a) != ty || !ty_is_int(vir_temp_type(cx, b))) { vfail(cx, r, "shift operand types"); bad <- bad + 1; }
-        }
-        $if (op >= VO_EQ && op <= VO_GE) {
-            $if (vir_temp_type(cx, a) != ty || vir_temp_type(cx, b) != ty) { vfail(cx, r, "comparison operand types differ"); bad <- bad + 1; }
-            $if (vir_temp_type(cx, dst) != T_BOOL) { vfail(cx, r, "comparison result must be bool"); bad <- bad + 1; }
-        }
-        $if (op == VO_NEG || op == VO_NOT) {
-            $if ((!ty_is_int(ty) && !(op == VO_NEG && ty_is_float(ty))) || vir_temp_type(cx, a) != ty) { vfail(cx, r, "unary operand type"); bad <- bad + 1; }
-        }
-        $if (op == VO_LNOT) { $if (vir_temp_type(cx, a) != T_BOOL) { vfail(cx, r, "logical not needs bool"); bad <- bad + 1; } }
-        $if (op == VO_CONST) { $if (vir_temp_type(cx, dst) != ty) { vfail(cx, r, "constant type"); bad <- bad + 1; } }
-        $if (op == VO_COPY) { $if (vir_temp_type(cx, a) != ty || vir_temp_type(cx, dst) != ty) { vfail(cx, r, "copy types"); bad <- bad + 1; } }
-        $if (op == VO_CAST) { $if (vir_temp_type(cx, a) != ty_mach(cx, imm & (CAST_SAT - 1)) || vir_temp_type(cx, dst) != ty) { vfail(cx, r, "cast types"); bad <- bad + 1; } }
-        $if (op == VO_LDLOC || op == VO_STLOC) {
-            $if (imm < 0 || imm >= rd(cx, V_NSLOT)) { vfail(cx, r, "slot out of range"); bad <- bad + 1; }
-            $else $if (vir_slot_type(cx, imm) != ty) { vfail(cx, r, "slot type differs"); bad <- bad + 1; }
-            $if (op == VO_LDLOC && vir_temp_type(cx, dst) != ty) { vfail(cx, r, "load type"); bad <- bad + 1; }
-            $if (op == VO_STLOC && vir_temp_type(cx, a) != ty) { vfail(cx, r, "store type"); bad <- bad + 1; }
-        }
-        $if (op == VO_LOAD) {
-            $if (vir_temp_type(cx, a) != T_PTR) { vfail(cx, r, "load address must be a pointer"); bad <- bad + 1; }
-            $if (vir_temp_type(cx, dst) != ty) { vfail(cx, r, "load result type"); bad <- bad + 1; }
-        }
-        $if (op == VO_STORE) {
-            $if (vir_temp_type(cx, a) != T_PTR) { vfail(cx, r, "store address must be a pointer"); bad <- bad + 1; }
-            $if (vir_temp_type(cx, b) != ty) { vfail(cx, r, "store value type"); bad <- bad + 1; }
-        }
-        $if (op == VO_LEASLOT) {
-            $if (vir_temp_type(cx, dst) != T_PTR) { vfail(cx, r, "slot address must be a pointer"); bad <- bad + 1; }
-            $if (imm < 0 || b < 1 || imm + b > rd(cx, V_NSLOT)) { vfail(cx, r, "region out of range"); bad <- bad + 1; }
-        }
-        $if (op == VO_MEMCPY) {
-            $if (vir_temp_type(cx, a) != T_PTR || vir_temp_type(cx, b) != T_PTR || imm < 0) { vfail(cx, r, "copy operands"); bad <- bad + 1; }
-        }
-        $if (op == VO_MEMZERO) {
-            $if (vir_temp_type(cx, a) != T_PTR || imm < 0) { vfail(cx, r, "clear operand"); bad <- bad + 1; }
-        }
-        $if (op == VO_BRZ || op == VO_BRNZ) {
-            $if (vir_temp_type(cx, a) != T_BOOL) { vfail(cx, r, "branch needs bool"); bad <- bad + 1; }
-        }
-        $if (op == VO_JMP || op == VO_BRZ || op == VO_BRNZ) {
-            $if (imm < 0 || imm >= nlabels) { vfail(cx, r, "branch to an unknown label"); bad <- bad + 1; }
-            $else $if (rd(lab, imm * 8) == 0) { vfail(cx, r, "branch to a label that is never defined"); bad <- bad + 1; }
-        }
-        # calls: the ARG instructions just before
-        $if (op == VO_ARG) {
-            $if (nargs == 0) { argstart <- i; }
-            $if (imm != nargs) { vfail(cx, r, "argument index"); bad <- bad + 1; }
-            nargs <- nargs + 1;
-        }
-        $if (op == VO_FNADDR) {
-            $if (vir_temp_type(cx, dst) != T_PTR) { vfail(cx, r, "function address must be a pointer"); bad <- bad + 1; }
-            $if (imm < 0 || imm >= rd(cx, Y_FN_COUNT)) { vfail(cx, r, "address of an unknown function"); bad <- bad + 1; }
-        }
-        $if (op == VO_BITCAST) {
-            $if (ty_bits(vir_temp_type(cx, a)) != ty_bits(ty) || vir_temp_type(cx, dst) != ty || ty == T_BOOL || vir_temp_type(cx, a) == T_BOOL) { vfail(cx, r, "bit cast between types of different widths"); bad <- bad + 1; }
-        }
-        $if (op == VO_FSQRT) {
-            $if (!ty_is_float(ty) || vir_temp_type(cx, a) != ty || vir_temp_type(cx, dst) != ty) { vfail(cx, r, "square root needs a float"); bad <- bad + 1; }
-        }
-        $if (op == VO_GADDR) {
-            $if (vir_temp_type(cx, dst) != T_PTR) { vfail(cx, r, "global address must be a pointer"); bad <- bad + 1; }
-            $if (imm < 0 || imm >= rd(cx, Y_GSIZE)) { vfail(cx, r, "global outside the data image"); bad <- bad + 1; }
-        }
-        $if (op == VO_CALLI) {
-            $if (vir_temp_type(cx, a) != T_PTR) { vfail(cx, r, "indirect call target must be a pointer"); bad <- bad + 1; }
-        }
-        $if (op == VO_ATOMIC) {
-            $if (imm < 1 || imm > 12) { vfail(cx, r, "unknown atomic operation"); bad <- bad + 1; }
-            $if (ty != T_U32 && ty != T_U64) { vfail(cx, r, "atomic width must be 32 or 64 bits"); bad <- bad + 1; }
-            $var: int64 want <- 2;
-            $if (imm == 1) { want <- 1; } $else $if (imm == 5) { want <- 3; } $else $if (imm == 6 || imm == 7 || imm == 8) { want <- 0; }
-            $if (imm == 9) { want <- 5; } $else $if (imm == 10) { want <- 6; } $else $if (imm == 11) { want <- 2; } $else $if (imm == 12) { want <- 3; }
-            $if (b != want) { vfail(cx, r, "atomic operand count"); bad <- bad + 1; }
-            $if (want > 0 && nargs == want) {
-                $var: int64 q <- 0;
-                $while (q < nargs) {
-                    $var: ptr aq <- vir_rec(cx, i - nargs + q);
-                    $var: int64 wt <- ty;
-                    $if (q == 0) { wt <- T_PTR; }
-                    $if ((imm == 10 && q == 5) || (imm == 11 && q == 1)) { wt <- T_PTR; }
-                    $if (vir_temp_type(cx, rd(aq, 24)) != wt) { vfail(cx, aq, "atomic operand type"); bad <- bad + 1; }
-                    q <- q + 1;
-                }
-            }
-        }
-        $if (op == VO_SIMD || op == VO_SIMDMASK) {
-            $var: int64 swant <- 3;
-            swant <- simd_arity(imm);
-            $if (b != swant || nargs != swant) { vfail(cx, r, "vector operation operand count"); bad <- bad + 1; }
-            $var: int64 sq <- 0;
-            $while (sq < nargs && sq < 5) {
-                $var: ptr sa <- vir_rec(cx, i - nargs + sq);
-                $if (vir_temp_type(cx, rd(sa, 24)) != T_PTR && !(sq == 2 && (imm & 4095) >= 0x200 && (imm & 4095) < 0x300)) { vfail(cx, sa, "vector operands are addresses of 16-byte blocks"); bad <- bad + 1; }
-                sq <- sq + 1;
-            }
-            $if (!simd_opcode_ok(imm & 4095) || (imm >&s 12) > 4) { vfail(cx, r, "unknown vector operation"); bad <- bad + 1; }
-        }
-        $if (op == VO_CALL || op == VO_SYSCALL || op == VO_CALLI || op == VO_ATOMIC || op == VO_SIMD || op == VO_SIMDMASK || op == VO_AGGGET || op == VO_AGGPUT || op == VO_GPU || op == VO_GPU_VOID) {
-            $if (b != nargs) { vfail(cx, r, "argument count differs from the ARG sequence"); bad <- bad + 1; }
-            $if (op == VO_CALL) {
-                $var: ptr callee <- fn_rec(cx, imm);
-                $if (imm < 0 || imm >= rd(cx, Y_FN_COUNT)) { vfail(cx, r, "call of an unknown function"); bad <- bad + 1; }
-                $else {
-                    $var: int64 sret <- rd(callee, 112);
-                    $if (rd(callee, 24) + sret != nargs) { vfail(cx, r, "argument count differs from the callee"); bad <- bad + 1; }
-                    $var: int64 k <- 0;
-                    $while (k < nargs && k < MAX_PARAMS) {
-                        $var: ptr ar <- vir_rec(cx, argstart + k);
-                        $var: int64 want <- T_PTR;
-                        $if (k >= sret) { want <- ty_mach(cx, fn_ptype(callee, k - sret)); }
-                        $if (vir_temp_type(cx, rd(ar, 24)) != want) { vfail(cx, ar, "argument type differs from the parameter"); bad <- bad + 1; }
-                        k <- k + 1;
-                    }
-                    $var: int64 rwant <- ty_mach(cx, rd(callee, 16));
-                    $if (sret == 1) { rwant <- T_PTR; }
-                    $if (vir_temp_type(cx, dst) != rwant) { vfail(cx, r, "call result type"); bad <- bad + 1; }
-                }
-            }
-            $if (nargs > MAX_PARAMS) { vfail(cx, r, "too many arguments"); bad <- bad + 1; }
-            nargs <- 0;
-        } $else $if (op != VO_ARG && nargs != 0) { vfail(cx, r, "ARG sequence not followed by a call"); bad <- bad + 1; nargs <- 0; }
-        $if (op == VO_RET) {
-            $if (ret_ty == T_VOID) { $if (a != 0) { vfail(cx, r, "void function returns a value"); bad <- bad + 1; } }
-            $else $if (a < 1 || a >= rd(cx, V_NTEMP) || vir_temp_type(cx, a) != ret_ty) { vfail(cx, r, "returned value type"); bad <- bad + 1; }
-        }
-        i <- i + 1;
-    }
-    # the function must end in a terminator
-    $var: ptr last <- vir_rec(cx, n - 1);
-    $var: int64 lop <- rd(last, 0);
-    $if (lop != VO_RET && lop != VO_JMP && lop != VO_TRAP) { vfail(cx, last, "function does not end in a terminator"); bad <- bad + 1; }
-    $if (bad == 0) { bad <- bad + vir_dominance(cx); }
-    $ret bad;
-}
-
-# ---- dominance: every use of a temporary must be dominated by its definition ------------------------------
-$fn: vop_terminates(int64 op) -> bool { $ret op == VO_JMP || op == VO_BRZ || op == VO_BRNZ || op == VO_RET || op == VO_TRAP; }
-
-# nearest common dominator of two blocks (Cooper, Harvey, Kennedy): idom and rpo numbering by block
-$fn: dom_intersect(ptr idom, ptr rponum, int64 a, int64 b) -> int64 {
-    $var: int64 x <- a;
-    $var: int64 y <- b;
-    $while (x != y) {
-        $while (rd(rponum, x * 8) > rd(rponum, y * 8)) { x <- rd(idom, x * 8); }
-        $while (rd(rponum, y * 8) > rd(rponum, x * 8)) { y <- rd(idom, y * 8); }
-    }
-    $ret x;
-}
-
-$fn: vir_dominance(ptr cx) -> int64 {
-    $var: int64 n <- rd(cx, V_COUNT);
-    $var: int64 mark <- arena_mark(cx);
-    $var: ptr iblk <- arena_alloc(cx, (n + 2) * 8);
-    $var: ptr bstart <- arena_alloc(cx, (n + 2) * 8);
-    $var: int64 nb <- 0;
-    $var: int64 i <- 0;
-    $var: int64 fresh <- 1;
-    $while (i < n) {
-        $var: int64 op <- rd(vir_rec(cx, i), 0);
-        $if (fresh == 1 || op == VO_LABEL) {
-            $if (i == 0 || fresh == 1 || op == VO_LABEL) { wr(bstart, nb * 8, i); nb <- nb + 1; }
-        }
-        wr(iblk, i * 8, nb - 1);
-        fresh <- 0;
-        $if (vop_terminates(op)) { fresh <- 1; }
-        i <- i + 1;
-    }
-    $var: ptr lblock <- arena_alloc(cx, (rd(cx, V_NLABEL) + 1) * 8);
-    $var: int64 l <- 0;
-    $while (l < rd(cx, V_NLABEL)) { wr(lblock, l * 8, 0 - 1); l <- l + 1; }
-    i <- 0;
-    $while (i < n) {
-        $var: ptr r <- vir_rec(cx, i);
-        $if (rd(r, 0) == VO_LABEL) { wr(lblock, rd(r, 40) * 8, rd(iblk, i * 8)); }
-        i <- i + 1;
-    }
-    # successors
-    $var: ptr s1 <- arena_alloc(cx, (nb + 1) * 8);
-    $var: ptr s2 <- arena_alloc(cx, (nb + 1) * 8);
-    $var: int64 b <- 0;
-    $while (b < nb) {
-        $var: int64 e <- n - 1;
-        $if (b + 1 < nb) { e <- rd(bstart, (b + 1) * 8) - 1; }
-        $var: ptr lr <- vir_rec(cx, e);
-        $var: int64 lop <- rd(lr, 0);
-        wr(s1, b * 8, 0 - 1); wr(s2, b * 8, 0 - 1);
-        $if (lop == VO_JMP) { wr(s1, b * 8, rd(lblock, rd(lr, 40) * 8)); }
-        $else $if (lop == VO_BRZ || lop == VO_BRNZ) {
-            wr(s1, b * 8, rd(lblock, rd(lr, 40) * 8));
-            $if (b + 1 < nb) { wr(s2, b * 8, b + 1); }
-        }
-        $else $if (lop == VO_RET || lop == VO_TRAP) { }
-        $else { $if (b + 1 < nb) { wr(s1, b * 8, b + 1); } }
-        b <- b + 1;
-    }
-    # reverse postorder from the entry block (iterative depth-first search)
-    $var: ptr state <- arena_alloc(cx, (nb + 1) * 8);
-    $var: ptr stack <- arena_alloc(cx, (nb + 1) * 8);
-    $var: ptr order <- arena_alloc(cx, (nb + 1) * 8);
-    $var: ptr rponum <- arena_alloc(cx, (nb + 1) * 8);
-    $var: ptr idom <- arena_alloc(cx, (nb + 1) * 8);
-    $var: int64 sp <- 0;
-    $var: int64 no <- 0;
-    b <- 0;
-    $while (b < nb) { wr(state, b * 8, 0); wr(rponum, b * 8, 0 - 1); wr(idom, b * 8, 0 - 1); b <- b + 1; }
-    wr(stack, 0, 0); sp <- 1; wr(state, 0, 1);
-    $while (sp > 0) {
-        $var: int64 cur <- rd(stack, (sp - 1) * 8);
-        $var: int64 st <- rd(state, cur * 8);
-        $if (st == 1) {
-            wr(state, cur * 8, 2);
-            $var: int64 a1 <- rd(s1, cur * 8);
-            $if (a1 >= 0 && rd(state, a1 * 8) == 0) { wr(state, a1 * 8, 1); wr(stack, sp * 8, a1); sp <- sp + 1; }
-        } $else $if (st == 2) {
-            wr(state, cur * 8, 3);
-            $var: int64 a2 <- rd(s2, cur * 8);
-            $if (a2 >= 0 && rd(state, a2 * 8) == 0) { wr(state, a2 * 8, 1); wr(stack, sp * 8, a2); sp <- sp + 1; }
-        } $else {
-            wr(order, no * 8, cur); no <- no + 1;
-            sp <- sp - 1;
-        }
-    }
-    # rpo numbers: the last postorder block is number 0
-    $var: int64 k <- 0;
-    $while (k < no) { wr(rponum, rd(order, (no - 1 - k) * 8) * 8, k); k <- k + 1; }
-    wr(idom, 0, 0);
-    $var: int64 changed <- 1;
-    $while (changed == 1) {
-        changed <- 0;
-        k <- 1;
-        $while (k < no) {
-            $var: int64 blk <- rd(order, (no - 1 - k) * 8);
-            $var: int64 nd <- 0 - 1;
-            $var: int64 p <- 0;
-            $while (p < nb) {
-                $if (rd(rponum, p * 8) >= 0 && (rd(s1, p * 8) == blk || rd(s2, p * 8) == blk) && rd(idom, p * 8) >= 0) {
-                    $if (nd < 0) { nd <- p; } $else { nd <- dom_intersect(idom, rponum, p, nd); }
-                }
-                p <- p + 1;
-            }
-            $if (nd >= 0 && rd(idom, blk * 8) != nd) { wr(idom, blk * 8, nd); changed <- 1; }
-            k <- k + 1;
-        }
-    }
-    # dominator tree intervals for O(1) dominance queries
-    $var: ptr pre <- arena_alloc(cx, (nb + 1) * 8);
-    $var: ptr post <- arena_alloc(cx, (nb + 1) * 8);
-    $var: ptr cnext <- arena_alloc(cx, (nb + 1) * 8);
-    $var: ptr chead <- arena_alloc(cx, (nb + 1) * 8);
-    b <- 0;
-    $while (b < nb) { wr(chead, b * 8, 0 - 1); wr(pre, b * 8, 0 - 1); b <- b + 1; }
-    b <- 1;
-    $while (b < nb) {
-        $if (rd(rponum, b * 8) >= 0 && rd(idom, b * 8) >= 0) { wr(cnext, b * 8, rd(chead, rd(idom, b * 8) * 8)); wr(chead, rd(idom, b * 8) * 8, b); }
-        b <- b + 1;
-    }
-    $var: int64 clock <- 0;
-    sp <- 0;
-    wr(stack, 0, 0); sp <- 1; wr(pre, 0, clock); clock <- clock + 1;
-    wr(state, 0, rd(chead, 0));
-    $while (sp > 0) {
-        $var: int64 c2 <- rd(stack, (sp - 1) * 8);
-        $var: int64 ch <- rd(state, c2 * 8);
-        $if (ch >= 0) {
-            wr(state, c2 * 8, rd(cnext, ch * 8));
-            wr(pre, ch * 8, clock); clock <- clock + 1;
-            wr(state, ch * 8, rd(chead, ch * 8));
-            wr(stack, sp * 8, ch); sp <- sp + 1;
-        } $else { wr(post, c2 * 8, clock); clock <- clock + 1; sp <- sp - 1; }
-    }
-    # definitions and uses
-    $var: ptr defblk <- arena_alloc(cx, (rd(cx, V_NTEMP) + 1) * 8);
-    $var: ptr defidx <- arena_alloc(cx, (rd(cx, V_NTEMP) + 1) * 8);
-    i <- 0;
-    $while (i < rd(cx, V_NTEMP)) { wr(defblk, i * 8, 0 - 1); i <- i + 1; }
-    i <- 0;
-    $while (i < n) {
-        $var: ptr r2 <- vir_rec(cx, i);
-        $var: int64 op2 <- rd(r2, 0);
-        $if (vop_defines(op2) || (op2 == VO_ATOMIC && vir_atomic_result(rd(r2, 40)))) { wr(defblk, rd(r2, 16) * 8, rd(iblk, i * 8)); wr(defidx, rd(r2, 16) * 8, i); }
-        i <- i + 1;
-    }
-    $var: int64 bad <- 0;
-    i <- 0;
-    $while (i < n) {
-        $var: ptr r3 <- vir_rec(cx, i);
-        $var: int64 op3 <- rd(r3, 0);
-        $var: int64 ub <- rd(iblk, i * 8);
-        $if (rd(rponum, ub * 8) >= 0) {
-            $var: int64 w <- 0;
-            $while (w < 2) {
-                $var: int64 t <- 0;
-                $var: int64 wants <- 0;
-                $if (w == 0 && (vop_uses_a(op3) || op3 == VO_RET)) { t <- rd(r3, 24); wants <- 1; }
-                $if (w == 1 && vop_uses_b(op3)) { t <- rd(r3, 32); wants <- 1; }
-                $if (wants == 1 && t >= 1 && t < rd(cx, V_NTEMP)) {
-                    $var: int64 db <- rd(defblk, t * 8);
-                    $var: int64 ok <- 0;
-                    $if (db == ub) { $if (rd(defidx, t * 8) < i) { ok <- 1; } }
-                    $else $if (db >= 0 && rd(rponum, db * 8) >= 0 && rd(pre, db * 8) <= rd(pre, ub * 8) && rd(post, ub * 8) <= rd(post, db * 8)) { ok <- 1; }
-                    $if (ok == 0) { vfail(cx, r3, "a temporary is used where its definition does not dominate"); bad <- bad + 1; }
-                }
-                w <- w + 1;
-            }
-        }
-        i <- i + 1;
-    }
-    arena_release(cx, mark);
-    $ret bad;
-}
-
-# ============================================================================
-# SECTION: the VBF container (was vbf.vtra)
-# ============================================================================
-# compl: the VBF container (docs/platform/vbf, format 2.0) and the module payload the back end reads.
-# Outer layer exactly as specified: 96-byte header, section table, canonical LEB128, leaf/core/full SHA-256 hashes, global limits.
-# Sections written: META (1) and the function section VIRB (21, a reserved core kind used provisionally: the VIR of every function,
-# until the SSA FLOW form exists). Every count is checked against the bytes that remain before anything is allocated.
-$const: int64 B_PAY <- 1600;
-$const: int64 B_PLEN <- 1608;
-$const: int64 B_NFN <- 1616;
-$const: int64 B_FILE <- 1624;
-$const: int64 B_FLEN <- 1632;
-$const: int64 B_RPOS <- 1640;
-$const: int64 B_REND <- 1648;
-$const: int64 B_RERR <- 1656;
-$const: int64 B_ENTRY <- 1664;
-$const: int64 VBF_PAY_CAP <- 268435456;
-$const: int64 VBF_KIND_META <- 1;
-$const: int64 VBF_KIND_VIRB <- 21;
-$const: int64 FEAT_SPEC <- 2048;
-$const: int64 FEAT_DCV <- 4096;
-$const: int64 Y_NXSEC <- 2040;
-$const: int64 Y_XSEC <- 2048;
-$const: int64 Y_XREQ <- 2056;
-$const: int64 C_DCV <- 2064;
-$const: int64 C_RECIP <- 2072;
-$const: int64 Y_NTYPS <- 2080;
-$const: int64 Y_EMIT <- 2088;
-$const: int64 Y_FEAT <- 2096;
-$const: int64 Y_VX <- 2128;
-$const: int64 Y_CORE <- 2136;
-$const: int64 Y_UIDFI <- 2144;
-$const: int64 Y_NFR <- 2152;
-$const: int64 Y_NAMES <- 2160;
-$const: int64 Y_NAMELEN <- 2168;
-$const: int64 Y_NVALS <- 2176;
-$const: int64 Y_NBLKS <- 2184;
-$const: int64 Y_NIMP <- 2192;
-$const: int64 Y_NTYPE <- 2200;
-$const: int64 C_RECIP1 <- 2208;
-$const: int64 C_AUTH <- 2216;
-$const: int64 C_RVC <- 2224;
-$const: int64 C_ANCHOR <- 2232;
-$const: int64 C_AT <- 2240;
-$const: int64 C_CHAINS <- 2248;
-$const: int64 C_NCHAIN <- 2256;
-$const: int64 C_AUTHH <- 2264;
-$const: int64 C_TREE <- 2272;
-$const: int64 C_CWTAB <- 2280;
-$const: int64 C_SPANS <- 2288;
-$const: int64 C_FMOD <- 2296;
-$const: int64 C_FORG <- 3016;
-$const: int64 C_FORGM <- 3024;
-$const: int64 C_STMT <- 3032;
-$const: int64 C_NSTMT <- 3040;
-$const: int64 C_FMTID <- 3048;
-$const: int64 C_SHARES <- 3056;
-$const: int64 C_NSHARES <- 3064;
-$const: int64 C_THR <- 3072;
-$const: int64 C_PUBL <- 3080;
-$const: int64 C_PROD <- 3088;
-$const: int64 C_SSA <- 3096;
-$const: int64 C_EXC <- 3104;
 $const: int64 C_DFR <- 3112;
 $const: int64 C_NDFR <- 3120;
 $const: int64 C_DFRB <- 3128;
@@ -3314,7 +1939,6 @@ $const: int64 C_EXTMAP <- 3392;
 $const: int64 C_UNSAFE <- 3400;
 $const: int64 C_CVAR <- 3408;
 $const: int64 C_INEXT <- 3416;
-$const: int64 C_DYNFIX <- 3424;
 $const: int64 C_ASYNCW <- 3432;
 $const: int64 C_SPAWN <- 3440;
 # where the statement being read begins (offset plus one), whether a "&" is being read, and whether the last spawn lends storage of its caller
@@ -3340,18 +1964,12 @@ $const: int64 MS_AT <- 124;
 $const: int64 MS_ATMUL <- 125;     # "@*"
 $const: int64 MS_ATAT <- 126;      # "@@"
 $const: int64 MS_STARAT <- 127;    # "*@"
-# not a system call: the machine back end exchanges the first of the two cells of the exception handling
-$const: int64 SYS_EXC_SWAP <- 1000;
 $const: int64 ASYNC_TASK <- 1;      # the declared result of an "$async" function is the value
 $const: int64 ASYNC_CHAIN <- 2;     # the declared result is already a handle
 $const: int64 ASYNC_VOID <- 3;
 $const: int64 ASYNC_GENERIC <- 255; # a template that was declared $async
 $const: uint64 CHAN_DEFAULT_CAP <- 64;
 $const: int64 EXT_MAX <- 65536;
-$const: int64 EXT_MARK_A <- 0x7E1D5A93C4B02F6D;
-$const: int64 EXT_MARK_B <- 0x3B96E0D1752CA84F;
-$const: int64 ASM_MAX <- 4000;
-# offsets and kinds of the ownership checks (bytecode/ownership.vtra); constants stand before their first use
 $const: int64 C_OWN_EV <- 3344;
 $const: int64 C_OWN_NEV <- 3352;
 $const: int64 C_CLOS <- 3360;
@@ -3385,556 +2003,6 @@ $const: int64 C_ARGBOR <- 3816;
 $const: int64 C_ARGBORS <- 1456;
 $const: int64 C_ARGNBOR <- 1464;
 $const: int64 DFR_MAX <- 64;
-$const: int64 FEAT_ATOMIC <- 512;
-$const: int64 FEAT_EH <- 4;
-$const: int64 FEAT_VECTOR <- 1024;
-
-# ---- writer ---------------------------------------------------------------------------------------
-$fn: bw_byte(ptr cx, int64 v) -> void {
-    $var: int64 n <- rd(cx, B_PLEN);
-    $if (n >= VBF_PAY_CAP) { diag_emit(cx, E_VBF_LIMIT, 0, "module payload"); $sys_exit(1); }
-    store_u8(rd(cx, B_PAY) as ptr + n, (v & 255) as uint8);
-    wr(cx, B_PLEN, n + 1);
-}
-$fn: bw_uleb(ptr cx, int64 v) -> void {
-    $var: uint64 u <- v as uint64;
-    $loop {
-        $var: int64 b <- (u & 127) as int64;
-        u <- u >&s 7;
-        $if (u == 0) { bw_byte(cx, b); $break; }
-        bw_byte(cx, b | 128);
-    }
-}
-$fn: bw_sleb(ptr cx, int64 v) -> void {
-    $var: int64 x <- v;
-    $loop {
-        $var: int64 b <- x & 127;
-        x <- x >&s 7;
-        $var: int64 done <- 0;
-        $if ((x == 0 && (b & 64) == 0) || (x == -1 && (b & 64) != 0)) { done <- 1; }
-        $if (done == 1) { bw_byte(cx, b); $break; }
-        bw_byte(cx, b | 128);
-    }
-}
-
-# a section the DCVBF emission adds (kind, payload, length): kept for vbf_finish
-$fn: vbf_extra(ptr cx, int64 kind, ptr data, int64 len) -> void {
-    $if (rd(cx, Y_XSEC) == 0) { wr(cx, Y_XSEC, perm_alloc(cx, 32 * 32) as int64); }
-    $var: int64 n <- rd(cx, Y_NXSEC);
-    $if (n >= 32) { $ret; }
-    $var: ptr e <- (rd(cx, Y_XSEC) + n * 32) as ptr;
-    wr(e, 0, kind); wr(e, 8, data as int64); wr(e, 16, len);
-    wr(cx, Y_NXSEC, n + 1);
-}
-
-$fn: vbf_begin(ptr cx) -> void {
-    wr(cx, B_PAY, perm_alloc(cx, VBF_PAY_CAP) as int64);
-    wr(cx, B_PLEN, 0); wr(cx, B_NFN, 0);
-    wr(cx, Y_EMIT, perm_alloc(cx, MAX_FNS * 8) as int64);
-}
-
-# appends the function being compiled (its VIR is current) to the function section
-$fn: vbf_add_function(ptr cx, int64 fi) -> void {
-    $var: ptr fr <- fn_rec(cx, fi);
-    ct_retain(cx, fi);
-    wr(rd(cx, Y_EMIT) as ptr, rd(cx, B_NFN) * 8, fi);
-    bw_uleb(cx, fi);
-    $var: int64 sret <- rd(fr, 112);
-    bw_uleb(cx, sret);
-    $var: int64 np <- rd(fr, 24);
-    bw_uleb(cx, np);
-    bw_uleb(cx, ty_mach(cx, rd(fr, 16)));
-    $var: int64 k <- 0;
-    $while (k < np) { bw_uleb(cx, ty_mach(cx, fn_ptype(fr, k))); k <- k + 1; }
-    $var: int64 ns <- rd(cx, V_NSLOT);
-    bw_uleb(cx, ns);
-    k <- 0;
-    $while (k < ns) { bw_uleb(cx, vir_slot_type(cx, k)); k <- k + 1; }
-    $var: int64 nt <- rd(cx, V_NTEMP);
-    bw_uleb(cx, nt);
-    k <- 0;
-    $while (k < nt) { bw_uleb(cx, vir_temp_type(cx, k)); k <- k + 1; }
-    bw_uleb(cx, rd(cx, V_NLABEL));
-    $var: int64 n <- rd(cx, V_COUNT);
-    bw_uleb(cx, n);
-    k <- 0;
-    $while (k < n) {
-        $var: ptr r <- vir_rec(cx, k);
-        $var: int64 op <- rd(r, 0);
-        $var: int64 imm <- rd(r, 40);
-        $if (op == VO_CAST) { imm <- ty_mach(cx, imm & (CAST_SAT - 1)) + (imm & CAST_SAT); }
-        bw_uleb(cx, op); bw_uleb(cx, ty_mach(cx, rd(r, 8))); bw_uleb(cx, rd(r, 16)); bw_uleb(cx, rd(r, 24)); bw_uleb(cx, rd(r, 32));
-        bw_sleb(cx, imm); bw_uleb(cx, rd(r, 48));
-        k <- k + 1;
-    }
-    wr(cx, B_NFN, rd(cx, B_NFN) + 1);
-}
-
-# little-endian helpers on a raw buffer
-$fn: put_le(ptr p, int64 v, int64 n) -> void {
-    $var: int64 i <- 0;
-    $while (i < n) { store_u8(p + i, ((v >&s (i * 8)) & 255) as uint8); i <- i + 1; }
-}
-$fn: get_le(ptr p, int64 n) -> int64 {
-    $var: int64 v <- 0;
-    $var: int64 i <- n - 1;
-    $while (i >= 0) { v <- (v <&s 8) | load_u8(p + i); i <- i - 1; }
-    $ret v;
-}
-
-# leaf(section) = SHA-256(0 || kind u16 || flags u16 || size u32 || payload)
-$fn: leaf_hash(ptr cx, int64 kind, int64 lf, ptr p, int64 n, ptr out) -> void {
-    $var: ptr c <- sha_new(cx);
-    $var: ptr hd <- arena_alloc(cx, 16);
-    store_u8(hd, 0); put_le(hd + 1, kind, 2); put_le(hd + 3, lf, 2); put_le(hd + 5, n, 4);
-    sha_update(c, hd, 9);
-    sha_update(c, p, n as uint64);
-    sha_final(c, out);
-}
-
-# core_hash over the core sections (kinds below 32); full_hash adds the non-core ones. kinds/ptrs/lens describe the sections in table order.
-$fn: container_hashes(ptr cx, int64 ver, int64 flags, int64 req, int64 opt, ptr secs) -> void {
-    $var: int64 major <- ver & 65535;
-    $var: int64 minor <- (ver >&s 16) & 65535;
-    # secs: count at 0, then per section 32 bytes: kind, flags, payload ptr, size; results go to cx slots B_CORE/B_FULL via the arena block at secs + 2048
-    $var: int64 count <- rd(secs, 0);
-    $var: ptr cc <- sha_new(cx);
-    $var: ptr tmp <- arena_alloc(cx, 64);
-    mem_copy(tmp, "VBFcore", 8);
-    put_le(tmp + 8, major, 2); put_le(tmp + 10, req, 4); put_le(tmp + 14, flags & 2, 4);
-    sha_update(cc, tmp, 18);
-    $var: ptr leaf <- arena_alloc(cx, 64);
-    $var: int64 i <- 0;
-    $while (i < count) {
-        $var: ptr s <- secs + 8 + i * 32;
-        $if (rd(s, 0) < 32) { leaf_hash(cx, rd(s, 0), rd(s, 8) & 1, rd(s, 16) as ptr, rd(s, 24), leaf); sha_update(cc, leaf, 32); }
-        i <- i + 1;
-    }
-    sha_final(cc, secs + 2048);
-    $var: ptr fc <- sha_new(cx);
-    mem_copy(tmp, "VBFfull", 8);
-    put_le(tmp + 8, major, 2); put_le(tmp + 10, minor, 2); put_le(tmp + 12, flags, 4); put_le(tmp + 16, req, 4); put_le(tmp + 20, opt, 4);
-    sha_update(fc, tmp, 24);
-    sha_update(fc, secs + 2048, 32);
-    i <- 0;
-    $while (i < count) {
-        $var: ptr s2 <- secs + 8 + i * 32;
-        $if (rd(s2, 0) >= 32) { leaf_hash(cx, rd(s2, 0), rd(s2, 8) & 1, rd(s2, 16) as ptr, rd(s2, 24), leaf); sha_update(fc, leaf, 32); }
-        i <- i + 1;
-    }
-    sha_final(fc, secs + 2080);
-}
-
-# assembles the file: header, table, payloads. Returns the file (also in B_FILE/B_FLEN).
-$fn: vbf_finish(ptr cx, int64 entry_fn_plus_one) -> void {
-    # the entity uid of a function is its position among the emitted function bodies
-    $var: int64 entry_uid_plus_one <- 0;
-    $var: int64 eu <- 0;
-    $while (eu < rd(cx, B_NFN)) {
-        $if (rd(rd(cx, Y_EMIT) as ptr, eu * 8) + 1 == entry_fn_plus_one) { entry_uid_plus_one <- eu + 1; }
-        eu <- eu + 1;
-    }
-    $var: ptr meta <- perm_alloc(cx, 64);
-    # META payload: version 0.0.0, pof, ptr_width 64, lang 6, entry
-    $var: int64 save_len <- rd(cx, B_PLEN);
-    $var: ptr save_pay <- rd(cx, B_PAY) as ptr;
-    $var: int64 ml <- 0;
-    store_u8(meta, 0); store_u8(meta + 1, 0); store_u8(meta + 2, 0);
-    $var: int64 prof <- 1;
-    $if (rd(cx, P_DEV) == 1) { prof <- 0; }
-    store_u8(meta + 3, prof as uint8);
-    $var: int64 lang <- rd(cx, C_LANG);
-    $if (lang == 0) { lang <- 6; }
-    store_u8(meta + 4, 64); store_u8(meta + 5, lang as uint8);
-    ml <- 6;
-    $if (entry_uid_plus_one < 128) { store_u8(meta + 6, entry_uid_plus_one as uint8); ml <- 7; }
-    $else {
-        store_u8(meta + 6, ((entry_uid_plus_one & 127) | 128) as uint8); store_u8(meta + 7, (entry_uid_plus_one >&s 7) as uint8); ml <- 8;
-    }
-    # the function section: format tag, string pool, function count, records
-    $var: ptr virb <- perm_alloc(cx, rd(cx, B_PLEN) + rd(cx, Y_STR_LEN) + rd(cx, Y_GINIT) + rd(cx, Y_NRELOC) * 20 + 80);
-    $var: int64 vl <- 0;
-    store_u8(virb, 0x43); store_u8(virb + 1, 0x4D); store_u8(virb + 2, 0x50); store_u8(virb + 3, 0x4C);
-    vl <- 4;
-    store_u8(virb + vl, 1); vl <- vl + 1;
-    # string pool length (ULEB, up to 5 bytes) and bytes
-    $var: int64 sl <- rd(cx, Y_STR_LEN);
-    $loop { $var: int64 b <- sl & 127; sl <- sl >&s 7; $if (sl == 0) { store_u8(virb + vl, b as uint8); vl <- vl + 1; $break; } store_u8(virb + vl, (b | 128) as uint8); vl <- vl + 1; }
-    mem_copy(virb + vl, rd(cx, Y_STR_BASE) as ptr, rd(cx, Y_STR_LEN)); vl <- vl + rd(cx, Y_STR_LEN);
-    $var: int64 gs <- rd(cx, Y_GSIZE);
-    $loop { $var: int64 g1 <- gs & 127; gs <- gs >&s 7; $if (gs == 0) { store_u8(virb + vl, g1 as uint8); vl <- vl + 1; $break; } store_u8(virb + vl, (g1 | 128) as uint8); vl <- vl + 1; }
-    $var: int64 gi <- rd(cx, Y_GINIT);
-    $loop { $var: int64 g2 <- gi & 127; gi <- gi >&s 7; $if (gi == 0) { store_u8(virb + vl, g2 as uint8); vl <- vl + 1; $break; } store_u8(virb + vl, (g2 | 128) as uint8); vl <- vl + 1; }
-    $if (rd(cx, Y_GINIT) > 0) { mem_copy(virb + vl, rd(cx, Y_GDATA) as ptr, rd(cx, Y_GINIT)); vl <- vl + rd(cx, Y_GINIT); }
-    $var: int64 nr <- rd(cx, Y_NRELOC);
-    $loop { $var: int64 r1 <- nr & 127; nr <- nr >&s 7; $if (nr == 0) { store_u8(virb + vl, r1 as uint8); vl <- vl + 1; $break; } store_u8(virb + vl, (r1 | 128) as uint8); vl <- vl + 1; }
-    $var: int64 ri <- 0;
-    $while (ri < rd(cx, Y_NRELOC)) {
-        $var: int64 ra <- rd(rd(cx, Y_RELOC) as ptr, ri * 16);
-        $loop { $var: int64 r2 <- ra & 127; ra <- ra >&s 7; $if (ra == 0) { store_u8(virb + vl, r2 as uint8); vl <- vl + 1; $break; } store_u8(virb + vl, (r2 | 128) as uint8); vl <- vl + 1; }
-        $var: int64 rt <- rd(rd(cx, Y_RELOC) as ptr, ri * 16 + 8);
-        $loop { $var: int64 r3 <- rt & 127; rt <- rt >&s 7; $if (rt == 0) { store_u8(virb + vl, r3 as uint8); vl <- vl + 1; $break; } store_u8(virb + vl, (r3 | 128) as uint8); vl <- vl + 1; }
-        ri <- ri + 1;
-    }
-    $var: int64 tf <- rd(cx, Y_FN_COUNT);
-    $loop { $var: int64 b5 <- tf & 127; tf <- tf >&s 7; $if (tf == 0) { store_u8(virb + vl, b5 as uint8); vl <- vl + 1; $break; } store_u8(virb + vl, (b5 | 128) as uint8); vl <- vl + 1; }
-    $var: int64 nf <- rd(cx, B_NFN);
-    $loop { $var: int64 b2 <- nf & 127; nf <- nf >&s 7; $if (nf == 0) { store_u8(virb + vl, b2 as uint8); vl <- vl + 1; $break; } store_u8(virb + vl, (b2 | 128) as uint8); vl <- vl + 1; }
-    mem_copy(virb + vl, save_pay, save_len); vl <- vl + save_len;
-    # sections in ascending kind order
-    $var: ptr secs <- arena_alloc(cx, 4096);
-    $var: int64 entry_pass <- entry_uid_plus_one;
-    $var: int64 nimp <- vbfcore_sections(cx, entry_pass, virb, vl);
-    $if (nimp > 0 && entry_uid_plus_one > 0) {
-        # the local entities follow the import rows
-        $var: int64 e2 <- entry_uid_plus_one + nimp;
-        ml <- 6;
-        $loop { $var: int64 eb <- e2 & 127; e2 <- e2 >&s 7; $if (e2 == 0) { store_u8(meta + ml, eb as uint8); ml <- ml + 1; $break; } store_u8(meta + ml, (eb | 128) as uint8); ml <- ml + 1; }
-    }
-    # the sections in ascending kind order: META, the declaration sections, the function section
-    wr(secs, 0, 2);
-    wr(secs, 8, VBF_KIND_META); wr(secs, 16, 0); wr(secs, 24, meta as int64); wr(secs, 32, ml);
-    wr(secs, 40, VBF_KIND_VIRB); wr(secs, 48, 0); wr(secs, 56, virb as int64); wr(secs, 64, vl);
-    $if (rd(cx, Y_CORE) == 1) { wr(secs, 0, 1); }
-    $var: int64 cx0 <- 0;
-    $while (cx0 < rd(cx, Y_NXSEC)) {
-        $var: ptr ce <- (rd(cx, Y_XSEC) + cx0 * 32) as ptr;
-        $if (rd(ce, 0) < 32) {
-            $var: int64 at <- rd(secs, 0);
-            $while (at > 0 && rd(secs, 8 + (at - 1) * 32) > rd(ce, 0)) {
-                wr(secs, 8 + at * 32, rd(secs, 8 + (at - 1) * 32)); wr(secs, 16 + at * 32, rd(secs, 16 + (at - 1) * 32));
-                wr(secs, 24 + at * 32, rd(secs, 24 + (at - 1) * 32)); wr(secs, 32 + at * 32, rd(secs, 32 + (at - 1) * 32));
-                at <- at - 1;
-            }
-            wr(secs, 8 + at * 32, rd(ce, 0)); wr(secs, 16 + at * 32, 0); wr(secs, 24 + at * 32, rd(ce, 8)); wr(secs, 32 + at * 32, rd(ce, 16));
-            wr(secs, 0, rd(secs, 0) + 1);
-            wr(ce, 0, 0 - 1);
-        }
-        cx0 <- cx0 + 1;
-    }
-    $var: int64 ncore <- rd(secs, 0);
-    $var: int64 flags <- 0;
-    $if (entry_uid_plus_one == 0) { flags <- 2; }
-    $var: int64 req <- FEAT_SPEC | rd(cx, Y_FEAT);
-    $if (rd(cx, Y_XREQ) != 0) {
-        # a DCVBF module: the recovery sections are built from the core hash, then entered into the table
-        $var: ptr plain <- arena_alloc(cx, 64);
-        container_hashes(cx, 2, flags, req, 0, secs);
-        mem_copy(plain, secs + 2048, 32);
-        req <- req | FEAT_DCV;
-        container_hashes(cx, 2, flags, req, 0, secs);
-        $var: ptr core <- arena_alloc(cx, 64);
-        mem_copy(core, secs + 2048, 32);
-        $if (dcv_build(cx, core, plain) != 0) { diag_emit(cx, E_ICE, 0, "DCVBF emission failed"); $ret; }
-        $var: int64 xi <- 0;
-        $while (xi < rd(cx, Y_NXSEC)) {
-            $var: ptr xe <- (rd(cx, Y_XSEC) + xi * 32) as ptr;
-            $if (rd(xe, 0) >= 32) {
-                $var: int64 at2 <- rd(secs, 0);
-                wr(secs, 8 + at2 * 32, rd(xe, 0)); wr(secs, 16 + at2 * 32, 0); wr(secs, 24 + at2 * 32, rd(xe, 8)); wr(secs, 32 + at2 * 32, rd(xe, 16));
-                wr(secs, 0, at2 + 1);
-            }
-            xi <- xi + 1;
-        }
-    }
-    container_hashes(cx, 2, flags, req, 0, secs);
-    $var: int64 nsec <- rd(secs, 0);
-    # the table
-    $var: ptr tbl <- arena_alloc(cx, 512);
-    $var: int64 tl <- 0;
-    $var: int64 si <- 0;
-    $while (si < nsec) {
-        $var: ptr s <- secs + 8 + si * 32;
-        $var: int64 kind <- rd(s, 0);
-        $var: int64 size <- rd(s, 24);
-        $loop { $var: int64 b3 <- kind & 127; kind <- kind >&s 7; $if (kind == 0) { store_u8(tbl + tl, b3 as uint8); tl <- tl + 1; $break; } store_u8(tbl + tl, (b3 | 128) as uint8); tl <- tl + 1; }
-        store_u8(tbl + tl, 0); tl <- tl + 1;
-        $loop { $var: int64 b4 <- size & 127; size <- size >&s 7; $if (size == 0) { store_u8(tbl + tl, b4 as uint8); tl <- tl + 1; $break; } store_u8(tbl + tl, (b4 | 128) as uint8); tl <- tl + 1; }
-        si <- si + 1;
-    }
-    $var: int64 sumlen <- 0;
-    $var: int64 sl2 <- 0;
-    $while (sl2 < nsec) { sumlen <- sumlen + rd(secs, 32 + sl2 * 32); sl2 <- sl2 + 1; }
-    $var: int64 total <- 96 + tl + sumlen;
-    $var: ptr f <- perm_alloc(cx, total + 16);
-    store_u8(f, 0x89); store_u8(f + 1, 0x56); store_u8(f + 2, 0x42); store_u8(f + 3, 0x46);
-    store_u8(f + 4, 0x0D); store_u8(f + 5, 0x0A); store_u8(f + 6, 0x1A); store_u8(f + 7, 0x0A);
-    put_le(f + 8, 2, 2); put_le(f + 10, 0, 2); put_le(f + 12, 96, 2); put_le(f + 14, flags, 2);
-    put_le(f + 16, req, 4); put_le(f + 20, 0, 4); put_le(f + 24, total, 4); put_le(f + 28, nsec, 2); put_le(f + 30, 0, 2);
-    mem_copy(f + 32, secs + 2048, 32); mem_copy(f + 64, secs + 2080, 32);
-    mem_copy(f + 96, tbl, tl);
-    $var: int64 wo <- 96 + tl;
-    $var: int64 wi <- 0;
-    $while (wi < nsec) { mem_copy(f + wo, rd(secs, 24 + wi * 32) as ptr, rd(secs, 32 + wi * 32)); wo <- wo + rd(secs, 32 + wi * 32); wi <- wi + 1; }
-    wr(cx, B_FILE, f as int64); wr(cx, B_FLEN, total);
-}
-
-# ---- reader ---------------------------------------------------------------------------------------
-$fn: br_fail(ptr cx, ptr why) -> void {
-    $if (rd(cx, B_RERR) == 0) { diag_emit(cx, E_VBF_FORMAT, 0, why); }
-    wr(cx, B_RERR, 1);
-}
-$fn: br_left(ptr cx) -> int64 { $ret rd(cx, B_REND) - rd(cx, B_RPOS); }
-$fn: br_byte(ptr cx) -> int64 {
-    $if (rd(cx, B_RERR) != 0) { $ret 0; }
-    $if (br_left(cx) <= 0) { br_fail(cx, "truncated"); $ret 0; }
-    $var: int64 p <- rd(cx, B_RPOS);
-    wr(cx, B_RPOS, p + 1);
-    $ret load_u8(p as ptr);
-}
-# canonical unsigned LEB128 of at most maxb bytes (5 for u32 fields, 10 for 64-bit fields)
-$fn: br_uleb(ptr cx, int64 maxb) -> uint64 {
-    $var: uint64 v <- 0;
-    $var: int64 shift <- 0;
-    $var: int64 n <- 0;
-    $loop {
-        $var: int64 b <- br_byte(cx);
-        $if (rd(cx, B_RERR) != 0) { $ret 0; }
-        n <- n + 1;
-        $if (n > maxb) { br_fail(cx, "LEB128 too long"); $ret 0; }
-        $if (shift == 63 && (b & 126) != 0) { br_fail(cx, "LEB128 overflows 64 bits"); $ret 0; }
-        v <- v | (((b & 127) as uint64) <&s shift);
-        $if ((b & 128) == 0) {
-            $if (n > 1 && b == 0) { br_fail(cx, "non-canonical LEB128"); $ret 0; }
-            $ret v;
-        }
-        shift <- shift + 7;
-    }
-    $ret 0;
-}
-$fn: br_sleb(ptr cx, int64 maxb) -> int64 {
-    $var: int64 v <- 0;
-    $var: int64 shift <- 0;
-    $var: int64 n <- 0;
-    $loop {
-        $var: int64 b <- br_byte(cx);
-        $if (rd(cx, B_RERR) != 0) { $ret 0; }
-        n <- n + 1;
-        $if (n > maxb) { br_fail(cx, "LEB128 too long"); $ret 0; }
-        $if (shift < 64) { v <- v | ((b & 127) <&s shift); }
-        shift <- shift + 7;
-        $if ((b & 128) == 0) {
-            $if (shift < 64 && (b & 64) != 0) { v <- v | ((-1) <&s shift); }
-            $if (n > 1 && ((b == 0 && (load_u8((rd(cx, B_RPOS) - 2) as ptr) & 64) == 0) || (b == 127 && (load_u8((rd(cx, B_RPOS) - 2) as ptr) & 64) != 0))) {
-                br_fail(cx, "non-canonical LEB128"); $ret 0;
-            }
-            $ret v;
-        }
-    }
-    $ret 0;
-}
-# a count that cannot fit in what remains (each item needs at least minb bytes) is refused before any allocation
-$fn: br_count(ptr cx, int64 minb, int64 limit) -> int64 {
-    $var: uint64 c <- br_uleb(cx, 5);
-    $if (rd(cx, B_RERR) != 0) { $ret 0; }
-    $if (c > (limit as uint64)) { br_fail(cx, "count above the limit"); $ret 0; }
-    $if ((c as int64) * minb > br_left(cx)) { br_fail(cx, "count larger than the remaining bytes"); $ret 0; }
-    $ret c as int64;
-}
-
-# Verifies a container (steps 1 to 5 of the reading algorithm); on success the section payloads are located: secs holds, per section,
-# kind, flags, payload pointer, size. Returns the section count, or -1 after a diagnostic.
-$fn: vbf_check(ptr cx, ptr file, int64 len, ptr secs) -> int64 {
-    wr(cx, B_RERR, 0);
-    $if (len < 96) { br_fail(cx, "shorter than the header"); $ret 0 - 1; }
-    $if (len > 4294967295) { diag_emit(cx, E_VBF_LIMIT, 0, "file size"); $ret 0 - 1; }
-    $if (!vbf_magic_ok(file)) { br_fail(cx, "bad magic"); $ret 0 - 1; }
-    $var: int64 major <- get_le(file + 8, 2);
-    $var: int64 minor <- get_le(file + 10, 2);
-    $if (major != 2) { br_fail(cx, "unsupported major version"); $ret 0 - 1; }
-    $if (get_le(file + 12, 2) != 96) { br_fail(cx, "bad header size"); $ret 0 - 1; }
-    $var: int64 flags <- get_le(file + 14, 2);
-    $if ((flags & 65528) != 0) { br_fail(cx, "undefined header flags"); $ret 0 - 1; }
-    $if ((flags & 4) != 0) { br_fail(cx, "stream form is not accepted here"); $ret 0 - 1; }
-    $var: int64 req <- get_le(file + 16, 4);
-    $if ((req & ~(FEAT_SPEC | FEAT_DCV | FEAT_ATOMIC | FEAT_EH | FEAT_VECTOR)) != 0) { br_fail(cx, "unknown required feature"); $ret 0 - 1; }
-    $var: int64 opt <- get_le(file + 20, 4);
-    $if (get_le(file + 24, 4) != len) { br_fail(cx, "file size field differs from the file"); $ret 0 - 1; }
-    $var: int64 count <- get_le(file + 28, 2);
-    $if (count > 64) { diag_emit(cx, E_VBF_LIMIT, 0, "more than 64 sections"); $ret 0 - 1; }
-    $if (get_le(file + 30, 2) != 0) { br_fail(cx, "reserved field is not zero"); $ret 0 - 1; }
-    wr(cx, B_RPOS, (file + 96) as int64); wr(cx, B_REND, (file + len) as int64);
-    $var: ptr sizes <- arena_alloc(cx, 64 * 8);
-    $var: int64 i <- 0;
-    $var: int64 last_kind <- 0 - 1;
-    $var: uint64 sum <- 0;
-    $while (i < count) {
-        $var: int64 kind <- br_uleb(cx, 3) as int64;
-        $var: int64 fl <- br_byte(cx);
-        $var: int64 size <- br_uleb(cx, 5) as int64;
-        $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
-        $if (kind <= last_kind) { br_fail(cx, "section kinds are not strictly ascending"); $ret 0 - 1; }
-        $if (kind > 65535) { br_fail(cx, "section kind out of range"); $ret 0 - 1; }
-        $if ((fl & 254) != 0) { br_fail(cx, "compressed sections are not supported"); $ret 0 - 1; }
-        $if (size > 2147483647 || size == 0) { br_fail(cx, "bad section size"); $ret 0 - 1; }
-        $if (kind >= 32768 && (fl & 1) == 0) { br_fail(cx, "a vendor section must be optional"); $ret 0 - 1; }
-        $if (kind < 32 && kind != VBF_KIND_META && kind != VBF_KIND_VIRB && kind != 2 && kind != 3 && kind != 4 && kind != 5 && kind != 6 && kind != 10 && kind != 12 && (fl & 1) == 0) { br_fail(cx, "unknown core section"); $ret 0 - 1; }
-        wr(secs, 8 + i * 32, kind); wr(secs, 16 + i * 32, fl); wr(sizes, i * 8, size);
-        sum <- sum + (size as uint64);
-        last_kind <- kind;
-        i <- i + 1;
-    }
-    $var: int64 table_len <- rd(cx, B_RPOS) - (file as int64 + 96);
-    $if (sum > 4294967295) { br_fail(cx, "section sizes overflow"); $ret 0 - 1; }
-    $if (96 + table_len + (sum as int64) != len) { br_fail(cx, "the section table does not add up to the file size"); $ret 0 - 1; }
-    $var: int64 off <- 96 + table_len;
-    i <- 0;
-    $while (i < count) {
-        wr(secs, 24 + i * 32, (file + off) as int64);
-        wr(secs, 32 + i * 32, rd(sizes, i * 8));
-        off <- off + rd(sizes, i * 8);
-        i <- i + 1;
-    }
-    wr(secs, 0, count);
-    # a DCVBF module declares the feature exactly when it has a manifest, and only such a module has recovery sections
-    $var: int64 has_man <- 0;
-    $var: int64 has_rec <- 0;
-    $var: int64 ri2 <- 0;
-    $while (ri2 < count) {
-        $var: int64 rk <- rd(secs, 8 + ri2 * 32);
-        $if (rk == 48) { has_man <- 1; }
-        $if (rk >= 48 && rk <= 71) { has_rec <- 1; }
-        ri2 <- ri2 + 1;
-    }
-    $if (((req & FEAT_DCV) != 0) != (has_man == 1) || (has_rec == 1 && (req & FEAT_DCV) == 0)) { br_fail(cx, "recovery sections and the DCV feature disagree"); $ret 0 - 1; }
-    # integrity before any payload is parsed
-    $var: ptr tmp <- arena_alloc(cx, 4096);
-    container_hashes(cx, major | (minor <&s 16), flags, req, opt, tmp_sections(cx, secs, tmp, count));
-    $if (!mem_eq(tmp + 2048, file + 32, 32)) { diag_emit(cx, E_VBF_HASH, 0, "core hash"); $ret 0 - 1; }
-    $if (!mem_eq(tmp + 2080, file + 64, 32)) { diag_emit(cx, E_VBF_HASH, 0, "full hash"); $ret 0 - 1; }
-    $ret count;
-}
-# copies the section descriptions into the layout container_hashes expects (count, then kind/flags/ptr/size per section)
-$fn: tmp_sections(ptr cx, ptr secs, ptr tmp, int64 count) -> ptr {
-    wr(tmp, 0, count);
-    $var: int64 i <- 0;
-    $while (i < count) {
-        wr(tmp, 8 + i * 32, rd(secs, 8 + i * 32)); wr(tmp, 16 + i * 32, rd(secs, 16 + i * 32));
-        wr(tmp, 24 + i * 32, rd(secs, 24 + i * 32)); wr(tmp, 32 + i * 32, rd(secs, 32 + i * 32));
-        i <- i + 1;
-    }
-    $ret tmp;
-}
-
-$fn: vbf_magic_ok(ptr f) -> bool {
-    $ret load_u8(f) == 0x89 && load_u8(f + 1) == 0x56 && load_u8(f + 2) == 0x42 && load_u8(f + 3) == 0x46 && load_u8(f + 4) == 0x0D && load_u8(f + 5) == 0x0A && load_u8(f + 6) == 0x1A && load_u8(f + 7) == 0x0A;
-}
-
-# ---- the function section ---------------------------------------------------------------------------
-# Reads the section header and the function records: registers every function (its signature) and remembers where its body starts.
-# Returns the number of functions, or -1 after a diagnostic. Checks every machine type against the closed set.
-$fn: good_type(int64 t) -> bool { $ret t >= T_VOID && t <= T_F64 || t == T_PTR; }
-
-$fn: virb_open(ptr cx, ptr p, int64 n) -> int64 {
-    wr(cx, B_RERR, 0);
-    wr(cx, B_RPOS, p as int64); wr(cx, B_REND, (p + n) as int64);
-    $if (n < 8 || load_u8(p) != 0x43 || load_u8(p + 1) != 0x4D || load_u8(p + 2) != 0x50 || load_u8(p + 3) != 0x4C) { br_fail(cx, "not a compl function section"); $ret 0 - 1; }
-    wr(cx, B_RPOS, (p + 4) as int64);
-    $if (br_byte(cx) != 1) { br_fail(cx, "unknown function section version"); $ret 0 - 1; }
-    $var: int64 pl <- br_uleb(cx, 5) as int64;
-    $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
-    $if (pl < 0 || pl > br_left(cx) || pl > 1073741824) { br_fail(cx, "string pool larger than the section"); $ret 0 - 1; }
-    wr(cx, Y_STR_BASE, rd(cx, B_RPOS)); wr(cx, Y_STR_LEN, pl);
-    wr(cx, B_RPOS, rd(cx, B_RPOS) + pl);
-    $var: int64 gsz <- br_uleb(cx, 5) as int64;
-    $var: int64 gin <- br_uleb(cx, 5) as int64;
-    $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
-    $if (gsz < 0 || gsz > G_CAP || gin < 0 || gin > gsz || gin > br_left(cx)) { br_fail(cx, "bad global data size"); $ret 0 - 1; }
-    wr(cx, Y_GSIZE, gsz); wr(cx, Y_GINIT, gin); wr(cx, Y_GDATA, rd(cx, B_RPOS));
-    wr(cx, B_RPOS, rd(cx, B_RPOS) + gin);
-    $var: int64 nrel <- br_count(cx, 2, RELOC_CAP);
-    $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
-    wr(cx, Y_RELOC, perm_alloc(cx, nrel * 16 + 16) as int64);
-    wr(cx, Y_NRELOC, 0);
-    $var: int64 rk <- 0;
-    $while (rk < nrel) {
-        $var: int64 rat <- br_uleb(cx, 5) as int64;
-        $var: int64 rtg <- br_uleb(cx, 5) as int64;
-        $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
-        $var: bool inpool <- rat >= 0 && rat + 8 <= pl;
-        $var: bool inglob <- rat >= RELOC_GLOBAL && rat - RELOC_GLOBAL + 8 <= gin && (rtg < pl || (rtg >= RELOC_FN && rtg < RELOC_DATA) || (rtg >= RELOC_DATA && rtg - RELOC_DATA < gsz));
-        $if ((!inpool && !inglob) || rtg < 0 || (inpool && ((rtg < RELOC_FN && rtg >= pl) || rtg >= RELOC_DATA)) || (rtg >= RELOC_FN && rtg < RELOC_DATA && rtg - RELOC_FN >= MAX_FNS)) { br_fail(cx, "bad data relocation"); $ret 0 - 1; }
-        reloc_add(cx, rat, rtg);
-        rk <- rk + 1;
-    }
-    $var: int64 total <- br_uleb(cx, 5) as int64;
-    $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
-    $if (total < 1 || total > MAX_FNS) { br_fail(cx, "bad function count"); $ret 0 - 1; }
-    wr(cx, Y_FN_COUNT, total);
-    $var: int64 nf <- br_count(cx, 8, 4194304);
-    $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
-    $if (nf > total) { br_fail(cx, "more function records than functions"); $ret 0 - 1; }
-    $ret nf;
-}
-
-# reads one function record into the VIR state (vir_begin must have been called); the signature is recorded in the function table
-$fn: virb_function(ptr cx, int64 maxfn) -> int64 {
-    $var: int64 uid <- br_uleb(cx, 5) as int64;
-    $var: int64 sret <- br_uleb(cx, 1) as int64;
-    $var: int64 np <- br_uleb(cx, 1) as int64;
-    $var: int64 rt <- br_uleb(cx, 1) as int64;
-    $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
-    $if (uid < 0 || uid >= maxfn || sret > 1 || np > MAX_PARAMS || np + sret > MAX_PARAMS || !good_type(rt)) { br_fail(cx, "bad function header"); $ret 0 - 1; }
-    $var: ptr fr <- fn_rec(cx, uid);
-    wr(fr, 16, rt); wr(fr, 24, np); wr(fr, 112, sret); wr(fr, 32, 2);
-    $var: int64 k <- 0;
-    $while (k < np) {
-        $var: int64 pt <- br_uleb(cx, 1) as int64;
-        $if (!good_type(pt)) { br_fail(cx, "bad parameter type"); $ret 0 - 1; }
-        fn_set_ptype(cx, fr, k, pt);
-        k <- k + 1;
-    }
-    $var: int64 ns <- br_count(cx, 1, MAX_SLOTS);
-    $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
-    k <- 0;
-    $while (k < ns) {
-        $var: int64 st <- br_uleb(cx, 1) as int64;
-        $if (!good_type(st)) { br_fail(cx, "bad slot type"); $ret 0 - 1; }
-        vir_set_slot(cx, k, st);
-        k <- k + 1;
-    }
-    $var: int64 nt <- br_count(cx, 1, V_MAX_TEMP);
-    $if (rd(cx, B_RERR) != 0 || nt < 1) { br_fail(cx, "bad temporary count"); $ret 0 - 1; }
-    k <- 0;
-    $while (k < nt) {
-        $var: int64 tt <- br_uleb(cx, 1) as int64;
-        $if (!good_type(tt)) { br_fail(cx, "bad temporary type"); $ret 0 - 1; }
-        wr(rd(cx, V_TEMPTY) as ptr, k * 8, tt);
-        k <- k + 1;
-    }
-    wr(cx, V_NTEMP, nt);
-    $var: int64 nl <- br_count(cx, 0, V_MAX_LABEL);
-    wr(cx, V_NLABEL, nl);
-    $var: int64 n <- br_count(cx, 7, V_MAX_INSTR);
-    $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
-    k <- 0;
-    $while (k < n) {
-        $var: int64 op <- br_uleb(cx, 1) as int64;
-        $var: int64 ty <- br_uleb(cx, 1) as int64;
-        $var: int64 dst <- br_uleb(cx, 5) as int64;
-        $var: int64 a <- br_uleb(cx, 5) as int64;
-        $var: int64 b <- br_uleb(cx, 5) as int64;
-        $var: int64 imm <- br_sleb(cx, 10);
-        $var: int64 so <- br_uleb(cx, 5) as int64;
-        $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
-        $if (op < 1 || op >= VO_MAX || !good_type(ty)) { br_fail(cx, "bad instruction"); $ret 0 - 1; }
-        wr(cx, V_SRCOFF, so);
-        vir_emit(cx, op | (ty <&s 8), dst, a, b, imm);
-        k <- k + 1;
-    }
-    $ret uid;
-}
-
-# ============================================================================
-# VBF reader: opens and checks a container and rebuilds the function table; platform independent (the back ends start from here)
-# ============================================================================
-# state kept between module_open and the back end: function record count, total functions, position of the first function body
-$const: int64 RD_NF <- 2104;
-$const: int64 RD_TOTAL <- 2112;
-$const: int64 RD_BODY <- 2120;
-
-# "@repr(packed)" (struct,classes-and-functions.md 2.4): alignment is capped at 1. The quiet pre-scan notes the mark and gives it to the struct
-# declared next (a byte per type); a reference to a field whose type needs a larger alignment than its struct gives is refused
 $const: int64 C_PACKPEND <- 4040;
 $const: int64 C_PACKTY <- 4048;
 # the address register of the last such field, plus one
@@ -3942,14 +2010,11 @@ $const: int64 C_MISADDR <- 4056;
 # "@align(n)" and "@repr(align(n))" on a struct (2.4): n is a power of two. Frames and the blocks of the allocator give 16 bytes, so larger
 # values are refused: the address would not have the alignment asked for
 $const: int64 C_ALIGNPEND <- 4184;
-$const: int64 C_ALIGNTY <- 4192;
 $const: int64 ALIGN_MOST <- 16;
 $fn: type_set_align(ptr cx, int64 t, int64 n) -> void {
     $if (rd(cx, C_ALIGNTY) == 0) { wr(cx, C_ALIGNTY, perm_alloc(cx, MAX_TYPES) as int64); }
     store_u8(rd(cx, C_ALIGNTY) as ptr + t, n as uint8);
 }
-$fn: type_align_asked(ptr cx, int64 t) -> int64 { $if (rd(cx, C_ALIGNTY) == 0) { $ret 0; } $ret load_u8(rd(cx, C_ALIGNTY) as ptr + t) as int64; }
-# the value n of "@align(n)" or "@repr(align(n))" at the current token: 0 for any other token, -1 when n is not a written power of two
 $fn: align_here(ptr cx) -> int64 {
     $var: bool plain <- at_attr(cx, "@align");
     $if (!plain && !at_attr(cx, "@repr")) { $ret 0; }
@@ -4068,9 +2133,6 @@ $fn: type_set_packed(ptr cx, int64 t) -> void {
     $if (rd(cx, C_PACKTY) == 0) { wr(cx, C_PACKTY, perm_alloc(cx, MAX_TYPES) as int64); }
     store_u8(rd(cx, C_PACKTY) as ptr + t, 1);
 }
-# "@repr(soa)" (inheritance-and-composition.md 8.3): the struct has no value layout of its own; an array of it keeps one column per field, and
-# the columns are reached as "a.field[i]". The mark follows the "@repr(packed)" one, a byte per type id in a side table
-$fn: type_soa(ptr cx, int64 t) -> bool { $ret rd(cx, C_SOATY) != 0 && t >= T_USER && load_u8(rd(cx, C_SOATY) as ptr + t) != 0; }
 $fn: type_set_soa(ptr cx, int64 t) -> void {
     $if (rd(cx, C_SOATY) == 0) { wr(cx, C_SOATY, perm_alloc(cx, MAX_TYPES) as int64); }
     store_u8(rd(cx, C_SOATY) as ptr + t, 1);
@@ -4605,19 +2667,10 @@ $fn: parse_field_type_name(ptr cx, ptr out) -> bool {
 # and one entry (CP_ENT bytes) is
 #   0 the attribute name, 8 its length, 16 the struct type, 24 the offset of the value, 32 its field index, 40 flags (1 name written)
 $const: int64 CP_REC <- 32;
-$const: int64 CP_ENT <- 48;
-$const: int64 CP_NAME <- 0;
-$const: int64 CP_LEN <- 8;
-$const: int64 CP_TYPE <- 16;
-$const: int64 CP_OFF <- 24;
 $const: int64 CP_FIELD <- 32;
 $const: int64 CP_FLAGS <- 40;
 $const: int64 CPF_ALIAS <- 1;
 $const: int64 CP_CAP <- 32;
-$fn: compose_rec(ptr cx, int64 t) -> ptr {
-    $if (t < T_USER || rd(cx, C_COMPOSE) == 0) { $ret 0 as ptr; }
-    $ret rd(rd(cx, C_COMPOSE) as ptr, t * 8) as ptr;
-}
 $fn: compose_new(ptr cx, int64 t) -> ptr {
     $if (t < T_USER) { $ret 0 as ptr; }
     $var: ptr r <- compose_rec(cx, t);
@@ -4630,25 +2683,10 @@ $fn: compose_new(ptr cx, int64 t) -> ptr {
     wr(rd(cx, C_COMPOSE) as ptr, t * 8, r as int64);
     $ret r;
 }
-$fn: compose_count(ptr cx, int64 t) -> int64 {
-    $var: ptr r <- compose_rec(cx, t);
-    $if (r as int64 == 0) { $ret 0; }
-    $ret rd(r, 8);
-}
-# a class body may be read more than once (ty_complete is called again for every type that needs the finished record), so the record is
-# emptied before the body is read again; the fields themselves are rebuilt from scratch the same way
 $fn: compose_reset(ptr cx, int64 t) -> void {
     $var: ptr r <- compose_rec(cx, t);
     $if (r as int64 != 0) { wr(r, 8, 0); }
 }
-$fn: compose_entry(ptr cx, int64 t, int64 i) -> ptr {
-    $var: ptr r <- compose_rec(cx, t);
-    $if (r as int64 == 0 || i < 0 || i >= rd(r, 8)) { $ret 0 as ptr; }
-    $ret rd(r, 0) as ptr + i * CP_ENT;
-}
-# the attribute name of an embedded struct: the snake_case form of its type name ("HeaderInfo" -> "header_info"), one mechanical rule and no
-# suffix stripping, so that a reader never has to guess the name. An underscore goes in front of a capital that follows a small letter or a
-# digit, and in front of the last capital of a run that a small letter follows ("URLInfo" -> "url_info").
 $fn: snake_name(ptr cx, ptr s, int64 n, ptr outlen) -> ptr {
     $var: int64 m <- n * 2 + 2;
     $var: ptr b <- perm_alloc(cx, m);
@@ -5191,13 +3229,6 @@ $fn: iht_passes(ptr cx, int64 t, int64 k, ptr name, int64 len, int64 kind) -> bo
     }
     $ret false;
 }
-# the number of descriptor rows of block k of class t
-$fn: md_count(ptr cx, int64 t, int64 k) -> int64 {
-    $var: ptr cr <- clm_rec(cx, t);
-    $if (cr as int64 == 0) { $ret 0; }
-    $ret rd(cr, 48 + k * 24 + 8);
-}
-# is the member "name", declared by class a, a member of class t
 $fn: member_inherited(ptr cx, int64 t, int64 a, ptr name, int64 len, int64 kind) -> bool {
     $if (a == t) { $ret true; }
     $if (hidden_name(name, len)) { $ret false; }
@@ -5674,12 +3705,6 @@ $fn: md_tab(ptr cx, int64 t, int64 k) -> ptr {
     }
     $ret rd(cr, off) as ptr;
 }
-$fn: md_tab_at(ptr cx, int64 t, int64 k) -> ptr {
-    $var: ptr cr <- clm_rec(cx, t);
-    $if (cr as int64 == 0) { $ret 0 as ptr; }
-    $ret rd(cr, 48 + k * 24) as ptr;
-}
-# the row of member "name" in block k of class t, -1 when that block does not name it. A row with length -1 is the default row
 $fn: md_find(ptr cx, int64 t, int64 k, ptr name, int64 len) -> int64 {
     $var: ptr cr <- clm_rec(cx, t);
     $if (cr as int64 == 0 || rd(cr, 48 + k * 24) == 0) { $ret 0 - 1; }
@@ -6362,8 +4387,6 @@ $fn: member_mods_scan(ptr cx) -> int64 {
     wr(cx, C_CLMMODS, mods);
     $ret mods;
 }
-# the flags of a member the class declares itself ("$abstract $mtd: x;"): the record per class keeps name, kind and flags
-$const: int64 MF_REC <- 32;
 $fn: cls_member_flag(ptr cx, int64 tid, ptr name, int64 len, int64 kind, int64 bit) -> void {
     $var: ptr r <- clm_new(cx, tid);
     $if (r as int64 == 0) { $ret; }
@@ -9139,21 +7162,6 @@ $fn: simd_ext_code(ptr p, int64 n, int64 bb) -> int64 {
     }
     $ret 0;
 }
-# the operand count of a block operation, and the type of the value of one that gives a value (0 for none)
-$fn: simd_arity(int64 imm) -> int64 {
-    $var: int64 c <- imm & 4095;
-    $if (c == 0xD7) { $ret 1; }
-    $if (c < 0x100) { $ret 3; }
-    $if (c < 0x200) { $ret 1; }
-    $if (c < 0x300) { $ret 3; }
-    $if (c < 0x330) { $ret 1; }
-    $if (c < 0x340) { $ret 4; }
-    $if (c >= 0x350 && c < 0x352) { $ret 5; }
-    $if ((c >= 0x352 && c < 0x354) || (c >= 0x360 && c < 0x364)) { $ret 4; }
-    $if (c >= 0x370 && c < 0x374) { $ret 3; }
-    $ret 3;
-}
-# the type of the value of a block operation that gives one (0 for none); imm carries the block size in bits 12 and up (0 for 16 bytes, 1 for 32, 2 for 64)
 $fn: simd_result(int64 imm) -> int64 {
     $var: int64 c <- imm & 4095;
     $var: int64 wc <- 0 - 1;
@@ -12323,17 +10331,6 @@ $fn: stmt_for(ptr cx) -> void {
 # 112 argument types ptr (instances) or parameter count (templates), 120 argument count (instances)
 # function record extras: 136 flag (1 template, 2 instance, 3 method of a generic impl), 144 parameter names ptr, 152 parameter count,
 # 160 template id (instances)
-
-$fn: gen_init(ptr cx) -> void {
-    wr(cx, G_BINDS, arena_alloc(cx, MAX_BINDS * 24) as int64);
-    wr(cx, G_NB, 0);
-    wr(cx, G_QUEUE, arena_alloc(cx, MAX_INST * 24) as int64);
-    wr(cx, G_NQ, 0);
-    wr(cx, G_INST, arena_alloc(cx, MAX_INST * 32) as int64);
-    wr(cx, G_NINST, 0);
-    wr(cx, P_FORCEFN, 0 - 1);
-    wr(cx, P_PRELUDE, 0 - 1);
-}
 
 $fn: bind_push(ptr cx, ptr name, int64 len, int64 ty) -> void {
     $var: int64 n <- rd(cx, G_NB);

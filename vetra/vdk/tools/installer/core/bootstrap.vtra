@@ -236,11 +236,11 @@ $fn: stage_mvc_cmd(ptr cx, ptr bc) -> int64 {
     $if (in_eq(mvc_arch, "aarch64")) { mvc_arch <- "arm64"; }
     $var: ptr os_name <- in_rdp(bc, BC_OS);
     in_log(cx, "Stage 4 (mvc-cmd): compiling mvc-cmd");
-    # mvc writes the VBF container only; vtra_lower, which stands beside mvc, makes the program from it
+    # mvc writes the VBF container only; pbc, which stands beside mvc, makes the program from it
     $var: ptr box <- in_join(cx, s4_dir, "mvc-cmd.vbf");
-    $var: ptr lower <- in_sibling(cx, mvc_bin, "vtra_lower");
+    $var: ptr lower <- in_sibling(cx, mvc_bin, "pbc");
     $if (!in_is_exec(lower)) {
-        in_err("[vetra-installer] FAILED: mvc writes a container only and no vtra_lower stands beside it: ");
+        in_err("[vetra-installer] FAILED: mvc writes a container only and no pbc stands beside it: ");
         in_err(lower);
         in_err("\n");
         $ret 1;
@@ -256,7 +256,7 @@ $fn: stage_mvc_cmd(ptr cx, ptr bc) -> int64 {
     in_wrp(avl, 0, lower); in_wrp(avl, 8, "build"); in_wrp(avl, 16, box);
     in_wrp(avl, 24, in_cat2(cx, "--target=", mvc_arch));
     in_wrp(avl, 32, "-o"); in_wrp(avl, 40, mvccmd); in_wr(avl, 48, 0);
-    $ret bt_run(cx, lower, avl, s4_dir, "vtra_lower build mvc-cmd");
+    $ret bt_run(cx, lower, avl, s4_dir, "pbc build mvc-cmd");
 }
 
 $fn: stage_compl(ptr cx, ptr bc) -> int64 {

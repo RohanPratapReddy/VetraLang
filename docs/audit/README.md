@@ -10,7 +10,7 @@ name matches) and have not been recounted. **The libraries are not complete and 
 | [not-done.md](not-done.md) | what the pass of 2026-12-13 left open or lost (start here) |
 | [compl.md](compl.md) | `compl`: options, build route, what was verified, switches and exemptions |
 | [mvc.md](mvc.md) | `mvc` after it was cut to the VBF container only |
-| [pbc.md](pbc.md) | `pbc` and `vtra_lower`: the assembler, the linker, what was compared with LLVM |
+| [pbc.md](pbc.md) | `pbc` and `pbc`: the assembler, the linker, what was compared with LLVM |
 | [vbf-and-dcvbf.md](vbf-and-dcvbf.md) | the container forms that exist, DCVBF, the mvc and compl split |
 | [kernels.md](kernels.md) | the numeric and priority kernels: tags, move, state (2026-12-05) |
 | [docs-and-data.md](docs-and-data.md) | design documents, ledger, math workbooks, work that is not in git |

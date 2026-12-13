@@ -111,11 +111,6 @@ jobs:
           export TMPDIR="$RUNNER_TEMP/front"; mkdir -p "$TMPDIR"
           sh "$VETRA_ROOT/vetra/vdk/tools/vcmd/build_front.sh" "$VETRA_ROOT/bin/compl" "$VETRA_ROOT/bin/vetra" "$TMPDIR"
 
-      - name: Build the translation program
-        run: |
-          export TMPDIR="$RUNNER_TEMP/lowering"; mkdir -p "$TMPDIR"
-          sh "$VETRA_ROOT/vetra/vdk/tools/vetrac/translational/_from/build_lowering.sh" "$VETRA_ROOT/bin/vtra_lower" "$VETRA_ROOT/bin/compl"
-
       - name: Build the runtime programs
         run: |
           prelude="$VETRA_ROOT/vetra/vdk/tools/vetrac/compl/prelude.vtra"
@@ -131,7 +126,7 @@ jobs:
           set -u
           compl="$VETRA_ROOT/bin/compl"
           mvc="$VETRA_ROOT/bin/mvc"
-          lower="$VETRA_ROOT/bin/vtra_lower"
+          lower="$VETRA_ROOT/bin/pbc"
           prelude="$VETRA_ROOT/vetra/vdk/tools/vetrac/compl/prelude.vtra"
           work="$RUNNER_TEMP/tests"; mkdir -p "$work"
           export TMPDIR="$work"
@@ -150,7 +145,7 @@ jobs:
               *) compiler=("$compl" "--prelude=$prelude") ;;
             esac
             if [[ "$src" == */mvc/* ]]; then
-              # mvc writes the VBF container; vtra_lower makes the program from it
+              # mvc writes the VBF container; pbc makes the program from it
               local lflags=() w
               for w in "$@"; do case "$w" in --target=*|--chip=*) lflags+=("$w") ;; esac; done
               (cd "$dir" && timeout 600 "$mvc" build "$@" "$src" -o "$out/program.vbf" && timeout 600 "$lower" build "$out/program.vbf" -o "$out/program" "${lflags[@]}") > "$out/log" 2>&1; status=$?
@@ -263,11 +258,10 @@ jobs:
           export TMPDIR="$RUNNER_TEMP/mvc"; mkdir -p "$TMPDIR"
           sh "$VETRA_ROOT/vetra/vdk/tools/vetrac/mvc/build_mvc.sh" "$VETRA_ROOT/bin/mvc"
 
-      - name: Build compl and the translation program (mvc writes containers; vtra_lower makes the programs)
+      - name: Build compl and pbc (mvc writes containers; pbc makes the programs)
         run: |
           export TMPDIR="$RUNNER_TEMP/lowering"; mkdir -p "$TMPDIR"
           sh "$VETRA_ROOT/vetra/vdk/tools/vcmd/build_compl.sh" "$VETRA_ROOT/bin/compl"
-          sh "$VETRA_ROOT/vetra/vdk/tools/vetrac/translational/_from/build_lowering.sh" "$VETRA_ROOT/bin/vtra_lower" "$VETRA_ROOT/bin/compl"
 
       - name: Build the portable tests for ARM64 and RISC-V 64 and run them
         shell: bash
@@ -277,7 +271,7 @@ jobs:
           set +e
           set -u
           mvc="$VETRA_ROOT/bin/mvc"
-          lower="$VETRA_ROOT/bin/vtra_lower"
+          lower="$VETRA_ROOT/bin/pbc"
           tests="$VETRA_ROOT/tests/vdk/tools/mvc"
           [ -d "$tests/run" ] || { echo "::error title=no tests::the mvc tests are not in this checkout"; exit 1; }
           work=$(mktemp -d "$RUNNER_TEMP/cross.XXXXXX") || exit 1

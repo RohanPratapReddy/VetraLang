@@ -1,0 +1,38 @@
+# [$sync]: [$all]
+$lang: 6;
+# moved from compl/bytecode/comptime.vtra: what both compl and pbc read
+$const: int64 CT_RETAIN_MAX <- 4000;
+
+# retained body: 0 count of records, 8 temporaries, 16 slots, 24 records, 32 temporary types, 40 label positions, 48 label count
+
+# retained body: 0 count of records, 8 temporaries, 16 slots, 24 records, 32 temporary types, 40 label positions, 48 label count
+$fn: ct_retain(ptr cx, int64 fi) -> void {
+    $var: ptr fr <- fn_rec(cx, fi);
+    $if (rd(fr, 112) != 0 || rd(fr, 248) != 0) { $ret; }
+    $var: int64 np <- rd(fr, 24);
+    $var: int64 k <- 0;
+    $if (!(ty_is_int(ty_mach(cx, rd(fr, 16))) || ty_mach(cx, rd(fr, 16)) == T_BOOL || rd(fr, 16) == T_VOID)) { $ret; }
+    $while (k < np) {
+        $var: int64 pt <- ty_mach(cx, fn_ptype(fr, k));
+        $if (!(ty_is_int(pt) || pt == T_BOOL)) { $ret; }
+        k <- k + 1;
+    }
+    $var: int64 n <- rd(cx, V_COUNT);
+    $if (n > CT_RETAIN_MAX || n == 0) { $ret; }
+    $var: ptr blob <- perm_alloc(cx, 64);
+    $var: int64 nt <- rd(cx, V_NTEMP);
+    $var: int64 nl <- rd(cx, V_NLABEL);
+    $var: ptr recs <- perm_alloc(cx, n * V_REC);
+    mem_copy(recs, rd(cx, V_BUF) as ptr, n * V_REC);
+    $var: ptr tys <- perm_alloc(cx, (nt + 1) * 8);
+    mem_copy(tys, rd(cx, V_TEMPTY) as ptr, (nt + 1) * 8);
+    $var: ptr labs <- perm_alloc(cx, (nl + 1) * 8);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- recs + i * V_REC;
+        $if (rd(r, 0) == VO_LABEL && rd(r, 40) >= 0 && rd(r, 40) <= nl) { wr(labs, rd(r, 40) * 8, i); }
+        i <- i + 1;
+    }
+    wr(blob, 0, n); wr(blob, 8, nt); wr(blob, 16, rd(cx, V_NSLOT)); wr(blob, 24, recs as int64); wr(blob, 32, tys as int64); wr(blob, 40, labs as int64); wr(blob, 48, nl);
+    wr(fr, 248, blob as int64);
+}

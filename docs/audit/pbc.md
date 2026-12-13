@@ -2,14 +2,17 @@
 
 `vetra/vdk/tools/vetrac/pbc`: VBF and DCVBF to machine code, assembly and other output, and the inverse. No language checks; it refuses what a target cannot encode. Parts: `compile` (back ends, `machine/from_vbf`, `lowering`, `reader`, `language/{c,java,llvm_ir,rust}`, `gpu`, `embedded`, `web`), `decompile` (`lift` for x86_64, arm64, riscv64, riscv32, powerpc; `recover`), `shared` (`image`, `machine_description`, `structured_flow`, `target_facts`), `command`. Design: `.dmp/.vbf/pbc-design.md`; split: [docs/cli/compl-pbc-split.md](../cli/compl-pbc-split.md); lowering table: [docs/cli/vbf-asm-lowering.md](../cli/vbf-asm-lowering.md).
 
-## Two programs
+## One program (2026-12-13)
 
-| Program | Reads | Makes |
+`pbc` is the only program that makes machine code. `vtra_lower` no longer exists; its code lies under `pbc/` (the lowering of other languages moved from `vetrac/translational` to `pbc/translate`). Built by `vcmd/build_compl.sh`, which writes `compl`, `pbc_core` (the part below the line) and `pbc` (the whole program, from `pbc/build_pbc.sh`).
+
+| Verb or form | Reads | Makes |
 | :--- | :--- | :--- |
-| `pbc` (`pbc/command`) | compl containers | executables for the `--target=` names of its usage (x86_64 and aarch64 Linux, riscv64 Linux, FreeBSD, NetBSD, OpenBSD, Android, Windows, macOS, iOS, `nvptx64`, `amdgcn`), `-O0` to `-O3`, `--profile=dev|release`; also `--dcv-recover`, `--dcv-verify`, `--dcv-inspect` |
-| `vtra_lower` (`translational/_from/build_lowering.sh`) | mvc containers, and compl containers it can read | `emit-c`, `emit-asm`, `assemble`, `build`; targets, `--chip`, `-S`, `-c`, `--as=`, `--ld=`, `--pic`, `--format=efi|binary|esp`, `-T`, `--entry=`, object files |
+| `pbc [options] x.vbf -o out` | compl containers | executables for the `--target=` names of its usage (x86_64 and aarch64 Linux, riscv64 Linux, FreeBSD, NetBSD, OpenBSD, Android, Windows, macOS, iOS, `nvptx64`, `amdgcn`), `-O0` to `-O3`, `--profile=dev|release`; also `--dcv-recover`, `--dcv-verify`, `--dcv-inspect` |
+| `pbc build\|emit-asm\|emit-c\|assemble` | mvc containers (and assembly text) | programs, images, assembly, C, objects; targets, `--chip`, `-S`, `-c`, `--as=`, `--ld=`, `--pic`, `--format=efi\|binary\|esp`, `-T`, `--entry=`, object files |
+| `pbc llvm\|c\|cpp\|java\|rust\|go ...` | other languages | a VBF container (`-o x.vbf`) |
 
-`pbc` does not read an mvc container; see [vbf-and-dcvbf.md](vbf-and-dcvbf.md).
+`pbc x.vbf` reads both kinds: a container with a target section (kind 24, which only mvc writes) is built as by `pbc build`. The core (`pbc_core`) has no verbs; its unit is `pbc/command/vpi.vtra` without the lines tagged `lower`, and holds no part of compl's front end: the parts shared with compl are the base and `pbc/shared/container/*` (VIR, the container reader and writer, the recovery code, the context of the session).
 
 ## The assembler of pbc (`shared/image/assembler`)
 

@@ -1,0 +1,70 @@
+# [$sync]: [$all]
+$lang: 6;
+# the verbs of pbc that are not the compilation of a compl container: the lowering of other languages into a container (llvm, c, cpp, java, rust, go, ...),
+# and, for the container of mvc, emit-c, emit-asm, assemble and build. Returns the exit status, or -1 when the first word is not a verb.
+# true when the file is a container of mvc: its section table holds the target section (kind 24), which the containers of compl never carry
+$fn: pbc_native_container(ptr path) -> bool {
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) { $ret false; }
+    $var: ptr buf <- $sys_mmap(4096) as ptr;
+    $var: int64 n <- $sys_read(fd, buf, 4096);
+    $sys_close(fd);
+    $if (n < 96 || !vbf_magic_ok(buf)) { $ret false; }
+    $var: int64 count <- get_le(buf + 28, 2);
+    $var: int64 pos <- 96;
+    $var: int64 i <- 0;
+    $while (i < count && pos < n) {
+        $var: int64 kind <- 0;
+        $var: int64 sh <- 0;
+        $loop { $var: int64 x <- load_u8(buf + pos); pos <- pos + 1; kind <- kind | ((x & 127) <&s sh); sh <- sh + 7; $if (x < 128 || pos >= n) { $break; } }
+        pos <- pos + 1;
+        $loop { $var: int64 y <- load_u8(buf + pos); pos <- pos + 1; $if (y < 128 || pos >= n) { $break; } }
+        $if (kind == 24) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# the container of the command line (the first word that is no option and no value of -o, --target, --entry or --profile)
+$fn: pbc_input_word(int64 argc, ptr argv) -> ptr {
+    $var: int64 i <- 1;
+    $while (i < argc) {
+        $var: ptr a <- load_i64(argv + i * 8) as ptr;
+        $if (name_is(a, str_len(a), "-o") || name_is(a, str_len(a), "--target") || name_is(a, str_len(a), "--entry") || name_is(a, str_len(a), "--profile")) { i <- i + 2; $continue; }
+        $if (load_u8(a) != 45) { $ret a; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+
+$fn: pbc_verb(int64 argc, ptr argv) -> int64 {
+    $var: ptr w <- load_i64(argv + 8) as ptr;
+    $var: int64 n <- str_len(w);
+    $if (name_is(w, n, "emit-c") || name_is(w, n, "emit-asm") || name_is(w, n, "build") || name_is(w, n, "assemble")) { $ret trl_run(argc, argv); }
+    $if (trl_language(w) != 0) { $ret trl_run(argc, argv); }
+    # a container of mvc without a verb is the same as the verb build
+    $var: ptr input <- pbc_input_word(argc, argv);
+    $if (input as int64 != 0 && pbc_native_container(input)) {
+        $var: ptr av <- $sys_mmap(65536) as ptr;
+        store_i64(av, load_i64(argv));
+        $var: ptr word <- (av as int64 + 32768) as ptr;
+        store_u8(word, 98); store_u8(word + 1, 117); store_u8(word + 2, 105); store_u8(word + 3, 108); store_u8(word + 4, 100); store_u8(word + 5, 0);
+        store_i64(av + 8, word as int64);
+        # build, then the container, then the other words in their order (the lowering reads the container as its first word)
+        store_i64(av + 16, input as int64);
+        $var: int64 k <- 1;
+        $var: int64 o <- 3;
+        $var: bool skipped <- false;
+        $while (k < argc) {
+            $if (!skipped && load_i64(argv + k * 8) == input as int64) { skipped <- true; }
+            $else { store_i64(av + o * 8, load_i64(argv + k * 8)); o <- o + 1; }
+            k <- k + 1;
+        }
+        store_i64(av + o * 8, 0);
+        $var: int64 e <- argc + 1;
+        $while (load_i64(argv + e * 8) != 0) { store_i64(av + (e + 1) * 8, load_i64(argv + e * 8)); e <- e + 1; }
+        store_i64(av + (e + 1) * 8, 0);
+        $ret trl_run(argc + 1, av);
+    }
+    $ret 0 - 1;
+}

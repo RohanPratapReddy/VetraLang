@@ -1,6 +1,6 @@
 # Shared scheme of the language lowering sets
 
-**Status:** PENDING. Nothing here has a registry row. The lowering program under [`vetrac/translational/_from`](../../../../vetra/vdk/tools/vetrac/translational/_from) uses these values; the same rows are in [`_from/scheme/allocation.vcf`](../../../../vetra/vdk/tools/vetrac/translational/_from/scheme/allocation.vcf). What is implemented and what is not is in [`docs/audit/vbf-and-dcvbf.md`](../../../audit/vbf-and-dcvbf.md).
+**Status:** PENDING. Nothing here has a registry row. The lowering program under [`vetrac/pbc/translate/_from`](../../../../vetra/vdk/tools/vetrac/pbc/translate/_from) uses these values; the same rows are in [`_from/scheme/allocation.vcf`](../../../../vetra/vdk/tools/vetrac/pbc/translate/_from/scheme/allocation.vcf). What is implemented and what is not is in [`docs/audit/vbf-and-dcvbf.md`](../../../audit/vbf-and-dcvbf.md).
 
 The sets `c-and-cpp`, `go`, `java`, `javascript-and-typescript`, `llvm`, `python`, `ruby` and `rust` proposed sub-domains, language ids, operand layouts and error ranges separately. This page is the one reconciled allocation. Where it differs from a set, this page wins.
 
@@ -79,8 +79,8 @@ A language set uses its own member where it has one (the LLVM front end reports 
 
 | Language | Input of the front end | Provider (runs outside the front end) |
 | :--- | :--- | :--- |
-| LLVM IR | canonical text as printed by the pinned `llvm-dis` | `llvm-as`, `opt -passes=verify`, `llvm-dis` ([`provide_module.sh`](../../../../vetra/vdk/tools/vetrac/translational/_from/llvm_ir/provide_module.sh)) |
-| C, C++ | source and the JSON tree of the pinned `clang -fsyntax-only -Xclang -ast-dump=json` | pinned clang ([`provide_tree.sh`](../../../../vetra/vdk/tools/vetrac/translational/_from/c_tree/provide_tree.sh)) |
+| LLVM IR | canonical text as printed by the pinned `llvm-dis` | `llvm-as`, `opt -passes=verify`, `llvm-dis` ([`provide_module.sh`](../../../../vetra/vdk/tools/vetrac/pbc/translate/_from/llvm_ir/provide_module.sh)) |
+| C, C++ | source and the JSON tree of the pinned `clang -fsyntax-only -Xclang -ast-dump=json` | pinned clang ([`provide_tree.sh`](../../../../vetra/vdk/tools/vetrac/pbc/translate/_from/c_tree/provide_tree.sh)) |
 | Rust | MIR | pinned rustc |
 | Java | class files | pinned javac |
 | Go | source, read by a Vetra reader and checker | `go` toolchain as judge only |

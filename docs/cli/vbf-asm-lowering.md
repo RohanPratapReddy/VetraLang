@@ -1,9 +1,9 @@
-# VBF 64-Bit Bytecode → Chip Assembly Lowering (`vtra_lower emit-asm`)
+# VBF 64-Bit Bytecode → Chip Assembly Lowering (`pbc emit-asm`)
 
 Vetra uses **64-bit portable VBF (VIR bytecode)** as the canonical boundary between frontends (`compl` and `mvc`) and chip backends:
 
 - **`mvc`** is dedicated to **OS, Firmware, Kernels, and Drivers** on the **4 core systems architectures**: `x86_64`, `arm64` (`aarch64`), `powerpc`, and `riscv64` / `riscv32`. It also supports `--emit-vbf` to emit verified 64-bit VBF after running all `mvc` safety, borrow, and static checks.
-- **`vtra_lower emit-asm`** (the lowering modules in `vetrac/pbc/compile/lowering/` and `vetrac/pbc/compile/machine/from_vbf/`; the program is built by `translational/_from/build_lowering.sh`) lowers any verified 64-bit VBF container directly to chip-native assembly via a **table-driven ISA Instruction Linker Table** — covering **all 29 ISAs** (including `x86_64`, `arm64`, `powerpc`, `riscv64`, `riscv32`, and all 24 embedded MCU/MPU/DSP ISAs) and all **140 `.chip` definitions**. What each target is verified to do is in the table below.
+- **`pbc emit-asm`** (the lowering modules in `vetrac/pbc/compile/lowering/` and `vetrac/pbc/compile/machine/from_vbf/`; the program is built by `pbc/build_pbc.sh`) lowers any verified 64-bit VBF container directly to chip-native assembly via a **table-driven ISA Instruction Linker Table** — covering **all 29 ISAs** (including `x86_64`, `arm64`, `powerpc`, `riscv64`, `riscv32`, and all 24 embedded MCU/MPU/DSP ISAs) and all **140 `.chip` definitions**. What each target is verified to do is in the table below.
 
 ---
 
@@ -50,11 +50,11 @@ Building the lowering program links the sources of `mvc`, whose back ends are in
 compl app.vtra -o app.vbf
 
 # Step 2: Lower 64-bit VBF directly to chip-native assembly
-vtra_lower emit-asm app.vbf --target=x86_64 -o app.s
-vtra_lower emit-asm app.vbf --target=arm64 -o app_arm64.s
-vtra_lower emit-asm app.vbf --target=armv7em -o app_m7.s
-vtra_lower emit-asm app.vbf --chip=imxrt1062 -o app_imxrt.s
-vtra_lower emit-asm app.vbf --chip=atmega328p -o app_avr.s
+pbc emit-asm app.vbf --target=x86_64 -o app.s
+pbc emit-asm app.vbf --target=arm64 -o app_arm64.s
+pbc emit-asm app.vbf --target=armv7em -o app_m7.s
+pbc emit-asm app.vbf --chip=imxrt1062 -o app_imxrt.s
+pbc emit-asm app.vbf --chip=atmega328p -o app_avr.s
 ```
 
 ### 2. From Systems Vetra (`mvc`)
@@ -64,12 +64,12 @@ mvc build --profile=kernel --target=arm64 -S kernel.vtra -o kernel.s
 
 # Or emit verified 64-bit VBF from mvc and lower to any of the 29 ISAs / 140 chips
 mvc build --emit-vbf driver.vtra -o driver.vbf
-vtra_lower emit-asm driver.vbf --target=riscv32 -o driver.s
+pbc emit-asm driver.vbf --target=riscv32 -o driver.s
 ```
 
 ---
 
-## Supported ISAs in `vtra_lower emit-asm` (All 29)
+## Supported ISAs in `pbc emit-asm` (All 29)
 
 | Tier | Architectures | Word / Ptr Width |
 |---|---|---|
@@ -80,15 +80,15 @@ vtra_lower emit-asm driver.vbf --target=riscv32 -o driver.s
 ---
 
 ## Architecture Location
-- Table-driven VBF → Assembly lowering: `vetra/vdk/tools/vetrac/translational/_to/vbf_asm/`
-- CLI entrypoint (`vtra_lower emit-asm`): `vetra/vdk/tools/vetrac/translational/_from/command/program.vtra`
+- Table-driven VBF → Assembly lowering: `vetra/vdk/tools/vetrac/pbc/translate/_to/vbf_asm/`
+- CLI entrypoint (`pbc emit-asm`): `vetra/vdk/tools/vetrac/pbc/translate/_from/command/program.vtra`
 - `mvc --emit-vbf` container writer: `vetra/vdk/tools/vetrac/mvc/output/container.vtra` (from mvc's own intermediate form; what a container cannot carry yet is refused by name: assembly blocks, floating point, exception handling, attributes of functions and variables, symbols of other objects, targets that are not 64 bit)
 
 ---
 
 ## The assembler and the linker of pbc
 
-`vtra_lower assemble <file.s> --target <isa> [--flags=N] -o <file.o>` and `vtra_lower build` use pbc's own assembler for `x86_64`, `x86`, `arm64`, `arm` (ARM and Thumb), `riscv64` and `riscv32` (`vetrac/pbc/shared/image/assembler/`). No external `as` is run. Objects were compared byte for byte with the output of LLVM's assembler on generated and on compiler written sources.
+`pbc assemble <file.s> --target <isa> [--flags=N] -o <file.o>` and `pbc build` use pbc's own assembler for `x86_64`, `x86`, `arm64`, `arm` (ARM and Thumb), `riscv64` and `riscv32` (`vetrac/pbc/shared/image/assembler/`). No external `as` is run. Objects were compared byte for byte with the output of LLVM's assembler on generated and on compiler written sources.
 
 | ISA | What is encoded |
 |---|---|

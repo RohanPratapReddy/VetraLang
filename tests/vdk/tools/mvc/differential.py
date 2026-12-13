@@ -351,7 +351,7 @@ def main():
             f.write(ctext)
         steps = [["clang", "-O1", "-ffp-contract=off", "-ffreestanding", "-fno-pic", "-fno-stack-protector", "-fwrapv", "-w", "-c", base + ".c", "-o", base + ".o"],
                  [a.mvc, "build", "--checks=" + a.checks, base + ".vtra", "-o", base + ".vbf"],
-                 [os.environ.get("VTRA_LOWER", os.path.join(os.environ.get("VETRA_ROOT", "."), "bin", "vtra_lower")), "build", base + ".vbf", base + ".o", "-o", base + ".bin"],
+                 [os.environ.get("PBC_LOWER", os.path.join(os.environ.get("VETRA_ROOT", "."), "bin", "pbc")), "build", base + ".vbf", base + ".o", "-o", base + ".bin"],
                  [base + ".bin"]]
         problem = None
         for cmd in steps:

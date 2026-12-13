@@ -48,17 +48,9 @@ $const: int64 LOC_VECTOR <- 2;
 $const: int64 LOC_STACK <- 3;
 $const: int64 LOC_UNIT <- 0x100000000;
 
-# Thread stacks end in one guard page. A block of stack larger than PROBE_LIMIT bytes is therefore taken a page at a time and each page is
-# read on the way down, so that the first access beyond the stack lands in the guard and faults. Blocks are multiples of 16 bytes: the limit
-# leaves room for the frame record a callee stores below the block. User programs are always built this way. Firmware and kernel code gets
-# no probe unless --stack-probe asks for it: their stacks are the program's own and mvc cannot know that a guard lies below them.
-$const: int64 X_PROBE <- 456;
-# --gc-sections: every function and variable in a section of its own
 $const: int64 X_SECTIONS <- 464;
 $fn: stack_probed(ptr cx) -> bool { $ret rd(cx, X_PROFILE) == PROFILE_USER || rd(cx, X_PROBE) != 0; }
 $const: int64 PROBE_PAGE <- 4096;
-$fn: size_of_width(int64 w) -> int64 { $ret w & 255; }
-$fn: signed_width(int64 w) -> bool { $ret (w & W_SIGNED) != 0; }
 $fn: float_width(int64 w) -> bool { $ret (w & W_FLOAT) != 0; }
 
 $fn: out_text(ptr cx, ptr s) -> void { buf_str(cx, rdp(cx, X_OUT), s); }
@@ -68,10 +60,6 @@ $fn: out_line(ptr cx, ptr s) -> void { out_text(cx, s); out_byte(cx, 10); }
 # a line made of text, a number and more text
 $fn: out_with(ptr cx, ptr before, int64 v, ptr after) -> void { out_text(cx, before); out_number(cx, v); out_line(cx, after); }
 $fn: out_named(ptr cx, ptr before, ptr name, ptr after) -> void { out_text(cx, before); out_text(cx, name); out_line(cx, after); }
-$fn: attribute_bits(ptr attrs) -> int64 { $if (attrs as int64 == 0) { $ret 0; } $ret rd(attrs, AT_BITS); }
-
-# what differs between ELF, Mach-O (macOS) and COFF (Windows) assembly. The kind and size of a symbol are written for ELF alone; quote is
-# what stands around a name
 $fn: out_symbol_type(ptr cx, ptr quote, ptr name, ptr kind) -> void {
     $if (!elf_objects(cx)) { $ret; }
     out_text(cx, "    .type ");

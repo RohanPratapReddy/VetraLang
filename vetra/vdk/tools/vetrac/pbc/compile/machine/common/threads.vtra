@@ -18,32 +18,6 @@ $fn: limit_symbol(ptr cx) -> ptr {
 }
 $fn: thread_limit_on(ptr cx) -> bool { $ret rd(cx, X_THREAD_LIMIT) != 0; }
 
-# ---- one limit for each core (--thread-stack-limit=core) -------------------------------------------------------------------------------
-# A register of the core holds the address of that core's record: three words, the lowest address of the stack in force, the lowest
-# address of the stack the report of this core runs on, and the top of that stack. Every stack test reads the first word through the
-# register. The program's start up code sets the register before the first function that is tested; the start up code mvc writes for a chip
-# does it for the first core, with the weak record mvc_stack_limit (the limit of the linker script twice and the top of the first stack).
-# The registers, from the documents of their makers (docs/platform/vdk/29-mvc-chips.md, Section 14):
-#   x86_64 and i386       the base of GS                          arm64           TPIDR_EL1
-#   armv6k, armv7a, armv7r (ARM or Thumb)  TPIDRPRW               riscv32, riscv64, loongarch64   tp
-#   xtensa                THREADPTR, where the core has it        hexagon         UGP
-#   powerpc               SPRG3                                   sparc           %g7
-$const: int64 THREAD_LIMIT_CORE <- 2;
-$fn: thread_limit_core(ptr cx) -> bool { $ret rd(cx, X_THREAD_LIMIT) == THREAD_LIMIT_CORE; }
-# the register of the target, or null where mvc names none
-$fn: core_register_name(ptr cx) -> ptr {
-    $var: int64 t <- rd(cx, X_TARGET);
-    $if (t == TARGET_X86_64 || t == TARGET_X86) { $ret "the base of GS"; }
-    $if (t == TARGET_ARM64) { $ret "TPIDR_EL1"; }
-    $if (t == TARGET_RISCV64 || t == TARGET_RISCV32 || t == TARGET_LOONGARCH64) { $ret "tp"; }
-    $if (t == TARGET_THUMB && !arm_before_v6(cx) && (rd(cx, X_CORE) == CORE_ARMV6K || arm_application_or_real_time(cx))) { $ret "TPIDRPRW"; }
-    $if (t == TARGET_XTENSA) { $ret "THREADPTR"; }
-    $if (t == TARGET_HEXAGON) { $ret "UGP"; }
-    $if (t == TARGET_POWERPC) { $ret "SPRG3"; }
-    $if (t == TARGET_SPARC) { $ret "%g7"; }
-    $ret 0 as ptr;
-}
-# the instructions of the start up code of a chip that point the register of the first core at the weak record; nothing without the option
 $fn: chip_core_register(ptr cx, ptr b) -> void {
     $if (!thread_limit_core(cx)) { $ret; }
     $var: int64 t <- rd(cx, X_TARGET);

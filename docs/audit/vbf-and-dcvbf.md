@@ -17,9 +17,9 @@ Written from the code of `vetra/vdk/tools/vetrac` and from what was run in the p
 | Producer | Writes | Read by |
 | :--- | :--- | :--- |
 | `compl` (`--emit-vbf FILE`, or the container that `compile_native.sh` passes to pbc) | functions as flow of typed values with an entity table (section 6) | `pbc` (`bin/pbc`) |
-| `mvc` (`mvc build`, now its only output) | functions as slots: parameters, a region of local variables, one slot for each temporary of mvc's own intermediate form; plus ASMB, SYMB, TARG | `vtra_lower` only |
+| `mvc` (`mvc build`, now its only output) | functions as slots: parameters, a region of local variables, one slot for each temporary of mvc's own intermediate form; plus ASMB, SYMB, TARG | `pbc` only |
 
-**`pbc` refuses an mvc container.** `chain2/pbc` on an mvc container answered `E11302 construct not supported by this target (this VIR operation)` (checked 2026-12-13 with a program that returns 7). `vtra_lower build` and `emit-asm` read it and make the program. The two forms are not yet one form: [vbf-v3-unified-container.md](../../.dmp/.vbf/vbf-v3-unified-container.md) is the draft that would join them and is not built.
+**`pbc` refuses an mvc container.** `chain2/pbc` on an mvc container answered `E11302 construct not supported by this target (this VIR operation)` (checked 2026-12-13 with a program that returns 7). `pbc build` and `emit-asm` read it and make the program. The two forms are not yet one form: [vbf-v3-unified-container.md](../../.dmp/.vbf/vbf-v3-unified-container.md) is the draft that would join them and is not built.
 
 What mvc's container cannot carry is refused by name (`mvc/output/container.vtra`). What it does not carry and does not refuse: the development options `--exercised`, `--budget-*` and `--null-below` ([not-done.md](not-done.md)).
 
@@ -31,7 +31,7 @@ What mvc's container cannot carry is refused by name (`mvc/output/container.vtra
 
 ## Lowering of other languages
 
-`vetra/vdk/tools/vetrac/translational` lowers other languages into VBF and DCVBF; `pbc/compile/language/{c,java,llvm_ir,rust}` go the other way. Coverage figures of the 2026-12-03 audit are not repeated here because they were not recounted; the design is in `docs/platform/vdk/translational`. `vtra_lower` is built from the compl sources, mvc's sources and the translational modules (`translational/_from/build_lowering.sh`).
+`vetra/vdk/tools/vetrac/pbc/translate` lowers other languages into VBF and DCVBF; `pbc/compile/language/{c,java,llvm_ir,rust}` go the other way. Coverage figures of the 2026-12-03 audit are not repeated here because they were not recounted; the design is in `docs/platform/vdk/translational`. `pbc` is built from the compl sources, mvc's sources and the translational modules (`pbc/build_pbc.sh`).
 
 ## Open
 

@@ -423,7 +423,7 @@ Columns as counted above. `flush/number/hash` and `ledger` are empty when there 
 |vetrac/mvc|76|12111|71|4||58|||
 |vetrac/seal|9|2276|38|||5|7||
 |vetrac/seed|49|25057|127||0/7/1|32|||
-|vetrac/translational|60|11634|17||||||
+|vetrac/pbc/translate|60|11634|17||||||
 |vetradoc|1|563|3|||3|||
 |vfmt|2|2617|10||0/1/0|1|||
 |vlint|1|608|2|||2|||

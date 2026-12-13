@@ -29,7 +29,7 @@ Items with new owner decisions come first.
 | 11 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (fourteenth pass 1ba19b0cd); switches for `vetra test`, rest of the explain registry, `doc --open`, `$shared_settings`, relocatable install, strict sandbox; let `VETRAC_FLAGS` add only restricting switch words, no manifest key (accepted 2026-12-05); `vcmd` unit tests wait for the owner |
 | 12 | system libraries | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (845f6bd3d, 6501ce2c4); about 66 `_base` modules without a direct test; signed and binary unsigned wrap review; `$sys_exit` users with threads |
 | 13 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (random engines, Brotli writer, XML paths, route table da1a76177); Brotli in pieces, address translation, rest of edge ingress, XML transform, columnar arrays, logging outputs |
-| 14 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (Go heap collection de7c0174d); Go shadow frames, array cuts, pointers, maps, methods; wider C++, Java, Rust; LLVM fma and wide integers; C emitter exceptions |
+| 14 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/pbc/translate` | X list (Go heap collection de7c0174d); Go shadow frames, array cuts, pointers, maps, methods; wider C++, Java, Rust; LLVM fma and wide integers; C emitter exceptions |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |

@@ -52,16 +52,16 @@ $fn: stage_build_compl(ptr cx, ptr repo, ptr mvc_bin, ptr work_dir, ptr out_comp
     $if (!fs_join_compl_unit(cx, compl_dir, 1, full_vtra)) { $ret 1; }
 
     $var: ptr core_bin <- mc_join(cx, work_dir, "core_by_mvc");
-    # mvc writes the VBF container only; vtra_lower, which stands beside mvc, makes the program from it
+    # mvc writes the VBF container only; pbc, which stands beside mvc, makes the program from it
     $var: ptr core_box <- mc_join(cx, work_dir, "core_by_mvc.vbf");
-    $var: ptr lower_bin <- mc_sibling(cx, mvc_bin, "vtra_lower");
+    $var: ptr lower_bin <- mc_sibling(cx, mvc_bin, "pbc");
     $if (!mc_is_exec(lower_bin)) {
-        mc_err("[mvc-cmd] mvc writes a container only and no vtra_lower stands beside it: ");
+        mc_err("[mvc-cmd] mvc writes a container only and no pbc stands beside it: ");
         mc_err(lower_bin);
         mc_err("\n");
         $ret 2;
     }
-    mc_log(cx, "Stage 1b: compiling compl core with mvc and vtra_lower");
+    mc_log(cx, "Stage 1b: compiling compl core with mvc and pbc");
     $var: ptr av1 <- mc_alloc(cx, 80);
     mc_wrp(av1, 0, mvc_bin);
     mc_wrp(av1, 8, "build");
@@ -85,7 +85,7 @@ $fn: stage_build_compl(ptr cx, ptr repo, ptr mvc_bin, ptr work_dir, ptr out_comp
     mc_wr(avl, 40, 0);
     rc <- mc_spawn(cx, lower_bin, avl);
     $if (rc != 0) {
-        mc_err("[mvc-cmd] vtra_lower failed to make the compl core\n");
+        mc_err("[mvc-cmd] pbc failed to make the compl core\n");
         $ret rc;
     }
 

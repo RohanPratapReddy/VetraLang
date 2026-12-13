@@ -1,6 +1,12 @@
 # [$sync]: [$all]
 $lang: 6;
 # the decoder of VBF function bodies: turns the code of a container into the compiler records the back ends read. Copied, not yet wired.
+# the lowering of a container body to VIR: the state record of one function (it belongs to this file only)
+# Representation: an integer value is held as its machine type of that width, unsigned for 8 to 32 bits (zero extended), signed 64 for 64 bits, bool for i1;
+# an operation that needs the sign casts its operands to the signed type first. ls: 0 cx, 8 vx, 16 temp of each value, 24 machine type of each value (-1 none),
+# 32 constant of each value, 40 is constant flag, 48 value count, 56 parameter count, 64 current block, 72 block count, 80 frame base temp, 88 cell count,
+# 96 entity to function index (local) or native key (import), 104 shift-guard scratch, 112 body end
+$const: int64 LOWER_STATE_SIZE <- 256;
 $fn: gpu_void(int64 op) -> bool { $ret (op >= 20 && op <= 22) || (op >= 31 && op <= 34); }
 $fn: gpu_result(int64 op) -> int64 {
     $if (op == 14) { $ret T_PTR; }
@@ -1266,8 +1272,8 @@ $fn: lw_pass(ptr cx, ptr lp) -> int64 {
     $var: int64 row <- rd(lp, 16);
     $var: ptr body <- rd(lp, 24) as ptr;
     $var: int64 blen <- rd(lp, 32);
-    $var: ptr ls <- arena_alloc(cx, LS_SIZE);
-    mem_zero(ls, LS_SIZE);
+    $var: ptr ls <- arena_alloc(cx, LOWER_STATE_SIZE);
+    mem_zero(ls, LOWER_STATE_SIZE);
     wr(ls, 0, cx as int64); wr(ls, 8, vx as int64); wr(ls, 96, nat as int64);
     wr(ls, 136, rd(lp, 56)); wr(ls, 144, rd(lp, 40)); wr(ls, 152, rd(lp, 48));
     $var: ptr ft <- (rd(vx, 8) + rd(rd(vx, 32) as ptr, row * 8) * VC_REC) as ptr;

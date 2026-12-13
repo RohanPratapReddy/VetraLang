@@ -162,8 +162,8 @@ def main():
             f.write(program(t, bits, signed))
         p = subprocess.run([mvc, "build", base + ".vtra", "-o", base + ".vbf"], capture_output=True, timeout=60)
         if p.returncode == 0:
-            # mvc writes the container; vtra_lower (VTRA_LOWER, default bin/vtra_lower of VETRA_ROOT) makes the program
-            lower = os.environ.get("VTRA_LOWER", os.path.join(os.environ.get("VETRA_ROOT", "."), "bin", "vtra_lower"))
+            # mvc writes the container; pbc (PBC_LOWER, default bin/pbc of VETRA_ROOT) makes the program
+            lower = os.environ.get("PBC_LOWER", os.path.join(os.environ.get("VETRA_ROOT", "."), "bin", "pbc"))
             p = subprocess.run([lower, "build", base + ".vbf", "-o", base], capture_output=True, timeout=120)
         if p.returncode != 0:
             print("FAIL %s does not build: %s" % (t, p.stderr.decode()[:500]))

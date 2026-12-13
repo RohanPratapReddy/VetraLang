@@ -25,23 +25,23 @@
 - **`$asm` blocks.** `compl` checks the block (the target, `$unsafe`, the operands) and stores its text in a record of the global data (kind 2: size of the result at 16, length of the text at 40, flags at 48, source offset at 56, text from 64). `pbc` assembles the text when it lowers the program (`compile/machine/x86_64/inline_asm.vtra`). Flag 1 is set by `compl` for the BSD, Windows and macOS targets: `pbc` then refuses a block whose bytes hold `syscall`, `sysenter` or `int 0x80`. An instruction the assembler does not know is reported by `pbc` with the offset of the block, not a line.
 - **Names.** The container has no function names; the kernel name comes from `--entry=NAME` on `pbc` (default `main`).
 
-## Who still links `pbc` code in its own unit
+## One program, shared files
 
-`mvc` and the lowering program (`vtra_lower`) have no VBF emitter of their own yet, so their unit lists name files under `pbc/` (`mvc/vpi.vtra`, `mvc/chip/vpi.vtra`, `mvc/output/vpi.vtra`, `translational/_from/build_lowering.sh`). The chip registry is `pbc/shared/machine_description/chips.chips`, read through `pbc_root()`, which the build scripts write into the unit.
+`pbc` is one program (`vcmd/build_compl.sh` writes `compl`, `pbc_core` and `pbc`). Its unit is the list in `pbc/command/vpi.vtra`: the base, the files that compl and pbc share (`pbc/shared/container`: VIR, the container reader and writer, the recovery code, the session), the back ends for compl's containers, and, tagged `lower`, the lowering of other languages (`pbc/translate`), the C and assembly text and the programs of mvc's container; tagged `native`, the back ends that read mvc's intermediate form, which are built with mvc's sources as one world (colliding names get the prefix `native_`). `pbc_core` is the same list without `lower` and `native`. mvc names none of the back ends: what its files share with them is `pbc/shared/machine_description/build_context.vtra`.
 
 ## mvc writes the container only
 
 `mvc build [options] file.vtra [-o file.vbf]` runs every check of mvc and writes the VBF container (`--emit-dcvbf` writes its recovery form); the container is the default and the only output. `mvc nano-debug` gives the static findings and runs nothing. These are refused with `error[moved_to_pbc]`: `-S`, `-c`, `--link`, `mvc run`, `--as`, `--ld`, `--clang`, `--pic`, `--format`, `--entry`, `-T`, `--gc-sections`, `--code-model`, `--startup-out`, `--script-out`, arguments after `--`, and object files on the command line.
 
-The program is made from the container by `vtra_lower` (the program of `translational/_from/build_lowering.sh`):
+The program is made from the container by `pbc` (the program of `pbc/build_pbc.sh`):
 
 ```
 mvc build --profile=kernel program.vtra -o program.vbf
-vtra_lower build program.vbf --target=x86_64 -T image.ld --entry=reset -o image.elf [object.o ...]
-vtra_lower emit-asm program.vbf --target=riscv64 -o program.s
-vtra_lower assemble program.s --target=riscv64 --flags=1 -o program.o
+pbc build program.vbf --target=x86_64 -T image.ld --entry=reset -o image.elf [object.o ...]
+pbc emit-asm program.vbf --target=riscv64 -o program.s
+pbc assemble program.s --target=riscv64 --flags=1 -o program.o
 ```
 
-`vtra_lower build --ld=mvc` links with pbc's own linker; without `-T` or `--chip` it uses the default script of the target (code, constants, data and zeroed data on pages from the usual base address, entry `_start`). `build_mvc.sh` makes mvc with compl and pbc twice from one unit and compares the two programs; mvc no longer builds itself.
+`pbc build --ld=mvc` links with pbc's own linker; without `-T` or `--chip` it uses the default script of the target (code, constants, data and zeroed data on pages from the usual base address, entry `_start`). `build_mvc.sh` makes mvc with compl and pbc twice from one unit and compares the two programs; mvc no longer builds itself.
 
-Still open: mvc's facades name the pbc back ends (`mvc/vpi.vtra`, `mvc/output/vpi.vtra`) because `vtra_lower` is built from the same unit and because constants of the context lie in the pbc common modules; the back ends leave mvc's own program when those constants and helpers are split out of `pbc/compile/machine/common`. The compl core is no longer built by `mvc` alone: `mvc-cmd build-compl` and the installer need a `vtra_lower` beside `mvc`, and the installer has no stage that builds it yet.
+Still open: `mvc-cmd build-compl` and the installer need a `pbc` beside `mvc`, and the installer has no stage that builds it yet.

@@ -1,0 +1,61 @@
+# [$sync]: [$all]
+$lang: 6;
+# moved from compl/driver.vtra: what both compl and pbc read
+$const: int64 C_TARGET <- 3152;
+
+$const: int64 C_OPT <- 3160;
+
+# reads a whole file into the arena (zero-terminated); the length goes to C_TMP_LEN; returns 0 when the file cannot be read
+
+# reads a whole file into the arena (zero-terminated); the length goes to C_TMP_LEN; returns 0 when the file cannot be read
+$fn: read_file(ptr cx, ptr path) -> ptr {
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) { wr(cx, C_TMP_ERR, fd); $ret 0 as ptr; }
+    $var: ptr stbuf <- arena_alloc(cx, 256);
+    $if (host_fstat(fd, stbuf) == 0) {
+        wr(cx, C_TMP_DEV, load_i64(stbuf));
+        wr(cx, C_TMP_INO, load_i64(stbuf + 8));
+    } $else {
+        wr(cx, C_TMP_DEV, 0);
+        wr(cx, C_TMP_INO, 0);
+    }
+    $var: int64 cap <- 1048576;
+    $var: ptr buf <- arena_alloc(cx, cap);
+    $var: int64 n <- 0;
+    $loop {
+        $var: int64 r <- $sys_read(fd, buf + n, cap - n - 1);
+        $if (r < 0) { $sys_close(fd); $ret 0 as ptr; }
+        $if (r == 0) { $break; }
+        n <- n + r;
+        $if (n >= cap - 1) {
+            $var: ptr nb <- arena_alloc(cx, cap * 2);
+            mem_copy(nb, buf, n);
+            buf <- nb; cap <- cap * 2;
+        }
+    }
+    $sys_close(fd);
+    store_u8(buf + n, 0);
+    wr(cx, C_TMP_LEN, n);
+    $ret buf;
+}
+
+$fn: init_compiler(ptr cx) -> void {
+    arena_init(cx);
+    mod_init(cx);
+    gen_init(cx);
+    sym_init(cx);
+    tyt_init(cx);
+    wr(cx, P_OPS, arena_alloc(cx, 4096 * 32) as int64);
+    wr(cx, P_BRK, arena_alloc(cx, MAX_LOOPS * 8) as int64);
+    wr(cx, P_CNT, arena_alloc(cx, MAX_LOOPS * 8) as int64);
+    wr(cx, P_BRKUSED, arena_alloc(cx, MAX_LOOPS * 8) as int64);
+    wr(cx, P_PTYPES, arena_alloc(cx, 256) as int64);
+    wr(cx, P_PNAMES, arena_alloc(cx, 512) as int64);
+    wr(cx, P_PDEFS, arena_alloc(cx, 256) as int64);
+    wr(cx, P_BINDS, arena_alloc(cx, 16 * 40) as int64);
+    wr(cx, P_DEV, 1);
+}
+
+# --compiler-library: the sources of this compiler (the "both" and "full" lines of vpi.vtra beside the prelude, in that order) are loaded as one module
+# whose names every module sees, so that a front end is written as an ordinary program with its own entry (--entry). Returns the module, -1 when a
+# source cannot be read.

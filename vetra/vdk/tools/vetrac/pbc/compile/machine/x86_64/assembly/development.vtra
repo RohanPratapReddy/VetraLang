@@ -3,21 +3,6 @@ $lang: 6;
 # mvc, x86_64: what a development build adds to a user program: a table of code addresses and source lines for the development runtime, a stub
 # of its own for every trap, which names the line and what to change, and the entry that starts the runtime.
 
-# the file and line of a token as "file:line", with the library root left out of the paths of library files
-$fn: development_place(ptr cx, ptr tok) -> ptr {
-    $var: ptr path <- rdp(rdp(tok, TK_FILE), F_PATH);
-    $var: ptr b <- buf_new(cx, 128);
-    $if (in_library(cx, tok)) {
-        buf_str(cx, b, "library/");
-        path <- path + str_len(normal_path(cx, rdp(cx, X_LIBRARY))) + 1;
-    }
-    buf_str(cx, b, path);
-    buf_byte(cx, b, 58);
-    buf_dec(cx, b, debug_line_of(cx, tok));
-    buf_byte(cx, b, 0);
-    $ret buf_data(b);
-}
-$fn: development_has_token(ptr tok) -> bool { $ret tok as int64 != 0 && rdp(tok, TK_FILE) as int64 != 0; }
 $fn: development_start_tables(ptr cx) -> void {
     wrp(cx, X_LINE_TABLE, list_new(cx));
     wrp(cx, X_SITES, list_new(cx));

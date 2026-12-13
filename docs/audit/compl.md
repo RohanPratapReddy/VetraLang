@@ -8,11 +8,11 @@
 
 ## How a program is built
 
-`vetrac/compile_native.sh [options] source.vtra -o out` runs `compl` (container into a scratch folder) and then `pbc` (`COMPL` and `PBC` name the programs). `--lib` stops after compl. `--from-vbf` runs pbc alone. This is the route that builds compl, mvc and `vtra_lower` themselves (`vcmd/build_compl.sh`, `mvc/build_mvc.sh`, `translational/_from/build_lowering.sh`).
+`vetrac/compile_native.sh [options] source.vtra -o out` runs `compl` (container into a scratch folder) and then `pbc` (`COMPL` and `PBC` name the programs). `--lib` stops after compl. `--from-vbf` runs pbc alone. This is the route that builds compl, mvc and `pbc` themselves (`vcmd/build_compl.sh`, `mvc/build_mvc.sh`, `pbc/build_pbc.sh`).
 
 ## Verified on 2026-12-13
 
-- compl built from the seed route (`chain2/compl`, with `pbc` beside it) compiles and builds the mvc unit (3.6 MB, about 21 s to the first error and a few minutes to the program), `vtra_lower`, and small programs.
+- compl built from the seed route (`chain2/compl`, with `pbc` beside it) compiles and builds the mvc unit (3.6 MB, about 21 s to the first error and a few minutes to the program), `pbc`, and small programs.
 - `build_mvc.sh` runs through: the mvc program is made twice by compl and pbc and the two are byte identical.
 
 ## From the older page, not rechecked
@@ -33,7 +33,7 @@ The request was to strip machine code lowering out of compl, make it VBF and mov
 | Reserved error codes `E_*` with no user (15, for example `E_BARE_*`, `E_RELOC`) | kept: they are a registry, not code |
 | `compl/bytecode/vbf/*` (lexer, unified engine, `vcfpack`) look unreachable from `main` | kept: they are standalone tools compiled by `vbf_engine_check.sh`, not part of the compl unit |
 
-**Open: the pbc unit contains the whole compl front end.** `build_compl.sh` makes `pbc` from all parts of compl's facade (minus `main`) plus `pbc/command`. pbc therefore carries the lexer, parser, ownership and type checking it never runs, and reads some of compl's constants (`LS_SIZE` of the lowering record, used by `pbc/compile/reader/decode.vtra`: removing it from `dcvbf.vtra` broke the pbc build). Cutting the unit down to the container reader, the shared helpers (`base`, hashing, the VBF verifier) and the back ends is the one large item that remains; it needs the shared constants named in a file of their own first. Also left: `C_TARGET` and `C_OPT` in `driver.vtra` (the second has no reader in compl).
+**Done (2026-12-13): the pbc unit no longer contains the front end.** `build_compl.sh` used to make `pbc` from all parts of compl's facade (minus `main`) plus `pbc/command`, so pbc carried the lexer, parser and ownership checks and read some of compl's constants (`LS_SIZE`, found when removing it from `dcvbf.vtra` broke the pbc build; it is now `LOWER_STATE_SIZE` in `pbc/compile/reader/decode.vtra`, its only user). The closure of what pbc and the lowering call was computed (calls and constants, strings and comments stripped) and moved out of `compiler.vtra`, `dcvbf.vtra`, `dcvbf_tools.vtra`, `vfmt_tree.vtra` and `comptime.vtra` into `pbc/shared/container/{vir,session,recovery_core,recovery_tools,recovery_tree,constant_values}.vtra`, which both `compl/vpi.vtra` and `pbc/command/vpi.vtra` list. 354 items of `compiler.vtra` and 565 of `dcvbf.vtra` moved. The core of pbc went from 7.8 MB to 3.7 MB. The build chain (seed, first stage, full compiler twice, pbc core twice, the whole pbc) holds its fixpoint. Left in `driver.vtra`: `C_TARGET` and `C_OPT` (the second has no reader in compl).
 
 ## Not done or not known
 

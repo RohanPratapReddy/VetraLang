@@ -346,7 +346,7 @@ Physical built runtime/compiler engine modules live under `vetra/vdk/tools/vetra
 | [`security-and-cryptography.md`](../engines/security-and-cryptography.md) | `vdk/engines/security/*.vtra` (BUILT; classic `engines/security/*.vtra` — crypto coprocessor offloading, enclave attestation, audit log) |
 | [`tensor-engine.md`](../engines/tensor-engine.md) | `vdk/engines/tensor/*.vtra` (BUILT; classic `engines/tensor/*.vtra` — async tensor contractions, streaming DMA, `$diagconv` / `$einsum`) |
 | [`testing-and-benchmarking.md`](../engines/testing-and-benchmarking.md) | `vdk/engines/testing_bench/*.vtra`, `vetra/tests/` (BUILT engine; classic `engines/testing_bench/*.vtra`) |
-| [`translational-engine.md`](../engines/translational-engine.md) | `vdk/tools/vetrac/translational/*.vtra` (classic `platform/vdk/translational/*.vtra` — polyglot FFI dispatch, model store deserialization) |
+| [`translational-engine.md`](../engines/translational-engine.md) | `vdk/tools/vetrac/pbc/translate/*.vtra` (classic `platform/vdk/translational/*.vtra` — polyglot FFI dispatch, model store deserialization) |
 | [`autograd-engine.md`](../adv-math-calc/calculus/grad/autograd-engine.md) | `vdk/engines/autograd_engine/*.vtra`, `vdk/tools/vetrac/vir_autograd_passes.vtra` (BUILT; classic `engines/autograd_engine/*.vtra`, `compiler/vir/src/autograd_ir.vtra`) |
 | [`agentic-chain-and-graph-engine.md`](../engines/agentic-chain-and-graph-engine.md) | `vdk/engines/agent_swarm_sysdgn_vmem/*.vtra` (BUILT; classic `engines/agentic_chain_and_graph/*.vtra`) |
 | [`cache-engine.md`](../engines/cache-engine.md) | `vdk/engines/cache/*.vtra` (BUILT; classic `engines/cache/*.vtra`) |

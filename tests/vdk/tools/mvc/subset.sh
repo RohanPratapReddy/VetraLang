@@ -24,8 +24,8 @@ for src in "$ROOT"/tests/vetrac/compl/lang/*.vtra "$ROOT"/tests/vetrac/compl/mul
     release=
     if [ -f "$base.prof" ] && grep -q release "$base.prof"; then release='--build=production --checks=off'; fi
     rm -f "$W/m" "$W/c"
-    # mvc writes the container, vtra_lower (LOWER, default $VETRA_ROOT/bin/vtra_lower) makes the program
-    LOWER=${LOWER:-${VETRA_ROOT:-.}/bin/vtra_lower}
+    # mvc writes the container, pbc (LOWER, default $VETRA_ROOT/bin/pbc) makes the program
+    LOWER=${LOWER:-${VETRA_ROOT:-.}/bin/pbc}
     if ! { timeout 30 "$MVC" build $release "$src" -o "$W/m.vbf" && timeout 60 "$LOWER" build "$W/m.vbf" -o "$W/m"; } >"$W/$name.mvc" 2>&1 </dev/null; then
         mode=relaxed
         if ! { timeout 30 "$MVC" build --build=production --seed-dialect $release "$src" -o "$W/m.vbf" && timeout 60 "$LOWER" build "$W/m.vbf" -o "$W/m"; } >"$W/$name.mvc2" 2>&1 </dev/null; then

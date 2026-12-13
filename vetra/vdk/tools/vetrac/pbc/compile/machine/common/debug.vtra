@@ -4,14 +4,8 @@ $lang: 6;
 # one DWARF 4 compilation unit beside it that names the functions and their address ranges. Types and variables are not described. For
 # "$async" functions a text record of their tasks is written as well (tasks_data below).
 
-# the files named so far, the functions written so far (pairs of function and number), and the last place looked up
-$const: int64 X_DEBUG <- 472;
 $const: int64 X_DEBUG_FILES <- 480;
 $const: int64 X_DEBUG_FUNCTIONS <- 488;
-$const: int64 X_DEBUG_PLACE <- 496;
-$const: int64 DP_FILE <- 0;
-$const: int64 DP_OFFSET <- 8;
-$const: int64 DP_LINE <- 16;
 $const: int64 DP_WRITTEN_FILE <- 24;
 $const: int64 DP_WRITTEN_LINE <- 32;
 $const: int64 DP_BYTES <- 40;
@@ -47,26 +41,6 @@ $fn: debug_file(ptr cx, ptr f) -> int64 {
     out_byte(cx, 10);
     $ret i + 1;
 }
-# the line of a token, counted from the last place looked up in the same file
-$fn: debug_line_of(ptr cx, ptr tok) -> int64 {
-    $var: ptr place <- rdp(cx, X_DEBUG_PLACE);
-    $var: ptr f <- rdp(tok, TK_FILE);
-    $var: ptr data <- rdp(f, F_DATA);
-    $var: int64 want <- rd(tok, TK_OFF);
-    $if (rdp(place, DP_FILE) as int64 != f as int64) {
-        wrp(place, DP_FILE, f);
-        wr(place, DP_OFFSET, 0);
-        wr(place, DP_LINE, 1);
-    }
-    $var: int64 at <- rd(place, DP_OFFSET);
-    $var: int64 line <- rd(place, DP_LINE);
-    $while (at < want) { $if (byte_at(data, at) == 10) { line <- line + 1; } at <- at + 1; }
-    $while (at > want) { at <- at - 1; $if (byte_at(data, at) == 10) { line <- line - 1; } }
-    wr(place, DP_OFFSET, at);
-    wr(place, DP_LINE, line);
-    $ret line;
-}
-# the instructions that follow belong to the line of this token
 $fn: debug_location(ptr cx, ptr tok) -> void {
     $if (rd(cx, X_DEBUG) == 0 || tok as int64 == 0) { $ret; }
     $if (rdp(tok, TK_FILE) as int64 == 0) { $ret; }

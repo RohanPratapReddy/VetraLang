@@ -1,0 +1,243 @@
+# [$sync]: [$all]
+$lang: 6;
+# the context of a build that mvc and the machine back ends of pbc share: the words of the context, the checks of a development build, the layout of a frame
+# Thread stacks end in one guard page. A block of stack larger than PROBE_LIMIT bytes is therefore taken a page at a time and each page is
+# read on the way down, so that the first access beyond the stack lands in the guard and faults. Blocks are multiples of 16 bytes: the limit
+# leaves room for the frame record a callee stores below the block. User programs are always built this way. Firmware and kernel code gets
+# no probe unless --stack-probe asks for it: their stacks are the program's own and mvc cannot know that a guard lies below them.
+$const: int64 X_PROBE <- 456;
+# --gc-sections: every function and variable in a section of its own
+
+$fn: size_of_width(int64 w) -> int64 { $ret w & 255; }
+
+$fn: signed_width(int64 w) -> bool { $ret (w & W_SIGNED) != 0; }
+
+$fn: attribute_bits(ptr attrs) -> int64 { $if (attrs as int64 == 0) { $ret 0; } $ret rd(attrs, AT_BITS); }
+
+# what differs between ELF, Mach-O (macOS) and COFF (Windows) assembly. The kind and size of a symbol are written for ELF alone; quote is
+# what stands around a name
+
+# the files named so far, the functions written so far (pairs of function and number), and the last place looked up
+$const: int64 X_DEBUG <- 472;
+
+$const: int64 X_DEBUG_PLACE <- 496;
+
+$const: int64 DP_FILE <- 0;
+
+$const: int64 DP_OFFSET <- 8;
+
+$const: int64 DP_LINE <- 16;
+
+# the line of a token, counted from the last place looked up in the same file
+$fn: debug_line_of(ptr cx, ptr tok) -> int64 {
+    $var: ptr place <- rdp(cx, X_DEBUG_PLACE);
+    $var: ptr f <- rdp(tok, TK_FILE);
+    $var: ptr data <- rdp(f, F_DATA);
+    $var: int64 want <- rd(tok, TK_OFF);
+    $if (rdp(place, DP_FILE) as int64 != f as int64) {
+        wrp(place, DP_FILE, f);
+        wr(place, DP_OFFSET, 0);
+        wr(place, DP_LINE, 1);
+    }
+    $var: int64 at <- rd(place, DP_OFFSET);
+    $var: int64 line <- rd(place, DP_LINE);
+    $while (at < want) { $if (byte_at(data, at) == 10) { line <- line + 1; } at <- at + 1; }
+    $while (at > want) { at <- at - 1; $if (byte_at(data, at) == 10) { line <- line - 1; } }
+    wr(place, DP_OFFSET, at);
+    wr(place, DP_LINE, line);
+    $ret line;
+}
+# the instructions that follow belong to the line of this token
+
+# a development build for a narrow target; the trap stubs of the function being written; the names of the files named by stubs; the number
+# of the next stub and of the next local label; the ARM core
+$const: int64 X_BARE <- 816;
+
+# ---- helper functions -------------------------------------------------------------------------------------------------------------------
+# whether the target divides 32 bit integers, and whether it has the 64 bit product of two of them
+$fn: hardware_divide(ptr cx) -> bool {
+    # on Xtensa divide and multiply instructions are options of the configuration
+    $if (rd(cx, X_TARGET) == TARGET_XTENSA || rd(cx, X_TARGET) == TARGET_AVR) { $ret false; }
+    # the multiplier of an MSP430 is a peripheral of some devices, which mvc does not use; none divides
+    $if (rd(cx, X_TARGET) == TARGET_MSP430) { $ret false; }
+    # Hexagon has no integer divide instruction
+    $if (rd(cx, X_TARGET) == TARGET_HEXAGON) { $ret false; }
+    # the 68000 and ColdFire ISA_A share no 32 bit divide instruction
+    $if (rd(cx, X_TARGET) == TARGET_M68K) { $ret false; }
+    # the divide instructions of the application profile of ARMv7 are optional; mvc uses them on neither it nor the real time profile
+    $ret rd(cx, X_TARGET) != TARGET_THUMB || (rd(cx, X_CORE) != CORE_ARMV6M && !arm_application_or_real_time(cx));
+}
+
+$fn: long_multiply(ptr cx) -> bool {
+    # on m68k the back end composes the 32 bit product itself and a helper function computes every wider one
+    $if (rd(cx, X_TARGET) == TARGET_XTENSA || rd(cx, X_TARGET) == TARGET_M68K) { $ret false; }
+    $if (rd(cx, X_TARGET) != TARGET_THUMB) { $ret true; }
+    $ret rd(cx, X_CORE) == CORE_ARMV7M || rd(cx, X_CORE) == CORE_ARMV7EM || rd(cx, X_CORE) == CORE_ARMV8M_MAIN || arm_application_or_real_time(cx);
+}
+
+$fn: is_division(int64 op) -> bool { $ret op == B_DIVIDE || op == B_REMAINDER || op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER; }
+# the function that computes a binary operation the target has no instructions for, or null
+
+# the function that computes a binary operation the target has no instructions for, or null
+$fn: narrow_operation_helper(ptr cx, int64 op, int64 w) -> ptr {
+    $var: int64 n <- size_of_width(w);
+    # the back ends of the 8051, STM8, PIC10, PIC16, PIC18, PIC24, C2000, SH-4, RX, TriCore and ARC compute with routines of their own
+    $if (rd(cx, X_TARGET) == TARGET_8051 || rd(cx, X_TARGET) == TARGET_STM8 || rd(cx, X_TARGET) == TARGET_PIC10 || rd(cx, X_TARGET) == TARGET_PIC16 || rd(cx, X_TARGET) == TARGET_PIC18 || rd(cx, X_TARGET) == TARGET_PIC24 || rd(cx, X_TARGET) == TARGET_C2000 || rd(cx, X_TARGET) == TARGET_SH4 || rd(cx, X_TARGET) == TARGET_RX || rd(cx, X_TARGET) == TARGET_TRICORE || rd(cx, X_TARGET) == TARGET_ARC || rd(cx, X_TARGET) == TARGET_PRU || rd(cx, X_TARGET) == TARGET_MAXQ) { $ret 0 as ptr; }
+    $if (is_division(op)) {
+        $if (n < 8 && hardware_divide(cx)) { $ret 0 as ptr; }
+        $if (!signed_width(w)) {
+            $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) { $ret "mvc_wide_remainder"; }
+            $ret "mvc_wide_divide";
+        }
+        $if (op == B_DIVIDE) { $ret "mvc_wide_signed_divide"; }
+        $if (op == B_REMAINDER) { $ret "mvc_wide_signed_remainder"; }
+        $if (op == B_FLOOR_DIVIDE) { $ret "mvc_wide_floor_divide"; }
+        $ret "mvc_wide_floor_remainder";
+    }
+    $if (op == B_MUL && !long_multiply(cx) && (n == 8 || (n == 4 && (w & W_CHECK_OVERFLOW) != 0))) { $ret "mvc_wide_multiply"; }
+    $ret 0 as ptr;
+}
+# the function that tests a checked 64 bit product, or null
+
+# the function that tests a checked 64 bit product, or null
+$fn: narrow_check_helper(int64 op, int64 w) -> ptr {
+    $if (op != B_MUL || size_of_width(w) != 8 || (w & W_CHECK_OVERFLOW) == 0) { $ret 0 as ptr; }
+    $if (signed_width(w)) { $ret "mvc_wide_signed_multiply_overflows"; }
+    $ret "mvc_wide_multiply_overflows";
+}
+
+$fn: helper_wanted(ptr cx, ptr wanted, ptr name) -> void {
+    $if (name as int64 == 0) { $ret; }
+    $var: int64 sym <- sym_of(cx, name);
+    $if (map_find(wanted, sym) as int64 == 0) { map_put(cx, wanted, sym, 1); }
+}
+
+$fn: helper_function(ptr cx, ptr f) -> bool { $ret rd(f, IF_LIBRARY) != 0 && starts_with(rdp(f, IF_NAME), "mvc_wide_"); }
+
+$fn: helper_needs(ptr cx, ptr wanted, ptr f) -> void {
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: ptr i <- buf_data(code) + off;
+        # the reduced AVR core computes with routines of its own back end
+        $if (rd(i, IR_OP) == IR_BINARY && !(rd(cx, X_TARGET) == TARGET_AVR && avr_lacks(cx, AVR_REDUCED))) {
+            helper_wanted(cx, wanted, narrow_operation_helper(cx, rd(i, IR_C), rd(i, IR_W)));
+            helper_wanted(cx, wanted, narrow_check_helper(rd(i, IR_C), rd(i, IR_W)));
+        }
+        $if (rd(i, IR_OP) == IR_CALL && rd(i, IR_A) != 0 && starts_with(rd(i, IR_A) as ptr, "mvc_wide_")) { helper_wanted(cx, wanted, rd(i, IR_A) as ptr); }
+        off <- off + IR_BYTES;
+    }
+}
+# of the helper functions only those the program reaches are written
+
+# of the helper functions only those the program reaches are written
+$fn: narrow_prune(ptr cx) -> void {
+    $if (!narrow_pointers(cx)) { $ret; }
+    $var: ptr wanted <- map_new(cx);
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) {
+        $var: ptr f <- list_get(fs, i) as ptr;
+        $if (!helper_function(cx, f)) { helper_needs(cx, wanted, f); }
+        i <- i + 1;
+    }
+    $var: ptr done <- map_new(cx);
+    $var: bool changed <- true;
+    $while (changed) {
+        changed <- false;
+        i <- 0;
+        $while (i < list_len(fs)) {
+            $var: ptr f <- list_get(fs, i) as ptr;
+            $if (helper_function(cx, f)) {
+                $var: int64 sym <- sym_of(cx, rdp(f, IF_NAME));
+                $if (map_find(wanted, sym) as int64 != 0 && map_find(done, sym) as int64 == 0) {
+                    map_put(cx, done, sym, 1);
+                    helper_needs(cx, wanted, f);
+                    changed <- true;
+                }
+            }
+            i <- i + 1;
+        }
+    }
+    $var: ptr kept <- list_new(cx);
+    i <- 0;
+    $while (i < list_len(fs)) {
+        $var: ptr f <- list_get(fs, i) as ptr;
+        $if (!helper_function(cx, f) || map_find(wanted, sym_of(cx, rdp(f, IF_NAME))) as int64 != 0) { list_push(cx, kept, f as int64); }
+        i <- i + 1;
+    }
+    wrp(cx, X_FUNCTIONS, kept);
+}
+
+# ---- one limit for each core (--thread-stack-limit=core) -------------------------------------------------------------------------------
+# A register of the core holds the address of that core's record: three words, the lowest address of the stack in force, the lowest
+# address of the stack the report of this core runs on, and the top of that stack. Every stack test reads the first word through the
+# register. The program's start up code sets the register before the first function that is tested; the start up code mvc writes for a chip
+# does it for the first core, with the weak record mvc_stack_limit (the limit of the linker script twice and the top of the first stack).
+# The registers, from the documents of their makers (docs/platform/vdk/29-mvc-chips.md, Section 14):
+#   x86_64 and i386       the base of GS                          arm64           TPIDR_EL1
+#   armv6k, armv7a, armv7r (ARM or Thumb)  TPIDRPRW               riscv32, riscv64, loongarch64   tp
+#   xtensa                THREADPTR, where the core has it        hexagon         UGP
+#   powerpc               SPRG3                                   sparc           %g7
+$const: int64 THREAD_LIMIT_CORE <- 2;
+
+$fn: thread_limit_core(ptr cx) -> bool { $ret rd(cx, X_THREAD_LIMIT) == THREAD_LIMIT_CORE; }
+# the register of the target, or null where mvc names none
+
+# the register of the target, or null where mvc names none
+$fn: core_register_name(ptr cx) -> ptr {
+    $var: int64 t <- rd(cx, X_TARGET);
+    $if (t == TARGET_X86_64 || t == TARGET_X86) { $ret "the base of GS"; }
+    $if (t == TARGET_ARM64) { $ret "TPIDR_EL1"; }
+    $if (t == TARGET_RISCV64 || t == TARGET_RISCV32 || t == TARGET_LOONGARCH64) { $ret "tp"; }
+    $if (t == TARGET_THUMB && !arm_before_v6(cx) && (rd(cx, X_CORE) == CORE_ARMV6K || arm_application_or_real_time(cx))) { $ret "TPIDRPRW"; }
+    $if (t == TARGET_XTENSA) { $ret "THREADPTR"; }
+    $if (t == TARGET_HEXAGON) { $ret "UGP"; }
+    $if (t == TARGET_POWERPC) { $ret "SPRG3"; }
+    $if (t == TARGET_SPARC) { $ret "%g7"; }
+    $ret 0 as ptr;
+}
+# the instructions of the start up code of a chip that point the register of the first core at the weak record; nothing without the option
+
+# the file and line of a token as "file:line", with the library root left out of the paths of library files
+$fn: development_place(ptr cx, ptr tok) -> ptr {
+    $var: ptr path <- rdp(rdp(tok, TK_FILE), F_PATH);
+    $var: ptr b <- buf_new(cx, 128);
+    $if (in_library(cx, tok)) {
+        buf_str(cx, b, "library/");
+        path <- path + str_len(normal_path(cx, rdp(cx, X_LIBRARY))) + 1;
+    }
+    buf_str(cx, b, path);
+    buf_byte(cx, b, 58);
+    buf_dec(cx, b, debug_line_of(cx, tok));
+    buf_byte(cx, b, 0);
+    $ret buf_data(b);
+}
+
+$fn: development_has_token(ptr tok) -> bool { $ret tok as int64 != 0 && rdp(tok, TK_FILE) as int64 != 0; }
+
+$fn: chip_flash_given(ptr cx) -> bool { $ret chip_has(cx, "flash.code.origin") || chip_has(cx, "flash.code.size") || chip_has(cx, "flash.data.origin") || chip_has(cx, "flash.data.size"); }
+# whether the constants and strings of a build with code in flash lie in flash too: in every form but that of the ESP8266
+
+# once the target and the convention of the chip are known
+$fn: chip_flash_apply(ptr cx) -> void {
+    $if (chip_has(cx, "esp.cache")) { chip_bad_value(cx, "esp.cache", "no value: it belongs to a chip mvc does not build for"); }
+    $if (!chip_flash_given(cx)) { $ret; }
+    $var: bool riscv <- rd(cx, X_TARGET) == TARGET_RISCV32 && chip_is(cx, "startup", "riscv") && (chip_is(cx, "trap", "table") || chip_is(cx, "trap", "direct"));
+    $if (!riscv) { chip_bad_value(cx, "flash.code.origin", "code and constants in flash are written for RV32 (trap table or direct) with the start up code of mvc (esp32c3-flash, esp32c6-flash)"); }
+    $if (!chip_is(cx, "data.load", "loaded") || !chip_is(cx, "boot", "none")) { chip_bad_value(cx, "flash.code.origin", "it goes with data.load: loaded and boot: none, as the boot loader in flash loads the internal memories"); }
+    $var: int64 code <- chip_number(cx, "flash.code.origin");
+    $var: int64 data <- chip_number(cx, "flash.data.origin");
+    $if (chip_number(cx, "flash.code.size") == 0 || (code & 3) != 0) { chip_bad_value(cx, "flash.code.origin", "a multiple of 4, with a size that is not 0"); }
+    # the constants are the first segment of the image, behind its header of 24 bytes and the 8 bytes of the segment
+    $if (chip_number(cx, "flash.data.size") < 256 || (data & 0xffff) != 32) { chip_bad_value(cx, "flash.data.origin", "32 bytes past a multiple of 64 KiB, where the first segment of an image lies in its page, with room for the 256 bytes of the application description"); }
+    wr(cx, X_CHIP_FLASH, 1);
+}
+
+# ---- sections of functions --------------------------------------------------------------------------------------------------------------
+
+# the setting is there and is not the word none
+$fn: chip_has(ptr cx, ptr key) -> bool {
+    $var: ptr s <- chip_setting(cx, key);
+    $ret s as int64 != 0 && !str_eq(rdp(s, CS_VALUE), "none");
+}

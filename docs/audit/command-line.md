@@ -11,7 +11,7 @@ State on 2026-12-04. Code: [`vetra/vdk/tools/vcmd`](../../vetra/vdk/tools/vcmd/)
 | `vetra`, `vetrac` | the dispatcher (`vcmd/matrix`); `vetrac` accepts the compiler words only |
 | `vetra_libexec/compl`, `vetra_core` | the seed unit (compiler, seal units, `vcmd/front`); as `compl` it is the compiler, otherwise the seal and key words |
 | `vetra_libexec/` `var vpackage vfmt vlint vetradoc vtest vmake vdigest` | the development tools (`tool_support/build_tools.sh`) |
-| `vetra_libexec/` `vtra_lower vre vetra_key mvc` | optional; a failed build is reported and the command that needs it refuses; `VETRA_FRONT_SKIP="vre mvc"` leaves them out |
+| `vetra_libexec/` `pbc vre vetra_key mvc` | optional; a failed build is reported and the command that needs it refuses; `VETRA_FRONT_SKIP="vre mvc"` leaves them out |
 | `vetra_libexec/` `build_stamp`, `explain_catalogue`, `diagnostic_bands` | commit and date; the codes `vetra explain` knows, taken from the documents and from the message table of the compiler sources; the master band table of the diagnostics convention, shown by `print diagnostic-codes` |
 
 With a fourth argument (a unit with its own `main`) only the seed unit is built, as before. `COMPL_SOURCE=DIR` takes the compiler sources from another folder. `build_compl.sh` was not changed.
@@ -41,7 +41,7 @@ The installation is not relocatable: the compiler inside it reads `prelude.vtra`
 | lint levels | `lint` passes `$lints` of the manifest, inherited ones included, before `lint.level.<rule>` of the configuration and the command line, which have the last word. At a workspace root each file takes the levels of the member that holds it (a rooted root states its own with `$lints`), with one run of `vlint` for each set of levels; `--json` is refused when the sets differ. `vlint` judges the names: the lint names of the conventions; a lint it does not check may be `allow` or `warn` (noted), and `deny` or an unknown name is refused (exit 2). The legacy statement audit `E0811` cannot be written in a manifest, whose names are lower case. Levels are not passed to compiles: `docs/cli` gives them no word for it and the compiler has no lint flags |
 | `test --doc`, `doc --test` | `vtest --doc` on the `vetra` fences of docstrings; a failed one is exit 4 under `test`, 11 under `doc`. Both are refused under a protection scope. `doc --test` writes no documentation and takes no `--format` or `--output` |
 | test flags | forwarded to `vtest`: filter, `--exact`, `--skip`, `--list`, `--ignored`, `--include-ignored`, `--fail-fast`, `--no-fail-fast`, `--fail-if-empty`, `--nocapture`, `--timeout`, `--shuffle`, `--seed`, `--test-threads=<n\|auto>` (`vtest` runs as many tests of a file at once as there are processors, one with `--shared-folder`; without the flag a count from `-j`, `VETRA_THREADS` or `build.jobs` is passed on, except with `--shared-folder`), `--tap` (not in `docs/cli`), `--sarif`, `--sarif-out`, `--junit`, `--shared-folder` (not in `docs/cli`: each test otherwise runs in an empty folder of its own). Report files never replace sources, manifests or locks. With `--json` or `--message-format=json` the records of `vtest` are the standard output, closed by the summary record of `vetra` (`doc --test` the same; `--list` writes the summary only); `--tap` is then refused and SARIF needs `--sarif-out`. `--coverage`, `--sched-fuzz`, `--deadlock-check`, `--vmem-ecc-inject`, `--ckpt-roundtrip` are refused; `--sarif` is refused for every other command |
-| `translate ... -o x.vbf` | `vtra_lower` (llvm, c, cpp, java, rust) |
+| `translate ... -o x.vbf` | `pbc` (llvm, c, cpp, java, rust) |
 | `vbf verify/lower/diff --level=bytes`, `dcvbf inspect/verify/strip-recovery` | compiler and `vdigest` |
 | `seal verify/inspect`, `keys fingerprint`, `inspect` of a sealed container | `vetra_core` |
 | `keys init/status/renew/strip/public/protect/unprotect/sign/verify` | the installation key tool `vetra_key` (see [`installation-key.md`](installation-key.md)). Without `--root` the root of this installation is added (Section 3); when it cannot be determined nothing is started (exit 2). `--json` and `--seal` are refused. Owner approved 2026-12-04 |
@@ -87,7 +87,7 @@ Refused, and nothing is done:
 
 ## 5. Verification
 
-Checked on 2026-12-04. Compiler: a private copy of the stable compiler. Compiler sources of the installation: a snapshot of the committed tree (another change was in progress in `vetrac/compl`). The dispatcher and all helpers including `vtra_lower`, `vre`, `vetra_key` and `mvc` built.
+Checked on 2026-12-04. Compiler: a private copy of the stable compiler. Compiler sources of the installation: a snapshot of the committed tree (another change was in progress in `vetrac/compl`). The dispatcher and all helpers including `pbc`, `vre`, `vetra_key` and `mvc` built.
 
 Latest pass (helpers bound to `vetra`, `test --exclude`, compiler codes in `explain`; 2026-12-05). The committed tree `9fd2a6e13` was copied into scratch and built there, helpers by a compiler built from its sources with the stable compiler, since the compiler refuses raw memory in sources outside its own tree:
 

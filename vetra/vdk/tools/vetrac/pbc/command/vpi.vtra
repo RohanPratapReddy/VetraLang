@@ -1,7 +1,22 @@
 $lang: 6;
 # the pbc program: VBF or DCVBF to machine code for the targets of compl, and the recovery of DCVBF containers.
-# This is the build list of the program. It is built from the parts of compl/vpi.vtra without main.vtra (the base the back ends use), followed by these files
-# in this order; the build script is vcmd/build_pbc.sh. The assembly lowering for the other chips is a second program (compile/lowering).
+# This is the whole build list of the program, in order; the tag at the end of a line says which build reads it ("both" the first stage and the full
+# build, "boot" only the first stage, "full" only the full build; no tag means both). Nothing of the front end of compl is in it: the parts that compl
+# and pbc share are the container files (pbc/shared/container) and the base. The assembly lowering for the other chips is a second program
+# (compile/lowering). The build script is vcmd/build_compl.sh (it builds both programs).
+$module: ../../compl/common/base.vtra;                 # both
+$module: ../../compl/common/host_fs_boot.vtra;         # boot
+$module: ../../compl/common/host_fs_full.vtra;         # full
+$module: ../shared/container/vir.vtra;                 # both
+$module: ../shared/container/session.vtra;             # both
+$module: ../shared/container/recovery_core.vtra;       # both
+$module: ../shared/container/recovery_tools.vtra;      # both
+$module: ../shared/container/constant_values.vtra;     # both
+$module: ../shared/target_facts/targets.vtra;          # both
+$module: ../shared/target_facts/names.vtra;            # both
+$module: ../../compl/bytecode/construct_words.vtra;    # both
+$module: ../../../vfmt/format.vtra;                    # full
+$module: ../shared/container/recovery_tree.vtra;       # full
 $module: ../shared/machine_description/stack_probe;
 $module: ../compile/machine/x86_64/inline_asm;
 $module: ../compile/machine/x86_64/linux;
@@ -25,4 +40,44 @@ $module: ../compile/reader/decode;
 $module: ../compile/reader/run;
 $module: ../decompile/recover/recover;
 $module: ../decompile/recover/inspect;
+$module: verbs_none.vtra;                           # slim
 $module: main;
+
+# the machine back ends that read the intermediate form of mvc (the program of mvc's container is made with them). They are built with the sources of mvc, in
+# one world, after them: the names that this world shares with the rest of the unit get the prefix native_ (see build_pbc.sh)
+$module: ../shared/machine_description/stack_probe;     # native
+$module: ../compile/machine/common/layout;             # native
+$module: ../compile/machine/common/system;             # native
+$module: ../compile/machine/common/debug;              # native
+$module: ../compile/machine/common/bare;               # native
+$module: ../compile/machine/common/threads;            # native
+$module: ../compile/machine/x86_64/assembly;           # native
+$module: ../compile/machine/arm64/assembly;            # native
+$module: ../compile/machine/powerpc/assembly;          # native
+$module: ../compile/machine/riscv64/assembly;          # native
+$module: ../compile/machine/riscv32/assembly;          # native
+$module: ../shared/image/embedded;                     # native
+$module: ../shared/image/assembler;                    # native
+$module: ../compile/embedded;                          # native
+$module: ../compile/machine/chips;                     # native
+$module: ../shared/image/esp_image;                    # native
+$module: ../compile/machine/common/artifact;           # native
+$module: ../shared/image/linker;                       # native
+$module: ../shared/image/addr_patch/x86;               # native
+$module: ../shared/image/addr_patch/arm64;             # native
+$module: ../shared/image/addr_patch/powerpc;           # native
+$module: ../shared/image/addr_patch/riscv;             # native
+
+# the lowering: other languages into a container, and the container of mvc into assembly, objects and programs (read only by the full build)
+$module: ../translate/_from;                           # lower
+$module: ../shared/machine_description/isa_table.vtra;     # lower
+$module: ../shared/machine_description/isa_core.vtra;      # lower
+$module: ../shared/machine_description/isa_embedded.vtra;  # lower
+$module: ../compile/lowering/chip_registry.vtra;       # lower
+$module: ../compile/machine/from_vbf;                  # lower
+$module: ../compile/lowering/driver.vtra;              # lower
+$module: ../compile/lowering/cli.vtra;                 # lower
+$module: ../compile/language/c;                        # lower
+$module: ../compile/lowering/verbs.vtra;               # lower
+
+
