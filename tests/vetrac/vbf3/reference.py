@@ -129,92 +129,114 @@ def leaf_hash(kind, core, row_count, row_size, columns, payloads):
     return h.digest()
 
 
-def build_minimal():
-    tables = [
-        # slot, kind, row_size, rows, column list, payload bytes
-        (GMT, 32, 1, GMT_COLUMNS, gmt_row()),
-        (GTT, 16, 2, GTT_COLUMNS, gtt_rows()),
-    ]
-    by_slot = {0: tables[0], 2: tables[1]}
-
-    # column directory and chunk bodies first, to know the sizes
+def build(spec, required=0x800, flags=2):
+    """spec: {slot: (kind, table_flags, row_size, [(width_bits, offset)], [(rows, payload bytes)])}.
+    Slots 0 to 15 are core; 16 and up are optional tables in ascending kind."""
+    for slot in range(SLOT_COUNT):
+        if slot not in spec:
+            spec[slot] = (SLOTS[slot], T_CORE, 0, [], [])
+    slots = sorted(spec)
     columns = b""
     first_column = {}
-    for slot, (kind, rs, rows, cols, payload) in by_slot.items():
-        first_column[slot] = len(columns) // COLUMN_REC
+    for slot in slots:
+        cols = spec[slot][3]
+        first_column[slot] = len(columns) // COLUMN_REC if cols else 0
         for i, (w, off) in enumerate(cols):
             columns += column_record(i, w, off)
-
-    slot_count = SLOT_COUNT
+    chunk_total = sum(len(spec[s][4]) for s in slots)
     table_dir_off = PREAMBLE
-    column_dir_off = align_up(table_dir_off + slot_count * TABLE_REC)
-    chunk_count = len(by_slot)
+    column_dir_off = align_up(table_dir_off + len(slots) * TABLE_REC)
     chunk_dir_off = align_up(column_dir_off + len(columns))
-    blob_base = align_up(chunk_dir_off + chunk_count * CHUNK_REC)
+    blob_base = align_up(chunk_dir_off + chunk_total * CHUNK_REC)
 
     blobs = b""
     chunk_recs = b""
-    placed = {}
     cursor = blob_base
-    for ci, (slot, (kind, rs, rows, cols, payload)) in enumerate(by_slot.items()):
-        run = uvcf_byte_run(payload)
-        run_head, _ = uvcf_header(0, 1, 8, len(payload))
-        body = run
-        head, _ = uvcf_header(5, 0, len(body) * 8, 1)
-        seg = head + body
-        stored = align_up(len(seg))
-        seg += bytes(stored - len(seg))
-        payload_offset = cursor + len(head) + len(run_head)
-        chunk_recs += chunk_record(slot, 0, 1, rows, cursor, payload_offset, stored, len(payload),
-                                   hashlib.sha256(payload).digest()[:8])
-        placed[slot] = (cursor, cursor + stored, payload_offset)
-        blobs += seg
-        cursor += stored
+    chunk_index = 0
+    info = {}
+    for slot in slots:
+        kind, tflags, rsize, cols, chunks = spec[slot]
+        rows_before = 0
+        first_chunk = chunk_index
+        first_off = cursor
+        for ci, (rows, payload) in enumerate(chunks):
+            run = uvcf_byte_run(payload)
+            run_head, _ = uvcf_header(0, 1, 8, len(payload))
+            head, _ = uvcf_header(5, 0, len(run) * 8, 1)
+            seg = head + run
+            stored = align_up(len(seg))
+            seg += bytes(stored - len(seg))
+            chunk_recs += chunk_record(slot, ci, rows_before + 1, rows, cursor, cursor + len(head) + len(run_head),
+                                       stored, len(payload), hashlib.sha256(payload).digest()[:8])
+            blobs += seg
+            cursor += stored
+            rows_before += rows
+            chunk_index += 1
+        info[slot] = (first_chunk, first_off, cursor, rows_before)
     file_size = cursor
 
-    leaves = {}
     recs = b""
-    for slot in range(slot_count):
-        kind = SLOTS[slot]
-        if slot in by_slot:
-            _, rs, rows, cols, payload = by_slot[slot]
-            colbytes = columns[first_column[slot] * COLUMN_REC:(first_column[slot] + len(cols)) * COLUMN_REC]
-            leaf = leaf_hash(kind, True, rows, rs, colbytes, [payload])
-            d_off, d_end, p_off = placed[slot]
-            idx = list(by_slot).index(slot)
-            recs += table_record(kind, T_CORE, 0, 0, 0, 0, rows, 1, rows, rs, len(cols),
-                                 first_column[slot], 1, idx, 0, d_off, d_end, len(payload), 0, 8, leaf)
-        elif slot in CORE_SLOTS:
-            leaf = leaf_hash(kind, True, 0, 0, b"", [])
-            recs += table_record(kind, T_CORE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, leaf)
+    leaves = {}
+    for slot in slots:
+        kind, tflags, rsize, cols, chunks = spec[slot]
+        first_chunk, d_off, d_end, rows = info[slot]
+        colbytes = columns[first_column[slot] * COLUMN_REC:(first_column[slot] + len(cols)) * COLUMN_REC]
+        leaf = leaf_hash(kind, tflags & T_CORE, rows, rsize, colbytes, [p for _, p in chunks])
         leaves[slot] = leaf
-
-    table_dir = recs
-    column_dir = columns
-    chunk_dir = chunk_recs
-    directory_hash = hashlib.sha256(table_dir + column_dir + chunk_dir).digest()
-    required = 0x800  # bit 11: the feature the compilers set today for plain containers
-    core = hashlib.sha256()
-    core.update(b"VBF3core" + struct.pack("<HIH", 3, required, 2))  # major, features, flags & library bit
-    for slot in sorted(CORE_SLOTS):
-        core.update(leaves[slot])
+        if chunks:
+            recs += table_record(kind, tflags, 0, 0, 0, 0, rows, 1, rows, rsize, len(cols), first_column[slot],
+                                 len(chunks), first_chunk, 0, d_off, d_end, sum(len(p) for _, p in chunks), 0, 8, leaf)
+        else:
+            recs += table_record(kind, tflags, 0, 0, 0, 0, 0, 0, 0, rsize, len(cols), first_column[slot],
+                                 0, 0, 0, 0, 0, 0, 0, 8, leaf)
+    directory_hash = hashlib.sha256(recs + columns + chunk_recs).digest()
+    core = hashlib.sha256(b"VBF3core" + struct.pack("<HIH", 3, required, flags & 2))
+    for slot in slots:
+        if spec[slot][1] & T_CORE:
+            core.update(leaves[slot])
     core_hash = core.digest()
-    flags = 2  # bit 1: library (no entry)
-    full = hashlib.sha256(b"VBF3full" + struct.pack("<HH", 0, flags) + core_hash).digest()
-
+    full = hashlib.sha256(b"VBF3full" + struct.pack("<HH", 0, flags) + core_hash)
+    for slot in sorted((s for s in slots if not spec[s][1] & T_CORE), key=lambda s: spec[s][0]):
+        full.update(leaves[slot])
     pre = MAGIC + struct.pack("<HHHH II Q I I III I QQQQ Q", 3, 0, PREAMBLE, flags, required, 0, file_size,
-                              ALIGN, 0, slot_count, len(columns) // COLUMN_REC, chunk_count, 0,
+                              ALIGN, 0, len(slots), len(columns) // COLUMN_REC, chunk_total, 0,
                               table_dir_off, column_dir_off, chunk_dir_off, blob_base, 0)
-    pre += directory_hash + core_hash + full
+    pre += directory_hash + core_hash + full.digest()
     assert len(pre) == PREAMBLE, len(pre)
-
     out = bytearray(file_size)
     out[0:PREAMBLE] = pre
-    out[table_dir_off:table_dir_off + len(table_dir)] = table_dir
-    out[column_dir_off:column_dir_off + len(column_dir)] = column_dir
-    out[chunk_dir_off:chunk_dir_off + len(chunk_dir)] = chunk_dir
+    out[table_dir_off:table_dir_off + len(recs)] = recs
+    out[column_dir_off:column_dir_off + len(columns)] = columns
+    out[chunk_dir_off:chunk_dir_off + len(chunk_recs)] = chunk_recs
     out[blob_base:blob_base + len(blobs)] = blobs
     return bytes(out)
+
+
+def pattern(n, salt):
+    """The test payloads: byte i is (i * 7 + salt) mod 256."""
+    return bytes((i * 7 + salt) & 255 for i in range(n))
+
+
+def build_minimal():
+    return build({0: (GMT, T_CORE, 32, [(w, o) for w, o in GMT_COLUMNS], [(1, gmt_row())]),
+                  2: (GTT, T_CORE, 16, [(w, o) for w, o in GTT_COLUMNS], [(2, gtt_rows())])})
+
+
+GCT_COLUMNS = [(8, 0), (32, 4), (64, 8), (64, 16)]
+NAME_COLUMNS = [(8, 0), (8, 1), (32, 4), (32, 8), (32, 12)]
+
+
+def build_large():
+    """Several chunks in one table, a chunk over 8 KiB (the wide segment header), a table of bytes
+    with no row size, and two optional tables."""
+    return build({
+        0: (GMT, T_CORE, 32, GMT_COLUMNS, [(1, gmt_row())]),
+        2: (GTT, T_CORE, 16, GTT_COLUMNS, [(2, pattern(32, 2)), (3, pattern(48, 12)), (1, pattern(16, 22))]),
+        3: (GCT, T_CORE, 24, GCT_COLUMNS, [(700, pattern(16800, 3))]),
+        10: (GBH, T_CORE, 0, [], [(100, pattern(100, 5))]),
+        16: (kind_word(3, 1), 2, 16, NAME_COLUMNS[:4], [(4, pattern(64, 6))]),
+        17: (kind_word(3, 2), 2, 0, [], [(40, pattern(40, 8))]),
+    })
 
 
 # ---------------------------------------------------------------- reader and validator
@@ -321,6 +343,8 @@ def check(data):
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "write":
         open(sys.argv[2], "wb").write(build_minimal())
+    elif len(sys.argv) == 3 and sys.argv[1] == "write_large":
+        open(sys.argv[2], "wb").write(build_large())
     elif len(sys.argv) == 3 and sys.argv[1] == "check":
         try:
             p = check(open(sys.argv[2], "rb").read())

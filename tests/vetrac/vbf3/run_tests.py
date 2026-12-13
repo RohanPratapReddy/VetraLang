@@ -53,6 +53,13 @@ good = r.build_minimal()
 p = r.check(good)
 assert len(p["tables"]) == 16 and len(p["chunks"]) == 2
 
+# the segment header against the worked example of docs/conventions/unified-value-container-format.md section 14:
+# uint32 [1, 0xDEADBEEF], mapped layout: 68000008 03000020 02 00000000000000 01000000 efbeadde
+head, start = r.uvcf_header(0, 3, 32, 2)
+if head + bytes.fromhex("01000000efbeadde") != bytes.fromhex("6800000803000020" "02" "00000000000000" "01000000efbeadde"):
+    print("FAIL worked example of the container document")
+    failed += 1
+
 # the vector is stable: writing it twice gives the same bytes
 if r.build_minimal() != good:
     print("FAIL deterministic")
@@ -101,6 +108,22 @@ struct_cases = [
 ]
 for name, data, why in struct_cases:
     expect_refused(name, rehash(data), why)
+
+# the larger vector: several chunks in one table, a wide segment header, optional tables
+big = r.build_large()
+pb = r.check(big)
+assert len(pb["tables"]) == 18 and len(pb["chunks"]) == 3 + 1 + 1 + 1 + 1 + 1
+if r.build_large() != big:
+    print("FAIL large vector is not deterministic")
+    failed += 1
+# a segment over 8 KiB has the wide header: first bit of the second header word is 1
+gct_chunk = [c for c in pb["chunks"] if c["table"] == 3][0]
+if not big[gct_chunk["seg"] + 4] & 0x80:
+    print("FAIL the large chunk does not use the wide segment header")
+    failed += 1
+b = bytearray(big)
+b[pb["chunks"][2]["payload"]] ^= 1
+expect_refused("large payload changed", bytes(b), "table hash")
 
 # identity: a changed payload byte is caught by the table hash, a changed hash by the core hash
 b = bytearray(good)

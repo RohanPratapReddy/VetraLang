@@ -109,14 +109,55 @@ $fn: tool_minimal(ptr buf, int64 cap) -> int64 {
     $if (code != 0) { $ret 0 - code; }
     $ret unified_writer_length(w);
 }
+# test payloads: byte i is (i * 7 + salt) mod 256
+$fn: tool_pattern(ptr dst, int64 n, int64 salt) -> ptr {
+    $var: int64 i <- 0;
+    $while (i < n) { store_u8(dst + i, ((i * 7 + salt) & 255) as uint8); i <- i + 1; }
+    $ret dst;
+}
+# the larger module: three chunks in one table, a chunk over 8 KiB, a table of bytes without a row size, two optional tables
+$fn: tool_large(ptr buf, int64 cap) -> int64 {
+    $var: ptr w <- tool_map(UNIFIED_WRITER_SIZE);
+    $var: ptr scratch <- tool_map(UNIFIED_SCRATCH);
+    $var: ptr rows <- tool_map(65536);
+    $var: int64 code <- unified_writer_start(w, buf, cap, scratch, 24, 40, 12);
+    $if (code != 0) { $ret 0 - code; }
+    unified_put(rows, 4, 1, 2);
+    unified_put(rows, 8, 1, 1);
+    unified_put(rows, 10, 64, 2);
+    unified_put(rows, 12, 6, 2);
+    unified_put(rows, 20, 1, 4);
+    code <- unified_table_open(w, 0, 32);
+    $if (code == 0) { code <- tool_columns(w, "16 16 16 8 8 16 16 32 32", "0 2 4 8 9 10 12 16 20"); }
+    $if (code == 0) { code <- unified_chunk_add(w, 1, rows, 32); }
+    $if (code == 0) { code <- unified_table_open(w, 2, 16); }
+    $if (code == 0) { code <- tool_columns(w, "8 8 32 32 32", "0 1 4 8 12"); }
+    $if (code == 0) { code <- unified_chunk_add(w, 2, tool_pattern(rows, 32, 2), 32); }
+    $if (code == 0) { code <- unified_chunk_add(w, 3, tool_pattern(rows, 48, 12), 48); }
+    $if (code == 0) { code <- unified_chunk_add(w, 1, tool_pattern(rows, 16, 22), 16); }
+    $if (code == 0) { code <- unified_table_open(w, 3, 24); }
+    $if (code == 0) { code <- tool_columns(w, "8 32 64 64", "0 4 8 16"); }
+    $if (code == 0) { code <- unified_chunk_add(w, 700, tool_pattern(rows, 16800, 3), 16800); }
+    $if (code == 0) { code <- unified_table_open(w, 10, 0); }
+    $if (code == 0) { code <- unified_chunk_add(w, 100, tool_pattern(rows, 100, 5), 100); }
+    $if (code == 0) { code <- unified_table_add(w, unified_kind(3, 1), UNIFIED_TABLE_OPTIONAL, 16); }
+    $if (code == 0) { code <- tool_columns(w, "8 8 32 32", "0 1 4 8"); }
+    $if (code == 0) { code <- unified_chunk_add(w, 4, tool_pattern(rows, 64, 6), 64); }
+    $if (code == 0) { code <- unified_table_add(w, unified_kind(3, 2), UNIFIED_TABLE_OPTIONAL, 0); }
+    $if (code == 0) { code <- unified_chunk_add(w, 40, tool_pattern(rows, 40, 8), 40); }
+    $if (code == 0) { code <- unified_close(w, 0x800, UNIFIED_FLAG_LIBRARY); }
+    $if (code != 0) { $ret 0 - code; }
+    $ret unified_writer_length(w);
+}
 $fn: main(int64 argc, ptr argv) -> int64 {
     $if (argc < 3) { tool_say("usage: tool write|check|sha <file>\n"); $ret 2; }
     $var: ptr command <- (load_i64(argv + 8) as ptr);
     $var: ptr path <- (load_i64(argv + 16) as ptr);
     $var: ptr buf <- tool_map(33554432);
     $var: ptr scratch <- tool_map(UNIFIED_SCRATCH);
-    $if (load_u8(command) == 119) {
-        $var: int64 length <- tool_minimal(buf, 33554432);
+    $if (load_u8(command) == 119 || load_u8(command) == 108) {
+        $var: int64 length <- 0;
+        $if (load_u8(command) == 119) { length <- tool_minimal(buf, 33554432); } $else { length <- tool_large(buf, 33554432); }
         $if (length <= 0) { tool_say("writer refused: "); tool_say(unified_error_text(0 - length)); tool_say("\n"); $ret 1; }
         $if (!tool_write(path, buf, length)) { tool_say("cannot write the file\n"); $ret 2; }
         $ret 0;

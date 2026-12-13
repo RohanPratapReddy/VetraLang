@@ -21,6 +21,10 @@ esac || { echo "FAILED: the compiler could not build the unit"; tail -5 "$S/cc.l
 rc=0
 "$S/unit" write "$S/minimal.vbf" || { echo "FAILED: the writer"; exit 1; }
 if cmp -s "$S/minimal.vbf" "$REF/vectors/minimal.vbf"; then echo "ok  the writer produces the reference bytes"; else echo "FAILED: the writer differs from the reference vector"; rc=1; fi
+"$S/unit" large "$S/large.vbf" || { echo "FAILED: the writer (large)"; exit 1; }
+if cmp -s "$S/large.vbf" "$REF/vectors/large.vbf"; then echo "ok  the writer produces the reference bytes (several chunks, wide segment header, optional tables)"; else echo "FAILED: the large vector differs"; rc=1; fi
+out=$("$S/unit" check "$REF/vectors/large.vbf")
+[ "$out" = "ok" ] && echo "ok  the large vector is accepted" || { echo "FAILED: the large vector: $out"; rc=1; }
 want=$(sha256sum "$REF/vectors/minimal.vbf" | cut -d' ' -f1)
 got=$("$S/unit" sha "$REF/vectors/minimal.vbf")
 [ "$want" = "$got" ] && echo "ok  SHA-256 equals the system's" || { echo "FAILED: SHA-256 ($got)"; rc=1; }
