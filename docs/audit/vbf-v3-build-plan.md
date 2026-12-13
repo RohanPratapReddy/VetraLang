@@ -87,3 +87,22 @@ Steps A and B can start now and change nothing that exists: they add a spec text
 
 - **Step A done (2026-12-13).** The draft is now the normative text `docs/platform/vbf/37-v3-unified-container.md`, with ten rulings (section 0) that close the gaps found while writing byte vectors: the four shape tables take slots 12 to 15; chunk rows are a byte run; hash encodings, `payload_offset`, mapped layout and chunk size limits are fixed; D4 (result dtype in the word header) and D6 (firmware profile may omit non-core tables only) are settled. An independent reference writer, reader and validator (`tests/vetrac/vbf3/reference.py`), the vector `vectors/minimal.vbf` with its hashes, and 30 tests (`run_tests.py`: the vector is accepted, every damaged copy is refused for the named rule) are in the repository. Not yet in the vector: SoA and multi-chunk tables, a `GOT` chunk, wrappers; they come with steps B and D.
 - **Step B, first part done (2026-12-13).** `pbc/shared/container/unified.vtra`: the container core in Vetra, built by both compl (seed dialect) and mvc, using only byte and 64 bit memory builtins (mvc's development build traps on a shifted `uint8`, so bytes are widened first). It holds: incremental SHA-256, the writer (reserve directories, 64 byte aligned UVCF chunk segments, close packs the directories to the counts used and writes the three hashes and the preamble), the one validation pass of the reader with 31 named refusals, and the lazy hash check. Test `tests/vdk/tools/vbf3/run.sh <compiler> <pbc> <scratch>` (run with mvc and with compl): the Vetra writer produces the same bytes as the independent Python reference, its SHA-256 equals the system's, the vector is accepted and each of 31 damaged copies is refused for the rule the reference names. Two rulings added to the spec (R11 ids from 1, R12 chunk order). Still open in step B: multi-chunk and many-table cases (more than 16 tables, mode 1 headers for chunks over 8 KiB, SoA), accessors for readers, and linking the module into compl, mvc and pbc units (module lists and build scripts).
+
+## 8. Revision after reading the writers (2026-12-13)
+
+What the code showed, and what it changes in steps C to F:
+
+- compl's v2 file is already made of the standard sections. `vbf_finish` (pbc/shared/container/vir.vtra) serializes its VIR to a private stream only to read it back, then `vbfcore_sections` (recovery_core.vtra) turns each function into the SSA operation stream of the document (`fl_function`) and builds IMPI, TYPS, CNST, DATA, ENTY, FLOW from it. pbc reads those standard sections. So the v3 tables hold the content of those sections; there is no private VIR format to carry (the plan's earlier phrase "compl's VIR becomes a view over GOT" is not needed for the first cut).
+- mvc is the exception: it writes private kinds 21 to 24 from its own intermediate form, so its writer (step G) must build the tables natively.
+
+Order change, to keep every step provable:
+
+| Step | Was | Now |
+| :-: | :--- | :--- |
+| C | structure tables built by hand from compl state | **a transcoder in Vetra: v2 sections to v3 tables and back** (`pbc/shared/container/transcode.vtra`). META to `GMT`, IMPI to `GMI`/`GIT`, TYPS to `GTT`, CNST/DATA to `GCT`/`GBH`, ENTY to `GVT`/`GFT`, EXPT to the visibility column |
+| D | `GOT`/DIT written by the compl writer | **FLOW to `GOT` and back through the DIT**, inside the same transcoder. Proof: for the real compl outputs, v2 to v3 to v2 gives the original bytes of every section |
+| E | compl writer changed | compl builds v2 sections in memory as today and calls the transcoder to write v3; it never writes v2 to disk. The recovery sections become tables the same way |
+| F | pbc reader replaced | pbc reads v3 and, through the transcoder, gets the section payloads in memory that its existing readers parse; its lowering is untouched, so machine code is identical by construction and step J measures it |
+| L (new, last) | | native: compl and pbc read and write the tables directly and the in-memory v2 payloads, and the transcoder, are deleted. Only then is the acceptance item "no source file names a v2 section kind" true |
+
+The in-memory v2 payloads in steps E and F are a transition, not a format on disk: nothing is written or read as v2 after the cutover (K). The plan states this so it is not mistaken for the end state.
