@@ -5,7 +5,24 @@ $lang: 6;
 
 # the time counter: the row of the table reads the 64 bit time base into %r4 (lower word) and %r3 (upper word) with %r5 as scratch, and the result goes into the slot. Floating point has no step: powerpc firmware
 # is built without a float unit, so an instruction of that class ends the build with the error of the routines.
+# the interrupts of the core, masked (the register goes to the destination) or restored (from the operand)
+$fn: ppc_interrupts_step(ptr cx, ptr rf, ptr i) -> bool {
+    $var: bool restore <- rd(i, IR_C) != 0;
+    $var: ptr row <- 0 as ptr;
+    $if (restore) { row <- rt_row(cx, "powerpc32", "op/interrupts_restore"); } $else { row <- rt_row(cx, "powerpc32", "op/interrupts_mask"); }
+    $if (row as int64 == 0) { $ret false; }
+    rt_warn(cx, i, RT_KIND_TABLE, "powerpc");
+    $var: ptr map <- rt_map(cx);
+    wr(map, 0, "%r4" as int64);
+    wr(map, 32, "%r4" as int64);
+    wr(map, 96, "%r5" as int64);
+    $if (restore) { ppc_get(cx, rf, rd(i, IR_A), "%r4", "%r3"); }
+    rt_expand(cx, row, map);
+    $if (!restore) { ppc_put(cx, rf, "%r4", "%r3", rd(i, IR_D)); }
+    $ret true;
+}
 $fn: ppc_table_step(ptr cx, ptr rf, ptr i) -> bool {
+    $if (rd(i, IR_OP) == IR_INTERRUPTS) { $ret ppc_interrupts_step(cx, rf, i); }
     $if (rd(i, IR_OP) != IR_TIMESTAMP) { $ret false; }
     $var: ptr row <- rt_row(cx, "powerpc32", "op/timestamp");
     $if (row as int64 == 0) { $ret false; }

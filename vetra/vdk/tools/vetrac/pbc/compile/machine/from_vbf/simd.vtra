@@ -97,81 +97,6 @@ $fn: na_reduce(ptr n, int64 d, int64 how, int64 size, int64 bytes) -> void {
     }
     na_op(n, IR_EXTEND, d, total, 0, 0, size);
 }
-# ---- gather, scatter and the masked load and store of blocks, lane by lane ----------------------------------------------------------------
-# A lane is taken when its mask lane is not zero. These operations touch memory at addresses that the blocks hold, so they are split into one scalar access for each lane,
-# with a jump over it for a lane that is masked off. The lanes are done in order (a later lane of a scatter wins when two lanes have one address).
-#   gather  (destination, base, indices, mask, pass through): lane k is base[indices[k]] when taken, else the lane k of pass through; indices are unsigned lanes of the lane width
-#   scatter (source, base, indices, mask): base[indices[k]] is the lane k of source when taken
-#   maskload  (destination, pointer, mask, pass through) and maskstore (source, pointer, mask): the same with the lanes of the block at the pointer
-# The result of a load goes to the scratch area first, because the destination may be one of the other blocks.
-$fn: na_element_address(ptr n, int64 base, int64 index, int64 size) -> int64 {
-    $var: int64 scale <- na_constant(n, size);
-    $var: int64 offset <- na_binary(n, B_MUL, index, scale, 8);
-    $ret na_binary(n, B_ADD, base, offset, 8);
-}
-$fn: na_gather(ptr n, int64 size, int64 bytes) -> void {
-    $var: int64 scratch <- na_scratch(n);
-    $var: int64 k <- 0;
-    $while (k < bytes / size) {
-        $var: int64 taken <- na_lane(n, na_arg(n, 3), size, k, false);
-        $var: int64 value <- na_lane(n, na_arg(n, 4), size, k, false);
-        $var: int64 skip <- na_label(n);
-        na_jump_zero(n, taken, skip);
-        $var: int64 index <- na_lane(n, na_arg(n, 2), size, k, false);
-        na_load(n, value, na_element_address(n, na_arg(n, 1), index, size), size);
-        na_mark(n, skip);
-        na_put_lane(n, scratch, size, k, value);
-        k <- k + 1;
-    }
-    na_op(n, IR_COPY, 0, na_arg(n, 0), scratch, bytes, 8);
-}
-$fn: na_scatter(ptr n, int64 size, int64 bytes) -> void {
-    $var: int64 k <- 0;
-    $while (k < bytes / size) {
-        $var: int64 taken <- na_lane(n, na_arg(n, 3), size, k, false);
-        $var: int64 skip <- na_label(n);
-        na_jump_zero(n, taken, skip);
-        $var: int64 index <- na_lane(n, na_arg(n, 2), size, k, false);
-        $var: int64 value <- na_lane(n, na_arg(n, 0), size, k, false);
-        na_store(n, na_element_address(n, na_arg(n, 1), index, size), value, size);
-        na_mark(n, skip);
-        k <- k + 1;
-    }
-}
-$fn: na_gather_scatter(ptr n, int64 code, int64 bytes) -> void {
-    $var: int64 size <- 4;
-    $if ((code & 1) != 0) { size <- 8; }
-    $if (code >= 0x352) { na_scatter(n, size, bytes); } $else { na_gather(n, size, bytes); }
-}
-$fn: na_mask_load(ptr n, int64 code, int64 bytes) -> void {
-    $var: int64 size <- 1 <&s (code - 0x360);
-    $var: int64 scratch <- na_scratch(n);
-    $var: int64 k <- 0;
-    $while (k < bytes / size) {
-        $var: int64 taken <- na_lane(n, na_arg(n, 2), size, k, false);
-        $var: int64 value <- na_lane(n, na_arg(n, 3), size, k, false);
-        $var: int64 skip <- na_label(n);
-        na_jump_zero(n, taken, skip);
-        na_load(n, value, na_at(n, na_arg(n, 1), k * size), size);
-        na_mark(n, skip);
-        na_put_lane(n, scratch, size, k, value);
-        k <- k + 1;
-    }
-    na_op(n, IR_COPY, 0, na_arg(n, 0), scratch, bytes, 8);
-}
-$fn: na_mask_store(ptr n, int64 code, int64 bytes) -> void {
-    $var: int64 size <- 1 <&s (code - 0x370);
-    $var: int64 k <- 0;
-    $while (k < bytes / size) {
-        $var: int64 taken <- na_lane(n, na_arg(n, 2), size, k, false);
-        $var: int64 skip <- na_label(n);
-        na_jump_zero(n, taken, skip);
-        $var: int64 value <- na_lane(n, na_arg(n, 0), size, k, false);
-        na_store(n, na_at(n, na_arg(n, 1), k * size), value, size);
-        na_mark(n, skip);
-        k <- k + 1;
-    }
-}
 $fn: na_simd(ptr n, int64 op, int64 d, int64 count, int64 imm) -> void {
     $var: int64 code <- imm & 4095;
     $var: int64 bytes <- 16 <&s (imm >&s 12);
@@ -244,8 +169,7 @@ $fn: na_simd(ptr n, int64 op, int64 d, int64 count, int64 imm) -> void {
         na_op(n, IR_COPY, 0, na_arg(n, 0), scratch, bytes, 8);
         $ret;
     }
-    $if (code >= 0x350 && code < 0x354) { na_warn_split(n, RT_CLASS_VECTOR, false); na_gather_scatter(n, code, bytes); $ret; }
-    $if (code >= 0x360 && code < 0x364) { na_warn_split(n, RT_CLASS_VECTOR, false); na_mask_load(n, code, bytes); $ret; }
-    $if (code >= 0x370 && code < 0x374) { na_warn_split(n, RT_CLASS_VECTOR, false); na_mask_store(n, code, bytes); $ret; }
+    # gather, scatter and the masked load and store never get here: the reader of the container (reader/decode.vtra) writes them as one access for each lane, the lane of a
+    # masked-off element jumping over its access, on every target except riscv64-linux, which has vector instructions for them
     na_refuse(n, "this SIMD operation");
 }

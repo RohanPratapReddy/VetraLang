@@ -230,8 +230,12 @@ $fn: na_cast(ptr n, int64 d, int64 a, int64 ty, int64 imm) -> void {
 # with the 4 byte compare and exchange that every core of this back end has, and released with a 4 byte atomic store. This makes the operations atomic against each other, which
 # is all they are used for; a plain access of the same memory is not stopped by it. It serves the 8 byte operations of the 32 bit cores, every size on powerpc (the program keeps
 # its memory little endian, so a hardware atomic of the core would work on the wrong byte order; the lock does not care), and the four 16 byte operations of compl on every target.
-$fn: na_lock_take(ptr n) -> void {
+# On a core without an operating system (riscv32 and powerpc) the interrupts are masked first, so that a handler that interrupts the holder on the same core cannot wait for the lock
+# for ever; the state they had is returned and handed back to na_lock_drop (0 where there is nothing to mask).
+$fn: na_lock_take(ptr n) -> int64 {
     wr(na_m(n), X_ROUTINE_LOCK, 1);
+    $var: int64 state <- 0;
+    $if (na_small(n)) { state <- na_value(n, IR_INTERRUPTS, 0, 0, 0, 4); }
     $var: int64 cell <- na_symbol(n, "vx_atomic_lock", 0);
     $var: int64 zero <- na_constant(n, 0);
     $var: int64 one <- na_constant(n, 1);
@@ -239,11 +243,13 @@ $fn: na_lock_take(ptr n) -> void {
     na_mark(n, again);
     $var: int64 found <- na_value(n, IR_ATOMIC_EXCHANGE_IF, cell, zero, one, 4);
     na_jump_not_zero(n, found, again);
+    $ret state;
 }
-$fn: na_lock_drop(ptr n) -> void {
+$fn: na_lock_drop(ptr n, int64 state) -> void {
     $var: int64 cell <- na_symbol(n, "vx_atomic_lock", 0);
     $var: int64 zero <- na_constant(n, 0);
     na_op(n, IR_ATOMIC_STORE, 0, cell, zero, MO_SEQCST, 4);
+    $if (na_small(n)) { na_op(n, IR_INTERRUPTS, 0, state, 0, 1, 4); }
 }
 # a value of size bytes at the address
 $fn: na_locked_read(ptr n, int64 address, int64 size) -> int64 {
@@ -255,7 +261,7 @@ $fn: na_locked_read(ptr n, int64 address, int64 size) -> int64 {
 $fn: na_locked_atomic(ptr n, int64 d, int64 sub, int64 size) -> void {
     na_warn_split(n, RT_CLASS_ATOMIC_WIDE, false);
     $var: int64 address <- na_arg(n, 0);
-    na_lock_take(n);
+    $var: int64 state <- na_lock_take(n);
     $var: int64 old <- na_locked_read(n, address, size);
     $if (sub == 2) { na_store(n, address, na_arg(n, 1), size); }
     $if (sub == 3) { na_store(n, address, na_binary(n, B_ADD, old, na_arg(n, 1), size), size); }
@@ -267,7 +273,7 @@ $fn: na_locked_atomic(ptr n, int64 d, int64 sub, int64 size) -> void {
         na_store(n, address, na_arg(n, 2), size);
         na_mark(n, keep);
     }
-    na_lock_drop(n);
+    na_lock_drop(n, state);
     $if (sub != 2) { na_move(n, d, old); }
 }
 # the four 16 byte operations of compl (the code 9 to 12): compare and exchange (result true when it exchanged), the same with the value found stored at a pointer, load to a pointer,
@@ -281,7 +287,7 @@ $fn: na_locked_wide(ptr n, int64 d, int64 sub) -> void {
     na_op(n, IR_TRAP, 0, 0, 0, na_trap_kind(9), 0);
     na_mark(n, aligned);
     $var: int64 upper <- na_at(n, address, 8);
-    na_lock_take(n);
+    $var: int64 state <- na_lock_take(n);
     $var: int64 lo <- na_locked_read(n, address, 8);
     $var: int64 hi <- na_locked_read(n, upper, 8);
     $if (sub == 9 || sub == 10) {
@@ -299,7 +305,7 @@ $fn: na_locked_wide(ptr n, int64 d, int64 sub) -> void {
         na_store(n, address, na_arg(n, 1), 8);
         na_store(n, upper, na_arg(n, 2), 8);
     }
-    na_lock_drop(n);
+    na_lock_drop(n, state);
     $if (sub == 10) {
         na_store(n, na_arg(n, 5), lo, 8);
         na_store(n, na_at(n, na_arg(n, 5), 8), hi, 8);

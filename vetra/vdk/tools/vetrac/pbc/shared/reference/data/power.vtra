@@ -8,6 +8,9 @@ $lang: 6;
 $fn: ref_data_powerpc32(ptr b) -> void {
     # the 64 bit time base: the upper word is read before and after the lower word, and the read is done again when it changed in between. {d} is the lower and {u} the upper word
     ref_row_asm(b, "op/timestamp", 0, 16, "1:\nmftbu {u}\nmftb {d}\nmftbu {t}\ncmpw {u}, {t}\nbne 1b");
+    # external interrupts off (the bit EE of the machine state register), the register as it was in d; and the register back
+    ref_row_asm(b, "op/interrupts_mask", 0, 16, "mfmsr {d}\nrlwinm {t}, {d}, 0, 17, 15\nmtmsr {t}");
+    ref_row_asm(b, "op/interrupts_restore", 1, 16, "mtmsr {a}");
     ref_row_asm(b, "op/mov/32", 1, 0, "mr {d}, {a}");
     ref_row_asm(b, "op/add/32", 2, 0, "add {d}, {a}, {b}");
     ref_row_asm(b, "op/sub/32", 2, 0, "subf {d}, {b}, {a}");

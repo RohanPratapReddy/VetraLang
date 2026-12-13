@@ -1,0 +1,9 @@
+# [$sync]: [$all]
+$lang: 6;
+# 32 bit atomics of a kernel unit: on riscv32 forced under the lock (--refuse-direct=atomic_wide), on powerpc always; the lock masks the interrupts around itself
+$var: uint32 cell <- 0;
+$fn: bump() -> uint32 {
+    atomic_fetch_add(&cell, 3, MemoryOrder::SeqCst);
+    atomic_store(&cell, atomic_load(&cell, MemoryOrder::SeqCst) +% 1, MemoryOrder::SeqCst);
+    $ret atomic_compare_exchange(&cell, 9, 8, MemoryOrder::SeqCst);
+}

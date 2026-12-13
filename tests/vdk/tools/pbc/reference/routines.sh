@@ -56,4 +56,13 @@ if [ -n "${4:-}" ]; then
   both atomics "$ROOT/tests/vetrac/compl/lang/atomics.vtra" atomic_wide "done under a lock"
   both checked "$HERE/routines_checked.vtra" convert_checked "overflow check"
 fi
+# the lock of the atomic operations on the cores without an operating system masks the interrupts around itself
+"$MVC" build --target=riscv32 --profile=kernel --emit-vbf -o "$S/as_riscv32.vbf" "$HERE/routines_atomic_small.vtra" > /dev/null 2>&1 \
+  && "$PBC" emit-asm "$S/as_riscv32.vbf" --target riscv32 --refuse-direct=atomic_wide -o "$S/as_riscv32.s" > /dev/null 2>&1 \
+  && grep -q "csrrci t0, mstatus, 8" "$S/as_riscv32.s" && grep -q "csrs mstatus" "$S/as_riscv32.s" && grep -q "vx_atomic_lock" "$S/as_riscv32.s" \
+  && echo "ok  atomic lock on riscv32 masks the interrupts" || { echo "FAILED: atomic lock on riscv32"; rc=1; }
+"$MVC" build --target=powerpc --profile=kernel --emit-vbf -o "$S/as_powerpc.vbf" "$HERE/routines_atomic_small.vtra" > /dev/null 2>&1 \
+  && "$PBC" emit-asm "$S/as_powerpc.vbf" --target powerpc -o "$S/as_powerpc.s" > /dev/null 2>&1 \
+  && grep -q "mfmsr" "$S/as_powerpc.s" && grep -q "mtmsr" "$S/as_powerpc.s" && grep -q "vx_atomic_lock" "$S/as_powerpc.s" \
+  && echo "ok  atomic lock on powerpc masks the interrupts" || { echo "FAILED: atomic lock on powerpc"; rc=1; }
 exit $rc

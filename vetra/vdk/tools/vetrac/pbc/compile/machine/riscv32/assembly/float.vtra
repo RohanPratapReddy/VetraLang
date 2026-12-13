@@ -212,3 +212,20 @@ $fn: r32_timestamp_instruction(ptr cx, ptr rf, ptr i) -> bool {
     r32_put(cx, rf, "t0", "t1", rd(i, IR_D));
     $ret true;
 }
+
+# the interrupts of the core: masked (the state goes to the destination) and restored (from the operand), from the rows op/interrupts_mask and op/interrupts_restore
+$fn: r32_interrupts_instruction(ptr cx, ptr rf, ptr i) -> bool {
+    $if (rd(i, IR_OP) != IR_INTERRUPTS) { $ret false; }
+    $if (rd(i, IR_C) == 0) {
+        $var: ptr row <- r32_float_row(cx, "op/interrupts_mask");
+        $if (row as int64 == 0) { $ret false; }
+        r32_row_out(cx, row, "t0", "t0", "t2");
+        r32_put(cx, rf, "t0", "zero", rd(i, IR_D));
+        $ret true;
+    }
+    $var: ptr row <- r32_float_row(cx, "op/interrupts_restore");
+    $if (row as int64 == 0) { $ret false; }
+    r32_get(cx, rf, rd(i, IR_A), "t0", "t1");
+    r32_row_out(cx, row, "t0", "t0", "t2");
+    $ret true;
+}

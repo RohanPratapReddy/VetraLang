@@ -143,6 +143,9 @@ $fn: ref_data_riscv32(ptr b) -> void {
     ref_data_riscv_common(b);
     # the 64 bit time counter on a 32 bit core: the upper word is read before and after the lower word, and the read is done again when it changed in between (the lower word wrapped). {d} is the lower and {u} the upper word
     ref_row_asm(b, "op/timestamp", 0, 16, "1:\nrdcycleh {u}\nrdcycle {d}\nrdcycleh {t}\nbne {u}, {t}, 1b");
+    # interrupts off, the machine status as it was in d; and back on only if they were on
+    ref_row_asm(b, "op/interrupts_mask", 0, 16, "csrrci {d}, mstatus, 8");
+    ref_row_asm(b, "op/interrupts_restore", 1, 16, "andi {t}, {a}, 8\ncsrs mstatus, {t}");
     ref_row_asm(b, "op/eq/32", 2, 2, "sub {t}, {a}, {b}\nseqz {d}, {t}");
     ref_row_asm(b, "op/ne/32", 2, 2, "sub {t}, {a}, {b}\nsnez {d}, {t}");
     ref_row_asm(b, "op/lts/32", 2, 0, "slt {d}, {a}, {b}");
