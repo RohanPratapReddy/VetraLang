@@ -395,6 +395,15 @@ $fn: unified_table_add(ptr w, int64 kind, int64 flags, int64 row_size) -> int64 
     unified_wr(w, UNIFIED_W_OPEN, slot);
     $ret 0;
 }
+# the lookup mode and the width of the references of the open table (the operation table names its chunks' shape ids this way)
+$fn: unified_table_lookup(ptr w, int64 lookup, int64 ref_width) -> int64 {
+    $var: int64 slot <- unified_rd(w, UNIFIED_W_OPEN);
+    $if (slot < 0) { $ret UNIFIED_ERR_SLOT_ORDER; }
+    $var: ptr r <- unified_record(w, slot);
+    unified_put(r, 12, lookup, 1);
+    unified_put(r, 13, ref_width, 1);
+    $ret 0;
+}
 # one column of the open table, in row order
 $fn: unified_column_add(ptr w, int64 width_bits, int64 offset_in_row) -> int64 {
     $var: int64 slot <- unified_rd(w, UNIFIED_W_OPEN);

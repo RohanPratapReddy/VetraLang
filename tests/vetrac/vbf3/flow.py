@@ -306,8 +306,10 @@ def bitset(bits):
     return b"".join(struct.pack("<Q", w) for w in words)
 
 
-def encode_chunk(shape_ids, results, blocks, wide):
-    """shape_ids: global shape id of each operation of the chunk; results/blocks: per operation flags."""
+def encode_chunk(shape_ids, wide):
+    """shape_ids: global shape id of each operation of the chunk. Layout: 24 byte header, the table of the most used shapes,
+    one byte per operation (the position in that table, 255 = escape), the shape ids of the escapes, the escape bitset and one
+    escape count per 256 operations. The result and block flags are not stored: the shapes give them."""
     n = len(shape_ids)
     counts = collections.Counter(shape_ids)
     ranked = sorted(counts, key=lambda s: (-counts[s], s))[:254]
@@ -327,15 +329,12 @@ def encode_chunk(shape_ids, results, blocks, wide):
     local_b = b"".join(s.to_bytes(w, "little") for s in ranked)
     full_b = b"".join(s.to_bytes(w, "little") for s in full)
     cps = b""
-    er = vr = br = 0
+    er = 0
     for i in range(0, n, 256):
-        cps += struct.pack("<III", er, vr, br)
-        for j in range(i, min(i + 256, n)):
-            er += esc[j]
-            vr += results[j]
-            br += blocks[j]
+        cps += struct.pack("<I", er)
+        er += sum(esc[i:i + 256])
     head = struct.pack("<IHHIIII", n, len(ranked), 0, len(full), 1 if wide else 0, 0, 0)
-    return (head + pad8(local_b) + pad8(bytes(idx)) + pad8(full_b) + bitset(esc) + bitset(results) + bitset(blocks) + pad8(cps))
+    return head + pad8(local_b) + pad8(bytes(idx)) + pad8(full_b) + bitset(esc) + pad8(cps)
 
 
 def decode_chunk(buf, shapes_of, wide):
@@ -352,17 +351,15 @@ def decode_chunk(buf, shapes_of, wide):
     p += (nesc * w + 7) & ~7
     words = (n + 63) // 64
     escb = buf[p:p + words * 8]
-    p += words * 8 * 3
-    cps = p
+    cps = p + words * 8
     out = []
     for i in range(n):
         v = idx[i]
         if v < 255:
             out.append(local[v])
         else:
-            rank = struct.unpack_from("<I", buf, cps + (i // 256) * 12)[0]
-            lo = (i // 256) * 256
-            for j in range(lo, i):
+            rank = struct.unpack_from("<I", buf, cps + (i // 256) * 4)[0]
+            for j in range((i // 256) * 256, i):
                 rank += (escb[j // 8] >> (j % 8)) & 1
             out.append(int.from_bytes(buf[fullp + rank * w:fullp + (rank + 1) * w], "little"))
     return out
@@ -427,42 +424,55 @@ def code_tables(funcs):
     wide = len(m.shape_list) > 65535
     chunks = []          # (rows, payload bytes)
     placement = []       # per function: (first op id, op count, chunk number)
-    cur_ids, cur_res, cur_blk = [], [], []
+    cur_ids = []
     op_id = 1
     chunk_no = 0
     for fi, ops in enumerate(funcs):
         placement.append((op_id, len(ops), chunk_no))
-        start_of_block = True
-        for o, sid in zip(ops, per_func[fi]):
-            cur_ids.append(sid)
-            cur_res.append(0 if o.opcode in NO_RESULT else 1)
-            cur_blk.append(1 if start_of_block else 0)
-            start_of_block = o.opcode in TERMINATOR
+        cur_ids += per_func[fi]
         op_id += len(ops)
         if len(cur_ids) >= CHUNK_TARGET:
-            chunks.append((len(cur_ids), encode_chunk(cur_ids, cur_res, cur_blk, wide)))
-            cur_ids, cur_res, cur_blk = [], [], []
+            chunks.append((len(cur_ids), encode_chunk(cur_ids, wide)))
+            cur_ids = []
             chunk_no += 1
     if cur_ids:
-        chunks.append((len(cur_ids), encode_chunk(cur_ids, cur_res, cur_blk, wide)))
+        chunks.append((len(cur_ids), encode_chunk(cur_ids, wide)))
     return m, chunks, placement, wide
 
 
-def item_row(t):
+def item_bytes(t):
+    """An item is its class byte, the value as ULEB, and for raw bytes the byte count."""
     cls, a, b, c, extra = t
-    return struct.pack("<IIQ", cls, extra, a)
+    return bytes([cls]) + put_uleb(a) + (bytes([extra]) if cls == IT_RAW else b"")
+
+
+def parse_items(raw):
+    items = []
+    p = 0
+    while p < len(raw):
+        cls = raw[p]
+        a, p = uleb(raw, p + 1)
+        extra = 0
+        if cls == IT_RAW:
+            extra = raw[p]
+            p += 1
+        items.append((cls, a, 0, 0, extra))
+    return items
+
+
+SHAPE_GROUP = 16  # GSO keeps the offset of every 16th shape; a reader scans at most 15 shapes
 
 
 def tables_for_flow(funcs):
     m, chunks, placement, wide = code_tables(funcs)
     words = b"".join(struct.pack("<Q", w) for w in m.word_list)
-    items = b"".join(item_row(t) for t in m.item_list)
+    items = b"".join(item_bytes(t) for t in m.item_list)
     shp = b""
     offs = []
     for s in m.shape_list:
         offs.append(len(shp))
         shp += shape_bytes(s)
-    so = b"".join(struct.pack("<I", o) for o in offs)
+    so = b"".join(struct.pack("<I", o) for o in offs[::SHAPE_GROUP])
     return m, chunks, placement, wide, words, items, shp, so
 
 
@@ -474,9 +484,9 @@ def flow_spec(funcs):
     if nops:
         spec[7] = (r.GOT, r.T_CORE, 0, [], chunks, {"lookup": 3, "ref_width": 3 if wide else 2})
         spec[12] = (r.GOW, r.T_CORE, 8, [(64, 0)], [(len(m.word_list), words)])
-        spec[13] = (r.GDK, r.T_CORE, 16, [(32, 0), (32, 4), (64, 8)], [(len(m.item_list), items)] if items else [])
+        spec[13] = (r.GDK, r.T_CORE, 1, [], [(len(items), items)] if items else [])
         spec[14] = (r.GSH, r.T_CORE, 1, [], [(len(shp), shp)])
-        spec[15] = (r.GSO, r.T_CORE, 4, [(32, 0)], [(len(m.shape_list), so)])
+        spec[15] = (r.GSO, r.T_CORE, 4, [(32, 0)], [((len(m.shape_list) + SHAPE_GROUP - 1) // SHAPE_GROUP, so)])
     return spec, placement, wide
 
 
@@ -487,15 +497,12 @@ def unflow(data, p):
     words_raw, _, _ = tab(12)
     items_raw, _, _ = tab(13)
     shp, _, _ = tab(14)
-    so_raw, _, nshapes = tab(15)
+    so_raw, _, _ = tab(15)
     words = [struct.unpack_from("<Q", words_raw, i * 8)[0] for i in range(len(words_raw) // 8)]
-    items = []
-    for i in range(len(items_raw) // 16):
-        cls, extra, a = struct.unpack_from("<IIQ", items_raw, i * 16)
-        items.append((cls, a, 0, 0, extra))
+    items = parse_items(items_raw)
     shapes = []
-    for i in range(nshapes):
-        q = struct.unpack_from("<I", so_raw, i * 4)[0]
+    q = 0
+    while q < len(shp):
         wi, q = uleb(shp, q)
         cnt, q = uleb(shp, q)
         nums = []
