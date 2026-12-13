@@ -7,7 +7,7 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  mvc build [options] file.vtra      writes file.vbf, the VBF container; pbc (pbc) makes assembly, objects and programs from it\n");
     put_str(fd, "  mvc nano-debug [options] file.vtra  the static findings: named vulnerability and denial of service patterns, hidden triggers\n");
     put_str(fd, "options:\n");
-    put_str(fd, "  --emit-vbf | --emit-dcvbf  the container, or its recovery form (the default)\n");
+    put_str(fd, "  --emit-vbf | --emit-dcvbf  the container (the default), or the container with its recovery sections\n");
     put_str(fd, "  -o FILE                 output file\n");
     put_str(fd, "  --profile=NAME          firmware, kernel or user (default user)\n");
     put_str(fd, "  --target=NAME           x86_64 (default), arm64 (aarch64), powerpc, riscv64, riscv32\n");
@@ -557,7 +557,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $var: bool executing <- false;
     $var: bool watching <- str_eq(verb, "nano-debug");
     $if (str_eq(verb, "assemble")) { die("error[moved_to_vbf_asm]: embedded MCU/DSP assemblers moved to pbc (pbc/compile/embedded); use 'pbc emit-asm' for embedded targets"); }
-    $if (str_eq(verb, "link")) { die("error[moved_to_vbf_asm]: embedded MCU/DSP linker moved to pbc (pbc/compile/embedded); use 'mvc build --ld=mvc' for x86_64/arm64/powerpc/riscv"); }
+    $if (str_eq(verb, "link")) { die("error[moved_to_vbf_asm]: embedded MCU/DSP linker moved to pbc (pbc/compile/embedded); use 'pbc build' for programs"); }
     $if (!executing && !watching && !str_eq(verb, "build")) { usage(2); $ret 2; }
     initialise(cx, cf);
     wrp(cx, X_LIB_PATHS, list_new(cx));
