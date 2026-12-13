@@ -1,0 +1,1948 @@
+# [$sync]: [$all]
+# The sections of a VBF 2.0 file and the tables of the container of major 3: the one into the other, byte for byte.
+#
+# This is the transition form of the build plan (docs/audit/vbf-v3-build-plan.md): the compilers still build the sections in memory;
+# transcode_to_unified turns them into the tables and writes the container, transcode_to_sections reads a container and gives the sections
+# back. The reference is tests/vetrac/vbf3/transcode.py and flow.py; the two produce the same bytes. Needs unified.vtra.
+#
+# The input is canonical: what compl writes. Anything else is refused with an error code, never repaired.
+#
+# A work area is given by the caller: transcode_work_size(total section bytes) bytes, 16 byte aligned.
+
+$const: int64 TRANSCODE_ERR_NUMBER <- 60;
+$const: int64 TRANSCODE_ERR_SECTION <- 61;
+$const: int64 TRANSCODE_ERR_SHAPE <- 62;
+$const: int64 TRANSCODE_ERR_FIELD <- 63;
+$const: int64 TRANSCODE_ERR_PRIVATE <- 64;
+$const: int64 TRANSCODE_ERR_ORDER <- 65;
+$const: int64 TRANSCODE_ERR_OPCODE <- 66;
+$const: int64 TRANSCODE_ERR_LENGTH <- 67;
+$const: int64 TRANSCODE_ERR_TABLE <- 68;
+
+$fn: transcode_error_text(int64 code) -> ptr {
+    $if (code == TRANSCODE_ERR_NUMBER) { $ret "a number is truncated, too large or not canonical"; }
+    $if (code == TRANSCODE_ERR_SECTION) { $ret "a section is malformed or has no table"; }
+    $if (code == TRANSCODE_ERR_SHAPE) { $ret "a value does not fit the field of its table"; }
+    $if (code == TRANSCODE_ERR_FIELD) { $ret "a field holds a value the tables do not carry"; }
+    $if (code == TRANSCODE_ERR_PRIVATE) { $ret "section kind 21 is the compiler's private stream for operations FLOW cannot express yet"; }
+    $if (code == TRANSCODE_ERR_ORDER) { $ret "the sections are not in ascending kind order"; }
+    $if (code == TRANSCODE_ERR_OPCODE) { $ret "an operation has no operand template"; }
+    $if (code == TRANSCODE_ERR_LENGTH) { $ret "a section does not end where its content ends"; }
+    $if (code == TRANSCODE_ERR_TABLE) { $ret "a table of the container is not the one a compiler writes"; }
+    $ret unified_error_text(code);
+}
+
+# ---- the work area: a bump allocator; word 0 of the state is the first error, 8 the cursor, 16 the end, 24 a dummy for a failed request
+$const: int64 TRANSCODE_STATE_SIZE <- 512;
+
+$fn: transcode_state_start(ptr w, ptr area, int64 size) -> void {
+    unified_zero(w, TRANSCODE_STATE_SIZE);
+    unified_wr(w, 8, area as int64);
+    unified_wr(w, 16, (area as int64) + size);
+    unified_wr(w, 24, (w as int64) + 256);
+}
+
+$fn: transcode_fail(ptr w, int64 code) -> void {
+    $if (unified_rd(w, 0) == 0) { unified_wr(w, 0, code); }
+}
+
+$fn: transcode_ok(ptr w) -> bool { $ret unified_rd(w, 0) == 0; }
+
+# zeroed, 16 byte aligned; a request that does not fit records the error and answers a small dummy block
+$fn: transcode_alloc(ptr w, int64 n) -> ptr {
+    $var: int64 cur <- unified_align_up(unified_rd(w, 8), 16);
+    $if (n < 0 || cur + n > unified_rd(w, 16) || cur + n < cur) {
+        transcode_fail(w, UNIFIED_ERR_CAPACITY);
+        $ret unified_rd(w, 24) as ptr;
+    }
+    unified_wr(w, 8, cur + n);
+    unified_zero(cur as ptr, n);
+    $ret cur as ptr;
+}
+
+# ---- reading the numbers of version 2. A reader is 4 words: base, position, end, state
+$fn: transcode_reader(ptr r, ptr w, ptr base, int64 len) -> void {
+    unified_wr(r, 0, base as int64);
+    unified_wr(r, 8, 0);
+    unified_wr(r, 16, len);
+    unified_wr(r, 24, w as int64);
+}
+
+$fn: transcode_left(ptr r) -> int64 { $ret unified_rd(r, 16) - unified_rd(r, 8); }
+
+$fn: transcode_byte(ptr r) -> int64 {
+    $var: int64 p <- unified_rd(r, 8);
+    $if (p >= unified_rd(r, 16)) { transcode_fail(unified_rd(r, 24) as ptr, TRANSCODE_ERR_NUMBER); $ret 0; }
+    unified_wr(r, 8, p + 1);
+    $ret unified_byte((unified_rd(r, 0) as ptr) + p);
+}
+
+# an unsigned number below 2^62, written in the fewest bytes
+$fn: transcode_uleb(ptr r) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 s <- 0;
+    $loop {
+        $if (unified_rd(r, 8) >= unified_rd(r, 16) || s > 56) { transcode_fail(unified_rd(r, 24) as ptr, TRANSCODE_ERR_NUMBER); $ret 0; }
+        $var: int64 c <- transcode_byte(r);
+        v <- v | ((c & 127) <&s s);
+        s <- s + 7;
+        $if ((c & 128) == 0) {
+            $if (c == 0 && s > 7) { transcode_fail(unified_rd(r, 24) as ptr, TRANSCODE_ERR_NUMBER); $ret 0; }
+            $if (v < 0 || v >= (1 <&s 62)) { transcode_fail(unified_rd(r, 24) as ptr, TRANSCODE_ERR_NUMBER); $ret 0; }
+            $ret v;
+        }
+    }
+}
+
+# a signed number of up to 64 bits
+$fn: transcode_sleb(ptr r) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 s <- 0;
+    $loop {
+        $if (unified_rd(r, 8) >= unified_rd(r, 16) || s > 63) { transcode_fail(unified_rd(r, 24) as ptr, TRANSCODE_ERR_NUMBER); $ret 0; }
+        $var: int64 c <- transcode_byte(r);
+        $if (s < 63) { v <- v | ((c & 127) <&s s); }
+        $else { v <- v | ((c & 1) <&s 63); }
+        s <- s + 7;
+        $if ((c & 128) == 0) {
+            $if (s < 64 && (c & 64) != 0) { v <- v | ((0 - 1) <&s s); }
+            $ret v;
+        }
+    }
+}
+
+# writing: the new position
+$fn: transcode_put_uleb(ptr b, int64 pos, int64 v) -> int64 {
+    $var: int64 x <- v;
+    $loop {
+        $var: int64 c <- x & 127;
+        x <- x >&s 7;
+        $if (x == 0) { store_u8(b + pos, c as uint8); $ret pos + 1; }
+        store_u8(b + pos, (c | 128) as uint8);
+        pos <- pos + 1;
+    }
+}
+
+# a value of 64 bits, taken as signed
+$fn: transcode_put_sleb(ptr b, int64 pos, int64 v) -> int64 {
+    $var: int64 x <- v;
+    $loop {
+        $var: int64 c <- x & 127;
+        x <- x >&s 7;
+        $if ((x == 0 && (c & 64) == 0) || (x == 0 - 1 && (c & 64) != 0)) { store_u8(b + pos, c as uint8); $ret pos + 1; }
+        store_u8(b + pos, (c | 128) as uint8);
+        pos <- pos + 1;
+    }
+}
+
+# ---- one table under construction: data, rows, row size, capacity, columns, state; the columns are width and offset pairs at 64
+$const: int64 TRANSCODE_T_DATA <- 0;
+$const: int64 TRANSCODE_T_ROWS <- 8;
+$const: int64 TRANSCODE_T_ROW_SIZE <- 16;
+$const: int64 TRANSCODE_T_CAPACITY <- 24;
+$const: int64 TRANSCODE_T_COLUMNS <- 32;
+$const: int64 TRANSCODE_T_STATE <- 40;
+$const: int64 TRANSCODE_T_FIRST <- 64;
+$const: int64 TRANSCODE_T_SIZE <- 320;
+
+$fn: transcode_table(ptr w, int64 row_size, int64 capacity) -> ptr {
+    $var: ptr t <- transcode_alloc(w, TRANSCODE_T_SIZE);
+    unified_wr(t, TRANSCODE_T_ROW_SIZE, row_size);
+    unified_wr(t, TRANSCODE_T_CAPACITY, capacity);
+    unified_wr(t, TRANSCODE_T_STATE, w as int64);
+    $if (capacity > 0 && row_size > 0) { unified_wr(t, TRANSCODE_T_DATA, transcode_alloc(w, capacity * row_size) as int64); }
+    $ret t;
+}
+
+# the next column, width in bytes
+$fn: transcode_column(ptr t, int64 width) -> void {
+    $var: int64 n <- unified_rd(t, TRANSCODE_T_COLUMNS);
+    $var: int64 off <- 0;
+    $if (n > 0) { off <- unified_rd(t, TRANSCODE_T_FIRST + (n - 1) * 16 + 8) + unified_rd(t, TRANSCODE_T_FIRST + (n - 1) * 16); }
+    $if (n >= 16) { transcode_fail(unified_rd(t, TRANSCODE_T_STATE) as ptr, TRANSCODE_ERR_TABLE); $ret; }
+    unified_wr(t, TRANSCODE_T_FIRST + n * 16, width);
+    unified_wr(t, TRANSCODE_T_FIRST + n * 16 + 8, off);
+    unified_wr(t, TRANSCODE_T_COLUMNS, n + 1);
+}
+
+$fn: transcode_row(ptr t) -> ptr {
+    $var: int64 n <- unified_rd(t, TRANSCODE_T_ROWS);
+    $if (n >= unified_rd(t, TRANSCODE_T_CAPACITY)) { transcode_fail(unified_rd(t, TRANSCODE_T_STATE) as ptr, UNIFIED_ERR_CAPACITY); $ret unified_rd(unified_rd(t, TRANSCODE_T_STATE) as ptr, 24) as ptr; }
+    unified_wr(t, TRANSCODE_T_ROWS, n + 1);
+    $ret (unified_rd(t, TRANSCODE_T_DATA) as ptr) + n * unified_rd(t, TRANSCODE_T_ROW_SIZE);
+}
+
+# the value of column c of a row; a value that does not fit the width is refused
+$fn: transcode_set(ptr t, ptr row, int64 c, int64 v) -> void {
+    $var: int64 width <- unified_rd(t, TRANSCODE_T_FIRST + c * 16);
+    $var: int64 off <- unified_rd(t, TRANSCODE_T_FIRST + c * 16 + 8);
+    $if (width < 8 && (v < 0 || v >= (1 <&s (8 * width)))) { transcode_fail(unified_rd(t, TRANSCODE_T_STATE) as ptr, TRANSCODE_ERR_SHAPE); $ret; }
+    unified_put(row, off, v, width);
+}
+
+$fn: transcode_get(ptr t, ptr row, int64 c) -> int64 {
+    $ret unified_get(row, unified_rd(t, TRANSCODE_T_FIRST + c * 16 + 8), unified_rd(t, TRANSCODE_T_FIRST + c * 16));
+}
+
+$fn: transcode_table_bytes(ptr t) -> int64 { $ret unified_rd(t, TRANSCODE_T_ROWS) * unified_rd(t, TRANSCODE_T_ROW_SIZE); }
+
+# a heap: bytes (item 1) or references of 4 bytes (item 4): data, length in bytes, capacity in bytes, state
+$fn: transcode_heap(ptr w, int64 capacity) -> ptr {
+    $var: ptr h <- transcode_alloc(w, 32);
+    unified_wr(h, 0, transcode_alloc(w, capacity + 8) as int64);
+    unified_wr(h, 16, capacity);
+    unified_wr(h, 24, w as int64);
+    $ret h;
+}
+
+$fn: transcode_heap_bytes(ptr h, ptr src, int64 n) -> int64 {
+    $var: int64 at <- unified_rd(h, 8);
+    $if (n < 0 || at + n > unified_rd(h, 16)) { transcode_fail(unified_rd(h, 24) as ptr, UNIFIED_ERR_CAPACITY); $ret 0; }
+    unified_copy((unified_rd(h, 0) as ptr) + at, src, n);
+    unified_wr(h, 8, at + n);
+    $ret at;
+}
+
+$fn: transcode_heap_ref(ptr h, int64 v) -> void {
+    $var: int64 at <- unified_rd(h, 8);
+    $if (at + 4 > unified_rd(h, 16)) { transcode_fail(unified_rd(h, 24) as ptr, UNIFIED_ERR_CAPACITY); $ret; }
+    $if (v < 0 || v >= 4294967296) { transcode_fail(unified_rd(h, 24) as ptr, TRANSCODE_ERR_SHAPE); $ret; }
+    unified_put(unified_rd(h, 0) as ptr, at, v, 4);
+    unified_wr(h, 8, at + 4);
+}
+
+# the references or bytes held so far, counted in items
+$fn: transcode_heap_items(ptr h, int64 item) -> int64 { $ret unified_rd(h, 8) // item; }
+
+# ---- the sections: 24 byte entries, kind then pointer then length, kinds ascending
+$fn: transcode_section(ptr sections, int64 count, int64 kind, ptr length_out) -> ptr {
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $if (unified_rd(sections, i * 24) == kind) {
+            unified_wr(length_out, 0, unified_rd(sections, i * 24 + 16));
+            $ret unified_rd(sections, i * 24 + 8) as ptr;
+        }
+        i <- i + 1;
+    }
+    unified_wr(length_out, 0, 0 - 1);
+    $ret sections;
+}
+
+# ---- the model: the tables and heaps of the declaration part
+$const: int64 TRANSCODE_M_GMT <- 0;
+$const: int64 TRANSCODE_M_GMI <- 8;
+$const: int64 TRANSCODE_M_GTT <- 16;
+$const: int64 TRANSCODE_M_GCT <- 24;
+$const: int64 TRANSCODE_M_GIT <- 32;
+$const: int64 TRANSCODE_M_GVT <- 40;
+$const: int64 TRANSCODE_M_GFT <- 48;
+$const: int64 TRANSCODE_M_GDB <- 56;
+$const: int64 TRANSCODE_M_GDR <- 64;
+$const: int64 TRANSCODE_M_GRA <- 72;
+$const: int64 TRANSCODE_M_GBH <- 80;
+$const: int64 TRANSCODE_M_STATE <- 88;
+$const: int64 TRANSCODE_M_FLOW <- 96;
+$const: int64 TRANSCODE_M_FLOW_LENGTH <- 104;
+$const: int64 TRANSCODE_M_CLAS <- 112;
+$const: int64 TRANSCODE_M_CLAS_LENGTH <- 120;
+$const: int64 TRANSCODE_M_FLAGS <- 128;
+$const: int64 TRANSCODE_M_SIZE <- 256;
+
+$fn: transcode_define(ptr t, int64 a, int64 b, int64 c, int64 d, int64 e, int64 f, int64 g, int64 h, int64 i, int64 j, int64 k, int64 l, int64 m) -> void {
+    # a width of 0 ends the list
+    $if (a > 0) { transcode_column(t, a); } $else { $ret; }
+    $if (b > 0) { transcode_column(t, b); } $else { $ret; }
+    $if (c > 0) { transcode_column(t, c); } $else { $ret; }
+    $if (d > 0) { transcode_column(t, d); } $else { $ret; }
+    $if (e > 0) { transcode_column(t, e); } $else { $ret; }
+    $if (f > 0) { transcode_column(t, f); } $else { $ret; }
+    $if (g > 0) { transcode_column(t, g); } $else { $ret; }
+    $if (h > 0) { transcode_column(t, h); } $else { $ret; }
+    $if (i > 0) { transcode_column(t, i); } $else { $ret; }
+    $if (j > 0) { transcode_column(t, j); } $else { $ret; }
+    $if (k > 0) { transcode_column(t, k); } $else { $ret; }
+    $if (l > 0) { transcode_column(t, l); } $else { $ret; }
+    $if (m > 0) { transcode_column(t, m); }
+}
+
+$fn: transcode_make(ptr w, int64 row_size, int64 capacity, int64 a, int64 b, int64 c, int64 d, int64 e, int64 f, int64 g, int64 h, int64 i, int64 j, int64 k, int64 l, int64 m) -> ptr {
+    $var: ptr t <- transcode_table(w, row_size, capacity);
+    transcode_define(t, a, b, c, d, e, f, g, h, i, j, k, l, m);
+    $ret t;
+}
+
+# the widths of every table of the declaration part, in row order
+$fn: transcode_model(ptr w, ptr m, int64 rows_types, int64 rows_consts, int64 rows_data, int64 rows_relocs, int64 rows_entities, int64 rows_modules, int64 heap_bytes, int64 heap_refs) -> void {
+    unified_wr(m, TRANSCODE_M_STATE, w as int64);
+    unified_wr(m, TRANSCODE_M_GMT, transcode_make(w, 32, 1, 2, 2, 2, 2, 1, 1, 2, 2, 1, 1, 4, 4, 8) as int64);
+    unified_wr(m, TRANSCODE_M_GMI, transcode_make(w, 48, rows_modules, 32, 4, 4, 4, 4, 0, 0, 0, 0, 0, 0, 0, 0) as int64);
+    unified_wr(m, TRANSCODE_M_GTT, transcode_make(w, 16, rows_types, 1, 1, 2, 4, 4, 4, 0, 0, 0, 0, 0, 0, 0) as int64);
+    unified_wr(m, TRANSCODE_M_GCT, transcode_make(w, 24, rows_consts, 1, 3, 4, 8, 8, 0, 0, 0, 0, 0, 0, 0, 0) as int64);
+    unified_wr(m, TRANSCODE_M_GIT, transcode_make(w, 24, rows_entities, 1, 1, 1, 1, 4, 4, 4, 4, 4, 0, 0, 0, 0) as int64);
+    unified_wr(m, TRANSCODE_M_GVT, transcode_make(w, 32, rows_entities, 1, 1, 2, 4, 4, 4, 4, 4, 8, 0, 0, 0, 0) as int64);
+    unified_wr(m, TRANSCODE_M_GFT, transcode_make(w, 32, rows_entities, 1, 1, 2, 4, 4, 4, 4, 4, 4, 4, 0, 0, 0) as int64);
+    unified_wr(m, TRANSCODE_M_GDB, transcode_make(w, 32, rows_data, 1, 1, 2, 4, 8, 4, 4, 8, 0, 0, 0, 0, 0) as int64);
+    unified_wr(m, TRANSCODE_M_GDR, transcode_make(w, 24, rows_relocs, 1, 3, 4, 8, 8, 0, 0, 0, 0, 0, 0, 0, 0) as int64);
+    unified_wr(m, TRANSCODE_M_GRA, transcode_heap(w, heap_refs) as int64);
+    unified_wr(m, TRANSCODE_M_GBH, transcode_heap(w, heap_bytes) as int64);
+}
+
+# the number of float bytes of a float kind of version 2; 0 for a kind that does not exist
+$fn: transcode_float_bytes(int64 kind) -> int64 {
+    $if (kind == 0 || kind == 1) { $ret 2; }
+    $if (kind == 2) { $ret 4; }
+    $if (kind == 3) { $ret 8; }
+    $if (kind == 4) { $ret 10; }
+    $if (kind == 5) { $ret 16; }
+    $ret 0;
+}
+
+# META
+$fn: transcode_meta(ptr m, ptr b, int64 len, int64 flags) -> void {
+    $var: ptr w <- unified_rd(m, TRANSCODE_M_STATE) as ptr;
+    $var: ptr t <- unified_rd(m, TRANSCODE_M_GMT) as ptr;
+    $var: ptr r <- transcode_alloc(w, 32);
+    transcode_reader(r, w, b, len);
+    $var: int64 vmaj <- transcode_uleb(r);
+    $var: int64 vmin <- transcode_uleb(r);
+    $var: int64 vpat <- transcode_uleb(r);
+    $var: int64 pof <- transcode_byte(r);
+    $var: int64 ptrw <- transcode_uleb(r);
+    $var: int64 lang <- transcode_uleb(r);
+    $var: int64 entry <- transcode_uleb(r);
+    $if (transcode_left(r) != 0) { transcode_fail(w, TRANSCODE_ERR_LENGTH); $ret; }
+    $var: int64 rest <- ((pof >&s 2) & 7) | (((pof >&s 7) & 1) <&s 3);
+    $var: ptr row <- transcode_row(t);
+    transcode_set(t, row, 0, vmaj); transcode_set(t, row, 1, vmin); transcode_set(t, row, 2, vpat); transcode_set(t, row, 3, 0);
+    transcode_set(t, row, 4, pof & 3); transcode_set(t, row, 5, (pof >&s 5) & 3); transcode_set(t, row, 6, ptrw); transcode_set(t, row, 7, lang);
+    transcode_set(t, row, 8, rest); transcode_set(t, row, 9, 0); transcode_set(t, row, 10, entry); transcode_set(t, row, 11, flags); transcode_set(t, row, 12, 0);
+}
+
+# IMPI: the modules; the used ordinals are kept in two arrays, module and ordinal, for the entity rows. Answers the number of imports
+$fn: transcode_imports(ptr m, ptr b, int64 len, ptr module_of, ptr ordinal_of, int64 limit) -> int64 {
+    $var: ptr w <- unified_rd(m, TRANSCODE_M_STATE) as ptr;
+    $var: ptr t <- unified_rd(m, TRANSCODE_M_GMI) as ptr;
+    $var: ptr r <- transcode_alloc(w, 32);
+    transcode_reader(r, w, b, len);
+    $var: int64 nmod <- transcode_uleb(r);
+    $var: int64 total <- 0;
+    $var: int64 mi <- 0;
+    $while (mi < nmod && transcode_ok(w)) {
+        $var: int64 mflags <- transcode_byte(r);
+        $if ((mflags & (0 - 4)) != 0) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret 0; }
+        $var: int64 idlen <- 32;
+        $if ((mflags & 1) != 0) { idlen <- 4; }
+        $if (transcode_left(r) < idlen) { transcode_fail(w, TRANSCODE_ERR_NUMBER); $ret 0; }
+        $var: ptr row <- transcode_row(t);
+        unified_copy(row, (unified_rd(r, 0) as ptr) + unified_rd(r, 8), idlen);
+        unified_wr(r, 8, unified_rd(r, 8) + idlen);
+        $var: int64 nused <- transcode_uleb(r);
+        $if (nused > limit - total) { transcode_fail(w, TRANSCODE_ERR_SECTION); $ret 0; }
+        transcode_set(t, row, 1, mflags); transcode_set(t, row, 2, idlen); transcode_set(t, row, 3, nused); transcode_set(t, row, 4, 0);
+        $var: int64 prev <- 0 - 1;
+        $var: int64 i <- 0;
+        $while (i < nused && transcode_ok(w)) {
+            $var: int64 d <- transcode_uleb(r);
+            $var: int64 o <- d;
+            $if (i > 0) { o <- prev + 1 + d; }
+            unified_wr(module_of, total * 8, mi);
+            unified_wr(ordinal_of, total * 8, o);
+            total <- total + 1;
+            prev <- o;
+            i <- i + 1;
+        }
+        mi <- mi + 1;
+    }
+    $if (transcode_left(r) != 0) { transcode_fail(w, TRANSCODE_ERR_LENGTH); }
+    $ret total;
+}
+
+# TYPS
+$fn: transcode_types(ptr m, ptr b, int64 len) -> void {
+    $var: ptr w <- unified_rd(m, TRANSCODE_M_STATE) as ptr;
+    $var: ptr t <- unified_rd(m, TRANSCODE_M_GTT) as ptr;
+    $var: ptr gra <- unified_rd(m, TRANSCODE_M_GRA) as ptr;
+    $var: ptr r <- transcode_alloc(w, 32);
+    transcode_reader(r, w, b, len);
+    $var: ptr refs <- transcode_alloc(w, len * 8 + 16);
+    $var: int64 nt <- transcode_uleb(r);
+    $var: int64 ti <- 0;
+    $while (ti < nt && transcode_ok(w)) {
+        $var: int64 tag <- transcode_byte(r);
+        $var: int64 flags <- 0;
+        $var: int64 aux <- 0;
+        $var: int64 n <- 0;
+        $if (tag == 1) { aux <- transcode_uleb(r); }
+        $else { $if (tag == 2) { flags <- transcode_byte(r); }
+        $else { $if (tag == 3) { unified_wr(refs, 0, transcode_uleb(r)); n <- 1; flags <- transcode_byte(r); }
+        $else { $if (tag == 4 || tag == 5 || tag == 6) { unified_wr(refs, 0, transcode_uleb(r)); n <- 1; aux <- transcode_uleb(r); }
+        $else { $if (tag == 7) {
+            flags <- transcode_byte(r);
+            aux <- transcode_uleb(r);
+            $var: int64 nf <- transcode_uleb(r);
+            $if (nf > transcode_left(r)) { transcode_fail(w, TRANSCODE_ERR_NUMBER); $ret; }
+            $while (n < nf && transcode_ok(w)) { unified_wr(refs, n * 8, transcode_uleb(r)); n <- n + 1; }
+        }
+        $else { $if (tag == 8) { unified_wr(refs, 0, transcode_uleb(r)); n <- 1; }
+        $else { $if (tag == 9 || tag == 10 || tag == 14) { }
+        $else { $if (tag == 11 || tag == 12) {
+            aux <- transcode_uleb(r);
+            $if (aux + 1 > transcode_left(r)) { transcode_fail(w, TRANSCODE_ERR_NUMBER); $ret; }
+            $while (n < aux + 1 && transcode_ok(w)) { unified_wr(refs, n * 8, transcode_uleb(r)); n <- n + 1; }
+        }
+        $else { $if (tag == 15) {
+            $var: int64 parent <- transcode_sleb(r);
+            aux <- transcode_uleb(r);
+            $var: int64 nf2 <- transcode_uleb(r);
+            $if (nf2 > transcode_left(r)) { transcode_fail(w, TRANSCODE_ERR_NUMBER); $ret; }
+            unified_wr(refs, 0, parent + 1);
+            n <- 1;
+            $while (n < nf2 + 1 && transcode_ok(w)) { unified_wr(refs, n * 8, transcode_uleb(r)); n <- n + 1; }
+        }
+        $else { $if (tag == 13) {
+            aux <- transcode_uleb(r);
+            $var: int64 nf3 <- transcode_uleb(r);
+            $if (nf3 > transcode_left(r)) { transcode_fail(w, TRANSCODE_ERR_NUMBER); $ret; }
+            $while (n < nf3 && transcode_ok(w)) { unified_wr(refs, n * 8, transcode_uleb(r)); n <- n + 1; }
+        }
+        $else { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; } } } } } } } } } }
+        $var: int64 first <- transcode_heap_items(gra, 4);
+        $var: int64 k <- 0;
+        $while (k < n) { transcode_heap_ref(gra, unified_rd(refs, k * 8)); k <- k + 1; }
+        $var: ptr row <- transcode_row(t);
+        transcode_set(t, row, 0, tag); transcode_set(t, row, 1, flags); transcode_set(t, row, 2, 0); transcode_set(t, row, 3, aux);
+        transcode_set(t, row, 4, first); transcode_set(t, row, 5, n);
+        ti <- ti + 1;
+    }
+    $if (transcode_left(r) != 0) { transcode_fail(w, TRANSCODE_ERR_LENGTH); }
+}
+
+# CNST
+$fn: transcode_constants(ptr m, ptr b, int64 len) -> void {
+    $var: ptr w <- unified_rd(m, TRANSCODE_M_STATE) as ptr;
+    $var: ptr t <- unified_rd(m, TRANSCODE_M_GCT) as ptr;
+    $var: ptr gtt <- unified_rd(m, TRANSCODE_M_GTT) as ptr;
+    $var: ptr gra <- unified_rd(m, TRANSCODE_M_GRA) as ptr;
+    $var: ptr gbh <- unified_rd(m, TRANSCODE_M_GBH) as ptr;
+    $var: ptr r <- transcode_alloc(w, 32);
+    transcode_reader(r, w, b, len);
+    $var: int64 nc <- transcode_uleb(r);
+    $var: int64 ci <- 0;
+    $while (ci < nc && transcode_ok(w)) {
+        $var: int64 kind <- transcode_byte(r);
+        $var: ptr row <- transcode_row(t);
+        $var: int64 ty <- 0;
+        $var: int64 val <- 0;
+        $var: int64 aux <- 0;
+        $if (kind == 0) { ty <- transcode_uleb(r); val <- transcode_sleb(r); }
+        $else { $if (kind == 1) {
+            ty <- transcode_uleb(r);
+            $if (ty >= unified_rd(gtt, TRANSCODE_T_ROWS)) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+            $var: ptr tr <- (unified_rd(gtt, TRANSCODE_T_DATA) as ptr) + ty * 16;
+            $if (transcode_get(gtt, tr, 0) != 2) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+            $var: int64 n <- transcode_float_bytes(transcode_get(gtt, tr, 1));
+            $if (n == 0 || transcode_left(r) < n) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+            val <- transcode_heap_bytes(gbh, (unified_rd(r, 0) as ptr) + unified_rd(r, 8), n);
+            unified_wr(r, 8, unified_rd(r, 8) + n);
+            aux <- n;
+        }
+        $else { $if (kind == 2) { val <- transcode_uleb(r); aux <- transcode_uleb(r); }
+        $else { $if (kind == 3) { ty <- transcode_uleb(r); }
+        $else { $if (kind == 4) {
+            ty <- transcode_uleb(r);
+            aux <- transcode_uleb(r);
+            $if (aux > transcode_left(r)) { transcode_fail(w, TRANSCODE_ERR_NUMBER); $ret; }
+            val <- transcode_heap_items(gra, 4);
+            $var: int64 k <- 0;
+            $while (k < aux && transcode_ok(w)) { transcode_heap_ref(gra, transcode_uleb(r)); k <- k + 1; }
+        }
+        $else { $if (kind == 5) {
+            ty <- transcode_uleb(r);
+            aux <- transcode_uleb(r);
+            $if (aux > transcode_left(r)) { transcode_fail(w, TRANSCODE_ERR_NUMBER); $ret; }
+            val <- transcode_heap_bytes(gbh, (unified_rd(r, 0) as ptr) + unified_rd(r, 8), aux);
+            unified_wr(r, 8, unified_rd(r, 8) + aux);
+        }
+        $else { $if (kind == 6) { ty <- transcode_uleb(r); val <- transcode_uleb(r); }
+        $else { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; } } } } } } }
+        transcode_set(t, row, 0, kind); transcode_set(t, row, 1, 0); transcode_set(t, row, 2, ty); transcode_set(t, row, 3, val); transcode_set(t, row, 4, aux);
+        ci <- ci + 1;
+    }
+    $if (transcode_left(r) != 0) { transcode_fail(w, TRANSCODE_ERR_LENGTH); }
+}
+
+# DATA
+$fn: transcode_data(ptr m, ptr b, int64 len) -> void {
+    $var: ptr w <- unified_rd(m, TRANSCODE_M_STATE) as ptr;
+    $var: ptr tb <- unified_rd(m, TRANSCODE_M_GDB) as ptr;
+    $var: ptr tr <- unified_rd(m, TRANSCODE_M_GDR) as ptr;
+    $var: ptr gbh <- unified_rd(m, TRANSCODE_M_GBH) as ptr;
+    $var: ptr r <- transcode_alloc(w, 32);
+    transcode_reader(r, w, b, len);
+    $var: int64 nd <- transcode_uleb(r);
+    $var: int64 di <- 0;
+    $while (di < nd && transcode_ok(w)) {
+        $var: int64 fl <- transcode_byte(r);
+        $var: int64 align <- transcode_byte(r);
+        $var: int64 size <- transcode_uleb(r);
+        $if (size > transcode_left(r)) { transcode_fail(w, TRANSCODE_ERR_NUMBER); $ret; }
+        $var: int64 off <- transcode_heap_bytes(gbh, (unified_rd(r, 0) as ptr) + unified_rd(r, 8), size);
+        unified_wr(r, 8, unified_rd(r, 8) + size);
+        $var: int64 first <- unified_rd(tr, TRANSCODE_T_ROWS);
+        $var: int64 nrel <- 0;
+        $if ((fl & 2) != 0) {
+            nrel <- transcode_uleb(r);
+            $if (nrel > transcode_left(r)) { transcode_fail(w, TRANSCODE_ERR_NUMBER); $ret; }
+            $var: int64 k <- 0;
+            $while (k < nrel && transcode_ok(w)) {
+                $var: int64 gap <- transcode_uleb(r);
+                $var: int64 target <- transcode_byte(r);
+                $var: ptr rr <- transcode_row(tr);
+                $if (target == 0) {
+                    $var: int64 blob <- transcode_uleb(r);
+                    $var: int64 o <- transcode_uleb(r);
+                    transcode_set(tr, rr, 0, 0); transcode_set(tr, rr, 1, 0); transcode_set(tr, rr, 2, gap); transcode_set(tr, rr, 3, blob); transcode_set(tr, rr, 4, o);
+                }
+                $else { $if (target == 1) {
+                    $var: int64 uid <- transcode_uleb(r);
+                    transcode_set(tr, rr, 0, 1); transcode_set(tr, rr, 1, 0); transcode_set(tr, rr, 2, gap); transcode_set(tr, rr, 3, uid); transcode_set(tr, rr, 4, 0);
+                }
+                $else { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; } }
+                k <- k + 1;
+            }
+        }
+        $var: ptr row <- transcode_row(tb);
+        transcode_set(tb, row, 0, fl); transcode_set(tb, row, 1, align); transcode_set(tb, row, 2, 0); transcode_set(tb, row, 3, size);
+        transcode_set(tb, row, 4, off); transcode_set(tb, row, 5, first); transcode_set(tb, row, 6, nrel); transcode_set(tb, row, 7, 0);
+        di <- di + 1;
+    }
+    $if (transcode_left(r) != 0) { transcode_fail(w, TRANSCODE_ERR_LENGTH); }
+}
+
+# ENTY: the import rows in the order of IMPI, then the local rows
+$fn: transcode_entities(ptr m, ptr b, int64 len, ptr module_of, ptr ordinal_of, int64 nimp) -> void {
+    $var: ptr w <- unified_rd(m, TRANSCODE_M_STATE) as ptr;
+    $var: ptr tgit <- unified_rd(m, TRANSCODE_M_GIT) as ptr;
+    $var: ptr tgvt <- unified_rd(m, TRANSCODE_M_GVT) as ptr;
+    $var: ptr tgft <- unified_rd(m, TRANSCODE_M_GFT) as ptr;
+    $var: ptr r <- transcode_alloc(w, 32);
+    transcode_reader(r, w, b, len);
+    $var: int64 nrows <- transcode_uleb(r);
+    $if (nrows < nimp) { transcode_fail(w, TRANSCODE_ERR_SECTION); $ret; }
+    $var: int64 i <- 0;
+    $while (i < nimp && transcode_ok(w)) {
+        $var: int64 b0 <- transcode_byte(r);
+        $var: int64 kind <- b0 & 15;
+        $if (!(kind == 8 || kind == 9 || kind == 10) || (b0 & 192) != 0 || (b0 & 16) != 0) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+        $var: int64 ty <- transcode_uleb(r);
+        $var: int64 cap <- 0;
+        $if (kind == 10) { cap <- transcode_byte(r); }
+        $var: int64 ext <- 0;
+        $if ((b0 & 32) != 0) { ext <- transcode_uleb(r); $if (ext == 0) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; } }
+        $var: ptr row <- transcode_row(tgit);
+        transcode_set(tgit, row, 0, kind); transcode_set(tgit, row, 1, 0); transcode_set(tgit, row, 2, cap); transcode_set(tgit, row, 3, 0);
+        transcode_set(tgit, row, 4, unified_rd(module_of, i * 8)); transcode_set(tgit, row, 5, unified_rd(ordinal_of, i * 8));
+        transcode_set(tgit, row, 6, ty); transcode_set(tgit, row, 7, ext); transcode_set(tgit, row, 8, 0);
+        i <- i + 1;
+    }
+    $var: int64 uid <- 0;
+    $while (uid < nrows - nimp && transcode_ok(w)) {
+        $var: int64 b1 <- transcode_byte(r);
+        $var: int64 kind2 <- b1 & 15;
+        $var: int64 keep <- (b1 >&s 4) & 1;
+        $if (!(kind2 == 0 || kind2 == 1 || kind2 == 2) || (b1 & 192) != 0) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+        $var: int64 ty2 <- transcode_uleb(r);
+        $var: int64 ext2 <- 0;
+        $if ((b1 & 32) != 0) { ext2 <- transcode_uleb(r); $if (ext2 == 0) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; } }
+        $if (kind2 == 1) {
+            $var: int64 align <- 0;
+            $var: int64 init <- 0;
+            $if ((ext2 & 32) != 0) { align <- transcode_uleb(r); }
+            $if ((ext2 & 64) != 0) { init <- transcode_uleb(r); }
+            $var: ptr rv <- transcode_row(tgvt);
+            transcode_set(tgvt, rv, 0, 1); transcode_set(tgvt, rv, 1, keep); transcode_set(tgvt, rv, 2, 0); transcode_set(tgvt, rv, 3, uid);
+            transcode_set(tgvt, rv, 4, ty2); transcode_set(tgvt, rv, 5, ext2); transcode_set(tgvt, rv, 6, align); transcode_set(tgvt, rv, 7, init); transcode_set(tgvt, rv, 8, 0);
+        }
+        $else {
+            $var: ptr rf <- transcode_row(tgft);
+            transcode_set(tgft, rf, 0, kind2); transcode_set(tgft, rf, 1, keep); transcode_set(tgft, rf, 2, 0); transcode_set(tgft, rf, 3, uid);
+            transcode_set(tgft, rf, 4, ty2); transcode_set(tgft, rf, 5, ext2);
+        }
+        uid <- uid + 1;
+    }
+    $if (transcode_left(r) != 0) { transcode_fail(w, TRANSCODE_ERR_LENGTH); }
+}
+
+# the whole declaration part: every section but FLOW and the class section
+$fn: transcode_declarations(ptr w, ptr m, ptr sections, int64 count, int64 flags) -> void {
+    $var: ptr lens <- transcode_alloc(w, 16);
+    $var: ptr meta <- transcode_section(sections, count, 1, lens);
+    $var: int64 meta_len <- unified_rd(lens, 0);
+    $var: ptr impi <- transcode_section(sections, count, 2, lens);
+    $var: int64 impi_len <- unified_rd(lens, 0);
+    $var: ptr typs <- transcode_section(sections, count, 3, lens);
+    $var: int64 typs_len <- unified_rd(lens, 0);
+    $var: ptr cnst <- transcode_section(sections, count, 4, lens);
+    $var: int64 cnst_len <- unified_rd(lens, 0);
+    $var: ptr data <- transcode_section(sections, count, 5, lens);
+    $var: int64 data_len <- unified_rd(lens, 0);
+    $var: ptr enty <- transcode_section(sections, count, 6, lens);
+    $var: int64 enty_len <- unified_rd(lens, 0);
+    $if (meta_len < 0 || impi_len < 0 || typs_len < 0 || cnst_len < 0 || data_len < 0 || enty_len < 0) { transcode_fail(w, TRANSCODE_ERR_SECTION); $ret; }
+    # the rows of every table are bounded by the length of the section that holds them
+    $var: ptr peek <- transcode_alloc(w, 32);
+    transcode_reader(peek, w, enty, enty_len);
+    $var: int64 nrows <- transcode_uleb(peek);
+    $if (nrows > enty_len) { transcode_fail(w, TRANSCODE_ERR_SECTION); $ret; }
+    transcode_model(w, m, typs_len + 1, cnst_len + 1, data_len + 1, data_len + 1, nrows + 1, impi_len + 1, cnst_len + data_len + 16, (typs_len + cnst_len) * 4 + 16);
+    $if (!transcode_ok(w)) { $ret; }
+    $var: ptr module_of <- transcode_alloc(w, (nrows + 1) * 8);
+    $var: ptr ordinal_of <- transcode_alloc(w, (nrows + 1) * 8);
+    transcode_meta(m, meta, meta_len, flags);
+    $var: int64 nimp <- transcode_imports(m, impi, impi_len, module_of, ordinal_of, nrows);
+    $if (!transcode_ok(w)) { $ret; }
+    transcode_types(m, typs, typs_len);
+    transcode_constants(m, cnst, cnst_len);
+    transcode_data(m, data, data_len);
+    transcode_entities(m, enty, enty_len, module_of, ordinal_of, nimp);
+}
+
+# ---- the operation stream: operations, shapes, items, words
+$const: int64 TRANSCODE_CLASS_WORD <- 32;
+$const: int64 TRANSCODE_CHUNK_TARGET <- 4096;
+$const: int64 TRANSCODE_SHAPE_GROUP <- 16;
+$const: int64 TRANSCODE_KIND_VALUE <- 0;
+$const: int64 TRANSCODE_KIND_ITEM <- 1;
+$const: int64 TRANSCODE_KIND_EDGE <- 2;
+$const: int64 TRANSCODE_ITEM_TYPE <- 1;
+$const: int64 TRANSCODE_ITEM_SIGNED <- 2;
+$const: int64 TRANSCODE_ITEM_UNSIGNED <- 3;
+$const: int64 TRANSCODE_ITEM_BYTE <- 4;
+$const: int64 TRANSCODE_ITEM_ENTITY <- 5;
+$const: int64 TRANSCODE_ITEM_CONSTANT <- 6;
+$const: int64 TRANSCODE_ITEM_RAW <- 7;
+$const: int64 TRANSCODE_ITEM_RAW_HIGH <- 8;
+
+# the operand template of an opcode of version 2 (docs/platform/vbf/6, section 2): v value, t type, s signed, u unsigned, b m f o byte,
+# X entity, C constant, L list of values, U list of unsigned numbers; 0 for an opcode without one
+$fn: transcode_template(int64 o) -> ptr {
+    $if (o == 0x0C) { $ret "s"; }
+    $if ((o >= 0xC3 && o <= 0xCF) || o == 0xAC) { $ret "vs"; }
+    $if (o == 0xAA) { $ret "v"; }
+    $if (o == 0xAB) { $ret "vv"; }
+    $if (o == 0x00 || o == 0x08 || o == 0x2F || o == 0x43 || o == 0x6E || o == 0x6F || o == 0x82) { $ret "v"; }
+    $if (o == 0x0B || o == 0x04) { $ret ""; }
+    $if (o == 0x09) { $ret "b"; }
+    $if (o == 0xBD) { $ret "vv"; }
+    $if (o == 0xBE) { $ret "vb"; }
+    $if (o == 0xB0) { $ret "tv"; }
+    $if (o == 0xB1) { $ret "vu"; }
+    $if (o == 0xB2) { $ret "vvu"; }
+    $if (o == 0xB3) { $ret "vvtU"; }
+    $if (o == 0xB4) { $ret "bv"; }
+    $if (o == 0xB9) { $ret "vvv"; }
+    $if (o == 0xBB) { $ret "vu"; }
+    $if (o == 0xBC) { $ret "vvu"; }
+    $if (o == 0xB5) { $ret "tvvvv"; }
+    $if (o == 0xB6) { $ret "vvvv"; }
+    $if (o == 0xB7) { $ret "tvvvm"; }
+    $if (o == 0xB8) { $ret "vvvm"; }
+    $if (o == 0x10) { $ret "ts"; }
+    $if (o == 0x13) { $ret "t"; }
+    $if (o == 0x14) { $ret "C"; }
+    $if (o == 0x15 || o == 0x16) { $ret "X"; }
+    $if (o >= 0x18 && o <= 0x1C) { $ret "s"; }
+    $if ((o >= 0x20 && o <= 0x2E) || (o >= 0x30 && o <= 0x33) || o == 0x3C || o == 0x3D || (o >= 0x40 && o <= 0x42) || (o >= 0x44 && o <= 0x4B) || (o >= 0x58 && o <= 0x61) || o == 0x8C) { $ret "vv"; }
+    $if (o == 0x62) { $ret "bvv"; }
+    $if (o >= 0x68 && o <= 0x6C) { $ret "fvv"; }
+    $if (o == 0x70) { $ret "fv"; }
+    $if (o == 0x71 || (o >= 0x78 && o <= 0x81) || o == 0x83 || o == 0xBF) { $ret "tv"; }
+    $if (o == 0x88) { $ret "tvm"; }
+    $if (o == 0x89) { $ret "vvm"; }
+    $if (o == 0x8D || o == 0x8F) { $ret "vvvm"; }
+    $if (o == 0x90) { $ret "tb"; }
+    $if (o == 0x98) { $ret "tvo"; }
+    $if (o == 0x99 || o == 0x9A || o == 0x9C) { $ret "vvo"; }
+    $if (o == 0x9B) { $ret "vvvoo"; }
+    $if (o == 0xA6) { $ret "o"; }
+    $if (o == 0xC0 || o == 0x06) { $ret "XL"; }
+    $if (o == 0xC1 || o == 0x07) { $ret "vtL"; }
+    $ret 0;
+}
+
+# the operand shapes of the operations that carry block edges: E an edge, v a value, s a signed number
+$fn: transcode_edge_template(int64 o) -> ptr {
+    $if (o == 0x01) { $ret "E"; }
+    $if (o == 0x02) { $ret "vEE"; }
+    $if (o >= 0xE8 && o <= 0xF1) { $ret "vvEE"; }
+    $if (o >= 0xF2 && o <= 0xFB) { $ret "vsEE"; }
+    $ret 0;
+}
+
+# a number of 64 bits taken as unsigned, ULEB (up to 10 bytes)
+$fn: transcode_put_uleb64(ptr b, int64 pos, int64 v) -> int64 {
+    $if (v >= 0) { $ret transcode_put_uleb(b, pos, v); }
+    store_u8(b + pos, ((v & 127) | 128) as uint8);
+    $ret transcode_put_uleb(b, pos + 1, (v >&s 7) & ((1 <&s 57) - 1));
+}
+
+# n bytes at p as a little endian number (n up to 8)
+$fn: transcode_le(ptr p, int64 n) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) { v <- v | (unified_byte(p + i) <&s (8 * i)); i <- i + 1; }
+    $ret v;
+}
+
+# ---- the stream model, 256 bytes
+$const: int64 TRANSCODE_F_STATE <- 0;
+$const: int64 TRANSCODE_F_OP_SHAPE <- 8;
+$const: int64 TRANSCODE_F_OPS <- 16;
+$const: int64 TRANSCODE_F_CURRENT <- 24;
+$const: int64 TRANSCODE_F_CURRENT_COUNT <- 32;
+$const: int64 TRANSCODE_F_CURRENT_CAP <- 40;
+$const: int64 TRANSCODE_F_ITEM_CLASS <- 48;
+$const: int64 TRANSCODE_F_ITEM_VALUE <- 56;
+$const: int64 TRANSCODE_F_ITEM_EXTRA <- 64;
+$const: int64 TRANSCODE_F_ITEMS <- 72;
+$const: int64 TRANSCODE_F_ITEM_HASH <- 80;
+$const: int64 TRANSCODE_F_ITEM_MASK <- 88;
+$const: int64 TRANSCODE_F_WORD_MAP <- 96;
+$const: int64 TRANSCODE_F_WORD_LIST <- 104;
+$const: int64 TRANSCODE_F_WORDS <- 112;
+$const: int64 TRANSCODE_F_SHAPE_WORD <- 120;
+$const: int64 TRANSCODE_F_SHAPE_START <- 128;
+$const: int64 TRANSCODE_F_SHAPE_LENGTH <- 136;
+$const: int64 TRANSCODE_F_SHAPE_NUMS <- 144;
+$const: int64 TRANSCODE_F_SHAPE_NUM_COUNT <- 152;
+$const: int64 TRANSCODE_F_SHAPES <- 160;
+$const: int64 TRANSCODE_F_SHAPE_HASH <- 168;
+$const: int64 TRANSCODE_F_SHAPE_MASK <- 176;
+$const: int64 TRANSCODE_F_FUNCTION_COUNT <- 184;
+$const: int64 TRANSCODE_F_FUNCTIONS <- 192;
+$const: int64 TRANSCODE_F_GTT <- 200;
+$const: int64 TRANSCODE_F_SHAPE_NUM_CAP <- 208;
+$const: int64 TRANSCODE_F_SIZE <- 256;
+
+$fn: transcode_pow2(int64 n) -> int64 {
+    $var: int64 p <- 16;
+    $while (p < n) { p <- p * 2; }
+    $ret p;
+}
+
+$fn: transcode_mix(int64 h, int64 v) -> int64 {
+    $var: int64 x <- ((h ^ (v & 4294967295)) * 16777619) & 4294967295;
+    $ret ((x ^ ((v >&s 32) & 4294967295)) * 16777619) & 4294967295;
+}
+
+$fn: transcode_flow_model(ptr w, ptr f, int64 flow_len, ptr gtt) -> void {
+    $var: int64 n <- flow_len + 16;
+    unified_wr(f, TRANSCODE_F_STATE, w as int64);
+    unified_wr(f, TRANSCODE_F_GTT, gtt as int64);
+    unified_wr(f, TRANSCODE_F_OP_SHAPE, transcode_alloc(w, n * 8) as int64);
+    unified_wr(f, TRANSCODE_F_CURRENT, transcode_alloc(w, n * 8) as int64);
+    unified_wr(f, TRANSCODE_F_CURRENT_CAP, n);
+    $var: int64 items <- n;
+    unified_wr(f, TRANSCODE_F_ITEM_CLASS, transcode_alloc(w, items * 8) as int64);
+    unified_wr(f, TRANSCODE_F_ITEM_VALUE, transcode_alloc(w, items * 8) as int64);
+    unified_wr(f, TRANSCODE_F_ITEM_EXTRA, transcode_alloc(w, items * 8) as int64);
+    $var: int64 ih <- transcode_pow2(items * 2);
+    unified_wr(f, TRANSCODE_F_ITEM_HASH, transcode_alloc(w, ih * 8) as int64);
+    unified_wr(f, TRANSCODE_F_ITEM_MASK, ih - 1);
+    unified_wr(f, TRANSCODE_F_WORD_MAP, transcode_alloc(w, 256 * 8) as int64);
+    unified_wr(f, TRANSCODE_F_WORD_LIST, transcode_alloc(w, 256 * 8) as int64);
+    unified_wr(f, TRANSCODE_F_SHAPE_WORD, transcode_alloc(w, n * 8) as int64);
+    unified_wr(f, TRANSCODE_F_SHAPE_START, transcode_alloc(w, n * 8) as int64);
+    unified_wr(f, TRANSCODE_F_SHAPE_LENGTH, transcode_alloc(w, n * 8) as int64);
+    unified_wr(f, TRANSCODE_F_SHAPE_NUMS, transcode_alloc(w, (n + n // 4) * 8) as int64);
+    unified_wr(f, TRANSCODE_F_SHAPE_NUM_CAP, n + n // 4);
+    $var: int64 sh <- transcode_pow2(n * 2);
+    unified_wr(f, TRANSCODE_F_SHAPE_HASH, transcode_alloc(w, sh * 8) as int64);
+    unified_wr(f, TRANSCODE_F_SHAPE_MASK, sh - 1);
+    unified_wr(f, TRANSCODE_F_FUNCTIONS, transcode_alloc(w, n * 16) as int64);
+}
+
+# the index of an item, in order of first use
+$fn: transcode_item(ptr f, int64 cls, int64 value, int64 extra) -> int64 {
+    $var: int64 h <- transcode_mix(transcode_mix(cls + 1, value), extra);
+    $var: ptr table <- unified_rd(f, TRANSCODE_F_ITEM_HASH) as ptr;
+    $var: ptr kc <- unified_rd(f, TRANSCODE_F_ITEM_CLASS) as ptr;
+    $var: ptr kv <- unified_rd(f, TRANSCODE_F_ITEM_VALUE) as ptr;
+    $var: ptr kx <- unified_rd(f, TRANSCODE_F_ITEM_EXTRA) as ptr;
+    $var: int64 mask <- unified_rd(f, TRANSCODE_F_ITEM_MASK);
+    $var: int64 at <- h & mask;
+    $loop {
+        $var: int64 e <- unified_rd(table, at * 8);
+        $if (e == 0) { $break; }
+        $var: int64 i <- e - 1;
+        $if (unified_rd(kc, i * 8) == cls && unified_rd(kv, i * 8) == value && unified_rd(kx, i * 8) == extra) { $ret i; }
+        at <- (at + 1) & mask;
+    }
+    $var: int64 n <- unified_rd(f, TRANSCODE_F_ITEMS);
+    $if (n * 2 >= mask) { transcode_fail(unified_rd(f, TRANSCODE_F_STATE) as ptr, UNIFIED_ERR_CAPACITY); $ret 0; }
+    unified_wr(kc, n * 8, cls);
+    unified_wr(kv, n * 8, value);
+    unified_wr(kx, n * 8, extra);
+    unified_wr(table, at * 8, n + 1);
+    unified_wr(f, TRANSCODE_F_ITEMS, n + 1);
+    $ret n;
+}
+
+# the index of the word of an opcode
+$fn: transcode_word(ptr f, int64 opcode) -> int64 {
+    $var: ptr map <- unified_rd(f, TRANSCODE_F_WORD_MAP) as ptr;
+    $var: int64 e <- unified_rd(map, opcode * 8);
+    $if (e != 0) { $ret e - 1; }
+    $var: int64 n <- unified_rd(f, TRANSCODE_F_WORDS);
+    unified_wr(unified_rd(f, TRANSCODE_F_WORD_LIST) as ptr, n * 8, (TRANSCODE_CLASS_WORD <&s 56) | opcode);
+    unified_wr(map, opcode * 8, n + 1);
+    unified_wr(f, TRANSCODE_F_WORDS, n + 1);
+    $ret n;
+}
+
+# appends an operand of the operation under construction: kind in the low two bits
+$fn: transcode_operand(ptr f, int64 kind, int64 v) -> void {
+    $var: int64 n <- unified_rd(f, TRANSCODE_F_CURRENT_COUNT);
+    $if (n >= unified_rd(f, TRANSCODE_F_CURRENT_CAP) || v < 0 || v >= (1 <&s 58)) { transcode_fail(unified_rd(f, TRANSCODE_F_STATE) as ptr, TRANSCODE_ERR_SHAPE); $ret; }
+    unified_wr(unified_rd(f, TRANSCODE_F_CURRENT) as ptr, n * 8, (v <&s 2) | kind);
+    unified_wr(f, TRANSCODE_F_CURRENT_COUNT, n + 1);
+}
+
+$fn: transcode_operand_item(ptr f, int64 cls, int64 value, int64 extra) -> void {
+    transcode_operand(f, TRANSCODE_KIND_ITEM, transcode_item(f, cls, value, extra));
+}
+
+# a block edge: its number, then its arguments as values
+$fn: transcode_edge(ptr f, ptr r) -> void {
+    $var: int64 e <- transcode_uleb(r);
+    $var: int64 has <- e & 1;
+    $var: int64 zz <- e >&s 1;
+    $var: int64 args <- 0;
+    $if (has != 0) { args <- transcode_uleb(r); }
+    $if (args >= 524288 || zz >= (1 <&s 37) || args > transcode_left(r)) { transcode_fail(unified_rd(f, TRANSCODE_F_STATE) as ptr, TRANSCODE_ERR_SHAPE); $ret; }
+    transcode_operand(f, TRANSCODE_KIND_EDGE, (zz <&s 20) | (has <&s 19) | args);
+    $var: int64 i <- 0;
+    $while (i < args && transcode_ok(unified_rd(f, TRANSCODE_F_STATE) as ptr)) { transcode_operand(f, TRANSCODE_KIND_VALUE, transcode_uleb(r)); i <- i + 1; }
+}
+
+# the operands of one operation by its template string
+$fn: transcode_operands(ptr f, ptr r, ptr tmpl, int64 opcode) -> void {
+    $var: ptr w <- unified_rd(f, TRANSCODE_F_STATE) as ptr;
+    $var: int64 i <- 0;
+    $loop {
+        $var: int64 ch <- unified_byte(tmpl + i);
+        $if (ch == 0 || !transcode_ok(w)) { $break; }
+        $if (ch == 118) { transcode_operand(f, TRANSCODE_KIND_VALUE, transcode_uleb(r)); }
+        $else { $if (ch == 116) { transcode_operand_item(f, TRANSCODE_ITEM_TYPE, transcode_uleb(r), 0); }
+        $else { $if (ch == 115) { transcode_operand_item(f, TRANSCODE_ITEM_SIGNED, transcode_sleb(r), 0); }
+        $else { $if (ch == 117) { transcode_operand_item(f, TRANSCODE_ITEM_UNSIGNED, transcode_uleb(r), 0); }
+        $else { $if (ch == 98 || ch == 109 || ch == 102 || ch == 111) { transcode_operand_item(f, TRANSCODE_ITEM_BYTE, transcode_byte(r), 0); }
+        $else { $if (ch == 88) { transcode_operand_item(f, TRANSCODE_ITEM_ENTITY, transcode_uleb(r), 0); }
+        $else { $if (ch == 67) { transcode_operand_item(f, TRANSCODE_ITEM_CONSTANT, transcode_uleb(r), 0); }
+        $else { $if (ch == 76) {
+            $var: int64 c <- transcode_uleb(r);
+            transcode_operand_item(f, TRANSCODE_ITEM_UNSIGNED, c, 0);
+            $var: int64 k <- 0;
+            $if (c > transcode_left(r)) { transcode_fail(w, TRANSCODE_ERR_NUMBER); $ret; }
+            $while (k < c && transcode_ok(w)) { transcode_operand(f, TRANSCODE_KIND_VALUE, transcode_uleb(r)); k <- k + 1; }
+        }
+        $else { $if (ch == 85) {
+            $var: int64 c2 <- transcode_uleb(r);
+            transcode_operand_item(f, TRANSCODE_ITEM_UNSIGNED, c2, 0);
+            $var: int64 k2 <- 0;
+            $if (c2 > transcode_left(r)) { transcode_fail(w, TRANSCODE_ERR_NUMBER); $ret; }
+            $while (k2 < c2 && transcode_ok(w)) { transcode_operand_item(f, TRANSCODE_ITEM_UNSIGNED, transcode_uleb(r), 0); k2 <- k2 + 1; }
+        }
+        $else { transcode_fail(w, TRANSCODE_ERR_OPCODE); $ret; } } } } } } } } }
+        i <- i + 1;
+    }
+}
+
+# the edge and special operations; false when the opcode is not one of them
+$fn: transcode_special(ptr f, ptr r, int64 opcode) -> bool {
+    $var: ptr w <- unified_rd(f, TRANSCODE_F_STATE) as ptr;
+    $var: ptr et <- transcode_edge_template(opcode);
+    $if (et as int64 != 0) {
+        $var: int64 i <- 0;
+        $loop {
+            $var: int64 ch <- unified_byte(et + i);
+            $if (ch == 0 || !transcode_ok(w)) { $break; }
+            $if (ch == 118) { transcode_operand(f, TRANSCODE_KIND_VALUE, transcode_uleb(r)); }
+            $else { $if (ch == 115) { transcode_operand_item(f, TRANSCODE_ITEM_SIGNED, transcode_sleb(r), 0); }
+            $else { transcode_edge(f, r); } }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+    $if (opcode == 3) {
+        transcode_operand(f, TRANSCODE_KIND_VALUE, transcode_uleb(r));
+        transcode_edge(f, r);
+        $var: int64 cnt <- transcode_uleb(r);
+        transcode_operand_item(f, TRANSCODE_ITEM_UNSIGNED, cnt, 0);
+        $if (cnt > transcode_left(r)) { transcode_fail(w, TRANSCODE_ERR_NUMBER); $ret true; }
+        $var: int64 k <- 0;
+        $while (k < cnt && transcode_ok(w)) {
+            transcode_operand_item(f, TRANSCODE_ITEM_SIGNED, transcode_sleb(r), 0);
+            transcode_edge(f, r);
+            k <- k + 1;
+        }
+        $ret true;
+    }
+    $if (opcode == 18) {
+        $var: int64 t <- transcode_uleb(r);
+        transcode_operand_item(f, TRANSCODE_ITEM_TYPE, t, 0);
+        $var: ptr gtt <- unified_rd(f, TRANSCODE_F_GTT) as ptr;
+        $if (t >= unified_rd(gtt, TRANSCODE_T_ROWS)) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret true; }
+        $var: ptr row <- (unified_rd(gtt, TRANSCODE_T_DATA) as ptr) + t * 16;
+        $if (transcode_get(gtt, row, 0) != 2) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret true; }
+        $var: int64 nb <- transcode_float_bytes(transcode_get(gtt, row, 1));
+        $if (nb == 0 || transcode_left(r) < nb) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret true; }
+        $var: ptr raw <- (unified_rd(r, 0) as ptr) + unified_rd(r, 8);
+        $var: int64 lo <- 0;
+        $var: int64 hi <- 0;
+        $if (nb > 8) { lo <- transcode_le(raw, 8); hi <- transcode_le(raw + 8, nb - 8); }
+        $else { lo <- transcode_le(raw, nb); }
+        unified_wr(r, 8, unified_rd(r, 8) + nb);
+        transcode_operand_item(f, TRANSCODE_ITEM_RAW, lo, nb);
+        $if (nb > 8) { transcode_operand_item(f, TRANSCODE_ITEM_RAW_HIGH, hi, 0); }
+        $ret true;
+    }
+    $ret false;
+}
+
+# the number of the shape of the operation under construction (its word and operands), in order of first use
+$fn: transcode_shape(ptr f, int64 word) -> int64 {
+    $var: int64 n <- unified_rd(f, TRANSCODE_F_CURRENT_COUNT);
+    $var: ptr cur <- unified_rd(f, TRANSCODE_F_CURRENT) as ptr;
+    $var: int64 h <- transcode_mix(transcode_mix(word + 7, n), 0);
+    $var: int64 i <- 0;
+    $while (i < n) { h <- transcode_mix(h, unified_rd(cur, i * 8)); i <- i + 1; }
+    $var: ptr table <- unified_rd(f, TRANSCODE_F_SHAPE_HASH) as ptr;
+    $var: ptr sw <- unified_rd(f, TRANSCODE_F_SHAPE_WORD) as ptr;
+    $var: ptr ss <- unified_rd(f, TRANSCODE_F_SHAPE_START) as ptr;
+    $var: ptr sl <- unified_rd(f, TRANSCODE_F_SHAPE_LENGTH) as ptr;
+    $var: ptr sn <- unified_rd(f, TRANSCODE_F_SHAPE_NUMS) as ptr;
+    $var: int64 mask <- unified_rd(f, TRANSCODE_F_SHAPE_MASK);
+    $var: int64 at <- h & mask;
+    $loop {
+        $var: int64 e <- unified_rd(table, at * 8);
+        $if (e == 0) { $break; }
+        $var: int64 s <- e - 1;
+        $if (unified_rd(sw, s * 8) == word && unified_rd(sl, s * 8) == n) {
+            $var: int64 same <- 1;
+            $var: int64 k <- 0;
+            $var: int64 base <- unified_rd(ss, s * 8);
+            $while (k < n && same == 1) { $if (unified_rd(sn, (base + k) * 8) != unified_rd(cur, k * 8)) { same <- 0; } k <- k + 1; }
+            $if (same == 1) { $ret s; }
+        }
+        at <- (at + 1) & mask;
+    }
+    $var: int64 count <- unified_rd(f, TRANSCODE_F_SHAPES);
+    $var: int64 used <- unified_rd(f, TRANSCODE_F_SHAPE_NUM_COUNT);
+    $if (count * 2 >= mask || used + n > unified_rd(f, TRANSCODE_F_SHAPE_NUM_CAP)) { transcode_fail(unified_rd(f, TRANSCODE_F_STATE) as ptr, UNIFIED_ERR_CAPACITY); $ret 0; }
+    unified_wr(sw, count * 8, word);
+    unified_wr(ss, count * 8, used);
+    unified_wr(sl, count * 8, n);
+    unified_copy(sn + used * 8, cur, n * 8);
+    unified_wr(table, at * 8, count + 1);
+    unified_wr(f, TRANSCODE_F_SHAPES, count + 1);
+    unified_wr(f, TRANSCODE_F_SHAPE_NUM_COUNT, used + n);
+    $ret count;
+}
+
+# one function body: every operation becomes the number of its shape
+$fn: transcode_body(ptr f, ptr body, int64 len) -> int64 {
+    $var: ptr w <- unified_rd(f, TRANSCODE_F_STATE) as ptr;
+    $var: ptr r <- transcode_alloc(w, 32);
+    transcode_reader(r, w, body, len);
+    $var: int64 ops <- 0;
+    $while (transcode_left(r) > 0 && transcode_ok(w)) {
+        $var: int64 opcode <- transcode_byte(r);
+        unified_wr(f, TRANSCODE_F_CURRENT_COUNT, 0);
+        $if (!transcode_special(f, r, opcode)) {
+            $var: ptr tmpl <- transcode_template(opcode);
+            $if (tmpl as int64 == 0) { transcode_fail(w, TRANSCODE_ERR_OPCODE); $ret 0; }
+            transcode_operands(f, r, tmpl, opcode);
+        }
+        $if (!transcode_ok(w)) { $ret 0; }
+        $var: int64 word <- transcode_word(f, opcode);
+        $var: int64 s <- transcode_shape(f, word);
+        $var: int64 at <- unified_rd(f, TRANSCODE_F_OPS);
+        unified_wr(unified_rd(f, TRANSCODE_F_OP_SHAPE) as ptr, at * 8, s);
+        unified_wr(f, TRANSCODE_F_OPS, at + 1);
+        ops <- ops + 1;
+    }
+    $ret ops;
+}
+
+# the whole stream: a length and a body per function
+$fn: transcode_flow(ptr f, ptr flow, int64 len) -> void {
+    $var: ptr w <- unified_rd(f, TRANSCODE_F_STATE) as ptr;
+    $var: ptr r <- transcode_alloc(w, 32);
+    transcode_reader(r, w, flow, len);
+    $var: ptr fns <- unified_rd(f, TRANSCODE_F_FUNCTIONS) as ptr;
+    $while (transcode_left(r) > 0 && transcode_ok(w)) {
+        $var: int64 n <- transcode_uleb(r);
+        $if (n > transcode_left(r)) { transcode_fail(w, TRANSCODE_ERR_NUMBER); $ret; }
+        $var: int64 first <- unified_rd(f, TRANSCODE_F_OPS);
+        $var: int64 cnt <- transcode_body(f, (unified_rd(r, 0) as ptr) + unified_rd(r, 8), n);
+        unified_wr(r, 8, unified_rd(r, 8) + n);
+        $var: int64 fi <- unified_rd(f, TRANSCODE_F_FUNCTION_COUNT);
+        unified_wr(fns, fi * 16, first);
+        unified_wr(fns, fi * 16 + 8, cnt);
+        unified_wr(f, TRANSCODE_F_FUNCTION_COUNT, fi + 1);
+    }
+}
+
+# ---- chunks of operations: the most used shapes of a chunk as one byte, an escape for the rest
+$fn: transcode_sort(ptr a, int64 n) -> void {
+    # heap sort, ascending
+    $var: int64 start <- n // 2;
+    $while (start > 0) {
+        start <- start - 1;
+        transcode_sift(a, start, n);
+    }
+    $var: int64 end <- n;
+    $while (end > 1) {
+        end <- end - 1;
+        $var: int64 t <- unified_rd(a, 0);
+        unified_wr(a, 0, unified_rd(a, end * 8));
+        unified_wr(a, end * 8, t);
+        transcode_sift(a, 0, end);
+    }
+}
+
+$fn: transcode_sift(ptr a, int64 root, int64 n) -> void {
+    $var: int64 r <- root;
+    $loop {
+        $var: int64 child <- r * 2 + 1;
+        $if (child >= n) { $break; }
+        $if (child + 1 < n && unified_rd(a, (child + 1) * 8) > unified_rd(a, child * 8)) { child <- child + 1; }
+        $if (unified_rd(a, r * 8) >= unified_rd(a, child * 8)) { $break; }
+        $var: int64 t <- unified_rd(a, r * 8);
+        unified_wr(a, r * 8, unified_rd(a, child * 8));
+        unified_wr(a, child * 8, t);
+        r <- child;
+    }
+}
+
+# the bytes of one chunk of n operations that start at operation `start`; the length goes to length_out. counts and local_of are
+# tables with one word per shape, all zero on entry and on exit
+$fn: transcode_chunk(ptr f, int64 start, int64 n, int64 wide, ptr counts, ptr local_of, ptr length_out) -> ptr {
+    $var: ptr w <- unified_rd(f, TRANSCODE_F_STATE) as ptr;
+    $var: ptr ids <- (unified_rd(f, TRANSCODE_F_OP_SHAPE) as ptr) + start * 8;
+    $var: int64 width <- 2;
+    $if (wide != 0) { width <- 3; }
+    $var: ptr touched <- transcode_alloc(w, n * 8 + 8);
+    $var: int64 nt <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 s <- unified_rd(ids, i * 8);
+        $if (unified_rd(counts, s * 8) == 0) { unified_wr(touched, nt * 8, s); nt <- nt + 1; }
+        unified_wr(counts, s * 8, unified_rd(counts, s * 8) + 1);
+        i <- i + 1;
+    }
+    $var: int64 k <- 0;
+    $while (k < nt) {
+        $var: int64 s2 <- unified_rd(touched, k * 8);
+        $var: int64 c <- unified_rd(counts, s2 * 8);
+        $if (c > 1073741824) { c <- 1073741824; }
+        unified_wr(touched, k * 8, ((1073741824 - c) <&s 32) | s2);
+        k <- k + 1;
+    }
+    transcode_sort(touched, nt);
+    $var: int64 ranked <- nt;
+    $if (ranked > 254) { ranked <- 254; }
+    $var: int64 words <- (n + 63) // 64;
+    $var: int64 blocks <- (n + 255) // 256;
+    $var: int64 cap <- 24 + unified_align_up(ranked * width, 8) + unified_align_up(n, 8) + unified_align_up(n * width, 8) + words * 8 + unified_align_up(blocks * 4, 8) + 64;
+    $var: ptr out <- transcode_alloc(w, cap);
+    $if (!transcode_ok(w)) { $ret out; }
+    k <- 0;
+    $while (k < ranked) { unified_wr(local_of, (unified_rd(touched, k * 8) & 4294967295) * 8, k + 1); k <- k + 1; }
+    $var: int64 local_at <- 24;
+    $var: int64 index_at <- local_at + unified_align_up(ranked * width, 8);
+    $var: int64 full_at <- index_at + unified_align_up(n, 8);
+    $var: int64 nesc <- 0;
+    i <- 0;
+    $while (i < n) { $if (unified_rd(local_of, unified_rd(ids, i * 8) * 8) == 0) { nesc <- nesc + 1; } i <- i + 1; }
+    $var: int64 bits_at <- full_at + unified_align_up(nesc * width, 8);
+    $var: int64 block_at <- bits_at + words * 8;
+    k <- 0;
+    $while (k < ranked) { unified_put(out, local_at + k * width, unified_rd(touched, k * 8) & 4294967295, width); k <- k + 1; }
+    $var: int64 seen <- 0;
+    i <- 0;
+    $while (i < n) {
+        $if ((i & 255) == 0) { unified_put(out, block_at + (i // 256) * 4, seen, 4); }
+        $var: int64 s3 <- unified_rd(ids, i * 8);
+        $var: int64 l <- unified_rd(local_of, s3 * 8);
+        $if (l != 0) { store_u8(out + index_at + i, (l - 1) as uint8); }
+        $else {
+            store_u8(out + index_at + i, 255);
+            unified_put(out, full_at + seen * width, s3, width);
+            unified_put(out, bits_at + (i // 64) * 8, unified_get(out, bits_at + (i // 64) * 8, 8) | (1 <&s (i & 63)), 8);
+            seen <- seen + 1;
+        }
+        i <- i + 1;
+    }
+    unified_put(out, 0, n, 4);
+    unified_put(out, 4, ranked, 2);
+    unified_put(out, 8, nesc, 4);
+    unified_put(out, 12, wide, 4);
+    unified_wr(length_out, 0, block_at + unified_align_up(blocks * 4, 8));
+    k <- 0;
+    $while (k < nt) { unified_wr(counts, (unified_rd(touched, k * 8) & 4294967295) * 8, 0); unified_wr(local_of, (unified_rd(touched, k * 8) & 4294967295) * 8, 0); k <- k + 1; }
+    $ret out;
+}
+
+# ---- the container: tables in slot order
+$fn: transcode_emit(ptr uw, int64 slot, ptr t) -> int64 {
+    $var: int64 e <- unified_table_open(uw, slot, unified_rd(t, TRANSCODE_T_ROW_SIZE));
+    $if (e != 0) { $ret e; }
+    $var: int64 c <- 0;
+    $while (c < unified_rd(t, TRANSCODE_T_COLUMNS)) {
+        e <- unified_column_add(uw, unified_rd(t, TRANSCODE_T_FIRST + c * 16) * 8, unified_rd(t, TRANSCODE_T_FIRST + c * 16 + 8));
+        $if (e != 0) { $ret e; }
+        c <- c + 1;
+    }
+    $if (unified_rd(t, TRANSCODE_T_ROWS) > 0) {
+        $ret unified_chunk_add(uw, unified_rd(t, TRANSCODE_T_ROWS), unified_rd(t, TRANSCODE_T_DATA) as ptr, transcode_table_bytes(t));
+    }
+    $ret 0;
+}
+
+$fn: transcode_emit_heap(ptr uw, int64 slot, ptr h, int64 item) -> int64 {
+    $var: int64 e <- unified_table_open(uw, slot, item);
+    $if (e != 0) { $ret e; }
+    $if (unified_rd(h, 8) > 0) { $ret unified_chunk_add(uw, unified_rd(h, 8) // item, unified_rd(h, 0) as ptr, unified_rd(h, 8)); }
+    $ret 0;
+}
+
+# a table of bytes made of one run: slot, row size, optional single column
+$fn: transcode_emit_run(ptr uw, int64 slot, int64 row_size, int64 column_bits, ptr data, int64 rows, int64 bytes) -> int64 {
+    $var: int64 e <- unified_table_open(uw, slot, row_size);
+    $if (e != 0) { $ret e; }
+    $if (column_bits > 0) {
+        e <- unified_column_add(uw, column_bits, 0);
+        $if (e != 0) { $ret e; }
+    }
+    $if (rows > 0) { $ret unified_chunk_add(uw, rows, data, bytes); }
+    $ret 0;
+}
+
+# the function rows of GFT (kind 0) take the place of their body: first operation, operation count, chunk plus one
+$fn: transcode_patch_functions(ptr w, ptr gft, ptr f, ptr chunk_of_function, int64 nfn) -> void {
+    $var: int64 rows <- unified_rd(gft, TRANSCODE_T_ROWS);
+    $var: int64 fi <- 0;
+    $var: int64 i <- 0;
+    $var: ptr fns <- unified_rd(f, TRANSCODE_F_FUNCTIONS) as ptr;
+    $while (i < rows) {
+        $var: ptr row <- (unified_rd(gft, TRANSCODE_T_DATA) as ptr) + i * 32;
+        $if (transcode_get(gft, row, 0) == 0) {
+            $if (fi >= nfn) { transcode_fail(w, TRANSCODE_ERR_SECTION); $ret; }
+            transcode_set(gft, row, 6, unified_rd(fns, fi * 16) + 1);
+            transcode_set(gft, row, 7, unified_rd(fns, fi * 16 + 8));
+            transcode_set(gft, row, 9, unified_rd(chunk_of_function, fi * 8) + 1);
+            fi <- fi + 1;
+        }
+        i <- i + 1;
+    }
+    $if (fi != nfn) { transcode_fail(w, TRANSCODE_ERR_SECTION); }
+}
+
+# the bytes of work area that transcode_to_unified needs for sections of total bytes
+$fn: transcode_work_size(int64 total) -> int64 { $ret total * 300 + 1048576; }
+
+# Writes the container of the sections (24 byte entries: kind, pointer, length; kinds ascending) into out. Answers the length, or the
+# negative of an error code (transcode_error_text)
+$fn: transcode_to_unified(ptr sections, int64 count, int64 required, int64 flags, ptr out, int64 cap, ptr work, int64 work_size) -> int64 {
+    $var: ptr w <- work;
+    $var: int64 total <- 0;
+    $var: int64 prev <- 0;
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $var: int64 kind <- unified_rd(sections, i * 24);
+        $if (kind == 21) { $ret 0 - TRANSCODE_ERR_PRIVATE; }
+        $if (i > 0 && kind <= prev) { $ret 0 - TRANSCODE_ERR_ORDER; }
+        $if (!(kind >= 1 && kind <= 6) && kind != 10 && kind != 12) { $ret 0 - TRANSCODE_ERR_SECTION; }
+        prev <- kind;
+        total <- total + unified_rd(sections, i * 24 + 16);
+        i <- i + 1;
+    }
+    $if (work_size < transcode_work_size(total) || total < 0) { $ret 0 - UNIFIED_ERR_CAPACITY; }
+    transcode_state_start(w, (work as int64 + TRANSCODE_STATE_SIZE) as ptr, work_size - TRANSCODE_STATE_SIZE);
+    $var: ptr m <- transcode_alloc(w, TRANSCODE_M_SIZE);
+    transcode_declarations(w, m, sections, count, flags);
+    $if (!transcode_ok(w)) { $ret 0 - unified_rd(w, 0); }
+    $var: ptr lens <- transcode_alloc(w, 16);
+    $var: ptr flow <- transcode_section(sections, count, 10, lens);
+    $var: int64 flow_len <- unified_rd(lens, 0);
+    $var: ptr clas <- transcode_section(sections, count, 12, lens);
+    $var: int64 clas_len <- unified_rd(lens, 0);
+    $var: ptr f <- transcode_alloc(w, TRANSCODE_F_SIZE);
+    $var: ptr chunk_of_function <- 0 as ptr;
+    $var: int64 nchunks <- 0;
+    $var: ptr chunk_data <- 0 as ptr;
+    $var: ptr chunk_info <- 0 as ptr;
+    $var: int64 nops <- 0;
+    $var: int64 wide <- 0;
+    $if (flow_len < 0) { flow_len <- 0; }
+    transcode_flow_model(w, f, flow_len, unified_rd(m, TRANSCODE_M_GTT) as ptr);
+    $if (flow_len > 0) { transcode_flow(f, flow, flow_len); }
+    $if (!transcode_ok(w)) { $ret 0 - unified_rd(w, 0); }
+    nops <- unified_rd(f, TRANSCODE_F_OPS);
+    $var: int64 nfn <- unified_rd(f, TRANSCODE_F_FUNCTION_COUNT);
+    $var: int64 nshapes <- unified_rd(f, TRANSCODE_F_SHAPES);
+    $if (nshapes > 65535) { wide <- 1; }
+    chunk_of_function <- transcode_alloc(w, (nfn + 1) * 8);
+    chunk_info <- transcode_alloc(w, (nfn + 1) * 24);
+    chunk_data <- transcode_alloc(w, (nfn + 1) * 8);
+    # functions are closed into chunks of whole functions, a chunk once it holds the target number of operations
+    $var: ptr counts <- transcode_alloc(w, (nshapes + 1) * 8);
+    $var: ptr local_of <- transcode_alloc(w, (nshapes + 1) * 8);
+    $var: ptr fns <- unified_rd(f, TRANSCODE_F_FUNCTIONS) as ptr;
+    $var: int64 chunk_start <- 0;
+    $var: int64 in_chunk <- 0;
+    $var: int64 fi <- 0;
+    $while (fi < nfn && transcode_ok(w)) {
+        unified_wr(chunk_of_function, fi * 8, nchunks);
+        in_chunk <- in_chunk + unified_rd(fns, fi * 16 + 8);
+        $if (in_chunk >= TRANSCODE_CHUNK_TARGET || fi == nfn - 1) {
+            $if (in_chunk > 0) {
+                $var: ptr one <- transcode_alloc(w, 16);
+                $var: ptr bytes <- transcode_chunk(f, chunk_start, in_chunk, wide, counts, local_of, one);
+                unified_wr(chunk_data, nchunks * 8, bytes as int64);
+                unified_wr(chunk_info, nchunks * 24, in_chunk);
+                unified_wr(chunk_info, nchunks * 24 + 8, unified_rd(one, 0));
+                nchunks <- nchunks + 1;
+            }
+            chunk_start <- chunk_start + in_chunk;
+            in_chunk <- 0;
+        }
+        fi <- fi + 1;
+    }
+    $var: ptr gft <- unified_rd(m, TRANSCODE_M_GFT) as ptr;
+    transcode_patch_functions(w, gft, f, chunk_of_function, nfn);
+    $if (!transcode_ok(w)) { $ret 0 - unified_rd(w, 0); }
+
+    # the tables of the stream
+    $var: int64 nwords <- unified_rd(f, TRANSCODE_F_WORDS);
+    $var: int64 nitems <- unified_rd(f, TRANSCODE_F_ITEMS);
+    $var: ptr item_bytes <- transcode_alloc(w, nitems * 12 + 16);
+    $var: int64 at <- 0;
+    $var: int64 ii <- 0;
+    $while (ii < nitems) {
+        $var: int64 cls <- unified_rd(unified_rd(f, TRANSCODE_F_ITEM_CLASS) as ptr, ii * 8);
+        store_u8(item_bytes + at, cls as uint8);
+        at <- transcode_put_uleb64(item_bytes, at + 1, unified_rd(unified_rd(f, TRANSCODE_F_ITEM_VALUE) as ptr, ii * 8));
+        $if (cls == TRANSCODE_ITEM_RAW) { store_u8(item_bytes + at, unified_rd(unified_rd(f, TRANSCODE_F_ITEM_EXTRA) as ptr, ii * 8) as uint8); at <- at + 1; }
+        ii <- ii + 1;
+    }
+    $var: int64 item_len <- at;
+    $var: int64 shape_cap <- unified_rd(f, TRANSCODE_F_SHAPE_NUM_COUNT) * 10 + nshapes * 12 + 16;
+    $var: ptr shape_bytes <- transcode_alloc(w, shape_cap);
+    $var: int64 groups <- (nshapes + TRANSCODE_SHAPE_GROUP - 1) // TRANSCODE_SHAPE_GROUP;
+    $var: ptr shape_offsets <- transcode_alloc(w, groups * 4 + 8);
+    at <- 0;
+    ii <- 0;
+    $while (ii < nshapes) {
+        $if ((ii & (TRANSCODE_SHAPE_GROUP - 1)) == 0) { unified_put(shape_offsets, (ii // TRANSCODE_SHAPE_GROUP) * 4, at, 4); }
+        at <- transcode_put_uleb(shape_bytes, at, unified_rd(unified_rd(f, TRANSCODE_F_SHAPE_WORD) as ptr, ii * 8));
+        $var: int64 len <- unified_rd(unified_rd(f, TRANSCODE_F_SHAPE_LENGTH) as ptr, ii * 8);
+        at <- transcode_put_uleb(shape_bytes, at, len);
+        $var: int64 base <- unified_rd(unified_rd(f, TRANSCODE_F_SHAPE_START) as ptr, ii * 8);
+        $var: int64 k <- 0;
+        $while (k < len) { at <- transcode_put_uleb(shape_bytes, at, unified_rd(unified_rd(f, TRANSCODE_F_SHAPE_NUMS) as ptr, (base + k) * 8)); k <- k + 1; }
+        ii <- ii + 1;
+    }
+    $var: int64 shape_len <- at;
+    $if (!transcode_ok(w)) { $ret 0 - unified_rd(w, 0); }
+
+    # the writer
+    $var: int64 max_columns <- 2 + 6;
+    $var: int64 max_chunks <- nchunks + 24;
+    $var: int64 tcount <- 0;
+    $while (tcount < 9) {
+        max_columns <- max_columns + unified_rd(unified_rd(m, tcount * 8) as ptr, TRANSCODE_T_COLUMNS);
+        tcount <- tcount + 1;
+    }
+    $var: int64 max_tables <- 18;
+    $if (clas_len > 0) { max_tables <- 19; }
+    $var: ptr uw <- transcode_alloc(w, UNIFIED_WRITER_SIZE);
+    $var: ptr scratch <- transcode_alloc(w, UNIFIED_SCRATCH + 64);
+    $var: int64 e <- unified_writer_start(uw, out, cap, scratch, max_tables, max_columns, max_chunks);
+    $if (e != 0) { $ret 0 - e; }
+    $var: ptr gmt <- unified_rd(m, TRANSCODE_M_GMT) as ptr;
+    e <- transcode_emit(uw, 0, gmt);
+    $if (e == 0) { e <- transcode_emit(uw, 1, unified_rd(m, TRANSCODE_M_GMI) as ptr); }
+    $if (e == 0) { e <- transcode_emit(uw, 2, unified_rd(m, TRANSCODE_M_GTT) as ptr); }
+    $if (e == 0) { e <- transcode_emit(uw, 3, unified_rd(m, TRANSCODE_M_GCT) as ptr); }
+    $if (e == 0) { e <- transcode_emit(uw, 4, unified_rd(m, TRANSCODE_M_GIT) as ptr); }
+    $if (e == 0) { e <- transcode_emit(uw, 5, unified_rd(m, TRANSCODE_M_GVT) as ptr); }
+    $if (e == 0) { e <- transcode_emit(uw, 6, gft); }
+    $if (e == 0 && nops > 0) {
+        e <- unified_table_open(uw, 7, 0);
+        $if (e == 0) { e <- unified_table_lookup(uw, 3, 2 + wide); }
+        $var: int64 ci <- 0;
+        $while (e == 0 && ci < nchunks) {
+            e <- unified_chunk_add(uw, unified_rd(chunk_info, ci * 24), unified_rd(chunk_data, ci * 8) as ptr, unified_rd(chunk_info, ci * 24 + 8));
+            ci <- ci + 1;
+        }
+    }
+    $if (e == 0) { e <- transcode_emit_heap(uw, 9, unified_rd(m, TRANSCODE_M_GRA) as ptr, 4); }
+    $if (e == 0) { e <- transcode_emit_heap(uw, 10, unified_rd(m, TRANSCODE_M_GBH) as ptr, 1); }
+    $if (e == 0 && nops > 0) {
+        e <- transcode_emit_run(uw, 12, 8, 64, unified_rd(f, TRANSCODE_F_WORD_LIST) as ptr, nwords, nwords * 8);
+        $if (e == 0) { e <- transcode_emit_run(uw, 13, 1, 0, item_bytes, item_len, item_len); }
+        $if (e == 0) { e <- transcode_emit_run(uw, 14, 1, 0, shape_bytes, shape_len, shape_len); }
+        $if (e == 0) { e <- transcode_emit_run(uw, 15, 4, 32, shape_offsets, groups, groups * 4); }
+    }
+    $if (e == 0) { e <- transcode_emit(uw, 16, unified_rd(m, TRANSCODE_M_GDB) as ptr); }
+    $if (e == 0) { e <- transcode_emit(uw, 17, unified_rd(m, TRANSCODE_M_GDR) as ptr); }
+    $if (e == 0 && clas_len > 0) {
+        e <- unified_table_add(uw, unified_kind(1, 11), UNIFIED_TABLE_CORE | UNIFIED_TABLE_OPTIONAL, 1);
+        $if (e == 0) { e <- unified_chunk_add(uw, clas_len, clas, clas_len); }
+    }
+    $if (e != 0) { $ret 0 - e; }
+    e <- unified_close(uw, required, flags & 2);
+    $if (e != 0) { $ret 0 - e; }
+    $ret unified_writer_length(uw);
+}
+
+# ======================================================================= the other direction: the tables back into the sections
+# The reader of a container: tables by slot (data, rows, row size), the output buffer and the section list under construction.
+$const: int64 TRANSCODE_V_DATA <- 0;
+$const: int64 TRANSCODE_V_LENGTH <- 8;
+$const: int64 TRANSCODE_V_STATE <- 16;
+$const: int64 TRANSCODE_V_OUT <- 24;
+$const: int64 TRANSCODE_V_CAP <- 32;
+$const: int64 TRANSCODE_V_POS <- 40;
+$const: int64 TRANSCODE_V_SECTIONS <- 48;
+$const: int64 TRANSCODE_V_COUNT <- 56;
+$const: int64 TRANSCODE_V_FLAGS <- 64;
+$const: int64 TRANSCODE_V_REQUIRED <- 72;
+$const: int64 TRANSCODE_V_TABLES <- 80;
+$const: int64 TRANSCODE_V_SIZE <- 640;
+$const: int64 TRANSCODE_SLOTS_READ <- 19;
+
+# table of a slot: data pointer, rows, row size (24 bytes each)
+$fn: transcode_slot_data(ptr v, int64 slot) -> ptr { $ret unified_rd(v, TRANSCODE_V_TABLES + slot * 24) as ptr; }
+$fn: transcode_slot_rows(ptr v, int64 slot) -> int64 { $ret unified_rd(v, TRANSCODE_V_TABLES + slot * 24 + 8); }
+$fn: transcode_slot_row_size(ptr v, int64 slot) -> int64 { $ret unified_rd(v, TRANSCODE_V_TABLES + slot * 24 + 16); }
+
+# the rows of every slot, the chunks joined when a table has more than one
+$fn: transcode_open(ptr v, ptr data, int64 len) -> void {
+    $var: ptr w <- unified_rd(v, TRANSCODE_V_STATE) as ptr;
+    $var: int64 count <- unified_get(data, 40, 4);
+    $var: int64 table_dir <- unified_get(data, 56, 8);
+    $var: int64 chunk_dir <- unified_get(data, 72, 8);
+    $if (count < UNIFIED_SLOTS) { transcode_fail(w, TRANSCODE_ERR_TABLE); $ret; }
+    $var: int64 slot <- 0;
+    $while (slot < count && slot < TRANSCODE_SLOTS_READ && transcode_ok(w)) {
+        $var: ptr rec <- data + table_dir + slot * UNIFIED_TABLE_RECORD;
+        $var: int64 rows <- unified_get(rec, 16, 8);
+        $var: int64 row_size <- unified_get(rec, 40, 4);
+        $var: int64 nchunks <- unified_get(rec, 52, 4);
+        $var: int64 first <- unified_get(rec, 56, 4);
+        $var: int64 bytes <- unified_get(rec, 80, 8);
+        $var: ptr at <- 0 as ptr;
+        $if (nchunks == 1) { at <- data + unified_get(data + chunk_dir + first * UNIFIED_CHUNK_RECORD, 32, 8); }
+        $else { $if (nchunks > 1) {
+            at <- transcode_alloc(w, bytes + 8);
+            $var: int64 got <- 0;
+            $var: int64 c <- 0;
+            $while (c < nchunks) {
+                $var: ptr ch <- data + chunk_dir + (first + c) * UNIFIED_CHUNK_RECORD;
+                unified_copy(at + got, data + unified_get(ch, 32, 8), unified_get(ch, 48, 8));
+                got <- got + unified_get(ch, 48, 8);
+                c <- c + 1;
+            }
+        } }
+        unified_wr(v, TRANSCODE_V_TABLES + slot * 24, at as int64);
+        unified_wr(v, TRANSCODE_V_TABLES + slot * 24 + 8, rows);
+        unified_wr(v, TRANSCODE_V_TABLES + slot * 24 + 16, row_size);
+        slot <- slot + 1;
+    }
+}
+
+# room for n more bytes of output
+$fn: transcode_room(ptr v, int64 n) -> bool {
+    $if (unified_rd(v, TRANSCODE_V_POS) + n + 32 > unified_rd(v, TRANSCODE_V_CAP)) {
+        transcode_fail(unified_rd(v, TRANSCODE_V_STATE) as ptr, UNIFIED_ERR_CAPACITY);
+        $ret false;
+    }
+    $ret true;
+}
+
+$fn: transcode_emit_uleb(ptr v, int64 x) -> void {
+    $if (!transcode_room(v, 16)) { $ret; }
+    unified_wr(v, TRANSCODE_V_POS, transcode_put_uleb((unified_rd(v, TRANSCODE_V_OUT) as ptr), unified_rd(v, TRANSCODE_V_POS), x));
+}
+
+$fn: transcode_emit_sleb(ptr v, int64 x) -> void {
+    $if (!transcode_room(v, 16)) { $ret; }
+    unified_wr(v, TRANSCODE_V_POS, transcode_put_sleb((unified_rd(v, TRANSCODE_V_OUT) as ptr), unified_rd(v, TRANSCODE_V_POS), x));
+}
+
+$fn: transcode_emit_byte(ptr v, int64 x) -> void {
+    $if (!transcode_room(v, 4)) { $ret; }
+    store_u8((unified_rd(v, TRANSCODE_V_OUT) as ptr) + unified_rd(v, TRANSCODE_V_POS), x as uint8);
+    unified_wr(v, TRANSCODE_V_POS, unified_rd(v, TRANSCODE_V_POS) + 1);
+}
+
+$fn: transcode_emit_bytes(ptr v, ptr src, int64 n) -> void {
+    $if (n < 0 || !transcode_room(v, n)) { $ret; }
+    unified_copy((unified_rd(v, TRANSCODE_V_OUT) as ptr) + unified_rd(v, TRANSCODE_V_POS), src, n);
+    unified_wr(v, TRANSCODE_V_POS, unified_rd(v, TRANSCODE_V_POS) + n);
+}
+
+# the section list: a section is closed by the position it started at
+$fn: transcode_begin(ptr v, int64 kind) -> void {
+    $var: ptr s <- unified_rd(v, TRANSCODE_V_SECTIONS) as ptr;
+    $var: int64 n <- unified_rd(v, TRANSCODE_V_COUNT);
+    unified_wr(s, n * 24, kind);
+    unified_wr(s, n * 24 + 8, unified_rd(v, TRANSCODE_V_POS));
+}
+
+$fn: transcode_end(ptr v) -> void {
+    $var: ptr s <- unified_rd(v, TRANSCODE_V_SECTIONS) as ptr;
+    $var: int64 n <- unified_rd(v, TRANSCODE_V_COUNT);
+    $var: int64 start <- unified_rd(s, n * 24 + 8);
+    unified_wr(s, n * 24 + 16, unified_rd(v, TRANSCODE_V_POS) - start);
+    unified_wr(s, n * 24 + 8, (unified_rd(v, TRANSCODE_V_OUT) as ptr as int64) + start);
+    unified_wr(v, TRANSCODE_V_COUNT, n + 1);
+}
+
+# a row of a slot, checked against the row size the table has to carry
+$fn: transcode_expect(ptr v, int64 slot, int64 row_size) -> void {
+    $if (transcode_slot_row_size(v, slot) != row_size) { transcode_fail(unified_rd(v, TRANSCODE_V_STATE) as ptr, TRANSCODE_ERR_TABLE); }
+}
+
+$fn: transcode_row_at(ptr v, int64 slot, int64 i) -> ptr {
+    $ret transcode_slot_data(v, slot) + i * transcode_slot_row_size(v, slot);
+}
+
+$fn: transcode_unmeta(ptr v) -> int64 {
+    $var: ptr w <- unified_rd(v, TRANSCODE_V_STATE) as ptr;
+    transcode_expect(v, 0, 32);
+    $if (transcode_slot_rows(v, 0) != 1 || !transcode_ok(w)) { transcode_fail(w, TRANSCODE_ERR_TABLE); $ret 0; }
+    $var: ptr g <- transcode_row_at(v, 0, 0);
+    $var: int64 rest <- unified_get(g, 14, 1);
+    $var: int64 pof <- unified_get(g, 8, 1) | ((rest & 7) <&s 2) | (unified_get(g, 9, 1) <&s 5) | (((rest >&s 3) & 1) <&s 7);
+    transcode_begin(v, 1);
+    transcode_emit_uleb(v, unified_get(g, 0, 2));
+    transcode_emit_uleb(v, unified_get(g, 2, 2));
+    transcode_emit_uleb(v, unified_get(g, 4, 2));
+    transcode_emit_byte(v, pof);
+    transcode_emit_uleb(v, unified_get(g, 10, 2));
+    transcode_emit_uleb(v, unified_get(g, 12, 2));
+    transcode_emit_uleb(v, unified_get(g, 16, 4));
+    transcode_end(v);
+    $ret unified_get(g, 20, 4);
+}
+
+$fn: transcode_unimports(ptr v) -> void {
+    transcode_expect(v, 1, 48);
+    transcode_expect(v, 4, 24);
+    $var: int64 nmod <- transcode_slot_rows(v, 1);
+    $var: int64 nimp <- transcode_slot_rows(v, 4);
+    transcode_begin(v, 2);
+    transcode_emit_uleb(v, nmod);
+    $var: int64 mi <- 0;
+    $while (mi < nmod && transcode_ok(unified_rd(v, TRANSCODE_V_STATE) as ptr)) {
+        $var: ptr row <- transcode_row_at(v, 1, mi);
+        $var: int64 idlen <- unified_get(row, 36, 4);
+        $if (idlen > 32) { transcode_fail(unified_rd(v, TRANSCODE_V_STATE) as ptr, TRANSCODE_ERR_FIELD); $ret; }
+        transcode_emit_byte(v, unified_get(row, 32, 4));
+        transcode_emit_bytes(v, row, idlen);
+        transcode_emit_uleb(v, unified_get(row, 40, 4));
+        $var: int64 first <- 1;
+        $var: int64 prev <- 0;
+        $var: int64 i <- 0;
+        $while (i < nimp) {
+            $var: ptr imp <- transcode_row_at(v, 4, i);
+            $if (unified_get(imp, 4, 4) == mi) {
+                $var: int64 o <- unified_get(imp, 8, 4);
+                $if (first == 1) { transcode_emit_uleb(v, o); } $else { transcode_emit_uleb(v, o - prev - 1); }
+                prev <- o;
+                first <- 0;
+            }
+            i <- i + 1;
+        }
+        mi <- mi + 1;
+    }
+    transcode_end(v);
+}
+
+$fn: transcode_untypes(ptr v) -> void {
+    $var: ptr w <- unified_rd(v, TRANSCODE_V_STATE) as ptr;
+    transcode_expect(v, 2, 16);
+    transcode_expect(v, 9, 4);
+    $var: int64 nt <- transcode_slot_rows(v, 2);
+    $var: int64 refs_n <- transcode_slot_rows(v, 9);
+    $var: ptr gra <- transcode_slot_data(v, 9);
+    transcode_begin(v, 3);
+    transcode_emit_uleb(v, nt);
+    $var: int64 i <- 0;
+    $while (i < nt && transcode_ok(w)) {
+        $var: ptr row <- transcode_row_at(v, 2, i);
+        $var: int64 tag <- unified_get(row, 0, 1);
+        $var: int64 fl <- unified_get(row, 1, 1);
+        $var: int64 aux <- unified_get(row, 4, 4);
+        $var: int64 first <- unified_get(row, 8, 4);
+        $var: int64 cnt <- unified_get(row, 12, 4);
+        $if (first + cnt > refs_n) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+        transcode_emit_byte(v, tag);
+        $var: int64 k <- 0;
+        $if (tag == 1) { transcode_emit_uleb(v, aux); }
+        $else { $if (tag == 2) { transcode_emit_byte(v, fl); }
+        $else { $if (tag == 3) { $if (cnt < 1) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; } transcode_emit_uleb(v, unified_get(gra, first * 4, 4)); transcode_emit_byte(v, fl); }
+        $else { $if (tag == 4 || tag == 5 || tag == 6) { $if (cnt < 1) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; } transcode_emit_uleb(v, unified_get(gra, first * 4, 4)); transcode_emit_uleb(v, aux); }
+        $else { $if (tag == 7) {
+            transcode_emit_byte(v, fl); transcode_emit_uleb(v, aux); transcode_emit_uleb(v, cnt);
+            $while (k < cnt) { transcode_emit_uleb(v, unified_get(gra, (first + k) * 4, 4)); k <- k + 1; }
+        }
+        $else { $if (tag == 8) { $if (cnt < 1) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; } transcode_emit_uleb(v, unified_get(gra, first * 4, 4)); }
+        $else { $if (tag == 9 || tag == 10 || tag == 14) { }
+        $else { $if (tag == 11 || tag == 12) {
+            transcode_emit_uleb(v, aux);
+            $while (k < cnt) { transcode_emit_uleb(v, unified_get(gra, (first + k) * 4, 4)); k <- k + 1; }
+        }
+        $else { $if (tag == 15) {
+            $if (cnt < 1) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+            transcode_emit_sleb(v, unified_get(gra, first * 4, 4) - 1);
+            transcode_emit_uleb(v, aux);
+            transcode_emit_uleb(v, cnt - 1);
+            k <- 1;
+            $while (k < cnt) { transcode_emit_uleb(v, unified_get(gra, (first + k) * 4, 4)); k <- k + 1; }
+        }
+        $else { $if (tag == 13) {
+            transcode_emit_uleb(v, aux); transcode_emit_uleb(v, cnt);
+            $while (k < cnt) { transcode_emit_uleb(v, unified_get(gra, (first + k) * 4, 4)); k <- k + 1; }
+        }
+        $else { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; } } } } } } } } } }
+        i <- i + 1;
+    }
+    transcode_end(v);
+}
+
+$fn: transcode_unconstants(ptr v) -> void {
+    $var: ptr w <- unified_rd(v, TRANSCODE_V_STATE) as ptr;
+    transcode_expect(v, 3, 24);
+    transcode_expect(v, 9, 4);
+    transcode_expect(v, 10, 1);
+    $var: int64 n <- transcode_slot_rows(v, 3);
+    $var: ptr gra <- transcode_slot_data(v, 9);
+    $var: ptr gbh <- transcode_slot_data(v, 10);
+    $var: int64 refs_n <- transcode_slot_rows(v, 9);
+    $var: int64 bytes_n <- transcode_slot_rows(v, 10);
+    transcode_begin(v, 4);
+    transcode_emit_uleb(v, n);
+    $var: int64 i <- 0;
+    $while (i < n && transcode_ok(w)) {
+        $var: ptr row <- transcode_row_at(v, 3, i);
+        $var: int64 kind <- unified_get(row, 0, 1);
+        $var: int64 ty <- unified_get(row, 4, 4);
+        $var: int64 val <- unified_get(row, 8, 8);
+        $var: int64 aux <- unified_get(row, 16, 8);
+        transcode_emit_byte(v, kind);
+        $if (kind == 0) { transcode_emit_uleb(v, ty); transcode_emit_sleb(v, val); }
+        $else { $if (kind == 1) {
+            $if (val < 0 || aux < 0 || val + aux > bytes_n) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+            transcode_emit_uleb(v, ty); transcode_emit_bytes(v, gbh + val, aux);
+        }
+        $else { $if (kind == 2) { transcode_emit_uleb(v, val); transcode_emit_uleb(v, aux); }
+        $else { $if (kind == 3) { transcode_emit_uleb(v, ty); }
+        $else { $if (kind == 4) {
+            $if (val < 0 || aux < 0 || val + aux > refs_n) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+            transcode_emit_uleb(v, ty); transcode_emit_uleb(v, aux);
+            $var: int64 k <- 0;
+            $while (k < aux) { transcode_emit_uleb(v, unified_get(gra, (val + k) * 4, 4)); k <- k + 1; }
+        }
+        $else { $if (kind == 5) {
+            $if (val < 0 || aux < 0 || val + aux > bytes_n) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+            transcode_emit_uleb(v, ty); transcode_emit_uleb(v, aux); transcode_emit_bytes(v, gbh + val, aux);
+        }
+        $else { $if (kind == 6) { transcode_emit_uleb(v, ty); transcode_emit_uleb(v, val); }
+        $else { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; } } } } } } }
+        i <- i + 1;
+    }
+    transcode_end(v);
+}
+
+$fn: transcode_undata(ptr v) -> void {
+    $var: ptr w <- unified_rd(v, TRANSCODE_V_STATE) as ptr;
+    transcode_expect(v, 16, 32);
+    transcode_expect(v, 17, 24);
+    transcode_expect(v, 10, 1);
+    $var: int64 n <- transcode_slot_rows(v, 16);
+    $var: int64 nrel_rows <- transcode_slot_rows(v, 17);
+    $var: ptr gbh <- transcode_slot_data(v, 10);
+    $var: int64 bytes_n <- transcode_slot_rows(v, 10);
+    transcode_begin(v, 5);
+    transcode_emit_uleb(v, n);
+    $var: int64 i <- 0;
+    $while (i < n && transcode_ok(w)) {
+        $var: ptr row <- transcode_row_at(v, 16, i);
+        $var: int64 fl <- unified_get(row, 0, 1);
+        $var: int64 size <- unified_get(row, 4, 4);
+        $var: int64 off <- unified_get(row, 8, 8);
+        $var: int64 first <- unified_get(row, 16, 4);
+        $var: int64 nrel <- unified_get(row, 20, 4);
+        $if (off < 0 || off + size > bytes_n || first + nrel > nrel_rows) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+        transcode_emit_byte(v, fl);
+        transcode_emit_byte(v, unified_get(row, 1, 1));
+        transcode_emit_uleb(v, size);
+        transcode_emit_bytes(v, gbh + off, size);
+        $if ((fl & 2) != 0) {
+            transcode_emit_uleb(v, nrel);
+            $var: int64 k <- 0;
+            $while (k < nrel && transcode_ok(w)) {
+                $var: ptr rr <- transcode_row_at(v, 17, first + k);
+                $var: int64 tgt <- unified_get(rr, 0, 1);
+                transcode_emit_uleb(v, unified_get(rr, 4, 4));
+                transcode_emit_byte(v, tgt);
+                transcode_emit_uleb(v, unified_get(rr, 8, 8));
+                $if (tgt == 0) { transcode_emit_uleb(v, unified_get(rr, 16, 8)); }
+                k <- k + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    transcode_end(v);
+}
+
+# ENTY: the import rows, then the local rows by entity uid
+$fn: transcode_unentities(ptr v) -> void {
+    $var: ptr w <- unified_rd(v, TRANSCODE_V_STATE) as ptr;
+    transcode_expect(v, 4, 24);
+    transcode_expect(v, 5, 32);
+    transcode_expect(v, 6, 32);
+    $var: int64 nimp <- transcode_slot_rows(v, 4);
+    $var: int64 nvar <- transcode_slot_rows(v, 5);
+    $var: int64 nfun <- transcode_slot_rows(v, 6);
+    transcode_begin(v, 6);
+    transcode_emit_uleb(v, nimp + nvar + nfun);
+    $var: int64 i <- 0;
+    $while (i < nimp && transcode_ok(w)) {
+        $var: ptr row <- transcode_row_at(v, 4, i);
+        $var: int64 kind <- unified_get(row, 0, 1);
+        $var: int64 ext <- unified_get(row, 16, 4);
+        $var: int64 b0 <- kind;
+        $if (ext != 0) { b0 <- b0 | 32; }
+        transcode_emit_byte(v, b0);
+        transcode_emit_uleb(v, unified_get(row, 12, 4));
+        $if (kind == 10) { transcode_emit_byte(v, unified_get(row, 2, 1)); }
+        $if (ext != 0) { transcode_emit_uleb(v, ext); }
+        i <- i + 1;
+    }
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $while (a + b < nvar + nfun && transcode_ok(w)) {
+        $var: ptr rv <- 0 as ptr;
+        $var: int64 use_var <- 0;
+        $if (b >= nfun) { use_var <- 1; }
+        $else { $if (a < nvar) {
+            $if (unified_get(transcode_row_at(v, 5, a), 4, 4) < unified_get(transcode_row_at(v, 6, b), 4, 4)) { use_var <- 1; }
+        } }
+        $var: ptr row2 <- 0 as ptr;
+        $if (use_var == 1) { row2 <- transcode_row_at(v, 5, a); a <- a + 1; } $else { row2 <- transcode_row_at(v, 6, b); b <- b + 1; }
+        $var: int64 kind2 <- unified_get(row2, 0, 1);
+        $var: int64 ext2 <- unified_get(row2, 12, 4);
+        $var: int64 b1 <- kind2 | (unified_get(row2, 1, 1) <&s 4);
+        $if (ext2 != 0) { b1 <- b1 | 32; }
+        transcode_emit_byte(v, b1);
+        transcode_emit_uleb(v, unified_get(row2, 8, 4));
+        $if (ext2 != 0) { transcode_emit_uleb(v, ext2); }
+        $if (kind2 == 1) {
+            $if ((ext2 & 32) != 0) { transcode_emit_uleb(v, unified_get(row2, 16, 4)); }
+            $if ((ext2 & 64) != 0) { transcode_emit_uleb(v, unified_get(row2, 20, 4)); }
+        }
+    }
+    transcode_end(v);
+}
+
+# ---- the operation stream back: chunks to shape numbers, shapes to operations, operations to function bodies
+$const: int64 TRANSCODE_S_WORDS <- 0;
+$const: int64 TRANSCODE_S_NWORDS <- 8;
+$const: int64 TRANSCODE_S_ITEM_CLASS <- 16;
+$const: int64 TRANSCODE_S_ITEM_VALUE <- 24;
+$const: int64 TRANSCODE_S_ITEM_EXTRA <- 32;
+$const: int64 TRANSCODE_S_NITEMS <- 40;
+$const: int64 TRANSCODE_S_SHAPE_WORD <- 48;
+$const: int64 TRANSCODE_S_SHAPE_START <- 56;
+$const: int64 TRANSCODE_S_SHAPE_LENGTH <- 64;
+$const: int64 TRANSCODE_S_SHAPE_NUMS <- 72;
+$const: int64 TRANSCODE_S_NSHAPES <- 80;
+$const: int64 TRANSCODE_S_OPS <- 88;
+$const: int64 TRANSCODE_S_NOPS <- 96;
+$const: int64 TRANSCODE_S_SIZE <- 128;
+
+# the items of GDK
+$fn: transcode_read_items(ptr v, ptr s) -> void {
+    $var: ptr w <- unified_rd(v, TRANSCODE_V_STATE) as ptr;
+    $var: int64 len <- transcode_slot_rows(v, 13);
+    transcode_expect(v, 13, 1);
+    unified_wr(s, TRANSCODE_S_ITEM_CLASS, transcode_alloc(w, (len + 1) * 8) as int64);
+    unified_wr(s, TRANSCODE_S_ITEM_VALUE, transcode_alloc(w, (len + 1) * 8) as int64);
+    unified_wr(s, TRANSCODE_S_ITEM_EXTRA, transcode_alloc(w, (len + 1) * 8) as int64);
+    $var: ptr r <- transcode_alloc(w, 32);
+    transcode_reader(r, w, transcode_slot_data(v, 13), len);
+    $var: int64 n <- 0;
+    $while (transcode_left(r) > 0 && transcode_ok(w)) {
+        $var: int64 cls <- transcode_byte(r);
+        $var: int64 val <- transcode_uleb64(r);
+        $var: int64 extra <- 0;
+        $if (cls == TRANSCODE_ITEM_RAW) { extra <- transcode_byte(r); }
+        $if (cls < 1 || cls > 8) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+        unified_wr(unified_rd(s, TRANSCODE_S_ITEM_CLASS) as ptr, n * 8, cls);
+        unified_wr(unified_rd(s, TRANSCODE_S_ITEM_VALUE) as ptr, n * 8, val);
+        unified_wr(unified_rd(s, TRANSCODE_S_ITEM_EXTRA) as ptr, n * 8, extra);
+        n <- n + 1;
+    }
+    unified_wr(s, TRANSCODE_S_NITEMS, n);
+}
+
+# an unsigned number of up to 64 bits (an item's signed value is kept as its two's complement)
+$fn: transcode_uleb64(ptr r) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 shift <- 0;
+    $loop {
+        $if (unified_rd(r, 8) >= unified_rd(r, 16) || shift > 63) { transcode_fail(unified_rd(r, 24) as ptr, TRANSCODE_ERR_NUMBER); $ret 0; }
+        $var: int64 c <- transcode_byte(r);
+        $if (shift < 63) { v <- v | ((c & 127) <&s shift); }
+        $else { v <- v | ((c & 1) <&s 63); }
+        shift <- shift + 7;
+        $if ((c & 128) == 0) { $ret v; }
+    }
+}
+
+# the words of GOW and the shapes of GSH
+$fn: transcode_read_shapes(ptr v, ptr s) -> void {
+    $var: ptr w <- unified_rd(v, TRANSCODE_V_STATE) as ptr;
+    transcode_expect(v, 12, 8);
+    transcode_expect(v, 14, 1);
+    unified_wr(s, TRANSCODE_S_WORDS, transcode_slot_data(v, 12) as int64);
+    unified_wr(s, TRANSCODE_S_NWORDS, transcode_slot_rows(v, 12));
+    $var: int64 len <- transcode_slot_rows(v, 14);
+    unified_wr(s, TRANSCODE_S_SHAPE_WORD, transcode_alloc(w, (len + 1) * 8) as int64);
+    unified_wr(s, TRANSCODE_S_SHAPE_START, transcode_alloc(w, (len + 1) * 8) as int64);
+    unified_wr(s, TRANSCODE_S_SHAPE_LENGTH, transcode_alloc(w, (len + 1) * 8) as int64);
+    unified_wr(s, TRANSCODE_S_SHAPE_NUMS, transcode_alloc(w, (len + 1) * 8) as int64);
+    $var: ptr r <- transcode_alloc(w, 32);
+    transcode_reader(r, w, transcode_slot_data(v, 14), len);
+    $var: int64 n <- 0;
+    $var: int64 used <- 0;
+    $while (transcode_left(r) > 0 && transcode_ok(w)) {
+        $var: int64 wi <- transcode_uleb(r);
+        $var: int64 cnt <- transcode_uleb(r);
+        $if (wi >= unified_rd(s, TRANSCODE_S_NWORDS) || cnt > transcode_left(r)) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+        unified_wr(unified_rd(s, TRANSCODE_S_SHAPE_WORD) as ptr, n * 8, wi);
+        unified_wr(unified_rd(s, TRANSCODE_S_SHAPE_START) as ptr, n * 8, used);
+        unified_wr(unified_rd(s, TRANSCODE_S_SHAPE_LENGTH) as ptr, n * 8, cnt);
+        $var: int64 k <- 0;
+        $while (k < cnt && transcode_ok(w)) {
+            unified_wr(unified_rd(s, TRANSCODE_S_SHAPE_NUMS) as ptr, (used + k) * 8, transcode_uleb(r));
+            k <- k + 1;
+        }
+        used <- used + cnt;
+        n <- n + 1;
+    }
+    unified_wr(s, TRANSCODE_S_NSHAPES, n);
+}
+
+# every chunk of GOT: the shape number of each operation, in order
+$fn: transcode_read_operations(ptr v, ptr s) -> void {
+    $var: ptr w <- unified_rd(v, TRANSCODE_V_STATE) as ptr;
+    $var: ptr data <- unified_rd(v, TRANSCODE_V_DATA) as ptr;
+    $var: ptr rec <- data + unified_get(data, 56, 8) + 7 * UNIFIED_TABLE_RECORD;
+    $var: int64 nchunks <- unified_get(rec, 52, 4);
+    $var: int64 first <- unified_get(rec, 56, 4);
+    $var: int64 rows <- unified_get(rec, 16, 8);
+    $var: int64 wide <- 0;
+    $if (unified_get(rec, 13, 1) == 3) { wide <- 1; }
+    $var: ptr ops <- transcode_alloc(w, (rows + 1) * 8);
+    unified_wr(s, TRANSCODE_S_OPS, ops as int64);
+    $var: int64 at <- 0;
+    $var: int64 c <- 0;
+    $while (c < nchunks && transcode_ok(w)) {
+        $var: ptr ch <- data + unified_get(data, 72, 8) + (first + c) * UNIFIED_CHUNK_RECORD;
+        $var: ptr buf <- data + unified_get(ch, 32, 8);
+        $var: int64 raw <- unified_get(ch, 48, 8);
+        $var: int64 n <- unified_get(buf, 0, 4);
+        $var: int64 nt <- unified_get(buf, 4, 2);
+        $var: int64 nesc <- unified_get(buf, 8, 4);
+        $var: int64 flags <- unified_get(buf, 12, 4);
+        $var: int64 width <- 2;
+        $if ((flags & 1) != 0) { width <- 3; }
+        $if (raw < 24 || (flags & 1) != wide || n != unified_get(ch, 16, 4) || at + n > rows) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+        $var: int64 local_at <- 24;
+        $var: int64 index_at <- local_at + unified_align_up(nt * width, 8);
+        $var: int64 full_at <- index_at + unified_align_up(n, 8);
+        $var: int64 bits_at <- full_at + unified_align_up(nesc * width, 8);
+        $var: int64 end <- bits_at + ((n + 63) // 64) * 8 + unified_align_up(((n + 255) // 256) * 4, 8);
+        $if (end > raw || nt > 254) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+        $var: int64 seen <- 0;
+        $var: int64 i <- 0;
+        $while (i < n) {
+            $var: int64 b <- unified_byte(buf + index_at + i);
+            $var: int64 sid <- 0;
+            $if (b < 255) {
+                $if (b >= nt) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+                sid <- unified_get(buf, local_at + b * width, width);
+            }
+            $else {
+                $if (seen >= nesc) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+                sid <- unified_get(buf, full_at + seen * width, width);
+                seen <- seen + 1;
+            }
+            $if (sid >= unified_rd(s, TRANSCODE_S_NSHAPES)) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+            unified_wr(ops, (at + i) * 8, sid);
+            i <- i + 1;
+        }
+        $if (seen != nesc) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+        at <- at + n;
+        c <- c + 1;
+    }
+    $if (at != rows) { transcode_fail(w, TRANSCODE_ERR_FIELD); }
+    unified_wr(s, TRANSCODE_S_NOPS, at);
+}
+
+# the n bytes of the number x, little endian, onto the output
+$fn: transcode_emit_le(ptr v, int64 x, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) { transcode_emit_byte(v, (x >&s (8 * i)) & 255); i <- i + 1; }
+}
+
+# one operation of version 2 from its shape
+$fn: transcode_operation(ptr v, ptr s, int64 shape) -> void {
+    $var: ptr w <- unified_rd(v, TRANSCODE_V_STATE) as ptr;
+    $var: ptr nums <- unified_rd(s, TRANSCODE_S_SHAPE_NUMS) as ptr;
+    $var: int64 start <- unified_rd(unified_rd(s, TRANSCODE_S_SHAPE_START) as ptr, shape * 8);
+    $var: int64 len <- unified_rd(unified_rd(s, TRANSCODE_S_SHAPE_LENGTH) as ptr, shape * 8);
+    $var: int64 word <- unified_rd(unified_rd(s, TRANSCODE_S_WORDS) as ptr, unified_rd(unified_rd(s, TRANSCODE_S_SHAPE_WORD) as ptr, shape * 8) * 8);
+    transcode_emit_byte(v, word & 255);
+    $var: int64 i <- 0;
+    $while (i < len && transcode_ok(w)) {
+        $var: int64 num <- unified_rd(nums, (start + i) * 8);
+        $var: int64 k <- num & 3;
+        $var: int64 x <- num >&s 2;
+        i <- i + 1;
+        $if (k == TRANSCODE_KIND_VALUE) { transcode_emit_uleb(v, x); }
+        $else { $if (k == TRANSCODE_KIND_EDGE) {
+            $var: int64 has <- (x >&s 19) & 1;
+            $var: int64 na <- x & 524287;
+            transcode_emit_uleb(v, ((x >&s 20) <&s 1) | has);
+            $if (has != 0) {
+                transcode_emit_uleb(v, na);
+                $if (i + na > len) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+                $var: int64 a <- 0;
+                $while (a < na) { transcode_emit_uleb(v, unified_rd(nums, (start + i) * 8) >&s 2); i <- i + 1; a <- a + 1; }
+            }
+        }
+        $else { $if (k == TRANSCODE_KIND_ITEM) {
+            $if (x >= unified_rd(s, TRANSCODE_S_NITEMS)) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+            $var: int64 cls <- unified_rd(unified_rd(s, TRANSCODE_S_ITEM_CLASS) as ptr, x * 8);
+            $var: int64 val <- unified_rd(unified_rd(s, TRANSCODE_S_ITEM_VALUE) as ptr, x * 8);
+            $var: int64 extra <- unified_rd(unified_rd(s, TRANSCODE_S_ITEM_EXTRA) as ptr, x * 8);
+            $if (cls == TRANSCODE_ITEM_SIGNED) { transcode_emit_sleb(v, val); }
+            $else { $if (cls == TRANSCODE_ITEM_BYTE) { transcode_emit_byte(v, val); }
+            $else { $if (cls == TRANSCODE_ITEM_RAW) {
+                $if (extra > 16) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+                $var: int64 low <- extra;
+                $if (low > 8) { low <- 8; }
+                transcode_emit_le(v, val, low);
+                $if (extra > 8) {
+                    $if (i >= len || (unified_rd(nums, (start + i) * 8) & 3) != TRANSCODE_KIND_ITEM) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+                    $var: int64 hx <- unified_rd(nums, (start + i) * 8) >&s 2;
+                    i <- i + 1;
+                    $if (hx >= unified_rd(s, TRANSCODE_S_NITEMS)) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+                    transcode_emit_le(v, unified_rd(unified_rd(s, TRANSCODE_S_ITEM_VALUE) as ptr, hx * 8), extra - 8);
+                }
+            }
+            $else { transcode_emit_uleb(v, val); } } }
+        }
+        $else { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; } } }
+    }
+}
+
+# FLOW: the kind 0 rows of GFT in order, each with the operations it names
+$fn: transcode_unflow(ptr v) -> void {
+    $var: ptr w <- unified_rd(v, TRANSCODE_V_STATE) as ptr;
+    $var: ptr s <- transcode_alloc(w, TRANSCODE_S_SIZE);
+    transcode_read_items(v, s);
+    transcode_read_shapes(v, s);
+    $if (!transcode_ok(w)) { $ret; }
+    transcode_read_operations(v, s);
+    $if (!transcode_ok(w)) { $ret; }
+    $var: int64 nfun <- transcode_slot_rows(v, 6);
+    $var: ptr ops <- unified_rd(s, TRANSCODE_S_OPS) as ptr;
+    transcode_begin(v, 10);
+    $var: ptr out <- unified_rd(v, TRANSCODE_V_OUT) as ptr;
+    $var: int64 i <- 0;
+    $while (i < nfun && transcode_ok(w)) {
+        $var: ptr row <- transcode_row_at(v, 6, i);
+        $if (unified_get(row, 0, 1) == 0) {
+            $var: int64 first <- unified_get(row, 16, 4);
+            $var: int64 cnt <- unified_get(row, 20, 4);
+            $if (first < 1 || first - 1 + cnt > unified_rd(s, TRANSCODE_S_NOPS)) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret; }
+            # the body goes after a gap of ten bytes, then the length in front of it, and the body moves down
+            $if (!transcode_room(v, 16)) { $ret; }
+            $var: int64 at <- unified_rd(v, TRANSCODE_V_POS);
+            unified_wr(v, TRANSCODE_V_POS, at + 10);
+            $var: int64 k <- 0;
+            $while (k < cnt && transcode_ok(w)) { transcode_operation(v, s, unified_rd(ops, (first - 1 + k) * 8)); k <- k + 1; }
+            $var: int64 size <- unified_rd(v, TRANSCODE_V_POS) - at - 10;
+            $var: int64 head <- transcode_put_uleb(out, at, size) - at;
+            unified_copy(out + at + head, out + at + 10, size);
+            unified_wr(v, TRANSCODE_V_POS, at + head + size);
+        }
+        i <- i + 1;
+    }
+    transcode_end(v);
+}
+
+# the bytes of work area that transcode_to_sections needs for a container of len bytes
+$fn: transcode_unwork_size(int64 len) -> int64 { $ret len * 100 + 1048576; }
+
+# Reads a container of major 3 and writes the sections of version 2 into out (one after another); sections_out receives 24 byte entries
+# (kind, pointer, length) and head_out two words: the flags and the required features. Answers the number of sections, or the negative of
+# an error code. The hashes of the container are not checked here (unified_verify does that).
+$fn: transcode_to_sections(ptr data, int64 len, ptr out, int64 cap, ptr sections_out, ptr head_out, ptr work, int64 work_size) -> int64 {
+    $if (work_size < transcode_unwork_size(len) || len < 0) { $ret 0 - UNIFIED_ERR_CAPACITY; }
+    $var: ptr w <- work;
+    transcode_state_start(w, (work as int64 + TRANSCODE_STATE_SIZE) as ptr, work_size - TRANSCODE_STATE_SIZE);
+    $var: ptr st <- transcode_alloc(w, UNIFIED_SCRATCH + 64);
+    $var: int64 bad <- unified_check(data, len, st);
+    $if (bad != 0) { $ret 0 - bad; }
+    $var: ptr v <- transcode_alloc(w, TRANSCODE_V_SIZE);
+    unified_wr(v, TRANSCODE_V_DATA, data as int64);
+    unified_wr(v, TRANSCODE_V_LENGTH, len);
+    unified_wr(v, TRANSCODE_V_STATE, w as int64);
+    unified_wr(v, TRANSCODE_V_OUT, out as int64);
+    unified_wr(v, TRANSCODE_V_CAP, cap);
+    unified_wr(v, TRANSCODE_V_SECTIONS, sections_out as int64);
+    transcode_open(v, data, len);
+    $if (!transcode_ok(w)) { $ret 0 - unified_rd(w, 0); }
+    $var: int64 flags <- transcode_unmeta(v);
+    transcode_unimports(v);
+    transcode_untypes(v);
+    transcode_unconstants(v);
+    transcode_undata(v);
+    transcode_unentities(v);
+    $if (transcode_ok(w) && transcode_slot_rows(v, 7) > 0) { transcode_unflow(v); }
+    $var: int64 tables <- unified_get(data, 40, 4);
+    $if (transcode_ok(w) && tables > UNIFIED_SLOTS) {
+        $var: ptr rec <- data + unified_get(data, 56, 8) + UNIFIED_SLOTS * UNIFIED_TABLE_RECORD;
+        $if (unified_get(rec, 0, 8) != unified_kind(1, 11)) { transcode_fail(w, TRANSCODE_ERR_TABLE); }
+        $else {
+            transcode_begin(v, 12);
+            transcode_emit_bytes(v, transcode_slot_data(v, UNIFIED_SLOTS), transcode_slot_rows(v, UNIFIED_SLOTS));
+            transcode_end(v);
+        }
+    }
+    $if (!transcode_ok(w)) { $ret 0 - unified_rd(w, 0); }
+    unified_wr(head_out, 0, flags);
+    unified_wr(head_out, 8, unified_get(data, 16, 4));
+    $ret unified_rd(v, TRANSCODE_V_COUNT);
+}

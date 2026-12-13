@@ -580,7 +580,30 @@ def roundtrip(path):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "roundtrip":
+    if len(sys.argv) == 4 and sys.argv[1] == "to_unified":
+        try:
+            raw = open(sys.argv[2], "rb").read()
+            open(sys.argv[3], "wb").write(to_v3_full(tc.v2_sections(raw))[0])
+        except Refuse as e:
+            print("refused:", e)
+            sys.exit(1)
+    elif len(sys.argv) == 4 and sys.argv[1] == "same_sections":
+        a = tc.v2_sections(open(sys.argv[2], "rb").read())
+        b = tc.v2_sections(open(sys.argv[3], "rb").read())
+        if a["flags"] != b["flags"] or a["required"] != b["required"]:
+            print("flags or required features differ")
+            sys.exit(1)
+        if set(a["sections"]) != set(b["sections"]):
+            print("section kinds differ: %s and %s" % (sorted(a["sections"]), sorted(b["sections"])))
+            sys.exit(1)
+        for k in sorted(a["sections"]):
+            if a["sections"][k] != b["sections"][k]:
+                x, y = a["sections"][k], b["sections"][k]
+                at = next((i for i in range(min(len(x), len(y))) if x[i] != y[i]), min(len(x), len(y)))
+                print("section %d differs at byte %d (lengths %d and %d)" % (k, at, len(x), len(y)))
+                sys.exit(1)
+        print("same")
+    elif len(sys.argv) == 3 and sys.argv[1] == "roundtrip":
         try:
             print(roundtrip(sys.argv[2]))
         except Refuse as e:

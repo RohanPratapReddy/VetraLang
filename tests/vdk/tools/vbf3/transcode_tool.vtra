@@ -1,0 +1,145 @@
+# [$sync]: [$all]
+$lang: 6;
+# Test tool of the transcoder (pbc/shared/container/transcode.vtra), joined by transcode_run.sh with unified.vtra and transcode.vtra:
+#   to_unified <in> <out>      a version 2 container -> a container of major 3
+#   to_sections <in> <out>     a container of major 3 -> a version 2 container
+$fn: tool_map(int64 n) -> ptr { $var: int64 a <- $sys_call(9, 0, n, 3, 0x4022, 0 - 1, 0); $ret a as ptr; }
+$fn: tool_len(ptr s) -> int64 { $var: int64 n <- 0; $while (load_u8(s + n) != 0) { n <- n + 1; } $ret n; }
+$fn: tool_say(ptr s) -> void { $sys_write(1, s, tool_len(s)); }
+$fn: tool_read(ptr path, ptr buf, int64 cap) -> int64 {
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) { $ret 0 - 1; }
+    $var: int64 n <- 0;
+    $loop {
+        $var: int64 r <- $sys_read(fd, buf + n, cap - n);
+        $if (r <= 0) { $break; }
+        n <- n + r;
+    }
+    $sys_close(fd);
+    $ret n;
+}
+$fn: tool_write(ptr path, ptr data, int64 n) -> bool {
+    $var: int64 fd <- $sys_open(path, 577, 420);
+    $if (fd < 0) { $ret false; }
+    $var: int64 done <- 0;
+    $while (done < n) {
+        $var: int64 r <- $sys_write(fd, data + done, n - done);
+        $if (r <= 0) { $sys_close(fd); $ret false; }
+        done <- done + r;
+    }
+    $sys_close(fd);
+    $ret true;
+}
+$fn: tool_uleb(ptr b, ptr pos) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 s <- 0;
+    $loop {
+        $var: int64 p <- load_i64(pos);
+        $var: int64 c <- load_u8(b + p);
+        store_i64(pos, p + 1);
+        v <- v | ((c & 127) <&s s);
+        s <- s + 7;
+        $if ((c & 128) == 0) { $ret v; }
+    }
+    $ret v;
+}
+# the sections of a version 2 container: 24 byte entries into `sections`; header fields go to `head` (flags, required)
+$fn: tool_put_uleb(ptr b, int64 pos, int64 v) -> int64 {
+    $var: int64 x <- v;
+    $loop {
+        $var: int64 c <- x & 127;
+        x <- x >&s 7;
+        $if (x == 0) { store_u8(b + pos, c as uint8); $ret pos + 1; }
+        store_u8(b + pos, (c | 128) as uint8);
+        pos <- pos + 1;
+    }
+}
+$fn: tool_sections(ptr data, int64 n, ptr sections, ptr head) -> int64 {
+    $if (n < 96) { $ret 0 - 1; }
+    $var: int64 count <- unified_get(data, 28, 2);
+    store_i64(head, unified_get(data, 14, 2));
+    store_i64(head + 8, unified_get(data, 16, 4));
+    $var: ptr pos <- tool_map(16);
+    store_i64(pos, 96);
+    $var: ptr sizes <- tool_map(8 * (count + 1));
+    $var: int64 i <- 0;
+    $while (i < count) {
+        store_i64(sections + i * 24, tool_uleb(data, pos));
+        store_i64(pos, load_i64(pos) + 1);
+        store_i64(sizes + i * 8, tool_uleb(data, pos));
+        i <- i + 1;
+    }
+    $var: int64 at <- load_i64(pos);
+    i <- 0;
+    $while (i < count) {
+        store_i64(sections + i * 24 + 8, (data + at) as int64);
+        store_i64(sections + i * 24 + 16, load_i64(sizes + i * 8));
+        at <- at + load_i64(sizes + i * 8);
+        i <- i + 1;
+    }
+    $ret count;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (argc < 4) { tool_say("usage: tool to_unified|to_sections <in> <out>\n"); $ret 2; }
+    $var: ptr command <- (load_i64(argv + 8) as ptr);
+    $var: ptr in_path <- (load_i64(argv + 16) as ptr);
+    $var: ptr out_path <- (load_i64(argv + 24) as ptr);
+    $var: ptr data <- tool_map(1 <&s 27);
+    $var: int64 n <- tool_read(in_path, data, 1 <&s 27);
+    $if (n < 0) { tool_say("cannot read the file\n"); $ret 2; }
+    $var: ptr out <- tool_map(1 <&s 27);
+    $var: int64 length <- 0;
+    $if (load_u8(command + 3) == 117) {
+        $var: ptr sections <- tool_map(24 * 64);
+        $var: ptr head <- tool_map(16);
+        $var: int64 count <- tool_sections(data, n, sections, head);
+        $if (count < 0) { tool_say("not a version 2 container\n"); $ret 1; }
+        $var: int64 total <- 0;
+        $var: int64 i <- 0;
+        $while (i < count) { total <- total + load_i64(sections + i * 24 + 16); i <- i + 1; }
+        $var: int64 wsize <- transcode_work_size(total);
+        $var: ptr work <- tool_map(wsize);
+        length <- transcode_to_unified(sections, count, load_i64(head + 8), load_i64(head), out, 1 <&s 27, work, wsize);
+    }
+    $else {
+        $var: ptr sections <- tool_map(24 * 64);
+        $var: ptr head <- tool_map(16);
+        $var: ptr body <- tool_map(1 <&s 27);
+        $var: int64 wsize <- transcode_unwork_size(n);
+        $var: ptr work <- tool_map(wsize);
+        $var: int64 count <- transcode_to_sections(data, n, body, 1 <&s 27, sections, head, work, wsize);
+        $if (count <= 0) { tool_say("refused: "); tool_say(transcode_error_text(0 - count)); tool_say("\n"); $ret 1; }
+        # a version 2 container around the sections: header of 96 bytes (no hashes), the table, the sections
+        $var: ptr table <- tool_map(1024);
+        $var: int64 tl <- 0;
+        $var: int64 total <- 0;
+        $var: int64 i <- 0;
+        $while (i < count) {
+            tl <- tool_put_uleb(table, tl, load_i64(sections + i * 24));
+            store_u8(table + tl, 0);
+            tl <- tool_put_uleb(table, tl + 1, load_i64(sections + i * 24 + 16));
+            total <- total + load_i64(sections + i * 24 + 16);
+            i <- i + 1;
+        }
+        unified_put(out, 0, 0x0A1A0A0D46425689, 8);
+        unified_put(out, 8, 2, 2);
+        unified_put(out, 10, 0, 2);
+        unified_put(out, 12, 96, 2);
+        unified_put(out, 14, load_i64(head), 2);
+        unified_put(out, 16, load_i64(head + 8), 4);
+        unified_put(out, 24, 96 + tl + total, 4);
+        unified_put(out, 28, count, 2);
+        unified_copy(out + 96, table, tl);
+        $var: int64 at <- 96 + tl;
+        i <- 0;
+        $while (i < count) {
+            unified_copy(out + at, load_i64(sections + i * 24 + 8) as ptr, load_i64(sections + i * 24 + 16));
+            at <- at + load_i64(sections + i * 24 + 16);
+            i <- i + 1;
+        }
+        length <- at;
+    }
+    $if (length <= 0) { tool_say("refused: "); tool_say(transcode_error_text(0 - length)); tool_say("\n"); $ret 1; }
+    $if (!tool_write(out_path, out, length)) { tool_say("cannot write the file\n"); $ret 2; }
+    $ret 0;
+}
