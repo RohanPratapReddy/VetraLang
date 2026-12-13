@@ -22,6 +22,19 @@
 - The compiler reserves 8 GiB of virtual memory at start (`ARENA_VIRTUAL`); do not set `ulimit -v` below about 16 GB.
 - Last published fixpoint: language layer 243/243, ssa and python layers green, fuzz 500/0 (history in `notes/`; that note is removed with this page, the figure is from git history of 2026-12-05).
 
+## Audit of the machine code remnants (2026-12-13)
+
+The request was to strip machine code lowering out of compl, make it VBF and move it to pbc, then remove the dead code, as was done for mvc. The audit found that **the move was already made** (`cb9ef12ab`, `3b1949381`): `compl/` holds no instruction encoder, no ELF or object writer, no assembler or linker call, and its facade lists only the front end, the VBF and DCVBF writers and the shared target facts (`../pbc/shared/target_facts`). What was left:
+
+| Finding | Action |
+| :--- | :--- |
+| 18 functions and 19 constants named nowhere else in `vetrac` (`fl_bits`, `fl_edge`, `clm_set`, `path_find`, `vtslot_rec`, `any_method_named`, `B_VIRB`, `V_TEMPCAP`, ...; leftovers of the removed back end and of older class and layout work) | removed from `compiler.vtra`, `dcvbf.vtra`, `layout.vtra`, `ownership.vtra`, `base.vtra`, `_bypass.vtra`, `_sync.vtra` |
+| The seed route of `build_compl.sh` was broken at `3b1949381`: `NATIVE_GPU`, `NATIVE_GPU_OPERATIONS` and `NATIVE_KEYS` were used in `dcvbf.vtra` 2,000 lines before their definition, and the first stage reads constants in order (`ERR_BOOT_004 ident`) | constants moved before first use; the whole chain (seed, first stage, full compiler twice, pbc) builds, fixpoint holds, a program returns 7 through `compile_native.sh` |
+| Reserved error codes `E_*` with no user (15, for example `E_BARE_*`, `E_RELOC`) | kept: they are a registry, not code |
+| `compl/bytecode/vbf/*` (lexer, unified engine, `vcfpack`) look unreachable from `main` | kept: they are standalone tools compiled by `vbf_engine_check.sh`, not part of the compl unit |
+
+**Open: the pbc unit contains the whole compl front end.** `build_compl.sh` makes `pbc` from all parts of compl's facade (minus `main`) plus `pbc/command`. pbc therefore carries the lexer, parser, ownership and type checking it never runs, and reads some of compl's constants (`LS_SIZE` of the lowering record, used by `pbc/compile/reader/decode.vtra`: removing it from `dcvbf.vtra` broke the pbc build). Cutting the unit down to the container reader, the shared helpers (`base`, hashing, the VBF verifier) and the back ends is the one large item that remains; it needs the shared constants named in a file of their own first. Also left: `C_TARGET` and `C_OPT` in `driver.vtra` (the second has no reader in compl).
+
 ## Not done or not known
 
 - `mvc_cmd/vsh_min.vtra` (imported by the mvc installer tool) does not compile (`mc_resolve_path`).

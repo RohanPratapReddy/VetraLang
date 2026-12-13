@@ -23,6 +23,14 @@ What the pbc assembler, linker and `mvc` pass of 2026-12-13 left open, and what 
 | `.github` workflows | edited, parsed as YAML, never run |
 | mvc and pbc containers are different forms | `pbc` (the compl back end) refuses an mvc container (`E11302`, "this VIR operation"); only `vtra_lower` reads it. See [vbf-and-dcvbf.md](vbf-and-dcvbf.md). |
 
+## compl and pbc
+
+| Item | State |
+| :--- | :--- |
+| pbc's unit holds the whole compl front end | `build_compl.sh` joins all parts of compl's facade into `pbc`; cut it down to the reader, the shared helpers and the back ends. Needs the constants that pbc reads from compl (`LS_SIZE`, ...) moved to a shared file first. See [compl.md](compl.md). |
+| mvc's unit and `vtra_lower` | same coupling, see above |
+| test layers of compl | not run after the dead code was removed; the bootstrap chain and one program were |
+
 ## Assembler and linker of pbc
 
 | Item | State |

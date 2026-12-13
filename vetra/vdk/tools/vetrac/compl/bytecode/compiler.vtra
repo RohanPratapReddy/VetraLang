@@ -290,7 +290,6 @@ $const: int64 S_FMT <- 4;
 $const: int64 S_TRIPLE <- 5;
 
 # numeric suffix classes (L_SFX = class << 16 | bits); bits 0 = the class default
-$const: int64 X_NONE <- 0;
 $const: int64 X_UINT <- 1;
 $const: int64 X_INT <- 2;
 $const: int64 X_FLOAT <- 3;
@@ -960,9 +959,6 @@ $fn: ty_bits(int64 t) -> int64 {
     $ret 64;
 }
 $fn: ty_size(int64 t) -> int64 { $ret ty_bits(t) / 8; }
-# the signed or unsigned integer type of the same width
-$fn: ty_as_signed(int64 t) -> int64 { $if (ty_is_unsigned(t)) { $ret t - 4; } $ret t; }
-$fn: ty_as_unsigned(int64 t) -> int64 { $if (ty_is_signed(t)) { $ret t + 4; } $ret t; }
 
 # the dtype names of the conventions (the documented aliases included); -1 when the name is not a type
 $fn: ty_lookup(ptr p, int64 n) -> int64 {
@@ -1170,7 +1166,6 @@ $fn: ty_find_named(ptr cx, ptr name, int64 len) -> int64 {
     $ret -1;
 }
 $fn: ty_is_ref(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_REF; }
-$fn: ty_is_ptrlike(ptr cx, int64 t) -> bool { $ret t == T_PTR || ty_kind(cx, t) == TK_REF; }
 $fn: ty_is_struct(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_STRUCT; }
 $fn: ty_is_enum(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_ENUM && rd(ty_rec(cx, t), 88) == 0; }
 $fn: ty_is_array(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_ARRAY; }
@@ -1791,7 +1786,6 @@ $fn: clm_flags(ptr cx, int64 t) -> int64 {
     $if (r as int64 == 0) { $ret 0; }
     $ret rd(r, 0);
 }
-$fn: clm_set(ptr cx, int64 t, int64 bit) -> void { $var: ptr r <- clm_new(cx, t); $if (r as int64 != 0) { wr(r, 0, rd(r, 0) | bit); } }
 # the level of the class in its hierarchy: the root is 0, its child 1, and so on (Section 3.1)
 $fn: cls_level(ptr cx, int64 tid) -> int64 {
     $var: int64 t <- tid;
@@ -2273,9 +2267,6 @@ $fn: path_find_canon(ptr cx, ptr canon) -> int64 {
     }
     $ret -1;
 }
-$fn: path_find(ptr cx, ptr path) -> int64 {
-    $ret path_find_canon(cx, path_canon(cx, path));
-}
 
 # loads a file as a new module (or returns the existing one); -1 when it cannot be read
 $fn: mod_load(ptr cx, ptr path) -> int64 {
@@ -2719,8 +2710,6 @@ $const: int64 V_TEMPTY <- 1832;
 $const: int64 V_SLOTTY <- 1840;
 $const: int64 V_NSLOT <- 1848;
 $const: int64 V_LABDEF <- 1856;
-$const: int64 V_TEMPCAP <- 1864;
-$const: int64 V_LABCAP <- 1872;
 $const: int64 V_FN <- 1880;
 $const: int64 V_SRCOFF <- 1888;
 $const: int64 V_REC <- 56;
@@ -3258,9 +3247,6 @@ $const: int64 B_RPOS <- 1640;
 $const: int64 B_REND <- 1648;
 $const: int64 B_RERR <- 1656;
 $const: int64 B_ENTRY <- 1664;
-$const: int64 B_VIRB <- 1672;
-$const: int64 B_VIRBLEN <- 1680;
-$const: int64 B_PROFILE <- 1688;
 $const: int64 VBF_PAY_CAP <- 268435456;
 $const: int64 VBF_KIND_META <- 1;
 $const: int64 VBF_KIND_VIRB <- 21;
@@ -4089,10 +4075,6 @@ $fn: type_set_soa(ptr cx, int64 t) -> void {
     $if (rd(cx, C_SOATY) == 0) { wr(cx, C_SOATY, perm_alloc(cx, MAX_TYPES) as int64); }
     store_u8(rd(cx, C_SOATY) as ptr + t, 1);
 }
-# 8.3 of inheritance-and-composition.md: "@repr(soa)" is the declarative spelling of the split layout. The value of the struct is unchanged
-# (sizeof(P), fields at their offsets); what changes is the layout of "Arr[P:N]": one column per field, all N elements of a column contiguous.
-# Column k therefore starts at sum_{j<k} sizeof(field_j) * N, and its element stride is sizeof(field_k), not sizeof(P)
-$fn: soa_col_count(ptr cx, int64 t) -> int64 { $ret rd(ty_rec(cx, t), 48); }
 # the offset of column fi in an array of N elements of the SoA struct t
 $fn: soa_col_off(ptr cx, int64 t, int64 fi, int64 n) -> int64 {
     $var: ptr f <- rd(ty_rec(cx, t), 40) as ptr;
@@ -4784,8 +4766,6 @@ $fn: delegate_entry(ptr cx, int64 t, int64 i) -> ptr {
     $var: ptr r <- delegate_rec(cx, t);
     $ret rd(r, 0) as ptr + i * DG_ENT;
 }
-# does class t state a delegation at all?
-$fn: delegate_any(ptr cx, int64 t) -> bool { $ret delegate_count(cx, t) > 0; }
 # is "name" exposed through the composed member "mn" of class t? With no delegation stated for that member every method is promoted;
 # a member the class delegates explicitly exposes only the names listed for it
 $fn: delegate_allows(ptr cx, int64 t, ptr mn, int64 ml, ptr name, int64 len) -> bool {
@@ -6415,17 +6395,6 @@ $fn: cls_member_flags(ptr cx, int64 tid, ptr name, int64 len) -> int64 {
         i <- i + 1;
     }
     $ret 0;
-}
-# the class of the hierarchy that states $abstract/$virtual on the method, -1 when none does
-$fn: cls_member_flag_home(ptr cx, int64 tid, ptr name, int64 len, int64 bit) -> int64 {
-    $var: int64 t <- tid;
-    $var: int64 guard <- 0;
-    $while (t >= T_USER && guard < 64) {
-        $if ((cls_member_flags(cx, t, name, len) & bit) != 0) { $ret t; }
-        t <- cls_parent(cx, t);
-        guard <- guard + 1;
-    }
-    $ret 0 - 1;
 }
 # records the modifiers read in front of a method of class tid: peeks over "$mtd:" / "$fn:" to the name and writes the flag row
 $fn: member_flags_ahead(ptr cx, int64 tid, int64 mods) -> void {
@@ -8942,31 +8911,6 @@ $fn: soa_scatter(ptr cx, int64 pty, int64 base, int64 idx, int64 rows, int64 val
 # 8.3: was the value just read by a gather ("a[i]" of an "@repr(soa)" array)? C_SOASRC holds the array while the row value is in hand, and it
 # is cleared as soon as the row is copied, scattered or read past its brackets
 $fn: flt_gather_place(ptr cx) -> bool { $ret rd(cx, C_SOASRC) != 0; }
-# does the member chain from the current token end at a "<-": a field of the gathered row is refused only where it is written, since reading one
-# of the copy is exactly what the gather is for
-$fn: gather_store_ahead(ptr cx) -> bool {
-    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
-    lex_save(cx, sv);
-    lex_next(cx);
-    $var: int64 d <- 0;
-    $loop {
-        $if (d > 0) {
-            $if (rd(cx, L_KIND) == K_EOF) { $break; }
-            $if (tok_is_op(cx, op1(91))) { d <- d + 1; }
-            $else $if (tok_is_op(cx, op1(93))) { d <- d - 1; }
-            lex_next(cx);
-            $continue;
-        }
-        $if (tok_is_op(cx, op1(91)) || tok_is_op(cx, op2(58, 58))) {
-            $if (tok_is_op(cx, op1(91))) { d <- 1; lex_next(cx); $continue; }
-        }
-        $if (tok_is_op(cx, op1(46))) { lex_next(cx); lex_next(cx); $continue; }
-        $break;
-    }
-    $var: bool store <- tok_is_op(cx, op2(60, 45)) || tok_is_op(cx, op2(43, 61)) || tok_is_op(cx, op2(45, 61)) || tok_is_op(cx, op2(42, 61)) || tok_is_op(cx, op2(47, 61)) || tok_is_op(cx, op2(37, 61));
-    lex_restore(cx, sv);
-    $ret store;
-}
 # passes over the rest of a bracket pair, to behind its "]"
 $fn: skip_to_square(ptr cx) -> void {
     $var: int64 d <- 0;
@@ -11327,19 +11271,6 @@ $fn: ty_aggr_needs_init(ptr cx, int64 ty) -> bool {
     $ret false;
 }
 
-# the method table of a polymorphic class in the read-only data: one code address per overridden method, in the order of the hierarchy
-# the vtable record of a class for the CLAS section (C_VTSLOTS): 0 the slot count (-1 no vtable), 8 the slot names, 16 the function ids of
-# the slots (-1 when the slot has no body). Recorded when the table is built, because the function table is cleared before the CLAS
-# section is written and the name and the implementation of a slot cannot be looked up again then
-$fn: vtslot_rec(ptr cx, int64 tid) -> ptr {
-    $if (rd(cx, C_VTSLOTS) == 0) {
-        $var: ptr tb <- perm_alloc(cx, MAX_TYPES * 8);
-        mem_zero(tb, MAX_TYPES * 8);
-        wr(cx, C_VTSLOTS, tb as int64);
-    }
-    $var: ptr r <- rd(rd(cx, C_VTSLOTS) as ptr, tid * 8) as ptr;
-    $ret r;
-}
 $fn: cls_vtable(ptr cx, int64 tid) -> int64 {
     $var: ptr rec <- ty_rec(cx, tid);
     $if (rd(rec, 168) != 0) { $ret rd(rec, 168) - 1; }
@@ -12806,32 +12737,6 @@ $fn: compile_instances(ptr cx) -> void {
     }
 }
 
-# the method `name` of type t: a plain impl method, or an instance of a generic impl's method; -1 when there is none
-# a method of that name on any struct or class (a state machine names its actions that way when the actions are methods of the kernel type)
-# a function of that name in any module
-$fn: fn_named_anywhere(ptr cx, ptr name, int64 len) -> bool {
-    $var: int64 n <- rd(cx, Y_FN_COUNT);
-    $var: int64 i <- 0;
-    $while (i < n) {
-        $var: ptr r <- fn_rec(cx, i);
-        $if (rd(r, 8) == len && mem_eq(rd(r, 0) as ptr, name, len)) { $ret true; }
-        i <- i + 1;
-    }
-    $ret false;
-}
-$fn: any_method_named(ptr cx, ptr name, int64 len) -> bool {
-    $var: int64 t <- T_USER;
-    $var: int64 n <- rd(cx, Y_NTYPES);
-    $while (t < n) {
-        $var: ptr rec <- ty_rec(cx, t);
-        $if (rd(rec, 0) == TK_STRUCT || rd(rec, 0) == TK_ENUM) {
-            $var: ptr mn <- mangle_member(cx, t, name, len);
-            $if (fn_find_mod(cx, mn, rd(cx, P_MANGLED_LEN), rd(rec, 80)) >= 0) { $ret true; }
-        }
-        t <- t + 1;
-    }
-    $ret false;
-}
 # methods that an "$impl" adds to a type of another module: they are compiled in the module of the block and found from the type wherever it is used
 $const: int64 FOREIGN_IMPLS <- 1368;
 $const: int64 FOREIGN_CAP <- 8192;

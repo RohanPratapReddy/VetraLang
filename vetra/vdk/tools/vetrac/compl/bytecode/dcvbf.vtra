@@ -2195,6 +2195,12 @@ $fn: vc_fn_type(ptr cx, ptr tab, ptr fr) -> int64 {
     $ret vc_intern(cx, tab, 11, rt, 0, np + sr, ids);
 }
 
+# the keys of the native services: 1024 numbers for each namespace
+$const: int64 NATIVE_KEYS <- 3072;
+# the keys of the native services of a graphics processor start here; its operations are numbered as the compiler numbers its __gpu_ functions
+$const: int64 NATIVE_GPU <- 2048;
+$const: int64 NATIVE_GPU_OPERATIONS <- 35;
+
 # ---- the function bodies: SSA with blocks in the canonical order (docs/platform/vbf/5, 6) --------------------------------------------------
 # IR record (96 bytes): 0 opcode, 8 type id, 16 a, 24 b, 32 c, 40 immediate, 48 argument list, 56 defines a value, 64 machine type of the value (-1 unknown),
 # 72 branch target (then), 80 else target, 88 source offset plus one (0 none). A value is named by the index of its record; opcode 0xFFFE marks a removed record.
@@ -2223,7 +2229,6 @@ $fn: fl_unsup(ptr fx, int64 op) -> void {
     $var: ptr mx <- rd(fx, 88) as ptr;
     wr(rd(mx, 16) as ptr, op * 8, rd(rd(mx, 16) as ptr, op * 8) + 1);
 }
-$fn: fl_bits(int64 t) -> int64 { $ret ty_bits(t); }
 # the address of frame slot k: the base for 0, else base plus 8k
 # the address of frame slot k: a slot that no region covers is an object of its own, the slots of a region are cells of one array object
 $fn: fl_slot(ptr fx, int64 k) -> int64 {
@@ -2850,12 +2855,6 @@ $fn: fl_dist(ptr fx, ptr ids, int64 cur, int64 h) -> int64 {
     $var: int64 d <- cur - rd(ids, h * 8);
     $if (rd(ids, h * 8) < 0 || d < 1) { wr(fx, 72, rd(fx, 72) + 1); wr(mxd, 72, rd(mxd, 72) + 1); $ret 1; }
     $ret d;
-}
-$fn: fl_edge(ptr b, int64 from, int64 to, ptr lay) -> void {
-    $var: int64 d <- rd(lay, to * 8) - (rd(lay, from * 8) + 1);
-    $var: uint64 z <- (d * 2) as uint64;
-    $if (d < 0) { z <- (0 - d * 2 - 1) as uint64; }
-    bwu(b, z * 2);
 }
 $fn: bws(ptr b, int64 v) -> void {
     $var: int64 x <- v;
@@ -4196,7 +4195,6 @@ $fn: cv_put_blob(ptr cx, ptr dt, ptr data, int64 len, int64 base, int64 pool, pt
 #   vtables:     cnt, then per row: class type id, slot count, then per slot: method name index, entity uid + 1 (0 no body)
 #   composed:    cnt, then per row: class type id, the composed struct type id, the name index, the byte offset in the outer value
 # A table with no rows is not written (an empty section is not canonical), so a module without classes has no CLAS section at all.
-$const: int64 CLAS_K_MAGIC <- 0;
 $fn: clas_name_off(ptr cx, ptr name, int64 len) -> int64 {
     $if (len <= 0) { $ret 0; }
     $ret str_pool_add(cx, name, len);
@@ -4743,11 +4741,6 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
 # vx: 0 type count, 8 type records (VC_REC each, the layout of the interner), 16 row count, 24 row kinds, 32 row types, 40 import rows, 48 constant count,
 #     56 constant blob index, 64 constant offset, 72 blob count, 80 blob sizes, 88 canonical flag, 96 type operand order (array), 104 its count,
 #     112 constants in order of use (array), 120 its count, 128 FLOW payload, 136 FLOW length, 144 entry row, 152 function count, 160 native count
-# the keys of the native services: 1024 numbers for each namespace
-$const: int64 NATIVE_GPU <- 2048;
-$const: int64 NATIVE_KEYS <- 3072;
-# the operations of a graphics processor, numbered as the compiler numbers its __gpu_ functions: what each takes and gives
-$const: int64 NATIVE_GPU_OPERATIONS <- 35;
 $fn: gpu_arity(int64 op) -> int64 {
     $if (op == 23 || op == 24 || op == 25 || op == 31 || op == 32 || op == 34) { $ret 2; }
     $if (op == 26 || op == 29 || op == 30) { $ret 1; }
@@ -6044,8 +6037,6 @@ $const: int64 VCE_ISSUANCE <- 7674;
 $const: int64 VCE_ALGORITHM <- 7675;
 $const: int64 VCE_APPROVAL <- 7677;
 $const: int64 SC_SEAL_SIGN <- 1;
-$const: int64 SC_RECIPIENT <- 2;
-$const: int64 SC_ORG_CA <- 128;
 $fn: vc_err(ptr cx, int64 code, ptr why) -> int64 {
     out_str(2, "compl: ERR_VC "); out_dec(cx, 2, code); out_str(2, ": "); out_str(2, why); out_str(2, "\n");
     $ret code;
