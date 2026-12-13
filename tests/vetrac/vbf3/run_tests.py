@@ -51,7 +51,7 @@ def rehash(data):
 
 good = r.build_minimal()
 p = r.check(good)
-assert len(p["tables"]) == 16 and len(p["chunks"]) == 2
+assert len(p["tables"]) == 18 and len(p["chunks"]) == 2
 
 # the segment header against the worked example of docs/conventions/unified-value-container-format.md section 14:
 # uint32 [1, 0xDEADBEEF], mapped layout: 68000008 03000020 02 00000000000000 01000000 efbeadde
@@ -112,7 +112,7 @@ for name, data, why in struct_cases:
 # the larger vector: several chunks in one table, a wide segment header, optional tables
 big = r.build_large()
 pb = r.check(big)
-assert len(pb["tables"]) == 18 and len(pb["chunks"]) == 3 + 1 + 1 + 1 + 1 + 1
+assert len(pb["tables"]) == 20 and len(pb["chunks"]) == 3 + 1 + 1 + 1 + 1 + 1
 if r.build_large() != big:
     print("FAIL large vector is not deterministic")
     failed += 1

@@ -18,7 +18,7 @@ TABLE_REC = 192
 COLUMN_REC = 32
 CHUNK_REC = 128
 ALIGN = 64
-SLOT_COUNT = 16
+SLOT_COUNT = 18
 
 # table kind words: [class 0x05 | header:24 | sub_domain:16 | kind:16]
 def kind_word(sub, kind):
@@ -40,9 +40,11 @@ GOW = kind_word(2, 2)
 GDK = kind_word(2, 3)
 GSH = kind_word(2, 4)
 GSO = kind_word(2, 5)
+GDB = kind_word(1, 9)
+GDR = kind_word(1, 10)
 
-SLOTS = [GMT, GMI, GTT, GCT, GIT, GVT, GFT, GOT, GAT, GRA, GBH, BIND, GOW, GDK, GSH, GSO]
-CORE_SLOTS = set(range(16))
+SLOTS = [GMT, GMI, GTT, GCT, GIT, GVT, GFT, GOT, GAT, GRA, GBH, BIND, GOW, GDK, GSH, GSO, GDB, GDR]
+CORE_SLOTS = set(range(18))
 
 # table flag bits
 T_CORE = 1 << 0
@@ -131,7 +133,7 @@ def leaf_hash(kind, core, row_count, row_size, columns, payloads):
 
 def build(spec, required=0x800, flags=2):
     """spec: {slot: (kind, table_flags, row_size, [(width_bits, offset)], [(rows, payload bytes)])}.
-    Slots 0 to 15 are core; 16 and up are optional tables in ascending kind."""
+    Slots 0 to 17 are core; 18 and up are optional tables in ascending kind."""
     for slot in range(SLOT_COUNT):
         if slot not in spec:
             spec[slot] = (SLOTS[slot], T_CORE, 0, [], [])
@@ -234,8 +236,8 @@ def build_large():
         2: (GTT, T_CORE, 16, GTT_COLUMNS, [(2, pattern(32, 2)), (3, pattern(48, 12)), (1, pattern(16, 22))]),
         3: (GCT, T_CORE, 24, GCT_COLUMNS, [(700, pattern(16800, 3))]),
         10: (GBH, T_CORE, 0, [], [(100, pattern(100, 5))]),
-        16: (kind_word(3, 1), 2, 16, NAME_COLUMNS[:4], [(4, pattern(64, 6))]),
-        17: (kind_word(3, 2), 2, 0, [], [(40, pattern(40, 8))]),
+        18: (kind_word(3, 1), 2, 16, NAME_COLUMNS[:4], [(4, pattern(64, 6))]),
+        19: (kind_word(3, 2), 2, 0, [], [(40, pattern(40, 8))]),
     })
 
 

@@ -106,3 +106,10 @@ Order change, to keep every step provable:
 | L (new, last) | | native: compl and pbc read and write the tables directly and the in-memory v2 payloads, and the transcoder, are deleted. Only then is the acceptance item "no source file names a v2 section kind" true |
 
 The in-memory v2 payloads in steps E and F are a transition, not a format on disk: nothing is written or read as v2 after the cutover (K). The plan states this so it is not mistaken for the end state.
+
+## 9. Progress, step C (2026-12-13)
+
+- `tests/vetrac/vbf3/transcode.py`: the reference transcoder between the declaration sections of version 2 (META, IMPI, TYPS, CNST, DATA, ENTY) and tables, lossless in both directions. The rows are in the spec (rulings R13 and R14); `GDB` and `GDR` took slots 16 and 17, so the library and vectors now have 18 fixed slots. FLOW is not yet a table (step D); the section payloads of the transcoded file are compared byte for byte after the round trip.
+- Result on real compl output (all 370 programs of `tests/vetrac/compl/lang` that compl builds; `tests/vetrac/vbf3/transcode_tests.sh <compl> <scratch>`): **342 round trip exactly, 0 fail, 28 are refused by name** because they carry sections that have no table yet: kind 12 (profile hints) and kind 21 (the class section compl writes). Those are the next rows of work in step C, not failures of the method.
+- Measured, and worth knowing: a small module is 1.2 KB of declaration sections and becomes about 14 KB as a container, because every table has a 192 byte directory record and every chunk is padded to 64 bytes (18 tables, 11 chunks). The draft's size estimates were for large modules (megabytes); small modules grow about tenfold. The fixed cost can be cut by a rule that a writer omits empty core tables only if the slots stay addressable, or by smaller records; this is for the owner to decide before step E, and is not done.
+- Not yet ported to Vetra: the transcoder is Python (the reference, as `reference.py` is); the Vetra port compares its output byte for byte with it, as the container core did.

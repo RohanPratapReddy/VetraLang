@@ -18,7 +18,7 @@ $const: int64 UNIFIED_TABLE_RECORD <- 192;
 $const: int64 UNIFIED_COLUMN_RECORD <- 32;
 $const: int64 UNIFIED_CHUNK_RECORD <- 128;
 $const: int64 UNIFIED_ALIGN <- 64;
-$const: int64 UNIFIED_SLOTS <- 16;
+$const: int64 UNIFIED_SLOTS <- 18;
 $const: int64 UNIFIED_TABLE_LIMIT <- 4096;
 $const: int64 UNIFIED_KNOWN_FEATURES <- 262143;
 $const: int64 UNIFIED_SCRATCH <- 1280;
@@ -270,8 +270,8 @@ $fn: unified_sha(ptr st, ptr data, int64 n, ptr out) -> void {
 # ---- table kinds -----------------------------------------------------------------------------------------------
 # a table kind is a 64 bit word [class 5 | header 24 | sub domain 16 | kind 16]
 $fn: unified_kind(int64 sub, int64 kind) -> int64 { $ret (5 <&s 56) | (sub <&s 16) | kind; }
-# the table of slot 0 to 15: module facts, imported modules, types, constants, imports, globals, functions, operations, attributes,
-# reference array, blob heap, class binding, opcode words, global items, shapes, shape offsets
+# the table of slot 0 to 17: module facts, imported modules, types, constants, imports, globals, functions, operations, attributes,
+# reference array, blob heap, class binding, opcode words, global items, shapes, shape offsets, data blobs, relocations
 $fn: unified_slot_kind(int64 slot) -> int64 {
     $if (slot == 0) { $ret unified_kind(0, 1); }
     $if (slot == 1) { $ret unified_kind(0, 2); }
@@ -289,6 +289,8 @@ $fn: unified_slot_kind(int64 slot) -> int64 {
     $if (slot == 13) { $ret unified_kind(2, 3); }
     $if (slot == 14) { $ret unified_kind(2, 4); }
     $if (slot == 15) { $ret unified_kind(2, 5); }
+    $if (slot == 16) { $ret unified_kind(1, 9); }
+    $if (slot == 17) { $ret unified_kind(1, 10); }
     $ret 0;
 }
 
@@ -371,14 +373,14 @@ $fn: unified_writer_start(ptr w, ptr buf, int64 cap, ptr scratch, int64 max_tabl
 }
 $fn: unified_record(ptr w, int64 slot) -> ptr { $ret (unified_rd(w, UNIFIED_W_BUFFER) as ptr) + UNIFIED_PREAMBLE + slot * UNIFIED_TABLE_RECORD; }
 
-# Opens one of the slots 0 to 15 for columns and chunks. Tables are opened in ascending slot order, each once.
+# Opens one of the slots 0 to 17 for columns and chunks. Tables are opened in ascending slot order, each once.
 $fn: unified_table_open(ptr w, int64 slot, int64 row_size) -> int64 {
     $if (slot < 0 || slot >= UNIFIED_SLOTS || slot <= unified_rd(w, UNIFIED_W_OPEN) || row_size < 0) { $ret UNIFIED_ERR_SLOT_ORDER; }
     unified_wr(w, UNIFIED_W_OPEN, slot);
     unified_put(unified_record(w, slot), 40, row_size, 4);
     $ret 0;
 }
-# Adds an optional table (slot 16 and up); kinds must ascend. flags: UNIFIED_TABLE_CORE and UNIFIED_TABLE_OPTIONAL.
+# Adds an optional table (slot 18 and up); kinds must ascend. flags: UNIFIED_TABLE_CORE and UNIFIED_TABLE_OPTIONAL.
 $fn: unified_table_add(ptr w, int64 kind, int64 flags, int64 row_size) -> int64 {
     $var: int64 slot <- unified_rd(w, UNIFIED_W_TABLES);
     $if (slot >= unified_rd(w, UNIFIED_W_MAX_TABLES)) { $ret UNIFIED_ERR_BOUND; }

@@ -10,7 +10,7 @@ These make the text byte exact. Each was needed to write a test vector; the vect
 
 | # | Ruling |
 |:-:|:--|
-| R1 | **Slots 12 to 15** are the code tables `GOW`, `GDK`, `GSH`, `GSO` (kinds `0002:0002` to `0002:0005`, core). Slots 0 to 15 are always present, so a table directory has at least 16 records. The slot is the table's position in the directory; an empty table has `row_count` 0, flags core, alignment 8 and the leaf hash of empty content. |
+| R1 | **Slots 12 to 15** are the code tables `GOW`, `GDK`, `GSH`, `GSO` (kinds `0002:0002` to `0002:0005`, core); **slots 16 and 17** are `GDB` data blobs and `GDR` data relocations (kinds `0001:0009` and `0001:000A`, core; R13). Slots 0 to 17 are always present, so a table directory has at least 18 records. The slot is the table's position in the directory; an empty table has `row_count` 0, flags core, alignment 8 and the leaf hash of empty content. |
 | R2 | The rows of a structure table are stored in a chunk as **one byte run** (UVCF domain 0, subtype 1, `N = 8`, `K = rows * row_size`), not as a struct run of rows: a struct run's body is child segments, and a row is not one. Fields inside a row are little endian. This replaces the "row records" line of 9.1. |
 | R3 | A chunk is a sequential struct segment (domain 5, subtype 0, `K = 1`) whose body is the member runs back to back. `payload_offset` of the chunk record is the file offset of the **first byte of the first member's payload**; the other members are found through the column records' `array_offset`, counted from that offset. |
 | R4 | The segments are in the **mapped layout** (`align` 3, `little` 1, so run_meta `0x6800`). A chunk body is at most 2^24 - 1 bits (2 MiB); a writer closes a chunk before that. Body bits above 65535 use the mode 1 value header. |
@@ -18,10 +18,12 @@ These make the text byte exact. Each was needed to write a test vector; the vect
 | R6 | Column `dtype` is **0** in the structure tables for now; `width_bits` and `offset_in_row` carry the layout. The dtype list is owned by `.dmp/.fmt`; when it names the codes, the column records are updated and the vectors regenerated. |
 | R7 | **Result dtype** (open item 9): carried in the 24-bit header of the operation word, so the word table `GOW` holds distinct (operation, flags, result dtype) triples. Size to be measured when the writer exists (build plan, step D). |
 | R8 | **Firmware profile** (open item 6): may omit every non-core table; it may not omit a core table or the shape tables (`GOW`, `GDK`, `GSH`, `GSO`), and a library may leave `GOT` empty. |
-| R9 | **Table kinds.** A table in slot 0 to 15 has exactly the kind of its slot (R1). A table in slot 16 or above is of class `0x05` and carries the optional flag (bit 1); no other kind is registered yet, so any other table is refused. |
+| R9 | **Table kinds.** A table in slot 0 to 15 has exactly the kind of its slot (R1). A table in slot 18 or above is of class `0x05` and carries the optional flag (bit 1); no other kind is registered yet, so any other table is refused. |
 | R10 | **Refusal list of the reader** (section 13): bad magic; `major` not 3; `header_size` not 192; `file_size` not the real length; `alignment` not 64; an unknown preamble flag or required feature; non-zero reserved fields; `table_count` 0 or above 4096; directories overlapping or outside the file; `directory_hash` wrong; reference width not 0, 1, 2 or 4; column or chunk ranges outside their directories; a table whose kind is not the kind of its slot; a segment, payload or data range outside the file, unaligned, before `blob_base`, or not after the end of the chunk before it in directory order; chunk row counts that do not add up; a chunk that names another table; a wrong leaf, `core_hash` or `full_hash` (the last three on demand). Each has a failing case in `run_tests.py`. |
 | R11 | **Row ids start at 1**; 0 means "none" in every reference. `first_id` is 1 and `last_id` is `row_count` for a table with rows; an empty table has `first_id`, `last_id`, `first_column` and `first_chunk` 0. A chunk's `first_row` is 1 plus the rows of the chunks before it. |
 | R12 | **Chunk blobs follow the chunk directory order**: each segment starts at or after the end of the one before it, and the first at or after `blob_base`. Overlap is then one linear pass. |
+| R13 | **Data blobs are tables, not constants.** The draft folded the data blobs of version 2 into `GCT`, which has no place for their flags, alignment or relocations. They are `GDB` (one row per blob, 32 bytes: `flags` u8, `align_log2` u8, reserved u16, `size` u32, `offset` u64 into `GBH`, `first_reloc` u32, `reloc_count` u32, reserved u64) and `GDR` (one row per relocation, 24 bytes: `target` u8 (0 data address, 1 function address), reserved 3, `gap` u32, `a` u64 (blob, or function uid), `b` u64 (offset, 0 for a function)). |
+| R14 | **Row layouts of the declaration tables** (they replace the layouts of section 21 where they differ; all fields little endian; a value that does not fit its field is refused by the writer, never cut). `GMT` 32 bytes as section 21, with `profile` = `pof` bits 0 to 1, `endian` = `pof` bits 5 to 6, byte 14 = (`pof` bits 2 to 4) or (`pof` bit 7 shifted to bit 3), `entry` = the META entry value, `flags` = the preamble flags of version 2. `GMI` 48 bytes: identity 32 bytes (a 4 byte native namespace id is padded), `mflags` u32, `identity_length` u32 (4 or 32), `used_count` u32, reserved u32. `GTT` 16 bytes: `tag` u8 (**the tag numbers of version 2: 1 int to 14 intptr**, so `fnvar` stays 12, `union` 13, `intptr` 14), `flags` u8 (float kind, pointer tier, struct layout), reserved u16, `aux` u32 (width, lanes, count, alignment, parameter count), `fields_offset` u32 and `fields_count` u32 (into `GRA`: pointee, element, struct fields, function parameters then result). `GCT` 24 bytes: `kind` u8 (**the kind numbers of version 2: 0 int to 6 bytes**), reserved 3, `type` u32, `value` u64 (the integer; a `GBH` offset for float and wide integers; the blob for data address and bytes; a `GRA` offset for an aggregate), `aux` u64 (byte count, element count, or the offset in the blob). `GIT` 24 bytes, one row per import row, in import order: `kind` u8 (8 to 10), reserved, `cap` u8, reserved, `module` u32 (row of `GMI`), `ordinal` u32, `type` u32, `ext` u32, reserved u32. `GFT` 32 bytes, one row per local function or variant set: `kind` u8 (0 or 2), `keep` u8, reserved u16, `uid` u32, `type` u32, `ext` u32, `first_op` u32, `op_count` u32, `name` u32, `chunk` u32. `GVT` 32 bytes, one row per local global: `kind` u8 (1), `keep` u8, reserved u16, `uid` u32, `type` u32, `ext` u32, `align` u32, `init` u32, reserved u64. The local entity order of the version 2 table is recovered by sorting `GFT` and `GVT` rows on `uid`. |
 
 ## 1. Goal
 
@@ -140,7 +142,7 @@ One record for every table. This is the information the reader needs to use the 
 | 128 | 32 | `hash` | content hash of the table (section 12) |
 | 160 | 32 | reserved | zero |
 
-Slot rule: slots 0 to 15 are always present and always the same table, so the hot readers index them directly. Slots 16 and up are optional tables (everything else) in ascending `kind` order.
+Slot rule: slots 0 to 17 are always present and always the same table, so the hot readers index them directly. Slots 18 and up are optional tables (everything else) in ascending `kind` order.
 
 | Slot | Table | Slot | Table |
 |:-:|:--|:-:|:--|
@@ -152,6 +154,8 @@ Slot rule: slots 0 to 15 are always present and always the same table, so the ho
 | 5 | `GVT` globals | 13 | `GDK` global items |
 | 6 | `GFT` functions | 14 | `GSH` shapes |
 | 7 | `GOT` operations | 15 | `GSO` shape offsets |
+| | | 16 | `GDB` data blobs |
+| | | 17 | `GDR` data relocations |
 
 An empty table has `row_count = 0`.
 
