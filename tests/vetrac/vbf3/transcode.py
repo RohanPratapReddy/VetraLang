@@ -164,7 +164,8 @@ class Heap:
 def build_tables(v2):
     secs = v2["sections"]
     for k in secs:
-        need(k in (1, 2, 3, 4, 5, 6, 10), "section kind %d has no table yet" % k)
+        need(k != 21, "section kind 21 is the compiler's private stream for operations FLOW cannot express yet")
+        need(k in (1, 2, 3, 4, 5, 6, 10, 12), "section kind %d has no table yet" % k)
     gmt = Table(32, [2, 2, 2, 2, 1, 1, 2, 2, 1, 1, 4, 4, 8])
     gmi = Table(48, [32, 4, 4, 4, 4])
     gtt = Table(16, [1, 1, 2, 4, 4, 4])
@@ -255,6 +256,14 @@ def build_tables(v2):
         elif tag in (11, 12):
             aux, p = uleb(t, p)
             for _ in range(aux + 1):
+                x, p = uleb(t, p)
+                refs.append(x)
+        elif tag == 15:
+            par, p = sleb(t, p)
+            aux, p = uleb(t, p)
+            nf, p = uleb(t, p)
+            refs = [par + 1]
+            for _ in range(nf):
                 x, p = uleb(t, p)
                 refs.append(x)
         elif tag == 13:
@@ -392,7 +401,10 @@ def build_tables(v2):
         else:
             gft.add(kind, keep, 0, uid, ty, ext, 0, 0, 0, 0)
     need(p == len(e), "ENTY length")
-    return dict(GMT=gmt, GMI=gmi, GTT=gtt, GCT=gct, GIT=git, GVT=gvt, GFT=gft, GDB=gdb, GDR=gdr, GRA=gra, GBH=gbh)
+    gcl = Heap(1)
+    if 12 in secs:
+        gcl.add_bytes(secs[12])
+    return dict(GCL=gcl, GMT=gmt, GMI=gmi, GTT=gtt, GCT=gct, GIT=git, GVT=gvt, GFT=gft, GDB=gdb, GDR=gdr, GRA=gra, GBH=gbh)
 
 
 def gtt_float_kind(gtt, ty):
@@ -404,22 +416,30 @@ def gtt_float_kind(gtt, ty):
 # slots of the tables of step C (the draft's slots; the data tables follow at 16 and 17)
 GDB_KIND = r.kind_word(1, 9)
 GDR_KIND = r.kind_word(1, 10)
+GCL_KIND = r.kind_word(1, 11)  # class descriptors (kind 12 of version 2, compl's CLAS): the payload, verbatim, until the section is described by tables
 PLACE = [("GMT", 0, r.GMT), ("GMI", 1, r.GMI), ("GTT", 2, r.GTT), ("GCT", 3, r.GCT), ("GIT", 4, r.GIT), ("GVT", 5, r.GVT),
-         ("GFT", 6, r.GFT), ("GAT", 8, r.GAT), ("GRA", 9, r.GRA), ("GBH", 10, r.GBH), ("GDB", 16, GDB_KIND), ("GDR", 17, GDR_KIND)]
+         ("GFT", 6, r.GFT), ("GAT", 8, r.GAT), ("GRA", 9, r.GRA), ("GBH", 10, r.GBH), ("GDB", 16, GDB_KIND), ("GDR", 17, GDR_KIND), ("GCL", 18, GCL_KIND)]
 
 
-def to_v3(v2):
-    tabs = build_tables(v2)
+def spec_of(tabs):
     spec = {}
     for name, slot, kind in PLACE:
         t = tabs.get(name)
         if t is None:
             continue
         if isinstance(t, Heap):
+            if name == "GCL":
+                if t.items():
+                    spec[slot] = (kind, r.T_CORE | 2, t.item, [], t.chunks())
+                continue
             spec[slot] = (kind, r.T_CORE, t.item, [], t.chunks())
         else:
             spec[slot] = (kind, r.T_CORE, t.row_size, t.columns(), t.chunks())
-    return r.build(spec, required=v2["required"], flags=v2["flags"] & 2)
+    return spec
+
+
+def to_v3(v2):
+    return r.build(spec_of(build_tables(v2)), required=v2["required"], flags=v2["flags"] & 2)
 
 
 # ------------------------------------------------------------------ back to the v2 sections
@@ -461,6 +481,10 @@ def to_v2(data):
     gbh, _, _ = table_bytes(data, p, 10)
     gra = [int.from_bytes(gra_raw[i:i + 4], "little") for i in range(0, len(gra_raw), 4)]
     secs = {}
+    if len(p["tables"]) > 18:
+        gcl, _, _ = table_bytes(data, p, 18)
+        need(p["tables"][18]["kind"] == GCL_KIND, "slot 18 is not the class table")
+        secs[12] = gcl
 
     g = gmt[0]
     pof = g[4] | (((g[8] & 7)) << 2) | (g[5] << 5) | (((g[8] >> 3) & 1) << 7)
@@ -499,6 +523,8 @@ def to_v2(data):
             o += put_uleb(refs[0])
         elif tag in (11, 12):
             o += put_uleb(aux) + b"".join(put_uleb(x) for x in refs)
+        elif tag == 15:
+            o += put_sleb(refs[0] - 1) + put_uleb(aux) + put_uleb(len(refs) - 1) + b"".join(put_uleb(x) for x in refs[1:])
         elif tag == 13:
             o += put_uleb(aux) + put_uleb(len(refs)) + b"".join(put_uleb(x) for x in refs)
         out += o
@@ -566,7 +592,7 @@ def roundtrip(path):
     v2 = v2_sections(raw)
     v3 = to_v3(v2)
     back = to_v2(v3)
-    for k in (1, 2, 3, 4, 5, 6):
+    for k in [k for k in v2["sections"] if k != 10]:
         if back["sections"][k] != v2["sections"][k]:
             return "section %d differs" % k
     if back["flags"] != v2["flags"]:

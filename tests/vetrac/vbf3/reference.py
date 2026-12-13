@@ -157,7 +157,7 @@ def build(spec, required=0x800, flags=2):
     chunk_index = 0
     info = {}
     for slot in slots:
-        kind, tflags, rsize, cols, chunks = spec[slot]
+        kind, tflags, rsize, cols, chunks = spec[slot][:5]
         rows_before = 0
         first_chunk = chunk_index
         first_off = cursor
@@ -180,13 +180,14 @@ def build(spec, required=0x800, flags=2):
     recs = b""
     leaves = {}
     for slot in slots:
-        kind, tflags, rsize, cols, chunks = spec[slot]
+        kind, tflags, rsize, cols, chunks = spec[slot][:5]
+        extra = spec[slot][5] if len(spec[slot]) > 5 else {}
         first_chunk, d_off, d_end, rows = info[slot]
         colbytes = columns[first_column[slot] * COLUMN_REC:(first_column[slot] + len(cols)) * COLUMN_REC]
         leaf = leaf_hash(kind, tflags & T_CORE, rows, rsize, colbytes, [p for _, p in chunks])
         leaves[slot] = leaf
         if chunks:
-            recs += table_record(kind, tflags, 0, 0, 0, 0, rows, 1, rows, rsize, len(cols), first_column[slot],
+            recs += table_record(kind, tflags, extra.get("lookup", 0), extra.get("ref_width", 0), 0, 0, rows, 1, rows, rsize, len(cols), first_column[slot],
                                  len(chunks), first_chunk, 0, d_off, d_end, sum(len(p) for _, p in chunks), 0, 8, leaf)
         else:
             recs += table_record(kind, tflags, 0, 0, 0, 0, 0, 0, 0, rsize, len(cols), first_column[slot],
@@ -285,7 +286,7 @@ def parse(data):
             need(kind == SLOTS[i], "table kind")
         else:
             need((kind >> 56) == 5 and tflags & 2, "table kind")
-        need(refw in (0, 1, 2, 4), "reference width")
+        need(refw in (0, 1, 2, 3, 4), "reference width")
         need(fcol + ncol <= ccount, "column range")
         need(fchunk + nchunk <= kcount, "chunk range")
         need(nchunk == 0 or (doff % 64 == 0 and base <= doff <= dend <= len(data)), "data range")

@@ -93,7 +93,7 @@ kdo = struct.unpack_from("<Q", good, 72)[0]
 slot0 = tdo
 slot2 = tdo + 2 * 192
 struct_cases = [
-    ("reference width", patched(good, slot0 + 13, 3, "<B"), "reference width"),
+    ("reference width", patched(good, slot0 + 13, 5, "<B"), "reference width"),
     ("column range", patched(good, slot0 + 48, 99, "<I"), "column range"),
     ("chunk range", patched(good, slot0 + 56, 99, "<I"), "chunk range"),
     ("data range", patched(good, slot0 + 72, 1 << 30, "<Q"), "data range"),
