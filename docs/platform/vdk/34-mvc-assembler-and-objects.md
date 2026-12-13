@@ -1,5 +1,7 @@
 # mvc: its own assembler and object writer (design, 2026-12-05; built so far: Section 7)
 
+> **Changed.** `mvc` writes the VBF container only. The options and verbs for assembly, objects, linking and running (`-S`, `-c`, `--link`, `run`, `--as`, `--ld`, `--clang`, `--pic`, `--format`, `--entry`, `-T`, `--gc-sections`, `--code-model`, `--startup-out`, `--script-out`, object arguments) are refused with `error[moved_to_pbc]`; `vtra_lower` (pbc) makes assembly, objects, images and programs from the container. See `docs/cli/compl-pbc-split.md`. What this page says about those commands describes the behaviour before the change.
+
 For the families whose instructions no tool on the build host can assemble: 8051, PIC10 to PIC18, PIC24 and dsPIC, STM8, RX, SuperH,
 TriCore, ARC, C2000. Owner decision: `mvc` gets its own assembler and object writer; nothing is installed. The linker is
 [35-mvc-linker.md](35-mvc-linker.md).

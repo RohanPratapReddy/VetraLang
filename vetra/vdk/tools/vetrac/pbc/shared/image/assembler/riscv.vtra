@@ -1,0 +1,1520 @@
+# [$sync]: [$all]
+$lang: 6;
+# the assembler for RISC-V, 32 and 64 bit: the base integer set, the extensions M, A, F, D, Zicsr, Zifencei, and the pseudo instructions of
+# the GNU assembler. Instructions are 4 bytes; none is compressed, so no pass changes a place.
+# The table below gives each instruction a form and up to four numbers: "name form a b c d;". The forms:
+#  1 r      rd, rs1, rs2             a funct7, b funct3, c opcode
+#  2 i      rd, rs1, imm12           a funct3, b opcode
+#  3 shift  rd, rs1, shamt           a funct3, b bits 30..25 of the immediate, c opcode, d width of the shift count (5 or 6; 6 only on 64 bit)
+#  4 load   rd, imm(rs1)             a funct3, b opcode
+#  5 store  rs2, imm(rs1)            a funct3, b opcode
+#  6 branch rs1, rs2, target         a funct3
+#  7 upper  rd, imm20                a opcode
+#  8 csr    rd, csr, rs1             a funct3
+#  9 csri   rd, csr, uimm5           a funct3
+# 10 amo    rd, rs2, (rs1)           a funct5, b funct3
+# 11 lr     rd, (rs1)                a funct5, b funct3
+# 12 fload  frd, imm(rs1)            a funct3, b opcode
+# 13 fstore frs2, imm(rs1)           a funct3, b opcode
+# 14 fr     frd, frs1, frs2 [, rm]   a funct7, b funct3 (7 when a rounding mode may follow), c 1 when a rounding mode may follow
+# 15 fr1    frd, frs1 [, rm]         a funct7, b rs2 field, c 1 when a rounding mode may follow
+# 16 fcmp   rd, frs1, frs2           a funct7, b funct3
+# 17 fcvt   rd, rs1 [, rm]           a funct7, b rs2 field, c bit 0: rd is a floating register, bit 1: rs1 is one, bit 2: rounding mode may follow, d funct3
+# 18 fma    frd, frs1, frs2, frs3 [, rm]   a opcode, b format
+# 19 bare   no operand               a the whole word
+# 20 branch with the operands swapped (bgt, ble, bgtu, bleu)   a funct3
+# 21 branch against zero            a funct3, b 1 when zero stands first (blez, bgtz)
+$const: int64 RV_FORM <- 0;
+$const: int64 RV_A <- 8;
+$const: int64 RV_B <- 16;
+$const: int64 RV_C <- 24;
+$const: int64 RV_D <- 32;
+$const: int64 RV_ENTRY <- 40;
+
+$const: int64 RV_R_32 <- 1;
+$const: int64 RV_R_BRANCH <- 16;
+$const: int64 RV_R_JAL <- 17;
+$const: int64 RV_R_CALL <- 18;
+$const: int64 RV_R_CALL_PLT <- 19;
+$const: int64 RV_R_PCREL_HI20 <- 23;
+$const: int64 RV_R_PCREL_LO12_I <- 24;
+$const: int64 RV_R_PCREL_LO12_S <- 25;
+$const: int64 RV_R_HI20 <- 26;
+$const: int64 RV_R_LO12_I <- 27;
+$const: int64 RV_R_LO12_S <- 28;
+
+$fn: ga_rv_text(ptr cx) -> ptr {
+    $var: ptr b <- buf_new(cx, 65536);
+    buf_str(cx, b, "add 1 0 0 51;sub 1 32 0 51;sll 1 0 1 51;slt 1 0 2 51;sltu 1 0 3 51;xor 1 0 4 51;srl 1 0 5 51;sra 1 32 5 51;or 1 0 6 51;and 1 0 7 51;");
+    buf_str(cx, b, "mul 1 1 0 51;mulh 1 1 1 51;mulhsu 1 1 2 51;mulhu 1 1 3 51;div 1 1 4 51;divu 1 1 5 51;rem 1 1 6 51;remu 1 1 7 51;");
+    buf_str(cx, b, "addw 1 0 0 59;subw 1 32 0 59;sllw 1 0 1 59;srlw 1 0 5 59;sraw 1 32 5 59;mulw 1 1 0 59;divw 1 1 4 59;divuw 1 1 5 59;remw 1 1 6 59;remuw 1 1 7 59;");
+    buf_str(cx, b, "addi 2 0 19;slti 2 2 19;sltiu 2 3 19;xori 2 4 19;ori 2 6 19;andi 2 7 19;addiw 2 0 27;");
+    buf_str(cx, b, "slli 3 1 0 19 6;srli 3 5 0 19 6;srai 3 5 32 19 6;slliw 3 1 0 27 5;srliw 3 5 0 27 5;sraiw 3 5 32 27 5;");
+    buf_str(cx, b, "lb 4 0 3;lh 4 1 3;lw 4 2 3;ld 4 3 3;lbu 4 4 3;lhu 4 5 3;lwu 4 6 3;sb 5 0 35;sh 5 1 35;sw 5 2 35;sd 5 3 35;");
+    buf_str(cx, b, "beq 6 0;bne 6 1;blt 6 4;bge 6 5;bltu 6 6;bgeu 6 7;bgt 20 4;ble 20 5;bgtu 20 6;bleu 20 7;");
+    buf_str(cx, b, "beqz 21 0 0;bnez 21 1 0;bgez 21 5 0;bltz 21 4 0;blez 21 5 1;bgtz 21 4 1;");
+    buf_str(cx, b, "lui 7 55;auipc 7 23;csrrw 8 1;csrrs 8 2;csrrc 8 3;csrrwi 9 5;csrrsi 9 6;csrrci 9 7;");
+    buf_str(cx, b, "amoswap.w 10 1 2;amoadd.w 10 0 2;amoxor.w 10 4 2;amoand.w 10 12 2;amoor.w 10 8 2;amomin.w 10 16 2;amomax.w 10 20 2;amominu.w 10 24 2;amomaxu.w 10 28 2;");
+    buf_str(cx, b, "amoswap.d 10 1 3;amoadd.d 10 0 3;amoxor.d 10 4 3;amoand.d 10 12 3;amoor.d 10 8 3;amomin.d 10 16 3;amomax.d 10 20 3;amominu.d 10 24 3;amomaxu.d 10 28 3;");
+    buf_str(cx, b, "sc.w 10 3 2;sc.d 10 3 3;lr.w 11 2 2;lr.d 11 2 3;flw 12 2 7;fld 12 3 7;fsw 13 2 39;fsd 13 3 39;");
+    buf_str(cx, b, "fadd.s 14 0 7 1;fsub.s 14 4 7 1;fmul.s 14 8 7 1;fdiv.s 14 12 7 1;fadd.d 14 1 7 1;fsub.d 14 5 7 1;fmul.d 14 9 7 1;fdiv.d 14 13 7 1;");
+    buf_str(cx, b, "fsgnj.s 14 16 0 0;fsgnjn.s 14 16 1 0;fsgnjx.s 14 16 2 0;fsgnj.d 14 17 0 0;fsgnjn.d 14 17 1 0;fsgnjx.d 14 17 2 0;");
+    buf_str(cx, b, "fmin.s 14 20 0 0;fmax.s 14 20 1 0;fmin.d 14 21 0 0;fmax.d 14 21 1 0;fsqrt.s 15 44 0 1;fsqrt.d 15 45 0 1;");
+    buf_str(cx, b, "feq.s 16 80 2;flt.s 16 80 1;fle.s 16 80 0;feq.d 16 81 2;flt.d 16 81 1;fle.d 16 81 0;");
+    buf_str(cx, b, "fclass.s 17 112 0 2 1;fclass.d 17 113 0 2 1;fmv.x.w 17 112 0 2 0;fmv.x.d 17 113 0 2 0;fmv.w.x 17 120 0 1 0;fmv.d.x 17 121 0 1 0;");
+    buf_str(cx, b, "fcvt.s.d 17 32 1 7 7;fcvt.d.s 17 33 0 3 0;fcvt.w.s 17 96 0 6 7;fcvt.wu.s 17 96 1 6 7;fcvt.l.s 17 96 2 6 7;fcvt.lu.s 17 96 3 6 7;");
+    buf_str(cx, b, "fcvt.w.d 17 97 0 6 7;fcvt.wu.d 17 97 1 6 7;fcvt.l.d 17 97 2 6 7;fcvt.lu.d 17 97 3 6 7;");
+    buf_str(cx, b, "fcvt.s.w 17 104 0 5 7;fcvt.s.wu 17 104 1 5 7;fcvt.s.l 17 104 2 5 7;fcvt.s.lu 17 104 3 5 7;");
+    buf_str(cx, b, "fcvt.d.w 17 105 0 1 0;fcvt.d.wu 17 105 1 1 0;fcvt.d.l 17 105 2 5 7;fcvt.d.lu 17 105 3 5 7;");
+    buf_str(cx, b, "fmadd.s 18 67 0;fmsub.s 18 71 0;fnmsub.s 18 75 0;fnmadd.s 18 79 0;fmadd.d 18 67 1;fmsub.d 18 71 1;fnmsub.d 18 75 1;fnmadd.d 18 79 1;");
+    buf_str(cx, b, "nop 19 19;ret 19 32871;ecall 19 115;ebreak 19 1048691;unimp 19 3221229683;wfi 19 273678451;mret 19 807403635;sret 19 270532723;uret 19 2097267;fence.i 19 4111;fence.tso 19 2200146959;pause 19 16777231;");
+    buf_str(cx, b, "add.uw 1 4 0 59;sh1add 1 16 2 51;sh2add 1 16 4 51;sh3add 1 16 6 51;sh1add.uw 1 16 2 59;sh2add.uw 1 16 4 59;sh3add.uw 1 16 6 59;andn 1 32 7 51;orn 1 32 6 51;xnor 1 32 4 51;max 1 5 6 51;maxu 1 5 7 51;");
+    buf_str(cx, b, "min 1 5 4 51;minu 1 5 5 51;rol 1 48 1 51;ror 1 48 5 51;rolw 1 48 1 59;rorw 1 48 5 59;clmul 1 5 1 51;clmulr 1 5 2 51;clmulh 1 5 3 51;bclr 1 36 1 51;bext 1 36 5 51;binv 1 52 1 51;bset 1 20 1 51;");
+    buf_str(cx, b, "pack 1 4 4 51;packh 1 4 7 51;packw 1 4 4 59;xperm4 1 20 2 51;xperm8 1 20 4 51;czero.eqz 1 7 5 51;czero.nez 1 7 7 51;aes64ds 1 29 0 51;aes64dsm 1 31 0 51;aes64es 1 25 0 51;aes64esm 1 27 0 51;");
+    buf_str(cx, b, "aes64ks2 1 63 0 51;sha512sig0h 1 46 0 51;sha512sig0l 1 42 0 51;sha512sig1h 1 47 0 51;sha512sig1l 1 43 0 51;sha512sum0r 1 40 0 51;sha512sum1r 1 41 0 51;slli.uw 3 1 4 27 6;bclri 3 1 36 19 6;");
+    buf_str(cx, b, "bexti 3 5 36 19 6;binvi 3 1 52 19 6;bseti 3 1 20 19 6;rori 3 5 48 19 6;roriw 3 5 48 27 5;clz 22 1536 1 19 0;ctz 22 1537 1 19 0;cpop 22 1538 1 19 0;clzw 22 1536 1 27 0;ctzw 22 1537 1 27 0;");
+    buf_str(cx, b, "cpopw 22 1538 1 27 0;sext.b 22 1540 1 19 0;sext.h 22 1541 1 19 0;orc.b 22 647 5 19 0;rev8 22 1720 5 19 1688;brev8 22 1671 5 19 0;zip 22 143 1 19 0;unzip 22 143 5 19 0;aes64im 22 768 1 19 0;");
+    buf_str(cx, b, "sha256sig0 22 258 1 19 0;sha256sig1 22 259 1 19 0;sha256sum0 22 256 1 19 0;sha256sum1 22 257 1 19 0;sha512sig0 22 262 1 19 0;sha512sig1 22 263 1 19 0;sha512sum0 22 260 1 19 0;sha512sum1 22 261 1 19 0;");
+    buf_str(cx, b, "sm3p0 22 264 1 19 0;sm3p1 22 265 1 19 0;zext.h 23 4 4 59;aes32dsi 24 21;aes32dsmi 24 23;aes32esi 24 17;aes32esmi 24 19;sm4ed 24 24;sm4ks 24 26;cbo.clean 25 1;cbo.flush 25 2;cbo.inval 25 0;");
+    buf_str(cx, b, "cbo.zero 25 4;amocas.w 10 5 2;amocas.d 10 5 3;amocas.q 10 5 4;amocas.b 10 5 0;amocas.h 10 5 1;amoswap.b 10 1 0;amoswap.h 10 1 1;amoadd.b 10 0 0;amoadd.h 10 0 1;amoxor.b 10 4 0;amoxor.h 10 4 1;");
+    buf_str(cx, b, "amoand.b 10 12 0;amoand.h 10 12 1;amoor.b 10 8 0;amoor.h 10 8 1;amomin.b 10 16 0;amomin.h 10 16 1;amomax.b 10 20 0;amomax.h 10 20 1;amominu.b 10 24 0;amominu.h 10 24 1;amomaxu.b 10 28 0;");
+    buf_str(cx, b, "amomaxu.h 10 28 1;wrs.nto 19 13631603;wrs.sto 19 30408819;ntl.p1 19 2097203;ntl.pall 19 3145779;ntl.s1 19 4194355;ntl.all 19 5242931;flh 12 1 7;fsh 13 1 39;flq 12 4 7;fsq 13 4 39;fadd.h 14 2 7 1;");
+    buf_str(cx, b, "fsub.h 14 6 7 1;fmul.h 14 10 7 1;fdiv.h 14 14 7 1;fsqrt.h 15 46 0 1;fsgnj.h 14 18 0 0;fsgnjn.h 14 18 1 0;fsgnjx.h 14 18 2 0;fmin.h 14 22 0 0;fmax.h 14 22 1 0;feq.h 16 82 2;flt.h 16 82 1;fle.h 16 82 0;");
+    buf_str(cx, b, "fclass.h 17 114 0 2 1;fmadd.h 18 67 2;fmsub.h 18 71 2;fnmsub.h 18 75 2;fnmadd.h 18 79 2;fcvt.w.h 17 98 0 6 7;fcvt.wu.h 17 98 1 6 7;fcvt.l.h 17 98 2 6 7;fcvt.lu.h 17 98 3 6 7;fcvt.h.w 17 106 0 5 7;");
+    buf_str(cx, b, "fcvt.h.wu 17 106 1 5 7;fcvt.h.l 17 106 2 5 7;fcvt.h.lu 17 106 3 5 7;fminm.h 14 22 2 0;fmaxm.h 14 22 3 0;fround.h 15 34 4 1;froundnx.h 15 34 5 1;fleq.h 16 82 4;fltq.h 16 82 5;fadd.q 14 3 7 1;");
+    buf_str(cx, b, "fsub.q 14 7 7 1;fmul.q 14 11 7 1;fdiv.q 14 15 7 1;fsqrt.q 15 47 0 1;fsgnj.q 14 19 0 0;fsgnjn.q 14 19 1 0;fsgnjx.q 14 19 2 0;fmin.q 14 23 0 0;fmax.q 14 23 1 0;feq.q 16 83 2;flt.q 16 83 1;fle.q 16 83 0;");
+    buf_str(cx, b, "fclass.q 17 115 0 2 1;fmadd.q 18 67 3;fmsub.q 18 71 3;fnmsub.q 18 75 3;fnmadd.q 18 79 3;fcvt.w.q 17 99 0 6 7;fcvt.wu.q 17 99 1 6 7;fcvt.l.q 17 99 2 6 7;fcvt.lu.q 17 99 3 6 7;fcvt.q.w 17 107 0 1 0;");
+    buf_str(cx, b, "fcvt.q.wu 17 107 1 1 0;fcvt.q.l 17 107 2 1 0;fcvt.q.lu 17 107 3 1 0;fminm.q 14 23 2 0;fmaxm.q 14 23 3 0;fround.q 15 35 4 1;froundnx.q 15 35 5 1;fleq.q 16 83 4;fltq.q 16 83 5;fmv.x.h 17 114 0 2 0;");
+    buf_str(cx, b, "fmv.h.x 17 122 0 1 0;fcvt.s.h 17 32 2 3 0;fcvt.h.s 17 34 0 7 7;fcvt.d.h 17 33 2 3 0;fcvt.h.d 17 34 1 7 7;fcvt.q.s 17 35 0 3 0;fcvt.s.q 17 32 3 7 7;fcvt.q.d 17 35 1 3 0;fcvt.d.q 17 33 3 7 7;");
+    buf_str(cx, b, "fcvt.q.h 17 35 2 3 0;fcvt.h.q 17 34 3 7 7;fcvtmod.w.d 17 97 8 6 1;fmvh.x.d 17 113 1 2 0;fmvp.d.x 28 89;fminm.s 14 20 2 0;");
+    buf_str(cx, b, "fmaxm.s 14 20 3 0;fround.s 15 32 4 1;froundnx.s 15 32 5 1;fleq.s 16 80 4;fltq.s 16 80 5;fmaxm.d 14 21 3 0;fminm.d 14 21 2 0;fround.d 15 33 4 1;froundnx.d 15 33 5 1;fleq.d 16 81 4;fltq.d 16 81 5;");
+    buf_str(cx, b, "sfence.vma 29 301990003;sinval.vma 29 369098867;hfence.vvma 29 570425459;hfence.gvma 29 1644167283;hinval.vvma 29 637534323;hinval.gvma 29 1711276147;sfence.w.inval 19 402653299;sfence.inval.ir 19 403701875;mnret 19 1881145459;dret 19 2065694835;hlv.b 30 1610629235;hlv.bu 30 1611677811;hlv.h 30 1677738099;hlv.hu 30 1678786675;hlvx.hu 30 1680883827;hlv.w 30 1744846963;hlv.wu 30 1745895539;hlvx.wu 30 1747992691;hlv.d 30 1811955827;hsv.b 31 1644183667;hsv.h 31 1711292531;hsv.w 31 1778401395;hsv.d 31 1845510259;");
+    buf_str(cx, b, "vadd.vv 32 1 33554519;vadd.vx 32 2 33570903;vadd.vi 32 3 33566807;vsub.vv 32 1 167772247;vsub.vx 32 2 167788631;vrsub.vx 32 2 234897495;vrsub.vi 32 3 234893399;vminu.vv 32 1 301989975;");
+    buf_str(cx, b, "vminu.vx 32 2 302006359;vmin.vv 32 1 369098839;vmin.vx 32 2 369115223;vmaxu.vv 32 1 436207703;vmaxu.vx 32 2 436224087;vmax.vv 32 1 503316567;vmax.vx 32 2 503332951;vand.vv 32 1 637534295;");
+    buf_str(cx, b, "vand.vx 32 2 637550679;vand.vi 32 3 637546583;vor.vv 32 1 704643159;vor.vx 32 2 704659543;vor.vi 32 3 704655447;vxor.vv 32 1 771752023;vxor.vx 32 2 771768407;vxor.vi 32 3 771764311;");
+    buf_str(cx, b, "vrgather.vv 32 1 838860887;vrgather.vx 32 2 838877271;vrgather.vi 32 3 838873175;vrgatherei16.vv 32 1 973078615;vslideup.vx 32 2 973094999;vslideup.vi 32 3 973090903;vslidedown.vx 32 2 1040203863;");
+    buf_str(cx, b, "vslidedown.vi 32 3 1040199767;vsaddu.vv 32 1 2181038167;vsaddu.vx 32 2 2181054551;vsaddu.vi 32 3 2181050455;vsadd.vv 32 1 2248147031;vsadd.vx 32 2 2248163415;vsadd.vi 32 3 2248159319;");
+    buf_str(cx, b, "vssubu.vv 32 1 2315255895;vssubu.vx 32 2 2315272279;vssub.vv 32 1 2382364759;vssub.vx 32 2 2382381143;vsll.vv 32 1 2516582487;vsll.vx 32 2 2516598871;vsll.vi 32 3 2516594775;vsmul.vv 32 1 2650800215;");
+    buf_str(cx, b, "vsmul.vx 32 2 2650816599;vsrl.vv 32 1 2717909079;vsrl.vx 32 2 2717925463;vsrl.vi 32 3 2717921367;vsra.vv 32 1 2785017943;vsra.vx 32 2 2785034327;vsra.vi 32 3 2785030231;vssrl.vv 32 1 2852126807;");
+    buf_str(cx, b, "vssrl.vx 32 2 2852143191;vssrl.vi 32 3 2852139095;vssra.vv 32 1 2919235671;vssra.vx 32 2 2919252055;vssra.vi 32 3 2919247959;vmseq.vv 32 1 1644167255;vmseq.vx 32 2 1644183639;vmseq.vi 32 3 1644179543;");
+    buf_str(cx, b, "vmsne.vv 32 1 1711276119;vmsne.vx 32 2 1711292503;vmsne.vi 32 3 1711288407;vmsltu.vv 32 1 1778384983;vmsltu.vx 32 2 1778401367;vmslt.vv 32 1 1845493847;vmslt.vx 32 2 1845510231;");
+    buf_str(cx, b, "vmsleu.vv 32 1 1912602711;vmsleu.vx 32 2 1912619095;vmsleu.vi 32 3 1912614999;vmsle.vv 32 1 1979711575;vmsle.vx 32 2 1979727959;vmsle.vi 32 3 1979723863;vmsgtu.vx 32 2 2046836823;");
+    buf_str(cx, b, "vmsgtu.vi 32 3 2046832727;vmsgt.vx 32 2 2113945687;vmsgt.vi 32 3 2113941591;vaaddu.vv 32 1 570433623;vaaddu.vx 32 2 570450007;vaadd.vv 32 1 637542487;vaadd.vx 32 2 637558871;vasubu.vv 32 1 704651351;");
+    buf_str(cx, b, "vasubu.vx 32 2 704667735;vasub.vv 32 1 771760215;vasub.vx 32 2 771776599;vdivu.vv 32 1 2181046359;vdivu.vx 32 2 2181062743;vdiv.vv 32 1 2248155223;vdiv.vx 32 2 2248171607;vremu.vv 32 1 2315264087;");
+    buf_str(cx, b, "vremu.vx 32 2 2315280471;vrem.vv 32 1 2382372951;vrem.vx 32 2 2382389335;vmulhu.vv 32 1 2449481815;vmulhu.vx 32 2 2449498199;vmul.vv 32 1 2516590679;vmul.vx 32 2 2516607063;vmulhsu.vv 32 1 2583699543;");
+    buf_str(cx, b, "vmulhsu.vx 32 2 2583715927;vmulh.vv 32 1 2650808407;vmulh.vx 32 2 2650824791;vwaddu.vv 32 1 3254788183;vwaddu.vx 32 2 3254804567;vwadd.vv 32 1 3321897047;vwadd.vx 32 2 3321913431;");
+    buf_str(cx, b, "vwsubu.vv 32 1 3389005911;vwsubu.vx 32 2 3389022295;vwsub.vv 32 1 3456114775;vwsub.vx 32 2 3456131159;vwmulu.vv 32 1 3791659095;vwmulu.vx 32 2 3791675479;vwmulsu.vv 32 1 3925876823;");
+    buf_str(cx, b, "vwmulsu.vx 32 2 3925893207;vwmul.vv 32 1 3992985687;vwmul.vx 32 2 3993002071;vslide1up.vx 32 2 973103191;vslide1down.vx 32 2 1040212055;vandn.vv 32 1 100663383;vandn.vx 32 2 100679767;");
+    buf_str(cx, b, "vrol.vv 32 1 1442840663;vrol.vx 32 2 1442857047;vror.vv 32 1 1375731799;vror.vx 32 2 1375748183;vror.vi 32 3 1375744087;vwsll.vv 32 1 3590324311;vwsll.vx 32 2 3590340695;vwsll.vi 32 3 3590336599;");
+    buf_str(cx, b, "vclmul.vv 32 1 838869079;vclmul.vx 32 2 838885463;vclmulh.vv 32 1 905977943;vclmulh.vx 32 2 905994327;vwaddu.wv 32 1 3523223639;vwaddu.wx 32 2 3523240023;vwadd.wv 32 1 3590332503;");
+    buf_str(cx, b, "vwadd.wx 32 2 3590348887;vwsubu.wv 32 1 3657441367;vwsubu.wx 32 2 3657457751;vwsub.wv 32 1 3724550231;vwsub.wx 32 2 3724566615;vnsrl.wv 32 1 2986344535;vnsrl.wx 32 2 2986360919;");
+    buf_str(cx, b, "vnsrl.wi 32 3 2986356823;vnsra.wv 32 1 3053453399;vnsra.wx 32 2 3053469783;vnsra.wi 32 3 3053465687;vnclipu.wv 32 1 3120562263;vnclipu.wx 32 2 3120578647;vnclipu.wi 32 3 3120574551;");
+    buf_str(cx, b, "vnclip.wv 32 1 3187671127;vnclip.wx 32 2 3187687511;vnclip.wi 32 3 3187683415;vadc.vvm 32 5 1073741911;vmadc.vvm 32 5 1140850775;vsbc.vvm 32 5 1207959639;vmsbc.vvm 32 5 1275068503;");
+    buf_str(cx, b, "vmerge.vvm 32 5 1543503959;vadc.vxm 32 6 1073758295;vmadc.vxm 32 6 1140867159;vsbc.vxm 32 6 1207976023;vmsbc.vxm 32 6 1275084887;vmerge.vxm 32 6 1543520343;vadc.vim 32 7 1073754199;");
+    buf_str(cx, b, "vmadc.vim 32 7 1140863063;vmerge.vim 32 7 1543516247;vmadc.vv 32 1 1174405207;vmsbc.vv 32 1 1308622935;vmadc.vx 32 2 1174421591;vmsbc.vx 32 2 1308639319;vmadc.vi 32 3 1174417495;");
+    buf_str(cx, b, "vmadd.vv 32 9 2785026135;vmadd.vx 32 10 2785042519;vnmsub.vv 32 9 2919243863;vnmsub.vx 32 10 2919260247;vmacc.vv 32 9 3053461591;vmacc.vx 32 10 3053477975;vnmsac.vv 32 9 3187679319;");
+    buf_str(cx, b, "vnmsac.vx 32 10 3187695703;vwmaccu.vv 32 9 4060094551;vwmaccu.vx 32 10 4060110935;vwmacc.vv 32 9 4127203415;vwmacc.vx 32 10 4127219799;vwmaccsu.vv 32 9 4261421143;vwmaccsu.vx 32 10 4261437527;");
+    buf_str(cx, b, "vwmaccus.vx 32 10 4194328663;vredsum.vs 32 1 33562711;vredand.vs 32 1 100671575;vredor.vs 32 1 167780439;vredxor.vs 32 1 234889303;vredminu.vs 32 1 301998167;vredmin.vs 32 1 369107031;");
+    buf_str(cx, b, "vredmaxu.vs 32 1 436215895;vredmax.vs 32 1 503324759;vwredsumu.vs 32 1 3254779991;vwredsum.vs 32 1 3321888855;vfredusum.vs 32 1 100667479;vfredosum.vs 32 1 234885207;vfredmin.vs 32 1 369102935;");
+    buf_str(cx, b, "vfredmax.vs 32 1 503320663;vfwredusum.vs 32 1 3321892951;vfwredosum.vs 32 1 3456110679;vfadd.vv 32 1 33558615;vfadd.vf 32 4 33574999;vfsub.vv 32 1 167776343;vfsub.vf 32 4 167792727;");
+    buf_str(cx, b, "vfrsub.vf 32 4 2650820695;vfmin.vv 32 1 301994071;vfmin.vf 32 4 302010455;vfmax.vv 32 1 436211799;vfmax.vf 32 4 436228183;vfsgnj.vv 32 1 570429527;vfsgnj.vf 32 4 570445911;vfsgnjn.vv 32 1 637538391;");
+    buf_str(cx, b, "vfsgnjn.vf 32 4 637554775;vfsgnjx.vv 32 1 704647255;vfsgnjx.vf 32 4 704663639;vfdiv.vv 32 1 2181042263;vfdiv.vf 32 4 2181058647;vfrdiv.vf 32 4 2248167511;vfmul.vv 32 1 2449477719;");
+    buf_str(cx, b, "vfmul.vf 32 4 2449494103;vfwadd.vv 32 1 3254784087;vfwadd.vf 32 4 3254800471;vfwsub.vv 32 1 3389001815;vfwsub.vf 32 4 3389018199;vfwmul.vv 32 1 3791654999;vfwmul.vf 32 4 3791671383;");
+    buf_str(cx, b, "vfslide1up.vf 32 4 973099095;vfslide1down.vf 32 4 1040207959;vmfeq.vv 32 1 1644171351;vmfeq.vf 32 4 1644187735;vmfne.vv 32 1 1912606807;vmfne.vf 32 4 1912623191;vmflt.vv 32 1 1845497943;");
+    buf_str(cx, b, "vmflt.vf 32 4 1845514327;vmfle.vv 32 1 1711280215;vmfle.vf 32 4 1711296599;vmfgt.vf 32 4 1979732055;vmfge.vf 32 4 2113949783;vfwmaccbf16.vv 32 9 3992981591;vfwmaccbf16.vf 32 11 3992997975;");
+    buf_str(cx, b, "vfwadd.wv 32 1 3523219543;vfwadd.wf 32 4 3523235927;vfwsub.wv 32 1 3657437271;vfwsub.wf 32 4 3657453655;vfmadd.vv 32 9 2717913175;vfmadd.vf 32 11 2717929559;vfnmadd.vv 32 9 2785022039;");
+    buf_str(cx, b, "vfnmadd.vf 32 11 2785038423;vfmsub.vv 32 9 2852130903;vfmsub.vf 32 11 2852147287;vfnmsub.vv 32 9 2919239767;vfnmsub.vf 32 11 2919256151;vfmacc.vv 32 9 2986348631;vfmacc.vf 32 11 2986365015;");
+    buf_str(cx, b, "vfnmacc.vv 32 9 3053457495;vfnmacc.vf 32 11 3053473879;vfmsac.vv 32 9 3120566359;vfmsac.vf 32 11 3120582743;vfnmsac.vv 32 9 3187675223;vfnmsac.vf 32 11 3187691607;vfwmacc.vv 32 9 4060090455;");
+    buf_str(cx, b, "vfwmacc.vf 32 11 4060106839;vfwnmacc.vv 32 9 4127199319;vfwnmacc.vf 32 11 4127215703;vfwmsac.vv 32 9 4194308183;vfwmsac.vf 32 11 4194324567;vfwnmsac.vv 32 9 4261417047;vfwnmsac.vf 32 11 4261433431;");
+    buf_str(cx, b, "vfmerge.vfm 32 8 1543524439;vfcvt.xu.f.v 32 12 1241518167;vfcvt.x.f.v 32 12 1241550935;vfcvt.f.xu.v 32 12 1241583703;vfcvt.f.x.v 32 12 1241616471;vfcvt.rtz.xu.f.v 32 12 1241714775;");
+    buf_str(cx, b, "vfcvt.rtz.x.f.v 32 12 1241747543;vfwcvt.xu.f.v 32 12 1241780311;vfwcvt.x.f.v 32 12 1241813079;vfwcvt.f.xu.v 32 12 1241845847;vfwcvt.f.x.v 32 12 1241878615;vfwcvt.f.f.v 32 12 1241911383;");
+    buf_str(cx, b, "vfwcvt.rtz.xu.f.v 32 12 1241976919;vfwcvt.rtz.x.f.v 32 12 1242009687;vfncvt.xu.f.w 32 12 1242042455;vfncvt.x.f.w 32 12 1242075223;vfncvt.f.xu.w 32 12 1242107991;vfncvt.f.x.w 32 12 1242140759;");
+    buf_str(cx, b, "vfncvt.f.f.w 32 12 1242173527;vfncvt.rod.f.f.w 32 12 1242206295;vfncvt.rtz.xu.f.w 32 12 1242239063;vfncvt.rtz.x.f.w 32 12 1242271831;vfwcvtbf16.f.f.v 32 12 1241944151;");
+    buf_str(cx, b, "vfncvtbf16.f.f.w 32 12 1242468439;vfsqrt.v 32 12 1308627031;vfrsqrt7.v 32 12 1308758103;vfrec7.v 32 12 1308790871;vfclass.v 32 12 1309151319;vzext.vf2 32 12 1241718871;vzext.vf4 32 12 1241653335;");
+    buf_str(cx, b, "vzext.vf8 32 12 1241587799;vsext.vf2 32 12 1241751639;vsext.vf4 32 12 1241686103;vsext.vf8 32 12 1241620567;vmsbf.m 32 12 1375772759;vmsof.m 32 12 1375805527;vmsif.m 32 12 1375838295;");
+    buf_str(cx, b, "viota.m 32 12 1376264279;vbrev.v 32 12 1241849943;vbrev8.v 32 12 1241784407;vrev8.v 32 12 1241817175;vclz.v 32 12 1241915479;vctz.v 32 12 1241948247;vcpop.v 32 12 1241981015;vmandn.mm 32 1 1644175447;");
+    buf_str(cx, b, "vmand.mm 32 1 1711284311;vmor.mm 32 1 1778393175;vmxor.mm 32 1 1845502039;vmorn.mm 32 1 1912610903;vmnand.mm 32 1 1979719767;vmnor.mm 32 1 2046828631;vmxnor.mm 32 1 2113937495;");
+    buf_str(cx, b, "vcompress.vm 32 1 1577066583;vmv.x.s 32 13 1107304535;vcpop.m 32 13 1107828823;vfirst.m 32 13 1107861591;vfmv.f.s 32 14 1107300439;vmv.v.x 32 15 1577074775;vmv.s.x 32 15 1107320919;");
+    buf_str(cx, b, "vfmv.v.f 32 16 1577078871;vfmv.s.f 32 16 1107316823;vmv.v.i 32 17 1577070679;vmv.v.v 32 19 1577058391;vid.v 32 18 1376297047;vmv1r.v 32 12 2650812503;vmv2r.v 32 12 2650845271;vmv4r.v 32 12 2650910807;");
+    buf_str(cx, b, "vmv8r.v 32 12 2651041879;vghsh.vv 32 1 2986352759;vgmul.vv 32 12 2718474359;vaesdf.vv 32 12 2717950071;vaesdf.vs 32 12 2785058935;vaesdm.vv 32 12 2717917303;vaesdm.vs 32 12 2785026167;");
+    buf_str(cx, b, "vaesef.vv 32 12 2718015607;vaesef.vs 32 12 2785124471;vaesem.vv 32 12 2717982839;vaesem.vs 32 12 2785091703;vaesz.vs 32 12 2785255543;vsha2ms.vv 32 1 3053461623;vsha2ch.vv 32 1 3120570487;");
+    buf_str(cx, b, "vsha2cl.vv 32 1 3187679351;vsm3me.vv 32 1 2181046391;vsm4r.vv 32 12 2718441591;vsm4r.vs 32 12 2785550455;vaeskf1.vi 32 3 2315264119;vaeskf2.vi 32 3 2852135031;vsm3c.vi 32 3 2919243895;");
+    buf_str(cx, b, "vsm4k.vi 32 3 2248155255;vle8.v 32 20 33554439;vle8ff.v 32 20 50331655;vlse8.v 32 21 167772167;vluxei8.v 32 22 100663303;vloxei8.v 32 22 234881031;vse8.v 32 20 33554471;vsse8.v 32 21 167772199;");
+    buf_str(cx, b, "vsuxei8.v 32 22 100663335;vsoxei8.v 32 22 234881063;vlseg2e8.v 32 20 570425351;vlseg2e8ff.v 32 20 587202567;vlsseg2e8.v 32 21 704643079;vluxseg2ei8.v 32 22 637534215;vloxseg2ei8.v 32 22 771751943;");
+    buf_str(cx, b, "vsseg2e8.v 32 20 570425383;vssseg2e8.v 32 21 704643111;vsuxseg2ei8.v 32 22 637534247;vsoxseg2ei8.v 32 22 771751975;vlseg3e8.v 32 20 1107296263;vlseg3e8ff.v 32 20 1124073479;");
+    buf_str(cx, b, "vlsseg3e8.v 32 21 1241513991;vluxseg3ei8.v 32 22 1174405127;vloxseg3ei8.v 32 22 1308622855;vsseg3e8.v 32 20 1107296295;vssseg3e8.v 32 21 1241514023;vsuxseg3ei8.v 32 22 1174405159;");
+    buf_str(cx, b, "vsoxseg3ei8.v 32 22 1308622887;vlseg4e8.v 32 20 1644167175;vlseg4e8ff.v 32 20 1660944391;vlsseg4e8.v 32 21 1778384903;vluxseg4ei8.v 32 22 1711276039;vloxseg4ei8.v 32 22 1845493767;");
+    buf_str(cx, b, "vsseg4e8.v 32 20 1644167207;vssseg4e8.v 32 21 1778384935;vsuxseg4ei8.v 32 22 1711276071;vsoxseg4ei8.v 32 22 1845493799;vlseg5e8.v 32 20 2181038087;vlseg5e8ff.v 32 20 2197815303;");
+    buf_str(cx, b, "vlsseg5e8.v 32 21 2315255815;vluxseg5ei8.v 32 22 2248146951;vloxseg5ei8.v 32 22 2382364679;vsseg5e8.v 32 20 2181038119;vssseg5e8.v 32 21 2315255847;vsuxseg5ei8.v 32 22 2248146983;");
+    buf_str(cx, b, "vsoxseg5ei8.v 32 22 2382364711;vlseg6e8.v 32 20 2717908999;vlseg6e8ff.v 32 20 2734686215;vlsseg6e8.v 32 21 2852126727;vluxseg6ei8.v 32 22 2785017863;vloxseg6ei8.v 32 22 2919235591;");
+    buf_str(cx, b, "vsseg6e8.v 32 20 2717909031;vssseg6e8.v 32 21 2852126759;vsuxseg6ei8.v 32 22 2785017895;vsoxseg6ei8.v 32 22 2919235623;vlseg7e8.v 32 20 3254779911;vlseg7e8ff.v 32 20 3271557127;");
+    buf_str(cx, b, "vlsseg7e8.v 32 21 3388997639;vluxseg7ei8.v 32 22 3321888775;vloxseg7ei8.v 32 22 3456106503;vsseg7e8.v 32 20 3254779943;vssseg7e8.v 32 21 3388997671;vsuxseg7ei8.v 32 22 3321888807;");
+    buf_str(cx, b, "vsoxseg7ei8.v 32 22 3456106535;vlseg8e8.v 32 20 3791650823;vlseg8e8ff.v 32 20 3808428039;vlsseg8e8.v 32 21 3925868551;vluxseg8ei8.v 32 22 3858759687;vloxseg8ei8.v 32 22 3992977415;");
+    buf_str(cx, b, "vsseg8e8.v 32 20 3791650855;vssseg8e8.v 32 21 3925868583;vsuxseg8ei8.v 32 22 3858759719;vsoxseg8ei8.v 32 22 3992977447;vl1re8.v 32 20 41943047;vl2re8.v 32 20 578813959;vl4re8.v 32 20 1652555783;");
+    buf_str(cx, b, "vl8re8.v 32 20 3800039431;vle16.v 32 20 33574919;vle16ff.v 32 20 50352135;vlse16.v 32 21 167792647;vluxei16.v 32 22 100683783;vloxei16.v 32 22 234901511;vse16.v 32 20 33574951;");
+    buf_str(cx, b, "vsse16.v 32 21 167792679;vsuxei16.v 32 22 100683815;vsoxei16.v 32 22 234901543;vlseg2e16.v 32 20 570445831;vlseg2e16ff.v 32 20 587223047;vlsseg2e16.v 32 21 704663559;vluxseg2ei16.v 32 22 637554695;");
+    buf_str(cx, b, "vloxseg2ei16.v 32 22 771772423;vsseg2e16.v 32 20 570445863;vssseg2e16.v 32 21 704663591;vsuxseg2ei16.v 32 22 637554727;vsoxseg2ei16.v 32 22 771772455;vlseg3e16.v 32 20 1107316743;");
+    buf_str(cx, b, "vlseg3e16ff.v 32 20 1124093959;vlsseg3e16.v 32 21 1241534471;vluxseg3ei16.v 32 22 1174425607;vloxseg3ei16.v 32 22 1308643335;vsseg3e16.v 32 20 1107316775;vssseg3e16.v 32 21 1241534503;");
+    buf_str(cx, b, "vsuxseg3ei16.v 32 22 1174425639;vsoxseg3ei16.v 32 22 1308643367;vlseg4e16.v 32 20 1644187655;vlseg4e16ff.v 32 20 1660964871;vlsseg4e16.v 32 21 1778405383;vluxseg4ei16.v 32 22 1711296519;");
+    buf_str(cx, b, "vloxseg4ei16.v 32 22 1845514247;vsseg4e16.v 32 20 1644187687;vssseg4e16.v 32 21 1778405415;vsuxseg4ei16.v 32 22 1711296551;vsoxseg4ei16.v 32 22 1845514279;vlseg5e16.v 32 20 2181058567;");
+    buf_str(cx, b, "vlseg5e16ff.v 32 20 2197835783;vlsseg5e16.v 32 21 2315276295;vluxseg5ei16.v 32 22 2248167431;vloxseg5ei16.v 32 22 2382385159;vsseg5e16.v 32 20 2181058599;vssseg5e16.v 32 21 2315276327;");
+    buf_str(cx, b, "vsuxseg5ei16.v 32 22 2248167463;vsoxseg5ei16.v 32 22 2382385191;vlseg6e16.v 32 20 2717929479;vlseg6e16ff.v 32 20 2734706695;vlsseg6e16.v 32 21 2852147207;vluxseg6ei16.v 32 22 2785038343;");
+    buf_str(cx, b, "vloxseg6ei16.v 32 22 2919256071;vsseg6e16.v 32 20 2717929511;vssseg6e16.v 32 21 2852147239;vsuxseg6ei16.v 32 22 2785038375;vsoxseg6ei16.v 32 22 2919256103;vlseg7e16.v 32 20 3254800391;");
+    buf_str(cx, b, "vlseg7e16ff.v 32 20 3271577607;vlsseg7e16.v 32 21 3389018119;vluxseg7ei16.v 32 22 3321909255;vloxseg7ei16.v 32 22 3456126983;vsseg7e16.v 32 20 3254800423;vssseg7e16.v 32 21 3389018151;");
+    buf_str(cx, b, "vsuxseg7ei16.v 32 22 3321909287;vsoxseg7ei16.v 32 22 3456127015;vlseg8e16.v 32 20 3791671303;vlseg8e16ff.v 32 20 3808448519;vlsseg8e16.v 32 21 3925889031;vluxseg8ei16.v 32 22 3858780167;");
+    buf_str(cx, b, "vloxseg8ei16.v 32 22 3992997895;vsseg8e16.v 32 20 3791671335;vssseg8e16.v 32 21 3925889063;vsuxseg8ei16.v 32 22 3858780199;vsoxseg8ei16.v 32 22 3992997927;vl1re16.v 32 20 41963527;");
+    buf_str(cx, b, "vl2re16.v 32 20 578834439;vl4re16.v 32 20 1652576263;vl8re16.v 32 20 3800059911;vle32.v 32 20 33579015;vle32ff.v 32 20 50356231;vlse32.v 32 21 167796743;vluxei32.v 32 22 100687879;");
+    buf_str(cx, b, "vloxei32.v 32 22 234905607;vse32.v 32 20 33579047;vsse32.v 32 21 167796775;vsuxei32.v 32 22 100687911;vsoxei32.v 32 22 234905639;vlseg2e32.v 32 20 570449927;vlseg2e32ff.v 32 20 587227143;");
+    buf_str(cx, b, "vlsseg2e32.v 32 21 704667655;vluxseg2ei32.v 32 22 637558791;vloxseg2ei32.v 32 22 771776519;vsseg2e32.v 32 20 570449959;vssseg2e32.v 32 21 704667687;vsuxseg2ei32.v 32 22 637558823;");
+    buf_str(cx, b, "vsoxseg2ei32.v 32 22 771776551;vlseg3e32.v 32 20 1107320839;vlseg3e32ff.v 32 20 1124098055;vlsseg3e32.v 32 21 1241538567;vluxseg3ei32.v 32 22 1174429703;vloxseg3ei32.v 32 22 1308647431;");
+    buf_str(cx, b, "vsseg3e32.v 32 20 1107320871;vssseg3e32.v 32 21 1241538599;vsuxseg3ei32.v 32 22 1174429735;vsoxseg3ei32.v 32 22 1308647463;vlseg4e32.v 32 20 1644191751;vlseg4e32ff.v 32 20 1660968967;");
+    buf_str(cx, b, "vlsseg4e32.v 32 21 1778409479;vluxseg4ei32.v 32 22 1711300615;vloxseg4ei32.v 32 22 1845518343;vsseg4e32.v 32 20 1644191783;vssseg4e32.v 32 21 1778409511;vsuxseg4ei32.v 32 22 1711300647;");
+    buf_str(cx, b, "vsoxseg4ei32.v 32 22 1845518375;vlseg5e32.v 32 20 2181062663;vlseg5e32ff.v 32 20 2197839879;vlsseg5e32.v 32 21 2315280391;vluxseg5ei32.v 32 22 2248171527;vloxseg5ei32.v 32 22 2382389255;");
+    buf_str(cx, b, "vsseg5e32.v 32 20 2181062695;vssseg5e32.v 32 21 2315280423;vsuxseg5ei32.v 32 22 2248171559;vsoxseg5ei32.v 32 22 2382389287;vlseg6e32.v 32 20 2717933575;vlseg6e32ff.v 32 20 2734710791;");
+    buf_str(cx, b, "vlsseg6e32.v 32 21 2852151303;vluxseg6ei32.v 32 22 2785042439;vloxseg6ei32.v 32 22 2919260167;vsseg6e32.v 32 20 2717933607;vssseg6e32.v 32 21 2852151335;vsuxseg6ei32.v 32 22 2785042471;");
+    buf_str(cx, b, "vsoxseg6ei32.v 32 22 2919260199;vlseg7e32.v 32 20 3254804487;vlseg7e32ff.v 32 20 3271581703;vlsseg7e32.v 32 21 3389022215;vluxseg7ei32.v 32 22 3321913351;vloxseg7ei32.v 32 22 3456131079;");
+    buf_str(cx, b, "vsseg7e32.v 32 20 3254804519;vssseg7e32.v 32 21 3389022247;vsuxseg7ei32.v 32 22 3321913383;vsoxseg7ei32.v 32 22 3456131111;vlseg8e32.v 32 20 3791675399;vlseg8e32ff.v 32 20 3808452615;");
+    buf_str(cx, b, "vlsseg8e32.v 32 21 3925893127;vluxseg8ei32.v 32 22 3858784263;vloxseg8ei32.v 32 22 3993001991;vsseg8e32.v 32 20 3791675431;vssseg8e32.v 32 21 3925893159;vsuxseg8ei32.v 32 22 3858784295;");
+    buf_str(cx, b, "vsoxseg8ei32.v 32 22 3993002023;vl1re32.v 32 20 41967623;vl2re32.v 32 20 578838535;vl4re32.v 32 20 1652580359;vl8re32.v 32 20 3800064007;vle64.v 32 20 33583111;vle64ff.v 32 20 50360327;");
+    buf_str(cx, b, "vlse64.v 32 21 167800839;vluxei64.v 32 22 100691975;vloxei64.v 32 22 234909703;vse64.v 32 20 33583143;vsse64.v 32 21 167800871;vsuxei64.v 32 22 100692007;vsoxei64.v 32 22 234909735;");
+    buf_str(cx, b, "vlseg2e64.v 32 20 570454023;vlseg2e64ff.v 32 20 587231239;vlsseg2e64.v 32 21 704671751;vluxseg2ei64.v 32 22 637562887;vloxseg2ei64.v 32 22 771780615;vsseg2e64.v 32 20 570454055;");
+    buf_str(cx, b, "vssseg2e64.v 32 21 704671783;vsuxseg2ei64.v 32 22 637562919;vsoxseg2ei64.v 32 22 771780647;vlseg3e64.v 32 20 1107324935;vlseg3e64ff.v 32 20 1124102151;vlsseg3e64.v 32 21 1241542663;");
+    buf_str(cx, b, "vluxseg3ei64.v 32 22 1174433799;vloxseg3ei64.v 32 22 1308651527;vsseg3e64.v 32 20 1107324967;vssseg3e64.v 32 21 1241542695;vsuxseg3ei64.v 32 22 1174433831;vsoxseg3ei64.v 32 22 1308651559;");
+    buf_str(cx, b, "vlseg4e64.v 32 20 1644195847;vlseg4e64ff.v 32 20 1660973063;vlsseg4e64.v 32 21 1778413575;vluxseg4ei64.v 32 22 1711304711;vloxseg4ei64.v 32 22 1845522439;vsseg4e64.v 32 20 1644195879;");
+    buf_str(cx, b, "vssseg4e64.v 32 21 1778413607;vsuxseg4ei64.v 32 22 1711304743;vsoxseg4ei64.v 32 22 1845522471;vlseg5e64.v 32 20 2181066759;vlseg5e64ff.v 32 20 2197843975;vlsseg5e64.v 32 21 2315284487;");
+    buf_str(cx, b, "vluxseg5ei64.v 32 22 2248175623;vloxseg5ei64.v 32 22 2382393351;vsseg5e64.v 32 20 2181066791;vssseg5e64.v 32 21 2315284519;vsuxseg5ei64.v 32 22 2248175655;vsoxseg5ei64.v 32 22 2382393383;");
+    buf_str(cx, b, "vlseg6e64.v 32 20 2717937671;vlseg6e64ff.v 32 20 2734714887;vlsseg6e64.v 32 21 2852155399;vluxseg6ei64.v 32 22 2785046535;vloxseg6ei64.v 32 22 2919264263;vsseg6e64.v 32 20 2717937703;");
+    buf_str(cx, b, "vssseg6e64.v 32 21 2852155431;vsuxseg6ei64.v 32 22 2785046567;vsoxseg6ei64.v 32 22 2919264295;vlseg7e64.v 32 20 3254808583;vlseg7e64ff.v 32 20 3271585799;vlsseg7e64.v 32 21 3389026311;");
+    buf_str(cx, b, "vluxseg7ei64.v 32 22 3321917447;vloxseg7ei64.v 32 22 3456135175;vsseg7e64.v 32 20 3254808615;vssseg7e64.v 32 21 3389026343;vsuxseg7ei64.v 32 22 3321917479;vsoxseg7ei64.v 32 22 3456135207;");
+    buf_str(cx, b, "vlseg8e64.v 32 20 3791679495;vlseg8e64ff.v 32 20 3808456711;vlsseg8e64.v 32 21 3925897223;vluxseg8ei64.v 32 22 3858788359;vloxseg8ei64.v 32 22 3993006087;vsseg8e64.v 32 20 3791679527;");
+    buf_str(cx, b, "vssseg8e64.v 32 21 3925897255;vsuxseg8ei64.v 32 22 3858788391;vsoxseg8ei64.v 32 22 3993006119;vl1re64.v 32 20 41971719;vl2re64.v 32 20 578842631;vl4re64.v 32 20 1652584455;vl8re64.v 32 20 3800068103;");
+    buf_str(cx, b, "vlm.v 32 20 45088775;vsm.v 32 20 45088807;vs1r.v 32 20 41943079;vs2r.v 32 20 578813991;vs4r.v 32 20 1652555815;vs8r.v 32 20 3800039463;");
+    buf_byte(cx, b, 0);
+    $ret buf_data(b);
+}
+# the table of the instruction set, built once: name key to an entry
+$fn: ga_rv_table(ptr cx, ptr g) -> ptr {
+    $var: ptr m <- map_new(cx);
+    $var: ptr t <- ga_rv_text(cx);
+    $var: int64 i <- 0;
+    $var: int64 n <- str_len(t);
+    $while (i < n) {
+        $var: int64 from <- i;
+        $while (byte_at(t, i) != 32) { i <- i + 1; }
+        $var: int64 key <- sym_intern(cx, t + from, i - from);
+        $var: ptr e <- alloc(cx, RV_ENTRY);
+        $var: int64 k <- 0;
+        $while (byte_at(t, i) != 59) {
+            i <- i + 1;
+            $var: int64 v <- 0;
+            $while (ga_digit(byte_at(t, i))) { v <- v * 10 + byte_at(t, i) - 48; i <- i + 1; }
+            wr(e, k * 8, v);
+            k <- k + 1;
+        }
+        map_put(cx, m, key, e as int64);
+        i <- i + 1;
+    }
+    $ret m;
+}
+$fn: ga_rv_wide(ptr g) -> bool { $ret rd(g, GA_ISA) == GI_RISCV64; }
+# the number of an integer register, or -1
+$fn: ga_rv_reg(ptr s, int64 n) -> int64 {
+    $if (n < 2) { $ret -1; }
+    $var: int64 a <- byte_at(s, 0);
+    $var: int64 b <- byte_at(s, 1);
+    $if (n == 4 && ga_is(s, n, "zero")) { $ret 0; }
+    $if (n == 2 && a == 114 && b == 97) { $ret 1; }
+    $if (n == 2 && a == 115 && b == 112) { $ret 2; }
+    $if (n == 2 && a == 103 && b == 112) { $ret 3; }
+    $if (n == 2 && a == 116 && b == 112) { $ret 4; }
+    $if (n == 2 && a == 102 && b == 112) { $ret 8; }
+    $var: int64 k <- 0;
+    $var: int64 i <- 1;
+    $var: bool digits <- true;
+    $while (i < n) {
+        $if (!ga_digit(byte_at(s, i))) { digits <- false; }
+        k <- k * 10 + byte_at(s, i) - 48;
+        i <- i + 1;
+    }
+    $if (!digits) { $ret -1; }
+    $if (a == 120) { $if (k < 32) { $ret k; } $ret -1; }
+    $if (a == 116) {
+        $if (k <= 2) { $ret 5 + k; }
+        $if (k >= 3 && k <= 6) { $ret 28 + k - 3; }
+        $ret -1;
+    }
+    $if (a == 97) { $if (k <= 7) { $ret 10 + k; } $ret -1; }
+    $if (a == 115) {
+        $if (k == 0) { $ret 8; }
+        $if (k == 1) { $ret 9; }
+        $if (k >= 2 && k <= 11) { $ret 18 + k - 2; }
+        $ret -1;
+    }
+    $ret -1;
+}
+# the number of a floating point register, or -1
+$fn: ga_rv_freg(ptr s, int64 n) -> int64 {
+    $if (n < 2 || byte_at(s, 0) != 102) { $ret -1; }
+    $var: int64 b <- byte_at(s, 1);
+    $var: int64 k <- 0;
+    $var: int64 i <- 2;
+    $var: bool digits <- n > 2;
+    $while (i < n) {
+        $if (!ga_digit(byte_at(s, i))) { digits <- false; }
+        k <- k * 10 + byte_at(s, i) - 48;
+        i <- i + 1;
+    }
+    $if (ga_digit(b)) {
+        k <- 0;
+        i <- 1;
+        $while (i < n) {
+            $if (!ga_digit(byte_at(s, i))) { $ret -1; }
+            k <- k * 10 + byte_at(s, i) - 48;
+            i <- i + 1;
+        }
+        $if (k < 32) { $ret k; }
+        $ret -1;
+    }
+    $if (!digits) { $ret -1; }
+    $if (b == 116) {
+        $if (k <= 7) { $ret k; }
+        $if (k >= 8 && k <= 11) { $ret 28 + k - 8; }
+        $ret -1;
+    }
+    $if (b == 115) {
+        $if (k <= 1) { $ret 8 + k; }
+        $if (k >= 2 && k <= 11) { $ret 18 + k - 2; }
+        $ret -1;
+    }
+    $if (b == 97) { $if (k <= 7) { $ret 10 + k; } $ret -1; }
+    $ret -1;
+}
+$fn: ga_rv_x(ptr cx, ptr g, int64 k) -> int64 {
+    $if (k >= rd(g, GA_COUNT)) { ga_fail(cx, g, "an operand is missing", "", 0); }
+    $var: int64 r <- ga_rv_reg(ga_op(g, k), ga_op_len(g, k));
+    $if (r < 0) { ga_fail(cx, g, "not a register", ga_op(g, k), ga_op_len(g, k)); }
+    $ret r;
+}
+$fn: ga_rv_f(ptr cx, ptr g, int64 k) -> int64 {
+    $if (k >= rd(g, GA_COUNT)) { ga_fail(cx, g, "an operand is missing", "", 0); }
+    $var: int64 r <- ga_rv_freg(ga_op(g, k), ga_op_len(g, k));
+    $if (r < 0) { ga_fail(cx, g, "not a floating point register", ga_op(g, k), ga_op_len(g, k)); }
+    $ret r;
+}
+$fn: ga_rv_csr_text(ptr cx) -> ptr {
+    $var: ptr b <- buf_new(cx, 16384);
+    buf_str(cx, b, "cycle 3072;cycleh 3200;dcsr 1968;dpc 1969;dscratch0 1970;dscratch1 1971;fcsr 3;fflags 1;frm 2;hcontext 1704;hcounteren 1542;hedeleg 1538;hedelegh 1554;henvcfg 1546;henvcfgh 1562;hgatp 1664;hgeie 1543;");
+    buf_str(cx, b, "hgeip 3602;hideleg 1539;hie 1540;hip 1604;hpmcounter10 3082;hpmcounter10h 3210;hpmcounter11 3083;hpmcounter11h 3211;hpmcounter12 3084;hpmcounter12h 3212;hpmcounter13 3085;hpmcounter13h 3213;");
+    buf_str(cx, b, "hpmcounter14 3086;hpmcounter14h 3214;hpmcounter15 3087;hpmcounter15h 3215;hpmcounter16 3088;hpmcounter16h 3216;hpmcounter17 3089;hpmcounter17h 3217;hpmcounter18 3090;hpmcounter18h 3218;");
+    buf_str(cx, b, "hpmcounter19 3091;hpmcounter19h 3219;hpmcounter20 3092;hpmcounter20h 3220;hpmcounter21 3093;hpmcounter21h 3221;hpmcounter22 3094;hpmcounter22h 3222;hpmcounter23 3095;hpmcounter23h 3223;");
+    buf_str(cx, b, "hpmcounter24 3096;hpmcounter24h 3224;hpmcounter25 3097;hpmcounter25h 3225;hpmcounter26 3098;hpmcounter26h 3226;hpmcounter27 3099;hpmcounter27h 3227;hpmcounter28 3100;hpmcounter28h 3228;");
+    buf_str(cx, b, "hpmcounter29 3101;hpmcounter29h 3229;hpmcounter3 3075;hpmcounter30 3102;hpmcounter30h 3230;hpmcounter31 3103;hpmcounter31h 3231;hpmcounter3h 3203;hpmcounter4 3076;hpmcounter4h 3204;hpmcounter5 3077;");
+    buf_str(cx, b, "hpmcounter5h 3205;hpmcounter6 3078;hpmcounter6h 3206;hpmcounter7 3079;hpmcounter7h 3207;hpmcounter8 3080;hpmcounter8h 3208;hpmcounter9 3081;hpmcounter9h 3209;hstateen0 1548;hstateen0h 1564;");
+    buf_str(cx, b, "hstateen1 1549;hstateen1h 1565;hstateen2 1550;hstateen2h 1566;hstateen3 1551;hstateen3h 1567;hstatus 1536;htimedelta 1541;htimedeltah 1557;htinst 1610;htval 1603;hvip 1605;instret 3074;instreth 3202;");
+    buf_str(cx, b, "jvt 23;marchid 3858;mcause 834;mconfigptr 3861;mcontext 1960;mcounteren 774;mcountinhibit 800;mctrctl 846;mcycle 2816;mcyclecfg 801;mcyclecfgh 1825;mcycleh 2944;medeleg 770;medelegh 786;menvcfg 778;");
+    buf_str(cx, b, "menvcfgh 794;mepc 833;mhartid 3860;mhpmcounter10 2826;mhpmcounter10h 2954;mhpmcounter11 2827;mhpmcounter11h 2955;mhpmcounter12 2828;mhpmcounter12h 2956;mhpmcounter13 2829;mhpmcounter13h 2957;");
+    buf_str(cx, b, "mhpmcounter14 2830;mhpmcounter14h 2958;mhpmcounter15 2831;mhpmcounter15h 2959;mhpmcounter16 2832;mhpmcounter16h 2960;mhpmcounter17 2833;mhpmcounter17h 2961;mhpmcounter18 2834;mhpmcounter18h 2962;");
+    buf_str(cx, b, "mhpmcounter19 2835;mhpmcounter19h 2963;mhpmcounter20 2836;mhpmcounter20h 2964;mhpmcounter21 2837;mhpmcounter21h 2965;mhpmcounter22 2838;mhpmcounter22h 2966;mhpmcounter23 2839;mhpmcounter23h 2967;");
+    buf_str(cx, b, "mhpmcounter24 2840;mhpmcounter24h 2968;mhpmcounter25 2841;mhpmcounter25h 2969;mhpmcounter26 2842;mhpmcounter26h 2970;mhpmcounter27 2843;mhpmcounter27h 2971;mhpmcounter28 2844;mhpmcounter28h 2972;");
+    buf_str(cx, b, "mhpmcounter29 2845;mhpmcounter29h 2973;mhpmcounter3 2819;mhpmcounter30 2846;mhpmcounter30h 2974;mhpmcounter31 2847;mhpmcounter31h 2975;mhpmcounter3h 2947;mhpmcounter4 2820;mhpmcounter4h 2948;");
+    buf_str(cx, b, "mhpmcounter5 2821;mhpmcounter5h 2949;mhpmcounter6 2822;mhpmcounter6h 2950;mhpmcounter7 2823;mhpmcounter7h 2951;mhpmcounter8 2824;mhpmcounter8h 2952;mhpmcounter9 2825;mhpmcounter9h 2953;");
+    buf_str(cx, b, "mhpmevent10 810;mhpmevent10h 1834;mhpmevent11 811;mhpmevent11h 1835;mhpmevent12 812;mhpmevent12h 1836;mhpmevent13 813;mhpmevent13h 1837;mhpmevent14 814;mhpmevent14h 1838;mhpmevent15 815;");
+    buf_str(cx, b, "mhpmevent15h 1839;mhpmevent16 816;mhpmevent16h 1840;mhpmevent17 817;mhpmevent17h 1841;mhpmevent18 818;mhpmevent18h 1842;mhpmevent19 819;mhpmevent19h 1843;mhpmevent20 820;mhpmevent20h 1844;");
+    buf_str(cx, b, "mhpmevent21 821;mhpmevent21h 1845;mhpmevent22 822;mhpmevent22h 1846;mhpmevent23 823;mhpmevent23h 1847;mhpmevent24 824;mhpmevent24h 1848;mhpmevent25 825;mhpmevent25h 1849;mhpmevent26 826;");
+    buf_str(cx, b, "mhpmevent26h 1850;mhpmevent27 827;mhpmevent27h 1851;mhpmevent28 828;mhpmevent28h 1852;mhpmevent29 829;mhpmevent29h 1853;mhpmevent3 803;mhpmevent30 830;mhpmevent30h 1854;mhpmevent31 831;");
+    buf_str(cx, b, "mhpmevent31h 1855;mhpmevent3h 1827;mhpmevent4 804;mhpmevent4h 1828;mhpmevent5 805;mhpmevent5h 1829;mhpmevent6 806;mhpmevent6h 1830;mhpmevent7 807;mhpmevent7h 1831;mhpmevent8 808;mhpmevent8h 1832;");
+    buf_str(cx, b, "mhpmevent9 809;mhpmevent9h 1833;mideleg 771;mie 772;mimpid 3859;minstret 2818;minstretcfg 802;minstretcfgh 1826;minstreth 2946;mip 836;mireg 849;mireg2 850;mireg3 851;mireg4 853;mireg5 854;mireg6 855;");
+    buf_str(cx, b, "misa 769;miselect 848;mncause 1858;mnepc 1857;mnscratch 1856;mnstatus 1860;mscratch 832;mseccfg 1863;mseccfgh 1879;mstateen0 780;mstateen0h 796;mstateen1 781;mstateen1h 797;mstateen2 782;");
+    buf_str(cx, b, "mstateen2h 798;mstateen3 783;mstateen3h 799;mstatus 768;mstatush 784;mtinst 842;mtval 835;mtval2 843;mtvec 773;mvendorid 3857;pmpaddr0 944;pmpaddr1 945;pmpaddr10 954;pmpaddr11 955;pmpaddr12 956;");
+    buf_str(cx, b, "pmpaddr13 957;pmpaddr14 958;pmpaddr15 959;pmpaddr16 960;pmpaddr17 961;pmpaddr18 962;pmpaddr19 963;pmpaddr2 946;pmpaddr20 964;pmpaddr21 965;pmpaddr22 966;pmpaddr23 967;pmpaddr24 968;pmpaddr25 969;");
+    buf_str(cx, b, "pmpaddr26 970;pmpaddr27 971;pmpaddr28 972;pmpaddr29 973;pmpaddr3 947;pmpaddr30 974;pmpaddr31 975;pmpaddr32 976;pmpaddr33 977;pmpaddr34 978;pmpaddr35 979;pmpaddr36 980;pmpaddr37 981;pmpaddr38 982;");
+    buf_str(cx, b, "pmpaddr39 983;pmpaddr4 948;pmpaddr40 984;pmpaddr41 985;pmpaddr42 986;pmpaddr43 987;pmpaddr44 988;pmpaddr45 989;pmpaddr46 990;pmpaddr47 991;pmpaddr48 992;pmpaddr49 993;pmpaddr5 949;pmpaddr50 994;");
+    buf_str(cx, b, "pmpaddr51 995;pmpaddr52 996;pmpaddr53 997;pmpaddr54 998;pmpaddr55 999;pmpaddr56 1000;pmpaddr57 1001;pmpaddr58 1002;pmpaddr59 1003;pmpaddr6 950;pmpaddr60 1004;pmpaddr61 1005;pmpaddr62 1006;");
+    buf_str(cx, b, "pmpaddr63 1007;pmpaddr7 951;pmpaddr8 952;pmpaddr9 953;pmpcfg0 928;pmpcfg1 929;pmpcfg10 938;pmpcfg11 939;pmpcfg12 940;pmpcfg13 941;pmpcfg14 942;pmpcfg15 943;pmpcfg2 930;pmpcfg3 931;pmpcfg4 932;");
+    buf_str(cx, b, "pmpcfg5 933;pmpcfg6 934;pmpcfg7 935;pmpcfg8 936;pmpcfg9 937;satp 384;scause 322;scontext 1448;scounteren 262;scountinhibit 288;scountovf 3488;sctrctl 334;sctrdepth 351;sctrstatus 335;seed 21;");
+    buf_str(cx, b, "senvcfg 266;sepc 321;sie 260;sip 324;sireg 337;sireg2 338;sireg3 339;sireg4 341;sireg5 342;sireg6 343;siselect 336;srmcfg 385;sscratch 320;ssp 17;sstateen0 268;sstateen1 269;sstateen2 270;");
+    buf_str(cx, b, "sstateen3 271;sstatus 256;stimecmp 333;stimecmph 349;stval 323;stvec 261;tdata1 1953;tdata2 1954;tdata3 1955;time 3073;timeh 3201;tselect 1952;vcsr 15;vl 3104;vlenb 3106;vsatp 640;vscause 578;");
+    buf_str(cx, b, "vsctrctl 590;vsepc 577;vsie 516;vsip 580;vsireg 593;vsireg2 594;vsireg3 595;vsireg4 597;vsireg5 598;vsireg6 599;vsiselect 592;vsscratch 576;vsstatus 512;vstart 8;vstimecmp 589;vstimecmph 605;");
+    buf_str(cx, b, "vstval 579;vstvec 517;vtype 3105;vxrm 10;vxsat 9;");
+    buf_byte(cx, b, 0);
+    $ret buf_data(b);
+}
+# the control register named s, or -1
+$fn: ga_rv_csr_named(ptr cx, ptr g, ptr s, int64 n) -> int64 {
+    $if (rdp(g, GA_CSRS) as int64 == 0) {
+        $var: int64 line <- ga_to_main(cx, g);
+        ga_rv_csr_build(cx, g);
+        ga_from_main(cx, g, line);
+    }
+    $var: ptr found <- map_find(rdp(g, GA_CSRS), ga_intern(cx, g, s, n));
+    $if (found as int64 == 0) { $ret 0 - 1; }
+    $ret rd(found, 0) - 1;
+}
+$fn: ga_rv_csr_build(ptr cx, ptr g) -> void {
+    $if (rdp(g, GA_CSRS) as int64 == 0) {
+        $var: ptr m <- map_new(cx);
+        $var: ptr t <- ga_rv_csr_text(cx);
+        $var: int64 i <- 0;
+        $var: int64 len <- str_len(t);
+        $while (i < len) {
+            $var: int64 from <- i;
+            $while (byte_at(t, i) != 32) { i <- i + 1; }
+            $var: int64 key <- sym_intern(cx, t + from, i - from);
+            i <- i + 1;
+            $var: int64 v <- 0;
+            $while (byte_at(t, i) != 59) { v <- v * 10 + byte_at(t, i) - 48; i <- i + 1; }
+            map_put(cx, m, key, v + 1);
+            i <- i + 1;
+        }
+        wrp(g, GA_CSRS, m);
+    }
+}
+# a control and status register: a number or a name
+$fn: ga_rv_csr(ptr cx, ptr g, int64 k) -> int64 {
+    $var: ptr s <- ga_op(g, k);
+    $var: int64 n <- ga_op_len(g, k);
+    $var: int64 named <- ga_rv_csr_named(cx, g, s, n);
+    $if (named >= 0) { $ret named; }
+    $if (ga_is(s, n, "fflags")) { $ret 1; }
+    $if (ga_is(s, n, "frm")) { $ret 2; }
+    $if (ga_is(s, n, "fcsr")) { $ret 3; }
+    $if (ga_is(s, n, "cycle")) { $ret 3072; }
+    $if (ga_is(s, n, "time")) { $ret 3073; }
+    $if (ga_is(s, n, "instret")) { $ret 3074; }
+    $if (ga_is(s, n, "cycleh")) { $ret 3200; }
+    $if (ga_is(s, n, "timeh")) { $ret 3201; }
+    $if (ga_is(s, n, "instreth")) { $ret 3202; }
+    $if (ga_is(s, n, "sstatus")) { $ret 256; }
+    $if (ga_is(s, n, "sie")) { $ret 260; }
+    $if (ga_is(s, n, "stvec")) { $ret 261; }
+    $if (ga_is(s, n, "sscratch")) { $ret 320; }
+    $if (ga_is(s, n, "sepc")) { $ret 321; }
+    $if (ga_is(s, n, "scause")) { $ret 322; }
+    $if (ga_is(s, n, "stval")) { $ret 323; }
+    $if (ga_is(s, n, "sip")) { $ret 324; }
+    $if (ga_is(s, n, "satp")) { $ret 384; }
+    $if (ga_is(s, n, "mstatus")) { $ret 768; }
+    $if (ga_is(s, n, "misa")) { $ret 769; }
+    $if (ga_is(s, n, "medeleg")) { $ret 770; }
+    $if (ga_is(s, n, "mideleg")) { $ret 771; }
+    $if (ga_is(s, n, "mie")) { $ret 772; }
+    $if (ga_is(s, n, "mtvec")) { $ret 773; }
+    $if (ga_is(s, n, "mcounteren")) { $ret 774; }
+    $if (ga_is(s, n, "mscratch")) { $ret 832; }
+    $if (ga_is(s, n, "mepc")) { $ret 833; }
+    $if (ga_is(s, n, "mcause")) { $ret 834; }
+    $if (ga_is(s, n, "mtval")) { $ret 835; }
+    $if (ga_is(s, n, "mip")) { $ret 836; }
+    $if (ga_is(s, n, "mcycle")) { $ret 2816; }
+    $if (ga_is(s, n, "minstret")) { $ret 2818; }
+    $if (ga_is(s, n, "mvendorid")) { $ret 3857; }
+    $if (ga_is(s, n, "marchid")) { $ret 3858; }
+    $if (ga_is(s, n, "mimpid")) { $ret 3859; }
+    $if (ga_is(s, n, "mhartid")) { $ret 3860; }
+    $var: int64 v <- ga_constant(cx, g, s, n);
+    $if (v < 0 || v > 4095) { ga_fail(cx, g, "a control register number out of range", s, n); }
+    $ret v;
+}
+$fn: ga_rv_check(ptr cx, ptr g, int64 v, int64 low, int64 high, ptr s, int64 n) -> void {
+    $if (v < low || v > high) { ga_fail(cx, g, "a value out of range", s, n); }
+}
+$fn: ga_rv_r(int64 f7, int64 rs2, int64 rs1, int64 f3, int64 dst, int64 op) -> int64 {
+    $ret (f7 <&s 25) | (rs2 <&s 20) | (rs1 <&s 15) | (f3 <&s 12) | (dst <&s 7) | op;
+}
+$fn: ga_rv_i(int64 imm, int64 rs1, int64 f3, int64 dst, int64 op) -> int64 {
+    $ret ((imm & 4095) <&s 20) | (rs1 <&s 15) | (f3 <&s 12) | (dst <&s 7) | op;
+}
+$fn: ga_rv_s(int64 imm, int64 rs2, int64 rs1, int64 f3, int64 op) -> int64 {
+    $ret (((imm >&s 5) & 127) <&s 25) | (rs2 <&s 20) | (rs1 <&s 15) | (f3 <&s 12) | ((imm & 31) <&s 7) | op;
+}
+$fn: ga_rv_b(int64 off, int64 rs2, int64 rs1, int64 f3) -> int64 {
+    $ret (((off >&s 12) & 1) <&s 31) | (((off >&s 5) & 63) <&s 25) | (rs2 <&s 20) | (rs1 <&s 15) | (f3 <&s 12) | (((off >&s 1) & 15) <&s 8) | (((off >&s 11) & 1) <&s 7) | 99;
+}
+$fn: ga_rv_u(int64 imm20, int64 dst, int64 op) -> int64 { $ret ((imm20 & 1048575) <&s 12) | (dst <&s 7) | op; }
+$fn: ga_rv_j(int64 off, int64 dst) -> int64 {
+    $ret (((off >&s 20) & 1) <&s 31) | (((off >&s 1) & 1023) <&s 21) | (((off >&s 11) & 1) <&s 20) | (((off >&s 12) & 255) <&s 12) | (dst <&s 7) | 111;
+}
+# the 12 bit immediate text s of the n bytes: a number, or %lo( ) and %pcrel_lo( ), which a relocation fills in
+$fn: ga_rv_imm12(ptr cx, ptr g, ptr s, int64 n, bool store) -> int64 {
+    $if (n == 0) { $ret 0; }
+    ga_value(cx, g, s, n);
+    $var: ptr y <- rdp(g, GA_PLUS);
+    $if (y as int64 == 0) {
+        $if (rdp(g, GA_PART) as int64 != 0) { ga_fail(cx, g, "a part operator of a number", s, n); }
+        $var: int64 v <- rd(g, GA_VALUE);
+        ga_rv_check(cx, g, v, -2048, 2047, s, n);
+        $ret v;
+    }
+    $if (ga_part_is(g, "lo")) {
+        $var: int64 type <- RV_R_LO12_I;
+        $if (store) { type <- RV_R_LO12_S; }
+        ga_reloc(cx, g, ga_here(g), type, y, rd(g, GA_VALUE));
+        $ret 0;
+    }
+    $if (ga_part_is(g, "pcrel_lo")) {
+        $var: int64 type <- RV_R_PCREL_LO12_I;
+        $if (store) { type <- RV_R_PCREL_LO12_S; }
+        ga_reloc(cx, g, ga_here(g), type, y, rd(g, GA_VALUE));
+        $ret 0;
+    }
+    ga_fail(cx, g, "a symbol needs %lo() or %pcrel_lo() here", s, n);
+    $ret 0;
+}
+# the 20 bit immediate of lui and auipc
+$fn: ga_rv_imm20(ptr cx, ptr g, ptr s, int64 n) -> int64 {
+    ga_value(cx, g, s, n);
+    $var: ptr y <- rdp(g, GA_PLUS);
+    $if (y as int64 == 0) {
+        $var: int64 v <- rd(g, GA_VALUE);
+        $if (rdp(g, GA_PART) as int64 != 0) { ga_fail(cx, g, "a part operator of a number", s, n); }
+        ga_rv_check(cx, g, v, -524288, 1048575, s, n);
+        $ret v & 1048575;
+    }
+    $if (ga_part_is(g, "hi")) { ga_reloc(cx, g, ga_here(g), RV_R_HI20, y, rd(g, GA_VALUE)); $ret 0; }
+    $if (ga_part_is(g, "pcrel_hi")) { ga_reloc(cx, g, ga_here(g), RV_R_PCREL_HI20, y, rd(g, GA_VALUE)); $ret 0; }
+    ga_fail(cx, g, "a symbol needs %hi() or %pcrel_hi() here", s, n);
+    $ret 0;
+}
+# the distance to the target text for a branch or a jump; a relocation entry takes a target that no other object can replace no longer
+$fn: ga_rv_distance(ptr cx, ptr g, ptr s, int64 n, bool jump) -> int64 {
+    ga_value(cx, g, s, n);
+    wr(g, GA_RVK, 0);
+    $var: ptr y <- rdp(g, GA_PLUS);
+    $if (y as int64 == 0) { $ret rd(g, GA_VALUE); }
+    $var: bool local <- rdp(y, GY_SECTION) as int64 == rdp(g, GA_CURRENT) as int64 && rd(y, GY_BINDING) == 0;
+    $if (rd(g, GA_PASS) == 1) {
+        $if (local) { wr(g, GA_RVK, 1); $ret rd(y, GY_VALUE) + rd(g, GA_VALUE) - ga_here(g); }
+        # a name nothing has defined yet is taken to be near in the first round
+        $if (rd(rdp(g, GA_RELAX), 0) == 0 && rdp(y, GY_SECTION) as int64 == 0) { $ret 0; }
+        wr(g, GA_NOCOMP, 1);
+        $if (!jump) { wr(g, GA_RVK, 2); }
+        $ret 0;
+    }
+    $if (!local && !jump) {
+        # the branch to another object is written as the opposite branch over a jump, which the relocation names
+        wr(g, GA_RVK, 2);
+        wrp(g, GA_RVD, y);
+        wr(g, GA_RVADD, rd(g, GA_VALUE));
+        $ret 0;
+    }
+    $if (local) {
+        $var: int64 d <- rd(y, GY_VALUE) + rd(g, GA_VALUE) - ga_here(g);
+        wr(g, GA_RVK, 1);
+        $if (jump) { ga_rv_check(cx, g, d, -1048576, 1048574, s, n); }
+        $if ((d & 1) != 0) { ga_fail(cx, g, "a target that is not even", s, n); }
+        $ret d;
+    }
+    $var: int64 type <- RV_R_BRANCH;
+    $if (jump) { type <- RV_R_JAL; }
+    ga_reloc(cx, g, ga_here(g), type, y, rd(g, GA_VALUE));
+    $ret 0;
+}
+$fn: ga_rv_symbol(ptr cx, ptr g, ptr s, int64 n) -> ptr {
+    ga_value(cx, g, s, n);
+    $var: ptr y <- rdp(g, GA_PLUS);
+    $if (y as int64 == 0) { ga_fail(cx, g, "a symbol is needed here", s, n); }
+    $ret y;
+}
+# the number of leading zero bits of a positive 64 bit value
+$fn: ga_rv_leading(int64 v) -> int64 {
+    $var: int64 n <- 0;
+    $while (n < 63 && ((v >&s (62 - n)) & 1) == 0) { n <- n + 1; }
+    $ret n + 1;
+}
+# the number of instructions that load v
+$fn: ga_rv_length(int64 v, bool top) -> int64 {
+    $if (v >= -2048 && v <= 2047) { $ret 1; }
+    $if (v >= -2147483648 && v <= 2147483647) {
+        $var: int64 lo <- v - (((v + 2048) >&s 12) <&s 12);
+        $if (lo != 0) { $ret 2; }
+        $ret 1;
+    }
+    $var: int64 best <- 0;
+    $var: int64 lo <- ((v & 4095) ^ 2048) - 2048;
+    $var: int64 rest <- (v - lo) >&s 12;
+    $var: int64 tz <- 0;
+    $while (((rest >&s tz) & 1) == 0) { tz <- tz + 1; }
+    best <- ga_rv_length(rest >&s tz, false) + 1;
+    $if (lo != 0) { best <- best + 1; }
+    $if (top && v > 0) {
+        $var: int64 zeros <- ga_rv_leading(v);
+        $var: int64 other <- ga_rv_length((v <&s zeros) | ((1 <&s zeros) - 1), false) + 1;
+        $if (other < best) { best <- other; }
+    }
+    $ret best;
+}
+# a constant into register rd: the shortest sequence of lui, addi, slli
+$fn: ga_rv_load(ptr cx, ptr g, int64 dst, int64 v) -> void {
+    $if (v >= -2048 && v <= 2047) { ga_rv_emit(cx, g, ga_rv_i(v, 0, 0, dst, 19)); $ret; }
+    $if (v >= -2147483648 && v <= 2147483647) {
+        $var: int64 hi <- ((v + 2048) >&s 12) & 1048575;
+        $var: int64 lo <- v - (((v + 2048) >&s 12) <&s 12);
+        ga_rv_emit(cx, g, ga_rv_u(hi, dst, 55));
+        $if (lo != 0) {
+            $if (ga_rv_wide(g) && v >= 2147481600) { ga_rv_emit(cx, g, ga_rv_i(lo, dst, 0, dst, 27)); } $else { ga_rv_emit(cx, g, ga_rv_i(lo, dst, 0, dst, 19)); }
+        }
+        $ret;
+    }
+    $if (!ga_rv_wide(g)) { ga_fail(cx, g, "a constant of more than 32 bits in a 32 bit program", "", 0); }
+    $if (v > 0) {
+        $var: int64 zeros <- ga_rv_leading(v);
+        $var: int64 moved <- (v <&s zeros) | ((1 <&s zeros) - 1);
+        $if (ga_rv_length(moved, false) + 1 < ga_rv_length(v, false)) {
+            ga_rv_load(cx, g, dst, moved);
+            ga_rv_emit(cx, g, ga_rv_i(zeros + 1024 * 0, dst, 5, dst, 19));
+            $ret;
+        }
+    }
+    $var: int64 lo <- ((v & 4095) ^ 2048) - 2048;
+    $var: int64 rest <- (v - lo) >&s 12;
+    $var: int64 tz <- 0;
+    $while (((rest >&s tz) & 1) == 0) { tz <- tz + 1; }
+    ga_rv_load(cx, g, dst, rest >&s tz);
+    ga_rv_emit(cx, g, ga_rv_i(12 + tz, dst, 1, dst, 19));
+    $if (lo != 0) { ga_rv_emit(cx, g, ga_rv_i(lo, dst, 0, dst, 19)); }
+}
+# auipc rd, then an instruction that finishes the address with the low half: the pair of relocation entries of a symbol. second: 0 addi,
+# 1 jalr, 2 a load or a store of funct3 f3 into second_rd
+$fn: ga_rv_pair(ptr cx, ptr g, int64 dst, int64 second_rd, ptr y, int64 addend, int64 second_op, int64 f3, int64 rs2) -> void {
+    $var: ptr label <- ga_private(cx, g, ".Lpcrel_hi");
+    wrp(label, GY_SECTION, rdp(g, GA_CURRENT));
+    wr(label, GY_VALUE, ga_here(g));
+    ga_reloc(cx, g, ga_here(g), RV_R_PCREL_HI20, y, addend);
+    ga_rv_emit(cx, g, ga_rv_u(0, dst, 23));
+    $if (second_op == 35 || second_op == 39) {
+        ga_reloc(cx, g, ga_here(g), RV_R_PCREL_LO12_S, label, 0);
+        ga_rv_emit(cx, g, ga_rv_s(0, rs2, dst, f3, second_op));
+    } $else {
+        ga_reloc(cx, g, ga_here(g), RV_R_PCREL_LO12_I, label, 0);
+        ga_rv_emit(cx, g, ga_rv_i(0, dst, f3, second_rd, second_op));
+    }
+}
+# the register and the immediate of "imm(reg)" at operand k: the register is returned, the immediate text goes into the two outputs
+$fn: ga_rv_memory(ptr cx, ptr g, int64 k, ptr out) -> int64 {
+    $var: ptr s <- ga_op(g, k);
+    $var: int64 n <- ga_op_len(g, k);
+    $var: int64 close <- n - 1;
+    $if (n < 3 || byte_at(s, close) != 41) { ga_fail(cx, g, "a memory operand is imm(reg)", s, n); }
+    $var: int64 open <- close;
+    $var: int64 depth <- 0;
+    $while (open >= 0) {
+        $var: int64 c <- byte_at(s, open);
+        $if (c == 41) { depth <- depth + 1; }
+        $if (c == 40) { depth <- depth - 1; $if (depth == 0) { $break; } }
+        open <- open - 1;
+    }
+    $if (open < 0) { ga_fail(cx, g, "a memory operand is imm(reg)", s, n); }
+    $var: int64 r <- ga_rv_reg(s + open + 1, close - open - 1);
+    $if (r < 0) { ga_fail(cx, g, "not a register", s + open + 1, close - open - 1); }
+    wrp(out, 0, s);
+    wr(out, 8, open);
+    $ret r;
+}
+$fn: ga_rv_fence(ptr cx, ptr g, ptr s, int64 n) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 c <- ga_lower(byte_at(s, i));
+        $if (c == 105) { v <- v | 8; } $else $if (c == 111) { v <- v | 4; } $else $if (c == 114) { v <- v | 2; } $else $if (c == 119) { v <- v | 1; }
+        $else { ga_fail(cx, g, "a fence set is made of i, o, r, w", s, n); }
+        i <- i + 1;
+    }
+    $ret v;
+}
+# the rounding mode at operand k, or the default
+$fn: ga_rv_rounding(ptr cx, ptr g, int64 k, int64 other) -> int64 {
+    $if (k >= rd(g, GA_COUNT)) { $ret other; }
+    $var: ptr s <- ga_op(g, k);
+    $var: int64 n <- ga_op_len(g, k);
+    $if (ga_is(s, n, "rne")) { $ret 0; }
+    $if (ga_is(s, n, "rtz")) { $ret 1; }
+    $if (ga_is(s, n, "rdn")) { $ret 2; }
+    $if (ga_is(s, n, "rup")) { $ret 3; }
+    $if (ga_is(s, n, "rmm")) { $ret 4; }
+    $if (ga_is(s, n, "dyn")) { $ret 7; }
+    ga_fail(cx, g, "not a rounding mode", s, n);
+    $ret 0;
+}
+# the instruction name of w (wn bytes) without the .aq, .rl or .aqrl ordering of an atomic one: the ordering bits go to out
+$fn: ga_rv_ordering(ptr w, int64 wn, ptr out) -> int64 {
+    $var: int64 bits <- 0;
+    $if (wn > 5 && ga_is(w + wn - 5, 5, ".aqrl")) { bits <- 3; wn <- wn - 5; }
+    $else $if (wn > 3 && ga_is(w + wn - 3, 3, ".aq")) { bits <- 2; wn <- wn - 3; }
+    $else $if (wn > 3 && ga_is(w + wn - 3, 3, ".rl")) { bits <- 1; wn <- wn - 3; }
+    wr(out, 0, bits);
+    $ret wn;
+}
+$fn: ga_rv_pseudo(ptr cx, ptr g, ptr w, int64 wn, ptr s, int64 n) -> bool {
+    $var: int64 count <- rd(g, GA_COUNT);
+    $if (wn > 6 && ga_starts(w, wn, "mop.r.")) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: int64 k <- ga_constant(cx, g, w + 6, wn - 6);
+        ga_rv_check(cx, g, k, 0, 31, w, wn);
+        ga_rv_emit(cx, g, (1 <&s 31) | (((k >&s 4) & 1) <&s 30) | (((k >&s 2) & 3) <&s 26) | (7 <&s 22) | ((k & 3) <&s 20) | (ga_rv_x(cx, g, 1) <&s 15) | (4 <&s 12) | (ga_rv_x(cx, g, 0) <&s 7) | 115);
+        $ret true;
+    }
+    $if (wn > 7 && ga_starts(w, wn, "mop.rr.")) {
+        ga_need(cx, g, 3, 3, s, n);
+        $var: int64 k <- ga_constant(cx, g, w + 7, wn - 7);
+        ga_rv_check(cx, g, k, 0, 7, w, wn);
+        ga_rv_emit(cx, g, (1 <&s 31) | (((k >&s 2) & 1) <&s 30) | ((k & 3) <&s 26) | (1 <&s 25) | (ga_rv_x(cx, g, 2) <&s 20) | (ga_rv_x(cx, g, 1) <&s 15) | (4 <&s 12) | (ga_rv_x(cx, g, 0) <&s 7) | 115);
+        $ret true;
+    }
+    $if (wn == 5 && ga_starts(w, wn, "fli.") && (byte_at(w, 4) == 115 || byte_at(w, 4) == 100 || byte_at(w, 4) == 104 || byte_at(w, 4) == 113)) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: ptr lit <- ga_op(g, 1);
+        $var: int64 ln <- ga_op_len(g, 1);
+        $var: int64 idx <- 0 - 1;
+        $if (ga_is(lit, ln, "-1.0") || ga_is(lit, ln, "-1")) { idx <- 0; }
+        $if (ga_is(lit, ln, "min")) { idx <- 1; }
+        $if (ga_is(lit, ln, "0x1p-16") || ga_is(lit, ln, "1.52587890625e-05") || ga_is(lit, ln, "0.0000152587890625")) { idx <- 2; }
+        $if (ga_is(lit, ln, "0x1p-15") || ga_is(lit, ln, "3.0517578125e-05") || ga_is(lit, ln, "0.000030517578125")) { idx <- 3; }
+        $if (ga_is(lit, ln, "0x1p-8") || ga_is(lit, ln, "0.00390625")) { idx <- 4; }
+        $if (ga_is(lit, ln, "0x1p-7") || ga_is(lit, ln, "0.0078125")) { idx <- 5; }
+        $if (ga_is(lit, ln, "0.0625")) { idx <- 6; }
+        $if (ga_is(lit, ln, "0.125")) { idx <- 7; }
+        $if (ga_is(lit, ln, "0.25")) { idx <- 8; }
+        $if (ga_is(lit, ln, "0.3125")) { idx <- 9; }
+        $if (ga_is(lit, ln, "0.375")) { idx <- 10; }
+        $if (ga_is(lit, ln, "0.4375")) { idx <- 11; }
+        $if (ga_is(lit, ln, "0.5")) { idx <- 12; }
+        $if (ga_is(lit, ln, "0.625")) { idx <- 13; }
+        $if (ga_is(lit, ln, "0.75")) { idx <- 14; }
+        $if (ga_is(lit, ln, "0.875")) { idx <- 15; }
+        $if (ga_is(lit, ln, "1.0") || ga_is(lit, ln, "1")) { idx <- 16; }
+        $if (ga_is(lit, ln, "1.25")) { idx <- 17; }
+        $if (ga_is(lit, ln, "1.5")) { idx <- 18; }
+        $if (ga_is(lit, ln, "1.75")) { idx <- 19; }
+        $if (ga_is(lit, ln, "2.0") || ga_is(lit, ln, "2")) { idx <- 20; }
+        $if (ga_is(lit, ln, "2.5")) { idx <- 21; }
+        $if (ga_is(lit, ln, "3.0") || ga_is(lit, ln, "3")) { idx <- 22; }
+        $if (ga_is(lit, ln, "4.0") || ga_is(lit, ln, "4")) { idx <- 23; }
+        $if (ga_is(lit, ln, "8.0") || ga_is(lit, ln, "8")) { idx <- 24; }
+        $if (ga_is(lit, ln, "16.0") || ga_is(lit, ln, "16")) { idx <- 25; }
+        $if (ga_is(lit, ln, "128.0") || ga_is(lit, ln, "128")) { idx <- 26; }
+        $if (ga_is(lit, ln, "256.0") || ga_is(lit, ln, "256")) { idx <- 27; }
+        $if (ga_is(lit, ln, "0x1p15") || ga_is(lit, ln, "32768.0")) { idx <- 28; }
+        $if (ga_is(lit, ln, "0x1p16") || ga_is(lit, ln, "65536.0")) { idx <- 29; }
+        $if (ga_is(lit, ln, "inf")) { idx <- 30; }
+        $if (ga_is(lit, ln, "nan")) { idx <- 31; }
+        $if (idx < 0) { ga_fail(cx, g, "not a value that fli can load", lit, ln); }
+        $var: int64 fmt <- 0;
+        $if (byte_at(w, 4) == 100) { fmt <- 1; } $else $if (byte_at(w, 4) == 104) { fmt <- 2; } $else $if (byte_at(w, 4) == 113) { fmt <- 3; }
+        ga_rv_emit(cx, g, ga_rv_r(120 + fmt, 1, idx, 0, ga_rv_f(cx, g, 0), 83));
+        $ret true;
+    }
+    $if (ga_is(w, wn, "li")) {
+        ga_need(cx, g, 2, 2, s, n);
+        ga_rv_load(cx, g, ga_rv_x(cx, g, 0), ga_constant(cx, g, ga_op(g, 1), ga_op_len(g, 1)));
+        $ret true;
+    }
+    $if (ga_is(w, wn, "la") || ga_is(w, wn, "lla")) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: int64 r <- ga_rv_x(cx, g, 0);
+        $var: ptr y <- ga_rv_symbol(cx, g, ga_op(g, 1), ga_op_len(g, 1));
+        ga_rv_pair(cx, g, r, r, y, rd(g, GA_VALUE), 19, 0, 0);
+        $ret true;
+    }
+    $if (ga_is(w, wn, "call") || ga_is(w, wn, "tail")) {
+        ga_need(cx, g, 1, 1, s, n);
+        $var: ptr y <- ga_rv_symbol(cx, g, ga_op(g, 0), ga_op_len(g, 0));
+        $var: int64 link <- 1;
+        $if (ga_is(w, wn, "tail")) { link <- 6; }
+        ga_reloc(cx, g, ga_here(g), RV_R_CALL_PLT, y, rd(g, GA_VALUE));
+        ga_rv_emit(cx, g, ga_rv_u(0, link, 23));
+        $var: int64 rd2 <- 1;
+        $if (ga_is(w, wn, "tail")) { rd2 <- 0; }
+        ga_rv_emit(cx, g, ga_rv_i(0, link, 0, rd2, 103));
+        $ret true;
+    }
+    $if (ga_is(w, wn, "jump")) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: ptr y <- ga_rv_symbol(cx, g, ga_op(g, 0), ga_op_len(g, 0));
+        $var: int64 t <- ga_rv_x(cx, g, 1);
+        $if (rd(g, GA_PASS) != 1 && rdp(y, GY_SECTION) as int64 == rdp(g, GA_CURRENT) as int64 && rd(y, GY_BINDING) == 0) {
+            $var: int64 dist <- rd(y, GY_VALUE) + rd(g, GA_VALUE) - ga_here(g);
+            $var: int64 hi <- ((dist + 2048) >&s 12) & 1048575;
+            ga_rv_emit(cx, g, ga_rv_u(hi, t, 23));
+            ga_rv_emit(cx, g, ga_rv_i(dist - (((dist + 2048) >&s 12) <&s 12), t, 0, 0, 103));
+        } $else {
+            ga_reloc(cx, g, ga_here(g), RV_R_CALL, y, rd(g, GA_VALUE));
+            ga_rv_emit(cx, g, ga_rv_u(0, t, 23));
+            ga_rv_emit(cx, g, ga_rv_i(0, t, 0, 0, 103));
+        }
+        $ret true;
+    }
+    $if (ga_is(w, wn, "j") || ga_is(w, wn, "jal")) {
+        $var: int64 link <- 0;
+        $var: int64 at <- 0;
+        $if (ga_is(w, wn, "jal")) {
+            $if (count == 2) { link <- ga_rv_x(cx, g, 0); at <- 1; } $else { link <- 1; }
+        }
+        $var: int64 d <- ga_rv_distance(cx, g, ga_op(g, at), ga_op_len(g, at), true);
+        ga_rv_emit(cx, g, ga_rv_j(d, link));
+        $ret true;
+    }
+    $if (ga_is(w, wn, "jr")) { ga_need(cx, g, 1, 1, s, n); ga_rv_emit(cx, g, ga_rv_i(0, ga_rv_x(cx, g, 0), 0, 0, 103)); $ret true; }
+    $if (ga_is(w, wn, "jalr")) {
+        $if (count == 1) { ga_rv_emit(cx, g, ga_rv_i(0, ga_rv_x(cx, g, 0), 0, 1, 103)); $ret true; }
+        $if (count == 2 && ga_rv_reg(ga_op(g, 1), ga_op_len(g, 1)) >= 0) { ga_rv_emit(cx, g, ga_rv_i(0, ga_rv_x(cx, g, 1), 0, ga_rv_x(cx, g, 0), 103)); $ret true; }
+        $if (count == 2) {
+            $var: ptr out <- alloc(cx, 16);
+            $var: int64 base <- ga_rv_memory(cx, g, 1, out);
+            ga_rv_emit(cx, g, ga_rv_i(ga_rv_imm12(cx, g, rdp(out, 0), rd(out, 8), false), base, 0, ga_rv_x(cx, g, 0), 103));
+            $ret true;
+        }
+        ga_need(cx, g, 3, 3, s, n);
+        ga_rv_emit(cx, g, ga_rv_i(ga_rv_imm12(cx, g, ga_op(g, 2), ga_op_len(g, 2), false), ga_rv_x(cx, g, 1), 0, ga_rv_x(cx, g, 0), 103));
+        $ret true;
+    }
+    $if (ga_is(w, wn, "mv")) { ga_need(cx, g, 2, 2, s, n); ga_rv_emit(cx, g, ga_rv_i(0, ga_rv_x(cx, g, 1), 0, ga_rv_x(cx, g, 0), 19)); $ret true; }
+    $if (ga_is(w, wn, "not")) { ga_need(cx, g, 2, 2, s, n); ga_rv_emit(cx, g, ga_rv_i(-1, ga_rv_x(cx, g, 1), 4, ga_rv_x(cx, g, 0), 19)); $ret true; }
+    $if (ga_is(w, wn, "neg")) { ga_need(cx, g, 2, 2, s, n); ga_rv_emit(cx, g, ga_rv_r(32, ga_rv_x(cx, g, 1), 0, 0, ga_rv_x(cx, g, 0), 51)); $ret true; }
+    $if (ga_is(w, wn, "negw")) { ga_need(cx, g, 2, 2, s, n); ga_rv_emit(cx, g, ga_rv_r(32, ga_rv_x(cx, g, 1), 0, 0, ga_rv_x(cx, g, 0), 59)); $ret true; }
+    $if (ga_is(w, wn, "sext.w")) { ga_need(cx, g, 2, 2, s, n); ga_rv_emit(cx, g, ga_rv_i(0, ga_rv_x(cx, g, 1), 0, ga_rv_x(cx, g, 0), 27)); $ret true; }
+    $if (ga_is(w, wn, "seqz")) { ga_need(cx, g, 2, 2, s, n); ga_rv_emit(cx, g, ga_rv_i(1, ga_rv_x(cx, g, 1), 3, ga_rv_x(cx, g, 0), 19)); $ret true; }
+    $if (ga_is(w, wn, "snez")) { ga_need(cx, g, 2, 2, s, n); ga_rv_emit(cx, g, ga_rv_r(0, ga_rv_x(cx, g, 1), 0, 3, ga_rv_x(cx, g, 0), 51)); $ret true; }
+    $if (ga_is(w, wn, "sltz")) { ga_need(cx, g, 2, 2, s, n); ga_rv_emit(cx, g, ga_rv_r(0, 0, ga_rv_x(cx, g, 1), 2, ga_rv_x(cx, g, 0), 51)); $ret true; }
+    $if (ga_is(w, wn, "sgtz")) { ga_need(cx, g, 2, 2, s, n); ga_rv_emit(cx, g, ga_rv_r(0, ga_rv_x(cx, g, 1), 0, 2, ga_rv_x(cx, g, 0), 51)); $ret true; }
+    $if (ga_is(w, wn, "fmv.s") || ga_is(w, wn, "fmv.d") || ga_is(w, wn, "fabs.s") || ga_is(w, wn, "fabs.d") || ga_is(w, wn, "fneg.s") || ga_is(w, wn, "fneg.d")) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: int64 double <- 0;
+        $if (byte_at(w, wn - 1) == 100) { double <- 1; }
+        $var: int64 f3 <- 0;
+        $if (byte_at(w, 1) == 97) { f3 <- 2; } $else $if (byte_at(w, 1) == 110) { f3 <- 1; }
+        $var: int64 a <- ga_rv_f(cx, g, 1);
+        ga_rv_emit(cx, g, ga_rv_r(16 + double, a, a, f3, ga_rv_f(cx, g, 0), 83));
+        $ret true;
+    }
+    $if (ga_is(w, wn, "csrr")) { ga_need(cx, g, 2, 2, s, n); ga_rv_emit(cx, g, ga_rv_i(ga_rv_csr(cx, g, 1), 0, 2, ga_rv_x(cx, g, 0), 115)); $ret true; }
+    $if (ga_is(w, wn, "csrw") || ga_is(w, wn, "csrs") || ga_is(w, wn, "csrc")) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: int64 f3 <- 1;
+        $if (byte_at(w, 3) == 115) { f3 <- 2; } $else $if (byte_at(w, 3) == 99) { f3 <- 3; }
+        ga_rv_emit(cx, g, ga_rv_i(ga_rv_csr(cx, g, 0), ga_rv_x(cx, g, 1), f3, 0, 115));
+        $ret true;
+    }
+    $if (ga_is(w, wn, "csrwi") || ga_is(w, wn, "csrsi") || ga_is(w, wn, "csrci")) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: int64 f3 <- 5;
+        $if (byte_at(w, 3) == 115) { f3 <- 6; } $else $if (byte_at(w, 3) == 99) { f3 <- 7; }
+        $var: int64 z <- ga_constant(cx, g, ga_op(g, 1), ga_op_len(g, 1));
+        ga_rv_check(cx, g, z, 0, 31, ga_op(g, 1), ga_op_len(g, 1));
+        ga_rv_emit(cx, g, ga_rv_i(ga_rv_csr(cx, g, 0), z, f3, 0, 115));
+        $ret true;
+    }
+    $if (ga_is(w, wn, "rdcycle") || ga_is(w, wn, "rdtime") || ga_is(w, wn, "rdinstret")) {
+        ga_need(cx, g, 1, 1, s, n);
+        $var: int64 csr <- 3072;
+        $if (ga_is(w, wn, "rdtime")) { csr <- 3073; } $else $if (ga_is(w, wn, "rdinstret")) { csr <- 3074; }
+        ga_rv_emit(cx, g, ga_rv_i(csr, 0, 2, ga_rv_x(cx, g, 0), 115));
+        $ret true;
+    }
+    $if (ga_is(w, wn, "fence")) {
+        $if (count == 0) { ga_rv_emit(cx, g, 267386895); $ret true; }
+        $var: int64 pred <- ga_rv_fence(cx, g, ga_op(g, 0), ga_op_len(g, 0));
+        $var: int64 succ <- 15;
+        $if (count > 1) { succ <- ga_rv_fence(cx, g, ga_op(g, 1), ga_op_len(g, 1)); }
+        ga_rv_emit(cx, g, (pred <&s 24) | (succ <&s 20) | 15);
+        $ret true;
+    }
+    $ret false;
+}
+$fn: ga_riscv(ptr cx, ptr g, ptr w, int64 wn, ptr s, int64 n) -> void {
+    ga_split(cx, g, s, n);
+    $if (rdp(g, GA_TABLE) as int64 == 0) { $var: int64 line <- ga_to_main(cx, g); wrp(g, GA_TABLE, ga_rv_table(cx, g)); ga_from_main(cx, g, line); }
+    $if (ga_rv_compressed(cx, g, w, wn, s, n)) { $ret; }
+    $var: ptr order <- alloc(cx, 8);
+    $var: int64 name_len <- ga_rv_ordering(w, wn, order);
+    $var: int64 bits <- rd(order, 0);
+    $var: ptr found <- map_find(rdp(g, GA_TABLE), ga_intern(cx, g, w, name_len));
+    $if (found as int64 == 0 || (bits != 0 && name_len == wn)) {
+        $if (ga_rv_pseudo(cx, g, w, wn, s, n)) { $ret; }
+        found <- map_find(rdp(g, GA_TABLE), ga_intern(cx, g, w, wn));
+        $if (found as int64 == 0) { $if (ga_rv_vector_pseudo(cx, g, w, wn, s, n)) { $ret; } }
+        $if (found as int64 == 0) { ga_fail(cx, g, "an unknown instruction", w, wn); }
+        bits <- 0;
+        name_len <- wn;
+    }
+    $var: ptr e <- rdp(found, 0);
+    $var: int64 form <- rd(e, RV_FORM);
+    $var: int64 a <- rd(e, RV_A);
+    $var: int64 b <- rd(e, RV_B);
+    $var: int64 c <- rd(e, RV_C);
+    $var: int64 d <- rd(e, RV_D);
+    $var: int64 count <- rd(g, GA_COUNT);
+    $var: ptr out <- alloc(cx, 16);
+    $if (form == 19) { ga_rv_emit(cx, g, a); $ret; }
+    $if (form == 1) {
+        ga_need(cx, g, 3, 3, s, n);
+        ga_rv_emit(cx, g, ga_rv_r(a, ga_rv_x(cx, g, 2), ga_rv_x(cx, g, 1), b, ga_rv_x(cx, g, 0), c));
+        $ret;
+    }
+    $if (form == 2) {
+        ga_need(cx, g, 3, 3, s, n);
+        ga_rv_emit(cx, g, ga_rv_i(ga_rv_imm12(cx, g, ga_op(g, 2), ga_op_len(g, 2), false), ga_rv_x(cx, g, 1), a, ga_rv_x(cx, g, 0), b));
+        $ret;
+    }
+    $if (form == 3) {
+        ga_need(cx, g, 3, 3, s, n);
+        $var: int64 limit <- 31;
+        $if (d == 6 && ga_rv_wide(g)) { limit <- 63; }
+        $var: int64 amount <- ga_constant(cx, g, ga_op(g, 2), ga_op_len(g, 2));
+        ga_rv_check(cx, g, amount, 0, limit, ga_op(g, 2), ga_op_len(g, 2));
+        ga_rv_emit(cx, g, ga_rv_i((b <&s 5) | amount, ga_rv_x(cx, g, 1), a, ga_rv_x(cx, g, 0), c));
+        $ret;
+    }
+    $if (form == 4 || form == 12) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: int64 base <- ga_rv_memory(cx, g, 1, out);
+        $var: int64 target <- 0;
+        $if (form == 4) { target <- ga_rv_x(cx, g, 0); } $else { target <- ga_rv_f(cx, g, 0); }
+        ga_rv_emit(cx, g, ga_rv_i(ga_rv_imm12(cx, g, rdp(out, 0), rd(out, 8), false), base, a, target, b));
+        $ret;
+    }
+    $if (form == 5 || form == 13) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: int64 base <- ga_rv_memory(cx, g, 1, out);
+        $var: int64 source <- 0;
+        $if (form == 5) { source <- ga_rv_x(cx, g, 0); } $else { source <- ga_rv_f(cx, g, 0); }
+        ga_rv_emit(cx, g, ga_rv_s(ga_rv_imm12(cx, g, rdp(out, 0), rd(out, 8), true), source, base, a, b));
+        $ret;
+    }
+    $if (form == 6 || form == 20) {
+        ga_need(cx, g, 3, 3, s, n);
+        $var: int64 x <- ga_rv_x(cx, g, 0);
+        $var: int64 y <- ga_rv_x(cx, g, 1);
+        $if (form == 20) { $var: int64 t <- x; x <- y; y <- t; }
+        $var: int64 dist <- ga_rv_distance(cx, g, ga_op(g, 2), ga_op_len(g, 2), false);
+        ga_rv_cond(cx, g, dist, y, x, a);
+        $ret;
+    }
+    $if (form == 21) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: int64 x <- ga_rv_x(cx, g, 0);
+        $var: int64 dist <- ga_rv_distance(cx, g, ga_op(g, 1), ga_op_len(g, 1), false);
+        $if (b == 1) { ga_rv_cond(cx, g, dist, x, 0, a); } $else { ga_rv_cond(cx, g, dist, 0, x, a); }
+        $ret;
+    }
+    $if (form == 7) {
+        ga_need(cx, g, 2, 2, s, n);
+        ga_rv_emit(cx, g, ga_rv_u(ga_rv_imm20(cx, g, ga_op(g, 1), ga_op_len(g, 1)), ga_rv_x(cx, g, 0), a));
+        $ret;
+    }
+    $if (form == 8) {
+        ga_need(cx, g, 3, 3, s, n);
+        ga_rv_emit(cx, g, ga_rv_i(ga_rv_csr(cx, g, 1), ga_rv_x(cx, g, 2), a, ga_rv_x(cx, g, 0), 115));
+        $ret;
+    }
+    $if (form == 9) {
+        ga_need(cx, g, 3, 3, s, n);
+        $var: int64 z <- ga_constant(cx, g, ga_op(g, 2), ga_op_len(g, 2));
+        ga_rv_check(cx, g, z, 0, 31, ga_op(g, 2), ga_op_len(g, 2));
+        ga_rv_emit(cx, g, ga_rv_i(ga_rv_csr(cx, g, 1), z, a, ga_rv_x(cx, g, 0), 115));
+        $ret;
+    }
+    $if (form == 10 || form == 11) {
+        $var: int64 last <- 2;
+        $if (form == 11) { last <- 1; }
+        ga_need(cx, g, last + 1, last + 1, s, n);
+        $var: ptr m <- ga_op(g, last);
+        $var: int64 mn <- ga_op_len(g, last);
+        $if (mn >= 3 && byte_at(m, 0) == 40 && byte_at(m, mn - 1) == 41) { m <- m + 1; mn <- mn - 2; }
+        $var: int64 base <- ga_rv_reg(m, mn);
+        $if (base < 0) { ga_fail(cx, g, "an atomic operation takes (reg)", m, mn); }
+        $var: int64 second <- 0;
+        $if (form == 10) { second <- ga_rv_x(cx, g, 1); }
+        ga_rv_emit(cx, g, ga_rv_r((a <&s 2) | bits, second, base, b, ga_rv_x(cx, g, 0), 47));
+        $ret;
+    }
+    $if (form == 14) {
+        ga_need(cx, g, 3, 4, s, n);
+        $var: int64 rm <- b;
+        $if (c == 1) { rm <- ga_rv_rounding(cx, g, 3, 7); } $else $if (count > 3) { ga_fail(cx, g, "this instruction takes no rounding mode", s, n); }
+        ga_rv_emit(cx, g, ga_rv_r(a, ga_rv_f(cx, g, 2), ga_rv_f(cx, g, 1), rm, ga_rv_f(cx, g, 0), 83));
+        $ret;
+    }
+    $if (form == 15) {
+        ga_need(cx, g, 2, 3, s, n);
+        ga_rv_emit(cx, g, ga_rv_r(a, b, ga_rv_f(cx, g, 1), ga_rv_rounding(cx, g, 2, 7), ga_rv_f(cx, g, 0), 83));
+        $ret;
+    }
+    $if (form == 16) {
+        ga_need(cx, g, 3, 3, s, n);
+        ga_rv_emit(cx, g, ga_rv_r(a, ga_rv_f(cx, g, 2), ga_rv_f(cx, g, 1), b, ga_rv_x(cx, g, 0), 83));
+        $ret;
+    }
+    $if (form == 17) {
+        ga_need(cx, g, 2, 3, s, n);
+        $var: int64 dest <- 0;
+        $var: int64 src <- 0;
+        $if ((c & 1) != 0) { dest <- ga_rv_f(cx, g, 0); } $else { dest <- ga_rv_x(cx, g, 0); }
+        $if ((c & 2) != 0) { src <- ga_rv_f(cx, g, 1); } $else { src <- ga_rv_x(cx, g, 1); }
+        $var: int64 rm <- d;
+        $if ((c & 4) != 0) { rm <- ga_rv_rounding(cx, g, 2, d); } $else $if (count > 2) { ga_fail(cx, g, "this instruction takes no rounding mode", s, n); }
+        ga_rv_emit(cx, g, ga_rv_r(a, b, src, rm, dest, 83));
+        $ret;
+    }
+    $if (form == 18) {
+        ga_need(cx, g, 4, 5, s, n);
+        ga_rv_emit(cx, g, ga_rv_r((ga_rv_f(cx, g, 3) <&s 2) | b, ga_rv_f(cx, g, 2), ga_rv_f(cx, g, 1), ga_rv_rounding(cx, g, 4, 7), ga_rv_f(cx, g, 0), a));
+        $ret;
+    }
+    $if (form == 22) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: int64 imm <- a;
+        $if (!ga_rv_wide(g) && d != 0) { imm <- d; }
+        ga_rv_emit(cx, g, ga_rv_i(imm, ga_rv_x(cx, g, 1), b, ga_rv_x(cx, g, 0), c));
+        $ret;
+    }
+    $if (form == 23) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: int64 op <- c;
+        $if (!ga_rv_wide(g) && op == 59) { op <- 51; }
+        ga_rv_emit(cx, g, ga_rv_r(a, 0, ga_rv_x(cx, g, 1), b, ga_rv_x(cx, g, 0), op));
+        $ret;
+    }
+    $if (form == 24) {
+        ga_need(cx, g, 4, 4, s, n);
+        $var: int64 bs <- ga_constant(cx, g, ga_op(g, 3), ga_op_len(g, 3));
+        ga_rv_check(cx, g, bs, 0, 3, ga_op(g, 3), ga_op_len(g, 3));
+        ga_rv_emit(cx, g, (bs <&s 30) | ga_rv_r(a, ga_rv_x(cx, g, 2), ga_rv_x(cx, g, 1), 0, ga_rv_x(cx, g, 0), 51));
+        $ret;
+    }
+    $if (form == 25) {
+        ga_need(cx, g, 1, 1, s, n);
+        $var: ptr m <- ga_op(g, 0);
+        $var: int64 mn <- ga_op_len(g, 0);
+        $var: int64 open <- 0;
+        $while (open < mn && byte_at(m, open) != 40) { open <- open + 1; }
+        $if (open >= mn || byte_at(m, mn - 1) != 41) { ga_fail(cx, g, "a cache operation takes (reg)", m, mn); }
+        $var: int64 base <- ga_rv_reg(m + open + 1, mn - open - 2);
+        $if (base < 0) { ga_fail(cx, g, "not a register", m, mn); }
+        $if (open > 0) { $if (ga_constant(cx, g, m, open) != 0) { ga_fail(cx, g, "a cache operation has no offset", m, mn); } }
+        ga_rv_emit(cx, g, ga_rv_i(a, base, 2, 0, 15));
+        $ret;
+    }
+    $if (form == 28) {
+        ga_need(cx, g, 3, 3, s, n);
+        ga_rv_emit(cx, g, ga_rv_r(a, ga_rv_x(cx, g, 2), ga_rv_x(cx, g, 1), 0, ga_rv_f(cx, g, 0), 83));
+        $ret;
+    }
+    $if (form == 29) {
+        ga_need(cx, g, 0, 2, s, n);
+        $var: int64 r1 <- 0;
+        $var: int64 r2 <- 0;
+        $if (count > 0) { r1 <- ga_rv_x(cx, g, 0); }
+        $if (count > 1) { r2 <- ga_rv_x(cx, g, 1); }
+        ga_rv_emit(cx, g, a | (r2 <&s 20) | (r1 <&s 15));
+        $ret;
+    }
+    $if (form == 30 || form == 31) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: int64 reg_at <- 1;
+        $var: int64 other <- 0;
+        $if (form == 31) { reg_at <- 1; other <- ga_rv_x(cx, g, 0) <&s 20; } $else { other <- ga_rv_x(cx, g, 0) <&s 7; }
+        $var: ptr m <- ga_op(g, reg_at);
+        $var: int64 mn <- ga_op_len(g, reg_at);
+        $if (mn < 3 || byte_at(m, 0) != 40 || byte_at(m, mn - 1) != 41) { ga_fail(cx, g, "this instruction takes (reg)", m, mn); }
+        $var: int64 base <- ga_rv_reg(m + 1, mn - 2);
+        $if (base < 0) { ga_fail(cx, g, "not a register", m, mn); }
+        ga_rv_emit(cx, g, a | other | (base <&s 15));
+        $ret;
+    }
+    $if (form == 32) {
+        $var: int64 masked <- 0;
+        $var: int64 used <- count;
+        $if (count > 0 && ga_is(ga_op(g, count - 1), ga_op_len(g, count - 1), "v0.t")) { masked <- 1; used <- count - 1; }
+        $var: int64 word <- b;
+        $var: int64 shape <- a;
+        $if (shape == 1 || shape == 2 || shape == 3 || shape == 4) {
+            ga_need(cx, g, 3, 3 + masked, s, n);
+            $if (used != 3) { ga_fail(cx, g, "the operand count is wrong", s, n); }
+            word <- word | (ga_rv_v(cx, g, 0) <&s 7) | (ga_rv_v(cx, g, 1) <&s 20);
+            $if (shape == 1) { word <- word | (ga_rv_v(cx, g, 2) <&s 15); }
+            $if (shape == 2) { word <- word | (ga_rv_x(cx, g, 2) <&s 15); }
+            $if (shape == 4) { word <- word | (ga_rv_f(cx, g, 2) <&s 15); }
+            $if (shape == 3) {
+                $var: int64 imm <- ga_constant(cx, g, ga_op(g, 2), ga_op_len(g, 2));
+                $if (ga_is(w, wn, "vror.vi")) {
+                    ga_rv_check(cx, g, imm, 0, 63, ga_op(g, 2), ga_op_len(g, 2));
+                    word <- word | ((imm & 31) <&s 15) | (((imm >&s 5) & 1) <&s 26);
+                } $else {
+                    ga_rv_check(cx, g, imm, 0 - 16, 31, ga_op(g, 2), ga_op_len(g, 2));
+                    word <- word | ((imm & 31) <&s 15);
+                }
+            }
+        } $else $if (shape >= 5 && shape <= 8) {
+            ga_need(cx, g, 4, 4, s, n);
+            $if (!ga_is(ga_op(g, 3), ga_op_len(g, 3), "v0")) { ga_fail(cx, g, "the last operand is v0", ga_op(g, 3), ga_op_len(g, 3)); }
+            word <- word | (ga_rv_v(cx, g, 0) <&s 7) | (ga_rv_v(cx, g, 1) <&s 20);
+            $if (shape == 5) { word <- word | (ga_rv_v(cx, g, 2) <&s 15); }
+            $if (shape == 6) { word <- word | (ga_rv_x(cx, g, 2) <&s 15); }
+            $if (shape == 8) { word <- word | (ga_rv_f(cx, g, 2) <&s 15); }
+            $if (shape == 7) {
+                $var: int64 imm <- ga_constant(cx, g, ga_op(g, 2), ga_op_len(g, 2));
+                ga_rv_check(cx, g, imm, 0 - 16, 15, ga_op(g, 2), ga_op_len(g, 2));
+                word <- word | ((imm & 31) <&s 15);
+            }
+            masked <- 0;
+        } $else $if (shape >= 9 && shape <= 11) {
+            ga_need(cx, g, 3, 3 + masked, s, n);
+            word <- word | (ga_rv_v(cx, g, 0) <&s 7) | (ga_rv_v(cx, g, 2) <&s 20);
+            $if (shape == 9) { word <- word | (ga_rv_v(cx, g, 1) <&s 15); }
+            $if (shape == 10) { word <- word | (ga_rv_x(cx, g, 1) <&s 15); }
+            $if (shape == 11) { word <- word | (ga_rv_f(cx, g, 1) <&s 15); }
+        } $else $if (shape >= 12 && shape <= 14) {
+            ga_need(cx, g, 2, 2 + masked, s, n);
+            $if (shape == 12) { word <- word | (ga_rv_v(cx, g, 0) <&s 7); }
+            $if (shape == 13) { word <- word | (ga_rv_x(cx, g, 0) <&s 7); }
+            $if (shape == 14) { word <- word | (ga_rv_f(cx, g, 0) <&s 7); }
+            word <- word | (ga_rv_v(cx, g, 1) <&s 20);
+        } $else $if (shape == 15 || shape == 16 || shape == 17 || shape == 19) {
+            ga_need(cx, g, 2, 2 + masked, s, n);
+            word <- word | (ga_rv_v(cx, g, 0) <&s 7);
+            $if (shape == 15) { word <- word | (ga_rv_x(cx, g, 1) <&s 15); }
+            $if (shape == 16) { word <- word | (ga_rv_f(cx, g, 1) <&s 15); }
+            $if (shape == 19) { word <- word | (ga_rv_v(cx, g, 1) <&s 15); }
+            $if (shape == 17) {
+                $var: int64 imm <- ga_constant(cx, g, ga_op(g, 1), ga_op_len(g, 1));
+                ga_rv_check(cx, g, imm, 0 - 16, 15, ga_op(g, 1), ga_op_len(g, 1));
+                word <- word | ((imm & 31) <&s 15);
+            }
+        } $else $if (shape == 18) {
+            ga_need(cx, g, 1, 1 + masked, s, n);
+            word <- word | (ga_rv_v(cx, g, 0) <&s 7);
+        } $else $if (shape >= 20 && shape <= 22) {
+            ga_need(cx, g, 2 + (shape - 20 + 1) // 2, 2 + (shape - 20 + 1) // 2 + masked, s, n);
+            word <- word | (ga_rv_v(cx, g, 0) <&s 7);
+            $var: ptr m <- ga_op(g, 1);
+            $var: int64 mn <- ga_op_len(g, 1);
+            $if (mn < 3 || byte_at(m, 0) != 40 || byte_at(m, mn - 1) != 41) { ga_fail(cx, g, "a vector access takes (reg)", m, mn); }
+            $var: int64 base_reg <- ga_rv_reg(m + 1, mn - 2);
+            $if (base_reg < 0) { ga_fail(cx, g, "not a register", m, mn); }
+            word <- word | (base_reg <&s 15);
+            $if (shape == 21) { word <- word | (ga_rv_x(cx, g, 2) <&s 20); }
+            $if (shape == 22) { word <- word | (ga_rv_v(cx, g, 2) <&s 20); }
+        } $else { ga_fail(cx, g, "an instruction without a form", w, wn); }
+        $if (masked != 0) { word <- word & (0 - 1 - 33554432); }
+        ga_rv_emit(cx, g, word);
+        $ret;
+    }
+    ga_fail(cx, g, "an instruction without a form", w, wn);
+}
+# ---- the compressed instructions of the C, Zca, Zcb, Zcd, Zcf, Zcmp and Zcmt extensions -----------------------------------------------------
+$fn: ga_rv_bits(int64 v, int64 high, int64 low) -> int64 { $ret (v >&s low) & ((1 <&s (high - low + 1)) - 1); }
+$fn: ga_rv_creg(ptr cx, ptr g, int64 k) -> int64 {
+    $var: int64 r <- ga_rv_x(cx, g, k);
+    $if (r < 8 || r > 15) { ga_fail(cx, g, "a compressed instruction takes a register from s0 to a5", ga_op(g, k), ga_op_len(g, k)); }
+    $ret r - 8;
+}
+$fn: ga_rv_cfreg(ptr cx, ptr g, int64 k) -> int64 {
+    $var: int64 r <- ga_rv_f(cx, g, k);
+    $if (r < 8 || r > 15) { ga_fail(cx, g, "a compressed instruction takes a register from fs0 to fa5", ga_op(g, k), ga_op_len(g, k)); }
+    $ret r - 8;
+}
+$fn: ga_rv_c_emit(ptr cx, ptr g, int64 word) -> void { ga_put(cx, g, word, 2); }
+# the offset of "off(reg)" at k, checked to be a multiple of unit up to limit; the base register goes to base
+$fn: ga_rv_c_offset(ptr cx, ptr g, int64 k, ptr base, int64 unit, int64 limit) -> int64 {
+    $var: ptr out <- alloc(cx, 16);
+    wr(base, 0, ga_rv_memory(cx, g, k, out));
+    $var: int64 len <- rd(out, 8);
+    $var: int64 v <- 0;
+    $if (len > 0) { v <- ga_constant(cx, g, rdp(out, 0), len); }
+    $if (v < 0 || v >= limit || (v & (unit - 1)) != 0) { ga_fail(cx, g, "an offset out of range", ga_op(g, k), ga_op_len(g, k)); }
+    $ret v;
+}
+$fn: ga_rv_c_target(ptr cx, ptr g, int64 k, int64 type, int64 bits) -> int64 {
+    $var: ptr s <- ga_op(g, k);
+    $var: int64 n <- ga_op_len(g, k);
+    ga_value(cx, g, s, n);
+    $var: ptr y <- rdp(g, GA_PLUS);
+    $if (y as int64 == 0) { $ret rd(g, GA_VALUE); }
+    $if (rd(g, GA_PASS) == 1) { $ret 0; }
+    $if (rdp(y, GY_SECTION) as int64 == rdp(g, GA_CURRENT) as int64 && rd(y, GY_BINDING) == 0) {
+        $var: int64 d <- rd(y, GY_VALUE) + rd(g, GA_VALUE) - ga_here(g);
+        $var: int64 half <- 1 <&s (bits - 1);
+        $if (d < 0 - half || d >= half || (d & 1) != 0) { ga_fail(cx, g, "a target out of range", s, n); }
+        $ret d;
+    }
+    ga_reloc(cx, g, ga_here(g), type, y, rd(g, GA_VALUE));
+    $ret 0;
+}
+$fn: ga_rv_c_signed(ptr cx, ptr g, int64 k, int64 low, int64 high) -> int64 {
+    $var: int64 v <- ga_constant(cx, g, ga_op(g, k), ga_op_len(g, k));
+    ga_rv_check(cx, g, v, low, high, ga_op(g, k), ga_op_len(g, k));
+    $ret v;
+}
+# the register list of cm.push and cm.pop: {ra}, {ra, s0}, {ra, s0-s2}; the number of 4..15 or -1
+$fn: ga_rv_c_list(ptr s, int64 n) -> int64 {
+    $if (n < 4 || byte_at(s, 0) != 123 || byte_at(s, n - 1) != 125) { $ret 0 - 1; }
+    $var: int64 i <- 1;
+    $while (i < n && ga_blank(byte_at(s, i))) { i <- i + 1; }
+    $if (!(byte_at(s, i) == 114 && byte_at(s, i + 1) == 97)) { $ret 0 - 1; }
+    i <- i + 2;
+    $while (i < n && (ga_blank(byte_at(s, i)) || byte_at(s, i) == 44)) { i <- i + 1; }
+    $if (byte_at(s, i) == 125) { $ret 4; }
+    $if (byte_at(s, i) != 115) { $ret 0 - 1; }
+    i <- i + 1;
+    $var: int64 last <- 0;
+    $var: int64 first <- 0;
+    $while (ga_digit(byte_at(s, i))) { first <- first * 10 + byte_at(s, i) - 48; i <- i + 1; }
+    $if (first != 0) { $ret 0 - 1; }
+    last <- 0;
+    $if (byte_at(s, i) == 45) {
+        i <- i + 1;
+        $if (byte_at(s, i) != 115) { $ret 0 - 1; }
+        i <- i + 1;
+        last <- 0;
+        $while (ga_digit(byte_at(s, i))) { last <- last * 10 + byte_at(s, i) - 48; i <- i + 1; }
+    }
+    $if (last == 11) { $ret 15; }
+    $if (last == 10) { $ret 0 - 1; }
+    $if (last == 9) { $ret 14; }
+    $ret 5 + last;
+}
+$fn: ga_rv_v(ptr cx, ptr g, int64 k) -> int64 {
+    $if (k >= rd(g, GA_COUNT)) { ga_fail(cx, g, "an operand is missing", "", 0); }
+    $var: ptr s <- ga_op(g, k);
+    $var: int64 n <- ga_op_len(g, k);
+    $if (n < 2 || n > 3 || byte_at(s, 0) != 118) { ga_fail(cx, g, "not a vector register", s, n); }
+    $var: int64 v <- 0;
+    $var: int64 i <- 1;
+    $while (i < n) {
+        $if (!ga_digit(byte_at(s, i))) { ga_fail(cx, g, "not a vector register", s, n); }
+        v <- v * 10 + byte_at(s, i) - 48;
+        i <- i + 1;
+    }
+    $if (v > 31) { ga_fail(cx, g, "not a vector register", s, n); }
+    $ret v;
+}
+# the vtype fields written as e32, m1, ta, ma at operands from first to the end (a trailing v0.t is not one of them)
+$fn: ga_rv_vtype(ptr cx, ptr g, int64 first) -> int64 {
+    $var: int64 count <- rd(g, GA_COUNT);
+    $if (count == first + 1 && ga_digit(byte_at(ga_op(g, first), 0))) { $ret ga_constant(cx, g, ga_op(g, first), ga_op_len(g, first)); }
+    $var: int64 sew <- 0 - 1;
+    $var: int64 lmul <- 0;
+    $var: int64 ta <- 0;
+    $var: int64 ma <- 0;
+    $var: int64 k <- first;
+    $while (k < count) {
+        $var: ptr s <- ga_op(g, k);
+        $var: int64 n <- ga_op_len(g, k);
+        $if (ga_is(s, n, "e8")) { sew <- 0; } $else $if (ga_is(s, n, "e16")) { sew <- 1; } $else $if (ga_is(s, n, "e32")) { sew <- 2; } $else $if (ga_is(s, n, "e64")) { sew <- 3; }
+        $else $if (ga_is(s, n, "m1")) { lmul <- 0; } $else $if (ga_is(s, n, "m2")) { lmul <- 1; } $else $if (ga_is(s, n, "m4")) { lmul <- 2; } $else $if (ga_is(s, n, "m8")) { lmul <- 3; }
+        $else $if (ga_is(s, n, "mf2")) { lmul <- 7; } $else $if (ga_is(s, n, "mf4")) { lmul <- 6; } $else $if (ga_is(s, n, "mf8")) { lmul <- 5; }
+        $else $if (ga_is(s, n, "ta")) { ta <- 1; } $else $if (ga_is(s, n, "tu")) { ta <- 0; } $else $if (ga_is(s, n, "ma")) { ma <- 1; } $else $if (ga_is(s, n, "mu")) { ma <- 0; }
+        $else { ga_fail(cx, g, "not a vector type setting", s, n); }
+        k <- k + 1;
+    }
+    $if (sew < 0) { ga_fail(cx, g, "the element width is missing", "", 0); }
+    $ret (ma <&s 7) | (ta <&s 6) | (sew <&s 3) | lmul;
+}
+# an instruction of the table by name, as its base word, or -1
+$fn: ga_rv_base_of(ptr cx, ptr g, ptr name) -> int64 {
+    $var: ptr found <- map_find(rdp(g, GA_TABLE), ga_intern(cx, g, name, str_len(name)));
+    $if (found as int64 == 0) { $ret 0 - 1; }
+    $ret rd(rdp(found, 0), RV_B);
+}
+$fn: ga_rv_vector_pseudo(ptr cx, ptr g, ptr w, int64 wn, ptr s, int64 n) -> bool {
+    $var: int64 count <- rd(g, GA_COUNT);
+    $var: int64 masked <- 0;
+    $var: int64 used <- count;
+    $if (count > 0 && ga_is(ga_op(g, count - 1), ga_op_len(g, count - 1), "v0.t")) { masked <- 1; used <- count - 1; }
+    $var: int64 word <- 0 - 1;
+    $if (ga_is(w, wn, "vsetvli") || ga_is(w, wn, "vsetivli")) {
+        ga_need(cx, g, 3, 7, s, n);
+        $var: int64 type <- ga_rv_vtype(cx, g, 2);
+        $if (ga_is(w, wn, "vsetvli")) {
+            ga_rv_emit(cx, g, (type <&s 20) | (ga_rv_x(cx, g, 1) <&s 15) | (7 <&s 12) | (ga_rv_x(cx, g, 0) <&s 7) | 87);
+        } $else {
+            $var: int64 u <- ga_constant(cx, g, ga_op(g, 1), ga_op_len(g, 1));
+            ga_rv_check(cx, g, u, 0, 31, ga_op(g, 1), ga_op_len(g, 1));
+            ga_rv_emit(cx, g, (3 <&s 30) | ((type & 1023) <&s 20) | (u <&s 15) | (7 <&s 12) | (ga_rv_x(cx, g, 0) <&s 7) | 87);
+        }
+        $ret true;
+    }
+    $if (ga_is(w, wn, "vsetvl")) {
+        ga_need(cx, g, 3, 3, s, n);
+        ga_rv_emit(cx, g, (64 <&s 25) | (ga_rv_x(cx, g, 2) <&s 20) | (ga_rv_x(cx, g, 1) <&s 15) | (7 <&s 12) | (ga_rv_x(cx, g, 0) <&s 7) | 87);
+        $ret true;
+    }
+    $var: int64 vd <- 0;
+    $var: int64 vs2 <- 0;
+    $var: int64 f19 <- 0;
+    $if (ga_is(w, wn, "vneg.v") || ga_is(w, wn, "vnot.v") || ga_is(w, wn, "vfneg.v") || ga_is(w, wn, "vfabs.v") || ga_is(w, wn, "vwcvt.x.x.v") || ga_is(w, wn, "vwcvtu.x.x.v") || ga_is(w, wn, "vncvt.x.x.w")) {
+        ga_need(cx, g, 2, 2 + masked, s, n);
+        vd <- ga_rv_v(cx, g, 0);
+        vs2 <- ga_rv_v(cx, g, 1);
+        $if (ga_is(w, wn, "vneg.v")) { word <- ga_rv_base_of(cx, g, "vrsub.vx"); }
+        $else $if (ga_is(w, wn, "vnot.v")) { word <- ga_rv_base_of(cx, g, "vxor.vi"); f19 <- 31; }
+        $else $if (ga_is(w, wn, "vfneg.v")) { word <- ga_rv_base_of(cx, g, "vfsgnjn.vv"); f19 <- vs2; }
+        $else $if (ga_is(w, wn, "vfabs.v")) { word <- ga_rv_base_of(cx, g, "vfsgnjx.vv"); f19 <- vs2; }
+        $else $if (ga_is(w, wn, "vwcvt.x.x.v")) { word <- ga_rv_base_of(cx, g, "vwadd.vx"); }
+        $else $if (ga_is(w, wn, "vwcvtu.x.x.v")) { word <- ga_rv_base_of(cx, g, "vwaddu.vx"); }
+        $else { word <- ga_rv_base_of(cx, g, "vnsrl.wx"); }
+    }
+    $else $if (ga_is(w, wn, "vmmv.m") || ga_is(w, wn, "vmnot.m")) {
+        ga_need(cx, g, 2, 2, s, n);
+        vd <- ga_rv_v(cx, g, 0);
+        vs2 <- ga_rv_v(cx, g, 1);
+        f19 <- vs2;
+        $if (ga_is(w, wn, "vmmv.m")) { word <- ga_rv_base_of(cx, g, "vmand.mm"); } $else { word <- ga_rv_base_of(cx, g, "vmnand.mm"); }
+    }
+    $else $if (ga_is(w, wn, "vmclr.m") || ga_is(w, wn, "vmset.m")) {
+        ga_need(cx, g, 1, 1, s, n);
+        vd <- ga_rv_v(cx, g, 0);
+        vs2 <- vd;
+        f19 <- vd;
+        $if (ga_is(w, wn, "vmclr.m")) { word <- ga_rv_base_of(cx, g, "vmxor.mm"); } $else { word <- ga_rv_base_of(cx, g, "vmxnor.mm"); }
+    }
+    $else $if (ga_is(w, wn, "vmsgt.vv") || ga_is(w, wn, "vmsgtu.vv") || ga_is(w, wn, "vmsge.vv") || ga_is(w, wn, "vmsgeu.vv") || ga_is(w, wn, "vmfgt.vv") || ga_is(w, wn, "vmfge.vv")) {
+        ga_need(cx, g, 3, 3 + masked, s, n);
+        vd <- ga_rv_v(cx, g, 0);
+        vs2 <- ga_rv_v(cx, g, 2);
+        f19 <- ga_rv_v(cx, g, 1);
+        $if (ga_is(w, wn, "vmsgt.vv")) { word <- ga_rv_base_of(cx, g, "vmslt.vv"); }
+        $else $if (ga_is(w, wn, "vmsgtu.vv")) { word <- ga_rv_base_of(cx, g, "vmsltu.vv"); }
+        $else $if (ga_is(w, wn, "vmsge.vv")) { word <- ga_rv_base_of(cx, g, "vmsle.vv"); }
+        $else $if (ga_is(w, wn, "vmsgeu.vv")) { word <- ga_rv_base_of(cx, g, "vmsleu.vv"); }
+        $else $if (ga_is(w, wn, "vmfgt.vv")) { word <- ga_rv_base_of(cx, g, "vmflt.vv"); }
+        $else { word <- ga_rv_base_of(cx, g, "vmfle.vv"); }
+    }
+    $if (word < 0) { $ret false; }
+    word <- word | (vd <&s 7) | (vs2 <&s 20) | (f19 <&s 15);
+    $if (masked != 0) { word <- word & (0 - 1 - 33554432); }
+    ga_rv_emit(cx, g, word);
+    $ret true;
+}
+$fn: ga_rv_compressed(ptr cx, ptr g, ptr w, int64 wn, ptr s, int64 n) -> bool {
+    $var: int64 skip <- 0;
+    $if (wn >= 3 && byte_at(w, 0) == 99 && byte_at(w, 1) == 46) { skip <- 2; }
+    $else $if (wn >= 4 && byte_at(w, 0) == 99 && byte_at(w, 1) == 109 && byte_at(w, 2) == 46) { skip <- 3; }
+    $else { $ret false; }
+    $var: int64 count <- rd(g, GA_COUNT);
+    $var: bool wide <- ga_rv_wide(g);
+    $var: ptr name <- w + skip;
+    $var: int64 nn <- wn - skip;
+    $var: ptr bs <- alloc(cx, 8);
+    $if (ga_is(name, nn, "nop")) { ga_rv_c_emit(cx, g, 1); $ret true; }
+    $if (ga_is(name, nn, "ebreak")) { ga_rv_c_emit(cx, g, 36866); $ret true; }
+    $if (ga_is(name, nn, "unimp")) { ga_rv_c_emit(cx, g, 0); $ret true; }
+    $if (ga_is(name, nn, "mv") || ga_is(name, nn, "add")) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: int64 base <- 32770;
+        $if (nn == 3) { base <- 36866; }
+        ga_rv_c_emit(cx, g, base | (ga_rv_x(cx, g, 0) <&s 7) | (ga_rv_x(cx, g, 1) <&s 2));
+        $ret true;
+    }
+    $if (ga_is(name, nn, "jr") || ga_is(name, nn, "jalr")) {
+        ga_need(cx, g, 1, 1, s, n);
+        $var: int64 base <- 32770;
+        $if (nn == 4) { base <- 36866; }
+        ga_rv_c_emit(cx, g, base | (ga_rv_x(cx, g, 0) <&s 7));
+        $ret true;
+    }
+    $if (ga_is(name, nn, "li") || ga_is(name, nn, "addi") || ga_is(name, nn, "addiw") || ga_is(name, nn, "slli")) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: int64 r <- ga_rv_x(cx, g, 0);
+        $var: int64 v <- 0;
+        $var: int64 base <- 16385;
+        $if (ga_is(name, nn, "slli")) { v <- ga_rv_c_signed(cx, g, 1, 0, 63); base <- 2; }
+        $else {
+            v <- ga_rv_c_signed(cx, g, 1, 0 - 32, 31);
+            $if (ga_is(name, nn, "addi")) { base <- 1; } $else $if (ga_is(name, nn, "addiw")) { base <- 8193; }
+        }
+        ga_rv_c_emit(cx, g, base | (((v >&s 5) & 1) <&s 12) | (r <&s 7) | ((v & 31) <&s 2));
+        $ret true;
+    }
+    $if (ga_is(name, nn, "lui")) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: int64 v <- ga_rv_c_signed(cx, g, 1, 0 - 32, 31);
+        ga_rv_c_emit(cx, g, 24577 | (((v >&s 5) & 1) <&s 12) | (ga_rv_x(cx, g, 0) <&s 7) | ((v & 31) <&s 2));
+        $ret true;
+    }
+    $if (ga_is(name, nn, "addi16sp")) {
+        ga_need(cx, g, 1, 2, s, n);
+        $var: int64 v <- ga_rv_c_signed(cx, g, count - 1, 0 - 512, 496);
+        ga_rv_c_emit(cx, g, 24833 | (((v >&s 9) & 1) <&s 12) | (((v >&s 4) & 1) <&s 6) | (((v >&s 6) & 1) <&s 5) | (((v >&s 7) & 3) <&s 3) | (((v >&s 5) & 1) <&s 2));
+        $ret true;
+    }
+    $if (ga_is(name, nn, "addi4spn")) {
+        ga_need(cx, g, 2, 3, s, n);
+        $var: int64 v <- ga_rv_c_signed(cx, g, count - 1, 0, 1020);
+        ga_rv_c_emit(cx, g, (((v >&s 4) & 3) <&s 11) | (((v >&s 6) & 15) <&s 7) | (((v >&s 2) & 1) <&s 6) | (((v >&s 3) & 1) <&s 5) | (ga_rv_creg(cx, g, 0) <&s 2));
+        $ret true;
+    }
+    $if (ga_is(name, nn, "lwsp") || ga_is(name, nn, "ldsp") || ga_is(name, nn, "flwsp") || ga_is(name, nn, "fldsp")) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: bool fp <- byte_at(name, 0) == 102;
+        $var: bool dbl <- byte_at(name, nn - 3) == 100;
+        $var: int64 r <- 0;
+        $if (fp) { r <- ga_rv_f(cx, g, 0); } $else { r <- ga_rv_x(cx, g, 0); }
+        $var: ptr base <- alloc(cx, 8);
+        $if (dbl) {
+            $var: int64 v <- ga_rv_c_offset(cx, g, 1, base, 8, 512);
+            $var: int64 op <- 24578;
+            $if (fp) { op <- 8194; }
+            ga_rv_c_emit(cx, g, op | (((v >&s 5) & 1) <&s 12) | (r <&s 7) | (((v >&s 3) & 3) <&s 5) | (((v >&s 6) & 7) <&s 2));
+        } $else {
+            $var: int64 v <- ga_rv_c_offset(cx, g, 1, base, 4, 256);
+            $var: int64 op <- 16386;
+            $if (fp) { op <- 24578; }
+            ga_rv_c_emit(cx, g, op | (((v >&s 5) & 1) <&s 12) | (r <&s 7) | (((v >&s 2) & 7) <&s 4) | (((v >&s 6) & 3) <&s 2));
+        }
+        $if (rd(base, 0) != 2) { ga_fail(cx, g, "the base is sp", s, n); }
+        $ret true;
+    }
+    $if (ga_is(name, nn, "swsp") || ga_is(name, nn, "sdsp") || ga_is(name, nn, "fswsp") || ga_is(name, nn, "fsdsp")) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: bool fp <- byte_at(name, 0) == 102;
+        $var: bool dbl <- byte_at(name, nn - 3) == 100;
+        $var: int64 r <- 0;
+        $if (fp) { r <- ga_rv_f(cx, g, 0); } $else { r <- ga_rv_x(cx, g, 0); }
+        $var: ptr base <- alloc(cx, 8);
+        $if (dbl) {
+            $var: int64 v <- ga_rv_c_offset(cx, g, 1, base, 8, 512);
+            $var: int64 op <- 57346;
+            $if (fp) { op <- 40962; }
+            ga_rv_c_emit(cx, g, op | (((v >&s 3) & 7) <&s 10) | (((v >&s 6) & 7) <&s 7) | (r <&s 2));
+        } $else {
+            $var: int64 v <- ga_rv_c_offset(cx, g, 1, base, 4, 256);
+            $var: int64 op <- 49154;
+            $if (fp) { op <- 57346; }
+            ga_rv_c_emit(cx, g, op | (((v >&s 2) & 15) <&s 9) | (((v >&s 6) & 3) <&s 7) | (r <&s 2));
+        }
+        $if (rd(base, 0) != 2) { ga_fail(cx, g, "the base is sp", s, n); }
+        $ret true;
+    }
+    $if (ga_is(name, nn, "lw") || ga_is(name, nn, "ld") || ga_is(name, nn, "flw") || ga_is(name, nn, "fld") || ga_is(name, nn, "sw") || ga_is(name, nn, "sd") || ga_is(name, nn, "fsw") || ga_is(name, nn, "fsd")) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: bool fp <- byte_at(name, 0) == 102;
+        $var: bool store <- byte_at(name, 0) == 115 || byte_at(name, 1) == 115;
+        $var: bool dbl <- byte_at(name, nn - 1) == 100;
+        $var: int64 r <- 0;
+        $if (fp) { r <- ga_rv_cfreg(cx, g, 0); } $else { r <- ga_rv_creg(cx, g, 0); }
+        $var: ptr base <- alloc(cx, 8);
+        $var: int64 op <- 0;
+        $var: int64 v <- 0;
+        $if (dbl) {
+            v <- ga_rv_c_offset(cx, g, 1, base, 8, 256);
+            $if (store) { op <- 57344; $if (fp) { op <- 40960; } } $else { op <- 24576; $if (fp) { op <- 8192; } }
+            ga_rv_c_emit(cx, g, op | (((v >&s 3) & 7) <&s 10) | ((rd(base, 0) - 8) <&s 7) | (((v >&s 6) & 3) <&s 5) | (r <&s 2));
+        } $else {
+            v <- ga_rv_c_offset(cx, g, 1, base, 4, 128);
+            $if (store) { op <- 49152; $if (fp) { op <- 57344; } } $else { op <- 16384; $if (fp) { op <- 24576; } }
+            ga_rv_c_emit(cx, g, op | (((v >&s 3) & 7) <&s 10) | ((rd(base, 0) - 8) <&s 7) | (((v >&s 2) & 1) <&s 6) | (((v >&s 6) & 1) <&s 5) | (r <&s 2));
+        }
+        $if (rd(base, 0) < 8 || rd(base, 0) > 15) { ga_fail(cx, g, "a compressed access takes a base from s0 to a5", s, n); }
+        $ret true;
+    }
+    $var: int64 arith <- -1;
+    $if (ga_is(name, nn, "sub")) { arith <- 0; } $else $if (ga_is(name, nn, "xor")) { arith <- 1; } $else $if (ga_is(name, nn, "or")) { arith <- 2; } $else $if (ga_is(name, nn, "and")) { arith <- 3; }
+    $else $if (ga_is(name, nn, "subw")) { arith <- 4; } $else $if (ga_is(name, nn, "addw")) { arith <- 5; }
+    $if (arith >= 0) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: int64 high <- 0;
+        $var: int64 low <- arith;
+        $if (arith >= 4) { high <- 1; low <- arith - 4; }
+        ga_rv_c_emit(cx, g, 35841 | (high <&s 12) | (ga_rv_creg(cx, g, 0) <&s 7) | (low <&s 5) | (ga_rv_creg(cx, g, 1) <&s 2));
+        $ret true;
+    }
+    $if (ga_is(name, nn, "srli") || ga_is(name, nn, "srai") || ga_is(name, nn, "andi")) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: int64 kind <- 0;
+        $var: int64 v <- 0;
+        $if (ga_is(name, nn, "srai")) { kind <- 1; } $else $if (ga_is(name, nn, "andi")) { kind <- 2; }
+        $if (kind == 2) { v <- ga_rv_c_signed(cx, g, 1, 0 - 32, 31); } $else { v <- ga_rv_c_signed(cx, g, 1, 0, 63); }
+        ga_rv_c_emit(cx, g, 32769 | (((v >&s 5) & 1) <&s 12) | (kind <&s 10) | (ga_rv_creg(cx, g, 0) <&s 7) | ((v & 31) <&s 2));
+        $ret true;
+    }
+    $if (ga_is(name, nn, "j") || ga_is(name, nn, "jal")) {
+        ga_need(cx, g, 1, 1, s, n);
+        $var: int64 d <- ga_rv_c_target(cx, g, 0, 45, 12);
+        $var: int64 base <- 40961;
+        $if (nn == 3) { base <- 8193; }
+        ga_rv_c_emit(cx, g, base | (((d >&s 11) & 1) <&s 12) | (((d >&s 4) & 1) <&s 11) | (((d >&s 8) & 3) <&s 9) | (((d >&s 10) & 1) <&s 8) | (((d >&s 6) & 1) <&s 7) | (((d >&s 7) & 1) <&s 6) | (((d >&s 1) & 7) <&s 3) | (((d >&s 5) & 1) <&s 2));
+        $ret true;
+    }
+    $if (ga_is(name, nn, "beqz") || ga_is(name, nn, "bnez")) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: int64 d <- ga_rv_c_target(cx, g, 1, 44, 9);
+        $var: int64 base <- 49153;
+        $if (byte_at(name, 1) == 110) { base <- 57345; }
+        ga_rv_c_emit(cx, g, base | (((d >&s 8) & 1) <&s 12) | (((d >&s 3) & 3) <&s 10) | (ga_rv_creg(cx, g, 0) <&s 7) | (((d >&s 6) & 3) <&s 5) | (((d >&s 1) & 3) <&s 3) | (((d >&s 5) & 1) <&s 2));
+        $ret true;
+    }
+    # Zcb
+    $if (ga_is(name, nn, "lbu") || ga_is(name, nn, "lhu") || ga_is(name, nn, "lh") || ga_is(name, nn, "sb") || ga_is(name, nn, "sh")) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: ptr base <- alloc(cx, 8);
+        $var: int64 limit <- 4;
+        $var: int64 unit <- 1;
+        $if (ga_is(name, nn, "lhu") || ga_is(name, nn, "lh") || ga_is(name, nn, "sh")) { limit <- 4; unit <- 2; }
+        $var: int64 v <- ga_rv_c_offset(cx, g, 1, base, unit, limit);
+        $if (rd(base, 0) < 8 || rd(base, 0) > 15) { ga_fail(cx, g, "a compressed access takes a base from s0 to a5", s, n); }
+        $var: int64 field <- 0;
+        $var: int64 op <- 0;
+        $if (ga_is(name, nn, "lbu")) { op <- 32768; field <- ((v & 1) <&s 1) | ((v >&s 1) & 1); }
+        $else $if (ga_is(name, nn, "lhu")) { op <- 33792; field <- (v >&s 1) & 1; }
+        $else $if (ga_is(name, nn, "lh")) { op <- 33792; field <- 2 | ((v >&s 1) & 1); }
+        $else $if (ga_is(name, nn, "sb")) { op <- 34816; field <- ((v & 1) <&s 1) | ((v >&s 1) & 1); }
+        $else { op <- 35840; field <- (v >&s 1) & 1; }
+        $var: int64 r <- ga_rv_creg(cx, g, 0);
+        ga_rv_c_emit(cx, g, op | ((rd(base, 0) - 8) <&s 7) | (field <&s 5) | (r <&s 2));
+        $ret true;
+    }
+    $var: int64 unary <- -1;
+    $if (ga_is(name, nn, "zext.b")) { unary <- 0; } $else $if (ga_is(name, nn, "sext.b")) { unary <- 1; } $else $if (ga_is(name, nn, "zext.h")) { unary <- 2; }
+    $else $if (ga_is(name, nn, "sext.h")) { unary <- 3; } $else $if (ga_is(name, nn, "zext.w")) { unary <- 4; } $else $if (ga_is(name, nn, "not")) { unary <- 5; }
+    $if (unary >= 0) {
+        ga_need(cx, g, 1, 1, s, n);
+        ga_rv_c_emit(cx, g, 39937 | (ga_rv_creg(cx, g, 0) <&s 7) | (3 <&s 5) | (unary <&s 2));
+        $ret true;
+    }
+    $if (ga_is(name, nn, "mul")) {
+        ga_need(cx, g, 2, 2, s, n);
+        ga_rv_c_emit(cx, g, 39937 | (ga_rv_creg(cx, g, 0) <&s 7) | (2 <&s 5) | (ga_rv_creg(cx, g, 1) <&s 2));
+        $ret true;
+    }
+    # Zcmp and Zcmt
+    $if (ga_is(name, nn, "push") || ga_is(name, nn, "pop") || ga_is(name, nn, "popret") || ga_is(name, nn, "popretz")) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: int64 list <- ga_rv_c_list(ga_op(g, 0), ga_op_len(g, 0));
+        $if (list < 0) { ga_fail(cx, g, "a register list is {ra, s0-sN}", ga_op(g, 0), ga_op_len(g, 0)); }
+        $var: int64 adj <- ga_constant(cx, g, ga_op(g, 1), ga_op_len(g, 1));
+        $var: int64 regs <- list - 3;
+        $if (list == 15) { regs <- 13; }
+        $var: int64 unit <- 4;
+        $if (wide) { unit <- 8; }
+        $var: int64 base <- ((regs * unit) + 15) & (0 - 16);
+        $var: int64 magnitude <- adj;
+        $if (nn == 4) { magnitude <- 0 - adj; }
+        $var: int64 spimm <- (magnitude - base) // 16;
+        $if (magnitude < base || spimm > 3 || ((magnitude - base) & 15) != 0) { ga_fail(cx, g, "a stack adjustment that does not fit", ga_op(g, 1), ga_op_len(g, 1)); }
+        $var: int64 op <- 47106;
+        $if (nn == 3) { op <- 47106 + 512; } $else $if (nn == 6) { op <- 47106 + 1024 + 512; } $else $if (nn == 7) { op <- 47106 + 1024; }
+        ga_rv_c_emit(cx, g, op | (list <&s 4) | (spimm <&s 2));
+        $ret true;
+    }
+    $if (ga_is(name, nn, "jt") || ga_is(name, nn, "jalt")) {
+        ga_need(cx, g, 1, 1, s, n);
+        $var: int64 v <- ga_constant(cx, g, ga_op(g, 0), ga_op_len(g, 0));
+        $if (nn == 2) { ga_rv_check(cx, g, v, 0, 31, s, n); } $else { ga_rv_check(cx, g, v, 32, 255, s, n); }
+        ga_rv_c_emit(cx, g, 40962 | (v <&s 2));
+        $ret true;
+    }
+    $if (ga_is(name, nn, "mva01s") || ga_is(name, nn, "mvsa01")) {
+        ga_need(cx, g, 2, 2, s, n);
+        $var: int64 a <- ga_rv_x(cx, g, 0);
+        $var: int64 b <- ga_rv_x(cx, g, 1);
+        $if (a >= 18 && a <= 23) { a <- a - 16; } $else $if (a == 8 || a == 9) { a <- a - 8; } $else { ga_fail(cx, g, "an s register is needed", s, n); }
+        $if (b >= 18 && b <= 23) { b <- b - 16; } $else $if (b == 8 || b == 9) { b <- b - 8; } $else { ga_fail(cx, g, "an s register is needed", s, n); }
+        $var: int64 op <- 44066;
+        $if (byte_at(name, 2) == 97) { op <- 44130; }
+        ga_rv_c_emit(cx, g, op | (a <&s 7) | (b <&s 2));
+        $ret true;
+    }
+    ga_fail(cx, g, "an unknown compressed instruction", w, wn);
+    $ret true;
+}

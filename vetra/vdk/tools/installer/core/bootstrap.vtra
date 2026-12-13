@@ -61,6 +61,17 @@ $fn: bt_run(ptr cx, ptr prog, ptr argv, ptr cwd, ptr desc) -> int64 {
     $ret rc;
 }
 
+# the path of a file that stands in the folder of another file
+$fn: in_sibling(ptr cx, ptr path, ptr name) -> ptr {
+    $var: int64 at <- in_len(path);
+    $while (at > 0 && load_u8(path + at - 1) != 47) { at <- at - 1; }
+    $if (at == 0) { $ret name; }
+    $var: ptr dir <- in_alloc(cx, at + 1);
+    in_copy(dir, path, at);
+    store_u8(dir + at, 0);
+    $ret in_join(cx, dir, name);
+}
+
 $fn: stage_v000(ptr cx, ptr bc) -> int64 {
     $var: ptr work <- in_rdp(bc, BC_WORK);
     $var: ptr repo <- in_rdp(bc, BC_REPO);
@@ -225,12 +236,27 @@ $fn: stage_mvc_cmd(ptr cx, ptr bc) -> int64 {
     $if (in_eq(mvc_arch, "aarch64")) { mvc_arch <- "arm64"; }
     $var: ptr os_name <- in_rdp(bc, BC_OS);
     in_log(cx, "Stage 4 (mvc-cmd): compiling mvc-cmd");
+    # mvc writes the VBF container only; vtra_lower, which stands beside mvc, makes the program from it
+    $var: ptr box <- in_join(cx, s4_dir, "mvc-cmd.vbf");
+    $var: ptr lower <- in_sibling(cx, mvc_bin, "vtra_lower");
+    $if (!in_is_exec(lower)) {
+        in_err("[vetra-installer] FAILED: mvc writes a container only and no vtra_lower stands beside it: ");
+        in_err(lower);
+        in_err("\n");
+        $ret 1;
+    }
     $var: ptr av <- in_alloc(cx, 80);
     in_wrp(av, 0, mvc_bin); in_wrp(av, 8, "build"); in_wrp(av, 16, "--profile=user");
     in_wrp(av, 24, in_cat2(cx, "--os=", os_name));
     in_wrp(av, 32, in_cat2(cx, "--target=", mvc_arch));
-    in_wrp(av, 40, src); in_wrp(av, 48, "-o"); in_wrp(av, 56, mvccmd); in_wr(av, 64, 0);
-    $ret bt_run(cx, mvc_bin, av, s4_dir, "mvc build mvc-cmd");
+    in_wrp(av, 40, src); in_wrp(av, 48, "-o"); in_wrp(av, 56, box); in_wr(av, 64, 0);
+    $var: int64 rc <- bt_run(cx, mvc_bin, av, s4_dir, "mvc build mvc-cmd");
+    $if (rc != 0) { $ret rc; }
+    $var: ptr avl <- in_alloc(cx, 80);
+    in_wrp(avl, 0, lower); in_wrp(avl, 8, "build"); in_wrp(avl, 16, box);
+    in_wrp(avl, 24, in_cat2(cx, "--target=", mvc_arch));
+    in_wrp(avl, 32, "-o"); in_wrp(avl, 40, mvccmd); in_wr(avl, 48, 0);
+    $ret bt_run(cx, lower, avl, s4_dir, "vtra_lower build mvc-cmd");
 }
 
 $fn: stage_compl(ptr cx, ptr bc) -> int64 {

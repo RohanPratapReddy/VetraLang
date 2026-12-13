@@ -1,0 +1,286 @@
+# [$sync]: [$all]
+$lang: 6;
+# the vector, crypto and atomic instructions of the arm64: the operands are reduced to a key (the name and the kinds of the operands), and the table
+# (arm64_vector_tables) gives the word and where each register or number goes
+$const: int64 AV_SLOT <- 32;
+$fn: ga_a6v_digits(ptr s, int64 n, ptr at) -> int64 {
+    $var: int64 i <- rd(at, 0);
+    $var: int64 v <- 0;
+    $while (i < n && ga_digit(byte_at(s, i))) { v <- v * 10 + byte_at(s, i) - 48; i <- i + 1; }
+    wr(at, 0, i);
+    $ret v;
+}
+# the table: the text of each entry by key
+$fn: ga_a6v_table(ptr cx, ptr g, int64 arm32) -> ptr {
+    $if (rdp(g, GA_VECTOR) as int64 != 0) { $ret rdp(g, GA_VECTOR); }
+    $var: int64 line <- ga_to_main(cx, g);
+    $var: ptr m <- map_new(cx);
+    $var: ptr t <- 0 as ptr;
+    $if (arm32 != 0) { t <- ga_a3n_text(cx); } $else { t <- ga_a6v_text(cx); }
+    $var: int64 len <- str_len(t);
+    $var: int64 i <- 0;
+    $while (i < len) {
+        $var: int64 from <- i;
+        $while (byte_at(t, i) != 124) { i <- i + 1; }
+        $var: int64 key <- sym_intern(cx, t + from, i - from);
+        map_put(cx, m, key, (t + i + 1) as int64);
+        $while (byte_at(t, i) != 59) { i <- i + 1; }
+        i <- i + 1;
+    }
+    wrp(g, GA_VECTOR, m);
+    ga_from_main(cx, g, line);
+    $ret m;
+}
+# a token of a key: a letter or two, ended by 0
+$fn: ga_a6v_put(ptr tok, int64 at, int64 c) -> int64 { byte_put(tok, at, c); byte_put(tok, at + 1, 0); $ret at + 1; }
+# the arrangement or element after the dot of a vector: the text up to "[" or the end, as a token appended to tok at position at
+$fn: ga_a6v_suffix(ptr tok, int64 at, ptr s, int64 from, int64 to) -> int64 {
+    $while (from < to && at < 28) { at <- ga_a6v_put(tok, at, ga_lower(byte_at(s, from))); from <- from + 1; }
+    $ret at;
+}
+# operand k: the token (and the token of a fixed number), the values: register, index or number
+$fn: ga_a6v_operand(ptr cx, ptr g, int64 k, ptr tok, ptr alt, ptr val) -> bool {
+    $var: ptr s <- ga_op(g, k);
+    $var: int64 n <- ga_op_len(g, k);
+    byte_put(tok, 0, 0); byte_put(alt, 0, 0);
+    wr(val, 0, 0); wr(val, 8, 0);
+    $if (n == 0) { $ret false; }
+    $var: int64 c <- byte_at(s, 0);
+    $if (c == 35) {
+        $var: bool real <- false;
+        $var: int64 i <- 1;
+        $while (i < n) { $if (byte_at(s, i) == 46) { real <- true; } i <- i + 1; }
+        $var: int64 at <- ga_a6v_put(alt, 0, 120);
+        i <- 1;
+        $while (i < n && at < 28) { $if (byte_at(s, i) != 32) { at <- ga_a6v_put(alt, at, byte_at(s, i)); } i <- i + 1; }
+        $if (real) {
+            $var: int64 f <- ga_a3_float_imm(s, n);
+            $if (f >= 0) { ga_a6v_put(tok, 0, 102); wr(val, 8, f); }
+            $ret true;
+        }
+        ga_a6v_put(tok, 0, 105);
+        wr(val, 8, ga_constant(cx, g, s + 1, n - 1));
+        $ret true;
+    }
+    $if (c == 91) {
+        # [xN]: nothing else may follow
+        $var: int64 e <- 1;
+        $while (e < n && byte_at(s, e) != 93) { e <- e + 1; }
+        $if (e != n - 1) { $ret false; }
+        $var: int64 r <- ga_a6_register(s + 1, e - 1);
+        $if (r < 0) { $ret false; }
+        $var: int64 cl <- ga_a6_class(r);
+        $if (cl != A6_X && cl != A6_SP) { $ret false; }
+        ga_a6v_put(tok, 0, 109);
+        wr(val, 0, r & 31);
+        $ret true;
+    }
+    $if (c == 123) {
+        $var: int64 e <- 1;
+        $while (e < n && byte_at(s, e) != 125) { e <- e + 1; }
+        $if (e >= n) { $ret false; }
+        # the first register, the count and the arrangement
+        $var: int64 from <- 1;
+        $while (from < e && ga_blank(byte_at(s, from))) { from <- from + 1; }
+        $var: int64 q <- from;
+        $while (q < e && byte_at(s, q) != 46) { q <- q + 1; }
+        $var: int64 first <- ga_a6_register(s + from, q - from);
+        $if (first < 0 || ga_a6_class(first) != A6_V) { $ret false; }
+        $var: int64 z <- q;
+        $while (z < e && byte_at(s, z) != 44 && byte_at(s, z) != 45 && !ga_blank(byte_at(s, z))) { z <- z + 1; }
+        $var: int64 arr_from <- q + 1;
+        $var: int64 arr_to <- z;
+        $var: int64 cnt <- 1;
+        $var: int64 j <- z;
+        $while (j < e) { $if (byte_at(s, j) == 44) { cnt <- cnt + 1; } j <- j + 1; }
+        j <- z;
+        $while (j < e && byte_at(s, j) != 45) { j <- j + 1; }
+        $if (j < e) {
+            # a range: v0.16b - v3.16b
+            $var: int64 b <- j + 1;
+            $while (b < e && ga_blank(byte_at(s, b))) { b <- b + 1; }
+            $var: int64 d <- b;
+            $while (d < e && byte_at(s, d) != 46) { d <- d + 1; }
+            $var: int64 last <- ga_a6_register(s + b, d - b);
+            $if (last < 0) { $ret false; }
+            cnt <- ((last & 31) - (first & 31) + 32) & 31;
+            cnt <- cnt + 1;
+        }
+        $var: int64 at <- ga_a6v_put(tok, 0, 76);
+        $var: int64 dig <- cnt;
+        at <- ga_a6v_put(tok, at, 48 + dig);
+        $var: bool lane <- e + 1 < n && byte_at(s, e + 1) == 91;
+        $if (lane) {
+            at <- ga_a6v_put(tok, at, 101);
+            at <- ga_a6v_suffix(tok, at, s, arr_from, arr_to);
+            $var: ptr cur <- alloc(cx, 8);
+            wr(cur, 0, e + 2);
+            wr(val, 8, ga_a6v_digits(s, n, cur));
+        } $else { at <- ga_a6v_suffix(tok, at, s, arr_from, arr_to); }
+        wr(val, 0, first & 31);
+        $ret true;
+    }
+    $var: int64 e <- 0;
+    $while (e < n && byte_at(s, e) != 46 && byte_at(s, e) != 91 && !ga_blank(byte_at(s, e))) { e <- e + 1; }
+    $if (c == 108 || c == 109 || c == 76 || c == 77) {
+        # lsl #8, msl #8
+        $if (n > 3 && ga_blank(byte_at(s, 3))) {
+            $var: int64 at <- ga_a6v_put(alt, 0, 120);
+            $var: int64 i <- 0;
+            $while (i < n && at < 28) { $if (byte_at(s, i) != 32 && byte_at(s, i) != 35) { at <- ga_a6v_put(alt, at, ga_lower(byte_at(s, i))); } i <- i + 1; }
+            $ret true;
+        }
+    }
+    $var: int64 r <- ga_a6_register(s, e);
+    $if (r < 0) { $ret false; }
+    $var: int64 cl <- ga_a6_class(r);
+    wr(val, 0, r & 31);
+    $if (cl == A6_V) {
+        $if (e >= n || byte_at(s, e) != 46) { $ret false; }
+        $var: int64 z <- e + 1;
+        $while (z < n && byte_at(s, z) != 91) { z <- z + 1; }
+        $if (z < n) {
+            $var: int64 at <- ga_a6v_put(tok, 0, 101);
+            ga_a6v_suffix(tok, at, s, e + 1, z);
+            $var: ptr cur <- alloc(cx, 8);
+            wr(cur, 0, z + 1);
+            wr(val, 8, ga_a6v_digits(s, n, cur));
+            $ret true;
+        }
+        $var: int64 at <- ga_a6v_put(tok, 0, 118);
+        ga_a6v_suffix(tok, at, s, e + 1, n);
+        $ret true;
+    }
+    $if (cl == A6_X || cl == A6_SP) { ga_a6v_put(tok, 0, 120); $ret true; }
+    $if (cl == A6_W || cl == A6_WSP) { ga_a6v_put(tok, 0, 119); $ret true; }
+    $if (cl == A6_B) { ga_a6v_put(tok, 0, 98); $ret true; }
+    $if (cl == A6_H) { ga_a6v_put(tok, 0, 104); $ret true; }
+    $if (cl == A6_S) { ga_a6v_put(tok, 0, 115); $ret true; }
+    $if (cl == A6_D) { ga_a6v_put(tok, 0, 100); $ret true; }
+    $if (cl == A6_Q) { ga_a6v_put(tok, 0, 113); $ret true; }
+    $ret false;
+}
+# the number of the next field of an entry: reads digits at the cursor
+$fn: ga_a6v_apply(ptr cx, ptr g, ptr entry, ptr val, int64 count, int64 arm32) -> void {
+    $var: ptr cur <- alloc(cx, 8);
+    wr(cur, 0, 0);
+    $var: int64 word <- ga_a6v_digits(entry, 24, cur);
+    $var: int64 i <- rd(cur, 0);
+    # the entry ends at ";": "base|fields"
+    $var: int64 len <- 0;
+    $while (byte_at(entry, len) != 59) { len <- len + 1; }
+    $if (i < len && byte_at(entry, i) == 124) { i <- i + 1; }
+    $while (i < len) {
+        wr(cur, 0, i);
+        $var: int64 op <- ga_a6v_digits(entry, len, cur);
+        i <- rd(cur, 0) + 1;
+        $var: int64 kind <- byte_at(entry, i);
+        i <- i + 1;
+        wr(cur, 0, i);
+        $var: ptr v <- val + op * 24;
+        $var: int64 x <- rd(v, 8);
+        $if (kind == 114) {
+            # r<pos>.<width>
+            $var: int64 pos <- ga_a6v_digits(entry, len, cur);
+            i <- rd(cur, 0) + 1;
+            wr(cur, 0, i);
+            $var: int64 width <- ga_a6v_digits(entry, len, cur);
+            i <- rd(cur, 0);
+            $var: int64 reg <- rd(v, 0);
+            $if (reg >= (1 <&s width)) { ga_fail(cx, g, "this register is not allowed here", ga_op(g, op), ga_op_len(g, op)); }
+            word <- word | (reg <&s pos);
+        } $else $if (kind == 108) {
+            # l<pos>.<sign>.<low>.<high>
+            $var: int64 pos <- ga_a6v_digits(entry, len, cur);
+            i <- rd(cur, 0) + 1;
+            wr(cur, 0, i);
+            $var: int64 sign <- ga_a6v_digits(entry, len, cur);
+            i <- rd(cur, 0) + 1;
+            wr(cur, 0, i);
+            $var: int64 low <- ga_a6v_digits(entry, len, cur);
+            i <- rd(cur, 0) + 1;
+            wr(cur, 0, i);
+            $var: int64 high <- ga_a6v_digits(entry, len, cur);
+            i <- rd(cur, 0);
+            $if (x < low || x > high) { ga_fail(cx, g, "this number is not allowed here", ga_op(g, op), ga_op_len(g, op)); }
+            $if (sign == 1) { word <- word + ((x - low) <&s pos); } $else { word <- word - ((x - low) <&s pos); }
+        } $else {
+            # b<p>:<p>:...:<p>.<high>  and  m<p>:...  (a mask of bytes)
+            $var: int64 bit <- 0;
+            $var: int64 bytes <- 0;
+            $if (kind == 103) { x <- rd(v, 0); }
+            $if (kind == 109) { bytes <- 1; }
+            $var: int64 fields <- 0;
+            $var: int64 acc <- 0;
+            $loop {
+                $var: int64 p <- ga_a6v_digits(entry, len, cur);
+                i <- rd(cur, 0);
+                $if (bytes == 1) {
+                    $var: int64 piece <- (x >&s (8 * bit)) & 255;
+                    $if (piece != 0 && piece != 255) { ga_fail(cx, g, "every byte is 0 or 255 here", ga_op(g, op), ga_op_len(g, op)); }
+                    $if (piece == 255) { acc <- acc | (1 <&s p); }
+                } $else $if (((x >&s bit) & 1) == 1) { acc <- acc | (1 <&s p); }
+                bit <- bit + 1;
+                $if (byte_at(entry, i) == 58) { i <- i + 1; wr(cur, 0, i); $continue; }
+                $break;
+            }
+            # the high limit after the dot
+            i <- i + 1;
+            wr(cur, 0, i);
+            $var: int64 high <- ga_a6v_digits(entry, len, cur);
+            i <- rd(cur, 0);
+            $if (bytes == 0 && (x < 0 || x > high)) { ga_fail(cx, g, "this number is not allowed here", ga_op(g, op), ga_op_len(g, op)); }
+            word <- word | acc;
+        }
+        $if (i < len && byte_at(entry, i) == 44) { i <- i + 1; }
+    }
+    $if (arm32 != 0) { ga_a3_emit(cx, g, word); } $else { ga_a6_emit(cx, g, word); }
+}
+# the instruction at the line, when the table has it
+$fn: ga_a6v_try(ptr cx, ptr g, ptr w, int64 wn) -> bool { $ret ga_a6v_search(cx, g, w, wn, 0); }
+$fn: ga_a6v_search(ptr cx, ptr g, ptr w, int64 wn, int64 arm32) -> bool {
+    $var: int64 count <- rd(g, GA_COUNT);
+    $if (count < 1 || count > 8 || wn > 16) { $ret false; }
+    $var: ptr tokens <- alloc(cx, count * 64);
+    $var: ptr val <- alloc(cx, count * 24);
+    $var: int64 alts <- 0;
+    $var: int64 k <- 0;
+    $while (k < count) {
+        $var: bool good <- false;
+        $if (arm32 != 0) { good <- ga_a3n_operand(cx, g, k, tokens + k * 64, tokens + k * 64 + 32, val + k * 24); }
+        $else { good <- ga_a6v_operand(cx, g, k, tokens + k * 64, tokens + k * 64 + 32, val + k * 24); }
+        $if (!good) { $ret false; }
+        $if (byte_at(tokens + k * 64 + 32, 0) != 0) { alts <- alts + 1; }
+        k <- k + 1;
+    }
+    $var: ptr table <- ga_a6v_table(cx, g, arm32);
+    $var: int64 combos <- 1 <&s alts;
+    $var: int64 mask <- 0;
+    $while (mask < combos) {
+        $var: ptr b <- buf_new(cx, 128);
+        $var: int64 i <- 0;
+        $while (i < wn) { buf_byte(cx, b, ga_lower(byte_at(w, i))); i <- i + 1; }
+        $var: int64 used <- 0;
+        $var: bool usable <- true;
+        k <- 0;
+        $while (k < count) {
+            $var: ptr tok <- tokens + k * 64;
+            $var: ptr alt <- tokens + k * 64 + 32;
+            $var: ptr pick <- tok;
+            $if (byte_at(alt, 0) != 0) {
+                $if (byte_at(tok, 0) == 0 || ((mask >&s used) & 1) == 1) { pick <- alt; }
+                used <- used + 1;
+            }
+            $if (byte_at(pick, 0) == 0) { usable <- false; }
+            buf_byte(cx, b, 32);
+            buf_str(cx, b, pick);
+            k <- k + 1;
+        }
+        $if (usable) {
+            $var: ptr found <- map_find(table, ga_intern(cx, g, buf_data(b), buf_len(b)));
+            $if (found as int64 != 0) { ga_a6v_apply(cx, g, rdp(found, 0), val, count, arm32); $ret true; }
+        }
+        mask <- mask + 1;
+    }
+    $ret false;
+}

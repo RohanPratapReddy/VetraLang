@@ -1,0 +1,306 @@
+# [$sync]: [$all]
+$lang: 6;
+# the compressed forms of the riscv instructions: an instruction written in full is written in two bytes when a compressed form of the same meaning exists
+# and nothing needs the four bytes (a relocation, or a distance a branch cannot reach in the short form)
+$fn: grc_signed(int64 v, int64 bits) -> int64 {
+    $var: int64 half <- 1 <&s (bits - 1);
+    $var: int64 m <- v & ((1 <&s bits) - 1);
+    $if (m >= half) { $ret m - (1 <&s bits); }
+    $ret m;
+}
+$fn: grc_small(int64 r) -> bool { $ret r >= 8 && r <= 15; }
+# the instruction word w as a halfword, or -1
+$fn: grc_word(ptr g, int64 w) -> int64 {
+    $var: bool wide <- rd(g, GA_WIDE) != 0;
+    $var: bool double <- (rd(g, GA_FLAGS) & 4) != 0;
+    $var: int64 op <- w & 127;
+    $var: int64 rd0 <- (w >&s 7) & 31;
+    $var: int64 f3 <- (w >&s 12) & 7;
+    $var: int64 rs1 <- (w >&s 15) & 31;
+    $var: int64 rs2 <- (w >&s 20) & 31;
+    $var: int64 f7 <- (w >&s 25) & 127;
+    $var: int64 imm <- grc_signed(w >&s 20, 12);
+    $if (w == 1048691) { $ret 36866; }
+    $if (w == 3221229683) { $ret 0; }
+    $if (op == 19) {
+        # addi, slli, srli, srai, andi
+        $if (f3 == 0) {
+            $if (rd0 == 0 && rs1 == 0 && imm == 0) { $ret 1; }
+            $if (rd0 == rs1 && rd0 != 0 && imm != 0 && imm >= 0 - 32 && imm <= 31) { $ret 1 | (((imm >&s 5) & 1) <&s 12) | (rd0 <&s 7) | ((imm & 31) <&s 2); }
+            $if (rd0 == 2 && rs1 == 2 && imm != 0 && (imm & 15) == 0 && imm >= 0 - 512 && imm <= 496) {
+                $ret 24833 | (((imm >&s 9) & 1) <&s 12) | (((imm >&s 4) & 1) <&s 6) | (((imm >&s 6) & 1) <&s 5) | (((imm >&s 7) & 3) <&s 3) | (((imm >&s 5) & 1) <&s 2);
+            }
+            $if (rs1 == 2 && grc_small(rd0) && imm > 0 && imm < 1024 && (imm & 3) == 0) {
+                $ret (((imm >&s 4) & 3) <&s 11) | (((imm >&s 6) & 15) <&s 7) | (((imm >&s 2) & 1) <&s 6) | (((imm >&s 3) & 1) <&s 5) | ((rd0 - 8) <&s 2);
+            }
+            $if (rs1 == 0 && rd0 != 0 && imm >= 0 - 32 && imm <= 31) { $ret 16385 | (((imm >&s 5) & 1) <&s 12) | (rd0 <&s 7) | ((imm & 31) <&s 2); }
+            $if (imm == 0 && rd0 != 0 && rs1 != 0) { $ret 32770 | (rd0 <&s 7) | (rs1 <&s 2); }
+            $ret 0 - 1;
+        }
+        $if (f3 == 1 && rd0 == rs1 && rd0 != 0 && ((w >&s 26) & 63) == 0) {
+            $var: int64 sh <- (w >&s 20) & 63;
+            $if (sh != 0 && (wide || sh < 32)) { $ret 2 | (((sh >&s 5) & 1) <&s 12) | (rd0 <&s 7) | ((sh & 31) <&s 2); }
+            $ret 0 - 1;
+        }
+        $if (f3 == 5 && rd0 == rs1 && grc_small(rd0)) {
+            $var: int64 sh <- (w >&s 20) & 63;
+            $var: int64 arith <- (w >&s 30) & 1;
+            $if ((w >&s 26) != 0 && (w >&s 26) != 16) { $ret 0 - 1; }
+            $if (sh != 0 && (wide || sh < 32)) { $ret 32769 | (arith <&s 10) | (((sh >&s 5) & 1) <&s 12) | ((rd0 - 8) <&s 7) | ((sh & 31) <&s 2); }
+            $ret 0 - 1;
+        }
+        $if (f3 == 7 && rd0 == rs1 && grc_small(rd0) && imm >= 0 - 32 && imm <= 31) { $ret 34817 | (((imm >&s 5) & 1) <&s 12) | ((rd0 - 8) <&s 7) | ((imm & 31) <&s 2); }
+        $ret 0 - 1;
+    }
+    $if (op == 27 && wide && f3 == 0 && rs1 == 0 && rd0 != 0 && imm >= 0 - 32 && imm <= 31) { $ret 16385 | (((imm >&s 5) & 1) <&s 12) | (rd0 <&s 7) | ((imm & 31) <&s 2); }
+    $if (op == 27 && wide && f3 == 0 && rd0 == rs1 && rd0 != 0 && imm >= 0 - 32 && imm <= 31) { $ret 8193 | (((imm >&s 5) & 1) <&s 12) | (rd0 <&s 7) | ((imm & 31) <&s 2); }
+    $if (op == 55) {
+        $var: int64 hi <- (w >&s 12) & 1048575;
+        $if (rd0 != 0 && rd0 != 2 && ((hi >= 1 && hi <= 31) || (hi >= 1048544 && hi <= 1048575))) { $ret 24577 | (((hi >&s 5) & 1) <&s 12) | (rd0 <&s 7) | ((hi & 31) <&s 2); }
+        $ret 0 - 1;
+    }
+    $if (op == 51) {
+        $if (f7 == 0 && f3 == 0) {
+            $if (rs1 == 0 && rd0 != 0 && rs2 != 0) { $ret 32770 | (rd0 <&s 7) | (rs2 <&s 2); }
+            $if (rs2 == 0 && rd0 != 0 && rs1 != 0) { $ret 32770 | (rd0 <&s 7) | (rs1 <&s 2); }
+            $if (rd0 != 0 && rd0 == rs1 && rs2 != 0) { $ret 36866 | (rd0 <&s 7) | (rs2 <&s 2); }
+            $if (rd0 != 0 && rd0 == rs2 && rs1 != 0) { $ret 36866 | (rd0 <&s 7) | (rs1 <&s 2); }
+            $ret 0 - 1;
+        }
+        $if (grc_small(rd0) && grc_small(rs1) && grc_small(rs2)) {
+            $var: int64 base <- 0 - 1;
+            $if (f7 == 32 && f3 == 0) { base <- 35841; }
+            $if (f7 == 0 && f3 == 4) { base <- 35873; }
+            $if (f7 == 0 && f3 == 6) { base <- 35905; }
+            $if (f7 == 0 && f3 == 7) { base <- 35937; }
+            $if (base >= 0) {
+                $if (rd0 == rs1) { $ret base | ((rd0 - 8) <&s 7) | ((rs2 - 8) <&s 2); }
+                $if (rd0 == rs2 && f7 != 32) { $ret base | ((rd0 - 8) <&s 7) | ((rs1 - 8) <&s 2); }
+            }
+        }
+        $ret 0 - 1;
+    }
+    $if (op == 59 && wide && grc_small(rd0) && grc_small(rs1) && grc_small(rs2) && f3 == 0) {
+        $if (f7 == 32 && rd0 == rs1) { $ret 39937 | ((rd0 - 8) <&s 7) | ((rs2 - 8) <&s 2); }
+        $if (f7 == 0 && rd0 == rs1) { $ret 39969 | ((rd0 - 8) <&s 7) | ((rs2 - 8) <&s 2); }
+        $if (f7 == 0 && rd0 == rs2) { $ret 39969 | ((rd0 - 8) <&s 7) | ((rs1 - 8) <&s 2); }
+        $ret 0 - 1;
+    }
+    $var: bool single <- !wide && (rd(g, GA_FLAGS) & 6) != 0;
+    $if (op == 3 || (op == 7 && ((double && f3 == 3) || (single && f3 == 2)))) {
+        $var: bool fl <- op == 7;
+        $if (!fl && f3 != 2 && !(wide && f3 == 3)) { $ret 0 - 1; }
+        $if (imm < 0) { $ret 0 - 1; }
+        $var: bool dw <- f3 == 3;
+        $var: int64 unit <- 4;
+        $if (dw) { unit <- 8; }
+        $if ((imm & (unit - 1)) != 0) { $ret 0 - 1; }
+        $if (rs1 == 2 && (fl || rd0 != 0)) {
+            $if (!dw && imm < 256) {
+                $var: int64 lb <- 16386;
+                $if (fl) { lb <- 24578; }
+                $ret lb | (((imm >&s 5) & 1) <&s 12) | (rd0 <&s 7) | (((imm >&s 2) & 7) <&s 4) | (((imm >&s 6) & 3) <&s 2); }
+            $if (dw && imm < 512) {
+                $var: int64 base <- 24578;
+                $if (fl) { base <- 8194; }
+                $ret base | (((imm >&s 5) & 1) <&s 12) | (rd0 <&s 7) | (((imm >&s 3) & 3) <&s 5) | (((imm >&s 6) & 7) <&s 2);
+            }
+            $ret 0 - 1;
+        }
+        $if (grc_small(rd0) && grc_small(rs1)) {
+            $if (!dw && imm < 128) {
+                $var: int64 lb <- 16384;
+                $if (fl) { lb <- 24576; }
+                $ret lb | (((imm >&s 3) & 7) <&s 10) | ((rs1 - 8) <&s 7) | (((imm >&s 2) & 1) <&s 6) | (((imm >&s 6) & 1) <&s 5) | ((rd0 - 8) <&s 2); }
+            $if (dw && imm < 256) {
+                $var: int64 base <- 24576;
+                $if (fl) { base <- 8192; }
+                $ret base | (((imm >&s 3) & 7) <&s 10) | ((rs1 - 8) <&s 7) | (((imm >&s 6) & 3) <&s 5) | ((rd0 - 8) <&s 2);
+            }
+        }
+        $ret 0 - 1;
+    }
+    $if (op == 35 || (op == 39 && ((double && f3 == 3) || (single && f3 == 2)))) {
+        $var: bool fl <- op == 39;
+        $if (!fl && f3 != 2 && !(wide && f3 == 3)) { $ret 0 - 1; }
+        $var: int64 off <- grc_signed(((w >&s 25) <&s 5) | ((w >&s 7) & 31), 12);
+        $if (off < 0) { $ret 0 - 1; }
+        $var: bool dw <- f3 == 3;
+        $var: int64 unit <- 4;
+        $if (dw) { unit <- 8; }
+        $if ((off & (unit - 1)) != 0) { $ret 0 - 1; }
+        $if (rs1 == 2) {
+            $if (!dw && off < 256) {
+                $var: int64 sb <- 49154;
+                $if (fl) { sb <- 57346; }
+                $ret sb | (((off >&s 2) & 15) <&s 9) | (((off >&s 6) & 3) <&s 7) | (rs2 <&s 2); }
+            $if (dw && off < 512) {
+                $var: int64 base <- 57346;
+                $if (fl) { base <- 40962; }
+                $ret base | (((off >&s 3) & 7) <&s 10) | (((off >&s 6) & 7) <&s 7) | (rs2 <&s 2);
+            }
+            $ret 0 - 1;
+        }
+        $if (grc_small(rs2) && grc_small(rs1)) {
+            $if (!dw && off < 128) {
+                $var: int64 sb <- 49152;
+                $if (fl) { sb <- 57344; }
+                $ret sb | (((off >&s 3) & 7) <&s 10) | ((rs1 - 8) <&s 7) | (((off >&s 2) & 1) <&s 6) | (((off >&s 6) & 1) <&s 5) | ((rs2 - 8) <&s 2); }
+            $if (dw && off < 256) {
+                $var: int64 base <- 57344;
+                $if (fl) { base <- 40960; }
+                $ret base | (((off >&s 3) & 7) <&s 10) | ((rs1 - 8) <&s 7) | (((off >&s 6) & 3) <&s 5) | ((rs2 - 8) <&s 2);
+            }
+        }
+        $ret 0 - 1;
+    }
+    $if (op == 103 && f3 == 0 && imm == 0 && rs1 != 0) {
+        $if (rd0 == 0) { $ret 32770 | (rs1 <&s 7); }
+        $if (rd0 == 1) { $ret 36866 | (rs1 <&s 7); }
+    }
+    $ret 0 - 1;
+}
+# the offset of a jal or a branch word
+$fn: grc_jump_offset(int64 w) -> int64 {
+    $var: int64 off <- (((w >&s 31) & 1) <&s 20) | (((w >&s 12) & 255) <&s 12) | (((w >&s 20) & 1) <&s 11) | (((w >&s 21) & 1023) <&s 1);
+    $ret grc_signed(off, 21);
+}
+$fn: grc_branch_offset(int64 w) -> int64 {
+    $var: int64 off <- (((w >&s 31) & 1) <&s 12) | (((w >&s 7) & 1) <&s 11) | (((w >&s 25) & 63) <&s 5) | (((w >&s 8) & 15) <&s 1);
+    $ret grc_signed(off, 13);
+}
+# a branch or jump word that has a short form: 1 for beqz and bnez, 2 for j (and jal on 32 bits), 0 for the other words
+$fn: grc_kind(ptr g, int64 w) -> int64 {
+    $var: int64 op <- w & 127;
+    $var: int64 f3 <- (w >&s 12) & 7;
+    $var: int64 r1 <- (w >&s 15) & 31;
+    $var: int64 r2 <- (w >&s 20) & 31;
+    $var: int64 d <- (w >&s 7) & 31;
+    $if (op == 99 && (f3 == 0 || f3 == 1) && r2 == 0 && r1 >= 8 && r1 <= 15) { $ret 1; }
+    $if (op == 111 && (d == 0 || (d == 1 && rd(g, GA_WIDE) == 0))) { $ret 2; }
+    $ret 0;
+}
+$fn: grc_branch(ptr g, int64 w, int64 kind) -> int64 {
+    $var: int64 r1 <- (w >&s 15) & 31;
+    $var: int64 f3 <- (w >&s 12) & 7;
+    $var: int64 d <- (w >&s 7) & 31;
+    $if (kind == 1) {
+        $var: int64 off <- grc_branch_offset(w);
+        $var: int64 base <- 49153;
+        $if (f3 == 1) { base <- 57345; }
+        $ret base | (((off >&s 8) & 1) <&s 12) | (((off >&s 3) & 3) <&s 10) | ((r1 - 8) <&s 7) | (((off >&s 6) & 3) <&s 5) | (((off >&s 1) & 3) <&s 3) | (((off >&s 5) & 1) <&s 2);
+    }
+    $var: int64 off <- grc_jump_offset(w);
+    $var: int64 base <- 40961;
+    $if (d == 1) { base <- 8193; }
+    $ret base | (((off >&s 11) & 1) <&s 12) | (((off >&s 4) & 1) <&s 11) | (((off >&s 8) & 3) <&s 9) | (((off >&s 10) & 1) <&s 8) | (((off >&s 6) & 1) <&s 7) | (((off >&s 7) & 1) <&s 6) | (((off >&s 1) & 7) <&s 3) | (((off >&s 5) & 1) <&s 2);
+}
+# the site of a branch is written in full from now on
+$fn: grc_grow(ptr cx, ptr g, int64 site) -> void {
+    $var: ptr rx <- rdp(g, GA_RELAX);
+    $if (rd(g, GA_PASS) == 1) { ga_map_put(cx, g, rdp(rx, 24), site, 1); wr(rx, 16, 1); }
+}
+$fn: ga_rv_emit(ptr cx, ptr g, int64 word) -> void {
+    $if (rd(g, GA_RVC) == 0) { ga_put(cx, g, word, 4); $ret; }
+    $var: int64 kind <- grc_kind(g, word);
+    $if (kind != 0) {
+        $var: ptr rx <- rdp(g, GA_RELAX);
+        $var: int64 site <- rd(rx, 8) + 1;
+        wr(rx, 8, site);
+        $if (map_find(rdp(rx, 24), site) as int64 != 0) { ga_put(cx, g, word, 4); $ret; }
+        $if (rd(g, GA_NOCOMP) != 0) { grc_grow(cx, g, site); ga_put(cx, g, word, 4); $ret; }
+        $var: int64 d <- 0;
+        $var: int64 reach <- 2048;
+        $if (kind == 1) { d <- grc_branch_offset(word); reach <- 256; } $else { d <- grc_jump_offset(word); }
+        $if (d < 0 - reach || d >= reach) { grc_grow(cx, g, site); ga_put(cx, g, word, 4); $ret; }
+        ga_put(cx, g, grc_branch(g, word, kind), 2);
+        $ret;
+    }
+    $if (rd(g, GA_NOCOMP) != 0) { ga_put(cx, g, word, 4); $ret; }
+    $var: int64 h <- grc_word(g, word);
+    $if (h < 0) { ga_put(cx, g, word, 4); $ret; }
+    ga_put(cx, g, h, 2);
+}
+# .option and .attribute lines
+$fn: ga_rv_option(ptr cx, ptr g, ptr s, int64 n) -> void {
+    $var: ptr stack <- rdp(g, GA_OPTS);
+    $if (ga_is(s, n, "push") && stack as int64 != 0) {
+        $var: int64 depth <- rd(stack, 0);
+        $if (depth < 15) { wr(stack, 8 + depth * 8, rd(g, GA_RVC)); wr(stack, 0, depth + 1); }
+        $ret;
+    }
+    $if (ga_is(s, n, "pop") && stack as int64 != 0) {
+        $var: int64 depth <- rd(stack, 0);
+        $if (depth > 0) { wr(stack, 0, depth - 1); wr(g, GA_RVC, rd(stack, 8 + (depth - 1) * 8)); }
+        $ret;
+    }
+    $if (ga_is(s, n, "rvc")) { wr(g, GA_RVC, rd(g, GA_FLAGS) & 1); $ret; }
+    $if (ga_is(s, n, "norvc")) { wr(g, GA_RVC, 0); $ret; }
+}
+$fn: ga_rv_attribute(ptr cx, ptr g, ptr s, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n && byte_at(s, i) != 44) { i <- i + 1; }
+    $if (i >= n || !ga_is(s, i, "arch")) { $ret; }
+    $var: int64 a <- i + 1;
+    $while (a < n && (ga_blank(byte_at(s, a)) || byte_at(s, a) == 34)) { a <- a + 1; }
+    $var: int64 e <- n;
+    $while (e > a && (ga_blank(byte_at(s, e - 1)) || byte_at(s, e - 1) == 34)) { e <- e - 1; }
+    wrp(g, GA_ARCH, s + a);
+    wr(g, GA_ARCHN, e - a);
+}
+# the contents of .riscv.attributes
+$fn: ga_rv_attributes(ptr cx, ptr g) -> ptr {
+    $var: ptr b <- buf_new(cx, 256);
+    $var: ptr arch <- rdp(g, GA_ARCH);
+    $var: int64 an <- rd(g, GA_ARCHN);
+    $if (arch as int64 == 0) {
+        $var: ptr t <- buf_new(cx, 128);
+        $var: bool compressed <- (rd(g, GA_FLAGS) & 1) != 0;
+        $if (rd(g, GA_WIDE) != 0) { buf_str(cx, t, "rv64i2p1_m2p0_a2p1"); } $else { buf_str(cx, t, "rv32i2p1_m2p0_a2p1"); }
+        $if (rd(g, GA_WIDE) != 0 && (rd(g, GA_FLAGS) & 4) != 0) { buf_str(cx, t, "_f2p2_d2p2"); }
+        $if (compressed) { buf_str(cx, t, "_c2p0"); }
+        buf_str(cx, t, "_zicsr2p0_zifencei2p0_zmmul1p0_zaamo1p0_zalrsc1p0");
+        $if (compressed) { buf_str(cx, t, "_zca1p0"); }
+        $if (compressed && rd(g, GA_WIDE) != 0 && (rd(g, GA_FLAGS) & 4) != 0) { buf_str(cx, t, "_zcd1p0"); }
+        arch <- buf_data(t);
+        an <- buf_len(t);
+    }
+    $var: int64 sub <- 5 + 1 + an + 1;
+    buf_byte(cx, b, 65);
+    $var: int64 total <- 4 + 6 + sub;
+    buf_byte(cx, b, total & 255); buf_byte(cx, b, (total >&s 8) & 255); buf_byte(cx, b, 0); buf_byte(cx, b, 0);
+    buf_str(cx, b, "riscv");
+    buf_byte(cx, b, 0);
+    buf_byte(cx, b, 1);
+    buf_byte(cx, b, sub & 255); buf_byte(cx, b, (sub >&s 8) & 255); buf_byte(cx, b, 0); buf_byte(cx, b, 0);
+    buf_byte(cx, b, 5);
+    $var: int64 k <- 0;
+    $while (k < an) { buf_byte(cx, b, byte_at(arch, k)); k <- k + 1; }
+    buf_byte(cx, b, 0);
+    $ret b;
+}
+# a conditional branch of the distance dist: in the short form when it reaches, else the opposite branch over a jump
+$fn: ga_rv_cond(ptr cx, ptr g, int64 dist, int64 y, int64 x, int64 a) -> void {
+    $var: ptr rx <- rdp(g, GA_RELAX);
+    $var: int64 site <- rd(rx, 8) + 1;
+    wr(rx, 8, site);
+    $var: bool long <- map_find(rdp(rx, 24), site) as int64 != 0;
+    $if (!long && (rd(g, GA_RVK) == 2 || (rd(g, GA_RVK) == 1 && (dist < 0 - 4096 || dist > 4094)))) {
+        long <- true;
+        grc_grow(cx, g, site);
+    }
+    $var: int64 word <- ga_rv_b(dist, y, x, a);
+    $if (!long) { ga_rv_emit(cx, g, word); $ret; }
+    # the sites of the compressed forms keep their numbers
+    $if (rd(g, GA_RVC) != 0 && grc_kind(g, word) != 0) { wr(rx, 8, rd(rx, 8) + 1); }
+    $var: int64 invlen <- 4;
+    $var: int64 opposite <- ga_rv_b(6, y, x, a ^ 1);
+    $if (rd(g, GA_RVC) != 0 && grc_kind(g, opposite) == 1) { ga_put(cx, g, grc_branch(g, opposite, 1), 2); invlen <- 2; }
+    $else { ga_put(cx, g, ga_rv_b(8, y, x, a ^ 1), 4); }
+    $if (rd(g, GA_RVK) == 2) {
+        ga_reloc(cx, g, ga_here(g), RV_R_JAL, rdp(g, GA_RVD), rd(g, GA_RVADD));
+        ga_put(cx, g, ga_rv_j(0, 0), 4);
+        $ret;
+    }
+    ga_put(cx, g, ga_rv_j(dist - invlen, 0), 4);
+}

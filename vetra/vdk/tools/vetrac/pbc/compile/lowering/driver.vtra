@@ -293,7 +293,11 @@ $fn: va_emit(ptr tl, ptr target_name, ptr chip_name, ptr script, ptr out_len) ->
     wr(e, VA_CHIP, chip_name as int64);
     wr(e, VA_OUT, perm_alloc(cx, VA_MAX_OUTPUT + 16) as int64);
     wr(e, VA_ARGS, arena_alloc(cx, MAX_PARAMS * 8) as int64);
-    $if (!vbf_has_flow(cx, rd(tl, TL_SRC) as ptr, rd(tl, TL_LEN))) { va_refuse(e, "only containers with the portable core sections are emitted"); }
+    # a container of mvc has the function section and the sections after it; the portable core form has the core sections
+    $if (!vbf_has_flow(cx, rd(tl, TL_SRC) as ptr, rd(tl, TL_LEN))) {
+        $if (gpu >= 0) { va_refuse(e, "a graphics processor is lowered from the portable core sections"); }
+        $ret na_emit_virb(tl, e, rd(tl, TL_SRC) as ptr, rd(tl, TL_LEN), target_name, native_chip, script, out_len);
+    }
     $if (core_verify(cx, rd(tl, TL_SRC) as ptr, rd(tl, TL_LEN), 0) != 0) { trl_fail(tl, 0 - 1, TE_VERIFY, "the container does not pass the verifier"); }
     $var: ptr vx <- rd(cx, Y_VX) as ptr;
     $var: ptr nat <- va_tables(e, vx);

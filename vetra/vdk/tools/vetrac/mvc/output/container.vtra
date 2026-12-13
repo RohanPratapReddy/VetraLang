@@ -1,0 +1,1160 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: the VBF container of a program, written from mvc's own intermediate form. This is all mvc writes: a program, an object, assembly text and an
+# image are made from the container by pbc.
+#
+# Every temporary of mvc lives in the frame, so every temporary becomes a slot of the container function: an instruction loads its operands from
+# their slots, computes, and stores the result into its slot. That keeps the meaning of mvc's instructions (no value is held between two of them,
+# and a temporary may be assigned in several places) inside the rules of the container (a temporary of the container is defined once). The
+# local variables of mvc, which have addresses, are one region of slots; the address of mvc's frame offset a is the end of the region minus a.
+# What a container cannot carry yet is refused by name; nothing is left out in silence.
+
+# the slots of a function: its parameters first, then the region of the local variables, then one slot for each temporary of mvc
+$const: int64 VW_E <- 0;
+$const: int64 VW_CODE <- 8;
+$const: int64 VW_TYPES <- 16;
+$const: int64 VW_SLOTS <- 24;
+$const: int64 VW_PARAMS <- 32;
+$const: int64 VW_REGION <- 40;
+$const: int64 VW_REGION_SLOTS <- 48;
+$const: int64 VW_TEMPS <- 56;
+$const: int64 VW_LABEL_BASE <- 64;
+$const: int64 VW_LABELS <- 72;
+$const: int64 VW_ARGS <- 80;
+$const: int64 VW_KNOWN <- 88;
+$const: int64 VW_VALUE <- 96;
+$const: int64 VW_FN_TABLE <- 104;
+$const: int64 VW_FN_MASK <- 112;
+$const: int64 VW_DATA_TABLE <- 120;
+$const: int64 VW_DATA_MASK <- 128;
+$const: int64 VW_DATA_OFFSETS <- 136;
+$const: int64 VW_POOL_OFFSETS <- 144;
+$const: int64 VW_NAME <- 152;
+$const: int64 VW_FEATURES <- 160;
+$const: int64 VW_FN_COUNT <- 168;
+$const: int64 VW_ZERO <- 176;
+$const: int64 VW_ENTRY_PARAMS <- 184;
+$const: int64 VW_ASMS <- 192;
+$const: int64 VW_BYTES <- 200;
+# the attributes of a container: SA_ bits of the symbol section
+$const: int64 VS_NAKED <- 1;
+$const: int64 VS_INTERRUPT <- 2;
+$const: int64 VS_SECTION <- 4;
+$const: int64 VS_USED <- 8;
+$const: int64 VS_WEAK <- 16;
+$const: int64 VS_WIN64 <- 32;
+$const: int64 VS_EXTERN <- 64;
+$const: int64 VS_ADDRESS <- 256;
+$const: int64 VS_EXPORT <- 128;
+$const: int64 VK_MAX_EXTERN <- 1024;
+
+# the numbers of the container: operations, machine types, relocations, features
+$const: int64 VO_CONST <- 1;
+$const: int64 VO_COPY <- 2;
+$const: int64 VO_LDLOC <- 3;
+$const: int64 VO_STLOC <- 4;
+$const: int64 VO_ADD <- 5;
+$const: int64 VO_SUB <- 6;
+$const: int64 VO_MUL <- 7;
+$const: int64 VO_DIV <- 8;
+$const: int64 VO_REM <- 9;
+$const: int64 VO_FDIV <- 10;
+$const: int64 VO_AND <- 11;
+$const: int64 VO_OR <- 12;
+$const: int64 VO_XOR <- 13;
+$const: int64 VO_SHL <- 14;
+$const: int64 VO_SHR <- 15;
+$const: int64 VO_NEG <- 18;
+$const: int64 VO_NOT <- 19;
+$const: int64 VO_EQ <- 21;
+$const: int64 VO_NE <- 22;
+$const: int64 VO_LT <- 23;
+$const: int64 VO_CAST <- 27;
+$const: int64 VO_LOAD <- 28;
+$const: int64 VO_STORE <- 29;
+$const: int64 VO_ASM <- 61;
+$const: int64 VO_BITCAST <- 47;
+$const: int64 VO_ARG <- 30;
+$const: int64 VO_CALL <- 31;
+$const: int64 VO_RET <- 32;
+$const: int64 VO_LABEL <- 33;
+$const: int64 VO_JMP <- 34;
+$const: int64 VO_BRZ <- 35;
+$const: int64 VO_BRNZ <- 36;
+$const: int64 VO_STRADDR <- 37;
+$const: int64 VO_SYSCALL <- 38;
+$const: int64 VO_TRAP <- 39;
+$const: int64 VO_LEASLOT <- 40;
+$const: int64 VO_MEMCPY <- 41;
+$const: int64 VO_MEMZERO <- 42;
+$const: int64 VO_FNADDR <- 43;
+$const: int64 VO_CALLI <- 44;
+$const: int64 VO_GADDR <- 45;
+$const: int64 VO_ATOMIC <- 46;
+$const: int64 VT_VOID <- 0;
+$const: int64 VT_BOOL <- 1;
+$const: int64 VT_I8 <- 2;
+$const: int64 VT_I64 <- 5;
+$const: int64 VT_U8 <- 6;
+$const: int64 VT_U32 <- 8;
+$const: int64 VT_U64 <- 9;
+$const: int64 VT_F32 <- 10;
+$const: int64 VT_F64 <- 11;
+$const: int64 VT_PTR <- 12;
+$const: int64 VR_GLOBAL <- 4294967296;
+$const: int64 VR_FN <- 8589934592;
+$const: int64 VR_DATA <- 17179869184;
+$const: int64 VF_SPEC <- 2048;
+$const: int64 VF_ATOMIC <- 512;
+$const: int64 VF_EH <- 4;
+$const: int64 VF_VECTOR <- 1024;
+$const: int64 VK_REM_TRUNC <- 2;
+$const: int64 VK_MAX_PARAMS <- 24;
+$const: int64 VK_MAX_SLOTS <- 262144;
+$const: int64 VK_MAX_TEMPS <- 262144;
+$const: int64 VK_MAX_LABELS <- 65536;
+$const: int64 VK_MAX_INSTRUCTIONS <- 524288;
+$const: int64 VK_RECORD <- 56;
+
+$fn: vbfw_refuse(ptr cx, ptr w, ptr what) -> void {
+    put_str(2, "mvc: error[container_refused]: ");
+    put_str(2, rdp(rdp(w, VW_E), IF_NAME));
+    put_str(2, ": ");
+    put_str(2, what);
+    put_str(2, ", which a container does not carry yet; mvc writes nothing for it\n");
+    $sys_exit(1);
+}
+$fn: vbfw_uleb(ptr cx, ptr b, int64 v) -> void {
+    $var: int64 u <- v;
+    $loop {
+        $var: int64 low <- u & 127;
+        u <- (u >&s 7) & 72057594037927935;
+        $if (u == 0) { buf_byte(cx, b, low); $break; }
+        buf_byte(cx, b, low | 128);
+    }
+}
+$fn: vbfw_sleb(ptr cx, ptr b, int64 v) -> void {
+    $var: int64 x <- v;
+    $loop {
+        $var: int64 low <- x & 127;
+        x <- x >&s 7;
+        $if ((x == 0 && (low & 64) == 0) || (x == -1 && (low & 64) != 0)) { buf_byte(cx, b, low); $break; }
+        buf_byte(cx, b, low | 128);
+    }
+}
+$fn: vbfw_put_le(ptr p, int64 v, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) { byte_put(p, i, (v >&s (i * 8)) & 255); i <- i + 1; }
+}
+
+# ---- names ------------------------------------------------------------------------------------------------------------------------------
+$fn: vbfw_hash(ptr s) -> int64 {
+    $var: int64 h <- 5381;
+    $var: int64 i <- 0;
+    $while (byte_at(s, i) != 0) { h <- ((h * 33) + byte_at(s, i)) & 1073741823; i <- i + 1; }
+    $ret h;
+}
+# a table of 2^k entries of two words (name, value + 1)
+$fn: vbfw_table(ptr cx, int64 count, ptr mask_out) -> ptr {
+    $var: int64 n <- 1024;
+    $while (n < 2 * count) { n <- n * 2; }
+    wr(mask_out, 0, n - 1);
+    $ret alloc(cx, n * 16);
+}
+$fn: vbfw_put(ptr t, int64 mask, ptr name, int64 value) -> void {
+    $var: int64 at <- vbfw_hash(name) & mask;
+    $while (rd(t, at * 16) != 0) { at <- (at + 1) & mask; }
+    wr(t, at * 16, name as int64);
+    wr(t, at * 16 + 8, value + 1);
+}
+$fn: vbfw_find(ptr t, int64 mask, ptr name) -> int64 {
+    $var: int64 at <- vbfw_hash(name) & mask;
+    $while (rd(t, at * 16) != 0) {
+        $if (str_eq(rdp(t, at * 16), name)) { $ret rd(t, at * 16 + 8) - 1; }
+        at <- (at + 1) & mask;
+    }
+    $ret -1;
+}
+
+# ---- one function -----------------------------------------------------------------------------------------------------------------------
+$fn: vbfw_slot(ptr w, int64 mvc_temp) -> int64 { $ret rd(w, VW_PARAMS) + rd(w, VW_REGION_SLOTS) + mvc_temp; }
+$fn: vbfw_type_of(ptr cx, ptr w, int64 width) -> int64 {
+    $if ((width & W_FLOAT) != 0) { vbfw_refuse(cx, w, "floating point"); }
+    $var: int64 bytes <- width & 255;
+    $var: bool signed <- (width & W_SIGNED) != 0;
+    $if (bytes == 1) { $if (signed) { $ret 2; } $ret 6; }
+    $if (bytes == 2) { $if (signed) { $ret 3; } $ret 7; }
+    $if (bytes == 4) { $if (signed) { $ret 4; } $ret 8; }
+    $if (bytes == 8) { $if (signed) { $ret 5; } $ret 9; }
+    vbfw_refuse(cx, w, "a value that is not 1, 2, 4 or 8 bytes wide");
+    $ret 0;
+}
+$fn: vbfw_temp(ptr cx, ptr w, int64 type) -> int64 {
+    $var: ptr types <- rdp(w, VW_TYPES);
+    $if (list_len(types) >= VK_MAX_TEMPS) { vbfw_refuse(cx, w, "more values than a container function takes (262144)"); }
+    list_push(cx, types, type);
+    $ret list_len(types) - 1;
+}
+$fn: vbfw_emit(ptr cx, ptr w, int64 op, int64 type, int64 d, int64 a, int64 b, int64 imm, ptr at) -> void {
+    $var: ptr code <- rdp(w, VW_CODE);
+    buf_reserve(cx, code, VK_RECORD);
+    $var: ptr r <- buf_data(code) + buf_len(code);
+    wr(r, 0, op);
+    wr(r, 8, type);
+    wr(r, 16, d);
+    wr(r, 24, a);
+    wr(r, 32, b);
+    wr(r, 40, imm);
+    wr(r, 48, 0);
+    wr(code, B_LEN, buf_len(code) + VK_RECORD);
+    $if (buf_len(code) // VK_RECORD > VK_MAX_INSTRUCTIONS) { vbfw_refuse(cx, w, "a function of more than 524288 instructions"); }
+}
+$fn: vbfw_def(ptr cx, ptr w, int64 op, int64 type, int64 a, int64 b, int64 imm, ptr at) -> int64 {
+    $var: int64 d <- vbfw_temp(cx, w, type);
+    vbfw_emit(cx, w, op, type, d, a, b, imm, at);
+    $ret d;
+}
+# a comparison of two values of type: its record has the type of the operands, its result is a boolean
+$fn: vbfw_compare(ptr cx, ptr w, int64 op, int64 type, int64 x, int64 y, ptr at) -> int64 {
+    $var: int64 d <- vbfw_temp(cx, w, VT_BOOL);
+    vbfw_emit(cx, w, op, type, d, x, y, 0, at);
+    $ret d;
+}
+$fn: vbfw_const(ptr cx, ptr w, int64 type, int64 v, ptr at) -> int64 { $ret vbfw_def(cx, w, VO_CONST, type, 0, 0, v, at); }
+$fn: vbfw_cast(ptr cx, ptr w, int64 to, int64 from, int64 a, ptr at) -> int64 {
+    $if (to == from) { $ret a; }
+    $ret vbfw_def(cx, w, VO_CAST, to, a, 0, from, at);
+}
+# the value of mvc temporary t as a 64 bit word
+$fn: vbfw_load(ptr cx, ptr w, int64 t, ptr at) -> int64 {
+    $if (t < 0) { vbfw_refuse(cx, w, "a read of a temporary that does not exist"); }
+    $ret vbfw_def(cx, w, VO_LDLOC, VT_I64, 0, 0, vbfw_slot(w, t), at);
+}
+$fn: vbfw_store(ptr cx, ptr w, int64 t, int64 value, ptr at) -> void {
+    vbfw_emit(cx, w, VO_STLOC, VT_I64, 0, value, 0, vbfw_slot(w, t), at);
+    wr(rdp(w, VW_KNOWN), t * 8, 0);
+}
+# the operand t of mvc, read as a value of the machine type of width
+$fn: vbfw_operand(ptr cx, ptr w, int64 t, int64 type, ptr at) -> int64 {
+    $var: int64 word <- vbfw_load(cx, w, t, at);
+    $ret vbfw_cast(cx, w, type, VT_I64, word, at);
+}
+$fn: vbfw_result(ptr cx, ptr w, int64 t, int64 value, int64 type, ptr at) -> void {
+    $var: int64 word <- vbfw_cast(cx, w, VT_I64, type, value, at);
+    vbfw_store(cx, w, t, word, at);
+}
+$fn: vbfw_address(ptr cx, ptr w, int64 t, ptr at) -> int64 {
+    $var: int64 word <- vbfw_load(cx, w, t, at);
+    $ret vbfw_cast(cx, w, VT_PTR, VT_I64, word, at);
+}
+$fn: vbfw_label(ptr cx, ptr w, int64 id) -> int64 {
+    $var: int64 at <- id - rd(w, VW_LABEL_BASE);
+    $if (at < 0 || at >= rd(w, VW_LABELS)) { vbfw_refuse(cx, w, "a jump to a label outside the function"); }
+    $ret at;
+}
+$fn: vbfw_new_label(ptr cx, ptr w) -> int64 {
+    $var: int64 l <- rd(w, VW_LABELS);
+    $if (l >= VK_MAX_LABELS) { vbfw_refuse(cx, w, "more than 65536 labels"); }
+    wr(w, VW_LABELS, l + 1);
+    $ret l;
+}
+# the address of byte offset a of the frame of mvc: the end of the region of slots, less a
+$fn: vbfw_frame_address(ptr cx, ptr w, int64 a, ptr at) -> int64 {
+    $var: int64 base <- vbfw_def(cx, w, VO_LEASLOT, VT_PTR, 0, rd(w, VW_REGION_SLOTS), rd(w, VW_REGION), at);
+    $var: int64 offset <- rd(w, VW_REGION_SLOTS) * 8 - a;
+    $if (a < 0 || offset < 0) { vbfw_refuse(cx, w, "a local variable outside the frame"); }
+    $if (offset == 0) { $ret base; }
+    $var: int64 k <- vbfw_const(cx, w, VT_I64, offset, at);
+    $var: int64 kp <- vbfw_cast(cx, w, VT_PTR, VT_I64, k, at);
+    $ret vbfw_def(cx, w, VO_ADD, VT_PTR, base, kp, 0, at);
+}
+$fn: vbfw_trap_number(int64 kind) -> int64 {
+    $if (kind == TRAP_OVERFLOW) { $ret 1; }
+    $if (kind == TRAP_DIVIDE) { $ret 2; }
+    $if (kind == TRAP_SHIFT) { $ret 7; }
+    $if (kind == TRAP_BOUNDS) { $ret 5; }
+    $if (kind == TRAP_CONVERSION) { $ret 8; }
+    $if (kind == TRAP_NULL) { $ret 9; }
+    $ret 4;
+}
+# the arguments that IR_ARGUMENT collected, put in a row just before the call or system call that follows
+$fn: vbfw_arguments(ptr cx, ptr w, ptr first, int64 count, ptr at) -> void {
+    $var: ptr loaded <- alloc(cx, count * 8 + 8);
+    $var: int64 k <- 0;
+    $while (k < count) { wr(loaded, k * 8, vbfw_load(cx, w, list_get(first, k), at)); k <- k + 1; }
+    k <- 0;
+    $while (k < count) { vbfw_emit(cx, w, VO_ARG, VT_I64, 0, rd(loaded, k * 8), 0, k, at); k <- k + 1; }
+}
+$fn: vbfw_name_target(ptr cx, ptr w, ptr name) -> int64 {
+    $var: int64 f <- vbfw_find(rdp(w, VW_FN_TABLE), rd(w, VW_FN_MASK), name);
+    $if (f >= 0) { $ret f; }
+    $ret -1;
+}
+
+
+# ---- floating point: a value of mvc is a word, and a float lies in its bits ---------------------------------------------------------------
+$fn: vbfw_float_of(int64 width) -> int64 { $if ((width & 255) == 4) { $ret VT_F32; } $ret VT_F64; }
+# the type of a scalar of the width word: a float, or an integer
+$fn: vbfw_scalar(ptr cx, ptr w, int64 width) -> int64 {
+    $if ((width & W_FLOAT) != 0) { $ret vbfw_float_of(width); }
+    $ret vbfw_type_of(cx, w, width);
+}
+# temporary t read as a value of type; a float is made from the bits in the low bytes of the word
+$fn: vbfw_value(ptr cx, ptr w, int64 t, int64 type, ptr at) -> int64 {
+    $var: int64 word <- vbfw_load(cx, w, t, at);
+    $if (type == VT_F64) { $ret vbfw_def(cx, w, VO_BITCAST, VT_F64, vbfw_cast(cx, w, VT_U64, VT_I64, word, at), 0, 0, at); }
+    $if (type == VT_F32) { $ret vbfw_def(cx, w, VO_BITCAST, VT_F32, vbfw_cast(cx, w, VT_U32, VT_I64, word, at), 0, 0, at); }
+    $ret vbfw_cast(cx, w, type, VT_I64, word, at);
+}
+# the value of type into temporary t as a word
+$fn: vbfw_keep(ptr cx, ptr w, int64 t, int64 value, int64 type, ptr at) -> void {
+    $if (type == VT_F64) { vbfw_store(cx, w, t, vbfw_cast(cx, w, VT_I64, VT_U64, vbfw_def(cx, w, VO_BITCAST, VT_U64, value, 0, 0, at), at), at); $ret; }
+    $if (type == VT_F32) { vbfw_store(cx, w, t, vbfw_cast(cx, w, VT_I64, VT_U32, vbfw_def(cx, w, VO_BITCAST, VT_U32, value, 0, 0, at), at), at); $ret; }
+    vbfw_result(cx, w, t, value, type, at);
+}
+$fn: vbfw_float(ptr cx, ptr w, int64 op, int64 d, int64 a, int64 b, int64 c, int64 wd, ptr at) -> void {
+    $if (op == IR_FLOAT_BINARY) {
+        $var: int64 ty <- vbfw_float_of(wd);
+        $var: int64 x <- vbfw_value(cx, w, a, ty, at);
+        $var: int64 y <- vbfw_value(cx, w, b, ty, at);
+        $var: int64 vop <- 0;
+        $if (c == B_ADD) { vop <- VO_ADD; } $else $if (c == B_SUB) { vop <- VO_SUB; } $else $if (c == B_MUL) { vop <- VO_MUL; } $else $if (c == B_DIVIDE) { vop <- VO_DIV; }
+        $else { vbfw_refuse(cx, w, "a floating point operation other than + - * /"); }
+        vbfw_keep(cx, w, d, vbfw_def(cx, w, vop, ty, x, y, 0, at), ty, at);
+    } $else $if (op == IR_FLOAT_COMPARE) {
+        $var: int64 ty <- vbfw_float_of(wd);
+        $var: int64 x <- vbfw_value(cx, w, a, ty, at);
+        $var: int64 y <- vbfw_value(cx, w, b, ty, at);
+        $var: int64 flag <- vbfw_compare(cx, w, VO_EQ + (c - C_EQ), ty, x, y, at);
+        vbfw_store(cx, w, d, vbfw_cast(cx, w, VT_I64, VT_BOOL, flag, at), at);
+    } $else $if (op == IR_FLOAT_NEGATE) {
+        $var: int64 ty <- vbfw_float_of(wd);
+        vbfw_keep(cx, w, d, vbfw_def(cx, w, VO_NEG, ty, vbfw_value(cx, w, a, ty, at), 0, 0, at), ty, at);
+    } $else {
+        # a conversion: a is the source, b the width word of the source, wd the width word of the result
+        $var: int64 from <- vbfw_scalar(cx, w, b);
+        $var: int64 to <- vbfw_scalar(cx, w, wd & (255 | W_SIGNED | W_FLOAT));
+        $var: int64 x <- vbfw_value(cx, w, a, from, at);
+        vbfw_keep(cx, w, d, vbfw_cast(cx, w, to, from, x, at), to, at);
+    }
+}
+
+$fn: vbfw_instruction(ptr cx, ptr w, ptr i, ptr args) -> void {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 wd <- rd(i, IR_W);
+    $var: ptr at <- rdp(i, IR_AT);
+    $if (op == IR_CONST) {
+        $var: int64 v <- vbfw_const(cx, w, VT_I64, a, at);
+        vbfw_store(cx, w, d, v, at);
+        wr(rdp(w, VW_KNOWN), d * 8, 1);
+        wr(rdp(w, VW_VALUE), d * 8, a);
+    } $else $if (op == IR_LOCAL) {
+        $var: int64 p <- vbfw_frame_address(cx, w, a, at);
+        vbfw_store(cx, w, d, vbfw_cast(cx, w, VT_I64, VT_PTR, p, at), at);
+    } $else $if (op == IR_SYMBOL) {
+        $var: ptr name <- a as ptr;
+        $var: int64 f <- vbfw_find(rdp(w, VW_FN_TABLE), rd(w, VW_FN_MASK), name);
+        $var: int64 p <- 0;
+        $if (f >= 0) { p <- vbfw_def(cx, w, VO_FNADDR, VT_PTR, 0, 0, f, at); }
+        $else {
+            $var: int64 o <- vbfw_find(rdp(w, VW_DATA_TABLE), rd(w, VW_DATA_MASK), name);
+            $if (o < 0) {
+                put_str(2, "mvc: error[container_refused]: the symbol ");
+                put_str(2, name);
+                put_str(2, " is defined outside the unit; a container names no symbol of another object yet\n");
+                $sys_exit(1);
+            }
+            p <- vbfw_def(cx, w, VO_GADDR, VT_PTR, 0, 0, rd(rdp(w, VW_DATA_OFFSETS), o * 8), at);
+        }
+        vbfw_store(cx, w, d, vbfw_cast(cx, w, VT_I64, VT_PTR, p, at), at);
+    } $else $if (op == IR_STRING) {
+        $var: int64 p <- vbfw_def(cx, w, VO_STRADDR, VT_PTR, 0, 0, rd(rdp(w, VW_POOL_OFFSETS), a * 8), at);
+        vbfw_store(cx, w, d, vbfw_cast(cx, w, VT_I64, VT_PTR, p, at), at);
+    } $else $if (op == IR_LOAD) {
+        $if ((wd & W_FLOAT) != 0) {
+            # the bits of a float travel as an integer of the same size
+            wd <- (wd & 255);
+        }
+        $var: int64 ty <- vbfw_type_of(cx, w, wd);
+        $var: int64 p <- vbfw_address(cx, w, a, at);
+        $var: int64 v <- vbfw_def(cx, w, VO_LOAD, ty, p, 0, 0, at);
+        vbfw_result(cx, w, d, v, ty, at);
+    } $else $if (op == IR_STORE) {
+        $var: int64 ty <- vbfw_type_of(cx, w, wd & 255);
+        $var: int64 p <- vbfw_address(cx, w, a, at);
+        $var: int64 v <- vbfw_operand(cx, w, b, ty, at);
+        vbfw_emit(cx, w, VO_STORE, ty, 0, p, v, 0, at);
+    } $else $if (op == IR_COPY) {
+        $var: int64 p <- vbfw_address(cx, w, a, at);
+        $var: int64 q <- vbfw_address(cx, w, b, at);
+        vbfw_emit(cx, w, VO_MEMCPY, VT_VOID, 0, p, q, c, at);
+    } $else $if (op == IR_ZERO) {
+        $var: int64 p <- vbfw_address(cx, w, a, at);
+        vbfw_emit(cx, w, VO_MEMZERO, VT_VOID, 0, p, 0, c, at);
+    } $else $if (op == IR_BINARY) {
+        $var: int64 ty <- vbfw_type_of(cx, w, wd);
+        $var: int64 x <- vbfw_operand(cx, w, a, ty, at);
+        $var: int64 y <- 0;
+        $var: int64 v <- 0;
+        $var: int64 flag <- 0;
+        $if ((wd & W_CHECK_OVERFLOW) != 0) { flag <- 1; }
+        $if (c == B_SHL || c == B_SHR) {
+            y <- vbfw_load(cx, w, b, at);
+            $if ((wd & W_CHECK_SHIFT) != 0) {
+                $var: int64 bits <- vbfw_const(cx, w, VT_U64, (wd & 255) * 8, at);
+                $var: int64 yu <- vbfw_cast(cx, w, VT_U64, VT_I64, y, at);
+                $var: int64 inside <- vbfw_compare(cx, w, VO_LT, VT_U64, yu, bits, at);
+                $var: int64 ok <- vbfw_new_label(cx, w);
+                vbfw_emit(cx, w, VO_BRNZ, VT_VOID, 0, inside, 0, ok, at);
+                vbfw_emit(cx, w, VO_TRAP, VT_VOID, 0, 0, 0, vbfw_trap_number(TRAP_SHIFT), at);
+                vbfw_emit(cx, w, VO_LABEL, VT_VOID, 0, 0, 0, ok, at);
+            }
+            $var: int64 shop <- VO_SHL;
+            $if (c == B_SHR) { shop <- VO_SHR; }
+            v <- vbfw_def(cx, w, shop, ty, x, y, 0, at);
+        } $else {
+            y <- vbfw_operand(cx, w, b, ty, at);
+            $var: int64 vop <- 0;
+            $var: int64 imm <- 0;
+            $if (c == B_ADD) { vop <- VO_ADD; imm <- flag; }
+            $else $if (c == B_SUB) { vop <- VO_SUB; imm <- flag; }
+            $else $if (c == B_MUL) { vop <- VO_MUL; imm <- flag; }
+            $else $if (c == B_DIVIDE) { vop <- VO_DIV; imm <- flag; }
+            $else $if (c == B_FLOOR_DIVIDE) { vop <- VO_FDIV; imm <- flag; }
+            $else $if (c == B_REMAINDER) { vop <- VO_REM; imm <- VK_REM_TRUNC; }
+            $else $if (c == B_FLOOR_REMAINDER) { vop <- VO_REM; imm <- 0; }
+            $else $if (c == B_AND) { vop <- VO_AND; }
+            $else $if (c == B_OR) { vop <- VO_OR; }
+            $else $if (c == B_XOR) { vop <- VO_XOR; }
+            $else { vbfw_refuse(cx, w, "an operator the container does not have"); }
+            v <- vbfw_def(cx, w, vop, ty, x, y, imm, at);
+        }
+        vbfw_result(cx, w, d, v, ty, at);
+    } $else $if (op == IR_COMPARE) {
+        $var: int64 ty <- vbfw_type_of(cx, w, wd);
+        $var: int64 x <- vbfw_operand(cx, w, a, ty, at);
+        $var: int64 y <- vbfw_operand(cx, w, b, ty, at);
+        $var: int64 flag <- vbfw_compare(cx, w, VO_EQ + (c - C_EQ), ty, x, y, at);
+        vbfw_store(cx, w, d, vbfw_cast(cx, w, VT_I64, VT_BOOL, flag, at), at);
+    } $else $if (op == IR_NOT) {
+        $var: int64 x <- vbfw_load(cx, w, a, at);
+        $var: int64 zero <- vbfw_const(cx, w, VT_I64, 0, at);
+        $var: int64 flag <- vbfw_compare(cx, w, VO_EQ, VT_I64, x, zero, at);
+        vbfw_store(cx, w, d, vbfw_cast(cx, w, VT_I64, VT_BOOL, flag, at), at);
+    } $else $if (op == IR_INVERT || op == IR_NEGATE) {
+        $var: int64 ty <- vbfw_type_of(cx, w, wd);
+        $var: int64 x <- vbfw_operand(cx, w, a, ty, at);
+        $var: int64 vop <- VO_NOT;
+        $if (op == IR_NEGATE) { vop <- VO_NEG; }
+        vbfw_result(cx, w, d, vbfw_def(cx, w, vop, ty, x, 0, 0, at), ty, at);
+    } $else $if (op == IR_EXTEND) {
+        $var: int64 ty <- vbfw_type_of(cx, w, wd);
+        $var: int64 x <- vbfw_operand(cx, w, a, ty, at);
+        vbfw_result(cx, w, d, x, ty, at);
+    } $else $if (op == IR_LABEL) {
+        vbfw_emit(cx, w, VO_LABEL, VT_VOID, 0, 0, 0, vbfw_label(cx, w, c), at);
+    } $else $if (op == IR_JUMP) {
+        vbfw_emit(cx, w, VO_JMP, VT_VOID, 0, 0, 0, vbfw_label(cx, w, c), at);
+    } $else $if (op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+        $var: int64 x <- vbfw_load(cx, w, a, at);
+        $var: int64 zero <- vbfw_const(cx, w, VT_I64, 0, at);
+        $var: int64 flag <- vbfw_compare(cx, w, VO_NE, VT_I64, x, zero, at);
+        $var: int64 branch <- VO_BRNZ;
+        $if (op == IR_JUMP_ZERO) { branch <- VO_BRZ; }
+        vbfw_emit(cx, w, branch, VT_VOID, 0, flag, 0, vbfw_label(cx, w, c), at);
+    } $else $if (op == IR_ARGUMENT) {
+        list_push(cx, args, a);
+    } $else $if (op == IR_CALL) {
+        $var: int64 count <- c;
+        $if (count != list_len(args)) { vbfw_refuse(cx, w, "a call whose arguments are not the ones just collected"); }
+        $if (count > VK_MAX_PARAMS) { vbfw_refuse(cx, w, "a call with more than 24 arguments"); }
+        $var: int64 target <- -1;
+        $if (a != 0) {
+            target <- vbfw_name_target(cx, w, a as ptr);
+            $if (target < 0) {
+                put_str(2, "mvc: error[container_refused]: the call of ");
+                put_str(2, a as ptr);
+                put_str(2, ", which is defined outside the unit; a container names no function of another object yet\n");
+                $sys_exit(1);
+            }
+        }
+        $var: int64 callee <- 0;
+        $if (a == 0) { callee <- vbfw_address(cx, w, b, at); }
+        # the convention of an indirect call travels in the immediate: 1 win64, 2 an address result
+        $var: int64 how <- 0;
+        $if ((wd & W_WIN64) != 0) { how <- how | 1; }
+        $if ((wd & W_ADDRESS) != 0) { how <- how | 2; }
+        vbfw_arguments(cx, w, args, count, at);
+        $var: int64 r <- vbfw_temp(cx, w, VT_I64);
+        $if (a != 0) { vbfw_emit(cx, w, VO_CALL, VT_I64, r, 0, count, target, at); }
+        $else { vbfw_emit(cx, w, VO_CALLI, VT_I64, r, callee, count, how, at); }
+        $if (d >= 0) { vbfw_store(cx, w, d, r, at); }
+        list_cut(args, 0);
+    } $else $if (op == IR_SYSCALL) {
+        $var: int64 total <- list_len(args);
+        $if (total < 1 || total != c) { vbfw_refuse(cx, w, "a system call whose arguments are not the ones just collected"); }
+        $var: int64 number_temp <- list_get(args, 0);
+        $if (rd(rdp(w, VW_KNOWN), number_temp * 8) == 0) { vbfw_refuse(cx, w, "a system call whose number is not a constant"); }
+        $var: int64 number <- rd(rdp(w, VW_VALUE), number_temp * 8);
+        $var: ptr rest <- list_new(cx);
+        $var: int64 k <- 1;
+        $while (k < total) { list_push(cx, rest, list_get(args, k)); k <- k + 1; }
+        $if (total - 1 > 6) { vbfw_refuse(cx, w, "a system call with more than 6 arguments"); }
+        vbfw_arguments(cx, w, rest, total - 1, at);
+        $var: int64 r <- vbfw_temp(cx, w, VT_I64);
+        vbfw_emit(cx, w, VO_SYSCALL, VT_I64, r, 0, total - 1, number, at);
+        $if (d >= 0) { vbfw_store(cx, w, d, r, at); }
+        list_cut(args, 0);
+    } $else $if (op == IR_RETURN) {
+        $var: int64 v <- 0;
+        $if (a >= 0) { v <- vbfw_load(cx, w, a, at); } $else { v <- vbfw_const(cx, w, VT_I64, 0, at); }
+        vbfw_emit(cx, w, VO_RET, VT_I64, 0, v, 0, 0, at);
+    } $else $if (op == IR_PARAMETER) {
+        $var: int64 pt <- VT_I64;
+        $if (rd(w, VW_ENTRY_PARAMS) == 1 && c == 1) { pt <- VT_PTR; }
+        $var: int64 word <- vbfw_def(cx, w, VO_LDLOC, pt, 0, 0, c, at);
+        word <- vbfw_cast(cx, w, VT_I64, pt, word, at);
+        $var: int64 p <- vbfw_frame_address(cx, w, a, at);
+        # a parameter narrower than a word lies packed beside its neighbours, so only its own bytes are written
+        $var: int64 pw <- wd & 255;
+        $if (pw == 1 || pw == 2 || pw == 4) {
+            $var: int64 small <- vbfw_type_of(cx, w, pw);
+            vbfw_emit(cx, w, VO_STORE, small, 0, p, vbfw_cast(cx, w, small, VT_I64, word, at), 0, at);
+        } $else {
+            vbfw_emit(cx, w, VO_STORE, VT_I64, 0, p, word, 0, at);
+        }
+    } $else $if (op == IR_ATOMIC_LOAD || op == IR_ATOMIC_STORE || op == IR_ATOMIC_ADD || op == IR_ATOMIC_EXCHANGE_IF || op == IR_FENCE) {
+        $var: int64 bytes <- wd & 255;
+        $var: int64 ty <- VT_U32;
+        $if (bytes == 8) { ty <- VT_U64; }
+        $else $if (bytes != 4 && op != IR_FENCE) { vbfw_refuse(cx, w, "an atomic operation on other than 4 or 8 bytes"); }
+        wr(w, VW_FEATURES, rd(w, VW_FEATURES) | VF_ATOMIC);
+        $var: int64 sub <- 6;
+        $var: int64 n <- 0;
+        $var: ptr rest <- list_new(cx);
+        $if (op == IR_ATOMIC_LOAD) { sub <- 1; list_push(cx, rest, a); n <- 1; }
+        $if (op == IR_ATOMIC_STORE) { sub <- 2; list_push(cx, rest, a); list_push(cx, rest, b); n <- 2; }
+        $if (op == IR_ATOMIC_ADD) { sub <- 3; list_push(cx, rest, a); list_push(cx, rest, b); n <- 2; }
+        $if (op == IR_ATOMIC_EXCHANGE_IF) { sub <- 5; list_push(cx, rest, a); list_push(cx, rest, b); list_push(cx, rest, c); n <- 3; }
+        $var: int64 k <- 0;
+        $var: ptr loaded <- alloc(cx, 32);
+        $while (k < n) {
+            $if (k == 0) { wr(loaded, k * 8, vbfw_address(cx, w, list_get(rest, k), at)); }
+            $else { wr(loaded, k * 8, vbfw_operand(cx, w, list_get(rest, k), ty, at)); }
+            k <- k + 1;
+        }
+        k <- 0;
+        $while (k < n) {
+            $var: int64 argtype <- ty;
+            $if (k == 0) { argtype <- VT_PTR; }
+            vbfw_emit(cx, w, VO_ARG, argtype, 0, rd(loaded, k * 8), 0, k, at);
+            k <- k + 1;
+        }
+        $var: int64 produces <- 1;
+        $if (sub == 2 || sub == 6) { produces <- 0; }
+        $if (produces == 1) {
+            $var: int64 r <- vbfw_temp(cx, w, ty);
+            vbfw_emit(cx, w, VO_ATOMIC, ty, r, 0, n, sub, at);
+            vbfw_result(cx, w, d, r, ty, at);
+        } $else { vbfw_emit(cx, w, VO_ATOMIC, ty, 0, 0, n, sub, at); }
+    } $else $if (op == IR_BOUNDS || op == IR_BOUNDS_WITHIN) {
+        $var: int64 index <- vbfw_operand(cx, w, a, VT_U64, at);
+        $var: int64 limit <- 0;
+        $if (op == IR_BOUNDS) { limit <- vbfw_const(cx, w, VT_U64, c, at); } $else { limit <- vbfw_operand(cx, w, b, VT_U64, at); }
+        $var: int64 inside <- vbfw_compare(cx, w, VO_LT, VT_U64, index, limit, at);
+        $var: int64 ok <- vbfw_new_label(cx, w);
+        vbfw_emit(cx, w, VO_BRNZ, VT_VOID, 0, inside, 0, ok, at);
+        vbfw_emit(cx, w, VO_TRAP, VT_VOID, 0, 0, 0, vbfw_trap_number(TRAP_BOUNDS), at);
+        vbfw_emit(cx, w, VO_LABEL, VT_VOID, 0, 0, 0, ok, at);
+    } $else $if (op == IR_TRAP) {
+        vbfw_emit(cx, w, VO_TRAP, VT_VOID, 0, 0, 0, vbfw_trap_number(c), at);
+    } $else $if (op == IR_ASSEMBLY) {
+        $var: ptr rec <- a as ptr;
+        $var: ptr inputs <- rdp(rec, AS_INPUTS);
+        $var: int64 count <- list_len(inputs);
+        $if (count > VK_MAX_PARAMS) { vbfw_refuse(cx, w, "an assembly block with more than 24 inputs"); }
+        vbfw_arguments(cx, w, inputs, count, at);
+        $var: int64 index <- list_len(rdp(w, VW_ASMS));
+        list_push(cx, rdp(w, VW_ASMS), rec as int64);
+        $var: int64 word <- vbfw_def(cx, w, VO_ASM, VT_I64, 0, count, index, at);
+        $if (rd(rec, AS_OUT) >= 0) {
+            $var: int64 oty <- vbfw_type_of(cx, w, rd(rec, AS_OUT_WIDTH) & 255);
+            $var: int64 p <- vbfw_address(cx, w, rd(rec, AS_OUT), at);
+            vbfw_emit(cx, w, VO_STORE, oty, 0, p, vbfw_cast(cx, w, oty, VT_I64, word, at), 0, at);
+        }
+    } $else $if (op == IR_FLOAT_BINARY || op == IR_FLOAT_COMPARE || op == IR_FLOAT_CONVERT || op == IR_FLOAT_NEGATE) {
+        vbfw_float(cx, w, op, d, a, b, c, wd, at);
+    } $else {
+        vbfw_refuse(cx, w, "an instruction of mvc without a form in the container");
+    }
+}
+
+# one function: the header, the slots, the temporaries, the labels and the instructions, into out
+$fn: vbfw_function(ptr cx, ptr w, ptr f, int64 index, ptr out) -> void {
+    wrp(w, VW_E, f);
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 count <- buf_len(code) // IR_BYTES;
+    # the parameters: one IR_PARAMETER for each
+    $var: int64 np <- 0;
+    $var: int64 label_low <- 0;
+    $var: int64 label_high <- -1;
+    $var: int64 k <- 0;
+    $while (k < count) {
+        $var: ptr i <- buf_data(code) + k * IR_BYTES;
+        $if (rd(i, IR_OP) == IR_PARAMETER) { $if (rd(i, IR_C) + 1 > np) { np <- rd(i, IR_C) + 1; } }
+        $if (rd(i, IR_OP) == IR_LABEL || rd(i, IR_OP) == IR_JUMP || rd(i, IR_OP) == IR_JUMP_ZERO || rd(i, IR_OP) == IR_JUMP_NOT_ZERO) {
+            $var: int64 l <- rd(i, IR_C);
+            $if (label_high < 0) { label_low <- l; label_high <- l; }
+            $if (l < label_low) { label_low <- l; }
+            $if (l > label_high) { label_high <- l; }
+        }
+        k <- k + 1;
+    }
+    $if (np > VK_MAX_PARAMS) { vbfw_refuse(cx, w, "more than 24 parameters"); }
+    $var: int64 temps <- rd(f, IF_TEMPS) + 1;
+    $var: int64 region <- (rd(f, IF_LOCALS) + 7) // 8;
+    $if (np + region + temps > VK_MAX_SLOTS || temps > VK_MAX_TEMPS) { vbfw_refuse(cx, w, "a frame larger than the container takes"); }
+    wr(w, VW_PARAMS, np);
+    # the entry takes the count and the vector of the arguments: the second parameter is a pointer
+    wr(w, VW_ENTRY_PARAMS, 0);
+    $if (str_eq(rdp(f, IF_NAME), "main") && np == 2) { wr(w, VW_ENTRY_PARAMS, 1); }
+    wr(w, VW_REGION, np);
+    wr(w, VW_REGION_SLOTS, region);
+    wr(w, VW_TEMPS, temps);
+    wr(w, VW_LABEL_BASE, label_low);
+    $var: int64 labels <- 0;
+    $if (label_high >= label_low && label_high >= 0) { labels <- label_high - label_low + 1; }
+    $if (labels > VK_MAX_LABELS) { vbfw_refuse(cx, w, "more than 65536 labels"); }
+    wr(w, VW_LABELS, labels);
+    wrp(w, VW_CODE, buf_new(cx, 4096));
+    wrp(w, VW_TYPES, list_new(cx));
+    list_push(cx, rdp(w, VW_TYPES), VT_I64);
+    wrp(w, VW_KNOWN, alloc(cx, temps * 8 + 16));
+    wrp(w, VW_VALUE, alloc(cx, temps * 8 + 16));
+    $var: ptr args <- list_new(cx);
+    k <- 0;
+    $while (k < count) {
+        $var: ptr i <- buf_data(code) + k * IR_BYTES;
+        vbfw_instruction(cx, w, i, args);
+        k <- k + 1;
+    }
+    # a function that does not end in a return falls out with 0
+    $var: int64 zero <- vbfw_const(cx, w, VT_I64, 0, 0 as ptr);
+    vbfw_emit(cx, w, VO_RET, VT_I64, 0, zero, 0, 0, 0 as ptr);
+    # the header: number, struct return, parameters, result, their types
+    vbfw_uleb(cx, out, index);
+    vbfw_uleb(cx, out, 0);
+    vbfw_uleb(cx, out, np);
+    vbfw_uleb(cx, out, VT_I64);
+    k <- 0;
+    $while (k < np) {
+        $if (rd(w, VW_ENTRY_PARAMS) == 1 && k == 1) { vbfw_uleb(cx, out, VT_PTR); } $else { vbfw_uleb(cx, out, VT_I64); }
+        k <- k + 1;
+    }
+    $var: int64 slots <- np + region + temps;
+    vbfw_uleb(cx, out, slots);
+    k <- 0;
+    $while (k < slots) {
+        $if (rd(w, VW_ENTRY_PARAMS) == 1 && k == 1) { vbfw_uleb(cx, out, VT_PTR); } $else { vbfw_uleb(cx, out, VT_I64); }
+        k <- k + 1;
+    }
+    $var: ptr types <- rdp(w, VW_TYPES);
+    vbfw_uleb(cx, out, list_len(types));
+    k <- 0;
+    $while (k < list_len(types)) { vbfw_uleb(cx, out, list_get(types, k)); k <- k + 1; }
+    vbfw_uleb(cx, out, rd(w, VW_LABELS));
+    $var: ptr body <- rdp(w, VW_CODE);
+    $var: int64 n <- buf_len(body) // VK_RECORD;
+    vbfw_uleb(cx, out, n);
+    k <- 0;
+    $while (k < n) {
+        $var: ptr r <- buf_data(body) + k * VK_RECORD;
+        vbfw_uleb(cx, out, rd(r, 0));
+        vbfw_uleb(cx, out, rd(r, 8));
+        vbfw_uleb(cx, out, rd(r, 16));
+        vbfw_uleb(cx, out, rd(r, 24));
+        vbfw_uleb(cx, out, rd(r, 32));
+        vbfw_sleb(cx, out, rd(r, 40));
+        vbfw_uleb(cx, out, rd(r, 48));
+        k <- k + 1;
+    }
+}
+
+# ---- what lies beyond the code: other objects, attributes, assembly text, the target ---------------------------------------------------------
+# a name of another object: one row of the function table after the functions of the unit; the number of parameters follows from its calls
+# the flags of a call that the symbol of an object outside keeps: 1 win64, 2 an address result
+$fn: vbfw_convention_flags(int64 wd) -> int64 {
+    $var: int64 v <- 0;
+    $if ((wd & W_WIN64) != 0) { v <- v | 1; }
+    $if ((wd & W_ADDRESS) != 0) { v <- v | 2; }
+    $ret v;
+}
+$fn: vbfw_extern_attributes(int64 flags) -> int64 {
+    $var: int64 v <- 0;
+    $if ((flags & 1) != 0) { v <- v | VS_WIN64; }
+    $if ((flags & 2) != 0) { v <- v | VS_ADDRESS; }
+    $ret v;
+}
+$fn: vbfw_note_extern(ptr cx, ptr w, ptr externs, int64 nf, ptr name, int64 nparams, int64 flags) -> void {
+    $var: int64 f <- vbfw_find(rdp(w, VW_FN_TABLE), rd(w, VW_FN_MASK), name);
+    $if (f >= nf) {
+        $var: int64 e <- f - nf;
+        list_set(externs, e * 3 + 2, list_get(externs, e * 3 + 2) | flags);
+        $if (list_get(externs, e * 3 + 1) < 0) { list_set(externs, e * 3 + 1, nparams); }
+        $else $if (nparams >= 0 && list_get(externs, e * 3 + 1) != nparams) {
+            put_str(2, "mvc: error[container_refused]: ");
+            put_str(2, name);
+            put_str(2, " is called with different numbers of arguments\n");
+            $sys_exit(1);
+        }
+        $ret;
+    }
+    $if (f >= 0) { $ret; }
+    $if (vbfw_find(rdp(w, VW_DATA_TABLE), rd(w, VW_DATA_MASK), name) >= 0) { $ret; }
+    $var: int64 n <- list_len(externs) // 3;
+    $if (n >= VK_MAX_EXTERN) { vbfw_refuse(cx, w, "more than 1024 functions of other objects"); }
+    list_push(cx, externs, name as int64);
+    list_push(cx, externs, nparams);
+    list_push(cx, externs, flags);
+    vbfw_put(rdp(w, VW_FN_TABLE), rd(w, VW_FN_MASK), name, nf + n);
+}
+$fn: vbfw_scan_externs(ptr cx, ptr w, ptr fs, ptr data, ptr externs) -> void {
+    $var: int64 nf <- list_len(fs);
+    $var: int64 k <- 0;
+    $while (k < nf) {
+        $var: ptr code <- rdp(list_get(fs, k) as ptr, IF_CODE);
+        $var: int64 count <- buf_len(code) // IR_BYTES;
+        $var: int64 j <- 0;
+        $while (j < count) {
+            $var: ptr i <- buf_data(code) + j * IR_BYTES;
+            $if (rd(i, IR_OP) == IR_CALL && rd(i, IR_A) != 0) { vbfw_note_extern(cx, w, externs, nf, rd(i, IR_A) as ptr, rd(i, IR_C), vbfw_convention_flags(rd(i, IR_W))); }
+            $if (rd(i, IR_OP) == IR_SYMBOL) { vbfw_note_extern(cx, w, externs, nf, rd(i, IR_A) as ptr, -1, 0); }
+            j <- j + 1;
+        }
+        k <- k + 1;
+    }
+    k <- 0;
+    $while (k < list_len(data)) {
+        $var: ptr addresses <- rdp(list_get(data, k) as ptr, DT_ADDRESSES);
+        $var: int64 j <- 0;
+        $while (j < list_len(addresses)) {
+            $var: ptr ad <- list_get(addresses, j) as ptr;
+            $if (rd(ad, DA_KIND) == 1) { vbfw_note_extern(cx, w, externs, nf, rdp(ad, DA_VALUE), -1, 0); }
+            j <- j + 1;
+        }
+        k <- k + 1;
+    }
+    # a name that no call fixed has no parameters
+    k <- 0;
+    $while (k < list_len(externs) // 3) { $if (list_get(externs, k * 3 + 1) < 0) { list_set(externs, k * 3 + 1, 0); } k <- k + 1; }
+}
+# the record of a function of another object: its parameters and a return, so that the calls of the unit can be checked
+$fn: vbfw_extern_stub(ptr cx, ptr name, int64 np) -> ptr {
+    $var: ptr f <- alloc(cx, IF_BYTES);
+    wrp(f, IF_NAME, name);
+    $var: ptr code <- buf_new(cx, (np + 2) * IR_BYTES);
+    $var: int64 k <- 0;
+    $while (k < np) {
+        $var: ptr r <- alloc(cx, IR_BYTES);
+        wr(r, IR_OP, IR_PARAMETER); wr(r, IR_D, 0); wr(r, IR_A, 8 * (1 + k)); wr(r, IR_B, 0); wr(r, IR_C, k); wr(r, IR_W, 8);
+        buf_bytes(cx, code, r, IR_BYTES);
+        k <- k + 1;
+    }
+    $var: ptr last <- alloc(cx, IR_BYTES);
+    wr(last, IR_OP, IR_RETURN); wr(last, IR_D, 0); wr(last, IR_A, -1); wr(last, IR_B, 0); wr(last, IR_C, 0); wr(last, IR_W, 8);
+    buf_bytes(cx, code, last, IR_BYTES);
+    wrp(f, IF_CODE, code);
+    wr(f, IF_TEMPS, 0);
+    wr(f, IF_LOCALS, 8 * (np + 1));
+    $ret f;
+}
+$fn: vbfw_string(ptr cx, ptr out, ptr s) -> void {
+    vbfw_uleb(cx, out, str_len(s));
+    buf_bytes(cx, out, s, str_len(s));
+}
+# the attributes of mvc as the bits of the symbol section
+$fn: vbfw_attributes(ptr a) -> int64 {
+    $var: int64 bits <- attribute_bits(a);
+    $var: int64 v <- 0;
+    $if ((bits & ATTR_NAKED) != 0) { v <- v | VS_NAKED; }
+    $if ((bits & ATTR_INTERRUPT) != 0) { v <- v | VS_INTERRUPT; }
+    $if ((bits & ATTR_SECTION) != 0) { v <- v | VS_SECTION; }
+    $if ((bits & ATTR_USED) != 0) { v <- v | VS_USED; }
+    $if ((bits & ATTR_WEAK) != 0) { v <- v | VS_WEAK; }
+    $if ((bits & ATTR_WIN64) != 0) { v <- v | VS_WIN64; }
+    $ret v;
+}
+# does a return of the function carry an address (the convention of m68k)?
+$fn: vbfw_returns_address(ptr f) -> bool {
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 count <- buf_len(code) // IR_BYTES;
+    $var: int64 j <- 0;
+    $while (j < count) {
+        $var: ptr i <- buf_data(code) + j * IR_BYTES;
+        $if (rd(i, IR_OP) == IR_RETURN && (rd(i, IR_W) & W_ADDRESS) != 0) { $ret true; }
+        j <- j + 1;
+    }
+    $ret false;
+}
+# one symbol of the section: index, attributes, [size of a datum], [section], [name]
+$fn: vbfw_symbol(ptr cx, ptr out, int64 index, int64 attrs, ptr a, bool datum, int64 size, ptr name) -> void {
+    vbfw_uleb(cx, out, index);
+    vbfw_uleb(cx, out, attrs);
+    $if (datum) { vbfw_uleb(cx, out, size); }
+    $if ((attrs & VS_SECTION) != 0) { vbfw_string(cx, out, rdp(a, AT_SECTION)); }
+    $if ((attrs & VS_INTERRUPT) != 0) { vbfw_uleb(cx, out, 0); }
+    $if ((attrs & (VS_EXTERN | VS_EXPORT)) != 0) { vbfw_string(cx, out, name); }
+}
+# the symbol section: the functions that have attributes or belong to other objects, then the data that have attributes; 0 when there are none
+$fn: vbfw_symbols(ptr cx, ptr w, ptr fs, ptr externs, ptr data) -> ptr {
+    $var: int64 nf <- list_len(fs);
+    $var: ptr fn_part <- buf_new(cx, 256);
+    $var: int64 n <- 0;
+    $var: int64 k <- 0;
+    $while (k < nf) {
+        $var: ptr f <- list_get(fs, k) as ptr;
+        $var: int64 attrs <- vbfw_attributes(rdp(f, IF_ATTR));
+        $if (vbfw_returns_address(f)) { attrs <- attrs | VS_ADDRESS; }
+        $if (attrs != 0) {
+            $if ((attrs & VS_USED) != 0 || (attrs & VS_WEAK) != 0 || (attrs & VS_NAKED) != 0 || (attrs & VS_INTERRUPT) != 0 || (attrs & VS_SECTION) != 0) { attrs <- attrs | VS_EXPORT; }
+            vbfw_symbol(cx, fn_part, k, attrs, rdp(f, IF_ATTR), false, 0, rdp(f, IF_NAME));
+            n <- n + 1;
+        }
+        k <- k + 1;
+    }
+    k <- 0;
+    $while (k < list_len(externs) // 3) {
+        vbfw_symbol(cx, fn_part, nf + k, VS_EXTERN | vbfw_extern_attributes(list_get(externs, k * 3 + 2)), 0 as ptr, false, 0, list_get(externs, k * 3) as ptr);
+        n <- n + 1;
+        k <- k + 1;
+    }
+    $var: ptr data_part <- buf_new(cx, 64);
+    $var: int64 m <- 0;
+    k <- 0;
+    $while (k < list_len(data)) {
+        $var: ptr d <- list_get(data, k) as ptr;
+        $var: int64 attrs <- vbfw_attributes(rdp(d, DT_ATTR));
+        $if (attrs != 0) {
+            $if ((attrs & VS_USED) != 0 || (attrs & VS_WEAK) != 0 || (attrs & VS_SECTION) != 0) { attrs <- attrs | VS_EXPORT; }
+            vbfw_symbol(cx, data_part, rd(rdp(w, VW_DATA_OFFSETS), k * 8), attrs, rdp(d, DT_ATTR), true, rd(d, DT_SIZE), rdp(d, DT_NAME));
+            m <- m + 1;
+        }
+        k <- k + 1;
+    }
+    $if (n == 0 && m == 0) { $ret 0 as ptr; }
+    $var: ptr out <- buf_new(cx, buf_len(fn_part) + buf_len(data_part) + 16);
+    vbfw_uleb(cx, out, n);
+    buf_bytes(cx, out, buf_data(fn_part), buf_len(fn_part));
+    vbfw_uleb(cx, out, m);
+    buf_bytes(cx, out, buf_data(data_part), buf_len(data_part));
+    $ret out;
+}
+$fn: vbfw_isa_name(ptr cx) -> ptr {
+    $var: int64 t <- rd(cx, X_TARGET);
+    $if (t == TARGET_X86_64) { $ret "x86_64"; } $if (t == TARGET_ARM64) { $ret "arm64"; } $if (t == TARGET_RISCV64) { $ret "riscv64"; }
+    $if (t == TARGET_RISCV32) { $ret "riscv32"; } $if (t == TARGET_THUMB) { $ret "thumb"; } $if (t == TARGET_XTENSA) { $ret "xtensa"; }
+    $if (t == TARGET_AVR) { $ret "avr"; } $if (t == TARGET_X86) { $ret "x86"; } $if (t == TARGET_MSP430) { $ret "msp430"; }
+    $if (t == TARGET_MIPS) { $ret "mips"; } $if (t == TARGET_LOONGARCH64) { $ret "loongarch64"; } $if (t == TARGET_HEXAGON) { $ret "hexagon"; }
+    $if (t == TARGET_POWERPC) { $ret "powerpc"; } $if (t == TARGET_SPARC) { $ret "sparc"; } $if (t == TARGET_M68K) { $ret "m68k"; }
+    $if (t == TARGET_8051) { $ret "mcs51"; } $if (t == TARGET_STM8) { $ret "stm8"; } $if (t == TARGET_PIC18) { $ret "pic18"; }
+    $if (t == TARGET_PIC24) { $ret "pic24"; } $if (t == TARGET_C2000) { $ret "c2000"; } $if (t == TARGET_SH4) { $ret "sh4"; }
+    $if (t == TARGET_PIC16) { $ret "pic16"; } $if (t == TARGET_PIC10) { $ret "pic10"; } $if (t == TARGET_RX) { $ret "rx"; }
+    $if (t == TARGET_TRICORE) { $ret "tricore"; } $if (t == TARGET_ARC) { $ret "arc"; } $if (t == TARGET_PRU) { $ret "pru"; }
+    $ret "maxq";
+}
+$fn: vbfw_os_name(ptr cx) -> ptr {
+    $var: int64 o <- rd(cx, X_OS);
+    $if (o == OS_FREEBSD) { $ret "freebsd"; } $if (o == OS_NETBSD) { $ret "netbsd"; } $if (o == OS_OPENBSD) { $ret "openbsd"; }
+    $if (o == OS_MACOS) { $ret "macos"; } $if (o == OS_WINDOWS) { $ret "windows"; }
+    $if (rd(cx, X_PROFILE) == PROFILE_USER || rd(cx, X_PROFILE) == PROFILE_KERNEL) { $ret "linux"; }
+    $ret "none";
+}
+# the target section: the word and pointer widths, the byte order, the isa, the system, the chip; the rest is empty
+$fn: vbfw_target(ptr cx, ptr startup, ptr script) -> ptr {
+    $var: ptr out <- buf_new(cx, 128);
+    vbfw_uleb(cx, out, word_bytes(cx) * 8);
+    vbfw_uleb(cx, out, word_bytes(cx) * 8);
+    buf_byte(cx, out, 0);
+    $if (big_endian(cx)) { byte_put(buf_data(out), buf_len(out) - 1, 1); }
+    vbfw_string(cx, out, vbfw_isa_name(cx));
+    vbfw_string(cx, out, vbfw_os_name(cx));
+    vbfw_string(cx, out, "");
+    $var: ptr chip <- "";
+    $if (rd(cx, X_CHIP_NAME) != 0) { chip <- rdp(cx, X_CHIP_NAME); }
+    vbfw_string(cx, out, chip);
+    vbfw_string(cx, out, "");
+    vbfw_string(cx, out, "");
+    vbfw_uleb(cx, out, 0);
+    vbfw_string(cx, out, startup);
+    vbfw_string(cx, out, script);
+    $ret out;
+}
+# the assembly section: the text of every block that the functions hold
+$fn: vbfw_blocks(ptr cx, ptr w) -> ptr {
+    $var: ptr blocks <- rdp(w, VW_ASMS);
+    $var: int64 n <- list_len(blocks);
+    $if (n == 0) { $ret 0 as ptr; }
+    $var: ptr out <- buf_new(cx, 256);
+    vbfw_uleb(cx, out, n);
+    $var: int64 k <- 0;
+    $while (k < n) {
+        $var: ptr r <- list_get(blocks, k) as ptr;
+        vbfw_string(cx, out, vbfw_isa_name(cx));
+        $if (rd(cx, X_TARGET) == TARGET_X86_64 || rd(cx, X_TARGET) == TARGET_X86) { buf_byte(cx, out, 2); } $else { buf_byte(cx, out, 0); }
+        $var: int64 flags <- 4;
+        $if (rd(r, AS_SAVED) != 0) { flags <- flags | 1; }
+        $if (rd(r, AS_OUT) >= 0) { flags <- flags | 2; }
+        vbfw_uleb(cx, out, flags);
+        vbfw_uleb(cx, out, rd(r, AS_LEN));
+        buf_bytes(cx, out, rdp(r, AS_BODY), rd(r, AS_LEN));
+        k <- k + 1;
+    }
+    $ret out;
+}
+
+# ---- the whole container ----------------------------------------------------------------------------------------------------------------
+# the SHA-256 of size bytes at p, as 32 bytes in a buffer of their own
+$fn: vbfw_digest(ptr cx, ptr p, int64 size) -> ptr {
+    $var: ptr b <- buf_new(cx, 64);
+    sha_256(cx, p, size, b);
+    $ret buf_data(b);
+}
+# the hash of one section: SHA-256(0 || kind u16 || flags u16 || size u32 || payload)
+$fn: vbfw_leaf(ptr cx, int64 kind, ptr payload, int64 size) -> ptr {
+    $var: ptr b <- alloc(cx, size + 16);
+    byte_put(b, 0, 0);
+    vbfw_put_le(b + 1, kind, 2);
+    vbfw_put_le(b + 3, 0, 2);
+    vbfw_put_le(b + 5, size, 4);
+    mem_copy(b + 9, payload, size);
+    $ret vbfw_digest(cx, b, size + 9);
+}
+# a little-endian number of n bytes into a buffer
+$fn: vbfw_le_bytes(ptr cx, ptr out, int64 v, int64 n) -> void {
+    $var: int64 k <- 0;
+    $while (k < n) { buf_byte(cx, out, (v >&s (8 * k)) & 255); k <- k + 1; }
+}
+$fn: vbfw_container(ptr cx, ptr startup, ptr script, bool recovery, ptr out_len) -> ptr {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    $var: int64 nf <- list_len(fs);
+    $if (nf == 0) { die("error[container_refused]: the unit has no function"); }
+    $if (rd(cx, X_TARGET) == TARGET_WASM32) { die("error[container_refused]: a container carries no wasm module: write it with the engine for wasm"); }
+    $var: ptr w <- alloc(cx, VW_BYTES);
+    wrp(w, VW_ASMS, list_new(cx));
+    $var: ptr mask <- alloc(cx, 8);
+    wrp(w, VW_FN_TABLE, vbfw_table(cx, nf + VK_MAX_EXTERN, mask));
+    wr(w, VW_FN_MASK, rd(mask, 0));
+    $var: int64 k <- 0;
+    $while (k < nf) {
+        vbfw_put(rdp(w, VW_FN_TABLE), rd(w, VW_FN_MASK), rdp(list_get(fs, k) as ptr, IF_NAME), k);
+        k <- k + 1;
+    }
+    # the strings: each with its zero byte
+    $var: ptr strings <- rdp(cx, X_STRINGS);
+    $var: int64 ns <- list_len(strings) // 2;
+    $var: ptr pool <- buf_new(cx, 1024);
+    wrp(w, VW_POOL_OFFSETS, alloc(cx, ns * 8 + 8));
+    k <- 0;
+    $while (k < ns) {
+        wr(rdp(w, VW_POOL_OFFSETS), k * 8, buf_len(pool));
+        buf_bytes(cx, pool, list_get(strings, k * 2) as ptr, list_get(strings, k * 2 + 1));
+        buf_byte(cx, pool, 0);
+        k <- k + 1;
+    }
+    # the data image: each variable at its alignment
+    $var: ptr data <- rdp(cx, X_DATA);
+    $var: int64 nd <- list_len(data);
+    $var: ptr dmask <- alloc(cx, 8);
+    wrp(w, VW_DATA_TABLE, vbfw_table(cx, nd, dmask));
+    wr(w, VW_DATA_MASK, rd(dmask, 0));
+    wrp(w, VW_DATA_OFFSETS, alloc(cx, nd * 8 + 8));
+    $var: int64 gsize <- 0;
+    k <- 0;
+    $while (k < nd) {
+        $var: ptr d <- list_get(data, k) as ptr;
+        $var: int64 align <- rd(d, DT_ALIGN);
+        $if (align < 1) { align <- 1; }
+        gsize <- ((gsize + align - 1) // align) * align;
+        wr(rdp(w, VW_DATA_OFFSETS), k * 8, gsize);
+        vbfw_put(rdp(w, VW_DATA_TABLE), rd(w, VW_DATA_MASK), rdp(d, DT_NAME), k);
+        gsize <- gsize + rd(d, DT_SIZE);
+        k <- k + 1;
+    }
+    # the functions of other objects that the unit calls or takes the address of: a row each, with a body that only returns and the mark SA_EXTERN
+    $var: ptr externs <- list_new(cx);
+    vbfw_scan_externs(cx, w, fs, data, externs);
+    $var: int64 ne <- list_len(externs) // 3;
+    $var: ptr image <- alloc(cx, gsize + 16);
+    $var: ptr relocs <- list_new(cx);
+    k <- 0;
+    $while (k < nd) {
+        $var: ptr d <- list_get(data, k) as ptr;
+        $var: int64 base <- rd(rdp(w, VW_DATA_OFFSETS), k * 8);
+        $if (rd(d, DT_BYTES) != 0) { mem_copy(image + base, rdp(d, DT_BYTES), rd(d, DT_SIZE)); }
+        $var: ptr addresses <- rdp(d, DT_ADDRESSES);
+        $var: int64 j <- 0;
+        $while (j < list_len(addresses)) {
+            $var: ptr ad <- list_get(addresses, j) as ptr;
+            $var: int64 target <- -1;
+            $if (rd(ad, DA_KIND) == 1) {
+                $var: ptr name <- rdp(ad, DA_VALUE);
+                $var: int64 f <- vbfw_find(rdp(w, VW_FN_TABLE), rd(w, VW_FN_MASK), name);
+                $if (f >= 0) { target <- VR_FN + f; }
+                $else {
+                    $var: int64 o <- vbfw_find(rdp(w, VW_DATA_TABLE), rd(w, VW_DATA_MASK), name);
+                    $if (o >= 0) { target <- VR_DATA + rd(rdp(w, VW_DATA_OFFSETS), o * 8); }
+                }
+                $if (target < 0) {
+                    put_str(2, "mvc: error[container_refused]: the variable ");
+                    put_str(2, rdp(d, DT_NAME));
+                    put_str(2, " holds the address of ");
+                    put_str(2, name);
+                    put_str(2, ", which is defined outside the unit\n");
+                    $sys_exit(1);
+                }
+            } $else { target <- rd(rdp(w, VW_POOL_OFFSETS), rd(ad, DA_VALUE) * 8); }
+            list_push(cx, relocs, VR_GLOBAL + base + rd(ad, DA_OFFSET));
+            list_push(cx, relocs, target);
+            j <- j + 1;
+        }
+        k <- k + 1;
+    }
+    # the bodies
+    $var: ptr bodies <- buf_new(cx, 65536);
+    k <- 0;
+    $while (k < nf) { vbfw_function(cx, w, list_get(fs, k) as ptr, k, bodies); k <- k + 1; }
+    k <- 0;
+    $while (k < ne) { vbfw_function(cx, w, vbfw_extern_stub(cx, list_get(externs, k * 3) as ptr, list_get(externs, k * 3 + 1)), nf + k, bodies); k <- k + 1; }
+    $var: int64 nt <- nf + ne;
+    # the function section: tag, pool, data, relocations, function count, records
+    $var: ptr virb <- buf_new(cx, buf_len(bodies) + buf_len(pool) + gsize + 256);
+    buf_byte(cx, virb, 0x43); buf_byte(cx, virb, 0x4D); buf_byte(cx, virb, 0x50); buf_byte(cx, virb, 0x4C);
+    buf_byte(cx, virb, 1);
+    vbfw_uleb(cx, virb, buf_len(pool));
+    buf_bytes(cx, virb, buf_data(pool), buf_len(pool));
+    vbfw_uleb(cx, virb, gsize);
+    vbfw_uleb(cx, virb, gsize);
+    buf_bytes(cx, virb, image, gsize);
+    vbfw_uleb(cx, virb, list_len(relocs) // 2);
+    k <- 0;
+    $while (k < list_len(relocs)) { vbfw_uleb(cx, virb, list_get(relocs, k)); k <- k + 1; }
+    vbfw_uleb(cx, virb, nt);
+    vbfw_uleb(cx, virb, nt);
+    buf_bytes(cx, virb, buf_data(bodies), buf_len(bodies));
+    # META: version 0.0.0, the profile, the width of the pointer, the language, the entry (a function number plus one)
+    $var: int64 entry <- vbfw_find(rdp(w, VW_FN_TABLE), rd(w, VW_FN_MASK), "main");
+    $if (entry < 0) { entry <- vbfw_find(rdp(w, VW_FN_TABLE), rd(w, VW_FN_MASK), "_start"); }
+    $var: ptr meta <- buf_new(cx, 16);
+    buf_byte(cx, meta, 0); buf_byte(cx, meta, 0); buf_byte(cx, meta, 0);
+    buf_byte(cx, meta, 1);
+    $var: int64 pointer_bits <- word_bytes(cx) * 8;
+    $if (big_endian(cx)) { pointer_bits <- pointer_bits | 0; }
+    buf_byte(cx, meta, pointer_bits);
+    buf_byte(cx, meta, 6);
+    vbfw_uleb(cx, meta, entry + 1);
+    $var: int64 flags <- 0;
+    $if (entry < 0) { flags <- 2; }
+    $var: int64 required <- VF_SPEC | rd(w, VW_FEATURES);
+    # the sections in the order of their kinds: META, the functions, the assembly text, the symbols, the target
+    $var: ptr asmb <- vbfw_blocks(cx, w);
+    $var: ptr symb <- vbfw_symbols(cx, w, fs, externs, data);
+    $var: ptr targ <- vbfw_target(cx, startup, script);
+    $var: ptr kinds <- alloc(cx, 128);
+    $var: ptr bufs <- alloc(cx, 128);
+    $var: int64 ns2 <- 0;
+    wr(kinds, ns2 * 8, 1); wr(bufs, ns2 * 8, meta as int64); ns2 <- ns2 + 1;
+    wr(kinds, ns2 * 8, 21); wr(bufs, ns2 * 8, virb as int64); ns2 <- ns2 + 1;
+    $if (asmb as int64 != 0) { wr(kinds, ns2 * 8, 22); wr(bufs, ns2 * 8, asmb as int64); ns2 <- ns2 + 1; }
+    $if (symb as int64 != 0) { wr(kinds, ns2 * 8, 23); wr(bufs, ns2 * 8, symb as int64); ns2 <- ns2 + 1; }
+    wr(kinds, ns2 * 8, 24); wr(bufs, ns2 * 8, targ as int64); ns2 <- ns2 + 1;
+    # the hashes: the sections so far are core
+    $var: ptr leaves <- alloc(cx, ns2 * 32 + 32);
+    k <- 0;
+    $while (k < ns2) {
+        $var: ptr sb <- rdp(bufs, k * 8);
+        mem_copy(leaves + k * 32, vbfw_leaf(cx, rd(kinds, k * 8), buf_data(sb), buf_len(sb)), 32);
+        k <- k + 1;
+    }
+    $var: int64 core_count <- ns2;
+    $var: ptr head <- alloc(cx, ns2 * 32 + 64);
+    mem_copy(head, "VBFcore", 8);
+    vbfw_put_le(head + 8, 2, 2);
+    vbfw_put_le(head + 10, required, 4);
+    vbfw_put_le(head + 14, flags & 2, 4);
+    mem_copy(head + 18, leaves, ns2 * 32);
+    $var: ptr core <- vbfw_digest(cx, head, 18 + ns2 * 32);
+    $var: ptr extra <- alloc(cx, 64);
+    $var: int64 extra_count <- 0;
+    $if (recovery) {
+        # a recovery module: the manifest and the wraps, which are not core; the hash of the plain core is kept in the manifest
+        $var: ptr plain_core <- alloc(cx, 32);
+        mem_copy(plain_core, core, 32);
+        $var: ptr dm <- buf_new(cx, 256);
+        vbfw_le_bytes(cx, dm, 2, 2); vbfw_le_bytes(cx, dm, 0, 2); vbfw_le_bytes(cx, dm, 1, 2);
+        buf_byte(cx, dm, 0); buf_byte(cx, dm, 0);
+        vbfw_le_bytes(cx, dm, 0, 4); vbfw_le_bytes(cx, dm, 0, 2);
+        buf_byte(cx, dm, 16); buf_byte(cx, dm, 0);
+        buf_bytes(cx, dm, plain_core, 16);
+        buf_bytes(cx, dm, plain_core, 32);
+        $var: int64 zeros <- 0;
+        $while (zeros < 96) { buf_byte(cx, dm, 0); zeros <- zeros + 1; }
+        vbfw_uleb(cx, dm, 0);
+        $var: ptr dw <- buf_new(cx, 16);
+        vbfw_uleb(cx, dw, 0);
+        required <- required | 4096;
+        wr(kinds, ns2 * 8, 48); wr(bufs, ns2 * 8, dm as int64); ns2 <- ns2 + 1;
+        wr(kinds, ns2 * 8, 49); wr(bufs, ns2 * 8, dw as int64); ns2 <- ns2 + 1;
+        vbfw_put_le(head + 10, required, 4);
+        core <- vbfw_digest(cx, head, 18 + core_count * 32);
+    }
+    $var: ptr full_head <- alloc(cx, ns2 * 32 + 128);
+    mem_copy(full_head, "VBFfull", 8);
+    vbfw_put_le(full_head + 8, 2, 2);
+    vbfw_put_le(full_head + 10, 0, 2);
+    vbfw_put_le(full_head + 12, flags, 4);
+    vbfw_put_le(full_head + 16, required, 4);
+    vbfw_put_le(full_head + 20, 0, 4);
+    mem_copy(full_head + 24, core, 32);
+    $var: int64 full_length <- 24 + 32;
+    k <- core_count;
+    $while (k < ns2) {
+        $var: ptr sb <- rdp(bufs, k * 8);
+        mem_copy(full_head + full_length, vbfw_leaf(cx, rd(kinds, k * 8), buf_data(sb), buf_len(sb)), 32);
+        full_length <- full_length + 32;
+        k <- k + 1;
+    }
+    $var: ptr full <- vbfw_digest(cx, full_head, full_length);
+    # the table: kind, flags, size of each section
+    $var: ptr table <- buf_new(cx, 64);
+    $var: int64 payload <- 0;
+    k <- 0;
+    $while (k < ns2) {
+        $var: ptr sb <- rdp(bufs, k * 8);
+        vbfw_uleb(cx, table, rd(kinds, k * 8)); buf_byte(cx, table, 0); vbfw_uleb(cx, table, buf_len(sb));
+        payload <- payload + buf_len(sb);
+        k <- k + 1;
+    }
+    $var: int64 total <- 96 + buf_len(table) + payload;
+    $var: ptr file <- alloc(cx, total + 16);
+    byte_put(file, 0, 0x89); byte_put(file, 1, 0x56); byte_put(file, 2, 0x42); byte_put(file, 3, 0x46);
+    byte_put(file, 4, 0x0D); byte_put(file, 5, 0x0A); byte_put(file, 6, 0x1A); byte_put(file, 7, 0x0A);
+    vbfw_put_le(file + 8, 2, 2); vbfw_put_le(file + 10, 0, 2); vbfw_put_le(file + 12, 96, 2); vbfw_put_le(file + 14, flags, 2);
+    vbfw_put_le(file + 16, required, 4); vbfw_put_le(file + 20, 0, 4); vbfw_put_le(file + 24, total, 4); vbfw_put_le(file + 28, ns2, 2); vbfw_put_le(file + 30, 0, 2);
+    mem_copy(file + 32, core, 32);
+    mem_copy(file + 64, full, 32);
+    mem_copy(file + 96, buf_data(table), buf_len(table));
+    $var: int64 at <- 96 + buf_len(table);
+    k <- 0;
+    $while (k < ns2) {
+        $var: ptr sb <- rdp(bufs, k * 8);
+        mem_copy(file + at, buf_data(sb), buf_len(sb));
+        at <- at + buf_len(sb);
+        k <- k + 1;
+    }
+    wr(out_len, 0, total);
+    $ret file;
+}

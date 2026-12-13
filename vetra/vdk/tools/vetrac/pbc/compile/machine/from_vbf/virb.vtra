@@ -1,0 +1,166 @@
+# ============================================================================
+# A container of mvc (the function section, with assembly text, symbols and the target) -> assembly
+# ============================================================================
+# The container that mvc writes holds function bodies in VIR, which the reader of the back end opens as it is (module_open); the sections 22 to 24
+# add what the machine program needs: the text of the assembly blocks, the attributes and names of the symbols, and the target. Every
+# function is read, verified and given to the same native back ends that serve the core form.
+
+# an assembly block of the module: the inputs are the arguments collected before it, the value left in the result register comes back in d
+$fn: na_assembly(ptr n, int64 d, int64 index, int64 count) -> void {
+    $var: ptr cx <- rd(n, NA_CX) as ptr;
+    $var: ptr m <- na_m(n);
+    $var: ptr nt <- rd(cx, RD_NATIVE) as ptr;
+    $if (nt as int64 == 0 || index < 0 || index >= rd(nt, NT_BLOCKS)) { na_refuse(n, "an assembly block that the container does not carry"); }
+    $var: ptr b <- (rd(nt, NT_BLOCK_LIST) + index * AB_BYTES) as ptr;
+    $var: ptr text <- rd(b, AB_TEXT) as ptr;
+    $var: ptr r <- alloc(m, AS_BYTES);
+    wr(r, AS_BODY, text as int64);
+    wr(r, AS_LEN, native_str_len(text));
+    $var: ptr inputs <- list_new(m);
+    $var: int64 k <- 0;
+    $while (k < count) { list_push(m, inputs, na_arg(n, k)); k <- k + 1; }
+    wr(r, AS_INPUTS, inputs as int64);
+    $var: int64 place <- na_scratch(n);
+    wr(r, AS_OUT, place);
+    wr(r, AS_OUT_WIDTH, 8);
+    wr(r, AS_SAVED, rd(b, AB_FLAGS) & ABF_SAVED);
+    wr(rd(m, X_FN) as ptr, IF_SAVED, rd(rd(m, X_FN) as ptr, IF_SAVED) | (rd(b, AB_FLAGS) & ABF_SAVED));
+    na_op(n, IR_ASSEMBLY, 0, r as int64, 0, 0, 8);
+    na_load(n, d, place, 8);
+}
+# the attributes of function f of the module, put on its record
+$fn: na_function_attributes(ptr n, ptr record, int64 f) -> void {
+    $var: ptr sym <- native_symbol_of(rd(n, NA_CX) as ptr, f);
+    $if (sym as int64 == 0) { $ret; }
+    $var: int64 a <- rd(sym, SY_ATTRS);
+    $var: int64 bits <- 0;
+    $if ((a & SA_NAKED) != 0) { bits <- bits | ATTR_NAKED; }
+    $if ((a & SA_INTERRUPT) != 0) { bits <- bits | ATTR_INTERRUPT; }
+    $if ((a & SA_SECTION) != 0) { bits <- bits | ATTR_SECTION; }
+    $if ((a & SA_USED) != 0) { bits <- bits | ATTR_USED; }
+    $if ((a & SA_WEAK) != 0) { bits <- bits | ATTR_WEAK; }
+    $if ((a & SA_WIN64) != 0) { bits <- bits | ATTR_WIN64; }
+    $if (bits == 0) { $ret; }
+    $var: ptr at <- alloc(na_m(n), AT_BYTES);
+    wr(at, AT_BITS, bits);
+    wr(at, AT_SECTION, rd(sym, SY_SECTION));
+    wr(record, IF_ATTR, at as int64);
+}
+# is function f one of another object (no code here)?
+$fn: na_is_extern(ptr n, int64 f) -> bool {
+    $var: ptr sym <- native_symbol_of(rd(n, NA_CX) as ptr, f);
+    $ret sym as int64 != 0 && (rd(sym, SY_ATTRS) & SA_EXTERN) != 0;
+}
+# the target of a container: the one TARG names, else the one asked for; -1 when none is known
+$fn: na_container_target(ptr cx, ptr asked) -> int64 {
+    $var: ptr nt <- rd(cx, RD_NATIVE) as ptr;
+    $if (nt as int64 != 0 && rd(nt, NT_PRESENT) != 0) { $ret na_target(rd(nt, NT_ISA) as ptr); }
+    $if (asked as int64 != 0) { $ret na_target(asked); }
+    $ret TARGET_X86_64;
+}
+# the assembly of the container that module_open has read, and the sections after it
+$fn: na_emit_virb(ptr tl, ptr e, ptr file, int64 len, ptr asked, ptr chip, ptr script, ptr out_len) -> ptr {
+    $var: ptr cx <- va_cx(e);
+    wr(cx, RD_WIDE, 1);
+    $if (module_open(cx, file, len) != 0) { trl_fail(tl, 0 - 1, TE_VERIFY, "the container cannot be read"); }
+    $if (native_read(cx, file, len) != 0) { trl_fail(tl, 0 - 1, TE_VERIFY, "a section of the container cannot be read"); }
+    $var: int64 target <- na_container_target(cx, asked);
+    $if (target < 0) { trl_fail(tl, 0 - 1, TE_UNSUPPORTED, "no native back end serves the isa of this container"); }
+    $var: ptr nt <- rd(cx, RD_NATIVE) as ptr;
+    $var: ptr chip_name <- chip;
+    $if (chip_name as int64 == 0 && rd(nt, NT_PRESENT) != 0 && str_len(rd(nt, NT_CHIP) as ptr) > 0) { chip_name <- rd(nt, NT_CHIP) as ptr; }
+    $var: ptr n <- arena_alloc(cx, NA_BYTES);
+    wr(n, NA_E, e as int64);
+    wr(n, NA_CX, cx as int64);
+    $var: ptr context <- na_context(target);
+    $if (chip_name as int64 != 0) {
+        na_chip_reader(context, chip_name);
+        chip_apply(context);
+        wr(context, X_STATUS_TRAPS, 0);
+    }
+    wr(n, NA_M, context as int64);
+    wr(script, 16, context as int64);
+    wr(n, NA_ARGS, arena_alloc(cx, NA_MAX_ARGS * 8) as int64);
+    $var: ptr m <- na_m(n);
+    $var: int64 nf <- rd(cx, RD_NF);
+    $var: int64 total <- rd(cx, RD_TOTAL);
+    wr(cx, B_RPOS, rd(cx, RD_BODY));
+    $var: int64 k <- 0;
+    $while (k < nf) {
+        $var: int64 mark <- vir_begin(cx, 0);
+        $var: int64 uid <- virb_function(cx, total);
+        $if (uid < 0) { trl_fail(tl, 0 - 1, TE_VERIFY, "a function body of the container cannot be read"); }
+        $if (vir_verify(cx, uid) != 0) { trl_fail(tl, 0 - 1, TE_VERIFY, "the container does not pass the verifier"); }
+        $if (!na_is_extern(n, uid)) { na_function(n, uid); }
+        vir_end(cx, mark);
+        k <- k + 1;
+    }
+    $if (rd(cx, C_ERRORS) > 0) { trl_fail(tl, 0 - 1, TE_VERIFY, "the module could not be lowered"); }
+    $var: ptr text <- emit_assembly(m);
+    $var: int64 entry <- rd(cx, B_ENTRY) - 1;
+    $if (chip_name as int64 == 0) {
+        $if (entry >= 0) { na_entry(n, entry); }
+    } $else $if (chip_starts(m)) {
+        $if (entry < 0) { va_refuse(e, "a container with no entry, which the start up code of a chip calls"); }
+        na_chip_entry(n, entry);
+        chip_startup(m, text);
+        $var: ptr made <- chip_script(m);
+        wr(script, 0, buf_data(made) as int64);
+        wr(script, 8, buf_len(made));
+    }
+    # the start up code and the script that the container carries
+    $if (rd(nt, NT_PRESENT) != 0 && str_len(rd(nt, NT_STARTUP) as ptr) > 0) { buf_str(m, text, rd(nt, NT_STARTUP) as ptr); buf_byte(m, text, 10); }
+    $if (rd(nt, NT_PRESENT) != 0 && str_len(rd(nt, NT_SCRIPT) as ptr) > 0) { wr(script, 0, rd(nt, NT_SCRIPT)); wr(script, 8, str_len(rd(nt, NT_SCRIPT) as ptr)); }
+    $var: ptr constants <- "    .section .rodata";
+    $if (na_big_endian(n)) { constants <- "    .data"; }
+    na_blob(n, constants, "vx_pool", false, rd(cx, Y_STR_LEN), rd(cx, Y_STR_BASE) as ptr, rd(cx, Y_STR_LEN));
+    na_blob(n, "    .data", "vx_data", true, rd(cx, Y_GSIZE), rd(cx, Y_GDATA) as ptr, rd(cx, Y_GINIT));
+    wr(out_len, 0, buf_len(text));
+    $ret buf_data(text);
+}
+# the labels of the data symbols that lie at offset pos of the data image
+$fn: na_data_labels(ptr n, bool in_data, int64 pos) -> void {
+    $if (!in_data) { $ret; }
+    $var: ptr nt <- rd(rd(n, NA_CX) as ptr, RD_NATIVE) as ptr;
+    $if (nt as int64 == 0) { $ret; }
+    $var: ptr m <- na_m(n);
+    $var: ptr list <- rd(nt, NT_DATA_LIST) as ptr;
+    $var: int64 k <- 0;
+    $while (k < rd(nt, NT_DATA)) {
+        $var: ptr s <- list + k * SY_BYTES;
+        $if (rd(s, SY_INDEX) == pos && str_len(rd(s, SY_NAME) as ptr) > 0) {
+            $if ((rd(s, SY_ATTRS) & SA_WEAK) != 0) { out_named(m, "    .weak ", rd(s, SY_NAME) as ptr, ""); }
+            out_named(m, "    .globl ", rd(s, SY_NAME) as ptr, "");
+            out_named(m, "", rd(s, SY_NAME) as ptr, ":");
+        }
+        k <- k + 1;
+    }
+}
+# the offset of the next data symbol after pos, or the end of the image
+$fn: na_next_label(ptr n, bool in_data, int64 pos, int64 room) -> int64 {
+    $var: int64 stop <- room;
+    $if (!in_data) { $ret stop; }
+    $var: ptr nt <- rd(rd(n, NA_CX) as ptr, RD_NATIVE) as ptr;
+    $if (nt as int64 == 0) { $ret stop; }
+    $var: ptr list <- rd(nt, NT_DATA_LIST) as ptr;
+    $var: int64 k <- 0;
+    $while (k < rd(nt, NT_DATA)) {
+        $var: int64 at <- rd(list + k * SY_BYTES, SY_INDEX);
+        $if (at > pos && at < stop) { stop <- at; }
+        k <- k + 1;
+    }
+    $ret stop;
+}
+# the convention a call of function f takes from its symbol: win64, and an address result
+$fn: na_symbol_convention(ptr n, int64 f) -> int64 {
+    $var: ptr sym <- native_symbol_of(rd(n, NA_CX) as ptr, f);
+    $if (sym as int64 == 0) { $ret 0; }
+    $var: int64 v <- 0;
+    $if ((rd(sym, SY_ATTRS) & SA_WIN64) != 0) { v <- v | W_WIN64; }
+    $if ((rd(sym, SY_ATTRS) & SA_ADDRESS) != 0) { v <- v | W_ADDRESS; }
+    $ret v;
+}
+# the convention of the return of the function being lowered: an address result of the function
+$fn: na_return_convention(ptr n) -> int64 {
+    $ret na_symbol_convention(n, rd(n, NA_FUNCTION));
+}

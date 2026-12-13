@@ -131,6 +131,7 @@ jobs:
           set -u
           compl="$VETRA_ROOT/bin/compl"
           mvc="$VETRA_ROOT/bin/mvc"
+          lower="$VETRA_ROOT/bin/vtra_lower"
           prelude="$VETRA_ROOT/vetra/vdk/tools/vetrac/compl/prelude.vtra"
           work="$RUNNER_TEMP/tests"; mkdir -p "$work"
           export TMPDIR="$work"
@@ -145,10 +146,15 @@ jobs:
             local dir compiler out status want
             dir=$(dirname "$src"); out=$(mktemp -d "$work/case.XXXXXX") || { fail "$label: no scratch folder"; return; }
             case "$src" in
-              */mvc/*) compiler=("$mvc" build) ;;
+              */mvc/*) compiler=() ;;
               *) compiler=("$compl" "--prelude=$prelude") ;;
             esac
-            if [ -f "${src%.vtra}.build" ] && grep -qx front "${src%.vtra}.build"; then
+            if [[ "$src" == */mvc/* ]]; then
+              # mvc writes the VBF container; vtra_lower makes the program from it
+              local lflags=() w
+              for w in "$@"; do case "$w" in --target=*|--chip=*) lflags+=("$w") ;; esac; done
+              (cd "$dir" && timeout 600 "$mvc" build "$@" "$src" -o "$out/program.vbf" && timeout 600 "$lower" build "$out/program.vbf" -o "$out/program" "${lflags[@]}") > "$out/log" 2>&1; status=$?
+            elif [ -f "${src%.vtra}.build" ] && grep -qx front "${src%.vtra}.build"; then
               compiler=(sh "$VETRA_ROOT/vetra/vdk/tools/vcmd/build_front.sh" "$compl" "$out/program" "$out/unit" "$src")
               (cd "$dir" && timeout 600 "${compiler[@]}") > "$out/log" 2>&1; status=$?
             else
@@ -211,7 +217,7 @@ jobs:
               [ -f "$src" ] || continue
               name=$(basename "$src" .vtra); expect=$(cat "$cases/$name.expect")
               read -r -a extra < "$cases/$name.flags"
-              if timeout 120 "$mvc" build -c "${extra[@]}" "$src" -o "$cases/$name.o" > "$cases/$name.log" 2>&1; then fail "mvc refusal $name: accepted";
+              if timeout 120 "$mvc" build "${extra[@]}" "$src" -o "$cases/$name.vbf" > "$cases/$name.log" 2>&1; then fail "mvc refusal $name: accepted";
               elif grep -qF -- "[$expect]" "$cases/$name.log"; then passed=$((passed + 1));
               else fail "mvc refusal $name: expected $expect"; head -3 "$cases/$name.log"; fi
             done
@@ -257,6 +263,12 @@ jobs:
           export TMPDIR="$RUNNER_TEMP/mvc"; mkdir -p "$TMPDIR"
           sh "$VETRA_ROOT/vetra/vdk/tools/vetrac/mvc/build_mvc.sh" "$VETRA_ROOT/bin/mvc"
 
+      - name: Build compl and the translation program (mvc writes containers; vtra_lower makes the programs)
+        run: |
+          export TMPDIR="$RUNNER_TEMP/lowering"; mkdir -p "$TMPDIR"
+          sh "$VETRA_ROOT/vetra/vdk/tools/vcmd/build_compl.sh" "$VETRA_ROOT/bin/compl"
+          sh "$VETRA_ROOT/vetra/vdk/tools/vetrac/translational/_from/build_lowering.sh" "$VETRA_ROOT/bin/vtra_lower" "$VETRA_ROOT/bin/compl"
+
       - name: Build the portable tests for ARM64 and RISC-V 64 and run them
         shell: bash
         env:
@@ -265,6 +277,7 @@ jobs:
           set +e
           set -u
           mvc="$VETRA_ROOT/bin/mvc"
+          lower="$VETRA_ROOT/bin/vtra_lower"
           tests="$VETRA_ROOT/tests/vdk/tools/mvc"
           [ -d "$tests/run" ] || { echo "::error title=no tests::the mvc tests are not in this checkout"; exit 1; }
           work=$(mktemp -d "$RUNNER_TEMP/cross.XXXXXX") || exit 1
@@ -301,7 +314,7 @@ jobs:
               src="$tests/run/$name.vtra"
               [ -f "$src" ] || { fail "$target $name: the test is missing"; continue; }
               read -r -a extra <<< "$(header flags "$src")"
-              if ! (cd "$tests/run" && timeout 300 "$mvc" build "--target=$target" "--ld=$linker" "${extra[@]}" "$src" -o "$work/$target.$name") > "$work/log" 2>&1; then
+              if ! (cd "$tests/run" && timeout 300 "$mvc" build "--target=$target" "${extra[@]}" "$src" -o "$work/$target.$name.vbf" && timeout 300 "$lower" build "$work/$target.$name.vbf" "--target=$target" "--ld=$linker" -o "$work/$target.$name") > "$work/log" 2>&1; then
                 fail "$target $name: does not build"; head -10 "$work/log"; continue
               fi
               execute "$target $name" "$work/$target.$name" "$src"
@@ -316,7 +329,7 @@ jobs:
               if ! clang "--target=$triple" "${cflags[@]}" "${units[@]}" -O1 -ffp-contract=off -ffreestanding -fno-pic -fno-stack-protector -Wall -c "$tests/run/fixtures/$name.c" -o "$work/$target.$name.c.o" > "$work/log" 2>&1; then
                 fail "$target $name: clang failed"; head -10 "$work/log"; continue
               fi
-              if ! timeout 300 "$mvc" build "--target=$target" "--ld=$linker" "${extra[@]}" "$src" "$work/$target.$name.c.o" -o "$work/$target.$name" > "$work/log" 2>&1; then
+              if ! { timeout 300 "$mvc" build "--target=$target" "${extra[@]}" "$src" -o "$work/$target.$name.vbf" && timeout 300 "$lower" build "$work/$target.$name.vbf" "--target=$target" "--ld=$linker" "$work/$target.$name.c.o" -o "$work/$target.$name"; } > "$work/log" 2>&1; then
                 fail "$target $name: does not build"; head -10 "$work/log"; continue
               fi
               execute "$target $name" "$work/$target.$name" "$src"

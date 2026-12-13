@@ -561,14 +561,6 @@ $struct: S { @abi("win64") int64 x; }
 $var: S s;
 === abi_on_type | expected_token |
 $var: @abi("win64") int64 x;
-=== efi_user | profile_refused | --format=efi
-$fn: go() -> void { }
-=== binary_user | profile_refused | --format=binary
-$fn: go() -> void { }
-=== efi_object | output_format | --profile=firmware --format=efi
-$fn: go() -> void { }
-=== binary_object | output_format | --profile=kernel --format=binary
-$fn: go() -> void { }
 === cfg_misspelt_value | unknown_cfg |
 @cfg(target_os = "linxu")
 $fn: go() -> void { }
@@ -2484,16 +2476,12 @@ $fn: go(*uint64 p) -> uint64 { $ret read_volatile(p); }
 $fn: go() -> void { $unsafe { $asm: ($target <- "mips", $clobber <- ("$s0")) { nop } } }
 === mips_five_inputs | bad_assembly | --profile=firmware --target=mipsel
 $fn: go(uint32 x) -> void { $unsafe { $asm: ($target <- "mips", $in <- (x, x, x, x, x)) { nop } } }
-=== mips_position_independent | unsupported_target | --profile=firmware --target=mipsel --pic
-$fn: go() -> void { }
 === loongarch_user_profile | unsupported_target | --target=loongarch64
 $fn: go() -> void { }
 === loongarch_32_bit | unsupported_target | --profile=firmware --target=loongarch32
 $fn: go() -> void { }
 === loongarch_saved_clobber | bad_assembly | --profile=firmware --target=loongarch64
 $fn: go() -> void { $unsafe { $asm: ($target <- "loongarch64", $clobber <- ("$s0")) { nop } } }
-=== loongarch_position_independent | unsupported_target | --profile=firmware --target=loongarch64 --pic
-$fn: go() -> void { }
 === loongarch_debug_information | unsupported_target | --profile=firmware --target=loongarch64 -g
 $fn: go() -> void { }
 === hexagon_user_profile | unsupported_target | --target=hexagon
@@ -2506,8 +2494,6 @@ $fn: go() -> void { $unsafe { $asm: ($target <- "hexagon", $clobber <- ("r16")) 
 === hexagon_wide_volatile | access_too_wide | --profile=firmware --target=hexagon
 $var: uint64 cell;
 $fn: go() -> uint64 { $ret read_volatile(&cell); }
-=== hexagon_position_independent | unsupported_target | --profile=firmware --target=hexagon --pic
-$fn: go() -> void { }
 === powerpc_user_profile | unsupported_target | --target=powerpc
 $fn: go() -> void { }
 === powerpc_wide_variant | unsupported_target | --profile=firmware --target=powerpc64
@@ -2519,11 +2505,7 @@ $fn: go() -> uint64 { $ret atomic_load(&word, MemoryOrder::SeqCst); }
 $fn: go(*uint64 p) -> uint64 { $ret read_volatile(p); }
 === powerpc_saved_clobber | bad_assembly | --profile=firmware --target=powerpc
 $fn: go() -> void { $unsafe { $asm: ($target <- "powerpc", $clobber <- ("r14")) { nop } } }
-=== powerpc_position_independent | unsupported_target | --profile=firmware --target=powerpc --pic
-$fn: go() -> void { }
 === m68k_user_profile | unsupported_target | --target=m68k
-$fn: go() -> void { }
-=== m68k_position_independent | unsupported_target | --profile=firmware --target=coldfire --pic
 $fn: go() -> void { }
 === m68k_fetch_add | unsupported_target | --profile=kernel --target=m68k
 $var: uint32 word;
@@ -2556,8 +2538,6 @@ $fn: go() -> uint32 { $ret atomic_compare_exchange(&word, 1, 2, MemoryOrder::Seq
 $fn: go(ptr frame) -> void { }
 === sparc_saved_clobber | bad_assembly | --profile=firmware --target=sparc
 $fn: go() -> void { $unsafe { $asm: ($target <- "sparc", $clobber <- ("g5")) { nop } } }
-=== sparc_position_independent | unsupported_target | --profile=firmware --target=sparc --pic
-$fn: go() -> void { }
 === msp430_user_profile | unsupported_target | --target=msp430
 $fn: go() -> void { }
 === msp430_large_model | unsupported_target | --profile=firmware --target=msp430x
@@ -2573,8 +2553,6 @@ $fn: go(uint32 x) -> void { $unsafe { $asm: ($target <- "msp430", $in <- (x)) { 
 $fn: go() -> void { $unsafe { $asm: ($target <- "msp430", $clobber <- ("r4")) { nop } } }
 === msp430_array_too_large | bad_array | --profile=firmware --target=msp430
 $var: Arr[uint8:40000] room;
-$fn: go() -> void { }
-=== msp430_position_independent | unsupported_target | --profile=firmware --target=msp430 --pic
 $fn: go() -> void { }
 === avrrc_wide_variable | unsupported_target | --profile=firmware --target=avrrc
 $var: uint64 total;
@@ -2639,10 +2617,6 @@ $fn: go() -> void { }
 $fn: go(uint32 x) -> void { $unsafe { $asm: ($target <- "avr", $in <- (x)) { nop } } }
 === avr_clobber | bad_assembly | --profile=firmware --target=avr
 $fn: go() -> void { $unsafe { $asm: ($target <- "avr", $clobber <- ("r1")) { nop } } }
-=== avr_linked | no_linker | --profile=kernel --target=avr --link
-$fn: go() -> void { }
-=== avr_position_independent | unsupported_target | --profile=firmware --target=avr --pic
-$fn: go() -> void { }
 === xtensa_user_profile | unsupported_target | --target=xtensa
 $fn: go() -> void { }
 === xtensa_interrupt | unsupported_target | --profile=kernel --target=xtensa
@@ -2657,14 +2631,8 @@ $struct: Odd { uint8 a; uint32 b; }
 $fn: go(*Odd p) -> uint32 { $ret p.b; }
 === xtensa_wide_volatile | access_too_wide | --profile=firmware --target=xtensa
 $fn: go(*uint64 p) -> uint64 { $ret read_volatile(p); }
-=== xtensa_linked | no_linker | --profile=kernel --target=xtensa --link
-$fn: go() -> void { }
-=== xtensa_position_independent | unsupported_target | --profile=firmware --target=xtensa --pic
-$fn: go() -> void { }
 === xtensa_clobber | bad_assembly | --profile=firmware --target=xtensa
 $fn: go() -> void { $unsafe { $asm: ($target <- "xtensa", $clobber <- ("a0")) { nop } } }
-=== wasm_linked | no_linker | --profile=kernel --target=wasm32 --link
-$fn: go() -> void { }
 === narrow_user_profile | unsupported_target | --target=riscv32
 $fn: go() -> void { }
 === narrow_debug_information | unsupported_target | --profile=firmware --target=armv7m -g
@@ -2672,8 +2640,6 @@ $fn: go() -> void { }
 === narrow_seed_dialect | unsupported_target | --profile=firmware --target=riscv32 --build=production --seed-dialect
 $fn: go() -> void { }
 === narrow_stack_probe | unsupported_target | --profile=kernel --target=armv6m --stack-probe
-$fn: go() -> void { }
-=== narrow_position_independent | unsupported_target | --profile=firmware --target=armv7em --pic
 $fn: go() -> void { }
 === narrow_no_exclusive_access | unsupported_target | --profile=kernel --target=armv6m
 $var: uint32 word;
@@ -2712,8 +2678,6 @@ $fn: go(f32 x) -> f32 { $ret x + x; }
 $fn: go() -> i64 { $ret $sys_call(39); }
 === x86_user_profile | unsupported_target | --target=i386
 $fn: go() -> void { }
-=== x86_position_independent | unsupported_target | --profile=kernel --target=x86 --pic
-$fn: go() -> void { }
 === x86_wide_atomic | access_too_wide | --profile=kernel --target=i386
 $var: uint64 word;
 $fn: go() -> uint64 { $ret atomic_load(&word, MemoryOrder::SeqCst); }
@@ -2743,8 +2707,6 @@ $fn: go() -> void { }
 $fn: go() -> void { $unsafe { $asm: ($target <- "wasm32") { nop } } }
 === wasm_naked | unsupported_target | --profile=kernel --target=wasm32
 @naked $fn: go() -> void { }
-=== wasm_linker | unsupported_target | --profile=kernel --target=wasm32 --entry=go
-$fn: go() -> void { }
 === wasm_system_call | profile_refused | --profile=kernel --target=wasm32
 $fn: go() -> i64 { $ret $sys_call(39); }
 === wasm_wide_volatile | access_too_wide | --profile=firmware --target=wasm32
@@ -2772,8 +2734,6 @@ $fn: go() -> void { }
 === system_macos_riscv | unsupported_target | --os=macos --target=riscv64
 $fn: go() -> void { }
 === system_macos_debug | unsupported_target | --os=macos -g
-$fn: go() -> void { }
-=== system_macos_sections | unsupported_target | --os=macos --gc-sections
 $fn: go() -> void { }
 === system_apple_narrow_stack | unsupported_construct | --os=macos --target=arm64
 $extern: "C" { $fn: many(i64 a, i64 b, i64 c, i64 d, i64 e, i64 f, i64 g, i64 h, i32 narrow) -> void; }

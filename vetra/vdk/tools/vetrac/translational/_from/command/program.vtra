@@ -9,6 +9,8 @@ $fn: trl_usage() -> void {
     out_str(2, "lowered: llvm (textual module), c and cpp (source with --tree), java (one class file), rust (MIR dump), go (one source file of package main)\n");
     out_str(2, "reverse: vtra_lower emit-c <module.vbf> -o <unit.c>\n");
     out_str(2, "         vtra_lower emit-asm <module.vbf> --target <isa> [--chip <name>] -o <unit.s>\n");
+    out_str(2, "         vtra_lower assemble <file.s> --target <isa> [--flags=N] -o <file.o>\n");
+    out_str(2, "         vtra_lower build <module.vbf> -o <program> [--target <isa>] [--chip <name>] [-S | -c] [--as=<tool>] [--ld=<tool>] [--pic] [--format=efi|binary|esp] [-T <script>] [--entry=<symbol>] [<object.o> ...]\n");
 }
 $fn: trl_language(ptr s) -> int64 {
     $var: int64 n <- str_len(s);
@@ -22,6 +24,8 @@ $fn: trl_run(int64 argc, ptr argv) -> int64 {
     $if (argc < 3) { trl_usage(); $ret 2; }
     $if (name_is(load_i64(argv + 8) as ptr, str_len(load_i64(argv + 8) as ptr), "emit-c")) { $ret trl_emit_c(argc, argv); }
     $if (name_is(load_i64(argv + 8) as ptr, str_len(load_i64(argv + 8) as ptr), "emit-asm")) { $ret trl_emit_asm(argc, argv); }
+    $if (name_is(load_i64(argv + 8) as ptr, str_len(load_i64(argv + 8) as ptr), "build")) { $ret trl_build(argc, argv); }
+    $if (name_is(load_i64(argv + 8) as ptr, str_len(load_i64(argv + 8) as ptr), "assemble")) { $ret trl_assemble(argc, argv); }
     $var: ptr tl <- $sys_mmap(TL_SIZE) as ptr;
     trl_compiler_new(tl);
     $var: ptr cx <- rd(tl, TL_CX) as ptr;

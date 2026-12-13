@@ -10,7 +10,30 @@ $fn: emit_assembly(ptr cx) -> ptr {
     $else $if (target == TARGET_POWERPC) { ppc_emit(cx); }
     $else $if (target == TARGET_RISCV64) { rv_emit(cx); }
     $else $if (target == TARGET_RISCV32) { r32_emit(cx); }
-    $else { die("error[moved_to_vbf_asm]: mvc targets x86_64, arm64, powerpc, and riscv only; emit VBF (--emit-vbf) and use 'vtra_lower emit-asm' for this chip"); }
+    $else $if (target == TARGET_THUMB) { th_emit(cx); }
+    $else $if (target == TARGET_XTENSA) { xt_emit(cx); }
+    $else $if (target == TARGET_AVR) { avr_emit(cx); }
+    $else $if (target == TARGET_X86) { i3_emit(cx); }
+    $else $if (target == TARGET_MSP430) { msp_emit(cx); }
+    $else $if (target == TARGET_MIPS) { mips_emit(cx); }
+    $else $if (target == TARGET_LOONGARCH64) { la_emit(cx); }
+    $else $if (target == TARGET_HEXAGON) { hx_emit(cx); }
+    $else $if (target == TARGET_SPARC) { sp_emit(cx); }
+    $else $if (target == TARGET_M68K) { m68_emit(cx); }
+    $else $if (target == TARGET_8051) { x5_emit(cx); }
+    $else $if (target == TARGET_STM8) { s8_emit(cx); }
+    $else $if (target == TARGET_PIC10) { p10_emit(cx); }
+    $else $if (target == TARGET_PIC16) { p16_emit(cx); }
+    $else $if (target == TARGET_PIC18) { p18_emit(cx); }
+    $else $if (target == TARGET_PIC24) { p24_emit(cx); }
+    $else $if (target == TARGET_C2000) { c2_emit(cx); }
+    $else $if (target == TARGET_SH4) { sh_emit(cx); }
+    $else $if (target == TARGET_RX) { rx_emit(cx); }
+    $else $if (target == TARGET_TRICORE) { tc_emit(cx); }
+    $else $if (target == TARGET_ARC) { arc_emit(cx); }
+    $else $if (target == TARGET_PRU) { pru_emit(cx); }
+    $else $if (target == TARGET_MAXQ) { maxq_emit(cx); }
+    $else { die("this build has no back end for the requested target"); }
     thread_limit_word(cx);
     debug_finish(cx);
     $ret rdp(cx, X_OUT);
@@ -200,6 +223,38 @@ $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
         add_word(cx, l, object);
         add_word(cx, l, source);
         $ret run_tool(cx, l, "assembling");
+    }
+    # pbc's own assembler writes the object unless an assembler was named
+    $var: ptr named <- rdp(cf, CF_ASSEMBLER);
+    $if (str_eq(named, "/usr/bin/as")) {
+        $var: int64 isa <- 0;
+        $var: int64 flags <- 0;
+        $if (target == TARGET_X86_64) { isa <- GI_X86_64; }
+        $else $if (target == TARGET_ARM64) { isa <- GI_ARM64; }
+        $else $if (target == TARGET_RISCV64) {
+            isa <- GI_RISCV64;
+            # the compressed instructions are in the architecture of the object unless a chip names another
+            flags <- 1;
+            $if (rd(cx, X_FLOAT) != 0) { flags <- 5; }
+        }
+        $else $if (target == TARGET_RISCV32) {
+            isa <- GI_RISCV32;
+            flags <- 1;
+            $if (rv_lacks(cx, RV_EMBEDDED)) { flags <- 9; }
+            $else $if (rv_float_bytes(cx) == 8) { flags <- 5; }
+            $else $if (rv_float_bytes(cx) == 4) { flags <- 3; }
+        }
+        # a chip names its own architecture: the compressed instructions are used when its letters have c
+        $if ((isa == GI_RISCV32 || isa == GI_RISCV64) && rdp(cx, X_ASSEMBLER_CPU) as int64 != 0) {
+            $var: ptr cpu <- rdp(cx, X_ASSEMBLER_CPU);
+            $var: int64 at <- 0;
+            $while (byte_at(cpu, at) != 0 && byte_at(cpu, at) != 61) { at <- at + 1; }
+            $if (byte_at(cpu, at) == 61) { at <- at + 5; }
+            $var: bool has_c <- false;
+            $while (byte_at(cpu, at) != 0 && byte_at(cpu, at) != 95) { $if (byte_at(cpu, at) == 99) { has_c <- true; } at <- at + 1; }
+            $if (!has_c) { flags <- flags - 1; }
+        }
+        $if (isa != 0) { $ret ga_assemble_with(cx, isa, flags, source, object); }
     }
     $if (target == TARGET_X86_64) {
         $var: ptr l <- command_list(cx, rdp(cf, CF_ASSEMBLER));

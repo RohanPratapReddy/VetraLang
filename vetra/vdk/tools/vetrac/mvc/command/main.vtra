@@ -1,17 +1,14 @@
 # [$sync]: [$all]
 $lang: 6;
-# mvc: the command line. "mvc build" writes assembly, an object or a linked program; "mvc run" builds a Linux program in scratch and runs it.
+# mvc: the command line. "mvc build" checks the program and writes its VBF container; pbc makes everything else from it.
 
 $fn: usage(int64 fd) -> void {
     put_str(fd, "mvc: minimal compiler and executor for firmware, operating system kernels and system software\n");
-    put_str(fd, "  mvc build [options] file.vtra [more.o ...]\n");
-    put_str(fd, "  mvc run [options] file.vtra [-- arguments ...]\n");
-    put_str(fd, "  mvc nano-debug [--static] [options] file.vtra [-- arguments ...]\n");
-    put_str(fd, "      findings: named vulnerability and denial of service patterns, heuristic hidden triggers (any profile);\n");
-    put_str(fd, "      then, for a user program for this host, a run that reports time, system calls, shared data, heap and the last events\n");
+    put_str(fd, "  mvc build [options] file.vtra      writes file.vbf, the VBF container; pbc (vtra_lower) makes assembly, objects and programs from it\n");
+    put_str(fd, "  mvc nano-debug [options] file.vtra  the static findings: named vulnerability and denial of service patterns, hidden triggers\n");
     put_str(fd, "options:\n");
+    put_str(fd, "  --emit-vbf | --emit-dcvbf  the container, or its recovery form (the default)\n");
     put_str(fd, "  -o FILE                 output file\n");
-    put_str(fd, "  -S | -c | --link | --emit-vbf  write assembly | an object | a linked program | a 64-bit VBF container\n");
     put_str(fd, "  --profile=NAME          firmware, kernel or user (default user)\n");
     put_str(fd, "  --target=NAME           x86_64 (default), arm64 (aarch64), powerpc, riscv64, riscv32\n");
     put_str(fd, "                          (other MCU/MPU/DSP targets: use --emit-vbf with 'vtra_lower emit-asm')\n");
@@ -19,7 +16,6 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "                          start up code and the linker script; firmware profile unless --profile says kernel\n");
     put_str(fd, "  --chip-folder=DIR       a folder of your own chip descriptions, searched first\n");
     put_str(fd, "  --chip-set=KEY=VALUE    replaces one setting of the description\n");
-    put_str(fd, "  --startup-out=FILE  --script-out=FILE   also writes the start up code, the linker script of the chip\n");
     put_str(fd, "  --os=NAME               the system of a user program: linux (default), freebsd, netbsd (static programs on x86_64, and\n");
     put_str(fd, "                          freebsd on arm64 and riscv64 with --ld); openbsd, netbsd on arm64 and macos: objects, linked\n");
     put_str(fd, "                          there; windows: programs on x86_64 (kernel32), objects on arm64\n");
@@ -38,16 +34,8 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  --checks=on|off         overflow, shift and index checks (default on; off in production only)\n");
     put_str(fd, "  --float=off|scalar      floating point (default off; user profile only); scalar operations, never vector instructions\n");
     put_str(fd, "  --red-zone=off          the x86_64 red zone is never used, so no other value exists\n");
-    put_str(fd, "  --code-model=low|high   firmware and kernel images linked without a script: at 1 MiB or in the highest 2 GiB\n");
-    put_str(fd, "  --pic                   link a position independent image\n");
-    put_str(fd, "  --format=elf|efi|binary firmware and kernel images: ELF, a PE32+ UEFI application, or the bytes alone (needs -T)\n");
-    put_str(fd, "  --format=esp            with --chip of an ESP32 family chip or the ESP8266: the image its ROM boot loader reads; for\n");
-    put_str(fd, "                          the descriptions ending -flash, the application image of the maker's second stage boot loader;\n");
-    put_str(fd, "                          flash settings: --chip-set=image.esp.mode=, .speed=, .size=, .digest=\n");
     put_str(fd, "  --bypass=refuse|permit  bypass tags (default refuse; permit in production only)\n");
     put_str(fd, "  --sync=honor|refuse     sync tags (default honor)\n");
-    put_str(fd, "  -T SCRIPT  --entry=SYM  linker script and entry symbol\n");
-    put_str(fd, "  --gc-sections           a section for each function and variable; the link drops the unused ones\n");
     put_str(fd, "  --stack-probe           probe large frames in firmware and kernel code too (user programs always do)\n");
     put_str(fd, "  --thread-stack-limit    firmware and kernel builds (not wasm32):the stack test reads the limit of the running thread from\n");
     put_str(fd, "                          the word mvc_stack_limit, which the program sets at every switch (library/rtos/stack_limit)\n");
@@ -59,8 +47,6 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "                          code only (a build that writes CONTROL or uses the second core libraries is refused; else it traps)\n");
     put_str(fd, "  -g                      debug information: line table and functions (DWARF); the code does not change\n");
     put_str(fd, "  --library=DIR           library root\n");
-    put_str(fd, "  --as=PATH --ld=PATH --clang=PATH\n");
-    put_str(fd, "  --ld=mvc                mvc's own linker (Arm, AArch64, RISC-V, LoongArch64, x86, MIPS, PowerPC, SPARC, Hexagon, MSP430, AVR, Xtensa, m68k): needs -T or --chip; unverified\n");
 }
 $fn: command_error(ptr what, ptr word) -> void {
     put_str(2, "mvc: ");
@@ -80,6 +66,13 @@ $fn: ends_with(ptr s, ptr suffix) -> bool {
     $var: int64 m <- str_len(suffix);
     $ret n >= m && str_eq(s + n - m, suffix);
 }
+# an option of the old assembly, object and link output, which pbc has taken over
+$fn: moved_option(ptr w) -> bool {
+    $if (str_eq(w, "-S") || str_eq(w, "-c") || str_eq(w, "--link") || str_eq(w, "-T") || str_eq(w, "--pic") || str_eq(w, "--gc-sections")) { $ret true; }
+    $if (starts_with(w, "--code-model=") || starts_with(w, "--format=") || starts_with(w, "--entry=") || starts_with(w, "--as=")) { $ret true; }
+    $if (starts_with(w, "--ld=") || starts_with(w, "--clang=") || starts_with(w, "--startup-out=") || starts_with(w, "--script-out=")) { $ret true; }
+    $ret false;
+}
 $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) -> void {
     $var: int64 i <- 2;
     $var: int64 kind <- 0;
@@ -87,27 +80,20 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $var: ptr w <- rdp(argv, i * 8);
         i <- i + 1;
         $if (str_eq(w, "--")) {
-            $if (!executing) { command_error("only mvc run passes arguments to a program", w); }
-            $while (i < argc) { list_push(cx, rdp(cf, CF_ARGUMENTS), rd(argv, i * 8)); i <- i + 1; }
+            command_error("error[moved_to_pbc]: mvc runs no program; build with vtra_lower and run the result", w);
         } $else $if (str_eq(w, "-o")) {
             $if (i >= argc) { command_error("a file name must follow", w); }
             wrp(cf, CF_OUTPUT, rdp(argv, i * 8));
             i <- i + 1;
-        } $else $if (str_eq(w, "-T")) {
-            $if (i >= argc) { command_error("a linker script must follow", w); }
-            wrp(cf, CF_SCRIPT, rdp(argv, i * 8));
-            i <- i + 1;
-        } $else $if (str_eq(w, "-S")) { kind <- OUTPUT_ASSEMBLY; }
-        $else $if (str_eq(w, "-c")) { kind <- OUTPUT_OBJECT; }
-        $else $if (str_eq(w, "--link")) { kind <- OUTPUT_PROGRAM; }
+        } $else $if (moved_option(w)) {
+            command_error("error[moved_to_pbc]: mvc writes a VBF container only; assembly, objects, images and linking are pbc (vtra_lower emit-asm, assemble, build). Not an option of mvc", w);
+        }
         $else $if (value_of(w, "--chip=") as int64 != 0) {
             $if (rdp(cx, X_CHIP_NAME) as int64 != 0) { command_error("one chip is named", w); }
             wrp(cx, X_CHIP_NAME, value_of(w, "--chip="));
         }
         $else $if (value_of(w, "--chip-folder=") as int64 != 0) { wrp(cx, X_CHIP_FOLDER, value_of(w, "--chip-folder=")); }
         $else $if (value_of(w, "--chip-set=") as int64 != 0) { list_push(cx, rdp(cx, X_CHIP_SETS), value_of(w, "--chip-set=") as int64); }
-        $else $if (value_of(w, "--startup-out=") as int64 != 0) { wrp(cx, X_STARTUP_OUT, value_of(w, "--startup-out=")); }
-        $else $if (value_of(w, "--script-out=") as int64 != 0) { wrp(cx, X_SCRIPT_OUT, value_of(w, "--script-out=")); }
         $else $if (str_eq(w, "--seed-dialect")) { wr(cx, X_SEED, 1); wr(cx, X_CHECKS, 0); }
         $else $if (str_eq(w, "--unmarked-sources=compl")) { wr(cx, X_UNMARKED, 1); }
         $else $if (str_eq(w, "--profile=firmware")) { wr(cx, X_PROFILE, PROFILE_FIRMWARE); }
@@ -120,6 +106,7 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--target=riscv32")) { wr(cx, X_TARGET, TARGET_RISCV32); }
         $else $if (str_eq(w, "--rv32-float=single")) { wr(cx, X_RV_FLOAT_OPTION, RV_FLOAT_SINGLE); }
         $else $if (str_eq(w, "--rv32-float=double")) { wr(cx, X_RV_FLOAT_OPTION, RV_FLOAT_DOUBLE); }
+        $else $if (value_of(w, "--target=") as int64 != 0 && target_by_name(cx, value_of(w, "--target=")) > 0) { wr(cx, X_TARGET, target_by_name(cx, value_of(w, "--target="))); }
         $else $if (value_of(w, "--target=") as int64 != 0) {
             put_str(2, w);
             put_str(2, "\n");
@@ -139,19 +126,11 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--float=off")) { wr(cx, X_FLOAT, 0); }
         $else $if (str_eq(w, "--red-zone=off")) { }
         $else $if (str_eq(w, "--red-zone=on")) { command_error("mvc has no code that uses the red zone", w); }
-        $else $if (str_eq(w, "--code-model=low")) { wr(cf, CF_MODEL, MODEL_LOW); }
-        $else $if (str_eq(w, "--code-model=high")) { wr(cf, CF_MODEL, MODEL_HIGH); }
-        $else $if (str_eq(w, "--pic")) { wr(cf, CF_PIC, 1); }
-        $else $if (str_eq(w, "--gc-sections")) { wr(cx, X_SECTIONS, 1); }
         $else $if (str_eq(w, "--stack-probe")) { wr(cx, X_PROBE, 1); }
         $else $if (str_eq(w, "--thread-stack-limit")) { wr(cx, X_THREAD_LIMIT, 1); }
         $else $if (str_eq(w, "--thread-stack-limit=core")) { wr(cx, X_THREAD_LIMIT, THREAD_LIMIT_CORE); }
         $else $if (str_eq(w, "--armv6m-masked-atomics")) { wr(cx, X_MASKED_ATOMICS, 1); }
         $else $if (str_eq(w, "-g")) { wr(cx, X_DEBUG, 1); }
-        $else $if (str_eq(w, "--format=elf")) { wr(cf, CF_FORMAT, 0); }
-        $else $if (str_eq(w, "--format=efi")) { wr(cf, CF_FORMAT, FORMAT_EFI); }
-        $else $if (str_eq(w, "--format=binary")) { wr(cf, CF_FORMAT, FORMAT_BINARY); }
-        $else $if (str_eq(w, "--format=esp")) { wr(cf, CF_FORMAT, FORMAT_ESP); }
         $else $if (str_eq(w, "--checks=on")) { wr(cx, X_CHECKS, 1); }
         $else $if (str_eq(w, "--checks=off")) { wr(cx, X_CHECKS, 0); }
         $else $if (str_eq(w, "--build=development")) { wr(cx, X_BUILD, BUILD_DEVELOPMENT); }
@@ -169,25 +148,25 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--bypass=permit")) { wr(cx, X_BYPASS_GATE, 1); }
         $else $if (str_eq(w, "--sync=honor")) { wr(cx, X_SYNC_GATE, 1); }
         $else $if (str_eq(w, "--sync=refuse")) { wr(cx, X_SYNC_GATE, 0); }
-        $else $if (value_of(w, "--entry=") as int64 != 0) { wrp(cf, CF_ENTRY, value_of(w, "--entry=")); }
         $else $if (value_of(w, "--library=") as int64 != 0) { wrp(cx, X_LIBRARY, value_of(w, "--library=")); }
         $else $if (value_of(w, "--lib-path=") as int64 != 0) { list_push(cx, rdp(cx, X_LIB_PATHS), value_of(w, "--lib-path=") as int64); }
         $else $if (str_eq(w, "--symlink-policy=realpath")) { wr(cx, X_SYMPOL, 0); }
         $else $if (str_eq(w, "--symlink-policy=logical")) { wr(cx, X_SYMPOL, 1); }
         $else $if (str_eq(w, "--symlink-policy=refuse")) { wr(cx, X_SYMPOL, 2); }
         $else $if (starts_with(w, "--symlink-policy=")) { command_error("--symlink-policy takes realpath, logical, or refuse", w); }
-        $else $if (value_of(w, "--as=") as int64 != 0) { wrp(cf, CF_ASSEMBLER, value_of(w, "--as=")); }
-        $else $if (value_of(w, "--ld=") as int64 != 0) { wrp(cf, CF_LINKER, value_of(w, "--ld=")); }
-        $else $if (value_of(w, "--clang=") as int64 != 0) { wrp(cf, CF_CLANG, value_of(w, "--clang=")); }
-        $else $if (value_of(w, "--compl=") as int64 != 0) { wrp(cf, CF_COMPL, value_of(w, "--compl=")); }
+        $else $if (str_eq(w, "--emit-dcvbf")) { wr(cf, CF_RECOVERY, 1); kind <- OUTPUT_VBF; }
+        $else $if (value_of(w, "--startup-text=") as int64 != 0) { wrp(cf, CF_STARTUP_TEXT, value_of(w, "--startup-text=")); }
+        $else $if (value_of(w, "--script-text=") as int64 != 0) { wrp(cf, CF_SCRIPT_TEXT, value_of(w, "--script-text=")); }
+        $else $if (value_of(w, "--compl=") as int64 != 0) { command_error("mvc writes its container itself and starts no other compiler; --compl is gone", w); }
         $else $if (str_eq(w, "--emit-vbf")) { kind <- OUTPUT_VBF; }
         $else $if (starts_with(w, "-")) { command_error("unknown option", w); }
-        $else $if (ends_with(w, ".o") || ends_with(w, ".a")) { list_push(cx, rdp(cf, CF_OBJECTS), w as int64); }
+        $else $if (ends_with(w, ".o") || ends_with(w, ".a")) { command_error("error[moved_to_pbc]: mvc links nothing; objects are joined by pbc", w); }
         $else {
             $if (rd(cf, CF_INPUT) != 0) { command_error("one source file is built at a time (others are named with $import)", w); }
             wrp(cf, CF_INPUT, w);
         }
     }
+    $if (kind == 0) { kind <- OUTPUT_VBF; }
     wr(cf, CF_KIND, kind);
     # what was written on the command line, which a chip must not contradict or replace
     i <- 2;
@@ -200,69 +179,15 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
     $if (chip_given(cx)) { check_chip(cx, cf); }
     check_rv_float(cx);
     $if (rd(cx, X_FLOAT) != 0 && rd(cx, X_PROFILE) != PROFILE_USER) { die("error[profile_refused]: --float=scalar is accepted in the user profile only; firmware and kernel programs have no floating point"); }
-    $if (rd(cf, CF_MODEL) != 0 && rd(cx, X_PROFILE) == PROFILE_USER) { command_error("a code model places firmware and kernel images; a user program has none to choose", "--code-model"); }
-    $if (rd(cf, CF_MODEL) != 0 && rd(cf, CF_PIC) != 0) { command_error("a position independent image has no fixed place", "--code-model with --pic"); }
-    check_format(cx, cf);
     check_narrow(cx);
     check_thread_limit(cx);
     check_masked_atomics(cx);
-    $if (rd(cx, X_TARGET) == TARGET_THUMB && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: Cortex-M code of mvc holds absolute addresses"); }
-    $if (wasm_objects(cx) && (rd(cf, CF_PIC) != 0 || rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0 || rd(cx, X_SECTIONS) != 0)) {
-        die("error[unsupported_target]: wasm32 builds relocatable objects (each function and variable already in its own section); --pic, --gc-sections, -T and --entry belong to the WebAssembly linker, which this host does not have");
-    }
-    $if (rd(cx, X_TARGET) == TARGET_XTENSA && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: Xtensa code of mvc holds absolute addresses in its literals"); }
-    $if (rd(cx, X_TARGET) == TARGET_AVR && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: AVR code of mvc holds absolute addresses"); }
-    $if (rd(cx, X_TARGET) == TARGET_X86 && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: 32 bit x86 code of mvc holds absolute addresses"); }
-    $if (rd(cx, X_TARGET) == TARGET_MSP430 && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: MSP430 code of mvc holds absolute addresses"); }
-    $if (rd(cx, X_TARGET) == TARGET_MIPS && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: MIPS code of mvc holds absolute addresses"); }
-    $if (rd(cx, X_TARGET) == TARGET_LOONGARCH64 && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: position independent LoongArch images are not built"); }
-    $if (rd(cx, X_TARGET) == TARGET_HEXAGON && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: Hexagon code of mvc holds absolute addresses"); }
-    $if (rd(cx, X_TARGET) == TARGET_POWERPC && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: PowerPC code of mvc holds absolute addresses"); }
-    $if (rd(cx, X_TARGET) == TARGET_SPARC && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: SPARC code of mvc holds absolute addresses"); }
-    $if (rd(cx, X_TARGET) == TARGET_M68K && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: m68k code of mvc holds absolute addresses"); }
-    $if (rd(cx, X_TARGET) == TARGET_8051 && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: 8051 code of mvc holds absolute addresses"); }
-    $if (rd(cx, X_TARGET) == TARGET_8051 && rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: mvc's linker, which alone links the 8051, keeps every section"); }
-    $if (rd(cx, X_TARGET) == TARGET_STM8 && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: STM8 code of mvc holds absolute addresses"); }
-    $if (rd(cx, X_TARGET) == TARGET_STM8 && rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: mvc's linker, which alone links the STM8, keeps every section"); }
-    $if (rd(cx, X_TARGET) == TARGET_PIC10 && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: PIC10 code of mvc holds absolute addresses"); }
-    $if (rd(cx, X_TARGET) == TARGET_PIC10 && rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: mvc's linker, which alone links the PIC10, keeps every section"); }
-    $if (rd(cx, X_TARGET) == TARGET_PIC16 && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: PIC16 code of mvc holds absolute addresses"); }
-    $if (rd(cx, X_TARGET) == TARGET_PIC16 && rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: mvc's linker, which alone links the PIC16, keeps every section"); }
-    $if (rd(cx, X_TARGET) == TARGET_PIC18 && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: PIC18 code of mvc holds absolute addresses"); }
-    $if (rd(cx, X_TARGET) == TARGET_PIC18 && rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: mvc's linker, which alone links the PIC18, keeps every section"); }
-    $if (rd(cx, X_TARGET) == TARGET_PIC24 && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: PIC24 code of mvc holds absolute addresses"); }
-    $if (rd(cx, X_TARGET) == TARGET_PIC24 && rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: mvc's linker, which alone links the PIC24, keeps every section"); }
-    $if (rd(cx, X_TARGET) == TARGET_C2000 && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: C2000 code of mvc holds absolute addresses"); }
-    $if (rd(cx, X_TARGET) == TARGET_C2000 && rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: mvc's linker, which alone links the C2000, keeps every section"); }
-    $if (rd(cx, X_TARGET) == TARGET_SH4 && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: SH-4 code of mvc holds absolute addresses"); }
-    $if (rd(cx, X_TARGET) == TARGET_SH4 && rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: mvc's linker, which alone links the SH-4, keeps every section"); }
-    $if (rd(cx, X_TARGET) == TARGET_RX && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: RX code of mvc holds absolute addresses"); }
-    $if (rd(cx, X_TARGET) == TARGET_RX && rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: mvc's linker, which alone links the RX, keeps every section"); }
-    $if (rd(cx, X_TARGET) == TARGET_TRICORE && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: TriCore code of mvc holds absolute addresses"); }
-    $if (rd(cx, X_TARGET) == TARGET_TRICORE && rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: mvc's linker, which alone links TriCore, keeps every section"); }
-    $if (rd(cx, X_TARGET) == TARGET_ARC && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: ARC code of mvc holds absolute addresses"); }
-    $if (rd(cx, X_TARGET) == TARGET_ARC && rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: mvc's linker, which alone links ARC, keeps every section"); }
-    $if (rd(cx, X_TARGET) == TARGET_PRU && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: PRU code of mvc holds absolute addresses"); }
-    $if (rd(cx, X_TARGET) == TARGET_PRU && rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: mvc's linker, which alone links PRU, keeps every section"); }
-    $if (rd(cx, X_TARGET) == TARGET_MAXQ && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: MAXQ code of mvc holds absolute addresses"); }
-    $if (rd(cx, X_TARGET) == TARGET_MAXQ && rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: mvc's linker, which alone links MAXQ, keeps every section"); }
-    # with a chip or --ld=mvc, mvc links these processors
-    $if ((wasm_objects(cx) || ((rd(cx, X_TARGET) == TARGET_XTENSA || rd(cx, X_TARGET) == TARGET_AVR) && !chip_given(cx) && !(rd(cf, CF_LINKER) != 0 && str_eq(rdp(cf, CF_LINKER), "mvc")))) && (kind == OUTPUT_PROGRAM || rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0 || list_len(rdp(cf, CF_OBJECTS)) != 0)) {
-        die("error[no_linker]: mvc links nothing for this target: build an object (-c) or assembly (-S) and link it with the tools of the processor");
-    }
     check_system(cx, cf);
     check_build(cx);
 }
-# a chip runs firmware or kernel code; mvc writes the entry of an image of a chip, and its script unless -T gives another
+# a chip runs firmware or kernel code; its start up code and script are written by pbc
 $fn: check_chip(ptr cx, ptr cf) -> void {
     $if (rd(cx, X_PROFILE) == PROFILE_USER) { die("error[chip_conflict]: a chip runs firmware or kernel code (--profile=firmware or kernel)"); }
-    $if (!chip_starts(cx)) {
-        $if (rdp(cx, X_STARTUP_OUT) as int64 != 0 || rdp(cx, X_SCRIPT_OUT) as int64 != 0) { die("error[chip_conflict]: the description of this chip says startup: none, so there is no start up code and no script to write"); }
-        $ret;
-    }
-    $if (rd(cf, CF_ENTRY) != 0) { die("error[chip_entry]: the entry of an image of a chip is the reset code mvc writes, which calls main: no --entry"); }
-    # --format=binary: the script of the chip places the image
-    $if (rd(cf, CF_KIND) == 0 && rd(cf, CF_FORMAT) == FORMAT_BINARY) { wr(cf, CF_KIND, OUTPUT_PROGRAM); }
 }
 # --os names the system of a user program; what mvc cannot write for that system is refused by name
 $fn: check_system(ptr cx, ptr cf) -> void {
@@ -272,16 +197,7 @@ $fn: check_system(ptr cx, ptr cf) -> void {
     $if (rd(cx, X_SEED) != 0) { die("error[unsupported_target]: the seed dialect is not accepted for another system"); }
     $if (!elf_objects(cx)) {
         $if (rd(cx, X_TARGET) == TARGET_RISCV64) { die("error[unsupported_target]: macos and windows are built for x86_64 and arm64"); }
-        $if (rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: a section for each function is written for ELF objects only"); }
         $if (rd(cx, X_DEBUG) != 0) { die("error[unsupported_target]: -g: debug information is written for ELF objects only"); }
-        $if (rd(cf, CF_PIC) != 0 || rd(cf, CF_FORMAT) != 0) { die("error[unsupported_target]: --pic and --format are about ELF images, not programs of macOS or Windows"); }
-    }
-    $if (system_linked(cx)) {
-        $if (system_windows(cx) && (rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0)) { die("error[no_linker]: the entry and the layout of a Windows program are the compiler's: no -T and no --entry"); }
-        $ret;
-    }
-    $if (rd(cf, CF_KIND) == OUTPUT_PROGRAM || rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0 || list_len(rdp(cf, CF_OBJECTS)) != 0) {
-        die("error[no_linker]: programs of this system are linked there, with its start files and libraries: build an object (-c) or assembly (-S)");
     }
 }
 # what a development program of another system carries beyond the trap reports, and what is missing, is said at every build
@@ -433,48 +349,12 @@ $fn: check_build(ptr cx) -> void {
     $if (rd(cx, X_SEED) != 0) { put_str(2, "; strict conversions (seed dialect)"); }
     put_str(2, "\n");
 }
-# --format=efi and --format=binary make linked firmware or kernel images; what each cannot take is refused
-$fn: check_format(ptr cx, ptr cf) -> void {
-    $var: int64 format <- rd(cf, CF_FORMAT);
-    $if (format == 0) { $ret; }
-    $if (rd(cx, X_PROFILE) == PROFILE_USER) { die("error[profile_refused]: --format=efi and --format=binary make firmware and kernel images, not user programs"); }
-    $if (rd(cf, CF_KIND) == OUTPUT_ASSEMBLY || rd(cf, CF_KIND) == OUTPUT_OBJECT) { die("error[output_format]: --format names a linked image; it cannot go with -S or -c"); }
-    $if (rd(cf, CF_PIC) != 0 || rd(cf, CF_MODEL) != 0) { die("error[output_format]: --pic and --code-model belong to ELF images"); }
-    wr(cf, CF_KIND, OUTPUT_PROGRAM);
-    $if (format == FORMAT_ESP) {
-        $if (!chip_given(cx) || rdp(cx, X_CHIP) as int64 == 0 || chip_setting(cx, "image.esp") as int64 == 0) { die("error[output_format]: --format=esp goes with --chip of an ESP32 family chip whose description gives image.esp"); }
-        esp_settings(cx);
-        $ret;
-    }
-    $if (chip_flash(cx)) { die("error[output_format]: a chip with code in flash links to ELF or, with --format=esp, to the application image of the maker's boot loader"); }
-    $if (format == FORMAT_BINARY) {
-        $if (rd(cf, CF_SCRIPT) == 0 && !chip_given(cx)) { die("error[output_format]: a flat binary is placed by a linker script (-T), which also puts the entry first"); }
-        $if (rd(cx, X_SECTIONS) != 0 && rd(cx, X_TARGET) != TARGET_X86_64) { die("error[output_format]: --gc-sections with --format=binary needs the host objcopy, which reads x86_64 images only"); }
-        $ret;
-    }
-    $if (rd(cx, X_TARGET) != TARGET_X86_64) { die("error[output_format]: .efi images are written for x86_64 only"); }
-    $if (rd(cf, CF_SCRIPT) != 0) { die("error[output_format]: an .efi image takes no linker script; the PE layout is the linker's"); }
-    # objects built by other compilers may use relocations that the PE emulation resolves wrongly
-    $if (list_len(rdp(cf, CF_OBJECTS)) != 0) { die("error[output_format]: an .efi image is linked from the mvc unit alone"); }
-    $if (rd(cf, CF_ENTRY) == 0) { wrp(cf, CF_ENTRY, "efi_main"); }
-}
-# the firmware calls the entry in the Microsoft x64 convention
-$fn: check_efi_entry(ptr cx, ptr cf) -> void {
-    $var: ptr g <- global_find(cx, sym_of(cx, rdp(cf, CF_ENTRY)));
-    $if (g as int64 == 0 || rd(g, G_KIND) != GK_FN || rd(rdp(g, G_DECL), N_D) == 0 || rd(rdp(g, G_TYPE), TY_ABI) == 0) {
-        die("error[bad_entry]: the entry of an .efi image (efi_main, or --entry=NAME) is a function of the program marked @abi(\"win64\")");
-    }
-}
 $fn: initialise(ptr cx, ptr cf) -> void {
     wr(cx, X_PROFILE, PROFILE_USER);
     wr(cx, X_TARGET, TARGET_X86_64);
     wr(cx, X_CHECKS, 1);
     wr(cx, X_SYNC_GATE, 1);
     wrp(cx, X_LIBRARY, library_root());
-    wrp(cf, CF_ASSEMBLER, "/usr/bin/as");
-    wrp(cf, CF_CLANG, "/usr/bin/clang");
-    wrp(cf, CF_OBJECTS, list_new(cx));
-    wrp(cf, CF_ARGUMENTS, list_new(cx));
     wrp(cx, X_CHIP_SETS, list_new(cx));
 }
 $fn: has_body_of(ptr cx, ptr name) -> bool {
@@ -612,42 +492,14 @@ $fn: compile(ptr cx, ptr cf) -> ptr {
     narrow_prune(cx);
     $if (rd(cx, X_REFERENCES) != 0) { borrow_check(cx); }
     # nothing can be added to a program linked from this unit alone, so only there is an unnamed declaration proven dead
-    finding_declarations(cx, rd(cf, CF_KIND) == OUTPUT_PROGRAM && list_len(rdp(cf, CF_OBJECTS)) == 0 && rd(cf, CF_SCRIPT) == 0 && !chip_given(cx));
+    finding_declarations(cx, rd(cx, X_PROFILE) == PROFILE_USER && !chip_given(cx));
     finding_total(cx);
     $if (rd(cx, X_NANO) != 0) { nano_static(cx); }
     progmem_checks(cx);
     null_checks(cx);
-    $var: ptr text <- emit_assembly(cx);
-    hooks_data(cx, text);
-    marks_data(cx, text);
-    tasks_data(cx, text);
+    # the container is made from the intermediate form as it stands: no assembly is written here
     unmarked_listed(cx);
-    $if (chip_given(cx)) { chip_outputs(cx, cf, text); }
-    $ret text;
-}
-$fn: chip_file_out(ptr path, ptr b) -> void { $if (!write_file(path, buf_data(b), buf_len(b))) { command_error("cannot write", path); } }
-# for a linked image of a chip the start up code joins the unit and the script of the chip is written; both are also written on request
-$fn: chip_outputs(ptr cx, ptr cf, ptr text) -> void {
-    $if (!chip_starts(cx)) { $ret; }
-    $var: bool image <- rd(cf, CF_KIND) == OUTPUT_PROGRAM;
-    $var: ptr startup_out <- rdp(cx, X_STARTUP_OUT);
-    $var: ptr script_out <- rdp(cx, X_SCRIPT_OUT);
-    $if ((image || startup_out as int64 != 0) && !has_body_of(cx, "main")) { die("error[chip_entry]: the start up code of a chip calls main, which this unit does not define"); }
-    $if (startup_out as int64 != 0) {
-        $var: ptr alone <- buf_new(cx, 65536);
-        chip_startup(cx, alone);
-        chip_file_out(startup_out, alone);
-    }
-    $if (script_out as int64 != 0) { chip_file_out(script_out, chip_script(cx)); }
-    $if (!image) { $ret; }
-    # the script names the entry (mvc_reset)
-    chip_startup(cx, text);
-    $if (rd(cf, CF_SCRIPT) != 0) { $ret; }
-    $if (script_out as int64 != 0) { wrp(cf, CF_SCRIPT, script_out); $ret; }
-    $var: ptr made <- join_text(cx, rdp(cf, CF_OUTPUT), ".mvc.ld");
-    chip_file_out(made, chip_script(cx));
-    wrp(cf, CF_SCRIPT, made);
-    wrp(cx, X_SCRIPT_MADE, made);
+    $ret 0 as ptr;
 }
 $fn: default_output(ptr cx, ptr cf) -> ptr {
     $var: ptr input <- rdp(cf, CF_INPUT);
@@ -656,82 +508,40 @@ $fn: default_output(ptr cx, ptr cf) -> ptr {
     $while (start > 0 && byte_at(input, start - 1) != 47) { start <- start - 1; }
     $if (ends_with(input, ".vtra")) { n <- n - 5; }
     $var: ptr stem <- copy_text(cx, input + start, n - start);
-    $var: int64 kind <- rd(cf, CF_KIND);
-    $if (kind == OUTPUT_ASSEMBLY) { $ret join_text(cx, stem, ".s"); }
-    $if (kind == OUTPUT_OBJECT) { $ret join_text(cx, stem, ".o"); }
-    $if (kind == OUTPUT_VBF) { $ret join_text(cx, stem, ".vbf"); }
-    $ret stem;
+    $ret join_text(cx, stem, ".vbf");
 }
 $fn: build_command(ptr cx, ptr cf) -> int64 {
-    $if (rd(cf, CF_KIND) == 0) {
-        # a hosted program is linked; firmware and kernel code becomes an object unless a script or an entry asks for an image
-        wr(cf, CF_KIND, OUTPUT_OBJECT);
-        $if ((rd(cx, X_PROFILE) == PROFILE_USER && (!other_system(cx) || system_linked(cx))) || rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0 || (chip_given(cx) && chip_starts(cx))) { wr(cf, CF_KIND, OUTPUT_PROGRAM); }
-    }
     $if (rd(cf, CF_OUTPUT) == 0) { wrp(cf, CF_OUTPUT, default_output(cx, cf)); }
     # another spelling of the source's name and the sources it imports are caught by their ending: nothing mvc writes is a source
     $if (str_eq(rdp(cf, CF_OUTPUT), rdp(cf, CF_INPUT)) || ends_with(rdp(cf, CF_OUTPUT), ".vtra")) { command_error("the output would overwrite a source", rdp(cf, CF_OUTPUT)); }
-    $var: ptr text <- compile(cx, cf);
-    $if (rd(cf, CF_KIND) == OUTPUT_VBF) {
-        $if (!emit_vbf_container(cx, cf)) { $ret 1; }
-        $ret 0;
-    }
-    $if (rd(cf, CF_FORMAT) == FORMAT_EFI) { check_efi_entry(cx, cf); }
-    $var: bool done <- produce(cx, cf, text);
-    $if (rdp(cx, X_SCRIPT_MADE) as int64 != 0) { remove_file(rdp(cx, X_SCRIPT_MADE)); }
-    $if (!done) { $ret 1; }
+    compile(cx, cf);
+    $if (!emit_vbf_container(cx, cf)) { $ret 1; }
     $ret 0;
 }
-$fn: run_command(ptr cx, ptr cf) -> int64 {
-    $if (rd(cx, X_PROFILE) != PROFILE_USER || rd(cx, X_TARGET) != TARGET_X86_64 || other_system(cx)) { command_error("mvc run executes user programs for this host only", "run"); }
-    $if (rd(cf, CF_KIND) != 0 || rd(cf, CF_OUTPUT) != 0) { command_error("mvc run takes no output options", "run"); }
-    wr(cf, CF_KIND, OUTPUT_PROGRAM);
-    # a build that fails ends mvc here, before there is a scratch folder to leave behind
-    $var: ptr text <- compile(cx, cf);
-    $ret execute_in_scratch(cx, cf, text);
-}
-# static findings in every profile; a user program for this host is then run instrumented
+# static findings in every profile; nothing is run (a program is built by pbc and run by the person who asks)
 $fn: nano_command(ptr cx, ptr cf) -> int64 {
     $if (rd(cx, X_BUILD) != BUILD_DEVELOPMENT) { die("error[nano_production]: nano-debug watches the development build only"); }
-    $if (rd(cf, CF_KIND) != 0 || rd(cf, CF_OUTPUT) != 0) { command_error("mvc nano-debug takes no output options", "nano-debug"); }
-    $if (rd(cx, X_SECTIONS) != 0) { command_error("nano-debug needs the line table, which this option leaves out", "--gc-sections"); }
-    $var: bool hosted <- rd(cx, X_PROFILE) == PROFILE_USER && rd(cx, X_TARGET) == TARGET_X86_64 && !other_system(cx) && rd(cx, X_NANO_STATIC) == 0;
-    $if (hosted) { wr(cx, X_NANO_RUN, 1); }
-    wr(cf, CF_KIND, OUTPUT_OBJECT);
-    $if (hosted) { wr(cf, CF_KIND, OUTPUT_PROGRAM); }
-    $var: ptr text <- compile(cx, cf);
-    $if (hosted && rd(cx, X_RUNTIME) != 0) { $ret execute_in_scratch(cx, cf, text); }
-    $if (rd(cx, X_NANO_STATIC) != 0) { put_str(2, "nano: nothing was run: --static\n"); }
-    $else $if (!hosted) { put_str(2, "nano: nothing was run: only a user program for x86_64 is run here; call firmware, kernel and driver logic from one over imitated hardware\n"); }
-    $else { put_str(2, "nano: nothing was run: the program needs main and no _start of its own\n"); }
+    $if (rd(cf, CF_OUTPUT) != 0) { command_error("mvc nano-debug takes no output options", "nano-debug"); }
+    wr(cx, X_NANO_STATIC, 1);
+    compile(cx, cf);
+    put_str(2, "nano: nothing was run: mvc runs no program; build the container with vtra_lower and run the result\n");
     $ret 0;
 }
-# links the compiled program in a folder of its own, runs it and removes what was made
-$fn: execute_in_scratch(ptr cx, ptr cf, ptr text) -> int64 {
-    $var: ptr scratch <- environment(cx, "TMPDIR");
-    $if (scratch as int64 == 0) { scratch <- "/root/.tmp"; }
-    $var: ptr name <- buf_new(cx, 256);
-    buf_str(cx, name, scratch);
-    buf_str(cx, name, "/mvc-run-");
-    buf_dec(cx, name, $sys_call(39));
-    buf_byte(cx, name, 0);
-    $var: ptr dir <- buf_data(name);
-    wrp(cf, CF_OUTPUT, join_text(cx, dir, "/program"));
-    # the one refusal that producing the program can still make, made before the folder exists
-    check_position(cx, cf);
-    $if ($sys_mkdir(dir, 448) < 0) { command_error("cannot create the scratch folder", dir); }
-    $var: int64 status <- 1;
-    $if (produce(cx, cf, text)) {
-        $var: ptr l <- command_list(cx, rdp(cf, CF_OUTPUT));
-        $var: ptr args <- rdp(cf, CF_ARGUMENTS);
-        $var: int64 i <- 0;
-        $while (i < list_len(args)) { list_push(cx, l, list_get(args, i)); i <- i + 1; }
-        status <- run_program(cx, l);
-        remove_file(rdp(cf, CF_OUTPUT));
+# the target of a name (the names of the container's target section); 0 when mvc has no such target
+$fn: target_by_name(ptr cx, ptr s) -> int64 {
+    $var: int64 keep <- rd(cx, X_TARGET);
+    $var: int64 found <- 0;
+    $var: int64 t <- 1;
+    $while (t <= TARGET_MAXQ && found == 0) {
+        $if (t != TARGET_WASM32) {
+            wr(cx, X_TARGET, t);
+            $if (str_eq(s, vbfw_isa_name(cx))) { found <- t; }
+        }
+        t <- t + 1;
     }
-    $sys_call(84, dir);
-    $if (status < 0) { $ret 126; }
-    $ret status;
+    wr(cx, X_TARGET, keep);
+    $if (found == 0 && str_eq(s, "aarch64")) { found <- TARGET_ARM64; }
+    $ret found;
 }
 $fn: main(int64 argc, ptr argv) -> int64 {
     $var: int64 region <- $sys_mmap(CONTEXT_BYTES);
@@ -743,7 +553,8 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $if (argc < 2) { usage(2); $ret 2; }
     $var: ptr verb <- rdp(argv, 8);
     $if (str_eq(verb, "help") || str_eq(verb, "--help")) { usage(1); $ret 0; }
-    $var: bool executing <- str_eq(verb, "run");
+    $if (str_eq(verb, "run")) { die("error[moved_to_pbc]: mvc runs no program: 'mvc build' writes the VBF container, 'vtra_lower build' makes the program from it"); }
+    $var: bool executing <- false;
     $var: bool watching <- str_eq(verb, "nano-debug");
     $if (str_eq(verb, "assemble")) { die("error[moved_to_vbf_asm]: embedded MCU/DSP assemblers moved to pbc (pbc/compile/embedded); use 'vtra_lower emit-asm' for embedded targets"); }
     $if (str_eq(verb, "link")) { die("error[moved_to_vbf_asm]: embedded MCU/DSP linker moved to pbc (pbc/compile/embedded); use 'mvc build --ld=mvc' for x86_64/arm64/powerpc/riscv"); }
@@ -763,10 +574,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     }
     $if (watching) { wr(cx, X_NANO, 1); }
     parse_command_line(cx, cf, argc, argv, executing || watching);
-    $if (system_windows(cx) && rd(cx, X_TARGET) == TARGET_X86_64 && rd(cf, CF_LINKER) == 0) { wrp(cf, CF_LINKER, "/usr/bin/x86_64-w64-mingw32-ld"); }
-    $if (rd(cx, X_TARGET) == TARGET_X86_64 && rd(cf, CF_LINKER) == 0) { wrp(cf, CF_LINKER, "/usr/bin/ld"); }
     $if (rd(cf, CF_INPUT) == 0) { command_error("a source file is needed", verb); }
-    $if (executing) { $ret run_command(cx, cf); }
     $if (watching) { $ret nano_command(cx, cf); }
     $ret build_command(cx, cf);
 }

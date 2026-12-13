@@ -1,5 +1,7 @@
 # `mvc` chips: descriptions, start up code, linker scripts and the state of each
 
+> **Changed.** `mvc` writes the VBF container only. The options and verbs for assembly, objects, linking and running (`-S`, `-c`, `--link`, `run`, `--as`, `--ld`, `--clang`, `--pic`, `--format`, `--entry`, `-T`, `--gc-sections`, `--code-model`, `--startup-out`, `--script-out`, object arguments) are refused with `error[moved_to_pbc]`; `vtra_lower` (pbc) makes assembly, objects, images and programs from the container. See `docs/cli/compl-pbc-split.md`. What this page says about those commands describes the behaviour before the change.
+
 Owner order of 2026-12-05: "build for all popular chips in the market", then, the same day, write all of it first and test afterwards. Companion of
 [28-mvc-target-matrix.md](28-mvc-target-matrix.md).
 

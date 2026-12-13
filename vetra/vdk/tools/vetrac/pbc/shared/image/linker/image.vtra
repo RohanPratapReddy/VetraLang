@@ -318,6 +318,10 @@ $fn: lk_elf(ptr cx, ptr ln, int64 entry) -> ptr {
         i <- i + 1;
         $if (rd(u, LU_SIZE) == 0) { $continue; }
         $while ((start + buf_len(body)) % word != 0) { buf_byte(cx, body, 0); }
+        # a section that asks for a page of alignment lies in the file where its address lies in the page, so that a system can map it
+        $if ((rd(u, LU_FLAGS) & ELF_ALLOC) != 0 && rd(u, LU_ALIGN) >= 4096) {
+            $while ((start + buf_len(body)) % 4096 != rd(u, LU_ADDRESS) % 4096) { buf_byte(cx, body, 0); }
+        }
         $var: int64 offset <- start + buf_len(body);
         $var: bool empty <- rd(u, LU_EMPTY) != 0 && (rd(u, LU_FLAGS) & ELF_ALLOC) != 0;
         $var: int64 type <- ELF_PROGBITS;
@@ -333,7 +337,9 @@ $fn: lk_elf(ptr cx, ptr ln, int64 entry) -> ptr {
             $var: int64 rights <- 4;
             $if ((rd(u, LU_FLAGS) & ELF_WRITE) != 0) { rights <- rights + 2; }
             $if ((rd(u, LU_FLAGS) & ELF_EXECUTE) != 0) { rights <- rights + 1; }
-            lk_program_header(cx, ln, programs, offset, rd(u, LU_ADDRESS), rd(u, LU_LOAD), held, rd(u, LU_SIZE), rights);
+            $var: int64 page <- 1;
+            $if (rd(u, LU_ALIGN) >= 4096) { page <- 4096; }
+            lk_program_header_typed(cx, ln, programs, 1, offset, rd(u, LU_ADDRESS), rd(u, LU_LOAD), held, rd(u, LU_SIZE), rights, page);
         }
     }
     $if (buf_len(extra_programs) != 0) { buf_bytes(cx, programs, buf_data(extra_programs), buf_len(extra_programs)); }
@@ -438,7 +444,6 @@ $fn: own_link(ptr cx, ptr cf, ptr object, ptr output) -> bool {
 $fn: lk_run(ptr cx, ptr cf, ptr object, ptr output) -> bool {
     $var: ptr ln <- alloc(cx, LL_BYTES);
     lk_family(cx, ln);
-    $if (rd(cf, CF_SCRIPT) == 0) { lk_die("--ld=mvc places an image by a linker script (-T) or that of a chip (--chip)", "", ""); }
     $if (rd(cf, CF_PIC) != 0 || rd(cx, X_SECTIONS) != 0) { lk_die("--ld=mvc makes no position independent image and drops no section", "", ""); }
     $if (rd(cf, CF_FORMAT) != 0 && rd(cf, CF_FORMAT) != FORMAT_BINARY) { lk_die("--ld=mvc writes an ELF image or --format=binary", "", ""); }
     put_str(2, "note[own_linker]: this image is made by mvc's linker, which has not been compared with another linker: treat it as unverified\n");
@@ -457,7 +462,8 @@ $fn: lk_run(ptr cx, ptr cf, ptr object, ptr output) -> bool {
         lk_symbols(cx, ln, list_get(objects, i) as ptr);
         i <- i + 1;
     }
-    ls_run(cx, ln, rdp(cf, CF_SCRIPT) as ptr);
+    $if (rd(cf, CF_SCRIPT) == 0) { ls_run_text(cx, ln, ls_default_script(cx, ln)); }
+    $else { ls_run(cx, ln, rdp(cf, CF_SCRIPT) as ptr); }
     lk_debugging(cx, ln);
     lk_complete(cx, ln);
     lk_contents(cx, ln);
@@ -473,5 +479,8 @@ $fn: lk_run(ptr cx, ptr cf, ptr object, ptr output) -> bool {
     }
     $var: ptr image <- 0 as ptr;
     $if (rd(cf, CF_FORMAT) == FORMAT_BINARY) { image <- lk_flat(cx, ln); } $else { image <- lk_elf(cx, ln, entry); }
-    $ret write_file(output, buf_data(image), buf_len(image));
+    $if (!write_file(output, buf_data(image), buf_len(image))) { $ret false; }
+    # an image that a system loads is a program: it may be run
+    $if (rd(cf, CF_FORMAT) != FORMAT_BINARY) { $sys_call(90, output, 493); }
+    $ret true;
 }

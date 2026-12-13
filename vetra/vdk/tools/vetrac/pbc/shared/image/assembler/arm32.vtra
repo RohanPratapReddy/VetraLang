@@ -1,0 +1,1167 @@
+# [$sync]: [$all]
+$lang: 6;
+# the assembler for arm, 32 bit: the arm instruction set (this file) with its conditions, shifts, addressing modes and the floating point
+# registers. The table holds one line for each mnemonic: "name form a b c;".
+$const: int64 A3_FORM <- 0;
+$const: int64 A3_A <- 8;
+$const: int64 A3_B <- 16;
+$const: int64 A3_C <- 24;
+$const: int64 A3_ENTRY <- 32;
+
+$fn: ga_a3_text(ptr cx) -> ptr {
+    $var: ptr b <- buf_new(cx, 16384);
+    buf_str(cx, b, "and 1 0 0 0;eor 1 1 0 0;sub 1 2 0 0;rsb 1 3 0 0;add 1 4 0 0;adc 1 5 0 0;sbc 1 6 0 0;rsc 1 7 0 0;orr 1 12 0 0;bic 1 14 0 0;tst 2 8 0 0;teq 2 9 0 0;cmp 2 10 0 0;cmn 2 11 0 0;");
+    buf_str(cx, b, "mov 3 13 0 0;mvn 3 15 0 0;lsl 4 0 0 0;lsr 4 1 0 0;asr 4 2 0 0;ror 4 3 0 0;rrx 4 4 0 0;mul 5 144 0 0;mla 5 2097296 1 0;mls 5 6291600 1 0;umull 5 8388752 2 0;umlal 5 10485904 2 0;");
+    buf_str(cx, b, "smull 5 12583056 2 0;smlal 5 14680208 2 0;umaal 5 4194448 2 0;ldr 6 1 0 0;str 6 0 0 0;ldrb 6 1 1 0;strb 6 0 1 0;ldrt 6 1 0 1;strt 6 0 0 1;ldrbt 6 1 1 1;strbt 6 0 1 1;");
+    buf_str(cx, b, "ldrh 7 176 1 0;strh 7 176 0 0;ldrsb 7 208 1 0;ldrsh 7 240 1 0;ldrd 7 208 0 0;strd 7 240 0 0;ldm 8 1 0 1;ldmia 8 1 0 1;ldmfd 8 1 0 1;ldmib 8 1 1 1;ldmed 8 1 1 1;ldmda 8 1 0 0;");
+    buf_str(cx, b, "ldmfa 8 1 0 0;ldmdb 8 1 1 0;ldmea 8 1 1 0;stm 8 0 0 1;stmia 8 0 0 1;stmea 8 0 0 1;stmib 8 0 1 1;stmfa 8 0 1 1;stmda 8 0 0 0;stmed 8 0 0 0;stmdb 8 0 1 0;stmfd 8 0 1 0;push 9 0 0 0;");
+    buf_str(cx, b, "pop 9 1 0 0;b 10 0 0 0;bl 10 1 0 0;bx 11 19922704 0 0;blx 12 0 0 0;movw 13 50331648 0 0;movt 13 54525952 0 0;clz 14 24055568 0 0;rbit 14 117378864 0 0;rev 14 113184560 0 0;");
+    buf_str(cx, b, "rev16 14 113184688 0 0;revsh 14 117378992 0 0;sdiv 15 118550544 0 0;udiv 15 120647696 0 0;sxtb 16 112132208 0 0;sxth 16 113180784 0 0;uxtb 16 116326512 0 0;uxth 16 117375088 0 0;");
+    buf_str(cx, b, "sxtab 17 111149168 0 0;sxtah 17 112197744 0 0;uxtab 17 115343472 0 0;uxtah 17 116392048 0 0;bfi 18 130023440 0 0;bfc 18 130023440 1 0;ubfx 19 132120656 0 0;sbfx 19 127926352 0 0;");
+    buf_str(cx, b, "nop 20 3810586624 0 0;yield 20 3810586625 0 0;wfe 20 3810586626 0 0;wfi 20 3810586627 0 0;sev 20 3810586628 0 0;clrex 20 4118802463 0 0;svc 21 251658240 0 0;swi 21 251658240 0 0;");
+    buf_str(cx, b, "bkpt 22 3776970864 0 0;dmb 23 4118802512 0 0;dsb 23 4118802496 0 0;isb 23 4118802528 0 0;mrs 24 17760256 0 0;msr 25 18935808 0 0;ldrex 26 26218399 0 0;ldrexb 26 30412703 0 0;");
+    buf_str(cx, b, "ldrexh 26 32509855 0 0;ldrexd 26 28315551 0 0;strex 27 25169808 0 0;strexb 27 29364112 0 0;strexh 27 31461264 0 0;strexd 27 27266960 0 0;adr 28 0 0 0;pld 29 4124110848 0 0;");
+    buf_str(cx, b, "vadd 30 238029312 0 0;vsub 30 238029376 0 0;vmul 30 236980736 0 0;vdiv 30 243272192 0 0;vnmul 30 236980800 0 0;vmla 30 234883584 0 0;vmls 30 234883648 0 0;vnmla 30 235932224 0 0;");
+    buf_str(cx, b, "vnmls 30 235932160 0 0;vfma 30 245369344 0 0;vfms 30 245369408 0 0;vfnma 30 244320832 0 0;vfnms 30 244320768 0 0;vabs 31 246418112 0 0;vneg 31 246483520 0 0;vsqrt 31 246483648 0 0;");
+    buf_str(cx, b, "vcmp 31 246680128 0 0;vcmpe 31 246680256 0 0;vrintz 31 246811328 0 0;vrintr 31 246811200 0 0;vrintx 31 246876736 0 0;vrinta 31 246942272 1 0;vrintn 31 247007808 1 0;");
+    buf_str(cx, b, "vrintp 31 247073344 1 0;vrintm 31 247138880 1 0;vmov 32 0 0 0;vcvt 33 0 0 0;vcvtr 33 1 0 0;vcvta 34 4273736256 0 0;vcvtn 34 4273801792 0 0;vcvtp 34 4273867328 0 0;");
+    buf_str(cx, b, "vcvtm 34 4273932864 0 0;vcvtb 35 4004645440 0 0;vcvtt 35 4004645568 0 0;vldr 36 219154944 0 0;vstr 36 218106368 0 0;vpush 37 221055488 0 0;vpop 37 213715456 0 0;");
+    buf_str(cx, b, "vldmia 38 210766336 0 0;vldm 38 210766336 0 0;vstmia 38 209717760 0 0;vstm 38 209717760 0 0;vldmdb 38 221252096 1 0;vstmdb 38 220203520 1 0;vmrs 39 250677776 0 0;");
+    buf_str(cx, b, "vmsr 39 249629200 0 0;vmaxnm 40 4269804032 0 0;vminnm 40 4269804096 0 0;vseleq 40 4261415424 0 0;vselvs 40 4262464000 0 0;vselge 40 4263512576 0 0;vselgt 40 4264561152 0 0;");
+    buf_str(cx, b, "orn 1 16 0 0;cbz 41 0 0 0;cbnz 41 1 0 0;tbb 42 0 0 0;tbh 42 1 0 0;udf 43 0 0 0;cpsid 44 1 0 0;cpsie 44 0 0 0;mcr 45 0 0 0;mrc 45 1 0 0;addw 46 0 0 0;subw 46 1 0 0;");
+    buf_byte(cx, b, 0);
+    $ret buf_data(b);
+}
+$fn: ga_a3_table(ptr cx) -> ptr {
+    $var: ptr m <- map_new(cx);
+    $var: ptr t <- ga_a3_text(cx);
+    $var: int64 len <- str_len(t);
+    $var: int64 i <- 0;
+    $while (i < len) {
+        $var: int64 from <- i;
+        $while (byte_at(t, i) != 32) { i <- i + 1; }
+        $var: int64 key <- sym_intern(cx, t + from, i - from);
+        $var: ptr e <- alloc(cx, A3_ENTRY);
+        $var: int64 k <- 0;
+        $while (byte_at(t, i) != 59) {
+            i <- i + 1;
+            $var: int64 v <- 0;
+            $while (ga_digit(byte_at(t, i))) { v <- v * 10 + byte_at(t, i) - 48; i <- i + 1; }
+            wr(e, k * 8, v);
+            k <- k + 1;
+        }
+        map_put(cx, m, key, e as int64);
+        i <- i + 1;
+    }
+    $ret m;
+}
+# the condition named by the two bytes at s, or -1
+$fn: ga_a3_condition(ptr s) -> int64 {
+    $var: int64 a <- ga_lower(byte_at(s, 0));
+    $var: int64 b <- ga_lower(byte_at(s, 1));
+    $if (a == 101 && b == 113) { $ret 0; } $if (a == 110 && b == 101) { $ret 1; } $if ((a == 99 && b == 115) || (a == 104 && b == 115)) { $ret 2; }
+    $if ((a == 99 && b == 99) || (a == 108 && b == 111)) { $ret 3; } $if (a == 109 && b == 105) { $ret 4; } $if (a == 112 && b == 108) { $ret 5; }
+    $if (a == 118 && b == 115) { $ret 6; } $if (a == 118 && b == 99) { $ret 7; } $if (a == 104 && b == 105) { $ret 8; } $if (a == 108 && b == 115) { $ret 9; }
+    $if (a == 103 && b == 101) { $ret 10; } $if (a == 108 && b == 116) { $ret 11; } $if (a == 103 && b == 116) { $ret 12; } $if (a == 108 && b == 101) { $ret 13; }
+    $if (a == 97 && b == 108) { $ret 14; }
+    $ret 0 - 1;
+}
+# a general purpose register, or -1
+$fn: ga_a3_reg(ptr s, int64 n) -> int64 {
+    $if (n < 2 || n > 3) { $ret 0 - 1; }
+    $if (ga_is_fold(s, n, "sp")) { $ret 13; } $if (ga_is_fold(s, n, "lr")) { $ret 14; } $if (ga_is_fold(s, n, "pc")) { $ret 15; }
+    $if (ga_is_fold(s, n, "fp")) { $ret 11; } $if (ga_is_fold(s, n, "ip")) { $ret 12; } $if (ga_is_fold(s, n, "sl")) { $ret 10; } $if (ga_is_fold(s, n, "sb")) { $ret 9; }
+    $if (ga_lower(byte_at(s, 0)) != 114 || !ga_digit(byte_at(s, 1))) { $ret 0 - 1; }
+    $var: int64 k <- byte_at(s, 1) - 48;
+    $if (n == 3) { $if (!ga_digit(byte_at(s, 2)) || k == 0) { $ret 0 - 1; } k <- k * 10 + byte_at(s, 2) - 48; }
+    $if (k > 15) { $ret 0 - 1; }
+    $ret k;
+}
+$fn: ga_a3_r(ptr cx, ptr g, int64 k) -> int64 {
+    $var: int64 r <- ga_a3_reg(ga_op(g, k), ga_op_len(g, k));
+    $if (r < 0) { ga_fail(cx, g, "not a register", ga_op(g, k), ga_op_len(g, k)); }
+    $ret r;
+}
+# the immediate field of a number in the form of the arm (an 8 bit value rotated by an even amount), or -1
+$fn: ga_a3_modified(int64 v) -> int64 {
+    v <- v & 4294967295;
+    $var: int64 rot <- 0;
+    $while (rot < 16) {
+        $var: int64 r <- ((v <&s (2 * rot)) | (v >&s (32 - 2 * rot))) & 4294967295;
+        $if (rot == 0) { r <- v; }
+        $if (r <= 255) { $ret (rot <&s 8) | r; }
+        rot <- rot + 1;
+    }
+    $ret 0 - 1;
+}
+# the value after "#" at operand k
+$fn: ga_a3_number(ptr cx, ptr g, int64 k) -> int64 {
+    $var: ptr s <- ga_op(g, k);
+    $var: int64 n <- ga_op_len(g, k);
+    $if (n < 2 || byte_at(s, 0) != 35) { ga_fail(cx, g, "an immediate is expected", s, n); }
+    $ret ga_constant(cx, g, s + 1, n - 1);
+}
+$fn: ga_a3_emit(ptr cx, ptr g, int64 word) -> void {
+    $if (rd(g, GA_THUMB) == 0) { ga_put(cx, g, word, 4); $ret; }
+    # the floating point words of the thumb are the same words in two halves, with the condition of the block
+    $var: int64 w <- word & 4294967295;
+    $if ((w >&s 28) != 15) { w <- (w & 268435455) | 3758096384; }
+    $else $if ((w >&s 24) == 242) { w <- (w & 16777215) | 4009754624; }
+    $else $if ((w >&s 24) == 243) { w <- (w & 16777215) | 4278190080; }
+    $else $if ((w >&s 24) == 244) { w <- (w & 16777215) | 4177526784; }
+    ga_put(cx, g, w >&s 16, 2);
+    ga_put(cx, g, w & 65535, 2);
+}
+# the shift type named at s: 0 lsl, 1 lsr, 2 asr, 3 ror, 4 rrx, or -1
+$fn: ga_a3_shift_type(ptr s, int64 n) -> int64 {
+    $if (n != 3) { $ret 0 - 1; }
+    $if (ga_is_fold(s, n, "lsl") || ga_is_fold(s, n, "asl")) { $ret 0; } $if (ga_is_fold(s, n, "lsr")) { $ret 1; } $if (ga_is_fold(s, n, "asr")) { $ret 2; }
+    $if (ga_is_fold(s, n, "ror")) { $ret 3; } $if (ga_is_fold(s, n, "rrx")) { $ret 4; }
+    $ret 0 - 1;
+}
+# the second operand of a data processing instruction at operands from k: returns the bits 0..11 and the I bit (1 << 25) when it is an immediate
+$fn: ga_a3_operand2(ptr cx, ptr g, int64 k, ptr inverted) -> int64 {
+    $var: int64 count <- rd(g, GA_COUNT);
+    $var: ptr s <- ga_op(g, k);
+    $var: int64 n <- ga_op_len(g, k);
+    $if (byte_at(s, 0) == 35) {
+        $var: int64 v <- ga_a3_number(cx, g, k);
+        $var: int64 enc <- ga_a3_modified(v);
+        $if (enc >= 0) { wr(inverted, 0, 0); $ret enc | 33554432; }
+        wr(inverted, 0, v);
+        $ret 0 - 1;
+    }
+    $var: int64 rm <- ga_a3_r(cx, g, k);
+    $var: int64 bits <- rm;
+    $if (k + 1 < count) {
+        $var: ptr t <- ga_op(g, k + 1);
+        $var: int64 tn <- ga_op_len(g, k + 1);
+        $var: int64 type <- ga_a3_shift_type(t, 3);
+        $if (tn >= 3 && type >= 0 && (tn == 3 || ga_blank(byte_at(t, 3)))) {
+            $if (type == 4) { $ret rm | 96; }
+            $var: ptr a <- t + 3;
+            $var: int64 an <- tn - 3;
+            $while (an > 0 && ga_blank(byte_at(a, 0))) { a <- a + 1; an <- an - 1; }
+            $if (an > 0 && byte_at(a, 0) == 35) {
+                $var: int64 amount <- ga_constant(cx, g, a + 1, an - 1);
+                $if (type == 0 && (amount < 0 || amount > 31)) { ga_fail(cx, g, "a shift is 0 to 31", a, an); }
+                $if (type != 0 && (amount < 1 || amount > 32)) { ga_fail(cx, g, "a shift is 1 to 32", a, an); }
+                $if (type == 3 && amount == 32) { ga_fail(cx, g, "a rotation is 1 to 31", a, an); }
+                $if (amount == 32) { amount <- 0; }
+                $ret rm | (type <&s 5) | (amount <&s 7);
+            }
+            $var: int64 rs <- ga_a3_reg(a, an);
+            $if (rs < 0) { ga_fail(cx, g, "a shift amount is expected", t, tn); }
+            $ret rm | (type <&s 5) | 16 | (rs <&s 8);
+        }
+    }
+    $ret bits;
+}
+# the registers named in a list "{r0, r2-r4, lr}": the mask
+$fn: ga_a3_list(ptr cx, ptr g, ptr s, int64 n) -> int64 {
+    $if (n < 2 || byte_at(s, 0) != 123 || byte_at(s, n - 1) != 125) { ga_fail(cx, g, "a register list is expected", s, n); }
+    $var: int64 mask <- 0;
+    $var: int64 i <- 1;
+    $var: int64 end <- n - 1;
+    $while (i < end) {
+        $while (i < end && (ga_blank(byte_at(s, i)) || byte_at(s, i) == 44)) { i <- i + 1; }
+        $if (i >= end) { $break; }
+        $var: int64 from <- i;
+        $while (i < end && !ga_blank(byte_at(s, i)) && byte_at(s, i) != 44 && byte_at(s, i) != 45) { i <- i + 1; }
+        $var: int64 low <- ga_a3_reg(s + from, i - from);
+        $if (low < 0) { ga_fail(cx, g, "not a register", s + from, i - from); }
+        $var: int64 high <- low;
+        $while (i < end && ga_blank(byte_at(s, i))) { i <- i + 1; }
+        $if (i < end && byte_at(s, i) == 45) {
+            i <- i + 1;
+            $while (i < end && ga_blank(byte_at(s, i))) { i <- i + 1; }
+            $var: int64 f2 <- i;
+            $while (i < end && !ga_blank(byte_at(s, i)) && byte_at(s, i) != 44) { i <- i + 1; }
+            high <- ga_a3_reg(s + f2, i - f2);
+            $if (high < low) { ga_fail(cx, g, "a register range is wrong", s + f2, i - f2); }
+        }
+        $var: int64 r <- low;
+        $while (r <= high) { mask <- mask | (1 <&s r); r <- r + 1; }
+    }
+    $ret mask;
+}
+# the address of a load or store from operand k: the record gets the base register, the offset and the bits P, U, W
+$const: int64 AM_BASE <- 0;
+$const: int64 AM_P <- 8;
+$const: int64 AM_U <- 16;
+$const: int64 AM_W <- 24;
+$const: int64 AM_REG <- 32;
+$const: int64 AM_IMM <- 40;
+$const: int64 AM_RM <- 48;
+$const: int64 AM_SHIFT <- 56;
+$const: int64 AM_AMOUNT <- 64;
+$const: int64 AM_USED <- 72;
+$const: int64 AM_BYTES <- 80;
+# the offset part at s: "#imm", "+rm", "-rm", "rm"; with an optional shift operand text t
+$fn: ga_a3_offset(ptr cx, ptr g, ptr rec, ptr s, int64 n, ptr t, int64 tn) -> void {
+    $while (n > 0 && ga_blank(byte_at(s, 0))) { s <- s + 1; n <- n - 1; }
+    $if (n > 0 && byte_at(s, 0) == 35) {
+        $var: int64 v <- ga_constant(cx, g, s + 1, n - 1);
+        wr(rec, AM_REG, 0);
+        $if (v < 0) { wr(rec, AM_U, 0); wr(rec, AM_IMM, 0 - v); } $else { wr(rec, AM_U, 1); wr(rec, AM_IMM, v); }
+        $if (n > 1 && byte_at(s, 1) == 45 && v == 0) { wr(rec, AM_U, 0); }
+        $ret;
+    }
+    wr(rec, AM_U, 1);
+    $if (n > 0 && byte_at(s, 0) == 45) { wr(rec, AM_U, 0); s <- s + 1; n <- n - 1; }
+    $if (n > 0 && byte_at(s, 0) == 43) { s <- s + 1; n <- n - 1; }
+    $var: int64 r <- ga_a3_reg(s, n);
+    $if (r < 0) { ga_fail(cx, g, "an offset is expected", s, n); }
+    wr(rec, AM_REG, 1);
+    wr(rec, AM_RM, r);
+    wr(rec, AM_SHIFT, 0);
+    wr(rec, AM_AMOUNT, 0);
+    $if (tn > 0) {
+        $var: int64 type <- ga_a3_shift_type(t, 3);
+        $if (type < 0 || tn < 3) { ga_fail(cx, g, "a shift is expected", t, tn); }
+        $if (type == 4) { wr(rec, AM_SHIFT, 3); $ret; }
+        $var: ptr a <- t + 3;
+        $var: int64 an <- tn - 3;
+        $while (an > 0 && ga_blank(byte_at(a, 0))) { a <- a + 1; an <- an - 1; }
+        $if (an < 2 || byte_at(a, 0) != 35) { ga_fail(cx, g, "a shift by a number is expected", t, tn); }
+        $var: int64 amount <- ga_constant(cx, g, a + 1, an - 1);
+        $if (amount == 32 && type != 0) { amount <- 0; }
+        wr(rec, AM_SHIFT, type);
+        wr(rec, AM_AMOUNT, amount);
+    }
+}
+$fn: ga_a3_address(ptr cx, ptr g, int64 k) -> ptr {
+    $var: ptr rec <- alloc(cx, AM_BYTES);
+    $var: ptr s <- ga_op(g, k);
+    $var: int64 n <- ga_op_len(g, k);
+    $var: int64 count <- rd(g, GA_COUNT);
+    $if (n < 3 || byte_at(s, 0) != 91) { ga_fail(cx, g, "an address in brackets is expected", s, n); }
+    $var: int64 close <- 0;
+    $var: int64 i <- 1;
+    $while (i < n) { $if (byte_at(s, i) == 93) { close <- i; } i <- i + 1; }
+    $if (close == 0) { ga_fail(cx, g, "a closing bracket is missing", s, n); }
+    $var: bool bang <- false;
+    $if (close + 1 < n && byte_at(s, close + 1) == 33) { bang <- true; }
+    # the parts inside
+    $var: ptr parts <- alloc(cx, 64);
+    $var: int64 np <- 0;
+    $var: int64 from <- 1;
+    i <- 1;
+    $while (i <= close) {
+        $if (i == close || byte_at(s, i) == 44) {
+            $var: ptr a <- s + from;
+            $var: int64 an <- i - from;
+            $while (an > 0 && ga_blank(byte_at(a, 0))) { a <- a + 1; an <- an - 1; }
+            $while (an > 0 && ga_blank(byte_at(a, an - 1))) { an <- an - 1; }
+            $if (np < 3) { wrp(parts, np * 16, a); wr(parts, np * 16 + 8, an); }
+            np <- np + 1;
+            from <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $var: int64 base <- ga_a3_reg(rdp(parts, 0), rd(parts, 8));
+    $if (base < 0) { ga_fail(cx, g, "a base register is expected", s, n); }
+    wr(rec, AM_BASE, base);
+    wr(rec, AM_USED, 1);
+    wr(rec, AM_U, 1);
+    $if (np >= 2) {
+        wr(rec, AM_P, 1);
+        wr(rec, AM_W, 0);
+        $if (bang) { wr(rec, AM_W, 1); }
+        $var: ptr t <- 0 as ptr;
+        $var: int64 tn <- 0;
+        $if (np == 3) { t <- rdp(parts, 32); tn <- rd(parts, 40); }
+        ga_a3_offset(cx, g, rec, rdp(parts, 16), rd(parts, 24), t, tn);
+        $ret rec;
+    }
+    $if (k + 1 < count) {
+        # post indexed
+        wr(rec, AM_P, 0);
+        wr(rec, AM_W, 0);
+        wr(rec, AM_USED, 2);
+        $var: ptr t <- 0 as ptr;
+        $var: int64 tn <- 0;
+        $if (k + 2 < count) { t <- ga_op(g, k + 2); tn <- ga_op_len(g, k + 2); wr(rec, AM_USED, 3); }
+        ga_a3_offset(cx, g, rec, ga_op(g, k + 1), ga_op_len(g, k + 1), t, tn);
+        $ret rec;
+    }
+    wr(rec, AM_P, 1);
+    wr(rec, AM_W, 0);
+    $if (bang) { wr(rec, AM_W, 1); }
+    wr(rec, AM_REG, 0);
+    wr(rec, AM_IMM, 0);
+    $ret rec;
+}
+# a branch to operand k: the word, with the relocation or the distance
+$fn: ga_a3_branch(ptr cx, ptr g, int64 k, int64 word, int64 type) -> void {
+    $var: ptr s <- ga_op(g, k);
+    $var: int64 n <- ga_op_len(g, k);
+    ga_value(cx, g, s, n);
+    $var: ptr y <- rdp(g, GA_PLUS);
+    $var: int64 v <- rd(g, GA_VALUE);
+    $var: int64 here <- ga_here(g);
+    $if (y as int64 == 0 || rdp(g, GA_MINUS) as int64 != 0) {
+        # an absolute target
+        $if (y as int64 != 0) { ga_fail(cx, g, "a branch needs a label", s, n); }
+        ga_a3_emit(cx, g, word | (((v - (here + 8)) >&s 2) & 16777215));
+        $ret;
+    }
+    $if (rd(g, GA_PASS) != 1 && rdp(y, GY_SECTION) as int64 == rdp(g, GA_CURRENT) as int64 && rd(y, GY_BINDING) == 0) {
+        $var: int64 d <- rd(y, GY_VALUE) + v - (here + 8);
+        $if ((d & 3) != 0) { ga_fail(cx, g, "a branch target is not aligned", s, n); }
+        $if (d < 0 - 33554432 || d > 33554428) { ga_fail(cx, g, "a branch target is too far", s, n); }
+        ga_a3_emit(cx, g, word | ((d >&s 2) & 16777215));
+        $ret;
+    }
+    ga_reloc(cx, g, here, type, y, v - 8);
+    ga_a3_emit(cx, g, word | (((v - 8) >&s 2) & 16777215));
+}
+# the pieces of a move to the top or bottom half of a register
+$fn: ga_a3_half(ptr cx, ptr g, int64 k, int64 word, bool top) -> void {
+    $var: ptr s <- ga_op(g, k);
+    $var: int64 n <- ga_op_len(g, k);
+    $if (n < 2 || byte_at(s, 0) != 35) { ga_fail(cx, g, "an immediate is expected", s, n); }
+    ga_value(cx, g, s + 1, n - 1);
+    $var: ptr y <- rdp(g, GA_PLUS);
+    $var: int64 v <- rd(g, GA_VALUE);
+    $var: ptr part <- rdp(g, GA_PART);
+    $var: bool upper <- part as int64 != 0 && ga_part_is(g, "upper16");
+    $var: bool lower <- part as int64 != 0 && ga_part_is(g, "lower16");
+    $if (part as int64 != 0 && !upper && !lower) { ga_fail(cx, g, "an unknown modifier", s, n); }
+    $if (y as int64 == 0) {
+        $if (upper) { v <- (v >&s 16) & 65535; } $else $if (lower) { v <- v & 65535; }
+        $if (v < 0 || v > 65535) { ga_fail(cx, g, "an immediate of 16 bits is expected", s, n); }
+        ga_a3_emit(cx, g, word | ((v >&s 12) <&s 16) | (v & 4095));
+        $ret;
+    }
+    $if (!upper && !lower) { ga_fail(cx, g, "a label needs :lower16: or :upper16:", s, n); }
+    $var: int64 type <- 43;
+    $if (upper) { type <- 44; }
+    ga_reloc(cx, g, ga_here(g), type, y, v);
+    $var: int64 bits <- v;
+    $if (upper) { bits <- (v >&s 16) & 65535; } $else { bits <- v & 65535; }
+    ga_a3_emit(cx, g, word | ((bits >&s 12) <&s 16) | (bits & 4095));
+}
+$fn: ga_a3_barrier_option(ptr cx, ptr g, int64 k) -> int64 {
+    $if (k >= rd(g, GA_COUNT)) { $ret 15; }
+    $var: ptr s <- ga_op(g, k);
+    $var: int64 n <- ga_op_len(g, k);
+    $if (byte_at(s, 0) == 35) { $ret ga_constant(cx, g, s + 1, n - 1); }
+    $if (ga_is_fold(s, n, "sy")) { $ret 15; } $if (ga_is_fold(s, n, "st")) { $ret 14; } $if (ga_is_fold(s, n, "ld")) { $ret 13; }
+    $if (ga_is_fold(s, n, "ish")) { $ret 11; } $if (ga_is_fold(s, n, "ishst")) { $ret 10; } $if (ga_is_fold(s, n, "ishld")) { $ret 9; }
+    $if (ga_is_fold(s, n, "nsh") || ga_is_fold(s, n, "un")) { $ret 7; } $if (ga_is_fold(s, n, "nshst") || ga_is_fold(s, n, "unst")) { $ret 6; } $if (ga_is_fold(s, n, "nshld")) { $ret 5; }
+    $if (ga_is_fold(s, n, "osh")) { $ret 3; } $if (ga_is_fold(s, n, "oshst")) { $ret 2; } $if (ga_is_fold(s, n, "oshld")) { $ret 1; }
+    ga_fail(cx, g, "an unknown barrier option", s, n);
+    $ret 0;
+}
+# the mask of a status register field name at s: spsr bit in 16, mask in the low bits; or -1
+$fn: ga_a3_status(ptr s, int64 n) -> int64 {
+    $var: int64 spsr <- 0;
+    $if (n >= 4 && ga_is_fold(s, 4, "spsr")) { spsr <- 64; } $else $if (n >= 4 && (ga_is_fold(s, 4, "cpsr") || ga_is_fold(s, 4, "apsr"))) { spsr <- 0; } $else { $ret 0 - 1; }
+    $if (n == 4) { $ret spsr | 9; }
+    $if (byte_at(s, 4) != 95) { $ret 0 - 1; }
+    $var: int64 mask <- 0;
+    $if (ga_is_fold(s + 5, n - 5, "nzcvq")) { $ret spsr | 8; }
+    $if (ga_is_fold(s + 5, n - 5, "g")) { $ret spsr | 4; }
+    $if (ga_is_fold(s + 5, n - 5, "nzcvqg")) { $ret spsr | 12; }
+    $var: int64 i <- 5;
+    $while (i < n) {
+        $var: int64 c <- ga_lower(byte_at(s, i));
+        $if (c == 99) { mask <- mask | 1; } $else $if (c == 120) { mask <- mask | 2; } $else $if (c == 115) { mask <- mask | 4; } $else $if (c == 102) { mask <- mask | 8; } $else { $ret 0 - 1; }
+        i <- i + 1;
+    }
+    $ret spsr | mask;
+}
+$fn: ga_a3_find(ptr cx, ptr g, ptr w, int64 wn, ptr out) -> ptr {
+    $var: ptr table <- rdp(g, GA_TABLE);
+    $var: int64 cut <- 0;
+    $while (cut < wn && byte_at(w, cut) != 46) { cut <- cut + 1; }
+    $if (cut < wn) { wn <- cut; }
+    $var: int64 k <- wn;
+    $while (k >= 1) {
+        $var: ptr found <- map_find(table, ga_intern(cx, g, w, k));
+        $if (found as int64 != 0) {
+            $var: ptr e <- rdp(found, 0);
+            $var: int64 form <- rd(e, A3_FORM);
+            $var: bool allows <- form == 1 || form == 3 || form == 4 || form == 5;
+            $var: int64 rem <- wn - k;
+            $var: int64 cond <- 14;
+            $var: int64 sflag <- 0;
+            $var: bool ok <- false;
+            $if (rem == 0) { ok <- true; }
+            $else $if (rem == 1) { $if (allows && ga_lower(byte_at(w, k)) == 115) { ok <- true; sflag <- 1; } }
+            $else $if (rem == 2) { cond <- ga_a3_condition(w + k); ok <- cond >= 0; }
+            $else $if (rem == 3) {
+                $if (allows && ga_lower(byte_at(w, k)) == 115) { cond <- ga_a3_condition(w + k + 1); ok <- cond >= 0; sflag <- 1; }
+            }
+            $if (ok) { wr(out, 0, cond); wr(out, 8, sflag); $ret e; }
+        }
+        k <- k - 1;
+    }
+    $ret 0 as ptr;
+}
+# the operation that does the same with the number changed: "add" with a negative number is "sub", and so on; -1 when there is none
+$fn: ga_a3_alias(int64 op, int64 v) -> int64 {
+    $if (op == 4) { $ret 2; } $if (op == 2) { $ret 4; } $if (op == 10) { $ret 11; } $if (op == 11) { $ret 10; }
+    $if (op == 5) { $ret 6; } $if (op == 6) { $ret 5; } $if (op == 0) { $ret 14; } $if (op == 14) { $ret 0; }
+    $if (op == 13) { $ret 15; } $if (op == 15) { $ret 13; }
+    $ret 0 - 1;
+}
+$fn: ga_a3_alias_value(int64 op, int64 v) -> int64 {
+    $if (op == 4 || op == 2 || op == 10 || op == 11) { $ret (0 - v) & 4294967295; }
+    $ret (0 - 1 - v) & 4294967295;
+}
+$fn: ga_a3_multiple(ptr cx, ptr g, int64 cond, int64 l, int64 p, int64 u) -> void {
+    ga_need(cx, g, 2, 2, "", 0);
+    $var: ptr s <- ga_op(g, 0);
+    $var: int64 n <- ga_op_len(g, 0);
+    $var: int64 w <- 0;
+    $if (n > 0 && byte_at(s, n - 1) == 33) { w <- 1; n <- n - 1; }
+    $var: int64 rn <- ga_a3_reg(s, n);
+    $if (rn < 0) { ga_fail(cx, g, "a base register is expected", s, n); }
+    $var: ptr ls <- ga_op(g, 1);
+    $var: int64 ln <- ga_op_len(g, 1);
+    $var: int64 hat <- 0;
+    $if (ln > 0 && byte_at(ls, ln - 1) == 94) { hat <- 1; ln <- ln - 1; }
+    $var: int64 list <- ga_a3_list(cx, g, ls, ln);
+    ga_a3_emit(cx, g, (cond <&s 28) | 134217728 | (p <&s 24) | (u <&s 23) | (hat <&s 22) | (w <&s 21) | (l <&s 20) | (rn <&s 16) | list);
+}
+$fn: ga_a3_single(ptr cx, ptr g, int64 cond, int64 l, int64 b, int64 t) -> void {
+    $var: int64 count <- rd(g, GA_COUNT);
+    $var: int64 rt <- ga_a3_r(cx, g, 0);
+    $if (count < 2) { ga_fail(cx, g, "an address is expected", "", 0); }
+    $var: ptr s <- ga_op(g, 1);
+    $var: int64 n <- ga_op_len(g, 1);
+    $if (byte_at(s, 0) == 61) {
+        ga_a3_literal(cx, g, cond, rt, s + 1, n - 1);
+        $ret;
+    }
+    $if (byte_at(s, 0) != 91) {
+        # a label in this section
+        ga_value(cx, g, s, n);
+        $var: ptr y <- rdp(g, GA_PLUS);
+        $var: int64 v <- rd(g, GA_VALUE);
+        $if (y as int64 == 0) { ga_fail(cx, g, "an address is expected", s, n); }
+        $var: int64 word <- (cond <&s 28) | 83886080 | (b <&s 22) | (l <&s 20) | (rt <&s 12) | 983040;
+        $if (rd(g, GA_PASS) != 1 && rdp(y, GY_SECTION) as int64 == rdp(g, GA_CURRENT) as int64) {
+            $var: int64 d <- rd(y, GY_VALUE) + v - (ga_here(g) + 8);
+            $var: int64 u <- 1;
+            $if (d < 0) { u <- 0; d <- 0 - d; }
+            $if (d > 4095) { ga_fail(cx, g, "a load is too far from its label", s, n); }
+            ga_a3_emit(cx, g, word | (u <&s 23) | d);
+            $ret;
+        }
+        $if (rd(g, GA_PASS) == 1) { ga_a3_emit(cx, g, word); $ret; }
+        ga_reloc(cx, g, ga_here(g), 4, y, v - 8);
+        ga_a3_emit(cx, g, word | 8388608);
+        $ret;
+    }
+    $var: ptr a <- ga_a3_address(cx, g, 1);
+    $var: int64 p <- rd(a, AM_P);
+    $var: int64 w <- rd(a, AM_W);
+    $if (t != 0) { p <- 0; w <- 0; }
+    $if (t != 0 && rd(a, AM_P) != 0) { ga_fail(cx, g, "an unprivileged access is post indexed", s, n); }
+    $var: int64 word <- (cond <&s 28) | 67108864 | (p <&s 24) | (rd(a, AM_U) <&s 23) | (b <&s 22) | (w <&s 21) | (l <&s 20) | (rd(a, AM_BASE) <&s 16) | (rt <&s 12);
+    $if (t != 0) { word <- word | 2097152; }
+    $if (rd(a, AM_REG) == 0) {
+        $if (rd(a, AM_IMM) > 4095) { ga_fail(cx, g, "an offset is 0 to 4095", s, n); }
+        ga_a3_emit(cx, g, word | rd(a, AM_IMM));
+        $ret;
+    }
+    $var: int64 sh <- rd(a, AM_SHIFT);
+    $var: int64 am <- rd(a, AM_AMOUNT);
+    $if (sh == 3 && am == 0 && rd(a, AM_SHIFT) == 3) { ga_a3_emit(cx, g, word | 33554432 | (3 <&s 5) | rd(a, AM_RM)); $ret; }
+    ga_a3_emit(cx, g, word | 33554432 | (am <&s 7) | (sh <&s 5) | rd(a, AM_RM));
+}
+$fn: ga_a3_half_word(ptr cx, ptr g, int64 cond, int64 low, int64 l) -> void {
+    $var: int64 count <- rd(g, GA_COUNT);
+    $var: int64 rt <- ga_a3_r(cx, g, 0);
+    $if (count < 2) { ga_fail(cx, g, "an address is expected", "", 0); }
+    $var: int64 ak <- 1;
+    $if (count >= 3 && ga_a3_reg(ga_op(g, 1), ga_op_len(g, 1)) >= 0) { ak <- 2; }
+    $var: ptr s <- ga_op(g, ak);
+    $var: int64 n <- ga_op_len(g, ak);
+    $if (byte_at(s, 0) != 91) {
+        ga_value(cx, g, s, n);
+        $var: ptr y <- rdp(g, GA_PLUS);
+        $if (y as int64 == 0 || (rd(g, GA_PASS) != 1 && rdp(y, GY_SECTION) as int64 != rdp(g, GA_CURRENT) as int64)) { ga_fail(cx, g, "an address is expected", s, n); }
+        $var: int64 d <- 0;
+        $if (rd(g, GA_PASS) != 1) { d <- rd(y, GY_VALUE) + rd(g, GA_VALUE) - (ga_here(g) + 8); }
+        $var: int64 u <- 1;
+        $if (d < 0) { u <- 0; d <- 0 - d; }
+        $if (d > 255) { ga_fail(cx, g, "a load is too far from its label", s, n); }
+        ga_a3_emit(cx, g, (cond <&s 28) | 16777216 | (u <&s 23) | 4194304 | (l <&s 20) | (15 <&s 16) | (rt <&s 12) | ((d >&s 4) <&s 8) | low | (d & 15));
+        $ret;
+    }
+    $var: ptr a <- ga_a3_address(cx, g, ak);
+    $var: int64 word <- (cond <&s 28) | (rd(a, AM_P) <&s 24) | (rd(a, AM_U) <&s 23) | (rd(a, AM_W) <&s 21) | (l <&s 20) | (rd(a, AM_BASE) <&s 16) | (rt <&s 12) | low;
+    $if (rd(a, AM_REG) == 0) {
+        $var: int64 imm <- rd(a, AM_IMM);
+        $if (imm > 255) { ga_fail(cx, g, "an offset is 0 to 255", s, n); }
+        ga_a3_emit(cx, g, word | 4194304 | ((imm >&s 4) <&s 8) | (imm & 15));
+        $ret;
+    }
+    ga_a3_emit(cx, g, word | rd(a, AM_RM));
+}
+$fn: ga_a3_data(ptr cx, ptr g, ptr e, int64 cond, int64 sflag) -> void {
+    $var: int64 form <- rd(e, A3_FORM);
+    $var: int64 op <- rd(e, A3_A);
+    $var: int64 count <- rd(g, GA_COUNT);
+    $var: int64 rd_ <- 0;
+    $var: int64 rn <- 0;
+    $var: int64 k <- 0;
+    $var: int64 s_bit <- sflag;
+    $if (form == 1) {
+        $if (count < 2) { ga_fail(cx, g, "the wrong number of operands", "", 0); }
+        rd_ <- ga_a3_r(cx, g, 0);
+        $if (count == 2 || (count == 3 && ga_a3_shift_type(ga_op(g, 2), 3) >= 0 && ga_a3_reg(ga_op(g, 1), ga_op_len(g, 1)) >= 0 && byte_at(ga_op(g, 2), 3) != 35 && false)) { rn <- rd_; k <- 1; }
+        $else { rn <- ga_a3_r(cx, g, 1); k <- 2; }
+    } $else $if (form == 2) {
+        ga_need(cx, g, 2, 3, "", 0);
+        rn <- ga_a3_r(cx, g, 0);
+        k <- 1;
+        s_bit <- 1;
+    } $else {
+        ga_need(cx, g, 2, 3, "", 0);
+        rd_ <- ga_a3_r(cx, g, 0);
+        k <- 1;
+    }
+    $var: ptr inv <- alloc(cx, 8);
+    $var: int64 bits <- ga_a3_operand2(cx, g, k, inv);
+    $if (bits < 0) {
+        $var: int64 v <- rd(inv, 0);
+        $var: int64 other <- ga_a3_alias(op, v);
+        $var: int64 alt <- 0 - 1;
+        $if (other >= 0) { alt <- ga_a3_modified(ga_a3_alias_value(op, v)); }
+        $if (alt >= 0) { op <- other; bits <- alt | 33554432; }
+        $else $if (form == 3 && (v & 4294967295) <= 65535 && op == 13 && sflag == 0) {
+            ga_a3_emit(cx, g, (cond <&s 28) | 50331648 | (((v & 65535) >&s 12) <&s 16) | (rd_ <&s 12) | (v & 4095));
+            $ret;
+        }
+        $else { ga_fail(cx, g, "this number cannot be an immediate of the arm", ga_op(g, k), ga_op_len(g, k)); }
+    }
+    ga_a3_emit(cx, g, (cond <&s 28) | (op <&s 21) | (s_bit <&s 20) | (rn <&s 16) | (rd_ <&s 12) | bits);
+}
+$fn: ga_a3_shifts(ptr cx, ptr g, ptr e, int64 cond, int64 sflag) -> void {
+    $var: int64 type <- rd(e, A3_A);
+    $var: int64 count <- rd(g, GA_COUNT);
+    $var: int64 rd_ <- ga_a3_r(cx, g, 0);
+    $var: int64 word <- (cond <&s 28) | 27262976 | (sflag <&s 20) | (rd_ <&s 12);
+    $if (type == 4) {
+        ga_need(cx, g, 1, 2, "", 0);
+        $var: int64 rm <- rd_;
+        $if (count == 2) { rm <- ga_a3_r(cx, g, 1); }
+        ga_a3_emit(cx, g, word | 96 | rm);
+        $ret;
+    }
+    ga_need(cx, g, 2, 3, "", 0);
+    $var: int64 rm <- rd_;
+    $var: int64 k <- 1;
+    $if (count == 3) { rm <- ga_a3_r(cx, g, 1); k <- 2; }
+    $var: ptr s <- ga_op(g, k);
+    $var: int64 n <- ga_op_len(g, k);
+    $if (byte_at(s, 0) == 35) {
+        $var: int64 amount <- ga_constant(cx, g, s + 1, n - 1);
+        $if (type == 0 && (amount < 0 || amount > 31)) { ga_fail(cx, g, "a shift is 0 to 31", s, n); }
+        $if (type != 0 && (amount < 1 || amount > 32)) { ga_fail(cx, g, "a shift is 1 to 32", s, n); }
+        $if (type == 3 && amount > 31) { ga_fail(cx, g, "a rotation is 1 to 31", s, n); }
+        $if (amount == 32) { amount <- 0; }
+        $if (type == 3 && amount == 0) { ga_fail(cx, g, "a rotation is 1 to 31", s, n); }
+        ga_a3_emit(cx, g, word | (amount <&s 7) | (type <&s 5) | rm);
+        $ret;
+    }
+    $var: int64 rs <- ga_a3_reg(s, n);
+    $if (rs < 0) { ga_fail(cx, g, "a shift amount is expected", s, n); }
+    ga_a3_emit(cx, g, word | (rs <&s 8) | (type <&s 5) | 16 | rm);
+}
+$fn: ga_a3_register_rotate(ptr cx, ptr g, int64 k) -> int64 {
+    $if (k >= rd(g, GA_COUNT)) { $ret 0; }
+    $var: ptr s <- ga_op(g, k);
+    $var: int64 n <- ga_op_len(g, k);
+    $if (n < 5 || !ga_starts(s, n, "ror")) { ga_fail(cx, g, "a rotation is expected", s, n); }
+    $var: ptr a <- s + 3;
+    $var: int64 an <- n - 3;
+    $while (an > 0 && ga_blank(byte_at(a, 0))) { a <- a + 1; an <- an - 1; }
+    $var: int64 amount <- ga_constant(cx, g, a + 1, an - 1);
+    $if (amount != 0 && amount != 8 && amount != 16 && amount != 24) { ga_fail(cx, g, "a rotation is 0, 8, 16 or 24", s, n); }
+    $ret (amount // 8) <&s 10;
+}
+$fn: ga_arm32(ptr cx, ptr g, ptr w, int64 wn, ptr s, int64 n) -> void {
+    $if (rdp(g, GA_TABLE) as int64 == 0) { $var: int64 line <- ga_to_main(cx, g); wrp(g, GA_TABLE, ga_a3_table(cx)); ga_from_main(cx, g, line); }
+    $if (rd(g, GA_THUMB) != 0) { ga_map_mark(cx, g, 2); ga_thumb(cx, g, w, wn, s, n); $ret; }
+    ga_map_mark(cx, g, 1);
+    ga_split(cx, g, s, n);
+    $if (ga_a3n_try(cx, g, w, wn)) { $ret; }
+    $var: ptr out <- alloc(cx, 16);
+    $var: ptr e <- ga_a3_find(cx, g, w, wn, out);
+    $if (e as int64 == 0) { ga_fail(cx, g, "an unknown instruction", w, wn); }
+    $var: int64 cond <- rd(out, 0);
+    $var: int64 sflag <- rd(out, 8);
+    $var: int64 form <- rd(e, A3_FORM);
+    $var: int64 a <- rd(e, A3_A);
+    $var: int64 b <- rd(e, A3_B);
+    $var: int64 c <- rd(e, A3_C);
+    $var: int64 count <- rd(g, GA_COUNT);
+    $if (form >= 1 && form <= 3) { ga_a3_data(cx, g, e, cond, sflag); $ret; }
+    $if (form == 4) { ga_a3_shifts(cx, g, e, cond, sflag); $ret; }
+    $if (form == 5) {
+        $var: int64 base <- (cond <&s 28) | a | (sflag <&s 20);
+        $if (b == 0) {
+            ga_need(cx, g, 2, 3, "", 0);
+            $var: int64 rdd <- ga_a3_r(cx, g, 0);
+            $var: int64 rm <- ga_a3_r(cx, g, 1);
+            $var: int64 rs <- rdd;
+            $if (count == 3) { rs <- ga_a3_r(cx, g, 2); }
+            ga_a3_emit(cx, g, base | (rdd <&s 16) | (rs <&s 8) | rm);
+        } $else $if (b == 1) {
+            ga_need(cx, g, 4, 4, "", 0);
+            ga_a3_emit(cx, g, base | (ga_a3_r(cx, g, 0) <&s 16) | (ga_a3_r(cx, g, 3) <&s 12) | (ga_a3_r(cx, g, 2) <&s 8) | ga_a3_r(cx, g, 1));
+        } $else {
+            ga_need(cx, g, 4, 4, "", 0);
+            ga_a3_emit(cx, g, base | (ga_a3_r(cx, g, 1) <&s 16) | (ga_a3_r(cx, g, 0) <&s 12) | (ga_a3_r(cx, g, 3) <&s 8) | ga_a3_r(cx, g, 2));
+        }
+        $ret;
+    }
+    $if (form == 6) { ga_a3_single(cx, g, cond, a, b, c); $ret; }
+    $if (form == 7) { ga_a3_half_word(cx, g, cond, a, b); $ret; }
+    $if (form == 8) { ga_a3_multiple(cx, g, cond, a, b, c); $ret; }
+    $if (form == 9) {
+        ga_need(cx, g, 1, 1, "", 0);
+        $var: int64 list <- ga_a3_list(cx, g, ga_op(g, 0), ga_op_len(g, 0));
+        $var: int64 single <- 0 - 1;
+        $var: int64 i <- 0;
+        $while (i < 16) { $if (list == (1 <&s i)) { single <- i; } i <- i + 1; }
+        $if (a == 0) {
+            $if (single >= 0) { ga_a3_emit(cx, g, (cond <&s 28) | 86835200 | (single <&s 12) | 4); $ret; }
+            ga_a3_emit(cx, g, (cond <&s 28) | 153944064 | list);
+        } $else {
+            $if (single >= 0) { ga_a3_emit(cx, g, (cond <&s 28) | 77398016 | (single <&s 12) | 4); $ret; }
+            ga_a3_emit(cx, g, (cond <&s 28) | 146604032 | list);
+        }
+        $ret;
+    }
+    $if (form == 10) {
+        ga_need(cx, g, 1, 1, "", 0);
+        $var: int64 word <- (cond <&s 28) | 167772160 | (a <&s 24);
+        $if (a == 0 || cond != 14) { ga_a3_branch(cx, g, 0, word, 29); } $else { ga_a3_branch(cx, g, 0, word, 28); }
+        $ret;
+    }
+    $if (form == 11) { ga_need(cx, g, 1, 1, "", 0); ga_a3_emit(cx, g, (cond <&s 28) | a | ga_a3_r(cx, g, 0)); $ret; }
+    $if (form == 12) {
+        ga_need(cx, g, 1, 1, "", 0);
+        $var: int64 r <- ga_a3_reg(ga_op(g, 0), ga_op_len(g, 0));
+        $if (r >= 0) { ga_a3_emit(cx, g, (cond <&s 28) | 19922736 | r); $ret; }
+        ga_a3_branch(cx, g, 0, 4194304000, 28);
+        $ret;
+    }
+    $if (form == 13) { ga_need(cx, g, 2, 2, "", 0); ga_a3_half(cx, g, 1, (cond <&s 28) | a | (ga_a3_r(cx, g, 0) <&s 12), a == 54525952); $ret; }
+    $if (form == 14) { ga_need(cx, g, 2, 2, "", 0); ga_a3_emit(cx, g, (cond <&s 28) | a | (ga_a3_r(cx, g, 0) <&s 12) | ga_a3_r(cx, g, 1)); $ret; }
+    $if (form == 15) {
+        ga_need(cx, g, 2, 3, "", 0);
+        $var: int64 rdd <- ga_a3_r(cx, g, 0);
+        $var: int64 rnn <- rdd;
+        $var: int64 rmm <- ga_a3_r(cx, g, 1);
+        $if (count == 3) { rnn <- rmm; rmm <- ga_a3_r(cx, g, 2); }
+        ga_a3_emit(cx, g, (cond <&s 28) | a | (rdd <&s 16) | (rmm <&s 8) | rnn);
+        $ret;
+    }
+    $if (form == 16) {
+        ga_need(cx, g, 2, 3, "", 0);
+        ga_a3_emit(cx, g, (cond <&s 28) | a | (ga_a3_r(cx, g, 0) <&s 12) | ga_a3_r(cx, g, 1) | ga_a3_register_rotate(cx, g, 2));
+        $ret;
+    }
+    $if (form == 17) {
+        ga_need(cx, g, 3, 4, "", 0);
+        ga_a3_emit(cx, g, (cond <&s 28) | a | (ga_a3_r(cx, g, 1) <&s 16) | (ga_a3_r(cx, g, 0) <&s 12) | ga_a3_r(cx, g, 2) | ga_a3_register_rotate(cx, g, 3));
+        $ret;
+    }
+    $if (form == 18) {
+        $var: int64 base <- (cond <&s 28) | a;
+        $var: int64 rdd <- ga_a3_r(cx, g, 0);
+        $var: int64 rnn <- 15;
+        $var: int64 k <- 1;
+        $if (b == 0) { ga_need(cx, g, 4, 4, "", 0); rnn <- ga_a3_r(cx, g, 1); k <- 2; } $else { ga_need(cx, g, 3, 3, "", 0); }
+        $var: int64 lsb <- ga_a3_number(cx, g, k);
+        $var: int64 width <- ga_a3_number(cx, g, k + 1);
+        $if (lsb < 0 || lsb > 31 || width < 1 || lsb + width > 32) { ga_fail(cx, g, "the bit field is wrong", "", 0); }
+        ga_a3_emit(cx, g, base | ((lsb + width - 1) <&s 16) | (rdd <&s 12) | (lsb <&s 7) | rnn);
+        $ret;
+    }
+    $if (form == 19) {
+        ga_need(cx, g, 4, 4, "", 0);
+        $var: int64 lsb <- ga_a3_number(cx, g, 2);
+        $var: int64 width <- ga_a3_number(cx, g, 3);
+        $if (lsb < 0 || lsb > 31 || width < 1 || lsb + width > 32) { ga_fail(cx, g, "the bit field is wrong", "", 0); }
+        ga_a3_emit(cx, g, (cond <&s 28) | a | ((width - 1) <&s 16) | (ga_a3_r(cx, g, 0) <&s 12) | (lsb <&s 7) | ga_a3_r(cx, g, 1));
+        $ret;
+    }
+    $if (form == 20) {
+        ga_need(cx, g, 0, 0, "", 0);
+        $if ((a >&s 28) == 14) { ga_a3_emit(cx, g, (a & 268435455) | (cond <&s 28)); } $else { ga_a3_emit(cx, g, a); }
+        $ret;
+    }
+    $if (form == 21) { ga_need(cx, g, 1, 1, "", 0); ga_a3_emit(cx, g, (cond <&s 28) | a | (ga_a3_number(cx, g, 0) & 16777215)); $ret; }
+    $if (form == 22) {
+        $var: int64 v <- 0;
+        $if (count > 0) { v <- ga_a3_number(cx, g, 0); }
+        ga_a3_emit(cx, g, (cond <&s 28) | (a & 268435455) | (((v >&s 4) & 4095) <&s 8) | (v & 15));
+        $ret;
+    }
+    $if (form == 23) { ga_a3_emit(cx, g, a | ga_a3_barrier_option(cx, g, 0)); $ret; }
+    $if (form == 24) {
+        ga_need(cx, g, 2, 2, "", 0);
+        $var: int64 st <- ga_a3_status(ga_op(g, 1), ga_op_len(g, 1));
+        $if (st < 0) { ga_fail(cx, g, "a status register is expected", ga_op(g, 1), ga_op_len(g, 1)); }
+        ga_a3_emit(cx, g, (cond <&s 28) | a | ((st & 64) <&s 16) | (ga_a3_r(cx, g, 0) <&s 12));
+        $ret;
+    }
+    $if (form == 25) {
+        ga_need(cx, g, 2, 2, "", 0);
+        $var: int64 st <- ga_a3_status(ga_op(g, 0), ga_op_len(g, 0));
+        $if (st < 0) { ga_fail(cx, g, "a status register is expected", ga_op(g, 0), ga_op_len(g, 0)); }
+        $var: int64 word <- (cond <&s 28) | a | ((st & 64) <&s 16) | ((st & 15) <&s 16);
+        $var: ptr t <- ga_op(g, 1);
+        $if (byte_at(t, 0) == 35) {
+            $var: int64 enc <- ga_a3_modified(ga_a3_number(cx, g, 1));
+            $if (enc < 0) { ga_fail(cx, g, "this number cannot be an immediate of the arm", t, ga_op_len(g, 1)); }
+            ga_a3_emit(cx, g, word | 33554432 | enc);
+        } $else { ga_a3_emit(cx, g, word | ga_a3_r(cx, g, 1)); }
+        $ret;
+    }
+    $if (form == 26) {
+        ga_need(cx, g, 2, 3, "", 0);
+        $var: ptr am <- ga_a3_address(cx, g, count - 1);
+        ga_a3_emit(cx, g, (cond <&s 28) | a | (rd(am, AM_BASE) <&s 16) | (ga_a3_r(cx, g, 0) <&s 12));
+        $ret;
+    }
+    $if (form == 27) {
+        ga_need(cx, g, 3, 4, "", 0);
+        $var: ptr am <- ga_a3_address(cx, g, count - 1);
+        ga_a3_emit(cx, g, (cond <&s 28) | a | (rd(am, AM_BASE) <&s 16) | (ga_a3_r(cx, g, 0) <&s 12) | ga_a3_r(cx, g, 1));
+        $ret;
+    }
+    $if (form == 28) { ga_a3_adr(cx, g, cond); $ret; }
+    $if (form == 29) {
+        ga_need(cx, g, 1, 1, "", 0);
+        $var: ptr am <- ga_a3_address(cx, g, 0);
+        $if (rd(am, AM_REG) != 0) { ga_fail(cx, g, "a register offset is not assembled here", "", 0); }
+        ga_a3_emit(cx, g, a | (rd(am, AM_U) <&s 23) | (rd(am, AM_BASE) <&s 16) | rd(am, AM_IMM));
+        $ret;
+    }
+    $if (form >= 30) { ga_a3_float(cx, g, e, cond, w, wn); $ret; }
+    ga_fail(cx, g, "this form is not assembled", w, wn);
+}
+$fn: ga_a3_adr(ptr cx, ptr g, int64 cond) -> void {
+    ga_need(cx, g, 2, 2, "", 0);
+    $var: int64 rdd <- ga_a3_r(cx, g, 0);
+    $var: ptr s <- ga_op(g, 1);
+    $var: int64 n <- ga_op_len(g, 1);
+    ga_value(cx, g, s, n);
+    $var: ptr y <- rdp(g, GA_PLUS);
+    $if (y as int64 == 0) { ga_fail(cx, g, "a label is expected", s, n); }
+    $var: int64 d <- 0;
+    $if (rd(g, GA_PASS) != 1) {
+        $if (rdp(y, GY_SECTION) as int64 != rdp(g, GA_CURRENT) as int64) { ga_fail(cx, g, "a label of this section is expected", s, n); }
+        d <- rd(y, GY_VALUE) + rd(g, GA_VALUE) - (ga_here(g) + 8);
+    }
+    $var: int64 op <- 4;
+    $if (d < 0) { op <- 2; d <- 0 - d; }
+    $var: int64 enc <- ga_a3_modified(d);
+    $if (enc < 0) { ga_fail(cx, g, "a label is too far for adr", s, n); }
+    ga_a3_emit(cx, g, (cond <&s 28) | 33554432 | (op <&s 21) | (15 <&s 16) | (rdd <&s 12) | enc);
+}
+$fn: ga_a3_literal(ptr cx, ptr g, int64 cond, int64 rt, ptr s, int64 n) -> void {
+    ga_value(cx, g, s, n);
+    $var: ptr y <- rdp(g, GA_PLUS);
+    $var: int64 v <- rd(g, GA_VALUE);
+    $if (y as int64 != 0 && (rdp(g, GA_MINUS) as int64 != 0 || rdp(g, GA_PART) as int64 != 0)) { ga_fail(cx, g, "this literal is not assembled", s, n); }
+    $if (y as int64 == 0) {
+        $var: int64 enc <- ga_a3_modified(v);
+        $if (enc >= 0) { ga_a3_emit(cx, g, (cond <&s 28) | 60817408 | (rt <&s 12) | enc); $ret; }
+        enc <- ga_a3_modified((0 - 1 - v) & 4294967295);
+        $if (enc >= 0) { ga_a3_emit(cx, g, (cond <&s 28) | 65011712 | (rt <&s 12) | enc); $ret; }
+    }
+    ga_a3_pend(cx, g, v, y, 0);
+    ga_a3_emit(cx, g, (cond <&s 28) | 94306304 | (rt <&s 12));
+}
+# a literal of the current place waits for the next pool; kind 0 arm, 1 narrow thumb load, 2 wide thumb load
+$fn: ga_a3_pend(ptr cx, ptr g, int64 v, ptr y, int64 kind) -> void {
+    $var: int64 line <- ga_to_main(cx, g);
+    ga_a3_pend_inner(cx, g, v, y, kind);
+    ga_from_main(cx, g, line);
+}
+$fn: ga_a3_pend_inner(ptr cx, ptr g, int64 v, ptr y, int64 kind) -> void {
+    $if (rdp(g, GA_CSRS) as int64 == 0) { wrp(g, GA_CSRS, list_new(cx)); }
+    $var: ptr l <- rdp(g, GA_CSRS);
+    list_push(cx, l, rdp(g, GA_CURRENT) as int64);
+    list_push(cx, l, ga_here(g));
+    list_push(cx, l, v);
+    list_push(cx, l, y as int64);
+    list_push(cx, l, kind);
+}
+# the literals of the current section are put here, after the code
+$fn: ga_a3_flush(ptr cx, ptr g) -> void {
+    $var: ptr l <- rdp(g, GA_CSRS);
+    $if (l as int64 == 0) { $ret; }
+    $var: ptr cur <- rdp(g, GA_CURRENT);
+    $var: int64 total <- list_len(l) // 5;
+    $var: int64 any <- 0;
+    $var: int64 i <- 0;
+    $while (i < total) { $if (list_get(l, i * 5) == cur as int64) { any <- 1; } i <- i + 1; }
+    $if (any == 0) { $ret; }
+    ga_align_to(cx, g, 4, 0);
+    ga_map_mark(cx, g, 3);
+    $var: ptr seen <- list_new(cx);
+    i <- 0;
+    $while (i < total) {
+        $if (list_get(l, i * 5) == cur as int64) {
+            $var: int64 slot <- 0 - 1;
+            $var: int64 j <- 0;
+            $while (j < list_len(seen)) {
+                $if (list_get(seen, j) == list_get(l, i * 5 + 2) && list_get(seen, j + 1) == list_get(l, i * 5 + 3)) { slot <- list_get(seen, j + 2); }
+                j <- j + 3;
+            }
+            $if (slot < 0) {
+                slot <- ga_here(g);
+                $if (list_get(l, i * 5 + 3) != 0) { ga_reloc(cx, g, slot, 2, list_get(l, i * 5 + 3) as ptr, list_get(l, i * 5 + 2)); }
+                ga_put(cx, g, list_get(l, i * 5 + 2), 4);
+                list_push(cx, seen, list_get(l, i * 5 + 2));
+                list_push(cx, seen, list_get(l, i * 5 + 3));
+                list_push(cx, seen, slot);
+            }
+            $if (rd(g, GA_PASS) == 2) {
+                $var: int64 at <- list_get(l, i * 5 + 1);
+                $var: int64 kind <- list_get(l, i * 5 + 4);
+                $var: ptr data <- buf_data(rdp(cur, GS_DATA));
+                $if (kind == 0) {
+                    $var: int64 d <- slot - (at + 8);
+                    $if (d < 0 || d > 4095) { ga_fail(cx, g, "a literal is too far from its load", "", 0); }
+                    $var: int64 word <- byte_at(data, at) | (byte_at(data, at + 1) <&s 8) | (byte_at(data, at + 2) <&s 16) | (byte_at(data, at + 3) <&s 24);
+                    word <- word | d;
+                    byte_put(data, at, word & 255);
+                    byte_put(data, at + 1, (word >&s 8) & 255);
+                    byte_put(data, at + 2, (word >&s 16) & 255);
+                    byte_put(data, at + 3, (word >&s 24) & 255);
+                } $else $if (kind == 1) {
+                    $var: int64 d <- slot - ((at + 4) & (0 - 4));
+                    $if (d < 0 || d > 1020) { ga_fail(cx, g, "a literal is too far from its load", "", 0); }
+                    byte_put(data, at, byte_at(data, at) | (d >&s 2));
+                } $else {
+                    $var: int64 d <- slot - ((at + 4) & (0 - 4));
+                    $if (d < 0 || d > 4095) { ga_fail(cx, g, "a literal is too far from its load", "", 0); }
+                    byte_put(data, at + 2, byte_at(data, at + 2) | (d & 255));
+                    byte_put(data, at + 3, byte_at(data, at + 3) | (d >&s 8));
+                }
+            }
+            list_set(l, i * 5, 0);
+        }
+        i <- i + 1;
+    }
+}
+# at the end of the assembly: the literals that are left go to the end of their sections
+$fn: ga_a3_finish(ptr cx, ptr g) -> void {
+    $var: ptr l <- rdp(g, GA_CSRS);
+    $if (l as int64 == 0) { $ret; }
+    $var: int64 total <- list_len(l) // 5;
+    $var: int64 i <- 0;
+    $while (i < total) {
+        $var: int64 s <- list_get(l, i * 5);
+        $if (s != 0) { wrp(g, GA_CURRENT, s as ptr); ga_a3_flush(cx, g); }
+        i <- i + 1;
+    }
+}
+
+# ---- floating point -------------------------------------------------------------------------------------------------------------------
+$const: int64 VF_S <- 1;
+$const: int64 VF_D <- 2;
+# a floating point register: class (1 single, 2 double, 3 quad) * 256 + number, or -1
+$fn: ga_a3_vreg(ptr s, int64 n) -> int64 {
+    $if (n < 2 || n > 3) { $ret 0 - 1; }
+    $var: int64 c <- ga_lower(byte_at(s, 0));
+    $var: int64 class <- 0;
+    $if (c == 115) { class <- 1; } $else $if (c == 100) { class <- 2; } $else $if (c == 113) { class <- 3; } $else { $ret 0 - 1; }
+    $if (!ga_digit(byte_at(s, 1))) { $ret 0 - 1; }
+    $var: int64 k <- byte_at(s, 1) - 48;
+    $if (n == 3) { $if (!ga_digit(byte_at(s, 2)) || k == 0) { $ret 0 - 1; } k <- k * 10 + byte_at(s, 2) - 48; }
+    $if (class == 1 && k > 31) { $ret 0 - 1; }
+    $if (class == 2 && k > 31) { $ret 0 - 1; }
+    $if (class == 3 && k > 15) { $ret 0 - 1; }
+    $ret class * 256 + k;
+}
+$fn: ga_a3_v(ptr cx, ptr g, int64 k) -> int64 {
+    $var: int64 r <- ga_a3_vreg(ga_op(g, k), ga_op_len(g, k));
+    $if (r < 0) { ga_fail(cx, g, "not a floating point register", ga_op(g, k), ga_op_len(g, k)); }
+    $ret r;
+}
+# the register fields: which 0 = d, 1 = n, 2 = m
+$fn: ga_a3_vbits(int64 r, int64 which) -> int64 {
+    $var: int64 class <- r >&s 8;
+    $var: int64 num <- r & 255;
+    $var: int64 low <- 0;
+    $var: int64 high <- 0;
+    $if (class == 1) { low <- num >&s 1; high <- num & 1; } $else { low <- num & 15; high <- num >&s 4; }
+    $if (which == 0) { $ret (low <&s 12) | (high <&s 22); }
+    $if (which == 1) { $ret (low <&s 16) | (high <&s 7); }
+    $ret low | (high <&s 5);
+}
+# the bytes of the dotted part of the name after its first dot, starting at the field k
+$fn: ga_a3_dotted(ptr w, int64 wn, int64 k, ptr out) -> bool {
+    $var: int64 i <- 0;
+    $var: int64 field <- 0;
+    $while (i < wn && field <= k) {
+        $if (byte_at(w, i) == 46) {
+            $if (field == k) {
+                $var: int64 j <- i + 1;
+                $while (j < wn && byte_at(w, j) != 46) { j <- j + 1; }
+                wrp(out, 0, w + i + 1);
+                wr(out, 8, j - i - 1);
+                $ret true;
+            }
+            field <- field + 1;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: ga_a3_float_kind(ptr s, int64 n) -> int64 {
+    $if (ga_is_fold(s, n, "f32")) { $ret 1; } $if (ga_is_fold(s, n, "f64")) { $ret 2; } $if (ga_is_fold(s, n, "s32")) { $ret 3; } $if (ga_is_fold(s, n, "u32")) { $ret 4; }
+    $if (ga_is_fold(s, n, "f16")) { $ret 5; }
+    $ret 0;
+}
+# the eight bit encoding of a number such as 1.0 or -0.25 for a floating point move, or -1
+$fn: ga_a3_float_imm(ptr s, int64 n) -> int64 {
+    $if (n > 0 && byte_at(s, 0) == 35) { s <- s + 1; n <- n - 1; }
+    $var: int64 i <- 0;
+    $var: int64 sign <- 0;
+    $if (i < n && byte_at(s, i) == 45) { sign <- 1; i <- i + 1; } $else $if (i < n && byte_at(s, i) == 43) { i <- i + 1; }
+    $var: int64 num <- 0;
+    $var: int64 frac <- 0;
+    $var: int64 digits <- 0;
+    $while (i < n && ga_digit(byte_at(s, i))) { num <- num * 10 + byte_at(s, i) - 48; i <- i + 1; digits <- digits + 1; }
+    $if (i < n && byte_at(s, i) == 46) {
+        i <- i + 1;
+        $while (i < n && ga_digit(byte_at(s, i))) { num <- num * 10 + byte_at(s, i) - 48; frac <- frac + 1; i <- i + 1; digits <- digits + 1; }
+    }
+    $if (digits == 0 || digits > 12) { $ret 0 - 1; }
+    $var: int64 e10 <- 0;
+    $if (i < n && (byte_at(s, i) == 101 || byte_at(s, i) == 69)) {
+        i <- i + 1;
+        $var: int64 es <- 1;
+        $if (i < n && byte_at(s, i) == 45) { es <- 0 - 1; i <- i + 1; } $else $if (i < n && byte_at(s, i) == 43) { i <- i + 1; }
+        $while (i < n && ga_digit(byte_at(s, i))) { e10 <- e10 * 10 + byte_at(s, i) - 48; i <- i + 1; }
+        e10 <- e10 * es;
+    }
+    $if (i != n) { $ret 0 - 1; }
+    $var: int64 scale <- e10 - frac;
+    $var: int64 lhs <- num;
+    $var: int64 rhs <- 1;
+    $if (scale >= 0) { $while (scale > 0) { lhs <- lhs * 10; scale <- scale - 1; } } $else { $while (scale < 0) { rhs <- rhs * 10; scale <- scale + 1; } }
+    $if (lhs > 1000000000000 || rhs > 1000000000000) { $ret 0 - 1; }
+    $var: int64 ex <- 0;
+    $while (ex < 8) {
+        $var: int64 power <- 0;
+        $if (ex < 4) { power <- 1 + ex; } $else { power <- ex - 7; }
+        $var: int64 mant <- 16;
+        $while (mant < 32) {
+            # the value mant * 2 ^ (power - 4) equals lhs / rhs
+            $var: int64 left <- lhs;
+            $var: int64 right <- mant * rhs;
+            $var: int64 sh <- 4 - power;
+            $if (sh >= 0) { left <- lhs <&s sh; } $else { right <- right <&s (0 - sh); }
+            $if (left == right) {
+                $var: int64 b <- 0;
+                $var: int64 cd <- 0;
+                $if (ex < 4) { b <- 0; cd <- ex; } $else { b <- 1; cd <- ex - 4; }
+                $ret (sign <&s 7) | (b <&s 6) | (cd <&s 4) | (mant - 16);
+            }
+            mant <- mant + 1;
+        }
+        ex <- ex + 1;
+    }
+    $ret 0 - 1;
+}
+# a word with the condition of the line, unless it has none
+$fn: ga_a3_cc(int64 word, int64 cond) -> int64 {
+    $if ((word >&s 28) == 15) { $ret word; }
+    $ret (word & 268435455) | (cond <&s 28);
+}
+# the first register and the number of registers of a list such as {s0-s3} or {d8, d9}
+$fn: ga_a3_vlist(ptr cx, ptr g, ptr s, int64 n, ptr out) -> void {
+    $if (n < 2 || byte_at(s, 0) != 123 || byte_at(s, n - 1) != 125) { ga_fail(cx, g, "a register list is expected", s, n); }
+    $var: int64 first <- 0 - 1;
+    $var: int64 count <- 0;
+    $var: int64 i <- 1;
+    $var: int64 end <- n - 1;
+    $while (i < end) {
+        $while (i < end && (ga_blank(byte_at(s, i)) || byte_at(s, i) == 44)) { i <- i + 1; }
+        $if (i >= end) { $break; }
+        $var: int64 from <- i;
+        $while (i < end && !ga_blank(byte_at(s, i)) && byte_at(s, i) != 44 && byte_at(s, i) != 45) { i <- i + 1; }
+        $var: int64 low <- ga_a3_vreg(s + from, i - from);
+        $if (low < 0) { ga_fail(cx, g, "not a floating point register", s + from, i - from); }
+        $var: int64 high <- low;
+        $if (i < end && byte_at(s, i) == 45) {
+            i <- i + 1;
+            $var: int64 f2 <- i;
+            $while (i < end && !ga_blank(byte_at(s, i)) && byte_at(s, i) != 44) { i <- i + 1; }
+            high <- ga_a3_vreg(s + f2, i - f2);
+            $if (high < low) { ga_fail(cx, g, "a register range is wrong", s + f2, i - f2); }
+        }
+        $if (first < 0) { first <- low; }
+        count <- count + (high & 255) - (low & 255) + 1;
+    }
+    wr(out, 0, first);
+    wr(out, 8, count);
+}
+$fn: ga_a3_size_bit(int64 r) -> int64 {
+    $if ((r >&s 8) == 2) { $ret 256; }
+    $ret 0;
+}
+$fn: ga_a3_float(ptr cx, ptr g, ptr e, int64 cond, ptr w, int64 wn) -> void {
+    $var: int64 form <- rd(e, A3_FORM);
+    $var: int64 a <- rd(e, A3_A);
+    $var: int64 b <- rd(e, A3_B);
+    $var: int64 count <- rd(g, GA_COUNT);
+    $var: ptr f1 <- alloc(cx, 16);
+    $var: ptr f2 <- alloc(cx, 16);
+    $if (form == 30 || form == 40) {
+        ga_need(cx, g, 2, 3, "", 0);
+        $var: int64 d <- ga_a3_v(cx, g, 0);
+        $var: int64 nn <- d;
+        $var: int64 m <- 0;
+        $if (count == 3) { nn <- ga_a3_v(cx, g, 1); m <- ga_a3_v(cx, g, 2); } $else { m <- ga_a3_v(cx, g, 1); }
+        ga_a3_emit(cx, g, ga_a3_cc(a, cond) | ga_a3_size_bit(d) | ga_a3_vbits(d, 0) | ga_a3_vbits(nn, 1) | ga_a3_vbits(m, 2));
+        $ret;
+    }
+    $if (form == 31) {
+        ga_need(cx, g, 2, 2, "", 0);
+        $var: int64 d <- ga_a3_v(cx, g, 0);
+        $var: int64 word <- ga_a3_cc(a, cond);
+        $if (b == 1) { word <- a | 4026531840; }
+        $var: ptr t <- ga_op(g, 1);
+        $if (byte_at(t, 0) == 35) {
+            ga_a3_emit(cx, g, word | 65536 | ga_a3_size_bit(d) | ga_a3_vbits(d, 0));
+            $ret;
+        }
+        ga_a3_emit(cx, g, word | ga_a3_size_bit(d) | ga_a3_vbits(d, 0) | ga_a3_vbits(ga_a3_v(cx, g, 1), 2));
+        $ret;
+    }
+    $if (form == 32) {
+        $if (count == 2) {
+            $var: ptr s0 <- ga_op(g, 0);
+            $var: ptr s1 <- ga_op(g, 1);
+            $var: int64 v0 <- ga_a3_vreg(s0, ga_op_len(g, 0));
+            $var: int64 v1 <- ga_a3_vreg(s1, ga_op_len(g, 1));
+            $var: int64 c0 <- ga_a3_reg(s0, ga_op_len(g, 0));
+            $var: int64 c1 <- ga_a3_reg(s1, ga_op_len(g, 1));
+            $if (v0 >= 0 && v1 >= 0) {
+                ga_a3_emit(cx, g, ga_a3_cc(246417984, cond) | ga_a3_size_bit(v0) | ga_a3_vbits(v0, 0) | ga_a3_vbits(v1, 2));
+                $ret;
+            }
+            $if (v0 >= 0 && byte_at(s1, 0) == 35) {
+                $var: int64 imm <- ga_a3_float_imm(s1, ga_op_len(g, 1));
+                $if (imm < 0) { ga_fail(cx, g, "this number cannot be a floating point immediate", s1, ga_op_len(g, 1)); }
+                ga_a3_emit(cx, g, ga_a3_cc(246417920, cond) | ga_a3_size_bit(v0) | ((imm >&s 4) <&s 16) | (imm & 15) | ga_a3_vbits(v0, 0));
+                $ret;
+            }
+            $if (c0 >= 0 && v1 >= 0) { ga_a3_emit(cx, g, ga_a3_cc(235932176, cond) | (c0 <&s 12) | ga_a3_vbits(v1, 1)); $ret; }
+            $if (v0 >= 0 && c1 >= 0) { ga_a3_emit(cx, g, ga_a3_cc(234883600, cond) | (c1 <&s 12) | ga_a3_vbits(v0, 1)); $ret; }
+            ga_fail(cx, g, "the operands do not fit this move", w, wn);
+        }
+        $if (count == 3) {
+            $var: int64 c0 <- ga_a3_reg(ga_op(g, 0), ga_op_len(g, 0));
+            $if (c0 >= 0) { ga_a3_emit(cx, g, ga_a3_cc(206637840, cond) | (c0 <&s 12) | (ga_a3_r(cx, g, 1) <&s 16) | ga_a3_vbits(ga_a3_v(cx, g, 2), 2)); $ret; }
+            $var: int64 d <- ga_a3_v(cx, g, 0);
+            ga_a3_emit(cx, g, ga_a3_cc(205589264, cond) | (ga_a3_r(cx, g, 1) <&s 12) | (ga_a3_r(cx, g, 2) <&s 16) | ga_a3_vbits(d, 2));
+            $ret;
+        }
+        $if (count == 4) {
+            $var: int64 c0 <- ga_a3_reg(ga_op(g, 0), ga_op_len(g, 0));
+            $if (c0 >= 0) { ga_a3_emit(cx, g, ga_a3_cc(206637584, cond) | (c0 <&s 12) | (ga_a3_r(cx, g, 1) <&s 16) | ga_a3_vbits(ga_a3_v(cx, g, 2), 2)); $ret; }
+            ga_a3_emit(cx, g, ga_a3_cc(205589008, cond) | (ga_a3_r(cx, g, 2) <&s 12) | (ga_a3_r(cx, g, 3) <&s 16) | ga_a3_vbits(ga_a3_v(cx, g, 0), 2));
+            $ret;
+        }
+        ga_fail(cx, g, "the wrong number of operands", w, wn);
+    }
+    $if (form == 33 || form == 34 || form == 35) {
+        $if (!ga_a3_dotted(w, wn, 0, f1) || !ga_a3_dotted(w, wn, 1, f2)) { ga_fail(cx, g, "the two types are missing", w, wn); }
+        $var: int64 dk <- ga_a3_float_kind(rdp(f1, 0), rd(f1, 8));
+        $var: int64 sk <- ga_a3_float_kind(rdp(f2, 0), rd(f2, 8));
+        ga_need(cx, g, 2, 2, "", 0);
+        $var: int64 d <- ga_a3_v(cx, g, 0);
+        $var: int64 m <- ga_a3_v(cx, g, 1);
+        $var: int64 word <- 0;
+        $if (form == 35) {
+            $if (dk == 1 && sk == 5) { word <- a; } $else $if (dk == 5 && sk == 1) { word <- a | 65536; } $else { ga_fail(cx, g, "the types of this conversion are not assembled", w, wn); }
+            ga_a3_emit(cx, g, ga_a3_cc(word, cond) | ga_a3_vbits(d, 0) | ga_a3_vbits(m, 2));
+            $ret;
+        }
+        $if (form == 34) {
+            $if ((dk != 3 && dk != 4) || (sk != 1 && sk != 2)) { ga_fail(cx, g, "the types of this conversion are not assembled", w, wn); }
+            word <- a;
+            $if (dk == 3) { word <- word | 128; }
+            $if (sk == 2) { word <- word | 256; }
+            ga_a3_emit(cx, g, word | ga_a3_vbits(d, 0) | ga_a3_vbits(m, 2));
+            $ret;
+        }
+        $var: int64 r <- a;
+        $if (dk == 2 && sk == 1) { word <- 246876864; }
+        $else $if (dk == 1 && sk == 2) { word <- 246877120; }
+        $else $if ((dk == 3 || dk == 4) && (sk == 1 || sk == 2)) {
+            word <- 247270080;
+            $if (dk == 4) { word <- word - 65536; }
+            $if (sk == 2) { word <- word + 256; }
+            $if (r != 0) { word <- word - 128; }
+        }
+        $else $if ((dk == 1 || dk == 2) && (sk == 3 || sk == 4)) {
+            word <- 246942400;
+            $if (sk == 4) { word <- word - 128; }
+            $if (dk == 2) { word <- word + 256; }
+        }
+        $else { ga_fail(cx, g, "the types of this conversion are not assembled", w, wn); }
+        ga_a3_emit(cx, g, ga_a3_cc(word, cond) | ga_a3_vbits(d, 0) | ga_a3_vbits(m, 2));
+        $ret;
+    }
+    $if (form == 36) {
+        ga_need(cx, g, 2, 2, "", 0);
+        $var: int64 d <- ga_a3_v(cx, g, 0);
+        $var: ptr am <- ga_a3_address(cx, g, 1);
+        $if (rd(am, AM_REG) != 0 || (rd(am, AM_IMM) & 3) != 0 || rd(am, AM_IMM) > 1020) { ga_fail(cx, g, "an offset is a multiple of 4 up to 1020", ga_op(g, 1), ga_op_len(g, 1)); }
+        ga_a3_emit(cx, g, ga_a3_cc(a, cond) | (rd(am, AM_U) <&s 23) | (rd(am, AM_BASE) <&s 16) | ga_a3_size_bit(d) | ga_a3_vbits(d, 0) | (rd(am, AM_IMM) >&s 2));
+        $ret;
+    }
+    $if (form == 37 || form == 38) {
+        $var: int64 k <- 0;
+        $var: int64 rn <- 13;
+        $var: int64 wb <- 0;
+        $if (form == 38) {
+            ga_need(cx, g, 2, 2, "", 0);
+            $var: ptr s0 <- ga_op(g, 0);
+            $var: int64 n0 <- ga_op_len(g, 0);
+            $if (byte_at(s0, n0 - 1) == 33) { wb <- 1; n0 <- n0 - 1; }
+            rn <- ga_a3_reg(s0, n0);
+            $if (rn < 0) { ga_fail(cx, g, "a base register is expected", s0, n0); }
+            k <- 1;
+            $if (b == 1 && wb == 0) { ga_fail(cx, g, "this form writes the base back", s0, n0); }
+        } $else { ga_need(cx, g, 1, 1, "", 0); }
+        ga_a3_vlist(cx, g, ga_op(g, k), ga_op_len(g, k), f1);
+        $var: int64 first <- rd(f1, 0);
+        $var: int64 num <- rd(f1, 8);
+        $var: int64 word <- ga_a3_cc(a, cond) | ga_a3_size_bit(first) | ga_a3_vbits(first, 0);
+        $if ((first >&s 8) == 2) { word <- word | (num * 2); } $else { word <- word | num; }
+        $if (form == 38) { word <- word | (rn <&s 16) | (wb <&s 21); }
+        ga_a3_emit(cx, g, word);
+        $ret;
+    }
+    $if (form == 39) {
+        ga_need(cx, g, 2, 2, "", 0);
+        $if (a == 250677776) {
+            $if (ga_is_fold(ga_op(g, 0), ga_op_len(g, 0), "apsr_nzcv")) { ga_a3_emit(cx, g, ga_a3_cc(a, cond) | 61440); $ret; }
+            ga_a3_emit(cx, g, ga_a3_cc(a, cond) | (ga_a3_r(cx, g, 0) <&s 12));
+            $ret;
+        }
+        ga_a3_emit(cx, g, ga_a3_cc(a, cond) | (ga_a3_r(cx, g, 1) <&s 12));
+        $ret;
+    }
+    ga_fail(cx, g, "this floating point form is not assembled yet", w, wn);
+}

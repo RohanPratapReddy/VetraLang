@@ -1,0 +1,414 @@
+# [$sync]: [$all]
+$lang: 6;
+# the vector instructions of the x86 (vex and evex prefixes): the operands become a key (the name and the kind of each operand), the table
+# (x86_vector_tables) gives the opcode, the prefix fields and the role of each operand
+$const: int64 GV_CLASS <- 0;
+$const: int64 GV_NUM <- 8;
+$const: int64 GV_MASK <- 16;
+$const: int64 GV_ZERO <- 24;
+$const: int64 GV_BCAST <- 32;
+$const: int64 GV_ER <- 40;
+$const: int64 GV_OP <- 48;
+$const: int64 GV_BYTES <- 56;
+# the table: the text after each key; the names alone are marked too
+$fn: gv_table(ptr cx, ptr g) -> ptr {
+    $if (rdp(g, GA_VECTOR) as int64 != 0) { $ret rdp(g, GA_VECTOR); }
+    $var: int64 line <- ga_to_main(cx, g);
+    $var: ptr m <- map_new(cx);
+    $var: ptr t <- gv_text(cx);
+    $var: int64 len <- str_len(t);
+    $var: int64 i <- 0;
+    $while (i < len) {
+        $var: int64 from <- i;
+        $var: int64 slash <- 0 - 1;
+        $while (byte_at(t, i) != 32 && byte_at(t, i) != 59) { $if (byte_at(t, i) == 47) { slash <- i; } i <- i + 1; }
+        $var: int64 key <- sym_intern(cx, t + from, i - from);
+        map_put(cx, m, key, (t + i) as int64);
+        $if (slash > 0) { map_put(cx, m, sym_intern(cx, t + from, slash - from), 1); }
+        $while (byte_at(t, i) != 59) { i <- i + 1; }
+        i <- i + 1;
+    }
+    wrp(g, GA_VECTOR, m);
+    ga_from_main(cx, g, line);
+    $ret m;
+}
+$fn: gv_digit_at(ptr s, int64 i) -> int64 { $ret byte_at(s, i) - 48; }
+# a decoration in braces
+$fn: gv_decor(ptr rec, ptr p, int64 n) -> void {
+    $if (n == 1 && ga_lower(byte_at(p, 0)) == 122) { wr(rec, GV_ZERO, 1); $ret; }
+    $var: int64 at <- 0;
+    $if (n > 0 && byte_at(p, 0) == 37) { at <- 1; }
+    $if (n == at + 2 && ga_lower(byte_at(p, at)) == 107 && ga_digit(byte_at(p, at + 1))) { wr(rec, GV_MASK, byte_at(p, at + 1) - 48); $ret; }
+    $if (n >= 4 && byte_at(p, 0) == 49 && byte_at(p, 1) == 116 && byte_at(p, 2) == 111) {
+        $var: int64 v <- 0;
+        $var: int64 i <- 3;
+        $while (i < n && ga_digit(byte_at(p, i))) { v <- v * 10 + byte_at(p, i) - 48; i <- i + 1; }
+        wr(rec, GV_BCAST, v);
+        $ret;
+    }
+    $if (n == 6 && byte_at(p, 2) == 45) {
+        wr(rec, GV_CLASS, 69);
+        $var: int64 c <- byte_at(p, 1);
+        $if (c == 100) { wr(rec, GV_ER, 1); } $else $if (c == 117) { wr(rec, GV_ER, 2); } $else $if (c == 122) { wr(rec, GV_ER, 3); } $else { wr(rec, GV_ER, 0); }
+        $ret;
+    }
+    $if (n == 3) { wr(rec, GV_CLASS, 83); }
+}
+# the vector register inside the text of a memory operand: its letter, or 0
+$fn: gv_index_class(ptr s, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $while (i + 4 < n) {
+        $var: int64 c <- ga_lower(byte_at(s, i));
+        $if ((c == 120 || c == 121 || c == 122) && ga_lower(byte_at(s, i + 1)) == 109 && ga_lower(byte_at(s, i + 2)) == 109 && ga_digit(byte_at(s, i + 3))) { $ret c - 32; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+$fn: gv_operand(ptr cx, ptr g, int64 k, ptr rec, bool intel) -> void {
+    $var: ptr s0 <- ga_op(g, k);
+    $var: int64 n0 <- ga_op_len(g, k);
+    $var: ptr t <- alloc(cx, n0 + 8);
+    $var: int64 tn <- 0;
+    $var: int64 i <- 0;
+    $while (i < n0) {
+        $var: int64 ch <- byte_at(s0, i);
+        $if (ch == 123) {
+            $var: int64 j <- i + 1;
+            $while (j < n0 && byte_at(s0, j) != 125) { j <- j + 1; }
+            gv_decor(rec, s0 + i + 1, j - i - 1);
+            i <- j + 1;
+        } $else { byte_put(t, tn, ch); tn <- tn + 1; i <- i + 1; }
+    }
+    $while (tn > 0 && ga_blank(byte_at(t, tn - 1))) { tn <- tn - 1; }
+    $var: int64 lead <- 0;
+    $while (lead < tn && ga_blank(byte_at(t, lead))) { lead <- lead + 1; }
+    t <- t + lead;
+    tn <- tn - lead;
+    $if (tn == 0) {
+        $if (rd(rec, GV_CLASS) == 0) { ga_fail(cx, g, "an operand is missing", s0, n0); }
+        $ret;
+    }
+    $var: int64 r <- 0 - 1;
+    $if (!intel && byte_at(t, 0) == 37) { r <- gx_register(cx, g, t + 1, tn - 1); }
+    $if (intel) { r <- gx_register(cx, g, t, tn); }
+    $if (r >= 0) {
+        $var: int64 cl <- r & 255;
+        $var: int64 letter <- 0;
+        $if (cl == GX_XMM) { letter <- 120; } $else $if (cl == GX_YMM) { letter <- 121; } $else $if (cl == GX_ZMM) { letter <- 122; }
+        $else $if (cl == GX_MASK) { letter <- 107; } $else $if (cl == GX_C32) { letter <- 114; } $else $if (cl == GX_C64) { letter <- 82; }
+        $if (letter == 0) { ga_fail(cx, g, "this register cannot be used by this instruction", s0, n0); }
+        wr(rec, GV_CLASS, letter);
+        wr(rec, GV_NUM, (r >&s 8) & 255);
+        $ret;
+    }
+    $var: ptr op <- alloc(cx, GX_O_BYTES);
+    $if (intel) {
+        # a size word and "ptr" before the address
+        $var: int64 a <- 0;
+        $while (a < tn && !ga_blank(byte_at(t, a)) && byte_at(t, a) != 91) { a <- a + 1; }
+        $var: int64 b <- a;
+        $while (b < tn && ga_blank(byte_at(t, b))) { b <- b + 1; }
+        $if (b + 3 <= tn && a > 0 && ga_lower(byte_at(t, b)) == 112 && ga_lower(byte_at(t, b + 1)) == 116 && ga_lower(byte_at(t, b + 2)) == 114) {
+            b <- b + 3;
+            $while (b < tn && ga_blank(byte_at(t, b))) { b <- b + 1; }
+            t <- t + b;
+            tn <- tn - b;
+        }
+        gx_intel(cx, g, t, tn, op);
+    } $else { gx_att(cx, g, t, tn, op); }
+    wrp(rec, GV_OP, op);
+    $var: int64 kind <- rd(op, GX_O_KIND);
+    $var: bool brackets <- false;
+    i <- 0;
+    $while (i < tn) { $if (byte_at(t, i) == 91) { brackets <- true; } i <- i + 1; }
+    $if (kind == GX_IMMEDIATE || (intel && kind == GX_BARE && !brackets)) { wr(rec, GV_CLASS, 105); $ret; }
+    $var: int64 vs <- gv_index_class(t, tn);
+    $if (vs != 0) { wr(rec, GV_CLASS, vs); $ret; }
+    $if (rd(rec, GV_BCAST) != 0) { wr(rec, GV_CLASS, 98); } $else { wr(rec, GV_CLASS, 109); }
+}
+# the number at position at of t (with a sign), moved on
+$fn: gv_num(ptr t, ptr at) -> int64 {
+    $var: int64 i <- rd(at, 0);
+    $var: int64 neg <- 0;
+    $if (byte_at(t, i) == 45) { neg <- 1; i <- i + 1; }
+    $var: int64 v <- 0;
+    $while (ga_digit(byte_at(t, i))) { v <- v * 10 + byte_at(t, i) - 48; i <- i + 1; }
+    wr(at, 0, i);
+    $if (neg == 1) { $ret 0 - v; }
+    $ret v;
+}
+# the candidate of a kind (118 for vex, 101 for evex) in the entry text, or 0
+$fn: gv_candidate(ptr t, int64 kind) -> ptr {
+    $var: int64 i <- 0;
+    $while (byte_at(t, i) != 59) {
+        $if (byte_at(t, i) == 32 && byte_at(t, i + 1) == kind) { $ret t + i + 1; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+# the index of the name s (n bytes) among the words of the list, or -1
+$fn: gv_word_index(ptr list, ptr s, int64 n) -> int64 {
+    $var: int64 at <- 0;
+    $var: int64 index <- 0;
+    $loop {
+        $var: int64 from <- at;
+        $while (byte_at(list, at) != 32 && byte_at(list, at) != 0) { at <- at + 1; }
+        $if (at - from == n) {
+            $var: int64 k <- 0;
+            $while (k < n && byte_at(list, from + k) == ga_lower(byte_at(s, k))) { k <- k + 1; }
+            $if (k == n) { $ret index; }
+        }
+        $if (byte_at(list, at) == 0) { $break; }
+        at <- at + 1;
+        index <- index + 1;
+    }
+    $ret 0 - 1;
+}
+# an alias that names the predicate: the base name goes to out, the result is the immediate * 256 + the length of the base name, or -1
+$fn: gv_alias(ptr name, int64 nn, ptr out) -> int64 {
+    $if (nn < 7) { $ret 0 - 1; }
+    $var: int64 i <- 0;
+    $if (ga_starts(name, nn, "vcmp")) {
+        $var: int64 last <- ga_lower(byte_at(name, nn - 1));
+        $var: int64 prev <- ga_lower(byte_at(name, nn - 2));
+        $if (!((prev == 112 && (last == 115 || last == 100)) || (prev == 115 && (last == 115 || last == 100)) || ((prev == 112 || prev == 115) && last == 104))) { $ret 0 - 1; }
+        $var: int64 idx <- gv_word_index("eq lt le unord neq nlt nle ord eq_uq nge ngt false neq_oq ge gt true eq_os lt_oq le_oq unord_s neq_us nlt_uq nle_uq ord_s eq_us nge_uq ngt_uq false_os neq_os ge_oq gt_oq true_us", name + 4, nn - 6);
+        $if (idx < 0) { $ret 0 - 1; }
+        byte_put(out, 0, 118); byte_put(out, 1, 99); byte_put(out, 2, 109); byte_put(out, 3, 112);
+        byte_put(out, 4, prev); byte_put(out, 5, last);
+        $ret idx * 256 + 6;
+    }
+    $if (ga_starts(name, nn, "vpcmp")) {
+        $var: int64 size <- ga_lower(byte_at(name, nn - 1));
+        $if (size != 98 && size != 119 && size != 100 && size != 113) { $ret 0 - 1; }
+        $var: int64 mid <- nn - 6;
+        $var: bool unsigned <- false;
+        $if (mid > 1 && ga_lower(byte_at(name, nn - 2)) == 117) { unsigned <- true; mid <- mid - 1; }
+        $var: int64 idx <- gv_word_index("eq lt le x neq nlt nle", name + 5, mid);
+        $if (idx < 0 || idx == 3) { $ret 0 - 1; }
+        byte_put(out, 0, 118); byte_put(out, 1, 112); byte_put(out, 2, 99); byte_put(out, 3, 109); byte_put(out, 4, 112);
+        $var: int64 at <- 5;
+        $if (unsigned) { byte_put(out, at, 117); at <- at + 1; }
+        byte_put(out, at, size);
+        $ret idx * 256 + at + 1;
+    }
+    $if (ga_starts(name, nn, "vpclmul") && nn == 13) {
+        $var: int64 idx <- gv_word_index("lql hql lqh hqh", name + 7, 3);
+        $if (idx < 0) { $ret 0 - 1; }
+        $var: int64 imm <- 0;
+        $if (idx == 1) { imm <- 1; } $else $if (idx == 2) { imm <- 16; } $else $if (idx == 3) { imm <- 17; }
+        i <- 0;
+        $var: ptr base <- "vpclmulqdq";
+        $while (i < 10) { byte_put(out, i, byte_at(base, i)); i <- i + 1; }
+        $ret imm * 256 + 10;
+    }
+    $ret 0 - 1;
+}
+$fn: gv_try(ptr cx, ptr g, ptr name, int64 nn, ptr w, int64 wn) -> bool {
+    $if (nn < 3 || nn > 24) { $ret false; }
+    $var: ptr table <- gv_table(cx, g);
+    $var: int64 alias <- 0 - 1;
+    $var: int64 suffix <- 0;
+    $if (map_find(table, ga_intern(cx, g, name, nn)) as int64 == 0) {
+        $var: ptr ob <- alloc(cx, 32);
+        $var: int64 a <- gv_alias(name, nn, ob);
+        $if (a < 0) {
+            # the instructions on general registers are named with the size in the table
+            $var: int64 q <- 0;
+            $while (q < nn) { byte_put(ob, q, byte_at(name, q)); q <- q + 1; }
+            byte_put(ob, nn, 108);
+            $if (map_find(table, ga_intern(cx, g, ob, nn + 1)) as int64 == 0) { $ret false; }
+            a <- nn + 1;
+            suffix <- 1;
+        } $else { alias <- a >&s 8; }
+        $if (map_find(table, ga_intern(cx, g, ob, a & 255)) as int64 == 0) { $ret false; }
+        name <- ob;
+        nn <- a & 255;
+    }
+    $var: int64 count <- rd(g, GA_COUNT);
+    $var: bool intel <- rd(g, GA_INTEL) != 0;
+    $var: ptr recs <- alloc(cx, (count + 2) * GV_BYTES);
+    $var: ptr b <- buf_new(cx, 64);
+    $var: int64 i <- 0;
+    $while (i < nn) { buf_byte(cx, b, byte_at(name, i)); i <- i + 1; }
+    buf_byte(cx, b, 47);
+    $var: int64 k <- 0;
+    $var: bool evex <- false;
+    $var: int64 shift <- 0;
+    $if (alias >= 0) {
+        shift <- 1;
+        $var: ptr io <- alloc(cx, GX_O_BYTES);
+        gx_clear(io);
+        wr(io, GX_O_KIND, GX_IMMEDIATE);
+        wr(io, GX_O_VALUE, alias);
+        wr(recs, GV_CLASS, 105);
+        wrp(recs, GV_OP, io);
+        buf_byte(cx, b, 105);
+    }
+    $while (k < count) {
+        $var: int64 src <- k;
+        $if (intel) { src <- count - 1 - k; }
+        $var: ptr rec <- recs + (k + shift) * GV_BYTES;
+        gv_operand(cx, g, src, rec, intel);
+        buf_byte(cx, b, rd(rec, GV_CLASS));
+        $var: int64 cl <- rd(rec, GV_CLASS);
+        $if (rd(rec, GV_NUM) >= 16 && (cl == 120 || cl == 121 || cl == 122)) { evex <- true; }
+        $if (rd(rec, GV_MASK) != 0 || rd(rec, GV_ZERO) != 0 || rd(rec, GV_BCAST) != 0 || cl == 69 || cl == 83 || cl == 98) { evex <- true; }
+        $if (cl == 88 || cl == 89 || cl == 90 || cl == 109) {
+            $var: ptr op <- rdp(rec, GV_OP);
+            $if (rd(op, GX_O_INDEX) >= 16) { evex <- true; }
+        }
+        k <- k + 1;
+    }
+    $if (suffix == 1) {
+        $var: ptr kd <- buf_data(b);
+        $var: int64 z <- nn;
+        $while (z < buf_len(b)) { $if (byte_at(kd, z) == 82) { byte_put(kd, nn - 1, 113); } z <- z + 1; }
+    }
+    $var: ptr found <- map_find(table, ga_intern(cx, g, buf_data(b), buf_len(b)));
+    $if (found as int64 == 0) { $ret false; }
+    $var: ptr text <- rdp(found, 0);
+    $var: ptr cv <- gv_candidate(text, 118);
+    $var: ptr ce <- gv_candidate(text, 101);
+    $var: ptr pick <- cv;
+    $if (evex || cv as int64 == 0) { pick <- ce; }
+    $if (pick as int64 == 0 && (ga_is(name, nn, "vpand") || ga_is(name, nn, "vpandn") || ga_is(name, nn, "vpor") || ga_is(name, nn, "vpxor"))) {
+        # the evex forms of these have the size of the element in the name
+        $var: ptr b2 <- buf_new(cx, 64);
+        $var: int64 q <- 0;
+        $while (q < nn) { buf_byte(cx, b2, byte_at(name, q)); q <- q + 1; }
+        buf_byte(cx, b2, 100);
+        $var: ptr bd <- buf_data(b);
+        q <- nn;
+        $while (q < buf_len(b)) { buf_byte(cx, b2, byte_at(bd, q)); q <- q + 1; }
+        $var: ptr found2 <- map_find(table, ga_intern(cx, g, buf_data(b2), buf_len(b2)));
+        $if (found2 as int64 != 0) { pick <- gv_candidate(rdp(found2, 0), 101); }
+    }
+    $if (pick as int64 == 0) { ga_fail(cx, g, "this form needs a prefix the instruction does not have", w, wn); }
+    $var: ptr alt <- 0 as ptr;
+    $if (pick as int64 == cv as int64) { alt <- gv_candidate(text, 115); }
+    gv_emit(cx, g, pick, recs, count + shift, w, wn, alt);
+    $ret true;
+}
+$fn: gv_emit(ptr cx, ptr g, ptr ent, ptr recs, int64 count, ptr w, int64 wn, ptr alt) -> void {
+    $var: bool wide <- gx_wide(g);
+    $var: bool evex <- byte_at(ent, 0) == 101;
+    $var: ptr at <- alloc(cx, 8);
+    wr(at, 0, 2);
+    $var: int64 mp <- gv_num(ent, at);
+    wr(at, 0, rd(at, 0) + 1);
+    $var: int64 pp <- gv_num(ent, at);
+    wr(at, 0, rd(at, 0) + 1);
+    $var: int64 op <- gv_num(ent, at);
+    wr(at, 0, rd(at, 0) + 1);
+    $var: int64 wbit <- gv_num(ent, at);
+    wr(at, 0, rd(at, 0) + 1);
+    $var: int64 len <- gv_num(ent, at);
+    wr(at, 0, rd(at, 0) + 1);
+    $var: int64 scale <- gv_num(ent, at);
+    wr(at, 0, rd(at, 0) + 1);
+    $var: int64 roles <- rd(at, 0);
+    $while (byte_at(ent, rd(at, 0)) != 46) { wr(at, 0, rd(at, 0) + 1); }
+    wr(at, 0, rd(at, 0) + 1);
+    $var: int64 digit <- gv_num(ent, at);
+    $var: int64 reg <- 0;
+    $var: int64 vvvv <- 0;
+    $var: int64 rmreg <- 0 - 1;
+    $var: ptr memop <- 0 as ptr;
+    $var: int64 is4 <- 0 - 1;
+    $var: ptr immop <- 0 as ptr;
+    $var: int64 aaa <- 0;
+    $var: int64 zero <- 0;
+    $var: int64 bb <- 0;
+    $var: int64 ll <- len;
+    $var: bool vsib <- false;
+    $var: int64 vhi <- 0;
+    $var: int64 k <- 0;
+    $while (k < count) {
+        $var: int64 role <- byte_at(ent, roles + k);
+        $var: ptr rec <- recs + k * GV_BYTES;
+        $var: int64 cl <- rd(rec, GV_CLASS);
+        $if (role == 114) { reg <- rd(rec, GV_NUM); }
+        $else $if (role == 118) { vvvv <- rd(rec, GV_NUM); }
+        $else $if (role == 115) { is4 <- rd(rec, GV_NUM); }
+        $else $if (role == 109) {
+            $if (cl == 109 || cl == 98 || cl == 88 || cl == 89 || cl == 90) {
+                memop <- rdp(rec, GV_OP);
+                $if (cl == 88 || cl == 89 || cl == 90) { vsib <- true; vhi <- (rd(memop, GX_O_INDEX) >&s 4) & 1; }
+                $if (cl == 98) { bb <- 1; }
+            } $else { rmreg <- rd(rec, GV_NUM); }
+        }
+        $else $if (role == 105) { immop <- rdp(rec, GV_OP); }
+        $if (cl == 69) { ll <- rd(rec, GV_ER); bb <- 1; }
+        $if (cl == 83) { bb <- 1; }
+        $if (rd(rec, GV_MASK) != 0) { aaa <- rd(rec, GV_MASK); }
+        $if (rd(rec, GV_ZERO) != 0) { zero <- 1; }
+        k <- k + 1;
+    }
+    $if (alt as int64 != 0 && rmreg >= 8 && reg < 8 && memop as int64 == 0) { gv_emit(cx, g, alt, recs, count, w, wn, 0 as ptr); $ret; }
+    $if (!evex && byte_at(ent, roles + count) == 99 && rmreg >= 8 && vvvv < 8 && memop as int64 == 0 && mp == 1 && wbit == 0) {
+        $var: int64 swap <- rmreg;
+        rmreg <- vvvv;
+        vvvv <- swap;
+    }
+    $var: ptr c <- alloc(cx, 208);
+    wr(c, GX_C_DISP_AT, 0 - 1);
+    wr(c, GX_C_SCALE, scale);
+    $if (vsib) { wr(c, GX_C_VSIB, 1); }
+    $var: int64 regfield <- reg & 7;
+    $if (digit >= 0) { regfield <- digit; reg <- 0; }
+    $var: int64 xb <- 0;
+    $var: int64 bbit <- 0;
+    $var: int64 xbit <- 0;
+    $var: int64 seg <- 0 - 1;
+    $var: bool addr32 <- false;
+    $if (memop as int64 != 0) {
+        $var: int64 base <- rd(memop, GX_O_BASE);
+        $var: int64 idx <- rd(memop, GX_O_INDEX);
+        $if (base >= 8) { bbit <- 1; }
+        $if (idx >= 0 && ((idx >&s 3) & 1) == 1) { xbit <- 1; }
+        seg <- rd(memop, GX_O_SEG);
+        $var: int64 bc <- rd(memop, GX_O_BCLASS);
+        $if (wide && (bc == GX_C32 || bc == GX_EIP)) { addr32 <- true; }
+        $if (!wide && (bc == GX_C16 || bc == GX_C64 || bc == GX_RIP)) { ga_fail(cx, g, "this address needs another mode", w, wn); }
+    } $else $if (rmreg >= 0) {
+        $if (((rmreg >&s 3) & 1) == 1) { bbit <- 1; }
+        $if (evex && ((rmreg >&s 4) & 1) == 1) { xbit <- 1; }
+    }
+    $var: int64 rbit <- (reg >&s 3) & 1;
+    $var: int64 rhi <- (reg >&s 4) & 1;
+    $if (seg >= 0) { gx_byte(c, gx_segment_byte(seg)); }
+    $if (addr32) { gx_byte(c, 103); }
+    $if (evex) {
+        $var: int64 vp <- (vvvv >&s 4) & 1;
+        $if (vsib) { vp <- vhi; }
+        gx_byte(c, 98);
+        gx_byte(c, ((1 - rbit) <&s 7) | ((1 - xbit) <&s 6) | ((1 - bbit) <&s 5) | ((1 - rhi) <&s 4) | mp);
+        gx_byte(c, (wbit <&s 7) | ((15 - (vvvv & 15)) <&s 3) | 4 | pp);
+        gx_byte(c, (zero <&s 7) | (ll <&s 5) | (bb <&s 4) | ((1 - vp) <&s 3) | aaa);
+    } $else $if (mp == 1 && wbit == 0 && xbit == 0 && bbit == 0) {
+        gx_byte(c, 197);
+        gx_byte(c, ((1 - rbit) <&s 7) | ((15 - (vvvv & 15)) <&s 3) | (len <&s 2) | pp);
+    } $else {
+        gx_byte(c, 196);
+        gx_byte(c, ((1 - rbit) <&s 7) | ((1 - xbit) <&s 6) | ((1 - bbit) <&s 5) | mp);
+        gx_byte(c, (wbit <&s 7) | ((15 - (vvvv & 15)) <&s 3) | (len <&s 2) | pp);
+    }
+    gx_byte(c, op);
+    $if (memop as int64 != 0) { gx_memory(cx, g, c, memop, regfield, w, wn); }
+    $else $if (rmreg >= 0) { gx_byte(c, 192 | (regfield <&s 3) | (rmreg & 7)); }
+    $var: int64 trailing <- 0;
+    $if (immop as int64 != 0 || is4 >= 0) { trailing <- 1; }
+    $var: int64 start <- ga_here(g);
+    $var: int64 body <- rd(c, GX_C_LEN);
+    $if (rd(c, GX_C_DISP_AT) >= 0) { gx_displacement(cx, g, c, start, trailing); }
+    $var: int64 j <- 0;
+    $while (j < body) { ga_put(cx, g, byte_at(c, j), 1); j <- j + 1; }
+    $if (is4 >= 0) {
+        $var: int64 low <- 0;
+        $if (immop as int64 != 0) { low <- rd(immop, GX_O_VALUE) & 15; }
+        ga_put(cx, g, ((is4 & 15) <&s 4) | low, 1);
+    } $else $if (immop as int64 != 0) {
+        gx_immediate(cx, g, immop, 1, false, start + body, w, wn);
+    }
+}

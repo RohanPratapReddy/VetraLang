@@ -60,7 +60,7 @@ The fourteen packages added by f83282bf (all rows but `pipe` and `re`) went from
 paged block table of `cache_store`, and `HierarchicalTimerWheel` rewritten as a cascading wheel.
 
 Since 2026-12-04 `distributed`, `swarm_dcompute`, `system_mesh`, `agent_orch`, `agent_graph`, `database` and `tensor` are in
-the form `mvc` builds, with fixed capacities; their line counts above are from before (`minimal-systems-compiler.md`,
+the form `mvc` builds, with fixed capacities; their line counts above are from before (`mvc.md`,
 "Non-math engines in the form `mvc` builds").
 
 A script resolved all 7,827 relative `$import` paths under `vetra` and `tests`: none is unresolved. Resolution of paths and
@@ -182,7 +182,7 @@ names is not a type check.
 - The other packages report only the missing `main` of a check without a program.
 - `mvc`: every math engine file of that day used `str`, lists, `Result`, `Option` or `$impl`. The owner decided on
   2026-12-04 that engines are rewritten without them; the first kernels and one engine's catalog searches are in
-  `math/plain` and `math/discrete/math/number-theory/plain.vtra`, measured in `minimal-systems-compiler.md`. Later the same day all
+  `math/plain` and `math/discrete/math/number-theory/plain.vtra`, measured in `mvc.md`. Later the same day all
   60 generated engines got such a shell (`plain.vtra`) over list free row kernels.
 
 ## Key exchange (`engines/security`, VF-07)

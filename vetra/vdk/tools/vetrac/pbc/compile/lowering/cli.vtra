@@ -14,6 +14,94 @@ $fn: trl_emit_c(int64 argc, ptr argv) -> int64 {
     $ret 0;
 }
 # `emit-asm <module.vbf> --target <isa> [--chip <name>] -o <unit.s>`; a described chip also gets its linker script, <unit.s>.ld
+# a container to a program, an object or assembly: the back ends write assembly, the assembler and the linker (the tools of the system, or the ones named) make the rest
+$fn: trl_build(int64 argc, ptr argv) -> int64 {
+    $if (argc < 5) { trl_usage(); $ret 2; }
+    $var: ptr input <- load_i64(argv + 16) as ptr;
+    $var: ptr target <- "x86_64";
+    $var: ptr chip <- 0 as ptr;
+    $var: ptr output <- 0 as ptr;
+    $var: ptr assembler <- "/usr/bin/as";
+    $var: ptr linker <- 0 as ptr;
+    $var: int64 kind <- OUTPUT_PROGRAM;
+    $var: int64 format <- 0;
+    $var: int64 pic <- 0;
+    $var: ptr script_file <- 0 as ptr;
+    $var: ptr entry_name <- "_start";
+    $var: ptr objects <- $sys_mmap(argc * 8 + 8) as ptr;
+    $var: int64 object_count <- 0;
+    $var: int64 i <- 3;
+    $while (i < argc) {
+        $var: ptr a <- load_i64(argv + i * 8) as ptr;
+        $var: int64 alen <- str_len(a);
+        $if (alen > 9 && mem_eq(a, "--target=", 9)) { target <- a + 9; i <- i + 1; }
+        $else $if (alen > 7 && mem_eq(a, "--chip=", 7)) { chip <- a + 7; i <- i + 1; }
+        $else $if (alen > 5 && mem_eq(a, "--as=", 5)) { assembler <- a + 5; i <- i + 1; }
+        $else $if (alen > 5 && mem_eq(a, "--ld=", 5)) { linker <- a + 5; i <- i + 1; }
+        $else $if (alen > 9 && mem_eq(a, "--format=", 9)) {
+            $if (name_is(a + 9, alen - 9, "efi")) { format <- FORMAT_EFI; }
+            $else $if (name_is(a + 9, alen - 9, "binary")) { format <- FORMAT_BINARY; }
+            $else $if (name_is(a + 9, alen - 9, "esp")) { format <- FORMAT_ESP; }
+            $else { trl_usage(); $ret 2; }
+            i <- i + 1;
+        }
+        $else $if (alen > 8 && mem_eq(a, "--entry=", 8)) { entry_name <- a + 8; i <- i + 1; }
+        $else $if (alen > 2 && (mem_eq(a + alen - 2, ".o", 2) || mem_eq(a + alen - 2, ".a", 2))) { wr(objects, object_count * 8, a as int64); object_count <- object_count + 1; i <- i + 1; }
+        $else $if (name_is(a, alen, "-S")) { kind <- OUTPUT_ASSEMBLY; i <- i + 1; }
+        $else $if (name_is(a, alen, "-c")) { kind <- OUTPUT_OBJECT; i <- i + 1; }
+        $else $if (name_is(a, alen, "--pic")) { pic <- 1; i <- i + 1; }
+        $else $if (i + 1 < argc) {
+            $var: ptr next <- load_i64(argv + (i + 1) * 8) as ptr;
+            $if (name_is(a, alen, "-o")) { output <- next; }
+            $else $if (name_is(a, alen, "-T")) { script_file <- next; }
+            $else $if (name_is(a, alen, "--target")) { target <- next; }
+            $else $if (name_is(a, alen, "--chip")) { chip <- next; }
+            $else { trl_usage(); $ret 2; }
+            i <- i + 2;
+        } $else { trl_usage(); $ret 2; }
+    }
+    $if (output as int64 == 0) { trl_usage(); $ret 2; }
+    $var: ptr tl <- $sys_mmap(TL_SIZE) as ptr;
+    trl_compiler_new(tl);
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    trl_read_binary(tl, input, VA_MAX_INPUT);
+    $var: ptr n <- arena_alloc(cx, 8);
+    $var: ptr script <- arena_alloc(cx, 32);
+    wr(script, 0, 0); wr(script, 8, 0); wr(script, 16, 0);
+    $var: ptr text <- va_emit(tl, target, chip, script, n);
+    $var: ptr m <- rd(script, 16) as ptr;
+    $if (m as int64 == 0) { trl_fail(tl, 0 - 1, TE_UNSUPPORTED, "this target is written as assembly only (emit-asm): the assembler and the linker of its tools are not driven from here"); }
+    $var: ptr b <- buf_new(m, rd(n, 0) + 16);
+    buf_bytes(m, b, text, rd(n, 0));
+    $var: ptr cf <- alloc(m, CF_BYTES);
+    wr(cf, CF_OUTPUT, output as int64);
+    wr(cf, CF_KIND, kind);
+    wr(cf, CF_ASSEMBLER, assembler as int64);
+    wr(cf, CF_LINKER, linker as int64);
+    wr(cf, CF_FORMAT, format);
+    wr(cf, CF_PIC, pic);
+    wr(cf, CF_OBJECTS, list_new(m) as int64);
+    wr(cf, CF_ARGUMENTS, list_new(m) as int64);
+    wr(cf, CF_ENTRY, entry_name as int64);
+    $var: int64 oi <- 0;
+    $while (oi < object_count) { list_push(m, rdp(cf, CF_OBJECTS), rd(objects, oi * 8)); oi <- oi + 1; }
+    $if (script_file as int64 != 0) { wr(cf, CF_SCRIPT, script_file as int64); }
+    wr(cf, CF_MODEL, MODEL_LOW);
+    wr(cf, CF_CLANG, "/usr/bin/clang" as int64);
+    $if (linker as int64 == 0 && rd(m, X_TARGET) == TARGET_X86_64) { wr(cf, CF_LINKER, "/usr/bin/ld" as int64); }
+    $if (kind == OUTPUT_PROGRAM && rd(cf, CF_LINKER) == 0 && !chip_starts(m)) { trl_fail(tl, 0 - 1, TE_UNSUPPORTED, "no linker is named for this target: write --ld=<tool>"); }
+    # a linker script that the container or the chip brings is written beside the output and handed to the linker
+    $var: ptr script_path <- 0 as ptr;
+    $if (rd(script, 8) != 0 && kind == OUTPUT_PROGRAM && script_file as int64 == 0) {
+        script_path <- join_text(m, output, ".mvc.ld");
+        trl_write(tl, script_path, rd(script, 0) as ptr, rd(script, 8));
+        wr(cf, CF_SCRIPT, script_path as int64);
+    }
+    $var: bool made <- produce(m, cf, b);
+    $if (script_path as int64 != 0) { remove_file(script_path); }
+    $if (!made) { $ret 1; }
+    $ret 0;
+}
 $fn: trl_emit_asm(int64 argc, ptr argv) -> int64 {
     $if (argc < 5) { trl_usage(); $ret 2; }
     $var: ptr input <- load_i64(argv + 16) as ptr;
@@ -41,8 +129,8 @@ $fn: trl_emit_asm(int64 argc, ptr argv) -> int64 {
     $var: ptr cx <- rd(tl, TL_CX) as ptr;
     trl_read_binary(tl, input, VA_MAX_INPUT);
     $var: ptr n <- arena_alloc(cx, 8);
-    $var: ptr script <- arena_alloc(cx, 16);
-    wr(script, 0, 0); wr(script, 8, 0);
+    $var: ptr script <- arena_alloc(cx, 32);
+    wr(script, 0, 0); wr(script, 8, 0); wr(script, 16, 0);
     $var: ptr text <- va_emit(tl, target, chip, script, n);
     trl_write(tl, output, text, rd(n, 0));
     # the linker script of a chip goes beside the assembly
@@ -53,5 +141,52 @@ $fn: trl_emit_asm(int64 argc, ptr argv) -> int64 {
         mem_copy(path + length, ".ld\0", 4);
         trl_write(tl, path, rd(script, 0) as ptr, rd(script, 8));
     }
+    $ret 0;
+}
+# `assemble <file.s> --target <isa> -o <file.o>`: pbc's own assembler for the general purpose instruction sets writes the object
+$fn: trl_assemble(int64 argc, ptr argv) -> int64 {
+    $if (argc < 5) { trl_usage(); $ret 2; }
+    $var: ptr input <- load_i64(argv + 16) as ptr;
+    $var: ptr target <- "x86_64";
+    $var: ptr output <- 0 as ptr;
+    $var: int64 flags <- 0;
+    $var: int64 i <- 3;
+    $while (i < argc) {
+        $var: ptr a <- load_i64(argv + i * 8) as ptr;
+        $var: int64 alen <- str_len(a);
+        $if (alen > 9 && mem_eq(a, "--target=", 9)) { target <- a + 9; i <- i + 1; }
+        $else $if (alen > 8 && mem_eq(a, "--flags=", 8)) {
+            # the flags of the object header, and for riscv 1 for the compressed instructions
+            $var: int64 at <- 8;
+            flags <- 0;
+            $while (at < alen) { flags <- flags * 10 + byte_at(a, at) - 48; at <- at + 1; }
+            i <- i + 1;
+        }
+        $else $if (i + 1 < argc) {
+            $var: ptr next <- load_i64(argv + (i + 1) * 8) as ptr;
+            $if (name_is(a, alen, "-o")) { output <- next; }
+            $else $if (name_is(a, alen, "--target")) { target <- next; }
+            $else { trl_usage(); $ret 2; }
+            i <- i + 2;
+        } $else { trl_usage(); $ret 2; }
+    }
+    $if (output as int64 == 0) { trl_usage(); $ret 2; }
+    $var: int64 isa <- assembler_isa(target);
+    $if (isa == 0) { put_str(2, "vtra_lower: assemble: no assembler for this target\n"); $ret 2; }
+    $var: ptr m <- $sys_mmap(CONTEXT_BYTES) as ptr;
+    native_arena_init(m);
+    native_sym_init(m);
+    $if (!ga_assemble_with(m, isa, flags, input, output)) { $ret 1; }
+    $ret 0;
+}
+# the instruction set of pbc's own assembler for a target name, 0 when there is none
+$fn: assembler_isa(ptr name) -> int64 {
+    $var: int64 n <- str_len(name);
+    $if (name_is(name, n, "x86_64")) { $ret GI_X86_64; }
+    $if (name_is(name, n, "x86")) { $ret GI_X86_32; }
+    $if (name_is(name, n, "arm64")) { $ret GI_ARM64; }
+    $if (name_is(name, n, "thumb") || name_is(name, n, "arm")) { $ret GI_ARM32; }
+    $if (name_is(name, n, "riscv64")) { $ret GI_RISCV64; }
+    $if (name_is(name, n, "riscv32")) { $ret GI_RISCV32; }
     $ret 0;
 }

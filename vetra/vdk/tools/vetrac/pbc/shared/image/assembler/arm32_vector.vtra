@@ -1,0 +1,227 @@
+# [$sync]: [$all]
+$lang: 6;
+# the vector (NEON) and crypto instructions of the arm and the thumb: the operands become a key, the table (arm32_vector_tables) gives the word
+# and the fields; the immediates of the moves (vmov, vmvn, vorr, vbic) are found by the rules of the architecture
+$fn: ga_a3n_operand(ptr cx, ptr g, int64 k, ptr tok, ptr alt, ptr val) -> bool {
+    $var: ptr s <- ga_op(g, k);
+    $var: int64 n <- ga_op_len(g, k);
+    byte_put(tok, 0, 0); byte_put(alt, 0, 0);
+    wr(val, 0, 0); wr(val, 8, 0);
+    $if (n == 0) { $ret false; }
+    $var: int64 c <- byte_at(s, 0);
+    $if (c == 35) {
+        $var: bool real <- false;
+        $var: int64 i <- 1;
+        $while (i < n) { $if (byte_at(s, i) == 46) { real <- true; } i <- i + 1; }
+        $var: int64 at <- ga_a6v_put(alt, 0, 120);
+        i <- 1;
+        $while (i < n && at < 28) { $if (byte_at(s, i) != 32) { at <- ga_a6v_put(alt, at, byte_at(s, i)); } i <- i + 1; }
+        $if (real) {
+            $var: int64 f <- ga_a3_float_imm(s, n);
+            $if (f >= 0) { ga_a6v_put(tok, 0, 102); wr(val, 8, f); }
+            $ret true;
+        }
+        ga_a6v_put(tok, 0, 105);
+        wr(val, 8, ga_constant(cx, g, s + 1, n - 1));
+        $ret true;
+    }
+    $if (c == 91) {
+        # [rN], [rN:align], and "!" after
+        $var: int64 e <- 1;
+        $while (e < n && byte_at(s, e) != 93) { e <- e + 1; }
+        $if (e >= n) { $ret false; }
+        $var: bool wb <- false;
+        $if (e + 1 < n) { $if (e + 2 == n && byte_at(s, e + 1) == 33) { wb <- true; } $else { $ret false; } }
+        $var: int64 q <- 1;
+        $while (q < e && byte_at(s, q) != 58) { q <- q + 1; }
+        $var: int64 r <- ga_a3_reg(s + 1, q - 1);
+        $if (r < 0) { $ret false; }
+        $var: int64 at <- ga_a6v_put(tok, 0, 109);
+        $if (wb) { at <- ga_a6v_put(tok, at, 119); }
+        $if (q < e) {
+            $var: int64 z <- q + 1;
+            $while (z < e && at < 28) { at <- ga_a6v_put(tok, at, byte_at(s, z)); z <- z + 1; }
+        }
+        wr(val, 0, r);
+        $ret true;
+    }
+    $if (c == 123) {
+        $var: int64 e <- 1;
+        $while (e < n && byte_at(s, e) != 125) { e <- e + 1; }
+        $if (e >= n) { $ret false; }
+        $var: int64 from <- 1;
+        $while (from < e && ga_blank(byte_at(s, from))) { from <- from + 1; }
+        $var: int64 q <- from;
+        $while (q < e && byte_at(s, q) != 44 && byte_at(s, q) != 91 && byte_at(s, q) != 45 && !ga_blank(byte_at(s, q))) { q <- q + 1; }
+        $var: int64 first <- ga_a3_vreg(s + from, q - from);
+        $if (first < 0 || (first >&s 8) != 2) { $ret false; }
+        $var: int64 cnt <- 1;
+        $var: int64 j <- q;
+        $var: int64 second <- 0 - 1;
+        $var: int64 lane <- 0;
+        $var: int64 idx <- 0;
+        $while (j < e) {
+            $var: int64 c2 <- byte_at(s, j);
+            $if (c2 == 44) {
+                cnt <- cnt + 1;
+                $var: int64 b <- j + 1;
+                $while (b < e && ga_blank(byte_at(s, b))) { b <- b + 1; }
+                $var: int64 d <- b;
+                $while (d < e && byte_at(s, d) != 44 && byte_at(s, d) != 91 && !ga_blank(byte_at(s, d))) { d <- d + 1; }
+                $if (cnt == 2) { second <- ga_a3_vreg(s + b, d - b); }
+            }
+            $if (c2 == 91) {
+                $if (j + 1 < e && byte_at(s, j + 1) == 93) { lane <- 2; }
+                $else { lane <- 1; $var: ptr cur <- alloc(cx, 8); wr(cur, 0, j + 1); idx <- ga_a6v_digits(s, e, cur); }
+            }
+            $if (c2 == 45) {
+                # a range d0-d3
+                $var: int64 b <- j + 1;
+                $while (b < e && ga_blank(byte_at(s, b))) { b <- b + 1; }
+                $var: int64 last <- ga_a3_vreg(s + b, e - b);
+                $if (last < 0) { $ret false; }
+                cnt <- (last & 255) - (first & 255) + 1;
+                second <- first + 1;
+                j <- e;
+            }
+            j <- j + 1;
+        }
+        $var: int64 step <- 1;
+        $if (second >= 0 && cnt >= 2) { step <- (second & 255) - (first & 255); }
+        $if (step != 1 && step != 2) { $ret false; }
+        $var: int64 at <- ga_a6v_put(tok, 0, 76);
+        at <- ga_a6v_put(tok, at, 48 + cnt);
+        at <- ga_a6v_put(tok, at, 100);
+        at <- ga_a6v_put(tok, at, 48 + step);
+        $if (lane == 1) { at <- ga_a6v_put(tok, at, 101); wr(val, 8, idx); }
+        $if (lane == 2) { at <- ga_a6v_put(tok, at, 97); }
+        wr(val, 0, first & 255);
+        $ret true;
+    }
+    $var: int64 e <- 0;
+    $while (e < n && byte_at(s, e) != 91) { e <- e + 1; }
+    $var: int64 vr <- ga_a3_vreg(s, e);
+    $if (vr >= 0) {
+        $var: int64 cl <- vr >&s 8;
+        wr(val, 0, vr & 255);
+        $if (cl == 2) {
+            $if (e < n) {
+                ga_a6v_put(tok, 0, 0);
+                $var: int64 at <- ga_a6v_put(tok, 0, 100);
+                at <- ga_a6v_put(tok, at, 101);
+                $var: ptr cur <- alloc(cx, 8);
+                wr(cur, 0, e + 1);
+                wr(val, 8, ga_a6v_digits(s, n, cur));
+                $ret true;
+            }
+            ga_a6v_put(tok, 0, 100);
+            $ret true;
+        }
+        $if (cl == 3) { ga_a6v_put(tok, 0, 113); $ret true; }
+        ga_a6v_put(tok, 0, 115);
+        $ret true;
+    }
+    $var: int64 r <- ga_a3_reg(s, n);
+    $if (r >= 0) { ga_a6v_put(tok, 0, 114); wr(val, 0, r); $ret true; }
+    $ret false;
+}
+# the modified immediate of vmov, vmvn, vorr and vbic: the word, or -1
+$fn: ga_a3n_modified(ptr cx, ptr g, ptr w, int64 wn) -> bool {
+    $if (wn < 5 || ga_lower(byte_at(w, 0)) != 118 || byte_at(w, 4) != 46 && byte_at(w, 4) != 46) { $ret false; }
+    $var: int64 nlen <- 0;
+    $while (nlen < wn && byte_at(w, nlen) != 46) { nlen <- nlen + 1; }
+    $if (nlen != 4 || nlen + 1 >= wn) { $ret false; }
+    $var: int64 kind <- 0;
+    $if (ga_is_fold(w, 4, "vmov")) { kind <- 1; } $else $if (ga_is_fold(w, 4, "vmvn")) { kind <- 2; }
+    $else $if (ga_is_fold(w, 4, "vorr")) { kind <- 3; } $else $if (ga_is_fold(w, 4, "vbic")) { kind <- 4; } $else { $ret false; }
+    $if (rd(g, GA_COUNT) != 2) { $ret false; }
+    $var: ptr t <- ga_op(g, 1);
+    $var: int64 tn <- ga_op_len(g, 1);
+    $if (tn < 2 || byte_at(t, 0) != 35) { $ret false; }
+    $var: int64 vr <- ga_a3_vreg(ga_op(g, 0), ga_op_len(g, 0));
+    $if (vr < 0 || (vr >&s 8) < 2) { $ret false; }
+    $var: int64 q <- 0;
+    $var: int64 reg <- vr & 255;
+    $if ((vr >&s 8) == 3) { q <- 1; reg <- reg * 2; }
+    $var: ptr dt <- w + 5;
+    $var: int64 dn <- wn - 5;
+    $var: int64 size <- 0;
+    $var: bool real <- false;
+    $if (ga_is_fold(dt, dn, "i8") || ga_is_fold(dt, dn, "s8") || ga_is_fold(dt, dn, "u8")) { size <- 8; }
+    $else $if (ga_is_fold(dt, dn, "i16") || ga_is_fold(dt, dn, "s16") || ga_is_fold(dt, dn, "u16")) { size <- 16; }
+    $else $if (ga_is_fold(dt, dn, "i32") || ga_is_fold(dt, dn, "s32") || ga_is_fold(dt, dn, "u32")) { size <- 32; }
+    $else $if (ga_is_fold(dt, dn, "i64") || ga_is_fold(dt, dn, "s64") || ga_is_fold(dt, dn, "u64")) { size <- 64; }
+    $else $if (ga_is_fold(dt, dn, "f32")) { size <- 33; real <- true; }
+    $else { $ret false; }
+    $var: int64 cmode <- 0 - 1;
+    $var: int64 op <- 0;
+    $var: int64 imm8 <- 0;
+    $var: int64 v <- 0;
+    $if (real) {
+        $if (kind != 1) { $ret false; }
+        imm8 <- ga_a3_float_imm(t, tn);
+        $if (imm8 < 0) { $ret false; }
+        cmode <- 15;
+    } $else {
+        v <- ga_constant(cx, g, t + 1, tn - 1);
+        $if (size == 8) {
+            $if (kind != 1 || v < 0 || v > 255) { $ret false; }
+            cmode <- 14; imm8 <- v;
+        } $else $if (size == 64) {
+            $if (kind != 1) { $ret false; }
+            $var: int64 j <- 0;
+            $while (j < 8) {
+                $var: int64 piece <- (v >&s (8 * j)) & 255;
+                $if (piece != 0 && piece != 255) { ga_fail(cx, g, "every byte is 0 or 255 here", t, tn); }
+                $if (piece == 255) { imm8 <- imm8 | (1 <&s j); }
+                j <- j + 1;
+            }
+            cmode <- 14; op <- 1;
+        } $else {
+            $var: int64 value <- v & 4294967295;
+            $var: int64 tries <- 0;
+            $loop {
+                $var: bool inverted <- tries == 1;
+                $var: int64 x <- value;
+                $if (inverted) { $if (kind != 1) { $break; } x <- (0 - 1 - value) & 4294967295; $if (size == 16) { x <- x & 65535; } }
+                $var: int64 mode <- 0 - 1;
+                $var: int64 p <- 0;
+                $if (size == 16) {
+                    $if (kind == 1 || kind == 2) {
+                        $if (x < 256) { mode <- 8; p <- x; } $else $if ((x & 255) == 0 && x < 65536) { mode <- 10; p <- x >&s 8; }
+                    } $else {
+                        $if (x < 256) { mode <- 9; p <- x; } $else $if ((x & 255) == 0 && x < 65536) { mode <- 11; p <- x >&s 8; }
+                    }
+                } $else {
+                    $if (x < 256) { mode <- 0; p <- x; }
+                    $else $if ((x & 255) == 0 && x < 65536) { mode <- 2; p <- x >&s 8; }
+                    $else $if ((x & 65535) == 0 && x < 16777216) { mode <- 4; p <- x >&s 16; }
+                    $else $if ((x & 16777215) == 0) { mode <- 6; p <- x >&s 24; }
+                    $else $if (kind <= 2 && (x & 255) == 255 && x < 16777216 && (x >&s 8) < 256) { mode <- 12; p <- x >&s 8; }
+                    $else $if (kind <= 2 && (x & 65535) == 65535 && (x >&s 16) < 256) { mode <- 13; p <- x >&s 16; }
+                    $if (mode >= 0 && kind >= 3) { mode <- mode + 1; }
+                }
+                $if (mode >= 0) {
+                    cmode <- mode; imm8 <- p;
+                    $if (kind == 2 || kind == 4 || inverted) { op <- 1; }
+                    $break;
+                }
+                tries <- tries + 1;
+                $if (tries > 1) { $break; }
+            }
+            $if (cmode < 0) { ga_fail(cx, g, "this number cannot be an immediate of the vector instruction", t, tn); }
+        }
+    }
+    $if (kind == 3 || kind == 4) {
+        $if (size != 16 && size != 32) { $ret false; }
+    }
+    $var: int64 word <- 4068474896 | (q <&s 6) | ((reg >&s 4) <&s 22) | ((reg & 15) <&s 12) | (cmode <&s 8) | (op <&s 5);
+    word <- word | (((imm8 >&s 7) & 1) <&s 24) | (((imm8 >&s 4) & 7) <&s 16) | (imm8 & 15);
+    ga_a3_emit(cx, g, word);
+    $ret true;
+}
+$fn: ga_a3n_try(ptr cx, ptr g, ptr w, int64 wn) -> bool {
+    $if (wn < 3 || ga_lower(byte_at(w, 0)) != 118 && ga_lower(byte_at(w, 0)) != 97 && ga_lower(byte_at(w, 0)) != 115) { $ret false; }
+    $if (ga_a6v_search(cx, g, w, wn, 1)) { $ret true; }
+    $ret ga_a3n_modified(cx, g, w, wn);
+}

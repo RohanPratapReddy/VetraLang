@@ -92,11 +92,16 @@ jobs:
           sh "$build" "$RUNNER_TEMP/mvc_from_compl" "$VETRA_ROOT/bin/compl"
           cmp "$VETRA_ROOT/bin/mvc" "$RUNNER_TEMP/mvc_from_compl"
 
+      - name: Build the translation program (mvc writes containers; vtra_lower makes the programs)
+        run: |
+          export TMPDIR="$RUNNER_TEMP/lowering"; mkdir -p "$TMPDIR"
+          sh "$VETRA_ROOT/vetra/vdk/tools/vetrac/translational/_from/build_lowering.sh" "$VETRA_ROOT/bin/vtra_lower" "$VETRA_ROOT/bin/compl"
+
       - name: Run the mvc tests that are in the repository
         run: |
           export TMPDIR="$RUNNER_TEMP/mvc_tests"; mkdir -p "$TMPDIR"
           if [ -f tests/vdk/tools/mvc/run_tests.sh ]; then
-            sh tests/vdk/tools/mvc/run_tests.sh
+            sh tests/vdk/tools/mvc/run_tests.sh "$VETRA_ROOT/bin/mvc" "$VETRA_ROOT/bin/vtra_lower"
           else
             echo "::warning title=mvc not tested::tests/vdk/tools/mvc is not committed; only the bootstrap checks ran"
           fi
@@ -121,14 +126,15 @@ jobs:
           mkdir -p out
           name="vetra-toolchain-${TAG#toolchain-}-x86_64-linux.tar.gz"
           tar -C /opt --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner -cf - \
-            vetra/LICENSE vetra/NOTICE vetra/VERSION vetra/bin/compl vetra/bin/pbc vetra/bin/mvc vetra/bin/vetra_key \
+            vetra/LICENSE vetra/NOTICE vetra/VERSION vetra/bin/compl vetra/bin/pbc vetra/bin/mvc vetra/bin/vtra_lower vetra/bin/vetra_key \
             vetra/vetra/vdk/tools/vcmd/build_compl.sh vetra/vetra/vdk/tools/vfmt vetra/vetra/vdk/tools/vetrac/seal \
             vetra/vetra/vdk/tools/vetrac/compl vetra/vetra/vdk/tools/vetrac/pbc vetra/vetra/vdk/tools/vetrac/compile_native.sh vetra/vetra/vdk/tools/vetrac/mvc vetra/vetra/vdk/tools/vetrac/seed \
             | gzip -n > "out/$name"
           cp "$VETRA_ROOT/bin/compl" out/compl-x86_64-linux
           cp "$VETRA_ROOT/bin/pbc" out/pbc-x86_64-linux
           cp "$VETRA_ROOT/bin/mvc" out/mvc-x86_64-linux
-          (cd out && sha256sum "$name" compl-x86_64-linux pbc-x86_64-linux mvc-x86_64-linux > SHA256SUMS && cat SHA256SUMS)
+          cp "$VETRA_ROOT/bin/vtra_lower" out/vtra_lower-x86_64-linux
+          (cd out && sha256sum "$name" compl-x86_64-linux pbc-x86_64-linux mvc-x86_64-linux vtra_lower-x86_64-linux > SHA256SUMS && cat SHA256SUMS)
 
       - uses: actions/upload-artifact@v7
         with:

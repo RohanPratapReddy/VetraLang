@@ -1,6 +1,6 @@
 # Shared scheme of the language lowering sets
 
-**Status:** PENDING. Nothing here has a registry row. The lowering program under [`vetrac/translational/_from`](../../../../vetra/vdk/tools/vetrac/translational/_from) uses these values; the same rows are in [`_from/scheme/allocation.vcf`](../../../../vetra/vdk/tools/vetrac/translational/_from/scheme/allocation.vcf). What is implemented and what is not is in [`docs/audit/translational-lowering.md`](../../../audit/translational-lowering.md).
+**Status:** PENDING. Nothing here has a registry row. The lowering program under [`vetrac/translational/_from`](../../../../vetra/vdk/tools/vetrac/translational/_from) uses these values; the same rows are in [`_from/scheme/allocation.vcf`](../../../../vetra/vdk/tools/vetrac/translational/_from/scheme/allocation.vcf). What is implemented and what is not is in [`docs/audit/vbf-and-dcvbf.md`](../../../audit/vbf-and-dcvbf.md).
 
 The sets `c-and-cpp`, `go`, `java`, `javascript-and-typescript`, `llvm`, `python`, `ruby` and `rust` proposed sub-domains, language ids, operand layouts and error ranges separately. This page is the one reconciled allocation. Where it differs from a set, this page wins.
 

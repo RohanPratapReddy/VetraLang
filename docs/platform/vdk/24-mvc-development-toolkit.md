@@ -1,7 +1,7 @@
 # The `mvc` development toolkit (`vetra/vdk/vre/vlib/mvc/`)
 
 Owner requirement (2026-12-04): a library for building firmware, boot loaders, kernels, operating systems and drivers, compiled by `mvc` and by
-nothing else. Compiler: `vetra/vdk/tools/vetrac/mvc` (`docs/audit/minimal-systems-compiler.md`). State and what is left:
+nothing else. Compiler: `vetra/vdk/tools/vetrac/mvc` (`docs/audit/mvc.md`). State and what is left:
 `docs/audit/build-queue.md`, section `mvc`.
 
 ## Scope rule

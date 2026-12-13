@@ -1,0 +1,1316 @@
+# [$sync]: [$all]
+$lang: 6;
+# pbc's own assembler for the instruction sets of general purpose machines: x86_64, x86 (32 bit), arm64, arm (32 bit) and riscv (32 and 64
+# bit). It reads the assembly text that the back ends write (and the text of $asm blocks), in the syntax that the GNU assembler reads for
+# each of them, and writes an ELF relocatable object that mvc's linker (pbc/shared/image/linker) links. This file holds what all of them
+# share: lines, labels, directives, expressions, sections, symbols, relocation entries and the object. Each instruction set has a file of
+# its own that encodes one instruction.
+# Two passes: the first gives every label its place, the second writes the bytes and the relocation entries. An instruction takes the same
+# number of bytes in both passes: a form never depends on the value of a symbol, only on what the line says.
+
+# the assembler: the instruction set, the width of the objects, the syntax of x86, the operands of the line, the counters of numeric labels
+$const: int64 GA_ISA <- 0;
+$const: int64 GA_WIDE <- 8;
+$const: int64 GA_INTEL <- 16;
+$const: int64 GA_OPERANDS <- 24;
+$const: int64 GA_COUNT <- 32;
+$const: int64 GA_COUNTERS <- 40;
+$const: int64 GA_UNIQUE <- 48;
+$const: int64 GA_THUMB <- 56;
+$const: int64 GA_FLAGS <- 64;
+$const: int64 GA_VALUE <- 72;
+$const: int64 GA_PLUS <- 80;
+$const: int64 GA_MINUS <- 88;
+$const: int64 GA_PART <- 96;
+$const: int64 GA_TEXT <- 104;
+$const: int64 GA_END <- 112;
+$const: int64 GA_SECTIONS <- 120;
+$const: int64 GA_SYMBOLS <- 128;
+$const: int64 GA_MAP <- 136;
+$const: int64 GA_CURRENT <- 144;
+$const: int64 GA_PASS <- 152;
+$const: int64 GA_LINE <- 160;
+$const: int64 GA_PATH <- 168;
+$const: int64 GA_START <- 176;
+$const: int64 GA_ABSOLUTE <- 184;
+$const: int64 GA_RELA <- 192;
+$const: int64 GA_MACHINE <- 200;
+$const: int64 GA_CX <- 208;
+$const: int64 GA_NOTE <- 216;
+$const: int64 GA_MORE <- 224;
+$const: int64 GA_TABLE <- 232;
+$const: int64 GA_CSRS <- 240;
+$const: int64 GA_RELAX <- 248;
+$const: int64 GA_IT <- 256;
+$const: int64 GA_TFUNC <- 264;
+$const: int64 GA_SCRATCH <- 272;
+$const: int64 GA_SAVE_NEXT <- 280;
+$const: int64 GA_SAVE_END <- 288;
+$const: int64 GA_SCRATCH_BASE <- 296;
+$const: int64 GA_SCRATCH_END <- 304;
+$const: int64 GA_VECTOR <- 312;
+$const: int64 GA_RVC <- 320;
+$const: int64 GA_RVD <- 328;
+$const: int64 GA_RVK <- 336;
+$const: int64 GA_NOCOMP <- 344;
+$const: int64 GA_OPTS <- 352;
+$const: int64 GA_ARCH <- 360;
+$const: int64 GA_ARCHN <- 368;
+$const: int64 GA_RVADD <- 376;
+$const: int64 GA_BYTES <- 384;
+
+$const: int64 GI_X86_64 <- 1;
+$const: int64 GI_X86_32 <- 2;
+$const: int64 GI_ARM64 <- 3;
+$const: int64 GI_ARM32 <- 4;
+$const: int64 GI_RISCV64 <- 5;
+$const: int64 GI_RISCV32 <- 6;
+
+# a section: name, ELF flags, whether it holds no bytes, alignment, location counter, bytes, relocation entries (four numbers each: offset,
+# type, symbol, addend), its number in the file
+$const: int64 GS_NAME <- 0;
+$const: int64 GS_FLAGS <- 8;
+$const: int64 GS_NOBITS <- 16;
+$const: int64 GS_ALIGN <- 24;
+$const: int64 GS_AT <- 32;
+$const: int64 GS_DATA <- 40;
+$const: int64 GS_RELOCS <- 48;
+$const: int64 GS_NUMBER <- 56;
+$const: int64 GS_MAP <- 64;
+$const: int64 GS_BYTES <- 72;
+# a symbol: name, section (0 until defined), value, binding (0 local, 1 global, 2 weak), type, size, number in the table, whether a
+# relocation names it, whether it is written at all
+$const: int64 GY_NAME <- 0;
+$const: int64 GY_SECTION <- 8;
+$const: int64 GY_VALUE <- 16;
+$const: int64 GY_BINDING <- 24;
+$const: int64 GY_TYPE <- 32;
+$const: int64 GY_SIZE <- 40;
+$const: int64 GY_INDEX <- 48;
+$const: int64 GY_USED <- 56;
+$const: int64 GY_THUMB <- 64;
+$const: int64 GY_BYTES <- 72;
+
+$fn: ga_fail(ptr cx, ptr g, ptr what, ptr at, int64 n) -> void {
+    $var: ptr b <- buf_new(cx, 256);
+    buf_str(cx, b, "mvc: error[assemble]: ");
+    buf_str(cx, b, rdp(g, GA_PATH));
+    buf_str(cx, b, ":");
+    buf_dec(cx, b, rd(g, GA_LINE));
+    buf_str(cx, b, ": ");
+    buf_str(cx, b, what);
+    $if (n > 0) {
+        buf_str(cx, b, ": ");
+        buf_bytes(cx, b, at, n);
+    }
+    buf_str(cx, b, "\n");
+    buf_byte(cx, b, 0);
+    put_str(2, buf_data(b));
+    $sys_exit(1);
+}
+$fn: ga_blank(int64 c) -> bool { $ret c == 32 || c == 9 || c == 13; }
+$fn: ga_digit(int64 c) -> bool { $ret c >= 48 && c <= 57; }
+$fn: ga_letter(int64 c) -> bool { $ret (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95; }
+$fn: ga_name_start(int64 c) -> bool { $ret ga_letter(c) || c == 46 || c == 36; }
+$fn: ga_name_byte(int64 c) -> bool { $ret ga_name_start(c) || ga_digit(c); }
+$fn: ga_lower(int64 c) -> int64 { $if (c >= 65 && c <= 90) { $ret c + 32; } $ret c; }
+$fn: ga_digit_value(int64 c) -> int64 {
+    $if (ga_digit(c)) { $ret c - 48; }
+    $var: int64 l <- ga_lower(c);
+    $if (l >= 97 && l <= 122) { $ret l - 87; }
+    $ret 99;
+}
+# does the text of n bytes at s read the same as the literal (case ignored when fold)?
+$fn: ga_is(ptr s, int64 n, ptr lit) -> bool {
+    $if (str_len(lit) != n) { $ret false; }
+    $ret mem_eq(s, lit, n);
+}
+$fn: ga_is_fold(ptr s, int64 n, ptr lit) -> bool {
+    $if (str_len(lit) != n) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (ga_lower(byte_at(s, i)) != ga_lower(byte_at(lit, i))) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: ga_starts(ptr s, int64 n, ptr lit) -> bool {
+    $var: int64 k <- str_len(lit);
+    $if (n < k) { $ret false; }
+    $ret mem_eq(s, lit, k);
+}
+
+# ---- sections, symbols ----------------------------------------------------------------------------------------------------------------
+$fn: ga_section(ptr cx, ptr g, ptr name, int64 flags, bool nobits, bool stated) -> void {
+    $var: ptr all <- rdp(g, GA_SECTIONS);
+    $var: int64 i <- 0;
+    $while (i < list_len(all)) {
+        $var: ptr s <- list_get(all, i) as ptr;
+        $if (str_eq(rdp(s, GS_NAME), name)) {
+            wrp(g, GA_CURRENT, s);
+            $ret;
+        }
+        i <- i + 1;
+    }
+    $var: ptr s <- alloc(cx, GS_BYTES);
+    wrp(s, GS_NAME, name);
+    wr(s, GS_FLAGS, flags);
+    $if (nobits) { wr(s, GS_NOBITS, 1); }
+    wr(s, GS_ALIGN, 1);
+    wrp(s, GS_DATA, buf_new(cx, 256));
+    wrp(s, GS_RELOCS, list_new(cx));
+    list_push(cx, all, s as int64);
+    wrp(g, GA_CURRENT, s);
+}
+# the flags that a section of a usual name has
+$fn: ga_usual_flags(ptr name) -> int64 {
+    $if (starts_with(name, ".text")) { $ret ELF_ALLOC | ELF_EXECUTE; }
+    $if (starts_with(name, ".rodata")) { $ret ELF_ALLOC; }
+    $if (starts_with(name, ".data") || starts_with(name, ".bss")) { $ret ELF_ALLOC | ELF_WRITE; }
+    $ret ELF_ALLOC;
+}
+# the symbol of the name at s (a name in quotes has them taken off)
+# ---- the memory of one line --------------------------------------------------------------------------------------------------------------
+# the temporary records of the encoding of one instruction are taken from a region that is cleared after the line; what lasts (symbols,
+# relocations, bytes, tables) is made while the memory of the whole run is current
+$fn: ga_scratch_enter(ptr cx, ptr g) -> void {
+    $if (rd(g, GA_SCRATCH_BASE) == 0) {
+        $var: int64 size <- 4194304;
+        $var: ptr base <- alloc(cx, size);
+        wr(g, GA_SCRATCH_BASE, base as int64);
+        wr(g, GA_SCRATCH_END, base as int64 + size);
+    }
+    wr(g, GA_SAVE_NEXT, rd(cx, 0));
+    wr(g, GA_SAVE_END, rd(cx, 8));
+    wr(cx, 0, rd(g, GA_SCRATCH_BASE));
+    wr(cx, 8, rd(g, GA_SCRATCH_END));
+    wr(g, GA_SCRATCH, 1);
+}
+$fn: ga_scratch_leave(ptr cx, ptr g) -> void {
+    $var: int64 at <- rd(g, GA_SCRATCH_BASE);
+    $var: int64 top <- rd(cx, 0);
+    $while (at < top) { wr(at as ptr, 0, 0); at <- at + 8; }
+    wr(cx, 0, rd(g, GA_SAVE_NEXT));
+    wr(cx, 8, rd(g, GA_SAVE_END));
+    wr(g, GA_SCRATCH, 0);
+}
+# the memory of the run is made current for the work that lasts; the result is given back to ga_from_main
+$fn: ga_to_main(ptr cx, ptr g) -> int64 {
+    $if (rd(g, GA_SCRATCH) == 0) { $ret 0; }
+    $var: int64 line <- rd(cx, 0);
+    wr(cx, 0, rd(g, GA_SAVE_NEXT));
+    wr(cx, 8, rd(g, GA_SAVE_END));
+    $ret line;
+}
+$fn: ga_from_main(ptr cx, ptr g, int64 line) -> void {
+    $if (line == 0) { $ret; }
+    wr(g, GA_SAVE_NEXT, rd(cx, 0));
+    wr(cx, 0, line);
+    wr(cx, 8, rd(g, GA_SCRATCH_END));
+}
+$fn: ga_intern(ptr cx, ptr g, ptr s, int64 n) -> int64 {
+    $var: int64 line <- ga_to_main(cx, g);
+    $var: int64 key <- sym_intern(cx, s, n);
+    ga_from_main(cx, g, line);
+    $ret key;
+}
+$fn: ga_map_put(ptr cx, ptr g, ptr m, int64 key, int64 v) -> void {
+    $var: int64 line <- ga_to_main(cx, g);
+    map_put(cx, m, key, v);
+    ga_from_main(cx, g, line);
+}
+$fn: ga_symbol(ptr cx, ptr g, ptr s, int64 n) -> ptr {
+    $var: int64 line <- ga_to_main(cx, g);
+    $var: ptr y <- ga_symbol_inner(cx, g, s, n);
+    ga_from_main(cx, g, line);
+    $ret y;
+}
+$fn: ga_symbol_inner(ptr cx, ptr g, ptr s, int64 n) -> ptr {
+    $if (n >= 2 && byte_at(s, 0) == 34 && byte_at(s, n - 1) == 34) { s <- s + 1; n <- n - 2; }
+    $var: int64 key <- sym_intern(cx, s, n);
+    $var: ptr found <- map_find(rdp(g, GA_MAP), key);
+    $if (found as int64 != 0) { $ret rdp(found, 0); }
+    $var: ptr y <- alloc(cx, GY_BYTES);
+    wrp(y, GY_NAME, copy_text(cx, s, n));
+    map_put(cx, rdp(g, GA_MAP), key, y as int64);
+    list_push(cx, rdp(g, GA_SYMBOLS), y as int64);
+    $ret y;
+}
+# a symbol of the assembler itself, which no line names
+$fn: ga_private(ptr cx, ptr g, ptr s) -> ptr {
+    $var: int64 line <- ga_to_main(cx, g);
+    $var: ptr y <- ga_private_inner(cx, g, s);
+    ga_from_main(cx, g, line);
+    $ret y;
+}
+$fn: ga_private_inner(ptr cx, ptr g, ptr stem) -> ptr {
+    $var: ptr b <- buf_new(cx, 32);
+    buf_str(cx, b, stem);
+    buf_dec(cx, b, rd(g, GA_UNIQUE));
+    wr(g, GA_UNIQUE, rd(g, GA_UNIQUE) + 1);
+    $var: ptr y <- alloc(cx, GY_BYTES);
+    buf_byte(cx, b, 0);
+    wrp(y, GY_NAME, buf_data(b));
+    list_push(cx, rdp(g, GA_SYMBOLS), y as int64);
+    $ret y;
+}
+$fn: ga_define(ptr cx, ptr g, ptr y) -> void {
+    $if (rd(g, GA_TFUNC) != 0) { wr(g, GA_TFUNC, 0); wr(y, GY_THUMB, 1); wr(y, GY_TYPE, 2); }
+    $if (rd(g, GA_PASS) == 2) { $ret; }
+    $if (rdp(y, GY_SECTION) as int64 != 0 && rdp(g, GA_RELAX) as int64 != 0 && rd(rdp(g, GA_RELAX), 0) > 0) {
+        wrp(y, GY_SECTION, rdp(g, GA_CURRENT));
+        wr(y, GY_VALUE, rd(rdp(g, GA_CURRENT), GS_AT));
+        $ret;
+    }
+    $if (rdp(y, GY_SECTION) as int64 != 0) { ga_fail(cx, g, "defined twice", rdp(y, GY_NAME), str_len(rdp(y, GY_NAME))); }
+    wrp(y, GY_SECTION, rdp(g, GA_CURRENT));
+    wr(y, GY_VALUE, rd(rdp(g, GA_CURRENT), GS_AT));
+}
+# the symbol that a numeric label "N:" defines or "Nb" and "Nf" name
+$fn: ga_counter(ptr g, int64 number) -> int64 {
+    $var: ptr found <- map_find(rdp(g, GA_COUNTERS), number);
+    $if (found as int64 == 0) { $ret 0; }
+    $ret rd(found, 0);
+}
+$fn: ga_numeric(ptr cx, ptr g, int64 digit, int64 shift) -> ptr {
+    $var: ptr b <- buf_new(cx, 32);
+    buf_str(cx, b, ".Ln");
+    buf_dec(cx, b, digit);
+    buf_str(cx, b, "_");
+    buf_dec(cx, b, ga_counter(g, digit) + shift);
+    $ret ga_symbol(cx, g, buf_data(b), buf_len(b));
+}
+
+# ---- bytes and relocation entries -----------------------------------------------------------------------------------------------------
+$fn: ga_here(ptr g) -> int64 { $ret rd(rdp(g, GA_CURRENT), GS_AT); }
+# n bytes of v, the least significant first
+$fn: ga_put(ptr cx, ptr g, int64 v, int64 n) -> void {
+    $var: int64 line <- ga_to_main(cx, g);
+    ga_put_inner(cx, g, v, n);
+    ga_from_main(cx, g, line);
+}
+$fn: ga_put_inner(ptr cx, ptr g, int64 v, int64 n) -> void {
+    $var: ptr s <- rdp(g, GA_CURRENT);
+    $if (rd(s, GS_NOBITS) != 0) { ga_fail(cx, g, "a section without bytes takes only .zero", rdp(s, GS_NAME), str_len(rdp(s, GS_NAME))); }
+    $if (rd(g, GA_PASS) == 2) {
+        $var: ptr d <- rdp(s, GS_DATA);
+        buf_reserve(cx, d, n);
+        $var: ptr at <- buf_data(d) + buf_len(d);
+        $var: int64 i <- 0;
+        $while (i < n) { byte_put(at, i, v >&s (8 * i)); i <- i + 1; }
+        wr(d, B_LEN, buf_len(d) + n);
+    }
+    wr(s, GS_AT, rd(s, GS_AT) + n);
+}
+$fn: ga_zeros(ptr cx, ptr g, int64 n) -> void {
+    $var: ptr s <- rdp(g, GA_CURRENT);
+    $if (rd(s, GS_NOBITS) == 0) {
+        $var: int64 i <- 0;
+        $while (i < n) { ga_put(cx, g, 0, 1); i <- i + 1; }
+        $ret;
+    }
+    wr(s, GS_AT, rd(s, GS_AT) + n);
+}
+# a relocation entry at offset of the current section
+$fn: ga_reloc(ptr cx, ptr g, int64 offset, int64 type, ptr y, int64 addend) -> void {
+    $var: int64 line <- ga_to_main(cx, g);
+    ga_reloc_inner(cx, g, offset, type, y, addend);
+    ga_from_main(cx, g, line);
+}
+$fn: ga_reloc_inner(ptr cx, ptr g, int64 offset, int64 type, ptr y, int64 addend) -> void {
+    wr(g, GA_NOCOMP, 1);
+    $if (rd(g, GA_PASS) != 2) { $ret; }
+    wr(y, GY_USED, 1);
+    $var: ptr l <- rdp(rdp(g, GA_CURRENT), GS_RELOCS);
+    list_push(cx, l, offset);
+    list_push(cx, l, type);
+    list_push(cx, l, y as int64);
+    list_push(cx, l, addend);
+}
+# the no-operation bytes of the x86 for a gap of len bytes (up to 10)
+$fn: ga_x86_nop(ptr cx, ptr g, int64 len) -> void {
+    $if (len == 1) { ga_put(cx, g, 144, 1); $ret; }
+    $if (len == 2) { ga_put(cx, g, 102, 1); ga_put(cx, g, 144, 1); $ret; }
+    $if (len == 3) { ga_put(cx, g, 15, 1); ga_put(cx, g, 31, 1); ga_put(cx, g, 0, 1); $ret; }
+    $if (len == 4) { ga_put(cx, g, 15, 1); ga_put(cx, g, 31, 1); ga_put(cx, g, 64, 1); ga_put(cx, g, 0, 1); $ret; }
+    $if (len == 5) { ga_put(cx, g, 15, 1); ga_put(cx, g, 31, 1); ga_put(cx, g, 68, 1); ga_put(cx, g, 0, 1); ga_put(cx, g, 0, 1); $ret; }
+    $if (len == 6) { ga_put(cx, g, 102, 1); ga_put(cx, g, 15, 1); ga_put(cx, g, 31, 1); ga_put(cx, g, 68, 1); ga_put(cx, g, 0, 1); ga_put(cx, g, 0, 1); $ret; }
+    $if (len == 7) { ga_put(cx, g, 15, 1); ga_put(cx, g, 31, 1); ga_put(cx, g, 128, 1); ga_put(cx, g, 0, 1); ga_put(cx, g, 0, 1); ga_put(cx, g, 0, 1); ga_put(cx, g, 0, 1); $ret; }
+    $if (len == 8) { ga_put(cx, g, 15, 1); ga_put(cx, g, 31, 1); ga_put(cx, g, 132, 1); ga_put(cx, g, 0, 1); ga_put(cx, g, 0, 1); ga_put(cx, g, 0, 1); ga_put(cx, g, 0, 1); ga_put(cx, g, 0, 1); $ret; }
+    $if (len == 9) { ga_put(cx, g, 102, 1); ga_put(cx, g, 15, 1); ga_put(cx, g, 31, 1); ga_put(cx, g, 132, 1); ga_put(cx, g, 0, 1); ga_put(cx, g, 0, 1); ga_put(cx, g, 0, 1); ga_put(cx, g, 0, 1); ga_put(cx, g, 0, 1); $ret; }
+    $if (len == 10) { ga_put(cx, g, 102, 1); ga_put(cx, g, 46, 1); ga_put(cx, g, 15, 1); ga_put(cx, g, 31, 1); ga_put(cx, g, 132, 1); ga_put(cx, g, 0, 1); ga_put(cx, g, 0, 1); ga_put(cx, g, 0, 1); ga_put(cx, g, 0, 1); ga_put(cx, g, 0, 1); $ret; }
+}
+# fills the gap up to the alignment with the no-operation instructions of the instruction set, or with the byte fill when one is named
+$fn: ga_align_to(ptr cx, ptr g, int64 to, int64 fill) -> void {
+    $var: ptr s <- rdp(g, GA_CURRENT);
+    $if (to > rd(s, GS_ALIGN)) { wr(s, GS_ALIGN, to); }
+    $var: int64 isa <- rd(g, GA_ISA);
+    $while (rd(s, GS_AT) % to != 0) {
+        $if (rd(s, GS_NOBITS) != 0) { wr(s, GS_AT, rd(s, GS_AT) + 1); $continue; }
+        $if (fill >= 0) { ga_put(cx, g, fill, 1); $continue; }
+        $var: int64 rem <- to - rd(s, GS_AT) % to;
+        $if (isa == GI_X86_64 || isa == GI_X86_32) {
+            $var: int64 len <- rem;
+            $if (len > 10) { len <- 10; }
+            ga_x86_nop(cx, g, len);
+        } $else $if (isa == GI_ARM64) {
+            $if (rem >= 4) { ga_put(cx, g, 3573751839, 4); } $else { ga_put(cx, g, 0, 1); }
+        } $else $if (isa == GI_ARM32) {
+            $if (rd(g, GA_THUMB) != 0) {
+                $if (rem >= 2) { ga_put(cx, g, 48896, 2); } $else { ga_put(cx, g, 0, 1); }
+            } $else {
+                $if (rem >= 4) { ga_put(cx, g, 3810586624, 4); } $else { ga_put(cx, g, 0, 1); }
+            }
+        } $else {
+            $if (rem % 4 == 2 && (rd(g, GA_FLAGS) & 1) != 0) { ga_put(cx, g, 1, 2); }
+            $else $if (rem >= 4) { ga_put(cx, g, 19, 4); }
+            $else { ga_put(cx, g, 0, 1); }
+        }
+    }
+}
+
+# ---- expressions ----------------------------------------------------------------------------------------------------------------------
+# the text being read lies between GA_TEXT and GA_END; the result is GA_VALUE plus the symbol GA_PLUS minus the symbol GA_MINUS
+$fn: ga_skip(ptr g) -> void {
+    $while (rd(g, GA_TEXT) < rd(g, GA_END) && ga_blank(byte_at(rdp(g, GA_TEXT), 0))) { wr(g, GA_TEXT, rd(g, GA_TEXT) + 1); }
+}
+$fn: ga_peek(ptr g) -> int64 {
+    ga_skip(g);
+    $if (rd(g, GA_TEXT) >= rd(g, GA_END)) { $ret 0; }
+    $ret byte_at(rdp(g, GA_TEXT), 0);
+}
+$fn: ga_peek_at(ptr g, int64 k) -> int64 {
+    $if (rd(g, GA_TEXT) + k >= rd(g, GA_END)) { $ret 0; }
+    $ret byte_at(rdp(g, GA_TEXT), k);
+}
+$fn: ga_advance(ptr g, int64 k) -> void { wr(g, GA_TEXT, rd(g, GA_TEXT) + k); }
+$fn: ga_escape(ptr cx, ptr g, ptr s, int64 n, ptr used) -> int64 {
+    # s points after the backslash; the value of the escape and how many bytes it took
+    $var: int64 c <- byte_at(s, 0);
+    wr(used, 0, 1);
+    $if (c == 110) { $ret 10; }
+    $if (c == 116) { $ret 9; }
+    $if (c == 114) { $ret 13; }
+    $if (c == 98) { $ret 8; }
+    $if (c == 102) { $ret 12; }
+    $if (c == 118) { $ret 11; }
+    $if (c == 97) { $ret 7; }
+    $if (c == 120) {
+        $var: int64 v <- 0;
+        $var: int64 k <- 1;
+        $while (k < n && ga_digit_value(byte_at(s, k)) < 16) { v <- v * 16 + ga_digit_value(byte_at(s, k)); k <- k + 1; }
+        wr(used, 0, k);
+        $ret v & 255;
+    }
+    $if (c >= 48 && c <= 55) {
+        $var: int64 v <- 0;
+        $var: int64 k <- 0;
+        $while (k < n && k < 3 && byte_at(s, k) >= 48 && byte_at(s, k) <= 55) { v <- v * 8 + byte_at(s, k) - 48; k <- k + 1; }
+        wr(used, 0, k);
+        $ret v & 255;
+    }
+    $ret c;
+}
+# a symbol or a number that stands as one factor; sets GA_PLUS and GA_MINUS for what it names
+$fn: ga_factor(ptr cx, ptr g) -> int64 {
+    wrp(g, GA_PLUS, 0 as ptr);
+    wrp(g, GA_MINUS, 0 as ptr);
+    $var: int64 c <- ga_peek(g);
+    $if (c == 0) { ga_fail(cx, g, "an expression is missing", "", 0); }
+    $if (c == 45) {
+        ga_advance(g, 1);
+        $var: int64 v <- ga_factor(cx, g);
+        $var: ptr p <- rdp(g, GA_PLUS);
+        wrp(g, GA_PLUS, rdp(g, GA_MINUS));
+        wrp(g, GA_MINUS, p);
+        $ret 0 - v;
+    }
+    $if (c == 43) { ga_advance(g, 1); $ret ga_factor(cx, g); }
+    $if (c == 126) {
+        ga_advance(g, 1);
+        $var: int64 v <- ga_factor(cx, g);
+        $if (rdp(g, GA_PLUS) as int64 != 0 || rdp(g, GA_MINUS) as int64 != 0) { ga_fail(cx, g, "a symbol cannot be inverted", "", 0); }
+        $ret (0 - 1) - v;
+    }
+    $if (c == 40) {
+        ga_advance(g, 1);
+        $var: int64 v <- ga_sum(cx, g);
+        $if (ga_peek(g) != 41) { ga_fail(cx, g, "a closing parenthesis is missing", "", 0); }
+        ga_advance(g, 1);
+        # a difference of two places of one section is a number
+        $var: ptr pl <- rdp(g, GA_PLUS);
+        $var: ptr mi <- rdp(g, GA_MINUS);
+        $if (pl as int64 != 0 && mi as int64 != 0 && rdp(pl, GY_SECTION) as int64 != 0 && rdp(pl, GY_SECTION) as int64 == rdp(mi, GY_SECTION) as int64) {
+            v <- v + rd(pl, GY_VALUE) - rd(mi, GY_VALUE);
+            wrp(g, GA_PLUS, 0 as ptr);
+            wrp(g, GA_MINUS, 0 as ptr);
+        }
+        $ret v;
+    }
+    $if (c == 39) {
+        # 'c'
+        ga_advance(g, 1);
+        $var: int64 v <- byte_at(rdp(g, GA_TEXT), 0);
+        $var: ptr used <- alloc(cx, 8);
+        $if (v == 92) { v <- ga_escape(cx, g, rdp(g, GA_TEXT) + 1, rd(g, GA_END) - rd(g, GA_TEXT) - 1, used); ga_advance(g, rd(used, 0) + 1); }
+        $else { ga_advance(g, 1); }
+        $if (ga_peek_at(g, 0) == 39) { ga_advance(g, 1); }
+        $ret v;
+    }
+    $if (ga_digit(c)) {
+        $var: ptr s <- rdp(g, GA_TEXT);
+        $var: int64 n <- 0;
+        $while (rd(g, GA_TEXT) + n < rd(g, GA_END) && ga_name_byte(byte_at(s, n))) { n <- n + 1; }
+        # a numeric label: digits and then b or f
+        $var: int64 last <- ga_lower(byte_at(s, n - 1));
+        $var: bool numbered <- n >= 2 && (last == 98 || last == 102);
+        $var: int64 d <- 0;
+        $var: int64 q <- 0;
+        $while (numbered && q < n - 1) { $if (!ga_digit(byte_at(s, q))) { numbered <- false; } d <- d * 10 + byte_at(s, q) - 48; q <- q + 1; }
+        $if (numbered) {
+            ga_advance(g, n);
+            $var: ptr y <- 0 as ptr;
+            $if (last == 98) { y <- ga_numeric(cx, g, d, 0); } $else { y <- ga_numeric(cx, g, d, 1); }
+            wrp(g, GA_PLUS, y);
+            $ret 0;
+        }
+        $var: int64 base <- 10;
+        $var: int64 i <- 0;
+        $if (byte_at(s, 0) == 48 && n > 1) {
+            $var: int64 x <- ga_lower(byte_at(s, 1));
+            $if (x == 120) { base <- 16; i <- 2; }
+            $else $if (x == 98 && n > 2) { base <- 2; i <- 2; }
+            $else { base <- 8; i <- 1; }
+        }
+        $var: int64 v <- 0;
+        $while (i < n) {
+            $var: int64 d <- ga_digit_value(byte_at(s, i));
+            $if (d >= base) { ga_fail(cx, g, "not a number", s, n); }
+            v <- v * base + d;
+            i <- i + 1;
+        }
+        ga_advance(g, n);
+        $ret v;
+    }
+    $if (c == 34 || ga_name_start(c)) {
+        $var: ptr s <- rdp(g, GA_TEXT);
+        $var: int64 n <- 0;
+        $if (c == 34) {
+            n <- 1;
+            $while (rd(g, GA_TEXT) + n < rd(g, GA_END) && byte_at(s, n) != 34) { n <- n + 1; }
+            n <- n + 1;
+        } $else {
+            $while (rd(g, GA_TEXT) + n < rd(g, GA_END) && ga_name_byte(byte_at(s, n))) { n <- n + 1; }
+        }
+        ga_advance(g, n);
+        $if (n == 1 && byte_at(s, 0) == 46) {
+            # the place of the line
+            $var: ptr y <- ga_private(cx, g, ".Lhere");
+            wrp(y, GY_SECTION, rdp(g, GA_CURRENT));
+            wr(y, GY_VALUE, rd(g, GA_START));
+            wrp(g, GA_PLUS, y);
+            $ret 0;
+        }
+        $var: ptr y <- ga_symbol(cx, g, s, n);
+        wrp(g, GA_PLUS, y);
+        $ret 0;
+    }
+    ga_fail(cx, g, "not an expression", rdp(g, GA_TEXT), rd(g, GA_END) - rd(g, GA_TEXT));
+    $ret 0;
+}
+$fn: ga_term(ptr cx, ptr g) -> int64 {
+    $var: int64 v <- ga_factor(cx, g);
+    $loop {
+        $var: int64 c <- ga_peek(g);
+        $var: int64 op <- 0;
+        $if (c == 42) { op <- 1; ga_advance(g, 1); }
+        $else $if (c == 47 && ga_peek_at(g, 1) != 47) { op <- 2; ga_advance(g, 1); }
+        $else $if (c == 37 && !ga_letter(ga_peek_at(g, 1))) { op <- 3; ga_advance(g, 1); }
+        $else $if (c == 60 && ga_peek_at(g, 1) == 60) { op <- 4; ga_advance(g, 2); }
+        $else $if (c == 62 && ga_peek_at(g, 1) == 62) { op <- 5; ga_advance(g, 2); }
+        $else { $break; }
+        $var: ptr p1 <- rdp(g, GA_PLUS);
+        $var: ptr m1 <- rdp(g, GA_MINUS);
+        $var: int64 w <- ga_factor(cx, g);
+        $if (p1 as int64 != 0 || m1 as int64 != 0 || rdp(g, GA_PLUS) as int64 != 0 || rdp(g, GA_MINUS) as int64 != 0) { ga_fail(cx, g, "a symbol takes part only in sums and differences", "", 0); }
+        $if (op == 1) { v <- v * w; }
+        $else $if (op == 2) { $if (w == 0) { ga_fail(cx, g, "division by zero", "", 0); } v <- v // w; }
+        $else $if (op == 3) { $if (w == 0) { ga_fail(cx, g, "division by zero", "", 0); } v <- v % w; }
+        $else $if (op == 4) { v <- v <&s w; }
+        $else { v <- v >&s w; }
+    }
+    $ret v;
+}
+$fn: ga_bits(ptr cx, ptr g) -> int64 {
+    $var: int64 v <- ga_term(cx, g);
+    $loop {
+        $var: int64 c <- ga_peek(g);
+        $var: int64 op <- 0;
+        $if (c == 124 && ga_peek_at(g, 1) != 124) { op <- 1; }
+        $else $if (c == 38 && ga_peek_at(g, 1) != 38) { op <- 2; }
+        $else $if (c == 94) { op <- 3; }
+        $else { $break; }
+        ga_advance(g, 1);
+        $var: ptr p1 <- rdp(g, GA_PLUS);
+        $var: ptr m1 <- rdp(g, GA_MINUS);
+        $var: int64 w <- ga_term(cx, g);
+        $if (p1 as int64 != 0 || m1 as int64 != 0 || rdp(g, GA_PLUS) as int64 != 0 || rdp(g, GA_MINUS) as int64 != 0) { ga_fail(cx, g, "a symbol takes part only in sums and differences", "", 0); }
+        $if (op == 1) { v <- v | w; } $else $if (op == 2) { v <- v & w; } $else { v <- v ^ w; }
+    }
+    $ret v;
+}
+$fn: ga_sum(ptr cx, ptr g) -> int64 {
+    $var: int64 v <- ga_bits(cx, g);
+    $var: ptr plus <- rdp(g, GA_PLUS);
+    $var: ptr minus <- rdp(g, GA_MINUS);
+    $loop {
+        $var: int64 c <- ga_peek(g);
+        $if (c != 43 && c != 45) { $break; }
+        ga_advance(g, 1);
+        $var: int64 w <- ga_bits(cx, g);
+        $var: ptr p2 <- rdp(g, GA_PLUS);
+        $var: ptr m2 <- rdp(g, GA_MINUS);
+        $if (c == 45) {
+            v <- v - w;
+            $var: ptr t <- p2;
+            p2 <- m2;
+            m2 <- t;
+        } $else { v <- v + w; }
+        $if (p2 as int64 != 0) {
+            $if (plus as int64 != 0) { ga_fail(cx, g, "an expression names one symbol to add", "", 0); }
+            plus <- p2;
+        }
+        $if (m2 as int64 != 0) {
+            $if (minus as int64 != 0) { ga_fail(cx, g, "an expression names one symbol to subtract", "", 0); }
+            minus <- m2;
+        }
+    }
+    # a symbol that is both added and subtracted cancels
+    $if (plus as int64 != 0 && plus as int64 == minus as int64) { plus <- 0 as ptr; minus <- 0 as ptr; }
+    wrp(g, GA_PLUS, plus);
+    wrp(g, GA_MINUS, minus);
+    $ret v;
+}
+# a symbol that is a number: defined in the absolute place
+$fn: ga_absolute(ptr g, ptr y) -> bool { $ret rdp(y, GY_SECTION) as int64 != 0 && rdp(y, GY_SECTION) as int64 == rdp(g, GA_ABSOLUTE) as int64; }
+# reads the expression of the n bytes at s into GA_VALUE, GA_PLUS, GA_MINUS and GA_PART (a name or 0); differences of places of one section
+# and absolute symbols become numbers in the second pass
+$fn: ga_value(ptr cx, ptr g, ptr s, int64 n) -> void {
+    wrp(g, GA_PART, 0 as ptr);
+    wr(g, GA_TEXT, s as int64);
+    wr(g, GA_END, (s + n) as int64);
+    $var: bool closing <- false;
+    $var: int64 c <- ga_peek(g);
+    $if (c == 37 && ga_letter(ga_peek_at(g, 1))) {
+        # %name( expression )
+        ga_advance(g, 1);
+        $var: ptr from <- rdp(g, GA_TEXT);
+        $var: int64 k <- 0;
+        $while (ga_name_byte(byte_at(from, k))) { k <- k + 1; }
+        wrp(g, GA_PART, copy_text(cx, from, k));
+        ga_advance(g, k);
+        $if (ga_peek(g) != 40) { ga_fail(cx, g, "an opening parenthesis is missing", s, n); }
+        ga_advance(g, 1);
+        closing <- true;
+    } $else $if (c == 58 && ga_letter(ga_peek_at(g, 1))) {
+        # :name: expression
+        ga_advance(g, 1);
+        $var: ptr from <- rdp(g, GA_TEXT);
+        $var: int64 k <- 0;
+        $while (ga_name_byte(byte_at(from, k))) { k <- k + 1; }
+        wrp(g, GA_PART, copy_text(cx, from, k));
+        ga_advance(g, k);
+        $if (ga_peek_at(g, 0) != 58) { ga_fail(cx, g, "a colon is missing", s, n); }
+        ga_advance(g, 1);
+    }
+    $var: int64 v <- ga_sum(cx, g);
+    $if (closing) {
+        $if (ga_peek(g) != 41) { ga_fail(cx, g, "a closing parenthesis is missing", s, n); }
+        ga_advance(g, 1);
+    }
+    $if (ga_peek_at(g, 0) == 64 && rdp(g, GA_PART) as int64 == 0) {
+        # name@part
+        ga_advance(g, 1);
+        $var: ptr from <- rdp(g, GA_TEXT);
+        $var: int64 k <- 0;
+        $while (rd(g, GA_TEXT) + k < rd(g, GA_END) && ga_name_byte(byte_at(from, k))) { k <- k + 1; }
+        wrp(g, GA_PART, copy_text(cx, from, k));
+        ga_advance(g, k);
+        $if (ga_peek(g) == 43 || ga_peek(g) == 45) {
+            $var: int64 sign <- 1;
+            $if (ga_peek(g) == 45) { sign <- 0 - 1; }
+            ga_advance(g, 1);
+            v <- v + sign * ga_term(cx, g);
+        }
+    }
+    $if (ga_peek(g) != 0) { ga_fail(cx, g, "the end of an expression is expected", rdp(g, GA_TEXT), rd(g, GA_END) - rd(g, GA_TEXT)); }
+    wr(g, GA_VALUE, v);
+    ga_settle(cx, g);
+}
+$fn: ga_settle(ptr cx, ptr g) -> void {
+    $var: ptr plus <- rdp(g, GA_PLUS);
+    $var: ptr minus <- rdp(g, GA_MINUS);
+    $var: int64 v <- rd(g, GA_VALUE);
+    $if (plus as int64 != 0 && ga_absolute(g, plus)) { v <- v + rd(plus, GY_VALUE); plus <- 0 as ptr; }
+    $if (minus as int64 != 0 && ga_absolute(g, minus)) { v <- v - rd(minus, GY_VALUE); minus <- 0 as ptr; }
+    $if (minus as int64 != 0) {
+        $if (rd(g, GA_PASS) == 1) {
+            # the places are not all known: the value does not matter in the first pass
+            plus <- 0 as ptr;
+            minus <- 0 as ptr;
+        } $else $if (plus as int64 != 0 && rdp(plus, GY_SECTION) as int64 != 0 && rdp(plus, GY_SECTION) as int64 == rdp(minus, GY_SECTION) as int64) {
+            v <- v + rd(plus, GY_VALUE) - rd(minus, GY_VALUE);
+            plus <- 0 as ptr;
+            minus <- 0 as ptr;
+        } $else $if (plus as int64 != 0 && rdp(minus, GY_SECTION) as int64 == rdp(g, GA_CURRENT) as int64) {
+            # symbol minus a place of the section being written: relative to the place, which the relocation of an instruction takes by itself
+            wr(g, GA_NOTE, rd(minus, GY_VALUE));
+            wr(g, GA_MORE, 1);
+            minus <- 0 as ptr;
+        } $else { ga_fail(cx, g, "a difference of symbols that the object cannot hold", "", 0); }
+    }
+    wr(g, GA_VALUE, v);
+    wrp(g, GA_PLUS, plus);
+    wrp(g, GA_MINUS, minus);
+}
+$fn: ga_part_is(ptr g, ptr name) -> bool {
+    $if (rdp(g, GA_PART) as int64 == 0) { $ret false; }
+    $ret str_eq(rdp(g, GA_PART), name);
+}
+# a constant that the first pass already knows
+$fn: ga_constant(ptr cx, ptr g, ptr s, int64 n) -> int64 {
+    ga_value(cx, g, s, n);
+    $if (rdp(g, GA_PLUS) as int64 != 0 || rdp(g, GA_MINUS) as int64 != 0 || rdp(g, GA_PART) as int64 != 0) { ga_fail(cx, g, "a number is needed here", s, n); }
+    $ret rd(g, GA_VALUE);
+}
+# does the operand at s hold a name that is not a number (so that its value may be unknown in the first pass)?
+$fn: ga_symbolic(ptr s, int64 n) -> bool {
+    $var: int64 i <- 0;
+    $var: bool quoted <- false;
+    $while (i < n) {
+        $var: int64 c <- byte_at(s, i);
+        $if (c == 34) { quoted <- !quoted; }
+        $if (quoted) { $ret true; }
+        $if (ga_name_start(c) && !ga_digit(c)) {
+            # a letter that starts a name, but not one inside a number (0x1f, 12b) nor a register that the caller has taken away
+            $var: int64 prev <- 0;
+            $if (i > 0) { prev <- byte_at(s, i - 1); }
+            $if (!ga_name_byte(prev)) { $ret true; }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# ---- the operands of a line -----------------------------------------------------------------------------------------------------------
+# splits the n bytes at s at the commas that stand outside parentheses, brackets, braces and quotes; the pieces are trimmed and kept in
+# GA_OPERANDS as pointer and length; the number of them is returned
+$fn: ga_split(ptr cx, ptr g, ptr s, int64 n) -> int64 {
+    $var: ptr ops <- rdp(g, GA_OPERANDS);
+    $var: int64 count <- 0;
+    $var: int64 from <- 0;
+    $var: int64 depth <- 0;
+    $var: bool quoted <- false;
+    $var: int64 i <- 0;
+    $while (n > 0 && ga_blank(byte_at(s, n - 1))) { n <- n - 1; }
+    $while (from < n && ga_blank(byte_at(s, from))) { from <- from + 1; }
+    $if (from >= n) { wr(g, GA_COUNT, 0); $ret 0; }
+    i <- from;
+    $while (i <= n) {
+        $var: int64 c <- 0;
+        $if (i < n) { c <- byte_at(s, i); }
+        $if (quoted && c == 92) { i <- i + 2; $continue; }
+        $if (c == 34) { quoted <- !quoted; }
+        $else $if (!quoted && (c == 40 || c == 91 || c == 123)) { depth <- depth + 1; }
+        $else $if (!quoted && (c == 41 || c == 93 || c == 125)) { depth <- depth - 1; }
+        $if (i == n || (c == 44 && !quoted && depth == 0)) {
+            $var: int64 a <- from;
+            $var: int64 z <- i;
+            $while (a < z && ga_blank(byte_at(s, a))) { a <- a + 1; }
+            $while (z > a && ga_blank(byte_at(s, z - 1))) { z <- z - 1; }
+            $if (count >= 12) { ga_fail(cx, g, "too many operands", s, n); }
+            wrp(ops, count * 16, s + a);
+            wr(ops, count * 16 + 8, z - a);
+            count <- count + 1;
+            from <- i + 1;
+        }
+        i <- i + 1;
+    }
+    wr(g, GA_COUNT, count);
+    $ret count;
+}
+$fn: ga_op(ptr g, int64 k) -> ptr { $ret rdp(rdp(g, GA_OPERANDS), k * 16); }
+$fn: ga_op_len(ptr g, int64 k) -> int64 { $ret rd(rdp(g, GA_OPERANDS), k * 16 + 8); }
+$fn: ga_need(ptr cx, ptr g, int64 low, int64 high, ptr s, int64 n) -> void {
+    $if (rd(g, GA_COUNT) < low || rd(g, GA_COUNT) > high) { ga_fail(cx, g, "the wrong number of operands", s, n); }
+}
+
+# ---- data directives ------------------------------------------------------------------------------------------------------------------
+# the relocation that holds n bytes of an address: set by the instruction set (ga_data_relocation)
+$fn: ga_data(ptr cx, ptr g, ptr s, int64 n, int64 size) -> void {
+    ga_value(cx, g, s, n);
+    $var: ptr y <- rdp(g, GA_PLUS);
+    $if (y as int64 == 0) {
+        $var: int64 v <- rd(g, GA_VALUE);
+        $if (size < 8 && (v < 0 - (1 <&s (8 * size - 1)) || v >= (1 <&s (8 * size)))) { ga_fail(cx, g, "a value that does not fit", s, n); }
+        ga_put(cx, g, v, size);
+        $ret;
+    }
+    $var: bool pcrel <- rd(g, GA_MORE) != 0;
+    $var: int64 type <- ga_data_relocation(cx, g, size, pcrel);
+    wr(g, GA_MORE, 0);
+    $var: int64 addend <- rd(g, GA_VALUE);
+    $if (pcrel) { addend <- addend + ga_here(g) - rd(g, GA_NOTE); }
+    ga_reloc(cx, g, ga_here(g), type, y, addend);
+    # a table of entries without addends keeps the addend in the bytes
+    $var: int64 held <- 0;
+    $if (rd(g, GA_RELA) == 0) { held <- addend; }
+    ga_put(cx, g, held, size);
+}
+$fn: ga_string(ptr cx, ptr g, ptr s, int64 n, bool zero) -> void {
+    $if (n < 2 || byte_at(s, 0) != 34 || byte_at(s, n - 1) != 34) { ga_fail(cx, g, "a string in quotes is needed", s, n); }
+    $var: int64 i <- 1;
+    $var: ptr used <- alloc(cx, 8);
+    $while (i < n - 1) {
+        $var: int64 c <- byte_at(s, i);
+        $if (c == 92) {
+            c <- ga_escape(cx, g, s + i + 1, n - 1 - i - 1, used);
+            i <- i + rd(used, 0) + 1;
+        } $else { i <- i + 1; }
+        ga_put(cx, g, c, 1);
+    }
+    $if (zero) { ga_put(cx, g, 0, 1); }
+}
+# the mapping symbols of the arm: "$a" before code of the arm set, "$t" before thumb code, "$d" before data in a section of code
+$fn: ga_map_mark(ptr cx, ptr g, int64 state) -> void {
+    $var: ptr sec <- rdp(g, GA_CURRENT);
+    $var: int64 last <- rd(sec, GS_MAP);
+    $if (last == state) { $ret; }
+    wr(sec, GS_MAP, state);
+    $if (rd(g, GA_PASS) != 2) { $ret; }
+    $if (state == 3 && last == 0) { $ret; }
+    $var: int64 line <- ga_to_main(cx, g);
+    $var: ptr y <- alloc(cx, GY_BYTES);
+    $var: ptr name <- "$d";
+    $if (state == 1) { name <- "$a"; } $else $if (state == 2) { name <- "$t"; }
+    wrp(y, GY_NAME, copy_text(cx, name, 2));
+    wrp(y, GY_SECTION, sec);
+    wr(y, GY_VALUE, rd(sec, GS_AT));
+    list_push(cx, rdp(g, GA_SYMBOLS), y as int64);
+    ga_from_main(cx, g, line);
+}
+$fn: ga_data_directive(ptr w, int64 wn) -> bool {
+    $ret ga_is(w, wn, ".word") || ga_is(w, wn, ".long") || ga_is(w, wn, ".short") || ga_is(w, wn, ".hword") || ga_is(w, wn, ".byte") || ga_is(w, wn, ".ascii") || ga_is(w, wn, ".asciz") || ga_is(w, wn, ".string") || ga_is(w, wn, ".space") || ga_is(w, wn, ".zero") || ga_is(w, wn, ".skip") || ga_is(w, wn, ".quad") || ga_is(w, wn, ".float") || ga_is(w, wn, ".double") || ga_is(w, wn, ".fill") || ga_is(w, wn, ".2byte") || ga_is(w, wn, ".4byte") || ga_is(w, wn, ".8byte") || ga_is(w, wn, ".inst");
+}
+$fn: ga_directive(ptr cx, ptr g, ptr w, int64 wn, ptr s, int64 n) -> void {
+    $var: int64 isa <- rd(g, GA_ISA);
+    $if (isa == GI_ARM32 && ga_data_directive(w, wn)) { ga_map_mark(cx, g, 3); }
+    $if (ga_is(w, wn, ".byte")) { ga_split(cx, g, s, n); ga_need(cx, g, 1, 12, s, n); ga_each(cx, g, 1); $ret; }
+    $if (ga_is(w, wn, ".text")) { ga_section(cx, g, ".text", ELF_ALLOC | ELF_EXECUTE, false, false); $ret; }
+    $if (ga_is(w, wn, ".data")) { ga_section(cx, g, ".data", ELF_ALLOC | ELF_WRITE, false, false); $ret; }
+    $if (ga_is(w, wn, ".bss")) { ga_section(cx, g, ".bss", ELF_ALLOC | ELF_WRITE, true, false); $ret; }
+    $if (ga_is(w, wn, ".rodata")) { ga_section(cx, g, ".rodata", ELF_ALLOC, false, false); $ret; }
+    $if (ga_is(w, wn, ".section") || ga_is(w, wn, ".pushsection")) {
+        ga_split(cx, g, s, n);
+        ga_need(cx, g, 1, 6, s, n);
+        $var: ptr name <- copy_text(cx, ga_op(g, 0), ga_op_len(g, 0));
+        $if (byte_at(name, 0) == 34) { name <- copy_text(cx, ga_op(g, 0) + 1, ga_op_len(g, 0) - 2); }
+        $var: int64 flags <- 0;
+        $var: bool nobits <- false;
+        $if (rd(g, GA_COUNT) > 1) {
+            $var: ptr f <- ga_op(g, 1);
+            $var: int64 flen <- ga_op_len(g, 1);
+            $if (flen < 2 || byte_at(f, 0) != 34) { ga_fail(cx, g, "flags in quotes are needed here", f, flen); }
+            $var: int64 i <- 1;
+            $while (i < flen - 1) {
+                $var: int64 c <- byte_at(f, i);
+                $if (c == 97) { flags <- flags | ELF_ALLOC; }
+                $else $if (c == 119) { flags <- flags | ELF_WRITE; }
+                $else $if (c == 120) { flags <- flags | ELF_EXECUTE; }
+                i <- i + 1;
+            }
+        } $else {
+            flags <- ga_usual_flags(name);
+            nobits <- starts_with(name, ".bss");
+        }
+        $if (rd(g, GA_COUNT) > 2) {
+            $var: ptr kind <- ga_op(g, 2);
+            $var: int64 kn <- ga_op_len(g, 2);
+            $if (ga_is(kind, kn, "@nobits") || ga_is(kind, kn, "%nobits") || ga_is(kind, kn, "NOBITS")) { nobits <- true; }
+        }
+        ga_section(cx, g, name, flags, nobits, rd(g, GA_COUNT) > 1);
+        $ret;
+    }
+    $if (ga_is(w, wn, ".globl") || ga_is(w, wn, ".global") || ga_is(w, wn, ".weak") || ga_is(w, wn, ".local") || ga_is(w, wn, ".hidden") || ga_is(w, wn, ".protected") || ga_is(w, wn, ".internal")) {
+        ga_split(cx, g, s, n);
+        $var: int64 k <- 0;
+        $while (k < rd(g, GA_COUNT)) {
+            $var: ptr y <- ga_symbol(cx, g, ga_op(g, k), ga_op_len(g, k));
+            $if (ga_is(w, wn, ".weak")) { wr(y, GY_BINDING, 2); }
+            $else $if (ga_is(w, wn, ".globl") || ga_is(w, wn, ".global")) { $if (rd(y, GY_BINDING) == 0) { wr(y, GY_BINDING, 1); } }
+            k <- k + 1;
+        }
+        $ret;
+    }
+    $if (ga_is(w, wn, ".type")) {
+        ga_split(cx, g, s, n);
+        ga_need(cx, g, 2, 2, s, n);
+        $var: ptr y <- ga_symbol(cx, g, ga_op(g, 0), ga_op_len(g, 0));
+        $var: ptr t <- ga_op(g, 1);
+        $var: int64 tn <- ga_op_len(g, 1);
+        $if (ga_is(t, tn, "@function") || ga_is(t, tn, "%function") || ga_is(t, tn, "function") || ga_is(t, tn, "STT_FUNC")) { wr(y, GY_TYPE, 2); $if (rd(g, GA_ISA) == GI_ARM32 && rd(g, GA_THUMB) != 0) { wr(y, GY_THUMB, 1); } }
+        $else $if (ga_is(t, tn, "@object") || ga_is(t, tn, "%object") || ga_is(t, tn, "object")) { wr(y, GY_TYPE, 1); }
+        $ret;
+    }
+    $if (ga_is(w, wn, ".size")) {
+        ga_split(cx, g, s, n);
+        ga_need(cx, g, 2, 2, s, n);
+        $var: ptr y <- ga_symbol(cx, g, ga_op(g, 0), ga_op_len(g, 0));
+        $if (rd(g, GA_PASS) == 2) {
+            ga_value(cx, g, ga_op(g, 1), ga_op_len(g, 1));
+            $if (rdp(g, GA_PLUS) as int64 != 0) { ga_fail(cx, g, "a size is a number", ga_op(g, 1), ga_op_len(g, 1)); }
+            wr(y, GY_SIZE, rd(g, GA_VALUE));
+        }
+        $ret;
+    }
+    $if (ga_is(w, wn, ".p2align") || ga_is(w, wn, ".balign") || ga_is(w, wn, ".align") || ga_is(w, wn, ".p2alignw") || ga_is(w, wn, ".p2alignl")) {
+        ga_split(cx, g, s, n);
+        ga_need(cx, g, 1, 3, s, n);
+        $var: int64 amount <- ga_constant(cx, g, ga_op(g, 0), ga_op_len(g, 0));
+        $var: int64 to <- 0;
+        $if (ga_is(w, wn, ".balign")) { to <- amount; }
+        $else $if (ga_is(w, wn, ".align") && (isa == GI_X86_64 || isa == GI_X86_32)) { to <- amount; }
+        $else { $if (amount < 0 || amount > 20) { ga_fail(cx, g, "an alignment out of range", s, n); } to <- 1 <&s amount; }
+        $if (to < 1) { ga_fail(cx, g, "an alignment out of range", s, n); }
+        $var: int64 fill <- 0;
+        $var: ptr cur <- rdp(g, GA_CURRENT);
+        $if ((rd(cur, GS_FLAGS) & ELF_EXECUTE) != 0) { fill <- 0 - 1; }
+        $if (rd(g, GA_COUNT) > 1 && ga_op_len(g, 1) > 0) { fill <- ga_constant(cx, g, ga_op(g, 1), ga_op_len(g, 1)); }
+        ga_align_to(cx, g, to, fill);
+        $ret;
+    }
+    $if (ga_is(w, wn, ".short") || ga_is(w, wn, ".2byte") || ga_is(w, wn, ".hword") || ga_is(w, wn, ".value")) { ga_split(cx, g, s, n); ga_need(cx, g, 1, 12, s, n); ga_each(cx, g, 2); $ret; }
+    $if (ga_is(w, wn, ".word")) {
+        ga_split(cx, g, s, n);
+        ga_need(cx, g, 1, 12, s, n);
+        $if (isa == GI_X86_64 || isa == GI_X86_32) { ga_each(cx, g, 2); } $else { ga_each(cx, g, 4); }
+        $ret;
+    }
+    $if (ga_is(w, wn, ".long") || ga_is(w, wn, ".int") || ga_is(w, wn, ".4byte")) { ga_split(cx, g, s, n); ga_need(cx, g, 1, 12, s, n); ga_each(cx, g, 4); $ret; }
+    $if (ga_is(w, wn, ".quad") || ga_is(w, wn, ".8byte") || ga_is(w, wn, ".dword")) { ga_split(cx, g, s, n); ga_need(cx, g, 1, 12, s, n); ga_each(cx, g, 8); $ret; }
+    $if (ga_is(w, wn, ".zero") || ga_is(w, wn, ".space") || ga_is(w, wn, ".skip")) {
+        ga_split(cx, g, s, n);
+        ga_need(cx, g, 1, 2, s, n);
+        $var: int64 count <- ga_constant(cx, g, ga_op(g, 0), ga_op_len(g, 0));
+        $if (count < 0 || count > 268435456) { ga_fail(cx, g, "a size out of range", s, n); }
+        $var: int64 fill <- 0;
+        $if (rd(g, GA_COUNT) > 1) { fill <- ga_constant(cx, g, ga_op(g, 1), ga_op_len(g, 1)); }
+        $if (fill != 0 && rd(rdp(g, GA_CURRENT), GS_NOBITS) == 0) {
+            $var: int64 i <- 0;
+            $while (i < count) { ga_put(cx, g, fill, 1); i <- i + 1; }
+        } $else { ga_zeros(cx, g, count); }
+        $ret;
+    }
+    $if (ga_is(w, wn, ".ascii")) { ga_split(cx, g, s, n); ga_need(cx, g, 1, 12, s, n); ga_each_string(cx, g, false); $ret; }
+    $if (ga_is(w, wn, ".asciz") || ga_is(w, wn, ".string")) { ga_split(cx, g, s, n); ga_need(cx, g, 1, 12, s, n); ga_each_string(cx, g, true); $ret; }
+    $if (ga_is(w, wn, ".set") || ga_is(w, wn, ".equ") || ga_is(w, wn, ".equiv")) {
+        ga_split(cx, g, s, n);
+        ga_need(cx, g, 2, 2, s, n);
+        $var: ptr y <- ga_symbol(cx, g, ga_op(g, 0), ga_op_len(g, 0));
+        $if (rd(g, GA_PASS) == 1) {
+            ga_value(cx, g, ga_op(g, 1), ga_op_len(g, 1));
+            $var: ptr p <- rdp(g, GA_PLUS);
+            $if (p as int64 == 0) {
+                wrp(y, GY_SECTION, rdp(g, GA_ABSOLUTE));
+                wr(y, GY_VALUE, rd(g, GA_VALUE));
+            } $else $if (rdp(p, GY_SECTION) as int64 != 0 && rd(g, GA_VALUE) == 0) {
+                wrp(y, GY_SECTION, rdp(p, GY_SECTION));
+                wr(y, GY_VALUE, rd(p, GY_VALUE));
+            } $else $if (rdp(p, GY_SECTION) as int64 != 0) {
+                wrp(y, GY_SECTION, rdp(p, GY_SECTION));
+                wr(y, GY_VALUE, rd(p, GY_VALUE) + rd(g, GA_VALUE));
+            }
+        }
+        $ret;
+    }
+    $if (ga_is(w, wn, ".comm") || ga_is(w, wn, ".lcomm")) {
+        ga_split(cx, g, s, n);
+        ga_need(cx, g, 2, 3, s, n);
+        $var: ptr y <- ga_symbol(cx, g, ga_op(g, 0), ga_op_len(g, 0));
+        $var: int64 size <- ga_constant(cx, g, ga_op(g, 1), ga_op_len(g, 1));
+        $var: int64 to <- 1;
+        $if (rd(g, GA_COUNT) > 2) { to <- ga_constant(cx, g, ga_op(g, 2), ga_op_len(g, 2)); }
+        $if (to < 1) { to <- 1; }
+        $var: ptr cur <- rdp(g, GA_CURRENT);
+        ga_section(cx, g, ".bss", ELF_ALLOC | ELF_WRITE, true, false);
+        ga_align_to(cx, g, to, 0);
+        ga_define(cx, g, y);
+        $if (ga_is(w, wn, ".comm") && rd(y, GY_BINDING) == 0) { wr(y, GY_BINDING, 1); }
+        ga_zeros(cx, g, size);
+        wrp(g, GA_CURRENT, cur);
+        $ret;
+    }
+    $if (ga_is(w, wn, ".popsection") || ga_is(w, wn, ".previous")) { $ret; }
+    # lines that give the GNU assembler its settings or its debug records and take no bytes
+    $if (rd(g, GA_ISA) == GI_ARM32 && (ga_is(w, wn, ".ltorg") || ga_is(w, wn, ".pool"))) { ga_a3_flush(cx, g); $ret; }
+    $if (ga_is(w, wn, ".thumb_func")) { wr(g, GA_TFUNC, 1); $ret; }
+    $if (ga_starts(w, wn, ".cfi_") || ga_is(w, wn, ".file") || ga_is(w, wn, ".ident") || ga_is(w, wn, ".loc") || ga_is(w, wn, ".arch") || ga_is(w, wn, ".option") || ga_is(w, wn, ".attribute") || ga_is(w, wn, ".eabi_attribute") || ga_is(w, wn, ".cpu") || ga_is(w, wn, ".fpu") || ga_is(w, wn, ".syntax") || ga_is(w, wn, ".ltorg") || ga_is(w, wn, ".pool") || ga_is(w, wn, ".end") || ga_is(w, wn, ".endfunc") || ga_is(w, wn, ".func") || ga_is(w, wn, ".thumb_func") || ga_is(w, wn, ".code") || ga_is(w, wn, ".code16") || ga_is(w, wn, ".code32") || ga_is(w, wn, ".code64") || ga_is(w, wn, ".intel_syntax") || ga_is(w, wn, ".att_syntax") || ga_is(w, wn, ".thumb") || ga_is(w, wn, ".arm") || ga_is(w, wn, ".arch_extension") || ga_is(w, wn, ".object_arch") || ga_is(w, wn, ".build_attributes")) {
+        ga_setting(cx, g, w, wn, s, n);
+        $ret;
+    }
+    ga_fail(cx, g, "an unknown directive", w, wn);
+}
+$fn: ga_each(ptr cx, ptr g, int64 size) -> void {
+    $var: int64 count <- rd(g, GA_COUNT);
+    $var: ptr saved <- alloc(cx, count * 16);
+    mem_copy(saved, rdp(g, GA_OPERANDS), count * 16);
+    $var: int64 k <- 0;
+    $while (k < count) {
+        ga_data(cx, g, rdp(saved, k * 16), rd(saved, k * 16 + 8), size);
+        k <- k + 1;
+    }
+}
+$fn: ga_each_string(ptr cx, ptr g, bool zero) -> void {
+    $var: int64 count <- rd(g, GA_COUNT);
+    $var: ptr saved <- alloc(cx, count * 16);
+    mem_copy(saved, rdp(g, GA_OPERANDS), count * 16);
+    $var: int64 k <- 0;
+    $while (k < count) {
+        ga_string(cx, g, rdp(saved, k * 16), rd(saved, k * 16 + 8), zero);
+        k <- k + 1;
+    }
+}
+
+# ---- lines and passes -----------------------------------------------------------------------------------------------------------------
+$fn: ga_line(ptr cx, ptr g, ptr s, int64 n) -> void {
+    $var: int64 isa <- rd(g, GA_ISA);
+    wr(g, GA_NOCOMP, 0);
+    # a comment ends the line: "#" for x86 and riscv, "//" and "@" for arm, and "#" first on a line for all
+    $var: bool quoted <- false;
+    $var: int64 i <- 0;
+    $var: int64 first <- 0;
+    $while (first < n && ga_blank(byte_at(s, first))) { first <- first + 1; }
+    $while (i < n) {
+        $var: int64 c <- byte_at(s, i);
+        $if (quoted && c == 92) { i <- i + 2; $continue; }
+        $if (c == 34) { quoted <- !quoted; }
+        $else $if (!quoted) {
+            $if (c == 35 && (i == first || isa == GI_X86_64 || isa == GI_X86_32 || isa == GI_RISCV64 || isa == GI_RISCV32)) { n <- i; $break; }
+            $if (c == 47 && byte_at(s, i + 1) == 47 && (isa == GI_ARM64 || isa == GI_ARM32)) { n <- i; $break; }
+            $if (c == 64 && isa == GI_ARM32) { n <- i; $break; }
+        }
+        i <- i + 1;
+    }
+    $while (n > 0 && ga_blank(byte_at(s, n - 1))) { n <- n - 1; }
+    i <- first;
+    # labels
+    $loop {
+        $var: int64 k <- i;
+        $if (k < n && byte_at(s, k) == 34) {
+            k <- k + 1;
+            $while (k < n && byte_at(s, k) != 34) { k <- k + 1; }
+            k <- k + 1;
+        } $else { $while (k < n && ga_name_byte(byte_at(s, k))) { k <- k + 1; } }
+        $if (k == i || k >= n || byte_at(s, k) != 58) { $break; }
+        $var: int64 c0 <- byte_at(s, i);
+        $var: bool all_digits <- k > i;
+        $var: int64 d <- 0;
+        $var: int64 q <- i;
+        $while (q < k) { $if (!ga_digit(byte_at(s, q))) { all_digits <- false; } d <- d * 10 + byte_at(s, q) - 48; q <- q + 1; }
+        $if (all_digits) {
+            map_put(cx, rdp(g, GA_COUNTERS), d, ga_counter(g, d) + 1);
+            $var: ptr y <- ga_numeric(cx, g, d, 0);
+            ga_define(cx, g, y);
+        } $else {
+            ga_define(cx, g, ga_symbol(cx, g, s + i, k - i));
+        }
+        i <- k + 1;
+        $while (i < n && ga_blank(byte_at(s, i))) { i <- i + 1; }
+    }
+    $if (i >= n) { $ret; }
+    $var: int64 k <- i;
+    $while (k < n && !ga_blank(byte_at(s, k)) && !(k > i && byte_at(s, k) == 59)) { k <- k + 1; }
+    $var: ptr w <- s + i;
+    $var: int64 wn <- k - i;
+    $var: int64 rest <- k;
+    $while (rest < n && ga_blank(byte_at(s, rest))) { rest <- rest + 1; }
+    wr(g, GA_START, rd(rdp(g, GA_CURRENT), GS_AT));
+    $if (byte_at(w, 0) == 46 && !(isa == GI_ARM32 && wn > 1 && ga_digit(byte_at(w, 1)))) { ga_directive(cx, g, w, wn, s + rest, n - rest); $ret; }
+    $if (rd(rdp(g, GA_CURRENT), GS_NOBITS) != 0) { ga_fail(cx, g, "an instruction in a section without bytes", w, wn); }
+    wr(g, GA_MORE, 0);
+    ga_scratch_enter(cx, g);
+    $if (isa == GI_RISCV64 || isa == GI_RISCV32) { ga_riscv(cx, g, w, wn, s + rest, n - rest); }
+    $else $if (isa == GI_ARM64) { ga_arm64(cx, g, w, wn, s + rest, n - rest); }
+    $else $if (isa == GI_ARM32) { ga_arm32(cx, g, w, wn, s + rest, n - rest); }
+    $else { ga_x86(cx, g, w, wn, s + rest, n - rest); }
+    ga_scratch_leave(cx, g);
+}
+$fn: ga_pass(ptr cx, ptr g, ptr source, int64 n, int64 pass) -> void {
+    wr(g, GA_PASS, pass);
+    $var: ptr all <- rdp(g, GA_SECTIONS);
+    $var: int64 i <- 0;
+    $while (i < list_len(all)) { wr(list_get(all, i) as ptr, GS_AT, 0); wr(list_get(all, i) as ptr, GS_MAP, 0); i <- i + 1; }
+    wrp(g, GA_COUNTERS, map_new(cx));
+    wr(g, GA_RVC, rd(g, GA_FLAGS) & 1);
+    $if (rd(g, GA_ISA) != GI_RISCV64 && rd(g, GA_ISA) != GI_RISCV32) { wr(g, GA_RVC, 0); }
+    $if (rdp(g, GA_OPTS) as int64 != 0) { wr(rdp(g, GA_OPTS), 0, 0); }
+    $if (rd(g, GA_ISA) == GI_ARM32) { wrp(g, GA_CSRS, 0 as ptr); wr(g, GA_THUMB, 0); wr(g, GA_IT, 0); wr(g, GA_TFUNC, 0); }
+    ga_section(cx, g, ".text", ELF_ALLOC | ELF_EXECUTE, false, false);
+    $var: int64 from <- 0;
+    $var: int64 line <- 1;
+    i <- 0;
+    $while (i <= n) {
+        $if (i == n || byte_at(source, i) == 10) {
+            wr(g, GA_LINE, line);
+            ga_line(cx, g, source + from, i - from);
+            from <- i + 1;
+            line <- line + 1;
+        }
+        i <- i + 1;
+    }
+    $if (rd(g, GA_ISA) == GI_ARM32) { ga_a3_finish(cx, g); }
+}
+
+# ---- the object -----------------------------------------------------------------------------------------------------------------------
+$fn: ga_keep(ptr y) -> bool {
+    # local labels of the assembler are not written unless a relocation names them
+    $var: ptr name <- rdp(y, GY_NAME);
+    $if (byte_at(name, 0) == 0) { $ret false; }
+    $if (rd(y, GY_BINDING) != 0 || rd(y, GY_USED) != 0) { $ret true; }
+    $if (rdp(y, GY_SECTION) as int64 == 0) { $ret false; }
+    $if (byte_at(name, 0) == 46 && byte_at(name, 1) == 76) { $ret false; }
+    $ret true;
+}
+$fn: ga_local(ptr y) -> bool { $ret rd(y, GY_BINDING) == 0 && rdp(y, GY_SECTION) as int64 != 0; }
+$fn: ga_symbol_table(ptr cx, ptr g, ptr ln, ptr symbols, ptr strings) -> int64 {
+    $var: ptr all <- rdp(g, GA_SYMBOLS);
+    $var: int64 number <- 1;
+    $var: int64 first_global <- 1;
+    $var: int64 round <- 0;
+    lk_zeros(cx, symbols, 16);
+    $if (rd(ln, LL_WIDE) != 0) { lk_zeros(cx, symbols, 8); }
+    $while (round < 2) {
+        $var: int64 i <- 0;
+        $while (i < list_len(all)) {
+            $var: ptr y <- list_get(all, i) as ptr;
+            i <- i + 1;
+            $if (!ga_keep(y)) { $continue; }
+            $if (ga_local(y) != (round == 0)) { $continue; }
+            $var: int64 binding <- rd(y, GY_BINDING);
+            # a name nothing here defines is wanted from another object
+            $if (rdp(y, GY_SECTION) as int64 == 0 && binding == 0) { binding <- 1; }
+            $var: int64 section <- 0;
+            $if (rdp(y, GY_SECTION) as int64 != 0) { section <- rd(rdp(y, GY_SECTION), GS_NUMBER); }
+            wr(y, GY_INDEX, number);
+            number <- number + 1;
+            $var: int64 name <- 0;
+            $if (byte_at(rdp(y, GY_NAME), 0) != 0) { name <- lk_name_in(cx, strings, rdp(y, GY_NAME)); }
+            lk_symbol_entry(cx, ln, symbols, name, rd(y, GY_VALUE) | rd(y, GY_THUMB), rd(y, GY_SIZE), binding * 16 + rd(y, GY_TYPE), section);
+        }
+        $if (round == 0) { first_global <- number; }
+        round <- round + 1;
+    }
+    $ret first_global;
+}
+$fn: ga_pad(ptr cx, ptr body, int64 to) -> void { $while (buf_len(body) % to != 0) { buf_byte(cx, body, 0); } }
+$fn: ga_object(ptr cx, ptr g) -> ptr {
+    $var: ptr ln <- alloc(cx, LL_BYTES);
+    $var: bool wide <- rd(g, GA_WIDE) != 0;
+    $if (wide) { wr(ln, LL_WIDE, 1); }
+    $var: ptr all <- rdp(g, GA_SECTIONS);
+    $var: int64 count <- list_len(all);
+    $var: int64 tables <- 0;
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $var: ptr s <- list_get(all, i) as ptr;
+        wr(s, GS_NUMBER, i + 1);
+        $if (list_len(rdp(s, GS_RELOCS)) != 0) { tables <- tables + 1; }
+        i <- i + 1;
+    }
+    # the place of the absolute symbols
+    wr(rdp(g, GA_ABSOLUTE), GS_NUMBER, 65521);
+    $var: ptr symbols <- buf_new(cx, 4096);
+    $var: ptr strings <- buf_new(cx, 4096);
+    buf_byte(cx, strings, 0);
+    $var: int64 first_global <- ga_symbol_table(cx, g, ln, symbols, strings);
+    $var: int64 header_bytes <- 52;
+    $var: int64 section_bytes <- 40;
+    $if (wide) { header_bytes <- 64; section_bytes <- 64; }
+    $var: int64 extra <- 0;
+    $if (rd(g, GA_ISA) == GI_RISCV64 || rd(g, GA_ISA) == GI_RISCV32) { extra <- 1; }
+    $var: int64 symbol_header <- count + tables + 1 + extra;
+    $var: ptr body <- buf_new(cx, 65536);
+    $var: ptr headers <- buf_new(cx, 4096);
+    $var: ptr names <- buf_new(cx, 1024);
+    buf_byte(cx, names, 0);
+    lk_zeros(cx, headers, section_bytes);
+    $var: int64 start <- header_bytes;
+    $var: int64 align <- 4;
+    $if (wide) { align <- 8; }
+    i <- 0;
+    $while (i < count) {
+        $var: ptr s <- list_get(all, i) as ptr;
+        i <- i + 1;
+        $var: int64 type <- ELF_PROGBITS;
+        $var: int64 offset <- start + buf_len(body);
+        $if (rd(s, GS_NOBITS) != 0) { type <- ELF_NOBITS; } $else {
+            $var: int64 a <- rd(s, GS_ALIGN);
+            $while ((start + buf_len(body)) % a != 0) { buf_byte(cx, body, 0); }
+            offset <- start + buf_len(body);
+            buf_bytes(cx, body, buf_data(rdp(s, GS_DATA)), buf_len(rdp(s, GS_DATA)));
+        }
+        lk_section_header(cx, ln, headers, lk_name_in(cx, names, rdp(s, GS_NAME)), type, rd(s, GS_FLAGS), 0, offset, rd(s, GS_AT), 0, 0, rd(s, GS_ALIGN), 0);
+    }
+    $if (extra != 0) {
+        $var: ptr attrs <- ga_rv_attributes(cx, g);
+        $var: int64 at <- start + buf_len(body);
+        buf_bytes(cx, body, buf_data(attrs), buf_len(attrs));
+        lk_section_header(cx, ln, headers, lk_name_in(cx, names, ".riscv.attributes"), 1879048195, 0, 0, at, buf_len(attrs), 0, 0, 1, 0);
+    }
+    i <- 0;
+    $var: int64 entry <- 12;
+    $if (wide) { entry <- 24; }
+    $if (rd(g, GA_RELA) == 0) { entry <- 8; }
+    $while (i < count) {
+        $var: ptr s <- list_get(all, i) as ptr;
+        i <- i + 1;
+        $var: ptr l <- rdp(s, GS_RELOCS);
+        $if (list_len(l) == 0) { $continue; }
+        ga_pad(cx, body, align);
+        $var: int64 offset <- start + buf_len(body);
+        $var: int64 k <- 0;
+        $while (k < list_len(l)) {
+            $var: ptr y <- list_get(l, k + 2) as ptr;
+            lk_addw(cx, ln, body, list_get(l, k));
+            $if (wide) { lk_add(cx, ln, body, 8, (rd(y, GY_INDEX) <&s 32) | list_get(l, k + 1)); }
+            $else { lk_add32(cx, ln, body, rd(y, GY_INDEX) * 256 + list_get(l, k + 1)); }
+            $if (rd(g, GA_RELA) != 0) { lk_addw(cx, ln, body, list_get(l, k + 3)); }
+            k <- k + 4;
+        }
+        $var: int64 type <- ELF_RELA;
+        wrp(g, GA_NOTE, ".rela");
+        $if (rd(g, GA_RELA) == 0) { type <- ELF_REL; wrp(g, GA_NOTE, ".rel"); }
+        lk_section_header(cx, ln, headers, lk_name_in(cx, names, join_text(cx, rdp(g, GA_NOTE) as ptr, rdp(s, GS_NAME))), type, 64, 0, offset, list_len(l) // 4 * entry, symbol_header, rd(s, GS_NUMBER), align, entry);
+    }
+    ga_pad(cx, body, align);
+    $var: int64 symbol_entry <- 16;
+    $if (wide) { symbol_entry <- 24; }
+    lk_section_header(cx, ln, headers, lk_name_in(cx, names, ".symtab"), ELF_SYMTAB, 0, 0, start + buf_len(body), buf_len(symbols), symbol_header + 1, first_global, align, symbol_entry);
+    buf_bytes(cx, body, buf_data(symbols), buf_len(symbols));
+    lk_section_header(cx, ln, headers, lk_name_in(cx, names, ".strtab"), ELF_STRTAB, 0, 0, start + buf_len(body), buf_len(strings), 0, 0, 1, 0);
+    buf_bytes(cx, body, buf_data(strings), buf_len(strings));
+    $var: int64 own <- lk_name_in(cx, names, ".shstrtab");
+    lk_section_header(cx, ln, headers, own, ELF_STRTAB, 0, 0, start + buf_len(body), buf_len(names), 0, 0, 1, 0);
+    buf_bytes(cx, body, buf_data(names), buf_len(names));
+    ga_pad(cx, body, 8);
+    $var: ptr image <- buf_new(cx, 65536);
+    buf_byte(cx, image, 127);
+    buf_str(cx, image, "ELF");
+    $var: int64 class <- 1;
+    $if (wide) { class <- 2; }
+    buf_byte(cx, image, class); buf_byte(cx, image, 1); buf_byte(cx, image, 1);
+    lk_zeros(cx, image, 9);
+    lk_add16(cx, ln, image, 1); lk_add16(cx, ln, image, rd(g, GA_MACHINE)); lk_add32(cx, ln, image, 1);
+    lk_addw(cx, ln, image, 0); lk_addw(cx, ln, image, 0); lk_addw(cx, ln, image, start + buf_len(body));
+    lk_add32(cx, ln, image, rd(g, GA_FLAGS));
+    lk_add16(cx, ln, image, header_bytes); lk_add16(cx, ln, image, 0); lk_add16(cx, ln, image, 0);
+    lk_add16(cx, ln, image, section_bytes); lk_add16(cx, ln, image, count + tables + 4 + extra); lk_add16(cx, ln, image, count + tables + 3 + extra);
+    buf_bytes(cx, image, buf_data(body), buf_len(body));
+    buf_bytes(cx, image, buf_data(headers), buf_len(headers));
+    $ret image;
+}
+# assembles the text of the file at path into the object at output
+$fn: ga_assemble(ptr cx, int64 isa, ptr path, ptr output) -> bool { $ret ga_assemble_with(cx, isa, 0, path, output); }
+# the flags of the object header are those of the instruction set unless the caller gives some (riscv: the floating point calling convention and the reduced register file)
+$fn: ga_assemble_with(ptr cx, int64 isa, int64 flags, ptr path, ptr output) -> bool {
+    $var: ptr file <- read_file(cx, path);
+    $if (file as int64 == 0) { put_str(2, "mvc: error[assemble]: cannot read "); put_str(2, path); put_str(2, "\n"); $ret false; }
+    $var: ptr g <- alloc(cx, GA_BYTES);
+    wr(g, GA_ISA, isa);
+    wrp(g, GA_PATH, path);
+    wrp(g, GA_SECTIONS, list_new(cx));
+    wrp(g, GA_SYMBOLS, list_new(cx));
+    wrp(g, GA_MAP, map_new(cx));
+    wrp(g, GA_OPERANDS, alloc(cx, 16 * 16));
+    wrp(g, GA_COUNTERS, map_new(cx));
+    wrp(g, GA_OPTS, alloc(cx, 136));
+    wrp(g, GA_ABSOLUTE, alloc(cx, GS_BYTES));
+    wr(g, GA_CX, cx as int64);
+    wr(g, GA_RELA, 1);
+    $if (isa == GI_X86_64) { wr(g, GA_WIDE, 1); wr(g, GA_MACHINE, EM_X86_64_MACHINE); }
+    $else $if (isa == GI_X86_32) { wr(g, GA_MACHINE, EM_386_MACHINE); wr(g, GA_RELA, 0); }
+    $else $if (isa == GI_ARM64) { wr(g, GA_WIDE, 1); wr(g, GA_MACHINE, EM_AARCH64_MACHINE); }
+    $else $if (isa == GI_ARM32) { wr(g, GA_MACHINE, EM_ARM_MACHINE); wr(g, GA_RELA, 0); wr(g, GA_FLAGS, 83886080); }
+    $else $if (isa == GI_RISCV64) { wr(g, GA_WIDE, 1); wr(g, GA_MACHINE, EM_RISCV_MACHINE); }
+    $else { wr(g, GA_MACHINE, EM_RISCV_MACHINE); }
+    $if (flags != 0) { wr(g, GA_FLAGS, flags); }
+    ga_start(cx, g);
+    $if (isa == GI_X86_64 || isa == GI_X86_32 || isa == GI_ARM32 || isa == GI_RISCV64 || isa == GI_RISCV32) {
+        # the length of a jump depends on the distance: lay the code out again until no jump needs to grow
+        $var: ptr rx <- alloc(cx, 32);
+        wrp(rx, 24, map_new(cx));
+        wrp(g, GA_RELAX, rx);
+        ga_pass(cx, g, buf_data(file), buf_len(file), 1);
+        $var: int64 round <- 0;
+        $loop {
+            round <- round + 1;
+            wr(rx, 0, round);
+            wr(rx, 8, 0);
+            wr(rx, 16, 0);
+            ga_pass(cx, g, buf_data(file), buf_len(file), 1);
+            $if (rd(rx, 16) == 0 || round > 64) { $break; }
+        }
+        wr(rx, 8, 0);
+        ga_pass(cx, g, buf_data(file), buf_len(file), 2);
+    } $else {
+        ga_pass(cx, g, buf_data(file), buf_len(file), 1);
+        ga_pass(cx, g, buf_data(file), buf_len(file), 2);
+    }
+    $var: ptr image <- ga_object(cx, g);
+    $ret write_file(output, buf_data(image), buf_len(image));
+}
+
+# ---- what each instruction set decides --------------------------------------------------------------------------------------------------
+$fn: ga_start(ptr cx, ptr g) -> void {
+    $if (rd(g, GA_ISA) == GI_X86_64 || rd(g, GA_ISA) == GI_X86_32) { wr(g, GA_INTEL, 0); }
+}
+# the lines that set the assembler and take no bytes: only the syntax of x86 and the state of arm matter here
+$fn: ga_setting(ptr cx, ptr g, ptr w, int64 wn, ptr s, int64 n) -> void {
+    $if (ga_is(w, wn, ".intel_syntax")) { wr(g, GA_INTEL, 1); $ret; }
+    $if (ga_is(w, wn, ".att_syntax")) { wr(g, GA_INTEL, 0); $ret; }
+    $if (ga_is(w, wn, ".option") && (rd(g, GA_ISA) == GI_RISCV64 || rd(g, GA_ISA) == GI_RISCV32)) { ga_rv_option(cx, g, s, n); $ret; }
+    $if (ga_is(w, wn, ".attribute") && (rd(g, GA_ISA) == GI_RISCV64 || rd(g, GA_ISA) == GI_RISCV32)) { ga_rv_attribute(cx, g, s, n); $ret; }
+    $if (ga_is(w, wn, ".thumb")) { wr(g, GA_THUMB, 1); $ret; }
+    $if (ga_is(w, wn, ".arm")) { wr(g, GA_THUMB, 0); $ret; }
+    $if (ga_is(w, wn, ".code") && rd(g, GA_ISA) == GI_ARM32) {
+        $var: int64 bits <- ga_constant(cx, g, s, n);
+        $if (bits == 16) { wr(g, GA_THUMB, 1); } $else { wr(g, GA_THUMB, 0); }
+        $ret;
+    }
+    $if (ga_is(w, wn, ".code16") || ga_is(w, wn, ".code")) { ga_fail(cx, g, "16 bit code is not assembled", w, wn); }
+}
+# the relocation that holds size bytes of an address (or of the distance to it) for the instruction set
+$fn: ga_data_relocation(ptr cx, ptr g, int64 size, bool pcrel) -> int64 {
+    $var: int64 isa <- rd(g, GA_ISA);
+    $if (isa == GI_X86_64) {
+        $if (pcrel) { $if (size == 8) { $ret 24; } $if (size == 4) { $ret 2; } $if (size == 2) { $ret 13; } $ret 15; }
+        $if (size == 8) { $ret 1; } $if (size == 4) { $ret 10; } $if (size == 2) { $ret 12; } $ret 14;
+    }
+    $if (isa == GI_X86_32) {
+        $if (pcrel) { $if (size == 4) { $ret 2; } $if (size == 2) { $ret 21; } $ret 23; }
+        $if (size == 4) { $ret 1; } $if (size == 2) { $ret 20; } $ret 22;
+    }
+    $if (isa == GI_ARM64) {
+        $if (pcrel) { $if (size == 8) { $ret 260; } $if (size == 4) { $ret 261; } $ret 262; }
+        $if (size == 8) { $ret 257; } $if (size == 4) { $ret 258; } $ret 259;
+    }
+    $if (isa == GI_ARM32) {
+        $if (pcrel) { $if (size == 4) { $ret 3; } ga_fail(cx, g, "a relative address of this size has no relocation", "", 0); }
+        $if (size == 4) { $ret 2; } $if (size == 2) { $ret 5; } $ret 8;
+    }
+    $if (pcrel) { $if (size == 4) { $ret 57; } ga_fail(cx, g, "a relative address of this size has no relocation", "", 0); }
+    $if (size == 8) { $ret 2; }
+    $if (size == 4) { $ret 1; }
+    ga_fail(cx, g, "an address of this size has no relocation", "", 0);
+    $ret 0;
+}

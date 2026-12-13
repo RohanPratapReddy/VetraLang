@@ -1,0 +1,184 @@
+# [$sync]: [$all]
+$lang: 6;
+# the three sections that carry what a machine program needs beyond the function bodies: the text of assembly blocks (22), the attributes and foreign
+# names of functions and data (23) and the description of the target (24). The format is written down in docs/cli/vbf-native-sections.md.
+
+# the record that native_read leaves at RD_NATIVE
+$const: int64 RD_NATIVE <- 2024;
+# set by a reader that takes a pointer of any width (the lowering to assembly); the back ends that write machine code need 64 bits
+$const: int64 RD_WIDE <- 2032;
+$const: int64 NT_BLOCKS <- 0;
+$const: int64 NT_BLOCK_LIST <- 8;
+$const: int64 NT_SYMBOLS <- 16;
+$const: int64 NT_SYMBOL_LIST <- 24;
+$const: int64 NT_DATA <- 32;
+$const: int64 NT_DATA_LIST <- 40;
+$const: int64 NT_PRESENT <- 48;
+$const: int64 NT_WORD_BITS <- 56;
+$const: int64 NT_POINTER_BITS <- 64;
+$const: int64 NT_BIG_ENDIAN <- 72;
+$const: int64 NT_ISA <- 80;
+$const: int64 NT_OS <- 88;
+$const: int64 NT_ABI <- 96;
+$const: int64 NT_CHIP <- 104;
+$const: int64 NT_FORMAT <- 112;
+$const: int64 NT_ENTRY <- 120;
+$const: int64 NT_FEATURES <- 128;
+$const: int64 NT_FEATURE_LIST <- 136;
+$const: int64 NT_STARTUP <- 144;
+$const: int64 NT_SCRIPT <- 152;
+$const: int64 NT_BYTES <- 160;
+# one assembly block: the isa it is written for, its dialect, its flags, its text
+$const: int64 AB_ISA <- 0;
+$const: int64 AB_DIALECT <- 8;
+$const: int64 AB_FLAGS <- 16;
+$const: int64 AB_TEXT <- 24;
+$const: int64 AB_BYTES <- 32;
+# flags of a block
+$const: int64 ABF_SAVED <- 1;
+$const: int64 ABF_OUTPUT <- 2;
+$const: int64 ABF_BARRIER <- 4;
+# the attributes of a function or of a datum
+$const: int64 SA_NAKED <- 1;
+$const: int64 SA_INTERRUPT <- 2;
+$const: int64 SA_SECTION <- 4;
+$const: int64 SA_USED <- 8;
+$const: int64 SA_WEAK <- 16;
+$const: int64 SA_WIN64 <- 32;
+$const: int64 SA_EXTERN <- 64;
+$const: int64 SA_EXPORT <- 128;
+# the function returns an address, which the convention of an m68k build keeps apart from other results
+$const: int64 SA_ADDRESS <- 256;
+# one symbol: the function (or the offset in the data), its attributes, the section name, the vector, the name it has outside, the size of a datum
+$const: int64 SY_INDEX <- 0;
+$const: int64 SY_ATTRS <- 8;
+$const: int64 SY_SECTION <- 16;
+$const: int64 SY_VECTOR <- 24;
+$const: int64 SY_NAME <- 32;
+$const: int64 SY_SIZE <- 40;
+$const: int64 SY_BYTES <- 48;
+
+# a string of the section: its length, then its bytes; the copy ends in a zero byte
+$fn: native_string(ptr cx) -> ptr {
+    $var: int64 n <- br_uleb(cx, 5) as int64;
+    $if (rd(cx, B_RERR) != 0) { $ret ""; }
+    $if (n > br_left(cx) || n > 1048576) { br_fail(cx, "a string runs past its section"); $ret ""; }
+    $var: ptr s <- arena_alloc(cx, n + 1);
+    $var: int64 k <- 0;
+    $while (k < n) { store_u8(s + k, br_byte(cx) as uint8); k <- k + 1; }
+    store_u8(s + n, 0);
+    $ret s;
+}
+$fn: native_begin(ptr cx, ptr p, int64 n) -> void {
+    wr(cx, B_RERR, 0);
+    wr(cx, B_RPOS, p as int64); wr(cx, B_REND, (p + n) as int64);
+}
+$fn: native_blocks(ptr cx, ptr nt, ptr p, int64 n) -> void {
+    native_begin(cx, p, n);
+    $var: int64 count <- br_uleb(cx, 5) as int64;
+    $if (count > 65536) { br_fail(cx, "too many assembly blocks"); $ret; }
+    $var: ptr list <- arena_alloc(cx, count * AB_BYTES + 8);
+    $var: int64 k <- 0;
+    $while (k < count && rd(cx, B_RERR) == 0) {
+        $var: ptr b <- list + k * AB_BYTES;
+        wr(b, AB_ISA, native_string(cx) as int64);
+        wr(b, AB_DIALECT, br_byte(cx));
+        wr(b, AB_FLAGS, br_uleb(cx, 5) as int64);
+        wr(b, AB_TEXT, native_string(cx) as int64);
+        k <- k + 1;
+    }
+    $if (rd(cx, B_RERR) == 0 && br_left(cx) != 0) { br_fail(cx, "trailing bytes in the assembly section"); }
+    wr(nt, NT_BLOCKS, count); wr(nt, NT_BLOCK_LIST, list as int64);
+}
+# one list of symbols: the index, the attributes, and what the attributes announce
+$fn: native_symbol_list(ptr cx, bool datum, ptr counted) -> ptr {
+    $var: int64 count <- br_uleb(cx, 5) as int64;
+    $if (count > 1048576) { br_fail(cx, "too many symbols"); $ret 0 as ptr; }
+    $var: ptr list <- arena_alloc(cx, (count + 1) * SY_BYTES);
+    wr(counted, 0, count);
+    $var: int64 k <- 0;
+    $while (k < count && rd(cx, B_RERR) == 0) {
+        $var: ptr s <- list + k * SY_BYTES;
+        wr(s, SY_INDEX, br_uleb(cx, 5) as int64);
+        $var: int64 a <- br_uleb(cx, 5) as int64;
+        wr(s, SY_ATTRS, a);
+        wr(s, SY_SECTION, "" as int64);
+        wr(s, SY_NAME, "" as int64);
+        wr(s, SY_VECTOR, 0 - 1);
+        wr(s, SY_SIZE, 0);
+        $if (datum) { wr(s, SY_SIZE, br_uleb(cx, 5) as int64); }
+        $if ((a & SA_SECTION) != 0) { wr(s, SY_SECTION, native_string(cx) as int64); }
+        $if ((a & SA_INTERRUPT) != 0) { wr(s, SY_VECTOR, br_uleb(cx, 5) as int64); }
+        $if ((a & (SA_EXTERN | SA_EXPORT)) != 0) { wr(s, SY_NAME, native_string(cx) as int64); }
+        k <- k + 1;
+    }
+    $ret list;
+}
+$fn: native_symbols(ptr cx, ptr nt, ptr p, int64 n) -> void {
+    native_begin(cx, p, n);
+    $var: ptr counts <- arena_alloc(cx, 16);
+    $var: ptr fns <- native_symbol_list(cx, false, counts);
+    $var: ptr data <- native_symbol_list(cx, true, counts + 8);
+    $if (rd(cx, B_RERR) == 0 && br_left(cx) != 0) { br_fail(cx, "trailing bytes in the symbol section"); }
+    $if (rd(cx, B_RERR) != 0) { $ret; }
+    wr(nt, NT_SYMBOLS, rd(counts, 0)); wr(nt, NT_SYMBOL_LIST, fns as int64);
+    wr(nt, NT_DATA, rd(counts, 8)); wr(nt, NT_DATA_LIST, data as int64);
+}
+$fn: native_target(ptr cx, ptr nt, ptr p, int64 n) -> void {
+    native_begin(cx, p, n);
+    wr(nt, NT_PRESENT, 1);
+    wr(nt, NT_WORD_BITS, br_uleb(cx, 5) as int64);
+    wr(nt, NT_POINTER_BITS, br_uleb(cx, 5) as int64);
+    wr(nt, NT_BIG_ENDIAN, br_byte(cx));
+    wr(nt, NT_ISA, native_string(cx) as int64);
+    wr(nt, NT_OS, native_string(cx) as int64);
+    wr(nt, NT_ABI, native_string(cx) as int64);
+    wr(nt, NT_CHIP, native_string(cx) as int64);
+    wr(nt, NT_FORMAT, native_string(cx) as int64);
+    wr(nt, NT_ENTRY, native_string(cx) as int64);
+    $var: int64 count <- br_uleb(cx, 5) as int64;
+    $if (count > 4096) { br_fail(cx, "too many target features"); $ret; }
+    $var: ptr list <- arena_alloc(cx, count * 8 + 8);
+    $var: int64 k <- 0;
+    $while (k < count && rd(cx, B_RERR) == 0) { wr(list, k * 8, native_string(cx) as int64); k <- k + 1; }
+    wr(nt, NT_FEATURES, count); wr(nt, NT_FEATURE_LIST, list as int64);
+    wr(nt, NT_STARTUP, native_string(cx) as int64);
+    wr(nt, NT_SCRIPT, native_string(cx) as int64);
+    $if (rd(cx, B_RERR) == 0 && br_left(cx) != 0) { br_fail(cx, "trailing bytes in the target section"); }
+    $var: int64 w <- rd(nt, NT_WORD_BITS);
+    $var: int64 q <- rd(nt, NT_POINTER_BITS);
+    $if (w != 8 && w != 16 && w != 32 && w != 64) { br_fail(cx, "the word of the target is 8, 16, 32 or 64 bits"); }
+    $if (q != 8 && q != 16 && q != 24 && q != 32 && q != 64) { br_fail(cx, "the pointer of the target is 8, 16, 24, 32 or 64 bits"); }
+}
+# reads the sections 22 to 24 of a container; the record is left at RD_NATIVE (always, empty when the container has none). Returns 0, or 1 after a diagnostic
+$fn: native_read(ptr cx, ptr file, int64 len) -> int64 {
+    $var: ptr nt <- arena_alloc(cx, NT_BYTES);
+    wr(cx, RD_NATIVE, nt as int64);
+    $var: ptr secs <- arena_alloc(cx, 4096);
+    $var: int64 n <- vbf_check(cx, file, len, secs);
+    $if (n < 0) { $ret 1; }
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 kind <- rd(secs, 8 + i * 32);
+        $var: ptr p <- rd(secs, 24 + i * 32) as ptr;
+        $var: int64 size <- rd(secs, 32 + i * 32);
+        $if (kind == 22) { native_blocks(cx, nt, p, size); }
+        $if (kind == 23) { native_symbols(cx, nt, p, size); }
+        $if (kind == 24) { native_target(cx, nt, p, size); }
+        $if (rd(cx, B_RERR) != 0) { $ret 1; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+# the symbol of function f, or 0
+$fn: native_symbol_of(ptr cx, int64 f) -> ptr {
+    $var: ptr nt <- rd(cx, RD_NATIVE) as ptr;
+    $if (nt as int64 == 0) { $ret 0 as ptr; }
+    $var: ptr list <- (rd(nt, NT_SYMBOL_LIST) as ptr);
+    $var: int64 k <- 0;
+    $while (k < rd(nt, NT_SYMBOLS)) {
+        $if (rd(list + k * SY_BYTES, SY_INDEX) == f) { $ret list + k * SY_BYTES; }
+        k <- k + 1;
+    }
+    $ret 0 as ptr;
+}

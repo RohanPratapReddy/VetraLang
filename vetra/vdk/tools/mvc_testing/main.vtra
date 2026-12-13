@@ -293,6 +293,14 @@ $fn: names_system(ptr text) -> bool {
     $if (text as int64 == 0) { $ret false; }
     $ret find_in(text, text_length(text), "--os=") >= 0;
 }
+# the path of vtra_lower, which stands beside mvc: mvc writes the container and vtra_lower makes the program from it
+$fn: lower_path() -> ptr {
+    $var: ptr mvc <- compiler_word as ptr;
+    $var: int64 at <- text_length(mvc);
+    $while (at > 0 && load_u8(mvc + at - 1) != 47) { at <- at - 1; }
+    $if (at == 0) { $ret "vtra_lower"; }
+    $ret join_counted(mvc, at, "vtra_lower");
+}
 $fn: run_test(ptr test, int64 number) -> void {
     path_used <- path_kept;
     $var: int64 n <- read_file_into(test, (&source_room[0]) as ptr);
@@ -325,8 +333,20 @@ $fn: run_test(ptr test, int64 number) -> void {
     words_add(header(n, "flags"));
     word_add(test);
     word_add("-o");
-    word_add(program);
+    word_add(join(program, ".vbf"));
     $var: int64 built <- run_limited(log, 0 as ptr, 120, 120, false);
+    $if (built == 0 && diagnostic as int64 == 0) {
+        word_count <- 0;
+        word_add(lower_path());
+        word_add("build");
+        word_add(join(program, ".vbf"));
+        $if (target_word != 0) { word_add(target_word as ptr); }
+        given <- 0;
+        $while (given < build_count) { $if (after(build_words[given] as ptr, "--ld=") as int64 != 0) { word_add(build_words[given] as ptr); } given += 1; }
+        word_add("-o");
+        word_add(program);
+        built <- run_limited(log, 0 as ptr, 120, 120, false);
+    }
     $var: ptr report <- (&read_room[0]) as ptr;
     $var: int64 m <- read_file_into(log, report);
     $if (diagnostic as int64 != 0) {

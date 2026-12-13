@@ -63,7 +63,7 @@ vtra_lower emit-asm app.vbf --chip=atmega328p -o app_avr.s
 mvc build --profile=kernel --target=arm64 -S kernel.vtra -o kernel.s
 
 # Or emit verified 64-bit VBF from mvc and lower to any of the 29 ISAs / 140 chips
-mvc build --emit-vbf --compl=/path/to/compl driver.vtra -o driver.vbf
+mvc build --emit-vbf driver.vtra -o driver.vbf
 vtra_lower emit-asm driver.vbf --target=riscv32 -o driver.s
 ```
 
@@ -82,4 +82,21 @@ vtra_lower emit-asm driver.vbf --target=riscv32 -o driver.s
 ## Architecture Location
 - Table-driven VBF → Assembly lowering: `vetra/vdk/tools/vetrac/translational/_to/vbf_asm/`
 - CLI entrypoint (`vtra_lower emit-asm`): `vetra/vdk/tools/vetrac/translational/_from/command/program.vtra`
-- `mvc --emit-vbf` container emitter: `vetra/vdk/tools/vetrac/mvc/output/vbf.vtra`
+- `mvc --emit-vbf` container writer: `vetra/vdk/tools/vetrac/mvc/output/container.vtra` (from mvc's own intermediate form; what a container cannot carry yet is refused by name: assembly blocks, floating point, exception handling, attributes of functions and variables, symbols of other objects, targets that are not 64 bit)
+
+---
+
+## The assembler and the linker of pbc
+
+`vtra_lower assemble <file.s> --target <isa> [--flags=N] -o <file.o>` and `vtra_lower build` use pbc's own assembler for `x86_64`, `x86`, `arm64`, `arm` (ARM and Thumb), `riscv64` and `riscv32` (`vetrac/pbc/shared/image/assembler/`). No external `as` is run. Objects were compared byte for byte with the output of LLVM's assembler on generated and on compiler written sources.
+
+| ISA | What is encoded |
+|---|---|
+| `x86_64`, `x86` | the integer, x87 and SSE instructions, VEX and EVEX (AVX, AVX2, AVX-512 with masks, zeroing, broadcast, rounding and VSIB), BMI, mask registers, in AT&T and Intel syntax; `.p2align` pads with the multi byte NOPs |
+| `arm64` | integer, floating point, SIMD, LSE atomics and the cryptographic instructions; mapping symbols `$x` and `$d` |
+| `arm` | ARM and Thumb including NEON; mapping symbols `$a`, `$t` and `$d`; literal pools |
+| `riscv64`, `riscv32` | every ratified extension in `.dmp/.risc-v`; with the compression flag, instructions are written in their 16 bit form when one exists, and branches and jumps are relaxed until the sizes settle; `.option push/pop/rvc/norvc`, `.attribute arch` and the `.riscv.attributes` section |
+
+`--flags` carries the object flags: for RISC-V bit 0 asks for compressed instructions (`1`, `5` with floating point), as `-march=...c` does.
+
+The linker of pbc (`--ld=mvc`) needs no script for a hosted program: when none is given (`-T`, `--chip`) it places the code, the constants, the data and the zeroed data on pages from the usual base address of the target (`0x400000`; `0x10000` for RISC-V and Arm; `0x8048000` for `x86`), with `_start` as the entry, and the image may be run. A script or a chip still takes precedence.

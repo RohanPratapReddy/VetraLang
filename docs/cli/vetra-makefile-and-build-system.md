@@ -605,7 +605,7 @@ Unknown keys or values are `ERR_CLI_BAD_CODEGEN_OPTION`.
 
 ### 3.3.4a Feature switches
 
-Language features that a program can be compiled without. The switches are the compiler's ([`../audit/compiler-and-kernels.md`](../audit/compiler-and-kernels.md), "Feature switches"); `vetra compile`, `build`, `check` and `emit-vbf` take them and `vetrac` takes the same words.
+Language features that a program can be compiled without. The switches are the compiler's ([`../audit/compl.md`](../audit/compl.md), "Feature switches"); `vetra compile`, `build`, `check` and `emit-vbf` take them and `vetrac` takes the same words.
 
 | Flag | Effect |
 | :--- | :--- |

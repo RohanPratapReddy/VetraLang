@@ -11,7 +11,8 @@ $const: int64 NA_CX <- 8;
 $const: int64 NA_M <- 16;
 $const: int64 NA_ARGS <- 24;
 $const: int64 NA_TEMPS <- 32;
-$const: int64 NA_BYTES <- 40;
+$const: int64 NA_FUNCTION <- 40;
+$const: int64 NA_BYTES <- 48;
 $const: int64 NA_MAX_ARGS <- 64;
 # labels the translation adds lie above every label of a decoded function
 $const: int64 NA_FIRST_LABEL <- 1000000;
@@ -55,6 +56,8 @@ $fn: na_symbol(ptr n, ptr name, int64 offset) -> int64 {
 }
 $fn: na_function_name(ptr n, int64 f) -> ptr {
     $var: ptr m <- na_m(n);
+    $var: ptr sym <- native_symbol_of(rd(n, NA_CX) as ptr, f);
+    $if (sym as int64 != 0 && str_len(rd(sym, SY_NAME) as ptr) > 0) { $ret rd(sym, SY_NAME) as ptr; }
     $var: ptr b <- buf_new(m, 24);
     buf_str(m, b, "vf");
     buf_dec(m, b, f);
@@ -75,7 +78,9 @@ $fn: na_trap_kind(int64 kind) -> int64 {
     # never uses for anything else (see trap_status in native/layout)
     $if (kind == 3) { $ret TRAP_SHIFT; }
     $if (kind == 5) { $ret native_TRAP_BOUNDS; }
-    $if (kind == 6) { $ret TRAP_NULL; }
+    $if (kind == 6 || kind == 9) { $ret TRAP_NULL; }
+    $if (kind == 7) { $ret TRAP_SHIFT; }
+    $if (kind == 8) { $ret TRAP_CONVERSION; }
     $ret TRAP_UNDEFINED;
 }
 
@@ -356,11 +361,14 @@ $fn: na_instruction(ptr n, ptr r) -> void {
     }
     $if (op == VO_CALL) {
         na_pass(n, b);
-        na_op(n, IR_CALL, d, na_function_name(n, imm) as int64, 0, b, 8); $ret;
+        na_op(n, IR_CALL, d, na_function_name(n, imm) as int64, 0, b, 8 | na_symbol_convention(n, imm)); $ret;
     }
     $if (op == VO_CALLI) {
         na_pass(n, b);
-        na_op(n, IR_CALL, d, 0, a, b, 8); $ret;
+        $var: int64 how <- 0;
+        $if ((imm & 1) != 0) { how <- how | W_WIN64; }
+        $if ((imm & 2) != 0) { how <- how | W_ADDRESS; }
+        na_op(n, IR_CALL, d, 0, a, b, 8 | how); $ret;
     }
     $if (op == VO_FNADDR) { na_op(n, IR_SYMBOL, d, na_function_name(n, imm) as int64, 0, 0, 8); $ret; }
     $if (op == VO_STRADDR) { na_move(n, d, na_symbol(n, "vx_pool", imm)); $ret; }
@@ -374,9 +382,10 @@ $fn: na_instruction(ptr n, ptr r) -> void {
     $if (op == VO_RET) {
         $var: int64 result <- a;
         $if (a == 0) { result <- 0 - 1; }
-        na_op(n, IR_RETURN, 0, result, 0, 0, 8); $ret;
+        na_op(n, IR_RETURN, 0, result, 0, 0, 8 | na_return_convention(n)); $ret;
     }
     $if (op == VO_TRAP) { na_op(n, IR_TRAP, 0, 0, 0, na_trap_kind(imm), 0); $ret; }
+    $if (op == VO_ASM) { na_assembly(n, d, imm, b); $ret; }
     $if (op == VO_ATOMIC) { na_atomic(n, d, ty, imm); $ret; }
     $if (op == VO_SYSCALL) { na_system_call(n, d, imm, b); $ret; }
     $if (op == VO_FSQRT && imm == 1) {

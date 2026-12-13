@@ -26,17 +26,19 @@ $fn: na_function(ptr n, int64 f) -> void {
     $var: ptr cx <- rd(n, NA_CX) as ptr;
     $var: ptr m <- na_m(n);
     $var: ptr fr <- fn_rec(cx, f);
+    wr(n, NA_FUNCTION, f);
     $var: int64 slots <- rd(cx, V_NSLOT);
     $var: int64 temps <- rd(cx, V_NTEMP);
     $var: int64 params <- rd(fr, 24) + rd(fr, 112);
     $var: ptr record <- alloc(m, IF_BYTES);
     wrp(record, IF_NAME, na_function_name(n, f));
+    na_function_attributes(n, record, f);
     wrp(record, IF_CODE, buf_new(m, 4096));
     # the scratch area of the SIMD operations, only where there are some
     $var: int64 scratch <- 0;
     $var: int64 at <- 0;
     $while (at < rd(cx, V_COUNT)) {
-        $if (rd(vir_rec(cx, at), 0) == VO_SIMD) { scratch <- NA_SCRATCH; }
+        $if (rd(vir_rec(cx, at), 0) == VO_SIMD || rd(vir_rec(cx, at), 0) == VO_ASM) { scratch <- NA_SCRATCH; }
         at <- at + 1;
     }
     wr(record, IF_LOCALS, 8 * slots + scratch);
@@ -81,13 +83,20 @@ $fn: na_blob(ptr n, ptr section, ptr label, bool in_data, int64 size, ptr data, 
     out_named(m, "", label, ":");
     $var: int64 pos <- 0;
     $while (pos < given) {
+        na_data_labels(n, in_data, pos);
         $var: int64 target <- va_find_reloc(cx, in_data, pos);
         $if (target >= 0) { na_address(n, in_data, target); pos <- pos + 8; }
         $else { out_with(m, "    .byte ", load_u8(data + pos) as int64, ""); pos <- pos + 1; }
     }
     $var: int64 room <- size;
     $if (room == 0) { room <- 1; }
-    $if (room > pos) { out_with(m, "    .zero ", room - pos, ""); }
+    # the zeroed part ends at each symbol that lies in it, so that the symbol has its place
+    $while (pos < room) {
+        na_data_labels(n, in_data, pos);
+        $var: int64 stop <- na_next_label(n, in_data, pos, room);
+        out_with(m, "    .zero ", stop - pos, "");
+        pos <- stop;
+    }
 }
 # ---- what the program reaches -------------------------------------------------------------------------------------------------------------
 # A container carries the whole run time library of its compiler. Only the functions reached from the entry, or whose address lies in the
@@ -166,6 +175,7 @@ $fn: na_emit(ptr tl, ptr e, ptr vx, ptr nat, int64 target, ptr chip, ptr script,
         wr(context, X_STATUS_TRAPS, 0);
     }
     wr(n, NA_M, context as int64);
+    wr(script, 16, context as int64);
     wr(n, NA_ARGS, arena_alloc(cx, NA_MAX_ARGS * 8) as int64);
     $var: ptr m <- na_m(n);
     $var: int64 count <- rd(cx, Y_FN_COUNT);

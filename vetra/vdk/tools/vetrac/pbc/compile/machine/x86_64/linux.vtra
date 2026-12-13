@@ -768,7 +768,7 @@ $fn: x86_begin(ptr cx) -> void {
     wr(cx, X_CFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
     wr(cx, X_SFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
     wr(cx, X_GFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
-    wr(cx, X_TRAP, arena_alloc(cx, 64) as int64);
+    wr(cx, X_TRAP, arena_alloc(cx, 128) as int64);
     $if (target_obsd(cx)) { ob_begin(cx); }
     $if (target_bsd(cx)) { fb_return_stub(cx); }
     $if (target_win(cx)) { win_begin(cx); }
@@ -788,14 +788,45 @@ $fn: x86_begin(ptr cx) -> void {
     wr(rd(cx, X_CFIX) as ptr, 0, x_pos(cx)); wr(rd(cx, X_CFIX) as ptr, 8, 0 - 1);
     e32(cx, 0);
     x86_exit_path(cx);
-    # trap stubs: exit code 133 after writing nothing (the message would need rodata); kinds 1..4
+    # the stub of every trap kind: its message on the error output, then the exit status 101
     $var: int64 k <- 1;
-    $while (k <= 6) {
+    $while (k <= 9) {
         wr(rd(cx, X_TRAP) as ptr, k * 8, x_pos(cx));
-        ebytes3(cx, 0x48, 0xC7, 0xC7); e32(cx, 132 + k);
-        x_kernel(cx, 60, 0);
+        x86_trap_stub(cx, k);
         k <- k + 1;
     }
+}
+# what a fault says; the kinds are the TRAP_ constants of the intermediate form
+$fn: x86_trap_text(int64 kind) -> ptr {
+    $if (kind == 1) { $ret "trap: integer overflow\n"; }
+    $if (kind == 2) { $ret "trap: division by zero\n"; }
+    $if (kind == 3) { $ret "trap: no case matched\n"; }
+    $if (kind == 5) { $ret "trap: index out of bounds\n"; }
+    $if (kind == 6) { $ret "trap: store past the reach of the object\n"; }
+    $if (kind == 7) { $ret "trap: shift count out of range\n"; }
+    $if (kind == 8) { $ret "trap: floating value out of the range of the integer type\n"; }
+    $if (kind == 9) { $ret "trap: use of a null pointer\n"; }
+    $ret "trap: unreachable code reached\n";
+}
+# the stub of one kind: on Linux the text goes to descriptor 2 from the code itself, on every system the program then leaves with 101
+$fn: x86_trap_stub(ptr cx, int64 kind) -> void {
+    $if (!target_fbsd(cx) && !target_nbsd(cx) && !target_obsd(cx) && !target_win(cx) && !target_mac(cx)) {
+        $var: ptr text <- x86_trap_text(kind);
+        $var: int64 n <- str_len(text);
+        eb(cx, 0xBF); e32(cx, 2);
+        ebytes3(cx, 0x48, 0x8D, 0x35); e32(cx, 24);
+        eb(cx, 0xBA); e32(cx, n);
+        eb(cx, 0xB8); e32(cx, 1);
+        ebytes2(cx, 0x0F, 0x05);
+        eb(cx, 0xBF); e32(cx, 101);
+        eb(cx, 0xB8); e32(cx, 60);
+        ebytes2(cx, 0x0F, 0x05);
+        $var: int64 j <- 0;
+        $while (j < n) { eb(cx, load_u8(text + j) as int64); j <- j + 1; }
+        $ret;
+    }
+    ebytes3(cx, 0x48, 0xC7, 0xC7); e32(cx, 101);
+    x_kernel(cx, 60, 0);
 }
 
 $fn: x86_finish(ptr cx) -> void {

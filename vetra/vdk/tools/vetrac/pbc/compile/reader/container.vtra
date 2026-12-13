@@ -91,7 +91,7 @@ $fn: read_meta(ptr cx, ptr p, int64 n) -> bool {
     $var: int64 entry <- br_uleb(cx, 5) as int64;
     $if (rd(cx, B_RERR) != 0) { $ret false; }
     $if (br_left(cx) != 0) { br_fail(cx, "trailing bytes in META"); $ret false; }
-    $if (pw != 64) { br_fail(cx, "this back end needs a 64-bit module"); $ret false; }
+    $if (pw != 64 && rd(cx, 2032) == 0) { br_fail(cx, "this back end needs a 64-bit module"); $ret false; }
     $if ((pof & 128) != 0 || ((pof >&s 5) & 3) != 0) { br_fail(cx, "this back end needs a little-endian module"); $ret false; }
     wr(cx, B_ENTRY, entry);
     $ret true;

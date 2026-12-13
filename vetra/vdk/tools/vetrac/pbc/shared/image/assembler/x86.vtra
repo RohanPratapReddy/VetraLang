@@ -1,0 +1,1036 @@
+# [$sync]: [$all]
+$lang: 6;
+# the assembler for x86, 32 and 64 bit, in AT&T and in Intel syntax. The instruction table is in x86_tables: one entry for each form of an
+# instruction, in the order of preference ("name operand_types prefixes opcode modrm immediates flags;").
+$const: int64 GX_E_NEXT <- 0;
+$const: int64 GX_E_COUNT <- 16;
+$const: int64 GX_E_TYPE <- 24;
+$const: int64 GX_E_PFX <- 56;
+$const: int64 GX_E_OPC <- 64;
+$const: int64 GX_E_OPCLEN <- 72;
+$const: int64 GX_E_MODRM <- 80;
+$const: int64 GX_E_IMM1 <- 88;
+$const: int64 GX_E_IMM2 <- 96;
+$const: int64 GX_E_FLAGS <- 104;
+$const: int64 GX_E_IMPLICIT <- 112;
+$const: int64 GX_E_BYTES <- 120;
+
+$const: int64 GX_O_KIND <- 0;
+$const: int64 GX_O_CLASS <- 8;
+$const: int64 GX_O_NUMBER <- 16;
+$const: int64 GX_O_RFLAGS <- 24;
+$const: int64 GX_O_VALUE <- 32;
+$const: int64 GX_O_SYM <- 40;
+$const: int64 GX_O_BASE <- 48;
+$const: int64 GX_O_BCLASS <- 56;
+$const: int64 GX_O_INDEX <- 64;
+$const: int64 GX_O_SCALE <- 72;
+$const: int64 GX_O_SEG <- 80;
+$const: int64 GX_O_SIZE <- 88;
+$const: int64 GX_O_STAR <- 96;
+$const: int64 GX_O_PART <- 104;
+$const: int64 GX_O_BYTES <- 112;
+
+# the kinds of operand
+$const: int64 GX_REGISTER <- 1;
+$const: int64 GX_IMMEDIATE <- 2;
+$const: int64 GX_MEMORY <- 3;
+$const: int64 GX_BARE <- 4;
+# the register classes
+$const: int64 GX_C8 <- 1;
+$const: int64 GX_C16 <- 2;
+$const: int64 GX_C32 <- 3;
+$const: int64 GX_C64 <- 4;
+$const: int64 GX_XMM <- 5;
+$const: int64 GX_MMX <- 6;
+$const: int64 GX_STACK <- 7;
+$const: int64 GX_SEGMENT <- 8;
+$const: int64 GX_CONTROL <- 9;
+$const: int64 GX_DEBUG <- 10;
+$const: int64 GX_YMM <- 11;
+$const: int64 GX_ZMM <- 12;
+$const: int64 GX_MASK <- 17;
+$const: int64 GX_RIP <- 13;
+$const: int64 GX_EIP <- 14;
+$const: int64 GX_RIZ <- 15;
+$const: int64 GX_EIZ <- 16;
+# the operand types of the table
+$const: int64 GT_R8 <- 1;
+$const: int64 GT_R16 <- 2;
+$const: int64 GT_R32 <- 3;
+$const: int64 GT_R64 <- 4;
+$const: int64 GT_RM8 <- 5;
+$const: int64 GT_RM16 <- 6;
+$const: int64 GT_RM32 <- 7;
+$const: int64 GT_RM64 <- 8;
+$const: int64 GT_M <- 9;
+$const: int64 GT_M8 <- 10;
+$const: int64 GT_M16 <- 11;
+$const: int64 GT_M32 <- 12;
+$const: int64 GT_M64 <- 13;
+$const: int64 GT_M80 <- 14;
+$const: int64 GT_M128 <- 15;
+$const: int64 GT_IMM8 <- 16;
+$const: int64 GT_I8S <- 17;
+$const: int64 GT_IMM16 <- 18;
+$const: int64 GT_IMM32 <- 19;
+$const: int64 GT_I32S <- 20;
+$const: int64 GT_IMM64 <- 21;
+$const: int64 GT_AL <- 22;
+$const: int64 GT_AX <- 23;
+$const: int64 GT_EAX <- 24;
+$const: int64 GT_RAX <- 25;
+$const: int64 GT_CL <- 26;
+$const: int64 GT_DX <- 27;
+$const: int64 GT_ONE <- 28;
+$const: int64 GT_REL8 <- 29;
+$const: int64 GT_REL32 <- 30;
+$const: int64 GT_XMM <- 31;
+$const: int64 GT_XMMRM <- 32;
+$const: int64 GT_MM <- 33;
+$const: int64 GT_MMRM <- 34;
+$const: int64 GT_SREG <- 35;
+$const: int64 GT_CR <- 36;
+$const: int64 GT_DR <- 37;
+$const: int64 GT_ST0 <- 38;
+$const: int64 GT_STI <- 39;
+$const: int64 GT_XMM0 <- 40;
+$const: int64 GT_MOFFS <- 60;
+$const: int64 GT_SEG_ES <- 41;
+
+$fn: gx_type(ptr s, int64 n) -> int64 {
+    $if (ga_is(s, n, "r8")) { $ret GT_R8; } $if (ga_is(s, n, "r16")) { $ret GT_R16; } $if (ga_is(s, n, "r32")) { $ret GT_R32; } $if (ga_is(s, n, "r64")) { $ret GT_R64; }
+    $if (ga_is(s, n, "rm8")) { $ret GT_RM8; } $if (ga_is(s, n, "rm16")) { $ret GT_RM16; } $if (ga_is(s, n, "rm32")) { $ret GT_RM32; } $if (ga_is(s, n, "rm64")) { $ret GT_RM64; }
+    $if (ga_is(s, n, "m")) { $ret GT_M; } $if (ga_is(s, n, "m8")) { $ret GT_M8; } $if (ga_is(s, n, "m16")) { $ret GT_M16; } $if (ga_is(s, n, "m32")) { $ret GT_M32; }
+    $if (ga_is(s, n, "m64")) { $ret GT_M64; } $if (ga_is(s, n, "m80")) { $ret GT_M80; } $if (ga_is(s, n, "m128")) { $ret GT_M128; }
+    $if (ga_is(s, n, "imm8")) { $ret GT_IMM8; } $if (ga_is(s, n, "i8s")) { $ret GT_I8S; } $if (ga_is(s, n, "imm16")) { $ret GT_IMM16; } $if (ga_is(s, n, "imm32")) { $ret GT_IMM32; }
+    $if (ga_is(s, n, "i32s")) { $ret GT_I32S; } $if (ga_is(s, n, "imm64")) { $ret GT_IMM64; }
+    $if (ga_is(s, n, "al")) { $ret GT_AL; } $if (ga_is(s, n, "ax")) { $ret GT_AX; } $if (ga_is(s, n, "eax")) { $ret GT_EAX; } $if (ga_is(s, n, "rax")) { $ret GT_RAX; }
+    $if (ga_is(s, n, "cl")) { $ret GT_CL; } $if (ga_is(s, n, "dx")) { $ret GT_DX; } $if (ga_is(s, n, "one")) { $ret GT_ONE; }
+    $if (ga_is(s, n, "rel8")) { $ret GT_REL8; } $if (ga_is(s, n, "rel32")) { $ret GT_REL32; }
+    $if (ga_is(s, n, "xmm")) { $ret GT_XMM; } $if (ga_is(s, n, "xmmrm")) { $ret GT_XMMRM; } $if (ga_is(s, n, "mm")) { $ret GT_MM; } $if (ga_is(s, n, "mmrm")) { $ret GT_MMRM; }
+    $if (ga_is(s, n, "sreg")) { $ret GT_SREG; } $if (ga_is(s, n, "cr")) { $ret GT_CR; } $if (ga_is(s, n, "dr")) { $ret GT_DR; }
+    $if (ga_is(s, n, "st0")) { $ret GT_ST0; } $if (ga_is(s, n, "sti")) { $ret GT_STI; } $if (ga_is(s, n, "xmm0")) { $ret GT_XMM0; }
+    $if (ga_is(s, n, "moffs")) { $ret GT_MOFFS; }
+    $if (ga_is(s, n, "sreg_es")) { $ret GT_SEG_ES; } $if (ga_is(s, n, "sreg_cs")) { $ret GT_SEG_ES + 1; } $if (ga_is(s, n, "sreg_ss")) { $ret GT_SEG_ES + 2; }
+    $if (ga_is(s, n, "sreg_ds")) { $ret GT_SEG_ES + 3; } $if (ga_is(s, n, "sreg_fs")) { $ret GT_SEG_ES + 4; } $if (ga_is(s, n, "sreg_gs")) { $ret GT_SEG_ES + 5; }
+    $ret 0;
+}
+$fn: gx_hex(int64 c) -> int64 {
+    $if (c >= 48 && c <= 57) { $ret c - 48; }
+    $if (c >= 65 && c <= 70) { $ret c - 55; }
+    $ret 0;
+}
+# the tables: the entries of the instructions by name, and the registers by name
+$fn: gx_tables(ptr cx, ptr g) -> void {
+    $if (rdp(g, GA_TABLE) as int64 != 0) { $ret; }
+    $var: int64 line <- ga_to_main(cx, g);
+    gx_tables_build(cx, g);
+    ga_from_main(cx, g, line);
+}
+$fn: gx_tables_build(ptr cx, ptr g) -> void {
+    $var: ptr m <- map_new(cx);
+    $var: ptr t <- gx_entry_text(cx);
+    $var: int64 len <- str_len(t);
+    $var: int64 i <- 0;
+    $var: ptr tok <- alloc(cx, 64);
+    $while (i < len) {
+        $var: ptr e <- alloc(cx, GX_E_BYTES);
+        $var: int64 k <- 0;
+        $var: int64 key <- 0;
+        $while (k < 7) {
+            $while (byte_at(t, i) == 32) { i <- i + 1; }
+            $var: int64 from <- i;
+            $while (byte_at(t, i) != 32 && byte_at(t, i) != 59) { i <- i + 1; }
+            $var: ptr w <- t + from;
+            $var: int64 wn <- i - from;
+            $if (k == 0) { key <- sym_intern(cx, w, wn); }
+            $else $if (k == 1) {
+                $var: int64 c <- 0;
+                $if (!(wn == 1 && byte_at(w, 0) == 45)) {
+                    $var: int64 a <- 0;
+                    $var: int64 j <- 0;
+                    $while (j <= wn) {
+                        $if (j == wn || byte_at(w, j) == 44) {
+                            wr(e, GX_E_TYPE + c * 8, gx_type(w + a, j - a));
+                            $if (rd(e, GX_E_TYPE + c * 8) == 0) { ga_fail(cx, g, "a bad operand type in the table", w + a, j - a); }
+                            c <- c + 1;
+                            a <- j + 1;
+                        }
+                        j <- j + 1;
+                    }
+                }
+                wr(e, GX_E_COUNT, c);
+            }
+            $else $if (k == 2) {
+                $var: int64 bits <- 0;
+                $var: int64 j <- 0;
+                $while (j < wn) {
+                    $var: int64 c <- byte_at(w, j);
+                    $if (c == 54) { bits <- bits | 1; } $else $if (c == 50) { bits <- bits | 2; } $else $if (c == 51) { bits <- bits | 4; } $else $if (c == 119) { bits <- bits | 8; }
+                    j <- j + 1;
+                }
+                wr(e, GX_E_PFX, bits);
+            }
+            $else $if (k == 3) {
+                $var: int64 v <- 0;
+                $var: int64 j <- 0;
+                $while (j < wn) { v <- v * 16 + gx_hex(byte_at(w, j)); j <- j + 1; }
+                wr(e, GX_E_OPC, v);
+                wr(e, GX_E_OPCLEN, wn // 2);
+            }
+            $else $if (k == 4) {
+                $var: int64 c <- byte_at(w, 0);
+                $if (c == 45) { wr(e, GX_E_MODRM, 0 - 1); } $else $if (c == 114) { wr(e, GX_E_MODRM, 8); } $else $if (c == 43) { wr(e, GX_E_MODRM, 9); }
+                $else $if (c == 105) { wr(e, GX_E_MODRM, 10); } $else { wr(e, GX_E_MODRM, c - 48); }
+            }
+            $else $if (k == 5) {
+                $var: int64 j <- 0;
+                $var: int64 slot <- 0;
+                $while (j < wn) {
+                    $var: int64 c <- byte_at(w, j);
+                    $var: int64 code <- 0;
+                    $if (c == 98) { code <- 1; } $else $if (c == 119) { code <- 2; } $else $if (c == 100) { code <- 3; } $else $if (c == 113) { code <- 4; } $else $if (c == 66) { code <- 5; } $else $if (c == 68) { code <- 6; }
+                    $else $if (c == 112) {
+                        $var: int64 v <- 0;
+                        j <- j + 1;
+                        $while (j < wn && ga_digit(byte_at(w, j))) { v <- v * 10 + byte_at(w, j) - 48; j <- j + 1; }
+                        j <- j - 1;
+                        wr(e, GX_E_IMPLICIT, v + 1);
+                    }
+                    $if (code != 0) { wr(e, GX_E_IMM1 + slot * 8, code); slot <- slot + 1; }
+                    j <- j + 1;
+                }
+            }
+            $else {
+                $var: int64 j <- 0;
+                $var: int64 bits <- 0;
+                $while (j < wn) {
+                    $var: int64 c <- byte_at(w, j);
+                    $if (c == 120) { bits <- bits | 1; } $else $if (c == 121) { bits <- bits | 2; } $else $if (c == 107) { bits <- bits | 4; } $else $if (c == 118) { bits <- bits | 16; }
+                    j <- j + 1;
+                }
+                wr(e, GX_E_FLAGS, bits);
+            }
+            k <- k + 1;
+        }
+        i <- i + 1;
+        $var: ptr found <- map_find(m, key);
+        $if (found as int64 == 0) { map_put(cx, m, key, e as int64); }
+        $else {
+            $var: ptr tail <- rdp(found, 0);
+            $while (rdp(tail, GX_E_NEXT) as int64 != 0) { tail <- rdp(tail, GX_E_NEXT); }
+            wrp(tail, GX_E_NEXT, e);
+        }
+    }
+    wrp(g, GA_TABLE, m);
+    $var: ptr r <- map_new(cx);
+    $var: ptr rt <- gx_register_text(cx);
+    $var: int64 rlen <- str_len(rt);
+    i <- 0;
+    $while (i < rlen) {
+        $var: int64 from <- i;
+        $while (byte_at(rt, i) != 32) { i <- i + 1; }
+        $var: int64 key <- sym_intern(cx, rt + from, i - from);
+        i <- i + 1;
+        $var: int64 v <- 0;
+        $var: int64 slot <- 0;
+        $var: int64 packed <- 0;
+        $while (byte_at(rt, i) != 59) {
+            $if (byte_at(rt, i) == 32) { packed <- packed | (v <&s (slot * 8)); slot <- slot + 1; v <- 0; }
+            $else { v <- v * 10 + byte_at(rt, i) - 48; }
+            i <- i + 1;
+        }
+        packed <- packed | (v <&s (slot * 8));
+        map_put(cx, r, key, packed + 1);
+        i <- i + 1;
+    }
+    wrp(g, GA_CSRS, r);
+}
+# the register named by the n bytes at s (without a %), packed as class | number << 8 | flags << 16, or -1
+$fn: gx_register(ptr cx, ptr g, ptr s, int64 n) -> int64 {
+    $if (n < 2 || n > 6) { $ret 0 - 1; }
+    $var: ptr low <- alloc(cx, 8);
+    $var: int64 i <- 0;
+    $while (i < n) { byte_put(low, i, ga_lower(byte_at(s, i))); i <- i + 1; }
+    $var: ptr found <- map_find(rdp(g, GA_CSRS), ga_intern(cx, g, low, n));
+    $if (found as int64 == 0) { $ret 0 - 1; }
+    $var: int64 v <- rd(found, 0) - 1;
+    $ret (v & 255) | (((v >&s 8) & 255) <&s 8) | (((v >&s 16) & 255) <&s 16);
+}
+$fn: gx_clear(ptr op) -> void {
+    $var: int64 i <- 0;
+    $while (i < GX_O_BYTES) { wr(op, i, 0); i <- i + 8; }
+    wr(op, GX_O_BASE, 0 - 1);
+    wr(op, GX_O_INDEX, 0 - 1);
+    wr(op, GX_O_SEG, 0 - 1);
+    wr(op, GX_O_SCALE, 1);
+}
+$fn: gx_set_register(ptr op, int64 packed) -> void {
+    wr(op, GX_O_KIND, GX_REGISTER);
+    wr(op, GX_O_CLASS, packed & 255);
+    wr(op, GX_O_NUMBER, (packed >&s 8) & 255);
+    wr(op, GX_O_RFLAGS, (packed >&s 16) & 255);
+}
+$fn: gx_expression(ptr cx, ptr g, ptr s, int64 n, ptr op) -> void {
+    $if (n == 0) { wr(op, GX_O_VALUE, 0); $ret; }
+    ga_value(cx, g, s, n);
+    $if (rdp(g, GA_MINUS) as int64 != 0) { ga_fail(cx, g, "a difference of symbols is not an operand here", s, n); }
+    wr(op, GX_O_VALUE, rd(g, GA_VALUE));
+    wrp(op, GX_O_SYM, rdp(g, GA_PLUS));
+    wrp(op, GX_O_PART, rdp(g, GA_PART));
+}
+$fn: gx_segment_prefix(ptr cx, ptr g, ptr s, int64 n, ptr op) -> int64 {
+    # "%fs:" or "fs:" at the start: the number of bytes taken, or 0
+    $var: int64 at <- 0;
+    $if (n > 0 && byte_at(s, 0) == 37) { at <- 1; }
+    $if (n >= at + 3 && byte_at(s, at + 2) == 58) {
+        $var: int64 r <- gx_register(cx, g, s + at, 2);
+        $if (r >= 0 && (r & 255) == GX_SEGMENT) { wr(op, GX_O_SEG, (r >&s 8) & 255); $ret at + 3; }
+    }
+    $ret 0;
+}
+# an operand in AT&T syntax
+$fn: gx_att(ptr cx, ptr g, ptr s, int64 n, ptr op) -> void {
+    gx_clear(op);
+    $if (n > 0 && byte_at(s, 0) == 42) { wr(op, GX_O_STAR, 1); s <- s + 1; n <- n - 1; }
+    $if (n > 0 && byte_at(s, 0) == 36) {
+        wr(op, GX_O_KIND, GX_IMMEDIATE);
+        gx_expression(cx, g, s + 1, n - 1, op);
+        $ret;
+    }
+    $var: int64 skip <- gx_segment_prefix(cx, g, s, n, op);
+    s <- s + skip;
+    n <- n - skip;
+    $if (n > 0 && byte_at(s, 0) == 37) {
+        $if (n == 6 && ga_starts(s, n, "%st(") && byte_at(s, 5) == 41 && ga_digit(byte_at(s, 4))) {
+            gx_set_register(op, GX_STACK | ((byte_at(s, 4) - 48) <&s 8));
+            $ret;
+        }
+        $var: int64 r <- gx_register(cx, g, s + 1, n - 1);
+        $if (r < 0) { ga_fail(cx, g, "not a register", s, n); }
+        gx_set_register(op, r);
+        $ret;
+    }
+    $if (n > 0 && byte_at(s, n - 1) == 41) {
+        # the last open parenthesis that holds a register
+        $var: int64 lp <- n - 1;
+        $while (lp > 0 && byte_at(s, lp) != 40) { lp <- lp - 1; }
+        $if (byte_at(s, lp) == 40) {
+            $var: int64 j <- lp + 1;
+            $var: bool regs <- false;
+            $while (j < n - 1) { $if (byte_at(s, j) == 37 || byte_at(s, j) == 44) { regs <- true; } j <- j + 1; }
+            $if (regs) {
+                wr(op, GX_O_KIND, GX_MEMORY);
+                gx_expression(cx, g, s, lp, op);
+                $var: int64 piece <- 0;
+                $var: int64 a <- lp + 1;
+                j <- lp + 1;
+                $while (j <= n - 1) {
+                    $if (j == n - 1 || byte_at(s, j) == 44) {
+                        $var: ptr t <- s + a;
+                        $var: int64 tn <- j - a;
+                        $while (tn > 0 && ga_blank(byte_at(t, 0))) { t <- t + 1; tn <- tn - 1; }
+                        $while (tn > 0 && ga_blank(byte_at(t, tn - 1))) { tn <- tn - 1; }
+                        $if (piece == 0 && tn > 0) {
+                            $var: int64 r <- 0 - 1;
+                            $if (byte_at(t, 0) == 37) { r <- gx_register(cx, g, t + 1, tn - 1); }
+                            $if (r < 0) { ga_fail(cx, g, "not a base register", t, tn); }
+                            wr(op, GX_O_BASE, (r >&s 8) & 255);
+                            wr(op, GX_O_BCLASS, r & 255);
+                        } $else $if (piece == 1 && tn > 0) {
+                            $var: int64 r <- 0 - 1;
+                            $if (byte_at(t, 0) == 37) { r <- gx_register(cx, g, t + 1, tn - 1); }
+                            $if (r < 0) { ga_fail(cx, g, "not an index register", t, tn); }
+                            $if ((r & 255) != GX_RIZ && (r & 255) != GX_EIZ) { wr(op, GX_O_INDEX, (r >&s 8) & 255); wr(op, GX_O_SCALE, 1); $if (rd(op, GX_O_BCLASS) == 0) { wr(op, GX_O_BCLASS, r & 255); } }
+                        } $else $if (piece == 2 && tn > 0) {
+                            wr(op, GX_O_SCALE, ga_constant(cx, g, t, tn));
+                        }
+                        piece <- piece + 1;
+                        a <- j + 1;
+                    }
+                    j <- j + 1;
+                }
+                $ret;
+            }
+        }
+    }
+    wr(op, GX_O_KIND, GX_BARE);
+    gx_expression(cx, g, s, n, op);
+}
+# the size keyword of an Intel operand, at the start of s; 0 when there is none; the bytes taken go to used
+$fn: gx_intel_size(ptr s, int64 n, ptr used) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < n && !ga_blank(byte_at(s, i))) { i <- i + 1; }
+    $var: int64 size <- 0;
+    $if (ga_is_fold(s, i, "byte")) { size <- 1; } $else $if (ga_is_fold(s, i, "word")) { size <- 2; } $else $if (ga_is_fold(s, i, "dword")) { size <- 4; }
+    $else $if (ga_is_fold(s, i, "fword")) { size <- 6; } $else $if (ga_is_fold(s, i, "qword")) { size <- 8; } $else $if (ga_is_fold(s, i, "tbyte")) { size <- 10; }
+    $else $if (ga_is_fold(s, i, "oword") || ga_is_fold(s, i, "xmmword")) { size <- 16; } $else $if (ga_is_fold(s, i, "ymmword")) { size <- 32; }
+    $if (size == 0) { $ret 0; }
+    $var: int64 j <- i;
+    $while (j < n && ga_blank(byte_at(s, j))) { j <- j + 1; }
+    $var: int64 k <- j;
+    $while (k < n && !ga_blank(byte_at(s, k))) { k <- k + 1; }
+    $if (!ga_is_fold(s + j, k - j, "ptr")) { $ret 0; }
+    $while (k < n && ga_blank(byte_at(s, k))) { k <- k + 1; }
+    wr(used, 0, k);
+    $ret size;
+}
+$fn: gx_intel(ptr cx, ptr g, ptr s, int64 n, ptr op) -> void {
+    gx_clear(op);
+    $if (n > 6 && ga_is_fold(s, 5, "short") && ga_blank(byte_at(s, 5))) { s <- s + 6; n <- n - 6; }
+    $if (n > 9 && ga_is_fold(s, 8, "near ptr")) { s <- s + 9; n <- n - 9; }
+    $var: ptr used <- alloc(cx, 8);
+    $var: int64 size <- gx_intel_size(s, n, used);
+    $if (size != 0) { s <- s + rd(used, 0); n <- n - rd(used, 0); wr(op, GX_O_SIZE, size); }
+    $var: int64 skip <- gx_segment_prefix(cx, g, s, n, op);
+    s <- s + skip;
+    n <- n - skip;
+    $if (n > 7 && ga_is_fold(s, 6, "offset") && ga_blank(byte_at(s, 6))) {
+        wr(op, GX_O_KIND, GX_IMMEDIATE);
+        gx_expression(cx, g, s + 7, n - 7, op);
+        $ret;
+    }
+    $var: int64 lb <- 0;
+    $while (lb < n && byte_at(s, lb) != 91) { lb <- lb + 1; }
+    $if (lb < n && byte_at(s, n - 1) == 93) {
+        wr(op, GX_O_KIND, GX_MEMORY);
+        $var: ptr text <- buf_new(cx, 64);
+        $var: int64 i <- lb + 1;
+        $var: int64 sign <- 43;
+        $var: int64 a <- i;
+        $while (i <= n - 1) {
+            $var: int64 c <- 93;
+            $if (i < n - 1) { c <- byte_at(s, i); }
+            $if (i == n - 1 || ((c == 43 || c == 45) && i > a)) {
+                $var: ptr t <- s + a;
+                $var: int64 tn <- i - a;
+                $while (tn > 0 && ga_blank(byte_at(t, 0))) { t <- t + 1; tn <- tn - 1; }
+                $while (tn > 0 && ga_blank(byte_at(t, tn - 1))) { tn <- tn - 1; }
+                $if (tn > 0) {
+                    $var: int64 star <- 0;
+                    $while (star < tn && byte_at(t, star) != 42) { star <- star + 1; }
+                    $var: int64 r <- 0 - 1;
+                    $var: int64 scale <- 1;
+                    $if (star < tn) {
+                        $var: int64 r1 <- gx_register(cx, g, t, star);
+                        $var: ptr rt <- t;
+                        $var: int64 rn <- star;
+                        $var: ptr nt <- t + star + 1;
+                        $var: int64 nn <- tn - star - 1;
+                        $while (rn > 0 && ga_blank(byte_at(rt, rn - 1))) { rn <- rn - 1; }
+                        $while (nn > 0 && ga_blank(byte_at(nt, 0))) { nt <- nt + 1; nn <- nn - 1; }
+                        $if (r1 >= 0) { r <- r1; scale <- ga_constant(cx, g, nt, nn); }
+                        $else {
+                            $var: ptr lt <- t;
+                            $var: int64 ln <- star;
+                            $while (ln > 0 && ga_blank(byte_at(lt, ln - 1))) { ln <- ln - 1; }
+                            r <- gx_register(cx, g, nt, nn);
+                            scale <- ga_constant(cx, g, lt, ln);
+                        }
+                        $if (r < 0) { ga_fail(cx, g, "not an index register", t, tn); }
+                        $if ((r & 255) != GX_RIZ && (r & 255) != GX_EIZ) { wr(op, GX_O_INDEX, (r >&s 8) & 255); wr(op, GX_O_SCALE, scale); $if (rd(op, GX_O_BCLASS) == 0) { wr(op, GX_O_BCLASS, r & 255); } }
+                    } $else {
+                        r <- gx_register(cx, g, t, tn);
+                        $if (r >= 0 && sign == 43) {
+                            $if (rd(op, GX_O_BASE) < 0 && (r & 255) != GX_RIZ) { wr(op, GX_O_BASE, (r >&s 8) & 255); wr(op, GX_O_BCLASS, r & 255); }
+                            $else { wr(op, GX_O_INDEX, (r >&s 8) & 255); wr(op, GX_O_SCALE, 1); }
+                        } $else $if (r >= 0) { ga_fail(cx, g, "a register cannot be subtracted", t, tn); }
+                        $else {
+                            buf_byte(cx, text, sign);
+                            buf_bytes(cx, text, t, tn);
+                        }
+                    }
+                }
+                sign <- c;
+                a <- i + 1;
+            }
+            i <- i + 1;
+        }
+        $if (buf_len(text) > 0) {
+            $var: ptr expr <- buf_data(text);
+            $var: int64 el <- buf_len(text);
+            $if (byte_at(expr, 0) == 43) { expr <- expr + 1; el <- el - 1; }
+            gx_expression(cx, g, expr, el, op);
+        }
+        $ret;
+    }
+    $var: int64 r <- gx_register(cx, g, s, n);
+    $if (r >= 0) { gx_set_register(op, r); $ret; }
+    $if (n == 5 && ga_starts(s, n, "st(") && byte_at(s, 4) == 41) { gx_set_register(op, GX_STACK | ((byte_at(s, 3) - 48) <&s 8)); $ret; }
+    gx_expression(cx, g, s, n, op);
+    $if (rdp(op, GX_O_SYM) as int64 != 0) { wr(op, GX_O_KIND, GX_BARE); } $else { wr(op, GX_O_KIND, GX_IMMEDIATE); }
+}
+# ---- matching -------------------------------------------------------------------------------------------------------------------------
+$fn: gx_in(int64 v, int64 low, int64 high) -> bool { $ret v >= low && v <= high; }
+$fn: gx_is_memory(ptr op) -> bool { $ret rd(op, GX_O_KIND) == GX_MEMORY || rd(op, GX_O_KIND) == GX_BARE; }
+# can a jump to this operand use the short form? Every jump starts short when its target is not known to be far, and stays long once
+# a layout has shown that the distance does not fit (the decisions are kept in GA_RELAX)
+$fn: gx_short(ptr g, ptr op, int64 length, bool forced) -> bool {
+    $var: ptr rx <- rdp(g, GA_RELAX);
+    $var: int64 site <- rd(rx, 8) + 1;
+    wr(rx, 8, site);
+    $if (rd(op, GX_O_KIND) != GX_BARE || rdp(op, GX_O_SYM) as int64 == 0 || rdp(op, GX_O_PART) as int64 != 0) { $ret false; }
+    $if (forced) { $ret true; }
+    $var: ptr cx <- rd(g, GA_CX) as ptr;
+    $if (map_find(rdp(rx, 24), site) as int64 != 0) { $ret false; }
+    $var: ptr y <- rdp(op, GX_O_SYM);
+    $var: bool defined <- rdp(y, GY_SECTION) as int64 == rdp(g, GA_CURRENT) as int64 && rd(y, GY_BINDING) == 0;
+    $if (!defined) {
+        $if (rd(rx, 0) == 0 && rdp(y, GY_SECTION) as int64 == 0) { $ret true; }
+        $if (rd(g, GA_PASS) == 1) { ga_map_put(cx, g, rdp(rx, 24), site, 1); wr(rx, 16, 1); }
+        $ret false;
+    }
+    $var: int64 d <- rd(y, GY_VALUE) + rd(op, GX_O_VALUE) - (ga_here(g) + length);
+    $if (d >= 0 - 128 && d <= 127) { $ret true; }
+    $if (rd(g, GA_PASS) == 1) { ga_map_put(cx, g, rdp(rx, 24), site, 1); wr(rx, 16, 1); }
+    $ret false;
+}
+$fn: gx_type_ok(ptr g, ptr e, int64 t, ptr op) -> bool {
+    $var: int64 kind <- rd(op, GX_O_KIND);
+    $var: int64 class <- rd(op, GX_O_CLASS);
+    $var: int64 num <- rd(op, GX_O_NUMBER);
+    $var: int64 size <- rd(op, GX_O_SIZE);
+    $var: bool reg <- kind == GX_REGISTER;
+    $var: bool mem <- gx_is_memory(op);
+    $var: int64 v <- rd(op, GX_O_VALUE);
+    $var: bool sym <- rdp(op, GX_O_SYM) as int64 != 0;
+    $if (t == GT_R8) { $ret reg && class == GX_C8; } $if (t == GT_R16) { $ret reg && class == GX_C16; } $if (t == GT_R32) { $ret reg && class == GX_C32; } $if (t == GT_R64) { $ret reg && class == GX_C64; }
+    $if (t == GT_RM8) { $ret (reg && class == GX_C8) || (mem && (size == 0 || size == 1)); }
+    $if (t == GT_RM16) { $ret (reg && class == GX_C16) || (mem && (size == 0 || size == 2)); }
+    $if (t == GT_RM32) { $ret (reg && class == GX_C32) || (mem && (size == 0 || size == 4)); }
+    $if (t == GT_RM64) { $ret (reg && class == GX_C64) || (mem && (size == 0 || size == 8)); }
+    $if (t == GT_MOFFS) { $ret mem && rd(op, GX_O_BASE) < 0 && rd(op, GX_O_INDEX) < 0; }
+    $if (t == GT_M) { $ret mem; }
+    $if (t == GT_M8) { $ret mem && (size == 0 || size == 1); } $if (t == GT_M16) { $ret mem && (size == 0 || size == 2); }
+    $if (t == GT_M32) { $ret mem && (size == 0 || size == 4); } $if (t == GT_M64) { $ret mem && (size == 0 || size == 8); }
+    $if (t == GT_M80) { $ret mem && (size == 0 || size == 10); } $if (t == GT_M128) { $ret mem && (size == 0 || size == 16); }
+    $if (t >= GT_IMM8 && t <= GT_IMM64) {
+        $if (kind != GX_IMMEDIATE) { $ret false; }
+        $if (sym) { $ret t == GT_IMM32 || t == GT_I32S || t == GT_IMM64; }
+        $if (t == GT_IMM8) { $ret gx_in(v, 0 - 128, 255); } $if (t == GT_I8S) { $ret gx_in(v, 0 - 128, 127); }
+        $if (t == GT_IMM16) { $ret gx_in(v, 0 - 32768, 65535); } $if (t == GT_IMM32) { $ret gx_in(v, 0 - 2147483648, 4294967295); }
+        $if (t == GT_I32S) { $ret gx_in(v, 0 - 2147483648, 2147483647); }
+        $ret true;
+    }
+    $if (t == GT_AL) { $ret reg && class == GX_C8 && num == 0; } $if (t == GT_AX) { $ret reg && class == GX_C16 && num == 0; }
+    $if (t == GT_EAX) { $ret reg && class == GX_C32 && num == 0; } $if (t == GT_RAX) { $ret reg && class == GX_C64 && num == 0; }
+    $if (t == GT_CL) { $ret reg && class == GX_C8 && num == 1 && rd(op, GX_O_RFLAGS) == 0; } $if (t == GT_DX) { $ret reg && class == GX_C16 && num == 2; }
+    $if (t == GT_ONE) { $ret kind == GX_IMMEDIATE && !sym && v == 1; }
+    $if (t == GT_REL32 || t == GT_REL8) { $ret kind == GX_BARE && rd(op, GX_O_STAR) == 0; }
+    $if (t == GT_XMM) { $ret reg && class == GX_XMM; } $if (t == GT_XMMRM) { $ret (reg && class == GX_XMM) || mem; }
+    $if (t == GT_MM) { $ret reg && class == GX_MMX; } $if (t == GT_MMRM) { $ret (reg && class == GX_MMX) || mem; }
+    $if (t == GT_SREG) { $ret reg && class == GX_SEGMENT; } $if (t == GT_CR) { $ret reg && class == GX_CONTROL; } $if (t == GT_DR) { $ret reg && class == GX_DEBUG; }
+    $if (t == GT_ST0) { $ret reg && class == GX_STACK && num == 0; } $if (t == GT_STI) { $ret reg && class == GX_STACK; }
+    $if (t == GT_XMM0) { $ret reg && class == GX_XMM && num == 0; }
+    $if (t >= GT_SEG_ES && t <= GT_SEG_ES + 5) { $ret reg && class == GX_SEGMENT && num == t - GT_SEG_ES; }
+    $ret false;
+}
+$fn: gx_matches(ptr g, ptr e, ptr ops, int64 count) -> bool {
+    $if (rd(e, GX_E_COUNT) != count) { $ret false; }
+    $var: bool wide <- rd(g, GA_ISA) == GI_X86_64;
+    $var: int64 flags <- rd(e, GX_E_FLAGS);
+    $if ((flags & 1) != 0 && !wide) { $ret false; }
+    $if ((flags & 2) != 0 && wide) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $var: int64 t <- rd(e, GX_E_TYPE + i * 8);
+        $var: ptr op <- ops + i * GX_O_BYTES;
+        $if (!gx_type_ok(g, e, t, op)) { $ret false; }
+        $if (t == GT_REL8) {
+            $var: int64 pfx <- rd(e, GX_E_PFX);
+            $var: int64 length <- rd(e, GX_E_OPCLEN) + 1 + (pfx & 1);
+            $var: int64 first <- rd(e, GX_E_OPC) >&s (8 * (rd(e, GX_E_OPCLEN) - 1));
+            $if (!gx_short(g, op, length, rd(e, GX_E_OPCLEN) == 1 && (first & 252) == 224)) { $ret false; }
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# ---- encoding -------------------------------------------------------------------------------------------------------------------------
+$const: int64 GX_C_BYTES <- 0;
+$const: int64 GX_C_LEN <- 128;
+$const: int64 GX_C_BASE <- 136;
+$const: int64 GX_C_DISP_AT <- 144;
+$const: int64 GX_C_DISP_OP <- 152;
+$const: int64 GX_C_BIG <- 160;
+$const: int64 GX_C_SIZE <- 168;
+$const: int64 GX_C_RELAX <- 176;
+$const: int64 GX_C_SCALE <- 184;
+$const: int64 GX_C_VSIB <- 192;
+
+$fn: gx_byte(ptr c, int64 v) -> void {
+    $var: int64 n <- rd(c, GX_C_LEN);
+    byte_put(c, n, v & 255);
+    wr(c, GX_C_LEN, n + 1);
+}
+$fn: gx_wide(ptr g) -> bool { $ret rd(g, GA_ISA) == GI_X86_64; }
+# the relocation type for a part (a name after "@") of a symbol
+$fn: gx_part_type(ptr cx, ptr g, ptr part, int64 plain, bool pcrel) -> int64 {
+    $if (part as int64 == 0) { $ret plain; }
+    $var: int64 n <- str_len(part);
+    $if (gx_wide(g)) {
+        $if (ga_is_fold(part, n, "plt")) { $ret 4; }
+        $if (ga_is_fold(part, n, "gotpcrel") || ga_is_fold(part, n, "gotpcrelx") || ga_is_fold(part, n, "rex_gotpcrelx")) { $ret 9; }
+        $if (ga_is_fold(part, n, "got")) { $ret 3; }
+        $if (ga_is_fold(part, n, "gotoff")) { $ret 25; }
+        $if (ga_is_fold(part, n, "tpoff")) { $ret 23; }
+        $if (ga_is_fold(part, n, "gottpoff")) { $ret 22; }
+        $if (ga_is_fold(part, n, "tlsgd")) { $ret 19; }
+        $if (ga_is_fold(part, n, "tlsld")) { $ret 20; }
+        $if (ga_is_fold(part, n, "dtpoff")) { $ret 21; }
+        $if (ga_is_fold(part, n, "pcrel")) { $ret plain; }
+    } $else {
+        $if (ga_is_fold(part, n, "plt")) { $ret 4; }
+        $if (ga_is_fold(part, n, "got")) { $ret 3; }
+        $if (ga_is_fold(part, n, "gotoff")) { $ret 9; }
+        $if (ga_is_fold(part, n, "gotpc")) { $ret 10; }
+        $if (ga_is_fold(part, n, "ntpoff")) { $ret 17; }
+        $if (ga_is_fold(part, n, "tpoff")) { $ret 34; }
+        $if (ga_is_fold(part, n, "gotntpoff")) { $ret 16; }
+        $if (ga_is_fold(part, n, "indntpoff")) { $ret 15; }
+        $if (ga_is_fold(part, n, "tlsgd")) { $ret 18; }
+        $if (ga_is_fold(part, n, "tlsldm")) { $ret 19; }
+        $if (ga_is_fold(part, n, "dtpoff")) { $ret 32; }
+    }
+    ga_fail(cx, g, "an unknown relocation modifier", part, n);
+    $ret 0;
+}
+# is the symbol of this operand a place of the current section that needs no relocation for a relative reference?
+$fn: gx_local(ptr g, ptr op) -> bool {
+    $var: ptr y <- rdp(op, GX_O_SYM);
+    $if (y as int64 == 0 || rdp(op, GX_O_PART) as int64 != 0) { $ret false; }
+    $if (rd(g, GA_PASS) != 2) { $ret false; }
+    $ret rdp(y, GY_SECTION) as int64 == rdp(g, GA_CURRENT) as int64 && rd(y, GY_BINDING) == 0;
+}
+$fn: gx_register_ok(ptr cx, ptr g, ptr op, ptr text, int64 n) -> void {
+    $if (rd(op, GX_O_KIND) != GX_REGISTER) { $ret; }
+    $var: int64 class <- rd(op, GX_O_CLASS);
+    $if (!gx_wide(g) && (rd(op, GX_O_NUMBER) >= 8 && class != GX_STACK && class != GX_CONTROL && class != GX_DEBUG || class == GX_C64 || class == GX_RIP)) {
+        ga_fail(cx, g, "this register needs 64 bit mode", text, n);
+    }
+    $if (rd(op, GX_O_NUMBER) >= 16 && class != GX_CONTROL && class != GX_DEBUG) { ga_fail(cx, g, "this register needs the extended vector encoding, which is not assembled", text, n); }
+    $if (class == GX_YMM) { ga_fail(cx, g, "vector registers of 256 bits are not assembled", text, n); }
+}
+# one instruction: the entry e, the operands ops (in the order of the entry), and the prefix bytes of the line
+$fn: gx_encode(ptr cx, ptr g, ptr e, ptr ops, int64 count, ptr pre, int64 pre_len, ptr w, int64 wn) -> void {
+    $var: bool wide <- gx_wide(g);
+    $var: ptr c <- alloc(cx, 208);
+    $var: int64 pfx <- rd(e, GX_E_PFX);
+    $var: int64 m <- rd(e, GX_E_MODRM);
+    $var: int64 reg_op <- 0 - 1;
+    $var: int64 rm_op <- 0 - 1;
+    $var: int64 plus_op <- 0 - 1;
+    $var: int64 st_op <- 0 - 1;
+    $var: int64 i <- 0;
+    $var: int64 candidates <- 0;
+    $var: int64 first_c <- 0 - 1;
+    $var: int64 second_c <- 0 - 1;
+    $while (i < count) {
+        $var: int64 t <- rd(e, GX_E_TYPE + i * 8);
+        $var: ptr op <- ops + i * GX_O_BYTES;
+        gx_register_ok(cx, g, op, w, wn);
+        $if ((t >= GT_RM8 && t <= GT_M128) || t == GT_XMMRM || t == GT_MMRM) { rm_op <- i; }
+        $else $if ((t >= GT_R8 && t <= GT_R64) || t == GT_XMM || t == GT_MM || t == GT_SREG || t == GT_CR || t == GT_DR) {
+            $if (first_c < 0) { first_c <- i; } $else { second_c <- i; }
+            candidates <- candidates + 1;
+            $if (t >= GT_R8 && t <= GT_R64 && plus_op < 0) { plus_op <- i; }
+        }
+        $if (t == GT_STI) { st_op <- i; }
+        i <- i + 1;
+    }
+    $if (m == 8) {
+        $if (rm_op >= 0) { reg_op <- first_c; }
+        $else $if (candidates == 2) {
+            $var: int64 t0 <- rd(e, GX_E_TYPE + first_c * 8);
+            $var: int64 t1 <- rd(e, GX_E_TYPE + second_c * 8);
+            $if (t0 == GT_CR || t0 == GT_DR || t0 == GT_SREG) { reg_op <- first_c; rm_op <- second_c; }
+            $else $if (t1 == GT_CR || t1 == GT_DR || t1 == GT_SREG) { reg_op <- second_c; rm_op <- first_c; }
+            $else { reg_op <- first_c; rm_op <- second_c; }
+        } $else { ga_fail(cx, g, "the operands do not fit the instruction", w, wn); }
+        $if (rm_op >= 0 && reg_op < 0) { reg_op <- first_c; }
+    } $else $if (m >= 0 && m <= 7) { rm_op <- 0; }
+    # the memory operand and the registers decide the prefixes
+    $var: int64 rex <- 0;
+    $var: bool need_rex <- false;
+    $var: bool high <- false;
+    $var: int64 seg <- 0 - 1;
+    $var: bool addr32 <- false;
+    $var: int64 reg_n <- 0;
+    $var: ptr rmo <- 0 as ptr;
+    $if ((pfx & 8) != 0) { rex <- rex | 8; }
+    $if (reg_op >= 0) {
+        $var: ptr o <- ops + reg_op * GX_O_BYTES;
+        reg_n <- rd(o, GX_O_NUMBER);
+        $if (reg_n >= 8) { rex <- rex | 4; }
+    }
+    $if (rm_op >= 0) { rmo <- ops + rm_op * GX_O_BYTES; }
+    $var: int64 k <- 0;
+    $while (k < count) {
+        $var: ptr o <- ops + k * GX_O_BYTES;
+        $if (rd(o, GX_O_KIND) == GX_REGISTER && rd(o, GX_O_CLASS) == GX_C8) {
+            $if (rd(o, GX_O_RFLAGS) == 2) { need_rex <- true; }
+            $if (rd(o, GX_O_RFLAGS) == 1) { high <- true; }
+        }
+        k <- k + 1;
+    }
+    $var: int64 plus_n <- 0;
+    $if (m == 9 && plus_op >= 0) { plus_n <- rd(ops + plus_op * GX_O_BYTES, GX_O_NUMBER); $if (plus_n >= 8) { rex <- rex | 1; } }
+    $if (rmo as int64 == 0) {
+        $var: int64 q <- 0;
+        $while (q < count) { $if (rd(ops + q * GX_O_BYTES, GX_O_KIND) == GX_BARE || rd(ops + q * GX_O_BYTES, GX_O_KIND) == GX_MEMORY) { seg <- rd(ops + q * GX_O_BYTES, GX_O_SEG); } q <- q + 1; }
+    }
+    $if (rmo as int64 != 0) {
+        $if (rd(rmo, GX_O_KIND) == GX_REGISTER) { $if (rd(rmo, GX_O_NUMBER) >= 8) { rex <- rex | 1; } }
+        $else {
+            seg <- rd(rmo, GX_O_SEG);
+            $var: int64 bc <- rd(rmo, GX_O_BCLASS);
+            $if (rd(rmo, GX_O_BASE) >= 8) { rex <- rex | 1; }
+            $if (rd(rmo, GX_O_INDEX) >= 8) { rex <- rex | 2; }
+            $if (wide && (bc == GX_C32 || bc == GX_EIP)) { addr32 <- true; }
+            $if (!wide && (bc == GX_C16 || bc == GX_C64 || bc == GX_RIP)) { ga_fail(cx, g, "this address needs another mode", w, wn); }
+            $if (bc == GX_C16) { ga_fail(cx, g, "16 bit addresses are not assembled", w, wn); }
+        }
+    }
+    $if (rex != 0 || need_rex) {
+        $if (!wide) { ga_fail(cx, g, "this needs 64 bit mode", w, wn); }
+        $if (high) { ga_fail(cx, g, "a high byte register cannot be used with this operand", w, wn); }
+    }
+    # the prefixes
+    $var: int64 j <- 0;
+    $while (j < pre_len) { gx_byte(c, byte_at(pre, j)); j <- j + 1; }
+    $if (seg >= 0) { gx_byte(c, gx_segment_byte(seg)); }
+    $if (addr32) { gx_byte(c, 103); }
+    $if ((pfx & 1) != 0) { gx_byte(c, 102); }
+    $if ((pfx & 2) != 0) { gx_byte(c, 242); }
+    $if ((pfx & 4) != 0) { gx_byte(c, 243); }
+    $if (rex != 0 || need_rex) { gx_byte(c, 64 | rex); }
+    # the opcode
+    $var: int64 oplen <- rd(e, GX_E_OPCLEN);
+    $var: int64 opc <- rd(e, GX_E_OPC);
+    $var: int64 add <- 0;
+    $if (m == 9) { add <- plus_n & 7; }
+    $if (m == 10 && st_op >= 0) { add <- rd(ops + st_op * GX_O_BYTES, GX_O_NUMBER); }
+    j <- oplen - 1;
+    $while (j >= 0) {
+        $var: int64 b <- (opc >&s (8 * j)) & 255;
+        $if (j == 0) { b <- b + add; }
+        gx_byte(c, b);
+        j <- j - 1;
+    }
+    # modrm, sib and the displacement
+    wr(c, GX_C_DISP_AT, 0 - 1);
+    $if (oplen == 1) {
+        $var: int64 first <- opc & 255;
+        $if (first == 139 || first == 133 || (first < 64 && (first & 7) == 3 && (first & 7) != 0 && first != 7) || (first == 255 && (m == 2 || m == 4))) {
+            wr(c, GX_C_RELAX, 41);
+            $if (rex != 0 || need_rex) { wr(c, GX_C_RELAX, 42); }
+        }
+    }
+    $if (rmo as int64 != 0 && m >= 0 && m <= 8) {
+        $var: int64 regfield <- m;
+        $if (m == 8) { regfield <- reg_n & 7; }
+        $if (rd(rmo, GX_O_KIND) == GX_REGISTER) {
+            gx_byte(c, 192 | (regfield <&s 3) | (rd(rmo, GX_O_NUMBER) & 7));
+        } $else {
+            gx_memory(cx, g, c, rmo, regfield, w, wn);
+        }
+    }
+    # the immediates
+    $var: int64 slot <- 0;
+    $var: int64 trailing <- 0;
+    $while (slot < 2) {
+        $var: int64 code <- rd(e, GX_E_IMM1 + slot * 8);
+        $if (code != 0) { trailing <- trailing + gx_imm_size(code); }
+        slot <- slot + 1;
+    }
+    $if (rd(e, GX_E_IMPLICIT) != 0) { trailing <- trailing + 1; }
+    $var: int64 start <- ga_here(g);
+    $var: int64 body <- rd(c, GX_C_LEN);
+    $var: int64 at <- rd(c, GX_C_DISP_AT);
+    $if (at >= 0) { gx_displacement(cx, g, c, start, trailing); }
+    j <- 0;
+    $while (j < body) { ga_put(cx, g, byte_at(c, j), 1); j <- j + 1; }
+    # the operands that supply immediates, in order
+    slot <- 0;
+    i <- 0;
+    $var: int64 off <- body;
+    $while (i < count) {
+        $var: int64 t <- rd(e, GX_E_TYPE + i * 8);
+        $if ((t >= GT_IMM8 && t <= GT_IMM64) || t == GT_REL8 || t == GT_REL32 || t == GT_MOFFS) {
+            $var: int64 code <- rd(e, GX_E_IMM1 + slot * 8);
+            $if (code == 0) { ga_fail(cx, g, "the table is wrong for this form", w, wn); }
+            slot <- slot + 1;
+            gx_immediate(cx, g, ops + i * GX_O_BYTES, code, (pfx & 8) != 0, start + off, w, wn);
+            off <- off + gx_imm_size(code);
+        }
+        i <- i + 1;
+    }
+    $if (rd(e, GX_E_IMPLICIT) != 0) { ga_put(cx, g, rd(e, GX_E_IMPLICIT) - 1, 1); }
+}
+$fn: gx_imm_size(int64 code) -> int64 {
+    $if (code == 1 || code == 5) { $ret 1; }
+    $if (code == 2) { $ret 2; }
+    $if (code == 3 || code == 6) { $ret 4; }
+    $ret 8;
+}
+$fn: gx_segment_byte(int64 n) -> int64 {
+    $if (n == 0) { $ret 38; } $if (n == 1) { $ret 46; } $if (n == 2) { $ret 54; } $if (n == 3) { $ret 62; } $if (n == 4) { $ret 100; }
+    $ret 101;
+}
+$fn: gx_put_at(ptr c, int64 at, int64 v, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) { byte_put(c, at + i, v >&s (8 * i)); i <- i + 1; }
+}
+# the displacement of a memory operand: the bytes are in place (zero when a relocation has to supply them)
+$fn: gx_displacement(ptr cx, ptr g, ptr c, int64 start, int64 trailing) -> void {
+    $var: int64 at <- rd(c, GX_C_DISP_AT);
+    $var: ptr op <- rdp(c, GX_C_DISP_OP);
+    $var: ptr y <- rdp(op, GX_O_SYM);
+    $var: int64 value <- rd(op, GX_O_VALUE);
+    $var: bool wide <- gx_wide(g);
+    $if (y as int64 == 0) { $ret; }
+    $if (rd(c, GX_C_SIZE) == 1) {
+        $if (gx_local(g, op)) {
+            gx_put_at(c, at, rd(y, GY_VALUE) + value - (start + at + 4 + trailing), 4);
+            $ret;
+        }
+        $var: int64 type <- gx_part_type(cx, g, rdp(op, GX_O_PART), 2, true);
+        $if (type == 9 && rd(c, GX_C_RELAX) != 0) { type <- rd(c, GX_C_RELAX); }
+        ga_reloc(cx, g, start + at, type, y, value - 4 - trailing);
+        $if (rd(g, GA_RELA) == 0) { gx_put_at(c, at, value - 4 - trailing, 4); }
+        $ret;
+    }
+    $var: int64 plain <- 1;
+    $if (wide) { plain <- 11; }
+    $var: int64 type <- gx_part_type(cx, g, rdp(op, GX_O_PART), plain, false);
+    $if (!wide && type == 3 && rd(c, GX_C_RELAX) != 0) { type <- 43; }
+    ga_reloc(cx, g, start + at, type, y, value);
+    $if (rd(g, GA_RELA) == 0) { gx_put_at(c, at, value, 4); }
+}
+# the modrm byte with the sib and displacement for the memory operand o
+$fn: gx_memory(ptr cx, ptr g, ptr c, ptr o, int64 regfield, ptr w, int64 wn) -> void {
+    $var: bool wide <- gx_wide(g);
+    $var: int64 base <- rd(o, GX_O_BASE);
+    $var: int64 bc <- rd(o, GX_O_BCLASS);
+    $var: int64 idx <- rd(o, GX_O_INDEX);
+    $var: int64 scale <- rd(o, GX_O_SCALE);
+    $var: int64 value <- rd(o, GX_O_VALUE);
+    $var: bool has_sym <- rdp(o, GX_O_SYM) as int64 != 0;
+    $var: int64 ss <- 0;
+    $if (!has_sym && (value < 0 - 2147483648 || value > 4294967295)) { ga_fail(cx, g, "a displacement is out of range", w, wn); }
+    $if (bc == GX_RIP || bc == GX_EIP) {
+        $if (!wide) { ga_fail(cx, g, "relative addressing needs 64 bit mode", w, wn); }
+        $if (idx >= 0) { ga_fail(cx, g, "a relative address takes no index", w, wn); }
+        gx_byte(c, (regfield <&s 3) | 5);
+        wr(c, GX_C_DISP_AT, rd(c, GX_C_LEN));
+        wrp(c, GX_C_DISP_OP, o);
+        wr(c, GX_C_SIZE, 1);
+        gx_byte(c, 0); gx_byte(c, 0); gx_byte(c, 0); gx_byte(c, 0);
+        $if (!has_sym) { gx_put_at(c, rd(c, GX_C_DISP_AT), value, 4); }
+        $ret;
+    }
+    $if (idx >= 0) {
+        $if (idx == 4 && rd(c, GX_C_VSIB) == 0) { ga_fail(cx, g, "this register cannot be an index", w, wn); }
+        $if (scale == 1) { ss <- 0; } $else $if (scale == 2) { ss <- 1; } $else $if (scale == 4) { ss <- 2; } $else $if (scale == 8) { ss <- 3; }
+        $else { ga_fail(cx, g, "a scale is 1, 2, 4 or 8", w, wn); }
+    }
+    $if (base < 0 && idx < 0) {
+        $if (wide) { gx_byte(c, (regfield <&s 3) | 4); gx_byte(c, 37); } $else { gx_byte(c, (regfield <&s 3) | 5); }
+        wr(c, GX_C_DISP_AT, rd(c, GX_C_LEN));
+        wrp(c, GX_C_DISP_OP, o);
+        wr(c, GX_C_SIZE, 2);
+        gx_byte(c, 0); gx_byte(c, 0); gx_byte(c, 0); gx_byte(c, 0);
+        $if (!has_sym) { gx_put_at(c, rd(c, GX_C_DISP_AT), value, 4); }
+        $ret;
+    }
+    $var: bool sib <- idx >= 0 || (base >= 0 && (base & 7) == 4);
+    $var: int64 mod <- 0;
+    $var: int64 sc <- rd(c, GX_C_SCALE);
+    $var: int64 v8 <- value;
+    $if (sc > 1) { $if (value == (value // sc) * sc) { v8 <- value // sc; } $else { v8 <- 100000; } }
+    $if (base < 0) { mod <- 0; }
+    $else $if (has_sym) { mod <- 2; }
+    $else $if (value == 0 && (base & 7) != 5) { mod <- 0; }
+    $else $if (v8 >= 0 - 128 && v8 <= 127) { mod <- 1; }
+    $else { mod <- 2; }
+    $var: int64 rmf <- 4;
+    $if (!sib) { rmf <- base & 7; }
+    gx_byte(c, (mod <&s 6) | (regfield <&s 3) | rmf);
+    $if (sib) {
+        $var: int64 ix <- 4;
+        $if (idx >= 0) { ix <- idx & 7; }
+        $var: int64 bs <- 5;
+        $if (base >= 0) { bs <- base & 7; }
+        gx_byte(c, (ss <&s 6) | (ix <&s 3) | bs);
+    }
+    $if (mod == 1) { gx_byte(c, v8); }
+    $if (mod == 2 || base < 0) {
+        wr(c, GX_C_DISP_AT, rd(c, GX_C_LEN));
+        wrp(c, GX_C_DISP_OP, o);
+        wr(c, GX_C_SIZE, 2);
+        gx_byte(c, 0); gx_byte(c, 0); gx_byte(c, 0); gx_byte(c, 0);
+        $if (!has_sym) { gx_put_at(c, rd(c, GX_C_DISP_AT), value, 4); }
+    }
+}
+# one immediate or branch distance
+$fn: gx_immediate(ptr cx, ptr g, ptr op, int64 code, bool wflag, int64 at, ptr w, int64 wn) -> void {
+    $var: int64 size <- gx_imm_size(code);
+    $var: ptr y <- rdp(op, GX_O_SYM);
+    $var: int64 value <- rd(op, GX_O_VALUE);
+    $var: bool wide <- gx_wide(g);
+    $if (code == 5 || code == 6) {
+        $if (y as int64 == 0) { ga_fail(cx, g, "a branch needs a label", w, wn); }
+        $if (code == 5) {
+            ga_put(cx, g, rd(y, GY_VALUE) + value - (at + 1), 1);
+            $ret;
+        }
+        $if (gx_local(g, op)) { ga_put(cx, g, rd(y, GY_VALUE) + value - (at + 4), 4); $ret; }
+        $var: int64 type <- gx_part_type(cx, g, rdp(op, GX_O_PART), 4, true);
+        $if (!wide && rdp(op, GX_O_PART) as int64 == 0) { type <- 2; }
+        ga_reloc(cx, g, at, type, y, value - 4);
+        $if (rd(g, GA_RELA) == 0) { ga_put(cx, g, value - 4, 4); } $else { ga_put(cx, g, 0, 4); }
+        $ret;
+    }
+    $if (y as int64 == 0) { ga_put(cx, g, value, size); $ret; }
+    $var: int64 plain <- 1;
+    $if (wide) {
+        $if (size == 1) { plain <- 14; } $else $if (size == 2) { plain <- 12; } $else $if (size == 4) { plain <- 10; $if (wflag) { plain <- 11; } } $else { plain <- 1; }
+    } $else {
+        $if (size == 1) { plain <- 22; } $else $if (size == 2) { plain <- 20; } $else $if (size == 8) { ga_fail(cx, g, "a 64 bit value needs 64 bit mode", w, wn); }
+    }
+    ga_reloc(cx, g, at, gx_part_type(cx, g, rdp(op, GX_O_PART), plain, false), y, value);
+    $if (rd(g, GA_RELA) == 0) { ga_put(cx, g, value, size); } $else { ga_put(cx, g, 0, size); }
+}
+$fn: gx_lookup(ptr cx, ptr g, ptr name, int64 n, ptr ops, int64 count) -> ptr {
+    $var: ptr found <- map_find(rdp(g, GA_TABLE), ga_intern(cx, g, name, n));
+    $if (found as int64 == 0) { $ret 0 as ptr; }
+    $var: ptr e <- rdp(found, 0);
+    $while (e as int64 != 0) {
+        $if (gx_matches(g, e, ops, count)) { $ret e; }
+        e <- rdp(e, GX_E_NEXT);
+    }
+    $ret 0 as ptr;
+}
+$fn: gx_prefix_byte(ptr w, int64 n) -> int64 {
+    $if (ga_is_fold(w, n, "lock")) { $ret 240; }
+    $if (ga_is_fold(w, n, "rep") || ga_is_fold(w, n, "repe") || ga_is_fold(w, n, "repz") || ga_is_fold(w, n, "xrelease")) { $ret 243; }
+    $if (ga_is_fold(w, n, "repne") || ga_is_fold(w, n, "repnz") || ga_is_fold(w, n, "bnd") || ga_is_fold(w, n, "xacquire")) { $ret 242; }
+    $if (ga_is_fold(w, n, "data16")) { $ret 102; }
+    $if (ga_is_fold(w, n, "addr32")) { $ret 103; }
+    $if (ga_is_fold(w, n, "notrack")) { $ret 62; }
+    $ret 0 - 1;
+}
+$fn: gx_size_of_suffix(ptr name, int64 c) -> int64 {
+    $if (byte_at(name, 0) == 102) {
+        $if (byte_at(name, 1) == 105) {
+            $if (c == 115) { $ret 2; } $if (c == 108) { $ret 4; } $ret 0;
+        }
+        $if (c == 115) { $ret 4; } $if (c == 108) { $ret 8; } $if (c == 116) { $ret 10; }
+        $ret 0;
+    }
+    $if (c == 98) { $ret 1; } $if (c == 119) { $ret 2; } $if (c == 108) { $ret 4; } $if (c == 113) { $ret 8; }
+    $ret 0;
+}
+$fn: gx_apply_size(ptr ops, int64 count, int64 size) -> void {
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $var: ptr o <- ops + i * GX_O_BYTES;
+        $if (gx_is_memory(o) && rd(o, GX_O_SIZE) == 0) { wr(o, GX_O_SIZE, size); }
+        i <- i + 1;
+    }
+}
+$fn: gx_swapped(ptr name, int64 n) -> ptr {
+    $if (ga_is(name, n, "fsub")) { $ret "fsubr"; } $if (ga_is(name, n, "fsubr")) { $ret "fsub"; }
+    $if (ga_is(name, n, "fsubp")) { $ret "fsubrp"; } $if (ga_is(name, n, "fsubrp")) { $ret "fsubp"; }
+    $if (ga_is(name, n, "fdiv")) { $ret "fdivr"; } $if (ga_is(name, n, "fdivr")) { $ret "fdiv"; }
+    $if (ga_is(name, n, "fdivp")) { $ret "fdivrp"; } $if (ga_is(name, n, "fdivrp")) { $ret "fdivp"; }
+    $ret 0 as ptr;
+}
+$fn: ga_x86(ptr cx, ptr g, ptr w, int64 wn, ptr s, int64 n) -> void {
+    gx_tables(cx, g);
+    $var: ptr pre <- alloc(cx, 16);
+    $var: int64 pre_len <- 0;
+    $loop {
+        $var: int64 p <- gx_prefix_byte(w, wn);
+        $if (p < 0) { $break; }
+        $if (n == 0) {
+            $var: int64 q <- 0;
+            $while (q < pre_len) { ga_put(cx, g, byte_at(pre, q), 1); q <- q + 1; }
+            ga_put(cx, g, p, 1);
+            $ret;
+        }
+        $if (pre_len >= 8) { ga_fail(cx, g, "too many prefixes", w, wn); }
+        byte_put(pre, pre_len, p);
+        pre_len <- pre_len + 1;
+        $var: int64 k <- 0;
+        $while (k < n && !ga_blank(byte_at(s, k))) { k <- k + 1; }
+        w <- s;
+        wn <- k;
+        $while (k < n && ga_blank(byte_at(s, k))) { k <- k + 1; }
+        s <- s + k;
+        n <- n - k;
+    }
+    $var: ptr name <- alloc(cx, wn + 8);
+    $var: int64 i <- 0;
+    $while (i < wn) { byte_put(name, i, ga_lower(byte_at(w, i))); i <- i + 1; }
+    $var: int64 nn <- wn;
+    $var: bool intel <- rd(g, GA_INTEL) != 0;
+    ga_split(cx, g, s, n);
+    $var: int64 count <- rd(g, GA_COUNT);
+    $if (count > 5) { ga_fail(cx, g, "too many operands", w, wn); }
+    $if (gv_try(cx, g, name, nn, w, wn)) { $ret; }
+    $var: ptr ops <- alloc(cx, 6 * GX_O_BYTES);
+    i <- 0;
+    $while (i < count) {
+        $var: int64 slot <- i;
+        $if (!intel && !ga_is(name, nn, "enter")) { slot <- count - 1 - i; }
+        $if (intel) { gx_intel(cx, g, ga_op(g, i), ga_op_len(g, i), ops + slot * GX_O_BYTES); }
+        $else { gx_att(cx, g, ga_op(g, i), ga_op_len(g, i), ops + slot * GX_O_BYTES); }
+        i <- i + 1;
+    }
+    $if (!intel && ((count == 0 && nn > 4 && byte_at(name, nn - 1) == 112) || (count == 2 && rd(ops, GX_O_KIND) == GX_REGISTER && rd(ops, GX_O_CLASS) == GX_STACK && rd(ops, GX_O_NUMBER) != 0))) {
+        $var: ptr sw <- gx_swapped(name, nn);
+        $if (sw as int64 != 0) { name <- sw; nn <- str_len(sw); }
+    }
+    # the string instructions with operands name the size by the register
+    $if (count == 2 && (ga_is(name, nn, "stos") || ga_is(name, nn, "lods") || ga_is(name, nn, "scas"))) {
+        $var: int64 r <- 0;
+        $var: int64 k <- 0;
+        $while (k < 2) {
+            $var: ptr o <- ops + k * GX_O_BYTES;
+            $if (rd(o, GX_O_KIND) == GX_REGISTER) { r <- rd(o, GX_O_CLASS); }
+            k <- k + 1;
+        }
+        $var: int64 sc <- 0;
+        $if (r == GX_C8) { sc <- 98; } $else $if (r == GX_C16) { sc <- 119; } $else $if (r == GX_C32) { sc <- 108; } $else $if (r == GX_C64) { sc <- 113; }
+        $if (sc == 0) { ga_fail(cx, g, "the size of the string instruction is not known", w, wn); }
+        byte_put(name, nn, sc);
+        nn <- nn + 1;
+        count <- 0;
+    }
+    $var: ptr e <- gx_lookup(cx, g, name, nn, ops, count);
+    $if (e as int64 == 0 && !intel) {
+        $var: int64 last <- byte_at(name, nn - 1);
+        $var: bool ext <- nn == 6 && (ga_starts(name, nn, "movz") || ga_starts(name, nn, "movs")) && (byte_at(name, 4) == 98 || byte_at(name, 4) == 119) && (byte_at(name, 5) == 119 || byte_at(name, 5) == 108 || byte_at(name, 5) == 113);
+        $if (ga_is(name, nn, "movslq")) {
+            gx_apply_size(ops, 1, 4);
+            e <- gx_lookup(cx, g, "movsxd", 6, ops, count);
+        } $else $if (ext) {
+            $var: int64 src <- 1;
+            $if (byte_at(name, 4) == 119) { src <- 2; }
+            gx_apply_size(ops, 1, src);
+            $if (byte_at(name, 3) == 122) { e <- gx_lookup(cx, g, "movzx", 5, ops, count); } $else { e <- gx_lookup(cx, g, "movsx", 5, ops, count); }
+        } $else $if (nn > 2) {
+            $var: int64 size <- gx_size_of_suffix(name, last);
+            $if (size != 0) {
+                gx_apply_size(ops, count, size);
+                e <- gx_lookup(cx, g, name, nn - 1, ops, count);
+                $if (e as int64 != 0) { nn <- nn - 1; }
+            }
+        }
+    }
+    $if (e as int64 == 0) { ga_fail(cx, g, "no form of this instruction fits the operands", w, wn + 0); }
+    gx_encode(cx, g, e, ops, count, pre, pre_len, w, wn);
+}

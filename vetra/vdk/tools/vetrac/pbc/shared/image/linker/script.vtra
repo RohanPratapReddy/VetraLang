@@ -496,6 +496,27 @@ $fn: ls_memory(ptr cx, ptr ln, ptr t) -> void {
 $fn: ls_run(ptr cx, ptr ln, ptr path) -> void {
     $var: ptr file <- read_file(cx, path);
     $if (file as int64 == 0) { ls_die("cannot read ", path); }
+    ls_run_text(cx, ln, file);
+}
+# the script of the target when none is given: one memory holding the program at the usual base address of the target, the code first,
+# then the constants, the data and the zeroed data, each section at the alignment its inputs ask for
+$fn: ls_default_script(ptr cx, ptr ln) -> ptr {
+    $var: ptr b <- buf_new(cx, 1024);
+    $var: int64 machine <- rd(ln, LL_MACHINE);
+    $var: ptr base <- "0x400000";
+    $if (machine == EM_RISCV_MACHINE) { base <- "0x10000"; }
+    $else $if (machine == EM_ARM_MACHINE) { base <- "0x10000"; }
+    $else $if (machine == EM_386_MACHINE) { base <- "0x8048000"; }
+    buf_str(cx, b, "ENTRY(_start)\nMEMORY { image : ORIGIN = ");
+    buf_str(cx, b, base);
+    buf_str(cx, b, ", LENGTH = 0x10000000 }\nSECTIONS {\n");
+    buf_str(cx, b, "  .text : ALIGN(4096) { *(.text .text.*) } > image\n");
+    buf_str(cx, b, "  .rodata : ALIGN(4096) { *(.rodata .rodata.* .srodata .srodata.*) } > image\n");
+    buf_str(cx, b, "  .data : ALIGN(4096) { *(.data .data.* .sdata .sdata.*) } > image\n");
+    buf_str(cx, b, "  .bss (NOLOAD) : ALIGN(4096) { *(.sbss .sbss.* .bss .bss.*) *(COMMON) } > image\n}\n");
+    $ret b;
+}
+$fn: ls_run_text(ptr cx, ptr ln, ptr file) -> void {
     $var: ptr t <- alloc(cx, LT_BYTES);
     wrp(t, LT_TEXT, buf_data(file));
     wr(t, LT_LENGTH, buf_len(file));
