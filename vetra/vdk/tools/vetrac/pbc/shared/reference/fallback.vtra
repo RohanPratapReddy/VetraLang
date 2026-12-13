@@ -1,0 +1,43 @@
+# [$sync]: [$all]
+$lang: 6;
+# The use of the tables as the last resort of a lowering: a back end that has no lowering of its own for an operation asks here for the row of the target. The table
+# file of the target is <folder>/<target>.vref and is mapped, not read (the system keeps the chunks that were used in its cache, and a lookup touches three of them).
+# A row that is not there is an error that names the operation and the target: the answer is never a guess. A row marked unverified is handed over together with its flag,
+# and the caller decides if it is allowed (the build refuses it unless the user asked for unverified rows).
+
+# the row of key in the table of target, 0 when there is none (and the reason, in plain words, has been written to the error output)
+$fn: ref_fallback_row(ptr folder, ptr target, ptr key) -> ptr {
+    $var: ptr path <- $sys_mmap(4096) as ptr;
+    $var: int64 fl <- str_len(folder);
+    $var: int64 tl <- str_len(target);
+    $if (fl + tl + 8 > 4096) { ref_err("tables: the name of the table is too long\n"); $ret 0 as ptr; }
+    mem_copy(path, folder, fl);
+    store_u8(path + fl, 47);
+    mem_copy(path + fl + 1, target, tl);
+    mem_copy(path + fl + 1 + tl, ".vref", 6);
+    $var: ptr mi <- $sys_mmap(16) as ptr;
+    $if (ref_map_file(path, mi, mi + 8) != 1) {
+        ref_err("tables: no table for the target "); ref_err(target); ref_err(" (cannot map "); ref_err(path); ref_err(")\n");
+        $ret 0 as ptr;
+    }
+    $var: ptr vl <- $sys_mmap(8) as ptr;
+    $var: ptr v <- ref_find(load_i64(mi) as ptr, key, str_len(key), vl);
+    $if (load_i64(vl) < 0) { ref_err("tables: the table of "); ref_err(target); ref_err(" is damaged\n"); $ret 0 as ptr; }
+    $if (v as int64 == 0) {
+        ref_err("tables: no lowering and no row for the operation "); ref_err(key); ref_err(" on the target "); ref_err(target); ref_err("\n");
+        $ret 0 as ptr;
+    }
+    $ret v;
+}
+
+# the verb: tables fallback <folder> <target> <key>: writes the form, the flags and the text of the row; 1 when there is none
+$fn: ref_fallback_cli(ptr folder, ptr target, ptr key) -> int64 {
+    $var: ptr v <- ref_fallback_row(folder, target, key);
+    $if (v as int64 == 0) { $ret 1; }
+    ref_out("form "); ref_out_num(ref_row_form(v)); ref_out(" flags "); ref_out_num(ref_row_flags(v));
+    $if ((ref_row_flags(v) / 1024) % 2 == 1) { ref_out(" (unverified)"); }
+    ref_out("\n");
+    ref_dump_text(ref_row_text(v), ref_row_text_length(v));
+    ref_out("\n");
+    $ret 0;
+}

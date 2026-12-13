@@ -18,7 +18,14 @@ $const: int64 NA_MAX_ARGS <- 64;
 $const: int64 NA_FIRST_LABEL <- 1000000;
 
 $fn: na_m(ptr n) -> ptr { $ret rd(n, NA_M) as ptr; }
-$fn: na_refuse(ptr n, ptr what) -> void { va_refuse(rd(n, NA_E) as ptr, what); }
+# step 5 of the order (common/routines.vtra): nothing can lower the operation, so the build stops and says which command it does not know
+$fn: na_refuse(ptr n, ptr what) -> void {
+    $var: ptr b <- buf_new(na_m(n), 192);
+    buf_str(na_m(n), b, "unknown vbf/dcvbf command: ");
+    buf_str(na_m(n), b, what);
+    buf_byte(na_m(n), b, 0);
+    va_refuse(rd(n, NA_E) as ptr, buf_data(b));
+}
 
 $fn: na_op(ptr n, int64 op, int64 d, int64 a, int64 b, int64 c, int64 w) -> void { ir_emit(na_m(n), 0 as ptr, op, d, a, b, c, w); }
 $fn: na_value(ptr n, int64 op, int64 a, int64 b, int64 c, int64 w) -> int64 { $ret ir_value(na_m(n), 0 as ptr, op, a, b, c, w); }
@@ -32,7 +39,11 @@ $fn: na_jump_not_zero(ptr n, int64 t, int64 l) -> void { na_op(n, IR_JUMP_NOT_ZE
 $fn: na_move(ptr n, int64 d, int64 a) -> void { na_op(n, IR_EXTEND, d, a, 0, 0, 8); }
 $fn: na_binary(ptr n, int64 op, int64 a, int64 b, int64 w) -> int64 { $ret na_value(n, IR_BINARY, a, b, op, w); }
 $fn: na_compare(ptr n, int64 cond, int64 a, int64 b, int64 w) -> int64 { $ret na_value(n, IR_COMPARE, a, b, cond, w); }
-$fn: na_float_compare(ptr n, int64 cond, int64 a, int64 b, int64 w) -> int64 { $ret na_value(n, IR_FLOAT_COMPARE, a, b, cond, w); }
+$fn: na_float_compare(ptr n, int64 cond, int64 a, int64 b, int64 w) -> int64 {
+    $var: int64 d <- ir_temp(na_m(n), 0 as ptr);
+    na_float_compare_to(n, d, cond, a, b, w);
+    $ret d;
+}
 
 # the width word of a machine type: bytes and signedness, and the float mark
 $fn: na_width(ptr n, int64 ty) -> int64 {
@@ -123,12 +134,12 @@ $fn: na_float_predicate(ptr n, int64 d, int64 op, int64 predicate, int64 a, int6
         p <- 1;
         $if (op == VO_NE) { p <- 14; } $else $if (op == VO_LT) { p <- 4; } $else $if (op == VO_LE) { p <- 5; } $else $if (op == VO_GT) { p <- 2; } $else $if (op == VO_GE) { p <- 3; }
     }
-    $if (p == 1) { na_op(n, IR_FLOAT_COMPARE, d, a, b, C_EQ, w); $ret; }
-    $if (p == 2) { na_op(n, IR_FLOAT_COMPARE, d, a, b, C_GT, w); $ret; }
-    $if (p == 3) { na_op(n, IR_FLOAT_COMPARE, d, a, b, C_GE, w); $ret; }
-    $if (p == 4) { na_op(n, IR_FLOAT_COMPARE, d, a, b, C_LT, w); $ret; }
-    $if (p == 5) { na_op(n, IR_FLOAT_COMPARE, d, a, b, C_LE, w); $ret; }
-    $if (p == 14) { na_op(n, IR_FLOAT_COMPARE, d, a, b, C_NE, w); $ret; }
+    $if (p == 1) { na_float_compare_to(n, d, C_EQ, a, b, w); $ret; }
+    $if (p == 2) { na_float_compare_to(n, d, C_GT, a, b, w); $ret; }
+    $if (p == 3) { na_float_compare_to(n, d, C_GE, a, b, w); $ret; }
+    $if (p == 4) { na_float_compare_to(n, d, C_LT, a, b, w); $ret; }
+    $if (p == 5) { na_float_compare_to(n, d, C_LE, a, b, w); $ret; }
+    $if (p == 14) { na_float_compare_to(n, d, C_NE, a, b, w); $ret; }
     $var: int64 one <- na_constant(n, 1);
     # 10 to 13, true when unordered: the opposite of the ordered comparison the other way round
     $if (p >= 10 && p <= 13) {
@@ -211,15 +222,99 @@ $fn: na_cast(ptr n, int64 d, int64 a, int64 ty, int64 imm) -> void {
     $var: int64 to <- na_width(n, ty);
     $if (to_float) { na_op(n, IR_FLOAT_CONVERT, d, a, from, 0, to); $ret; }
     $if (imm >= CAST_SAT) { na_saturate(n, d, a, from, ty); $ret; }
-    na_op(n, IR_FLOAT_CONVERT, d, a, from, 0, to | W_CHECK_OVERFLOW);
+    na_checked_convert(n, d, a, from, to);
 }
 
 # ---- atomics ----------------------------------------------------------------------------------------------------------------------------
+# An atomic operation that the core has no instruction for is done under a lock (the method of libatomic): the cell vx_atomic_lock holds 0 when free and 1 when taken, it is taken
+# with the 4 byte compare and exchange that every core of this back end has, and released with a 4 byte atomic store. This makes the operations atomic against each other, which
+# is all they are used for; a plain access of the same memory is not stopped by it. It serves the 8 byte operations of the 32 bit cores, every size on powerpc (the program keeps
+# its memory little endian, so a hardware atomic of the core would work on the wrong byte order; the lock does not care), and the four 16 byte operations of compl on every target.
+$fn: na_lock_take(ptr n) -> void {
+    wr(na_m(n), X_ROUTINE_LOCK, 1);
+    $var: int64 cell <- na_symbol(n, "vx_atomic_lock", 0);
+    $var: int64 zero <- na_constant(n, 0);
+    $var: int64 one <- na_constant(n, 1);
+    $var: int64 again <- na_label(n);
+    na_mark(n, again);
+    $var: int64 found <- na_value(n, IR_ATOMIC_EXCHANGE_IF, cell, zero, one, 4);
+    na_jump_not_zero(n, found, again);
+}
+$fn: na_lock_drop(ptr n) -> void {
+    $var: int64 cell <- na_symbol(n, "vx_atomic_lock", 0);
+    $var: int64 zero <- na_constant(n, 0);
+    na_op(n, IR_ATOMIC_STORE, 0, cell, zero, MO_SEQCST, 4);
+}
+# a value of size bytes at the address
+$fn: na_locked_read(ptr n, int64 address, int64 size) -> int64 {
+    $var: int64 v <- ir_temp(na_m(n), 0 as ptr);
+    na_load(n, v, address, size);
+    $ret v;
+}
+# the operations 1 to 5 of the atomic code (load, store, fetch and add, exchange, compare and exchange) on size bytes
+$fn: na_locked_atomic(ptr n, int64 d, int64 sub, int64 size) -> void {
+    na_warn_split(n, RT_CLASS_ATOMIC_WIDE, false);
+    $var: int64 address <- na_arg(n, 0);
+    na_lock_take(n);
+    $var: int64 old <- na_locked_read(n, address, size);
+    $if (sub == 2) { na_store(n, address, na_arg(n, 1), size); }
+    $if (sub == 3) { na_store(n, address, na_binary(n, B_ADD, old, na_arg(n, 1), size), size); }
+    $if (sub == 4) { na_store(n, address, na_arg(n, 1), size); }
+    $if (sub == 5) {
+        $var: int64 same <- na_compare(n, C_EQ, old, na_arg(n, 1), size);
+        $var: int64 keep <- na_label(n);
+        na_jump_zero(n, same, keep);
+        na_store(n, address, na_arg(n, 2), size);
+        na_mark(n, keep);
+    }
+    na_lock_drop(n);
+    $if (sub != 2) { na_move(n, d, old); }
+}
+# the four 16 byte operations of compl (the code 9 to 12): compare and exchange (result true when it exchanged), the same with the value found stored at a pointer, load to a pointer,
+# store. The address must be 16 byte aligned, as on x86_64, where the processor instruction needs it: otherwise the program traps.
+$fn: na_locked_wide(ptr n, int64 d, int64 sub) -> void {
+    na_warn_split(n, RT_CLASS_ATOMIC_WIDE, false);
+    $var: int64 address <- na_arg(n, 0);
+    $var: int64 low_bits <- na_binary(n, B_AND, address, na_constant(n, 15), 8);
+    $var: int64 aligned <- na_label(n);
+    na_jump_zero(n, low_bits, aligned);
+    na_op(n, IR_TRAP, 0, 0, 0, na_trap_kind(9), 0);
+    na_mark(n, aligned);
+    $var: int64 upper <- na_at(n, address, 8);
+    na_lock_take(n);
+    $var: int64 lo <- na_locked_read(n, address, 8);
+    $var: int64 hi <- na_locked_read(n, upper, 8);
+    $if (sub == 9 || sub == 10) {
+        $var: int64 same_lo <- na_compare(n, C_EQ, lo, na_arg(n, 1), 8);
+        $var: int64 same_hi <- na_compare(n, C_EQ, hi, na_arg(n, 2), 8);
+        $var: int64 same <- na_binary(n, B_AND, same_lo, same_hi, 8);
+        $var: int64 keep <- na_label(n);
+        na_jump_zero(n, same, keep);
+        na_store(n, address, na_arg(n, 3), 8);
+        na_store(n, upper, na_arg(n, 4), 8);
+        na_mark(n, keep);
+        na_move(n, d, same);
+    }
+    $if (sub == 12) {
+        na_store(n, address, na_arg(n, 1), 8);
+        na_store(n, upper, na_arg(n, 2), 8);
+    }
+    na_lock_drop(n);
+    $if (sub == 10) {
+        na_store(n, na_arg(n, 5), lo, 8);
+        na_store(n, na_at(n, na_arg(n, 5), 8), hi, 8);
+    }
+    $if (sub == 11) {
+        na_store(n, na_arg(n, 1), lo, 8);
+        na_store(n, na_at(n, na_arg(n, 1), 8), hi, 8);
+    }
+}
 $fn: na_atomic(ptr n, int64 d, int64 ty, int64 sub) -> void {
     $var: int64 w <- 4;
     $if (ty == T_U64) { w <- 8; }
-    $if (na_small(n) && w == 8 && sub >= 1 && sub <= 5) { na_refuse(n, "an atomic operation on 8 bytes, which a 32 bit core does not have"); }
-    $if (na_big_endian(n) && sub >= 1 && sub <= 5) { na_refuse(n, "an atomic operation on powerpc, whose memory the program keeps little endian"); }
+    $if (sub >= 9 && sub <= 12) { na_locked_wide(n, d, sub); $ret; }
+    $var: bool by_lock <- sub >= 1 && sub <= 5 && (na_forced(n, RT_CLASS_ATOMIC_WIDE) || na_big_endian(n) || (na_small(n) && w == 8));
+    $if (by_lock) { na_locked_atomic(n, d, sub, w); $ret; }
     $if (sub == 1) { na_op(n, IR_ATOMIC_LOAD, d, na_arg(n, 0), 0, MO_SEQCST, w); $ret; }
     $if (sub == 2) { na_op(n, IR_ATOMIC_STORE, 0, na_arg(n, 0), na_arg(n, 1), MO_SEQCST, w); $ret; }
     $if (sub == 3) { na_op(n, IR_ATOMIC_ADD, d, na_arg(n, 0), na_arg(n, 1), MO_SEQCST, w); $ret; }
@@ -236,12 +331,9 @@ $fn: na_atomic(ptr n, int64 d, int64 ty, int64 sub) -> void {
     }
     $if (sub == 5) { na_op(n, IR_ATOMIC_EXCHANGE_IF, d, na_arg(n, 0), na_arg(n, 1), na_arg(n, 2), w); $ret; }
     $if (sub == 6) { na_op(n, IR_FENCE, 0, 0, 0, MO_SEQCST, 0); $ret; }
-    $if (sub == 7) {
-        $if (na_small(n)) { na_refuse(n, "reading the time counter on riscv32 or powerpc firmware"); }
-        na_op(n, IR_TIMESTAMP, d, 0, 0, 0, 8); $ret;
-    }
+    $if (sub == 7) { na_op(n, IR_TIMESTAMP, d, 0, 0, 0, 8); $ret; }
     $if (sub == 8) { $ret; }
-    na_refuse(n, "a 16 byte atomic operation");
+    na_refuse(n, "an atomic operation with this code");
 }
 
 # ---- system calls -----------------------------------------------------------------------------------------------------------------------
@@ -307,13 +399,12 @@ $fn: na_instruction(ptr n, ptr r) -> void {
     $if (op == VO_LDLOC) { na_load(n, d, na_slot(n, imm), 8); $ret; }
     $if (op == VO_STLOC) { na_store(n, na_slot(n, imm), a, 8); $ret; }
     $if (op == VO_LEASLOT) { na_op(n, IR_LOCAL, d, 8 * (imm + b), 0, 0, 8); $ret; }
-    $if (na_small(n) && (ty_is_float(ty) || (op == VO_CAST && ty_is_float(ty_mach(cx, imm & (CAST_SAT - 1)))) || op == VO_FSQRT)) {
-        na_refuse(n, "floating point, which riscv32 and powerpc firmware does not have");
-    }
+    # a float operation on a back end that has no float unit goes on into the intermediate form: the back end takes it through the order (common/routines.vtra) and stops with
+    # the error of step 5 when no row of its table can do it
     $if (ty_is_float(ty)) {
         $if (op >= VO_ADD && op <= VO_MUL) { na_op(n, IR_FLOAT_BINARY, d, a, b, na_integer_op(n, op), na_width(n, ty)); $ret; }
         $if (op == VO_DIV) { na_op(n, IR_FLOAT_BINARY, d, a, b, B_DIVIDE, na_width(n, ty)); $ret; }
-        $if (op == VO_NEG) { na_op(n, IR_FLOAT_NEGATE, d, a, 0, 0, na_width(n, ty)); $ret; }
+        $if (op == VO_NEG) { na_float_negate_to(n, d, a, na_width(n, ty)); $ret; }
         $if (op >= VO_EQ && op <= VO_GE) { na_float_predicate(n, d, op, imm, a, b, na_width(n, ty)); $ret; }
     }
     $if (op == VO_CAST) { na_cast(n, d, a, ty, imm); $ret; }

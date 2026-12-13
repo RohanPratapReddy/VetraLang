@@ -114,7 +114,7 @@ units.
   HChaCha20, XChaCha20-Poly1305, HKDF and X25519 published answers, the three certificate files of document 20 (identifiers, signatures,
   flipped bytes), one and two level chains with revocation, expiry, scope and constraint refusals, and accepted and refused trust files.
 - `vetrac/ec` compiles and `engine_controls_smoke_test` returns true (two shifts were written `<<`, which is not the shift operator).
-  `vetrac/seed/v001.vtra`, which imports it, was not compiled.
+  `vetrac/pbc/compile/seed/V1bs/container.vtra`, which imports it, was not compiled.
 - Not covered by known answers: negative vector 11 of document 9, the revocation list and certificate negative vectors of document 20 as
   bytes (the same cases are tested with lists built in the tests).
 - Not compiled: `vcmd/build_compl.sh`.

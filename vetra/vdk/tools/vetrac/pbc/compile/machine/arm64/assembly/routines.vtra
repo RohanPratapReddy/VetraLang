@@ -1,0 +1,100 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: the arm64 back end: the routines of an instruction it has no direct lowering for (common/routines.vtra)
+# the table step: floating point, from the rows of shared/reference for arm64 (the registers d0, d1, d2 and s0, s1, s2 for a, b and t; a result that is an integer goes through x9)
+
+# the instruction from its row: the operands go to d0 and d1 (s0 and s1 for a single), the scratch is d2, a result that is a float is d0 and one that is an integer is x9. Floating point
+# arithmetic, square root, negate, comparisons and the conversions (arm_table_convert).
+$fn: arm_table_step(ptr cx, ptr af, ptr i) -> bool {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 w <- rd(i, IR_W);
+    $if (op == IR_FLOAT_CONVERT) { $ret arm_table_convert(cx, af, i); }
+    $if (op != IR_SQRT && op != IR_FLOAT_BINARY && op != IR_FLOAT_COMPARE && op != IR_FLOAT_NEGATE) { $ret false; }
+    $if (wide_width(w)) { $ret false; }
+    $var: ptr row <- rt_row(cx, "arm64", rt_float_key(i));
+    $if (row as int64 == 0) { $ret false; }
+    rt_warn(cx, i, RT_KIND_TABLE, "arm64");
+    $var: int64 n <- size_of_width(w);
+    arm_float_get(cx, af, rd(i, IR_A), n, "0");
+    $var: ptr map <- rt_map(cx);
+    $var: ptr zero <- "d0";
+    $var: ptr one <- "d1";
+    $var: ptr two <- "d2";
+    $if (n == 4) { zero <- "s0"; one <- "s1"; two <- "s2"; }
+    wr(map, 32, zero as int64);
+    wr(map, 96, two as int64);
+    $if (op == IR_FLOAT_BINARY || op == IR_FLOAT_COMPARE) {
+        arm_float_get(cx, af, rd(i, IR_B), n, "1");
+        wr(map, 64, one as int64);
+    }
+    $if (op == IR_FLOAT_COMPARE) {
+        wr(map, 0, "x9" as int64);
+        wr(map, 24, "w9" as int64);
+        rt_expand(cx, row, map);
+        arm_put(cx, af, "x9", rd(i, IR_D));
+    } $else {
+        wr(map, 0, zero as int64);
+        rt_expand(cx, row, map);
+        arm_float_put(cx, af, n, rd(i, IR_D));
+    }
+    $ret true;
+}
+
+# a conversion between a float and an integer, or between two floats, taken from its row. The row is the processor's instruction, which saturates; the layer that makes the intermediate
+# form has made the check first (from_vbf/routines.vtra), so a conversion with the check flag still set is not taken from the table.
+$fn: arm_table_convert(ptr cx, ptr af, ptr i) -> bool {
+    $var: int64 from <- rd(i, IR_B);
+    $var: int64 to <- rd(i, IR_W);
+    $if ((to & W_CHECK_OVERFLOW) != 0 || wide_width(from) || wide_width(to)) { $ret false; }
+    $var: ptr key <- rt_convert_key(cx, i);
+    $if (key as int64 == 0) { $ret false; }
+    $var: ptr row <- rt_row(cx, "arm64", key);
+    $if (row as int64 == 0) { $ret false; }
+    rt_warn(cx, i, RT_KIND_TABLE, "arm64");
+    $var: ptr map <- rt_map(cx);
+    $var: int64 nfrom <- size_of_width(from);
+    $var: int64 nto <- size_of_width(to);
+    $var: ptr source <- "d0";
+    $if (nfrom == 4) { source <- "s0"; }
+    $var: ptr result <- "d0";
+    $if (nto == 4) { result <- "s0"; }
+    $if (float_width(from)) {
+        arm_float_get(cx, af, rd(i, IR_A), nfrom, "0");
+        wr(map, 32, source as int64);
+    } $else {
+        arm_get(cx, af, rd(i, IR_A), "x9");
+        wr(map, 32, "x9" as int64);
+        wr(map, 56, "w9" as int64);
+    }
+    $if (float_width(to)) {
+        wr(map, 0, result as int64);
+        rt_expand(cx, row, map);
+        arm_float_put(cx, af, nto, rd(i, IR_D));
+    } $else {
+        wr(map, 0, "x9" as int64);
+        wr(map, 24, "w9" as int64);
+        rt_expand(cx, row, map);
+        $if (nto == 4 && signed_width(to)) { out_line(cx, "    sxtw x9, w9"); }
+        arm_put(cx, af, "x9", rd(i, IR_D));
+    }
+    $ret true;
+}
+
+# what arm64 does with an instruction it has no direct lowering for: split it, take it from the table, or stop (common/routines.vtra)
+$fn: arm_resolve(ptr cx, ptr af, ptr i) -> void {
+    rt_enter(cx, i, "arm64");
+    $var: ptr pieces <- rt_pieces(cx);
+    $var: int64 n <- rt_split(cx, i, pieces);
+    $if (n > 0) {
+        rt_warn(cx, i, rt_split_kind(pieces, n), "arm64");
+        $var: int64 k <- 0;
+        $while (k < n) { arm_instruction(cx, af, pieces + k * IR_BYTES); k <- k + 1; }
+        rt_leave(cx);
+        $ret;
+    }
+    $if (arm_table_step(cx, af, i)) {
+        rt_leave(cx);
+        $ret;
+    }
+    rt_fail(cx, i, "arm64");
+}

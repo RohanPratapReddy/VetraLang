@@ -22,10 +22,10 @@ Vetra uses **64-bit portable VBF (VIR bytecode)** as the canonical boundary betw
 
 What a target cannot do is an error that names it:
 
-- `riscv32` and `powerpc` build firmware: no floating point and no system calls. `powerpc` also has no atomic operations here, because the program keeps its memory little endian.
-- 16 byte atomic operations are not lowered: `compl` leaves the code section out of a container that holds one, so the lowering refuses it.
-- 8 byte atomic operations are refused on `riscv32` and `powerpc`; reading the time counter is refused there too and works on the 64 bit targets.
-- SIMD gather, scatter and masked load or store in block form are refused.
+- `riscv32` and `powerpc` build firmware: no system calls. Floating point there needs a float unit named by the chip (`riscv32`), or the integer-only functions of `library/core/soft_float.vtra` called by the program (see [pbc-routines.md](pbc-routines.md), "Floating point on a core with no float unit"); a float operation with neither ends in `unknown vbf/dcvbf command`.
+- Atomic operations that the core has no instruction for are done under a lock (the cell `vx_atomic_lock`): the 16 byte operations of `compl` on every target, the 8 byte ones on `riscv32` and `powerpc`, every size on `powerpc` (its memory is kept little endian). They are atomic against each other only.
+- Reading the time counter is taken from the reference table on `riscv32` and `powerpc`.
+- SIMD gather, scatter and masked load or store in block form are split into one access for each lane (written in the layer that makes the intermediate form; the front ends in this tree do not deliver them to this layer, so this is not run).
 - GPU operations need a GPU target.
 - An unknown chip name is refused. A chip whose memory sizes depend on the board needs a description of your own that takes it as its base:
 

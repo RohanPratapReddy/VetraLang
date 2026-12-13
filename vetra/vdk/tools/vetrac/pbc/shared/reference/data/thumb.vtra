@@ -1,0 +1,85 @@
+# [$sync]: [$all]
+$lang: 6;
+# Thumb-2 (ARMv7-M and ARMv8-M main: Cortex-M3, M4, M7, M33 and the cores of the same family). Unified syntax, 32 bit registers r0 to r12, hard float with the
+# single precision unit (M4 and up); the rows that need the double precision unit (M7, some M33) carry the optional flag. A conditional result is made with an
+# "ite" block: a flag-setting move would destroy the flags the comparison just made. ARMv6-M (Cortex-M0) has no divide, no "mls" and no 32 bit encodings: it is
+# not covered by this table.
+
+$fn: ref_data_thumb(ptr b) -> void {
+    ref_row_asm(b, "op/mov/32", 1, 0, "mov {d}, {a}");
+    ref_row_asm(b, "op/add/32", 2, 0, "add {d}, {a}, {b}");
+    ref_row_asm(b, "op/sub/32", 2, 0, "sub {d}, {a}, {b}");
+    ref_row_asm(b, "op/mul/32", 2, 0, "mul {d}, {a}, {b}");
+    ref_row_asm(b, "op/and/32", 2, 0, "and {d}, {a}, {b}");
+    ref_row_asm(b, "op/or/32", 2, 0, "orr {d}, {a}, {b}");
+    ref_row_asm(b, "op/xor/32", 2, 0, "eor {d}, {a}, {b}");
+    ref_row_asm(b, "op/shl/32", 2, 0, "lsl {d}, {a}, {b}");
+    ref_row_asm(b, "op/shru/32", 2, 0, "lsr {d}, {a}, {b}");
+    ref_row_asm(b, "op/shrs/32", 2, 0, "asr {d}, {a}, {b}");
+    ref_row_asm(b, "op/neg/32", 1, 0, "rsb {d}, {a}, #0");
+    ref_row_asm(b, "op/not/32", 1, 0, "mvn {d}, {a}");
+    ref_row_asm(b, "op/divs/32", 2, 0, "sdiv {d}, {a}, {b}");
+    ref_row_asm(b, "op/divu/32", 2, 0, "udiv {d}, {a}, {b}");
+    ref_row_asm(b, "op/rems/32", 2, 0, "sdiv {t}, {a}, {b}\nmls {d}, {t}, {b}, {a}");
+    ref_row_asm(b, "op/remu/32", 2, 0, "udiv {t}, {a}, {b}\nmls {d}, {t}, {b}, {a}");
+    ref_row_asm(b, "op/eq/32", 2, 2, "cmp {a}, {b}\nite eq\nmoveq {d}, #1\nmovne {d}, #0");
+    ref_row_asm(b, "op/ne/32", 2, 2, "cmp {a}, {b}\nite ne\nmovne {d}, #1\nmoveq {d}, #0");
+    ref_row_asm(b, "op/lts/32", 2, 2, "cmp {a}, {b}\nite lt\nmovlt {d}, #1\nmovge {d}, #0");
+    ref_row_asm(b, "op/les/32", 2, 2, "cmp {a}, {b}\nite le\nmovle {d}, #1\nmovgt {d}, #0");
+    ref_row_asm(b, "op/gts/32", 2, 2, "cmp {a}, {b}\nite gt\nmovgt {d}, #1\nmovle {d}, #0");
+    ref_row_asm(b, "op/ges/32", 2, 2, "cmp {a}, {b}\nite ge\nmovge {d}, #1\nmovlt {d}, #0");
+    ref_row_asm(b, "op/ltu/32", 2, 2, "cmp {a}, {b}\nite lo\nmovlo {d}, #1\nmovhs {d}, #0");
+    ref_row_asm(b, "op/leu/32", 2, 2, "cmp {a}, {b}\nite ls\nmovls {d}, #1\nmovhi {d}, #0");
+    ref_row_asm(b, "op/gtu/32", 2, 2, "cmp {a}, {b}\nite hi\nmovhi {d}, #1\nmovls {d}, #0");
+    ref_row_asm(b, "op/geu/32", 2, 2, "cmp {a}, {b}\nite hs\nmovhs {d}, #1\nmovlo {d}, #0");
+    ref_row_asm(b, "op/ld/u32", 1, 8, "ldr {d}, {m}");
+    ref_row_asm(b, "op/ld/u16", 1, 8, "ldrh {d}, {m}");
+    ref_row_asm(b, "op/ld/s16", 1, 8, "ldrsh {d}, {m}");
+    ref_row_asm(b, "op/ld/u8", 1, 8, "ldrb {d}, {m}");
+    ref_row_asm(b, "op/ld/s8", 1, 8, "ldrsb {d}, {m}");
+    ref_row_asm(b, "op/st/32", 1, 8, "str {a}, {m}");
+    ref_row_asm(b, "op/st/16", 1, 8, "strh {a}, {m}");
+    ref_row_asm(b, "op/st/8", 1, 8, "strb {a}, {m}");
+    ref_row_asm(b, "op/sext/16", 1, 0, "sxth {d}, {a}");
+    ref_row_asm(b, "op/sext/8", 1, 0, "sxtb {d}, {a}");
+    ref_row_asm(b, "op/zext/16", 1, 0, "uxth {d}, {a}");
+    ref_row_asm(b, "op/zext/8", 1, 0, "uxtb {d}, {a}");
+    ref_row_asm(b, "op/jmp", 0, 0, "b {l}");
+    ref_row_asm(b, "op/brz/32", 1, 2, "cmp {a}, #0\nbeq {l}");
+    ref_row_asm(b, "op/brnz/32", 1, 2, "cmp {a}, #0\nbne {l}");
+    ref_row_asm(b, "op/call", 0, 16, "bl {f}");
+    ref_row_asm(b, "op/calli", 1, 16, "blx {a}");
+    ref_row_asm(b, "op/ret", 0, 0, "bx lr");
+    ref_row_asm(b, "op/trap", 0, 16, "udf #0");
+    ref_row_asm(b, "op/syscall", 0, 16, "svc #0");
+    ref_row_asm(b, "op/fadd/f64", 2, 8448, "vadd.f64 {d}, {a}, {b}");
+    ref_row_asm(b, "op/fsub/f64", 2, 8448, "vsub.f64 {d}, {a}, {b}");
+    ref_row_asm(b, "op/fmul/f64", 2, 8448, "vmul.f64 {d}, {a}, {b}");
+    ref_row_asm(b, "op/fdiv/f64", 2, 8448, "vdiv.f64 {d}, {a}, {b}");
+    ref_row_asm(b, "op/fsqrt/f64", 1, 8448, "vsqrt.f64 {d}, {a}");
+    ref_row_asm(b, "op/fadd/f32", 2, 256, "vadd.f32 {d}, {a}, {b}");
+    ref_row_asm(b, "op/fsub/f32", 2, 256, "vsub.f32 {d}, {a}, {b}");
+    ref_row_asm(b, "op/fmul/f32", 2, 256, "vmul.f32 {d}, {a}, {b}");
+    ref_row_asm(b, "op/fdiv/f32", 2, 256, "vdiv.f32 {d}, {a}, {b}");
+    ref_row_asm(b, "op/fsqrt/f32", 1, 256, "vsqrt.f32 {d}, {a}");
+    ref_row_asm(b, "op/feq/f64", 2, 8450, "vcmp.f64 {a}, {b}\nvmrs APSR_nzcv, fpscr\nite eq\nmoveq {d}, #1\nmovne {d}, #0");
+    ref_row_asm(b, "op/fne/f64", 2, 8450, "vcmp.f64 {a}, {b}\nvmrs APSR_nzcv, fpscr\nite ne\nmovne {d}, #1\nmoveq {d}, #0");
+    ref_row_asm(b, "op/flt/f64", 2, 8450, "vcmp.f64 {a}, {b}\nvmrs APSR_nzcv, fpscr\nite mi\nmovmi {d}, #1\nmovpl {d}, #0");
+    ref_row_asm(b, "op/fle/f64", 2, 8450, "vcmp.f64 {a}, {b}\nvmrs APSR_nzcv, fpscr\nite ls\nmovls {d}, #1\nmovhi {d}, #0");
+    ref_row_asm(b, "op/fgt/f64", 2, 8450, "vcmp.f64 {a}, {b}\nvmrs APSR_nzcv, fpscr\nite gt\nmovgt {d}, #1\nmovle {d}, #0");
+    ref_row_asm(b, "op/fge/f64", 2, 8450, "vcmp.f64 {a}, {b}\nvmrs APSR_nzcv, fpscr\nite ge\nmovge {d}, #1\nmovlt {d}, #0");
+    ref_row_asm(b, "op/feq/f32", 2, 258, "vcmp.f32 {a}, {b}\nvmrs APSR_nzcv, fpscr\nite eq\nmoveq {d}, #1\nmovne {d}, #0");
+    ref_row_asm(b, "op/fne/f32", 2, 258, "vcmp.f32 {a}, {b}\nvmrs APSR_nzcv, fpscr\nite ne\nmovne {d}, #1\nmoveq {d}, #0");
+    ref_row_asm(b, "op/flt/f32", 2, 258, "vcmp.f32 {a}, {b}\nvmrs APSR_nzcv, fpscr\nite mi\nmovmi {d}, #1\nmovpl {d}, #0");
+    ref_row_asm(b, "op/fle/f32", 2, 258, "vcmp.f32 {a}, {b}\nvmrs APSR_nzcv, fpscr\nite ls\nmovls {d}, #1\nmovhi {d}, #0");
+    ref_row_asm(b, "op/fgt/f32", 2, 258, "vcmp.f32 {a}, {b}\nvmrs APSR_nzcv, fpscr\nite gt\nmovgt {d}, #1\nmovle {d}, #0");
+    ref_row_asm(b, "op/fge/f32", 2, 258, "vcmp.f32 {a}, {b}\nvmrs APSR_nzcv, fpscr\nite ge\nmovge {d}, #1\nmovlt {d}, #0");
+    ref_row_asm(b, "op/cvt/i32_f64", 1, 256 + 4096, "vmov {t}, {a}\nvcvt.f64.s32 {d}, {t}");
+    ref_row_asm(b, "op/cvt/i32_f32", 1, 256 + 4096, "vmov {t}, {a}\nvcvt.f32.s32 {d}, {t}");
+    ref_row_asm(b, "op/cvt/f64_i32", 1, 256 + 4096, "vcvt.s32.f64 {t}, {a}\nvmov {d}, {t}");
+    ref_row_asm(b, "op/cvt/f32_i32", 1, 256 + 4096, "vcvt.s32.f32 {t}, {a}\nvmov {d}, {t}");
+    ref_row_asm(b, "op/cvt/f32_f64", 1, 8448, "vcvt.f64.f32 {d}, {a}");
+    ref_row_asm(b, "op/cvt/f64_f32", 1, 8448, "vcvt.f32.f64 {d}, {a}");
+    ref_row_fact(b, "abi/syscall/thumb_none", "none: a microcontroller has no kernel; a supervisor call is svc #0 and its number is the byte of the instruction or r0, by the system running on it");
+    ref_row_fact(b, "abi/call/aapcs_thumb", "integer arguments: r0 to r3, then the stack; 64 bit values in an even register pair; hard float: s0 to s15 or d0 to d7; result: r0 (r0 and r1 for 64 bits), s0 or d0; kept by the callee: r4 to r11, sp, d8 to d15; link register: lr; stack 8 byte aligned");
+}

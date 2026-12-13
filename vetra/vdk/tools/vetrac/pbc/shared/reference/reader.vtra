@@ -1,0 +1,133 @@
+# [$sync]: [$all]
+$lang: 6;
+# Reading a reference table that is mapped (or held) at img of len bytes. Nothing is copied and nothing is allocated: a lookup reads the header, one page of
+# the index, one entry and one value.
+
+# 0 when the image is a table this reader understands and every area lies inside it; else the number of the first check that failed
+$fn: ref_open(ptr img, int64 len) -> int64 {
+    $if (len < REF_HEADER_SIZE) { $ret 1; }
+    $if (load_u8(img) != 0x89 || load_u8(img + 1) != 0x56 || load_u8(img + 2) != 0x52 || load_u8(img + 3) != 0x54 || load_u8(img + 4) != 0x0D || load_u8(img + 5) != 0x0A || load_u8(img + 6) != 0x1A || load_u8(img + 7) != 0x0A) { $ret 2; }
+    $if (ref_get(img + REF_H_MAJOR, 2) != 1) { $ret 3; }
+    $if (ref_get(img + REF_H_SIZE, 2) != REF_HEADER_SIZE || ref_get(img + REF_H_FLAGS, 2) != 0) { $ret 4; }
+    $var: int64 chunk <- ref_get(img + REF_H_CHUNK, 4);
+    $var: int64 pages <- ref_get(img + REF_H_PAGES, 4);
+    $if (chunk < 256 || chunk > 1048576 || (chunk & (chunk - 1)) != 0) { $ret 5; }
+    $if (pages < 1 || (pages & (pages - 1)) != 0) { $ret 5; }
+    $var: int64 index <- ref_get(img + REF_H_INDEX, 8);
+    $var: int64 ebase <- ref_get(img + REF_H_ENTRY_BASE, 8);
+    $var: int64 vbase <- ref_get(img + REF_H_VALUE_BASE, 8);
+    $var: int64 size <- ref_get(img + REF_H_FILE_SIZE, 8);
+    $if (size != len) { $ret 6; }
+    $if (index < REF_HEADER_SIZE || index + pages * chunk != ebase || ebase > vbase || vbase > size) { $ret 6; }
+    $ret 0;
+}
+
+$fn: ref_entry_count(ptr img) -> int64 { $ret ref_get(img + REF_H_ENTRIES, 4); }
+$fn: ref_alias_count(ptr img) -> int64 { $ret ref_get(img + REF_H_ALIASES, 4); }
+
+# the value of the key at key of klen bytes: its address, with the length in the int64 at out_len; absent: 0 and a length of 0; a damaged table: 0 and a length of -1.
+# An alias answers with the value of the entry it names.
+$fn: ref_find(ptr img, ptr key, int64 klen, ptr out_len) -> ptr {
+    store_i64(out_len, 0);
+    $var: int64 chunk <- ref_get(img + REF_H_CHUNK, 4);
+    $var: int64 pages <- ref_get(img + REF_H_PAGES, 4);
+    $var: int64 index <- ref_get(img + REF_H_INDEX, 8);
+    $var: int64 ebase <- ref_get(img + REF_H_ENTRY_BASE, 8);
+    $var: int64 vbase <- ref_get(img + REF_H_VALUE_BASE, 8);
+    $var: int64 size <- ref_get(img + REF_H_FILE_SIZE, 8);
+    $var: int64 slots <- chunk // REF_SLOT_SIZE;
+    $var: int64 depth <- 0;
+    $loop {
+        $if (klen < 1 || klen > REF_KEY_MAX) { $ret 0 as ptr; }
+        $var: int64 h <- ref_hash(key, klen);
+        $var: int64 page <- ((h >&s 32) & 0x7fffffff) & (pages - 1);
+        $var: ptr base <- img + index + page * chunk;
+        $var: int64 s <- (h & 0xffffffff) % slots;
+        $var: int64 tried <- 0;
+        $var: int64 found <- 0;
+        $while (tried < slots) {
+            $var: ptr slot <- base + s * REF_SLOT_SIZE;
+            $var: int64 sh <- ref_get(slot, 4);
+            $if (sh == 0) { $break; }
+            $if (sh == (h & 0xffffffff)) {
+                $var: int64 eo <- ref_get(slot + 4, 4);
+                $if (ebase + eo + REF_ENTRY_HEAD > vbase) { store_i64(out_len, 0 - 1); $ret 0 as ptr; }
+                $var: ptr en <- img + ebase + eo;
+                $var: int64 kl <- ref_get(en, 2);
+                $if (ebase + eo + REF_ENTRY_HEAD + kl > vbase) { store_i64(out_len, 0 - 1); $ret 0 as ptr; }
+                $if (kl == klen && mem_eq(en + REF_ENTRY_HEAD, key, klen)) {
+                    $var: int64 kind <- load_u8(en + 2);
+                    $var: int64 vo <- ref_get(en + 4, 4);
+                    $var: int64 vl <- ref_get(en + 8, 4);
+                    $if (vbase + vo + vl > size) { store_i64(out_len, 0 - 1); $ret 0 as ptr; }
+                    $if (kind == REF_KIND_VALUE) { store_i64(out_len, vl); $ret img + vbase + vo; }
+                    $if (kind != REF_KIND_ALIAS) { store_i64(out_len, 0 - 1); $ret 0 as ptr; }
+                    key <- img + vbase + vo;
+                    klen <- vl;
+                    found <- 1;
+                    $break;
+                }
+            }
+            s <- s + 1;
+            $if (s == slots) { s <- 0; }
+            tried <- tried + 1;
+        }
+        $if (found == 0) { $ret 0 as ptr; }
+        depth <- depth + 1;
+        $if (depth > REF_ALIAS_DEPTH) { store_i64(out_len, 0 - 1); $ret 0 as ptr; }
+    }
+    $ret 0 as ptr;
+}
+
+# a lowering row: the pieces of the value that the writers of rows make
+$fn: ref_row_form(ptr v) -> int64 { $ret load_u8(v); }
+$fn: ref_row_operands(ptr v) -> int64 { $ret load_u8(v + 1); }
+$fn: ref_row_flags(ptr v) -> int64 { $ret ref_get(v + 2, 2); }
+$fn: ref_row_text_length(ptr v) -> int64 { $ret ref_get(v + 4, 2); }
+$fn: ref_row_text(ptr v) -> ptr { $ret v + REF_VALUE_HEAD; }
+
+# the file at path mapped read-only (the pages come in when they are touched); 0 when it cannot be opened, is empty or is not a table. The address and the size
+# are written to the two int64 at out_img and out_len. The system calls are those of Linux on x86-64 (open 2, lseek 8, mmap 9, close 3).
+$fn: ref_map_file(ptr path, ptr out_img, ptr out_len) -> int64 {
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) { $ret 0; }
+    $var: int64 size <- $sys_call(8, fd, 0, 2);
+    $if (size < REF_HEADER_SIZE) { $sys_close(fd); $ret 0; }
+    $var: int64 addr <- $sys_call(9, 0, size, 1, 2, fd, 0);
+    $sys_close(fd);
+    $if (addr < 0 && addr > 0 - 4096) { $ret 0; }
+    $if (ref_open(addr as ptr, size) != 0) { $ret 0; }
+    store_i64(out_img, addr);
+    store_i64(out_len, size);
+    $ret 1;
+}
+
+# walking every entry in the order they were added: a cursor of two int64 (the offset in the entries, the number read so far), zeroed at the start.
+# The entry is returned (0 at the end); its parts are read with the functions below.
+$fn: ref_scan_next(ptr img, ptr cursor) -> ptr {
+    $var: int64 chunk <- ref_get(img + REF_H_CHUNK, 4);
+    $var: int64 ebase <- ref_get(img + REF_H_ENTRY_BASE, 8);
+    $var: int64 n <- load_i64(cursor + 8);
+    $if (n >= ref_get(img + REF_H_ENTRIES, 4)) { $ret 0 as ptr; }
+    $var: int64 pos <- load_i64(cursor);
+    $var: ptr en <- img + ebase + pos;
+    $var: int64 kl <- ref_get(en, 2);
+    $if (kl == 0) {
+        # the rest of the chunk was left empty: the entry starts at the next chunk
+        pos <- ref_up(pos, chunk);
+        en <- img + ebase + pos;
+        kl <- ref_get(en, 2);
+    }
+    $if (kl == 0) { $ret 0 as ptr; }
+    $var: int64 sz <- ref_up(REF_ENTRY_HEAD + kl, 8);
+    store_i64(cursor, pos + sz);
+    store_i64(cursor + 8, n + 1);
+    $ret en;
+}
+$fn: ref_entry_key_length(ptr en) -> int64 { $ret ref_get(en, 2); }
+$fn: ref_entry_key(ptr en) -> ptr { $ret en + REF_ENTRY_HEAD; }
+$fn: ref_entry_kind(ptr en) -> int64 { $ret load_u8(en + 2); }
+$fn: ref_entry_value(ptr img, ptr en, ptr out_len) -> ptr {
+    store_i64(out_len, ref_get(en + 8, 4));
+    $ret img + ref_get(img + REF_H_VALUE_BASE, 8) + ref_get(en + 4, 4);
+}

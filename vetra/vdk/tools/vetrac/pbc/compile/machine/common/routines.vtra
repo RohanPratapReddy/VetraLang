@@ -1,0 +1,330 @@
+# [$sync]: [$all]
+$lang: 6;
+# Routines and micro routines: what a back end does with an instruction it has no direct lowering for. The order is fixed, and the program is never stopped silently:
+#   1. the instruction is split into smaller instructions (a routine of micro routines; "rt_split"), which are lowered one after the other: the back end lowers each
+#      directly, and a piece it cannot lower directly goes through this order again (so a piece may be split again, or taken from the table);
+#   2. an instruction that cannot be split (it is atomic) is taken from the reference table of the target (shared/reference), when the back end has the glue for the table;
+#   3. and 4. a split whose pieces are only partly direct is the same recursion: each piece is direct, split, or taken from the table, as its own case says;
+#   5. when none of these is possible the build stops with "unknown vbf/dcvbf command", with the name of the instruction and the target.
+# Every step but the direct lowering prints a warning once per kind of instruction. "Sequentially" is the order of the pieces; a piece that reads nothing an earlier piece
+# wrote could be moved beside it by a scheduler (it is marked independent in the plan), but the text of a back end is one stream and runs in order.
+# A test makes a back end refuse a class of operations with "--refuse-direct=<names>" (emit-asm, build): see rt_parse_refusals.
+
+$const: int64 RT_MAX_PIECES <- 4;
+$const: int64 RT_MAX_DEPTH <- 6;
+$const: int64 RT_KIND_SPLIT <- 0;
+$const: int64 RT_KIND_TABLE <- 1;
+$const: int64 RT_KIND_SPLIT_TOGETHER <- 2;
+
+$const: int64 RT_CLASS_FLOAT_BINARY <- 1;
+$const: int64 RT_CLASS_SQRT <- 2;
+$const: int64 RT_CLASS_COMPARE_EQ <- 4;
+$const: int64 RT_CLASS_COMPARE_NE <- 8;
+$const: int64 RT_CLASS_COMPARE_LT <- 16;
+$const: int64 RT_CLASS_COMPARE_LE <- 32;
+$const: int64 RT_CLASS_COMPARE_GT <- 64;
+$const: int64 RT_CLASS_COMPARE_GE <- 128;
+$const: int64 RT_CLASS_FLOAT_NEGATE <- 256;
+$const: int64 RT_CLASS_FLOAT_CONVERT <- 512;
+$const: int64 RT_CLASS_TIMESTAMP <- 1024;
+$const: int64 RT_CLASS_VECTOR <- 2048;
+$const: int64 RT_CLASS_ATOMIC_WIDE <- 4096;
+$const: int64 RT_CLASS_CONVERT_CHECKED <- 8192;
+
+$fn: rt_class(ptr i) -> int64 {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 c <- rd(i, IR_C);
+    $if (op == IR_FLOAT_BINARY) { $ret RT_CLASS_FLOAT_BINARY; }
+    $if (op == IR_SQRT) { $ret RT_CLASS_SQRT; }
+    $if (op == IR_FLOAT_NEGATE) { $ret RT_CLASS_FLOAT_NEGATE; }
+    $if (op == IR_FLOAT_CONVERT) { $ret RT_CLASS_FLOAT_CONVERT; }
+    $if (op == IR_TIMESTAMP) { $ret RT_CLASS_TIMESTAMP; }
+    $if (op == IR_VECTOR) { $ret RT_CLASS_VECTOR; }
+    $if (op == IR_FLOAT_COMPARE) {
+        $if (c == C_EQ) { $ret RT_CLASS_COMPARE_EQ; }
+        $if (c == C_NE) { $ret RT_CLASS_COMPARE_NE; }
+        $if (c == C_LT) { $ret RT_CLASS_COMPARE_LT; }
+        $if (c == C_LE) { $ret RT_CLASS_COMPARE_LE; }
+        $if (c == C_GT) { $ret RT_CLASS_COMPARE_GT; }
+        $ret RT_CLASS_COMPARE_GE;
+    }
+    $ret 0;
+}
+
+# the name of a class of instructions in a message
+$fn: rt_class_name(int64 cls) -> ptr {
+    $if (cls == RT_CLASS_FLOAT_BINARY) { $ret "floating point add, subtract, multiply or divide"; }
+    $if (cls == RT_CLASS_SQRT) { $ret "square root"; }
+    $if (cls == RT_CLASS_COMPARE_EQ) { $ret "floating point compare, equal"; }
+    $if (cls == RT_CLASS_COMPARE_NE) { $ret "floating point compare, not equal"; }
+    $if (cls == RT_CLASS_COMPARE_LT) { $ret "floating point compare, less"; }
+    $if (cls == RT_CLASS_COMPARE_LE) { $ret "floating point compare, less or equal"; }
+    $if (cls == RT_CLASS_COMPARE_GT) { $ret "floating point compare, greater"; }
+    $if (cls == RT_CLASS_COMPARE_GE) { $ret "floating point compare, greater or equal"; }
+    $if (cls == RT_CLASS_FLOAT_NEGATE) { $ret "floating point negate"; }
+    $if (cls == RT_CLASS_FLOAT_CONVERT) { $ret "floating point conversion"; }
+    $if (cls == RT_CLASS_TIMESTAMP) { $ret "read of the time counter"; }
+    $if (cls == RT_CLASS_VECTOR) { $ret "vector instruction over blocks"; }
+    $if (cls == RT_CLASS_ATOMIC_WIDE) { $ret "atomic operation that the core has no instruction for (done under a lock)"; }
+    $if (cls == RT_CLASS_CONVERT_CHECKED) { $ret "floating point conversion with the overflow check"; }
+    $ret 0 as ptr;
+}
+# the name of an instruction in a message
+$fn: rt_name(ptr i) -> ptr {
+    $var: ptr named <- rt_class_name(rt_class(i));
+    $if (named as int64 != 0) { $ret named; }
+    $var: int64 op <- rd(i, IR_OP);
+    $if (op == IR_NOT) { $ret "logical not"; }
+    $ret "instruction of the intermediate form";
+}
+
+# a test refuses classes: names separated by commas. An unknown name stops the program.
+$fn: rt_parse_refusals(ptr text) -> int64 {
+    $if (text as int64 == 0) { $ret 0; }
+    $var: int64 mask <- 0;
+    $var: int64 n <- str_len(text);
+    $var: int64 start <- 0;
+    $var: int64 k <- 0;
+    $while (k <= n) {
+        $if (k == n || load_u8(text + k) == 44) {
+            $var: int64 len <- k - start;
+            $var: ptr w <- text + start;
+            $var: int64 bit <- 0;
+            $if (name_is(w, len, "float_binary")) { bit <- RT_CLASS_FLOAT_BINARY; }
+            $else $if (name_is(w, len, "sqrt")) { bit <- RT_CLASS_SQRT; }
+            $else $if (name_is(w, len, "compare_eq")) { bit <- RT_CLASS_COMPARE_EQ; }
+            $else $if (name_is(w, len, "compare_ne")) { bit <- RT_CLASS_COMPARE_NE; }
+            $else $if (name_is(w, len, "compare_lt")) { bit <- RT_CLASS_COMPARE_LT; }
+            $else $if (name_is(w, len, "compare_le")) { bit <- RT_CLASS_COMPARE_LE; }
+            $else $if (name_is(w, len, "compare_gt")) { bit <- RT_CLASS_COMPARE_GT; }
+            $else $if (name_is(w, len, "compare_ge")) { bit <- RT_CLASS_COMPARE_GE; }
+            $else $if (name_is(w, len, "float_negate")) { bit <- RT_CLASS_FLOAT_NEGATE; }
+            $else $if (name_is(w, len, "float_convert")) { bit <- RT_CLASS_FLOAT_CONVERT; }
+            $else $if (name_is(w, len, "timestamp")) { bit <- RT_CLASS_TIMESTAMP; }
+            $else $if (name_is(w, len, "vector")) { bit <- RT_CLASS_VECTOR; }
+            $else $if (name_is(w, len, "atomic_wide")) { bit <- RT_CLASS_ATOMIC_WIDE; }
+            $else $if (name_is(w, len, "convert_checked")) { bit <- RT_CLASS_CONVERT_CHECKED; }
+            $else { put_str(2, "pbc: --refuse-direct names float_binary, sqrt, compare_eq, compare_ne, compare_lt, compare_le, compare_gt, compare_ge, float_negate, float_convert, timestamp, vector, atomic_wide, convert_checked\n"); die("pbc: unknown name in --refuse-direct"); }
+            mask <- mask | bit;
+            start <- k + 1;
+        }
+        k <- k + 1;
+    }
+    $ret mask;
+}
+
+# true when a test has made the back end refuse this instruction as a direct lowering
+$fn: rt_forced(ptr cx, ptr i) -> bool {
+    $var: int64 mask <- rd(cx, X_ROUTINE_REFUSE);
+    $if (mask == 0) { $ret false; }
+    $ret (rt_class(i) & mask) != 0;
+}
+# the same for a class of instructions (the layer that makes the intermediate form asks before it writes one)
+$fn: rt_forced_class(ptr cx, int64 cls) -> bool { $ret (rd(cx, X_ROUTINE_REFUSE) & cls) != 0; }
+
+# the routine of an instruction: how it is split into smaller ones. Writes the pieces (records of the intermediate form) to out and returns how many, 0 when the instruction is atomic.
+# Every piece is written so that it reads only what it needs: pieces after the first read what the first wrote (sequential), unless it is said that they are independent.
+$fn: rt_split(ptr cx, ptr i, ptr out) -> int64 {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 c <- rd(i, IR_C);
+    $if (op == IR_FLOAT_COMPARE && (c == C_GT || c == C_GE)) {
+        # a > b is b < a, and a >= b is b <= a: the same instruction with its operands exchanged (NaN makes both false, as it does in the direct form)
+        mem_copy(out, i, IR_BYTES);
+        wr(out, IR_A, rd(i, IR_B));
+        wr(out, IR_B, rd(i, IR_A));
+        $if (c == C_GT) { wr(out, IR_C, C_LT); } $else { wr(out, IR_C, C_LE); }
+        $ret 1;
+    }
+    $if (op == IR_FLOAT_COMPARE && c == C_NE) {
+        # a != b is not (a == b); NaN is not equal to anything, and the logical not of the false that the equal gives is true
+        mem_copy(out, i, IR_BYTES);
+        wr(out, IR_C, C_EQ);
+        mem_zero(out + IR_BYTES, IR_BYTES);
+        wr(out + IR_BYTES, IR_OP, IR_NOT);
+        wr(out + IR_BYTES, IR_D, rd(i, IR_D));
+        wr(out + IR_BYTES, IR_A, rd(i, IR_D));
+        wr(out + IR_BYTES, IR_W, 8);
+        $ret 2;
+    }
+    $ret 0;
+}
+
+# Do the pieces depend on each other? Piece k depends on an earlier piece j when it reads the result of j (its a or b is j's d) or writes the same place. Pieces that do not
+# are independent: no order between them is needed, and they are written one after the other with nothing between, so that the processor can issue them together. A piece
+# that has a side effect (a store, a jump, a call) is never independent.
+$fn: rt_independent(ptr pieces, int64 n) -> bool {
+    $var: int64 k <- 1;
+    $while (k < n) {
+        $var: ptr later <- pieces + k * IR_BYTES;
+        $var: int64 j <- 0;
+        $while (j < k) {
+            $var: ptr earlier <- pieces + j * IR_BYTES;
+            $var: int64 result <- rd(earlier, IR_D);
+            $if (rd(later, IR_A) == result || rd(later, IR_B) == result || rd(later, IR_D) == result) { $ret false; }
+            j <- j + 1;
+        }
+        k <- k + 1;
+    }
+    $ret true;
+}
+# the kind of warning for the pieces of a split
+$fn: rt_split_kind(ptr pieces, int64 n) -> int64 {
+    $if (n > 1 && rt_independent(pieces, n)) { $ret RT_KIND_SPLIT_TOGETHER; }
+    $ret RT_KIND_SPLIT;
+}
+
+$fn: rt_kind_name(int64 kind) -> ptr {
+    $if (kind == RT_KIND_SPLIT) { $ret "split into smaller instructions, run in order"; }
+    $if (kind == RT_KIND_SPLIT_TOGETHER) { $ret "split into smaller instructions that do not depend on each other, issued together"; }
+    $ret "taken from the reference table";
+}
+
+# the warning, once for each kind and class (or, for an instruction of no class, once for each kind and operation)
+$fn: rt_warn_class(ptr cx, int64 cls, int64 op, int64 kind, ptr target) -> void {
+    $var: ptr seen <- rdp(cx, X_ROUTINE_WARNED);
+    $if (seen as int64 == 0) { seen <- $sys_mmap(512) as ptr; wr(cx, X_ROUTINE_WARNED, seen as int64); }
+    $var: int64 at <- kind * 128 + (op & 63);
+    $if (cls != 0) {
+        $var: int64 position <- 0;
+        $var: int64 rest <- cls;
+        $while (rest > 1) { rest <- rest / 2; position <- position + 1; }
+        at <- kind * 128 + 64 + position;
+    }
+    $if (load_u8(seen + at) != 0) { $ret; }
+    store_u8(seen + at, 1);
+    $var: ptr named <- rt_class_name(cls);
+    $if (named as int64 == 0) { named <- "instruction of the intermediate form"; }
+    put_str(2, "pbc: warning: ");
+    put_str(2, target);
+    put_str(2, " has no direct instruction for the ");
+    put_str(2, named);
+    put_str(2, "; ");
+    put_str(2, rt_kind_name(kind));
+    put_str(2, "\n");
+}
+$fn: rt_warn(ptr cx, ptr i, int64 kind, ptr target) -> void { rt_warn_class(cx, rt_class(i), rd(i, IR_OP), kind, target); }
+
+# step 5: nothing is possible
+$fn: rt_fail(ptr cx, ptr i, ptr target) -> void {
+    put_str(2, "pbc: error: unknown vbf/dcvbf command: the ");
+    put_str(2, rt_name(i));
+    put_str(2, " on ");
+    put_str(2, target);
+    put_str(2, " has no direct lowering, cannot be split into smaller instructions and has no usable row in the reference table\n");
+    die("pbc: stopped: unknown vbf/dcvbf command");
+}
+
+$fn: rt_enter(ptr cx, ptr i, ptr target) -> void {
+    $var: int64 depth <- rd(cx, X_ROUTINE_DEPTH) + 1;
+    $if (depth > RT_MAX_DEPTH) { rt_fail(cx, i, target); }
+    wr(cx, X_ROUTINE_DEPTH, depth);
+}
+$fn: rt_leave(ptr cx) -> void { wr(cx, X_ROUTINE_DEPTH, rd(cx, X_ROUTINE_DEPTH) - 1); }
+
+# ---- rows of the reference table ------------------------------------------------------------------------------------------------------
+# The row of the table of target for a key, or 0 (no table, no key, or a row that is not an instruction row)
+$fn: rt_row(ptr cx, ptr target, ptr key) -> ptr {
+    $var: ptr row <- ref_memory_row(cx + X_REFERENCE_IMAGE, target, key);
+    $if (row as int64 == 0) { $ret 0 as ptr; }
+    $if (ref_row_form(row) != REF_FORM_ASM) { $ret 0 as ptr; }
+    $ret row;
+}
+
+# Writes the text of a row with its places filled. map has, for each role d, a, b, t, u, c (in that order), four words: the register in full, and the names of its views
+# of 8, 16 and 32 bits (0 when it has none). Each line of the row is indented by four spaces. A place the map does not give stops the build.
+$fn: rt_expand(ptr cx, ptr row, ptr map) -> void {
+    $var: ptr text <- ref_row_text(row);
+    $var: int64 n <- ref_row_text_length(row);
+    $var: int64 k <- 0;
+    out_text(cx, "    ");
+    $while (k < n) {
+        $var: int64 ch <- load_u8(text + k);
+        $if (ch == 123) {
+            $var: int64 role <- load_u8(text + k + 1);
+            $var: int64 index <- 0 - 1;
+            $if (role == 100) { index <- 0; } $if (role == 97) { index <- 1; } $if (role == 98) { index <- 2; }
+            $if (role == 116) { index <- 3; } $if (role == 117) { index <- 4; } $if (role == 99) { index <- 5; }
+            $if (index < 0) { die("pbc: a row of the table has a place this back end does not fill"); }
+            $var: int64 view <- 0;
+            $var: int64 close <- k + 2;
+            $if (load_u8(text + close) == 46) {
+                $var: int64 digit <- load_u8(text + close + 1);
+                $if (digit == 56) { view <- 1; close <- close + 2; }
+                $else { view <- 3; close <- close + 3; }
+            }
+            $var: ptr name <- rdp(map, (index * 4 + view) * 8);
+            $if (name as int64 == 0) { die("pbc: a row of the table asks a register view this back end does not have"); }
+            out_text(cx, name);
+            k <- close + 1;
+        } $else {
+            out_byte(cx, ch);
+            $if (ch == 10) { out_text(cx, "    "); }
+            k <- k + 1;
+        }
+    }
+    out_byte(cx, 10);
+}
+
+# the key of the row of a floating point instruction: op/<name>/f32 or op/<name>/f64 (0 when the instruction has no such row)
+$fn: rt_float_key(ptr i) -> ptr {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 c <- rd(i, IR_C);
+    $var: bool single <- size_of_width(rd(i, IR_W)) == 4;
+    $if (op == IR_SQRT) { $if (single) { $ret "op/fsqrt/f32"; } $ret "op/fsqrt/f64"; }
+    $if (op == IR_FLOAT_NEGATE) { $if (single) { $ret "op/fneg/f32"; } $ret "op/fneg/f64"; }
+    $if (op == IR_FLOAT_BINARY) {
+        $if (c == B_SUB) { $if (single) { $ret "op/fsub/f32"; } $ret "op/fsub/f64"; }
+        $if (c == B_MUL) { $if (single) { $ret "op/fmul/f32"; } $ret "op/fmul/f64"; }
+        $if (c == B_DIVIDE) { $if (single) { $ret "op/fdiv/f32"; } $ret "op/fdiv/f64"; }
+        $if (single) { $ret "op/fadd/f32"; } $ret "op/fadd/f64";
+    }
+    $if (op == IR_FLOAT_COMPARE) {
+        $if (c == C_NE) { $if (single) { $ret "op/fne/f32"; } $ret "op/fne/f64"; }
+        $if (c == C_LT) { $if (single) { $ret "op/flt/f32"; } $ret "op/flt/f64"; }
+        $if (c == C_LE) { $if (single) { $ret "op/fle/f32"; } $ret "op/fle/f64"; }
+        $if (c == C_GT) { $if (single) { $ret "op/fgt/f32"; } $ret "op/fgt/f64"; }
+        $if (c == C_GE) { $if (single) { $ret "op/fge/f32"; } $ret "op/fge/f64"; }
+        $if (single) { $ret "op/feq/f32"; } $ret "op/feq/f64";
+    }
+    $ret 0 as ptr;
+}
+
+# the key of the row of a conversion between a float and an integer, or of a float and a float: op/cvt/<from>_<to>, the names i32 u32 i64 u64 f32 f64 (0 when it has no row: an
+# integer narrower than 4 bytes is extended by the caller first)
+$fn: rt_convert_name(int64 w) -> ptr {
+    $var: int64 n <- size_of_width(w);
+    $if (float_width(w)) { $if (n == 4) { $ret "f32"; } $ret "f64"; }
+    $if (n == 8) { $if (signed_width(w)) { $ret "i64"; } $ret "u64"; }
+    $if (n == 4) { $if (signed_width(w)) { $ret "i32"; } $ret "u32"; }
+    $ret 0 as ptr;
+}
+$fn: rt_convert_key(ptr cx, ptr i) -> ptr {
+    $var: ptr from <- rt_convert_name(rd(i, IR_B));
+    $var: ptr to <- rt_convert_name(rd(i, IR_W));
+    $if (from as int64 == 0 || to as int64 == 0) { $ret 0 as ptr; }
+    $var: ptr k <- rt_key_buffer(cx);
+    mem_copy(k, "op/cvt/", 7);
+    mem_copy(k + 7, from, 3);
+    store_u8(k + 10, 95);
+    mem_copy(k + 11, to, 4);
+    $ret k;
+}
+$fn: rt_key_buffer(ptr cx) -> ptr {
+    $var: ptr b <- rdp(cx, X_ROUTINE_KEY);
+    $if (b as int64 == 0) { b <- $sys_mmap(64) as ptr; wr(cx, X_ROUTINE_KEY, b as int64); }
+    $ret b;
+}
+
+# the block for the pieces of the resolution at this depth
+$fn: rt_pieces(ptr cx) -> ptr {
+    $var: ptr base <- rdp(cx, X_ROUTINE_PIECES);
+    $if (base as int64 == 0) { base <- $sys_mmap(RT_MAX_DEPTH * RT_MAX_PIECES * IR_BYTES + 64) as ptr; wr(cx, X_ROUTINE_PIECES, base as int64); }
+    $ret base + (rd(cx, X_ROUTINE_DEPTH) - 1) * RT_MAX_PIECES * IR_BYTES;
+}
+# the map of registers of a table step, cleared (6 roles of 4 words)
+$fn: rt_map(ptr cx) -> ptr {
+    $var: ptr map <- rdp(cx, X_ROUTINE_MAP);
+    $if (map as int64 == 0) { map <- $sys_mmap(256) as ptr; wr(cx, X_ROUTINE_MAP, map as int64); }
+    mem_zero(map, 192);
+    $ret map;
+}

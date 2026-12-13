@@ -624,6 +624,7 @@ $fn: rv_bytes(ptr cx, ptr rf, bool copy, int64 a, int64 b, int64 count) -> void 
     out_line(cx, "    bnez t2, 89b");
 }
 $fn: rv_instruction(ptr cx, ptr rf, ptr i) -> void {
+    $if (rt_forced(cx, i)) { rv_resolve(cx, rf, i); $ret; }
     $var: int64 op <- rd(i, IR_OP);
     $var: int64 d <- rd(i, IR_D);
     $var: int64 a <- rd(i, IR_A);
@@ -750,5 +751,5 @@ $fn: rv_instruction(ptr cx, ptr rf, ptr i) -> void {
         $if (size_of_width(w) == 4) { out_line(cx, "    fsqrt.s ft0, ft0"); } $else { out_line(cx, "    fsqrt.d ft0, ft0"); }
         rv_float_put(cx, rf, size_of_width(w), "ft0", d);
     }
-    $else { die("mvc: unknown instruction"); }
+    $else { rv_resolve(cx, rf, i); }
 }

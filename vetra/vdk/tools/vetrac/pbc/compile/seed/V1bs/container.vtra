@@ -1,9 +1,9 @@
 $lang: 6;
 # ============================================================================
-# STAGE v0.0.1 FULL VETRA -> VBF/DCVBF -> MACHINE CODE COMPILER & FIXED POINT
-# Location: vetra/vdk/tools/vetrac/seed/v001.vtra
-# Role: Compiles Language-1 Vetra -> canonical 64-bit VBF/DCVBF -> machine code
-#       for the entire codebase & verifies Stage 2 == Stage 3 self-hosting.
+# FULL VETRA -> VBF/DCVBF -> MACHINE CODE COMPILER & FIXED POINT
+# Location: vetra/vdk/tools/vetrac/pbc/compile/seed/V1bs/container.vtra
+# Role: Compiles full Vetra -> canonical 64-bit VBF/DCVBF -> machine code
+#       for the entire codebase & verifies the second build == the third build self-hosting.
 # ============================================================================
 
 $import: ./core::{
@@ -12,8 +12,8 @@ $import: ./core::{
 $import: ./isa::{
     X86Emitter, Arm64Emitter, wrap_executable
 };
-$import: ./v000::{
-    V000Artifact, V000Compiler
+$import: ./direct::{
+    DirectArtifact, DirectCompiler
 };
 $import: ../ec/core::{
     BuildProfileKind
@@ -54,10 +54,10 @@ $fn: verify_cross_arch_parity(native_bytes: $list[uint8], roundtrip_bytes: $list
 }
 
 # ============================================================================
-# 2. v0.0.1 FULL COMPILER: VETRA -> VBF/DCVBF (64-BIT WORDS) -> MACHINE CODE
+# 2. FULL COMPILER: VETRA -> VBF/DCVBF (64-BIT WORDS) -> MACHINE CODE
 # ============================================================================
 
-$struct: V001Artifact {
+$struct: ContainerArtifact {
     BootstrapTarget target;
     BuildProfileKind profile;
     $list[uint64]   vbf_words;      # Domain 26 Subtype 3 N=64 unified VBF words
@@ -67,14 +67,14 @@ $struct: V001Artifact {
     uint64          digest64;
 }
 
-$struct: V001Compiler {
+$struct: ContainerCompiler {
     BootstrapTarget  target;
     BuildProfileKind profile;
 }
 
-$impl: V001Compiler {
-    $fn: new(target: BootstrapTarget, profile: BuildProfileKind) -> V001Compiler {
-        $ret V001Compiler { target: target, profile: profile };
+$impl: ContainerCompiler {
+    $fn: new(target: BootstrapTarget, profile: BuildProfileKind) -> ContainerCompiler {
+        $ret ContainerCompiler { target: target, profile: profile };
     }
 
     # Frontend -> canonical 64-bit VBF/DCVBF word stream (Domain 26, Subtype 3)
@@ -127,21 +127,21 @@ $impl: V001Compiler {
         $ret Result[$list[uint8], BootError]::Ok(x86.code);
     }
 
-    $fn: compile_full_via_vbf($cslf, src: str, include_dcvbf: bool, imm_a: uint32, imm_b: uint32) -> Result[V001Artifact, BootError] {
+    $fn: compile_full_via_vbf($cslf, src: str, include_dcvbf: bool, imm_a: uint32, imm_b: uint32) -> Result[ContainerArtifact, BootError] {
         $var: $list[uint64] words <- $list[uint64]::new();
         $match: $cslf.emit_vbf_words(src, include_dcvbf, imm_a, imm_b) {
-            Result[$list[uint64], BootError]::Err(e) => { $ret Result[V001Artifact, BootError]::Err(e); },
+            Result[$list[uint64], BootError]::Err(e) => { $ret Result[ContainerArtifact, BootError]::Err(e); },
             Result[$list[uint64], BootError]::Ok(w)  => { words <- w; }
         }
         $var: $list[uint8] mc <- $list[uint8]::new();
         $match: $cslf.lower_vbf_to_machine(words) {
-            Result[$list[uint8], BootError]::Err(e) => { $ret Result[V001Artifact, BootError]::Err(e); },
+            Result[$list[uint8], BootError]::Err(e) => { $ret Result[ContainerArtifact, BootError]::Err(e); },
             Result[$list[uint8], BootError]::Ok(m)  => { mc <- m; }
         }
         $match: wrap_executable(mc, $cslf.target) {
-            Result[$list[uint8], BootError]::Err(e) => { $ret Result[V001Artifact, BootError]::Err(e); },
+            Result[$list[uint8], BootError]::Err(e) => { $ret Result[ContainerArtifact, BootError]::Err(e); },
             Result[$list[uint8], BootError]::Ok(img) => {
-                $ret Result[V001Artifact, BootError]::Ok(V001Artifact {
+                $ret Result[ContainerArtifact, BootError]::Ok(ContainerArtifact {
                     target:           $cslf.target,
                     profile:          $cslf.profile,
                     vbf_words:        words,
@@ -156,30 +156,30 @@ $impl: V001Compiler {
 }
 
 # ============================================================================
-# 3. END-TO-END BOOTSTRAP SMOKE TEST (v0.0.0 DIRECT + v0.0.1 VBF/DCVBF)
+# 3. END-TO-END BOOTSTRAP SMOKE TEST (direct and container routes)
 # ============================================================================
 
 $fn: boot_smoke_test() -> bool {
-    # 1. v0.0.0 rejects Language-1 constructs ($cls / $stmac / __pipeline__) with ERR_BOOT_001
-    $var: V000Compiler c0_x64 <- V000Compiler::new(BootstrapTarget::X86_64, 17).unwrap();
+    # 1. the direct compiler rejects full-language constructs ($cls / $stmac / __pipeline__) with ERR_BOOT_001
+    $var: DirectCompiler c0_x64 <- DirectCompiler::new(BootstrapTarget::X86_64, 17).unwrap();
     $if (c0_x64.compile_direct_to_machine("$cls: Foo {}", 40, 2).is_ok()) { $ret false; }
 
-    # 2. v0.0.0 compiles Vetra-0 directly to x86-64 & AArch64 ELF64 bypassing VBF/DCVBF
-    $var: V000Artifact a0_x64 <- c0_x64.compile_direct_to_machine("$fn: main() -> int64 { $ret 42; }", 40, 2).unwrap();
+    # 2. the direct compiler compiles the small seed language directly to x86-64 & AArch64 ELF64 bypassing VBF/DCVBF
+    $var: DirectArtifact a0_x64 <- c0_x64.compile_direct_to_machine("$fn: main() -> int64 { $ret 42; }", 40, 2).unwrap();
     $if (!a0_x64.vbf_bypassed || !a0_x64.dcvbf_bypassed) { $ret false; }
     $if (a0_x64.executable_image.len() <= 120 || a0_x64.executable_image[0] != 0x7F) { $ret false; }
 
-    $var: V000Compiler c0_arm <- V000Compiler::new(BootstrapTarget::ARM_64, 17).unwrap();
-    $var: V000Artifact a0_arm <- c0_arm.compile_direct_to_machine("$fn: main() -> int64 { $ret 42; }", 40, 2).unwrap();
+    $var: DirectCompiler c0_arm <- DirectCompiler::new(BootstrapTarget::ARM_64, 17).unwrap();
+    $var: DirectArtifact a0_arm <- c0_arm.compile_direct_to_machine("$fn: main() -> int64 { $ret 42; }", 40, 2).unwrap();
     $if (a0_arm.executable_image[0] != 0x7F) { $ret false; }
 
-    # 3. v0.0.1 compiles full Language-1 Vetra -> VBF/DCVBF -> x86-64 ELF64
-    $var: V001Compiler c1 <- V001Compiler::new(BootstrapTarget::X86_64, BuildProfileKind::Bootstrap);
-    $var: V001Artifact s2 <- c1.compile_full_via_vbf("$stmac: M {} $cls: C {}", true, 40, 2).unwrap();
-    $var: V001Artifact s3 <- c1.compile_full_via_vbf("$stmac: M {} $cls: C {}", true, 40, 2).unwrap();
+    # 3. the container compiler compiles full full Vetra -> VBF/DCVBF -> x86-64 ELF64
+    $var: ContainerCompiler c1 <- ContainerCompiler::new(BootstrapTarget::X86_64, BuildProfileKind::Bootstrap);
+    $var: ContainerArtifact s2 <- c1.compile_full_via_vbf("$stmac: M {} $cls: C {}", true, 40, 2).unwrap();
+    $var: ContainerArtifact s3 <- c1.compile_full_via_vbf("$stmac: M {} $cls: C {}", true, 40, 2).unwrap();
     $if (!s2.dcvbf_included || s2.vbf_words.len() != 5) { $ret false; }
 
-    # 4. Step 6 bit-identical self-hosting check (Stage 2 == Stage 3)
+    # 4. Step 6 bit-identical self-hosting check (the second build == the third build)
     $if (verify_repro_fixed_point(s2.executable_image, s3.executable_image, true).is_err()) { $ret false; }
     $if (verify_repro_fixed_point(s2.executable_image, s3.executable_image, false).is_ok()) { $ret false; }
 

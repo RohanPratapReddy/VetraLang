@@ -1,0 +1,301 @@
+# [$sync]: [$all]
+$lang: 6;
+# Building a reference table. A builder holds its keys and values in one anonymous mapping; ref_finish lays out the image (header, index pages, entries,
+# values) in a second mapping. Every refusal is loud: an entry is refused with a negative number and the text is in the builder (ref_builder_error).
+
+$const: int64 RB_ARENA <- 0;
+$const: int64 RB_NEXT <- 8;
+$const: int64 RB_END <- 16;
+$const: int64 RB_COUNT <- 24;
+$const: int64 RB_MAX <- 32;
+$const: int64 RB_ENTRIES <- 40;
+$const: int64 RB_CHUNK <- 48;
+$const: int64 RB_ALIASES <- 56;
+$const: int64 RB_SET <- 64;
+$const: int64 RB_SETCAP <- 72;
+$const: int64 RB_ERROR <- 80;
+$const: int64 RB_SIZE <- 128;
+
+$const: int64 RE_KEY <- 0;
+$const: int64 RE_KLEN <- 8;
+$const: int64 RE_VAL <- 16;
+$const: int64 RE_VLEN <- 24;
+$const: int64 RE_KIND <- 32;
+$const: int64 RE_HASH <- 40;
+$const: int64 RE_VOFF <- 48;
+$const: int64 RE_EOFF <- 56;
+$const: int64 RE_SIZE <- 64;
+
+$fn: ref_map_anon(int64 n) -> ptr {
+    $var: int64 a <- $sys_mmap(n);
+    $if (a < 0 && a > 0 - 4096) { $ret 0 as ptr; }
+    $ret a as ptr;
+}
+
+# a builder for at most max_entries entries with room for arena_bytes of keys, values and working tables; chunk is the size of a chunk (a power of two, at least 256)
+$fn: ref_builder_new(int64 max_entries, int64 arena_bytes, int64 chunk) -> ptr {
+    $if (chunk < 256 || (chunk & (chunk - 1)) != 0 || max_entries < 1) { $ret 0 as ptr; }
+    $var: ptr arena <- ref_map_anon(arena_bytes);
+    $if (arena as int64 == 0) { $ret 0 as ptr; }
+    $var: ptr b <- arena;
+    store_i64(b + RB_ARENA, arena as int64);
+    store_i64(b + RB_NEXT, arena as int64 + RB_SIZE);
+    store_i64(b + RB_END, arena as int64 + arena_bytes);
+    store_i64(b + RB_MAX, max_entries);
+    store_i64(b + RB_CHUNK, chunk);
+    store_i64(b + RB_ENTRIES, ref_alloc(b, max_entries * RE_SIZE) as int64);
+    $var: int64 cap <- 16;
+    $while (cap < max_entries * 2) { cap <- cap * 2; }
+    store_i64(b + RB_SETCAP, cap);
+    store_i64(b + RB_SET, ref_alloc(b, cap * 8) as int64);
+    $if (load_i64(b + RB_ENTRIES) == 0 || load_i64(b + RB_SET) == 0) { $ret 0 as ptr; }
+    $ret b;
+}
+
+$fn: ref_builder_error(ptr b) -> ptr { $ret load_i64(b + RB_ERROR) as ptr; }
+$fn: ref_fail(ptr b, ptr text) -> int64 { store_i64(b + RB_ERROR, text as int64); $ret 0 - 1; }
+
+# zeroed, 16 byte aligned, from the arena of the builder; 0 when the arena is used up
+$fn: ref_alloc(ptr b, int64 n) -> ptr {
+    $var: int64 a <- (load_i64(b + RB_NEXT) + 15) & -16;
+    $if (n < 0 || a + n > load_i64(b + RB_END)) { store_i64(b + RB_ERROR, "the arena of the builder is used up" as int64); $ret 0 as ptr; }
+    store_i64(b + RB_NEXT, a + n);
+    $ret a as ptr;
+}
+
+$fn: ref_copy_in(ptr b, ptr src, int64 n) -> ptr {
+    $var: ptr d <- ref_alloc(b, n + 1);
+    $if (d as int64 == 0) { $ret 0 as ptr; }
+    mem_copy(d, src, n);
+    $ret d;
+}
+
+$fn: ref_key_ok(ptr k, int64 n) -> bool {
+    $if (n < 1 || n > REF_KEY_MAX) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 c <- load_u8(k + i);
+        $if (c < 33 || c > 126 || (c >= 65 && c <= 90)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# the entry (index plus one) of a key that was added, 0 when there is none
+$fn: ref_set_find(ptr b, ptr key, int64 klen, int64 h) -> int64 {
+    $var: int64 cap <- load_i64(b + RB_SETCAP);
+    $var: ptr set <- load_i64(b + RB_SET) as ptr;
+    $var: ptr ents <- load_i64(b + RB_ENTRIES) as ptr;
+    $var: int64 s <- h & (cap - 1);
+    $loop {
+        $var: int64 v <- load_i64(set + s * 8);
+        $if (v == 0) { $ret 0; }
+        $var: ptr e <- ents + (v - 1) * RE_SIZE;
+        $if (load_i64(e + RE_HASH) == h && load_i64(e + RE_KLEN) == klen && mem_eq(load_i64(e + RE_KEY) as ptr, key, klen)) { $ret v; }
+        s <- (s + 1) & (cap - 1);
+    }
+    $ret 0;
+}
+
+# adds an entry: 0 when new, 1 when the same key with the same kind and value was added before (nothing changes), -1 when refused (a bad key, a bad length, the
+# same key with another value, no room)
+$fn: ref_add_entry(ptr b, ptr key, int64 klen, ptr val, int64 vlen, int64 kind) -> int64 {
+    $if (!ref_key_ok(key, klen)) { $ret ref_fail(b, "a key is 1 to 255 printable lower case characters without a space"); }
+    $if (vlen < 0 || vlen > REF_VALUE_MAX) { $ret ref_fail(b, "a value is at most 1048576 bytes"); }
+    $var: int64 h <- ref_hash(key, klen);
+    $var: int64 old <- ref_set_find(b, key, klen, h);
+    $var: ptr ents <- load_i64(b + RB_ENTRIES) as ptr;
+    $if (old != 0) {
+        $var: ptr o <- ents + (old - 1) * RE_SIZE;
+        $if (load_i64(o + RE_KIND) == kind && load_i64(o + RE_VLEN) == vlen && mem_eq(load_i64(o + RE_VAL) as ptr, val, vlen)) { $ret 1; }
+        $ret ref_fail(b, "the same key is added twice with different values");
+    }
+    $var: int64 n <- load_i64(b + RB_COUNT);
+    $if (n >= load_i64(b + RB_MAX)) { $ret ref_fail(b, "more entries than the builder was made for"); }
+    $var: ptr kc <- ref_copy_in(b, key, klen);
+    $var: ptr vc <- ref_copy_in(b, val, vlen);
+    $if (kc as int64 == 0 || vc as int64 == 0) { $ret 0 - 1; }
+    $var: ptr e <- ents + n * RE_SIZE;
+    store_i64(e + RE_KEY, kc as int64);
+    store_i64(e + RE_KLEN, klen);
+    store_i64(e + RE_VAL, vc as int64);
+    store_i64(e + RE_VLEN, vlen);
+    store_i64(e + RE_KIND, kind);
+    store_i64(e + RE_HASH, h);
+    store_i64(b + RB_COUNT, n + 1);
+    $var: int64 cap <- load_i64(b + RB_SETCAP);
+    $var: ptr set <- load_i64(b + RB_SET) as ptr;
+    $var: int64 s <- h & (cap - 1);
+    $while (load_i64(set + s * 8) != 0) { s <- (s + 1) & (cap - 1); }
+    store_i64(set + s * 8, n + 1);
+    $if (kind == REF_KIND_ALIAS) { store_i64(b + RB_ALIASES, load_i64(b + RB_ALIASES) + 1); }
+    $ret 0;
+}
+
+# key and value as zero terminated text and a length
+$fn: ref_add(ptr b, ptr key, ptr val, int64 vlen) -> int64 { $ret ref_add_entry(b, key, str_len(key), val, vlen, REF_KIND_VALUE); }
+# key names the same answer as target does: the lookup of key answers with the value of target
+$fn: ref_alias(ptr b, ptr key, ptr target) -> int64 { $ret ref_add_entry(b, key, str_len(key), target, str_len(target), REF_KIND_ALIAS); }
+
+# a lowering row as a value: form, operand count, flags and text
+$fn: ref_row(ptr b, ptr key, int64 form, int64 operands, int64 flags, ptr text) -> int64 {
+    $var: int64 tl <- str_len(text);
+    $var: ptr v <- ref_alloc(b, tl + REF_VALUE_HEAD + 1);
+    $if (v as int64 == 0) { $ret 0 - 1; }
+    store_u8(v, form as uint8);
+    store_u8(v + 1, operands as uint8);
+    ref_put(v + 2, flags, 2);
+    ref_put(v + 4, tl, 2);
+    mem_copy(v + REF_VALUE_HEAD, text, tl);
+    $ret ref_add(b, key, v, tl + REF_VALUE_HEAD);
+}
+
+# every alias names an entry that exists, and following aliases ends in a value within the depth the reader follows; 0 when so, else -1
+$fn: ref_check_aliases(ptr b) -> int64 {
+    $var: ptr ents <- load_i64(b + RB_ENTRIES) as ptr;
+    $var: int64 n <- load_i64(b + RB_COUNT);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr e <- ents + i * RE_SIZE;
+        $if (load_i64(e + RE_KIND) == REF_KIND_ALIAS) {
+            $var: ptr cur <- e;
+            $var: int64 d <- 0;
+            $while (load_i64(cur + RE_KIND) == REF_KIND_ALIAS) {
+                $var: int64 t <- ref_set_find(b, load_i64(cur + RE_VAL) as ptr, load_i64(cur + RE_VLEN), ref_hash(load_i64(cur + RE_VAL) as ptr, load_i64(cur + RE_VLEN)));
+                $if (t == 0) { $ret ref_fail(b, "an alias names a key that is not in the table"); }
+                cur <- ents + (t - 1) * RE_SIZE;
+                d <- d + 1;
+                $if (d > REF_ALIAS_DEPTH) { $ret ref_fail(b, "an alias is followed for more than eight steps, or names itself in a ring"); }
+            }
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+# lays out the image; its address, with the length in the int64 at out_len; 0 when refused
+$fn: ref_finish(ptr b, ptr out_len) -> ptr {
+    $if (ref_check_aliases(b) != 0) { $ret 0 as ptr; }
+    $var: ptr ents <- load_i64(b + RB_ENTRIES) as ptr;
+    $var: int64 n <- load_i64(b + RB_COUNT);
+    $var: int64 chunk <- load_i64(b + RB_CHUNK);
+    $var: int64 slots <- chunk // REF_SLOT_SIZE;
+    # values: equal values once, none shorter than a chunk across a chunk boundary
+    $var: int64 cap <- 16;
+    $while (cap < n * 2) { cap <- cap * 2; }
+    $var: ptr dd <- ref_alloc(b, cap * 8);
+    $if (dd as int64 == 0) { $ret 0 as ptr; }
+    $var: int64 vcur <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr e <- ents + i * RE_SIZE;
+        $var: ptr vp <- load_i64(e + RE_VAL) as ptr;
+        $var: int64 vl <- load_i64(e + RE_VLEN);
+        $var: int64 s <- ref_hash(vp, vl + 0) & (cap - 1);
+        $var: int64 hit <- 0 - 1;
+        $loop {
+            $var: int64 w <- load_i64(dd + s * 8);
+            $if (w == 0) { $break; }
+            $var: ptr o <- ents + (w - 1) * RE_SIZE;
+            $if (load_i64(o + RE_VLEN) == vl && mem_eq(load_i64(o + RE_VAL) as ptr, vp, vl)) { hit <- load_i64(o + RE_VOFF); $break; }
+            s <- (s + 1) & (cap - 1);
+        }
+        $if (hit >= 0) { store_i64(e + RE_VOFF, hit); } $else {
+            $if (vl <= chunk && (vcur % chunk) + vl > chunk) { vcur <- ref_up(vcur, chunk); }
+            store_i64(e + RE_VOFF, vcur);
+            vcur <- vcur + vl;
+            store_i64(dd + s * 8, i + 1);
+        }
+        i <- i + 1;
+    }
+    # entries
+    $var: int64 ecur <- 0;
+    i <- 0;
+    $while (i < n) {
+        $var: ptr e2 <- ents + i * RE_SIZE;
+        $var: int64 sz <- ref_up(REF_ENTRY_HEAD + load_i64(e2 + RE_KLEN), 8);
+        $if ((ecur % chunk) + sz > chunk) { ecur <- ref_up(ecur, chunk); }
+        store_i64(e2 + RE_EOFF, ecur);
+        ecur <- ecur + sz;
+        i <- i + 1;
+    }
+    # index pages: the fewest, a power of two, with no page more than three quarters full
+    $var: int64 pages <- 1;
+    $while (pages * slots * 3 // 4 < n) { pages <- pages * 2; }
+    $var: ptr fill <- 0 as ptr;
+    $var: int64 ok <- 0;
+    $while (ok == 0) {
+        $if (pages > 4194304) { ref_fail(b, "the index would need more than four million pages"); $ret 0 as ptr; }
+        fill <- ref_alloc(b, pages * 8);
+        $if (fill as int64 == 0) { $ret 0 as ptr; }
+        ok <- 1;
+        i <- 0;
+        $while (i < n) {
+            $var: int64 pg <- ((load_i64(ents + i * RE_SIZE + RE_HASH) >&s 32) & 0x7fffffff) & (pages - 1);
+            store_i64(fill + pg * 8, load_i64(fill + pg * 8) + 1);
+            $if (load_i64(fill + pg * 8) * 4 > slots * 3) { ok <- 0; $break; }
+            i <- i + 1;
+        }
+        $if (ok == 0) { pages <- pages * 2; }
+    }
+    $var: int64 index_off <- chunk;
+    $var: int64 entry_base <- index_off + pages * chunk;
+    $var: int64 value_base <- entry_base + ref_up(ecur, chunk);
+    $var: int64 total <- value_base + vcur;
+    $var: ptr img <- ref_map_anon(total);
+    $if (img as int64 == 0) { ref_fail(b, "no memory for the image"); $ret 0 as ptr; }
+    store_u8(img, 0x89); store_u8(img + 1, 0x56); store_u8(img + 2, 0x52); store_u8(img + 3, 0x54);
+    store_u8(img + 4, 0x0D); store_u8(img + 5, 0x0A); store_u8(img + 6, 0x1A); store_u8(img + 7, 0x0A);
+    ref_put(img + REF_H_MAJOR, 1, 2);
+    ref_put(img + REF_H_MINOR, 0, 2);
+    ref_put(img + REF_H_SIZE, REF_HEADER_SIZE, 2);
+    ref_put(img + REF_H_FLAGS, 0, 2);
+    ref_put(img + REF_H_CHUNK, chunk, 4);
+    ref_put(img + REF_H_PAGES, pages, 4);
+    ref_put(img + REF_H_ENTRIES, n, 4);
+    ref_put(img + REF_H_ALIASES, load_i64(b + RB_ALIASES), 4);
+    ref_put(img + REF_H_INDEX, index_off, 8);
+    ref_put(img + REF_H_ENTRY_BASE, entry_base, 8);
+    ref_put(img + REF_H_VALUE_BASE, value_base, 8);
+    ref_put(img + REF_H_FILE_SIZE, total, 8);
+    i <- 0;
+    $while (i < n) {
+        $var: ptr e3 <- ents + i * RE_SIZE;
+        $var: int64 kl <- load_i64(e3 + RE_KLEN);
+        $var: ptr en <- img + entry_base + load_i64(e3 + RE_EOFF);
+        ref_put(en, kl, 2);
+        store_u8(en + 2, load_i64(e3 + RE_KIND) as uint8);
+        ref_put(en + 4, load_i64(e3 + RE_VOFF), 4);
+        ref_put(en + 8, load_i64(e3 + RE_VLEN), 4);
+        mem_copy(en + REF_ENTRY_HEAD, load_i64(e3 + RE_KEY) as ptr, kl);
+        mem_copy(img + value_base + load_i64(e3 + RE_VOFF), load_i64(e3 + RE_VAL) as ptr, load_i64(e3 + RE_VLEN));
+        $var: int64 hh <- load_i64(e3 + RE_HASH);
+        $var: ptr pb <- img + index_off + (((hh >&s 32) & 0x7fffffff) & (pages - 1)) * chunk;
+        $var: int64 sl <- (hh & 0xffffffff) % slots;
+        $while (ref_get(pb + sl * REF_SLOT_SIZE, 4) != 0) { sl <- sl + 1; $if (sl == slots) { sl <- 0; } }
+        ref_put(pb + sl * REF_SLOT_SIZE, hh & 0xffffffff, 4);
+        ref_put(pb + sl * REF_SLOT_SIZE + 4, load_i64(e3 + RE_EOFF), 4);
+        i <- i + 1;
+    }
+    store_i64(out_len, total);
+    $ret img;
+}
+
+# the bytes that the digest of a table covers (everything after the header), then the digest is put in the header
+$fn: ref_digest_start(ptr img) -> ptr { $ret img + REF_HEADER_SIZE; }
+$fn: ref_digest_length(int64 len) -> int64 { $ret len - REF_HEADER_SIZE; }
+$fn: ref_seal(ptr img, ptr digest32) -> void { mem_copy(img + REF_H_DIGEST, digest32, 32); }
+
+# the table in a file at path; 0 when written, -1 when it could not be
+$fn: ref_write_file(ptr path, ptr img, int64 len) -> int64 {
+    $var: int64 fd <- $sys_open(path, 0x241, 420);
+    $if (fd < 0) { $ret 0 - 1; }
+    $var: int64 done <- 0;
+    $while (done < len) {
+        $var: int64 w <- $sys_write(fd, img + done, len - done);
+        $if (w <= 0) { $sys_close(fd); $ret 0 - 1; }
+        done <- done + w;
+    }
+    $sys_close(fd);
+    $ret 0;
+}

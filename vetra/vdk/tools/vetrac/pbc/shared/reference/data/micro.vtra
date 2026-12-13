@@ -1,0 +1,99 @@
+# [$sync]: [$all]
+$lang: 6;
+# Microcontrollers whose word is narrower than 32 bits: MSP430 (16 bit) and AVR (8 bit, with 16 bit pairs). Wider values are made from the word rows with
+# the carry rows ("addc", "subc"). The rows are two-address on the chip: where the destination may be a source of the same row the text goes through the scratch {t}.
+# What the chip has not got has no row: there is no shift by a variable count (a loop of the shift-by-one rows), no multiply on MSP430 without the multiplier
+# peripheral, and no divide on either; the lowering stops with an error that names the operation, it does not guess. A comparison is a branch row: the chip has
+# no instruction that makes a 0 or 1 of a flag, and a row that did would need a label of its own.
+
+$fn: ref_data_msp430(ptr b) -> void {
+    ref_row_asm(b, "op/mov/16", 1, 0, "mov {a}, {d}");
+    ref_row_asm(b, "op/add/16", 2, 1, "mov {a}, {t}\nadd {b}, {t}\nmov {t}, {d}");
+    ref_row_asm(b, "op/addc/16", 2, 1, "mov {a}, {t}\naddc {b}, {t}\nmov {t}, {d}");
+    ref_row_asm(b, "op/sub/16", 2, 0, "mov {a}, {t}\nsub {b}, {t}\nmov {t}, {d}");
+    ref_row_asm(b, "op/subc/16", 2, 0, "mov {a}, {t}\nsubc {b}, {t}\nmov {t}, {d}");
+    ref_row_asm(b, "op/and/16", 2, 1, "mov {a}, {t}\nand {b}, {t}\nmov {t}, {d}");
+    ref_row_asm(b, "op/or/16", 2, 1, "mov {a}, {t}\nbis {b}, {t}\nmov {t}, {d}");
+    ref_row_asm(b, "op/xor/16", 2, 1, "mov {a}, {t}\nxor {b}, {t}\nmov {t}, {d}");
+    ref_row_asm(b, "op/not/16", 1, 0, "mov {a}, {d}\ninv {d}");
+    ref_row_asm(b, "op/neg/16", 1, 0, "mov {a}, {d}\ninv {d}\ninc {d}");
+    ref_row_asm(b, "op/shl1/16", 1, 0, "mov {a}, {d}\nrla {d}");
+    ref_row_asm(b, "op/shru1/16", 1, 0, "mov {a}, {d}\nclrc\nrrc {d}");
+    ref_row_asm(b, "op/shrs1/16", 1, 0, "mov {a}, {d}\nrra {d}");
+    ref_row_asm(b, "op/swap/16", 1, 0, "mov {a}, {d}\nswpb {d}");
+    ref_row_asm(b, "op/sext/8", 1, 0, "mov {a}, {d}\nsxt {d}");
+    ref_row_asm(b, "op/zext/8", 1, 0, "mov {a}, {d}\nand #255, {d}");
+    ref_row_asm(b, "op/ld/u16", 1, 8, "mov.w {m}, {d}");
+    ref_row_asm(b, "op/ld/u8", 1, 8, "mov.b {m}, {d}");
+    ref_row_asm(b, "op/ld/s8", 1, 8, "mov.b {m}, {d}\nsxt {d}");
+    ref_row_asm(b, "op/st/16", 1, 8, "mov.w {a}, {m}");
+    ref_row_asm(b, "op/st/8", 1, 8, "mov.b {a}, {m}");
+    ref_row_asm(b, "op/jmp", 0, 0, "jmp {l}");
+    ref_row_asm(b, "op/brz/16", 1, 2, "cmp #0, {a}\njz {l}");
+    ref_row_asm(b, "op/brnz/16", 1, 2, "cmp #0, {a}\njnz {l}");
+    ref_row_asm(b, "op/breq/16", 2, 2, "cmp {b}, {a}\njeq {l}");
+    ref_row_asm(b, "op/brne/16", 2, 2, "cmp {b}, {a}\njne {l}");
+    ref_row_asm(b, "op/brlts/16", 2, 2, "cmp {b}, {a}\njl {l}");
+    ref_row_asm(b, "op/brges/16", 2, 2, "cmp {b}, {a}\njge {l}");
+    ref_row_asm(b, "op/brgts/16", 2, 2, "cmp {a}, {b}\njl {l}");
+    ref_row_asm(b, "op/brles/16", 2, 2, "cmp {a}, {b}\njge {l}");
+    ref_row_asm(b, "op/brltu/16", 2, 2, "cmp {b}, {a}\njlo {l}");
+    ref_row_asm(b, "op/brgeu/16", 2, 2, "cmp {b}, {a}\njhs {l}");
+    ref_row_asm(b, "op/brgtu/16", 2, 2, "cmp {a}, {b}\njlo {l}");
+    ref_row_asm(b, "op/brleu/16", 2, 2, "cmp {a}, {b}\njhs {l}");
+    ref_row_asm(b, "op/call", 0, 16, "call #{f}");
+    ref_row_asm(b, "op/calli", 1, 16, "call {a}");
+    ref_row_asm(b, "op/ret", 0, 0, "ret");
+    ref_row_fact(b, "abi/call/msp430", "integer arguments: r12 to r15, then the stack; 32 bit values in a pair; result: r12 (r12 and r13 for 32 bits); saved: r4 to r10; the stack pointer is r1");
+}
+
+$fn: ref_data_avr(ptr b) -> void {
+    ref_row_asm(b, "op/mov/8", 1, 0, "mov {d}, {a}");
+    ref_row_asm(b, "op/add/8", 2, 1, "mov {t}, {a}\nadd {t}, {b}\nmov {d}, {t}");
+    ref_row_asm(b, "op/addc/8", 2, 1, "mov {t}, {a}\nadc {t}, {b}\nmov {d}, {t}");
+    ref_row_asm(b, "op/sub/8", 2, 0, "mov {t}, {a}\nsub {t}, {b}\nmov {d}, {t}");
+    ref_row_asm(b, "op/subc/8", 2, 0, "mov {t}, {a}\nsbc {t}, {b}\nmov {d}, {t}");
+    ref_row_asm(b, "op/and/8", 2, 1, "mov {t}, {a}\nand {t}, {b}\nmov {d}, {t}");
+    ref_row_asm(b, "op/or/8", 2, 1, "mov {t}, {a}\nor {t}, {b}\nmov {d}, {t}");
+    ref_row_asm(b, "op/xor/8", 2, 1, "mov {t}, {a}\neor {t}, {b}\nmov {d}, {t}");
+    ref_row_asm(b, "op/not/8", 1, 0, "mov {d}, {a}\ncom {d}");
+    ref_row_asm(b, "op/neg/8", 1, 0, "mov {d}, {a}\nneg {d}");
+    ref_row_asm(b, "op/shl1/8", 1, 0, "mov {d}, {a}\nlsl {d}");
+    ref_row_asm(b, "op/shru1/8", 1, 0, "mov {d}, {a}\nlsr {d}");
+    ref_row_asm(b, "op/shrs1/8", 1, 0, "mov {d}, {a}\nasr {d}");
+    ref_row_asm(b, "op/mulu/8", 2, 2048, "mul {a}, {b}");
+    ref_row_fact(b, "op/mulu/8@clobber", "r0 r1 (the 16 bit product is in r1:r0)");
+    ref_row_asm(b, "op/mov/16", 1, 0, "movw {d}, {a}");
+    ref_row_asm(b, "op/add/16", 2, 1, "movw {t}, {a}\nadd {t.lo}, {b.lo}\nadc {t.hi}, {b.hi}\nmovw {d}, {t}");
+    ref_row_asm(b, "op/sub/16", 2, 0, "movw {t}, {a}\nsub {t.lo}, {b.lo}\nsbc {t.hi}, {b.hi}\nmovw {d}, {t}");
+    ref_row_asm(b, "op/and/16", 2, 1, "movw {t}, {a}\nand {t.lo}, {b.lo}\nand {t.hi}, {b.hi}\nmovw {d}, {t}");
+    ref_row_asm(b, "op/or/16", 2, 1, "movw {t}, {a}\nor {t.lo}, {b.lo}\nor {t.hi}, {b.hi}\nmovw {d}, {t}");
+    ref_row_asm(b, "op/xor/16", 2, 1, "movw {t}, {a}\neor {t.lo}, {b.lo}\neor {t.hi}, {b.hi}\nmovw {d}, {t}");
+    ref_row_asm(b, "op/ld/u8", 1, 8, "ld {d}, {m}");
+    ref_row_asm(b, "op/st/8", 1, 8, "st {m}, {a}");
+    ref_row_asm(b, "op/ld/u16", 1, 8 + 2048, "ld {d.lo}, {m}+\nld {d.hi}, {m}");
+    ref_row_asm(b, "op/st/16", 1, 8 + 2048, "st {m}+, {a.lo}\nst {m}, {a.hi}");
+    ref_row_fact(b, "op/ld/u16@clobber", "the pointer register of {m} is raised by one: the lowering takes a copy of it when it is used again");
+    ref_row_alias(b, "op/st/16@clobber", "op/ld/u16@clobber");
+    ref_row_asm(b, "op/jmp", 0, 0, "rjmp {l}");
+    ref_row_asm(b, "op/breq/8", 2, 2, "cp {a}, {b}\nbreq {l}");
+    ref_row_asm(b, "op/brne/8", 2, 2, "cp {a}, {b}\nbrne {l}");
+    ref_row_asm(b, "op/brlts/8", 2, 2, "cp {a}, {b}\nbrlt {l}");
+    ref_row_asm(b, "op/brges/8", 2, 2, "cp {a}, {b}\nbrge {l}");
+    ref_row_asm(b, "op/brltu/8", 2, 2, "cp {a}, {b}\nbrlo {l}");
+    ref_row_asm(b, "op/brgeu/8", 2, 2, "cp {a}, {b}\nbrsh {l}");
+    ref_row_asm(b, "op/brgts/8", 2, 2, "cp {b}, {a}\nbrlt {l}");
+    ref_row_asm(b, "op/brles/8", 2, 2, "cp {b}, {a}\nbrge {l}");
+    ref_row_asm(b, "op/brgtu/8", 2, 2, "cp {b}, {a}\nbrlo {l}");
+    ref_row_asm(b, "op/brleu/8", 2, 2, "cp {b}, {a}\nbrsh {l}");
+    ref_row_asm(b, "op/breq/16", 2, 2, "cp {a.lo}, {b.lo}\ncpc {a.hi}, {b.hi}\nbreq {l}");
+    ref_row_asm(b, "op/brne/16", 2, 2, "cp {a.lo}, {b.lo}\ncpc {a.hi}, {b.hi}\nbrne {l}");
+    ref_row_asm(b, "op/brlts/16", 2, 2, "cp {a.lo}, {b.lo}\ncpc {a.hi}, {b.hi}\nbrlt {l}");
+    ref_row_asm(b, "op/brges/16", 2, 2, "cp {a.lo}, {b.lo}\ncpc {a.hi}, {b.hi}\nbrge {l}");
+    ref_row_asm(b, "op/brltu/16", 2, 2, "cp {a.lo}, {b.lo}\ncpc {a.hi}, {b.hi}\nbrlo {l}");
+    ref_row_asm(b, "op/brgeu/16", 2, 2, "cp {a.lo}, {b.lo}\ncpc {a.hi}, {b.hi}\nbrsh {l}");
+    ref_row_asm(b, "op/call", 0, 16, "call {f}");
+    ref_row_asm(b, "op/calli", 0, 16, "icall");
+    ref_row_asm(b, "op/ret", 0, 0, "ret");
+    ref_row_fact(b, "abi/call/avr", "integer arguments: r25:r24 down to r9:r8 in pairs (an 8 bit value takes a pair); result: r25:r24 (r25 to r22 for 32 bits); r1 is always zero; saved: r2 to r17, r28, r29; icall takes the address in Z");
+}

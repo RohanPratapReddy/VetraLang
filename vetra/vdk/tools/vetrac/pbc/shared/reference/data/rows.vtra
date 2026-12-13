@@ -1,0 +1,39 @@
+# [$sync]: [$all]
+$lang: 6;
+# The rows of the conversion tables are written as calls of these. A row says how one operation of VBF is written on one target:
+#   key      "<section>/<name>/<detail>", for example "op/add/64": the operation add, on 64 bits (sign does not matter for add; it does for divs and divu)
+#   text     the instructions, one per line; {d} is the register that gets the result, {a} and {b} the two sources, {t} a scratch register that the user may clobber,
+#            {m} a memory operand, {i} an immediate, {l} a label, {f} a function; "{d.32}" is the 32 bit view of the register, "{d.8}" the 8 bit view
+#   nin      the number of sources the row reads
+# A row never reads {d} before it writes it, and it reads each source before it writes {d}: {d} may be the same register as {a} or {b}.
+# A line "<key>@clobber" names the registers a row destroys that the caller did not give it.
+$fn: ref_has_scratch(ptr text) -> bool {
+    $var: int64 i <- 0;
+    $while (load_u8(text + i) != 0) {
+        $if (load_u8(text + i) == 123 && load_u8(text + i + 1) == 116 && (load_u8(text + i + 2) == 125 || load_u8(text + i + 2) == 46)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: ref_row_asm(ptr b, ptr key, int64 nin, int64 flags, ptr text) -> void {
+    $if (ref_has_scratch(text)) { flags <- flags | (REF_FLAG_NEEDS_SCRATCH - (flags & REF_FLAG_NEEDS_SCRATCH)); }
+    $if (ref_row(b, key, REF_FORM_ASM, nin, flags, text) < 0) { ref_data_failed(b, key); }
+}
+$fn: ref_row_fact(ptr b, ptr key, ptr text) -> void {
+    $if (ref_row(b, key, REF_FORM_FACT, 0, 0, text) < 0) { ref_data_failed(b, key); }
+}
+$fn: ref_row_syscall(ptr b, ptr key, int64 nargs, ptr number) -> void {
+    $if (ref_row(b, key, REF_FORM_SYSCALL, nargs, 0, number) < 0) { ref_data_failed(b, key); }
+}
+$fn: ref_row_alias(ptr b, ptr key, ptr target) -> void {
+    $if (ref_alias(b, key, target) < 0) { ref_data_failed(b, key); }
+}
+$fn: ref_data_failed(ptr b, ptr key) -> void {
+    $sys_write(2, "reference data: refused ", 24);
+    $sys_write(2, key, str_len(key));
+    $sys_write(2, ": ", 2);
+    $var: ptr why <- ref_builder_error(b);
+    $sys_write(2, why, str_len(why));
+    $sys_write(2, "\n", 1);
+    $sys_call(231, 3);
+}

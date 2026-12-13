@@ -1,0 +1,26 @@
+# [$sync]: [$all]
+$fn: sq(float64 x) -> float64 { $ret x * x; }
+$fn: bits(float64 x, float64 y) -> int64 {
+    $var: int64 r <- 0;
+    $if (x > y) { r <- r + 1; }
+    $if (x >= y) { r <- r + 2; }
+    $if (x < y) { r <- r + 4; }
+    $if (x <= y) { r <- r + 8; }
+    $if (x == y) { r <- r + 16; }
+    $if (x != y) { r <- r + 32; }
+    $ret r;
+}
+$fn: main() -> int32 {
+    $var: int64 a <- bits(3.0, 2.0);
+    $var: int64 b <- bits(2.0, 2.0);
+    $var: int64 c <- bits(1.0, 2.0);
+    $var: float64 s <- sq(3.0) + 4.0;
+    # a value that is not a number is greater, less and equal to nothing, and unequal to everything
+    $var: float64 zero <- 0.0;
+    $var: float64 nan <- zero / zero;
+    $var: int64 e <- bits(nan, 1.0);
+    $var: int64 f <- bits(1.0, nan);
+    $var: int64 sum <- a * 1 + b * 64 + c * 4096 + e * 7919 + f * 104729;
+    $if (s > 12.5) { sum <- sum + 1; }
+    $ret (sum % 251) as int32;
+}

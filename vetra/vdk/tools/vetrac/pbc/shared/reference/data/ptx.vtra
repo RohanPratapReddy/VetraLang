@@ -1,0 +1,248 @@
+# [$sync]: [$all]
+$lang: 6;
+# NVIDIA PTX (version 7.x and later, the targets sm_70 to sm_90). PTX is the text form that the driver turns into the machine code of one chip, so a row is a PTX
+# instruction, not a chip instruction. Registers are virtual and typed: {d}, {a}, {b} and {c} are registers of the type the key names, {t}, {u} and {v} are scratch
+# registers of that type (a predicate register where the row uses it as one), {p} is a predicate. A group of registers is {d0}, {d1} and so on. Every instruction
+# runs in every active thread of the warp (32 lanes) on that thread's own values: the cross lane rows (shfl, vote, redux, mma) name the threads that take part
+# with a mask, always 0xffffffff here. Shift counts are clamped, not taken modulo: a shift by 32 or more of a value of 32 bits gives 0 (or the sign for shr.s).
+# Division by zero gives an undefined value and does not trap. A conversion of a float to an integer saturates and gives 0 for a NaN.
+# Every row of this file is marked unverified (1024): there is no PTX assembler on the machine where the rows were written. The integer, float, compare,
+# convert, shuffle, barrier, atomic and thread rows were compared with the PTX that LLVM's NVPTX back end writes (see docs/cli/reference-tables.md); the rows of the
+# matrix unit were written from the PTX instruction set document only.
+
+# a row whose instruction names and modifiers were found in the PTX that the NVPTX back end of LLVM writes (crosscheck_ptx.py): the operand forms are still unchecked
+$fn: ref_row_ptx_named(ptr b, ptr key, int64 nin, int64 flags, ptr text) -> void { ref_row_asm(b, key, nin, flags + 1024 + REF_FLAG_NAME_CONFIRMED, text); }
+$fn: ref_row_ptx(ptr b, ptr key, int64 nin, int64 flags, ptr text) -> void { ref_row_asm(b, key, nin, flags + 1024, text); }
+
+$fn: ref_data_ptx_integer(ptr b) -> void {
+    ref_row_ptx_named(b, "op/mov/32", 1, 0, "mov.b32 {d}, {a};");
+    ref_row_ptx(b, "op/mov/64", 1, 0, "mov.b64 {d}, {a};");
+    ref_row_ptx_named(b, "op/add/32", 2, 0, "add.s32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/add/64", 2, 0, "add.s64 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/sub/32", 2, 0, "sub.s32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/sub/64", 2, 0, "sub.s64 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/mul/32", 2, 0, "mul.lo.s32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/mul/64", 2, 0, "mul.lo.s64 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/mulhs/32", 2, 0, "mul.hi.s32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/mulhu/32", 2, 0, "mul.hi.u32 {d}, {a}, {b};");
+    ref_row_ptx(b, "op/mad/32", 3, 0, "mad.lo.s32 {d}, {a}, {b}, {c};");
+    ref_row_ptx_named(b, "op/and/32", 2, 0, "and.b32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/and/64", 2, 0, "and.b64 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/or/32", 2, 0, "or.b32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/or/64", 2, 0, "or.b64 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/xor/32", 2, 0, "xor.b32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/xor/64", 2, 0, "xor.b64 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/not/32", 1, 0, "not.b32 {d}, {a};");
+    ref_row_ptx_named(b, "op/not/64", 1, 0, "not.b64 {d}, {a};");
+    ref_row_ptx(b, "op/neg/32", 1, 0, "neg.s32 {d}, {a};");
+    ref_row_ptx(b, "op/neg/64", 1, 0, "neg.s64 {d}, {a};");
+    ref_row_ptx_named(b, "op/shl/32", 2, 0, "shl.b32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/shl/64", 2, 0, "shl.b64 {d}, {a}, {b.32};");
+    ref_row_ptx_named(b, "op/shru/32", 2, 0, "shr.u32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/shru/64", 2, 0, "shr.u64 {d}, {a}, {b.32};");
+    ref_row_ptx_named(b, "op/shrs/32", 2, 0, "shr.s32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/shrs/64", 2, 0, "shr.s64 {d}, {a}, {b.32};");
+    ref_row_ptx_named(b, "op/divs/32", 2, 0, "div.s32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/divs/64", 2, 0, "div.s64 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/divu/32", 2, 0, "div.u32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/divu/64", 2, 0, "div.u64 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/rems/32", 2, 0, "rem.s32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/rems/64", 2, 0, "rem.s64 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/remu/32", 2, 0, "rem.u32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/remu/64", 2, 0, "rem.u64 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/mins/32", 2, 0, "min.s32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/maxs/32", 2, 0, "max.s32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/minu/32", 2, 0, "min.u32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/maxu/32", 2, 0, "max.u32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/popcount/32", 1, 0, "popc.b32 {d}, {a};");
+    ref_row_ptx_named(b, "op/clz/32", 1, 0, "clz.b32 {d}, {a};");
+    ref_row_ptx_named(b, "op/rol/32", 2, 0, "shf.l.wrap.b32 {d}, {a}, {a}, {b};");
+    ref_row_ptx_named(b, "op/ror/32", 2, 0, "shf.r.wrap.b32 {d}, {a}, {a}, {b};");
+    ref_row_ptx(b, "op/eq/32", 2, 2, "setp.eq.s32 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx(b, "op/ne/32", 2, 2, "setp.ne.s32 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx_named(b, "op/lts/32", 2, 2, "setp.lt.s32 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx_named(b, "op/les/32", 2, 2, "setp.le.s32 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx_named(b, "op/gts/32", 2, 2, "setp.gt.s32 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx_named(b, "op/ges/32", 2, 2, "setp.ge.s32 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx(b, "op/ltu/32", 2, 2, "setp.lo.u32 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx(b, "op/leu/32", 2, 2, "setp.ls.u32 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx(b, "op/gtu/32", 2, 2, "setp.hi.u32 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx(b, "op/geu/32", 2, 2, "setp.hs.u32 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx(b, "op/eq/64", 2, 2, "setp.eq.s64 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx(b, "op/ne/64", 2, 2, "setp.ne.s64 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx_named(b, "op/lts/64", 2, 2, "setp.lt.s64 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx_named(b, "op/les/64", 2, 2, "setp.le.s64 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx_named(b, "op/gts/64", 2, 2, "setp.gt.s64 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx_named(b, "op/ges/64", 2, 2, "setp.ge.s64 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx(b, "op/ltu/64", 2, 2, "setp.lo.u64 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx(b, "op/leu/64", 2, 2, "setp.ls.u64 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx(b, "op/gtu/64", 2, 2, "setp.hi.u64 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx(b, "op/geu/64", 2, 2, "setp.hs.u64 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx_named(b, "op/sext/32", 1, 0, "cvt.s64.s32 {d}, {a};");
+    ref_row_ptx(b, "op/zext/32", 1, 0, "cvt.u64.u32 {d}, {a};");
+    ref_row_ptx_named(b, "op/sext/16", 1, 0, "cvt.s32.s16 {d}, {a};");
+    ref_row_ptx_named(b, "op/sext/8", 1, 0, "cvt.s32.s8 {d}, {a};");
+    ref_row_ptx_named(b, "op/zext/16", 1, 0, "cvt.u32.u16 {d}, {a};");
+    ref_row_ptx(b, "op/zext/8", 1, 0, "cvt.u32.u8 {d}, {a};");
+    ref_row_ptx_named(b, "op/trunc/64_32", 1, 0, "cvt.u32.u64 {d}, {a};");
+    ref_row_ptx_named(b, "op/jmp", 0, 0, "bra {l};");
+    ref_row_ptx(b, "op/brz/32", 1, 2, "setp.eq.u32 {t}, {a}, 0;\n@{t} bra {l};");
+    ref_row_ptx(b, "op/brnz/32", 1, 2, "setp.ne.u32 {t}, {a}, 0;\n@{t} bra {l};");
+    ref_row_ptx_named(b, "op/call", 0, 16, "call {f};");
+    ref_row_ptx_named(b, "op/ret", 0, 0, "ret;");
+    ref_row_ptx_named(b, "op/trap", 0, 16, "trap;");
+}
+
+$fn: ref_data_ptx_float(ptr b) -> void {
+    ref_row_ptx_named(b, "op/fadd/f32", 2, 256, "add.rn.f32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/fsub/f32", 2, 256, "sub.rn.f32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/fmul/f32", 2, 256, "mul.rn.f32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/fdiv/f32", 2, 256, "div.rn.f32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/ffma/f32", 3, 256, "fma.rn.f32 {d}, {a}, {b}, {c};");
+    ref_row_ptx_named(b, "op/fsqrt/f32", 1, 256, "sqrt.rn.f32 {d}, {a};");
+    ref_row_ptx_named(b, "op/frcp/f32", 1, 256, "rcp.rn.f32 {d}, {a};");
+    ref_row_ptx_named(b, "op/fneg/f32", 1, 256, "neg.f32 {d}, {a};");
+    ref_row_ptx_named(b, "op/fabs/f32", 1, 256, "abs.f32 {d}, {a};");
+    ref_row_ptx_named(b, "op/fmin/f32", 2, 256, "min.f32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/fmax/f32", 2, 256, "max.f32 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/fadd/f64", 2, 256, "add.rn.f64 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/fsub/f64", 2, 256, "sub.rn.f64 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/fmul/f64", 2, 256, "mul.rn.f64 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/fdiv/f64", 2, 256, "div.rn.f64 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/ffma/f64", 3, 256, "fma.rn.f64 {d}, {a}, {b}, {c};");
+    ref_row_ptx_named(b, "op/fsqrt/f64", 1, 256, "sqrt.rn.f64 {d}, {a};");
+    ref_row_ptx_named(b, "op/fneg/f64", 1, 256, "neg.f64 {d}, {a};");
+    ref_row_ptx_named(b, "op/fabs/f64", 1, 256, "abs.f64 {d}, {a};");
+    ref_row_ptx_named(b, "op/fmin/f64", 2, 256, "min.f64 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/fmax/f64", 2, 256, "max.f64 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/fexp2/f32", 1, 256, "ex2.approx.f32 {d}, {a};");
+    ref_row_ptx_named(b, "op/flog2/f32", 1, 256, "lg2.approx.f32 {d}, {a};");
+    ref_row_ptx_named(b, "op/fsin/f32", 1, 256, "sin.approx.f32 {d}, {a};");
+    ref_row_ptx_named(b, "op/fcos/f32", 1, 256, "cos.approx.f32 {d}, {a};");
+    ref_row_ptx_named(b, "op/frsqrt/f32", 1, 256, "rsqrt.approx.f32 {d}, {a};");
+    ref_row_ptx_named(b, "op/feq/f32", 2, 258, "setp.eq.f32 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx_named(b, "op/fne/f32", 2, 258, "setp.neu.f32 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx_named(b, "op/flt/f32", 2, 258, "setp.lt.f32 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx_named(b, "op/fle/f32", 2, 258, "setp.le.f32 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx_named(b, "op/fgt/f32", 2, 258, "setp.gt.f32 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx_named(b, "op/fge/f32", 2, 258, "setp.ge.f32 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx_named(b, "op/feq/f64", 2, 258, "setp.eq.f64 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx_named(b, "op/fne/f64", 2, 258, "setp.neu.f64 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx_named(b, "op/flt/f64", 2, 258, "setp.lt.f64 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx_named(b, "op/fle/f64", 2, 258, "setp.le.f64 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx_named(b, "op/fgt/f64", 2, 258, "setp.gt.f64 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx_named(b, "op/fge/f64", 2, 258, "setp.ge.f64 {t}, {a}, {b};\nselp.b32 {d}, 1, 0, {t};");
+    ref_row_ptx_named(b, "op/cvt/i32_f32", 1, 256, "cvt.rn.f32.s32 {d}, {a};");
+    ref_row_ptx_named(b, "op/cvt/u32_f32", 1, 256, "cvt.rn.f32.u32 {d}, {a};");
+    ref_row_ptx_named(b, "op/cvt/i64_f32", 1, 256, "cvt.rn.f32.s64 {d}, {a};");
+    ref_row_ptx_named(b, "op/cvt/i32_f64", 1, 256, "cvt.rn.f64.s32 {d}, {a};");
+    ref_row_ptx_named(b, "op/cvt/i64_f64", 1, 256, "cvt.rn.f64.s64 {d}, {a};");
+    ref_row_ptx_named(b, "op/cvt/f32_i32", 1, 256, "cvt.rzi.s32.f32 {d}, {a};");
+    ref_row_ptx_named(b, "op/cvt/f32_u32", 1, 256, "cvt.rzi.u32.f32 {d}, {a};");
+    ref_row_ptx_named(b, "op/cvt/f32_i64", 1, 256, "cvt.rzi.s64.f32 {d}, {a};");
+    ref_row_ptx_named(b, "op/cvt/f64_i32", 1, 256, "cvt.rzi.s32.f64 {d}, {a};");
+    ref_row_ptx_named(b, "op/cvt/f64_i64", 1, 256, "cvt.rzi.s64.f64 {d}, {a};");
+    ref_row_ptx_named(b, "op/cvt/f32_f64", 1, 256, "cvt.f64.f32 {d}, {a};");
+    ref_row_ptx_named(b, "op/cvt/f64_f32", 1, 256, "cvt.rn.f32.f64 {d}, {a};");
+    ref_row_ptx_named(b, "op/cvt/f32_f16", 1, 256, "cvt.rn.f16.f32 {d}, {a};");
+    ref_row_ptx_named(b, "op/cvt/f16_f32", 1, 256, "cvt.f32.f16 {d}, {a};");
+    ref_row_ptx_named(b, "op/cvt/f32_bf16", 1, 256, "cvt.rn.bf16.f32 {d}, {a};");
+    ref_row_ptx(b, "op/cvt/bf16_f32", 1, 256, "cvt.f32.bf16 {d}, {a};");
+    ref_row_ptx_named(b, "op/fadd/f16x2", 2, 256 + 32, "add.rn.f16x2 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/fmul/f16x2", 2, 256 + 32, "mul.rn.f16x2 {d}, {a}, {b};");
+    ref_row_ptx_named(b, "op/ffma/f16x2", 3, 256 + 32, "fma.rn.f16x2 {d}, {a}, {b}, {c};");
+    ref_row_ptx_named(b, "op/ffma/bf16x2", 3, 256 + 32, "fma.rn.bf16x2 {d}, {a}, {b}, {c};");
+}
+
+$fn: ref_data_ptx_memory_and_threads(ptr b) -> void {
+    ref_row_ptx(b, "op/mem/load/global/u8", 1, 8, "ld.global.u8 {d}, [{m}];");
+    ref_row_ptx_named(b, "op/mem/load/global/s8", 1, 8, "ld.global.s8 {d}, [{m}];");
+    ref_row_ptx(b, "op/mem/load/global/u16", 1, 8, "ld.global.u16 {d}, [{m}];");
+    ref_row_ptx(b, "op/mem/load/global/s16", 1, 8, "ld.global.s16 {d}, [{m}];");
+    ref_row_ptx_named(b, "op/mem/load/global/32", 1, 8, "ld.global.b32 {d}, [{m}];");
+    ref_row_ptx(b, "op/mem/load/global/64", 1, 8, "ld.global.b64 {d}, [{m}];");
+    ref_row_ptx(b, "op/mem/load/global/v2_32", 1, 8 + 32, "ld.global.v2.b32 {{d0}, {d1}}, [{m}];");
+    ref_row_ptx(b, "op/mem/load/global/v4_32", 1, 8 + 32, "ld.global.v4.b32 {{d0}, {d1}, {d2}, {d3}}, [{m}];");
+    ref_row_ptx_named(b, "op/mem/store/global/8", 1, 8, "st.global.b8 [{m}], {a};");
+    ref_row_ptx_named(b, "op/mem/store/global/16", 1, 8, "st.global.b16 [{m}], {a};");
+    ref_row_ptx_named(b, "op/mem/store/global/32", 1, 8, "st.global.b32 [{m}], {a};");
+    ref_row_ptx_named(b, "op/mem/store/global/64", 1, 8, "st.global.b64 [{m}], {a};");
+    ref_row_ptx(b, "op/mem/store/global/v2_32", 2, 8 + 32, "st.global.v2.b32 [{m}], {{a0}, {a1}};");
+    ref_row_ptx(b, "op/mem/store/global/v4_32", 4, 8 + 32, "st.global.v4.b32 [{m}], {{a0}, {a1}, {a2}, {a3}};");
+    ref_row_ptx_named(b, "op/mem/load/shared/32", 1, 8, "ld.shared.b32 {d}, [{m}];");
+    ref_row_ptx(b, "op/mem/load/shared/64", 1, 8, "ld.shared.b64 {d}, [{m}];");
+    ref_row_ptx_named(b, "op/mem/store/shared/32", 1, 8, "st.shared.b32 [{m}], {a};");
+    ref_row_ptx(b, "op/mem/store/shared/64", 1, 8, "st.shared.b64 [{m}], {a};");
+    ref_row_ptx(b, "op/mem/load/local/32", 1, 8, "ld.local.b32 {d}, [{m}];");
+    ref_row_ptx(b, "op/mem/store/local/32", 1, 8, "st.local.b32 [{m}], {a};");
+    ref_row_ptx_named(b, "op/mem/load/param/32", 0, 8, "ld.param.b32 {d}, [{m}];");
+    ref_row_ptx_named(b, "op/mem/load/param/64", 0, 8, "ld.param.b64 {d}, [{m}];");
+    ref_row_ptx(b, "op/mem/load/const/32", 1, 8, "ld.const.b32 {d}, [{m}];");
+    ref_row_ptx_named(b, "op/mem/atomic/add/global/u32", 2, 8 + 16, "atom.global.add.u32 {d}, [{m}], {a};");
+    ref_row_ptx_named(b, "op/mem/atomic/add/global/u64", 2, 8 + 16, "atom.global.add.u64 {d}, [{m}], {a};");
+    ref_row_ptx_named(b, "op/mem/atomic/add/global/f32", 2, 8 + 16 + 256, "atom.global.add.f32 {d}, [{m}], {a};");
+    ref_row_ptx_named(b, "op/mem/atomic/add/global/f64", 2, 8 + 16 + 256, "atom.global.add.f64 {d}, [{m}], {a};");
+    ref_row_ptx(b, "op/mem/atomic/cas/global/b32", 3, 8 + 16, "atom.global.cas.b32 {d}, [{m}], {a}, {b};");
+    ref_row_ptx_named(b, "op/mem/atomic/exch/global/b32", 2, 8 + 16, "atom.global.exch.b32 {d}, [{m}], {a};");
+    ref_row_ptx_named(b, "op/mem/atomic/max/global/s32", 2, 8 + 16, "atom.global.max.s32 {d}, [{m}], {a};");
+    ref_row_ptx_named(b, "op/mem/atomic/min/global/u32", 2, 8 + 16, "atom.global.min.u32 {d}, [{m}], {a};");
+    ref_row_ptx_named(b, "op/mem/atomic/and/global/b32", 2, 8 + 16, "atom.global.and.b32 {d}, [{m}], {a};");
+    ref_row_ptx_named(b, "op/mem/atomic/or/global/b32", 2, 8 + 16, "atom.global.or.b32 {d}, [{m}], {a};");
+    ref_row_ptx_named(b, "op/mem/atomic/xor/global/b32", 2, 8 + 16, "atom.global.xor.b32 {d}, [{m}], {a};");
+    ref_row_ptx_named(b, "op/mem/atomic/add/shared/u32", 2, 8 + 16, "atom.shared.add.u32 {d}, [{m}], {a};");
+    ref_row_ptx(b, "op/mem/reduce/add/global/u32", 1, 8 + 16, "red.global.add.u32 [{m}], {a};");
+    ref_row_ptx(b, "op/mem/copy_async/global_shared/16", 0, 8 + 16, "cp.async.cg.shared.global [{m}], [{a}], 16;");
+    ref_row_ptx(b, "op/mem/copy_async/commit", 0, 16, "cp.async.commit_group;");
+    ref_row_ptx(b, "op/mem/copy_async/wait", 0, 16, "cp.async.wait_group 0;");
+    ref_row_ptx_named(b, "op/id/thread/x", 0, 0, "mov.u32 {d}, %tid.x;");
+    ref_row_ptx_named(b, "op/id/thread/y", 0, 0, "mov.u32 {d}, %tid.y;");
+    ref_row_ptx_named(b, "op/id/thread/z", 0, 0, "mov.u32 {d}, %tid.z;");
+    ref_row_ptx_named(b, "op/id/block_size/x", 0, 0, "mov.u32 {d}, %ntid.x;");
+    ref_row_ptx_named(b, "op/id/block/x", 0, 0, "mov.u32 {d}, %ctaid.x;");
+    ref_row_ptx_named(b, "op/id/block/y", 0, 0, "mov.u32 {d}, %ctaid.y;");
+    ref_row_ptx_named(b, "op/id/grid_size/x", 0, 0, "mov.u32 {d}, %nctaid.x;");
+    ref_row_ptx_named(b, "op/id/lane", 0, 0, "mov.u32 {d}, %laneid;");
+    ref_row_ptx_named(b, "op/id/warp", 0, 0, "mov.u32 {d}, %warpid;");
+    ref_row_ptx_named(b, "op/id/clock64", 0, 16, "mov.u64 {d}, %clock64;");
+    ref_row_ptx_named(b, "op/sync/barrier", 0, 16, "bar.sync 0;");
+    ref_row_ptx_named(b, "op/sync/warp", 0, 16, "bar.warp.sync 0xffffffff;");
+    ref_row_ptx_named(b, "op/sync/fence/block", 0, 16, "fence.acq_rel.cta;");
+    ref_row_ptx_named(b, "op/sync/fence/device", 0, 16, "fence.acq_rel.gpu;");
+    ref_row_ptx_named(b, "op/sync/fence/system", 0, 16, "fence.sc.sys;");
+    ref_row_ptx_named(b, "op/xlane/shuffle/idx", 2, 32, "shfl.sync.idx.b32 {d}, {a}, {b}, 31, 0xffffffff;");
+    ref_row_ptx_named(b, "op/xlane/shuffle/up", 2, 32, "shfl.sync.up.b32 {d}, {a}, {b}, 0, 0xffffffff;");
+    ref_row_ptx_named(b, "op/xlane/shuffle/down", 2, 32, "shfl.sync.down.b32 {d}, {a}, {b}, 31, 0xffffffff;");
+    ref_row_ptx_named(b, "op/xlane/shuffle/xor", 2, 32, "shfl.sync.bfly.b32 {d}, {a}, {b}, 31, 0xffffffff;");
+    ref_row_ptx_named(b, "op/xlane/ballot", 1, 32, "vote.sync.ballot.b32 {d}, {p}, 0xffffffff;");
+    ref_row_ptx_named(b, "op/xlane/any", 1, 32, "vote.sync.any.pred {t}, {p}, 0xffffffff;");
+    ref_row_ptx_named(b, "op/xlane/all", 1, 32, "vote.sync.all.pred {t}, {p}, 0xffffffff;");
+    ref_row_ptx_named(b, "op/xlane/active", 0, 32, "activemask.b32 {d};");
+    ref_row_ptx(b, "op/xlane/sum/u32", 1, 32, "redux.sync.add.u32 {d}, {a}, 0xffffffff;");
+    ref_row_ptx_named(b, "op/xlane/max/u32", 1, 32, "redux.sync.max.u32 {d}, {a}, 0xffffffff;");
+    ref_row_ptx_named(b, "op/xlane/match/b32", 1, 32, "match.any.sync.b32 {d}, {a}, 0xffffffff;");
+    # the derivatives of a 2 by 2 quad of lanes, by shuffles inside the quad (PTX has no derivative instruction outside the texture unit)
+    ref_row_ptx_named(b, "op/grad/dx/coarse", 1, 32 + 256, "mov.u32 {t}, %laneid;\nand.b32 {t}, {t}, 0xfffffffc;\nor.b32 {u}, {t}, 1;\nshfl.sync.idx.b32 {v}, {a}, {u}, 31, 0xffffffff;\nshfl.sync.idx.b32 {u}, {a}, {t}, 31, 0xffffffff;\nsub.rn.f32 {d}, {v}, {u};");
+    ref_row_ptx_named(b, "op/grad/dy/coarse", 1, 32 + 256, "mov.u32 {t}, %laneid;\nand.b32 {t}, {t}, 0xfffffffc;\nor.b32 {u}, {t}, 2;\nshfl.sync.idx.b32 {v}, {a}, {u}, 31, 0xffffffff;\nshfl.sync.idx.b32 {u}, {a}, {t}, 31, 0xffffffff;\nsub.rn.f32 {d}, {v}, {u};");
+    ref_row_ptx_named(b, "op/grad/dx/fine", 1, 32 + 256, "mov.u32 {t}, %laneid;\nand.b32 {u}, {t}, 0xfffffffe;\nor.b32 {t}, {u}, 1;\nshfl.sync.idx.b32 {v}, {a}, {t}, 31, 0xffffffff;\nshfl.sync.idx.b32 {t}, {a}, {u}, 31, 0xffffffff;\nsub.rn.f32 {d}, {v}, {t};");
+    ref_row_ptx_named(b, "op/grad/dy/fine", 1, 32 + 256, "mov.u32 {t}, %laneid;\nand.b32 {u}, {t}, 0xfffffffd;\nor.b32 {t}, {u}, 2;\nshfl.sync.idx.b32 {v}, {a}, {t}, 31, 0xffffffff;\nshfl.sync.idx.b32 {t}, {a}, {u}, 31, 0xffffffff;\nsub.rn.f32 {d}, {v}, {t};");
+}
+
+$fn: ref_data_ptx_matrix(ptr b) -> void {
+    # the tensor cores: D = A x B + C by the warp together; the registers of the tiles are groups spread over the 32 lanes (sm_80 and later for these shapes)
+    ref_row_ptx_named(b, "op/mat/mma/f32_m16n8k16_f16", 3, 128 + 256, "mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {{d0}, {d1}, {d2}, {d3}}, {{a0}, {a1}, {a2}, {a3}}, {{b0}, {b1}}, {{c0}, {c1}, {c2}, {c3}};");
+    ref_row_ptx(b, "op/mat/mma/f32_m16n8k16_bf16", 3, 128 + 256, "mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 {{d0}, {d1}, {d2}, {d3}}, {{a0}, {a1}, {a2}, {a3}}, {{b0}, {b1}}, {{c0}, {c1}, {c2}, {c3}};");
+    ref_row_ptx(b, "op/mat/mma/f32_m16n8k8_tf32", 3, 128 + 256, "mma.sync.aligned.m16n8k8.row.col.f32.tf32.tf32.f32 {{d0}, {d1}, {d2}, {d3}}, {{a0}, {a1}, {a2}, {a3}}, {{b0}, {b1}}, {{c0}, {c1}, {c2}, {c3}};");
+    ref_row_ptx_named(b, "op/mat/mma/f64_m8n8k4_f64", 3, 128 + 256, "mma.sync.aligned.m8n8k4.row.col.f64.f64.f64.f64 {{d0}, {d1}}, {{a0}}, {{b0}}, {{c0}, {c1}};");
+    ref_row_ptx(b, "op/mat/mma/s32_m16n8k32_s8", 3, 128, "mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 {{d0}, {d1}, {d2}, {d3}}, {{a0}, {a1}, {a2}, {a3}}, {{b0}, {b1}}, {{c0}, {c1}, {c2}, {c3}};");
+    ref_row_ptx(b, "op/mat/mma/f32_m16n8k8_f16", 3, 128 + 256, "mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32 {{d0}, {d1}, {d2}, {d3}}, {{a0}, {a1}}, {{b0}}, {{c0}, {c1}, {c2}, {c3}};");
+    ref_row_ptx_named(b, "op/mat/load/m8n8_x4", 1, 128 + 8, "ldmatrix.sync.aligned.m8n8.x4.shared.b16 {{d0}, {d1}, {d2}, {d3}}, [{m}];");
+    ref_row_ptx(b, "op/mat/load/m8n8_x4_trans", 1, 128 + 8, "ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 {{d0}, {d1}, {d2}, {d3}}, [{m}];");
+    ref_row_fact(b, "op/mat/wgmma", "sm_90a only: wgmma.mma_async.sync.aligned.m64nNk16 over a warpgroup of 128 threads, with the tile in shared memory described by a matrix descriptor; wgmma.fence, wgmma.commit_group and wgmma.wait_group order it. Not written as a row: the descriptor is built by the lowering.");
+}
+
+$fn: ref_data_ptx(ptr b) -> void {
+    ref_data_ptx_integer(b);
+    ref_data_ptx_float(b);
+    ref_data_ptx_memory_and_threads(b);
+    ref_data_ptx_matrix(b);
+}

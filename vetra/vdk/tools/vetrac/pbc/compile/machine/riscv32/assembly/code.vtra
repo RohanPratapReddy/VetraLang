@@ -610,6 +610,7 @@ $fn: r32_constant(ptr cx, ptr rf, int64 d, int64 v) -> void {
     r32_put(cx, rf, "t0", "t1", d);
 }
 $fn: r32_instruction(ptr cx, ptr rf, ptr i) -> void {
+    $if (rt_forced(cx, i)) { r32_resolve(cx, rf, i); $ret; }
     $var: int64 op <- rd(i, IR_OP);
     $var: int64 d <- rd(i, IR_D);
     $var: int64 a <- rd(i, IR_A);
@@ -699,5 +700,5 @@ $fn: r32_instruction(ptr cx, ptr rf, ptr i) -> void {
         out_line(cx, "    lw t1, 24(t0)");
         out_line(cx, "    jr t1");
     }
-    $else { die("mvc: an instruction the riscv32 back end does not have"); }
+    $else { r32_resolve(cx, rf, i); }
 }

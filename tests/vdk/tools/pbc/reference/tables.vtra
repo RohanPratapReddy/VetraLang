@@ -1,0 +1,119 @@
+$lang: 6;
+# Reference tables: build a table of thousands of keys with aliases, read every key back, check the refusals and the page count, write it to a file and read it
+# through a mapping. The unit is: the helpers below, pbc/shared/reference/{format,hash,writer,reader}.vtra, and this file (see the line in testing.yml).
+$fn: str_len(ptr s) -> int64 { $var: int64 n <- 0; $while (load_u8(s + n) != 0) { n <- n + 1; } $ret n; }
+$fn: mem_eq(ptr a, ptr b, int64 n) -> bool { $var: int64 i <- 0; $while (i < n) { $if (load_u8(a + i) != load_u8(b + i)) { $ret false; } i <- i + 1; } $ret true; }
+$fn: mem_copy(ptr d, ptr s, int64 n) -> void { $var: int64 i <- 0; $while (i < n) { store_u8(d + i, load_u8(s + i)); i <- i + 1; } }
+
+$fn: say(ptr s) -> void { $sys_write(2, s, str_len(s)); }
+$fn: say_num(int64 v) -> void {
+    $var: ptr b <- $sys_mmap(64) as ptr;
+    $var: int64 k <- 30;
+    $if (v == 0) { store_u8(b + k, 48); k <- k - 1; }
+    $while (v > 0) { store_u8(b + k, (48 + v % 10) as uint8); v <- v // 10; k <- k - 1; }
+    $sys_write(2, b + k + 1, 30 - k);
+    $sys_write(2, "\n", 1);
+}
+$fn: fail(int64 code, ptr what) -> int64 { say("reference table test failed: "); say(what); say(" code "); say_num(code); $ret code; }
+
+# a key made from a number: "k/" and the digits
+$fn: key_of(ptr buf, int64 i) -> int64 {
+    store_u8(buf, 107); store_u8(buf + 1, 47);
+    $var: int64 n <- 0;
+    $var: int64 t <- i;
+    $loop { n <- n + 1; t <- t // 10; $if (t == 0) { $break; } }
+    $var: int64 k <- n - 1;
+    t <- i;
+    $loop { store_u8(buf + 2 + k, (48 + t % 10) as uint8); t <- t // 10; k <- k - 1; $if (t == 0) { $break; } }
+    store_u8(buf + 2 + n, 0);
+    $ret 2 + n;
+}
+
+$fn: alias_key(ptr buf, int64 i) -> int64 { $var: int64 n <- key_of(buf, i); store_u8(buf, 97); $ret n; }
+
+$fn: main() -> int64 {
+    $var: ptr b <- ref_builder_new(20000, 268435456, 4096);
+    $if (b as int64 == 0) { $ret fail(1, "builder"); }
+    $var: ptr kb <- $sys_mmap(256) as ptr;
+    $var: ptr vb <- $sys_mmap(256) as ptr;
+    $var: ptr tb <- $sys_mmap(256) as ptr;
+    $var: int64 count <- 12000;
+    $var: int64 i <- 0;
+    $while (i < count) {
+        key_of(kb, i);
+        # three keys in four share one of seven values, to see the values stored once
+        $var: int64 vi <- i;
+        $if (i % 4 != 0) { vi <- i % 7; }
+        $var: int64 vl <- key_of(vb, vi);
+        $if (ref_add(b, kb, vb, vl) != 0) { $ret fail(2, "add"); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < 100) {
+        alias_key(kb, i);
+        key_of(tb, i);
+        $if (ref_alias(b, kb, tb) != 0) { $ret fail(3, "alias"); }
+        i <- i + 1;
+    }
+    $if (ref_alias(b, "z/chain1", "a/5") != 0) { $ret fail(4, "chain one"); }
+    $if (ref_alias(b, "z/chain2", "z/chain1") != 0) { $ret fail(4, "chain two"); }
+    # refusals
+    key_of(kb, 5);
+    $if (ref_add(b, kb, "different", 9) != 0 - 1) { $ret fail(5, "a key added twice with another value must be refused"); }
+    $var: int64 sl <- key_of(vb, 5 % 7);
+    $if (ref_add(b, kb, vb, sl) != 1) { $ret fail(6, "a key added twice with the same value is accepted without change"); }
+    $if (ref_add(b, "Upper/case", "x", 1) != 0 - 1) { $ret fail(7, "upper case key"); }
+    $if (ref_add(b, "has space", "x", 1) != 0 - 1) { $ret fail(8, "key with a space"); }
+    $var: ptr lp <- $sys_mmap(8) as ptr;
+    $var: ptr bad <- ref_builder_new(10, 1048576, 4096);
+    ref_alias(bad, "r/a", "r/b");
+    $if (ref_finish(bad, lp) as int64 != 0) { $ret fail(9, "a dangling alias must be refused by finish"); }
+    $var: ptr ring <- ref_builder_new(10, 1048576, 4096);
+    ref_alias(ring, "r/a", "r/b"); ref_alias(ring, "r/b", "r/a");
+    $if (ref_finish(ring, lp) as int64 != 0) { $ret fail(10, "a ring of aliases must be refused"); }
+    # the image
+    $var: ptr img <- ref_finish(b, lp);
+    $if (img as int64 == 0) { $ret fail(11, "finish"); }
+    $var: int64 len <- load_i64(lp);
+    $if (ref_open(img, len) != 0) { $ret fail(12, "open"); }
+    say("image bytes: "); say_num(len);
+    say("pages: "); say_num(ref_get(img + REF_H_PAGES, 4));
+    $var: ptr ol <- $sys_mmap(8) as ptr;
+    i <- 0;
+    $while (i < count) {
+        $var: int64 kl <- key_of(kb, i);
+        $var: ptr v <- ref_find(img, kb, kl, ol);
+        $var: int64 vi2 <- i;
+        $if (i % 4 != 0) { vi2 <- i % 7; }
+        $var: int64 el <- key_of(vb, vi2);
+        $if (v as int64 == 0 || load_i64(ol) != el || !mem_eq(v, vb, el)) { say_num(i); $ret fail(13, "a key reads back wrong"); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < 100) {
+        $var: int64 al <- alias_key(kb, i);
+        $var: ptr v2 <- ref_find(img, kb, al, ol);
+        $var: int64 vi3 <- i;
+        $if (i % 4 != 0) { vi3 <- i % 7; }
+        $var: int64 el2 <- key_of(vb, vi3);
+        $if (v2 as int64 == 0 || load_i64(ol) != el2 || !mem_eq(v2, vb, el2)) { $ret fail(14, "an alias answers wrong"); }
+        i <- i + 1;
+    }
+    $var: ptr c2 <- ref_find(img, "z/chain2", 8, ol);
+    key_of(vb, 5 % 7);
+    $if (c2 as int64 == 0 || !mem_eq(c2, vb, load_i64(ol))) { $ret fail(15, "an alias of an alias"); }
+    $if (ref_find(img, "k/99999", 7, ol) as int64 != 0 || load_i64(ol) != 0) { $ret fail(16, "a key that is not there"); }
+    $if (ref_find(img, "q/none", 6, ol) as int64 != 0) { $ret fail(16, "another key that is not there"); }
+    # the file and the mapping
+    $if (ref_write_file("/root/.tmp/reference_test.vref", img, len) != 0) { $ret fail(17, "write"); }
+    $var: ptr mi <- $sys_mmap(16) as ptr;
+    $if (ref_map_file("/root/.tmp/reference_test.vref", mi, mi + 8) != 1) { $ret fail(18, "map"); }
+    $var: ptr v3 <- ref_find(load_i64(mi) as ptr, "z/chain2", 8, ol);
+    $if (v3 as int64 == 0) { $ret fail(19, "read through the mapping"); }
+    # a damaged entry offset is reported, not followed
+    $var: ptr dmg <- ref_finish(b, lp);
+    ref_put(dmg + REF_H_VALUE_BASE, 0, 8);
+    $if (ref_open(dmg, len) == 0) { $ret fail(20, "a table with a broken area must not open"); }
+    say("reference tables ok\n");
+    $ret 0;
+}

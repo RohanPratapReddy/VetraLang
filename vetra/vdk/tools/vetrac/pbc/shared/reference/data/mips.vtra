@@ -1,0 +1,93 @@
+# [$sync]: [$all]
+$lang: 6;
+# MIPS32 release 2, o32 calling convention, big or little endian (the text is the same). The branch rows are written without the delay slot: the assembler
+# (reorder mode, its default) fills it with a nop, and a lowering that fills the slot itself writes ".set noreorder". Integer division by zero does not trap
+# (the result is undefined); the quotient is in lo and the remainder in hi, both are clobbered. Shift counts use the low five bits of the register, which is
+# the modulo of the width. The FPU rows need an FPU (a core without one lowers the float operations by the library: the lowering finds no row and stops).
+# A double lives in an even register of the float file.
+$fn: ref_data_mips32(ptr b) -> void {
+    ref_row_asm(b, "op/mov/32", 1, 0, "move {d}, {a}");
+    ref_row_asm(b, "op/add/32", 2, 1, "addu {d}, {a}, {b}");
+    ref_row_asm(b, "op/sub/32", 2, 0, "subu {d}, {a}, {b}");
+    ref_row_asm(b, "op/mul/32", 2, 1, "mul {d}, {a}, {b}");
+    ref_row_asm(b, "op/and/32", 2, 1, "and {d}, {a}, {b}");
+    ref_row_asm(b, "op/or/32", 2, 1, "or {d}, {a}, {b}");
+    ref_row_asm(b, "op/xor/32", 2, 1, "xor {d}, {a}, {b}");
+    ref_row_asm(b, "op/not/32", 1, 0, "nor {d}, {a}, $zero");
+    ref_row_asm(b, "op/neg/32", 1, 0, "subu {d}, $zero, {a}");
+    ref_row_asm(b, "op/shl/32", 2, 0, "sllv {d}, {a}, {b}");
+    ref_row_asm(b, "op/shru/32", 2, 0, "srlv {d}, {a}, {b}");
+    ref_row_asm(b, "op/shrs/32", 2, 0, "srav {d}, {a}, {b}");
+    ref_row_asm(b, "op/divs/32", 2, 2048, "div $zero, {a}, {b}\nmflo {d}");
+    ref_row_asm(b, "op/divu/32", 2, 2048, "divu $zero, {a}, {b}\nmflo {d}");
+    ref_row_asm(b, "op/rems/32", 2, 2048, "div $zero, {a}, {b}\nmfhi {d}");
+    ref_row_asm(b, "op/remu/32", 2, 2048, "divu $zero, {a}, {b}\nmfhi {d}");
+    ref_row_fact(b, "op/divs/32@clobber", "hi lo");
+    ref_row_alias(b, "op/divu/32@clobber", "op/divs/32@clobber");
+    ref_row_alias(b, "op/rems/32@clobber", "op/divs/32@clobber");
+    ref_row_alias(b, "op/remu/32@clobber", "op/divs/32@clobber");
+    ref_row_asm(b, "op/eq/32", 2, 1, "xor {t}, {a}, {b}\nsltiu {d}, {t}, 1");
+    ref_row_asm(b, "op/ne/32", 2, 1, "xor {t}, {a}, {b}\nsltu {d}, $zero, {t}");
+    ref_row_asm(b, "op/lts/32", 2, 0, "slt {d}, {a}, {b}");
+    ref_row_asm(b, "op/les/32", 2, 0, "slt {d}, {b}, {a}\nxori {d}, {d}, 1");
+    ref_row_asm(b, "op/gts/32", 2, 0, "slt {d}, {b}, {a}");
+    ref_row_asm(b, "op/ges/32", 2, 0, "slt {d}, {a}, {b}\nxori {d}, {d}, 1");
+    ref_row_asm(b, "op/ltu/32", 2, 0, "sltu {d}, {a}, {b}");
+    ref_row_asm(b, "op/leu/32", 2, 0, "sltu {d}, {b}, {a}\nxori {d}, {d}, 1");
+    ref_row_asm(b, "op/gtu/32", 2, 0, "sltu {d}, {b}, {a}");
+    ref_row_asm(b, "op/geu/32", 2, 0, "sltu {d}, {a}, {b}\nxori {d}, {d}, 1");
+    ref_row_asm(b, "op/ld/u32", 1, 8, "lw {d}, {m}");
+    ref_row_asm(b, "op/ld/u16", 1, 8, "lhu {d}, {m}");
+    ref_row_asm(b, "op/ld/s16", 1, 8, "lh {d}, {m}");
+    ref_row_asm(b, "op/ld/u8", 1, 8, "lbu {d}, {m}");
+    ref_row_asm(b, "op/ld/s8", 1, 8, "lb {d}, {m}");
+    ref_row_asm(b, "op/st/32", 1, 8, "sw {a}, {m}");
+    ref_row_asm(b, "op/st/16", 1, 8, "sh {a}, {m}");
+    ref_row_asm(b, "op/st/8", 1, 8, "sb {a}, {m}");
+    ref_row_asm(b, "op/sext/16", 1, 0, "seh {d}, {a}");
+    ref_row_asm(b, "op/sext/8", 1, 0, "seb {d}, {a}");
+    ref_row_asm(b, "op/zext/16", 1, 0, "andi {d}, {a}, 0xffff");
+    ref_row_asm(b, "op/zext/8", 1, 0, "andi {d}, {a}, 0xff");
+    ref_row_asm(b, "op/jmp", 0, 0, "b {l}");
+    ref_row_asm(b, "op/brz/32", 1, 0, "beqz {a}, {l}");
+    ref_row_asm(b, "op/brnz/32", 1, 0, "bnez {a}, {l}");
+    ref_row_asm(b, "op/call", 0, 16, "jal {f}");
+    ref_row_asm(b, "op/calli", 1, 16, "jalr {a}");
+    ref_row_asm(b, "op/ret", 0, 0, "jr $ra");
+    ref_row_asm(b, "op/trap", 0, 16, "break");
+    ref_row_asm(b, "op/syscall", 0, 16, "syscall");
+    ref_row_asm(b, "op/fadd/f32", 2, 257, "add.s {d}, {a}, {b}");
+    ref_row_asm(b, "op/fsub/f32", 2, 256, "sub.s {d}, {a}, {b}");
+    ref_row_asm(b, "op/fmul/f32", 2, 257, "mul.s {d}, {a}, {b}");
+    ref_row_asm(b, "op/fdiv/f32", 2, 256, "div.s {d}, {a}, {b}");
+    ref_row_asm(b, "op/fsqrt/f32", 1, 256, "sqrt.s {d}, {a}");
+    ref_row_asm(b, "op/fneg/f32", 1, 256, "neg.s {d}, {a}");
+    ref_row_asm(b, "op/fabs/f32", 1, 256, "abs.s {d}, {a}");
+    ref_row_asm(b, "op/fadd/f64", 2, 257, "add.d {d}, {a}, {b}");
+    ref_row_asm(b, "op/fsub/f64", 2, 256, "sub.d {d}, {a}, {b}");
+    ref_row_asm(b, "op/fmul/f64", 2, 257, "mul.d {d}, {a}, {b}");
+    ref_row_asm(b, "op/fdiv/f64", 2, 256, "div.d {d}, {a}, {b}");
+    ref_row_asm(b, "op/fsqrt/f64", 1, 256, "sqrt.d {d}, {a}");
+    ref_row_asm(b, "op/fneg/f64", 1, 256, "neg.d {d}, {a}");
+    ref_row_asm(b, "op/fabs/f64", 1, 256, "abs.d {d}, {a}");
+    ref_row_asm(b, "op/feq/f32", 2, 256, "c.eq.s {a}, {b}\nli {d}, 1\nmovf {d}, $zero, $fcc0");
+    ref_row_asm(b, "op/fne/f32", 2, 256, "c.eq.s {a}, {b}\nli {d}, 1\nmovt {d}, $zero, $fcc0");
+    ref_row_asm(b, "op/flt/f32", 2, 256, "c.olt.s {a}, {b}\nli {d}, 1\nmovf {d}, $zero, $fcc0");
+    ref_row_asm(b, "op/fle/f32", 2, 256, "c.ole.s {a}, {b}\nli {d}, 1\nmovf {d}, $zero, $fcc0");
+    ref_row_asm(b, "op/fgt/f32", 2, 256, "c.olt.s {b}, {a}\nli {d}, 1\nmovf {d}, $zero, $fcc0");
+    ref_row_asm(b, "op/fge/f32", 2, 256, "c.ole.s {b}, {a}\nli {d}, 1\nmovf {d}, $zero, $fcc0");
+    ref_row_asm(b, "op/feq/f64", 2, 256, "c.eq.d {a}, {b}\nli {d}, 1\nmovf {d}, $zero, $fcc0");
+    ref_row_asm(b, "op/fne/f64", 2, 256, "c.eq.d {a}, {b}\nli {d}, 1\nmovt {d}, $zero, $fcc0");
+    ref_row_asm(b, "op/flt/f64", 2, 256, "c.olt.d {a}, {b}\nli {d}, 1\nmovf {d}, $zero, $fcc0");
+    ref_row_asm(b, "op/fle/f64", 2, 256, "c.ole.d {a}, {b}\nli {d}, 1\nmovf {d}, $zero, $fcc0");
+    ref_row_asm(b, "op/fgt/f64", 2, 256, "c.olt.d {b}, {a}\nli {d}, 1\nmovf {d}, $zero, $fcc0");
+    ref_row_asm(b, "op/fge/f64", 2, 256, "c.ole.d {b}, {a}\nli {d}, 1\nmovf {d}, $zero, $fcc0");
+    ref_row_asm(b, "op/cvt/i32_f64", 1, 256, "mtc1 {a}, {t}\ncvt.d.w {d}, {t}");
+    ref_row_asm(b, "op/cvt/i32_f32", 1, 256, "mtc1 {a}, {t}\ncvt.s.w {d}, {t}");
+    ref_row_asm(b, "op/cvt/f64_i32", 1, 256, "trunc.w.d {t}, {a}\nmfc1 {d}, {t}");
+    ref_row_asm(b, "op/cvt/f32_i32", 1, 256, "trunc.w.s {t}, {a}\nmfc1 {d}, {t}");
+    ref_row_asm(b, "op/cvt/f32_f64", 1, 256, "cvt.d.s {d}, {a}");
+    ref_row_asm(b, "op/cvt/f64_f32", 1, 256, "cvt.s.d {d}, {a}");
+    ref_row_fact(b, "abi/syscall/linux", "number: v0; arguments: a0 to a3 then the stack; instruction: syscall; result: v0, a3 is not zero when v0 is an error number");
+    ref_row_fact(b, "abi/call/o32", "integer arguments: a0 to a3 (with four words of home space on the stack), then the stack; float arguments: f12, f14; result: v0 and v1, f0; saved: s0 to s7, gp, sp, fp, ra");
+}

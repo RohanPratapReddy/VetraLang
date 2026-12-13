@@ -1,0 +1,84 @@
+# [$sync]: [$all]
+$lang: 6;
+# PowerPC, 32 bit, as the back end of pbc writes it (big endian, the System V ABI). The comparisons read the condition register with mfcr, so they run on every
+# PowerPC (no isel). The 32 bit ABI has no red zone, so conversions between floats and integers (which need a store and a load below the stack pointer) are not
+# rows: they are made by the lowering with a frame slot. Division by zero and the least value divided by -1 leave the result undefined and do not trap.
+# fsqrt is an optional instruction: the G3 and G4 cores do not have it.
+
+$fn: ref_data_powerpc32(ptr b) -> void {
+    # the 64 bit time base: the upper word is read before and after the lower word, and the read is done again when it changed in between. {d} is the lower and {u} the upper word
+    ref_row_asm(b, "op/timestamp", 0, 16, "1:\nmftbu {u}\nmftb {d}\nmftbu {t}\ncmpw {u}, {t}\nbne 1b");
+    ref_row_asm(b, "op/mov/32", 1, 0, "mr {d}, {a}");
+    ref_row_asm(b, "op/add/32", 2, 0, "add {d}, {a}, {b}");
+    ref_row_asm(b, "op/sub/32", 2, 0, "subf {d}, {b}, {a}");
+    ref_row_asm(b, "op/mul/32", 2, 0, "mullw {d}, {a}, {b}");
+    ref_row_asm(b, "op/and/32", 2, 0, "and {d}, {a}, {b}");
+    ref_row_asm(b, "op/or/32", 2, 0, "or {d}, {a}, {b}");
+    ref_row_asm(b, "op/xor/32", 2, 0, "xor {d}, {a}, {b}");
+    ref_row_asm(b, "op/shl/32", 2, 0, "slw {d}, {a}, {b}");
+    ref_row_asm(b, "op/shru/32", 2, 0, "srw {d}, {a}, {b}");
+    ref_row_asm(b, "op/shrs/32", 2, 0, "sraw {d}, {a}, {b}");
+    ref_row_asm(b, "op/neg/32", 1, 0, "neg {d}, {a}");
+    ref_row_asm(b, "op/not/32", 1, 0, "nor {d}, {a}, {a}");
+    ref_row_asm(b, "op/divs/32", 2, 0, "divw {d}, {a}, {b}");
+    ref_row_asm(b, "op/divu/32", 2, 0, "divwu {d}, {a}, {b}");
+    ref_row_asm(b, "op/rems/32", 2, 0, "divw {t}, {a}, {b}\nmullw {t}, {t}, {b}\nsubf {d}, {t}, {a}");
+    ref_row_asm(b, "op/remu/32", 2, 0, "divwu {t}, {a}, {b}\nmullw {t}, {t}, {b}\nsubf {d}, {t}, {a}");
+    ref_row_asm(b, "op/eq/32", 2, 2, "cmpw {a}, {b}\nmfcr {d}\nrlwinm {d}, {d}, 3, 31, 31");
+    ref_row_asm(b, "op/lts/32", 2, 2, "cmpw {a}, {b}\nmfcr {d}\nrlwinm {d}, {d}, 1, 31, 31");
+    ref_row_asm(b, "op/gts/32", 2, 2, "cmpw {a}, {b}\nmfcr {d}\nrlwinm {d}, {d}, 2, 31, 31");
+    ref_row_asm(b, "op/ne/32", 2, 2, "cmpw {a}, {b}\ncrnor 3, 2, 2\nmfcr {d}\nrlwinm {d}, {d}, 4, 31, 31");
+    ref_row_asm(b, "op/les/32", 2, 2, "cmpw {a}, {b}\ncrnor 3, 1, 1\nmfcr {d}\nrlwinm {d}, {d}, 4, 31, 31");
+    ref_row_asm(b, "op/ges/32", 2, 2, "cmpw {a}, {b}\ncrnor 3, 0, 0\nmfcr {d}\nrlwinm {d}, {d}, 4, 31, 31");
+    ref_row_asm(b, "op/ltu/32", 2, 2, "cmplw {a}, {b}\nmfcr {d}\nrlwinm {d}, {d}, 1, 31, 31");
+    ref_row_asm(b, "op/gtu/32", 2, 2, "cmplw {a}, {b}\nmfcr {d}\nrlwinm {d}, {d}, 2, 31, 31");
+    ref_row_asm(b, "op/leu/32", 2, 2, "cmplw {a}, {b}\ncrnor 3, 1, 1\nmfcr {d}\nrlwinm {d}, {d}, 4, 31, 31");
+    ref_row_asm(b, "op/geu/32", 2, 2, "cmplw {a}, {b}\ncrnor 3, 0, 0\nmfcr {d}\nrlwinm {d}, {d}, 4, 31, 31");
+    ref_row_asm(b, "op/ld/u32", 1, 8, "lwz {d}, {m}");
+    ref_row_alias(b, "op/ld/s32", "op/ld/u32");
+    ref_row_asm(b, "op/ld/u16", 1, 8, "lhz {d}, {m}");
+    ref_row_asm(b, "op/ld/s16", 1, 8, "lha {d}, {m}");
+    ref_row_asm(b, "op/ld/u8", 1, 8, "lbz {d}, {m}");
+    ref_row_asm(b, "op/ld/s8", 1, 8, "lbz {d}, {m}\nextsb {d}, {d}");
+    ref_row_asm(b, "op/st/32", 1, 8, "stw {a}, {m}");
+    ref_row_asm(b, "op/st/16", 1, 8, "sth {a}, {m}");
+    ref_row_asm(b, "op/st/8", 1, 8, "stb {a}, {m}");
+    ref_row_asm(b, "op/sext/16", 1, 0, "extsh {d}, {a}");
+    ref_row_asm(b, "op/sext/8", 1, 0, "extsb {d}, {a}");
+    ref_row_asm(b, "op/zext/16", 1, 0, "clrlwi {d}, {a}, 16");
+    ref_row_asm(b, "op/zext/8", 1, 0, "clrlwi {d}, {a}, 24");
+    ref_row_asm(b, "op/jmp", 0, 0, "b {l}");
+    ref_row_asm(b, "op/brz/32", 1, 2, "cmpwi {a}, 0\nbeq {l}");
+    ref_row_asm(b, "op/brnz/32", 1, 2, "cmpwi {a}, 0\nbne {l}");
+    ref_row_asm(b, "op/call", 0, 16, "bl {f}");
+    ref_row_asm(b, "op/calli", 1, 16, "mtctr {a}\nbctrl");
+    ref_row_asm(b, "op/ret", 0, 0, "blr");
+    ref_row_asm(b, "op/trap", 0, 16, "trap");
+    ref_row_asm(b, "op/syscall", 0, 16, "sc");
+    ref_row_asm(b, "op/fadd/f64", 2, 256, "fadd {d}, {a}, {b}");
+    ref_row_asm(b, "op/fsub/f64", 2, 256, "fsub {d}, {a}, {b}");
+    ref_row_asm(b, "op/fmul/f64", 2, 256, "fmul {d}, {a}, {b}");
+    ref_row_asm(b, "op/fdiv/f64", 2, 256, "fdiv {d}, {a}, {b}");
+    ref_row_asm(b, "op/fsqrt/f64", 1, 256 + 8192, "fsqrt {d}, {a}");
+    ref_row_asm(b, "op/fadd/f32", 2, 256, "fadds {d}, {a}, {b}");
+    ref_row_asm(b, "op/fsub/f32", 2, 256, "fsubs {d}, {a}, {b}");
+    ref_row_asm(b, "op/fmul/f32", 2, 256, "fmuls {d}, {a}, {b}");
+    ref_row_asm(b, "op/fdiv/f32", 2, 256, "fdivs {d}, {a}, {b}");
+    ref_row_asm(b, "op/fsqrt/f32", 1, 256 + 8192, "fsqrts {d}, {a}");
+    ref_row_asm(b, "op/feq/f64", 2, 258, "fcmpu 0, {a}, {b}\nmfcr {d}\nrlwinm {d}, {d}, 3, 31, 31");
+    ref_row_asm(b, "op/flt/f64", 2, 258, "fcmpu 0, {a}, {b}\nmfcr {d}\nrlwinm {d}, {d}, 1, 31, 31");
+    ref_row_asm(b, "op/fgt/f64", 2, 258, "fcmpu 0, {a}, {b}\nmfcr {d}\nrlwinm {d}, {d}, 2, 31, 31");
+    ref_row_asm(b, "op/fne/f64", 2, 258, "fcmpu 0, {a}, {b}\ncrnor 3, 2, 2\nmfcr {d}\nrlwinm {d}, {d}, 4, 31, 31");
+    ref_row_asm(b, "op/fle/f64", 2, 258, "fcmpu 0, {a}, {b}\ncror 3, 0, 2\nmfcr {d}\nrlwinm {d}, {d}, 4, 31, 31");
+    ref_row_asm(b, "op/fge/f64", 2, 258, "fcmpu 0, {a}, {b}\ncror 3, 1, 2\nmfcr {d}\nrlwinm {d}, {d}, 4, 31, 31");
+    ref_row_alias(b, "op/feq/f32", "op/feq/f64");
+    ref_row_alias(b, "op/flt/f32", "op/flt/f64");
+    ref_row_alias(b, "op/fgt/f32", "op/fgt/f64");
+    ref_row_alias(b, "op/fne/f32", "op/fne/f64");
+    ref_row_alias(b, "op/fle/f32", "op/fle/f64");
+    ref_row_alias(b, "op/fge/f32", "op/fge/f64");
+    ref_row_asm(b, "op/cvt/f64_f32", 1, 256, "frsp {d}, {a}");
+    ref_row_asm(b, "op/cvt/f32_f64", 1, 256, "fmr {d}, {a}");
+    ref_row_fact(b, "abi/syscall/linux", "number: r0; arguments: r3 to r8; instruction: sc; result: r3, the summary overflow bit of cr0 is set when it is an error number (positive)");
+    ref_row_fact(b, "abi/call/sysv", "integer arguments: r3 to r10; float arguments: f1 to f8; result: r3 (r3 and r4 for 64 bits), f1; kept by the callee: r14 to r31, f14 to f31, cr2 to cr4; link register: lr; stack 16 byte aligned");
+}

@@ -157,10 +157,23 @@ $fn: names_within(ptr cx, int64 sym, ptr first, ptr last) -> int64 {
 }
 
 # ---- declarations nothing names ----------------------------------------------------------------------------------------------------------
-$fn: declared_public(ptr name_token) -> bool {
+# the first token of the list that holds t: the tokens of one file lie in one list, so a walk backwards stops there and never reads before it
+$fn: token_list_start(ptr cx, ptr t) -> ptr {
+    $var: ptr lists <- rdp(cx, X_TOKEN_LISTS);
+    $var: ptr best <- t;
+    $var: int64 i <- 0;
+    $while (i < list_len(lists)) {
+        $var: ptr first <- list_get(lists, i) as ptr;
+        $if ((first as int64) <= (t as int64) && (best == t || (first as int64) > (best as int64))) { best <- first; }
+        i <- i + 1;
+    }
+    $ret best;
+}
+$fn: declared_public(ptr cx, ptr name_token) -> bool {
+    $var: ptr first <- token_list_start(cx, name_token);
     $var: ptr t <- name_token;
     $var: int64 k <- 0;
-    $while (k < 5 && rd(t, TK_OFF) > 0) {
+    $while (k < 5 && (t as int64) > (first as int64)) {
         t <- t - TK_BYTES;
         k <- k + 1;
         $if (token_is(t, 59) || token_is(t, 125)) { $ret false; }
@@ -175,7 +188,7 @@ $fn: function_is_root(ptr cx, ptr d) -> bool {
     # the run time of a development build for a bare target reports through it
     $if (bare_targets_only(cx) &&str_eq(name, "mvc_trap_report")) { $ret true; }
     $if (rd(d, N_ATTR) != 0 || (rd(d, N_FLAGS) & FL_EXTERN) != 0) { $ret true; }
-    $ret declared_public(rdp(d, N_TOK));
+    $ret declared_public(cx, rdp(d, N_TOK));
 }
 $fn: finding_unused(ptr cx, ptr d, bool whole, int64 sym) -> void {
     $if (whole) { finding_named(cx, rdp(d, N_TOK), "unused_declaration", "proven: nothing in this program names it; remove it or use it", sym); }
@@ -240,7 +253,7 @@ $fn: finding_declarations(ptr cx, bool whole) -> void {
         $var: int64 k <- rd(d, N_KIND);
         $if ((rd(d, N_FLAGS) & FL_GENERATED) == 0 && finding_wanted(cx, rdp(d, N_TOK))) {
             $var: int64 sym <- rd(d, N_A);
-            $if (k == ND_VAR && rd(d, N_ATTR) == 0 && (rd(d, N_FLAGS) & FL_EXTERN) == 0 && rd(counts, sym * 8) == 1 && !declared_public(rdp(d, N_TOK))) { finding_unused(cx, d, whole, sym); }
+            $if (k == ND_VAR && rd(d, N_ATTR) == 0 && (rd(d, N_FLAGS) & FL_EXTERN) == 0 && rd(counts, sym * 8) == 1 && !declared_public(cx, rdp(d, N_TOK))) { finding_unused(cx, d, whole, sym); }
             $if (k == ND_STRUCT || k == ND_UNION || k == ND_ENUM) {
                 $if (rd(counts, sym * 8) == 1) { finding_named(cx, rdp(d, N_TOK), "unused_by_name", "no other place names this type (not proven dead: another file of a larger build may)", sym); }
             }

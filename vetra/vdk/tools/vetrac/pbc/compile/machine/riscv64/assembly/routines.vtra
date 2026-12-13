@@ -1,0 +1,94 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: the riscv64 back end: the routines of an instruction it has no direct lowering for (common/routines.vtra)
+# the table step: floating point, from the rows of shared/reference for riscv64 (ft0, ft1, ft3 and ft4 for a, b, d and t)
+
+# the instruction from its row: the operands go to ft0 and ft1, a float result is ft3, an integer result t0, the scratch is ft4 (t2 when the row gives an integer). Floating point
+# arithmetic, square root, negate and comparisons only: the conversions are not taken from the table, because their rows saturate where the direct lowering traps.
+$fn: rv_table_step(ptr cx, ptr rf, ptr i) -> bool {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 w <- rd(i, IR_W);
+    $if (op == IR_FLOAT_CONVERT) { $ret rv_table_convert(cx, rf, i); }
+    $if (op != IR_SQRT && op != IR_FLOAT_BINARY && op != IR_FLOAT_COMPARE && op != IR_FLOAT_NEGATE) { $ret false; }
+    $if (wide_width(w)) { $ret false; }
+    $var: ptr row <- rt_row(cx, "riscv64", rt_float_key(i));
+    $if (row as int64 == 0) { $ret false; }
+    rt_warn(cx, i, RT_KIND_TABLE, "riscv64");
+    $var: int64 n <- size_of_width(w);
+    rv_float_get(cx, rf, rd(i, IR_A), n, "ft0");
+    $var: ptr map <- rt_map(cx);
+    wr(map, 32, "ft0" as int64);
+    $if (op == IR_FLOAT_BINARY || op == IR_FLOAT_COMPARE) {
+        rv_float_get(cx, rf, rd(i, IR_B), n, "ft1");
+        wr(map, 64, "ft1" as int64);
+    }
+    $if (op == IR_FLOAT_COMPARE) {
+        wr(map, 0, "t0" as int64);
+        wr(map, 96, "t2" as int64);
+        rt_expand(cx, row, map);
+        rv_put(cx, rf, "t0", rd(i, IR_D));
+    } $else {
+        wr(map, 0, "ft3" as int64);
+        wr(map, 96, "ft4" as int64);
+        rt_expand(cx, row, map);
+        rv_float_put(cx, rf, n, "ft3", rd(i, IR_D));
+    }
+    $ret true;
+}
+
+# a conversion between a float and an integer, or between two floats, taken from its row. The row is the processor's instruction, which saturates; the layer that makes the intermediate
+# form has made the check first (from_vbf/routines.vtra), so a conversion with the check flag still set is not taken from the table.
+$fn: rv_table_convert(ptr cx, ptr rf, ptr i) -> bool {
+    $var: int64 from <- rd(i, IR_B);
+    $var: int64 to <- rd(i, IR_W);
+    $if ((to & W_CHECK_OVERFLOW) != 0 || wide_width(from) || wide_width(to)) { $ret false; }
+    $var: ptr key <- rt_convert_key(cx, i);
+    $if (key as int64 == 0) { $ret false; }
+    $var: ptr row <- rt_row(cx, "riscv64", key);
+    $if (row as int64 == 0) { $ret false; }
+    rt_warn(cx, i, RT_KIND_TABLE, "riscv64");
+    $var: ptr map <- rt_map(cx);
+    $var: int64 nfrom <- size_of_width(from);
+    $var: int64 nto <- size_of_width(to);
+    $if (float_width(from)) {
+        rv_float_get(cx, rf, rd(i, IR_A), nfrom, "ft0");
+        wr(map, 32, "ft0" as int64);
+    } $else {
+        rv_get(cx, rf, rd(i, IR_A), "t0");
+        wr(map, 32, "t0" as int64);
+    }
+    $if (float_width(to)) {
+        wr(map, 0, "ft3" as int64);
+        rt_expand(cx, row, map);
+        rv_float_put(cx, rf, nto, "ft3", rd(i, IR_D));
+    } $else {
+        wr(map, 0, "t0" as int64);
+        rt_expand(cx, row, map);
+        # the instruction gives a 32 bit result sign extended; an unsigned one is kept zero extended
+        $if (nto == 4 && !signed_width(to)) {
+            out_line(cx, "    slli t0, t0, 32");
+            out_line(cx, "    srli t0, t0, 32");
+        }
+        rv_put(cx, rf, "t0", rd(i, IR_D));
+    }
+    $ret true;
+}
+
+# what riscv64 does with an instruction it has no direct lowering for: split it, take it from the table, or stop (common/routines.vtra)
+$fn: rv_resolve(ptr cx, ptr rf, ptr i) -> void {
+    rt_enter(cx, i, "riscv64");
+    $var: ptr pieces <- rt_pieces(cx);
+    $var: int64 n <- rt_split(cx, i, pieces);
+    $if (n > 0) {
+        rt_warn(cx, i, rt_split_kind(pieces, n), "riscv64");
+        $var: int64 k <- 0;
+        $while (k < n) { rv_instruction(cx, rf, pieces + k * IR_BYTES); k <- k + 1; }
+        rt_leave(cx);
+        $ret;
+    }
+    $if (rv_table_step(cx, rf, i)) {
+        rt_leave(cx);
+        $ret;
+    }
+    rt_fail(cx, i, "riscv64");
+}

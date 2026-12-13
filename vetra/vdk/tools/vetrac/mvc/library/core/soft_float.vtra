@@ -1,0 +1,362 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc core library: floating point in integers, for a core that has no float unit (riscv32 and powerpc firmware, and any target whose chip lacks one).
+# Both formats of IEEE 754 are done with the same code: a number is a bit pattern in a uint64 (the low 32 bits for the single format), and the format is given by its
+# mantissa bits (52 or 23) and exponent bits (11 or 8). Results are the ones of the processor in the mode round to nearest, ties to even: the sum, difference,
+# product, quotient, square root, conversions and compares are exact in that sense, and a not-a-number result is the quiet one with a zero payload. The flags of the
+# processor (inexact, underflow and so on) are not kept.
+# Inside, a finite number is (sign, exponent e, significand s) with the value s * 2^(e - bias - 62), where the highest set bit of s is bit 62 (a subnormal is shifted up and
+# its exponent lowered). A result goes back through soft_float_pack, which takes the same significand with one extra bit below it kept as a sticky bit.
+# Used by hand, or through the calls that the translation puts in for a float operation (docs/cli/pbc-routines.md): a program names the functions of this file.
+
+$fn: soft_float_bit(int64 n) -> uint64 { $var: uint64 one <- 1; $ret one <&s n; }
+$fn: soft_float_zero_word() -> uint64 { $ret 0; }
+# the all ones exponent field
+$fn: soft_float_field_max(int64 exponent_bits) -> int64 { $ret (soft_float_bit(exponent_bits) - 1) as int64; }
+$fn: soft_float_bias(int64 exponent_bits) -> int64 { $ret soft_float_field_max(exponent_bits) >&s 1; }
+
+# a right shift that keeps a one in bit 0 when any bit shifted out was one
+$fn: soft_float_jam(uint64 x, int64 n) -> uint64 {
+    $if (n <= 0) { $ret x; }
+    $if (n >= 64) { $if (x != 0) { $ret 1; } $ret 0; }
+    $var: uint64 lost <- 0;
+    $if ((x <&s (64 - n)) != 0) { lost <- 1; }
+    $ret (x >&s n) | lost;
+}
+
+# the number of leading zero bits of x (64 for zero)
+$fn: soft_float_count_zeros(uint64 x) -> int64 {
+    $if (x == 0) { $ret 64; }
+    $var: int64 n <- 0;
+    $if ((x >&s 32) == 0) { n += 32; x <- x <&s 32; }
+    $if ((x >&s 48) == 0) { n += 16; x <- x <&s 16; }
+    $if ((x >&s 56) == 0) { n += 8; x <- x <&s 8; }
+    $if ((x >&s 60) == 0) { n += 4; x <- x <&s 4; }
+    $if ((x >&s 62) == 0) { n += 2; x <- x <&s 2; }
+    $if ((x >&s 63) == 0) { n += 1; }
+    $ret n;
+}
+
+# the 128 bit product of two 64 bit numbers: the high word is returned, the low word is stored
+$fn: soft_float_multiply_wide(uint64 a, uint64 b, *uint64 low) -> uint64 {
+    $var: uint64 mask <- 0xFFFFFFFF;
+    $var: uint64 a_low <- a & mask;
+    $var: uint64 a_high <- a >&s 32;
+    $var: uint64 b_low <- b & mask;
+    $var: uint64 b_high <- b >&s 32;
+    $var: uint64 ll <- a_low *% b_low;
+    $var: uint64 lh <- a_low *% b_high;
+    $var: uint64 hl <- a_high *% b_low;
+    $var: uint64 hh <- a_high *% b_high;
+    $var: uint64 middle <- (ll >&s 32) +% (lh & mask) +% (hl & mask);
+    *low <- (ll & mask) | (middle <&s 32);
+    $ret hh +% (lh >&s 32) +% (hl >&s 32) +% (middle >&s 32);
+}
+
+# a number taken apart: the sign, the exponent and the significand; the kind is 0 finite nonzero, 1 zero, 2 infinity, 3 not a number
+$struct: SoftFloat { uint64 sign; int64 exponent; uint64 significand; int64 kind; }
+$fn: soft_float_unpack(uint64 bits, int64 mantissa_bits, int64 exponent_bits, *SoftFloat out) -> void {
+    $var: int64 field_max <- soft_float_field_max(exponent_bits);
+    $var: uint64 fraction <- bits & ((soft_float_bit(mantissa_bits)) - 1);
+    $var: int64 field <- ((bits >&s mantissa_bits) as int64) & field_max;
+    out.sign <- (bits >&s (mantissa_bits + exponent_bits)) & 1;
+    out.exponent <- field;
+    out.significand <- 0;
+    $if (field == field_max) {
+        out.kind <- 2;
+        $if (fraction != 0) { out.kind <- 3; }
+        $ret;
+    }
+    $if (field == 0) {
+        $if (fraction == 0) { out.kind <- 1; $ret; }
+        field <- 1;
+    } $else { fraction <- fraction | (soft_float_bit(mantissa_bits)); }
+    $var: int64 up <- soft_float_count_zeros(fraction) - 1;
+    out.significand <- fraction <&s up;
+    out.exponent <- field - (up - (62 - mantissa_bits));
+    out.kind <- 0;
+}
+
+# the number of the exponent field and fraction: infinity and the quiet not-a-number
+$fn: soft_float_special(uint64 sign, int64 mantissa_bits, int64 exponent_bits, bool not_a_number) -> uint64 {
+    $var: uint64 bits <- ((soft_float_field_max(exponent_bits) as uint64) <&s mantissa_bits);
+    $if (not_a_number) { $ret bits | (soft_float_bit(mantissa_bits - 1)); }
+    $ret bits | (sign <&s (mantissa_bits + exponent_bits));
+}
+$fn: soft_float_zero(uint64 sign, int64 mantissa_bits, int64 exponent_bits) -> uint64 { $ret sign <&s (mantissa_bits + exponent_bits); }
+
+# the bit pattern of the rounded number: exponent is the biased exponent minus one for a significand with its top bit in bit 62
+$fn: soft_float_pack(uint64 sign, int64 exponent, uint64 significand, int64 mantissa_bits, int64 exponent_bits) -> uint64 {
+    $var: int64 field_max <- soft_float_field_max(exponent_bits);
+    $var: int64 shift <- 62 - mantissa_bits;
+    $var: uint64 half <- soft_float_bit(shift - 1);
+    $var: uint64 round_bits <- significand & ((soft_float_bit(shift)) - 1);
+    $if (exponent < 0 || exponent >= field_max - 2) {
+        $if (exponent < 0) {
+            significand <- soft_float_jam(significand, 0 - exponent);
+            exponent <- 0;
+            round_bits <- significand & ((soft_float_bit(shift)) - 1);
+        } $else $if (exponent > field_max - 2 || significand +% half >= (soft_float_bit(63))) {
+            $ret soft_float_special(sign, mantissa_bits, exponent_bits, false);
+        }
+    }
+    significand <- (significand +% half) >&s shift;
+    $if (round_bits == half) { significand <- (significand >&s 1) <&s 1; }
+    $if (significand == 0) { exponent <- 0; }
+    $ret (sign <&s (mantissa_bits + exponent_bits)) +% ((exponent as uint64) <&s mantissa_bits) +% significand;
+}
+
+# ---- sum and difference -----------------------------------------------------------------------------------------------------------------
+$fn: soft_float_add_signed(uint64 a_bits, uint64 b_bits, bool subtract, int64 m, int64 eb) -> uint64 {
+    $var: SoftFloat a;
+    $var: SoftFloat b;
+    soft_float_unpack(a_bits, m, eb, &a);
+    soft_float_unpack(b_bits, m, eb, &b);
+    $if (subtract) { b.sign <- b.sign ^ 1; }
+    $if (a.kind == 3 || b.kind == 3) { $ret soft_float_special(0, m, eb, true); }
+    $if (a.kind == 2) {
+        $if (b.kind == 2 && a.sign != b.sign) { $ret soft_float_special(0, m, eb, true); }
+        $ret soft_float_special(a.sign, m, eb, false);
+    }
+    $if (b.kind == 2) { $ret soft_float_special(b.sign, m, eb, false); }
+    $if (a.kind == 1 && b.kind == 1) { $ret soft_float_zero(a.sign & b.sign, m, eb); }
+    $if (a.kind == 1) { $ret soft_float_pack(b.sign, b.exponent - 1, b.significand, m, eb); }
+    $if (b.kind == 1) { $ret soft_float_pack(a.sign, a.exponent - 1, a.significand, m, eb); }
+    # the larger magnitude first
+    $if (a.exponent < b.exponent || (a.exponent == b.exponent && a.significand < b.significand)) {
+        $var: uint64 s <- a.sign; a.sign <- b.sign; b.sign <- s;
+        $var: int64 x <- a.exponent; a.exponent <- b.exponent; b.exponent <- x;
+        $var: uint64 g <- a.significand; a.significand <- b.significand; b.significand <- g;
+    }
+    $var: uint64 small <- soft_float_jam(b.significand, a.exponent - b.exponent);
+    $var: int64 e <- a.exponent;
+    $if (a.sign == b.sign) {
+        $var: uint64 sum <- a.significand + small;
+        $if (sum >= (soft_float_bit(63))) { sum <- soft_float_jam(sum, 1); e += 1; }
+        $ret soft_float_pack(a.sign, e - 1, sum, m, eb);
+    }
+    $var: uint64 diff <- a.significand - small;
+    $if (diff == 0) { $ret soft_float_zero(0, m, eb); }
+    $var: int64 up <- soft_float_count_zeros(diff) - 1;
+    $ret soft_float_pack(a.sign, e - up - 1, diff <&s up, m, eb);
+}
+
+# ---- product ----------------------------------------------------------------------------------------------------------------------------
+$fn: soft_float_multiply_format(uint64 a_bits, uint64 b_bits, int64 m, int64 eb) -> uint64 {
+    $var: SoftFloat a;
+    $var: SoftFloat b;
+    soft_float_unpack(a_bits, m, eb, &a);
+    soft_float_unpack(b_bits, m, eb, &b);
+    $var: uint64 sign <- a.sign ^ b.sign;
+    $if (a.kind == 3 || b.kind == 3) { $ret soft_float_special(0, m, eb, true); }
+    $if (a.kind == 2 || b.kind == 2) {
+        $if (a.kind == 1 || b.kind == 1) { $ret soft_float_special(0, m, eb, true); }
+        $ret soft_float_special(sign, m, eb, false);
+    }
+    $if (a.kind == 1 || b.kind == 1) { $ret soft_float_zero(sign, m, eb); }
+    $var: uint64 low <- 0;
+    $var: uint64 high <- soft_float_multiply_wide(a.significand <&s 1, b.significand, &low);
+    $var: int64 e <- a.exponent + b.exponent - soft_float_bias(eb);
+    $if (low != 0) { high <- high | 1; }
+    $if (high < (soft_float_bit(62))) { e -= 1; high <- high <&s 1; }
+    $ret soft_float_pack(sign, e, high, m, eb);
+}
+
+# ---- quotient ---------------------------------------------------------------------------------------------------------------------------
+$fn: soft_float_divide_format(uint64 a_bits, uint64 b_bits, int64 m, int64 eb) -> uint64 {
+    $var: SoftFloat a;
+    $var: SoftFloat b;
+    soft_float_unpack(a_bits, m, eb, &a);
+    soft_float_unpack(b_bits, m, eb, &b);
+    $var: uint64 sign <- a.sign ^ b.sign;
+    $if (a.kind == 3 || b.kind == 3) { $ret soft_float_special(0, m, eb, true); }
+    $if (a.kind == 2) {
+        $if (b.kind == 2) { $ret soft_float_special(0, m, eb, true); }
+        $ret soft_float_special(sign, m, eb, false);
+    }
+    $if (b.kind == 2) { $ret soft_float_zero(sign, m, eb); }
+    $if (b.kind == 1) {
+        $if (a.kind == 1) { $ret soft_float_special(0, m, eb, true); }
+        $ret soft_float_special(sign, m, eb, false);
+    }
+    $if (a.kind == 1) { $ret soft_float_zero(sign, m, eb); }
+    # 64 quotient bits by restoring division: q = floor(a * 2^63 / b)
+    $var: uint64 rest <- a.significand;
+    $var: uint64 q <- 0;
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        q <- q <&s 1;
+        $if (rest >= b.significand) { rest <- rest - b.significand; q <- q | 1; }
+        rest <- rest <&s 1;
+        i += 1;
+    }
+    $var: int64 e <- a.exponent - b.exponent + soft_float_bias(eb) - 2;
+    $if ((q >&s 63) != 0) {
+        e += 1;
+        q <- soft_float_jam(q, 1);
+    }
+    $if (rest != 0) { q <- q | 1; }
+    $ret soft_float_pack(sign, e, q, m, eb);
+}
+
+# ---- square root ------------------------------------------------------------------------------------------------------------------------
+$fn: soft_float_square_root_format(uint64 a_bits, int64 m, int64 eb) -> uint64 {
+    $var: SoftFloat a;
+    soft_float_unpack(a_bits, m, eb, &a);
+    $if (a.kind == 3) { $ret soft_float_special(0, m, eb, true); }
+    $if (a.kind == 1) { $ret soft_float_zero(a.sign, m, eb); }
+    $if (a.sign != 0) { $ret soft_float_special(0, m, eb, true); }
+    $if (a.kind == 2) { $ret soft_float_special(0, m, eb, false); }
+    $var: int64 unbiased <- a.exponent - soft_float_bias(eb);
+    $var: uint64 significand <- a.significand;
+    $if ((unbiased & 1) != 0) { significand <- significand <&s 1; unbiased -= 1; }
+    # the radicand is significand * 2^48 as two words; the root has 56 bits
+    $var: uint64 radicand_high <- significand >&s 16;
+    $var: uint64 radicand_low <- significand <&s 48;
+    $var: uint64 root <- 0;
+    $var: int64 bit <- 55;
+    $var: uint64 square_low <- 0;
+    $var: uint64 square_high <- 0;
+    $while (bit >= 0) {
+        $var: uint64 trial <- root | (soft_float_bit(bit));
+        square_high <- soft_float_multiply_wide(trial, trial, &square_low);
+        $if (square_high < radicand_high || (square_high == radicand_high && square_low <= radicand_low)) { root <- trial; }
+        bit -= 1;
+    }
+    square_high <- soft_float_multiply_wide(root, root, &square_low);
+    $var: uint64 sticky <- 0;
+    $if (square_high != radicand_high || square_low != radicand_low) { sticky <- 1; }
+    $ret soft_float_pack(0, (((unbiased + 2048) >&s 1) - 1024) + soft_float_bias(eb) - 1, (root <&s 7) | sticky, m, eb);
+}
+
+# ---- compare ----------------------------------------------------------------------------------------------------------------------------
+# -2 when either is a not-a-number (unordered), else -1, 0 or 1 for less, equal, greater (zeros of either sign are equal)
+$fn: soft_float_compare_format(uint64 a_bits, uint64 b_bits, int64 m, int64 eb) -> int64 {
+    $var: uint64 sign_bit <- soft_float_bit(m + eb);
+    $var: uint64 magnitude_mask <- sign_bit - 1;
+    $var: uint64 inf <- (soft_float_field_max(eb) as uint64) <&s m;
+    $var: uint64 am <- a_bits & magnitude_mask;
+    $var: uint64 bm <- b_bits & magnitude_mask;
+    $if (am > inf || bm > inf) { $ret 0 - 2; }
+    $if (am == 0 && bm == 0) { $ret 0; }
+    $var: bool a_negative <- (a_bits & sign_bit) != 0;
+    $var: bool b_negative <- (b_bits & sign_bit) != 0;
+    $if (a_negative != b_negative) { $if (a_negative) { $ret 0 - 1; } $ret 1; }
+    $if (am == bm) { $ret 0; }
+    $var: bool below <- am < bm;
+    $if (a_negative) { below <- !below; }
+    $if (below) { $ret 0 - 1; }
+    $ret 1;
+}
+
+# ---- conversions between the formats ------------------------------------------------------------------------------------------------------
+$fn: soft_float_convert_format(uint64 bits, int64 from_m, int64 from_eb, int64 to_m, int64 to_eb) -> uint64 {
+    $var: SoftFloat a;
+    soft_float_unpack(bits, from_m, from_eb, &a);
+    $if (a.kind == 3) {
+        # the payload moves with the top of the fraction, and the result is quiet
+        $var: uint64 fraction <- bits & ((soft_float_bit(from_m)) - 1);
+        $var: uint64 moved <- 0;
+        $if (to_m >= from_m) { moved <- fraction <&s (to_m - from_m); } $else { moved <- fraction >&s (from_m - to_m); }
+        $ret soft_float_special(a.sign, to_m, to_eb, true) | moved | (a.sign <&s (to_m + to_eb));
+    }
+    $if (a.kind == 2) { $ret soft_float_special(a.sign, to_m, to_eb, false); }
+    $if (a.kind == 1) { $ret soft_float_zero(a.sign, to_m, to_eb); }
+    $ret soft_float_pack(a.sign, a.exponent - soft_float_bias(from_eb) + soft_float_bias(to_eb) - 1, a.significand, to_m, to_eb);
+}
+
+# an integer of 64 bits (the magnitude, and whether it is negative) as a float
+$fn: soft_float_from_integer_format(uint64 magnitude, bool negative, int64 m, int64 eb) -> uint64 {
+    $var: uint64 sign <- 0;
+    $if (negative) { sign <- 1; }
+    $if (magnitude == 0) { $ret soft_float_zero(0, m, eb); }
+    $var: int64 top <- 63 - soft_float_count_zeros(magnitude);
+    $var: uint64 significand <- 0;
+    $if (top > 62) { significand <- soft_float_jam(magnitude, top - 62); }
+    $else { significand <- magnitude <&s (62 - top); }
+    $ret soft_float_pack(sign, soft_float_bias(eb) + top - 1, significand, m, eb);
+}
+
+# a float as an integer of 64 bits cut toward zero. The result is the magnitude; negative and valid are stored. valid is false for a not-a-number and for a magnitude of 2^64 or more.
+$fn: soft_float_to_integer_format(uint64 bits, int64 m, int64 eb, *bool negative, *bool valid) -> uint64 {
+    $var: SoftFloat a;
+    soft_float_unpack(bits, m, eb, &a);
+    *negative <- a.sign != 0;
+    *valid <- true;
+    $if (a.kind == 3) { *valid <- false; *negative <- false; $ret 0; }
+    $if (a.kind == 2) { *valid <- false; $ret 0; }
+    $if (a.kind == 1) { $ret 0; }
+    $var: int64 e <- a.exponent - soft_float_bias(eb);
+    $if (e < 0) { $ret 0; }
+    $if (e > 63) { *valid <- false; $ret 0; }
+    $if (e >= 62) { $ret a.significand <&s (e - 62); }
+    $ret a.significand >&s (62 - e);
+}
+
+# ---- the calls, for the double format (mantissa 52 bits, exponent 11) and the single format (23 bits, 8) ---------------------------------------------
+$fn: soft_float_add_double(uint64 a, uint64 b) -> uint64 { $ret soft_float_add_signed(a, b, false, 52, 11); }
+$fn: soft_float_subtract_double(uint64 a, uint64 b) -> uint64 { $ret soft_float_add_signed(a, b, true, 52, 11); }
+$fn: soft_float_multiply_double(uint64 a, uint64 b) -> uint64 { $ret soft_float_multiply_format(a, b, 52, 11); }
+$fn: soft_float_divide_double(uint64 a, uint64 b) -> uint64 { $ret soft_float_divide_format(a, b, 52, 11); }
+$fn: soft_float_square_root_double(uint64 a) -> uint64 { $ret soft_float_square_root_format(a, 52, 11); }
+$fn: soft_float_compare_double(uint64 a, uint64 b) -> int64 { $ret soft_float_compare_format(a, b, 52, 11); }
+$fn: soft_float_negate_double(uint64 a) -> uint64 { $ret a ^ (soft_float_bit(63)); }
+$fn: soft_float_add_single(uint64 a, uint64 b) -> uint64 { $ret soft_float_add_signed(a, b, false, 23, 8); }
+$fn: soft_float_subtract_single(uint64 a, uint64 b) -> uint64 { $ret soft_float_add_signed(a, b, true, 23, 8); }
+$fn: soft_float_multiply_single(uint64 a, uint64 b) -> uint64 { $ret soft_float_multiply_format(a, b, 23, 8); }
+$fn: soft_float_divide_single(uint64 a, uint64 b) -> uint64 { $ret soft_float_divide_format(a, b, 23, 8); }
+$fn: soft_float_square_root_single(uint64 a) -> uint64 { $ret soft_float_square_root_format(a, 23, 8); }
+$fn: soft_float_compare_single(uint64 a, uint64 b) -> int64 { $ret soft_float_compare_format(a, b, 23, 8); }
+$fn: soft_float_negate_single(uint64 a) -> uint64 { $ret (a ^ (soft_float_bit(31))) & 0xFFFFFFFF; }
+$fn: soft_float_single_to_double(uint64 a) -> uint64 { $ret soft_float_convert_format(a, 23, 8, 52, 11); }
+$fn: soft_float_double_to_single(uint64 a) -> uint64 { $ret soft_float_convert_format(a, 52, 11, 23, 8); }
+$fn: soft_float_double_from_signed(int64 v) -> uint64 {
+    $if (v < 0) { $ret soft_float_from_integer_format(soft_float_zero_word() -% (v as uint64), true, 52, 11); }
+    $ret soft_float_from_integer_format(v as uint64, false, 52, 11);
+}
+$fn: soft_float_double_from_unsigned(uint64 v) -> uint64 { $ret soft_float_from_integer_format(v, false, 52, 11); }
+$fn: soft_float_single_from_signed(int64 v) -> uint64 {
+    $if (v < 0) { $ret soft_float_from_integer_format(soft_float_zero_word() -% (v as uint64), true, 23, 8); }
+    $ret soft_float_from_integer_format(v as uint64, false, 23, 8);
+}
+$fn: soft_float_single_from_unsigned(uint64 v) -> uint64 { $ret soft_float_from_integer_format(v, false, 23, 8); }
+
+# float to integer, with the check of the language: valid is false when the value is not a number or does not fit the integer of the given width and signedness (the value is then 0)
+$fn: soft_float_to_integer_checked(uint64 bits, bool single, int64 integer_bits, bool signed_integer, *bool valid) -> int64 {
+    $var: bool negative <- false;
+    $var: uint64 magnitude <- 0;
+    $if (single) { magnitude <- soft_float_to_integer_format(bits, 23, 8, &negative, valid); }
+    $else { magnitude <- soft_float_to_integer_format(bits, 52, 11, &negative, valid); }
+    $if (!*valid) { $ret 0; }
+    $if (signed_integer) {
+        $var: uint64 limit <- soft_float_bit(integer_bits - 1);
+        $if ((negative && magnitude > limit) || (!negative && magnitude >= limit)) { *valid <- false; $ret 0; }
+        $if (negative) { $ret (soft_float_zero_word() -% magnitude) as int64; }
+        $ret magnitude as int64;
+    }
+    $if (negative && magnitude != 0) { *valid <- false; $ret 0; }
+    $if (integer_bits < 64 && magnitude >= (soft_float_bit(integer_bits))) { *valid <- false; $ret 0; }
+    $ret magnitude as int64;
+}
+# the same with the limit of the integer as the result when the value is past it, and 0 for a not-a-number
+$fn: soft_float_to_integer_saturated(uint64 bits, bool single, int64 integer_bits, bool signed_integer) -> int64 {
+    $var: bool valid <- true;
+    $var: int64 v <- soft_float_to_integer_checked(bits, single, integer_bits, signed_integer, &valid);
+    $if (valid) { $ret v; }
+    $var: uint64 nan_test <- bits;
+    $var: int64 unordered <- 0;
+    $if (single) { unordered <- soft_float_compare_format(bits, bits, 23, 8); } $else { unordered <- soft_float_compare_format(bits, bits, 52, 11); }
+    $if (unordered == 0 - 2) { $ret 0; }
+    $var: uint64 sign_bit <- soft_float_bit(63);
+    $if (single) { sign_bit <- soft_float_bit(31); }
+    $var: bool negative <- (nan_test & sign_bit) != 0;
+    $if (signed_integer) {
+        $var: uint64 limit <- soft_float_bit(integer_bits - 1);
+        $if (negative) { $ret (soft_float_zero_word() -% limit) as int64; }
+        $ret (limit - 1) as int64;
+    }
+    $if (negative) { $ret 0; }
+    $if (integer_bits == 64) { $ret 0 - 1; }
+    $var: uint64 top <- soft_float_bit(integer_bits);
+    $ret (top - 1) as int64;
+}

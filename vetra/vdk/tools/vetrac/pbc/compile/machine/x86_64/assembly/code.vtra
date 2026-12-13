@@ -708,6 +708,7 @@ $fn: x_assembly(ptr cx, ptr xf, ptr record) -> void {
 
 # ---- instructions -----------------------------------------------------------------------------------------------------------------------
 $fn: x_instruction(ptr cx, ptr xf, ptr i) -> void {
+    $if (rt_forced(cx, i)) { x_resolve(cx, xf, i); $ret; }
     $var: int64 op <- rd(i, IR_OP);
     $var: int64 d <- rd(i, IR_D);
     $var: int64 a <- rd(i, IR_A);
@@ -901,5 +902,5 @@ $fn: x_instruction(ptr cx, ptr xf, ptr i) -> void {
             offset <- offset + 16;
         }
     }
-    $else { die("mvc: unknown instruction"); }
+    $else { x_resolve(cx, xf, i); }
 }

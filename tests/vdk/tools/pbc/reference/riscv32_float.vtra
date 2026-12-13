@@ -1,0 +1,26 @@
+# [$sync]: [$all]
+$lang: 6;
+$fn: scale(float64 a, float64 b) -> float64 {
+    $var: float64 s <- a * b + a / b - b;
+    $ret s;
+}
+$fn: scale32(float32 a, float32 b) -> float32 {
+    $ret a * b - a;
+}
+$fn: below(float64 a, float64 b) -> int64 {
+    $if (a < b) { $ret 1; }
+    $ret 0;
+}
+$fn: widen(int32 n, float32 f) -> float64 {
+    $var: float64 x <- n as float64;
+    $var: float64 y <- f as float64;
+    $ret x + y;
+}
+$fn: narrow(float64 f) -> int32 { $ret f as int32; }
+$fn: main() -> int32 {
+    $var: float64 x <- scale(3.0, 2.0);
+    $var: float32 y <- scale32(1.5, 2.0);
+    $var: float64 z <- widen(4, y);
+    $if (below(x, z) == 1) { $ret narrow(z); }
+    $ret narrow(x);
+}

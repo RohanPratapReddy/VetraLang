@@ -73,6 +73,7 @@ $fn: na_emit_virb(ptr tl, ptr e, ptr file, int64 len, ptr asked, ptr chip, ptr s
     wr(n, NA_E, e as int64);
     wr(n, NA_CX, cx as int64);
     $var: ptr context <- na_context(target);
+    wr(context, X_ROUTINE_REFUSE, rt_parse_refusals(rdp(script, 24)));
     $if (chip_name as int64 != 0) {
         na_chip_reader(context, chip_name);
         chip_apply(context);
@@ -115,6 +116,7 @@ $fn: na_emit_virb(ptr tl, ptr e, ptr file, int64 len, ptr asked, ptr chip, ptr s
     $if (na_big_endian(n)) { constants <- "    .data"; }
     na_blob(n, constants, "vx_pool", false, rd(cx, Y_STR_LEN), rd(cx, Y_STR_BASE) as ptr, rd(cx, Y_STR_LEN));
     na_blob(n, "    .data", "vx_data", true, rd(cx, Y_GSIZE), rd(cx, Y_GDATA) as ptr, rd(cx, Y_GINIT));
+    na_lock_cell(n);
     wr(out_len, 0, buf_len(text));
     $ret buf_data(text);
 }

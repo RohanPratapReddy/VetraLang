@@ -1,0 +1,39 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: the powerpc back end: the routines of an instruction it has no direct lowering for (common/routines.vtra)
+# the table step: the time counter (the rows of shared/reference for powerpc32)
+
+# the time counter: the row of the table reads the 64 bit time base into %r4 (lower word) and %r3 (upper word) with %r5 as scratch, and the result goes into the slot. Floating point has no step: powerpc firmware
+# is built without a float unit, so an instruction of that class ends the build with the error of the routines.
+$fn: ppc_table_step(ptr cx, ptr rf, ptr i) -> bool {
+    $if (rd(i, IR_OP) != IR_TIMESTAMP) { $ret false; }
+    $var: ptr row <- rt_row(cx, "powerpc32", "op/timestamp");
+    $if (row as int64 == 0) { $ret false; }
+    rt_warn(cx, i, RT_KIND_TABLE, "powerpc");
+    $var: ptr map <- rt_map(cx);
+    wr(map, 0, "%r4" as int64);
+    wr(map, 96, "%r5" as int64);
+    wr(map, 128, "%r3" as int64);
+    rt_expand(cx, row, map);
+    ppc_put(cx, rf, "%r4", "%r3", rd(i, IR_D));
+    $ret true;
+}
+
+# what powerpc does with an instruction it has no direct lowering for: split it, take it from the table, or stop (common/routines.vtra)
+$fn: ppc_resolve(ptr cx, ptr rf, ptr i) -> void {
+    rt_enter(cx, i, "powerpc");
+    $var: ptr pieces <- rt_pieces(cx);
+    $var: int64 n <- rt_split(cx, i, pieces);
+    $if (n > 0) {
+        rt_warn(cx, i, rt_split_kind(pieces, n), "powerpc");
+        $var: int64 k <- 0;
+        $while (k < n) { ppc_instruction(cx, rf, pieces + k * IR_BYTES); k <- k + 1; }
+        rt_leave(cx);
+        $ret;
+    }
+    $if (ppc_table_step(cx, rf, i)) {
+        rt_leave(cx);
+        $ret;
+    }
+    rt_fail(cx, i, "powerpc");
+}

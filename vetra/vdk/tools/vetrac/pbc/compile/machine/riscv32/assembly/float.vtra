@@ -1,0 +1,214 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, riscv32: the floating point operations of a chip with the F or the D extension (rv32imafc, rv32imafdc and the like). This back end has no instruction selection
+# of its own for them: the row of the reference table of riscv32 is the lowering (shared/reference, data/riscv.vtra). The operands are put into float registers from the
+# slots, the row is written with the registers bound to its places, and the result goes back into the slot:
+#   {a} ft0   {b} ft1   {c} ft2   {d} ft3 (t0 when the result is an integer)   {t} ft4
+# A single is the low word of the slot (the high word is zero). A double is the two words, put together on the stack below sp (sp is moved first, so an interrupt cannot
+# overwrite them). What the table has no row for, a double on a chip with the single precision unit only, a chip without a float unit and a 64 bit integer (the chip has no instruction
+# for it) are not done here: the function answers false and the order of common/routines.vtra ends the build with its error (step 5).
+
+# the register of an operand or a result of the row
+$fn: r32_float_register(int64 place) -> ptr {
+    $if (place == 97) { $ret "ft0"; }
+    $if (place == 98) { $ret "ft1"; }
+    $if (place == 99) { $ret "ft2"; }
+    $if (place == 100) { $ret "ft3"; }
+    $ret "ft4";
+}
+
+# the text of the row, one line at a time, with {d} {a} {b} {c} {t} {u} replaced; d_register is "ft3" or "t0"; a_register is "ft0" or "t0"; t_register is the scratch place
+# (ft4 in a float row, an integer register in a row that gives an integer)
+$fn: r32_row_out(ptr cx, ptr row, ptr d_register, ptr a_register, ptr t_register) -> void {
+    $var: ptr text <- ref_row_text(row);
+    $var: int64 n <- ref_row_text_length(row);
+    $var: int64 i <- 0;
+    out_text(cx, "    ");
+    $while (i < n) {
+        $var: int64 ch <- load_u8(text + i);
+        $if (ch == 123 && i + 2 < n && load_u8(text + i + 2) == 125) {
+            $var: int64 role <- load_u8(text + i + 1);
+            $if (role == 100) { out_text(cx, d_register); }
+            $else $if (role == 97) { out_text(cx, a_register); }
+            $else $if (role == 116) { out_text(cx, t_register); }
+            $else $if (role == 117) { out_text(cx, "t1"); }
+            $else { out_text(cx, r32_float_register(role)); }
+            i <- i + 3;
+        } $else {
+            out_byte(cx, ch);
+            $if (ch == 10) { out_text(cx, "    "); }
+            i <- i + 1;
+        }
+    }
+    out_byte(cx, 10);
+}
+
+# the row for the key, or 0 when there is none that is a checked instruction row
+$fn: r32_float_row(ptr cx, ptr key) -> ptr {
+    $var: ptr row <- ref_memory_row(cx + X_REFERENCE_IMAGE, "riscv32", key);
+    $if (row as int64 == 0) { $ret 0 as ptr; }
+    $if (ref_row_form(row) != REF_FORM_ASM || (ref_row_flags(row) & REF_FLAG_UNVERIFIED) != 0) { $ret 0 as ptr; }
+    $ret row;
+}
+
+# a float operand of width w from slot t into the float register named (ft0, ft1 or ft2)
+$fn: r32_float_load(ptr cx, ptr rf, int64 t, int64 w, ptr reg) -> void {
+    $if (size_of_width(w) == 4) {
+        r32_low(cx, rf, t, "t0");
+        out_text(cx, "    fmv.w.x "); out_text(cx, reg); out_line(cx, ", t0");
+    } $else {
+        r32_get(cx, rf, t, "t0", "t1");
+        out_line(cx, "    addi sp, sp, -8");
+        out_line(cx, "    sw t0, 0(sp)");
+        out_line(cx, "    sw t1, 4(sp)");
+        out_text(cx, "    fld "); out_text(cx, reg); out_line(cx, ", 0(sp)");
+        out_line(cx, "    addi sp, sp, 8");
+    }
+}
+
+# the float register ft3 into slot d
+$fn: r32_float_store(ptr cx, ptr rf, int64 d, int64 w) -> void {
+    $if (size_of_width(w) == 4) {
+        out_line(cx, "    fmv.x.w t0, ft3");
+        r32_put(cx, rf, "t0", "zero", d);
+    } $else {
+        out_line(cx, "    addi sp, sp, -8");
+        out_line(cx, "    fsd ft3, 0(sp)");
+        out_line(cx, "    lw t0, 0(sp)");
+        out_line(cx, "    lw t1, 4(sp)");
+        out_line(cx, "    addi sp, sp, 8");
+        r32_put(cx, rf, "t0", "t1", d);
+    }
+}
+
+# a float of width w is possible on this chip: it has a float unit, and a double needs the d extension
+$fn: r32_float_usable(ptr cx, int64 w) -> bool {
+    $var: int64 have <- rv_float_bytes(cx);
+    $if (have == 0) { $ret false; }
+    $if (size_of_width(w) == 8 && have < 8) { $ret false; }
+    $ret true;
+}
+
+# the key of an operation on floats of width w: op/<name>/f32 or op/<name>/f64
+$fn: r32_float_key(ptr name, int64 w) -> ptr {
+    $var: ptr k <- $sys_mmap(64) as ptr;
+    $var: int64 n <- str_len(name);
+    mem_copy(k, "op/", 3);
+    mem_copy(k + 3, name, n);
+    mem_copy(k + 3 + n, "/f32", 5);
+    $if (size_of_width(w) == 8) { store_u8(k + 3 + n + 2, 54); store_u8(k + 3 + n + 3, 52); }
+    $ret k;
+}
+
+# the instruction i when it is a floating point operation; false when it is not one
+$fn: r32_float_instruction(ptr cx, ptr rf, ptr i) -> bool {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 w <- rd(i, IR_W);
+    $if (op == IR_FLOAT_BINARY) {
+        $if (!r32_float_usable(cx, w)) { $ret false; }
+        $var: ptr name <- "fadd";
+        $if (c == B_SUB) { name <- "fsub"; }
+        $if (c == B_MUL) { name <- "fmul"; }
+        $if (c == B_DIVIDE) { name <- "fdiv"; }
+        $var: ptr row <- r32_float_row(cx, r32_float_key(name, w));
+        $if (row as int64 == 0) { $ret false; }
+        r32_float_load(cx, rf, a, w, "ft0");
+        r32_float_load(cx, rf, b, w, "ft1");
+        r32_row_out(cx, row, "ft3", "ft0", "ft4");
+        r32_float_store(cx, rf, d, w);
+        $ret true;
+    }
+    $if (op == IR_FLOAT_NEGATE || op == IR_SQRT) {
+        $if (!r32_float_usable(cx, w)) { $ret false; }
+        $var: ptr unary <- "fneg";
+        $if (op == IR_SQRT) { unary <- "fsqrt"; }
+        $var: ptr urow <- r32_float_row(cx, r32_float_key(unary, w));
+        $if (urow as int64 == 0) { $ret false; }
+        r32_float_load(cx, rf, a, w, "ft0");
+        r32_row_out(cx, urow, "ft3", "ft0", "ft4");
+        r32_float_store(cx, rf, d, w);
+        $ret true;
+    }
+    $if (op == IR_FLOAT_COMPARE) {
+        $if (!r32_float_usable(cx, w)) { $ret false; }
+        $var: ptr cmp <- "feq";
+        $if (c == C_NE) { cmp <- "fne"; }
+        $if (c == C_LT) { cmp <- "flt"; }
+        $if (c == C_LE) { cmp <- "fle"; }
+        $if (c == C_GT) { cmp <- "fgt"; }
+        $if (c == C_GE) { cmp <- "fge"; }
+        $var: ptr crow <- r32_float_row(cx, r32_float_key(cmp, w));
+        $if (crow as int64 == 0) { $ret false; }
+        r32_float_load(cx, rf, a, w, "ft0");
+        r32_float_load(cx, rf, b, w, "ft1");
+        r32_row_out(cx, crow, "t0", "ft0", "t2");
+        r32_put(cx, rf, "t0", "zero", d);
+        $ret true;
+    }
+    $if (op == IR_FLOAT_CONVERT) {
+        # a: the source slot, b: the width of the source, w: the width of the result (as in the other back ends)
+        # the row is the processor's saturating instruction: the check of the language is made before it (from_vbf/routines.vtra), so a conversion that still carries the check is not done here
+        $if ((w & W_CHECK_OVERFLOW) != 0) { $ret false; }
+        $var: int64 from <- b;
+        $var: bool from_float <- float_width(from);
+        $var: bool to_float <- float_width(w);
+        $if (from_float && to_float) {
+            $if (!r32_float_usable(cx, from)) { $ret false; }
+            $if (!r32_float_usable(cx, w)) { $ret false; }
+            $var: ptr frow <- r32_float_row(cx, "op/cvt/f32_f64");
+            $if (frow as int64 == 0) { $ret false; }
+            $if (size_of_width(from) == 8) { frow <- r32_float_row(cx, "op/cvt/f64_f32"); }
+            $if (frow as int64 == 0) { $ret false; }
+            r32_float_load(cx, rf, a, from, "ft0");
+            r32_row_out(cx, frow, "ft3", "ft0", "ft4");
+            r32_float_store(cx, rf, d, w);
+            $ret true;
+        }
+        $if (!from_float && !to_float) { $ret false; }
+        $var: int64 whole <- from;
+        $if (from_float) { whole <- w; }
+        $var: int64 fl <- w;
+        $if (from_float) { fl <- from; }
+        $if (!r32_float_usable(cx, fl)) { $ret false; }
+        $if (size_of_width(whole) == 8) { $ret false; }
+        $var: ptr sign <- "i32";
+        $if (!signed_width(whole)) { sign <- "u32"; }
+        $var: ptr key <- $sys_mmap(64) as ptr;
+        mem_copy(key, "op/cvt/", 7);
+        $var: ptr left <- sign;
+        $var: ptr right <- "f32";
+        $if (size_of_width(fl) == 8) { right <- "f64"; }
+        $if (from_float) { left <- right; right <- sign; }
+        mem_copy(key + 7, left, 3);
+        store_u8(key + 10, 95);
+        mem_copy(key + 11, right, 4);
+        $var: ptr vrow <- r32_float_row(cx, key);
+        $if (vrow as int64 == 0) { $ret false; }
+        $if (from_float) {
+            r32_float_load(cx, rf, a, from, "ft0");
+            r32_row_out(cx, vrow, "t0", "ft0", "t2");
+            r32_extend(cx, w, "t0", "t0");
+            r32_put(cx, rf, "t0", "zero", d);
+            $ret true;
+        }
+        r32_low(cx, rf, a, "t0");
+        r32_row_out(cx, vrow, "ft3", "t0", "ft4");
+        r32_float_store(cx, rf, d, w);
+        $ret true;
+    }
+    $ret false;
+}
+
+# the time counter: the row of the table reads the 64 bit counter into t0 (lower word) and t1 (upper word) and the result goes into the slot
+$fn: r32_timestamp_instruction(ptr cx, ptr rf, ptr i) -> bool {
+    $if (rd(i, IR_OP) != IR_TIMESTAMP) { $ret false; }
+    $var: ptr row <- r32_float_row(cx, "op/timestamp");
+    $if (row as int64 == 0) { $ret false; }
+    r32_row_out(cx, row, "t0", "t0", "t2");
+    r32_put(cx, rf, "t0", "t1", rd(i, IR_D));
+    $ret true;
+}

@@ -1,0 +1,123 @@
+# [$sync]: [$all]
+$lang: 6;
+# the soft float library against the hardware floats of this machine: random patterns of both formats (normal, subnormal, huge, infinite, not a number, few bits set) through
+# sum, difference, product, quotient, compares, conversions between the formats, integers to floats and floats to integers; the square root by perfect squares and a relative bound.
+# Joined with library/core/soft_float.vtra by soft_float.sh (the core module itself needs a privileged profile). Exit 0 when every result is the hardware result.
+$var: uint64 seed <- 88172645463325252;
+$fn: next() -> uint64 {
+    seed <- seed ^ (seed <&s 13);
+    seed <- seed ^ (seed >&s 7);
+    seed <- seed ^ (seed <&s 17);
+    $ret seed;
+}
+$fn: as_double(uint64 b) -> float64 { $var: uint64 t <- b; $ret *((&t) as *float64); }
+$fn: bits_of_double(float64 x) -> uint64 { $var: float64 t <- x; $ret *((&t) as *uint64); }
+$fn: as_single(uint64 b) -> float32 { $var: uint32 t <- b as uint32; $ret *((&t) as *float32); }
+$fn: bits_of_single(float32 x) -> uint64 { $var: float32 t <- x; $var: uint32 u <- *((&t) as *uint32); $ret u as uint64; }
+# a random pattern of the format with mantissa m and exponent field eb
+$fn: pick(int64 m, int64 eb) -> uint64 {
+    $var: uint64 r <- next();
+    $var: uint64 kind <- (r >&s 60) & 15;
+    $var: uint64 frac <- next() & (soft_float_bit(m) - 1);
+    $var: uint64 sign <- (next() >&s 63) & 1;
+    $var: int64 fmax <- soft_float_field_max(eb);
+    $var: int64 bias <- soft_float_bias(eb);
+    $var: int64 field <- 0;
+    $if (kind < 4) { $var: uint64 whole <- next(); $if (m + eb + 1 < 64) { whole <- whole & (soft_float_bit(m + eb + 1) - 1); } $ret whole; }
+    $if (kind < 8) { field <- bias + ((next() >&s 3) % 41) as int64 - 20; }
+    $else $if (kind < 10) { field <- 0; }
+    $else $if (kind < 11) { field <- fmax; }
+    $else $if (kind < 12) { field <- fmax - 1 - ((next() >&s 3) % 4) as int64; }
+    $else $if (kind < 13) { field <- 1 + ((next() >&s 3) % 4) as int64; }
+    $else { field <- bias + ((next() >&s 3) % 5) as int64 - 2; frac <- frac & ((next() >&s 9) | 0xFFFFFFFFFFFF0000); }
+    $if ((next() & 7) == 0) { frac <- 0; }
+    $ret (sign <&s (m + eb)) | ((field as uint64) <&s m) | frac;
+}
+$fn: same_double(uint64 soft, uint64 hard) -> bool {
+    $var: uint64 mask <- 0x7FFFFFFFFFFFFFFF;
+    $if ((soft & mask) > 0x7FF0000000000000 && (hard & mask) > 0x7FF0000000000000) { $ret true; }
+    $ret soft == hard;
+}
+$fn: same_single(uint64 soft, uint64 hard) -> bool {
+    $if ((soft & 0x7FFFFFFF) > 0x7F800000 && (hard & 0x7FFFFFFF) > 0x7F800000) { $ret true; }
+    $ret soft == hard;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 bad <- 0;
+    $while (n < 20000) {
+        $var: uint64 a <- pick(52, 11);
+        $var: uint64 b <- pick(52, 11);
+        $var: float64 x <- as_double(a);
+        $var: float64 y <- as_double(b);
+        $if (!same_double(soft_float_add_double(a, b), bits_of_double(x + y))) { bad <- 1; $ret 1; }
+        $if (!same_double(soft_float_subtract_double(a, b), bits_of_double(x - y))) { $ret 2; }
+        $if (!same_double(soft_float_multiply_double(a, b), bits_of_double(x * y))) { $ret 3; }
+        $if (!same_double(soft_float_divide_double(a, b), bits_of_double(x / y))) { $ret 4; }
+        $var: uint64 root <- soft_float_square_root_double(a);
+        $var: float64 rx <- as_double(root);
+        $if ((a & 0x7FFFFFFFFFFFFFFF) < 0x7FF0000000000000 && (a >&s 63) == 0 && a > 0x0100000000000000 && a < 0x7E00000000000000) {
+            $var: float64 back <- rx * rx;
+            $var: float64 gap <- back - x;
+            $if (gap < 0.0) { gap <- 0.0 - gap; }
+            $if (gap > x * 4.5e-16) { $ret 5; }
+            $var: uint64 sq <- a & 0x000000003FFFFFFF;
+            $var: float64 w <- as_double(0x3FF0000000000000 | (sq <&s 22));
+            $var: float64 w2 <- w * w;
+            $if (!same_double(soft_float_square_root_double(bits_of_double(w2)), bits_of_double(w))) { $ret 5; }
+        }
+        $var: int64 c <- soft_float_compare_double(a, b);
+        $var: int64 want <- 0 - 2;
+        $if (x < y) { want <- 0 - 1; } $else $if (x > y) { want <- 1; } $else $if (x == y) { want <- 0; }
+        $if (c != want) { $ret 6; }
+        $var: uint64 p <- pick(23, 8);
+        $var: uint64 q <- pick(23, 8);
+        $var: float32 u <- as_single(p);
+        $var: float32 v <- as_single(q);
+        $if (!same_single(soft_float_add_single(p, q), bits_of_single(u + v))) { $ret 7; }
+        $if (!same_single(soft_float_subtract_single(p, q), bits_of_single(u - v))) { $ret 8; }
+        $if (!same_single(soft_float_multiply_single(p, q), bits_of_single(u * v))) { $ret 9; }
+        $if (!same_single(soft_float_divide_single(p, q), bits_of_single(u / v))) { $ret 10; }
+        $var: float32 rs <- as_single(soft_float_square_root_single(p));
+        $if ((p & 0x7FFFFFFF) < 0x7F800000 && (p >&s 31) == 0 && p > 0x08000000 && p < 0x70000000) {
+            $var: float64 bs <- (rs as float64) * (rs as float64);
+            $var: float64 gs <- bs - (u as float64);
+            $if (gs < 0.0) { gs <- 0.0 - gs; }
+            $if (gs > (u as float64) * 1.3e-7) { $ret 11; }
+        }
+        $if (!same_single(soft_float_double_to_single(a), bits_of_single(x as float32))) { $ret 12; }
+        $if (!same_double(soft_float_single_to_double(p), bits_of_double(u as float64))) { $ret 13; }
+        $var: int64 k <- next() as int64;
+        $var: int64 ks <- k >&s (next() % 64);
+        $if (!same_double(soft_float_double_from_signed(ks), bits_of_double(ks as float64))) { $ret 14; }
+        $if (!same_single(soft_float_single_from_signed(ks), bits_of_single(ks as float32))) { $ret 15; }
+        $var: uint64 ku <- next() >&s (next() % 64);
+        $if (!same_double(soft_float_double_from_unsigned(ku), bits_of_double(ku as float64))) { $ret 16; }
+        $if (!same_single(soft_float_single_from_unsigned(ku), bits_of_single(ku as float32))) { $ret 17; }
+        $var: bool ok <- true;
+        $var: int64 hv <- 0;
+        $var: int64 sv <- 0;
+        $if (x < 9.0e18 && x > 0.0 - 9.0e18) {
+            sv <- soft_float_to_integer_checked(a, false, 64, true, &ok);
+            hv <- x as int64;
+            $if (!ok || sv != hv) { $ret 18; }
+        } $else $if (x != x || x >= 9.3e18 || x <= 0.0 - 9.3e18) {
+            sv <- soft_float_to_integer_checked(a, false, 64, true, &ok);
+            $if (ok) { $ret 19; }
+        }
+        $if (x < 2.0e9 && x > 0.0 - 2.0e9) {
+            sv <- soft_float_to_integer_checked(a, false, 32, true, &ok);
+            $if (!ok || sv != (x as int32) as int64) { $ret 20; }
+        }
+        $if (x < 4.0e9 && x > 0.0 - 0.99) {
+            sv <- soft_float_to_integer_checked(a, false, 32, false, &ok);
+            $if (!ok || sv != (x as uint32) as int64) { $ret 21; }
+        }
+        $if (u < 3.0e9 && u > 0.0 - 3.0e9) {
+            sv <- soft_float_to_integer_checked(p, true, 64, true, &ok);
+            $if (!ok || sv != (u as int64)) { $ret 22; }
+        }
+        n += 1;
+    }
+    $ret 0;
+}

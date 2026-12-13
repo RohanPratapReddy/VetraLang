@@ -1,0 +1,62 @@
+# [$sync]: [$all]
+$lang: 6;
+# Reference tables: a read-only file of keys and values that is mapped into memory and read one chunk at a time. The file is laid out so that a lookup touches
+# one page of the index, one chunk of entries and one chunk of values, and nothing else. All numbers are little endian.
+#
+#   offset 0                 header, 96 bytes (the rest of the first chunk is zero)
+#   index_off                page_count pages of chunk_size bytes. A page holds chunk_size / 8 slots of {tag u32, entry offset u32}; the tag is the low 32 bits of the hash, never 0. A tag of 0 is an
+#                            empty slot. The page of a key is (hash >> 32) & (page_count - 1) and the first slot to try is tag % slots; the probe
+#                            goes forward inside that page only and wraps inside it, and a page is never more than three quarters full, so a miss ends at an empty slot.
+#   entries_off              entries, 8 byte aligned, none crossing a chunk boundary: {key length u16, kind u8, zero u8, value offset u32, value length u32, key bytes}
+#   values_off               values, none shorter than a chunk crossing a chunk boundary; equal values are stored once
+#
+# kind 0: the value is the value. kind 1: an alias, the value is the key of the entry that answers (an alias of an alias is followed, at most eight steps).
+# A key is 1 to 255 bytes of printable ASCII without a space, written in lower case: "<section>/<name>" with the target already chosen by the file.
+
+$const: int64 REF_HEADER_SIZE <- 96;
+$const: int64 REF_CHUNK_DEFAULT <- 4096;
+$const: int64 REF_SLOT_SIZE <- 8;
+$const: int64 REF_ENTRY_HEAD <- 12;
+$const: int64 REF_KIND_VALUE <- 0;
+$const: int64 REF_KIND_ALIAS <- 1;
+$const: int64 REF_ALIAS_DEPTH <- 8;
+$const: int64 REF_KEY_MAX <- 255;
+$const: int64 REF_VALUE_MAX <- 1048576;
+
+# header fields
+$const: int64 REF_H_MAJOR <- 8;
+$const: int64 REF_H_MINOR <- 10;
+$const: int64 REF_H_SIZE <- 12;
+$const: int64 REF_H_FLAGS <- 14;
+$const: int64 REF_H_CHUNK <- 16;
+$const: int64 REF_H_PAGES <- 20;
+$const: int64 REF_H_ENTRIES <- 24;
+$const: int64 REF_H_ALIASES <- 28;
+$const: int64 REF_H_INDEX <- 32;
+$const: int64 REF_H_ENTRY_BASE <- 40;
+$const: int64 REF_H_VALUE_BASE <- 48;
+$const: int64 REF_H_FILE_SIZE <- 56;
+$const: int64 REF_H_DIGEST <- 64;
+
+# the value record of a lowering row (the writers of the tables use it; the file format does not care): form, operand count, flags, text length, text
+$const: int64 REF_FORM_ASM <- 1;
+$const: int64 REF_FORM_BYTES <- 2;
+$const: int64 REF_FORM_SYSCALL <- 3;
+$const: int64 REF_FORM_FACT <- 4;
+$const: int64 REF_FORM_SOURCE <- 5;
+$const: int64 REF_FLAG_COMMUTATIVE <- 1;
+$const: int64 REF_FLAG_SETS_FLAGS <- 2;
+$const: int64 REF_FLAG_MAY_TRAP <- 4;
+$const: int64 REF_FLAG_MEMORY <- 8;
+$const: int64 REF_FLAG_SIDE_EFFECT <- 16;
+$const: int64 REF_FLAG_VECTOR <- 32;
+$const: int64 REF_FLAG_SCALAR <- 64;
+$const: int64 REF_FLAG_MATRIX <- 128;
+$const: int64 REF_FLAG_FLOAT <- 256;
+$const: int64 REF_FLAG_WARP_WIDE <- 512;
+$const: int64 REF_FLAG_UNVERIFIED <- 1024;
+$const: int64 REF_FLAG_CLOBBERS <- 2048;
+$const: int64 REF_FLAG_NEEDS_SCRATCH <- 4096;
+$const: int64 REF_FLAG_OPTIONAL <- 8192;
+$const: int64 REF_FLAG_NAME_CONFIRMED <- 16384;
+$const: int64 REF_VALUE_HEAD <- 6;

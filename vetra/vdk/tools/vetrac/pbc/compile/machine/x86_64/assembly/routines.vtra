@@ -1,0 +1,71 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: the x86_64 back end: the routines of an instruction it has no direct lowering for, and the table step for floating point and the time counter (rows of shared/reference, target x86_64)
+
+# the instruction from its row: the operands go to %xmm0 and %xmm1 (scratch %xmm2), an integer result to %rax (scratch %rcx). Only the single and double precision units: the 80 bit
+# unit and the conversions have no row here.
+$fn: x_table_step(ptr cx, ptr xf, ptr i) -> bool {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 w <- rd(i, IR_W);
+    $if (op == IR_TIMESTAMP) {
+        $var: ptr clock <- rt_row(cx, "x86_64", "op/timestamp");
+        $if (clock as int64 == 0) { $ret false; }
+        rt_warn(cx, i, RT_KIND_TABLE, "x86_64");
+        rt_expand(cx, clock, rt_map(cx));
+        x_put(cx, xf, "%rax", rd(i, IR_D));
+        $ret true;
+    }
+    $if (op != IR_SQRT && op != IR_FLOAT_BINARY && op != IR_FLOAT_COMPARE) { $ret false; }
+    $if (wide_width(w)) { $ret false; }
+    $var: ptr key <- rt_float_key(i);
+    $var: ptr row <- rt_row(cx, "x86_64", key);
+    $if (row as int64 == 0) { $ret false; }
+    rt_warn(cx, i, RT_KIND_TABLE, "x86_64");
+    $var: ptr map <- rt_map(cx);
+    $var: ptr load <- "movsd";
+    $if (size_of_width(w) == 4) { load <- "movss"; }
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    wr(map, 8, "%xmm0" as int64);
+    x_from(cx, xf, load, a, "%xmm0");
+    $if (op != IR_SQRT) {
+        wr(map, 16, "%xmm1" as int64);
+        x_from(cx, xf, load, b, "%xmm1");
+    }
+    wr(map, 24, "%xmm2" as int64);
+    $if (op == IR_FLOAT_COMPARE) {
+        wr(map, 0, "%rax" as int64); wr(map, 8, "%al" as int64); wr(map, 16, "%ax" as int64); wr(map, 24, "%eax" as int64);
+        wr(map, 96, "%rcx" as int64); wr(map, 104, "%cl" as int64); wr(map, 112, "%cx" as int64); wr(map, 120, "%ecx" as int64);
+        wr(map, 32, "%xmm0" as int64); wr(map, 64, "%xmm1" as int64);
+    }
+    $else {
+        wr(map, 0, "%xmm0" as int64);
+        wr(map, 32, "%xmm0" as int64); wr(map, 64, "%xmm1" as int64); wr(map, 96, "%xmm2" as int64);
+    }
+    rt_expand(cx, row, map);
+    $if (op != IR_FLOAT_COMPARE) {
+        $if (size_of_width(w) == 4) { out_line(cx, "    movd %xmm0, %eax"); } $else { out_line(cx, "    movq %xmm0, %rax"); }
+    }
+    x_put(cx, xf, "%rax", d);
+    $ret true;
+}
+
+# what x86_64 does with an instruction it has no direct lowering for: split it, take it from the table, or stop (common/routines.vtra)
+$fn: x_resolve(ptr cx, ptr xf, ptr i) -> void {
+    rt_enter(cx, i, "x86_64");
+    $var: ptr pieces <- rt_pieces(cx);
+    $var: int64 n <- rt_split(cx, i, pieces);
+    $if (n > 0) {
+        rt_warn(cx, i, rt_split_kind(pieces, n), "x86_64");
+        $var: int64 k <- 0;
+        $while (k < n) { x_instruction(cx, xf, pieces + k * IR_BYTES); k <- k + 1; }
+        rt_leave(cx);
+        $ret;
+    }
+    $if (x_table_step(cx, xf, i)) {
+        rt_leave(cx);
+        $ret;
+    }
+    rt_fail(cx, i, "x86_64");
+}

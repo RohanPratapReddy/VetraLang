@@ -1,0 +1,28 @@
+# [$sync]: [$all]
+# floating point to integer casts that must not trap, of every width and signedness, from both float widths: the sum of the results is the exit status
+$fn: pick(int64 k) -> float64 {
+    $if (k == 0) { $ret 3.7; }
+    $if (k == 1) { $ret -3.7; }
+    $if (k == 2) { $ret 2147483647.9; }
+    $if (k == 3) { $ret -2147483648.9; }
+    $if (k == 4) { $ret 255.9; }
+    $if (k == 5) { $ret -0.5; }
+    $if (k == 6) { $ret 65535.5; }
+    $ret 0.0;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 k <- 0;
+    $var: int64 sum <- 0;
+    $while (k < 7) {
+        $var: float64 v <- pick(k);
+        $var: float32 f <- v as float32;
+        $var: int64 c <- v as int64;
+        $var: int32 a <- v as int32;
+        sum <- sum + c % 7 + (a as int64) % 11;
+        $if (k == 0 || k == 4 || k == 5) { $var: uint8 s <- v as uint8; $var: uint32 u <- v as uint32; sum <- sum + (s as int64) + (u as int64) % 13; }
+        $if (k == 6) { $var: uint16 h <- v as uint16; sum <- sum + (h as int64) % 17; }
+        $if (k != 2 && k != 3) { $var: int32 e <- f as int32; sum <- sum + (e as int64) % 19; }
+        k <- k + 1;
+    }
+    $ret (sum % 200 + 200) % 200;
+}

@@ -572,6 +572,7 @@ $fn: arm_branch(ptr cx, ptr af, ptr test, int64 label) -> void {
     $if (test as int64 != 0) { out_line(cx, "98:"); }
 }
 $fn: arm_instruction(ptr cx, ptr af, ptr i) -> void {
+    $if (rt_forced(cx, i)) { arm_resolve(cx, af, i); $ret; }
     $var: int64 op <- rd(i, IR_OP);
     $var: int64 d <- rd(i, IR_D);
     $var: int64 a <- rd(i, IR_A);
@@ -729,5 +730,5 @@ $fn: arm_instruction(ptr cx, ptr af, ptr i) -> void {
         }
         out_line(cx, "    .arch armv8-a+nosimd");
     }
-    $else { die("mvc: unknown instruction"); }
+    $else { arm_resolve(cx, af, i); }
 }

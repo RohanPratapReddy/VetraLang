@@ -178,7 +178,7 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
     chip_apply(cx);
     $if (chip_given(cx)) { check_chip(cx, cf); }
     check_rv_float(cx);
-    $if (rd(cx, X_FLOAT) != 0 && rd(cx, X_PROFILE) != PROFILE_USER) { die("error[profile_refused]: --float=scalar is accepted in the user profile only; firmware and kernel programs have no floating point"); }
+    $if (rd(cx, X_FLOAT) != 0 && rd(cx, X_PROFILE) != PROFILE_USER && !(rd(cx, X_TARGET) == TARGET_RISCV32 && rv_float_bytes(cx) != 0)) { die("error[profile_refused]: --float=scalar is accepted in the user profile only, and for riscv32 firmware and kernel code on a chip with the f or d extension (riscv.isa, or --rv32-float); other firmware and kernel programs have no floating point"); }
     check_narrow(cx);
     check_thread_limit(cx);
     check_masked_atomics(cx);

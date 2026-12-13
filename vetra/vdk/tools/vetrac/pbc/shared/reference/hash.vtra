@@ -1,0 +1,39 @@
+# [$sync]: [$all]
+$lang: 6;
+# The hash of a key: two 32-bit lanes, each held in an int64 and cut after every step, so that no sum or product leaves 63 bits (the words are small enough that
+# the development checks never fire). The low lane picks the slot, the high lane the page. The value is never 0.
+$fn: ref_mix(int64 x) -> int64 {
+    x <- x & 0xffffffff;
+    x <- x ^ (x >&s 16);
+    x <- (x * 2146435885) & 0xffffffff;
+    x <- x ^ (x >&s 15);
+    x <- (x * 739982445) & 0xffffffff;
+    x <- x ^ (x >&s 16);
+    $ret x;
+}
+$fn: ref_hash(ptr p, int64 n) -> int64 {
+    $var: int64 lo <- 2166136261;
+    $var: int64 hi <- 5381;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 c <- load_u8(p + i);
+        lo <- ((lo ^ c) * 16777619) & 0xffffffff;
+        hi <- (hi * 65599 + c) & 0xffffffff;
+        i <- i + 1;
+    }
+    lo <- ref_mix(lo ^ n);
+    hi <- ref_mix(hi + n) & 0x7fffffff;
+    $if (lo == 0) { lo <- 1; }
+    $ret (hi <&s 32) | lo;
+}
+$fn: ref_put(ptr p, int64 v, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) { store_u8(p + i, ((v >&s (i * 8)) & 255) as uint8); i <- i + 1; }
+}
+$fn: ref_get(ptr p, int64 n) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 i <- n - 1;
+    $while (i >= 0) { v <- (v <&s 8) | load_u8(p + i); i <- i - 1; }
+    $ret v;
+}
+$fn: ref_up(int64 v, int64 a) -> int64 { $ret (v + a - 1) // a * a; }

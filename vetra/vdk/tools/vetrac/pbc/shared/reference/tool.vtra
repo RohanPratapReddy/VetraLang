@@ -1,0 +1,176 @@
+# [$sync]: [$all]
+$lang: 6;
+# The command of the conversion tables: "tables build <folder>" writes one file per target, "tables dump <file>" prints every row, "tables get <file> <key>" prints
+# the value of one key (an alias is followed). The tables are made from the rows written in data/ and are not kept in the repository.
+
+$fn: ref_out(ptr s) -> void { $sys_write(1, s, str_len(s)); }
+$fn: ref_err(ptr s) -> void { $sys_write(2, s, str_len(s)); }
+$fn: ref_out_num(int64 v) -> void {
+    $var: ptr b <- $sys_mmap(64) as ptr;
+    $var: int64 k <- 30;
+    $if (v == 0) { store_u8(b + k, 48); k <- k - 1; }
+    $while (v > 0) { store_u8(b + k, (48 + v % 10) as uint8); v <- v // 10; k <- k - 1; }
+    $sys_write(1, b + k + 1, 30 - k);
+}
+
+# the names of the target tables, one after another, separated by spaces
+$fn: ref_target_names() -> ptr {
+    $ret "x86_64 x86_32 arm64 arm32 riscv64 riscv32 powerpc32 amdgcn amdgcn_rdna ptx spirv sys_linux_x86_64 sys_linux_x86_32 sys_linux_generic sys_linux_riscv32 sys_linux_arm32 sys_freebsd sys_netbsd sys_openbsd sys_apple sys_windows thumb mips32 msp430 avr m68k sparc loongarch64 xtensa hexagon wasm32 c2000 sh4 rx tricore arc pru pic24 maxq mcs51 stm8 pic10 pic16 pic18 lang_c lang_llvm lang_rust lang_java";
+}
+
+# fills the builder with the rows of a target; 0 when there are none by that name
+$fn: ref_fill(ptr b, ptr name, int64 n) -> bool {
+    $if (name_is(name, n, "x86_64")) { ref_data_x86_64(b); $ret true; }
+    $if (name_is(name, n, "x86_32")) { ref_data_x86_32(b); $ret true; }
+    $if (name_is(name, n, "arm64")) { ref_data_arm64(b); $ret true; }
+    $if (name_is(name, n, "arm32")) { ref_data_arm32(b); $ret true; }
+    $if (name_is(name, n, "riscv64")) { ref_data_riscv64(b); $ret true; }
+    $if (name_is(name, n, "riscv32")) { ref_data_riscv32(b); $ret true; }
+    $if (name_is(name, n, "powerpc32")) { ref_data_powerpc32(b); $ret true; }
+    $if (name_is(name, n, "amdgcn")) { ref_data_amdgcn(b); $ret true; }
+    $if (name_is(name, n, "amdgcn_rdna")) { ref_data_amdgcn_rdna(b); $ret true; }
+    $if (name_is(name, n, "ptx")) { ref_data_ptx(b); $ret true; }
+    $if (name_is(name, n, "sys_linux_x86_64")) { ref_data_sys_linux_x86_64(b); $ret true; }
+    $if (name_is(name, n, "sys_linux_x86_32")) { ref_data_sys_linux_x86_32(b); $ret true; }
+    $if (name_is(name, n, "sys_linux_generic")) { ref_data_sys_linux_generic(b); $ret true; }
+    $if (name_is(name, n, "sys_linux_riscv32")) { ref_data_sys_linux_riscv32(b); $ret true; }
+    $if (name_is(name, n, "sys_linux_arm32")) { ref_data_sys_linux_arm32(b); $ret true; }
+    $if (name_is(name, n, "sys_freebsd")) { ref_data_syscalls_freebsd(b); $ret true; }
+    $if (name_is(name, n, "sys_netbsd")) { ref_data_syscalls_netbsd(b); $ret true; }
+    $if (name_is(name, n, "sys_openbsd")) { ref_data_syscalls_openbsd(b); $ret true; }
+    $if (name_is(name, n, "sys_apple")) { ref_data_sys_apple(b); $ret true; }
+    $if (name_is(name, n, "sys_windows")) { ref_data_functions_windows(b); $ret true; }
+    $if (name_is(name, n, "lang_c")) { ref_data_lang_c(b); $ret true; }
+    $if (name_is(name, n, "lang_llvm")) { ref_data_lang_llvm(b); $ret true; }
+    $if (name_is(name, n, "lang_rust")) { ref_data_lang_rust(b); $ret true; }
+    $if (name_is(name, n, "lang_java")) { ref_data_lang_java(b); $ret true; }
+    $if (name_is(name, n, "thumb")) { ref_data_thumb(b); $ret true; }
+    $if (name_is(name, n, "mips32")) { ref_data_mips32(b); $ret true; }
+    $if (name_is(name, n, "msp430")) { ref_data_msp430(b); $ret true; }
+    $if (name_is(name, n, "avr")) { ref_data_avr(b); $ret true; }
+    $if (name_is(name, n, "m68k")) { ref_data_m68k(b); $ret true; }
+    $if (name_is(name, n, "sparc")) { ref_data_sparc(b); $ret true; }
+    $if (name_is(name, n, "loongarch64")) { ref_data_loongarch64(b); $ret true; }
+    $if (name_is(name, n, "xtensa")) { ref_data_xtensa(b); $ret true; }
+    $if (name_is(name, n, "hexagon")) { ref_data_hexagon(b); $ret true; }
+    $if (name_is(name, n, "wasm32")) { ref_data_wasm32(b); $ret true; }
+    $if (name_is(name, n, "c2000")) { ref_data_c2000(b); $ret true; }
+    $if (name_is(name, n, "sh4")) { ref_data_sh4(b); $ret true; }
+    $if (name_is(name, n, "rx")) { ref_data_rx(b); $ret true; }
+    $if (name_is(name, n, "tricore")) { ref_data_tricore(b); $ret true; }
+    $if (name_is(name, n, "arc")) { ref_data_arc(b); $ret true; }
+    $if (name_is(name, n, "pru")) { ref_data_pru(b); $ret true; }
+    $if (name_is(name, n, "pic24")) { ref_data_pic24(b); $ret true; }
+    $if (name_is(name, n, "maxq")) { ref_data_maxq(b); $ret true; }
+    $if (name_is(name, n, "mcs51")) { ref_data_mcs51(b); $ret true; }
+    $if (name_is(name, n, "stm8")) { ref_data_stm8(b); $ret true; }
+    $if (name_is(name, n, "pic10")) { ref_data_pic10(b); $ret true; }
+    $if (name_is(name, n, "pic16")) { ref_data_pic16(b); $ret true; }
+    $if (name_is(name, n, "pic18")) { ref_data_pic18(b); $ret true; }
+    $if (name_is(name, n, "spirv")) { ref_data_spirv(b); $ret true; }
+    $ret false;
+}
+
+$fn: ref_build_target(ptr dir, ptr name, int64 n) -> int64 {
+    $var: ptr b <- ref_builder_new(65536, 268435456, 4096);
+    $if (b as int64 == 0) { ref_err("tables: no memory for a builder\n"); $ret 1; }
+    $if (!ref_fill(b, name, n)) { ref_err("tables: no rows for the target "); ref_err(name); ref_err("\n"); $ret 1; }
+    $var: ptr lp <- $sys_mmap(8) as ptr;
+    $var: ptr img <- ref_finish(b, lp);
+    $if (img as int64 == 0) { ref_err("tables: "); ref_err(name); ref_err(": "); ref_err(ref_builder_error(b)); ref_err("\n"); $ret 1; }
+    $var: ptr path <- $sys_mmap(4096) as ptr;
+    $var: int64 dl <- str_len(dir);
+    mem_copy(path, dir, dl);
+    store_u8(path + dl, 47);
+    mem_copy(path + dl + 1, name, n);
+    mem_copy(path + dl + 1 + n, ".vref", 6);
+    $if (ref_write_file(path, img, load_i64(lp)) != 0) { ref_err("tables: cannot write "); ref_err(path); ref_err("\n"); $ret 1; }
+    ref_out(path); ref_out(": "); ref_out_num(ref_entry_count(img)); ref_out(" rows, "); ref_out_num(ref_alias_count(img)); ref_out(" aliases, ");
+    ref_out_num(load_i64(lp)); ref_out(" bytes\n");
+    $ret 0;
+}
+
+$fn: ref_build_all(ptr dir) -> int64 {
+    $var: ptr names <- ref_target_names();
+    $var: int64 i <- 0;
+    $var: int64 rc <- 0;
+    $while (load_u8(names + i) != 0) {
+        $var: int64 s <- i;
+        $while (load_u8(names + i) != 0 && load_u8(names + i) != 32) { i <- i + 1; }
+        $if (ref_build_target(dir, names + s, i - s) != 0) { rc <- 1; }
+        $if (load_u8(names + i) == 32) { i <- i + 1; }
+    }
+    $ret rc;
+}
+
+$fn: ref_dump_text(ptr t, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 c <- load_u8(t + i);
+        $if (c == 10) { ref_out("\\n"); } $else $if (c == 9) { ref_out("\\t"); } $else $if (c == 92) { ref_out("\\\\"); } $else { $sys_write(1, t + i, 1); }
+        i <- i + 1;
+    }
+}
+
+$fn: ref_dump(ptr path) -> int64 {
+    $var: ptr mi <- $sys_mmap(16) as ptr;
+    $if (ref_map_file(path, mi, mi + 8) != 1) { ref_err("tables: cannot open "); ref_err(path); ref_err(" as a reference table\n"); $ret 1; }
+    $var: ptr img <- load_i64(mi) as ptr;
+    $var: ptr cur <- $sys_mmap(16) as ptr;
+    $var: ptr vl <- $sys_mmap(8) as ptr;
+    $loop {
+        $var: ptr en <- ref_scan_next(img, cur);
+        $if (en as int64 == 0) { $break; }
+        $sys_write(1, ref_entry_key(en), ref_entry_key_length(en));
+        ref_out("\t");
+        $var: ptr v <- ref_entry_value(img, en, vl);
+        $if (ref_entry_kind(en) == REF_KIND_ALIAS) {
+            ref_out("alias\t"); $sys_write(1, v, load_i64(vl));
+        } $else {
+            ref_out("row\t"); ref_out_num(ref_row_form(v)); ref_out("\t"); ref_out_num(ref_row_operands(v)); ref_out("\t"); ref_out_num(ref_row_flags(v)); ref_out("\t");
+            ref_dump_text(ref_row_text(v), ref_row_text_length(v));
+        }
+        ref_out("\n");
+    }
+    $ret 0;
+}
+
+$fn: ref_get_key(ptr path, ptr key) -> int64 {
+    $var: ptr mi <- $sys_mmap(16) as ptr;
+    $if (ref_map_file(path, mi, mi + 8) != 1) { ref_err("tables: cannot open "); ref_err(path); ref_err(" as a reference table\n"); $ret 1; }
+    $var: ptr vl <- $sys_mmap(8) as ptr;
+    $var: ptr v <- ref_find(load_i64(mi) as ptr, key, str_len(key), vl);
+    $if (load_i64(vl) < 0) { ref_err("tables: the table is damaged\n"); $ret 2; }
+    $if (v as int64 == 0) { ref_err("tables: no such key\n"); $ret 1; }
+    ref_dump_text(ref_row_text(v), ref_row_text_length(v));
+    ref_out("\n");
+    $ret 0;
+}
+
+# argv[1] is the verb "tables" when called from pbc; here the words after it
+$fn: ref_tool(int64 argc, ptr argv) -> int64 {
+    $if (argc >= 3 && name_is(load_i64(argv + 8) as ptr, str_len(load_i64(argv + 8) as ptr), "build")) { $ret ref_build_all(load_i64(argv + 16) as ptr); }
+    $if (argc >= 3 && name_is(load_i64(argv + 8) as ptr, str_len(load_i64(argv + 8) as ptr), "dump")) { $ret ref_dump(load_i64(argv + 16) as ptr); }
+    $if (argc >= 4 && name_is(load_i64(argv + 8) as ptr, str_len(load_i64(argv + 8) as ptr), "get")) { $ret ref_get_key(load_i64(argv + 16) as ptr, load_i64(argv + 24) as ptr); }
+    $if (argc >= 5 && name_is(load_i64(argv + 8) as ptr, str_len(load_i64(argv + 8) as ptr), "fallback")) { $ret ref_fallback_cli(load_i64(argv + 16) as ptr, load_i64(argv + 24) as ptr, load_i64(argv + 32) as ptr); }
+    ref_err("usage: tables build <folder> | tables dump <file> | tables get <file> <key> | tables fallback <folder> <target> <key>\n");
+    $ret 2;
+}
+
+# The row of key in the table of the target called name, made in memory (no file is needed: the rows are in the program). The image is made the first time and kept in
+# the cell that slot points to; the cell serves one target. 0 when the target has no table or the key is not in it (an alias is followed).
+$fn: ref_memory_row(ptr slot, ptr name, ptr key) -> ptr {
+    $if (load_i64(slot) == 0) {
+        $var: ptr b <- ref_builder_new(4096, 4194304, 4096);
+        $if (b as int64 == 0) { $ret 0 as ptr; }
+        $if (!ref_fill(b, name, str_len(name))) { $ret 0 as ptr; }
+        $var: ptr lp <- $sys_mmap(8) as ptr;
+        $var: ptr img <- ref_finish(b, lp);
+        $if (img as int64 == 0) { $ret 0 as ptr; }
+        store_i64(slot, img as int64);
+    }
+    $var: ptr vl <- $sys_mmap(8) as ptr;
+    $var: ptr v <- ref_find(load_i64(slot) as ptr, key, str_len(key), vl);
+    $if (load_i64(vl) < 0) { $ret 0 as ptr; }
+    $ret v;
+}

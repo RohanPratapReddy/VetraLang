@@ -1,0 +1,133 @@
+# [$sync]: [$all]
+$lang: 6;
+# The routines of the layer that makes the intermediate form (the order is in common/routines.vtra). A back end has no say in how many temporaries a function has, because the
+# frame is laid out from that number before it writes anything; this layer makes the temporaries, so the splits that need one are written here: a piece may be a new instruction
+# that reads the results of the pieces before it. A class of instructions that a test forces to have no direct lowering (--refuse-direct) is split here when it has a split, and
+# is otherwise written as it is, for the table step of the back end (or its error) to take.
+
+# true when the instruction class has no direct lowering on this run
+$fn: na_forced(ptr n, int64 cls) -> bool { $ret rt_forced_class(na_m(n), cls); }
+
+# the warning of a split, once for each class
+$fn: na_warn_split(ptr n, int64 cls, bool together) -> void {
+    $var: int64 kind <- RT_KIND_SPLIT;
+    $if (together) { kind <- RT_KIND_SPLIT_TOGETHER; }
+    rt_warn_class(na_m(n), cls, 0, kind, na_target_name(rd(na_m(n), X_TARGET)));
+}
+
+# the class of a floating point comparison
+$fn: na_compare_class(int64 cond) -> int64 {
+    $if (cond == C_NE) { $ret RT_CLASS_COMPARE_NE; }
+    $if (cond == C_LT) { $ret RT_CLASS_COMPARE_LT; }
+    $if (cond == C_LE) { $ret RT_CLASS_COMPARE_LE; }
+    $if (cond == C_GT) { $ret RT_CLASS_COMPARE_GT; }
+    $if (cond == C_GE) { $ret RT_CLASS_COMPARE_GE; }
+    $ret RT_CLASS_COMPARE_EQ;
+}
+
+# d <- (a cond b) on floats of width w, through the order: direct, or split into smaller comparisons when the class has no direct lowering
+#   a > b is b < a, and a >= b is b <= a  (the same instruction with its operands exchanged; a number that is not one makes both false, as it does in the direct form)
+#   a != b is not (a == b)                 (a not a number is unequal to everything, and the equal gives false for it)
+#   a <= b is (a < b) or (a == b)          (the two pieces read the same operands and write different places: independent)
+$fn: na_float_compare_to(ptr n, int64 d, int64 cond, int64 a, int64 b, int64 w) -> void {
+    $var: int64 cls <- na_compare_class(cond);
+    $if (!na_forced(n, cls)) { na_op(n, IR_FLOAT_COMPARE, d, a, b, cond, w); $ret; }
+    $if (cond == C_GT) {
+        na_warn_split(n, cls, false);
+        na_float_compare_to(n, d, C_LT, b, a, w); $ret;
+    }
+    $if (cond == C_GE) {
+        na_warn_split(n, cls, false);
+        na_float_compare_to(n, d, C_LE, b, a, w); $ret;
+    }
+    $if (cond == C_NE) {
+        na_warn_split(n, cls, false);
+        $var: int64 equal <- ir_temp(na_m(n), 0 as ptr);
+        na_float_compare_to(n, equal, C_EQ, a, b, w);
+        na_op(n, IR_BINARY, d, equal, na_constant(n, 1), B_XOR, 8); $ret;
+    }
+    $if (cond == C_LE) {
+        na_warn_split(n, cls, true);
+        $var: int64 less <- ir_temp(na_m(n), 0 as ptr);
+        $var: int64 same <- ir_temp(na_m(n), 0 as ptr);
+        na_float_compare_to(n, less, C_LT, a, b, w);
+        na_float_compare_to(n, same, C_EQ, a, b, w);
+        na_op(n, IR_BINARY, d, less, same, B_OR, 8); $ret;
+    }
+    # equal and less have nothing smaller: the instruction as it is, for the table step of the back end
+    na_op(n, IR_FLOAT_COMPARE, d, a, b, cond, w);
+}
+
+# d <- -a on a float of width w: the sign bit turned over (a float lies in its slot as its bits, a single in the low word)
+$fn: na_float_negate_to(ptr n, int64 d, int64 a, int64 w) -> void {
+    $if (!na_forced(n, RT_CLASS_FLOAT_NEGATE)) { na_op(n, IR_FLOAT_NEGATE, d, a, 0, 0, w); $ret; }
+    na_warn_split(n, RT_CLASS_FLOAT_NEGATE, false);
+    $var: int64 sign <- (0 - 9223372036854775807) - 1;
+    $if (size_of_width(w) == 4) { sign <- 2147483648; }
+    na_op(n, IR_BINARY, d, a, na_constant(n, sign), B_XOR, 8);
+}
+
+# the cell of the lock of the atomic operations, written after the data when an operation used it
+$fn: na_lock_cell(ptr n) -> void {
+    $var: ptr m <- na_m(n);
+    $if (rd(m, X_ROUTINE_LOCK) == 0) { $ret; }
+    out_line(m, "    .data");
+    out_line(m, "    .p2align 3");
+    out_named(m, "", "vx_atomic_lock", ":");
+    out_line(m, "    .zero 8");
+}
+
+# ---- a float turned into an integer, with the check -----------------------------------------------------------------------------------------
+# The check of an overflowing conversion is the language's: a number that is not one, or a value that truncates to something outside the integer, stops the program (the conversion
+# trap). The processors' own conversions saturate instead, so a conversion that is taken from the table (which is the processor's instruction) must not be asked to check: the check
+# is made first, with comparisons, and the conversion after it has a value in range, where saturating and truncating are the same.
+# the bits of the double that holds the integer m (m is at most 2 to the 53 in size)
+$fn: na_double_bits(int64 m) -> int64 {
+    $if (m == 0) { $ret 0; }
+    $var: int64 sign <- 0;
+    $var: int64 v <- m;
+    $if (m < 0) { sign <- (0 - 9223372036854775807) - 1; v <- 0 - m; }
+    $var: int64 top <- 0;
+    $while ((v >&s (top + 1)) != 0) { top <- top + 1; }
+    $var: int64 mantissa <- (v <&s (52 - top)) & 4503599627370495;
+    $ret sign | ((1023 + top) <&s 52) | mantissa;
+}
+$fn: na_convert_split(ptr n) -> bool {
+    $if (na_forced(n, RT_CLASS_CONVERT_CHECKED) || na_forced(n, RT_CLASS_FLOAT_CONVERT)) { $ret true; }
+    # riscv32 has the table only: its rows are the processor's saturating instructions
+    $ret rd(na_m(n), X_TARGET) == TARGET_RISCV32;
+}
+# d <- the float a (width from) as an integer of width to, with the overflow check
+$fn: na_checked_convert(ptr n, int64 d, int64 a, int64 from, int64 to) -> void {
+    $if (!na_convert_split(n)) { na_op(n, IR_FLOAT_CONVERT, d, a, from, 0, to | W_CHECK_OVERFLOW); $ret; }
+    na_warn_split(n, RT_CLASS_CONVERT_CHECKED, false);
+    $var: int64 f64 <- 8 | W_FLOAT;
+    $var: int64 bits <- (to & 255) * 8;
+    $var: bool signed_result <- (to & W_SIGNED) != 0;
+    $var: int64 value <- a;
+    $if (from != f64) { value <- na_value(n, IR_FLOAT_CONVERT, a, from, 0, f64); }
+    $var: int64 ordered <- na_label(n);
+    $var: int64 in_range <- na_label(n);
+    $var: int64 same <- na_float_compare(n, C_EQ, value, value, f64);
+    na_jump_not_zero(n, same, ordered);
+    na_op(n, IR_TRAP, 0, 0, 0, na_trap_kind(8), 0);
+    na_mark(n, ordered);
+    # the exclusive bounds: what lies strictly between them truncates into range
+    $var: int64 below <- 0;
+    $var: int64 above <- na_power_of_two(bits);
+    $if (signed_result) {
+        above <- na_power_of_two(bits - 1);
+        $if (bits < 64) { below <- na_double_bits(0 - 1 - (1 <&s (bits - 1))); }
+        $else { below <- na_power_of_two(63) | ((0 - 9223372036854775807) - 1); }
+    } $else { below <- na_double_bits(0 - 1); }
+    $var: int64 low_limit <- na_constant(n, below);
+    $var: int64 high_limit <- na_constant(n, above);
+    $var: int64 bad_low <- na_float_compare(n, C_LE, value, low_limit, f64);
+    $if (signed_result && bits == 64) { bad_low <- na_float_compare(n, C_LT, value, low_limit, f64); }
+    $var: int64 bad_high <- na_float_compare(n, C_GE, value, high_limit, f64);
+    $var: int64 bad <- na_binary(n, B_OR, bad_low, bad_high, 8);
+    na_jump_zero(n, bad, in_range);
+    na_op(n, IR_TRAP, 0, 0, 0, na_trap_kind(8), 0);
+    na_mark(n, in_range);
+    na_op(n, IR_FLOAT_CONVERT, d, a, from, 0, to);
+}

@@ -1,0 +1,201 @@
+# [$sync]: [$all]
+$lang: 6;
+# SPIR-V (1.3 to 1.6; the Vulkan, OpenCL and compute profiles). A row is the textual form of one instruction as the SPIR-V assembler reads it: "{d} = OpIAdd {T} {a} {b}"
+# has the result id {d} of the type id {T} and the operand ids {a} and {b}; ids are always ids of values of the type the key names. The key "<key>@word" holds the
+# binary form: the opcode and the number of 32 bit words of the instruction (the first word is the number of words in its high 16 bits and the opcode in the low 16).
+# The number of words is counted from the text when the table is built: one for the first word, one for each of the other tokens (the result id, the result type,
+# every operand, a literal), none for "=" and the name of the instruction. SPIR-V has no instruction for one of a pair of
+# opposite comparisons: both are rows. Booleans are of type bool: a comparison gives a bool and "op/bool_to_int" turns it into 1 or 0. Shift counts of a shift
+# that is not smaller than the width of the value are undefined in SPIR-V, so the lowering masks them. The glsl id is the id of the import of "GLSL.std.450".
+# Every row is marked unverified (1024): no SPIR-V assembler or validator is installed where these rows were written. The rows whose opcode and word count were found in
+# the binaries of the SPIR-V back end of LLVM have the flag 16384 as well.
+
+$fn: ref_spv_words(ptr text) -> int64 {
+    $var: int64 n <- 1;
+    $var: int64 i <- 0;
+    $var: int64 in_tok <- 0;
+    $var: int64 start <- 0;
+    $while (1 == 1) {
+        $var: int64 c <- load_u8(text + i);
+        $if (c == 32 || c == 0) {
+            $if (in_tok == 1) {
+                $var: int64 len <- i - start;
+                $var: bool op_name <- len > 2 && load_u8(text + start) == 79 && load_u8(text + start + 1) == 112;
+                $var: bool equals <- len == 1 && load_u8(text + start) == 61;
+                $if (!op_name && !equals) { n <- n + 1; }
+                in_tok <- 0;
+            }
+            $if (c == 0) { $break; }
+        } $else {
+            $if (in_tok == 0) { in_tok <- 1; start <- i; }
+        }
+        i <- i + 1;
+    }
+    $ret n;
+}
+
+$fn: ref_spv_number(ptr b, int64 v) -> ptr {
+    $var: ptr s <- ref_alloc(b, 32);
+    $var: int64 k <- 30;
+    $if (v == 0) { store_u8(s + k, 48); k <- k - 1; }
+    $while (v > 0) { store_u8(s + k, (48 + v % 10) as uint8); v <- v // 10; k <- k - 1; }
+    $ret s + k + 1;
+}
+
+# one instruction: the text row (flags are the unverified flag and what the caller says) and the key "@word" with "<opcode> <words>"
+$fn: ref_row_spirv(ptr b, ptr key, int64 nin, int64 flags, int64 opcode, ptr text) -> void {
+    ref_row_asm(b, key, nin, flags + 1024, text);
+    $var: ptr wk <- ref_alloc(b, str_len(key) + 8);
+    mem_copy(wk, key, str_len(key));
+    mem_copy(wk + str_len(key), "@word", 5);
+    $var: ptr w <- ref_alloc(b, 40);
+    $var: ptr on <- ref_spv_number(b, opcode);
+    $var: int64 ol <- str_len(on);
+    mem_copy(w, on, ol);
+    store_u8(w + ol, 32);
+    $var: ptr wn <- ref_spv_number(b, ref_spv_words(text));
+    mem_copy(w + ol + 1, wn, str_len(wn));
+    ref_row_fact(b, wk, w);
+}
+# a row whose opcode and number of words were found in a SPIR-V binary written by the SPIR-V back end of LLVM (crosscheck_spirv.py); the ids and operands are still unchecked.
+# OpLoad and OpStore may carry the memory access operands: the rows give the shortest form. OpVectorShuffle has one word more than the first two for each component.
+$fn: ref_row_spirv_named(ptr b, ptr key, int64 nin, int64 flags, int64 opcode, ptr text) -> void {
+    ref_row_asm(b, key, nin, flags + 1024 + REF_FLAG_NAME_CONFIRMED, text);
+    $var: ptr wk <- ref_alloc(b, str_len(key) + 8);
+    mem_copy(wk, key, str_len(key));
+    mem_copy(wk + str_len(key), "@word", 5);
+    $var: ptr w <- ref_alloc(b, 40);
+    $var: ptr on <- ref_spv_number(b, opcode);
+    $var: int64 ol <- str_len(on);
+    mem_copy(w, on, ol);
+    store_u8(w + ol, 32);
+    $var: ptr wn <- ref_spv_number(b, ref_spv_words(text));
+    mem_copy(w + ol + 1, wn, str_len(wn));
+    ref_row_fact(b, wk, w);
+}
+
+$fn: ref_data_spirv_scalar(ptr b) -> void {
+    ref_row_spirv_named(b, "op/add/int", 2, 0, 128, "{d} = OpIAdd {T} {a} {b}");
+    ref_row_spirv_named(b, "op/sub/int", 2, 0, 130, "{d} = OpISub {T} {a} {b}");
+    ref_row_spirv_named(b, "op/mul/int", 2, 0, 132, "{d} = OpIMul {T} {a} {b}");
+    ref_row_spirv(b, "op/neg/int", 1, 0, 126, "{d} = OpSNegate {T} {a}");
+    ref_row_spirv_named(b, "op/divs/int", 2, 0, 135, "{d} = OpSDiv {T} {a} {b}");
+    ref_row_spirv_named(b, "op/divu/int", 2, 0, 134, "{d} = OpUDiv {T} {a} {b}");
+    ref_row_spirv_named(b, "op/rems/int", 2, 0, 138, "{d} = OpSRem {T} {a} {b}");
+    ref_row_spirv_named(b, "op/remu/int", 2, 0, 137, "{d} = OpUMod {T} {a} {b}");
+    ref_row_spirv_named(b, "op/and/int", 2, 0, 199, "{d} = OpBitwiseAnd {T} {a} {b}");
+    ref_row_spirv_named(b, "op/or/int", 2, 0, 197, "{d} = OpBitwiseOr {T} {a} {b}");
+    ref_row_spirv_named(b, "op/xor/int", 2, 0, 198, "{d} = OpBitwiseXor {T} {a} {b}");
+    ref_row_spirv(b, "op/not/int", 1, 0, 200, "{d} = OpNot {T} {a}");
+    ref_row_spirv_named(b, "op/shl/int", 2, 0, 196, "{d} = OpShiftLeftLogical {T} {a} {b}");
+    ref_row_spirv_named(b, "op/shru/int", 2, 0, 194, "{d} = OpShiftRightLogical {T} {a} {b}");
+    ref_row_spirv_named(b, "op/shrs/int", 2, 0, 195, "{d} = OpShiftRightArithmetic {T} {a} {b}");
+    ref_row_spirv_named(b, "op/popcount/int", 1, 0, 205, "{d} = OpBitCount {T} {a}");
+    ref_row_spirv_named(b, "op/eq/int", 2, 2, 170, "{d} = OpIEqual {B} {a} {b}");
+    ref_row_spirv_named(b, "op/ne/int", 2, 2, 171, "{d} = OpINotEqual {B} {a} {b}");
+    ref_row_spirv_named(b, "op/lts/int", 2, 2, 177, "{d} = OpSLessThan {B} {a} {b}");
+    ref_row_spirv_named(b, "op/les/int", 2, 2, 179, "{d} = OpSLessThanEqual {B} {a} {b}");
+    ref_row_spirv_named(b, "op/gts/int", 2, 2, 173, "{d} = OpSGreaterThan {B} {a} {b}");
+    ref_row_spirv_named(b, "op/ges/int", 2, 2, 175, "{d} = OpSGreaterThanEqual {B} {a} {b}");
+    ref_row_spirv_named(b, "op/ltu/int", 2, 2, 176, "{d} = OpULessThan {B} {a} {b}");
+    ref_row_spirv_named(b, "op/leu/int", 2, 2, 178, "{d} = OpULessThanEqual {B} {a} {b}");
+    ref_row_spirv_named(b, "op/gtu/int", 2, 2, 172, "{d} = OpUGreaterThan {B} {a} {b}");
+    ref_row_spirv_named(b, "op/geu/int", 2, 2, 174, "{d} = OpUGreaterThanEqual {B} {a} {b}");
+    ref_row_spirv_named(b, "op/bool_to_int", 1, 0, 169, "{d} = OpSelect {T} {a} {one} {zero}");
+    ref_row_spirv_named(b, "op/select", 3, 0, 169, "{d} = OpSelect {T} {a} {b} {c}");
+    ref_row_spirv_named(b, "op/fadd/float", 2, 256, 129, "{d} = OpFAdd {T} {a} {b}");
+    ref_row_spirv_named(b, "op/fsub/float", 2, 256, 131, "{d} = OpFSub {T} {a} {b}");
+    ref_row_spirv_named(b, "op/fmul/float", 2, 256, 133, "{d} = OpFMul {T} {a} {b}");
+    ref_row_spirv_named(b, "op/fdiv/float", 2, 256, 136, "{d} = OpFDiv {T} {a} {b}");
+    ref_row_spirv_named(b, "op/fneg/float", 1, 256, 127, "{d} = OpFNegate {T} {a}");
+    ref_row_spirv_named(b, "op/frem/float", 2, 256, 140, "{d} = OpFRem {T} {a} {b}");
+    ref_row_spirv(b, "op/fsqrt/float", 1, 256, 12, "{d} = OpExtInst {T} {glsl} Sqrt {a}");
+    ref_row_spirv(b, "op/ffma/float", 3, 256, 12, "{d} = OpExtInst {T} {glsl} Fma {a} {b} {c}");
+    ref_row_spirv(b, "op/fabs/float", 1, 256, 12, "{d} = OpExtInst {T} {glsl} FAbs {a}");
+    ref_row_spirv(b, "op/fmin/float", 2, 256, 12, "{d} = OpExtInst {T} {glsl} FMin {a} {b}");
+    ref_row_spirv(b, "op/fmax/float", 2, 256, 12, "{d} = OpExtInst {T} {glsl} FMax {a} {b}");
+    ref_row_spirv_named(b, "op/feq/float", 2, 258, 180, "{d} = OpFOrdEqual {B} {a} {b}");
+    ref_row_spirv_named(b, "op/fne/float", 2, 258, 183, "{d} = OpFUnordNotEqual {B} {a} {b}");
+    ref_row_spirv_named(b, "op/flt/float", 2, 258, 184, "{d} = OpFOrdLessThan {B} {a} {b}");
+    ref_row_spirv_named(b, "op/fle/float", 2, 258, 188, "{d} = OpFOrdLessThanEqual {B} {a} {b}");
+    ref_row_spirv_named(b, "op/fgt/float", 2, 258, 186, "{d} = OpFOrdGreaterThan {B} {a} {b}");
+    ref_row_spirv_named(b, "op/fge/float", 2, 258, 190, "{d} = OpFOrdGreaterThanEqual {B} {a} {b}");
+    ref_row_spirv_named(b, "op/cvt/sint_float", 1, 256, 111, "{d} = OpConvertSToF {T} {a}");
+    ref_row_spirv_named(b, "op/cvt/uint_float", 1, 256, 112, "{d} = OpConvertUToF {T} {a}");
+    ref_row_spirv_named(b, "op/cvt/float_sint", 1, 256, 110, "{d} = OpConvertFToS {T} {a}");
+    ref_row_spirv_named(b, "op/cvt/float_uint", 1, 256, 109, "{d} = OpConvertFToU {T} {a}");
+    ref_row_spirv_named(b, "op/cvt/float_float", 1, 256, 115, "{d} = OpFConvert {T} {a}");
+    ref_row_spirv_named(b, "op/sext/int", 1, 0, 114, "{d} = OpSConvert {T} {a}");
+    ref_row_spirv_named(b, "op/zext/int", 1, 0, 113, "{d} = OpUConvert {T} {a}");
+    ref_row_spirv_named(b, "op/bitcast", 1, 0, 124, "{d} = OpBitcast {T} {a}");
+    ref_row_spirv_named(b, "op/mem/load", 1, 8, 61, "{d} = OpLoad {T} {a}");
+    ref_row_spirv_named(b, "op/mem/store", 2, 8, 62, "OpStore {a} {b}");
+    ref_row_spirv(b, "op/mem/access", 2, 8, 65, "{d} = OpAccessChain {T} {a} {b}");
+    ref_row_spirv_named(b, "op/jmp", 0, 0, 249, "OpBranch {l}");
+    ref_row_spirv_named(b, "op/branch", 3, 2, 250, "OpBranchConditional {a} {l} {l2}");
+    ref_row_spirv_named(b, "op/ret", 0, 0, 253, "OpReturn");
+    ref_row_spirv_named(b, "op/ret_value", 1, 0, 254, "OpReturnValue {a}");
+    ref_row_spirv_named(b, "op/call", 1, 16, 57, "{d} = OpFunctionCall {T} {f} {a}");
+    ref_row_spirv(b, "op/discard", 0, 16, 252, "OpKill");
+    ref_row_spirv_named(b, "op/unreachable", 0, 16, 255, "OpUnreachable");
+}
+
+$fn: ref_data_spirv_vector_and_matrix(ptr b) -> void {
+    ref_row_spirv(b, "op/vec/make", 2, 32, 80, "{d} = OpCompositeConstruct {T} {a} {b}");
+    ref_row_spirv_named(b, "op/vec/extract", 1, 32, 81, "{d} = OpCompositeExtract {T} {a} {i}");
+    ref_row_spirv_named(b, "op/vec/insert", 2, 32, 82, "{d} = OpCompositeInsert {T} {a} {b} {i}");
+    ref_row_spirv(b, "op/vec/shuffle", 2, 32, 79, "{d} = OpVectorShuffle {T} {a} {b} {i} {i2}");
+    ref_row_spirv(b, "op/vec/dot", 2, 32 + 256, 148, "{d} = OpDot {T} {a} {b}");
+    ref_row_spirv(b, "op/vec/times_scalar", 2, 32 + 256, 142, "{d} = OpVectorTimesScalar {T} {a} {b}");
+    ref_row_spirv(b, "op/vec/length", 1, 32 + 256, 12, "{d} = OpExtInst {T} {glsl} Length {a}");
+    ref_row_spirv(b, "op/vec/normalize", 1, 32 + 256, 12, "{d} = OpExtInst {T} {glsl} Normalize {a}");
+    ref_row_spirv(b, "op/vec/cross", 2, 32 + 256, 12, "{d} = OpExtInst {T} {glsl} Cross {a} {b}");
+    ref_row_spirv(b, "op/mat/times_scalar", 2, 128 + 256, 143, "{d} = OpMatrixTimesScalar {T} {a} {b}");
+    ref_row_spirv(b, "op/mat/times_vector", 2, 128 + 256, 145, "{d} = OpMatrixTimesVector {T} {a} {b}");
+    ref_row_spirv(b, "op/mat/vector_times", 2, 128 + 256, 144, "{d} = OpVectorTimesMatrix {T} {a} {b}");
+    ref_row_spirv(b, "op/mat/times_matrix", 2, 128 + 256, 146, "{d} = OpMatrixTimesMatrix {T} {a} {b}");
+    ref_row_spirv(b, "op/mat/outer", 2, 128 + 256, 147, "{d} = OpOuterProduct {T} {a} {b}");
+    ref_row_spirv(b, "op/mat/transpose", 1, 128, 84, "{d} = OpTranspose {T} {a}");
+    ref_row_spirv(b, "op/mat/inverse", 1, 128 + 256, 12, "{d} = OpExtInst {T} {glsl} MatrixInverse {a}");
+    ref_row_spirv(b, "op/mat/coop_load", 3, 128 + 8, 4456, "{d} = OpCooperativeMatrixLoadKHR {T} {a} {b} {c}");
+    ref_row_spirv(b, "op/mat/coop_store", 4, 128 + 8, 4457, "OpCooperativeMatrixStoreKHR {a} {b} {c} {d4}");
+    ref_row_spirv(b, "op/mat/coop_muladd", 3, 128 + 256, 4459, "{d} = OpCooperativeMatrixMulAddKHR {T} {a} {b} {c}");
+    ref_row_fact(b, "op/mat/coop_muladd@note", "needs the capability CooperativeMatrixKHR and the extension SPV_KHR_cooperative_matrix; the shape (rows, columns, use A, B or accumulator, scope Subgroup) is in the cooperative matrix type {T}");
+}
+
+$fn: ref_data_spirv_gpu(ptr b) -> void {
+    ref_row_spirv(b, "op/grad/dx", 1, 32 + 256, 207, "{d} = OpDPdx {T} {a}");
+    ref_row_spirv(b, "op/grad/dy", 1, 32 + 256, 208, "{d} = OpDPdy {T} {a}");
+    ref_row_spirv(b, "op/grad/width", 1, 32 + 256, 209, "{d} = OpFwidth {T} {a}");
+    ref_row_spirv(b, "op/grad/dx/fine", 1, 32 + 256, 210, "{d} = OpDPdxFine {T} {a}");
+    ref_row_spirv(b, "op/grad/dy/fine", 1, 32 + 256, 211, "{d} = OpDPdyFine {T} {a}");
+    ref_row_spirv(b, "op/grad/dx/coarse", 1, 32 + 256, 213, "{d} = OpDPdxCoarse {T} {a}");
+    ref_row_spirv(b, "op/grad/dy/coarse", 1, 32 + 256, 214, "{d} = OpDPdyCoarse {T} {a}");
+    ref_row_spirv(b, "op/sync/barrier", 0, 16, 224, "OpControlBarrier {scope_workgroup} {scope_workgroup} {sem_acquire_release_workgroup}");
+    ref_row_spirv_named(b, "op/sync/fence", 0, 16, 225, "OpMemoryBarrier {scope} {sem}");
+    ref_row_spirv_named(b, "op/mem/atomic/add/int", 2, 8 + 16, 234, "{d} = OpAtomicIAdd {T} {a} {scope} {sem} {b}");
+    ref_row_spirv_named(b, "op/mem/atomic/sub/int", 2, 8 + 16, 235, "{d} = OpAtomicISub {T} {a} {scope} {sem} {b}");
+    ref_row_spirv_named(b, "op/mem/atomic/max/sint", 2, 8 + 16, 238, "{d} = OpAtomicSMax {T} {a} {scope} {sem} {b}");
+    ref_row_spirv_named(b, "op/mem/atomic/min/uint", 2, 8 + 16, 237, "{d} = OpAtomicUMin {T} {a} {scope} {sem} {b}");
+    ref_row_spirv_named(b, "op/mem/atomic/and/int", 2, 8 + 16, 240, "{d} = OpAtomicAnd {T} {a} {scope} {sem} {b}");
+    ref_row_spirv_named(b, "op/mem/atomic/or/int", 2, 8 + 16, 241, "{d} = OpAtomicOr {T} {a} {scope} {sem} {b}");
+    ref_row_spirv_named(b, "op/mem/atomic/xor/int", 2, 8 + 16, 242, "{d} = OpAtomicXor {T} {a} {scope} {sem} {b}");
+    ref_row_spirv_named(b, "op/mem/atomic/exchange", 2, 8 + 16, 229, "{d} = OpAtomicExchange {T} {a} {scope} {sem} {b}");
+    ref_row_spirv(b, "op/mem/atomic/add/float", 2, 8 + 16 + 256, 6035, "{d} = OpAtomicFAddEXT {T} {a} {scope} {sem} {b}");
+    ref_row_spirv(b, "op/xlane/elect", 0, 32, 333, "{d} = OpGroupNonUniformElect {B} {scope_subgroup}");
+    ref_row_spirv(b, "op/xlane/all", 1, 32, 334, "{d} = OpGroupNonUniformAll {B} {scope_subgroup} {a}");
+    ref_row_spirv(b, "op/xlane/any", 1, 32, 335, "{d} = OpGroupNonUniformAny {B} {scope_subgroup} {a}");
+    ref_row_spirv(b, "op/xlane/broadcast_first", 1, 32, 338, "{d} = OpGroupNonUniformBroadcastFirst {T} {scope_subgroup} {a}");
+    ref_row_spirv(b, "op/xlane/ballot", 1, 32, 339, "{d} = OpGroupNonUniformBallot {T4} {scope_subgroup} {a}");
+    ref_row_spirv(b, "op/xlane/shuffle", 2, 32, 345, "{d} = OpGroupNonUniformShuffle {T} {scope_subgroup} {a} {b}");
+    ref_row_spirv(b, "op/xlane/shuffle_xor", 2, 32, 346, "{d} = OpGroupNonUniformShuffleXor {T} {scope_subgroup} {a} {b}");
+    ref_row_spirv(b, "op/xlane/sum/int", 1, 32, 349, "{d} = OpGroupNonUniformIAdd {T} {scope_subgroup} Reduce {a}");
+    ref_row_spirv(b, "op/xlane/sum/float", 1, 32 + 256, 350, "{d} = OpGroupNonUniformFAdd {T} {scope_subgroup} Reduce {a}");
+    ref_row_fact(b, "abi/builtin", "the thread and group ids are Input variables decorated with BuiltIn: GlobalInvocationId, LocalInvocationId, WorkgroupId, NumWorkgroups, SubgroupId, SubgroupLocalInvocationId, SubgroupSize; a compute entry point has the execution model GLCompute (Vulkan) or Kernel (OpenCL) and the execution mode LocalSize");
+}
+
+$fn: ref_data_spirv(ptr b) -> void {
+    ref_data_spirv_scalar(b);
+    ref_data_spirv_vector_and_matrix(b);
+    ref_data_spirv_gpu(b);
+}
