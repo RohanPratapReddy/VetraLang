@@ -52,28 +52,6 @@ $fn: ln_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         $if (a == "-n" || a == "--no-dereference") { no_deref <- true; i <- i + 1; $continue; }
         $if (a == "--relative") { make_rel <- true; i <- i + 1; $continue; }
         $if (a == "--atomic") { atomic <- true; force <- true; no_deref <- true; i <- i + 1; $continue; }
-        # bundled short flags like -sf, -sfn, -fn
-        $if (a.length > 2 && a.starts_with("-") && !a.starts_with("--")) {
-            $var: bool all_ok <- true;
-            $var: uint64 k <- 1;
-            $while (k < a.length) {
-                $var: uint8 ch <- a.byte_at(k);
-                $if (!(ch == 115 || ch == 102 || ch == 110)) { all_ok <- false; $break; }
-                k <- k + 1;
-            }
-            $if (all_ok) {
-                k <- 1;
-                $while (k < a.length) {
-                    $var: uint8 ch <- a.byte_at(k);
-                    $if (ch == 115) { symbolic <- true; hard <- false; }
-                    $elif (ch == 102) { force <- true; }
-                    $elif (ch == 110) { no_deref <- true; }
-                    k <- k + 1;
-                }
-                i <- i + 1;
-                $continue;
-            }
-        }
         $var: int64 got <- global_flag(c, args, &mut i);
         $if (got == 1) { $continue; }
         $if (got == 2) { $ret ST_USAGE; }

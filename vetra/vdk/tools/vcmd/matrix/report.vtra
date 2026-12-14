@@ -205,7 +205,21 @@ $fn: fail(c: &mut Ctx, name: str, message: str) -> int64 {
     $var: uint64 space <- record.find(" ") as uint64;
     $ret h_parse_count(record.slice(space + 1, record.length));
 }
+# a word that is a dash and two or more letters, such as -VK or -rf: single letter flags are never combined; each is a word of its own (-V -K) or has a long form (--name)
+$fn: combined_short_flags(message: str) -> bool {
+    $if (message.length < 3 || message.byte_at(0) != 45 || message.byte_at(1) == 45) { $ret false; }
+    $var: uint64 k <- 1;
+    $while (k < message.length && message.byte_at(k) != 58) {
+        $var: uint8 ch <- message.byte_at(k);
+        $if (!((ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122))) { $ret false; }
+        k <- k + 1;
+    }
+    $ret k >= 3 && k < message.length;
+}
 $fn: bad_flag(c: &mut Ctx, message: str) -> int64 {
+    $if (combined_short_flags(message)) {
+        $ret fail(c, "ERR_CLI_BAD_FLAG", message + " (single letter flags are not combined: write each flag as its own word, -a -b, or use the long forms, --name)");
+    }
     $ret fail(c, "ERR_CLI_BAD_FLAG", message);
 }
 # a word of the command matrix whose work is not built: nothing is done
