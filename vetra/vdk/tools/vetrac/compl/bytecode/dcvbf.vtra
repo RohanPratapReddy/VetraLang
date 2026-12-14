@@ -304,7 +304,14 @@ $fn: vc_verify_cli(ptr cx, int64 argc, ptr argv) -> int64 {
     $ret 1;
 }
 
-$fn: dcv_assemble(ptr cx, ptr secs, int64 hflags, int64 req, ptr lenp) -> ptr {
+# The module of the sections secs. major is the one of the module the sections came from: 3 writes the container of tables (the identity hashes
+# are then at 128 and 160), anything else the one of version 2 (at 32 and 64)
+$fn: dcv_assemble(ptr cx, ptr secs, int64 hflags, int64 req, ptr lenp, int64 major) -> ptr {
+    $if (major == 3) {
+        $if (container_unified_write(cx, secs, req, hflags) != 0) { $ret 0 as ptr; }
+        store_i64(lenp, rd(cx, B_FLEN));
+        $ret rd(cx, B_FILE) as ptr;
+    }
     container_hashes(cx, 2, hflags, req, 0, secs);
     $var: int64 n <- rd(secs, 0);
     $var: ptr tbl <- bw_new(cx, 1024);
@@ -354,9 +361,13 @@ $fn: dcv_strip_cli(ptr cx, int64 argc, ptr argv) -> int64 {
     $var: int64 req <- get_le(data + 16, 4) & ~FEAT_DCV;
     # the header flag for debug data follows the non-core sections that remain
     $var: ptr lp <- arena_alloc(cx, 16);
-    $var: ptr f <- dcv_assemble(cx, ns, hflags, req, lp);
+    $var: int64 major <- get_le(data + 8, 2);
+    $var: int64 hash_at <- 32;
+    $if (major == 3) { hash_at <- 128; }
+    $var: ptr f <- dcv_assemble(cx, ns, hflags, req, lp, major);
+    $if (f as int64 == 0) { $ret dcv_fail(cx, "the plain projection could not be written (ERR_DCV_STRIP_REFUSED)"); }
     # the result must have the plain core hash the manifest promised
-    $if (!mem_eq(f + 32, rd(st, 72) as ptr, 32)) { $ret dcv_fail(cx, "the projection differs from plain_core_hash (ERR_DCV_STRIP_REFUSED)"); }
+    $if (!mem_eq(f + hash_at, rd(st, 72) as ptr, 32)) { $ret dcv_fail(cx, "the projection differs from plain_core_hash (ERR_DCV_STRIP_REFUSED)"); }
     $if (!write_file(cx, outp, f, load_i64(lp))) { out_str(2, "compl: cannot write the output\n"); $ret 1; }
     out_str(1, "stripped\n");
     $ret 0;

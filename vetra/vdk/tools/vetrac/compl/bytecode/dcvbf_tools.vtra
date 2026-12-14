@@ -113,8 +113,12 @@ $fn: dcv_rewrap_cli(ptr cx, int64 argc, ptr argv) -> int64 {
         i <- i + 1;
     }
     $var: ptr lp2 <- arena_alloc(cx, 16);
-    $var: ptr f <- dcv_assemble(cx, ns, get_le(data + 14, 2), get_le(data + 16, 4), lp2);
-    $if (!mem_eq(f + 32, data + 32, 32)) { $ret dcv_fail(cx, "the core hash changed (ERR_DCV_CORE_MISMATCH)"); }
+    $var: int64 major <- get_le(data + 8, 2);
+    $var: int64 hash_at <- 32;
+    $if (major == 3) { hash_at <- 128; }
+    $var: ptr f <- dcv_assemble(cx, ns, get_le(data + 14, 2), get_le(data + 16, 4), lp2, major);
+    $if (f as int64 == 0) { $ret dcv_fail(cx, "the module could not be written again"); }
+    $if (!mem_eq(f + hash_at, data + hash_at, 32)) { $ret dcv_fail(cx, "the core hash changed (ERR_DCV_CORE_MISMATCH)"); }
     $var: ptr st2 <- arena_alloc(cx, ST_SIZE);
     $if (dcv_load(cx, f, load_i64(lp2), st2) != 0) { $ret 1; }
     $var: ptr xa <- arena_alloc(cx, 32);
