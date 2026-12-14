@@ -1,0 +1,87 @@
+# the special values of the scalar math library (IEEE 754 and C99 Annex F): not a number, the zeros, the infinities, the edges of each domain, and the results that are exact
+# the program returns 0, or the number of the first case that fails
+$import: ../../../../vetra/std/math/scalar;
+$fn: same(float64 got, float64 want) -> bool { $ret bitcast<uint64>(got) == bitcast<uint64>(want); }
+$fn: nan(float64 got) -> bool { $ret got != got; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: float64 inf <- infinity();
+    $var: float64 nothing <- quiet_not_a_number();
+    $var: float64 pi <- 3.141592653589793;
+    $var: float64 half_pi <- 1.5707963267948966;
+    $var: float64 neg_zero <- -0.0;
+    $var: uint64 smallest_bits <- 1;
+    $var: float64 smallest <- bitcast<float64>(smallest_bits);
+    # exp family
+    $if (!nan(exp(nothing))) { $ret 1; }
+    $if (!same(exp(inf), inf)) { $ret 2; }
+    $if (!same(exp(0.0 - inf), 0.0)) { $ret 3; }
+    $if (!same(exp(0.0), 1.0) || !same(exp(neg_zero), 1.0)) { $ret 4; }
+    $if (!same(exp(710.0), inf) || !same(exp(-746.0), 0.0)) { $ret 5; }
+    $if (!same(exp(1.0e-300), 1.0)) { $ret 6; }
+    $if (!same(exp_base_two(10.0), 1024.0) || !same(exp_base_two(-1.0), 0.5) || !same(exp_base_two(0.0), 1.0)) { $ret 7; }
+    $if (!same(exp_base_two(1024.0), inf) || !same(exp_base_two(-1075.0), 0.0) || !same(exp_base_two(-1074.0), smallest)) { $ret 8; }
+    $if (!same(exp_base_ten(2.0), 100.0) || !same(exp_base_ten(3.0), 1000.0) || !same(exp_base_ten(0.0), 1.0) || !same(exp_base_ten(-1.0), 0.1)) { $ret 9; }
+    $if (!same(exp_base_ten(309.0), inf) || !same(exp_base_ten(0.0 - inf), 0.0) || !nan(exp_base_ten(nothing))) { $ret 10; }
+    $if (!same(exp_minus_one(0.0 - inf), -1.0) || !same(exp_minus_one(inf), inf) || !same(exp_minus_one(neg_zero), neg_zero) || !same(exp_minus_one(0.0), 0.0)) { $ret 11; }
+    $if (!same(exp_minus_one(1.0e-20), 1.0e-20) || !nan(exp_minus_one(nothing))) { $ret 12; }
+    # log family
+    $if (!same(log(1.0), 0.0) || !same(log(0.0), 0.0 - inf) || !same(log(neg_zero), 0.0 - inf)) { $ret 13; }
+    $if (!nan(log(-1.0)) || !same(log(inf), inf) || !nan(log(nothing)) || !nan(log(0.0 - inf))) { $ret 14; }
+    $if (!same(log_base_two(8.0), 3.0) || !same(log_base_two(1024.0), 10.0) || !same(log_base_two(0.5), -1.0) || !same(log_base_two(1.0), 0.0)) { $ret 15; }
+    $if (!same(log_base_ten(1000.0), 3.0) || !same(log_base_ten(10.0), 1.0) || !same(log_base_ten(1.0), 0.0) || !same(log_base_ten(100000.0), 5.0)) { $ret 16; }
+    $if (!same(log_base_two(smallest), -1074.0) || !same(log_base_two(0.0), 0.0 - inf) || !nan(log_base_ten(-2.0))) { $ret 17; }
+    $if (!same(log_one_plus(-1.0), 0.0 - inf) || !nan(log_one_plus(-2.0)) || !same(log_one_plus(0.0), 0.0) || !same(log_one_plus(neg_zero), neg_zero)) { $ret 18; }
+    $if (!same(log_one_plus(inf), inf) || !same(log_one_plus(1.0e-30), 1.0e-30)) { $ret 19; }
+    # trigonometric
+    $if (!same(sin(0.0), 0.0) || !same(sin(neg_zero), neg_zero) || !nan(sin(inf)) || !nan(sin(nothing)) || !nan(sin(0.0 - inf))) { $ret 20; }
+    $if (!same(cos(0.0), 1.0) || !same(cos(neg_zero), 1.0) || !nan(cos(inf)) || !nan(cos(nothing))) { $ret 21; }
+    $if (!same(tan(0.0), 0.0) || !same(tan(neg_zero), neg_zero) || !nan(tan(inf))) { $ret 22; }
+    $if (!same(sin(-0.7), 0.0 - sin(0.7)) || !same(cos(-0.7), cos(0.7)) || !same(tan(-3.0), 0.0 - tan(3.0))) { $ret 23; }
+    $if (!same(sin(smallest), smallest) || !same(cos(smallest), 1.0)) { $ret 24; }
+    $if (!same(sin(half_pi), 1.0) || !same(cos(pi), -1.0) || !same(sin(1.0e-10), 1.0e-10)) { $ret 25; }
+    # inverse trigonometric
+    $if (!same(atan(inf), half_pi) || !same(atan(0.0 - inf), 0.0 - half_pi) || !same(atan(neg_zero), neg_zero) || !nan(atan(nothing))) { $ret 26; }
+    $if (!same(atan(1.0), 0.7853981633974483) || !same(atan(1.0e-300), 1.0e-300)) { $ret 27; }
+    $if (!same(atan2(0.0, 1.0), 0.0) || !same(atan2(neg_zero, 1.0), neg_zero) || !same(atan2(0.0, -1.0), pi) || !same(atan2(neg_zero, -1.0), 0.0 - pi)) { $ret 28; }
+    $if (!same(atan2(1.0, 0.0), half_pi) || !same(atan2(-1.0, 0.0), 0.0 - half_pi) || !same(atan2(0.0, 0.0), 0.0) || !same(atan2(0.0, neg_zero), pi)) { $ret 29; }
+    $if (!same(atan2(inf, inf), 0.7853981633974483) || !same(atan2(inf, 0.0 - inf), 2.356194490192345) || !same(atan2(1.0, inf), 0.0) || !same(atan2(1.0, 0.0 - inf), pi) || !same(atan2(inf, 1.0), half_pi)) { $ret 30; }
+    $if (!nan(atan2(nothing, 1.0)) || !nan(atan2(1.0, nothing)) || !same(atan2(1.0e300, 1.0e-300), half_pi) || !same(atan2(1.0e-300, 1.0e300), 0.0)) { $ret 31; }
+    $if (!nan(asin(1.5)) || !nan(asin(-1.5)) || !nan(asin(nothing)) || !same(asin(1.0), half_pi) || !same(asin(-1.0), 0.0 - half_pi) || !same(asin(neg_zero), neg_zero)) { $ret 32; }
+    $if (!nan(acos(1.5)) || !nan(acos(nothing)) || !same(acos(1.0), 0.0) || !same(acos(-1.0), pi) || !same(acos(0.0), half_pi)) { $ret 33; }
+    # hyperbolic
+    $if (!same(sinh(0.0), 0.0) || !same(sinh(neg_zero), neg_zero) || !same(sinh(inf), inf) || !same(sinh(0.0 - inf), 0.0 - inf) || !same(sinh(1000.0), inf) || !same(sinh(-1000.0), 0.0 - inf) || !nan(sinh(nothing))) { $ret 34; }
+    $if (!same(cosh(0.0), 1.0) || !same(cosh(neg_zero), 1.0) || !same(cosh(inf), inf) || !same(cosh(0.0 - inf), inf) || !same(cosh(1000.0), inf) || !nan(cosh(nothing))) { $ret 35; }
+    $if (!same(tanh(0.0), 0.0) || !same(tanh(neg_zero), neg_zero) || !same(tanh(inf), 1.0) || !same(tanh(0.0 - inf), -1.0) || !same(tanh(30.0), 1.0) || !nan(tanh(nothing))) { $ret 36; }
+    $if (!same(asinh(0.0), 0.0) || !same(asinh(neg_zero), neg_zero) || !same(asinh(inf), inf) || !same(asinh(0.0 - inf), 0.0 - inf) || !nan(asinh(nothing))) { $ret 37; }
+    $if (!nan(acosh(0.5)) || !same(acosh(1.0), 0.0) || !same(acosh(inf), inf) || !nan(acosh(nothing)) || !nan(acosh(-2.0))) { $ret 38; }
+    $if (!same(atanh(1.0), inf) || !same(atanh(-1.0), 0.0 - inf) || !nan(atanh(2.0)) || !same(atanh(0.0), 0.0) || !same(atanh(neg_zero), neg_zero) || !nan(atanh(nothing))) { $ret 39; }
+    $if (!same(sinh(1.0e-20), 1.0e-20) || !same(tanh(1.0e-20), 1.0e-20) || !same(asinh(1.0e-20), 1.0e-20) || !same(atanh(1.0e-20), 1.0e-20)) { $ret 40; }
+    # power
+    $if (!same(pow(nothing, 0.0), 1.0) || !same(pow(1.0, nothing), 1.0) || !same(pow(0.0, 0.0), 1.0) || !same(pow(inf, 0.0), 1.0) || !same(pow(-2.0, 0.0), 1.0)) { $ret 41; }
+    $if (!nan(pow(nothing, 2.0)) || !nan(pow(2.0, nothing)) || !same(pow(-1.0, inf), 1.0) || !same(pow(-1.0, 0.0 - inf), 1.0)) { $ret 42; }
+    $if (!same(pow(0.0, -3.0), inf) || !same(pow(neg_zero, -3.0), 0.0 - inf) || !same(pow(0.0, -2.0), inf) || !same(pow(neg_zero, -2.0), inf) || !same(pow(0.0, -0.5), inf)) { $ret 43; }
+    $if (!same(pow(0.0, 3.0), 0.0) || !same(pow(neg_zero, 3.0), neg_zero) || !same(pow(neg_zero, 2.0), 0.0) || !same(pow(neg_zero, 0.5), 0.0)) { $ret 44; }
+    $if (!nan(pow(-8.0, 0.3333333333333333)) || !same(pow(-2.0, 3.0), -8.0) || !same(pow(-2.0, 2.0), 4.0) || !same(pow(-2.0, -3.0), -0.125)) { $ret 45; }
+    $if (!same(pow(0.0 - inf, 3.0), 0.0 - inf) || !same(pow(0.0 - inf, 2.0), inf) || !same(pow(0.0 - inf, -3.0), neg_zero) || !same(pow(0.0 - inf, -2.0), 0.0) || !same(pow(inf, -1.0), 0.0) || !same(pow(inf, 1.0), inf)) { $ret 46; }
+    $if (!same(pow(0.5, inf), 0.0) || !same(pow(2.0, inf), inf) || !same(pow(2.0, 0.0 - inf), 0.0) || !same(pow(0.5, 0.0 - inf), inf)) { $ret 47; }
+    $if (!same(pow(10.0, 2.0), 100.0) || !same(pow(2.0, 10.0), 1024.0) || !same(pow(2.0, -1074.0), smallest) || !same(pow(2.0, 0.5), 1.4142135623730951) || !same(pow(9.0, 0.5), 3.0)) { $ret 48; }
+    $if (!same(pow(10.0, 308.0), 1.0e308) || !same(pow(10.0, 309.0), inf) || !same(pow(1.5, 1.0e300), inf) || !same(pow(0.5, 1.0e300), 0.0) || !same(pow(1.0000000000000002, 1.0e300), inf)) { $ret 49; }
+    # large arguments of the trigonometric functions
+    $if (!same(sin(1.7976931348623157e308), 0.004961954789184062) || !same(cos(1.7976931348623157e308), -0.9999876894265599)) { $ret 50; }
+    $if (!same(sin(524288.0), sin(524287.99999999994) + (sin(524288.0) - sin(524287.99999999994)))) { $ret 51; }
+    $if (!same(sin(-1.0e22), 0.0 - sin(1.0e22)) || !same(sin(1.0e22), -0.8522008497671888)) { $ret 52; }
+    # integer parts, remainders, scaling
+    $if (!same(trunc(-2.7), -2.0) || !same(trunc(-0.3), neg_zero) || !same(floor(-2.1), -3.0) || !same(ceil(-2.9), -2.0) || !same(ceil(2.1), 3.0) || !same(floor(2.9), 2.0)) { $ret 53; }
+    $if (!same(round(2.5), 3.0) || !same(round(-2.5), -3.0) || !same(round(0.49999999999999994), 0.0) || !same(round_half_even(2.5), 2.0) || !same(round_half_even(3.5), 4.0) || !same(round_half_even(-0.5), neg_zero)) { $ret 54; }
+    $if (!same(fmod(5.5, 2.0), 1.5) || !same(fmod(-5.5, 2.0), -1.5) || !same(fmod(5.5, -2.0), 1.5) || !nan(fmod(1.0, 0.0)) || !nan(fmod(inf, 2.0)) || !same(fmod(3.0, inf), 3.0)) { $ret 55; }
+    $if (!same(remainder(5.0, 2.0), 1.0) || !same(remainder(7.0, 2.0), -1.0) || !same(remainder(5.5, 2.0), -0.5) || !same(remainder(-5.0, 2.0), -1.0) || !nan(remainder(1.0, 0.0))) { $ret 56; }
+    $var: int64 exponent <- 0;
+    $if (!same(frexp(8.0, &mut exponent), 0.5) || exponent != 4) { $ret 57; }
+    $if (!same(frexp(smallest, &mut exponent), 0.5) || exponent != -1073) { $ret 58; }
+    $if (!same(ldexp(1.0, 1024), inf) || !same(ldexp(1.0, -1074), smallest) || !same(ldexp(1.0, -1075), 0.0) || !same(ldexp(0.75, -1074), smallest) || !same(ldexp(0.25, -1074), 0.0) || !same(ldexp(1.5, -1074), smallest + smallest) || !same(ldexp(3.0, 4), 48.0)) { $ret 59; }
+    $if (!same(hypot(3.0, 4.0), 5.0) || !same(hypot(1.0e200, 1.0e200), 1.4142135623730951e200) || !same(hypot(inf, nothing), inf) || !nan(hypot(nothing, 1.0)) || !same(hypot(0.0, -2.0), 2.0)) { $ret 60; }
+    $if (integer_abs(-7) != 7 || floor_divide(-7, 2) != -4 || floor_divide(7, 2) != 3 || floor_modulo(-7, 2) != 1 || floor_modulo(7, -2) != -1 || floor_modulo(6, 3) != 0) { $ret 61; }
+    # float32
+    $if (exp_single(1.0) != 2.7182817 || log_single(2.0) != 0.6931472 || sin_single(1.0) != 0.84147096 || pow_single(2.0, 10.0) != 1024.0 || atan2_single(1.0, 1.0) != 0.7853982) { $ret 62; }
+    $ret 0;
+}

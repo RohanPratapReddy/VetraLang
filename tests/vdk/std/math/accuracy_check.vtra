@@ -27,6 +27,17 @@ $fn: apply(int64 id, float64 x, float64 y) -> float64 {
     $if (id == 19) { $ret atanh(x); }
     $if (id == 20) { $ret atan2(x, y); }
     $if (id == 21) { $ret pow(x, y); }
+    $if (id == 22) { $ret sin(x); }
+    $if (id == 23) { $ret cos(x); }
+    $if (id == 24) { $ret tan(x); }
+    $if (id == 25) { $ret fmod(x, y); }
+    $if (id == 26) { $ret remainder(x, y); }
+    $if (id == 27) { $ret hypot(x, y); }
+    $if (id == 28) { $ret ldexp(x, round_to_integer(y)); }
+    $if (id == 29) { $ret trunc(x); }
+    $if (id == 30) { $ret floor(x); }
+    $if (id == 31) { $ret ceil(x); }
+    $if (id == 32) { $ret round(x); }
     $ret 0.0;
 }
 # the kind of sweep of function number id (0: uniform in lo..hi; 1: positive, 2^t times a mantissa, t in lo..hi; 2: the same with either sign; 3: close to the point lo)
@@ -47,12 +58,16 @@ $fn: sweep(int64 id, &mut float64 lo, &mut float64 hi, &mut int64 kind) -> void 
     $if (id == 18) { *lo <- 1.0; *hi <- 1000000.0; }
     $if (id == 20) { *lo <- -20.0; *hi <- 20.0; *kind <- 2; }
     $if (id == 21) { *lo <- -40.0; *hi <- 40.0; *kind <- 1; }
+    $if (id >= 22 && id <= 24) { *lo <- 19.0; *hi <- 1023.0; *kind <- 2; }
+    $if (id >= 25 && id <= 27) { *lo <- -1070.0; *hi <- 1020.0; *kind <- 2; }
+    $if (id == 28) { *lo <- -1070.0; *hi <- 1020.0; *kind <- 2; }
+    $if (id >= 29) { *lo <- -40.0; *hi <- 40.0; *kind <- 0; }
 }
 $fn: main(int64 argc, ptr argv) -> int64 {
     $var: uint64 state <- 4242424242;
     $var: Arr[uint64:4] record;
     $var: int64 id <- 0;
-    $while (id < 22) {
+    $while (id < 33) {
         $var: float64 lo <- 0.0;
         $var: float64 hi <- 0.0;
         $var: int64 kind <- 0;
@@ -85,6 +100,17 @@ $fn: main(int64 argc, ptr argv) -> int64 {
                 $if (mode == 2 && id == 18) { x <- 1.0 + v * 0.0001; }
             }
             $var: float64 y <- 0.0;
+            $if (id >= 25 && id <= 27) {
+                # a second operand of its own range, positive or negative
+                state <- next(state);
+                $var: float64 w <- unit(state);
+                $var: int64 t2 <- ((-1070.0 + 2090.0 * unit(state)) as int64);
+                $if (id == 25 || id == 26) { t2 <- (0 - 60) + (i % 7) * 10; }
+                $if (id == 27) { t2 <- exponent_of(x) + ((state >&s 40) % 9) as int64 - 4; }
+                y <- (1.0 + w) * power_of_two(t2);
+                $if ((i % 2) == 1) { y <- 0.0 - y; }
+            }
+            $if (id == 28) { y <- (((state >&s 20) % 200) as int64 - 100) as float64; }
             $if (id == 20 || id == 21) {
                 state <- next(state);
                 y <- -40.0 + 80.0 * unit(state);

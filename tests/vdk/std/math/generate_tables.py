@@ -45,6 +45,25 @@ atan_pairs = [dd_of(ref.atan_(D(j) / ATAN_N)) if j else (0.0, 0.0) for j in rang
 table('ATAN_TABLE_HIGH', [p[0] for p in atan_pairs], 'atan(j/32), high part')
 table('ATAN_TABLE_LOW', [p[1] for p in atan_pairs], 'atan(j/32), low part')
 table('ATAN_COEFFICIENT', [(-1) ** n / (2 * n + 1) for n in range(1, 12)], 'atan: -1/3, 1/5, -1/7, ... for u^3, u^5, ...')
+def pi_digits(digits=600):
+    # Machin: pi = 16 atan(1/5) - 4 atan(1/239), with integers
+    scale = 10 ** digits
+    def arctan_inverse(n):
+        total = term = scale // n; k = 1; n2 = n * n
+        while term:
+            term //= n2; k += 2
+            total += (-term // k) if (k // 2) % 2 else term // k
+        return total
+    return D(16 * arctan_inverse(5) - 4 * arctan_inverse(239)) / D(scale)
+from decimal import getcontext
+getcontext().prec = 700
+WORDS = 24
+whole = int((D(2) / pi_digits()) * (D(2) ** (64 * WORDS)))
+out.append('# 2/pi as %d words of 64 bits, the most significant first (the fraction 2/pi = 0.w0 w1 w2 ...), for the reduction of a large argument' % WORDS)
+out.append('$const: $arr[uint64, %d] TWO_OVER_PI <- [' % WORDS)
+for i in range(0, WORDS, 2):
+    out.append('    ' + ', '.join('0x%016X' % ((whole >> (64 * (WORDS - 1 - w))) & (2 ** 64 - 1)) for w in (i, i + 1)) + (',' if i + 2 < WORDS else ''))
+out.append('];')
 header = '''# [$sync]: [$all]
 $lang: 6;
 # The constants of the scalar math library. Every value is the bit pattern of a double (a table of a pair holds the high parts in one table and the low parts in another), so that

@@ -7,8 +7,132 @@ $import: ./constants;
 # Argument reduction for the trigonometric functions: x = quadrant * pi/2 + remainder, with the remainder a pair of about 2^-100 relative accuracy.
 $struct: Reduced { int64 quadrant; DoubleDouble remainder; }
 
-# |x| < 2^19: k = nearest integer to 2x/pi; five parts of pi/2 of 33 bits each, so that k times a part is exact
+# the product of two words of 64 bits as two words
+$struct: Product { uint64 high; uint64 low; }
+$fn: product_of(uint64 a, uint64 b) -> Product {
+    $var: uint64 a_low <- a & 0xFFFFFFFF;
+    $var: uint64 a_high <- a >&s 32;
+    $var: uint64 b_low <- b & 0xFFFFFFFF;
+    $var: uint64 b_high <- b >&s 32;
+    $var: uint64 ll <- a_low *% b_low;
+    $var: uint64 lh <- a_low *% b_high;
+    $var: uint64 hl <- a_high *% b_low;
+    $var: uint64 hh <- a_high *% b_high;
+    $var: uint64 middle <- (ll >&s 32) +% (lh & 0xFFFFFFFF) +% (hl & 0xFFFFFFFF);
+    $ret Product { high: hh +% (lh >&s 32) +% (hl >&s 32) +% (middle >&s 32), low: (middle <&s 32) | (ll & 0xFFFFFFFF) };
+}
+# bits lo .. lo + count - 1 (count <= 64) of the number of eight words w (w[0] the least significant); the bits below the number (lo < 0) and above it are zero
+$fn: bit_field(&mut Arr[uint64:8] w, int64 lo, int64 count) -> uint64 {
+    $var: uint64 mask <- 0xFFFFFFFFFFFFFFFF;
+    $if (count < 64) { mask <- low_mask(count); }
+    $if (lo < 0) {
+        $if (0 - lo >= 64) { $ret 0; }
+        $ret (word_at(w, 0) <&s (0 - lo)) & mask;
+    }
+    $var: int64 index <- lo / 64;
+    $var: int64 shift <- lo % 64;
+    $var: uint64 v <- word_at(w, index) >&s shift;
+    $if (shift != 0) { v <- v | (word_at(w, index + 1) <&s (64 - shift)); }
+    $ret v & mask;
+}
+# the n lowest bits set (0 < n < 64)
+$fn: low_mask(int64 n) -> uint64 {
+    $var: uint64 one <- 1;
+    $ret (one <&s n) - 1;
+}
+$fn: word_at(&mut Arr[uint64:8] w, int64 index) -> uint64 {
+    $if (index < 0 || index >= 8) { $ret 0; }
+    $ret w[index];
+}
+# |x| >= 2^19: x = m 2^e with m of 53 bits; the product of m and the words of 2/pi that matter (those from bit position e - 2 on, since the bits of 2/pi above them multiply
+# to a multiple of 4 and drop out) gives the quadrant and the fraction exactly, and the fraction times pi/2 is the remainder
+$fn: reduce_large(float64 x) -> Reduced {
+    $var: uint64 b <- bits_of(abs(x));
+    $var: int64 e <- (((b >&s 52) & 0x7FF) as int64) - 1075;
+    $var: uint64 m <- (b & 0x000FFFFFFFFFFFFF) | 0x0010000000000000;
+    $var: int64 first <- 0;
+    $if (e > 2) { first <- (e - 2) / 64; }
+    $var: Arr[uint64:8] r;
+    $var: int64 i <- 0;
+    $while (i < 8) { r[i] <- 0; i <- i + 1; }
+    $var: int64 k <- 0;
+    $while (k < 6) {
+        $var: Product p <- product_of(m, TWO_OVER_PI[first + 5 - k]);
+        $var: uint64 s <- r[k] +% p.low;
+        $var: uint64 carry <- 0;
+        $if (s < p.low) { carry <- 1; }
+        r[k] <- s;
+        $var: uint64 t <- r[k + 1] +% p.high;
+        $var: uint64 carry_next <- 0;
+        $if (t < p.high) { carry_next <- 1; }
+        $var: uint64 t2 <- t +% carry;
+        $if (t2 < t) { carry_next <- carry_next + 1; }
+        r[k + 1] <- t2;
+        $var: uint64 u <- r[k + 2] +% carry_next;
+        r[k + 2] <- u;
+        k <- k + 1;
+    }
+    # the binary point lies L bits above the bottom of the eight words
+    $var: int64 point <- 64 * (first + 6) - e;
+    $var: int64 quadrant <- (bit_field(&mut r, point, 2)) as int64;
+    # the fraction: the bits below the point
+    $var: Arr[uint64:8] f;
+    i <- 0;
+    $while (i < 8) {
+        $var: int64 lo <- 64 * i;
+        $if (lo + 64 <= point) { f[i] <- r[i]; }
+        $elif (lo >= point) { f[i] <- 0; }
+        $else { f[i] <- r[i] & low_mask(point - lo); }
+        i <- i + 1;
+    }
+    $var: bool negative <- false;
+    $if (bit_field(&mut f, point - 1, 1) == 1) {
+        # the fraction is above one half: take 1 - fraction and the next quadrant
+        quadrant <- (quadrant + 1) & 3;
+        negative <- true;
+        $var: uint64 carry_in <- 1;
+        i <- 0;
+        $while (i < 8) {
+            $var: uint64 inverted <- f[i] ^ 0xFFFFFFFFFFFFFFFF;
+            $var: uint64 sum <- inverted +% carry_in;
+            carry_in <- 0;
+            $if (sum < inverted) { carry_in <- 1; }
+            f[i] <- sum;
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < 8) {
+            $var: int64 lo <- 64 * i;
+            $if (lo >= point) { f[i] <- 0; }
+            $elif (lo + 64 > point) { f[i] <- f[i] & low_mask(point - lo); }
+            i <- i + 1;
+        }
+    }
+    # the position of the leading bit of the fraction
+    $var: int64 top <- 511;
+    $while (top >= 0 && bit_field(&mut f, top, 1) == 0) { top <- top - 1; }
+    $if (top < 0) { $ret Reduced { quadrant: 0, remainder: wide_of(0.0, 0.0) }; }
+    $var: float64 a <- bit_field(&mut f, top - 52, 53) as float64;
+    $var: float64 c <- bit_field(&mut f, top - 105, 53) as float64;
+    $var: float64 d <- bit_field(&mut f, top - 158, 53) as float64;
+    $var: float64 x1 <- scale_by_power(a, top - 52 - point);
+    $var: float64 x2 <- scale_by_power(c, top - 105 - point);
+    $var: float64 x3 <- scale_by_power(d, top - 158 - point);
+    $var: DoubleDouble fraction <- wide_add_double(exact_sum(x1, x2), x3);
+    $var: DoubleDouble remainder <- wide_mul(fraction, half_pi_pair());
+    $if (negative) { remainder <- wide_neg(remainder); }
+    $if (x < 0.0) {
+        quadrant <- (0 - quadrant) & 3;
+        remainder <- wide_neg(remainder);
+    }
+    $ret Reduced { quadrant: quadrant, remainder: remainder };
+}
 $fn: reduce_argument(float64 x) -> Reduced {
+    $if (abs(x) >= 524288.0) { $ret reduce_large(x); }
+    $ret reduce_small(x);
+}
+# |x| < 2^19: k = nearest integer to 2x/pi; five parts of pi/2 of 33 bits each, so that k times a part is exact
+$fn: reduce_small(float64 x) -> Reduced {
     $var: int64 k <- round_to_integer(x * half_pi_part(5));
     $if (k == 0) { $ret Reduced { quadrant: 0, remainder: wide_of(x, 0.0) }; }
     $var: float64 kd <- k as float64;
