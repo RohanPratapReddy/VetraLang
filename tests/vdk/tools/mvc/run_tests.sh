@@ -77,8 +77,8 @@ if command -v clang >/dev/null 2>&1; then
         flags=$(header flags "$src")
         case $flags in *--float=scalar*) units= ;; *) units=-mgeneral-regs-only ;; esac
         if ! clang $units -O1 -ffp-contract=off -ffreestanding -fno-pic -fno-stack-protector -w -c "$HERE/run/fixtures/$name.c" -o "$W/$name.c.o"; then bad "$name: clang failed"; continue; fi
-        if ! make_program "$src" "$W/$name.cmp" "$flags" "$W/$name.c.o" 2>"$W/$name.err"; then bad "$name does not build: $(head -3 "$W/$name.err")"; continue; fi
-        if "$W/$name.cmp" >"$W/$name.got"; then ok; else bad "$name: $(head -5 "$W/$name.got")"; fi
+        if ! make_program "$src" "$W/${name}_cmp" "$flags" "$W/$name.c.o" 2>"$W/$name.err"; then bad "$name does not build: $(head -3 "$W/$name.err")"; continue; fi
+        if "$W/${name}_cmp" >"$W/$name.got"; then ok; else bad "$name: $(head -5 "$W/$name.got")"; fi
     done
 else
     echo "SKIP comparisons: no clang"

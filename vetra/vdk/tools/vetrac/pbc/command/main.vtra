@@ -28,7 +28,30 @@ $fn: pbc_notes(ptr cx) -> void {
 # the name that shared code puts before a diagnostic
 $fn: tool_label_text(ptr cx) -> ptr { $ret "pbc"; }
 $fn: lib_label_text(ptr cx) -> ptr { $ret "pbc"; }
+# the inputs of pbc are containers (.vbf, .dcvbf) and sources (.vtra): the names of their files follow the rules for file names (name_rules.vtra). The folders above a
+# file are the caller's, so only the file name is checked. 0 when every input is allowed
+$fn: pbc_input_names(int64 argc, ptr argv) -> int64 {
+    $var: int64 i <- 1;
+    $while (i < argc) {
+        $var: ptr a <- load_i64(argv + i * 8) as ptr;
+        $var: int64 n <- str_len(a);
+        $var: bool input <- (n > 4 && mem_eq(a + n - 4, ".vbf", 4)) || (n > 6 && mem_eq(a + n - 6, ".dcvbf", 6)) || (n > 5 && mem_eq(a + n - 5, ".vtra", 5));
+        $if (input && load_u8(a) != 45) {
+            $var: int64 base <- n;
+            $while (base > 0 && load_u8(a + base - 1) != 47) { base <- base - 1; }
+            $var: int64 r <- nr_file_name(a + base, n - base);
+            $if (r != NR_OK) {
+                out_str(2, "pbc: error[E11116]: a file, package or directory name holds only a-z A-Z 0-9 _ -, does not start with a digit, and does not start or end with exactly two underscores unless it is a registered package ("); out_str(2, a + base); out_str(2, ": "); out_str(2, nr_text(r)); out_str(2, ")\n");
+                $ret 2;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}
 $fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 names_rc <- pbc_input_names(argc, argv);
+    $if (names_rc != 0) { $ret names_rc; }
     # the verbs that lower other languages into a container and that make assembly, objects and programs from a container written by mvc; they run before the
     # arena of the compiler is reserved, because building a program starts other processes
     $if (argc > 1) { $var: int64 verb_rc <- pbc_verb(argc, argv); $if (verb_rc >= 0) { $ret verb_rc; } }

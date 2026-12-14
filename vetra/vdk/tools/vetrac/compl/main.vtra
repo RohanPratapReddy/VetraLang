@@ -198,6 +198,16 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr tp <- prelude_path();
     $if (rd(cx, C_PRELUDE_PATH) != 0) { tp <- rd(cx, C_PRELUDE_PATH) as ptr; }
     trust_root_set(cx, tp);
+    # the name of the input file follows the rules for file names (name_rules.vtra); the folders above it are the caller's
+    $var: ptr in_path <- rd(cx, C_IN_PATH) as ptr;
+    $var: int64 in_len <- str_len(in_path);
+    $var: int64 in_base <- in_len;
+    $while (in_base > 0 && load_u8(in_path + in_base - 1) != 47) { in_base <- in_base - 1; }
+    $var: int64 in_rule <- nr_file_name(in_path + in_base, in_len - in_base);
+    $if (in_rule != NR_OK) {
+        out_str(2, "compl: error[E"); out_dec(cx, 2, E_FILE_NAME); out_str(2, "]: "); out_str(2, diag_text(E_FILE_NAME)); out_str(2, " ("); out_str(2, in_path + in_base); out_str(2, ": "); out_str(2, nr_text(in_rule)); out_str(2, ")\n");
+        $ret 2;
+    }
     $var: int64 root <- mod_load(cx, rd(cx, C_IN_PATH) as ptr);
     $if (root < 0) {
         $var: int64 rerr <- rd(cx, C_TMP_ERR);

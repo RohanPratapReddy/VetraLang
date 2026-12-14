@@ -1,0 +1,135 @@
+# [$sync]: [$all]
+# compl, mvc and pbc: the rules for the names of identifiers (variables, containers, objects) and of files, package folders and directories, the same in every
+# tool (docs/conventions/vetra_variable_naming_rules.md). A rule check never changes a name: it returns 0 for a name that is allowed and a code for the
+# first rule that the name breaks (the NR_ constants), and the caller reports it with nr_text.
+#   identifier: only $ _ a-z A-Z 0-9; a $ stands once at the start, once at the end or at both ends and nowhere else; no digit first; exactly two underscores at
+#               the start or at the end make a name that is reserved for the compiler (it must be a registered name: nr_kernel_known)
+#   file, package or directory: only a-z A-Z 0-9 _ -; no digit first; exactly two underscores at the start or at the end make a name reserved for the system
+#               (a registered package: nr_package_known)
+$const: int64 NR_OK <- 0;
+$const: int64 NR_EMPTY <- 1;
+$const: int64 NR_CHARACTER <- 2;
+$const: int64 NR_DOLLAR <- 3;
+$const: int64 NR_DIGIT_FIRST <- 4;
+$const: int64 NR_RESERVED <- 5;
+
+$fn: nr_is_letter(int64 c) -> bool { $ret (c >= 97 && c <= 122) || (c >= 65 && c <= 90); }
+$fn: nr_is_digit(int64 c) -> bool { $ret c >= 48 && c <= 57; }
+# the registered names of the compiler: the closed registry of the engine, the kernels that the compiler itself knows, and the symbols of the platform that the library
+# declares by their own names (the stack limit of the linker script, the signal calls of the operating system)
+$fn: nr_kernel_names() -> ptr { $ret "__addr_ref_table__\n__addr_trans_table__\n__ag_ckpt__\n__ag_clip__\n__ag_mode__\n__agce_ckpt_cow_vmem__\n__agce_interrupt_gate__\n__agce_lcel_jit__\n__agce_pregel_bsp__\n__agce_rag_hnsw_rrf__\n__agce_stream_mux__\n__agce_swarm_router__\n__agce_tool_sandbox__\n__agg_get__\n__agg_put__\n__atomic_cas128__\n__atomic_cas128_old__\n__atomic_fence__\n__atomic_load128__\n__atomic_store128__\n__autograd_dni__\n__autograd_ff__\n__autograd_jit__\n__autograd_jit_kernel_table__\n__autograd_preg_slot_map__\n__bitcast_f64__\n__bitcast_i64__\n__boot__\n__cachee_disk_shards__\n__cachee_dist_wire__\n__cachee_evict_policy__\n__cachee_l1_memo_arena__\n__cachee_rope_guard__\n__cachee_state_offload_dma__\n__cachee_state_paged_vram__\n__cachee_state_quant_mode__\n__comp_gates__\n__comp_ir_lowering_flags__\n__comp_isa__\n__comp_opt__\n__comp_pass_schedule__\n__comp_passes__\n__comp_target_isa_vector_extension_override__\n__dbe_bpool__\n__dbe_idx__\n__dbe_jit__\n__dbe_jit_plan_cache__\n__dbe_mvcc__\n__dbe_uow__\n__dbe_vmem_tier_layout__\n__dbe_wal__\n__dbg_dwarf__\n__dbg_ttd__\n__dbg_watch__\n__dep_delta__\n__dispatch_kernel__\n__dsae_dp_arena__\n__dsae_graph_csr__\n__dsae_hash_seed__\n__dsae_simd_isa__\n__dsae_slab_pool__\n__dsae_sort_net__\n__dsae_vmem_tier_layout__\n__dsae_work_steal_pool__\n__engine_id__\n__engine_version__\n__errtext_cell__\n__exc_chain_swap__\n__exec_sched__\n__exec_steal__\n__exit_cell__\n__fabs32__\n__fabs64__\n__fsqrt64__\n__gpu_atomic_add_f32__\n__gpu_atomic_add_f64__\n__gpu_ballot__\n__gpu_barrier__\n__gpu_bdim_x__\n__gpu_bdim_y__\n__gpu_bdim_z__\n__gpu_bid_x__\n__gpu_bid_y__\n__gpu_bid_z__\n__gpu_cp_async_16__\n__gpu_ex2_f32__\n__gpu_fma_f32__\n__gpu_fma_f64__\n__gpu_gdim_x__\n__gpu_gdim_y__\n__gpu_gdim_z__\n__gpu_lane_id__\n__gpu_membar_cta__\n__gpu_membar_gl__\n__gpu_mma_f32_16x8x16__\n__gpu_rsqrt_f32__\n__gpu_shared_ptr__\n__gpu_shfl_down_f32__\n__gpu_shfl_down_f64__\n__gpu_shfl_xor_f32__\n__gpu_tid_x__\n__gpu_tid_y__\n__gpu_tid_z__\n__gpu_warp_size__\n__hardware_targets__\n__hash_value__\n__hw_pu_map__\n__init_engine__\n__maoe_actor_handoff__\n__maoe_codeact_sandbox__\n__maoe_graph_pregel__\n__maoe_hybrid_skeleton__\n__maoe_interleaved_think__\n__maoe_rewoo_dag_wave__\n__memory_tiers__\n__mk_arch__\n__mk_artifact_dir__\n__mk_cache__\n__mk_cross_target_toolchain_matrix_map__\n__mk_default_target__\n__mk_ecc__\n__mk_hash__\n__mk_jobs__\n__mk_phase0_pass_env__\n__mk_prof__\n__mk_shell_sandbox__\n__mk_strict__\n__mk_vmem__\n__mk_vmem_build_tier_policy_descriptor__\n__nete_dom__\n__nete_h2__\n__nete_io__\n__nete_jit__\n__nete_jit_parser_table__\n__nete_slab__\n__nete_tls__\n__nete_vmem_ring_map__\n__par_dep__\n__pause__\n__pipeline__\n__rdtsc__\n__sched_yield__\n__shutdown_engine__\n__stackpointer__\n__sys_clock_ns__\n__sys_nanosleep__\n__task_cell__\n__tc_ring_topology_table__\n__tc_rings__\n__vctrl__\n__vetragot__\n__vm_icache__\n__vm_osr_map__\n__vm_tierup__\n__vmem_addr_partition_map__\n__vmem_addrs__\n__vmem_dfrag__\n__vmem_numa__\n__vmem_slabs__\n__vmem_tier5_nvme_direct_io_partition_table__\n__vmem_tiers__\n__runtime_stack_limit\n__sigaction_siginfo\n__sigaction_sigtramp\n__sigaltstack14\n"; }
+# the registered packages of the system (the folders of the priority kernels)
+$fn: nr_package_names() -> ptr { $ret "__agce__\n__autograd__\n__boot__\n__cachee__\n__comp__\n__dbe__\n__dbg__\n__dsae__\n__exec__\n__hw__\n__maoe__\n__mesh__\n__mk__\n__nete__\n__pipeline__\n__tc__\n__vctrl__\n__vetragot__\n__vm__\n__vmmu__\n"; }
+# is the name one line of the list (lines end in a line break)?
+$fn: nr_listed(ptr list, ptr p, int64 n) -> bool {
+    $var: int64 i <- 0;
+    $while (load_u8(list + i) != 0) {
+        $var: int64 e <- i;
+        $while (load_u8(list + e) != 10) { e <- e + 1; }
+        $if (e - i == n && mem_eq(list + i, p, n)) { $ret true; }
+        i <- e + 1;
+    }
+    $ret false;
+}
+$fn: nr_kernel_known(ptr p, int64 n) -> bool { $ret nr_listed(nr_kernel_names(), p, n); }
+$fn: nr_package_known(ptr p, int64 n) -> bool { $ret nr_listed(nr_package_names(), p, n); }
+# the number of underscores at the start of the name (after one $) and at its end (before one $), and whether anything else is in the name
+$fn: nr_lead_underscores(ptr p, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $if (n > 0 && load_u8(p) == 36) { i <- 1; }
+    $var: int64 k <- 0;
+    $while (i + k < n && load_u8(p + i + k) == 95) { k <- k + 1; }
+    $ret k;
+}
+$fn: nr_trail_underscores(ptr p, int64 n) -> int64 {
+    $var: int64 e <- n;
+    $if (n > 0 && load_u8(p + n - 1) == 36) { e <- n - 1; }
+    $var: int64 k <- 0;
+    $while (e - k > 0 && load_u8(p + e - k - 1) == 95) { k <- k + 1; }
+    $ret k;
+}
+$fn: nr_only_underscores(ptr p, int64 n) -> bool {
+    $var: int64 i <- 0;
+    $while (i < n) { $if (load_u8(p + i) != 95 && load_u8(p + i) != 36) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# is the name of the reserved form: exactly two underscores at the start, at the end, or at both ends?
+$fn: nr_reserved_form(ptr p, int64 n) -> bool {
+    $if (nr_only_underscores(p, n)) { $ret false; }
+    $ret nr_lead_underscores(p, n) == 2 || nr_trail_underscores(p, n) == 2;
+}
+# an identifier: 0, or the rule that it breaks. A name of the reserved form gives NR_RESERVED: the caller asks nr_kernel_known (and its own tables) whether it is registered.
+$fn: nr_identifier(ptr p, int64 n) -> int64 {
+    $if (n <= 0) { $ret NR_EMPTY; }
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 c <- load_u8(p + i);
+        $if (!(nr_is_letter(c) || nr_is_digit(c) || c == 95 || c == 36)) { $ret NR_CHARACTER; }
+        $if (c == 36 && i != 0 && i != n - 1) { $ret NR_DOLLAR; }
+        i <- i + 1;
+    }
+    $if (n == 1 && load_u8(p) == 36) { $ret NR_DOLLAR; }
+    $if (nr_is_digit(load_u8(p))) { $ret NR_DIGIT_FIRST; }
+    $if (nr_reserved_form(p, n)) { $ret NR_RESERVED; }
+    $ret NR_OK;
+}
+# one file, package or directory name (without an extension)
+$fn: nr_component(ptr p, int64 n) -> int64 {
+    $if (n <= 0) { $ret NR_EMPTY; }
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 c <- load_u8(p + i);
+        $if (!(nr_is_letter(c) || nr_is_digit(c) || c == 95 || c == 45)) { $ret NR_CHARACTER; }
+        i <- i + 1;
+    }
+    $if (nr_is_digit(load_u8(p))) { $ret NR_DIGIT_FIRST; }
+    $if (nr_reserved_form(p, n) && !nr_package_known(p, n)) { $ret NR_RESERVED; }
+    $ret NR_OK;
+}
+# the last dot of a file name that is not its first character (the start of the extension), or -1
+$fn: nr_extension_at(ptr p, int64 n) -> int64 {
+    $var: int64 i <- n - 1;
+    $while (i > 0) { $if (load_u8(p + i) == 46) { $ret i; } i <- i - 1; }
+    $ret 0 - 1;
+}
+# a file name: the name before the last dot is a component, and the extension holds the characters of one
+$fn: nr_file_name(ptr p, int64 n) -> int64 {
+    $var: int64 d <- nr_extension_at(p, n);
+    $if (d < 0) { $ret nr_component(p, n); }
+    $var: int64 r <- nr_component(p, d);
+    $if (r != NR_OK) { $ret r; }
+    $var: int64 i <- d + 1;
+    $if (i >= n) { $ret NR_EMPTY; }
+    $while (i < n) {
+        $var: int64 c <- load_u8(p + i);
+        $if (!(nr_is_letter(c) || nr_is_digit(c) || c == 95 || c == 45)) { $ret NR_CHARACTER; }
+        i <- i + 1;
+    }
+    $ret NR_OK;
+}
+# a path as written (an import or the name of a source): every folder name and the file name. "." and ".." and empty parts (a leading or a doubled /) are not names.
+# at gives the start of the first name that breaks a rule, and the result is its rule
+$fn: nr_path(ptr p, int64 n, ptr at, ptr len) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 e <- i;
+        $while (e < n && load_u8(p + e) != 47) { e <- e + 1; }
+        $var: int64 w <- e - i;
+        $var: bool dots <- (w == 1 && load_u8(p + i) == 46) || (w == 2 && load_u8(p + i) == 46 && load_u8(p + i + 1) == 46);
+        $if (w > 0 && !dots) {
+            $var: int64 r <- 0;
+            $if (e >= n) { r <- nr_file_name(p + i, w); } $else { r <- nr_component(p + i, w); }
+            $if (r != NR_OK) { wr(at, 0, i); wr(len, 0, w); $ret r; }
+        }
+        i <- e + 1;
+    }
+    $ret NR_OK;
+}
+$fn: nr_text(int64 code) -> ptr {
+    $if (code == NR_EMPTY) { $ret "a name cannot be empty"; }
+    $if (code == NR_CHARACTER) { $ret "a character outside the allowed set"; }
+    $if (code == NR_DOLLAR) { $ret "a $ may stand once at the start, once at the end, or at both ends of a name, and nowhere else"; }
+    $if (code == NR_DIGIT_FIRST) { $ret "a name does not start with a digit"; }
+    $if (code == NR_RESERVED) { $ret "exactly two underscores at the start or the end of a name are reserved for the system, and this name is not registered"; }
+    $ret "";
+}

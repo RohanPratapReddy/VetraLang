@@ -89,6 +89,16 @@ $fn: lex_mark(ptr cx, ptr lx, int64 off) -> ptr {
     $ret t;
 }
 $fn: lex_fail(ptr cx, ptr lx, int64 off, ptr name, ptr detail) -> void { fail(cx, lex_mark(cx, lx, off), name, detail); }
+# the naming rules for identifiers (pbc/shared/base/name_rules.vtra), checked where a name is read: a $ stands only at the start or the end of a name, a name does not
+# start with a digit, and a name with exactly two underscores at its start or its end is reserved and must be registered
+$fn: name_rules_lex(ptr cx, ptr lx, ptr s, int64 p, int64 q) -> void {
+    $if (byte_at(s, q) == 36) { lex_fail(cx, lx, p, "bad_name", "a $ stands once at the start of a name, once at its end, or at both ends, and nowhere else"); $ret; }
+    $var: int64 r <- nr_identifier(s + p, q - p);
+    $if (r == NR_OK) { $ret; }
+    $if (r == NR_RESERVED && nr_kernel_known(s + p, q - p)) { $ret; }
+    lex_fail(cx, lx, p, "bad_name", nr_text(r));
+}
+
 
 # one escape after a backslash at position p; the value is returned and the new position stored in the lexer
 $fn: lex_escape(ptr cx, ptr lx, ptr s, int64 p) -> int64 {
@@ -428,6 +438,7 @@ $fn: lex_file(ptr cx, ptr file) -> ptr {
             $if (c == 36 && byte_at(s, p + 1) == 64) { q <- p + 2; }
             $var: int64 kind <- T_IDENT;
             $if (c == 36) { kind <- T_WORD; }
+            $if (kind == T_IDENT) { name_rules_lex(cx, lx, s, p, q); }
             $var: int64 sym <- sym_intern(cx, s + p, q - p);
             lex_add(lx, kind, p, q - p, sym, 0);
             wr(lx, LX_POS, q);

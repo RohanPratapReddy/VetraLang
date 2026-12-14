@@ -158,6 +158,12 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (ends_with(w, ".o") || ends_with(w, ".a")) { command_error("error[moved_to_pbc]: mvc links nothing; objects are joined by pbc", w); }
         $else {
             $if (rd(cf, CF_INPUT) != 0) { command_error("one source file is built at a time (others are named with $import)", w); }
+            # the name of the source file follows the rules for file names (pbc/shared/base/name_rules.vtra); the folders above it are the caller's
+            $var: int64 wn <- str_len(w);
+            $var: int64 wb <- wn;
+            $while (wb > 0 && load_u8(w + wb - 1) != 47) { wb <- wb - 1; }
+            $var: int64 file_rule <- nr_file_name(w + wb, wn - wb);
+            $if (file_rule != NR_OK) { command_error(nr_text(file_rule), w + wb); }
             wrp(cf, CF_INPUT, w);
         }
     }

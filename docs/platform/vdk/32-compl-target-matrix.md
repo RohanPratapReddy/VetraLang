@@ -134,7 +134,7 @@ for x86-64; thread creation. A `compl` that runs on ARM64 still targets x86-64 u
 
 ## 6. ARM64 Linux seed v0.0.0 as written
 
-`vetra/vdk/tools/vetrac/seed/v0.0.0/aarch64/LINUX/`. **Written, never run.** The assembler seed (`seed.s` with `lexer.inc`, `tables.inc`,
+`vetra/vdk/tools/vetrac/seed/v_0_0_0/aarch64/LINUX/`. **Written, never run.** The assembler seed (`seed.s` with `lexer.inc`, `tables.inc`,
 `decl.inc`, `stmt.inc`, `expr.inc`) follows the x86-64 seed function by function, in A64: the same language, a single pass that emits code,
 a static ELF image. It was assembled on the x86-64 host with `llvm-mc-21` without errors or undefined symbols, and the instruction words it
 emits were decoded one by one with the same tool. It has not been linked or executed.
@@ -149,7 +149,7 @@ emits were decoded one by one with the same tool. It has not been linked or exec
 
 ## 6a. ARM64 Linux seeds v0.0.1 and v0.0.2 as written
 
-`seed/v0.0.1/aarch64/LINUX/` and `seed/v0.0.2/aarch64/LINUX/`. **No ARM64 program of either has been executed.** Neither folder holds a copy
+`seed/v_0_0_1/aarch64/LINUX/` and `seed/v_0_0_2/aarch64/LINUX/`. **No ARM64 program of either has been executed.** Neither folder holds a copy
 of a front end: `assemble.sh` joins the one source from the x86-64 stage and the ARM64 parts, and `build.sh` (which stops on any host that is
 not ARM64 Linux) runs the chain from the assembler seed to the fixpoint.
 
@@ -166,7 +166,7 @@ page stop at `brk` (the x86-64 stage does not check); `--cpu` is not read; the l
 
 ## 6b. RISC-V 64 Linux seeds v0.0.1 and v0.0.2 as written
 
-`seed/v0.0.1/riscv64/LINUX/` and `seed/v0.0.2/riscv64/LINUX/`, made and checked as section 6a describes for ARM64 (RV64I with M and A, no
+`seed/v_0_0_1/riscv64/LINUX/` and `seed/v_0_0_2/riscv64/LINUX/`, made and checked as section 6a describes for ARM64 (RV64I with M and A, no
 compressed forms, ELF machine 243): both compile with the earlier stages, their cross builds on x86-64 wrote RISC-V images for the smoke
 programs and their own sources, `llvm-objdump-21` decodes the code without unknown words, and stream replay gives the same bytes. **No RISC-V
 program of either has been executed.** A zero divisor and the signed quotient that does not fit stop at `ebreak`. The two `build.sh` chains
@@ -174,7 +174,7 @@ start from the assembler seed of section 6c, or from a first stage given as thei
 
 ## 6c. RISC-V 64 Linux seed v0.0.0 as written
 
-`seed/v0.0.0/riscv64/LINUX/` (2026-12-05). **Written, never linked, never run.** `seed.s` with `lexer.inc`, `tables.inc`, `decl.inc`,
+`seed/v_0_0_0/riscv64/LINUX/` (2026-12-05). **Written, never linked, never run.** `seed.s` with `lexer.inc`, `tables.inc`, `decl.inc`,
 `stmt.inc` and `expr.inc` follows the ARM64 seed function by function in RV64I with M, without compressed forms. It was assembled with
 `llvm-mc-21` without errors or undefined symbols, and the instruction words it emits were decoded with `llvm-objdump-21`; the host has no
 RISC-V linker. Differences from the ARM64 seed: a call is `auipc` and `jalr`; a jump inside a function is one `jal` and is refused beyond one
@@ -432,13 +432,13 @@ byte-identical to the compiler built before this change.
 
 ## 20. x86-64 FreeBSD, NetBSD, and OpenBSD seed chains (`v0.0.0`, `v0.0.1`, `v0.0.2`) as written
 
-`vetra/vdk/tools/vetrac/seed/v0.0.{0,1,2}/x86_64/{FREEBSD,NETBSD,OPENBSD}/` (2026-12-06). **Bytes only — untested: assembled and headers/notes/disassembly read on Linux; nothing run on BSD.**
+`vetra/vdk/tools/vetrac/seed/v_0_0_{0,1,2}/x86_64/{FREEBSD,NETBSD,OPENBSD}/` (2026-12-06). **Bytes only — untested: assembled and headers/notes/disassembly read on Linux; nothing run on BSD.**
 
 | OS | Directories | Image & Notes | Entry & Syscalls |
 | :--- | :--- | :--- | :--- |
-| FreeBSD | `seed/v0.0.{0,1,2}/x86_64/FREEBSD/` | static ELF64 with `EI_OSABI = 9` (`ELFOSABI_FREEBSD`), `PT_NOTE` (`"FreeBSD\0"`, `NT_FREEBSD_ABI_TAG`, version `1400000`), `e_entry = 0x4000C8` | `argc`/`argv` from `rdi`, 16-byte aligned stack; FreeBSD syscalls `exit(1)`, `read(3)`, `write(4)`, `open(5)` (with inline Linux->BSD open-flag translation), `close(6)`, `fchmod(124)`, `mmap(477)` (`MAP_PRIVATE\|MAP_ANON = 0x1002`), carry-flag check (`jnc +3; neg rax`) |
-| NetBSD | `seed/v0.0.{0,1,2}/x86_64/NETBSD/` | static ELF64 with `PT_NOTE` (`"NetBSD\0"`, version `1000000000`), `e_entry = 0x4000C8` | `argc`/`argv` from `struct ps_strings` in `rbx`, 16-byte aligned stack; NetBSD syscalls `exit(1)`, `read(3)`, `write(4)`, `open(5)` (with Linux->BSD open-flag translation), `close(6)`, `fchmod(124)`, `mmap(197)` (7th arg offset on stack via `sub rsp, 16; mov [rsp+8], r9` and `lea rsp, [rsp+16]` preserving CF), carry-flag check (`jnc +3; neg rax`) |
-| OpenBSD | `seed/v0.0.{0,1,2}/x86_64/OPENBSD/` | static ELF64 with `PT_NOTE` (`"OpenBSD\0"`), `PT_OPENBSD_NOBTCFI`, `PT_OPENBSD_SYSCALLS` pin table, `PT_GNU_STACK`, separate page-aligned `PF_R` (non-executable, >= 16 bytes) `.rodata` `PT_LOAD` segment, `e_entry = 0x4001A8` | `argc`/`argv` from `rsp`, 16-byte aligned stack; OpenBSD syscalls `exit(1)`, `read(3)`, `write(4)`, `open(5)` (with Linux->BSD open-flag translation), `close(6)`, `fchmod(124)`, `mmap(49)` (`0x1002`), carry-flag check (`jnc +3; neg rax`); every emitted `syscall` instruction is recorded in `PT_OPENBSD_SYSCALLS` (up to 2 entries per syscall number) |
+| FreeBSD | `seed/v_0_0_{0,1,2}/x86_64/FREEBSD/` | static ELF64 with `EI_OSABI = 9` (`ELFOSABI_FREEBSD`), `PT_NOTE` (`"FreeBSD\0"`, `NT_FREEBSD_ABI_TAG`, version `1400000`), `e_entry = 0x4000C8` | `argc`/`argv` from `rdi`, 16-byte aligned stack; FreeBSD syscalls `exit(1)`, `read(3)`, `write(4)`, `open(5)` (with inline Linux->BSD open-flag translation), `close(6)`, `fchmod(124)`, `mmap(477)` (`MAP_PRIVATE\|MAP_ANON = 0x1002`), carry-flag check (`jnc +3; neg rax`) |
+| NetBSD | `seed/v_0_0_{0,1,2}/x86_64/NETBSD/` | static ELF64 with `PT_NOTE` (`"NetBSD\0"`, version `1000000000`), `e_entry = 0x4000C8` | `argc`/`argv` from `struct ps_strings` in `rbx`, 16-byte aligned stack; NetBSD syscalls `exit(1)`, `read(3)`, `write(4)`, `open(5)` (with Linux->BSD open-flag translation), `close(6)`, `fchmod(124)`, `mmap(197)` (7th arg offset on stack via `sub rsp, 16; mov [rsp+8], r9` and `lea rsp, [rsp+16]` preserving CF), carry-flag check (`jnc +3; neg rax`) |
+| OpenBSD | `seed/v_0_0_{0,1,2}/x86_64/OPENBSD/` | static ELF64 with `PT_NOTE` (`"OpenBSD\0"`), `PT_OPENBSD_NOBTCFI`, `PT_OPENBSD_SYSCALLS` pin table, `PT_GNU_STACK`, separate page-aligned `PF_R` (non-executable, >= 16 bytes) `.rodata` `PT_LOAD` segment, `e_entry = 0x4001A8` | `argc`/`argv` from `rsp`, 16-byte aligned stack; OpenBSD syscalls `exit(1)`, `read(3)`, `write(4)`, `open(5)` (with Linux->BSD open-flag translation), `close(6)`, `fchmod(124)`, `mmap(49)` (`0x1002`), carry-flag check (`jnc +3; neg rax`); every emitted `syscall` instruction is recorded in `PT_OPENBSD_SYSCALLS` (up to 2 entries per syscall number) |
 
 Static verification on Linux (2026-12-06; no BSD binary executed):
 - `v0.0.0` `seed.s` for FreeBSD, NetBSD, and OpenBSD assembled with `as --64` and linked with `ld` with zero errors; headers, identity notes, `.openbsd.syscalls`, and disassembly verified with `llvm-readelf-21 -h -l -n -S` and `llvm-objdump-21 -d` (0 bad/unknown instructions).
@@ -447,11 +447,11 @@ Static verification on Linux (2026-12-06; no BSD binary executed):
 
 ## 23. macOS (`x86_64` and `aarch64` / Apple Silicon) seed stages (`v0.0.1`, `v0.0.2`) as written
 
-`vetra/vdk/tools/vetrac/seed/v0.0.{1,2}/{x86_64,aarch64}/MACOS/` (2026-12-06). **Bytes only — untested: cross-emitted on Linux and Mach-O headers, load commands, bind tables, ad-hoc SHA-256 code-signature page hashes, and disassembly verified with `llvm-objdump-21` and Python `hashlib.sha256`; nothing run on macOS.**
+`vetra/vdk/tools/vetrac/seed/v_0_0_{1,2}/{x86_64,aarch64}/MACOS/` (2026-12-06). **Bytes only — untested: cross-emitted on Linux and Mach-O headers, load commands, bind tables, ad-hoc SHA-256 code-signature page hashes, and disassembly verified with `llvm-objdump-21` and Python `hashlib.sha256`; nothing run on macOS.**
 
 | Piece | Written |
 | :--- | :--- |
-| directories & assembly | `seed/v0.0.1/x86_64/MACOS/` (`parts/macos_os.vtra`, `parts/shared_emit.vtra`, `assemble.sh`, `build.sh`), `seed/v0.0.2/x86_64/MACOS/` (`parts/macos_os.vtra`, `assemble.sh`, `vetrac2.vtra`, `build.sh`), `seed/v0.0.1/aarch64/MACOS/` (`parts/macos_os.vtra`, `assemble.sh`, `build.sh`), and `seed/v0.0.2/aarch64/MACOS/` (`parts/macos_os.vtra`, `assemble.sh`, `vetrac2.vtra`, `build.sh`); each joins the shared front end / A64 emitter with macOS OS/Mach-O PIE overrides |
+| directories & assembly | `seed/v_0_0_1/x86_64/MACOS/` (`parts/macos_os.vtra`, `parts/shared_emit.vtra`, `assemble.sh`, `build.sh`), `seed/v_0_0_2/x86_64/MACOS/` (`parts/macos_os.vtra`, `assemble.sh`, `vetrac2.vtra`, `build.sh`), `seed/v_0_0_1/aarch64/MACOS/` (`parts/macos_os.vtra`, `assemble.sh`, `build.sh`), and `seed/v_0_0_2/aarch64/MACOS/` (`parts/macos_os.vtra`, `assemble.sh`, `vetrac2.vtra`, `build.sh`); each joins the shared front end / A64 emitter with macOS OS/Mach-O PIE overrides |
 | Mach-O 64-bit PIE image | `MH_MAGIC_64` (`0xFEEDFACF`), `CPU_TYPE_X86_64` (`0x01000007`) / `CPU_TYPE_ARM64` (`0x0100000C`), `MH_EXECUTE`, `MH_NOUNDEFS \| MH_DYLDLINK \| MH_TWOLEVEL \| MH_PIE` (`0x200085`), base `0x100000000`, 16384-byte segment alignment, 13 load commands (`__PAGEZERO`, `__TEXT/__text`, `__DATA_CONST/__const`+`__got`, `__LINKEDIT`, `LC_DYLD_INFO_ONLY`, `LC_SYMTAB`, `LC_DYSYMTAB`, `LC_LOAD_DYLINKER` `/usr/lib/dyld`, `LC_UUID`, `LC_BUILD_VERSION` macOS 11.0, `LC_MAIN`, `LC_LOAD_DYLIB` `/usr/lib/libSystem.B.dylib`, `LC_CODE_SIGNATURE`) |
 | PIE addressing & ad-hoc signature | `x86_64` uses RIP-relative `lea rax, [rip + disp32]` for string literals and function pointers and `call qword ptr [rip + disp32]` for GOT slots; `aarch64` uses PC-relative `adrp`/`add` for string literals and function pointers and `adrp`/`add`/`ldr`/`blr x16` for GOT slots; pure-Vetra FIPS 180-4 SHA-256 computes `LC_UUID` and the `LC_CODE_SIGNATURE` SuperBlob + CodeDirectory (`0x20400`, flags `0x20002`, 4096-byte page hashes) |
 | `libSystem` bindings & Darwin ABI | 7 bound symbols in `__DATA_CONST,__got`: `_open`, `_read`, `_write`, `_close`, `_fchmod`, `_mmap`, `_exit`; `LC_MAIN` receives `(argc, argv)` directly; `rt_open` translates Linux `O_CREAT`/`O_TRUNC`/`O_EXCL`/`O_APPEND` to Darwin `0x0200`/`0x0400`/`0x0800`/`0x0008` (and on Apple Silicon passes variadic `mode` on the stack via `sub sp, sp, #16; str x2, [sp]`); `rt_mmap` passes `MAP_PRIVATE \| MAP_ANON = 0x1002`; 32-bit `int` returns (`_open`, `_close`, `_fchmod`) are sign-extended to 64-bit |
@@ -463,13 +463,13 @@ Static verification on Linux (2026-12-06; no macOS binary executed):
 
 ## 21. ARM64 (`aarch64`) FreeBSD, NetBSD, and OpenBSD seed chains (`v0.0.0`, `v0.0.1`, `v0.0.2`) as written
 
-`vetra/vdk/tools/vetrac/seed/v0.0.{0,1,2}/aarch64/{FREEBSD,NETBSD,OPENBSD}/` (2026-12-06). **Bytes only — untested: assembled and headers/notes/pin-tables/disassembly verified on Linux; nothing run on BSD.**
+`vetra/vdk/tools/vetrac/seed/v_0_0_{0,1,2}/aarch64/{FREEBSD,NETBSD,OPENBSD}/` (2026-12-06). **Bytes only — untested: assembled and headers/notes/pin-tables/disassembly verified on Linux; nothing run on BSD.**
 
 | OS | Directories | Image & Notes | Entry & Syscalls |
 | :--- | :--- | :--- | :--- |
-| FreeBSD | `seed/v0.0.{0,1,2}/aarch64/FREEBSD/` | static ELF64 (`EM_AARCH64`, `EI_OSABI = 9`, 64 KiB `PT_LOAD` alignment), `PT_NOTE` (`"FreeBSD\0"`, `NT_FREEBSD_ABI_TAG`, version `1400000`), `e_entry = 0x4000C8` | `argc`/`argv` from `x0` (`add x1, x0, #8; ldr x0, [x0]`); FreeBSD syscalls in `x8` + `svc #0`: `exit(1)`, `read(3)`, `write(4)`, `open(5)` (with inline Linux->BSD open-flag translation on `x1`), `close(6)`, `fchmod(124)`, `mmap(477)` (`MAP_PRIVATE\|MAP_ANON = 0x1002`), carry-flag check (`b.cc #8; neg x0, x0`) |
-| NetBSD | `seed/v0.0.{0,1,2}/aarch64/NETBSD/` | static ELF64 (`EM_AARCH64`, 64 KiB `PT_LOAD` alignment), `PT_NOTE` (`"NetBSD\0"`, version `1000000000`), `e_entry = 0x4000C8` | `argc`/`argv` from `struct ps_strings` in `x2` (`ldr x1, [x2]; ldr w0, [x2, #8]`); NetBSD syscalls encoded in `svc #sysno`: `exit(1)`, `read(3)`, `write(4)`, `open(5)` (with inline Linux->BSD open-flag translation on `x1`), `close(6)`, `fchmod(124)`, `mmap(197)` (`0x1002`, 7th arg offset `0` in `x6`), carry-flag check (`b.cc #8; neg x0, x0`) |
-| OpenBSD | `seed/v0.0.{0,1,2}/aarch64/OPENBSD/` | static ELF64 (`EM_AARCH64`, 64 KiB `PT_LOAD` alignment), `PT_NOTE` (`"OpenBSD\0"`), `PT_OPENBSD_NOBTCFI`, `PT_OPENBSD_SYSCALLS` pin table, `PT_GNU_STACK`, separate 64 KiB-aligned `PF_R` (non-executable, >= 16 bytes) `.rodata` `PT_LOAD` segment, `e_entry = 0x4001A8` | `argc`/`argv` from `sp` (`ldr x0, [sp]; add x1, sp, #8`); OpenBSD syscalls in `x8` + `svc #0; dsb nsh; isb`: `exit(1)`, `read(3)`, `write(4)`, `open(5)` (with inline Linux->BSD open-flag translation on `x1`), `close(6)`, `fchmod(124)`, `mmap(49)` (`0x1002`), carry-flag check (`b.cc #8; neg x0, x0`); every emitted `svc #0` is recorded in `PT_OPENBSD_SYSCALLS` (up to 2 entries per syscall number) |
+| FreeBSD | `seed/v_0_0_{0,1,2}/aarch64/FREEBSD/` | static ELF64 (`EM_AARCH64`, `EI_OSABI = 9`, 64 KiB `PT_LOAD` alignment), `PT_NOTE` (`"FreeBSD\0"`, `NT_FREEBSD_ABI_TAG`, version `1400000`), `e_entry = 0x4000C8` | `argc`/`argv` from `x0` (`add x1, x0, #8; ldr x0, [x0]`); FreeBSD syscalls in `x8` + `svc #0`: `exit(1)`, `read(3)`, `write(4)`, `open(5)` (with inline Linux->BSD open-flag translation on `x1`), `close(6)`, `fchmod(124)`, `mmap(477)` (`MAP_PRIVATE\|MAP_ANON = 0x1002`), carry-flag check (`b.cc #8; neg x0, x0`) |
+| NetBSD | `seed/v_0_0_{0,1,2}/aarch64/NETBSD/` | static ELF64 (`EM_AARCH64`, 64 KiB `PT_LOAD` alignment), `PT_NOTE` (`"NetBSD\0"`, version `1000000000`), `e_entry = 0x4000C8` | `argc`/`argv` from `struct ps_strings` in `x2` (`ldr x1, [x2]; ldr w0, [x2, #8]`); NetBSD syscalls encoded in `svc #sysno`: `exit(1)`, `read(3)`, `write(4)`, `open(5)` (with inline Linux->BSD open-flag translation on `x1`), `close(6)`, `fchmod(124)`, `mmap(197)` (`0x1002`, 7th arg offset `0` in `x6`), carry-flag check (`b.cc #8; neg x0, x0`) |
+| OpenBSD | `seed/v_0_0_{0,1,2}/aarch64/OPENBSD/` | static ELF64 (`EM_AARCH64`, 64 KiB `PT_LOAD` alignment), `PT_NOTE` (`"OpenBSD\0"`), `PT_OPENBSD_NOBTCFI`, `PT_OPENBSD_SYSCALLS` pin table, `PT_GNU_STACK`, separate 64 KiB-aligned `PF_R` (non-executable, >= 16 bytes) `.rodata` `PT_LOAD` segment, `e_entry = 0x4001A8` | `argc`/`argv` from `sp` (`ldr x0, [sp]; add x1, sp, #8`); OpenBSD syscalls in `x8` + `svc #0; dsb nsh; isb`: `exit(1)`, `read(3)`, `write(4)`, `open(5)` (with inline Linux->BSD open-flag translation on `x1`), `close(6)`, `fchmod(124)`, `mmap(49)` (`0x1002`), carry-flag check (`b.cc #8; neg x0, x0`); every emitted `svc #0` is recorded in `PT_OPENBSD_SYSCALLS` (up to 2 entries per syscall number) |
 
 Static verification on Linux (2026-12-06; no BSD or ARM64 binary executed):
 - `v0.0.0` `seed.s` for FreeBSD, NetBSD, and OpenBSD assembled with `clang --target=aarch64-none-elf -c` with zero errors; identity notes, `.openbsd.syscalls` relocations (11 entries), and disassembly verified with `llvm-readelf-21` and `llvm-objdump-21 -d` (0 `<unknown>` instructions).
@@ -478,11 +478,11 @@ Static verification on Linux (2026-12-06; no BSD or ARM64 binary executed):
 
 ## 22. x86-64 Windows seed stages (`v0.0.1`, `v0.0.2`) as written
 
-`vetra/vdk/tools/vetrac/seed/v0.0.{1,2}/x86_64/WINDOWS/` (2026-12-06). **Bytes only — untested: cross-emitted on Linux and PE32+ headers, imports, IAT slots, and disassembly verified with `llvm-readobj-21` and `llvm-objdump-21`; nothing run on Windows.**
+`vetra/vdk/tools/vetrac/seed/v_0_0_{1,2}/x86_64/WINDOWS/` (2026-12-06). **Bytes only — untested: cross-emitted on Linux and PE32+ headers, imports, IAT slots, and disassembly verified with `llvm-readobj-21` and `llvm-objdump-21`; nothing run on Windows.**
 
 | Piece | Written |
 | :--- | :--- |
-| directories & assembly | `seed/v0.0.1/x86_64/WINDOWS/` (`parts/win_os.vtra`, `parts/shared_emit.vtra`, `assemble.sh`, `build.sh`) and `seed/v0.0.2/x86_64/WINDOWS/` (`parts/win_os.vtra`, `assemble.sh`, `vetrac2.vtra`, `build.sh`); both join the shared `x86_64/LINUX` front end with Windows OS/PE32+ overrides |
+| directories & assembly | `seed/v_0_0_1/x86_64/WINDOWS/` (`parts/win_os.vtra`, `parts/shared_emit.vtra`, `assemble.sh`, `build.sh`) and `seed/v_0_0_2/x86_64/WINDOWS/` (`parts/win_os.vtra`, `assemble.sh`, `vetrac2.vtra`, `build.sh`); both join the shared `x86_64/LINUX` front end with Windows OS/PE32+ overrides |
 | PE32+ image | fixed-base (`0x400000`, `IMAGE_FILE_MACHINE_AMD64`, `Magic = 0x20B`, console subsystem 3, `NX_COMPAT`, 8 MiB stack reserve), 4096-byte headers, two 4096-byte-aligned sections: `.text` (`0x60000020`, pure x86-64 code) and `.rdata` (`0x40000040`, 512-byte `KERNEL32.dll` import directory / ILT / IAT / Hint-Name table followed by string constants) |
 | imports (`KERNEL32.dll`) | 8 IAT slots: `GetCommandLineA`, `GetStdHandle`, `CreateFileA`, `ReadFile`, `WriteFile`, `CloseHandle`, `VirtualAlloc`, `ExitProcess` |
 | entry & Win64 thunks | `_start` (`AddressOfEntryPoint = 0x1257`) parses the command line from `GetCommandLineA` into `VirtualAlloc`-backed `(argc, argv)` using MSVC CRT quoting rules, calls `main(argc, argv)`, and exits via `ExitProcess`; shared Win64 helper routines (`rt_open`, `rt_read`, `rt_write`, `rt_close`, `rt_mmap`, `rt_exit`) preserve System V registers, align `rsp` to 16 bytes with 32-byte Win64 shadow space, map descriptors `0..2` via `GetStdHandle` and files as `handle + 3`, translate Linux `open` flags to `CreateFileA`, allocate memory via `VirtualAlloc`, and treat `$sys_fchmod` as a no-op returning `0` |
@@ -494,11 +494,11 @@ Static verification on Linux (2026-12-06; no Windows binary executed):
 
 ## 23. macOS (`x86_64` and `aarch64` / Apple Silicon) seed stages (`v0.0.1`, `v0.0.2`) as written
 
-`vetra/vdk/tools/vetrac/seed/v0.0.{1,2}/{x86_64,aarch64}/MACOS/` (2026-12-06). **Bytes only — untested: cross-emitted on Linux and Mach-O headers, load commands, bind tables, ad-hoc SHA-256 code-signature page hashes, and disassembly verified with `llvm-objdump-21` and Python `hashlib.sha256`; nothing run on macOS.**
+`vetra/vdk/tools/vetrac/seed/v_0_0_{1,2}/{x86_64,aarch64}/MACOS/` (2026-12-06). **Bytes only — untested: cross-emitted on Linux and Mach-O headers, load commands, bind tables, ad-hoc SHA-256 code-signature page hashes, and disassembly verified with `llvm-objdump-21` and Python `hashlib.sha256`; nothing run on macOS.**
 
 | Piece | Written |
 | :--- | :--- |
-| directories & assembly | `seed/v0.0.1/x86_64/MACOS/` (`parts/macos_os.vtra`, `parts/shared_emit.vtra`, `assemble.sh`, `build.sh`), `seed/v0.0.2/x86_64/MACOS/` (`parts/macos_os.vtra`, `assemble.sh`, `vetrac2.vtra`, `build.sh`), `seed/v0.0.1/aarch64/MACOS/` (`parts/macos_os.vtra`, `assemble.sh`, `build.sh`), and `seed/v0.0.2/aarch64/MACOS/` (`parts/macos_os.vtra`, `assemble.sh`, `vetrac2.vtra`, `build.sh`); each joins the shared front end / A64 emitter with macOS OS/Mach-O PIE overrides |
+| directories & assembly | `seed/v_0_0_1/x86_64/MACOS/` (`parts/macos_os.vtra`, `parts/shared_emit.vtra`, `assemble.sh`, `build.sh`), `seed/v_0_0_2/x86_64/MACOS/` (`parts/macos_os.vtra`, `assemble.sh`, `vetrac2.vtra`, `build.sh`), `seed/v_0_0_1/aarch64/MACOS/` (`parts/macos_os.vtra`, `assemble.sh`, `build.sh`), and `seed/v_0_0_2/aarch64/MACOS/` (`parts/macos_os.vtra`, `assemble.sh`, `vetrac2.vtra`, `build.sh`); each joins the shared front end / A64 emitter with macOS OS/Mach-O PIE overrides |
 | Mach-O 64-bit PIE image | `MH_MAGIC_64` (`0xFEEDFACF`), `CPU_TYPE_X86_64` (`0x01000007`) / `CPU_TYPE_ARM64` (`0x0100000C`), `MH_EXECUTE`, `MH_NOUNDEFS \| MH_DYLDLINK \| MH_TWOLEVEL \| MH_PIE` (`0x200085`), base `0x100000000`, 16384-byte segment alignment, 13 load commands (`__PAGEZERO`, `__TEXT/__text`, `__DATA_CONST/__const`+`__got`, `__LINKEDIT`, `LC_DYLD_INFO_ONLY`, `LC_SYMTAB`, `LC_DYSYMTAB`, `LC_LOAD_DYLINKER` `/usr/lib/dyld`, `LC_UUID`, `LC_BUILD_VERSION` macOS 11.0, `LC_MAIN`, `LC_LOAD_DYLIB` `/usr/lib/libSystem.B.dylib`, `LC_CODE_SIGNATURE`) |
 | PIE addressing & ad-hoc signature | `x86_64` uses RIP-relative `lea rax, [rip + disp32]` for string literals and function pointers and `call qword ptr [rip + disp32]` for GOT slots; `aarch64` uses PC-relative `adrp`/`add` for string literals and function pointers and `adrp`/`add`/`ldr`/`blr x16` for GOT slots; pure-Vetra FIPS 180-4 SHA-256 computes `LC_UUID` and the `LC_CODE_SIGNATURE` SuperBlob + CodeDirectory (`0x20400`, flags `0x20002`, 4096-byte page hashes) |
 | `libSystem` bindings & Darwin ABI | 7 bound symbols in `__DATA_CONST,__got`: `_open`, `_read`, `_write`, `_close`, `_fchmod`, `_mmap`, `_exit`; `LC_MAIN` receives `(argc, argv)` directly; `rt_open` translates Linux `O_CREAT`/`O_TRUNC`/`O_EXCL`/`O_APPEND` to Darwin `0x0200`/`0x0400`/`0x0800`/`0x0008` (and on Apple Silicon passes variadic `mode` on the stack via `sub sp, sp, #16; str x2, [sp]`); `rt_mmap` passes `MAP_PRIVATE \| MAP_ANON = 0x1002`; 32-bit `int` returns (`_open`, `_close`, `_fchmod`) are sign-extended to 64-bit |

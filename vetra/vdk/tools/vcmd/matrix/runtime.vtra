@@ -7,6 +7,7 @@ $lang: 6;
 
 $import: ../../tool_support/host_io::*;
 $import: ./report::*;
+$import: ./naming::*;
 $import: ./install::*;
 $import: ./globals::*;
 $import: ./manifests::*;
@@ -160,6 +161,12 @@ $fn: execution_command(c: &mut Ctx, word: str, args: &$list[str]) -> int64 {
         engine <- ctx_env(c, "VETRA_ENGINE");
         $if (!(engine == "" || engine == "auto" || engine == "native" || engine == "vm")) {
             $ret bad_flag(c, "VETRA_ENGINE takes auto, native or vm");
+        }
+    }
+    $if (words.len() > 0 && (word == "run" || word == "exec" || word == "debug" || word == "profile")) {
+        $var: str name_fault <- path_fault(words[0], "");
+        $if (name_fault.length > 0) {
+            $ret fail(c, "ERR_CLI_NAME_INVALID", name_fault + " (the rules for file, package and directory names: docs/conventions/vetra_variable_naming_rules.md, section 8)");
         }
     }
     $if (words.len() > 0 && engine == "native" && (words[0].ends_with(".vmar") || words[0].ends_with(".vcnt"))) {

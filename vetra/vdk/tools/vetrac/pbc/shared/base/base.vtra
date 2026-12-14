@@ -428,6 +428,13 @@ $const: int64 E_NON_ASCII <- 11108;
 $const: int64 E_STRING_NEWLINE <- 11109;
 $const: int64 E_RAW_IDENT <- 11110;
 $const: int64 E_TRIPLE_UNTERMINATED <- 11111;
+$const: int64 E_NAME_CHARACTER <- 11112;
+$const: int64 E_NAME_DOLLAR <- 11113;
+$const: int64 E_NAME_DIGIT <- 11114;
+$const: int64 E_NAME_RESERVED <- 11115;
+$const: int64 E_FILE_NAME <- 11116;
+# the offset in the session of the end of the last identifier that was checked against the naming rules (the lexer may read a token again)
+$const: int64 C_NAME_SEEN <- 4232;
 $const: int64 E_EXPECTED <- 11120;
 $const: int64 E_EOF <- 11121;
 $const: int64 E_UNEXPECTED <- 11122;
@@ -642,6 +649,11 @@ $fn: diag_text(int64 code) -> ptr {
         11105 => { $ret "unterminated character literal"; }
         11106 => { $ret "character literal must hold exactly one character"; }
         11107 => { $ret "identifier longer than 255 characters"; }
+        11112 => { $ret "an identifier holds only $ _ a-z A-Z 0-9"; }
+        11113 => { $ret "a $ stands once at the start of a name, once at its end, or at both ends, and nowhere else"; }
+        11114 => { $ret "a name does not start with a digit"; }
+        11115 => { $ret "a name with exactly two underscores at the start or the end is reserved for the system, and this one is not registered"; }
+        11116 => { $ret "a file, package or directory name holds only a-z A-Z 0-9 _ -, does not start with a digit, and does not start or end with exactly two underscores unless it is a registered package"; }
         11108 => { $ret "non-ASCII character outside a literal or comment"; }
         11109 => { $ret "line break inside a single-line string literal"; }
         11110 => { $ret "invalid raw identifier"; }

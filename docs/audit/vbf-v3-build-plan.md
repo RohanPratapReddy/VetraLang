@@ -14,7 +14,7 @@ Line counts are today's, to show size, not effort.
 | writer (compl, recovery) | `compl/bytecode/dcvbf.vtra` | 468 | sections 48 to 59 become recovery tables (sub-domain `0004`); feature bit 12 stays |
 | writer (pbc front ends) | `pbc/translate/_from/base/container.vtra` and the language lowerings that call `vbf_begin` | | same writer, through the shared library |
 | writer (mvc) | `mvc/output/container.vtra`, `vbf.vtra` | 1160 | replaced: mvc's own container writer is dropped; mvc fills the shared library from its intermediate form; private kinds 21 to 24 disappear |
-| writer (bootstrap) | `pbc/compile/seed/V1bs/container.vtra`, `seed/v0.0.1/**` | | the seed writes the container that the first compl and pbc read; see decision D2 |
+| writer (bootstrap) | `pbc/compile/seed/V1bs/container.vtra`, `seed/v_0_0_1/**` | | the seed writes the container that the first compl and pbc read; see decision D2 |
 | **reader** (pbc) | `pbc/compile/reader/container.vtra` (`module_open`), `pbc/shared/container/vir.vtra` (`vbf_check`, `virb_open`, `virb_function`), `pbc/compile/reader/run.vtra` | 108 + | one reader of the preamble, directories and chunks; produces the same VIR the back ends use now |
 | reader (back ends) | `pbc/compile/machine/from_vbf/virb.vtra`, `module.vtra`, `x86_64/linux.vtra` and the other direct writers that read VIR | | only where they touch the section layout; the instruction lowering is unchanged |
 | reader (recovery) | `pbc/shared/container/recovery_core.vtra`, `recovery_tools.vtra`, `compl/bytecode/dcvbf_tools.vtra` | 10468 + | the recovery code reads its sections by kind number; it moves to table lookups. This is the largest single file |

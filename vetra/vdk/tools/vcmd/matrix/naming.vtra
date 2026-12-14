@@ -1,0 +1,130 @@
+$lang: 6;
+
+$import: ../../tool_support/host_io::*;
+
+# The rules for the names of files, package folders and directories (docs/conventions/vetra_variable_naming_rules.md, section 8), checked before a source is
+# compiled, run, interpreted or debugged. A name holds only a-z A-Z 0-9 _ and -; it does not start with a digit; exactly two underscores at its start or its
+# end make it a reserved name, which is allowed only for a registered package of the system. The part of a file name after its last dot is the extension and holds
+# the same characters.
+
+$fn: registered_package(name: str) -> bool {
+    $var: $list[str] known <- ["__agce__", "__autograd__", "__boot__", "__cachee__", "__comp__", "__dbe__", "__dbg__", "__dsae__", "__exec__", "__hw__", "__maoe__", "__mesh__", "__mk__", "__nete__", "__pipeline__", "__tc__", "__vctrl__", "__vetragot__", "__vm__", "__vmmu__"];
+    $var: uint64 i <- 0;
+    $while (i < known.len()) {
+        $if (known[i] == name) {
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: name_character(b: uint8) -> bool {
+    $ret (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95 || b == 45;
+}
+$fn: leading_underscores(name: str) -> uint64 {
+    $var: uint64 n <- 0;
+    $while (n < name.length && name.byte_at(n) == 95) {
+        n <- n + 1;
+    }
+    $ret n;
+}
+$fn: trailing_underscores(name: str) -> uint64 {
+    $var: uint64 n <- 0;
+    $while (n < name.length && name.byte_at(name.length - 1 - n) == 95) {
+        n <- n + 1;
+    }
+    $ret n;
+}
+# why a name without an extension is not allowed, or "" when it is
+$fn: component_fault(name: str) -> str {
+    $if (name.length == 0) {
+        $ret "a name cannot be empty";
+    }
+    $var: uint64 i <- 0;
+    $while (i < name.length) {
+        $if (!name_character(name.byte_at(i))) {
+            $ret "it holds a character outside a-z A-Z 0-9 _ -";
+        }
+        i <- i + 1;
+    }
+    $if (name.byte_at(0) >= 48 && name.byte_at(0) <= 57) {
+        $ret "it starts with a digit";
+    }
+    $var: uint64 lead <- leading_underscores(name);
+    $var: uint64 tail <- trailing_underscores(name);
+    $if (lead < name.length && (lead == 2 || tail == 2) && !registered_package(name)) {
+        $ret "exactly two underscores at its start or its end are reserved for the system, and it is not a registered package";
+    }
+    $ret "";
+}
+# why a file name is not allowed: the name before the last dot, and the extension
+$fn: file_name_fault(name: str) -> str {
+    $var: int64 dot <- 0 - 1;
+    $var: uint64 i <- 1;
+    $while (i < name.length) {
+        $if (name.byte_at(i) == 46) {
+            dot <- i as int64;
+        }
+        i <- i + 1;
+    }
+    $if (dot < 0) {
+        $ret component_fault(name);
+    }
+    $var: str fault <- component_fault(name.slice(0, dot as uint64));
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: str ext <- name.slice((dot + 1) as uint64, name.length);
+    $if (ext.length == 0) {
+        $ret "the extension is empty";
+    }
+    $var: uint64 j <- 0;
+    $while (j < ext.length) {
+        $if (!name_character(ext.byte_at(j))) {
+            $ret "the extension holds a character outside a-z A-Z 0-9 _ -";
+        }
+        j <- j + 1;
+    }
+    $ret "";
+}
+# why a path (a source, a package folder) is not allowed, or "" when every name in it is: the folders below the folder that is named by below (all of them when it is
+# empty) and the file name. "." and ".." are not names.
+$fn: path_fault(path: str, below: str) -> str {
+    $var: str rest <- path;
+    $if (below.length > 0 && path.starts_with(below)) {
+        rest <- path.slice(below.length, path.length);
+    } $elif (below.length > 0 || path.starts_with("/")) {
+        # outside the tree of the package: the file and the folder that holds it are what the tool is given
+        $var: $list[str] tail <- h_split(path, 47);
+        $var: str last <- tail[tail.len() - 1];
+        $var: str fault <- file_name_fault(last);
+        $if (fault.length > 0) {
+            $ret last + ": " + fault;
+        }
+        $if (tail.len() > 1 && tail[tail.len() - 2].length > 0 && tail[tail.len() - 2] != "." && tail[tail.len() - 2] != "..") {
+            $var: str dir_fault <- component_fault(tail[tail.len() - 2]);
+            $if (dir_fault.length > 0) {
+                $ret tail[tail.len() - 2] + ": " + dir_fault;
+            }
+        }
+        $ret "";
+    }
+    $var: $list[str] parts <- h_split(rest, 47);
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $var: str part <- parts[i];
+        $if (part.length > 0 && part != "." && part != "..") {
+            $var: str fault <- "";
+            $if (i + 1 == parts.len()) {
+                fault <- file_name_fault(part);
+            } $else {
+                fault <- component_fault(part);
+            }
+            $if (fault.length > 0) {
+                $ret part + ": " + fault;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret "";
+}

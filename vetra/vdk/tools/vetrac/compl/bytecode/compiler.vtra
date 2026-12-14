@@ -519,6 +519,27 @@ $fn: end_of_line(ptr cx, int64 p) -> int64 {
     $ret p;
 }
 
+# the naming rules for identifiers (name_rules.vtra): a name is checked once, where the lexer reads it. A name of the reserved form is accepted only when the compiler knows it
+# (the registry, the intrinsics) or in the prelude, which is the compiler's own library
+$fn: name_rules_check(ptr cx, int64 start, int64 k) -> void {
+    $if (rd(cx, C_QUIET) == 1) { $ret; }
+    # one report for a name that the lexer reads more than once (it steps back over a few tokens)
+    $var: int64 here <- rd(cx, C_SRC) + start;
+    $if (here == rd(cx, C_NAME_SEEN)) { $ret; }
+    $if (lex_at(cx, 0) == 36) { wr(cx, C_NAME_SEEN, here); diag_emit(cx, E_NAME_DOLLAR, start, 0 as ptr); $ret; }
+    $var: ptr p <- tok_ptr(cx);
+    $var: int64 r <- nr_identifier(p, k);
+    $if (r == NR_OK) { $ret; }
+    wr(cx, C_NAME_SEEN, here);
+    $if (r == NR_DOLLAR) { diag_emit(cx, E_NAME_DOLLAR, start, 0 as ptr); $ret; }
+    $if (r == NR_DIGIT_FIRST) { diag_emit(cx, E_NAME_DIGIT, start, 0 as ptr); $ret; }
+    $if (r == NR_RESERVED) {
+        $if (rd(cx, P_MOD) == rd(cx, P_PRELUDE)) { $ret; }
+        $if (nr_kernel_known(p, k) || intrinsic_kind(p, k) != 0 || sec_intrinsic_kind(cx, p, k) != 0) { $ret; }
+        diag_emit(cx, E_NAME_RESERVED, start, 0 as ptr); $ret;
+    }
+    diag_emit(cx, E_NAME_CHARACTER, start, 0 as ptr);
+}
 $fn: lex_next(ptr cx) -> void {
     $var: int64 nl <- 0;
     $loop {
@@ -610,6 +631,7 @@ $fn: lex_next(ptr cx) -> void {
         $if (k > 255) { diag_emit(cx, E_IDENT_LONG, start, 0); }
         wr(cx, L_POS, start + k);
         lex_set(cx, K_IDENT, start, k, 0);
+        name_rules_check(cx, start, k);
         $ret;
     }
     # $words (a hyphen followed by a letter stays inside the word: $tny-ptr, $dis-en) and attributes
@@ -1653,6 +1675,15 @@ $fn: process_import(ptr cx, int64 m) -> void {
     $var: int64 dest <- 0 - 1;
     $if (plen <= 0) { diag_emit(cx, E_IMPORT_FAIL, start, "empty import path"); $ret; }
     $var: ptr rel <- lex_src(cx) + start;
+    # the names of the folders and the file in the path, as written, follow the rules for file, package and directory names (name_rules.vtra)
+    $var: ptr name_at <- arena_alloc(cx, 16);
+    $var: int64 name_rule <- nr_path(rel, plen, name_at, name_at + 8);
+    $if (name_rule != NR_OK) {
+        $var: int64 quiet_before <- rd(cx, C_QUIET);
+        wr(cx, C_QUIET, 0);
+        diag_emit(cx, E_FILE_NAME, start + rd(name_at, 0), nr_text(name_rule));
+        wr(cx, C_QUIET, quiet_before);
+    }
     $var: ptr path <- build_import_path(cx, rd(mod_rec(cx, m), 0) as ptr, rel, plen);
     $var: int64 glob <- 1;
     $var: ptr names <- 0 as ptr;

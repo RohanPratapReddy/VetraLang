@@ -6,6 +6,7 @@ $lang: 6;
 
 $import: ../../tool_support/host_io::*;
 $import: ./report::*;
+$import: ./naming::*;
 $import: ./install::*;
 $import: ./globals::*;
 $import: ./manifests::*;
@@ -706,6 +707,10 @@ $fn: build_unit(c: &mut Ctx, u: &mut Unit, mode: uint64) -> int64 {
     $if (!packaged) {
         input <- u.inputs[0];
         name <- stem(input);
+        $var: str name_fault <- path_fault(input, "");
+        $if (name_fault.length > 0) {
+            $ret fail(c, "ERR_CLI_NAME_INVALID", name_fault + " (the rules for file, package and directory names: docs/conventions/vetra_variable_naming_rules.md, section 8)");
+        }
     } $else {
         $if (c.root.length == 0) {
             $ret fail(c, "ERR_CLI_MANIFEST_INVALID", "no input file and no registrar.pkg.yml here or above");

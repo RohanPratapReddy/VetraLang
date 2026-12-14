@@ -2271,6 +2271,10 @@ $fn: selected_names(ptr cx, ptr ps) -> void {
 }
 # a "$module" or "$import" of a file: loads the module, remembers that the file names it and keeps its import list for the check
 $fn: name_module(ptr cx, ptr ps, ptr at, ptr file, ptr name, int64 library) -> void {
+    # the folders and the file of the path, as written, follow the rules for file, package and directory names (pbc/shared/base/name_rules.vtra)
+    $var: ptr name_at <- alloc(cx, 16);
+    $var: int64 name_rule <- nr_path(name, str_len(name), name_at, name_at + 8);
+    $if (name_rule != NR_OK) { fail(cx, at, "bad_file_name", nr_text(name_rule)); }
     $var: ptr path <- normal_path(cx, module_path(cx, at, rdp(file, F_PATH), name, library));
     $var: ptr item <- rdp(ps, PS_SELECTED);
     list_push(cx, rdp(cx, X_NAMED), rdp(file, F_PATH) as int64);

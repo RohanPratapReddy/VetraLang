@@ -69,13 +69,9 @@ The `0b00` sector contains `NULL` (`0x00`) along with the remaining ASCII charac
 * **Remaining Printable ASCII Characters (31 characters):**
 
 ```text
- !"#$%&'()*+,-./:;<=>?@[\]^`{|}~
-```
-*(excluding `$` and `_`, which are already in `0b01`)*
-
-```text
  !"#%&'()*+,-./:;<=>?@[\]^`{|}~
 ```
+*(`$` and `_` are excluded, because they are already in `0b01`)*
 
 ### 7. Name Length & VBF Identifier Table Storage
 
