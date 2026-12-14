@@ -539,7 +539,8 @@ def to_v3_full(v2):
     tabs = tc.build_tables(v2)
     funcs = parse_flow(v2["sections"][10], float_kinds_of(v2)) if 10 in v2["sections"] else []
     fspec, placement, wide = flow_spec(funcs)
-    patch_functions(tabs["GFT"], placement)
+    if 10 in v2["sections"]:  # a module whose operations are in a native section has function rows with no body here
+        patch_functions(tabs["GFT"], placement)
     spec = tc.spec_of(tabs)
     spec.update(fspec)
     return r.build(spec, required=v2["required"], flags=v2["flags"] & 2), len(funcs)
@@ -566,10 +567,11 @@ def roundtrip(path):
     raw = open(path, "rb").read()
     v2 = tc.v2_sections(raw)
     tc.build_tables(v2)  # refuses a section that has no table, the private stream first
-    need(10 in v2["sections"], "no FLOW")
-    flow = v2["sections"][10]
-    funcs = parse_flow(flow, float_kinds_of(v2))
-    need(b"".join(put_uleb(len(b)) + b for b in (serialize(f) for f in funcs)) == flow, "parse and serialize do not agree")
+    funcs = []
+    if 10 in v2["sections"]:
+        flow = v2["sections"][10]
+        funcs = parse_flow(flow, float_kinds_of(v2))
+        need(b"".join(put_uleb(len(b)) + b for b in (serialize(f) for f in funcs)) == flow, "parse and serialize do not agree")
     data, nfuncs = to_v3_full(v2)
     back = to_v2_full(data)
     for k, v in v2["sections"].items():

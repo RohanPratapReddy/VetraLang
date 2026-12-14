@@ -302,7 +302,7 @@ $fn: transcode_float_bytes(int64 kind) -> int64 {
 }
 
 # META
-$fn: transcode_meta(ptr m, ptr b, int64 len, int64 flags) -> void {
+$fn: transcode_meta(ptr m, ptr b, int64 len, int64 flags, int64 absent) -> void {
     $var: ptr w <- unified_rd(m, TRANSCODE_M_STATE) as ptr;
     $var: ptr t <- unified_rd(m, TRANSCODE_M_GMT) as ptr;
     $var: ptr r <- transcode_alloc(w, 32);
@@ -319,7 +319,7 @@ $fn: transcode_meta(ptr m, ptr b, int64 len, int64 flags) -> void {
     $var: ptr row <- transcode_row(t);
     transcode_set(t, row, 0, vmaj); transcode_set(t, row, 1, vmin); transcode_set(t, row, 2, vpat); transcode_set(t, row, 3, 0);
     transcode_set(t, row, 4, pof & 3); transcode_set(t, row, 5, (pof >&s 5) & 3); transcode_set(t, row, 6, ptrw); transcode_set(t, row, 7, lang);
-    transcode_set(t, row, 8, rest); transcode_set(t, row, 9, 0); transcode_set(t, row, 10, entry); transcode_set(t, row, 11, flags); transcode_set(t, row, 12, 0);
+    transcode_set(t, row, 8, rest); transcode_set(t, row, 9, 0); transcode_set(t, row, 10, entry); transcode_set(t, row, 11, flags); transcode_set(t, row, 12, absent);
 }
 
 # IMPI: the modules; the used ordinals are kept in two arrays, module and ordinal, for the entity rows. Answers the number of imports
@@ -592,6 +592,15 @@ $fn: transcode_declarations(ptr w, ptr m, ptr sections, int64 count, int64 flags
     $var: int64 data_len <- unified_rd(lens, 0);
     $var: ptr enty <- transcode_section(sections, count, 6, lens);
     $var: int64 enty_len <- unified_rd(lens, 0);
+    # a section of the declarations that the module of version 2 does not have leaves its table empty; bit k of the reserved field of META says so
+    $var: int64 absent <- 0;
+    $var: ptr empty <- transcode_alloc(w, 16);
+    store_u8(empty, 0 as uint8);
+    $if (impi_len < 0) { absent <- absent | 4; impi <- empty; impi_len <- 1; }
+    $if (typs_len < 0) { absent <- absent | 8; typs <- empty; typs_len <- 1; }
+    $if (cnst_len < 0) { absent <- absent | 16; cnst <- empty; cnst_len <- 1; }
+    $if (data_len < 0) { absent <- absent | 32; data <- empty; data_len <- 1; }
+    $if (enty_len < 0) { absent <- absent | 64; enty <- empty; enty_len <- 1; }
     $if (meta_len < 0 || impi_len < 0 || typs_len < 0 || cnst_len < 0 || data_len < 0 || enty_len < 0) { transcode_fail(w, TRANSCODE_ERR_SECTION); $ret; }
     # the rows of every table are bounded by the length of the section that holds them
     $var: ptr peek <- transcode_alloc(w, 32);
@@ -602,7 +611,7 @@ $fn: transcode_declarations(ptr w, ptr m, ptr sections, int64 count, int64 flags
     $if (!transcode_ok(w)) { $ret; }
     $var: ptr module_of <- transcode_alloc(w, (nrows + 1) * 8);
     $var: ptr ordinal_of <- transcode_alloc(w, (nrows + 1) * 8);
-    transcode_meta(m, meta, meta_len, flags);
+    transcode_meta(m, meta, meta_len, flags, absent);
     $var: int64 nimp <- transcode_imports(m, impi, impi_len, module_of, ordinal_of, nrows);
     $if (!transcode_ok(w)) { $ret; }
     transcode_types(m, typs, typs_len);
@@ -1169,6 +1178,22 @@ $fn: transcode_patch_functions(ptr w, ptr gft, ptr f, ptr chunk_of_function, int
 # the bytes of work area that transcode_to_unified needs for sections of total bytes
 $fn: transcode_work_size(int64 total) -> int64 { $ret total * 300 + 1048576; }
 
+# the work area a list of sections needs: the sections of the declarations and of the operation stream are parsed (many times their size), the
+# native sections and the recovery sections are copied as they are
+$fn: transcode_work_need(ptr sections, int64 count) -> int64 {
+    $var: int64 total <- 0;
+    $var: int64 parsed <- 0;
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $var: int64 kind <- unified_rd(sections, i * 24);
+        $if (kind >= 2 && kind <= 12) { parsed <- 1; }
+        total <- total + unified_rd(sections, i * 24 + 16);
+        i <- i + 1;
+    }
+    $if (parsed == 0) { $ret total + 4194304; }
+    $ret transcode_work_size(total);
+}
+
 # Writes the container of the sections (24 byte entries: kind, pointer, length; kinds ascending) into out. Answers the length, or the
 # negative of an error code (transcode_error_text)
 $fn: transcode_to_unified(ptr sections, int64 count, int64 required, int64 flags, ptr out, int64 cap, ptr work, int64 work_size) -> int64 {
@@ -1179,14 +1204,13 @@ $fn: transcode_to_unified(ptr sections, int64 count, int64 required, int64 flags
     $var: int64 i <- 0;
     $while (i < count) {
         $var: int64 kind <- unified_rd(sections, i * 24);
-        $if (kind == 21) { $ret 0 - TRANSCODE_ERR_PRIVATE; }
         $if (i > 0 && kind <= prev) { $ret 0 - TRANSCODE_ERR_ORDER; }
-        $if (!(kind >= 1 && kind <= 6) && kind != 10 && kind != 12 && !(kind >= 32 && kind < 65536)) { $ret 0 - TRANSCODE_ERR_SECTION; }
+        $if (!(kind >= 1 && kind <= 6) && kind != 10 && kind != 12 && !(kind >= 21 && kind <= 24) && !(kind >= 32 && kind < 65536)) { $ret 0 - TRANSCODE_ERR_SECTION; }
         prev <- kind;
         total <- total + unified_rd(sections, i * 24 + 16);
         i <- i + 1;
     }
-    $if (work_size < transcode_work_size(total) || total < 0) { $ret 0 - UNIFIED_ERR_CAPACITY; }
+    $if (work_size < transcode_work_need(sections, count) || total < 0) { $ret 0 - UNIFIED_ERR_CAPACITY; }
     transcode_state_start(w, (work as int64 + TRANSCODE_STATE_SIZE) as ptr, work_size - TRANSCODE_STATE_SIZE);
     $if (limit >= 64 && limit < TRANSCODE_CHUNK_LIMIT) { unified_wr(w, 32, limit); }
     $var: ptr m <- transcode_alloc(w, TRANSCODE_M_SIZE);
@@ -1240,7 +1264,7 @@ $fn: transcode_to_unified(ptr sections, int64 count, int64 required, int64 flags
         fi <- fi + 1;
     }
     $var: ptr gft <- unified_rd(m, TRANSCODE_M_GFT) as ptr;
-    transcode_patch_functions(w, gft, f, chunk_of_function, nfn);
+    $if (flow_len > 0) { transcode_patch_functions(w, gft, f, chunk_of_function, nfn); }
     $if (!transcode_ok(w)) { $ret 0 - unified_rd(w, 0); }
 
     # the tables of the stream
@@ -1324,8 +1348,10 @@ $fn: transcode_to_unified(ptr sections, int64 count, int64 required, int64 flags
     $var: int64 ri <- 0;
     $while (e == 0 && ri < count) {
         $var: int64 rk <- unified_rd(sections, ri * 24);
-        $if (rk >= 32) {
-            e <- unified_table_add(uw, unified_kind(2, rk), UNIFIED_TABLE_OPTIONAL, 1);
+        $if (rk >= 32 || (rk >= 21 && rk <= 24)) {
+            $var: int64 tflags <- UNIFIED_TABLE_OPTIONAL;
+            $if (rk < 32) { tflags <- UNIFIED_TABLE_OPTIONAL | UNIFIED_TABLE_CORE; }
+            e <- unified_table_add(uw, unified_kind(2, rk), tflags, 1);
             $if (e == 0) { e <- transcode_chunks(w, uw, unified_rd(sections, ri * 24 + 8) as ptr, unified_rd(sections, ri * 24 + 16), 1); }
         }
         ri <- ri + 1;
@@ -1952,11 +1978,12 @@ $fn: transcode_to_sections(ptr data, int64 len, ptr out, int64 cap, ptr sections
     transcode_open(v, data, len);
     $if (!transcode_ok(w)) { $ret 0 - unified_rd(w, 0); }
     $var: int64 flags <- transcode_unmeta(v);
-    transcode_unimports(v);
-    transcode_untypes(v);
-    transcode_unconstants(v);
-    transcode_undata(v);
-    transcode_unentities(v);
+    $var: int64 absent <- unified_get(transcode_row_at(v, 0, 0), 24, 8);
+    $if ((absent & 4) == 0) { transcode_unimports(v); }
+    $if ((absent & 8) == 0) { transcode_untypes(v); }
+    $if ((absent & 16) == 0) { transcode_unconstants(v); }
+    $if ((absent & 32) == 0) { transcode_undata(v); }
+    $if ((absent & 64) == 0) { transcode_unentities(v); }
     $if (transcode_ok(w) && transcode_slot_rows(v, 7) > 0) { transcode_unflow(v); }
     $var: int64 tables <- unified_get(data, 40, 4);
     $var: int64 slot <- UNIFIED_SLOTS;
@@ -1965,7 +1992,7 @@ $fn: transcode_to_sections(ptr data, int64 len, ptr out, int64 cap, ptr sections
         $var: int64 kind <- unified_get(rec, 0, 8);
         $var: int64 section <- 0;
         $if (kind == unified_kind(1, 11)) { section <- 12; }
-        $else { $if (kind == unified_kind(2, kind & 65535) && (kind & 65535) >= 32) { section <- kind & 65535; } }
+        $else { $if (kind == unified_kind(2, kind & 65535) && ((kind & 65535) >= 32 || ((kind & 65535) >= 21 && (kind & 65535) <= 24))) { section <- kind & 65535; } }
         $if (section == 0 || transcode_slot_row_size(v, slot) != 1) { transcode_fail(w, TRANSCODE_ERR_TABLE); }
         $else {
             transcode_begin(v, section);

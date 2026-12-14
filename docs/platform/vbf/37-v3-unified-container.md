@@ -819,3 +819,15 @@ target reference (4), name (4), anchor (4, for source positions, defined later),
 ---
 
 
+
+
+## Native and recovery sections carried verbatim (R17)
+
+Until their content is described by tables, the sections of version 2 that have no table of their own are carried as optional tables in the slots after the class table, in ascending kind, one row per byte (`row_size` 1), cut into chunks of at most 1 MiB:
+
+| Section | Kind word (sub domain, kind) | Flags |
+|---|---|---|
+| 21 to 24 (the stream, the assembly blocks, the symbols and the target of mvc) | 2, 21 to 24 | core, optional |
+| 32 to 65535 (recovery) | 2, the section kind | optional (not core) |
+
+The identity hashes cover the core ones, so a recovery module has the plain hash (without the recovery feature) in its manifest, as in version 2. A module that has no section of kind 2 to 6 (IMPI, TYPS, CNST, DATA, ENTY) marks it in the reserved field of its `GMT` row: bit k set means the section of kind k is absent, its table is empty, and the section is not written back. Every table is cut at a row boundary into chunks of at most 1 MiB; a single function whose operations alone exceed a chunk is refused.

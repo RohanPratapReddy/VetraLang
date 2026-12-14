@@ -173,11 +173,19 @@ class Heap:
         return split_chunks(bytes(self.data), self.item)
 
 
+# GMT reserved field: bit k is set when the section of kind k (2 to 6) is absent from the module of version 2 (a module that carries only META and
+# the native sections has none of them); its table is then empty and the section is not written back
+
+
 def build_tables(v2):
-    secs = v2["sections"]
+    secs = dict(v2["sections"])
+    absent = 0
+    for k in (2, 3, 4, 5, 6):
+        if k not in secs:
+            absent |= 1 << k
+            secs[k] = b"\0"
     for k in secs:
-        need(k != 21, "section kind 21 is the compiler's private stream for operations FLOW cannot express yet")
-        need(k in (1, 2, 3, 4, 5, 6, 10, 12) or 32 <= k < 65536, "section kind %d has no table yet" % k)
+        need(k in (1, 2, 3, 4, 5, 6, 10, 12) or 21 <= k <= 24 or 32 <= k < 65536, "section kind %d has no table yet" % k)
     gmt = Table(32, [2, 2, 2, 2, 1, 1, 2, 2, 1, 1, 4, 4, 8])
     gmi = Table(48, [32, 4, 4, 4, 4])
     gtt = Table(16, [1, 1, 2, 4, 4, 4])
@@ -203,7 +211,7 @@ def build_tables(v2):
     entry, p = uleb(m, p)
     need(p == len(m), "META length")
     rest = ((pof >> 2) & 7) | (((pof >> 7) & 1) << 3)
-    gmt.add(vmaj, vmin, vpat, 0, pof & 3, (pof >> 5) & 3, ptrw, lang, rest, 0, entry, v2["flags"], 0)
+    gmt.add(vmaj, vmin, vpat, 0, pof & 3, (pof >> 5) & 3, ptrw, lang, rest, 0, entry, v2["flags"], absent)
 
     # IMPI: modules; the used ordinals are rows of GIT, written with ENTY below
     b = secs[2]
@@ -416,7 +424,7 @@ def build_tables(v2):
     gcl = Heap(1)
     if 12 in secs:
         gcl.add_bytes(secs[12])
-    recovery = {k: v for k, v in secs.items() if k >= 32}
+    recovery = {k: v for k, v in secs.items() if k >= 32 or 21 <= k <= 24}
     return dict(RECOVERY=recovery, GCL=gcl, GMT=gmt, GMI=gmi, GTT=gtt, GCT=gct, GIT=git, GVT=gvt, GFT=gft, GDB=gdb, GDR=gdr, GRA=gra, GBH=gbh)
 
 
@@ -454,7 +462,8 @@ def spec_of(tabs):
     next_slot = 19 if 18 in spec else 18
     for k in sorted(tabs["RECOVERY"]):
         b = tabs["RECOVERY"][k]
-        spec[next_slot] = (r.kind_word(RECOVERY_SUB, k), 2, 1, [], split_chunks(b, 1))
+        # the native sections of mvc (21 to 24) are core; the recovery sections are not
+        spec[next_slot] = (r.kind_word(RECOVERY_SUB, k), (r.T_CORE | 2) if k < 32 else 2, 1, [], split_chunks(b, 1))
         next_slot += 1
     return spec
 
@@ -508,7 +517,7 @@ def to_v2(data):
         if kind == GCL_KIND:
             secs[12] = raw
         else:
-            need(kind >> 56 == 5 and (kind >> 16) & 0xFFFF == RECOVERY_SUB and (kind & 0xFFFF) >= 32, "slot %d holds a table the transcoder does not know" % slot)
+            need(kind >> 56 == 5 and (kind >> 16) & 0xFFFF == RECOVERY_SUB and ((kind & 0xFFFF) >= 32 or 21 <= (kind & 0xFFFF) <= 24), "slot %d holds a table the transcoder does not know" % slot)
             secs[kind & 0xFFFF] = raw
 
     g = gmt[0]
@@ -609,6 +618,9 @@ def to_v2(data):
             if ext & 64:
                 out += put_uleb(row[7])
     secs[6] = out
+    for k in (2, 3, 4, 5, 6):
+        if g[12] & (1 << k):
+            del secs[k]
     return dict(flags=flags, required=p["required"], sections=secs)
 
 
