@@ -1,0 +1,28 @@
+# [$sync]: [$all]
+# The recovery module of major 2, for the first stage compiler only (see pbc/shared/container/container_legacy.vtra)
+
+$fn: container_legacy_assemble(ptr cx, ptr secs, int64 hflags, int64 req, ptr lenp) -> ptr {
+    container_hashes(cx, 2, hflags, req, 0, secs);
+    $var: int64 n <- rd(secs, 0);
+    $var: ptr tbl <- bw_new(cx, 1024);
+    $var: int64 total <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        bwu(tbl, rd(secs, 8 + i * 32) as uint64); bb_u8(tbl, rd(secs, 16 + i * 32) as uint64); bwu(tbl, rd(secs, 32 + i * 32) as uint64);
+        total <- total + rd(secs, 32 + i * 32);
+        i <- i + 1;
+    }
+    $var: int64 all <- 96 + bb_len(tbl) as int64 + total;
+    $var: ptr f <- perm_alloc(cx, all + 16);
+    mem_zero(f, 96);
+    store_u8(f, 0x89); store_u8(f + 1, 0x56); store_u8(f + 2, 0x42); store_u8(f + 3, 0x46); store_u8(f + 4, 13); store_u8(f + 5, 10); store_u8(f + 6, 26); store_u8(f + 7, 10);
+    put_le(f + 8, 2, 2); put_le(f + 10, 0, 2); put_le(f + 12, 96, 2); put_le(f + 14, hflags, 2);
+    put_le(f + 16, req, 4); put_le(f + 20, 0, 4); put_le(f + 24, all, 4); put_le(f + 28, n, 2); put_le(f + 30, 0, 2);
+    mem_copy(f + 32, secs + 2048, 32); mem_copy(f + 64, secs + 2080, 32);
+    mem_copy(f + 96, bb_ptr(tbl), bb_len(tbl));
+    $var: int64 wo <- 96 + bb_len(tbl) as int64;
+    i <- 0;
+    $while (i < n) { mem_copy(f + wo, rd(secs, 24 + i * 32) as ptr, rd(secs, 32 + i * 32)); wo <- wo + rd(secs, 32 + i * 32); i <- i + 1; }
+    store_i64(lenp, all);
+    $ret f;
+}

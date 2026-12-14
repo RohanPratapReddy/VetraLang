@@ -1,0 +1,174 @@
+# [$sync]: [$all]
+# The container of major 2: only the first stage compiler (built by the seed) writes and reads it, because the container library of major 3 is
+# not in that stage. The full compiler and every tool built by it write and read the container of major 3 alone; they have the stand-ins of unified_glue.vtra.
+
+$fn: container_default_major(ptr cx) -> int64 { $ret 2; }
+
+$fn: container_hashes(ptr cx, int64 ver, int64 flags, int64 req, int64 opt, ptr secs) -> void {
+    $var: int64 major <- ver & 65535;
+    $var: int64 minor <- (ver >&s 16) & 65535;
+    # secs: count at 0, then per section 32 bytes: kind, flags, payload ptr, size; results go to cx slots B_CORE/B_FULL via the arena block at secs + 2048
+    $var: int64 count <- rd(secs, 0);
+    $var: ptr cc <- sha_new(cx);
+    $var: ptr tmp <- arena_alloc(cx, 64);
+    mem_copy(tmp, "VBFcore", 8);
+    put_le(tmp + 8, major, 2); put_le(tmp + 10, req, 4); put_le(tmp + 14, flags & 2, 4);
+    sha_update(cc, tmp, 18);
+    $var: ptr leaf <- arena_alloc(cx, 64);
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $var: ptr s <- secs + 8 + i * 32;
+        $if (rd(s, 0) < 32) { leaf_hash(cx, rd(s, 0), rd(s, 8) & 1, rd(s, 16) as ptr, rd(s, 24), leaf); sha_update(cc, leaf, 32); }
+        i <- i + 1;
+    }
+    sha_final(cc, secs + 2048);
+    $var: ptr fc <- sha_new(cx);
+    mem_copy(tmp, "VBFfull", 8);
+    put_le(tmp + 8, major, 2); put_le(tmp + 10, minor, 2); put_le(tmp + 12, flags, 4); put_le(tmp + 16, req, 4); put_le(tmp + 20, opt, 4);
+    sha_update(fc, tmp, 24);
+    sha_update(fc, secs + 2048, 32);
+    i <- 0;
+    $while (i < count) {
+        $var: ptr s2 <- secs + 8 + i * 32;
+        $if (rd(s2, 0) >= 32) { leaf_hash(cx, rd(s2, 0), rd(s2, 8) & 1, rd(s2, 16) as ptr, rd(s2, 24), leaf); sha_update(fc, leaf, 32); }
+        i <- i + 1;
+    }
+    sha_final(fc, secs + 2080);
+}
+
+$fn: tmp_sections(ptr cx, ptr secs, ptr tmp, int64 count) -> ptr {
+    wr(tmp, 0, count);
+    $var: int64 i <- 0;
+    $while (i < count) {
+        wr(tmp, 8 + i * 32, rd(secs, 8 + i * 32)); wr(tmp, 16 + i * 32, rd(secs, 16 + i * 32));
+        wr(tmp, 24 + i * 32, rd(secs, 24 + i * 32)); wr(tmp, 32 + i * 32, rd(secs, 32 + i * 32));
+        i <- i + 1;
+    }
+    $ret tmp;
+}
+
+$fn: container_legacy_read(ptr cx, ptr file, int64 len, ptr secs) -> int64 {
+    $var: int64 major <- get_le(file + 8, 2);
+    $var: int64 minor <- get_le(file + 10, 2);
+    $if (major != 2) { br_fail(cx, "unsupported major version"); $ret 0 - 1; }
+    $if (get_le(file + 12, 2) != 96) { br_fail(cx, "bad header size"); $ret 0 - 1; }
+    $var: int64 flags <- get_le(file + 14, 2);
+    $if ((flags & 65528) != 0) { br_fail(cx, "undefined header flags"); $ret 0 - 1; }
+    $if ((flags & 4) != 0) { br_fail(cx, "stream form is not accepted here"); $ret 0 - 1; }
+    $var: int64 req <- get_le(file + 16, 4);
+    $if ((req & ~(FEAT_SPEC | FEAT_DCV | FEAT_ATOMIC | FEAT_EH | FEAT_VECTOR)) != 0) { br_fail(cx, "unknown required feature"); $ret 0 - 1; }
+    $var: int64 opt <- get_le(file + 20, 4);
+    $if (get_le(file + 24, 4) != len) { br_fail(cx, "file size field differs from the file"); $ret 0 - 1; }
+    $var: int64 count <- get_le(file + 28, 2);
+    $if (count > 64) { diag_emit(cx, E_VBF_LIMIT, 0, "more than 64 sections"); $ret 0 - 1; }
+    $if (get_le(file + 30, 2) != 0) { br_fail(cx, "reserved field is not zero"); $ret 0 - 1; }
+    wr(cx, B_RPOS, (file + 96) as int64); wr(cx, B_REND, (file + len) as int64);
+    $var: ptr sizes <- arena_alloc(cx, 64 * 8);
+    $var: int64 i <- 0;
+    $var: int64 last_kind <- 0 - 1;
+    $var: uint64 sum <- 0;
+    $while (i < count) {
+        $var: int64 kind <- br_uleb(cx, 3) as int64;
+        $var: int64 fl <- br_byte(cx);
+        $var: int64 size <- br_uleb(cx, 5) as int64;
+        $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+        $if (kind <= last_kind) { br_fail(cx, "section kinds are not strictly ascending"); $ret 0 - 1; }
+        $if (kind > 65535) { br_fail(cx, "section kind out of range"); $ret 0 - 1; }
+        $if ((fl & 254) != 0) { br_fail(cx, "compressed sections are not supported"); $ret 0 - 1; }
+        $if (size > 2147483647 || size == 0) { br_fail(cx, "bad section size"); $ret 0 - 1; }
+        $if (kind >= 32768 && (fl & 1) == 0) { br_fail(cx, "a vendor section must be optional"); $ret 0 - 1; }
+        $if (kind < 32 && kind != VBF_KIND_META && kind != VBF_KIND_VIRB && kind != 2 && kind != 3 && kind != 4 && kind != 5 && kind != 6 && kind != 10 && kind != 12 && kind != 22 && kind != 23 && kind != 24 && (fl & 1) == 0) { br_fail(cx, "unknown core section"); $ret 0 - 1; }
+        wr(secs, 8 + i * 32, kind); wr(secs, 16 + i * 32, fl); wr(sizes, i * 8, size);
+        sum <- sum + (size as uint64);
+        last_kind <- kind;
+        i <- i + 1;
+    }
+    $var: int64 table_len <- rd(cx, B_RPOS) - (file as int64 + 96);
+    $if (sum > 4294967295) { br_fail(cx, "section sizes overflow"); $ret 0 - 1; }
+    $if (96 + table_len + (sum as int64) != len) { br_fail(cx, "the section table does not add up to the file size"); $ret 0 - 1; }
+    $var: int64 off <- 96 + table_len;
+    i <- 0;
+    $while (i < count) {
+        wr(secs, 24 + i * 32, (file + off) as int64);
+        wr(secs, 32 + i * 32, rd(sizes, i * 8));
+        off <- off + rd(sizes, i * 8);
+        i <- i + 1;
+    }
+    wr(secs, 0, count);
+    # a DCVBF module declares the feature exactly when it has a manifest, and only such a module has recovery sections
+    $var: int64 has_man <- 0;
+    $var: int64 has_rec <- 0;
+    $var: int64 ri2 <- 0;
+    $while (ri2 < count) {
+        $var: int64 rk <- rd(secs, 8 + ri2 * 32);
+        $if (rk == 48) { has_man <- 1; }
+        $if (rk >= 48 && rk <= 71) { has_rec <- 1; }
+        ri2 <- ri2 + 1;
+    }
+    $if (((req & FEAT_DCV) != 0) != (has_man == 1) || (has_rec == 1 && (req & FEAT_DCV) == 0)) { br_fail(cx, "recovery sections and the DCV feature disagree"); $ret 0 - 1; }
+    # integrity before any payload is parsed
+    $var: ptr tmp <- arena_alloc(cx, 4096);
+    container_hashes(cx, major | (minor <&s 16), flags, req, opt, tmp_sections(cx, secs, tmp, count));
+    $if (!mem_eq(tmp + 2048, file + 32, 32)) { diag_emit(cx, E_VBF_HASH, 0, "core hash"); $ret 0 - 1; }
+    $if (!mem_eq(tmp + 2080, file + 64, 32)) { diag_emit(cx, E_VBF_HASH, 0, "full hash"); $ret 0 - 1; }
+    $ret count;
+}
+
+$fn: container_legacy_write(ptr cx, ptr secs, int64 flags, int64 req) -> void {
+    $if (rd(cx, Y_XREQ) != 0) {
+        # a DCVBF module: the recovery sections are built from the core hash, then entered into the table
+        $var: ptr plain <- arena_alloc(cx, 64);
+        container_hashes(cx, 2, flags, req, 0, secs);
+        mem_copy(plain, secs + 2048, 32);
+        req <- req | FEAT_DCV;
+        container_hashes(cx, 2, flags, req, 0, secs);
+        $var: ptr core <- arena_alloc(cx, 64);
+        mem_copy(core, secs + 2048, 32);
+        $if (dcv_build(cx, core, plain) != 0) { diag_emit(cx, E_ICE, 0, "DCVBF emission failed"); $ret; }
+        $var: int64 xi <- 0;
+        $while (xi < rd(cx, Y_NXSEC)) {
+            $var: ptr xe <- (rd(cx, Y_XSEC) + xi * 32) as ptr;
+            $if (rd(xe, 0) >= 32) {
+                $var: int64 at2 <- rd(secs, 0);
+                wr(secs, 8 + at2 * 32, rd(xe, 0)); wr(secs, 16 + at2 * 32, 0); wr(secs, 24 + at2 * 32, rd(xe, 8)); wr(secs, 32 + at2 * 32, rd(xe, 16));
+                wr(secs, 0, at2 + 1);
+            }
+            xi <- xi + 1;
+        }
+    }
+    container_hashes(cx, 2, flags, req, 0, secs);
+    $var: int64 nsec <- rd(secs, 0);
+    # the table
+    $var: ptr tbl <- arena_alloc(cx, 512);
+    $var: int64 tl <- 0;
+    $var: int64 si <- 0;
+    $while (si < nsec) {
+        $var: ptr s <- secs + 8 + si * 32;
+        $var: int64 kind <- rd(s, 0);
+        $var: int64 size <- rd(s, 24);
+        $loop { $var: int64 b3 <- kind & 127; kind <- kind >&s 7; $if (kind == 0) { store_u8(tbl + tl, b3 as uint8); tl <- tl + 1; $break; } store_u8(tbl + tl, (b3 | 128) as uint8); tl <- tl + 1; }
+        store_u8(tbl + tl, 0); tl <- tl + 1;
+        $loop { $var: int64 b4 <- size & 127; size <- size >&s 7; $if (size == 0) { store_u8(tbl + tl, b4 as uint8); tl <- tl + 1; $break; } store_u8(tbl + tl, (b4 | 128) as uint8); tl <- tl + 1; }
+        si <- si + 1;
+    }
+    $var: int64 sumlen <- 0;
+    $var: int64 sl2 <- 0;
+    $while (sl2 < nsec) { sumlen <- sumlen + rd(secs, 32 + sl2 * 32); sl2 <- sl2 + 1; }
+    $var: int64 total <- 96 + tl + sumlen;
+    $var: ptr f <- perm_alloc(cx, total + 16);
+    store_u8(f, 0x89); store_u8(f + 1, 0x56); store_u8(f + 2, 0x42); store_u8(f + 3, 0x46);
+    store_u8(f + 4, 0x0D); store_u8(f + 5, 0x0A); store_u8(f + 6, 0x1A); store_u8(f + 7, 0x0A);
+    put_le(f + 8, 2, 2); put_le(f + 10, 0, 2); put_le(f + 12, 96, 2); put_le(f + 14, flags, 2);
+    put_le(f + 16, req, 4); put_le(f + 20, 0, 4); put_le(f + 24, total, 4); put_le(f + 28, nsec, 2); put_le(f + 30, 0, 2);
+    mem_copy(f + 32, secs + 2048, 32); mem_copy(f + 64, secs + 2080, 32);
+    mem_copy(f + 96, tbl, tl);
+    $var: int64 wo <- 96 + tl;
+    $var: int64 wi <- 0;
+    $while (wi < nsec) { mem_copy(f + wo, rd(secs, 24 + wi * 32) as ptr, rd(secs, 32 + wi * 32)); wo <- wo + rd(secs, 32 + wi * 32); wi <- wi + 1; }
+    wr(cx, B_FILE, f as int64); wr(cx, B_FLEN, total);
+}
+
+
+$fn: container_legacy_core_hash(ptr cx, ptr file, ptr sc) -> void {
+    container_hashes(cx, 2, get_le(file + 14, 2), get_le(file + 16, 4) & ~FEAT_DCV, 0, sc);
+}

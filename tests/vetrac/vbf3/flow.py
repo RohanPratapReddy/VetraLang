@@ -565,6 +565,12 @@ def to_v2_full(data):
 
 def roundtrip(path):
     raw = open(path, "rb").read()
+    if int.from_bytes(raw[8:10], "little") == 3:
+        # a container the compiler wrote: its sections, written again by the reference, give the same bytes
+        v2 = to_v2_full(raw)
+        data, nfuncs = to_v3_full(v2)
+        need(data == raw, "the reference writes other bytes from the sections of this container")
+        return "ok: %d functions; container %d bytes equal to the reference" % (nfuncs, len(raw))
     v2 = tc.v2_sections(raw)
     tc.build_tables(v2)  # refuses a section that has no table, the private stream first
     funcs = []

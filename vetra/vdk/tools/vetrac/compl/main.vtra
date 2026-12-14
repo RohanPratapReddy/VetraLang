@@ -13,7 +13,7 @@ $fn: driver_usage() -> void {
     out_str(2, "  --strict-tree            the ownership and shared reference rules of programs for the libraries, engines, kernels and tools of the tree too\n");
     out_str(2, "  --disable=name,name      switch language features off in the program: exceptions classes inheritance dynamic_dispatch containers\n                           generics state_machines async floats simd tensors gpu python_layout dynamic_values\n  --enable=name            switch on a feature that is off by default (python_layout, dynamic_values)\n  --preset=kernel          the kernel rules for the program (always on for the kernels of the tree)\n");
     out_str(2, "  -o file                  the VBF container (DCVBF with --emit-dcvbf); a machine code file is made from it by pbc\n  --target=name            x86_64-linux (default); aarch64-linux, riscv64-linux, x86_64 and aarch64 -freebsd,\n                           -netbsd, -openbsd, aarch64-android, x86_64 and aarch64 -windows and\n                           -macos, aarch64-ios, aarch64-ios-simulator, nvptx64, amdgcn: the target the\n                           conditional compilation ($cfg, $asm $target) sees; pbc takes the same name\n");
-    out_str(2, "  --profile=dev|release    checks of the generated code\n  --check                  compile and check, write nothing\n  --container=unified      write the container of major 3 (tables) instead of the one of version 2\n  --ssa                    block parameters from the frame slots\n");
+    out_str(2, "  --profile=dev|release    checks of the generated code\n  --check                  compile and check, write nothing\n  --ssa                    block parameters from the frame slots\n");
     out_str(2, "  --emit-vbf file          write the VBF container (the same as -o)\n  --emit-dcvbf             write the DCVBF recovery sections\n  --no-tree                no source tree sections\n");
     out_str(2, "  --lib                    a library (no main)\n  --no-prelude             without the prelude\n  --stats                  statistics\n  --help                   this text\n");
     out_str(2, "  --bypass=gate            bare metal bypass tags: refuse (default), report, check, shadow, permit\n  --bypass-level=level     highest hosting level of permit and check\n  --bypass-manifest=file   the files that may hold tags, with their hashes\n  --bypass-report=file     where the audit record of a permit build goes\n");
@@ -135,7 +135,6 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         $else $if (name_is(arg, str_len(arg), "--profile=release")) { wr(cx, P_DEV, 0); }
         $else $if (name_is(arg, str_len(arg), "--profile=dev")) { wr(cx, P_DEV, 1); }
         $else $if (name_is(arg, str_len(arg), "--check")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_CHECK); }
-        $else $if (name_is(arg, str_len(arg), "--container=unified")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_UNIFIED); }
         $else $if (name_is(arg, str_len(arg), "--privilege=off") || name_is(arg, str_len(arg), "--no-privilege-check")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_NOPRIV); }
         $else $if (name_is(arg, str_len(arg), "--poison")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_POISON); }
         $else $if (name_is(arg, str_len(arg), "--warn=no-inherit")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_NOINHLINT); }

@@ -3523,7 +3523,7 @@ $fn: dcv_load(ptr cx, ptr file, int64 len, ptr st) -> int64 {
     mem_copy(sc, secs, 8 + ncore * 32);
     wr(sc, 0, ncore);
     $if (get_le(file + 8, 2) == 3) { container_unified_core_hash(cx, file, get_le(file + 16, 4) & ~FEAT_DCV, sc + 2048); }
-    $else { container_hashes(cx, 2, get_le(file + 14, 2), get_le(file + 16, 4) & ~FEAT_DCV, 0, sc); }
+    $else { container_legacy_core_hash(cx, file, sc); }
     $if (!mem_eq(sc + 2048, rd(st, 72) as ptr, 32)) { $ret dcv_fail(cx, "plain_core_hash differs from the core (ERR_DCV_CORE_MISMATCH)"); }
     $ret 0;
 }

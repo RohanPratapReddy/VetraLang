@@ -72,3 +72,24 @@ $fn: container_unified_core_hash(ptr cx, ptr file, int64 required, ptr out) -> v
     $var: ptr full <- arena_alloc(cx, 64);
     unified_identity(st, file + unified_get(file, 56, 8), unified_get(file, 40, 4), unified_get(file, 10, 2), unified_get(file, 14, 2), required, out, full);
 }
+
+# The container of major 2 is not carried by the full compiler: the names of container_legacy.vtra, which only the first stage has, refuse
+$fn: container_default_major(ptr cx) -> int64 { $ret 3; }
+
+$fn: container_legacy_read(ptr cx, ptr file, int64 len, ptr secs) -> int64 {
+    br_fail(cx, "the container of major 2 is not read any more, only the one of major 3");
+    $ret 0 - 1;
+}
+
+$fn: container_legacy_write(ptr cx, ptr secs, int64 flags, int64 req) -> void {
+    diag_emit(cx, E_ICE, 0, "the container of major 2 is not written any more");
+}
+
+$fn: container_legacy_assemble(ptr cx, ptr secs, int64 hflags, int64 req, ptr lenp) -> ptr {
+    diag_emit(cx, E_ICE, 0, "the container of major 2 is not written any more");
+    $ret 0 as ptr;
+}
+
+$fn: container_legacy_core_hash(ptr cx, ptr file, ptr sc) -> void {
+    mem_zero(sc + 2048, 32);
+}
