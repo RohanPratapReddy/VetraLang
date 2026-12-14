@@ -73,6 +73,16 @@ $fn: na_emit_virb(ptr tl, ptr e, ptr file, int64 len, ptr asked, ptr chip, ptr s
     wr(n, NA_E, e as int64);
     wr(n, NA_CX, cx as int64);
     $var: ptr context <- na_context(target);
+    # what the development build asked for: the runtime, the record of exercised functions, the budgets
+    $if (rd(nt, NT_PRESENT) != 0) {
+        $var: int64 development <- rd(nt, NT_DEVELOPMENT);
+        $if ((development & 1) != 0) { wr(context, X_RUNTIME, 1); }
+        $if ((development & 2) != 0) { wr(context, X_EXERCISED, 1); }
+        $if ((development & 4) != 0) { wr(context, X_BUILD, 1); }   # the production build (the value of BUILD_PRODUCTION in the mvc base)
+        wr(context, X_BUDGET_STACK, rd(nt, NT_BUDGET_STACK));
+        wr(context, X_BUDGET_SECONDS, rd(nt, NT_BUDGET_SECONDS));
+        wr(context, X_BUDGET_MEMORY, rd(nt, NT_BUDGET_MEMORY));
+    }
     wr(context, X_ROUTINE_REFUSE, rt_parse_refusals(rdp(script, 24)));
     $if (chip_name as int64 != 0) {
         na_chip_reader(context, chip_name);

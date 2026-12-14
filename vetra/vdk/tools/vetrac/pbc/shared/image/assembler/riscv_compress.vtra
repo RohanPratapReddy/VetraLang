@@ -13,6 +13,8 @@ $fn: grc_small(int64 r) -> bool { $ret r >= 8 && r <= 15; }
 $fn: grc_word(ptr g, int64 w) -> int64 {
     $var: bool wide <- rd(g, GA_WIDE) != 0;
     $var: bool double <- (rd(g, GA_FLAGS) & 4) != 0;
+    # the Zcb forms are used only when the flags ask for them (bit 20, the value 1048576, together with the C bit)
+    $var: bool zcb <- (rd(g, GA_FLAGS) & 1048577) == 1048577;
     $var: int64 op <- w & 127;
     $var: int64 rd0 <- (w >&s 7) & 31;
     $var: int64 f3 <- (w >&s 12) & 7;
@@ -49,6 +51,9 @@ $fn: grc_word(ptr g, int64 w) -> int64 {
             $if (sh != 0 && (wide || sh < 32)) { $ret 32769 | (arith <&s 10) | (((sh >&s 5) & 1) <&s 12) | ((rd0 - 8) <&s 7) | ((sh & 31) <&s 2); }
             $ret 0 - 1;
         }
+        # Zcb: c.zext.b (andi with 255) and c.not (xori with -1)
+        $if (zcb && f3 == 7 && rd0 == rs1 && grc_small(rd0) && imm == 255) { $ret 40033 | ((rd0 - 8) <&s 7); }
+        $if (zcb && f3 == 4 && rd0 == rs1 && grc_small(rd0) && imm == 0 - 1) { $ret 40053 | ((rd0 - 8) <&s 7); }
         $if (f3 == 7 && rd0 == rs1 && grc_small(rd0) && imm >= 0 - 32 && imm <= 31) { $ret 34817 | (((imm >&s 5) & 1) <&s 12) | ((rd0 - 8) <&s 7) | ((imm & 31) <&s 2); }
         $ret 0 - 1;
     }
@@ -73,6 +78,7 @@ $fn: grc_word(ptr g, int64 w) -> int64 {
             $if (f7 == 0 && f3 == 4) { base <- 35873; }
             $if (f7 == 0 && f3 == 6) { base <- 35905; }
             $if (f7 == 0 && f3 == 7) { base <- 35937; }
+            $if (zcb && f7 == 1 && f3 == 0) { base <- 40001; }
             $if (base >= 0) {
                 $if (rd0 == rs1) { $ret base | ((rd0 - 8) <&s 7) | ((rs2 - 8) <&s 2); }
                 $if (rd0 == rs2 && f7 != 32) { $ret base | ((rd0 - 8) <&s 7) | ((rs1 - 8) <&s 2); }
@@ -87,6 +93,19 @@ $fn: grc_word(ptr g, int64 w) -> int64 {
         $ret 0 - 1;
     }
     $var: bool single <- !wide && (rd(g, GA_FLAGS) & 6) != 0;
+    # Zcb loads and stores of bytes and halfwords: c.lbu, c.lhu, c.lh, c.sb, c.sh (registers x8 to x15, small unsigned offsets)
+    $if (zcb && op == 3 && (f3 == 4 || f3 == 5 || f3 == 1) && grc_small(rd0) && grc_small(rs1) && imm >= 0) {
+        $if (f3 == 4 && imm < 4) { $ret 32768 | ((rs1 - 8) <&s 7) | ((imm & 1) <&s 6) | (((imm >&s 1) & 1) <&s 5) | ((rd0 - 8) <&s 2); }
+        $if (f3 == 5 && (imm == 0 || imm == 2)) { $ret 33792 | ((rs1 - 8) <&s 7) | (((imm >&s 1) & 1) <&s 5) | ((rd0 - 8) <&s 2); }
+        $if (f3 == 1 && (imm == 0 || imm == 2)) { $ret 33856 | ((rs1 - 8) <&s 7) | (((imm >&s 1) & 1) <&s 5) | ((rd0 - 8) <&s 2); }
+        $ret 0 - 1;
+    }
+    $if (zcb && op == 35 && (f3 == 0 || f3 == 1) && grc_small(rs2) && grc_small(rs1)) {
+        $var: int64 low <- grc_signed(((w >&s 25) <&s 5) | ((w >&s 7) & 31), 12);
+        $if (f3 == 0 && low >= 0 && low < 4) { $ret 34816 | ((rs1 - 8) <&s 7) | ((low & 1) <&s 6) | (((low >&s 1) & 1) <&s 5) | ((rs2 - 8) <&s 2); }
+        $if (f3 == 1 && (low == 0 || low == 2)) { $ret 35840 | ((rs1 - 8) <&s 7) | (((low >&s 1) & 1) <&s 5) | ((rs2 - 8) <&s 2); }
+        $ret 0 - 1;
+    }
     $if (op == 3 || (op == 7 && ((double && f3 == 3) || (single && f3 == 2)))) {
         $var: bool fl <- op == 7;
         $if (!fl && f3 != 2 && !(wide && f3 == 3)) { $ret 0 - 1; }
@@ -261,6 +280,7 @@ $fn: ga_rv_attributes(ptr cx, ptr g) -> ptr {
         $if (compressed) { buf_str(cx, t, "_c2p0"); }
         buf_str(cx, t, "_zicsr2p0_zifencei2p0_zmmul1p0_zaamo1p0_zalrsc1p0");
         $if (compressed) { buf_str(cx, t, "_zca1p0"); }
+        $if (compressed && (rd(g, GA_FLAGS) & 1048576) != 0) { buf_str(cx, t, "_zcb1p0"); }
         $if (compressed && rd(g, GA_WIDE) != 0 && (rd(g, GA_FLAGS) & 4) != 0) { buf_str(cx, t, "_zcd1p0"); }
         arch <- buf_data(t);
         an <- buf_len(t);

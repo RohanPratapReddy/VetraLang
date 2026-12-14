@@ -10,12 +10,8 @@ $const: int64 GV_BCAST <- 32;
 $const: int64 GV_ER <- 40;
 $const: int64 GV_OP <- 48;
 $const: int64 GV_BYTES <- 56;
-# the table: the text after each key; the names alone are marked too
-$fn: gv_table(ptr cx, ptr g) -> ptr {
-    $if (rdp(g, GA_VECTOR) as int64 != 0) { $ret rdp(g, GA_VECTOR); }
-    $var: int64 line <- ga_to_main(cx, g);
-    $var: ptr m <- map_new(cx);
-    $var: ptr t <- gv_text(cx);
+# the text of one table into the map: the key (and the name alone) and the entry text after it
+$fn: gv_load(ptr cx, ptr m, ptr t) -> void {
     $var: int64 len <- str_len(t);
     $var: int64 i <- 0;
     $while (i < len) {
@@ -28,6 +24,14 @@ $fn: gv_table(ptr cx, ptr g) -> ptr {
         $while (byte_at(t, i) != 59) { i <- i + 1; }
         i <- i + 1;
     }
+}
+# the table: the text after each key; the names alone are marked too. The generated table first, then the one of the XOP and matrix instructions
+$fn: gv_table(ptr cx, ptr g) -> ptr {
+    $if (rdp(g, GA_VECTOR) as int64 != 0) { $ret rdp(g, GA_VECTOR); }
+    $var: int64 line <- ga_to_main(cx, g);
+    $var: ptr m <- map_new(cx);
+    gv_load(cx, m, gv_text(cx));
+    gv_load(cx, m, gv_extra_text(cx));
     wrp(g, GA_VECTOR, m);
     ga_from_main(cx, g, line);
     $ret m;
@@ -96,6 +100,7 @@ $fn: gv_operand(ptr cx, ptr g, int64 k, ptr rec, bool intel) -> void {
         $var: int64 letter <- 0;
         $if (cl == GX_XMM) { letter <- 120; } $else $if (cl == GX_YMM) { letter <- 121; } $else $if (cl == GX_ZMM) { letter <- 122; }
         $else $if (cl == GX_MASK) { letter <- 107; } $else $if (cl == GX_C32) { letter <- 114; } $else $if (cl == GX_C64) { letter <- 82; }
+        $else $if (cl == GX_TMM) { letter <- 116; }
         $if (letter == 0) { ga_fail(cx, g, "this register cannot be used by this instruction", s0, n0); }
         wr(rec, GV_CLASS, letter);
         wr(rec, GV_NUM, (r >&s 8) & 255);
@@ -191,6 +196,28 @@ $fn: gv_alias(ptr name, int64 nn, ptr out) -> int64 {
         $if (unsigned) { byte_put(out, at, 117); at <- at + 1; }
         byte_put(out, at, size);
         $ret idx * 256 + at + 1;
+    }
+    # the XOP comparisons with the predicate in the name: vpcomltb, vpcomgeuq, vpcomtrueuw ... (the predicate is the immediate; the table holds vpcomb and the like)
+    $if (ga_starts(name, nn, "vpcom") && nn >= 8) {
+        $var: int64 plen <- 2;
+        $while (plen <= 5) {
+            $var: int64 pidx <- gv_word_index("lt le gt ge eq neq false true", name + 5, plen);
+            $var: int64 rest <- nn - 5 - plen;
+            $if (pidx >= 0 && (rest == 1 || rest == 2)) {
+                $var: int64 s1 <- ga_lower(byte_at(name, 5 + plen));
+                $var: int64 s2 <- 0;
+                $if (rest == 2) { s2 <- ga_lower(byte_at(name, 6 + plen)); }
+                $var: bool plain <- rest == 1 && (s1 == 98 || s1 == 119 || s1 == 100 || s1 == 113);
+                $var: bool unsigned <- rest == 2 && s1 == 117 && (s2 == 98 || s2 == 119 || s2 == 100 || s2 == 113);
+                $if (plain || unsigned) {
+                    byte_put(out, 0, 118); byte_put(out, 1, 112); byte_put(out, 2, 99); byte_put(out, 3, 111); byte_put(out, 4, 109);
+                    byte_put(out, 5, s1);
+                    $if (rest == 2) { byte_put(out, 6, s2); }
+                    $ret pidx * 256 + 5 + rest;
+                }
+            }
+            plen <- plen + 1;
+        }
     }
     $if (ga_starts(name, nn, "vpclmul") && nn == 13) {
         $var: int64 idx <- gv_word_index("lql hql lqh hqh", name + 7, 3);
@@ -351,9 +378,13 @@ $fn: gv_emit(ptr cx, ptr g, ptr ent, ptr recs, int64 count, ptr w, int64 wn, ptr
         rmreg <- vvvv;
         vvvv <- swap;
     }
+    # the markers after the roles: z, the r/m field is a register that is zero (no operand names it); q, the memory operand has a SIB byte always
+    $var: int64 marker <- byte_at(ent, roles + count);
+    $if (marker == 122 && memop as int64 == 0 && rmreg < 0) { rmreg <- 0; }
     $var: ptr c <- alloc(cx, 208);
     wr(c, GX_C_DISP_AT, 0 - 1);
     wr(c, GX_C_SCALE, scale);
+    $if (marker == 113) { wr(c, GX_C_SIB, 1); }
     $if (vsib) { wr(c, GX_C_VSIB, 1); }
     $var: int64 regfield <- reg & 7;
     $if (digit >= 0) { regfield <- digit; reg <- 0; }
@@ -365,7 +396,8 @@ $fn: gv_emit(ptr cx, ptr g, ptr ent, ptr recs, int64 count, ptr w, int64 wn, ptr
     $if (memop as int64 != 0) {
         $var: int64 base <- rd(memop, GX_O_BASE);
         $var: int64 idx <- rd(memop, GX_O_INDEX);
-        $if (base >= 8) { bbit <- 1; }
+        $if (base >= 16 || (!vsib && idx >= 16)) { ga_fail(cx, g, "the general registers 16 to 31 in the address of a vector instruction are not assembled", w, wn); }
+        $if (base >= 0 && ((base >&s 3) & 1) == 1) { bbit <- 1; }
         $if (idx >= 0 && ((idx >&s 3) & 1) == 1) { xbit <- 1; }
         seg <- rd(memop, GX_O_SEG);
         $var: int64 bc <- rd(memop, GX_O_BCLASS);
@@ -390,7 +422,10 @@ $fn: gv_emit(ptr cx, ptr g, ptr ent, ptr recs, int64 count, ptr w, int64 wn, ptr
         gx_byte(c, 197);
         gx_byte(c, ((1 - rbit) <&s 7) | ((15 - (vvvv & 15)) <&s 3) | (len <&s 2) | pp);
     } $else {
-        gx_byte(c, 196);
+        # the maps 8 to 10 are the XOP instructions: their prefix is 8F, the rest of it is the three byte form of the VEX
+        $var: int64 lead <- 196;
+        $if (mp >= 8) { lead <- 143; }
+        gx_byte(c, lead);
         gx_byte(c, ((1 - rbit) <&s 7) | ((1 - xbit) <&s 6) | ((1 - bbit) <&s 5) | mp);
         gx_byte(c, (wbit <&s 7) | ((15 - (vvvv & 15)) <&s 3) | (len <&s 2) | pp);
     }

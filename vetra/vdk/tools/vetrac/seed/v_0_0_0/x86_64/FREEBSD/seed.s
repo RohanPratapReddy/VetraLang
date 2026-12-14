@@ -3,7 +3,7 @@
 
 # ============================================================================
 # Vetra v0.0.0 Minimal Bootstrapping Seed Compiler (FreeBSD x86_64)
-# Location: vetra/vdk/tools/vetrac/seed/v0.0.0/x86_64/FREEBSD/seed.s
+# Location: vetra/vdk/tools/vetrac/seed/v_0_0_0/x86_64/FREEBSD/seed.s
 # Zero libc, pure GNU as --64 + ld. Compiles Vetra-0 -> native FreeBSD ELF64 directly.
 # Supports: basic dtypes, $var/$const, $fn, $struct, $cls/$mtd/$cslf,
 #           $if/$else, $while/$for/$loop/$break/$continue, $label/$jmp/$goto,

@@ -891,6 +891,16 @@ $fn: vbfw_target(ptr cx, ptr startup, ptr script) -> ptr {
     vbfw_uleb(cx, out, 0);
     vbfw_string(cx, out, startup);
     vbfw_string(cx, out, script);
+    # the development record: flags (bit 0 the runtime is part of the program, bit 1 the record of exercised functions, bit 2 a production build),
+    # then the budgets of stack, seconds and memory (0 stands for the default of the back end)
+    $var: int64 development <- 0;
+    $if (rd(cx, X_RUNTIME) != 0) { development <- development | 1; }
+    $if (rd(cx, X_EXERCISED) != 0) { development <- development | 2; }
+    $if (rd(cx, X_BUILD) != BUILD_DEVELOPMENT) { development <- development | 4; }
+    vbfw_uleb(cx, out, development);
+    vbfw_uleb(cx, out, rd(cx, X_BUDGET_STACK));
+    vbfw_uleb(cx, out, rd(cx, X_BUDGET_SECONDS));
+    vbfw_uleb(cx, out, rd(cx, X_BUDGET_MEMORY));
     $ret out;
 }
 # the assembly section: the text of every block that the functions hold

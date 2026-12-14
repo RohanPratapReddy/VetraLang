@@ -50,6 +50,8 @@ $const: int64 GX_DEBUG <- 10;
 $const: int64 GX_YMM <- 11;
 $const: int64 GX_ZMM <- 12;
 $const: int64 GX_MASK <- 17;
+# the tile registers of the matrix extension (tmm0 to tmm7)
+$const: int64 GX_TMM <- 18;
 $const: int64 GX_RIP <- 13;
 $const: int64 GX_EIP <- 14;
 $const: int64 GX_RIZ <- 15;
@@ -207,7 +209,7 @@ $fn: gx_tables_build(ptr cx, ptr g) -> void {
                 $var: int64 bits <- 0;
                 $while (j < wn) {
                     $var: int64 c <- byte_at(w, j);
-                    $if (c == 120) { bits <- bits | 1; } $else $if (c == 121) { bits <- bits | 2; } $else $if (c == 107) { bits <- bits | 4; } $else $if (c == 118) { bits <- bits | 16; }
+                    $if (c == 120) { bits <- bits | 1; } $else $if (c == 121) { bits <- bits | 2; } $else $if (c == 107) { bits <- bits | 4; } $else $if (c == 118) { bits <- bits | 16; } $else $if (c == 97) { bits <- bits | 32; }
                     j <- j + 1;
                 }
                 wr(e, GX_E_FLAGS, bits);
@@ -559,6 +561,8 @@ $const: int64 GX_C_SIZE <- 168;
 $const: int64 GX_C_RELAX <- 176;
 $const: int64 GX_C_SCALE <- 184;
 $const: int64 GX_C_VSIB <- 192;
+# the memory operand always has a SIB byte (the tile loads and stores)
+$const: int64 GX_C_SIB <- 200;
 
 $fn: gx_byte(ptr c, int64 v) -> void {
     $var: int64 n <- rd(c, GX_C_LEN);
@@ -610,7 +614,7 @@ $fn: gx_register_ok(ptr cx, ptr g, ptr op, ptr text, int64 n) -> void {
     $if (!gx_wide(g) && (rd(op, GX_O_NUMBER) >= 8 && class != GX_STACK && class != GX_CONTROL && class != GX_DEBUG || class == GX_C64 || class == GX_RIP)) {
         ga_fail(cx, g, "this register needs 64 bit mode", text, n);
     }
-    $if (rd(op, GX_O_NUMBER) >= 16 && class != GX_CONTROL && class != GX_DEBUG) { ga_fail(cx, g, "this register needs the extended vector encoding, which is not assembled", text, n); }
+    $if (rd(op, GX_O_NUMBER) >= 16 && class != GX_CONTROL && class != GX_DEBUG && !(class >= GX_C8 && class <= GX_C64)) { ga_fail(cx, g, "this register needs the extended vector encoding, which is not assembled", text, n); }
     $if (class == GX_YMM) { ga_fail(cx, g, "vector registers of 256 bits are not assembled", text, n); }
 }
 # one instruction: the entry e, the operands ops (in the order of the entry), and the prefix bytes of the line
@@ -655,6 +659,8 @@ $fn: gx_encode(ptr cx, ptr g, ptr e, ptr ops, int64 count, ptr pre, int64 pre_le
     $var: int64 rex <- 0;
     $var: bool need_rex <- false;
     $var: bool high <- false;
+    # the bits of the REX2 prefix that REX has no room for: 1 is B4, 2 is X4, 4 is R4 (the registers 16 to 31)
+    $var: int64 apx <- 0;
     $var: int64 seg <- 0 - 1;
     $var: bool addr32 <- false;
     $var: int64 reg_n <- 0;
@@ -663,7 +669,8 @@ $fn: gx_encode(ptr cx, ptr g, ptr e, ptr ops, int64 count, ptr pre, int64 pre_le
     $if (reg_op >= 0) {
         $var: ptr o <- ops + reg_op * GX_O_BYTES;
         reg_n <- rd(o, GX_O_NUMBER);
-        $if (reg_n >= 8) { rex <- rex | 4; }
+        $if (((reg_n >&s 3) & 1) != 0) { rex <- rex | 4; }
+        $if (reg_n >= 16) { apx <- apx | 4; }
     }
     $if (rm_op >= 0) { rmo <- ops + rm_op * GX_O_BYTES; }
     $var: int64 k <- 0;
@@ -676,18 +683,25 @@ $fn: gx_encode(ptr cx, ptr g, ptr e, ptr ops, int64 count, ptr pre, int64 pre_le
         k <- k + 1;
     }
     $var: int64 plus_n <- 0;
-    $if (m == 9 && plus_op >= 0) { plus_n <- rd(ops + plus_op * GX_O_BYTES, GX_O_NUMBER); $if (plus_n >= 8) { rex <- rex | 1; } }
+    $if (m == 9 && plus_op >= 0) { plus_n <- rd(ops + plus_op * GX_O_BYTES, GX_O_NUMBER); $if (((plus_n >&s 3) & 1) != 0) { rex <- rex | 1; } $if (plus_n >= 16) { apx <- apx | 1; } }
     $if (rmo as int64 == 0) {
         $var: int64 q <- 0;
         $while (q < count) { $if (rd(ops + q * GX_O_BYTES, GX_O_KIND) == GX_BARE || rd(ops + q * GX_O_BYTES, GX_O_KIND) == GX_MEMORY) { seg <- rd(ops + q * GX_O_BYTES, GX_O_SEG); } q <- q + 1; }
     }
     $if (rmo as int64 != 0) {
-        $if (rd(rmo, GX_O_KIND) == GX_REGISTER) { $if (rd(rmo, GX_O_NUMBER) >= 8) { rex <- rex | 1; } }
+        $if (rd(rmo, GX_O_KIND) == GX_REGISTER) {
+            $if (((rd(rmo, GX_O_NUMBER) >&s 3) & 1) != 0) { rex <- rex | 1; }
+            $if (rd(rmo, GX_O_NUMBER) >= 16) { apx <- apx | 1; }
+        }
         $else {
             seg <- rd(rmo, GX_O_SEG);
             $var: int64 bc <- rd(rmo, GX_O_BCLASS);
-            $if (rd(rmo, GX_O_BASE) >= 8) { rex <- rex | 1; }
-            $if (rd(rmo, GX_O_INDEX) >= 8) { rex <- rex | 2; }
+            $var: int64 mem_base <- rd(rmo, GX_O_BASE);
+            $var: int64 mem_index <- rd(rmo, GX_O_INDEX);
+            $if (mem_base >= 0 && ((mem_base >&s 3) & 1) != 0) { rex <- rex | 1; }
+            $if (mem_index >= 0 && ((mem_index >&s 3) & 1) != 0) { rex <- rex | 2; }
+            $if (mem_base >= 16) { apx <- apx | 1; }
+            $if (mem_index >= 16) { apx <- apx | 2; }
             $if (wide && (bc == GX_C32 || bc == GX_EIP)) { addr32 <- true; }
             $if (!wide && (bc == GX_C16 || bc == GX_C64 || bc == GX_RIP)) { ga_fail(cx, g, "this address needs another mode", w, wn); }
             $if (bc == GX_C16) { ga_fail(cx, g, "16 bit addresses are not assembled", w, wn); }
@@ -697,6 +711,17 @@ $fn: gx_encode(ptr cx, ptr g, ptr e, ptr ops, int64 count, ptr pre, int64 pre_le
         $if (!wide) { ga_fail(cx, g, "this needs 64 bit mode", w, wn); }
         $if (high) { ga_fail(cx, g, "a high byte register cannot be used with this operand", w, wn); }
     }
+    # the extended registers need the REX2 prefix, which has the first two opcode maps: one byte opcodes and 0F ones. A form with a longer
+    # opcode needs the promoted vector encoding, which is not assembled. jmpabs has the prefix always (the flag a of its entry)
+    $var: int64 op_bytes <- rd(e, GX_E_OPCLEN);
+    $var: int64 op_first <- (rd(e, GX_E_OPC) >&s (8 * (op_bytes - 1))) & 255;
+    $var: bool rex2 <- apx != 0 || (rd(e, GX_E_FLAGS) & 32) != 0;
+    $if (rex2) {
+        $if (!wide) { ga_fail(cx, g, "this needs 64 bit mode", w, wn); }
+        $if (high) { ga_fail(cx, g, "a high byte register cannot be used with this operand", w, wn); }
+        $if (op_bytes > 2 || (op_bytes == 2 && op_first != 15)) { ga_fail(cx, g, "this instruction with the registers 16 to 31 needs the promoted vector encoding, which is not assembled", w, wn); }
+        $if (apx != 0 && m == 9 && op_bytes == 1 && (pfx & 8) == 0 && (op_first == 80 || op_first == 88)) { ga_fail(cx, g, "push and pop of the registers 16 to 31 are pushp and popp", w, wn); }
+    }
     # the prefixes
     $var: int64 j <- 0;
     $while (j < pre_len) { gx_byte(c, byte_at(pre, j)); j <- j + 1; }
@@ -705,7 +730,12 @@ $fn: gx_encode(ptr cx, ptr g, ptr e, ptr ops, int64 count, ptr pre, int64 pre_le
     $if ((pfx & 1) != 0) { gx_byte(c, 102); }
     $if ((pfx & 2) != 0) { gx_byte(c, 242); }
     $if ((pfx & 4) != 0) { gx_byte(c, 243); }
-    $if (rex != 0 || need_rex) { gx_byte(c, 64 | rex); }
+    $if (rex2) {
+        gx_byte(c, 213);
+        $var: int64 map_bit <- 0;
+        $if (op_bytes == 2) { map_bit <- 1; }
+        gx_byte(c, (map_bit <&s 7) | (((apx >&s 2) & 1) <&s 6) | (((apx >&s 1) & 1) <&s 5) | ((apx & 1) <&s 4) | (rex & 15));
+    } $else $if (rex != 0 || need_rex) { gx_byte(c, 64 | rex); }
     # the opcode
     $var: int64 oplen <- rd(e, GX_E_OPCLEN);
     $var: int64 opc <- rd(e, GX_E_OPC);
@@ -713,6 +743,8 @@ $fn: gx_encode(ptr cx, ptr g, ptr e, ptr ops, int64 count, ptr pre, int64 pre_le
     $if (m == 9) { add <- plus_n & 7; }
     $if (m == 10 && st_op >= 0) { add <- rd(ops + st_op * GX_O_BYTES, GX_O_NUMBER); }
     j <- oplen - 1;
+    # the map bit of the REX2 prefix stands for the 0F byte
+    $if (rex2 && oplen == 2) { j <- 0; }
     $while (j >= 0) {
         $var: int64 b <- (opc >&s (8 * j)) & 255;
         $if (j == 0) { b <- b + add; }
@@ -845,7 +877,7 @@ $fn: gx_memory(ptr cx, ptr g, ptr c, ptr o, int64 regfield, ptr w, int64 wn) -> 
         $if (!has_sym) { gx_put_at(c, rd(c, GX_C_DISP_AT), value, 4); }
         $ret;
     }
-    $var: bool sib <- idx >= 0 || (base >= 0 && (base & 7) == 4);
+    $var: bool sib <- idx >= 0 || (base >= 0 && (base & 7) == 4) || rd(c, GX_C_SIB) != 0;
     $var: int64 mod <- 0;
     $var: int64 sc <- rd(c, GX_C_SCALE);
     $var: int64 v8 <- value;

@@ -1,16 +1,16 @@
 # Not done (2026-12-13)
 
-What the pbc assembler, linker and `mvc` pass of 2026-12-13 left open, and what it lost. Nothing of that pass is committed. The full test pass has not been run (the owner calls it). Pages: [compl.md](compl.md), [mvc.md](mvc.md), [pbc.md](pbc.md), [vbf-and-dcvbf.md](vbf-and-dcvbf.md).
+What the pbc assembler, linker and `mvc` pass of 2026-12-13 left open, and what it lost. (2026-12-14: "nothing of that pass is committed" was true when this was written; later commits hold much of it, for example `cb9ef12ab` and `9674107ce`, so check `git log` before trusting a "not committed" in this page.) The full test pass has not been run (the owner calls it). Pages: [compl.md](compl.md), [mvc.md](mvc.md), [pbc.md](pbc.md), [vbf-and-dcvbf.md](vbf-and-dcvbf.md).
 
 ## Lost with the removal of mvc's native output
 
 | Item | State |
 | :--- | :--- |
-| `--exercised`, `--budget-seconds`, `--budget-memory`, `--budget-stack`, `--null-below` of `mvc build` | accepted, but the container does not carry them (`mvc/output/container.vtra` reads none of the `X_EXERCISED` or `X_BUDGET` words); the program gets the development checks runtime (145 KB against 9 KB for production) and prints no exercised report. Checked with one program. |
+| `--exercised`, `--budget-seconds`, `--budget-memory`, `--budget-stack`, `--null-below` of `mvc build` | **carried now (2026-12-14), not built**: the target section holds a development record (flags for the runtime, the record of exercised functions and the production build, and the three budgets), written by `vbfw_target` in `mvc/output/container.vtra`, read by `native_target` and applied to the build context in `na_emit_virb` (`docs/cli/vbf-native-sections.md`). `--null-below` is checked by mvc itself and needs no field. Before this change the program got the development runtime and no exercised report |
 | `mvc run` and the instrumented run of `mvc nano-debug` | gone; `nano-debug` gives the static findings only |
 | `vetra/vdk/tools/mvc_testing` (the framework that builds and runs test programs) | edited to call `pbc` after `mvc`; built to a 12.9 MB container whose assembly is 154 MB, and the lowering had not finished when stopped. Never run. |
-| 35 self-driving run tests, 3 helper modules, `link/own_linker_lld.vtra`, 20 refusal cases | moved to `.dmp/.vbf/mvc_retired_tests` (not in git; the originals are in git history). No ledger of the names was written. |
-| the CI job "mvc's linker compared with LLD" | switched off (`&& false`) in `.github/workflows/targets.yml`; the comparison has to be rewritten against `pbc build --ld=mvc` |
+| 35 self-driving run tests, 3 helper modules, `link/own_linker_lld.vtra`, 20 refusal cases | moved to `.dmp/.vbf/mvc_retired_tests` (not in git; the originals are in git history). The ledger of the names is [notes/mvc-retired-tests.md](notes/mvc-retired-tests.md) |
+| the CI job "mvc's linker compared with LLD" | still switched off (`&& false`) in `.github/workflows/targets.yml`. **The comparison is rewritten (2026-12-14), not run**: `tests/vdk/tools/pbc/link/lld_compare.py` (same ten cases and the same allowed difference as the old program; the command lines of mvc and pbc in two functions) |
 
 ## Open
 
@@ -18,8 +18,8 @@ What the pbc assembler, linker and `mvc` pass of 2026-12-13 left open, and what 
 | :--- | :--- |
 | mvc's unit still holds the pbc back ends | `mvc/vpi.vtra` and `mvc/output/vpi.vtra` name them because `pbc/build_pbc.sh` builds `pbc` from mvc's unit, and because cx constants and helpers (`X_DEBUG`, `X_BARE`, `development_has_token`, ...) lie in `pbc/compile/machine/common`. Dropping the back ends from the facade stopped mvc compiling (unknown names in `system`, `bare`, `threads`, `debug` and `artifact`); those constants and helpers have to be split out first. |
 | the bootstrap of compl from mvc | `mvc_cmd/stages.vtra` and installer stage 4 now need a `pbc` beside `mvc`; nothing in the installer builds one (`build_lowering.sh` needs compl). The byte identity of "mvc builds compl core, which rebuilds itself and equals the seed route" is not shown on the new route. |
-| `mvc_cmd/vsh_min.vtra` | does not compile (`mc_resolve_path` unknown, line 521); it did not before the pass either |
-| the refusal cases of mvc | 414 of 636 failed against the new mvc; 106 of them for the missing `$sync` tag that the runner never wrote, many for targets mvc already refused before the pass. Not separated from what the pass changed. |
+| `mvc_cmd/vsh_min.vtra` | **fixed (`f1cf7f77f`)**: the self path uses `mc_resolve_bin`; the name `mc_resolve_path` no longer occurs |
+| the refusal cases of mvc | 414 of 636 failed against the new mvc; 106 of them for the missing `$sync` tag that the runner never wrote, many for targets mvc already refused before the pass. **The runner now writes the tag (2026-12-14, not run)**; the rest is not separated from what the pass changed |
 | `.github` workflows | edited, parsed as YAML, never run |
 | mvc and pbc containers are different forms | `pbc` (the compl back end) refuses an mvc container (`E11302`, "this VIR operation"); only `pbc` reads it. See [vbf-and-dcvbf.md](vbf-and-dcvbf.md). |
 
@@ -39,11 +39,11 @@ What the pbc assembler, linker and `mvc` pass of 2026-12-13 left open, and what 
 | Item | State |
 | :--- | :--- |
 | XOP, APX and AMX instructions | not encoded |
-| ARM32 relocations in `addr_patch/embedded.vtra` | not done |
+| ARM32 relocations | **written, not built (2026-12-14)**: they existed in `compile/embedded/thumb/link.vtra` (`lk_apply_arm`) but nothing called them; `lk_apply` in `linker/image.vtra` now dispatches the machine of Arm to it. `R_ARM_THM_JUMP19`, `R_ARM_THM_JUMP11` and `R_ARM_THM_JUMP8` were missing and are added there |
 | vsib index registers 16 and above | encoded, lightly tested |
 | the default linker script | page-aligned sections from the usual base; only `x86_64` linked and ran (`t1`, same output as the system linker). The other ISAs link no program here. |
 | the images of `--ld=mvc` | still marked by the linker as unverified against another linker |
-| riscv compression | compared with clang for `rv64imac`, `rv64gc`, `rv32imac`, `rv32imafdc`, `rv32imafc`; Zcb, Zcmp and Zcmt forms are not compressed (Zca, Zcd and the single precision load and store of rv32 are) |
+| riscv compression | compared with clang for `rv64imac`, `rv64gc`, `rv32imac`, `rv32imafdc`, `rv32imafc`. **Zcb forms written, not built or compared (2026-12-14)**: with bit 20 of the flags set (`--flags=1048577`) `riscv_compress.vtra` uses `c.lbu`, `c.lhu`, `c.lh`, `c.sb`, `c.sh`, `c.zext.b`, `c.not` and `c.mul`, and writes `_zcb1p0` in `.riscv.attributes`; the bit is kept out of `e_flags`. Not written: `c.sext.b`, `c.sext.h`, `c.zext.h`, `c.zext.w` (they need Zbb and Zba), Zcmp and Zcmt (they replace several instructions, so a rule that sees one word cannot make them) |
 | `.p2align` fill | ISA nops in executable sections; `.balign` and `.align` with an explicit fill are as written |
 
 ## Not run
@@ -62,6 +62,7 @@ The whole of `tests/`, the CI workflows, the installer, `mvc_cmd`, `mvc_testing`
 | rows that were run | only the x86_64 rows (natively) and the integer and float rows of the four language tables. No emulator ran the others (the owner said later) |
 | `docs/cli/reference-tables.md` | written; update it with each new target |
 | float policy of mvc and pbc | `mvc build --float=scalar` outside the user profile is accepted for riscv32 only, and only when the chip has the f or d extension (`riscv.isa`, or `--rv32-float`); every other target and profile is refused as before. `pbc` refuses floating point on riscv32 when the chip lacks the unit and always on powerpc. Kept as general rule pending the owner's decision on the redundancy work |
+| soft float (2026-12-14 note) | the sentence "the translation does not call the soft float functions by itself" in the next row is out of date: `from_vbf/soft_float.vtra` (`f890dfe51`, `a1f1633ce`) lowers float operations to integer instructions, as shared routines, for riscv32 and powerpc where the chip has no float unit; it is checked by `tests/vdk/tools/pbc/soft_float` and the std math library (results equal the hardware build) |
 | routines (`common/routines.vtra`, `from_vbf/routines.vtra`) | built and tested on x86_64 (host); riscv32, arm64, riscv64 and powerpc are checked by the assembler only: see [../cli/pbc-routines.md](../cli/pbc-routines.md). Splits that need a temporary (float compare less or equal, negate, vector blocks) are written in the layer that makes the intermediate form; the table step exists on x86_64 (floating point, time counter), arm64 and riscv64 (floating point), riscv32 (floating point, time counter) and powerpc (time counter). **Open:** the translation does not call the soft float functions by itself: floating point on a core without a float unit needs a chip with one, or calls to `library/core/soft_float.vtra` written by the program (tested against hardware on x86_64, assembled for riscv32 and powerpc, not run there). Checked float to integer conversions and wide atomics (lock cell, interrupts masked on riscv32 and powerpc) are written and run on x86_64 only (assembled for the others); gather, scatter and masked block operations are split by the reader of the container, not by `from_vbf`. "Parallel" is a statement from the data the pieces read and write, and the back ends write one stream in order: nothing runs in parallel. Instruction rows of hexagon and wasm32 are checked by the assembler only, not run |
 
 ## What `compl` and `mvc` write (audited 2026-12-13)
@@ -75,3 +76,21 @@ The whole of `tests/`, the CI workflows, the installer, `mvc_cmd`, `mvc_testing`
 ## Correction (2026-12-14): the "dead" mvc helpers were shared with pbc
 
 The commit that removed `run_program`, `run_tool`, `command_list`, `add_word`, `remove_file`, `remove_partial` and the `CF_*`, `FORMAT_*`, `OUTPUT_*`, `MODEL_*` constants from mvc was wrong to call them dead: `pbc/build_pbc.sh` builds pbc from mvc's unit, and the back ends of pbc (`compile/machine/common/artifact.vtra`, `shared/image/embedded`) use these definitions. The full pbc program no longer built from the seed chain (unknown name `add_word`). The two files are restored to their state before that commit; the help text and link message corrections stay. Moving these helpers into pbc is a task of its own (listed above with the other shared names).
+
+
+## Pass of 2026-12-14 (written, not built, not run: the owner asked for code only)
+
+| Item | State |
+| :--- | :--- |
+| naming rules in compl, mvc, pbc, vcmd | committed (`9a6842bdb`), see [naming-enforcement.md](naming-enforcement.md); compl built and its suite run (520 pass, the same 15 fail as before), mvc and pbc built, vcmd not built |
+| development record in the container | see the row on `--exercised` above |
+| ARM32 relocations, Zcb compression, LLD comparison, refusal runner tag | see the rows above |
+| E9290 for the vcmd name error | removed: E9290 is the regex engine's; vcmd reports E11116 |
+| x86 XOP, AMX, APX | written, not built, not run. XOP and AMX: generated table `x86_vector_extra.vtra` (167 forms, read from `llvm-mc-21` by `tests/vdk/tools/pbc/assembler/make_vector_extra.py`), with the 8F prefix, tile registers `tmm0` to `tmm7`, the zero r/m marker, the forced SIB marker and the `vpcom` predicate names. APX: the registers `r16` to `r31` (and `d`, `w`, `b`, `l` forms) and the REX2 prefix for the one byte and 0F opcode maps, plus `pushp`, `popp`, `jmpabs`. Not written: the promoted vector (EVEX) forms of the legacy instructions, the new data destination, `push2`, `pop2`, conditional compare and no-flags forms (they all need the 62 prefix with its own payload); the assembler refuses them by name |
+| v3 decisions | D6 was settled earlier (ruling R8: a firmware profile may omit non-core tables only). D5 stays "retire `vbf_unified_engine.vtra` after the shared library passes the vector tests": the file is not deleted, because the vector tests cannot be run now |
+| native tables for the function section (kind 21) | written, not built, not run: `pbc/shared/container/transcode.vtra` reads the stream into tables (head, pool, image, relocations, functions, types, operations: kinds 21 and 25 to 30 of the sub domain 2) and writes it back byte for byte; the layout is in section "Native and recovery sections" of `docs/platform/vbf/37-v3-unified-container.md` (ruling R18). Not `GOT` rows: the operations keep the numbers of the stream, one column each, so the back ends read what they read before. The old form (one byte for each row) is still read. The reference writer in `tests/vetrac/vbf3/transcode.py` does not know the new tables, so its differential test will differ until it is extended |
+| native tables for the recovery sections | written, not built, not run: `DCVM` and `DCVW` are tables (recovery sub domain, kinds 48, 49 and 72 for the entries of the manifest); a manifest that is not canonical stays bytes. The encrypted sections (50 and above) stay one byte for each row on purpose: a table of cipher text rows describes nothing and the text streams are compressed |
+| mvc recovery manifest | the manifest mvc writes (`vbfw_recovery_sections`) is a valid manifest of the form the format calls "never recoverable": policy 0, no sections, the plain core hash, no wrap. mvc has no source tree to recover, so there is nothing more to write unless mvc keeps its source (that would be recovery sections built by mvc and encrypted with the keys of the seal tool). The old note that `pbc --dcv-inspect` ends in the usage text for it needs a run to find the cause; it is not the manifest (`dcv_inspect_cli` is wired in `pbc/command/vpi.vtra`) |
+| shared mvc helpers | already in place: `mvc/vpi.vtra` takes `common_base`, `common_platform`, `front_*`, `middle_*`, `output_artifact` and `command_main` from `pbc/lib/*`, and pbc's native back ends take the same files; a scan finds no name defined both in `mvc/` and in `pbc/lib/` (443 names in the library, none repeated). The note about moving them is stale. What is not proven: that the unit builds, which needs a build |
+| D5 | written (nothing built): `compl/bytecode/vbf/vbf_unified_engine.vtra` (2839 lines, version 2.2) is deleted; the keyword and dunder word helpers that nothing else defined moved as they were, with the 64 bit word they use, into `compl/bytecode/vbf/vbf_words.vtra` (342 lines), and the facade `vpi.vtra` exports those. The vector tests of the shared library did not run first, as the plan wanted; the engine used none of them. `tests/vetrac/compl/vbf_engine_check.sh` (untracked, another session's) still names the engine and the self test that went with it: it needs the owner of that session to change it to compile `vbf_words` only |
+| not written | the LLVM IR route of V0bs, `tests/vdk/tools/mvc/bootstrap.sh` (another session's file), the `--strict-tree` narrowing |

@@ -75,7 +75,17 @@ string entry symbol     empty: the entry of META
 count, strings          features of the isa (m a c f d ...)
 string startup text     empty: the back end writes it from the chip
 string linker script    empty: the back end writes it from the chip
+uleb   development      bit 0 the runtime of the development build is part of the program, bit 1 the record of exercised
+                        functions (--exercised), bit 2 a production build
+uleb   stack budget     bytes, 0 for the default of the back end (--budget-stack)
+uleb   seconds budget   seconds, 0 for the default (--budget-seconds)
+uleb   memory budget    bytes, 0 for the default (--budget-memory)
 ```
+
+The last four fields are the development record. A container that ends after the linker script has none (all four are zero). pbc
+reads them into the build context before it writes the program, so a build that asked for the record or for a budget writes the same
+program from a container as it did when mvc wrote the program itself. `--null-below=` is checked by mvc while it reads the source and
+needs no field.
 
 ## Faults
 

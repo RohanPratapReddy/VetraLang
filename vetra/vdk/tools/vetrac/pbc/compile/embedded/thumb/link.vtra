@@ -18,6 +18,9 @@ $const: int64 R_ARM_MOVW_ABS_NC <- 43;
 $const: int64 R_ARM_MOVT_ABS <- 44;
 $const: int64 R_ARM_THM_MOVW_ABS_NC <- 47;
 $const: int64 R_ARM_THM_MOVT_ABS <- 48;
+$const: int64 R_ARM_THM_JUMP19 <- 51;
+$const: int64 R_ARM_THM_JUMP11 <- 102;
+$const: int64 R_ARM_THM_JUMP8 <- 103;
 
 # whether the symbol of a branch is a function of the other instruction set
 $fn: lk_other_set(ptr cx, ptr ln, ptr o, int64 k, int64 value, bool thumb) -> bool {
@@ -37,6 +40,23 @@ $fn: lk_apply_arm(ptr cx, ptr ln, ptr f) -> void {
     $var: int64 symbol <- rd(f, LF_SYMBOL);
     $var: int64 value <- rd(f, LF_VALUE);
     $if (type == R_ARM_NONE || type == R_ARM_V4BX) { $ret; }
+    # the branches of sixteen bits: an unconditional branch of 11 bits and a conditional one of 8 (the addend is the field, read as signed)
+    $if (type == R_ARM_THM_JUMP11 || type == R_ARM_THM_JUMP8) {
+        lk_room(cx, f, 2);
+        $if (lk_other_set(cx, ln, o, symbol, value, true)) { lk_refuse(cx, f, "a branch from Thumb code to Arm code, which is not linked"); }
+        $if (rd(f, LF_MISSING) != 0) { lk_refuse(cx, f, "a jump to a weak symbol that nothing defines"); }
+        $var: int64 half <- lk_u16(at);
+        $if (type == R_ARM_THM_JUMP11) {
+            $var: int64 x <- (value & -2) + lk_sign((half & 2047) <&s 1, 12) - place;
+            lk_check(cx, f, x, -2048, 2046, 2);
+            lk_put16(at, (half & 63488) | ((x >&s 1) & 2047));
+        } $else {
+            $var: int64 y <- (value & -2) + lk_sign((half & 255) <&s 1, 9) - place;
+            lk_check(cx, f, y, -256, 254, 2);
+            lk_put16(at, (half & 65280) | ((y >&s 1) & 255));
+        }
+        $ret;
+    }
     lk_room(cx, f, 4);
     $if (rd(f, LF_MISSING) != 0) {
         # a weak reference that nothing satisfies (aaelf32): a call becomes no operation, a relative word gets the place itself
@@ -69,6 +89,19 @@ $fn: lk_apply_arm(ptr cx, ptr ln, ptr f) -> void {
         $var: int64 j2 <- (1 - ((x >&s 22) & 1)) ^ sign;
         lk_put16(at, (first & 63488) | (sign <&s 10) | ((x >&s 12) & 1023));
         lk_put16(at + 2, (second & 53248) | (j1 <&s 13) | (j2 <&s 11) | ((x >&s 1) & 2047));
+        $ret;
+    }
+    # the conditional branch of 21 bits (B with a condition, two halfwords): S, J2, J1, imm6, imm11
+    $if (type == R_ARM_THM_JUMP19) {
+        $if (lk_other_set(cx, ln, o, symbol, value, true)) { lk_refuse(cx, f, "a branch from Thumb code to Arm code, which is not linked"); }
+        $if (rd(f, LF_MISSING) != 0) { lk_refuse(cx, f, "a jump to a weak symbol that nothing defines"); }
+        $var: int64 first <- lk_u16(at);
+        $var: int64 second <- lk_u16(at + 2);
+        $var: int64 field <- (((first >&s 10) & 1) <&s 20) | (((second >&s 11) & 1) <&s 19) | (((second >&s 13) & 1) <&s 18) | ((first & 63) <&s 12) | ((second & 2047) <&s 1);
+        $var: int64 x <- (value & -2) + lk_sign(field, 21) - place;
+        lk_check(cx, f, x, -1048576, 1048574, 2);
+        lk_put16(at, (first & 64448) | (((x >&s 20) & 1) <&s 10) | ((x >&s 12) & 63));
+        lk_put16(at + 2, (second & 53248) | (((x >&s 18) & 1) <&s 13) | (((x >&s 19) & 1) <&s 11) | ((x >&s 1) & 2047));
         $ret;
     }
     $if (type == R_ARM_CALL || type == R_ARM_JUMP24) {

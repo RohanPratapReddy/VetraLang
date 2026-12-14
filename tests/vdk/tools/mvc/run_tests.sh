@@ -66,6 +66,10 @@ for src in "$W"/refuse/*.vtra; do
     name=$(basename "$src" .vtra)
     expect=$(cat "$W/refuse/$name.expect")
     flags=$(cat "$W/refuse/$name.flags")
+    # a case that carries no tag of its own gets the tag that every unit needs, so that the refusal named is the one the case is about
+    if ! grep -q '^# \[\$sync\]' "$src" && ! grep -q '^# \[\$async\]' "$src"; then
+        { echo '# [$sync]: [$all]'; cat "$src"; } > "$src.tagged" && mv "$src.tagged" "$src"
+    fi
     if "$MVC" build $flags "$src" -o "$W/refuse/$name.vbf" 2>"$W/refuse/$name.err"; then bad "refuse $name: accepted"; continue; fi
     if grep -qF -- "[$expect]" "$W/refuse/$name.err"; then ok; else bad "refuse $name: expected $expect, got: $(head -2 "$W/refuse/$name.err")"; fi
 done

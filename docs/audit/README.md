@@ -9,6 +9,7 @@ name matches) and have not been recounted. **The libraries are not complete and 
 | [engines-audit.md](engines-audit.md) | `vdk/engines`: what is real, partial, imitation or duplicate; removal table |
 | [not-done.md](not-done.md) | what the pass of 2026-12-13 left open or lost (start here) |
 | [compl.md](compl.md) | `compl`: options, build route, what was verified, switches and exemptions |
+| [naming-enforcement.md](naming-enforcement.md) | how compl, mvc, pbc and vcmd enforce the naming rules, the codes E11112 to E11116 (2026-12-14) |
 | [mvc.md](mvc.md) | `mvc` after it was cut to the VBF container only |
 | [pbc.md](pbc.md) | `pbc` and `pbc`: the assembler, the linker, what was compared with LLVM |
 | [vbf-and-dcvbf.md](vbf-and-dcvbf.md) | the container forms that exist, DCVBF, the mvc and compl split |

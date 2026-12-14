@@ -1,0 +1,342 @@
+# [$sync]: [$all]
+$lang: 6;
+# The classifier words of the unified format that no other file defines: the 64 bit word, the dunder descriptor (classifier 0x03) and the keyword
+# words (classifier 0x25) with the table of the spellings. They were part of the engine of version 2.2, which is retired (the tables of the container
+# of major 3 are written by the shared library, pbc/shared/container/unified.vtra); the definitions are the engine's, moved as they were.
+
+# ---- the 64 bit word and its classifier byte
+$struct: VbfWord64 {
+    uint64 raw;
+}
+
+$impl: VbfWord64 {
+    $fn: pack(msb: uint8, hdr24: uint32, payload32: uint32) -> VbfWord64 {
+        $var: uint64 w <- ((msb as uint64) <&s 56)
+            | (((hdr24 & 0x00FFFFFF) as uint64) <&s 32)
+            | (payload32 as uint64);
+        $ret VbfWord64 { raw: w };
+    }
+
+    $mtd: msb() -> uint8 {
+        $ret (($cslf.raw >&s 56) & 0xFF) as uint8;
+    }
+
+    $mtd: hdr24() -> uint32 {
+        $ret (($cslf.raw >&s 32) & 0x00FFFFFF) as uint32;
+    }
+
+    $mtd: payload32() -> uint32 {
+        $ret ($cslf.raw & 0xFFFFFFFF) as uint32;
+    }
+
+    $mtd: sub_domain16() -> uint16 {
+        $ret (($cslf.raw >&s 16) & 0xFFFF) as uint16;
+    }
+
+    $mtd: op_id16() -> uint16 {
+        $ret ($cslf.raw & 0xFFFF) as uint16;
+    }
+
+    $mtd: is_user_space() -> bool {
+        $ret ($cslf.raw >&s 63) == 1;
+    }
+}
+
+# 0x01 Fast-Ctrl Ring-0 <-> Ring-3 Signal/Syscall/SIGTERM/Interrupt Descriptor
+
+# ---- 0x03 dunder descriptor
+# 0x03 Dunder Objects & Kernels Registry Descriptor (Canonical MSB 0x03 Layout)
+# bits[63:56]=0x03 | [55:53]=OBJ_KIND | [52:50]=LIFECYCLE_OP | [49:48]=PRIV_SCOPE
+# [47:45]=WIDTH_OR_ARCH | [44:42]=DET_SEAL | [41:40]=EXEC_CLASS | [39:36]=DOMAIN_BANK | [35:32]=ABI_REV
+$enum: DunderObjKind : uint8 {
+    Phase0Dunder   = 0,
+    CpuKernel      = 1,
+    GpuKernel      = 2,
+    TpuNpuKernel   = 3,
+    VsealKernel    = 4,
+    VreIntrinsic   = 5,
+    AutogradKernel = 6,
+    PolyglotKernel = 7
+}
+
+$enum: DunderLifecycleOp : uint8 {
+    Lookup     = 0,
+    Bind       = 1,
+    Launch     = 2,
+    VerifySeal = 3,
+    TierUp     = 4,
+    Rekey      = 5,
+    Snapshot   = 6,
+    Quarantine = 7
+}
+
+$struct: VbfDunderKernelWord {
+    uint8  obj_kind;
+    uint8  lifecycle_op;
+    uint8  priv_scope;
+    uint8  width_or_arch;
+    uint8  det_seal;
+    uint8  exec_class;
+    uint8  domain_bank;
+    uint8  abi_rev;
+    uint16 module16;
+    uint16 kernel_uid16;
+}
+
+$impl: VbfDunderKernelWord {
+    $mtd: pack() -> uint64 {
+        $var: uint32 h <- ((($cslf.obj_kind & 0x07) as uint32) <&s 21)
+            | ((($cslf.lifecycle_op & 0x07) as uint32) <&s 18)
+            | ((($cslf.priv_scope & 0x03) as uint32) <&s 16)
+            | ((($cslf.width_or_arch & 0x07) as uint32) <&s 13)
+            | ((($cslf.det_seal & 0x07) as uint32) <&s 10)
+            | ((($cslf.exec_class & 0x03) as uint32) <&s 8)
+            | ((($cslf.domain_bank & 0x0F) as uint32) <&s 4)
+            | (($cslf.abi_rev & 0x0F) as uint32);
+        $var: uint32 p <- (($cslf.module16 as uint32) <&s 16) | ($cslf.kernel_uid16 as uint32);
+        $ret VbfWord64::pack(0x03, h, p).raw;
+    }
+
+    $fn: unpack(word64: uint64) -> VbfDunderKernelWord {
+        $var: VbfWord64 w <- VbfWord64 { raw: word64 };
+        $var: uint32 h <- w.hdr24();
+        $var: uint32 p <- w.payload32();
+        $ret VbfDunderKernelWord {
+            obj_kind:      ((h >&s 21) & 0x07) as uint8,
+            lifecycle_op:  ((h >&s 18) & 0x07) as uint8,
+            priv_scope:    ((h >&s 16) & 0x03) as uint8,
+            width_or_arch: ((h >&s 13) & 0x07) as uint8,
+            det_seal:      ((h >&s 10) & 0x07) as uint8,
+            exec_class:    ((h >&s 8) & 0x03) as uint8,
+            domain_bank:   ((h >&s 4) & 0x0F) as uint8,
+            abi_rev:       (h & 0x0F) as uint8,
+            module16:      ((p >&s 16) & 0xFFFF) as uint16,
+            kernel_uid16:  (p & 0xFFFF) as uint16
+        };
+    }
+}
+
+$fn: vbf_pack_dunder_word64(
+    obj_kind: uint8,
+    lifecycle_op: uint8,
+    priv_scope: uint8,
+    width_or_arch: uint8,
+    det_seal: uint8,
+    exec_class: uint8,
+    domain_bank: uint8,
+    dunder_id: uint16
+) -> uint64 {
+    $var: VbfDunderKernelWord dw <- VbfDunderKernelWord {
+        obj_kind:      obj_kind,
+        lifecycle_op:  lifecycle_op,
+        priv_scope:    priv_scope,
+        width_or_arch: width_or_arch,
+        det_seal:      det_seal,
+        exec_class:    exec_class,
+        domain_bank:   domain_bank,
+        abi_rev:       1,
+        module16:      0,
+        kernel_uid16:  dunder_id
+    };
+    $ret dw.pack();
+}
+
+$fn: vbf_unpack_dunder_word64(word64: uint64) -> Option[VbfDunderKernelWord] {
+    $if (((word64 >&s 56) & 0xFF) != 0x03) {
+        $ret Option[VbfDunderKernelWord]::None;
+    }
+    $ret Option[VbfDunderKernelWord]::Some(VbfDunderKernelWord::unpack(word64));
+}
+
+$fn: vbf_is_dunder_word64(word64: uint64) -> bool {
+    $ret ((word64 >&s 56) & 0xFF) == 0x03;
+}
+
+# 0x04 Translational Engine Descriptor (Forward/Reverse, wired to ../translational)
+$struct: VbfTranslationalWord {
+
+# ---- payload scope markers
+$const: uint32 VBF_PAYLOAD_SCOPE_START   <- 0xFFFFFFFE;   # 0xFF 0xFF 0xFF 0xFE ($start, bytecode-only)
+$const: uint32 VBF_PAYLOAD_SCOPE_END     <- 0xFFFFFFFF;   # 0xFF 0xFF 0xFF 0xFF ($end, bytecode-only)
+
+# ---- 0x25 keywords
+# ============================================================================
+# PART 13: Classifier 0x25 — Keywords & Dollar-Words Registry
+# Strict Exclusion: Non-container / non-constant $-words & keywords only.
+# Excludes containers (0x84/0x20:0x0002), fixed constants (0x24), dtypes (0x21),
+# dunders (0x03), errors (0x00), and $start/$end (0x20 0xFFFFFFFE/0xFFFFFFFF).
+# ============================================================================
+
+$const: uint8 MSB_KEYWORDS_0X25 <- 0x25;
+
+$enum: KwBank : uint8 {
+    ControlFlow    = 0x0,
+    Concurrency    = 0x1,
+    AliasOverload  = 0x2,
+    Decorators     = 0x3,
+    OwnershipMem   = 0x4,
+    OopTraits      = 0x5,
+    ErrorsTesting  = 0x6,
+    PipelineFsmHw  = 0x7,
+    MetaDebug      = 0x8,
+    ConsoleIo      = 0x9,
+    ContainerMut   = 0xA
+}
+
+$enum: KwSpelling : uint8 {
+    CanonicalDollar = 0,
+    BareAlias       = 1,
+    Shorthand       = 2,
+    AtMutation      = 3
+}
+
+$enum: KwPhase : uint8 {
+    RuntimeIr   = 0,
+    CompileSema = 1,
+    Phase0Cond  = 2,
+    DcvbfOnly   = 3
+}
+
+$struct: KwWord64 {
+    KwBank     bank;
+    KwSpelling spelling;
+    KwPhase    phase;
+    uint8      flags;
+    uint8      sub;
+    uint16     kw_id;
+    uint16     aux;
+}
+
+$fn: vbf_pack_kw_word64(
+    bank: KwBank,
+    spelling: KwSpelling,
+    phase: KwPhase,
+    flags: uint8,
+    sub: uint8,
+    kw_id: uint16,
+    aux: uint16
+) -> uint64 {
+    $var: uint64 w <- (MSB_KEYWORDS_0X25 as uint64) <&s 56;
+    w <- w | (((bank as uint64) & 0xF) <&s 52);
+    w <- w | (((spelling as uint64) & 0x3) <&s 50);
+    w <- w | (((phase as uint64) & 0x3) <&s 48);
+    w <- w | (((flags as uint64) & 0xFF) <&s 40);
+    w <- w | (((sub as uint64) & 0xFF) <&s 32);
+    w <- w | (((kw_id as uint64) & 0xFFFF) <&s 16);
+    w <- w | ((aux as uint64) & 0xFFFF);
+    $ret w;
+}
+
+# the bank, the spelling and the phase of their numbers in a keyword word (the bank number is at most 0xA, the others are two bits)
+$fn: _kw_bank_from(raw: uint8) -> KwBank {
+    $match (raw) {
+        0 => { $ret KwBank::ControlFlow; }
+        1 => { $ret KwBank::Concurrency; }
+        2 => { $ret KwBank::AliasOverload; }
+        3 => { $ret KwBank::Decorators; }
+        4 => { $ret KwBank::OwnershipMem; }
+        5 => { $ret KwBank::OopTraits; }
+        6 => { $ret KwBank::ErrorsTesting; }
+        7 => { $ret KwBank::PipelineFsmHw; }
+        8 => { $ret KwBank::MetaDebug; }
+        9 => { $ret KwBank::ConsoleIo; }
+        _ => { $ret KwBank::ContainerMut; }
+    }
+    $ret KwBank::ContainerMut;
+}
+$fn: _kw_spelling_from(raw: uint8) -> KwSpelling {
+    $match (raw) {
+        0 => { $ret KwSpelling::CanonicalDollar; }
+        1 => { $ret KwSpelling::BareAlias; }
+        2 => { $ret KwSpelling::Shorthand; }
+        _ => { $ret KwSpelling::AtMutation; }
+    }
+    $ret KwSpelling::AtMutation;
+}
+$fn: _kw_phase_from(raw: uint8) -> KwPhase {
+    $match (raw) {
+        0 => { $ret KwPhase::RuntimeIr; }
+        1 => { $ret KwPhase::CompileSema; }
+        2 => { $ret KwPhase::Phase0Cond; }
+        _ => { $ret KwPhase::DcvbfOnly; }
+    }
+    $ret KwPhase::DcvbfOnly;
+}
+
+$fn: vbf_unpack_kw_word64(w: uint64) -> Option[KwWord64] {
+    $if (((w >&s 56) & 0xFF) != (MSB_KEYWORDS_0X25 as uint64)) {
+        $ret Option[KwWord64]::None;
+    }
+    $var: uint8 b <- ((w >&s 52) & 0xF) as uint8;
+    $if (b > 0xA) {
+        $ret Option[KwWord64]::None;
+    }
+    $ret Option[KwWord64]::Some(KwWord64 {
+        bank:     _kw_bank_from(b),
+        spelling: _kw_spelling_from((((w >&s 50) & 0x3) as uint8)),
+        phase:    _kw_phase_from((((w >&s 48) & 0x3) as uint8)),
+        flags:    ((w >&s 40) & 0xFF) as uint8,
+        sub:      ((w >&s 32) & 0xFF) as uint8,
+        kw_id:    ((w >&s 16) & 0xFFFF) as uint16,
+        aux:      (w & 0xFFFF) as uint16
+    });
+}
+
+$fn: vbf_is_kw_word64(w: uint64) -> bool {
+    $var: uint64 msb <- (w >&s 56) & 0xFF;
+    $var: uint32 pay <- (w & 0xFFFFFFFF) as uint32;
+    $if (pay == VBF_PAYLOAD_SCOPE_START || pay == VBF_PAYLOAD_SCOPE_END) {
+        $ret false;
+    }
+    $ret msb == (MSB_KEYWORDS_0X25 as uint64);
+}
+
+$fn: vbf_lookup_kw_id(lexeme: str) -> Option[uint16] {
+    $if (lexeme == "$if" || lexeme == "if") { $ret Option[uint16]::Some(0x0000); }
+    $if (lexeme == "$elif" || lexeme == "elif") { $ret Option[uint16]::Some(0x0001); }
+    $if (lexeme == "$else" || lexeme == "else") { $ret Option[uint16]::Some(0x0002); }
+    $if (lexeme == "$match" || lexeme == "match") { $ret Option[uint16]::Some(0x0003); }
+    $if (lexeme == "$while" || lexeme == "while") { $ret Option[uint16]::Some(0x0007); }
+    $if (lexeme == "$for" || lexeme == "for") { $ret Option[uint16]::Some(0x0008); }
+    $if (lexeme == "$loop" || lexeme == "loop") { $ret Option[uint16]::Some(0x000A); }
+    $if (lexeme == "$break" || lexeme == "break") { $ret Option[uint16]::Some(0x000D); }
+    $if (lexeme == "$continue" || lexeme == "continue") { $ret Option[uint16]::Some(0x000E); }
+    $if (lexeme == "$ret") { $ret Option[uint16]::Some(0x000F); }
+    $if (lexeme == "$async") { $ret Option[uint16]::Some(0x0100); }
+    $if (lexeme == "$sync") { $ret Option[uint16]::Some(0x0101); }
+    $if (lexeme == "$await") { $ret Option[uint16]::Some(0x0102); }
+    $if (lexeme == "$spawn" || lexeme == "~>") { $ret Option[uint16]::Some(0x0103); }
+    $if (lexeme == "$yield" || lexeme == "$yld") { $ret Option[uint16]::Some(0x0104); }
+    $if (lexeme == "$alias" || lexeme == "alias") { $ret Option[uint16]::Some(0x0200); }
+    $if (lexeme == "$type") { $ret Option[uint16]::Some(0x0201); }
+    $if (lexeme == "$newtype") { $ret Option[uint16]::Some(0x0202); }
+    $if (lexeme == "$overload") { $ret Option[uint16]::Some(0x0203); }
+    $if (lexeme == "$override") { $ret Option[uint16]::Some(0x0204); }
+    $if (lexeme == "$operator") { $ret Option[uint16]::Some(0x0205); }
+    $if (lexeme == "as" || lexeme == "$as") { $ret Option[uint16]::Some(0x0206); }
+    $if (lexeme == "$dec") { $ret Option[uint16]::Some(0x0300); }
+    $if (lexeme == "$@") { $ret Option[uint16]::Some(0x0301); }
+    $if (lexeme == "$before") { $ret Option[uint16]::Some(0x0302); }
+    $if (lexeme == "$after") { $ret Option[uint16]::Some(0x0303); }
+    $if (lexeme == "$around") { $ret Option[uint16]::Some(0x0304); }
+    $if (lexeme == "$on_error") { $ret Option[uint16]::Some(0x0305); }
+    $if (lexeme == "$finally") { $ret Option[uint16]::Some(0x0306); }
+    $if (lexeme == "$proceed") { $ret Option[uint16]::Some(0x0307); }
+    $if (lexeme == "$proceed_result") { $ret Option[uint16]::Some(0x0308); }
+    $if (lexeme == "$frozen") { $ret Option[uint16]::Some(0x0408); }
+    $if (lexeme == "$cslf") { $ret Option[uint16]::Some(0x0500); }
+    $if (lexeme == "$fslf") { $ret Option[uint16]::Some(0x0501); }
+    $if (lexeme == "$ins") { $ret Option[uint16]::Some(0x0502); }
+    $if (lexeme == "$obj") { $ret Option[uint16]::Some(0x0503); }
+    $if (lexeme == "$callable") { $ret Option[uint16]::Some(0x0504); }
+    $if (lexeme == "$print" || lexeme == "print") { $ret Option[uint16]::Some(0x0900); }
+    $if (lexeme == "$println" || lexeme == "println") { $ret Option[uint16]::Some(0x0901); }
+    $if (lexeme == "$printf" || lexeme == "printf") { $ret Option[uint16]::Some(0x0902); }
+    $if (lexeme == "@add") { $ret Option[uint16]::Some(0x0A00); }
+    $if (lexeme == "@chg") { $ret Option[uint16]::Some(0x0A01); }
+    $if (lexeme == "@rm") { $ret Option[uint16]::Some(0x0A02); }
+    $if (lexeme == "$freeze") { $ret Option[uint16]::Some(0x0A03); }
+    $ret Option[uint16]::None;
+}
+
+$export: $all;

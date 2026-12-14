@@ -27,7 +27,12 @@ $const: int64 NT_FEATURES <- 128;
 $const: int64 NT_FEATURE_LIST <- 136;
 $const: int64 NT_STARTUP <- 144;
 $const: int64 NT_SCRIPT <- 152;
-$const: int64 NT_BYTES <- 160;
+# the development record of the target section (absent in a container that has none: all zero)
+$const: int64 NT_DEVELOPMENT <- 160;
+$const: int64 NT_BUDGET_STACK <- 168;
+$const: int64 NT_BUDGET_SECONDS <- 176;
+$const: int64 NT_BUDGET_MEMORY <- 184;
+$const: int64 NT_BYTES <- 192;
 # one assembly block: the isa it is written for, its dialect, its flags, its text
 $const: int64 AB_ISA <- 0;
 $const: int64 AB_DIALECT <- 8;
@@ -144,6 +149,12 @@ $fn: native_target(ptr cx, ptr nt, ptr p, int64 n) -> void {
     wr(nt, NT_FEATURES, count); wr(nt, NT_FEATURE_LIST, list as int64);
     wr(nt, NT_STARTUP, native_string(cx) as int64);
     wr(nt, NT_SCRIPT, native_string(cx) as int64);
+    $if (rd(cx, B_RERR) == 0 && br_left(cx) != 0) {
+        wr(nt, NT_DEVELOPMENT, br_uleb(cx, 5) as int64);
+        wr(nt, NT_BUDGET_STACK, br_uleb(cx, 10) as int64);
+        wr(nt, NT_BUDGET_SECONDS, br_uleb(cx, 10) as int64);
+        wr(nt, NT_BUDGET_MEMORY, br_uleb(cx, 10) as int64);
+    }
     $if (rd(cx, B_RERR) == 0 && br_left(cx) != 0) { br_fail(cx, "trailing bytes in the target section"); }
     $var: int64 w <- rd(nt, NT_WORD_BITS);
     $var: int64 q <- rd(nt, NT_POINTER_BITS);
