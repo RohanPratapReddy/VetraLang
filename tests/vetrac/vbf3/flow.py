@@ -64,8 +64,10 @@ _t([0x98], "tvo")
 _t([0x99, 0x9A, 0x9C], "vvo")
 _t([0x9B], "vvvoo")
 _t([0xA6], "o")
-_t([0xC0, 0x06], "XL")
-_t([0xC1, 0x07], "vtL")
+_t([0xC0, 0x05], "XL")
+_t([0xC1, 0x0A], "vtL")
+_t([0x06], "XLEE")
+_t([0x07], "vtLEE")
 SPECIAL_EDGE = {0x01: "E", 0x02: "vEE"}
 for _o in range(0xE8, 0xF2):
     SPECIAL_EDGE[_o] = "vvEE"
@@ -104,6 +106,8 @@ def parse_flow(flow, float_kinds):
 def parse_body(body, float_kinds):
     p = 0
     ops = []
+    block = 0      # the block being read
+    params = {}    # block -> the number of arguments its first edge gave; a later edge repeats them with no count
     n = len(body)
     while p < n:
         o = Op(body[p])
@@ -124,9 +128,15 @@ def parse_body(body, float_kinds):
             has = e & 1
             zz = e >> 1
             args = []
+            target = block + 1 + ((zz >> 1) if zz % 2 == 0 else -((zz + 1) >> 1))
             if has:
                 na, p = uleb(body, p)
                 for _ in range(na):
+                    x, p = uleb(body, p)
+                    args.append(x)
+                params[target] = na
+            else:
+                for _ in range(params.get(target, 0)):
                     x, p = uleb(body, p)
                     args.append(x)
             need(len(args) < (1 << 19) and zz < (1 << 43), "edge too large")
@@ -184,6 +194,8 @@ def parse_body(body, float_kinds):
                     need(p < n, "byte past the end")
                     item(IT_BYTE, body[p])
                     p += 1
+                elif ch == "E":
+                    edge()
                 elif ch == "X":
                     x, p = uleb(body, p)
                     item(IT_ENTITY, x)
@@ -202,6 +214,8 @@ def parse_body(body, float_kinds):
                         x, p = uleb(body, p)
                         item(IT_UNSIGNED, x)
         ops.append(o)
+        if op in TERMINATOR:
+            block += 1
     need(p == n, "body not fully parsed")
     for o in ops:
         for k, v in o.nums:
@@ -227,9 +241,9 @@ def serialize(ops):
                 out += put_uleb((zz << 1) | has)
                 if has:
                     out += put_uleb(na)
-                    for _ in range(na):
-                        out += put_uleb(nums[i][1])
-                        i += 1
+                for _ in range(na):
+                    out += put_uleb(nums[i][1])
+                    i += 1
             else:
                 cls, a, b, c, extra = v
                 if cls in (IT_TYPE, IT_UNSIGNED, IT_ENTITY, IT_CONST):
