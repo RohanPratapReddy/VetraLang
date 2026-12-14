@@ -1,7 +1,7 @@
 # [$sync]: [$all]
 $lang: 6;
 # mvc core library: setting a scheduler up, its entities, the bands and the policies. Nothing here preempts: the run loop is in core/executor;
-# a program with stacked threads of its own may drive them with mvc_sched_pick and mvc_sched_charge.
+# a program with stacked threads of its own may drive them with runtime_sched_pick and runtime_sched_charge.
 $import: core/synctypes;
 $import: core/fairness;
 
@@ -9,7 +9,7 @@ $const: uint32 MVC_LEVELS <- 4;
 $const: uint64 MVC_BOOST <- 1024;
 
 # false when a choice is not written or the array is too long
-$fn: mvc_sched_init(*MvcSched s, *MvcEntity entities, usize count, uint32 fair, uint32 upper) -> bool {
+$fn: runtime_sched_init(*MvcSched s, *MvcEntity entities, usize count, uint32 fair, uint32 upper) -> bool {
     $if (count == 0 || count > MVC_ENTITIES || fair >= MVC_FAIR_STEALING || upper > MVC_UPPER_RATE) { $ret false; }
     s.entities <- entities;
     s.count <- count;
@@ -40,49 +40,49 @@ $fn: mvc_sched_init(*MvcSched s, *MvcEntity entities, usize count, uint32 fair, 
     $ret true;
 }
 # the ticks of the program; without one every poll is a tick
-$fn: mvc_sched_clock(*MvcSched s, $fn(ptr) -> uint64 clock, ptr data) -> void {
+$fn: runtime_sched_clock(*MvcSched s, $fn(ptr) -> uint64 clock, ptr data) -> void {
     s.clock <- clock;
     s.clock_data <- data;
     s.has_clock <- true;
 }
-$fn: mvc_sched_now(*MvcSched s) -> uint64 {
+$fn: runtime_sched_now(*MvcSched s) -> uint64 {
     $if (!s.has_clock) { $ret s.ticks; }
     $var: $fn(ptr) -> uint64 read <- s.clock;
     $ret read(s.clock_data);
 }
 # the seed of the lottery
-$fn: mvc_sched_seed(*MvcSched s, uint64 seed) -> void { s.random <- seed | 1; }
-$fn: mvc_sched_next_number(*MvcSched s) -> uint64 {
+$fn: runtime_sched_seed(*MvcSched s, uint64 seed) -> void { s.random <- seed | 1; }
+$fn: runtime_sched_next_number(*MvcSched s) -> uint64 {
     s.sequence <- s.sequence + 1;
     $ret s.sequence;
 }
 # brings the membership of the fair queue in line with the state; a running entity is looked at after its step
-$fn: mvc_sched_refresh(*MvcSched s, usize i) -> void {
-    $var: *MvcEntity e <- mvc_entity(s, i);
+$fn: runtime_sched_refresh(*MvcSched s, usize i) -> void {
+    $var: *MvcEntity e <- runtime_entity(s, i);
     $if (e.running) { $ret; }
     $var: bool wanted <- e.state == MVC_ENTITY_READY && e.run_band == MVC_BAND_FAIR;
-    $if (e.member && (!wanted || e.member_weight != e.run_weight)) { mvc_fair_leave(s, i); }
+    $if (e.member && (!wanted || e.member_weight != e.run_weight)) { runtime_fair_leave(s, i); }
     $if (wanted && !e.member) {
-        mvc_fair_join(s, i);
-        $if (mvc_before(e.pass, s.pass)) { e.pass <- s.pass; }
+        runtime_fair_join(s, i);
+        $if (runtime_before(e.pass, s.pass)) { e.pass <- s.pass; }
     }
 }
-$fn: mvc_sched_own(*MvcEntity e) -> void {
+$fn: runtime_sched_own(*MvcEntity e) -> void {
     e.run_band <- e.band;
     e.run_weight <- e.weight;
     e.run_priority <- e.priority;
     e.run_deadline <- e.deadline;
     e.run_period <- e.period;
 }
-$fn: mvc_sched_ready(*MvcSched s, usize i) -> void {
-    $var: *MvcEntity e <- mvc_entity(s, i);
+$fn: runtime_sched_ready(*MvcSched s, usize i) -> void {
+    $var: *MvcEntity e <- runtime_entity(s, i);
     e.state <- MVC_ENTITY_READY;
-    e.arrived <- mvc_sched_next_number(s);
-    e.ran_at <- mvc_sched_now(s);
-    mvc_sched_refresh(s, i);
+    e.arrived <- runtime_sched_next_number(s);
+    e.ran_at <- runtime_sched_now(s);
+    runtime_sched_refresh(s, i);
 }
 # a free entity, kept for a task or a context that follows; MVC_NOBODY when the array is full. It starts in the fair band
-$fn: mvc_sched_reserve(*MvcSched s) -> usize {
+$fn: runtime_sched_reserve(*MvcSched s) -> usize {
     $var: usize i <- 0;
     $while (i < s.count) {
         $var: *MvcEntity e <- &s.entities[i];
@@ -106,8 +106,8 @@ $fn: mvc_sched_reserve(*MvcSched s) -> usize {
             e.cost <- 0;
             e.release <- 0;
             e.deadline <- 0;
-            e.want <- mvc_no_lock();
-            e.granted <- mvc_no_lock();
+            e.want <- runtime_no_lock();
+            e.granted <- runtime_no_lock();
             e.answer <- MVC_SYNC_OK;
             e.limited <- false;
             e.born <- s.births;
@@ -119,13 +119,13 @@ $fn: mvc_sched_reserve(*MvcSched s) -> usize {
             e.line <- 0 as ptr;
             $var: usize k <- 0;
             $while (k < MVC_HOLDS) {
-                e.holds[k].lock <- mvc_no_lock();
+                e.holds[k].lock <- runtime_no_lock();
                 e.holds[k].units <- 0;
-                e.claims[k].lock <- mvc_no_lock();
+                e.claims[k].lock <- runtime_no_lock();
                 e.claims[k].units <- 0;
                 k <- k + 1;
             }
-            mvc_sched_own(e);
+            runtime_sched_own(e);
             $ret i;
         }
         i <- i + 1;
@@ -133,57 +133,57 @@ $fn: mvc_sched_reserve(*MvcSched s) -> usize {
     $ret MVC_NOBODY;
 }
 # gives a reserved entity its task; the variable of the task must stay while the entity is in use
-$fn: mvc_sched_start(*MvcSched s, usize i, ptr task) -> bool {
-    $var: *MvcEntity e <- mvc_entity(s, i);
+$fn: runtime_sched_start(*MvcSched s, usize i, ptr task) -> bool {
+    $var: *MvcEntity e <- runtime_entity(s, i);
     $if (e.state != MVC_ENTITY_RESERVED || task == (0 as ptr)) { $ret false; }
     e.task <- task;
-    mvc_sched_ready(s, i);
+    runtime_sched_ready(s, i);
     $ret true;
 }
 # a reserved entity becomes the owner identity of plain code
-$fn: mvc_sched_context(*MvcSched s, usize i) -> bool {
-    $var: *MvcEntity e <- mvc_entity(s, i);
+$fn: runtime_sched_context(*MvcSched s, usize i) -> bool {
+    $var: *MvcEntity e <- runtime_entity(s, i);
     $if (e.state != MVC_ENTITY_RESERVED) { $ret false; }
     e.state <- MVC_ENTITY_CONTEXT;
     $ret true;
 }
 # refused while it holds units or its task is unfinished
-$fn: mvc_sched_remove(*MvcSched s, usize i) -> bool {
-    $var: *MvcEntity e <- mvc_entity(s, i);
-    $if (e.running || mvc_holds_any(e) || (e.state != MVC_ENTITY_DONE && e.state != MVC_ENTITY_CONTEXT && e.state != MVC_ENTITY_RESERVED)) { $ret false; }
+$fn: runtime_sched_remove(*MvcSched s, usize i) -> bool {
+    $var: *MvcEntity e <- runtime_entity(s, i);
+    $if (e.running || runtime_holds_any(e) || (e.state != MVC_ENTITY_DONE && e.state != MVC_ENTITY_CONTEXT && e.state != MVC_ENTITY_RESERVED)) { $ret false; }
     e.state <- MVC_ENTITY_FREE;
     $ret true;
 }
-$fn: mvc_sched_set_fair(*MvcSched s, usize i, uint32 weight, uint32 slice) -> bool {
+$fn: runtime_sched_set_fair(*MvcSched s, usize i, uint32 weight, uint32 slice) -> bool {
     $if (weight < MVC_WEIGHT_LOW || weight > MVC_WEIGHT_HIGH || slice == 0 || slice > MVC_SLICE_HIGH) { $ret false; }
-    $var: *MvcEntity e <- mvc_entity(s, i);
-    mvc_fair_leave(s, i);
+    $var: *MvcEntity e <- runtime_entity(s, i);
+    runtime_fair_leave(s, i);
     e.band <- MVC_BAND_FAIR;
     e.weight <- weight;
     e.slice <- slice;
-    mvc_sched_own(e);
-    mvc_sched_refresh(s, i);
+    runtime_sched_own(e);
+    runtime_sched_refresh(s, i);
     $ret true;
 }
-$fn: mvc_sched_set_priority(*MvcSched s, usize i, uint32 priority) -> bool {
+$fn: runtime_sched_set_priority(*MvcSched s, usize i, uint32 priority) -> bool {
     $if (priority > 255) { $ret false; }
-    $var: *MvcEntity e <- mvc_entity(s, i);
+    $var: *MvcEntity e <- runtime_entity(s, i);
     e.band <- MVC_BAND_PRIORITY;
     e.priority <- priority;
-    mvc_sched_own(e);
-    mvc_sched_refresh(s, i);
+    runtime_sched_own(e);
+    runtime_sched_refresh(s, i);
     $ret true;
 }
-$fn: mvc_sched_set_idle(*MvcSched s, usize i) -> void {
-    $var: *MvcEntity e <- mvc_entity(s, i);
+$fn: runtime_sched_set_idle(*MvcSched s, usize i) -> void {
+    $var: *MvcEntity e <- runtime_entity(s, i);
     e.band <- MVC_BAND_IDLE;
-    mvc_sched_own(e);
-    mvc_sched_refresh(s, i);
+    runtime_sched_own(e);
+    runtime_sched_refresh(s, i);
 }
 # the share of the processor, in thousandths, that the deadline band may declare: all of it for earliest deadline first; for rate monotonic
 # the bound n(2^(1/n) - 1); less what is reserved for the lower bands
-$fn: mvc_sched_bound(*MvcSched s, usize tasks) -> uint64 {
-    $var: uint64 bound <- mvc_sched_policy_bound(s, tasks);
+$fn: runtime_sched_bound(*MvcSched s, usize tasks) -> uint64 {
+    $var: uint64 bound <- runtime_sched_policy_bound(s, tasks);
     $if (s.share_window != 0) { bound <- bound * (s.share_window - s.share_ticks) // s.share_window; }
     $ret bound;
 }
@@ -191,7 +191,7 @@ $fn: mvc_sched_bound(*MvcSched s, usize tasks) -> uint64 {
 # are put first when what is left of the window is only what they are still owed. What they did not use is not carried over. A step is never
 # interrupted, so the reservation is only as exact as the steps are short; a deadline closer than the reservation can be missed. 0 ticks
 # removes it; false for ticks not below the window, a window above 2^32, or deadline entities that no longer fit beside it
-$fn: mvc_sched_share(*MvcSched s, uint64 ticks, uint64 window) -> bool {
+$fn: runtime_sched_share(*MvcSched s, uint64 ticks, uint64 window) -> bool {
     $if (ticks == 0) { s.share_ticks <- 0; s.share_window <- 0; $ret true; }
     $if (window == 0 || ticks >= window || window > 0x100000000) { $ret false; }
     $var: uint64 load <- 0;
@@ -207,14 +207,14 @@ $fn: mvc_sched_share(*MvcSched s, uint64 ticks, uint64 window) -> bool {
         }
         k <- k + 1;
     }
-    $if (tasks != 0 && load > mvc_sched_policy_bound(s, tasks) * (window - ticks) // window) { $ret false; }
+    $if (tasks != 0 && load > runtime_sched_policy_bound(s, tasks) * (window - ticks) // window) { $ret false; }
     s.share_ticks <- ticks;
     s.share_window <- window;
-    s.share_start <- mvc_sched_now(s);
+    s.share_start <- runtime_sched_now(s);
     s.share_used <- 0;
     $ret true;
 }
-$fn: mvc_sched_policy_bound(*MvcSched s, usize tasks) -> uint64 {
+$fn: runtime_sched_policy_bound(*MvcSched s, usize tasks) -> uint64 {
     $if (s.upper == MVC_UPPER_EDF || tasks <= 1) { $ret 1000; }
     $if (tasks == 2) { $ret 828; }
     $if (tasks == 3) { $ret 779; }
@@ -224,9 +224,9 @@ $fn: mvc_sched_policy_bound(*MvcSched s, usize tasks) -> uint64 {
 }
 # relative deadline, period (0: once) and cost of one run, in ticks. False when the numbers make no sense or the declared costs of the band
 # pass the bound. A test on declared numbers only: nothing stops a task that runs longer. The numbers come in a record, which every target
-# can pass; targets that pass this many arguments also have mvc_sched_set_deadline
+# can pass; targets that pass this many arguments also have runtime_sched_set_deadline
 $struct: MvcTiming { uint64 relative; uint64 period; uint64 cost; }
-$fn: mvc_sched_set_timing(*MvcSched s, usize i, *MvcTiming timing) -> bool {
+$fn: runtime_sched_set_timing(*MvcSched s, usize i, *MvcTiming timing) -> bool {
     $var: uint64 relative <- timing.relative;
     $var: uint64 period <- timing.period;
     $var: uint64 cost <- timing.cost;
@@ -246,49 +246,49 @@ $fn: mvc_sched_set_timing(*MvcSched s, usize i, *MvcTiming timing) -> bool {
         }
         k <- k + 1;
     }
-    $if (load > mvc_sched_bound(s, tasks)) { $ret false; }
-    $var: *MvcEntity e <- mvc_entity(s, i);
+    $if (load > runtime_sched_bound(s, tasks)) { $ret false; }
+    $var: *MvcEntity e <- runtime_entity(s, i);
     e.band <- MVC_BAND_DEADLINE;
     e.relative <- relative;
     e.period <- period;
     e.cost <- cost;
-    e.release <- mvc_sched_now(s);
+    e.release <- runtime_sched_now(s);
     e.deadline <- e.release +% relative;
-    mvc_sched_own(e);
-    mvc_sched_refresh(s, i);
+    runtime_sched_own(e);
+    runtime_sched_refresh(s, i);
     $ret true;
 }
 @cfg(not(target_arch = "avr"))
-$fn: mvc_sched_set_deadline(*MvcSched s, usize i, uint64 relative, uint64 period, uint64 cost) -> bool {
+$fn: runtime_sched_set_deadline(*MvcSched s, usize i, uint64 relative, uint64 period, uint64 cost) -> bool {
     $var: MvcTiming timing;
     timing.relative <- relative;
     timing.period <- period;
     timing.cost <- cost;
-    $ret mvc_sched_set_timing(s, i, &timing);
+    $ret runtime_sched_set_timing(s, i, &timing);
 }
-$fn: mvc_runnable(*MvcEntity e, uint32 band) -> bool { $ret e.state == MVC_ENTITY_READY && !e.running && e.run_band == band; }
+$fn: runtime_runnable(*MvcEntity e, uint32 band) -> bool { $ret e.state == MVC_ENTITY_READY && !e.running && e.run_band == band; }
 # whether a goes before b inside a band other than the fair one
-$fn: mvc_upper_before(*MvcSched s, *MvcEntity a, *MvcEntity b) -> bool {
+$fn: runtime_upper_before(*MvcSched s, *MvcEntity a, *MvcEntity b) -> bool {
     $if (a.run_band == MVC_BAND_DEADLINE) {
         $if (s.upper == MVC_UPPER_RATE) {
             $if (a.run_period != b.run_period) { $ret a.run_period < b.run_period; }
-        } $else $if (a.run_deadline != b.run_deadline) { $ret mvc_before(a.run_deadline, b.run_deadline); }
+        } $else $if (a.run_deadline != b.run_deadline) { $ret runtime_before(a.run_deadline, b.run_deadline); }
     }
     $if (a.run_band == MVC_BAND_PRIORITY && a.run_priority != b.run_priority) { $ret a.run_priority > b.run_priority; }
     $ret a.turn < b.turn;
 }
 # whether a goes before b under the fair policies that choose by comparison
-$fn: mvc_fair_before(*MvcSched s, *MvcEntity a, *MvcEntity b) -> bool {
+$fn: runtime_fair_before(*MvcSched s, *MvcEntity a, *MvcEntity b) -> bool {
     $if (s.fair == MVC_FAIR_FIFO) { $ret a.arrived < b.arrived; }
-    $if (s.fair == MVC_FAIR_STRIDE && a.pass != b.pass) { $ret mvc_before(a.pass, b.pass); }
+    $if (s.fair == MVC_FAIR_STRIDE && a.pass != b.pass) { $ret runtime_before(a.pass, b.pass); }
     $if (s.fair == MVC_FAIR_FEEDBACK && a.level != b.level) { $ret a.level < b.level; }
     $ret a.turn < b.turn;
 }
-$fn: mvc_lottery_pick(*MvcSched s) -> usize {
+$fn: runtime_lottery_pick(*MvcSched s) -> usize {
     $var: uint64 tickets <- 0;
     $var: usize i <- 0;
     $while (i < s.count) {
-        $if (mvc_runnable(&s.entities[i], MVC_BAND_FAIR)) { tickets <- tickets + (s.entities[i].run_weight as uint64); }
+        $if (runtime_runnable(&s.entities[i], MVC_BAND_FAIR)) { tickets <- tickets + (s.entities[i].run_weight as uint64); }
         i <- i + 1;
     }
     $if (tickets == 0) { $ret MVC_NOBODY; }
@@ -300,7 +300,7 @@ $fn: mvc_lottery_pick(*MvcSched s) -> usize {
     $var: uint64 drawn <- x % tickets;
     i <- 0;
     $while (i < s.count) {
-        $if (mvc_runnable(&s.entities[i], MVC_BAND_FAIR)) {
+        $if (runtime_runnable(&s.entities[i], MVC_BAND_FAIR)) {
             $var: uint64 own <- s.entities[i].run_weight as uint64;
             $if (drawn < own) { $ret i; }
             drawn <- drawn - own;
@@ -309,54 +309,54 @@ $fn: mvc_lottery_pick(*MvcSched s) -> usize {
     }
     $ret MVC_NOBODY;
 }
-$fn: mvc_band_pick(*MvcSched s, uint32 band) -> usize {
+$fn: runtime_band_pick(*MvcSched s, uint32 band) -> usize {
     $var: usize best <- MVC_NOBODY;
     $var: usize i <- 0;
     $while (i < s.count) {
-        $if (mvc_runnable(&s.entities[i], band)) {
+        $if (runtime_runnable(&s.entities[i], band)) {
             $if (best == MVC_NOBODY) { best <- i; }
             $else $if (band == MVC_BAND_FAIR) {
-                $if (mvc_fair_before(s, &s.entities[i], &s.entities[best])) { best <- i; }
-            } $else $if (mvc_upper_before(s, &s.entities[i], &s.entities[best])) { best <- i; }
+                $if (runtime_fair_before(s, &s.entities[i], &s.entities[best])) { best <- i; }
+            } $else $if (runtime_upper_before(s, &s.entities[i], &s.entities[best])) { best <- i; }
         }
         i <- i + 1;
     }
     $ret best;
 }
 # the next entity to run, or MVC_NOBODY
-$fn: mvc_sched_pick(*MvcSched s) -> usize {
+$fn: runtime_sched_pick(*MvcSched s) -> usize {
     $if (s.share_window != 0) {
-        $var: uint64 now <- mvc_sched_now(s);
+        $var: uint64 now <- runtime_sched_now(s);
         $if (now -% s.share_start >= s.share_window) { s.share_start <- now; s.share_used <- 0; }
         $var: uint64 left <- s.share_window - (now -% s.share_start);
         $if (s.share_used < s.share_ticks && s.share_ticks - s.share_used >= left) {
-            $var: usize owed <- mvc_pick_from(s, MVC_BAND_FAIR);
+            $var: usize owed <- runtime_pick_from(s, MVC_BAND_FAIR);
             $if (owed != MVC_NOBODY) { $ret owed; }
         }
     }
-    $ret mvc_pick_from(s, MVC_BAND_DEADLINE);
+    $ret runtime_pick_from(s, MVC_BAND_DEADLINE);
 }
 # the next of the given band or a lower one
-$fn: mvc_pick_from(*MvcSched s, uint32 first) -> usize {
+$fn: runtime_pick_from(*MvcSched s, uint32 first) -> usize {
     $var: uint32 band <- first;
     $while (band <= MVC_BAND_IDLE) {
         $var: usize found <- MVC_NOBODY;
-        $if (band == MVC_BAND_FAIR && s.fair == MVC_FAIR_EEVDF) { found <- mvc_eevdf_pick(s); }
-        $else $if (band == MVC_BAND_FAIR && s.fair == MVC_FAIR_LOTTERY) { found <- mvc_lottery_pick(s); }
-        $else { found <- mvc_band_pick(s, band); }
+        $if (band == MVC_BAND_FAIR && s.fair == MVC_FAIR_EEVDF) { found <- runtime_eevdf_pick(s); }
+        $else $if (band == MVC_BAND_FAIR && s.fair == MVC_FAIR_LOTTERY) { found <- runtime_lottery_pick(s); }
+        $else { found <- runtime_band_pick(s, band); }
         $if (found != MVC_NOBODY) { $ret found; }
         band <- band + 1;
     }
     $ret MVC_NOBODY;
 }
 # accounts a step of so many ticks to an entity that was picked
-$fn: mvc_sched_charge(*MvcSched s, usize i, uint64 ticks) -> void {
-    $var: *MvcEntity e <- mvc_entity(s, i);
-    $var: uint64 spent <- mvc_limited(ticks, MVC_SLICE_HIGH as uint64);
+$fn: runtime_sched_charge(*MvcSched s, usize i, uint64 ticks) -> void {
+    $var: *MvcEntity e <- runtime_entity(s, i);
+    $var: uint64 spent <- runtime_limited(ticks, MVC_SLICE_HIGH as uint64);
     $if (spent == 0) { spent <- 1; }
-    mvc_fair_charge(s, i, spent);
+    runtime_fair_charge(s, i, spent);
     $if (s.share_window != 0 && e.run_band >= MVC_BAND_FAIR) { s.share_used <- s.share_used +% spent; }
-    e.pass <- e.pass +% mvc_vticks(e.run_weight, spent);
+    e.pass <- e.pass +% runtime_vticks(e.run_weight, spent);
     $if (e.run_band == MVC_BAND_FAIR && s.fair == MVC_FAIR_STRIDE) { s.pass <- e.pass; }
     e.used <- e.used + (spent as uint32);
     $var: uint32 quantum <- e.slice;
@@ -366,18 +366,18 @@ $fn: mvc_sched_charge(*MvcSched s, usize i, uint64 ticks) -> void {
     $if (!whole || e.used >= quantum) {
         $if (whole && s.fair == MVC_FAIR_FEEDBACK && e.level + 1 < MVC_LEVELS) { e.level <- e.level + 1; }
         e.used <- 0;
-        e.turn <- mvc_sched_next_number(s);
+        e.turn <- runtime_sched_next_number(s);
     }
-    $if (s.fair == MVC_FAIR_FEEDBACK && mvc_sched_now(s) -% s.boosted >= MVC_BOOST) {
-        s.boosted <- mvc_sched_now(s);
+    $if (s.fair == MVC_FAIR_FEEDBACK && runtime_sched_now(s) -% s.boosted >= MVC_BOOST) {
+        s.boosted <- runtime_sched_now(s);
         $var: usize k <- 0;
         $while (k < s.count) { s.entities[k].level <- 0; k <- k + 1; }
     }
-    e.ran_at <- mvc_sched_now(s);
+    e.ran_at <- runtime_sched_now(s);
 }
 # a ready entity that has not run for more than so many ticks, or MVC_NOBODY
-$fn: mvc_sched_starved(*MvcSched s, uint64 ticks) -> usize {
-    $var: uint64 now <- mvc_sched_now(s);
+$fn: runtime_sched_starved(*MvcSched s, uint64 ticks) -> usize {
+    $var: uint64 now <- runtime_sched_now(s);
     $var: usize i <- 0;
     $while (i < s.count) {
         $var: *MvcEntity e <- &s.entities[i];

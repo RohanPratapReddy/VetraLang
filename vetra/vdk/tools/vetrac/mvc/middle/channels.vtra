@@ -56,11 +56,11 @@ $fn: channel_kept(ptr cx, ptr at, int64 offset, int64 width) -> int64 { $ret ir_
 $fn: channel_word(ptr cx, ptr at, int64 offset) -> int64 { $ret channel_kept(cx, at, offset, word_bytes(cx)); }
 # a channel without room: the value passes from the sender to the receiver through one place
 $fn: channel_meets(ptr t) -> bool { $ret rd(t, TY_COUNT) == 0; }
-# mvc_chan_put or mvc_chan_take on the channel kept at the offset: the place of a value, or null. At a rendezvous a put needs a receiver
+# runtime_chan_put or runtime_chan_take on the channel kept at the offset: the place of a value, or null. At a rendezvous a put needs a receiver
 $fn: channel_place(ptr cx, ptr at, ptr name, ptr t, int64 channel) -> int64 {
     $if (channel_meets(t)) {
-        $if (str_eq(name, "mvc_chan_put")) { name <- "mvc_chan_meet_try"; }
-        $else $if (str_eq(name, "mvc_chan_take")) { name <- "mvc_chan_meet_take"; }
+        $if (str_eq(name, "runtime_chan_put")) { name <- "runtime_chan_meet_try"; }
+        $else $if (str_eq(name, "runtime_chan_take")) { name <- "runtime_chan_meet_take"; }
     }
     $var: int64 a <- channel_word(cx, at, channel);
     $var: int64 room <- ir_constant(cx, at, rd(t, TY_COUNT));
@@ -98,10 +98,10 @@ $fn: channel_announce(ptr cx, ptr at, ptr r, ptr name, int64 was, int64 becomes)
     ir_mark(cx, at, skip);
 }
 $fn: channel_waiting(ptr cx, ptr at, ptr r) -> void {
-    $if (r as int64 != 0) { channel_announce(cx, at, r, "mvc_chan_wait_begin", 0, 1); }
+    $if (r as int64 != 0) { channel_announce(cx, at, r, "runtime_chan_wait_begin", 0, 1); }
 }
 $fn: channel_received(ptr cx, ptr at, ptr r) -> void {
-    $if (r as int64 != 0) { channel_announce(cx, at, r, "mvc_chan_wait_end", 1, 0); }
+    $if (r as int64 != 0) { channel_announce(cx, at, r, "runtime_chan_wait_end", 1, 0); }
 }
 # the end of the record where no scope end will cut it
 $fn: channel_receiver_done(ptr cx, ptr at, ptr r) -> void {
@@ -126,13 +126,13 @@ $fn: channel_await(ptr cx, ptr n, ptr v) -> ptr {
     $var: int64 wait <- ir_label(cx);
     $var: ptr receiver <- channel_receiver(cx, at, t, channel);
     ir_mark(cx, at, top);
-    $var: int64 place <- channel_place(cx, at, "mvc_chan_take", t, channel);
+    $var: int64 place <- channel_place(cx, at, "runtime_chan_take", t, channel);
     channel_jump_null(cx, at, place, none);
     $var: int64 d <- ir_value(cx, at, IR_LOAD, place, 0, 0, width_of(e));
     ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, result), d, 0, width_of(e));
     ir_jump(cx, at, done);
     ir_mark(cx, at, none);
-    $var: int64 closed <- channel_ask(cx, at, "mvc_chan_is_closed", channel_arguments(cx, channel_word(cx, at, channel), 0, 0, 1));
+    $var: int64 closed <- channel_ask(cx, at, "runtime_chan_is_closed", channel_arguments(cx, channel_word(cx, at, channel), 0, 0, 1));
     ir_emit(cx, at, IR_JUMP_ZERO, 0, closed, 0, wait, 0);
     channel_trap(cx, at);
     ir_mark(cx, at, wait);
@@ -174,7 +174,7 @@ $fn: channel_method(ptr cx, ptr n, ptr v) -> ptr {
         $var: int64 out <- channel_keep(cx, at, expression_as(cx, argument(n, 0), ty_pointer_to(cx, e)), 8, word_bytes(cx));
         $var: int64 result <- channel_keep(cx, at, ir_constant(cx, at, 0), 1, 1);
         $var: int64 done <- ir_label(cx);
-        $var: int64 place <- channel_place(cx, at, "mvc_chan_take", t, channel);
+        $var: int64 place <- channel_place(cx, at, "runtime_chan_take", t, channel);
         channel_jump_null(cx, at, place, done);
         $var: int64 d <- ir_value(cx, at, IR_LOAD, place, 0, 0, width_of(e));
         ir_emit(cx, at, IR_STORE, 0, channel_word(cx, at, out), d, 0, width_of(e));
@@ -186,17 +186,17 @@ $fn: channel_method(ptr cx, ptr n, ptr v) -> ptr {
     $if (str_eq(w, "capacity")) { $ret constant(cx, t_usize(cx), rd(t, TY_COUNT), 0); }
     $var: ptr one <- channel_arguments(cx, channel_address(cx, at, v), 0, 0, 1);
     $if (str_eq(w, "close")) {
-        channel_call(cx, at, "mvc_chan_close", one, 0);
+        channel_call(cx, at, "runtime_chan_close", one, 0);
         $ret value(cx, V_NONE, t_void(cx), 0);
     }
-    $if (str_eq(w, "is_closed")) { $ret temporary(cx, t_bool(cx), channel_ask(cx, at, "mvc_chan_is_closed", one)); }
-    $ret temporary(cx, t_usize(cx), channel_call(cx, at, "mvc_chan_len", one, word_bytes(cx)));
+    $if (str_eq(w, "is_closed")) { $ret temporary(cx, t_bool(cx), channel_ask(cx, at, "runtime_chan_is_closed", one)); }
+    $ret temporary(cx, t_usize(cx), channel_call(cx, at, "runtime_chan_len", one, word_bytes(cx)));
 }
 # puts the value kept at held into the channel if there is room, notes it in result and goes to done
 $fn: channel_store(ptr cx, ptr at, ptr t, int64 channel, int64 held, int64 result, int64 done) -> void {
     $var: ptr e <- ty_elem(t);
     $var: int64 full <- ir_label(cx);
-    $var: int64 place <- channel_place(cx, at, "mvc_chan_put", t, channel);
+    $var: int64 place <- channel_place(cx, at, "runtime_chan_put", t, channel);
     channel_jump_null(cx, at, place, full);
     ir_emit(cx, at, IR_STORE, 0, place, channel_kept(cx, at, held, width_of(e)), 0, width_of(e));
     ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, result), ir_constant(cx, at, 1), 0, 1);
@@ -218,7 +218,7 @@ $fn: channel_send(ptr cx, ptr n, ptr v) -> ptr {
     ir_mark(cx, at, top);
     $if (channel_meets(t)) { channel_hand_over(cx, at, t, channel, held, result, done); }
     $else { channel_store(cx, at, t, channel, held, result, done); }
-    $var: int64 closed <- channel_ask(cx, at, "mvc_chan_is_closed", channel_arguments(cx, channel_word(cx, at, channel), 0, 0, 1));
+    $var: int64 closed <- channel_ask(cx, at, "runtime_chan_is_closed", channel_arguments(cx, channel_word(cx, at, channel), 0, 0, 1));
     ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, closed, 0, done, 0);
     async_suspend(cx, at, 0 - 1);
     ir_jump(cx, at, top);
@@ -229,9 +229,9 @@ $fn: channel_send(ptr cx, ptr n, ptr v) -> ptr {
 $fn: channel_hand_over(ptr cx, ptr at, ptr t, int64 channel, int64 held, int64 result, int64 done) -> void {
     $var: ptr e <- ty_elem(t);
     $var: int64 busy <- ir_label(cx);
-    $var: int64 d <- channel_call(cx, at, "mvc_chan_ticket", channel_arguments(cx, channel_word(cx, at, channel), 0, 0, 1), word_bytes(cx));
+    $var: int64 d <- channel_call(cx, at, "runtime_chan_ticket", channel_arguments(cx, channel_word(cx, at, channel), 0, 0, 1), word_bytes(cx));
     $var: int64 ticket <- channel_keep(cx, at, d, word_bytes(cx), word_bytes(cx));
-    $var: int64 place <- channel_place(cx, at, "mvc_chan_meet_put", t, channel);
+    $var: int64 place <- channel_place(cx, at, "runtime_chan_meet_put", t, channel);
     channel_jump_null(cx, at, place, busy);
     ir_emit(cx, at, IR_STORE, 0, place, channel_kept(cx, at, held, width_of(e)), 0, width_of(e));
     ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, result), ir_constant(cx, at, 1), 0, 1);
@@ -239,7 +239,7 @@ $fn: channel_hand_over(ptr cx, ptr at, ptr t, int64 channel, int64 held, int64 r
     ir_mark(cx, at, look);
     $var: int64 a <- channel_word(cx, at, channel);
     $var: int64 b <- channel_word(cx, at, ticket);
-    $var: int64 taken <- channel_ask(cx, at, "mvc_chan_taken", channel_arguments(cx, a, b, 0, 2));
+    $var: int64 taken <- channel_ask(cx, at, "runtime_chan_taken", channel_arguments(cx, a, b, 0, 2));
     ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, taken, 0, done, 0);
     async_suspend(cx, at, 0 - 1);
     ir_jump(cx, at, look);
@@ -291,13 +291,13 @@ $fn: select_try(ptr cx, ptr at, ptr a, int64 k, int64 seen, int64 chosen, ptr re
     $if (rd(a, SA_SEND) >= 0 && channel_meets(rdp(a, SA_TYPE)) && list_len(receivers) != 0) { own <- select_own(cx, at, receivers, rd(a, SA_CHANNEL)); }
     $var: int64 channel <- channel_word(cx, at, rd(a, SA_CHANNEL));
     $var: int64 ready <- 0;
-    $if (rd(a, SA_SEND) < 0) { ready <- channel_ask(cx, at, "mvc_chan_can_take", channel_arguments(cx, channel, 0, 0, 1)); }
+    $if (rd(a, SA_SEND) < 0) { ready <- channel_ask(cx, at, "runtime_chan_can_take", channel_arguments(cx, channel, 0, 0, 1)); }
     $else {
         ready <- channel_room(cx, at, rdp(a, SA_TYPE), channel, own);
     }
     $var: int64 skip <- ir_label(cx);
     ir_emit(cx, at, IR_JUMP_ZERO, 0, ready, 0, skip, 0);
-    $var: int64 take <- channel_ask(cx, at, "mvc_chan_pick", channel_arguments(cx, local_address(cx, at, seen), 0, 0, 1));
+    $var: int64 take <- channel_ask(cx, at, "runtime_chan_pick", channel_arguments(cx, local_address(cx, at, seen), 0, 0, 1));
     ir_emit(cx, at, IR_JUMP_ZERO, 0, take, 0, skip, 0);
     ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, chosen), ir_constant(cx, at, k), 0, word_bytes(cx));
     ir_mark(cx, at, skip);
@@ -325,10 +325,10 @@ $fn: select_own(ptr cx, ptr at, ptr receivers, int64 channel) -> int64 {
 # whether a send into the channel would not have to wait: there is room (at a rendezvous a receiver waits), or the channel is closed. own is
 # the temporary of the receivers the asking $select has announced there, or -1 for none
 $fn: channel_room(ptr cx, ptr at, ptr t, int64 channel, int64 own) -> int64 {
-    $var: ptr name <- "mvc_chan_can_put";
+    $var: ptr name <- "runtime_chan_can_put";
     $var: int64 second <- 0;
     $if (channel_meets(t)) {
-        name <- "mvc_chan_meet_can_put";
+        name <- "runtime_chan_meet_can_put";
         $if (own >= 0) { second <- own; } $else { second <- ir_constant(cx, at, 0); }
     } $else { second <- ir_constant(cx, at, rd(t, TY_COUNT)); }
     $ret channel_ask(cx, at, name, channel_arguments(cx, channel, second, 0, 2));
@@ -376,7 +376,7 @@ $fn: select_body(ptr cx, ptr a) -> bool {
         $var: int64 done <- ir_label(cx);
         $var: int64 slot <- 0;
         $if (!dropped) { slot <- frame_space(cx, at, ty_size(e), ty_align(e)); }
-        $var: int64 place <- channel_place(cx, at, "mvc_chan_take", t, rd(a, SA_CHANNEL));
+        $var: int64 place <- channel_place(cx, at, "runtime_chan_take", t, rd(a, SA_CHANNEL));
         $if (!dropped) {
             channel_jump_null(cx, at, place, none);
             $var: int64 d <- ir_value(cx, at, IR_LOAD, place, 0, 0, width_of(e));
@@ -443,7 +443,7 @@ $fn: lower_select(ptr cx, ptr n) -> bool {
         # a Duration, what is left until a Deadline, or a count of nanoseconds
         span <- channel_keep(cx, when, load_value(cx, when, time_span(cx, rdp(limit, N_A))), 8, 8);
         start <- frame_space(cx, when, 8, 8);
-        channel_call(cx, when, "mvc_time_mark", channel_arguments(cx, local_address(cx, when, start), 0, 0, 1), 0);
+        channel_call(cx, when, "runtime_time_mark", channel_arguments(cx, local_address(cx, when, start), 0, 0, 1), 0);
         late <- ir_label(cx);
     }
     wr(cx, X_TEMP, 0);
@@ -491,7 +491,7 @@ $fn: lower_select(ptr cx, ptr n) -> bool {
         $if (limit as int64 != 0) {
             $var: int64 a <- local_address(cx, at, start);
             $var: int64 b <- local_address(cx, at, span);
-            $var: int64 over <- channel_ask(cx, at, "mvc_time_over", channel_arguments(cx, a, b, 0, 2));
+            $var: int64 over <- channel_ask(cx, at, "runtime_time_over", channel_arguments(cx, a, b, 0, 2));
             ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, over, 0, late, 0);
         }
         async_suspend(cx, at, 0 - 1);

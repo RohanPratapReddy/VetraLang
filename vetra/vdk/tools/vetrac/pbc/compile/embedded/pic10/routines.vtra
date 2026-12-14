@@ -39,48 +39,48 @@ $fn: p10_routine(ptr cx, ptr name, ptr body) -> void {
 
 $fn: p10_runtime(ptr cx, int64 need_mask) -> void {
     $if ((need_mask & (P10_NEED_MUL | P10_NEED_DIV | P10_NEED_SDIV)) != 0) {
-        out_line(cx, ".section .bss,\"aw\",%nobits\n    .weak __mvc_p10_r\n__mvc_p10_r:\n    .zero 2");
+        out_line(cx, ".section .bss,\"aw\",%nobits\n    .weak __runtime_p10_r\n__runtime_p10_r:\n    .zero 2");
     }
     $if ((need_mask & P10_NEED_SDIV) != 0) {
-        out_line(cx, ".section .bss,\"aw\",%nobits\n    .weak __mvc_p10_f\n__mvc_p10_f:\n    .zero 1");
+        out_line(cx, ".section .bss,\"aw\",%nobits\n    .weak __runtime_p10_f\n__runtime_p10_f:\n    .zero 1");
     }
     $if ((need_mask & P10_NEED_SHL) != 0) {
-        p10_routine(cx, "mvc_p10_shl",
+        p10_routine(cx, "runtime_p10_shl",
             "    movf 0x1e,1\n    btfsc 0x03,2\n    retlw 0\n.Lp10_shl:\n    bcf 0x03,0\n    rlf 0x1a,1\n    rlf 0x1b,1\n    decfsz 0x1e,1\n    goto .Lp10_shl\n    retlw 0");
     }
     $if ((need_mask & P10_NEED_SHR) != 0) {
-        p10_routine(cx, "mvc_p10_shr",
+        p10_routine(cx, "runtime_p10_shr",
             "    movf 0x1e,1\n    btfsc 0x03,2\n    retlw 0\n.Lp10_shr:\n    bcf 0x03,0\n    rrf 0x1b,1\n    rrf 0x1a,1\n    decfsz 0x1e,1\n    goto .Lp10_shr\n    retlw 0");
     }
     $if ((need_mask & P10_NEED_SAR) != 0) {
-        p10_routine(cx, "mvc_p10_sar",
+        p10_routine(cx, "runtime_p10_sar",
             "    movf 0x1e,1\n    btfsc 0x03,2\n    retlw 0\n.Lp10_sar:\n    bcf 0x03,0\n    btfsc 0x1b,7\n    bsf 0x03,0\n    rrf 0x1b,1\n    rrf 0x1a,1\n    decfsz 0x1e,1\n    goto .Lp10_sar\n    retlw 0");
     }
     $if ((need_mask & P10_NEED_MUL) != 0) {
         # 16-bit shift-and-add multiply: A <- A * B; S0 bit 0 = unsigned overflow (non-zero shifted out)
-        p10_routine(cx, "mvc_p10_mul",
-            "    clrf __mvc_p10_r+0\n    clrf __mvc_p10_r+1\n    movlw 16\n    movwf 0x1e\n.Lp10_mul:\n    btfss 0x1a,0\n    goto .Lp10_mul_sh\n    movf 0x1c,0\n    addwf __mvc_p10_r+0,1\n    movf 0x1d,0\n    btfsc 0x03,0\n    incfsz 0x1d,0\n    addwf __mvc_p10_r+1,1\n.Lp10_mul_sh:\n    bcf 0x03,0\n    rrf 0x1b,1\n    rrf 0x1a,1\n    bcf 0x03,0\n    rlf 0x1c,1\n    rlf 0x1d,1\n    decfsz 0x1e,1\n    goto .Lp10_mul\n    movf __mvc_p10_r+0,0\n    movwf 0x1a\n    movf __mvc_p10_r+1,0\n    movwf 0x1b\n    retlw 0");
+        p10_routine(cx, "runtime_p10_mul",
+            "    clrf __runtime_p10_r+0\n    clrf __runtime_p10_r+1\n    movlw 16\n    movwf 0x1e\n.Lp10_mul:\n    btfss 0x1a,0\n    goto .Lp10_mul_sh\n    movf 0x1c,0\n    addwf __runtime_p10_r+0,1\n    movf 0x1d,0\n    btfsc 0x03,0\n    incfsz 0x1d,0\n    addwf __runtime_p10_r+1,1\n.Lp10_mul_sh:\n    bcf 0x03,0\n    rrf 0x1b,1\n    rrf 0x1a,1\n    bcf 0x03,0\n    rlf 0x1c,1\n    rlf 0x1d,1\n    decfsz 0x1e,1\n    goto .Lp10_mul\n    movf __runtime_p10_r+0,0\n    movwf 0x1a\n    movf __runtime_p10_r+1,0\n    movwf 0x1b\n    retlw 0");
     }
     $if ((need_mask & (P10_NEED_DIV | P10_NEED_SDIV)) != 0) {
-        # 16-bit restoring unsigned divide: A <- A / B, __mvc_p10_r <- A % B (strict leaf)
+        # 16-bit restoring unsigned divide: A <- A / B, __runtime_p10_r <- A % B (strict leaf)
         $if ((need_mask & P10_NEED_SDIV) == 0) {
-            p10_routine(cx, "mvc_p10_div",
-                "    clrf __mvc_p10_r+0\n    clrf __mvc_p10_r+1\n    movlw 16\n    movwf 0x1e\n.Lp10_div:\n    bcf 0x03,0\n    rlf 0x1a,1\n    rlf 0x1b,1\n    rlf __mvc_p10_r+0,1\n    rlf __mvc_p10_r+1,1\n    movf 0x1d,0\n    subwf __mvc_p10_r+1,0\n    btfss 0x03,2\n    goto .Lp10_div_c\n    movf 0x1c,0\n    subwf __mvc_p10_r+0,0\n.Lp10_div_c:\n    btfss 0x03,0\n    goto .Lp10_div_n\n    movf 0x1c,0\n    subwf __mvc_p10_r+0,1\n    movf 0x1d,0\n    btfss 0x03,0\n    incfsz 0x1d,0\n    subwf __mvc_p10_r+1,1\n    bsf 0x1a,0\n.Lp10_div_n:\n    decfsz 0x1e,1\n    goto .Lp10_div\n    retlw 0");
+            p10_routine(cx, "runtime_p10_div",
+                "    clrf __runtime_p10_r+0\n    clrf __runtime_p10_r+1\n    movlw 16\n    movwf 0x1e\n.Lp10_div:\n    bcf 0x03,0\n    rlf 0x1a,1\n    rlf 0x1b,1\n    rlf __runtime_p10_r+0,1\n    rlf __runtime_p10_r+1,1\n    movf 0x1d,0\n    subwf __runtime_p10_r+1,0\n    btfss 0x03,2\n    goto .Lp10_div_c\n    movf 0x1c,0\n    subwf __runtime_p10_r+0,0\n.Lp10_div_c:\n    btfss 0x03,0\n    goto .Lp10_div_n\n    movf 0x1c,0\n    subwf __runtime_p10_r+0,1\n    movf 0x1d,0\n    btfss 0x03,0\n    incfsz 0x1d,0\n    subwf __runtime_p10_r+1,1\n    bsf 0x1a,0\n.Lp10_div_n:\n    decfsz 0x1e,1\n    goto .Lp10_div\n    retlw 0");
         } $else {
             # Unified 16-bit unsigned, signed (truncating), and floor division (strict leaf)
-            # __mvc_p10_f: bit 0 = A neg, bit 1 = B neg, bit 2 = floor mode, bit 3 = signed mode
-            p10_routine(cx, "mvc_p10_div", "    clrf __mvc_p10_f\n    goto .Lp10_div_core");
-            p10_routine(cx, "mvc_p10_sdiv", "    movlw 8\n    movwf __mvc_p10_f\n    goto .Lp10_sdiv_go");
-            p10_routine(cx, "mvc_p10_fdiv",
-                "    movlw 12\n    movwf __mvc_p10_f\n.Lp10_sdiv_go:\n    btfss 0x1b,7\n    goto .Lp10_sd_b\n    bsf __mvc_p10_f,0\n    comf 0x1a,1\n    comf 0x1b,1\n    incfsz 0x1a,1\n    goto .Lp10_sd_b\n    incf 0x1b,1\n.Lp10_sd_b:\n    btfss 0x1d,7\n    goto .Lp10_div_core\n    bsf __mvc_p10_f,1\n    comf 0x1c,1\n    comf 0x1d,1\n    incfsz 0x1c,1\n    goto .Lp10_div_core\n    incf 0x1d,1\n.Lp10_div_core:\n    clrf __mvc_p10_r+0\n    clrf __mvc_p10_r+1\n    movlw 16\n    movwf 0x1e\n.Lp10_sd_bit:\n    bcf 0x03,0\n    rlf 0x1a,1\n    rlf 0x1b,1\n    rlf __mvc_p10_r+0,1\n    rlf __mvc_p10_r+1,1\n    movf 0x1d,0\n    subwf __mvc_p10_r+1,0\n    btfss 0x03,2\n    goto .Lp10_sd_cmp\n    movf 0x1c,0\n    subwf __mvc_p10_r+0,0\n.Lp10_sd_cmp:\n    btfss 0x03,0\n    goto .Lp10_sd_nx\n    movf 0x1c,0\n    subwf __mvc_p10_r+0,1\n    movf 0x1d,0\n    btfss 0x03,0\n    incfsz 0x1d,0\n    subwf __mvc_p10_r+1,1\n    bsf 0x1a,0\n.Lp10_sd_nx:\n    decfsz 0x1e,1\n    goto .Lp10_sd_bit\n    btfss __mvc_p10_f,3\n    retlw 0\n    movlw 0\n    btfsc __mvc_p10_f,0\n    xorlw 1\n    btfsc __mvc_p10_f,1\n    xorlw 1\n    movwf 0x1f\n    btfss 0x1f,0\n    goto .Lp10_sd_rem\n    comf 0x1a,1\n    comf 0x1b,1\n    incfsz 0x1a,1\n    goto .Lp10_sd_rem\n    incf 0x1b,1\n.Lp10_sd_rem:\n    btfss __mvc_p10_f,0\n    goto .Lp10_sd_fl\n    comf __mvc_p10_r+0,1\n    comf __mvc_p10_r+1,1\n    incfsz __mvc_p10_r+0,1\n    goto .Lp10_sd_fl\n    incf __mvc_p10_r+1,1\n.Lp10_sd_fl:\n    btfss __mvc_p10_f,2\n    retlw 0\n    btfss 0x1f,0\n    retlw 0\n    movf __mvc_p10_r+0,0\n    iorwf __mvc_p10_r+1,0\n    btfsc 0x03,2\n    retlw 0\n    movlw 1\n    subwf 0x1a,1\n    btfss 0x03,0\n    decf 0x1b,1\n    btfss __mvc_p10_f,1\n    goto .Lp10_sd_addb\n    movf 0x1c,0\n    subwf __mvc_p10_r+0,1\n    movf 0x1d,0\n    btfss 0x03,0\n    incfsz 0x1d,0\n    subwf __mvc_p10_r+1,1\n    retlw 0\n.Lp10_sd_addb:\n    movf 0x1c,0\n    addwf __mvc_p10_r+0,1\n    movf 0x1d,0\n    btfsc 0x03,0\n    incfsz 0x1d,0\n    addwf __mvc_p10_r+1,1\n    retlw 0");
+            # __runtime_p10_f: bit 0 = A neg, bit 1 = B neg, bit 2 = floor mode, bit 3 = signed mode
+            p10_routine(cx, "runtime_p10_div", "    clrf __runtime_p10_f\n    goto .Lp10_div_core");
+            p10_routine(cx, "runtime_p10_sdiv", "    movlw 8\n    movwf __runtime_p10_f\n    goto .Lp10_sdiv_go");
+            p10_routine(cx, "runtime_p10_fdiv",
+                "    movlw 12\n    movwf __runtime_p10_f\n.Lp10_sdiv_go:\n    btfss 0x1b,7\n    goto .Lp10_sd_b\n    bsf __runtime_p10_f,0\n    comf 0x1a,1\n    comf 0x1b,1\n    incfsz 0x1a,1\n    goto .Lp10_sd_b\n    incf 0x1b,1\n.Lp10_sd_b:\n    btfss 0x1d,7\n    goto .Lp10_div_core\n    bsf __runtime_p10_f,1\n    comf 0x1c,1\n    comf 0x1d,1\n    incfsz 0x1c,1\n    goto .Lp10_div_core\n    incf 0x1d,1\n.Lp10_div_core:\n    clrf __runtime_p10_r+0\n    clrf __runtime_p10_r+1\n    movlw 16\n    movwf 0x1e\n.Lp10_sd_bit:\n    bcf 0x03,0\n    rlf 0x1a,1\n    rlf 0x1b,1\n    rlf __runtime_p10_r+0,1\n    rlf __runtime_p10_r+1,1\n    movf 0x1d,0\n    subwf __runtime_p10_r+1,0\n    btfss 0x03,2\n    goto .Lp10_sd_cmp\n    movf 0x1c,0\n    subwf __runtime_p10_r+0,0\n.Lp10_sd_cmp:\n    btfss 0x03,0\n    goto .Lp10_sd_nx\n    movf 0x1c,0\n    subwf __runtime_p10_r+0,1\n    movf 0x1d,0\n    btfss 0x03,0\n    incfsz 0x1d,0\n    subwf __runtime_p10_r+1,1\n    bsf 0x1a,0\n.Lp10_sd_nx:\n    decfsz 0x1e,1\n    goto .Lp10_sd_bit\n    btfss __runtime_p10_f,3\n    retlw 0\n    movlw 0\n    btfsc __runtime_p10_f,0\n    xorlw 1\n    btfsc __runtime_p10_f,1\n    xorlw 1\n    movwf 0x1f\n    btfss 0x1f,0\n    goto .Lp10_sd_rem\n    comf 0x1a,1\n    comf 0x1b,1\n    incfsz 0x1a,1\n    goto .Lp10_sd_rem\n    incf 0x1b,1\n.Lp10_sd_rem:\n    btfss __runtime_p10_f,0\n    goto .Lp10_sd_fl\n    comf __runtime_p10_r+0,1\n    comf __runtime_p10_r+1,1\n    incfsz __runtime_p10_r+0,1\n    goto .Lp10_sd_fl\n    incf __runtime_p10_r+1,1\n.Lp10_sd_fl:\n    btfss __runtime_p10_f,2\n    retlw 0\n    btfss 0x1f,0\n    retlw 0\n    movf __runtime_p10_r+0,0\n    iorwf __runtime_p10_r+1,0\n    btfsc 0x03,2\n    retlw 0\n    movlw 1\n    subwf 0x1a,1\n    btfss 0x03,0\n    decf 0x1b,1\n    btfss __runtime_p10_f,1\n    goto .Lp10_sd_addb\n    movf 0x1c,0\n    subwf __runtime_p10_r+0,1\n    movf 0x1d,0\n    btfss 0x03,0\n    incfsz 0x1d,0\n    subwf __runtime_p10_r+1,1\n    retlw 0\n.Lp10_sd_addb:\n    movf 0x1c,0\n    addwf __runtime_p10_r+0,1\n    movf 0x1d,0\n    btfsc 0x03,0\n    incfsz 0x1d,0\n    addwf __runtime_p10_r+1,1\n    retlw 0");
         }
     }
-    # development build trap reporter: A0 holds trap kind; halts in place (or jumps to user mvc_trap_report if defined)
+    # development build trap reporter: A0 holds trap kind; halts in place (or jumps to user runtime_trap_report if defined)
     $if (bare_on(cx)) {
-        $if (find_function(cx, "mvc_trap_report") as int64 != 0) {
-            p10_routine(cx, "mvc_p10_report", "    goto mvc_trap_report");
+        $if (find_function(cx, "runtime_trap_report") as int64 != 0) {
+            p10_routine(cx, "runtime_p10_report", "    goto runtime_trap_report");
         } $else {
-            p10_routine(cx, "mvc_p10_report", ".Lp10_rep_stay:\n    goto .Lp10_rep_stay");
+            p10_routine(cx, "runtime_p10_report", ".Lp10_rep_stay:\n    goto .Lp10_rep_stay");
         }
     }
 }

@@ -34,9 +34,9 @@ $fn: flash_section_test(ptr cx, ptr attrs) -> void {
 }
 # ---- linker script ----------------------------------------------------------------------------------------------------------------------
 $fn: chip_flash_sections(ptr cx, ptr b) -> void {
-    chip_line(cx, b, "  .text : ALIGN(4) { KEEP(*(.mvc.init)) *(.iram1 .iram1.*) . = ALIGN(8); } > code");
+    chip_line(cx, b, "  .text : ALIGN(4) { KEEP(*(.runtime.init)) *(.iram1 .iram1.*) . = ALIGN(8); } > code");
     $if (chip_flash_constants(cx)) {
-        chip_line(cx, b, "  .flash.appdesc : { KEEP(*(.mvc.appdesc)) } > flashdata");
+        chip_line(cx, b, "  .flash.appdesc : { KEEP(*(.runtime.appdesc)) } > flashdata");
         chip_line(cx, b, "  .rodata : { *(.rodata .rodata.* .srodata .srodata.*) . = ALIGN(8); } > flashdata");
     }
     chip_line(cx, b, "  .flash.text : { *(.text .text.*) . = ALIGN(8); } > flashcode");
@@ -47,7 +47,7 @@ $fn: chip_flash_sections(ptr cx, ptr b) -> void {
 # magic word, secure version 0, empty texts and digest, the field 0 for the lowest and 0xffff (not set) for the highest eFuse block revision,
 # page size 0 (64 KiB)
 $fn: chip_flash_description(ptr cx, ptr b) -> void {
-    chip_line(cx, b, "    .section .mvc.appdesc,\"a\",%progbits\n    .p2align 2\n    .long 0xabcd5432\n    .zero 172\n    .long 0xffff0000\n    .zero 76");
+    chip_line(cx, b, "    .section .runtime.appdesc,\"a\",%progbits\n    .p2align 2\n    .long 0xabcd5432\n    .zero 172\n    .long 0xffff0000\n    .zero 76");
 }
 # the vector table jumps to the handlers of the program, and a jump does not reach from internal memory into flash
 $fn: chip_flash_handlers(ptr cx, ptr names) -> void {

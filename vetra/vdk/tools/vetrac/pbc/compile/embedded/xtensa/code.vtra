@@ -182,7 +182,7 @@ $fn: xt_helper(ptr cx, ptr rf, ptr name, int64 a, int64 b) -> void {
 $fn: xt_multiply32(ptr cx) -> void {
     xt_move(cx, xt_passed(cx, 1), "a10");
     xt_move(cx, xt_passed(cx, 0), "a8");
-    xt_call_name(cx, "mvc_xtensa_multiply");
+    xt_call_name(cx, "runtime_xtensa_multiply");
     xt_move(cx, "a8", xt_passed(cx, 0));
 }
 # a8 <- a8 op a10 for addition and subtraction of widths up to 32 bits, with the overflow test of 32 bits
@@ -382,7 +382,7 @@ $fn: xt_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> 
     $var: ptr helper <- narrow_operation_helper(cx, op, w);
     $if (helper as int64 != 0) { xt_computed(cx, rf, helper, d, a, b, w); $ret; }
     # none of these have instructions here: reaching the shifts below with one of them would be wrong code
-    $if (is_division(op) || (n > 4 && op == B_MUL)) { die("mvc: an operation without its function in the xtensa back end"); }
+    $if (is_division(op) || (n > 4 && op == B_MUL)) { die("pbc: an operation without its function in the xtensa back end"); }
     xt_get(cx, rf, a, "a8", "a9");
     xt_get(cx, rf, b, "a10", "a11");
     $if (n > 4) {
@@ -726,5 +726,5 @@ $fn: xt_instruction(ptr cx, ptr rf, ptr i) -> void {
         xt_check_below(cx, "a8", "a9", "a10", "a11", TRAP_BOUNDS);
     } $else $if (op == IR_ASSEMBLY) { xt_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { xt_trap(cx, c); }
-    $else { die("mvc: an instruction the xtensa back end does not have"); }
+    $else { die("pbc: an instruction the xtensa back end does not have"); }
 }

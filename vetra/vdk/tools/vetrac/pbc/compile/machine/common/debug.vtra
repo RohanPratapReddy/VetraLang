@@ -81,7 +81,7 @@ $fn: debug_uleb_pairs(ptr cx, int64 name, int64 form) -> void {
 }
 $fn: debug_numbered(ptr cx, ptr before, int64 index) -> void { out_with(cx, before, index, ""); }
 # ---- tasks -----------------------------------------------------------------------------------------------------------------------------
-# A section that is not loaded, ".mvc.tasks", holds lines of text from which a debugger script or a person reading a memory dump can tell
+# A section that is not loaded, ".runtime.tasks", holds lines of text from which a debugger script or a person reading a memory dump can tell
 # where a task stands and where its values are. Offsets are bytes from the start of the task; the state is the first 4 bytes of the task
 # (0 finished, 1 not finished and not suspended, the others listed):
 #     task NAME bytes N
@@ -114,7 +114,7 @@ $fn: tasks_place(ptr cx, ptr text, ptr tok) -> void {
 $fn: tasks_data(ptr cx, ptr text) -> void {
     $var: ptr all <- rdp(cx, X_ASYNCS);
     $if (rd(cx, X_DEBUG) == 0 || all as int64 == 0) { $ret; }
-    buf_str(cx, text, "    .section .mvc.tasks,\"\",%progbits\n");
+    buf_str(cx, text, "    .section .runtime.tasks,\"\",%progbits\n");
     $var: int64 i <- 0;
     $while (i < list_len(all)) {
         $var: ptr r <- list_get(all, i) as ptr;

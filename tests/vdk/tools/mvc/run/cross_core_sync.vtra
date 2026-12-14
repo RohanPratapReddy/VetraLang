@@ -9,9 +9,9 @@ $import: core/crosslocks;
 $import: core/rcu;
 
 $async $fn: takes(*MvcCrossDomain d, usize me, *MvcCrossLock l) -> uint32 {
-    $var: uint32 got <- $await mvc_cross_acquire(d, me, l, 0);
+    $var: uint32 got <- $await runtime_cross_acquire(d, me, l, 0);
     $if (got != MVC_SYNC_OK) { $ret got; }
-    $defer { mvc_cross_release(d, me, l); }
+    $defer { runtime_cross_release(d, me, l); }
     $yield;
     $ret got;
 }
@@ -22,51 +22,51 @@ $fn: main() -> int64 {
         $var: Arr[MvcCrossOwner:3] owners;
         $var: MvcCrossLock a;
         $var: MvcCrossLock b;
-        check(mvc_cross_domain_init(&d, &owners[0], 3, false, MVC_RESOLVE_REFUSE), "domain", "");
-        mvc_cross_lock_init(&a, 0);
-        mvc_cross_lock_init(&b, 0);
-        check(mvc_cross_request(&d, 0, &a) == MVC_SYNC_OK, "first takes a", "");
-        check(mvc_cross_request(&d, 1, &b) == MVC_SYNC_OK, "second takes b", "");
-        check(mvc_cross_request(&d, 0, &a) == MVC_SYNC_RECURSIVE, "twice", "");
-        check(mvc_cross_request(&d, 0, &b) == MVC_SYNC_WAIT, "first waits for b", "");
-        check(mvc_cross_request(&d, 1, &a) == MVC_SYNC_DEADLOCK, "the cycle is found", "");
-        check(mvc_cross_try(&d, 2, &a) == MVC_SYNC_BUSY, "busy", "");
-        check(mvc_cross_release(&d, 2, &a) == MVC_SYNC_NOT_OWNER, "not the holder", "");
-        check(mvc_cross_release(&d, 1, &b) == MVC_SYNC_OK, "b handed over", "");
-        check(!mvc_cross_waiting(&d, 0), "the wait ended", "");
-        check(mvc_cross_answer(&d, 0) == MVC_SYNC_OK, "held", "");
-        check(mvc_cross_release(&d, 0, &b) == MVC_SYNC_OK && mvc_cross_release(&d, 0, &a) == MVC_SYNC_OK, "both back", "");
+        check(runtime_cross_domain_init(&d, &owners[0], 3, false, MVC_RESOLVE_REFUSE), "domain", "");
+        runtime_cross_lock_init(&a, 0);
+        runtime_cross_lock_init(&b, 0);
+        check(runtime_cross_request(&d, 0, &a) == MVC_SYNC_OK, "first takes a", "");
+        check(runtime_cross_request(&d, 1, &b) == MVC_SYNC_OK, "second takes b", "");
+        check(runtime_cross_request(&d, 0, &a) == MVC_SYNC_RECURSIVE, "twice", "");
+        check(runtime_cross_request(&d, 0, &b) == MVC_SYNC_WAIT, "first waits for b", "");
+        check(runtime_cross_request(&d, 1, &a) == MVC_SYNC_DEADLOCK, "the cycle is found", "");
+        check(runtime_cross_try(&d, 2, &a) == MVC_SYNC_BUSY, "busy", "");
+        check(runtime_cross_release(&d, 2, &a) == MVC_SYNC_NOT_OWNER, "not the holder", "");
+        check(runtime_cross_release(&d, 1, &b) == MVC_SYNC_OK, "b handed over", "");
+        check(!runtime_cross_waiting(&d, 0), "the wait ended", "");
+        check(runtime_cross_answer(&d, 0) == MVC_SYNC_OK, "held", "");
+        check(runtime_cross_release(&d, 0, &b) == MVC_SYNC_OK && runtime_cross_release(&d, 0, &a) == MVC_SYNC_OK, "both back", "");
         $var: $handle[uint32] t <- takes(&d, 2, &a);
-        $while (!mvc_task_poll(t)) { }
-        check(mvc_cross_try(&d, 0, &a) == MVC_SYNC_OK, "the task released", "");
+        $while (!runtime_task_poll(t)) { }
+        check(runtime_cross_try(&d, 0, &a) == MVC_SYNC_OK, "the task released", "");
     }
     {
         $var: MvcCrossDomain d;
         $var: Arr[MvcCrossOwner:1] owners;
         $var: MvcCrossLock low;
         $var: MvcCrossLock high;
-        mvc_cross_domain_init(&d, &owners[0], 1, true, MVC_RESOLVE_REFUSE);
-        mvc_cross_lock_init(&low, 1);
-        mvc_cross_lock_init(&high, 2);
-        check(mvc_cross_try(&d, 0, &high) == MVC_SYNC_OK, "high rank", "");
-        check(mvc_cross_try(&d, 0, &low) == MVC_SYNC_ORDER, "order", "");
+        runtime_cross_domain_init(&d, &owners[0], 1, true, MVC_RESOLVE_REFUSE);
+        runtime_cross_lock_init(&low, 1);
+        runtime_cross_lock_init(&high, 2);
+        check(runtime_cross_try(&d, 0, &high) == MVC_SYNC_OK, "high rank", "");
+        check(runtime_cross_try(&d, 0, &low) == MVC_SYNC_ORDER, "order", "");
     }
     {
         $var: MvcRcu r;
         $var: Arr[MvcRcuReader:2] readers;
         $var: usize place <- 0;
-        check(mvc_rcu_init(&r, &readers[0], 2), "rcu", "");
-        mvc_rcu_publish(&place, 7);
-        mvc_rcu_read_begin(&r, 0);
-        check(mvc_rcu_fetch(&place) == 7, "read", "");
-        mvc_rcu_publish(&place, 8);
-        $var: uint32 period <- mvc_rcu_start(&r);
-        check(!mvc_rcu_elapsed(&r, period), "a reader is inside", "");
-        mvc_rcu_read_begin(&r, 1);
-        mvc_rcu_read_end(&r, 0);
-        check(mvc_rcu_elapsed(&r, period), "only a later reader is inside", "");
-        mvc_rcu_read_end(&r, 1);
-        mvc_rcu_synchronize(&r, 2);
+        check(runtime_rcu_init(&r, &readers[0], 2), "rcu", "");
+        runtime_rcu_publish(&place, 7);
+        runtime_rcu_read_begin(&r, 0);
+        check(runtime_rcu_fetch(&place) == 7, "read", "");
+        runtime_rcu_publish(&place, 8);
+        $var: uint32 period <- runtime_rcu_start(&r);
+        check(!runtime_rcu_elapsed(&r, period), "a reader is inside", "");
+        runtime_rcu_read_begin(&r, 1);
+        runtime_rcu_read_end(&r, 0);
+        check(runtime_rcu_elapsed(&r, period), "only a later reader is inside", "");
+        runtime_rcu_read_end(&r, 1);
+        runtime_rcu_synchronize(&r, 2);
     }
     $if (test_failures != 0) { $ret 1; }
     $ret 0;

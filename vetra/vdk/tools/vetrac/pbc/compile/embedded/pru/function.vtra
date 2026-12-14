@@ -11,7 +11,7 @@ $fn: pru_prologue(ptr cx, ptr rf) -> void {
         $var: int64 need <- frame + rd(rf, RF_PRU_OUTGOING) + 64;
         $var: int64 site <- bare_site(cx, BARE_STACK);
         $var: int64 fine <- local_label(cx);
-        pru_load_sym(cx, 22, "__mvc_stack_limit");
+        pru_load_sym(cx, 22, "__runtime_stack_limit");
         pru_load_u32(cx, 23, need);
         out_line(cx, "    add r22, r22, r23");
         out_with(cx, "    qbge .Lok", fine, ", r22, r2");
@@ -39,8 +39,8 @@ $fn: pru_stubs(ptr cx) -> void {
         $if (rd(s, BS_FILE) < 0) { out_line(cx, "    ldi r19, 0"); }
         $else { out_with(cx, "    ldi32 r19, .Lbf", rd(s, BS_FILE), ""); }
         pru_load_u32(cx, 20, rd(s, BS_LINE));
-        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    jmp mvc_pru_report_stack"); }
-        $else { out_line(cx, "    jmp mvc_pru_report"); }
+        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    jmp runtime_pru_report_stack"); }
+        $else { out_line(cx, "    jmp runtime_pru_report"); }
         i <- i + 1;
     }
     list_cut(pending, 0);

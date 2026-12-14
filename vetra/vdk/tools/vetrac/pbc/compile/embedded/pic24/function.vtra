@@ -2,7 +2,7 @@
 $lang: 6;
 # mvc, PIC24 / dsPIC: functions, interrupt handlers, the assembly text and the development trap stubs.
 # Hardware stack W15 grows UPWARD; W14 is the frame pointer via LNK #frame / ULNK; SPLIM provides hardware
-# stack overflow detection alongside the development software check against __mvc_stack_limit.
+# stack overflow detection alongside the development software check against __runtime_stack_limit.
 
 $const: int64 P24_LARGEST_FRAME <- 16380;
 
@@ -13,7 +13,7 @@ $fn: p24_prologue(ptr cx, ptr rf) -> void {
     }
     $var: int64 frame <- rd(rf, RF_P24_FRAME);
     $if (bare_on(cx)) {
-        # development build: check W15 + frame + max_outgoing + 8 < __mvc_stack_limit (upward stack)
+        # development build: check W15 + frame + max_outgoing + 8 < __runtime_stack_limit (upward stack)
         $var: int64 needed <- frame + rd(rf, RF_P24_OUTGOING) + 8;
         $var: int64 site <- bare_site(cx, BARE_STACK);
         $var: int64 full <- local_label(cx);
@@ -21,7 +21,7 @@ $fn: p24_prologue(ptr cx, ptr rf) -> void {
         out_with(cx, "    mov #", needed & 65535, ",w8");
         out_line(cx, "    add w15,w8,w8");
         p24_to(cx, "bra c,", full);
-        out_line(cx, "    mov #__mvc_stack_limit,w9\n    cp w8,w9");
+        out_line(cx, "    mov #__runtime_stack_limit,w9\n    cp w8,w9");
         p24_to(cx, "bra ltu,", fine);
         p24_ok(cx, full);
         out_with(cx, "    goto .Lbs", site, "");
@@ -34,7 +34,7 @@ $fn: p24_epilogue(ptr cx, ptr rf) -> void {
     $if (rd(rf, RF_INTERRUPT) == 0) { out_line(cx, "    return"); $ret; }
     out_line(cx, "    pop.d w12\n    pop.d w10\n    pop.d w8\n    pop.d w6\n    pop.d w4\n    pop.d w2\n    pop.d w0\n    retfie");
 }
-# development trap stubs: pass (kind, file, line) in W0, W1, W2:W3 and jump to mvc_p24_report(_stack)
+# development trap stubs: pass (kind, file, line) in W0, W1, W2:W3 and jump to runtime_p24_report(_stack)
 $fn: p24_stubs(ptr cx) -> void {
     $if (!bare_on(cx)) { $ret; }
     $var: ptr pending <- rdp(cx, X_BARE_PENDING);
@@ -50,8 +50,8 @@ $fn: p24_stubs(ptr cx) -> void {
         $else { out_with(cx, "    mov #", line & 65535, ",w2"); }
         $if (((line >&s 16) & 65535) == 0) { out_line(cx, "    clr w3"); }
         $else { out_with(cx, "    mov #", (line >&s 16) & 65535, ",w3"); }
-        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    goto mvc_p24_report_stack"); }
-        $else { out_line(cx, "    goto mvc_p24_report"); }
+        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    goto runtime_p24_report_stack"); }
+        $else { out_line(cx, "    goto runtime_p24_report"); }
         i <- i + 1;
     }
     list_cut(pending, 0);

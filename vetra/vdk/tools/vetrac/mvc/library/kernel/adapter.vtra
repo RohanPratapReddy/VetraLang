@@ -7,19 +7,19 @@ $import: scheduler;
 $import: core/task;
 
 # the entry of a stacked task that runs the asynchronous task given as its argument to its end
-$fn: mvc_kernel_task_entry(ptr task) -> void {
-    $while (!mvc_task_poll(task)) { scheduler_yield(); }
+$fn: runtime_kernel_task_entry(ptr task) -> void {
+    $while (!runtime_task_poll(task)) { scheduler_yield(); }
 }
 # the variable of the asynchronous task must stay until the stacked task has finished
-$fn: mvc_kernel_task_add(*Scheduler s, *Task thread, ptr stack, int64 bytes, int64 priority, ptr task) -> bool {
-    $ret scheduler_add(s, thread, stack, bytes, priority, mvc_kernel_task_entry, task);
+$fn: runtime_kernel_task_add(*Scheduler s, *Task thread, ptr stack, int64 bytes, int64 priority, ptr task) -> bool {
+    $ret scheduler_add(s, thread, stack, bytes, priority, runtime_kernel_task_entry, task);
 }
 # inside a stacked task: runs the asynchronous task to its end, true when it ended with a result
-$fn: mvc_kernel_await(ptr task) -> bool {
-    mvc_kernel_task_entry(task);
-    $ret mvc_task_present(task);
+$fn: runtime_kernel_await(ptr task) -> bool {
+    runtime_kernel_task_entry(task);
+    $ret runtime_task_present(task);
 }
 # inside an asynchronous task: waits for a stacked task to finish
-$async $fn: mvc_kernel_wait(*Task thread) -> void {
+$async $fn: runtime_kernel_wait(*Task thread) -> void {
     $while (thread.state != TASK_FINISHED) { $yield; }
 }

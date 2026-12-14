@@ -2,7 +2,7 @@
 $lang: 6;
 # mvc, STM8: functions, interrupt handlers, the assembly text and the stubs of a development build. The text is for mvc's own assembler.
 # The start up code and the linker script come from a chip description (chip/stm8) or from the program, which must then set SP, copy the
-# initialised data into RAM, clear .bss, leave the first 32 bytes of RAM to mvc, and define __mvc_stack_limit and __mvc_stack_top.
+# initialised data into RAM, clear .bss, leave the first 32 bytes of RAM to mvc, and define __runtime_stack_limit and __runtime_stack_top.
 
 $const: int64 S8_LARGEST_FRAME <- 32000;
 
@@ -32,7 +32,7 @@ $fn: s8_prologue(ptr cx, ptr rf) -> void {
         out_with(cx, "    subw x,#", total, "");
         s8_to(cx, "jrc", full);
     }
-    out_line(cx, "    cpw x,#__mvc_stack_limit");
+    out_line(cx, "    cpw x,#__runtime_stack_limit");
     s8_to(cx, "jruge", fine);
     s8_ok(cx, full);
     out_with(cx, "    jp .Lbs", site, "");
@@ -55,8 +55,8 @@ $fn: s8_stubs(ptr cx) -> void {
         $var: ptr s <- list_get(pending, i) as ptr;
         out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
         # the frame did not fit: report from the top of the stack
-        $if (rd(s, BS_KIND) == BARE_STACK) { s8_call(cx, "mvc_s8_report_stack"); }
-        $else { s8_call(cx, "mvc_s8_report"); }
+        $if (rd(s, BS_KIND) == BARE_STACK) { s8_call(cx, "runtime_s8_report_stack"); }
+        $else { s8_call(cx, "runtime_s8_report"); }
         out_with(cx, "    .byte 0,0,0,", rd(s, BS_KIND), "");
         $if (rd(s, BS_FILE) < 0) { out_line(cx, "    .byte 0,0"); }
         $else { out_with(cx, "    .2byte .Lbf", rd(s, BS_FILE), ""); }

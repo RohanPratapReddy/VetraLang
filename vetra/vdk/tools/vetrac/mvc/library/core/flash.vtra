@@ -8,7 +8,7 @@ $lang: 6;
 # set has too. The reduced core has no LPM: its program memory is read in the data space, from 0x4000 on (the device files of ATtiny4 to
 # ATtiny104 place it there).
 
-@cfg(all(target_arch = "avr", target_feature = "avr-reduced")) $fn: mvc_flash_u8(ptr address) -> uint8 {
+@cfg(all(target_arch = "avr", target_feature = "avr-reduced")) $fn: runtime_flash_u8(ptr address) -> uint8 {
     $var: uint8 value <- 0;
     $unsafe { $asm: ($target <- "avr", $in <- (address), $out <- value) {
         mov r30, r18
@@ -19,7 +19,7 @@ $lang: 6;
     } }
     $ret value;
 }
-@cfg(all(target_arch = "avr", not(target_feature = "avr-reduced"))) $fn: mvc_flash_u8(ptr address) -> uint8 {
+@cfg(all(target_arch = "avr", not(target_feature = "avr-reduced"))) $fn: runtime_flash_u8(ptr address) -> uint8 {
     $var: uint8 value <- 0;
     $unsafe { $asm: ($target <- "avr", $in <- (address), $out <- value) {
         mov r30, r18
@@ -31,13 +31,13 @@ $lang: 6;
     $ret value;
 }
 # little endian
-@cfg(target_arch = "avr") $fn: mvc_flash_u16(ptr address) -> uint16 {
-    $ret (mvc_flash_u8(address) as uint16) | ((mvc_flash_u8(address + 1) as uint16) <&s 8);
+@cfg(target_arch = "avr") $fn: runtime_flash_u16(ptr address) -> uint16 {
+    $ret (runtime_flash_u8(address) as uint16) | ((runtime_flash_u8(address + 1) as uint16) <&s 8);
 }
-@cfg(target_arch = "avr") $fn: mvc_flash_copy(*uint8 to, ptr from, usize count) -> void {
+@cfg(target_arch = "avr") $fn: runtime_flash_copy(*uint8 to, ptr from, usize count) -> void {
     $var: usize k <- 0;
     $while (k < count) {
-        to[k] <- mvc_flash_u8(from + k);
+        to[k] <- runtime_flash_u8(from + k);
         k <- k + 1;
     }
 }

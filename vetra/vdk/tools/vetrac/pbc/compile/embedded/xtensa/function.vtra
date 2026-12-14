@@ -72,8 +72,8 @@ $fn: xt_stubs(ptr cx) -> void {
             # the frame did not fit: report from the top of the stack
             $if (thread_limit_core(cx)) { out_line(cx, "    rur.threadptr a8\n    l32i a9, a8, 4\n    s32i a9, a8, 0\n    l32i a8, a8, 8"); }
             $else {
-                $if (thread_limit_on(cx)) { out_line(cx, "    movi a9, __mvc_stack_limit\n    movi a8, mvc_stack_limit\n    s32i a9, a8, 0"); }
-                out_line(cx, "    movi a8, __mvc_stack_top");
+                $if (thread_limit_on(cx)) { out_line(cx, "    movi a9, __runtime_stack_limit\n    movi a8, runtime_stack_limit\n    s32i a9, a8, 0"); }
+                out_line(cx, "    movi a8, __runtime_stack_top");
             }
             out_line(cx, "    addi a8, a8, -48");
             $if (xt_call0(cx)) { out_line(cx, "    or a1, a8, a8"); } $else { out_line(cx, "    movsp a1, a8"); }
@@ -86,7 +86,7 @@ $fn: xt_stubs(ptr cx) -> void {
             out_with(cx, ", .Lbf", rd(s, BS_FILE), "");
         }
         xt_constant(cx, xt_passed(cx, 2), rd(s, BS_LINE));
-        xt_call_name(cx, "mvc_bare_report");
+        xt_call_name(cx, "runtime_bare_report");
         out_line(cx, "    ill");
         i <- i + 1;
     }
@@ -146,7 +146,7 @@ $fn: xt_function(ptr cx, ptr f, int64 index) -> void {
 }
 # the low 32 bits of a2 * a3 into a2, by shifting and adding: the core set of the reference has no multiplication
 $fn: xt_multiply_routine(ptr cx) -> void {
-    bare_routine(cx, "mvc_xtensa_multiply");
+    bare_routine(cx, "runtime_xtensa_multiply");
     $if (!xt_call0(cx)) { out_line(cx, "    entry a1, 48"); }
     out_line(cx, "    movi a4, 0");
     out_line(cx, "1:");
@@ -160,28 +160,28 @@ $fn: xt_multiply_routine(ptr cx) -> void {
     out_line(cx, "3:");
     out_line(cx, "    or a2, a4, a4");
     $if (xt_call0(cx)) { out_line(cx, "    ret"); } $else { out_line(cx, "    retw"); }
-    bare_routine_end(cx, "mvc_xtensa_multiply");
+    bare_routine_end(cx, "runtime_xtensa_multiply");
 }
-# the weak routines of a development build: the report to mvc_trap_report(kind, file, line), once, then a loop
+# the weak routines of a development build: the report to runtime_trap_report(kind, file, line), once, then a loop
 $fn: xt_runtime(ptr cx) -> void {
     $if (!bare_on(cx)) { $ret; }
-    bare_routine(cx, "mvc_bare_report");
+    bare_routine(cx, "runtime_bare_report");
     $if (!xt_call0(cx)) { out_line(cx, "    entry a1, 48"); }
-    out_line(cx, "    movi a8, mvc_bare_reporting");
+    out_line(cx, "    movi a8, runtime_bare_reporting");
     out_line(cx, "    l8ui a9, a8, 0");
     out_line(cx, "    bnez a9, 1f");
     out_line(cx, "    movi a9, 1");
     out_line(cx, "    s8i a9, a8, 0");
     # with CALL0 the arguments are already where the called function takes them
     $if (!xt_call0(cx)) { out_line(cx, "    or a10, a2, a2\n    or a11, a3, a3\n    or a12, a4, a4"); }
-    xt_call_name(cx, "mvc_trap_report");
+    xt_call_name(cx, "runtime_trap_report");
     out_line(cx, "1:");
     out_line(cx, "    ill");
-    bare_routine_end(cx, "mvc_bare_report");
-    $if (find_function(cx, "mvc_trap_report") as int64 == 0) {
-        bare_routine(cx, "mvc_trap_report");
+    bare_routine_end(cx, "runtime_bare_report");
+    $if (find_function(cx, "runtime_trap_report") as int64 == 0) {
+        bare_routine(cx, "runtime_trap_report");
         $if (xt_call0(cx)) { out_line(cx, "    ret"); } $else { out_line(cx, "    entry a1, 32\n    retw"); }
-        bare_routine_end(cx, "mvc_trap_report");
+        bare_routine_end(cx, "runtime_trap_report");
     }
     bare_flag(cx);
 }

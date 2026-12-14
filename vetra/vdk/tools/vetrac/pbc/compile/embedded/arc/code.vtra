@@ -109,8 +109,8 @@ $fn: arc_by_width(int64 n, ptr one, ptr two, ptr four) -> ptr {
 $fn: arc_store_result(ptr cx, int64 w, int64 d) -> void {
     $var: int64 n <- size_of_width(w);
     $if (n < 8) {
-        $if (signed_width(w)) { arc_call(cx, arc_by_width(n, "mvc_arc_sx1", "mvc_arc_sx2", "mvc_arc_sx4")); }
-        $else { arc_call(cx, arc_by_width(n, "mvc_arc_zx1", "mvc_arc_zx2", "mvc_arc_zx4")); }
+        $if (signed_width(w)) { arc_call(cx, arc_by_width(n, "runtime_arc_sx1", "runtime_arc_sx2", "runtime_arc_sx4")); }
+        $else { arc_call(cx, arc_by_width(n, "runtime_arc_zx1", "runtime_arc_zx2", "runtime_arc_zx4")); }
     }
     arc_put_a(cx, d);
 }
@@ -152,8 +152,8 @@ $fn: arc_check(ptr cx, ptr branch_ok, int64 kind) -> void {
 $fn: arc_check_fits(ptr cx, int64 w) -> void {
     $var: int64 n <- size_of_width(w);
     $if (n >= 8) { $ret; }
-    $if (signed_width(w)) { arc_call(cx, arc_by_width(n, "mvc_arc_fits_s1", "mvc_arc_fits_s2", "mvc_arc_fits_s4")); }
-    $else { arc_call(cx, arc_by_width(n, "mvc_arc_fits_u1", "mvc_arc_fits_u2", "mvc_arc_fits_u4")); }
+    $if (signed_width(w)) { arc_call(cx, arc_by_width(n, "runtime_arc_fits_s1", "runtime_arc_fits_s2", "runtime_arc_fits_s4")); }
+    $else { arc_call(cx, arc_by_width(n, "runtime_arc_fits_u1", "runtime_arc_fits_u2", "runtime_arc_fits_u4")); }
     arc_check(cx, "beq", TRAP_OVERFLOW);
 }
 
@@ -163,7 +163,7 @@ $fn: arc_shift(ptr cx, int64 op, int64 w) -> void {
     $var: bool arithmetic <- op == B_SHR && signed_width(w);
     $if ((w & (W_CHECK_SHIFT | W_SHIFT_FILL)) != 0) {
         out_with(cx, "    mov r7, ", bits, "");
-        arc_call(cx, "mvc_arc_count");
+        arc_call(cx, "runtime_arc_count");
         $if ((w & W_CHECK_SHIFT) != 0) { arc_check(cx, "bne", TRAP_SHIFT); }
         $else {
             $var: int64 fine <- local_label(cx);
@@ -175,9 +175,9 @@ $fn: arc_shift(ptr cx, int64 op, int64 w) -> void {
     } $else {
         out_with(cx, "    and r7, r2, ", bits - 1, "");
     }
-    $if (op == B_SHL) { arc_call(cx, "mvc_arc_shl"); }
-    $else $if (arithmetic) { arc_call(cx, "mvc_arc_sar"); }
-    $else { arc_call(cx, "mvc_arc_shr"); }
+    $if (op == B_SHL) { arc_call(cx, "runtime_arc_shl"); }
+    $else $if (arithmetic) { arc_call(cx, "runtime_arc_sar"); }
+    $else { arc_call(cx, "runtime_arc_shr"); }
 }
 $fn: arc_divide(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
     $var: bool s <- signed_width(w);
@@ -188,19 +188,19 @@ $fn: arc_divide(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
     arc_get_a(cx, a);
     arc_get_b(cx, b);
     $if (s && size_of_width(w) == 8 && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) {
-        arc_call(cx, "mvc_arc_smallest");
+        arc_call(cx, "runtime_arc_smallest");
         arc_check(cx, "bne", TRAP_OVERFLOW);
     }
-    $if (!s) { arc_call(cx, "mvc_arc_div"); }
-    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { arc_call(cx, "mvc_arc_div_floor"); }
-    $else { arc_call(cx, "mvc_arc_div_signed"); }
+    $if (!s) { arc_call(cx, "runtime_arc_div"); }
+    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { arc_call(cx, "runtime_arc_div_floor"); }
+    $else { arc_call(cx, "runtime_arc_div_signed"); }
     $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) {
         out_line(cx, "    mov r0, r4\n    mov r1, r5");
     }
     $if ((w & W_CHECK_OVERFLOW) != 0) { arc_check_fits(cx, w); }
     arc_store_result(cx, w, d);
 }
-# call a two-argument 64-bit helper (e.g. mvc_mul_overflow_u64 / i64) with 16 bytes on sp
+# call a two-argument 64-bit helper (e.g. runtime_mul_overflow_u64 / i64) with 16 bytes on sp
 $fn: arc_call_pair(ptr cx, ptr helper, int64 a, int64 b) -> void {
     out_line(cx, "    sub sp, sp, 16");
     arc_get_a(cx, a);
@@ -224,12 +224,12 @@ $fn: arc_binary(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
     $var: bool s <- signed_width(w);
     $var: bool arithmetic <- false;
     $if (op == B_ADD) {
-        arc_call(cx, "mvc_arc_add");
+        arc_call(cx, "runtime_arc_add");
         arithmetic <- true;
     } $else $if (op == B_SUB) {
-        arc_call(cx, "mvc_arc_sub");
+        arc_call(cx, "runtime_arc_sub");
         arithmetic <- true;
-    } $else $if (op == B_MUL) { arc_call(cx, "mvc_arc_mul"); }
+    } $else $if (op == B_MUL) { arc_call(cx, "runtime_arc_mul"); }
     $else $if (op == B_AND) { out_line(cx, "    and r0, r0, r2\n    and r1, r1, r3"); }
     $else $if (op == B_OR) { out_line(cx, "    or r0, r0, r2\n    or r1, r1, r3"); }
     $else $if (op == B_XOR) { out_line(cx, "    xor r0, r0, r2\n    xor r1, r1, r3"); }
@@ -258,11 +258,11 @@ $fn: arc_compare(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
         $var: bool s <- signed_width(w);
         $var: bool want_less <- c == C_LT || c == C_GT;
         $if (s) {
-            arc_call(cx, "mvc_arc_cmp_slt");
+            arc_call(cx, "runtime_arc_cmp_slt");
             $if (!want_less) { out_line(cx, "    xor r0, r0, 1"); }
         } $else {
             $var: int64 done <- local_label(cx);
-            arc_call(cx, "mvc_arc_sub");
+            arc_call(cx, "runtime_arc_sub");
             # On ARCv2, C=1 (blo) iff unsigned A < B
             out_line(cx, "    mov r0, 1");
             $if (want_less) { out_with(cx, "    blo .Lok", done, ""); }
@@ -275,7 +275,7 @@ $fn: arc_compare(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
 }
 $fn: arc_negate(ptr cx, int64 d, int64 a, int64 w) -> void {
     arc_get_a(cx, a);
-    arc_call(cx, "mvc_arc_neg");
+    arc_call(cx, "runtime_arc_neg");
     $if ((w & W_CHECK_OVERFLOW) != 0) {
         $if (size_of_width(w) == 8) { arc_check(cx, "bvc", TRAP_OVERFLOW); }
         $else { arc_check_fits(cx, w); }
@@ -287,9 +287,9 @@ $fn: arc_constant(ptr cx, int64 d, int64 v) -> void {
     arc_load_u32(cx, 1, (v >&s 32) & 4294967295);
     arc_put_a(cx, d);
 }
-# continues when unsigned A < B (mvc_arc_sub sets C=1 (blo) iff A < B), else traps
+# continues when unsigned A < B (runtime_arc_sub sets C=1 (blo) iff A < B), else traps
 $fn: arc_check_below(ptr cx, int64 kind) -> void {
-    arc_call(cx, "mvc_arc_sub");
+    arc_call(cx, "runtime_arc_sub");
     arc_check(cx, "blo", kind);
 }
 
@@ -303,7 +303,7 @@ $fn: arc_load(ptr cx, int64 d, int64 a, int64 w) -> void {
         $else { out_line(cx, "    ld r0, [r6]\n    mov r1, 0"); }
     } $else {
         out_with(cx, "    mov r7, ", n, "");
-        arc_call(cx, "mvc_arc_load");
+        arc_call(cx, "runtime_arc_load");
     }
     arc_store_result(cx, w, d);
 }
@@ -317,7 +317,7 @@ $fn: arc_store(ptr cx, int64 a, int64 b, int64 w) -> void {
         $else { out_line(cx, "    st r0, [r6]"); }
     } $else {
         out_with(cx, "    mov r7, ", n, "");
-        arc_call(cx, "mvc_arc_store");
+        arc_call(cx, "runtime_arc_store");
     }
 }
 $fn: arc_bytes(ptr cx, bool copy, int64 a, int64 b, int64 count) -> void {
@@ -328,8 +328,8 @@ $fn: arc_bytes(ptr cx, bool copy, int64 a, int64 b, int64 count) -> void {
     }
     arc_pointer(cx, a);
     arc_load_u32(cx, 7, count);
-    $if (copy) { arc_call(cx, "mvc_arc_copy"); }
-    $else { arc_call(cx, "mvc_arc_clear"); }
+    $if (copy) { arc_call(cx, "runtime_arc_copy"); }
+    $else { arc_call(cx, "runtime_arc_clear"); }
 }
 
 # ---- calls ------------------------------------------------------------------------------------------------------------------------------
@@ -370,7 +370,7 @@ $fn: arc_invoke(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> voi
             out_byte(cx, 10);
         }
         out_with(cx, "    mov r7, ", n, "");
-        arc_call(cx, "mvc_arc_store");
+        arc_call(cx, "runtime_arc_store");
         at <- at + n;
         i <- i + 2;
     }
@@ -392,10 +392,10 @@ $fn: arc_parameter(ptr cx, ptr rf, int64 offset, int64 k, int64 w) -> void {
     $var: int64 n <- size_of_width(w);
     arc_addr_fp(cx, 6, rd(rf, RF_ARC_FRAME) + 8 + at);
     out_with(cx, "    mov r7, ", n, "");
-    arc_call(cx, "mvc_arc_load");
+    arc_call(cx, "runtime_arc_load");
     arc_addr_fp(cx, 6, arc_local_off(rf, offset));
     out_with(cx, "    mov r7, ", n, "");
-    arc_call(cx, "mvc_arc_store");
+    arc_call(cx, "runtime_arc_store");
 }
 $fn: arc_assembly_block(ptr cx, ptr record) -> void {
     buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
@@ -417,7 +417,7 @@ $fn: arc_assembly(ptr cx, ptr record) -> void {
         $var: int64 n <- size_of_width(rd(record, AS_OUT_WIDTH));
         arc_pointer(cx, rd(record, AS_OUT));
         out_with(cx, "    mov r7, ", n, "");
-        arc_call(cx, "mvc_arc_store");
+        arc_call(cx, "runtime_arc_store");
     }
 }
 
@@ -430,7 +430,7 @@ $fn: arc_atomic_load(ptr cx, int64 d, int64 a, int64 w) -> void {
     arc_pointer(cx, a);
     arc_hold(cx);
     out_with(cx, "    mov r7, ", n, "");
-    arc_call(cx, "mvc_arc_load");
+    arc_call(cx, "runtime_arc_load");
     arc_release(cx);
     arc_store_result(cx, w, d);
 }
@@ -440,7 +440,7 @@ $fn: arc_atomic_store(ptr cx, int64 a, int64 b, int64 w) -> void {
     arc_pointer(cx, a);
     arc_hold(cx);
     out_with(cx, "    mov r7, ", n, "");
-    arc_call(cx, "mvc_arc_store");
+    arc_call(cx, "runtime_arc_store");
     arc_release(cx);
 }
 $fn: arc_exchange_if(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
@@ -454,7 +454,7 @@ $fn: arc_exchange_if(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> voi
     arc_hold(cx);
     out_line(cx, "    st.aw r6, [sp, -4]");
     out_with(cx, "    mov r7, ", n, "");
-    arc_call(cx, "mvc_arc_load");
+    arc_call(cx, "runtime_arc_load");
     out_line(cx, "    ld.ab r6, [sp, 4]");
     # compare low n bytes of loaded r1:r0 against expected r3:r2
     out_line(cx, "    xor r8, r0, r2\n    xor r9, r1, r3");
@@ -465,7 +465,7 @@ $fn: arc_exchange_if(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> voi
     out_with(cx, "    bne .Lok", end, "");
     out_line(cx, "    st.aw r0, [sp, -4]\n    st.aw r1, [sp, -4]\n    mov r0, r4\n    mov r1, r5");
     out_with(cx, "    mov r7, ", n, "");
-    arc_call(cx, "mvc_arc_store");
+    arc_call(cx, "runtime_arc_store");
     out_line(cx, "    ld.ab r1, [sp, 4]\n    ld.ab r0, [sp, 4]");
     arc_ok(cx, end);
     arc_release(cx);
@@ -478,12 +478,12 @@ $fn: arc_fetch_add(ptr cx, int64 d, int64 a, int64 b, int64 w) -> void {
     arc_hold(cx);
     out_line(cx, "    st.aw r6, [sp, -4]");
     out_with(cx, "    mov r7, ", n, "");
-    arc_call(cx, "mvc_arc_load");
+    arc_call(cx, "runtime_arc_load");
     out_line(cx, "    mov r4, r0\n    mov r5, r1");
-    arc_call(cx, "mvc_arc_add");
+    arc_call(cx, "runtime_arc_add");
     out_line(cx, "    ld.ab r6, [sp, 4]");
     out_with(cx, "    mov r7, ", n, "");
-    arc_call(cx, "mvc_arc_store");
+    arc_call(cx, "runtime_arc_store");
     arc_release(cx);
     out_line(cx, "    mov r0, r4\n    mov r1, r5");
     arc_store_result(cx, w, d);
@@ -564,5 +564,5 @@ $fn: arc_instruction(ptr cx, ptr rf, ptr i) -> void {
         arc_check_below(cx, TRAP_BOUNDS);
     } $else $if (op == IR_ASSEMBLY) { arc_assembly(cx, a as ptr); }
     $else $if (op == IR_TRAP) { arc_trap(cx, c); }
-    $else { die("mvc: an instruction the ARC back end does not have"); }
+    $else { die("pbc: an instruction the ARC back end does not have"); }
 }

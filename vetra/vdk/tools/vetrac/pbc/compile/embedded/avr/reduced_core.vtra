@@ -12,7 +12,7 @@ $lang: 6;
 # the address of a slot; X holds counts, addresses and remainders. Z is formed with SUBI and SBCI, which change the flags: operands are
 # loaded before arithmetic begins. A divided and a multiplied value come from two routines of this file.
 #
-# A development build reports through mvc_trap_report(uint8 kind, *char8 file, uint16 line): the three words of the other targets do not
+# A development build reports through runtime_trap_report(uint8 kind, *char8 file, uint16 line): the three words of the other targets do not
 # fit the argument registers of this core.
 
 # the function being written: the fields every back end keeps, then the bytes of the frame, the sizes of the temporaries, the signedness of
@@ -122,7 +122,7 @@ $fn: rc_fill(ptr cx, int64 from, int64 to, int64 end, bool s) -> void {
 # n registers from "first" <- the temporary: its low bytes, or the whole of it extended as its value is signed. Z is used
 $fn: rc_get(ptr cx, ptr rf, int64 t, int64 first, int64 n) -> void {
     $var: int64 size <- rc_size(rf, t);
-    $if (size == 0) { die("mvc: a temporary without a value in the AVRrc back end"); }
+    $if (size == 0) { die("pbc: a temporary without a value in the AVRrc back end"); }
     $if (size > n) { size <- n; }
     avr_point(cx, rc_place(rf, t));
     $var: int64 k <- 0;
@@ -196,7 +196,7 @@ $fn: rc_make_positive(ptr cx, int64 first) -> void {
 $fn: rc_divide(ptr cx, ptr rf, int64 a, int64 b, int64 op, int64 n, bool s) -> void {
     $var: bool remainder <- op == B_REMAINDER || op == B_FLOOR_REMAINDER;
     $if (s) { rc_make_positive(cx, RC_A); rc_make_positive(cx, RC_B); }
-    avr_call_to(cx, "mvc_avrrc_divide");
+    avr_call_to(cx, "runtime_avrrc_divide");
     $if (remainder) {
         avr_pair(cx, "mov", RC_A, 26);
         avr_pair(cx, "mov", RC_A + 1, 27);
@@ -288,7 +288,7 @@ $fn: rc_multiplication(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 w) -> vo
         rc_operand(cx, rf, a, RC_B, n, s);
         rc_check_smallest(cx);
     }
-    avr_call_to(cx, "mvc_avrrc_multiply");
+    avr_call_to(cx, "runtime_avrrc_multiply");
     # narrower products are exact in 32 bits
     $if (check) { rc_check_fits(cx, w); }
     rc_put(cx, rf, d, RC_A, n, s);
@@ -381,7 +381,7 @@ $fn: rc_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> 
     $else $if (op == B_AND) { avr_chain(cx, "and", "and", RC_A, RC_B, n); }
     $else $if (op == B_OR) { avr_chain(cx, "or", "or", RC_A, RC_B, n); }
     $else $if (op == B_XOR) { avr_chain(cx, "eor", "eor", RC_A, RC_B, n); }
-    $else { die("mvc: an operation the AVRrc back end does not have"); }
+    $else { die("pbc: an operation the AVRrc back end does not have"); }
     # the flags of the chain are those of the whole width
     $if (arithmetic && check) {
         $if (s) { avr_check(cx, "brvc", TRAP_OVERFLOW); } $else { avr_check(cx, "brcc", TRAP_OVERFLOW); }
@@ -709,7 +709,7 @@ $fn: rc_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_BOUNDS_WITHIN) { rc_bounds_within(cx, rf, a, b); }
     $else $if (op == IR_ASSEMBLY) { rc_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { avr_trap(cx, c); }
-    $else { die("mvc: an instruction the AVRrc back end does not have"); }
+    $else { die("pbc: an instruction the AVRrc back end does not have"); }
 }
 
 # ---- functions --------------------------------------------------------------------------------------------------------------------------
@@ -739,13 +739,13 @@ $fn: rc_prologue(ptr cx, ptr rf) -> void {
         $if (thread_limit_on(cx)) {
             # the word of a thread, read through Z (LDS of this core does not reach all of data memory); a switch between the two reads
             # restores this thread's value before it goes on. X holds nothing here
-            out_line(cx, "    ldi r30, lo8(mvc_stack_limit)");
-            out_line(cx, "    ldi r31, hi8(mvc_stack_limit)");
+            out_line(cx, "    ldi r30, lo8(runtime_stack_limit)");
+            out_line(cx, "    ldi r31, hi8(runtime_stack_limit)");
             out_line(cx, "    ld r26, Z+");
             out_line(cx, "    ld r27, Z");
         } $else {
-            out_line(cx, "    ldi r26, lo8(__mvc_stack_limit)");
-            out_line(cx, "    ldi r27, hi8(__mvc_stack_limit)");
+            out_line(cx, "    ldi r26, lo8(__runtime_stack_limit)");
+            out_line(cx, "    ldi r27, hi8(__runtime_stack_limit)");
         }
         out_line(cx, "    cp r28, r26");
         out_line(cx, "    cpc r29, r27");
@@ -780,15 +780,15 @@ $fn: rc_stubs(ptr cx) -> void {
         $if (rd(s, BS_KIND) == BARE_STACK) {
             # the frame did not fit: report from the top of the stack, with the limit of the script back in the word
             $if (thread_limit_on(cx)) {
-                out_line(cx, "    ldi r30, lo8(mvc_stack_limit)");
-                out_line(cx, "    ldi r31, hi8(mvc_stack_limit)");
-                out_line(cx, "    ldi r28, lo8(__mvc_stack_limit)");
-                out_line(cx, "    ldi r29, hi8(__mvc_stack_limit)");
+                out_line(cx, "    ldi r30, lo8(runtime_stack_limit)");
+                out_line(cx, "    ldi r31, hi8(runtime_stack_limit)");
+                out_line(cx, "    ldi r28, lo8(__runtime_stack_limit)");
+                out_line(cx, "    ldi r29, hi8(__runtime_stack_limit)");
                 out_line(cx, "    st Z+, r28");
                 out_line(cx, "    st Z, r29");
             }
-            out_line(cx, "    ldi r28, lo8(__mvc_stack_top-1)");
-            out_line(cx, "    ldi r29, hi8(__mvc_stack_top-1)");
+            out_line(cx, "    ldi r28, lo8(__runtime_stack_top-1)");
+            out_line(cx, "    ldi r29, hi8(__runtime_stack_top-1)");
             out_line(cx, "    out __SP_H__, r29");
             out_line(cx, "    out __SP_L__, r28");
         }
@@ -802,7 +802,7 @@ $fn: rc_stubs(ptr cx) -> void {
         $var: int64 line <- rd(s, BS_LINE);
         $if (line > 65535) { line <- 65535; }
         avr_constant(cx, 20, line, 2);
-        avr_call_to(cx, "mvc_bare_report");
+        avr_call_to(cx, "runtime_bare_report");
         i <- i + 1;
     }
     list_cut(pending, 0);
@@ -878,42 +878,42 @@ $fn: rc_function(ptr cx, ptr f, int64 index) -> void {
 # ---- routines and run time --------------------------------------------------------------------------------------------------------------
 # r25:r22 <- the low 32 bits of r25:r22 times r21:r18, by shifting and adding. r16, r18 to r21, X and Z are changed
 $fn: rc_multiply_routine(ptr cx) -> void {
-    bare_routine(cx, "mvc_avrrc_multiply");
+    bare_routine(cx, "runtime_avrrc_multiply");
     out_line(cx, "    ldi r26, 0\n    ldi r27, 0\n    ldi r30, 0\n    ldi r31, 0\n    ldi r16, 32");
     out_line(cx, "1:\n    sbrs r18, 0\n    rjmp 2f\n    add r26, r22\n    adc r27, r23\n    adc r30, r24\n    adc r31, r25");
     out_line(cx, "2:\n    lsl r22\n    rol r23\n    rol r24\n    rol r25\n    lsr r21\n    ror r20\n    ror r19\n    ror r18");
     out_line(cx, "    dec r16\n    brne 1b\n    mov r22, r26\n    mov r23, r27\n    mov r24, r30\n    mov r25, r31\n    ret");
-    bare_routine_end(cx, "mvc_avrrc_multiply");
+    bare_routine_end(cx, "runtime_avrrc_multiply");
 }
 # unsigned: r25:r22 <- r25:r22 divided by r21:r18, and the remainder in r31, r30, r27, r26 (high byte first). r16 counts. A divisor of zero
 # gives a quotient of ones; B is kept
 $fn: rc_divide_routine(ptr cx) -> void {
-    bare_routine(cx, "mvc_avrrc_divide");
+    bare_routine(cx, "runtime_avrrc_divide");
     out_line(cx, "    ldi r26, 0\n    ldi r27, 0\n    ldi r30, 0\n    ldi r31, 0\n    ldi r16, 32");
     out_line(cx, "1:\n    lsl r22\n    rol r23\n    rol r24\n    rol r25\n    rol r26\n    rol r27\n    rol r30\n    rol r31");
     # a bit that left the remainder makes it larger than any divisor
     out_line(cx, "    brcs 2f\n    cp r26, r18\n    cpc r27, r19\n    cpc r30, r20\n    cpc r31, r21\n    brlo 3f");
     out_line(cx, "2:\n    sub r26, r18\n    sbc r27, r19\n    sbc r30, r20\n    sbc r31, r21\n    ori r22, 1");
     out_line(cx, "3:\n    dec r16\n    brne 1b\n    ret");
-    bare_routine_end(cx, "mvc_avrrc_divide");
+    bare_routine_end(cx, "runtime_avrrc_divide");
 }
-# the weak routines of a development build: the report to mvc_trap_report(kind, file, line), once, then a loop with interrupts masked
+# the weak routines of a development build: the report to runtime_trap_report(kind, file, line), once, then a loop with interrupts masked
 $fn: rc_runtime(ptr cx) -> void {
     $if (!bare_on(cx)) { $ret; }
-    bare_routine(cx, "mvc_bare_report");
-    out_line(cx, "    ldi r30, lo8(mvc_bare_reporting)\n    ldi r31, hi8(mvc_bare_reporting)\n    ld r16, Z\n    cpi r16, 0\n    brne 1f\n    ldi r16, 1\n    st Z, r16");
-    avr_call_to(cx, "mvc_trap_report");
+    bare_routine(cx, "runtime_bare_report");
+    out_line(cx, "    ldi r30, lo8(runtime_bare_reporting)\n    ldi r31, hi8(runtime_bare_reporting)\n    ld r16, Z\n    cpi r16, 0\n    brne 1f\n    ldi r16, 1\n    st Z, r16");
+    avr_call_to(cx, "runtime_trap_report");
     out_line(cx, "1:\n    cli\n2:\n    rjmp 2b");
-    bare_routine_end(cx, "mvc_bare_report");
-    $var: ptr own <- find_function(cx, "mvc_trap_report");
+    bare_routine_end(cx, "runtime_bare_report");
+    $var: ptr own <- find_function(cx, "runtime_trap_report");
     $if (own as int64 == 0) {
-        bare_routine(cx, "mvc_trap_report");
+        bare_routine(cx, "runtime_trap_report");
         out_line(cx, "    ret");
-        bare_routine_end(cx, "mvc_trap_report");
+        bare_routine_end(cx, "runtime_trap_report");
     } $else {
         $var: ptr widths <- parameter_widths(cx, own);
         $if (list_len(widths) != 3 || size_of_width(list_get(widths, 0)) != 1 || size_of_width(list_get(widths, 1)) != 2 || size_of_width(list_get(widths, 2)) != 2) {
-            rc_refuse(cx, rdp(own, IF_AT), "AVRrc: the report of a development build is mvc_trap_report(uint8 kind, *char8 file, uint16 line)");
+            rc_refuse(cx, rdp(own, IF_AT), "AVRrc: the report of a development build is runtime_trap_report(uint8 kind, *char8 file, uint16 line)");
         }
     }
     bare_flag(cx);

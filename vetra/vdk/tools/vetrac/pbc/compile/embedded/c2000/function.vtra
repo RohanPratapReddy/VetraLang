@@ -13,7 +13,7 @@ $fn: c2_prologue(ptr cx, ptr rf) -> void {
     $var: int64 frame <- rd(rf, RF_C2_FRAME);
     $var: int64 words <- frame >&s 1;
     $if (bare_on(cx)) {
-        # development build: check (SP + frame_words + max_out_words + 16) < (__mvc_stack_limit >> 1) (upward stack)
+        # development build: check (SP + frame_words + max_out_words + 16) < (__runtime_stack_limit >> 1) (upward stack)
         $var: int64 need_words <- words + (rd(rf, RF_C2_OUTGOING) >&s 1) + 16;
         $var: int64 site <- bare_site(cx, BARE_STACK);
         $var: int64 fine <- local_label(cx);
@@ -21,7 +21,7 @@ $fn: c2_prologue(ptr cx, ptr rf) -> void {
         out_with(cx, "    movl xar4,#", need_words, "");
         out_line(cx, "    addl acc,@xar4");
         out_line(cx, "    movl xar5,@acc");
-        out_line(cx, "    movl xar4,#__mvc_stack_limit\n    movl acc,@xar4\n    clrc sxm\n    sfr acc,#1\n    movl xar4,@acc\n    movl acc,@xar5\n    cmpl acc,@xar4");
+        out_line(cx, "    movl xar4,#__runtime_stack_limit\n    movl acc,@xar4\n    clrc sxm\n    sfr acc,#1\n    movl xar4,@acc\n    movl acc,@xar5\n    cmpl acc,@xar4");
         c2_to(cx, "lo", fine);
         out_with(cx, "    lb .Lbs", site, "");
         c2_ok(cx, fine);
@@ -36,7 +36,7 @@ $fn: c2_epilogue(ptr cx, ptr rf) -> void {
     $if (rd(rf, RF_INTERRUPT) == 0) { out_line(cx, "    lretr"); $ret; }
     out_line(cx, "    movl xt,*--sp\n    movl xar7,*--sp\n    movl xar6,*--sp\n    movl xar5,*--sp\n    movl xar4,*--sp\n    movl xar3,*--sp\n    movl xar2,*--sp\n    pop ar1h:ar0h\n    pop rpc\n    iret");
 }
-# development trap stubs: pass (kind, file, line) in XAR4, XAR5, XAR6 and jump to mvc_c2000_report(_stack)
+# development trap stubs: pass (kind, file, line) in XAR4, XAR5, XAR6 and jump to runtime_c2000_report(_stack)
 $fn: c2_stubs(ptr cx) -> void {
     $if (!bare_on(cx)) { $ret; }
     $var: ptr pending <- rdp(cx, X_BARE_PENDING);
@@ -49,8 +49,8 @@ $fn: c2_stubs(ptr cx) -> void {
         $else { out_with(cx, "    movl xar5,#.Lbf", rd(s, BS_FILE), ""); }
         $var: int64 line <- rd(s, BS_LINE);
         out_with(cx, "    movl xar6,#", line & 4194303, "");
-        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    lb mvc_c2000_report_stack"); }
-        $else { out_line(cx, "    lb mvc_c2000_report"); }
+        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    lb runtime_c2000_report_stack"); }
+        $else { out_line(cx, "    lb runtime_c2000_report"); }
         i <- i + 1;
     }
     list_cut(pending, 0);

@@ -48,23 +48,23 @@ $fn: p16_slot_off(ptr rf, int64 t) -> int64 {
 }
 $fn: p16_local_off(ptr rf, int64 a) -> int64 { $ret rd(rf, RF_P16_PARAMS) + rd(rf, RF_LOCALS) - a; }
 $fn: p16_slot(ptr cx, ptr rf, int64 t) -> void { p16_at_frame(cx, rf, p16_slot_off(rf, t)); }
-$fn: p16_get_a(ptr cx, ptr rf, int64 t) -> void { p16_slot(cx, rf, t); p16_call(cx, "mvc_p16_get_a"); }
-$fn: p16_get_b(ptr cx, ptr rf, int64 t) -> void { p16_slot(cx, rf, t); p16_call(cx, "mvc_p16_get_b"); }
-$fn: p16_put_a(ptr cx, ptr rf, int64 t) -> void { p16_slot(cx, rf, t); p16_call(cx, "mvc_p16_put_a"); }
+$fn: p16_get_a(ptr cx, ptr rf, int64 t) -> void { p16_slot(cx, rf, t); p16_call(cx, "runtime_p16_get_a"); }
+$fn: p16_get_b(ptr cx, ptr rf, int64 t) -> void { p16_slot(cx, rf, t); p16_call(cx, "runtime_p16_get_b"); }
+$fn: p16_put_a(ptr cx, ptr rf, int64 t) -> void { p16_slot(cx, rf, t); p16_call(cx, "runtime_p16_put_a"); }
 $fn: p16_put_byte(ptr cx, ptr rf, int64 d) -> void {
     out_line(cx, "    movwf 0x7b");
     p16_slot(cx, rf, d);
     out_line(cx, "    movf 0x7b,0");
-    p16_call(cx, "mvc_p16_put_byte");
+    p16_call(cx, "runtime_p16_put_byte");
 }
-$fn: p16_put_word(ptr cx, ptr rf, int64 d) -> void { p16_slot(cx, rf, d); p16_call(cx, "mvc_p16_put_word"); }
+$fn: p16_put_word(ptr cx, ptr rf, int64 d) -> void { p16_slot(cx, rf, d); p16_call(cx, "runtime_p16_put_word"); }
 # S0:S1 <- the 16-bit data address held in the low 2 bytes of temporary t
 $fn: p16_pointer(ptr cx, ptr rf, int64 t) -> void {
     p16_slot(cx, rf, t);
-    out_line(cx, "    movlw 2\n    call mvc_p16_load\n    movf 0x70,0\n    movwf 0x78\n    movf 0x71,0\n    movwf 0x79");
+    out_line(cx, "    movlw 2\n    call runtime_p16_load\n    movf 0x70,0\n    movwf 0x78\n    movf 0x71,0\n    movwf 0x79");
 }
 # W <- OR of the 8 bytes of temporary t; STATUS.Z = 1 iff zero
-$fn: p16_test(ptr cx, ptr rf, int64 t) -> void { p16_slot(cx, rf, t); p16_call(cx, "mvc_p16_test"); }
+$fn: p16_test(ptr cx, ptr rf, int64 t) -> void { p16_slot(cx, rf, t); p16_call(cx, "runtime_p16_test"); }
 $fn: p16_by_width(int64 n, ptr one, ptr two, ptr four) -> ptr {
     $if (n == 1) { $ret one; }
     $if (n == 2) { $ret two; }
@@ -74,8 +74,8 @@ $fn: p16_by_width(int64 n, ptr one, ptr two, ptr four) -> ptr {
 $fn: p16_store_result(ptr cx, ptr rf, int64 w, int64 d) -> void {
     $var: int64 n <- size_of_width(w);
     $if (n < 8) {
-        $if (signed_width(w)) { p16_call(cx, p16_by_width(n, "mvc_p16_sx1", "mvc_p16_sx2", "mvc_p16_sx4")); }
-        $else { p16_call(cx, p16_by_width(n, "mvc_p16_zx1", "mvc_p16_zx2", "mvc_p16_zx4")); }
+        $if (signed_width(w)) { p16_call(cx, p16_by_width(n, "runtime_p16_sx1", "runtime_p16_sx2", "runtime_p16_sx4")); }
+        $else { p16_call(cx, p16_by_width(n, "runtime_p16_zx1", "runtime_p16_zx2", "runtime_p16_zx4")); }
     }
     p16_put_a(cx, rf, d);
 }
@@ -122,8 +122,8 @@ $fn: p16_check_bit(ptr cx, int64 reg, int64 bit, bool trap_if_set, int64 kind) -
 $fn: p16_check_fits(ptr cx, int64 w) -> void {
     $var: int64 n <- size_of_width(w);
     $if (n >= 8) { $ret; }
-    $if (signed_width(w)) { p16_call(cx, p16_by_width(n, "mvc_p16_fits_s1", "mvc_p16_fits_s2", "mvc_p16_fits_s4")); }
-    $else { p16_call(cx, p16_by_width(n, "mvc_p16_fits_u1", "mvc_p16_fits_u2", "mvc_p16_fits_u4")); }
+    $if (signed_width(w)) { p16_call(cx, p16_by_width(n, "runtime_p16_fits_s1", "runtime_p16_fits_s2", "runtime_p16_fits_s4")); }
+    $else { p16_call(cx, p16_by_width(n, "runtime_p16_fits_u1", "runtime_p16_fits_u2", "runtime_p16_fits_u4")); }
     p16_check_bit(cx, 0x03, 0, true, TRAP_OVERFLOW);
 }
 
@@ -133,7 +133,7 @@ $fn: p16_shift(ptr cx, int64 op, int64 w) -> void {
     $var: bool arithmetic <- op == B_SHR && signed_width(w);
     $if ((w & (W_CHECK_SHIFT | W_SHIFT_FILL)) != 0) {
         p16_set_w(cx, bits);
-        p16_call(cx, "mvc_p16_count");
+        p16_call(cx, "runtime_p16_count");
         $if ((w & W_CHECK_SHIFT) != 0) { p16_check_bit(cx, 0x03, 0, true, TRAP_SHIFT); }
         $else {
             $var: int64 fine <- local_label(cx);
@@ -144,13 +144,13 @@ $fn: p16_shift(ptr cx, int64 op, int64 w) -> void {
             p16_ok(cx, fine);
         }
     } $else {
-        out_line(cx, "    movf __mvc_p16_b+0,0");
+        out_line(cx, "    movf __runtime_p16_b+0,0");
         out_with(cx, "    andlw ", bits - 1, "");
         out_line(cx, "    movwf 0x7a");
     }
-    $if (op == B_SHL) { p16_call(cx, "mvc_p16_shift_left"); }
-    $else $if (arithmetic) { p16_call(cx, "mvc_p16_shift_arithmetic"); }
-    $else { p16_call(cx, "mvc_p16_shift_right"); }
+    $if (op == B_SHL) { p16_call(cx, "runtime_p16_shift_left"); }
+    $else $if (arithmetic) { p16_call(cx, "runtime_p16_shift_arithmetic"); }
+    $else { p16_call(cx, "runtime_p16_shift_right"); }
 }
 $fn: p16_divide(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
     $var: bool s <- signed_width(w);
@@ -161,13 +161,13 @@ $fn: p16_divide(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) ->
     p16_get_a(cx, rf, a);
     p16_get_b(cx, rf, b);
     $if (s && size_of_width(w) == 8 && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) {
-        p16_call(cx, "mvc_p16_smallest");
+        p16_call(cx, "runtime_p16_smallest");
         p16_check_bit(cx, 0x03, 0, true, TRAP_OVERFLOW);
     }
-    $if (!s) { p16_call(cx, "mvc_p16_divide"); }
-    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { p16_call(cx, "mvc_p16_divide_floor"); }
-    $else { p16_call(cx, "mvc_p16_divide_signed"); }
-    $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) { p16_call(cx, "mvc_p16_from_r"); }
+    $if (!s) { p16_call(cx, "runtime_p16_divide"); }
+    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { p16_call(cx, "runtime_p16_divide_floor"); }
+    $else { p16_call(cx, "runtime_p16_divide_signed"); }
+    $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) { p16_call(cx, "runtime_p16_from_r"); }
     $if ((w & W_CHECK_OVERFLOW) != 0) { p16_check_fits(cx, w); }
     p16_store_result(cx, rf, w, d);
 }
@@ -175,10 +175,10 @@ $fn: p16_call_pair(ptr cx, ptr rf, ptr helper, int64 a, int64 b) -> void {
     $var: ptr psym <- join_text(cx, helper, "__p16p");
     p16_get_a(cx, rf, a);
     p16_at_sym(cx, psym, 0);
-    p16_call(cx, "mvc_p16_put_a");
+    p16_call(cx, "runtime_p16_put_a");
     p16_get_a(cx, rf, b);
     p16_at_sym(cx, psym, 8);
-    p16_call(cx, "mvc_p16_put_a");
+    p16_call(cx, "runtime_p16_put_a");
     p16_call(cx, helper);
 }
 $fn: p16_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
@@ -186,19 +186,19 @@ $fn: p16_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) ->
     $var: ptr test <- narrow_check_helper(op, w);
     $if (test as int64 != 0) {
         p16_call_pair(cx, rf, test, a, b);
-        p16_call(cx, "mvc_p16_any_a");
+        p16_call(cx, "runtime_p16_any_a");
         p16_check_bit(cx, 0x03, 2, false, TRAP_OVERFLOW);
     }
     p16_get_a(cx, rf, a);
     p16_get_b(cx, rf, b);
     $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
     $var: bool arithmetic <- false;
-    $if (op == B_ADD) { p16_call(cx, "mvc_p16_add"); arithmetic <- true; }
-    $else $if (op == B_SUB) { p16_call(cx, "mvc_p16_subtract"); arithmetic <- true; }
-    $else $if (op == B_MUL) { p16_call(cx, "mvc_p16_multiply"); }
-    $else $if (op == B_AND) { p16_call(cx, "mvc_p16_and"); }
-    $else $if (op == B_OR) { p16_call(cx, "mvc_p16_or"); }
-    $else $if (op == B_XOR) { p16_call(cx, "mvc_p16_xor"); }
+    $if (op == B_ADD) { p16_call(cx, "runtime_p16_add"); arithmetic <- true; }
+    $else $if (op == B_SUB) { p16_call(cx, "runtime_p16_subtract"); arithmetic <- true; }
+    $else $if (op == B_MUL) { p16_call(cx, "runtime_p16_multiply"); }
+    $else $if (op == B_AND) { p16_call(cx, "runtime_p16_and"); }
+    $else $if (op == B_OR) { p16_call(cx, "runtime_p16_or"); }
+    $else $if (op == B_XOR) { p16_call(cx, "runtime_p16_xor"); }
     $else { p16_shift(cx, op, w); }
     $if (arithmetic && check && size_of_width(w) == 8) {
         # S2 (0x7A): bit 0 = C, bit 1 = signed OV
@@ -220,13 +220,13 @@ $fn: p16_compare(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) ->
     $if (c == C_GT || c == C_LE) { p16_get_a(cx, rf, b); p16_get_b(cx, rf, a); }
     $else { p16_get_a(cx, rf, a); p16_get_b(cx, rf, b); }
     $if (c == C_EQ || c == C_NE) {
-        p16_call(cx, "mvc_p16_xor");
-        p16_call(cx, "mvc_p16_any_a");
+        p16_call(cx, "runtime_p16_xor");
+        p16_call(cx, "runtime_p16_any_a");
         p16_truth(cx, c == C_EQ);
     } $else {
-        p16_call(cx, "mvc_p16_subtract");
+        p16_call(cx, "runtime_p16_subtract");
         $var: bool s <- signed_width(w);
-        $if (s) { p16_call(cx, "mvc_p16_sign_less"); }
+        $if (s) { p16_call(cx, "runtime_p16_sign_less"); }
         # unsigned sub: S2 bit 0 (C) == 0 means less; signed sign_less: STATUS.C == 1 means less
         $var: bool want_c <- (c == C_LT || c == C_GT) == s;
         out_line(cx, "    movlw 0");
@@ -243,7 +243,7 @@ $fn: p16_compare(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) ->
 }
 $fn: p16_negate(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
     p16_get_a(cx, rf, a);
-    p16_call(cx, "mvc_p16_negate");
+    p16_call(cx, "runtime_p16_negate");
     $if ((w & W_CHECK_OVERFLOW) != 0) {
         $if (size_of_width(w) == 8) { p16_check_bit(cx, P16_S2, 1, true, TRAP_OVERFLOW); }
         $else { p16_check_fits(cx, w); }
@@ -261,7 +261,7 @@ $fn: p16_constant(ptr cx, ptr rf, int64 d, int64 v) -> void {
 }
 # continues when unsigned A < B (subtract leaves S2 bit 0 == 0), else traps
 $fn: p16_check_below(ptr cx, int64 kind) -> void {
-    p16_call(cx, "mvc_p16_subtract");
+    p16_call(cx, "runtime_p16_subtract");
     p16_check_bit(cx, P16_S2, 0, true, kind);
 }
 
@@ -269,29 +269,29 @@ $fn: p16_check_below(ptr cx, int64 kind) -> void {
 $fn: p16_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
     p16_pointer(cx, rf, a);
     p16_set_w(cx, size_of_width(w));
-    p16_call(cx, "mvc_p16_load");
+    p16_call(cx, "runtime_p16_load");
     p16_store_result(cx, rf, w, d);
 }
 $fn: p16_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
     p16_pointer(cx, rf, a);
-    out_line(cx, "    movf 0x78,0\n    movwf __mvc_p16_tmp+0\n    movf 0x79,0\n    movwf __mvc_p16_tmp+1");
+    out_line(cx, "    movf 0x78,0\n    movwf __runtime_p16_tmp+0\n    movf 0x79,0\n    movwf __runtime_p16_tmp+1");
     p16_get_a(cx, rf, b);
-    out_line(cx, "    movf __mvc_p16_tmp+0,0\n    movwf 0x78\n    movf __mvc_p16_tmp+1,0\n    movwf 0x79");
+    out_line(cx, "    movf __runtime_p16_tmp+0,0\n    movwf 0x78\n    movf __runtime_p16_tmp+1,0\n    movwf 0x79");
     p16_set_w(cx, size_of_width(w));
-    p16_call(cx, "mvc_p16_store");
+    p16_call(cx, "runtime_p16_store");
 }
 $fn: p16_bytes(ptr cx, ptr rf, bool copy, int64 a, int64 b, int64 count) -> void {
     $if (count <= 0) { $ret; }
     $if (count > 255) { die("error[unsupported_target]: PIC16: an object copy or zero of more than 255 bytes"); }
     $if (copy) {
         p16_pointer(cx, rf, b);
-        out_line(cx, "    movf 0x78,0\n    movwf __mvc_p16_tmp+0\n    movf 0x79,0\n    movwf __mvc_p16_tmp+1");
+        out_line(cx, "    movf 0x78,0\n    movwf __runtime_p16_tmp+0\n    movf 0x79,0\n    movwf __runtime_p16_tmp+1");
     }
     p16_pointer(cx, rf, a);
     p16_set_w(cx, count);
     out_line(cx, "    movwf 0x7a");
-    $if (copy) { p16_call(cx, "mvc_p16_copy"); }
-    $else { p16_call(cx, "mvc_p16_clear"); }
+    $if (copy) { p16_call(cx, "runtime_p16_copy"); }
+    $else { p16_call(cx, "runtime_p16_clear"); }
 }
 
 # ---- calls ------------------------------------------------------------------------------------------------------------------------------
@@ -305,10 +305,10 @@ $fn: p16_invoke(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> voi
         $var: int64 n <- size_of_width(list_get(args, i + 1));
         p16_slot(cx, rf, list_get(args, i));
         p16_set_w(cx, n);
-        p16_call(cx, "mvc_p16_load");
+        p16_call(cx, "runtime_p16_load");
         p16_at_sym(cx, psym, at);
         p16_set_w(cx, n);
-        p16_call(cx, "mvc_p16_store");
+        p16_call(cx, "runtime_p16_store");
         at <- at + n;
         i <- i + 2;
     }
@@ -325,10 +325,10 @@ $fn: p16_parameter(ptr cx, ptr rf, int64 offset, int64 k, int64 w) -> void {
     $var: int64 n <- size_of_width(w);
     p16_at_frame(cx, rf, at);
     p16_set_w(cx, n);
-    p16_call(cx, "mvc_p16_load");
+    p16_call(cx, "runtime_p16_load");
     p16_at_frame(cx, rf, p16_local_off(rf, offset));
     p16_set_w(cx, n);
-    p16_call(cx, "mvc_p16_store");
+    p16_call(cx, "runtime_p16_store");
 }
 $fn: p16_assembly_block(ptr cx, ptr record) -> void {
     buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
@@ -340,14 +340,14 @@ $fn: p16_assembly(ptr cx, ptr rf, ptr record) -> void {
     $if (list_len(inputs) > 2) { die("error[bad_assembly]: an $asm block for the PIC16 takes at most two inputs: W and FSR"); }
     $if (list_len(inputs) == 2) {
         p16_pointer(cx, rf, list_get(inputs, 1));
-        out_line(cx, "    movf 0x78,0\n    movwf __mvc_p16_tmp+0\n    movf 0x79,0\n    movwf __mvc_p16_tmp+1");
+        out_line(cx, "    movf 0x78,0\n    movwf __runtime_p16_tmp+0\n    movf 0x79,0\n    movwf __runtime_p16_tmp+1");
     }
     $if (list_len(inputs) >= 1) {
         p16_slot(cx, rf, list_get(inputs, 0));
-        out_line(cx, "    movlw 1\n    call mvc_p16_load");
+        out_line(cx, "    movlw 1\n    call runtime_p16_load");
     }
     $if (list_len(inputs) == 2) {
-        out_line(cx, "    bcf 0x03,7\n    btfsc __mvc_p16_tmp+1,0\n    bsf 0x03,7\n    movf __mvc_p16_tmp+0,0\n    movwf 0x04");
+        out_line(cx, "    bcf 0x03,7\n    btfsc __runtime_p16_tmp+1,0\n    bsf 0x03,7\n    movf __runtime_p16_tmp+0,0\n    movwf 0x04");
     }
     $if (list_len(inputs) >= 1) { out_line(cx, "    movf 0x70,0"); }
     p16_assembly_block(cx, record);
@@ -357,11 +357,11 @@ $fn: p16_assembly(ptr cx, ptr rf, ptr record) -> void {
         $var: int64 n <- size_of_width(rd(record, AS_OUT_WIDTH));
         $if (n > 2) { die("error[bad_assembly]: an $asm block for the PIC16 gives an output of one byte (W) or two (0x70:0x71)"); }
         $if (n == 1) { out_line(cx, "    movwf 0x70"); }
-        out_line(cx, "    movf 0x70,0\n    movwf __mvc_p16_tmp+0\n    movf 0x71,0\n    movwf __mvc_p16_tmp+1");
+        out_line(cx, "    movf 0x70,0\n    movwf __runtime_p16_tmp+0\n    movf 0x71,0\n    movwf __runtime_p16_tmp+1");
         p16_pointer(cx, rf, rd(record, AS_OUT));
-        out_line(cx, "    movf __mvc_p16_tmp+0,0\n    movwf 0x70\n    movf __mvc_p16_tmp+1,0\n    movwf 0x71");
+        out_line(cx, "    movf __runtime_p16_tmp+0,0\n    movwf 0x70\n    movf __runtime_p16_tmp+1,0\n    movwf 0x71");
         p16_set_w(cx, n);
-        p16_call(cx, "mvc_p16_store");
+        p16_call(cx, "runtime_p16_store");
     }
 }
 
@@ -369,17 +369,17 @@ $fn: p16_assembly(ptr cx, ptr rf, ptr record) -> void {
 # single processor: save INTCON (0x0B), clear GIE (bit 7), restore GIE afterwards
 $fn: p16_keep_pointer(ptr cx, ptr rf, int64 a) -> void {
     p16_pointer(cx, rf, a);
-    out_line(cx, "    movf 0x78,0\n    movwf __mvc_p16_tmp+0\n    movf 0x79,0\n    movwf __mvc_p16_tmp+1");
+    out_line(cx, "    movf 0x78,0\n    movwf __runtime_p16_tmp+0\n    movf 0x79,0\n    movwf __runtime_p16_tmp+1");
 }
 $fn: p16_hold(ptr cx) -> void {
-    out_line(cx, "    movf 0x0b,0\n    movwf __mvc_p16_tmp+2\n    bcf 0x0b,7\n    movf __mvc_p16_tmp+0,0\n    movwf 0x78\n    movf __mvc_p16_tmp+1,0\n    movwf 0x79");
+    out_line(cx, "    movf 0x0b,0\n    movwf __runtime_p16_tmp+2\n    bcf 0x0b,7\n    movf __runtime_p16_tmp+0,0\n    movwf 0x78\n    movf __runtime_p16_tmp+1,0\n    movwf 0x79");
 }
-$fn: p16_release(ptr cx) -> void { out_line(cx, "    btfsc __mvc_p16_tmp+2,7\n    bsf 0x0b,7"); }
+$fn: p16_release(ptr cx) -> void { out_line(cx, "    btfsc __runtime_p16_tmp+2,7\n    bsf 0x0b,7"); }
 $fn: p16_atomic_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
     p16_keep_pointer(cx, rf, a);
     p16_hold(cx);
     p16_set_w(cx, size_of_width(w));
-    p16_call(cx, "mvc_p16_load");
+    p16_call(cx, "runtime_p16_load");
     p16_release(cx);
     p16_store_result(cx, rf, w, d);
 }
@@ -388,23 +388,23 @@ $fn: p16_atomic_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
     p16_get_a(cx, rf, b);
     p16_hold(cx);
     p16_set_w(cx, size_of_width(w));
-    p16_call(cx, "mvc_p16_store");
+    p16_call(cx, "runtime_p16_store");
     p16_release(cx);
 }
 $fn: p16_exchange_if(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
     $var: int64 n <- size_of_width(w);
     p16_get_a(cx, rf, c);
-    p16_call(cx, "mvc_p16_to_r");
+    p16_call(cx, "runtime_p16_to_r");
     p16_get_b(cx, rf, b);
     p16_keep_pointer(cx, rf, a);
     $var: int64 end <- local_label(cx);
     p16_hold(cx);
     p16_set_w(cx, n);
-    p16_call(cx, "mvc_p16_load");
+    p16_call(cx, "runtime_p16_load");
     $var: int64 k <- 0;
     $while (k < n) {
         out_with(cx, "    movf ", P16_A + k, ",0");
-        out_with(cx, "    xorwf __mvc_p16_b+", k, ",0");
+        out_with(cx, "    xorwf __runtime_p16_b+", k, ",0");
         out_line(cx, "    btfss 0x03,2");
         p16_goto_ok(cx, end);
         k <- k + 1;
@@ -413,17 +413,17 @@ $fn: p16_exchange_if(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w
     $var: int64 j <- 0;
     $while (j < n) {
         out_with(cx, "    movf ", P16_A + j, ",0");
-        out_with(cx, "    movwf __mvc_p16_b+", j, "");
-        out_with(cx, "    movf __mvc_p16_r+", j, ",0");
+        out_with(cx, "    movwf __runtime_p16_b+", j, "");
+        out_with(cx, "    movf __runtime_p16_r+", j, ",0");
         out_with(cx, "    movwf ", P16_A + j, "");
         j <- j + 1;
     }
-    out_line(cx, "    movf __mvc_p16_tmp+0,0\n    movwf 0x78\n    movf __mvc_p16_tmp+1,0\n    movwf 0x79");
+    out_line(cx, "    movf __runtime_p16_tmp+0,0\n    movwf 0x78\n    movf __runtime_p16_tmp+1,0\n    movwf 0x79");
     p16_set_w(cx, n);
-    p16_call(cx, "mvc_p16_store");
+    p16_call(cx, "runtime_p16_store");
     j <- 0;
     $while (j < n) {
-        out_with(cx, "    movf __mvc_p16_b+", j, ",0");
+        out_with(cx, "    movf __runtime_p16_b+", j, ",0");
         out_with(cx, "    movwf ", P16_A + j, "");
         j <- j + 1;
     }
@@ -437,14 +437,14 @@ $fn: p16_fetch_add(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 w) -> void {
     p16_keep_pointer(cx, rf, a);
     p16_hold(cx);
     p16_set_w(cx, n);
-    p16_call(cx, "mvc_p16_load");
-    p16_call(cx, "mvc_p16_to_r");
-    p16_call(cx, "mvc_p16_add");
-    out_line(cx, "    movf __mvc_p16_tmp+0,0\n    movwf 0x78\n    movf __mvc_p16_tmp+1,0\n    movwf 0x79");
+    p16_call(cx, "runtime_p16_load");
+    p16_call(cx, "runtime_p16_to_r");
+    p16_call(cx, "runtime_p16_add");
+    out_line(cx, "    movf __runtime_p16_tmp+0,0\n    movwf 0x78\n    movf __runtime_p16_tmp+1,0\n    movwf 0x79");
     p16_set_w(cx, n);
-    p16_call(cx, "mvc_p16_store");
+    p16_call(cx, "runtime_p16_store");
     p16_release(cx);
-    p16_call(cx, "mvc_p16_from_r");
+    p16_call(cx, "runtime_p16_from_r");
     p16_store_result(cx, rf, w, d);
 }
 
@@ -486,7 +486,7 @@ $fn: p16_instruction(ptr cx, ptr rf, ptr i) -> void {
         p16_put_byte(cx, rf, d);
     } $else $if (op == IR_INVERT) {
         p16_get_a(cx, rf, a);
-        p16_call(cx, "mvc_p16_invert");
+        p16_call(cx, "runtime_p16_invert");
         p16_store_result(cx, rf, w, d);
     } $else $if (op == IR_NEGATE) { p16_negate(cx, rf, d, a, w); }
     $else $if (op == IR_EXTEND) {
@@ -516,7 +516,7 @@ $fn: p16_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_FENCE) { }
     $else $if (op == IR_BOUNDS) {
         p16_literal(cx, c);
-        p16_call(cx, "mvc_p16_to_b");
+        p16_call(cx, "runtime_p16_to_b");
         p16_get_a(cx, rf, a);
         p16_check_below(cx, TRAP_BOUNDS);
     } $else $if (op == IR_BOUNDS_WITHIN) {
@@ -525,5 +525,5 @@ $fn: p16_instruction(ptr cx, ptr rf, ptr i) -> void {
         p16_check_below(cx, TRAP_BOUNDS);
     } $else $if (op == IR_ASSEMBLY) { p16_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { p16_trap(cx, c); }
-    $else { die("mvc: an instruction the PIC16 back end does not have"); }
+    $else { die("pbc: an instruction the PIC16 back end does not have"); }
 }

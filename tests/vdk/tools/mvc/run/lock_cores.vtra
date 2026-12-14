@@ -19,9 +19,9 @@ $async $fn: spin(*uint32 steps) -> void {
     $loop { steps[0] <- steps[0] + 1; $yield; }
 }
 $async $fn: holder(*MvcSched s, usize me, *MvcLock l) -> void {
-    $var: uint32 got <- $await mvc_lock_acquire(s, me, l, 1, 0);
+    $var: uint32 got <- $await runtime_lock_acquire(s, me, l, 1, 0);
     $if (got != MVC_SYNC_OK) { $ret; }
-    $defer { mvc_lock_release(s, me, l, 1); }
+    $defer { runtime_lock_release(s, me, l, 1); }
     $yield;
 }
 
@@ -30,21 +30,21 @@ $fn: main() -> int64 {
         $var: MvcQueueLock lock;
         $var: MvcQueueNode node;
         $var: MvcQueueNode other;
-        mvc_queue_init(&lock);
-        mvc_queue_lock(&lock, &node);
-        check(!mvc_queue_try(&lock, &other), "a held queue lock was taken", "queue");
-        mvc_queue_unlock(&lock, &node);
-        check(mvc_queue_try(&lock, &other), "a free queue lock was not taken", "queue");
-        mvc_queue_unlock(&lock, &other);
+        runtime_queue_init(&lock);
+        runtime_queue_lock(&lock, &node);
+        check(!runtime_queue_try(&lock, &other), "a held queue lock was taken", "queue");
+        runtime_queue_unlock(&lock, &node);
+        check(runtime_queue_try(&lock, &other), "a free queue lock was not taken", "queue");
+        runtime_queue_unlock(&lock, &other);
     }
     {
         $var: MvcSequence sequence;
-        mvc_sequence_init(&sequence);
-        $var: uint32 seen <- mvc_sequence_read_begin(&sequence);
-        check(!mvc_sequence_retry(&sequence, seen), "no write came between", "sequence");
-        mvc_sequence_write_begin(&sequence);
-        mvc_sequence_write_end(&sequence);
-        check(mvc_sequence_retry(&sequence, seen), "a write was not seen", "sequence");
+        runtime_sequence_init(&sequence);
+        $var: uint32 seen <- runtime_sequence_read_begin(&sequence);
+        check(!runtime_sequence_retry(&sequence, seen), "no write came between", "sequence");
+        runtime_sequence_write_begin(&sequence);
+        runtime_sequence_write_end(&sequence);
+        check(runtime_sequence_retry(&sequence, seen), "a write was not seen", "sequence");
     }
     {
         $var: MvcCores cores;
@@ -54,10 +54,10 @@ $fn: main() -> int64 {
         $var: MvcJob second;
         $var: $handle[uint32] a <- count_to(3);
         $var: $handle[uint32] b <- count_to(5);
-        check(mvc_cores_init(&cores, &queues[0], 2, &storage[0], 4), "init", "cores");
-        check(mvc_cores_submit(&cores, 0, &first, a) && mvc_cores_submit(&cores, 0, &second, b), "submit", "cores");
-        mvc_cores_run(&cores, 1);
-        check(mvc_job_done(&first) && mvc_job_done(&second) && $past a == 3 && $past b == 5, "jobs not done", "cores");
+        check(runtime_cores_init(&cores, &queues[0], 2, &storage[0], 4), "init", "cores");
+        check(runtime_cores_submit(&cores, 0, &first, a) && runtime_cores_submit(&cores, 0, &second, b), "submit", "cores");
+        runtime_cores_run(&cores, 1);
+        check(runtime_job_done(&first) && runtime_job_done(&second) && $past a == 3 && $past b == 5, "jobs not done", "cores");
         check(queues[1].stolen != 0, "nothing was stolen", "cores");
     }
     {
@@ -65,35 +65,35 @@ $fn: main() -> int64 {
         $var: MvcSched sched;
         $var: uint32 upper <- 0;
         $var: uint32 lower <- 0;
-        check(mvc_sched_init(&sched, &entities[0], 4, MVC_FAIR_EEVDF, MVC_UPPER_EDF), "init", "share");
-        $var: usize high <- mvc_sched_reserve(&sched);
-        $var: usize low <- mvc_sched_reserve(&sched);
+        check(runtime_sched_init(&sched, &entities[0], 4, MVC_FAIR_EEVDF, MVC_UPPER_EDF), "init", "share");
+        $var: usize high <- runtime_sched_reserve(&sched);
+        $var: usize low <- runtime_sched_reserve(&sched);
         $var: $handle[void] busy <- spin(&upper);
         $var: $handle[void] waiting <- spin(&lower);
-        mvc_sched_set_priority(&sched, high, 9);
-        mvc_sched_start(&sched, high, busy);
-        mvc_sched_start(&sched, low, waiting);
-        check(mvc_sched_share(&sched, 2, 10), "share refused", "share");
+        runtime_sched_set_priority(&sched, high, 9);
+        runtime_sched_start(&sched, high, busy);
+        runtime_sched_start(&sched, low, waiting);
+        check(runtime_sched_share(&sched, 2, 10), "share refused", "share");
         $var: uint32 k <- 0;
-        $while (k < 100) { mvc_sched_run_one(&sched); k <- k + 1; }
+        $while (k < 100) { runtime_sched_run_one(&sched); k <- k + 1; }
         check(lower >= 15 && upper >= 70, "the reservation was not kept", "share");
         $var: MvcPostBox box;
         atomic_store(&box.bits, 0, MemoryOrder::Relaxed);
-        check(mvc_post_remote(&box, low) && !mvc_post_remote(&box, 32), "post", "cores");
-        mvc_post_deliver(&box, &sched);
+        check(runtime_post_remote(&box, low) && !runtime_post_remote(&box, 32), "post", "cores");
+        runtime_post_deliver(&box, &sched);
     }
     {
         $var: Arr[MvcEntity:2] entities;
         $var: MvcSched sched;
         $var: MvcLock lock;
-        mvc_sched_init(&sched, &entities[0], 2, MVC_FAIR_EEVDF, MVC_UPPER_EDF);
-        mvc_lock_init(&lock, MVC_LOCK_MUTEX, 1);
-        $var: usize me <- mvc_sched_reserve(&sched);
+        runtime_sched_init(&sched, &entities[0], 2, MVC_FAIR_EEVDF, MVC_UPPER_EDF);
+        runtime_lock_init(&lock, MVC_LOCK_MUTEX, 1);
+        $var: usize me <- runtime_sched_reserve(&sched);
         $var: $handle[void] h <- holder(&sched, me, &lock);
-        mvc_sched_start(&sched, me, h);
-        mvc_sched_run_one(&sched);
+        runtime_sched_start(&sched, me, h);
+        runtime_sched_run_one(&sched);
         check(entities[me].holds[0].line != (0 as ptr), "no line was written", "lines");
-        mvc_sched_run(&sched);
+        runtime_sched_run(&sched);
     }
     $ret test_failures;
 }

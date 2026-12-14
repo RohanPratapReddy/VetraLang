@@ -12,11 +12,11 @@ $fn: arc_prologue(ptr cx, ptr rf) -> void {
     }
     $var: int64 frame <- rd(rf, RF_ARC_FRAME);
     $if (bare_on(cx)) {
-        # development build: check sp >= (__mvc_stack_limit + frame + outgoing + 64) (downward stack)
+        # development build: check sp >= (__runtime_stack_limit + frame + outgoing + 64) (downward stack)
         $var: int64 need <- frame + rd(rf, RF_ARC_OUTGOING) + 64;
         $var: int64 site <- bare_site(cx, BARE_STACK);
         $var: int64 fine <- local_label(cx);
-        arc_load_sym(cx, 6, "__mvc_stack_limit");
+        arc_load_sym(cx, 6, "__runtime_stack_limit");
         out_text(cx, "    add r6, r6, ");
         buf_dec(cx, rdp(cx, X_OUT), need);
         out_line(cx, "\n    cmp sp, r6");
@@ -36,7 +36,7 @@ $fn: arc_epilogue(ptr cx, ptr rf) -> void {
     $if (rd(rf, RF_INTERRUPT) == 0) { out_line(cx, "    j [blink]"); $ret; }
     out_line(cx, "    ld.ab r30, [sp, 4]\n    ld.ab r12, [sp, 4]\n    ld.ab r11, [sp, 4]\n    ld.ab r10, [sp, 4]\n    ld.ab r9, [sp, 4]\n    ld.ab r8, [sp, 4]\n    ld.ab r7, [sp, 4]\n    ld.ab r6, [sp, 4]\n    ld.ab r5, [sp, 4]\n    ld.ab r4, [sp, 4]\n    ld.ab r3, [sp, 4]\n    ld.ab r2, [sp, 4]\n    ld.ab r1, [sp, 4]\n    ld.ab r0, [sp, 4]\n    rtie");
 }
-# development trap stubs: pass (kind, file, line) in r4, r5, r6 and jump to mvc_arc_report(_stack)
+# development trap stubs: pass (kind, file, line) in r4, r5, r6 and jump to runtime_arc_report(_stack)
 $fn: arc_stubs(ptr cx) -> void {
     $if (!bare_on(cx)) { $ret; }
     $var: ptr pending <- rdp(cx, X_BARE_PENDING);
@@ -48,8 +48,8 @@ $fn: arc_stubs(ptr cx) -> void {
         $if (rd(s, BS_FILE) < 0) { out_line(cx, "    mov r5, 0"); }
         $else { out_with(cx, "    mov r5, .Lbf", rd(s, BS_FILE), ""); }
         arc_load_u32(cx, 6, rd(s, BS_LINE));
-        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    b mvc_arc_report_stack"); }
-        $else { out_line(cx, "    b mvc_arc_report"); }
+        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    b runtime_arc_report_stack"); }
+        $else { out_line(cx, "    b runtime_arc_report"); }
         i <- i + 1;
     }
     list_cut(pending, 0);

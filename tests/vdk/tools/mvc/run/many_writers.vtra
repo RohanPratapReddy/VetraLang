@@ -13,42 +13,42 @@ $var: Arr[uint32:4] links;
 
 $fn: main() -> int64 {
     $var: MvcManyQueue q;
-    check(!mvc_many_init(&q, (&memory[0]) as ptr, 256, 8, 3), "capacity not a power of two", "");
-    check(!mvc_many_init(&q, (&memory[0]) as ptr, 256, 8, 32), "too little memory", "");
-    check(mvc_many_init(&q, (&memory[0]) as ptr, 256, 8, 4), "init", "");
+    check(!runtime_many_init(&q, (&memory[0]) as ptr, 256, 8, 3), "capacity not a power of two", "");
+    check(!runtime_many_init(&q, (&memory[0]) as ptr, 256, 8, 32), "too little memory", "");
+    check(runtime_many_init(&q, (&memory[0]) as ptr, 256, 8, 4), "init", "");
     $var: uint64 in <- 0;
     $var: uint64 out <- 0;
-    check(!mvc_many_take(&q, (&out) as ptr), "empty at the start", "");
+    check(!runtime_many_take(&q, (&out) as ptr), "empty at the start", "");
     $var: int64 round <- 0;
     $while (round < 10) {
         $var: int64 k <- 0;
         $while (k < 4) {
             in <- (round * 10 + k) as uint64;
-            check(mvc_many_put(&q, (&in) as ptr), "put", "");
+            check(runtime_many_put(&q, (&in) as ptr), "put", "");
             k <- k + 1;
         }
-        check(!mvc_many_put(&q, (&in) as ptr), "full", "");
+        check(!runtime_many_put(&q, (&in) as ptr), "full", "");
         k <- 0;
         $while (k < 4) {
-            check(mvc_many_take(&q, (&out) as ptr) && out == (round * 10 + k) as uint64, "order", "");
+            check(runtime_many_take(&q, (&out) as ptr) && out == (round * 10 + k) as uint64, "order", "");
             k <- k + 1;
         }
-        check(!mvc_many_take(&q, (&out) as ptr), "empty again", "");
+        check(!runtime_many_take(&q, (&out) as ptr), "empty again", "");
         round <- round + 1;
     }
     $var: MvcSlotStack s;
-    check(mvc_slot_init(&s, &links[0], 4, true), "slots", "");
+    check(runtime_slot_init(&s, &links[0], 4, true), "slots", "");
     $var: uint32 slot <- 9;
     $var: uint32 k <- 0;
     $while (k < 4) {
-        check(mvc_slot_pop(&s, &slot) && slot == k, "pop in order", "");
+        check(runtime_slot_pop(&s, &slot) && slot == k, "pop in order", "");
         k <- k + 1;
     }
-    check(!mvc_slot_pop(&s, &slot), "no slot left", "");
-    check(mvc_slot_push(&s, 2) && mvc_slot_push(&s, 0), "push", "");
-    check(!mvc_slot_push(&s, 4), "a number outside", "");
-    check(mvc_slot_pop(&s, &slot) && slot == 0, "last in", "");
-    check(mvc_slot_pop(&s, &slot) && slot == 2, "first in", "");
+    check(!runtime_slot_pop(&s, &slot), "no slot left", "");
+    check(runtime_slot_push(&s, 2) && runtime_slot_push(&s, 0), "push", "");
+    check(!runtime_slot_push(&s, 4), "a number outside", "");
+    check(runtime_slot_pop(&s, &slot) && slot == 0, "last in", "");
+    check(runtime_slot_pop(&s, &slot) && slot == 2, "first in", "");
     $if (test_failures != 0) { $ret 1; }
     $ret 0;
 }

@@ -30,7 +30,7 @@ $fn: start_thread(ptr top, *int32 id, $fn(ptr) entry, ptr argument) -> int64 {
             mov x3, xzr
             mov x8, 220
             svc 0
-            cbnz x0, mvc_thread_started
+            cbnz x0, runtime_thread_started
             mov x29, xzr
             ldp x9, x0, [sp], 16
             blr x9
@@ -38,7 +38,7 @@ $fn: start_thread(ptr top, *int32 id, $fn(ptr) entry, ptr argument) -> int64 {
             mov x8, 93
             svc 0
             udf 0
-        mvc_thread_started:
+        runtime_thread_started:
         }
     }
     $ret result;
@@ -55,7 +55,7 @@ $fn: start_thread(ptr top, *int32 id, $fn(ptr) entry, ptr argument) -> int64 {
             li a3, 0
             li a7, 220
             ecall
-            bnez a0, mvc_thread_started
+            bnez a0, runtime_thread_started
             li s0, 0
             ld t0, 0(sp)
             ld a0, 8(sp)
@@ -65,7 +65,7 @@ $fn: start_thread(ptr top, *int32 id, $fn(ptr) entry, ptr argument) -> int64 {
             li a7, 93
             ecall
             unimp
-        mvc_thread_started:
+        runtime_thread_started:
         }
     }
     $ret result;
@@ -84,7 +84,7 @@ $fn: start_thread(ptr top, *int32 id, $fn(ptr) entry, ptr argument) -> int64 {
             mov eax, 56
             syscall
             test rax, rax
-            jnz mvc_thread_started
+            jnz runtime_thread_started
             xor ebp, ebp
             pop rax
             pop rdi
@@ -93,7 +93,7 @@ $fn: start_thread(ptr top, *int32 id, $fn(ptr) entry, ptr argument) -> int64 {
             mov eax, 60
             syscall
             ud2
-        mvc_thread_started:
+        runtime_thread_started:
         }
     }
     $ret result;

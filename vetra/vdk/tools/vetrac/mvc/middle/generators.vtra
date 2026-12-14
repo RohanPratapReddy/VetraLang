@@ -46,7 +46,7 @@ $fn: generator_yield(ptr cx, ptr n) -> void {
 
 # resumes the generator at the address kept in the local once: 0 it is at its end, 1 a value lies in it, 2 a stream that has none yet
 $fn: generator_pull(ptr cx, ptr at, int64 kept) -> int64 {
-    $var: int64 d <- channel_call(cx, at, "mvc_iter_pull", channel_arguments(cx, channel_word(cx, at, kept), 0, 0, 1), word_bytes(cx));
+    $var: int64 d <- channel_call(cx, at, "runtime_iter_pull", channel_arguments(cx, channel_word(cx, at, kept), 0, 0, 1), word_bytes(cx));
     $ret channel_keep(cx, at, d, word_bytes(cx), word_bytes(cx));
 }
 $fn: generator_pulled(ptr cx, ptr at, int64 pulled, int64 which) -> int64 {
@@ -134,7 +134,7 @@ $fn: lower_for(ptr cx, ptr n) -> bool {
     $var: int64 have <- ir_label(cx);
     $if (channel as int64 != 0) {
         $var: int64 none <- ir_label(cx);
-        $var: int64 place <- channel_place(cx, at, "mvc_chan_take", channel, kept);
+        $var: int64 place <- channel_place(cx, at, "runtime_chan_take", channel, kept);
         channel_jump_null(cx, at, place, none);
         $var: int64 d <- ir_value(cx, at, IR_LOAD, place, 0, 0, width_of(t));
         ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, slot), d, 0, width_of(t));
@@ -142,7 +142,7 @@ $fn: lower_for(ptr cx, ptr n) -> bool {
         ir_jump(cx, at, have);
         ir_mark(cx, at, none);
         # closed and drained: the loop is over
-        $var: int64 closed <- channel_ask(cx, at, "mvc_chan_is_closed", channel_arguments(cx, channel_word(cx, at, kept), 0, 0, 1));
+        $var: int64 closed <- channel_ask(cx, at, "runtime_chan_is_closed", channel_arguments(cx, channel_word(cx, at, kept), 0, 0, 1));
         ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, closed, 0, rd(loop, LP_END), 0);
         channel_waiting(cx, at, wait);
         async_suspend(cx, at, 0 - 1);

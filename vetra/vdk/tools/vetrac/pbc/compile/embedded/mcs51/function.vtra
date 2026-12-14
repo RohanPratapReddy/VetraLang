@@ -3,7 +3,7 @@ $lang: 6;
 # mvc, 8051: functions, interrupt handlers, the assembly text and the stubs of a development build. The text is for mvc's own assembler.
 # The start up code and the linker script come from a chip description (chip/script_8051, chip/startup_8051) or from the program, which
 # must then set the two stack pointers (SP to 0x2F, internal 0x20 and 0x21 to the top of the stack of the frames), select register bank 0,
-# copy constant and initialised data into external memory, clear .bss, and define __mvc_stack_limit, __mvc_stack_top and __mvc_sp_limit.
+# copy constant and initialised data into external memory, clear .bss, and define __runtime_stack_limit, __runtime_stack_top and __runtime_sp_limit.
 
 $const: int64 X5_LARGEST_FRAME <- 32000;
 
@@ -16,17 +16,17 @@ $fn: x5_prologue(ptr cx, ptr rf) -> void {
         out_line(cx, "    push 0x83");
         out_line(cx, "    push 0x00");
         out_line(cx, "    mov 0xd0,#0");
-        x5_call(cx, "mvc_51_interrupt_save");
+        x5_call(cx, "runtime_51_interrupt_save");
     }
     $var: int64 total <- rd(rf, RF_X5_TOTAL);
     $if (!bare_on(cx)) {
-        $if (total != 0) { x5_offset(cx, total); x5_call(cx, "mvc_51_enter"); }
+        $if (total != 0) { x5_offset(cx, total); x5_call(cx, "runtime_51_enter"); }
         $ret;
     }
     # tested at every entry, a frame of no bytes too: the stack of the processor grows with every call
     $var: int64 site <- bare_site(cx, BARE_STACK);
     x5_offset(cx, total);
-    x5_call(cx, "mvc_51_enter_tested");
+    x5_call(cx, "runtime_51_enter_tested");
     $var: int64 label <- local_label(cx);
     x5_to(cx, "jnc", label);
     x5_with(cx, "    ljmp .Lbs", site);
@@ -34,9 +34,9 @@ $fn: x5_prologue(ptr cx, ptr rf) -> void {
 }
 $fn: x5_epilogue(ptr cx, ptr rf) -> void {
     $var: int64 total <- rd(rf, RF_X5_TOTAL);
-    $if (total != 0) { x5_offset(cx, total); x5_call(cx, "mvc_51_leave"); }
+    $if (total != 0) { x5_offset(cx, total); x5_call(cx, "runtime_51_leave"); }
     $if (rd(rf, RF_INTERRUPT) == 0) { out_line(cx, "    ret"); $ret; }
-    x5_call(cx, "mvc_51_interrupt_restore");
+    x5_call(cx, "runtime_51_interrupt_restore");
     out_line(cx, "    pop 0x00");
     out_line(cx, "    pop 0x83");
     out_line(cx, "    pop 0x82");
@@ -54,8 +54,8 @@ $fn: x5_stubs(ptr cx) -> void {
         $var: ptr s <- list_get(pending, i) as ptr;
         out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
         # the frame did not fit: report from the tops of both stacks
-        $if (rd(s, BS_KIND) == BARE_STACK) { x5_call(cx, "mvc_51_report_stack"); }
-        $else { x5_call(cx, "mvc_51_report"); }
+        $if (rd(s, BS_KIND) == BARE_STACK) { x5_call(cx, "runtime_51_report_stack"); }
+        $else { x5_call(cx, "runtime_51_report"); }
         x5_with(cx, "    .byte 0,0,0,", rd(s, BS_KIND));
         $if (rd(s, BS_FILE) < 0) { out_line(cx, "    .byte 0,0"); }
         $else { out_with(cx, "    .2byte .Lbf", rd(s, BS_FILE), ""); }

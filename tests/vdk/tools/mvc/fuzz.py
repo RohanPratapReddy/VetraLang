@@ -121,7 +121,7 @@ def main():
             print("FAIL case %d (%s, from %s): %s" % (n, profile, os.path.basename(origin), problem))
             if len(failed) >= 15:
                 break
-    leftovers = [x for x in os.listdir(a.scratch) if x.endswith((".mvc.s", ".mvc.o"))]
+    leftovers = [x for x in os.listdir(a.scratch) if x.endswith((".runtime.s", ".runtime.o"))]
     if leftovers:
         print("FAIL temporary files left: %s" % leftovers[:5])
     print("fuzz: %d cases, %d accepted, %d refused, %d failed" % (n + 1, accepted, refused, len(failed) + len(leftovers)))

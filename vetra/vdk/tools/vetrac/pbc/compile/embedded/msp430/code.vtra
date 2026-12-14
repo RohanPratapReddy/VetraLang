@@ -311,7 +311,7 @@ $fn: msp_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) ->
     wr(rf, RF_MSP_OPERATION, op);
     $var: ptr helper <- narrow_operation_helper(cx, op, w);
     $if (helper as int64 != 0) { msp_computed(cx, rf, helper, d, a, b, w); $ret; }
-    $if (is_division(op)) { die("mvc: an operation without its function in the MSP430 back end"); }
+    $if (is_division(op)) { die("pbc: an operation without its function in the MSP430 back end"); }
     $var: ptr test <- narrow_check_helper(op, w);
     $if (test as int64 != 0) {
         msp_call_wide(cx, rf, test, a, b);
@@ -324,7 +324,7 @@ $fn: msp_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) ->
     $var: bool arithmetic <- false;
     $if (op == B_ADD) { msp_chain(cx, "add", "addc", MSP_B, MSP_A, 4); arithmetic <- true; }
     $else $if (op == B_SUB) { msp_chain(cx, "sub", "subc", MSP_B, MSP_A, 4); arithmetic <- true; }
-    $else $if (op == B_MUL) { out_line(cx, "    call #mvc_msp430_multiply"); }
+    $else $if (op == B_MUL) { out_line(cx, "    call #runtime_msp430_multiply"); }
     $else $if (op == B_AND) { msp_chain(cx, "and", "and", MSP_B, MSP_A, 4); }
     $else $if (op == B_OR) { msp_chain(cx, "bis", "bis", MSP_B, MSP_A, 4); }
     $else $if (op == B_XOR) { msp_chain(cx, "xor", "xor", MSP_B, MSP_A, 4); }
@@ -725,5 +725,5 @@ $fn: msp_instruction(ptr cx, ptr rf, ptr i) -> void {
         msp_check_below(cx, TRAP_BOUNDS);
     } $else $if (op == IR_ASSEMBLY) { msp_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { msp_trap(cx, c); }
-    $else { die("mvc: an instruction the MSP430 back end does not have"); }
+    $else { die("pbc: an instruction the MSP430 back end does not have"); }
 }

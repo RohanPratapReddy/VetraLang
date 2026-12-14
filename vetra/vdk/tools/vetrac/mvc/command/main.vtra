@@ -21,12 +21,12 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "                          there; windows: programs on x86_64 (kernel32), objects on arm64\n");
     put_str(fd, "  --build=development|production  development (default): every check on, switches that remove one are refused\n");
     put_str(fd, "  --budget-stack=BYTES    stack of the first thread of a development program (default 7340032)\n");
-    put_str(fd, "  --budget-seconds=N      processor time of a development program (default 60); firmware and kernel: through mvc_budget_tick,\n");
-    put_str(fd, "                          for a program that defines mvc_budget_exceeded\n");
+    put_str(fd, "  --budget-seconds=N      processor time of a development program (default 60); firmware and kernel: through runtime_budget_tick,\n");
+    put_str(fd, "                          for a program that defines runtime_budget_exceeded\n");
     put_str(fd, "  --budget-memory=BYTES   live heap of a development program (default 1073741824); firmware and kernel: through\n");
-    put_str(fd, "                          mvc_budget_take, by default the data memory of the chip\n");
+    put_str(fd, "                          runtime_budget_take, by default the data memory of the chip\n");
     put_str(fd, "  --exercised             a development program says at the return of main which of its functions ran; firmware and kernel:\n");
-    put_str(fd, "                          when it calls mvc_exercised_dump, for a program that defines mvc_exercised_report\n");
+    put_str(fd, "                          when it calls runtime_exercised_dump, for a program that defines runtime_exercised_report\n");
     put_str(fd, "  --null-below=N          firmware development builds trap a plain access to an address below N (default 32; volatile\n");
     put_str(fd, "                          accesses are never tested)\n");
     put_str(fd, "  --seed-dialect          the relaxed conversions of the first stage dialect; checks off (production only)\n");
@@ -38,7 +38,7 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  --sync=honor|refuse     sync tags (default honor)\n");
     put_str(fd, "  --stack-probe           probe large frames in firmware and kernel code too (user programs always do)\n");
     put_str(fd, "  --thread-stack-limit    firmware and kernel builds (not wasm32):the stack test reads the limit of the running thread from\n");
-    put_str(fd, "                          the word mvc_stack_limit, which the program sets at every switch (library/rtos/stack_limit)\n");
+    put_str(fd, "                          the word runtime_stack_limit, which the program sets at every switch (library/rtos/stack_limit)\n");
     put_str(fd, "  --thread-stack-limit=core\n");
     put_str(fd, "                          the same for several cores: each finds its limit through a register of the core that the start up\n");
     put_str(fd, "                          code sets (library/rtos/core_stack); refused on targets without such a register\n");
@@ -235,7 +235,7 @@ $fn: check_narrow(ptr cx) -> void {
     $if (rd(cx, X_PROBE) != 0) { die("error[unsupported_target]: --stack-probe is not built for the 32 bit targets; their development build tests the stack limit at every function entry"); }
     $if (rd(cx, X_BUILD) == BUILD_DEVELOPMENT) {
         wr(cx, X_BARE, 1);
-        $if (wasm_objects(cx)) { put_str(2, "mvc: development build for wasm32: every check is tested and the stack of local variables against mvc_stack_limit; not carried: a report of faults (the engine ends the program), time, memory and leak budgets, record of exercised functions\n"); }
+        $if (wasm_objects(cx)) { put_str(2, "mvc: development build for wasm32: every check is tested and the stack of local variables against runtime_stack_limit; not carried: a report of faults (the engine ends the program), time, memory and leak budgets, record of exercised functions\n"); }
         $else $if (rd(cx, X_TARGET) == TARGET_XTENSA) { put_str(2, "mvc: development build for xtensa: the stack limit and every check are tested; not carried: a report of faults and the masking of interrupts while reporting without --chip, a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
         $else $if (rd(cx, X_TARGET) == TARGET_AVR) { put_str(2, "mvc: development build for avr: the stack limit and every check are tested; not carried: a report of faults (AVR has none), a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
         $else $if (rd(cx, X_TARGET) == TARGET_MSP430) { put_str(2, "mvc: development build for msp430: the stack limit and every check are tested; not carried: a report of faults (the MSP430 resets on them), a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
@@ -244,14 +244,14 @@ $fn: check_narrow(ptr cx) -> void {
         $else $if (rd(cx, X_TARGET) == TARGET_PIC10) { put_str(2, "mvc: development build for pic10: static call-graph depth (<= 2 total), non-recursion and every 8/16-bit check are tested; not carried: interrupts, >16-bit arithmetic, a report of faults (the PIC10 has none), a leak report\n"); }
         $else $if (rd(cx, X_TARGET) == TARGET_PIC16) { put_str(2, "mvc: development build for pic16: static call-graph depth (<= 6), non-recursion and every check are tested; not carried: a report of faults (the PIC16 has none), a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
         $else $if (rd(cx, X_TARGET) == TARGET_PIC18) { put_str(2, "mvc: development build for pic18: the return stack depth, the frame stack limit and every check are tested; not carried: a report of faults (the PIC18 has none), a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
-        $else $if (rd(cx, X_TARGET) == TARGET_PIC24) { put_str(2, "mvc: development build for pic24: the upward hardware stack limit (W15 against __mvc_stack_limit and SPLIM) and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
-        $else $if (rd(cx, X_TARGET) == TARGET_C2000) { put_str(2, "mvc: development build for c2000: the upward hardware stack limit (SP against __mvc_stack_limit >> 1) and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
-        $else $if (rd(cx, X_TARGET) == TARGET_SH4) { put_str(2, "mvc: development build for sh4: the downward hardware stack limit (R15 against __mvc_stack_limit) and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
-        $else $if (rd(cx, X_TARGET) == TARGET_RX) { put_str(2, "mvc: development build for rx: the downward hardware stack limit (R0 against __mvc_stack_limit) and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
-        $else $if (rd(cx, X_TARGET) == TARGET_TRICORE) { put_str(2, "mvc: development build for tricore: the downward hardware stack limit (A10 against __mvc_stack_limit) and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
-        $else $if (rd(cx, X_TARGET) == TARGET_ARC) { put_str(2, "mvc: development build for arc: the downward hardware stack limit (sp against __mvc_stack_limit) and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
-        $else $if (rd(cx, X_TARGET) == TARGET_PRU) { put_str(2, "mvc: development build for pru: the downward DMEM stack limit (r2 against __mvc_stack_limit) and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
-        $else $if (rd(cx, X_TARGET) == TARGET_MAXQ) { put_str(2, "mvc: development build for maxq: the downward software stack limit (a[14] against __mvc_stack_limit) and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
+        $else $if (rd(cx, X_TARGET) == TARGET_PIC24) { put_str(2, "mvc: development build for pic24: the upward hardware stack limit (W15 against __runtime_stack_limit and SPLIM) and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
+        $else $if (rd(cx, X_TARGET) == TARGET_C2000) { put_str(2, "mvc: development build for c2000: the upward hardware stack limit (SP against __runtime_stack_limit >> 1) and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
+        $else $if (rd(cx, X_TARGET) == TARGET_SH4) { put_str(2, "mvc: development build for sh4: the downward hardware stack limit (R15 against __runtime_stack_limit) and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
+        $else $if (rd(cx, X_TARGET) == TARGET_RX) { put_str(2, "mvc: development build for rx: the downward hardware stack limit (R0 against __runtime_stack_limit) and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
+        $else $if (rd(cx, X_TARGET) == TARGET_TRICORE) { put_str(2, "mvc: development build for tricore: the downward hardware stack limit (A10 against __runtime_stack_limit) and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
+        $else $if (rd(cx, X_TARGET) == TARGET_ARC) { put_str(2, "mvc: development build for arc: the downward hardware stack limit (sp against __runtime_stack_limit) and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
+        $else $if (rd(cx, X_TARGET) == TARGET_PRU) { put_str(2, "mvc: development build for pru: the downward DMEM stack limit (r2 against __runtime_stack_limit) and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
+        $else $if (rd(cx, X_TARGET) == TARGET_MAXQ) { put_str(2, "mvc: development build for maxq: the downward software stack limit (a[14] against __runtime_stack_limit) and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
         $else $if (rd(cx, X_TARGET) == TARGET_HEXAGON) { put_str(2, "mvc: development build for hexagon: the stack limit and every check are tested; not carried: a report of faults and the masking of interrupts while reporting, a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
         $else { put_str(2, "mvc: development build for a 32 bit target: the stack limit and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
     }
@@ -260,21 +260,21 @@ $fn: check_narrow(ptr cx) -> void {
 # script, that test reads the word instead; on x86_64, AArch64 and RV64 the option makes the test (back/threads)
 $fn: check_thread_limit(ptr cx) -> void {
     $if (rd(cx, X_THREAD_LIMIT) == 0) { $ret; }
-    $if (wasm_objects(cx)) { die("error[thread_stack_limit]: wasm32 always tests the stack of local variables against the word mvc_stack_limit: leave --thread-stack-limit out and set that word"); }
+    $if (wasm_objects(cx)) { die("error[thread_stack_limit]: wasm32 always tests the stack of local variables against the word runtime_stack_limit: leave --thread-stack-limit out and set that word"); }
     $if (rd(cx, X_PROFILE) == PROFILE_USER) { die("error[thread_stack_limit]: --thread-stack-limit belongs to firmware and kernel builds; the threads of a user program have the guard pages of the system"); }
     $if (rd(cx, X_TARGET) == TARGET_8051) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the 8051, whose two stacks are tested against the symbols of the linker script"); }
-    $if (rd(cx, X_TARGET) == TARGET_STM8) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the STM8, whose stack is tested against __mvc_stack_limit"); }
+    $if (rd(cx, X_TARGET) == TARGET_STM8) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the STM8, whose stack is tested against __runtime_stack_limit"); }
     $if (rd(cx, X_TARGET) == TARGET_PIC10) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the PIC10, which uses statically allocated frames"); }
     $if (rd(cx, X_TARGET) == TARGET_PIC16) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the PIC16, which uses statically allocated frames"); }
-    $if (rd(cx, X_TARGET) == TARGET_PIC18) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the PIC18, whose stack is tested against __mvc_stack_limit"); }
-    $if (rd(cx, X_TARGET) == TARGET_PIC24) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the PIC24, whose stack is tested against __mvc_stack_limit and SPLIM"); }
-    $if (rd(cx, X_TARGET) == TARGET_C2000) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the C2000, whose stack is tested against __mvc_stack_limit"); }
-    $if (rd(cx, X_TARGET) == TARGET_SH4) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the SH-4, whose stack is tested against __mvc_stack_limit"); }
-    $if (rd(cx, X_TARGET) == TARGET_RX) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the RX, whose stack is tested against __mvc_stack_limit"); }
-    $if (rd(cx, X_TARGET) == TARGET_TRICORE) { die("error[thread_stack_limit]: --thread-stack-limit is not built for TriCore, whose stack is tested against __mvc_stack_limit"); }
-    $if (rd(cx, X_TARGET) == TARGET_ARC) { die("error[thread_stack_limit]: --thread-stack-limit is not built for ARC, whose stack is tested against __mvc_stack_limit"); }
-    $if (rd(cx, X_TARGET) == TARGET_PRU) { die("error[thread_stack_limit]: --thread-stack-limit is not built for PRU, whose stack is tested against __mvc_stack_limit"); }
-    $if (rd(cx, X_TARGET) == TARGET_MAXQ) { die("error[thread_stack_limit]: --thread-stack-limit is not built for MAXQ, whose stack is tested against __mvc_stack_limit"); }
+    $if (rd(cx, X_TARGET) == TARGET_PIC18) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the PIC18, whose stack is tested against __runtime_stack_limit"); }
+    $if (rd(cx, X_TARGET) == TARGET_PIC24) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the PIC24, whose stack is tested against __runtime_stack_limit and SPLIM"); }
+    $if (rd(cx, X_TARGET) == TARGET_C2000) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the C2000, whose stack is tested against __runtime_stack_limit"); }
+    $if (rd(cx, X_TARGET) == TARGET_SH4) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the SH-4, whose stack is tested against __runtime_stack_limit"); }
+    $if (rd(cx, X_TARGET) == TARGET_RX) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the RX, whose stack is tested against __runtime_stack_limit"); }
+    $if (rd(cx, X_TARGET) == TARGET_TRICORE) { die("error[thread_stack_limit]: --thread-stack-limit is not built for TriCore, whose stack is tested against __runtime_stack_limit"); }
+    $if (rd(cx, X_TARGET) == TARGET_ARC) { die("error[thread_stack_limit]: --thread-stack-limit is not built for ARC, whose stack is tested against __runtime_stack_limit"); }
+    $if (rd(cx, X_TARGET) == TARGET_PRU) { die("error[thread_stack_limit]: --thread-stack-limit is not built for PRU, whose stack is tested against __runtime_stack_limit"); }
+    $if (rd(cx, X_TARGET) == TARGET_MAXQ) { die("error[thread_stack_limit]: --thread-stack-limit is not built for MAXQ, whose stack is tested against __runtime_stack_limit"); }
     $if (thread_limit_core(cx)) { check_core_limit(cx); }
 }
 # --thread-stack-limit=core needs a register of each core that software may set, as its maker documents it
@@ -392,8 +392,8 @@ $fn: load_development(ptr cx) -> void {
 # a firmware or kernel program that defines the hook of the record of exercised functions, or of the budgets, gets the file that calls it;
 # in production the same calls build and do nothing
 $fn: load_hooks(ptr cx) -> void {
-    $var: bool record <- has_body_of(cx, "mvc_exercised_report");
-    $var: bool budget <- has_body_of(cx, "mvc_budget_exceeded");
+    $var: bool record <- has_body_of(cx, "runtime_exercised_report");
+    $var: bool budget <- has_body_of(cx, "runtime_budget_exceeded");
     $if (!record && !budget) { $ret; }
     $if (wasm_objects(cx)) { die("error[unsupported_target]: the record of exercised functions and the budgets of firmware programs are not built for wasm32"); }
     $var: ptr root <- join_text(cx, rdp(cx, X_LIBRARY), "/development/");
@@ -421,11 +421,11 @@ $fn: load_tasks(ptr cx) -> void {
     $if (rd(cx, X_CHANNELS_USED) != 0) { load_module(cx, 0 as ptr, join_text(cx, rdp(cx, X_LIBRARY), "/core/channel.vtra")); }
     $if (rd(cx, X_PERMITS_USED) != 0) { load_module(cx, 0 as ptr, join_text(cx, rdp(cx, X_LIBRARY), "/core/permits.vtra")); }
     $if (rd(cx, X_TICKS_USED) != 0) {
-        $if (!has_body_of(cx, "mvc_time_now")) { die("error[time_hook]: $interval reads the clock of the program: define $fn: mvc_time_now() -> uint64, nanoseconds that never go back"); }
+        $if (!has_body_of(cx, "runtime_time_now")) { die("error[time_hook]: $interval reads the clock of the program: define $fn: runtime_time_now() -> uint64, nanoseconds that never go back"); }
         load_module(cx, 0 as ptr, join_text(cx, rdp(cx, X_LIBRARY), "/core/ticks.vtra"));
     }
     $if (rd(cx, X_CLOCK_USED) != 0) {
-        $if (!has_body_of(cx, "mvc_time_now")) { die("error[time_hook]: a $timeout arm reads the clock of the program: define $fn: mvc_time_now() -> uint64, nanoseconds that never go back"); }
+        $if (!has_body_of(cx, "runtime_time_now")) { die("error[time_hook]: a $timeout arm reads the clock of the program: define $fn: runtime_time_now() -> uint64, nanoseconds that never go back"); }
         load_module(cx, 0 as ptr, join_text(cx, rdp(cx, X_LIBRARY), "/core/selecttime.vtra"));
     }
 }
@@ -444,9 +444,9 @@ $fn: check_exercised(ptr cx) -> void {
     $if (rd(cx, X_BUDGET_MEMORY) != 0 && rd(cx, X_RUNTIME) == 0) { die("error[no_budget]: --budget-memory needs a development program for Linux with main and without _start, which uses the user library allocator"); }
 }
 $fn: check_hooked(ptr cx) -> void {
-    $if (rd(cx, X_EXERCISED) != 0 && rd(cx, X_HOOKED_RECORD) == 0) { die("error[no_record]: --exercised in a firmware or kernel program needs the hook mvc_exercised_report(bool ran, *char8 name), and a call of mvc_exercised_dump()"); }
+    $if (rd(cx, X_EXERCISED) != 0 && rd(cx, X_HOOKED_RECORD) == 0) { die("error[no_record]: --exercised in a firmware or kernel program needs the hook runtime_exercised_report(bool ran, *char8 name), and a call of runtime_exercised_dump()"); }
     $if (rd(cx, X_BUDGET_STACK) != 0) { die("error[no_budget]: the stack of a firmware or kernel program is bounded by the symbols of its linker script, not by --budget-stack"); }
-    $if ((rd(cx, X_BUDGET_SECONDS) != 0 || rd(cx, X_BUDGET_MEMORY) != 0) && rd(cx, X_HOOKED_BUDGET) == 0) { die("error[no_budget]: budgets of a firmware or kernel program need the hook mvc_budget_exceeded(uint32 what), mvc_budget_tick from a timer and mvc_budget_take from the allocator"); }
+    $if ((rd(cx, X_BUDGET_SECONDS) != 0 || rd(cx, X_BUDGET_MEMORY) != 0) && rd(cx, X_HOOKED_BUDGET) == 0) { die("error[no_budget]: budgets of a firmware or kernel program need the hook runtime_budget_exceeded(uint32 what), runtime_budget_tick from a timer and runtime_budget_take from the allocator"); }
 }
 $fn: compile(ptr cx, ptr cf) -> ptr {
     sym_init(cx);

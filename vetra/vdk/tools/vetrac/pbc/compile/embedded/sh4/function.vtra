@@ -12,11 +12,11 @@ $fn: sh_prologue(ptr cx, ptr rf) -> void {
     }
     $var: int64 frame <- rd(rf, RF_SH_FRAME);
     $if (bare_on(cx)) {
-        # development build: check R15 >= (__mvc_stack_limit + frame + outgoing + 64) (downward stack)
+        # development build: check R15 >= (__runtime_stack_limit + frame + outgoing + 64) (downward stack)
         $var: int64 need <- frame + rd(rf, RF_SH_OUTGOING) + 64;
         $var: int64 site <- bare_site(cx, BARE_STACK);
         $var: int64 fine <- local_label(cx);
-        sh_load_sym(cx, rf, 6, "__mvc_stack_limit");
+        sh_load_sym(cx, rf, 6, "__runtime_stack_limit");
         sh_load_u32(cx, rf, 7, need);
         out_line(cx, "    add r7,r6\n    cmp/hs r6,r15");
         out_with(cx, "    bt .Lok", fine, "");
@@ -36,7 +36,7 @@ $fn: sh_epilogue(ptr cx, ptr rf) -> void {
     $if (rd(rf, RF_INTERRUPT) == 0) { out_line(cx, "    rts\n    nop"); $ret; }
     out_line(cx, "    mov.l @r15+,r13\n    mov.l @r15+,r12\n    mov.l @r15+,r11\n    mov.l @r15+,r10\n    mov.l @r15+,r9\n    mov.l @r15+,r8\n    mov.l @r15+,r7\n    mov.l @r15+,r6\n    mov.l @r15+,r5\n    mov.l @r15+,r4\n    mov.l @r15+,r3\n    mov.l @r15+,r2\n    mov.l @r15+,r1\n    mov.l @r15+,r0\n    lds.l @r15+,macl\n    lds.l @r15+,mach\n    lds.l @r15+,pr\n    rte\n    nop");
 }
-# development trap stubs: pass (kind, file, line) in r4, r5, r6 and jump to mvc_sh4_report(_stack)
+# development trap stubs: pass (kind, file, line) in r4, r5, r6 and jump to runtime_sh4_report(_stack)
 $fn: sh_stubs(ptr cx, ptr rf) -> void {
     $if (!bare_on(cx)) { $ret; }
     $var: ptr pending <- rdp(cx, X_BARE_PENDING);
@@ -49,8 +49,8 @@ $fn: sh_stubs(ptr cx, ptr rf) -> void {
         $if (rd(s, BS_FILE) < 0) { out_line(cx, "    mov #0,r5"); }
         $else { sh_load_sym(cx, rf, 5, sh_num_name(cx, ".Lbf", rd(s, BS_FILE))); }
         sh_load_u32(cx, rf, 6, rd(s, BS_LINE));
-        $if (rd(s, BS_KIND) == BARE_STACK) { sh_load_sym(cx, rf, 7, "mvc_sh4_report_stack"); }
-        $else { sh_load_sym(cx, rf, 7, "mvc_sh4_report"); }
+        $if (rd(s, BS_KIND) == BARE_STACK) { sh_load_sym(cx, rf, 7, "runtime_sh4_report_stack"); }
+        $else { sh_load_sym(cx, rf, 7, "runtime_sh4_report"); }
         out_line(cx, "    jmp @r7\n    nop");
         i <- i + 1;
     }

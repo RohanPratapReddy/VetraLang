@@ -51,8 +51,8 @@ $fn: la_stubs(ptr cx) -> void {
         $if (rd(s, BS_FILE) < 0) { out_line(cx, "    move $a1, $zero"); }
         $else { out_with(cx, "    la.local $a1, .Lbf", rd(s, BS_FILE), ""); }
         la_constant(cx, "$a2", rd(s, BS_LINE));
-        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    b mvc_bare_stack"); }
-        $else { out_line(cx, "    b mvc_bare_report"); }
+        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    b runtime_bare_stack"); }
+        $else { out_line(cx, "    b runtime_bare_report"); }
         i <- i + 1;
     }
     list_cut(pending, 0);
@@ -138,27 +138,27 @@ $fn: la_function(ptr cx, ptr f, int64 index) -> void {
     out_text(cx, name);
     out_named(cx, "\", .-\"", name, "\"");
 }
-# the weak routines of a development build: the report to mvc_trap_report(kind, file, line) with interrupts off (CRMD.IE, bit 2 of control
+# the weak routines of a development build: the report to runtime_trap_report(kind, file, line) with interrupts off (CRMD.IE, bit 2 of control
 # register 0, cleared), once; the same after the stack pointer is set to the top of the stack (the stack limit was passed); and the entry
 # the program may install for its exceptions, which passes the low half of the address in ERA (control register 6) as the line and no file
 $fn: la_runtime(ptr cx) -> void {
     $if (!bare_on(cx)) { $ret; }
-    bare_routine(cx, "mvc_bare_report");
+    bare_routine(cx, "runtime_bare_report");
     out_line(cx, "    move $t0, $zero");
     out_line(cx, "    li.d $t1, 4");
     out_line(cx, "    csrxchg $t0, $t1, 0x0");
-    out_line(cx, "    la.local $t0, mvc_bare_reporting");
+    out_line(cx, "    la.local $t0, runtime_bare_reporting");
     out_line(cx, "    ld.bu $t1, $t0, 0");
     out_line(cx, "    bnez $t1, 1f");
     out_line(cx, "    li.d $t1, 1");
     out_line(cx, "    st.b $t1, $t0, 0");
     out_line(cx, "    bstrins.d $sp, $zero, 3, 0");
-    out_line(cx, "    bl mvc_trap_report");
+    out_line(cx, "    bl runtime_trap_report");
     out_line(cx, "1:");
     out_line(cx, "    break 0");
     out_line(cx, "    b 1b");
-    bare_routine_end(cx, "mvc_bare_report");
-    bare_routine(cx, "mvc_bare_stack");
+    bare_routine_end(cx, "runtime_bare_report");
+    bare_routine(cx, "runtime_bare_stack");
     $if (thread_limit_on(cx)) {
         out_line(cx, "    move $t0, $zero");
         out_line(cx, "    li.d $t1, 4");
@@ -167,26 +167,26 @@ $fn: la_runtime(ptr cx) -> void {
             out_line(cx, "    ld.d $t0, $tp, 8");
             out_line(cx, "    st.d $t0, $tp, 0");
         } $else {
-            out_line(cx, "    la.local $t0, __mvc_stack_limit");
-            out_line(cx, "    la.local $t1, mvc_stack_limit");
+            out_line(cx, "    la.local $t0, __runtime_stack_limit");
+            out_line(cx, "    la.local $t1, runtime_stack_limit");
             out_line(cx, "    st.d $t0, $t1, 0");
         }
     }
     $if (thread_limit_core(cx)) { out_line(cx, "    ld.d $sp, $tp, 16"); }
-    $else { out_line(cx, "    la.local $sp, __mvc_stack_top"); }
-    out_line(cx, "    b mvc_bare_report");
-    bare_routine_end(cx, "mvc_bare_stack");
-    bare_routine(cx, "mvc_fault_entry");
+    $else { out_line(cx, "    la.local $sp, __runtime_stack_top"); }
+    out_line(cx, "    b runtime_bare_report");
+    bare_routine_end(cx, "runtime_bare_stack");
+    bare_routine(cx, "runtime_fault_entry");
     out_line(cx, "    csrrd $a2, 0x6");
     out_line(cx, "    addi.w $a2, $a2, 0");
     la_constant(cx, "$a0", BARE_FAULT);
     out_line(cx, "    move $a1, $zero");
-    out_line(cx, "    b mvc_bare_stack");
-    bare_routine_end(cx, "mvc_fault_entry");
-    $if (find_function(cx, "mvc_trap_report") as int64 == 0) {
-        bare_routine(cx, "mvc_trap_report");
+    out_line(cx, "    b runtime_bare_stack");
+    bare_routine_end(cx, "runtime_fault_entry");
+    $if (find_function(cx, "runtime_trap_report") as int64 == 0) {
+        bare_routine(cx, "runtime_trap_report");
         out_line(cx, "    jr $ra");
-        bare_routine_end(cx, "mvc_trap_report");
+        bare_routine_end(cx, "runtime_trap_report");
     }
     bare_flag(cx);
 }

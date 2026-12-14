@@ -63,17 +63,17 @@ $fn: c2_byte_at_fp(ptr cx, int64 byte_off) -> void {
 $fn: c2_slot_words(int64 t) -> int64 { $ret 4 * t; }
 $fn: c2_local_off(ptr rf, int64 a) -> int64 { $ret rd(rf, RF_C2_TEMPS_END) + rd(rf, RF_LOCALS) - a; }
 $fn: c2_slot(ptr cx, int64 t) -> void { c2_word_at_fp(cx, c2_slot_words(t)); }
-$fn: c2_get_a(ptr cx, int64 t) -> void { c2_slot(cx, t); c2_call(cx, "mvc_c2000_get_a"); }
-$fn: c2_get_b(ptr cx, int64 t) -> void { c2_slot(cx, t); c2_call(cx, "mvc_c2000_get_b"); }
-$fn: c2_put_a(ptr cx, int64 t) -> void { c2_slot(cx, t); c2_call(cx, "mvc_c2000_put_a"); }
-$fn: c2_put_u32(ptr cx, int64 d) -> void { c2_slot(cx, d); c2_call(cx, "mvc_c2000_put_u32"); }
+$fn: c2_get_a(ptr cx, int64 t) -> void { c2_slot(cx, t); c2_call(cx, "runtime_c2000_get_a"); }
+$fn: c2_get_b(ptr cx, int64 t) -> void { c2_slot(cx, t); c2_call(cx, "runtime_c2000_get_b"); }
+$fn: c2_put_a(ptr cx, int64 t) -> void { c2_slot(cx, t); c2_call(cx, "runtime_c2000_put_a"); }
+$fn: c2_put_u32(ptr cx, int64 d) -> void { c2_slot(cx, d); c2_call(cx, "runtime_c2000_put_u32"); }
 # XAR4 <- 32-bit byte pointer held in low 32 bits of temporary t (preserves ACC:P)
 $fn: c2_pointer(ptr cx, int64 t) -> void {
     c2_slot(cx, t);
     out_line(cx, "    movl xar4,*xar4");
 }
 # sets Z=1 iff temporary t is zero
-$fn: c2_test(ptr cx, int64 t) -> void { c2_slot(cx, t); c2_call(cx, "mvc_c2000_test"); }
+$fn: c2_test(ptr cx, int64 t) -> void { c2_slot(cx, t); c2_call(cx, "runtime_c2000_test"); }
 $fn: c2_by_width(int64 n, ptr one, ptr two, ptr four) -> ptr {
     $if (n == 1) { $ret one; }
     $if (n == 2) { $ret two; }
@@ -82,8 +82,8 @@ $fn: c2_by_width(int64 n, ptr one, ptr two, ptr four) -> ptr {
 $fn: c2_store_result(ptr cx, int64 w, int64 d) -> void {
     $var: int64 n <- size_of_width(w);
     $if (n < 8) {
-        $if (signed_width(w)) { c2_call(cx, c2_by_width(n, "mvc_c2000_sx1", "mvc_c2000_sx2", "mvc_c2000_sx4")); }
-        $else { c2_call(cx, c2_by_width(n, "mvc_c2000_zx1", "mvc_c2000_zx2", "mvc_c2000_zx4")); }
+        $if (signed_width(w)) { c2_call(cx, c2_by_width(n, "runtime_c2000_sx1", "runtime_c2000_sx2", "runtime_c2000_sx4")); }
+        $else { c2_call(cx, c2_by_width(n, "runtime_c2000_zx1", "runtime_c2000_zx2", "runtime_c2000_zx4")); }
     }
     c2_put_a(cx, d);
 }
@@ -128,8 +128,8 @@ $fn: c2_check(ptr cx, ptr cond, int64 kind) -> void {
 $fn: c2_check_fits(ptr cx, int64 w) -> void {
     $var: int64 n <- size_of_width(w);
     $if (n >= 8) { $ret; }
-    $if (signed_width(w)) { c2_call(cx, c2_by_width(n, "mvc_c2000_fits_s1", "mvc_c2000_fits_s2", "mvc_c2000_fits_s4")); }
-    $else { c2_call(cx, c2_by_width(n, "mvc_c2000_fits_u1", "mvc_c2000_fits_u2", "mvc_c2000_fits_u4")); }
+    $if (signed_width(w)) { c2_call(cx, c2_by_width(n, "runtime_c2000_fits_s1", "runtime_c2000_fits_s2", "runtime_c2000_fits_s4")); }
+    $else { c2_call(cx, c2_by_width(n, "runtime_c2000_fits_u1", "runtime_c2000_fits_u2", "runtime_c2000_fits_u4")); }
     c2_check(cx, "nc", TRAP_OVERFLOW);
 }
 
@@ -139,7 +139,7 @@ $fn: c2_shift(ptr cx, int64 op, int64 w) -> void {
     $var: bool arithmetic <- op == B_SHR && signed_width(w);
     $if ((w & (W_CHECK_SHIFT | W_SHIFT_FILL)) != 0) {
         out_with(cx, "    mov @ar5,#", bits, "");
-        c2_call(cx, "mvc_c2000_count");
+        c2_call(cx, "runtime_c2000_count");
         $if ((w & W_CHECK_SHIFT) != 0) { c2_check(cx, "nc", TRAP_SHIFT); }
         $else {
             $var: int64 fine <- local_label(cx);
@@ -152,9 +152,9 @@ $fn: c2_shift(ptr cx, int64 op, int64 w) -> void {
         out_line(cx, "    movz ar5,@ar0");
         out_with(cx, "    and @ar5,#", bits - 1, "");
     }
-    $if (op == B_SHL) { c2_call(cx, "mvc_c2000_shift_left"); }
-    $else $if (arithmetic) { c2_call(cx, "mvc_c2000_shift_arithmetic"); }
-    $else { c2_call(cx, "mvc_c2000_shift_right"); }
+    $if (op == B_SHL) { c2_call(cx, "runtime_c2000_shift_left"); }
+    $else $if (arithmetic) { c2_call(cx, "runtime_c2000_shift_arithmetic"); }
+    $else { c2_call(cx, "runtime_c2000_shift_right"); }
 }
 $fn: c2_divide(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
     $var: bool s <- signed_width(w);
@@ -165,27 +165,27 @@ $fn: c2_divide(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
     c2_get_a(cx, a);
     c2_get_b(cx, b);
     $if (s && size_of_width(w) == 8 && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) {
-        c2_call(cx, "mvc_c2000_smallest");
+        c2_call(cx, "runtime_c2000_smallest");
         c2_check(cx, "nc", TRAP_OVERFLOW);
     }
-    $if (!s) { c2_call(cx, "mvc_c2000_divide"); }
-    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { c2_call(cx, "mvc_c2000_divide_floor"); }
-    $else { c2_call(cx, "mvc_c2000_divide_signed"); }
+    $if (!s) { c2_call(cx, "runtime_c2000_divide"); }
+    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { c2_call(cx, "runtime_c2000_divide_floor"); }
+    $else { c2_call(cx, "runtime_c2000_divide_signed"); }
     $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) {
         out_line(cx, "    movl p,@xt\n    movl acc,@xar3");
     }
     $if ((w & W_CHECK_OVERFLOW) != 0) { c2_check_fits(cx, w); }
     c2_store_result(cx, w, d);
 }
-# call a two-argument 64-bit helper (e.g. mvc_mul_overflow_u64 / i64) with 16 bytes (8 words) pushed on SP
+# call a two-argument 64-bit helper (e.g. runtime_mul_overflow_u64 / i64) with 16 bytes (8 words) pushed on SP
 $fn: c2_call_pair(ptr cx, ptr helper, int64 a, int64 b) -> void {
     out_line(cx, "    addb sp,#8");
     c2_get_a(cx, a);
     out_line(cx, "    movz ar4,@sp\n    subb xar4,#8");
-    c2_call(cx, "mvc_c2000_put_a");
+    c2_call(cx, "runtime_c2000_put_a");
     c2_get_a(cx, b);
     out_line(cx, "    movz ar4,@sp\n    subb xar4,#4");
-    c2_call(cx, "mvc_c2000_put_a");
+    c2_call(cx, "runtime_c2000_put_a");
     c2_call(cx, helper);
     out_line(cx, "    subb sp,#8");
 }
@@ -194,19 +194,19 @@ $fn: c2_binary(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
     $var: ptr test <- narrow_check_helper(op, w);
     $if (test as int64 != 0) {
         c2_call_pair(cx, test, a, b);
-        c2_call(cx, "mvc_c2000_any_a");
+        c2_call(cx, "runtime_c2000_any_a");
         c2_check(cx, "eq", TRAP_OVERFLOW);
     }
     c2_get_a(cx, a);
     c2_get_b(cx, b);
     $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
     $var: bool arithmetic <- false;
-    $if (op == B_ADD) { c2_call(cx, "mvc_c2000_add"); arithmetic <- true; }
-    $else $if (op == B_SUB) { c2_call(cx, "mvc_c2000_subtract"); arithmetic <- true; }
-    $else $if (op == B_MUL) { c2_call(cx, "mvc_c2000_multiply"); }
-    $else $if (op == B_AND) { c2_call(cx, "mvc_c2000_and"); }
-    $else $if (op == B_OR) { c2_call(cx, "mvc_c2000_or"); }
-    $else $if (op == B_XOR) { c2_call(cx, "mvc_c2000_xor"); }
+    $if (op == B_ADD) { c2_call(cx, "runtime_c2000_add"); arithmetic <- true; }
+    $else $if (op == B_SUB) { c2_call(cx, "runtime_c2000_subtract"); arithmetic <- true; }
+    $else $if (op == B_MUL) { c2_call(cx, "runtime_c2000_multiply"); }
+    $else $if (op == B_AND) { c2_call(cx, "runtime_c2000_and"); }
+    $else $if (op == B_OR) { c2_call(cx, "runtime_c2000_or"); }
+    $else $if (op == B_XOR) { c2_call(cx, "runtime_c2000_xor"); }
     $else { c2_shift(cx, op, w); }
     $if (arithmetic && check && size_of_width(w) == 8) {
         $if (signed_width(w)) { c2_check(cx, "nov", TRAP_OVERFLOW); }
@@ -228,18 +228,18 @@ $fn: c2_compare(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
     $if (c == C_GT || c == C_LE) { c2_get_a(cx, b); c2_get_b(cx, a); }
     $else { c2_get_a(cx, a); c2_get_b(cx, b); }
     $if (c == C_EQ || c == C_NE) {
-        c2_call(cx, "mvc_c2000_xor");
-        c2_call(cx, "mvc_c2000_any_a");
+        c2_call(cx, "runtime_c2000_xor");
+        c2_call(cx, "runtime_c2000_any_a");
         $if (c == C_EQ) { c2_bool_cc(cx, "eq"); }
         $else { c2_bool_cc(cx, "neq"); }
     } $else {
         $var: bool s <- signed_width(w);
         $var: bool want_less <- c == C_LT || c == C_GT;
         $if (s) {
-            c2_call(cx, "mvc_c2000_cmp_slt");
+            c2_call(cx, "runtime_c2000_cmp_slt");
             $if (!want_less) { out_line(cx, "    xor @pl,#1"); }
         } $else {
-            c2_call(cx, "mvc_c2000_subtract");
+            c2_call(cx, "runtime_c2000_subtract");
             $if (want_less) { c2_bool_cc(cx, "lo"); }
             $else { c2_bool_cc(cx, "his"); }
         }
@@ -248,7 +248,7 @@ $fn: c2_compare(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
 }
 $fn: c2_negate(ptr cx, int64 d, int64 a, int64 w) -> void {
     c2_get_a(cx, a);
-    c2_call(cx, "mvc_c2000_negate");
+    c2_call(cx, "runtime_c2000_negate");
     $if ((w & W_CHECK_OVERFLOW) != 0) {
         $if (size_of_width(w) == 8) { c2_check(cx, "nov", TRAP_OVERFLOW); }
         $else { c2_check_fits(cx, w); }
@@ -267,7 +267,7 @@ $fn: c2_constant(ptr cx, int64 d, int64 v) -> void {
 }
 # continues when unsigned A < B (subul/subbl leaves C=0 -> lo), else traps
 $fn: c2_check_below(ptr cx, int64 kind) -> void {
-    c2_call(cx, "mvc_c2000_subtract");
+    c2_call(cx, "runtime_c2000_subtract");
     c2_check(cx, "lo", kind);
 }
 
@@ -277,7 +277,7 @@ $fn: c2_load(ptr cx, int64 d, int64 a, int64 w) -> void {
     c2_pointer(cx, a);
     $if ((w & W_VOLATILE) != 0 && n <= 4) {
         $if (n == 1) {
-            c2_call(cx, "mvc_c2000_ld_byte");
+            c2_call(cx, "runtime_c2000_ld_byte");
             out_line(cx, "    mov @pl,al\n    mov @ph,#0\n    movb acc,#0");
         } $else $if (n == 2) {
             out_line(cx, "    movl acc,@xar4\n    clrc sxm\n    sfr acc,#1\n    movl xar6,@acc\n    mov al,*xar6\n    mov @pl,al\n    mov @ph,#0\n    movb acc,#0");
@@ -286,7 +286,7 @@ $fn: c2_load(ptr cx, int64 d, int64 a, int64 w) -> void {
         }
     } $else {
         out_with(cx, "    mov @ar5,#", n, "");
-        c2_call(cx, "mvc_c2000_load");
+        c2_call(cx, "runtime_c2000_load");
     }
     c2_store_result(cx, w, d);
 }
@@ -297,7 +297,7 @@ $fn: c2_store(ptr cx, int64 a, int64 b, int64 w) -> void {
     $if ((w & W_VOLATILE) != 0 && n <= 4) {
         $if (n == 1) {
             out_line(cx, "    mov al,@pl");
-            c2_call(cx, "mvc_c2000_st_byte");
+            c2_call(cx, "runtime_c2000_st_byte");
         } $else $if (n == 2) {
             out_line(cx, "    movl acc,@xar4\n    clrc sxm\n    sfr acc,#1\n    movl xar6,@acc\n    mov al,@pl\n    mov *xar6,al");
         } $else {
@@ -305,7 +305,7 @@ $fn: c2_store(ptr cx, int64 a, int64 b, int64 w) -> void {
         }
     } $else {
         out_with(cx, "    mov @ar5,#", n, "");
-        c2_call(cx, "mvc_c2000_store");
+        c2_call(cx, "runtime_c2000_store");
     }
 }
 $fn: c2_bytes(ptr cx, bool copy, int64 a, int64 b, int64 count) -> void {
@@ -317,8 +317,8 @@ $fn: c2_bytes(ptr cx, bool copy, int64 a, int64 b, int64 count) -> void {
     }
     c2_pointer(cx, a);
     out_with(cx, "    mov @ar5,#", count, "");
-    $if (copy) { c2_call(cx, "mvc_c2000_copy"); }
-    $else { c2_call(cx, "mvc_c2000_clear"); }
+    $if (copy) { c2_call(cx, "runtime_c2000_copy"); }
+    $else { c2_call(cx, "runtime_c2000_clear"); }
 }
 
 # ---- calls ------------------------------------------------------------------------------------------------------------------------------
@@ -363,7 +363,7 @@ $fn: c2_invoke(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> void
         }
         out_line(cx, "    movl xar4,@acc\n    movl acc,*--sp");
         out_with(cx, "    mov @ar5,#", n, "");
-        c2_call(cx, "mvc_c2000_store");
+        c2_call(cx, "runtime_c2000_store");
         at <- at + n;
         i <- i + 2;
     }
@@ -386,10 +386,10 @@ $fn: c2_parameter(ptr cx, ptr rf, int64 offset, int64 k, int64 w) -> void {
     $var: int64 n <- size_of_width(w);
     c2_byte_at_fp(cx, 0 - 8 - rd(rf, RF_C2_ARGEVEN) + at);
     out_with(cx, "    mov @ar5,#", n, "");
-    c2_call(cx, "mvc_c2000_load");
+    c2_call(cx, "runtime_c2000_load");
     c2_byte_at_fp(cx, c2_local_off(rf, offset));
     out_with(cx, "    mov @ar5,#", n, "");
-    c2_call(cx, "mvc_c2000_store");
+    c2_call(cx, "runtime_c2000_store");
 }
 $fn: c2_assembly_block(ptr cx, ptr record) -> void {
     buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
@@ -411,7 +411,7 @@ $fn: c2_assembly(ptr cx, ptr record) -> void {
         $var: int64 n <- size_of_width(rd(record, AS_OUT_WIDTH));
         c2_pointer(cx, rd(record, AS_OUT));
         out_with(cx, "    mov @ar5,#", n, "");
-        c2_call(cx, "mvc_c2000_store");
+        c2_call(cx, "runtime_c2000_store");
     }
 }
 
@@ -424,7 +424,7 @@ $fn: c2_atomic_load(ptr cx, int64 d, int64 a, int64 w) -> void {
     c2_pointer(cx, a);
     c2_hold(cx);
     out_with(cx, "    mov @ar5,#", n, "");
-    c2_call(cx, "mvc_c2000_load");
+    c2_call(cx, "runtime_c2000_load");
     c2_release(cx);
     c2_store_result(cx, w, d);
 }
@@ -434,7 +434,7 @@ $fn: c2_atomic_store(ptr cx, int64 a, int64 b, int64 w) -> void {
     c2_pointer(cx, a);
     c2_hold(cx);
     out_with(cx, "    mov @ar5,#", n, "");
-    c2_call(cx, "mvc_c2000_store");
+    c2_call(cx, "runtime_c2000_store");
     c2_release(cx);
 }
 $fn: c2_exchange_if(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
@@ -448,20 +448,20 @@ $fn: c2_exchange_if(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void
     c2_hold(cx);
     out_line(cx, "    movl *sp++,xar4");
     out_with(cx, "    mov @ar5,#", n, "");
-    c2_call(cx, "mvc_c2000_load");
+    c2_call(cx, "runtime_c2000_load");
     out_line(cx, "    movl xar4,*--sp");
     # compare loaded ACC:P against expected XAR1:XAR0 (low n bytes)
     out_line(cx, "    movl *sp++,p\n    movl *sp++,acc");
-    c2_call(cx, "mvc_c2000_xor");
+    c2_call(cx, "runtime_c2000_xor");
     $if (n == 1) { out_line(cx, "    and @pl,#0x00ff\n    mov @ph,#0\n    movb acc,#0"); }
     $else $if (n == 2) { out_line(cx, "    mov @ph,#0\n    movb acc,#0"); }
     $else $if (n == 4) { out_line(cx, "    movb acc,#0"); }
-    c2_call(cx, "mvc_c2000_any_a");
+    c2_call(cx, "runtime_c2000_any_a");
     out_line(cx, "    movl acc,*--sp\n    movl p,*--sp");
     c2_to(cx, "neq", end);
     out_line(cx, "    movl *sp++,p\n    movl *sp++,acc\n    movl p,@xt\n    movl acc,@xar3");
     out_with(cx, "    mov @ar5,#", n, "");
-    c2_call(cx, "mvc_c2000_store");
+    c2_call(cx, "runtime_c2000_store");
     out_line(cx, "    movl acc,*--sp\n    movl p,*--sp");
     c2_ok(cx, end);
     c2_release(cx);
@@ -474,12 +474,12 @@ $fn: c2_fetch_add(ptr cx, int64 d, int64 a, int64 b, int64 w) -> void {
     c2_hold(cx);
     out_line(cx, "    movl *sp++,xar4");
     out_with(cx, "    mov @ar5,#", n, "");
-    c2_call(cx, "mvc_c2000_load");
+    c2_call(cx, "runtime_c2000_load");
     out_line(cx, "    movl xt,@p\n    movl xar3,@acc");
-    c2_call(cx, "mvc_c2000_add");
+    c2_call(cx, "runtime_c2000_add");
     out_line(cx, "    movl xar4,*--sp");
     out_with(cx, "    mov @ar5,#", n, "");
-    c2_call(cx, "mvc_c2000_store");
+    c2_call(cx, "runtime_c2000_store");
     c2_release(cx);
     out_line(cx, "    movl p,@xt\n    movl acc,@xar3");
     c2_store_result(cx, w, d);
@@ -523,7 +523,7 @@ $fn: c2_instruction(ptr cx, ptr rf, ptr i) -> void {
         c2_put_u32(cx, d);
     } $else $if (op == IR_INVERT) {
         c2_get_a(cx, a);
-        c2_call(cx, "mvc_c2000_invert");
+        c2_call(cx, "runtime_c2000_invert");
         c2_store_result(cx, w, d);
     } $else $if (op == IR_NEGATE) { c2_negate(cx, d, a, w); }
     $else $if (op == IR_EXTEND) {
@@ -562,5 +562,5 @@ $fn: c2_instruction(ptr cx, ptr rf, ptr i) -> void {
         c2_check_below(cx, TRAP_BOUNDS);
     } $else $if (op == IR_ASSEMBLY) { c2_assembly(cx, a as ptr); }
     $else $if (op == IR_TRAP) { c2_trap(cx, c); }
-    $else { die("mvc: an instruction the C2000 back end does not have"); }
+    $else { die("pbc: an instruction the C2000 back end does not have"); }
 }

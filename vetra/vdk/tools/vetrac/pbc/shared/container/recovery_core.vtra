@@ -2781,7 +2781,7 @@ $const: int64 VCE_ALGORITHM <- 7675;
 $const: int64 VCE_APPROVAL <- 7677;
 
 $fn: vc_err(ptr cx, int64 code, ptr why) -> int64 {
-    out_str(2, "compl: ERR_VC "); out_dec(cx, 2, code); out_str(2, ": "); out_str(2, why); out_str(2, "\n");
+    out_str(2, "pbc: ERR_VC "); out_dec(cx, 2, code); out_str(2, ": "); out_str(2, why); out_str(2, "\n");
     $ret code;
 }
 # the scope names of the command line, as a bit set; 0 for an unknown name
@@ -3119,21 +3119,21 @@ $fn: vc_trust_arg(ptr cx, ptr name, ptr value) -> int64 {
     $else $if (name_is(name, nl, "--vrl")) { what <- 3; }
     $else $if (name_is(name, nl, "--revoked-key")) { what <- 4; }
     $if (what == 0) { $ret 0; }
-    $if (value as int64 == 0) { out_str(2, "compl: a trust option needs a value\n"); $ret 2; }
+    $if (value as int64 == 0) { out_str(2, "pbc: a trust option needs a value\n"); $ret 2; }
     $var: ptr t <- vc_trust(cx);
     $if (what == 1) {
         $var: int64 m <- vc_scope_list(value);
-        $if (m == 0) { out_str(2, "compl: --may-certify takes scope names separated by commas\n"); $ret 2; }
+        $if (m == 0) { out_str(2, "pbc: --may-certify takes scope names separated by commas\n"); $ret 2; }
         wr(t, 0, rd(t, 0) | m);
     } $else $if (what == 2) {
         $if (name_is(value, str_len(value), "strict")) { wr(t, 8, 0); }
         $else $if (name_is(value, str_len(value), "soft")) { wr(t, 8, 1); }
-        $else { out_str(2, "compl: --revocation takes strict or soft\n"); $ret 2; }
+        $else { out_str(2, "pbc: --revocation takes strict or soft\n"); $ret 2; }
     } $else $if (what == 3) {
-        $if (rd(t, 16) >= 16) { out_str(2, "compl: more than 16 revocation lists\n"); $ret 2; }
+        $if (rd(t, 16) >= 16) { out_str(2, "pbc: more than 16 revocation lists\n"); $ret 2; }
         wr(t, 32 + rd(t, 16) * 8, value as int64); wr(t, 16, rd(t, 16) + 1);
     } $else {
-        $if (str_len(value) != 64 || rd(t, 24) >= 16) { out_str(2, "compl: --revoked-key takes 64 hex digits (at most 16 keys)\n"); $ret 2; }
+        $if (str_len(value) != 64 || rd(t, 24) >= 16) { out_str(2, "pbc: --revoked-key takes 64 hex digits (at most 16 keys)\n"); $ret 2; }
         $var: ptr lp <- arena_alloc(cx, 16);
         wr(t, 160 + rd(t, 24) * 8, hex_decode(cx, value, lp) as int64); wr(t, 24, rd(t, 24) + 1);
     }
@@ -3257,7 +3257,7 @@ $fn: vc_revocation(ptr cx, ptr vv, ptr path, int64 np) -> int64 {
         $if (mem_eq(rd(rec, 0) as ptr, anchor, 32)) { from <- 1; }
         i <- 1;
         $while (i < np) { $if (mem_eq(rd(rec, 0) as ptr, rd(rd(path, i * 8) as ptr, 40) as ptr, 32)) { from <- 1; } i <- i + 1; }
-        $if (from == 1) { na <- na + 1; } $else { out_str(2, "compl: warning: a revocation list of an issuer outside this chain is not used\n"); }
+        $if (from == 1) { na <- na + 1; } $else { out_str(2, "pbc: warning: a revocation list of an issuer outside this chain is not used\n"); }
         li <- li + 1;
     }
     li <- 0;
@@ -3302,7 +3302,7 @@ $fn: vc_revocation(ptr cx, ptr vv, ptr path, int64 np) -> int64 {
     }
     $if (missing == 1) {
         $if (rd(t, 8) == 0) { $ret vc_err(cx, VCE_UNAVAIL, "revocation data is missing or stale for a certificate of the chain (--vrl FILE, or --revocation soft)"); }
-        out_str(2, "compl: warning: revocation data is missing or stale (--revocation soft)\n");
+        out_str(2, "pbc: warning: revocation data is missing or stale (--revocation soft)\n");
     }
     $ret 0;
 }
@@ -3454,7 +3454,7 @@ $const: int64 ST_SIZE <- 192;
 
 $const: int64 EN_SIZE <- 80;
 
-$fn: dcv_fail(ptr cx, ptr why) -> int64 { out_str(2, "compl: ERR_DCV: "); out_str(2, why); out_str(2, "\n"); $ret 1; }
+$fn: dcv_fail(ptr cx, ptr why) -> int64 { out_str(2, "pbc: ERR_DCV: "); out_str(2, why); out_str(2, "\n"); $ret 1; }
 
 $fn: dcv_load(ptr cx, ptr file, int64 len, ptr st) -> int64 {
     mem_zero(st, ST_SIZE);
@@ -4053,7 +4053,7 @@ $fn: tr_take(ptr cur, ptr lenp) -> ptr {
     $ret p as ptr;
 }
 
-$fn: tr_bad(ptr cx, ptr why) -> int64 { out_str(2, "compl: ERR_DCV_SOURCE_INVALID: "); out_str(2, why); out_str(2, "\n"); $ret 1; }
+$fn: tr_bad(ptr cx, ptr why) -> int64 { out_str(2, "pbc: ERR_DCV_SOURCE_INVALID: "); out_str(2, why); out_str(2, "\n"); $ret 1; }
 # dp: 0 RAST, 1 its length, 2 RLIT, 3, 4 RTRV, 5, 6 RIMP (0 when absent), 7, 8 RTX2 plaintext, 9 its length, 10 number of layout strings, 11 out tree,
 #     12 out first layout string (cursor position), 13 out files, 14 out comments with text
 

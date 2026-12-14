@@ -54,7 +54,7 @@ own `_start`.
 | leak report | at return from `main`: blocks and bytes not released, by allocation line (up to 63 lines kept apart); the exit status is unchanged |
 
 With `--gc-sections` no line table is kept (it would hold every function in the image): trap reports keep their line, fault reports have none.
-The runtime is plain mvc source in the compiler's library (`library/development/`), added by the compiler; its names start with `mvc_development`.
+The runtime is plain mvc source in the compiler's library (`library/development/`), added by the compiler; its names start with `runtime_development`.
 
 AArch64 and RISC-V 64 development user programs carry the same runtime for the trap and fault reports, the stack and time budgets and `--exercised`;
 it has been built and assembled only, never linked or executed. Memory budget and leak report need the user library and exist on x86-64 alone. A budget

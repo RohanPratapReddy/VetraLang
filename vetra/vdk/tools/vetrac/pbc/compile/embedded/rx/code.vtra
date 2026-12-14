@@ -99,8 +99,8 @@ $fn: rx_by_width(int64 n, ptr one, ptr two, ptr four) -> ptr {
 $fn: rx_store_result(ptr cx, int64 w, int64 d) -> void {
     $var: int64 n <- size_of_width(w);
     $if (n < 8) {
-        $if (signed_width(w)) { rx_call(cx, rx_by_width(n, "mvc_rx_sx1", "mvc_rx_sx2", "mvc_rx_sx4")); }
-        $else { rx_call(cx, rx_by_width(n, "mvc_rx_zx1", "mvc_rx_zx2", "mvc_rx_zx4")); }
+        $if (signed_width(w)) { rx_call(cx, rx_by_width(n, "runtime_rx_sx1", "runtime_rx_sx2", "runtime_rx_sx4")); }
+        $else { rx_call(cx, rx_by_width(n, "runtime_rx_zx1", "runtime_rx_zx2", "runtime_rx_zx4")); }
     }
     rx_put_a(cx, d);
 }
@@ -136,8 +136,8 @@ $fn: rx_check(ptr cx, ptr branch_ok, int64 kind) -> void {
 $fn: rx_check_fits(ptr cx, int64 w) -> void {
     $var: int64 n <- size_of_width(w);
     $if (n >= 8) { $ret; }
-    $if (signed_width(w)) { rx_call(cx, rx_by_width(n, "mvc_rx_fits_s1", "mvc_rx_fits_s2", "mvc_rx_fits_s4")); }
-    $else { rx_call(cx, rx_by_width(n, "mvc_rx_fits_u1", "mvc_rx_fits_u2", "mvc_rx_fits_u4")); }
+    $if (signed_width(w)) { rx_call(cx, rx_by_width(n, "runtime_rx_fits_s1", "runtime_rx_fits_s2", "runtime_rx_fits_s4")); }
+    $else { rx_call(cx, rx_by_width(n, "runtime_rx_fits_u1", "runtime_rx_fits_u2", "runtime_rx_fits_u4")); }
     rx_check(cx, "beq.b", TRAP_OVERFLOW);
 }
 
@@ -147,7 +147,7 @@ $fn: rx_shift(ptr cx, int64 op, int64 w) -> void {
     $var: bool arithmetic <- op == B_SHR && signed_width(w);
     $if ((w & (W_CHECK_SHIFT | W_SHIFT_FILL)) != 0) {
         out_with(cx, "    mov.l #", bits, ",r8");
-        rx_call(cx, "mvc_rx_count");
+        rx_call(cx, "runtime_rx_count");
         $if ((w & W_CHECK_SHIFT) != 0) { rx_check(cx, "bc.b", TRAP_SHIFT); }
         $else {
             $var: int64 fine <- local_label(cx);
@@ -160,9 +160,9 @@ $fn: rx_shift(ptr cx, int64 op, int64 w) -> void {
         out_with(cx, "    mov.l #", bits - 1, ",r8");
         out_line(cx, "    and r3,r8");
     }
-    $if (op == B_SHL) { rx_call(cx, "mvc_rx_shl"); }
-    $else $if (arithmetic) { rx_call(cx, "mvc_rx_sar"); }
-    $else { rx_call(cx, "mvc_rx_shr"); }
+    $if (op == B_SHL) { rx_call(cx, "runtime_rx_shl"); }
+    $else $if (arithmetic) { rx_call(cx, "runtime_rx_sar"); }
+    $else { rx_call(cx, "runtime_rx_shr"); }
 }
 $fn: rx_divide(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
     $var: bool s <- signed_width(w);
@@ -173,19 +173,19 @@ $fn: rx_divide(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
     rx_get_a(cx, a);
     rx_get_b(cx, b);
     $if (s && size_of_width(w) == 8 && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) {
-        rx_call(cx, "mvc_rx_smallest");
+        rx_call(cx, "runtime_rx_smallest");
         rx_check(cx, "bne.b", TRAP_OVERFLOW);
     }
-    $if (!s) { rx_call(cx, "mvc_rx_div"); }
-    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { rx_call(cx, "mvc_rx_div_floor"); }
-    $else { rx_call(cx, "mvc_rx_div_signed"); }
+    $if (!s) { rx_call(cx, "runtime_rx_div"); }
+    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { rx_call(cx, "runtime_rx_div_floor"); }
+    $else { rx_call(cx, "runtime_rx_div_signed"); }
     $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) {
         out_line(cx, "    mov.l r5,r1\n    mov.l r6,r2");
     }
     $if ((w & W_CHECK_OVERFLOW) != 0) { rx_check_fits(cx, w); }
     rx_store_result(cx, w, d);
 }
-# call a two-argument 64-bit helper (e.g. mvc_mul_overflow_u64 / i64) with 16 bytes on r0
+# call a two-argument 64-bit helper (e.g. runtime_mul_overflow_u64 / i64) with 16 bytes on r0
 $fn: rx_call_pair(ptr cx, ptr helper, int64 a, int64 b) -> void {
     out_line(cx, "    add #-16,r0");
     rx_get_a(cx, a);
@@ -209,12 +209,12 @@ $fn: rx_binary(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
     $var: bool s <- signed_width(w);
     $var: bool arithmetic <- false;
     $if (op == B_ADD) {
-        rx_call(cx, "mvc_rx_add");
+        rx_call(cx, "runtime_rx_add");
         arithmetic <- true;
     } $else $if (op == B_SUB) {
-        rx_call(cx, "mvc_rx_sub");
+        rx_call(cx, "runtime_rx_sub");
         arithmetic <- true;
-    } $else $if (op == B_MUL) { rx_call(cx, "mvc_rx_mul"); }
+    } $else $if (op == B_MUL) { rx_call(cx, "runtime_rx_mul"); }
     $else $if (op == B_AND) { out_line(cx, "    and r3,r1\n    and r4,r2"); }
     $else $if (op == B_OR) { out_line(cx, "    or r3,r1\n    or r4,r2"); }
     $else $if (op == B_XOR) { out_line(cx, "    xor r3,r1\n    xor r4,r2"); }
@@ -240,11 +240,11 @@ $fn: rx_compare(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
         $var: bool s <- signed_width(w);
         $var: bool want_less <- c == C_LT || c == C_GT;
         $if (s) {
-            rx_call(cx, "mvc_rx_cmp_slt");
+            rx_call(cx, "runtime_rx_cmp_slt");
             $if (!want_less) { out_line(cx, "    xor #1,r1"); }
         } $else {
             $var: int64 done <- local_label(cx);
-            rx_call(cx, "mvc_rx_sub");
+            rx_call(cx, "runtime_rx_sub");
             # C=0 (bnc) iff unsigned A < B
             out_line(cx, "    mov.l #1,r1");
             $if (want_less) { out_with(cx, "    bnc.b .Lok", done, ""); }
@@ -257,7 +257,7 @@ $fn: rx_compare(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
 }
 $fn: rx_negate(ptr cx, int64 d, int64 a, int64 w) -> void {
     rx_get_a(cx, a);
-    rx_call(cx, "mvc_rx_neg");
+    rx_call(cx, "runtime_rx_neg");
     $if ((w & W_CHECK_OVERFLOW) != 0) {
         $if (size_of_width(w) == 8) { rx_check(cx, "bno.b", TRAP_OVERFLOW); }
         $else { rx_check_fits(cx, w); }
@@ -269,9 +269,9 @@ $fn: rx_constant(ptr cx, int64 d, int64 v) -> void {
     rx_load_u32(cx, 2, (v >&s 32) & 4294967295);
     rx_put_a(cx, d);
 }
-# continues when unsigned A < B (mvc_rx_sub clears C iff A < B), else traps
+# continues when unsigned A < B (runtime_rx_sub clears C iff A < B), else traps
 $fn: rx_check_below(ptr cx, int64 kind) -> void {
-    rx_call(cx, "mvc_rx_sub");
+    rx_call(cx, "runtime_rx_sub");
     rx_check(cx, "bnc.b", kind);
 }
 
@@ -285,7 +285,7 @@ $fn: rx_load(ptr cx, int64 d, int64 a, int64 w) -> void {
         $else { out_line(cx, "    mov.l [r7],r1\n    mov.l #0,r2"); }
     } $else {
         out_with(cx, "    mov.l #", n, ",r8");
-        rx_call(cx, "mvc_rx_load");
+        rx_call(cx, "runtime_rx_load");
     }
     rx_store_result(cx, w, d);
 }
@@ -299,7 +299,7 @@ $fn: rx_store(ptr cx, int64 a, int64 b, int64 w) -> void {
         $else { out_line(cx, "    mov.l r1,[r7]"); }
     } $else {
         out_with(cx, "    mov.l #", n, ",r8");
-        rx_call(cx, "mvc_rx_store");
+        rx_call(cx, "runtime_rx_store");
     }
 }
 $fn: rx_bytes(ptr cx, bool copy, int64 a, int64 b, int64 count) -> void {
@@ -310,8 +310,8 @@ $fn: rx_bytes(ptr cx, bool copy, int64 a, int64 b, int64 count) -> void {
     }
     rx_pointer(cx, a);
     rx_load_u32(cx, 8, count);
-    $if (copy) { rx_call(cx, "mvc_rx_copy"); }
-    $else { rx_call(cx, "mvc_rx_clear"); }
+    $if (copy) { rx_call(cx, "runtime_rx_copy"); }
+    $else { rx_call(cx, "runtime_rx_clear"); }
 }
 
 # ---- calls ------------------------------------------------------------------------------------------------------------------------------
@@ -352,7 +352,7 @@ $fn: rx_invoke(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> void
             out_line(cx, ",r0,r7");
         }
         out_with(cx, "    mov.l #", n, ",r8");
-        rx_call(cx, "mvc_rx_store");
+        rx_call(cx, "runtime_rx_store");
         at <- at + n;
         i <- i + 2;
     }
@@ -374,10 +374,10 @@ $fn: rx_parameter(ptr cx, ptr rf, int64 offset, int64 k, int64 w) -> void {
     $var: int64 n <- size_of_width(w);
     rx_addr_fp(cx, 7, rd(rf, RF_RX_FRAME) + 8 + at);
     out_with(cx, "    mov.l #", n, ",r8");
-    rx_call(cx, "mvc_rx_load");
+    rx_call(cx, "runtime_rx_load");
     rx_addr_fp(cx, 7, rx_local_off(rf, offset));
     out_with(cx, "    mov.l #", n, ",r8");
-    rx_call(cx, "mvc_rx_store");
+    rx_call(cx, "runtime_rx_store");
 }
 $fn: rx_assembly_block(ptr cx, ptr record) -> void {
     buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
@@ -399,7 +399,7 @@ $fn: rx_assembly(ptr cx, ptr record) -> void {
         $var: int64 n <- size_of_width(rd(record, AS_OUT_WIDTH));
         rx_pointer(cx, rd(record, AS_OUT));
         out_with(cx, "    mov.l #", n, ",r8");
-        rx_call(cx, "mvc_rx_store");
+        rx_call(cx, "runtime_rx_store");
     }
 }
 
@@ -414,7 +414,7 @@ $fn: rx_atomic_load(ptr cx, int64 d, int64 a, int64 w) -> void {
     rx_pointer(cx, a);
     rx_hold(cx);
     out_with(cx, "    mov.l #", n, ",r8");
-    rx_call(cx, "mvc_rx_load");
+    rx_call(cx, "runtime_rx_load");
     rx_release(cx);
     rx_store_result(cx, w, d);
 }
@@ -424,7 +424,7 @@ $fn: rx_atomic_store(ptr cx, int64 a, int64 b, int64 w) -> void {
     rx_pointer(cx, a);
     rx_hold(cx);
     out_with(cx, "    mov.l #", n, ",r8");
-    rx_call(cx, "mvc_rx_store");
+    rx_call(cx, "runtime_rx_store");
     rx_release(cx);
 }
 $fn: rx_exchange_if(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
@@ -438,7 +438,7 @@ $fn: rx_exchange_if(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void
     rx_hold(cx);
     out_line(cx, "    push.l r7");
     out_with(cx, "    mov.l #", n, ",r8");
-    rx_call(cx, "mvc_rx_load");
+    rx_call(cx, "runtime_rx_load");
     out_line(cx, "    pop r7");
     # compare low n bytes of loaded r2:r1 against expected r4:r3
     out_line(cx, "    mov.l r1,r9\n    mov.l r2,r10\n    xor r3,r9\n    xor r4,r10");
@@ -449,7 +449,7 @@ $fn: rx_exchange_if(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void
     out_with(cx, "    bne.b .Lok", end, "");
     out_line(cx, "    push.l r1\n    push.l r2\n    mov.l r5,r1\n    mov.l r6,r2");
     out_with(cx, "    mov.l #", n, ",r8");
-    rx_call(cx, "mvc_rx_store");
+    rx_call(cx, "runtime_rx_store");
     out_line(cx, "    pop r2\n    pop r1");
     rx_ok(cx, end);
     rx_release(cx);
@@ -462,12 +462,12 @@ $fn: rx_fetch_add(ptr cx, int64 d, int64 a, int64 b, int64 w) -> void {
     rx_hold(cx);
     out_line(cx, "    push.l r7");
     out_with(cx, "    mov.l #", n, ",r8");
-    rx_call(cx, "mvc_rx_load");
+    rx_call(cx, "runtime_rx_load");
     out_line(cx, "    mov.l r1,r5\n    mov.l r2,r6");
-    rx_call(cx, "mvc_rx_add");
+    rx_call(cx, "runtime_rx_add");
     out_line(cx, "    pop r7");
     out_with(cx, "    mov.l #", n, ",r8");
-    rx_call(cx, "mvc_rx_store");
+    rx_call(cx, "runtime_rx_store");
     rx_release(cx);
     out_line(cx, "    mov.l r5,r1\n    mov.l r6,r2");
     rx_store_result(cx, w, d);
@@ -548,5 +548,5 @@ $fn: rx_instruction(ptr cx, ptr rf, ptr i) -> void {
         rx_check_below(cx, TRAP_BOUNDS);
     } $else $if (op == IR_ASSEMBLY) { rx_assembly(cx, a as ptr); }
     $else $if (op == IR_TRAP) { rx_trap(cx, c); }
-    $else { die("mvc: an instruction the RX back end does not have"); }
+    $else { die("pbc: an instruction the RX back end does not have"); }
 }

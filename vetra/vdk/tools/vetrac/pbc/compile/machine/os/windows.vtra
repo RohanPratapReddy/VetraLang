@@ -536,7 +536,7 @@ $fn: win_routine(int64 nr) -> int64 {
 $fn: win_call(ptr cx, int64 nr, int64 pos) -> void {
     $var: int64 k <- win_routine(nr);
     $if (k < 0) {
-        out_str(2, "compl: x86_64-windows: no routine for the system call with the x86-64 Linux number "); out_dec(cx, 2, nr); out_str(2, "\n");
+        out_str(2, "pbc: x86_64-windows: no routine for the system call with the x86-64 Linux number "); out_dec(cx, 2, nr); out_str(2, "\n");
         diag_emit(cx, E_UNSUPPORTED, pos, "this system call on x86_64-windows (no routine over the system's functions is written for it)"); $ret;
     }
     eb(cx, 0xE8);
@@ -552,7 +552,7 @@ $fn: win_write(ptr cx, int64 fd, ptr p, int64 n) -> void {
     $var: int64 done <- 0;
     $while (done < n) {
         $var: int64 w <- $sys_write(fd, p + done, n - done);
-        $if (w <= 0) { out_str(2, "compl: write failed\n"); wr(cx, C_ERRORS, rd(cx, C_ERRORS) + 1); $ret; }
+        $if (w <= 0) { out_str(2, "pbc: write failed\n"); wr(cx, C_ERRORS, rd(cx, C_ERRORS) + 1); $ret; }
         done <- done + w;
     }
 }
@@ -632,7 +632,7 @@ $fn: pe_write(ptr cx, int64 ro_end, int64 data_off) -> void {
         win_section(h, 368, ".data", gsize, WIN_RVA + data_off, data_raw, dptr, 0xC0000040);
     }
     $var: int64 fd <- $sys_open(rd(cx, C_OUT_PATH) as ptr, 0x241, 493);
-    $if (fd < 0) { out_str(2, "compl: cannot create the output file\n"); wr(cx, C_ERRORS, rd(cx, C_ERRORS) + 1); $ret; }
+    $if (fd < 0) { out_str(2, "pbc: cannot create the output file\n"); wr(cx, C_ERRORS, rd(cx, C_ERRORS) + 1); $ret; }
     win_write(cx, fd, h, 4096);
     win_write(cx, fd, c, total);
     $if (rel_raw > 0) { win_write(cx, fd, rel, rel_raw); }

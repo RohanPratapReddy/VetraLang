@@ -2,23 +2,23 @@
 $lang: 6;
 # mvc: the record of exercised functions of a firmware or kernel program. mvc adds this file to a program that defines
 #
-#     $fn: mvc_exercised_report(bool ran, *char8 name) -> void
+#     $fn: runtime_exercised_report(bool ran, *char8 name) -> void
 #
 # and, in a development build with --exercised, marks every function of the program when it is entered. The program calls
-# mvc_exercised_dump() when it wants the record (bare metal programs rarely return from main): the hook is called once for every function,
+# runtime_exercised_dump() when it wants the record (bare metal programs rarely return from main): the hook is called once for every function,
 # with "file:line name". Without --exercised, and in production, there is nothing to report and the hook is not called.
 # The three symbols are written by mvc.
-$extern: "C" $var: usize mvc_exercised_total;
-$extern: "C" $var: uint8 mvc_exercised_flags;
-$extern: "C" $var: usize mvc_exercised_names;
+$extern: "C" $var: usize runtime_exercised_total;
+$extern: "C" $var: uint8 runtime_exercised_flags;
+$extern: "C" $var: usize runtime_exercised_names;
 
-$fn: mvc_exercised_dump() -> void {
+$fn: runtime_exercised_dump() -> void {
     $unsafe {
-        $var: ptr flags <- (&mvc_exercised_flags) as ptr;
-        $var: *usize names <- (&mvc_exercised_names) as ptr as *usize;
+        $var: ptr flags <- (&runtime_exercised_flags) as ptr;
+        $var: *usize names <- (&runtime_exercised_names) as ptr as *usize;
         $var: usize k <- 0;
-        $while (k < mvc_exercised_total) {
-            mvc_exercised_report(load_u8(flags + k) != 0, names[k] as ptr as *char8);
+        $while (k < runtime_exercised_total) {
+            runtime_exercised_report(load_u8(flags + k) != 0, names[k] as ptr as *char8);
             k <- k + 1;
         }
     }

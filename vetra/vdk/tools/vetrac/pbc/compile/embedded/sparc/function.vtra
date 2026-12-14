@@ -10,11 +10,11 @@ $fn: sp_stack_test(ptr cx, int64 need) -> void {
     $if (!bare_on(cx)) { $ret; }
     $var: int64 label <- local_label(cx);
     $var: int64 site <- bare_site(cx, BARE_STACK);
-    $if (!thread_limit_on(cx)) { sp_address(cx, "%g1", "__mvc_stack_limit", 0 - 1, need); }
+    $if (!thread_limit_on(cx)) { sp_address(cx, "%g1", "__runtime_stack_limit", 0 - 1, need); }
     $else {
         $if (thread_limit_core(cx)) { out_line(cx, "    ld [%g7], %g1"); }
         $else {
-            sp_address(cx, "%g1", "mvc_stack_limit", 0 - 1, 0);
+            sp_address(cx, "%g1", "runtime_stack_limit", 0 - 1, 0);
             out_line(cx, "    ld [%g1], %g1");
         }
         # %g1 is the one free register here: need is added in pieces an instruction holds
@@ -45,8 +45,8 @@ $fn: sp_stubs(ptr cx) -> void {
         $if (rd(s, BS_FILE) < 0) { out_line(cx, "    mov 0, %o1"); }
         $else { sp_address(cx, "%o1", ".Lbf", rd(s, BS_FILE), 0); }
         sp_constant(cx, "%o2", rd(s, BS_LINE));
-        $if (rd(s, BS_KIND) == BARE_STACK) { sp_go(cx, "call", "mvc_bare_stack"); }
-        $else { sp_go(cx, "call", "mvc_bare_report"); }
+        $if (rd(s, BS_KIND) == BARE_STACK) { sp_go(cx, "call", "runtime_bare_stack"); }
+        $else { sp_go(cx, "call", "runtime_bare_report"); }
         i <- i + 1;
     }
     list_cut(pending, 0);
@@ -108,12 +108,12 @@ $fn: sp_function(ptr cx, ptr f, int64 index) -> void {
     out_text(cx, name);
     out_named(cx, ", .-", name, "");
 }
-# the weak routines of a development build: the report to mvc_trap_report(kind, file, line) with the interrupt level raised to 15, once; and
+# the weak routines of a development build: the report to runtime_trap_report(kind, file, line) with the interrupt level raised to 15, once; and
 # the same after the stack pointer is set below the top of the stack (the stack limit was passed). There is no fault entry: what a SPARC trap
 # handler must do before it can call a function belongs to the program's trap table.
 $fn: sp_runtime(ptr cx) -> void {
     $if (!bare_on(cx)) { $ret; }
-    bare_routine(cx, "mvc_bare_report");
+    bare_routine(cx, "runtime_bare_report");
     # PSR[PIL], bits 8 to 11; a write of the PSR takes up to three instructions to be seen
     out_line(cx, "    rd %psr, %g1");
     out_line(cx, "    or %g1, 3840, %g1");
@@ -121,18 +121,18 @@ $fn: sp_runtime(ptr cx) -> void {
     sp_nop(cx);
     sp_nop(cx);
     sp_nop(cx);
-    out_line(cx, "    sethi %hi(mvc_bare_reporting), %g1");
-    out_line(cx, "    ldub [%g1+%lo(mvc_bare_reporting)], %o3");
+    out_line(cx, "    sethi %hi(runtime_bare_reporting), %g1");
+    out_line(cx, "    ldub [%g1+%lo(runtime_bare_reporting)], %o3");
     out_line(cx, "    cmp %o3, 0");
     sp_go(cx, "bne", "1f");
     out_line(cx, "    mov 1, %o3");
-    out_line(cx, "    stb %o3, [%g1+%lo(mvc_bare_reporting)]");
-    sp_go(cx, "call", "mvc_trap_report");
+    out_line(cx, "    stb %o3, [%g1+%lo(runtime_bare_reporting)]");
+    sp_go(cx, "call", "runtime_trap_report");
     out_line(cx, "1:");
     out_line(cx, "    unimp 0");
     sp_go(cx, "ba", "1b");
-    bare_routine_end(cx, "mvc_bare_report");
-    bare_routine(cx, "mvc_bare_stack");
+    bare_routine_end(cx, "runtime_bare_report");
+    bare_routine(cx, "runtime_bare_stack");
     $if (thread_limit_on(cx)) {
         out_line(cx, "    rd %psr, %g1");
         out_line(cx, "    or %g1, 3840, %g1");
@@ -144,23 +144,23 @@ $fn: sp_runtime(ptr cx) -> void {
             out_line(cx, "    ld [%g7+4], %g1");
             out_line(cx, "    st %g1, [%g7]");
         } $else {
-            sp_address(cx, "%o3", "mvc_stack_limit", 0 - 1, 0);
-            sp_address(cx, "%g1", "__mvc_stack_limit", 0 - 1, 0);
+            sp_address(cx, "%o3", "runtime_stack_limit", 0 - 1, 0);
+            sp_address(cx, "%g1", "__runtime_stack_limit", 0 - 1, 0);
             out_line(cx, "    st %g1, [%o3]");
         }
     }
     $if (thread_limit_core(cx)) { out_line(cx, "    ld [%g7+8], %g1"); }
-    $else { sp_address(cx, "%g1", "__mvc_stack_top", 0 - 1, 0); }
+    $else { sp_address(cx, "%g1", "__runtime_stack_top", 0 - 1, 0); }
     # room for the window save area and the argument words of the frame, 8 byte aligned
     out_line(cx, "    sub %g1, 96, %g1");
     out_line(cx, "    and %g1, -8, %sp");
-    sp_go(cx, "call", "mvc_bare_report");
-    bare_routine_end(cx, "mvc_bare_stack");
-    $if (find_function(cx, "mvc_trap_report") as int64 == 0) {
-        bare_routine(cx, "mvc_trap_report");
+    sp_go(cx, "call", "runtime_bare_report");
+    bare_routine_end(cx, "runtime_bare_stack");
+    $if (find_function(cx, "runtime_trap_report") as int64 == 0) {
+        bare_routine(cx, "runtime_trap_report");
         out_line(cx, "    retl");
         sp_nop(cx);
-        bare_routine_end(cx, "mvc_trap_report");
+        bare_routine_end(cx, "runtime_trap_report");
     }
     bare_flag(cx);
 }

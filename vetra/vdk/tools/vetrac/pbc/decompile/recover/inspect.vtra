@@ -5,7 +5,7 @@ $lang: 6;
 $fn: dcv_inspect_cli(ptr cx, int64 argc, ptr argv) -> int64 {
     $var: ptr fp <- load_i64(argv + 16) as ptr;
     $var: ptr data <- read_file(cx, fp);
-    $if (data as int64 == 0) { out_str(2, "compl: cannot read the file\n"); $ret 2; }
+    $if (data as int64 == 0) { out_str(2, "pbc: cannot read the file\n"); $ret 2; }
     $var: ptr st <- arena_alloc(cx, ST_SIZE);
     $if (dcv_load(cx, data, rd(cx, C_TMP_LEN), st) != 0) { $ret 1; }
     out_str(1, "recovery policy: "); out_dec(cx, 1, rd(st, 104)); out_str(1, "\nfidelity: "); out_dec(cx, 1, rd(st, 112));
@@ -15,7 +15,7 @@ $fn: dcv_inspect_cli(ptr cx, int64 argc, ptr argv) -> int64 {
     $var: int64 nw <- 0;
     $if (rd(st, 48) != 0) { wr(cx, B_RPOS, rd(st, 48)); wr(cx, B_REND, rd(st, 48) + rd(st, 56)); wr(cx, B_RERR, 0); nw <- br_uleb(cx, 5) as int64; }
     out_str(1, "\nwraps: "); out_dec(cx, 1, nw); out_str(1, "\n");
-    $if (rd(st, 104) == 1 && nw == 0) { out_str(2, "compl: warning: recovery policy 1 with no wrap record (W_DCV_NO_WRAP)\n"); }
+    $if (rd(st, 104) == 1 && nw == 0) { out_str(2, "pbc: warning: recovery policy 1 with no wrap record (W_DCV_NO_WRAP)\n"); }
     $ret 0;
 }
 

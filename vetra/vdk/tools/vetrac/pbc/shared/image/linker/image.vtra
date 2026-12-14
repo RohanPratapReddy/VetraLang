@@ -172,7 +172,7 @@ $fn: lk_complete(ptr cx, ptr ln) -> void {
         $var: ptr g <- list_get(globals, i) as ptr;
         $if (rd(g, LG_KIND) == LK_COMMON && rd(g, LG_SECTION) == 0) { lk_die("a common symbol, and the script has no *(COMMON): ", rdp(g, LG_NAME), ""); }
         $if (rd(g, LG_KIND) == LK_UNDEFINED && rdp(g, LG_WANTED) as int64 != 0) {
-            put_str(2, "mvc: wanted by ");
+            put_str(2, "pbc: wanted by ");
             put_str(2, rdp(rdp(g, LG_WANTED), LO_PATH));
             put_str(2, "\n");
             lk_die("undefined symbol: ", rdp(g, LG_NAME), "");
@@ -431,13 +431,13 @@ $fn: own_link(ptr cx, ptr cf, ptr object, ptr output) -> bool {
     $if (child < 0) { lk_die("the linker process cannot be started", "", ""); }
     $if (child == 0) {
         $if (lk_run(cx, cf, object, output)) { $sys_exit(0); }
-        put_str(2, "mvc: error[link]: the image cannot be written\n");
+        put_str(2, "pbc: error[link]: the image cannot be written\n");
         $sys_exit(1);
     }
     $var: ptr status <- alloc(cx, 16);
     $if ($sys_call(61, child, status, 0, 0) < 0) { $ret false; }
     $var: int64 s <- rd(status, 0);
-    $if ((s & 127) != 0) { put_str(2, "mvc: error[link]: the linker process ended by a signal\n"); }
+    $if ((s & 127) != 0) { put_str(2, "pbc: error[link]: the linker process ended by a signal\n"); }
     $ret s == 0;
 }
 # links the object of the unit and those named behind it by the script into output

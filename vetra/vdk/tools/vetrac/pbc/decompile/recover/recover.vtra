@@ -51,11 +51,11 @@ $fn: dcv_out_path(ptr cx, ptr dir, ptr name) -> ptr {
 $fn: dcv_recover_cli(ptr cx, int64 argc, ptr argv) -> int64 {
     $var: ptr fp <- load_i64(argv + 16) as ptr;
     $var: ptr seedh <- vc_opt(argc, argv, "--seed");
-    $if (seedh as int64 == 0 || str_len(seedh) != 64) { out_str(2, "usage: compl --dcv-recover FILE --seed HEX [--out DIR] [--vc FILE [--chain FILE]... --anchor HEX [--at N]] [--raw-key]\n"); $ret 2; }
+    $if (seedh as int64 == 0 || str_len(seedh) != 64) { out_str(2, "usage: pbc --dcv-recover FILE --seed HEX [--out DIR] [--vc FILE [--chain FILE]... --anchor HEX [--at N]] [--raw-key]\n"); $ret 2; }
     $var: ptr lp <- arena_alloc(cx, 16);
     $var: ptr seed <- hex_decode(cx, seedh, lp);
     $var: ptr data <- read_file(cx, fp);
-    $if (data as int64 == 0) { out_str(2, "compl: cannot read the file\n"); $ret 2; }
+    $if (data as int64 == 0) { out_str(2, "pbc: cannot read the file\n"); $ret 2; }
     $var: ptr st <- arena_alloc(cx, ST_SIZE);
     $if (dcv_load(cx, data, rd(cx, C_TMP_LEN), st) != 0) { $ret 1; }
     $var: ptr k1 <- arena_alloc(cx, 32);
@@ -109,7 +109,7 @@ $fn: dcv_recover_cli(ptr cx, int64 argc, ptr argv) -> int64 {
         $while (zi < 32) { $if (load_u8((rd(st, 80) + zi) as ptr) != 0) { zero <- 0; } zi <- zi + 1; }
         $if (zero == 0 && !mem_eq(rd(st, 80) as ptr, rd(vv, 0) as ptr, 32)) { $ret vc_err(cx, VCE_ISSUER_UNKNOWN, "the anchor is not the recovery authority of the module"); }
     }
-    $if (raw == 1) { out_str(2, "compl: warning: no authorization was checked (--raw-key)\n"); }
+    $if (raw == 1) { out_str(2, "pbc: warning: no authorization was checked (--raw-key)\n"); }
     out_str(1, "tier: "); out_dec(cx, 1, tier); out_str(1, "\n");
     # tier 1: names and the file table
     $var: ptr o58 <- arena_alloc(cx, 16);
@@ -369,16 +369,16 @@ $fn: dcv_approvals(ptr cx, ptr st, int64 argc, ptr argv, ptr seed, ptr k1, ptr k
         $if (name_is(a, str_len(a), "--approval") && n < 16) {
             $var: ptr fd <- read_file(cx, load_i64(argv + (ai + 1) * 8) as ptr);
             $var: int64 fl <- rd(cx, C_TMP_LEN);
-            $if (fd as int64 == 0 || fl != AP_SIZE || !mem_eq(fd, "DCVAPR01", 8)) { out_str(2, "compl: warning: an approval file is unreadable and is ignored\n"); }
+            $if (fd as int64 == 0 || fl != AP_SIZE || !mem_eq(fd, "DCVAPR01", 8)) { out_str(2, "pbc: warning: an approval file is unreadable and is ignored\n"); }
             $else $if (!mem_eq(fd + 8, rd(st, 64) as ptr, 16) || !mem_eq(fd + 24, rd(st, 72) as ptr, 32) || load_u8(fd + 56) != 2 || !mem_eq(fd + 92, pub, 32)) {
-                out_str(2, "compl: warning: an approval is for another module or another requester and is ignored\n");
+                out_str(2, "pbc: warning: an approval is for another module or another requester and is ignored\n");
             } $else {
                 $var: ptr m <- arena_alloc(cx, AP_BODY + 32);
                 mem_copy(m, "vetra-dcvbf/v1/approval", 24);
                 mem_copy(m + 24, fd, AP_BODY);
                 $var: ptr va <- arena_alloc(cx, 64);
                 store_i64(va, (fd + 60) as int64); store_i64(va + 8, m as int64); store_i64(va + 16, (AP_BODY + 24) as int64); store_i64(va + 24, (fd + AP_BODY) as int64);
-                $if (ed25519_verify(cx, va) != 1) { out_str(2, "compl: warning: an approval signature does not verify and is ignored\n"); }
+                $if (ed25519_verify(cx, va) != 1) { out_str(2, "pbc: warning: an approval signature does not verify and is ignored\n"); }
                 $else {
                     $var: int64 si <- load_u8(fd + 57);
                     $var: int64 dup <- 0;
@@ -396,7 +396,7 @@ $fn: dcv_approvals(ptr cx, ptr st, int64 argc, ptr argv, ptr seed, ptr k1, ptr k
                                 mem_copy(ids + n * 16, akid, 16);
                                 n <- n + 1;
                             }
-                        } $else { out_str(2, "compl: warning: an approval does not open with this key and is ignored\n"); }
+                        } $else { out_str(2, "pbc: warning: an approval does not open with this key and is ignored\n"); }
                     }
                 }
             }
@@ -408,7 +408,7 @@ $fn: dcv_approvals(ptr cx, ptr st, int64 argc, ptr argv, ptr seed, ptr k1, ptr k
     dcv_combine(cx, idx, shares, thr, key);
     $var: ptr cm <- arena_alloc(cx, 32);
     dcv_commit(cx, key, rd(st, 64) as ptr, 2, cm);
-    $if (!mem_eq(cm, rd(st, 96) as ptr, 32)) { out_str(2, "compl: the approvals do not rebuild the key (ERR_DCV_KEY_COMMIT_FAILED)\n"); $ret 0; }
+    $if (!mem_eq(cm, rd(st, 96) as ptr, 32)) { out_str(2, "pbc: the approvals do not rebuild the key (ERR_DCV_KEY_COMMIT_FAILED)\n"); $ret 0; }
     mem_copy(k2, key, 32);
     dcv_tier_key(cx, key, rd(st, 64) as ptr, 1, k1);
     wr(facts, 0, n); wr(facts, 8, ids as int64);

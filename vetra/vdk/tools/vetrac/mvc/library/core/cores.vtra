@@ -4,23 +4,23 @@ $lang: 6;
 # queue of jobs; a core with an empty queue takes the oldest job of another (work stealing). A job is a task of the program and a record
 # beside it, both of which must stay until the job is done. A task is resumed by one core at a time: it is out of every queue while it runs,
 # and the lock of a queue orders what one core wrote before the next reads it. Needs atomics (kernel and user profiles). The program makes
-# the cores or threads and has each of them call mvc_cores_run_one; nothing here sleeps, so cores spin while jobs only wait. Once a job is
-# submitted nothing else may poll, cancel or read its task until mvc_job_done answers true.
+# the cores or threads and has each of them call runtime_cores_run_one; nothing here sleeps, so cores spin while jobs only wait. Once a job is
+# submitted nothing else may poll, cancel or read its task until runtime_job_done answers true.
 $import: core/task;
 $import: core/synctypes;
 $import: core/executor;
 
 # waiting is a loop of acquiring loads; grants are in the order of arrival. Never held over a suspension; interrupts are the caller's care
 $struct: MvcTicket { uint32 next; uint32 serving; }
-$fn: mvc_ticket_init(*MvcTicket l) -> void {
+$fn: runtime_ticket_init(*MvcTicket l) -> void {
     atomic_store(&l.next, 0, MemoryOrder::Relaxed);
     atomic_store(&l.serving, 0, MemoryOrder::Release);
 }
-$fn: mvc_ticket_lock(*MvcTicket l) -> void {
+$fn: runtime_ticket_lock(*MvcTicket l) -> void {
     $var: uint32 mine <- atomic_fetch_add(&l.next, 1, MemoryOrder::Relaxed);
     $while (atomic_load(&l.serving, MemoryOrder::Acquire) != mine) { }
 }
-$fn: mvc_ticket_unlock(*MvcTicket l) -> void {
+$fn: runtime_ticket_unlock(*MvcTicket l) -> void {
     atomic_store(&l.serving, atomic_load(&l.serving, MemoryOrder::Relaxed) +% 1, MemoryOrder::Release);
 }
 
@@ -30,7 +30,7 @@ $struct: MvcCoreQueue { MvcTicket lock; *usize slots; usize capacity; usize head
 $struct: MvcCores { *MvcCoreQueue queues; usize count; uint32 live; uint32 room; }
 
 # storage holds count times capacity words; false for no queue or no room
-$fn: mvc_cores_init(*MvcCores c, *MvcCoreQueue queues, usize count, *usize storage, usize capacity) -> bool {
+$fn: runtime_cores_init(*MvcCores c, *MvcCoreQueue queues, usize count, *usize storage, usize capacity) -> bool {
     $if (count == 0 || capacity == 0 || capacity > 0x7FFFFFFF) { $ret false; }
     c.queues <- queues;
     c.count <- count;
@@ -39,7 +39,7 @@ $fn: mvc_cores_init(*MvcCores c, *MvcCoreQueue queues, usize count, *usize stora
     $var: usize i <- 0;
     $while (i < count) {
         $var: *MvcCoreQueue q <- &queues[i];
-        mvc_ticket_init(&q.lock);
+        runtime_ticket_init(&q.lock);
         q.slots <- &storage[i * capacity];
         q.capacity <- capacity;
         q.head <- 0;
@@ -49,27 +49,27 @@ $fn: mvc_cores_init(*MvcCores c, *MvcCoreQueue queues, usize count, *usize stora
     }
     $ret true;
 }
-$fn: mvc_cores_push(*MvcCoreQueue q, usize job) -> void {
-    mvc_ticket_lock(&q.lock);
+$fn: runtime_cores_push(*MvcCoreQueue q, usize job) -> void {
+    runtime_ticket_lock(&q.lock);
     $var: usize at <- (q.head + q.held) % q.capacity;
     q.slots[at] <- job;
     q.held <- q.held + 1;
-    mvc_ticket_unlock(&q.lock);
+    runtime_ticket_unlock(&q.lock);
 }
 # the oldest job of the queue, or 0
-$fn: mvc_cores_take(*MvcCoreQueue q) -> usize {
-    mvc_ticket_lock(&q.lock);
+$fn: runtime_cores_take(*MvcCoreQueue q) -> usize {
+    runtime_ticket_lock(&q.lock);
     $var: usize job <- 0;
     $if (q.held != 0) {
         job <- q.slots[q.head];
         q.head <- (q.head + 1) % q.capacity;
         q.held <- q.held - 1;
     }
-    mvc_ticket_unlock(&q.lock);
+    runtime_ticket_unlock(&q.lock);
     $ret job;
 }
 # gives a task to the queue of a core; false when the pool is full or the core unknown
-$fn: mvc_cores_submit(*MvcCores c, usize core, *MvcJob job, ptr task) -> bool {
+$fn: runtime_cores_submit(*MvcCores c, usize core, *MvcJob job, ptr task) -> bool {
     $if (core >= c.count || task == (0 as ptr)) { $ret false; }
     $var: uint32 before <- atomic_fetch_add(&c.live, 1, MemoryOrder::AcqRel);
     $if (before >= c.room) {
@@ -79,48 +79,48 @@ $fn: mvc_cores_submit(*MvcCores c, usize core, *MvcJob job, ptr task) -> bool {
     job.task <- task;
     atomic_store(&job.done, 0, MemoryOrder::Relaxed);
     atomic_store(&job.cancel, 0, MemoryOrder::Relaxed);
-    mvc_cores_push(&c.queues[core], (job as ptr) as usize);
+    runtime_cores_push(&c.queues[core], (job as ptr) as usize);
     $ret true;
 }
 # resumes one job on the core that calls with its own number: its own oldest, else the oldest of the next queue that has one. False when
 # every queue was found empty
-$fn: mvc_cores_run_one(*MvcCores c, usize core) -> bool {
-    $if (core >= c.count) { mvc_sync_stop(); }
+$fn: runtime_cores_run_one(*MvcCores c, usize core) -> bool {
+    $if (core >= c.count) { runtime_sync_stop(); }
     $var: *MvcCoreQueue mine <- &c.queues[core];
-    $var: usize job <- mvc_cores_take(mine);
+    $var: usize job <- runtime_cores_take(mine);
     $var: usize k <- 1;
     $while (job == 0 && k < c.count) {
-        job <- mvc_cores_take(&c.queues[(core + k) % c.count]);
+        job <- runtime_cores_take(&c.queues[(core + k) % c.count]);
         $if (job != 0) { mine.stolen <- mine.stolen + 1; }
         k <- k + 1;
     }
     $if (job == 0) { $ret false; }
     $var: *MvcJob j <- (job as ptr) as *MvcJob;
-    $if (atomic_load(&j.cancel, MemoryOrder::Relaxed) != 0) { mvc_task_cancel(j.task); }
-    $if (mvc_task_poll(j.task)) {
+    $if (atomic_load(&j.cancel, MemoryOrder::Relaxed) != 0) { runtime_task_cancel(j.task); }
+    $if (runtime_task_poll(j.task)) {
         atomic_store(&j.done, 1, MemoryOrder::Release);
         atomic_fetch_add(&c.live, 0xFFFFFFFF, MemoryOrder::AcqRel);
-    } $else { mvc_cores_push(mine, job); }
+    } $else { runtime_cores_push(mine, job); }
     $ret true;
 }
 # jobs submitted and not done, as of a moment ago
-$fn: mvc_cores_live(*MvcCores c) -> uint32 { $ret atomic_load(&c.live, MemoryOrder::Acquire); }
+$fn: runtime_cores_live(*MvcCores c) -> uint32 { $ret atomic_load(&c.live, MemoryOrder::Acquire); }
 # runs and steals until no job is left in the pool
-$fn: mvc_cores_run(*MvcCores c, usize core) -> void {
-    $while (mvc_cores_live(c) != 0) { mvc_cores_run_one(c, core); }
+$fn: runtime_cores_run(*MvcCores c, usize core) -> void {
+    $while (runtime_cores_live(c) != 0) { runtime_cores_run_one(c, core); }
 }
 # true once the task has finished; from then on the caller may read it
-$fn: mvc_job_done(*MvcJob job) -> bool { $ret atomic_load(&job.done, MemoryOrder::Acquire) != 0; }
+$fn: runtime_job_done(*MvcJob job) -> bool { $ret atomic_load(&job.done, MemoryOrder::Acquire) != 0; }
 # asks the job to stop; the core that next takes it passes this on
-$fn: mvc_job_cancel(*MvcJob job) -> void { atomic_store(&job.cancel, 1, MemoryOrder::Relaxed); }
-$async $fn: mvc_job_wait(*MvcJob job) -> void {
-    $while (!mvc_job_done(job)) { $yield; }
+$fn: runtime_job_cancel(*MvcJob job) -> void { atomic_store(&job.cancel, 1, MemoryOrder::Relaxed); }
+$async $fn: runtime_job_wait(*MvcJob job) -> void {
+    $while (!runtime_job_done(job)) { $yield; }
 }
 
 # ---- posts between cores ------------------------------------------------------------------------------------------------------------------
-# mvc_sched_post belongs to the core of the scheduler. Another core sets a bit here for an entity below 32, and the owner passes the bits on
+# runtime_sched_post belongs to the core of the scheduler. Another core sets a bit here for an entity below 32, and the owner passes the bits on
 $struct: MvcPostBox { uint32 bits; }
-$fn: mvc_post_remote(*MvcPostBox box, usize entity) -> bool {
+$fn: runtime_post_remote(*MvcPostBox box, usize entity) -> bool {
     $if (entity >= 32) { $ret false; }
     $var: uint32 bit <- (1 as uint32) <&s (entity as uint32);
     $loop {
@@ -130,7 +130,7 @@ $fn: mvc_post_remote(*MvcPostBox box, usize entity) -> bool {
     $ret true;
 }
 # by the core of the scheduler, before it looks for work
-$fn: mvc_post_deliver(*MvcPostBox box, *MvcSched s) -> void {
+$fn: runtime_post_deliver(*MvcPostBox box, *MvcSched s) -> void {
     $var: uint32 got <- 0;
     $loop {
         got <- atomic_load(&box.bits, MemoryOrder::Relaxed);
@@ -139,7 +139,7 @@ $fn: mvc_post_deliver(*MvcPostBox box, *MvcSched s) -> void {
     }
     $var: usize k <- 0;
     $while (k < 32 && k < s.count) {
-        $if ((got & ((1 as uint32) <&s (k as uint32))) != 0) { mvc_sched_post(s, k); }
+        $if ((got & ((1 as uint32) <&s (k as uint32))) != 0) { runtime_sched_post(s, k); }
         k <- k + 1;
     }
 }

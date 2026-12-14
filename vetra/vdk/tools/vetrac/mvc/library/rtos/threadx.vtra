@@ -41,17 +41,17 @@ $extern: "C" {
     $fn: _txe_queue_delete(ptr queue) -> uint32;
 }
 
-$fn: mvc_threadx_take(ptr semaphore, uint32 wait) -> bool {
+$fn: runtime_threadx_take(ptr semaphore, uint32 wait) -> bool {
     $var: uint32 got <- 0;
     $unsafe { got <- _txe_semaphore_get(semaphore, wait); }
     $ret got == THREADX_SUCCESS;
 }
-$fn: mvc_threadx_lock(ptr mutex, uint32 wait) -> bool {
+$fn: runtime_threadx_lock(ptr mutex, uint32 wait) -> bool {
     $var: uint32 got <- 0;
     $unsafe { got <- _txe_mutex_get(mutex, wait); }
     $ret got == THREADX_SUCCESS;
 }
-$fn: mvc_threadx_receive(ptr queue, ptr message, uint32 wait) -> bool {
+$fn: runtime_threadx_receive(ptr queue, ptr message, uint32 wait) -> bool {
     $var: uint32 got <- 0;
     $unsafe { got <- _txe_queue_receive(queue, message, wait); }
     $ret got == THREADX_SUCCESS;
@@ -85,7 +85,7 @@ $extern: "C" {
 }
 
 # inside an asynchronous task: waits for event flags without blocking the thread. get_option as above; false on an error of the kernel
-$async $fn: mvc_threadx_events(ptr group, uint32 flags, uint32 get_option, *uint32 actual) -> bool {
+$async $fn: runtime_threadx_events(ptr group, uint32 flags, uint32 get_option, *uint32 actual) -> bool {
     $loop {
         $var: uint32 got <- 0;
         $unsafe { got <- _txe_event_flags_get(group, flags, get_option, actual, THREADX_NO_WAIT); }
@@ -100,23 +100,23 @@ $async $fn: mvc_threadx_events(ptr group, uint32 flags, uint32 get_option, *uint
 # word of 32 bits, so the adapter exists for targets with 32 bit pointers only. The task variable must stay until the thread has ended.
 # Tracked locks and channels of mvc are not safe between threads of the kernel
 @cfg(any(target_arch = "arm", target_arch = "riscv32", target_arch = "xtensa", target_arch = "x86", target_arch = "mips", target_arch = "powerpc", target_arch = "sparc", target_arch = "hexagon", target_arch = "m68k"))
-$extern: "C" $fn: mvc_threadx_thread_entry(uint32 input) -> void {
+$extern: "C" $fn: runtime_threadx_thread_entry(uint32 input) -> void {
     $var: ptr task <- (input as usize) as ptr;
-    $while (!mvc_task_poll(task)) { $unsafe { _tx_thread_sleep(1); } }
+    $while (!runtime_task_poll(task)) { $unsafe { _tx_thread_sleep(1); } }
 }
 # stack and control block are the program's. Priority and preemption threshold are equal (no threshold)
 @cfg(any(target_arch = "arm", target_arch = "riscv32", target_arch = "xtensa", target_arch = "x86", target_arch = "mips", target_arch = "powerpc", target_arch = "sparc", target_arch = "hexagon", target_arch = "m68k"))
-$fn: mvc_threadx_task_start(ptr task, ptr name, uint32 priority, ptr stack, uint32 stack_bytes, ptr control, uint32 control_bytes) -> bool {
+$fn: runtime_threadx_task_start(ptr task, ptr name, uint32 priority, ptr stack, uint32 stack_bytes, ptr control, uint32 control_bytes) -> bool {
     $var: uint32 input <- (task as usize) as uint32;
     $var: uint32 got <- 0;
-    $unsafe { got <- _txe_thread_create(control, name, mvc_threadx_thread_entry, input, stack, stack_bytes, priority, priority, THREADX_NO_TIME_SLICE, THREADX_AUTO_START, control_bytes); }
+    $unsafe { got <- _txe_thread_create(control, name, runtime_threadx_thread_entry, input, stack, stack_bytes, priority, priority, THREADX_NO_TIME_SLICE, THREADX_AUTO_START, control_bytes); }
     $ret got == THREADX_SUCCESS;
 }
 # inside a thread of the kernel: runs the asynchronous task to its end, sleeping the given ticks between polls
-$fn: mvc_threadx_await(ptr task, uint32 ticks) -> bool {
-    $while (!mvc_task_poll(task)) { $unsafe { _tx_thread_sleep(ticks); } }
-    $ret mvc_task_present(task);
+$fn: runtime_threadx_await(ptr task, uint32 ticks) -> bool {
+    $while (!runtime_task_poll(task)) { $unsafe { _tx_thread_sleep(ticks); } }
+    $ret runtime_task_present(task);
 }
-$async $fn: mvc_threadx_receive_async(ptr queue, ptr message) -> void {
-    $while (!mvc_threadx_receive(queue, message, THREADX_NO_WAIT)) { $yield; }
+$async $fn: runtime_threadx_receive_async(ptr queue, ptr message) -> void {
+    $while (!runtime_threadx_receive(queue, message, THREADX_NO_WAIT)) { $yield; }
 }

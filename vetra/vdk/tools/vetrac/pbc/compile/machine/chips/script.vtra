@@ -30,17 +30,17 @@ $fn: chip_memory(ptr cx, ptr b, ptr name, int64 origin, int64 size) -> void {
 # the symbols of the stack and the test of its room; top is the first address above it, as the processor counts addresses
 $fn: chip_stack_symbols(ptr cx, ptr b, ptr bss_end, int64 top) -> void {
     $var: int64 margin <- chip_number(cx, "stack.margin");
-    buf_str(cx, b, "  __mvc_stack_limit = ALIGN(");
+    buf_str(cx, b, "  __runtime_stack_limit = ALIGN(");
     buf_str(cx, b, bss_end);
     chip_with(cx, b, " + ", margin, ", 16);");
-    chip_with(cx, b, "  __mvc_stack_top = ", top, ";");
-    buf_str(cx, b, "  ASSERT(__mvc_stack_limit + ");
+    chip_with(cx, b, "  __runtime_stack_top = ", top, ";");
+    buf_str(cx, b, "  ASSERT(__runtime_stack_limit + ");
     chip_hex(cx, b, chip_number(cx, "stack.least"));
-    chip_line(cx, b, " <= __mvc_stack_top, \"mvc: less room is left for the stack than the chip description asks for (stack.least)\")");
+    chip_line(cx, b, " <= __runtime_stack_top, \"pbc: less room is left for the stack than the chip description asks for (stack.least)\")");
 }
 $fn: chip_bss(ptr cx, ptr b) -> void {
     # .sbss, .srodata and .sdata are the small data sections that C compilers of several targets write
-    chip_line(cx, b, "  .bss (NOLOAD) : { . = ALIGN(8); __mvc_bss_start = .; *(.sbss .sbss.* .bss .bss.*) *(COMMON) . = ALIGN(8); __mvc_bss_end = .; } > data");
+    chip_line(cx, b, "  .bss (NOLOAD) : { . = ALIGN(8); __runtime_bss_start = .; *(.sbss .sbss.* .bss .bss.*) *(COMMON) . = ALIGN(8); __runtime_bss_end = .; } > data");
 }
 # the 32 bit chips. Order in the code memory: boot block of the chip (rp2040), vector table, boot block (rp2350), start up code, code.
 $fn: chip_script_wide(ptr cx, ptr b) -> void {
@@ -60,23 +60,23 @@ $fn: chip_script_wide(ptr cx, ptr b) -> void {
     }
     chip_line(cx, b, "}");
     chip_line(cx, b, "SECTIONS {");
-    $if (str_eq(boot, "rp2040")) { chip_line(cx, b, "  .boot : { KEEP(*(.mvc.boot)) } > code"); }
+    $if (str_eq(boot, "rp2040")) { chip_line(cx, b, "  .boot : { KEEP(*(.runtime.boot)) } > code"); }
     $if (apart) { chip_line(cx, b, "  .vectors : { KEEP(*(.vectors)) } > vectors"); }
     $else { chip_line(cx, b, "  .vectors : { KEEP(*(.vectors)) } > code"); }
-    $if (str_eq(boot, "rp2350")) { chip_line(cx, b, "  .boot : { KEEP(*(.mvc.boot)) } > code"); }
+    $if (str_eq(boot, "rp2350")) { chip_line(cx, b, "  .boot : { KEEP(*(.runtime.boot)) } > code"); }
     $if (chip_flash(cx)) { chip_flash_sections(cx, b); }
-    $else { chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.text .text.*) . = ALIGN(8); } > code"); }
+    $else { chip_line(cx, b, "  .text : { KEEP(*(.runtime.init)) *(.text .text.*) . = ALIGN(8); } > code"); }
     $if (loaded) {
         $if (!chip_flash_constants(cx)) { chip_line(cx, b, "  .rodata : { *(.rodata .rodata.* .srodata .srodata.*) } > data"); }
-        chip_line(cx, b, "  .data : { . = ALIGN(8); __mvc_data_start = .; *(.data .data.* .sdata .sdata.*) . = ALIGN(8); __mvc_data_end = .; } > data");
+        chip_line(cx, b, "  .data : { . = ALIGN(8); __runtime_data_start = .; *(.data .data.* .sdata .sdata.*) . = ALIGN(8); __runtime_data_end = .; } > data");
     } $else {
         chip_line(cx, b, "  .rodata : { *(.rodata .rodata.* .srodata .srodata.*) . = ALIGN(8); } > code");
-        chip_line(cx, b, "  .data : { . = ALIGN(8); __mvc_data_start = .; *(.data .data.* .sdata .sdata.*) . = ALIGN(8); __mvc_data_end = .; } > data AT> code");
+        chip_line(cx, b, "  .data : { . = ALIGN(8); __runtime_data_start = .; *(.data .data.* .sdata .sdata.*) . = ALIGN(8); __runtime_data_end = .; } > data AT> code");
     }
-    chip_line(cx, b, "  __mvc_data_load = LOADADDR(.data);");
+    chip_line(cx, b, "  __runtime_data_load = LOADADDR(.data);");
     chip_bss(cx, b);
-    chip_stack_symbols(cx, b, "__mvc_bss_end", chip_number(cx, "data.origin") + size);
-    $if (str_eq(boot, "rp2040")) { chip_line(cx, b, "  ASSERT(SIZEOF(.boot) == 256, \"mvc: the boot block of this chip is 256 bytes\")"); }
+    chip_stack_symbols(cx, b, "__runtime_bss_end", chip_number(cx, "data.origin") + size);
+    $if (str_eq(boot, "rp2040")) { chip_line(cx, b, "  ASSERT(SIZEOF(.boot) == 256, \"pbc: the boot block of this chip is 256 bytes\")"); }
     chip_line(cx, b, "}");
 }
 $fn: chip_script(ptr cx) -> ptr {
@@ -84,7 +84,7 @@ $fn: chip_script(ptr cx) -> ptr {
     buf_str(cx, b, "/* written by mvc from the description of the chip ");
     buf_str(cx, b, rdp(cx, X_CHIP_NAME));
     chip_line(cx, b, " */");
-    chip_line(cx, b, "ENTRY(mvc_reset)");
+    chip_line(cx, b, "ENTRY(runtime_reset)");
     chip_script_wide(cx, b);
     $ret b;
 }

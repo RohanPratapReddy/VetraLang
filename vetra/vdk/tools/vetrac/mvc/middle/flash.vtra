@@ -47,14 +47,14 @@ $fn: progmem_named(ptr names, ptr name) -> bool {
 # whether argument number k of the function is an address it reads from the program memory
 $fn: progmem_reader(ptr name, int64 k) -> bool {
     $if (name as int64 == 0) { $ret false; }
-    $if (str_eq(name, "mvc_flash_u8") || str_eq(name, "mvc_flash_u16") || str_eq(name, "mvc_flash_far_u8")) { $ret k == 0; }
-    $ret str_eq(name, "mvc_flash_copy") && k == 1;
+    $if (str_eq(name, "runtime_flash_u8") || str_eq(name, "runtime_flash_u16") || str_eq(name, "runtime_flash_far_u8")) { $ret k == 0; }
+    $ret str_eq(name, "runtime_flash_copy") && k == 1;
 }
 $fn: progmem_warn(ptr cx, ptr at, ptr name, ptr detail) -> void {
     diag_report(cx, at, "warning", name, detail);
 }
 $fn: progmem_use(ptr cx, ptr at, int64 level) -> void {
-    $if (level == 2) { fail(cx, at, "progmem_access", "this variable lies in the program memory: a plain read or write reaches the data memory at the same number. Read it with mvc_flash_u8, mvc_flash_u16 or mvc_flash_copy of $import: core/flash; the program memory is not written"); }
+    $if (level == 2) { fail(cx, at, "progmem_access", "this variable lies in the program memory: a plain read or write reaches the data memory at the same number. Read it with runtime_flash_u8, runtime_flash_u16 or runtime_flash_copy of $import: core/flash; the program memory is not written"); }
     $if (level == 1) { progmem_warn(cx, at, "progmem_pointer", "this access goes through a variable that received an address in the program memory: a plain access reaches the data memory instead (read with core/flash)"); }
 }
 $fn: progmem_leaves(ptr cx, ptr at, int64 level) -> void {
@@ -85,9 +85,9 @@ $fn: progmem_function(ptr cx, ptr f, ptr names, ptr far) -> void {
         $var: ptr at <- rdp(i, IR_AT);
         $var: int64 made <- 0;
         $var: int64 place <- 0;
-        # IR_SYMBOL with 1 in B is mvc_flash_address: a number of 24 bits, not a pointer
+        # IR_SYMBOL with 1 in B is runtime_flash_address: a number of 24 bits, not a pointer
         $if (op == IR_SYMBOL) {
-            $if (b != 1 && a != 0 && progmem_named(far, a as ptr)) { fail(cx, at, "progmem_far", "this variable lies in the far part of the program memory, which a pointer of 16 bits does not reach: take its address with mvc_flash_address and read it with $import: core/flashfar"); }
+            $if (b != 1 && a != 0 && progmem_named(far, a as ptr)) { fail(cx, at, "progmem_far", "this variable lies in the far part of the program memory, which a pointer of 16 bits does not reach: take its address with runtime_flash_address and read it with $import: core/flashfar"); }
             $if (b != 1 && a != 0 && progmem_named(names, a as ptr)) { made <- 2; }
         }
         $else $if (op == IR_LOCAL) { place <- a + 1; }

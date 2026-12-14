@@ -52,7 +52,7 @@ $fn: maxq_local_off(ptr rf, int64 a) -> int64 { $ret rd(rf, RF_MAXQ_TEMPS_END) +
 $fn: maxq_get_a(ptr cx, int64 t) -> void {
     maxq_addr_fp(cx, 12, 8 * t);
     out_line(cx, "    move a[13], #8");
-    maxq_call(cx, "mvc_maxq_load");
+    maxq_call(cx, "runtime_maxq_load");
 }
 $fn: maxq_get_b(ptr cx, int64 t) -> void {
     maxq_addr_fp(cx, 12, 8 * t);
@@ -61,7 +61,7 @@ $fn: maxq_get_b(ptr cx, int64 t) -> void {
 $fn: maxq_put_a(ptr cx, int64 t) -> void {
     maxq_addr_fp(cx, 12, 8 * t);
     out_line(cx, "    move a[13], #8");
-    maxq_call(cx, "mvc_maxq_store");
+    maxq_call(cx, "runtime_maxq_store");
 }
 $fn: maxq_put_u16(ptr cx, int64 d) -> void {
     out_line(cx, "    move a[1], #0\n    move a[2], #0\n    move a[3], #0");
@@ -85,8 +85,8 @@ $fn: maxq_by_width(int64 n, ptr one, ptr two, ptr four) -> ptr {
 $fn: maxq_store_result(ptr cx, int64 w, int64 d) -> void {
     $var: int64 n <- size_of_width(w);
     $if (n < 8) {
-        $if (signed_width(w)) { maxq_call(cx, maxq_by_width(n, "mvc_maxq_sx1", "mvc_maxq_sx2", "mvc_maxq_sx4")); }
-        $else { maxq_call(cx, maxq_by_width(n, "mvc_maxq_zx1", "mvc_maxq_zx2", "mvc_maxq_zx4")); }
+        $if (signed_width(w)) { maxq_call(cx, maxq_by_width(n, "runtime_maxq_sx1", "runtime_maxq_sx2", "runtime_maxq_sx4")); }
+        $else { maxq_call(cx, maxq_by_width(n, "runtime_maxq_zx1", "runtime_maxq_zx2", "runtime_maxq_zx4")); }
     }
     maxq_put_a(cx, d);
 }
@@ -123,8 +123,8 @@ $fn: maxq_check_z(ptr cx, bool want_zero, int64 kind) -> void {
 $fn: maxq_check_fits(ptr cx, int64 w) -> void {
     $var: int64 n <- size_of_width(w);
     $if (n >= 8) { $ret; }
-    $if (signed_width(w)) { maxq_call(cx, maxq_by_width(n, "mvc_maxq_fits_s1", "mvc_maxq_fits_s2", "mvc_maxq_fits_s4")); }
-    $else { maxq_call(cx, maxq_by_width(n, "mvc_maxq_fits_u1", "mvc_maxq_fits_u2", "mvc_maxq_fits_u4")); }
+    $if (signed_width(w)) { maxq_call(cx, maxq_by_width(n, "runtime_maxq_fits_s1", "runtime_maxq_fits_s2", "runtime_maxq_fits_s4")); }
+    $else { maxq_call(cx, maxq_by_width(n, "runtime_maxq_fits_u1", "runtime_maxq_fits_u2", "runtime_maxq_fits_u4")); }
     out_line(cx, "    move ap, #13\n    or #0");
     maxq_check_z(cx, true, TRAP_OVERFLOW);
 }
@@ -134,15 +134,15 @@ $fn: maxq_shift(ptr cx, int64 op, int64 w) -> void {
     $var: int64 bits <- 8 * size_of_width(w);
     $if ((w & W_CHECK_SHIFT) != 0) {
         maxq_load_u16(cx, 13, bits);
-        maxq_call(cx, "mvc_maxq_count");
+        maxq_call(cx, "runtime_maxq_count");
         out_line(cx, "    move ap, #8\n    or #0");
         maxq_check_z(cx, false, TRAP_SHIFT);
     } $else {
         out_line(cx, "    move a[13], a[4]");
     }
-    $if (op == B_SHL) { maxq_call(cx, "mvc_maxq_shl"); }
-    $else $if (signed_width(w)) { maxq_call(cx, "mvc_maxq_sar"); }
-    $else { maxq_call(cx, "mvc_maxq_shr"); }
+    $if (op == B_SHL) { maxq_call(cx, "runtime_maxq_shl"); }
+    $else $if (signed_width(w)) { maxq_call(cx, "runtime_maxq_sar"); }
+    $else { maxq_call(cx, "runtime_maxq_shr"); }
 }
 $fn: maxq_divide(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
     $var: bool s <- signed_width(w);
@@ -153,13 +153,13 @@ $fn: maxq_divide(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
     maxq_get_a(cx, a);
     maxq_get_b(cx, b);
     $if (s && size_of_width(w) == 8 && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) {
-        maxq_call(cx, "mvc_maxq_smallest");
+        maxq_call(cx, "runtime_maxq_smallest");
         out_line(cx, "    move ap, #8\n    or #0");
         maxq_check_z(cx, false, TRAP_OVERFLOW);
     }
-    $if (!s) { maxq_call(cx, "mvc_maxq_div"); }
-    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { maxq_call(cx, "mvc_maxq_div_floor"); }
-    $else { maxq_call(cx, "mvc_maxq_div_signed"); }
+    $if (!s) { maxq_call(cx, "runtime_maxq_div"); }
+    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { maxq_call(cx, "runtime_maxq_div_floor"); }
+    $else { maxq_call(cx, "runtime_maxq_div_signed"); }
     $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) {
         out_line(cx, "    move a[0], a[8]\n    move a[1], a[9]\n    move a[2], a[10]\n    move a[3], a[11]");
     }
@@ -170,10 +170,10 @@ $fn: maxq_call_pair(ptr cx, ptr helper, int64 a, int64 b) -> void {
     maxq_sp_add(cx, -16);
     maxq_get_a(cx, a);
     out_line(cx, "    move a[12], a[14]\n    move a[13], #8");
-    maxq_call(cx, "mvc_maxq_store");
+    maxq_call(cx, "runtime_maxq_store");
     maxq_get_a(cx, b);
     out_line(cx, "    move a[12], a[14]\n    move ap, #12\n    add #8\n    move a[13], #8");
-    maxq_call(cx, "mvc_maxq_store");
+    maxq_call(cx, "runtime_maxq_store");
     maxq_call(cx, helper);
     maxq_sp_add(cx, 16);
 }
@@ -191,12 +191,12 @@ $fn: maxq_binary(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
     $var: bool s <- signed_width(w);
     $var: bool arithmetic <- false;
     $if (op == B_ADD) {
-        maxq_call(cx, "mvc_maxq_add");
+        maxq_call(cx, "runtime_maxq_add");
         arithmetic <- true;
     } $else $if (op == B_SUB) {
-        maxq_call(cx, "mvc_maxq_sub");
+        maxq_call(cx, "runtime_maxq_sub");
         arithmetic <- true;
-    } $else $if (op == B_MUL) { maxq_call(cx, "mvc_maxq_mul"); }
+    } $else $if (op == B_MUL) { maxq_call(cx, "runtime_maxq_mul"); }
     $else $if (op == B_AND) { out_line(cx, "    move ap, #0\n    and a[4]\n    move ap, #1\n    and a[5]\n    move ap, #2\n    and a[6]\n    move ap, #3\n    and a[7]"); }
     $else $if (op == B_OR)  { out_line(cx, "    move ap, #0\n    or a[4]\n    move ap, #1\n    or a[5]\n    move ap, #2\n    or a[6]\n    move ap, #3\n    or a[7]"); }
     $else $if (op == B_XOR) { out_line(cx, "    move ap, #0\n    xor a[4]\n    move ap, #1\n    xor a[5]\n    move ap, #2\n    xor a[6]\n    move ap, #3\n    xor a[7]"); }
@@ -223,10 +223,10 @@ $fn: maxq_compare(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
         $var: bool s <- signed_width(w);
         $var: bool want_less <- c == C_LT || c == C_GT;
         $if (s) {
-            maxq_call(cx, "mvc_maxq_cmp_slt");
+            maxq_call(cx, "runtime_maxq_cmp_slt");
             $if (!want_less) { out_line(cx, "    move ap, #0\n    xor #1"); }
         } $else {
-            maxq_call(cx, "mvc_maxq_sub");
+            maxq_call(cx, "runtime_maxq_sub");
             out_line(cx, "    move a[0], a[13]");
             $if (!want_less) { out_line(cx, "    move ap, #0\n    xor #1"); }
         }
@@ -235,7 +235,7 @@ $fn: maxq_compare(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
 }
 $fn: maxq_negate(ptr cx, int64 d, int64 a, int64 w) -> void {
     maxq_get_a(cx, a);
-    maxq_call(cx, "mvc_maxq_neg");
+    maxq_call(cx, "runtime_maxq_neg");
     $if ((w & W_CHECK_OVERFLOW) != 0) {
         $if (size_of_width(w) == 8) {
             out_line(cx, "    move ap, #8\n    or #0");
@@ -252,7 +252,7 @@ $fn: maxq_constant(ptr cx, int64 d, int64 v) -> void {
     maxq_put_a(cx, d);
 }
 $fn: maxq_check_below(ptr cx, int64 kind) -> void {
-    maxq_call(cx, "mvc_maxq_sub");
+    maxq_call(cx, "runtime_maxq_sub");
     out_line(cx, "    move ap, #13\n    or #0");
     maxq_check_z(cx, false, kind);
 }
@@ -262,7 +262,7 @@ $fn: maxq_load(ptr cx, int64 d, int64 a, int64 w) -> void {
     $var: int64 n <- size_of_width(w);
     maxq_pointer(cx, a);
     maxq_load_u16(cx, 13, n);
-    maxq_call(cx, "mvc_maxq_load");
+    maxq_call(cx, "runtime_maxq_load");
     maxq_store_result(cx, w, d);
 }
 $fn: maxq_store(ptr cx, int64 a, int64 b, int64 w) -> void {
@@ -270,7 +270,7 @@ $fn: maxq_store(ptr cx, int64 a, int64 b, int64 w) -> void {
     maxq_get_a(cx, b);
     maxq_pointer(cx, a);
     maxq_load_u16(cx, 13, n);
-    maxq_call(cx, "mvc_maxq_store");
+    maxq_call(cx, "runtime_maxq_store");
 }
 $fn: maxq_bytes(ptr cx, bool copy, int64 a, int64 b, int64 count) -> void {
     $if (count <= 0) { $ret; }
@@ -280,8 +280,8 @@ $fn: maxq_bytes(ptr cx, bool copy, int64 a, int64 b, int64 count) -> void {
     }
     maxq_pointer(cx, a);
     maxq_load_u16(cx, 13, count);
-    $if (copy) { maxq_call(cx, "mvc_maxq_copy"); }
-    $else { maxq_call(cx, "mvc_maxq_clear"); }
+    $if (copy) { maxq_call(cx, "runtime_maxq_copy"); }
+    $else { maxq_call(cx, "runtime_maxq_clear"); }
 }
 
 # ---- calls & parameters -----------------------------------------------------------------------------------------------------------------
@@ -323,7 +323,7 @@ $fn: maxq_invoke(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> vo
             out_byte(cx, 10);
         }
         maxq_load_u16(cx, 13, n);
-        maxq_call(cx, "mvc_maxq_store");
+        maxq_call(cx, "runtime_maxq_store");
         at <- at + n;
         i <- i + 2;
     }
@@ -340,10 +340,10 @@ $fn: maxq_parameter(ptr cx, ptr rf, int64 local_off, int64 arg_off, int64 w) -> 
     $var: int64 n <- size_of_width(w);
     maxq_addr_fp(cx, 12, rd(rf, RF_MAXQ_FRAME) + 2 + arg_off);
     maxq_load_u16(cx, 13, n);
-    maxq_call(cx, "mvc_maxq_load");
+    maxq_call(cx, "runtime_maxq_load");
     maxq_addr_fp(cx, 12, maxq_local_off(rf, local_off));
     maxq_load_u16(cx, 13, n);
-    maxq_call(cx, "mvc_maxq_store");
+    maxq_call(cx, "runtime_maxq_store");
 }
 
 # ---- $asm & interrupt-masked atomics (IC.0 = IGE) ---------------------------------------------------------------------------------------
@@ -368,7 +368,7 @@ $fn: maxq_assembly(ptr cx, ptr record) -> void {
         $var: int64 n <- size_of_width(rd(record, AS_OUT_WIDTH));
         maxq_pointer(cx, rd(record, AS_OUT));
         maxq_load_u16(cx, 13, n);
-        maxq_call(cx, "mvc_maxq_store");
+        maxq_call(cx, "runtime_maxq_store");
     }
 }
 $fn: maxq_atomic_load(ptr cx, int64 d, int64 a, int64 w) -> void {
@@ -388,14 +388,14 @@ $fn: maxq_exchange_if(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> vo
     maxq_hold(cx);
     out_line(cx, "    push a[12]");
     maxq_load_u16(cx, 13, n);
-    maxq_call(cx, "mvc_maxq_load");
+    maxq_call(cx, "runtime_maxq_load");
     maxq_get_b(cx, b);
     out_line(cx, "    move a[8], a[0]\n    move a[9], a[1]\n    move a[10], a[2]\n    move a[11], a[3]\n    move ap, #0\n    xor a[4]\n    move ap, #1\n    xor a[5]\n    move ap, #2\n    xor a[6]\n    move ap, #3\n    xor a[7]\n    move ap, #0\n    or a[1]\n    or a[2]\n    or a[3]");
     out_with(cx, "    jump nz, .Lok", end, "");
     maxq_get_a(cx, c);
     out_line(cx, "    pop a[12]\n    push a[12]");
     maxq_load_u16(cx, 13, n);
-    maxq_call(cx, "mvc_maxq_store");
+    maxq_call(cx, "runtime_maxq_store");
     maxq_ok(cx, end);
     out_line(cx, "    pop a[12]");
     maxq_release(cx);
@@ -409,12 +409,12 @@ $fn: maxq_fetch_add(ptr cx, int64 d, int64 a, int64 b, int64 w) -> void {
     maxq_hold(cx);
     out_line(cx, "    push a[12]");
     maxq_load_u16(cx, 13, n);
-    maxq_call(cx, "mvc_maxq_load");
+    maxq_call(cx, "runtime_maxq_load");
     out_line(cx, "    push a[0]\n    push a[1]\n    push a[2]\n    push a[3]");
-    maxq_call(cx, "mvc_maxq_add");
+    maxq_call(cx, "runtime_maxq_add");
     out_line(cx, "    pop a[11]\n    pop a[10]\n    pop a[9]\n    pop a[8]\n    pop a[12]");
     maxq_load_u16(cx, 13, n);
-    maxq_call(cx, "mvc_maxq_store");
+    maxq_call(cx, "runtime_maxq_store");
     maxq_release(cx);
     out_line(cx, "    move a[0], a[8]\n    move a[1], a[9]\n    move a[2], a[10]\n    move a[3], a[11]");
     maxq_store_result(cx, w, d);
@@ -497,5 +497,5 @@ $fn: maxq_instruction(ptr cx, ptr rf, ptr i) -> void {
         maxq_check_below(cx, TRAP_BOUNDS);
     } $else $if (op == IR_ASSEMBLY) { maxq_assembly(cx, a as ptr); }
     $else $if (op == IR_TRAP) { maxq_trap(cx, c); }
-    $else { die("mvc: an instruction the MAXQ back end does not have"); }
+    $else { die("pbc: an instruction the MAXQ back end does not have"); }
 }

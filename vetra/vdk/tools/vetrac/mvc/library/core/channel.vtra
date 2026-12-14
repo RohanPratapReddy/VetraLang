@@ -10,18 +10,18 @@ $lang: 6;
 $struct: MvcTyped { uint32 first; uint32 held; uint32 closed; uint32 spare; }
 
 # the address of the place of the value number index
-$fn: mvc_chan_place(ptr channel, usize index, usize size) -> ptr { $ret ((channel as usize) + 16 + index * size) as ptr; }
+$fn: runtime_chan_place(ptr channel, usize index, usize size) -> ptr { $ret ((channel as usize) + 16 + index * size) as ptr; }
 # takes a place for a value and answers it; null when the channel is closed or full
-$fn: mvc_chan_put(ptr channel, usize room, usize size) -> ptr {
+$fn: runtime_chan_put(ptr channel, usize room, usize size) -> ptr {
     $var: *MvcTyped c <- channel as *MvcTyped;
     $if (c.closed != 0 || (c.held as usize) >= room) { $ret 0 as ptr; }
     $var: usize index <- (c.first as usize) + (c.held as usize);
     $if (index >= room) { index <- index - room; }
     c.held <- c.held + 1;
-    $ret mvc_chan_place(channel, index, size);
+    $ret runtime_chan_place(channel, index, size);
 }
 # gives up the oldest value and answers where it lies, to be read before anything else is put; null when there is none
-$fn: mvc_chan_take(ptr channel, usize room, usize size) -> ptr {
+$fn: runtime_chan_take(ptr channel, usize room, usize size) -> ptr {
     $var: *MvcTyped c <- channel as *MvcTyped;
     $if (c.held == 0) { $ret 0 as ptr; }
     $var: usize index <- c.first as usize;
@@ -29,72 +29,72 @@ $fn: mvc_chan_take(ptr channel, usize room, usize size) -> ptr {
     $if (next >= room) { next <- 0; }
     c.first <- next as uint32;
     c.held <- c.held - 1;
-    $ret mvc_chan_place(channel, index, size);
+    $ret runtime_chan_place(channel, index, size);
 }
-$fn: mvc_chan_close(ptr channel) -> void {
+$fn: runtime_chan_close(ptr channel) -> void {
     $var: *MvcTyped c <- channel as *MvcTyped;
     c.closed <- 1;
 }
-$fn: mvc_chan_is_closed(ptr channel) -> bool {
+$fn: runtime_chan_is_closed(ptr channel) -> bool {
     $var: *MvcTyped c <- channel as *MvcTyped;
     $ret c.closed != 0;
 }
-$fn: mvc_chan_len(ptr channel) -> usize {
+$fn: runtime_chan_len(ptr channel) -> usize {
     $var: *MvcTyped c <- channel as *MvcTyped;
     $ret c.held as usize;
 }
 # a receiving arm of $select is ready: a value waits, or the channel is closed
-$fn: mvc_chan_can_take(ptr channel) -> bool {
+$fn: runtime_chan_can_take(ptr channel) -> bool {
     $var: *MvcTyped c <- channel as *MvcTyped;
     $ret c.held != 0 || c.closed != 0;
 }
 # a sending arm of $select is ready: there is room, or the channel is closed
-$fn: mvc_chan_can_put(ptr channel, usize room) -> bool {
+$fn: runtime_chan_can_put(ptr channel, usize room) -> bool {
     $var: *MvcTyped c <- channel as *MvcTyped;
     $ret c.closed != 0 || (c.held as usize) < room;
 }
 
 # ---- without room -----------------------------------------------------------------------------------------------------------------------
 # the place, taken by a sender that will wait; null while another value lies there or the channel is closed
-$fn: mvc_chan_meet_put(ptr channel, usize room, usize size) -> ptr {
+$fn: runtime_chan_meet_put(ptr channel, usize room, usize size) -> ptr {
     $var: *MvcTyped c <- channel as *MvcTyped;
     $if (c.closed != 0 || c.held != 0) { $ret 0 as ptr; }
     c.held <- 1;
-    $ret mvc_chan_place(channel, 0, size);
+    $ret runtime_chan_place(channel, 0, size);
 }
 # the place, for a sender that does not wait: only when a receiver does
-$fn: mvc_chan_meet_try(ptr channel, usize room, usize size) -> ptr {
+$fn: runtime_chan_meet_try(ptr channel, usize room, usize size) -> ptr {
     $var: *MvcTyped c <- channel as *MvcTyped;
     $if (c.spare == 0) { $ret 0 as ptr; }
-    $ret mvc_chan_meet_put(channel, room, size);
+    $ret runtime_chan_meet_put(channel, room, size);
 }
-$fn: mvc_chan_meet_take(ptr channel, usize room, usize size) -> ptr {
+$fn: runtime_chan_meet_take(ptr channel, usize room, usize size) -> ptr {
     $var: *MvcTyped c <- channel as *MvcTyped;
     $if (c.held == 0) { $ret 0 as ptr; }
     c.held <- 0;
     c.first <- c.first +% 1;
-    $ret mvc_chan_place(channel, 0, size);
+    $ret runtime_chan_place(channel, 0, size);
 }
 # a sending arm: "own" is the number of receivers the asking $select itself has announced on this channel. A $select never hands a value to
 # itself, so only a receiver beyond those makes the arm ready
-$fn: mvc_chan_meet_can_put(ptr channel, usize own) -> bool {
+$fn: runtime_chan_meet_can_put(ptr channel, usize own) -> bool {
     $var: *MvcTyped c <- channel as *MvcTyped;
     $ret c.closed != 0 || (c.held == 0 && (c.spare as usize) > own);
 }
 # the count of values taken, as it is before the sender puts its value; the value is gone when the count has moved on
-$fn: mvc_chan_ticket(ptr channel) -> usize {
+$fn: runtime_chan_ticket(ptr channel) -> usize {
     $var: *MvcTyped c <- channel as *MvcTyped;
     $ret c.first as usize;
 }
-$fn: mvc_chan_taken(ptr channel, usize ticket) -> bool {
+$fn: runtime_chan_taken(ptr channel, usize ticket) -> bool {
     $var: *MvcTyped c <- channel as *MvcTyped;
     $ret (c.first as usize) != ticket || c.closed != 0;
 }
-$fn: mvc_chan_wait_begin(ptr channel) -> void {
+$fn: runtime_chan_wait_begin(ptr channel) -> void {
     $var: *MvcTyped c <- channel as *MvcTyped;
     c.spare <- c.spare + 1;
 }
-$fn: mvc_chan_wait_end(ptr channel) -> void {
+$fn: runtime_chan_wait_end(ptr channel) -> void {
     $var: *MvcTyped c <- channel as *MvcTyped;
     c.spare <- c.spare - 1;
 }
@@ -102,14 +102,14 @@ $fn: mvc_chan_wait_end(ptr channel) -> void {
 # ---- choosing -----------------------------------------------------------------------------------------------------------------------------
 # among the arms of a $select that are ready one is taken at random, so that an arm that is always ready does not keep the others waiting.
 # The numbers are a xorshift sequence from a fixed start: they spread the choice and are no secret
-$var: uint32 mvc_chan_seed;
-$fn: mvc_chan_pick(*usize seen) -> bool {
-    $var: uint32 x <- mvc_chan_seed;
+$var: uint32 runtime_chan_seed;
+$fn: runtime_chan_pick(*usize seen) -> bool {
+    $var: uint32 x <- runtime_chan_seed;
     $if (x == 0) { x <- 0x9E3779B9; }
     x <- x ^ (x <&s 13);
     x <- x ^ (x >&s 17);
     x <- x ^ (x <&s 5);
-    mvc_chan_seed <- x;
+    runtime_chan_seed <- x;
     seen[0] <- seen[0] + 1;
     $ret (x as usize) % seen[0] == 0;
 }

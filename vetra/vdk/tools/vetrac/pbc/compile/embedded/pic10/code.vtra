@@ -193,9 +193,9 @@ $fn: p10_shift(ptr cx, int64 op, int64 w) -> void {
         out_with(cx, "    andlw ", bits - 1, "");
         out_line(cx, "    movwf 0x1e");
     }
-    $if (op == B_SHL) { p10_call(cx, "mvc_p10_shl"); }
-    $else $if (arithmetic) { p10_call(cx, "mvc_p10_sar"); }
-    $else { p10_call(cx, "mvc_p10_shr"); }
+    $if (op == B_SHL) { p10_call(cx, "runtime_p10_shl"); }
+    $else $if (arithmetic) { p10_call(cx, "runtime_p10_sar"); }
+    $else { p10_call(cx, "runtime_p10_shr"); }
 }
 $fn: p10_divide(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
     $var: bool s <- signed_width(w);
@@ -215,11 +215,11 @@ $fn: p10_divide(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) ->
         p10_trap(cx, TRAP_OVERFLOW);
         p10_ok(cx, fine);
     }
-    $if (!s) { p10_call(cx, "mvc_p10_div"); }
-    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { p10_call(cx, "mvc_p10_fdiv"); }
-    $else { p10_call(cx, "mvc_p10_sdiv"); }
+    $if (!s) { p10_call(cx, "runtime_p10_div"); }
+    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { p10_call(cx, "runtime_p10_fdiv"); }
+    $else { p10_call(cx, "runtime_p10_sdiv"); }
     $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) {
-        out_line(cx, "    movf __mvc_p10_r+0,0\n    movwf 0x1a\n    movf __mvc_p10_r+1,0\n    movwf 0x1b");
+        out_line(cx, "    movf __runtime_p10_r+0,0\n    movwf 0x1a\n    movf __runtime_p10_r+1,0\n    movwf 0x1b");
     }
     $if ((w & W_CHECK_OVERFLOW) != 0) { p10_check_fits(cx, w); }
     p10_store_result(cx, rf, w, d);
@@ -233,7 +233,7 @@ $fn: p10_binary(ptr cx, ptr rf, ptr at, int64 d, int64 a, int64 b, int64 op, int
     $var: bool arithmetic <- false;
     $if (op == B_ADD) { p10_emit_add(cx, check && size_of_width(w) == 2); arithmetic <- true; }
     $else $if (op == B_SUB) { p10_emit_sub(cx, check && size_of_width(w) == 2); arithmetic <- true; }
-    $else $if (op == B_MUL) { p10_call(cx, "mvc_p10_mul"); }
+    $else $if (op == B_MUL) { p10_call(cx, "runtime_p10_mul"); }
     $else $if (op == B_AND) { out_line(cx, "    movf 0x1c,0\n    andwf 0x1a,1\n    movf 0x1d,0\n    andwf 0x1b,1"); }
     $else $if (op == B_OR) { out_line(cx, "    movf 0x1c,0\n    iorwf 0x1a,1\n    movf 0x1d,0\n    iorwf 0x1b,1"); }
     $else $if (op == B_XOR) { out_line(cx, "    movf 0x1c,0\n    xorwf 0x1a,1\n    movf 0x1d,0\n    xorwf 0x1b,1"); }
@@ -553,5 +553,5 @@ $fn: p10_instruction(ptr cx, ptr rf, ptr i) -> void {
         p10_check_bit(cx, 0x03, 0, true, TRAP_BOUNDS);
     } $else $if (op == IR_ASSEMBLY) { p10_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { p10_trap(cx, c); }
-    $else { die("mvc: an instruction the PIC10 back end does not have"); }
+    $else { die("pbc: an instruction the PIC10 back end does not have"); }
 }

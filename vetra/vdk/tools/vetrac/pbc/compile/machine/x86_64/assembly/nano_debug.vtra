@@ -57,9 +57,9 @@ $fn: nano_before(ptr cx, ptr xf, ptr code, int64 off) -> void {
     $if (rd(cx, X_NANO_INDEX) >= 0) {
         $if (rd(cx, X_NANO_ENTERED) == 0 && op != IR_PARAMETER) {
             wr(cx, X_NANO_ENTERED, 1);
-            nano_function_hook(cx, "    call mvc_nano_enter");
+            nano_function_hook(cx, "    call runtime_nano_enter");
         }
-        $if (op == IR_RETURN) { nano_function_hook(cx, "    call mvc_nano_leave"); }
+        $if (op == IR_RETURN) { nano_function_hook(cx, "    call runtime_nano_leave"); }
     }
     $if (rd(cx, X_NANO_OPERATIONS) == 0 || op != IR_ARGUMENT || list_len(rdp(xf, XF_ARGUMENTS)) != 0) { $ret; }
     # the first of a run of arguments: when it leads to a system call, say so before, since the call may not return
@@ -70,7 +70,7 @@ $fn: nano_before(ptr cx, ptr xf, ptr code, int64 off) -> void {
     x_get(cx, xf, rd(i, IR_A), "%rsi");
     $if (off + IR_BYTES < at) { x_get(cx, xf, rd(buf_data(code) + off + IR_BYTES, IR_A), "%rdx"); }
     $else { out_line(cx, "    xorl %edx, %edx"); }
-    out_line(cx, "    call mvc_nano_system");
+    out_line(cx, "    call runtime_nano_system");
 }
 $fn: nano_operation(int64 op, int64 w) -> ptr {
     $if (op == IR_ATOMIC_LOAD) { $ret " atomic load"; }
@@ -90,13 +90,13 @@ $fn: nano_after(ptr cx, ptr xf, ptr i) -> void {
         # the site was numbered before the arguments of this call
         x_constant(cx, list_len(rdp(cx, X_NANO_SYSTEMS)) - 1, "%rdi");
         x_get(cx, xf, rd(i, IR_D), "%rsi");
-        out_line(cx, "    call mvc_nano_result");
+        out_line(cx, "    call runtime_nano_result");
         $ret;
     }
     $var: ptr word <- nano_operation(op, rd(i, IR_W));
     $if (word as int64 == 0) { $ret; }
     x_constant(cx, nano_site(cx, X_NANO_SHARED, rdp(i, IR_AT), word), "%rdi");
-    out_line(cx, "    call mvc_nano_shared");
+    out_line(cx, "    call runtime_nano_shared");
 }
 # the entry of the program: the runtime of nano-debug is told where its tables are
 $fn: nano_entry(ptr cx) -> void {
@@ -107,7 +107,7 @@ $fn: nano_entry(ptr cx) -> void {
     x_constant(cx, list_len(rdp(cx, X_NANO_SYSTEMS)), "%rcx");
     out_line(cx, "    leaq .Lnh_table(%rip), %r8");
     x_constant(cx, list_len(rdp(cx, X_NANO_SHARED)), "%r9");
-    out_line(cx, "    call mvc_nano_start");
+    out_line(cx, "    call runtime_nano_start");
 }
 $fn: nano_tables(ptr cx) -> void {
     $if (!nano_on(cx)) { $ret; }

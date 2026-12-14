@@ -3,7 +3,7 @@ $lang: 6;
 # mvc, MSP430: functions, interrupt handlers, the assembly text, the multiplication routine, and the run time of a development build: the
 # stack limit tested at every function entry, a stub for every trap and the routines that report to the program. The program that links
 # these objects supplies the start up code, the interrupt vectors, the linker script and, in a development build, the symbols
-# __mvc_stack_limit and __mvc_stack_top. A function saves r4 to r10, 14 bytes, before it tests the stack: the limit must leave room for
+# __runtime_stack_limit and __runtime_stack_top. A function saves r4 to r10, 14 bytes, before it tests the stack: the limit must leave room for
 # them below it, and an interrupt handler for 10 bytes more.
 
 # the largest frame, so that every place in it is a positive or negative 16 bit displacement
@@ -29,8 +29,8 @@ $fn: msp_prologue(ptr cx, ptr rf) -> void {
     msp_immediate(cx, "sub", total, 5);
     # the carry is cleared by a borrow: the new stack pointer would lie below address zero
     $if (total != 0) { msp_to(cx, "jnc", below); }
-    $if (thread_limit_on(cx)) { out_line(cx, "    cmp &mvc_stack_limit, r5"); }
-    $else { out_line(cx, "    cmp #__mvc_stack_limit, r5"); }
+    $if (thread_limit_on(cx)) { out_line(cx, "    cmp &runtime_stack_limit, r5"); }
+    $else { out_line(cx, "    cmp #__runtime_stack_limit, r5"); }
     msp_to(cx, "jhs", label);
     msp_ok(cx, below);
     msp_far(cx, "    br #.Lbs", site);
@@ -60,8 +60,8 @@ $fn: msp_stubs(ptr cx) -> void {
         msp_mask(cx);
         # the frame did not fit: report from the top of the stack
         $if (rd(s, BS_KIND) == BARE_STACK) {
-            $if (thread_limit_on(cx)) { out_line(cx, "    mov #__mvc_stack_limit, &mvc_stack_limit"); }
-            out_line(cx, "    mov #__mvc_stack_top, r1");
+            $if (thread_limit_on(cx)) { out_line(cx, "    mov #__runtime_stack_limit, &runtime_stack_limit"); }
+            out_line(cx, "    mov #__runtime_stack_top, r1");
         }
         out_line(cx, "    sub #2, r1");
         out_with(cx, "    mov #", (rd(s, BS_LINE) >&s 16) & 65535, ", 0(r1)");
@@ -69,7 +69,7 @@ $fn: msp_stubs(ptr cx) -> void {
         $if (rd(s, BS_FILE) < 0) { msp_immediate(cx, "mov", 0, 14); }
         $else { out_with(cx, "    mov #.Lbf", rd(s, BS_FILE), ", r14"); }
         msp_immediate(cx, "mov", rd(s, BS_LINE), 15);
-        out_line(cx, "    br #mvc_bare_report");
+        out_line(cx, "    br #runtime_bare_report");
         i <- i + 1;
     }
     list_cut(pending, 0);
@@ -124,7 +124,7 @@ $fn: msp_function(ptr cx, ptr f, int64 index) -> void {
 # r15:r12 <- the low 64 bits of r15:r12 times r11:r8, by shifting and adding. The product grows in r7:r4; r4 is kept on the stack, below
 # the count of the rounds. r5 to r11 are changed.
 $fn: msp_multiply_routine(ptr cx) -> void {
-    bare_routine(cx, "mvc_msp430_multiply");
+    bare_routine(cx, "runtime_msp430_multiply");
     out_line(cx, "    push r4");
     out_line(cx, "    push #64");
     msp_load_constant(cx, 4, 0, 4);
@@ -144,27 +144,27 @@ $fn: msp_multiply_routine(ptr cx) -> void {
     out_line(cx, "    add #2, r1");
     out_line(cx, "    pop r4");
     out_line(cx, "    ret");
-    bare_routine_end(cx, "mvc_msp430_multiply");
+    bare_routine_end(cx, "runtime_msp430_multiply");
 }
-# the weak routines of a development build: the report to mvc_trap_report(kind, file, line), once, then a loop with interrupts masked. The
+# the weak routines of a development build: the report to runtime_trap_report(kind, file, line), once, then a loop with interrupts masked. The
 # MSP430 resets on its faults and enters no handler for them.
 $fn: msp_runtime(ptr cx) -> void {
     $if (!bare_on(cx)) { $ret; }
-    bare_routine(cx, "mvc_bare_report");
+    bare_routine(cx, "runtime_bare_report");
     msp_mask(cx);
-    out_line(cx, "    cmp.b #0, &mvc_bare_reporting");
+    out_line(cx, "    cmp.b #0, &runtime_bare_reporting");
     out_line(cx, "    jne 1f");
-    out_line(cx, "    mov.b #1, &mvc_bare_reporting");
-    out_line(cx, "    call #mvc_trap_report");
+    out_line(cx, "    mov.b #1, &runtime_bare_reporting");
+    out_line(cx, "    call #runtime_trap_report");
     out_line(cx, "1:");
     msp_mask(cx);
     out_line(cx, "2:");
     out_line(cx, "    jmp 2b");
-    bare_routine_end(cx, "mvc_bare_report");
-    $if (find_function(cx, "mvc_trap_report") as int64 == 0) {
-        bare_routine(cx, "mvc_trap_report");
+    bare_routine_end(cx, "runtime_bare_report");
+    $if (find_function(cx, "runtime_trap_report") as int64 == 0) {
+        bare_routine(cx, "runtime_trap_report");
         out_line(cx, "    ret");
-        bare_routine_end(cx, "mvc_trap_report");
+        bare_routine_end(cx, "runtime_trap_report");
     }
     bare_flag(cx);
 }

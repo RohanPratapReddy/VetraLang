@@ -51,21 +51,21 @@ $extern: "C" {
 
 # ---- asynchronous tasks in threads of the kernel -------------------------------------------------------------------------------------
 # a thread drives one asynchronous task, sleeping one tick each time it suspends, and ends by returning
-$extern: "C" $fn: mvc_zephyr_thread_entry(ptr task, ptr second, ptr third) -> void {
-    $while (!mvc_task_poll(task)) { $unsafe { z_impl_k_sleep(1); } }
+$extern: "C" $fn: runtime_zephyr_thread_entry(ptr task, ptr second, ptr third) -> void {
+    $while (!runtime_task_poll(task)) { $unsafe { z_impl_k_sleep(1); } }
 }
-$fn: mvc_zephyr_task_start(ptr task, int32 priority, ptr stack, usize stack_bytes, ptr thread) -> ptr {
+$fn: runtime_zephyr_task_start(ptr task, int32 priority, ptr stack, usize stack_bytes, ptr thread) -> ptr {
     $var: ptr made <- 0 as ptr;
-    $unsafe { made <- z_impl_k_thread_create(thread, stack, stack_bytes, mvc_zephyr_thread_entry, task, 0 as ptr, 0 as ptr, priority, 0, ZEPHYR_NO_WAIT); }
+    $unsafe { made <- z_impl_k_thread_create(thread, stack, stack_bytes, runtime_zephyr_thread_entry, task, 0 as ptr, 0 as ptr, priority, 0, ZEPHYR_NO_WAIT); }
     $ret made;
 }
 # inside a thread: runs the asynchronous task to its end, sleeping the given ticks between polls
-$fn: mvc_zephyr_await(ptr task, int64 ticks) -> bool {
-    $while (!mvc_task_poll(task)) { $unsafe { z_impl_k_sleep(ticks); } }
-    $ret mvc_task_present(task);
+$fn: runtime_zephyr_await(ptr task, int64 ticks) -> bool {
+    $while (!runtime_task_poll(task)) { $unsafe { z_impl_k_sleep(ticks); } }
+    $ret runtime_task_present(task);
 }
 # inside an asynchronous task: takes a semaphore without blocking the thread; at most polls attempts
-$async $fn: mvc_zephyr_take(ptr semaphore, uint32 polls) -> bool {
+$async $fn: runtime_zephyr_take(ptr semaphore, uint32 polls) -> bool {
     $var: uint32 k <- 0;
     $while (k < polls) {
         $var: int32 got <- 0;

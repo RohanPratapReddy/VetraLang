@@ -1,7 +1,7 @@
 # [$sync]: [$all]
 $lang: 6;
 # mvc, back ends: what a user program for a system other than Linux gets from the compiler. Two ways out that the trap blocks and the
-# development runtime use, whatever the system: mvc_system_write(text, length) to the error output and mvc_system_end(status); the line table
+# development runtime use, whatever the system: runtime_system_write(text, length) to the error output and runtime_system_end(status); the line table
 # of a development program; for the systems whose entry mvc writes, that entry; and for those that want one, the note that names the system.
 #
 # FreeBSD and NetBSD: write is call 4 and exit call 1; the carry flag marks an error (RISC-V: a register t0 that is not zero) and the number
@@ -138,23 +138,23 @@ $fn: system_lines_body(ptr cx, bool count) -> void {
 $fn: system_glue(ptr cx) -> void {
     $if (!system_glue_wanted(cx)) { $ret; }
     $var: int64 target <- rd(cx, X_TARGET);
-    system_symbol(cx, "mvc_system_write");
+    system_symbol(cx, "runtime_system_write");
     $if (target == TARGET_X86_64) { x_system_write_body(cx); }
     $else $if (target == TARGET_ARM64) { arm_system_write_body(cx); }
     $else { rv_system_write_body(cx); }
-    system_symbol_end(cx, "mvc_system_write");
-    system_symbol(cx, "mvc_system_end");
+    system_symbol_end(cx, "runtime_system_write");
+    system_symbol(cx, "runtime_system_end");
     $if (target == TARGET_X86_64) { x_system_end_body(cx); }
     $else $if (target == TARGET_ARM64) { arm_system_end_body(cx); }
     $else { rv_system_end_body(cx); }
-    system_symbol_end(cx, "mvc_system_end");
+    system_symbol_end(cx, "runtime_system_end");
     $if (rd(cx, X_RUNTIME) == 0) { $ret; }
-    system_symbol(cx, "mvc_system_lines");
+    system_symbol(cx, "runtime_system_lines");
     system_lines_body(cx, false);
-    system_symbol_end(cx, "mvc_system_lines");
-    system_symbol(cx, "mvc_system_line_count");
+    system_symbol_end(cx, "runtime_system_lines");
+    system_symbol(cx, "runtime_system_line_count");
     system_lines_body(cx, true);
-    system_symbol_end(cx, "mvc_system_line_count");
+    system_symbol_end(cx, "runtime_system_line_count");
     system_fault_constructor(cx);
 }
 # where the start files of the system call main, the fault reports are installed by a constructor of the program that holds main
@@ -164,7 +164,7 @@ $fn: system_fault_constructor(ptr cx) -> void {
     $if (system_apple(cx)) { out_line(cx, "    .section __DATA,__mod_init_func,mod_init_funcs"); }
     $else { out_line(cx, "    .section .init_array,\"aw\""); }
     out_line(cx, "    .p2align 3");
-    system_branch(cx, "    .quad ", "mvc_development_system_start");
+    system_branch(cx, "    .quad ", "runtime_development_system_start");
     out_line(cx, "    .text");
 }
 # whether the development runtime of this system reports hardware faults (library/development/runtime): FreeBSD, macOS, OpenBSD and NetBSD
@@ -180,7 +180,7 @@ $fn: x_system_entry(ptr cx, bool returns_nothing) -> void {
     $if (system_windows(cx)) {
         out_line(cx, "    andq $-16, %rsp");
         out_line(cx, "    subq $32, %rsp");
-        $if (rd(cx, X_RUNTIME) != 0) { system_branch(cx, "    call ", "mvc_development_windows_start"); }
+        $if (rd(cx, X_RUNTIME) != 0) { system_branch(cx, "    call ", "runtime_development_windows_start"); }
         out_line(cx, "    call main");
         $if (returns_nothing) { out_line(cx, "    xorl %ecx, %ecx"); }
         $else { out_line(cx, "    movq %rax, %rcx"); }
@@ -193,7 +193,7 @@ $fn: x_system_entry(ptr cx, bool returns_nothing) -> void {
     out_line(cx, "    andq $-16, %rsp");
     $if (system_fault_reports(cx)) {
         out_line(cx, "    movq %rax, %rbx");
-        system_branch(cx, "    call ", "mvc_development_system_start");
+        system_branch(cx, "    call ", "runtime_development_system_start");
         out_line(cx, "    movq %rbx, %rax");
     }
     out_line(cx, "    movq (%rax), %rdi");
@@ -204,7 +204,7 @@ $fn: x_system_entry(ptr cx, bool returns_nothing) -> void {
     $if (rd(cx, X_EXERCISED) != 0) {
         out_line(cx, "    leaq .Lcv_table(%rip), %rdi");
         x_constant(cx, list_len(rdp(cx, X_EXERCISED_LIST)), "%rsi");
-        out_line(cx, "    call mvc_development_record");
+        out_line(cx, "    call runtime_development_record");
     }
     out_line(cx, "    movq %r12, %rdi");
     out_line(cx, "    movl $1, %eax");
@@ -213,7 +213,7 @@ $fn: x_system_entry(ptr cx, bool returns_nothing) -> void {
 }
 $fn: arm_system_entry(ptr cx, bool returns_nothing) -> void {
     $if (system_windows(cx)) {
-        $if (rd(cx, X_RUNTIME) != 0) { system_branch(cx, "    bl ", "mvc_development_windows_start"); }
+        $if (rd(cx, X_RUNTIME) != 0) { system_branch(cx, "    bl ", "runtime_development_windows_start"); }
         out_line(cx, "    bl \"main\"");
         $if (returns_nothing) { out_line(cx, "    mov x0, #0"); }
         system_branch(cx, "    bl ", "ExitProcess");
@@ -227,7 +227,7 @@ $fn: arm_system_entry(ptr cx, bool returns_nothing) -> void {
     out_line(cx, "    mov sp, x10");
     $if (system_fault_reports(cx)) {
         out_line(cx, "    mov x20, x9");
-        system_branch(cx, "    bl ", "mvc_development_system_start");
+        system_branch(cx, "    bl ", "runtime_development_system_start");
         out_line(cx, "    mov x9, x20");
     }
     out_line(cx, "    ldr x0, [x9]");
@@ -238,7 +238,7 @@ $fn: arm_system_entry(ptr cx, bool returns_nothing) -> void {
     $if (rd(cx, X_EXERCISED) != 0) {
         out_page(cx, "x0", "", ".Lcv_table", 0 - 1);
         arm_constant(cx, "x1", list_len(rdp(cx, X_EXERCISED_LIST)));
-        out_line(cx, "    bl \"mvc_development_record\"");
+        out_line(cx, "    bl \"runtime_development_record\"");
     }
     out_line(cx, "    mov x0, x19");
     out_line(cx, "    mov x8, #1");
@@ -251,7 +251,7 @@ $fn: rv_system_entry(ptr cx, bool returns_nothing) -> void {
     out_line(cx, "    andi sp, sp, -16");
     $if (system_fault_reports(cx)) {
         out_line(cx, "    mv s2, t1");
-        out_line(cx, "    call mvc_development_system_start");
+        out_line(cx, "    call runtime_development_system_start");
         out_line(cx, "    mv t1, s2");
     }
     out_line(cx, "    ld a0, 0(t1)");
@@ -262,7 +262,7 @@ $fn: rv_system_entry(ptr cx, bool returns_nothing) -> void {
     $if (rd(cx, X_EXERCISED) != 0) {
         out_line(cx, "    la a0, .Lcv_table");
         rv_constant(cx, "a1", list_len(rdp(cx, X_EXERCISED_LIST)));
-        out_line(cx, "    call mvc_development_record");
+        out_line(cx, "    call runtime_development_record");
     }
     out_line(cx, "    mv a0, s1");
     out_line(cx, "    li t0, 1");
@@ -295,33 +295,33 @@ $fn: x_system_trap_leave(ptr cx) -> void {
         out_line(cx, "    movq %rsi, %rcx");
         out_line(cx, "    andq $-16, %rsp");
         out_line(cx, "    subq $32, %rsp");
-        system_branch(cx, "    call ", "mvc_system_write");
+        system_branch(cx, "    call ", "runtime_system_write");
         out_line(cx, "    movl $101, %ecx");
-        system_branch(cx, "    call ", "mvc_system_end");
+        system_branch(cx, "    call ", "runtime_system_end");
         out_line(cx, "    ud2");
         $ret;
     }
     out_line(cx, "    movq %rsi, %rdi");
     out_line(cx, "    movq %rdx, %rsi");
     out_line(cx, "    andq $-16, %rsp");
-    system_branch(cx, "    call ", "mvc_system_write");
+    system_branch(cx, "    call ", "runtime_system_write");
     out_line(cx, "    movl $101, %edi");
-    system_branch(cx, "    call ", "mvc_system_end");
+    system_branch(cx, "    call ", "runtime_system_end");
     out_line(cx, "    ud2");
 }
 $fn: arm_system_trap_leave(ptr cx) -> void {
     out_line(cx, "    mov x0, x1");
     out_line(cx, "    mov x1, x2");
-    system_branch(cx, "    bl ", "mvc_system_write");
+    system_branch(cx, "    bl ", "runtime_system_write");
     out_line(cx, "    mov x0, #101");
-    system_branch(cx, "    bl ", "mvc_system_end");
+    system_branch(cx, "    bl ", "runtime_system_end");
     out_line(cx, "    udf #0");
 }
 $fn: rv_system_trap_leave(ptr cx) -> void {
     out_line(cx, "    mv a0, a1");
     out_line(cx, "    mv a1, a2");
-    out_line(cx, "    call mvc_system_write");
+    out_line(cx, "    call runtime_system_write");
     out_line(cx, "    li a0, 101");
-    out_line(cx, "    call mvc_system_end");
+    out_line(cx, "    call runtime_system_end");
     out_line(cx, "    unimp");
 }

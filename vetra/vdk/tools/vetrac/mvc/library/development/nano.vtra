@@ -16,24 +16,24 @@ $struct: MvcNanoShared { uint64 name; int64 count; }
 $struct: MvcNanoFrame { int64 function; uint64 start; uint64 inside; }
 $struct: MvcNanoEvent { int64 kind; uint64 name; int64 value; }
 
-$var: uint64 mvc_nano_functions;
-$var: int64 mvc_nano_function_count;
-$var: uint64 mvc_nano_systems;
-$var: int64 mvc_nano_system_count;
-$var: uint64 mvc_nano_shared_table;
-$var: int64 mvc_nano_shared_count;
-$var: Arr[MvcNanoFrame:MVC_NANO_DEPTH] mvc_nano_stack;
-$var: int64 mvc_nano_depth;
-$var: int64 mvc_nano_deepest;
-$var: Arr[MvcNanoEvent:MVC_NANO_EVENTS] mvc_nano_events;
-$var: int64 mvc_nano_event_count;
-$var: uint64 mvc_nano_top;
-$var: int64 mvc_nano_process;
-$var: int64 mvc_nano_written;
-$var: uint64 mvc_nano_first_ticks;
-$var: uint64 mvc_nano_first_time;
+$var: uint64 runtime_nano_functions;
+$var: int64 runtime_nano_function_count;
+$var: uint64 runtime_nano_systems;
+$var: int64 runtime_nano_system_count;
+$var: uint64 runtime_nano_shared_table;
+$var: int64 runtime_nano_shared_count;
+$var: Arr[MvcNanoFrame:MVC_NANO_DEPTH] runtime_nano_stack;
+$var: int64 runtime_nano_depth;
+$var: int64 runtime_nano_deepest;
+$var: Arr[MvcNanoEvent:MVC_NANO_EVENTS] runtime_nano_events;
+$var: int64 runtime_nano_event_count;
+$var: uint64 runtime_nano_top;
+$var: int64 runtime_nano_process;
+$var: int64 runtime_nano_written;
+$var: uint64 runtime_nano_first_ticks;
+$var: uint64 runtime_nano_first_time;
 
-$fn: mvc_nano_ticks() -> uint64 {
+$fn: runtime_nano_ticks() -> uint64 {
     $var: uint64 value <- 0;
     $unsafe { $asm: ($target <- "x86_64", $out <- value) {
         rdtsc
@@ -42,7 +42,7 @@ $fn: mvc_nano_ticks() -> uint64 {
     } }
     $ret value;
 }
-$fn: mvc_nano_time() -> uint64 {
+$fn: runtime_nano_time() -> uint64 {
     $var: Arr[int64:2] pair;
     pair[0] <- 0;
     pair[1] <- 0;
@@ -50,100 +50,100 @@ $fn: mvc_nano_time() -> uint64 {
     $ret (pair[0] as uint64) *% 1000000000 +% (pair[1] as uint64);
 }
 # whether the caller runs on the stack of the first thread
-$fn: mvc_nano_first_thread() -> bool {
+$fn: runtime_nano_first_thread() -> bool {
     $var: uint8 mark <- 0;
     $var: uint64 here <- (&mark) as ptr as uint64;
-    $ret here < mvc_nano_top && mvc_nano_top - here < 0x4000000;
+    $ret here < runtime_nano_top && runtime_nano_top - here < 0x4000000;
 }
-$fn: mvc_nano_function(int64 index) -> *MvcNanoFunction { $ret (mvc_nano_functions + (index * 48) as uint64) as ptr as *MvcNanoFunction; }
-$fn: mvc_nano_system_at(int64 index) -> *MvcNanoSystem { $ret (mvc_nano_systems + (index * 40) as uint64) as ptr as *MvcNanoSystem; }
-$fn: mvc_nano_shared_at(int64 index) -> *MvcNanoShared { $ret (mvc_nano_shared_table + (index * 16) as uint64) as ptr as *MvcNanoShared; }
+$fn: runtime_nano_function(int64 index) -> *MvcNanoFunction { $ret (runtime_nano_functions + (index * 48) as uint64) as ptr as *MvcNanoFunction; }
+$fn: runtime_nano_system_at(int64 index) -> *MvcNanoSystem { $ret (runtime_nano_systems + (index * 40) as uint64) as ptr as *MvcNanoSystem; }
+$fn: runtime_nano_shared_at(int64 index) -> *MvcNanoShared { $ret (runtime_nano_shared_table + (index * 16) as uint64) as ptr as *MvcNanoShared; }
 # kinds: 1 enter, 2 leave, 3 system call, 4 its result, 5 shared data
-$fn: mvc_nano_event(int64 kind, uint64 name, int64 value) -> void {
-    $if (mvc_nano_written != 0) { $ret; }
-    $var: int64 n <- atomic_fetch_add(&mvc_nano_event_count, 1, MemoryOrder::SeqCst);
-    $var: *MvcNanoEvent e <- &mvc_nano_events[n % MVC_NANO_EVENTS];
+$fn: runtime_nano_event(int64 kind, uint64 name, int64 value) -> void {
+    $if (runtime_nano_written != 0) { $ret; }
+    $var: int64 n <- atomic_fetch_add(&runtime_nano_event_count, 1, MemoryOrder::SeqCst);
+    $var: *MvcNanoEvent e <- &runtime_nano_events[n % MVC_NANO_EVENTS];
     e.kind <- kind;
     e.name <- name;
     e.value <- value;
 }
-$fn: mvc_nano_enter(int64 index) -> void {
-    $var: *MvcNanoFunction f <- mvc_nano_function(index);
+$fn: runtime_nano_enter(int64 index) -> void {
+    $var: *MvcNanoFunction f <- runtime_nano_function(index);
     atomic_fetch_add(&f.calls, 1, MemoryOrder::Relaxed);
-    $if (!mvc_nano_first_thread() || mvc_nano_written != 0) { $ret; }
-    mvc_nano_event(1, f.name, 0);
-    $if (mvc_nano_depth < MVC_NANO_DEPTH) {
-        $var: *MvcNanoFrame frame <- &mvc_nano_stack[mvc_nano_depth];
+    $if (!runtime_nano_first_thread() || runtime_nano_written != 0) { $ret; }
+    runtime_nano_event(1, f.name, 0);
+    $if (runtime_nano_depth < MVC_NANO_DEPTH) {
+        $var: *MvcNanoFrame frame <- &runtime_nano_stack[runtime_nano_depth];
         frame.function <- index;
         frame.inside <- 0;
         f.active += 1;
-        frame.start <- mvc_nano_ticks();
+        frame.start <- runtime_nano_ticks();
     }
-    mvc_nano_depth += 1;
-    $if (mvc_nano_depth > mvc_nano_deepest) { mvc_nano_deepest <- mvc_nano_depth; }
+    runtime_nano_depth += 1;
+    $if (runtime_nano_depth > runtime_nano_deepest) { runtime_nano_deepest <- runtime_nano_depth; }
 }
 # takes the innermost frame off the stack and books its time
-$fn: mvc_nano_close(uint64 now) -> void {
-    mvc_nano_depth -= 1;
-    $if (mvc_nano_depth >= MVC_NANO_DEPTH) { $ret; }
-    $var: *MvcNanoFrame frame <- &mvc_nano_stack[mvc_nano_depth];
-    $var: *MvcNanoFunction f <- mvc_nano_function(frame.function);
+$fn: runtime_nano_close(uint64 now) -> void {
+    runtime_nano_depth -= 1;
+    $if (runtime_nano_depth >= MVC_NANO_DEPTH) { $ret; }
+    $var: *MvcNanoFrame frame <- &runtime_nano_stack[runtime_nano_depth];
+    $var: *MvcNanoFunction f <- runtime_nano_function(frame.function);
     $var: uint64 spent <- now -% frame.start;
     f.own += (spent -% frame.inside) as int64;
     f.active -= 1;
     # a recursive function's total counts its outermost activation only
     $if (f.active == 0) { f.total += spent as int64; }
     $if (spent as int64 > f.longest) { f.longest <- spent as int64; }
-    $if (mvc_nano_depth > 0) {
-        $var: *MvcNanoFrame outer <- &mvc_nano_stack[mvc_nano_depth - 1];
+    $if (runtime_nano_depth > 0) {
+        $var: *MvcNanoFrame outer <- &runtime_nano_stack[runtime_nano_depth - 1];
         outer.inside <- outer.inside +% spent;
     }
 }
-$fn: mvc_nano_leave(int64 index) -> void {
-    $var: uint64 now <- mvc_nano_ticks();
-    $if (!mvc_nano_first_thread() || mvc_nano_written != 0 || mvc_nano_depth <= 0) { $ret; }
-    mvc_nano_event(2, mvc_nano_function(index).name, 0);
-    mvc_nano_close(now);
+$fn: runtime_nano_leave(int64 index) -> void {
+    $var: uint64 now <- runtime_nano_ticks();
+    $if (!runtime_nano_first_thread() || runtime_nano_written != 0 || runtime_nano_depth <= 0) { $ret; }
+    runtime_nano_event(2, runtime_nano_function(index).name, 0);
+    runtime_nano_close(now);
 }
-$fn: mvc_nano_system(int64 site, int64 number, int64 first) -> void {
-    $var: *MvcNanoSystem s <- mvc_nano_system_at(site);
+$fn: runtime_nano_system(int64 site, int64 number, int64 first) -> void {
+    $var: *MvcNanoSystem s <- runtime_nano_system_at(site);
     atomic_fetch_add(&s.count, 1, MemoryOrder::Relaxed);
     s.number <- number;
-    mvc_nano_event(3, s.name, number);
+    runtime_nano_event(3, s.name, number);
     # the calls that end the process (and, in the first thread, the one that ends the thread) leave no later chance
-    $if (number == 231 || (number == 60 && mvc_nano_first_thread())) { mvc_nano_report(); }
+    $if (number == 231 || (number == 60 && runtime_nano_first_thread())) { runtime_nano_report(); }
 }
-$fn: mvc_nano_result(int64 site, int64 result) -> void {
-    $var: *MvcNanoSystem s <- mvc_nano_system_at(site);
+$fn: runtime_nano_result(int64 site, int64 result) -> void {
+    $var: *MvcNanoSystem s <- runtime_nano_system_at(site);
     s.result <- result;
     $if (result < 0 && result > -4096) { atomic_fetch_add(&s.failures, 1, MemoryOrder::Relaxed); }
-    mvc_nano_event(4, s.name, result);
+    runtime_nano_event(4, s.name, result);
 }
-$fn: mvc_nano_shared(int64 site) -> void {
-    $var: *MvcNanoShared s <- mvc_nano_shared_at(site);
+$fn: runtime_nano_shared(int64 site) -> void {
+    $var: *MvcNanoShared s <- runtime_nano_shared_at(site);
     atomic_fetch_add(&s.count, 1, MemoryOrder::Relaxed);
-    mvc_nano_event(5, s.name, 0);
+    runtime_nano_event(5, s.name, 0);
 }
-$fn: mvc_nano_signed(int64 value) -> void {
+$fn: runtime_nano_signed(int64 value) -> void {
     $if (value < 0) {
-        mvc_development_say("-");
-        $if (value == -9223372036854775807 - 1) { mvc_development_say("9223372036854775808"); $ret; }
+        runtime_development_say("-");
+        $if (value == -9223372036854775807 - 1) { runtime_development_say("9223372036854775808"); $ret; }
         value <- -value;
     }
-    mvc_development_say_number(value);
+    runtime_development_say_number(value);
 }
-$fn: mvc_nano_field(ptr word, int64 value) -> void { mvc_development_say(word); mvc_nano_signed(value); }
-$fn: mvc_nano_line(ptr word, uint64 name) -> void {
-    mvc_development_say(word);
-    mvc_development_say(name as ptr);
+$fn: runtime_nano_field(ptr word, int64 value) -> void { runtime_development_say(word); runtime_nano_signed(value); }
+$fn: runtime_nano_line(ptr word, uint64 name) -> void {
+    runtime_development_say(word);
+    runtime_development_say(name as ptr);
 }
 # the functions that ran, the one with the most time of its own first
-$fn: mvc_nano_report_functions() -> void {
+$fn: runtime_nano_report_functions() -> void {
     $var: int64 shown <- 0;
     $var: int64 entered <- 0;
     $var: int64 i <- 0;
-    $while (i < mvc_nano_function_count) {
-        $var: *MvcNanoFunction f <- mvc_nano_function(i);
+    $while (i < runtime_nano_function_count) {
+        $var: *MvcNanoFunction f <- runtime_nano_function(i);
         f.active <- 0;
         $if (f.calls > 0) { entered += 1; }
         i += 1;
@@ -151,120 +151,120 @@ $fn: mvc_nano_report_functions() -> void {
     $while (shown < MVC_NANO_SHOWN && shown < entered) {
         $var: int64 best <- -1;
         i <- 0;
-        $while (i < mvc_nano_function_count) {
-            $var: *MvcNanoFunction f <- mvc_nano_function(i);
+        $while (i < runtime_nano_function_count) {
+            $var: *MvcNanoFunction f <- runtime_nano_function(i);
             $if (f.calls > 0 && f.active == 0) {
                 $if (best < 0) { best <- i; }
-                $else $if (f.own > mvc_nano_function(best).own) { best <- i; }
+                $else $if (f.own > runtime_nano_function(best).own) { best <- i; }
             }
             i += 1;
         }
         $if (best < 0) { $break; }
-        $var: *MvcNanoFunction f <- mvc_nano_function(best);
+        $var: *MvcNanoFunction f <- runtime_nano_function(best);
         f.active <- 1;
-        mvc_nano_line("nano: function ", f.name);
-        mvc_nano_field(" calls=", f.calls);
-        mvc_nano_field(" own=", f.own);
-        mvc_nano_field(" total=", f.total);
-        mvc_nano_field(" longest=", f.longest);
-        mvc_development_say("\n");
+        runtime_nano_line("nano: function ", f.name);
+        runtime_nano_field(" calls=", f.calls);
+        runtime_nano_field(" own=", f.own);
+        runtime_nano_field(" total=", f.total);
+        runtime_nano_field(" longest=", f.longest);
+        runtime_development_say("\n");
         shown += 1;
     }
-    mvc_nano_field("nano: functions entered=", entered);
-    mvc_nano_field(" never entered=", mvc_nano_function_count - entered);
-    mvc_nano_field(" deepest nesting=", mvc_nano_deepest);
-    $if (entered > shown) { mvc_nano_field(" not listed=", entered - shown); }
-    mvc_development_say("\n");
+    runtime_nano_field("nano: functions entered=", entered);
+    runtime_nano_field(" never entered=", runtime_nano_function_count - entered);
+    runtime_nano_field(" deepest nesting=", runtime_nano_deepest);
+    $if (entered > shown) { runtime_nano_field(" not listed=", entered - shown); }
+    runtime_development_say("\n");
 }
-$fn: mvc_nano_report_operations() -> void {
+$fn: runtime_nano_report_operations() -> void {
     $var: int64 i <- 0;
-    $while (i < mvc_nano_system_count) {
-        $var: *MvcNanoSystem s <- mvc_nano_system_at(i);
+    $while (i < runtime_nano_system_count) {
+        $var: *MvcNanoSystem s <- runtime_nano_system_at(i);
         $if (s.count > 0) {
-            mvc_nano_line("nano: system call at ", s.name);
-            mvc_nano_field(" times=", s.count);
-            mvc_nano_field(" failed=", s.failures);
-            mvc_nano_field(" last number=", s.number);
-            mvc_nano_field(" last result=", s.result);
-            mvc_development_say("\n");
+            runtime_nano_line("nano: system call at ", s.name);
+            runtime_nano_field(" times=", s.count);
+            runtime_nano_field(" failed=", s.failures);
+            runtime_nano_field(" last number=", s.number);
+            runtime_nano_field(" last result=", s.result);
+            runtime_development_say("\n");
         }
         i += 1;
     }
     i <- 0;
-    $while (i < mvc_nano_shared_count) {
-        $var: *MvcNanoShared s <- mvc_nano_shared_at(i);
+    $while (i < runtime_nano_shared_count) {
+        $var: *MvcNanoShared s <- runtime_nano_shared_at(i);
         $if (s.count > 0) {
-            mvc_nano_line("nano: shared data at ", s.name);
-            mvc_nano_field(" times=", s.count);
-            mvc_development_say("\n");
+            runtime_nano_line("nano: shared data at ", s.name);
+            runtime_nano_field(" times=", s.count);
+            runtime_development_say("\n");
         }
         i += 1;
     }
 }
-$fn: mvc_nano_report_events() -> void {
-    $var: int64 n <- mvc_nano_event_count;
+$fn: runtime_nano_report_events() -> void {
+    $var: int64 n <- runtime_nano_event_count;
     $var: int64 k <- 0;
     $if (n > MVC_NANO_EVENTS) { k <- n - MVC_NANO_EVENTS; }
-    mvc_nano_field("nano: events in all=", n);
-    mvc_nano_field("; the last ones, oldest first=", n - k);
-    mvc_development_say("\n");
+    runtime_nano_field("nano: events in all=", n);
+    runtime_nano_field("; the last ones, oldest first=", n - k);
+    runtime_development_say("\n");
     $while (k < n) {
-        $var: *MvcNanoEvent e <- &mvc_nano_events[k % MVC_NANO_EVENTS];
-        $if (e.kind == 1) { mvc_nano_line("nano:   enter ", e.name); }
-        $else $if (e.kind == 2) { mvc_nano_line("nano:   leave ", e.name); }
-        $else $if (e.kind == 3) { mvc_nano_line("nano:   system call at ", e.name); mvc_nano_field(" number=", e.value); }
-        $else $if (e.kind == 4) { mvc_nano_line("nano:   result at ", e.name); mvc_nano_field(" ", e.value); }
-        $else { mvc_nano_line("nano:   shared data at ", e.name); }
-        mvc_development_say("\n");
+        $var: *MvcNanoEvent e <- &runtime_nano_events[k % MVC_NANO_EVENTS];
+        $if (e.kind == 1) { runtime_nano_line("nano:   enter ", e.name); }
+        $else $if (e.kind == 2) { runtime_nano_line("nano:   leave ", e.name); }
+        $else $if (e.kind == 3) { runtime_nano_line("nano:   system call at ", e.name); runtime_nano_field(" number=", e.value); }
+        $else $if (e.kind == 4) { runtime_nano_line("nano:   result at ", e.name); runtime_nano_field(" ", e.value); }
+        $else { runtime_nano_line("nano:   shared data at ", e.name); }
+        runtime_development_say("\n");
         k += 1;
     }
 }
 # once, in the process that started
-$fn: mvc_nano_report() -> void {
-    $if (mvc_nano_written != 0 || $sys_call(39) != mvc_nano_process) { $ret; }
-    $var: uint64 now <- mvc_nano_ticks();
-    $var: uint64 time <- mvc_nano_time();
-    mvc_nano_written <- 1;
-    mvc_development_say("nano: report (measured on this host, with the cost of the hooks; not the timing of any target)\n");
-    mvc_nano_field("nano: run ticks=", (now -% mvc_nano_first_ticks) as int64);
-    mvc_nano_field(" nanoseconds=", (time -% mvc_nano_first_time) as int64);
-    mvc_development_say("\n");
-    $if (mvc_nano_depth > 0) {
-        mvc_nano_field("nano: still running at the end, innermost first; frames=", mvc_nano_depth);
-        mvc_development_say("\n");
+$fn: runtime_nano_report() -> void {
+    $if (runtime_nano_written != 0 || $sys_call(39) != runtime_nano_process) { $ret; }
+    $var: uint64 now <- runtime_nano_ticks();
+    $var: uint64 time <- runtime_nano_time();
+    runtime_nano_written <- 1;
+    runtime_development_say("nano: report (measured on this host, with the cost of the hooks; not the timing of any target)\n");
+    runtime_nano_field("nano: run ticks=", (now -% runtime_nano_first_ticks) as int64);
+    runtime_nano_field(" nanoseconds=", (time -% runtime_nano_first_time) as int64);
+    runtime_development_say("\n");
+    $if (runtime_nano_depth > 0) {
+        runtime_nano_field("nano: still running at the end, innermost first; frames=", runtime_nano_depth);
+        runtime_development_say("\n");
         $var: int64 shown <- 0;
-        $while (mvc_nano_depth > 0) {
-            $if (mvc_nano_depth <= MVC_NANO_DEPTH && shown < 8) {
-                mvc_nano_line("nano:   in ", mvc_nano_function(mvc_nano_stack[mvc_nano_depth - 1].function).name);
-                mvc_development_say("\n");
+        $while (runtime_nano_depth > 0) {
+            $if (runtime_nano_depth <= MVC_NANO_DEPTH && shown < 8) {
+                runtime_nano_line("nano:   in ", runtime_nano_function(runtime_nano_stack[runtime_nano_depth - 1].function).name);
+                runtime_development_say("\n");
                 shown += 1;
             }
-            mvc_nano_close(now);
+            runtime_nano_close(now);
         }
     }
-    mvc_nano_report_functions();
-    mvc_nano_report_operations();
-    $if (mvc_development_heap_watched != 0) {
-        mvc_nano_field("nano: heap of the user library allocations=", mvc_development_allocations);
-        mvc_nano_field(" releases=", mvc_development_releases);
-        mvc_nano_field(" most live bytes=", mvc_development_most_live);
-        mvc_development_say("\n");
+    runtime_nano_report_functions();
+    runtime_nano_report_operations();
+    $if (runtime_development_heap_watched != 0) {
+        runtime_nano_field("nano: heap of the user library allocations=", runtime_development_allocations);
+        runtime_nano_field(" releases=", runtime_development_releases);
+        runtime_nano_field(" most live bytes=", runtime_development_most_live);
+        runtime_development_say("\n");
     } $else {
-        mvc_development_say("nano: no allocator of the user library in this program; memory it maps itself shows as system calls\n");
+        runtime_development_say("nano: no allocator of the user library in this program; memory it maps itself shows as system calls\n");
     }
-    mvc_nano_report_events();
+    runtime_nano_report_events();
 }
 # called before main, after the development runtime started
-$fn: mvc_nano_start(uint64 functions, int64 function_count, uint64 systems, int64 system_count, uint64 shared, int64 shared_count) -> void {
-    mvc_nano_functions <- functions;
-    mvc_nano_function_count <- function_count;
-    mvc_nano_systems <- systems;
-    mvc_nano_system_count <- system_count;
-    mvc_nano_shared_table <- shared;
-    mvc_nano_shared_count <- shared_count;
-    mvc_nano_top <- mvc_development_stack_top + 0x10000;
-    mvc_nano_process <- $sys_call(39);
-    mvc_development_last_words <- mvc_nano_report;
-    mvc_nano_first_time <- mvc_nano_time();
-    mvc_nano_first_ticks <- mvc_nano_ticks();
+$fn: runtime_nano_start(uint64 functions, int64 function_count, uint64 systems, int64 system_count, uint64 shared, int64 shared_count) -> void {
+    runtime_nano_functions <- functions;
+    runtime_nano_function_count <- function_count;
+    runtime_nano_systems <- systems;
+    runtime_nano_system_count <- system_count;
+    runtime_nano_shared_table <- shared;
+    runtime_nano_shared_count <- shared_count;
+    runtime_nano_top <- runtime_development_stack_top + 0x10000;
+    runtime_nano_process <- $sys_call(39);
+    runtime_development_last_words <- runtime_nano_report;
+    runtime_nano_first_time <- runtime_nano_time();
+    runtime_nano_first_ticks <- runtime_nano_ticks();
 }

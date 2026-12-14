@@ -102,26 +102,26 @@ $fn: s8_get_routine(ptr cx, ptr name, int64 area) -> void {
     s8_routine_end(cx, name);
 }
 $fn: s8_memory_routines(ptr cx) -> void {
-    s8_get_routine(cx, "mvc_s8_get_a", S8_A);
-    s8_get_routine(cx, "mvc_s8_get_b", S8_B);
+    s8_get_routine(cx, "runtime_s8_get_a", S8_A);
+    s8_get_routine(cx, "runtime_s8_get_b", S8_B);
     # the slot at X <- A
-    s8_define(cx, "mvc_s8_put_a", "    ldw y,0\n    ldw (x),y\n    ldw y,2\n    ldw (2,x),y\n    ldw y,4\n    ldw (4,x),y\n    ldw y,6\n    ldw (6,x),y\n    ret");
+    s8_define(cx, "runtime_s8_put_a", "    ldw y,0\n    ldw (x),y\n    ldw y,2\n    ldw (2,x),y\n    ldw y,4\n    ldw (4,x),y\n    ldw y,6\n    ldw (6,x),y\n    ret");
     # the slot at X <- the byte in A, or the word in Y, behind zero bytes
-    s8_define(cx, "mvc_s8_put_byte", "    clrw y\n    ldw (x),y\n    ldw (2,x),y\n    ldw (4,x),y\n    ld yl,a\n    ldw (6,x),y\n    ret");
-    s8_define(cx, "mvc_s8_put_word", "    pushw y\n    clrw y\n    ldw (x),y\n    ldw (2,x),y\n    ldw (4,x),y\n    popw y\n    ldw (6,x),y\n    ret");
+    s8_define(cx, "runtime_s8_put_byte", "    clrw y\n    ldw (x),y\n    ldw (2,x),y\n    ldw (4,x),y\n    ld yl,a\n    ldw (6,x),y\n    ret");
+    s8_define(cx, "runtime_s8_put_word", "    pushw y\n    clrw y\n    ldw (x),y\n    ldw (2,x),y\n    ldw (4,x),y\n    popw y\n    ldw (6,x),y\n    ret");
     # A bytes (1 to 255) from X to the area at Y, and from the area at Y to X
-    s8_define(cx, "mvc_s8_load", ".Ls8load:\n    push a\n    ld a,(x)\n    ld (y),a\n    incw x\n    incw y\n    pop a\n    dec a\n    jrne .Ls8load\n    ret");
-    s8_define(cx, "mvc_s8_store", ".Ls8store:\n    push a\n    ld a,(y)\n    ld (x),a\n    incw x\n    incw y\n    pop a\n    dec a\n    jrne .Ls8store\n    ret");
+    s8_define(cx, "runtime_s8_load", ".Ls8load:\n    push a\n    ld a,(x)\n    ld (y),a\n    incw x\n    incw y\n    pop a\n    dec a\n    jrne .Ls8load\n    ret");
+    s8_define(cx, "runtime_s8_store", ".Ls8store:\n    push a\n    ld a,(y)\n    ld (x),a\n    incw x\n    incw y\n    pop a\n    dec a\n    jrne .Ls8store\n    ret");
     # the count in 0x18 and 0x19 is not zero
-    s8_define(cx, "mvc_s8_copy", ".Ls8copy:\n    ld a,(y)\n    ld (x),a\n    incw x\n    incw y\n    pushw x\n    ldw x,24\n    decw x\n    ldw 24,x\n    popw x\n    jrne .Ls8copy\n    ret");
-    s8_define(cx, "mvc_s8_clear", ".Ls8clear:\n    clr (x)\n    incw x\n    ldw y,24\n    decw y\n    ldw 24,y\n    jrne .Ls8clear\n    ret");
+    s8_define(cx, "runtime_s8_copy", ".Ls8copy:\n    ld a,(y)\n    ld (x),a\n    incw x\n    incw y\n    pushw x\n    ldw x,24\n    decw x\n    ldw 24,x\n    popw x\n    jrne .Ls8copy\n    ret");
+    s8_define(cx, "runtime_s8_clear", ".Ls8clear:\n    clr (x)\n    incw x\n    ldw y,24\n    decw y\n    ldw 24,y\n    jrne .Ls8clear\n    ret");
     # A <- the "or" of the 8 bytes of the slot at X
-    s8_define(cx, "mvc_s8_test", "    ld a,(x)\n    or a,(1,x)\n    or a,(2,x)\n    or a,(3,x)\n    or a,(4,x)\n    or a,(5,x)\n    or a,(6,x)\n    or a,(7,x)\n    ret");
+    s8_define(cx, "runtime_s8_test", "    ld a,(x)\n    or a,(1,x)\n    or a,(2,x)\n    or a,(3,x)\n    or a,(4,x)\n    or a,(5,x)\n    or a,(6,x)\n    or a,(7,x)\n    ret");
     # A <- the 8 bytes that follow the call, which program memory holds as data; the program goes on behind them
-    s8_define(cx, "mvc_s8_literal", "    popw y\n    ldw x,y\n    ldw x,(x)\n    ldw 0,x\n    ldw x,y\n    ldw x,(2,x)\n    ldw 2,x\n    ldw x,y\n    ldw x,(4,x)\n    ldw 4,x\n    ldw x,y\n    ldw x,(6,x)\n    ldw 6,x\n    jp (8,y)");
-    s8_area_routine(cx, "mvc_s8_to_w", S8_A, S8_W);
-    s8_area_routine(cx, "mvc_s8_from_w", S8_W, S8_A);
-    s8_area_routine(cx, "mvc_s8_to_b", S8_A, S8_B);
+    s8_define(cx, "runtime_s8_literal", "    popw y\n    ldw x,y\n    ldw x,(x)\n    ldw 0,x\n    ldw x,y\n    ldw x,(2,x)\n    ldw 2,x\n    ldw x,y\n    ldw x,(4,x)\n    ldw 4,x\n    ldw x,y\n    ldw x,(6,x)\n    ldw 6,x\n    jp (8,y)");
+    s8_area_routine(cx, "runtime_s8_to_w", S8_A, S8_W);
+    s8_area_routine(cx, "runtime_s8_from_w", S8_W, S8_A);
+    s8_area_routine(cx, "runtime_s8_to_b", S8_A, S8_B);
 }
 # the bytes of A above a value of n bytes: filled with its sign or with zeros, or compared with that filling (the carry is set when they
 # differ from it)
@@ -162,28 +162,28 @@ $fn: s8_width_routines(ptr cx, int64 n, ptr extend_signed, ptr extend_unsigned, 
 }
 $fn: s8_arithmetic_routines(ptr cx) -> void {
     # after "add" and "subtract" the carry and the overflow flag are those of the whole value
-    s8_chain_routine(cx, "mvc_s8_add", "    add a,", "    adc a,");
-    s8_chain_routine(cx, "mvc_s8_subtract", "    sub a,", "    sbc a,");
-    s8_chain_routine(cx, "mvc_s8_and", "    and a,", "    and a,");
-    s8_chain_routine(cx, "mvc_s8_or", "    or a,", "    or a,");
-    s8_chain_routine(cx, "mvc_s8_xor", "    xor a,", "    xor a,");
-    s8_routine(cx, "mvc_s8_invert");
+    s8_chain_routine(cx, "runtime_s8_add", "    add a,", "    adc a,");
+    s8_chain_routine(cx, "runtime_s8_subtract", "    sub a,", "    sbc a,");
+    s8_chain_routine(cx, "runtime_s8_and", "    and a,", "    and a,");
+    s8_chain_routine(cx, "runtime_s8_or", "    or a,", "    or a,");
+    s8_chain_routine(cx, "runtime_s8_xor", "    xor a,", "    xor a,");
+    s8_routine(cx, "runtime_s8_invert");
     $var: int64 k <- 0;
     $while (k < 8) { out_with(cx, "    cpl ", k, ""); k <- k + 1; }
     out_line(cx, "    ret");
-    s8_routine_end(cx, "mvc_s8_invert");
-    s8_negate_routine(cx, "mvc_s8_negate", S8_A);
-    s8_negate_routine(cx, "mvc_s8_negate_b", S8_B);
-    s8_negate_routine(cx, "mvc_s8_negate_w", S8_W);
-    s8_any_routine(cx, "mvc_s8_any_a", S8_A);
-    s8_any_routine(cx, "mvc_s8_any_b", S8_B);
-    s8_any_routine(cx, "mvc_s8_any_w", S8_W);
-    # after mvc_s8_subtract: the carry <- the signed "less than". The last store left the sign of the difference, and the overflow flag is
+    s8_routine_end(cx, "runtime_s8_invert");
+    s8_negate_routine(cx, "runtime_s8_negate", S8_A);
+    s8_negate_routine(cx, "runtime_s8_negate_b", S8_B);
+    s8_negate_routine(cx, "runtime_s8_negate_w", S8_W);
+    s8_any_routine(cx, "runtime_s8_any_a", S8_A);
+    s8_any_routine(cx, "runtime_s8_any_b", S8_B);
+    s8_any_routine(cx, "runtime_s8_any_w", S8_W);
+    # after runtime_s8_subtract: the carry <- the signed "less than". The last store left the sign of the difference, and the overflow flag is
     # that of the subtraction
-    s8_define(cx, "mvc_s8_sign_less", "    jrslt .Ls8less\n    rcf\n    ret\n.Ls8less:\n    scf\n    ret");
-    s8_width_routines(cx, 1, "mvc_s8_sx1", "mvc_s8_zx1", "mvc_s8_fits_s1", "mvc_s8_fits_u1", "mvc_s8_fits1", ".Ls8over1");
-    s8_width_routines(cx, 2, "mvc_s8_sx2", "mvc_s8_zx2", "mvc_s8_fits_s2", "mvc_s8_fits_u2", "mvc_s8_fits2", ".Ls8over2");
-    s8_width_routines(cx, 4, "mvc_s8_sx4", "mvc_s8_zx4", "mvc_s8_fits_s4", "mvc_s8_fits_u4", "mvc_s8_fits4", ".Ls8over4");
+    s8_define(cx, "runtime_s8_sign_less", "    jrslt .Ls8less\n    rcf\n    ret\n.Ls8less:\n    scf\n    ret");
+    s8_width_routines(cx, 1, "runtime_s8_sx1", "runtime_s8_zx1", "runtime_s8_fits_s1", "runtime_s8_fits_u1", "runtime_s8_fits1", ".Ls8over1");
+    s8_width_routines(cx, 2, "runtime_s8_sx2", "runtime_s8_zx2", "runtime_s8_fits_s2", "runtime_s8_fits_u2", "runtime_s8_fits2", ".Ls8over2");
+    s8_width_routines(cx, 4, "runtime_s8_sx4", "runtime_s8_zx4", "runtime_s8_fits_s4", "runtime_s8_fits_u4", "runtime_s8_fits4", ".Ls8over4");
 }
 # one bit of an area: "first" on the byte at "start", then "next" on the others
 $fn: s8_bit_chain(ptr cx, int64 start, int64 step, ptr first, ptr next) -> void {
@@ -208,33 +208,33 @@ $fn: s8_shift_loop(ptr cx, ptr name, ptr loop, ptr done, ptr one) -> void {
 }
 $fn: s8_shift_routines(ptr cx) -> void {
     # one bit: left, right with zero, right with the sign; the carry keeps the bit that left
-    s8_bit_routine(cx, "mvc_s8_left_one", S8_A + 7, -1, "    sll ", "    rlc ");
-    s8_bit_routine(cx, "mvc_s8_right_one", S8_A, 1, "    srl ", "    rrc ");
-    s8_bit_routine(cx, "mvc_s8_arithmetic_one", S8_A, 1, "    sra ", "    rrc ");
+    s8_bit_routine(cx, "runtime_s8_left_one", S8_A + 7, -1, "    sll ", "    rlc ");
+    s8_bit_routine(cx, "runtime_s8_right_one", S8_A, 1, "    srl ", "    rrc ");
+    s8_bit_routine(cx, "runtime_s8_arithmetic_one", S8_A, 1, "    sra ", "    rrc ");
     # A shifted as many times as 0x18 says
-    s8_shift_loop(cx, "mvc_s8_shift_left", ".Ls8sl", ".Ls8sld", "mvc_s8_left_one");
-    s8_shift_loop(cx, "mvc_s8_shift_right", ".Ls8sr", ".Ls8srd", "mvc_s8_right_one");
-    s8_shift_loop(cx, "mvc_s8_shift_arithmetic", ".Ls8sa", ".Ls8sad", "mvc_s8_arithmetic_one");
+    s8_shift_loop(cx, "runtime_s8_shift_left", ".Ls8sl", ".Ls8sld", "runtime_s8_left_one");
+    s8_shift_loop(cx, "runtime_s8_shift_right", ".Ls8sr", ".Ls8srd", "runtime_s8_right_one");
+    s8_shift_loop(cx, "runtime_s8_shift_arithmetic", ".Ls8sa", ".Ls8sad", "runtime_s8_arithmetic_one");
     # A the accumulator holds the bits of the width: the carry is set when the count in B is not below them; 0x18 <- its lowest byte
-    s8_define(cx, "mvc_s8_count", "    ld 25,a\n    ld a,15\n    ld 24,a\n    ld a,8\n    or a,9\n    or a,10\n    or a,11\n    or a,12\n    or a,13\n    or a,14\n    jrne .Ls8big\n    ld a,24\n    cp a,25\n    ccf\n    ret\n.Ls8big:\n    scf\n    ret");
+    s8_define(cx, "runtime_s8_count", "    ld 25,a\n    ld a,15\n    ld 24,a\n    ld a,8\n    or a,9\n    or a,10\n    or a,11\n    or a,12\n    or a,13\n    or a,14\n    jrne .Ls8big\n    ld a,24\n    cp a,25\n    ccf\n    ret\n.Ls8big:\n    scf\n    ret");
 }
 # products and quotients, one bit in each of 64 rounds
 $fn: s8_product_routines(ptr cx) -> void {
     # A <- the low 64 bits of A times B; W and B are changed
-    s8_routine(cx, "mvc_s8_multiply");
+    s8_routine(cx, "runtime_s8_multiply");
     $var: int64 k <- 0;
     $while (k < 8) { out_with(cx, "    clr ", S8_W + k, ""); k <- k + 1; }
     out_line(cx, "    ld a,#64\n    ld 24,a\n.Ls8m1:\n    ld a,15\n    srl a\n    jrnc .Ls8m2");
     s8_chain(cx, S8_W, S8_W, S8_A, "    add a,", "    adc a,");
-    out_line(cx, ".Ls8m2:\n    call mvc_s8_left_one");
+    out_line(cx, ".Ls8m2:\n    call runtime_s8_left_one");
     s8_bit_chain(cx, S8_B, 1, "    srl ", "    rrc ");
-    out_line(cx, "    dec 24\n    jrne .Ls8m1\n    jp mvc_s8_from_w");
-    s8_routine_end(cx, "mvc_s8_multiply");
+    out_line(cx, "    dec 24\n    jrne .Ls8m1\n    jp runtime_s8_from_w");
+    s8_routine_end(cx, "runtime_s8_multiply");
     # unsigned: A <- A divided by B, W <- the remainder. A divisor of zero that no check stopped gives all ones and the dividend
-    s8_routine(cx, "mvc_s8_divide");
+    s8_routine(cx, "runtime_s8_divide");
     k <- 0;
     $while (k < 8) { out_with(cx, "    clr ", S8_W + k, ""); k <- k + 1; }
-    out_line(cx, "    ld a,#64\n    ld 24,a\n.Ls8d1:\n    call mvc_s8_left_one");
+    out_line(cx, "    ld a,#64\n    ld 24,a\n.Ls8d1:\n    call runtime_s8_left_one");
     s8_bit_chain(cx, S8_W + 7, -1, "    rlc ", "    rlc ");
     out_line(cx, "    jrc .Ls8d4");
     # the comparison of W with B: a subtraction that keeps nothing
@@ -247,13 +247,13 @@ $fn: s8_product_routines(ptr cx) -> void {
     out_line(cx, "    jrc .Ls8d6\n.Ls8d4:");
     s8_chain(cx, S8_W, S8_W, S8_B, "    sub a,", "    sbc a,");
     out_line(cx, "    ld a,7\n    or a,#1\n    ld 7,a\n.Ls8d6:\n    dec 24\n    jrne .Ls8d1\n    ret");
-    s8_routine_end(cx, "mvc_s8_divide");
+    s8_routine_end(cx, "runtime_s8_divide");
     # signed, cut toward zero: A <- the quotient, W <- the remainder with the sign of the dividend. 0x19 keeps the sign byte of the
     # dividend and 0x1C the exclusive "or" of both sign bytes, zero for a divisor of zero
-    s8_define(cx, "mvc_s8_divide_signed", "    ld a,0\n    ld 25,a\n    xor a,8\n    ld 28,a\n    call mvc_s8_any_b\n    jrne .Ls8s0\n    clr 25\n    clr 28\n    jp mvc_s8_divide\n.Ls8s0:\n    ld a,0\n    jrpl .Ls8s1\n    call mvc_s8_negate\n.Ls8s1:\n    ld a,8\n    jrpl .Ls8s2\n    call mvc_s8_negate_b\n.Ls8s2:\n    call mvc_s8_divide\n    ld a,25\n    jrpl .Ls8s3\n    call mvc_s8_negate_w\n.Ls8s3:\n    ld a,28\n    jrpl .Ls8s4\n    call mvc_s8_negate\n.Ls8s4:\n    ret");
+    s8_define(cx, "runtime_s8_divide_signed", "    ld a,0\n    ld 25,a\n    xor a,8\n    ld 28,a\n    call runtime_s8_any_b\n    jrne .Ls8s0\n    clr 25\n    clr 28\n    jp runtime_s8_divide\n.Ls8s0:\n    ld a,0\n    jrpl .Ls8s1\n    call runtime_s8_negate\n.Ls8s1:\n    ld a,8\n    jrpl .Ls8s2\n    call runtime_s8_negate_b\n.Ls8s2:\n    call runtime_s8_divide\n    ld a,25\n    jrpl .Ls8s3\n    call runtime_s8_negate_w\n.Ls8s3:\n    ld a,28\n    jrpl .Ls8s4\n    call runtime_s8_negate\n.Ls8s4:\n    ret");
     # floored: where the signs differ and a remainder is left, the quotient goes down by one and the remainder takes the divisor
-    s8_routine(cx, "mvc_s8_divide_floor");
-    out_line(cx, "    call mvc_s8_divide_signed\n    ld a,28\n    jrpl .Ls8f4\n    call mvc_s8_any_w\n    jreq .Ls8f4\n    ld a,28\n    xor a,25\n    jrpl .Ls8f1\n    call mvc_s8_negate_b\n.Ls8f1:");
+    s8_routine(cx, "runtime_s8_divide_floor");
+    out_line(cx, "    call runtime_s8_divide_signed\n    ld a,28\n    jrpl .Ls8f4\n    call runtime_s8_any_w\n    jreq .Ls8f4\n    ld a,28\n    xor a,25\n    jrpl .Ls8f1\n    call runtime_s8_negate_b\n.Ls8f1:");
     k <- 7;
     $while (k >= 0) {
         s8_at_byte(cx, "    ld a,", S8_A + k);
@@ -263,19 +263,19 @@ $fn: s8_product_routines(ptr cx) -> void {
     }
     s8_chain(cx, S8_W, S8_W, S8_B, "    add a,", "    adc a,");
     out_line(cx, ".Ls8f4:\n    ret");
-    s8_routine_end(cx, "mvc_s8_divide_floor");
+    s8_routine_end(cx, "runtime_s8_divide_floor");
     # the carry is set when A is the smallest signed value of 64 bits and B is -1
-    s8_define(cx, "mvc_s8_smallest", "    ld a,8\n    and a,9\n    and a,10\n    and a,11\n    and a,12\n    and a,13\n    and a,14\n    and a,15\n    cp a,#0xff\n    jrne .Ls8n\n    ld a,0\n    cp a,#0x80\n    jrne .Ls8n\n    ld a,1\n    or a,2\n    or a,3\n    or a,4\n    or a,5\n    or a,6\n    or a,7\n    jrne .Ls8n\n    scf\n    ret\n.Ls8n:\n    rcf\n    ret");
+    s8_define(cx, "runtime_s8_smallest", "    ld a,8\n    and a,9\n    and a,10\n    and a,11\n    and a,12\n    and a,13\n    and a,14\n    and a,15\n    cp a,#0xff\n    jrne .Ls8n\n    ld a,0\n    cp a,#0x80\n    jrne .Ls8n\n    ld a,1\n    or a,2\n    or a,3\n    or a,4\n    or a,5\n    or a,6\n    or a,7\n    jrne .Ls8n\n    scf\n    ret\n.Ls8n:\n    rcf\n    ret");
 }
 # the weak routines of a development build. The bytes of a report follow the call in program memory: kind (4), file (2), line (4), as
-# mvc_trap_report(uint32 kind, *char8 file, uint32 line) takes them. mvc_s8_report_stack first sets the stack back to its top
+# runtime_trap_report(uint32 kind, *char8 file, uint32 line) takes them. runtime_s8_report_stack first sets the stack back to its top
 $fn: s8_report_routines(ptr cx) -> void {
     $if (!bare_on(cx)) { $ret; }
-    s8_define(cx, "mvc_s8_report_stack", "    sim\n    popw y\n    ldw x,#__mvc_stack_top\n    decw x\n    ldw sp,x\n    jp mvc_s8_report_bytes");
-    s8_define(cx, "mvc_s8_report", "    sim\n    popw y\n    jp mvc_s8_report_bytes");
-    s8_define(cx, "mvc_s8_report_bytes", "    sub sp,#10\n    ldw x,y\n    ldw x,(x)\n    ldw (1,sp),x\n    ldw x,y\n    ldw x,(2,x)\n    ldw (3,sp),x\n    ldw x,y\n    ldw x,(4,x)\n    ldw (5,sp),x\n    ldw x,y\n    ldw x,(6,x)\n    ldw (7,sp),x\n    ldw x,y\n    ldw x,(8,x)\n    ldw (9,sp),x\n    jp mvc_bare_report");
-    s8_define(cx, "mvc_bare_report", "    ld a,mvc_bare_reporting\n    jrne .Ls8once\n    inc a\n    ld mvc_bare_reporting,a\n    call mvc_trap_report\n.Ls8once:\n    sim\n.Ls8stay:\n    jra .Ls8stay");
-    $if (find_function(cx, "mvc_trap_report") as int64 == 0) { s8_define(cx, "mvc_trap_report", "    ret"); }
+    s8_define(cx, "runtime_s8_report_stack", "    sim\n    popw y\n    ldw x,#__runtime_stack_top\n    decw x\n    ldw sp,x\n    jp runtime_s8_report_bytes");
+    s8_define(cx, "runtime_s8_report", "    sim\n    popw y\n    jp runtime_s8_report_bytes");
+    s8_define(cx, "runtime_s8_report_bytes", "    sub sp,#10\n    ldw x,y\n    ldw x,(x)\n    ldw (1,sp),x\n    ldw x,y\n    ldw x,(2,x)\n    ldw (3,sp),x\n    ldw x,y\n    ldw x,(4,x)\n    ldw (5,sp),x\n    ldw x,y\n    ldw x,(6,x)\n    ldw (7,sp),x\n    ldw x,y\n    ldw x,(8,x)\n    ldw (9,sp),x\n    jp runtime_bare_report");
+    s8_define(cx, "runtime_bare_report", "    ld a,runtime_bare_reporting\n    jrne .Ls8once\n    inc a\n    ld runtime_bare_reporting,a\n    call runtime_trap_report\n.Ls8once:\n    sim\n.Ls8stay:\n    jra .Ls8stay");
+    $if (find_function(cx, "runtime_trap_report") as int64 == 0) { s8_define(cx, "runtime_trap_report", "    ret"); }
     bare_flag(cx);
 }
 $fn: s8_runtime(ptr cx) -> void {

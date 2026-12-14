@@ -71,8 +71,8 @@ $fn: ppc_stubs(ptr cx) -> void {
         $if (rd(s, BS_FILE) < 0) { out_line(cx, "    li %r4, 0"); }
         $else { ppc_address(cx, "%r4", ".Lbf", rd(s, BS_FILE)); }
         ppc_constant(cx, "%r5", rd(s, BS_LINE));
-        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    b mvc_bare_stack"); }
-        $else { out_line(cx, "    b mvc_bare_report"); }
+        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    b runtime_bare_stack"); }
+        $else { out_line(cx, "    b runtime_bare_report"); }
         i <- i + 1;
     }
     list_cut(pending, 0);
@@ -153,32 +153,32 @@ $fn: ppc_function(ptr cx, ptr f, int64 index) -> void {
     out_text(cx, name);
     out_named(cx, ", .-", name, "");
 }
-# the weak routines of a development build: the report to mvc_trap_report(kind, file, line) with external interrupts masked, once; the same
+# the weak routines of a development build: the report to runtime_trap_report(kind, file, line) with external interrupts masked, once; the same
 # after the stack pointer is set to the top of the stack (the stack limit was passed); and the entry the program may install for its
 # exceptions, which passes the address in SRR0 as the line and no file
 $fn: ppc_runtime(ptr cx) -> void {
     $if (!bare_on(cx)) { $ret; }
-    bare_routine(cx, "mvc_bare_report");
+    bare_routine(cx, "runtime_bare_report");
     out_line(cx, "    mfmsr %r11");
     # clears MSR[EE], bit 16 of the 32 bit register
     out_line(cx, "    rlwinm %r11, %r11, 0, 17, 15");
     out_line(cx, "    mtmsr %r11");
     out_line(cx, "    isync");
-    out_line(cx, "    lis %r11, mvc_bare_reporting@ha");
-    out_line(cx, "    lbz %r12, mvc_bare_reporting@l(%r11)");
+    out_line(cx, "    lis %r11, runtime_bare_reporting@ha");
+    out_line(cx, "    lbz %r12, runtime_bare_reporting@l(%r11)");
     out_line(cx, "    cmpwi %r12, 0");
     out_line(cx, "    bne 1f");
     out_line(cx, "    li %r12, 1");
-    out_line(cx, "    stb %r12, mvc_bare_reporting@l(%r11)");
+    out_line(cx, "    stb %r12, runtime_bare_reporting@l(%r11)");
     out_line(cx, "    clrrwi %r1, %r1, 4");
     out_line(cx, "    li %r12, 0");
     out_line(cx, "    stwu %r12, -16(%r1)");
-    out_line(cx, "    bl mvc_trap_report");
+    out_line(cx, "    bl runtime_trap_report");
     out_line(cx, "1:");
     out_line(cx, "    trap");
     out_line(cx, "    b 1b");
-    bare_routine_end(cx, "mvc_bare_report");
-    bare_routine(cx, "mvc_bare_stack");
+    bare_routine_end(cx, "runtime_bare_report");
+    bare_routine(cx, "runtime_bare_stack");
     $if (thread_limit_on(cx)) {
         out_line(cx, "    mfmsr %r11");
         out_line(cx, "    rlwinm %r11, %r11, 0, 17, 15");
@@ -189,25 +189,25 @@ $fn: ppc_runtime(ptr cx) -> void {
             out_line(cx, "    lwz %r12, 4(%r11)");
             out_line(cx, "    stw %r12, 0(%r11)");
         } $else {
-            ppc_address(cx, "%r11", "__mvc_stack_limit", 0 - 1);
-            ppc_address(cx, "%r12", "mvc_stack_limit", 0 - 1);
+            ppc_address(cx, "%r11", "__runtime_stack_limit", 0 - 1);
+            ppc_address(cx, "%r12", "runtime_stack_limit", 0 - 1);
             out_line(cx, "    stw %r11, 0(%r12)");
         }
     }
     $if (thread_limit_core(cx)) { out_line(cx, "    lwz %r1, 8(%r11)"); }
-    $else { ppc_address(cx, "%r1", "__mvc_stack_top", 0 - 1); }
-    out_line(cx, "    b mvc_bare_report");
-    bare_routine_end(cx, "mvc_bare_stack");
-    bare_routine(cx, "mvc_fault_entry");
+    $else { ppc_address(cx, "%r1", "__runtime_stack_top", 0 - 1); }
+    out_line(cx, "    b runtime_bare_report");
+    bare_routine_end(cx, "runtime_bare_stack");
+    bare_routine(cx, "runtime_fault_entry");
     out_line(cx, "    mfsrr0 %r5");
     ppc_constant(cx, "%r3", BARE_FAULT);
     out_line(cx, "    li %r4, 0");
-    out_line(cx, "    b mvc_bare_stack");
-    bare_routine_end(cx, "mvc_fault_entry");
-    $if (find_function(cx, "mvc_trap_report") as int64 == 0) {
-        bare_routine(cx, "mvc_trap_report");
+    out_line(cx, "    b runtime_bare_stack");
+    bare_routine_end(cx, "runtime_fault_entry");
+    $if (find_function(cx, "runtime_trap_report") as int64 == 0) {
+        bare_routine(cx, "runtime_trap_report");
         out_line(cx, "    blr");
-        bare_routine_end(cx, "mvc_trap_report");
+        bare_routine_end(cx, "runtime_trap_report");
     }
     bare_flag(cx);
 }

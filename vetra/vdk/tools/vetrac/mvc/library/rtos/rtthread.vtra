@@ -37,18 +37,18 @@ $extern: "C" {
     $fn: rt_mq_detach(ptr queue) -> isize;
 }
 
-$fn: mvc_rtthread_take(ptr semaphore, int32 timeout) -> bool {
+$fn: runtime_rtthread_take(ptr semaphore, int32 timeout) -> bool {
     $var: isize got <- 0;
     $unsafe { got <- rt_sem_take(semaphore, timeout); }
     $ret got == RTTHREAD_EOK;
 }
-$fn: mvc_rtthread_lock(ptr mutex, int32 timeout) -> bool {
+$fn: runtime_rtthread_lock(ptr mutex, int32 timeout) -> bool {
     $var: isize got <- 0;
     $unsafe { got <- rt_mutex_take(mutex, timeout); }
     $ret got == RTTHREAD_EOK;
 }
 # the kernel answers the count of bytes received or a negative error
-$fn: mvc_rtthread_receive(ptr queue, ptr message, usize bytes, int32 timeout) -> bool {
+$fn: runtime_rtthread_receive(ptr queue, ptr message, usize bytes, int32 timeout) -> bool {
     $var: isize got <- 0;
     $unsafe { got <- rt_mq_recv(queue, message, bytes, timeout); }
     $ret got >= 0;
@@ -82,7 +82,7 @@ $extern: "C" {
 
 # inside an asynchronous task: waits for events without blocking the thread. The answer is the kernel's: RTTHREAD_EOK or a negative error.
 # A pending event cannot be told from a lasting error here, so the program bounds the number of polls; the answer after the last is returned
-$async $fn: mvc_rtthread_events(ptr event, uint32 set, uint8 option, *uint32 received, uint32 polls) -> isize {
+$async $fn: runtime_rtthread_events(ptr event, uint32 set, uint8 option, *uint32 received, uint32 polls) -> isize {
     $var: uint32 k <- 0;
     $loop {
         $var: isize got <- 0;
@@ -96,22 +96,22 @@ $async $fn: mvc_rtthread_events(ptr event, uint32 set, uint8 option, *uint32 rec
 # ---- asynchronous tasks in threads of the kernel -------------------------------------------------------------------------------------
 # a thread drives one asynchronous task, waiting one tick each time it suspends, and ends by returning. The task variable must stay until
 # the thread has ended. Tracked locks and channels of mvc are not safe between threads of the kernel
-$extern: "C" $fn: mvc_rtthread_thread_entry(ptr task) -> void {
-    $while (!mvc_task_poll(task)) { $unsafe { rt_thread_delay(1); } }
+$extern: "C" $fn: runtime_rtthread_thread_entry(ptr task) -> void {
+    $while (!runtime_task_poll(task)) { $unsafe { rt_thread_delay(1); } }
 }
 # stack and thread record are the program's; slice: ticks of one turn among equal priorities
-$fn: mvc_rtthread_task_start(ptr task, ptr name, uint8 priority, ptr stack, uint32 stack_bytes, ptr record, uint32 slice) -> bool {
+$fn: runtime_rtthread_task_start(ptr task, ptr name, uint8 priority, ptr stack, uint32 stack_bytes, ptr record, uint32 slice) -> bool {
     $var: isize got <- 0;
-    $unsafe { got <- rt_thread_init(record, name, mvc_rtthread_thread_entry, task, stack, stack_bytes, priority, slice); }
+    $unsafe { got <- rt_thread_init(record, name, runtime_rtthread_thread_entry, task, stack, stack_bytes, priority, slice); }
     $if (got != RTTHREAD_EOK) { $ret false; }
     $unsafe { got <- rt_thread_startup(record); }
     $ret got == RTTHREAD_EOK;
 }
 # inside a thread of the kernel: runs the asynchronous task to its end, waiting the given ticks between polls
-$fn: mvc_rtthread_await(ptr task, uint32 ticks) -> bool {
-    $while (!mvc_task_poll(task)) { $unsafe { rt_thread_delay(ticks); } }
-    $ret mvc_task_present(task);
+$fn: runtime_rtthread_await(ptr task, uint32 ticks) -> bool {
+    $while (!runtime_task_poll(task)) { $unsafe { rt_thread_delay(ticks); } }
+    $ret runtime_task_present(task);
 }
-$async $fn: mvc_rtthread_receive_async(ptr queue, ptr message, usize bytes) -> void {
-    $while (!mvc_rtthread_receive(queue, message, bytes, RTTHREAD_NO_WAIT)) { $yield; }
+$async $fn: runtime_rtthread_receive_async(ptr queue, ptr message, usize bytes) -> void {
+    $while (!runtime_rtthread_receive(queue, message, bytes, RTTHREAD_NO_WAIT)) { $yield; }
 }

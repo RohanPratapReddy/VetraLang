@@ -7,74 +7,74 @@ $lang: 6;
 $struct: MvcTask { uint32 state; uint32 flags; uint64 result; $fn(ptr) -> bool resume; }
 
 # true when the task is finished
-$fn: mvc_task_poll(ptr task) -> bool {
+$fn: runtime_task_poll(ptr task) -> bool {
     $var: *MvcTask t <- task as *MvcTask;
     $if (t.state == 0) { $ret true; }
     $var: $fn(ptr) -> bool step <- t.resume;
     $ret step(task);
 }
-$fn: mvc_task_done(ptr task) -> bool {
+$fn: runtime_task_done(ptr task) -> bool {
     $var: *MvcTask t <- task as *MvcTask;
     $ret t.state == 0;
 }
 # finished with a result
-$fn: mvc_task_present(ptr task) -> bool {
+$fn: runtime_task_present(ptr task) -> bool {
     $var: *MvcTask t <- task as *MvcTask;
     $ret t.state == 0 && (t.flags & 2) == 0;
 }
 # finished without one: cancelled, or a promise that failed
-$fn: mvc_task_failed(ptr task) -> bool {
+$fn: runtime_task_failed(ptr task) -> bool {
     $var: *MvcTask t <- task as *MvcTask;
     $ret t.state == 0 && (t.flags & 2) != 0;
 }
 # the result of a finished task as its bits; the code of a failed promise
-$fn: mvc_task_result(ptr task) -> uint64 {
+$fn: runtime_task_result(ptr task) -> uint64 {
     $var: *MvcTask t <- task as *MvcTask;
     $ret t.result;
 }
 # asks an unfinished task to stop when it is next resumed
-$fn: mvc_task_cancel(ptr task) -> void {
+$fn: runtime_task_cancel(ptr task) -> void {
     $var: *MvcTask t <- task as *MvcTask;
     $if (t.state != 0) { t.flags <- t.flags | 1; }
 }
 # how often the end of a scope resumes a task that stays inside $shield: 0 stands for 16,777,216 times, 4,294,967,295 for no limit
-$var: uint32 mvc_shield_most;
-$fn: mvc_task_shield_limit(uint32 resumes) -> void { mvc_shield_most <- resumes; }
+$var: uint32 runtime_shield_most;
+$fn: runtime_task_shield_limit(uint32 resumes) -> void { runtime_shield_most <- resumes; }
 # a task did not leave $shield while the scope that drops it resumed it: most likely it waits there for something that only code behind that
 # scope brings about, and the program would hang. The write outside the array stops every build here, with the call chain
-$fn: mvc_task_shield_stuck() -> void {
+$fn: runtime_task_shield_stuck() -> void {
     $var: Arr[uint8:1] stop;
     $var: usize place <- 1;
     stop[place] <- 0;
 }
 # the end of the scope that owns a task: an unfinished one is cancelled and resumed, so that its deferred blocks run. A task inside $shield
-# is resumed until it has left the block, but not for ever: past the limit of mvc_task_shield_limit the program stops in
-# mvc_task_shield_stuck. A wait under $shield that is expected to take longer needs a higher limit
-$fn: mvc_task_drop(ptr task) -> void {
+# is resumed until it has left the block, but not for ever: past the limit of runtime_task_shield_limit the program stops in
+# runtime_task_shield_stuck. A wait under $shield that is expected to take longer needs a higher limit
+$fn: runtime_task_drop(ptr task) -> void {
     $var: *MvcTask t <- task as *MvcTask;
     $if (t.state != 0) {
         t.flags <- t.flags | 1;
-        mvc_task_poll(task);
-        $var: uint32 most <- mvc_shield_most;
+        runtime_task_poll(task);
+        $var: uint32 most <- runtime_shield_most;
         $if (most == 0) { most <- 16777216; }
         $var: uint32 resumed <- 0;
         $while (t.state != 0 && (t.flags & 8) != 0) {
             $if (most != 4294967295) {
-                $if (resumed == most) { mvc_task_shield_stuck(); }
+                $if (resumed == most) { runtime_task_shield_stuck(); }
                 resumed <- resumed + 1;
             }
-            mvc_task_poll(task);
+            runtime_task_poll(task);
         }
     }
 }
 # the resume function of a future: only its promise finishes it
-$fn: mvc_future_pending(ptr task) -> bool { $ret mvc_task_done(task); }
+$fn: runtime_future_pending(ptr task) -> bool { $ret runtime_task_done(task); }
 # resumes a generator once: 0 it is at its end, 1 a value lies in the result, 2 it suspended without one
-$fn: mvc_iter_pull(ptr task) -> usize {
+$fn: runtime_iter_pull(ptr task) -> usize {
     $var: *MvcTask t <- task as *MvcTask;
     $if (t.state == 0) { $ret 0; }
     t.flags <- t.flags & 9;
-    $if (mvc_task_poll(task)) { $ret 0; }
+    $if (runtime_task_poll(task)) { $ret 0; }
     $if ((t.flags & 4) != 0) { $ret 1; }
     $ret 2;
 }

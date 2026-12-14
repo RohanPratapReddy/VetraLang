@@ -14,7 +14,7 @@ $fn: maxq_prologue(ptr cx, ptr rf) -> void {
         $var: int64 need <- frame + rd(rf, RF_MAXQ_OUTGOING) + 32;
         $var: int64 site <- bare_site(cx, BARE_STACK);
         $var: int64 fine <- local_label(cx);
-        maxq_load_sym(cx, 12, "__mvc_stack_limit");
+        maxq_load_sym(cx, 12, "__runtime_stack_limit");
         out_line(cx, "    move ap, #12");
         out_text(cx, "    add #");
         buf_dec(cx, rdp(cx, X_OUT), need & 65535);
@@ -46,8 +46,8 @@ $fn: maxq_stubs(ptr cx) -> void {
         $if (rd(s, BS_FILE) < 0) { out_line(cx, "    move a[9], #0"); }
         $else { out_with(cx, "    move a[9], #.Lbf", rd(s, BS_FILE), ""); }
         maxq_load_u16(cx, 10, rd(s, BS_LINE));
-        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    jump mvc_maxq_report_stack"); }
-        $else { out_line(cx, "    jump mvc_maxq_report"); }
+        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    jump runtime_maxq_report_stack"); }
+        $else { out_line(cx, "    jump runtime_maxq_report"); }
         i <- i + 1;
     }
     list_cut(pending, 0);

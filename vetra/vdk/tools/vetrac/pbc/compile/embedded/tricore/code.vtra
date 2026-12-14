@@ -179,8 +179,8 @@ $fn: tc_by_width(int64 n, ptr one, ptr two, ptr four) -> ptr {
 $fn: tc_store_result(ptr cx, int64 w, int64 d) -> void {
     $var: int64 n <- size_of_width(w);
     $if (n < 8) {
-        $if (signed_width(w)) { tc_call(cx, tc_by_width(n, "mvc_tc_sx1", "mvc_tc_sx2", "mvc_tc_sx4")); }
-        $else { tc_call(cx, tc_by_width(n, "mvc_tc_zx1", "mvc_tc_zx2", "mvc_tc_zx4")); }
+        $if (signed_width(w)) { tc_call(cx, tc_by_width(n, "runtime_tc_sx1", "runtime_tc_sx2", "runtime_tc_sx4")); }
+        $else { tc_call(cx, tc_by_width(n, "runtime_tc_zx1", "runtime_tc_zx2", "runtime_tc_zx4")); }
     }
     tc_put_a(cx, d);
 }
@@ -209,8 +209,8 @@ $fn: tc_check(ptr cx, ptr cond_prefix, int64 kind) -> void {
 $fn: tc_check_fits(ptr cx, int64 w) -> void {
     $var: int64 n <- size_of_width(w);
     $if (n >= 8) { $ret; }
-    $if (signed_width(w)) { tc_call(cx, tc_by_width(n, "mvc_tc_fits_s1", "mvc_tc_fits_s2", "mvc_tc_fits_s4")); }
-    $else { tc_call(cx, tc_by_width(n, "mvc_tc_fits_u1", "mvc_tc_fits_u2", "mvc_tc_fits_u4")); }
+    $if (signed_width(w)) { tc_call(cx, tc_by_width(n, "runtime_tc_fits_s1", "runtime_tc_fits_s2", "runtime_tc_fits_s4")); }
+    $else { tc_call(cx, tc_by_width(n, "runtime_tc_fits_u1", "runtime_tc_fits_u2", "runtime_tc_fits_u4")); }
     tc_check(cx, "jeq d0, #0", TRAP_OVERFLOW);
 }
 
@@ -220,7 +220,7 @@ $fn: tc_shift(ptr cx, int64 op, int64 w) -> void {
     $var: bool arithmetic <- op == B_SHR && signed_width(w);
     $if ((w & (W_CHECK_SHIFT | W_SHIFT_FILL)) != 0) {
         out_with(cx, "    mov d1, #", bits, "");
-        tc_call(cx, "mvc_tc_count");
+        tc_call(cx, "runtime_tc_count");
         $if ((w & W_CHECK_SHIFT) != 0) { tc_check(cx, "jne d0, #0", TRAP_SHIFT); }
         $else {
             $var: int64 fine <- local_label(cx);
@@ -232,9 +232,9 @@ $fn: tc_shift(ptr cx, int64 op, int64 w) -> void {
     } $else {
         out_with(cx, "    and d1, d4, #", bits - 1, "");
     }
-    $if (op == B_SHL) { tc_call(cx, "mvc_tc_shl"); }
-    $else $if (arithmetic) { tc_call(cx, "mvc_tc_sar"); }
-    $else { tc_call(cx, "mvc_tc_shr"); }
+    $if (op == B_SHL) { tc_call(cx, "runtime_tc_shl"); }
+    $else $if (arithmetic) { tc_call(cx, "runtime_tc_sar"); }
+    $else { tc_call(cx, "runtime_tc_shr"); }
 }
 $fn: tc_divide(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
     $var: bool s <- signed_width(w);
@@ -245,19 +245,19 @@ $fn: tc_divide(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
     tc_get_a(cx, a);
     tc_get_b(cx, b);
     $if (s && size_of_width(w) == 8 && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) {
-        tc_call(cx, "mvc_tc_smallest");
+        tc_call(cx, "runtime_tc_smallest");
         tc_check(cx, "jeq d0, #0", TRAP_OVERFLOW);
     }
-    $if (!s) { tc_call(cx, "mvc_tc_div"); }
-    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { tc_call(cx, "mvc_tc_div_floor"); }
-    $else { tc_call(cx, "mvc_tc_div_signed"); }
+    $if (!s) { tc_call(cx, "runtime_tc_div"); }
+    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { tc_call(cx, "runtime_tc_div_floor"); }
+    $else { tc_call(cx, "runtime_tc_div_signed"); }
     $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) {
         out_line(cx, "    mov d2, d6\n    mov d3, d7");
     }
     $if ((w & W_CHECK_OVERFLOW) != 0) { tc_check_fits(cx, w); }
     tc_store_result(cx, w, d);
 }
-# call a two-argument 64-bit helper (e.g. mvc_mul_overflow_u64 / i64) with 16 bytes on a10
+# call a two-argument 64-bit helper (e.g. runtime_mul_overflow_u64 / i64) with 16 bytes on a10
 $fn: tc_call_pair(ptr cx, ptr helper, int64 a, int64 b) -> void {
     out_line(cx, "    lea a10, [a10]-16");
     tc_get_a(cx, a);
@@ -281,12 +281,12 @@ $fn: tc_binary(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
     $var: bool s <- signed_width(w);
     $var: bool arithmetic <- false;
     $if (op == B_ADD) {
-        tc_call(cx, "mvc_tc_add");
+        tc_call(cx, "runtime_tc_add");
         arithmetic <- true;
     } $else $if (op == B_SUB) {
-        tc_call(cx, "mvc_tc_sub");
+        tc_call(cx, "runtime_tc_sub");
         arithmetic <- true;
-    } $else $if (op == B_MUL) { tc_call(cx, "mvc_tc_mul"); }
+    } $else $if (op == B_MUL) { tc_call(cx, "runtime_tc_mul"); }
     $else $if (op == B_AND) { out_line(cx, "    and d2, d2, d4\n    and d3, d3, d5"); }
     $else $if (op == B_OR) { out_line(cx, "    or d2, d2, d4\n    or d3, d3, d5"); }
     $else $if (op == B_XOR) { out_line(cx, "    xor d2, d2, d4\n    xor d3, d3, d5"); }
@@ -310,10 +310,10 @@ $fn: tc_compare(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
         $var: bool s <- signed_width(w);
         $var: bool want_less <- c == C_LT || c == C_GT;
         $if (s) {
-            tc_call(cx, "mvc_tc_cmp_slt");
+            tc_call(cx, "runtime_tc_cmp_slt");
             $if (!want_less) { out_line(cx, "    xor d2, d2, #1"); }
         } $else {
-            tc_call(cx, "mvc_tc_sub");
+            tc_call(cx, "runtime_tc_sub");
             # d0 = 0 iff unsigned A < B, d0 = 1 iff unsigned A >= B
             $if (want_less) { out_line(cx, "    eq d2, d0, #0"); }
             $else { out_line(cx, "    mov d2, d0"); }
@@ -323,7 +323,7 @@ $fn: tc_compare(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
 }
 $fn: tc_negate(ptr cx, int64 d, int64 a, int64 w) -> void {
     tc_get_a(cx, a);
-    tc_call(cx, "mvc_tc_neg");
+    tc_call(cx, "runtime_tc_neg");
     $if ((w & W_CHECK_OVERFLOW) != 0) {
         $if (size_of_width(w) == 8) { tc_check(cx, "jeq d1, #0", TRAP_OVERFLOW); }
         $else { tc_check_fits(cx, w); }
@@ -335,9 +335,9 @@ $fn: tc_constant(ptr cx, int64 d, int64 v) -> void {
     tc_load_u32(cx, 3, (v >&s 32) & 4294967295);
     tc_put_a(cx, d);
 }
-# continues when unsigned A < B (mvc_tc_sub returns d0 = 0 iff A < B), else traps
+# continues when unsigned A < B (runtime_tc_sub returns d0 = 0 iff A < B), else traps
 $fn: tc_check_below(ptr cx, int64 kind) -> void {
-    tc_call(cx, "mvc_tc_sub");
+    tc_call(cx, "runtime_tc_sub");
     tc_check(cx, "jeq d0, #0", kind);
 }
 
@@ -351,7 +351,7 @@ $fn: tc_load(ptr cx, int64 d, int64 a, int64 w) -> void {
         $else { out_line(cx, "    ld.w d2, [a2]0\n    mov d3, #0"); }
     } $else {
         out_with(cx, "    mov d1, #", n, "");
-        tc_call(cx, "mvc_tc_load");
+        tc_call(cx, "runtime_tc_load");
     }
     tc_store_result(cx, w, d);
 }
@@ -365,7 +365,7 @@ $fn: tc_store(ptr cx, int64 a, int64 b, int64 w) -> void {
         $else { out_line(cx, "    st.w [a2]0, d2"); }
     } $else {
         out_with(cx, "    mov d1, #", n, "");
-        tc_call(cx, "mvc_tc_store");
+        tc_call(cx, "runtime_tc_store");
     }
 }
 $fn: tc_bytes(ptr cx, bool copy, int64 a, int64 b, int64 count) -> void {
@@ -376,8 +376,8 @@ $fn: tc_bytes(ptr cx, bool copy, int64 a, int64 b, int64 count) -> void {
     }
     tc_pointer(cx, a);
     tc_load_u32(cx, 1, count);
-    $if (copy) { tc_call(cx, "mvc_tc_copy"); }
-    $else { tc_call(cx, "mvc_tc_clear"); }
+    $if (copy) { tc_call(cx, "runtime_tc_copy"); }
+    $else { tc_call(cx, "runtime_tc_clear"); }
 }
 
 # ---- calls ------------------------------------------------------------------------------------------------------------------------------
@@ -418,7 +418,7 @@ $fn: tc_invoke(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> void
             out_line(cx, "    mov.a a2, d1\n    add.a a2, a10, a2");
         }
         out_with(cx, "    mov d1, #", n, "");
-        tc_call(cx, "mvc_tc_store");
+        tc_call(cx, "runtime_tc_store");
         at <- at + n;
         i <- i + 2;
     }
@@ -440,10 +440,10 @@ $fn: tc_parameter(ptr cx, ptr rf, int64 offset, int64 k, int64 w) -> void {
     $var: int64 n <- size_of_width(w);
     tc_addr_fp(cx, 2, rd(rf, RF_TC_FRAME) + at);
     out_with(cx, "    mov d1, #", n, "");
-    tc_call(cx, "mvc_tc_load");
+    tc_call(cx, "runtime_tc_load");
     tc_addr_fp(cx, 2, tc_local_off(rf, offset));
     out_with(cx, "    mov d1, #", n, "");
-    tc_call(cx, "mvc_tc_store");
+    tc_call(cx, "runtime_tc_store");
 }
 $fn: tc_assembly_block(ptr cx, ptr record) -> void {
     buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
@@ -465,7 +465,7 @@ $fn: tc_assembly(ptr cx, ptr record) -> void {
         $var: int64 n <- size_of_width(rd(record, AS_OUT_WIDTH));
         tc_pointer(cx, rd(record, AS_OUT));
         out_with(cx, "    mov d1, #", n, "");
-        tc_call(cx, "mvc_tc_store");
+        tc_call(cx, "runtime_tc_store");
     }
 }
 
@@ -478,7 +478,7 @@ $fn: tc_atomic_load(ptr cx, int64 d, int64 a, int64 w) -> void {
     tc_pointer(cx, a);
     tc_hold(cx);
     out_with(cx, "    mov d1, #", n, "");
-    tc_call(cx, "mvc_tc_load");
+    tc_call(cx, "runtime_tc_load");
     tc_release(cx);
     tc_store_result(cx, w, d);
 }
@@ -488,7 +488,7 @@ $fn: tc_atomic_store(ptr cx, int64 a, int64 b, int64 w) -> void {
     tc_pointer(cx, a);
     tc_hold(cx);
     out_with(cx, "    mov d1, #", n, "");
-    tc_call(cx, "mvc_tc_store");
+    tc_call(cx, "runtime_tc_store");
     tc_release(cx);
 }
 $fn: tc_exchange_if(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
@@ -502,7 +502,7 @@ $fn: tc_exchange_if(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void
     tc_hold(cx);
     out_line(cx, "    mov.aa a12, a2");
     out_with(cx, "    mov d1, #", n, "");
-    tc_call(cx, "mvc_tc_load");
+    tc_call(cx, "runtime_tc_load");
     # compare low n bytes of loaded d2:d3 against expected d4:d5
     out_line(cx, "    xor d8, d2, d4\n    xor d9, d3, d5");
     $if (n == 1) { out_line(cx, "    and d8, d8, #255\n    mov d9, #0"); }
@@ -512,7 +512,7 @@ $fn: tc_exchange_if(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void
     out_with(cx, "    jne d8, #0, .Lok", end, "");
     out_line(cx, "    mov d8, d2\n    mov d9, d3\n    mov d2, d6\n    mov d3, d7\n    mov.aa a2, a12");
     out_with(cx, "    mov d1, #", n, "");
-    tc_call(cx, "mvc_tc_store");
+    tc_call(cx, "runtime_tc_store");
     out_line(cx, "    mov d2, d8\n    mov d3, d9");
     tc_ok(cx, end);
     tc_release(cx);
@@ -525,12 +525,12 @@ $fn: tc_fetch_add(ptr cx, int64 d, int64 a, int64 b, int64 w) -> void {
     tc_hold(cx);
     out_line(cx, "    mov.aa a12, a2");
     out_with(cx, "    mov d1, #", n, "");
-    tc_call(cx, "mvc_tc_load");
+    tc_call(cx, "runtime_tc_load");
     out_line(cx, "    mov d6, d2\n    mov d7, d3");
-    tc_call(cx, "mvc_tc_add");
+    tc_call(cx, "runtime_tc_add");
     out_line(cx, "    mov.aa a2, a12");
     out_with(cx, "    mov d1, #", n, "");
-    tc_call(cx, "mvc_tc_store");
+    tc_call(cx, "runtime_tc_store");
     tc_release(cx);
     out_line(cx, "    mov d2, d6\n    mov d3, d7");
     tc_store_result(cx, w, d);
@@ -609,5 +609,5 @@ $fn: tc_instruction(ptr cx, ptr rf, ptr i) -> void {
         tc_check_below(cx, TRAP_BOUNDS);
     } $else $if (op == IR_ASSEMBLY) { tc_assembly(cx, a as ptr); }
     $else $if (op == IR_TRAP) { tc_trap(cx, c); }
-    $else { die("mvc: an instruction the TriCore back end does not have"); }
+    $else { die("pbc: an instruction the TriCore back end does not have"); }
 }

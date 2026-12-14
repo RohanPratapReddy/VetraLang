@@ -112,8 +112,8 @@ $fn: pru_by_width(int64 n, ptr one, ptr two, ptr four) -> ptr {
 $fn: pru_store_result(ptr cx, int64 w, int64 d) -> void {
     $var: int64 n <- size_of_width(w);
     $if (n < 8) {
-        $if (signed_width(w)) { pru_call(cx, pru_by_width(n, "mvc_pru_sx1", "mvc_pru_sx2", "mvc_pru_sx4")); }
-        $else { pru_call(cx, pru_by_width(n, "mvc_pru_zx1", "mvc_pru_zx2", "mvc_pru_zx4")); }
+        $if (signed_width(w)) { pru_call(cx, pru_by_width(n, "runtime_pru_sx1", "runtime_pru_sx2", "runtime_pru_sx4")); }
+        $else { pru_call(cx, pru_by_width(n, "runtime_pru_zx1", "runtime_pru_zx2", "runtime_pru_zx4")); }
     }
     pru_put_a(cx, d);
 }
@@ -148,8 +148,8 @@ $fn: pru_check_reg(ptr cx, int64 reg, bool want_zero, int64 kind) -> void {
 $fn: pru_check_fits(ptr cx, int64 w) -> void {
     $var: int64 n <- size_of_width(w);
     $if (n >= 8) { $ret; }
-    $if (signed_width(w)) { pru_call(cx, pru_by_width(n, "mvc_pru_fits_s1", "mvc_pru_fits_s2", "mvc_pru_fits_s4")); }
-    $else { pru_call(cx, pru_by_width(n, "mvc_pru_fits_u1", "mvc_pru_fits_u2", "mvc_pru_fits_u4")); }
+    $if (signed_width(w)) { pru_call(cx, pru_by_width(n, "runtime_pru_fits_s1", "runtime_pru_fits_s2", "runtime_pru_fits_s4")); }
+    $else { pru_call(cx, pru_by_width(n, "runtime_pru_fits_u1", "runtime_pru_fits_u2", "runtime_pru_fits_u4")); }
     pru_check_reg(cx, 26, true, TRAP_OVERFLOW);
 }
 
@@ -158,14 +158,14 @@ $fn: pru_shift(ptr cx, int64 op, int64 w) -> void {
     $var: int64 bits <- 8 * size_of_width(w);
     $if ((w & W_CHECK_SHIFT) != 0) {
         pru_load_u32(cx, 21, bits);
-        pru_call(cx, "mvc_pru_count");
+        pru_call(cx, "runtime_pru_count");
         pru_check_reg(cx, 26, false, TRAP_SHIFT);
     } $else {
         out_line(cx, "    mov r21, r16");
     }
-    $if (op == B_SHL) { pru_call(cx, "mvc_pru_shl"); }
-    $else $if (signed_width(w)) { pru_call(cx, "mvc_pru_sar"); }
-    $else { pru_call(cx, "mvc_pru_shr"); }
+    $if (op == B_SHL) { pru_call(cx, "runtime_pru_shl"); }
+    $else $if (signed_width(w)) { pru_call(cx, "runtime_pru_sar"); }
+    $else { pru_call(cx, "runtime_pru_shr"); }
 }
 $fn: pru_divide(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
     $var: bool s <- signed_width(w);
@@ -176,12 +176,12 @@ $fn: pru_divide(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
     pru_get_a(cx, a);
     pru_get_b(cx, b);
     $if (s && size_of_width(w) == 8 && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) {
-        pru_call(cx, "mvc_pru_smallest");
+        pru_call(cx, "runtime_pru_smallest");
         pru_check_reg(cx, 26, false, TRAP_OVERFLOW);
     }
-    $if (!s) { pru_call(cx, "mvc_pru_div"); }
-    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { pru_call(cx, "mvc_pru_div_floor"); }
-    $else { pru_call(cx, "mvc_pru_div_signed"); }
+    $if (!s) { pru_call(cx, "runtime_pru_div"); }
+    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { pru_call(cx, "runtime_pru_div_floor"); }
+    $else { pru_call(cx, "runtime_pru_div_signed"); }
     $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) {
         out_line(cx, "    mov r14, r18\n    mov r15, r19");
     }
@@ -211,12 +211,12 @@ $fn: pru_binary(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
     $var: bool s <- signed_width(w);
     $var: bool arithmetic <- false;
     $if (op == B_ADD) {
-        pru_call(cx, "mvc_pru_add");
+        pru_call(cx, "runtime_pru_add");
         arithmetic <- true;
     } $else $if (op == B_SUB) {
-        pru_call(cx, "mvc_pru_sub");
+        pru_call(cx, "runtime_pru_sub");
         arithmetic <- true;
-    } $else $if (op == B_MUL) { pru_call(cx, "mvc_pru_mul"); }
+    } $else $if (op == B_MUL) { pru_call(cx, "runtime_pru_mul"); }
     $else $if (op == B_AND) { out_line(cx, "    and r14, r14, r16\n    and r15, r15, r17"); }
     $else $if (op == B_OR) { out_line(cx, "    or r14, r14, r16\n    or r15, r15, r17"); }
     $else $if (op == B_XOR) { out_line(cx, "    xor r14, r14, r16\n    xor r15, r15, r17"); }
@@ -242,11 +242,11 @@ $fn: pru_compare(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
         $var: bool s <- signed_width(w);
         $var: bool want_less <- c == C_LT || c == C_GT;
         $if (s) {
-            pru_call(cx, "mvc_pru_cmp_slt");
+            pru_call(cx, "runtime_pru_cmp_slt");
             $if (!want_less) { out_line(cx, "    xor r14, r14, 1"); }
         } $else {
             $var: int64 done <- local_label(cx);
-            pru_call(cx, "mvc_pru_sub");
+            pru_call(cx, "runtime_pru_sub");
             out_line(cx, "    ldi r14, 1");
             $if (want_less) { out_with(cx, "    qbne .Lok", done, ", r26, 0"); }
             $else { out_with(cx, "    qbeq .Lok", done, ", r26, 0"); }
@@ -258,7 +258,7 @@ $fn: pru_compare(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
 }
 $fn: pru_negate(ptr cx, int64 d, int64 a, int64 w) -> void {
     pru_get_a(cx, a);
-    pru_call(cx, "mvc_pru_neg");
+    pru_call(cx, "runtime_pru_neg");
     $if ((w & W_CHECK_OVERFLOW) != 0) {
         $if (size_of_width(w) == 8) { pru_check_reg(cx, 27, true, TRAP_OVERFLOW); }
         $else { pru_check_fits(cx, w); }
@@ -271,7 +271,7 @@ $fn: pru_constant(ptr cx, int64 d, int64 v) -> void {
     pru_put_a(cx, d);
 }
 $fn: pru_check_below(ptr cx, int64 kind) -> void {
-    pru_call(cx, "mvc_pru_sub");
+    pru_call(cx, "runtime_pru_sub");
     pru_check_reg(cx, 26, false, kind);
 }
 
@@ -284,7 +284,7 @@ $fn: pru_load(ptr cx, int64 d, int64 a, int64 w) -> void {
         out_with(cx, "    lbbo &r14.b0, r20, 0, ", n, "");
     } $else {
         pru_load_u32(cx, 21, n);
-        pru_call(cx, "mvc_pru_load");
+        pru_call(cx, "runtime_pru_load");
     }
     pru_store_result(cx, w, d);
 }
@@ -296,7 +296,7 @@ $fn: pru_store(ptr cx, int64 a, int64 b, int64 w) -> void {
         out_with(cx, "    sbbo &r14.b0, r20, 0, ", n, "");
     } $else {
         pru_load_u32(cx, 21, n);
-        pru_call(cx, "mvc_pru_store");
+        pru_call(cx, "runtime_pru_store");
     }
 }
 $fn: pru_bytes(ptr cx, bool copy, int64 a, int64 b, int64 count) -> void {
@@ -307,8 +307,8 @@ $fn: pru_bytes(ptr cx, bool copy, int64 a, int64 b, int64 count) -> void {
     }
     pru_pointer(cx, a);
     pru_load_u32(cx, 21, count);
-    $if (copy) { pru_call(cx, "mvc_pru_copy"); }
-    $else { pru_call(cx, "mvc_pru_clear"); }
+    $if (copy) { pru_call(cx, "runtime_pru_copy"); }
+    $else { pru_call(cx, "runtime_pru_clear"); }
 }
 
 # ---- calls & parameters -----------------------------------------------------------------------------------------------------------------
@@ -346,7 +346,7 @@ $fn: pru_invoke(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> voi
         $else $if (at <= 255) { out_with(cx, "    add r20, r2, ", at, ""); }
         $else { pru_load_u32(cx, 25, at); out_line(cx, "    add r20, r2, r25"); }
         pru_load_u32(cx, 21, n);
-        pru_call(cx, "mvc_pru_store");
+        pru_call(cx, "runtime_pru_store");
         at <- at + n;
         i <- i + 2;
     }
@@ -363,10 +363,10 @@ $fn: pru_parameter(ptr cx, ptr rf, int64 local_off, int64 arg_off, int64 w) -> v
     $var: int64 n <- size_of_width(w);
     pru_addr_fp(cx, 20, rd(rf, RF_PRU_FRAME) + 8 + arg_off);
     pru_load_u32(cx, 21, n);
-    pru_call(cx, "mvc_pru_load");
+    pru_call(cx, "runtime_pru_load");
     pru_addr_fp(cx, 20, pru_local_off(rf, local_off));
     pru_load_u32(cx, 21, n);
-    pru_call(cx, "mvc_pru_store");
+    pru_call(cx, "runtime_pru_store");
 }
 
 # ---- $asm & atomics (PRU is single-core deterministic: atomic ops are indivisible) -------------------------------------------------------
@@ -389,7 +389,7 @@ $fn: pru_assembly(ptr cx, ptr record) -> void {
         $var: int64 n <- size_of_width(rd(record, AS_OUT_WIDTH));
         pru_pointer(cx, rd(record, AS_OUT));
         pru_load_u32(cx, 21, n);
-        pru_call(cx, "mvc_pru_store");
+        pru_call(cx, "runtime_pru_store");
     }
 }
 $fn: pru_atomic_load(ptr cx, int64 d, int64 a, int64 w) -> void { pru_load(cx, d, a, w); }
@@ -400,7 +400,7 @@ $fn: pru_exchange_if(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> voi
     pru_pointer(cx, a);
     out_line(cx, "    sub r2, r2, 4\n    sbbo &r20.b0, r2, 0, 4");
     pru_load_u32(cx, 21, n);
-    pru_call(cx, "mvc_pru_load");
+    pru_call(cx, "runtime_pru_load");
     pru_get_b(cx, b);
     out_line(cx, "    xor r22, r14, r16\n    xor r23, r15, r17\n    or r22, r22, r23");
     out_with(cx, "    qbne .Lok", end, ", r22, 0");
@@ -408,7 +408,7 @@ $fn: pru_exchange_if(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> voi
     pru_get_a(cx, c);
     out_line(cx, "    lbbo &r20.b0, r2, 0, 4");
     pru_load_u32(cx, 21, n);
-    pru_call(cx, "mvc_pru_store");
+    pru_call(cx, "runtime_pru_store");
     out_line(cx, "    mov r14, r18\n    mov r15, r19");
     pru_ok(cx, end);
     out_line(cx, "    add r2, r2, 4");
@@ -420,12 +420,12 @@ $fn: pru_fetch_add(ptr cx, int64 d, int64 a, int64 b, int64 w) -> void {
     pru_pointer(cx, a);
     out_line(cx, "    sub r2, r2, 4\n    sbbo &r20.b0, r2, 0, 4");
     pru_load_u32(cx, 21, n);
-    pru_call(cx, "mvc_pru_load");
+    pru_call(cx, "runtime_pru_load");
     out_line(cx, "    mov r18, r14\n    mov r19, r15");
-    pru_call(cx, "mvc_pru_add");
+    pru_call(cx, "runtime_pru_add");
     out_line(cx, "    lbbo &r20.b0, r2, 0, 4\n    add r2, r2, 4");
     pru_load_u32(cx, 21, n);
-    pru_call(cx, "mvc_pru_store");
+    pru_call(cx, "runtime_pru_store");
     out_line(cx, "    mov r14, r18\n    mov r15, r19");
     pru_store_result(cx, w, d);
 }
@@ -505,5 +505,5 @@ $fn: pru_instruction(ptr cx, ptr rf, ptr i) -> void {
         pru_check_below(cx, TRAP_BOUNDS);
     } $else $if (op == IR_ASSEMBLY) { pru_assembly(cx, a as ptr); }
     $else $if (op == IR_TRAP) { pru_trap(cx, c); }
-    $else { die("mvc: an instruction the PRU back end does not have"); }
+    $else { die("pbc: an instruction the PRU back end does not have"); }
 }

@@ -5,7 +5,7 @@ $lang: 6;
 # RAMPZ (I/O address 0x3b) with interrupts masked and puts back what it held, so compiled code and handlers always meet it unchanged.
 # RAMPD, RAMPX, RAMPY and EIND are not touched: compiled code takes all of them to be zero.
 
-@cfg(target_feature = "avr-xmega") $fn: mvc_far_load_u8(uint32 address) -> uint8 {
+@cfg(target_feature = "avr-xmega") $fn: runtime_far_load_u8(uint32 address) -> uint8 {
     $var: uint16 low <- address as uint16;
     $var: uint16 high <- (address >&s 16) as uint16;
     $var: uint8 value <- 0;
@@ -23,7 +23,7 @@ $lang: 6;
     } }
     $ret value;
 }
-@cfg(target_feature = "avr-xmega") $fn: mvc_far_store_u8(uint32 address, uint8 byte) -> void {
+@cfg(target_feature = "avr-xmega") $fn: runtime_far_store_u8(uint32 address, uint8 byte) -> void {
     $var: uint16 low <- address as uint16;
     $var: uint16 high <- (address >&s 16) as uint16;
     $var: uint16 wide <- byte as uint16;
@@ -39,20 +39,20 @@ $lang: 6;
         out 0x3f, r25
     } }
 }
-@cfg(target_feature = "avr-xmega") $fn: mvc_far_read(*uint8 to, uint32 from, usize count) -> void {
+@cfg(target_feature = "avr-xmega") $fn: runtime_far_read(*uint8 to, uint32 from, usize count) -> void {
     $var: usize k <- 0;
     $var: uint32 at <- from;
     $while (k < count) {
-        to[k] <- mvc_far_load_u8(at);
+        to[k] <- runtime_far_load_u8(at);
         at <- at + 1;
         k <- k + 1;
     }
 }
-@cfg(target_feature = "avr-xmega") $fn: mvc_far_write(uint32 to, *uint8 from, usize count) -> void {
+@cfg(target_feature = "avr-xmega") $fn: runtime_far_write(uint32 to, *uint8 from, usize count) -> void {
     $var: usize k <- 0;
     $var: uint32 at <- to;
     $while (k < count) {
-        mvc_far_store_u8(at, from[k]);
+        runtime_far_store_u8(at, from[k]);
         at <- at + 1;
         k <- k + 1;
     }

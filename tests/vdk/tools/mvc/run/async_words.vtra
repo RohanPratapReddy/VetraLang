@@ -56,7 +56,7 @@ $async $fn: counted(*uint32 count) -> void {
 }
 $fn: owned(*uint32 cleaned) -> void {
     $var: $request[void] r <- outer(cleaned);
-    check(!mvc_task_done(r), "finished", "drop");
+    check(!runtime_task_done(r), "finished", "drop");
 }
 $fn: main() -> int64 {
     check(deferred() == 9, "wrong result", "defer");
@@ -66,7 +66,7 @@ $fn: main() -> int64 {
     check(cleaned == 11, "a dropped task did not clean up", "drop");
     cleaned <- 0;
     $var: $handle[void] waiting <- outer(&cleaned);
-    check(!mvc_task_poll(waiting), "finished", "cancel");
+    check(!runtime_task_poll(waiting), "finished", "cancel");
     $cancel waiting;
     check(cleaned == 0, "cleaned before the next resume", "cancel");
     $join waiting;
@@ -90,35 +90,35 @@ $fn: main() -> int64 {
     $var: $future[uint32] never;
     $var: $promise[uint32] refuses <- never;
     $fail refuses <- 3;
-    check($failed never && mvc_task_result(never) == 3, "wrong failure", "future");
+    check($failed never && runtime_task_result(never) == 3, "wrong failure", "future");
     $var: Arr[ptr:4] slots;
     $var: MvcExecutor executor;
-    mvc_executor_init(&executor, (&slots[0]) as *ptr, 4);
-    mvc_spawn_use(&executor);
+    runtime_executor_init(&executor, (&slots[0]) as *ptr, 4);
+    runtime_spawn_use(&executor);
     $var: uint32 turns <- 0;
     $if (true) {
         $var: $handle[void] background <- $spawn counted(&turns);
-        check(mvc_executor_poll(&executor) == 1, "not spawned", "spawn");
-        mvc_executor_poll(&executor);
-        check(!mvc_task_done(background), "finished", "spawn");
+        check(runtime_executor_poll(&executor) == 1, "not spawned", "spawn");
+        runtime_executor_poll(&executor);
+        check(!runtime_task_done(background), "finished", "spawn");
     }
-    check(mvc_executor_poll(&executor) == 0, "not taken back", "spawn");
+    check(runtime_executor_poll(&executor) == 0, "not taken back", "spawn");
     check(turns == 2, "wrong number of turns", "spawn");
     $var: MvcWaker tick;
     tick.woken <- 0;
     $var: $request[uint32] endless <- later(1000, 1);
-    $var: $handle[bool] limited <- mvc_within(endless, &tick, 2);
+    $var: $handle[bool] limited <- runtime_within(endless, &tick, 2);
     $var: uint32 rounds <- 0;
-    $while (!mvc_task_poll(limited) && rounds < 10) { mvc_wake(&tick); rounds <- rounds + 1; }
+    $while (!runtime_task_poll(limited) && rounds < 10) { runtime_wake(&tick); rounds <- rounds + 1; }
     check($present limited && !$past limited, "the limit did not end it", "within");
     $var: Arr[uint8:2] bytes;
     $var: MvcChannel channel;
-    mvc_channel_init(&channel, &bytes[0], 1, 2);
+    runtime_channel_init(&channel, &bytes[0], 1, 2);
     $var: uint8 out <- 9;
     $var: uint8 into <- 0;
-    $var: $handle[bool] receiving <- mvc_channel_receive(&channel, &into);
-    check(!mvc_task_poll(receiving), "received nothing", "channel");
-    check(mvc_channel_try_send(&channel, &out), "no room", "channel");
+    $var: $handle[bool] receiving <- runtime_channel_receive(&channel, &into);
+    check(!runtime_task_poll(receiving), "received nothing", "channel");
+    check(runtime_channel_try_send(&channel, &out), "no room", "channel");
     check($await receiving && into == 9, "wrong element", "channel");
     $if (test_failures != 0) { $ret 1; }
     $ret 0;

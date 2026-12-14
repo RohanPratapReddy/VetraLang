@@ -4,7 +4,7 @@ $lang: 6;
 # repository, tag nuttx-12.8.0). Firmware profile objects. Assumes int and pid_t of 32 bits. The storage of a semaphore is the program's, of
 # the size of sem_t in its build; nothing tests this. Answers below zero are errors, whose number the system keeps in errno, which is not
 # bound here. Message queues are not bound: mq_open takes variable arguments. A new task receives strings only, so no asynchronous task is
-# handed to it; mvc_nuttx_await runs one inside any task. Nothing here has been linked with or run on a system.
+# handed to it; runtime_nuttx_await runs one inside any task. Nothing here has been linked with or run on a system.
 $import: core/task;
 
 $extern: "C" {
@@ -23,12 +23,12 @@ $extern: "C" {
 }
 
 # runs the asynchronous task to its end inside the calling task, sleeping the given microseconds between polls
-$fn: mvc_nuttx_await(ptr task, uint32 microseconds) -> bool {
-    $while (!mvc_task_poll(task)) { $unsafe { usleep(microseconds); } }
-    $ret mvc_task_present(task);
+$fn: runtime_nuttx_await(ptr task, uint32 microseconds) -> bool {
+    $while (!runtime_task_poll(task)) { $unsafe { usleep(microseconds); } }
+    $ret runtime_task_present(task);
 }
 # inside an asynchronous task: takes a semaphore without blocking; at most polls attempts
-$async $fn: mvc_nuttx_take(ptr semaphore, uint32 polls) -> bool {
+$async $fn: runtime_nuttx_take(ptr semaphore, uint32 polls) -> bool {
     $var: uint32 k <- 0;
     $while (k < polls) {
         $var: int32 got <- 0;

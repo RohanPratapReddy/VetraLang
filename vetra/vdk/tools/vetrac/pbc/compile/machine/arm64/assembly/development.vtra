@@ -12,13 +12,13 @@ $fn: arm_address(ptr cx, ptr reg, ptr label, int64 n) -> void { out_page(cx, reg
 $fn: arm_trap_stub(ptr cx, int64 n) -> void {
     arm_address(cx, "x0", ".Ldm", n);
     out_line(cx, "    mov x1, x29");
-    out_named(cx, "    bl \"", link_name(cx, "mvc_development_trap"), "\"");
+    out_named(cx, "    bl \"", link_name(cx, "runtime_development_trap"), "\"");
     out_line(cx, "    udf #0");
 }
 # the entry of a development program, after the arguments are in reach: the runtime starts, main runs, the runtime finishes; leaves the exit
 # status in x0. x19 and x20 are kept by the functions called.
 $fn: arm_development_entry(ptr cx, bool returns_nothing) -> void {
-    $var: bool memory <- find_function(cx, "mvc_development_memory_start") as int64 != 0;
+    $var: bool memory <- find_function(cx, "runtime_development_memory_start") as int64 != 0;
     out_line(cx, "    ldr x19, [sp]");
     out_line(cx, "    add x20, sp, #8");
     out_line(cx, "    mov x9, sp");
@@ -29,10 +29,10 @@ $fn: arm_development_entry(ptr cx, bool returns_nothing) -> void {
     arm_constant(cx, "x1", list_len(rdp(cx, X_LINE_TABLE)) // 2);
     arm_constant(cx, "x2", development_budget(cx, X_BUDGET_STACK, 7340032));
     arm_constant(cx, "x3", development_budget(cx, X_BUDGET_SECONDS, 60));
-    out_line(cx, "    bl \"mvc_development_start\"");
+    out_line(cx, "    bl \"runtime_development_start\"");
     $if (memory) {
         arm_constant(cx, "x0", development_budget(cx, X_BUDGET_MEMORY, 1073741824));
-        out_line(cx, "    bl \"mvc_development_memory_start\"");
+        out_line(cx, "    bl \"runtime_development_memory_start\"");
     }
     out_line(cx, "    mov x29, #0");
     out_line(cx, "    mov x0, x19");
@@ -40,12 +40,12 @@ $fn: arm_development_entry(ptr cx, bool returns_nothing) -> void {
     out_line(cx, "    bl \"main\"");
     $if (returns_nothing) { out_line(cx, "    mov x19, #0"); }
     $else { out_line(cx, "    mov x19, x0"); }
-    $if (memory) { out_line(cx, "    bl \"mvc_development_memory_finish\""); }
+    $if (memory) { out_line(cx, "    bl \"runtime_development_memory_finish\""); }
     $if (rd(cx, X_EXERCISED) != 0) {
         out_line(cx, "    adrp x0, .Lcv_table");
         out_line(cx, "    add x0, x0, :lo12:.Lcv_table");
         arm_constant(cx, "x1", list_len(rdp(cx, X_EXERCISED_LIST)));
-        out_line(cx, "    bl \"mvc_development_record\"");
+        out_line(cx, "    bl \"runtime_development_record\"");
     }
     out_line(cx, "    mov x0, x19");
 }

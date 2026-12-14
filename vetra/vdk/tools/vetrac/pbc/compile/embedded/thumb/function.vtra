@@ -37,8 +37,8 @@ $fn: th_stubs(ptr cx) -> void {
         $if (rd(s, BS_FILE) < 0) { out_line(cx, "    movs r1, #0"); }
         $else { th_numbered_address(cx, "r1", ".Lbf", rd(s, BS_FILE)); }
         th_constant(cx, "r2", rd(s, BS_LINE));
-        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    bl mvc_bare_stack"); }
-        $else { out_line(cx, "    bl mvc_bare_report"); }
+        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    bl runtime_bare_stack"); }
+        $else { out_line(cx, "    bl runtime_bare_report"); }
         i <- i + 1;
     }
     list_cut(pending, 0);
@@ -113,9 +113,9 @@ $fn: th_mask_before_v6(ptr cx, int64 bits) -> void {
 # the faulting instruction as the line and no file
 $fn: th_runtime(ptr cx) -> void {
     $if (!bare_on(cx)) { $ret; }
-    bare_routine(cx, "mvc_bare_report");
+    bare_routine(cx, "runtime_bare_report");
     $if (arm_before_v6(cx)) { th_mask_before_v6(cx, 128); } $else { out_line(cx, "    cpsid i"); }
-    th_address(cx, "r3", "mvc_bare_reporting");
+    th_address(cx, "r3", "runtime_bare_reporting");
     out_line(cx, "    ldrb r4, [r3]");
     out_line(cx, "    cmp r4, #0");
     out_line(cx, "    bne 1f");
@@ -125,11 +125,11 @@ $fn: th_runtime(ptr cx) -> void {
     out_line(cx, "    movs r5, #7");
     out_line(cx, "    bics r4, r4, r5");
     out_line(cx, "    mov sp, r4");
-    out_line(cx, "    bl mvc_trap_report");
+    out_line(cx, "    bl runtime_trap_report");
     out_line(cx, "1:");
     out_line(cx, "    udf #0");
-    bare_routine_end(cx, "mvc_bare_report");
-    bare_routine(cx, "mvc_bare_stack");
+    bare_routine_end(cx, "runtime_bare_report");
+    bare_routine(cx, "runtime_bare_stack");
     $if (thread_limit_on(cx)) {
         $if (arm_before_v6(cx)) { th_mask_before_v6(cx, 192); }
         $else $if (arm_application_or_real_time(cx)) { out_line(cx, "    cpsid if"); }
@@ -138,17 +138,17 @@ $fn: th_runtime(ptr cx) -> void {
             out_line(cx, "    mrc p15, #0, r3, c13, c0, #4");
             out_line(cx, "    ldr r4, [r3, #4]");
         } $else {
-            th_address(cx, "r3", "mvc_stack_limit");
-            th_address(cx, "r4", "__mvc_stack_limit");
+            th_address(cx, "r3", "runtime_stack_limit");
+            th_address(cx, "r4", "__runtime_stack_limit");
         }
         out_line(cx, "    str r4, [r3]");
     }
     $if (thread_limit_core(cx)) { out_line(cx, "    ldr r3, [r3, #8]"); }
-    $else { th_address(cx, "r3", "__mvc_stack_top"); }
+    $else { th_address(cx, "r3", "__runtime_stack_top"); }
     out_line(cx, "    mov sp, r3");
-    out_line(cx, "    bl mvc_bare_report");
-    bare_routine_end(cx, "mvc_bare_stack");
-    bare_routine(cx, "mvc_fault_entry");
+    out_line(cx, "    bl runtime_bare_report");
+    bare_routine_end(cx, "runtime_bare_stack");
+    bare_routine(cx, "runtime_fault_entry");
     $if (arm_application_or_real_time(cx)) {
         # reached from the exception table of the program, in an exception mode: both interrupt kinds off; the line reported is the link
         # register of that mode, which lies past the instruction by an amount that depends on the exception
@@ -168,12 +168,12 @@ $fn: th_runtime(ptr cx) -> void {
     }
     th_constant(cx, "r0", BARE_FAULT);
     out_line(cx, "    movs r1, #0");
-    out_line(cx, "    bl mvc_bare_stack");
-    bare_routine_end(cx, "mvc_fault_entry");
-    $if (find_function(cx, "mvc_trap_report") as int64 == 0) {
-        bare_routine(cx, "mvc_trap_report");
+    out_line(cx, "    bl runtime_bare_stack");
+    bare_routine_end(cx, "runtime_fault_entry");
+    $if (find_function(cx, "runtime_trap_report") as int64 == 0) {
+        bare_routine(cx, "runtime_trap_report");
         out_line(cx, "    bx lr");
-        bare_routine_end(cx, "mvc_trap_report");
+        bare_routine_end(cx, "runtime_trap_report");
     }
     bare_flag(cx);
 }

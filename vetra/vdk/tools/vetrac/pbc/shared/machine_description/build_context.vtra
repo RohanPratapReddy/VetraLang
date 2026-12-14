@@ -86,15 +86,15 @@ $fn: narrow_operation_helper(ptr cx, int64 op, int64 w) -> ptr {
     $if (is_division(op)) {
         $if (n < 8 && hardware_divide(cx)) { $ret 0 as ptr; }
         $if (!signed_width(w)) {
-            $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) { $ret "mvc_wide_remainder"; }
-            $ret "mvc_wide_divide";
+            $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) { $ret "runtime_wide_remainder"; }
+            $ret "runtime_wide_divide";
         }
-        $if (op == B_DIVIDE) { $ret "mvc_wide_signed_divide"; }
-        $if (op == B_REMAINDER) { $ret "mvc_wide_signed_remainder"; }
-        $if (op == B_FLOOR_DIVIDE) { $ret "mvc_wide_floor_divide"; }
-        $ret "mvc_wide_floor_remainder";
+        $if (op == B_DIVIDE) { $ret "runtime_wide_signed_divide"; }
+        $if (op == B_REMAINDER) { $ret "runtime_wide_signed_remainder"; }
+        $if (op == B_FLOOR_DIVIDE) { $ret "runtime_wide_floor_divide"; }
+        $ret "runtime_wide_floor_remainder";
     }
-    $if (op == B_MUL && !long_multiply(cx) && (n == 8 || (n == 4 && (w & W_CHECK_OVERFLOW) != 0))) { $ret "mvc_wide_multiply"; }
+    $if (op == B_MUL && !long_multiply(cx) && (n == 8 || (n == 4 && (w & W_CHECK_OVERFLOW) != 0))) { $ret "runtime_wide_multiply"; }
     $ret 0 as ptr;
 }
 # the function that tests a checked 64 bit product, or null
@@ -102,8 +102,8 @@ $fn: narrow_operation_helper(ptr cx, int64 op, int64 w) -> ptr {
 # the function that tests a checked 64 bit product, or null
 $fn: narrow_check_helper(int64 op, int64 w) -> ptr {
     $if (op != B_MUL || size_of_width(w) != 8 || (w & W_CHECK_OVERFLOW) == 0) { $ret 0 as ptr; }
-    $if (signed_width(w)) { $ret "mvc_wide_signed_multiply_overflows"; }
-    $ret "mvc_wide_multiply_overflows";
+    $if (signed_width(w)) { $ret "runtime_wide_signed_multiply_overflows"; }
+    $ret "runtime_wide_multiply_overflows";
 }
 
 $fn: helper_wanted(ptr cx, ptr wanted, ptr name) -> void {
@@ -112,7 +112,7 @@ $fn: helper_wanted(ptr cx, ptr wanted, ptr name) -> void {
     $if (map_find(wanted, sym) as int64 == 0) { map_put(cx, wanted, sym, 1); }
 }
 
-$fn: helper_function(ptr cx, ptr f) -> bool { $ret rd(f, IF_LIBRARY) != 0 && starts_with(rdp(f, IF_NAME), "mvc_wide_"); }
+$fn: helper_function(ptr cx, ptr f) -> bool { $ret rd(f, IF_LIBRARY) != 0 && starts_with(rdp(f, IF_NAME), "runtime_wide_"); }
 
 $fn: helper_needs(ptr cx, ptr wanted, ptr f) -> void {
     $var: ptr code <- rdp(f, IF_CODE);
@@ -124,7 +124,7 @@ $fn: helper_needs(ptr cx, ptr wanted, ptr f) -> void {
             helper_wanted(cx, wanted, narrow_operation_helper(cx, rd(i, IR_C), rd(i, IR_W)));
             helper_wanted(cx, wanted, narrow_check_helper(rd(i, IR_C), rd(i, IR_W)));
         }
-        $if (rd(i, IR_OP) == IR_CALL && rd(i, IR_A) != 0 && starts_with(rd(i, IR_A) as ptr, "mvc_wide_")) { helper_wanted(cx, wanted, rd(i, IR_A) as ptr); }
+        $if (rd(i, IR_OP) == IR_CALL && rd(i, IR_A) != 0 && starts_with(rd(i, IR_A) as ptr, "runtime_wide_")) { helper_wanted(cx, wanted, rd(i, IR_A) as ptr); }
         off <- off + IR_BYTES;
     }
 }
@@ -173,7 +173,7 @@ $fn: narrow_prune(ptr cx) -> void {
 # A register of the core holds the address of that core's record: three words, the lowest address of the stack in force, the lowest
 # address of the stack the report of this core runs on, and the top of that stack. Every stack test reads the first word through the
 # register. The program's start up code sets the register before the first function that is tested; the start up code mvc writes for a chip
-# does it for the first core, with the weak record mvc_stack_limit (the limit of the linker script twice and the top of the first stack).
+# does it for the first core, with the weak record runtime_stack_limit (the limit of the linker script twice and the top of the first stack).
 # The registers, from the documents of their makers (docs/platform/vdk/29-mvc-chips.md, Section 14):
 #   x86_64 and i386       the base of GS                          arm64           TPIDR_EL1
 #   armv6k, armv7a, armv7r (ARM or Thumb)  TPIDRPRW               riscv32, riscv64, loongarch64   tp
@@ -221,10 +221,10 @@ $fn: chip_flash_given(ptr cx) -> bool { $ret chip_has(cx, "flash.code.origin") |
 
 # once the target and the convention of the chip are known
 $fn: chip_flash_apply(ptr cx) -> void {
-    $if (chip_has(cx, "esp.cache")) { chip_bad_value(cx, "esp.cache", "no value: it belongs to a chip mvc does not build for"); }
+    $if (chip_has(cx, "esp.cache")) { chip_bad_value(cx, "esp.cache", "no value: it belongs to a chip pbc does not build for"); }
     $if (!chip_flash_given(cx)) { $ret; }
     $var: bool riscv <- rd(cx, X_TARGET) == TARGET_RISCV32 && chip_is(cx, "startup", "riscv") && (chip_is(cx, "trap", "table") || chip_is(cx, "trap", "direct"));
-    $if (!riscv) { chip_bad_value(cx, "flash.code.origin", "code and constants in flash are written for RV32 (trap table or direct) with the start up code of mvc (esp32c3-flash, esp32c6-flash)"); }
+    $if (!riscv) { chip_bad_value(cx, "flash.code.origin", "code and constants in flash are written for RV32 (trap table or direct) with the start up code of Vetra programs (esp32c3-flash, esp32c6-flash)"); }
     $if (!chip_is(cx, "data.load", "loaded") || !chip_is(cx, "boot", "none")) { chip_bad_value(cx, "flash.code.origin", "it goes with data.load: loaded and boot: none, as the boot loader in flash loads the internal memories"); }
     $var: int64 code <- chip_number(cx, "flash.code.origin");
     $var: int64 data <- chip_number(cx, "flash.data.origin");

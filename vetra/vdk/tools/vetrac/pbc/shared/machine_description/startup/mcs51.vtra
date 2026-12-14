@@ -4,7 +4,7 @@ $lang: 6;
 # memory, where execution starts at address 0; data.origin and data.size the external data memory, on the chip or off it, which holds every
 # variable, constant and frame. iram.size is the internal memory, 128 or 256 bytes: the stack of the processor grows up in it from 0x30, and
 # sp.margin bytes at its end are left for what runs behind the test of a function's entry. vectors says how many interrupt vectors, 8 bytes
-# apart from address 3, the chip has; the program defines the @interrupt functions mvc_irq_0 and so on that it uses. No watchdog is served.
+# apart from address 3, the chip has; the program defines the @interrupt functions runtime_irq_0 and so on that it uses. No watchdog is served.
 
 $fn: chip_script_8051(ptr cx, ptr b) -> void {
     $if (!chip_is(cx, "data.load", "copy")) { chip_bad_value(cx, "data.load", "copy: constants and initialised data are copied from the program memory into the data memory"); }
@@ -25,55 +25,55 @@ $fn: chip_script_8051(ptr cx, ptr b) -> void {
     chip_line(cx, b, "}");
     chip_line(cx, b, "SECTIONS {");
     chip_line(cx, b, "  .vectors : { KEEP(*(.vectors)) } > code");
-    chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.text .text.*) } > code");
-    chip_line(cx, b, "  .data : { __mvc_data_start = .; *(.rodata .rodata.*) *(.data .data.*) __mvc_data_end = .; } > data AT> code");
-    chip_line(cx, b, "  __mvc_data_load = LOADADDR(.data);");
-    chip_line(cx, b, "  .bss (NOLOAD) : { __mvc_bss_start = .; *(.bss .bss.*) *(COMMON) __mvc_bss_end = .; } > data");
-    chip_stack_symbols(cx, b, "__mvc_bss_end", data + size);
+    chip_line(cx, b, "  .text : { KEEP(*(.runtime.init)) *(.text .text.*) } > code");
+    chip_line(cx, b, "  .data : { __runtime_data_start = .; *(.rodata .rodata.*) *(.data .data.*) __runtime_data_end = .; } > data AT> code");
+    chip_line(cx, b, "  __runtime_data_load = LOADADDR(.data);");
+    chip_line(cx, b, "  .bss (NOLOAD) : { __runtime_bss_start = .; *(.bss .bss.*) *(COMMON) __runtime_bss_end = .; } > data");
+    chip_stack_symbols(cx, b, "__runtime_bss_end", data + size);
     # the highest stack pointer of the processor a function may be entered with
-    chip_with(cx, b, "  __mvc_sp_limit = ", internal - 1 - margin, ";");
+    chip_with(cx, b, "  __runtime_sp_limit = ", internal - 1 - margin, ";");
     chip_line(cx, b, "}");
 }
 # the stack pointers of both stacks as they are at the start
-$fn: chip_8051_stacks(ptr cx, ptr b) -> void { chip_line(cx, b, "    mov 0xd0,#0\n    mov 0x81,#0x2f\n    mov 0x20,#hi8(__mvc_stack_top)\n    mov 0x21,#lo8(__mvc_stack_top)"); }
+$fn: chip_8051_stacks(ptr cx, ptr b) -> void { chip_line(cx, b, "    mov 0xd0,#0\n    mov 0x81,#0x2f\n    mov 0x20,#hi8(__runtime_stack_top)\n    mov 0x21,#lo8(__runtime_stack_top)"); }
 $fn: chip_startup_8051(ptr cx, ptr b) -> void {
     $var: int64 count <- chip_number(cx, "vectors");
     $if (count > 31) { chip_bad_value(cx, "vectors", "at most 31"); }
     chip_section(cx, b, ".vectors", ",\"ax\",%progbits");
-    chip_line(cx, b, "    ljmp mvc_reset");
+    chip_line(cx, b, "    ljmp runtime_reset");
     $var: int64 k <- 0;
     $while (k < count) {
         $if (k != 0) { chip_line(cx, b, "    .zero 5"); }
-        chip_text_line(cx, b, "    ljmp ", chip_number_name(cx, "mvc_irq_", k), "");
+        chip_text_line(cx, b, "    ljmp ", chip_number_name(cx, "runtime_irq_", k), "");
         k <- k + 1;
     }
-    chip_section(cx, b, ".mvc.init", ",\"ax\",%progbits");
-    chip_entry_label(cx, b, "mvc_reset");
+    chip_section(cx, b, ".runtime.init", ",\"ax\",%progbits");
+    chip_entry_label(cx, b, "runtime_reset");
     # no interrupts until the program asks for them
     chip_line(cx, b, "    mov 0xa8,#0");
     chip_8051_stacks(cx, b);
     # R4:R5 walks the program memory, R6:R7 the data memory
-    chip_line(cx, b, "    mov r4,#hi8(__mvc_data_load)\n    mov r5,#lo8(__mvc_data_load)\n    mov r6,#hi8(__mvc_data_start)\n    mov r7,#lo8(__mvc_data_start)");
-    chip_line(cx, b, ".Lrs_copy:\n    mov a,r7\n    xrl a,#lo8(__mvc_data_end)\n    jnz .Lrs_byte\n    mov a,r6\n    xrl a,#hi8(__mvc_data_end)\n    jz .Lrs_copied");
+    chip_line(cx, b, "    mov r4,#hi8(__runtime_data_load)\n    mov r5,#lo8(__runtime_data_load)\n    mov r6,#hi8(__runtime_data_start)\n    mov r7,#lo8(__runtime_data_start)");
+    chip_line(cx, b, ".Lrs_copy:\n    mov a,r7\n    xrl a,#lo8(__runtime_data_end)\n    jnz .Lrs_byte\n    mov a,r6\n    xrl a,#hi8(__runtime_data_end)\n    jz .Lrs_copied");
     chip_line(cx, b, ".Lrs_byte:\n    mov 0x83,r4\n    mov 0x82,r5\n    clr a\n    movc a,@a+dptr\n    inc dptr\n    mov r4,0x83\n    mov r5,0x82\n    mov 0x83,r6\n    mov 0x82,r7\n    movx @dptr,a\n    inc dptr\n    mov r6,0x83\n    mov r7,0x82\n    sjmp .Lrs_copy");
-    chip_line(cx, b, ".Lrs_copied:\n    mov dptr,#__mvc_bss_start");
-    chip_line(cx, b, ".Lrs_clear:\n    mov a,0x82\n    xrl a,#lo8(__mvc_bss_end)\n    jnz .Lrs_zero\n    mov a,0x83\n    xrl a,#hi8(__mvc_bss_end)\n    jz .Lrs_cleared");
+    chip_line(cx, b, ".Lrs_copied:\n    mov dptr,#__runtime_bss_start");
+    chip_line(cx, b, ".Lrs_clear:\n    mov a,0x82\n    xrl a,#lo8(__runtime_bss_end)\n    jnz .Lrs_zero\n    mov a,0x83\n    xrl a,#hi8(__runtime_bss_end)\n    jz .Lrs_cleared");
     chip_line(cx, b, ".Lrs_zero:\n    clr a\n    movx @dptr,a\n    inc dptr\n    sjmp .Lrs_clear");
     chip_line(cx, b, ".Lrs_cleared:\n    lcall main\n.Lrs_halt:\n    clr 0xaf\n    sjmp .Lrs_halt");
     # an interrupt without a handler: a development build reports it as kind 8, with no place
-    chip_entry_label(cx, b, "mvc_default_vector");
+    chip_entry_label(cx, b, "runtime_default_vector");
     chip_line(cx, b, "    clr 0xaf");
     $if (bare_on(cx)) {
         chip_8051_stacks(cx, b);
-        chip_line(cx, b, "    lcall mvc_51_report\n    .byte 0,0,0,8,0,0,0,0,0,0");
+        chip_line(cx, b, "    lcall runtime_51_report\n    .byte 0,0,0,8,0,0,0,0,0,0");
     } $else { chip_line(cx, b, ".Lrs_stay:\n    sjmp .Lrs_stay"); }
     # a handler the program does not define: weak, so that another object may define it
     k <- 0;
     $while (k < count) {
-        $var: ptr name <- chip_number_name(cx, "mvc_irq_", k);
+        $var: ptr name <- chip_number_name(cx, "runtime_irq_", k);
         $if (!chip_defines(cx, name)) {
             chip_text_line(cx, b, "    .weak ", name, "");
-            chip_text_line(cx, b, "", name, ":\n    ljmp mvc_default_vector");
+            chip_text_line(cx, b, "", name, ":\n    ljmp runtime_default_vector");
         }
         k <- k + 1;
     }

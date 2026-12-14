@@ -158,7 +158,7 @@ $fn: async_cancel_point(ptr cx, ptr at, int64 child) -> void {
     $var: int64 asked <- ir_value(cx, at, IR_BINARY, flags, ir_constant(cx, at, TASK_ASKED), B_AND, 4);
     $var: int64 none <- ir_value(cx, at, IR_COMPARE, asked, ir_constant(cx, at, 0), C_EQ, 4);
     ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, none, 0, go, 0);
-    $if (child >= 0) { task_call_void(cx, at, "mvc_task_drop", local_address(cx, at, child)); }
+    $if (child >= 0) { task_call_void(cx, at, "runtime_task_drop", local_address(cx, at, child)); }
     defers_run(cx, at, 0);
     wr(cx, X_TEMP, 0);
     async_set(cx, at, TASK_FLAGS, TASK_ENDED_WITHOUT);
@@ -372,9 +372,9 @@ $fn: task_ready(ptr cx, ptr at, int64 offset, int64 resume) -> void { task_heade
 # the program, or library/core/spawn, says where spawned tasks run
 $fn: spawn_hook(ptr cx, ptr at, ptr name) -> void {
     $var: ptr g <- global_find(cx, sym_of(cx, name));
-    $if (g as int64 == 0 || rd(g, G_KIND) != GK_FN) { fail(cx, at, "spawn_hook", "$spawn hands the task to the program's mvc_spawn_task and takes it back with mvc_spawn_end: define both, or $import: core/spawn"); }
+    $if (g as int64 == 0 || rd(g, G_KIND) != GK_FN) { fail(cx, at, "spawn_hook", "$spawn hands the task to the program's runtime_spawn_task and takes it back with runtime_spawn_end: define both, or $import: core/spawn"); }
     resolve_signature(cx, g);
-    $if (list_len(rdp(rdp(g, G_TYPE), TY_PARAMS)) != 1 || ty_kind(rdp(rdp(g, G_TYPE), TY_RETURN)) != K_VOID) { fail(cx, at, "spawn_hook", "mvc_spawn_task and mvc_spawn_end take the task (ptr) and return nothing"); }
+    $if (list_len(rdp(rdp(g, G_TYPE), TY_PARAMS)) != 1 || ty_kind(rdp(rdp(g, G_TYPE), TY_RETURN)) != K_VOID) { fail(cx, at, "spawn_hook", "runtime_spawn_task and runtime_spawn_end take the task (ptr) and return nothing"); }
 }
 # "$var: $handle[T] name <- f(a);" and "<- $spawn f(a);", "$var: $request[T] name <- f(a);", "$var: $future[T] name;",
 # "$var: $promise[T] name <- future;"
@@ -390,7 +390,7 @@ $fn: task_declare(ptr cx, ptr n) -> void {
         $if (ty_kind(wanted) == K_VOID) { fail(cx, at, "async_handle", "a future carries a value: use $future[bool] for a bare signal"); }
         $var: int64 space <- frame_space(cx, at, TASK_HEADER, 8);
         ir_emit(cx, at, IR_ZERO, 0, local_address(cx, at, space), 0, TASK_HEADER, 8);
-        task_ready(cx, at, space, sym_of(cx, "mvc_future_pending"));
+        task_ready(cx, at, space, sym_of(cx, "runtime_future_pending"));
         $var: ptr l <- local_add(cx, at, rd(n, N_A), t_ptr(cx));
         wr(l, LC_OFFSET, space);
         task_note(cx, l, kind, wanted, 1);
@@ -425,11 +425,11 @@ $fn: task_declare(ptr cx, ptr n) -> void {
     # a $task_group waits for what its block declares
     defer_joinable(cx);
     # a request is submitted at once: it runs to its first suspension
-    $if (kind == TQ_REQUEST) { task_ask(cx, at, "mvc_task_poll", local_address(cx, at, offset)); }
+    $if (kind == TQ_REQUEST) { task_ask(cx, at, "runtime_task_poll", local_address(cx, at, offset)); }
     $if (spawned) {
-        spawn_hook(cx, at, "mvc_spawn_task");
-        spawn_hook(cx, at, "mvc_spawn_end");
-        task_call_void(cx, at, "mvc_spawn_task", local_address(cx, at, offset));
+        spawn_hook(cx, at, "runtime_spawn_task");
+        spawn_hook(cx, at, "runtime_spawn_end");
+        task_call_void(cx, at, "runtime_spawn_task", local_address(cx, at, offset));
         defer_task(cx, DF_UNSPAWN, offset);
     }
 }
@@ -463,12 +463,12 @@ $fn: async_await(ptr cx, ptr n) -> ptr {
     $var: int64 top <- ir_label(cx);
     $var: int64 done <- ir_label(cx);
     ir_mark(cx, at, top);
-    $var: int64 finished <- task_ask(cx, at, "mvc_task_poll", awaited_address(cx, at, l, child));
+    $var: int64 finished <- task_ask(cx, at, "runtime_task_poll", awaited_address(cx, at, l, child));
     ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, finished, 0, done, 0);
     $if (async_waits(cx)) { async_suspend(cx, at, child); }
     ir_jump(cx, at, top);
     ir_mark(cx, at, done);
-    $var: int64 failed <- task_ask(cx, at, "mvc_task_failed", awaited_address(cx, at, l, child));
+    $var: int64 failed <- task_ask(cx, at, "runtime_task_failed", awaited_address(cx, at, l, child));
     $var: int64 good <- ir_label(cx);
     ir_emit(cx, at, IR_JUMP_ZERO, 0, failed, 0, good, 0);
     ir_emit(cx, at, IR_TRAP, 0, 0, 0, TRAP_UNDEFINED, 0);
@@ -498,7 +498,7 @@ $fn: async_join(ptr cx, ptr n) -> void {
         wr(cx, X_TEMP, 0);
         $var: ptr l <- task_readable(cx, at, rdp(item, N_A));
         $var: int64 next <- ir_label(cx);
-        ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, task_ask(cx, at, "mvc_task_poll", task_address(cx, at, l)), 0, next, 0);
+        ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, task_ask(cx, at, "runtime_task_poll", task_address(cx, at, l)), 0, next, 0);
         ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, waiting), ir_constant(cx, at, 1), 0, 4);
         ir_mark(cx, at, next);
         item <- rdp(item, N_NEXT);
@@ -511,7 +511,7 @@ $fn: async_join(ptr cx, ptr n) -> void {
     ir_mark(cx, at, done);
 }
 # "$race(a, b)": resumes the tasks in turn until one of them is finished and answers its position, from 0. The others are then cancelled as
-# the end of their scope would cancel them (mvc_task_drop: asked to stop and resumed, so that their deferred blocks run; one inside $shield is
+# the end of their scope would cancel them (runtime_task_drop: asked to stop and resumed, so that their deferred blocks run; one inside $shield is
 # resumed until it has left the block). A $future has no cancellation: it is ended by its writing side and stays as it is
 $fn: async_race(ptr cx, ptr n) -> ptr {
     $var: ptr at <- rdp(n, N_TOK);
@@ -525,7 +525,7 @@ $fn: async_race(ptr cx, ptr n) -> ptr {
     $while (item as int64 != 0) {
         $var: ptr l <- task_readable(cx, at, rdp(item, N_A));
         $var: int64 next <- ir_label(cx);
-        ir_emit(cx, at, IR_JUMP_ZERO, 0, task_ask(cx, at, "mvc_task_poll", task_address(cx, at, l)), 0, next, 0);
+        ir_emit(cx, at, IR_JUMP_ZERO, 0, task_ask(cx, at, "runtime_task_poll", task_address(cx, at, l)), 0, next, 0);
         ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, first), ir_constant(cx, at, k), 0, word_bytes(cx));
         ir_jump(cx, at, won);
         ir_mark(cx, at, next);
@@ -542,7 +542,7 @@ $fn: async_race(ptr cx, ptr n) -> ptr {
 $fn: race_cancel(ptr cx, ptr at, ptr item) -> void {
     $while (item as int64 != 0) {
         $var: ptr l <- task_readable(cx, at, rdp(item, N_A));
-        $if (task_kind(l) != TQ_FUTURE) { task_call_void(cx, at, "mvc_task_drop", task_address(cx, at, l)); }
+        $if (task_kind(l) != TQ_FUTURE) { task_call_void(cx, at, "runtime_task_drop", task_address(cx, at, l)); }
         item <- rdp(item, N_NEXT);
     }
 }
@@ -554,10 +554,10 @@ $fn: async_look(ptr cx, ptr n) -> ptr {
     $var: ptr at <- rdp(n, N_TOK);
     $var: int64 k <- rd(n, N_KIND);
     $var: ptr l <- task_readable(cx, at, rdp(n, N_A));
-    $if (k == NE_PRESENT) { $ret temporary(cx, t_bool(cx), task_ask(cx, at, "mvc_task_present", task_address(cx, at, l))); }
-    $if (k == NE_FAILED) { $ret temporary(cx, t_bool(cx), task_ask(cx, at, "mvc_task_failed", task_address(cx, at, l))); }
+    $if (k == NE_PRESENT) { $ret temporary(cx, t_bool(cx), task_ask(cx, at, "runtime_task_present", task_address(cx, at, l))); }
+    $if (k == NE_FAILED) { $ret temporary(cx, t_bool(cx), task_ask(cx, at, "runtime_task_failed", task_address(cx, at, l))); }
     $if (ty_kind(task_result(l)) == K_VOID) { fail(cx, at, "async_operand", "$past reads a value; a task of $void has none (ask $present)"); }
-    task_require(cx, at, task_ask(cx, at, "mvc_task_present", task_address(cx, at, l)));
+    task_require(cx, at, task_ask(cx, at, "runtime_task_present", task_address(cx, at, l)));
     $ret task_value(cx, at, task_result(l), task_address(cx, at, l));
 }
 # "$cancel task;": asks a task of a function to stop; it does so when it is next resumed
@@ -565,7 +565,7 @@ $fn: async_cancel(ptr cx, ptr n) -> void {
     $var: ptr at <- rdp(n, N_TOK);
     $var: ptr l <- task_local(cx, rdp(n, N_A));
     $if (l as int64 == 0 || (task_kind(l) != TQ_HANDLE && task_kind(l) != TQ_REQUEST && task_kind(l) != TQ_ITER)) { fail(cx, at, "async_operand", "$cancel takes a $handle, a $request or a $iter; a future is ended by its writing side ($fail)"); }
-    task_call_void(cx, at, "mvc_task_cancel", task_address(cx, at, l));
+    task_call_void(cx, at, "runtime_task_cancel", task_address(cx, at, l));
 }
 # a promise settles its future exactly once: "p <- value;" fulfils it, "$fail p <- code;" ends it without a value. A second time stops the
 # program.

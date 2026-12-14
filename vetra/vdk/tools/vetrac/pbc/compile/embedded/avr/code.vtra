@@ -256,7 +256,7 @@ $fn: avr_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) ->
     wr(rf, RF_AVR_OPERATION, op);
     $var: ptr helper <- narrow_operation_helper(cx, op, w);
     $if (helper as int64 != 0) { avr_computed(cx, rf, helper, d, a, b, w); $ret; }
-    $if (is_division(op)) { die("mvc: an operation without its function in the AVR back end"); }
+    $if (is_division(op)) { die("pbc: an operation without its function in the AVR back end"); }
     $var: ptr test <- narrow_check_helper(op, w);
     $if (test as int64 != 0) {
         avr_get(cx, rf, a, AVR_A, 8);
@@ -271,7 +271,7 @@ $fn: avr_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) ->
     $var: bool arithmetic <- false;
     $if (op == B_ADD) { avr_chain(cx, "add", "adc", AVR_A, AVR_B, 8); arithmetic <- true; }
     $else $if (op == B_SUB) { avr_chain(cx, "sub", "sbc", AVR_A, AVR_B, 8); arithmetic <- true; }
-    $else $if (op == B_MUL) { avr_call_to(cx, "mvc_avr_multiply"); }
+    $else $if (op == B_MUL) { avr_call_to(cx, "runtime_avr_multiply"); }
     $else $if (op == B_AND) { avr_chain(cx, "and", "and", AVR_A, AVR_B, 8); }
     $else $if (op == B_OR) { avr_chain(cx, "or", "or", AVR_A, AVR_B, 8); }
     $else $if (op == B_XOR) { avr_chain(cx, "eor", "eor", AVR_A, AVR_B, 8); }
@@ -520,7 +520,7 @@ $fn: avr_instruction(ptr cx, ptr rf, ptr i) -> void {
         $var: int64 k <- 2;
         $while (k < 8) { avr_to_z(cx, k, 1); k <- k + 1; }
     } $else $if (op == IR_SYMBOL && b == 1) {
-        # mvc_flash_address: the byte address of 24 bits of a variable in the program memory
+        # runtime_flash_address: the byte address of 24 bits of a variable in the program memory
         avr_symbol(cx, "    ldi r26, lo8", a as ptr);
         avr_symbol(cx, "    ldi r27, hi8", a as ptr);
         avr_point(cx, avr_place(rf, d));
@@ -605,5 +605,5 @@ $fn: avr_instruction(ptr cx, ptr rf, ptr i) -> void {
         avr_check_below(cx, TRAP_BOUNDS);
     } $else $if (op == IR_ASSEMBLY) { avr_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { avr_trap(cx, c); }
-    $else { die("mvc: an instruction the AVR back end does not have"); }
+    $else { die("pbc: an instruction the AVR back end does not have"); }
 }

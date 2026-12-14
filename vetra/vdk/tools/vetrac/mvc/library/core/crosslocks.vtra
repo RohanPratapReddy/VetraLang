@@ -21,9 +21,9 @@ $struct: MvcCrossDomain { MvcTicket guard; *MvcCrossOwner owners; usize count; u
 
 # ranked: a request for a lock whose rank is not above every rank held is refused (MVC_SYNC_ORDER). resolution: MVC_RESOLVE_REFUSE (the
 # request that closes a cycle answers MVC_SYNC_DEADLOCK) or MVC_RESOLVE_STOP (a trap there). False for another resolution or no owners
-$fn: mvc_cross_domain_init(*MvcCrossDomain d, *MvcCrossOwner owners, usize count, bool ranked, uint32 resolution) -> bool {
+$fn: runtime_cross_domain_init(*MvcCrossDomain d, *MvcCrossOwner owners, usize count, bool ranked, uint32 resolution) -> bool {
     $if (count == 0 || count > 0x7FFFFFFF || (resolution != MVC_RESOLVE_REFUSE && resolution != MVC_RESOLVE_STOP)) { $ret false; }
-    mvc_ticket_init(&d.guard);
+    runtime_ticket_init(&d.guard);
     d.owners <- owners;
     d.count <- count;
     d.numbers <- 0;
@@ -43,16 +43,16 @@ $fn: mvc_cross_domain_init(*MvcCrossDomain d, *MvcCrossOwner owners, usize count
     }
     $ret true;
 }
-$fn: mvc_cross_lock_init(*MvcCrossLock l, uint32 rank) -> void {
+$fn: runtime_cross_lock_init(*MvcCrossLock l, uint32 rank) -> void {
     l.holder <- 0;
     l.rank <- rank;
 }
-$fn: mvc_cross_owner(*MvcCrossDomain d, usize me) -> *MvcCrossOwner {
-    $if (me >= d.count) { mvc_sync_stop(); }
+$fn: runtime_cross_owner(*MvcCrossDomain d, usize me) -> *MvcCrossOwner {
+    $if (me >= d.count) { runtime_sync_stop(); }
     $ret &d.owners[me];
 }
 # ---- under the guard ----------------------------------------------------------------------------------------------------------------------
-$fn: mvc_cross_slot(*MvcCrossOwner o, ptr held) -> usize {
+$fn: runtime_cross_slot(*MvcCrossOwner o, ptr held) -> usize {
     $var: usize k <- 0;
     $while (k < 8) {
         $if (o.holds[k] == held) { $ret k; }
@@ -60,11 +60,11 @@ $fn: mvc_cross_slot(*MvcCrossOwner o, ptr held) -> usize {
     }
     $ret 8;
 }
-$fn: mvc_cross_why(*MvcCrossDomain d, usize me, *MvcCrossLock l) -> uint32 {
-    $var: *MvcCrossOwner o <- mvc_cross_owner(d, me);
+$fn: runtime_cross_why(*MvcCrossDomain d, usize me, *MvcCrossLock l) -> uint32 {
+    $var: *MvcCrossOwner o <- runtime_cross_owner(d, me);
     $if (atomic_load(&o.waiting, MemoryOrder::Relaxed) != 0 || o.unseen != 0) { $ret MVC_SYNC_INVALID; }
     $if (l.holder == (me as uint32) + 1) { $ret MVC_SYNC_RECURSIVE; }
-    $if (mvc_cross_slot(o, 0 as ptr) == 8) { $ret MVC_SYNC_TOO_MANY; }
+    $if (runtime_cross_slot(o, 0 as ptr) == 8) { $ret MVC_SYNC_TOO_MANY; }
     $if (d.ranked) {
         $if (l.rank == 0) { $ret MVC_SYNC_ORDER; }
         $var: usize k <- 0;
@@ -78,23 +78,23 @@ $fn: mvc_cross_why(*MvcCrossDomain d, usize me, *MvcCrossLock l) -> uint32 {
     }
     $ret MVC_SYNC_OK;
 }
-$fn: mvc_cross_take(*MvcCrossDomain d, usize me, *MvcCrossLock l) -> void {
-    $var: *MvcCrossOwner o <- mvc_cross_owner(d, me);
-    $var: usize k <- mvc_cross_slot(o, 0 as ptr);
+$fn: runtime_cross_take(*MvcCrossDomain d, usize me, *MvcCrossLock l) -> void {
+    $var: *MvcCrossOwner o <- runtime_cross_owner(d, me);
+    $var: usize k <- runtime_cross_slot(o, 0 as ptr);
     # room was tested at the request, and a waiting owner takes nothing else
-    $if (k == 8) { mvc_sync_stop(); }
+    $if (k == 8) { runtime_sync_stop(); }
     o.holds[k] <- l as ptr;
     l.holder <- (me as uint32) + 1;
 }
 # whether the holders and their waits lead from the lock back to the owner. Every owner waits for one lock at most and a mutex has one
 # holder, so the chain is the whole of what the request would wait for
-$fn: mvc_cross_cycle(*MvcCrossDomain d, usize me, *MvcCrossLock l) -> bool {
+$fn: runtime_cross_cycle(*MvcCrossDomain d, usize me, *MvcCrossLock l) -> bool {
     $var: uint32 next <- l.holder;
     $var: usize steps <- 0;
     $while (next != 0 && steps <= d.count) {
         $var: usize n <- (next - 1) as usize;
         $if (n == me) { $ret true; }
-        $var: *MvcCrossOwner o <- mvc_cross_owner(d, n);
+        $var: *MvcCrossOwner o <- runtime_cross_owner(d, n);
         $if (atomic_load(&o.waiting, MemoryOrder::Relaxed) == 0) { $ret false; }
         $var: *MvcCrossLock wanted <- o.want;
         next <- wanted.holder;
@@ -103,11 +103,11 @@ $fn: mvc_cross_cycle(*MvcCrossDomain d, usize me, *MvcCrossLock l) -> bool {
     $ret false;
 }
 # takes the lock from its holder and hands it to the longest waiter, if any
-$fn: mvc_cross_give(*MvcCrossDomain d, usize me, *MvcCrossLock l) -> uint32 {
-    $var: *MvcCrossOwner o <- mvc_cross_owner(d, me);
+$fn: runtime_cross_give(*MvcCrossDomain d, usize me, *MvcCrossLock l) -> uint32 {
+    $var: *MvcCrossOwner o <- runtime_cross_owner(d, me);
     $if (l.holder != (me as uint32) + 1) { $ret MVC_SYNC_NOT_OWNER; }
-    $var: usize k <- mvc_cross_slot(o, l as ptr);
-    $if (k == 8) { mvc_sync_stop(); }
+    $var: usize k <- runtime_cross_slot(o, l as ptr);
+    $if (k == 8) { runtime_sync_stop(); }
     o.holds[k] <- 0 as ptr;
     l.holder <- 0;
     $var: usize best <- d.count;
@@ -122,7 +122,7 @@ $fn: mvc_cross_give(*MvcCrossDomain d, usize me, *MvcCrossLock l) -> uint32 {
         i <- i + 1;
     }
     $if (best == d.count) { $ret MVC_SYNC_OK; }
-    mvc_cross_take(d, best, l);
+    runtime_cross_take(d, best, l);
     $var: *MvcCrossOwner chosen <- &d.owners[best];
     chosen.answer <- MVC_SYNC_OK;
     chosen.unseen <- 1;
@@ -131,27 +131,27 @@ $fn: mvc_cross_give(*MvcCrossDomain d, usize me, *MvcCrossLock l) -> uint32 {
 }
 # ---- the calls ----------------------------------------------------------------------------------------------------------------------------
 # never waits
-$fn: mvc_cross_try(*MvcCrossDomain d, usize me, *MvcCrossLock l) -> uint32 {
-    mvc_ticket_lock(&d.guard);
-    $var: uint32 why <- mvc_cross_why(d, me, l);
+$fn: runtime_cross_try(*MvcCrossDomain d, usize me, *MvcCrossLock l) -> uint32 {
+    runtime_ticket_lock(&d.guard);
+    $var: uint32 why <- runtime_cross_why(d, me, l);
     $if (why == MVC_SYNC_OK) {
         $if (l.holder != 0) { why <- MVC_SYNC_BUSY; }
-        $else { mvc_cross_take(d, me, l); }
+        $else { runtime_cross_take(d, me, l); }
     }
-    mvc_ticket_unlock(&d.guard);
+    runtime_ticket_unlock(&d.guard);
     $ret why;
 }
-# MVC_SYNC_OK: held now. MVC_SYNC_WAIT: queued until mvc_cross_waiting answers false; then mvc_cross_answer. Others: refused
-$fn: mvc_cross_request(*MvcCrossDomain d, usize me, *MvcCrossLock l) -> uint32 {
-    mvc_ticket_lock(&d.guard);
-    $var: uint32 why <- mvc_cross_why(d, me, l);
+# MVC_SYNC_OK: held now. MVC_SYNC_WAIT: queued until runtime_cross_waiting answers false; then runtime_cross_answer. Others: refused
+$fn: runtime_cross_request(*MvcCrossDomain d, usize me, *MvcCrossLock l) -> uint32 {
+    runtime_ticket_lock(&d.guard);
+    $var: uint32 why <- runtime_cross_why(d, me, l);
     $if (why == MVC_SYNC_OK) {
-        $if (l.holder == 0) { mvc_cross_take(d, me, l); }
-        $else $if (mvc_cross_cycle(d, me, l)) {
-            $if (d.resolution == MVC_RESOLVE_STOP) { mvc_sync_stop(); }
+        $if (l.holder == 0) { runtime_cross_take(d, me, l); }
+        $else $if (runtime_cross_cycle(d, me, l)) {
+            $if (d.resolution == MVC_RESOLVE_STOP) { runtime_sync_stop(); }
             why <- MVC_SYNC_DEADLOCK;
         } $else {
-            $var: *MvcCrossOwner o <- mvc_cross_owner(d, me);
+            $var: *MvcCrossOwner o <- runtime_cross_owner(d, me);
             o.want <- l;
             o.arrived <- d.numbers;
             d.numbers <- d.numbers +% 1;
@@ -160,73 +160,73 @@ $fn: mvc_cross_request(*MvcCrossDomain d, usize me, *MvcCrossLock l) -> uint32 {
             why <- MVC_SYNC_WAIT;
         }
     }
-    mvc_ticket_unlock(&d.guard);
+    runtime_ticket_unlock(&d.guard);
     $ret why;
 }
-$fn: mvc_cross_waiting(*MvcCrossDomain d, usize me) -> bool {
-    $var: *MvcCrossOwner o <- mvc_cross_owner(d, me);
+$fn: runtime_cross_waiting(*MvcCrossDomain d, usize me) -> bool {
+    $var: *MvcCrossOwner o <- runtime_cross_owner(d, me);
     $ret atomic_load(&o.waiting, MemoryOrder::Acquire) != 0;
 }
 # the answer of a wait that ended; a lock handed over is the caller's from here on
-$fn: mvc_cross_answer(*MvcCrossDomain d, usize me) -> uint32 {
-    mvc_ticket_lock(&d.guard);
-    $var: *MvcCrossOwner o <- mvc_cross_owner(d, me);
+$fn: runtime_cross_answer(*MvcCrossDomain d, usize me) -> uint32 {
+    runtime_ticket_lock(&d.guard);
+    $var: *MvcCrossOwner o <- runtime_cross_owner(d, me);
     o.unseen <- 0;
     $var: uint32 answer <- o.answer;
-    mvc_ticket_unlock(&d.guard);
+    runtime_ticket_unlock(&d.guard);
     $ret answer;
 }
 # leaves a wait, and gives back a lock that was handed over and never seen
-$fn: mvc_cross_abandon(*MvcCrossDomain d, usize me) -> void {
-    mvc_ticket_lock(&d.guard);
-    $var: *MvcCrossOwner o <- mvc_cross_owner(d, me);
+$fn: runtime_cross_abandon(*MvcCrossDomain d, usize me) -> void {
+    runtime_ticket_lock(&d.guard);
+    $var: *MvcCrossOwner o <- runtime_cross_owner(d, me);
     $if (atomic_load(&o.waiting, MemoryOrder::Relaxed) != 0) {
         o.answer <- MVC_SYNC_TIMEOUT;
         atomic_store(&o.waiting, 0, MemoryOrder::Relaxed);
     } $else $if (o.unseen != 0) {
         o.unseen <- 0;
         $var: *MvcCrossLock given <- o.want;
-        mvc_cross_give(d, me, given);
+        runtime_cross_give(d, me, given);
     }
-    mvc_ticket_unlock(&d.guard);
+    runtime_ticket_unlock(&d.guard);
 }
-$fn: mvc_cross_release(*MvcCrossDomain d, usize me, *MvcCrossLock l) -> uint32 {
-    mvc_ticket_lock(&d.guard);
-    $var: uint32 answer <- mvc_cross_give(d, me, l);
-    mvc_ticket_unlock(&d.guard);
+$fn: runtime_cross_release(*MvcCrossDomain d, usize me, *MvcCrossLock l) -> uint32 {
+    runtime_ticket_lock(&d.guard);
+    $var: uint32 answer <- runtime_cross_give(d, me, l);
+    runtime_ticket_unlock(&d.guard);
     $ret answer;
 }
 # waits by suspending: the task stays ready and asks again at each poll. polls: how many times at most, 0 without limit
 # (MVC_SYNC_TIMEOUT). Release what MVC_SYNC_OK gave in a $defer block written right after
-$async $fn: mvc_cross_acquire(*MvcCrossDomain d, usize me, *MvcCrossLock l, uint64 polls) -> uint32 {
-    $var: uint32 answer <- mvc_cross_request(d, me, l);
+$async $fn: runtime_cross_acquire(*MvcCrossDomain d, usize me, *MvcCrossLock l, uint64 polls) -> uint32 {
+    $var: uint32 answer <- runtime_cross_request(d, me, l);
     $if (answer != MVC_SYNC_WAIT) { $ret answer; }
     # a cancelled wait leaves the queue and gives back what it was given and never saw
-    $defer { mvc_cross_abandon(d, me); }
+    $defer { runtime_cross_abandon(d, me); }
     $var: uint64 left <- polls;
-    $while (mvc_cross_waiting(d, me)) {
+    $while (runtime_cross_waiting(d, me)) {
         $if (polls != 0) {
             $if (left == 0) { $ret MVC_SYNC_TIMEOUT; }
             left <- left - 1;
         }
         $yield;
     }
-    answer <- mvc_cross_answer(d, me);
+    answer <- runtime_cross_answer(d, me);
     $ret answer;
 }
 # for plain code of a core or thread: spins. It runs nothing else, so it never ends if the holder needs this core to go on
-$fn: mvc_cross_acquire_sync(*MvcCrossDomain d, usize me, *MvcCrossLock l, uint64 spins) -> uint32 {
-    $var: uint32 answer <- mvc_cross_request(d, me, l);
+$fn: runtime_cross_acquire_sync(*MvcCrossDomain d, usize me, *MvcCrossLock l, uint64 spins) -> uint32 {
+    $var: uint32 answer <- runtime_cross_request(d, me, l);
     $if (answer != MVC_SYNC_WAIT) { $ret answer; }
     $var: uint64 left <- spins;
-    $while (mvc_cross_waiting(d, me)) {
+    $while (runtime_cross_waiting(d, me)) {
         $if (spins != 0) {
             $if (left == 0) {
-                mvc_cross_abandon(d, me);
+                runtime_cross_abandon(d, me);
                 $ret MVC_SYNC_TIMEOUT;
             }
             left <- left - 1;
         }
     }
-    $ret mvc_cross_answer(d, me);
+    $ret runtime_cross_answer(d, me);
 }

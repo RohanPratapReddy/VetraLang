@@ -200,7 +200,7 @@ refused.
 | atomics | `IE` is saved, `EA` cleared, `IE` restored: one processor, no other bus master |
 | volatile | accesses of 8 bits only (`access_too_wide`) |
 | `$asm` | target `"8051"`; `@cfg(target_arch = "8051")`; up to four inputs of 16 bits in R6:R7, R4:R5, R2:R3, R0:R1; the output from R7 or R6:R7; the bank, `SP` and internal `0x20`, `0x21` stay |
-| development checks | every check of the generated code; at every function entry the processor's stack against `__mvc_sp_limit` and the frames' against `__mvc_stack_limit`; reports reach `mvc_trap_report`. Production: a trap masks interrupts and stays |
+| development checks | every check of the generated code; at every function entry the processor's stack against `__runtime_sp_limit` and the frames' against `__runtime_stack_limit`; reports reach `runtime_trap_report`. Production: a trap masks interrupts and stays |
 | trap in an interrupt, recursion | allowed as elsewhere; the processor's stack holds at most 208 bytes, so depth is small |
 
 Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.3. Tests, written and not yet run:
@@ -219,7 +219,7 @@ assembler (`output/assemble_stm8.vtra`, following ST PM0044 Rev 3 Section 7) and
 | pointers and data | 16-bit pointers (`usize`/`isize` = 2 bytes), big endian, code and data within the first 64 KiB (`code.origin = 0x8000`) |
 | scratch RAM | bytes `0x00` to `0x1F` of RAM belong to `mvc`'s back-end routines (`back/stm8/routines.vtra`); results return in `0x00`..`0x07` |
 | frames | on the hardware stack (`SP`), addressed via `ldw x,sp; addw x,#offset`; outgoing arguments packed by size; max frame 32000 bytes |
-| interrupts | `@interrupt` functions save `0x00`..`0x1F` across the handler and return with `iret`; `mvc_swi` handles `trap`, `mvc_irq_0`..`mvc_irq_29` handle interrupts |
+| interrupts | `@interrupt` functions save `0x00`..`0x1F` across the handler and return with `iret`; `runtime_swi` handles `trap`, `runtime_irq_0`..`mvc_irq_29` handle interrupts |
 | atomics | `push cc; sim; ...; pop cc` (single processor) |
 | volatile | accesses of 8 bits only (`access_too_wide`) |
 | `$asm` | target `"stm8"`; `@cfg(target_arch = "stm8")`; up to 2 inputs of 16 bits in `X` and `Y`; output from `A` (1 byte) or `X` (2 bytes); `sp` cannot be clobbered |
@@ -242,11 +242,11 @@ register fields, plus `MVC_LOW8`/`MVC_HIGH8`/`MVC_UPPER8`/`MVC_ABS8`/`MVC_ABS16`
 | constants | `.rodata` copied with `.data` from program memory into RAM via `TBLRD*+` at startup so all data pointers are uniform 12-bit RAM addresses |
 | scratch RAM | Access Bank bytes `0x00` to `0x1F` belong to `mvc`'s back-end routines (`back/pic18/routines.vtra`); results return in `0x00`..`0x07` |
 | frames | software data stack via `FSR1` (pointing to next free byte below frame, addressed via `FSR0 = FSR1 + 1 + offset`); hardware return stack (31 deep) holds return addresses; max frame 3800 bytes |
-| interrupts | `@interrupt` functions (`mvc_irq_high` at `0x0008`, `mvc_irq_low` at `0x0018`) save core SFRs and `0x00`..`0x1F` via `POSTDEC1`, restore via `PREINC1`, and return with `retfie` |
+| interrupts | `@interrupt` functions (`runtime_irq_high` at `0x0008`, `runtime_irq_low` at `0x0018`) save core SFRs and `0x00`..`0x1F` via `POSTDEC1`, restore via `PREINC1`, and return with `retfie` |
 | atomics | saves `INTCON`, clears `GIE/GIEH` (`bcf 0xf2,7,0`), restores previous `GIE` (single processor) |
 | volatile | accesses of 8 bits only (`access_too_wide`) |
 | `$asm` | target `"pic18"`; `@cfg(target_arch = "pic18")`; up to 2 inputs of 16 bits in `FSR0` and `FSR2`; output from `WREG` (1 byte) or `FSR0` (2 bytes); `fsr1`/`fsr1l`/`fsr1h`/`stkptr` cannot be clobbered |
-| development checks | every check of generated code; at every function entry checks `STKPTR<4:0>` (<= 27) and `FSR1 - total` against `__mvc_stack_limit`; reports reach `mvc_trap_report` |
+| development checks | every check of generated code; at every function entry checks `STKPTR<4:0>` (<= 27) and `FSR1 - total` against `__runtime_stack_limit`; reports reach `runtime_trap_report` |
 
 Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.5. **No simulator, board, or independent assembler (such as `gpasm` or `mpasm`)
 was used**: the ELF32 little-endian header (`EM_MCHP_PIC = 204`), vector table, startup sequence, and `.data` load bytes were checked by hand
@@ -267,11 +267,11 @@ is stored as 4 little-endian bytes (`inst[7:0], inst[15:8], inst[23:16], 0x00` p
 | constants | `.rodata` copied with `.data` from program memory into RAM via `TBLRDL.B` (`TBLPAG = 0`) at startup so all data pointers are uniform 16-bit RAM addresses |
 | registers | `W0`..`W3` 64-bit accumulator A and return value; `W4`..`W7` operand B; `W8`, `W9` address scratch; `W10`..`W13` working/remainder scratch; `W14` frame pointer; `W15` upward hardware stack pointer; zero scratch RAM bytes required |
 | frames | hardware stack via `W15` (grows **upward**) and `W14` via `LNK #frame` / `ULNK` (even frame up to 16380 bytes); outgoing arguments pushed on `W15` before `CALL` and popped afterwards; incoming arguments sit at `W14 - 6 - arg_even + off` |
-| interrupts | `@interrupt` functions (`mvc_oscillator_fail`, `mvc_address_error`, `mvc_stack_error`, `mvc_math_error`, `mvc_irq_0`..`mvc_irq_N`) save `W0`..`W13` via `push.d` / `pop.d` and return with `retfie` |
+| interrupts | `@interrupt` functions (`runtime_oscillator_fail`, `runtime_address_error`, `runtime_stack_error`, `runtime_math_error`, `runtime_irq_0`..`runtime_irq_N`) save `W0`..`W13` via `push.d` / `pop.d` and return with `retfie` |
 | atomics | `push 0x0042` (`SR`), sets `IPL<2:0> = 7` (`ior #0x00e0`), performs operation, `pop 0x0042` (single processor) |
 | volatile | native 8-bit (`mov.b`) and 16-bit (`mov`) accesses (`access_too_wide` for wider) |
 | `$asm` | target `"pic24"`; `@cfg(target_arch = "pic24")`; up to 4 inputs of 16 bits in `W0`..`W3`; output from `W0` (1 or 2 bytes); `w14`/`w15`/`fp`/`sp`/`splim` cannot be clobbered |
-| development checks | every check of generated code; at every function entry checks `W15 + frame + max_outgoing + 8 < __mvc_stack_limit` (plus hardware `SPLIM` set to `__mvc_stack_top - 2` at startup); reports reach `mvc_trap_report` |
+| development checks | every check of generated code; at every function entry checks `W15 + frame + max_outgoing + 8 < __runtime_stack_limit` (plus hardware `SPLIM` set to `__runtime_stack_top - 2` at startup); reports reach `runtime_trap_report` |
 
 Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.6. **No simulator, board, or independent assembler (such as `xc16-as`) was
 used**: the ELF32 little-endian header (`EM_DSPIC30F = 118`), reset vector, IVT entries, 16-instruction startup sequence, `CALL main`, and
@@ -293,11 +293,11 @@ where C28x 22-bit program `PC = section_byte_address >> 1`. `-S`, `-c`, `--forma
 | registers | `ACC:P` 64-bit accumulator A and return value (`P` = bits 31..0, `ACC` = bits 63..32); `XAR1:XAR0` 64-bit operand B; `XAR2` frame pointer (16-bit word address); `XAR3:XT` working/remainder scratch; `XAR4`..`XAR7` address/call/helper scratch; `SP` upward 16-bit hardware stack pointer (even-word aligned); zero scratch RAM bytes required |
 | frames | hardware stack via `SP` (grows **upward**, `ADDB SP`/`SUBB SP`) and `XAR2` frame pointer (4-byte-aligned frame up to 32000 bytes); `LCR` pushes 2-word `RPC`, prologue pushes 2-word `XAR2` (total 8 bytes); outgoing arguments sit below `RPC` and incoming arguments at `(XAR2 << 1) - 8 - arg_even4 + off` |
 | arithmetic | weak routines (`back/c2000/routines.vtra`) using native C28x 64-bit `ACC:P` instructions (`ADDUL`/`ADDCL`, `SUBUL`/`SUBBL`, `NEG64`, `CMP64`, `LSL64`/`LSR64`/`ASR64`) plus 64-round shift-add multiply and restoring divide; signed comparisons handle C28x `LT` (`N=1`) combined with `V` (`OV`) |
-| interrupts | `@interrupt` functions (`mvc_irq_1`..`mvc_irq_31`, with `mvc_nmi` on vector 18 and `mvc_illegal` on vector 19) save `RPC`, `AR1H:AR0H`, `XAR2`..`XAR7`, and `XT` (in addition to hardware-stacked `T:ST0`, `ACC`, `P`, `AR1:AR0`, `DP:ST1`, `DBGSTAT:IER`, `PC`), enforce `C28ADDR`/`CLRC SXM`/`CLRC OVM`, and return with `IRET` |
+| interrupts | `@interrupt` functions (`runtime_irq_1`..`runtime_irq_31`, with `runtime_nmi` on vector 18 and `runtime_illegal` on vector 19) save `RPC`, `AR1H:AR0H`, `XAR2`..`XAR7`, and `XT` (in addition to hardware-stacked `T:ST0`, `ACC`, `P`, `AR1:AR0`, `DP:ST1`, `DBGSTAT:IER`, `PC`), enforce `C28ADDR`/`CLRC SXM`/`CLRC OVM`, and return with `IRET` |
 | atomics | `PUSH ST1`, `SETC INTM`, performs operation, `POP ST1` (preserves prior `ST1.INTM`; single processor) |
 | volatile | 8-bit (byte-lane RMW), native 16-bit (`MOV`), and native 32-bit (`MOVL`) accesses (`access_too_wide` for 64-bit) |
 | `$asm` | target `"c2000"`; `@cfg(target_arch = "c2000")`; up to 4 inputs of 32 bits in `XAR4`..`XAR7`; output from `P` (1, 2, or 4 bytes) or `ACC:P` (8 bytes); `xar2`/`ar2`/`sp`/`rpc`/`st1` cannot be clobbered |
-| development checks | every check of generated code; at every function entry checks `SP + frame_words + max_out_words + 16 < (__mvc_stack_limit >> 1)`; reports reach `mvc_trap_report` |
+| development checks | every check of generated code; at every function entry checks `SP + frame_words + max_out_words + 16 < (__runtime_stack_limit >> 1)`; reports reach `runtime_trap_report` |
 
 Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.7. **No simulator, board, or independent assembler (such as `cl2000`/`asm2000`)
 was used**: the ELF32 little-endian header (`EM_TI_C2000 = 141`), CPU vector table, startup sequence (`C28OBJ`, `C28ADDR`, `C28MAP`,
@@ -315,16 +315,16 @@ branches (`BRA`, `BSR`, `JMP`, `JSR`, `RTS`, `RTE`) emit an explicit delay-slot 
 
 | Point | As built |
 | :--- | :--- |
-| pointers & memory | 32-bit little-endian pointers (`word_bytes = 4`); general loads/stores (`mvc_sh4_load`/`mvc_sh4_store`) copy byte-by-byte so unaligned accesses never trigger an SH-4 Address Error; volatile accesses use native `MOV.B`/`MOV.W`/`MOV.L` |
+| pointers & memory | 32-bit little-endian pointers (`word_bytes = 4`); general loads/stores (`runtime_sh4_load`/`runtime_sh4_store`) copy byte-by-byte so unaligned accesses never trigger an SH-4 Address Error; volatile accesses use native `MOV.B`/`MOV.W`/`MOV.L` |
 | literal pools | 32-bit constants, symbol addresses, and branch/call targets load via `MOV.L @(disp,PC),Rn` from 4-byte-aligned literal pools automatically flushed within 512 bytes (well within the 1020-byte hardware limit) and at function end |
 | registers | `r1:r0` 64-bit accumulator A and return value (`r0` = low 32 bits, `r1` = high 32 bits); `r3:r2` 64-bit operand B; `r5:r4` 64-bit working/remainder scratch; `r6` address scratch; `r7` count/indirect call target (`JSR @r7; NOP`); `r8`..`r13` helper scratch; `r14` frame pointer (bottom of frame); `r15` downward-growing hardware stack pointer (4-byte aligned); `pr` link register |
 | frames | downward `r15` stack (`STS.L PR,@-R15`, `MOV.L R14,@-R15`, allocate frame, `MOV R15,R14`; up to 262144 bytes); temporaries `t=0..7` accessed directly via `MOV.L @(disp,R14)`; incoming arguments at `R14 + frame + 8 + at`; epilogue restores `R14`/`PR` and returns with `RTS; NOP` |
 | arithmetic | weak routines (`back/sh4/routines.vtra`) using native `ADDC`/`SUBC`/`NEGC` 64-bit add/sub/negate, `DMULU.L`+`MUL.L` hardware 64-bit multiply, `SHLL`/`SHLR`/`SHAR`+`ROTCL`/`ROTCR` shifts, and 64-round restoring divide |
-| interrupts | `@interrupt` functions (`mvc_irq`, `mvc_exception`, `mvc_tlb_miss`) save `PR`, `MACH`, `MACL`, and `r0`..`r13` (plus `r14` in the frame prologue) and return with `RTE; NOP` |
+| interrupts | `@interrupt` functions (`runtime_irq`, `runtime_exception`, `runtime_tlb_miss`) save `PR`, `MACH`, `MACL`, and `r0`..`r13` (plus `r14` in the frame prologue) and return with `RTE; NOP` |
 | atomics | saves `SR` (`STC.L SR,@-R15`), masks interrupts via `SR.IMASK = 15` (`STC SR,R0; OR #0xF0,R0; LDC R0,SR`), performs the operation, and restores `SR` via `LDC.L @R15+,SR` (single processor) |
 | volatile | native 8-bit (`MOV.B`), 16-bit (`MOV.W`), and 32-bit (`MOV.L`) accesses (`access_too_wide` for 64-bit) |
 | `$asm` | target `"sh4"` or `"superh"`; `@cfg(target_arch = "sh4")`; up to 4 inputs of 32 bits in `r4`..`r7`; output from `r0` (1, 2, or 4 bytes) or `r1:r0` (8 bytes); `r14`/`r15`/`fp`/`sp`/`pr`/`sr` cannot be clobbered |
-| development checks | every check of generated code; at every function entry checks `R15 >= __mvc_stack_limit + frame + outgoing + 64`; reports reach `mvc_trap_report` |
+| development checks | every check of generated code; at every function entry checks `R15 >= __runtime_stack_limit + frame + outgoing + 64`; reports reach `runtime_trap_report` |
 
 Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.8. **No simulator, board, or independent assembler (such as `sh-elf-as`)
 was used**: the ELF32 little-endian header (`EM_SH = 42`), reset/`VBR` vector stubs (`+0x000`/`+0x100`/`+0x400`/`+0x600`), startup sequence
@@ -343,14 +343,14 @@ word is stored as 2 little-endian bytes (bits 13..0, upper 2 bits 0), where prog
 | Point | As built |
 | :--- | :--- |
 | pointers and data | 16-bit little-endian pointers (`word_bytes = 2`) holding 9-bit data addresses (`STATUS.IRP` + `FSR`, `0x000..0x1FF` across all 4 banks) |
-| Common RAM & scratch | Common RAM `0x70..0x7F` (accessible from all banks): `0x70..0x77` 64-bit accumulator A / return value, `0x78..0x7B` pointer/count/scratch, `0x7C..0x7F` IRQ context save (`W`, swapped `STATUS`, `PCLATH`, `FSR`); Bank 0 `.bss` holds `__mvc_p16_b` (8B), `__mvc_p16_r` (8B), `__mvc_p16_tmp` (4B) |
+| Common RAM & scratch | Common RAM `0x70..0x7F` (accessible from all banks): `0x70..0x77` 64-bit accumulator A / return value, `0x78..0x7B` pointer/count/scratch, `0x7C..0x7F` IRQ context save (`W`, swapped `STATUS`, `PCLATH`, `FSR`); Bank 0 `.bss` holds `__runtime_p16_b` (8B), `__runtime_p16_r` (8B), `__runtime_p16_tmp` (4B) |
 | static frames & call graph | no data stack; 8-deep hardware return stack; static whole-module call-graph analysis refuses recursion, indirect calls, call depth > 6 (or combined `main + @interrupt + 1 > 6`), and functions reachable from both `main` and `@interrupt`. Each function gets a static frame `.Lp16f_<idx>` (aliased `<name>__p16p` for incoming parameters) with loop-safe liveness-reused 8-byte temporary slots in `.p16frame` (Bank 1) or `.p16irqframe` (Bank 2) |
 | arithmetic | strict leaf routines (`back/pic16/routines.vtra`, 0 nested `CALL`s so helpers consume at most 1 hardware return stack level) for 64-bit add, subtract, negate, bitwise, shifts, shift-and-add multiply, and unified restoring unsigned/signed/floor divide |
-| interrupts | `@interrupt` (`mvc_irq` at word `0x0004` = byte `0x0008`) saves `W`/`STATUS`/`PCLATH`/`FSR` in Common RAM `0x7C..0x7F` per DS39582C Example 14-1, saves `A`/`S`/`B`/`R`/`tmp` into `__mvc_p16_irqsave` (`.p16irqframe`), restores on exit, and returns with `retfie` |
+| interrupts | `@interrupt` (`runtime_irq` at word `0x0004` = byte `0x0008`) saves `W`/`STATUS`/`PCLATH`/`FSR` in Common RAM `0x7C..0x7F` per DS39582C Example 14-1, saves `A`/`S`/`B`/`R`/`tmp` into `__runtime_p16_irqsave` (`.p16irqframe`), restores on exit, and returns with `retfie` |
 | atomics | saves `INTCON` (`0x0B`), clears `GIE` (`bcf 0x0b,7`), performs operation, restores prior `GIE` (single processor) |
 | volatile | accesses of 8 bits only (`access_too_wide`) |
 | `$asm` | target `"pic16"`; `@cfg(target_arch = "pic16")`; up to 2 inputs (`W` and `IRP:FSR`); output from `W` (1 byte) or `0x70:0x71` (2 bytes); `pcl`/`pclath` cannot be clobbered |
-| development checks | every check of generated code plus static call-graph verification; trap stubs write `(kind, file, line)` to `mvc_trap_report__p16p` and jump to `mvc_p16_report` |
+| development checks | every check of generated code plus static call-graph verification; trap stubs write `(kind, file, line)` to `runtime_trap_report__p16p` and jump to `runtime_p16_report` |
 
 Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.9. **No simulator, board, or independent assembler (such as `gpasm` or `mpasm`)
 was used**: the ELF32 little-endian header (`EM_MCHP_PIC = 204`), reset (`0x0000`) and IRQ (`0x0004`) vectors, startup sequence, and `.data`
@@ -369,17 +369,17 @@ bits 0), where program word address = byte offset `>> 1`. `-S`, `-c`, `--format=
 | Point | As built |
 | :--- | :--- |
 | pointers and data | 16-bit little-endian pointers (`word_bytes = 2`) whose low byte holds a 5-bit single-bank file register address (`0x00..0x1F`, no banking); supports 8-bit and 16-bit integer operations (`>16-bit` operations and RAM string literals are cleanly refused with `unsupported_target`) |
-| scratch RAM & globals | 6 bytes at `0x1A..0x1F` (`A0:A1`, `B0:B1`, `S0:S1`, valid on both PIC10F200 `0x10..0x1F` and PIC10F202 `0x08..0x1F`); initialized globals live in `.bss` and are populated at startup via `.mvc.data_init` (`movlw`/`movwf`) because baseline PIC10 has no `TBLRD`/`EEADR` instruction |
+| scratch RAM & globals | 6 bytes at `0x1A..0x1F` (`A0:A1`, `B0:B1`, `S0:S1`, valid on both PIC10F200 `0x10..0x1F` and PIC10F202 `0x08..0x1F`); initialized globals live in `.bss` and are populated at startup via `.runtime.data_init` (`movlw`/`movwf`) because baseline PIC10 has no `TBLRD`/`EEADR` instruction |
 | static frames & call graph | no data stack; 2-deep hardware return stack; static whole-module analysis refuses `@interrupt`, recursion, indirect calls, and call depth > 1 from `main` (including any leaf helper, so total hardware depth `CALL main` + callee/helper <= 2). Every function gets a static frame `.Lp10f_<idx>` (aliased `<name>__p10p`) in `.p10frame` with 2-byte liveness-reused temp slots accessed directly by 5-bit file register address |
 | arithmetic | load, store, add, sub, bitwise, negate, invert, compare, extend, copy, zero, and calls are fully inlined (0 `CALL`s) so `main` can call leaf user functions within the 2-deep stack; 16-bit multiply, restoring unsigned/signed/floor divide, and variable shifts call on-demand strict-leaf helpers (`back/pic10/routines.vtra`, ending in `retlw 0`) emitted only when referenced |
 | interrupts & atomics | baseline PIC10 has no interrupt hardware (`@interrupt` refused by name); single-core with no interrupts makes atomic operations inherently atomic |
 | volatile | accesses of 8 bits only (`access_too_wide`) |
 | `$asm` | target `"pic10"`; `@cfg(target_arch = "pic10")`; up to 2 inputs (`W` and `FSR`); output from `W` (1 byte) or `0x1A:0x1B` (2 bytes); `pcl` cannot be clobbered |
-| development checks | every 8/16-bit check of generated code plus static call-graph verification; compact 3-word trap stubs store trap kind in `0x1A` and jump to `mvc_p10_report` |
+| development checks | every 8/16-bit check of generated code plus static call-graph verification; compact 3-word trap stubs store trap kind in `0x1A` and jump to `runtime_p10_report` |
 
 Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.10. **No simulator, board, or independent assembler (such as `gpasm` or `mpasm`)
 was used**: the ELF32 little-endian header (`EM_MCHP_PIC = 204`), all 33 12-bit instruction encodings, reset vector (`0x0000`), startup
-`FSR`/`INDF` clear loop (`andlw 0x1f`), `.mvc.data_init`, and `CALL main` bytes were checked by hand against Microchip DS40001239F
+`FSR`/`INDF` clear loop (`andlw 0x1f`), `.runtime.data_init`, and `CALL main` bytes were checked by hand against Microchip DS40001239F
 (PIC10F200/202/204/206 Data Sheet).
 
 ## 16. The Renesas RX back end (written 2026-12-06; images linked and bytes read, nothing run)
@@ -397,7 +397,7 @@ little-endian objects (`EM_RX = 173`, relocations `MVC_ABS32`, `MVC_RX_PCREL8`, 
 | interrupts & atomics | `@interrupt` saves/restores `r1..r15` via `pushm r1-r15` / `popm r1-r15` and returns with `rte`; single-processor atomics mask interrupts via `mvfc psw,r13` / `clrpsw i` / `mvtc r13,psw` |
 | volatile | native 8/16/32-bit (`movu.b`/`movu.w`/`mov.l` and `mov.b`/`mov.w`/`mov.l`); accesses > 4 bytes refused with `access_too_wide` |
 | `$asm` | target `"rx"`; `@cfg(target_arch = "rx")`; up to 4 inputs in `r1..r4`; output from `r1` (or `r2:r1`); `r0`/`sp`, `r14`/`fp`, and `psw` cannot be clobbered |
-| development checks | downward hardware stack check (`r0 >= __mvc_stack_limit + frame + outgoing + 64`) at every function entry plus every overflow/divide/shift/bounds check, reporting `(kind, file, line)` in `r5..r7` to `mvc_rx_report(_stack)` |
+| development checks | downward hardware stack check (`r0 >= __runtime_stack_limit + frame + outgoing + 64`) at every function entry plus every overflow/divide/shift/bounds check, reporting `(kind, file, line)` in `r5..r7` to `runtime_rx_report(_stack)` |
 
 Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.11. **No simulator, board, or independent assembler was used**: the ELF32
 little-endian header (`EM_RX = 173`), Fixed Vector Table (`0xFFFFFFD0..0xFFFFFFFF`, reset vector at `0xFFFFFFFC`), Relocatable Vector Table
@@ -416,7 +416,7 @@ bytes were checked by hand against Renesas R01US0032EJ0120 Rev. 1.20 and R01UH00
 | interrupts & atomics | `@interrupt` saves/restores lower context via `svlcx`/`rslcx` and returns with `rfe` (upper context saved/restored by hardware); single-processor atomics mask interrupts via `disable d13` / `restore d13` (preserved across helper calls by CSA) |
 | volatile | native 8/16/32-bit (`ld.bu`/`ld.hu`/`ld.w` and `st.b`/`st.h`/`st.w`); accesses > 4 bytes refused with `access_too_wide` |
 | `$asm` | target `"tricore"`; `@cfg(target_arch = "tricore")`; up to 4 inputs in `d4..d7`; output from `d2` (or `d2:d3`); `a10`/`sp`, `a11`/`ra`, `a14`/`fp`, `psw`, and `pcxi` cannot be clobbered |
-| development checks | downward hardware stack check (`a10 >= __mvc_stack_limit + frame + outgoing + 64`) at every function entry plus every overflow/divide/shift/bounds check, reporting `(kind, file, line)` in `d4..d6` to `mvc_tc_report(_stack)` |
+| development checks | downward hardware stack check (`a10 >= __runtime_stack_limit + frame + outgoing + 64`) at every function entry plus every overflow/divide/shift/bounds check, reporting `(kind, file, line)` in `d4..d6` to `runtime_tc_report(_stack)` |
 
 Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.12. **No simulator, board, or independent assembler was used**: the ELF32 little-endian header (`EM_TRICORE = 44`), reset entry (`0x80000000`), CSA free-list init (`FCX`/`LCX`/`PCXI`), `BTV` `.traps` (256-byte aligned), `BIV` `.vectors` (8192-byte aligned), `call main`, `@interrupt` (`svlcx`/`rslcx`/`rfe`), atomics (`disable d13`/`restore d13`), and `.data` load bytes were checked by hand against Infineon TriCore TC1.6.2 Core Architecture Manual Vol. 2 V1.2.2 (2020-01-15).
 
@@ -432,6 +432,6 @@ Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.12. **No simulat
 | interrupts & atomics | `@interrupt` saves/restores `r0..r12`, `r30`, `blink`, and `fp` and returns with `rtie`; single-processor atomics mask and restore interrupts via `clri r12` / `seti r12` |
 | volatile | native 8/16/32-bit (`ldb`/`ldh`/`ld` and `stb`/`sth`/`st`); accesses > 4 bytes refused with `access_too_wide` |
 | `$asm` | target `"arc"` / `"arcv2"`; `@cfg(target_arch = "arc")`; up to 4 inputs in `r0..r3`; output from `r0` (or `r1:r0`); `sp`/`r28`, `fp`/`r27`, `blink`/`r31`, and `ilink`/`r29` cannot be clobbered |
-| development checks | downward hardware stack check (`sp >= __mvc_stack_limit + frame + outgoing + 64`) at every function entry plus every overflow/divide/shift/bounds check, reporting `(kind, file, line)` in `r4..r6` to `mvc_arc_report(_stack)` |
+| development checks | downward hardware stack check (`sp >= __runtime_stack_limit + frame + outgoing + 64`) at every function entry plus every overflow/divide/shift/bounds check, reporting `(kind, file, line)` in `r4..r6` to `runtime_arc_report(_stack)` |
 
 Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.13. **No simulator, board, or independent assembler was used**: the ELF32 little-endian header (`EM_ARC_COMPACT2 = 195`), 1024-byte-aligned `.vectors` table (`INT_VECTOR_BASE` aux `0x25`), startup (`clri`, `mov sp`, `mov r0`, `sr r0, [0x25]`, `.data` copy, `.bss` clear, `bl main`), middle-endian `limm` halfword order, `rtie`, `clri r12`/`seti r12`, and `.data` load bytes were checked by hand against Synopsys ARCv2 ISA PRM Ver. 6359-004, ARCv2 ABI Ver. 4092-006, and HSDK User Guide Ver. 5793-002.

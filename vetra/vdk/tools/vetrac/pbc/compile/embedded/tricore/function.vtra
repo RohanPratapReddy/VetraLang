@@ -13,11 +13,11 @@ $fn: tc_prologue(ptr cx, ptr rf) -> void {
     }
     $var: int64 frame <- rd(rf, RF_TC_FRAME);
     $if (bare_on(cx)) {
-        # development build: check A10 >= (__mvc_stack_limit + frame + outgoing + 64) (downward stack)
+        # development build: check A10 >= (__runtime_stack_limit + frame + outgoing + 64) (downward stack)
         $var: int64 need <- frame + rd(rf, RF_TC_OUTGOING) + 64;
         $var: int64 site <- bare_site(cx, BARE_STACK);
         $var: int64 fine <- local_label(cx);
-        tc_load_sym(cx, 0, "__mvc_stack_limit");
+        tc_load_sym(cx, 0, "__runtime_stack_limit");
         tc_load_u32(cx, 1, need);
         out_line(cx, "    add d0, d0, d1\n    mov.d d1, a10");
         out_with(cx, "    jge.u d1, d0, .Lok", fine, "");
@@ -34,7 +34,7 @@ $fn: tc_epilogue(ptr cx, ptr rf) -> void {
     $if (rd(rf, RF_INTERRUPT) == 0) { out_line(cx, "    ret"); $ret; }
     out_line(cx, "    rslcx\n    rfe");
 }
-# development trap stubs: pass (kind, file, line) in d4, d5, d6 and jump to mvc_tc_report(_stack)
+# development trap stubs: pass (kind, file, line) in d4, d5, d6 and jump to runtime_tc_report(_stack)
 $fn: tc_stubs(ptr cx) -> void {
     $if (!bare_on(cx)) { $ret; }
     $var: ptr pending <- rdp(cx, X_BARE_PENDING);
@@ -49,8 +49,8 @@ $fn: tc_stubs(ptr cx) -> void {
             out_with(cx, "    addi d5, d5, lo(.Lbf", rd(s, BS_FILE), ")");
         }
         tc_load_u32(cx, 6, rd(s, BS_LINE));
-        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    j mvc_tc_report_stack"); }
-        $else { out_line(cx, "    j mvc_tc_report"); }
+        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    j runtime_tc_report_stack"); }
+        $else { out_line(cx, "    j runtime_tc_report"); }
         i <- i + 1;
     }
     list_cut(pending, 0);

@@ -3,12 +3,12 @@ $lang: 6;
 # mvc library: the stack limit of each core (--thread-stack-limit=core, which a build that imports this file needs). Every function mvc
 # compiles with the option reads the first word of the record that a register of the running core points at. The program owns one record for
 # each core and sets that core's register before the first function that is tested runs there: the start up code mvc writes for a chip does
-# this for the first core only (with the record mvc_stack_limit: the limit of the linker script twice and the top of the first stack). A
+# this for the first core only (with the record runtime_stack_limit: the limit of the linker script twice and the top of the first stack). A
 # further core starts in a @naked function of the program, which sets its stack pointer, loads the address of its record into the argument
-# register, calls mvc_core_stack_register (itself @naked, so it is not tested) and goes to its first function. A register that was not set
+# register, calls runtime_core_stack_register (itself @naked, so it is not tested) and goes to its first function. A register that was not set
 # makes the first test of that core read through whatever it holds: nothing can detect that.
 #
-# The record: lowest is the limit in force, which a switch hook of that core changes with mvc_core_stack_limit; report_lowest and report_top
+# The record: lowest is the limit in force, which a switch hook of that core changes with runtime_core_stack_limit; report_lowest and report_top
 # bound the stack the report of a development build of that core moves to when a limit is passed. That stack is the core's own, so that a
 # report does not overwrite the stack of another core. x86_64, AArch64 and RV64 builds make no report: the two words are not read there.
 #
@@ -21,7 +21,7 @@ $lang: 6;
 $struct: MvcCoreStack { usize lowest; usize report_lowest; usize report_top; }
 
 # the record of one core; false (and nothing stored) when a limit is 0 or the report stack is empty
-$fn: mvc_core_stack_init(*MvcCoreStack record, usize lowest, usize report_lowest, usize report_top) -> bool {
+$fn: runtime_core_stack_init(*MvcCoreStack record, usize lowest, usize report_lowest, usize report_top) -> bool {
     $if (lowest == 0 || report_lowest == 0 || report_top <= report_lowest) { $ret false; }
     record.lowest <- lowest;
     record.report_lowest <- report_lowest;
@@ -29,7 +29,7 @@ $fn: mvc_core_stack_init(*MvcCoreStack record, usize lowest, usize report_lowest
     $ret true;
 }
 # the limit of the thread the core runs next; call it with that core's switch protected. false for 0, which would end the test
-$fn: mvc_core_stack_limit(*MvcCoreStack record, usize lowest) -> bool {
+$fn: runtime_core_stack_limit(*MvcCoreStack record, usize lowest) -> bool {
     $if (lowest == 0) { $ret false; }
     record.lowest <- lowest;
     $ret true;
@@ -38,7 +38,7 @@ $fn: mvc_core_stack_limit(*MvcCoreStack record, usize lowest) -> bool {
 # points the register of the core that runs it at the record. Privileged where the register is
 @cfg(target_arch = "x86_64")
 @naked
-$fn: mvc_core_stack_register(*MvcCoreStack record) -> void {
+$fn: runtime_core_stack_register(*MvcCoreStack record) -> void {
     # IA32_GS_BASE is the model specific register 0xC0000101 (Intel Software Developer's Manual, volume 3)
     $asm: ($target <- "x86_64") {
         mov rax, rdi
@@ -51,7 +51,7 @@ $fn: mvc_core_stack_register(*MvcCoreStack record) -> void {
 }
 @cfg(target_arch = "aarch64")
 @naked
-$fn: mvc_core_stack_register(*MvcCoreStack record) -> void {
+$fn: runtime_core_stack_register(*MvcCoreStack record) -> void {
     $asm: ($target <- "arm64") {
         msr tpidr_el1, x0
         isb
@@ -61,7 +61,7 @@ $fn: mvc_core_stack_register(*MvcCoreStack record) -> void {
 # not for Cortex-M, which the build option refuses
 @cfg(target_arch = "arm")
 @naked
-$fn: mvc_core_stack_register(*MvcCoreStack record) -> void {
+$fn: runtime_core_stack_register(*MvcCoreStack record) -> void {
     $asm: ($target <- "arm") {
         mcr p15, #0, r0, c13, c0, #4
         bx lr
@@ -69,7 +69,7 @@ $fn: mvc_core_stack_register(*MvcCoreStack record) -> void {
 }
 @cfg(any(target_arch = "riscv32", target_arch = "riscv64"))
 @naked
-$fn: mvc_core_stack_register(*MvcCoreStack record) -> void {
+$fn: runtime_core_stack_register(*MvcCoreStack record) -> void {
     $asm: ($target <- "riscv32") {
         mv tp, a0
         ret
@@ -81,7 +81,7 @@ $fn: mvc_core_stack_register(*MvcCoreStack record) -> void {
 }
 @cfg(target_arch = "loongarch64")
 @naked
-$fn: mvc_core_stack_register(*MvcCoreStack record) -> void {
+$fn: runtime_core_stack_register(*MvcCoreStack record) -> void {
     $asm: ($target <- "loongarch64") {
         move $tp, $a0
         jr $ra
@@ -90,7 +90,7 @@ $fn: mvc_core_stack_register(*MvcCoreStack record) -> void {
 # register windows: the convention of Xtensa that mvc uses for the chips with THREADPTR
 @cfg(target_arch = "xtensa")
 @naked
-$fn: mvc_core_stack_register(*MvcCoreStack record) -> void {
+$fn: runtime_core_stack_register(*MvcCoreStack record) -> void {
     $asm: ($target <- "xtensa") {
         entry a1, 16
         wur.threadptr a2
@@ -99,7 +99,7 @@ $fn: mvc_core_stack_register(*MvcCoreStack record) -> void {
 }
 @cfg(target_arch = "hexagon")
 @naked
-$fn: mvc_core_stack_register(*MvcCoreStack record) -> void {
+$fn: runtime_core_stack_register(*MvcCoreStack record) -> void {
     $asm: ($target <- "hexagon") {
         ugp = r0
         jumpr r31
@@ -107,7 +107,7 @@ $fn: mvc_core_stack_register(*MvcCoreStack record) -> void {
 }
 @cfg(target_arch = "powerpc")
 @naked
-$fn: mvc_core_stack_register(*MvcCoreStack record) -> void {
+$fn: runtime_core_stack_register(*MvcCoreStack record) -> void {
     $asm: ($target <- "powerpc") {
         mtspr 275, %r3
         blr
@@ -115,7 +115,7 @@ $fn: mvc_core_stack_register(*MvcCoreStack record) -> void {
 }
 @cfg(target_arch = "sparc")
 @naked
-$fn: mvc_core_stack_register(*MvcCoreStack record) -> void {
+$fn: runtime_core_stack_register(*MvcCoreStack record) -> void {
     $asm: ($target <- "sparc") {
         mov %o0, %g7
         retl

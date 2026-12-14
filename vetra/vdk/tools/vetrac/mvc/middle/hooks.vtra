@@ -13,7 +13,7 @@ $fn: hooks_entered(ptr cx, ptr f, ptr at) -> void {
     $if (rdp(cx, X_MARKS) as int64 == 0) { wrp(cx, X_MARKS, list_new(cx)); }
     $var: ptr marks <- rdp(cx, X_MARKS);
     wr(cx, X_TEMP, 0);
-    $var: int64 flags <- ir_value(cx, at, IR_SYMBOL, link_name(cx, "mvc_exercised_flags") as int64, 0, 0, 8);
+    $var: int64 flags <- ir_value(cx, at, IR_SYMBOL, link_name(cx, "runtime_exercised_flags") as int64, 0, 0, 8);
     $var: int64 flag <- add_offset(cx, at, flags, list_len(marks));
     ir_emit(cx, at, IR_STORE, 0, flag, ir_constant(cx, at, 1), 0, 1);
     wr(cx, X_TEMP, 0);
@@ -47,13 +47,13 @@ $fn: hooks_record_data(ptr cx, ptr text) -> void {
     $var: int64 n <- 0;
     $if (marks as int64 != 0) { n <- list_len(marks); }
     buf_str(cx, text, "    .bss\n");
-    hooks_symbol(cx, text, "mvc_exercised_flags");
+    hooks_symbol(cx, text, "runtime_exercised_flags");
     buf_str(cx, text, "    .zero ");
     buf_dec(cx, text, n + 1);
     buf_str(cx, text, "\n    .data\n    .p2align 3\n");
-    hooks_symbol(cx, text, "mvc_exercised_total");
+    hooks_symbol(cx, text, "runtime_exercised_total");
     hooks_word_line(cx, text, n);
-    hooks_symbol(cx, text, "mvc_exercised_names");
+    hooks_symbol(cx, text, "runtime_exercised_names");
     $var: int64 i <- 0;
     $while (i < n) {
         buf_str(cx, text, hooks_word(cx));
@@ -91,9 +91,9 @@ $fn: hooks_budget_data(ptr cx, ptr text) -> void {
     $if (word_bytes(cx) < 8 && (bytes == 0 || bytes > most)) { bytes <- most; }
     $if (bytes == 0) { bytes <- 9223372036854775807; }
     buf_str(cx, text, "    .data\n    .p2align 3\n");
-    hooks_symbol(cx, text, "mvc_budget_seconds");
+    hooks_symbol(cx, text, "runtime_budget_seconds");
     hooks_word_line(cx, text, seconds);
-    hooks_symbol(cx, text, "mvc_budget_bytes");
+    hooks_symbol(cx, text, "runtime_budget_bytes");
     hooks_word_line(cx, text, bytes);
 }
 # appended to the assembly of the unit

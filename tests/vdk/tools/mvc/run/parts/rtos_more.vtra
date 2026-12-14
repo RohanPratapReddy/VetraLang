@@ -8,14 +8,14 @@ $var: Arr[uint64:64] record;
 $var: Arr[uint64:128] stack;
 
 $async $fn: waits() -> bool {
-    $var: bool a <- $await mvc_zephyr_take((&record[0]) as ptr, 4);
-    $var: bool b <- $await mvc_nuttx_take((&record[0]) as ptr, 4);
+    $var: bool a <- $await runtime_zephyr_take((&record[0]) as ptr, 4);
+    $var: bool b <- $await runtime_nuttx_take((&record[0]) as ptr, 4);
     $ret a && b;
 }
 $extern: "C" $fn: forms() -> int32 {
     $var: ptr at <- (&record[0]) as ptr;
-    $var: ptr made <- mvc_zephyr_task_start(at, 5, (&stack[0]) as ptr, 1024, at);
-    $var: bool done <- mvc_zephyr_await(at, 1) && mvc_nuttx_await(at, 1000);
+    $var: ptr made <- runtime_zephyr_task_start(at, 5, (&stack[0]) as ptr, 1024, at);
+    $var: bool done <- runtime_zephyr_await(at, 1) && runtime_nuttx_await(at, 1000);
     $var: int32 got <- 0;
     $unsafe {
         z_impl_k_event_post(at, 1);

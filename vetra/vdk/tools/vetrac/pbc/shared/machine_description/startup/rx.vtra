@@ -3,14 +3,14 @@ $lang: 6;
 # mvc: the linker script and the start up code of a Renesas RX (RXv1 / RXv2) chip (docs/platform/vdk/29-mvc-chips.md).
 # Program ROM ends at code.origin + code.size (0xFFFFFFFF on RX62N: 512 KiB ROM at 0xFFF80000..0xFFFFFFFF).
 # The Fixed Vector Table occupies the top 48 bytes (0xFFFFFFD0..0xFFFFFFFF, R01UH0033EJ0130 Fig. 2.8):
-#   +0x00 (0xFFFFFFD0) : Privileged instruction exception -> mvc_privileged (or mvc_default_vector)
-#   +0x04 (0xFFFFFFD4) : Access exception -> mvc_access (or mvc_default_vector)
-#   +0x0C (0xFFFFFFDC) : Undefined instruction exception -> mvc_undefined (or mvc_default_vector)
-#   +0x14 (0xFFFFFFE4) : Floating-point exception -> mvc_fpu (or mvc_default_vector)
-#   +0x28 (0xFFFFFFF8) : Non-maskable interrupt -> mvc_nmi (or mvc_default_vector)
-#   +0x2C (0xFFFFFFFC) : Reset -> mvc_reset
+#   +0x00 (0xFFFFFFD0) : Privileged instruction exception -> runtime_privileged (or runtime_default_vector)
+#   +0x04 (0xFFFFFFD4) : Access exception -> runtime_access (or runtime_default_vector)
+#   +0x0C (0xFFFFFFDC) : Undefined instruction exception -> runtime_undefined (or runtime_default_vector)
+#   +0x14 (0xFFFFFFE4) : Floating-point exception -> runtime_fpu (or runtime_default_vector)
+#   +0x28 (0xFFFFFFF8) : Non-maskable interrupt -> runtime_nmi (or runtime_default_vector)
+#   +0x2C (0xFFFFFFFC) : Reset -> runtime_reset
 # The Relocatable Vector Table (256 x 4 = 1024 bytes, pointed to by INTB) sits at code.origin (.vectors).
-# Stack pointer R0 (ISP at reset) grows DOWNWARD from __mvc_stack_top toward __mvc_stack_limit.
+# Stack pointer R0 (ISP at reset) grows DOWNWARD from __runtime_stack_top toward __runtime_stack_limit.
 # No clock, flash, watchdog, or peripheral I/O register is touched.
 
 $fn: chip_script_rx(ptr cx, ptr b) -> void {
@@ -32,83 +32,83 @@ $fn: chip_script_rx(ptr cx, ptr b) -> void {
     chip_memory(cx, b, "  data", data, size);
     chip_line(cx, b, "}");
     chip_line(cx, b, "SECTIONS {");
-    chip_line(cx, b, "  .vectors : { __mvc_vectors = .; KEEP(*(.vectors)) } > code");
-    chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.text .text.*) . = ALIGN(4); } > code");
+    chip_line(cx, b, "  .vectors : { __runtime_vectors = .; KEEP(*(.vectors)) } > code");
+    chip_line(cx, b, "  .text : { KEEP(*(.runtime.init)) *(.text .text.*) . = ALIGN(4); } > code");
     $if (loaded) {
         chip_line(cx, b, "  .rodata : { *(.rodata .rodata.*) . = ALIGN(4); } > data");
-        chip_line(cx, b, "  .data : { . = ALIGN(4); __mvc_data_start = .; *(.data .data.*) . = ALIGN(4); __mvc_data_end = .; } > data");
+        chip_line(cx, b, "  .data : { . = ALIGN(4); __runtime_data_start = .; *(.data .data.*) . = ALIGN(4); __runtime_data_end = .; } > data");
     } $else {
         chip_line(cx, b, "  .rodata : { *(.rodata .rodata.*) . = ALIGN(4); } > code");
-        chip_line(cx, b, "  .data : { . = ALIGN(4); __mvc_data_start = .; *(.data .data.*) . = ALIGN(4); __mvc_data_end = .; } > data AT> code");
+        chip_line(cx, b, "  .data : { . = ALIGN(4); __runtime_data_start = .; *(.data .data.*) . = ALIGN(4); __runtime_data_end = .; } > data AT> code");
     }
-    chip_line(cx, b, "  __mvc_data_load = LOADADDR(.data);");
+    chip_line(cx, b, "  __runtime_data_load = LOADADDR(.data);");
     chip_line(cx, b, "  .fixed_vectors : { KEEP(*(.fixed_vectors)) } > fvecs");
-    chip_line(cx, b, "  .bss (NOLOAD) : { . = ALIGN(4); __mvc_bss_start = .; *(.bss .bss.*) *(COMMON) . = ALIGN(4); __mvc_bss_end = .; } > data");
-    chip_stack_symbols(cx, b, "__mvc_bss_end", data + size);
+    chip_line(cx, b, "  .bss (NOLOAD) : { . = ALIGN(4); __runtime_bss_start = .; *(.bss .bss.*) *(COMMON) . = ALIGN(4); __runtime_bss_end = .; } > data");
+    chip_stack_symbols(cx, b, "__runtime_bss_end", data + size);
     chip_line(cx, b, "}");
 }
 $fn: chip_rx_irq_name(ptr cx, int64 k) -> ptr {
     $var: ptr b <- buf_new(cx, 24);
-    buf_str(cx, b, "mvc_irq_");
+    buf_str(cx, b, "runtime_irq_");
     buf_dec(cx, b, k);
     buf_byte(cx, b, 0);
     $ret buf_data(b);
 }
 $fn: chip_startup_rx(ptr cx, ptr b) -> void {
     $var: bool loaded <- chip_is(cx, "data.load", "loaded");
-    $var: ptr priv <- "mvc_default_vector";
-    $if (chip_defines(cx, "mvc_privileged")) { priv <- "mvc_privileged"; }
-    $var: ptr acc <- "mvc_default_vector";
-    $if (chip_defines(cx, "mvc_access")) { acc <- "mvc_access"; }
-    $var: ptr undef <- "mvc_default_vector";
-    $if (chip_defines(cx, "mvc_undefined")) { undef <- "mvc_undefined"; }
-    $var: ptr fpu <- "mvc_default_vector";
-    $if (chip_defines(cx, "mvc_fpu")) { fpu <- "mvc_fpu"; }
-    $var: ptr nmi <- "mvc_default_vector";
-    $if (chip_defines(cx, "mvc_nmi")) { nmi <- "mvc_nmi"; }
+    $var: ptr priv <- "runtime_default_vector";
+    $if (chip_defines(cx, "runtime_privileged")) { priv <- "runtime_privileged"; }
+    $var: ptr acc <- "runtime_default_vector";
+    $if (chip_defines(cx, "runtime_access")) { acc <- "runtime_access"; }
+    $var: ptr undef <- "runtime_default_vector";
+    $if (chip_defines(cx, "runtime_undefined")) { undef <- "runtime_undefined"; }
+    $var: ptr fpu <- "runtime_default_vector";
+    $if (chip_defines(cx, "runtime_fpu")) { fpu <- "runtime_fpu"; }
+    $var: ptr nmi <- "runtime_default_vector";
+    $if (chip_defines(cx, "runtime_nmi")) { nmi <- "runtime_nmi"; }
     # Relocatable Vector Table (256 x 4 = 1024 bytes, pointed to by INTB)
     chip_section(cx, b, ".vectors", ",\"a\",%progbits");
     $var: int64 k <- 0;
     $while (k < 256) {
         $var: ptr nm <- chip_rx_irq_name(cx, k);
         $if (chip_defines(cx, nm)) { chip_text_line(cx, b, "    .4byte ", nm, ""); }
-        $else { chip_line(cx, b, "    .4byte mvc_default_vector"); }
+        $else { chip_line(cx, b, "    .4byte runtime_default_vector"); }
         k <- k + 1;
     }
     # Fixed Vector Table (0xFFFFFFD0..0xFFFFFFFF, 12 x 4 = 48 bytes)
     chip_section(cx, b, ".fixed_vectors", ",\"a\",%progbits");
     chip_text_line(cx, b, "    .4byte ", priv, "");
     chip_text_line(cx, b, "    .4byte ", acc, "");
-    chip_line(cx, b, "    .4byte mvc_default_vector");
+    chip_line(cx, b, "    .4byte runtime_default_vector");
     chip_text_line(cx, b, "    .4byte ", undef, "");
-    chip_line(cx, b, "    .4byte mvc_default_vector");
+    chip_line(cx, b, "    .4byte runtime_default_vector");
     chip_text_line(cx, b, "    .4byte ", fpu, "");
-    chip_line(cx, b, "    .4byte mvc_default_vector\n    .4byte mvc_default_vector\n    .4byte mvc_default_vector\n    .4byte mvc_default_vector");
+    chip_line(cx, b, "    .4byte runtime_default_vector\n    .4byte runtime_default_vector\n    .4byte runtime_default_vector\n    .4byte runtime_default_vector");
     chip_text_line(cx, b, "    .4byte ", nmi, "");
-    chip_line(cx, b, "    .4byte mvc_reset");
+    chip_line(cx, b, "    .4byte runtime_reset");
     # Startup code
-    chip_section(cx, b, ".mvc.init", ",\"ax\",%progbits");
-    chip_entry_label(cx, b, "mvc_reset");
+    chip_section(cx, b, ".runtime.init", ",\"ax\",%progbits");
+    chip_entry_label(cx, b, "runtime_reset");
     # initialize downward stack pointer R0 (ISP) and INTB
-    chip_line(cx, b, "    mov.l #__mvc_stack_top,r0\n    mvtc #__mvc_vectors,intb");
+    chip_line(cx, b, "    mov.l #__runtime_stack_top,r0\n    mvtc #__runtime_vectors,intb");
     $if (!loaded) {
-        # copy .data from __mvc_data_load to __mvc_data_start .. __mvc_data_end (4-byte aligned)
-        chip_line(cx, b, "    mov.l #__mvc_data_load,r3\n    mov.l #__mvc_data_start,r4\n    mov.l #__mvc_data_end,r5\n.Lrx_copy:\n    cmp r5,r4\n    bgeu.b .Lrx_copied\n    mov.l [r3+],r1\n    mov.l r1,[r4+]\n    bra.b .Lrx_copy\n.Lrx_copied:");
+        # copy .data from __runtime_data_load to __runtime_data_start .. __runtime_data_end (4-byte aligned)
+        chip_line(cx, b, "    mov.l #__runtime_data_load,r3\n    mov.l #__runtime_data_start,r4\n    mov.l #__runtime_data_end,r5\n.Lrx_copy:\n    cmp r5,r4\n    bgeu.b .Lrx_copied\n    mov.l [r3+],r1\n    mov.l r1,[r4+]\n    bra.b .Lrx_copy\n.Lrx_copied:");
     }
-    # clear .bss (__mvc_bss_start .. __mvc_bss_end, 4-byte aligned)
-    chip_line(cx, b, "    mov.l #__mvc_bss_start,r4\n    mov.l #__mvc_bss_end,r5\n    mov.l #0,r1\n.Lrx_clear:\n    cmp r5,r4\n    bgeu.b .Lrx_cleared\n    mov.l r1,[r4+]\n    bra.b .Lrx_clear\n.Lrx_cleared:\n    bsr.a main\n    clrpsw i\n.Lrx_halt:\n    bra.b .Lrx_halt");
-    chip_entry_label(cx, b, "mvc_default_vector");
+    # clear .bss (__runtime_bss_start .. __runtime_bss_end, 4-byte aligned)
+    chip_line(cx, b, "    mov.l #__runtime_bss_start,r4\n    mov.l #__runtime_bss_end,r5\n    mov.l #0,r1\n.Lrx_clear:\n    cmp r5,r4\n    bgeu.b .Lrx_cleared\n    mov.l r1,[r4+]\n    bra.b .Lrx_clear\n.Lrx_cleared:\n    bsr.a main\n    clrpsw i\n.Lrx_halt:\n    bra.b .Lrx_halt");
+    chip_entry_label(cx, b, "runtime_default_vector");
     chip_line(cx, b, "    clrpsw i");
     $if (bare_on(cx)) {
-        chip_line(cx, b, "    mov.l #8,r5\n    mov.l #0,r6\n    mov.l #0,r7\n    bra.a mvc_rx_report_stack");
+        chip_line(cx, b, "    mov.l #8,r5\n    mov.l #0,r6\n    mov.l #0,r7\n    bra.a runtime_rx_report_stack");
     } $else {
         chip_line(cx, b, ".Lrx_stay:\n    bra.b .Lrx_stay");
     }
-    $if (chip_defines(cx, "mvc_privileged")) { chip_line(cx, b, "    .globl mvc_privileged"); }
-    $if (chip_defines(cx, "mvc_access")) { chip_line(cx, b, "    .globl mvc_access"); }
-    $if (chip_defines(cx, "mvc_undefined")) { chip_line(cx, b, "    .globl mvc_undefined"); }
-    $if (chip_defines(cx, "mvc_fpu")) { chip_line(cx, b, "    .globl mvc_fpu"); }
-    $if (chip_defines(cx, "mvc_nmi")) { chip_line(cx, b, "    .globl mvc_nmi"); }
+    $if (chip_defines(cx, "runtime_privileged")) { chip_line(cx, b, "    .globl runtime_privileged"); }
+    $if (chip_defines(cx, "runtime_access")) { chip_line(cx, b, "    .globl runtime_access"); }
+    $if (chip_defines(cx, "runtime_undefined")) { chip_line(cx, b, "    .globl runtime_undefined"); }
+    $if (chip_defines(cx, "runtime_fpu")) { chip_line(cx, b, "    .globl runtime_fpu"); }
+    $if (chip_defines(cx, "runtime_nmi")) { chip_line(cx, b, "    .globl runtime_nmi"); }
     k <- 0;
     $while (k < 256) {
         $var: ptr nm <- chip_rx_irq_name(cx, k);

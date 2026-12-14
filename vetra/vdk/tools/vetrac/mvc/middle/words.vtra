@@ -21,15 +21,15 @@ $fn: async_bounded(ptr cx, ptr n) -> ptr {
     $var: int64 early <- ir_label(cx);
     $var: int64 done <- ir_label(cx);
     ir_mark(cx, at, top);
-    ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, task_ask(cx, at, "mvc_task_poll", task_address(cx, at, l)), 0, done, 0);
+    ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, task_ask(cx, at, "runtime_task_poll", task_address(cx, at, l)), 0, done, 0);
     time_unless_passed(cx, at, due, early);
-    task_call_void(cx, at, "mvc_task_drop", task_address(cx, at, l));
+    task_call_void(cx, at, "runtime_task_drop", task_address(cx, at, l));
     ir_jump(cx, at, done);
     ir_mark(cx, at, early);
     $if (async_waits(cx)) { async_suspend(cx, at, 0 - 1); }
     ir_jump(cx, at, top);
     ir_mark(cx, at, done);
-    $ret temporary(cx, t_bool(cx), task_ask(cx, at, "mvc_task_present", task_address(cx, at, l)));
+    $ret temporary(cx, t_bool(cx), task_ask(cx, at, "runtime_task_present", task_address(cx, at, l)));
 }
 # "$any(a, b)": the position of the first task, from 0, that finished with a result; the number of tasks when all ended without one
 $fn: async_any(ptr cx, ptr n) -> ptr {
@@ -48,11 +48,11 @@ $fn: async_any(ptr cx, ptr n) -> ptr {
         $var: ptr l <- task_readable(cx, at, rdp(item, N_A));
         $var: int64 finished <- ir_label(cx);
         $var: int64 next <- ir_label(cx);
-        ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, task_ask(cx, at, "mvc_task_poll", task_address(cx, at, l)), 0, finished, 0);
+        ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, task_ask(cx, at, "runtime_task_poll", task_address(cx, at, l)), 0, finished, 0);
         ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, waiting), ir_constant(cx, at, 1), 0, 4);
         ir_jump(cx, at, next);
         ir_mark(cx, at, finished);
-        ir_emit(cx, at, IR_JUMP_ZERO, 0, task_ask(cx, at, "mvc_task_present", task_address(cx, at, l)), 0, next, 0);
+        ir_emit(cx, at, IR_JUMP_ZERO, 0, task_ask(cx, at, "runtime_task_present", task_address(cx, at, l)), 0, next, 0);
         ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, first), ir_constant(cx, at, k), 0, word);
         ir_jump(cx, at, won);
         ir_mark(cx, at, next);
@@ -85,7 +85,7 @@ $fn: group_join(ptr cx, ptr at, int64 owed) -> void {
         $var: ptr r <- list_get(all, i) as ptr;
         $if (rd(r, DF_JOINABLE) != 0) {
             $var: int64 next <- ir_label(cx);
-            ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, task_ask(cx, at, "mvc_task_poll", local_address(cx, at, rd(r, DF_TASK))), 0, next, 0);
+            ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, task_ask(cx, at, "runtime_task_poll", local_address(cx, at, rd(r, DF_TASK))), 0, next, 0);
             ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, waiting), ir_constant(cx, at, 1), 0, 4);
             ir_mark(cx, at, next);
         }
@@ -106,7 +106,7 @@ $fn: group_count(ptr cx, ptr at, int64 owed, int64 count) -> void {
         $var: ptr r <- list_get(all, i) as ptr;
         $if (rd(r, DF_JOINABLE) != 0) {
             $var: int64 next <- ir_label(cx);
-            ir_emit(cx, at, IR_JUMP_ZERO, 0, task_ask(cx, at, "mvc_task_failed", local_address(cx, at, rd(r, DF_TASK))), 0, next, 0);
+            ir_emit(cx, at, IR_JUMP_ZERO, 0, task_ask(cx, at, "runtime_task_failed", local_address(cx, at, rd(r, DF_TASK))), 0, next, 0);
             $var: int64 more <- ir_value(cx, at, IR_BINARY, channel_word(cx, at, count), ir_constant(cx, at, 1), B_ADD, word);
             ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, count), more, 0, word);
             ir_mark(cx, at, next);
@@ -177,7 +177,7 @@ $fn: module_storage(ptr cx, ptr e) -> bool {
     $var: ptr g <- global_find(cx, rd(e, N_A));
     $ret g as int64 != 0 && rd(g, G_KIND) == GK_VAR;
 }
-# "$detach storage <- function(arguments);": the task lives in a module level array of the program and is handed to mvc_spawn_task; no scope
+# "$detach storage <- function(arguments);": the task lives in a module level array of the program and is handed to runtime_spawn_task; no scope
 # owns it and nothing ends it but itself. The storage must not hold an unfinished task
 $fn: async_detach(ptr cx, ptr n) -> void {
     $var: ptr at <- rdp(n, N_TOK);
@@ -201,8 +201,8 @@ $fn: async_detach(ptr cx, ptr n) -> void {
     $var: int64 state <- ir_value(cx, at, IR_LOAD, channel_word(cx, at, kept), 0, 0, 4);
     task_require(cx, at, ir_value(cx, at, IR_COMPARE, state, ir_constant(cx, at, 0), C_EQ, 4));
     async_fill(cx, g, call, r, 0, kept);
-    spawn_hook(cx, at, "mvc_spawn_task");
-    task_call_void(cx, at, "mvc_spawn_task", channel_word(cx, at, kept));
+    spawn_hook(cx, at, "runtime_spawn_task");
+    task_call_void(cx, at, "runtime_spawn_task", channel_word(cx, at, kept));
 }
 $fn: sym_decimal(ptr cx, int64 v) -> int64 {
     $var: ptr b <- buf_new(cx, 32);
@@ -248,12 +248,12 @@ $fn: site_text(ptr cx, ptr tok) -> ptr {
     buf_byte(cx, b, 0);
     $ret buf_data(b);
 }
-# in a development build a request of a tracked lock of core/locks says where it stands: "mvc_lock_line(s, me, path:line)" before the call
+# in a development build a request of a tracked lock of core/locks says where it stands: "runtime_lock_line(s, me, path:line)" before the call
 $fn: lock_site_note(ptr cx, ptr call, int64 sym) -> void {
     $if (rd(cx, X_BUILD) != BUILD_DEVELOPMENT) { $ret; }
     $var: ptr name <- sym_text(cx, sym);
-    $if (!str_eq(name, "mvc_lock_acquire") && !str_eq(name, "mvc_lock_acquire_sync") && !str_eq(name, "mvc_lock_try")) { $ret; }
-    $if (global_find(cx, sym_of(cx, "mvc_lock_line")) as int64 == 0) { $ret; }
+    $if (!str_eq(name, "runtime_lock_acquire") && !str_eq(name, "runtime_lock_acquire_sync") && !str_eq(name, "runtime_lock_try")) { $ret; }
+    $if (global_find(cx, sym_of(cx, "runtime_lock_line")) as int64 == 0) { $ret; }
     $var: ptr first <- rdp(call, N_B);
     $if (first as int64 == 0 || rdp(first, N_NEXT) as int64 == 0) { $ret; }
     $var: ptr second <- rdp(first, N_NEXT);
@@ -271,7 +271,7 @@ $fn: lock_site_note(ptr cx, ptr call, int64 sym) -> void {
     $var: ptr head <- node_copy(cx, first);
     wrp(head, N_NEXT, middle);
     $var: ptr callee <- site_node(cx, call, NE_NAME);
-    wr(callee, N_A, sym_of(cx, "mvc_lock_line"));
+    wr(callee, N_A, sym_of(cx, "runtime_lock_line"));
     $var: ptr told <- site_node(cx, call, NE_CALL);
     wrp(told, N_A, callee);
     wrp(told, N_B, head);
@@ -295,19 +295,19 @@ $fn: permit_address(ptr cx, ptr at, ptr v) -> int64 {
     $else { d <- load_value(cx, at, v); }
     $ret channel_keep(cx, at, d, word_bytes(cx), word_bytes(cx));
 }
-# mvc_semaphore_make or mvc_interval_make: the permits or the period go through a local, so that every target passes a pointer
+# runtime_semaphore_make or runtime_interval_make: the permits or the period go through a local, so that every target passes a pointer
 $fn: permit_make(ptr cx, ptr at, int64 kind, int64 address, ptr given) -> void {
     $if (kind == 1) {
         $var: ptr word <- rdp(cx, X_TU32);
         $var: ptr v <- convert(cx, at, settle(cx, at, lower(cx, given, word)), word);
         $var: int64 held <- channel_keep(cx, at, load_value(cx, at, v), 4, 4);
         $var: int64 a <- channel_word(cx, at, address);
-        channel_call(cx, at, "mvc_semaphore_make", channel_arguments(cx, a, local_address(cx, at, held), 0, 2), 0);
+        channel_call(cx, at, "runtime_semaphore_make", channel_arguments(cx, a, local_address(cx, at, held), 0, 2), 0);
         $ret;
     }
     $var: int64 span <- channel_keep(cx, at, load_value(cx, at, time_span(cx, given)), 8, 8);
     $var: int64 a <- channel_word(cx, at, address);
-    channel_call(cx, at, "mvc_interval_make", channel_arguments(cx, a, local_address(cx, at, span), 0, 2), 0);
+    channel_call(cx, at, "runtime_interval_make", channel_arguments(cx, a, local_address(cx, at, span), 0, 2), 0);
 }
 # "s.try_acquire()", "s.release()", "s.close()", "s.init(permits)", "every.init(period)"; v is the value of s
 $fn: permit_method(ptr cx, ptr n, ptr v) -> ptr {
@@ -325,9 +325,9 @@ $fn: permit_method(ptr cx, ptr n, ptr v) -> ptr {
     $if (kind != 1) { fail(cx, at, "unknown_name", "an $interval has init and $await every.tick()"); }
     need_arguments(cx, n, 0);
     $var: ptr one <- channel_arguments(cx, channel_word(cx, at, address), 0, 0, 1);
-    $if (str_eq(w, "try_acquire")) { $ret temporary(cx, t_bool(cx), channel_ask(cx, at, "mvc_semaphore_try_acquire", one)); }
-    $if (str_eq(w, "release")) { channel_call(cx, at, "mvc_semaphore_release", one, 0); }
-    $else { channel_call(cx, at, "mvc_semaphore_close", one, 0); }
+    $if (str_eq(w, "try_acquire")) { $ret temporary(cx, t_bool(cx), channel_ask(cx, at, "runtime_semaphore_try_acquire", one)); }
+    $if (str_eq(w, "release")) { channel_call(cx, at, "runtime_semaphore_release", one, 0); }
+    $else { channel_call(cx, at, "runtime_semaphore_close", one, 0); }
     $ret value(cx, V_NONE, t_void(cx), 0);
 }
 # "$var: $semaphore s <- $semaphore::new(n);" and the same of $interval
@@ -365,15 +365,15 @@ $fn: permit_await(ptr cx, ptr n, ptr operand) -> ptr {
     $var: int64 wait <- ir_label(cx);
     $var: int64 done <- ir_label(cx);
     ir_mark(cx, at, top);
-    $var: ptr ask <- "mvc_interval_due";
-    $if (acquire) { ask <- "mvc_semaphore_try_acquire"; }
+    $var: ptr ask <- "runtime_interval_due";
+    $if (acquire) { ask <- "runtime_semaphore_try_acquire"; }
     $var: int64 got <- channel_ask(cx, at, ask, channel_arguments(cx, channel_word(cx, at, address), 0, 0, 1));
     ir_emit(cx, at, IR_JUMP_ZERO, 0, got, 0, wait, 0);
     ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, result), ir_constant(cx, at, 1), 0, 1);
     ir_jump(cx, at, done);
     ir_mark(cx, at, wait);
     $if (acquire) {
-        $var: int64 closed <- channel_ask(cx, at, "mvc_semaphore_is_closed", channel_arguments(cx, channel_word(cx, at, address), 0, 0, 1));
+        $var: int64 closed <- channel_ask(cx, at, "runtime_semaphore_is_closed", channel_arguments(cx, channel_word(cx, at, address), 0, 0, 1));
         ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, closed, 0, done, 0);
     }
     $if (async_waits(cx)) { async_suspend(cx, at, 0 - 1); }

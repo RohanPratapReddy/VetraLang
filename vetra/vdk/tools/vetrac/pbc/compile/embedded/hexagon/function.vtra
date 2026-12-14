@@ -28,8 +28,8 @@ $fn: hx_stubs(ptr cx) -> void {
         $if (rd(s, BS_FILE) < 0) { out_line(cx, "    r1 = #0"); }
         $else { out_with(cx, "    r1 = ##.Lbf", rd(s, BS_FILE), ""); }
         hx_constant(cx, "r2", rd(s, BS_LINE));
-        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    jump mvc_bare_stack"); }
-        $else { out_line(cx, "    jump mvc_bare_report"); }
+        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    jump runtime_bare_stack"); }
+        $else { out_line(cx, "    jump runtime_bare_report"); }
         i <- i + 1;
     }
     list_cut(pending, 0);
@@ -85,25 +85,25 @@ $fn: hx_function(ptr cx, ptr f, int64 index) -> void {
     out_text(cx, name);
     out_named(cx, "\", .-\"", name, "\"");
 }
-# the weak routines of a development build: the report to mvc_trap_report(kind, file, line), once, and the same after the stack pointer is
+# the weak routines of a development build: the report to runtime_trap_report(kind, file, line), once, and the same after the stack pointer is
 # set to the top of the stack (the stack limit was passed). Interrupts are not masked and there is no fault entry: both need system
 # registers of the processor's privileged level
 $fn: hx_runtime(ptr cx) -> void {
     $if (!bare_on(cx)) { $ret; }
-    bare_routine(cx, "mvc_bare_report");
-    out_line(cx, "    r6 = ##mvc_bare_reporting");
+    bare_routine(cx, "runtime_bare_report");
+    out_line(cx, "    r6 = ##runtime_bare_reporting");
     out_line(cx, "    r7 = memub(r6+#0)");
     out_line(cx, "    p0 = cmp.eq(r7,#0)");
     out_line(cx, "    if (!p0) jump .Lmvc_reported");
     out_line(cx, "    r7 = #1");
     out_line(cx, "    memb(r6+#0) = r7");
     out_line(cx, "    r29 = and(r29,#-8)");
-    out_line(cx, "    call mvc_trap_report");
+    out_line(cx, "    call runtime_trap_report");
     out_line(cx, ".Lmvc_reported:");
     out_line(cx, "    trap0(#0)");
     out_line(cx, "    jump .Lmvc_reported");
-    bare_routine_end(cx, "mvc_bare_report");
-    bare_routine(cx, "mvc_bare_stack");
+    bare_routine_end(cx, "runtime_bare_report");
+    bare_routine(cx, "runtime_bare_stack");
     $if (thread_limit_core(cx)) {
         out_line(cx, "    r7 = ugp");
         out_line(cx, "    r6 = memw(r7+#4)");
@@ -111,18 +111,18 @@ $fn: hx_runtime(ptr cx) -> void {
         out_line(cx, "    r29 = memw(r7+#8)");
     } $else {
         $if (thread_limit_on(cx)) {
-            out_line(cx, "    r6 = ##__mvc_stack_limit");
-            out_line(cx, "    r7 = ##mvc_stack_limit");
+            out_line(cx, "    r6 = ##__runtime_stack_limit");
+            out_line(cx, "    r7 = ##runtime_stack_limit");
             out_line(cx, "    memw(r7+#0) = r6");
         }
-        out_line(cx, "    r29 = ##__mvc_stack_top");
+        out_line(cx, "    r29 = ##__runtime_stack_top");
     }
-    out_line(cx, "    jump mvc_bare_report");
-    bare_routine_end(cx, "mvc_bare_stack");
-    $if (find_function(cx, "mvc_trap_report") as int64 == 0) {
-        bare_routine(cx, "mvc_trap_report");
+    out_line(cx, "    jump runtime_bare_report");
+    bare_routine_end(cx, "runtime_bare_stack");
+    $if (find_function(cx, "runtime_trap_report") as int64 == 0) {
+        bare_routine(cx, "runtime_trap_report");
         out_line(cx, "    jumpr r31");
-        bare_routine_end(cx, "mvc_trap_report");
+        bare_routine_end(cx, "runtime_trap_report");
     }
     bare_flag(cx);
 }

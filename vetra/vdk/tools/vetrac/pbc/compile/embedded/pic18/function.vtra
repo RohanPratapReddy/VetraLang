@@ -2,8 +2,8 @@
 $lang: 6;
 # mvc, PIC18: functions, interrupt handlers, the assembly text and the stubs of a development build. The text is for mvc's own assembler.
 # The start up code and the linker script come from a chip description (chip/pic18) or from the program, which must then set FSR1, copy
-# initialised data and constants into RAM, clear .bss, leave the first 32 bytes of Access RAM to mvc, and define __mvc_stack_limit and
-# __mvc_stack_top.
+# initialised data and constants into RAM, clear .bss, leave the first 32 bytes of Access RAM to mvc, and define __runtime_stack_limit and
+# __runtime_stack_top.
 
 $const: int64 P18_LARGEST_FRAME <- 3800;
 
@@ -47,7 +47,7 @@ $fn: p18_prologue(ptr cx, ptr rf) -> void {
     } $else {
         out_line(cx, "    movff 0xfe1,0xfe9\n    movff 0xfe2,0xfea");
     }
-    out_line(cx, "    movlw lo8(__mvc_stack_limit)\n    subwf 0xe9,0,0\n    movlw hi8(__mvc_stack_limit)\n    subwfb 0xea,0,0");
+    out_line(cx, "    movlw lo8(__runtime_stack_limit)\n    subwf 0xe9,0,0\n    movlw hi8(__runtime_stack_limit)\n    subwfb 0xea,0,0");
     p18_to(cx, "bc", fine);
     p18_ok(cx, full);
     out_with(cx, "    goto .Lbs", site, "");
@@ -69,8 +69,8 @@ $fn: p18_stubs(ptr cx) -> void {
     $while (i < list_len(pending)) {
         $var: ptr s <- list_get(pending, i) as ptr;
         out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
-        $if (rd(s, BS_KIND) == BARE_STACK) { p18_call(cx, "mvc_p18_report_stack"); }
-        $else { p18_call(cx, "mvc_p18_report"); }
+        $if (rd(s, BS_KIND) == BARE_STACK) { p18_call(cx, "runtime_p18_report_stack"); }
+        $else { p18_call(cx, "runtime_p18_report"); }
         out_with(cx, "    .byte ", rd(s, BS_KIND), ",0,0,0");
         $if (rd(s, BS_FILE) < 0) { out_line(cx, "    .byte 0,0"); }
         $else { out_with(cx, "    .2byte .Lbf", rd(s, BS_FILE), ""); }

@@ -39,7 +39,7 @@ firmware, budgets where the program supplies the hooks). **They do not catch any
 | a task copied byte by byte, or its address kept (in an executor, a global, another task) after the variable that holds it has ended | a copy resumes into the original's code with other data; a dangling pointer runs whatever is there |
 | a pointer or reference passed to a task whose object ends before the task; a `$promise` used after its `$future` has ended | use of dead memory; the borrow check does not model suspension |
 | a reference used inside a `$defer` block and moved or ended before the block runs | the borrow check sees the block where it is written only |
-| memory that is not a task given to `mvc_task_poll`, an executor or a `ptr` that names a task of another value type | a call through whatever lies at the resume address, or a result read as another type |
+| memory that is not a task given to `runtime_task_poll`, an executor or a `ptr` that names a task of another value type | a call through whatever lies at the resume address, or a result read as another type |
 | a task kept by pointer and never polled again | it never finishes, and what it holds stays held |
 | a lock or a disabled interrupt held across `$await`, `$yield`, `$join` or `$race` | deadlock, or interrupts off for an unbounded time |
 | a step between two suspensions that runs too long; a plain `$await` on something nobody will settle | everything else stops; the time budget notices only if the program's timer interrupt still runs |
@@ -60,7 +60,7 @@ pass is asked to keep one meaning for both.
 | `$handle[T]` | convention | local variable, parameter | a task; the variable is its storage; **lazy**: runs when polled |
 | `$await` | convention | `$await h`, `$await f(a)` | wait for the end and take the value; traps if the task ended without one |
 | `$yield` | convention | statement in `$async` | give up the turn once |
-| `$spawn` | convention | `$var: $handle[T] h <- $spawn f(a);` | start without waiting: the task is handed to the program's `mvc_spawn_task`; taken back and ended with the scope of `h`. Required form: there is no hidden scheduler to own it |
+| `$spawn` | convention | `$var: $handle[T] h <- $spawn f(a);` | start without waiting: the task is handed to the program's `runtime_spawn_task`; taken back and ended with the scope of `h`. Required form: there is no hidden scheduler to own it |
 | `$defer` | convention | `$defer { }`, also in synchronous functions | run when the scope is left, last first; the block does not `$ret`, or `$break`/`$continue` a loop around it |
 | `$cancel` | proposed (convention has `h.cancel()`) | `$cancel h;` | ask a `$handle` or `$request` to stop; it observes this at its next resume, runs its `$defer` blocks and ends without a value; cancelling a finished task does nothing, as `cancel` is idempotent in the conventions |
 | `$join` | proposed (convention has `join()`, `join_all`) | `$join a, b;` | resume all in turn until all are finished; takes no values and does not trap on one that ended without |
@@ -146,7 +146,7 @@ is shared by the tasks of one flow of control: **no interrupt handler, thread or
 | `$select { arms }` | `$async`; anywhere with `$default` | one of the ready arms, taken at random as in `compl` (a fixed xorshift sequence: no secret) |
 | `case x <- ch: { }`, `case _ <- ch: { }` | arm | ready when a value waits or the channel is closed. A closed, drained channel traps for a name and is simply taken with `_` |
 | `case ch <- v: { }` | arm | ready with room or when closed; sending into a closed channel traps. `v` is computed once, before waiting |
-| `$timeout(d): { }`, `case $timeout(d): { }` | arm | `d` a `Duration`, a `Deadline` (what is left of it), or nanoseconds, also with a unit apart (`ns`, `us`, `ms`, `s`). The program defines `$fn: mvc_time_now() -> uint64` (`time_hook`) |
+| `$timeout(d): { }`, `case $timeout(d): { }` | arm | `d` a `Duration`, a `Deadline` (what is left of it), or nanoseconds, also with a unit apart (`ns`, `us`, `ms`, `s`). The program defines `$fn: runtime_time_now() -> uint64` (`time_hook`) |
 | `$default: { }` | arm | taken when nothing is ready; excludes `$timeout` |
 
 Refusals: `channel_wait` (waiting in a plain function), `select_arm`, `bad_channel`, `channel_recv`, `time_hook`. Waiting follows the placing rule
@@ -196,7 +196,7 @@ one of these names comes first, as `vlib/mvc/core/deadline.vtra` has). A number 
 
 `Duration::from_nanos`, `from_micros`, `from_millis`, `from_secs`; `d.as_nanos()`, `as_micros()`, `as_millis()`, `as_secs()`, `d.min(e)`.
 `Instant::now()`, `i.elapsed()`, `i.min(j)`. `Deadline::after(d)`, `at(i)`, `none()`, `l.remaining()`, `l.is_expired()`, `l.min(m)`. What reads the
-clock needs the program's `mvc_time_now` (`time_hook`): monotonic nanoseconds. Arithmetic traps on overflow like any `uint64`, except that
+clock needs the program's `runtime_time_now` (`time_hook`): monotonic nanoseconds. Arithmetic traps on overflow like any `uint64`, except that
 `Deadline::after` stops at "none". Files: `middle/times.vtra`; test `run/time_words`.
 
 ## 2.5 Further words
@@ -209,8 +209,8 @@ clock needs the program's `mvc_time_now` (`time_hook`): monotonic nanoseconds. A
 | `$timeout(d) h`, `$deadline(l) h` | `bool`. `h` a `$handle` or `$request`; `d` as in a `$select` arm, `l` a `Deadline` or `Instant`. Resumes `h` until it ends or the time comes; then it is cancelled and resumed. True when it ended with a value |
 | `$any(a, b)` | position of the first that finished **with a value**; the number of operands when all ended without. `$race` takes the first that finished in any way and cancels the others; `$any` cancels none |
 | `$task_group { }`, `$task_group(n) { }` | the end of the block waits for every `$handle` and `$request` declared directly in it; `n` receives how many ended without a value. `$break`, `$ret` and cancellation cancel them as in any block |
-| `$shield { }` | `$async` only (`shield_position`): a request to stop waits until the block ends; `$ret`, and `$break`/`$continue` of a loop around it, are refused (`shield_escapes`). A scope that drops a shielded task resumes it until it leaves the block, at most 16,777,216 times (`mvc_task_shield_limit(n)` of `core/task` sets another number; 4,294,967,295 removes the limit). Past that the program stops in `mvc_task_shield_stuck`, in every build, instead of hanging on a wait that only code behind that scope would end. A longer wait under `$shield` that is meant needs a higher limit |
-| `$detach s <- f(a);` | the task lives in `s`, a module level array aligned as `uint64` and large enough (`detach_storage` states the bytes), is handed to `mvc_spawn_task` and is never ended by a scope. Traps if `s` holds an unfinished task. Reference parameters are refused (`detach_reference`); pointers are the program's care |
+| `$shield { }` | `$async` only (`shield_position`): a request to stop waits until the block ends; `$ret`, and `$break`/`$continue` of a loop around it, are refused (`shield_escapes`). A scope that drops a shielded task resumes it until it leaves the block, at most 16,777,216 times (`runtime_task_shield_limit(n)` of `core/task` sets another number; 4,294,967,295 removes the limit). Past that the program stops in `runtime_task_shield_stuck`, in every build, instead of hanging on a wait that only code behind that scope would end. A longer wait under `$shield` that is meant needs a higher limit |
+| `$detach s <- f(a);` | the task lives in `s`, a module level array aligned as `uint64` and large enough (`detach_storage` states the bytes), is handed to `runtime_spawn_task` and is never ended by a scope. Traps if `s` holds an unfinished task. Reference parameters are refused (`detach_reference`); pointers are the program's care |
 | `$backpressure ch;` | `$async`: wait until a send would not wait (room, a waiting receiver, or closed) |
 | `$semaphore`; `$var: $semaphore s <- $semaphore::new(n);` | `MvcSemaphore` of `core/permits`; `s.try_acquire()`, `release()`, `close()`, `init(n)`; `$await s.acquire()` is `false` when closed. Waiters are not queued. A module variable starts as zero: call `init` |
 | `$interval`; `$var: $interval t <- $interval::new(d);` | `MvcInterval` of `core/ticks` (needs the clock); `$await t.tick()`; `t.init(d)` |
@@ -253,23 +253,23 @@ A `$defer` block is compiled once; each way out of its scope jumps into it and b
 
 | File | Contents |
 | :--- | :--- |
-| `library/core/task.vtra` (added by `mvc`) | `MvcTask`; `mvc_task_poll`, `_done`, `_present`, `_failed`, `_result`, `_cancel`, `_drop`; `mvc_iter_pull` |
+| `library/core/task.vtra` (added by `mvc`) | `MvcTask`; `runtime_task_poll`, `_done`, `_present`, `_failed`, `_result`, `_cancel`, `_drop`; `runtime_iter_pull` |
 | `library/core/permits.vtra`, `ticks.vtra` (added by `mvc` for `$semaphore`, `$interval`) | `MvcSemaphore`, `MvcInterval` and their plain functions |
-| `library/core/async.vtra` (imported) | `MvcWaker`, `mvc_wake`, `mvc_woken`, `mvc_woken_times`; `CancelSource`; `MvcExecutor` (`_init`, `_add`, `_poll`, `_remove`) over an array of task pointers of the program; `mvc_within` (time limit counted in wakes of the program's timer); `MvcChannel` (`_init`, `_close`, `_try_send`, `_try_receive`, `_send`, `_receive`) over bytes of the program |
-| `library/core/spawn.vtra` (imported) | `mvc_spawn_use`, `mvc_spawn_task`, `mvc_spawn_end` over an executor; a spawn without one, or into a full one, traps. A program may define its own two functions instead |
-| `library/core/pace.vtra` (imported; the program defines `mvc_time_now`) | waiting as functions to start or await: `mvc_semaphore_acquire`, `mvc_sleep_ns`, `mvc_interval_tick`, `mvc_deadline` (imports `permits` and `ticks`); one flow of control. Syntax compiled only (test `run/pace`, not run) |
+| `library/core/async.vtra` (imported) | `MvcWaker`, `runtime_wake`, `runtime_woken`, `runtime_woken_times`; `CancelSource`; `MvcExecutor` (`_init`, `_add`, `_poll`, `_remove`) over an array of task pointers of the program; `runtime_within` (time limit counted in wakes of the program's timer); `MvcChannel` (`_init`, `_close`, `_try_send`, `_try_receive`, `_send`, `_receive`) over bytes of the program |
+| `library/core/spawn.vtra` (imported) | `runtime_spawn_use`, `runtime_spawn_task`, `runtime_spawn_end` over an executor; a spawn without one, or into a full one, traps. A program may define its own two functions instead |
+| `library/core/pace.vtra` (imported; the program defines `runtime_time_now`) | waiting as functions to start or await: `runtime_semaphore_acquire`, `runtime_sleep_ns`, `runtime_interval_tick`, `runtime_deadline` (imports `permits` and `ticks`); one flow of control. Syntax compiled only (test `run/pace`, not run) |
 | `library/core/channel.vtra`, `selecttime.vtra` (added by `mvc`) | what Section 2.2 needs at run time |
 
 **Executor and wakers.** The executor polls every unfinished task once per round; a waker is a byte that a waiting task tests when it is polled.
 Between rounds the program decides: wait for an interrupt, feed a watchdog, stop. There is no queue of ready tasks.
 
-**Interrupt handlers** may call `mvc_wake`, `cancel_source_cancel` and settle a promise they alone write (single core). They must not poll, add or
+**Interrupt handlers** may call `runtime_wake`, `cancel_source_cancel` and settle a promise they alone write (single core). They must not poll, add or
 start tasks that other code polls, and must not use `MvcChannel`. On processors with more than one core nothing here orders memory: use atomics
 (kernel profile).
 
 **Blocking.** Plain `$await`, `$join` and `$race` block the caller. Inside a task, anything blocking blocks every task that shares its poller.
 
-**Debug information (`-g`, ELF on the 64 bit targets).** Beside the line table a section that is not loaded, `.mvc.tasks`, holds text lines:
+**Debug information (`-g`, ELF on the 64 bit targets).** Beside the line table a section that is not loaded, `.runtime.tasks`, holds text lines:
 `task NAME bytes N`; `state NAME NUMBER FILE:LINE`, followed by `awaits OFFSET` when a task made by `$await f(a)` lives there;
 `local NAME VARIABLE OFFSET SIZE FILE:LINE`. Offsets count from the start of the task, whose first 4 bytes are the state (0 finished, 1 not
 finished and not suspended, 2 and on as listed). With a memory dump or a debugger script this says where a task stands and where its values are.

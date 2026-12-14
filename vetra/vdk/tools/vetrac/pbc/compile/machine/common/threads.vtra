@@ -1,28 +1,28 @@
 # [$sync]: [$all]
 $lang: 6;
 # mvc: the stack limit of each thread of a real time system (--thread-stack-limit). The stack test of a development build then compares with
-# the word mvc_stack_limit instead of the symbol __mvc_stack_limit of the linker script. The word starts as that symbol; the switch hook of
+# the word runtime_stack_limit instead of the symbol __runtime_stack_limit of the linker script. The word starts as that symbol; the switch hook of
 # the program stores the lowest address of the stack of the thread that runs next (library/rtos/stack_limit.vtra). A report of a passed
 # limit puts the symbol back before it moves to the top of the first stack, so that the report itself passes its tests. One word serves one
 # processor: a system that runs threads on several at once builds with --thread-stack-limit=core (below).
 #
 # x86_64, AArch64 and RV64 firmware and kernel code has no stack test of its own: only with the option does a development build make one,
 # at the entry of every function that is not @naked. A function that would pass the limit executes an undefined instruction before it
-# takes its frame; what the processor does then, and on which stack, is the program's exception setup. The word starts as __mvc_stack_limit
+# takes its frame; what the processor does then, and on which stack, is the program's exception setup. The word starts as __runtime_stack_limit
 # where the program or its linker script defines that symbol and as 0, which every stack passes, where nothing does.
 
 # the word the stack tests of this build read, or the symbol whose address they take
 $fn: limit_symbol(ptr cx) -> ptr {
-    $if (thread_limit_on(cx)) { $ret "mvc_stack_limit"; }
-    $ret "__mvc_stack_limit";
+    $if (thread_limit_on(cx)) { $ret "runtime_stack_limit"; }
+    $ret "__runtime_stack_limit";
 }
 $fn: thread_limit_on(ptr cx) -> bool { $ret rd(cx, X_THREAD_LIMIT) != 0; }
 
 $fn: chip_core_register(ptr cx, ptr b) -> void {
     $if (!thread_limit_core(cx)) { $ret; }
     $var: int64 t <- rd(cx, X_TARGET);
-    $if (t == TARGET_RISCV32) { chip_line(cx, b, "    la tp, mvc_stack_limit"); }
-    $else $if (t == TARGET_POWERPC) { chip_line(cx, b, "    lis %r3, mvc_stack_limit@ha\n    addi %r3, %r3, mvc_stack_limit@l\n    mtspr 275, %r3"); }
+    $if (t == TARGET_RISCV32) { chip_line(cx, b, "    la tp, runtime_stack_limit"); }
+    $else $if (t == TARGET_POWERPC) { chip_line(cx, b, "    lis %r3, runtime_stack_limit@ha\n    addi %r3, %r3, runtime_stack_limit@l\n    mtspr 275, %r3"); }
     $else { die("error[thread_stack_limit]: the start up code mvc writes for this chip does not set a register of the core for --thread-stack-limit=core"); }
 }
 # the targets whose pointers have 64 bits and whose test is made here and not by the bare run time
@@ -51,7 +51,7 @@ $fn: x_limit_test(ptr cx, ptr f, int64 frame) -> void {
     out_with(cx, "    subq $", wide_limit_need(f, frame), ", %r11");
     out_line(cx, "    jb 86f");
     $if (thread_limit_core(cx)) { out_line(cx, "    cmpq %gs:0, %r11"); }
-    $else { out_line(cx, "    cmpq mvc_stack_limit(%rip), %r11"); }
+    $else { out_line(cx, "    cmpq runtime_stack_limit(%rip), %r11"); }
     out_line(cx, "    jae 87f");
     out_line(cx, "86:");
     out_line(cx, "    ud2");
@@ -68,8 +68,8 @@ $fn: arm_limit_test(ptr cx, ptr f, int64 frame) -> void {
         out_line(cx, "    mrs x17, tpidr_el1");
         out_line(cx, "    ldr x17, [x17]");
     } $else {
-        out_line(cx, "    adrp x17, mvc_stack_limit");
-        out_line(cx, "    ldr x17, [x17, :lo12:mvc_stack_limit]");
+        out_line(cx, "    adrp x17, runtime_stack_limit");
+        out_line(cx, "    ldr x17, [x17, :lo12:runtime_stack_limit]");
     }
     out_line(cx, "    cmp x16, x17");
     out_line(cx, "    b.hs 87f");
@@ -85,7 +85,7 @@ $fn: rv_limit_test(ptr cx, ptr f, int64 frame) -> void {
     out_line(cx, "    sub t0, sp, t0");
     $if (thread_limit_core(cx)) { out_line(cx, "    ld t1, 0(tp)"); }
     $else {
-        out_line(cx, "    la t1, mvc_stack_limit");
+        out_line(cx, "    la t1, runtime_stack_limit");
         out_line(cx, "    ld t1, 0(t1)");
     }
     out_line(cx, "    bgeu t0, t1, 87f");
@@ -93,7 +93,7 @@ $fn: rv_limit_test(ptr cx, ptr f, int64 frame) -> void {
     out_line(cx, "    unimp");
     out_line(cx, "87:");
 }
-# the opening of a mvc_bare_stack: puts the symbol back into the word. Each back end writes the instructions itself, with interrupts
+# the opening of a runtime_bare_stack: puts the symbol back into the word. Each back end writes the instructions itself, with interrupts
 # masked first where its report masks them
 # the word itself, weak, behind everything the back end wrote. A production build has no test and still defines it, for the library
 $fn: thread_limit_word(ptr cx) -> void {
@@ -101,23 +101,23 @@ $fn: thread_limit_word(ptr cx) -> void {
     $var: int64 bytes <- 4;
     $var: int64 shift <- 2;
     $if (wide_limit_target(cx)) { bytes <- 8; shift <- 3; }
-    out_line(cx, "    .section .data.mvc_stack_limit,\"aw\",%progbits");
+    out_line(cx, "    .section .data.runtime_stack_limit,\"aw\",%progbits");
     # a 64 bit target without a linker script of mvc need not define the symbol
-    $if (wide_limit_target(cx)) { out_line(cx, "    .weak __mvc_stack_limit"); }
+    $if (wide_limit_target(cx)) { out_line(cx, "    .weak __runtime_stack_limit"); }
     $var: int64 words <- 1;
     $if (thread_limit_core(cx)) {
         words <- 3;
-        $if (wide_limit_target(cx)) { out_line(cx, "    .weak __mvc_stack_top"); }
+        $if (wide_limit_target(cx)) { out_line(cx, "    .weak __runtime_stack_top"); }
     }
-    out_line(cx, "    .weak mvc_stack_limit");
+    out_line(cx, "    .weak runtime_stack_limit");
     out_with(cx, "    .p2align ", shift, "");
-    out_line(cx, "    .type mvc_stack_limit,%object");
-    out_with(cx, "    .size mvc_stack_limit,", bytes * words, "");
-    out_line(cx, "mvc_stack_limit:");
-    thread_limit_value(cx, bytes, "__mvc_stack_limit");
+    out_line(cx, "    .type runtime_stack_limit,%object");
+    out_with(cx, "    .size runtime_stack_limit,", bytes * words, "");
+    out_line(cx, "runtime_stack_limit:");
+    thread_limit_value(cx, bytes, "__runtime_stack_limit");
     $if (words == 3) {
-        thread_limit_value(cx, bytes, "__mvc_stack_limit");
-        thread_limit_value(cx, bytes, "__mvc_stack_top");
+        thread_limit_value(cx, bytes, "__runtime_stack_limit");
+        thread_limit_value(cx, bytes, "__runtime_stack_top");
     }
 }
 $fn: thread_limit_value(ptr cx, int64 bytes, ptr symbol) -> void {

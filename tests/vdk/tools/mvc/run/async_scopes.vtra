@@ -74,12 +74,12 @@ $var: Arr[uint64:32] background_storage;
 $fn: main() -> int64 {
     {
         $var: $handle[void] c <- careful();
-        mvc_task_poll(c);
+        runtime_task_poll(c);
         $cancel c;
-        mvc_task_poll(c);
-        check(steps == 0 && !mvc_task_done(c), "the shield did not hold", "shield");
-        mvc_task_poll(c);
-        check(steps == 1 && mvc_task_failed(c) && closed_down == 1, "cancellation after the shield", "shield");
+        runtime_task_poll(c);
+        check(steps == 0 && !runtime_task_done(c), "the shield did not hold", "shield");
+        runtime_task_poll(c);
+        check(steps == 1 && runtime_task_failed(c) && closed_down == 1, "cancellation after the shield", "shield");
     }
     $var: uint32 lost <- $await group();
     check(lost == 1, "the group did not count the cancelled task", "group");
@@ -96,12 +96,12 @@ $fn: main() -> int64 {
     check(got == 9, "a channel made by $chan::new", "channel");
     $var: Arr[ptr:4] places;
     $var: MvcExecutor executor;
-    mvc_executor_init(&executor, &places[0], 4);
-    mvc_spawn_use(&executor);
+    runtime_executor_init(&executor, &places[0], 4);
+    runtime_spawn_use(&executor);
     $detach background_storage <- background(5);
-    $while (mvc_executor_poll(&executor) != 0) { }
+    $while (runtime_executor_poll(&executor) != 0) { }
     $detach background_storage <- background(6);
-    $while (mvc_executor_poll(&executor) != 0) { }
+    $while (runtime_executor_poll(&executor) != 0) { }
     check(ran == 11, "the detached tasks did not run", "detach");
     $ret test_failures;
 }

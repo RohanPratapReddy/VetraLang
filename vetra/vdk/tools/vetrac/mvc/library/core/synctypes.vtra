@@ -16,7 +16,7 @@ $const: uint32 MVC_FAIR_ROUND_ROBIN <- 2;
 $const: uint32 MVC_FAIR_STRIDE <- 3;
 $const: uint32 MVC_FAIR_LOTTERY <- 4;
 $const: uint32 MVC_FAIR_FEEDBACK <- 5;
-# named and refused by mvc_sched_init: one scheduler belongs to one core; work stealing between cores is core/cores
+# named and refused by runtime_sched_init: one scheduler belongs to one core; work stealing between cores is core/cores
 $const: uint32 MVC_FAIR_STEALING <- 6;
 # policies of the deadline band
 $const: uint32 MVC_UPPER_EDF <- 0;
@@ -80,7 +80,7 @@ $const: uint32 MVC_SYNC_ABANDONED <- 13;
 
 # rank orders the locks for MVC_DEAD_ORDER (0: none); work is scratch of the searches
 $struct: MvcLock { uint32 kind; uint32 capacity; uint32 available; uint32 rank; uint32 order; uint32 protocol; uint32 ceiling; uint32 work; }
-# site: the text of the program (mvc_lock_site); line: the file and line of the request, which a development build writes (mvc_lock_line)
+# site: the text of the program (runtime_lock_site); line: the file and line of the request, which a development build writes (runtime_lock_line)
 $struct: MvcHold { *MvcLock lock; uint32 units; ptr site; ptr line; }
 
 $struct: MvcEntity {
@@ -169,23 +169,23 @@ $struct: MvcSched {
 }
 
 # stops the program: the index is outside the array, which every build checks. The call chain shows the lines in a development build
-$fn: mvc_sync_stop() -> void {
+$fn: runtime_sync_stop() -> void {
     $var: uint8 one <- 0;
-    mvc_flag_write(&one, 1);
+    runtime_flag_write(&one, 1);
     $var: Arr[uint8:1] stop;
-    $var: usize place <- mvc_flag_read(&one) as usize;
+    $var: usize place <- runtime_flag_read(&one) as usize;
     stop[place] <- 0;
 }
 # a before b, for numbers that wrap
-$fn: mvc_before(uint64 a, uint64 b) -> bool { $ret (a -% b) >= 0x8000000000000000; }
-$fn: mvc_entity(*MvcSched s, usize i) -> *MvcEntity {
-    $if (i >= s.count) { mvc_sync_stop(); }
+$fn: runtime_before(uint64 a, uint64 b) -> bool { $ret (a -% b) >= 0x8000000000000000; }
+$fn: runtime_entity(*MvcSched s, usize i) -> *MvcEntity {
+    $if (i >= s.count) { runtime_sync_stop(); }
     $ret &s.entities[i];
 }
-$fn: mvc_no_lock() -> *MvcLock { $ret 0 as *MvcLock; }
-$fn: mvc_lock_is(*MvcLock l) -> bool { $ret (l as ptr) != (0 as ptr); }
+$fn: runtime_no_lock() -> *MvcLock { $ret 0 as *MvcLock; }
+$fn: runtime_lock_is(*MvcLock l) -> bool { $ret (l as ptr) != (0 as ptr); }
 # the units of a lock an entity holds
-$fn: mvc_held(*MvcEntity e, *MvcLock l) -> uint32 {
+$fn: runtime_held(*MvcEntity e, *MvcLock l) -> uint32 {
     $var: usize k <- 0;
     $while (k < MVC_HOLDS) {
         $if (e.holds[k].lock == l) { $ret e.holds[k].units; }
@@ -193,10 +193,10 @@ $fn: mvc_held(*MvcEntity e, *MvcLock l) -> uint32 {
     }
     $ret 0;
 }
-$fn: mvc_holds_any(*MvcEntity e) -> bool {
+$fn: runtime_holds_any(*MvcEntity e) -> bool {
     $var: usize k <- 0;
     $while (k < MVC_HOLDS) {
-        $if (mvc_lock_is(e.holds[k].lock)) { $ret true; }
+        $if (runtime_lock_is(e.holds[k].lock)) { $ret true; }
         k <- k + 1;
     }
     $ret false;

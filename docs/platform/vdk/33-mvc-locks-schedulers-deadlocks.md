@@ -19,7 +19,7 @@ library code in `mvc` over storage the program supplies: no heap, operating syst
 | Limit | Meaning |
 | :--- | :--- |
 | cooperative | tasks of `mvc` have no stacks. Nothing preempts them: a poll runs until the task suspends |
-| one processor | one scheduler and its tracked locks belong to one core; interrupt handlers may only call `mvc_sched_post`. What is for several cores is separate: Section 6.1 |
+| one processor | one scheduler and its tracked locks belong to one core; interrupt handlers may only call `runtime_sched_post`. What is for several cores is separate: Section 6.1 |
 | no real time guarantee | EEVDF shares the processor fairly; it does not bound a response time. Priorities, deadlines and admission tests are only as good as the longest step and the declared costs |
 | tracked locks only | detection and prevention know `MvcLock`. Futex mutexes, spin locks, interrupt locks, channels, hardware waits and hand written flags are invisible |
 | bounds | at most 1,024 entities for each scheduler; `MVC_HOLDS` (8) locks held, and 8 maxima declared, by one entity; weights 16 to 4,096; slices 1 to 65,535 ticks |
@@ -48,13 +48,13 @@ Entities lie in bands. A higher band with something ready always runs first.
 | `MVC_FAIR_LOTTERY` | drawn with weights as tickets (seed from the program; **not** random enough for security) | by weight in the long run only | generator state |
 | `MVC_FAIR_FEEDBACK` | lowest of 4 levels, then in turn; a used slice goes down a level and doubles the slice, a wait goes up; all rise every `MVC_BOOST` ticks | favours tasks that wait often | level |
 
-**Refused:** `MVC_FAIR_STEALING` is named and refused by `mvc_sched_init`: one scheduler belongs to one core. Work stealing between cores is a pool of
+**Refused:** `MVC_FAIR_STEALING` is named and refused by `runtime_sched_init`: one scheduler belongs to one core. Work stealing between cores is a pool of
 its own (Section 6.1).
 
-**Reservation for the lower bands.** Strict bands can starve those below. `mvc_sched_share(s, ticks, window)` keeps `ticks` of every `window` for the
+**Reservation for the lower bands.** Strict bands can starve those below. `runtime_sched_share(s, ticks, window)` keeps `ticks` of every `window` for the
 fair and idle bands while they have something ready: the upper bands run first, and the lower ones are put first once what is left of the window is
 only what they are still owed. Unused reservation is not carried over; the admission test of the deadline band loses the same share
-(`mvc_sched_share` refuses if the declared costs no longer fit). Steps are not interrupted, so the share is only as exact as steps are short, and a
+(`runtime_sched_share` refuses if the declared costs no longer fit). Steps are not interrupted, so the share is only as exact as steps are short, and a
 deadline closer than the reservation can be missed. 0 ticks removes it. Without a reservation nothing changes.
 
 ## 3. EEVDF
@@ -87,7 +87,7 @@ time limits are counted in polls.
 | Target | What preemption would need |
 | :--- | :--- |
 | firmware (AVR, Cortex-M, RISC-V, Xtensa) | a timer interrupt and a context switch between stacked threads, written by the program |
-| kernel | `library/kernel/context` and a timer handler; `mvc_sched_pick` and `mvc_sched_charge` can drive such threads. The kernel library's own round robin scheduler is not changed |
+| kernel | `library/kernel/context` and a timer handler; `runtime_sched_pick` and `runtime_sched_charge` can drive such threads. The kernel library's own round robin scheduler is not changed |
 | user programs | threads are scheduled by the operating system; this scheduler does not schedule them |
 | `wasm32` | not available |
 
@@ -105,7 +105,7 @@ One type, `MvcLock`, holds units; a request takes some of them.
 | reader writer, writers first | 65,535 | writers go before readers: readers can starve |
 | semaphore | chosen | units taken and returned by the holder that took them |
 
-* `mvc_lock_acquire` (`$async`) waits by suspending: the scheduler does not poll a waiter. `mvc_lock_try` never waits. `mvc_lock_acquire_sync`, for
+* `runtime_lock_acquire` (`$async`) waits by suspending: the scheduler does not poll a waiter. `runtime_lock_try` never waits. `runtime_lock_acquire_sync`, for
   plain code, runs other tasks until the units arrive; it answers `MVC_SYNC_STALLED` when nothing can run. It nests the stack and charges the caller's
   step with their time.
 * Release hands the units to the next waiter directly: no barging.
@@ -113,7 +113,7 @@ One type, `MvcLock`, holds units; a request takes some of them.
   bands; under EEVDF those owed service first, then the earlier virtual deadline they would have if they joined now; else arrival. In the fair and idle
   bands a waiter passed 16 times goes first.
 * A cancelled waiter leaves the queue; units granted but not yet seen are returned. Units **held** are returned only by the task's own code: write
-  `$defer { mvc_lock_release(..); }` after every successful acquire.
+  `$defer { runtime_lock_release(..); }` after every successful acquire.
 
 | Protocol (per lock) | Effect | Cost and limit |
 | :--- | :--- | :--- |
@@ -131,7 +131,7 @@ One type, `MvcLock`, holds units; a request takes some of them.
 | interrupt lock | `MvcIrqLock` (`library/core/executor`) | single core: the program supplies save and restore of the interrupt state; works where there are no atomics (firmware); never across a suspension; no protection from other cores or from non maskable interrupts |
 | lock free | `library/core/ring` and volatile single writer flags | one writer and one reader only |
 
-| queue (MCS) lock | `MvcQueueLock`, `MvcQueueNode` (`library/core/queuelocks`) | several cores or threads (atomics: kernel and user profiles); each waiter spins on its own node, order of arrival; `mvc_queue_try` |
+| queue (MCS) lock | `MvcQueueLock`, `MvcQueueNode` (`library/core/queuelocks`) | several cores or threads (atomics: kernel and user profiles); each waiter spins on its own node, order of arrival; `runtime_queue_try` |
 | sequence lock | `MvcSequence` (`library/core/queuelocks`) | readers never block the writer and read again; writers need a lock of their own; data read while written must be volatile or relaxed atomic |
 | ticket lock of the job pool | `MvcTicket` (`library/core/cores`) | as the kernel library's spin lock, without a processor hint |
 
@@ -139,13 +139,13 @@ Tracked locks across cores and read copy update are in Sections 6.3 and 6.4. Loc
 
 ## 5. Deadlocks
 
-The program selects any combination in `mvc_sched_deadlocks`, except wait die together with wound wait, which is refused.
+The program selects any combination in `runtime_sched_deadlocks`, except wait die together with wound wait, which is refused.
 
 | Method | Flag | Guarantee | Needs | Cost, limits, unsafe cases |
 | :--- | :--- | :--- | :--- | :--- |
 | declared lock order | `MVC_DEAD_ORDER` | no cycle among ranked locks: a request for a rank not above every rank held is refused | a rank other than 0 on every lock | constant; refuses safe programs that take out of order |
 | detection | `MVC_DEAD_DETECT` (default) | finds, when a request has to wait, every set of waiters that no running holder can release, counted units and queue order included | nothing | quadratic to cubic; assumes every entity that is not waiting will release; sees tracked locks only |
-| avoidance (banker) | `MVC_DEAD_BANKER` | units are granted only if every declared maximum can still be met in some order | `mvc_lock_claim` for every lock an entity will take | cubic at each grant; delays safe requests; useless against untracked waits |
+| avoidance (banker) | `MVC_DEAD_BANKER` | units are granted only if every declared maximum can still be met in some order | `runtime_lock_claim` for every lock an entity will take | cubic at each grant; delays safe requests; useless against untracked waits |
 | wait die | `MVC_DEAD_WAIT_DIE` | an entity younger than one it would wait for (a holder, or a waiter in front) is refused instead of waiting, so no cycle | the refused releases all and retries; its age is kept | needless refusals; a retry loop without a pause is a livelock |
 | wound wait | `MVC_DEAD_WOUND_WAIT` | an older requester marks younger holders; a marked one is refused at its wait or next request | marked entities release when refused | never forces: a marked holder that asks for nothing more simply finishes |
 | time limit | argument of a request | a wait ends with `MVC_SYNC_TIMEOUT` | a clock, or polls as ticks | says nothing about the cause; also fires without deadlock |
@@ -163,17 +163,17 @@ The program selects any combination in `mvc_sched_deadlocks`, except wait die to
 **A lock is never broken or taken away.** **Victim choice:** among the deadlocked, fewest times chosen before; then the lowest band; then the least lag
 (has had more than its share); then the later virtual or absolute deadline; then the youngest.
 
-**What to change:** `mvc_sync_advice(code)` answers a sentence for each code. **Source lines:** in a development build `mvc` writes
-`mvc_lock_line(s, me, "path:line")` before each `mvc_lock_acquire`, `mvc_lock_acquire_sync` and `mvc_lock_try` whose scheduler and entity operands are
+**What to change:** `runtime_sync_advice(code)` answers a sentence for each code. **Source lines:** in a development build `mvc` writes
+`runtime_lock_line(s, me, "path:line")` before each `runtime_lock_acquire`, `runtime_lock_acquire_sync` and `runtime_lock_try` whose scheduler and entity operands are
 names, fields or addresses of them (other operands: no line). A report function reads `line` of an entity (its latest request) and of its holds. The
-program may name its own place with `mvc_lock_site`; the trap's call chain gives lines too.
+program may name its own place with `runtime_lock_site`; the trap's call chain gives lines too.
 
 ### 5.2 Starvation and livelock
 
 | Case | Handling | Left to the program |
 | :--- | :--- | :--- |
 | fair entities | EEVDF, stride and turns do not starve | first in first out can |
-| strict bands | none | a ready upper band starves the rest; `mvc_sched_starved` names a ready entity not run for a given time |
+| strict bands | none | a ready upper band starves the rest; `runtime_sched_starved` names a ready entity not run for a given time |
 | lock waiters | a waiter passed 16 times goes first (fair and idle bands) | readers first and writers first starve the other side |
 | repeated victims | the fewest times chosen is preferred | back off (sleep) before a retry |
 | livelock (all run, none progresses) | **not detected** | watchdog over the program's own progress |
@@ -186,7 +186,7 @@ synchronous waits (the inner wait ends with `MVC_SYNC_STALLED`), and a holder in
 
 ## 6. Interrupts and cores
 
-An interrupt handler calls only `mvc_sched_post` (a byte the scheduler consumes to wake a parked entity) and the single writer functions of
+An interrupt handler calls only `runtime_sched_post` (a byte the scheduler consumes to wake a parked entity) and the single writer functions of
 [`30-mvc-async.md`](30-mvc-async.md). It takes no tracked lock. Data shared with handlers needs `MvcIrqLock` or volatile single writer rules.
 
 ### 6.1 Several cores (`library/core/cores`)
@@ -195,18 +195,18 @@ Needs atomics (kernel and user profiles). The program makes the cores or threads
 
 | Object | Meaning |
 | :--- | :--- |
-| `MvcCores` over `MvcCoreQueue[n]` and `n * capacity` words | one queue for each core. `mvc_cores_submit(c, core, job, task)`; at most `capacity` jobs are unfinished at once, so a queue can always take its job back |
-| `mvc_cores_run_one(c, core)`, `mvc_cores_run` | resume the core's oldest job, else **steal** the oldest of another core; unfinished jobs go to the queue of the core that ran them |
-| `MvcJob`, `mvc_job_done`, `mvc_job_wait`, `mvc_job_cancel` | a submitted task is touched by nothing else until done; cancellation is a request the next core passes on |
-| `MvcPostBox`, `mvc_post_remote`, `mvc_post_deliver` | another core asks for a post to an entity below 32; the scheduler's core delivers |
+| `MvcCores` over `MvcCoreQueue[n]` and `n * capacity` words | one queue for each core. `runtime_cores_submit(c, core, job, task)`; at most `capacity` jobs are unfinished at once, so a queue can always take its job back |
+| `runtime_cores_run_one(c, core)`, `runtime_cores_run` | resume the core's oldest job, else **steal** the oldest of another core; unfinished jobs go to the queue of the core that ran them |
+| `MvcJob`, `runtime_job_done`, `runtime_job_wait`, `runtime_job_cancel` | a submitted task is touched by nothing else until done; cancellation is a request the next core passes on |
+| `MvcPostBox`, `runtime_post_remote`, `runtime_post_deliver` | another core asks for a post to an entity below 32; the scheduler's core delivers |
 
 Limits: nothing sleeps, so cores spin while jobs only wait; a queue lock is a spin lock (a preempted user thread holding it stalls the others); no
 priorities or fairness between queues; `MvcSched`, `MvcLock`, channels, futures and promises stay single core.
 
 ### 6.2 Stacked kernel tasks (`library/kernel/adapter`)
 
-`mvc_kernel_task_add` makes a stacked task of the kernel scheduler that drives one asynchronous task, yielding at each of its suspensions;
-`mvc_kernel_await` does the same inside a stacked task; `mvc_kernel_wait` lets an asynchronous task wait for a stacked one. Cooperative, one core.
+`runtime_kernel_task_add` makes a stacked task of the kernel scheduler that drives one asynchronous task, yielding at each of its suspensions;
+`runtime_kernel_await` does the same inside a stacked task; `runtime_kernel_wait` lets an asynchronous task wait for a stacked one. Cooperative, one core.
 Tracked locks are not shared between the two schedulers.
 
 ### 6.3 Tracked locks across cores (`library/core/crosslocks`)
@@ -217,7 +217,7 @@ Written 2026-12-05, compiled only. Needs atomics with fetch and add (kernel and 
 | :--- | :--- |
 | `MvcCrossDomain` over `MvcCrossOwner[n]` | owners are numbers, one for each context that takes locks; 8 locks held by an owner |
 | `MvcCrossLock` | a mutex, handed to the longest waiter; a rank for ranked domains |
-| `mvc_cross_acquire` (`$async`), `mvc_cross_acquire_sync` (spins), `mvc_cross_try`, `mvc_cross_release` | a limit in polls or spins, 0 without |
+| `runtime_cross_acquire` (`$async`), `runtime_cross_acquire_sync` (spins), `runtime_cross_try`, `runtime_cross_release` | a limit in polls or spins, 0 without |
 | prevention | a ranked domain refuses a request whose rank is not above every rank held (`MVC_SYNC_ORDER`) |
 | detection | every request that has to wait follows holder and wait of each owner; a cycle among the locks of the domain answers `MVC_SYNC_DEADLOCK`, or stops (`MVC_RESOLVE_STOP`) |
 
@@ -226,9 +226,9 @@ Limits: one ticket lock guards a whole domain; mutexes only, no inheritance, no 
 
 ### 6.4 Read copy update (`library/core/rcu`)
 
-Written 2026-12-05, compiled only. Readers mark entry and exit in a slot of their own (`mvc_rcu_read_begin`, `mvc_rcu_read_end`, nesting
-allowed); a writer publishes the address of a new copy (`mvc_rcu_publish`), begins a grace period (`mvc_rcu_start`) and reuses the old storage
-once `mvc_rcu_elapsed` answers true (`mvc_rcu_synchronize` spins, `mvc_rcu_wait` suspends). Nothing tests that each context has its own slot,
+Written 2026-12-05, compiled only. Readers mark entry and exit in a slot of their own (`runtime_rcu_read_begin`, `runtime_rcu_read_end`, nesting
+allowed); a writer publishes the address of a new copy (`runtime_rcu_publish`), begins a grace period (`runtime_rcu_start`) and reuses the old storage
+once `runtime_rcu_elapsed` answers true (`runtime_rcu_synchronize` spins, `runtime_rcu_wait` suspends). Nothing tests that each context has its own slot,
 that data is reached only inside through the fetched address, that writers keep each other out, or that no reader stays inside for good. There
 are no deferred release callbacks and nothing is released. Memory ordering has been reasoned about only, never exercised.
 
@@ -260,19 +260,19 @@ $var: MvcSched sched;
 $var: MvcLock table_lock;
 
 $async $fn: worker(*MvcSched s, usize me) -> void {
-    $var: uint32 got <- $await mvc_lock_acquire(s, me, &table_lock, 1, 0);
+    $var: uint32 got <- $await runtime_lock_acquire(s, me, &table_lock, 1, 0);
     $if (got != MVC_SYNC_OK) { $ret; }
-    $defer { mvc_lock_release(s, me, &table_lock, 1); }
+    $defer { runtime_lock_release(s, me, &table_lock, 1); }
     $yield;
 }
 
 $sync $fn: main() -> int32 {
-    mvc_sched_init(&sched, &entities[0], 8, MVC_FAIR_EEVDF, MVC_UPPER_EDF);
-    mvc_lock_init(&table_lock, MVC_LOCK_MUTEX, 1);
-    $var: usize first <- mvc_sched_reserve(&sched);
+    runtime_sched_init(&sched, &entities[0], 8, MVC_FAIR_EEVDF, MVC_UPPER_EDF);
+    runtime_lock_init(&table_lock, MVC_LOCK_MUTEX, 1);
+    $var: usize first <- runtime_sched_reserve(&sched);
     $var: $handle[void] a <- worker(&sched, first);
-    mvc_sched_start(&sched, first, a);
-    mvc_sched_run(&sched);
+    runtime_sched_start(&sched, first, a);
+    runtime_sched_run(&sched);
     $ret 0;
 }
 ```
@@ -285,13 +285,13 @@ An entity number is reserved before the task is made, so that the task can be gi
 | :--- | :--- |
 | `synctypes.vtra` | constants, `MvcHold`, `MvcLock`, `MvcEntity`, `MvcSched`, the stop |
 | `fairness.vtra` | EEVDF arithmetic: sums, join, leave, charge, choice, lag |
-| `sched.vtra` | setup, entities, bands, all policies of Section 2, admission test (`mvc_sched_set_timing` takes the numbers in a record; `mvc_sched_set_deadline` is absent on AVR, which cannot pass that many arguments) |
+| `sched.vtra` | setup, entities, bands, all policies of Section 2, admission test (`runtime_sched_set_timing` takes the numbers in a record; `runtime_sched_set_deadline` is absent on AVR, which cannot pass that many arguments) |
 | `flags.vtra` | the posted and held bytes: volatile without an operating system, atomic without ordering in a user program |
 | `deadlock.vtra` | order of waiters, detection, banker safety, victim choice, advice |
 | `locks.vtra` | requests, grants, release, inheritance and ceiling, wait die and wound wait, resolution |
 | `executor.vtra` | the run loop, clock, sleep, periods, time limits, cancellation, async and sync acquire, `MvcIrqLock` |
 
-Added later on 2026-12-05: `cores.vtra`, `queuelocks.vtra`, `library/kernel/adapter.vtra`, the reservation, `mvc_lock_line` and the compiler's
+Added later on 2026-12-05: `cores.vtra`, `queuelocks.vtra`, `library/kernel/adapter.vtra`, the reservation, `runtime_lock_line` and the compiler's
 lines (`middle/words.vtra`). Syntax compiled only (probes in the kernel and firmware profiles; test `run/lock_cores`, not run). Memory ordering
 between cores has been reasoned about only, never exercised.
 
@@ -312,4 +312,4 @@ Owner, 2026-12-05 ("for all previous questions you asked follow recommended"): t
 | :--- | :--- |
 | default deadlock handling | detection, then report and stop |
 | bounds of Section 1 | as listed |
-| reservations so that fair tasks cannot be starved by upper bands | written, off unless the program asks (`mvc_sched_share`) |
+| reservations so that fair tasks cannot be starved by upper bands | written, off unless the program asks (`runtime_sched_share`) |

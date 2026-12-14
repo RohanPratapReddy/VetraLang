@@ -7,16 +7,16 @@ $import: core/flags;
 # set by an interrupt handler or by other code, consumed by one waiting task. Wakes that arrive before the task looks count once. One byte,
 # so that every target can write it whole; between processor cores use atomics of your own
 $struct: MvcWaker { uint8 woken; }
-$sync $fn: mvc_wake(*MvcWaker w) -> void { mvc_flag_write(&w.woken, 1); }
-$async $fn: mvc_woken(*MvcWaker w) -> void {
-    $while (mvc_flag_read(&w.woken) == 0) { $yield; }
-    mvc_flag_write(&w.woken, 0);
+$sync $fn: runtime_wake(*MvcWaker w) -> void { runtime_flag_write(&w.woken, 1); }
+$async $fn: runtime_woken(*MvcWaker w) -> void {
+    $while (runtime_flag_read(&w.woken) == 0) { $yield; }
+    runtime_flag_write(&w.woken, 0);
 }
 # waits for the waker so many times: a timer interrupt that wakes it makes this a delay in its periods
-$async $fn: mvc_woken_times(*MvcWaker w, uint32 times) -> void {
+$async $fn: runtime_woken_times(*MvcWaker w, uint32 times) -> void {
     $var: uint32 left <- times;
     $while (left != 0) {
-        $await mvc_woken(w);
+        $await runtime_woken(w);
         left <- left - 1;
     }
 }
@@ -24,24 +24,24 @@ $async $fn: mvc_woken_times(*MvcWaker w, uint32 times) -> void {
 # cooperative cancellation: a task that is to stop early takes a pointer to a source and asks it between its steps. Nothing stops a task
 # that does not ask, and ceasing to poll a task releases nothing it holds
 $struct: CancelSource { uint8 cancelled; }
-$sync $fn: cancel_source_new(*CancelSource s) -> void { mvc_flag_write(&s.cancelled, 0); }
-$sync $fn: cancel_source_cancel(*CancelSource s) -> void { mvc_flag_write(&s.cancelled, 1); }
-$sync $fn: cancel_source_is_cancelled(*CancelSource s) -> bool { $ret mvc_flag_read(&s.cancelled) != 0; }
+$sync $fn: cancel_source_new(*CancelSource s) -> void { runtime_flag_write(&s.cancelled, 0); }
+$sync $fn: cancel_source_cancel(*CancelSource s) -> void { runtime_flag_write(&s.cancelled, 1); }
+$sync $fn: cancel_source_is_cancelled(*CancelSource s) -> bool { $ret runtime_flag_read(&s.cancelled) != 0; }
 
 # a round robin executor over an array of task pointers that the program supplies
 $struct: MvcExecutor { *ptr tasks; usize capacity; usize used; }
-$sync $fn: mvc_executor_init(*MvcExecutor e, *ptr tasks, usize capacity) -> void {
+$sync $fn: runtime_executor_init(*MvcExecutor e, *ptr tasks, usize capacity) -> void {
     e.tasks <- tasks;
     e.capacity <- capacity;
     e.used <- 0;
 }
 # a place is free when nothing was put there, or the task there was taken back or is finished
-$sync $fn: mvc_executor_free(ptr task) -> bool {
+$sync $fn: runtime_executor_free(ptr task) -> bool {
     $if (task == (0 as ptr)) { $ret true; }
-    $ret mvc_task_done(task);
+    $ret runtime_task_done(task);
 }
 # false when the array is full of unfinished tasks
-$sync $fn: mvc_executor_add(*MvcExecutor e, ptr task) -> bool {
+$sync $fn: runtime_executor_add(*MvcExecutor e, ptr task) -> bool {
     $var: usize k <- 0;
     # storage that is detached into again after its task finished keeps its place
     $while (k < e.used) {
@@ -50,7 +50,7 @@ $sync $fn: mvc_executor_add(*MvcExecutor e, ptr task) -> bool {
     }
     k <- 0;
     $while (k < e.used) {
-        $if (mvc_executor_free(e.tasks[k])) { e.tasks[k] <- task; $ret true; }
+        $if (runtime_executor_free(e.tasks[k])) { e.tasks[k] <- task; $ret true; }
         k <- k + 1;
     }
     $if (e.used >= e.capacity) { $ret false; }
@@ -60,19 +60,19 @@ $sync $fn: mvc_executor_add(*MvcExecutor e, ptr task) -> bool {
 }
 # resumes every unfinished task once and answers how many are still unfinished; the program decides what to do between rounds (wait for an
 # interrupt, serve a watchdog)
-$sync $fn: mvc_executor_poll(*MvcExecutor e) -> usize {
+$sync $fn: runtime_executor_poll(*MvcExecutor e) -> usize {
     $var: usize waiting <- 0;
     $var: usize k <- 0;
     $while (k < e.used) {
-        $if (!mvc_executor_free(e.tasks[k])) {
-            $if (!mvc_task_poll(e.tasks[k])) { waiting <- waiting + 1; }
+        $if (!runtime_executor_free(e.tasks[k])) {
+            $if (!runtime_task_poll(e.tasks[k])) { waiting <- waiting + 1; }
         }
         k <- k + 1;
     }
     $ret waiting;
 }
 # takes a task out; a task whose variable is about to end must not stay
-$sync $fn: mvc_executor_remove(*MvcExecutor e, ptr task) -> void {
+$sync $fn: runtime_executor_remove(*MvcExecutor e, ptr task) -> void {
     $var: usize k <- 0;
     $while (k < e.used) {
         $if (e.tasks[k] == task) { e.tasks[k] <- 0 as ptr; }
@@ -82,24 +82,24 @@ $sync $fn: mvc_executor_remove(*MvcExecutor e, ptr task) -> void {
 
 # a time limit over the program's own timer: resumes the task until it finishes or the waker, woken once each period by the program, has
 # been seen so many times; then the task is cancelled and resumed once. True when it finished with a result
-$async $fn: mvc_within(ptr task, *MvcWaker tick, uint32 periods) -> bool {
+$async $fn: runtime_within(ptr task, *MvcWaker tick, uint32 periods) -> bool {
     $var: uint32 left <- periods;
-    $while (!mvc_task_poll(task)) {
-        $if (mvc_flag_read(&tick.woken) != 0) {
-            mvc_flag_write(&tick.woken, 0);
+    $while (!runtime_task_poll(task)) {
+        $if (runtime_flag_read(&tick.woken) != 0) {
+            runtime_flag_write(&tick.woken, 0);
             $if (left != 0) { left <- left - 1; }
         }
-        $if (left == 0) { mvc_task_drop(task); }
+        $if (left == 0) { runtime_task_drop(task); }
         $else { $yield; }
     }
-    $ret mvc_task_present(task);
+    $ret runtime_task_present(task);
 }
 
 # ---- channels ---------------------------------------------------------------------------------------------------------------------------
 # a queue of fixed size elements over bytes of the program, for tasks of one processor core that one loop resumes. The typed "$chan[T]" of
 # the conventions is not built; interrupt handlers and other cores do not use these functions
 $struct: MvcChannel { *uint8 bytes; usize element; usize capacity; usize first; usize count; bool closed; }
-$sync $fn: mvc_channel_init(*MvcChannel c, *uint8 bytes, usize element, usize capacity) -> void {
+$sync $fn: runtime_channel_init(*MvcChannel c, *uint8 bytes, usize element, usize capacity) -> void {
     c.bytes <- bytes;
     c.element <- element;
     c.capacity <- capacity;
@@ -107,39 +107,39 @@ $sync $fn: mvc_channel_init(*MvcChannel c, *uint8 bytes, usize element, usize ca
     c.count <- 0;
     c.closed <- false;
 }
-$sync $fn: mvc_channel_close(*MvcChannel c) -> void { c.closed <- true; }
-$sync $fn: mvc_channel_copy(*uint8 to, *uint8 from, usize n) -> void {
+$sync $fn: runtime_channel_close(*MvcChannel c) -> void { c.closed <- true; }
+$sync $fn: runtime_channel_copy(*uint8 to, *uint8 from, usize n) -> void {
     $var: usize k <- 0;
     $while (k < n) { to[k] <- from[k]; k <- k + 1; }
 }
-$sync $fn: mvc_channel_try_send(*MvcChannel c, *uint8 element) -> bool {
+$sync $fn: runtime_channel_try_send(*MvcChannel c, *uint8 element) -> bool {
     $if (c.closed || c.count == c.capacity) { $ret false; }
     $var: usize place <- c.first + c.count;
     $if (place >= c.capacity) { place <- place - c.capacity; }
-    mvc_channel_copy(&c.bytes[place * c.element], element, c.element);
+    runtime_channel_copy(&c.bytes[place * c.element], element, c.element);
     c.count <- c.count + 1;
     $ret true;
 }
-$sync $fn: mvc_channel_try_receive(*MvcChannel c, *uint8 element) -> bool {
+$sync $fn: runtime_channel_try_receive(*MvcChannel c, *uint8 element) -> bool {
     $if (c.count == 0) { $ret false; }
-    mvc_channel_copy(element, &c.bytes[c.first * c.element], c.element);
+    runtime_channel_copy(element, &c.bytes[c.first * c.element], c.element);
     c.first <- c.first + 1;
     $if (c.first == c.capacity) { c.first <- 0; }
     c.count <- c.count - 1;
     $ret true;
 }
 # waits for room; false when the channel is closed
-$async $fn: mvc_channel_send(*MvcChannel c, *uint8 element) -> bool {
+$async $fn: runtime_channel_send(*MvcChannel c, *uint8 element) -> bool {
     $loop {
         $if (c.closed) { $ret false; }
-        $if (mvc_channel_try_send(c, element)) { $ret true; }
+        $if (runtime_channel_try_send(c, element)) { $ret true; }
         $yield;
     }
 }
 # waits for an element; false when the channel is closed and empty
-$async $fn: mvc_channel_receive(*MvcChannel c, *uint8 element) -> bool {
+$async $fn: runtime_channel_receive(*MvcChannel c, *uint8 element) -> bool {
     $loop {
-        $if (mvc_channel_try_receive(c, element)) { $ret true; }
+        $if (runtime_channel_try_receive(c, element)) { $ret true; }
         $if (c.closed) { $ret false; }
         $yield;
     }

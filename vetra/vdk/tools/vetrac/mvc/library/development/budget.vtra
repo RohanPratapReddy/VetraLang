@@ -3,57 +3,57 @@ $lang: 6;
 # mvc: the time and memory budgets of a development build of a firmware or kernel program, over a timer and an allocator that the program
 # supplies. mvc adds this file (budget_off.vtra in production) to a program that defines
 #
-#     $fn: mvc_budget_exceeded(uint32 what) -> void        what: 1 time, 2 memory
+#     $fn: runtime_budget_exceeded(uint32 what) -> void        what: 1 time, 2 memory
 #
-# The program calls mvc_budget_tick(per_second) from its periodic timer interrupt, and mvc_budget_take(bytes) and mvc_budget_give(bytes)
+# The program calls runtime_budget_tick(per_second) from its periodic timer interrupt, and runtime_budget_take(bytes) and runtime_budget_give(bytes)
 # from its allocator. The limits are --budget-seconds (60) and --budget-memory (the data memory of the chip, else no practical limit); a
 # budget is changed, never removed. Time that passes with the timer interrupt off is not counted. The report is made once for each budget;
 # when the hook returns from a time report the program is held here, and a memory request past the budget is answered with false.
 # The two limits are written by mvc.
-$extern: "C" $var: usize mvc_budget_seconds;
-$extern: "C" $var: usize mvc_budget_bytes;
+$extern: "C" $var: usize runtime_budget_seconds;
+$extern: "C" $var: usize runtime_budget_bytes;
 
-$var: uint32 mvc_budget_ticked;
-$var: usize mvc_budget_elapsed;
-$var: usize mvc_budget_live;
-$var: uint32 mvc_budget_reported;
-$var: uint32 mvc_budget_held;
+$var: uint32 runtime_budget_ticked;
+$var: usize runtime_budget_elapsed;
+$var: usize runtime_budget_live;
+$var: uint32 runtime_budget_reported;
+$var: uint32 runtime_budget_held;
 
-$fn: mvc_budget_report(uint32 what) -> void {
-    $if ((mvc_budget_reported & what) != 0) { $ret; }
-    mvc_budget_reported <- mvc_budget_reported | what;
-    mvc_budget_exceeded(what);
+$fn: runtime_budget_report(uint32 what) -> void {
+    $if ((runtime_budget_reported & what) != 0) { $ret; }
+    runtime_budget_reported <- runtime_budget_reported | what;
+    runtime_budget_exceeded(what);
 }
 # starts the time budget again, for a program whose unit of work is shorter than its life
-$fn: mvc_budget_restart() -> void {
-    mvc_budget_ticked <- 0;
-    mvc_budget_elapsed <- 0;
+$fn: runtime_budget_restart() -> void {
+    runtime_budget_ticked <- 0;
+    runtime_budget_elapsed <- 0;
 }
-$fn: mvc_budget_tick(uint32 per_second) -> void {
-    mvc_budget_ticked <- mvc_budget_ticked + 1;
-    $if (mvc_budget_ticked < per_second) { $ret; }
-    mvc_budget_ticked <- 0;
-    mvc_budget_elapsed <- mvc_budget_elapsed + 1;
+$fn: runtime_budget_tick(uint32 per_second) -> void {
+    runtime_budget_ticked <- runtime_budget_ticked + 1;
+    $if (runtime_budget_ticked < per_second) { $ret; }
+    runtime_budget_ticked <- 0;
+    runtime_budget_elapsed <- runtime_budget_elapsed + 1;
     $var: usize limit <- 0;
-    $unsafe { limit <- mvc_budget_seconds; }
-    $if (mvc_budget_elapsed < limit) { $ret; }
-    mvc_budget_report(1);
-    $while (read_volatile(&mvc_budget_held) == 0) { }
+    $unsafe { limit <- runtime_budget_seconds; }
+    $if (runtime_budget_elapsed < limit) { $ret; }
+    runtime_budget_report(1);
+    $while (read_volatile(&runtime_budget_held) == 0) { }
 }
 # before an allocation of the given size: false when it would pass the budget
-$fn: mvc_budget_take(usize bytes) -> bool {
+$fn: runtime_budget_take(usize bytes) -> bool {
     $var: usize limit <- 0;
-    $unsafe { limit <- mvc_budget_bytes; }
-    $if (mvc_budget_live > limit || bytes > limit - mvc_budget_live) {
-        mvc_budget_report(2);
+    $unsafe { limit <- runtime_budget_bytes; }
+    $if (runtime_budget_live > limit || bytes > limit - runtime_budget_live) {
+        runtime_budget_report(2);
         $ret false;
     }
-    mvc_budget_live <- mvc_budget_live + bytes;
+    runtime_budget_live <- runtime_budget_live + bytes;
     $ret true;
 }
 # bytes taken and not given back: at a point where a program holds nothing, anything above 0 was leaked
-$fn: mvc_budget_outstanding() -> usize { $ret mvc_budget_live; }
-$fn: mvc_budget_give(usize bytes) -> void {
-    $if (bytes > mvc_budget_live) { mvc_budget_live <- 0; }
-    $else { mvc_budget_live <- mvc_budget_live - bytes; }
+$fn: runtime_budget_outstanding() -> usize { $ret runtime_budget_live; }
+$fn: runtime_budget_give(usize bytes) -> void {
+    $if (bytes > runtime_budget_live) { runtime_budget_live <- 0; }
+    $else { runtime_budget_live <- runtime_budget_live - bytes; }
 }

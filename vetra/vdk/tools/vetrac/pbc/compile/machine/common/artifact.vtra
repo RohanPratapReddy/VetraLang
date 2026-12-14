@@ -66,7 +66,7 @@ $fn: link_program(ptr cx, ptr cf, ptr object, ptr output) -> bool {
         # the PE emulation cannot drop sections of an ELF object (references are lost): a relocatable ELF link drops them first
         $var: ptr stripped <- 0 as ptr;
         $if (rd(cx, X_SECTIONS) != 0) {
-            stripped <- join_text(cx, output, ".mvc.gc.o");
+            stripped <- join_text(cx, output, ".runtime.gc.o");
             $var: ptr first <- command_list(cx, rdp(cf, CF_LINKER));
             add_word(cx, first, "-r");
             add_word(cx, first, "--gc-sections");
@@ -100,7 +100,7 @@ $fn: link_program(ptr cx, ptr cf, ptr object, ptr output) -> bool {
     $var: ptr whole <- output;
     $var: bool converted <- rd(cf, CF_FORMAT) == FORMAT_BINARY && rd(cx, X_SECTIONS) != 0;
     $var: bool esp <- rd(cf, CF_FORMAT) == FORMAT_ESP;
-    $if (converted || esp) { output <- join_text(cx, whole, ".mvc.elf"); }
+    $if (converted || esp) { output <- join_text(cx, whole, ".runtime.elf"); }
     $if (rd(cx, X_TARGET) == TARGET_X86) {
         add_word(cx, l, "-m");
         add_word(cx, l, "elf_i386");
@@ -192,10 +192,10 @@ $fn: produce(ptr cx, ptr cf, ptr text) -> bool {
     $if (rd(cf, CF_FORMAT) == FORMAT_ESP && kind == OUTPUT_PROGRAM && !esp_short_header(cx)) {
         $if (chip_number(cx, "image.esp") > 65535) { chip_bad_value(cx, "image.esp", "the chip number of the image header, 16 bits"); }
     }
-    $var: ptr source <- join_text(cx, output, ".mvc.s");
+    $var: ptr source <- join_text(cx, output, ".runtime.s");
     $if (!write_file(source, buf_data(text), buf_len(text))) { die("cannot write next to the output file"); }
     $var: ptr object <- output;
-    $if (kind == OUTPUT_PROGRAM) { object <- join_text(cx, output, ".mvc.o"); }
+    $if (kind == OUTPUT_PROGRAM) { object <- join_text(cx, output, ".runtime.o"); }
     $var: bool done <- assemble(cx, cf, source, object);
     remove_file(source);
     $if (!done) { remove_partial(cx, object); $ret false; }

@@ -2567,9 +2567,9 @@ $fn: go() -> uint8 { $var: Arr[uint8:300] room <- [0; 300]; $ret room[1]; }
 $fn: go() -> void { $unsafe { $asm: ($target <- "avr", $clobber <- ("r17")) { nop } } }
 === avrrc_flash_address | unsupported_target | --profile=firmware --target=avrrc
 @section(".progmem.far.data") $const: Arr[uint8:2] table <- [1, 2];
-$fn: go() -> uint32 { $ret mvc_flash_address(table); }
+$fn: go() -> uint32 { $ret runtime_flash_address(table); }
 === avrrc_report_form | unsupported_target | --profile=firmware --target=avrrc
-$fn: mvc_trap_report(uint8 kind, *char8 file) -> void { }
+$fn: runtime_trap_report(uint8 kind, *char8 file) -> void { }
 === avrrc_chip_of_another_core | chip_conflict | --target=avrrc --chip=attiny85
 $fn: main() -> void { }
 === avr_no_data_memory_core | unsupported_target | --profile=firmware --target=avr1
@@ -2583,10 +2583,10 @@ $var: *Arr[uint8:2] kept <- &table;
 $fn: go() -> void { }
 === avr_flash_address_of_data | progmem_far | --profile=firmware --target=avr
 $var: Arr[uint8:2] table <- [1, 2];
-$fn: go() -> uint32 { $ret mvc_flash_address(table); }
+$fn: go() -> uint32 { $ret runtime_flash_address(table); }
 === flash_address_elsewhere | unsupported_target | --profile=firmware --target=riscv32
 $var: Arr[uint8:2] table <- [1, 2];
-$fn: go() -> uint32 { $ret mvc_flash_address(table); }
+$fn: go() -> uint32 { $ret runtime_flash_address(table); }
 === riscv_float_elsewhere | unsupported_target | --profile=firmware --target=armv7m --rv32-float=single
 $fn: go() -> void { }
 === avr_user_profile | unsupported_target | --target=avr
@@ -2806,7 +2806,7 @@ $fn: main() -> i64 { $select { $default: { } } $ret 0; }
 === channel_select_sides | select_arm |
 $fn: main() -> i64 { $var: u32 a <- 0; $var: u32 b <- 0; $select { case a <- b: { } $default: { } } $ret 0; }
 === channel_select_both | select_arm |
-$fn: mvc_time_now() -> u64 { $ret 0; }
+$fn: runtime_time_now() -> u64 { $ret 0; }
 $fn: main() -> i64 { $var: $chan[u32, cap: 1] c; $select { case v <- c: { } $timeout(1 ms): { } $default: { } } $ret 0; }
 === channel_select_clock | time_hook |
 $fn: main() -> i64 { $var: $chan[u32, cap: 1] c; $select { case v <- c: { } $timeout(1 ms): { } } $ret 0; }
@@ -2842,7 +2842,7 @@ $fn: main() -> i64 { $for x in 3 { } $ret 0; }
 === time_without_unit | quantity_conversion |
 $fn: main() -> i64 { $var: u64 x <- 5ms; $ret 0; }
 === time_plus_instant | dimension_mismatch |
-$fn: mvc_time_now() -> u64 { $ret 0; }
+$fn: runtime_time_now() -> u64 { $ret 0; }
 $fn: main() -> i64 { $var: Instant a <- Instant::now(); $var: Instant b <- a + a; $ret 0; }
 === time_too_fine | inexact_time |
 $const: Duration X <- 1ps;
@@ -2859,8 +2859,8 @@ $fn: main() -> i64 { $ret 0; }
 === detach_small | detach_storage |
 $async $fn: one() -> void { }
 $var: Arr[u64:1] s;
-$fn: mvc_spawn_task(ptr t) -> void { }
-$fn: mvc_spawn_end(ptr t) -> void { }
+$fn: runtime_spawn_task(ptr t) -> void { }
+$fn: runtime_spawn_end(ptr t) -> void { }
 $fn: main() -> i64 { $detach s <- one(); $ret 0; }
 === semaphore_module_initial | bad_initialiser |
 $var: $semaphore s <- $semaphore::new(1);

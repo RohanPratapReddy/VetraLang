@@ -55,16 +55,16 @@ $fn: bits_of(int64 a) -> uint64 {
     $ret load_u64((&copy) as ptr);
 }
 $fn: unsigned_pair(uint64 a, uint64 b) -> void {
-    expect(mvc_wide_multiply(a, b) == a *% b, "product", a, b);
+    expect(runtime_wide_multiply(a, b) == a *% b, "product", a, b);
     $var: bool over <- b != 0 && (a *% b) // b != a;
-    expect((mvc_wide_multiply_overflows(a, b) != 0) == over, "unsigned overflow", a, b);
+    expect((runtime_wide_multiply_overflows(a, b) != 0) == over, "unsigned overflow", a, b);
     $if (b == 0) {
-        expect(mvc_wide_divide(a, b) == 0xFFFFFFFFFFFFFFFF, "quotient by zero", a, b);
-        expect(mvc_wide_remainder(a, b) == a, "remainder by zero", a, b);
+        expect(runtime_wide_divide(a, b) == 0xFFFFFFFFFFFFFFFF, "quotient by zero", a, b);
+        expect(runtime_wide_remainder(a, b) == a, "remainder by zero", a, b);
         $ret;
     }
-    expect(mvc_wide_divide(a, b) == a // b, "unsigned quotient", a, b);
-    expect(mvc_wide_remainder(a, b) == a % b, "unsigned remainder", a, b);
+    expect(runtime_wide_divide(a, b) == a // b, "unsigned quotient", a, b);
+    expect(runtime_wide_remainder(a, b) == a % b, "unsigned remainder", a, b);
 }
 $fn: signed_pair(uint64 a, uint64 b) -> void {
     $var: int64 x <- signed_of(a);
@@ -72,26 +72,26 @@ $fn: signed_pair(uint64 a, uint64 b) -> void {
     $var: bool smallest <- a == 0x8000000000000000 && b == 0xFFFFFFFFFFFFFFFF;
     $var: bool over <- smallest || (b == 0x8000000000000000 && a == 0xFFFFFFFFFFFFFFFF);
     $if (!over && y != 0 && x != 0) { over <- div_trunc(x *% y, y) != x; }
-    expect((mvc_wide_signed_multiply_overflows(a, b) != 0) == over, "signed overflow", a, b);
+    expect((runtime_wide_signed_multiply_overflows(a, b) != 0) == over, "signed overflow", a, b);
     $if (y == 0) {
-        expect(mvc_wide_signed_divide(a, b) == 0xFFFFFFFFFFFFFFFF, "signed quotient by zero", a, b);
-        expect(mvc_wide_floor_divide(a, b) == 0xFFFFFFFFFFFFFFFF, "floored quotient by zero", a, b);
-        expect(mvc_wide_signed_remainder(a, b) == a, "signed remainder by zero", a, b);
-        expect(mvc_wide_floor_remainder(a, b) == a, "floored remainder by zero", a, b);
+        expect(runtime_wide_signed_divide(a, b) == 0xFFFFFFFFFFFFFFFF, "signed quotient by zero", a, b);
+        expect(runtime_wide_floor_divide(a, b) == 0xFFFFFFFFFFFFFFFF, "floored quotient by zero", a, b);
+        expect(runtime_wide_signed_remainder(a, b) == a, "signed remainder by zero", a, b);
+        expect(runtime_wide_floor_remainder(a, b) == a, "floored remainder by zero", a, b);
         $ret;
     }
     $if (smallest) {
         # the processor has no result for this pair: the functions answer the dividend and no remainder
-        expect(mvc_wide_signed_divide(a, b) == a, "smallest quotient", a, b);
-        expect(mvc_wide_floor_divide(a, b) == a, "smallest floored quotient", a, b);
-        expect(mvc_wide_signed_remainder(a, b) == 0, "smallest remainder", a, b);
-        expect(mvc_wide_floor_remainder(a, b) == 0, "smallest floored remainder", a, b);
+        expect(runtime_wide_signed_divide(a, b) == a, "smallest quotient", a, b);
+        expect(runtime_wide_floor_divide(a, b) == a, "smallest floored quotient", a, b);
+        expect(runtime_wide_signed_remainder(a, b) == 0, "smallest remainder", a, b);
+        expect(runtime_wide_floor_remainder(a, b) == 0, "smallest floored remainder", a, b);
         $ret;
     }
-    expect(mvc_wide_signed_divide(a, b) == bits_of(div_trunc(x, y)), "signed quotient", a, b);
-    expect(mvc_wide_signed_remainder(a, b) == bits_of(rem_trunc(x, y)), "signed remainder", a, b);
-    expect(mvc_wide_floor_divide(a, b) == bits_of(x // y), "floored quotient", a, b);
-    expect(mvc_wide_floor_remainder(a, b) == bits_of(x % y), "floored remainder", a, b);
+    expect(runtime_wide_signed_divide(a, b) == bits_of(div_trunc(x, y)), "signed quotient", a, b);
+    expect(runtime_wide_signed_remainder(a, b) == bits_of(rem_trunc(x, y)), "signed remainder", a, b);
+    expect(runtime_wide_floor_divide(a, b) == bits_of(x // y), "floored quotient", a, b);
+    expect(runtime_wide_floor_remainder(a, b) == bits_of(x % y), "floored remainder", a, b);
 }
 $fn: pair(uint64 a, uint64 b) -> void {
     unsigned_pair(a, b);

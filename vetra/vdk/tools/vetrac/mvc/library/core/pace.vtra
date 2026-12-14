@@ -2,29 +2,29 @@
 $lang: 6;
 # mvc core library: waiting on permits and time as functions to start or await; the words "$await s.acquire()" and "$await every.tick()"
 # do the same in place. Time is a count of nanoseconds in a uint64. mvc has no clock of its own: a program that imports this file defines
-# "$fn: mvc_time_now() -> uint64", which never goes back. Waiting yields until the condition holds: it is looked at each time the task is
+# "$fn: runtime_time_now() -> uint64", which never goes back. Waiting yields until the condition holds: it is looked at each time the task is
 # polled. Nothing here guards against an interrupt handler, another thread or another processor (core/synctypes has locks for those).
 $import: core/permits;
 $import: core/ticks;
 
 # true with a permit; false when the semaphore is closed. Waiters are not queued: whoever is polled first takes a freed permit
-$async $fn: mvc_semaphore_acquire(*MvcSemaphore s) -> bool {
+$async $fn: runtime_semaphore_acquire(*MvcSemaphore s) -> bool {
     $while (s.closed == 0 && s.permits == 0) { $yield; }
-    $ret mvc_semaphore_try_acquire(s);
+    $ret runtime_semaphore_try_acquire(s);
 }
-$async $fn: mvc_sleep_ns(uint64 span) -> void {
-    $var: uint64 start <- mvc_time_now();
-    $while (mvc_time_now() -% start < span) { $yield; }
+$async $fn: runtime_sleep_ns(uint64 span) -> void {
+    $var: uint64 start <- runtime_time_now();
+    $while (runtime_time_now() -% start < span) { $yield; }
 }
-$async $fn: mvc_interval_tick(*MvcInterval every) -> void {
-    $while (!mvc_interval_due(every)) { $yield; }
+$async $fn: runtime_interval_tick(*MvcInterval every) -> void {
+    $while (!runtime_interval_due(every)) { $yield; }
 }
 # resumes the task until it is finished or the span is over; an unfinished one is then cancelled. True when it ended with a result
-$async $fn: mvc_deadline(ptr task, uint64 span) -> bool {
-    $var: uint64 start <- mvc_time_now();
-    $while (!mvc_task_poll(task)) {
-        $if (mvc_time_now() -% start >= span) { mvc_task_drop(task); }
+$async $fn: runtime_deadline(ptr task, uint64 span) -> bool {
+    $var: uint64 start <- runtime_time_now();
+    $while (!runtime_task_poll(task)) {
+        $if (runtime_time_now() -% start >= span) { runtime_task_drop(task); }
         $else { $yield; }
     }
-    $ret mvc_task_present(task);
+    $ret runtime_task_present(task);
 }

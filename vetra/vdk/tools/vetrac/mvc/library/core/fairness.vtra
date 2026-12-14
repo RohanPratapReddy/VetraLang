@@ -17,11 +17,11 @@ $const: uint32 MVC_SLICE_HIGH <- 65535;
 $struct: MvcSums { uint64 weights; uint64 products; }
 
 # ticks as virtual time for a weight
-$fn: mvc_vticks(uint32 weight, uint64 ticks) -> uint64 { $ret ticks * MVC_VUNIT // (weight as uint64); }
-$fn: mvc_key(*MvcSched s, uint64 virtual) -> uint64 { $ret virtual -% (s.reference -% MVC_VBIAS); }
-$fn: mvc_lag_limit(uint32 weight, uint32 slice) -> uint64 { $ret mvc_vticks(weight, (slice as uint64) * 2); }
+$fn: runtime_vticks(uint32 weight, uint64 ticks) -> uint64 { $ret ticks * MVC_VUNIT // (weight as uint64); }
+$fn: runtime_key(*MvcSched s, uint64 virtual) -> uint64 { $ret virtual -% (s.reference -% MVC_VBIAS); }
+$fn: runtime_lag_limit(uint32 weight, uint32 slice) -> uint64 { $ret runtime_vticks(weight, (slice as uint64) * 2); }
 
-$fn: mvc_sums(*MvcSched s, *MvcSums out) -> void {
+$fn: runtime_sums(*MvcSched s, *MvcSums out) -> void {
     out.weights <- 0;
     out.products <- 0;
     $var: usize i <- 0;
@@ -29,45 +29,45 @@ $fn: mvc_sums(*MvcSched s, *MvcSums out) -> void {
         $var: *MvcEntity e <- &s.entities[i];
         $if (e.member) {
             out.weights <- out.weights + (e.member_weight as uint64);
-            out.products <- out.products + (e.member_weight as uint64) * mvc_key(s, e.vtime);
+            out.products <- out.products + (e.member_weight as uint64) * runtime_key(s, e.vtime);
         }
         i <- i + 1;
     }
 }
 # the key of the weighted mean
-$fn: mvc_mean(*MvcSums sums) -> uint64 {
+$fn: runtime_mean(*MvcSums sums) -> uint64 {
     $if (sums.weights == 0) { $ret MVC_VBIAS; }
     $ret sums.products // sums.weights;
 }
-$fn: mvc_limited(uint64 value, uint64 limit) -> uint64 {
+$fn: runtime_limited(uint64 value, uint64 limit) -> uint64 {
     $if (value > limit) { $ret limit; }
     $ret value;
 }
 # the lag as stored: MVC_LAG_ZERO plus what the entity is owed; for a member what it is now
-$fn: mvc_lag_now(*MvcSched s, usize i) -> uint64 {
-    $var: *MvcEntity e <- mvc_entity(s, i);
+$fn: runtime_lag_now(*MvcSched s, usize i) -> uint64 {
+    $var: *MvcEntity e <- runtime_entity(s, i);
     $if (!e.member) { $ret e.lag; }
     $var: MvcSums sums;
-    mvc_sums(s, &sums);
-    $var: uint64 mean <- mvc_mean(&sums);
-    $var: uint64 key <- mvc_key(s, e.vtime);
-    $var: uint64 limit <- mvc_lag_limit(e.member_weight, e.slice);
-    $if (mean >= key) { $ret MVC_LAG_ZERO + mvc_limited(mean - key, limit); }
-    $ret MVC_LAG_ZERO - mvc_limited(key - mean, limit);
+    runtime_sums(s, &sums);
+    $var: uint64 mean <- runtime_mean(&sums);
+    $var: uint64 key <- runtime_key(s, e.vtime);
+    $var: uint64 limit <- runtime_lag_limit(e.member_weight, e.slice);
+    $if (mean >= key) { $ret MVC_LAG_ZERO + runtime_limited(mean - key, limit); }
+    $ret MVC_LAG_ZERO - runtime_limited(key - mean, limit);
 }
-$fn: mvc_fair_leave(*MvcSched s, usize i) -> void {
-    $var: *MvcEntity e <- mvc_entity(s, i);
+$fn: runtime_fair_leave(*MvcSched s, usize i) -> void {
+    $var: *MvcEntity e <- runtime_entity(s, i);
     $if (!e.member) { $ret; }
-    e.lag <- mvc_lag_now(s, i);
+    e.lag <- runtime_lag_now(s, i);
     e.lag_weight <- e.member_weight;
     e.member <- false;
 }
-$fn: mvc_fair_join(*MvcSched s, usize i) -> void {
-    $var: *MvcEntity e <- mvc_entity(s, i);
+$fn: runtime_fair_join(*MvcSched s, usize i) -> void {
+    $var: *MvcEntity e <- runtime_entity(s, i);
     $if (e.member) { $ret; }
     $var: MvcSums sums;
-    mvc_sums(s, &sums);
-    $var: uint64 mean <- mvc_mean(&sums);
+    runtime_sums(s, &sums);
+    $var: uint64 mean <- runtime_mean(&sums);
     $var: uint32 weight <- e.run_weight;
     $var: bool owed <- e.lag >= MVC_LAG_ZERO;
     $var: uint64 amount <- 0;
@@ -75,38 +75,38 @@ $fn: mvc_fair_join(*MvcSched s, usize i) -> void {
     $else { amount <- MVC_LAG_ZERO - e.lag; }
     # the same service in ticks is another virtual lag under another weight
     amount <- amount * (e.lag_weight as uint64) // (weight as uint64);
-    $var: uint64 limit <- mvc_lag_limit(weight, e.slice);
-    amount <- mvc_limited(amount, limit);
+    $var: uint64 limit <- runtime_lag_limit(weight, e.slice);
+    amount <- runtime_limited(amount, limit);
     # joining moves the mean: enlarge the lag so that it is what was saved once the entity is counted
-    $if (sums.weights != 0) { amount <- mvc_limited(amount * (sums.weights + (weight as uint64)) // sums.weights, limit * 2); }
+    $if (sums.weights != 0) { amount <- runtime_limited(amount * (sums.weights + (weight as uint64)) // sums.weights, limit * 2); }
     $var: uint64 key <- mean;
     $if (!owed) { key <- mean + amount; }
     $else $if (amount < mean) { key <- mean - amount; }
     $else { key <- 0; }
     e.vtime <- (s.reference -% MVC_VBIAS) +% key;
-    e.vdeadline <- e.vtime +% mvc_vticks(weight, e.slice as uint64);
+    e.vdeadline <- e.vtime +% runtime_vticks(weight, e.slice as uint64);
     e.member_weight <- weight;
     e.member <- true;
 }
-$fn: mvc_fair_charge(*MvcSched s, usize i, uint64 ticks) -> void {
-    $var: *MvcEntity e <- mvc_entity(s, i);
+$fn: runtime_fair_charge(*MvcSched s, usize i, uint64 ticks) -> void {
+    $var: *MvcEntity e <- runtime_entity(s, i);
     $if (!e.member) { $ret; }
-    e.vtime <- e.vtime +% mvc_vticks(e.member_weight, mvc_limited(ticks, MVC_SLICE_HIGH as uint64));
-    $if (mvc_key(s, e.vtime) > MVC_VBIAS * 2) { e.vtime <- s.reference +% MVC_VBIAS; }
-    $if (mvc_key(s, e.vtime) >= mvc_key(s, e.vdeadline)) { e.vdeadline <- e.vtime +% mvc_vticks(e.member_weight, e.slice as uint64); }
+    e.vtime <- e.vtime +% runtime_vticks(e.member_weight, runtime_limited(ticks, MVC_SLICE_HIGH as uint64));
+    $if (runtime_key(s, e.vtime) > MVC_VBIAS * 2) { e.vtime <- s.reference +% MVC_VBIAS; }
+    $if (runtime_key(s, e.vtime) >= runtime_key(s, e.vdeadline)) { e.vdeadline <- e.vtime +% runtime_vticks(e.member_weight, e.slice as uint64); }
 }
 # moves the reference with the mean; every member keeps its place relative to the others
-$fn: mvc_fair_advance(*MvcSched s) -> void {
+$fn: runtime_fair_advance(*MvcSched s) -> void {
     $var: MvcSums sums;
-    mvc_sums(s, &sums);
+    runtime_sums(s, &sums);
     $if (sums.weights == 0) { $ret; }
-    s.reference <- (s.reference -% MVC_VBIAS) +% mvc_mean(&sums);
+    s.reference <- (s.reference -% MVC_VBIAS) +% runtime_mean(&sums);
 }
 # the earliest virtual deadline among the eligible members
-$fn: mvc_eevdf_pick(*MvcSched s) -> usize {
-    mvc_fair_advance(s);
+$fn: runtime_eevdf_pick(*MvcSched s) -> usize {
+    runtime_fair_advance(s);
     $var: MvcSums sums;
-    mvc_sums(s, &sums);
+    runtime_sums(s, &sums);
     $var: usize best <- MVC_NOBODY;
     $var: uint64 best_deadline <- 0;
     $var: usize least <- MVC_NOBODY;
@@ -115,8 +115,8 @@ $fn: mvc_eevdf_pick(*MvcSched s) -> usize {
     $while (i < s.count) {
         $var: *MvcEntity e <- &s.entities[i];
         $if (e.member && !e.running) {
-            $var: uint64 key <- mvc_key(s, e.vtime);
-            $var: uint64 deadline <- mvc_key(s, e.vdeadline);
+            $var: uint64 key <- runtime_key(s, e.vtime);
+            $var: uint64 deadline <- runtime_key(s, e.vdeadline);
             $if (least == MVC_NOBODY || key < least_key) { least <- i; least_key <- key; }
             $if (key * sums.weights <= sums.products) {
                 $if (best == MVC_NOBODY || deadline < best_deadline) { best <- i; best_deadline <- deadline; }

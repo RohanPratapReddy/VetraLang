@@ -7,20 +7,20 @@ $import: core/fairness;
 $import: core/sched;
 
 # smaller goes first under EEVDF: those owed service before the others, then the earlier virtual deadline they would have if they joined now
-$fn: mvc_wait_rank(*MvcSched s, usize i) -> uint64 {
-    $var: *MvcEntity e <- mvc_entity(s, i);
-    $var: uint64 lag <- mvc_lag_now(s, i);
-    $var: uint64 rank <- (MVC_LAG_ZERO * 2 - lag) + mvc_vticks(e.run_weight, e.slice as uint64);
+$fn: runtime_wait_rank(*MvcSched s, usize i) -> uint64 {
+    $var: *MvcEntity e <- runtime_entity(s, i);
+    $var: uint64 lag <- runtime_lag_now(s, i);
+    $var: uint64 rank <- (MVC_LAG_ZERO * 2 - lag) + runtime_vticks(e.run_weight, e.slice as uint64);
     $if (lag < MVC_LAG_ZERO) { rank <- rank + MVC_LAG_ZERO * 4; }
     $ret rank;
 }
-$fn: mvc_writer(*MvcEntity e) -> bool { $ret e.want_units == MVC_ALL_UNITS; }
+$fn: runtime_writer(*MvcEntity e) -> bool { $ret e.want_units == MVC_ALL_UNITS; }
 # whether waiter a of a lock is served before waiter b of the same lock
-$fn: mvc_wait_before(*MvcSched s, usize a, usize b) -> bool {
-    $var: *MvcEntity x <- mvc_entity(s, a);
-    $var: *MvcEntity y <- mvc_entity(s, b);
+$fn: runtime_wait_before(*MvcSched s, usize a, usize b) -> bool {
+    $var: *MvcEntity x <- runtime_entity(s, a);
+    $var: *MvcEntity y <- runtime_entity(s, b);
     $var: *MvcLock l <- x.want;
-    $if (l.kind == MVC_LOCK_WRITERS_FIRST && mvc_writer(x) != mvc_writer(y)) { $ret mvc_writer(x); }
+    $if (l.kind == MVC_LOCK_WRITERS_FIRST && runtime_writer(x) != runtime_writer(y)) { $ret runtime_writer(x); }
     $if (l.order == MVC_ORDER_SCHEDULER) {
         $var: bool low <- x.run_band >= MVC_BAND_FAIR && y.run_band >= MVC_BAND_FAIR;
         $if (low) {
@@ -31,12 +31,12 @@ $fn: mvc_wait_before(*MvcSched s, usize a, usize b) -> bool {
         $if (x.run_band == MVC_BAND_DEADLINE) {
             $if (s.upper == MVC_UPPER_RATE) {
                 $if (x.run_period != y.run_period) { $ret x.run_period < y.run_period; }
-            } $else $if (x.run_deadline != y.run_deadline) { $ret mvc_before(x.run_deadline, y.run_deadline); }
+            } $else $if (x.run_deadline != y.run_deadline) { $ret runtime_before(x.run_deadline, y.run_deadline); }
         }
         $if (x.run_band == MVC_BAND_PRIORITY && x.run_priority != y.run_priority) { $ret x.run_priority > y.run_priority; }
         $if (x.run_band == MVC_BAND_FAIR && s.fair == MVC_FAIR_EEVDF) {
-            $var: uint64 p <- mvc_wait_rank(s, a);
-            $var: uint64 q <- mvc_wait_rank(s, b);
+            $var: uint64 p <- runtime_wait_rank(s, a);
+            $var: uint64 q <- runtime_wait_rank(s, b);
             $if (p != q) { $ret p < q; }
         }
     }
@@ -44,7 +44,7 @@ $fn: mvc_wait_before(*MvcSched s, usize a, usize b) -> bool {
 }
 
 # sets the scratch count of every lock an entity holds, waits for or claims to the units free now
-$fn: mvc_work_reset(*MvcSched s) -> void {
+$fn: runtime_work_reset(*MvcSched s) -> void {
     $var: usize i <- 0;
     $while (i < s.count) {
         $var: *MvcEntity e <- &s.entities[i];
@@ -53,9 +53,9 @@ $fn: mvc_work_reset(*MvcSched s) -> void {
             $var: usize k <- 0;
             $while (k < MVC_HOLDS) {
                 $var: *MvcLock held <- e.holds[k].lock;
-                $if (mvc_lock_is(held)) { held.work <- held.available; }
+                $if (runtime_lock_is(held)) { held.work <- held.available; }
                 $var: *MvcLock claimed <- e.claims[k].lock;
-                $if (mvc_lock_is(claimed)) { claimed.work <- claimed.available; }
+                $if (runtime_lock_is(claimed)) { claimed.work <- claimed.available; }
                 k <- k + 1;
             }
             $if (e.state == MVC_ENTITY_WAITING) {
@@ -67,25 +67,25 @@ $fn: mvc_work_reset(*MvcSched s) -> void {
     }
 }
 # the entity can finish: it gives its units back to the count
-$fn: mvc_work_return(*MvcEntity e) -> void {
+$fn: runtime_work_return(*MvcEntity e) -> void {
     e.marked <- true;
     $var: usize k <- 0;
     $while (k < MVC_HOLDS) {
         $var: *MvcLock held <- e.holds[k].lock;
-        $if (mvc_lock_is(held)) { held.work <- held.work + e.holds[k].units; }
+        $if (runtime_lock_is(held)) { held.work <- held.work + e.holds[k].units; }
         k <- k + 1;
     }
 }
 # whether an unmarked waiter of the same lock stands in front of this one
-$fn: mvc_wait_blocked_by_queue(*MvcSched s, usize i) -> bool {
-    $var: *MvcEntity e <- mvc_entity(s, i);
+$fn: runtime_wait_blocked_by_queue(*MvcSched s, usize i) -> bool {
+    $var: *MvcEntity e <- runtime_entity(s, i);
     $var: *MvcLock l <- e.want;
     $if (l.kind == MVC_LOCK_READERS_FIRST) { $ret false; }
     $var: usize k <- 0;
     $while (k < s.count) {
         $var: *MvcEntity o <- &s.entities[k];
         $if (k != i && !o.marked && o.state == MVC_ENTITY_WAITING && o.want == l) {
-            $if (mvc_wait_before(s, k, i)) { $ret true; }
+            $if (runtime_wait_before(s, k, i)) { $ret true; }
         }
         k <- k + 1;
     }
@@ -93,12 +93,12 @@ $fn: mvc_wait_blocked_by_queue(*MvcSched s, usize i) -> bool {
 }
 # marks every entity that can still go on, supposing each one that does not wait releases what it holds; the unmarked waiters are
 # deadlocked. Answers their number. A task that ended holding units releases nothing
-$fn: mvc_deadlock_search(*MvcSched s) -> usize {
-    mvc_work_reset(s);
+$fn: runtime_deadlock_search(*MvcSched s) -> usize {
+    runtime_work_reset(s);
     $var: usize i <- 0;
     $while (i < s.count) {
         $var: *MvcEntity e <- &s.entities[i];
-        $if (e.state != MVC_ENTITY_FREE && e.state != MVC_ENTITY_WAITING && e.state != MVC_ENTITY_DONE) { mvc_work_return(e); }
+        $if (e.state != MVC_ENTITY_FREE && e.state != MVC_ENTITY_WAITING && e.state != MVC_ENTITY_DONE) { runtime_work_return(e); }
         i <- i + 1;
     }
     $var: bool changed <- true;
@@ -111,8 +111,8 @@ $fn: mvc_deadlock_search(*MvcSched s) -> usize {
                 $var: *MvcLock l <- e.want;
                 $var: uint32 units <- e.want_units;
                 $if (units == MVC_ALL_UNITS) { units <- l.capacity; }
-                $if (l.work >= units && !mvc_wait_blocked_by_queue(s, i)) {
-                    mvc_work_return(e);
+                $if (l.work >= units && !runtime_wait_blocked_by_queue(s, i)) {
+                    runtime_work_return(e);
                     changed <- true;
                 }
             }
@@ -127,13 +127,13 @@ $fn: mvc_deadlock_search(*MvcSched s) -> usize {
     }
     $ret stuck;
 }
-$fn: mvc_is_stuck(*MvcSched s, usize i) -> bool {
+$fn: runtime_is_stuck(*MvcSched s, usize i) -> bool {
     $if (i >= s.count) { $ret false; }
     $ret !s.entities[i].marked && s.entities[i].state == MVC_ENTITY_WAITING;
 }
 # whether every declared maximum can still be met in some order once entity i has these units of the lock
-$fn: mvc_banker_safe(*MvcSched s, usize i, *MvcLock l, uint32 units) -> bool {
-    mvc_work_reset(s);
+$fn: runtime_banker_safe(*MvcSched s, usize i, *MvcLock l, uint32 units) -> bool {
+    runtime_work_reset(s);
     l.work <- l.available - units;
     $var: bool changed <- true;
     $while (changed) {
@@ -146,15 +146,15 @@ $fn: mvc_banker_safe(*MvcSched s, usize i, *MvcLock l, uint32 units) -> bool {
                 $var: usize k <- 0;
                 $while (k < MVC_HOLDS) {
                     $var: *MvcLock claimed <- e.claims[k].lock;
-                    $if (mvc_lock_is(claimed)) {
-                        $var: uint32 has <- mvc_held(e, claimed);
+                    $if (runtime_lock_is(claimed)) {
+                        $var: uint32 has <- runtime_held(e, claimed);
                         $if (n == i && claimed == l) { has <- has + units; }
                         $if (e.claims[k].units > has && e.claims[k].units - has > claimed.work) { can <- false; }
                     }
                     k <- k + 1;
                 }
                 $if (can) {
-                    mvc_work_return(e);
+                    runtime_work_return(e);
                     $if (n == i) { l.work <- l.work + units; }
                     changed <- true;
                 }
@@ -165,43 +165,43 @@ $fn: mvc_banker_safe(*MvcSched s, usize i, *MvcLock l, uint32 units) -> bool {
     $var: usize m <- 0;
     $while (m < s.count) {
         $var: *MvcEntity e <- &s.entities[m];
-        $if (!e.marked && e.state != MVC_ENTITY_FREE && (m == i || mvc_holds_any(e))) { $ret false; }
+        $if (!e.marked && e.state != MVC_ENTITY_FREE && (m == i || runtime_holds_any(e))) { $ret false; }
         m <- m + 1;
     }
     $ret true;
 }
 # whether a is the better victim: chosen fewer times, in a lower band, with less lag, a later deadline, younger
-$fn: mvc_victim_before(*MvcSched s, usize a, usize b) -> bool {
-    $var: *MvcEntity x <- mvc_entity(s, a);
-    $var: *MvcEntity y <- mvc_entity(s, b);
+$fn: runtime_victim_before(*MvcSched s, usize a, usize b) -> bool {
+    $var: *MvcEntity x <- runtime_entity(s, a);
+    $var: *MvcEntity y <- runtime_entity(s, b);
     $if (x.chosen != y.chosen) { $ret x.chosen < y.chosen; }
     $if (x.run_band != y.run_band) { $ret x.run_band > y.run_band; }
-    $if (x.run_band == MVC_BAND_DEADLINE && x.run_deadline != y.run_deadline) { $ret mvc_before(y.run_deadline, x.run_deadline); }
-    $var: uint64 p <- mvc_lag_now(s, a);
-    $var: uint64 q <- mvc_lag_now(s, b);
+    $if (x.run_band == MVC_BAND_DEADLINE && x.run_deadline != y.run_deadline) { $ret runtime_before(y.run_deadline, x.run_deadline); }
+    $var: uint64 p <- runtime_lag_now(s, a);
+    $var: uint64 q <- runtime_lag_now(s, b);
     $if (p != q) { $ret p < q; }
-    $if (x.vdeadline != y.vdeadline) { $ret mvc_before(y.vdeadline, x.vdeadline); }
+    $if (x.vdeadline != y.vdeadline) { $ret runtime_before(y.vdeadline, x.vdeadline); }
     $ret x.born > y.born;
 }
 # after a search that found deadlocked waiters
-$fn: mvc_victim_pick(*MvcSched s) -> usize {
+$fn: runtime_victim_pick(*MvcSched s) -> usize {
     $var: usize best <- MVC_NOBODY;
     $var: usize i <- 0;
     $while (i < s.count) {
-        $if (mvc_is_stuck(s, i)) {
+        $if (runtime_is_stuck(s, i)) {
             $if (best == MVC_NOBODY) { best <- i; }
-            $else $if (mvc_victim_before(s, i, best)) { best <- i; }
+            $else $if (runtime_victim_before(s, i, best)) { best <- i; }
         }
         i <- i + 1;
     }
     $ret best;
 }
-$fn: mvc_sync_advice(uint32 answer) -> ptr {
+$fn: runtime_sync_advice(uint32 answer) -> ptr {
     $if (answer == MVC_SYNC_ORDER) { $ret "take locks in rising rank: release the higher one first, or change the ranks"; }
     $if (answer == MVC_SYNC_RECURSIVE) { $ret "this lock is already held by the entity: pass the held lock on instead of taking it again"; }
     $if (answer == MVC_SYNC_TOO_MANY) { $ret "one entity holds or claims more locks than MVC_HOLDS: release some earlier"; }
     $if (answer == MVC_SYNC_NOT_OWNER) { $ret "release only units this entity acquired"; }
-    $if (answer == MVC_SYNC_CLAIM) { $ret "declare the maximum with mvc_lock_claim before the first request, and stay inside it"; }
+    $if (answer == MVC_SYNC_CLAIM) { $ret "declare the maximum with runtime_lock_claim before the first request, and stay inside it"; }
     $if (answer == MVC_SYNC_DIE) { $ret "release every lock held, wait a little and start the work again"; }
     $if (answer == MVC_SYNC_DEADLOCK) { $ret "a cycle of waiters: take the locks in one order everywhere, or release before waiting for another"; }
     $if (answer == MVC_SYNC_TIMEOUT) { $ret "the wait took longer than its limit: look at who holds the lock across suspensions"; }

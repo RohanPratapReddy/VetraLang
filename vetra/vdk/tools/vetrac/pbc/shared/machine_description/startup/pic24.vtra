@@ -1,11 +1,11 @@
 # [$sync]: [$all]
 $lang: 6;
 # mvc: the linker script and the start up code of a PIC24 / dsPIC chip (docs/platform/vdk/29-mvc-chips.md).
-# Program memory begins at 0x0000 (2-word GOTO mvc_reset = 8 bytes at PC 0x0000, followed by the Interrupt Vector Table
+# Program memory begins at 0x0000 (2-word GOTO runtime_reset = 8 bytes at PC 0x0000, followed by the Interrupt Vector Table
 # from PC 0x0004: 8 trap vectors + N peripheral interrupt vectors, each a 4-byte little-endian 24-bit PC word with phantom 0x00).
 # Code image size ends at 64K ELF bytes (16384 instruction words, PC 0x0000..0x7FFE) so 16-bit pointers reach all symbols.
 # RAM begins at 0x0800 or higher (below 0x0800 lies the SFR space; PIC24E/dsPIC33E use 0x1000). The hardware stack W15 grows
-# UPWARD from __mvc_stack_base (right after .bss) toward __mvc_stack_top, with SPLIM set to __mvc_stack_top - 2.
+# UPWARD from __runtime_stack_base (right after .bss) toward __runtime_stack_top, with SPLIM set to __runtime_stack_top - 2.
 # Constants (.rodata) are copied with .data from program memory into RAM via TBLRDL.B at start up.
 # No watchdog, clock or configuration word is touched.
 
@@ -18,7 +18,7 @@ $fn: chip_script_pic24(ptr cx, ptr b) -> void {
     $var: int64 margin <- chip_number(cx, "stack.margin");
     $var: int64 least <- chip_number(cx, "stack.least");
     $if (code != 0) { chip_bad_value(cx, "code.origin", "0x0000, where the PIC24 places its reset vector and IVT"); }
-    $if (code + code_size > 0x10000) { chip_bad_value(cx, "code.size", "the ELF program image used ends at 64K or below: pointers of mvc hold 16 bits"); }
+    $if (code + code_size > 0x10000) { chip_bad_value(cx, "code.size", "the ELF program image used ends at 64K or below: pointers of Vetra programs hold 16 bits"); }
     $if (data < 0x0800 || (data & 1) != 0) { chip_bad_value(cx, "data.origin", "even and at least 0x0800 (above the PIC24 SFR region)"); }
     $if (data + size > 0x10000 || (size & 1) != 0) { chip_bad_value(cx, "data.size", "even and ending at 64K or below"); }
     $if (margin < 2 || margin >= size) { chip_bad_value(cx, "stack.margin", "at least 2 and smaller than data.size"); }
@@ -28,61 +28,61 @@ $fn: chip_script_pic24(ptr cx, ptr b) -> void {
     chip_line(cx, b, "}");
     chip_line(cx, b, "SECTIONS {");
     chip_line(cx, b, "  .vectors : { KEEP(*(.vectors)) } > code");
-    chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.text .text.*) } > code");
-    chip_line(cx, b, "  .data : { __mvc_data_start = .; *(.rodata .rodata.*) *(.data .data.*) __mvc_data_end = .; } > data AT> code");
-    chip_line(cx, b, "  __mvc_data_load = LOADADDR(.data);");
-    chip_line(cx, b, "  .bss (NOLOAD) : { __mvc_bss_start = .; *(.bss .bss.*) *(COMMON) __mvc_bss_end = .; } > data");
-    chip_line(cx, b, "  __mvc_stack_base = ALIGN(__mvc_bss_end, 2);");
-    chip_with(cx, b, "  __mvc_stack_top = ", data + size, ";");
-    chip_with(cx, b, "  __mvc_stack_limit = ", data + size - margin, ";");
-    buf_str(cx, b, "  ASSERT(__mvc_stack_base + ");
+    chip_line(cx, b, "  .text : { KEEP(*(.runtime.init)) *(.text .text.*) } > code");
+    chip_line(cx, b, "  .data : { __runtime_data_start = .; *(.rodata .rodata.*) *(.data .data.*) __runtime_data_end = .; } > data AT> code");
+    chip_line(cx, b, "  __runtime_data_load = LOADADDR(.data);");
+    chip_line(cx, b, "  .bss (NOLOAD) : { __runtime_bss_start = .; *(.bss .bss.*) *(COMMON) __runtime_bss_end = .; } > data");
+    chip_line(cx, b, "  __runtime_stack_base = ALIGN(__runtime_bss_end, 2);");
+    chip_with(cx, b, "  __runtime_stack_top = ", data + size, ";");
+    chip_with(cx, b, "  __runtime_stack_limit = ", data + size - margin, ";");
+    buf_str(cx, b, "  ASSERT(__runtime_stack_base + ");
     chip_hex(cx, b, least);
-    chip_line(cx, b, " <= __mvc_stack_limit, \"mvc: less room is left for the stack than the chip description asks for (stack.least)\")");
+    chip_line(cx, b, " <= __runtime_stack_limit, \"pbc: less room is left for the stack than the chip description asks for (stack.least)\")");
     chip_line(cx, b, "}");
 }
 $fn: chip_pic24_trap_name(int64 k) -> ptr {
-    $if (k == 1) { $ret "mvc_oscillator_fail"; }
-    $if (k == 2) { $ret "mvc_address_error"; }
-    $if (k == 3) { $ret "mvc_stack_error"; }
-    $if (k == 4) { $ret "mvc_math_error"; }
+    $if (k == 1) { $ret "runtime_oscillator_fail"; }
+    $if (k == 2) { $ret "runtime_address_error"; }
+    $if (k == 3) { $ret "runtime_stack_error"; }
+    $if (k == 4) { $ret "runtime_math_error"; }
     $ret 0 as ptr;
 }
 $fn: chip_startup_pic24(ptr cx, ptr b) -> void {
     $var: int64 count <- chip_number(cx, "vectors");
     $if (count < 0 || count > 246) { chip_bad_value(cx, "vectors", "0 to 246 peripheral interrupt vectors"); }
     chip_section(cx, b, ".vectors", ",\"ax\",%progbits");
-    # PC 0x0000 (bytes 0x0000..0x0007): 2-word GOTO mvc_reset
-    chip_line(cx, b, "    goto mvc_reset");
+    # PC 0x0000 (bytes 0x0000..0x0007): 2-word GOTO runtime_reset
+    chip_line(cx, b, "    goto runtime_reset");
     # PC 0x0004..0x0012 (bytes 0x0008..0x0027): 8 hardware trap vectors
     $var: int64 k <- 0;
     $while (k < 8) {
         $var: ptr tname <- chip_pic24_trap_name(k);
         $if (tname as int64 != 0 && chip_defines(cx, tname)) { chip_text_line(cx, b, "    .4byte pc24(", tname, ")"); }
-        $else { chip_line(cx, b, "    .4byte pc24(mvc_default_vector)"); }
+        $else { chip_line(cx, b, "    .4byte pc24(runtime_default_vector)"); }
         k <- k + 1;
     }
-    # PC 0x0014..: peripheral interrupt vectors mvc_irq_0 .. mvc_irq_{count-1}
+    # PC 0x0014..: peripheral interrupt vectors runtime_irq_0 .. runtime_irq_{count-1}
     k <- 0;
     $while (k < count) {
-        $var: ptr iname <- chip_number_name(cx, "mvc_irq_", k);
+        $var: ptr iname <- chip_number_name(cx, "runtime_irq_", k);
         $if (chip_defines(cx, iname)) { chip_text_line(cx, b, "    .4byte pc24(", iname, ")"); }
-        $else { chip_line(cx, b, "    .4byte pc24(mvc_default_vector)"); }
+        $else { chip_line(cx, b, "    .4byte pc24(runtime_default_vector)"); }
         k <- k + 1;
     }
-    chip_section(cx, b, ".mvc.init", ",\"ax\",%progbits");
-    chip_entry_label(cx, b, "mvc_reset");
+    chip_section(cx, b, ".runtime.init", ",\"ax\",%progbits");
+    chip_entry_label(cx, b, "runtime_reset");
     # mask user interrupts (SR<7:5> = 7), initialize upward W15 and SPLIM (0x0020)
     chip_line(cx, b, "    mov 0x0042,w0\n    ior #0x00e0,w0\n    mov w0,0x0042");
-    chip_line(cx, b, "    mov #__mvc_stack_base,w15\n    mov #__mvc_stack_top - 2,w0\n    mov w0,0x0020\n    nop");
+    chip_line(cx, b, "    mov #__runtime_stack_base,w15\n    mov #__runtime_stack_top - 2,w0\n    mov w0,0x0020\n    nop");
     # copy .rodata + .data from program memory (TBLPAG = 0) into RAM via TBLRDL.B
-    chip_line(cx, b, "    clr 0x0032\n    mov #__mvc_data_load,w0\n    lsr w0,#1,w0\n    mov #__mvc_data_start,w1\n    mov #__mvc_data_end,w2\n.Lp24_copy:\n    cp w1,w2\n    bra geu,.Lp24_copied\n    tblrdl.b [w0++],[w1++]\n    bra .Lp24_copy");
+    chip_line(cx, b, "    clr 0x0032\n    mov #__runtime_data_load,w0\n    lsr w0,#1,w0\n    mov #__runtime_data_start,w1\n    mov #__runtime_data_end,w2\n.Lp24_copy:\n    cp w1,w2\n    bra geu,.Lp24_copied\n    tblrdl.b [w0++],[w1++]\n    bra .Lp24_copy");
     # clear .bss
-    chip_line(cx, b, ".Lp24_copied:\n    mov #__mvc_bss_start,w1\n    mov #__mvc_bss_end,w2\n    clr w0\n.Lp24_clear:\n    cp w1,w2\n    bra geu,.Lp24_cleared\n    mov.b w0,[w1++]\n    bra .Lp24_clear");
+    chip_line(cx, b, ".Lp24_copied:\n    mov #__runtime_bss_start,w1\n    mov #__runtime_bss_end,w2\n    clr w0\n.Lp24_clear:\n    cp w1,w2\n    bra geu,.Lp24_cleared\n    mov.b w0,[w1++]\n    bra .Lp24_clear");
     chip_line(cx, b, ".Lp24_cleared:\n    call main\n.Lp24_halt:\n    mov 0x0042,w0\n    ior #0x00e0,w0\n    mov w0,0x0042\n    bra .Lp24_halt");
-    chip_entry_label(cx, b, "mvc_default_vector");
+    chip_entry_label(cx, b, "runtime_default_vector");
     chip_line(cx, b, "    mov 0x0042,w0\n    ior #0x00e0,w0\n    mov w0,0x0042");
     $if (bare_on(cx)) {
-        chip_line(cx, b, "    mov #8,w0\n    clr w1\n    clr w2\n    clr w3\n    goto mvc_p24_report_stack");
+        chip_line(cx, b, "    mov #8,w0\n    clr w1\n    clr w2\n    clr w3\n    goto runtime_p24_report_stack");
     } $else {
         chip_line(cx, b, ".Lp24_stay:\n    bra .Lp24_stay");
     }
@@ -95,7 +95,7 @@ $fn: chip_startup_pic24(ptr cx, ptr b) -> void {
     }
     k <- 0;
     $while (k < count) {
-        $var: ptr iname <- chip_number_name(cx, "mvc_irq_", k);
+        $var: ptr iname <- chip_number_name(cx, "runtime_irq_", k);
         $if (chip_defines(cx, iname)) { chip_text_line(cx, b, "    .globl ", iname, ""); }
         k <- k + 1;
     }

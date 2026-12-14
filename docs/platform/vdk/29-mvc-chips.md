@@ -33,7 +33,7 @@ mvc build --chip=NAME program.vtra -o image --ld=/path/to/ld.lld
 | `-c`, `-S` | objects and assembly for the chip; no linker needed |
 | `-T SCRIPT` | your own linker script in place of the generated one |
 
-An image gets the start up code and the script of the chip; its entry is `mvc_reset`, which calls `main`. The profile is firmware unless
+An image gets the start up code and the script of the chip; its entry is `runtime_reset`, which calls `main`. The profile is firmware unless
 `--profile=kernel` is written. Refused by name: `unknown_chip`, `chip_key` (unknown setting), `chip_value` (a setting that is missing, marked
 `unestablished` or unusable), `chip_conflict` (another target, the user profile), `chip_entry` (`--entry`, or no `main`), `chip_format`.
 Nothing is guessed.
@@ -69,13 +69,13 @@ Lines `key: value`; `#` starts a comment. `base: NAME`, first, takes another des
 ## 3. Handlers and development reports
 
 A handler is a function of the program with the handler's name; names without one stand for the common handler, which in a development build
-reports kind 8 through `mvc_trap_report` (Section 6 of page 28) and then stays in a loop; a production build stays in a loop.
+reports kind 8 through `runtime_trap_report` (Section 6 of page 28) and then stays in a loop; a production build stays in a loop.
 
 | Family | Names | Form of a handler |
 | :--- | :--- | :--- |
-| AVR | `mvc_vector_N` | `@naked`, ending in `reti` (vector names are the device's; `mvc` uses numbers). Report address: none |
-| Cortex-M | `mvc_nmi`, `mvc_hard_fault`, `mvc_mem_manage`, `mvc_bus_fault`, `mvc_usage_fault`, `mvc_secure_fault`, `mvc_svc_call`, `mvc_debug_monitor`, `mvc_pend_sv`, `mvc_sys_tick`, `mvc_irq_N` | ordinary functions; faults default to `mvc_fault_entry` in development |
-| RISC-V | `trap: direct`: `mvc_trap_handler`; `table`: `mvc_exception`, `mvc_irq_N`; `wch`: `mvc_nmi`, `mvc_hard_fault`, `mvc_sys_tick`, `mvc_software`, `mvc_irq_N` | `@interrupt` functions |
+| AVR | `runtime_vector_N` | `@naked`, ending in `reti` (vector names are the device's; `mvc` uses numbers). Report address: none |
+| Cortex-M | `runtime_nmi`, `runtime_hard_fault`, `runtime_mem_manage`, `runtime_bus_fault`, `runtime_usage_fault`, `runtime_secure_fault`, `runtime_svc_call`, `runtime_debug_monitor`, `runtime_pend_sv`, `runtime_sys_tick`, `runtime_irq_N` | ordinary functions; faults default to `runtime_fault_entry` in development |
+| RISC-V | `trap: direct`: `runtime_trap_handler`; `table`: `runtime_exception`, `runtime_irq_N`; `wch`: `runtime_nmi`, `runtime_hard_fault`, `runtime_sys_tick`, `runtime_software`, `runtime_irq_N` | `@interrupt` functions |
 | Xtensa | `mvc_level2` and the other names of `vector.exceptions` | `@naked`, ending in the return instruction of the level |
 
 ## 4. Chips
@@ -150,20 +150,20 @@ reports kind 8 through `mvc_trap_report` (Section 6 of page 28) and then stays i
 | `bcm2835` | ARM1176 (`armv6k`) | RAM, `kernel.img` | with `--format=binary`; vectors copied to 0 |
 | `sam9x60` | ARM926 (`armv5te`) | internal SRAM, boot ROM | image size in the sixth vector; below 32 KiB |
 | `sama5d27` | Cortex-A5 (`armv7a-arm`) | internal SRAM | for a debugger or loader; the boot ROM's rules were not read (the maker's site refused the data sheet) |
-| `pc-multiboot` | 80486 and later | ELF for a Multiboot loader | `mvc_boot_magic()`, `mvc_boot_info()`; memory places are `mvc`'s choice |
+| `pc-multiboot` | 80486 and later | ELF for a Multiboot loader | `runtime_boot_magic()`, `runtime_boot_info()`; memory places are `mvc`'s choice |
 | `gr712rc` | LEON3FT, SPARC V8 | external memory | the memories of the board with `--chip-set`; trap table and window handlers written; the second processor waits |
 | `mpc860` | PowerPC (MPC8xx) | the board's | every memory with `--chip-set`; classic exception offsets |
 | `loongarch64-reset` | LA64 | from reset at `0x1c000000` | every size with `--chip-set` |
 
 | Start up | Handlers of the program |
 | :--- | :--- |
-| MSP430 | `@interrupt` functions `mvc_irq_N`, N the priority number of the data sheet |
-| PIC32MX | `@interrupt` functions `mvc_exception`, `mvc_irq_N` (vector spacing 32 bytes; without the multiple vector mode every interrupt is vector 0) |
-| ARM state | `@naked` functions `mvc_undefined`, `mvc_svc_call`, `mvc_prefetch_abort`, `mvc_data_abort`, `mvc_irq`, `mvc_fiq`; IRQ and FIQ masked at the start |
-| Multiboot | `@interrupt` functions `mvc_vector_N`; interrupts stay off |
-| SPARC | `@naked` functions `mvc_trap_N` (PSR in `%l0`, trapped instructions in `%l1`, `%l2`), `mvc_further_processor` |
-| PowerPC | `@interrupt` functions `mvc_NAME` of `vector.exceptions` |
-| LoongArch64 | `mvc_exception` (`@interrupt`), `mvc_tlb_refill`, `mvc_machine_error` (`@naked`) |
+| MSP430 | `@interrupt` functions `runtime_irq_N`, N the priority number of the data sheet |
+| PIC32MX | `@interrupt` functions `runtime_exception`, `runtime_irq_N` (vector spacing 32 bytes; without the multiple vector mode every interrupt is vector 0) |
+| ARM state | `@naked` functions `runtime_undefined`, `runtime_svc_call`, `runtime_prefetch_abort`, `runtime_data_abort`, `runtime_irq`, `runtime_fiq`; IRQ and FIQ masked at the start |
+| Multiboot | `@interrupt` functions `runtime_vector_N`; interrupts stay off |
+| SPARC | `@naked` functions `runtime_trap_N` (PSR in `%l0`, trapped instructions in `%l1`, `%l2`), `runtime_further_processor` |
+| PowerPC | `@interrupt` functions `runtime_NAME` of `vector.exceptions` |
+| LoongArch64 | `runtime_exception` (`@interrupt`), `runtime_tlb_refill`, `runtime_machine_error` (`@naked`) |
 
 Left to the program there: clocks, caches, memory management, interrupt controllers, memory controllers, and every watchdog but MSP430's.
 
@@ -193,7 +193,7 @@ ROM accepts these images is unconfirmed.
 
 The `-flash` descriptions of `esp32`, `esp32s2`, `esp32s3`, `esp32c3` and `esp32c6` describe a program that is started by the
 **maker's second stage boot loader** (`esp-idf`, release/v5.4): the owner of the board puts that loader and a partition table into flash, and writes the image of `--format=esp` to an application partition. The
-loader sets up the flash, the cache and its map, loads the internal memories and jumps to `mvc_reset`. `mvc` writes no second stage loader of
+loader sets up the flash, the cache and its map, loads the internal memories and jumps to `runtime_reset`. `mvc` writes no second stage loader of
 its own and no image for the ROM loader that runs from flash: the set up of the flash interface that such a loader does was not established.
 
 | Subject | What `mvc` does |
@@ -241,7 +241,7 @@ Written 2026-12-05 (**untested**; images linked and vectors/startup read as byte
 
 #### 4.5 The PIC18 (`chip/pic18.vtra`)
 
-Written 2026-12-05 (**untested**; images linked and vectors/startup read as bytes against Microchip DS40001412G, nothing run). Program memory begins at `0x0000` (reset at `0x0000`, high-priority interrupt `mvc_irq_high` at `0x0008`, low-priority interrupt `mvc_irq_low` at `0x0018`) and ends at 64 KiB or below; RAM starts at `0x0020` or higher (the first 32 bytes of Access RAM belong to `mvc`'s routines) and ends at or below `0x0F60`. Constants (`.rodata`) are copied with `.data` from flash into RAM via `TBLRD*+` at startup.
+Written 2026-12-05 (**untested**; images linked and vectors/startup read as bytes against Microchip DS40001412G, nothing run). Program memory begins at `0x0000` (reset at `0x0000`, high-priority interrupt `runtime_irq_high` at `0x0008`, low-priority interrupt `runtime_irq_low` at `0x0018`) and ends at 64 KiB or below; RAM starts at `0x0020` or higher (the first 32 bytes of Access RAM belong to `mvc`'s routines) and ends at or below `0x0F60`. Constants (`.rodata`) are copied with `.data` from flash into RAM via `TBLRD*+` at startup.
 
 | Chip | Memory | Basis |
 | :--- | :--- | :--- |
@@ -250,7 +250,7 @@ Written 2026-12-05 (**untested**; images linked and vectors/startup read as byte
 
 #### 4.6 The PIC24 / dsPIC (`chip/pic24.vtra`)
 
-Written 2026-12-05 (**untested**; images linked and reset/IVT/startup bytes read against Microchip DS70000157G, nothing run). Program memory begins at `0x0000` (2-word `GOTO mvc_reset` at PC `0x0000`, followed by the Interrupt Vector Table from PC `0x0004`: 8 hardware trap vectors including `mvc_oscillator_fail`, `mvc_address_error`, `mvc_stack_error`, `mvc_math_error`, then `vectors` peripheral interrupt vectors `mvc_irq_0`..`mvc_irq_{N-1}`, each stored as a 4-byte little-endian 24-bit PC word with phantom `0x00`). RAM starts at `0x0800` or higher (even, above the SFR region); the hardware stack `W15` grows **upward** from `__mvc_stack_base` (after `.bss`) toward `__mvc_stack_top`, with `SPLIM` (`0x0020`) set to `__mvc_stack_top - 2` and `__mvc_stack_limit = __mvc_stack_top - stack.margin`. Constants (`.rodata`) are copied with `.data` from program memory into RAM via `TBLRDL.B` at startup.
+Written 2026-12-05 (**untested**; images linked and reset/IVT/startup bytes read against Microchip DS70000157G, nothing run). Program memory begins at `0x0000` (2-word `GOTO runtime_reset` at PC `0x0000`, followed by the Interrupt Vector Table from PC `0x0004`: 8 hardware trap vectors including `runtime_oscillator_fail`, `runtime_address_error`, `runtime_stack_error`, `runtime_math_error`, then `vectors` peripheral interrupt vectors `runtime_irq_0`..`runtime_irq_{N-1}`, each stored as a 4-byte little-endian 24-bit PC word with phantom `0x00`). RAM starts at `0x0800` or higher (even, above the SFR region); the hardware stack `W15` grows **upward** from `__runtime_stack_base` (after `.bss`) toward `__runtime_stack_top`, with `SPLIM` (`0x0020`) set to `__runtime_stack_top - 2` and `__runtime_stack_limit = __runtime_stack_top - stack.margin`. Constants (`.rodata`) are copied with `.data` from program memory into RAM via `TBLRDL.B` at startup.
 
 | Chip | Memory | Basis |
 | :--- | :--- | :--- |
@@ -259,7 +259,7 @@ Written 2026-12-05 (**untested**; images linked and reset/IVT/startup bytes read
 
 #### 4.7 The TI C2000 / TMS320C28x (`chip/c2000.vtra`)
 
-Written 2026-12-06 (**untested**; images linked and vector table/startup/LCR main/.data bytes read against Texas Instruments SPRU430F, nothing run). Addresses in chip descriptions and ELF sections are **byte addresses** (C28x 16-bit word address = `byte_addr >> 1`). Program memory begins at `code.origin` (32 CPU interrupt vectors = 128 bytes = 64 words, each a 4-byte little-endian 22-bit PC word address written via `pc22()`: vector 0 = `mvc_reset`, vectors 1..31 = `mvc_irq_1`..`mvc_irq_31`, with `mvc_nmi` on vector 18 and `mvc_illegal` on vector 19 if defined). Data memory lies at or below `0x20000` ELF bytes (low 64K 16-bit words) so the 16-bit hardware stack pointer `SP` reaches the entire stack, growing **upward** from `__mvc_stack_base >> 1` toward `__mvc_stack_top >> 1`. Constants (`.rodata`) are copied with `.data` from program memory into RAM via unified 16-bit word moves at startup after switching from reset C27x mode to C28x mode (`C28OBJ`, `C28ADDR`, `C28MAP`). No watchdog, PLL, PIE controller, or flash wait-state register is touched.
+Written 2026-12-06 (**untested**; images linked and vector table/startup/LCR main/.data bytes read against Texas Instruments SPRU430F, nothing run). Addresses in chip descriptions and ELF sections are **byte addresses** (C28x 16-bit word address = `byte_addr >> 1`). Program memory begins at `code.origin` (32 CPU interrupt vectors = 128 bytes = 64 words, each a 4-byte little-endian 22-bit PC word address written via `pc22()`: vector 0 = `runtime_reset`, vectors 1..31 = `runtime_irq_1`..`runtime_irq_31`, with `runtime_nmi` on vector 18 and `runtime_illegal` on vector 19 if defined). Data memory lies at or below `0x20000` ELF bytes (low 64K 16-bit words) so the 16-bit hardware stack pointer `SP` reaches the entire stack, growing **upward** from `__runtime_stack_base >> 1` toward `__runtime_stack_top >> 1`. Constants (`.rodata`) are copied with `.data` from program memory into RAM via unified 16-bit word moves at startup after switching from reset C27x mode to C28x mode (`C28OBJ`, `C28ADDR`, `C28MAP`). No watchdog, PLL, PIE controller, or flash wait-state register is touched.
 
 | Chip | Memory | Basis |
 | :--- | :--- | :--- |
@@ -268,7 +268,7 @@ Written 2026-12-06 (**untested**; images linked and vector table/startup/LCR mai
 
 #### 4.8 The Renesas SuperH / SH-4 (`chip/sh4.vtra`)
 
-Written 2026-12-06 (**untested**; images linked and vector stubs/startup/literal pools/`RTE`/`.data` bytes read against Renesas SH-4 Software Manual Rev. 6.00, nothing run). Program memory begins at `code.origin` (`0xA0000000` on SH-4 hardware reset, Area 0 P2 uncached boot ROM) with the SH-4 exception/interrupt vector table (`+0x000`: reset entry stub to `mvc_reset`; `+0x100`: `VBR + H'0100` general exception vector to `mvc_exception` if defined else `mvc_default_vector`; `+0x400`: `VBR + H'0400` TLB miss vector to `mvc_tlb_miss` if defined else `mvc_default_vector`; `+0x600`: `VBR + H'0600` interrupt vector to `mvc_irq` if defined else `mvc_default_vector`). Startup sets `VBR` to `__mvc_vectors` (`ldc r0,vbr`), initializes downward-growing `r15` (`sp`) to `__mvc_stack_top`, copies `.data` from `__mvc_data_load` to `__mvc_data_start..__mvc_data_end` (when `data.load = copy`), clears `.bss`, calls `main`, and halts with `SR.IMASK = 15`. No MMU, cache, bus state controller, watchdog, or clock register is touched.
+Written 2026-12-06 (**untested**; images linked and vector stubs/startup/literal pools/`RTE`/`.data` bytes read against Renesas SH-4 Software Manual Rev. 6.00, nothing run). Program memory begins at `code.origin` (`0xA0000000` on SH-4 hardware reset, Area 0 P2 uncached boot ROM) with the SH-4 exception/interrupt vector table (`+0x000`: reset entry stub to `runtime_reset`; `+0x100`: `VBR + H'0100` general exception vector to `runtime_exception` if defined else `runtime_default_vector`; `+0x400`: `VBR + H'0400` TLB miss vector to `runtime_tlb_miss` if defined else `runtime_default_vector`; `+0x600`: `VBR + H'0600` interrupt vector to `runtime_irq` if defined else `runtime_default_vector`). Startup sets `VBR` to `__runtime_vectors` (`ldc r0,vbr`), initializes downward-growing `r15` (`sp`) to `__runtime_stack_top`, copies `.data` from `__runtime_data_load` to `__runtime_data_start..__runtime_data_end` (when `data.load = copy`), clears `.bss`, calls `main`, and halts with `SR.IMASK = 15`. No MMU, cache, bus state controller, watchdog, or clock register is touched.
 
 | Chip | Memory | Basis |
 | :--- | :--- | :--- |
@@ -277,7 +277,7 @@ Written 2026-12-06 (**untested**; images linked and vector stubs/startup/literal
 
 #### 4.9 The PIC16 Mid-Range 14-Bit Core (`chip/pic16.vtra`)
 
-Written 2026-12-06 (**untested**; images linked and reset/IRQ vectors, startup sequence, and `.data` bytes read against Microchip DS39582C, nothing run). Program memory begins at `0x0000` (reset vector `goto mvc_reset` at word `0x0000` = byte `0x0000`; interrupt vector `goto mvc_irq` at word `0x0004` = byte `0x0008`) and ends at `16K` ELF bytes (`8K` 14-bit words, 2 little-endian bytes per word) or below. Bank 0 GPR (`data.origin` `0x0020`, `data.size` up to `0x0050`) holds `.data`, `.rodata`, and `.bss`; Common RAM (`0x70..0x7F`, 16 bytes) is reserved for `mvc`. Optional `bank1.origin`/`bank1.size` (`0x00A0..0x00EF`) places main-side static function frames (`.p16frame`) in Bank 1, and optional `bank2.origin`/`bank2.size` (`0x0110..0x016F`) places interrupt-side static frames and IRQ scratch save (`.p16irqframe`) in Bank 2. Startup copies `.data`/`.rodata` from `__mvc_data_load >> 1` via PIC16F87XA program memory read (`EEADR`/`EEADRH`/`EECON1.EEPGD`/`EEDATA`/`EEDATH`), clears `.bss`, `.p16frame`, and `.p16irqframe`, and calls `main`. No watchdog, clock, or configuration word is touched.
+Written 2026-12-06 (**untested**; images linked and reset/IRQ vectors, startup sequence, and `.data` bytes read against Microchip DS39582C, nothing run). Program memory begins at `0x0000` (reset vector `goto runtime_reset` at word `0x0000` = byte `0x0000`; interrupt vector `goto runtime_irq` at word `0x0004` = byte `0x0008`) and ends at `16K` ELF bytes (`8K` 14-bit words, 2 little-endian bytes per word) or below. Bank 0 GPR (`data.origin` `0x0020`, `data.size` up to `0x0050`) holds `.data`, `.rodata`, and `.bss`; Common RAM (`0x70..0x7F`, 16 bytes) is reserved for `mvc`. Optional `bank1.origin`/`bank1.size` (`0x00A0..0x00EF`) places main-side static function frames (`.p16frame`) in Bank 1, and optional `bank2.origin`/`bank2.size` (`0x0110..0x016F`) places interrupt-side static frames and IRQ scratch save (`.p16irqframe`) in Bank 2. Startup copies `.data`/`.rodata` from `__runtime_data_load >> 1` via PIC16F87XA program memory read (`EEADR`/`EEADRH`/`EECON1.EEPGD`/`EEDATA`/`EEDATH`), clears `.bss`, `.p16frame`, and `.p16irqframe`, and calls `main`. No watchdog, clock, or configuration word is touched.
 
 | Chip | Memory | Basis |
 | :--- | :--- | :--- |
@@ -286,7 +286,7 @@ Written 2026-12-06 (**untested**; images linked and reset/IRQ vectors, startup s
 
 #### 4.10 The PIC10 Baseline 12-Bit Core (`chip/pic10.vtra`)
 
-Written 2026-12-06 (**untested**; images linked and reset vector, startup sequence, `.mvc.data_init`, `CALL main`, and all 33 opcodes read against Microchip DS40001239F, nothing run). Program memory begins at `0x0000` (effective reset vector `goto mvc_reset` after the factory OSCCAL `MOVLW` at `0x0FF` on PIC10F200 or `0x1FF` on PIC10F202 rolls over to `0x000`) and reserves the top OSCCAL word (`code.size` = `510` = 255 words on `pic10f200`, `1022` = 511 words on `pic10f202`, 2 little-endian bytes per 12-bit word). Baseline PIC10 has no interrupt hardware (`vectors: 0`). GPR `0x1A..0x1F` (6 bytes) is reserved for `mvc` scratch; user `.bss` and static frames (`.p10frame`) occupy `0x10..0x19` (10 bytes on `pic10f200`) or `0x08..0x19` (18 bytes on `pic10f202`). Startup clears `.bss` and `.p10frame` via `FSR`/`INDF` (masking `FSR<7:5>` with `andlw 0x1f` per DS40001239F Section 4.10), falls through into `.mvc.data_init` (`movlw`/`movwf` initializers for non-zero globals), calls `main`, and halts. No watchdog, `OSCCAL`, `OPTION`, or configuration word is touched.
+Written 2026-12-06 (**untested**; images linked and reset vector, startup sequence, `.runtime.data_init`, `CALL main`, and all 33 opcodes read against Microchip DS40001239F, nothing run). Program memory begins at `0x0000` (effective reset vector `goto runtime_reset` after the factory OSCCAL `MOVLW` at `0x0FF` on PIC10F200 or `0x1FF` on PIC10F202 rolls over to `0x000`) and reserves the top OSCCAL word (`code.size` = `510` = 255 words on `pic10f200`, `1022` = 511 words on `pic10f202`, 2 little-endian bytes per 12-bit word). Baseline PIC10 has no interrupt hardware (`vectors: 0`). GPR `0x1A..0x1F` (6 bytes) is reserved for `mvc` scratch; user `.bss` and static frames (`.p10frame`) occupy `0x10..0x19` (10 bytes on `pic10f200`) or `0x08..0x19` (18 bytes on `pic10f202`). Startup clears `.bss` and `.p10frame` via `FSR`/`INDF` (masking `FSR<7:5>` with `andlw 0x1f` per DS40001239F Section 4.10), falls through into `.runtime.data_init` (`movlw`/`movwf` initializers for non-zero globals), calls `main`, and halts. No watchdog, `OSCCAL`, `OPTION`, or configuration word is touched.
 
 | Chip | Memory | Basis |
 | :--- | :--- | :--- |
@@ -296,7 +296,7 @@ Written 2026-12-06 (**untested**; images linked and reset vector, startup sequen
 
 #### 4.11 The Renesas RX / RXv1–RXv2 (`chip/rx.vtra`)
 
-Written 2026-12-06 (**untested**; images linked and Fixed/Relocatable Vector Tables, startup sequence, `bsr.a main`, `rte`, and `.data` bytes read against Renesas R01US0032EJ0120 Rev. 1.20 and R01UH0033EJ0130 Rev. 1.30, nothing run). Program ROM ends at `code.origin + code.size` (`0xFFFFFFFF` on RX62N: 512 KiB ROM at `0xFFF80000..0xFFFFFFFF`). The Fixed Vector Table (`.fixed_vectors`, 48 bytes) sits in the top 48 bytes (`0xFFFFFFD0..0xFFFFFFFF`: privileged instruction exception `mvc_privileged` at `0xFFFFFFD0`, access exception `mvc_access` at `0xFFFFFFD4`, undefined instruction `mvc_undefined` at `0xFFFFFFDC`, floating-point `mvc_fpu` at `0xFFFFFFE4`, NMI `mvc_nmi` at `0xFFFFFFF8`, and Reset `mvc_reset` at `0xFFFFFFFC`). The Relocatable Vector Table (`.vectors`, 256 x 4 = 1024 bytes, `mvc_irq_0`..`mvc_irq_255`) sits at `code.origin` and is loaded into `INTB` (`mvtc #__mvc_vectors,intb`) at startup. On-chip RAM starts at `data.origin` (`0x00000004` on RX62N, keeping address 0 null); downward-growing `r0` (`sp`/ISP) is initialized to `__mvc_stack_top`, `.data` is copied from `__mvc_data_load` to `__mvc_data_start..__mvc_data_end` (when `data.load = copy`), `.bss` is cleared, `main` is called via `bsr.a main`, and interrupts are masked (`clrpsw i`) on return. No clock, flash, watchdog, or peripheral I/O register is touched.
+Written 2026-12-06 (**untested**; images linked and Fixed/Relocatable Vector Tables, startup sequence, `bsr.a main`, `rte`, and `.data` bytes read against Renesas R01US0032EJ0120 Rev. 1.20 and R01UH0033EJ0130 Rev. 1.30, nothing run). Program ROM ends at `code.origin + code.size` (`0xFFFFFFFF` on RX62N: 512 KiB ROM at `0xFFF80000..0xFFFFFFFF`). The Fixed Vector Table (`.fixed_vectors`, 48 bytes) sits in the top 48 bytes (`0xFFFFFFD0..0xFFFFFFFF`: privileged instruction exception `runtime_privileged` at `0xFFFFFFD0`, access exception `runtime_access` at `0xFFFFFFD4`, undefined instruction `runtime_undefined` at `0xFFFFFFDC`, floating-point `runtime_fpu` at `0xFFFFFFE4`, NMI `runtime_nmi` at `0xFFFFFFF8`, and Reset `runtime_reset` at `0xFFFFFFFC`). The Relocatable Vector Table (`.vectors`, 256 x 4 = 1024 bytes, `runtime_irq_0`..`mvc_irq_255`) sits at `code.origin` and is loaded into `INTB` (`mvtc #__runtime_vectors,intb`) at startup. On-chip RAM starts at `data.origin` (`0x00000004` on RX62N, keeping address 0 null); downward-growing `r0` (`sp`/ISP) is initialized to `__runtime_stack_top`, `.data` is copied from `__runtime_data_load` to `__runtime_data_start..__runtime_data_end` (when `data.load = copy`), `.bss` is cleared, `main` is called via `bsr.a main`, and interrupts are masked (`clrpsw i`) on return. No clock, flash, watchdog, or peripheral I/O register is touched.
 
 | Chip | Memory | Basis |
 | :--- | :--- | :--- |
@@ -305,7 +305,7 @@ Written 2026-12-06 (**untested**; images linked and Fixed/Relocatable Vector Tab
 
 #### 4.12 The Infineon TriCore / TC1.6.x AURIX (`chip/tricore.vtra`)
 
-Written 2026-12-06 (**untested**; images linked and reset entry, CSA free-list init, `.traps`/`.vectors` tables, `call main`, `svlcx`/`rslcx`/`rfe`, `disable d13`/`restore d13`, and `.data` bytes read against Infineon TriCore TC1.6.2 Core Architecture Manual Vol. 2 V1.2.2, nothing run). Program flash begins at `code.origin` (`0x80000000` on AURIX TC275 cached PFLASH0; uncached mirror `0xA0000000`) with `mvc_reset` at `code.origin`, followed by `.text`, the 256-byte-aligned Trap Vector Table `.traps` (`BTV = 0xFE24`, 8 trap classes x 32 bytes: `mvc_trap_mmu`, `mvc_trap_protection`, `mvc_trap_instruction`, `mvc_trap_context`, `mvc_trap_bus`, `mvc_trap_assertion`, `mvc_trap_syscall`, `mvc_nmi`), and the 8192-byte-aligned Interrupt Vector Table `.vectors` (`BIV = 0xFE20`, `vectors` x 32 bytes: `mvc_irq_0`..`mvc_irq_{N-1}`). Data RAM (`DSPR`, `0x70000000` on TC275, keeping address 0 null) begins with the 64-byte-aligned Context Save Area pool `.csa` (64 CSAs x 64 bytes = 4096 bytes). Startup masks interrupts, sets `PSW` (`0x0980`), `a10`/`ISP` (`__mvc_stack_top`), `PCXI = 0`, `BTV`, and `BIV`, chains the 64 CSAs into `FCX` (`0xFE38`) and `LCX` (`0xFE3C`, 2 CSAs before end) with `dsync; isync`, copies `.data` (when `data.load = copy`), clears `.bss`, calls `main`, and masks interrupts on return. No clock, PLL, flash wait-state, safety watchdog, or peripheral register is touched.
+Written 2026-12-06 (**untested**; images linked and reset entry, CSA free-list init, `.traps`/`.vectors` tables, `call main`, `svlcx`/`rslcx`/`rfe`, `disable d13`/`restore d13`, and `.data` bytes read against Infineon TriCore TC1.6.2 Core Architecture Manual Vol. 2 V1.2.2, nothing run). Program flash begins at `code.origin` (`0x80000000` on AURIX TC275 cached PFLASH0; uncached mirror `0xA0000000`) with `runtime_reset` at `code.origin`, followed by `.text`, the 256-byte-aligned Trap Vector Table `.traps` (`BTV = 0xFE24`, 8 trap classes x 32 bytes: `runtime_trap_mmu`, `runtime_trap_protection`, `runtime_trap_instruction`, `runtime_trap_context`, `runtime_trap_bus`, `runtime_trap_assertion`, `runtime_trap_syscall`, `runtime_nmi`), and the 8192-byte-aligned Interrupt Vector Table `.vectors` (`BIV = 0xFE20`, `vectors` x 32 bytes: `runtime_irq_0`..`runtime_irq_{N-1}`). Data RAM (`DSPR`, `0x70000000` on TC275, keeping address 0 null) begins with the 64-byte-aligned Context Save Area pool `.csa` (64 CSAs x 64 bytes = 4096 bytes). Startup masks interrupts, sets `PSW` (`0x0980`), `a10`/`ISP` (`__runtime_stack_top`), `PCXI = 0`, `BTV`, and `BIV`, chains the 64 CSAs into `FCX` (`0xFE38`) and `LCX` (`0xFE3C`, 2 CSAs before end) with `dsync; isync`, copies `.data` (when `data.load = copy`), clears `.bss`, calls `main`, and masks interrupts on return. No clock, PLL, flash wait-state, safety watchdog, or peripheral register is touched.
 
 | Chip | Memory | Basis |
 | :--- | :--- | :--- |
@@ -314,7 +314,7 @@ Written 2026-12-06 (**untested**; images linked and reset entry, CSA free-list i
 
 #### 4.13 The Synopsys ARC / ARCv2 HS & EM (`chip/arc.vtra`)
 
-Written 2026-12-06 (**untested**; images linked and vector table, `INT_VECTOR_BASE` (`sr r0, [0x25]`), middle-endian `limm` words, `bl main`, `rtie`, `clri r12`/`seti r12`, and `.data` bytes read against Synopsys ARCv2 ISA PRM Ver. 6359-004, ARCv2 ABI Ver. 4092-006, and HSDK User Guide Ver. 5793-002, nothing run). The 1024-byte-aligned Interrupt/Exception Vector Table `.vectors` sits at `code.origin` (`0x80000000` on `arc_hsdk`, in the upper 2 GiB non-translated DDR[0] region as required when an MMU is configured) and holds 32-bit little-endian handler addresses (not branch instructions, ARCv2 PRM Table 5-3): vector 0 = `mvc_reset`, vectors 1..14 = `mvc_mem_error`, `mvc_inst_error`, `mvc_machine_check`, `mvc_itlb_miss`, `mvc_dtlb_miss`, `mvc_prot_v`, `mvc_privilege_v`, `mvc_swi`, `mvc_trap`, `mvc_extension`, `mvc_div_zero`, `mvc_dc_error`, `mvc_misaligned`, `mvc_vec_unit`, vector 15 unused, vectors 16..`N-1` = `mvc_irq_16`..`mvc_irq_{N-1}`. Startup masks interrupts (`clri`), initializes the downward stack pointer `sp` (`r28`) to `__mvc_stack_top`, writes `__mvc_vectors` to `INT_VECTOR_BASE` (aux `0x25`), copies `.data` (when `data.load = copy`), clears `.bss`, calls `main` (`bl main`), and masks interrupts on return. No clock, cache, MMU, or peripheral register is touched.
+Written 2026-12-06 (**untested**; images linked and vector table, `INT_VECTOR_BASE` (`sr r0, [0x25]`), middle-endian `limm` words, `bl main`, `rtie`, `clri r12`/`seti r12`, and `.data` bytes read against Synopsys ARCv2 ISA PRM Ver. 6359-004, ARCv2 ABI Ver. 4092-006, and HSDK User Guide Ver. 5793-002, nothing run). The 1024-byte-aligned Interrupt/Exception Vector Table `.vectors` sits at `code.origin` (`0x80000000` on `arc_hsdk`, in the upper 2 GiB non-translated DDR[0] region as required when an MMU is configured) and holds 32-bit little-endian handler addresses (not branch instructions, ARCv2 PRM Table 5-3): vector 0 = `runtime_reset`, vectors 1..14 = `runtime_mem_error`, `runtime_inst_error`, `runtime_machine_check`, `runtime_itlb_miss`, `runtime_dtlb_miss`, `runtime_prot_v`, `runtime_privilege_v`, `runtime_swi`, `runtime_trap`, `runtime_extension`, `runtime_div_zero`, `runtime_dc_error`, `runtime_misaligned`, `runtime_vec_unit`, vector 15 unused, vectors 16..`N-1` = `runtime_irq_16`..`runtime_irq_{N-1}`. Startup masks interrupts (`clri`), initializes the downward stack pointer `sp` (`r28`) to `__runtime_stack_top`, writes `__runtime_vectors` to `INT_VECTOR_BASE` (aux `0x25`), copies `.data` (when `data.load = copy`), clears `.bss`, calls `main` (`bl main`), and masks interrupts on return. No clock, cache, MMU, or peripheral register is touched.
 
 | Chip | Memory | Basis |
 | :--- | :--- | :--- |
@@ -325,7 +325,7 @@ Written 2026-12-06 (**untested**; images linked and vector table, `INT_VECTOR_BA
 | :--- | :--- |
 | `iram.size` | 128 or 256 |
 | `sp.margin` | bytes of internal memory left above the highest stack pointer a function may be entered with |
-| `vectors` | interrupt vectors, 8 bytes apart from address 3; handlers are `@interrupt` functions `mvc_irq_0` and on |
+| `vectors` | interrupt vectors, 8 bytes apart from address 3; handlers are `@interrupt` functions `runtime_irq_0` and on |
 
 The script places the vectors at 0, then code; constants and initialised data are loaded behind the code and copied into external memory by
 the start up code, which also clears `.bss`, sets both stack pointers, leaves interrupts off and calls `main`. An interrupt without a handler
@@ -339,11 +339,11 @@ On by default in the development build; `--build=production` leaves them out.
 | Check | Behaviour |
 | :--- | :--- |
 | null pointer | in the firmware profile, a plain load, store, copy or atomic access whose address does not name a variable or a string traps (kind 9) when the address is below `--null-below` (default 32). Volatile accesses and `$asm` are never tested: use them where address 0 is meant. The kernel profile has no such test |
-| record of exercised functions | define `mvc_exercised_report(bool ran, *char8 name)`, build with `--exercised`, call `mvc_exercised_dump()` |
-| time budget | define `mvc_budget_exceeded(uint32 what)`, call `mvc_budget_tick(per_second)` from a periodic timer interrupt; `--budget-seconds` (60); `mvc_budget_restart()` starts it again |
-| memory budget | the same hook; the program's allocator calls `mvc_budget_take(bytes)` and `mvc_budget_give(bytes)`; `--budget-memory` (default: `data.size` of the chip, without a chip the largest value of a word) |
+| record of exercised functions | define `runtime_exercised_report(bool ran, *char8 name)`, build with `--exercised`, call `runtime_exercised_dump()` |
+| time budget | define `runtime_budget_exceeded(uint32 what)`, call `runtime_budget_tick(per_second)` from a periodic timer interrupt; `--budget-seconds` (60); `runtime_budget_restart()` starts it again |
+| memory budget | the same hook; the program's allocator calls `runtime_budget_take(bytes)` and `runtime_budget_give(bytes)`; `--budget-memory` (default: `data.size` of the chip, without a chip the largest value of a word) |
 
-Not for `wasm32` (refused). No leak report is made by itself for firmware; `mvc_budget_outstanding()` answers the bytes taken and not given back
+Not for `wasm32` (refused). No leak report is made by itself for firmware; `runtime_budget_outstanding()` answers the bytes taken and not given back
 (0 in production), for the program to test where it should hold nothing.
 
 ## 6. Written and untested
@@ -440,7 +440,7 @@ Added 2026-12-05. Declarations written from the published headers; nothing has b
 | `library/rtos/rtthread.vtra` | RT-Thread: threads, delays, mutexes, semaphores, message queues in the program's storage (`rt_*_init`) | the sizes of the kernel's records are not checked by anything: the program must supply records at least that large; no heap forms |
 
 Calls of the system's own functions need `$unsafe`. Each library has a thread or task that drives one asynchronous task, sleeping a tick at each
-suspension (`mvc_cmsis_task_start`, `mvc_freertos_task_start`, `mvc_threadx_task_start`, `mvc_rtthread_task_start`), an await inside a thread,
+suspension (`runtime_cmsis_task_start`, `runtime_freertos_task_start`, `runtime_threadx_task_start`, `runtime_rtthread_task_start`), an await inside a thread,
 and an asynchronous wait that does not block. Tracked locks, channels, futures and promises of `mvc` stay inside one thread. ThreadX and
 RT-Thread sources: `tx_api.h`, `ports/cortex_m4/gnu/inc/tx_port.h` of `eclipse-threadx/threadx` (MIT); `include/rtthread.h`, `rttypes.h`,
 `rtdef.h` of `RT-Thread/rt-thread` (Apache-2.0), both read 2026-12-05.
@@ -452,13 +452,13 @@ calls of FreeRTOS (the switch request at the end of a handler is a macro of the 
 flags. Not written: interfaces of systems not named here.
 
 **Stack limit of each thread** (written 2026-12-05; objects assembled for the targets with a stack test, nothing linked or run).
-`--thread-stack-limit` makes the stack test of every function compare with the word `mvc_stack_limit` instead of the linker symbol
-`__mvc_stack_limit`; the word starts as that symbol, and a report of a passed limit puts the symbol back before it moves to the first stack.
+`--thread-stack-limit` makes the stack test of every function compare with the word `runtime_stack_limit` instead of the linker symbol
+`__runtime_stack_limit`; the word starts as that symbol, and a report of a passed limit puts the symbol back before it moves to the first stack.
 Targets: the 32 bit targets, AVR, MSP430, LoongArch64 and, written 2026-12-05 (objects built, nothing linked or run), `x86_64`, `arm64` and
 `riscv64`. Those three have no stack test in firmware and kernel code otherwise: with the option a development build tests at the entry of
 every function that is not `@naked` that its frame, 16 bytes for each argument of its widest call and 64 bytes more stay above the word, and
 executes an undefined instruction when they do not. There is no report and no change of stack: the program's exception setup decides what
-happens, and its handler needs room under the limit or a stack of its own above it. The word starts as `__mvc_stack_limit` where the program
+happens, and its handler needs room under the limit or a stack of its own above it. The word starts as `__runtime_stack_limit` where the program
 or its script defines the symbol, else as 0, which every stack passes. Refused by name (`thread_stack_limit`) in the user profile, on
 `wasm32`, which always reads a word of that name, and for a program that imports the library without the option. On the reduced AVR core
 (written 2026-12-05, objects built, nothing linked or run) the word is two bytes of its small data memory, read through Z before the frame is
@@ -479,9 +479,9 @@ own, Section 14), code of other compilers, and overflow of an interrupt stack th
 | Item | Behaviour |
 | :--- | :--- |
 | `@section(".progmem.data")` on a global array | stays in the program memory; the chip script places it behind the load image of `.data` and refuses one that ends past 64 KiB |
-| `library/core/flash` | `mvc_flash_u8`, `mvc_flash_u16`, `mvc_flash_copy` (`LPM`). A plain read or write of such a variable would reach the data memory instead |
+| `library/core/flash` | `runtime_flash_u8`, `runtime_flash_u16`, `runtime_flash_copy` (`LPM`). A plain read or write of such a variable would reach the data memory instead |
 | plain accesses (every build) | refused where the address is formed from the variable's name in the same function (`progmem_access`); warned through a local variable that received the address (`progmem_pointer`) and where the address leaves the test's sight: an argument of another function, a result, other memory, static data (`progmem_address`). Past a warning nothing is checked |
-| `library/core/flashfar` | `mvc_flash_far_u8(address)` with `ELPM` and `RAMPZ`; chips above 64 KiB only (others fail in the assembler). `mvc` cannot form the address of an object up there |
+| `library/core/flashfar` | `runtime_flash_far_u8(address)` with `ELPM` and `RAMPZ`; chips above 64 KiB only (others fail in the assembler). `mvc` cannot form the address of an object up there |
 
 AVR-Dx (written 2026-12-05 from the maker's AVR-Dx device pack, objects assembled, nothing linked): `avr128da48`, `avr128db48`, `avr64dd32`,
 `avr32db32`. Constants are copied to RAM; the 32 KiB flash window of the data space (`NVMCTRL.CTRLB` `FLMAP`) is left as the chip resets it.
@@ -491,7 +491,7 @@ Further AVR cores and large memories (written 2026-12-05, probes assembled with 
 | Item | Behaviour |
 | :--- | :--- |
 | original instruction set | `--target=avr2`, or `avr.core: original` in a description: two `MOV` in place of `MOVW`, `LPM` into `r0` alone, `RCALL` and `RJMP` unless the description says `avr.calls: long`. `avr.sp: 8` for a stack pointer of one byte (data memory below 256). Chip `attiny26`. `--target=avr1` is refused: no data memory for a stack |
-| constants above 64 KiB | `@section(".progmem.far.data")`; the address is `mvc_flash_address(name)` (`uint32`); `library/core/flashfar` reads bytes, words and runs. A plain address of such a variable, in code or static data, is refused (`progmem_far`). The script places the section behind the code |
+| constants above 64 KiB | `@section(".progmem.far.data")`; the address is `runtime_flash_address(name)` (`uint32`); `library/core/flashfar` reads bytes, words and runs. A plain address of such a variable, in code or static data, is refused (`progmem_far`). The script places the section behind the code |
 | function addresses beyond 128 KiB | on a chip with more than 128 KiB of program memory the functions whose address `mvc` sees taken (code and static data) go first in the code, and the script refuses an image where they end past 128 KiB. Not seen: addresses written in `$asm`, functions of other objects, functions with their own `@section` |
 | XMEGA | `avr.core: xmega`, chips `atxmega32a4u`, `atxmega128a1u`; `RAMPD`, `RAMPX`, `RAMPY`, `RAMPZ` and `EIND` stay zero for compiled code; `library/core/farmemory` (predicate `target_feature = "avr-xmega"`) reaches data memory by a 24 bit address with interrupts masked. The external bus, clocks and the interrupt controller are the program's |
 
@@ -506,8 +506,8 @@ The reduced core (AVRrc; written 2026-12-05, objects and start up text assembled
 | values | 8, 16 and 32 bits; a temporary takes the size of its values. 64 bits are refused, and with them what needs them: the time types, a pointer offset of 32 bits with the bounds checks on, `core/memory` and other library files written with `int64` |
 | refused as not fitting | arguments beyond `r25` to `r20` (their stack places are not stated); a frame that, with the saved registers and the return address, exceeds the data memory of the chip, or 250 bytes |
 | products, quotients | two routines of the object, written when used; a checked product of 32 bits is confirmed by a division |
-| development build | every check and the stack limit at every function entry. The report is `mvc_trap_report(uint8 kind, *char8 file, uint16 line)`: the form of the other targets does not fit the argument registers. With `--thread-stack-limit` the test reads the word of `library/rtos/stack_word` |
-| constants, program memory | the program memory is read in the data space from 0x4000: constants stay there (`rodata: mapped`), the start up code copies `.data` with `LD`, and `library/core/flash` reads `.progmem.data` through the same window. `mvc_flash_address` is refused |
+| development build | every check and the stack limit at every function entry. The report is `runtime_trap_report(uint8 kind, *char8 file, uint16 line)`: the form of the other targets does not fit the argument registers. With `--thread-stack-limit` the test reads the word of `library/rtos/stack_word` |
+| constants, program memory | the program memory is read in the data space from 0x4000: constants stay there (`rodata: mapped`), the start up code copies `.data` with `LD`, and `library/core/flash` reads `.progmem.data` through the same window. `runtime_flash_address` is refused |
 | room | the code is large (every access to a slot forms its address in `Z`): the 512 byte and 1 KiB parts hold little, a development build less still. The stack margin and least stack of the descriptions are choices of `mvc` |
 
 ## 12. Families without a back end: what stands in the way (2026-12-05)
@@ -558,7 +558,7 @@ No library sets up a phase locked loop, flash wait states or a system clock tree
 | `devices/imxrt1062` | `imxrt1062`, `imxrt1062-flash` | the two older watchdogs: start, feed, early interrupt; RTWDOG: start (also with interrupt), off, feed | pin multiplexer, input selection, pad settings, fast port selection; direction, set, read | clock gates, 24 MHz crystal | single core |
 | `devices/esp_watchdog` | `esp32`, `esp32s2`, `esp32s3`, `esp32c6`, `esp8266` | switches off the watchdogs that guard a start; ESP8266: off, feed | `devices/esp_pins` | `devices/esp_clock` | `devices/esp_second` for `esp32` and `esp32s3` |
 | `devices/esp_clock` | `esp32`, `esp32s2`, `esp32s3`, `esp32c3`, `esp32c6`, `esp8266` (functions named after the part) | none | none | processor clock from the crystal divided down, and back to the saved setting; ESP8266: processor clock doubled or not | none |
-| `devices/esp_second` | `esp32`, `esp32s3` | none | none | the second processor's clock gate | `esp32_second_start`, `esp32s3_second_start` through the ROM function the maker's start up code uses; for programs built with `--chip`; programs that run from flash (Section 4.2) take `esp32_second_start_from_flash`, which first gives the second processor of an ESP32 the first one's flash map and buses and turns its cache on through the ROM functions, or `esp32s3_second_start_from_flash`, which opens the second processor's buses to the shared caches from internal memory, with the caches off, if the boot loader left them shut (assembled only); the second stack must lie above `__mvc_stack_limit` in a development build |
+| `devices/esp_second` | `esp32`, `esp32s3` | none | none | the second processor's clock gate | `esp32_second_start`, `esp32s3_second_start` through the ROM function the maker's start up code uses; for programs built with `--chip`; programs that run from flash (Section 4.2) take `esp32_second_start_from_flash`, which first gives the second processor of an ESP32 the first one's flash map and buses and turns its cache on through the ROM functions, or `esp32s3_second_start_from_flash`, which opens the second processor's buses to the shared caches from internal memory, with the caches off, if the boot loader left them shut (assembled only); the second stack must lie above `__runtime_stack_limit` in a development build |
 
 Not written, and why:
 
@@ -625,10 +625,10 @@ program may set itself and which this option does not touch), ARMv4T, ARMv5TE, A
 document read here states it for the PIC32MX), `wasm32`, and `xtensa` without a chip that states the option. This leaves out the RP2040 and the
 Cortex-M33 cores of the RP2350 (its RISC-V cores are covered).
 
-**Who sets the register.** The start up code mvc writes for a chip points the first core at the weak record `mvc_stack_limit` (the limit of the
-linker script twice, then `__mvc_stack_top`) before it calls `main`. Everything else is the program's: without a chip the first core too; with
-any, every further core. `library/rtos/core_stack` holds the record type `MvcCoreStack`, `mvc_core_stack_init`, `mvc_core_stack_limit` and the
-`@naked` setter `mvc_core_stack_register`. A further core starts in a `@naked` function of the program: stack pointer, record address into the
+**Who sets the register.** The start up code mvc writes for a chip points the first core at the weak record `runtime_stack_limit` (the limit of the
+linker script twice, then `__runtime_stack_top`) before it calls `main`. Everything else is the program's: without a chip the first core too; with
+any, every further core. `library/rtos/core_stack` holds the record type `MvcCoreStack`, `runtime_core_stack_init`, `runtime_core_stack_limit` and the
+`@naked` setter `runtime_core_stack_register`. A further core starts in a `@naked` function of the program: stack pointer, record address into the
 argument register, call of the setter, then its first function. Code that mvc compiles and tests before the register is set reads through
 whatever the register holds. **Nothing detects an unset or overwritten register.**
 
@@ -638,7 +638,7 @@ whatever the register holds. **Nothing detects an unset or overwritten register.
 | `arm64` above EL1 | `TPIDR_EL1` may be written by a system running below; firmware at EL2 or EL3 beside one must restore it |
 | the one word libraries | `rtos/stack_word`, `rtos/stack_limit` and `rtos/rtthread_stacks` are refused with `=core`; a table of threads for several cores is not written |
 | `core/pico_second` | its entry function is tested at its first instruction: on the RISC-V cores of the RP2350 it must be a `@naked` function that sets `tp` first |
-| further processor of the GR712RC | `mvc_further_processor` (`@naked`) sets `%g7` |
+| further processor of the GR712RC | `runtime_further_processor` (`@naked`) sets `%g7` |
 | faults before `main` | a fault of the first core before the start up code has set the register is not reported reliably |
 
 Test sources `run/thread_stack_limit`, `run/parts/core_stack` and cases `thread_stack_core_*` (not run). Sources added for this section, read
@@ -677,7 +677,7 @@ that assembler unchecked: compare its disassembly with the manual.**
 | atomics | loads and stores up to 32 bits (aligned; a development build traps an odd address); on the 68000 a 32 bit access is two bus cycles another bus master may divide. Read and write in one step is refused (`CAS` is not in the shared set). No masking form is provided |
 | alignment | volatile word and long accesses must be even (68000: address error); others move byte by byte |
 | interrupts | `@interrupt` saves `d0`, `d1`, `a0`, `a1` and ends in `RTE`; its pointer parameter points at those four words, the exception frame (which differs between the processors) behind them |
-| development reports | mask with `MOVE #0x2700,SR` (supervisor state); `mvc_fault_entry` passes no address |
+| development reports | mask with `MOVE #0x2700,SR` (supervisor state); `runtime_fault_entry` passes no address |
 | ColdFire | no `clang` ColdFire target exists on the host: the subset rests on the manual; the object's ELF flags name a 68000, which a ColdFire linker may object to; no ColdFire `MAC`, `EMAC`, hardware divide or later `ISA` is used |
 | code | position dependent; every temporary in memory (about as large and slow as the other narrow back ends, or worse) |
 | not written | chip descriptions, start up code, vectors, a linker; `--thread-stack-limit=core` (no per core register) |

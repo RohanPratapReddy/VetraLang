@@ -59,11 +59,11 @@ $fn: avr_prologue(ptr cx, ptr rf) -> void {
         avr_to(cx, "brcs", below);
         # the word of a thread: a switch between the two reads restores this thread's value before it goes on
         $if (thread_limit_on(cx)) {
-            out_line(cx, "    lds r26, mvc_stack_limit");
-            out_line(cx, "    lds r27, mvc_stack_limit+1");
+            out_line(cx, "    lds r26, runtime_stack_limit");
+            out_line(cx, "    lds r27, runtime_stack_limit+1");
         } $else {
-            out_line(cx, "    ldi r26, lo8(__mvc_stack_limit)");
-            out_line(cx, "    ldi r27, hi8(__mvc_stack_limit)");
+            out_line(cx, "    ldi r26, lo8(__runtime_stack_limit)");
+            out_line(cx, "    ldi r27, hi8(__runtime_stack_limit)");
         }
         out_line(cx, "    cp r28, r26");
         out_line(cx, "    cpc r29, r27");
@@ -97,13 +97,13 @@ $fn: avr_stubs(ptr cx) -> void {
         $if (rd(s, BS_KIND) == BARE_STACK) {
             # the frame did not fit: report from the top of the stack
             $if (thread_limit_on(cx)) {
-                out_line(cx, "    ldi r28, lo8(__mvc_stack_limit)");
-                out_line(cx, "    ldi r29, hi8(__mvc_stack_limit)");
-                out_line(cx, "    sts mvc_stack_limit, r28");
-                out_line(cx, "    sts mvc_stack_limit+1, r29");
+                out_line(cx, "    ldi r28, lo8(__runtime_stack_limit)");
+                out_line(cx, "    ldi r29, hi8(__runtime_stack_limit)");
+                out_line(cx, "    sts runtime_stack_limit, r28");
+                out_line(cx, "    sts runtime_stack_limit+1, r29");
             }
-            out_line(cx, "    ldi r28, lo8(__mvc_stack_top-1)");
-            out_line(cx, "    ldi r29, hi8(__mvc_stack_top-1)");
+            out_line(cx, "    ldi r28, lo8(__runtime_stack_top-1)");
+            out_line(cx, "    ldi r29, hi8(__runtime_stack_top-1)");
             $if (!avr_lacks(cx, AVR_SHORT_STACK)) { out_line(cx, "    out __SP_H__, r29"); }
             out_line(cx, "    out __SP_L__, r28");
         }
@@ -114,7 +114,7 @@ $fn: avr_stubs(ptr cx) -> void {
             out_with(cx, "    ldi r21, hi8(.Lbf", rd(s, BS_FILE), ")");
         }
         avr_constant(cx, 16, rd(s, BS_LINE), 4);
-        avr_call_to(cx, "mvc_bare_report");
+        avr_call_to(cx, "runtime_bare_report");
         i <- i + 1;
     }
     list_cut(pending, 0);
@@ -124,7 +124,7 @@ $fn: avr_function(ptr cx, ptr f, int64 index) -> void {
     $var: ptr attrs <- rdp(f, IF_ATTR);
     $var: int64 bits <- attribute_bits(attrs);
     $if ((bits & ATTR_SECTION) == 0 && avr_address_taken(cx, name)) {
-        out_text(cx, "    .section .mvc.addressed.");
+        out_text(cx, "    .section .runtime.addressed.");
         out_text(cx, name);
         $if ((bits & ATTR_USED) != 0) { out_line(cx, ",\"axR\",%progbits"); } $else { out_line(cx, ",\"ax\",%progbits"); }
     } $else {
@@ -172,7 +172,7 @@ $fn: avr_function(ptr cx, ptr f, int64 index) -> void {
 }
 # r25:r18 <- the low 64 bits of r25:r18 times r17:r10, by shifting and adding. r2 to r9, r26 and r10 to r17 are changed.
 $fn: avr_multiply_routine(ptr cx) -> void {
-    bare_routine(cx, "mvc_avr_multiply");
+    bare_routine(cx, "runtime_avr_multiply");
     $var: int64 k <- 0;
     $while (k < 8) { avr_pair(cx, "mov", 2 + k, 1); k <- k + 1; }
     avr_load_constant(cx, 26, 64);
@@ -190,27 +190,27 @@ $fn: avr_multiply_routine(ptr cx) -> void {
     k <- 0;
     $while (k < 8) { avr_word(cx, AVR_A + k, 2 + k); k <- k + 2; }
     out_line(cx, "    ret");
-    bare_routine_end(cx, "mvc_avr_multiply");
+    bare_routine_end(cx, "runtime_avr_multiply");
 }
-# the weak routines of a development build: the report to mvc_trap_report(kind, file, line), once, then a loop with interrupts masked
+# the weak routines of a development build: the report to runtime_trap_report(kind, file, line), once, then a loop with interrupts masked
 $fn: avr_runtime(ptr cx) -> void {
     $if (!bare_on(cx)) { $ret; }
-    bare_routine(cx, "mvc_bare_report");
-    out_line(cx, "    lds r26, mvc_bare_reporting");
+    bare_routine(cx, "runtime_bare_report");
+    out_line(cx, "    lds r26, runtime_bare_reporting");
     out_line(cx, "    cpi r26, 0");
     out_line(cx, "    brne 1f");
     out_line(cx, "    ldi r26, 1");
-    out_line(cx, "    sts mvc_bare_reporting, r26");
-    avr_call_to(cx, "mvc_trap_report");
+    out_line(cx, "    sts runtime_bare_reporting, r26");
+    avr_call_to(cx, "runtime_trap_report");
     out_line(cx, "1:");
     out_line(cx, "    cli");
     out_line(cx, "2:");
     out_line(cx, "    rjmp 2b");
-    bare_routine_end(cx, "mvc_bare_report");
-    $if (find_function(cx, "mvc_trap_report") as int64 == 0) {
-        bare_routine(cx, "mvc_trap_report");
+    bare_routine_end(cx, "runtime_bare_report");
+    $if (find_function(cx, "runtime_trap_report") as int64 == 0) {
+        bare_routine(cx, "runtime_trap_report");
         out_line(cx, "    ret");
-        bare_routine_end(cx, "mvc_trap_report");
+        bare_routine_end(cx, "runtime_trap_report");
     }
     bare_flag(cx);
 }

@@ -6,7 +6,7 @@ $lang: 6;
 
 $fn: w_global_type(ptr cx, ptr name) -> ptr {
     $var: ptr g <- global_find(cx, sym_of(cx, name));
-    $if (g as int64 == 0 || rd(g, G_KIND) != GK_FN) { die("mvc: a function without a type in the wasm back end"); }
+    $if (g as int64 == 0 || rd(g, G_KIND) != GK_FN) { die("pbc: a function without a type in the wasm back end"); }
     $ret rdp(g, G_TYPE);
 }
 # the width word of the result of a function type, or -1
@@ -56,7 +56,7 @@ $fn: w_declarations(ptr cx) -> void {
         i <- i + 1;
     }
 }
-# a development build stops before the stack of local variables passes the limit the program keeps in mvc_stack_limit (zero at the start)
+# a development build stops before the stack of local variables passes the limit the program keeps in runtime_stack_limit (zero at the start)
 $fn: w_stack_test(ptr cx, ptr wf) -> void {
     $if (!bare_on(cx)) { $ret; }
     $var: int64 frame <- rd(wf, WF_FRAME);
@@ -66,7 +66,7 @@ $fn: w_stack_test(ptr cx, ptr wf) -> void {
     w_number(cx, "local.get", w_frame_local(wf));
     w_number(cx, "i32.const", frame);
     w_op(cx, "i32.sub");
-    w_op(cx, "i32.const mvc_stack_limit");
+    w_op(cx, "i32.const runtime_stack_limit");
     w_op(cx, "i32.load 0");
     w_op(cx, "i32.lt_u");
     w_op(cx, "i32.or");
@@ -177,38 +177,38 @@ $fn: w_weak_zero(ptr cx, ptr name, int64 size) -> void {
     out_named(cx, "", name, ":");
     out_with(cx, "    .zero ", size, "");
 }
-# the report of a development build goes to mvc_trap_report(kind, file, line) of the program, once; then the module traps
+# the report of a development build goes to runtime_trap_report(kind, file, line) of the program, once; then the module traps
 $fn: w_runtime(ptr cx) -> void {
     $if (!bare_on(cx)) { $ret; }
-    w_weak_routine(cx, "mvc_bare_report", "(i32, i32, i32) -> ()");
-    w_op(cx, "i32.const mvc_bare_reporting");
+    w_weak_routine(cx, "runtime_bare_report", "(i32, i32, i32) -> ()");
+    w_op(cx, "i32.const runtime_bare_reporting");
     w_op(cx, "i32.load8_u 0");
     w_op(cx, "if");
     w_op(cx, "unreachable");
     w_op(cx, "end_if");
-    w_op(cx, "i32.const mvc_bare_reporting");
+    w_op(cx, "i32.const runtime_bare_reporting");
     w_op(cx, "i32.const 1");
     w_op(cx, "i32.store8 0");
     w_op(cx, "local.get 0");
     w_op(cx, "local.get 1");
     w_op(cx, "local.get 2");
-    w_op(cx, "call mvc_trap_report");
+    w_op(cx, "call runtime_trap_report");
     w_op(cx, "unreachable");
     w_op(cx, "end_function");
-    $if (find_function(cx, "mvc_trap_report") as int64 == 0) {
-        w_weak_routine(cx, "mvc_trap_report", "(i32, i32, i32) -> ()");
+    $if (find_function(cx, "runtime_trap_report") as int64 == 0) {
+        w_weak_routine(cx, "runtime_trap_report", "(i32, i32, i32) -> ()");
         w_op(cx, "end_function");
     }
-    w_weak_zero(cx, "mvc_bare_reporting", 1);
-    w_weak_zero(cx, "mvc_stack_limit", 4);
+    w_weak_zero(cx, "runtime_bare_reporting", 1);
+    w_weak_zero(cx, "runtime_stack_limit", 4);
 }
 $fn: w_emit(ptr cx) -> void {
     $var: ptr fs <- rdp(cx, X_FUNCTIONS);
     bare_start(cx);
     out_line(cx, "    .globaltype __stack_pointer, i32");
     $if (bare_on(cx)) {
-        out_line(cx, "    .functype mvc_bare_report (i32, i32, i32) -> ()");
-        $if (find_function(cx, "mvc_trap_report") as int64 == 0) { out_line(cx, "    .functype mvc_trap_report (i32, i32, i32) -> ()"); }
+        out_line(cx, "    .functype runtime_bare_report (i32, i32, i32) -> ()");
+        $if (find_function(cx, "runtime_trap_report") as int64 == 0) { out_line(cx, "    .functype runtime_trap_report (i32, i32, i32) -> ()"); }
     }
     w_declarations(cx);
     $var: int64 i <- 0;

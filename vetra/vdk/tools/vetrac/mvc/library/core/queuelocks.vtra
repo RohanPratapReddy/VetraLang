@@ -9,8 +9,8 @@ $lang: 6;
 # holds or waits for, from the call of lock until unlock returns
 $struct: MvcQueueNode { usize next; uint32 waiting; }
 $struct: MvcQueueLock { usize tail; }
-$fn: mvc_queue_init(*MvcQueueLock l) -> void { atomic_store(&l.tail, 0, MemoryOrder::Release); }
-$fn: mvc_queue_lock(*MvcQueueLock l, *MvcQueueNode node) -> void {
+$fn: runtime_queue_init(*MvcQueueLock l) -> void { atomic_store(&l.tail, 0, MemoryOrder::Release); }
+$fn: runtime_queue_lock(*MvcQueueLock l, *MvcQueueNode node) -> void {
     $var: usize mine <- (node as ptr) as usize;
     atomic_store(&node.next, 0, MemoryOrder::Relaxed);
     atomic_store(&node.waiting, 1, MemoryOrder::Relaxed);
@@ -24,11 +24,11 @@ $fn: mvc_queue_lock(*MvcQueueLock l, *MvcQueueNode node) -> void {
     atomic_store(&ahead.next, mine, MemoryOrder::Release);
     $while (atomic_load(&node.waiting, MemoryOrder::Acquire) != 0) { }
 }
-$fn: mvc_queue_try(*MvcQueueLock l, *MvcQueueNode node) -> bool {
+$fn: runtime_queue_try(*MvcQueueLock l, *MvcQueueNode node) -> bool {
     atomic_store(&node.next, 0, MemoryOrder::Relaxed);
     $ret atomic_compare_exchange(&l.tail, 0, (node as ptr) as usize, MemoryOrder::SeqCst) == 0;
 }
-$fn: mvc_queue_unlock(*MvcQueueLock l, *MvcQueueNode node) -> void {
+$fn: runtime_queue_unlock(*MvcQueueLock l, *MvcQueueNode node) -> void {
     $var: usize mine <- (node as ptr) as usize;
     $var: usize next <- atomic_load(&node.next, MemoryOrder::Acquire);
     $if (next == 0) {
@@ -43,24 +43,24 @@ $fn: mvc_queue_unlock(*MvcQueueLock l, *MvcQueueNode node) -> void {
 # ---- sequence lock ------------------------------------------------------------------------------------------------------------------------
 # readers never block a writer: they read, then ask whether a write came between and read again. Writers must keep each other out by a lock of
 # their own. The data is read while it may be written: read and write it with volatile accesses or relaxed atomics, never follow a pointer
-# read this way before mvc_sequence_retry has answered false, and never write from a reader. A writer that never rests starves readers
+# read this way before runtime_sequence_retry has answered false, and never write from a reader. A writer that never rests starves readers
 $struct: MvcSequence { uint32 count; }
-$fn: mvc_sequence_init(*MvcSequence s) -> void { atomic_store(&s.count, 0, MemoryOrder::Release); }
-$fn: mvc_sequence_write_begin(*MvcSequence s) -> void {
+$fn: runtime_sequence_init(*MvcSequence s) -> void { atomic_store(&s.count, 0, MemoryOrder::Release); }
+$fn: runtime_sequence_write_begin(*MvcSequence s) -> void {
     atomic_store(&s.count, atomic_load(&s.count, MemoryOrder::Relaxed) +% 1, MemoryOrder::Relaxed);
     $fence(MemoryOrder::Release);
 }
-$fn: mvc_sequence_write_end(*MvcSequence s) -> void {
+$fn: runtime_sequence_write_end(*MvcSequence s) -> void {
     atomic_store(&s.count, atomic_load(&s.count, MemoryOrder::Relaxed) +% 1, MemoryOrder::Release);
 }
-# waits while a write is under way and answers the number to ask mvc_sequence_retry with
-$fn: mvc_sequence_read_begin(*MvcSequence s) -> uint32 {
+# waits while a write is under way and answers the number to ask runtime_sequence_retry with
+$fn: runtime_sequence_read_begin(*MvcSequence s) -> uint32 {
     $loop {
         $var: uint32 seen <- atomic_load(&s.count, MemoryOrder::Acquire);
         $if ((seen & 1) == 0) { $ret seen; }
     }
 }
-$fn: mvc_sequence_retry(*MvcSequence s, uint32 seen) -> bool {
+$fn: runtime_sequence_retry(*MvcSequence s, uint32 seen) -> bool {
     $fence(MemoryOrder::Acquire);
     $ret atomic_load(&s.count, MemoryOrder::Relaxed) != seen;
 }

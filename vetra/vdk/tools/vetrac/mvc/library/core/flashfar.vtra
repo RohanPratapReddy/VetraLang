@@ -2,10 +2,10 @@
 $lang: 6;
 # mvc core library, AVR with ELPM (program memory above 64 KiB, build with --chip): reading the program memory by its byte address of 24
 # bits. A constant left up there is declared "@section(".progmem.far.data") $const: Arr[uint8:N] name <- [...];", and its address is
-# mvc_flash_address(name), a uint32; a plain address of such a variable is refused (progmem_far). The script of a chip places the section
+# runtime_flash_address(name), a uint32; a plain address of such a variable is refused (progmem_far). The script of a chip places the section
 # behind the code. RAMPZ (I/O address 0x3b) is left zero; an interrupt handler that uses it must keep it.
 
-@cfg(target_arch = "avr") $fn: mvc_flash_far_u8(uint32 address) -> uint8 {
+@cfg(target_arch = "avr") $fn: runtime_flash_far_u8(uint32 address) -> uint8 {
     $var: uint16 low <- address as uint16;
     $var: uint16 high <- (address >&s 16) as uint16;
     $var: uint8 value <- 0;
@@ -21,14 +21,14 @@ $lang: 6;
     $ret value;
 }
 # little endian
-@cfg(target_arch = "avr") $fn: mvc_flash_far_u16(uint32 address) -> uint16 {
-    $ret (mvc_flash_far_u8(address) as uint16) | ((mvc_flash_far_u8(address + 1) as uint16) <&s 8);
+@cfg(target_arch = "avr") $fn: runtime_flash_far_u16(uint32 address) -> uint16 {
+    $ret (runtime_flash_far_u8(address) as uint16) | ((runtime_flash_far_u8(address + 1) as uint16) <&s 8);
 }
-@cfg(target_arch = "avr") $fn: mvc_flash_far_copy(*uint8 to, uint32 from, usize count) -> void {
+@cfg(target_arch = "avr") $fn: runtime_flash_far_copy(*uint8 to, uint32 from, usize count) -> void {
     $var: usize k <- 0;
     $var: uint32 at <- from;
     $while (k < count) {
-        to[k] <- mvc_flash_far_u8(at);
+        to[k] <- runtime_flash_far_u8(at);
         at <- at + 1;
         k <- k + 1;
     }

@@ -7,7 +7,7 @@ $import: user;
 $import: parts/tools;
 
 $var: uint64 clock_now;
-$fn: mvc_time_now() -> uint64 { $ret clock_now; }
+$fn: runtime_time_now() -> uint64 { $ret clock_now; }
 
 $var: $chan[uint32, cap: 4] numbers;
 
@@ -85,12 +85,12 @@ $async $fn: either() -> void {
 $async $fn: partner() -> uint32 { $ret $await meet; }
 $fn: own_value() -> void {
     $var: $handle[void] alone <- either();
-    check(!mvc_task_poll(alone), "handed a value to itself", "rendezvous");
-    check(!mvc_task_poll(alone), "handed a value to itself later", "rendezvous");
+    check(!runtime_task_poll(alone), "handed a value to itself", "rendezvous");
+    check(!runtime_task_poll(alone), "handed a value to itself later", "rendezvous");
     check(meet.try_send(9), "the waiting receiver is not seen", "rendezvous");
-    check(mvc_task_poll(alone) && either_did == 9, "the value was not received", "rendezvous");
+    check(runtime_task_poll(alone) && either_did == 9, "the value was not received", "rendezvous");
     $var: $handle[uint32] other <- partner();
-    check(!mvc_task_poll(other), "received from nobody", "rendezvous");
+    check(!runtime_task_poll(other), "received from nobody", "rendezvous");
     $var: $handle[void] sender <- either();
     $join sender, other;
     check(either_did == 1000 && $await other == 7, "the partner got nothing", "rendezvous");
@@ -106,15 +106,15 @@ $fn: main() -> int64 {
     $var: $chan[uint32, cap: 2] right;
     $var: $chan[bool, cap: 1] stop;
     $var: $handle[uint32] all <- gather(&left, &right, &stop);
-    check(!mvc_task_poll(all), "done with nothing sent", "gather");
+    check(!runtime_task_poll(all), "done with nothing sent", "gather");
     check(left.try_send(3), "left", "gather");
     check(right.try_send(2), "right", "gather");
-    check(!mvc_task_poll(all), "done without stop", "gather");
-    check(!mvc_task_poll(all), "done without stop", "gather");
+    check(!runtime_task_poll(all), "done without stop", "gather");
+    check(!runtime_task_poll(all), "done without stop", "gather");
     clock_now <- 4999999;
-    check(!mvc_task_poll(all), "timed out early", "gather");
+    check(!runtime_task_poll(all), "timed out early", "gather");
     clock_now <- 5000000;
-    check(mvc_task_poll(all), "not timed out", "gather");
-    check(mvc_task_result(all) == 10203, "wrong total", "gather");
+    check(runtime_task_poll(all), "not timed out", "gather");
+    check(runtime_task_result(all) == 10203, "wrong total", "gather");
     $ret test_failures;
 }

@@ -33,36 +33,36 @@ $fn: x5_read(ptr cx, int64 offset, int64 to, int64 n) -> void {
     x5_offset(cx, offset);
     x5_set(cx, 0, to);
     x5_set(cx, 2, n);
-    x5_call(cx, "mvc_51_read");
+    x5_call(cx, "runtime_51_read");
 }
 $fn: x5_write(ptr cx, int64 offset, int64 from, int64 n) -> void {
     x5_offset(cx, offset);
     x5_set(cx, 0, from);
     x5_set(cx, 2, n);
-    x5_call(cx, "mvc_51_write");
+    x5_call(cx, "runtime_51_write");
 }
-$fn: x5_get_a(ptr cx, ptr rf, int64 t) -> void { x5_offset(cx, x5_place(rf, t)); x5_call(cx, "mvc_51_get_a"); }
-$fn: x5_get_b(ptr cx, ptr rf, int64 t) -> void { x5_offset(cx, x5_place(rf, t)); x5_call(cx, "mvc_51_get_b"); }
-$fn: x5_put_a(ptr cx, ptr rf, int64 t) -> void { x5_offset(cx, x5_place(rf, t)); x5_call(cx, "mvc_51_put_a"); }
+$fn: x5_get_a(ptr cx, ptr rf, int64 t) -> void { x5_offset(cx, x5_place(rf, t)); x5_call(cx, "runtime_51_get_a"); }
+$fn: x5_get_b(ptr cx, ptr rf, int64 t) -> void { x5_offset(cx, x5_place(rf, t)); x5_call(cx, "runtime_51_get_b"); }
+$fn: x5_put_a(ptr cx, ptr rf, int64 t) -> void { x5_offset(cx, x5_place(rf, t)); x5_call(cx, "runtime_51_put_a"); }
 # the slot <- the accumulator, or R6:R7, as an unsigned value
-$fn: x5_put_byte(ptr cx, ptr rf, int64 d) -> void { x5_offset(cx, x5_place(rf, d)); x5_call(cx, "mvc_51_put_byte"); }
-$fn: x5_put_word(ptr cx, ptr rf, int64 d) -> void { x5_offset(cx, x5_place(rf, d)); x5_call(cx, "mvc_51_put_word"); }
+$fn: x5_put_byte(ptr cx, ptr rf, int64 d) -> void { x5_offset(cx, x5_place(rf, d)); x5_call(cx, "runtime_51_put_byte"); }
+$fn: x5_put_word(ptr cx, ptr rf, int64 d) -> void { x5_offset(cx, x5_place(rf, d)); x5_call(cx, "runtime_51_put_word"); }
 # DPTR <- the address the temporary holds
-$fn: x5_pointer(ptr cx, ptr rf, int64 t) -> void { x5_offset(cx, x5_place(rf, t)); x5_call(cx, "mvc_51_pointer"); }
+$fn: x5_pointer(ptr cx, ptr rf, int64 t) -> void { x5_offset(cx, x5_place(rf, t)); x5_call(cx, "runtime_51_pointer"); }
 # the accumulator <- zero exactly when the temporary is zero
-$fn: x5_test(ptr cx, ptr rf, int64 t) -> void { x5_offset(cx, x5_place(rf, t)); x5_call(cx, "mvc_51_test"); }
+$fn: x5_test(ptr cx, ptr rf, int64 t) -> void { x5_offset(cx, x5_place(rf, t)); x5_call(cx, "runtime_51_test"); }
 # cuts A to the width and extends it again as the signedness says, then stores it
 $fn: x5_store_result(ptr cx, ptr rf, int64 w, int64 d) -> void {
     $var: int64 n <- size_of_width(w);
     $if (n < 8) {
         x5_set(cx, 2, 8 - n);
-        $if (signed_width(w)) { x5_call(cx, "mvc_51_extend_signed"); } $else { x5_call(cx, "mvc_51_extend_unsigned"); }
+        $if (signed_width(w)) { x5_call(cx, "runtime_51_extend_signed"); } $else { x5_call(cx, "runtime_51_extend_unsigned"); }
     }
     x5_put_a(cx, rf, d);
 }
 # A <- a number: the eight bytes follow the call
 $fn: x5_literal(ptr cx, int64 v) -> void {
-    x5_call(cx, "mvc_51_literal");
+    x5_call(cx, "runtime_51_literal");
     out_text(cx, "    .byte ");
     $var: int64 k <- 7;
     $while (k >= 0) {
@@ -95,7 +95,7 @@ $fn: x5_check_fits(ptr cx, int64 w) -> void {
     $var: int64 n <- size_of_width(w);
     $if (n >= 8) { $ret; }
     x5_set(cx, 2, 8 - n);
-    $if (signed_width(w)) { x5_call(cx, "mvc_51_fits_signed"); } $else { x5_call(cx, "mvc_51_fits_unsigned"); }
+    $if (signed_width(w)) { x5_call(cx, "runtime_51_fits_signed"); } $else { x5_call(cx, "runtime_51_fits_unsigned"); }
     x5_check(cx, "jnc", TRAP_OVERFLOW);
 }
 
@@ -106,7 +106,7 @@ $fn: x5_shift(ptr cx, int64 op, int64 w) -> void {
     $var: bool arithmetic <- op == B_SHR && signed_width(w);
     $if ((w & (W_CHECK_SHIFT | W_SHIFT_FILL)) != 0) {
         x5_set(cx, 2, bits);
-        x5_call(cx, "mvc_51_count");
+        x5_call(cx, "runtime_51_count");
         $if ((w & W_CHECK_SHIFT) != 0) { x5_check(cx, "jnc", TRAP_SHIFT); }
         $else {
             $var: int64 fine <- local_label(cx);
@@ -115,7 +115,7 @@ $fn: x5_shift(ptr cx, int64 op, int64 w) -> void {
             $if (arithmetic) { x5_set(cx, 6, bits - 1); }
             $else {
                 x5_set(cx, 2, 8);
-                x5_call(cx, "mvc_51_extend_unsigned");
+                x5_call(cx, "runtime_51_extend_unsigned");
                 x5_set(cx, 6, 0);
             }
             x5_ok(cx, fine);
@@ -125,9 +125,9 @@ $fn: x5_shift(ptr cx, int64 op, int64 w) -> void {
         x5_with(cx, "    anl a,#", bits - 1);
         out_line(cx, "    mov r6,a");
     }
-    $if (op == B_SHL) { x5_call(cx, "mvc_51_shift_left"); }
-    $else $if (arithmetic) { x5_call(cx, "mvc_51_shift_arithmetic"); }
-    $else { x5_call(cx, "mvc_51_shift_right"); }
+    $if (op == B_SHL) { x5_call(cx, "runtime_51_shift_left"); }
+    $else $if (arithmetic) { x5_call(cx, "runtime_51_shift_arithmetic"); }
+    $else { x5_call(cx, "runtime_51_shift_right"); }
 }
 # quotients and remainders
 $fn: x5_divide(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
@@ -140,13 +140,13 @@ $fn: x5_divide(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> 
     x5_get_b(cx, rf, b);
     # the smallest value of 64 bits divided by -1 does not fit
     $if (s && size_of_width(w) == 8 && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) {
-        x5_call(cx, "mvc_51_smallest");
+        x5_call(cx, "runtime_51_smallest");
         x5_check(cx, "jnc", TRAP_OVERFLOW);
     }
-    $if (!s) { x5_call(cx, "mvc_51_divide"); }
-    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { x5_call(cx, "mvc_51_divide_floor"); }
-    $else { x5_call(cx, "mvc_51_divide_signed"); }
-    $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) { x5_call(cx, "mvc_51_from_w"); }
+    $if (!s) { x5_call(cx, "runtime_51_divide"); }
+    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { x5_call(cx, "runtime_51_divide_floor"); }
+    $else { x5_call(cx, "runtime_51_divide_signed"); }
+    $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) { x5_call(cx, "runtime_51_from_w"); }
     # the 64 bit answer of a narrower division must be the extension of its own low part
     $if ((w & W_CHECK_OVERFLOW) != 0) { x5_check_fits(cx, w); }
     x5_store_result(cx, rf, w, d);
@@ -164,19 +164,19 @@ $fn: x5_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> 
     $var: ptr test <- narrow_check_helper(op, w);
     $if (test as int64 != 0) {
         x5_call_pair(cx, rf, test, a, b);
-        x5_call(cx, "mvc_51_any_a");
+        x5_call(cx, "runtime_51_any_a");
         x5_check(cx, "jz", TRAP_OVERFLOW);
     }
     x5_get_a(cx, rf, a);
     x5_get_b(cx, rf, b);
     $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
     $var: bool arithmetic <- false;
-    $if (op == B_ADD) { x5_call(cx, "mvc_51_add"); arithmetic <- true; }
-    $else $if (op == B_SUB) { x5_call(cx, "mvc_51_subtract"); arithmetic <- true; }
-    $else $if (op == B_MUL) { x5_call(cx, "mvc_51_multiply"); }
-    $else $if (op == B_AND) { x5_call(cx, "mvc_51_and"); }
-    $else $if (op == B_OR) { x5_call(cx, "mvc_51_or"); }
-    $else $if (op == B_XOR) { x5_call(cx, "mvc_51_xor"); }
+    $if (op == B_ADD) { x5_call(cx, "runtime_51_add"); arithmetic <- true; }
+    $else $if (op == B_SUB) { x5_call(cx, "runtime_51_subtract"); arithmetic <- true; }
+    $else $if (op == B_MUL) { x5_call(cx, "runtime_51_multiply"); }
+    $else $if (op == B_AND) { x5_call(cx, "runtime_51_and"); }
+    $else $if (op == B_OR) { x5_call(cx, "runtime_51_or"); }
+    $else $if (op == B_XOR) { x5_call(cx, "runtime_51_xor"); }
     $else { x5_shift(cx, op, w); }
     # a sum or difference of 64 bits that does not fit sets the overflow flag when signed; unsigned, it leaves the carry set
     $if (arithmetic && check && size_of_width(w) == 8) {
@@ -192,16 +192,16 @@ $fn: x5_compare(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> 
     $if (c == C_GT || c == C_LE) { x5_get_a(cx, rf, b); x5_get_b(cx, rf, a); }
     $else { x5_get_a(cx, rf, a); x5_get_b(cx, rf, b); }
     $if (c == C_EQ || c == C_NE) {
-        x5_call(cx, "mvc_51_xor");
-        x5_call(cx, "mvc_51_any_a");
+        x5_call(cx, "runtime_51_xor");
+        x5_call(cx, "runtime_51_any_a");
         $var: int64 label <- local_label(cx);
         x5_to(cx, "jz", label);
         out_line(cx, "    mov a,#1");
         x5_ok(cx, label);
         $if (c == C_EQ) { out_line(cx, "    xrl a,#1"); }
     } $else {
-        x5_call(cx, "mvc_51_subtract");
-        $if (signed_width(w)) { x5_call(cx, "mvc_51_sign_less"); }
+        x5_call(cx, "runtime_51_subtract");
+        $if (signed_width(w)) { x5_call(cx, "runtime_51_sign_less"); }
         # the carry says "less"
         $if (c == C_GE || c == C_LE) { out_line(cx, "    cpl c"); }
         out_line(cx, "    clr a");
@@ -221,7 +221,7 @@ $fn: x5_not(ptr cx, ptr rf, int64 d, int64 a) -> void {
 $fn: x5_negate(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
     x5_get_a(cx, rf, a);
     x5_set(cx, 0, X5_A + 7);
-    x5_call(cx, "mvc_51_negate");
+    x5_call(cx, "runtime_51_negate");
     $if ((w & W_CHECK_OVERFLOW) != 0) {
         $if (size_of_width(w) == 8) { x5_check(cx, "jnb 0xd2,", TRAP_OVERFLOW); }
         $else { x5_check_fits(cx, w); }
@@ -243,7 +243,7 @@ $fn: x5_constant(ptr cx, ptr rf, int64 d, int64 v) -> void {
 }
 # continues when the first value is below the second as unsigned numbers, else traps
 $fn: x5_check_below(ptr cx, int64 kind) -> void {
-    x5_call(cx, "mvc_51_subtract");
+    x5_call(cx, "runtime_51_subtract");
     x5_check(cx, "jc", kind);
 }
 
@@ -257,13 +257,13 @@ $fn: x5_move(ptr cx, ptr routine, int64 area, int64 n) -> void {
 }
 $fn: x5_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
     x5_pointer(cx, rf, a);
-    x5_move(cx, "mvc_51_load", X5_A, size_of_width(w));
+    x5_move(cx, "runtime_51_load", X5_A, size_of_width(w));
     x5_store_result(cx, rf, w, d);
 }
 $fn: x5_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
     x5_get_a(cx, rf, b);
     x5_pointer(cx, rf, a);
-    x5_move(cx, "mvc_51_store", X5_A, size_of_width(w));
+    x5_move(cx, "runtime_51_store", X5_A, size_of_width(w));
 }
 $fn: x5_keep_pointer(ptr cx) -> void { out_line(cx, "    mov r4,0x83"); out_line(cx, "    mov r5,0x82"); }
 $fn: x5_back_pointer(ptr cx) -> void { out_line(cx, "    mov 0x83,r4"); out_line(cx, "    mov 0x82,r5"); }
@@ -279,7 +279,7 @@ $fn: x5_bytes(ptr cx, ptr rf, bool copy, int64 a, int64 b, int64 count) -> void 
     $if (copy) { out_line(cx, "    mov r6,0x83"); out_line(cx, "    mov r7,0x82"); }
     x5_set(cx, 3, count);
     x5_set(cx, 2, (count + 255) >&s 8);
-    $if (copy) { x5_call(cx, "mvc_51_copy"); } $else { x5_call(cx, "mvc_51_clear"); }
+    $if (copy) { x5_call(cx, "runtime_51_copy"); } $else { x5_call(cx, "runtime_51_clear"); }
 }
 
 # ---- calls ------------------------------------------------------------------------------------------------------------------------------
@@ -316,7 +316,7 @@ $fn: x5_invoke(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> void
     $if (name as int64 != 0) { x5_call(cx, name); }
     $else {
         x5_pointer(cx, rf, target);
-        x5_call(cx, "mvc_51_icall");
+        x5_call(cx, "runtime_51_icall");
     }
     list_cut(args, 0);
     $if (d >= 0) { x5_store_result(cx, rf, w, d); }
@@ -342,7 +342,7 @@ $fn: x5_assembly(ptr cx, ptr rf, ptr record) -> void {
     $var: int64 i <- 0;
     $while (i < list_len(inputs)) {
         x5_offset(cx, x5_place(rf, list_get(inputs, i)) + 6);
-        x5_call(cx, "mvc_51_at");
+        x5_call(cx, "runtime_51_at");
         out_line(cx, "    movx a,@dptr");
         out_with(cx, "    mov r", 6 - 2 * i, ",a");
         out_line(cx, "    inc dptr");
@@ -356,7 +356,7 @@ $fn: x5_assembly(ptr cx, ptr rf, ptr record) -> void {
         out_line(cx, "    mov 0x16,r6");
         out_line(cx, "    mov 0x17,r7");
         x5_pointer(cx, rf, rd(record, AS_OUT));
-        x5_move(cx, "mvc_51_store", X5_B, n);
+        x5_move(cx, "runtime_51_store", X5_B, n);
     }
 }
 
@@ -367,7 +367,7 @@ $fn: x5_release(ptr cx) -> void { out_line(cx, "    pop 0xa8"); }
 $fn: x5_atomic_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
     x5_pointer(cx, rf, a);
     x5_hold(cx);
-    x5_move(cx, "mvc_51_load", X5_A, size_of_width(w));
+    x5_move(cx, "runtime_51_load", X5_A, size_of_width(w));
     x5_release(cx);
     x5_store_result(cx, rf, w, d);
 }
@@ -375,7 +375,7 @@ $fn: x5_atomic_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
     x5_get_a(cx, rf, b);
     x5_pointer(cx, rf, a);
     x5_hold(cx);
-    x5_move(cx, "mvc_51_store", X5_A, size_of_width(w));
+    x5_move(cx, "runtime_51_store", X5_A, size_of_width(w));
     x5_release(cx);
 }
 # d <- the old value at a; c is stored when the old value equals b
@@ -387,12 +387,12 @@ $fn: x5_exchange_if(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w)
     x5_keep_pointer(cx);
     $var: int64 end <- local_label(cx);
     x5_hold(cx);
-    x5_move(cx, "mvc_51_load", X5_A, n);
+    x5_move(cx, "runtime_51_load", X5_A, n);
     x5_set(cx, 1, x5_low(X5_B, n));
-    x5_move(cx, "mvc_51_same", X5_A, n);
+    x5_move(cx, "runtime_51_same", X5_A, n);
     x5_to(cx, "jnz", end);
     x5_back_pointer(cx);
-    x5_move(cx, "mvc_51_store", X5_W, n);
+    x5_move(cx, "runtime_51_store", X5_W, n);
     x5_ok(cx, end);
     x5_release(cx);
     x5_store_result(cx, rf, w, d);
@@ -404,13 +404,13 @@ $fn: x5_fetch_add(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 w) -> void {
     x5_pointer(cx, rf, a);
     x5_keep_pointer(cx);
     x5_hold(cx);
-    x5_move(cx, "mvc_51_load", X5_A, n);
-    x5_call(cx, "mvc_51_to_w");
-    x5_call(cx, "mvc_51_add");
+    x5_move(cx, "runtime_51_load", X5_A, n);
+    x5_call(cx, "runtime_51_to_w");
+    x5_call(cx, "runtime_51_add");
     x5_back_pointer(cx);
-    x5_move(cx, "mvc_51_store", X5_A, n);
+    x5_move(cx, "runtime_51_store", X5_A, n);
     x5_release(cx);
-    x5_call(cx, "mvc_51_from_w");
+    x5_call(cx, "runtime_51_from_w");
     x5_store_result(cx, rf, w, d);
 }
 
@@ -431,7 +431,7 @@ $fn: x5_instruction(ptr cx, ptr rf, ptr i) -> void {
     $if (op == IR_CONST) { x5_constant(cx, rf, d, a); }
     $else $if (op == IR_LOCAL) {
         x5_offset(cx, x5_local(rf, a));
-        x5_call(cx, "mvc_51_address");
+        x5_call(cx, "runtime_51_address");
         x5_put_word(cx, rf, d);
     } $else $if (op == IR_SYMBOL) {
         out_named(cx, "    mov r6,#hi8(", a as ptr, ")");
@@ -450,7 +450,7 @@ $fn: x5_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_NOT) { x5_not(cx, rf, d, a); }
     $else $if (op == IR_INVERT) {
         x5_get_a(cx, rf, a);
-        x5_call(cx, "mvc_51_invert");
+        x5_call(cx, "runtime_51_invert");
         x5_store_result(cx, rf, w, d);
     } $else $if (op == IR_NEGATE) { x5_negate(cx, rf, d, a, w); }
     $else $if (op == IR_EXTEND) {
@@ -482,7 +482,7 @@ $fn: x5_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_FENCE) { }
     $else $if (op == IR_BOUNDS) {
         x5_literal(cx, c);
-        x5_call(cx, "mvc_51_to_b");
+        x5_call(cx, "runtime_51_to_b");
         x5_get_a(cx, rf, a);
         x5_check_below(cx, TRAP_BOUNDS);
     } $else $if (op == IR_BOUNDS_WITHIN) {
@@ -491,5 +491,5 @@ $fn: x5_instruction(ptr cx, ptr rf, ptr i) -> void {
         x5_check_below(cx, TRAP_BOUNDS);
     } $else $if (op == IR_ASSEMBLY) { x5_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { x5_trap(cx, c); }
-    $else { die("mvc: an instruction the 8051 back end does not have"); }
+    $else { die("pbc: an instruction the 8051 back end does not have"); }
 }

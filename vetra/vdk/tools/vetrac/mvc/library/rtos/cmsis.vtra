@@ -98,7 +98,7 @@ $extern: "C" {
 
 # inside an asynchronous task: waits for event flags without blocking the thread. The answer is that of the system: the flags, or a value
 # with CMSIS_FLAGS_ERROR set
-$async $fn: mvc_cmsis_events(ptr events, uint32 flags, uint32 options) -> uint32 {
+$async $fn: runtime_cmsis_events(ptr events, uint32 flags, uint32 options) -> uint32 {
     $loop {
         $var: uint32 got <- 0;
         $unsafe { got <- osEventFlagsWait(events, flags, options, 0); }
@@ -111,25 +111,25 @@ $async $fn: mvc_cmsis_events(ptr events, uint32 flags, uint32 options) -> uint32
 # ---- asynchronous tasks on threads -----------------------------------------------------------------------------------------------------
 # a thread drives one asynchronous task and sleeps one tick each time it suspends, so that threads of any priority run meanwhile. The task
 # variable must stay until the thread has ended; its stack must hold every poll. Tracked locks and channels are not safe between threads
-$extern: "C" $fn: mvc_cmsis_task_entry(ptr task) -> void {
-    $while (!mvc_task_poll(task)) { $unsafe { osDelay(1); } }
+$extern: "C" $fn: runtime_cmsis_task_entry(ptr task) -> void {
+    $while (!runtime_task_poll(task)) { $unsafe { osDelay(1); } }
     $unsafe { osThreadExit(); }
 }
 # the new thread, or null
-$fn: mvc_cmsis_task_start(ptr task, *CmsisThreadAttributes attributes) -> ptr {
+$fn: runtime_cmsis_task_start(ptr task, *CmsisThreadAttributes attributes) -> ptr {
     $var: ptr thread <- 0 as ptr;
-    $unsafe { thread <- osThreadNew(mvc_cmsis_task_entry, task, attributes as ptr); }
+    $unsafe { thread <- osThreadNew(runtime_cmsis_task_entry, task, attributes as ptr); }
     $ret thread;
 }
 # inside a thread: runs the task to its end, sleeping the given ticks between polls (0: only yields to equal priority)
-$fn: mvc_cmsis_await(ptr task, uint32 ticks) -> bool {
-    $while (!mvc_task_poll(task)) {
+$fn: runtime_cmsis_await(ptr task, uint32 ticks) -> bool {
+    $while (!runtime_task_poll(task)) {
         $unsafe { $if (ticks == 0) { osThreadYield(); } $else { osDelay(ticks); } }
     }
-    $ret mvc_task_present(task);
+    $ret runtime_task_present(task);
 }
 # inside an asynchronous task: takes a semaphore without blocking the thread
-$async $fn: mvc_cmsis_acquire(ptr semaphore) -> bool {
+$async $fn: runtime_cmsis_acquire(ptr semaphore) -> bool {
     $loop {
         $var: int32 got <- 0;
         $unsafe { got <- osSemaphoreAcquire(semaphore, 0); }

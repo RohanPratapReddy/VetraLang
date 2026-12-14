@@ -15,35 +15,35 @@ $fn: chip_avr_range(ptr cx, ptr b, ptr start, ptr end) -> void {
     chip_text_line(cx, b, "    ldi r25, hi8(", end, ")");
 }
 $fn: chip_avr_stack(ptr cx, ptr b) -> void {
-    chip_line(cx, b, "    ldi r28, lo8(__mvc_stack_top-1)");
-    chip_line(cx, b, "    ldi r29, hi8(__mvc_stack_top-1)");
+    chip_line(cx, b, "    ldi r28, lo8(__runtime_stack_top-1)");
+    chip_line(cx, b, "    ldi r29, hi8(__runtime_stack_top-1)");
     $if (!avr_lacks(cx, AVR_SHORT_STACK)) { chip_line(cx, b, "    out __SP_H__, r29"); }
     chip_line(cx, b, "    out __SP_L__, r28");
 }
 # the reduced core: the zero register is r17, no LPM (the program memory is read through the data space, at rodata.map), and the report of a
 # development build takes (uint8 kind, *char8 file, uint16 line) in r24, r23:r22 and r21:r20
 $fn: chip_startup_avr_reduced(ptr cx, ptr b, int64 count) -> void {
-    chip_label(cx, b, ".mvc.init", "mvc_reset");
+    chip_label(cx, b, ".runtime.init", "runtime_reset");
     chip_line(cx, b, "    eor r17, r17\n    out __SREG__, r17");
     chip_avr_stack(cx, b);
-    chip_avr_range(cx, b, "__mvc_data_start", "__mvc_data_end");
-    chip_with(cx, b, "    ldi r30, lo8(__mvc_data_load + ", chip_number(cx, "rodata.map"), ")");
-    chip_with(cx, b, "    ldi r31, hi8(__mvc_data_load + ", chip_number(cx, "rodata.map"), ")");
+    chip_avr_range(cx, b, "__runtime_data_start", "__runtime_data_end");
+    chip_with(cx, b, "    ldi r30, lo8(__runtime_data_load + ", chip_number(cx, "rodata.map"), ")");
+    chip_with(cx, b, "    ldi r31, hi8(__runtime_data_load + ", chip_number(cx, "rodata.map"), ")");
     chip_line(cx, b, "    rjmp 2f\n1:\n    ld r16, Z+\n    st X+, r16\n2:\n    cp r26, r24\n    cpc r27, r25\n    brne 1b");
-    chip_avr_range(cx, b, "__mvc_bss_start", "__mvc_bss_end");
+    chip_avr_range(cx, b, "__runtime_bss_start", "__runtime_bss_end");
     chip_line(cx, b, "    rjmp 4f\n3:\n    st X+, r17\n4:\n    cp r26, r24\n    cpc r27, r25\n    brne 3b");
     chip_line(cx, b, "    rcall main\n5:\n    cli\n    rjmp 5b");
-    chip_label(cx, b, ".mvc.init", "mvc_default_vector");
+    chip_label(cx, b, ".runtime.init", "runtime_default_vector");
     chip_line(cx, b, "    cli");
     $if (bare_on(cx)) {
         chip_line(cx, b, "    eor r17, r17");
         chip_avr_stack(cx, b);
-        chip_line(cx, b, "    ldi r24, 8\n    ldi r22, 0\n    ldi r23, 0\n    ldi r20, 0\n    ldi r21, 0\n    rcall mvc_bare_report");
+        chip_line(cx, b, "    ldi r24, 8\n    ldi r22, 0\n    ldi r23, 0\n    ldi r20, 0\n    ldi r21, 0\n    rcall runtime_bare_report");
     }
     chip_line(cx, b, "6:\n    rjmp 6b");
     $var: int64 k <- 1;
     $while (k < count) {
-        chip_handler(cx, b, chip_number_name(cx, "mvc_vector_", k));
+        chip_handler(cx, b, chip_number_name(cx, "runtime_vector_", k));
         k <- k + 1;
     }
 }
@@ -53,28 +53,28 @@ $fn: chip_startup_avr(ptr cx, ptr b) -> void {
     chip_line(cx, b, "    .set __SREG__, 0x3f\n    .set __SP_L__, 0x3d\n    .set __SP_H__, 0x3e");
     $var: int64 count <- chip_number(cx, "vectors");
     $if (count < 1 || count > 256) { chip_bad_value(cx, "vectors", "from 1 to 256 vectors, the reset vector among them"); }
-    chip_label(cx, b, ".vectors", "mvc_vectors");
-    chip_avr_op(cx, b, false, "mvc_reset");
+    chip_label(cx, b, ".vectors", "runtime_vectors");
+    chip_avr_op(cx, b, false, "runtime_reset");
     $var: int64 k <- 1;
     $while (k < count) {
-        chip_avr_op(cx, b, false, chip_number_name(cx, "mvc_vector_", k));
+        chip_avr_op(cx, b, false, chip_number_name(cx, "runtime_vector_", k));
         k <- k + 1;
     }
     $if (avr_lacks(cx, AVR_REDUCED)) { chip_startup_avr_reduced(cx, b, count); $ret; }
-    chip_label(cx, b, ".mvc.init", "mvc_reset");
+    chip_label(cx, b, ".runtime.init", "runtime_reset");
     # r1 is zero in compiled code; interrupts are masked
     chip_line(cx, b, "    eor r1, r1\n    out __SREG__, r1");
     chip_avr_stack(cx, b);
-    chip_avr_range(cx, b, "__mvc_data_start", "__mvc_data_end");
-    chip_line(cx, b, "    ldi r30, lo8(__mvc_data_load)\n    ldi r31, hi8(__mvc_data_load)\n    rjmp 2f");
+    chip_avr_range(cx, b, "__runtime_data_start", "__runtime_data_end");
+    chip_line(cx, b, "    ldi r30, lo8(__runtime_data_load)\n    ldi r31, hi8(__runtime_data_load)\n    rjmp 2f");
     # the original instruction set has LPM into r0 alone, without a following address
     $if (avr_lacks(cx, AVR_NO_MOVW)) { chip_line(cx, b, "1:\n    lpm\n    adiw r30, 1\n    st X+, r0\n2:\n    cp r26, r24\n    cpc r27, r25\n    brne 1b"); }
     $else { chip_line(cx, b, "1:\n    lpm r0, Z+\n    st X+, r0\n2:\n    cp r26, r24\n    cpc r27, r25\n    brne 1b"); }
-    chip_avr_range(cx, b, "__mvc_bss_start", "__mvc_bss_end");
+    chip_avr_range(cx, b, "__runtime_bss_start", "__runtime_bss_end");
     chip_line(cx, b, "    rjmp 4f\n3:\n    st X+, r1\n4:\n    cp r26, r24\n    cpc r27, r25\n    brne 3b");
     chip_avr_op(cx, b, true, "main");
     chip_line(cx, b, "5:\n    cli\n    rjmp 5b");
-    chip_label(cx, b, ".mvc.init", "mvc_default_vector");
+    chip_label(cx, b, ".runtime.init", "runtime_default_vector");
     chip_line(cx, b, "    cli");
     $if (bare_on(cx)) {
         # report(8, no file, 0) from the top of a fresh stack
@@ -82,12 +82,12 @@ $fn: chip_startup_avr(ptr cx, ptr b) -> void {
         chip_avr_stack(cx, b);
         chip_line(cx, b, "    ldi r22, 8\n    ldi r23, 0\n    ldi r24, 0\n    ldi r25, 0");
         chip_line(cx, b, "    ldi r20, 0\n    ldi r21, 0\n    ldi r16, 0\n    ldi r17, 0\n    ldi r18, 0\n    ldi r19, 0");
-        chip_avr_op(cx, b, true, "mvc_bare_report");
+        chip_avr_op(cx, b, true, "runtime_bare_report");
     }
     chip_line(cx, b, "6:\n    rjmp 6b");
     k <- 1;
     $while (k < count) {
-        chip_handler(cx, b, chip_number_name(cx, "mvc_vector_", k));
+        chip_handler(cx, b, chip_number_name(cx, "runtime_vector_", k));
         k <- k + 1;
     }
 }
@@ -108,33 +108,33 @@ $fn: chip_script_avr(ptr cx, ptr b) -> void {
     chip_line(cx, b, "}");
     chip_line(cx, b, "SECTIONS {");
     chip_line(cx, b, "  .vectors : { KEEP(*(.vectors)) } > code");
-    $if (mapped) { chip_line(cx, b, "  .data : { __mvc_data_start = .; *(.data .data.*) . = ALIGN(2); __mvc_data_end = .; } > data AT> code"); }
-    $else { chip_line(cx, b, "  .data : { __mvc_data_start = .; *(.data .data.*) *(.rodata .rodata.*) . = ALIGN(2); __mvc_data_end = .; } > data AT> code"); }
-    chip_line(cx, b, "  __mvc_data_load = LOADADDR(.data);");
+    $if (mapped) { chip_line(cx, b, "  .data : { __runtime_data_start = .; *(.data .data.*) . = ALIGN(2); __runtime_data_end = .; } > data AT> code"); }
+    $else { chip_line(cx, b, "  .data : { __runtime_data_start = .; *(.data .data.*) *(.rodata .rodata.*) . = ALIGN(2); __runtime_data_end = .; } > data AT> code"); }
+    chip_line(cx, b, "  __runtime_data_load = LOADADDR(.data);");
     # data the program leaves in the program memory (library/core/flash), where a 16 bit address reaches it
-    chip_line(cx, b, "  .progmem : { *(.progmem.data .progmem.data.*) . = ALIGN(2); __mvc_progmem_end = .; } > code");
-    chip_line(cx, b, "  ASSERT(__mvc_progmem_end <= 0x10000, \"mvc: the data left in the program memory reaches past its first 64 KiB\")");
+    chip_line(cx, b, "  .progmem : { *(.progmem.data .progmem.data.*) . = ALIGN(2); __runtime_progmem_end = .; } > code");
+    chip_line(cx, b, "  ASSERT(__runtime_progmem_end <= 0x10000, \"pbc: the data left in the program memory reaches past its first 64 KiB\")");
     # above 128 KiB of program memory the functions whose address is taken come before the others (back/avr)
     $if (code > 131072) {
-        chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.mvc.addressed .mvc.addressed.*) __mvc_addressed_end = .; *(.text .text.*) . = ALIGN(8); } > code");
-        chip_line(cx, b, "  ASSERT(__mvc_addressed_end <= 0x20000, \"mvc: the functions whose address is taken reach past the first 128 KiB, where a 16 bit word address ends\")");
-    } $else { chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.text .text.*) . = ALIGN(8); } > code"); }
+        chip_line(cx, b, "  .text : { KEEP(*(.runtime.init)) *(.runtime.addressed .runtime.addressed.*) __runtime_addressed_end = .; *(.text .text.*) . = ALIGN(8); } > code");
+        chip_line(cx, b, "  ASSERT(__runtime_addressed_end <= 0x20000, \"pbc: the functions whose address is taken reach past the first 128 KiB, where a 16 bit word address ends\")");
+    } $else { chip_line(cx, b, "  .text : { KEEP(*(.runtime.init)) *(.text .text.*) . = ALIGN(8); } > code"); }
     $if (mapped) {
         chip_line(cx, b, "  .rodata ORIGIN(mapped) + ADDR(.text) + SIZEOF(.text) : AT(ADDR(.text) + SIZEOF(.text)) { *(.rodata .rodata.*) } > mapped");
-        chip_line(cx, b, "  ASSERT(ADDR(.text) + SIZEOF(.text) + SIZEOF(.rodata) <= LENGTH(code), \"mvc: the image is larger than the program memory\")");
+        chip_line(cx, b, "  ASSERT(ADDR(.text) + SIZEOF(.text) + SIZEOF(.rodata) <= LENGTH(code), \"pbc: the image is larger than the program memory\")");
     }
     # data left in the program memory that is read by an address of 24 bits (library/core/flashfar), behind everything else in that memory
     $if (mapped) { chip_line(cx, b, "  .progmem_far LOADADDR(.rodata) + SIZEOF(.rodata) : { *(.progmem.far .progmem.far.*) . = ALIGN(2); } > code"); }
     $else { chip_line(cx, b, "  .progmem_far : { *(.progmem.far .progmem.far.*) . = ALIGN(2); } > code"); }
     $if (avr_lacks(cx, AVR_REDUCED)) {
         # 32 to 256 bytes of data memory: nothing is rounded up
-        chip_line(cx, b, "  .bss (NOLOAD) : { __mvc_bss_start = .; *(.bss .bss.*) *(COMMON) __mvc_bss_end = .; } > data");
-        chip_with(cx, b, "  __mvc_stack_limit = (__mvc_bss_end & 0xffff) + ", chip_number(cx, "stack.margin"), ";");
-        chip_with(cx, b, "  __mvc_stack_top = ", origin + size, ";");
-        chip_with(cx, b, "  ASSERT(__mvc_stack_limit + ", chip_number(cx, "stack.least"), " <= __mvc_stack_top, \"mvc: less room is left for the stack than the chip description asks for (stack.least)\")");
+        chip_line(cx, b, "  .bss (NOLOAD) : { __runtime_bss_start = .; *(.bss .bss.*) *(COMMON) __runtime_bss_end = .; } > data");
+        chip_with(cx, b, "  __runtime_stack_limit = (__runtime_bss_end & 0xffff) + ", chip_number(cx, "stack.margin"), ";");
+        chip_with(cx, b, "  __runtime_stack_top = ", origin + size, ";");
+        chip_with(cx, b, "  ASSERT(__runtime_stack_limit + ", chip_number(cx, "stack.least"), " <= __runtime_stack_top, \"pbc: less room is left for the stack than the chip description asks for (stack.least)\")");
     } $else {
         chip_bss(cx, b);
-        chip_stack_symbols(cx, b, "(__mvc_bss_end & 0xffff)", origin + size);
+        chip_stack_symbols(cx, b, "(__runtime_bss_end & 0xffff)", origin + size);
     }
     chip_line(cx, b, "}");
 }

@@ -2,7 +2,7 @@
 $lang: 6;
 # mvc: the time types "Duration", "Instant" and "Deadline" (design and rules: docs/platform/vdk/30-mvc-async.md). Each is 64 bits of
 # nanoseconds on the program's monotonic clock and a type of its own: only operations that keep the meaning are accepted, and no number
-# becomes a time or a time a number unless the program writes how. The clock is the program's "$fn: mvc_time_now() -> uint64". A Deadline
+# becomes a time or a time a number unless the program writes how. The clock is the program's "$fn: runtime_time_now() -> uint64". A Deadline
 # of all ones is "none": it is never reached.
 
 $const: int64 DEADLINE_NONE <- -1;
@@ -58,14 +58,14 @@ $fn: time_cast(ptr cx, ptr at, ptr v, ptr want, int64 scale) -> ptr {
 }
 
 # ---- the clock --------------------------------------------------------------------------------------------------------------------------
-# a call of the program's mvc_time_now, kept in new local space: answers the offset
+# a call of the program's runtime_time_now, kept in new local space: answers the offset
 $fn: time_now_kept(ptr cx, ptr at) -> int64 {
-    $var: ptr g <- global_find(cx, sym_of(cx, "mvc_time_now"));
-    $if (g as int64 == 0 || rd(g, G_KIND) != GK_FN) { fail(cx, at, "time_hook", "this reads the clock of the program: define $fn: mvc_time_now() -> uint64, nanoseconds that never go back"); }
+    $var: ptr g <- global_find(cx, sym_of(cx, "runtime_time_now"));
+    $if (g as int64 == 0 || rd(g, G_KIND) != GK_FN) { fail(cx, at, "time_hook", "this reads the clock of the program: define $fn: runtime_time_now() -> uint64, nanoseconds that never go back"); }
     resolve_signature(cx, g);
     $var: ptr t <- rdp(g, G_TYPE);
-    $if (list_len(rdp(t, TY_PARAMS)) != 0 || !ty_equal(rdp(t, TY_RETURN), t_u64(cx))) { fail(cx, at, "time_hook", "the clock is $fn: mvc_time_now() -> uint64"); }
-    $var: int64 d <- channel_call(cx, at, "mvc_time_now", list_new(cx), 8);
+    $if (list_len(rdp(t, TY_PARAMS)) != 0 || !ty_equal(rdp(t, TY_RETURN), t_u64(cx))) { fail(cx, at, "time_hook", "the clock is $fn: runtime_time_now() -> uint64"); }
+    $var: int64 d <- channel_call(cx, at, "runtime_time_now", list_new(cx), 8);
     $ret channel_keep(cx, at, d, 8, 8);
 }
 $fn: time_load(ptr cx, ptr at, int64 offset) -> int64 { $ret channel_kept(cx, at, offset, 8); }

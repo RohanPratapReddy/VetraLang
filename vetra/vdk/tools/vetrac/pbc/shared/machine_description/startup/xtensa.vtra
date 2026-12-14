@@ -8,7 +8,7 @@ $fn: xt_start_call0(ptr cx) -> bool { $ret false; }
 # ---- Xtensa -----------------------------------------------------------------------------------------------------------------------------
 # The vector table is placed at VECBASE at the offsets the description gives. With register windows the six window handlers are written
 # (vector.window: the offsets of overflow 4, underflow 4, overflow 8, underflow 8, overflow 12, underflow 12). Every other vector
-# (vector.exceptions: NAME=OFFSET, in rising order) jumps to mvc_NAME, which the program may define as a @naked function that ends with
+# (vector.exceptions: NAME=OFFSET, in rising order) jumps to runtime_NAME, which the program may define as a @naked function that ends with
 # the return instruction of that level; otherwise it is the common handler.
 $fn: chip_window_handler(ptr cx, ptr b, int64 which) -> void {
     $if (which == 0) { chip_line(cx, b, "    s32e a0, a5, -16\n    s32e a1, a5, -12\n    s32e a2, a5, -8\n    s32e a3, a5, -4\n    rfwo"); }
@@ -36,7 +36,7 @@ $fn: chip_xtensa_state(ptr cx, ptr b) -> void {
         chip_line(cx, b, "    rsr a3, windowbase\n    ssl a3\n    movi a2, 1\n    sll a2, a2\n    wsr a2, windowstart\n    rsync");
         chip_line(cx, b, "    movi a2, 0x4002f\n    wsr a2, ps\n    rsync");
     }
-    chip_line(cx, b, "    movi a1, __mvc_stack_top\n    addi a1, a1, -48");
+    chip_line(cx, b, "    movi a1, __runtime_stack_top\n    addi a1, a1, -48");
 }
 # the offsets of the window handlers, then the names and offsets of the other vectors; the table is written in rising order
 $fn: chip_xtensa_vectors(ptr cx, ptr b, ptr names) -> void {
@@ -44,7 +44,7 @@ $fn: chip_xtensa_vectors(ptr cx, ptr b, ptr names) -> void {
     $if (align < 4 || align > 4096 || (align & (align - 1)) != 0) { chip_bad_value(cx, "vector.align", "a power of two from 4 to 4096"); }
     chip_line(cx, b, "    .section .vectors,\"ax\",%progbits");
     chip_with(cx, b, "    .balign ", align, "");
-    chip_line(cx, b, "    .globl mvc_vectors\nmvc_vectors:");
+    chip_line(cx, b, "    .globl runtime_vectors\nruntime_vectors:");
     $var: ptr window <- chip_need(cx, "vector.window");
     $var: int64 last <- -1;
     $if (str_eq(window, "none")) {
@@ -75,7 +75,7 @@ $fn: chip_xtensa_vectors(ptr cx, ptr b, ptr names) -> void {
         $var: ptr stem <- copy_text(cx, word, cut);
         $if (offset <= last || !chip_name_good(stem)) { chip_bad_value(cx, "vector.exceptions", "words NAME=OFFSET with rising offsets"); }
         last <- offset;
-        $var: ptr name <- join_text(cx, "mvc_", stem);
+        $var: ptr name <- join_text(cx, "runtime_", stem);
         list_push(cx, names, name as int64);
         chip_vector_at(cx, b, offset);
         chip_text_line(cx, b, "    j ", name, "");
@@ -86,19 +86,19 @@ $fn: chip_startup_xtensa(ptr cx, ptr b) -> void {
     chip_xtensa_vectors(cx, b, names);
     $if (chip_flash(cx) && xt_start_call0(cx)) {
         # the ESP8266 with code in flash: its boot loader loads nothing, so the entry lies in flash and fills internal memory first
-        chip_line(cx, b, "    .section .literal.mvc_reset,\"ax\",%progbits\n    .p2align 2");
-        chip_label(cx, b, ".text.mvc_reset", "mvc_reset");
+        chip_line(cx, b, "    .section .literal.runtime_reset,\"ax\",%progbits\n    .p2align 2");
+        chip_label(cx, b, ".text.runtime_reset", "runtime_reset");
         chip_line(cx, b, "    movi a3, 0\n    wsr a3, intenable\n    rsync");
         chip_flash_copy(cx, b);
-    } $else { chip_label(cx, b, ".mvc.init", "mvc_reset"); }
-    chip_line(cx, b, "    movi a2, 0x1f\n    wsr a2, ps\n    rsync\n    movi a2, 0\n    wsr a2, intenable\n    movi a2, mvc_vectors\n    wsr a2, vecbase\n    rsync");
+    } $else { chip_label(cx, b, ".runtime.init", "runtime_reset"); }
+    chip_line(cx, b, "    movi a2, 0x1f\n    wsr a2, ps\n    rsync\n    movi a2, 0\n    wsr a2, intenable\n    movi a2, runtime_vectors\n    wsr a2, vecbase\n    rsync");
     chip_xtensa_state(cx, b);
     chip_line(cx, b, "    movi a0, 0");
     $if (chip_copies(cx)) {
-        chip_line(cx, b, "    movi a2, __mvc_data_start\n    movi a3, __mvc_data_end\n    movi a4, __mvc_data_load\n    j 2f");
+        chip_line(cx, b, "    movi a2, __runtime_data_start\n    movi a3, __runtime_data_end\n    movi a4, __runtime_data_load\n    j 2f");
         chip_line(cx, b, "1:\n    l32i a5, a4, 0\n    s32i a5, a2, 0\n    addi a4, a4, 4\n    addi a2, a2, 4\n2:\n    bltu a2, a3, 1b");
     }
-    chip_line(cx, b, "    movi a2, __mvc_bss_start\n    movi a3, __mvc_bss_end\n    movi a5, 0\n    j 4f");
+    chip_line(cx, b, "    movi a2, __runtime_bss_start\n    movi a3, __runtime_bss_end\n    movi a5, 0\n    j 4f");
     chip_line(cx, b, "3:\n    s32i a5, a2, 0\n    addi a2, a2, 4\n4:\n    bltu a2, a3, 3b");
     chip_flash_cache(cx, b);
     chip_core_register(cx, b);
@@ -107,11 +107,11 @@ $fn: chip_startup_xtensa(ptr cx, ptr b) -> void {
     $else $if (chip_flash(cx)) { chip_line(cx, b, "    movi a9, main\n    callx8 a9"); }
     $else { chip_line(cx, b, "    call8 main"); }
     chip_line(cx, b, "5:\n    j 5b");
-    chip_label(cx, b, ".mvc.init", "mvc_default_vector");
+    chip_label(cx, b, ".runtime.init", "runtime_default_vector");
     chip_xtensa_state(cx, b);
     $if (bare_on(cx)) {
         # report(8, no file, the address of the instruction that raised the exception), once
-        chip_line(cx, b, "    movi a2, mvc_bare_reporting\n    l8ui a2, a2, 0\n    bnez a2, 6f");
+        chip_line(cx, b, "    movi a2, runtime_bare_reporting\n    l8ui a2, a2, 0\n    bnez a2, 6f");
         xt_report_fault(cx, b);
     }
     chip_line(cx, b, "6:\n    j 6b");
@@ -123,10 +123,10 @@ $fn: chip_startup_xtensa(ptr cx, ptr b) -> void {
     }
 }
 $fn: xt_report_fault(ptr cx, ptr b) -> void {
-    $if (xt_start_call0(cx) && chip_flash(cx)) { chip_line(cx, b, "    movi a2, 8\n    movi a3, 0\n    rsr a4, epc1\n    movi a0, mvc_bare_report\n    callx0 a0"); }
-    $else $if (xt_start_call0(cx)) { chip_line(cx, b, "    movi a2, 8\n    movi a3, 0\n    rsr a4, epc1\n    call0 mvc_bare_report"); }
-    $else $if (chip_flash(cx)) { chip_line(cx, b, "    movi a10, 8\n    movi a11, 0\n    rsr a12, epc1\n    movi a9, mvc_bare_report\n    callx8 a9"); }
-    $else { chip_line(cx, b, "    movi a10, 8\n    movi a11, 0\n    rsr a12, epc1\n    call8 mvc_bare_report"); }
+    $if (xt_start_call0(cx) && chip_flash(cx)) { chip_line(cx, b, "    movi a2, 8\n    movi a3, 0\n    rsr a4, epc1\n    movi a0, runtime_bare_report\n    callx0 a0"); }
+    $else $if (xt_start_call0(cx)) { chip_line(cx, b, "    movi a2, 8\n    movi a3, 0\n    rsr a4, epc1\n    call0 runtime_bare_report"); }
+    $else $if (chip_flash(cx)) { chip_line(cx, b, "    movi a10, 8\n    movi a11, 0\n    rsr a12, epc1\n    movi a9, runtime_bare_report\n    callx8 a9"); }
+    $else { chip_line(cx, b, "    movi a10, 8\n    movi a11, 0\n    rsr a12, epc1\n    call8 runtime_bare_report"); }
 }
 
 # the form of the ESP8266: code alone, as the first segment of the image, in the 1 MiB of flash its boot loader maps at 0x40200000. An

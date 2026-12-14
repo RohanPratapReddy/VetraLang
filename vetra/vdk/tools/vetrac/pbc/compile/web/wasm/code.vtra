@@ -72,7 +72,7 @@ $fn: w_trap(ptr cx, int64 kind) -> void {
         $if (file < 0) { w_op(cx, "i32.const 0"); }
         $else { out_with(cx, "    i32.const .Lbf", file, ""); }
         w_number(cx, "i32.const", line);
-        w_op(cx, "call mvc_bare_report");
+        w_op(cx, "call runtime_bare_report");
     }
     w_op(cx, "unreachable");
 }
@@ -330,7 +330,7 @@ $fn: w_atomic(ptr cx, int64 n, ptr one, ptr two, ptr four, ptr eight) -> void {
 # continues in the block of a label; deeper counts the enclosing if statements
 $fn: w_jump(ptr cx, ptr wf, int64 label, int64 deeper) -> void {
     $var: ptr found <- map_find(rdp(wf, WF_LABELS), label);
-    $if (found as int64 == 0) { die("mvc: a label the wasm back end does not know"); }
+    $if (found as int64 == 0) { die("pbc: a label the wasm back end does not know"); }
     w_number(cx, "i32.const", rd(found, 0));
     w_number(cx, "local.set", w_state_local(wf));
     w_number(cx, "br", rd(wf, WF_BLOCKS) - 1 - rd(wf, WF_BLOCK) + deeper);
@@ -512,5 +512,5 @@ $fn: w_instruction(ptr cx, ptr wf, ptr i) -> void {
         w_two(cx, wf, a, b, "i64.ge_u");
         w_trap_when(cx, TRAP_BOUNDS);
     } $else $if (op == IR_TRAP) { w_trap(cx, c); }
-    $else { die("mvc: an instruction the wasm back end does not have"); }
+    $else { die("pbc: an instruction the wasm back end does not have"); }
 }

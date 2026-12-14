@@ -12,7 +12,7 @@ $fn: chip_numbered_handlers(ptr cx, ptr b, ptr stem, int64 from, int64 to) -> vo
 # The vector table is a run of words at the top of the first 64 KiB, in a memory of its own (vector.origin); its last word is the reset
 # vector. vectors: the number of words. vector.first: the first word that belongs to an interrupt source; the words below it are written as
 # 0xffff, the erased state, because on several parts signatures and passwords of the debug and loader access lie there. Place N is handled
-# by the function mvc_irq_N, which is an @interrupt function; N counts as the data sheet numbers the priorities.
+# by the function runtime_irq_N, which is an @interrupt function; N counts as the data sheet numbers the priorities.
 # watchdog.hold: "ADDRESS VALUE", a 16 bit write done before memory is set up (the watchdog of these parts runs after reset), or none.
 $fn: chip_msp430_watchdog(ptr cx, ptr b) -> void {
     $if (!chip_has(cx, "watchdog.hold")) { $ret; }
@@ -36,29 +36,29 @@ $fn: chip_startup_msp430(ptr cx, ptr b) -> void {
     $if (chip_number(cx, "vector.size") != 2 * count) { chip_bad_value(cx, "vector.size", "two bytes for each of the vectors"); }
     $if (!chip_copies(cx)) { chip_bad_value(cx, "data.load", "copy: the image lies in nonvolatile memory"); }
     chip_section(cx, b, ".vectors", ",\"a\",%progbits");
-    chip_line(cx, b, "    .globl mvc_vectors\nmvc_vectors:");
+    chip_line(cx, b, "    .globl runtime_vectors\nruntime_vectors:");
     $var: int64 k <- 0;
     $while (k < count - 1) {
         $if (k < first) { chip_line(cx, b, "    .short 0xffff"); }
-        $else { chip_text_line(cx, b, "    .short ", chip_number_name(cx, "mvc_irq_", k), ""); }
+        $else { chip_text_line(cx, b, "    .short ", chip_number_name(cx, "runtime_irq_", k), ""); }
         k <- k + 1;
     }
-    chip_line(cx, b, "    .short mvc_reset");
-    chip_section(cx, b, ".mvc.init", ",\"ax\",%progbits");
+    chip_line(cx, b, "    .short runtime_reset");
+    chip_section(cx, b, ".runtime.init", ",\"ax\",%progbits");
     chip_line(cx, b, "    .p2align 1");
-    chip_entry_label(cx, b, "mvc_reset");
-    chip_line(cx, b, "    mov #__mvc_stack_top, r1");
+    chip_entry_label(cx, b, "runtime_reset");
+    chip_line(cx, b, "    mov #__runtime_stack_top, r1");
     chip_msp430_watchdog(cx, b);
-    chip_line(cx, b, "    mov #__mvc_data_start, r12\n    mov #__mvc_data_end, r13\n    mov #__mvc_data_load, r14\n    jmp 2f");
+    chip_line(cx, b, "    mov #__runtime_data_start, r12\n    mov #__runtime_data_end, r13\n    mov #__runtime_data_load, r14\n    jmp 2f");
     chip_line(cx, b, "1:\n    mov @r14, 0(r12)\n    incd r14\n    incd r12\n2:\n    cmp r13, r12\n    jlo 1b");
-    chip_line(cx, b, "    mov #__mvc_bss_start, r12\n    mov #__mvc_bss_end, r13\n    jmp 4f");
+    chip_line(cx, b, "    mov #__runtime_bss_start, r12\n    mov #__runtime_bss_end, r13\n    jmp 4f");
     chip_line(cx, b, "3:\n    mov #0, 0(r12)\n    incd r12\n4:\n    cmp r13, r12\n    jlo 3b");
     chip_line(cx, b, "    call #main\n5:\n    dint\n    nop\n    jmp 5b");
-    chip_entry_label(cx, b, "mvc_default_vector");
+    chip_entry_label(cx, b, "runtime_default_vector");
     chip_line(cx, b, "    dint\n    nop");
     $if (bare_on(cx)) {
         # report(8, no file, 0): the kind in r13:r12, the file in r14, the line in r15 and a word of the stack
-        chip_line(cx, b, "    mov #__mvc_stack_top, r1\n    sub #2, r1\n    mov #0, 0(r1)\n    mov #8, r12\n    mov #0, r13\n    mov #0, r14\n    mov #0, r15\n    br #mvc_bare_report");
+        chip_line(cx, b, "    mov #__runtime_stack_top, r1\n    sub #2, r1\n    mov #0, 0(r1)\n    mov #8, r12\n    mov #0, r13\n    mov #0, r14\n    mov #0, r15\n    br #runtime_bare_report");
     } $else { chip_line(cx, b, "6:\n    jmp 6b"); }
-    chip_numbered_handlers(cx, b, "mvc_irq_", first, count - 1);
+    chip_numbered_handlers(cx, b, "runtime_irq_", first, count - 1);
 }

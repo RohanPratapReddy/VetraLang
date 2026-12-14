@@ -6,7 +6,7 @@ $lang: 6;
 # storage. Needs atomics with fetch and add (kernel and user profiles). Storage is the program's; nothing is released here.
 #
 # The program keeps these rules, and nothing tests them: one reader slot for each context that reads (a core, thread, task or interrupt
-# handler), never shared; the published pointer and what it reaches are read only inside, through the value mvc_rcu_fetch answered, and
+# handler), never shared; the published pointer and what it reaches are read only inside, through the value runtime_rcu_fetch answered, and
 # never written by readers; writers keep each other out by a lock of their own; old storage is not touched before the grace period has
 # passed. A reader that suspends or never leaves holds every grace period back.
 
@@ -17,7 +17,7 @@ $import: core/synctypes;
 $struct: MvcRcuReader { uint32 seen; uint32 depth; }
 $struct: MvcRcu { uint32 epoch; *MvcRcuReader readers; usize count; }
 
-$fn: mvc_rcu_init(*MvcRcu r, *MvcRcuReader readers, usize count) -> bool {
+$fn: runtime_rcu_init(*MvcRcu r, *MvcRcuReader readers, usize count) -> bool {
     $if (count == 0) { $ret false; }
     r.readers <- readers;
     r.count <- count;
@@ -31,13 +31,13 @@ $fn: mvc_rcu_init(*MvcRcu r, *MvcRcuReader readers, usize count) -> bool {
     atomic_store(&r.epoch, 1, MemoryOrder::Release);
     $ret true;
 }
-$fn: mvc_rcu_reader(*MvcRcu r, usize me) -> *MvcRcuReader {
-    $if (me >= r.count) { mvc_sync_stop(); }
+$fn: runtime_rcu_reader(*MvcRcu r, usize me) -> *MvcRcuReader {
+    $if (me >= r.count) { runtime_sync_stop(); }
     $ret &r.readers[me];
 }
 # readers may nest
-$fn: mvc_rcu_read_begin(*MvcRcu r, usize me) -> void {
-    $var: *MvcRcuReader one <- mvc_rcu_reader(r, me);
+$fn: runtime_rcu_read_begin(*MvcRcu r, usize me) -> void {
+    $var: *MvcRcuReader one <- runtime_rcu_reader(r, me);
     $if (one.depth == 0) {
         $var: uint32 now <- atomic_load(&r.epoch, MemoryOrder::Acquire);
         atomic_store(&one.seen, now, MemoryOrder::Relaxed);
@@ -46,24 +46,24 @@ $fn: mvc_rcu_read_begin(*MvcRcu r, usize me) -> void {
     }
     one.depth <- one.depth + 1;
 }
-$fn: mvc_rcu_read_end(*MvcRcu r, usize me) -> void {
-    $var: *MvcRcuReader one <- mvc_rcu_reader(r, me);
-    $if (one.depth == 0) { mvc_sync_stop(); }
+$fn: runtime_rcu_read_end(*MvcRcu r, usize me) -> void {
+    $var: *MvcRcuReader one <- runtime_rcu_reader(r, me);
+    $if (one.depth == 0) { runtime_sync_stop(); }
     one.depth <- one.depth - 1;
     $if (one.depth == 0) { atomic_store(&one.seen, 0, MemoryOrder::Release); }
 }
 # the address of a copy, held in a word of the program
-$fn: mvc_rcu_publish(*usize place, usize address) -> void { atomic_store(place, address, MemoryOrder::Release); }
-$fn: mvc_rcu_fetch(*usize place) -> usize { $ret atomic_load(place, MemoryOrder::Acquire); }
-# begins a grace period for what was published before the call; ask mvc_rcu_elapsed with the answer. Several writers may have periods open
-$fn: mvc_rcu_start(*MvcRcu r) -> uint32 {
+$fn: runtime_rcu_publish(*usize place, usize address) -> void { atomic_store(place, address, MemoryOrder::Release); }
+$fn: runtime_rcu_fetch(*usize place) -> usize { $ret atomic_load(place, MemoryOrder::Acquire); }
+# begins a grace period for what was published before the call; ask runtime_rcu_elapsed with the answer. Several writers may have periods open
+$fn: runtime_rcu_start(*MvcRcu r) -> uint32 {
     $fence(MemoryOrder::SeqCst);
     $var: uint32 before <- atomic_fetch_add(&r.epoch, 2, MemoryOrder::SeqCst);
     $fence(MemoryOrder::SeqCst);
     $ret before +% 2;
 }
 # whether every reader that was inside when the period began has left
-$fn: mvc_rcu_elapsed(*MvcRcu r, uint32 target) -> bool {
+$fn: runtime_rcu_elapsed(*MvcRcu r, uint32 target) -> bool {
     $var: usize i <- 0;
     $while (i < r.count) {
         $var: *MvcRcuReader one <- &r.readers[i];
@@ -75,15 +75,15 @@ $fn: mvc_rcu_elapsed(*MvcRcu r, uint32 target) -> bool {
 }
 # waits by spinning. me: the caller's own reader slot, or a number not below the count for a writer that never reads; a caller that is
 # inside would wait for itself for good, and is stopped
-$fn: mvc_rcu_synchronize(*MvcRcu r, usize me) -> void {
+$fn: runtime_rcu_synchronize(*MvcRcu r, usize me) -> void {
     $if (me < r.count) {
         $var: *MvcRcuReader own <- &r.readers[me];
-        $if (own.depth != 0) { mvc_sync_stop(); }
+        $if (own.depth != 0) { runtime_sync_stop(); }
     }
-    $var: uint32 target <- mvc_rcu_start(r);
-    $while (!mvc_rcu_elapsed(r, target)) { }
+    $var: uint32 target <- runtime_rcu_start(r);
+    $while (!runtime_rcu_elapsed(r, target)) { }
 }
 # waits by suspending
-$async $fn: mvc_rcu_wait(*MvcRcu r, uint32 target) -> void {
-    $while (!mvc_rcu_elapsed(r, target)) { $yield; }
+$async $fn: runtime_rcu_wait(*MvcRcu r, uint32 target) -> void {
+    $while (!runtime_rcu_elapsed(r, target)) { $yield; }
 }

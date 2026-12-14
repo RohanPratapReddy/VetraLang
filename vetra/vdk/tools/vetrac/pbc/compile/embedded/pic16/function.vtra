@@ -274,9 +274,9 @@ $fn: p16_alloc_slots(ptr cx, ptr f, ptr rf) -> void {
 # ---- prologue, epilogue, trap stubs -----------------------------------------------------------------------------------------------------
 $fn: p16_prologue(ptr cx, ptr rf) -> void {
     $if (rd(rf, RF_INTERRUPT) == 0) { $ret; }
-    # DS39582C Example 14-1 context save in Common RAM (0x7C..0x7F), then save A/S/B/R/tmp into __mvc_p16_irqsave via IRP:FSR
+    # DS39582C Example 14-1 context save in Common RAM (0x7C..0x7F), then save A/S/B/R/tmp into __runtime_p16_irqsave via IRP:FSR
     out_line(cx, "    movwf 0x7c\n    swapf 0x03,0\n    bcf 0x03,5\n    bcf 0x03,6\n    movwf 0x7d\n    movf 0x0a,0\n    movwf 0x7e\n    clrf 0x0a\n    movf 0x04,0\n    movwf 0x7f");
-    out_line(cx, "    bcf 0x03,7\n    movlw hi8(__mvc_p16_irqsave)\n    movwf 0x04\n    btfsc 0x04,0\n    bsf 0x03,7\n    movlw lo8(__mvc_p16_irqsave)\n    movwf 0x04");
+    out_line(cx, "    bcf 0x03,7\n    movlw hi8(__runtime_p16_irqsave)\n    movwf 0x04\n    btfsc 0x04,0\n    bsf 0x03,7\n    movlw lo8(__runtime_p16_irqsave)\n    movwf 0x04");
     $var: int64 k <- 0;
     $while (k < 12) {
         out_with(cx, "    movf ", P16_A + k, ",0\n    movwf 0x00\n    incf 0x04,1");
@@ -284,23 +284,23 @@ $fn: p16_prologue(ptr cx, ptr rf) -> void {
     }
     k <- 0;
     $while (k < 8) {
-        out_with(cx, "    movf __mvc_p16_b+", k, ",0\n    movwf 0x00\n    incf 0x04,1");
+        out_with(cx, "    movf __runtime_p16_b+", k, ",0\n    movwf 0x00\n    incf 0x04,1");
         k <- k + 1;
     }
     k <- 0;
     $while (k < 8) {
-        out_with(cx, "    movf __mvc_p16_r+", k, ",0\n    movwf 0x00\n    incf 0x04,1");
+        out_with(cx, "    movf __runtime_p16_r+", k, ",0\n    movwf 0x00\n    incf 0x04,1");
         k <- k + 1;
     }
     k <- 0;
     $while (k < 4) {
-        out_with(cx, "    movf __mvc_p16_tmp+", k, ",0\n    movwf 0x00\n    incf 0x04,1");
+        out_with(cx, "    movf __runtime_p16_tmp+", k, ",0\n    movwf 0x00\n    incf 0x04,1");
         k <- k + 1;
     }
 }
 $fn: p16_epilogue(ptr cx, ptr rf) -> void {
     $if (rd(rf, RF_INTERRUPT) == 0) { out_line(cx, "    return"); $ret; }
-    out_line(cx, "    bcf 0x03,5\n    bcf 0x03,6\n    bcf 0x03,7\n    movlw hi8(__mvc_p16_irqsave)\n    movwf 0x04\n    btfsc 0x04,0\n    bsf 0x03,7\n    movlw lo8(__mvc_p16_irqsave)\n    movwf 0x04");
+    out_line(cx, "    bcf 0x03,5\n    bcf 0x03,6\n    bcf 0x03,7\n    movlw hi8(__runtime_p16_irqsave)\n    movwf 0x04\n    btfsc 0x04,0\n    bsf 0x03,7\n    movlw lo8(__runtime_p16_irqsave)\n    movwf 0x04");
     $var: int64 k <- 0;
     $while (k < 12) {
         out_with(cx, "    movf 0x00,0\n    movwf ", P16_A + k, "\n    incf 0x04,1");
@@ -308,22 +308,22 @@ $fn: p16_epilogue(ptr cx, ptr rf) -> void {
     }
     k <- 0;
     $while (k < 8) {
-        out_with(cx, "    movf 0x00,0\n    movwf __mvc_p16_b+", k, "\n    incf 0x04,1");
+        out_with(cx, "    movf 0x00,0\n    movwf __runtime_p16_b+", k, "\n    incf 0x04,1");
         k <- k + 1;
     }
     k <- 0;
     $while (k < 8) {
-        out_with(cx, "    movf 0x00,0\n    movwf __mvc_p16_r+", k, "\n    incf 0x04,1");
+        out_with(cx, "    movf 0x00,0\n    movwf __runtime_p16_r+", k, "\n    incf 0x04,1");
         k <- k + 1;
     }
     k <- 0;
     $while (k < 4) {
-        out_with(cx, "    movf 0x00,0\n    movwf __mvc_p16_tmp+", k, "\n    incf 0x04,1");
+        out_with(cx, "    movf 0x00,0\n    movwf __runtime_p16_tmp+", k, "\n    incf 0x04,1");
         k <- k + 1;
     }
     out_line(cx, "    movf 0x7f,0\n    movwf 0x04\n    movf 0x7e,0\n    movwf 0x0a\n    swapf 0x7d,0\n    movwf 0x03\n    swapf 0x7c,1\n    swapf 0x7c,0\n    retfie");
 }
-# development trap stubs: write (kind, file, line) into mvc_trap_report__p16p (10 bytes) and jump to mvc_p16_report
+# development trap stubs: write (kind, file, line) into runtime_trap_report__p16p (10 bytes) and jump to runtime_p16_report
 $fn: p16_stubs(ptr cx) -> void {
     $if (!bare_on(cx)) { $ret; }
     $var: ptr pending <- rdp(cx, X_BARE_PENDING);
@@ -337,15 +337,15 @@ $fn: p16_stubs(ptr cx) -> void {
             out_with(cx, "    movlw lo8(.Lbf", rd(s, BS_FILE), ")\n    movwf 0x74");
             out_with(cx, "    movlw hi8(.Lbf", rd(s, BS_FILE), ")\n    movwf 0x75");
         }
-        p16_at_sym(cx, "mvc_trap_report__p16p", 0);
-        out_line(cx, "    movlw 6\n    call mvc_p16_store");
+        p16_at_sym(cx, "runtime_trap_report__p16p", 0);
+        out_line(cx, "    movlw 6\n    call runtime_p16_store");
         $var: int64 line <- rd(s, BS_LINE);
         out_with(cx, "    movlw ", line & 255, "\n    movwf 0x70");
         out_with(cx, "    movlw ", (line >&s 8) & 255, "\n    movwf 0x71");
         out_with(cx, "    movlw ", (line >&s 16) & 255, "\n    movwf 0x72");
         out_with(cx, "    movlw ", (line >&s 24) & 255, "\n    movwf 0x73");
-        p16_at_sym(cx, "mvc_trap_report__p16p", 6);
-        out_line(cx, "    movlw 4\n    call mvc_p16_store\n    goto mvc_p16_report");
+        p16_at_sym(cx, "runtime_trap_report__p16p", 6);
+        out_line(cx, "    movlw 4\n    call runtime_p16_store\n    goto runtime_p16_report");
         i <- i + 1;
     }
     list_cut(pending, 0);
@@ -424,7 +424,7 @@ $fn: p16_emit(ptr cx) -> void {
     $var: bool has_irq <- p16_check_call_graph(cx, fs, reach_irq);
     bare_start(cx);
     $if (has_irq) {
-        out_line(cx, ".section .p16irqframe,\"aw\",%nobits\n    .weak __mvc_p16_irqsave\n__mvc_p16_irqsave:\n    .zero 32");
+        out_line(cx, ".section .p16irqframe,\"aw\",%nobits\n    .weak __runtime_p16_irqsave\n__runtime_p16_irqsave:\n    .zero 32");
     }
     $var: int64 i <- 0;
     $while (i < list_len(fs)) { p16_function(cx, list_get(fs, i) as ptr, i, load_i64(reach_irq + 8 * i) != 0); i <- i + 1; }

@@ -14,7 +14,7 @@ Labels, used strictly: **run** (built and executed in a test), **bytes** (built 
 | AArch64 | built (`back/arm64/`) | **bytes** on this host: assembles with `clang`; the job `cross` of `testing.yml` runs programs and comparisons under a user mode emulator on a runner (reported passing in run 47493280338) | none |
 | RISC-V RV64IMAC, RV64GC | built (`back/riscv64/`) | **bytes** on this host, the same job and run | none |
 | ARM Cortex-M: ARMv6-M, ARMv7-M, ARMv7E-M, ARMv8-M Baseline and Mainline (`--target=armv6m`, `armv7m`, `armv7em`, `armv8m-base`, `armv8m-main`; `back/thumb/`) | built, firmware and kernel profiles; integer code, no FPU, DSP or TrustZone instructions | **bytes**: assembles with `clang` (`run/narrow_targets`); never linked or executed | none |
-| ARM Cortex-A and Cortex-R, 32 bit: ARMv7-A, ARMv7-R, Thumb code (`--target=armv7a`, `armv7r`; the Cortex-M back end) | written 2026-12-05, firmware and kernel profiles; no hardware divide instructions, no `@interrupt`, no chip descriptions or start up code; `mvc_fault_entry` for an exception table of the program reports the exception mode's link register. Entry from an ARM state vector table is the program's | **syntax**: the core and parts sources assembled with `clang`; nothing linked or run | none |
+| ARM Cortex-A and Cortex-R, 32 bit: ARMv7-A, ARMv7-R, Thumb code (`--target=armv7a`, `armv7r`; the Cortex-M back end) | written 2026-12-05, firmware and kernel profiles; no hardware divide instructions, no `@interrupt`, no chip descriptions or start up code; `runtime_fault_entry` for an exception table of the program reports the exception mode's link register. Entry from an ARM state vector table is the program's | **syntax**: the core and parts sources assembled with `clang`; nothing linked or run | none |
 | ARM instruction set code: ARMv4T, ARMv5TE, ARMv6K, ARMv7-A, ARMv7-R (`--target=armv4t`, `armv5te`, `armv6k`, `armv7a-arm`, `armv7r-arm`) | written 2026-12-05, firmware and kernel profiles; Section 10 | **syntax**: toolkit and parts sources assembled with `clang`; nothing linked or run | none |
 | RISC-V RV32IMAC, `ilp32` (`--target=riscv32`; `back/riscv32/`) | built, firmware and kernel profiles | **bytes**, the same test | none |
 | RV32 without M or A, RV32E | built, selected by a chip description ([29-mvc-chips.md](29-mvc-chips.md)) | images linked once; the routines that replace missing instructions never run | none |
@@ -32,7 +32,7 @@ Labels, used strictly: **run** (built and executed in a test), **bytes** (built 
 | SPARC Version 8, 32 bit, big endian (`--target=sparc`; `back/sparc/`) | written 2026-12-05, firmware and kernel profiles; Section 17 | **syntax**: a part, a shared narrow part, the core and toolkit facades assembled with `clang`; nothing linked or run | none |
 | 8051 (`--target=8051`; `back/mcs51/`), mvc's own assembler and linker | written 2026-12-05, firmware and kernel profiles; [34-mvc-assembler-and-objects.md](34-mvc-assembler-and-objects.md), Section 8 | **linked**: probes built into images by mvc itself, some bytes read; no independent assembler or simulator, nothing run | none |
 | STM8 (`--target=stm8`; `back/stm8/`), mvc's own assembler and linker | written 2026-12-05, firmware and kernel profiles; [34-mvc-assembler-and-objects.md](34-mvc-assembler-and-objects.md), Section 9 | **linked**: probes built into images by mvc itself, vector table and startup bytes read against PM0044; no independent assembler or simulator, nothing run | none |
-| PIC10 baseline 12-bit (`--target=pic10`; `back/pic10/`), mvc's own assembler and linker | written 2026-12-06, firmware and kernel profiles, 8/16-bit values; static call-graph checks (no `@interrupt`, no recursion, no indirect calls, depth <= 2 total); [34-mvc-assembler-and-objects.md](34-mvc-assembler-and-objects.md), Section 15 | **linked**: probes built into images by mvc itself for `pic10f200` and `pic10f202`, ELF32 little-endian `EM_MCHP_PIC` (204) header, all 33 opcodes, reset/startup (`FSR` mask `andlw 0x1f`), `.mvc.data_init`, and `CALL main` bytes read against Microchip DS40001239F; no independent assembler or simulator, nothing run | none |
+| PIC10 baseline 12-bit (`--target=pic10`; `back/pic10/`), mvc's own assembler and linker | written 2026-12-06, firmware and kernel profiles, 8/16-bit values; static call-graph checks (no `@interrupt`, no recursion, no indirect calls, depth <= 2 total); [34-mvc-assembler-and-objects.md](34-mvc-assembler-and-objects.md), Section 15 | **linked**: probes built into images by mvc itself for `pic10f200` and `pic10f202`, ELF32 little-endian `EM_MCHP_PIC` (204) header, all 33 opcodes, reset/startup (`FSR` mask `andlw 0x1f`), `.runtime.data_init`, and `CALL main` bytes read against Microchip DS40001239F; no independent assembler or simulator, nothing run | none |
 | PIC16 mid-range 14-bit (`--target=pic16`; `back/pic16/`), mvc's own assembler and linker | written 2026-12-06, firmware and kernel profiles; static call-graph checks (no recursion, no indirect calls, depth <= 6, disjoint main/IRQ); [34-mvc-assembler-and-objects.md](34-mvc-assembler-and-objects.md), Section 14 | **linked**: probes built into images by mvc itself, ELF32 little-endian `EM_MCHP_PIC` (204) header, reset (`0x0000`) and IRQ (`0x0004`) vectors, startup sequence, and `.data` bytes read against Microchip DS39582C; no independent assembler or simulator, nothing run | none |
 | PIC18 (`--target=pic18`; `back/pic18/`), mvc's own assembler and linker | written 2026-12-05, firmware and kernel profiles; [34-mvc-assembler-and-objects.md](34-mvc-assembler-and-objects.md), Section 10 | **linked**: probes built into images by mvc itself, ELF32 little-endian `EM_MCHP_PIC` header, vector table, and startup bytes read against DS40001412G; no independent assembler or simulator, nothing run | none |
 | PIC24 / dsPIC (`--target=pic24`; `back/pic24/`), mvc's own assembler and linker | written 2026-12-05, firmware and kernel profiles; [34-mvc-assembler-and-objects.md](34-mvc-assembler-and-objects.md), Section 11 | **linked**: probes built into images by mvc itself, ELF32 little-endian `EM_DSPIC30F` (118) header, reset/IVT vectors, and startup bytes read against DS70000157G; no independent assembler or simulator, nothing run | none |
@@ -137,7 +137,7 @@ Step 5: built and **bytes** only, from documents the owner provided (Section 8).
 
 ## 6. Bare metal development run time (targets with narrow pointers)
 
-Differences from the table below: on `wasm32` the report ends in `unreachable`, the stack of local variables is tested against `mvc_stack_limit` and
+Differences from the table below: on `wasm32` the report ends in `unreachable`, the stack of local variables is tested against `runtime_stack_limit` and
 there is no fault entry; on Xtensa the report does not mask interrupts, ends in `ILL`, and there is no fault entry; on AVR the report masks
 interrupts and stays in a loop, there is no fault entry, and a trap of a production build is `CLI` and a jump to itself.
 
@@ -148,11 +148,11 @@ target and in every profile (written, untested): [30-mvc-async.md](30-mvc-async.
 
 | Part | Behaviour |
 | :--- | :--- |
-| report | every trap of generated code calls a stub of its line; the stubs end in the weak `mvc_bare_report`, which masks interrupts, calls `mvc_trap_report(uint32 kind, *char8 file, uint32 line)` once and then executes an undefined instruction |
-| hook | the program defines `mvc_trap_report` and writes to its own debug channel (serial port, trace unit, memory); the default returns at once |
+| report | every trap of generated code calls a stub of its line; the stubs end in the weak `runtime_bare_report`, which masks interrupts, calls `runtime_trap_report(uint32 kind, *char8 file, uint32 line)` once and then executes an undefined instruction |
+| hook | the program defines `runtime_trap_report` and writes to its own debug channel (serial port, trace unit, memory); the default returns at once |
 | kinds | 1 bounds, 2 overflow, 3 divide, 4 shift, 5 undefined, 6 conversion, 7 stack limit, 8 fault |
-| stack | every function entry tests the frame and its outgoing arguments against `__mvc_stack_limit`; past it the stack pointer is set to `__mvc_stack_top` and kind 7 is reported. Both symbols come from the program's linker script; without them the link fails |
-| faults | the weak `mvc_fault_entry` is for the program to install (vector table entries on Cortex-M; `mtvec` or `stvec` on RISC-V, which needs it aligned to 4); it reports kind 8, no file, and the address of the faulting instruction as the line |
+| stack | every function entry tests the frame and its outgoing arguments against `__runtime_stack_limit`; past it the stack pointer is set to `__runtime_stack_top` and kind 7 is reported. Both symbols come from the program's linker script; without them the link fails |
+| faults | the weak `runtime_fault_entry` is for the program to install (vector table entries on Cortex-M; `mtvec` or `stvec` on RISC-V, which needs it aligned to 4); it reports kind 8, no file, and the address of the faulting instruction as the line |
 | memory | the report needs `.bss` zeroed (the flag that stops a report from reporting itself) |
 
 Limits: some stack is written before the test, and the limit needs that margin: on RISC-V the 64 bytes of registers an interrupt handler saves; on
@@ -222,7 +222,7 @@ avr-gcc ABI; Cadence, Xtensa Instruction Set Architecture Summary (RI-2021.8), s
 | interrupts | `@interrupt` refused (vector numbers belong to a device) | `@interrupt` refused (vectors and levels depend on the configuration) |
 | layout | `mvc`'s own natural alignment; agreement with avr-gcc structures is not established | packed layouts with unaligned members are refused |
 | core library | without `registers`, `ring`, `timer` | without `interrupts` |
-| the program supplies | `__SREG__`, `__SP_L__`, `__SP_H__`, start up code (copies `.rodata` and `.data` to the data space, clears `.bss`, sets the stack, keeps `r1` zero), linker script, `__mvc_stack_limit`, `__mvc_stack_top` | window overflow and underflow handlers, a linker script that places literals, start up code, the two stack symbols |
+| the program supplies | `__SREG__`, `__SP_L__`, `__SP_H__`, start up code (copies `.rodata` and `.data` to the data space, clears `.bss`, sets the stack, keeps `r1` zero), linker script, `__runtime_stack_limit`, `__runtime_stack_top` | window overflow and underflow handlers, a linker script that places literals, start up code, the two stack symbols |
 
 Constant data of AVR lies in the data space (no use of program memory for data). The last row is what a build without a chip leaves to the program;
 with `--chip` `mvc` writes the start up code, vector table and linker script, and Xtensa may be built for CALL0: [29-mvc-chips.md](29-mvc-chips.md).
@@ -237,7 +237,7 @@ with `--chip` `mvc` writes the start up code, vector table and linker script, an
 | `$asm` | `$target <- "x86"` (`i386`), Intel syntax; inputs in `eax`, `ecx`, `edx`, `ebx`, `esi`, `edi`, output from `eax` |
 | interrupts | `@interrupt` functions save the eight general registers and end in `IRETL`; `(frame, uint32 code)` for vectors with an error code. Segment registers are not reloaded |
 | atomics | one, two and four bytes (`LOCK CMPXCHG`, `LOCK XADD`, `XCHG`); 64 bit atomics and volatile accesses are refused |
-| development run time | as Section 6; `mvc_fault_entry` for vectors without an error code, `mvc_fault_entry_code` for those with; both take it that the privilege level did not change |
+| development run time | as Section 6; `runtime_fault_entry` for vectors without an error code, `runtime_fault_entry_code` for those with; both take it that the privilege level did not change |
 | images | `-c` and `-S` use the host `as --32`; a link uses `ld -m elf_i386` (or `--ld`) with the program's script. With `--chip=pc-multiboot` mvc writes a Multiboot header, start up code and script (page 29, Section 4.1) |
 | memory | one flat model; `ds` and `es` name the same memory (copies use string instructions) |
 | refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, floating point, system calls |
@@ -253,7 +253,7 @@ with `--chip` `mvc` writes the start up code, vector table and linker script, an
 | `armv6k` | exclusive access of one, two and four bytes; the barrier is the CP15 operation (it needs `r5`) |
 | divide | software on every one of these targets |
 | `$asm` | `$target <- "arm"` or `"thumb"` selects blocks for both instruction sets; `@cfg(target_feature = "thumb-mode")` tells them apart |
-| interrupts | `@interrupt` is refused: exception entry is a `@naked` function with `$asm`; `mvc_fault_entry` for the program's vector table masks IRQ and FIQ |
+| interrupts | `@interrupt` is refused: exception entry is a `@naked` function with `$asm`; `runtime_fault_entry` for the program's vector table masks IRQ and FIQ |
 | library | context switching has a form without BLX; `panic_stand` masks through the status register and loops without WFI; the RP2040 second core start exists only in Thumb code; the spinlock needs `armv6k` or later |
 | absent | mixing with Thumb objects (untested), hosted programs. Chip descriptions and start up code: `bcm2835`, `sam9x60`, `sama5d27` (page 29, Section 4.1) |
 
@@ -272,7 +272,7 @@ Application Binary Interface (SLAA534A). The places of arguments of one C probe 
 | atomics | one and two bytes, made indivisible by clearing GIE with the status register saved; a non maskable interrupt is not held off |
 | interrupts | `@interrupt` functions save `r4` to `r15` and end in `RETI`; the one parameter, if written, is the address of the saved status register, the program counter behind it. The vector table is the program's |
 | `$asm` | `$target <- "msp430"`; at most four inputs in `r12` to `r15`, output from `r12`; 16 bits at most; `r0` to `r4` cannot be clobbered |
-| development run time | as Section 6; no fault entry (the processor resets on its faults); a trap of a production build clears GIE and stays at one place. Without a chip description the program supplies `__mvc_stack_limit`, `__mvc_stack_top`, start up code and the linker script; the limit needs room for the 14 bytes a function saves and the 10 more of a handler |
+| development run time | as Section 6; no fault entry (the processor resets on its faults); a trap of a production build clears GIE and stays at one place. Without a chip description the program supplies `__runtime_stack_limit`, `__runtime_stack_top`, start up code and the linker script; the limit needs room for the 14 bytes a function saves and the 10 more of a handler |
 | images | `-c` and `-S` use `clang` (whose MSP430 target it marks experimental); a link needs `--ld` and the program's script, and has never been made |
 | refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, floating point, system calls, volatile and atomic accesses of 32 and 64 bits, `$asm` values wider than 16 bits |
 | library | the core facade without `registers`, `ring`, `timer`; no `library/kernel`; chip descriptions and a device library: page 29, Sections 4.1 and 13; the toolkit core facade compiles, the rest of the toolkit was not tried |
@@ -293,7 +293,7 @@ stack; the finer rules of the O32 convention (a 64 bit value in an even and odd 
 | atomics | one, two and four bytes by `LL` and `SC` (the narrow ones on the word around them), ordering by `SYNC`; a development build traps a two byte atomic at an odd address |
 | interrupts | `@interrupt` functions save every register a call may change, `LO` and `HI`, and end in `ERET`. They do not enable interrupts again, do not switch shadow register sets or stacks and do not save DSP or floating point registers; the one parameter is the address of the saved registers. Vectors are the program's |
 | `$asm` | `$target <- "mips"`; at most four inputs in `$a0` to `$a3`, output from `$v0`; the assembler fills branch delay slots unless the block says `.set noreorder`; the preserved registers, `$sp`, `$k0`, `$k1` and `$zero` cannot be clobbered |
-| development run time | as Section 6; `mvc_fault_entry` for the exception vector passes `EPC`. Without a chip description the program supplies `__mvc_stack_limit`, `__mvc_stack_top`, start up code and the linker script |
+| development run time | as Section 6; `runtime_fault_entry` for the exception vector passes `EPC`. Without a chip description the program supplies `__runtime_stack_limit`, `__runtime_stack_top`, start up code and the linker script |
 | images | `-c` and `-S` use `clang` (`mipsel`, no ABI calls, soft float); a link needs `--ld` and the program's script, and has never been made |
 | refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, floating point, system calls, volatile and atomic accesses of 64 bits |
 | library | the core facade; no `library/kernel`; PIC32MX chip descriptions and a device library: page 29, Sections 4.1 and 13; the toolkit core facade compiles, the rest of the toolkit was not tried |
@@ -313,7 +313,7 @@ Standard for the LoongArch Architecture (version 20251210), from Loongson's own 
 | atomics | one, two, four and eight bytes by `LL` and `SC` loops (the narrow ones on the word around them) between `DBAR 0`; a development build traps a two byte read and write atomic at an odd address |
 | interrupts | `@interrupt` functions save `$ra`, `$a0` to `$a7` and `$t0` to `$t8` on the current stack and end in `ERTN`; the one parameter is the address of those registers. Exception entry registers, vectors and nesting are the program's |
 | `$asm` | `$target <- "loongarch64"`; at most six inputs in `$a0` to `$a5`, output from `$a0`; the static registers, `$sp`, `$tp`, `$r21` and `$zero` cannot be clobbered |
-| development run time | as Section 6; the report clears `CRMD.IE`; `mvc_fault_entry` for an exception entry of the program passes the low 32 bits of `ERA` as the line |
+| development run time | as Section 6; the report clears `CRMD.IE`; `runtime_fault_entry` for an exception entry of the program passes the low 32 bits of `ERA` as the line |
 | images | `-c` and `-S` use `clang` (`lp64s`, soft float, no relaxation); a link needs `--ld` and the program's script, and has never been made |
 | refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, floating point, system calls |
 | library | the core facade and the toolkit facades compile; `library/kernel` has the spinlock only; one description in the reset state, `loongarch64-reset` (page 29, Section 4.1) |
@@ -334,7 +334,7 @@ Hexagon V68 Programmer's Reference Manual (80-N2040-46), from `docs.qualcomm.com
 | atomics | one, two and four bytes by `memw_locked` loops (the narrow ones on the word around them) between `barrier`; a development build traps a two byte read and write atomic at an odd address |
 | interrupts | `@interrupt` is refused: events enter through vectors and system registers of the privileged level; a `@naked` function of `$asm` is the program's way |
 | `$asm` | `$target <- "hexagon"`; at most six inputs in `R0` to `R5`, output from `R0`; `R16` to `R27`, `R29` to `R31` and `gp` cannot be clobbered |
-| development run time | as Section 6, without masking interrupts in the report and without `mvc_fault_entry`; a trap ends in `trap0(#0)`, whose effect is the vector the system installs |
+| development run time | as Section 6, without masking interrupts in the report and without `runtime_fault_entry`; a trap ends in `trap0(#0)`, whose effect is the vector the system installs |
 | images | `-c` and `-S` use `clang`; a link needs `--ld` and the program's script, and has never been made |
 | refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, `@interrupt`, floating point, system calls |
 | library | the core facade and the toolkit facades compile; `library/kernel` has the spinlock only; no chip descriptions or start up code |
@@ -368,7 +368,7 @@ names compatible with the embedded ABI; the places of the arguments of one C pro
 | atomics | one, two and four bytes by `lwarx` and `stwcx.` (the narrow ones on the word around them), ordering by `sync`; a development build traps a two byte read and write atomic at an odd address |
 | interrupts | `@interrupt` functions save `r0`, `r3` to `r12`, `LR`, `CTR`, `XER` and `CR` on the current stack and end in `rfi`: for external and other non critical interrupts. `SRR0` and `SRR1` are not saved, so they do not nest; critical, debug and machine check interrupts return by other instructions and are the program's (`@naked`). Vectors are the program's |
 | `$asm` | `$target <- "powerpc"`, registers written `%r3`; at most six inputs in `r3` to `r8`, output from `r3`; `r1`, `r2`, `r13` to `r31`, `cr2` to `cr4` and `cr` cannot be clobbered |
-| development run time | as Section 6; the report clears `MSR[EE]`; `mvc_fault_entry` for a vector of the program passes `SRR0` |
+| development run time | as Section 6; the report clears `MSR[EE]`; `runtime_fault_entry` for a vector of the program passes `SRR0` |
 | images | `-c` and `-S` use `clang`; a link needs `--ld` and the program's script, and has never been made |
 | refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, floating point, system calls, volatile and atomic accesses of 64 bits |
 | library | the core facade and the toolkit facades compile (little endian device rings are not present, Section 15); `library/kernel` has the spinlock only; chip description `mpc860` and a device library: page 29, Sections 4.1 and 13 |
@@ -392,7 +392,7 @@ no alignment of the pair, which is also what `clang` does with one C probe.
 | atomics | loads and stores of one, two and four bytes; ordering by `stbar` and, as the full barrier, `stbar` with an `ldstub` into the frame. Version 8 has no compare and swap: `atomic_fetch_add` and `atomic_compare_exchange` are refused |
 | interrupts | `@interrupt` is refused: a trap enters a register window that may be the invalid one. Entries are the program's trap table in assembly |
 | `$asm` | `$target <- "sparc"`; at most six inputs in `%o0` to `%o5`, output from `%o0`; `%g2` to `%g7`, `%o6`, `%fp` and `%i0` to `%i7` cannot be clobbered; the delay slots are the program's |
-| development run time | as Section 6; the report raises `PSR[PIL]` to 15, which does not mask level 15. There is no `mvc_fault_entry`. Everything in it needs the supervisor state |
+| development run time | as Section 6; the report raises `PSR[PIL]` to 15, which does not mask level 15. There is no `runtime_fault_entry`. Everything in it needs the supervisor state |
 | images | `-c` and `-S` use `clang`; a link needs `--ld` and the program's script, and has never been made |
 | refused by name | the user profile, `--pic`, `@interrupt`, `-g`, `--stack-probe`, floating point, system calls, volatile and atomic accesses of 64 bits, the two read and write atomics |
 | library | the core facade and the toolkit facades compile; the `library/kernel` facade does not, its locks needing compare and swap; chip description `gr712rc` and a device library: page 29, Sections 4.1 and 13 |

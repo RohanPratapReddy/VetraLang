@@ -172,8 +172,8 @@ $fn: sh_by_width(int64 n, ptr one, ptr two, ptr four) -> ptr {
 $fn: sh_store_result(ptr cx, ptr rf, int64 w, int64 d) -> void {
     $var: int64 n <- size_of_width(w);
     $if (n < 8) {
-        $if (signed_width(w)) { sh_call(cx, rf, sh_by_width(n, "mvc_sh4_sx1", "mvc_sh4_sx2", "mvc_sh4_sx4")); }
-        $else { sh_call(cx, rf, sh_by_width(n, "mvc_sh4_zx1", "mvc_sh4_zx2", "mvc_sh4_zx4")); }
+        $if (signed_width(w)) { sh_call(cx, rf, sh_by_width(n, "runtime_sh4_sx1", "runtime_sh4_sx2", "runtime_sh4_sx4")); }
+        $else { sh_call(cx, rf, sh_by_width(n, "runtime_sh4_zx1", "runtime_sh4_zx2", "runtime_sh4_zx4")); }
     }
     sh_put_a(cx, rf, d);
 }
@@ -215,8 +215,8 @@ $fn: sh_check(ptr cx, ptr rf, bool want_t, int64 kind) -> void {
 $fn: sh_check_fits(ptr cx, ptr rf, int64 w) -> void {
     $var: int64 n <- size_of_width(w);
     $if (n >= 8) { $ret; }
-    $if (signed_width(w)) { sh_call(cx, rf, sh_by_width(n, "mvc_sh4_fits_s1", "mvc_sh4_fits_s2", "mvc_sh4_fits_s4")); }
-    $else { sh_call(cx, rf, sh_by_width(n, "mvc_sh4_fits_u1", "mvc_sh4_fits_u2", "mvc_sh4_fits_u4")); }
+    $if (signed_width(w)) { sh_call(cx, rf, sh_by_width(n, "runtime_sh4_fits_s1", "runtime_sh4_fits_s2", "runtime_sh4_fits_s4")); }
+    $else { sh_call(cx, rf, sh_by_width(n, "runtime_sh4_fits_u1", "runtime_sh4_fits_u2", "runtime_sh4_fits_u4")); }
     sh_check(cx, rf, true, TRAP_OVERFLOW);
 }
 
@@ -226,7 +226,7 @@ $fn: sh_shift(ptr cx, ptr rf, int64 op, int64 w) -> void {
     $var: bool arithmetic <- op == B_SHR && signed_width(w);
     $if ((w & (W_CHECK_SHIFT | W_SHIFT_FILL)) != 0) {
         out_with(cx, "    mov #", bits, ",r7");
-        sh_call(cx, rf, "mvc_sh4_count");
+        sh_call(cx, rf, "runtime_sh4_count");
         $if ((w & W_CHECK_SHIFT) != 0) { sh_check(cx, rf, true, TRAP_SHIFT); }
         $else {
             $var: int64 fine <- local_label(cx);
@@ -239,9 +239,9 @@ $fn: sh_shift(ptr cx, ptr rf, int64 op, int64 w) -> void {
         out_with(cx, "    mov #", bits - 1, ",r7");
         out_line(cx, "    and r2,r7");
     }
-    $if (op == B_SHL) { sh_call(cx, rf, "mvc_sh4_shl"); }
-    $else $if (arithmetic) { sh_call(cx, rf, "mvc_sh4_sar"); }
-    $else { sh_call(cx, rf, "mvc_sh4_shr"); }
+    $if (op == B_SHL) { sh_call(cx, rf, "runtime_sh4_shl"); }
+    $else $if (arithmetic) { sh_call(cx, rf, "runtime_sh4_sar"); }
+    $else { sh_call(cx, rf, "runtime_sh4_shr"); }
 }
 $fn: sh_divide(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
     $var: bool s <- signed_width(w);
@@ -252,19 +252,19 @@ $fn: sh_divide(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> 
     sh_get_a(cx, rf, a);
     sh_get_b(cx, rf, b);
     $if (s && size_of_width(w) == 8 && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) {
-        sh_call(cx, rf, "mvc_sh4_smallest");
+        sh_call(cx, rf, "runtime_sh4_smallest");
         sh_check(cx, rf, false, TRAP_OVERFLOW);
     }
-    $if (!s) { sh_call(cx, rf, "mvc_sh4_div"); }
-    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { sh_call(cx, rf, "mvc_sh4_div_floor"); }
-    $else { sh_call(cx, rf, "mvc_sh4_div_signed"); }
+    $if (!s) { sh_call(cx, rf, "runtime_sh4_div"); }
+    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { sh_call(cx, rf, "runtime_sh4_div_floor"); }
+    $else { sh_call(cx, rf, "runtime_sh4_div_signed"); }
     $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) {
         out_line(cx, "    mov r4,r0\n    mov r5,r1");
     }
     $if ((w & W_CHECK_OVERFLOW) != 0) { sh_check_fits(cx, rf, w); }
     sh_store_result(cx, rf, w, d);
 }
-# call a two-argument 64-bit helper (e.g. mvc_mul_overflow_u64 / i64) with 16 bytes pushed on r15
+# call a two-argument 64-bit helper (e.g. runtime_mul_overflow_u64 / i64) with 16 bytes pushed on r15
 $fn: sh_call_pair(ptr cx, ptr rf, ptr helper, int64 a, int64 b) -> void {
     out_line(cx, "    add #-16,r15");
     sh_get_a(cx, rf, a);
@@ -288,14 +288,14 @@ $fn: sh_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> 
     $var: bool s <- signed_width(w);
     $var: bool arithmetic <- false;
     $if (op == B_ADD) {
-        $if (check && size_of_width(w) == 8 && s) { sh_call(cx, rf, "mvc_sh4_add_s"); }
-        $else { sh_call(cx, rf, "mvc_sh4_add"); }
+        $if (check && size_of_width(w) == 8 && s) { sh_call(cx, rf, "runtime_sh4_add_s"); }
+        $else { sh_call(cx, rf, "runtime_sh4_add"); }
         arithmetic <- true;
     } $else $if (op == B_SUB) {
-        $if (check && size_of_width(w) == 8 && s) { sh_call(cx, rf, "mvc_sh4_sub_s"); }
-        $else { sh_call(cx, rf, "mvc_sh4_sub"); }
+        $if (check && size_of_width(w) == 8 && s) { sh_call(cx, rf, "runtime_sh4_sub_s"); }
+        $else { sh_call(cx, rf, "runtime_sh4_sub"); }
         arithmetic <- true;
-    } $else $if (op == B_MUL) { sh_call(cx, rf, "mvc_sh4_mul"); }
+    } $else $if (op == B_MUL) { sh_call(cx, rf, "runtime_sh4_mul"); }
     $else $if (op == B_AND) { out_line(cx, "    and r2,r0\n    and r3,r1"); }
     $else $if (op == B_OR) { out_line(cx, "    or r2,r0\n    or r3,r1"); }
     $else $if (op == B_XOR) { out_line(cx, "    xor r2,r0\n    xor r3,r1"); }
@@ -316,8 +316,8 @@ $fn: sh_compare(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> 
     } $else {
         $var: bool s <- signed_width(w);
         $var: bool want_less <- c == C_LT || c == C_GT;
-        $if (s) { sh_call(cx, rf, "mvc_sh4_cmp_slt"); }
-        $else { sh_call(cx, rf, "mvc_sh4_sub"); }
+        $if (s) { sh_call(cx, rf, "runtime_sh4_cmp_slt"); }
+        $else { sh_call(cx, rf, "runtime_sh4_sub"); }
         out_line(cx, "    movt r0");
         $if (!want_less) { out_line(cx, "    xor #1,r0"); }
     }
@@ -325,7 +325,7 @@ $fn: sh_compare(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> 
 }
 $fn: sh_negate(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
     sh_get_a(cx, rf, a);
-    sh_call(cx, rf, "mvc_sh4_neg");
+    sh_call(cx, rf, "runtime_sh4_neg");
     $if ((w & W_CHECK_OVERFLOW) != 0) {
         $if (size_of_width(w) == 8) { sh_check(cx, rf, false, TRAP_OVERFLOW); }
         $else { sh_check_fits(cx, rf, w); }
@@ -339,9 +339,9 @@ $fn: sh_constant(ptr cx, ptr rf, int64 d, int64 v) -> void {
     sh_load_u32(cx, rf, 1, hi);
     sh_put_a(cx, rf, d);
 }
-# continues when unsigned A < B (mvc_sh4_sub leaves T=1 iff A < B), else traps
+# continues when unsigned A < B (runtime_sh4_sub leaves T=1 iff A < B), else traps
 $fn: sh_check_below(ptr cx, ptr rf, int64 kind) -> void {
-    sh_call(cx, rf, "mvc_sh4_sub");
+    sh_call(cx, rf, "runtime_sh4_sub");
     sh_check(cx, rf, true, kind);
 }
 
@@ -355,7 +355,7 @@ $fn: sh_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
         $else { out_line(cx, "    mov.l @r6,r0\n    mov #0,r1"); }
     } $else {
         out_with(cx, "    mov #", n, ",r7");
-        sh_call(cx, rf, "mvc_sh4_load");
+        sh_call(cx, rf, "runtime_sh4_load");
     }
     sh_store_result(cx, rf, w, d);
 }
@@ -369,7 +369,7 @@ $fn: sh_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
         $else { out_line(cx, "    mov.l r0,@r6"); }
     } $else {
         out_with(cx, "    mov #", n, ",r7");
-        sh_call(cx, rf, "mvc_sh4_store");
+        sh_call(cx, rf, "runtime_sh4_store");
     }
 }
 $fn: sh_bytes(ptr cx, ptr rf, bool copy, int64 a, int64 b, int64 count) -> void {
@@ -380,8 +380,8 @@ $fn: sh_bytes(ptr cx, ptr rf, bool copy, int64 a, int64 b, int64 count) -> void 
     }
     sh_pointer(cx, rf, a);
     sh_load_u32(cx, rf, 7, count);
-    $if (copy) { sh_call(cx, rf, "mvc_sh4_copy"); }
-    $else { sh_call(cx, rf, "mvc_sh4_clear"); }
+    $if (copy) { sh_call(cx, rf, "runtime_sh4_copy"); }
+    $else { sh_call(cx, rf, "runtime_sh4_clear"); }
 }
 
 # ---- calls ------------------------------------------------------------------------------------------------------------------------------
@@ -425,7 +425,7 @@ $fn: sh_invoke(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> void
             out_line(cx, "    add r15,r6");
         }
         out_with(cx, "    mov #", n, ",r7");
-        sh_call(cx, rf, "mvc_sh4_store");
+        sh_call(cx, rf, "runtime_sh4_store");
         at <- at + n;
         i <- i + 2;
     }
@@ -447,10 +447,10 @@ $fn: sh_parameter(ptr cx, ptr rf, int64 offset, int64 k, int64 w) -> void {
     $var: int64 n <- size_of_width(w);
     sh_addr_fp(cx, rf, 6, rd(rf, RF_SH_FRAME) + 8 + at);
     out_with(cx, "    mov #", n, ",r7");
-    sh_call(cx, rf, "mvc_sh4_load");
+    sh_call(cx, rf, "runtime_sh4_load");
     sh_addr_fp(cx, rf, 6, sh_local_off(rf, offset));
     out_with(cx, "    mov #", n, ",r7");
-    sh_call(cx, rf, "mvc_sh4_store");
+    sh_call(cx, rf, "runtime_sh4_store");
 }
 $fn: sh_assembly_block(ptr cx, ptr record) -> void {
     buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
@@ -472,7 +472,7 @@ $fn: sh_assembly(ptr cx, ptr rf, ptr record) -> void {
         $var: int64 n <- size_of_width(rd(record, AS_OUT_WIDTH));
         sh_pointer(cx, rf, rd(record, AS_OUT));
         out_with(cx, "    mov #", n, ",r7");
-        sh_call(cx, rf, "mvc_sh4_store");
+        sh_call(cx, rf, "runtime_sh4_store");
     }
 }
 
@@ -487,7 +487,7 @@ $fn: sh_atomic_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
     sh_pointer(cx, rf, a);
     sh_hold(cx);
     out_with(cx, "    mov #", n, ",r7");
-    sh_call(cx, rf, "mvc_sh4_load");
+    sh_call(cx, rf, "runtime_sh4_load");
     sh_release(cx);
     sh_store_result(cx, rf, w, d);
 }
@@ -497,7 +497,7 @@ $fn: sh_atomic_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
     sh_pointer(cx, rf, a);
     sh_hold(cx);
     out_with(cx, "    mov #", n, ",r7");
-    sh_call(cx, rf, "mvc_sh4_store");
+    sh_call(cx, rf, "runtime_sh4_store");
     sh_release(cx);
 }
 $fn: sh_exchange_if(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
@@ -511,7 +511,7 @@ $fn: sh_exchange_if(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w)
     sh_hold(cx);
     out_line(cx, "    mov.l r6,@-r15");
     out_with(cx, "    mov #", n, ",r7");
-    sh_call(cx, rf, "mvc_sh4_load");
+    sh_call(cx, rf, "runtime_sh4_load");
     out_line(cx, "    mov.l @r15+,r6");
     # compare low n bytes of loaded r1:r0 against expected r3:r2
     out_line(cx, "    mov r0,r8\n    mov r1,r9\n    xor r2,r8\n    xor r3,r9");
@@ -522,7 +522,7 @@ $fn: sh_exchange_if(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w)
     out_with(cx, "    bf .Lok", end, "");
     out_line(cx, "    mov.l r0,@-r15\n    mov.l r1,@-r15\n    mov r4,r0\n    mov r5,r1");
     out_with(cx, "    mov #", n, ",r7");
-    sh_call(cx, rf, "mvc_sh4_store");
+    sh_call(cx, rf, "runtime_sh4_store");
     out_line(cx, "    mov.l @r15+,r1\n    mov.l @r15+,r0");
     sh_ok(cx, end);
     sh_release(cx);
@@ -535,12 +535,12 @@ $fn: sh_fetch_add(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 w) -> void {
     sh_hold(cx);
     out_line(cx, "    mov.l r6,@-r15");
     out_with(cx, "    mov #", n, ",r7");
-    sh_call(cx, rf, "mvc_sh4_load");
+    sh_call(cx, rf, "runtime_sh4_load");
     out_line(cx, "    mov r0,r4\n    mov r1,r5");
-    sh_call(cx, rf, "mvc_sh4_add");
+    sh_call(cx, rf, "runtime_sh4_add");
     out_line(cx, "    mov.l @r15+,r6");
     out_with(cx, "    mov #", n, ",r7");
-    sh_call(cx, rf, "mvc_sh4_store");
+    sh_call(cx, rf, "runtime_sh4_store");
     sh_release(cx);
     out_line(cx, "    mov r4,r0\n    mov r5,r1");
     sh_store_result(cx, rf, w, d);
@@ -619,5 +619,5 @@ $fn: sh_instruction(ptr cx, ptr rf, ptr i) -> void {
         sh_check_below(cx, rf, TRAP_BOUNDS);
     } $else $if (op == IR_ASSEMBLY) { sh_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { sh_trap(cx, rf, c); }
-    $else { die("mvc: an instruction the SH-4 back end does not have"); }
+    $else { die("pbc: an instruction the SH-4 back end does not have"); }
 }

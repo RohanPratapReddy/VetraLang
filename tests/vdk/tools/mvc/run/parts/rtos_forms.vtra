@@ -14,7 +14,7 @@ $extern: "C" $fn: expired_word(uint32 input) -> void { }
 
 $extern: "C" $fn: handler() -> void {
     $var: int32 woken <- 0;
-    $var: bool started <- mvc_freertos_timer_start_in_handler((&record[0]) as ptr, &woken);
+    $var: bool started <- runtime_freertos_timer_start_in_handler((&record[0]) as ptr, &woken);
     $unsafe {
         xQueueGiveFromISR((&record[0]) as ptr, &woken);
         xEventGroupSetBitsFromISR((&record[0]) as ptr, 1, &woken);
@@ -24,10 +24,10 @@ $extern: "C" $fn: handler() -> void {
 }
 $async $fn: waits() -> void {
     $var: uint32 actual <- 0;
-    $var: uint32 a <- $await mvc_cmsis_events((&record[0]) as ptr, 1, CMSIS_FLAGS_WAIT_ANY);
-    $var: uint32 b <- $await mvc_freertos_events((&record[0]) as ptr, 3, true, true);
-    $var: bool c <- $await mvc_threadx_events((&record[0]) as ptr, 3, THREADX_OR_CLEAR, &actual);
-    $var: isize d <- $await mvc_rtthread_events((&record[0]) as ptr, 3, RTTHREAD_EVENT_OR, &actual, 10);
+    $var: uint32 a <- $await runtime_cmsis_events((&record[0]) as ptr, 1, CMSIS_FLAGS_WAIT_ANY);
+    $var: uint32 b <- $await runtime_freertos_events((&record[0]) as ptr, 3, true, true);
+    $var: bool c <- $await runtime_threadx_events((&record[0]) as ptr, 3, THREADX_OR_CLEAR, &actual);
+    $var: isize d <- $await runtime_rtthread_events((&record[0]) as ptr, 3, RTTHREAD_EVENT_OR, &actual, 10);
 }
 $extern: "C" $fn: forms() -> void {
     $var: ptr at <- (&record[0]) as ptr;
@@ -45,5 +45,5 @@ $extern: "C" $fn: forms() -> void {
         rt_mp_init(at, at, (&memory[0]) as ptr, 64, 16);
         rt_mp_free(rt_mp_alloc(at, RTTHREAD_NO_WAIT));
     }
-    $var: bool stopped <- mvc_freertos_timer_start(at, 0) && mvc_freertos_timer_stop(at, 0);
+    $var: bool stopped <- runtime_freertos_timer_start(at, 0) && runtime_freertos_timer_stop(at, 0);
 }

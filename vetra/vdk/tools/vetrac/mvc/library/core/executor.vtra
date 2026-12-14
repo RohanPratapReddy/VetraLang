@@ -11,31 +11,31 @@ $import: core/deadlock;
 $import: core/locks;
 
 # for interrupt handlers: wakes a parked entity at the next look of the run loop; one byte
-$fn: mvc_sched_post(*MvcSched s, usize i) -> void {
-    $var: *MvcEntity e <- mvc_entity(s, i);
-    mvc_flag_write(&e.posted, 1);
+$fn: runtime_sched_post(*MvcSched s, usize i) -> void {
+    $var: *MvcEntity e <- runtime_entity(s, i);
+    runtime_flag_write(&e.posted, 1);
 }
-$fn: mvc_sched_park(*MvcSched s, usize i) -> bool {
-    $var: *MvcEntity e <- mvc_entity(s, i);
+$fn: runtime_sched_park(*MvcSched s, usize i) -> bool {
+    $var: *MvcEntity e <- runtime_entity(s, i);
     $if (e.state != MVC_ENTITY_READY) { $ret false; }
-    $if (mvc_flag_read(&e.posted) != 0) { mvc_flag_write(&e.posted, 0); $ret false; }
+    $if (runtime_flag_read(&e.posted) != 0) { runtime_flag_write(&e.posted, 0); $ret false; }
     e.state <- MVC_ENTITY_PARKED;
-    mvc_sched_refresh(s, i);
+    runtime_sched_refresh(s, i);
     $ret true;
 }
 # cancels the task of an entity and makes it run, so that its deferred blocks do
-$fn: mvc_sched_cancel(*MvcSched s, usize i) -> void {
-    $var: *MvcEntity e <- mvc_entity(s, i);
+$fn: runtime_sched_cancel(*MvcSched s, usize i) -> void {
+    $var: *MvcEntity e <- runtime_entity(s, i);
     $if (e.task == (0 as ptr) || e.state == MVC_ENTITY_DONE) { $ret; }
-    mvc_task_cancel(e.task);
+    runtime_task_cancel(e.task);
     $if (e.state == MVC_ENTITY_WAITING) {
-        mvc_wait_end(s, i, MVC_SYNC_TIMEOUT);
-        mvc_settle(s);
-    } $else $if (e.state == MVC_ENTITY_SLEEPING || e.state == MVC_ENTITY_PARKED) { mvc_sched_ready(s, i); }
+        runtime_wait_end(s, i, MVC_SYNC_TIMEOUT);
+        runtime_settle(s);
+    } $else $if (e.state == MVC_ENTITY_SLEEPING || e.state == MVC_ENTITY_PARKED) { runtime_sched_ready(s, i); }
 }
 # posts, wakes, time limits and cancellations asked for directly
-$fn: mvc_sched_look(*MvcSched s) -> void {
-    $var: uint64 now <- mvc_sched_now(s);
+$fn: runtime_sched_look(*MvcSched s) -> void {
+    $var: uint64 now <- runtime_sched_now(s);
     $var: bool changed <- false;
     $var: usize i <- 0;
     $while (i < s.count) {
@@ -45,60 +45,60 @@ $fn: mvc_sched_look(*MvcSched s) -> void {
             $var: *MvcTask t <- e.task as *MvcTask;
             asked <- (t.flags & 1) != 0;
         }
-        $if (e.state == MVC_ENTITY_PARKED && (mvc_flag_read(&e.posted) != 0 || asked)) {
-            mvc_flag_write(&e.posted, 0);
-            mvc_sched_ready(s, i);
-        } $else $if (e.state == MVC_ENTITY_SLEEPING && (asked || !mvc_before(now, e.wake_at))) {
-            mvc_sched_ready(s, i);
-        } $else $if (e.state == MVC_ENTITY_WAITING && (asked || (e.limited && !mvc_before(now, e.limit_at)))) {
-            mvc_wait_end(s, i, MVC_SYNC_TIMEOUT);
+        $if (e.state == MVC_ENTITY_PARKED && (runtime_flag_read(&e.posted) != 0 || asked)) {
+            runtime_flag_write(&e.posted, 0);
+            runtime_sched_ready(s, i);
+        } $else $if (e.state == MVC_ENTITY_SLEEPING && (asked || !runtime_before(now, e.wake_at))) {
+            runtime_sched_ready(s, i);
+        } $else $if (e.state == MVC_ENTITY_WAITING && (asked || (e.limited && !runtime_before(now, e.limit_at)))) {
+            runtime_wait_end(s, i, MVC_SYNC_TIMEOUT);
             changed <- true;
         }
         i <- i + 1;
     }
-    $if (changed) { mvc_settle(s); }
+    $if (changed) { runtime_settle(s); }
 }
 # runs one step of the next entity; MVC_NOBODY when none is ready
-$fn: mvc_sched_run_one(*MvcSched s) -> usize {
-    mvc_sched_look(s);
-    $var: usize i <- mvc_sched_pick(s);
+$fn: runtime_sched_run_one(*MvcSched s) -> usize {
+    runtime_sched_look(s);
+    $var: usize i <- runtime_sched_pick(s);
     $if (i == MVC_NOBODY) { $ret i; }
-    $var: *MvcEntity e <- mvc_entity(s, i);
-    $var: uint64 start <- mvc_sched_now(s);
+    $var: *MvcEntity e <- runtime_entity(s, i);
+    $var: uint64 start <- runtime_sched_now(s);
     e.running <- true;
-    $var: bool done <- mvc_task_poll(e.task);
+    $var: bool done <- runtime_task_poll(e.task);
     e.running <- false;
     $if (!s.has_clock) { s.ticks <- s.ticks +% 1; }
-    mvc_sched_charge(s, i, mvc_sched_now(s) -% start);
+    runtime_sched_charge(s, i, runtime_sched_now(s) -% start);
     $if (done) {
         e.state <- MVC_ENTITY_DONE;
-        mvc_sched_refresh(s, i);
-        $if (mvc_holds_any(e)) { mvc_report_stop(s, i, MVC_SYNC_ABANDONED); }
-        mvc_settle(s);
+        runtime_sched_refresh(s, i);
+        $if (runtime_holds_any(e)) { runtime_report_stop(s, i, MVC_SYNC_ABANDONED); }
+        runtime_settle(s);
     } $else {
         # a wait or a sleep begun in the step takes the entity out of the fair queue now, after its charge
         $if (e.state != MVC_ENTITY_READY && s.fair == MVC_FAIR_FEEDBACK && e.level != 0) { e.level <- e.level - 1; }
-        mvc_sched_refresh(s, i);
+        runtime_sched_refresh(s, i);
     }
     $ret i;
 }
 # whether time alone can make something ready
-$fn: mvc_sched_expects(*MvcSched s) -> bool {
+$fn: runtime_sched_expects(*MvcSched s) -> bool {
     $var: usize i <- 0;
     $while (i < s.count) {
         $var: *MvcEntity e <- &s.entities[i];
         $if (e.state == MVC_ENTITY_SLEEPING || (e.state == MVC_ENTITY_WAITING && e.limited)) { $ret true; }
-        $if (e.state == MVC_ENTITY_PARKED && mvc_flag_read(&e.posted) != 0) { $ret true; }
+        $if (e.state == MVC_ENTITY_PARKED && runtime_flag_read(&e.posted) != 0) { $ret true; }
         i <- i + 1;
     }
     $ret false;
 }
 # runs until nothing is ready and time alone changes nothing; answers the number of unfinished tasks left (parked ones await a post).
 # With a clock of the program it spins while entities sleep
-$fn: mvc_sched_run(*MvcSched s) -> usize {
+$fn: runtime_sched_run(*MvcSched s) -> usize {
     $loop {
-        $if (mvc_sched_run_one(s) == MVC_NOBODY) {
-            $if (!mvc_sched_expects(s)) { $break; }
+        $if (runtime_sched_run_one(s) == MVC_NOBODY) {
+            $if (!runtime_sched_expects(s)) { $break; }
             $if (!s.has_clock) { s.ticks <- s.ticks +% 1; }
         }
     }
@@ -112,96 +112,96 @@ $fn: mvc_sched_run(*MvcSched s) -> usize {
     $ret left;
 }
 
-$fn: mvc_sched_sleep_until(*MvcSched s, usize i, uint64 tick) -> bool {
-    $var: *MvcEntity e <- mvc_entity(s, i);
+$fn: runtime_sched_sleep_until(*MvcSched s, usize i, uint64 tick) -> bool {
+    $var: *MvcEntity e <- runtime_entity(s, i);
     $if (e.state != MVC_ENTITY_READY || !e.running) { $ret false; }
     e.wake_at <- tick;
     e.state <- MVC_ENTITY_SLEEPING;
     $ret true;
 }
-$fn: mvc_sched_sleeping(*MvcSched s, usize i) -> bool {
-    $var: *MvcEntity e <- mvc_entity(s, i);
+$fn: runtime_sched_sleeping(*MvcSched s, usize i) -> bool {
+    $var: *MvcEntity e <- runtime_entity(s, i);
     $ret e.state == MVC_ENTITY_SLEEPING;
 }
 # for the task of the entity only
-$async $fn: mvc_sched_sleep(*MvcSched s, usize me, uint64 ticks) -> void {
-    $var: bool asleep <- mvc_sched_sleep_until(s, me, mvc_sched_now(s) +% ticks);
-    $while (asleep && mvc_sched_sleeping(s, me)) { $yield; }
+$async $fn: runtime_sched_sleep(*MvcSched s, usize me, uint64 ticks) -> void {
+    $var: bool asleep <- runtime_sched_sleep_until(s, me, runtime_sched_now(s) +% ticks);
+    $while (asleep && runtime_sched_sleeping(s, me)) { $yield; }
 }
-$async $fn: mvc_sched_wait_post(*MvcSched s, usize me) -> void {
-    $var: bool parked <- mvc_sched_park(s, me);
+$async $fn: runtime_sched_wait_post(*MvcSched s, usize me) -> void {
+    $var: bool parked <- runtime_sched_park(s, me);
     $while (parked) {
         $yield;
-        $var: *MvcEntity e <- mvc_entity(s, me);
+        $var: *MvcEntity e <- runtime_entity(s, me);
         parked <- e.state == MVC_ENTITY_PARKED;
     }
 }
 # the next release of a periodic entity of the deadline band: answers false when the deadline just ended was missed
-$fn: mvc_period_next(*MvcSched s, usize i) -> bool {
-    $var: *MvcEntity e <- mvc_entity(s, i);
-    $var: bool kept <- !mvc_before(e.deadline, mvc_sched_now(s));
+$fn: runtime_period_next(*MvcSched s, usize i) -> bool {
+    $var: *MvcEntity e <- runtime_entity(s, i);
+    $var: bool kept <- !runtime_before(e.deadline, runtime_sched_now(s));
     e.release <- e.release +% e.period;
     e.deadline <- e.release +% e.relative;
-    mvc_sched_own(e);
+    runtime_sched_own(e);
     $ret kept;
 }
-$async $fn: mvc_period_wait(*MvcSched s, usize me) -> bool {
-    $var: bool kept <- mvc_period_next(s, me);
-    $var: *MvcEntity e <- mvc_entity(s, me);
-    $var: bool asleep <- mvc_sched_sleep_until(s, me, e.release);
-    $while (asleep && mvc_sched_sleeping(s, me)) { $yield; }
-    mvc_inherit(s);
+$async $fn: runtime_period_wait(*MvcSched s, usize me) -> bool {
+    $var: bool kept <- runtime_period_next(s, me);
+    $var: *MvcEntity e <- runtime_entity(s, me);
+    $var: bool asleep <- runtime_sched_sleep_until(s, me, e.release);
+    $while (asleep && runtime_sched_sleeping(s, me)) { $yield; }
+    runtime_inherit(s);
     $ret kept;
 }
 
 # waits for units by suspending. Release what MVC_SYNC_OK gave in a $defer block written right after
-$async $fn: mvc_lock_acquire(*MvcSched s, usize me, *MvcLock l, uint32 units, uint64 limit) -> uint32 {
-    $var: uint32 answer <- mvc_lock_request(s, me, l, units, limit);
+$async $fn: runtime_lock_acquire(*MvcSched s, usize me, *MvcLock l, uint32 units, uint64 limit) -> uint32 {
+    $var: uint32 answer <- runtime_lock_request(s, me, l, units, limit);
     $if (answer != MVC_SYNC_WAIT) { $ret answer; }
     # a cancelled wait leaves the queue and returns what it was given and never saw
-    $defer { mvc_lock_abandon(s, me); }
-    $while (mvc_lock_waiting(s, me)) { $yield; }
-    answer <- mvc_lock_answer(s, me);
+    $defer { runtime_lock_abandon(s, me); }
+    $while (runtime_lock_waiting(s, me)) { $yield; }
+    answer <- runtime_lock_answer(s, me);
     $ret answer;
 }
 # for plain code, as a context or inside a step of a task: runs other tasks until the units arrive
-$fn: mvc_lock_acquire_sync(*MvcSched s, usize me, *MvcLock l, uint32 units, uint64 limit) -> uint32 {
-    $var: uint32 answer <- mvc_lock_request(s, me, l, units, limit);
+$fn: runtime_lock_acquire_sync(*MvcSched s, usize me, *MvcLock l, uint32 units, uint64 limit) -> uint32 {
+    $var: uint32 answer <- runtime_lock_request(s, me, l, units, limit);
     $if (answer != MVC_SYNC_WAIT) { $ret answer; }
-    $while (mvc_lock_waiting(s, me)) {
-        $if (mvc_sched_run_one(s) == MVC_NOBODY && mvc_lock_waiting(s, me)) {
-            $if (!mvc_sched_expects(s)) {
-                mvc_lock_abandon(s, me);
+    $while (runtime_lock_waiting(s, me)) {
+        $if (runtime_sched_run_one(s) == MVC_NOBODY && runtime_lock_waiting(s, me)) {
+            $if (!runtime_sched_expects(s)) {
+                runtime_lock_abandon(s, me);
                 $ret MVC_SYNC_STALLED;
             }
             $if (!s.has_clock) { s.ticks <- s.ticks +% 1; }
         }
     }
-    $ret mvc_lock_answer(s, me);
+    $ret runtime_lock_answer(s, me);
 }
 
 # a lock of one processor core that keeps interrupts out. save answers the state of the interrupts and masks them, restore puts it back; both
 # are the program's. Needs no atomics. Never hold it over a suspension; it keeps out neither other cores nor non maskable interrupts
 $struct: MvcIrqLock { $fn(ptr) -> usize save; $fn(ptr, usize) -> void restore; ptr data; usize state; uint8 held; }
-$fn: mvc_irq_lock_init(*MvcIrqLock l, $fn(ptr) -> usize save, $fn(ptr, usize) -> void restore, ptr data) -> void {
+$fn: runtime_irq_lock_init(*MvcIrqLock l, $fn(ptr) -> usize save, $fn(ptr, usize) -> void restore, ptr data) -> void {
     l.save <- save;
     l.restore <- restore;
     l.data <- data;
     l.state <- 0;
     l.held <- 0;
 }
-$fn: mvc_irq_lock(*MvcIrqLock l) -> void {
+$fn: runtime_irq_lock(*MvcIrqLock l) -> void {
     $var: $fn(ptr) -> usize mask <- l.save;
     $var: usize before <- mask(l.data);
     # taken twice on one core: it would never be released in the right order
-    $if (mvc_flag_read(&l.held) != 0) { mvc_sync_stop(); }
-    mvc_flag_write(&l.held, 1);
+    $if (runtime_flag_read(&l.held) != 0) { runtime_sync_stop(); }
+    runtime_flag_write(&l.held, 1);
     l.state <- before;
 }
-$fn: mvc_irq_unlock(*MvcIrqLock l) -> void {
-    $if (mvc_flag_read(&l.held) == 0) { mvc_sync_stop(); }
+$fn: runtime_irq_unlock(*MvcIrqLock l) -> void {
+    $if (runtime_flag_read(&l.held) == 0) { runtime_sync_stop(); }
     $var: usize before <- l.state;
-    mvc_flag_write(&l.held, 0);
+    runtime_flag_write(&l.held, 0);
     $var: $fn(ptr, usize) -> void put <- l.restore;
     put(l.data, before);
 }

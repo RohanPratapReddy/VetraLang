@@ -9,37 +9,37 @@ $import: ../user/numbers;
 $const: int64 MVC_DEVELOPMENT_BLOCKS <- 32768;
 $const: int64 MVC_DEVELOPMENT_SITES <- 63;
 $struct: MvcDevelopmentBlock { uint64 block; int64 size; uint64 site; }
-$var: Arr[MvcDevelopmentBlock:MVC_DEVELOPMENT_BLOCKS] mvc_development_blocks;
-$var: int64 mvc_development_live_bytes;
-$var: int64 mvc_development_live_blocks;
-$var: int64 mvc_development_kept_blocks;
-$var: int64 mvc_development_kept_bytes;
-$var: int64 mvc_development_memory_budget;
-$var: int64 mvc_development_memory_busy;
+$var: Arr[MvcDevelopmentBlock:MVC_DEVELOPMENT_BLOCKS] runtime_development_blocks;
+$var: int64 runtime_development_live_bytes;
+$var: int64 runtime_development_live_blocks;
+$var: int64 runtime_development_kept_blocks;
+$var: int64 runtime_development_kept_bytes;
+$var: int64 runtime_development_memory_budget;
+$var: int64 runtime_development_memory_busy;
 
-$fn: mvc_development_enter() -> void { $while (atomic_compare_exchange(&mvc_development_memory_busy, 0, 1, MemoryOrder::SeqCst) != 0) { $sys_call(SYSTEM_GIVE_UP); } }
-$fn: mvc_development_exit() -> void { atomic_store(&mvc_development_memory_busy, 0, MemoryOrder::SeqCst); }
+$fn: runtime_development_enter() -> void { $while (atomic_compare_exchange(&runtime_development_memory_busy, 0, 1, MemoryOrder::SeqCst) != 0) { $sys_call(SYSTEM_GIVE_UP); } }
+$fn: runtime_development_exit() -> void { atomic_store(&runtime_development_memory_busy, 0, MemoryOrder::SeqCst); }
 # the frame pointer: each frame holds the caller's and above it the return address, on all three targets
 @cfg(target_arch = "x86_64")
-$fn: mvc_development_frame() -> uint64 {
+$fn: runtime_development_frame() -> uint64 {
     $var: uint64 value <- 0;
     $unsafe { $asm: ($target <- "x86_64", $out <- value) { mov rax, rbp } }
     $ret value;
 }
 @cfg(target_arch = "aarch64")
-$fn: mvc_development_frame() -> uint64 {
+$fn: runtime_development_frame() -> uint64 {
     $var: uint64 value <- 0;
     $unsafe { $asm: ($target <- "arm64", $out <- value) { mov x0, x29 } }
     $ret value;
 }
 @cfg(target_arch = "riscv64")
-$fn: mvc_development_frame() -> uint64 {
+$fn: runtime_development_frame() -> uint64 {
     $var: uint64 value <- 0;
     $unsafe { $asm: ($target <- "riscv64", $out <- value) { mv a0, s0 } }
     $ret value;
 }
 # the line of the program that led here: the first caller outside the library, else the nearest caller
-$fn: mvc_development_site(uint64 frame) -> uint64 {
+$fn: runtime_development_site(uint64 frame) -> uint64 {
     $var: uint64 at <- frame;
     $var: uint64 nearest <- 0;
     $var: int64 walked <- 0;
@@ -47,7 +47,7 @@ $fn: mvc_development_site(uint64 frame) -> uint64 {
         $var: uint64 back <- load_u64((at + 8) as ptr);
         $var: uint64 next <- load_u64(at as ptr);
         $if (back == 0) { $break; }
-        $var: *MvcDevelopmentLine e <- mvc_development_find(back - 1);
+        $var: *MvcDevelopmentLine e <- runtime_development_find(back - 1);
         $if (e as ptr as int64 == 0) { $break; }
         $if (e.library == 0) { $ret e.text; }
         $if (nearest == 0) { nearest <- e.text; }
@@ -57,58 +57,58 @@ $fn: mvc_development_site(uint64 frame) -> uint64 {
     }
     $ret nearest;
 }
-$fn: mvc_development_admit(int64 n) -> bool {
-    $if (n <= mvc_development_memory_budget && mvc_development_live_bytes <= mvc_development_memory_budget - n) { $ret true; }
-    mvc_development_say("mvc budget: memory budget exceeded; the allocation of ");
-    mvc_development_say_number(n);
-    mvc_development_say(" bytes answers null\n");
-    $var: uint64 site <- mvc_development_site(mvc_development_frame());
+$fn: runtime_development_admit(int64 n) -> bool {
+    $if (n <= runtime_development_memory_budget && runtime_development_live_bytes <= runtime_development_memory_budget - n) { $ret true; }
+    runtime_development_say("mvc budget: memory budget exceeded; the allocation of ");
+    runtime_development_say_number(n);
+    runtime_development_say(" bytes answers null\n");
+    $var: uint64 site <- runtime_development_site(runtime_development_frame());
     $if (site != 0) {
-        mvc_development_say("  at ");
-        mvc_development_say(site as ptr);
-        mvc_development_say("\n");
+        runtime_development_say("  at ");
+        runtime_development_say(site as ptr);
+        runtime_development_say("\n");
     }
-    mvc_development_say("  change: release blocks that are no longer needed, check the size asked for; --budget-memory=BYTES if the use is meant\n");
+    runtime_development_say("  change: release blocks that are no longer needed, check the size asked for; --budget-memory=BYTES if the use is meant\n");
     $ret false;
 }
-$fn: mvc_development_slot(uint64 block) -> int64 { $ret ((block // 16) % (MVC_DEVELOPMENT_BLOCKS as uint64)) as int64; }
+$fn: runtime_development_slot(uint64 block) -> int64 { $ret ((block // 16) % (MVC_DEVELOPMENT_BLOCKS as uint64)) as int64; }
 # the table is open addressed: 0 a free slot, 1 a slot whose block left
-$fn: mvc_development_took(ptr p, int64 n) -> void {
-    $var: uint64 site <- mvc_development_site(mvc_development_frame());
-    mvc_development_enter();
-    mvc_development_live_bytes += n;
-    mvc_development_live_blocks += 1;
-    mvc_development_allocations += 1;
-    $if (mvc_development_live_bytes > mvc_development_most_live) { mvc_development_most_live <- mvc_development_live_bytes; }
-    $var: int64 k <- mvc_development_slot(p as uint64);
+$fn: runtime_development_took(ptr p, int64 n) -> void {
+    $var: uint64 site <- runtime_development_site(runtime_development_frame());
+    runtime_development_enter();
+    runtime_development_live_bytes += n;
+    runtime_development_live_blocks += 1;
+    runtime_development_allocations += 1;
+    $if (runtime_development_live_bytes > runtime_development_most_live) { runtime_development_most_live <- runtime_development_live_bytes; }
+    $var: int64 k <- runtime_development_slot(p as uint64);
     $var: int64 tried <- 0;
     $while (tried < 64) {
-        $var: *MvcDevelopmentBlock b <- &mvc_development_blocks[k];
+        $var: *MvcDevelopmentBlock b <- &runtime_development_blocks[k];
         $if (b.block <= 1) {
             b.block <- p as uint64;
             b.size <- n;
             b.site <- site;
-            mvc_development_kept_blocks += 1;
-            mvc_development_kept_bytes += n;
+            runtime_development_kept_blocks += 1;
+            runtime_development_kept_bytes += n;
             $break;
         }
         k <- (k + 1) % MVC_DEVELOPMENT_BLOCKS;
         tried += 1;
     }
-    mvc_development_exit();
+    runtime_development_exit();
 }
-$fn: mvc_development_gave(ptr p, int64 n) -> void {
-    mvc_development_enter();
-    mvc_development_live_bytes -= n;
-    mvc_development_live_blocks -= 1;
-    mvc_development_releases += 1;
-    $var: int64 k <- mvc_development_slot(p as uint64);
+$fn: runtime_development_gave(ptr p, int64 n) -> void {
+    runtime_development_enter();
+    runtime_development_live_bytes -= n;
+    runtime_development_live_blocks -= 1;
+    runtime_development_releases += 1;
+    $var: int64 k <- runtime_development_slot(p as uint64);
     $var: int64 tried <- 0;
     $while (tried < 64) {
-        $var: *MvcDevelopmentBlock b <- &mvc_development_blocks[k];
+        $var: *MvcDevelopmentBlock b <- &runtime_development_blocks[k];
         $if (b.block == p as uint64) {
-            mvc_development_kept_blocks -= 1;
-            mvc_development_kept_bytes -= b.size;
+            runtime_development_kept_blocks -= 1;
+            runtime_development_kept_bytes -= b.size;
             b.block <- 1;
             $break;
         }
@@ -116,36 +116,36 @@ $fn: mvc_development_gave(ptr p, int64 n) -> void {
         k <- (k + 1) % MVC_DEVELOPMENT_BLOCKS;
         tried += 1;
     }
-    mvc_development_exit();
+    runtime_development_exit();
 }
-$fn: mvc_development_memory_start(int64 budget) -> void {
-    mvc_development_memory_budget <- budget;
-    memory_watch_admit <- mvc_development_admit;
-    memory_watch_took <- mvc_development_took;
-    memory_watch_gave <- mvc_development_gave;
-    mvc_development_heap_watched <- 1;
+$fn: runtime_development_memory_start(int64 budget) -> void {
+    runtime_development_memory_budget <- budget;
+    memory_watch_admit <- runtime_development_admit;
+    memory_watch_took <- runtime_development_took;
+    memory_watch_gave <- runtime_development_gave;
+    runtime_development_heap_watched <- 1;
 }
-$fn: mvc_development_leak(int64 bytes, int64 blocks, ptr where) -> void {
-    mvc_development_say("mvc leak: ");
-    mvc_development_say_number(bytes);
-    mvc_development_say(" bytes in ");
-    mvc_development_say_number(blocks);
-    mvc_development_say(" blocks not released, allocated at ");
-    mvc_development_say(where);
-    mvc_development_say("\n");
+$fn: runtime_development_leak(int64 bytes, int64 blocks, ptr where) -> void {
+    runtime_development_say("mvc leak: ");
+    runtime_development_say_number(bytes);
+    runtime_development_say(" bytes in ");
+    runtime_development_say_number(blocks);
+    runtime_development_say(" blocks not released, allocated at ");
+    runtime_development_say(where);
+    runtime_development_say("\n");
 }
 # at return from main
-$fn: mvc_development_memory_finish() -> void {
-    $if (mvc_development_live_blocks <= 0) { $ret; }
+$fn: runtime_development_memory_finish() -> void {
+    $if (runtime_development_live_blocks <= 0) { $ret; }
     $var: Arr[uint64:MVC_DEVELOPMENT_SITES] sites;
     $var: Arr[int64:MVC_DEVELOPMENT_SITES] bytes;
     $var: Arr[int64:MVC_DEVELOPMENT_SITES] blocks;
     $var: int64 used <- 0;
-    $var: int64 other_bytes <- mvc_development_live_bytes - mvc_development_kept_bytes;
-    $var: int64 other_blocks <- mvc_development_live_blocks - mvc_development_kept_blocks;
+    $var: int64 other_bytes <- runtime_development_live_bytes - runtime_development_kept_bytes;
+    $var: int64 other_blocks <- runtime_development_live_blocks - runtime_development_kept_blocks;
     $var: int64 i <- 0;
     $while (i < MVC_DEVELOPMENT_BLOCKS) {
-        $var: *MvcDevelopmentBlock b <- &mvc_development_blocks[i];
+        $var: *MvcDevelopmentBlock b <- &runtime_development_blocks[i];
         $if (b.block > 1) {
             $var: int64 s <- 0;
             $while (s < used) { $if (sites[s] == b.site) { $break; } s += 1; }
@@ -156,7 +156,7 @@ $fn: mvc_development_memory_finish() -> void {
         i += 1;
     }
     i <- 0;
-    $while (i < used) { mvc_development_leak(bytes[i], blocks[i], sites[i] as ptr); i += 1; }
-    $if (other_blocks > 0) { mvc_development_leak(other_bytes, other_blocks, "lines that were not kept apart"); }
-    mvc_development_say("  change: release every block on every path once it is no longer needed\n");
+    $while (i < used) { runtime_development_leak(bytes[i], blocks[i], sites[i] as ptr); i += 1; }
+    $if (other_blocks > 0) { runtime_development_leak(other_bytes, other_blocks, "lines that were not kept apart"); }
+    runtime_development_say("  change: release every block on every path once it is no longer needed\n");
 }

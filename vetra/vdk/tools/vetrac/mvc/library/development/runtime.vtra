@@ -3,7 +3,7 @@ $lang: 6;
 # mvc development runtime: what a development build of a user program on Linux carries, for x86_64, AArch64 and RISC-V 64 (mvc adds it; a
 # program never imports it). It reports a trap or a hardware fault with the source line, the lines that called and what to change, and holds
 # the program to a budget of stack and of processor time. It needs no library and no heap: it may run when the program is broken. Every name
-# starts with mvc_development.
+# starts with runtime_development.
 # A program that installs its own handler for one of these signals, or uses the processor time interval timer, replaces that part.
 
 $struct: MvcDevelopmentLine { uint64 address; uint64 text; uint64 library; }
@@ -40,19 +40,19 @@ $const: int64 MVC_DEVELOPMENT_CALLERS <- 8;
 @cfg(target_arch = "riscv64") $const: int64 MVC_DEVELOPMENT_STACK_AT <- 192;
 @cfg(target_arch = "riscv64") $const: int64 MVC_DEVELOPMENT_FRAME_AT <- 240;
 
-@cfg(target_os = "linux") $var: Arr[uint8:MVC_DEVELOPMENT_SIGNAL_STACK] mvc_development_signal_stack;
-$var: uint64 mvc_development_table;
-$var: int64 mvc_development_table_count;
-$var: int64 mvc_development_stack_budget;
-$var: uint64 mvc_development_stack_top;
-$var: int64 mvc_development_reporting;
+@cfg(target_os = "linux") $var: Arr[uint8:MVC_DEVELOPMENT_SIGNAL_STACK] runtime_development_signal_stack;
+$var: uint64 runtime_development_table;
+$var: int64 runtime_development_table_count;
+$var: int64 runtime_development_stack_budget;
+$var: uint64 runtime_development_stack_top;
+$var: int64 runtime_development_reporting;
 
-@cfg(target_os = "linux") $fn: mvc_development_say(ptr text) -> void {
+@cfg(target_os = "linux") $fn: runtime_development_say(ptr text) -> void {
     $var: int64 n <- 0;
     $while (load_u8(text + n) != 0) { n += 1; }
     $sys_write(2, text, n);
 }
-$fn: mvc_development_say_number(int64 value) -> void {
+$fn: runtime_development_say_number(int64 value) -> void {
     $var: Arr[uint8:24] digits;
     $var: int64 at <- 23;
     $var: int64 rest <- value;
@@ -63,29 +63,29 @@ $fn: mvc_development_say_number(int64 value) -> void {
         rest <- rest // 10;
         $if (rest <= 0 || at == 0) { $break; }
     }
-    mvc_development_say((&digits[at]) as ptr);
+    runtime_development_say((&digits[at]) as ptr);
 }
 # set by nano-debug: what is still to be said before a trap or fault ends the program
-$var: $fn() -> void mvc_development_last_words;
+$var: $fn() -> void runtime_development_last_words;
 # the record of the user library allocator, kept by the heap part of the runtime when the program uses it
-$var: int64 mvc_development_heap_watched;
-$var: int64 mvc_development_allocations;
-$var: int64 mvc_development_releases;
-$var: int64 mvc_development_most_live;
-@cfg(target_os = "linux") $fn: mvc_development_leave() -> void {
-    $if (mvc_development_last_words as ptr as int64 != 0) {
-        $var: $fn() -> void words <- mvc_development_last_words;
-        mvc_development_last_words <- 0 as ptr as $fn() -> void;
+$var: int64 runtime_development_heap_watched;
+$var: int64 runtime_development_allocations;
+$var: int64 runtime_development_releases;
+$var: int64 runtime_development_most_live;
+@cfg(target_os = "linux") $fn: runtime_development_leave() -> void {
+    $if (runtime_development_last_words as ptr as int64 != 0) {
+        $var: $fn() -> void words <- runtime_development_last_words;
+        runtime_development_last_words <- 0 as ptr as $fn() -> void;
         words();
     }
     $sys_call(MVC_DEVELOPMENT_EXIT, 101);
 }
 # the entry of the line table that holds the address: the greatest address not above it; null when it lies outside the compiled functions
-$fn: mvc_development_find(uint64 address) -> *MvcDevelopmentLine {
+$fn: runtime_development_find(uint64 address) -> *MvcDevelopmentLine {
     $var: *MvcDevelopmentLine best <- 0 as *MvcDevelopmentLine;
     $var: int64 i <- 0;
-    $while (i < mvc_development_table_count) {
-        $var: *MvcDevelopmentLine e <- (mvc_development_table + (i * 24) as uint64) as ptr as *MvcDevelopmentLine;
+    $while (i < runtime_development_table_count) {
+        $var: *MvcDevelopmentLine e <- (runtime_development_table + (i * 24) as uint64) as ptr as *MvcDevelopmentLine;
         $if (e.address <= address) {
             $if (best as ptr as int64 == 0) { best <- e; }
             $else $if (e.address > best.address || (e.address == best.address && e.text != 0)) { best <- e; }
@@ -96,16 +96,16 @@ $fn: mvc_development_find(uint64 address) -> *MvcDevelopmentLine {
     $ret best;
 }
 # one line "  <word> file:line" for the instruction at the address; false when the address has no line
-$fn: mvc_development_place(ptr word, uint64 address) -> bool {
-    $var: *MvcDevelopmentLine e <- mvc_development_find(address);
+$fn: runtime_development_place(ptr word, uint64 address) -> bool {
+    $var: *MvcDevelopmentLine e <- runtime_development_find(address);
     $if (e as ptr as int64 == 0) { $ret false; }
-    mvc_development_say(word);
-    mvc_development_say(e.text as ptr);
-    mvc_development_say("\n");
+    runtime_development_say(word);
+    runtime_development_say(e.text as ptr);
+    runtime_development_say("\n");
     $ret true;
 }
 # the lines that called, from a frame pointer: every frame holds the caller's frame pointer and above it the return address
-$fn: mvc_development_callers(uint64 frame) -> void {
+$fn: runtime_development_callers(uint64 frame) -> void {
     $var: uint64 at <- frame;
     $var: int64 shown <- 0;
     $var: int64 repeated <- 0;
@@ -117,7 +117,7 @@ $fn: mvc_development_callers(uint64 frame) -> void {
         $if (back == 0) { $break; }
         $if (back == last) { repeated += 1; }
         $else {
-            $if (!mvc_development_place("  called from ", back - 1)) { $break; }
+            $if (!runtime_development_place("  called from ", back - 1)) { $break; }
             shown += 1;
             last <- back;
         }
@@ -126,25 +126,25 @@ $fn: mvc_development_callers(uint64 frame) -> void {
         at <- next;
     }
     $if (repeated > 0) {
-        mvc_development_say("  (");
-        mvc_development_say_number(repeated);
-        mvc_development_say(" further frames repeat a line shown above)\n");
+        runtime_development_say("  (");
+        runtime_development_say_number(repeated);
+        runtime_development_say(" further frames repeat a line shown above)\n");
     }
 }
 # a trap of the generated code; the text already names the reason, the line and the change
-@cfg(target_os = "linux") $fn: mvc_development_trap(ptr text, uint64 frame) -> void {
-    mvc_development_reporting <- 1;
-    mvc_development_say(text);
-    mvc_development_callers(frame);
-    mvc_development_leave();
+@cfg(target_os = "linux") $fn: runtime_development_trap(ptr text, uint64 frame) -> void {
+    runtime_development_reporting <- 1;
+    runtime_development_say(text);
+    runtime_development_callers(frame);
+    runtime_development_leave();
 }
 # where a call to an address without code would have returned: on the stack, or still in the link register
-@cfg(target_os = "linux") @cfg(target_arch = "x86_64") $fn: mvc_development_return_of_call(ptr state) -> uint64 { $ret load_u64(load_u64(state + MVC_DEVELOPMENT_STACK_AT) as ptr); }
-@cfg(target_os = "linux") @cfg(not(target_arch = "x86_64")) $fn: mvc_development_return_of_call(ptr state) -> uint64 { $ret load_u64(state + MVC_DEVELOPMENT_LINK_AT); }
+@cfg(target_os = "linux") @cfg(target_arch = "x86_64") $fn: runtime_development_return_of_call(ptr state) -> uint64 { $ret load_u64(load_u64(state + MVC_DEVELOPMENT_STACK_AT) as ptr); }
+@cfg(target_os = "linux") @cfg(not(target_arch = "x86_64")) $fn: runtime_development_return_of_call(ptr state) -> uint64 { $ret load_u64(state + MVC_DEVELOPMENT_LINK_AT); }
 # the handler of the hardware faults and of the processor time budget
-@cfg(target_os = "linux") $fn: mvc_development_fault(int64 number, ptr information, ptr state) -> void {
-    $if (mvc_development_reporting != 0) { mvc_development_leave(); }
-    mvc_development_reporting <- 1;
+@cfg(target_os = "linux") $fn: runtime_development_fault(int64 number, ptr information, ptr state) -> void {
+    $if (runtime_development_reporting != 0) { runtime_development_leave(); }
+    runtime_development_reporting <- 1;
     $var: uint64 address <- load_u64(information + 16);
     $var: uint64 code <- load_u64(information + 8) & 0xFFFFFFFF;
     $var: uint64 frame <- load_u64(state + MVC_DEVELOPMENT_FRAME_AT);
@@ -152,111 +152,111 @@ $fn: mvc_development_callers(uint64 frame) -> void {
     $var: ptr advice <- "  change: look at the line shown and at what it was given\n";
     $var: int64 kind <- number & 0xFFFFFFFF;
     $if (kind == 27) {
-        mvc_development_say("mvc budget: processor time exceeded\n");
+        runtime_development_say("mvc budget: processor time exceeded\n");
         advice <- "  change: check that the loop at this line can end; --budget-seconds=N if the work really takes longer\n";
     } $else $if (kind == 4) {
-        mvc_development_say("mvc fault: invalid instruction\n");
+        runtime_development_say("mvc fault: invalid instruction\n");
         advice <- "  change: an end declared unreachable, a deliberate trap in assembly, or a processor feature that is missing\n";
     } $else $if (kind == 8) {
-        mvc_development_say("mvc fault: arithmetic fault\n");
+        runtime_development_say("mvc fault: arithmetic fault\n");
         advice <- "  change: a division the processor refuses, in assembly; test the divisor and the size of the result\n";
     } $else {
         $var: uint64 depth <- 0;
-        $if (address < mvc_development_stack_top) { depth <- mvc_development_stack_top - address; }
-        $var: uint64 budget <- mvc_development_stack_budget as uint64;
+        $if (address < runtime_development_stack_top) { depth <- runtime_development_stack_top - address; }
+        $var: uint64 budget <- runtime_development_stack_budget as uint64;
         $if (code != 128 && depth >= budget - budget // 4 && depth < budget + 0x100000) {
-            mvc_development_say("mvc fault: stack budget exceeded (runaway recursion or very large local variables)\n");
+            runtime_development_say("mvc fault: stack budget exceeded (runaway recursion or very large local variables)\n");
             advice <- "  change: give the recursion an end or use a loop, keep large arrays off the stack; --budget-stack=BYTES if the depth is meant\n";
         } $else $if (code != 128 && address < 4096) {
-            mvc_development_say("mvc fault: use of a null pointer\n");
+            runtime_development_say("mvc fault: use of a null pointer\n");
             advice <- "  change: test the pointer before using it; an operation that failed may have answered null\n";
         } $else {
-            mvc_development_say("mvc fault: invalid memory access\n");
+            runtime_development_say("mvc fault: invalid memory access\n");
             advice <- "  change: the pointer does not lead to memory of the program: check where it came from, its lifetime and the arithmetic on it\n";
         }
     }
-    $if (!mvc_development_place("  at ", here)) {
+    $if (!runtime_development_place("  at ", here)) {
         $if (here < 4096) {
-            mvc_development_say("  a call through a null function pointer\n");
-            mvc_development_place("  at ", mvc_development_return_of_call(state) - 1);
-        } $else { mvc_development_say("  at code that has no source line (assembly, or an object built elsewhere)\n"); }
+            runtime_development_say("  a call through a null function pointer\n");
+            runtime_development_place("  at ", runtime_development_return_of_call(state) - 1);
+        } $else { runtime_development_say("  at code that has no source line (assembly, or an object built elsewhere)\n"); }
     }
-    mvc_development_say(advice);
-    mvc_development_callers(frame);
-    mvc_development_leave();
+    runtime_development_say(advice);
+    runtime_development_callers(frame);
+    runtime_development_leave();
 }
 # where the system would leave a handler; these handlers never return, but the x86_64 system wants the address
-@cfg(target_os = "linux") @cfg(not(target_arch = "x86_64")) $fn: mvc_development_way_back() -> uint64 { $ret 0; }
-@cfg(target_os = "linux") @cfg(target_arch = "x86_64") $fn: mvc_development_way_back() -> uint64 {
+@cfg(target_os = "linux") @cfg(not(target_arch = "x86_64")) $fn: runtime_development_way_back() -> uint64 { $ret 0; }
+@cfg(target_os = "linux") @cfg(target_arch = "x86_64") $fn: runtime_development_way_back() -> uint64 {
     $var: uint64 address <- 0;
     $unsafe { $asm: ($target <- "x86_64", $out <- address) {
-        lea rax, [rip + mvc_development_back]
-        jmp mvc_development_back_taken
-    mvc_development_back:
+        lea rax, [rip + runtime_development_back]
+        jmp runtime_development_back_taken
+    runtime_development_back:
         mov eax, 15
         syscall
         ud2
-    mvc_development_back_taken:
+    runtime_development_back_taken:
     } }
     $ret address;
 }
-@cfg(target_os = "linux") $fn: mvc_development_catch(int64 number) -> void {
+@cfg(target_os = "linux") $fn: runtime_development_catch(int64 number) -> void {
     $var: MvcDevelopmentSignal record;
-    record.handler <- mvc_development_fault as ptr as uint64;
+    record.handler <- runtime_development_fault as ptr as uint64;
     record.flags <- MVC_DEVELOPMENT_FLAGS;
-    record.restorer <- mvc_development_way_back();
+    record.restorer <- runtime_development_way_back();
     record.mask <- 0;
     # RISC-V has no restorer field: its mask lies where the restorer is, which is zero there
     $sys_call(MVC_DEVELOPMENT_CATCH, number, &record, 0, 8);
 }
 # reads or writes the limit of the stack
-@cfg(target_os = "linux") @cfg(target_arch = "x86_64") $fn: mvc_development_stack_limit(*MvcDevelopmentLimit limit, bool write) -> int64 {
+@cfg(target_os = "linux") @cfg(target_arch = "x86_64") $fn: runtime_development_stack_limit(*MvcDevelopmentLimit limit, bool write) -> int64 {
     $if (write) { $ret $sys_call(160, 3, limit); }
     $ret $sys_call(97, 3, limit);
 }
-@cfg(target_os = "linux") @cfg(not(target_arch = "x86_64")) $fn: mvc_development_stack_limit(*MvcDevelopmentLimit limit, bool write) -> int64 {
+@cfg(target_os = "linux") @cfg(not(target_arch = "x86_64")) $fn: runtime_development_stack_limit(*MvcDevelopmentLimit limit, bool write) -> int64 {
     $if (write) { $ret $sys_call(261, 0, 3, limit, 0); }
     $ret $sys_call(261, 0, 3, 0, limit);
 }
 # the soft limit of the stack becomes the budget, as far as the hard limit allows
-@cfg(target_os = "linux") $fn: mvc_development_limit_stack(int64 bytes) -> void {
+@cfg(target_os = "linux") $fn: runtime_development_limit_stack(int64 bytes) -> void {
     $var: MvcDevelopmentLimit limit;
-    $if (mvc_development_stack_limit(&limit, false) != 0) { $ret; }
+    $if (runtime_development_stack_limit(&limit, false) != 0) { $ret; }
     $var: uint64 wanted <- bytes as uint64;
     $if (wanted > limit.most) { wanted <- limit.most; }
     limit.current <- wanted;
-    $if (mvc_development_stack_limit(&limit, true) == 0) { mvc_development_stack_budget <- wanted as int64; }
+    $if (runtime_development_stack_limit(&limit, true) == 0) { runtime_development_stack_budget <- wanted as int64; }
 }
 # at return from main, in a program built with --exercised: for every function of the program whether it ran
 $struct: MvcDevelopmentEntered { uint64 flag; uint64 name; }
-$fn: mvc_development_record(uint64 table, int64 count) -> void {
+$fn: runtime_development_record(uint64 table, int64 count) -> void {
     $var: int64 i <- 0;
     $while (i < count) {
         $var: *MvcDevelopmentEntered e <- (table + (i * 16) as uint64) as ptr as *MvcDevelopmentEntered;
-        $if (load_u8(e.flag as ptr) != 0) { mvc_development_say("mvc exercised: yes "); }
-        $else { mvc_development_say("mvc exercised: no "); }
-        mvc_development_say(e.name as ptr);
-        mvc_development_say("\n");
+        $if (load_u8(e.flag as ptr) != 0) { runtime_development_say("mvc exercised: yes "); }
+        $else { runtime_development_say("mvc exercised: no "); }
+        runtime_development_say(e.name as ptr);
+        runtime_development_say("\n");
         i += 1;
     }
 }
 # called before main
-@cfg(target_os = "linux") $fn: mvc_development_start(uint64 table, int64 count, int64 stack, int64 seconds) -> void {
-    mvc_development_table <- table;
-    mvc_development_table_count <- count;
+@cfg(target_os = "linux") $fn: runtime_development_start(uint64 table, int64 count, int64 stack, int64 seconds) -> void {
+    runtime_development_table <- table;
+    runtime_development_table_count <- count;
     $var: uint8 mark <- 0;
-    mvc_development_stack_top <- (&mark) as ptr as uint64;
-    mvc_development_limit_stack(stack);
+    runtime_development_stack_top <- (&mark) as ptr as uint64;
+    runtime_development_limit_stack(stack);
     $var: MvcDevelopmentStack other;
-    other.base <- (&mvc_development_signal_stack[0]) as ptr as uint64;
+    other.base <- (&runtime_development_signal_stack[0]) as ptr as uint64;
     other.flags <- 0;
     other.size <- MVC_DEVELOPMENT_SIGNAL_STACK as uint64;
     $sys_call(MVC_DEVELOPMENT_OTHER_STACK, &other, 0);
-    mvc_development_catch(4);
-    mvc_development_catch(7);
-    mvc_development_catch(8);
-    mvc_development_catch(11);
-    mvc_development_catch(27);
+    runtime_development_catch(4);
+    runtime_development_catch(7);
+    runtime_development_catch(8);
+    runtime_development_catch(11);
+    runtime_development_catch(27);
     # one expiry of the timer that counts the processor time of the process
     $var: Arr[int64:4] timer;
     timer[0] <- 0;
@@ -267,31 +267,31 @@ $fn: mvc_development_record(uint64 table, int64 count) -> void {
 }
 
 # systems other than Linux: trap reports with lines and the record of exercised functions; Windows adds the fault reports below. The compiler
-# writes the two ways out and the line table of this program (mvc_system_*), by direct calls or through the C library of the system, so no
+# writes the two ways out and the line table of this program (runtime_system_*), by direct calls or through the C library of the system, so no
 # call number stands here.
 @cfg(not(target_os = "linux")) $extern: "C" {
-    $fn: mvc_system_write(ptr text, int64 length) -> int64;
-    $fn: mvc_system_end(int64 status) -> void;
-    $fn: mvc_system_lines() -> uint64;
-    $fn: mvc_system_line_count() -> int64;
+    $fn: runtime_system_write(ptr text, int64 length) -> int64;
+    $fn: runtime_system_end(int64 status) -> void;
+    $fn: runtime_system_lines() -> uint64;
+    $fn: runtime_system_line_count() -> int64;
 }
-@cfg(not(target_os = "linux")) $fn: mvc_development_say(ptr text) -> void {
+@cfg(not(target_os = "linux")) $fn: runtime_development_say(ptr text) -> void {
     $var: int64 n <- 0;
     $while (load_u8(text + n) != 0) { n += 1; }
-    $unsafe { mvc_system_write(text, n); }
+    $unsafe { runtime_system_write(text, n); }
 }
-@cfg(not(target_os = "linux")) $fn: mvc_development_leave() -> void {
-    $unsafe { mvc_system_end(101); }
+@cfg(not(target_os = "linux")) $fn: runtime_development_leave() -> void {
+    $unsafe { runtime_system_end(101); }
 }
 # no code of this runtime has run before: the table is asked for when it is needed
-@cfg(not(target_os = "linux")) $fn: mvc_development_trap(ptr text, uint64 frame) -> void {
+@cfg(not(target_os = "linux")) $fn: runtime_development_trap(ptr text, uint64 frame) -> void {
     $unsafe {
-        mvc_development_table <- mvc_system_lines();
-        mvc_development_table_count <- mvc_system_line_count();
+        runtime_development_table <- runtime_system_lines();
+        runtime_development_table_count <- runtime_system_line_count();
     }
-    mvc_development_say(text);
-    mvc_development_callers(frame);
-    mvc_development_leave();
+    runtime_development_say(text);
+    runtime_development_callers(frame);
+    runtime_development_leave();
 }
 
 # FreeBSD, macOS, OpenBSD and NetBSD: null and wild access reports through signals, with the line and the callers from the interrupted
@@ -300,30 +300,30 @@ $fn: mvc_development_record(uint64 table, int64 count) -> void {
 # stack (its rules for such memory are not established here), so a stack used up ends the program there without a report. No stack, time or
 # memory budget.
 @cfg(any(target_os = "freebsd", target_os = "macos", target_os = "openbsd", target_os = "netbsd")) $struct: MvcSystemStack { uint64 base; uint64 size; uint64 flags; }
-@cfg(any(target_os = "freebsd", target_os = "macos", target_os = "netbsd")) $var: Arr[uint8:65536] mvc_development_other_stack;
+@cfg(any(target_os = "freebsd", target_os = "macos", target_os = "netbsd")) $var: Arr[uint8:65536] runtime_development_other_stack;
 
 # the place of the faulting address in the signal's record
 @cfg(any(target_os = "freebsd", target_os = "macos")) $const: int64 MVC_DEVELOPMENT_ADDRESS_AT <- 24;
 @cfg(any(target_os = "openbsd", target_os = "netbsd")) $const: int64 MVC_DEVELOPMENT_ADDRESS_AT <- 16;
 
 # FreeBSD: the interrupted state is the third argument itself; its machine part starts 16 bytes in
-@cfg(all(target_os = "freebsd", target_arch = "x86_64")) $fn: mvc_development_state(ptr context) -> uint64 { $ret context as uint64; }
+@cfg(all(target_os = "freebsd", target_arch = "x86_64")) $fn: runtime_development_state(ptr context) -> uint64 { $ret context as uint64; }
 @cfg(all(target_os = "freebsd", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_FRAME <- 88;
 @cfg(all(target_os = "freebsd", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_HERE <- 176;
 @cfg(all(target_os = "freebsd", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_STACK <- 200;
 @cfg(all(target_os = "freebsd", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_LINK <- 0;
-@cfg(all(target_os = "freebsd", target_arch = "aarch64")) $fn: mvc_development_state(ptr context) -> uint64 { $ret context as uint64; }
+@cfg(all(target_os = "freebsd", target_arch = "aarch64")) $fn: runtime_development_state(ptr context) -> uint64 { $ret context as uint64; }
 @cfg(all(target_os = "freebsd", target_arch = "aarch64")) $const: int64 MVC_DEVELOPMENT_BSD_FRAME <- 248;
 @cfg(all(target_os = "freebsd", target_arch = "aarch64")) $const: int64 MVC_DEVELOPMENT_BSD_HERE <- 272;
 @cfg(all(target_os = "freebsd", target_arch = "aarch64")) $const: int64 MVC_DEVELOPMENT_BSD_STACK <- 264;
 @cfg(all(target_os = "freebsd", target_arch = "aarch64")) $const: int64 MVC_DEVELOPMENT_BSD_LINK <- 256;
-@cfg(all(target_os = "freebsd", target_arch = "riscv64")) $fn: mvc_development_state(ptr context) -> uint64 { $ret context as uint64; }
+@cfg(all(target_os = "freebsd", target_arch = "riscv64")) $fn: runtime_development_state(ptr context) -> uint64 { $ret context as uint64; }
 @cfg(all(target_os = "freebsd", target_arch = "riscv64")) $const: int64 MVC_DEVELOPMENT_BSD_FRAME <- 104;
 @cfg(all(target_os = "freebsd", target_arch = "riscv64")) $const: int64 MVC_DEVELOPMENT_BSD_HERE <- 264;
 @cfg(all(target_os = "freebsd", target_arch = "riscv64")) $const: int64 MVC_DEVELOPMENT_BSD_STACK <- 24;
 @cfg(all(target_os = "freebsd", target_arch = "riscv64")) $const: int64 MVC_DEVELOPMENT_BSD_LINK <- 16;
 # macOS: the third argument holds, 48 bytes in, the address of the machine state: the exception state (16 bytes), then the registers
-@cfg(target_os = "macos") $fn: mvc_development_state(ptr context) -> uint64 { $ret load_u64((context as uint64 + 48) as ptr); }
+@cfg(target_os = "macos") $fn: runtime_development_state(ptr context) -> uint64 { $ret load_u64((context as uint64 + 48) as ptr); }
 @cfg(all(target_os = "macos", target_arch = "aarch64")) $const: int64 MVC_DEVELOPMENT_BSD_FRAME <- 248;
 @cfg(all(target_os = "macos", target_arch = "aarch64")) $const: int64 MVC_DEVELOPMENT_BSD_LINK <- 256;
 @cfg(all(target_os = "macos", target_arch = "aarch64")) $const: int64 MVC_DEVELOPMENT_BSD_STACK <- 264;
@@ -333,7 +333,7 @@ $fn: mvc_development_record(uint64 table, int64 count) -> void {
 @cfg(all(target_os = "macos", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_STACK <- 72;
 @cfg(all(target_os = "macos", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_HERE <- 144;
 # OpenBSD: the third argument is the struct sigcontext of the processor itself
-@cfg(target_os = "openbsd") $fn: mvc_development_state(ptr context) -> uint64 { $ret context as uint64; }
+@cfg(target_os = "openbsd") $fn: runtime_development_state(ptr context) -> uint64 { $ret context as uint64; }
 @cfg(all(target_os = "openbsd", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_FRAME <- 96;
 @cfg(all(target_os = "openbsd", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_HERE <- 168;
 @cfg(all(target_os = "openbsd", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_STACK <- 192;
@@ -348,7 +348,7 @@ $fn: mvc_development_record(uint64 table, int64 count) -> void {
 @cfg(all(target_os = "openbsd", target_arch = "riscv64")) $const: int64 MVC_DEVELOPMENT_BSD_LINK <- 8;
 # NetBSD: the third argument is the ucontext record; the general registers start 56 bytes in on x86-64 (numbered by the frame_regs header)
 # and 64 bytes in on AArch64 (x0 to x30, then the stack pointer and the interrupted address)
-@cfg(target_os = "netbsd") $fn: mvc_development_state(ptr context) -> uint64 { $ret context as uint64; }
+@cfg(target_os = "netbsd") $fn: runtime_development_state(ptr context) -> uint64 { $ret context as uint64; }
 @cfg(all(target_os = "netbsd", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_FRAME <- 152;
 @cfg(all(target_os = "netbsd", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_HERE <- 224;
 @cfg(all(target_os = "netbsd", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_STACK <- 248;
@@ -359,56 +359,56 @@ $fn: mvc_development_record(uint64 table, int64 count) -> void {
 @cfg(all(target_os = "netbsd", target_arch = "aarch64")) $const: int64 MVC_DEVELOPMENT_BSD_LINK <- 304;
 
 @cfg(any(target_os = "freebsd", target_os = "macos", target_os = "openbsd", target_os = "netbsd"))
-$fn: mvc_development_system_kind(int64 kind, uint64 address) -> void {
-    $if (kind == 4) { mvc_development_say("mvc fault: invalid instruction\n"); }
-    $else $if (kind == 8) { mvc_development_say("mvc fault: arithmetic fault\n"); }
-    $else $if (address < 4096) { mvc_development_say("mvc fault: use of a null pointer\n"); }
-    $else { mvc_development_say("mvc fault: invalid memory access\n"); }
+$fn: runtime_development_system_kind(int64 kind, uint64 address) -> void {
+    $if (kind == 4) { runtime_development_say("mvc fault: invalid instruction\n"); }
+    $else $if (kind == 8) { runtime_development_say("mvc fault: arithmetic fault\n"); }
+    $else $if (address < 4096) { runtime_development_say("mvc fault: use of a null pointer\n"); }
+    $else { runtime_development_say("mvc fault: invalid memory access\n"); }
 }
 # the table of lines, asked for from the glue of the compiler
 @cfg(any(target_os = "freebsd", target_os = "macos", target_os = "openbsd", target_os = "netbsd"))
-$fn: mvc_development_system_table() -> void {
+$fn: runtime_development_system_table() -> void {
     $unsafe {
-        mvc_development_table <- mvc_system_lines();
-        mvc_development_table_count <- mvc_system_line_count();
+        runtime_development_table <- runtime_system_lines();
+        runtime_development_table_count <- runtime_system_line_count();
     }
 }
 # the call through null left its way back on the stack (x86_64) or in the link register
 @cfg(all(any(target_os = "freebsd", target_os = "macos", target_os = "openbsd", target_os = "netbsd"), target_arch = "x86_64"))
-$fn: mvc_development_system_back(uint64 state) -> uint64 { $ret load_u64(load_u64((state + MVC_DEVELOPMENT_BSD_STACK as uint64) as ptr) as ptr); }
+$fn: runtime_development_system_back(uint64 state) -> uint64 { $ret load_u64(load_u64((state + MVC_DEVELOPMENT_BSD_STACK as uint64) as ptr) as ptr); }
 @cfg(all(any(target_os = "freebsd", target_os = "macos", target_os = "openbsd", target_os = "netbsd"), not(target_arch = "x86_64")))
-$fn: mvc_development_system_back(uint64 state) -> uint64 { $ret load_u64((state + MVC_DEVELOPMENT_BSD_LINK as uint64) as ptr); }
+$fn: runtime_development_system_back(uint64 state) -> uint64 { $ret load_u64((state + MVC_DEVELOPMENT_BSD_LINK as uint64) as ptr); }
 
 @cfg(any(target_os = "freebsd", target_os = "macos", target_os = "openbsd", target_os = "netbsd"))
-$extern: "C" $fn: mvc_development_system_fault(int32 number, ptr information, ptr context) -> void {
-    $if (mvc_development_reporting != 0) { mvc_development_leave(); }
-    mvc_development_reporting <- 1;
-    mvc_development_system_table();
+$extern: "C" $fn: runtime_development_system_fault(int32 number, ptr information, ptr context) -> void {
+    $if (runtime_development_reporting != 0) { runtime_development_leave(); }
+    runtime_development_reporting <- 1;
+    runtime_development_system_table();
     $var: uint64 address <- load_u64((information as uint64 + MVC_DEVELOPMENT_ADDRESS_AT as uint64) as ptr);
-    $var: uint64 state <- mvc_development_state(context);
+    $var: uint64 state <- runtime_development_state(context);
     $var: uint64 here <- load_u64((state + MVC_DEVELOPMENT_BSD_HERE as uint64) as ptr);
     $var: uint64 top <- load_u64((state + MVC_DEVELOPMENT_BSD_STACK as uint64) as ptr);
     $var: int64 kind <- number as int64;
     # an access just around the stack pointer that failed: the stack is used up
     $if ((kind == 10 || kind == 11) && address >= 4096 && address +% 65536 >= top && address < top +% 4096) {
-        mvc_development_say("mvc fault: stack exhausted (runaway recursion or very large local variables)\n");
-    } $else { mvc_development_system_kind(kind, address); }
-    $if (!mvc_development_place("  at ", here)) {
+        runtime_development_say("mvc fault: stack exhausted (runaway recursion or very large local variables)\n");
+    } $else { runtime_development_system_kind(kind, address); }
+    $if (!runtime_development_place("  at ", here)) {
         $if (here < 4096) {
-            mvc_development_say("  a call through a null function pointer\n");
-            mvc_development_place("  at ", mvc_development_system_back(state) - 1);
-        } $else { mvc_development_say("  at code that has no source line (assembly, the system, or an object built elsewhere)\n"); }
+            runtime_development_say("  a call through a null function pointer\n");
+            runtime_development_place("  at ", runtime_development_system_back(state) - 1);
+        } $else { runtime_development_say("  at code that has no source line (assembly, the system, or an object built elsewhere)\n"); }
     }
-    mvc_development_say("  change: look at the line shown and at what it was given\n");
-    mvc_development_callers(load_u64((state + MVC_DEVELOPMENT_BSD_FRAME as uint64) as ptr));
-    mvc_development_leave();
+    runtime_development_say("  change: look at the line shown and at what it was given\n");
+    runtime_development_callers(load_u64((state + MVC_DEVELOPMENT_BSD_FRAME as uint64) as ptr));
+    runtime_development_leave();
 }
 
 # the records of sigaction: SA_ONSTACK 1, SA_RESETHAND 4, SA_SIGINFO 0x40 on all four; the signals 4 illegal, 8 arithmetic, 10 bus, 11 segment
 @cfg(target_os = "freebsd") $struct: MvcSystemSignal { uint64 handler; uint32 flags; uint32 mask0; uint32 mask1; uint32 mask2; uint32 mask3; uint32 spare; }
-@cfg(target_os = "freebsd") $fn: mvc_development_system_catch(int64 number) -> void {
+@cfg(target_os = "freebsd") $fn: runtime_development_system_catch(int64 number) -> void {
     $var: MvcSystemSignal record;
-    record.handler <- mvc_development_system_fault as ptr as uint64;
+    record.handler <- runtime_development_system_fault as ptr as uint64;
     record.flags <- 0x45;
     record.mask0 <- 0;
     record.mask1 <- 0;
@@ -417,9 +417,9 @@ $extern: "C" $fn: mvc_development_system_fault(int32 number, ptr information, pt
     record.spare <- 0;
     $sys_call(416, number, &record, 0);
 }
-@cfg(target_os = "freebsd") $fn: mvc_development_system_ground() -> void {
+@cfg(target_os = "freebsd") $fn: runtime_development_system_ground() -> void {
     $var: MvcSystemStack other;
-    other.base <- (&mvc_development_other_stack[0]) as ptr as uint64;
+    other.base <- (&runtime_development_other_stack[0]) as ptr as uint64;
     other.size <- 65536;
     other.flags <- 0;
     $sys_call(53, &other, 0);
@@ -430,47 +430,47 @@ $extern: "C" $fn: mvc_development_system_fault(int32 number, ptr information, pt
     $fn: sigaltstack(ptr stack, ptr old) -> int32;
 }
 @cfg(target_os = "openbsd") $extern: "C" $fn: sigaction(int32 number, ptr record, ptr old) -> int32;
-@cfg(target_os = "macos") $fn: mvc_development_system_catch(int64 number) -> void {
+@cfg(target_os = "macos") $fn: runtime_development_system_catch(int64 number) -> void {
     $var: MvcSystemSignal record;
-    record.handler <- mvc_development_system_fault as ptr as uint64;
+    record.handler <- runtime_development_system_fault as ptr as uint64;
     record.mask <- 0;
     record.flags <- 0x45;
     $unsafe { sigaction(number as int32, (&record) as ptr, 0 as ptr); }
 }
-@cfg(target_os = "openbsd") $fn: mvc_development_system_catch(int64 number) -> void {
+@cfg(target_os = "openbsd") $fn: runtime_development_system_catch(int64 number) -> void {
     $var: MvcSystemSignal record;
-    record.handler <- mvc_development_system_fault as ptr as uint64;
+    record.handler <- runtime_development_system_fault as ptr as uint64;
     record.mask <- 0;
     record.flags <- 0x44;
     $unsafe { sigaction(number as int32, (&record) as ptr, 0 as ptr); }
 }
-@cfg(target_os = "macos") $fn: mvc_development_system_ground() -> void {
+@cfg(target_os = "macos") $fn: runtime_development_system_ground() -> void {
     $var: MvcSystemStack other;
-    other.base <- (&mvc_development_other_stack[0]) as ptr as uint64;
+    other.base <- (&runtime_development_other_stack[0]) as ptr as uint64;
     other.size <- 65536;
     other.flags <- 0;
     $unsafe { sigaltstack((&other) as ptr, 0 as ptr); }
 }
-@cfg(target_os = "openbsd") $fn: mvc_development_system_ground() -> void { }
+@cfg(target_os = "openbsd") $fn: runtime_development_system_ground() -> void { }
 # NetBSD: on x86-64 direct calls (__sigaction_sigtramp 340 with a way back of the program's own, version 2 of the siginfo form, and
 # __sigaltstack14 281); on AArch64 the C library's present forms, which have these names
 @cfg(target_os = "netbsd") $struct: MvcSystemSignal { uint64 handler; uint32 mask0; uint32 mask1; uint32 mask2; uint32 mask3; uint32 flags; uint32 spare; }
 # the way back the kernel asks for; the handler ends the program, so it is not reached
-@cfg(all(target_os = "netbsd", target_arch = "x86_64")) $extern: "C" $fn: mvc_development_system_way_back() -> void { mvc_development_leave(); }
-@cfg(all(target_os = "netbsd", target_arch = "x86_64")) $fn: mvc_development_system_catch(int64 number) -> void {
+@cfg(all(target_os = "netbsd", target_arch = "x86_64")) $extern: "C" $fn: runtime_development_system_way_back() -> void { runtime_development_leave(); }
+@cfg(all(target_os = "netbsd", target_arch = "x86_64")) $fn: runtime_development_system_catch(int64 number) -> void {
     $var: MvcSystemSignal record;
-    record.handler <- mvc_development_system_fault as ptr as uint64;
+    record.handler <- runtime_development_system_fault as ptr as uint64;
     record.mask0 <- 0;
     record.mask1 <- 0;
     record.mask2 <- 0;
     record.mask3 <- 0;
     record.flags <- 0x45;
     record.spare <- 0;
-    $sys_call(340, number, &record, 0, mvc_development_system_way_back as ptr, 2);
+    $sys_call(340, number, &record, 0, runtime_development_system_way_back as ptr, 2);
 }
-@cfg(all(target_os = "netbsd", target_arch = "x86_64")) $fn: mvc_development_system_ground() -> void {
+@cfg(all(target_os = "netbsd", target_arch = "x86_64")) $fn: runtime_development_system_ground() -> void {
     $var: MvcSystemStack other;
-    other.base <- (&mvc_development_other_stack[0]) as ptr as uint64;
+    other.base <- (&runtime_development_other_stack[0]) as ptr as uint64;
     other.size <- 65536;
     other.flags <- 0;
     $sys_call(281, &other, 0);
@@ -479,9 +479,9 @@ $extern: "C" $fn: mvc_development_system_fault(int32 number, ptr information, pt
     $fn: __sigaction_siginfo(int32 number, ptr record, ptr old) -> int32;
     $fn: __sigaltstack14(ptr stack, ptr old) -> int32;
 }
-@cfg(all(target_os = "netbsd", target_arch = "aarch64")) $fn: mvc_development_system_catch(int64 number) -> void {
+@cfg(all(target_os = "netbsd", target_arch = "aarch64")) $fn: runtime_development_system_catch(int64 number) -> void {
     $var: MvcSystemSignal record;
-    record.handler <- mvc_development_system_fault as ptr as uint64;
+    record.handler <- runtime_development_system_fault as ptr as uint64;
     record.mask0 <- 0;
     record.mask1 <- 0;
     record.mask2 <- 0;
@@ -490,21 +490,21 @@ $extern: "C" $fn: mvc_development_system_fault(int32 number, ptr information, pt
     record.spare <- 0;
     $unsafe { __sigaction_siginfo(number as int32, (&record) as ptr, 0 as ptr); }
 }
-@cfg(all(target_os = "netbsd", target_arch = "aarch64")) $fn: mvc_development_system_ground() -> void {
+@cfg(all(target_os = "netbsd", target_arch = "aarch64")) $fn: runtime_development_system_ground() -> void {
     $var: MvcSystemStack other;
-    other.base <- (&mvc_development_other_stack[0]) as ptr as uint64;
+    other.base <- (&runtime_development_other_stack[0]) as ptr as uint64;
     other.size <- 65536;
     other.flags <- 0;
     $unsafe { __sigaltstack14((&other) as ptr, 0 as ptr); }
 }
 # called before main: by the entry mvc writes (FreeBSD, NetBSD on x86-64) or as a constructor of the program (the others)
 @cfg(any(target_os = "freebsd", target_os = "macos", target_os = "openbsd", target_os = "netbsd"))
-$extern: "C" $fn: mvc_development_system_start() -> void {
-    mvc_development_system_ground();
-    mvc_development_system_catch(4);
-    mvc_development_system_catch(8);
-    mvc_development_system_catch(10);
-    mvc_development_system_catch(11);
+$extern: "C" $fn: runtime_development_system_start() -> void {
+    runtime_development_system_ground();
+    runtime_development_system_catch(4);
+    runtime_development_system_catch(8);
+    runtime_development_system_catch(10);
+    runtime_development_system_catch(11);
 }
 
 # Windows: hardware faults, through the filter for unhandled exceptions of kernel32. The numbers are the status codes and the places in the
@@ -515,13 +515,13 @@ $extern: "C" $fn: mvc_development_system_start() -> void {
     $fn: SetThreadStackGuarantee(ptr bytes) -> int32;
 }
 # frame pointer in the interrupted state, and where a call to an address without code would have returned
-@cfg(target_os = "windows") @cfg(target_arch = "x86_64") $fn: mvc_development_windows_frame(uint64 state) -> uint64 { $ret load_u64((state + 160) as ptr); }
-@cfg(target_os = "windows") @cfg(target_arch = "x86_64") $fn: mvc_development_windows_return(uint64 state) -> uint64 { $ret load_u64(load_u64((state + 152) as ptr) as ptr); }
-@cfg(target_os = "windows") @cfg(target_arch = "aarch64") $fn: mvc_development_windows_frame(uint64 state) -> uint64 { $ret load_u64((state + 240) as ptr); }
-@cfg(target_os = "windows") @cfg(target_arch = "aarch64") $fn: mvc_development_windows_return(uint64 state) -> uint64 { $ret load_u64((state + 248) as ptr); }
-@cfg(target_os = "windows") $extern: "C" $fn: mvc_development_windows_fault(ptr pointers) -> int32 {
-    $if (mvc_development_reporting != 0) { mvc_development_leave(); }
-    mvc_development_reporting <- 1;
+@cfg(target_os = "windows") @cfg(target_arch = "x86_64") $fn: runtime_development_windows_frame(uint64 state) -> uint64 { $ret load_u64((state + 160) as ptr); }
+@cfg(target_os = "windows") @cfg(target_arch = "x86_64") $fn: runtime_development_windows_return(uint64 state) -> uint64 { $ret load_u64(load_u64((state + 152) as ptr) as ptr); }
+@cfg(target_os = "windows") @cfg(target_arch = "aarch64") $fn: runtime_development_windows_frame(uint64 state) -> uint64 { $ret load_u64((state + 240) as ptr); }
+@cfg(target_os = "windows") @cfg(target_arch = "aarch64") $fn: runtime_development_windows_return(uint64 state) -> uint64 { $ret load_u64((state + 248) as ptr); }
+@cfg(target_os = "windows") $extern: "C" $fn: runtime_development_windows_fault(ptr pointers) -> int32 {
+    $if (runtime_development_reporting != 0) { runtime_development_leave(); }
+    runtime_development_reporting <- 1;
     $var: uint64 record <- load_u64(pointers);
     $var: uint64 state <- load_u64(pointers + 8);
     $var: uint64 code <- load_u64(record as ptr) & 0xFFFFFFFF;
@@ -531,44 +531,44 @@ $extern: "C" $fn: mvc_development_system_start() -> void {
     $if (code == 0xC0000005 || code == 0xC0000006) {
         $var: uint64 address <- load_u64((record + 40) as ptr);
         $if (address < 65536) {
-            mvc_development_say("mvc fault: use of a null pointer\n");
+            runtime_development_say("mvc fault: use of a null pointer\n");
             advice <- "  change: test the pointer before using it; an operation that failed may have answered null\n";
         } $else {
-            mvc_development_say("mvc fault: invalid memory access\n");
+            runtime_development_say("mvc fault: invalid memory access\n");
             advice <- "  change: the pointer does not lead to memory of the program: check where it came from, its lifetime and the arithmetic on it\n";
         }
     } $else $if (code == 0xC00000FD) {
-        mvc_development_say("mvc fault: stack exhausted (runaway recursion or very large local variables)\n");
+        runtime_development_say("mvc fault: stack exhausted (runaway recursion or very large local variables)\n");
         advice <- "  change: give the recursion an end or use a loop, keep large arrays off the stack\n";
     } $else $if (code == 0xC000001D || code == 0xC0000096) {
-        mvc_development_say("mvc fault: invalid instruction\n");
+        runtime_development_say("mvc fault: invalid instruction\n");
         advice <- "  change: an end declared unreachable, a deliberate trap in assembly, or a processor feature that is missing\n";
     } $else $if (code == 0xC0000094 || code == 0xC0000095) {
-        mvc_development_say("mvc fault: arithmetic fault\n");
+        runtime_development_say("mvc fault: arithmetic fault\n");
         advice <- "  change: a division the processor refuses, in assembly; test the divisor and the size of the result\n";
     } $else {
-        mvc_development_say("mvc fault: unhandled exception of the system\n");
+        runtime_development_say("mvc fault: unhandled exception of the system\n");
     }
     $unsafe {
-        mvc_development_table <- mvc_system_lines();
-        mvc_development_table_count <- mvc_system_line_count();
+        runtime_development_table <- runtime_system_lines();
+        runtime_development_table_count <- runtime_system_line_count();
     }
-    $if (!mvc_development_place("  at ", here)) {
+    $if (!runtime_development_place("  at ", here)) {
         $if (here < 65536) {
-            mvc_development_say("  a call through a null function pointer\n");
-            mvc_development_place("  at ", mvc_development_windows_return(state) - 1);
-        } $else { mvc_development_say("  at code that has no source line (assembly, the system, or an object built elsewhere)\n"); }
+            runtime_development_say("  a call through a null function pointer\n");
+            runtime_development_place("  at ", runtime_development_windows_return(state) - 1);
+        } $else { runtime_development_say("  at code that has no source line (assembly, the system, or an object built elsewhere)\n"); }
     }
-    mvc_development_say(advice);
-    mvc_development_callers(mvc_development_windows_frame(state));
-    mvc_development_leave();
+    runtime_development_say(advice);
+    runtime_development_callers(runtime_development_windows_frame(state));
+    runtime_development_leave();
     $ret 0;
 }
 # called by the entry mvc writes, before main: the filter, and room on the stack of the first thread for it to run when that stack is used up
-@cfg(target_os = "windows") $extern: "C" $fn: mvc_development_windows_start() -> void {
+@cfg(target_os = "windows") $extern: "C" $fn: runtime_development_windows_start() -> void {
     $var: uint32 room <- 65536;
     $unsafe {
         SetThreadStackGuarantee((&room) as ptr);
-        SetUnhandledExceptionFilter(mvc_development_windows_fault as ptr);
+        SetUnhandledExceptionFilter(runtime_development_windows_fault as ptr);
     }
 }
