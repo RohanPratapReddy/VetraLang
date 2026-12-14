@@ -1,0 +1,62 @@
+# [$sync]: [$all]
+$lang: 6;
+$import: ./tables;
+$import: ./bits;
+$import: ./wide;
+$import: ./constants;
+$import: ./reduction;
+# sin, cos and tan. The argument is reduced to r = x - k pi/2 with |r| <= pi/4, carried as a pair (five parts of pi/2 for |x| < 2^19, the exact method of reduction.vtra above that).
+# The kernels are the series of the sine and the cosine with their leading terms in double double, so that the result is rounded once.
+
+$fn: sin_series(float64 z) -> float64 {
+    $var: float64 p <- 0.0;
+    $var: int64 i <- 9;
+    $while (i >= 1) { p <- p * z + sin_coefficient(i); i <- i - 1; }
+    $ret p;
+}
+$fn: cos_series(float64 z) -> float64 {
+    $var: float64 p <- 0.0;
+    $var: int64 i <- 9;
+    $while (i >= 1) { p <- p * z + cos_coefficient(i); i <- i - 1; }
+    $ret p;
+}
+# sin(r) for a pair r with |r| <= pi/4 (a little more)
+$fn: sin_kernel(DoubleDouble r) -> DoubleDouble {
+    $var: DoubleDouble z <- wide_mul(r, r);
+    $var: DoubleDouble r3 <- wide_mul(z, r);
+    $var: DoubleDouble lead <- wide_mul(sin_leading_pair(), r3);
+    $var: float64 rest <- r.high * z.high * z.high * sin_series(z.high);
+    $ret wide_add_double(wide_add(r, lead), rest);
+}
+$fn: cos_kernel(DoubleDouble r) -> DoubleDouble {
+    $var: DoubleDouble z <- exact_product(r.high, r.high);
+    z.low <- z.low + 2.0 * r.high * r.low;
+    $var: DoubleDouble z2 <- wide_mul(z, z);
+    $var: DoubleDouble lead <- wide_mul(cos_leading_pair(), z2);
+    $var: float64 rest <- z2.high * z.high * cos_series(z.high);
+    $var: DoubleDouble c <- wide_add_double(wide_of(-0.5 * z.high, -0.5 * z.low), 1.0);
+    $ret wide_add_double(wide_add(c, lead), rest);
+}
+$struct: SineCosine { DoubleDouble sine; DoubleDouble cosine; }
+$fn: sine_cosine_wide(float64 x) -> SineCosine {
+    $var: Reduced red <- reduce_argument(x);
+    $var: DoubleDouble s <- sin_kernel(red.remainder);
+    $var: DoubleDouble c <- cos_kernel(red.remainder);
+    $if (red.quadrant == 0) { $ret SineCosine { sine: s, cosine: c }; }
+    $if (red.quadrant == 1) { $ret SineCosine { sine: c, cosine: wide_neg(s) }; }
+    $if (red.quadrant == 2) { $ret SineCosine { sine: wide_neg(s), cosine: wide_neg(c) }; }
+    $ret SineCosine { sine: wide_neg(c), cosine: s };
+}
+$fn: sin(float64 x) -> float64 {
+    $if (x != x || is_infinite(x)) { $ret quiet_not_a_number(); }
+    $ret sine_cosine_wide(x).sine.high;
+}
+$fn: cos(float64 x) -> float64 {
+    $if (x != x || is_infinite(x)) { $ret quiet_not_a_number(); }
+    $ret sine_cosine_wide(x).cosine.high;
+}
+$fn: tan(float64 x) -> float64 {
+    $if (x != x || is_infinite(x)) { $ret quiet_not_a_number(); }
+    $var: SineCosine sc <- sine_cosine_wide(x);
+    $ret wide_div(sc.sine, sc.cosine).high;
+}

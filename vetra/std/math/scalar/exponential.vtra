@@ -1,0 +1,84 @@
+# [$sync]: [$all]
+$lang: 6;
+$import: ./tables;
+$import: ./bits;
+$import: ./wide;
+$import: ./constants;
+# exp, exp_base_two, exp_base_ten and exp_minus_one. The argument x = k ln(2)/64 + r with |r| <= ln(2)/128: e^x = 2^(k div 64) * 2^((k mod 64)/64) * e^r. The table holds 2^(j/64) as
+# a pair, e^r - 1 is a polynomial in double double (the series of the exponential to the term r^12), and the result is rounded once.
+# The argument may itself be a pair, which is how the functions with another base keep the bits of the product x ln(base).
+
+# e^(xh + xl) as a pair, to be multiplied by 2^power; |xh| is below 800
+$fn: exp_wide(float64 xh, float64 xl, &mut int64 power) -> DoubleDouble {
+    $var: int64 k <- round_to_integer(xh * exp_reduction(3));
+    $var: float64 kd <- k as float64;
+    $var: float64 u <- xh - kd * exp_reduction(0);
+    $var: DoubleDouble r <- exact_sum(u, 0.0 - kd * exp_reduction(1));
+    r.low <- r.low + (xl - kd * exp_reduction(2));
+    r <- exact_sum_fast(r.high, r.low);
+    # p = e^r - 1 = r (1 + r/2 (1 + r/3 ( ... )))
+    $var: DoubleDouble p <- wide_of(0.0, 0.0);
+    $var: int64 n <- 12;
+    $while (n >= 1) {
+        p <- wide_mul(wide_add(p, exp_taylor_pair(n)), r);
+        n <- n - 1;
+    }
+    $var: int64 j <- k & 63;
+    *power <- (k - j) / 64;
+    $var: DoubleDouble table <- exp_table_pair(j);
+    $ret wide_add(table, wide_mul(table, p));
+}
+$fn: exp(float64 x) -> float64 {
+    $if (x != x) { $ret x; }
+    $if (x > 709.782712893384) { $ret infinity(); }
+    $if (x < -745.1332191019412) { $ret 0.0; }
+    $var: int64 power <- 0;
+    $var: DoubleDouble v <- exp_wide(x, 0.0, &mut power);
+    $ret scale_by_power(v.high, power);
+}
+$fn: exp_base_two(float64 x) -> float64 {
+    $if (x != x) { $ret x; }
+    $if (x >= 1024.0) { $ret infinity(); }
+    $if (x < -1075.0) { $ret 0.0; }
+    $var: DoubleDouble z <- wide_mul_double(ln2_pair(), x);
+    $var: int64 power <- 0;
+    $var: DoubleDouble v <- exp_wide(z.high, z.low, &mut power);
+    $ret scale_by_power(v.high, power);
+}
+$fn: exp_base_ten(float64 x) -> float64 {
+    $if (x != x) { $ret x; }
+    $if (x > 308.26) { $ret infinity(); }
+    $if (x < -323.7) { $ret 0.0; }
+    $var: DoubleDouble z <- wide_mul_double(ln10_pair(), x);
+    $var: int64 power <- 0;
+    $var: DoubleDouble v <- exp_wide(z.high, z.low, &mut power);
+    $ret scale_by_power(v.high, power);
+}
+# e^x - 1, without the loss of the bits of a small x
+$fn: exp_minus_one(float64 x) -> float64 {
+    $if (x != x) { $ret x; }
+    $if (x > 709.782712893384) { $ret infinity(); }
+    $if (x < -40.0) { $ret -1.0; }
+    $if (abs(x) < 5.551115123125783e-17) { $ret x; }
+    $var: int64 k <- round_to_integer(x * exp_reduction(3));
+    $var: float64 kd <- k as float64;
+    $var: float64 u <- x - kd * exp_reduction(0);
+    $var: DoubleDouble r <- exact_sum(u, 0.0 - kd * exp_reduction(1));
+    r.low <- r.low - kd * exp_reduction(2);
+    r <- exact_sum_fast(r.high, r.low);
+    $var: DoubleDouble p <- wide_of(0.0, 0.0);
+    $var: int64 n <- 12;
+    $while (n >= 1) {
+        p <- wide_mul(wide_add(p, exp_taylor_pair(n)), r);
+        n <- n - 1;
+    }
+    $if (k == 0) { $ret p.high; }
+    $var: int64 j <- k & 63;
+    $var: int64 power <- (k - j) / 64;
+    $var: DoubleDouble table <- exp_table_pair(j);
+    $var: DoubleDouble scaled <- wide_of(scale_by_power(table.high, power), scale_by_power(table.low, power));
+    $var: DoubleDouble offset <- wide_add_double(scaled, -1.0);
+    $var: DoubleDouble extra <- wide_mul(table, p);
+    $var: DoubleDouble tail <- wide_of(scale_by_power(extra.high, power), scale_by_power(extra.low, power));
+    $ret wide_add(offset, tail).high;
+}

@@ -1,0 +1,104 @@
+# the scalar math library over the domain of each function: every sample is written as four 8 byte words (function number, first input bits, second input bits, result bits), and
+# tests/vdk/std/math/check.py measures each result against a reference that has 80 decimal digits
+$import: ../../../../vetra/std/math/scalar;
+$fn: next(uint64 state) -> uint64 { $ret state *% 6364136223846793005 +% 1442695040888963407; }
+$fn: unit(uint64 state) -> float64 { $ret ((state >&s 11) as float64) * 1.1102230246251565e-16; }
+# the function with this number (the second input is used by two functions only)
+$fn: apply(int64 id, float64 x, float64 y) -> float64 {
+    $if (id == 0) { $ret exp(x); }
+    $if (id == 1) { $ret exp_base_two(x); }
+    $if (id == 2) { $ret exp_base_ten(x); }
+    $if (id == 3) { $ret exp_minus_one(x); }
+    $if (id == 4) { $ret log(x); }
+    $if (id == 5) { $ret log_base_two(x); }
+    $if (id == 6) { $ret log_base_ten(x); }
+    $if (id == 7) { $ret log_one_plus(x); }
+    $if (id == 8) { $ret sin(x); }
+    $if (id == 9) { $ret cos(x); }
+    $if (id == 10) { $ret tan(x); }
+    $if (id == 11) { $ret atan(x); }
+    $if (id == 12) { $ret asin(x); }
+    $if (id == 13) { $ret acos(x); }
+    $if (id == 14) { $ret sinh(x); }
+    $if (id == 15) { $ret cosh(x); }
+    $if (id == 16) { $ret tanh(x); }
+    $if (id == 17) { $ret asinh(x); }
+    $if (id == 18) { $ret acosh(x); }
+    $if (id == 19) { $ret atanh(x); }
+    $if (id == 20) { $ret atan2(x, y); }
+    $if (id == 21) { $ret pow(x, y); }
+    $ret 0.0;
+}
+# the kind of sweep of function number id (0: uniform in lo..hi; 1: positive, 2^t times a mantissa, t in lo..hi; 2: the same with either sign; 3: close to the point lo)
+$fn: sweep(int64 id, &mut float64 lo, &mut float64 hi, &mut int64 kind) -> void {
+    *kind <- 0;
+    $if (id == 0) { *lo <- -745.0; *hi <- 709.7; }
+    $if (id == 1) { *lo <- -1074.0; *hi <- 1023.9; }
+    $if (id == 2) { *lo <- -323.0; *hi <- 308.2; }
+    $if (id == 3) { *lo <- -40.0; *hi <- 709.7; }
+    $if (id == 4 || id == 5 || id == 6) { *lo <- -1074.0; *hi <- 1023.0; *kind <- 1; }
+    $if (id == 7) { *lo <- -0.9999999; *hi <- 20.0; }
+    $if (id == 8 || id == 9 || id == 10) { *lo <- -500000.0; *hi <- 500000.0; }
+    $if (id == 11) { *lo <- -60.0; *hi <- 60.0; *kind <- 2; }
+    $if (id == 12 || id == 13 || id == 19) { *lo <- -1.0; *hi <- 1.0; }
+    $if (id == 14 || id == 15) { *lo <- -700.0; *hi <- 700.0; }
+    $if (id == 16) { *lo <- -22.0; *hi <- 22.0; }
+    $if (id == 17) { *lo <- -40.0; *hi <- 40.0; *kind <- 2; }
+    $if (id == 18) { *lo <- 1.0; *hi <- 1000000.0; }
+    $if (id == 20) { *lo <- -20.0; *hi <- 20.0; *kind <- 2; }
+    $if (id == 21) { *lo <- -40.0; *hi <- 40.0; *kind <- 1; }
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: uint64 state <- 4242424242;
+    $var: Arr[uint64:4] record;
+    $var: int64 id <- 0;
+    $while (id < 22) {
+        $var: float64 lo <- 0.0;
+        $var: float64 hi <- 0.0;
+        $var: int64 kind <- 0;
+        sweep(id, &mut lo, &mut hi, &mut kind);
+        $var: int64 i <- 0;
+        $while (i < 1500) {
+            state <- next(state);
+            $var: float64 x <- lo + (hi - lo) * unit(state);
+            state <- next(state);
+            $var: float64 v <- unit(state);
+            $var: int64 mode <- i % 5;
+            $if (kind == 1 || kind == 2) {
+                $var: int64 t <- (x as int64);
+                $if (t > 1023) { t <- 1023; }
+                $if (t < -1022) { t <- -1022; }
+                x <- (1.0 + v) * power_of_two(t);
+                $if (kind == 2 && (i % 2) == 1) { x <- 0.0 - x; }
+                $if (mode == 0 && id >= 4 && id <= 7) { x <- 1.0 + (v - 0.5) * 0.001; }
+                $if (mode == 1 && id >= 4 && id <= 6) { x <- 1.0 - v * 0.0000001; }
+            } $else {
+                $if (mode == 0) { x <- x * 0.001; }
+                $if (mode == 1) { x <- x * 0.1; }
+                $if (mode == 2 && id >= 8 && id <= 10) {
+                    # close to a multiple of pi/2
+                    $var: float64 k <- (round_to_integer(x * 0.6366197723675814) as float64);
+                    x <- k * 1.5707963267948966 + (v - 0.5) * 0.000001;
+                }
+                $if (mode == 2 && (id == 12 || id == 13 || id == 19)) { x <- 1.0 - v * 0.000001; }
+                $if (mode == 3 && (id == 12 || id == 13 || id == 19)) { x <- 0.0 - 1.0 + v * 0.000001; }
+                $if (mode == 2 && id == 18) { x <- 1.0 + v * 0.0001; }
+            }
+            $var: float64 y <- 0.0;
+            $if (id == 20 || id == 21) {
+                state <- next(state);
+                y <- -40.0 + 80.0 * unit(state);
+                $if (id == 20) { y <- -20.0 + 40.0 * unit(state); }
+                $if (id == 21 && (i % 7) == 0) { y <- (round_to_integer(y) as float64); }
+            }
+            record[0] <- id as uint64;
+            record[1] <- bitcast<uint64>(x);
+            record[2] <- bitcast<uint64>(y);
+            record[3] <- bitcast<uint64>(apply(id, x, y));
+            $sys_write(1, &record as ptr, 32);
+            i <- i + 1;
+        }
+        id <- id + 1;
+    }
+    $ret 0;
+}

@@ -1,0 +1,36 @@
+# [$sync]: [$all]
+$lang: 6;
+# Bit level helpers for float64: the pattern of a number, the special values, the sign, and the powers of two. Nothing here rounds.
+
+$fn: bits_of(float64 x) -> uint64 { $ret bitcast<uint64>(x); }
+$fn: from_bits(uint64 b) -> float64 { $ret bitcast<float64>(b); }
+$fn: infinity() -> float64 { $ret from_bits(0x7FF0000000000000); }
+$fn: quiet_not_a_number() -> float64 { $ret from_bits(0x7FF8000000000000); }
+$fn: is_not_a_number(float64 x) -> bool { $ret x != x; }
+$fn: is_infinite(float64 x) -> bool { $ret (bits_of(x) & 0x7FFFFFFFFFFFFFFF) == 0x7FF0000000000000; }
+$fn: is_negative(float64 x) -> bool { $ret (bits_of(x) >&s 63) != 0; }
+$fn: abs(float64 x) -> float64 { $ret from_bits(bits_of(x) & 0x7FFFFFFFFFFFFFFF); }
+$fn: copy_sign(float64 magnitude, float64 sign) -> float64 {
+    $ret from_bits((bits_of(magnitude) & 0x7FFFFFFFFFFFFFFF) | (bits_of(sign) & 0x8000000000000000));
+}
+# 2^e for e in -1022 to 1023
+$fn: power_of_two(int64 e) -> float64 { $ret from_bits(((e + 1023) as uint64) <&s 52); }
+# v * 2^m with one rounding at most: a result that is a subnormal is rounded once, in the last step
+$fn: scale_by_power(float64 v, int64 m) -> float64 {
+    $if (m > 1023) {
+        $var: int64 rest <- m - 1023;
+        $if (rest > 1023) { rest <- 1023; }
+        $ret (v * power_of_two(1023)) * power_of_two(rest);
+    }
+    $if (m < -1022) {
+        $if (m < -1100) { $ret v * 0.0; }
+        $ret (v * power_of_two(m + 54)) * power_of_two(0 - 54);
+    }
+    $ret v * power_of_two(m);
+}
+# the nearest integer to v (ties to even), for |v| below 2^51
+$fn: round_to_integer(float64 v) -> int64 {
+    $var: float64 magic <- 6755399441055744.0;
+    $var: float64 shifted <- v + magic;
+    $ret (shifted - magic) as int64;
+}

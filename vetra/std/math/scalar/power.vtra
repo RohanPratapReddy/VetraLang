@@ -1,0 +1,71 @@
+# [$sync]: [$all]
+$lang: 6;
+$import: ./tables;
+$import: ./bits;
+$import: ./wide;
+$import: ./constants;
+$import: ./exponential;
+$import: ./logarithm;
+# pow(x, y) = e^(y ln x) with y ln x as a pair: the product of the pair ln x and y keeps about 100 bits, so a result near a rounding boundary is still rounded correctly. The special
+# values follow IEEE 754 and C99 (Annex F).
+$fn: is_integer_value(float64 y) -> bool { $ret abs(y) >= 4503599627370496.0 || (y - ((y as int64) as float64)) == 0.0; }
+$fn: is_odd_integer(float64 y) -> bool {
+    $if (abs(y) >= 9007199254740992.0) { $ret false; }
+    $var: int64 n <- y as int64;
+    $ret (n as float64) == y && (n & 1) == 1;
+}
+$fn: pow(float64 x, float64 y) -> float64 {
+    $if (y == 0.0 || x == 1.0) { $ret 1.0; }
+    $if (x != x || y != y) { $ret quiet_not_a_number(); }
+    $if (x == 0.0) {
+        $if (y < 0.0) {
+            $if (is_odd_integer(y)) { $ret copy_sign(infinity(), x); }
+            $ret infinity();
+        }
+        $if (is_odd_integer(y)) { $ret x; }
+        $ret 0.0;
+    }
+    $if (is_infinite(y)) {
+        $var: float64 magnitude <- abs(x);
+        $if (magnitude == 1.0) { $ret 1.0; }
+        $if ((magnitude > 1.0) == (y > 0.0)) { $ret infinity(); }
+        $ret 0.0;
+    }
+    $if (is_infinite(x)) {
+        $if (x > 0.0) {
+            $if (y > 0.0) { $ret infinity(); }
+            $ret 0.0;
+        }
+        $if (y > 0.0) {
+            $if (is_odd_integer(y)) { $ret 0.0 - infinity(); }
+            $ret infinity();
+        }
+        $if (is_odd_integer(y)) { $ret -0.0; }
+        $ret 0.0;
+    }
+    $var: bool negative <- false;
+    $var: float64 base <- x;
+    $if (x < 0.0) {
+        $if (!is_integer_value(y)) { $ret quiet_not_a_number(); }
+        negative <- is_odd_integer(y);
+        base <- 0.0 - x;
+    }
+    $var: DoubleDouble l <- log_wide(base, 0.0);
+    # a product far outside the range decides the result without the pair arithmetic (which could overflow in its splitting)
+    $var: float64 rough <- l.high * y;
+    $var: float64 result <- 0.0;
+    $if (rough > 760.0) { result <- infinity(); }
+    $elif (rough < -760.0) { result <- 0.0; }
+    $else {
+        $var: DoubleDouble z <- wide_mul_double(l, y);
+        $if (z.high > 709.782712893384) { result <- infinity(); }
+        $elif (z.high < -745.1332191019412) { result <- 0.0; }
+        $else {
+            $var: int64 power <- 0;
+            $var: DoubleDouble v <- exp_wide(z.high, z.low, &mut power);
+            result <- scale_by_power(v.high, power);
+        }
+    }
+    $if (negative) { $ret 0.0 - result; }
+    $ret result;
+}

@@ -1,0 +1,87 @@
+# [$sync]: [$all]
+$lang: 6;
+$import: ./tables;
+$import: ./bits;
+$import: ./wide;
+$import: ./constants;
+# atan, atan2, asin and acos. atan(t) for t in [0, 1]: t is cut at the nearest multiple c of 1/32, atan(t) = atan(c) + atan(u) with u = (t - c)/(1 + t c) (|u| <= 1/64): the table gives
+# atan(c) as a pair and the series gives atan(u). A ratio above 1 goes through pi/2 - atan(1/t). asin and acos go through atan2 of x and sqrt((1 - x)(1 + x)) kept as a pair.
+
+$fn: atan_series(float64 z) -> float64 {
+    $var: float64 p <- 0.0;
+    $var: int64 i <- 10;
+    $while (i >= 0) { p <- p * z + atan_coefficient(i); i <- i - 1; }
+    $ret p;
+}
+# atan of a pair t in [0, 1]
+$fn: atan_unit(DoubleDouble t) -> DoubleDouble {
+    $var: int64 j <- (t.high * 32.0 + 0.5) as int64;
+    $var: DoubleDouble u <- t;
+    $if (j != 0) {
+        $var: float64 c <- (j as float64) / 32.0;
+        $var: DoubleDouble num <- exact_sum_fast(t.high - c, t.low);
+        $var: DoubleDouble den <- wide_add_double(wide_mul_double(t, c), 1.0);
+        u <- wide_div(num, den);
+    }
+    $var: float64 z <- u.high * u.high;
+    $var: float64 tail <- u.high * z * atan_series(z);
+    $ret wide_add_double(wide_add(atan_table_pair(j), u), tail);
+}
+# the angle in [0, pi/2] of the point (x, y) with both coordinates non negative pairs
+$fn: angle_first_quadrant(DoubleDouble y, DoubleDouble x) -> DoubleDouble {
+    $if (y.high <= x.high) {
+        $if (x.high == 0.0) { $ret wide_of(0.0, 0.0); }
+        $ret atan_unit(wide_div(y, x));
+    }
+    $ret wide_add(half_pi_pair(), wide_neg(atan_unit(wide_div(x, y))));
+}
+$fn: atan(float64 x) -> float64 {
+    $if (x != x) { $ret x; }
+    $var: float64 a <- abs(x);
+    $if (a < 7.450580596923828e-09) { $ret x; }
+    $if (a > 1152921504606846976.0) { $ret copy_sign(wide_add_double(half_pi_pair(), 0.0 - 1.0 / a).high, x); }
+    $ret copy_sign(angle_first_quadrant(wide_of(a, 0.0), wide_of(1.0, 0.0)).high, x);
+}
+$fn: atan2(float64 y, float64 x) -> float64 {
+    $if (x != x || y != y) { $ret quiet_not_a_number(); }
+    $if (y == 0.0) {
+        $if (x > 0.0 || (x == 0.0 && !is_negative(x))) { $ret y; }
+        $ret copy_sign(pi_pair().high, y);
+    }
+    $if (x == 0.0) { $ret copy_sign(half_pi_pair().high, y); }
+    $if (is_infinite(x)) {
+        $if (is_infinite(y)) {
+            $if (x < 0.0) { $ret copy_sign(wide_mul_double(pi_pair(), 0.75).high, y); }
+            $ret copy_sign(wide_mul_double(pi_pair(), 0.25).high, y);
+        }
+        $if (x < 0.0) { $ret copy_sign(pi_pair().high, y); }
+        $ret copy_sign(0.0, y);
+    }
+    $if (is_infinite(y)) { $ret copy_sign(half_pi_pair().high, y); }
+    $var: float64 ay <- abs(y);
+    $var: float64 ax <- abs(x);
+    # a common power of two keeps the products of the pair arithmetic inside the range
+    $var: float64 big <- ay;
+    $if (ax > big) { big <- ax; }
+    $var: int64 e <- ((bits_of(big) >&s 52) as int64) - 1023;
+    $var: DoubleDouble a <- angle_first_quadrant(wide_of(scale_by_power(ay, 0 - e), 0.0), wide_of(scale_by_power(ax, 0 - e), 0.0));
+    $if (x < 0.0) { a <- wide_add(pi_pair(), wide_neg(a)); }
+    $ret copy_sign(a.high, y);
+}
+# sqrt((1 - x)(1 + x)) as a pair, for |x| <= 1
+$fn: complement_root(float64 x) -> DoubleDouble {
+    $ret wide_sqrt(wide_mul(exact_sum(1.0, 0.0 - x), exact_sum(1.0, x)));
+}
+$fn: asin(float64 x) -> float64 {
+    $if (x != x || abs(x) > 1.0) { $ret quiet_not_a_number(); }
+    $if (x == 0.0) { $ret x; }
+    $var: float64 a <- abs(x);
+    $ret copy_sign(angle_first_quadrant(wide_of(a, 0.0), complement_root(a)).high, x);
+}
+$fn: acos(float64 x) -> float64 {
+    $if (x != x || abs(x) > 1.0) { $ret quiet_not_a_number(); }
+    $if (x == 1.0) { $ret 0.0; }
+    $var: DoubleDouble a <- angle_first_quadrant(complement_root(abs(x)), wide_of(abs(x), 0.0));
+    $if (x < 0.0) { a <- wide_add(pi_pair(), wide_neg(a)); }
+    $ret a.high;
+}

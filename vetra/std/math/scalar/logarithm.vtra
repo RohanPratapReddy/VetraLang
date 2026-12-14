@@ -1,0 +1,69 @@
+# [$sync]: [$all]
+$lang: 6;
+$import: ./tables;
+$import: ./bits;
+$import: ./wide;
+$import: ./constants;
+# log, log_base_two, log_base_ten and log_one_plus. x = 2^e * m with m in [1, 2); F = 1 + j/128 is the table entry nearest to m, f = m - F is exact, and
+# ln(m) = ln(F) + 2 atanh(s) with s = f / (2F + f): the series of atanh in s, with |s| < 1/256. The leading terms are kept as a pair and the sum is rounded once.
+# The table constants of the exponent and of F are added first (they cancel exactly when x is just below 1), then the series.
+
+# ln(xh + xl) as a pair, for a positive finite pair
+$fn: log_wide(float64 xh, float64 xl) -> DoubleDouble {
+    $var: int64 e <- 0;
+    $var: float64 h <- xh;
+    $var: float64 l <- xl;
+    $if (h < 2.2250738585072014e-308) {
+        h <- h * 18014398509481984.0;
+        l <- l * 18014398509481984.0;
+        e <- -54;
+    }
+    $var: uint64 b <- bits_of(h);
+    $var: int64 ex <- ((b >&s 52) as int64) - 1023;
+    e <- e + ex;
+    $var: float64 mh <- from_bits((b & 0x000FFFFFFFFFFFFF) | 0x3FF0000000000000);
+    $var: float64 ml <- scale_by_power(l, 0 - ex);
+    $var: int64 j <- ((mh - 1.0) * 128.0 + 0.5) as int64;
+    $var: float64 table_x <- 1.0 + (j as float64) / 128.0;
+    $var: DoubleDouble f <- wide_add_double(wide_of(mh - table_x, 0.0), ml);
+    $var: DoubleDouble den <- wide_add_double(exact_sum(table_x, mh), ml);
+    $var: DoubleDouble s <- wide_div(f, den);
+    $var: float64 z <- s.high * s.high;
+    $var: float64 tail <- s.high * z * (log_series(0) + z * (log_series(1) + z * (log_series(2) + z * (log_series(3) + z * log_series(4)))));
+    $var: DoubleDouble t <- wide_add_double(s, tail);
+    t <- wide_of(2.0 * t.high, 2.0 * t.low);
+    $var: DoubleDouble base <- log_table_pair(j);
+    $if (e != 0) { base <- wide_add(wide_mul_double(ln2_pair(), e as float64), base); }
+    $ret wide_add(base, t);
+}
+$fn: log_domain_check(float64 x, &mut float64 result) -> bool {
+    $if (x != x) { *result <- x; $ret true; }
+    $if (x < 0.0) { *result <- quiet_not_a_number(); $ret true; }
+    $if (x == 0.0) { *result <- 0.0 - infinity(); $ret true; }
+    $if (x == infinity()) { *result <- x; $ret true; }
+    $ret false;
+}
+$fn: log(float64 x) -> float64 {
+    $var: float64 special <- 0.0;
+    $if (log_domain_check(x, &mut special)) { $ret special; }
+    $ret log_wide(x, 0.0).high;
+}
+$fn: log_base_two(float64 x) -> float64 {
+    $var: float64 special <- 0.0;
+    $if (log_domain_check(x, &mut special)) { $ret special; }
+    $ret wide_mul(log_wide(x, 0.0), inverse_ln2_pair()).high;
+}
+$fn: log_base_ten(float64 x) -> float64 {
+    $var: float64 special <- 0.0;
+    $if (log_domain_check(x, &mut special)) { $ret special; }
+    $ret wide_mul(log_wide(x, 0.0), inverse_ln10_pair()).high;
+}
+# ln(1 + x), without the loss of the bits of a small x
+$fn: log_one_plus(float64 x) -> float64 {
+    $if (x != x || x < -1.0) { $ret quiet_not_a_number(); }
+    $if (x == -1.0) { $ret 0.0 - infinity(); }
+    $if (x == infinity()) { $ret x; }
+    $if (abs(x) < 5.551115123125783e-17) { $ret x; }
+    $var: DoubleDouble s <- exact_sum(1.0, x);
+    $ret log_wide(s.high, s.low).high;
+}

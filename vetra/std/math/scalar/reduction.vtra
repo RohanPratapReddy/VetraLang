@@ -1,0 +1,21 @@
+# [$sync]: [$all]
+$lang: 6;
+$import: ./tables;
+$import: ./bits;
+$import: ./wide;
+$import: ./constants;
+# Argument reduction for the trigonometric functions: x = quadrant * pi/2 + remainder, with the remainder a pair of about 2^-100 relative accuracy.
+$struct: Reduced { int64 quadrant; DoubleDouble remainder; }
+
+# |x| < 2^19: k = nearest integer to 2x/pi; five parts of pi/2 of 33 bits each, so that k times a part is exact
+$fn: reduce_argument(float64 x) -> Reduced {
+    $var: int64 k <- round_to_integer(x * half_pi_part(5));
+    $if (k == 0) { $ret Reduced { quadrant: 0, remainder: wide_of(x, 0.0) }; }
+    $var: float64 kd <- k as float64;
+    $var: float64 t <- x - kd * half_pi_part(0);
+    $var: DoubleDouble r <- exact_sum(t, 0.0 - kd * half_pi_part(1));
+    r <- wide_add_double(r, 0.0 - kd * half_pi_part(2));
+    r <- wide_add_double(r, 0.0 - kd * half_pi_part(3));
+    r <- wide_add_double(r, 0.0 - kd * half_pi_part(4));
+    $ret Reduced { quadrant: k & 3, remainder: r };
+}

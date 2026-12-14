@@ -1,0 +1,67 @@
+# [$sync]: [$all]
+$lang: 6;
+# Double double arithmetic: a number held as the sum of two doubles (about 106 bits), made from + - * / only, without a fused multiply add. The error free
+# transformations (sum and product of two doubles as an exact pair) are those of Knuth and Dekker. The functions of the library keep their intermediate
+# results in this form, and round once at the end, which is what holds their error to half a unit in the last place plus a very small part.
+$struct: DoubleDouble { float64 high; float64 low; }
+
+$fn: wide_of(float64 high, float64 low) -> DoubleDouble { $ret DoubleDouble { high: high, low: low }; }
+# the exact sum of a and b as a pair
+$fn: exact_sum(float64 a, float64 b) -> DoubleDouble {
+    $var: float64 s <- a + b;
+    $var: float64 bb <- s - a;
+    $ret DoubleDouble { high: s, low: (a - (s - bb)) + (b - bb) };
+}
+# the same when |a| >= |b|
+$fn: exact_sum_fast(float64 a, float64 b) -> DoubleDouble {
+    $var: float64 s <- a + b;
+    $ret DoubleDouble { high: s, low: b - (s - a) };
+}
+# the exact product of a and b as a pair (Dekker, with the splitting constant 2^27 + 1)
+$fn: exact_product(float64 a, float64 b) -> DoubleDouble {
+    $var: float64 p <- a * b;
+    $var: float64 ta <- 134217729.0 * a;
+    $var: float64 ah <- ta - (ta - a);
+    $var: float64 al <- a - ah;
+    $var: float64 tb <- 134217729.0 * b;
+    $var: float64 bh <- tb - (tb - b);
+    $var: float64 bl <- b - bh;
+    $ret DoubleDouble { high: p, low: ((ah * bh - p) + ah * bl + al * bh) + al * bl };
+}
+$fn: wide_neg(DoubleDouble a) -> DoubleDouble { $ret DoubleDouble { high: 0.0 - a.high, low: 0.0 - a.low }; }
+$fn: wide_add(DoubleDouble a, DoubleDouble b) -> DoubleDouble {
+    $var: DoubleDouble s <- exact_sum(a.high, b.high);
+    $var: DoubleDouble t <- exact_sum(a.low, b.low);
+    $var: float64 e <- s.low + t.high;
+    $var: DoubleDouble u <- exact_sum_fast(s.high, e);
+    $var: float64 f <- u.low + t.low;
+    $ret exact_sum_fast(u.high, f);
+}
+$fn: wide_add_double(DoubleDouble a, float64 b) -> DoubleDouble {
+    $var: DoubleDouble s <- exact_sum(a.high, b);
+    $ret exact_sum_fast(s.high, s.low + a.low);
+}
+$fn: wide_mul(DoubleDouble a, DoubleDouble b) -> DoubleDouble {
+    $var: DoubleDouble p <- exact_product(a.high, b.high);
+    $ret exact_sum_fast(p.high, p.low + (a.high * b.low + a.low * b.high));
+}
+$fn: wide_mul_double(DoubleDouble a, float64 b) -> DoubleDouble {
+    $var: DoubleDouble p <- exact_product(a.high, b);
+    $ret exact_sum_fast(p.high, p.low + a.low * b);
+}
+# the quotient, three correction steps
+$fn: wide_div(DoubleDouble a, DoubleDouble b) -> DoubleDouble {
+    $var: float64 q1 <- a.high / b.high;
+    $var: DoubleDouble r <- wide_add(a, wide_neg(wide_mul_double(b, q1)));
+    $var: float64 q2 <- r.high / b.high;
+    r <- wide_add(r, wide_neg(wide_mul_double(b, q2)));
+    $var: float64 q3 <- r.high / b.high;
+    $ret wide_add_double(exact_sum_fast(q1, q2), q3);
+}
+# the square root of a non negative pair: the double root, corrected once
+$fn: wide_sqrt(DoubleDouble a) -> DoubleDouble {
+    $if (a.high <= 0.0) { $ret DoubleDouble { high: 0.0, low: 0.0 }; }
+    $var: float64 x <- __fsqrt64__(a.high);
+    $var: DoubleDouble r <- wide_add(a, wide_neg(exact_product(x, x)));
+    $ret exact_sum_fast(x, r.high / (2.0 * x));
+}

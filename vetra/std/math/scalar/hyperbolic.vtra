@@ -1,0 +1,80 @@
+# [$sync]: [$all]
+$lang: 6;
+$import: ./tables;
+$import: ./bits;
+$import: ./wide;
+$import: ./constants;
+$import: ./exponential;
+$import: ./logarithm;
+# sinh, cosh, tanh and their inverses, from the pair forms of exp and log: e^x and e^-x are pairs of 2^-100 relative accuracy, so the difference that sinh and tanh take loses
+# no bits that matter, and the logarithm of the inverse functions is taken of a pair.
+$struct: ExponentialPair { DoubleDouble up; DoubleDouble down; }
+# e^x and e^-x for 0 < x < 40
+$fn: exponential_pair(float64 x) -> ExponentialPair {
+    $var: int64 power <- 0;
+    $var: DoubleDouble v <- exp_wide(x, 0.0, &mut power);
+    $var: DoubleDouble up <- wide_of(scale_by_power(v.high, power), scale_by_power(v.low, power));
+    $ret ExponentialPair { up: up, down: wide_div(wide_of(1.0, 0.0), up) };
+}
+# e^x / 2 for a large x, without the overflow of e^x
+$fn: half_exponential(float64 x) -> float64 {
+    $var: int64 power <- 0;
+    $var: DoubleDouble v <- exp_wide(x, 0.0, &mut power);
+    $ret scale_by_power(v.high, power - 1);
+}
+$fn: sinh(float64 x) -> float64 {
+    $if (x != x || x == 0.0) { $ret x; }
+    $var: float64 a <- abs(x);
+    $if (a < 7.450580596923828e-09) { $ret x; }
+    $if (a >= 40.0) {
+        $if (a > 710.4758600739439) { $ret copy_sign(infinity(), x); }
+        $ret copy_sign(half_exponential(a), x);
+    }
+    $var: ExponentialPair p <- exponential_pair(a);
+    $ret copy_sign(0.5 * wide_add(p.up, wide_neg(p.down)).high, x);
+}
+$fn: cosh(float64 x) -> float64 {
+    $if (x != x) { $ret x; }
+    $var: float64 a <- abs(x);
+    $if (a < 7.450580596923828e-09) { $ret 1.0; }
+    $if (a >= 40.0) {
+        $if (a > 710.4758600739439) { $ret infinity(); }
+        $ret half_exponential(a);
+    }
+    $var: ExponentialPair p <- exponential_pair(a);
+    $ret 0.5 * wide_add(p.up, p.down).high;
+}
+$fn: tanh(float64 x) -> float64 {
+    $if (x != x || x == 0.0) { $ret x; }
+    $var: float64 a <- abs(x);
+    $if (a < 7.450580596923828e-09) { $ret x; }
+    $if (a >= 22.0) { $ret copy_sign(1.0, x); }
+    $var: ExponentialPair p <- exponential_pair(a);
+    $ret copy_sign(wide_div(wide_add(p.up, wide_neg(p.down)), wide_add(p.up, p.down)).high, x);
+}
+$fn: asinh(float64 x) -> float64 {
+    $if (x != x || x == 0.0 || is_infinite(x)) { $ret x; }
+    $var: float64 a <- abs(x);
+    $if (a < 7.450580596923828e-09) { $ret x; }
+    $if (a > 268435456.0) { $ret copy_sign(wide_add(log_wide(a, 0.0), ln2_pair()).high, x); }
+    $var: DoubleDouble s <- wide_sqrt(wide_add_double(exact_product(a, a), 1.0));
+    $var: DoubleDouble y <- wide_add_double(s, a);
+    $ret copy_sign(log_wide(y.high, y.low).high, x);
+}
+$fn: acosh(float64 x) -> float64 {
+    $if (x != x || x < 1.0) { $ret quiet_not_a_number(); }
+    $if (x == 1.0) { $ret 0.0; }
+    $if (x == infinity()) { $ret x; }
+    $if (x > 268435456.0) { $ret wide_add(log_wide(x, 0.0), ln2_pair()).high; }
+    $var: DoubleDouble s <- wide_sqrt(wide_mul(exact_sum(x, -1.0), exact_sum(x, 1.0)));
+    $var: DoubleDouble y <- wide_add_double(s, x);
+    $ret log_wide(y.high, y.low).high;
+}
+$fn: atanh(float64 x) -> float64 {
+    $if (x != x || abs(x) > 1.0) { $ret quiet_not_a_number(); }
+    $if (abs(x) == 1.0) { $ret copy_sign(infinity(), x); }
+    $var: float64 a <- abs(x);
+    $if (a < 7.450580596923828e-09) { $ret x; }
+    $var: DoubleDouble q <- wide_div(exact_sum(1.0, a), exact_sum(1.0, 0.0 - a));
+    $ret copy_sign(0.5 * log_wide(q.high, q.low).high, x);
+}
