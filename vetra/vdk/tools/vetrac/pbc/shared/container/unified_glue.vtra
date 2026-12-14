@@ -1,0 +1,66 @@
+# [$sync]: [$all]
+# The container of major 3 inside compl and pbc: the two entry points of the shared container code (vir.vtra) that need the whole library.
+# The first stage compiler has a stand-in with the same names (unified_boot.vtra); only the full compiler and the tools built by it carry these.
+#
+#   container_unified_write: the sections vbf_finish built (32 byte entries at secs + 8: kind, flags, payload, size; the count at secs) become
+#                            the container of major 3 in B_FILE / B_FLEN. Answers 0, or 1 after a diagnostic.
+#   container_unified_read:  a container of major 3 is checked, its hashes verified, and its sections laid out for the readers of version 2
+#                            (secs as vbf_check leaves them). Answers the section count, or -1 after a diagnostic.
+
+$fn: container_unified_write(ptr cx, ptr secs, int64 required, int64 flags) -> int64 {
+    $var: int64 count <- rd(secs, 0);
+    $var: ptr list <- arena_alloc(cx, count * 24 + 24);
+    $var: int64 total <- 0;
+    $var: int64 i <- 0;
+    $while (i < count) {
+        wr(list, i * 24, rd(secs, 8 + i * 32));
+        wr(list, i * 24 + 8, rd(secs, 24 + i * 32));
+        wr(list, i * 24 + 16, rd(secs, 32 + i * 32));
+        total <- total + rd(secs, 32 + i * 32);
+        i <- i + 1;
+    }
+    $var: int64 cap <- total * 4 + 1048576;
+    $var: int64 wsize <- transcode_work_size(total);
+    $var: int64 mark <- arena_mark(cx);
+    $var: ptr out <- arena_alloc(cx, cap);
+    $var: ptr work <- arena_alloc(cx, wsize);
+    $var: int64 n <- transcode_to_unified(list, count, required, flags, out, cap, work, wsize);
+    $if (n <= 0) {
+        diag_emit(cx, E_ICE, 0, transcode_error_text(0 - n));
+        arena_release(cx, mark);
+        $ret 1;
+    }
+    $var: ptr f <- perm_alloc(cx, n + 16);
+    mem_copy(f, out, n);
+    wr(cx, B_FILE, f as int64);
+    wr(cx, B_FLEN, n);
+    arena_release(cx, mark);
+    $ret 0;
+}
+
+$fn: container_unified_read(ptr cx, ptr file, int64 len, ptr secs) -> int64 {
+    $var: ptr st <- arena_alloc(cx, UNIFIED_SCRATCH + 64);
+    $var: int64 bad <- unified_check(file, len, st);
+    $if (bad == 0) { bad <- unified_verify(file, len, st, arena_alloc(cx, 64)); }
+    $if (bad != 0) { br_fail(cx, unified_error_text(bad)); $ret 0 - 1; }
+    $var: int64 cap <- len * 64 + 1048576;
+    $if (cap > 2147483647) { cap <- 2147483647; }
+    $var: int64 wsize <- transcode_unwork_size(len);
+    $var: ptr work <- arena_alloc(cx, wsize);
+    $var: ptr body <- perm_alloc(cx, cap);
+    $var: ptr list <- arena_alloc(cx, 24 * 64 + 24);
+    $var: ptr head <- arena_alloc(cx, 16);
+    $var: int64 n <- transcode_to_sections(file, len, body, cap, list, head, work, wsize);
+    $if (n <= 0) { br_fail(cx, transcode_error_text(0 - n)); $ret 0 - 1; }
+    $if (n > 64) { diag_emit(cx, E_VBF_LIMIT, 0, "more than 64 sections"); $ret 0 - 1; }
+    $var: int64 i <- 0;
+    $while (i < n) {
+        wr(secs, 8 + i * 32, rd(list, i * 24));
+        wr(secs, 16 + i * 32, 0);
+        wr(secs, 24 + i * 32, rd(list, i * 24 + 8));
+        wr(secs, 32 + i * 32, rd(list, i * 24 + 16));
+        i <- i + 1;
+    }
+    wr(secs, 0, n);
+    $ret n;
+}

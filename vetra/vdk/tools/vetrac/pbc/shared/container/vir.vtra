@@ -1131,6 +1131,7 @@ $fn: vbf_check(ptr cx, ptr file, int64 len, ptr secs) -> int64 {
     $if (!vbf_magic_ok(file)) { br_fail(cx, "bad magic"); $ret 0 - 1; }
     $var: int64 major <- get_le(file + 8, 2);
     $var: int64 minor <- get_le(file + 10, 2);
+    $if (major == 3) { $ret container_unified_read(cx, file, len, secs); }
     $if (major != 2) { br_fail(cx, "unsupported major version"); $ret 0 - 1; }
     $if (get_le(file + 12, 2) != 96) { br_fail(cx, "bad header size"); $ret 0 - 1; }
     $var: int64 flags <- get_le(file + 14, 2);
@@ -2303,6 +2304,12 @@ $fn: vbf_finish(ptr cx, int64 entry_fn_plus_one) -> void {
     $var: int64 flags <- 0;
     $if (entry_uid_plus_one == 0) { flags <- 2; }
     $var: int64 req <- FEAT_SPEC | rd(cx, Y_FEAT);
+    $if ((rd(cx, C_FLAGS) & F_UNIFIED) != 0) {
+        # the container of major 3 (--container=unified): the tables of the same sections. Recovery sections have no table yet
+        $if (rd(cx, Y_XREQ) != 0) { diag_emit(cx, E_ICE, 0, "the container of major 3 does not carry recovery sections yet"); $ret; }
+        container_unified_write(cx, secs, FEAT_SPEC | rd(cx, Y_FEAT), flags);
+        $ret;
+    }
     $if (rd(cx, Y_XREQ) != 0) {
         # a DCVBF module: the recovery sections are built from the core hash, then entered into the table
         $var: ptr plain <- arena_alloc(cx, 64);
