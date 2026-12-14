@@ -2306,8 +2306,30 @@ $fn: vbf_finish(ptr cx, int64 entry_fn_plus_one) -> void {
     $var: int64 req <- FEAT_SPEC | rd(cx, Y_FEAT);
     $if ((rd(cx, C_FLAGS) & F_UNIFIED) != 0) {
         # the container of major 3 (--container=unified): the tables of the same sections. Recovery sections have no table yet
-        $if (rd(cx, Y_XREQ) != 0) { diag_emit(cx, E_ICE, 0, "the container of major 3 does not carry recovery sections yet"); $ret; }
-        container_unified_write(cx, secs, FEAT_SPEC | rd(cx, Y_FEAT), flags);
+        $var: int64 ureq <- FEAT_SPEC | rd(cx, Y_FEAT);
+        $if (rd(cx, Y_XREQ) != 0) {
+            # a recovery module: the recovery sections are keyed by the core hash of the plain module and of the one with the feature,
+            # both taken from the tables, then they are entered as optional tables of a third container
+            $var: ptr plain3 <- arena_alloc(cx, 64);
+            $var: ptr core3 <- arena_alloc(cx, 64);
+            $if (container_unified_write(cx, secs, ureq, flags) != 0) { $ret; }
+            mem_copy(plain3, (rd(cx, B_FILE) + 128) as ptr, 32);
+            ureq <- ureq | FEAT_DCV;
+            $if (container_unified_write(cx, secs, ureq, flags) != 0) { $ret; }
+            mem_copy(core3, (rd(cx, B_FILE) + 128) as ptr, 32);
+            $if (dcv_build(cx, core3, plain3) != 0) { diag_emit(cx, E_ICE, 0, "DCVBF emission failed"); $ret; }
+            $var: int64 ux <- 0;
+            $while (ux < rd(cx, Y_NXSEC)) {
+                $var: ptr uxe <- (rd(cx, Y_XSEC) + ux * 32) as ptr;
+                $if (rd(uxe, 0) >= 32) {
+                    $var: int64 uat <- rd(secs, 0);
+                    wr(secs, 8 + uat * 32, rd(uxe, 0)); wr(secs, 16 + uat * 32, 0); wr(secs, 24 + uat * 32, rd(uxe, 8)); wr(secs, 32 + uat * 32, rd(uxe, 16));
+                    wr(secs, 0, uat + 1);
+                }
+                ux <- ux + 1;
+            }
+        }
+        container_unified_write(cx, secs, ureq, flags);
         $ret;
     }
     $if (rd(cx, Y_XREQ) != 0) {

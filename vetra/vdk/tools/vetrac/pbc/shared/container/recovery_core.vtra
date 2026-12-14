@@ -3461,7 +3461,9 @@ $fn: dcv_load(ptr cx, ptr file, int64 len, ptr st) -> int64 {
     $var: ptr secs <- arena_alloc(cx, 4096);
     $var: int64 n <- vbf_check(cx, file, len, secs);
     $if (n < 0) { $ret 1; }
-    wr(st, 0, secs as int64); wr(st, 8, n); wr(st, 16, file as int64); wr(st, 24, len); wr(st, 152, (file + 32) as int64);
+    $var: int64 core_at <- 32;
+    $if (get_le(file + 8, 2) == 3) { core_at <- 128; }
+    wr(st, 0, secs as int64); wr(st, 8, n); wr(st, 16, file as int64); wr(st, 24, len); wr(st, 152, (file + core_at) as int64);
     $if ((get_le(file + 16, 4) & FEAT_DCV) == 0) { $ret dcv_fail(cx, "the module has no recovery data (ERR_DCV_NOT_RECOVERABLE)"); }
     $var: int64 i <- 0;
     $var: int64 ncore <- 0;
@@ -3520,7 +3522,8 @@ $fn: dcv_load(ptr cx, ptr file, int64 len, ptr st) -> int64 {
     $var: ptr sc <- arena_alloc(cx, 4096);
     mem_copy(sc, secs, 8 + ncore * 32);
     wr(sc, 0, ncore);
-    container_hashes(cx, 2, get_le(file + 14, 2), get_le(file + 16, 4) & ~FEAT_DCV, 0, sc);
+    $if (get_le(file + 8, 2) == 3) { container_unified_core_hash(cx, file, get_le(file + 16, 4) & ~FEAT_DCV, sc + 2048); }
+    $else { container_hashes(cx, 2, get_le(file + 14, 2), get_le(file + 16, 4) & ~FEAT_DCV, 0, sc); }
     $if (!mem_eq(sc + 2048, rd(st, 72) as ptr, 32)) { $ret dcv_fail(cx, "plain_core_hash differs from the core (ERR_DCV_CORE_MISMATCH)"); }
     $ret 0;
 }

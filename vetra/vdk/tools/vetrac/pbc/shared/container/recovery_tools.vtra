@@ -56,8 +56,11 @@ $fn: dcv_verify_report(ptr cx, int64 argc, ptr argv) -> int64 {
     $if (dcv_load(cx, data, len, st) != 0) { $ret 1; }
     $var: ptr xh <- arena_alloc(cx, 32);
     dcv_extra_hash(cx, rd(st, 0) as ptr, xh);
-    out_str(1, "core_hash: "); dct_hex(data + 32, 32);
-    out_str(1, "\nfull_hash: "); dct_hex(data + 64, 32);
+    # the identity hashes lie after the header: at 32 and 64 in version 2, at 128 and 160 in major 3
+    $var: int64 hash_at <- 32;
+    $if (get_le(data + 8, 2) == 3) { hash_at <- 128; }
+    out_str(1, "core_hash: "); dct_hex(data + hash_at, 32);
+    out_str(1, "\nfull_hash: "); dct_hex(data + hash_at + 32, 32);
     out_str(1, "\ndcvbf_extra_hash: "); dct_hex(xh, 32);
     out_str(1, "\nverified: structure and hashes\n");
     $ret 0;

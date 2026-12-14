@@ -483,10 +483,10 @@ def flow_spec(funcs):
     nops = sum(len(f) for f in funcs)
     if nops:
         spec[7] = (r.GOT, r.T_CORE, 0, [], chunks, {"lookup": 3, "ref_width": 3 if wide else 2})
-        spec[12] = (r.GOW, r.T_CORE, 8, [(64, 0)], [(len(m.word_list), words)])
-        spec[13] = (r.GDK, r.T_CORE, 1, [], [(len(items), items)] if items else [])
-        spec[14] = (r.GSH, r.T_CORE, 1, [], [(len(shp), shp)])
-        spec[15] = (r.GSO, r.T_CORE, 4, [(32, 0)], [((len(m.shape_list) + SHAPE_GROUP - 1) // SHAPE_GROUP, so)])
+        spec[12] = (r.GOW, r.T_CORE, 8, [(64, 0)], tc.split_chunks(words, 8))
+        spec[13] = (r.GDK, r.T_CORE, 1, [], tc.split_chunks(items, 1))
+        spec[14] = (r.GSH, r.T_CORE, 1, [], tc.split_chunks(shp, 1))
+        spec[15] = (r.GSO, r.T_CORE, 4, [(32, 0)], tc.split_chunks(so, 4))
     return spec, placement, wide
 
 
@@ -580,6 +580,8 @@ def roundtrip(path):
 
 
 if __name__ == "__main__":
+    if os.environ.get("CHUNK_LIMIT"):
+        tc.CHUNK_LIMIT = int(os.environ["CHUNK_LIMIT"])
     if len(sys.argv) == 4 and sys.argv[1] == "to_unified":
         try:
             raw = open(sys.argv[2], "rb").read()

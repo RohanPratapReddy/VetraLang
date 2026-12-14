@@ -99,6 +99,14 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         $while (i < count) { total <- total + load_i64(sections + i * 24 + 16); i <- i + 1; }
         $var: int64 wsize <- transcode_work_size(total);
         $var: ptr work <- tool_map(wsize);
+        # an optional fourth argument lowers the bytes of a chunk (the test of tables of many chunks)
+        $if (argc > 4) {
+            $var: ptr digits <- (load_i64(argv + 32) as ptr);
+            $var: int64 lim <- 0;
+            $var: int64 di <- 0;
+            $while (load_u8(digits + di) != 0) { lim <- lim * 10 + (load_u8(digits + di) - 48); di <- di + 1; }
+            store_i64(work + 32, lim);
+        }
         length <- transcode_to_unified(sections, count, load_i64(head + 8), load_i64(head), out, 1 <&s 27, work, wsize);
     }
     $else {

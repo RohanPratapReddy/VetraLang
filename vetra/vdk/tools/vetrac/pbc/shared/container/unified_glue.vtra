@@ -64,3 +64,11 @@ $fn: container_unified_read(ptr cx, ptr file, int64 len, ptr secs) -> int64 {
     wr(secs, 0, n);
     $ret n;
 }
+
+# The core hash of the container with the required features `required` (the plain module when the recovery feature is left out): the leaf
+# hashes of its core tables, not the stored hash, because the features are part of the core hash. Written to out (32 bytes).
+$fn: container_unified_core_hash(ptr cx, ptr file, int64 required, ptr out) -> void {
+    $var: ptr st <- arena_alloc(cx, UNIFIED_SCRATCH + 64);
+    $var: ptr full <- arena_alloc(cx, 64);
+    unified_identity(st, file + unified_get(file, 56, 8), unified_get(file, 40, 4), unified_get(file, 10, 2), unified_get(file, 14, 2), required, out, full);
+}

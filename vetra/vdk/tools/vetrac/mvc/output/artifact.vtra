@@ -1,15 +1,61 @@
 # [$sync]: [$all]
 $lang: 6;
-# mvc: what the command line asked for. mvc writes the VBF container (or its recovery form) and nothing else: assembly, objects, images and programs are made from the container by pbc.
+# mvc: from a lowered program to assembly text, and the external assembler and linker that make ELF files of it. mvc has neither of its own.
 
 # what the command line asked for
 $const: int64 CF_INPUT <- 0;
 $const: int64 CF_OUTPUT <- 8;
 $const: int64 CF_KIND <- 16;
+$const: int64 CF_SCRIPT <- 24;
+$const: int64 CF_ENTRY <- 32;
+$const: int64 CF_ASSEMBLER <- 40;
+$const: int64 CF_LINKER <- 48;
+$const: int64 CF_CLANG <- 56;
+$const: int64 CF_OBJECTS <- 64;
+$const: int64 CF_ARGUMENTS <- 72;
+$const: int64 CF_PIC <- 80;
+$const: int64 CF_MODEL <- 88;
+$const: int64 CF_FORMAT <- 96;
+$const: int64 CF_COMPL <- 104;
 # text that goes into the container for the target: the start up code and the linker script (files, read when the container is written)
 $const: int64 CF_STARTUP_TEXT <- 112;
 $const: int64 CF_SCRIPT_TEXT <- 120;
 # the module carries a recovery manifest (DCVBF)
 $const: int64 CF_RECOVERY <- 128;
 $const: int64 CF_BYTES <- 136;
+# what a linked image is: ELF (0), a PE32+ UEFI application, or the bytes alone for a loader that knows the address
+$const: int64 FORMAT_EFI <- 1;
+$const: int64 FORMAT_BINARY <- 2;
+$const: int64 FORMAT_ESP <- 3;
+$const: int64 OUTPUT_ASSEMBLY <- 1;
+$const: int64 OUTPUT_OBJECT <- 2;
+$const: int64 OUTPUT_PROGRAM <- 3;
 $const: int64 OUTPUT_VBF <- 4;
+# the code model: where an image linked without a script is placed. mvc addresses code and data relative to the program counter, so the
+# generated instructions are the same for both.
+$const: int64 MODEL_LOW <- 1;
+$const: int64 MODEL_HIGH <- 2;
+
+$fn: remove_file(ptr path) -> void { $sys_call(87, path); }
+# removes what a failed tool left under the requested name; only an ordinary file, never a device or a link
+$fn: remove_partial(ptr cx, ptr path) -> void {
+    $var: ptr about <- alloc(cx, 160);
+    $if ($sys_call(6, path, about) != 0) { $ret; }
+    $if ((load_u32(about + 24) as int64 & 61440) == 32768) { remove_file(path); }
+}
+$fn: command_list(ptr cx, ptr program) -> ptr {
+    $var: ptr l <- list_new(cx);
+    list_push(cx, l, program as int64);
+    $ret l;
+}
+$fn: add_word(ptr cx, ptr l, ptr w) -> void { list_push(cx, l, w as int64); }
+$fn: run_tool(ptr cx, ptr argv, ptr what) -> bool {
+    $var: int64 status <- run_program(cx, argv);
+    $if (status == 0) { $ret true; }
+    put_str(2, "mvc: ");
+    put_str(2, what);
+    put_str(2, " failed: ");
+    put_str(2, list_get(argv, 0) as ptr);
+    put_str(2, "\n");
+    $ret false;
+}

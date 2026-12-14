@@ -115,6 +115,18 @@ SLOT_NAMES = ["GMT", "GMI", "GTT", "GCT", "GIT", "GVT", "GFT", "GOT", "GAT", "GR
 SLOT = {n: i for i, n in enumerate(SLOT_NAMES)}
 
 
+CHUNK_LIMIT = 1 << 20  # the bytes of one chunk of a table; a chunk body must stay under 2^24 bits (R4)
+
+
+def split_chunks(data, row_size):
+    """One chunk per CHUNK_LIMIT bytes, cut at a row boundary: [(rows, bytes)]."""
+    if not data:
+        return []
+    rs = max(row_size, 1)
+    step = max(CHUNK_LIMIT // rs, 1) * rs
+    return [(len(data[i:i + step]) // rs, bytes(data[i:i + step])) for i in range(0, len(data), step)]
+
+
 class Table:
     def __init__(self, row_size, widths):
         self.row_size = row_size
@@ -137,7 +149,7 @@ class Table:
         return cols
 
     def chunks(self):
-        return [(len(self.rows), b"".join(self.rows))] if self.rows else []
+        return split_chunks(b"".join(self.rows), self.row_size)
 
 
 class Heap:
@@ -158,14 +170,14 @@ class Heap:
         return len(self.data) // self.item
 
     def chunks(self):
-        return [(len(self.data) // self.item, bytes(self.data))] if self.data else []
+        return split_chunks(bytes(self.data), self.item)
 
 
 def build_tables(v2):
     secs = v2["sections"]
     for k in secs:
         need(k != 21, "section kind 21 is the compiler's private stream for operations FLOW cannot express yet")
-        need(k in (1, 2, 3, 4, 5, 6, 10, 12), "section kind %d has no table yet" % k)
+        need(k in (1, 2, 3, 4, 5, 6, 10, 12) or 32 <= k < 65536, "section kind %d has no table yet" % k)
     gmt = Table(32, [2, 2, 2, 2, 1, 1, 2, 2, 1, 1, 4, 4, 8])
     gmi = Table(48, [32, 4, 4, 4, 4])
     gtt = Table(16, [1, 1, 2, 4, 4, 4])
@@ -404,7 +416,8 @@ def build_tables(v2):
     gcl = Heap(1)
     if 12 in secs:
         gcl.add_bytes(secs[12])
-    return dict(GCL=gcl, GMT=gmt, GMI=gmi, GTT=gtt, GCT=gct, GIT=git, GVT=gvt, GFT=gft, GDB=gdb, GDR=gdr, GRA=gra, GBH=gbh)
+    recovery = {k: v for k, v in secs.items() if k >= 32}
+    return dict(RECOVERY=recovery, GCL=gcl, GMT=gmt, GMI=gmi, GTT=gtt, GCT=gct, GIT=git, GVT=gvt, GFT=gft, GDB=gdb, GDR=gdr, GRA=gra, GBH=gbh)
 
 
 def gtt_float_kind(gtt, ty):
@@ -421,6 +434,9 @@ PLACE = [("GMT", 0, r.GMT), ("GMI", 1, r.GMI), ("GTT", 2, r.GTT), ("GCT", 3, r.G
          ("GFT", 6, r.GFT), ("GAT", 8, r.GAT), ("GRA", 9, r.GRA), ("GBH", 10, r.GBH), ("GDB", 16, GDB_KIND), ("GDR", 17, GDR_KIND), ("GCL", 18, GCL_KIND)]
 
 
+RECOVERY_SUB = 2  # sub domain of the optional tables that carry a recovery section of version 2 verbatim
+
+
 def spec_of(tabs):
     spec = {}
     for name, slot, kind in PLACE:
@@ -435,6 +451,11 @@ def spec_of(tabs):
             spec[slot] = (kind, r.T_CORE, t.item, [], t.chunks())
         else:
             spec[slot] = (kind, r.T_CORE, t.row_size, t.columns(), t.chunks())
+    next_slot = 19 if 18 in spec else 18
+    for k in sorted(tabs["RECOVERY"]):
+        b = tabs["RECOVERY"][k]
+        spec[next_slot] = (r.kind_word(RECOVERY_SUB, k), 2, 1, [], split_chunks(b, 1))
+        next_slot += 1
     return spec
 
 
@@ -481,10 +502,14 @@ def to_v2(data):
     gbh, _, _ = table_bytes(data, p, 10)
     gra = [int.from_bytes(gra_raw[i:i + 4], "little") for i in range(0, len(gra_raw), 4)]
     secs = {}
-    if len(p["tables"]) > 18:
-        gcl, _, _ = table_bytes(data, p, 18)
-        need(p["tables"][18]["kind"] == GCL_KIND, "slot 18 is not the class table")
-        secs[12] = gcl
+    for slot in range(18, len(p["tables"])):
+        kind = p["tables"][slot]["kind"]
+        raw, _, _ = table_bytes(data, p, slot)
+        if kind == GCL_KIND:
+            secs[12] = raw
+        else:
+            need(kind >> 56 == 5 and (kind >> 16) & 0xFFFF == RECOVERY_SUB and (kind & 0xFFFF) >= 32, "slot %d holds a table the transcoder does not know" % slot)
+            secs[kind & 0xFFFF] = raw
 
     g = gmt[0]
     pof = g[4] | (((g[8] & 7)) << 2) | (g[5] << 5) | (((g[8] >> 3) & 1) << 7)

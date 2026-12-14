@@ -40,7 +40,11 @@ $fn: transcode_state_start(ptr w, ptr area, int64 size) -> void {
     unified_wr(w, 8, area as int64);
     unified_wr(w, 16, (area as int64) + size);
     unified_wr(w, 24, (w as int64) + 256);
+    unified_wr(w, 32, 1048576);
 }
+
+# the bytes of one chunk of a table at most (a chunk body stays under 2^24 bits); the work area's word 32 before the call may lower it
+$const: int64 TRANSCODE_CHUNK_LIMIT <- 1048576;
 
 $fn: transcode_fail(ptr w, int64 code) -> void {
     $if (unified_rd(w, 0) == 0) { unified_wr(w, 0, code); }
@@ -1096,7 +1100,24 @@ $fn: transcode_chunk(ptr f, int64 start, int64 n, int64 wide, ptr counts, ptr lo
 }
 
 # ---- the container: tables in slot order
-$fn: transcode_emit(ptr uw, int64 slot, ptr t) -> int64 {
+# the chunks of one table: the bytes cut at a row boundary into pieces of the limit at most; ends with the first error
+$fn: transcode_chunks(ptr w, ptr uw, ptr data, int64 bytes, int64 row_size) -> int64 {
+    $var: int64 rs <- row_size;
+    $if (rs < 1) { rs <- 1; }
+    $var: int64 step <- (unified_rd(w, 32) // rs) * rs;
+    $if (step < rs) { step <- rs; }
+    $var: int64 at <- 0;
+    $while (at < bytes) {
+        $var: int64 n <- bytes - at;
+        $if (n > step) { n <- step; }
+        $var: int64 e <- unified_chunk_add(uw, n // rs, data + at, n);
+        $if (e != 0) { $ret e; }
+        at <- at + n;
+    }
+    $ret 0;
+}
+
+$fn: transcode_emit(ptr w, ptr uw, int64 slot, ptr t) -> int64 {
     $var: int64 e <- unified_table_open(uw, slot, unified_rd(t, TRANSCODE_T_ROW_SIZE));
     $if (e != 0) { $ret e; }
     $var: int64 c <- 0;
@@ -1105,29 +1126,24 @@ $fn: transcode_emit(ptr uw, int64 slot, ptr t) -> int64 {
         $if (e != 0) { $ret e; }
         c <- c + 1;
     }
-    $if (unified_rd(t, TRANSCODE_T_ROWS) > 0) {
-        $ret unified_chunk_add(uw, unified_rd(t, TRANSCODE_T_ROWS), unified_rd(t, TRANSCODE_T_DATA) as ptr, transcode_table_bytes(t));
-    }
-    $ret 0;
+    $ret transcode_chunks(w, uw, unified_rd(t, TRANSCODE_T_DATA) as ptr, transcode_table_bytes(t), unified_rd(t, TRANSCODE_T_ROW_SIZE));
 }
 
-$fn: transcode_emit_heap(ptr uw, int64 slot, ptr h, int64 item) -> int64 {
+$fn: transcode_emit_heap(ptr w, ptr uw, int64 slot, ptr h, int64 item) -> int64 {
     $var: int64 e <- unified_table_open(uw, slot, item);
     $if (e != 0) { $ret e; }
-    $if (unified_rd(h, 8) > 0) { $ret unified_chunk_add(uw, unified_rd(h, 8) // item, unified_rd(h, 0) as ptr, unified_rd(h, 8)); }
-    $ret 0;
+    $ret transcode_chunks(w, uw, unified_rd(h, 0) as ptr, unified_rd(h, 8), item);
 }
 
 # a table of bytes made of one run: slot, row size, optional single column
-$fn: transcode_emit_run(ptr uw, int64 slot, int64 row_size, int64 column_bits, ptr data, int64 rows, int64 bytes) -> int64 {
+$fn: transcode_emit_run(ptr w, ptr uw, int64 slot, int64 row_size, int64 column_bits, ptr data, int64 bytes) -> int64 {
     $var: int64 e <- unified_table_open(uw, slot, row_size);
     $if (e != 0) { $ret e; }
     $if (column_bits > 0) {
         e <- unified_column_add(uw, column_bits, 0);
         $if (e != 0) { $ret e; }
     }
-    $if (rows > 0) { $ret unified_chunk_add(uw, rows, data, bytes); }
-    $ret 0;
+    $ret transcode_chunks(w, uw, data, bytes, row_size);
 }
 
 # the function rows of GFT (kind 0) take the place of their body: first operation, operation count, chunk plus one
@@ -1157,6 +1173,7 @@ $fn: transcode_work_size(int64 total) -> int64 { $ret total * 300 + 1048576; }
 # negative of an error code (transcode_error_text)
 $fn: transcode_to_unified(ptr sections, int64 count, int64 required, int64 flags, ptr out, int64 cap, ptr work, int64 work_size) -> int64 {
     $var: ptr w <- work;
+    $var: int64 limit <- unified_rd(work, 32);
     $var: int64 total <- 0;
     $var: int64 prev <- 0;
     $var: int64 i <- 0;
@@ -1164,13 +1181,14 @@ $fn: transcode_to_unified(ptr sections, int64 count, int64 required, int64 flags
         $var: int64 kind <- unified_rd(sections, i * 24);
         $if (kind == 21) { $ret 0 - TRANSCODE_ERR_PRIVATE; }
         $if (i > 0 && kind <= prev) { $ret 0 - TRANSCODE_ERR_ORDER; }
-        $if (!(kind >= 1 && kind <= 6) && kind != 10 && kind != 12) { $ret 0 - TRANSCODE_ERR_SECTION; }
+        $if (!(kind >= 1 && kind <= 6) && kind != 10 && kind != 12 && !(kind >= 32 && kind < 65536)) { $ret 0 - TRANSCODE_ERR_SECTION; }
         prev <- kind;
         total <- total + unified_rd(sections, i * 24 + 16);
         i <- i + 1;
     }
     $if (work_size < transcode_work_size(total) || total < 0) { $ret 0 - UNIFIED_ERR_CAPACITY; }
     transcode_state_start(w, (work as int64 + TRANSCODE_STATE_SIZE) as ptr, work_size - TRANSCODE_STATE_SIZE);
+    $if (limit >= 64 && limit < TRANSCODE_CHUNK_LIMIT) { unified_wr(w, 32, limit); }
     $var: ptr m <- transcode_alloc(w, TRANSCODE_M_SIZE);
     transcode_declarations(w, m, sections, count, flags);
     $if (!transcode_ok(w)) { $ret 0 - unified_rd(w, 0); }
@@ -1260,26 +1278,26 @@ $fn: transcode_to_unified(ptr sections, int64 count, int64 required, int64 flags
 
     # the writer
     $var: int64 max_columns <- 2 + 6;
-    $var: int64 max_chunks <- nchunks + 24;
+    $var: int64 all_bytes <- total * 2 + total + nwords * 8 + item_len + shape_len + groups * 4 + 4096;
+    $var: int64 max_chunks <- nchunks + 40 + (all_bytes // (unified_rd(w, 32) // 2 + 1)) + 1;
     $var: int64 tcount <- 0;
     $while (tcount < 9) {
         max_columns <- max_columns + unified_rd(unified_rd(m, tcount * 8) as ptr, TRANSCODE_T_COLUMNS);
         tcount <- tcount + 1;
     }
-    $var: int64 max_tables <- 18;
-    $if (clas_len > 0) { max_tables <- 19; }
+    $var: int64 max_tables <- 18 + 1 + count;
     $var: ptr uw <- transcode_alloc(w, UNIFIED_WRITER_SIZE);
     $var: ptr scratch <- transcode_alloc(w, UNIFIED_SCRATCH + 64);
     $var: int64 e <- unified_writer_start(uw, out, cap, scratch, max_tables, max_columns, max_chunks);
     $if (e != 0) { $ret 0 - e; }
     $var: ptr gmt <- unified_rd(m, TRANSCODE_M_GMT) as ptr;
-    e <- transcode_emit(uw, 0, gmt);
-    $if (e == 0) { e <- transcode_emit(uw, 1, unified_rd(m, TRANSCODE_M_GMI) as ptr); }
-    $if (e == 0) { e <- transcode_emit(uw, 2, unified_rd(m, TRANSCODE_M_GTT) as ptr); }
-    $if (e == 0) { e <- transcode_emit(uw, 3, unified_rd(m, TRANSCODE_M_GCT) as ptr); }
-    $if (e == 0) { e <- transcode_emit(uw, 4, unified_rd(m, TRANSCODE_M_GIT) as ptr); }
-    $if (e == 0) { e <- transcode_emit(uw, 5, unified_rd(m, TRANSCODE_M_GVT) as ptr); }
-    $if (e == 0) { e <- transcode_emit(uw, 6, gft); }
+    e <- transcode_emit(w, uw, 0, gmt);
+    $if (e == 0) { e <- transcode_emit(w, uw, 1, unified_rd(m, TRANSCODE_M_GMI) as ptr); }
+    $if (e == 0) { e <- transcode_emit(w, uw, 2, unified_rd(m, TRANSCODE_M_GTT) as ptr); }
+    $if (e == 0) { e <- transcode_emit(w, uw, 3, unified_rd(m, TRANSCODE_M_GCT) as ptr); }
+    $if (e == 0) { e <- transcode_emit(w, uw, 4, unified_rd(m, TRANSCODE_M_GIT) as ptr); }
+    $if (e == 0) { e <- transcode_emit(w, uw, 5, unified_rd(m, TRANSCODE_M_GVT) as ptr); }
+    $if (e == 0) { e <- transcode_emit(w, uw, 6, gft); }
     $if (e == 0 && nops > 0) {
         e <- unified_table_open(uw, 7, 0);
         $if (e == 0) { e <- unified_table_lookup(uw, 3, 2 + wide); }
@@ -1289,19 +1307,28 @@ $fn: transcode_to_unified(ptr sections, int64 count, int64 required, int64 flags
             ci <- ci + 1;
         }
     }
-    $if (e == 0) { e <- transcode_emit_heap(uw, 9, unified_rd(m, TRANSCODE_M_GRA) as ptr, 4); }
-    $if (e == 0) { e <- transcode_emit_heap(uw, 10, unified_rd(m, TRANSCODE_M_GBH) as ptr, 1); }
+    $if (e == 0) { e <- transcode_emit_heap(w, uw, 9, unified_rd(m, TRANSCODE_M_GRA) as ptr, 4); }
+    $if (e == 0) { e <- transcode_emit_heap(w, uw, 10, unified_rd(m, TRANSCODE_M_GBH) as ptr, 1); }
     $if (e == 0 && nops > 0) {
-        e <- transcode_emit_run(uw, 12, 8, 64, unified_rd(f, TRANSCODE_F_WORD_LIST) as ptr, nwords, nwords * 8);
-        $if (e == 0) { e <- transcode_emit_run(uw, 13, 1, 0, item_bytes, item_len, item_len); }
-        $if (e == 0) { e <- transcode_emit_run(uw, 14, 1, 0, shape_bytes, shape_len, shape_len); }
-        $if (e == 0) { e <- transcode_emit_run(uw, 15, 4, 32, shape_offsets, groups, groups * 4); }
+        e <- transcode_emit_run(w, uw, 12, 8, 64, unified_rd(f, TRANSCODE_F_WORD_LIST) as ptr, nwords * 8);
+        $if (e == 0) { e <- transcode_emit_run(w, uw, 13, 1, 0, item_bytes, item_len); }
+        $if (e == 0) { e <- transcode_emit_run(w, uw, 14, 1, 0, shape_bytes, shape_len); }
+        $if (e == 0) { e <- transcode_emit_run(w, uw, 15, 4, 32, shape_offsets, groups * 4); }
     }
-    $if (e == 0) { e <- transcode_emit(uw, 16, unified_rd(m, TRANSCODE_M_GDB) as ptr); }
-    $if (e == 0) { e <- transcode_emit(uw, 17, unified_rd(m, TRANSCODE_M_GDR) as ptr); }
+    $if (e == 0) { e <- transcode_emit(w, uw, 16, unified_rd(m, TRANSCODE_M_GDB) as ptr); }
+    $if (e == 0) { e <- transcode_emit(w, uw, 17, unified_rd(m, TRANSCODE_M_GDR) as ptr); }
     $if (e == 0 && clas_len > 0) {
         e <- unified_table_add(uw, unified_kind(1, 11), UNIFIED_TABLE_CORE | UNIFIED_TABLE_OPTIONAL, 1);
-        $if (e == 0) { e <- unified_chunk_add(uw, clas_len, clas, clas_len); }
+        $if (e == 0) { e <- transcode_chunks(w, uw, clas, clas_len, 1); }
+    }
+    $var: int64 ri <- 0;
+    $while (e == 0 && ri < count) {
+        $var: int64 rk <- unified_rd(sections, ri * 24);
+        $if (rk >= 32) {
+            e <- unified_table_add(uw, unified_kind(2, rk), UNIFIED_TABLE_OPTIONAL, 1);
+            $if (e == 0) { e <- transcode_chunks(w, uw, unified_rd(sections, ri * 24 + 8) as ptr, unified_rd(sections, ri * 24 + 16), 1); }
+        }
+        ri <- ri + 1;
     }
     $if (e != 0) { $ret 0 - e; }
     e <- unified_close(uw, required, flags & 2);
@@ -1322,8 +1349,8 @@ $const: int64 TRANSCODE_V_COUNT <- 56;
 $const: int64 TRANSCODE_V_FLAGS <- 64;
 $const: int64 TRANSCODE_V_REQUIRED <- 72;
 $const: int64 TRANSCODE_V_TABLES <- 80;
-$const: int64 TRANSCODE_V_SIZE <- 640;
-$const: int64 TRANSCODE_SLOTS_READ <- 19;
+$const: int64 TRANSCODE_V_SIZE <- 2432;
+$const: int64 TRANSCODE_SLOTS_READ <- 96;
 
 # table of a slot: data pointer, rows, row size (24 bytes each)
 $fn: transcode_slot_data(ptr v, int64 slot) -> ptr { $ret unified_rd(v, TRANSCODE_V_TABLES + slot * 24) as ptr; }
@@ -1932,14 +1959,20 @@ $fn: transcode_to_sections(ptr data, int64 len, ptr out, int64 cap, ptr sections
     transcode_unentities(v);
     $if (transcode_ok(w) && transcode_slot_rows(v, 7) > 0) { transcode_unflow(v); }
     $var: int64 tables <- unified_get(data, 40, 4);
-    $if (transcode_ok(w) && tables > UNIFIED_SLOTS) {
-        $var: ptr rec <- data + unified_get(data, 56, 8) + UNIFIED_SLOTS * UNIFIED_TABLE_RECORD;
-        $if (unified_get(rec, 0, 8) != unified_kind(1, 11)) { transcode_fail(w, TRANSCODE_ERR_TABLE); }
+    $var: int64 slot <- UNIFIED_SLOTS;
+    $while (transcode_ok(w) && slot < tables) {
+        $var: ptr rec <- data + unified_get(data, 56, 8) + slot * UNIFIED_TABLE_RECORD;
+        $var: int64 kind <- unified_get(rec, 0, 8);
+        $var: int64 section <- 0;
+        $if (kind == unified_kind(1, 11)) { section <- 12; }
+        $else { $if (kind == unified_kind(2, kind & 65535) && (kind & 65535) >= 32) { section <- kind & 65535; } }
+        $if (section == 0 || transcode_slot_row_size(v, slot) != 1) { transcode_fail(w, TRANSCODE_ERR_TABLE); }
         $else {
-            transcode_begin(v, 12);
-            transcode_emit_bytes(v, transcode_slot_data(v, UNIFIED_SLOTS), transcode_slot_rows(v, UNIFIED_SLOTS));
+            transcode_begin(v, section);
+            transcode_emit_bytes(v, transcode_slot_data(v, slot), transcode_slot_rows(v, slot));
             transcode_end(v);
         }
+        slot <- slot + 1;
     }
     $if (!transcode_ok(w)) { $ret 0 - unified_rd(w, 0); }
     unified_wr(head_out, 0, flags);

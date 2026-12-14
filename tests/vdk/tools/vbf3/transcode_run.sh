@@ -30,6 +30,13 @@ for f in "$@"; do
   "$S/unit" to_sections "$S/$b.got" "$S/$b.back" > "$S/$b.out" 2>&1 || { echo "FAILED: $b: to_sections: $(cat "$S/$b.out")"; bad=$((bad+1)); continue; }
   res=$(python3 -I "$REF/flow.py" same_sections "$f" "$S/$b.back")
   [ "$res" = same ] || { echo "FAILED: $b: the sections differ after the round trip: $res"; bad=$((bad+1)); continue; }
+  # the same with chunks of 4096 bytes at most: tables of many chunks, written and read back
+  CHUNK_LIMIT=4096 python3 -I "$REF/flow.py" to_unified "$f" "$S/$b.want" > "$S/$b.py.log" 2>&1
+  "$S/unit" to_unified "$f" "$S/$b.got" 4096 > "$S/$b.out" 2>&1 || { echo "FAILED: $b: small chunks: $(cat "$S/$b.out")"; bad=$((bad+1)); continue; }
+  cmp -s "$S/$b.want" "$S/$b.got" || { echo "FAILED: $b: small chunks: bytes differ from the reference"; bad=$((bad+1)); continue; }
+  "$S/unit" to_sections "$S/$b.got" "$S/$b.back" > "$S/$b.out" 2>&1 || { echo "FAILED: $b: small chunks: to_sections: $(cat "$S/$b.out")"; bad=$((bad+1)); continue; }
+  res=$(python3 -I "$REF/flow.py" same_sections "$f" "$S/$b.back")
+  [ "$res" = same ] || { echo "FAILED: $b: small chunks: the sections differ: $res"; bad=$((bad+1)); continue; }
   rm -f "$S/$b.want" "$S/$b.got" "$S/$b.back"
 done
 echo "transcode port: $n files, $bad failed"
