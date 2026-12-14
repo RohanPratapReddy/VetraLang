@@ -7,27 +7,8 @@ $lang: 6;
 # libSystem and OpenBSD (which records the places that may call it) and NetBSD on other processors (whose place for the call number is not
 # established here) through the C library; for the last three mvc writes objects whose main is a C function, linked on that system.
 
-$const: int64 X_OS <- 864;
 # set when --os was written
 $const: int64 X_OS_GIVEN <- 872;
-# the chip named with --chip (a list of its settings, or 0), its name, the user's folder of descriptions, the --chip-set words, the files
-# asked for with --startup-out and --script-out, and whether --target and --profile were written
-$const: int64 X_CHIP <- 880;
-$const: int64 X_CHIP_NAME <- 888;
-$const: int64 X_CHIP_FOLDER <- 896;
-$const: int64 X_CHIP_SETS <- 904;
-$const: int64 X_STARTUP_OUT <- 912;
-$const: int64 X_SCRIPT_OUT <- 920;
-$const: int64 X_TARGET_GIVEN <- 928;
-$const: int64 X_PROFILE_GIVEN <- 936;
-# what a processor core lacks or does differently, set from the chip: AVR without CALL and JMP; RISC-V without M, without A, or with the
-# sixteen registers of RV32E; Xtensa with the CALL0 convention; the processor name handed to the assembler
-$const: int64 X_AVR_SHORT <- 944;
-$const: int64 X_RV_FEATURES <- 952;
-$const: int64 X_XT_CALL0 <- 960;
-$const: int64 X_ASSEMBLER_CPU <- 968;
-# the linker script written for this build, which is removed again
-$const: int64 X_SCRIPT_MADE <- 976;
 # firmware and kernel programs: the smallest address the null pointer test admits (--null-below); whether the program defines the hooks of
 # the record of exercised functions and of the budgets; the names of the functions marked
 $const: int64 X_NULL_BELOW <- 984;
@@ -37,7 +18,6 @@ $const: int64 X_MARKS <- 1008;
 # asynchronous functions: the record of the one being compiled (0 in a plain function), the records of those compiled, and the $await node
 # that stands where the statement allows it
 $const: int64 X_ASYNC_NOW <- 1016;
-$const: int64 X_ASYNCS <- 1024;
 $const: int64 X_AWAIT_OK <- 1032;
 # what the open scopes owe when they are left, whether a $defer block is being compiled (1 and the number of loops outside it), and whether
 # the program wrote an asynchronous word that needs library/core/task
@@ -59,70 +39,17 @@ $const: int64 X_SHIELD <- 1112;
 $const: int64 X_TIME_TYPES <- 1120;
 $const: int64 X_PERMITS_USED <- 1144;
 $const: int64 X_TICKS_USED <- 1152;
-# the files a refused conversion of a linked image removes before it ends the build (a list, or 0)
-$const: int64 X_LEFTOVERS <- 1160;
-# AVR: what the core lacks (AVR_NO_MOVW: the original instruction set; AVR_SHORT_STACK: a stack pointer of 8 bits); and, for a chip whose
-# program memory exceeds 128 KiB, the names of the functions whose address is taken (a list, or 0)
-$const: int64 X_AVR_CORE <- 1168;
-$const: int64 X_AVR_TAKEN <- 1176;
 # symlink resolution policy (0 realpath, 1 logical, 2 refuse), loaded module inode tables, temporary error/stat, and --lib-path list
 $const: int64 X_SYMPOL <- 1280;
 $const: int64 X_LOADED_DEV <- 1288;
 $const: int64 X_LOADED_INO <- 1296;
-$const: int64 X_TMP_ERR <- 1304;
-$const: int64 X_TMP_DEV <- 1312;
-$const: int64 X_TMP_INO <- 1320;
 $const: int64 X_LIB_PATHS <- 1328;
 # the local that holds the hidden first pointer a structure returned by value is written through
 $const: int64 X_RESULT_POINTER <- 1336;
-# the conversion table of the target, made in memory the first time a back end asks it for a row of an operation it has no lowering of (shared/reference); 0 before
-$const: int64 X_REFERENCE_IMAGE <- 1344;
-# routines (pbc/compile/machine/common/routines.vtra): the classes of operation a test makes the back end refuse to lower directly (a mask), the table of warnings already given
-# (a byte for each kind and operation), and how deep a resolution of an operation has gone
-$const: int64 X_ROUTINE_REFUSE <- 1352;
-$const: int64 X_ROUTINE_WARNED <- 1360;
-$const: int64 X_ROUTINE_DEPTH <- 1368;
-# the pieces of the routines being resolved (one block for each depth) and the register map of a table step: made once, when first needed
-$const: int64 X_ROUTINE_PIECES <- 1376;
-$const: int64 X_ROUTINE_MAP <- 1384;
-$const: int64 X_ROUTINE_LOCK <- 1392;
-$const: int64 X_ROUTINE_KEY <- 1400;
-$const: int64 AVR_NO_MOVW <- 1;
-$const: int64 AVR_SHORT_STACK <- 2;
 # not a lack: the chip is an XMEGA, with RAMPD, RAMPX, RAMPY, RAMPZ and EIND
 $const: int64 AVR_EXTENDED <- 4;
-# the reduced core (AVRrc): r16 to r31 alone, no displacement, no LPM; another convention (back/avr/reduced)
-$const: int64 AVR_REDUCED <- 8;
-$fn: avr_lacks(ptr cx, int64 what) -> bool { $ret (rd(cx, X_AVR_CORE) & what) != 0; }
-$const: int64 RV_NO_MULTIPLY <- 1;
-$const: int64 RV_NO_ATOMICS <- 2;
-$const: int64 RV_EMBEDDED <- 4;
-# not lacks: RV32 with floating registers of single or double width, whose objects follow ilp32f or ilp32d
-$const: int64 RV_FLOAT_SINGLE <- 8;
-$const: int64 RV_FLOAT_DOUBLE <- 16;
 # --rv32-float: 0, or RV_FLOAT_SINGLE or RV_FLOAT_DOUBLE
 $const: int64 X_RV_FLOAT_OPTION <- 1184;
-# --thread-stack-limit: the stack tests read the limit of the running thread from a word of the program (back/threads)
-$const: int64 X_THREAD_LIMIT <- 1192;
-# the chip description places code and constants in flash (flash.code and flash.data) beside the internal memory (chip/flash)
-$const: int64 X_CHIP_FLASH <- 1200;
-# --armv6m-masked-atomics: atomic read and write of one location on ARMv6-M by masking the interrupts (back/thumb); off unless asked
-$const: int64 X_MASKED_ATOMICS <- 1208;
-$fn: chip_flash(ptr cx) -> bool { $ret rd(cx, X_CHIP_FLASH) != 0; }
-$fn: rv_lacks(ptr cx, int64 what) -> bool { $ret (rd(cx, X_RV_FEATURES) & what) != 0; }
-# the bytes of one floating register of an RV32 build with them, else 0
-$fn: rv_float_bytes(ptr cx) -> int64 {
-    $if ((rd(cx, X_RV_FEATURES) & RV_FLOAT_DOUBLE) != 0) { $ret 8; }
-    $if ((rd(cx, X_RV_FEATURES) & RV_FLOAT_SINGLE) != 0) { $ret 4; }
-    $ret 0;
-}
-$const: int64 OS_LINUX <- 0;
-$const: int64 OS_FREEBSD <- 1;
-$const: int64 OS_NETBSD <- 2;
-$const: int64 OS_OPENBSD <- 3;
-$const: int64 OS_MACOS <- 4;
-$const: int64 OS_WINDOWS <- 5;
-
 # the system an option names, or -1
 $fn: system_named(ptr name) -> int64 {
     $if (str_eq(name, "linux")) { $ret OS_LINUX; }
@@ -142,28 +69,9 @@ $fn: system_name(ptr cx) -> ptr {
     $if (os == OS_WINDOWS) { $ret "windows"; }
     $ret "linux";
 }
-# a user program for a system that is not Linux
-$fn: other_system(ptr cx) -> bool { $ret rd(cx, X_PROFILE) == PROFILE_USER && rd(cx, X_OS) != OS_LINUX; }
-$fn: system_windows(ptr cx) -> bool { $ret other_system(cx) && rd(cx, X_OS) == OS_WINDOWS; }
-$fn: system_apple(ptr cx) -> bool { $ret other_system(cx) && rd(cx, X_OS) == OS_MACOS; }
-# calls into the system are written by mvc
-$fn: system_direct(ptr cx) -> bool {
-    $if (!other_system(cx)) { $ret false; }
-    $var: int64 os <- rd(cx, X_OS);
-    $ret os == OS_FREEBSD || (os == OS_NETBSD && rd(cx, X_TARGET) == TARGET_X86_64);
-}
-# the program reaches the system through its libraries alone: no system call word
-$fn: system_by_library(ptr cx) -> bool { $ret other_system(cx) && !system_direct(cx); }
-# mvc writes the entry of the program; otherwise main is a C function that the start files of the system call
-$fn: system_entry_written(ptr cx) -> bool { $ret system_direct(cx) || system_windows(cx); }
 # mvc can link a whole program: its own calls and entry, or Windows on x86_64 with the kernel32 import library of this host
 $fn: system_linked(ptr cx) -> bool { $ret system_direct(cx) || (system_windows(cx) && rd(cx, X_TARGET) == TARGET_X86_64); }
 # on Windows x86_64 every function has the Microsoft x64 convention: it is the C convention there
 $fn: system_win64(ptr cx) -> bool { $ret system_windows(cx) && rd(cx, X_TARGET) == TARGET_X86_64; }
 # what the C compilers of the system put before the name of a symbol; every name of a function or a module variable carries it
 $fn: system_prefix(ptr cx) -> ptr { $if (system_apple(cx)) { $ret "_"; } $ret ""; }
-$fn: link_name(ptr cx, ptr name) -> ptr { $if (system_apple(cx)) { $ret join_text(cx, "_", name); } $ret name; }
-# the object files are ELF files everywhere but on macOS (Mach-O), Windows (COFF) and WebAssembly (asked for on its own: no user program
-# is built for it)
-$fn: elf_objects(ptr cx) -> bool { $ret !system_apple(cx) && !system_windows(cx); }
-$fn: wasm_objects(ptr cx) -> bool { $ret rd(cx, X_TARGET) == TARGET_WASM32; }

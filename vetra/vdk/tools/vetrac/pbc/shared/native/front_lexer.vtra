@@ -1,0 +1,94 @@
+# [$sync]: [$all]
+$lang: 6;
+# the definitions of mvc/front/lexer that the machine back ends of pbc read; mvc takes them from here
+
+# file record: path, data, length, the mark the tag in its first line gives (FL_SYNC, FL_ASYNC or 0) and, in a tagged file, the tags further
+# down as pairs of offset and mark
+$const: int64 F_PATH <- 0;
+$const: int64 F_DATA <- 8;
+$const: int64 TK_FILE <- 8;
+$const: int64 TK_OFF <- 16;
+# names: every identifier and $word is interned to a number
+$const: int64 X_SYM_TABLE <- 256;
+$const: int64 X_SYMS <- 264;
+$const: int64 SYM_SLOTS <- 4194304;
+$const: int64 SYM_MAX <- 2097152;
+$const: int64 SY_PTR <- 0;
+$const: int64 SY_LEN <- 8;
+$const: int64 SY_BYTES <- 16;
+$fn: sym_init(ptr cx) -> void {
+    wrp(cx, X_SYM_TABLE, alloc(cx, SYM_SLOTS * 8));
+    wrp(cx, X_SYMS, list_new(cx));
+    # slot 0 is "no name"
+    list_push(cx, rdp(cx, X_SYMS), 0);
+}
+$fn: sym_intern(ptr cx, ptr s, int64 n) -> int64 {
+    $var: int64 h <- 2166136261;
+    $var: int64 i <- 0;
+    $while (i < n) { h <- ((h ^ byte_at(s, i)) * 16777619) & 0xFFFFFFFF; i <- i + 1; }
+    $var: ptr table <- rdp(cx, X_SYM_TABLE);
+    $var: ptr syms <- rdp(cx, X_SYMS);
+    $var: int64 slot <- h & (SYM_SLOTS - 1);
+    $loop {
+        $var: int64 id <- rd(table, slot * 8);
+        $if (id == 0) { $break; }
+        $var: ptr r <- list_get(syms, id) as ptr;
+        $if (rd(r, SY_LEN) == n && mem_eq(rdp(r, SY_PTR), s, n)) { $ret id; }
+        slot <- (slot + 1) & (SYM_SLOTS - 1);
+    }
+    $var: int64 nid <- list_len(syms);
+    $if (nid >= SYM_MAX) { die("too many different names"); }
+    $var: ptr rec <- alloc(cx, SY_BYTES);
+    wrp(rec, SY_PTR, copy_text(cx, s, n));
+    wr(rec, SY_LEN, n);
+    list_push(cx, syms, rec as int64);
+    wr(table, slot * 8, nid);
+    $ret nid;
+}
+$fn: sym_of(ptr cx, ptr text) -> int64 { $ret sym_intern(cx, text, str_len(text)); }
+$fn: sym_text(ptr cx, int64 id) -> ptr {
+    $var: ptr r <- list_get(rdp(cx, X_SYMS), id) as ptr;
+    $ret rdp(r, SY_PTR);
+}
+# diagnostics: path:line:column: error[name]: text. The first error ends the build.
+$fn: diag_where(ptr cx, ptr tok) -> void {
+    $var: ptr f <- rdp(tok, TK_FILE);
+    $var: ptr data <- rdp(f, F_DATA);
+    $var: int64 off <- rd(tok, TK_OFF);
+    $var: int64 line <- 1;
+    $var: int64 col <- 1;
+    $var: int64 i <- 0;
+    $while (i < off) {
+        $if (byte_at(data, i) == 10) { line <- line + 1; col <- 1; } $else { col <- col + 1; }
+        i <- i + 1;
+    }
+    $var: ptr b <- buf_new(cx, 256);
+    buf_str(cx, b, rdp(f, F_PATH));
+    buf_byte(cx, b, 58);
+    buf_dec(cx, b, line);
+    buf_byte(cx, b, 58);
+    buf_dec(cx, b, col);
+    buf_str(cx, b, ": ");
+    $sys_write(2, buf_data(b), buf_len(b));
+}
+$fn: diag_report(ptr cx, ptr tok, ptr level, ptr name, ptr detail) -> void {
+    $if (tok as int64 != 0) { diag_where(cx, tok); } $else { put_str(2, "mvc: "); }
+    put_str(2, level);
+    put_str(2, "[");
+    put_str(2, name);
+    put_str(2, "]: ");
+    put_str(2, detail);
+    put_str(2, "\n");
+}
+$fn: fail(ptr cx, ptr tok, ptr name, ptr detail) -> void {
+    diag_report(cx, tok, "error", name, detail);
+    $sys_exit(1);
+}
+$fn: fail_name(ptr cx, ptr tok, ptr name, ptr detail, int64 sym) -> void {
+    $var: ptr b <- buf_new(cx, 256);
+    buf_str(cx, b, detail);
+    buf_str(cx, b, ": ");
+    buf_str(cx, b, sym_text(cx, sym));
+    buf_byte(cx, b, 0);
+    fail(cx, tok, name, buf_data(b));
+}

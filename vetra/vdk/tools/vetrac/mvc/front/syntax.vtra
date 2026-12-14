@@ -2,24 +2,17 @@
 $lang: 6;
 # mvc: the parser. Source text becomes a tree of nodes; declarations of all modules are collected into one list in the order of loading.
 
-# node: kind, token, four operands, next sibling, flags, attributes, dropped checks
-$const: int64 N_KIND <- 0;
 $const: int64 N_TOK <- 8;
-$const: int64 N_A <- 16;
 $const: int64 N_B <- 24;
 $const: int64 N_C <- 32;
-$const: int64 N_D <- 40;
 $const: int64 N_NEXT <- 48;
 $const: int64 N_FLAGS <- 56;
-$const: int64 N_ATTR <- 64;
 $const: int64 N_DROPS <- 72;
 # the height of an expression tree, bounded because the later passes walk it by recursion
 $const: int64 N_HIGH <- 80;
 $const: int64 N_BYTES <- 88;
 $const: int64 TREE_LIMIT <- 4000;
 
-# declarations
-$const: int64 ND_FN <- 1;
 $const: int64 ND_VAR <- 2;
 $const: int64 ND_CONST <- 3;
 $const: int64 ND_STRUCT <- 4;
@@ -140,23 +133,10 @@ $const: int64 FL_ITERATOR <- 64;
 # set by the parser when a program writes a reference type, "&mut" or "$move": the borrow check then runs
 $const: int64 X_REFERENCES <- 80;
 
-# attributes of a declaration
-$const: int64 AT_BITS <- 0;
 $const: int64 AT_ALIGN <- 8;
-$const: int64 AT_SECTION <- 16;
-$const: int64 AT_TOKEN <- 24;
-$const: int64 AT_BYTES <- 32;
 $const: int64 ATTR_PACKED <- 1;
 $const: int64 ATTR_REPR_C <- 2;
 $const: int64 ATTR_ALIGN <- 4;
-$const: int64 ATTR_SECTION <- 8;
-$const: int64 ATTR_NAKED <- 16;
-$const: int64 ATTR_INTERRUPT <- 32;
-$const: int64 ATTR_USED <- 64;
-$const: int64 ATTR_WEAK <- 128;
-# @abi("win64"): the Microsoft x64 calling convention (UEFI)
-$const: int64 ATTR_WIN64 <- 256;
-
 # assembly block: input list, output expression, body text, length; flags: the block is for the build target; clobbered saved registers
 $const: int64 MAX_REGIONS <- 8;
 
@@ -181,8 +161,6 @@ $const: int64 FL_GENERATED <- 8;
 # the names of "::{ ... }" in the $import being read, a chain
 $const: int64 PS_SELECTED <- 872;
 
-# program: the declarations in order, the loaded files
-$const: int64 X_DECLS <- 88;
 $const: int64 X_LOADED <- 96;
 # pairs of paths (a file, a module it names) and the selective imports: items whose first operand is the symbol and second the module
 $const: int64 X_NAMED <- 520;
@@ -1407,11 +1385,6 @@ $fn: parse_select(ptr cx, ptr ps, ptr at) -> ptr {
     leave(ps);
     $ret n;
 }
-# whether the token lies in a file of the mvc library, which may hold the few instructions its hosted parts cannot do without
-$fn: in_library(ptr cx, ptr at) -> bool {
-    $if (rd(cx, X_LIBRARY_PREFIX) == 0) { wrp(cx, X_LIBRARY_PREFIX, join_text(cx, normal_path(cx, rdp(cx, X_LIBRARY)), "/")); }
-    $ret starts_with(rdp(rdp(at, TK_FILE), F_PATH), rdp(cx, X_LIBRARY_PREFIX));
-}
 # $asm: ($target <- "x86_64", $in <- (a, b), $out <- c, $clobber <- ("rbx")) { instructions }
 $fn: parse_asm(ptr cx, ptr ps, ptr at) -> ptr {
     $var: ptr n <- node(cx, ps, NS_ASM, at);
@@ -2537,33 +2510,6 @@ $fn: module_path(ptr cx, ptr at, ptr from, ptr name, int64 library) -> ptr {
     }
     fail(cx, at, "cannot_read_module", name);
     $ret name;
-}
-# removes "./" and "dir/../" so that one file has one identity
-$fn: normal_path(ptr cx, ptr path) -> ptr {
-    $var: ptr b <- buf_new(cx, 256);
-    $var: ptr starts <- list_new(cx);
-    $var: int64 i <- 0;
-    $if (byte_at(path, 0) == 47) { buf_byte(cx, b, 47); i <- 1; }
-    $while (byte_at(path, i) != 0) {
-        $var: int64 e <- i;
-        $while (byte_at(path, e) != 0 && byte_at(path, e) != 47) { e <- e + 1; }
-        $var: int64 n <- e - i;
-        $var: bool skip <- n == 0 || (n == 1 && byte_at(path, i) == 46);
-        $if (n == 2 && byte_at(path, i) == 46 && byte_at(path, i + 1) == 46 && list_len(starts) > 0) {
-            wr(b, B_LEN, list_get(starts, list_len(starts) - 1));
-            list_cut(starts, list_len(starts) - 1);
-            skip <- true;
-        }
-        $if (!skip) {
-            $if (!(n == 2 && byte_at(path, i) == 46 && byte_at(path, i + 1) == 46)) { list_push(cx, starts, buf_len(b)); }
-            buf_bytes(cx, b, path + i, n);
-            $if (byte_at(path, e) == 47) { buf_byte(cx, b, 47); }
-        }
-        i <- e;
-        $if (byte_at(path, i) == 47) { i <- i + 1; }
-    }
-    buf_byte(cx, b, 0);
-    $ret buf_data(b);
 }
 # the library layers a profile has: the kernel library (heap, frames, scheduler) is not for firmware, and the user library, which stands on
 # Linux, is for user programs only

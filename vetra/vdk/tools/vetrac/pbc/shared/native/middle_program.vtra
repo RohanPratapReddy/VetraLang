@@ -1,0 +1,30 @@
+# [$sync]: [$all]
+$lang: 6;
+# the definitions of mvc/middle/program that the machine back ends of pbc read; mvc takes them from here
+
+# static data: name, size, alignment, initial bytes (0: all zero), addresses to fill in, attributes, constant, name is local to the file
+$const: int64 DT_NAME <- 0;
+$const: int64 DT_SIZE <- 8;
+$const: int64 DT_ALIGN <- 16;
+$const: int64 DT_BYTES <- 24;
+$const: int64 DT_ADDRESSES <- 32;
+$const: int64 DT_ATTR <- 40;
+$const: int64 DT_CONSTANT <- 48;
+# an address in static data: offset, kind (1: symbol name, 2: string number), value
+$const: int64 DA_OFFSET <- 0;
+$const: int64 DA_KIND <- 8;
+$const: int64 DA_VALUE <- 16;
+# ---- static data ------------------------------------------------------------------------------------------------------------------------
+$fn: data_bytes(ptr cx, ptr d) -> ptr {
+    $if (rd(d, DT_BYTES) == 0) { wrp(d, DT_BYTES, alloc(cx, rd(d, DT_SIZE))); }
+    $ret rdp(d, DT_BYTES);
+}
+$fn: program_init(ptr cx) -> void {
+    wrp(cx, X_FUNCTIONS, list_new(cx));
+    wrp(cx, X_STRINGS, list_new(cx));
+    wrp(cx, X_DATA, list_new(cx));
+    wrp(cx, X_SCOPE, list_new(cx));
+    wrp(cx, X_LOCAL_HEADS, alloc(cx, SYM_MAX * 8));
+    wrp(cx, X_UNDEFINED, list_new(cx));
+    wrp(cx, X_FOREIGN, list_new(cx));
+}

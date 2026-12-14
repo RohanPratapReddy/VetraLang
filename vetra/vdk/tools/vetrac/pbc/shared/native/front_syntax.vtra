@@ -1,0 +1,57 @@
+# [$sync]: [$all]
+$lang: 6;
+# the definitions of mvc/front/syntax that the machine back ends of pbc read; mvc takes them from here
+
+# node: kind, token, four operands, next sibling, flags, attributes, dropped checks
+$const: int64 N_KIND <- 0;
+$const: int64 N_A <- 16;
+$const: int64 N_D <- 40;
+$const: int64 N_ATTR <- 64;
+# declarations
+$const: int64 ND_FN <- 1;
+# attributes of a declaration
+$const: int64 AT_BITS <- 0;
+$const: int64 AT_SECTION <- 16;
+$const: int64 AT_TOKEN <- 24;
+$const: int64 ATTR_SECTION <- 8;
+$const: int64 ATTR_NAKED <- 16;
+$const: int64 ATTR_INTERRUPT <- 32;
+$const: int64 ATTR_USED <- 64;
+$const: int64 ATTR_WEAK <- 128;
+# @abi("win64"): the Microsoft x64 calling convention (UEFI)
+$const: int64 ATTR_WIN64 <- 256;
+# program: the declarations in order, the loaded files
+$const: int64 X_DECLS <- 88;
+# whether the token lies in a file of the mvc library, which may hold the few instructions its hosted parts cannot do without
+$fn: in_library(ptr cx, ptr at) -> bool {
+    $if (rd(cx, X_LIBRARY_PREFIX) == 0) { wrp(cx, X_LIBRARY_PREFIX, join_text(cx, normal_path(cx, rdp(cx, X_LIBRARY)), "/")); }
+    $ret starts_with(rdp(rdp(at, TK_FILE), F_PATH), rdp(cx, X_LIBRARY_PREFIX));
+}
+# removes "./" and "dir/../" so that one file has one identity
+$fn: normal_path(ptr cx, ptr path) -> ptr {
+    $var: ptr b <- buf_new(cx, 256);
+    $var: ptr starts <- list_new(cx);
+    $var: int64 i <- 0;
+    $if (byte_at(path, 0) == 47) { buf_byte(cx, b, 47); i <- 1; }
+    $while (byte_at(path, i) != 0) {
+        $var: int64 e <- i;
+        $while (byte_at(path, e) != 0 && byte_at(path, e) != 47) { e <- e + 1; }
+        $var: int64 n <- e - i;
+        $var: bool skip <- n == 0 || (n == 1 && byte_at(path, i) == 46);
+        $if (n == 2 && byte_at(path, i) == 46 && byte_at(path, i + 1) == 46 && list_len(starts) > 0) {
+            wr(b, B_LEN, list_get(starts, list_len(starts) - 1));
+            list_cut(starts, list_len(starts) - 1);
+            skip <- true;
+        }
+        $if (!skip) {
+            $if (!(n == 2 && byte_at(path, i) == 46 && byte_at(path, i + 1) == 46)) { list_push(cx, starts, buf_len(b)); }
+            buf_bytes(cx, b, path + i, n);
+            $if (byte_at(path, e) == 47) { buf_byte(cx, b, 47); }
+        }
+        i <- e;
+        $if (byte_at(path, i) == 47) { i <- i + 1; }
+    }
+    buf_byte(cx, b, 0);
+    $ret buf_data(b);
+}
+$const: int64 AT_BYTES <- 32;

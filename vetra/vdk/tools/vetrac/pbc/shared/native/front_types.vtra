@@ -1,0 +1,135 @@
+# [$sync]: [$all]
+$lang: 6;
+# the definitions of mvc/front/types that the machine back ends of pbc read; mvc takes them from here
+
+# type record
+$const: int64 TY_KIND <- 0;
+$const: int64 TY_SIZE <- 8;
+$const: int64 TY_RETURN <- 72;
+$const: int64 K_VOID <- 1;
+$const: int64 G_DECL <- 8;
+$const: int64 G_TYPE <- 24;
+# context slots of the basic types and the name table
+$const: int64 X_GLOBALS <- 104;
+# whether --float=scalar was given
+$const: int64 X_FLOAT <- 448;
+$fn: ty_kind(ptr t) -> int64 { $ret rd(t, TY_KIND); }
+$fn: ty_size(ptr t) -> int64 { $ret rd(t, TY_SIZE); }
+# ---- module level names -----------------------------------------------------------------------------------------------------------------
+$fn: global_find(ptr cx, int64 sym) -> ptr { $ret rdp(rdp(cx, X_GLOBALS), sym * 8); }
+$fn: round_up(int64 v, int64 a) -> int64 { $ret (v + a - 1) & (0 - a); }
+$const: int64 TY_ALIGN <- 16;
+$const: int64 TY_SIGNED <- 24;
+$const: int64 TY_BYTES <- 120;
+$const: int64 K_INT <- 2;
+$const: int64 K_BOOL <- 3;
+$const: int64 K_PTR <- 4;
+$const: int64 K_LITERAL <- 10;
+$const: int64 K_FLOAT <- 11;
+$const: int64 K_FLOAT_LITERAL <- 12;
+# module level name: kind, declaration, state, type, value, literal flag, the type is known (functions, variables)
+$const: int64 G_KIND <- 0;
+$const: int64 G_STATE <- 16;
+$const: int64 G_BYTES <- 56;
+$const: int64 GK_TYPE <- 4;
+$const: int64 X_TVOID <- 112;
+$const: int64 X_TBOOL <- 120;
+$const: int64 X_TPTR <- 128;
+$const: int64 X_TLIT <- 136;
+$const: int64 X_TI8 <- 144;
+$const: int64 X_TI16 <- 152;
+$const: int64 X_TI32 <- 160;
+$const: int64 X_TI64 <- 168;
+$const: int64 X_TU8 <- 176;
+$const: int64 X_TU16 <- 184;
+$const: int64 X_TU32 <- 192;
+$const: int64 X_TU64 <- 200;
+$const: int64 X_TF32 <- 384;
+$const: int64 X_TF64 <- 392;
+$const: int64 X_TLONGDOUBLE <- 400;
+$const: int64 X_TFLIT <- 408;
+$const: int64 X_TCHAR <- 416;
+$fn: ty_new(ptr cx, int64 kind, int64 size, int64 align) -> ptr {
+    $var: ptr t <- alloc(cx, TY_BYTES);
+    wr(t, TY_KIND, kind);
+    wr(t, TY_SIZE, size);
+    wr(t, TY_ALIGN, align);
+    $ret t;
+}
+$fn: t_void(ptr cx) -> ptr { $ret rdp(cx, X_TVOID); }
+$fn: t_bool(ptr cx) -> ptr { $ret rdp(cx, X_TBOOL); }
+$fn: t_ptr(ptr cx) -> ptr { $ret rdp(cx, X_TPTR); }
+$fn: t_i64(ptr cx) -> ptr { $ret rdp(cx, X_TI64); }
+$fn: t_u64(ptr cx) -> ptr { $ret rdp(cx, X_TU64); }
+$fn: t_u8(ptr cx) -> ptr { $ret rdp(cx, X_TU8); }
+# usize and isize: the integers of the pointer width
+$fn: t_usize(ptr cx) -> ptr { $if (word_bytes(cx) == 2) { $ret rdp(cx, X_TU16); } $if (narrow_pointers(cx)) { $ret rdp(cx, X_TU32); } $ret t_u64(cx); }
+$fn: t_isize(ptr cx) -> ptr { $if (word_bytes(cx) == 2) { $ret rdp(cx, X_TI16); } $if (narrow_pointers(cx)) { $ret rdp(cx, X_TI32); } $ret t_i64(cx); }
+$fn: global_add(ptr cx, ptr at, int64 sym, int64 kind, ptr decl) -> ptr {
+    $if (global_find(cx, sym) as int64 != 0) { fail_name(cx, at, "duplicate_definition", "this name is already defined", sym); }
+    $var: ptr g <- alloc(cx, G_BYTES);
+    wr(g, G_KIND, kind);
+    wrp(g, G_DECL, decl);
+    wrp(rdp(cx, X_GLOBALS), sym * 8, g);
+    $ret g;
+}
+$fn: basic_type(ptr cx, ptr name, ptr t) -> void {
+    $var: ptr g <- global_add(cx, 0 as ptr, sym_of(cx, name), GK_TYPE, 0 as ptr);
+    wrp(g, G_TYPE, t);
+    wr(g, G_STATE, 2);
+}
+$fn: integer_type(ptr cx, int64 slot, int64 size, int64 sg, ptr name) -> void {
+    $var: ptr t <- ty_new(cx, K_INT, size, size);
+    wr(t, TY_SIGNED, sg);
+    wrp(cx, slot, t);
+    basic_type(cx, name, t);
+}
+$fn: types_init(ptr cx) -> void {
+    wrp(cx, X_GLOBALS, alloc(cx, SYM_MAX * 8));
+    wrp(cx, X_TVOID, ty_new(cx, K_VOID, 0, 1));
+    wrp(cx, X_TBOOL, ty_new(cx, K_BOOL, 1, 1));
+    wrp(cx, X_TPTR, ty_new(cx, K_PTR, word_bytes(cx), word_bytes(cx)));
+    wrp(cx, X_TLIT, ty_new(cx, K_LITERAL, 8, 8));
+    # the basic types, under the sized names of the dtype reference and its short forms; other aliases and C names are refused
+    integer_type(cx, X_TI8, 1, 1, "int8");
+    integer_type(cx, X_TI16, 2, 1, "int16");
+    integer_type(cx, X_TI32, 4, 1, "int32");
+    integer_type(cx, X_TI64, 8, 1, "int64");
+    integer_type(cx, X_TU8, 1, 0, "uint8");
+    integer_type(cx, X_TU16, 2, 0, "uint16");
+    integer_type(cx, X_TU32, 4, 0, "uint32");
+    integer_type(cx, X_TU64, 8, 0, "uint64");
+    basic_type(cx, "i8", rdp(cx, X_TI8));
+    basic_type(cx, "i16", rdp(cx, X_TI16));
+    basic_type(cx, "i32", rdp(cx, X_TI32));
+    basic_type(cx, "i64", t_i64(cx));
+    basic_type(cx, "u8", t_u8(cx));
+    basic_type(cx, "u16", rdp(cx, X_TU16));
+    basic_type(cx, "u32", rdp(cx, X_TU32));
+    basic_type(cx, "u64", t_u64(cx));
+    basic_type(cx, "usize", t_usize(cx));
+    basic_type(cx, "isize", t_isize(cx));
+    # the System V convention of 32 bit x86 puts a 64 bit integer in a structure on a multiple of 4, as the C compilers there do
+    $if (rd(cx, X_TARGET) == TARGET_X86) {
+        wr(rdp(cx, X_TI64), TY_ALIGN, 4);
+        wr(rdp(cx, X_TU64), TY_ALIGN, 4);
+    }
+    # char8 is a UTF-8 code unit: one unsigned byte on every target
+    integer_type(cx, X_TCHAR, 1, 0, "char8");
+    $var: ptr f32 <- ty_new(cx, K_FLOAT, 4, 4);
+    $var: ptr f64 <- ty_new(cx, K_FLOAT, 8, 8);
+    wrp(cx, X_TF32, f32);
+    wrp(cx, X_TF64, f64);
+    wrp(cx, X_TFLIT, ty_new(cx, K_FLOAT_LITERAL, 8, 8));
+    basic_type(cx, "float32", f32);
+    basic_type(cx, "float64", f64);
+    basic_type(cx, "f32", f32);
+    basic_type(cx, "f64", f64);
+    $if (rd(cx, X_TARGET) == TARGET_X86_64) {
+        wrp(cx, X_TLONGDOUBLE, ty_new(cx, K_FLOAT, 16, 16));
+        basic_type(cx, "float80", rdp(cx, X_TLONGDOUBLE));
+    }
+    basic_type(cx, "bool", t_bool(cx));
+    basic_type(cx, "ptr", t_ptr(cx));
+    basic_type(cx, "void", t_void(cx));
+}
