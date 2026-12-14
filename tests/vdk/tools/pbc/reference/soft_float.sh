@@ -6,7 +6,7 @@ MVC=${2:?usage: soft_float.sh <pbc> <mvc> <scratch>}
 S=${3:?usage: soft_float.sh <pbc> <mvc> <scratch>}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../../../.." && pwd)
-LIB=$ROOT/vetra/vdk/tools/vetrac/mvc/library/core/soft_float.vtra
+LIB=$ROOT/vetra/vdk/tools/vetrac/library/core/soft_float.vtra
 rm -rf "$S"; mkdir -p "$S"; ulimit -c 0
 { cat "$LIB"; grep -v '^\$lang\|^# \[\$sync\]' "$HERE/soft_float_check.vtra"; } > "$S/unit.vtra"
 "$MVC" build --float=scalar -o "$S/unit.vbf" "$S/unit.vtra" > "$S/mvc.log" 2>&1 || { echo "FAILED: mvc could not build the soft float unit"; exit 1; }

@@ -137,8 +137,10 @@ $fn: starts_with(ptr s, ptr prefix) -> bool {
     $ret true;
 }
 $fn: put_str(int64 fd, ptr s) -> void { $sys_write(fd, s, str_len(s)); }
+# this code puts the name of the program that runs it before a diagnostic: each program defines $fn: lib_label_text(ptr cx) -> ptr
+$fn: lib_label_put(ptr cx) -> void { put_str(2, lib_label_text(cx)); put_str(2, ": "); }
 $fn: die(ptr msg) -> void {
-    put_str(2, "mvc: ");
+    lib_label_put(0 as ptr);
     put_str(2, msg);
     put_str(2, "\n");
     $sys_exit(2);
@@ -330,7 +332,7 @@ $fn: run_program(ptr cx, ptr argv) -> int64 {
     $if (pid < 0) { $ret 0 - 1; }
     $if (pid == 0) {
         $sys_call(59, list_get(argv, 0), buf_data(argv), rdp(cx, X_ENVP));
-        put_str(2, "mvc: cannot execute ");
+        lib_label_put(0 as ptr); put_str(2, "cannot execute ");
         put_str(2, list_get(argv, 0) as ptr);
         put_str(2, "\n");
         $sys_exit(127);

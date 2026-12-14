@@ -20,7 +20,7 @@
 12. [The Identity and Its Rules of Change](#12-the-identity-and-its-rules-of-change)
 13. [Command Behaviour](#13-command-behaviour)
 14. [The Conformance Suite](#14-the-conformance-suite)
-15. [Relation to `compl-tree/1`](#15-relation-to-compl-tree1)
+15. [Relation to `vetra-tree/1`](#15-relation-to-vetra-tree1)
 16. [Decisions to Confirm](#16-decisions-to-confirm)
 17. [Cross-Links](#17-cross-links)
 - [Appendix A: The Closed Word Classes](#appendix-a-the-closed-word-classes)
@@ -878,11 +878,11 @@ $fn: f() -> void {
 
 ---
 
-# 15. Relation to `compl-tree/1`
+# 15. Relation to `vetra-tree/1`
 
-`compl-tree/1` is the formatter that the reference compiler (`compl`) freezes for the **source tree** it emits with `--emit-tree` ([`../dcvbf/26-compl-implementation-decisions.md`](../dcvbf/26-compl-implementation-decisions.md) Section 5). It prints any tree and **preserves** the written semicolon, the written line structure inside groups and the written separators; it is therefore not an idempotent source formatter. This specification differs from it as follows, and an implementation of this specification in `compl` is a new identity next to `compl-tree/1`, never a change of it (rule V-2):
+`vetra-tree/1` is the formatter that the reference compiler (`compl`) freezes for the **source tree** it emits with `--emit-tree` ([`../dcvbf/26-compl-implementation-decisions.md`](../dcvbf/26-compl-implementation-decisions.md) Section 5). It prints any tree and **preserves** the written semicolon, the written line structure inside groups and the written separators; it is therefore not an idempotent source formatter. This specification differs from it as follows, and an implementation of this specification in `compl` is a new identity next to `vetra-tree/1`, never a change of it (rule V-2):
 
-| Matter | `compl-tree/1` | this specification |
+| Matter | `vetra-tree/1` | this specification |
 | :--- | :--- | :--- |
 | semicolon | kept as written (the flag `0x8B0C`) | inserted on every simple statement (4.4) |
 | brace-less bodies | not possible in the tree | braces inserted (4.5) |
@@ -928,7 +928,7 @@ Every row is a **Decision (default)** taken in this file because the conventions
 | [`../dcvbf/4-round-trip-fidelity-levels.md`](../dcvbf/4-round-trip-fidelity-levels.md) | the levels that need the identity |
 | [`../dcvbf/17-versioning-and-compatibility.md`](../dcvbf/17-versioning-and-compatibility.md) | where the identity is stored |
 | [`../dcvbf/19-status-licensing-and-pending-conventions.md`](../dcvbf/19-status-licensing-and-pending-conventions.md) | R14-DCV2-04, R10-DCV-02 |
-| [`../dcvbf/26-compl-implementation-decisions.md`](../dcvbf/26-compl-implementation-decisions.md) | `compl-tree/1` |
+| [`../dcvbf/26-compl-implementation-decisions.md`](../dcvbf/26-compl-implementation-decisions.md) | `vetra-tree/1` |
 | [`../../conventions/constants,notations-and-operators.md`](../../conventions/constants,notations-and-operators.md) | EOL rule (9.3), docstrings (9.2), member separators (15.4), operator table (14.1) |
 | [`../../conventions/conditional,control-and-loops.md`](../../conventions/conditional,control-and-loops.md) | mandatory braces |
 | [`../../conventions/imports-and-exports.md`](../../conventions/imports-and-exports.md) | import and export grammar |

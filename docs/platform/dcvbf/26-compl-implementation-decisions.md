@@ -36,7 +36,7 @@
 | trap reasons of the compiler | overflow to 2, divide by zero to 1, no match to 8, unreachable to 7, bounds to 6 | writer and `lw_trap_kind` |
 | shifts | the `.def` forms in every profile: the language gives 0 (the sign fill) for a count at least the width, also in `$dev` | writer |
 | dictionary of the text streams | `RTX1` uses `dict_id 0`; `RTX2` uses `dict_id 2` primed with the plaintext of `RTX1` only (dictionary 1 of the spec is not frozen, so it counts as empty) | `dcv_build` |
-| fidelity | the compiler keeps no syntax tree, so the canonical text is empty (tool line `compl-no-tree/1`) and the layout script of each file inserts the whole file: `fidelity` 2 is claimed and checked by the recovery (byte identical), but no `RAST` exists | `dcv_build` |
+| fidelity | the compiler keeps no syntax tree, so the canonical text is empty (tool line `vetra-no-tree/1`) and the layout script of each file inserts the whole file: `fidelity` 2 is claimed and checked by the recovery (byte identical), but no `RAST` exists | `dcv_build` |
 | names | `RNAM` holds the local function names that fit the symbol set; a function whose name does not (operators, instances) has no row | `dcv_build` |
 | wraps | `--recipient` wraps the tier 1 key and the master key to the key; `--recipient-tier1` adds a tier 1 wrap for a second key; wraps sorted by key id and tier | `dcv_build` |
 | `recovery_policy` | always 1 (recoverable only with a VC authorizing source recovery); `recovery_authority` zero unless `--authority` | `dcv_build` |
@@ -94,7 +94,7 @@ The sources of the two tools were also brought to the language as it is specifie
 | names | every identifier is a `uid_ref` into `RNAM`. A name that is called and is a function of the module refers to the uid of that function; every other name is a source-only row of `RNAM` after the residue rows, unique per (spelling, role), in order of first use, with its role (`0` function, `1` global, `2` value, `4` field, `5` type, `11` attribute name (the spelling after `@`), `12` name of an intrinsic or macro (the spelling after `$`)). The role comes from a fixed rule of the classifier: after `.` a field; before a parenthesis a function; after `$struct`, `$class`, `$enum`, `$union`, `$trait`, `$type`, `$alias`, `$newtype` or `->`, or before another word, a type; before `<-` in a `$const` or `$static` statement a global; else a value. A name is a symbol of at most 255 bytes. Because `RNAM` is tier 1, a holder of tier 1 sees every identifier spelling of a module that carries the tree |
 | comments | line comments `#` and block comments `/? ... ?/`: `RTRV` position 0 leading (statement leading comments sit on lines of their own), 1 trailing on the same line, 2 after an opener, 3 dangling before a closer or `;`, 4 shebang, 5 file end; kind 3 counts the blank lines before a statement |
 | statements | a statement ends at `;`, at a line end outside parentheses when the last token is not an operator or comma and the next line does not start with a binary operator, a dot or `$else`, or at `}`. A wrong guess changes the canonical text only, never the recovery |
-| formatter | `compl-tree/1` is **frozen** as the formatter of this compiler: its rules (Section 5.1) are fixed for the identity `compl-tree/1`, the golden vectors of Section 5.2 are its conformance test, and any change of its output takes a new identity (`compl-tree/2`) with a new tool line. The module claims `fidelity` 2 with this identity: the recovery regenerates the canonical text with the printer, checks `canon_sha256`, applies the layout script and checks the original hash. The formatter of the language itself (`vetra fmt`, identity `vfmt::0:0:0`, `R14-DCV2-04`, rules in `docs/platform/vdk/21-vetra-fmt-formatter-specification.md`) is a different identity and is not replaced by this one |
+| formatter | `vetra-tree/1` is **frozen** as the formatter of this compiler: its rules (Section 5.1) are fixed for the identity `vetra-tree/1`, the golden vectors of Section 5.2 are its conformance test, and any change of its output takes a new identity (`compl-tree/2`) with a new tool line. The module claims `fidelity` 2 with this identity: the recovery regenerates the canonical text with the printer, checks `canon_sha256`, applies the layout script and checks the original hash. The formatter of the language itself (`vetra fmt`, identity `vfmt::0:0:0`, `R14-DCV2-04`, rules in `docs/platform/vdk/21-vetra-fmt-formatter-specification.md`) is a different identity and is not replaced by this one |
 | layout script | per gap between two units (token, delimiter or comment) the common prefix and suffix are copied, the rest skipped and inserted; the printer and the scanner must emit the same units in the same order (a mismatch is an internal error, so a bug cannot produce a wrong recovery silently) |
 | imports | the statement `$import: path`, `path::name`, `path::*` or `path::{a, b}`: form 0 whole or glob, 1 one name, 2 a list; the texts are the module spelling and the selections as written (an `as` stays inside the selection text); no alias at statement level |
 | residue | top level statements of `$const`, `$struct`, `$enum`, `$union`, `$type`, `$trait`, `$alias` whose name fits the symbol set: reason `0x8908` (evaluated at compile time, source retained), item kind 2 for a constant and 3 for a type; the name is an `RNAM` row of role 7 at uid `core_uid_count + index` |
@@ -123,7 +123,7 @@ The sources of the two tools were also brought to the language as it is specifie
 
 ### 5.0 The formatter `vfmt::0:0:0` in the recovery sections (owner request 2026-12-01)
 
-`compl --emit-tree --fmt=vfmt` writes the tool line `vfmt::0:0:0` instead of `compl-tree/1`, and the canonical text of every file is the output of the formatter of [`../vdk/21-vetra-fmt-formatter-specification.md`](../vdk/21-vetra-fmt-formatter-specification.md) (the library `vetra/vdk/tools/vfmt/format.vtra`, which is also a part of the compiler). The recovery reads the tool line and selects the printer: `vfmt::0:0:0`, `compl-tree/1`, or `ERR_DCV_FORMATTER_MISMATCH` for any other identity of a module that has a tree.
+`compl --emit-tree --fmt=vfmt` writes the tool line `vfmt::0:0:0` instead of `vetra-tree/1`, and the canonical text of every file is the output of the formatter of [`../vdk/21-vetra-fmt-formatter-specification.md`](../vdk/21-vetra-fmt-formatter-specification.md) (the library `vetra/vdk/tools/vfmt/format.vtra`, which is also a part of the compiler). The recovery reads the tool line and selects the printer: `vfmt::0:0:0`, `vetra-tree/1`, or `ERR_DCV_FORMATTER_MISMATCH` for any other identity of a module that has a tree.
 
 | Matter | Decision |
 | :--- | :--- |
@@ -132,13 +132,15 @@ The sources of the two tools were also brought to the language as it is specifie
 | checks of the writer | the units of the scanner of the formatter equal the units of the tree (positions); the pseudo source has the same units as the file (kind and bytes); a file that does not classify completely (the test schema `0x7F`), that has an unscannable string or comment, or whose units differ is **refused** with a diagnostic (the module cannot use the identity) |
 | reader | `C` and `U` are rebuilt from the decoded tree; `C` is hashed and compared with `canon_sha256`; the script is applied to `U`; the result is hashed and compared with the file hash |
 | claims | the module claims the fidelity levels as before; with this identity level 1 (`canonical`) is the formatter of the language, not only the printer of the tree |
-| default | `compl-tree/1` stays the default of `--emit-tree`; `--fmt=vfmt` selects the language formatter |
+| default | `vetra-tree/1` stays the default of `--emit-tree`; `--fmt=vfmt` selects the language formatter |
 
-### 5.1 The rules of `compl-tree/1`
+Containers written before the formatter was renamed carry the tool lines `compl-tree/1` and `compl-no-tree/1`; the reader still accepts `compl-tree/1` and recovers them, and writers emit `vetra-tree/1` and `vetra-no-tree/1`.
+
+### 5.1 The rules of `vetra-tree/1`
 
 Four spaces of indent per block level; a block always spans lines (`{` ends its line, the statements follow one per line, `}` is on a line of its own); one statement per line; a single space between two tokens except: none around `.`, `:` (a single space after it) and `::`, none before `,` `;` `)` `]`, none after `(` `[`, none before `(` or `[` when it follows a name, `)` or `]`; comments: a leading comment on a line of its own at the indent of its statement, a trailing comment after two spaces on the line of its token, blank lines before a statement as counted by `RTRV` kind 3; the file ends with one end of line. The printer is total: any tree prints, whatever the text was.
 
-### 5.2 Golden vectors of `compl-tree/1`
+### 5.2 Golden vectors of `vetra-tree/1`
 
 The tests keep the pairs below (source, canonical text) and compare the output of `compl --tree-check --print` with them.
 

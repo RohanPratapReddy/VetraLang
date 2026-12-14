@@ -66,8 +66,8 @@ def main():
     a = ap.parse_args()
     os.makedirs(a.scratch, exist_ok=True)
     seeds = []
-    for pattern in ("tests/vdk/tools/mvc/run/*.vtra", "tests/vdk/tools/mvc/compare/*.vtra", "vetra/vdk/tools/vetrac/mvc/library/user/*.vtra",
-                    "vetra/vdk/tools/vetrac/mvc/library/core/*.vtra", "vetra/vdk/tools/vetrac/mvc/library/kernel/*.vtra",
+    for pattern in ("tests/vdk/tools/mvc/run/*.vtra", "tests/vdk/tools/mvc/compare/*.vtra", "vetra/vdk/tools/vetrac/library/user/*.vtra",
+                    "vetra/vdk/tools/vetrac/library/core/*.vtra", "vetra/vdk/tools/vetrac/library/kernel/*.vtra",
                     "vetra/vdk/tools/vetrac/mvc/front/*.vtra", "vetra/vdk/tools/vetrac/mvc/middle/*.vtra"):
         for path in sorted(glob.glob(os.path.join(ROOT, pattern))):
             with open(path, "rb") as f:
