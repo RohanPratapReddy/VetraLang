@@ -509,8 +509,8 @@ $fn: sf_root(ptr n, int64 res, int64 a_bits, int64 m, int64 eb) -> void {
     sf_finish(n, p, res, nan, done, m, eb);
 }
 
-# comparison: the result is 0 or 1; a number that is not a number is unordered, which makes every condition false but not equal
-$fn: sf_comparison(ptr n, int64 res, int64 a, int64 b, int64 cond, int64 m, int64 eb) -> void {
+# comparison: the result holds 1 for less, 2 for equal, 4 for unordered (a number that is not a number), and 0 for greater
+$fn: sf_order(ptr n, int64 res, int64 a, int64 b, int64 m, int64 eb) -> void {
     $var: int64 sign_bit <- 1 <&s (m + eb);
     $var: int64 infinity <- sf_field_max(eb) <&s m;
     $var: int64 done <- na_label(n);
@@ -550,15 +550,10 @@ $fn: sf_comparison(ptr n, int64 res, int64 a, int64 b, int64 cond, int64 m, int6
     sf_set(n, lt, sf_xor(n, lt, sf_k(n, 1)));
     na_mark(n, flip);
     na_mark(n, have);
-    $if (cond == C_EQ) { sf_set(n, res, eq); }
-    $else $if (cond == C_NE) { sf_set(n, res, sf_xor(n, eq, sf_k(n, 1))); }
-    $else $if (cond == C_LT) { sf_set(n, res, lt); }
-    $else $if (cond == C_LE) { sf_set(n, res, sf_or(n, lt, eq)); }
-    $else $if (cond == C_GT) { sf_set(n, res, sf_xor(n, sf_or(n, lt, eq), sf_k(n, 1))); }
-    $else { sf_set(n, res, sf_xor(n, lt, sf_k(n, 1))); }
+    sf_set(n, res, sf_or(n, lt, sf_shl(n, eq, 1)));
     na_jump(n, done);
     na_mark(n, unordered);
-    $if (cond == C_NE) { sf_setk(n, res, 1); } $else { sf_setk(n, res, 0); }
+    sf_setk(n, res, 4);
     na_mark(n, done);
 }
 
@@ -668,6 +663,91 @@ $fn: sf_to_integer(ptr n, int64 res, int64 bits, int64 m, int64 eb) -> void {
     na_mark(n, done);
 }
 
+# ---- the routines -----------------------------------------------------------------------------------------------------------------------
+# Each operation is written once for a module, as a function of its own that the places of use call (vx_sf_<number>): the number is the kind of the operation times two, plus one
+# for the double format. A function is made the first time it is called for; the function that is being written is put aside while it is made and taken up again after.
+$const: int64 SFK_SUM <- 0;
+$const: int64 SFK_PRODUCT <- 1;
+$const: int64 SFK_QUOTIENT <- 2;
+$const: int64 SFK_ROOT <- 3;
+$const: int64 SFK_ORDER <- 4;
+$const: int64 SFK_WIDEN <- 5;
+$const: int64 SFK_NARROW <- 6;
+$const: int64 SFK_FROM_SIGNED <- 7;
+$const: int64 SFK_FROM_UNSIGNED <- 8;
+$const: int64 SFK_TO_INTEGER <- 9;
+
+$fn: sf_id(int64 kind, int64 m) -> int64 { $if (m == 52) { $ret kind * 2 + 1; } $ret kind * 2; }
+$fn: sf_id_kind(int64 id) -> int64 { $ret id / 2; }
+$fn: sf_id_mantissa(int64 id) -> int64 { $if ((id & 1) == 1) { $ret 52; } $ret 23; }
+$fn: sf_id_exponent(int64 id) -> int64 { $if ((id & 1) == 1) { $ret 11; } $ret 8; }
+$fn: sf_argument_count(int64 kind) -> int64 {
+    $if (kind == SFK_SUM || kind == SFK_PRODUCT || kind == SFK_QUOTIENT || kind == SFK_ORDER) { $ret 2; }
+    $ret 1;
+}
+$fn: sf_routine_name(ptr n, int64 id) -> ptr {
+    $var: ptr b <- buf_new(na_m(n), 24);
+    buf_str(na_m(n), b, "vx_sf_");
+    buf_dec(na_m(n), b, id);
+    buf_byte(na_m(n), b, 0);
+    $ret buf_data(b);
+}
+# the body of a routine: the result is res, its arguments the temporaries x and y
+$fn: sf_body(ptr n, int64 id, int64 res, int64 x, int64 y) -> void {
+    $var: int64 kind <- sf_id_kind(id);
+    $var: int64 m <- sf_id_mantissa(id);
+    $var: int64 eb <- sf_id_exponent(id);
+    $if (kind == SFK_SUM) { sf_sum(n, res, x, y, false, m, eb); }
+    $else $if (kind == SFK_PRODUCT) { sf_product(n, res, x, y, m, eb); }
+    $else $if (kind == SFK_QUOTIENT) { sf_quotient(n, res, x, y, m, eb); }
+    $else $if (kind == SFK_ROOT) { sf_root(n, res, x, m, eb); }
+    $else $if (kind == SFK_ORDER) { sf_order(n, res, x, y, m, eb); }
+    $else $if (kind == SFK_WIDEN) { sf_resize(n, res, x, 23, 8, 52, 11); }
+    $else $if (kind == SFK_NARROW) { sf_resize(n, res, x, 52, 11, 23, 8); }
+    $else $if (kind == SFK_FROM_SIGNED) { sf_from_integer(n, res, x, true, m, eb); }
+    $else $if (kind == SFK_FROM_UNSIGNED) { sf_from_integer(n, res, x, false, m, eb); }
+    $else { sf_to_integer(n, res, x, m, eb); }
+}
+# the function for the routine, made when it has not been
+$fn: sf_routine(ptr n, int64 id) -> ptr {
+    $var: ptr m <- na_m(n);
+    $var: ptr name <- sf_routine_name(n, id);
+    $if ((rd(n, NA_DONE) & (1 <&s id)) != 0) { $ret name; }
+    wr(n, NA_DONE, rd(n, NA_DONE) | (1 <&s id));
+    $var: ptr before <- rdp(m, X_FN);
+    $var: int64 before_temp <- rd(m, X_TEMP);
+    $var: int64 before_temps <- rd(n, NA_TEMPS);
+    $var: int64 count <- sf_argument_count(sf_id_kind(id));
+    $var: ptr record <- alloc(m, IF_BYTES);
+    wrp(record, IF_NAME, name);
+    wrp(record, IF_CODE, buf_new(m, 4096));
+    wr(record, IF_LOCALS, 8 * count);
+    wr(record, IF_TEMPS, 0);
+    wrp(m, X_FN, record);
+    wr(m, X_TEMP, 0);
+    wr(n, NA_TEMPS, 0);
+    $var: int64 k <- 0;
+    $while (k < count) { na_op(n, IR_PARAMETER, 0, 8 * (1 + k), 0, k, 8); k <- k + 1; }
+    $var: int64 x <- na_value(n, IR_LOAD, na_slot(n, 0), 0, 0, 8);
+    $var: int64 y <- x;
+    $if (count > 1) { y <- na_value(n, IR_LOAD, na_slot(n, 1), 0, 0, 8); }
+    $var: int64 res <- sf_new(n);
+    sf_body(n, id, res, x, y);
+    na_op(n, IR_RETURN, 0, res, 0, 0, 8 | na_return_convention(n));
+    list_push(m, rdp(m, X_FUNCTIONS), record as int64);
+    wrp(m, X_FN, before);
+    wr(m, X_TEMP, before_temp);
+    wr(n, NA_TEMPS, before_temps);
+    $ret name;
+}
+# d <- the routine applied to a (and b)
+$fn: sf_invoke(ptr n, int64 id, int64 d, int64 a, int64 b) -> void {
+    $var: ptr name <- sf_routine(n, id);
+    na_op(n, IR_ARGUMENT, 0, a, 0, 0, 8);
+    $if (sf_argument_count(sf_id_kind(id)) > 1) { na_op(n, IR_ARGUMENT, 0, b, 0, 0, 8); }
+    na_op(n, IR_CALL, d, name as int64, 0, sf_argument_count(sf_id_kind(id)), 8);
+}
+
 # ---- the entry: one float instruction of the container --------------------------------------------------------------------------------------
 $fn: sf_is_float_op(int64 op) -> bool {
     $ret op == IR_FLOAT_BINARY || op == IR_FLOAT_COMPARE || op == IR_FLOAT_NEGATE || op == IR_FLOAT_CONVERT || op == IR_SQRT;
@@ -684,6 +764,15 @@ $fn: sf_operand(ptr n, int64 a, int64 w) -> int64 {
     sf_set(n, t, sf_andk(n, a, sf_all_bits(sf_mantissa(w), sf_exponent(n, w))));
     $ret t;
 }
+# d <- (a cond b) from the flags that the order routine gives in r
+$fn: sf_condition(ptr n, int64 d, int64 r, int64 cond) -> void {
+    $if (cond == C_EQ) { sf_set(n, d, sf_cmpk(n, C_NE, sf_andk(n, r, 2), 0)); }
+    $else $if (cond == C_NE) { sf_set(n, d, sf_cmpk(n, C_EQ, sf_andk(n, r, 2), 0)); }
+    $else $if (cond == C_LT) { sf_set(n, d, sf_andk(n, r, 1)); }
+    $else $if (cond == C_LE) { sf_set(n, d, sf_cmpk(n, C_NE, sf_andk(n, r, 3), 0)); }
+    $else $if (cond == C_GT) { sf_set(n, d, sf_cmpk(n, C_EQ, r, 0)); }
+    $else { sf_set(n, d, sf_cmpk(n, C_EQ, sf_andk(n, r, 5), 0)); }
+}
 
 $fn: sf_emit(ptr n, int64 op, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
     $if (op == IR_FLOAT_CONVERT) {
@@ -691,16 +780,25 @@ $fn: sf_emit(ptr n, int64 op, int64 d, int64 a, int64 b, int64 c, int64 w) -> vo
         $var: bool from_float <- (b & W_FLOAT) != 0;
         $var: bool to_float <- (w & W_FLOAT) != 0;
         $if (from_float && to_float) {
-            sf_resize(n, d, sf_operand(n, a, b), sf_mantissa(b), sf_exponent(n, b), sf_mantissa(w), sf_exponent(n, w));
+            $if (size_of_width(b) == size_of_width(w)) { sf_set(n, d, sf_operand(n, a, b)); $ret; }
+            $var: int64 kind <- SFK_WIDEN;
+            $if (size_of_width(b) == 8) { kind <- SFK_NARROW; }
+            sf_exponent(n, b);
+            sf_exponent(n, w);
+            sf_invoke(n, sf_id(kind, 23), d, sf_operand(n, a, b), 0);
             $ret;
         }
         $if (to_float) {
             $var: int64 whole <- na_value(n, IR_EXTEND, a, 0, 0, b);
-            sf_from_integer(n, d, whole, (b & W_SIGNED) != 0, sf_mantissa(w), sf_exponent(n, w));
+            $var: int64 kind_from <- SFK_FROM_UNSIGNED;
+            $if ((b & W_SIGNED) != 0) { kind_from <- SFK_FROM_SIGNED; }
+            sf_exponent(n, w);
+            sf_invoke(n, sf_id(kind_from, sf_mantissa(w)), d, whole, 0);
             $ret;
         }
         $var: int64 whole_result <- sf_new(n);
-        sf_to_integer(n, whole_result, sf_operand(n, a, b), sf_mantissa(b), sf_exponent(n, b));
+        sf_exponent(n, b);
+        sf_invoke(n, sf_id(SFK_TO_INTEGER, sf_mantissa(b)), whole_result, sf_operand(n, a, b), 0);
         na_op(n, IR_EXTEND, d, whole_result, 0, 0, w);
         $ret;
     }
@@ -708,12 +806,17 @@ $fn: sf_emit(ptr n, int64 op, int64 d, int64 a, int64 b, int64 c, int64 w) -> vo
     $var: int64 eb <- sf_exponent(n, w);
     $if (op == IR_FLOAT_NEGATE) { sf_set(n, d, sf_xor(n, sf_operand(n, a, w), sf_k(n, 1 <&s (m + eb)))); $ret; }
     $var: int64 x <- sf_operand(n, a, w);
-    $if (op == IR_SQRT) { sf_root(n, d, x, m, eb); $ret; }
+    $if (op == IR_SQRT) { sf_invoke(n, sf_id(SFK_ROOT, m), d, x, 0); $ret; }
     $var: int64 y <- sf_operand(n, b, w);
-    $if (op == IR_FLOAT_COMPARE) { sf_comparison(n, d, x, y, c, m, eb); $ret; }
-    $if (c == B_ADD) { sf_sum(n, d, x, y, false, m, eb); $ret; }
-    $if (c == B_SUB) { sf_sum(n, d, x, y, true, m, eb); $ret; }
-    $if (c == B_MUL) { sf_product(n, d, x, y, m, eb); $ret; }
-    $if (c == B_DIVIDE) { sf_quotient(n, d, x, y, m, eb); $ret; }
+    $if (op == IR_FLOAT_COMPARE) {
+        $var: int64 flags <- sf_new(n);
+        sf_invoke(n, sf_id(SFK_ORDER, m), flags, x, y);
+        sf_condition(n, d, flags, c);
+        $ret;
+    }
+    $if (c == B_ADD) { sf_invoke(n, sf_id(SFK_SUM, m), d, x, y); $ret; }
+    $if (c == B_SUB) { sf_invoke(n, sf_id(SFK_SUM, m), d, x, sf_xor(n, y, sf_k(n, 1 <&s (m + eb)))); $ret; }
+    $if (c == B_MUL) { sf_invoke(n, sf_id(SFK_PRODUCT, m), d, x, y); $ret; }
+    $if (c == B_DIVIDE) { sf_invoke(n, sf_id(SFK_QUOTIENT, m), d, x, y); $ret; }
     na_refuse(n, "this floating point operation");
 }

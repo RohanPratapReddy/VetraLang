@@ -12,7 +12,8 @@ $const: int64 NA_M <- 16;
 $const: int64 NA_ARGS <- 24;
 $const: int64 NA_TEMPS <- 32;
 $const: int64 NA_FUNCTION <- 40;
-$const: int64 NA_BYTES <- 48;
+$const: int64 NA_DONE <- 48;
+$const: int64 NA_BYTES <- 56;
 $const: int64 NA_MAX_ARGS <- 64;
 # labels the translation adds lie above every label of a decoded function
 $const: int64 NA_FIRST_LABEL <- 1000000;
@@ -29,11 +30,29 @@ $fn: na_refuse(ptr n, ptr what) -> void {
 
 # true when the float operations of this lowering are written as integer instructions
 $fn: na_soft_float(ptr n) -> bool { $ret rt_forced_class(na_m(n), RT_CLASS_SOFT_FLOAT); }
+# true when this float instruction is written as integer instructions: a test asks for it, or the target has no float unit for the width (powerpc has none; riscv32 has what its chip says)
+$fn: na_soft_for(ptr n, int64 op, int64 b, int64 w) -> bool {
+    $if (na_soft_float(n)) { $ret true; }
+    $var: int64 target <- rd(na_m(n), X_TARGET);
+    $if (target == TARGET_POWERPC) { $ret true; }
+    $if (target != TARGET_RISCV32) { $ret false; }
+    $var: int64 need <- 0;
+    $if ((w & W_FLOAT) != 0) { need <- size_of_width(w); }
+    $if (op == IR_FLOAT_CONVERT && (b & W_FLOAT) != 0 && size_of_width(b) > need) { need <- size_of_width(b); }
+    $ret rv_float_bytes(na_m(n)) < need;
+}
 $fn: na_op(ptr n, int64 op, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
-    $if (sf_is_float_op(op) && na_soft_float(n)) { sf_emit(n, op, d, a, b, c, w); $ret; }
+    $if (sf_is_float_op(op) && na_soft_for(n, op, b, w)) { sf_emit(n, op, d, a, b, c, w); $ret; }
     ir_emit(na_m(n), 0 as ptr, op, d, a, b, c, w);
 }
-$fn: na_value(ptr n, int64 op, int64 a, int64 b, int64 c, int64 w) -> int64 { $ret ir_value(na_m(n), 0 as ptr, op, a, b, c, w); }
+$fn: na_value(ptr n, int64 op, int64 a, int64 b, int64 c, int64 w) -> int64 {
+    $if (sf_is_float_op(op) && na_soft_for(n, op, b, w)) {
+        $var: int64 d <- ir_temp(na_m(n), 0 as ptr);
+        sf_emit(n, op, d, a, b, c, w);
+        $ret d;
+    }
+    $ret ir_value(na_m(n), 0 as ptr, op, a, b, c, w);
+}
 $fn: na_constant(ptr n, int64 v) -> int64 { $ret na_value(n, IR_CONST, v, 0, 0, 8); }
 $fn: na_label(ptr n) -> int64 { $ret ir_label(na_m(n)); }
 $fn: na_mark(ptr n, int64 l) -> void { na_op(n, IR_LABEL, 0, 0, 0, l, 0); }
