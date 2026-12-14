@@ -35,6 +35,11 @@ $fn: na_target(ptr name) -> int64 {
     $if (name_is(name, k, "maxq")) { $ret TARGET_MAXQ; }
     $ret 0 - 1;
 }
+# the targets that have no float unit in their back end take the float operations as integer instructions
+$fn: na_soft_default(int64 t) -> int64 {
+    $if (t == TARGET_X86_64 || t == TARGET_ARM64 || t == TARGET_RISCV64 || t == TARGET_RISCV32 || t == TARGET_POWERPC) { $ret 0; }
+    $ret RT_CLASS_SOFT_FLOAT;
+}
 $fn: na_target_name(int64 t) -> ptr {
     $if (t == TARGET_ARM64) { $ret "arm64"; }
     $if (t == TARGET_RISCV64) { $ret "riscv64"; }

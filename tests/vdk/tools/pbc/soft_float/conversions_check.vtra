@@ -1,0 +1,68 @@
+# float32 arithmetic, the conversions between the two formats and between floats and integers, and the square root, against the processor
+# (one checksum printed; the container lowered with the float unit and as integer instructions must print the same number)
+$fn: next(uint64 state) -> uint64 { $ret state *% 6364136223846793005 +% 1442695040888963407; }
+$fn: fold(uint64 sum, uint64 v) -> uint64 { $ret (sum *% 1099511628211) ^ v; }
+$fn: single_pattern(uint64 r, uint64 pick) -> uint32 {
+    $var: uint64 k <- pick % 10;
+    $if (k == 0) { $ret 0; }
+    $if (k == 1) { $ret 0x80000000; }
+    $if (k == 2) { $ret 0x7F800000; }
+    $if (k == 3) { $ret 0xFF800000; }
+    $if (k == 4) { $ret 0x7F7FFFFF; }
+    $if (k == 5) { $ret (r & 0x807FFFFF) as uint32; }
+    $if (k == 6) { $ret (0x3F800000 | (r & 0x007FFFFF)) as uint32; }
+    $ret (r >&s 16) as uint32;
+}
+$fn: quiet_single(uint32 v) -> uint64 {
+    $if ((v & 0x7F800000) == 0x7F800000 && (v & 0x007FFFFF) != 0) { $ret 0x7FC00000; }
+    $ret v as uint64;
+}
+$fn: quiet_double(uint64 v) -> uint64 {
+    $if ((v & 0x7FF0000000000000) == 0x7FF0000000000000 && (v & 0x000FFFFFFFFFFFFF) != 0) { $ret 0x7FF8000000000000; }
+    $ret v;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: uint64 state <- 1234567890123456789;
+    $var: uint64 sum <- 0;
+    $var: int64 i <- 0;
+    $while (i < 300) {
+        state <- next(state);
+        $var: uint32 pa <- single_pattern(state, state >&s 40);
+        state <- next(state);
+        $var: uint32 pb <- single_pattern(state, state >&s 40);
+        $var: float32 a <- bitcast<float32>(pa);
+        $var: float32 b <- bitcast<float32>(pb);
+        sum <- fold(sum, quiet_single(bitcast<uint32>(a + b)));
+        sum <- fold(sum, quiet_single(bitcast<uint32>(a - b)));
+        sum <- fold(sum, quiet_single(bitcast<uint32>(a * b)));
+        sum <- fold(sum, quiet_single(bitcast<uint32>(a / b)));
+        $if (a < b) { sum <- fold(sum, 7); }
+        $if (a == b) { sum <- fold(sum, 8); }
+        # between the formats
+        $var: float64 wide <- a as float64;
+        sum <- fold(sum, quiet_double(bitcast<uint64>(wide)));
+        $var: float32 back <- (wide * 1.0000001) as float32;
+        sum <- fold(sum, quiet_single(bitcast<uint32>(back)));
+        # integers to floats, and floats to integers inside the range
+        state <- next(state);
+        $var: int64 whole <- (state >&s 11) as int64;
+        $if ((state & 1) == 1) { whole <- 0 - whole; }
+        sum <- fold(sum, bitcast<uint64>(whole as float64));
+        sum <- fold(sum, quiet_single(bitcast<uint32>(whole as float32)));
+        $var: uint64 unsigned_whole <- state;
+        sum <- fold(sum, bitcast<uint64>((unsigned_whole >&s 1) as float64));
+        $var: float64 small <- bitcast<float64>(0x4000000000000000 | ((state >&s 12) & 0x00FFFFFFFFFFFFFF)) * 0.000001;
+        $var: int64 cut <- small as int64;
+        sum <- fold(sum, cut as uint64);
+        $var: int32 cut32 <- (small * 1000.0) as int32;
+        sum <- fold(sum, cut32 as uint64);
+        # the square root
+        $var: float64 root_input <- bitcast<float64>(state >&s 1);
+        sum <- fold(sum, quiet_double(bitcast<uint64>(__fsqrt64__(root_input))));
+        sum <- fold(sum, quiet_double(bitcast<uint64>(__fsqrt64__(wide))));
+        i <- i + 1;
+    }
+    $var: uint64 out <- sum;
+    $sys_write(1, &out as ptr, 8);
+    $ret 0;
+}

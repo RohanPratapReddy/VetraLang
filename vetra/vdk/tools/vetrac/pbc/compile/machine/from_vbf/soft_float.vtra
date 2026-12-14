@@ -1,0 +1,719 @@
+# [$sync]: [$all]
+$lang: 6;
+# Floating point in integers, for a target that has no float unit. A float operation of the container is written into the intermediate form as integer instructions only, so
+# every back end lowers it with what it has for integers. Both formats of IEEE 754 are done by the same code, given the mantissa bits and the exponent bits of the width of the
+# operation (52 and 11, or 23 and 8); a value is its bit pattern in a temporary (the low 32 bits for the single format). The results are those of a processor in the mode round to
+# nearest, ties to even: sum, difference, product, quotient, square root, conversions and compares; the flags of a processor (inexact, underflow, ...) are not kept, and a
+# result that is not a number is the quiet one with a zero payload.
+# Inside, a finite number is (sign, exponent e, significand s) with the value s * 2^(e - bias - 62): the highest set bit of s is bit 62 (a subnormal is shifted up and its
+# exponent lowered). The result of an operation goes back through one pack step, which takes the same significand with one bit below it kept as a sticky bit.
+# The code of one operation is written where the operation is, with its own labels; every temporary it uses is a new one of the function.
+
+# an unpacked number: the temporaries that hold its parts
+$const: int64 SF_SIGN <- 0;
+$const: int64 SF_EXP <- 8;
+$const: int64 SF_SIG <- 16;
+$const: int64 SF_KIND <- 24;
+$const: int64 SF_BYTES <- 32;
+
+$const: int64 SF_FINITE <- 0;
+$const: int64 SF_ZERO <- 1;
+$const: int64 SF_INF <- 2;
+$const: int64 SF_NAN <- 3;
+
+# ---- small builders ----------------------------------------------------------------------------------------------------------------------
+$fn: sf_new(ptr n) -> int64 { $ret ir_temp(na_m(n), 0 as ptr); }
+$fn: sf_k(ptr n, int64 v) -> int64 { $ret na_constant(n, v); }
+$fn: sf_set(ptr n, int64 d, int64 a) -> void { na_move(n, d, a); }
+$fn: sf_setk(ptr n, int64 d, int64 v) -> void { na_move(n, d, na_constant(n, v)); }
+$fn: sf_bin(ptr n, int64 op, int64 a, int64 b) -> int64 { $ret na_binary(n, op, a, b, 8); }
+$fn: sf_add(ptr n, int64 a, int64 b) -> int64 { $ret na_binary(n, B_ADD, a, b, 8); }
+$fn: sf_sub(ptr n, int64 a, int64 b) -> int64 { $ret na_binary(n, B_SUB, a, b, 8); }
+$fn: sf_and(ptr n, int64 a, int64 b) -> int64 { $ret na_binary(n, B_AND, a, b, 8); }
+$fn: sf_or(ptr n, int64 a, int64 b) -> int64 { $ret na_binary(n, B_OR, a, b, 8); }
+$fn: sf_xor(ptr n, int64 a, int64 b) -> int64 { $ret na_binary(n, B_XOR, a, b, 8); }
+$fn: sf_addk(ptr n, int64 a, int64 k) -> int64 { $ret na_binary(n, B_ADD, a, na_constant(n, k), 8); }
+$fn: sf_andk(ptr n, int64 a, int64 k) -> int64 { $ret na_binary(n, B_AND, a, na_constant(n, k), 8); }
+$fn: sf_shl(ptr n, int64 a, int64 k) -> int64 {
+    $if (k == 0) { $ret a; }
+    $ret na_binary(n, B_SHL, a, na_constant(n, k), 8);
+}
+$fn: sf_shr(ptr n, int64 a, int64 k) -> int64 {
+    $if (k == 0) { $ret a; }
+    $ret na_binary(n, B_SHR, a, na_constant(n, k), 8);
+}
+# unsigned and signed comparisons of two temporaries, or of a temporary and a constant
+$fn: sf_cmp(ptr n, int64 cond, int64 a, int64 b) -> int64 { $ret na_compare(n, cond, a, b, 8); }
+$fn: sf_cmps(ptr n, int64 cond, int64 a, int64 b) -> int64 { $ret na_compare(n, cond, a, b, 8 | W_SIGNED); }
+$fn: sf_cmpk(ptr n, int64 cond, int64 a, int64 k) -> int64 { $ret na_compare(n, cond, a, na_constant(n, k), 8); }
+$fn: sf_cmpsk(ptr n, int64 cond, int64 a, int64 k) -> int64 { $ret na_compare(n, cond, a, na_constant(n, k), 8 | W_SIGNED); }
+# jump to l when (a cond b); the operands are unsigned, or signed for the s forms
+$fn: sf_when(ptr n, int64 cond, int64 a, int64 b, int64 l) -> void { na_jump_not_zero(n, sf_cmp(n, cond, a, b), l); }
+$fn: sf_whenk(ptr n, int64 cond, int64 a, int64 k, int64 l) -> void { na_jump_not_zero(n, sf_cmpk(n, cond, a, k), l); }
+$fn: sf_whens(ptr n, int64 cond, int64 a, int64 b, int64 l) -> void { na_jump_not_zero(n, sf_cmps(n, cond, a, b), l); }
+$fn: sf_whensk(ptr n, int64 cond, int64 a, int64 k, int64 l) -> void { na_jump_not_zero(n, sf_cmpsk(n, cond, a, k), l); }
+
+# the all ones exponent field of a format, and its bias
+$fn: sf_field_max(int64 eb) -> int64 { $ret (1 <&s eb) - 1; }
+$fn: sf_bias(int64 eb) -> int64 { $ret sf_field_max(eb) >&s 1; }
+# the mask of the bits of a whole number of the format
+$fn: sf_all_bits(int64 m, int64 eb) -> int64 {
+    $if (m + eb + 1 >= 64) { $ret 0 - 1; }
+    $ret (1 <&s (m + eb + 1)) - 1;
+}
+
+# the number of leading zero bits of x, which is not zero
+$fn: sf_clz(ptr n, int64 x) -> int64 {
+    $var: int64 count <- sf_new(n);
+    $var: int64 y <- sf_new(n);
+    sf_setk(n, count, 0);
+    sf_set(n, y, x);
+    $var: int64 step <- 32;
+    $while (step >= 1) {
+        $var: int64 skip <- na_label(n);
+        na_jump_not_zero(n, sf_shr(n, y, 64 - step), skip);
+        sf_set(n, count, sf_addk(n, count, step));
+        $if (step > 1) { sf_set(n, y, sf_shl(n, y, step)); }
+        na_mark(n, skip);
+        step <- step / 2;
+    }
+    $ret count;
+}
+
+# x shifted right by the count, with a one kept in bit 0 when a bit shifted out was one; the count is any value
+$fn: sf_jam(ptr n, int64 x, int64 count) -> int64 {
+    $var: int64 r <- sf_new(n);
+    $var: int64 positive <- na_label(n);
+    $var: int64 big <- na_label(n);
+    $var: int64 end <- na_label(n);
+    sf_whensk(n, C_GT, count, 0, positive);
+    sf_set(n, r, x);
+    na_jump(n, end);
+    na_mark(n, positive);
+    sf_whensk(n, C_GE, count, 64, big);
+    $var: int64 lost <- sf_cmpk(n, C_NE, sf_bin(n, B_SHL, x, sf_sub(n, sf_k(n, 64), count)), 0);
+    sf_set(n, r, sf_or(n, sf_bin(n, B_SHR, x, count), lost));
+    na_jump(n, end);
+    na_mark(n, big);
+    sf_set(n, r, sf_cmpk(n, C_NE, x, 0));
+    na_mark(n, end);
+    $ret r;
+}
+# the same for a count that is known
+$fn: sf_jam_const(ptr n, int64 x, int64 k) -> int64 {
+    $var: int64 lost <- sf_cmpk(n, C_NE, sf_shl(n, x, 64 - k), 0);
+    $ret sf_or(n, sf_shr(n, x, k), lost);
+}
+
+# ---- the parts of a number -----------------------------------------------------------------------------------------------------------------
+$fn: sf_parts(ptr n) -> ptr {
+    $var: ptr u <- arena_alloc(rd(n, NA_CX) as ptr, SF_BYTES);
+    wr(u, SF_SIGN, sf_new(n));
+    wr(u, SF_EXP, sf_new(n));
+    wr(u, SF_SIG, sf_new(n));
+    wr(u, SF_KIND, sf_new(n));
+    $ret u;
+}
+$fn: sf_sign(ptr u) -> int64 { $ret rd(u, SF_SIGN); }
+$fn: sf_exp(ptr u) -> int64 { $ret rd(u, SF_EXP); }
+$fn: sf_sig(ptr u) -> int64 { $ret rd(u, SF_SIG); }
+$fn: sf_kind(ptr u) -> int64 { $ret rd(u, SF_KIND); }
+
+# takes the pattern apart into the parts of u
+$fn: sf_unpack(ptr n, ptr u, int64 bits, int64 m, int64 eb) -> void {
+    $var: int64 field_max <- sf_field_max(eb);
+    $var: int64 fraction <- sf_new(n);
+    $var: int64 field <- sf_new(n);
+    $var: int64 finite <- na_label(n);
+    $var: int64 normal <- na_label(n);
+    $var: int64 shape <- na_label(n);
+    $var: int64 end <- na_label(n);
+    sf_set(n, fraction, sf_andk(n, bits, (1 <&s m) - 1));
+    sf_set(n, field, sf_andk(n, sf_shr(n, bits, m), field_max));
+    sf_set(n, sf_sign(u), sf_andk(n, sf_shr(n, bits, m + eb), 1));
+    sf_set(n, sf_exp(u), field);
+    sf_setk(n, sf_sig(u), 0);
+    sf_whenk(n, C_NE, field, field_max, finite);
+    sf_setk(n, sf_kind(u), SF_INF);
+    na_jump_zero(n, fraction, end);
+    sf_setk(n, sf_kind(u), SF_NAN);
+    na_jump(n, end);
+    na_mark(n, finite);
+    sf_whenk(n, C_NE, field, 0, normal);
+    sf_setk(n, sf_kind(u), SF_ZERO);
+    na_jump_zero(n, fraction, end);
+    sf_setk(n, field, 1);
+    na_jump(n, shape);
+    na_mark(n, normal);
+    sf_set(n, fraction, sf_or(n, fraction, sf_k(n, 1 <&s m)));
+    na_mark(n, shape);
+    sf_setk(n, sf_kind(u), SF_FINITE);
+    $var: int64 up <- sf_addk(n, sf_clz(n, fraction), 0 - 1);
+    sf_set(n, sf_sig(u), sf_bin(n, B_SHL, fraction, up));
+    sf_set(n, sf_exp(u), sf_sub(n, field, sf_addk(n, up, 0 - (62 - m))));
+    na_mark(n, end);
+}
+
+# ---- the results that are not rounded --------------------------------------------------------------------------------------------------------
+# res <- the infinity of the sign (a temporary), the quiet not a number, or the zero of the sign
+$fn: sf_infinity(ptr n, int64 res, int64 sign, int64 m, int64 eb) -> void {
+    sf_set(n, res, sf_or(n, sf_k(n, sf_field_max(eb) <&s m), sf_shl(n, sign, m + eb)));
+}
+$fn: sf_not_a_number(ptr n, int64 res, int64 m, int64 eb) -> void {
+    sf_setk(n, res, (sf_field_max(eb) <&s m) | (1 <&s (m - 1)));
+}
+$fn: sf_zero(ptr n, int64 res, int64 sign, int64 m, int64 eb) -> void { sf_set(n, res, sf_shl(n, sign, m + eb)); }
+
+# ---- the pack step ----------------------------------------------------------------------------------------------------------------------------
+# one place of an operation takes the sign, the exponent and the significand that it has made through here: they are put in the three temporaries and the code jumps to the label
+$fn: sf_pack_args(ptr n) -> ptr {
+    $var: ptr p <- arena_alloc(rd(n, NA_CX) as ptr, 32);
+    wr(p, 0, sf_new(n));
+    wr(p, 8, sf_new(n));
+    wr(p, 16, sf_new(n));
+    wr(p, 24, na_label(n));
+    $ret p;
+}
+$fn: sf_to_pack(ptr n, ptr p, int64 sign, int64 exponent, int64 significand) -> void {
+    sf_set(n, rd(p, 0), sign);
+    sf_set(n, rd(p, 8), exponent);
+    sf_set(n, rd(p, 16), significand);
+    na_jump(n, rd(p, 24));
+}
+# the code of the pack step, with its result in res; falls on to the code after it
+$fn: sf_pack_code(ptr n, ptr p, int64 res, int64 m, int64 eb) -> void {
+    $var: int64 field_max <- sf_field_max(eb);
+    $var: int64 shift <- 62 - m;
+    $var: int64 half <- 1 <&s (shift - 1);
+    $var: int64 mask <- (1 <&s shift) - 1;
+    $var: int64 sign <- rd(p, 0);
+    $var: int64 exponent <- rd(p, 8);
+    $var: int64 significand <- rd(p, 16);
+    $var: int64 non_negative <- na_label(n);
+    $var: int64 round <- na_label(n);
+    $var: int64 inf <- na_label(n);
+    $var: int64 not_tie <- na_label(n);
+    $var: int64 set <- na_label(n);
+    $var: int64 end <- na_label(n);
+    na_mark(n, rd(p, 24));
+    sf_whensk(n, C_GE, exponent, 0, non_negative);
+    sf_set(n, significand, sf_jam(n, significand, sf_sub(n, sf_k(n, 0), exponent)));
+    sf_setk(n, exponent, 0);
+    na_jump(n, round);
+    na_mark(n, non_negative);
+    sf_whensk(n, C_LT, exponent, field_max - 2, round);
+    sf_whensk(n, C_GT, exponent, field_max - 2, inf);
+    sf_when(n, C_GE, sf_addk(n, significand, half), sf_k(n, 1 <&s 63), inf);
+    na_mark(n, round);
+    $var: int64 round_bits <- sf_andk(n, significand, mask);
+    $var: int64 q <- sf_new(n);
+    sf_set(n, q, sf_shr(n, sf_addk(n, significand, half), shift));
+    sf_whenk(n, C_NE, round_bits, half, not_tie);
+    sf_set(n, q, sf_shl(n, sf_shr(n, q, 1), 1));
+    na_mark(n, not_tie);
+    sf_whenk(n, C_NE, q, 0, set);
+    sf_setk(n, exponent, 0);
+    na_mark(n, set);
+    sf_set(n, res, sf_add(n, sf_add(n, sf_shl(n, sign, m + eb), sf_shl(n, exponent, m)), q));
+    na_jump(n, end);
+    na_mark(n, inf);
+    sf_infinity(n, res, sign, m, eb);
+    na_mark(n, end);
+}
+
+# ---- the operations ---------------------------------------------------------------------------------------------------------------------------
+# Every operation writes its result into the temporary res. The end of each is the same: the not a number, then the pack step, then the label that follows the whole operation.
+$fn: sf_finish(ptr n, ptr p, int64 res, int64 nan, int64 done, int64 m, int64 eb) -> void {
+    na_mark(n, nan);
+    sf_not_a_number(n, res, m, eb);
+    na_jump(n, done);
+    sf_pack_code(n, p, res, m, eb);
+    na_mark(n, done);
+}
+
+# sum and difference of the patterns a_bits and b_bits (subtract is known where the operation is written)
+$fn: sf_sum(ptr n, int64 res, int64 a_bits, int64 b_bits, bool subtract, int64 m, int64 eb) -> void {
+    $var: ptr a <- sf_parts(n);
+    $var: ptr b <- sf_parts(n);
+    $var: ptr p <- sf_pack_args(n);
+    $var: int64 done <- na_label(n);
+    $var: int64 nan <- na_label(n);
+    $var: int64 a_finite <- na_label(n);
+    $var: int64 a_only <- na_label(n);
+    $var: int64 b_finite <- na_label(n);
+    $var: int64 a_nonzero <- na_label(n);
+    $var: int64 b_only <- na_label(n);
+    $var: int64 both <- na_label(n);
+    $var: int64 swap <- na_label(n);
+    $var: int64 ordered <- na_label(n);
+    $var: int64 unlike <- na_label(n);
+    $var: int64 no_carry <- na_label(n);
+    $var: int64 cancels <- na_label(n);
+    sf_unpack(n, a, a_bits, m, eb);
+    sf_unpack(n, b, b_bits, m, eb);
+    $if (subtract) { sf_set(n, sf_sign(b), sf_xor(n, sf_sign(b), sf_k(n, 1))); }
+    sf_whenk(n, C_EQ, sf_kind(a), SF_NAN, nan);
+    sf_whenk(n, C_EQ, sf_kind(b), SF_NAN, nan);
+    sf_whenk(n, C_NE, sf_kind(a), SF_INF, a_finite);
+    sf_whenk(n, C_NE, sf_kind(b), SF_INF, a_only);
+    sf_when(n, C_EQ, sf_sign(a), sf_sign(b), a_only);
+    na_jump(n, nan);
+    na_mark(n, a_only);
+    sf_infinity(n, res, sf_sign(a), m, eb);
+    na_jump(n, done);
+    na_mark(n, a_finite);
+    sf_whenk(n, C_NE, sf_kind(b), SF_INF, b_finite);
+    sf_infinity(n, res, sf_sign(b), m, eb);
+    na_jump(n, done);
+    na_mark(n, b_finite);
+    sf_whenk(n, C_NE, sf_kind(a), SF_ZERO, a_nonzero);
+    sf_whenk(n, C_NE, sf_kind(b), SF_ZERO, b_only);
+    sf_zero(n, res, sf_and(n, sf_sign(a), sf_sign(b)), m, eb);
+    na_jump(n, done);
+    na_mark(n, b_only);
+    sf_to_pack(n, p, sf_sign(b), sf_addk(n, sf_exp(b), 0 - 1), sf_sig(b));
+    na_mark(n, a_nonzero);
+    sf_whenk(n, C_NE, sf_kind(b), SF_ZERO, both);
+    sf_to_pack(n, p, sf_sign(a), sf_addk(n, sf_exp(a), 0 - 1), sf_sig(a));
+    na_mark(n, both);
+    # the larger magnitude first
+    sf_whens(n, C_LT, sf_exp(a), sf_exp(b), swap);
+    sf_whens(n, C_NE, sf_exp(a), sf_exp(b), ordered);
+    sf_when(n, C_GE, sf_sig(a), sf_sig(b), ordered);
+    na_mark(n, swap);
+    $var: int64 t <- sf_new(n);
+    sf_set(n, t, sf_sign(a)); sf_set(n, sf_sign(a), sf_sign(b)); sf_set(n, sf_sign(b), t);
+    sf_set(n, t, sf_exp(a)); sf_set(n, sf_exp(a), sf_exp(b)); sf_set(n, sf_exp(b), t);
+    sf_set(n, t, sf_sig(a)); sf_set(n, sf_sig(a), sf_sig(b)); sf_set(n, sf_sig(b), t);
+    na_mark(n, ordered);
+    $var: int64 small <- sf_jam(n, sf_sig(b), sf_sub(n, sf_exp(a), sf_exp(b)));
+    $var: int64 e <- sf_new(n);
+    sf_set(n, e, sf_exp(a));
+    sf_when(n, C_NE, sf_sign(a), sf_sign(b), unlike);
+    $var: int64 sum <- sf_new(n);
+    sf_set(n, sum, sf_add(n, sf_sig(a), small));
+    sf_when(n, C_LT, sum, sf_k(n, 1 <&s 63), no_carry);
+    sf_set(n, sum, sf_jam_const(n, sum, 1));
+    sf_set(n, e, sf_addk(n, e, 1));
+    na_mark(n, no_carry);
+    sf_to_pack(n, p, sf_sign(a), sf_addk(n, e, 0 - 1), sum);
+    na_mark(n, unlike);
+    $var: int64 diff <- sf_new(n);
+    sf_set(n, diff, sf_sub(n, sf_sig(a), small));
+    na_jump_not_zero(n, diff, cancels);
+    sf_zero(n, res, sf_k(n, 0), m, eb);
+    na_jump(n, done);
+    na_mark(n, cancels);
+    $var: int64 up <- sf_addk(n, sf_clz(n, diff), 0 - 1);
+    sf_to_pack(n, p, sf_sign(a), sf_sub(n, sf_addk(n, e, 0 - 1), up), sf_bin(n, B_SHL, diff, up));
+    sf_finish(n, p, res, nan, done, m, eb);
+}
+
+# the 128 bit product of two 64 bit numbers: the high and the low word go in hi and lo
+$fn: sf_wide(ptr n, int64 hi, int64 lo, int64 a, int64 b) -> void {
+    $var: int64 mask <- 4294967295;
+    $var: int64 al <- sf_andk(n, a, mask);
+    $var: int64 ah <- sf_shr(n, a, 32);
+    $var: int64 bl <- sf_andk(n, b, mask);
+    $var: int64 bh <- sf_shr(n, b, 32);
+    $var: int64 ll <- sf_bin(n, B_MUL, al, bl);
+    $var: int64 lh <- sf_bin(n, B_MUL, al, bh);
+    $var: int64 hl <- sf_bin(n, B_MUL, ah, bl);
+    $var: int64 hh <- sf_bin(n, B_MUL, ah, bh);
+    $var: int64 middle <- sf_add(n, sf_add(n, sf_shr(n, ll, 32), sf_andk(n, lh, mask)), sf_andk(n, hl, mask));
+    sf_set(n, lo, sf_or(n, sf_andk(n, ll, mask), sf_shl(n, middle, 32)));
+    sf_set(n, hi, sf_add(n, sf_add(n, hh, sf_shr(n, lh, 32)), sf_add(n, sf_shr(n, hl, 32), sf_shr(n, middle, 32))));
+}
+
+# a number that is not finite or not a number, for the product and the quotient: the sign is the exclusive or of the signs
+$fn: sf_product(ptr n, int64 res, int64 a_bits, int64 b_bits, int64 m, int64 eb) -> void {
+    $var: ptr a <- sf_parts(n);
+    $var: ptr b <- sf_parts(n);
+    $var: ptr p <- sf_pack_args(n);
+    $var: int64 done <- na_label(n);
+    $var: int64 nan <- na_label(n);
+    $var: int64 has_inf <- na_label(n);
+    $var: int64 zero_result <- na_label(n);
+    $var: int64 hi_ok <- na_label(n);
+    $var: int64 sticky <- na_label(n);
+    sf_unpack(n, a, a_bits, m, eb);
+    sf_unpack(n, b, b_bits, m, eb);
+    $var: int64 sign <- sf_xor(n, sf_sign(a), sf_sign(b));
+    sf_whenk(n, C_EQ, sf_kind(a), SF_NAN, nan);
+    sf_whenk(n, C_EQ, sf_kind(b), SF_NAN, nan);
+    sf_whenk(n, C_EQ, sf_kind(a), SF_INF, has_inf);
+    sf_whenk(n, C_EQ, sf_kind(b), SF_INF, has_inf);
+    sf_whenk(n, C_EQ, sf_kind(a), SF_ZERO, zero_result);
+    sf_whenk(n, C_EQ, sf_kind(b), SF_ZERO, zero_result);
+    na_jump(n, hi_ok);
+    na_mark(n, has_inf);
+    sf_whenk(n, C_EQ, sf_kind(a), SF_ZERO, nan);
+    sf_whenk(n, C_EQ, sf_kind(b), SF_ZERO, nan);
+    sf_infinity(n, res, sign, m, eb);
+    na_jump(n, done);
+    na_mark(n, zero_result);
+    sf_zero(n, res, sign, m, eb);
+    na_jump(n, done);
+    na_mark(n, hi_ok);
+    $var: int64 hi <- sf_new(n);
+    $var: int64 lo <- sf_new(n);
+    sf_wide(n, hi, lo, sf_shl(n, sf_sig(a), 1), sf_sig(b));
+    $var: int64 e <- sf_new(n);
+    sf_set(n, e, sf_addk(n, sf_add(n, sf_exp(a), sf_exp(b)), 0 - sf_bias(eb)));
+    na_jump_zero(n, lo, sticky);
+    sf_set(n, hi, sf_or(n, hi, sf_k(n, 1)));
+    na_mark(n, sticky);
+    $var: int64 wide <- na_label(n);
+    sf_when(n, C_GE, hi, sf_k(n, 1 <&s 62), wide);
+    sf_set(n, e, sf_addk(n, e, 0 - 1));
+    sf_set(n, hi, sf_shl(n, hi, 1));
+    na_mark(n, wide);
+    sf_to_pack(n, p, sign, e, hi);
+    sf_finish(n, p, res, nan, done, m, eb);
+}
+
+# quotient: 64 quotient bits by restoring division, q = floor(a * 2^63 / b), and a sticky bit when something is left
+$fn: sf_quotient(ptr n, int64 res, int64 a_bits, int64 b_bits, int64 m, int64 eb) -> void {
+    $var: ptr a <- sf_parts(n);
+    $var: ptr b <- sf_parts(n);
+    $var: ptr p <- sf_pack_args(n);
+    $var: int64 done <- na_label(n);
+    $var: int64 nan <- na_label(n);
+    $var: int64 a_finite <- na_label(n);
+    $var: int64 b_finite <- na_label(n);
+    $var: int64 b_nonzero <- na_label(n);
+    $var: int64 compute <- na_label(n);
+    $var: int64 loop <- na_label(n);
+    $var: int64 take <- na_label(n);
+    $var: int64 shift <- na_label(n);
+    $var: int64 no_top <- na_label(n);
+    $var: int64 exact <- na_label(n);
+    sf_unpack(n, a, a_bits, m, eb);
+    sf_unpack(n, b, b_bits, m, eb);
+    $var: int64 sign <- sf_xor(n, sf_sign(a), sf_sign(b));
+    sf_whenk(n, C_EQ, sf_kind(a), SF_NAN, nan);
+    sf_whenk(n, C_EQ, sf_kind(b), SF_NAN, nan);
+    sf_whenk(n, C_NE, sf_kind(a), SF_INF, a_finite);
+    sf_whenk(n, C_EQ, sf_kind(b), SF_INF, nan);
+    sf_infinity(n, res, sign, m, eb);
+    na_jump(n, done);
+    na_mark(n, a_finite);
+    sf_whenk(n, C_NE, sf_kind(b), SF_INF, b_finite);
+    sf_zero(n, res, sign, m, eb);
+    na_jump(n, done);
+    na_mark(n, b_finite);
+    sf_whenk(n, C_NE, sf_kind(b), SF_ZERO, b_nonzero);
+    sf_whenk(n, C_EQ, sf_kind(a), SF_ZERO, nan);
+    sf_infinity(n, res, sign, m, eb);
+    na_jump(n, done);
+    na_mark(n, b_nonzero);
+    sf_whenk(n, C_NE, sf_kind(a), SF_ZERO, compute);
+    sf_zero(n, res, sign, m, eb);
+    na_jump(n, done);
+    na_mark(n, compute);
+    $var: int64 rest <- sf_new(n);
+    $var: int64 q <- sf_new(n);
+    $var: int64 count <- sf_new(n);
+    sf_set(n, rest, sf_sig(a));
+    sf_setk(n, q, 0);
+    sf_setk(n, count, 0);
+    na_mark(n, loop);
+    sf_set(n, q, sf_shl(n, q, 1));
+    sf_when(n, C_LT, rest, sf_sig(b), shift);
+    sf_set(n, rest, sf_sub(n, rest, sf_sig(b)));
+    sf_set(n, q, sf_or(n, q, sf_k(n, 1)));
+    na_mark(n, shift);
+    sf_set(n, rest, sf_shl(n, rest, 1));
+    sf_set(n, count, sf_addk(n, count, 1));
+    sf_whenk(n, C_LT, count, 64, loop);
+    $var: int64 e <- sf_new(n);
+    sf_set(n, e, sf_addk(n, sf_sub(n, sf_exp(a), sf_exp(b)), sf_bias(eb) - 2));
+    na_jump_zero(n, sf_shr(n, q, 63), no_top);
+    sf_set(n, e, sf_addk(n, e, 1));
+    sf_set(n, q, sf_jam_const(n, q, 1));
+    na_mark(n, no_top);
+    na_jump_zero(n, rest, exact);
+    sf_set(n, q, sf_or(n, q, sf_k(n, 1)));
+    na_mark(n, exact);
+    sf_to_pack(n, p, sign, e, q);
+    sf_finish(n, p, res, nan, done, m, eb);
+}
+
+# square root: the radicand is the significand times 2^48 as two words, and the root has 56 bits found from the top
+$fn: sf_root(ptr n, int64 res, int64 a_bits, int64 m, int64 eb) -> void {
+    $var: ptr a <- sf_parts(n);
+    $var: ptr p <- sf_pack_args(n);
+    $var: int64 done <- na_label(n);
+    $var: int64 nan <- na_label(n);
+    $var: int64 not_zero <- na_label(n);
+    $var: int64 positive <- na_label(n);
+    $var: int64 finite <- na_label(n);
+    $var: int64 even <- na_label(n);
+    $var: int64 loop <- na_label(n);
+    $var: int64 keep <- na_label(n);
+    $var: int64 less <- na_label(n);
+    $var: int64 exact <- na_label(n);
+    sf_unpack(n, a, a_bits, m, eb);
+    sf_whenk(n, C_EQ, sf_kind(a), SF_NAN, nan);
+    sf_whenk(n, C_NE, sf_kind(a), SF_ZERO, not_zero);
+    sf_zero(n, res, sf_sign(a), m, eb);
+    na_jump(n, done);
+    na_mark(n, not_zero);
+    na_jump_zero(n, sf_sign(a), positive);
+    na_jump(n, nan);
+    na_mark(n, positive);
+    sf_whenk(n, C_NE, sf_kind(a), SF_INF, finite);
+    sf_infinity(n, res, sf_k(n, 0), m, eb);
+    na_jump(n, done);
+    na_mark(n, finite);
+    $var: int64 unbiased <- sf_new(n);
+    $var: int64 significand <- sf_new(n);
+    sf_set(n, unbiased, sf_addk(n, sf_exp(a), 0 - sf_bias(eb)));
+    sf_set(n, significand, sf_sig(a));
+    na_jump_zero(n, sf_andk(n, unbiased, 1), even);
+    sf_set(n, significand, sf_shl(n, significand, 1));
+    sf_set(n, unbiased, sf_addk(n, unbiased, 0 - 1));
+    na_mark(n, even);
+    $var: int64 radicand_high <- sf_shr(n, significand, 16);
+    $var: int64 radicand_low <- sf_shl(n, significand, 48);
+    $var: int64 root <- sf_new(n);
+    $var: int64 bit <- sf_new(n);
+    $var: int64 count <- sf_new(n);
+    $var: int64 high <- sf_new(n);
+    $var: int64 low <- sf_new(n);
+    $var: int64 trial <- sf_new(n);
+    sf_setk(n, root, 0);
+    sf_setk(n, bit, 1 <&s 55);
+    sf_setk(n, count, 0);
+    na_mark(n, loop);
+    sf_set(n, trial, sf_or(n, root, bit));
+    sf_wide(n, high, low, trial, trial);
+    sf_when(n, C_GT, high, radicand_high, keep);
+    sf_when(n, C_LT, high, radicand_high, less);
+    sf_when(n, C_GT, low, radicand_low, keep);
+    na_mark(n, less);
+    sf_set(n, root, trial);
+    na_mark(n, keep);
+    sf_set(n, bit, sf_shr(n, bit, 1));
+    sf_set(n, count, sf_addk(n, count, 1));
+    sf_whenk(n, C_LT, count, 56, loop);
+    sf_wide(n, high, low, root, root);
+    $var: int64 sticky <- sf_new(n);
+    sf_setk(n, sticky, 1);
+    sf_when(n, C_NE, high, radicand_high, exact);
+    sf_when(n, C_NE, low, radicand_low, exact);
+    sf_setk(n, sticky, 0);
+    na_mark(n, exact);
+    $var: int64 e <- sf_addk(n, sf_sub(n, sf_shr(n, sf_addk(n, unbiased, 2048), 1), sf_k(n, 1024)), sf_bias(eb) - 1);
+    sf_to_pack(n, p, sf_k(n, 0), e, sf_or(n, sf_shl(n, root, 7), sticky));
+    sf_finish(n, p, res, nan, done, m, eb);
+}
+
+# comparison: the result is 0 or 1; a number that is not a number is unordered, which makes every condition false but not equal
+$fn: sf_comparison(ptr n, int64 res, int64 a, int64 b, int64 cond, int64 m, int64 eb) -> void {
+    $var: int64 sign_bit <- 1 <&s (m + eb);
+    $var: int64 infinity <- sf_field_max(eb) <&s m;
+    $var: int64 done <- na_label(n);
+    $var: int64 unordered <- na_label(n);
+    $var: int64 not_zero <- na_label(n);
+    $var: int64 same_sign <- na_label(n);
+    $var: int64 differ <- na_label(n);
+    $var: int64 have <- na_label(n);
+    $var: int64 flip <- na_label(n);
+    $var: int64 am <- sf_andk(n, a, sign_bit - 1);
+    $var: int64 bm <- sf_andk(n, b, sign_bit - 1);
+    sf_when(n, C_GT, am, sf_k(n, infinity), unordered);
+    sf_when(n, C_GT, bm, sf_k(n, infinity), unordered);
+    $var: int64 eq <- sf_new(n);
+    $var: int64 lt <- sf_new(n);
+    $var: int64 an <- sf_cmpk(n, C_NE, sf_andk(n, a, sign_bit), 0);
+    $var: int64 bn <- sf_cmpk(n, C_NE, sf_andk(n, b, sign_bit), 0);
+    sf_whenk(n, C_NE, am, 0, not_zero);
+    sf_whenk(n, C_NE, bm, 0, not_zero);
+    sf_setk(n, eq, 1);
+    sf_setk(n, lt, 0);
+    na_jump(n, have);
+    na_mark(n, not_zero);
+    sf_when(n, C_EQ, an, bn, same_sign);
+    sf_setk(n, eq, 0);
+    sf_set(n, lt, an);
+    na_jump(n, have);
+    na_mark(n, same_sign);
+    sf_when(n, C_NE, am, bm, differ);
+    sf_setk(n, eq, 1);
+    sf_setk(n, lt, 0);
+    na_jump(n, have);
+    na_mark(n, differ);
+    sf_setk(n, eq, 0);
+    sf_set(n, lt, sf_cmp(n, C_LT, am, bm));
+    na_jump_zero(n, an, flip);
+    sf_set(n, lt, sf_xor(n, lt, sf_k(n, 1)));
+    na_mark(n, flip);
+    na_mark(n, have);
+    $if (cond == C_EQ) { sf_set(n, res, eq); }
+    $else $if (cond == C_NE) { sf_set(n, res, sf_xor(n, eq, sf_k(n, 1))); }
+    $else $if (cond == C_LT) { sf_set(n, res, lt); }
+    $else $if (cond == C_LE) { sf_set(n, res, sf_or(n, lt, eq)); }
+    $else $if (cond == C_GT) { sf_set(n, res, sf_xor(n, sf_or(n, lt, eq), sf_k(n, 1))); }
+    $else { sf_set(n, res, sf_xor(n, lt, sf_k(n, 1))); }
+    na_jump(n, done);
+    na_mark(n, unordered);
+    $if (cond == C_NE) { sf_setk(n, res, 1); } $else { sf_setk(n, res, 0); }
+    na_mark(n, done);
+}
+
+# float to float
+$fn: sf_resize(ptr n, int64 res, int64 bits, int64 from_m, int64 from_eb, int64 to_m, int64 to_eb) -> void {
+    $var: ptr a <- sf_parts(n);
+    $var: ptr p <- sf_pack_args(n);
+    $var: int64 done <- na_label(n);
+    $var: int64 nan <- na_label(n);
+    $var: int64 not_inf <- na_label(n);
+    $var: int64 not_zero <- na_label(n);
+    $var: int64 not_nan <- na_label(n);
+    sf_unpack(n, a, bits, from_m, from_eb);
+    sf_whenk(n, C_NE, sf_kind(a), SF_NAN, not_nan);
+    # the payload moves with the top of the fraction, and the result is quiet
+    $var: int64 fraction <- sf_andk(n, bits, (1 <&s from_m) - 1);
+    $var: int64 moved <- fraction;
+    $if (to_m >= from_m) { moved <- sf_shl(n, fraction, to_m - from_m); } $else { moved <- sf_shr(n, fraction, from_m - to_m); }
+    sf_set(n, res, sf_or(n, sf_or(n, sf_k(n, (sf_field_max(to_eb) <&s to_m) | (1 <&s (to_m - 1))), moved), sf_shl(n, sf_sign(a), to_m + to_eb)));
+    na_jump(n, done);
+    na_mark(n, not_nan);
+    sf_whenk(n, C_NE, sf_kind(a), SF_INF, not_inf);
+    sf_infinity(n, res, sf_sign(a), to_m, to_eb);
+    na_jump(n, done);
+    na_mark(n, not_inf);
+    sf_whenk(n, C_NE, sf_kind(a), SF_ZERO, not_zero);
+    sf_zero(n, res, sf_sign(a), to_m, to_eb);
+    na_jump(n, done);
+    na_mark(n, not_zero);
+    sf_to_pack(n, p, sf_sign(a), sf_addk(n, sf_exp(a), sf_bias(to_eb) - sf_bias(from_eb) - 1), sf_sig(a));
+    sf_finish(n, p, res, nan, done, to_m, to_eb);
+}
+
+# an integer of 64 bits (v, signed or not) to a float
+$fn: sf_from_integer(ptr n, int64 res, int64 v, bool signed_integer, int64 m, int64 eb) -> void {
+    $var: ptr p <- sf_pack_args(n);
+    $var: int64 done <- na_label(n);
+    $var: int64 nan <- na_label(n);
+    $var: int64 nonzero <- na_label(n);
+    $var: int64 positive <- na_label(n);
+    $var: int64 small <- na_label(n);
+    $var: int64 packed <- na_label(n);
+    $var: int64 negative <- sf_new(n);
+    $var: int64 magnitude <- sf_new(n);
+    sf_setk(n, negative, 0);
+    sf_set(n, magnitude, v);
+    $if (signed_integer) {
+        sf_whensk(n, C_GE, v, 0, positive);
+        sf_setk(n, negative, 1);
+        sf_set(n, magnitude, sf_sub(n, sf_k(n, 0), v));
+        na_mark(n, positive);
+    }
+    sf_whenk(n, C_NE, magnitude, 0, nonzero);
+    sf_setk(n, res, 0);
+    na_jump(n, done);
+    na_mark(n, nonzero);
+    $var: int64 top <- sf_sub(n, sf_k(n, 63), sf_clz(n, magnitude));
+    $var: int64 significand <- sf_new(n);
+    sf_whensk(n, C_LE, top, 62, small);
+    sf_set(n, significand, sf_jam_const(n, magnitude, 1));
+    na_jump(n, packed);
+    na_mark(n, small);
+    sf_set(n, significand, sf_bin(n, B_SHL, magnitude, sf_sub(n, sf_k(n, 62), top)));
+    na_mark(n, packed);
+    sf_to_pack(n, p, negative, sf_addk(n, top, sf_bias(eb) - 1), significand);
+    sf_finish(n, p, res, nan, done, m, eb);
+}
+
+# a float to an integer of 64 bits, cut toward zero; a number that is not a number, an infinity, or one past the range gives the most negative value, as a processor does
+$fn: sf_to_integer(ptr n, int64 res, int64 bits, int64 m, int64 eb) -> void {
+    $var: ptr a <- sf_parts(n);
+    $var: int64 done <- na_label(n);
+    $var: int64 invalid <- na_label(n);
+    $var: int64 finite <- na_label(n);
+    $var: int64 nonzero <- na_label(n);
+    $var: int64 in_range <- na_label(n);
+    $var: int64 high <- na_label(n);
+    $var: int64 signed_out <- na_label(n);
+    sf_unpack(n, a, bits, m, eb);
+    sf_whenk(n, C_EQ, sf_kind(a), SF_NAN, invalid);
+    sf_whenk(n, C_EQ, sf_kind(a), SF_INF, invalid);
+    sf_whenk(n, C_NE, sf_kind(a), SF_ZERO, nonzero);
+    sf_setk(n, res, 0);
+    na_jump(n, done);
+    na_mark(n, nonzero);
+    $var: int64 e <- sf_addk(n, sf_exp(a), 0 - sf_bias(eb));
+    sf_whensk(n, C_GE, e, 0, in_range);
+    sf_setk(n, res, 0);
+    na_jump(n, done);
+    na_mark(n, in_range);
+    sf_whensk(n, C_GT, e, 63, invalid);
+    $var: int64 magnitude <- sf_new(n);
+    sf_whensk(n, C_GE, e, 62, high);
+    sf_set(n, magnitude, sf_bin(n, B_SHR, sf_sig(a), sf_sub(n, sf_k(n, 62), e)));
+    na_jump(n, signed_out);
+    na_mark(n, high);
+    sf_set(n, magnitude, sf_bin(n, B_SHL, sf_sig(a), sf_addk(n, e, 0 - 62)));
+    na_mark(n, signed_out);
+    sf_set(n, res, magnitude);
+    $var: int64 positive <- na_label(n);
+    na_jump_zero(n, sf_sign(a), positive);
+    sf_set(n, res, sf_sub(n, sf_k(n, 0), magnitude));
+    na_mark(n, positive);
+    na_jump(n, done);
+    na_mark(n, invalid);
+    sf_setk(n, res, 1 <&s 63);
+    na_mark(n, done);
+}
+
+# ---- the entry: one float instruction of the container --------------------------------------------------------------------------------------
+$fn: sf_is_float_op(int64 op) -> bool {
+    $ret op == IR_FLOAT_BINARY || op == IR_FLOAT_COMPARE || op == IR_FLOAT_NEGATE || op == IR_FLOAT_CONVERT || op == IR_SQRT;
+}
+$fn: sf_mantissa(int64 w) -> int64 { $if (size_of_width(w) == 4) { $ret 23; } $ret 52; }
+$fn: sf_exponent(ptr n, int64 w) -> int64 {
+    $if (size_of_width(w) == 4) { $ret 8; }
+    $if (size_of_width(w) != 8) { na_refuse(n, "a floating point value that is not 4 or 8 bytes"); }
+    $ret 11;
+}
+# the clean pattern of an operand: the bits of the format, and nothing above them
+$fn: sf_operand(ptr n, int64 a, int64 w) -> int64 {
+    $var: int64 t <- sf_new(n);
+    sf_set(n, t, sf_andk(n, a, sf_all_bits(sf_mantissa(w), sf_exponent(n, w))));
+    $ret t;
+}
+
+$fn: sf_emit(ptr n, int64 op, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $if (op == IR_FLOAT_CONVERT) {
+        # b is the width the value has, w the width it gets
+        $var: bool from_float <- (b & W_FLOAT) != 0;
+        $var: bool to_float <- (w & W_FLOAT) != 0;
+        $if (from_float && to_float) {
+            sf_resize(n, d, sf_operand(n, a, b), sf_mantissa(b), sf_exponent(n, b), sf_mantissa(w), sf_exponent(n, w));
+            $ret;
+        }
+        $if (to_float) {
+            $var: int64 whole <- na_value(n, IR_EXTEND, a, 0, 0, b);
+            sf_from_integer(n, d, whole, (b & W_SIGNED) != 0, sf_mantissa(w), sf_exponent(n, w));
+            $ret;
+        }
+        $var: int64 whole_result <- sf_new(n);
+        sf_to_integer(n, whole_result, sf_operand(n, a, b), sf_mantissa(b), sf_exponent(n, b));
+        na_op(n, IR_EXTEND, d, whole_result, 0, 0, w);
+        $ret;
+    }
+    $var: int64 m <- sf_mantissa(w);
+    $var: int64 eb <- sf_exponent(n, w);
+    $if (op == IR_FLOAT_NEGATE) { sf_set(n, d, sf_xor(n, sf_operand(n, a, w), sf_k(n, 1 <&s (m + eb)))); $ret; }
+    $var: int64 x <- sf_operand(n, a, w);
+    $if (op == IR_SQRT) { sf_root(n, d, x, m, eb); $ret; }
+    $var: int64 y <- sf_operand(n, b, w);
+    $if (op == IR_FLOAT_COMPARE) { sf_comparison(n, d, x, y, c, m, eb); $ret; }
+    $if (c == B_ADD) { sf_sum(n, d, x, y, false, m, eb); $ret; }
+    $if (c == B_SUB) { sf_sum(n, d, x, y, true, m, eb); $ret; }
+    $if (c == B_MUL) { sf_product(n, d, x, y, m, eb); $ret; }
+    $if (c == B_DIVIDE) { sf_quotient(n, d, x, y, m, eb); $ret; }
+    na_refuse(n, "this floating point operation");
+}

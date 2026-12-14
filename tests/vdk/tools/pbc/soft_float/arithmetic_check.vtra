@@ -1,0 +1,50 @@
+# the float operations of the container against the processor: every result is folded into one checksum, and the program prints it
+# (the same container, lowered with the float unit and lowered as integer instructions, must print the same number)
+$fn: next(uint64 state) -> uint64 { $ret state *% 6364136223846793005 +% 1442695040888963407; }
+# a pattern that covers the interesting cases: ordinary numbers of every size, zeros, subnormals, the largest, infinities and not a number
+$fn: pattern(uint64 r, uint64 pick) -> uint64 {
+    $var: uint64 k <- pick % 12;
+    $if (k == 0) { $ret 0; }
+    $if (k == 1) { $ret 0x8000000000000000; }
+    $if (k == 2) { $ret 0x7FF0000000000000; }
+    $if (k == 3) { $ret 0xFFF0000000000000; }
+    $if (k == 4) { $ret 0x7FEFFFFFFFFFFFFF; }
+    $if (k == 5) { $ret r & 0x800FFFFFFFFFFFFF; }
+    $if (k == 6) { $ret 0x3FF0000000000000 | (r & 0x000FFFFFFFFFFFFF); }
+    $if (k == 7) { $ret (r & 0x8000000000000000) | 0x3FE0000000000000 | (r & 0x000FFFFFFFFFFFFF); }
+    $ret r;
+}
+$fn: fold(uint64 sum, uint64 v) -> uint64 { $ret (sum *% 1099511628211) ^ v; }
+$fn: nan_free(uint64 v) -> uint64 {
+    # a not a number has many patterns on a processor; the checksum takes one for all of them
+    $if ((v & 0x7FF0000000000000) == 0x7FF0000000000000 && (v & 0x000FFFFFFFFFFFFF) != 0) { $ret 0x7FF8000000000000; }
+    $ret v;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: uint64 state <- 88172645463325252;
+    $var: uint64 sum <- 0;
+    $var: int64 i <- 0;
+    $while (i < 400) {
+        state <- next(state);
+        $var: uint64 pa <- pattern(state, state >&s 40);
+        state <- next(state);
+        $var: uint64 pb <- pattern(state, state >&s 40);
+        $var: float64 a <- bitcast<float64>(pa);
+        $var: float64 b <- bitcast<float64>(pb);
+        sum <- fold(sum, nan_free(bitcast<uint64>(a + b)));
+        sum <- fold(sum, nan_free(bitcast<uint64>(a - b)));
+        sum <- fold(sum, nan_free(bitcast<uint64>(a * b)));
+        sum <- fold(sum, nan_free(bitcast<uint64>(a / b)));
+        sum <- fold(sum, nan_free(bitcast<uint64>(-a)));
+        $if (a < b) { sum <- fold(sum, 1); }
+        $if (a <= b) { sum <- fold(sum, 2); }
+        $if (a == b) { sum <- fold(sum, 3); }
+        $if (a != b) { sum <- fold(sum, 4); }
+        $if (a > b) { sum <- fold(sum, 5); }
+        $if (a >= b) { sum <- fold(sum, 6); }
+        i <- i + 1;
+    }
+    $var: uint64 out <- sum;
+    $sys_write(1, &out as ptr, 8);
+    $ret 0;
+}

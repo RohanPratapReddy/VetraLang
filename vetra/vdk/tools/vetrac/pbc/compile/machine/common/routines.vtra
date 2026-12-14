@@ -30,6 +30,8 @@ $const: int64 RT_CLASS_TIMESTAMP <- 1024;
 $const: int64 RT_CLASS_VECTOR <- 2048;
 $const: int64 RT_CLASS_ATOMIC_WIDE <- 4096;
 $const: int64 RT_CLASS_CONVERT_CHECKED <- 8192;
+# the float operations are written as integer instructions (from_vbf/soft_float.vtra): every target that has no float unit, and any target when a test asks for it
+$const: int64 RT_CLASS_SOFT_FLOAT <- 16384;
 
 $fn: rt_class(ptr i) -> int64 {
     $var: int64 op <- rd(i, IR_OP);
@@ -104,7 +106,8 @@ $fn: rt_parse_refusals(ptr text) -> int64 {
             $else $if (name_is(w, len, "vector")) { bit <- RT_CLASS_VECTOR; }
             $else $if (name_is(w, len, "atomic_wide")) { bit <- RT_CLASS_ATOMIC_WIDE; }
             $else $if (name_is(w, len, "convert_checked")) { bit <- RT_CLASS_CONVERT_CHECKED; }
-            $else { put_str(2, "pbc: --refuse-direct names float_binary, sqrt, compare_eq, compare_ne, compare_lt, compare_le, compare_gt, compare_ge, float_negate, float_convert, timestamp, vector, atomic_wide, convert_checked\n"); die("pbc: unknown name in --refuse-direct"); }
+            $else $if (name_is(w, len, "soft_float")) { bit <- RT_CLASS_SOFT_FLOAT; }
+            $else { put_str(2, "pbc: --refuse-direct names float_binary, sqrt, compare_eq, compare_ne, compare_lt, compare_le, compare_gt, compare_ge, float_negate, float_convert, timestamp, vector, atomic_wide, convert_checked, soft_float\n"); die("pbc: unknown name in --refuse-direct"); }
             mask <- mask | bit;
             start <- k + 1;
         }

@@ -27,7 +27,12 @@ $fn: na_refuse(ptr n, ptr what) -> void {
     va_refuse(rd(n, NA_E) as ptr, buf_data(b));
 }
 
-$fn: na_op(ptr n, int64 op, int64 d, int64 a, int64 b, int64 c, int64 w) -> void { ir_emit(na_m(n), 0 as ptr, op, d, a, b, c, w); }
+# true when the float operations of this lowering are written as integer instructions
+$fn: na_soft_float(ptr n) -> bool { $ret rt_forced_class(na_m(n), RT_CLASS_SOFT_FLOAT); }
+$fn: na_op(ptr n, int64 op, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $if (sf_is_float_op(op) && na_soft_float(n)) { sf_emit(n, op, d, a, b, c, w); $ret; }
+    ir_emit(na_m(n), 0 as ptr, op, d, a, b, c, w);
+}
 $fn: na_value(ptr n, int64 op, int64 a, int64 b, int64 c, int64 w) -> int64 { $ret ir_value(na_m(n), 0 as ptr, op, a, b, c, w); }
 $fn: na_constant(ptr n, int64 v) -> int64 { $ret na_value(n, IR_CONST, v, 0, 0, 8); }
 $fn: na_label(ptr n) -> int64 { $ret ir_label(na_m(n)); }
