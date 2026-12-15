@@ -149,6 +149,11 @@ $fn: parse_slice(ptr cx, int64 t, int64 addr, int64 at) -> void {
         call_helper(cx, "str_range", 9, regs, at);
         $ret;
     }
+    slice_part(cx, src, from, to, at);
+}
+
+# the part from..to of the source src (data, count, element type) checked against its bounds, as a slice value
+$fn: slice_part(ptr cx, ptr src, int64 from, int64 to, int64 at) -> void {
     slice_check(cx, vir_def(cx, VO_LE | (T_U64 <&s 8), T_BOOL, from, to, 0));
     slice_check(cx, vir_def(cx, VO_LE | (T_U64 <&s 8), T_BOOL, to, rd(src, 8), 0));
     $var: int64 elem <- rd(src, 16);

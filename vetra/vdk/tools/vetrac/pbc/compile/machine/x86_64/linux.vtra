@@ -30,6 +30,14 @@ $const: int64 X_RA <- 5072;
 $const: int64 X_RN <- 5080;
 $const: int64 X_RSAVE <- 5088;
 $const: int64 X_RBASE <- 5096;
+# facts about the temporaries of the function (a table of 40 bytes each), the instruction that follows the current one, whether it was taken into the current one
+$const: int64 X_KT <- 5104;
+$const: int64 X_KN <- 5112;
+$const: int64 X_NEXT <- 5120;
+$const: int64 X_SKIP <- 5128;
+$const: int64 X_KSAFE <- 5136;
+# the labels that a jump from further down comes back to: a table of one word each
+$const: int64 X_LBACK <- 5144;
 $const: int64 CODE_CAP <- 268435456;
 $const: int64 FIX_CAP <- 1048576;
 $const: int64 CODE_BASE <- 512;
@@ -56,6 +64,124 @@ $fn: patch32(ptr cx, int64 at, int64 v) -> void {
 $fn: slot_off(ptr cx, int64 s) -> int64 { $ret 0 - 8 * (1 + s); }
 $fn: temp_off(ptr cx, int64 t) -> int64 { $ret 0 - 8 * (rd(cx, X_NS) + t); }
 
+# Facts about the temporaries, found once for each function. A table entry holds: 0 whether the temporary is one constant that fits 32 bits, 8 that constant,
+# 16 how often it is defined, 24 how often it is read, 32 whether the store of it can be left out (it is never read, or only by the next instruction, which finds it in rax),
+# 40 the slot (plus one) it only mirrors: the value is read from that slot, which no instruction changes before the last read.
+$fn: kt_get(ptr cx, int64 t, int64 f) -> int64 {
+    $var: ptr kt <- rd(cx, X_KT) as ptr;
+    $if (kt as int64 == 0 || t < 1 || t >= rd(cx, X_KN)) { $ret 0; }
+    $ret rd(kt, t * 48 + f);
+}
+$fn: kt_const(ptr cx, int64 t) -> bool { $ret kt_get(cx, t, 0) == 1; }
+# the instruction reads its first operand before it emits anything else, and handles it as an integer
+$fn: kt_first_a(ptr cx, ptr nx) -> bool {
+    $var: int64 op <- rd(nx, 0);
+    $var: int64 ty <- ty_mach(cx, rd(nx, 8));
+    $if (op == VO_COPY || op == VO_STLOC || op == VO_LOAD || op == VO_STORE || op == VO_BRZ || op == VO_BRNZ || op == VO_BITCAST || op == VO_RET) { $ret true; }
+    $if (op >= VO_ADD && op <= VO_GE) { $ret !ty_is_float(ty); }
+    $if (op == VO_CAST) { $ret !ty_is_float(ty) && !ty_is_float(ty_mach(cx, rd(nx, 40) & (CAST_SAT - 1))); }
+    $ret false;
+}
+# an instruction that emits no code: a constant that is never stored, a read of a slot that is only mirrored
+$fn: kt_silent(ptr kt, ptr r) -> bool {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 d <- rd(r, 16);
+    $if (op == VO_CONST) { $ret rd(kt, d * 48) == 1; }
+    $if (op == VO_LDLOC) { $ret rd(kt, d * 48 + 40) != 0; }
+    $ret false;
+}
+$fn: kt_scan(ptr cx) -> void {
+    wr(cx, X_KT, 0); wr(cx, X_KN, 0); wr(cx, X_KSAFE, 0); wr(cx, X_SKIP, 0); wr(cx, X_NEXT, 0); wr(cx, X_LBACK, 0);
+    $if (rd(cx, C_OPT) == 1) { $ret; }
+    $var: int64 nt <- rd(cx, V_NTEMP);
+    $var: int64 ns <- rd(cx, V_NSLOT);
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: ptr kt <- arena_alloc(cx, (nt + 2) * 48);
+    $var: ptr sb <- arena_alloc(cx, (ns + 2) * 8);
+    $var: int64 nl <- rd(cx, V_NLABEL);
+    $var: ptr lb <- arena_alloc(cx, (nl + 2) * 8);
+    $var: ptr ls <- arena_alloc(cx, (nl + 2) * 8);
+    $var: int64 k <- 0;
+    $while (k < nl + 2) { wr(lb, k * 8, 0); wr(ls, k * 8, 0); k <- k + 1; }
+    k <- 0;
+    $while (k < (nt + 2) * 6) { wr(kt, k * 8, 0); k <- k + 1; }
+    k <- 0;
+    $while (k < ns + 2) { wr(sb, k * 8, 0); k <- k + 1; }
+    $var: bool safe <- true;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        $if (op < VO_CONST || op > VO_BITCAST) { safe <- false; }
+        $var: int64 d <- rd(r, 16);
+        $if (vop_defines(op) && d >= 1 && d < nt) {
+            wr(kt, d * 48 + 16, rd(kt, d * 48 + 16) + 1);
+            $if (op == VO_CONST && rd(r, 40) >= -2147483648 && rd(r, 40) <= 2147483647) { wr(kt, d * 48, 1); wr(kt, d * 48 + 8, rd(r, 40)); }
+        }
+        $if (vir_reads_a(op) && rd(r, 24) >= 1 && rd(r, 24) < nt) { wr(kt, rd(r, 24) * 48 + 24, rd(kt, rd(r, 24) * 48 + 24) + 1); }
+        $if (vop_uses_b(op) && rd(r, 32) >= 1 && rd(r, 32) < nt) { wr(kt, rd(r, 32) * 48 + 24, rd(kt, rd(r, 32) * 48 + 24) + 1); }
+        $if (op == VO_LEASLOT) {
+            $var: int64 q <- rd(r, 40);
+            $while (q < rd(r, 40) + rd(r, 32) && q < ns) { $if (q >= 0) { wr(sb, q * 8, 1); } q <- q + 1; }
+        }
+        $if (op == VO_LABEL && rd(r, 40) >= 0 && rd(r, 40) <= nl) { wr(ls, rd(r, 40) * 8, 1); }
+        $if ((op == VO_JMP || op == VO_BRZ || op == VO_BRNZ) && rd(r, 40) >= 0 && rd(r, 40) <= nl && rd(ls, rd(r, 40) * 8) == 1) { wr(lb, rd(r, 40) * 8, 1); }
+        i <- i + 1;
+    }
+    wr(cx, X_LBACK, lb as int64);
+    $var: int64 t <- 1;
+    $while (t < nt) { $if (rd(kt, t * 48 + 16) != 1) { wr(kt, t * 48, 0); } t <- t + 1; }
+    $if (safe) {
+        # a read of a slot is a mirror when no instruction changes the slot, and no label starts, before the last read of the value
+        i <- 0;
+        $while (i < n) {
+            $var: ptr r <- vir_rec(cx, i);
+            $var: int64 d <- rd(r, 16);
+            $if (rd(r, 0) == VO_LDLOC && d >= 1 && d < nt && rd(kt, d * 48 + 16) == 1 && rd(kt, d * 48 + 24) >= 1 && rd(r, 40) >= 0 && rd(r, 40) < ns && rd(sb, rd(r, 40) * 8) == 0) {
+                $var: int64 seen <- 0;
+                $var: int64 j <- i + 1;
+                $var: bool good <- true;
+                $while (j < n && j < i + 200 && seen < rd(kt, d * 48 + 24) && good) {
+                    $var: ptr q2 <- vir_rec(cx, j);
+                    $var: int64 o2 <- rd(q2, 0);
+                    $if (o2 == VO_LABEL || (o2 == VO_STLOC && rd(q2, 40) == rd(r, 40))) { good <- false; }
+                    $if (vir_reads_a(o2) && rd(q2, 24) == d) { seen <- seen + 1; }
+                    $if (vop_uses_b(o2) && rd(q2, 32) == d) { seen <- seen + 1; }
+                    j <- j + 1;
+                }
+                $if (good && seen == rd(kt, d * 48 + 24)) { wr(kt, d * 48 + 40, rd(r, 40) + 1); }
+            }
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < n) {
+            $var: ptr r <- vir_rec(cx, i);
+            $var: int64 op <- rd(r, 0);
+            $var: int64 d <- rd(r, 16);
+            $if (vop_defines(op) && d >= 1 && d < nt && rd(kt, d * 48 + 16) == 1 && rd(kt, d * 48) == 0 && rd(kt, d * 48 + 40) == 0) {
+                $if (rd(kt, d * 48 + 24) == 0) { wr(kt, d * 48 + 32, 1); }
+                $else $if (rd(kt, d * 48 + 24) == 1) {
+                    $var: int64 j <- i + 1;
+                    $while (j < n && kt_silent(kt, vir_rec(cx, j))) { j <- j + 1; }
+                    $if (j < n) {
+                        $var: ptr nx <- vir_rec(cx, j);
+                        $if (rd(nx, 24) == d && kt_first_a(cx, nx)) { wr(kt, d * 48 + 32, 1); }
+                    }
+                }
+            }
+            i <- i + 1;
+        }
+    }
+    wr(cx, X_KT, kt as int64); wr(cx, X_KN, nt);
+    $if (safe) { wr(cx, X_KSAFE, 1); }
+}
+# reg = the constant v
+$fn: mov_imm(ptr cx, int64 reg, int64 v) -> void {
+    $if (v >= 0) { $if (reg >= 8) { eb(cx, 0x41); } eb(cx, 0xB8 + (reg & 7)); e32(cx, v); $ret; }
+    $if (reg < 8) { ebytes3(cx, 0x48, 0xC7, 0xC0 + reg); } $else { ebytes3(cx, 0x49, 0xC7, 0xC0 + (reg & 7)); }
+    e32(cx, v);
+}
+
 # mov reg, [rbp+disp32] for rax(0) rcx(1) rdx(2) rsi(6) rdi(7) r8 r9 r10
 # the registers that survive a call, in the order they are handed out
 $fn: ra_reg(int64 k) -> int64 { $match (k) { 0 => { $ret 3; } 1 => { $ret 12; } 2 => { $ret 13; } 3 => { $ret 14; } _ => { $ret 15; } } $ret 15; }
@@ -73,6 +199,11 @@ $fn: mov_rr(ptr cx, int64 dst, int64 src) -> void {
     eb(cx, 0x89); eb(cx, 0xC0 | ((src & 7) <&s 3) | (dst & 7));
 }
 $fn: mov_load(ptr cx, int64 reg, int64 disp) -> void {
+    $if (rd(cx, X_KT) != 0 && disp < 0 && (0 - disp) % 8 == 0) {
+        $var: int64 q <- (0 - disp) / 8 - rd(cx, X_NS);
+        $if (q >= 1 && kt_const(cx, q)) { mov_imm(cx, reg, kt_get(cx, q, 8)); $ret; }
+        $if (q >= 1 && kt_get(cx, q, 40) != 0) { mov_load(cx, reg, 0 - 8 * kt_get(cx, q, 40)); $ret; }
+    }
     $if (rd(cx, X_RN) != 0) { $var: int64 k <- ra_find(cx, disp); $if (k >= 0) { mov_rr(cx, reg, ra_reg(k)); $ret; } }
     $if (reg < 8) { ebytes3(cx, 0x48, 0x8B, 0x85 | ((reg & 7) <&s 3)); } $else { ebytes3(cx, 0x4C, 0x8B, 0x85 | ((reg & 7) <&s 3)); }
     e32(cx, disp);
@@ -105,7 +236,7 @@ $fn: ld_a(ptr cx, int64 t) -> void {
 }
 $fn: ld_c(ptr cx, int64 t) -> void { mov_load(cx, 1, temp_off(cx, t)); }
 $fn: st_d(ptr cx, int64 t) -> void {
-    mov_store(cx, 0, temp_off(cx, t));
+    $if (kt_get(cx, t, 32) != 1) { mov_store(cx, 0, temp_off(cx, t)); }
     wr(cx, X_RAXT, t); wr(cx, X_RAXPOS, x_pos(cx));
 }
 
@@ -162,26 +293,60 @@ $fn: gen_arith(ptr cx, ptr r) -> void {
     $var: int64 bits <- ty_bits(ty);
     $var: int64 sgn <- 0;
     $if (ty_is_signed(ty)) { sgn <- 1; }
-    ld_a(cx, rd(r, 24)); ld_c(cx, rd(r, 32));
+    $var: bool ib <- kt_const(cx, rd(r, 32)) && (op != VO_MUL || sgn == 1);
+    $var: int64 iv <- kt_get(cx, rd(r, 32), 8);
+    ld_a(cx, rd(r, 24));
+    $if (!ib) { ld_c(cx, rd(r, 32)); }
     $if (op == VO_ADD) {
-        ebytes3(cx, 0x48, 0x01, 0xC8);
+        $if (ib) { ebytes2(cx, 0x48, 0x05); e32(cx, iv); } $else { ebytes3(cx, 0x48, 0x01, 0xC8); }
         $if (chk == 1) { $if (bits == 64) { $if (sgn == 1) { jcc_trap(cx, 0x80, TRAP_OVERFLOW); } $else { jcc_trap(cx, 0x82, TRAP_OVERFLOW); } } $else { fits_check(cx, ty); } }
         $else { norm_rax(cx, ty); }
     }
     $else $if (op == VO_SUB) {
-        ebytes3(cx, 0x48, 0x29, 0xC8);
+        $if (ib) { ebytes2(cx, 0x48, 0x2D); e32(cx, iv); } $else { ebytes3(cx, 0x48, 0x29, 0xC8); }
         $if (chk == 1) { $if (bits == 64) { $if (sgn == 1) { jcc_trap(cx, 0x80, TRAP_OVERFLOW); } $else { jcc_trap(cx, 0x82, TRAP_OVERFLOW); } } $else { fits_check(cx, ty); } }
         $else { norm_rax(cx, ty); }
     }
     $else $if (op == VO_MUL) {
-        $if (sgn == 1) { ebytes4(cx, 0x48, 0x0F, 0xAF, 0xC1); } $else { ebytes3(cx, 0x48, 0xF7, 0xE1); }
+        $if (ib) { ebytes3(cx, 0x48, 0x69, 0xC0); e32(cx, iv); }
+        $else $if (sgn == 1) { ebytes4(cx, 0x48, 0x0F, 0xAF, 0xC1); } $else { ebytes3(cx, 0x48, 0xF7, 0xE1); }
         $if (chk == 1) { $if (bits == 64) { jcc_trap(cx, 0x80, TRAP_OVERFLOW); } $else { fits_check(cx, ty); } }
         $else { norm_rax(cx, ty); }
     }
-    $else $if (op == VO_AND) { ebytes3(cx, 0x48, 0x21, 0xC8); }
-    $else $if (op == VO_OR) { ebytes3(cx, 0x48, 0x09, 0xC8); }
-    $else $if (op == VO_XOR) { ebytes3(cx, 0x48, 0x31, 0xC8); }
+    $else $if (op == VO_AND) { $if (ib) { ebytes2(cx, 0x48, 0x25); e32(cx, iv); } $else { ebytes3(cx, 0x48, 0x21, 0xC8); } }
+    $else $if (op == VO_OR) { $if (ib) { ebytes2(cx, 0x48, 0x0D); e32(cx, iv); } $else { ebytes3(cx, 0x48, 0x09, 0xC8); } }
+    $else $if (op == VO_XOR) { $if (ib) { ebytes2(cx, 0x48, 0x35); e32(cx, iv); } $else { ebytes3(cx, 0x48, 0x31, 0xC8); } }
     st_d(cx, rd(r, 16));
+}
+
+# division by a constant power of two: shifts and masks, exactly the values of the general sequence; false when the divisor is no such power
+$fn: div_pow2(ptr cx, ptr r, int64 c, int64 sgn) -> bool {
+    $if (c < 1 || (c & (c - 1)) != 0) { $ret false; }
+    $var: int64 op <- rd(r, 0);
+    $var: int64 k <- 0;
+    $while ((1 <&s k) < c) { k <- k + 1; }
+    $if (ty_is_float(ty_mach(cx, rd(r, 8)))) { $ret false; }
+    $if (k == 0) {
+        $if (op == VO_REM) { ebytes2(cx, 0x31, 0xC0); }
+        $ret true;
+    }
+    $if (sgn == 0) {
+        $if (op == VO_REM) { ebytes2(cx, 0x48, 0x25); e32(cx, c - 1); }
+        $else { ebytes3(cx, 0x48, 0xC1, 0xE8); eb(cx, k); }
+        $ret true;
+    }
+    $if (op == VO_FDIV) { ebytes3(cx, 0x48, 0xC1, 0xF8); eb(cx, k); $ret true; }
+    $if (op == VO_REM && rd(r, 40) != REM_TRUNC) { ebytes2(cx, 0x48, 0x25); e32(cx, c - 1); $ret true; }
+    # rcx = c - 1 when the value is negative, else 0
+    ebytes3(cx, 0x48, 0x89, 0xC1);
+    ebytes4(cx, 0x48, 0xC1, 0xF9, 63);
+    ebytes4(cx, 0x48, 0xC1, 0xE9, 64 - k);
+    ebytes3(cx, 0x48, 0x01, 0xC8);
+    $if (op == VO_REM) {
+        ebytes2(cx, 0x48, 0x25); e32(cx, c - 1);
+        ebytes3(cx, 0x48, 0x29, 0xC8);
+    } $else { ebytes3(cx, 0x48, 0xC1, 0xF8); eb(cx, k); }
+    $ret true;
 }
 
 $fn: gen_div(ptr cx, ptr r) -> void {
@@ -189,17 +354,23 @@ $fn: gen_div(ptr cx, ptr r) -> void {
     $var: int64 ty <- ty_mach(cx, rd(r, 8));
     $var: int64 sgn <- 0;
     $if (ty_is_signed(ty)) { sgn <- 1; }
-    ld_a(cx, rd(r, 24)); ld_c(cx, rd(r, 32));
-    ebytes3(cx, 0x48, 0x85, 0xC9);
-    jcc_trap(cx, 0x84, TRAP_DIVZERO);
+    ld_a(cx, rd(r, 24));
+    $var: bool kb <- kt_const(cx, rd(r, 32));
+    $var: int64 kv <- kt_get(cx, rd(r, 32), 8);
+    $if (kb && div_pow2(cx, r, kv, sgn)) { st_d(cx, rd(r, 16)); $ret; }
+    ld_c(cx, rd(r, 32));
+    # a constant divisor other than 0 and -1 needs neither check
+    $var: bool kd <- kb && kv != 0 && (kv != -1) && (sgn == 1 || kv > 0);
+    $if (!kd) { ebytes3(cx, 0x48, 0x85, 0xC9); jcc_trap(cx, 0x84, TRAP_DIVZERO); }
     $if (sgn == 0) {
         ebytes2(cx, 0x31, 0xD2); ebytes3(cx, 0x48, 0xF7, 0xF1);
         $if (op == VO_REM) { ebytes3(cx, 0x48, 0x89, 0xD0); }
     } $else {
         # divisor -1: the quotient is the negation (overflow for the minimum value), the remainder is 0
-        ebytes4(cx, 0x48, 0x83, 0xF9, 0xFF);
-        $var: int64 j1 <- jmp8(cx, 0x75);
-        $if (op == VO_REM) {
+        $var: int64 j1 <- 0;
+        $var: int64 j2 <- 0;
+        $if (!kd) { ebytes4(cx, 0x48, 0x83, 0xF9, 0xFF); j1 <- jmp8(cx, 0x75); }
+        $if (!kd && op == VO_REM) {
             # the truncating remainder traps for the lowest value divided by -1, the floor remainder gives 0
             $if (rd(r, 40) == REM_TRUNC) {
                 ebytes3(cx, 0x48, 0xF7, 0xD8);
@@ -207,13 +378,12 @@ $fn: gen_div(ptr cx, ptr r) -> void {
             }
             ebytes2(cx, 0x31, 0xC0);
         }
-        $else {
+        $else $if (!kd) {
             ebytes3(cx, 0x48, 0xF7, 0xD8);
             $if (rd(r, 40) == 1) { $if (ty_bits(ty) == 64) { jcc_trap(cx, 0x80, TRAP_OVERFLOW); } $else { fits_check(cx, ty); } }
             $else { norm_rax(cx, ty); }
         }
-        $var: int64 j2 <- jmp8(cx, 0xEB);
-        here8(cx, j1);
+        $if (!kd) { j2 <- jmp8(cx, 0xEB); here8(cx, j1); }
         ebytes3(cx, 0x48, 0x99, 0x48); ebytes2(cx, 0xF7, 0xF9);
         $if (op == VO_FDIV) {
             # floor: if the remainder is non-zero and its sign differs from the divisor's, subtract one
@@ -234,7 +404,7 @@ $fn: gen_div(ptr cx, ptr r) -> void {
             here8(cx, j5); here8(cx, j6);
             ebytes3(cx, 0x48, 0x89, 0xD0);
         }
-        here8(cx, j2);
+        $if (!kd) { here8(cx, j2); }
     }
     st_d(cx, rd(r, 16));
 }
@@ -275,14 +445,25 @@ $fn: gen_cmp(ptr cx, ptr r) -> void {
     $var: int64 ty <- ty_mach(cx, rd(r, 8));
     $var: int64 uns <- 1;
     $if (ty_is_signed(ty)) { uns <- 0; }
-    ld_a(cx, rd(r, 24)); ld_c(cx, rd(r, 32));
-    ebytes3(cx, 0x48, 0x39, 0xC8);
+    ld_a(cx, rd(r, 24));
+    $if (kt_const(cx, rd(r, 32))) { ebytes2(cx, 0x48, 0x3D); e32(cx, kt_get(cx, rd(r, 32), 8)); }
+    $else { ld_c(cx, rd(r, 32)); ebytes3(cx, 0x48, 0x39, 0xC8); }
     $var: int64 cc <- 0x94;
     $if (op == VO_NE) { cc <- 0x95; }
     $else $if (op == VO_LT) { cc <- 0x9C; $if (uns == 1) { cc <- 0x92; } }
     $else $if (op == VO_LE) { cc <- 0x9E; $if (uns == 1) { cc <- 0x96; } }
     $else $if (op == VO_GT) { cc <- 0x9F; $if (uns == 1) { cc <- 0x97; } }
     $else $if (op == VO_GE) { cc <- 0x9D; $if (uns == 1) { cc <- 0x93; } }
+    # the compare whose only reader is the branch that follows it jumps directly
+    $var: ptr nx <- rd(cx, X_NEXT) as ptr;
+    $if (nx as int64 != 0 && rd(cx, X_KSAFE) == 1 && (rd(nx, 0) == VO_BRZ || rd(nx, 0) == VO_BRNZ) && rd(nx, 24) == rd(r, 16) && kt_get(cx, rd(r, 16), 24) == 1 && kt_get(cx, rd(r, 16), 16) == 1) {
+        $var: int64 jc <- cc - 0x10;
+        $if (rd(nx, 0) == VO_BRZ) { jc <- jc ^ 1; }
+        ebytes2(cx, 0x0F, jc);
+        add_jfix(cx, x_pos(cx), rd(nx, 40)); e32(cx, 0);
+        wr(cx, X_SKIP, 1);
+        $ret;
+    }
     ebytes3(cx, 0x0F, cc, 0xC0);
     ebytes3(cx, 0x0F, 0xB6, 0xC0);
     st_d(cx, rd(r, 16));
@@ -472,12 +653,17 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
     $var: int64 b <- rd(r, 32);
     $var: int64 imm <- rd(r, 40);
     $if (op == VO_CONST) {
+        # a constant that is never stored changes nothing: rax keeps what it held
+        $if (kt_const(cx, dst)) { wr(cx, X_RAXT, rd(cx, X_CARRY)); $ret; }
         $if (imm >= -2147483648 && imm <= 2147483647) { ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, imm); }
         $else { ebytes2(cx, 0x48, 0xB8); e64(cx, imm); }
         st_d(cx, dst); $ret;
     }
     $if (op == VO_COPY) { ld_a(cx, a); st_d(cx, dst); $ret; }
-    $if (op == VO_LDLOC) { mov_load(cx, 0, slot_off(cx, imm)); st_d(cx, dst); $ret; }
+    $if (op == VO_LDLOC) {
+        $if (kt_get(cx, dst, 40) != 0) { wr(cx, X_RAXT, rd(cx, X_CARRY)); $ret; }
+        mov_load(cx, 0, slot_off(cx, imm)); st_d(cx, dst); $ret;
+    }
     $if (op == VO_STLOC) { ld_a(cx, a); mov_store(cx, 0, slot_off(cx, imm)); $ret; }
     $if (ty_is_float(ty) && ((op >= VO_ADD && op <= VO_DIV) || op == VO_NEG || (op >= VO_EQ && op <= VO_GE))) { gen_float(cx, r); $ret; }
     $if (op == VO_CAST && (ty_is_float(ty) || ty_is_float(ty_mach(cx, imm & (CAST_SAT - 1))))) { gen_fcast(cx, r); $ret; }
@@ -673,7 +859,11 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
         ra_restore(cx);
         ebytes3(cx, 0x48, 0x89, 0xEC); eb(cx, 0x5D); eb(cx, 0xC3); $ret;
     }
-    $if (op == VO_LABEL) { wr(rd(cx, X_LPOS) as ptr, imm * 8, x_pos(cx)); $ret; }
+    $if (op == VO_LABEL) {
+        # the head of a loop starts on a 16-byte boundary
+        $if (rd(cx, X_LBACK) != 0 && imm >= 0 && imm <= rd(cx, V_NLABEL) && rd(rd(cx, X_LBACK) as ptr, imm * 8) == 1) { $while (x_pos(cx) % 16 != 0) { eb(cx, 0x90); } }
+        wr(rd(cx, X_LPOS) as ptr, imm * 8, x_pos(cx)); $ret;
+    }
     $if (op == VO_JMP) { eb(cx, 0xE9); add_jfix(cx, x_pos(cx), imm); e32(cx, 0); $ret; }
     $if (op == VO_BRZ || op == VO_BRNZ) {
         ld_a(cx, a);
@@ -825,6 +1015,8 @@ $fn: ra_choose(ptr cx) -> void {
         $if ((op == VO_LDLOC || op == VO_STLOC) && rd(r, 40) >= 0 && rd(r, 40) < ns) { wr(sscore, rd(r, 40) * 8, rd(sscore, rd(r, 40) * 8) + w); }
         i <- i + 1;
     }
+    $var: int64 tz <- 1;
+    $while (tz < nt) { $if (kt_const(cx, tz) || kt_get(cx, tz, 32) == 1 || kt_get(cx, tz, 40) != 0) { wr(tscore, tz * 8, 0); } tz <- tz + 1; }
     $var: int64 chosen <- 0;
     $while (chosen < 5) {
         $var: int64 best <- 3;
@@ -849,13 +1041,14 @@ $fn: x86_gen_function(ptr cx, int64 fi) -> void {
     $var: ptr fr <- fn_rec(cx, fi);
     $var: int64 ns <- rd(cx, V_NSLOT);
     wr(cx, X_NS, ns);
+    $var: int64 mark <- arena_mark(cx);
+    kt_scan(cx);
     ra_choose(cx);
     $var: int64 frame <- 8 * (ns + rd(cx, V_NTEMP));
     wr(cx, X_RBASE, ns + rd(cx, V_NTEMP) + 1);
     $if (rd(cx, X_RSAVE) > 0) { frame <- frame + 8 * (rd(cx, X_RSAVE) + 1); }
     frame <- (frame + 15) & -16;
     wr(fr, 40, x_pos(cx));
-    $var: int64 mark <- arena_mark(cx);
     wr(cx, X_LPOS, arena_alloc(cx, (rd(cx, V_NLABEL) + 1) * 8) as int64);
     wr(cx, X_NJFIX, 0);
     wr(cx, X_ARGS, arena_alloc(cx, 256) as int64);
@@ -879,7 +1072,16 @@ $fn: x86_gen_function(ptr cx, int64 fi) -> void {
     $var: int64 n <- rd(cx, V_COUNT);
     $var: int64 i <- 0;
     wr(cx, X_RAXT, 0); wr(cx, X_CARRY, 0);
-    $while (i < n) { gen_instr(cx, vir_rec(cx, i)); i <- i + 1; }
+    $while (i < n) {
+        wr(cx, X_NEXT, 0);
+        $var: int64 nj <- i + 1;
+        $while (rd(cx, X_KT) != 0 && nj < n && kt_silent(rd(cx, X_KT) as ptr, vir_rec(cx, nj))) { nj <- nj + 1; }
+        $if (nj < n) { wr(cx, X_NEXT, vir_rec(cx, nj) as int64); }
+        gen_instr(cx, vir_rec(cx, i));
+        $if (rd(cx, X_SKIP) == 1) { wr(cx, X_SKIP, 0); wr(cx, X_RAXT, 0); i <- nj + 1; }
+        $else { i <- i + 1; }
+    }
+    wr(cx, X_KT, 0); wr(cx, X_KN, 0); wr(cx, X_KSAFE, 0); wr(cx, X_NEXT, 0); wr(cx, X_LBACK, 0);
     # resolve jumps
     i <- 0;
     $while (i < rd(cx, X_NJFIX)) {

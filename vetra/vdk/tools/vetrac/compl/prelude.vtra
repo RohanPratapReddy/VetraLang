@@ -66,6 +66,8 @@ $impl: $list[T] {
     $fn: new() -> $list[T] { $var: $list[T] l; $ret l; }
     $mtd: len() -> uint64 { $ret $cslf.count; }
     $mtd: capacity() -> uint64 { $ret $cslf.cap; }
+    # the elements from "from" up to (not including) "to" as a borrowed view, without a copy
+    $mtd: slice(from: uint64, to: uint64) -> &[T] { $ret $cslf[from..to]; }
     # gives the storage back now; the list is empty and usable afterwards (lists are not released when their scope ends)
     $mtd: release() -> void {
         $if ($cslf.cap > 0) { $sys_munmap($cslf.data, ($cslf.cap * $sizeof[T]) as int64); }

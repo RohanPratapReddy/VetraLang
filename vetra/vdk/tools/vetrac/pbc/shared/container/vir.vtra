@@ -784,7 +784,71 @@ $fn: vir_is_copy(ptr cx, ptr r) -> bool {
     $var: int64 from <- ty_mach(cx, rd(r, 40) & (CAST_SAT - 1));
     $ret from != T_F32 && from != T_F64 && ty_is_float(vir_temp_type(cx, rd(r, 24))) == false;
 }
+# A frame slot that is reached only through the address of one slot, read and written as one whole 64-bit value, is an ordinary local: the loads and stores
+# through the address become slot reads and writes (and the address goes with them when nothing else needs it).
+$fn: vir_promote(ptr cx) -> void {
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 nt <- rd(cx, V_NTEMP);
+    $var: int64 ns <- rd(cx, V_NSLOT);
+    $if (ns < 1 || nt < 2) { $ret; }
+    $var: int64 mark <- arena_mark(cx);
+    $var: ptr pslot <- arena_alloc(cx, nt * 8 + 8);
+    $var: ptr bad <- arena_alloc(cx, ns * 8 + 8);
+    $var: int64 k <- 0;
+    $while (k <= nt) { wr(pslot, k * 8, 0); k <- k + 1; }
+    k <- 0;
+    $while (k <= ns) { wr(bad, k * 8, 0); k <- k + 1; }
+    $var: int64 promotable <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        $if (op == VO_ASM || op == VO_LAND || op == VO_JUMPREC || op == VO_CATCH || op == VO_THROW) { arena_release(cx, mark); $ret; }
+        $if (op == VO_LEASLOT) {
+            $var: int64 d <- rd(r, 16);
+            $var: int64 sl <- rd(r, 40);
+            $var: int64 cnt <- rd(r, 32);
+            $if (cnt == 1 && d >= 1 && d < nt && sl >= 0 && sl < ns && rd(pslot, d * 8) == 0) { wr(pslot, d * 8, sl + 1); promotable <- 1; }
+            $else {
+                $var: int64 q <- sl;
+                $while (q < sl + cnt && q < ns) { $if (q >= 0) { wr(bad, q * 8, 1); } q <- q + 1; }
+                $if (d >= 1 && d < nt && rd(pslot, d * 8) != 0) { wr(bad, (rd(pslot, d * 8) - 1) * 8, 1); }
+            }
+        }
+        i <- i + 1;
+    }
+    $if (promotable == 0) { arena_release(cx, mark); $ret; }
+    i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        $var: int64 a <- rd(r, 24);
+        $var: int64 b <- rd(r, 32);
+        $var: int64 ty <- ty_mach(cx, rd(r, 8));
+        $var: bool whole <- ty == T_I64 || ty == T_U64 || ty == T_PTR;
+        $if (vir_reads_a(op) && a >= 1 && a < nt && rd(pslot, a * 8) != 0) {
+            $var: int64 sl <- rd(pslot, a * 8) - 1;
+            $if (!((op == VO_LOAD || op == VO_STORE) && whole && vir_slot_type(cx, sl) == ty)) { wr(bad, sl * 8, 1); }
+        }
+        $if (vop_uses_b(op) && b >= 1 && b < nt && rd(pslot, b * 8) != 0) { wr(bad, (rd(pslot, b * 8) - 1) * 8, 1); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        $var: int64 a <- rd(r, 24);
+        $if ((op == VO_LOAD || op == VO_STORE) && a >= 1 && a < nt && rd(pslot, a * 8) != 0 && rd(bad, (rd(pslot, a * 8) - 1) * 8) == 0) {
+            $var: int64 sl <- rd(pslot, a * 8) - 1;
+            $if (op == VO_LOAD) { wr(r, 0, VO_LDLOC); wr(r, 24, 0); wr(r, 40, sl); }
+            $else { wr(r, 0, VO_STLOC); wr(r, 24, rd(r, 32)); wr(r, 32, 0); wr(r, 40, sl); }
+        }
+        i <- i + 1;
+    }
+    arena_release(cx, mark);
+}
 $fn: vir_simplify(ptr cx) -> void {
+    vir_promote(cx);
     $var: int64 n <- rd(cx, V_COUNT);
     $var: int64 nt <- rd(cx, V_NTEMP);
     $var: ptr rep <- arena_alloc(cx, nt * 8 + 8);
@@ -1537,6 +1601,184 @@ $fn: fl_pack(ptr v, int64 sh, int64 sticky, int64 fmt) -> int64 {
     $if (kept == (1 <&s p)) { kept <- 1 <&s (p - 1); e <- e + 1; }
     $if (e > emax) { $ret ((2 * bias + 1) <&s (p - 1)); }
     $ret ((e + bias) <&s (p - 1)) | (kept - (1 <&s (p - 1)));
+}
+
+# a = a + b
+$fn: bn_add(ptr a, ptr b) -> void {
+    $var: int64 carry <- 0;
+    $var: int64 i <- 0;
+    $var: int64 na <- bn_len(a);
+    $var: int64 nb <- bn_len(b);
+    $var: int64 top <- na;
+    $if (nb > top) { top <- nb; }
+    $while ((i < top || carry != 0) && i < FL_LIMBS) {
+        $var: int64 x <- 0;
+        $var: int64 y <- 0;
+        $if (i < na) { x <- rd(a, i * 8); }
+        $if (i < nb) { y <- rd(b, i * 8); }
+        $var: int64 sum <- x + y + carry;
+        $if (sum >= 4294967296) { sum <- sum - 4294967296; carry <- 1; } $else { carry <- 0; }
+        wr(a, i * 8, sum);
+        i <- i + 1;
+    }
+    wr(a, FL_LIMBS * 8, i);
+    bn_trim(a);
+}
+# b = v
+$fn: bn_from(ptr b, int64 v) -> void {
+    bn_clear(b);
+    $if (v == 0) { $ret; }
+    wr(b, 0, v & 0xFFFFFFFF); wr(b, 8, (v >&s 32) & 0xFFFFFFFF); wr(b, FL_LIMBS * 8, 2);
+    bn_trim(b);
+}
+
+# ---- arithmetic on float constants, exact with round to nearest even (fmt 64 or 32; the bits are the pattern of the float) ----
+$fn: ff_ebits(int64 fmt) -> int64 { $if (fmt == 32) { $ret 8; } $ret 11; }
+$fn: ff_mbits(int64 fmt) -> int64 { $if (fmt == 32) { $ret 23; } $ret 52; }
+$fn: ff_sign(int64 bits, int64 fmt) -> int64 { $if (fmt == 32) { $ret (bits >&s 31) & 1; } $ret (bits >&s 63) & 1; }
+$fn: ff_signbit(int64 fmt) -> int64 { $if (fmt == 32) { $ret 1 <&s 31; } $ret 1 <&s 63; }
+$fn: ff_special(int64 bits, int64 fmt) -> bool {
+    $var: int64 emax <- (1 <&s ff_ebits(fmt)) - 1;
+    $ret ((bits >&s ff_mbits(fmt)) & emax) == emax;
+}
+# the whole number the mantissa is (the hidden bit included)
+$fn: ff_mant(int64 bits, int64 fmt) -> int64 {
+    $var: int64 mb <- ff_mbits(fmt);
+    $var: int64 eb <- (bits >&s mb) & ((1 <&s ff_ebits(fmt)) - 1);
+    $var: int64 frac <- bits & ((1 <&s mb) - 1);
+    $if (eb == 0) { $ret frac; }
+    $ret frac | (1 <&s mb);
+}
+# the power of two the mantissa is multiplied by
+$fn: ff_exp(int64 bits, int64 fmt) -> int64 {
+    $var: int64 mb <- ff_mbits(fmt);
+    $var: int64 bias <- (1 <&s (ff_ebits(fmt) - 1)) - 1;
+    $var: int64 eb <- (bits >&s mb) & ((1 <&s ff_ebits(fmt)) - 1);
+    $if (eb == 0) { $ret 1 - bias - mb; }
+    $ret eb - bias - mb;
+}
+# a * b of two mantissas into the bignum n
+$fn: ff_mul_mant(ptr cx, ptr n, int64 ma, int64 mb) -> void {
+    $var: ptr t <- bn_at(cx, 1);
+    bn_from(n, ma);
+    bn_mul_small(n, (mb & 0xFFFFFFFF) as uint64, 0);
+    bn_from(t, ma);
+    bn_mul_small(t, ((mb >&s 32) & 0xFFFFFFFF) as uint64, 0);
+    bn_shl(t, 32);
+    bn_add(n, t);
+}
+# the bits of l op r for + - * / of finite floats; the quotient of a division by zero is refused by the caller
+$fn: ff_arith(ptr cx, int64 op, int64 l, int64 r, int64 fmt) -> int64 {
+    $var: int64 sl <- ff_sign(l, fmt);
+    $var: int64 sr <- ff_sign(r, fmt);
+    $var: int64 ml <- ff_mant(l, fmt);
+    $var: int64 mr <- ff_mant(r, fmt);
+    $var: int64 el <- ff_exp(l, fmt);
+    $var: int64 er <- ff_exp(r, fmt);
+    $var: int64 sb <- ff_signbit(fmt);
+    $var: ptr n <- bn_at(cx, 0);
+    $var: int64 bits <- 0;
+    $var: int64 sg <- 0;
+    $if (op == VO_MUL) {
+        sg <- sl ^ sr;
+        ff_mul_mant(cx, n, ml, mr);
+        bits <- fl_pack(n, 0 - (el + er), 0, fmt);
+    }
+    $else $if (op == VO_DIV) {
+        sg <- sl ^ sr;
+        $if (ml == 0) { bits <- 0; }
+        $else {
+            $var: ptr d <- bn_at(cx, 1);
+            $var: ptr q <- bn_at(cx, 2);
+            $var: ptr rm <- bn_at(cx, 3);
+            bn_from(n, ml); bn_from(d, mr);
+            $var: int64 sft <- bn_bitlen(d) - bn_bitlen(n) + 66;
+            $if (sft < 0) { sft <- 0; }
+            bn_shl(n, sft);
+            bn_divmod(n, d, q, rm);
+            $var: int64 st <- 0;
+            $if (!bn_is_zero(rm)) { st <- 1; }
+            bits <- fl_pack(q, sft + er - el, st, fmt);
+        }
+    }
+    $else {
+        $if (op == VO_SUB) { sr <- sr ^ 1; }
+        $if (ml == 0 && mr == 0) { $if (sl == 1 && sr == 1) { $ret sb; } $ret 0; }
+        $if (mr == 0) { $ret l; }
+        $if (ml == 0) { $if (sr == 1) { $ret ((r & (sb - 1)) | sb); } $ret r & (sb - 1); }
+        $var: int64 lenl <- bn_bitlen_of(ml) + el;
+        $var: int64 lenr <- bn_bitlen_of(mr) + er;
+        $var: int64 diff <- el - er;
+        $if (diff < 0) { diff <- 0 - diff; }
+        $if (diff > 130) {
+            $if (lenl > lenr) { $ret l; }
+            $if (sr == 1) { $ret ((r & (sb - 1)) | sb); }
+            $ret r & (sb - 1);
+        }
+        $var: int64 e <- el;
+        $if (er < e) { e <- er; }
+        $var: ptr m <- bn_at(cx, 1);
+        bn_from(n, ml); bn_shl(n, el - e);
+        bn_from(m, mr); bn_shl(m, er - e);
+        $if (sl == sr) { bn_add(n, m); sg <- sl; }
+        $else $if (bn_cmp(n, m) >= 0) { bn_sub(n, m); sg <- sl; }
+        $else { bn_sub(m, n); bn_from(n, 0); bn_add(n, m); sg <- sr; }
+        $if (bn_is_zero(n)) { $ret 0; }
+        bits <- fl_pack(n, 0 - e, 0, fmt);
+    }
+    $if (sg == 1) { bits <- bits | sb; }
+    $ret bits;
+}
+$fn: bn_bitlen_of(int64 v) -> int64 {
+    $var: int64 k <- 0;
+    $var: int64 x <- v;
+    $while (x != 0) { x <- x >&s 1; k <- k + 1; }
+    $ret k;
+}
+# the truth of l op r for a comparison of finite floats
+$fn: ff_compare(int64 op, int64 l, int64 r, int64 fmt) -> int64 {
+    $var: int64 sb <- ff_signbit(fmt);
+    $var: int64 kl <- l & (sb - 1);
+    $var: int64 kr <- r & (sb - 1);
+    $if (kl != 0 && ff_sign(l, fmt) == 1) { kl <- 0 - kl; }
+    $if (kr != 0 && ff_sign(r, fmt) == 1) { kr <- 0 - kr; }
+    $var: int64 res <- 0;
+    $if (op == VO_EQ) { $if (kl == kr) { res <- 1; } }
+    $else $if (op == VO_NE) { $if (kl != kr) { res <- 1; } }
+    $else $if (op == VO_LT) { $if (kl < kr) { res <- 1; } }
+    $else $if (op == VO_LE) { $if (kl <= kr) { res <- 1; } }
+    $else $if (op == VO_GT) { $if (kl > kr) { res <- 1; } }
+    $else { $if (kl >= kr) { res <- 1; } }
+    $ret res;
+}
+
+# the bits of a finite float in the other format (rounded to nearest even)
+$fn: ff_convert(ptr cx, int64 bits, int64 from, int64 to) -> int64 {
+    $var: int64 sg <- ff_sign(bits, from);
+    $var: int64 m <- ff_mant(bits, from);
+    $var: int64 e <- ff_exp(bits, from);
+    $var: int64 out <- 0;
+    $if (m != 0) {
+        $var: ptr n <- bn_at(cx, 0);
+        bn_from(n, m);
+        out <- fl_pack(n, 0 - e, 0, to);
+    }
+    $if (sg == 1) { out <- out | ff_signbit(to); }
+    $ret out;
+}
+# a finite float cut toward zero to an integer; the second word of the result (0 or 1) says whether it fits in 63 bits
+$fn: ff_to_int(int64 bits, int64 fmt) -> int64 {
+    $var: int64 m <- ff_mant(bits, fmt);
+    $var: int64 e <- ff_exp(bits, fmt);
+    $var: int64 v <- 0;
+    $if (e >= 0) {
+        $if (m != 0 && e + bn_bitlen_of(m) > 62) { $ret 0 - 9223372036854775807 - 1; }
+        v <- m <&s e;
+    } $else {
+        $if (0 - e >= 63) { v <- 0; } $else { v <- m >&s (0 - e); }
+    }
+    $if (ff_sign(bits, fmt) == 1) { v <- 0 - v; }
+    $ret v;
 }
 
 $fn: fl_inf(int64 fmt) -> int64 { $if (fmt == 32) { $ret 255 <&s 23; } $ret 2047 <&s 52; }

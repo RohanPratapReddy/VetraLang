@@ -5456,6 +5456,32 @@ $fn: cast_to(ptr cx, int64 to) -> bool {
     $if ((ty_is_float(to) || ty_is_float(t)) && t != T_ILIT) {
         $if (!((ty_is_int(t) || ty_is_float(t)) && (ty_is_int(to) || ty_is_float(to)))) { p_fail(cx, E_TYPE_MISMATCH, "no such conversion"); $ret false; }
         $if (t == to) { $ret true; }
+        # a constant integer cast to a float is a constant float (a constant initializer has no code to hold the conversion)
+        $if (rd(cx, P_K) == 0 && ty_is_int(t) && ty_is_float(to) && (ty_is_signed(t) || rd(cx, P_V) >= 0)) {
+            $var: int64 cf <- 64;
+            $if (to == T_F32) { cf <- 32; }
+            p_const(cx, to, int_to_float_bits(cx, rd(cx, P_V), cf));
+            $ret true;
+        }
+        # a constant float cast to another float format or to an integer is a constant; what cannot be folded is left to the machine inside a function
+        $if (rd(cx, P_K) == 0 && ty_is_float(t) && (t == T_F32 || t == T_F64)) {
+            $var: int64 ffmt <- 64;
+            $if (t == T_F32) { ffmt <- 32; }
+            $var: int64 fb <- rd(cx, P_V);
+            $if (!ff_special(fb, ffmt)) {
+                $if (ty_is_float(to)) {
+                    $var: int64 tfmt <- 64;
+                    $if (to == T_F32) { tfmt <- 32; }
+                    p_const(cx, to, ff_convert(cx, fb, ffmt, tfmt));
+                    $ret true;
+                }
+                $if (ty_is_int(to)) {
+                    $var: int64 iv <- ff_to_int(fb, ffmt);
+                    $if (iv != 0 - 9223372036854775807 - 1 && ty_normalize(to, iv) == iv && !(ty_is_unsigned(to) && iv < 0)) { p_const(cx, to, iv); $ret true; }
+                }
+            }
+            $if (rd(cx, P_CTX) == 1) { p_fail(cx, E_CONST_RANGE, "the constant cannot be converted at compile time"); $ret false; }
+        }
         $var: int64 cv <- mat(cx);
         p_set(cx, 1, to, vir_def(cx, VO_CAST | (to <&s 8), to, cv, 0, t));
         $ret true;
@@ -5834,6 +5860,18 @@ $fn: float_combine(ptr cx, int64 op) -> void {
     swap_lp(cx);
     $if (!coerce(cx, ft)) { swap_lp(cx); $ret; }
     swap_lp(cx);
+    $if (rd(cx, P_K) == 0 && rd(cx, P_L_K) == 0 && (ty_is_float(rd(cx, P_T)) || rd(cx, P_T) == T_FLIT) && (rd(cx, P_L_T) == rd(cx, P_T))) {
+        # two constants fold to a constant (a constant initializer has no code to hold the operation)
+        $var: int64 fmt <- 64;
+        $if (ft == T_F32) { fmt <- 32; }
+        $var: int64 lb <- rd(cx, P_L_V);
+        $var: int64 rb <- rd(cx, P_V);
+        $var: bool exact <- !ff_special(lb, fmt) && !ff_special(rb, fmt) && !(op == VO_DIV && ff_mant(rb, fmt) == 0);
+        $if (exact && is_cmp_op(op)) { p_const(cx, T_BOOL, ff_compare(op, lb, rb, fmt)); $ret; }
+        $if (exact) { p_const(cx, ft, ff_arith(cx, op, lb, rb, fmt)); $ret; }
+        # an infinity, a not-a-number or a zero divisor is left to the machine inside a function; a constant initializer has no code to hold it
+        $if (rd(cx, P_CTX) == 1) { p_fail(cx, E_BAD_OPERAND, "a constant operation on an infinity, a not-a-number or a zero divisor is not folded"); $ret; }
+    }
     $var: int64 rv <- mat(cx);
     swap_lp(cx);
     $var: int64 lv <- mat(cx);
@@ -6705,6 +6743,21 @@ $fn: parse_member(ptr cx) -> void {
         lex_next(cx);
         expect_op(cx, op1(41), ")");
         p_const(cx, T_U64, rd(ty_rec(cx, t), 48));
+        $ret;
+    }
+    # "a.slice(from, to)" of an array is the slice a[from..to]
+    $if (ty_is_array(cx, t) && tok_is_op(cx, op1(40)) && name_is(np, nl, "slice")) {
+        lex_next(cx);
+        $var: ptr asrc <- arena_alloc(cx, 32);
+        slice_source(cx, t, addr, asrc);
+        $var: int64 afrom <- slice_bound(cx);
+        $if (afrom < 0) { p_err(cx); $ret; }
+        expect_op(cx, op1(44), ",");
+        $var: int64 ato <- slice_bound(cx);
+        $if (ato < 0) { p_err(cx); $ret; }
+        expect_op(cx, op1(41), ")");
+        wr(cx, V_SRCOFF, at);
+        slice_part(cx, asrc, afrom, ato, at);
         $ret;
     }
     $if (!tok_is_op(cx, op1(40)) && view_member(cx, t, addr, np, nl, at)) { $ret; }
