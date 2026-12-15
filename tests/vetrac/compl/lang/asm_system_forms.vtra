@@ -1,0 +1,17 @@
+$lang: 6;
+# the privileged and the 32-bit forms of the assembler of the back end; the functions are never called, the program only has to assemble
+$fn: forget_page(uint64 address) -> void { $unsafe { $asm: ($target <- "x86_64", $in <- (address)) { invlpg [rdi] } } }
+$fn: load_root(uint64 value) -> void { $unsafe { $asm: ($target <- "x86_64", $in <- (value)) { mov cr3, rdi } } }
+$fn: read_fault(uint64 value) -> void { $unsafe { $asm: ($target <- "x86_64", $in <- (value)) { mov rax, cr2 } } }
+$fn: invalidate(uint64 kind, ptr descriptor) -> void { $unsafe { $asm: ($target <- "x86_64", $in <- (kind, descriptor)) { invpcid rdi, [rsi] } } }
+$fn: port_in(uint64 port) -> uint64 {
+    $var: uint64 v <- 0;
+    $unsafe { $asm: ($target <- "x86_64", $in <- (port), $out <- v) { mov rdx, rdi
+        xor eax, eax
+        in al, dx } }
+    $ret v;
+}
+$fn: port_out(uint64 port, uint64 v) -> void { $unsafe { $asm: ($target <- "x86_64", $in <- (port, v)) { mov rdx, rdi
+        mov rax, rsi
+        out dx, eax } } }
+$fn: main(int64 argc, ptr argv) -> int64 { $ret 3; }

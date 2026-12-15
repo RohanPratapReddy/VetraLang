@@ -2035,7 +2035,7 @@ $fn: transcode_to_sections(ptr data, int64 len, ptr out, int64 cap, ptr sections
     pre <- UNIFIED_SLOTS;
     $while (pre < tables) {
         $var: int64 pk <- unified_get(data + unified_get(data, 56, 8) + pre * UNIFIED_TABLE_RECORD, 0, 8);
-        $if (pk == unified_kind(2, 21) && transcode_slot_row_size(v, pre) == 32) { unified_wr(vslots, 0, pre); virb_native <- true; }
+        $if (pk == unified_kind(2, 21) && transcode_slot_row_size(v, pre) == 48) { unified_wr(vslots, 0, pre); virb_native <- true; }
         $if (pk == unified_kind(2, TRANSCODE_KIND_POOL)) { unified_wr(vslots, 8, pre); }
         $if (pk == unified_kind(2, TRANSCODE_KIND_IMAGE)) { unified_wr(vslots, 16, pre); }
         $if (pk == unified_kind(2, TRANSCODE_KIND_RELOCS)) { unified_wr(vslots, 24, pre); }
@@ -2154,9 +2154,11 @@ $fn: transcode_virb_parse(ptr w, ptr src, int64 len) -> ptr {
     $var: ptr pool <- transcode_heap(w, len + 8);
     transcode_heap_bytes(pool, transcode_virb_take(r, pool_len), pool_len);
     $var: int64 gsize <- transcode_uleb(r);
-    $if (transcode_uleb(r) != gsize) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret 0 as ptr; }
+    # the size of the global data and the part of it that the section carries (the rest is zero)
+    $var: int64 ginit <- transcode_uleb(r);
+    $if (ginit > gsize) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret 0 as ptr; }
     $var: ptr image <- transcode_heap(w, len + 8);
-    transcode_heap_bytes(image, transcode_virb_take(r, gsize), gsize);
+    transcode_heap_bytes(image, transcode_virb_take(r, ginit), ginit);
     $var: int64 nrel <- transcode_uleb(r);
     $if (nrel > len) { transcode_fail(w, TRANSCODE_ERR_LENGTH); $ret 0 as ptr; }
     $var: ptr relocs <- transcode_table(w, 16, nrel + 1);
@@ -2169,8 +2171,10 @@ $fn: transcode_virb_parse(ptr w, ptr src, int64 len) -> ptr {
         transcode_set(relocs, row, 1, transcode_uleb(r));
         k <- k + 1;
     }
+    # the number of functions of the module and the number of records this section holds (a function without a body has none)
+    $var: int64 total <- transcode_uleb(r);
     $var: int64 nf <- transcode_uleb(r);
-    $if (transcode_uleb(r) != nf) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret 0 as ptr; }
+    $if (nf > total) { transcode_fail(w, TRANSCODE_ERR_FIELD); $ret 0 as ptr; }
     $if (nf > len) { transcode_fail(w, TRANSCODE_ERR_LENGTH); $ret 0 as ptr; }
     $var: ptr fns <- transcode_table(w, 32, nf + 1);
     $var: int64 c <- 0;
@@ -2221,14 +2225,16 @@ $fn: transcode_virb_parse(ptr w, ptr src, int64 len) -> ptr {
     }
     $if (transcode_ok(w) && transcode_left(r) != 0) { transcode_fail(w, TRANSCODE_ERR_LENGTH); }
     $if (!transcode_ok(w)) { $ret 0 as ptr; }
-    $var: ptr head <- transcode_table(w, 32, 1);
+    $var: ptr head <- transcode_table(w, 48, 1);
     c <- 0;
-    $while (c < 4) { transcode_column(head, 8); c <- c + 1; }
+    $while (c < 6) { transcode_column(head, 8); c <- c + 1; }
     $var: ptr hrow <- transcode_row(head);
     transcode_set(head, hrow, 0, pool_len);
     transcode_set(head, hrow, 1, gsize);
     transcode_set(head, hrow, 2, nrel);
     transcode_set(head, hrow, 3, nf);
+    transcode_set(head, hrow, 4, ginit);
+    transcode_set(head, hrow, 5, total);
     unified_wr(s, TRANSCODE_VS_POOL, pool as int64);
     unified_wr(s, TRANSCODE_VS_IMAGE, image as int64);
     unified_wr(s, TRANSCODE_VS_RELOCS, relocs as int64);
@@ -2240,15 +2246,15 @@ $fn: transcode_virb_parse(ptr w, ptr src, int64 len) -> ptr {
 }
 
 # the number of directory columns and chunks that the tables of a stream need, and the bytes they hold
-$fn: transcode_virb_columns() -> int64 { $ret 4 + 2 + 8 + 7; }
+$fn: transcode_virb_columns() -> int64 { $ret 6 + 2 + 8 + 7; }
 
 # the tables of kind 21 (the head), written in the place of the section
 $fn: transcode_virb_emit_head(ptr w, ptr uw, ptr s) -> int64 {
     $var: ptr head <- unified_rd(s, TRANSCODE_VS_HEAD) as ptr;
-    $var: int64 e <- unified_table_add(uw, unified_kind(2, 21), UNIFIED_TABLE_OPTIONAL | UNIFIED_TABLE_CORE, 32);
+    $var: int64 e <- unified_table_add(uw, unified_kind(2, 21), UNIFIED_TABLE_OPTIONAL | UNIFIED_TABLE_CORE, 48);
     $var: int64 c <- 0;
-    $while (e == 0 && c < 4) { e <- unified_column_add(uw, 64, c * 8); c <- c + 1; }
-    $if (e == 0) { e <- transcode_chunks(w, uw, unified_rd(head, TRANSCODE_T_DATA) as ptr, 32, 32); }
+    $while (e == 0 && c < 6) { e <- unified_column_add(uw, 64, c * 8); c <- c + 1; }
+    $if (e == 0) { e <- transcode_chunks(w, uw, unified_rd(head, TRANSCODE_T_DATA) as ptr, 48, 48); }
     $ret e;
 }
 
@@ -2292,7 +2298,7 @@ $fn: transcode_virb_back(ptr v, ptr slots) -> void {
     $var: int64 ts <- unified_rd(slots, 40);
     $var: int64 os <- unified_rd(slots, 48);
     $if (hs < 0 || ps < 0 || ims < 0 || rs < 0 || fs < 0 || ts < 0 || os < 0) { transcode_fail(w, TRANSCODE_ERR_TABLE); $ret; }
-    transcode_expect(v, hs, 32);
+    transcode_expect(v, hs, 48);
     transcode_expect(v, ps, 1);
     transcode_expect(v, ims, 1);
     transcode_expect(v, rs, 16);
@@ -2305,7 +2311,9 @@ $fn: transcode_virb_back(ptr v, ptr slots) -> void {
     $var: int64 gsize <- unified_get(h, 8, 8);
     $var: int64 nrel <- unified_get(h, 16, 8);
     $var: int64 nf <- unified_get(h, 24, 8);
-    $if (transcode_slot_rows(v, ps) != pool_len || transcode_slot_rows(v, ims) != gsize || transcode_slot_rows(v, rs) != nrel || transcode_slot_rows(v, fs) != nf) {
+    $var: int64 ginit <- unified_get(h, 32, 8);
+    $var: int64 total <- unified_get(h, 40, 8);
+    $if (ginit > gsize || nf > total || transcode_slot_rows(v, ps) != pool_len || transcode_slot_rows(v, ims) != ginit || transcode_slot_rows(v, rs) != nrel || transcode_slot_rows(v, fs) != nf) {
         transcode_fail(w, TRANSCODE_ERR_TABLE);
         $ret;
     }
@@ -2314,8 +2322,8 @@ $fn: transcode_virb_back(ptr v, ptr slots) -> void {
     transcode_emit_uleb(v, pool_len);
     transcode_emit_bytes(v, transcode_slot_data(v, ps), pool_len);
     transcode_emit_uleb(v, gsize);
-    transcode_emit_uleb(v, gsize);
-    transcode_emit_bytes(v, transcode_slot_data(v, ims), gsize);
+    transcode_emit_uleb(v, ginit);
+    transcode_emit_bytes(v, transcode_slot_data(v, ims), ginit);
     transcode_emit_uleb(v, nrel);
     $var: int64 k <- 0;
     $while (k < nrel && transcode_ok(w)) {
@@ -2324,7 +2332,7 @@ $fn: transcode_virb_back(ptr v, ptr slots) -> void {
         transcode_emit_uleb(v, unified_get(rr, 8, 8));
         k <- k + 1;
     }
-    transcode_emit_uleb(v, nf);
+    transcode_emit_uleb(v, total);
     transcode_emit_uleb(v, nf);
     $var: ptr types <- transcode_slot_data(v, ts);
     $var: int64 type_at <- 0;

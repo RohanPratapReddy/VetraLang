@@ -28,8 +28,8 @@ $fn: as_word(ptr a, ptr w) -> int64 {
     store_u8(w + n, 0);
     $ret n;
 }
-$fn: as_reg_of(ptr w, int64 n) -> int64 {
-    $var: ptr names <- "rax rcx rdx rbx rsp rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15 ";
+# the register number in the low byte, the width class above it: 0 for 64 bits, 1 for 32, 2 for 16, 3 for 8
+$fn: as_reg_in(ptr w, int64 n, ptr names) -> int64 {
     $var: int64 i <- 0;
     $var: int64 idx <- 0;
     $var: int64 s <- 0;
@@ -42,11 +42,24 @@ $fn: as_reg_of(ptr w, int64 n) -> int64 {
     }
     $ret 0 - 1;
 }
+$fn: as_reg_of(ptr w, int64 n) -> int64 {
+    $var: int64 r <- as_reg_in(w, n, "rax rcx rdx rbx rsp rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15 ");
+    $if (r >= 0) { $ret r; }
+    r <- as_reg_in(w, n, "eax ecx edx ebx esp ebp esi edi r8d r9d r10d r11d r12d r13d r14d r15d ");
+    $if (r >= 0) { $ret r | 256; }
+    r <- as_reg_in(w, n, "ax cx dx bx sp bp si di r8w r9w r10w r11w r12w r13w r14w r15w ");
+    $if (r >= 0) { $ret r | 512; }
+    r <- as_reg_in(w, n, "al cl dl bl spl bpl sil dil r8b r9b r10b r11b r12b r13b r14b r15b ");
+    $if (r >= 0) { $ret r | 768; }
+    r <- as_reg_in(w, n, "cr0 cr1 cr2 cr3 cr4 cr5 cr6 cr7 cr8 ");
+    $if (r >= 0) { $ret r | 1024; }
+    $ret 0 - 1;
+}
 # an operand: kind 1 register, 2 immediate, 3 memory [register]; value in out+8
 $fn: as_operand(ptr a, ptr out) -> void {
     $var: ptr w <- out + 16;
     as_blank(a);
-    wr(out, 0, 0);
+    wr(out, 0, 0); wr(out, 48, 0);
     $var: bool mem <- false;
     $if (as_peek(a) == 91) { wr(a, 24, rd(a, 24) + 1); mem <- true; }
     $var: bool neg <- false;
@@ -72,10 +85,16 @@ $fn: as_operand(ptr a, ptr out) -> void {
     }
     $var: int64 r <- as_reg_of(w, n);
     $if (r < 0 || neg) { wr(a, 40, 1); $ret; }
-    wr(out, 0, 1); wr(out, 8, r);
+    wr(out, 0, 1); wr(out, 8, r & 255); wr(out, 48, r >&s 8);
+    $if (mem && (r >&s 8) != 0) { wr(a, 40, 1); $ret; }
     $if (mem) { as_blank(a); $if (as_peek(a) != 93) { wr(a, 40, 1); $ret; } wr(a, 24, rd(a, 24) + 1); wr(out, 0, 3); }
 }
 $fn: as_rex(ptr a, int64 reg, int64 rm) -> void { as_byte(a, 0x48 | ((reg >&s 3) <&s 2) | (rm >&s 3)); }
+# the prefix of a 64-bit form (cls 0) or of a 32-bit form (cls 1, a prefix only when a register above the eighth is named)
+$fn: as_rex_c(ptr a, int64 cls, int64 reg, int64 rm) -> void {
+    $if (cls == 0) { as_rex(a, reg, rm); $ret; }
+    $if (reg >= 8 || rm >= 8) { as_byte(a, 0x40 | ((reg >&s 3) <&s 2) | (rm >&s 3)); }
+}
 $fn: as_modrm(ptr a, int64 mod, int64 reg, int64 rm) -> void { as_byte(a, (mod <&s 6) | ((reg & 7) <&s 3) | (rm & 7)); }
 # [register] with the forms that need a displacement or an index byte
 $fn: as_indirect(ptr a, int64 reg, int64 base) -> void {
@@ -107,7 +126,13 @@ $fn: as_instruction(ptr a, ptr m, int64 n, ptr x, ptr y) -> bool {
     as_operand(a, x);
     $var: int64 xk <- rd(x, 0);
     $var: int64 r <- rd(x, 8);
-    $if (xk == 1 && (name_is(m, n, "inc") || name_is(m, n, "dec") || name_is(m, n, "neg") || name_is(m, n, "not") || name_is(m, n, "push") || name_is(m, n, "pop") || name_is(m, n, "bswap"))) {
+    $var: int64 xc <- rd(x, 48);
+    $if (xk == 3 && name_is(m, n, "invlpg")) {
+        $if (r >= 8) { as_byte(a, 0x41); }
+        as_byte(a, 0x0F); as_byte(a, 0x01); as_indirect(a, 7, r);
+        $ret true;
+    }
+    $if (xk == 1 && xc == 0 && (name_is(m, n, "inc") || name_is(m, n, "dec") || name_is(m, n, "neg") || name_is(m, n, "not") || name_is(m, n, "push") || name_is(m, n, "pop") || name_is(m, n, "bswap"))) {
         $if (name_is(m, n, "push")) { $if (r >= 8) { as_byte(a, 0x41); } as_byte(a, 0x50 | (r & 7)); }
         $else $if (name_is(m, n, "pop")) { $if (r >= 8) { as_byte(a, 0x41); } as_byte(a, 0x58 | (r & 7)); }
         $else $if (name_is(m, n, "bswap")) { as_rex(a, 0, r); as_byte(a, 0x0F); as_byte(a, 0xC8 | (r & 7)); }
@@ -128,6 +153,56 @@ $fn: as_instruction(ptr a, ptr m, int64 n, ptr x, ptr y) -> bool {
     as_operand(a, y);
     $var: int64 yk <- rd(y, 0);
     $var: int64 v <- rd(y, 8);
+    $var: int64 yc <- rd(y, 48);
+    # the port forms: in al|ax|eax, dx and out dx, al|ax|eax
+    $if (name_is(m, n, "in") && xk == 1 && yk == 1 && r == 0 && xc >= 1 && v == 2 && yc == 2) {
+        $if (xc == 2) { as_byte(a, 0x66); }
+        $if (xc == 3) { as_byte(a, 0xEC); } $else { as_byte(a, 0xED); }
+        $ret true;
+    }
+    $if (name_is(m, n, "out") && xk == 1 && yk == 1 && r == 2 && xc == 2 && v == 0 && yc >= 1) {
+        $if (yc == 2) { as_byte(a, 0x66); }
+        $if (yc == 3) { as_byte(a, 0xEE); } $else { as_byte(a, 0xEF); }
+        $ret true;
+    }
+    # control registers: mov crN, r64 (0F 22) and mov r64, crN (0F 20)
+    $if (name_is(m, n, "mov") && xk == 1 && yk == 1 && ((xc == 4 && yc == 0) || (xc == 0 && yc == 4))) {
+        $var: int64 cr <- r;
+        $var: int64 gp <- v;
+        $var: int64 code <- 0x22;
+        $if (xc == 0) { cr <- v; gp <- r; code <- 0x20; }
+        $if (cr >= 8 || gp >= 8) { as_byte(a, 0x40 | ((cr >&s 3) <&s 2) | (gp >&s 3)); }
+        as_byte(a, 0x0F); as_byte(a, code); as_modrm(a, 3, cr, gp);
+        $ret true;
+    }
+    # invpcid r64, [r64]
+    $if (name_is(m, n, "invpcid") && xk == 1 && xc == 0 && yk == 3) {
+        as_byte(a, 0x66);
+        $if (r >= 8 || v >= 8) { as_byte(a, 0x40 | ((r >&s 3) <&s 2) | (v >&s 3)); }
+        as_byte(a, 0x0F); as_byte(a, 0x38); as_byte(a, 0x82); as_indirect(a, r, v);
+        $ret true;
+    }
+    # 32-bit forms of the register and immediate instructions; the 64-bit forms follow
+    $if (xk == 1 && xc == 1 && (yk == 2 || (yk == 1 && yc == 1))) {
+        $if (name_is(m, n, "mov") && yk == 1) { as_rex_c(a, 1, v, r); as_byte(a, 0x89); as_modrm(a, 3, v, r); $ret true; }
+        $if (name_is(m, n, "mov")) {
+            $if (r >= 8) { as_byte(a, 0x41); }
+            as_byte(a, 0xB8 | (r & 7)); as_imm32(a, v); $ret true;
+        }
+        $var: int64 op32 <- 0 - 1;
+        $var: int64 ext32 <- 0;
+        $if (name_is(m, n, "add")) { op32 <- 0x01; ext32 <- 0; }
+        $if (name_is(m, n, "or")) { op32 <- 0x09; ext32 <- 1; }
+        $if (name_is(m, n, "and")) { op32 <- 0x21; ext32 <- 4; }
+        $if (name_is(m, n, "sub")) { op32 <- 0x29; ext32 <- 5; }
+        $if (name_is(m, n, "xor")) { op32 <- 0x31; ext32 <- 6; }
+        $if (name_is(m, n, "cmp")) { op32 <- 0x39; ext32 <- 7; }
+        $if (op32 < 0) { $ret false; }
+        $if (yk == 1) { as_rex_c(a, 1, v, r); as_byte(a, op32); as_modrm(a, 3, v, r); $ret true; }
+        $if (v >= -2147483647 && v <= 2147483647) { as_rex_c(a, 1, 0, r); as_byte(a, 0x81); as_modrm(a, 3, ext32, r); as_imm32(a, v); $ret true; }
+        $ret false;
+    }
+    $if (xc != 0 || (yk == 1 && yc != 0)) { $ret false; }
     $if (name_is(m, n, "mov")) {
         $if (xk == 1 && yk == 1) { as_rex(a, v, r); as_byte(a, 0x89); as_modrm(a, 3, v, r); $ret true; }
         $if (xk == 1 && yk == 2) {

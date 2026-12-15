@@ -489,7 +489,7 @@ $impl: DimProjections {
 
     $fn: landauer_heat_per_bit(temp_k: float64, bits: float64) -> Option[float64] {
         $if (temp_k < 0.0 || bits < 0.0) { $ret Option[float64]::None; }
-        $ret Option[float64]::Some($K_B_BOLTZMANN * $NATURAL_LOGARITHM_OF_2 * temp_k * bits);
+        $ret Option[float64]::Some(K_B_BOLTZMANN * NATURAL_LOGARITHM_OF_2 * temp_k * bits);
     }
 
     # §0.2 [06] Avogadro Bridge N_A [C * N^-1]
@@ -499,7 +499,7 @@ $impl: DimProjections {
 
     $fn: entities_from_moles(moles: float64) -> Option[float64] {
         $if (moles < 0.0) { $ret Option[float64]::None; }
-        $ret Option[float64]::Some($N_A_AVOGADRO * moles);
+        $ret Option[float64]::Some(N_A_AVOGADRO * moles);
     }
 
     # §0.2 [07] Photopic Efficacy Bridge K_cd = 683 lm/W [J Omega M^-1 L^-2 T^3]
@@ -509,7 +509,7 @@ $impl: DimProjections {
 
     $fn: luminous_flux_from_radiant(watts: float64, photopic_rel_eff: float64) -> Option[float64] {
         $if (watts < 0.0 || photopic_rel_eff < 0.0 || photopic_rel_eff > 1.0) { $ret Option[float64]::None; }
-        $ret Option[float64]::Some(($K_CD_LUMINOUS_EFFICACY as float64) * photopic_rel_eff * watts);
+        $ret Option[float64]::Some((K_CD_LUMINOUS_EFFICACY as float64) * photopic_rel_eff * watts);
     }
 
     # §0.2 [08] Energy/Token Price Bridges p_E [V M^-1 L^-2 T^2] and p_tok [V C^-1]
@@ -1073,7 +1073,7 @@ $impl: AdvancedDimTheory {
     }
 
     $fn: qft_dimreg_beta_phi4(eps_dim: float64, lam_r: float64) -> float64 {
-        $var: float64 pi2 <- ($PI) * ($PI);
+        $var: float64 pi2 <- (PI) * (PI);
         $ret (0.0 - eps_dim) * lam_r + (3.0 * lam_r * lam_r) / (16.0 * pi2);
     }
 
@@ -1126,10 +1126,10 @@ $impl: AdvancedDimTheory {
 
     # §3.4 System 5: Planck Units (M, L, T, Theta, I -> all collapsed to dimensionless scales)
     $fn: planck_units_base() -> QuadF64 {
-        $var: float64 hbar <- $REDUCED_PLANCK_CONSTANT_DIRAC;
-        $var: float64 c <- $C_SPEED_OF_LIGHT as float64;
-        $var: float64 g <- $NEWTONIAN_CONSTANT_OF_GRAVITATION;
-        $var: float64 kb <- $K_B_BOLTZMANN;
+        $var: float64 hbar <- REDUCED_PLANCK_CONSTANT_DIRAC;
+        $var: float64 c <- C_SPEED_OF_LIGHT as float64;
+        $var: float64 g <- NEWTONIAN_CONSTANT_OF_GRAVITATION;
+        $var: float64 kb <- K_B_BOLTZMANN;
         $var: float64 l_p <- sqrt((hbar * g) / (c * c * c));
         $var: float64 m_p <- sqrt((hbar * c) / g);
         $var: float64 t_p <- sqrt((hbar * g) / (c * c * c * c * c));
@@ -1139,10 +1139,10 @@ $impl: AdvancedDimTheory {
 
     # §3.4 System 6: Atomic Units (Hartree: a0, E_h, hbar/E_h, v_0 = alpha*c)
     $fn: atomic_hartree_base() -> QuadF64 {
-        $var: float64 a0 <- $BOHR_RADIUS;
-        $var: float64 eh <- $HARTREE_JOULE_RELATIONSHIP;
-        $var: float64 tau_au <- $REDUCED_PLANCK_CONSTANT_DIRAC / eh;
-        $var: float64 c_au <- 1.0 / $FINE_STRUCTURE_CONSTANT;
+        $var: float64 a0 <- BOHR_RADIUS;
+        $var: float64 eh <- HARTREE_JOULE_RELATIONSHIP;
+        $var: float64 tau_au <- REDUCED_PLANCK_CONSTANT_DIRAC / eh;
+        $var: float64 c_au <- 1.0 / FINE_STRUCTURE_CONSTANT;
         $ret QuadF64 { a: a0, b: eh, c: tau_au, d: c_au };
     }
 
@@ -1587,12 +1587,12 @@ $impl: DimFluidsThermo {
 
         $fn: pi_magnetic_reynolds(sigma_e: float64, u: float64, len_l: float64) -> Option[float64] {
             $if (sigma_e < 0.0 || len_l < 0.0) { $ret Option[float64]::None; }
-            $ret Option[float64]::Some($VACUUM_MAGNETIC_PERMEABILITY * sigma_e * fabs(u) * len_l);
+            $ret Option[float64]::Some(VACUUM_MAGNETIC_PERMEABILITY * sigma_e * fabs(u) * len_l);
         }
 
         $fn: pi_alfven_mach(u: float64, rho: float64, b_mag: float64) -> Option[float64] {
             $if (rho < 0.0 || b_mag == 0.0) { $ret Option[float64]::None; }
-            $ret Option[float64]::Some((fabs(u) * sqrt($VACUUM_MAGNETIC_PERMEABILITY * rho)) / fabs(b_mag));
+            $ret Option[float64]::Some((fabs(u) * sqrt(VACUUM_MAGNETIC_PERMEABILITY * rho)) / fabs(b_mag));
         }
 
         $fn: pi_stuart_interaction(sigma_e: float64, b_mag: float64, len_l: float64, rho: float64, u: float64) -> Option[float64] {
@@ -1602,7 +1602,7 @@ $impl: DimFluidsThermo {
 
         $fn: pi_lundquist(sigma_e: float64, v_alfven: float64, len_l: float64) -> Option[float64] {
             $if (sigma_e < 0.0 || v_alfven < 0.0 || len_l < 0.0) { $ret Option[float64]::None; }
-            $ret Option[float64]::Some($VACUUM_MAGNETIC_PERMEABILITY * sigma_e * v_alfven * len_l);
+            $ret Option[float64]::Some(VACUUM_MAGNETIC_PERMEABILITY * sigma_e * v_alfven * len_l);
         }
 
         $fn: pi_dean(re_num: float64, diam: float64, r_curve: float64) -> Option[float64] {
@@ -1851,7 +1851,7 @@ $impl: DimElectromagOptics {
         # §6.2 [14] Plasma parameter Lambda & Plasma beta = 2 * mu0 * p / B^2
         $fn: pi_plasma_beta(p_thermal: float64, b_mag: float64) -> Option[float64] {
             $if (p_thermal < 0.0 || b_mag == 0.0) { $ret Option[float64]::None; }
-            $ret Option[float64]::Some((2.0 * $VACUUM_MAGNETIC_PERMEABILITY * p_thermal) / (b_mag * b_mag));
+            $ret Option[float64]::Some((2.0 * VACUUM_MAGNETIC_PERMEABILITY * p_thermal) / (b_mag * b_mag));
         }
 
 }
@@ -2232,7 +2232,7 @@ $impl: DimBiologyMedicine {
         # §10 [08] Pharmacokinetic half-life t_1/2 = ln(2) * V_d / CL [T]
         $fn: pk_half_life(v_d: float64, cl: float64) -> Option[float64] {
             $if (v_d < 0.0 || cl <= 0.0) { $ret Option[float64]::None; }
-            $ret Option[float64]::Some(($NATURAL_LOGARITHM_OF_2 * v_d) / cl);
+            $ret Option[float64]::Some((NATURAL_LOGARITHM_OF_2 * v_d) / cl);
         }
 
 }
@@ -2926,8 +2926,8 @@ $impl: CollisionDiagnostics15 {
     # [13] Inverse Geometrized length -> mass restoration m = r * c^2 / G
     $fn: restore_mass_from_geometrized_length(len_m: float64) -> Option[float64] {
         $if (len_m < 0.0) { $ret Option[float64]::None; }
-        $var: float64 c <- $C_SPEED_OF_LIGHT as float64;
-        $ret Option[float64]::Some((len_m * c * c) / $NEWTONIAN_CONSTANT_OF_GRAVITATION);
+        $var: float64 c <- C_SPEED_OF_LIGHT as float64;
+        $ret Option[float64]::Some((len_m * c * c) / NEWTONIAN_CONSTANT_OF_GRAVITATION);
     }
 
     # [14] Warn on raw differential entropy h(X) offset under X -> a*X (+ln a)
@@ -2938,8 +2938,8 @@ $impl: CollisionDiagnostics15 {
 
     # [15] Exact symbolic irrational factor check: parsec [m] & degree [rad]
     $fn: check_irrational_parsec_and_degree() -> PairF64 {
-        $var: float64 pc_from_au <- (648000.0 / $PI) * $ASTRONOMICAL_UNIT_IAU_2012_EXACT;
-        $var: float64 rad_per_deg <- $PI / 180.0;
+        $var: float64 pc_from_au <- (648000.0 / PI) * ASTRONOMICAL_UNIT_IAU_2012_EXACT;
+        $var: float64 rad_per_deg <- PI / 180.0;
         $ret PairF64 { a: pc_from_au, b: rad_per_deg };
     }
 

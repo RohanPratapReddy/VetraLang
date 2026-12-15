@@ -758,6 +758,94 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
     $ret bad;
 }
 
+# ---- the simplifier of the intermediate form --------------------------------------------------------------
+# A temporary is defined once (the verifier refuses the second definition), so a copy of one temporary into another can be given up: every use
+# of the copy reads the original. What no operation reads and that cannot fail (a constant, a load of a frame slot, an address) is dropped.
+# Both steps shorten the code of every function and are skipped with -O0.
+$fn: vir_resolve(ptr rep, int64 t) -> int64 {
+    $var: int64 x <- t;
+    $while (rd(rep, x * 8) != x) { x <- rd(rep, x * 8); }
+    $ret x;
+}
+$fn: vir_reads_a(int64 op) -> bool { $ret vop_uses_a(op) || op == VO_RET; }
+# the instructions from w on are cleared and the count is w
+$fn: vir_cut(ptr cx, int64 w) -> void {
+    $var: int64 n <- rd(cx, V_COUNT);
+    $if (w < n) { mem_zero(vir_rec(cx, w) as ptr, (n - w) * V_REC); wr(cx, V_COUNT, w); }
+}
+# a cast to a 64-bit integer or a pointer from a type that is not a float changes nothing: every value is kept in its normal form in a full register
+$fn: vir_is_copy(ptr cx, ptr r) -> bool {
+    $var: int64 op <- rd(r, 0);
+    $if (op == VO_COPY) { $ret true; }
+    $if (op != VO_CAST && op != VO_BITCAST) { $ret false; }
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $if (ty != T_I64 && ty != T_U64 && ty != T_PTR) { $ret false; }
+    $if (op == VO_BITCAST) { $ret !ty_is_float(vir_temp_type(cx, rd(r, 24))); }
+    $var: int64 from <- ty_mach(cx, rd(r, 40) & (CAST_SAT - 1));
+    $ret from != T_F32 && from != T_F64 && ty_is_float(vir_temp_type(cx, rd(r, 24))) == false;
+}
+$fn: vir_simplify(ptr cx) -> void {
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 nt <- rd(cx, V_NTEMP);
+    $var: ptr rep <- arena_alloc(cx, nt * 8 + 8);
+    $var: ptr uses <- arena_alloc(cx, nt * 8 + 8);
+    $var: int64 t <- 0;
+    $while (t <= nt) { wr(rep, t * 8, t); wr(uses, t * 8, 0); t <- t + 1; }
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $if (vir_is_copy(cx, r)) {
+            $var: int64 d <- rd(r, 16);
+            $var: int64 s <- rd(r, 24);
+            $if (d >= 1 && d < nt && s >= 1 && s < nt && d != s && vir_resolve(rep, s) != d) { wr(rep, d * 8, s); }
+        }
+        i <- i + 1;
+    }
+    # the uses read the original, the copies go
+    $var: int64 w <- 0;
+    i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        $var: bool gone <- false;
+        $if (vir_is_copy(cx, r) && rd(rep, rd(r, 16) * 8) != rd(r, 16)) { gone <- true; }
+        $if (!gone) {
+            $if (vir_reads_a(op) && rd(r, 24) >= 1 && rd(r, 24) < nt) { wr(r, 24, vir_resolve(rep, rd(r, 24))); }
+            $if (vop_uses_b(op) && rd(r, 32) >= 1 && rd(r, 32) < nt) { wr(r, 32, vir_resolve(rep, rd(r, 32))); }
+            $if (w != i) { mem_copy(vir_rec(cx, w) as ptr, r, V_REC); }
+            w <- w + 1;
+        }
+        i <- i + 1;
+    }
+    vir_cut(cx, w);
+    # the values nothing reads
+    n <- rd(cx, V_COUNT);
+    i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        $if (vir_reads_a(op) && rd(r, 24) >= 1 && rd(r, 24) < nt) { wr(uses, rd(r, 24) * 8, rd(uses, rd(r, 24) * 8) + 1); }
+        $if (vop_uses_b(op) && rd(r, 32) >= 1 && rd(r, 32) < nt) { wr(uses, rd(r, 32) * 8, rd(uses, rd(r, 32) * 8) + 1); }
+        i <- i + 1;
+    }
+    w <- 0;
+    i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        $var: int64 d <- rd(r, 16);
+        $var: bool pure <- op == VO_CONST || op == VO_LDLOC || op == VO_LEASLOT || op == VO_STRADDR || op == VO_GADDR || op == VO_FNADDR;
+        $var: bool gone <- pure && d >= 1 && d < nt && rd(uses, d * 8) == 0;
+        $if (!gone) {
+            $if (w != i) { mem_copy(vir_rec(cx, w) as ptr, r, V_REC); }
+            w <- w + 1;
+        }
+        i <- i + 1;
+    }
+    vir_cut(cx, w);
+}
+
+
 # ---- dominance: every use of a temporary must be dominated by its definition ------------------------------
 
 # ---- dominance: every use of a temporary must be dominated by its definition ------------------------------

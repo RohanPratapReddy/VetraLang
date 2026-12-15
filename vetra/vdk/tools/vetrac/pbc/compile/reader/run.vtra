@@ -1,6 +1,185 @@
 # [$sync]: [$all]
 $lang: 6;
 # running the back end over a container: core_backend (the container that carries the core) and from_vbf (the --from-vbf command). Copied, not yet wired.
+# ---- calls of small functions are replaced by their bodies ---------------------------------------------------------------------------------
+# A function of a few instructions that calls nothing and branches nowhere (the accessors of memory are the common case) is kept as a template: its
+# instructions with the temporaries it numbers. At a call of such a function the template is copied into the caller with new temporaries; the
+# parameters are the values of the arguments, a slot holds the temporary last stored to it, and the result is a copy of the returned value. The
+# simplifier that follows removes the copies. Nothing is done at -O0.
+$const: int64 TP_COUNT <- 0;
+$const: int64 TP_PARAMS <- 8;
+$const: int64 TP_TEMPS <- 16;
+$const: int64 TP_SLOTS <- 24;
+$const: int64 TP_RECS <- 32;
+$const: int64 TP_TYPES <- 40;
+$const: int64 TP_LIMIT <- 28;
+$const: int64 TP_BYTES <- 240;
+
+$fn: tp_allowed(int64 op) -> bool {
+    $ret (op >= VO_CONST && op <= VO_STORE) || op == VO_BITCAST || op == VO_RET || op == VO_LABEL;
+}
+
+# keeps the function whose instructions are in the buffer when it is a template; 0 otherwise
+$fn: tp_take(ptr cx, int64 params) -> ptr {
+    $var: int64 n <- rd(cx, V_COUNT);
+    $if (n < 2 || n > TP_LIMIT) { $ret 0 as ptr; }
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 op <- rd(vir_rec(cx, i), 0);
+        $if (!tp_allowed(op)) { $ret 0 as ptr; }
+        $if (op == VO_RET && i != n - 1) { $ret 0 as ptr; }
+        i <- i + 1;
+    }
+    $if (rd(vir_rec(cx, n - 1), 0) != VO_RET) { $ret 0 as ptr; }
+    $var: ptr t <- perm_alloc(cx, 64);
+    wr(t, TP_COUNT, n); wr(t, TP_PARAMS, params);
+    wr(t, TP_TEMPS, rd(cx, V_NTEMP)); wr(t, TP_SLOTS, rd(cx, V_NSLOT));
+    $var: ptr recs <- perm_alloc(cx, n * V_REC);
+    mem_copy(recs, vir_rec(cx, 0), n * V_REC);
+    wr(t, TP_RECS, recs as int64);
+    $var: ptr types <- perm_alloc(cx, rd(cx, V_NTEMP) * 8 + 8);
+    mem_copy(types, rd(cx, V_TEMPTY) as ptr, rd(cx, V_NTEMP) * 8);
+    wr(t, TP_TYPES, types as int64);
+    $ret t;
+}
+
+# the templates of the module: one pointer (or 0) for every function of the module
+$fn: tp_build(ptr cx, ptr vx, ptr nat, int64 nimp, int64 nrows) -> ptr {
+    $var: int64 nfn <- nrows - nimp;
+    $var: ptr tab <- perm_alloc(cx, nfn * 8 + 8);
+    $var: ptr bpos <- arena_alloc(cx, nfn * 16 + 16);
+    wr(cx, B_RPOS, rd(vx, 128)); wr(cx, B_REND, rd(vx, 128) + rd(vx, 136)); wr(cx, B_RERR, 0);
+    $var: int64 f <- 0;
+    $while (f < nfn) {
+        $var: int64 bl <- br_uleb(cx, 5) as int64;
+        wr(bpos, f * 16, rd(cx, B_RPOS)); wr(bpos, f * 16 + 8, bl);
+        wr(cx, B_RPOS, rd(cx, B_RPOS) + bl);
+        f <- f + 1;
+    }
+    f <- 0;
+    $while (f < nfn) {
+        $if (rd(bpos, f * 16 + 8) <= TP_BYTES) {
+            $var: int64 mark <- lw_function(cx, vx, nat, nimp + f, rd(bpos, f * 16) as ptr, rd(bpos, f * 16 + 8));
+            $if (mark >= 0) {
+                vir_simplify(cx);
+                $var: ptr fr <- fn_rec(cx, f);
+                wr(tab, f * 8, tp_take(cx, rd(fr, 24) + rd(fr, 112)) as int64);
+                vir_end(cx, mark);
+            }
+        }
+        f <- f + 1;
+    }
+    $ret tab;
+}
+
+# the caller's instructions with the calls of templates replaced; returns whether anything changed
+$fn: vir_inline(ptr cx, ptr tab, int64 nfn) -> bool {
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 extra <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $if (rd(r, 0) == VO_CALL && rd(r, 40) >= 0 && rd(r, 40) < nfn && rd(tab, rd(r, 40) * 8) != 0) { extra <- extra + rd(rd(tab, rd(r, 40) * 8) as ptr, TP_COUNT) + 2; }
+        i <- i + 1;
+    }
+    $if (extra == 0 || n + extra + 4 > rd(cx, V_CAP) || rd(cx, V_NTEMP) + extra > 4000) { $ret false; }
+    $var: ptr out <- arena_alloc(cx, (n + extra + 4) * V_REC);
+    $var: int64 w <- 0;
+    $var: ptr argrec <- arena_alloc(cx, 16 * 8);
+    $var: ptr argtmp <- arena_alloc(cx, 16 * 8);
+    $var: int64 q <- 0;
+    $while (q < 16) { wr(argrec, q * 8, 0 - 1); wr(argtmp, q * 8, 0); q <- q + 1; }
+    $var: bool changed <- false;
+    i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        $var: ptr t <- 0 as ptr;
+        $if (op == VO_CALL && rd(r, 40) >= 0 && rd(r, 40) < nfn) { t <- rd(tab, rd(r, 40) * 8) as ptr; }
+        $var: bool done <- false;
+        $if (t as int64 != 0 && rd(r, 32) == rd(t, TP_PARAMS) && rd(t, TP_PARAMS) <= 16) {
+            $var: int64 np <- rd(t, TP_PARAMS);
+            $var: bool have <- true;
+            q <- 0;
+            $while (q < np) { $if (rd(argrec, q * 8) < 0) { have <- false; } q <- q + 1; }
+            $if (have) {
+                $var: int64 tn <- rd(t, TP_COUNT);
+                $var: ptr trecs <- rd(t, TP_RECS) as ptr;
+                $var: ptr ttypes <- rd(t, TP_TYPES) as ptr;
+                $var: ptr tmap <- arena_alloc(cx, (rd(t, TP_TEMPS) + 2) * 8);
+                $var: ptr smap <- arena_alloc(cx, (rd(t, TP_SLOTS) + 2) * 8);
+                q <- 0;
+                $while (q < np) { wr(smap, q * 8, rd(argtmp, q * 8)); wr(rd(argrec, q * 8) as ptr, 0, 0); q <- q + 1; }
+                $var: int64 k <- 0;
+                $while (k < tn) {
+                    $var: ptr tr <- (trecs + k * V_REC) as ptr;
+                    $var: int64 top <- rd(tr, 0);
+                    $if (top == VO_LABEL) { }
+                    $else $if (top == VO_STLOC) { wr(smap, rd(tr, 40) * 8, rd(tmap, rd(tr, 24) * 8)); }
+                    $else $if (top == VO_RET) {
+                        $if (rd(r, 16) != 0 && rd(tr, 24) != 0) {
+                            $var: ptr o <- (out + w * V_REC) as ptr;
+                            mem_copy(o, r, V_REC);
+                            wr(o, 0, VO_COPY); wr(o, 24, rd(tmap, rd(tr, 24) * 8)); wr(o, 32, 0); wr(o, 40, 0);
+                            w <- w + 1;
+                        }
+                    }
+                    $else $if (top == VO_LDLOC) {
+                        $var: int64 src <- rd(smap, rd(tr, 40) * 8);
+                        $var: ptr o <- (out + w * V_REC) as ptr;
+                        $if (src == 0) {
+                            # a slot read before it is written: the value of a fresh variable is zero
+                            mem_copy(o, tr, V_REC);
+                            wr(o, 0, VO_CONST); wr(o, 16, vir_new_temp(cx, rd(ttypes, rd(tr, 16) * 8))); wr(o, 24, 0); wr(o, 32, 0); wr(o, 40, 0); wr(o, 48, rd(r, 48));
+                            src <- rd(o, 16);
+                            wr(smap, rd(tr, 40) * 8, src);
+                            w <- w + 1;
+                            o <- (out + w * V_REC) as ptr;
+                        }
+                        mem_copy(o, tr, V_REC);
+                        wr(o, 0, VO_COPY); wr(o, 16, vir_new_temp(cx, rd(ttypes, rd(tr, 16) * 8))); wr(o, 24, src); wr(o, 32, 0); wr(o, 40, 0); wr(o, 48, rd(r, 48));
+                        wr(tmap, rd(tr, 16) * 8, rd(o, 16));
+                        w <- w + 1;
+                    }
+                    $else {
+                        $var: ptr o <- (out + w * V_REC) as ptr;
+                        mem_copy(o, tr, V_REC);
+                        $if (vop_uses_a(top)) { wr(o, 24, rd(tmap, rd(tr, 24) * 8)); }
+                        $if (vop_uses_b(top)) { wr(o, 32, rd(tmap, rd(tr, 32) * 8)); }
+                        $if (vop_defines(top) && rd(tr, 16) != 0) {
+                            wr(o, 16, vir_new_temp(cx, rd(ttypes, rd(tr, 16) * 8)));
+                            wr(tmap, rd(tr, 16) * 8, rd(o, 16));
+                        }
+                        wr(o, 48, rd(r, 48));
+                        w <- w + 1;
+                    }
+                    k <- k + 1;
+                }
+                done <- true; changed <- true;
+            }
+        }
+        $if (!done) {
+            mem_copy((out + w * V_REC) as ptr, r, V_REC);
+            $if (op == VO_ARG && rd(r, 40) >= 0 && rd(r, 40) < 16) { wr(argrec, rd(r, 40) * 8, (out + w * V_REC) as int64); wr(argtmp, rd(r, 40) * 8, rd(r, 24)); }
+            w <- w + 1;
+        }
+        $if (op == VO_CALL) { q <- 0; $while (q < 16) { wr(argrec, q * 8, 0 - 1); q <- q + 1; } }
+        i <- i + 1;
+    }
+    $if (!changed) { $ret false; }
+    # back into the buffer without the arguments that went with an inlined call
+    $var: int64 m <- 0;
+    i <- 0;
+    $while (i < w) {
+        $var: ptr o <- (out + i * V_REC) as ptr;
+        $if (rd(o, 0) != 0) { mem_copy(vir_rec(cx, m), o, V_REC); m <- m + 1; }
+        i <- i + 1;
+    }
+    $if (m < n) { mem_zero(vir_rec(cx, m), (n - m) * V_REC); }
+    wr(cx, V_COUNT, m);
+    $ret true;
+}
+
 # the back end over a container that carries the core: verify, lower every body to VIR, generate machine code
 $fn: core_backend(ptr cx, ptr file, int64 len) -> int64 {
     $if (core_verify(cx, file, len, 0) != 0) { $ret 1; }
@@ -118,6 +297,8 @@ $fn: core_backend(ptr cx, ptr file, int64 len) -> int64 {
     }
     wr(cx, B_ENTRY, rd(vx, 144) - nimp);
     be_begin(cx);
+    $var: ptr tpls <- 0 as ptr;
+    $if (rd(cx, C_OPT) != 1) { tpls <- tp_build(cx, vx, nat, nimp, nrows); }
     wr(cx, B_RPOS, rd(vx, 128)); wr(cx, B_REND, rd(vx, 128) + rd(vx, 136)); wr(cx, B_RERR, 0);
     f <- 0;
     r <- nimp;
@@ -127,6 +308,10 @@ $fn: core_backend(ptr cx, ptr file, int64 len) -> int64 {
         $var: int64 after <- rd(cx, B_RPOS) + bl;
         $var: int64 mark <- lw_function(cx, vx, nat, r, bp, bl);
         $if (mark < 0) { $ret 1; }
+        $if (rd(cx, C_OPT) != 1) {
+            vir_simplify(cx);
+            $if (tpls as int64 != 0 && vir_inline(cx, tpls, nrows - nimp)) { vir_simplify(cx); }
+        }
         be_function(cx, f);
         vir_end(cx, mark);
         wr(cx, B_RPOS, after); wr(cx, B_REND, rd(vx, 128) + rd(vx, 136)); wr(cx, B_RERR, 0);

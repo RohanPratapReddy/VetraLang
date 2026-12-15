@@ -1451,7 +1451,17 @@ $fn: lw_pass(ptr cx, ptr lp) -> int64 {
         $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
     }
     lw_flush_edges(ls);
-    wr(cx, V_NLABEL, 65535);
+    # the labels are numbered by the blocks and the edges; the tables that follow are sized by the highest number used (a fixed count made every function clear and
+    # check tables of half a megabyte)
+    $var: int64 lmax <- 0;
+    $var: int64 lq <- 0;
+    $while (lq < rd(cx, V_COUNT)) {
+        $var: ptr lr <- vir_rec(cx, lq);
+        $var: int64 lop <- rd(lr, 0);
+        $if ((lop == VO_LABEL || lop == VO_JMP || lop == VO_BRZ || lop == VO_BRNZ || lop == VO_LAND || lop == VO_TRY) && rd(lr, 40) + 1 > lmax) { lmax <- rd(lr, 40) + 1; }
+        lq <- lq + 1;
+    }
+    wr(cx, V_NLABEL, lmax);
     $ret 0;
 }
 

@@ -5679,7 +5679,8 @@ $fn: bor_shape(ptr cx, int64 slot) -> bool {
 }
 # the borrow records of the function being compiled grow as needed; the word before the first record holds the room
 $fn: bor_table(ptr cx, int64 room) -> ptr {
-    $var: ptr t <- perm_alloc(cx, room * 24 + 8);
+    # the table of one function body: scratch of the arena, released with the function by vir_end (it was persistent, 6 KB per function that was never given back)
+    $var: ptr t <- arena_alloc(cx, room * 24 + 8);
     wr(t, 0, room);
     $ret t + 8;
 }
@@ -13923,6 +13924,8 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
     wr(cx, C_DFRB, keep_dfrb);
     wr(cx, C_HRET, keep_hret);
     wr(cx, C_CTBODY, ctf0);
+    # the borrow table lives in the scratch that vir_end gives back: nothing may point at it afterwards
+    wr(cx, P_NBORROW, 0); wr(cx, P_BORROWS, 0);
     vir_end(cx, mark);
 }
 

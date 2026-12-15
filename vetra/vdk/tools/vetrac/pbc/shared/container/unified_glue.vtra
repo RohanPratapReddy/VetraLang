@@ -19,12 +19,18 @@ $fn: container_unified_write(ptr cx, ptr secs, int64 required, int64 flags) -> i
         total <- total + rd(secs, 32 + i * 32);
         i <- i + 1;
     }
-    $var: int64 cap <- total * 4 + 1048576;
+    # a function body is a table of 56 byte rows in the container, about seven times the bytes it takes in the section
+    $var: int64 cap <- total * 16 + 1048576;
+    # the work area that covers every module is 300 times the section bytes, more than a module of tens of megabytes can be given from the arena (released, the arena
+    # writes zeros over all of it): it is a mapping of its own, whose pages exist only where the converter writes, and is given back at once
     $var: int64 wsize <- transcode_work_size(total);
     $var: int64 mark <- arena_mark(cx);
     $var: ptr out <- arena_alloc(cx, cap);
-    $var: ptr work <- arena_alloc(cx, wsize);
+    $var: int64 wmap <- $sys_mmap(wsize);
+    $if (wmap < 0) { diag_emit(cx, E_ICE, 0, "the work area of the container writer cannot be mapped"); arena_release(cx, mark); $ret 1; }
+    $var: ptr work <- wmap as ptr;
     $var: int64 n <- transcode_to_unified(list, count, required, flags, out, cap, work, wsize);
+    $sys_munmap(work, wsize);
     $if (n <= 0) {
         diag_emit(cx, E_ICE, 0, transcode_error_text(0 - n));
         arena_release(cx, mark);
@@ -45,12 +51,20 @@ $fn: container_unified_read(ptr cx, ptr file, int64 len, ptr secs) -> int64 {
     $if (bad != 0) { br_fail(cx, unified_error_text(bad)); $ret 0 - 1; }
     $var: int64 cap <- len * 64 + 1048576;
     $if (cap > 2147483647) { cap <- 2147483647; }
+    # the work area is a mapping of its own (see container_unified_write): a hundred times the container is too much for the arena
     $var: int64 wsize <- transcode_unwork_size(len);
-    $var: ptr work <- arena_alloc(cx, wsize);
-    $var: ptr body <- perm_alloc(cx, cap);
+    $var: int64 wmap <- $sys_mmap(wsize);
+    $if (wmap < 0) { br_fail(cx, "the work area of the container reader cannot be mapped"); $ret 0 - 1; }
+    $var: ptr work <- wmap as ptr;
+    # the sections stay for the whole run; their buffer is a mapping of its own (pages exist where the converter writes), not a part of the persistent area, which a
+    # module of tens of megabytes would use up at sixty-four times its size
+    $var: int64 bmap <- $sys_mmap(cap);
+    $if (bmap < 0) { br_fail(cx, "the section buffer of the container reader cannot be mapped"); $ret 0 - 1; }
+    $var: ptr body <- bmap as ptr;
     $var: ptr list <- arena_alloc(cx, 24 * 64 + 24);
     $var: ptr head <- arena_alloc(cx, 16);
     $var: int64 n <- transcode_to_sections(file, len, body, cap, list, head, work, wsize);
+    $sys_munmap(work, wsize);
     $if (n <= 0) { br_fail(cx, transcode_error_text(0 - n)); $ret 0 - 1; }
     $if (n > 64) { diag_emit(cx, E_VBF_LIMIT, 0, "more than 64 sections"); $ret 0 - 1; }
     $var: int64 i <- 0;

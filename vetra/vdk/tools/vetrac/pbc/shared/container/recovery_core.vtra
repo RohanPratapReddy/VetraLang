@@ -1855,6 +1855,9 @@ $fn: cv_cnst(ptr cx, ptr vx, ptr p, int64 n) -> int64 {
     $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
     wr(vx, 48, cnt); wr(vx, 56, arena_alloc(cx, cnt * 8 + 8) as int64); wr(vx, 64, arena_alloc(cx, cnt * 8 + 8) as int64);
     wr(vx, 208, arena_alloc(cx, cnt * 8 + 8) as int64); wr(vx, 216, arena_alloc(cx, cnt * 8 + 8) as int64);
+    $var: int64 hsz <- 16;
+    $while (hsz < cnt * 2 + 16) { hsz <- hsz * 2; }
+    $var: ptr ht <- arena_alloc(cx, hsz * 8);
     $var: int64 i <- 0;
     $while (i < cnt) {
         $var: int64 k <- br_byte(cx);
@@ -1873,8 +1876,19 @@ $fn: cv_cnst(ptr cx, ptr vx, ptr p, int64 n) -> int64 {
             $if (rd(tr, 0) != 6 || rd((rd(vx, 8) + rd(tr, 8) * VC_REC) as ptr, 0) != 1 || rd((rd(vx, 8) + rd(tr, 8) * VC_REC) as ptr, 8) != 8) { $ret cv_bad(cx, "a byte constant needs an array of 8 bit integers"); }
             $if (rd(rd(vx, 80) as ptr, b * 8) > rd(tr, 16)) { $ret cv_bad(cx, "a byte constant is longer than its type"); }
         }
-        $var: int64 j <- 0;
-        $while (j < i) { $if (rd(rd(vx, 208) as ptr, j * 8) == k && rd(rd(vx, 56) as ptr, j * 8) == b && rd(rd(vx, 64) as ptr, j * 8) == o && rd(rd(vx, 216) as ptr, j * 8) == ty) { $ret cv_bad(cx, "two equal constants"); } j <- j + 1; }
+        # two equal constants are refused: the earlier ones are found through a table of their hashes (a comparison with every earlier constant takes time
+        # in proportion to the square of the count)
+        $var: int64 hh <- k + 7;
+        hh <- (hh * 1000003 + b) % 2147483629;
+        hh <- (hh * 1000003 + o) % 2147483629;
+        hh <- (hh * 1000003 + ty) % 2147483629;
+        $var: int64 hslot <- hh & (hsz - 1);
+        $while (rd(ht, hslot * 8) != 0) {
+            $var: int64 j <- rd(ht, hslot * 8) - 1;
+            $if (rd(rd(vx, 208) as ptr, j * 8) == k && rd(rd(vx, 56) as ptr, j * 8) == b && rd(rd(vx, 64) as ptr, j * 8) == o && rd(rd(vx, 216) as ptr, j * 8) == ty) { $ret cv_bad(cx, "two equal constants"); }
+            hslot <- (hslot + 1) & (hsz - 1);
+        }
+        wr(ht, hslot * 8, i + 1);
         wr(rd(vx, 56) as ptr, i * 8, b); wr(rd(vx, 64) as ptr, i * 8, o);
         wr(rd(vx, 208) as ptr, i * 8, k); wr(rd(vx, 216) as ptr, i * 8, ty);
         i <- i + 1;
@@ -5850,6 +5864,8 @@ $fn: fl_agg(ptr fx, int64 t) -> int64 {
     $var: ptr cx <- rd(fx, 80) as ptr;
     $var: ptr tab <- rd(fx, 40) as ptr;
     $var: ptr r <- ty_rec(cx, t);
+    # an enum that carries values has no field list: its record keeps a size and an alignment, so it is entered as the block of bytes it occupies
+    $if (ty_is_tagged(cx, t)) { $ret vc_intern(cx, tab, 6, vc_int(cx, tab, 8), rd(r, 8), 0, tab); }
     $if (ty_kind(cx, t) == TK_ARRAY) {
         $var: int64 eid <- fl_agg_el(fx, rd(r, 40));
         $ret vc_intern(cx, tab, 6, eid, rd(r, 48), 0, tab);
@@ -6157,10 +6173,18 @@ $fn: fl_instr(ptr fx, int64 i) -> int64 {
             $var: ptr mx3 <- rd(fx, 88) as ptr;
             $var: int64 nk <- 1024 + imm - 6;
             $var: int64 nu3 <- rd(rd(mx3, 48) as ptr, nk * 8);
-            $if (nu3 < 0 || rd(rd(mx3, 24) as ptr, nk * 8) != 1 || rd(rd(mx3, 40) as ptr, nk * 8) != ty) { fl_unsup(fx, op); $ret 0; }
-            h <- fl_e(fx, 0xC0, 0, 0, 0, nu3);
+            # the operations that take operands (the 128-bit ones) pass them to the native service, whose row records their number and types
             $var: int64 nsa <- 0;
             $if (imm >= 9) { nsa <- b; }
+            $var: int64 wantty <- ty;
+            $if (imm == 8 || imm == 11 || imm == 12) { wantty <- T_VOID; }
+            $if (nu3 < 0 || rd(rd(mx3, 24) as ptr, nk * 8) != nsa + 1 || rd(rd(mx3, 40) as ptr, nk * 8) != wantty) { fl_unsup(fx, op); $ret 0; }
+            $var: int64 nq3 <- 0;
+            $while (nq3 < nsa) {
+                $if (rd(rd(mx3, 32) as ptr, (nk * 8 + nq3) * 8) != vir_temp_type(cx, rd(vir_rec(cx, i - nsa + nq3), 24))) { fl_unsup(fx, op); $ret 0; }
+                nq3 <- nq3 + 1;
+            }
+            h <- fl_e(fx, 0xC0, 0, 0, 0, nu3);
             wr(fl_rec(fx, h), 48, fl_args(fx, 0, nsa, i) as int64);
             $if (imm == 8 || imm == 11 || imm == 12) { wr(fl_rec(fx, h), 56, 0); }
         }
@@ -7925,6 +7949,8 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
                 wr(rd(mx, 24) as ptr, sn * 8, rd(vr, 32) + 1);
                 wr(rd(mx, 40) as ptr, sn * 8, ty_mach(cx, rd(vr, 8)));
                 $if (rd(vr, 0) == VO_GPU_VOID) { wr(rd(mx, 40) as ptr, sn * 8, T_VOID); }
+                # the atomic operations that give no value are services with no result as well (8 the fence, 11 the 128-bit load, 12 the 128-bit store)
+                $if (rd(vr, 0) == VO_ATOMIC && (rd(vr, 40) == 8 || rd(vr, 40) == 11 || rd(vr, 40) == 12)) { wr(rd(mx, 40) as ptr, sn * 8, T_VOID); }
                 $var: int64 sq <- 0;
                 $while (sq < rd(vr, 32)) { wr(rd(mx, 32) as ptr, (sn * 8 + sq) * 8, vir_temp_type(cx, rd(vir_rec(cx, vi - rd(vr, 32) + sq), 24))); sq <- sq + 1; }
             }

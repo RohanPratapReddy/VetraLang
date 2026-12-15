@@ -19,6 +19,17 @@ $const: int64 X_ARGS <- 2392;
 $const: int64 X_START <- 2400;
 $const: int64 X_GFIX <- 2408;
 $const: int64 X_NGFIX <- 2416;
+# value carried in rax between two instructions: the temporary whose store ended the last instruction, the code position right after that
+# store (rax is intact only while nothing was emitted since), and what the current instruction may rely on
+$const: int64 X_RAXT <- 5040;
+$const: int64 X_RAXPOS <- 5048;
+$const: int64 X_CARRY <- 5056;
+$const: int64 X_START_POS <- 5064;
+# registers kept across the instructions of one function: the table of the memory places held in them, how many, how many registers the prologue saves
+$const: int64 X_RA <- 5072;
+$const: int64 X_RN <- 5080;
+$const: int64 X_RSAVE <- 5088;
+$const: int64 X_RBASE <- 5096;
 $const: int64 CODE_CAP <- 268435456;
 $const: int64 FIX_CAP <- 1048576;
 $const: int64 CODE_BASE <- 512;
@@ -46,11 +57,28 @@ $fn: slot_off(ptr cx, int64 s) -> int64 { $ret 0 - 8 * (1 + s); }
 $fn: temp_off(ptr cx, int64 t) -> int64 { $ret 0 - 8 * (rd(cx, X_NS) + t); }
 
 # mov reg, [rbp+disp32] for rax(0) rcx(1) rdx(2) rsi(6) rdi(7) r8 r9 r10
+# the registers that survive a call, in the order they are handed out
+$fn: ra_reg(int64 k) -> int64 { $match (k) { 0 => { $ret 3; } 1 => { $ret 12; } 2 => { $ret 13; } 3 => { $ret 14; } _ => { $ret 15; } } $ret 15; }
+# the place of the register that holds the memory place disp, or -1
+$fn: ra_find(ptr cx, int64 disp) -> int64 {
+    $var: int64 n <- rd(cx, X_RN);
+    $var: ptr tab <- rd(cx, X_RA) as ptr;
+    $var: int64 k <- 0;
+    $while (k < n) { $if (rd(tab, k * 8) == disp) { $ret k; } k <- k + 1; }
+    $ret 0 - 1;
+}
+# mov dst, src (64 bits)
+$fn: mov_rr(ptr cx, int64 dst, int64 src) -> void {
+    eb(cx, 0x48 | ((src >&s 3) <&s 2) | (dst >&s 3));
+    eb(cx, 0x89); eb(cx, 0xC0 | ((src & 7) <&s 3) | (dst & 7));
+}
 $fn: mov_load(ptr cx, int64 reg, int64 disp) -> void {
+    $if (rd(cx, X_RN) != 0) { $var: int64 k <- ra_find(cx, disp); $if (k >= 0) { mov_rr(cx, reg, ra_reg(k)); $ret; } }
     $if (reg < 8) { ebytes3(cx, 0x48, 0x8B, 0x85 | ((reg & 7) <&s 3)); } $else { ebytes3(cx, 0x4C, 0x8B, 0x85 | ((reg & 7) <&s 3)); }
     e32(cx, disp);
 }
 $fn: mov_store(ptr cx, int64 reg, int64 disp) -> void {
+    $if (rd(cx, X_RN) != 0) { $var: int64 k <- ra_find(cx, disp); $if (k >= 0) { mov_rr(cx, ra_reg(k), reg); $ret; } }
     $if (reg < 8) { ebytes3(cx, 0x48, 0x89, 0x85 | ((reg & 7) <&s 3)); } $else { ebytes3(cx, 0x4C, 0x89, 0x85 | ((reg & 7) <&s 3)); }
     e32(cx, disp);
 }
@@ -70,9 +98,16 @@ $fn: pop_extra_args(ptr cx, int64 b) -> void {
         ebytes3(cx, 0x48, 0x81, 0xC4); e32(cx, 8 * (b - 6) + pad);
     }
 }
-$fn: ld_a(ptr cx, int64 t) -> void { mov_load(cx, 0, temp_off(cx, t)); }
+# a load of the temporary the previous instruction just stored from rax is skipped when this instruction has emitted nothing yet
+$fn: ld_a(ptr cx, int64 t) -> void {
+    $if (t != 0 && t == rd(cx, X_CARRY) && x_pos(cx) == rd(cx, X_START_POS)) { $ret; }
+    mov_load(cx, 0, temp_off(cx, t));
+}
 $fn: ld_c(ptr cx, int64 t) -> void { mov_load(cx, 1, temp_off(cx, t)); }
-$fn: st_d(ptr cx, int64 t) -> void { mov_store(cx, 0, temp_off(cx, t)); }
+$fn: st_d(ptr cx, int64 t) -> void {
+    mov_store(cx, 0, temp_off(cx, t));
+    wr(cx, X_RAXT, t); wr(cx, X_RAXPOS, x_pos(cx));
+}
 
 # normalise rax to the type
 $fn: norm_rax(ptr cx, int64 ty) -> void {
@@ -426,6 +461,11 @@ $fn: gen_fcast(ptr cx, ptr r) -> void {
 
 $fn: gen_instr(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
+    # rax still holds the last stored temporary only when no code came after that store and control cannot arrive here from elsewhere
+    wr(cx, X_CARRY, 0);
+    $if (rd(cx, X_RAXT) != 0 && rd(cx, X_RAXPOS) == x_pos(cx) && op != VO_LABEL && op != VO_LAND) { wr(cx, X_CARRY, rd(cx, X_RAXT)); }
+    wr(cx, X_RAXT, 0);
+    wr(cx, X_START_POS, x_pos(cx));
     $var: int64 ty <- ty_mach(cx, rd(r, 8));
     $var: int64 dst <- rd(r, 16);
     $var: int64 a <- rd(r, 24);
@@ -630,6 +670,7 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
     }
     $if (op == VO_RET) {
         $if (a != 0) { ld_a(cx, a); }
+        ra_restore(cx);
         ebytes3(cx, 0x48, 0x89, 0xEC); eb(cx, 0x5D); eb(cx, 0xC3); $ret;
     }
     $if (op == VO_LABEL) { wr(rd(cx, X_LPOS) as ptr, imm * 8, x_pos(cx)); $ret; }
@@ -689,7 +730,11 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
         ebytes3(cx, 0xFF, 0x67, 0x18);
         $ret;
     }
-    diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this VIR operation");
+    # the message names the operation by its number so that the one a back end lacks is found at once
+    $var: ptr said <- arena_alloc(cx, 64);
+    mem_copy(said, "this VIR operation, number ", 27);
+    store_u8(said + 27, (48 + (op / 10) % 10) as uint8); store_u8(said + 28, (48 + op % 10) as uint8); store_u8(said + 29, 0);
+    diag_emit(cx, E_UNSUPPORTED, rd(r, 48), said);
 }
 
 # Moves the stack pointer down by the frame. Stacks of threads and routines end in one guard page, so a large frame is taken a page at a time and every page
@@ -709,12 +754,105 @@ $fn: frame_reserve(ptr cx, int64 frame) -> void {
     ebytes4(cx, 0xF6, 0x04, 0x24, 0x00);
 }
 
+# The registers that survive a call hold the memory places a function uses most. The frame keeps their old contents below the temporaries; every return puts them back.
+$fn: ra_save_disp(ptr cx, int64 k) -> int64 { $ret 0 - 8 * (rd(cx, X_RBASE) + k); }
+$fn: ra_prologue(ptr cx) -> void {
+    $var: int64 k <- 0;
+    $while (k < rd(cx, X_RSAVE)) { mov_store(cx, ra_reg(k), ra_save_disp(cx, k)); k <- k + 1; }
+}
+$fn: ra_restore(ptr cx) -> void {
+    $var: int64 k <- 0;
+    $while (k < rd(cx, X_RSAVE)) { mov_load(cx, ra_reg(k), ra_save_disp(cx, k)); k <- k + 1; }
+}
+# Chooses the places. A place counts once per use and ten times inside a loop (a jump back to an earlier label). A slot whose address is taken, or an aggregate, stays in memory.
+# A function with inline assembly or a landing place keeps none, but saves all five registers: assembly may use them, and a jump to a landing place skips the callees' restores.
+$fn: ra_choose(ptr cx) -> void {
+    wr(cx, X_RN, 0); wr(cx, X_RSAVE, 0);
+    $if (rd(cx, C_OPT) == 1 || target_bsd(cx) || target_win(cx) || target_mac(cx)) { $ret; }
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 ns <- rd(cx, V_NSLOT);
+    $var: int64 nt <- rd(cx, V_NTEMP);
+    $var: int64 nl <- rd(cx, V_NLABEL);
+    $var: ptr tab <- arena_alloc(cx, 64);
+    wr(cx, X_RA, tab as int64);
+    $var: int64 mark <- arena_mark(cx);
+    $var: ptr lpos <- arena_alloc(cx, (nl + 2) * 8);
+    $var: ptr wdiff <- arena_alloc(cx, (n + 2) * 8);
+    $var: ptr tscore <- arena_alloc(cx, (nt + 2) * 8);
+    $var: ptr sscore <- arena_alloc(cx, (ns + 2) * 8);
+    $var: ptr sbad <- arena_alloc(cx, (ns + 2) * 8);
+    $var: int64 k <- 0;
+    $while (k <= nl) { wr(lpos, k * 8, 0 - 1); k <- k + 1; }
+    k <- 0;
+    $while (k <= n + 1) { wr(wdiff, k * 8, 0); k <- k + 1; }
+    k <- 0;
+    $while (k <= nt) { wr(tscore, k * 8, 0); k <- k + 1; }
+    k <- 0;
+    $while (k <= ns) { wr(sscore, k * 8, 0); wr(sbad, k * 8, 0); k <- k + 1; }
+    $var: bool saveall <- false;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        $if (op == VO_LABEL && rd(r, 40) >= 0 && rd(r, 40) <= nl) { wr(lpos, rd(r, 40) * 8, i); }
+        $if (op == VO_ASM || op == VO_LAND || op == VO_JUMPREC) { saveall <- true; }
+        $if (op == VO_LEASLOT) {
+            $var: int64 q <- rd(r, 40);
+            $while (q < rd(r, 40) + rd(r, 32) && q <= ns) { $if (q >= 0) { wr(sbad, q * 8, 1); } q <- q + 1; }
+        }
+        $if ((op == VO_JMP || op == VO_BRZ || op == VO_BRNZ) && rd(r, 40) >= 0 && rd(r, 40) <= nl) {
+            $var: int64 lp <- rd(lpos, rd(r, 40) * 8);
+            $if (lp >= 0) { wr(wdiff, lp * 8, rd(wdiff, lp * 8) + 1); wr(wdiff, (i + 1) * 8, rd(wdiff, (i + 1) * 8) - 1); }
+        }
+        i <- i + 1;
+    }
+    $if (saveall) {
+        wr(cx, X_RSAVE, 5);
+        arena_release(cx, mark);
+        $ret;
+    }
+    $var: int64 depth <- 0;
+    i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        depth <- depth + rd(wdiff, i * 8);
+        $var: int64 w <- 1;
+        $if (depth > 0) { w <- 10; }
+        $if (vop_defines(op) && rd(r, 16) >= 1 && rd(r, 16) < nt) { wr(tscore, rd(r, 16) * 8, rd(tscore, rd(r, 16) * 8) + w); }
+        $if (vir_reads_a(op) && rd(r, 24) >= 1 && rd(r, 24) < nt) { wr(tscore, rd(r, 24) * 8, rd(tscore, rd(r, 24) * 8) + w); }
+        $if (vop_uses_b(op) && rd(r, 32) >= 1 && rd(r, 32) < nt) { wr(tscore, rd(r, 32) * 8, rd(tscore, rd(r, 32) * 8) + w); }
+        $if ((op == VO_LDLOC || op == VO_STLOC) && rd(r, 40) >= 0 && rd(r, 40) < ns) { wr(sscore, rd(r, 40) * 8, rd(sscore, rd(r, 40) * 8) + w); }
+        i <- i + 1;
+    }
+    $var: int64 chosen <- 0;
+    $while (chosen < 5) {
+        $var: int64 best <- 3;
+        $var: int64 bk <- 0 - 1;
+        $var: int64 bd <- 0;
+        $var: int64 t <- 1;
+        $while (t < nt) { $if (rd(tscore, t * 8) > best) { best <- rd(tscore, t * 8); bk <- t; bd <- 0 - 8 * (ns + t); } t <- t + 1; }
+        $var: int64 sl <- 0;
+        $while (sl < ns) { $if (rd(sbad, sl * 8) == 0 && rd(sscore, sl * 8) > best) { best <- rd(sscore, sl * 8); bk <- 1000000 + sl; bd <- 0 - 8 * (1 + sl); } sl <- sl + 1; }
+        $if (bk < 0) { $break; }
+        wr(tab, chosen * 8, bd);
+        $if (bk >= 1000000) { wr(sscore, (bk - 1000000) * 8, 0); } $else { wr(tscore, bk * 8, 0); }
+        chosen <- chosen + 1;
+    }
+    wr(cx, X_RSAVE, chosen);
+    wr(cx, X_RN, chosen);
+    arena_release(cx, mark);
+}
+
 # one function: prologue, parameter spill, the body, label resolution
 $fn: x86_gen_function(ptr cx, int64 fi) -> void {
     $var: ptr fr <- fn_rec(cx, fi);
     $var: int64 ns <- rd(cx, V_NSLOT);
     wr(cx, X_NS, ns);
+    ra_choose(cx);
     $var: int64 frame <- 8 * (ns + rd(cx, V_NTEMP));
+    wr(cx, X_RBASE, ns + rd(cx, V_NTEMP) + 1);
+    $if (rd(cx, X_RSAVE) > 0) { frame <- frame + 8 * (rd(cx, X_RSAVE) + 1); }
     frame <- (frame + 15) & -16;
     wr(fr, 40, x_pos(cx));
     $var: int64 mark <- arena_mark(cx);
@@ -732,6 +870,7 @@ $fn: x86_gen_function(ptr cx, int64 fi) -> void {
         ebytes2(cx, 0x48, 0xB8); e32(cx, 0xABABABAB); e32(cx, 0xABABABAB);
         ebytes3(cx, 0x49, 0x89, 0x02); ebytes4(cx, 0x49, 0x83, 0xC2, 0x08); ebytes3(cx, 0x49, 0xFF, 0xCB); ebytes2(cx, 0x75, 0xF4);
     }
+    ra_prologue(cx);
     $var: int64 np <- rd(fr, 24) + rd(fr, 112);
     $var: int64 k <- 0;
     $while (k < np && k < 6) { mov_store(cx, arg_reg(k), slot_off(cx, k)); k <- k + 1; }
@@ -739,6 +878,7 @@ $fn: x86_gen_function(ptr cx, int64 fi) -> void {
     $while (k < np) { mov_rbp_load(cx, 16 + 8 * (k - 6)); mov_store(cx, 0, slot_off(cx, k)); k <- k + 1; }
     $var: int64 n <- rd(cx, V_COUNT);
     $var: int64 i <- 0;
+    wr(cx, X_RAXT, 0); wr(cx, X_CARRY, 0);
     $while (i < n) { gen_instr(cx, vir_rec(cx, i)); i <- i + 1; }
     # resolve jumps
     i <- 0;
@@ -873,6 +1013,7 @@ $fn: backend_run(ptr cx, ptr file, int64 len) -> int64 {
         $var: int64 uid2 <- virb_function(cx, total);
         $if (uid2 < 0) { $ret 1; }
         $if (vir_verify(cx, uid2) != 0) { $ret 1; }
+        $if (rd(cx, C_OPT) != 1) { vir_simplify(cx); }
         be_function(cx, uid2);
         vir_end(cx, mark2);
         k <- k + 1;

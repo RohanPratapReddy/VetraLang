@@ -87,6 +87,7 @@ $fn: mem_eq(ptr a, ptr b, int64 n) -> bool {
 }
 $fn: mem_copy(ptr dst, ptr src, int64 n) -> void {
     $var: int64 i <- 0;
+    $while (i + 8 <= n) { store_i64(dst + i, load_i64(src + i)); i <- i + 8; }
     $while (i < n) { store_u8(dst + i, load_u8(src + i)); i <- i + 1; }
 }
 $fn: mem_zero(ptr p, int64 n) -> void {
@@ -797,6 +798,8 @@ $fn: diag_line(ptr cx, int64 at) -> int64 {
     $if (rd(cx, C_LAYCUR) != 0) { s <- rd(rd(cx, C_LAYCUR) as ptr, LAY_SRC) as ptr; }
     $var: int64 line <- 1;
     $var: int64 i <- 0;
+    # pbc reads a container, which may carry no text of the source: then every position is on the first line
+    $if (s as int64 == 0) { $ret 1; }
     $while (i < off) { $if (load_u8(s + i) == 10) { line <- line + 1; } i <- i + 1; }
     $ret line;
 }
@@ -804,6 +807,7 @@ $fn: diag_col(ptr cx, int64 at) -> int64 {
     $var: int64 off <- diag_written(cx, at);
     $var: ptr s <- rd(cx, C_SRC) as ptr;
     $if (rd(cx, C_LAYCUR) != 0) { s <- rd(rd(cx, C_LAYCUR) as ptr, LAY_SRC) as ptr; }
+    $if (s as int64 == 0) { $ret 1; }
     $var: int64 i <- off;
     $while (i > 0 && load_u8(s + i - 1) != 10) { i <- i - 1; }
     $ret off - i + 1;

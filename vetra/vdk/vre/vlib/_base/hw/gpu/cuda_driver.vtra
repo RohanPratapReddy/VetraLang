@@ -24,9 +24,11 @@ $const: int64 CU_JIT_OPTIMIZATION_LEVEL         <- 7;
 $const: int64 CU_JIT_CACHE_MODE                 <- 18;
 
 # Dynamic library loader entry points (resolved from host libc/libdl or kernel32)
-$extern: "dlopen"(ptr filename, int64 flags) -> ptr;
-$extern: "dlsym"(ptr handle, ptr symbol) -> ptr;
-$extern: "dlclose"(ptr handle) -> int64;
+$extern: "c" {
+    $fn: dlopen(filename: ptr, flags: int64) -> ptr;
+    $fn: dlsym(handle: ptr, symbol: ptr) -> ptr;
+    $fn: dlclose(handle: ptr) -> int64;
+}
 
 $struct: CudaDriverTable {
     ptr lib_handle;
@@ -57,54 +59,58 @@ $struct: CudaDriverTable {
 
 # Loads libcuda.so.1 (fallback libcuda.so) and resolves all CUDA Driver API symbols.
 $fn: cuda_driver_load(t: &mut CudaDriverTable) -> bool {
-    t.loaded <- false;
-    t.lib_handle <- 0 as ptr;
-    # RTLD_LAZY = 1
-    $var: ptr h <- dlopen("libcuda.so.1", 1);
-    $if (h as int64 == 0) { h <- dlopen("libcuda.so", 1); }
-    $if (h as int64 == 0) { $ret false; }
-
-    t.lib_handle              <- h;
-    t.fn_cuInit               <- dlsym(h, "cuInit");
-    t.fn_cuDriverGetVersion   <- dlsym(h, "cuDriverGetVersion");
-    t.fn_cuDeviceGetCount     <- dlsym(h, "cuDeviceGetCount");
-    t.fn_cuDeviceGet          <- dlsym(h, "cuDeviceGet");
-    t.fn_cuDeviceGetName      <- dlsym(h, "cuDeviceGetName");
-    t.fn_cuDeviceGetAttribute <- dlsym(h, "cuDeviceGetAttribute");
-    t.fn_cuCtxCreate_v2       <- dlsym(h, "cuCtxCreate_v2");
-    t.fn_cuCtxDestroy_v2      <- dlsym(h, "cuCtxDestroy_v2");
-    t.fn_cuCtxSynchronize     <- dlsym(h, "cuCtxSynchronize");
-    t.fn_cuModuleLoadDataEx   <- dlsym(h, "cuModuleLoadDataEx");
-    t.fn_cuModuleUnload       <- dlsym(h, "cuModuleUnload");
-    t.fn_cuModuleGetFunction  <- dlsym(h, "cuModuleGetFunction");
-    t.fn_cuStreamCreate       <- dlsym(h, "cuStreamCreate");
-    t.fn_cuStreamDestroy_v2   <- dlsym(h, "cuStreamDestroy_v2");
-    t.fn_cuStreamSynchronize  <- dlsym(h, "cuStreamSynchronize");
-    t.fn_cuMemAlloc_v2        <- dlsym(h, "cuMemAlloc_v2");
-    t.fn_cuMemFree_v2         <- dlsym(h, "cuMemFree_v2");
-    t.fn_cuMemcpyHtoD_v2      <- dlsym(h, "cuMemcpyHtoD_v2");
-    t.fn_cuMemcpyDtoH_v2      <- dlsym(h, "cuMemcpyDtoH_v2");
-    t.fn_cuMemcpyHtoDAsync_v2 <- dlsym(h, "cuMemcpyHtoDAsync_v2");
-    t.fn_cuMemcpyDtoHAsync_v2 <- dlsym(h, "cuMemcpyDtoHAsync_v2");
-    t.fn_cuLaunchKernel       <- dlsym(h, "cuLaunchKernel");
-
-    $if (t.fn_cuInit as int64 == 0 || t.fn_cuDeviceGetAttribute as int64 == 0 ||
-         t.fn_cuCtxCreate_v2 as int64 == 0 || t.fn_cuModuleLoadDataEx as int64 == 0 ||
-         t.fn_cuModuleGetFunction as int64 == 0 || t.fn_cuLaunchKernel as int64 == 0) {
-        dlclose(h);
+    $unsafe {
+        t.loaded <- false;
         t.lib_handle <- 0 as ptr;
-        $ret false;
+        # RTLD_LAZY = 1
+        $var: ptr h <- dlopen(c"libcuda.so.1", 1);
+        $if (h as int64 == 0) { h <- dlopen(c"libcuda.so", 1); }
+        $if (h as int64 == 0) { $ret false; }
+
+        t.lib_handle              <- h;
+        t.fn_cuInit               <- dlsym(h, c"cuInit");
+        t.fn_cuDriverGetVersion   <- dlsym(h, c"cuDriverGetVersion");
+        t.fn_cuDeviceGetCount     <- dlsym(h, c"cuDeviceGetCount");
+        t.fn_cuDeviceGet          <- dlsym(h, c"cuDeviceGet");
+        t.fn_cuDeviceGetName      <- dlsym(h, c"cuDeviceGetName");
+        t.fn_cuDeviceGetAttribute <- dlsym(h, c"cuDeviceGetAttribute");
+        t.fn_cuCtxCreate_v2       <- dlsym(h, c"cuCtxCreate_v2");
+        t.fn_cuCtxDestroy_v2      <- dlsym(h, c"cuCtxDestroy_v2");
+        t.fn_cuCtxSynchronize     <- dlsym(h, c"cuCtxSynchronize");
+        t.fn_cuModuleLoadDataEx   <- dlsym(h, c"cuModuleLoadDataEx");
+        t.fn_cuModuleUnload       <- dlsym(h, c"cuModuleUnload");
+        t.fn_cuModuleGetFunction  <- dlsym(h, c"cuModuleGetFunction");
+        t.fn_cuStreamCreate       <- dlsym(h, c"cuStreamCreate");
+        t.fn_cuStreamDestroy_v2   <- dlsym(h, c"cuStreamDestroy_v2");
+        t.fn_cuStreamSynchronize  <- dlsym(h, c"cuStreamSynchronize");
+        t.fn_cuMemAlloc_v2        <- dlsym(h, c"cuMemAlloc_v2");
+        t.fn_cuMemFree_v2         <- dlsym(h, c"cuMemFree_v2");
+        t.fn_cuMemcpyHtoD_v2      <- dlsym(h, c"cuMemcpyHtoD_v2");
+        t.fn_cuMemcpyDtoH_v2      <- dlsym(h, c"cuMemcpyDtoH_v2");
+        t.fn_cuMemcpyHtoDAsync_v2 <- dlsym(h, c"cuMemcpyHtoDAsync_v2");
+        t.fn_cuMemcpyDtoHAsync_v2 <- dlsym(h, c"cuMemcpyDtoHAsync_v2");
+        t.fn_cuLaunchKernel       <- dlsym(h, c"cuLaunchKernel");
+
+        $if (t.fn_cuInit as int64 == 0 || t.fn_cuDeviceGetAttribute as int64 == 0 ||
+             t.fn_cuCtxCreate_v2 as int64 == 0 || t.fn_cuModuleLoadDataEx as int64 == 0 ||
+             t.fn_cuModuleGetFunction as int64 == 0 || t.fn_cuLaunchKernel as int64 == 0) {
+            dlclose(h);
+            t.lib_handle <- 0 as ptr;
+            $ret false;
+        }
+        t.loaded <- true;
+        $ret true;
     }
-    t.loaded <- true;
-    $ret true;
 }
 
 $fn: cuda_driver_unload(t: &mut CudaDriverTable) -> void {
-    $if (t.lib_handle as int64 != 0) {
-        dlclose(t.lib_handle);
-        t.lib_handle <- 0 as ptr;
+    $unsafe {
+        $if (t.lib_handle as int64 != 0) {
+            dlclose(t.lib_handle);
+            t.lib_handle <- 0 as ptr;
+        }
+        t.loaded <- false;
     }
-    t.loaded <- false;
 }
 
 $export: $all;
