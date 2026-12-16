@@ -1,0 +1,47 @@
+$lang: 6;
+# status: eight threads allocate, write, read back and free at once; no object is ever seen with another's bytes and nothing is left behind
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../threads;
+$var: Arr[uint64:2] wrong;
+$var: int64 shared_tenant;
+
+$unsafe $fn: worker(uint64 me) -> void {
+    $var: int64 t <- shared_tenant;
+    $if ((me & 1) == 1) { t <- vm_attach_tenant((100 + me) as int64); }
+    $var: uint64 round <- 0;
+    $var: Arr[int64:8] held;
+    $var: Arr[int64:8] size;
+    $while (round < 4000) {
+        $var: uint64 k <- round % 8;
+        $if (held[k] > 0) {
+            $var: int64 a <- vm_resolve(vm_ptr_of(held[k]), size[k], 0);
+            $if (a <= 0) { $var: uint64 w <- __atomic_add64__((&wrong) as ptr, 1); }
+            $else {
+                $var: int64 i <- 0;
+                $while (i < size[k]) { $if (load_u8((a + i) as ptr) != (me + 1) as uint8) { $var: uint64 w2 <- __atomic_add64__((&wrong) as ptr, 1); $break; } i <- i + 61; }
+            }
+            $if (vm_free(t, held[k]) != 0) { $var: uint64 w3 <- __atomic_add64__((&wrong) as ptr, 1); }
+            held[k] <- 0;
+        }
+        size[k] <- 64 + ((round * 2654435761 +% me * 977) % 20000) as int64;
+        held[k] <- vm_alloc(t, size[k], 2, 8);
+        $if (held[k] > 0) {
+            $var: int64 b <- vm_resolve(vm_ptr_of(held[k]), size[k], 1);
+            $if (b <= 0) { $var: uint64 w4 <- __atomic_add64__((&wrong) as ptr, 1); }
+            $else { $var: int64 j <- 0; $while (j < size[k]) { store_u8((b + j) as ptr, (me + 1) as uint8); j <- j + 1; } }
+        } $else { $var: uint64 w5 <- __atomic_add64__(((&wrong) as ptr) + 8, 1); }
+        round <- round + 1;
+    }
+    $var: uint64 z <- 0;
+    $while (z < 8) { $if (held[z] > 0) { $if (vm_free(t, held[z]) != 0) { $var: uint64 w6 <- __atomic_add64__((&wrong) as ptr, 1); } } z <- z + 1; }
+}
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot(0, 0, 64, 0 as ptr) < 0) { $ret 10; }
+    shared_tenant <- vm_attach_tenant(1);
+    $var: uint64 n <- 0;
+    $while (n < 8) { $if (thread_start(worker as uint64, n) <= 0) { $ret 11; } n <- n + 1; }
+    $if (!threads_wait()) { $ret 12; }
+    $if (wrong[0] != 0) { $ret 13; }
+    $if (wrong[1] != 0) { $ret 14; }
+    $ret 0;
+}

@@ -116,7 +116,7 @@ $fn: vb_row_tenant(int64 handle) -> int64 { $var: ptr tr <- vm_tt_find(handle); 
 $fn: vb_unmap(int64 handle) -> int64 { $ret vmmu_portable_unmap(handle); }
 # a dereference: the table of $vmem answers with the physical address, then the unit checks the same access through its own translation (stale, owner, bounds, permissions, colour)
 $fn: vb_translate(int64 ptrval, int64 size, int64 write) -> int64 {
-    $var: int64 r <- vm_resolve(ptrval, size, write);
+    $var: int64 r <- vm_resolve_unlocked(ptrval, size, write);
     $if (r < 0) { $ret r; }
     $var: ptr row <- vm_row_of_ptr(ptrval);
     $if (row as int64 == 0) { $ret r; }

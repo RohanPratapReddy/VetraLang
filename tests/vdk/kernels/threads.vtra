@@ -1,0 +1,69 @@
+$lang: 6;
+# Threads for the stress tests of the kernels (x86_64 Linux). The assembler of "$asm" has no jumps, so the instructions that start a thread are
+# written as machine code into a page of their own, which is then made executable and called.
+#   thread_start(body as uint64, arg) -> thread id, or a negated errno     body is a $fn(uint64) -> void; the thread ends when it returns
+#   threads_wait()                    true when every thread started since the last wait has ended
+$var: int64 threads_page;
+$var: uint64 threads_started;
+$var: Arr[int32:64] threads_tid;
+
+$unsafe $fn: threads_code() -> int64 {
+    $if (threads_page != 0) { $ret threads_page; }
+    $var: ptr page <- $sys_mmap(4096) as ptr;
+    # called with rdi = body, rsi = top of the stack, rdx = argument, rcx = the word that holds the thread id
+    #   sub rsi,16
+    #   mov [rsi],rdi
+    #   mov [rsi+8],rdx
+    #   mov rdx,rcx        ; where the parent writes the thread id
+    #   mov r10,rcx        ; and where the kernel clears it at the end
+    #   mov rdi,flags
+    #   xor r8d,r8d
+    #   mov eax,56
+    #   syscall
+    #   test rax,rax
+    #   jnz parent
+    #   pop rax
+    #   pop rdi
+    #   call rax
+    #   xor edi,edi
+    #   mov eax,60
+    #   syscall
+    #   parent: ret
+    store_u8(page + 0, 0x48); store_u8(page + 1, 0x83); store_u8(page + 2, 0xee); store_u8(page + 3, 0x10); store_u8(page + 4, 0x48); store_u8(page + 5, 0x89); store_u8(page + 6, 0x3e); store_u8(page + 7, 0x48);
+    store_u8(page + 8, 0x89); store_u8(page + 9, 0x56); store_u8(page + 10, 0x08); store_u8(page + 11, 0x48); store_u8(page + 12, 0x89); store_u8(page + 13, 0xca); store_u8(page + 14, 0x49); store_u8(page + 15, 0x89);
+    store_u8(page + 16, 0xca); store_u8(page + 17, 0x48); store_u8(page + 18, 0xc7); store_u8(page + 19, 0xc7); store_u8(page + 20, 0x00); store_u8(page + 21, 0x0f); store_u8(page + 22, 0x35); store_u8(page + 23, 0x00);
+    store_u8(page + 24, 0x45); store_u8(page + 25, 0x31); store_u8(page + 26, 0xc0); store_u8(page + 27, 0xb8); store_u8(page + 28, 0x38); store_u8(page + 29, 0x00); store_u8(page + 30, 0x00); store_u8(page + 31, 0x00);
+    store_u8(page + 32, 0x0f); store_u8(page + 33, 0x05); store_u8(page + 34, 0x48); store_u8(page + 35, 0x85); store_u8(page + 36, 0xc0); store_u8(page + 37, 0x75); store_u8(page + 38, 0x0d); store_u8(page + 39, 0x58);
+    store_u8(page + 40, 0x5f); store_u8(page + 41, 0xff); store_u8(page + 42, 0xd0); store_u8(page + 43, 0x31); store_u8(page + 44, 0xff); store_u8(page + 45, 0xb8); store_u8(page + 46, 0x3c); store_u8(page + 47, 0x00);
+    store_u8(page + 48, 0x00); store_u8(page + 49, 0x00); store_u8(page + 50, 0x0f); store_u8(page + 51, 0x05); store_u8(page + 52, 0xc3);
+    $if ($sys_call(10, page, 4096, 5) != 0) { $ret 0; }
+    threads_page <- page as int64;
+    $ret threads_page;
+}
+$unsafe $fn: thread_start(uint64 body, uint64 arg) -> int64 {
+    $if (threads_started >= 64) { $ret -12; }
+    $var: int64 code <- threads_code();
+    $if (code == 0) { $ret -1; }
+    $var: ptr stack <- $sys_mmap(1048576) as ptr;
+    $var: ptr tid <- ((&threads_tid) as ptr) + (threads_started as int64) * 4;
+    $var: $fn(uint64, uint64, uint64, uint64) -> int64 start <- (code as ptr) as $fn(uint64, uint64, uint64, uint64) -> int64;
+    $var: int64 id <- start(body, (stack as uint64) + 1048576, arg, tid as uint64);
+    $if (id > 0) { threads_started <- threads_started + 1; }
+    $ret id;
+}
+# the kernel clears a thread's id word when the thread has ended; a thread that never ends makes this give up after about a minute
+$unsafe $fn: threads_wait() -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 naps <- 0;
+    $var: Arr[int64:2] nap;
+    nap[0] <- 0; nap[1] <- 1000000;
+    $while (i < threads_started) {
+        $var: ptr tid <- ((&threads_tid) as ptr) + (i as int64) * 4;
+        $if (load_i32(tid) == 0) { i <- i + 1; $continue; }
+        $sys_call(35, (&nap) as ptr, 0);
+        naps <- naps + 1;
+        $if (naps > 60000) { $ret false; }
+    }
+    threads_started <- 0;
+    $ret true;
+}

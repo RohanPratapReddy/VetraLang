@@ -351,6 +351,16 @@ $var: int64 vm_crc_ready <- 0;
 # memory words
 # ---------------------------------------------------------------------------
 # a byte as a full width number: arithmetic on the raw result of a byte load would be done in the width of a byte
+# one lock over the whole controller: the tables are not safe for two callers at once
+$var: uint64 vm_big_lock;
+$fn: vm_big_enter() -> void {
+    $var: int64 spins <- 0;
+    $while (__atomic_cas64__((&vm_big_lock) as ptr, 0, 1) != 0) {
+        spins <- spins + 1;
+        $if (spins >= 64) { spins <- 0; $sys_call(24); }
+    }
+}
+$fn: vm_big_leave() -> void { __atomic_store64__((&vm_big_lock) as ptr, 0); }
 $fn: vm_u8(ptr p) -> int64 { $ret load_u8(p) as int64; }
 $fn: vm_rd(ptr p, int64 o) -> int64 { $ret load_i64(p + o); }
 $fn: vm_wr(ptr p, int64 o, int64 v) -> void { store_i64(p + o, v); }
@@ -1918,7 +1928,7 @@ $fn: vm_shutdown() -> int64 {
     $ret 0;
 }
 # the tenants of the host: one namespace and one protection key domain each
-$fn: vm_attach_tenant(int64 name_hash) -> int64 {
+$fn: vm_attach_tenant_unlocked(int64 name_hash) -> int64 {
     $var: ptr c <- vm_ctl();
     $if (c as int64 == 0) { $ret vm_fail(VM_E_POLICY_INVALID); }
     $var: ptr tt <- vm_p(vm_rd(c, VC_AUX + VA_TENANTS));
@@ -2077,7 +2087,7 @@ $fn: vm_logical_alloc(int64 len, int64 align) -> int64 {
     $ret a;
 }
 # allocates len bytes for a tenant: preferred tier, alignment, flags; exact refuses every fallback. Returns the handle or a negative error.
-$fn: vm_alloc_ex(int64 tenant, int64 len, int64 pref, int64 align, int64 flags, int64 exact) -> int64 {
+$fn: vm_alloc_ex_unlocked(int64 tenant, int64 len, int64 pref, int64 align, int64 flags, int64 exact) -> int64 {
     $var: ptr c <- vm_ctl();
     $if (c as int64 == 0 || vm_rd(c, VC_STATE) != VM_STATE_RUNNING) { $ret vm_fail(VM_E_POLICY_INVALID); }
     $if (vm_rd(c, VC_AUX + 160) != 0) { $ret vm_fail(VM_E_QUIESCED); }
@@ -2141,13 +2151,13 @@ $fn: vm_alloc_ex(int64 tenant, int64 len, int64 pref, int64 align, int64 flags, 
     $if (hid < 0 && len > 0) { vm_tier_free(tier, got); }
     $ret hid;
 }
-$fn: vm_alloc(int64 tenant, int64 len, int64 pref, int64 align) -> int64 { $ret vm_alloc_ex(tenant, len, pref, align, 0, 0); }
-$fn: vm_alloc_exact(int64 tenant, int64 len, int64 pref, int64 align) -> int64 { $ret vm_alloc_ex(tenant, len, pref, align, 0, 1); }
-$fn: vm_alloc_secret(int64 tenant, int64 len) -> int64 {
-    $var: int64 h <- vm_alloc_ex(tenant, len, 1, 16, VM_F_SECRET | VM_F_LOCKED, 0);
+$fn: vm_alloc_unlocked(int64 tenant, int64 len, int64 pref, int64 align) -> int64 { $ret vm_alloc_ex_unlocked(tenant, len, pref, align, 0, 0); }
+$fn: vm_alloc_exact_unlocked(int64 tenant, int64 len, int64 pref, int64 align) -> int64 { $ret vm_alloc_ex_unlocked(tenant, len, pref, align, 0, 1); }
+$fn: vm_alloc_secret_unlocked(int64 tenant, int64 len) -> int64 {
+    $var: int64 h <- vm_alloc_ex_unlocked(tenant, len, 1, 16, VM_F_SECRET | VM_F_LOCKED, 0);
     $ret h;
 }
-$fn: vm_alloc_dma(int64 tenant, int64 len, int64 pref) -> int64 { $ret vm_alloc_ex(tenant, len, pref, 64, VM_F_DMA | VM_F_PINNED, 1); }
+$fn: vm_alloc_dma_unlocked(int64 tenant, int64 len, int64 pref) -> int64 { $ret vm_alloc_ex_unlocked(tenant, len, pref, 64, VM_F_DMA | VM_F_PINNED, 1); }
 # the frame of a record goes back to its tier after the wipe and the grace period; origins that other handles still share stay alive
 $fn: vm_frame_release(ptr tr, int64 delete_id) -> void {
     $var: int64 tier <- vm_rd(tr, TR_TIER);
@@ -2191,7 +2201,7 @@ $fn: vm_frame_release_plain(ptr tr) -> void {
     vm_wr(vm_tier(tier), TD_LIVE_ALLOCS, vm_rd(vm_tier(tier), TD_LIVE_ALLOCS) - 1);
 }
 # frees a handle: the owner only, never while pinned; the frame waits for the grace period, references are invalidated, the address stays stale
-$fn: vm_free(int64 tenant, int64 id) -> int64 {
+$fn: vm_free_unlocked(int64 tenant, int64 id) -> int64 {
     $var: ptr c <- vm_ctl();
     $var: ptr tr <- vm_tt_find(id);
     $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
@@ -2233,7 +2243,7 @@ $fn: vm_row_of_ptr(int64 ptrval) -> ptr {
     $ret vm_tt_find(id);
 }
 # returns the physical address of the byte at ptrval after the checks, or a negative error (VM_NEEDS_PROMOTE for a compressed frame); write is 1 for a store
-$fn: vm_resolve(int64 ptrval, int64 size, int64 write) -> int64 {
+$fn: vm_resolve_unlocked(int64 ptrval, int64 size, int64 write) -> int64 {
     $var: ptr c <- vm_ctl();
     $if (c as int64 == 0 || vm_rd(c, VC_STATE) != VM_STATE_RUNNING) { $ret vm_fail(VM_E_POLICY_INVALID); }
     $var: int64 off <- vm_ptr_offset(ptrval);
@@ -2596,7 +2606,7 @@ $const: int64 BKEY_BAND_LOW <- 12;
 $const: int64 BKEY_COOLDOWN_MS <- 13;
 $const: int64 BKEY_IDLE_MS <- 14;
 # sets one key of the budget of a tier; the combination is validated (a bad value or an impossible pair is E8361)
-$fn: vm_budget_key(int64 t, int64 key, int64 value) -> int64 {
+$fn: vm_budget_key_unlocked(int64 t, int64 key, int64 value) -> int64 {
     $if (!vm_running() || t < 0 || t >= VM_TIER_COUNT) { $ret vm_fail(VM_E_BUDGET_INVALID); }
     $var: ptr d <- vm_tier(t);
     $if (value < 0) { $ret vm_fail(VM_E_BUDGET_INVALID); }
@@ -2635,7 +2645,7 @@ $fn: vm_budget_key(int64 t, int64 key, int64 value) -> int64 {
     $ret vm_fail(VM_E_BUDGET_INVALID);
 }
 # the common keys at once: initial bytes, initial percent of the free memory, minimum, maximum bytes (zero: by percent), maximum percent, headroom reserve; the tier is resized now
-$fn: vm_set_budget(int64 t, int64 init_bytes, int64 init_percent, int64 min_bytes, int64 max_bytes, int64 max_percent, int64 headroom) -> int64 {
+$fn: vm_set_budget_unlocked(int64 t, int64 init_bytes, int64 init_percent, int64 min_bytes, int64 max_bytes, int64 max_percent, int64 headroom) -> int64 {
     $if (!vm_running() || t < 0 || t >= VM_TIER_COUNT) { $ret vm_fail(VM_E_BUDGET_INVALID); }
     $if (max_bytes != 0 && max_bytes < min_bytes) { $ret vm_fail(VM_E_BUDGET_INVALID); }
     # byte values and percentages outside their ranges are refused before any of them is multiplied or added
@@ -2643,19 +2653,19 @@ $fn: vm_set_budget(int64 t, int64 init_bytes, int64 init_percent, int64 min_byte
     $if (init_bytes < 0 || init_bytes > top || min_bytes < 0 || min_bytes > top || max_bytes < 0 || max_bytes > top || headroom < 0 || headroom > top) { $ret vm_fail(VM_E_BUDGET_INVALID); }
     $if (init_percent < 0 || init_percent > 100 || max_percent < 0 || max_percent > 100) { $ret vm_fail(VM_E_BUDGET_INVALID); }
     $var: ptr d <- vm_tier(t);
-    $var: int64 r <- vm_budget_key(t, BKEY_MIN_BYTES, 0);
+    $var: int64 r <- vm_budget_key_unlocked(t, BKEY_MIN_BYTES, 0);
     $if (r < 0) { $ret r; }
-    r <- vm_budget_key(t, BKEY_INIT_BYTES, init_bytes);
+    r <- vm_budget_key_unlocked(t, BKEY_INIT_BYTES, init_bytes);
     $if (r < 0) { $ret r; }
-    r <- vm_budget_key(t, BKEY_INIT_PERCENT, init_percent);
+    r <- vm_budget_key_unlocked(t, BKEY_INIT_PERCENT, init_percent);
     $if (r < 0) { $ret r; }
-    $if (max_percent != 0) { r <- vm_budget_key(t, BKEY_MAX_PERCENT, max_percent); }
+    $if (max_percent != 0) { r <- vm_budget_key_unlocked(t, BKEY_MAX_PERCENT, max_percent); }
     $if (r < 0) { $ret r; }
-    r <- vm_budget_key(t, BKEY_MAX_BYTES, max_bytes);
+    r <- vm_budget_key_unlocked(t, BKEY_MAX_BYTES, max_bytes);
     $if (r < 0) { $ret r; }
-    r <- vm_budget_key(t, BKEY_MIN_BYTES, min_bytes);
+    r <- vm_budget_key_unlocked(t, BKEY_MIN_BYTES, min_bytes);
     $if (r < 0) { $ret r; }
-    r <- vm_budget_key(t, BKEY_HEADROOM_BYTES, headroom);
+    r <- vm_budget_key_unlocked(t, BKEY_HEADROOM_BYTES, headroom);
     $if (r < 0) { $ret r; }
     $if (vm_tier_present(t)) {
         $var: int64 cur <- vm_rd(d, TD_BUDGET);
@@ -2666,8 +2676,8 @@ $fn: vm_set_budget(int64 t, int64 init_bytes, int64 init_percent, int64 min_byte
     }
     $ret 0;
 }
-$fn: vmem_set_budget(int64 t, int64 init_bytes, int64 init_percent, int64 min_bytes, int64 max_bytes, int64 max_percent, int64 headroom) -> int64 {
-    $ret vm_set_budget(t, init_bytes, init_percent, min_bytes, max_bytes, max_percent, headroom);
+$fn: vmem_set_budget_unlocked(int64 t, int64 init_bytes, int64 init_percent, int64 min_bytes, int64 max_bytes, int64 max_percent, int64 headroom) -> int64 {
+    $ret vm_set_budget_unlocked(t, init_bytes, init_percent, min_bytes, max_bytes, max_percent, headroom);
 }
 # statistics of the budget of a tier into out (24 words)
 $const: int64 BS_RESERVED <- 0;
@@ -2717,7 +2727,7 @@ $fn: vm_budget_stats(int64 t, ptr out) -> int64 {
     vm_wr(out, BS_LIVE_ALLOCS * 8, vm_rd(d, TD_LIVE_ALLOCS));
     $ret 0;
 }
-$fn: vmem_budget_stats(int64 t, ptr out) -> int64 { $ret vm_budget_stats(t, out); }
+$fn: vmem_budget_stats_unlocked(int64 t, ptr out) -> int64 { $ret vm_budget_stats(t, out); }
 $fn: vm_budget_stat(int64 t, int64 idx) -> int64 {
     $var: ptr tmp <- vm_map_chain(256);
     $if (tmp as int64 == 0) { $ret 0 - 1; }
@@ -2880,8 +2890,8 @@ $fn: vmmu_portable_map(int64 tenant, int64 tier, int64 phys, int64 len, int64 al
     $if ((fl & VM_F_PINNED) != 0) { vm_wr(c, VC_PINNED_BYTES, vm_rd(c, VC_PINNED_BYTES) + len); }
     $ret id;
 }
-$fn: vmmu_portable_unmap(int64 handle) -> int64 { $ret vm_free(0, handle); }
-$fn: vmmu_portable_translate(int64 ptrval, int64 size, int64 write) -> int64 { $ret vm_resolve(ptrval, size, write); }
+$fn: vmmu_portable_unmap(int64 handle) -> int64 { $ret vm_free_unlocked(0, handle); }
+$fn: vmmu_portable_translate(int64 ptrval, int64 size, int64 write) -> int64 { $ret vm_resolve_unlocked(ptrval, size, write); }
 # the logical pointer of a physical address (a linear search of the records: the portable unit keeps no reverse index)
 $fn: vmmu_portable_reverse_translate(int64 phys) -> int64 {
     $var: ptr c <- vm_ctl();
@@ -3290,4 +3300,78 @@ $fn: vm_request_frame(int64 tier, int64 addr) -> int64 {
     $var: int64 pm <- vm_tier_pm(tier, vm_page_of(tier, addr));
     $if (pm == PM_RETIRED) { $ret vm_fail(VM_E_QUARANTINED_BANK); }
     $ret 0;
+}
+
+# ---- the entry points: one caller at a time holds the controller; code inside this kernel calls the _unlocked forms directly ----
+$fn: vm_attach_tenant(int64 name_hash) -> int64 {
+    vm_big_enter();
+    $var: int64 r <- vm_attach_tenant_unlocked(name_hash);
+    vm_big_leave();
+    $ret r;
+}
+$fn: vm_alloc_ex(int64 tenant, int64 len, int64 pref, int64 align, int64 flags, int64 exact) -> int64 {
+    vm_big_enter();
+    $var: int64 r <- vm_alloc_ex_unlocked(tenant, len, pref, align, flags, exact);
+    vm_big_leave();
+    $ret r;
+}
+$fn: vm_alloc(int64 tenant, int64 len, int64 pref, int64 align) -> int64 {
+    vm_big_enter();
+    $var: int64 r <- vm_alloc_unlocked(tenant, len, pref, align);
+    vm_big_leave();
+    $ret r;
+}
+$fn: vm_alloc_exact(int64 tenant, int64 len, int64 pref, int64 align) -> int64 {
+    vm_big_enter();
+    $var: int64 r <- vm_alloc_exact_unlocked(tenant, len, pref, align);
+    vm_big_leave();
+    $ret r;
+}
+$fn: vm_alloc_secret(int64 tenant, int64 len) -> int64 {
+    vm_big_enter();
+    $var: int64 r <- vm_alloc_secret_unlocked(tenant, len);
+    vm_big_leave();
+    $ret r;
+}
+$fn: vm_alloc_dma(int64 tenant, int64 len, int64 pref) -> int64 {
+    vm_big_enter();
+    $var: int64 r <- vm_alloc_dma_unlocked(tenant, len, pref);
+    vm_big_leave();
+    $ret r;
+}
+$fn: vm_free(int64 tenant, int64 id) -> int64 {
+    vm_big_enter();
+    $var: int64 r <- vm_free_unlocked(tenant, id);
+    vm_big_leave();
+    $ret r;
+}
+$fn: vm_resolve(int64 ptrval, int64 size, int64 write) -> int64 {
+    vm_big_enter();
+    $var: int64 r <- vm_resolve_unlocked(ptrval, size, write);
+    vm_big_leave();
+    $ret r;
+}
+$fn: vm_budget_key(int64 t, int64 key, int64 value) -> int64 {
+    vm_big_enter();
+    $var: int64 r <- vm_budget_key_unlocked(t, key, value);
+    vm_big_leave();
+    $ret r;
+}
+$fn: vm_set_budget(int64 t, int64 init_bytes, int64 init_percent, int64 min_bytes, int64 max_bytes, int64 max_percent, int64 headroom) -> int64 {
+    vm_big_enter();
+    $var: int64 r <- vm_set_budget_unlocked(t, init_bytes, init_percent, min_bytes, max_bytes, max_percent, headroom);
+    vm_big_leave();
+    $ret r;
+}
+$fn: vmem_set_budget(int64 t, int64 init_bytes, int64 init_percent, int64 min_bytes, int64 max_bytes, int64 max_percent, int64 headroom) -> int64 {
+    vm_big_enter();
+    $var: int64 r <- vmem_set_budget_unlocked(t, init_bytes, init_percent, min_bytes, max_bytes, max_percent, headroom);
+    vm_big_leave();
+    $ret r;
+}
+$fn: vmem_budget_stats(int64 t, ptr out) -> int64 {
+    vm_big_enter();
+    $var: int64 r <- vmem_budget_stats_unlocked(t, out);
+    vm_big_leave();
+    $ret r;
 }
