@@ -342,7 +342,7 @@ $fn: got_boot(ptr g, uint64 arena_bytes, uint64 seed, uint64 entropy_mode, uint6
 $fn: got_credential(ptr g) -> uint64 { $ret gl64(g, G_BOOT_CRED); }
 $fn: got_configure(ptr g, uint64 session, uint64 rekey_ms, uint64 jitter_us, uint64 ops_per_rot, uint64 ratio_milli, uint64 cow_floor_us) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
-    $if (rekey_ms == 0 || ratio_milli > 1000 || jitter_us > rekey_ms * 1000) { $ret E_POLICY_INVALID; }
+    $if (rekey_ms == 0 || rekey_ms > 0xFFFFFFFFFF || ratio_milli > 1000 || jitter_us > rekey_ms * 1000) { $ret E_POLICY_INVALID; }
     gs64(g, G_REKEY_MS, rekey_ms); gs64(g, G_JITTER_US, jitter_us); gs64(g, G_OPS_PER_ROT, ops_per_rot);
     gs64(g, G_RATIO_MILLI, ratio_milli); gs64(g, G_COW_FLOOR_US, cow_floor_us);
     $ret E_NONE;
@@ -359,6 +359,7 @@ $fn: got_budget_keys(ptr g, uint64 session, uint64 init_bytes, uint64 init_pct, 
 # a physical tier of the simulated host: pages is what is free there right now
 $fn: got_tier_init(ptr g, uint64 session, uint64 tier, uint64 free_pages) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $if (tier >= 6) { $ret E_TIER_UNAVAILABLE; }
     $ret pb_init(g, tier, free_pages);
 }
 # derive the starting budget of every tier and of the metadata from the memory that is free now
@@ -889,7 +890,14 @@ $fn: got_bind(ptr g, uint64 tenant, uint64 logical_req, uint64 tier, uint64 node
         i <- i + 1;
     }
     $var: ptr row <- heap_alloc_grow(g, ROW_SIZE);
-    $if (ptr_u(row) == 0) { $ret 0; }
+    $if (ptr_u(row) == 0) {
+        # no row for the handle: give back the pages and the page table, or they stay taken for good
+        $var: uint64 u <- 0;
+        $while (u < np) { page_release(g, pe_get_phys(g, pe_at(pt, u), key, handle, u, epoch), true); u <- u + 1; }
+        heap_free(g, pt, np * PE_SIZE);
+        gs64(err, 0, E_BUDGET_EXCEEDED);
+        $ret 0;
+    }
     gs8(row, R_STATE, ROW_FULL); gs8(row, R_TIER, first_tier); gs8(row, R_NODE, node); gs8(row, R_COH, 0);
     gs16(row, R_FLAGS, flags & 0xFFFF); gs16(row, R_TENANT, tenant);
     gs64(row, R_HANDLE, handle); gs64(row, R_LOGICAL, logical); gs64(row, R_LEN, len); gs64(row, R_NPAGES, np);
@@ -2319,7 +2327,7 @@ $fn: got_read(ptr g, uint64 tenant, uint64 handle, uint64 off, ptr dst, uint64 n
     $var: ptr row <- owner_row(g, tenant, handle, err);
     $if (ptr_u(row) == 0) { $ret gl64(err, 0); }
     $if ((gl16(row, R_FLAGS) & F_QUARANTINE) != 0) { $ret E_QUARANTINED_BANK; }
-    $if (off + n > gl64(row, R_LEN) || off + n < off) { $ret E_SIZE_OVERFLOW; }
+    $if (off > gl64(row, R_LEN) || n > gl64(row, R_LEN) - off) { $ret E_SIZE_OVERFLOW; }
     $var: uint64 done <- 0;
     $var: ptr tmp <- scr_page(g, 1);
     $if (ptr_u(tmp) == 0) { $ret E_BUDGET_EXCEEDED; }
@@ -2466,7 +2474,7 @@ $fn: got_write(ptr g, uint64 tenant, uint64 handle, uint64 off, ptr src, uint64 
     $if (ptr_u(row) == 0) { $ret gl64(err, 0); }
     $if ((gl16(row, R_FLAGS) & F_FROZEN) != 0) { $ret E_FROZEN_WRITE; }
     $if ((gl16(row, R_FLAGS) & F_QUARANTINE) != 0) { $ret E_QUARANTINED_BANK; }
-    $if (off + n > gl64(row, R_LEN) || off + n < off) { $ret E_SIZE_OVERFLOW; }
+    $if (off > gl64(row, R_LEN) || n > gl64(row, R_LEN) - off) { $ret E_SIZE_OVERFLOW; }
     $var: uint64 done <- 0;
     $while (done < n) {
         $var: uint64 pos <- off + done;
@@ -2701,6 +2709,7 @@ $fn: got_ecc_event(ptr g, uint64 session, uint64 phys, uint64 kind) -> uint64 {
 # also drives them: dedup and deltas are the first lever when the budget is tight, then cold origins are demoted to the compressed and
 # storage tiers, the tables are rebuilt smaller (a rotation builds a right sized shadow), the pre-staged pool and the scratch pages are returned.
 $fn: got_can_grow(ptr g, uint64 tier, uint64 bytes) -> bool {
+    $if (bytes > 0x0000FFFFFFFFFFFF || (tier >= 6 && tier != 255)) { $ret false; }
     $if (tier == 255) { $ret meta_can_grow(g, bytes); }
     $ret pb_can_grow(g, tier, (bytes + PAGE_SIZE - 1) // PAGE_SIZE);
 }
@@ -2771,7 +2780,10 @@ $fn: got_release_slots(ptr g, uint64 session, uint64 steps) -> uint64 {
     dedup_trim(g);
     got_reclaim(g);
     $var: uint64 s <- 0;
-    $while (s < steps) { meta_shrink(g); s <- s + 1; }
+    # the work of one call is bounded: a huge count must not hold the processor
+    $var: uint64 most <- steps;
+    $if (most > 4096) { most <- 4096; }
+    $while (s < most) { meta_shrink(g); s <- s + 1; }
     # tier budgets: pages above use plus a small reserve go back to the host
     t <- 0;
     $while (t < 6) {

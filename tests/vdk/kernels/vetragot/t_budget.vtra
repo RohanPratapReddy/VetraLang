@@ -1,11 +1,11 @@
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
 $import: h;
-$fn: fillp(ptr p, uint64 n, uint64 seed) -> void {
+$unsafe $fn: fillp(ptr p, uint64 n, uint64 seed) -> void {
     $var: uint64 i <- 0;
     $while (i < n) { gs8(p, i, ((i * 17 + seed * 3 + (i // 3)) & 255)); i <- i + 1; }
 }
-$fn: main(int64 argc, ptr argv) -> int64 {
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr g <- $sys_mmap(268435456) as ptr;
     # 4096 free dram pages, 5 percent to start, up to 80 percent, 10 percent stay free
     $if (vg_setup(g, 4096, 5) != E_NONE) { $ret 1; }
@@ -35,7 +35,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     # growth stopped at the maximum (80 percent of the free pages) or at the headroom of the host, never beyond
     $if (grew < 2) { $ret 4; }
     $if (gl64(err, 0) != E_BUDGET_EXCEEDED && gl64(err, 0) != E_QUOTA_SUM && gl64(err, 0) != E_FALLBACK_EXHAUSTED) { $ret 5; }
-    $if (pb_budget(g, TIER_DRAM) > 4095 * 80 / 100 + 1) { $ret 6; }
+    $if (pb_budget(g, TIER_DRAM) > 4095 * 80 // 100 + 1) { $ret 6; }
     $if (gl64(tr_rec(g, TIER_DRAM), 80) < gl64(tr_rec(g, TIER_DRAM), 88)) { $ret 7; }
     $var: uint64 peak <- pb_budget(g, TIER_DRAM);
     # the host takes memory back (pressure from another process): growth is refused, the headroom is respected

@@ -1,5 +1,5 @@
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
-$fn: boot(ptr g) -> void {
+$unsafe $fn: boot(ptr g) -> void {
     gs64(g, G_HEAP_BASE, (g + 65536) as uint64); gs64(g, G_HEAP_CUR, (g + 65536) as uint64); gs64(g, G_HEAP_END, (g + 16000000) as uint64);
     gs64(g, G_CRC_TAB, (g + 20480) as uint64);
     crc_build(g);
@@ -8,11 +8,11 @@ $fn: boot(ptr g) -> void {
     rng_init(g, 42, 0);
     ebr_init(g);
 }
-$fn: put_key(ptr k) -> void {
+$unsafe $fn: put_key(ptr k) -> void {
     store_u64(k, 0x336d555778bed685); store_u64(k + 8, 0xa806d542fe52447f);
     store_u64(k + 16, 0xfdb20dfb8a800301); store_u64(k + 24, 0x1bf54941aff6bf4a);
 }
-$fn: main(int64 argc, ptr argv) -> int64 {
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr g <- $sys_mmap(16777216) as ptr;
     boot(g);
     # poly1305, RFC 8439 2.5.2

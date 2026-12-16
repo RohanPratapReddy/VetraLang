@@ -1,7 +1,7 @@
 $import: common;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
-$fn: tr_ok(int64 s, int64 g, int64 want) -> bool { $ret cmp_next(s, g) == want; }
-$fn: main(int64 argc, ptr argv) -> int64 {
+$unsafe $fn: tr_ok(int64 s, int64 g, int64 want) -> bool { $ret cmp_next(s, g) == want; }
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     # every transition of the compaction machine (Section 8.3) and the refusals
     $if (!tr_ok(CS_IDLE, G_PRESSURE, CS_FLUSHING) || !tr_ok(CS_IDLE, G_SHADOW_READY, CS_SHADOW) || !tr_ok(CS_SHADOW, G_REKEY_TIMER, CS_REKEY)) { $ret 1; }
     $if (!tr_ok(CS_SHADOW, G_REDELTA, CS_DEDUP) || !tr_ok(CS_SHADOW, G_SHADOW_FAILED, CS_CATASTROPHIC) || !tr_ok(CS_FLUSHING, G_GAPS, CS_SLIDING)) { $ret 2; }

@@ -368,7 +368,11 @@ $fn: vm_lsr(int64 x, int64 n) -> int64 {
 $fn: vm_p(int64 a) -> ptr { $ret a as ptr; }
 $fn: vm_min(int64 a, int64 b) -> int64 { $if (a < b) { $ret a; } $ret b; }
 $fn: vm_max(int64 a, int64 b) -> int64 { $if (a > b) { $ret a; } $ret b; }
-$fn: vm_align_up(int64 v, int64 a) -> int64 { $ret (v + a - 1) & (0 - a); }
+# saturates at the last aligned value: a size near the largest number is then refused by the caller's bound instead of trapping here
+$fn: vm_align_up(int64 v, int64 a) -> int64 {
+    $if (a > 0 && v > 9223372036854775807 - a) { $ret 9223372036854775807 & (0 - a); }
+    $ret (v + a - 1) & (0 - a);
+}
 $fn: vm_is_pow2(int64 v) -> bool { $ret v > 0 && (v & (v - 1)) == 0; }
 $fn: vm_popcount(int64 x) -> int64 {
     $var: int64 n <- 0;
@@ -2082,13 +2086,13 @@ $fn: vm_alloc_ex(int64 tenant, int64 len, int64 pref, int64 align, int64 flags, 
     $var: ptr tn <- vm_tenant_rec(tenant);
     $if (tn as int64 == 0) { $ret vm_fail(VM_E_NOT_OWNER); }
     $var: int64 tlim <- vm_tenant_limit(tenant);
+    # the size is bounded before it is added to what the tenant holds: a huge request is refused, not an overflow trap
+    $if (len < 0 || len > 0x00FFFFFFFFFF) { $ret vm_fail(VM_E_SIZE_OVERFLOW); }
     $if (tlim > 0 && vm_rd(tn, 8) + len > tlim) { $ret vm_fail(VM_E_BUDGET_EXCEEDED); }
-    $if (len < 0) { $ret vm_fail(VM_E_SIZE_OVERFLOW); }
     $var: int64 al <- align;
     $if (al == 0) { al <- 8; }
     $if (!vm_is_pow2(al) || al > 1073741824) { $ret vm_fail(VM_E_INVALID_ALIGNMENT); }
     $if (pref < 0 || pref >= VM_TIER_COUNT) { $ret vm_fail(VM_E_TIER_UNAVAILABLE); }
-    $if (len > 0 && len > 0x00FFFFFFFFFF) { $ret vm_fail(VM_E_SIZE_OVERFLOW); }
     $var: int64 fl <- flags | VM_F_PERM_R | VM_F_PERM_W;
     $if ((flags & VM_F_SECRET) != 0) {
         fl <- fl | VM_F_NO_DEDUP | VM_F_NO_COMPRESS;
@@ -2117,6 +2121,11 @@ $fn: vm_alloc_ex(int64 tenant, int64 len, int64 pref, int64 align, int64 flags, 
         $var: int64 phys <- 0;
         $if (len == 0) { phys <- 0; got <- 1; tier <- t; $break; }
         phys <- vm_tier_alloc(t, len, al, guard);
+        # freed frames wait for their grace periods: they are taken back before the budget is asked to grow
+        $if (phys == 0 && vm_rd(c, VC_EBR_COUNT) > 0) {
+            vm_ebr_advance(); vm_ebr_advance(); vm_ebr_advance();
+            phys <- vm_tier_alloc(t, len, al, guard);
+        }
         $if (phys == 0) {
             # the budget of the tier is full: it grows by what the request needs when the free memory of the host allows it
             $var: int64 needb <- vm_align_up(vm_max(len, 1), VM_PAGE) + guard * VM_PAGE;
@@ -2256,7 +2265,7 @@ $fn: vm_resolve(int64 ptrval, int64 size, int64 write) -> int64 {
     # the colour tag of the pointer must match the allocation
     $if (vm_ptr_colour(ptrval) != 0 && vm_ptr_colour(ptrval) != vm_rd(tr, TR_COLOUR)) { $ret vm_fail(VM_E_TAG_MISMATCH); }
     $var: int64 rel <- off - vm_rd(tr, TR_LOGICAL);
-    $if (rel + size > vm_rd(tr, TR_LEN)) { $ret vm_fail(VM_E_POISONED_POINTER); }
+    $if (size > vm_rd(tr, TR_LEN) - rel) { $ret vm_fail(VM_E_POISONED_POINTER); }
     $if (write == 1) {
         $if (vm_row_has(tr, VM_F_FROZEN)) { $ret vm_fail(VM_E_FROZEN_SLAB_WRITE); }
         $if (!vm_row_has(tr, VM_F_PERM_W)) { $ret vm_fail(VM_E_PROTECTION_CONFLICT); }
@@ -2626,6 +2635,10 @@ $fn: vm_budget_key(int64 t, int64 key, int64 value) -> int64 {
 $fn: vm_set_budget(int64 t, int64 init_bytes, int64 init_percent, int64 min_bytes, int64 max_bytes, int64 max_percent, int64 headroom) -> int64 {
     $if (!vm_running() || t < 0 || t >= VM_TIER_COUNT) { $ret vm_fail(VM_E_BUDGET_INVALID); }
     $if (max_bytes != 0 && max_bytes < min_bytes) { $ret vm_fail(VM_E_BUDGET_INVALID); }
+    # byte values and percentages outside their ranges are refused before any of them is multiplied or added
+    $var: int64 top <- 0x0000FFFFFFFFFFFF;
+    $if (init_bytes < 0 || init_bytes > top || min_bytes < 0 || min_bytes > top || max_bytes < 0 || max_bytes > top || headroom < 0 || headroom > top) { $ret vm_fail(VM_E_BUDGET_INVALID); }
+    $if (init_percent < 0 || init_percent > 100 || max_percent < 0 || max_percent > 100) { $ret vm_fail(VM_E_BUDGET_INVALID); }
     $var: ptr d <- vm_tier(t);
     $var: int64 r <- vm_budget_key(t, BKEY_MIN_BYTES, 0);
     $if (r < 0) { $ret r; }

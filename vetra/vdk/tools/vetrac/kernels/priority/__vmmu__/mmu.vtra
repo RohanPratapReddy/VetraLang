@@ -763,7 +763,7 @@ $fn: pfn_valid(ptr m, int64 pfn) -> bool { $ret pfn >= 0 && pfn < hd(m, H_FRAMES
 $fn: pm_word_ptr(ptr m, int64 paddr) -> ptr { $ret (hd(m, H_PHYS_BASE) + paddr) as ptr; }
 $fn: pm_ecc_ptr(ptr m, int64 paddr) -> ptr { $ret (hd(m, H_ECC_BASE) + (paddr >&s 3)) as ptr; }
 $fn: pm_valid(ptr m, int64 paddr, int64 n) -> bool {
-    $ret paddr >= 0 && n >= 0 && paddr + n <= hd(m, H_FRAMES) * PAGE_BYTES;
+    $ret paddr >= 0 && n >= 0 && n <= hd(m, H_FRAMES) * PAGE_BYTES && paddr <= hd(m, H_FRAMES) * PAGE_BYTES - n;
 }
 $fn: pm_w64(ptr m, int64 paddr, int64 v) -> void {
     store_i64(pm_word_ptr(m, paddr), v);
@@ -1688,6 +1688,7 @@ $fn: pool_room(ptr m, int64 tier) -> int64 {
     $ret room;
 }
 $fn: vmmu_can_grow(ptr m, int64 bytes) -> bool {
+    $if (bytes < 0 || bytes > 0x0000FFFFFFFFFFFF) { $ret false; }
     $var: int64 need <- mh_pages_for(bytes);
     $ret hd(m, H_META_USED) + need <= hd(m, H_META_MAX_PAGES);
 }
@@ -2799,7 +2800,7 @@ $fn: vmmu_resolve(ptr m, int64 tenant, int64 p, int64 len, int64 access) -> int6
     $if ((fl & FL_DEAD) != 0) { hs(m, H_LAST_FAULT, FK_STALE); $ret neg(fail(m, E_STALE_ADDR_REF)); }
     $if ((fl & FL_QUARANTINE) != 0) { hs(m, H_LAST_FAULT, FK_QUARANTINE); $ret neg(fail(m, E_QUARANTINED_BANK)); }
     $if (meta_tenant(mt) != tenant) { $ret neg(fail(m, E_NOT_OWNER)); }
-    $if (len < 0 || off + len > start + ro(b, W_LEN)) { hs(m, H_LAST_FAULT, FK_GUARD); $ret neg(fail(m, E_OUT_OF_BOUNDS)); }
+    $if (len < 0 || off > start + ro(b, W_LEN) - len) { hs(m, H_LAST_FAULT, FK_GUARD); $ret neg(fail(m, E_OUT_OF_BOUNDS)); }
     $var: int64 perms <- meta_perms(mt);
     $if ((access & ACC_WRITE) != 0) {
         $if ((fl & FL_FROZEN) != 0) { hs(m, H_LAST_FAULT, FK_FROZEN); $ret neg(fail(m, E_FROZEN_SLAB_WRITE)); }
@@ -5809,6 +5810,8 @@ $fn: vmmu_ptr_add(ptr m, int64 p, int64 delta) -> int64 {
     $var: ptr le <- lx_ent(m, idx);
     $var: int64 start <- load_i64(le);
     $var: int64 len <- load_i64(le + 8);
+    # a step that leaves the number range leaves every mapping as well
+    $if (delta > 0x0000FFFFFFFFFFFF || delta < 0 - 0x0000FFFFFFFFFFFF || p < 0 || p > 9223372036854775807 - 0x0000FFFFFFFFFFFF) { $ret p | POISON_BIT; }
     $var: int64 np <- p + delta;
     $var: int64 no <- ptr_offset(np);
     $if (no < start || no > start + len) { $ret p | POISON_BIT; }
@@ -5866,7 +5869,7 @@ $fn: vmmu_adopt_frames(ptr m, int64 tok, int64 tier, int64 pfn, int64 n) -> int6
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     $if (tier < 0 || tier >= TIER_COUNT || tier_absent(m, tier) || n <= 0) { $ret fail(m, E_TIER_UNAVAILABLE); }
-    $if (pfn < tier_first(m, tier) || pfn + n > tier_first(m, tier) + tier_frames(m, tier)) { $ret fail(m, E_ALLOCATED_SPACE_VIOLATION); }
+    $if (pfn < tier_first(m, tier) || n < 0 || n > tier_frames(m, tier) || pfn > tier_first(m, tier) + tier_frames(m, tier) - n) { $ret fail(m, E_ALLOCATED_SPACE_VIOLATION); }
     $var: int64 k <- 0;
     $while (k < n) {
         $var: int64 s <- fm_state(m, pfn + k);
@@ -5892,6 +5895,8 @@ $fn: vmmu_adopt_frames(ptr m, int64 tok, int64 tier, int64 pfn, int64 n) -> int6
 $fn: vmmu_mark_foreign(ptr m, int64 tok, int64 tier, int64 pfn, int64 n) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
+    # a tier or a run of frames that cannot exist is refused before any table is indexed
+    $if (tier < 0 || tier >= TIER_COUNT || pfn < 0 || pfn > 0x7FFFFFFFFF || n < 0 || n > hd(m, H_FRAMES)) { $ret fail(m, E_ALLOCATED_SPACE_VIOLATION); }
     $var: int64 k <- 0;
     $var: int64 done <- 0;
     $while (k < n) {
@@ -5938,6 +5943,7 @@ $fn: vmmu_describe(ptr m, int64 handle, ptr out) -> int64 {
 # statistics of a tier (the record of the API): 0 capacity, 1 used, 2 pinned, 3 quarantined, 4 free runs, 5 largest free run, 6 hint misses, 7 promotions,
 # 8 demotions, 9 pressure in percent
 $fn: vmmu_tier_stats(ptr m, int64 tier, ptr out) -> void {
+    $if (tier < 0 || tier >= TIER_COUNT) { $ret; }
     $var: int64 runs <- 0;
     $var: int64 quar <- 0;
     $var: int64 f <- tier_first(m, tier);
@@ -6496,6 +6502,7 @@ $fn: vmmu_policy_predict(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 
 $fn: vmmu_spill(ptr m, int64 tok, int64 tier, int64 want, int64 nmax) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
+    $if (tier < 0 || tier >= TIER_COUNT) { $ret neg(fail(m, E_POLICY_INVALID)); }
     $var: int64 moved <- 0;
     $var: int64 round <- 0;
     $while (moved < nmax && tier_free(m, tier) < want && round < nmax) {
@@ -6571,7 +6578,7 @@ $const: int64 CL_BEAT_LIMIT_US <- 50;
 $fn: vmmu_clone_signal(ptr m, int64 tok, int64 fill_pm, int64 now_ms) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
-    $if (fill_pm < 0 || fill_pm > 1000) { $ret neg(fail(m, E_POLICY_INVALID)); }
+    $if (fill_pm < 0 || fill_pm > 1000 || now_ms < 0 || now_ms > 0x000FFFFFFFFFFFFF) { $ret neg(fail(m, E_POLICY_INVALID)); }
     $var: int64 f <- (3 * fill_pm + 7 * hd(m, H_CL_EWMA)) // 10;
     hs(m, H_CL_EWMA, f);
     $var: int64 d <- 0;
@@ -6670,6 +6677,7 @@ $fn: vmmu_checkpoint_policy(ptr m, int64 tok, int64 interval_ms, int64 retain_ms
 $fn: vmmu_checkpoint_tick(ptr m, int64 tok, int64 now_ms) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
+    $if (now_ms < 0 || now_ms > 0x000FFFFFFFFFFFFF) { $ret neg(fail(m, E_POLICY_INVALID)); }
     $if (hd(m, H_QUIESCED) != 0 || hd(m, H_FALLBACK_LEVEL) >= 2) { $ret 0; }
     $if (hd(m, H_CKPT_LAST_MS) != 0 && now_ms - hd(m, H_CKPT_LAST_MS) < hd(m, H_CKPT_INTERVAL_MS)) { $ret 0; }
     $var: int64 s <- vmmu_checkpoint(m, tok);
@@ -6682,6 +6690,7 @@ $fn: vmmu_checkpoint_tick(ptr m, int64 tok, int64 now_ms) -> int64 {
 $fn: vmmu_checkpoint_finish(ptr m, int64 tok, bool clean, int64 now_ms) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
+    $if (now_ms < 0 || now_ms > 0x000FFFFFFFFFFFFF) { $ret fail(m, E_POLICY_INVALID); }
     $if (clean) { hs(m, H_CKPT_FAULTED, 0); $ret vmmu_checkpoint_release(m, tok); }
     hs(m, H_CKPT_FAULTED, 1);
     hs(m, H_CKPT_STAMP_MS, now_ms + 1);
@@ -6964,7 +6973,7 @@ $fn: vmmu_contain_healthy(ptr m, bool ok) -> void { $if (ok) { hs(m, H_CONT_HEAL
 $fn: vmmu_contain_raise(ptr m, int64 tok, int64 level, int64 now_ms, ptr out) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
-    $if (level < 1 || level > 5) { $ret neg(fail(m, E_POLICY_INVALID)); }
+    $if (level < 1 || level > 5 || now_ms < 0 || now_ms > 0x000FFFFFFFFFFFFF) { $ret neg(fail(m, E_POLICY_INVALID)); }
     $var: int64 cur <- hd(m, H_FALLBACK_LEVEL);
     hs(m, H_CONT_T0, now_ms + 1);
     hs(m, H_CONT_HEALTHY, 0);

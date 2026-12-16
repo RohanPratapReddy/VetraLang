@@ -2,7 +2,7 @@ $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
-$fn: text(ptr p, int64 n) -> void {
+$unsafe $fn: text(ptr p, int64 n) -> void {
     $var: int64 i <- 0;
     $var: int64 k <- 0;
     $while (i < n) {
@@ -13,7 +13,7 @@ $fn: text(ptr p, int64 n) -> void {
         k <- k + 1;
     }
 }
-$fn: roundtrip(int64 codec, ptr src, int64 n, ptr fr, ptr back, int64 fcap) -> int64 {
+$unsafe $fn: roundtrip(int64 codec, ptr src, int64 n, ptr fr, ptr back, int64 fcap) -> int64 {
     $var: int64 fl <- 0;
     $if (codec == CD_SOA_SPLIT) { fl <- st_compress_soa(src, n, 4, fr, fcap, 1); }
     $if (codec == CD_CHAIN) { fl <- st_compress_chain(src, n, CD_BYTE_SHUFFLE, 4, 0, fr, fcap, 1); }
@@ -26,7 +26,7 @@ $fn: roundtrip(int64 codec, ptr src, int64 n, ptr fr, ptr back, int64 fcap) -> i
     $if (!vm_mem_eq(src, back, n)) { $ret 102; }
     $ret 0;
 }
-$fn: main(int64 argc, ptr argv) -> int64 {
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
     $var: int64 N <- 20000;
     $var: ptr src <- $sys_mmap(1 <&s 20) as ptr;

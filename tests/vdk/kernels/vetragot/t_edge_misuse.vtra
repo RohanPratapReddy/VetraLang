@@ -1,0 +1,54 @@
+# Misuse and limits of the residency table: bad tenants, sizes, handles and ranges answer with their error and change nothing.
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
+$import: h;
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr g <- $sys_mmap(268435456) as ptr;
+    $if (vg_setup(g, 8192, 20) != E_NONE) { $ret 1; }
+    $var: ptr sc <- $sys_mmap(1048576) as ptr;
+    $var: ptr err <- sc;
+    $var: ptr buf <- sc + 4096;
+    # binds that must be refused
+    $if (got_bind(g, 0, 0, TIER_DRAM, 0, 0, 0, err) != 0 || gl64(err, 0) != E_SIZE_OVERFLOW) { $ret 2; }
+    $if (got_bind(g, 0, 0, TIER_DRAM, 0, 0xFFFFFFFFFFFFFFFF, 0, err) != 0 || gl64(err, 0) != E_SIZE_OVERFLOW) { $ret 3; }
+    $if (got_bind(g, 500000, 0, TIER_DRAM, 0, 4096, 0, err) != 0 || gl64(err, 0) != E_NOT_OWNER) { $ret 4; }
+    $if (got_bind(g, 0xFFFFFFFFFFFFFFFF, 0, TIER_DRAM, 0, 4096, 0, err) != 0) { $ret 5; }
+    $if (got_bind(g, 0, 0, 99, 0, 4096, 0, err) != 0) { $ret 6; }
+    $if (got_bind(g, 0, 0, TIER_DRAM, 0, 0x0000FFFFFFFFFFFF, 0, err) != 0 || gl64(err, 0) != E_BUDGET_EXCEEDED) { $ret 7; }
+    # one good handle, and every access outside it
+    $var: uint64 h <- got_bind(g, 0, 0, TIER_DRAM, 0, 8192, 0, err);
+    $if (h == 0) { $ret 8; }
+    $if (got_read(g, 0, h, 8192, buf, 1) != E_SIZE_OVERFLOW) { $ret 9; }
+    $if (got_read(g, 0, h, 8191, buf, 2) != E_SIZE_OVERFLOW) { $ret 10; }
+    $if (got_read(g, 0, h, 0xFFFFFFFFFFFFFFFF, buf, 16) != E_SIZE_OVERFLOW) { $ret 11; }
+    $if (got_read(g, 0, h, 16, buf, 0xFFFFFFFFFFFFFFFF) != E_SIZE_OVERFLOW) { $ret 12; }
+    $if (got_write(g, 0, h, 0xFFFFFFFFFFFFFFFF, buf, 16) != E_SIZE_OVERFLOW) { $ret 13; }
+    $if (got_write(g, 0, h, 8192, buf, 1) != E_SIZE_OVERFLOW) { $ret 14; }
+    $if (got_read(g, 0, h, 8192, buf, 0) != E_NONE) { $ret 15; }
+    # another tenant and handles that do not exist
+    $if (got_read(g, 1, h, 0, buf, 8) != E_NOT_OWNER) { $ret 16; }
+    $if (got_free(g, 1, h) != E_NOT_OWNER) { $ret 17; }
+    $if (got_read(g, 0, 0, 0, buf, 8) == E_NONE || got_read(g, 0, h + 1000, 0, buf, 8) == E_NONE) { $ret 18; }
+    $if (got_free(g, 0, 0xFFFFFFFFFFFFFFFF) == E_NONE) { $ret 19; }
+    # pins hold the handle; unpinning what is not pinned is refused
+    $if (got_unpin(g, 0, h) != E_POLICY_INVALID) { $ret 20; }
+    $if (got_pin(g, 0, h) != E_NONE || got_free(g, 0, h) != E_PROTECTION_CONFLICT) { $ret 21; }
+    $if (got_unpin(g, 0, h) != E_NONE) { $ret 22; }
+    $if (got_freeze(g, 0, h) != E_NONE || got_write(g, 0, h, 0, buf, 8) != E_FROZEN_WRITE) { $ret 23; }
+    # freed once: every later use of the number is refused
+    $if (got_free(g, 0, h) != E_NONE) { $ret 24; }
+    $if (got_free(g, 0, h) == E_NONE || got_read(g, 0, h, 0, buf, 8) == E_NONE || got_pin(g, 0, h) == E_NONE) { $ret 25; }
+    # many rounds of bind, write, read and free give every page and handle back
+    $var: uint64 i <- 0;
+    $while (i < 20000) {
+        $var: uint64 x <- got_bind(g, 0, 0, TIER_DRAM, 0, 4096 * (1 + i % 4), 0, err);
+        $if (x == 0) { $ret 26; }
+        gs64(buf, 0, i);
+        $if (got_write(g, 0, x, 8, buf, 8) != E_NONE) { $ret 27; }
+        gs64(buf, 64, 0);
+        $if (got_read(g, 0, x, 8, buf + 64, 8) != E_NONE || gl64(buf, 64) != i) { $ret 28; }
+        $if (got_free(g, 0, x) != E_NONE) { $ret 29; }
+        i <- i + 1;
+    }
+    $ret 0;
+}

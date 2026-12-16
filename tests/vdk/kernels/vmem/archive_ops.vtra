@@ -4,13 +4,13 @@ $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
 $var: int64 g_po;
 $var: int64 g_do;
-$fn: put(ptr man, int64 i, ptr paths, ptr data, ptr path, int64 pl, ptr body, int64 bl, int64 mode, int64 kind) -> void {
+$unsafe $fn: put(ptr man, int64 i, ptr paths, ptr data, ptr path, int64 pl, ptr body, int64 bl, int64 mode, int64 kind) -> void {
     vm_mem_copy(paths + g_po, path, pl);
     vm_mem_copy(data + g_do, body, bl);
     st_wr32(man + i * 40, 0, g_po); st_wr32(man + i * 40, 4, pl); st_wr64(man + i * 40, 8, g_do); st_wr64(man + i * 40, 16, bl); st_wr32(man + i * 40, 24, mode); st_wr32(man + i * 40, 28, kind); st_wr64(man + i * 40, 32, 0);
     g_po <- g_po + pl; g_do <- g_do + bl;
 }
-$fn: main(int64 argc, ptr argv) -> int64 {
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
     $var: ptr man <- $sys_mmap(1 <&s 16) as ptr;
     $var: ptr paths <- $sys_mmap(1 <&s 16) as ptr;

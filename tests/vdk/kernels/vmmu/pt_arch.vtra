@@ -1,7 +1,7 @@
 $import: common;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
 # every architecture: 4 KiB, 2 MiB and (where the format has it) 1 GiB leaves, permission round trips, reclaim of empty directories
-$fn: one_arch(int64 arch) -> int64 {
+$unsafe $fn: one_arch(int64 arch) -> int64 {
     $var: ptr m <- mk_unit(arch, 2, 256);
     $if (m as int64 == 0) { $ret 1; }
     $var: int64 as <- vmmu_as_create(m, g_tok, arch, 1);
@@ -50,7 +50,7 @@ $fn: one_arch(int64 arch) -> int64 {
     $if (vmmu_as_destroy(m, g_tok, as) != 0) { $ret 29; }
     $ret 0;
 }
-$fn: main(int64 argc, ptr argv) -> int64 {
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $var: int64 a <- 0;
     $while (a < ARCH_COUNT) {
         $var: int64 r <- one_arch(a);

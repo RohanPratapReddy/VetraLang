@@ -1,0 +1,40 @@
+# Huge, negative and stale arguments to the memory management unit: every one is refused with a status, none of them traps.
+$import: common;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit(ARCH_X86_4, 2, 4096);
+    $if (m as int64 == 0) { $ret 1; }
+    $var: int64 t <- g_tok;
+    $var: int64 most <- 9223372036854775807;
+    $var: int64 rw <- PERM_R | PERM_W;
+    $if (vmmu_map_new(m, t, 1, TIER_DRAM, 0, 4096, rw, 0) > 0) { $ret 2; }
+    $if (vmmu_map_new(m, t, 1, TIER_DRAM, 0 - 4096, 4096, rw, 0) > 0) { $ret 3; }
+    $if (vmmu_map_new(m, t, 1, TIER_DRAM, most, 4096, rw, 0) > 0) { $ret 4; }
+    $if (vmmu_map_new(m, t, 1, TIER_DRAM, 4096, 3, rw, 0) > 0) { $ret 5; }
+    $if (vmmu_map_new(m, t, 1, 99, 4096, 4096, rw, 0) > 0) { $ret 6; }
+    $if (vmmu_map_new(m, t + 1, 1, TIER_DRAM, 4096, 4096, rw, 0) > 0) { $ret 7; }
+    $var: int64 h <- vmmu_map_new(m, t, 1, TIER_DRAM, 4 * 4096, 4096, rw, 0);
+    $if (h <= 0) { $ret 8; }
+    $var: int64 p <- vmmu_handle_ptr(m, h);
+    $if (vmmu_resolve(m, 1, p, 8, ACC_READ) < 0) { $ret 9; }
+    $if (vmmu_resolve(m, 1, p, most, ACC_READ) >= 0) { $ret 10; }
+    $if (vmmu_resolve(m, 1, p + 4096, most - 8, ACC_READ) >= 0) { $ret 11; }
+    $if (vmmu_resolve(m, 1, p, 0 - 1, ACC_READ) >= 0) { $ret 12; }
+    $if (vmmu_resolve(m, 2, p, 8, ACC_READ) >= 0) { $ret 13; }
+    $if (vmmu_resolve(m, 1, 0 - 1, 8, ACC_READ) >= 0) { $ret 14; }
+    $if (vmmu_resolve(m, 1, 0, 8, ACC_READ) >= 0) { $ret 15; }
+    $if (pm_valid(m, most, 8) || pm_valid(m, 8, most) || pm_valid(m, 0 - 1, 8)) { $ret 16; }
+    $if (vmmu_free(m, t, 1, 0) == 0 || vmmu_free(m, t, 1, most) == 0) { $ret 17; }
+    $if (vmmu_free(m, t, 2, h) == 0) { $ret 18; }
+    $if (vmmu_free(m, t, 1, h) != 0) { $ret 19; }
+    $if (vmmu_free(m, t, 1, h) == 0 || vmmu_resolve(m, 1, p, 8, ACC_READ) >= 0) { $ret 20; }
+    $var: int64 i <- 0;
+    $while (i < 20000) {
+        $var: int64 x <- vmmu_map_new(m, t, 1, TIER_DRAM, 4096 * (1 + i % 4), 4096, rw, 0);
+        $if (x <= 0) { $ret 21; }
+        $if (vmmu_free(m, t, 1, x) != 0) { $ret 22; }
+        i <- i + 1;
+    }
+    $if (tables_verify(m) != 0) { $ret 23; }
+    $ret 0;
+}

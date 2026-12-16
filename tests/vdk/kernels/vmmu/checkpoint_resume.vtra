@@ -1,12 +1,12 @@
 $import: common;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
-$fn: fill(ptr m, int64 tenant, int64 h, int64 seed) -> void {
+$unsafe $fn: fill(ptr m, int64 tenant, int64 h, int64 seed) -> void {
     $var: int64 p <- vmmu_handle_ptr(m, h);
     $var: int64 n <- vmmu_handle_len(m, h) // 8;
     $var: int64 k <- 0;
     $while (k < n) { $if (k % 7 != 3) { vmmu_store64(m, tenant, p + k * 8, seed + k * 13); } k <- k + 1; }
 }
-$fn: check(ptr m, int64 tenant, int64 h, int64 seed) -> bool {
+$unsafe $fn: check(ptr m, int64 tenant, int64 h, int64 seed) -> bool {
     $var: int64 p <- vmmu_handle_ptr(m, h);
     $var: int64 n <- vmmu_handle_len(m, h) // 8;
     $var: int64 k <- 0;
@@ -18,7 +18,7 @@ $fn: check(ptr m, int64 tenant, int64 h, int64 seed) -> bool {
     }
     $ret true;
 }
-$fn: main(int64 argc, ptr argv) -> int64 {
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr a <- mk_unit(ARCH_X86_4, 2, 2048);
     $var: int64 tok_a <- g_tok;
     $var: int64 h1 <- vmmu_map_new(a, tok_a, 1, TIER_DRAM, 3 * 4096 + 100, 4096, PERM_R | PERM_W, FL_GUARD);

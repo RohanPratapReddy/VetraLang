@@ -1,13 +1,13 @@
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
-$fn: hexbyte(ptr s, int64 i) -> int64 {
+$unsafe $fn: hexbyte(ptr s, int64 i) -> int64 {
     $var: int64 a <- load_u8(s + i * 2) as int64;
     $var: int64 b <- load_u8(s + i * 2 + 1) as int64;
     $if (a > 96) { a <- a - 87; } $else { a <- a - 48; }
     $if (b > 96) { b <- b - 87; } $else { b <- b - 48; }
     $ret a * 16 + b;
 }
-$fn: unhex(ptr dst, ptr s, int64 n) -> void { $var: int64 i <- 0; $while (i < n) { store_u8(dst + i, hexbyte(s, i) as uint8); i <- i + 1; } }
-$fn: main(int64 argc, ptr argv) -> int64 {
+$unsafe $fn: unhex(ptr dst, ptr s, int64 n) -> void { $var: int64 i <- 0; $while (i < n) { store_u8(dst + i, hexbyte(s, i) as uint8); i <- i + 1; } }
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $var: Arr[int64:4] key;
     $var: ptr k <- (&key) as ptr;
     unhex(k, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", 32);

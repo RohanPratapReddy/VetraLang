@@ -1,6 +1,6 @@
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
-$fn: pr(ptr tag, int64 tl, int64 v) -> void {
+$unsafe $fn: pr(ptr tag, int64 tl, int64 v) -> void {
     $var: ptr b <- $sys_mmap(64) as ptr;
     $sys_write(2, tag, tl);
     $var: int64 x <- v;
@@ -11,11 +11,11 @@ $fn: pr(ptr tag, int64 tl, int64 v) -> void {
     $while (d > 0) { store_u8(b + n, (48 + x // d) as uint8); n <- n + 1; x <- x % d; d <- d // 10; }
     store_u8(b + n, 10); $sys_write(2, b, n + 1);
 }
-$fn: fill_text(ptr p, int64 n) -> void {
+$unsafe $fn: fill_text(ptr p, int64 n) -> void {
     $var: int64 i <- 0;
     $while (i < n) { store_u8(p + i, (97 + (i * 7 + i // 5) % 6) as uint8); i <- i + 1; }
 }
-$fn: round(int64 codec, ptr src, int64 n, int64 unit, int64 aux) -> int64 {
+$unsafe $fn: round(int64 codec, ptr src, int64 n, int64 unit, int64 aux) -> int64 {
     $var: ptr f <- $sys_mmap(n * 3 + 65536) as ptr;
     $var: ptr back <- $sys_mmap(n + 4096) as ptr;
     $var: int64 fl <- st_compress_with(codec, src, n, unit, aux, f, n * 3 + 65536, 1);
@@ -25,7 +25,7 @@ $fn: round(int64 codec, ptr src, int64 n, int64 unit, int64 aux) -> int64 {
     $if (!vm_mem_eq(src, back, n)) { $ret 30000; }
     $ret 0;
 }
-$fn: main(int64 argc, ptr argv) -> int64 {
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $if (vm_boot(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
     $var: int64 n <- 4000;
     $var: ptr t <- $sys_mmap(65536) as ptr;

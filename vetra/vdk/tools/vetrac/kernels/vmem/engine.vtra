@@ -32,6 +32,10 @@ $fn: vm_private_frame(int64 len, int64 al, ptr out) -> int64 {
         i <- i + 1;
         $if (!vm_tier_present(t) || t == VM_T4_ZRAM) { $continue; }
         $var: int64 p <- vm_tier_alloc(t, vm_max(len, 1), al, 0);
+        $if (p == 0 && vm_rd(vm_ctl(), VC_EBR_COUNT) > 0) {
+            vm_ebr_advance(); vm_ebr_advance(); vm_ebr_advance();
+            p <- vm_tier_alloc(t, vm_max(len, 1), al, 0);
+        }
         $if (p == 0) {
             $var: int64 need <- vm_align_up(vm_max(len, 1), VM_PAGE);
             $if (vm_budget_grow(t, need, 1) >= 0) { p <- vm_tier_alloc(t, vm_max(len, 1), al, 0); }
@@ -219,6 +223,7 @@ $fn: vm_st32(int64 p, int64 v) -> int64 { $var: int64 r <- vm_touch(p, 4, 1); $i
 $fn: vm_st64(int64 p, int64 v) -> int64 { $var: int64 r <- vm_touch(p, 8, 1); $if (r < 0) { $ret r; } store_i64(vm_p(r), v); vm_note_write(vm_tier_of_addr(r), r, 8); $ret 0; }
 # copies between two pointers of the unified memory (the same bytes through two translations)
 $fn: vmem_copy(int64 dst, int64 src, int64 n) -> int64 {
+    $if (n < 0 || n > 0x00FFFFFFFFFF) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
     $var: ptr tmp <- st_tmp(n + 16);
     $if (tmp as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
     $var: int64 r <- vmem_read(src, tmp, n);
@@ -1648,7 +1653,11 @@ $fn: vm_pump(int64 max) -> int64 {
     }
     $ret done;
 }
-$fn: vm_alloc_async(int64 tenant, int64 len, int64 tier, int64 align) -> int64 { $ret vm_async_submit(AQ_ALLOC, tenant, len, tier, align, 0); }
+$fn: vm_alloc_async(int64 tenant, int64 len, int64 tier, int64 align) -> int64 {
+    # the length is added to what the tier has pending: it is bounded first
+    $if (len < 0 || len > 0x00FFFFFFFFFF) { $ret vm_fail(VM_E_SIZE_OVERFLOW); }
+    $ret vm_async_submit(AQ_ALLOC, tenant, len, tier, align, 0);
+}
 $fn: vm_migrate_async(int64 tenant, int64 id, int64 target) -> int64 { $ret vm_async_submit(AQ_MIGRATE, tenant, id, target, 0, 0); }
 $fn: vm_fill_async(int64 tenant, int64 dst, int64 src, int64 n) -> int64 { $ret vm_async_submit(AQ_FILL, tenant, dst, src, n, 0); }
 $fn: vm_compact_async(int64 tenant, int64 tier) -> int64 { $ret vm_async_submit(AQ_COMPACT, tenant, tier, 0, 0, 0); }
@@ -3460,7 +3469,7 @@ $fn: vm_borrow_range(int64 tenant, int64 id, int64 kind, int64 off, int64 n, int
     $if (kind != BK_SHARED && kind != BK_EXCL) { $ret vm_fail(VM_E_POLICY_INVALID); }
     $if (kind == BK_EXCL && (vm_row_has(tr, VM_F_FROZEN))) { $ret vm_fail(VM_E_FROZEN_SLAB_WRITE); }
     $var: int64 len <- vm_rd(tr, TR_LEN);
-    $if (off < 0 || n < 0 || off + n > len) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
+    $if (off < 0 || n < 0 || off > len || n > len - off) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
     $var: int64 aff <- (off & 0xFFFFFFFF) | (n <&s 32);
     $var: int64 cur <- vm_rd(tr, TR_REFHEAD);
     $while (cur != 0) {
@@ -3927,6 +3936,7 @@ $const: int64 POP_ON_DEMAND <- 2;
 # a buffer aligned to the huge page: more pages are taken, the leading and trailing pages return to the pool, the aligned run is mapped
 $fn: vm_alloc_huge(int64 tenant, int64 len, int64 tier) -> int64 {
     $if (len < VM_HUGE_BYTES) { $ret vm_fail(VM_E_INVALID_ALIGNMENT); }
+    $if (len > 0x00FFFFFFFFFF) { $ret vm_fail(VM_E_SIZE_OVERFLOW); }
     $if (!vm_tier_present(tier)) { $ret vm_fail(VM_E_TIER_UNAVAILABLE); }
     $var: int64 need <- div_trunc(len + VM_PAGE - 1, VM_PAGE);
     $var: int64 extra <- VM_HUGE_BYTES // VM_PAGE;
@@ -5445,7 +5455,7 @@ $fn: vmem_catastrophic_fallback_clear() -> void { vm_wr(vm_ctl(), VC_AUX + FC_A_
 $fn: vm_region_row(int64 p, int64 len) -> ptr {
     $var: ptr r <- vm_row_of_ptr(p);
     $if (r as int64 == 0) { vm_fail(VM_E_ADDR_TRANS_MISS); $ret r; }
-    $if (len < 0 || vm_ptr_offset(p) - vm_rd(r, TR_LOGICAL) + len > vm_rd(r, TR_LEN)) { vm_fail(VM_E_INDEX_BOUNDS); $ret 0 as ptr; }
+    $if (len < 0 || len > vm_rd(r, TR_LEN) - (vm_ptr_offset(p) - vm_rd(r, TR_LOGICAL))) { vm_fail(VM_E_INDEX_BOUNDS); $ret 0 as ptr; }
     $ret r;
 }
 $fn: vm_bytes_of_count(int64 count, int64 elem) -> int64 {
@@ -5672,7 +5682,7 @@ $fn: vmem_route_compute_and_tier(int64 tenant, int64 p, int64 bytes, int64 unit,
     $ret 0;
 }
 $fn: vmem_enable_hetero_mesh_coexec(int64 cpu, int64 gpu, int64 mpu, int64 barrier_free, int64 cpu_pct, int64 gpu_pct, int64 mpu_pct) -> int64 {
-    $if (barrier_free != 1 || cpu_pct < 0 || gpu_pct < 0 || mpu_pct < 0 || cpu_pct + gpu_pct + mpu_pct != 100) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $if (barrier_free != 1 || cpu_pct < 0 || gpu_pct < 0 || mpu_pct < 0 || cpu_pct > 100 || gpu_pct > 100 || mpu_pct > 100 || cpu_pct + gpu_pct + mpu_pct != 100) { $ret vm_fail(VM_E_POLICY_INVALID); }
     $if ((cpu == 0 && cpu_pct != 0) || (gpu == 0 && gpu_pct != 0) || (mpu == 0 && mpu_pct != 0)) { $ret vm_fail(VM_E_POLICY_INVALID); }
     $var: ptr c <- vm_ctl();
     vm_wr(c, VC_AUX + FC_A_HETERO, (cpu & 1) | ((gpu & 1) <&s 1) | ((mpu & 1) <&s 2) | (cpu_pct <&s 8) | (gpu_pct <&s 16) | (mpu_pct <&s 24));

@@ -2570,7 +2570,7 @@ $impl: Ctl {
         $ret $cslf.port.set_budget($cslf.bud[bi].tier, dv, $cslf.bud[bi].current);
     }
     $fn: charge($cslf, bi: int64, bytes: int64) -> int64 {
-        $if ($cslf.bud[bi].used + bytes > $cslf.bud[bi].current) { $ret ERR_UC_BUDGET_EXCEEDED; }
+        $if (bytes > $cslf.bud[bi].current || $cslf.bud[bi].used > $cslf.bud[bi].current - bytes) { $ret ERR_UC_BUDGET_EXCEEDED; }
         $cslf.bud[bi].used <- $cslf.bud[bi].used + bytes;
         $cslf.bud[bi].peak_used <- max_i($cslf.bud[bi].peak_used, $cslf.bud[bi].used);
         $ret 0;

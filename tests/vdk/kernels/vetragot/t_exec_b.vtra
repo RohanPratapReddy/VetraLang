@@ -3,17 +3,17 @@ $import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/plane;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/exec;
 $import: h;
-$fn: ld_ok(ptr g, uint64 exec, uint64 node) -> uint64 { $ret E_NONE; }
-$fn: fillp(ptr p, uint64 n, uint64 seed) -> void {
+$unsafe $fn: ld_ok(ptr g, uint64 exec, uint64 node) -> uint64 { $ret E_NONE; }
+$unsafe $fn: fillp(ptr p, uint64 n, uint64 seed) -> void {
     $var: uint64 i <- 0;
     $while (i < n) { gs8(p, i, ((i * 7 + seed * 13 + (i // 5)) & 255)); i <- i + 1; }
 }
-$fn: rawrow(ptr g, uint64 d, uint64 key) -> ptr {
+$unsafe $fn: rawrow(ptr g, uint64 d, uint64 key) -> ptr {
     $var: uint64 i <- set_find(g, d, key);
     $if (i == NO_ROW) { $ret u_ptr(0); }
     $ret set_rows(g, d) + i * ROW_SIZE;
 }
-$fn: main(int64 argc, ptr argv) -> int64 {
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr g <- $sys_mmap(268435456) as ptr;
     $if (vg_setup(g, 8192, 20) != E_NONE) { $ret 1; }
     $var: uint64 s <- vg_session(g);

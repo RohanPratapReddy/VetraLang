@@ -1,22 +1,22 @@
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
 $import: h;
-$fn: fillp(ptr p, uint64 n, uint64 seed) -> void {
+$unsafe $fn: fillp(ptr p, uint64 n, uint64 seed) -> void {
     $var: uint64 i <- 0;
     $while (i < n) { gs8(p, i, ((i * 31 + seed * 7 + (i // 7)) & 255)); i <- i + 1; }
 }
-$fn: bind_write(ptr g, uint64 ten, uint64 flags, ptr data, uint64 len, ptr err) -> uint64 {
+$unsafe $fn: bind_write(ptr g, uint64 ten, uint64 flags, ptr data, uint64 len, ptr err) -> uint64 {
     $var: uint64 h <- got_bind(g, ten, 0, TIER_DRAM, 0, len, flags, err);
     $if (h == 0) { $ret 0; }
     $if (got_write(g, ten, h, 0, data, len) != E_NONE) { $ret 0; }
     $ret h;
 }
-$fn: same(ptr g, uint64 ten, uint64 h, ptr want, uint64 len, ptr tmp) -> bool {
+$unsafe $fn: same(ptr g, uint64 ten, uint64 h, ptr want, uint64 len, ptr tmp) -> bool {
     g_zero(tmp, len);
     $if (got_read(g, ten, h, 0, tmp, len) != E_NONE) { $ret false; }
     $ret g_equal(tmp, want, len);
 }
-$fn: main(int64 argc, ptr argv) -> int64 {
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr g <- $sys_mmap(268435456) as ptr;
     $if (vg_setup(g, 8192, 20) != E_NONE) { $ret 1; }
     $var: uint64 s <- vg_session(g);

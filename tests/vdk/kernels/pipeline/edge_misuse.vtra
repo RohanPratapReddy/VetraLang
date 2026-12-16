@@ -1,0 +1,82 @@
+$privilege: ring0;
+# Misuse and limits of the waitlist kernel: every call with a bad argument or in the wrong state answers with its status and changes nothing.
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (kernel_boot_storage() != R_OK) { $ret 1; }
+    $if (kernel_boot_storage() != R_OK) { $ret 2; }
+    # nothing is ready, and ids that were never made are refused
+    $if (pipe_dequeue_next() != NIL) { $ret 3; }
+    $if (pipe_complete(NIL, 0) != R_NO_TASK) { $ret 4; }
+    $if (pipe_cancel(NIL) != R_NO_TASK) { $ret 5; }
+    $if (pipe_submit(NIL) != R_NO_TASK) { $ret 6; }
+    $if (pipe_reap(NIL) != R_NO_TASK) { $ret 7; }
+    $if (pipe_add_dep(NIL, NIL) != R_NO_TASK) { $ret 8; }
+    $if (pipe_complete(0xFFFFFFFFFFFFFFFE, 0) != R_NO_TASK) { $ret 9; }
+    $if (pipe_submit(0x123456789ABCDEF) != R_NO_TASK) { $ret 10; }
+    $if (task_new(LANE_COUNT, 0, 0, 0) != NIL) { $ret 11; }
+    $if (task_new(0xFFFFFFFFFFFFFFFF, 0, 0, 0) != NIL) { $ret 12; }
+    # a task waits for itself, and two tasks for each other
+    $var: uint64 a <- task_new(2, 7, 0, 0);
+    $var: uint64 b <- task_new(2, 8, 0, 0);
+    $if (a == NIL || b == NIL) { $ret 13; }
+    $if (pipe_add_dep(a, a) != R_CYCLE) { $ret 14; }
+    $if (pipe_add_dep(a, b) != R_OK) { $ret 15; }
+    $if (pipe_add_dep(b, a) != R_CYCLE) { $ret 16; }
+    # completion before the task was submitted, and a second submission
+    $if (pipe_complete(a, 0) != R_BAD_STATE) { $ret 17; }
+    $if (pipe_reap(a) != R_BAD_STATE) { $ret 18; }
+    $if (pipe_submit(a) != R_OK) { $ret 19; }
+    $if (pipe_submit(a) != R_BAD_STATE) { $ret 20; }
+    $if (pipe_submit(b) != R_OK) { $ret 21; }
+    # the first runs, the second only after it, each completes once
+    $if (pipe_dequeue_next() != a) { $ret 22; }
+    $if (pipe_dequeue_next() != NIL) { $ret 23; }
+    $if (pipe_complete(a, 0) != R_OK) { $ret 24; }
+    $if (pipe_complete(a, 0) != R_BAD_STATE) { $ret 25; }
+    $if (pipe_dequeue_next() != b) { $ret 26; }
+    $if (pipe_complete(b, 5) != R_OK) { $ret 27; }
+    $if (pipe_cancel(b) != R_BAD_STATE) { $ret 28; }
+    # a released row refuses its old id
+    $if (pipe_reap(a) != R_OK) { $ret 29; }
+    $if (pipe_reap(a) != R_NO_TASK) { $ret 30; }
+    $if (pipe_complete(a, 0) != R_NO_TASK) { $ret 31; }
+    $if (pipe_reap(b) != R_OK) { $ret 32; }
+    # frozen lanes take no new work onto the ring and lose none of it
+    $var: uint64 c <- task_new(1, 9, 0, 0);
+    $if (pipe_freeze() == 0 || !pipe_is_frozen()) { $ret 33; }
+    $if (pipe_freeze() != 0) { $ret 34; }
+    $var: int64 sc <- pipe_submit(c);
+    $if (sc != R_OK && sc != R_DIVERTED && sc != R_FROZEN) { $ret 35; }
+    $if (pipe_thaw() == 0 || pipe_is_frozen()) { $ret 36; }
+    # a record that was diverted waits in the overflow list until the executor moves it back to the ring
+    $if (sc == R_DIVERTED && ovf_drain(16) != 1) { $ret 48; }
+    $if (pipe_dequeue_next() != c) { $ret 37; }
+    $if (pipe_complete(c, 0) != R_OK || pipe_reap(c) != R_OK) { $ret 38; }
+    # a long run of make, submit, run and release leaks no row and no edge: far more rounds than the tables have rows
+    $var: uint64 i <- 0;
+    $while (i < 300000) {
+        $var: uint64 x <- task_new(2, i, 0, 0);
+        $var: uint64 y <- task_new(3, i, 0, 0);
+        $if (x == NIL || y == NIL) { $ret 39; }
+        $if (pipe_add_dep(x, y) != R_OK) { $ret 40; }
+        $if (pipe_submit(x) != R_OK || pipe_submit(y) != R_OK) { $ret 41; }
+        $if (pipe_dequeue_next() != x || pipe_complete(x, 0) != R_OK) { $ret 42; }
+        $if (pipe_dequeue_next() != y || pipe_complete(y, 0) != R_OK) { $ret 43; }
+        $if (pipe_reap(x) != R_OK || pipe_reap(y) != R_OK) { $ret 44; }
+        i <- i + 1;
+    }
+    # the table fills to its limit, answers NIL, and recovers when rows are given back
+    $var: uint64 first <- task_new(3, 0, 0, 0);
+    $var: uint64 made <- 1;
+    $var: uint64 last <- first;
+    $while (made < 8000000) {
+        $var: uint64 t <- task_new(3, made, 0, 0);
+        $if (t == NIL) { $break; }
+        last <- t;
+        made <- made + 1;
+    }
+    $if (made >= 8000000) { $ret 45; }
+    $if (pipe_cancel(last) != R_OK || pipe_reap(last) != R_OK) { $ret 46; }
+    $if (task_new(3, 1, 0, 0) == NIL) { $ret 47; }
+    $ret 0;
+}

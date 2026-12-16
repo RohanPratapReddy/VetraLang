@@ -2,9 +2,9 @@ $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
-$fn: fl(int64 v, int64 d) -> int64 { $ret st_f32_bits((v as float32) / (d as float32)); }
-$fn: fabsd(ptr a, ptr b, int64 i) -> float32 { $ret st_fabs(st_f32_make(vm_rd32(a, i * 4)) - st_f32_make(vm_rd32(b, i * 4))); }
-$fn: main(int64 argc, ptr argv) -> int64 {
+$unsafe $fn: fl(int64 v, int64 d) -> int64 { $ret st_f32_bits((v as float32) / (d as float32)); }
+$unsafe $fn: fabsd(ptr a, ptr b, int64 i) -> float32 { $ret st_fabs(st_f32_make(vm_rd32(a, i * 4)) - st_f32_make(vm_rd32(b, i * 4))); }
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
     # half precision
     $if (st_f16_from_bits(st_f32_bits(1.0)) != 0x3C00 || st_f16_from_bits(st_f32_bits(65504.0)) != 0x7BFF || st_f16_from_bits(0xC0000000) != 0xC000) { $ret 2; }
@@ -95,4 +95,4 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     }
     $ret 0;
 }
-$fn: st_mf_val_to_f(int64 bits) -> float32 { $ret st_f32_make(bits); }
+$unsafe $fn: st_mf_val_to_f(int64 bits) -> float32 { $ret st_f32_make(bits); }

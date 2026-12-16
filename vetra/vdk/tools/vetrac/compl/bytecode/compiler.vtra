@@ -535,7 +535,8 @@ $fn: name_rules_check(ptr cx, int64 start, int64 k) -> void {
     $if (r == NR_DIGIT_FIRST) { diag_emit(cx, E_NAME_DIGIT, start, 0 as ptr); $ret; }
     $if (r == NR_RESERVED) {
         $if (rd(cx, P_MOD) == rd(cx, P_PRELUDE)) { $ret; }
-        $if (nr_kernel_known(p, k) || intrinsic_kind(p, k) != 0 || sec_intrinsic_kind(cx, p, k) != 0) { $ret; }
+        # the name of a registered package stands in the path of an import of it
+        $if (nr_kernel_known(p, k) || nr_package_known(p, k) || intrinsic_kind(p, k) != 0 || sec_intrinsic_kind(cx, p, k) != 0) { $ret; }
         diag_emit(cx, E_NAME_RESERVED, start, 0 as ptr); $ret;
     }
     diag_emit(cx, E_NAME_CHARACTER, start, 0 as ptr);

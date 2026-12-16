@@ -2,7 +2,7 @@ $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
-$fn: fbits(int64 v) -> int64 {
+$unsafe $fn: fbits(int64 v) -> int64 {
     $var: int64 sign <- 0;
     $var: int64 q <- v;
     $if (q < 0) { q <- 0 - q; sign <- 2147483648; }
@@ -11,7 +11,7 @@ $fn: fbits(int64 v) -> int64 {
     $ret sign | ((126 + nb) <&s 23) | ((q <&s (24 - nb)) & 8388607);
 }
 # every mutation of a frame (each byte flipped in three ways, each truncation, one trailing byte) must end with a status or the right data, never a fault
-$fn: fuzz_frame(ptr fr, int64 fl, ptr work, ptr back) -> int64 {
+$unsafe $fn: fuzz_frame(ptr fr, int64 fl, ptr work, ptr back) -> int64 {
     $var: int64 n <- 0;
     $var: int64 i <- 0;
     $while (i < fl && i < 400) {
@@ -33,7 +33,7 @@ $fn: fuzz_frame(ptr fr, int64 fl, ptr work, ptr back) -> int64 {
     st_decode(work, fl + 1, back, 70000);
     $ret n;
 }
-$fn: main(int64 argc, ptr argv) -> int64 {
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
     $var: ptr src <- $sys_mmap(1 <&s 20) as ptr;
     $var: ptr back <- $sys_mmap(1 <&s 20) as ptr;

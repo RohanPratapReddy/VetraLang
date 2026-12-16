@@ -1,15 +1,15 @@
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
 $import: h;
-$fn: fillp(ptr p, uint64 n, uint64 seed) -> void {
+$unsafe $fn: fillp(ptr p, uint64 n, uint64 seed) -> void {
     $var: uint64 i <- 0;
     $while (i < n) { gs8(p, i, ((i * 29 + seed * 11 + (i // 5)) & 255)); i <- i + 1; }
 }
-$fn: phys_of(ptr g, uint64 s, uint64 h, uint64 page, ptr ph) -> uint64 {
+$unsafe $fn: phys_of(ptr g, uint64 s, uint64 h, uint64 page, ptr ph) -> uint64 {
     $if (got_resolve_page(g, s, h, page, ph) != E_NONE) { $ret 0; }
     $ret gl64(ph, 0);
 }
-$fn: main(int64 argc, ptr argv) -> int64 {
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr g <- $sys_mmap(268435456) as ptr;
     $if (vg_setup(g, 8192, 20) != E_NONE) { $ret 1; }
     $var: uint64 s <- vg_session(g);

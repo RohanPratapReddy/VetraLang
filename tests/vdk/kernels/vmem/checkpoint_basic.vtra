@@ -2,17 +2,17 @@ $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
-$fn: fillp(ptr p, int64 n, int64 seed) -> void {
+$unsafe $fn: fillp(ptr p, int64 n, int64 seed) -> void {
     $var: int64 i <- 0;
     $while (i < n) { store_u8(p + i, ((i * 5 + seed + i // 7) & 255) as uint8); i <- i + 1; }
 }
-$fn: flip_file_byte(ptr path, int64 at) -> void {
+$unsafe $fn: flip_file_byte(ptr path, int64 at) -> void {
     $var: ptr buf <- $sys_mmap(1 <&s 22) as ptr;
     $var: int64 n <- vm_read_file_all(path, buf, 1 <&s 22);
     store_u8(buf + at, (vm_u8(buf + at) ^ 0x40) as uint8);
     vm_write_file(path, buf, n);
 }
-$fn: main(int64 argc, ptr argv) -> int64 {
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $sys_mkdir("/root/.tmp/vmem_ck", 0x1ED);
     $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
     $var: int64 t <- vm_attach_tenant(1001);

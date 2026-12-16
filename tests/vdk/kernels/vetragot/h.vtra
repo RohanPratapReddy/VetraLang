@@ -3,8 +3,8 @@ $import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
 # common set up of the tests: a booted kernel with four tiers, budgets applied (20 percent of the free pages to start, up to 80 percent,
 # 10 percent stay free), one host controller, tenants 0 and 1 attached with a third of the budget each.
 # The session token of ring zero is kept at G_SCR_MISC + 600 of the control block (a test helper, not a kernel convention).
-$fn: vg_session(ptr g) -> uint64 { $ret gl64(g, G_SCR_MISC + 600); }
-$fn: vg_setup(ptr g, uint64 dram_pages, uint64 init_pct) -> uint64 {
+$unsafe $fn: vg_session(ptr g) -> uint64 { $ret gl64(g, G_SCR_MISC + 600); }
+$unsafe $fn: vg_setup(ptr g, uint64 dram_pages, uint64 init_pct) -> uint64 {
     $var: uint64 r <- got_boot(g, 268435456, 7, 0, 1);
     $if (r != E_NONE) { $ret r; }
     $var: uint64 s <- ring0_enter(g, got_credential(g));

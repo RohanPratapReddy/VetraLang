@@ -2,9 +2,9 @@ $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
-$fn: fill(ptr p, int64 n) -> void { $var: int64 x <- 12345; $var: int64 i <- 0; $while (i < n) { x <- (x * 1103515245 + 12345) & 0x7FFFFFFF; store_u8(p + i, (97 + (x >&s 16) % 6) as uint8); i <- i + 1; } }
-$fn: rd(int64 h, int64 off, ptr dst, int64 n) -> int64 { $var: int64 v <- vm_view_open(h, 0, vm_rd(vm_tt_find(h), TR_LEN)); $var: int64 r <- vm_view_decode_slice(v, off, n, dst, n); vm_view_close(v); $ret r; }
-$fn: main(int64 argc, ptr argv) -> int64 {
+$unsafe $fn: fill(ptr p, int64 n) -> void { $var: int64 x <- 12345; $var: int64 i <- 0; $while (i < n) { x <- (x * 1103515245 + 12345) & 0x7FFFFFFF; store_u8(p + i, (97 + (x >&s 16) % 6) as uint8); i <- i + 1; } }
+$unsafe $fn: rd(int64 h, int64 off, ptr dst, int64 n) -> int64 { $var: int64 v <- vm_view_open(h, 0, vm_rd(vm_tt_find(h), TR_LEN)); $var: int64 r <- vm_view_decode_slice(v, off, n, dst, n); vm_view_close(v); $ret r; }
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 1; }
     vm_fake_enable(17179869184, 8589934592);
     $var: int64 t <- vm_attach_tenant(8001);

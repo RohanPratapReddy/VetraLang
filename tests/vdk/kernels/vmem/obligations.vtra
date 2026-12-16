@@ -3,16 +3,16 @@ $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/store;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/resilience;
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
 $var: int64 seed <- 12345;
-$fn: next(int64 n) -> int64 { seed <- wrapping_add(wrapping_mul(seed, 6364136223846793005), 1442695040888963407); $ret ((seed >&s 33) & 0x7FFFFFFF) % n; }
-$fn: fill(ptr p, int64 n, int64 tag) -> void { $var: int64 i <- 0; $while (i + 8 <= n) { vm_wr(p, i, tag * 1000003 + i); i <- i + 8; } }
-$fn: holds(int64 h, ptr tmp, int64 n, int64 tag) -> bool {
+$unsafe $fn: next(int64 n) -> int64 { seed <- wrapping_add(wrapping_mul(seed, 6364136223846793005), 1442695040888963407); $ret ((seed >&s 33) & 0x7FFFFFFF) % n; }
+$unsafe $fn: fill(ptr p, int64 n, int64 tag) -> void { $var: int64 i <- 0; $while (i + 8 <= n) { vm_wr(p, i, tag * 1000003 + i); i <- i + 8; } }
+$unsafe $fn: holds(int64 h, ptr tmp, int64 n, int64 tag) -> bool {
     $if (vmem_read(vm_ptr_of(h), tmp, n) < 0) { $ret false; }
     $var: int64 i <- 0;
     $while (i + 8 <= n) { $if (vm_rd(tmp, i) != tag * 1000003 + i) { $ret false; } i <- i + 8; }
     $ret true;
 }
 # alignment and size
-$fn: t_alignment(int64 t) -> int64 {
+$unsafe $fn: t_alignment(int64 t) -> int64 {
     $if (vmem_alloc(t, 8, 8, 2, 0) != 0 - 8340 || vm_alloc(t, 64, 2, 3) != 0 - 8340) { $ret 2; }
     $var: int64 a <- vm_alloc(t, 64, 2, 4096);
     $if (a < 0 || (vm_row_phys(vm_tt_find(a)) % 4096) != 0) { $ret 3; }
@@ -22,7 +22,7 @@ $fn: t_alignment(int64 t) -> int64 {
     $ret 0;
 }
 # exhaust tier one: the default allocation lands in dram and says so, the exact one fails
-$fn: t_fallback(int64 t) -> int64 {
+$unsafe $fn: t_fallback(int64 t) -> int64 {
     $var: ptr rec <- vm_map(4096);
     vm_budget_key(1, BKEY_MAX_BYTES, 4194304);
     $var: int64 i <- 0;
@@ -33,7 +33,7 @@ $fn: t_fallback(int64 t) -> int64 {
     $ret 0;
 }
 # pinned bytes keep their address through migration requests and a storm of compaction
-$fn: t_pin(int64 t) -> int64 {
+$unsafe $fn: t_pin(int64 t) -> int64 {
     $var: ptr hs <- vm_map(8192);
     $var: int64 i <- 0;
     $while (i < 200) { vm_wr(hs, i * 8, vm_alloc(t, 3000 + i * 40, 2, 8)); i <- i + 1; }
@@ -54,7 +54,7 @@ $fn: t_pin(int64 t) -> int64 {
     $ret 0;
 }
 # a hundred thousand moves under sixty four readers: never a stale byte, the epoch only rises
-$fn: t_relocation(int64 t) -> int64 {
+$unsafe $fn: t_relocation(int64 t) -> int64 {
     $var: ptr tmp <- vm_map(4096);
     $var: ptr src <- vm_map(4096);
     $var: int64 h <- vm_alloc(t, 256, 2, 8);
@@ -77,7 +77,7 @@ $fn: t_relocation(int64 t) -> int64 {
     $ret 0;
 }
 # identical and nearly identical pages: a write leaves the siblings alone and the saving is what the table says
-$fn: t_dedup(int64 t) -> int64 {
+$unsafe $fn: t_dedup(int64 t) -> int64 {
     vm_ctl_set(CK_DEDUP, 1);
     $var: ptr src <- vm_map(8192);
     $var: ptr tmp <- vm_map(8192);
@@ -115,7 +115,7 @@ $fn: t_dedup(int64 t) -> int64 {
     $ret 0;
 }
 # many rotations under load: a live handle never fails, an old token always does
-$fn: t_rotation(int64 t) -> int64 {
+$unsafe $fn: t_rotation(int64 t) -> int64 {
     $var: ptr tmp <- vm_map(4096);
     $var: ptr src <- vm_map(4096);
     $var: int64 h <- vm_alloc(t, 512, 2, 8);
@@ -138,7 +138,7 @@ $fn: t_rotation(int64 t) -> int64 {
     $ret 0;
 }
 # a storm of corrected errors retires the page without loss, double errors are rebuilt, the error comes only when every replica is gone
-$fn: t_ecc(int64 t) -> int64 {
+$unsafe $fn: t_ecc(int64 t) -> int64 {
     vm_ecc_enable();
     vm_ctl_set(CK_ECC_RETIRE, 4);
     $var: ptr tmp <- vm_map(16384);
@@ -173,7 +173,7 @@ $fn: t_ecc(int64 t) -> int64 {
     $ret 0;
 }
 # the slot file is cut and changed at random places: a restore yields a whole snapshot or an error, never half of one
-$fn: t_torn(int64 round) -> int64 {
+$unsafe $fn: t_torn(int64 round) -> int64 {
     $var: ptr tmp <- vm_map(16384);
     $var: ptr src <- vm_map(16384);
     $var: ptr key <- vm_map(4096);
@@ -227,7 +227,7 @@ $fn: t_torn(int64 round) -> int64 {
     $ret 0;
 }
 # random operations checked against a model: contents, ownership and the address map stay right
-$fn: t_fuzz(int64 t, int64 steps) -> int64 {
+$unsafe $fn: t_fuzz(int64 t, int64 steps) -> int64 {
     $var: ptr hs <- vm_map(4096);
     $var: ptr ln <- vm_map(4096);
     $var: ptr tg <- vm_map(4096);
@@ -267,7 +267,7 @@ $fn: t_fuzz(int64 t, int64 steps) -> int64 {
     $ret 0;
 }
 # guard bytes, frozen slabs and foreign protection keys answer their own errors and the process goes on
-$fn: t_guard(int64 t) -> int64 {
+$unsafe $fn: t_guard(int64 t) -> int64 {
     $var: ptr buf <- vm_map(4096);
     $var: int64 g <- vm_alloc(t, 1000, 2, 8);
     $if (vm_access_guarded(vm_ptr_of(g) + 990, buf, 11, 1) != 0 - 401) { $ret 90; }
@@ -282,7 +282,7 @@ $fn: t_guard(int64 t) -> int64 {
     $ret 0;
 }
 # the costs of the hot operations, measured; the bounds here are loose ones for a shared virtual machine
-$fn: t_bench(int64 t) -> int64 {
+$unsafe $fn: t_bench(int64 t) -> int64 {
     $var: int64 i <- 0;
     $var: int64 b0 <- __rdtsc__() as int64;
     $while (i < 20000) { $var: int64 h <- vm_alloc(t, 4096, 2, 64); vm_free(t, h); $if ((i & 255) == 0) { vm_ebr_advance(); vm_ebr_advance(); } i <- i + 1; }
@@ -304,13 +304,13 @@ $fn: t_bench(int64 t) -> int64 {
     $if (pair > 4000000 || pin > 2000000 || look > 1000000 || move > 400000000) { $ret 95; }
     $ret 0;
 }
-$fn: fresh() -> int64 {
+$unsafe $fn: fresh() -> int64 {
     vm_ctl_ptr <- 0;
     $if (vm_boot_full(0, 0, 64, 0 as ptr) < 0) { $ret 0 - 1; }
     vm_fake_enable(17179869184, 8589934592);
     $ret vm_attach_tenant(1);
 }
-$fn: main(int64 argc, ptr argv) -> int64 {
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $var: int64 t <- fresh();
     $var: int64 r <- t_alignment(t);
     $if (r != 0) { $ret r; }

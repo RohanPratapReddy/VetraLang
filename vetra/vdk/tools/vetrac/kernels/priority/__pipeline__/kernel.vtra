@@ -144,15 +144,20 @@ $fn: gate_ledger_init() -> void {
 
 # COMPUTE: opens a gate on worker w; a second open gate on the same worker is refused (no nesting)
 $fn: gate_enter(w: uint64, id: uint64) -> int64 {
+    $if (w >= 64 || id >= 16) { $ret R_BAD_ARG; }
     $if (gate_active[w] != 0) { gate_nested_refused <- gate_nested_refused + 1; $ret R_NESTED_GATE; }
     gate_active[w] <- id;
     gate_ops_now[w] <- 0;
     gate_entered[id] <- gate_entered[id] + 1;
     $ret R_OK;
 }
-$fn: gate_ops(w: uint64, n: uint64) -> void { gate_ops_now[w] <- gate_ops_now[w] + n; }
+$fn: gate_ops(w: uint64, n: uint64) -> void {
+    $if (w >= 64) { $ret; }
+    gate_ops_now[w] <- gate_ops_now[w] +% n;
+}
 # COMPUTE: closes the gate, records the maximum and any budget overrun; returns R_OVER_BUDGET when the count exceeded the budget of the gate or the global bound
 $fn: gate_exit(w: uint64) -> int64 {
+    $if (w >= 64) { $ret R_BAD_ARG; }
     $var: uint64 id <- gate_active[w];
     $if (id == 0) { $ret R_BAD_STATE; }
     $var: uint64 n <- gate_ops_now[w];
@@ -623,11 +628,18 @@ $fn: instr_row(instr: uint64) -> uint64 {
     $ret idx;
 }
 $fn: task_state_cas(idx: uint64, from: uint64, to: uint64) -> bool {
+    $if (idx >= TASK_MAX) { $ret false; }
     $var: uint64 old <- __atomic_cas64__((&task_state[idx]) as ptr, from, to);
     $ret old == from;
 }
-$fn: task_state_now(idx: uint64) -> uint64 { $ret __atomic_load64__((&task_state[idx]) as ptr); }
-$fn: task_pending_now(idx: uint64) -> uint64 { $ret __atomic_load64__((&task_pending[idx]) as ptr); }
+$fn: task_state_now(idx: uint64) -> uint64 {
+    $if (idx >= TASK_MAX) { $ret TS_FREE; }
+    $ret __atomic_load64__((&task_state[idx]) as ptr);
+}
+$fn: task_pending_now(idx: uint64) -> uint64 {
+    $if (idx >= TASK_MAX) { $ret 0; }
+    $ret __atomic_load64__((&task_pending[idx]) as ptr);
+}
 
 # COMPUTE (boot time): configuration defaults, the chunk pools with their base chunks, the gate ledger; idempotent. Nothing is installed beyond the base.
 $fn: kernel_boot_storage() -> int64 {
@@ -676,6 +688,8 @@ $fn: task_new(lane: uint64, payload: uint64, sig: uint64, flags: uint64) -> uint
 
 # COMPUTE: gives a finished row back (the generation makes stale instruction ids fail instr_row)
 $fn: task_release(idx: uint64) -> void {
+    # a row that does not exist, or one that is free already, is not given back a second time
+    $if (idx >= TASK_MAX || task_state_now(idx) == TS_FREE) { $ret; }
     __atomic_store64__((&task_state[idx]) as ptr, TS_FREE);
     __atomic_add64__((&live_tasks) as ptr, ATOMIC_MINUS_ONE);
     pool_free(POOL_TASK, idx);
@@ -704,6 +718,7 @@ $fn: task_rows_limit() -> uint64 {
 # is task `target` reachable from `start` along successor edges (iterative depth first search with a stamp, no recursion)
 $var: Arr[uint64:65536] dfs_stack;
 $fn: task_reaches(start: uint64, target: uint64) -> bool {
+    $if (start >= TASK_MAX || target >= TASK_MAX) { $ret false; }
     $if (start == target) { $ret true; }
     mark_stamp <- mark_stamp + 1;
     $var: uint64 sp <- 0;
@@ -754,6 +769,9 @@ $fn: pipe_add_dep(pred_instr: uint64, succ_instr: uint64) -> int64 {
         $if (__atomic_cas64__((&task_succ[p]) as ptr, head, e + 1) == head) { $ret R_OK; }
         tries <- tries + 1;
     }
+    # no edge was linked: take back the wait that was counted and the edge, or the successor would never run
+    __atomic_add64__((&task_pending[s]) as ptr, ATOMIC_MINUS_ONE);
+    pool_free(POOL_EDGE, e);
     $ret R_BUSY;
 }
 
@@ -1289,6 +1307,7 @@ $fn: admit(instr: uint64) -> void {
 
 # ASYNC: the dispatcher of one lane reads up to budget published records from the ring; one consumer at a time (a second caller returns 0 at once)
 $fn: pipe_scan(lane: uint64, budget: uint64) -> uint64 {
+    $if (lane >= LANE_COUNT) { $ret 0; }
     $if (__atomic_cas64__((&scan_busy[lane]) as ptr, 0, 1) != 0) { $ret 0; }
     $var: uint64 n <- 0;
     $while (n < budget) {
@@ -1336,6 +1355,8 @@ $fn: ovf_drain(budget: uint64) -> uint64 {
         $var: bool done <- false;
         $if (!stuck) {
             $var: ClaimSnap s <- wl_claim_load(ovf_lane[nd]);
+            # a record diverted by a frozen lane can find no segment at its position: this is not an interrupt path, so it installs one
+            $if (s.status == R_NO_SEGMENT && seg_install(ovf_lane[nd], s.pos >&s SEG_SHIFT) != R_BUDGET) { s <- wl_claim_load(ovf_lane[nd]); }
             $if (s.status == R_OK) {
                 $if (wl_claim_commit(ovf_lane[nd], s) == R_OK) {
                     wl_publish(ovf_lane[nd], s.pos, ovf_instr[nd], ovf_payload[nd], ovf_sig[nd], ovf_ticket[nd], ovf_pending[nd], ovf_flags[nd]);
@@ -1387,6 +1408,7 @@ $fn: pipe_depth() -> uint64 {
     $ret d;
 }
 $fn: pipe_depth_lane(lane: uint64) -> uint64 {
+    $if (lane >= LANE_COUNT) { $ret 0; }
     $ret slot_pos(lane) - __atomic_load64__((&wdeq[lane]) as ptr);
 }
 # everything that waits: ring records, overflow records and ready tasks
@@ -2160,9 +2182,20 @@ $fn: rl_factor() -> uint64 {
 }
 $fn: rl_refill_value(milli: uint64, last: uint64, now: uint64, c: uint64) -> uint64 {
     $if (now <= last) { $ret milli; }
-    $var: uint64 add <- (now - last) * rl_rate[c] * rl_factor() // rl_throttle_div[c];
-    $var: uint64 top <- rl_cap[c] * 1000;
-    $if (milli + add > top) { $ret top; }
+    # every factor is bounded before it is multiplied, and a class that was never configured divides by one: no input can trap
+    $var: uint64 delta <- now - last;
+    $if (delta > 0xFFFFFFFF) { delta <- 0xFFFFFFFF; }
+    $var: uint64 rate <- rl_rate[c];
+    $if (rate > 0xFFFFFF) { rate <- 0xFFFFFF; }
+    $var: uint64 factor <- rl_factor();
+    $if (factor > 0xFF) { factor <- 0xFF; }
+    $var: uint64 div <- rl_throttle_div[c];
+    $if (div == 0) { div <- 1; }
+    $var: uint64 add <- delta * rate * factor // div;
+    $var: uint64 cap <- rl_cap[c];
+    $if (cap > 0xFFFFFFFF) { cap <- 0xFFFFFFFF; }
+    $var: uint64 top <- cap * 1000;
+    $if (milli > top || add > top - milli) { $ret top; }
     $ret milli + add;
 }
 # COMPUTE: admit cost tokens of class c at logical time now (R_OK) or deny (R_DENIED, the reason in rl_last_reason: 1 bus saturated, 2 too few tokens, 3 contention)
@@ -2183,7 +2216,7 @@ $fn: rl_try_admit(c: uint64, cost: uint64, now: uint64) -> int64 {
         $var: uint64 have <- rl_refill_value(milli, last, now, c);
         $var: uint64 stamp <- last;
         $if (now > last) { stamp <- now; }
-        $if (have < cost * 1000) {
+        $if (cost > 0xFFFFFFFF || have < cost * 1000) {
             rl_denied[c] <- rl_denied[c] + 1;
             rl_last_reason <- 2;
             rl_note_denial(c);
@@ -2223,6 +2256,7 @@ $fn: rl_restore(c: uint64) -> void { rl_throttle_div[c] <- 1; }
 $fn: pipe_submit_limited(instr: uint64, c: uint64, cost: uint64, now: uint64) -> int64 {
     $var: uint64 idx <- instr_row(instr);
     $if (idx == NIL) { $ret R_NO_TASK; }
+    $if (c >= RC_COUNT) { $ret R_BAD_ARG; }
     $if (rl_try_admit(c, cost, now) == R_OK) { $ret pipe_submit(instr); }
     $if (!task_state_cas(idx, TS_NEW, TS_SUBMITTED)) { $ret R_BAD_STATE; }
     task_ticket[idx] <- __atomic_add64__((&ticket_counter) as ptr, 1);
@@ -2321,6 +2355,7 @@ $fn: th_detach(w: uint64) -> int64 {
 
 # fill of a lane in per mille of its installed slots
 $fn: pipe_fill_permille(lane: uint64) -> uint64 {
+    $if (lane >= LANE_COUNT) { $ret 1000; }
     $var: uint64 cap <- seg_installed[lane] * SEG_CAP;
     $if (cap == 0) { $ret 1000; }
     $var: uint64 f <- pipe_depth_lane(lane) * 1000 // cap;

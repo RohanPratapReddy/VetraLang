@@ -7,15 +7,15 @@ $import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/contro
 $import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/ports;
 $import: h;
 # the shapes of the controller's bridge: every hook returns the code of the callee (0 healthy or done), the signal word is party * 4096 + signal
-$fn: br_sig(int64 v) -> int64 { $ret rem_trunc(v, 4096); }
-$fn: got_h(ptr g) -> int64 { $ret port_health(g) as int64; }
-$fn: got_q(ptr g, uint64 s) -> int64 { $ret port_quiesce(g, s) as int64; }
-$fn: got_d(ptr g, uint64 s) -> int64 { $ret port_drain(g, s, 64) as int64; }
-$fn: got_r(ptr g, uint64 s) -> int64 { $ret port_resume(g, s) as int64; }
-$fn: got_x(ptr g, uint64 s) -> int64 { $ret port_reset(g, s) as int64; }
-$fn: got_s(ptr g, uint64 s, int64 v) -> int64 { $ret port_on_signal(g, s, br_sig(v) as uint64) as int64; }
-$fn: ld_ok(ptr g, uint64 exec, uint64 node) -> uint64 { $ret E_NONE; }
-$fn: main(int64 argc, ptr argv) -> int64 {
+$unsafe $fn: br_sig(int64 v) -> int64 { $ret rem_trunc(v, 4096); }
+$unsafe $fn: got_h(ptr g) -> int64 { $ret port_health(g) as int64; }
+$unsafe $fn: got_q(ptr g, uint64 s) -> int64 { $ret port_quiesce(g, s) as int64; }
+$unsafe $fn: got_d(ptr g, uint64 s) -> int64 { $ret port_drain(g, s, 64) as int64; }
+$unsafe $fn: got_r(ptr g, uint64 s) -> int64 { $ret port_resume(g, s) as int64; }
+$unsafe $fn: got_x(ptr g, uint64 s) -> int64 { $ret port_reset(g, s) as int64; }
+$unsafe $fn: got_s(ptr g, uint64 s, int64 v) -> int64 { $ret port_on_signal(g, s, br_sig(v) as uint64) as int64; }
+$unsafe $fn: ld_ok(ptr g, uint64 exec, uint64 node) -> uint64 { $ret E_NONE; }
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr g <- $sys_mmap(268435456) as ptr;
     $if (vg_setup(g, 8192, 20) != E_NONE) { $ret 1; }
     $var: uint64 s <- vg_session(g);
