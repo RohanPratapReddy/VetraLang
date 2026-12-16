@@ -103,6 +103,8 @@ def main():
     taken = declared()
     for platform, target in TARGETS.items():
         values = probe(target, names, os.path.join(work, platform), version)
+        # the crate declares CLONE_INTO_CGROUP as a c_int, which truncates the kernel's 1 << 33 to 0
+        values.pop("CLONE_INTO_CGROUP", None)
         keep = [n for n in names if n in values and -0x8000000000000000 <= values[n] < 2 ** 64
                 and not (platform == "linux" and n in taken)]
         with open(os.path.join(OUT, "%s.vtra" % platform), "w") as f:

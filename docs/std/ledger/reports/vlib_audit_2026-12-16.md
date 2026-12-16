@@ -77,6 +77,21 @@ All modules compile and `tests/vdk/vlib_run/ports_test.vtra` reads some back. Au
 
 Written and checked against CPython and Go on the same inputs: Go `math/bits`; Python `statistics`, `ntpath`, `colorsys`, `curses.ascii`, `quopri`, `difflib` (without `HtmlDiff`), the `calendar` text layout and `base64.a85encode`/`a85decode`; Go `encoding/ascii85`. Fixed on the way: `math_wrapping_*`, `math_overflowing_*` and the narrow unsigned subtraction in `stdlib/math/elementary` trapped on overflow. About 3,000 function and method rows of the two standard libraries remain.
 
+## Re-audit (end of 2026-12-16)
+
+Found 49,871, missing 248,842; two runs give identical output.
+
+| Kind | Found | Missing |
+| :--- | ---: | ---: |
+| constants and variables | 46,375 | 84,668 |
+| functions and methods | 3,165 | 116,252 |
+| types, fields and other | 331 | 47,922 |
+
+- The same-name rule was crediting C, Go and Python constants with values from the macOS `libc` module (842 rows). Fixed.
+- `tools/verify_consts.py` compares the values of name-matched constants with gcc, rustc, go/types and Python. 22 rows held another value (kernel against C library baud rates, `vlib` logging facility numbers, older Go `syscall` values) and now count as weak; `CLONE_INTO_CGROUP`, which the Rust crate truncates to 0, was removed. It could not read or evaluate about 270 rows, so those are unchecked.
+- 630 of 645 package indexes compile with the compiler used here. The other 15 are under `mvc/`, last changed 2026-12-05; some need a target this check does not set, the rest report operand type errors.
+- All 25 programs of `tests/vdk/vlib_run` pass.
+
 ## How it was checked
 
 `tools/ledger_audit.py` processes every row of every ledger table (`python3 -I tools/ledger_audit.py <output dir>`; it writes `rows.tsv`, one line per ledger row, `families.tsv`, `regress.tsv` and `summary.txt`). Two runs give identical output. `pdf_inventory.tsv` is checked against the ledger ids.

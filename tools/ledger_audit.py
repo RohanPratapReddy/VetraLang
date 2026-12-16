@@ -84,6 +84,9 @@ for dp, _, names in os.walk(V):
         if not fname.endswith(".vtra"):
             continue
         pkg = os.path.relpath(dp, V)
+        # macOS and Windows values: counted only for the libc rows of those platforms, never by name
+        if pkg == "_base/os/libc_consts" and fname in ("darwin.vtra", "windows.vtra"):
+            continue
         text = clean(open(os.path.join(dp, fname), encoding="utf-8", errors="replace").read())
         export, public, home = exports(dp)
         # a part file or sub folder that the module declares `$pub $module` is exported as a whole
@@ -586,6 +589,10 @@ for _f in glob.glob(V + "/ports/*/*.vtra"):
         PORT_CONSTS[_m.group(1), _m.group(2)] = (os.path.relpath(os.path.dirname(_f), V), _names)
 
 
+# name matches that tools/verify_consts.py found to hold another value
+MISMATCHED = {tuple(l.rstrip("\n").split("\t")) for l in open(ROOT + "/tools/ledger_const_mismatches.tsv") if not l.startswith("#")}
+
+
 def aliased(lang, unit, name):
     """(vlib name, entries, different contract) for a row that vlib answers under another name"""
     parts = [p for p in re.split(r"::|\.", strip_name(name)) if p]
@@ -758,6 +765,8 @@ for f in files:
         i, lang, unit, name, kind, sig, arity, area, mod, vname, status, test, notes = c
         ids.add(i)
         result, pkg, cand, how = lookup(lang, unit, name, kind, arity, mod, vname)
+        if result == "found" and (f, unit, name) in MISMATCHED:
+            result = "weak"      # the name exists, the value differs
         if status == "out_of_scope" and result in ("missing", "weak"):
             result = "out_of_scope"
         elif result == "found":
