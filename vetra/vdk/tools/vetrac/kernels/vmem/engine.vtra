@@ -99,7 +99,7 @@ $fn: vm_materialize(int64 id) -> int64 {
     $var: ptr tr <- vm_tt_find(id);
     $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
     # somebody holds its address: it stays where it is
-    $if (vm_rd(tr, TR_PINS) > 0) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
+    $if (vm_held(tr)) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
     $var: int64 began <- __rdtsc__() as int64;
     $var: int64 len <- vm_rd(tr, TR_LEN);
     $var: ptr tmp <- st_tmp(len + 16);
@@ -285,7 +285,7 @@ $fn: vmem_realloc_unlocked(int64 tenant, int64 id, int64 newlen) -> int64 {
     $if (vm_row_has(tr, VM_F_FREED)) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
     $if (tenant != 0 && vm_rd(tr, TR_TENANT) != tenant) { $ret vm_fail(VM_E_NOT_OWNER); }
     $if (newlen < 0 || newlen > 0x00FFFFFFFFFF) { $ret vm_fail(VM_E_SIZE_OVERFLOW); }
-    $if (vm_rd(tr, TR_PINS) > 0) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
+    $if (vm_held(tr)) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
     $if (vm_row_has(tr, VM_F_FROZEN)) { $ret vm_fail(VM_E_FROZEN_SLAB_WRITE); }
     $var: int64 len <- vm_rd(tr, TR_LEN);
     $if (newlen == len) { $ret id; }
@@ -525,7 +525,7 @@ $fn: vmem_numa_hint_unlocked(int64 tenant, int64 id, int64 node, int64 policy) -
     $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
     $if (tenant != 0 && vm_rd(tr, TR_TENANT) != tenant) { $ret vm_fail(VM_E_NOT_OWNER); }
     $if (node < 0 || node >= vm_rd(vm_cap(), CP_NUMA_NODES) || policy < 0 || policy > 2) { $ret vm_fail(VM_E_POLICY_INVALID); }
-    $if (vm_rd(tr, TR_PINS) > 0) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
+    $if (vm_held(tr)) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
     vm_wr(tr, TR_COHERENCE, (vm_rd(tr, TR_COHERENCE) & 255) | (node <&s 8) | (policy <&s 16));
     vm_row_commit(tr);
     $ret 0;
@@ -553,7 +553,7 @@ $fn: vm_dedup_eligible(ptr r) -> bool {
     $if (k == TR_EMPTY || k == TR_DELETED) { $ret false; }
     $if (vm_row_has(r, VM_F_FREED) || vm_row_has(r, VM_F_SECRET) || vm_row_has(r, VM_F_NO_DEDUP) || vm_row_has(r, VM_F_PINNED) || vm_row_has(r, VM_F_MIGRATING)) { $ret false; }
     $if (vm_row_has(r, VM_F_COMPRESSED) || vm_row_has(r, VM_F_DELTA) || vm_row_has(r, VM_F_SHARED_VIEW) || vm_row_has(r, VM_F_DMA) || vm_row_has(r, VM_F_ORIGIN_SHARED)) { $ret false; }
-    $if (vm_rd(r, TR_PINS) > 0 || vm_rd(r, TR_LEN) < DD_MIN || vm_rd(r, TR_LEN) > DD_MAX) { $ret false; }
+    $if (vm_rd(r, TR_LEN) < DD_MIN || vm_rd(r, TR_LEN) > DD_MAX || vm_held(r)) { $ret false; }
     $var: int64 t <- vm_rd(r, TR_TIER);
     $ret t == VM_T2_DRAM || t == VM_T3_CXL;
 }
@@ -636,7 +636,7 @@ $fn: vm_dedup_one(ptr r) -> int64 {
     $ret 0;
 }
 $fn: vm_dedup_eligible_origin(ptr r) -> bool {
-    $ret !vm_row_has(r, VM_F_SHARED_VIEW) && !vm_row_has(r, VM_F_DELTA) && !vm_row_has(r, VM_F_COMPRESSED) && !vm_row_has(r, VM_F_MIGRATING) && !vm_row_has(r, VM_F_SECRET) && !vm_row_has(r, VM_F_NO_DEDUP) && vm_rd(r, TR_PINS) == 0 && !vm_row_has(r, VM_F_PINNED);
+    $ret !vm_row_has(r, VM_F_SHARED_VIEW) && !vm_row_has(r, VM_F_DELTA) && !vm_row_has(r, VM_F_COMPRESSED) && !vm_row_has(r, VM_F_MIGRATING) && !vm_row_has(r, VM_F_SECRET) && !vm_row_has(r, VM_F_NO_DEDUP) && !vm_row_has(r, VM_F_PINNED) && !vm_held(r);
 }
 # scans up to max records from the cursor; returns the number of handles that were turned into sharers or deltas
 $fn: vm_dedup_scan(int64 max) -> int64 {
@@ -968,7 +968,7 @@ $fn: vmem_qlora_async_step_unlocked(ptr ctrl, int64 base, int64 adapter, int64 o
 $fn: vm_demote_ok(ptr tr, int64 target) -> int64 {
     $if (vm_row_has(tr, VM_F_SECRET) || vm_row_has(tr, VM_F_NO_COMPRESS) || vm_row_has(tr, VM_F_DMA)) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
     $if (vm_row_has(tr, VM_F_LOCKED)) { $ret vm_fail(VM_E_PIN_QUOTA); }
-    $if (vm_rd(tr, TR_PINS) > 0 || vm_row_has(tr, VM_F_PINNED)) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
+    $if (vm_row_has(tr, VM_F_PINNED) || vm_held(tr)) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
     $if (vm_row_has(tr, VM_F_FROZEN) && false) { $ret 0; }
     $if (!vm_tier_present(target)) { $ret vm_fail(VM_E_TIER_UNAVAILABLE); }
     $ret 0;
@@ -1071,7 +1071,7 @@ $fn: vm_migrate_check(ptr tr, int64 tenant, int64 target) -> int64 {
     $if (vm_row_has(tr, VM_F_FREED)) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
     $if (tenant != 0 && vm_rd(tr, TR_TENANT) != tenant) { $ret vm_fail(VM_E_NOT_OWNER); }
     $if (target < 0 || target >= VM_TIER_COUNT || !vm_tier_present(target)) { $ret vm_fail(VM_E_TIER_UNAVAILABLE); }
-    $if (vm_rd(tr, TR_PINS) > 0 || vm_row_has(tr, VM_F_PINNED)) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
+    $if (vm_row_has(tr, VM_F_PINNED) || vm_held(tr)) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
     $if (vm_row_has(tr, VM_F_SECRET) && (target != 1 && target != 2)) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
     $if (vm_row_has(tr, VM_F_LOCKED) && (target == 4 || target == 5)) { $ret vm_fail(VM_E_PIN_QUOTA); }
     $if (vm_row_has(tr, VM_F_DMA) && (target == 4 || target == 5 || target == 0)) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
@@ -1292,7 +1292,7 @@ $fn: vm_relocate_row(ptr tr, int64 skip_page) -> int64 {
     $var: int64 len <- vm_rd(tr, TR_LEN);
     $var: int64 oldphys <- vm_row_phys(tr);
     $if (len == 0 || oldphys == 0 || vm_row_has(tr, VM_F_SHARED_VIEW)) { $ret 0; }
-    $if (vm_rd(tr, TR_PINS) > 0 || vm_row_has(tr, VM_F_PINNED)) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
+    $if (vm_row_has(tr, VM_F_PINNED) || vm_held(tr)) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
     $if (vm_row_has(tr, VM_F_ORIGIN_SHARED)) { $var: int64 b <- vm_break_origin(vm_rd(tr, TR_ID)); $if (b < 0) { $ret b; } vm_row_flag_clear(tr, VM_F_ORIGIN_SHARED); vm_wr(tr, TR_AUX, 0); }
     $var: int64 size <- vm_phys_size(tier, oldphys);
     $var: int64 alen <- len;
@@ -1399,7 +1399,7 @@ $fn: vm_compact_tier_impl(int64 t) -> int64 {
             $var: int64 movable <- 0;
             $if (ri >= 0) {
                 $var: ptr r <- vm_tt_slot(ri);
-                $if (vm_rd(r, TR_PINS) == 0 && !vm_row_has(r, VM_F_PINNED) && !vm_row_has(r, VM_F_ORIGIN_SHARED) && !vm_row_has(r, VM_F_MIGRATING)) { movable <- 1; }
+                $if (!vm_row_has(r, VM_F_PINNED) && !vm_row_has(r, VM_F_ORIGIN_SHARED) && !vm_row_has(r, VM_F_MIGRATING) && !vm_held(r)) { movable <- 1; }
             }
             $if (movable == 1) {
                 # the first run of free pages below p that fits
@@ -1888,7 +1888,7 @@ $fn: vm_next_down(int64 t) -> int64 {
 $fn: vm_row_movable(ptr r) -> bool {
     $var: int64 k <- vm_rd(r, TR_ID);
     $if (k == TR_EMPTY || k == TR_DELETED) { $ret false; }
-    $ret !vm_row_has(r, VM_F_FREED) && !vm_row_has(r, VM_F_PINNED) && vm_rd(r, TR_PINS) == 0 && !vm_row_has(r, VM_F_MIGRATING) && vm_rd(r, TR_LEN) > 0;
+    $ret !vm_row_has(r, VM_F_FREED) && !vm_row_has(r, VM_F_PINNED) && !vm_row_has(r, VM_F_MIGRATING) && vm_rd(r, TR_LEN) > 0 && !vm_held(r);
 }
 # one window of heat: a page counted more hits than the threshold in two windows in a row becomes a candidate for promotion
 $fn: vm_heat_window(int64 now, int64 budget) -> int64 {
@@ -3552,7 +3552,7 @@ $fn: vm_move_ex(int64 from, int64 to, int64 id, int64 reason) -> int64 {
     $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
     $if (vm_rd(tr, TR_TENANT) != from) { $ret vm_fail(VM_E_NOT_OWNER); }
     $if (vm_tenant_rec(to) as int64 == 0) { $ret vm_fail(VM_E_NOT_OWNER); }
-    $if (vm_rd(tr, TR_PINS) > 0) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
+    $if (vm_held(tr)) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
     $if (vm_row_has(tr, VM_F_REGION)) { $ret vm_fail(VM_E_LIFETIME); }
     $if (vm_row_has(tr, VM_F_STATIC)) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
     $var: int64 cur <- vm_rd(tr, TR_REFHEAD);
@@ -4967,7 +4967,7 @@ $fn: vm_overlay_merge(int64 id) -> int64 {
     $var: ptr l <- vm_ov_find(id);
     $if (tr as int64 == 0 || l as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
     # somebody holds its address: it stays where it is
-    $if (vm_rd(tr, TR_PINS) > 0) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
+    $if (vm_held(tr)) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
     $if (vm_rd(l, 16) != 0) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
     $if (!vm_row_has(tr, VM_F_COMPRESSED)) { vm_overlay_drop(id); $ret 0; }
     $var: int64 len <- vm_rd(tr, TR_LEN);
@@ -5416,7 +5416,7 @@ $fn: vm_borrow_await(int64 slot) -> int64 {
     $if (r as int64 == 0) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
     $var: ptr tr <- vm_tt_find(vm_rd(r, RR_REFERENT));
     $if (tr as int64 == 0) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
-    $if (vm_rd(tr, TR_PINS) > 0 || vm_row_has(tr, VM_F_PINNED) || vm_row_has(tr, VM_F_LOCKED)) { $ret 0; }
+    $if (vm_row_has(tr, VM_F_PINNED) || vm_row_has(tr, VM_F_LOCKED) || vm_held(tr)) { $ret 0; }
     $ret vm_fail(VM_E_ACROSS_AWAIT);
 }
 $fn: vm_unsafe_enter() -> void { vm_wr(vm_gate_block(), 120, vm_rd(vm_gate_block(), 120) + 1); }
@@ -6907,4 +6907,57 @@ $fn: vmem_access_end(int64 ptrval) -> int64 {
     $else { $if (vm_rd(r, TR_PINS) <= 0) { e <- vm_fail(VM_E_POLICY_VIOLATION); } $else { vm_wr(r, TR_PINS, vm_rd(r, TR_PINS) - 1); vm_row_commit(r); } }
     vm_big_leave();
     $ret e;
+}
+
+# ---- workers ----------------------------------------------------------------------------------------------------
+# The access path without the lock. A worker joins once, then brackets every use of an address with vmem_use_begin and vmem_use_end, naming one of its
+# cells. What it resolved last is remembered; while the version of the object is unchanged the address is handed out again without the lock.
+$const: int64 VM_SEEN <- 64;               # remembered addresses of a worker
+$var: Arr[int64:20480] vm_seen;             # 64 workers, 64 entries: pointer, object, version, address, size and rights
+$fn: vm_seen_slot(int64 w, int64 ptrval) -> ptr {
+    $ret ((&vm_seen) as ptr) + (w * VM_SEEN + ((ptrval ^ vm_lsr(ptrval, 12) ^ vm_lsr(ptrval, 4)) & (VM_SEEN - 1))) * 40;
+}
+$fn: vmem_worker_join() -> int64 {
+    $var: int64 w <- __atomic_add64__((&vm_worker_count) as ptr, 1) as int64;
+    $if (w >= VM_WORKERS) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    $ret w;
+}
+$fn: vmem_use_begin(int64 w, int64 cell, int64 ptrval, int64 size, int64 write) -> int64 {
+    $if (w < 0 || w >= VM_WORKERS || cell < 0 || cell >= VM_HOLD_CELLS || size < 0 || (write != 0 && write != 1)) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
+    $var: ptr mine <- vm_hold_cell(w, cell);
+    $if (__atomic_load64__(mine) != 0) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    $var: ptr s <- vm_seen_slot(w, ptrval);
+    $var: int64 right <- 1;
+    $if (write == 1) { right <- 2; }
+    $if (vm_rd(s, 0) == ptrval && (vm_rd(s, 32) & right) != 0 && size <= vm_lsr(vm_rd(s, 32), 2)) {
+        $var: int64 idx <- vm_rd(s, 8);
+        $var: uint64 posted <- __atomic_add64__(mine, (idx + 1) as uint64);
+        $if (__atomic_load64__(vm_row_ver(idx)) == vm_rd(s, 16) as uint64 && vm_rd(vm_ctl(), VC_STATE) == VM_STATE_RUNNING) { $ret vm_rd(s, 24); }
+        __atomic_store64__(mine, 0);
+    }
+    vm_big_enter();
+    $var: int64 a <- vm_resolve_unlocked(ptrval, size, write);
+    $if (a > 0) {
+        $var: ptr r <- vm_row_of_ptr(ptrval);
+        $if (r as int64 == 0) { a <- vm_fail(VM_E_ADDR_TRANS_MISS); }
+        $else {
+            $var: int64 idx <- vm_row_index(r);
+            $var: ptr v <- vm_row_ver(idx);
+            # nothing moves while the lock is held: a version left odd by a mover that changed its mind is settled here
+            $var: uint64 now <- __atomic_load64__(v);
+            $if ((now & 1) != 0) { now <- now + 1; __atomic_store64__(v, now); }
+            $var: uint64 posted <- __atomic_add64__(mine, (idx + 1) as uint64);
+            $var: int64 len <- vm_rd(r, TR_LEN) - (vm_ptr_offset(ptrval) - vm_rd(r, TR_LOGICAL));
+            $var: int64 rights <- right;
+            $if (vm_rd(s, 0) == ptrval && vm_rd(s, 16) == now as int64) { rights <- rights | (vm_rd(s, 32) & 3); }
+            vm_wr(s, 0, ptrval); vm_wr(s, 8, idx); vm_wr(s, 16, now as int64); vm_wr(s, 24, a); vm_wr(s, 32, len * 4 + rights);
+        }
+    }
+    vm_big_leave();
+    $ret a;
+}
+$fn: vmem_use_end(int64 w, int64 cell) -> int64 {
+    $if (w < 0 || w >= VM_WORKERS || cell < 0 || cell >= VM_HOLD_CELLS) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
+    __atomic_store64__(vm_hold_cell(w, cell), 0);
+    $ret 0;
 }

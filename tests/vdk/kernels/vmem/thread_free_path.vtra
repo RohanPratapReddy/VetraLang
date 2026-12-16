@@ -1,0 +1,71 @@
+# status: workers use objects without the lock while another thread compacts all the time; an object in use never moves and no byte is lost
+# moves, so no byte is lost
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$import: ../threads;
+$var: Arr[uint64:4] count;        # 0 wrong bytes, 1 refused calls, 2 workers done, 3 compactions
+$var: int64 tenant;
+
+$unsafe $fn: bump(uint64 which) -> void { $var: uint64 old <- __atomic_add64__(((&count) as ptr) + (which as int64) * 8, 1); }
+$unsafe $fn: check(int64 w, int64 h, int64 n, uint8 mark) -> void {
+    $var: int64 a <- vmem_use_begin(w, 0, vm_ptr_of(h), n, 1);
+    $if (a <= 0) { bump(1); $ret; }
+    $var: int64 round <- 0;
+    $while (round < 4) {
+        $var: int64 i <- 0;
+        $while (i < n) { $if (load_u8((a + i) as ptr) != mark + round as uint8) { bump(0); $break; } store_u8((a + i) as ptr, mark + round as uint8 + 1); i <- i + 13; }
+        round <- round + 1;
+        $sys_call(24);
+    }
+    $var: int64 j <- 0;
+    $while (j < n) { store_u8((a + j) as ptr, mark); j <- j + 13; }
+    $if (vmem_use_end(w, 0) != 0) { bump(1); }
+}
+$unsafe $fn: worker(uint64 me) -> void {
+    $var: int64 w <- vmem_worker_join();
+    $if (w < 0) { bump(1); }
+    $var: Arr[int64:16] held;
+    $var: Arr[int64:16] size;
+    $var: uint64 round <- 0;
+    $while (round < 300) {
+        $var: uint64 k <- (round * 7 + me) % 16;
+        $var: uint8 mark <- (me * 20 + k + 1) as uint8;
+        $if (held[k] > 0) {
+            check(w, held[k], size[k], mark);
+            $if (vm_free(tenant, held[k]) != 0) { bump(1); }
+        }
+        size[k] <- 8192 + ((round * 2654435761 +% me * 977) % 40000) as int64;
+        held[k] <- vm_alloc(tenant, size[k], 2, 8);
+        $if (held[k] <= 0) { bump(1); }
+        $else {
+            $var: int64 a <- vmem_use_begin(w, 0, vm_ptr_of(held[k]), size[k], 1);
+            $if (a <= 0) { bump(1); }
+            $else {
+                $var: int64 j <- 0;
+                $while (j < size[k]) { store_u8((a + j) as ptr, mark); j <- j + 13; }
+                $if (vmem_use_end(w, 0) != 0) { bump(1); }
+            }
+        }
+        round <- round + 1;
+    }
+    bump(2);
+}
+$unsafe $fn: mover(uint64 me) -> void {
+    $while (__atomic_add64__(((&count) as ptr) + 16, 0) < 4) {
+        $var: int64 r <- vmem_compact_arena(2);
+        bump(3);
+        $sys_call(24);
+    }
+}
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
+    $if (vm_boot(0, 0, 64, 0 as ptr) < 0) { $ret 10; }
+    tenant <- vm_attach_tenant(1);
+    $var: uint64 n <- 0;
+    $while (n < 4) { $if (thread_start(worker as uint64, n) <= 0) { $ret 11; } n <- n + 1; }
+    $if (thread_start(mover as uint64, 0) <= 0) { $ret 11; }
+    $if (!threads_wait()) { $ret 12; }
+    $if (count[0] != 0) { $ret 13; }
+    $if (count[1] != 0) { $ret 14; }
+    $if (count[3] == 0) { $ret 15; }
+    $ret 0;
+}
