@@ -4,13 +4,13 @@ $lang: 6;
 # points. Junk is given as the list of junk ids.
 $import: ./string;
 
-$struct: DiffMatch {
+$struct: SeqDiffMatch {
     uint64 a;
     uint64 b;
     uint64 size;
 }
 # tag: DIFF_EQUAL, DIFF_REPLACE, DIFF_DELETE or DIFF_INSERT
-$struct: DiffOp {
+$struct: SeqDiffOp {
     int64 tag;
     uint64 i1;
     uint64 i2;
@@ -22,7 +22,7 @@ $const: int64 DIFF_REPLACE <- 1;
 $const: int64 DIFF_DELETE <- 2;
 $const: int64 DIFF_INSERT <- 3;
 
-$struct: DiffMatcher {
+$struct: SeqDiffMatcher {
     $list[uint64] a;
     $list[uint64] b;
     $list[uint64] order;     # positions of b sorted by (element, position), junk and popular elements left out
@@ -69,7 +69,7 @@ $fn: _dl_sort(v: &mut $list[uint64], b: &$list[uint64]) -> void {
     }
 }
 # autojunk drops elements that make up more than 1% of a b of 200 or more
-$fn: diff_matcher(a: &$list[uint64], b: &$list[uint64], junk: &$list[uint64], autojunk: bool) -> DiffMatcher {
+$fn: diff_matcher(a: &$list[uint64], b: &$list[uint64], junk: &$list[uint64], autojunk: bool) -> SeqDiffMatcher {
     $var: $list[uint64] all <- [];
     $var: uint64 i <- 0;
     $while (i < b.len()) {
@@ -89,10 +89,10 @@ $fn: diff_matcher(a: &$list[uint64], b: &$list[uint64], junk: &$list[uint64], au
         }
         from <- to;
     }
-    $ret DiffMatcher { a: _dl_copy(a), b: _dl_copy(b), order: order, junk: _dl_copy(junk) };
+    $ret SeqDiffMatcher { a: _dl_copy(a), b: _dl_copy(b), order: order, junk: _dl_copy(junk) };
 }
 # the longest matching block of a[alo..ahi] and b[blo..bhi], the earliest in a and then in b
-$fn: diff_find_longest_match(m: &DiffMatcher, alo: uint64, ahi: uint64, blo: uint64, bhi: uint64) -> DiffMatch {
+$fn: diff_find_longest_match(m: &SeqDiffMatcher, alo: uint64, ahi: uint64, blo: uint64, bhi: uint64) -> SeqDiffMatch {
     $var: uint64 besti <- alo;
     $var: uint64 bestj <- blo;
     $var: uint64 best <- 0;
@@ -143,19 +143,19 @@ $fn: diff_find_longest_match(m: &DiffMatcher, alo: uint64, ahi: uint64, blo: uin
     $while (besti + best < ahi && bestj + best < bhi && _dl_has(&m.junk, m.b[bestj + best]) && m.a[besti + best] == m.b[bestj + best]) {
         best <- best + 1;
     }
-    $ret DiffMatch { a: besti, b: bestj, size: best };
+    $ret SeqDiffMatch { a: besti, b: bestj, size: best };
 }
-$fn: diff_matching_blocks(m: &DiffMatcher) -> $list[DiffMatch] {
+$fn: diff_matching_blocks(m: &SeqDiffMatcher) -> $list[SeqDiffMatch] {
     $var: $list[uint64] queue <- [0, m.a.len(), 0, m.b.len()];
     $var: uint64 depth <- 4;
-    $var: $list[DiffMatch] found <- $list[DiffMatch]::new();
+    $var: $list[SeqDiffMatch] found <- $list[SeqDiffMatch]::new();
     $while (depth > 0) {
         depth <- depth - 4;
         $var: uint64 alo <- queue[depth];
         $var: uint64 ahi <- queue[depth + 1];
         $var: uint64 blo <- queue[depth + 2];
         $var: uint64 bhi <- queue[depth + 3];
-        $var: DiffMatch x <- diff_find_longest_match(m, alo, ahi, blo, bhi);
+        $var: SeqDiffMatch x <- diff_find_longest_match(m, alo, ahi, blo, bhi);
         $if (x.size == 0) { $continue; }
         # kept sorted by position
         found.push(x);
@@ -178,13 +178,13 @@ $fn: diff_matching_blocks(m: &DiffMatcher) -> $list[DiffMatch] {
         }
     }
     # adjacent blocks are joined, and a final empty block closes the list
-    $var: $list[DiffMatch] out <- $list[DiffMatch]::new();
-    $var: DiffMatch cur <- DiffMatch { a: 0, b: 0, size: 0 };
+    $var: $list[SeqDiffMatch] out <- $list[SeqDiffMatch]::new();
+    $var: SeqDiffMatch cur <- SeqDiffMatch { a: 0, b: 0, size: 0 };
     $var: uint64 i <- 0;
     $while (i < found.len()) {
-        $var: DiffMatch x <- found[i];
+        $var: SeqDiffMatch x <- found[i];
         $if (cur.a + cur.size == x.a && cur.b + cur.size == x.b) {
-            cur <- DiffMatch { a: cur.a, b: cur.b, size: cur.size + x.size };
+            cur <- SeqDiffMatch { a: cur.a, b: cur.b, size: cur.size + x.size };
         } $else {
             $if (cur.size > 0) { out.push(cur); }
             cur <- x;
@@ -192,23 +192,23 @@ $fn: diff_matching_blocks(m: &DiffMatcher) -> $list[DiffMatch] {
         i <- i + 1;
     }
     $if (cur.size > 0) { out.push(cur); }
-    out.push(DiffMatch { a: m.a.len(), b: m.b.len(), size: 0 });
+    out.push(SeqDiffMatch { a: m.a.len(), b: m.b.len(), size: 0 });
     $ret out;
 }
-$fn: diff_opcodes(m: &DiffMatcher) -> $list[DiffOp] {
-    $var: $list[DiffMatch] blocks <- diff_matching_blocks(m);
-    $var: $list[DiffOp] out <- $list[DiffOp]::new();
+$fn: diff_opcodes(m: &SeqDiffMatcher) -> $list[SeqDiffOp] {
+    $var: $list[SeqDiffMatch] blocks <- diff_matching_blocks(m);
+    $var: $list[SeqDiffOp] out <- $list[SeqDiffOp]::new();
     $var: uint64 i <- 0;
     $var: uint64 j <- 0;
     $var: uint64 k <- 0;
     $while (k < blocks.len()) {
-        $var: DiffMatch x <- blocks[k];
-        $if (i < x.a && j < x.b) { out.push(DiffOp { tag: DIFF_REPLACE, i1: i, i2: x.a, j1: j, j2: x.b }); }
-        $elif (i < x.a) { out.push(DiffOp { tag: DIFF_DELETE, i1: i, i2: x.a, j1: j, j2: x.b }); }
-        $elif (j < x.b) { out.push(DiffOp { tag: DIFF_INSERT, i1: i, i2: x.a, j1: j, j2: x.b }); }
+        $var: SeqDiffMatch x <- blocks[k];
+        $if (i < x.a && j < x.b) { out.push(SeqDiffOp { tag: DIFF_REPLACE, i1: i, i2: x.a, j1: j, j2: x.b }); }
+        $elif (i < x.a) { out.push(SeqDiffOp { tag: DIFF_DELETE, i1: i, i2: x.a, j1: j, j2: x.b }); }
+        $elif (j < x.b) { out.push(SeqDiffOp { tag: DIFF_INSERT, i1: i, i2: x.a, j1: j, j2: x.b }); }
         i <- x.a + x.size;
         j <- x.b + x.size;
-        $if (x.size > 0) { out.push(DiffOp { tag: DIFF_EQUAL, i1: x.a, i2: i, j1: x.b, j2: j }); }
+        $if (x.size > 0) { out.push(SeqDiffOp { tag: DIFF_EQUAL, i1: x.a, i2: i, j1: x.b, j2: j }); }
         k <- k + 1;
     }
     $ret out;
@@ -217,15 +217,15 @@ $fn: _dl_ratio(matches: uint64, length: uint64) -> float64 {
     $if (length == 0) { $ret 1.0; }
     $ret 2.0 * (matches as float64) / (length as float64);
 }
-$fn: diff_ratio(m: &DiffMatcher) -> float64 {
-    $var: $list[DiffMatch] blocks <- diff_matching_blocks(m);
+$fn: diff_ratio(m: &SeqDiffMatcher) -> float64 {
+    $var: $list[SeqDiffMatch] blocks <- diff_matching_blocks(m);
     $var: uint64 total <- 0;
     $var: uint64 i <- 0;
     $while (i < blocks.len()) { total <- total + blocks[i].size; i <- i + 1; }
     $ret _dl_ratio(total, m.a.len() + m.b.len());
 }
 # the size of the multiset intersection, an upper bound of the ratio
-$fn: diff_quick_ratio(m: &DiffMatcher) -> float64 {
+$fn: diff_quick_ratio(m: &SeqDiffMatcher) -> float64 {
     $var: $list[uint64] used <- [];
     $var: uint64 i <- 0;
     $while (i < m.b.len()) { used.push(0); i <- i + 1; }
@@ -241,7 +241,7 @@ $fn: diff_quick_ratio(m: &DiffMatcher) -> float64 {
     }
     $ret _dl_ratio(matches, m.a.len() + m.b.len());
 }
-$fn: diff_real_quick_ratio(m: &DiffMatcher) -> float64 {
+$fn: diff_real_quick_ratio(m: &SeqDiffMatcher) -> float64 {
     $var: uint64 low <- m.a.len();
     $if (m.b.len() < low) { low <- m.b.len(); }
     $ret _dl_ratio(low, m.a.len() + m.b.len());
@@ -260,7 +260,7 @@ $fn: difflib_ratio(a: &VetraStr, b: &VetraStr) -> float64 {
     $var: $list[uint64] x <- _dl_ids(a);
     $var: $list[uint64] y <- _dl_ids(b);
     $var: $list[uint64] none <- [];
-    $var: DiffMatcher m <- diff_matcher(&x, &y, &none, true);
+    $var: SeqDiffMatcher m <- diff_matcher(&x, &y, &none, true);
     $ret diff_ratio(&m);
 }
 $fn: _dl_greater(a: &VetraStr, b: &VetraStr) -> bool {
@@ -412,7 +412,7 @@ $fn: _dl_marks(tags: &mut $list[uint32], mark: uint32, count: uint64) -> void {
     $var: uint64 i <- 0;
     $while (i < count) { tags.push(mark); i <- i + 1; }
 }
-$fn: _dl_char_matcher(x: &$list[uint64], y: &$list[uint64]) -> DiffMatcher {
+$fn: _dl_char_matcher(x: &$list[uint64], y: &$list[uint64]) -> SeqDiffMatcher {
     $var: $list[uint64] junk <- [32, 9];
     $ret diff_matcher(x, y, &junk, true);
 }
@@ -435,7 +435,7 @@ $fn: _dl_fancy(out: &mut $list[VetraStr], a: &$list[VetraStr], alo: uint64, ahi:
         $var: uint64 i <- from;
         $while (i < to) {
             $var: $list[uint64] x <- _dl_ids(&a[i]);
-            $var: DiffMatcher m <- _dl_char_matcher(&x, &y);
+            $var: SeqDiffMatcher m <- _dl_char_matcher(&x, &y);
             $if (diff_real_quick_ratio(&m) > best && diff_quick_ratio(&m) > best) {
                 $var: float64 r <- diff_ratio(&m);
                 $if (r > best) { best <- r; best_i <- i; any <- true; }
@@ -448,13 +448,13 @@ $fn: _dl_fancy(out: &mut $list[VetraStr], a: &$list[VetraStr], alo: uint64, ahi:
             out.push(_dl_line("  ", &a[best_i]));
         } $else {
             $var: $list[uint64] x <- _dl_ids(&a[best_i]);
-            $var: DiffMatcher m <- _dl_char_matcher(&x, &y);
-            $var: $list[DiffOp] ops <- diff_opcodes(&m);
+            $var: SeqDiffMatcher m <- _dl_char_matcher(&x, &y);
+            $var: $list[SeqDiffOp] ops <- diff_opcodes(&m);
             $var: $list[uint32] at <- [];
             $var: $list[uint32] bt <- [];
             $var: uint64 k <- 0;
             $while (k < ops.len()) {
-                $var: DiffOp op <- ops[k];
+                $var: SeqDiffOp op <- ops[k];
                 $if (op.tag == DIFF_REPLACE) { _dl_marks(&mut at, '^', op.i2 - op.i1); _dl_marks(&mut bt, '^', op.j2 - op.j1); }
                 $elif (op.tag == DIFF_DELETE) { _dl_marks(&mut at, '-', op.i2 - op.i1); }
                 $elif (op.tag == DIFF_INSERT) { _dl_marks(&mut bt, '+', op.j2 - op.j1); }
@@ -476,12 +476,12 @@ $fn: _dl_fancy(out: &mut $list[VetraStr], a: &$list[VetraStr], alo: uint64, ahi:
 $fn: difflib_ndiff(a: &$list[VetraStr], b: &$list[VetraStr]) -> $list[VetraStr] {
     $var: _DlLines ids <- _dl_intern(a, b);
     $var: $list[uint64] none <- [];
-    $var: DiffMatcher m <- diff_matcher(&ids.a, &ids.b, &none, true);
-    $var: $list[DiffOp] ops <- diff_opcodes(&m);
+    $var: SeqDiffMatcher m <- diff_matcher(&ids.a, &ids.b, &none, true);
+    $var: $list[SeqDiffOp] ops <- diff_opcodes(&m);
     $var: $list[VetraStr] out <- $list[VetraStr]::new();
     $var: uint64 k <- 0;
     $while (k < ops.len()) {
-        $var: DiffOp op <- ops[k];
+        $var: SeqDiffOp op <- ops[k];
         $if (op.tag == DIFF_REPLACE) { _dl_fancy(&mut out, a, op.i1, op.i2, b, op.j1, op.j2); }
         $elif (op.tag == DIFF_DELETE) { _dl_dump(&mut out, "- ", a, op.i1, op.i2); }
         $elif (op.tag == DIFF_INSERT) { _dl_dump(&mut out, "+ ", b, op.j1, op.j2); }
@@ -511,14 +511,14 @@ $fn: difflib_restore(delta: &$list[VetraStr], which: int64) -> $list[VetraStr] {
 
 # ---------------------------------------------------------------- unified and context diffs
 # runs of changes with up to n lines of context; a group starts at each index held in the second list
-$struct: DiffGroups {
-    $list[DiffOp] ops;
+$struct: SeqDiffGroups {
+    $list[SeqDiffOp] ops;
     $list[uint64] starts;
 }
-$fn: diff_grouped_opcodes(m: &DiffMatcher, n: uint64) -> DiffGroups {
-    $var: $list[DiffOp] codes <- diff_opcodes(m);
-    $if (codes.len() == 0) { codes.push(DiffOp { tag: DIFF_EQUAL, i1: 0, i2: 1, j1: 0, j2: 1 }); }
-    $var: DiffOp c <- codes[0];
+$fn: diff_grouped_opcodes(m: &SeqDiffMatcher, n: uint64) -> SeqDiffGroups {
+    $var: $list[SeqDiffOp] codes <- diff_opcodes(m);
+    $if (codes.len() == 0) { codes.push(SeqDiffOp { tag: DIFF_EQUAL, i1: 0, i2: 1, j1: 0, j2: 1 }); }
+    $var: SeqDiffOp c <- codes[0];
     $if (c.tag == DIFF_EQUAL) {
         $if (c.i2 >= n && c.i2 - n > c.i1) { c.i1 <- c.i2 - n; }
         $if (c.j2 >= n && c.j2 - n > c.j1) { c.j1 <- c.j2 - n; }
@@ -530,14 +530,14 @@ $fn: diff_grouped_opcodes(m: &DiffMatcher, n: uint64) -> DiffGroups {
         $if (c.j1 + n < c.j2) { c.j2 <- c.j1 + n; }
         codes[codes.len() - 1] <- c;
     }
-    $var: $list[DiffOp] ops <- $list[DiffOp]::new();
+    $var: $list[SeqDiffOp] ops <- $list[SeqDiffOp]::new();
     $var: $list[uint64] starts <- [];
     $var: uint64 open <- 0;      # where the group being built starts in ops
     $var: uint64 k <- 0;
     $while (k < codes.len()) {
-        $var: DiffOp x <- codes[k];
+        $var: SeqDiffOp x <- codes[k];
         $if (x.tag == DIFF_EQUAL && x.i2 - x.i1 > 2 * n) {
-            $var: DiffOp head <- x;
+            $var: SeqDiffOp head <- x;
             $if (x.i1 + n < head.i2) { head.i2 <- x.i1 + n; }
             $if (x.j1 + n < head.j2) { head.j2 <- x.j1 + n; }
             starts.push(open);
@@ -551,12 +551,12 @@ $fn: diff_grouped_opcodes(m: &DiffMatcher, n: uint64) -> DiffGroups {
     }
     $if (ops.len() > open && !(ops.len() - open == 1 && ops[open].tag == DIFF_EQUAL)) { starts.push(open); }
     $elif (ops.len() > open) {
-        $var: $list[DiffOp] cut <- $list[DiffOp]::new();
+        $var: $list[SeqDiffOp] cut <- $list[SeqDiffOp]::new();
         $var: uint64 i <- 0;
         $while (i < open) { cut.push(ops[i]); i <- i + 1; }
         ops <- cut;
     }
-    $ret DiffGroups { ops: ops, starts: starts };
+    $ret SeqDiffGroups { ops: ops, starts: starts };
 }
 $fn: _dl_number(s: &mut VetraStr, v: uint64) -> void {
     $if (v >= 10) { _dl_number(s, v // 10); }
@@ -588,8 +588,8 @@ $fn: difflib_unified_diff(a: &$list[VetraStr], b: &$list[VetraStr], fromfile: &V
                           fromdate: &VetraStr, todate: &VetraStr, n: uint64, term: &VetraStr) -> $list[VetraStr] {
     $var: _DlLines ids <- _dl_intern(a, b);
     $var: $list[uint64] none <- [];
-    $var: DiffMatcher m <- diff_matcher(&ids.a, &ids.b, &none, true);
-    $var: DiffGroups g <- diff_grouped_opcodes(&m, n);
+    $var: SeqDiffMatcher m <- diff_matcher(&ids.a, &ids.b, &none, true);
+    $var: SeqDiffGroups g <- diff_grouped_opcodes(&m, n);
     $var: $list[VetraStr] out <- $list[VetraStr]::new();
     $var: uint64 at <- 0;
     $while (at < g.starts.len()) {
@@ -600,8 +600,8 @@ $fn: difflib_unified_diff(a: &$list[VetraStr], b: &$list[VetraStr], fromfile: &V
         $var: uint64 from <- g.starts[at];
         $var: uint64 to <- g.ops.len();
         $if (at + 1 < g.starts.len()) { to <- g.starts[at + 1]; }
-        $var: DiffOp first <- g.ops[from];
-        $var: DiffOp last <- g.ops[to - 1];
+        $var: SeqDiffOp first <- g.ops[from];
+        $var: SeqDiffOp last <- g.ops[to - 1];
         $var: VetraStr h <- VetraStr::new();
         _dl_add(&mut h, "@@ -");
         _dl_range_unified(&mut h, first.i1, last.i2);
@@ -612,7 +612,7 @@ $fn: difflib_unified_diff(a: &$list[VetraStr], b: &$list[VetraStr], fromfile: &V
         out.push(h);
         $var: uint64 k <- from;
         $while (k < to) {
-            $var: DiffOp op <- g.ops[k];
+            $var: SeqDiffOp op <- g.ops[k];
             $if (op.tag == DIFF_EQUAL) { _dl_dump(&mut out, " ", a, op.i1, op.i2); }
             $if (op.tag == DIFF_REPLACE || op.tag == DIFF_DELETE) { _dl_dump(&mut out, "-", a, op.i1, op.i2); }
             $if (op.tag == DIFF_REPLACE || op.tag == DIFF_INSERT) { _dl_dump(&mut out, "+", b, op.j1, op.j2); }
@@ -623,7 +623,7 @@ $fn: difflib_unified_diff(a: &$list[VetraStr], b: &$list[VetraStr], fromfile: &V
     $ret out;
 }
 # one side of a context diff hunk: skip is the tag that does not belong to this side
-$fn: _dl_side(out: &mut $list[VetraStr], g: &DiffGroups, from: uint64, to: uint64, xs: &$list[VetraStr], second: bool) -> void {
+$fn: _dl_side(out: &mut $list[VetraStr], g: &SeqDiffGroups, from: uint64, to: uint64, xs: &$list[VetraStr], second: bool) -> void {
     $var: int64 skip <- DIFF_INSERT;
     $var: int64 own <- DIFF_DELETE;
     $if (second) { skip <- DIFF_DELETE; own <- DIFF_INSERT; }
@@ -636,7 +636,7 @@ $fn: _dl_side(out: &mut $list[VetraStr], g: &DiffGroups, from: uint64, to: uint6
     $if (!changed) { $ret; }
     k <- from;
     $while (k < to) {
-        $var: DiffOp op <- g.ops[k];
+        $var: SeqDiffOp op <- g.ops[k];
         k <- k + 1;
         $if (op.tag == skip) { $continue; }
         $var: uint64 lo <- op.i1;
@@ -652,8 +652,8 @@ $fn: difflib_context_diff(a: &$list[VetraStr], b: &$list[VetraStr], fromfile: &V
                           fromdate: &VetraStr, todate: &VetraStr, n: uint64, term: &VetraStr) -> $list[VetraStr] {
     $var: _DlLines ids <- _dl_intern(a, b);
     $var: $list[uint64] none <- [];
-    $var: DiffMatcher m <- diff_matcher(&ids.a, &ids.b, &none, true);
-    $var: DiffGroups g <- diff_grouped_opcodes(&m, n);
+    $var: SeqDiffMatcher m <- diff_matcher(&ids.a, &ids.b, &none, true);
+    $var: SeqDiffGroups g <- diff_grouped_opcodes(&m, n);
     $var: $list[VetraStr] out <- $list[VetraStr]::new();
     $var: uint64 at <- 0;
     $while (at < g.starts.len()) {
@@ -664,8 +664,8 @@ $fn: difflib_context_diff(a: &$list[VetraStr], b: &$list[VetraStr], fromfile: &V
         $var: uint64 from <- g.starts[at];
         $var: uint64 to <- g.ops.len();
         $if (at + 1 < g.starts.len()) { to <- g.starts[at + 1]; }
-        $var: DiffOp first <- g.ops[from];
-        $var: DiffOp last <- g.ops[to - 1];
+        $var: SeqDiffOp first <- g.ops[from];
+        $var: SeqDiffOp last <- g.ops[to - 1];
         $var: VetraStr stars <- VetraStr::new();
         _dl_add(&mut stars, "***************");
         _dl_append(&mut stars, term);
