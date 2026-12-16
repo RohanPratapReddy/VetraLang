@@ -1,0 +1,236 @@
+$lang: 6;
+# dns.vtra : a small stub resolver: the hosts file, then A or AAAA queries over UDP to the first name server of
+# /etc/resolv.conf (RFC 1035). No search domains, no TCP retry for truncated answers, no DNSSEC.
+$import: ./sockets;
+$import: ./netaddr;
+$import: ../os/services/sys_linux;
+$import: ../crypto/os_entropy;
+
+$const: int64 DNS_E_NOT_FOUND <- 0 - 2;
+$const: int64 DNS_E_NAME <- 0 - 22;
+$const: int64 DNS_E_PROTOCOL <- 0 - 71;
+$const: int64 DNS_E_SERVER <- 0 - 111;
+$const: uint64 DNS_A <- 1;
+$const: uint64 DNS_AAAA <- 28;
+
+# writes a recursive query; returns its length, DNS_E_NAME for a label over 63 bytes, a name over 253 or an empty label
+$fn:"dns_build_query"(str name, uint64 kind, uint64 id, &[uint8] out) -> int64 {
+    $var: uint64 n <- name.len;
+    $if (n > 0 && name[n - 1] == '.') { n <- n - 1; }
+    $if (n == 0 || n > 253 || out.len < n + 18) { $ret DNS_E_NAME; }
+    $var: uint64 i <- 0;
+    $while (i < 12) { out[i] <- 0; i += 1; }
+    out[0] <- (id >&s 8) as uint8;
+    out[1] <- (id & 255) as uint8;
+    out[2] <- 1;
+    out[5] <- 1;
+    $var: uint64 w <- 12;
+    $var: uint64 start <- 0;
+    i <- 0;
+    $while (i <= n) {
+        $if (i == n || name[i] == '.') {
+            $var: uint64 len <- i - start;
+            $if (len == 0 || len > 63) { $ret DNS_E_NAME; }
+            out[w] <- len as uint8;
+            w += 1;
+            $while (start < i) { out[w] <- name[start]; w += 1; start += 1; }
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    out[w] <- 0;
+    out[w + 1] <- 0;
+    out[w + 2] <- kind as uint8;
+    out[w + 3] <- 0;
+    out[w + 4] <- 1;
+    $ret (w + 5) as int64;
+}
+$fn:"_dns_u16"(&[uint8] m, uint64 at) -> uint64 { $ret ((m[at] as uint64) <&s 8) | (m[at + 1] as uint64); }
+# the position after the name at `at`, past the end of the message when it is malformed
+$fn:"_dns_skip_name"(&[uint8] m, uint64 n, uint64 at) -> uint64 {
+    $var: uint64 i <- at;
+    $while (i < n) {
+        $var: uint64 len <- m[i] as uint64;
+        $if (len == 0) { $ret i + 1; }
+        # a compression pointer ends the name
+        $if (len >= 192) { $ret i + 2; }
+        i <- i + 1 + len;
+    }
+    $ret n + 1;
+}
+# collects the addresses of the wanted type from the first n bytes of a response; the count, or a DNS_E status
+$fn:"dns_parse_response"(&[uint8] m, uint64 n, uint64 id, uint64 kind, &$list[IpAddr] out) -> int64 {
+    $if (n < 12 || n > m.len || _dns_u16(m, 0) != id || (m[2] as uint64 & 128) == 0) { $ret DNS_E_PROTOCOL; }
+    $var: uint64 code <- m[3] as uint64 & 15;
+    $if (code == 3) { $ret DNS_E_NOT_FOUND; }
+    $if (code != 0) { $ret DNS_E_SERVER; }
+    $var: uint64 questions <- _dns_u16(m, 4);
+    $var: uint64 answers <- _dns_u16(m, 6);
+    $var: uint64 at <- 12;
+    $var: uint64 k <- 0;
+    $while (k < questions) {
+        at <- _dns_skip_name(m, n, at) + 4;
+        $if (at > n) { $ret DNS_E_PROTOCOL; }
+        k += 1;
+    }
+    $var: uint64 found <- 0;
+    k <- 0;
+    $while (k < answers) {
+        at <- _dns_skip_name(m, n, at);
+        $if (at + 10 > n) { $ret DNS_E_PROTOCOL; }
+        $var: uint64 type <- _dns_u16(m, at);
+        $var: uint64 size <- _dns_u16(m, at + 8);
+        at <- at + 10;
+        $if (at + size > n) { $ret DNS_E_PROTOCOL; }
+        $if (type == kind && kind == DNS_A && size == 4) {
+            out.push(ip_from_u32((_dns_u16(m, at) <&s 16) | _dns_u16(m, at + 2)));
+            found += 1;
+        } $elif (type == kind && kind == DNS_AAAA && size == 16) {
+            $var: uint64 hi <- 0;
+            $var: uint64 lo <- 0;
+            $var: uint64 i <- 0;
+            $while (i < 8) {
+                hi <- (hi <&s 8) | (m[at + i] as uint64);
+                lo <- (lo <&s 8) | (m[at + 8 + i] as uint64);
+                i += 1;
+            }
+            out.push(ip_from_parts(hi, lo));
+            found += 1;
+        }
+        at <- at + size;
+        k += 1;
+    }
+    $ret found as int64;
+}
+
+# reads up to out.len bytes of a file whose path ends in a zero byte
+$fn:"_dns_read_file"(&[uint8] path0, &[uint8] out) -> uint64 {
+    $var: int64 fd <- os_sys_open(path0, 0, 0);
+    $if (fd < 0) { $ret 0; }
+    $var: uint64 n <- 0;
+    $while (n < out.len) {
+        $var: int64 got <- os_sys_read(fd, out[n:out.len]);
+        $if (got <= 0) { $break; }
+        n += got as uint64;
+    }
+    os_sys_close(fd);
+    $ret n;
+}
+$fn:"_dns_path"(str path, &[uint8] out) {
+    $var: uint64 i <- 0;
+    $while (i < path.len) { out[i] <- path[i]; i += 1; }
+    out[i] <- 0;
+}
+$struct: _DnsWord {
+    uint64 start;
+    uint64 end;
+}
+# the next blank separated word of the line starting at `at`; empty at the end of the line or at a comment
+$fn:"_dns_word"(&[uint8] text, uint64 n, uint64 at) -> _DnsWord {
+    $var: uint64 i <- at;
+    $while (i < n && (text[i] == ' ' || text[i] == 9 || text[i] == 13)) { i += 1; }
+    $var: uint64 e <- i;
+    $while (e < n && text[e] != ' ' && text[e] != 9 && text[e] != 13 && text[e] != 10 && text[e] != '#') { e += 1; }
+    $ret _DnsWord { start: i, end: e };
+}
+$fn:"_dns_lower"(uint8 c) -> uint8 {
+    $if (c >= 'A' && c <= 'Z') { $ret c + 32; }
+    $ret c;
+}
+$fn:"_dns_same"(&[uint8] text, &_DnsWord w, str name) -> bool {
+    $if (w.end - w.start != name.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < name.len) {
+        $if (_dns_lower(text[w.start + i]) != _dns_lower(name[i])) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+# addresses listed for name in /etc/hosts (its first 16 KiB)
+$fn:"dns_lookup_hosts"(str name, &$list[IpAddr] out) -> uint64 {
+    $var: Arr[uint8:16] path;
+    _dns_path("/etc/hosts", path[0:16]);
+    $var: Arr[uint8:16384] text;
+    $var: uint64 n <- _dns_read_file(path[0:16], text[0:16384]);
+    $var: uint64 found <- 0;
+    $var: uint64 at <- 0;
+    $while (at < n) {
+        $var: _DnsWord first <- _dns_word(text[0:16384], n, at);
+        $var: _DnsWord w <- _dns_word(text[0:16384], n, first.end);
+        $while (w.end > w.start) {
+            $if (_dns_same(text[0:16384], &w, name)) {
+                $var: IpAddr a <- netip_parse_addr(text[first.start:first.end]);
+                $if (a.valid) { out.push(a); found += 1; }
+                $break;
+            }
+            w <- _dns_word(text[0:16384], n, w.end);
+        }
+        $while (at < n && text[at] != 10) { at += 1; }
+        at += 1;
+    }
+    $ret found;
+}
+# the first "nameserver" of /etc/resolv.conf, 127.0.0.1 when there is none
+$fn:"dns_name_server"() -> IpAddr {
+    $var: Arr[uint8:24] path;
+    _dns_path("/etc/resolv.conf", path[0:24]);
+    $var: Arr[uint8:4096] text;
+    $var: uint64 n <- _dns_read_file(path[0:24], text[0:4096]);
+    $var: uint64 at <- 0;
+    $while (at < n) {
+        $var: _DnsWord key <- _dns_word(text[0:4096], n, at);
+        $if (_dns_same(text[0:4096], &key, "nameserver")) {
+            $var: _DnsWord value <- _dns_word(text[0:4096], n, key.end);
+            $var: IpAddr a <- netip_parse_addr(text[value.start:value.end]);
+            $if (a.valid) { $ret a; }
+        }
+        $while (at < n && text[at] != 10) { at += 1; }
+        at += 1;
+    }
+    $ret ip_from_u32(0x7F000001);
+}
+# one query of one type to server; waits at most five seconds
+$fn:"dns_query"(&IpAddr server, str name, uint64 kind, &$list[IpAddr] out) -> int64 {
+    $var: uint64 random <- 0;
+    $if (crypto_os_random_u64(&mut random) < 0) { $ret DNS_E_PROTOCOL; }
+    $var: uint64 id <- random & 0xFFFF;
+    $var: Arr[uint8:512] query;
+    $var: int64 len <- dns_build_query(name, kind, id, query[0:512]);
+    $if (len < 0) { $ret len; }
+    $var: SocketAddress to;
+    $var: int64 st <- ip_socket_address(&to, server, 53);
+    $if (st < 0) { $ret st; }
+    $var: uint64 family <- 2;
+    $if (server.v6) { family <- 10; }
+    # SOCK_DGRAM; connecting keeps datagrams from other sources out
+    $var: int64 fd <- net_socket(family, 2);
+    $if (fd < 0) { $ret fd; }
+    # SOL_SOCKET SO_RCVTIMEO takes a struct timeval
+    $var: Arr[uint64:2] wait;
+    wait[0] <- 5;
+    wait[1] <- 0;
+    $sys_call(54, fd, 1, 20, wait[0:2].ptr, 16);
+    st <- net_connect(fd, &to);
+    $if (st >= 0) { st <- net_send(fd, query[0:len as uint64]); }
+    $var: Arr[uint8:1500] answer;
+    $if (st >= 0) { st <- net_receive(fd, answer[0:1500]); }
+    net_close(fd);
+    $if (st < 0) { $ret st; }
+    $ret dns_parse_response(answer[0:1500], st as uint64, id, kind, out);
+}
+# a literal address, the hosts file, then IPv4 and IPv6 queries; the number found or a DNS_E status
+$fn:"net_lookup_ip"(str host, &$list[IpAddr] out) -> int64 {
+    $var: IpAddr literal <- netip_parse_addr(host);
+    $if (literal.valid) { out.push(literal); $ret 1; }
+    $var: uint64 local <- dns_lookup_hosts(host, out);
+    $if (local > 0) { $ret local as int64; }
+    $var: IpAddr server <- dns_name_server();
+    $var: int64 four <- dns_query(&server, host, DNS_A, out);
+    $var: int64 six <- dns_query(&server, host, DNS_AAAA, out);
+    $var: uint64 found <- 0;
+    $if (four > 0) { found += four as uint64; }
+    $if (six > 0) { found += six as uint64; }
+    $if (found > 0) { $ret found as int64; }
+    $if (four < 0) { $ret four; }
+    $ret DNS_E_NOT_FOUND;
+}

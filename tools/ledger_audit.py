@@ -537,6 +537,17 @@ PY_RANDOM = alias([("variate_%s", "~betavariate=variate_beta ~binomialvariate=va
 PY_HASHLIB = alias([("hashlib_%s", "sha1 sha3_224 sha3_384 sha3_512 shake_128 shake_256 ~sha224 ~sha3_256")])
 
 
+BYTE_ORDER = alias([("net_%s", "htonl htons ntohl ntohs")])
+C_INET = alias([("%s", "~inet_pton=netip_parse_addr ~inet_aton=netip_parse_addr ~inet_ntop=ip_format ~inet_ntoa=ip_format "
+                       "~getaddrinfo=net_lookup_ip ~gethostbyname=net_lookup_ip"), ("net_%s", "htonl htons ntohl ntohs")])
+PY_SOCKET = alias([("%s", "~inet_pton=netip_parse_addr ~inet_aton=netip_parse_addr ~inet_ntop=ip_format ~inet_ntoa=ip_format "
+                          "~getaddrinfo=net_lookup_ip ~gethostbyname=net_lookup_ip"), ("net_%s", "htonl htons ntohl ntohs")])
+PY_IPADDRESS = alias([("%s", "~ip_address=netip_parse_addr ~ip_network=netip_parse_prefix")])
+GO_NET = alias([("%s", "~ParseIP=netip_parse_addr ~ParseCIDR=netip_parse_prefix ~JoinHostPort=net_join_host_port ~LookupIP=net_lookup_ip "
+                       "~LookupHost=net_lookup_ip ~ParseAddr=netip_parse_addr ~ParsePrefix=netip_parse_prefix "
+                       "~ParseAddrPort=netip_parse_addr_port")])
+
+
 def aliased(lang, unit, name):
     """(vlib name, entries, different contract) for a row that vlib answers under another name"""
     parts = [p for p in re.split(r"::|\.", strip_name(name)) if p]
@@ -583,6 +594,12 @@ def aliased(lang, unit, name):
         table = {"base64": PY_BASE64, "binascii": PY_BINASCII, "encoding/hex": GO_HEX, "random": PY_RANDOM}[unit]
     elif unit == "hashlib" and lang == "python":
         table = PY_HASHLIB
+    elif lang == "c" and unit in ("arpa/inet.h", "netinet/in.h", "netdb.h"):
+        table = C_INET
+    elif lang == "python" and unit in ("socket", "ipaddress"):
+        table = PY_SOCKET if unit == "socket" else PY_IPADDRESS
+    elif lang == "go" and unit in ("net", "net/netip"):
+        table = GO_NET
     if table is None or leaf not in table:
         return None
     target, diff = table[leaf]
@@ -638,6 +655,9 @@ def lookup(lang, unit, name, kind, arity, module, vname):
                 offer(c, members.get((parent.lower(), c), []), "method")
         if not res and vname and (("_" in vname and len(vname) >= 6) or (vname.isupper() and len(vname) >= 4)):
             offer(vname, defs.get(vname, []), "recorded")
+    # a C constant is named by its whole identifier, so the same constant anywhere under _base is that constant
+    if not res and lang == "c" and kind in UPPER and leaf.isupper() and ("_" in leaf or len(leaf) >= 6):
+        offer(leaf, [d for d in defs.get(leaf, []) if d[0].startswith("_base/") and d[1] in ("const", "static")], "constant")
     other = aliased(lang, unit, name)
     if other:
         target, entries, diff = other

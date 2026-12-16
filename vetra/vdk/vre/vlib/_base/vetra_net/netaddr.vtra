@@ -1,0 +1,318 @@
+$lang: 6;
+# netaddr.vtra : IP addresses and prefixes as values: the parsing, formatting and classification behind C inet_pton and
+# inet_ntop, Go `net/netip` and Python `ipaddress`, byte order helpers and host:port joining.
+$import: ./sockets;
+
+# IPv4 uses the low 32 bits of lo. valid is false for text that did not parse.
+$struct: IpAddr {
+    bool v6;
+    uint64 hi;
+    uint64 lo;
+    bool valid;
+}
+$struct: IpPrefix {
+    IpAddr addr;
+    uint64 bits;
+    bool valid;
+}
+$struct: IpAddrPort {
+    IpAddr addr;
+    uint64 port;
+    bool valid;
+}
+
+$fn:"net_htons"(uint16 v) -> uint16 { $ret (((v as uint64 & 255) <&s 8) | (v as uint64 >&s 8)) as uint16; }
+$fn:"net_ntohs"(uint16 v) -> uint16 { $ret net_htons(v); }
+$fn:"net_htonl"(uint32 v) -> uint32 {
+    $var: uint64 x <- v as uint64;
+    $ret (((x & 255) <&s 24) | ((x & 0xFF00) <&s 8) | ((x >&s 8) & 0xFF00) | (x >&s 24)) as uint32;
+}
+$fn:"net_ntohl"(uint32 v) -> uint32 { $ret net_htonl(v); }
+
+$fn:"ip_invalid"() -> IpAddr { $ret IpAddr { v6: false, hi: 0, lo: 0, valid: false }; }
+$fn:"ip_from_u32"(uint64 v) -> IpAddr { $ret IpAddr { v6: false, hi: 0, lo: v & 0xFFFFFFFF, valid: true }; }
+$fn:"ip_from_parts"(uint64 hi, uint64 lo) -> IpAddr { $ret IpAddr { v6: true, hi: hi, lo: lo, valid: true }; }
+
+# four decimal parts without leading zeros, from s[at..end]
+$fn:"_ip_parse_v4"(str s, uint64 at, uint64 end) -> IpAddr {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- at;
+    $var: uint64 part <- 0;
+    $while (part < 4) {
+        $var: uint64 n <- 0;
+        $var: uint64 digits <- 0;
+        $while (i < end && s[i] >= '0' && s[i] <= '9' && digits < 4) {
+            $if (digits == 1 && n == 0) { $ret ip_invalid(); }
+            n <- n * 10 + (s[i] - '0') as uint64;
+            digits += 1;
+            i += 1;
+        }
+        $if (digits == 0 || n > 255) { $ret ip_invalid(); }
+        v <- (v <&s 8) | n;
+        part += 1;
+        $if (part < 4) {
+            $if (i >= end || s[i] != '.') { $ret ip_invalid(); }
+            i += 1;
+        }
+    }
+    $if (i != end) { $ret ip_invalid(); }
+    $ret ip_from_u32(v);
+}
+$fn:"_ip_hex"(uint8 c) -> uint64 {
+    $if (c >= '0' && c <= '9') { $ret (c - '0') as uint64; }
+    $if (c >= 'a' && c <= 'f') { $ret (c - 'a') as uint64 + 10; }
+    $if (c >= 'A' && c <= 'F') { $ret (c - 'A') as uint64 + 10; }
+    $ret 99;
+}
+# RFC 4291 text: eight groups, one "::" run, an optional dotted tail. Zone suffixes are not accepted.
+$fn:"_ip_parse_v6"(str s) -> IpAddr {
+    $var: Arr[uint64:8] g;
+    $var: uint64 n <- 0;
+    $var: uint64 gap <- 9;
+    $var: uint64 i <- 0;
+    $if (s.len >= 2 && s[0] == ':' && s[1] == ':') { gap <- 0; i <- 2; }
+    $while (i < s.len) {
+        $if (n >= 8) { $ret ip_invalid(); }
+        $var: uint64 start <- i;
+        $var: uint64 v <- 0;
+        $while (i < s.len && i - start < 5 && _ip_hex(s[i]) < 16) {
+            v <- v * 16 + _ip_hex(s[i]);
+            i += 1;
+        }
+        $if (i < s.len && s[i] == '.') {
+            $var: IpAddr tail <- _ip_parse_v4(s, start, s.len);
+            $if (!tail.valid || n > 6) { $ret ip_invalid(); }
+            g[n] <- tail.lo >&s 16;
+            g[n + 1] <- tail.lo & 0xFFFF;
+            n += 2;
+            i <- s.len;
+            $break;
+        }
+        $if (i == start || i - start > 4) { $ret ip_invalid(); }
+        g[n] <- v;
+        n += 1;
+        $if (i >= s.len) { $break; }
+        $if (s[i] != ':') { $ret ip_invalid(); }
+        i += 1;
+        $if (i < s.len && s[i] == ':') {
+            $if (gap != 9) { $ret ip_invalid(); }
+            gap <- n;
+            i += 1;
+        } $elif (i >= s.len) {
+            $ret ip_invalid();
+        }
+    }
+    $if (gap == 9 && n != 8) { $ret ip_invalid(); }
+    $if (gap != 9 && n >= 8) { $ret ip_invalid(); }
+    $var: Arr[uint64:8] full;
+    $var: uint64 k <- 0;
+    $while (k < 8) { full[k] <- 0; k += 1; }
+    $var: uint64 head <- n;
+    $if (gap != 9) { head <- gap; }
+    k <- 0;
+    $while (k < head) { full[k] <- g[k]; k += 1; }
+    $while (k < n) { full[8 - n + k] <- g[k]; k += 1; }
+    $ret ip_from_parts((full[0] <&s 48) | (full[1] <&s 32) | (full[2] <&s 16) | full[3],
+                       (full[4] <&s 48) | (full[5] <&s 32) | (full[6] <&s 16) | full[7]);
+}
+$fn:"netip_parse_addr"(str s) -> IpAddr {
+    $var: uint64 i <- 0;
+    $while (i < s.len) {
+        $if (s[i] == ':') { $ret _ip_parse_v6(s); }
+        i += 1;
+    }
+    $ret _ip_parse_v4(s, 0, s.len);
+}
+
+$fn:"_ip_put_number"(&[uint8] out, uint64 at, uint64 v, uint64 base) -> uint64 {
+    $var: str digits <- "0123456789abcdef";
+    $var: uint64 scale <- 1;
+    $while (v // scale >= base) { scale <- scale * base; }
+    $var: uint64 w <- at;
+    $while (scale > 0) {
+        out[w] <- digits[(v // scale) % base];
+        w += 1;
+        scale <- scale // base;
+    }
+    $ret w;
+}
+$fn:"_ip_put_v4"(&[uint8] out, uint64 at, uint64 v) -> uint64 {
+    $var: uint64 w <- at;
+    $var: uint64 k <- 0;
+    $while (k < 4) {
+        $if (k > 0) { out[w] <- '.'; w += 1; }
+        w <- _ip_put_number(out, w, (v >&s (24 - 8 * k)) & 255, 10);
+        k += 1;
+    }
+    $ret w;
+}
+# canonical text (RFC 5952); out needs 45 bytes. Returns the length, 0 for an invalid address or a short buffer.
+$fn:"ip_format"(&IpAddr a, &[uint8] out) -> uint64 {
+    $if (!a.valid || out.len < 45) { $ret 0; }
+    $if (!a.v6) { $ret _ip_put_v4(out, 0, a.lo); }
+    # an IPv4 mapped address keeps the dotted tail
+    $if (a.hi == 0 && (a.lo >&s 32) == 0xFFFF) {
+        $var: str head <- "::ffff:";
+        $var: uint64 i <- 0;
+        $while (i < head.len) { out[i] <- head[i]; i += 1; }
+        $ret _ip_put_v4(out, head.len, a.lo & 0xFFFFFFFF);
+    }
+    $var: Arr[uint64:8] g;
+    $var: uint64 k <- 0;
+    $while (k < 4) {
+        g[k] <- (a.hi >&s (48 - 16 * k)) & 0xFFFF;
+        g[k + 4] <- (a.lo >&s (48 - 16 * k)) & 0xFFFF;
+        k += 1;
+    }
+    $var: uint64 best <- 8;
+    $var: uint64 length <- 1;
+    k <- 0;
+    $while (k < 8) {
+        $var: uint64 e <- k;
+        $while (e < 8 && g[e] == 0) { e += 1; }
+        $if (e - k > length) { best <- k; length <- e - k; }
+        $if (e > k) { k <- e; } $else { k += 1; }
+    }
+    $var: uint64 w <- 0;
+    k <- 0;
+    $while (k < 8) {
+        $if (k == best) {
+            out[w] <- ':';
+            out[w + 1] <- ':';
+            w += 2;
+            k += length;
+            $continue;
+        }
+        $if (k > 0 && !(best < 8 && k == best + length)) { out[w] <- ':'; w += 1; }
+        w <- _ip_put_number(out, w, g[k], 16);
+        k += 1;
+    }
+    $ret w;
+}
+
+# ---------------------------------------------------------------- prefixes and classes
+$fn:"ip_bit_len"(&IpAddr a) -> uint64 {
+    $if (a.v6) { $ret 128; }
+    $ret 32;
+}
+# the top bits of a 64 bit word
+$fn:"_ip_mask64"(uint64 bits) -> uint64 {
+    $if (bits == 0) { $ret 0; }
+    $if (bits >= 64) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $ret 0xFFFFFFFFFFFFFFFF <&s (64 - bits);
+}
+# the address with everything past the prefix cleared
+$fn:"ip_masked"(&IpAddr a, uint64 bits) -> IpAddr {
+    $if (!a.v6) { $ret ip_from_u32(a.lo & (_ip_mask64(bits + 32) & 0xFFFFFFFF)); }
+    $var: uint64 low <- 0;
+    $if (bits > 64) { low <- bits - 64; }
+    $ret ip_from_parts(a.hi & _ip_mask64(bits), a.lo & _ip_mask64(low));
+}
+$fn:"netip_parse_prefix"(str s) -> IpPrefix {
+    $var: IpPrefix bad <- IpPrefix { addr: ip_invalid(), bits: 0, valid: false };
+    $var: uint64 slash <- s.len;
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if (s[i] == '/') { slash <- i; } i += 1; }
+    $if (slash + 1 >= s.len || s.len - slash > 4) { $ret bad; }
+    $var: IpAddr a <- netip_parse_addr(s[0:slash]);
+    $var: uint64 bits <- 0;
+    i <- slash + 1;
+    $while (i < s.len) {
+        $if (s[i] < '0' || s[i] > '9' || (i == slash + 2 && s[slash + 1] == '0')) { $ret bad; }
+        bits <- bits * 10 + (s[i] - '0') as uint64;
+        i += 1;
+    }
+    $if (!a.valid || bits > ip_bit_len(&a)) { $ret bad; }
+    $ret IpPrefix { addr: a, bits: bits, valid: true };
+}
+$fn:"ip_prefix_contains"(&IpPrefix p, &IpAddr a) -> bool {
+    $if (!p.valid || !a.valid || a.v6 != p.addr.v6) { $ret false; }
+    $var: IpAddr x <- ip_masked(a, p.bits);
+    $var: IpAddr y <- ip_masked(&p.addr, p.bits);
+    $ret x.hi == y.hi && x.lo == y.lo;
+}
+$fn:"ip_is_unspecified"(&IpAddr a) -> bool { $ret a.valid && a.hi == 0 && a.lo == 0; }
+$fn:"ip_is_loopback"(&IpAddr a) -> bool {
+    $if (!a.v6) { $ret a.valid && (a.lo >&s 24) == 127; }
+    $ret a.hi == 0 && a.lo == 1;
+}
+$fn:"ip_is_multicast"(&IpAddr a) -> bool {
+    $if (!a.v6) { $ret a.valid && (a.lo >&s 28) == 14; }
+    $ret (a.hi >&s 56) == 0xFF;
+}
+# 10/8, 172.16/12, 192.168/16 and fc00::/7
+$fn:"ip_is_private"(&IpAddr a) -> bool {
+    $if (!a.v6) { $ret a.valid && ((a.lo >&s 24) == 10 || (a.lo >&s 20) == 0xAC1 || (a.lo >&s 16) == 0xC0A8); }
+    $ret (a.hi >&s 57) == 0x7E;
+}
+$fn:"ip_is_link_local_unicast"(&IpAddr a) -> bool {
+    $if (!a.v6) { $ret a.valid && (a.lo >&s 16) == 0xA9FE; }
+    $ret (a.hi >&s 54) == 0x3FA;
+}
+$fn:"ip_is_link_local_multicast"(&IpAddr a) -> bool {
+    $if (!a.v6) { $ret a.valid && (a.lo >&s 8) == 0xE00000; }
+    $ret (a.hi >&s 48) == 0xFF02;
+}
+$fn:"ip_is_global_unicast"(&IpAddr a) -> bool {
+    $if (!a.valid || ip_is_unspecified(a) || ip_is_loopback(a) || ip_is_multicast(a) || ip_is_link_local_unicast(a)) { $ret false; }
+    $ret a.v6 || a.lo != 0xFFFFFFFF;
+}
+
+# ---------------------------------------------------------------- host and port
+$fn:"netip_parse_addr_port"(str s) -> IpAddrPort {
+    $var: IpAddrPort bad <- IpAddrPort { addr: ip_invalid(), port: 0, valid: false };
+    $var: uint64 colon <- s.len;
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if (s[i] == ':') { colon <- i; } i += 1; }
+    $if (colon + 1 >= s.len || s.len - colon > 6) { $ret bad; }
+    $var: uint64 port <- 0;
+    i <- colon + 1;
+    $while (i < s.len) {
+        $if (s[i] < '0' || s[i] > '9') { $ret bad; }
+        port <- port * 10 + (s[i] - '0') as uint64;
+        i += 1;
+    }
+    $var: IpAddr a <- ip_invalid();
+    $if (colon >= 2 && s[0] == '[' && s[colon - 1] == ']') {
+        a <- netip_parse_addr(s[1:colon - 1]);
+        $if (!a.v6) { $ret bad; }
+    } $else {
+        a <- netip_parse_addr(s[0:colon]);
+        $if (a.v6) { $ret bad; }
+    }
+    $if (!a.valid || port > 65535) { $ret bad; }
+    $ret IpAddrPort { addr: a, port: port, valid: true };
+}
+# "host:port", with brackets round a host that contains a colon; returns the length, 0 when out is too short
+$fn:"net_join_host_port"(str host, str port, &[uint8] out) -> uint64 {
+    $var: bool brackets <- false;
+    $var: uint64 i <- 0;
+    $while (i < host.len) { $if (host[i] == ':') { brackets <- true; } i += 1; }
+    $if (out.len < host.len + port.len + 3) { $ret 0; }
+    $var: uint64 w <- 0;
+    $if (brackets) { out[w] <- '['; w += 1; }
+    i <- 0;
+    $while (i < host.len) { out[w] <- host[i]; w += 1; i += 1; }
+    $if (brackets) { out[w] <- ']'; w += 1; }
+    out[w] <- ':';
+    w += 1;
+    i <- 0;
+    $while (i < port.len) { out[w] <- port[i]; w += 1; i += 1; }
+    $ret w;
+}
+$fn:"ip_socket_address"(&SocketAddress out, &IpAddr a, uint64 port) -> int64 {
+    $if (!a.valid || port > 65535) { $ret IO_E_INVAL; }
+    $if (!a.v6) { $ret SocketAddress_v4(out, a.lo, port); }
+    SocketAddress_clear(out);
+    out.raw[0] <- 10;
+    out.raw[2] <- (port >&s 8) as uint8;
+    out.raw[3] <- (port & 255) as uint8;
+    $var: uint64 i <- 0;
+    $while (i < 8) {
+        out.raw[8 + i] <- ((a.hi >&s (56 - 8 * i)) & 255) as uint8;
+        out.raw[16 + i] <- ((a.lo >&s (56 - 8 * i)) & 255) as uint8;
+        i += 1;
+    }
+    out.len <- 28;
+    $ret 0;
+}
