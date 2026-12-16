@@ -1,0 +1,120 @@
+$lang: 6;
+# py_calendar.vtra : the Python `calendar` module. Monday is 0. The first day of the week is an argument (0 by default
+# in Python) rather than module state.
+$import: ./chrono_calendar;
+
+$fn: calendar_isleap(year: int64) -> bool { $ret (year % 4 == 0 && year % 100 != 0) || year % 400 == 0; }
+# leap years in [y1, y2), for years >= 1
+$fn: calendar_leapdays(y1: int64, y2: int64) -> int64 {
+    $var: int64 a <- y1 - 1;
+    $var: int64 b <- y2 - 1;
+    $ret (b // 4 - a // 4) - (b // 100 - a // 100) + (b // 400 - a // 400);
+}
+$fn: calendar_weekday(year: int64, month: uint8, day: uint8) -> uint64 {
+    # day 0 of the epoch was a Thursday
+    $var: int64 n <- time_days_from_civil(year as int32, month, day) + 3;
+    $var: int64 r <- n % 7;
+    $if (r < 0) { r <- r + 7; }
+    $ret r as uint64;
+}
+$fn: calendar_month_length(year: int64, month: uint8) -> uint64 {
+    $if (month == 2) {
+        $if (calendar_isleap(year)) { $ret 29; }
+        $ret 28;
+    }
+    $if (month == 4 || month == 6 || month == 9 || month == 11) { $ret 30; }
+    $ret 31;
+}
+$struct: MonthRange {
+    uint64 first_weekday;
+    uint64 days;
+}
+$fn: calendar_monthrange(year: int64, month: uint8) -> MonthRange {
+    $ret MonthRange { first_weekday: calendar_weekday(year, month, 1), days: calendar_month_length(year, month) };
+}
+$fn: calendar_timegm(year: int64, month: uint8, day: uint8, hour: int64, minute: int64, second: int64) -> int64 {
+    $ret time_days_from_civil(year as int32, month, day) * 86400 + hour * 3600 + minute * 60 + second;
+}
+$fn: calendar_iterweekdays(first: uint64) -> $list[uint64] {
+    $var: $list[uint64] out <- $list[uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < 7) { out.push((first + i) % 7); i <- i + 1; }
+    $ret out;
+}
+# the days of the month in whole weeks, 0 for days outside it
+$fn: calendar_itermonthdays(year: int64, month: uint8, first: uint64) -> $list[uint64] {
+    $var: MonthRange r <- calendar_monthrange(year, month);
+    $var: uint64 before <- (r.first_weekday + 7 - first % 7) % 7;
+    $var: $list[uint64] out <- $list[uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < before) { out.push(0); i <- i + 1; }
+    i <- 1;
+    $while (i <= r.days) { out.push(i); i <- i + 1; }
+    $while (out.len() % 7 != 0) { out.push(0); }
+    $ret out;
+}
+$fn: calendar_itermonthdates(year: int64, month: uint8, first: uint64) -> $list[CivilDate] {
+    $var: MonthRange r <- calendar_monthrange(year, month);
+    $var: uint64 before <- (r.first_weekday + 7 - first % 7) % 7;
+    $var: uint64 total <- ((before + r.days + 6) // 7) * 7;
+    $var: int64 start <- time_days_from_civil(year as int32, month, 1) - (before as int64);
+    $var: $list[CivilDate] out <- $list[CivilDate]::new();
+    $var: uint64 i <- 0;
+    $while (i < total) { out.push(time_civil_from_days(start + (i as int64))); i <- i + 1; }
+    $ret out;
+}
+$fn: calendar_itermonthdays2(year: int64, month: uint8, first: uint64) -> $list[(uint64, uint64)] {
+    $var: $list[uint64] days <- calendar_itermonthdays(year, month, first);
+    $var: $list[(uint64, uint64)] out <- $list[(uint64, uint64)]::new();
+    $var: uint64 i <- 0;
+    $while (i < days.len()) { out.push((days[i], (first + i) % 7)); i <- i + 1; }
+    $ret out;
+}
+$fn: calendar_itermonthdays3(year: int64, month: uint8, first: uint64) -> $list[(int64, uint64, uint64)] {
+    $var: $list[CivilDate] dates <- calendar_itermonthdates(year, month, first);
+    $var: $list[(int64, uint64, uint64)] out <- $list[(int64, uint64, uint64)]::new();
+    $var: uint64 i <- 0;
+    $while (i < dates.len()) { out.push((dates[i].year as int64, dates[i].month as uint64, dates[i].day as uint64)); i <- i + 1; }
+    $ret out;
+}
+$fn: calendar_itermonthdays4(year: int64, month: uint8, first: uint64) -> $list[(int64, uint64, uint64, uint64)] {
+    $var: $list[(int64, uint64, uint64)] dates <- calendar_itermonthdays3(year, month, first);
+    $var: $list[(int64, uint64, uint64, uint64)] out <- $list[(int64, uint64, uint64, uint64)]::new();
+    $var: uint64 i <- 0;
+    $while (i < dates.len()) { out.push((dates[i].0, dates[i].1, dates[i].2, (first + i) % 7)); i <- i + 1; }
+    $ret out;
+}
+$fn: calendar_monthcalendar(year: int64, month: uint8, first: uint64) -> $list[$list[uint64]] {
+    $var: $list[uint64] days <- calendar_itermonthdays(year, month, first);
+    $var: $list[$list[uint64]] weeks <- $list[$list[uint64]]::new();
+    $var: uint64 i <- 0;
+    $while (i < days.len()) {
+        $var: $list[uint64] week <- $list[uint64]::new();
+        $var: uint64 j <- 0;
+        $while (j < 7) { week.push(days[i + j]); j <- j + 1; }
+        weeks.push(week);
+        i <- i + 7;
+    }
+    $ret weeks;
+}
+$fn: calendar_monthdayscalendar(year: int64, month: uint8, first: uint64) -> $list[$list[uint64]] {
+    $ret calendar_monthcalendar(year, month, first);
+}
+# one list of weeks per month, months grouped width to a row
+$fn: calendar_yeardayscalendar(year: int64, width: uint64, first: uint64) -> $list[$list[$list[$list[uint64]]]] {
+    $var: $list[$list[$list[$list[uint64]]]] rows <- $list[$list[$list[$list[uint64]]]]::new();
+    $var: uint64 per <- width;
+    $if (per == 0) { per <- 3; }
+    $var: uint64 m <- 1;
+    $while (m <= 12) {
+        $var: $list[$list[$list[uint64]]] row <- $list[$list[$list[uint64]]]::new();
+        $var: uint64 j <- 0;
+        $while (j < per && m <= 12) {
+            row.push(calendar_monthcalendar(year, m as uint8, first));
+            j <- j + 1;
+            m <- m + 1;
+        }
+        rows.push(row);
+    }
+    $ret rows;
+}

@@ -1,0 +1,210 @@
+$lang: 6;
+# go_sort.vtra : the Go `sort` package: sorting and searching lists, and sorting anything through len, less and swap.
+# list_sort_by is a stable merge sort, so the plain and the stable slice sorts share it.
+$import: ../../container/ds/linear/list_ops;
+
+# the smallest index in [0, n) for which f is true, n if none; f must be false then true
+$fn: sort_search(n: uint64, f: Fn(uint64) -> bool) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- n;
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + (hi - lo) // 2;
+        $if (f(mid)) { hi <- mid; } $else { lo <- mid + 1; }
+    }
+    $ret lo;
+}
+$struct: SortFound {
+    uint64 index;
+    bool found;
+}
+# cmp(i) is positive while the target is after element i, zero at a match, negative past it
+$fn: sort_find(n: uint64, cmp: Fn(uint64) -> int64) -> SortFound {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- n;
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + (hi - lo) // 2;
+        $if (cmp(mid) > 0) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret SortFound { index: lo, found: lo < n && cmp(lo) == 0 };
+}
+
+$fn: sort_slice[T](xs: &mut $list[T], less: Fn(T, T) -> bool) -> void { list_sort_by[T](xs, less); }
+$fn: sort_slice_stable[T](xs: &mut $list[T], less: Fn(T, T) -> bool) -> void { list_sort_by[T](xs, less); }
+$fn: sort_slice_is_sorted[T](xs: &$list[T], less: Fn(T, T) -> bool) -> bool {
+    $var: uint64 i <- 1;
+    $while (i < xs.len()) { $if (less(xs[i], xs[i - 1])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+$fn: _sort_int_less(a: int64, b: int64) -> bool { $ret a < b; }
+# NaN sorts before every number
+$fn: _sort_float_less(a: float64, b: float64) -> bool { $ret a < b || (a != a && b == b); }
+$fn: _sort_str_less(a: str, b: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < a.len && i < b.len) {
+        $if (a[i] != b[i]) { $ret a[i] < b[i]; }
+        i <- i + 1;
+    }
+    $ret a.len < b.len;
+}
+
+$fn: sort_ints(xs: &mut $list[int64]) -> void { list_sort_by[int64](xs, _sort_int_less); }
+$fn: sort_ints_are_sorted(xs: &$list[int64]) -> bool { $ret sort_slice_is_sorted[int64](xs, _sort_int_less); }
+# the position of x, or where it would be inserted
+$fn: sort_search_ints(xs: &$list[int64], x: int64) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- xs.len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + (hi - lo) // 2;
+        $if (_sort_int_less(xs[mid], x)) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret lo;
+}
+
+$fn: sort_float64s(xs: &mut $list[float64]) -> void { list_sort_by[float64](xs, _sort_float_less); }
+$fn: sort_float64s_are_sorted(xs: &$list[float64]) -> bool { $ret sort_slice_is_sorted[float64](xs, _sort_float_less); }
+# the position of x, or where it would be inserted
+$fn: sort_search_float64s(xs: &$list[float64], x: float64) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- xs.len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + (hi - lo) // 2;
+        $if (_sort_float_less(xs[mid], x)) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret lo;
+}
+
+$fn: sort_strings(xs: &mut $list[str]) -> void { list_sort_by[str](xs, _sort_str_less); }
+$fn: sort_strings_are_sorted(xs: &$list[str]) -> bool { $ret sort_slice_is_sorted[str](xs, _sort_str_less); }
+# the position of x, or where it would be inserted
+$fn: sort_search_strings(xs: &$list[str], x: str) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- xs.len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + (hi - lo) // 2;
+        $if (_sort_str_less(xs[mid], x)) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret lo;
+}
+
+# ---------------------------------------------------------------- sort.Interface
+$struct: SortInterface {
+    Fn() -> uint64 len;
+    Fn(uint64, uint64) -> bool less;
+    Fn(uint64, uint64) -> void swap;
+}
+$fn: sort_reverse(data: SortInterface) -> SortInterface {
+    $var: Fn(uint64, uint64) -> bool inner <- data.less;
+    $ret SortInterface { len: data.len, less: $lambda(i: uint64, j: uint64) -> bool: inner(j, i), swap: data.swap };
+}
+$fn: sort_is_sorted(data: SortInterface) -> bool {
+    $var: uint64 i <- data.len();
+    $while (i > 1) {
+        i <- i - 1;
+        $if (data.less(i, i - 1)) { $ret false; }
+    }
+    $ret true;
+}
+$fn: _sort_sift(data: SortInterface, root: uint64, end: uint64) -> void {
+    $var: uint64 at <- root;
+    $while (2 * at + 1 < end) {
+        $var: uint64 child <- 2 * at + 1;
+        $if (child + 1 < end && data.less(child, child + 1)) { child <- child + 1; }
+        $if (!data.less(at, child)) { $break; }
+        data.swap(at, child);
+        at <- child;
+    }
+}
+# heap sort: O(n log n) in the worst case, not stable
+$fn: sort_sort(data: SortInterface) -> void {
+    $var: uint64 n <- data.len();
+    $var: uint64 i <- n // 2;
+    $while (i > 0) { i <- i - 1; _sort_sift(data, i, n); }
+    i <- n;
+    $while (i > 1) {
+        i <- i - 1;
+        data.swap(0, i);
+        _sort_sift(data, 0, i);
+    }
+}
+$fn: _sort_insertion(data: SortInterface, a: uint64, b: uint64) -> void {
+    $var: uint64 i <- a + 1;
+    $while (i < b) {
+        $var: uint64 j <- i;
+        $while (j > a && data.less(j, j - 1)) { data.swap(j, j - 1); j <- j - 1; }
+        i <- i + 1;
+    }
+}
+# swaps the adjacent runs [a, m) and [m, b) by reversing each and then both
+$fn: _sort_flip(data: SortInterface, a: uint64, b: uint64) -> void {
+    $var: uint64 i <- a;
+    $var: uint64 j <- b;
+    $while (i + 1 < j) { j <- j - 1; data.swap(i, j); i <- i + 1; }
+}
+$fn: _sort_rotate(data: SortInterface, a: uint64, m: uint64, b: uint64) -> void {
+    _sort_flip(data, a, m);
+    _sort_flip(data, m, b);
+    _sort_flip(data, a, b);
+}
+# in place merge of the sorted runs [a, m) and [m, b) (Kim and Kutzner symmetric merge)
+$fn: _sort_sym_merge(data: SortInterface, a: uint64, m: uint64, b: uint64) -> void {
+    $if (a >= m || m >= b) { $ret; }
+    $if (m - a == 1) {
+        $var: uint64 lo <- m;
+        $var: uint64 hi <- b;
+        $while (lo < hi) {
+            $var: uint64 h <- (lo + hi) // 2;
+            $if (data.less(h, a)) { lo <- h + 1; } $else { hi <- h; }
+        }
+        $var: uint64 k <- a;
+        $while (k + 1 < lo) { data.swap(k, k + 1); k <- k + 1; }
+        $ret;
+    }
+    $if (b - m == 1) {
+        $var: uint64 lo <- a;
+        $var: uint64 hi <- m;
+        $while (lo < hi) {
+            $var: uint64 h <- (lo + hi) // 2;
+            $if (!data.less(m, h)) { lo <- h + 1; } $else { hi <- h; }
+        }
+        $var: uint64 k <- m;
+        $while (k > lo) { data.swap(k, k - 1); k <- k - 1; }
+        $ret;
+    }
+    $var: uint64 mid <- (a + b) // 2;
+    $var: uint64 n <- mid + m;
+    $var: uint64 start <- a;
+    $var: uint64 r <- m;
+    $if (m > mid) { start <- n - b; r <- mid; }
+    $var: uint64 p <- n - 1;
+    $while (start < r) {
+        $var: uint64 c <- (start + r) // 2;
+        $if (!data.less(p - c, c)) { start <- c + 1; } $else { r <- c; }
+    }
+    $var: uint64 end <- n - start;
+    $if (start < m && m < end) { _sort_rotate(data, start, m, end); }
+    $if (a < start && start < mid) { _sort_sym_merge(data, a, start, mid); }
+    $if (mid < end && end < b) { _sort_sym_merge(data, mid, end, b); }
+}
+# stable and in place: insertion sorted blocks of 20 merged pairwise
+$fn: sort_stable(data: SortInterface) -> void {
+    $var: uint64 n <- data.len();
+    $var: uint64 size <- 20;
+    $var: uint64 a <- 0;
+    $while (a < n) {
+        $var: uint64 b <- a + size;
+        $if (b > n) { b <- n; }
+        _sort_insertion(data, a, b);
+        a <- a + size;
+    }
+    $while (size < n) {
+        a <- 0;
+        $while (a + size < n) {
+            $var: uint64 b <- a + 2 * size;
+            $if (b > n) { b <- n; }
+            _sort_sym_merge(data, a, a + size, b);
+            a <- a + 2 * size;
+        }
+        size <- size * 2;
+    }
+}

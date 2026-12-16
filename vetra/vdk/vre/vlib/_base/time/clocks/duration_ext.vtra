@@ -1,0 +1,24 @@
+$lang: 6;
+# duration_ext.vtra : the float32 and 128 bit forms of TimeDuration that floatdur.vtra does not have.
+$import: ./errors;
+$import: ./duration;
+$import: ./floatdur;
+
+$fn:"TimeDuration_as_millis_f64"(&TimeDuration d) -> float64 { $ret (d.secs as float64) * 1000.0 + (d.nanos as float64) / 1000000.0; }
+$fn:"TimeDuration_as_millis_f32"(&TimeDuration d) -> float32 { $ret TimeDuration_as_millis_f64(d) as float32; }
+$fn:"TimeDuration_mul_f32"(&TimeDuration d, float32 k, &TimeDuration out) -> int64 { $ret TimeDuration_mul_f64(d, k as float64, out); }
+$fn:"TimeDuration_div_f32"(&TimeDuration d, float32 k, &TimeDuration out) -> int64 { $ret TimeDuration_div_f64(d, k as float64, out); }
+$fn:"TimeDuration_saturating_mul"(&TimeDuration d, uint64 k) -> TimeDuration {
+    $var: TimeDuration out;
+    $if (TimeDuration_mul_u32(d, k, &out) < 0) { $ret TimeDuration_max(); }
+    $ret out;
+}
+# from a 128 bit count of nanoseconds; too many whole seconds is TIME_E_OVERFLOW
+$fn:"TimeDuration_from_nanos_u128"(uint64 hi, uint64 lo, &TimeDuration out) -> int64 {
+    $var: uint64 qhi <- 0;
+    $var: uint64 qlo <- 0;
+    $var: uint64 rest <- time_div128(hi, lo, TIME_NANOS_PER_SEC, &qhi, &qlo);
+    $if (qhi != 0) { $ret TIME_E_OVERFLOW; }
+    *out <- TimeDuration_new(qlo, rest);
+    $ret 0;
+}

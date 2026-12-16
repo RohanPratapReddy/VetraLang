@@ -1,0 +1,103 @@
+$lang: 6;
+# operator_fns.vtra : the operators as ordinary functions (Python `operator`), for passing to map, reduce and sort.
+$fn: operator_add[T](a: T, b: T) -> T { $ret a + b; }
+$fn: operator_sub[T](a: T, b: T) -> T { $ret a - b; }
+$fn: operator_mul[T](a: T, b: T) -> T { $ret a * b; }
+$fn: operator_truediv[T](a: T, b: T) -> T { $ret a / b; }
+$fn: operator_and_[T](a: T, b: T) -> T { $ret a & b; }
+$fn: operator_or_[T](a: T, b: T) -> T { $ret a | b; }
+$fn: operator_xor[T](a: T, b: T) -> T { $ret a ^ b; }
+$fn: operator_lshift[T](a: T, by: uint64) -> T { $ret a <&s by; }
+$fn: operator_rshift[T](a: T, by: uint64) -> T { $ret a >&s by; }
+$fn: operator_eq[T](a: T, b: T) -> bool { $ret a == b; }
+$fn: operator_ne[T](a: T, b: T) -> bool { $ret a != b; }
+$fn: operator_lt[T](a: T, b: T) -> bool { $ret a < b; }
+$fn: operator_le[T](a: T, b: T) -> bool { $ret a <= b; }
+$fn: operator_gt[T](a: T, b: T) -> bool { $ret a > b; }
+$fn: operator_ge[T](a: T, b: T) -> bool { $ret a >= b; }
+$fn: operator_iadd[T](a: &mut T, b: T) -> void { *a <- *a + b; }
+$fn: operator_isub[T](a: &mut T, b: T) -> void { *a <- *a - b; }
+$fn: operator_imul[T](a: &mut T, b: T) -> void { *a <- *a * b; }
+$fn: operator_itruediv[T](a: &mut T, b: T) -> void { *a <- *a / b; }
+$fn: operator_iand[T](a: &mut T, b: T) -> void { *a <- *a & b; }
+$fn: operator_ior[T](a: &mut T, b: T) -> void { *a <- *a | b; }
+$fn: operator_ixor[T](a: &mut T, b: T) -> void { *a <- *a ^ b; }
+$fn: operator_ilshift[T](a: &mut T, by: uint64) -> void { *a <- *a <&s by; }
+$fn: operator_irshift[T](a: &mut T, by: uint64) -> void { *a <- *a >&s by; }
+
+$fn: operator_neg[T](a: T) -> T {
+    $var: T zero <- 0 as T;
+    $ret zero - a;
+}
+$fn: operator_pos[T](a: T) -> T { $ret a; }
+$fn: operator_abs[T](a: T) -> T {
+    $var: T zero <- 0 as T;
+    $if (a < zero) { $ret zero - a; }
+    $ret a;
+}
+$fn: operator_invert(a: int64) -> int64 { $ret 0 - a - 1; }
+$fn: operator_inv(a: int64) -> int64 { $ret 0 - a - 1; }
+$fn: operator_not_(a: bool) -> bool { $ret !a; }
+$fn: operator_truth(a: bool) -> bool { $ret a; }
+
+# quotient rounded toward minus infinity and the remainder that goes with it (it has the sign of b), whichever way
+# the built in quotient rounds
+$fn: operator_floordiv(a: int64, b: int64) -> int64 {
+    $var: int64 q <- a // b;
+    $var: int64 r <- a - q * b;
+    $if (r != 0 && ((r < 0) != (b < 0))) { q <- q - 1; }
+    $ret q;
+}
+$fn: operator_mod(a: int64, b: int64) -> int64 { $ret a - operator_floordiv(a, b) * b; }
+$fn: operator_ifloordiv(a: &mut int64, b: int64) -> void { *a <- operator_floordiv(*a, b); }
+$fn: operator_imod(a: &mut int64, b: int64) -> void { *a <- operator_mod(*a, b); }
+# by repeated squaring; overflow behaves as the multiplication does
+$fn: operator_pow[T](base: T, exponent: uint64) -> T {
+    $var: T result <- 1 as T;
+    $var: T factor <- base;
+    $var: uint64 e <- exponent;
+    $while (e > 0) {
+        $if ((e & 1) == 1) { result <- result * factor; }
+        e <- e >&s 1;
+        $if (e > 0) { factor <- factor * factor; }
+    }
+    $ret result;
+}
+$fn: operator_ipow[T](a: &mut T, exponent: uint64) -> void { *a <- operator_pow[T](*a, exponent); }
+
+# ---------------------------------------------------------------- sequences
+$fn: operator_concat[T](a: &$list[T], b: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- $list[T]::new();
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { out.push(a[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < b.len()) { out.push(b[i]); i <- i + 1; }
+    $ret out;
+}
+$fn: operator_iconcat[T](a: &mut $list[T], b: &$list[T]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { a.push(b[i]); i <- i + 1; }
+}
+$fn: operator_contains[T](a: &$list[T], value: T) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (a[i] == value) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: operator_count_of[T](a: &$list[T], value: T) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (a[i] == value) { n <- n + 1; } i <- i + 1; }
+    $ret n;
+}
+$fn: operator_index_of[T](a: &$list[T], value: T) -> Option[uint64] {
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (a[i] == value) { $ret Option[uint64]::Some(i); } i <- i + 1; }
+    $ret Option[uint64]::None;
+}
+$fn: operator_getitem[T](a: &$list[T], i: uint64) -> T { $ret a[i]; }
+$fn: operator_setitem[T](a: &mut $list[T], i: uint64, value: T) -> void { a[i] <- value; }
+$fn: operator_delitem[T](a: &mut $list[T], i: uint64) -> void {
+    $var: uint64 j <- i;
+    $while (j + 1 < a.len()) { a[j] <- a[j + 1]; j <- j + 1; }
+    a.pop();
+}

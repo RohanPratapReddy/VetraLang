@@ -1,0 +1,24 @@
+$lang: 6;
+# time_more.vtra : the rest of the plain <time.h> conversions, in UTC as c_localtime_r is.
+$import: ./status;
+$import: ./time;
+
+# "Www Mmm dd hh:mm:ss yyyy\n" and a NUL; returns the length without the NUL, 0 when out is too small
+$fn:"c_asctime_r"(&CTimeTm tm, &[uint8] out) -> uint64 {
+    $var: uint64 n <- c_strftime(out, "%a %b %e %H:%M:%S %Y\n", tm);
+    $ret n;
+}
+$fn:"c_ctime_r"(int64 t, &[uint8] out) -> uint64 {
+    $var: CTimeTm tm;
+    $if (c_gmtime_r(t, &tm) < 0) { $ret 0; }
+    $ret c_asctime_r(&tm, out);
+}
+$fn:"c_gmtime"(int64 t, &CTimeTm out) -> int64 { $ret c_gmtime_r(t, out); }
+$fn:"c_localtime"(int64 t, &CTimeTm out) -> int64 { $ret c_localtime_r(t, out); }
+$fn:"c_timelocal"(&CTimeTm tm) -> int64 { $ret c_mktime(tm); }
+$fn:"c_strftime_l"(&[uint8] s, str fmt, &CTimeTm tm, uint64 locale) -> uint64 { $ret c_strftime(s, fmt, tm); }
+$fn:"c_difftime"(int64 end, int64 start) -> float64 { $ret (end - start) as float64; }
+$fn:"c_dysize"(int32 year) -> int32 {
+    $if ((year % 4 == 0 && year % 100 != 0) || year % 400 == 0) { $ret 366; }
+    $ret 365;
+}

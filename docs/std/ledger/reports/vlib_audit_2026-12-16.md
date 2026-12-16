@@ -29,6 +29,10 @@ Not written: float parsing (`strtod`, `wcstod`), float formatting (`strfrom*`), 
 
 `tools/ledger_audit.py` now holds hand-checked tables of functions that exist in `vlib` under another name (strings, lists, maps, sets, heaps); a `~` entry has a different contract and counts as other parameters. Every target is verified against the index. Added `container/ds/linear/functional_ops.vtra` and `container/ds/heap/heapq.vtra`. Audit now: found 8,519, other width 652, other parameters 787, weak 1,146, missing 290,667. Methods that are language built-ins on `$list`, `$dict` and `$set` and have no `vlib` function still count as missing.
 
+## Step 3, iterators, time, files and OS (nothing compiled)
+
+Added `algorithm/functional/{operator_fns,go_sort}.vtra`, `time/{js_date,py_calendar}.vtra`, `time/clocks/duration_ext.vtra`, `os/clib/system/time_more.vtra` and `fs/go_path.vtra`; more name mappings (C++ algorithms, Rust iterators and Duration, system calls). Audit: found 9,063, other width 652, other parameters 990, missing 289,918.
+
 ## How it was checked
 
 `tools/ledger_audit.py` processes every row of every ledger table (`python3 -I tools/ledger_audit.py <output dir>`; it writes `rows.tsv`, one line per ledger row, `families.tsv`, `regress.tsv` and `summary.txt`). Two runs give identical output. `pdf_inventory.tsv` is checked against the ledger ids.

@@ -1,0 +1,131 @@
+$lang: 6;
+# js_date.vtra : the ECMAScript Date over milliseconds since 1970-01-01T00:00:00Z, proleptic Gregorian. Months count
+# from 0. There is no host time zone here: the local forms are the UTC forms and the zone offset is 0. An invalid date
+# (beyond 8.64e15 ms from the epoch) has valid = false; its getters answer 0.
+$import: ./chrono_calendar;
+
+$const: int64 JS_MS_PER_DAY <- 86400000;
+$const: int64 JS_TIME_LIMIT <- 8640000000000000;
+
+$struct: JsDate {
+    int64 ms;
+    bool valid;
+}
+
+$fn: _js_floor_div(a: int64, b: int64) -> int64 {
+    $var: int64 q <- a // b;
+    $if (a - q * b < 0) { q <- q - 1; }
+    $ret q;
+}
+$fn: date_from_time(ms: int64) -> JsDate {
+    $if (ms > JS_TIME_LIMIT || ms < 0 - JS_TIME_LIMIT) { $ret JsDate { ms: 0, valid: false }; }
+    $ret JsDate { ms: ms, valid: true };
+}
+# MakeDay, MakeTime and MakeDate: every field may lie outside its usual range and carries into the next
+$fn: date_utc(year: int64, month: int64, day: int64, hour: int64, minute: int64, second: int64, milli: int64) -> JsDate {
+    $var: int64 y <- year + _js_floor_div(month, 12);
+    $var: int64 m <- month - _js_floor_div(month, 12) * 12;
+    $if (y > 300000 || y < 0 - 300000) { $ret JsDate { ms: 0, valid: false }; }
+    $var: int64 days <- time_days_from_civil(y as int32, (m + 1) as uint8, 1) + day - 1;
+    $ret date_from_time(days * JS_MS_PER_DAY + hour * 3600000 + minute * 60000 + second * 1000 + milli);
+}
+$fn: _js_day(d: &JsDate) -> int64 { $ret _js_floor_div(d.ms, JS_MS_PER_DAY); }
+$fn: _js_within(d: &JsDate) -> int64 { $ret d.ms - _js_day(d) * JS_MS_PER_DAY; }
+$fn: _js_civil(d: &JsDate) -> CivilDate { $ret time_civil_from_days(_js_day(d)); }
+
+$fn: date_get_time(d: &JsDate) -> int64 { $ret d.ms; }
+$fn: date_value_of(d: &JsDate) -> int64 { $ret d.ms; }
+$fn: date_get_utc_full_year(d: &JsDate) -> int64 {
+    $if (!d.valid) { $ret 0; }
+    $var: CivilDate c <- _js_civil(d);
+    $ret c.year as int64;
+}
+$fn: date_get_utc_month(d: &JsDate) -> int64 {
+    $if (!d.valid) { $ret 0; }
+    $var: CivilDate c <- _js_civil(d);
+    $ret (c.month as int64) - 1;
+}
+$fn: date_get_utc_date(d: &JsDate) -> int64 {
+    $if (!d.valid) { $ret 0; }
+    $var: CivilDate c <- _js_civil(d);
+    $ret c.day as int64;
+}
+# Sunday is 0; 1970-01-01 was a Thursday
+$fn: date_get_utc_day(d: &JsDate) -> int64 {
+    $if (!d.valid) { $ret 0; }
+    $var: int64 n <- _js_day(d) + 4;
+    $ret n - _js_floor_div(n, 7) * 7;
+}
+$fn: date_get_utc_hours(d: &JsDate) -> int64 { $ret _js_within(d) // 3600000; }
+$fn: date_get_utc_minutes(d: &JsDate) -> int64 { $ret (_js_within(d) // 60000) % 60; }
+$fn: date_get_utc_seconds(d: &JsDate) -> int64 { $ret (_js_within(d) // 1000) % 60; }
+$fn: date_get_utc_milliseconds(d: &JsDate) -> int64 { $ret _js_within(d) % 1000; }
+$fn: date_get_timezone_offset(d: &JsDate) -> int64 { $ret 0; }
+
+# rebuild with one group of fields replaced
+$fn: _js_set_date(d: &mut JsDate, year: int64, month: int64, day: int64) -> int64 {
+    $var: int64 within <- _js_within(d);
+    $var: JsDate next <- date_utc(year, month, day, 0, 0, 0, within);
+    *d <- next;
+    $ret next.ms;
+}
+$fn: _js_set_time(d: &mut JsDate, hour: int64, minute: int64, second: int64, milli: int64) -> int64 {
+    $var: JsDate next <- date_from_time(_js_day(d) * JS_MS_PER_DAY + hour * 3600000 + minute * 60000 + second * 1000 + milli);
+    $if (d.valid) { *d <- next; }
+    $ret d.ms;
+}
+$fn: date_set_time(d: &mut JsDate, ms: int64) -> int64 {
+    *d <- date_from_time(ms);
+    $ret d.ms;
+}
+# on an invalid date only the year can be set; it starts again from the epoch
+$fn: date_set_utc_full_year(d: &mut JsDate, year: int64) -> int64 {
+    $ret _js_set_date(d, year, date_get_utc_month(d), _js_or_first(date_get_utc_date(d)));
+}
+$fn: _js_or_first(day: int64) -> int64 {
+    $if (day == 0) { $ret 1; }
+    $ret day;
+}
+$fn: date_set_utc_month(d: &mut JsDate, month: int64) -> int64 {
+    $if (!d.valid) { $ret d.ms; }
+    $ret _js_set_date(d, date_get_utc_full_year(d), month, date_get_utc_date(d));
+}
+$fn: date_set_utc_date(d: &mut JsDate, day: int64) -> int64 {
+    $if (!d.valid) { $ret d.ms; }
+    $ret _js_set_date(d, date_get_utc_full_year(d), date_get_utc_month(d), day);
+}
+$fn: date_set_utc_hours(d: &mut JsDate, hour: int64) -> int64 {
+    $ret _js_set_time(d, hour, date_get_utc_minutes(d), date_get_utc_seconds(d), date_get_utc_milliseconds(d));
+}
+$fn: date_set_utc_minutes(d: &mut JsDate, minute: int64) -> int64 {
+    $ret _js_set_time(d, date_get_utc_hours(d), minute, date_get_utc_seconds(d), date_get_utc_milliseconds(d));
+}
+$fn: date_set_utc_seconds(d: &mut JsDate, second: int64) -> int64 {
+    $ret _js_set_time(d, date_get_utc_hours(d), date_get_utc_minutes(d), second, date_get_utc_milliseconds(d));
+}
+$fn: date_set_utc_milliseconds(d: &mut JsDate, milli: int64) -> int64 {
+    $ret _js_set_time(d, date_get_utc_hours(d), date_get_utc_minutes(d), date_get_utc_seconds(d), milli);
+}
+
+# the local forms, equal to the UTC ones here
+$fn: date_get_full_year(d: &JsDate) -> int64 { $ret date_get_utc_full_year(d); }
+$fn: date_get_year(d: &JsDate) -> int64 { $ret date_get_utc_full_year(d) - 1900; }
+$fn: date_get_month(d: &JsDate) -> int64 { $ret date_get_utc_month(d); }
+$fn: date_get_date(d: &JsDate) -> int64 { $ret date_get_utc_date(d); }
+$fn: date_get_day(d: &JsDate) -> int64 { $ret date_get_utc_day(d); }
+$fn: date_get_hours(d: &JsDate) -> int64 { $ret date_get_utc_hours(d); }
+$fn: date_get_minutes(d: &JsDate) -> int64 { $ret date_get_utc_minutes(d); }
+$fn: date_get_seconds(d: &JsDate) -> int64 { $ret date_get_utc_seconds(d); }
+$fn: date_get_milliseconds(d: &JsDate) -> int64 { $ret date_get_utc_milliseconds(d); }
+$fn: date_set_full_year(d: &mut JsDate, year: int64) -> int64 { $ret date_set_utc_full_year(d, year); }
+$fn: date_set_year(d: &mut JsDate, year: int64) -> int64 {
+    $var: int64 full <- year;
+    $if (year >= 0 && year <= 99) { full <- year + 1900; }
+    $ret date_set_utc_full_year(d, full);
+}
+$fn: date_set_month(d: &mut JsDate, month: int64) -> int64 { $ret date_set_utc_month(d, month); }
+$fn: date_set_date(d: &mut JsDate, day: int64) -> int64 { $ret date_set_utc_date(d, day); }
+$fn: date_set_hours(d: &mut JsDate, hour: int64) -> int64 { $ret date_set_utc_hours(d, hour); }
+$fn: date_set_minutes(d: &mut JsDate, minute: int64) -> int64 { $ret date_set_utc_minutes(d, minute); }
+$fn: date_set_seconds(d: &mut JsDate, second: int64) -> int64 { $ret date_set_utc_seconds(d, second); }
+$fn: date_set_milliseconds(d: &mut JsDate, milli: int64) -> int64 { $ret date_set_utc_milliseconds(d, milli); }

@@ -1,0 +1,338 @@
+$lang: 6;
+# go_path.vtra : lexical path handling on '/' separated paths, with no access to the file system: Go `path` and
+# `path/filepath` (as they behave on Unix), and the pure functions of Python `os.path`.
+$import: ../container/string/string;
+$import: ../container/string/go_strings;
+
+$fn: _gp_from(cs: &$list[uint32], from: uint64, to: uint64) -> VetraStr {
+    $var: VetraStr out <- VetraStr::new();
+    $var: uint64 i <- from;
+    $while (i < to) { out.push(cs[i]); i <- i + 1; }
+    $ret out;
+}
+$fn: _gp_lit(code: uint32) -> VetraStr {
+    $var: VetraStr out <- VetraStr::new();
+    out.push(code);
+    $ret out;
+}
+# the position after the last slash, 0 when there is none
+$fn: _gp_after_slash(cs: &$list[uint32]) -> uint64 {
+    $var: uint64 i <- cs.len();
+    $while (i > 0) {
+        $if (cs[i - 1] == '/') { $ret i; }
+        i <- i - 1;
+    }
+    $ret 0;
+}
+
+$fn: path_is_abs(p: &VetraStr) -> bool {
+    $var: $list[uint32] cs <- p.chars();
+    $ret cs.len() > 0 && cs[0] == '/';
+}
+# the shortest path naming the same place: no empty or "." elements, ".." resolved where it can be
+$fn: path_clean(p: &VetraStr) -> VetraStr {
+    $var: $list[uint32] cs <- p.chars();
+    $var: bool rooted <- cs.len() > 0 && cs[0] == '/';
+    $var: $list[VetraStr] kept <- $list[VetraStr]::new();
+    $var: $list[bool] up <- $list[bool]::new();
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) {
+        $if (cs[i] == '/') { i <- i + 1; $continue; }
+        $var: uint64 end <- i;
+        $while (end < cs.len() && cs[end] != '/') { end <- end + 1; }
+        $var: bool dot <- end - i == 1 && cs[i] == '.';
+        $var: bool dotdot <- end - i == 2 && cs[i] == '.' && cs[i + 1] == '.';
+        $if (dotdot) {
+            $if (kept.len() > 0 && !up[up.len() - 1]) { kept.pop(); up.pop(); }
+            $elif (!rooted) { kept.push(_gp_from(&cs, i, end)); up.push(true); }
+        } $elif (!dot) {
+            kept.push(_gp_from(&cs, i, end));
+            up.push(false);
+        }
+        i <- end;
+    }
+    $var: VetraStr out <- VetraStr::new();
+    $if (rooted) { out.push('/'); }
+    $var: uint64 k <- 0;
+    $while (k < kept.len()) {
+        $if (k > 0) { out.push('/'); }
+        out.push_str(kept[k]);
+        k <- k + 1;
+    }
+    $if (out.len() == 0) { out.push('.'); }
+    $ret out;
+}
+# the last element with trailing slashes removed; "." for "", "/" for only slashes
+$fn: path_base(p: &VetraStr) -> VetraStr {
+    $var: $list[uint32] cs <- p.chars();
+    $if (cs.len() == 0) { $ret _gp_lit('.'); }
+    $var: uint64 end <- cs.len();
+    $while (end > 0 && cs[end - 1] == '/') { end <- end - 1; }
+    $if (end == 0) { $ret _gp_lit('/'); }
+    $var: uint64 start <- end;
+    $while (start > 0 && cs[start - 1] != '/') { start <- start - 1; }
+    $ret _gp_from(&cs, start, end);
+}
+$struct: PathSplit {
+    VetraStr dir;
+    VetraStr file;
+}
+# at the last slash, which stays with dir
+$fn: path_split(p: &VetraStr) -> PathSplit {
+    $var: $list[uint32] cs <- p.chars();
+    $var: uint64 at <- _gp_after_slash(&cs);
+    $ret PathSplit { dir: _gp_from(&cs, 0, at), file: _gp_from(&cs, at, cs.len()) };
+}
+$fn: path_dir(p: &VetraStr) -> VetraStr {
+    $var: PathSplit s <- path_split(p);
+    $ret path_clean(&s.dir);
+}
+# from the last dot of the last element, empty when it has none
+$fn: path_ext(p: &VetraStr) -> VetraStr {
+    $var: $list[uint32] cs <- p.chars();
+    $var: uint64 i <- cs.len();
+    $while (i > 0 && cs[i - 1] != '/') {
+        i <- i - 1;
+        $if (cs[i] == '.') { $ret _gp_from(&cs, i, cs.len()); }
+    }
+    $ret VetraStr::new();
+}
+# empty elements are skipped; the result is cleaned, and empty when every element is
+$fn: path_join(parts: &$list[VetraStr]) -> VetraStr {
+    $var: VetraStr joined <- VetraStr::new();
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $if (parts[i].len() > 0) {
+            $if (joined.len() > 0) { joined.push('/'); }
+            joined.push_str(parts[i]);
+        }
+        i <- i + 1;
+    }
+    $if (joined.len() == 0) { $ret joined; }
+    $ret path_clean(&joined);
+}
+
+# ---------------------------------------------------------------- matching
+$struct: PathMatch {
+    bool matched;
+    bool bad_pattern;
+}
+# the class starting after '[' at pi: whether c is in it and the position after ']'; next = 0 marks a bad pattern
+$struct: _GpClass {
+    bool hit;
+    uint64 next;
+}
+$fn: _gp_class(pat: &$list[uint32], pi: uint64, c: uint32) -> _GpClass {
+    $var: uint64 i <- pi;
+    $var: bool negated <- i < pat.len() && pat[i] == '^';
+    $if (negated) { i <- i + 1; }
+    $var: bool hit <- false;
+    $var: uint64 ranges <- 0;
+    $loop {
+        $if (i >= pat.len()) { $ret _GpClass { hit: false, next: 0 }; }
+        $if (pat[i] == ']' && ranges > 0) { $break; }
+        $if (pat[i] == ']' || pat[i] == '-') { $ret _GpClass { hit: false, next: 0 }; }
+        $if (pat[i] == 92) { i <- i + 1; }
+        $if (i >= pat.len()) { $ret _GpClass { hit: false, next: 0 }; }
+        $var: uint32 lo <- pat[i];
+        $var: uint32 hi <- lo;
+        i <- i + 1;
+        $if (i < pat.len() && pat[i] == '-') {
+            i <- i + 1;
+            $if (i >= pat.len() || pat[i] == ']' || pat[i] == '-') { $ret _GpClass { hit: false, next: 0 }; }
+            $if (pat[i] == 92) { i <- i + 1; }
+            $if (i >= pat.len()) { $ret _GpClass { hit: false, next: 0 }; }
+            hi <- pat[i];
+            i <- i + 1;
+        }
+        $if (lo <= c && c <= hi) { hit <- true; }
+        ranges <- ranges + 1;
+    }
+    $ret _GpClass { hit: hit != negated, next: i + 1 };
+}
+# false for a pattern that cannot be parsed
+$fn: _gp_valid(pat: &$list[uint32]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < pat.len()) {
+        $if (pat[i] == 92) {
+            $if (i + 1 >= pat.len()) { $ret false; }
+            i <- i + 2;
+        } $elif (pat[i] == '[') {
+            $var: _GpClass k <- _gp_class(pat, i + 1, 0);
+            $if (k.next == 0) { $ret false; }
+            i <- k.next;
+        } $else {
+            i <- i + 1;
+        }
+    }
+    $ret true;
+}
+# '*' matches any run without '/', '?' one character other than '/'. Backtracking returns only to the last '*', which is
+# enough because a later star can absorb whatever an earlier one could.
+$fn: path_match(pattern: &VetraStr, name: &VetraStr) -> PathMatch {
+    $var: $list[uint32] pat <- pattern.chars();
+    $var: $list[uint32] s <- name.chars();
+    $if (!_gp_valid(&pat)) { $ret PathMatch { matched: false, bad_pattern: true }; }
+    $var: uint64 pi <- 0;
+    $var: uint64 si <- 0;
+    $var: bool starred <- false;
+    $var: uint64 star_p <- 0;
+    $var: uint64 star_s <- 0;
+    $while (si < s.len() || pi < pat.len()) {
+        $var: bool step <- false;
+        $if (pi < pat.len()) {
+            $var: uint32 p <- pat[pi];
+            $if (p == '*') {
+                starred <- true;
+                pi <- pi + 1;
+                star_p <- pi;
+                star_s <- si;
+                $continue;
+            }
+            $if (si < s.len()) {
+                $if (p == '?') {
+                    $if (s[si] != '/') { pi <- pi + 1; step <- true; }
+                } $elif (p == '[') {
+                    $var: _GpClass k <- _gp_class(&pat, pi + 1, s[si]);
+                    $if (k.hit) { pi <- k.next; step <- true; }
+                } $elif (p == 92) {
+                    $if (pat[pi + 1] == s[si]) { pi <- pi + 2; step <- true; }
+                } $elif (p == s[si]) {
+                    pi <- pi + 1;
+                    step <- true;
+                }
+            }
+        }
+        $if (step) { si <- si + 1; $continue; }
+        # let the last star take one more character, never a slash
+        $if (!starred || star_s >= s.len() || s[star_s] == '/') { $ret PathMatch { matched: false, bad_pattern: false }; }
+        star_s <- star_s + 1;
+        si <- star_s;
+        pi <- star_p;
+    }
+    $ret PathMatch { matched: true, bad_pattern: false };
+}
+
+# ---------------------------------------------------------------- path/filepath
+$fn: filepath_base(p: &VetraStr) -> VetraStr { $ret path_base(p); }
+$fn: filepath_clean(p: &VetraStr) -> VetraStr { $ret path_clean(p); }
+$fn: filepath_dir(p: &VetraStr) -> VetraStr { $ret path_dir(p); }
+$fn: filepath_ext(p: &VetraStr) -> VetraStr { $ret path_ext(p); }
+$fn: filepath_is_abs(p: &VetraStr) -> bool { $ret path_is_abs(p); }
+$fn: filepath_join(parts: &$list[VetraStr]) -> VetraStr { $ret path_join(parts); }
+$fn: filepath_match(pattern: &VetraStr, name: &VetraStr) -> PathMatch { $ret path_match(pattern, name); }
+$fn: filepath_split(p: &VetraStr) -> PathSplit { $ret path_split(p); }
+$fn: filepath_from_slash(p: &VetraStr) -> VetraStr { $ret p.to_owned(); }
+$fn: filepath_to_slash(p: &VetraStr) -> VetraStr { $ret p.to_owned(); }
+$fn: filepath_volume_name(p: &VetraStr) -> VetraStr { $ret VetraStr::new(); }
+# the current directory is the caller's to supply
+$fn: filepath_abs(p: &VetraStr, cwd: &VetraStr) -> VetraStr {
+    $if (path_is_abs(p)) { $ret path_clean(p); }
+    $var: $list[VetraStr] parts <- $list[VetraStr]::new();
+    parts.push(cwd.to_owned());
+    parts.push(p.to_owned());
+    $ret path_join(&parts);
+}
+$fn: filepath_split_list(list: &VetraStr) -> $list[VetraStr] {
+    $if (list.len() == 0) { $ret $list[VetraStr]::new(); }
+    $var: VetraStr colon <- _gp_lit(':');
+    $ret strings_split(list, &colon);
+}
+$fn: _gp_elements(p: &VetraStr) -> $list[VetraStr] {
+    $var: VetraStr slash <- _gp_lit('/');
+    $var: $list[VetraStr] all <- strings_split(p, &slash);
+    $var: $list[VetraStr] out <- $list[VetraStr]::new();
+    $var: uint64 i <- 0;
+    $while (i < all.len()) {
+        $if (all[i].len() > 0 && !(all[i].len() == 1 && all[i].chars()[0] == '.')) { out.push(all[i]); }
+        i <- i + 1;
+    }
+    $ret out;
+}
+$struct: PathRel {
+    VetraStr path;
+    bool ok;
+}
+# the path that leads from base to target; not ok when only one is absolute or base climbs above the common part
+$fn: filepath_rel(base: &VetraStr, target: &VetraStr) -> PathRel {
+    $var: VetraStr from <- path_clean(base);
+    $var: VetraStr to <- path_clean(target);
+    $if (path_is_abs(&from) != path_is_abs(&to)) { $ret PathRel { path: VetraStr::new(), ok: false }; }
+    $var: $list[VetraStr] a <- _gp_elements(&from);
+    $var: $list[VetraStr] b <- _gp_elements(&to);
+    $var: uint64 same <- 0;
+    $while (same < a.len() && same < b.len() && str_eq(a[same], b[same])) { same <- same + 1; }
+    $var: $list[VetraStr] out <- $list[VetraStr]::new();
+    $var: uint64 i <- same;
+    $while (i < a.len()) {
+        $var: $list[uint32] cs <- a[i].chars();
+        $if (cs.len() == 2 && cs[0] == '.' && cs[1] == '.') { $ret PathRel { path: VetraStr::new(), ok: false }; }
+        $var: VetraStr up <- _gp_lit('.');
+        up.push('.');
+        out.push(up);
+        i <- i + 1;
+    }
+    i <- same;
+    $while (i < b.len()) { out.push(b[i]); i <- i + 1; }
+    $if (out.len() == 0) { $ret PathRel { path: _gp_lit('.'), ok: true }; }
+    $ret PathRel { path: path_join(&out), ok: true };
+}
+# relative, not empty, and never leaving the directory it starts in
+$fn: filepath_is_local(p: &VetraStr) -> bool {
+    $if (p.len() == 0 || path_is_abs(p)) { $ret false; }
+    $var: VetraStr c <- path_clean(p);
+    $var: $list[uint32] cs <- c.chars();
+    $ret !(cs.len() >= 2 && cs[0] == '.' && cs[1] == '.' && (cs.len() == 2 || cs[2] == '/'));
+}
+
+# ---------------------------------------------------------------- os.path
+$fn: os_path_split(p: &VetraStr) -> PathSplit {
+    $var: $list[uint32] cs <- p.chars();
+    $var: uint64 at <- _gp_after_slash(&cs);
+    $var: uint64 end <- at;
+    $while (end > 0 && cs[end - 1] == '/') { end <- end - 1; }
+    # a head of only slashes is kept as it is
+    $if (end == 0) { end <- at; }
+    $ret PathSplit { dir: _gp_from(&cs, 0, end), file: _gp_from(&cs, at, cs.len()) };
+}
+$fn: os_path_basename(p: &VetraStr) -> VetraStr {
+    $var: PathSplit s <- os_path_split(p);
+    $ret s.file;
+}
+$fn: os_path_dirname(p: &VetraStr) -> VetraStr {
+    $var: PathSplit s <- os_path_split(p);
+    $ret s.dir;
+}
+$struct: PathExt {
+    VetraStr root;
+    VetraStr ext;
+}
+# leading dots of the last element do not start an extension
+$fn: os_path_splitext(p: &VetraStr) -> PathExt {
+    $var: $list[uint32] cs <- p.chars();
+    $var: uint64 first <- _gp_after_slash(&cs);
+    $while (first < cs.len() && cs[first] == '.') { first <- first + 1; }
+    $var: uint64 i <- cs.len();
+    $while (i > first) {
+        i <- i - 1;
+        $if (cs[i] == '.') { $ret PathExt { root: _gp_from(&cs, 0, i), ext: _gp_from(&cs, i, cs.len()) }; }
+    }
+    $ret PathExt { root: p.to_owned(), ext: VetraStr::new() };
+}
+$fn: os_path_splitdrive(p: &VetraStr) -> PathSplit { $ret PathSplit { dir: VetraStr::new(), file: p.to_owned() }; }
+$struct: PathRoot {
+    VetraStr drive;
+    VetraStr root;
+    VetraStr tail;
+}
+# POSIX keeps exactly two leading slashes apart from one
+$fn: os_path_splitroot(p: &VetraStr) -> PathRoot {
+    $var: $list[uint32] cs <- p.chars();
+    $var: uint64 n <- 0;
+    $if (cs.len() > 0 && cs[0] == '/') {
+        n <- 1;
+        $if (cs.len() > 1 && cs[1] == '/' && !(cs.len() > 2 && cs[2] == '/')) { n <- 2; }
+    }
+    $ret PathRoot { drive: VetraStr::new(), root: _gp_from(&cs, 0, n), tail: _gp_from(&cs, n, cs.len()) };
+}
+$fn: os_path_abspath(p: &VetraStr, cwd: &VetraStr) -> VetraStr { $ret filepath_abs(p, cwd); }

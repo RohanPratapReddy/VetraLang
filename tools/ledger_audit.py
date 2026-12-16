@@ -478,6 +478,46 @@ JS_SET = alias(methods("HashSet", "add=HashSet.insert clear delete=HashSet.remov
 JS_MAP = alias(methods("HashMap", "clear delete=HashMap.remove get has=HashMap.contains_key set=HashMap.insert keys values entries"))
 
 
+CPP_ALGO = alias([("stl_%s", "copy=stl_copy fill=stl_fill transform=stl_transform reverse=stl_reverse count=stl_count find=stl_find "
+                              "unique=stl_unique shuffle=stl_shuffle sample=stl_sample next_permutation prev_permutation "
+                              "equal=stl_equal search=stl_search sort=stl_sort stable_sort lower_bound upper_bound equal_range binary_search "
+                              "merge partition=stl_partition is_sorted=stl_is_sorted gcd lcm midpoint"),
+                  ("%s", "copy_if copy_n copy_backward move=move_range move_backward fill_n generate generate_n replace=replace_val replace_if "
+                         "replace_copy swap_ranges iter_swap reverse_copy remove=remove_val remove_if remove_copy unique_copy rotate_copy "
+                         "rotate=rotate shift_left shift_right is_permutation for_each for_each_n all_of any_of none_of count_if find_if find_if_not find_end "
+                         "find_first_of adjacent_find mismatch lexicographical_compare lexicographical_compare_three_way=lexicographical_compare_3way "
+                         "search_n accumulate reduce transform_reduce inclusive_scan exclusive_scan transform_inclusive_scan "
+                         "transform_exclusive_scan adjacent_difference inner_product partial_sum iota=iota_fill is_partitioned stable_partition "
+                         "partition_copy partition_point partial_sort partial_sort_copy nth_element is_sorted_until inplace_merge includes "
+                         "set_union set_intersection set_difference set_symmetric_difference min_element max_element minmax_element clamp=try_clamp "
+                         "make_heap push_heap pop_heap sort_heap is_heap is_heap_until")])
+ITER = alias([("iter_%s", "map filter filter_map map_while flat_map flatten inspect take skip step_by take_while skip_while=iter_drop_while "
+                          "enumerate zip chain cycle intersperse intersperse_with scan count last nth fold try_fold for_each reduce sum "
+                          "product=iter_product_value any all find find_map position rposition=iter_position_last max min max_by min_by "
+                          "max_by_key=iter_max_by_key min_by_key=iter_min_by_key partition partition_in_place is_partitioned is_sorted "
+                          "is_sorted_by is_sorted_by_key eq=iter_equal ne=iter_not_equal eq_by=iter_equal_by ge=iter_is_greater_equal "
+                          "le=iter_is_less_equal collect try_find try_reduce peekable collect_into drop=iter_skip some=iter_any "
+                          "every=iter_all flatMap=iter_flat_map forEach=iter_for_each toArray=iter_collect")])
+PY_FUNCTOOLS = alias([("%s", "reduce=iter_reduce")])
+PY_ITERTOOLS = alias([("%s", "~tee=iter_fork")])
+PY_OPERATOR = alias([("operator_%s", "countOf=operator_count_of indexOf=operator_index_of")])
+
+
+GO_TIME = alias([("DateTimeUtc_%s", "~Weekday=DateTimeUtc_weekday ~YearDay=DateTimeUtc_ordinal_day ~AddDate=DateTimeUtc_add_days "
+                                   "~Format=DateTimeUtc_to_iso8601 UnixNano=DateTimeUtc_to_unix_nanos"),
+                 ("%s", "~Now=DateTimeUtc_now ~ParseDuration=time_parse_human_duration ~Parse=time_parse_datetime ~Date=DateTimeUtc_from_civil "
+                        "~Since=Instant_elapsed ~Sleep=time_sleep ~NewTicker=Interval_new ~NewTimer=Deadline_after")])
+RUST_DURATION = alias([("TimeDuration_%s", "new as_secs as_millis as_micros as_nanos from_secs from_millis from_micros from_nanos is_zero "
+                                           "subsec_nanos subsec_micros subsec_millis checked_add checked_sub saturating_add saturating_sub "
+                                           "abs_diff ~from_mins ~from_hours ~from_days ~from_weeks ~checked_mul=TimeDuration_mul_u32 "
+                                           "~checked_div=TimeDuration_div_u32 ~from_secs_f64=TimeDuration_from_secs_f64 as_secs_f64 as_secs_f32 as_millis_f64 as_millis_f32 ~mul_f64 ~mul_f32 ~div_f64 ~div_f32 ~div_duration_f64 ~try_from_secs_f64=TimeDuration_from_secs_f64 ~try_from_secs_f32=TimeDuration_from_secs_f32 "
+                                           "~from_secs_f32=TimeDuration_from_secs_f32 saturating_mul from_nanos_u128")])
+
+
+# system call wrappers; the C and Python contracts differ in how errors and buffers travel
+SYSCALLS = alias([("os_sys_%s", " ".join("~" + w for w in "accept access bind chdir chmod chown chroot clock_gettime close copy_file_range dup eventfd exit fallocate fchdir fchown fdatasync flock fork fstat fsync ftruncate getcwd getdents getegid geteuid getgid getloadavg getpgid getpgrp getpid getppid getrandom getrlimit getrusage getsid getuid getxattr ioctl isatty kill killpg lchown link listen lockf lseek lstat mkdir mkfifo mknod mmap mprotect munmap nice open pathconf pidfd_open pipe poll prlimit raise read readlink realpath recv removedirs rename renames rmdir sched_yield send sendfile setns setpgid setrlimit setsid setxattr shutdown sigaction socket socketpair stat statvfs symlink sync sysconf system tcgetpgrp tcsetpgrp timerfd_create truncate umask uname unlink unshare wait waitid write makedirs cpu_count get_blocking set_blocking get_inheritable set_inheritable times memfd_create getlogin_uid".split()))])
+
+
 def aliased(lang, unit, name):
     """(vlib name, entries, different contract) for a row that vlib answers under another name"""
     parts = [p for p in re.split(r"::|\.", strip_name(name)) if p]
@@ -506,6 +546,20 @@ def aliased(lang, unit, name):
         table = {"list": PY_LIST, "dict": PY_DICT, "set": PY_SET}[last]
     elif unit in ("Array.prototype", "Set.prototype", "Map.prototype"):
         table = {"Array": JS_ARRAY, "Set": JS_SET, "Map": JS_MAP}[unit.split(".")[0]]
+    elif lang == "cpp" and (unit in ("bits/stl_algo.h", "bits/stl_algobase.h", "bits/ranges_algo.h", "bits/ranges_algobase.h", "numeric",
+                                     "bits/stl_numeric.h", "bits/stl_heap.h", "algorithm")):
+        table = CPP_ALGO
+    elif (lang == "rust" and last == "Iterator") or unit == "Iterator.prototype":
+        table = ITER
+    elif unit in ("functools", "itertools", "operator"):
+        table = {"functools": PY_FUNCTOOLS, "itertools": PY_ITERTOOLS, "operator": PY_OPERATOR}[unit]
+    elif lang == "go" and last in ("time", "time.Time"):
+        table = GO_TIME
+    elif lang == "rust" and last == "Duration":
+        table = RUST_DURATION
+    elif (lang == "python" and unit == "os") or (lang == "c" and unit in (
+            "unistd.h", "fcntl.h", "sys/stat.h", "sys/mman.h", "sys/socket.h", "sys/wait.h", "signal.h", "poll.h", "sys/file.h", "sys/uio.h")):
+        table = SYSCALLS
     if table is None or leaf not in table:
         return None
     target, diff = table[leaf]
