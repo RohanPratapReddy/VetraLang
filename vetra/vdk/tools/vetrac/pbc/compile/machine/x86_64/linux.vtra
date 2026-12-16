@@ -29,6 +29,7 @@ $const: int64 X_START_POS <- 5064;
 $const: int64 X_RA <- 5072;
 $const: int64 X_RN <- 5080;
 $const: int64 X_NPARAM <- 5152;
+$const: int64 X_NEXT2 <- 5160;           # the emitting instruction after X_NEXT
 $const: int64 X_RSAVE <- 5088;
 $const: int64 X_RBASE <- 5096;
 # facts about the temporaries of the function (a table of 40 bytes each), the instruction that follows the current one, whether it was taken into the current one
@@ -280,6 +281,30 @@ $fn: norm_rcx(ptr cx, int64 ty) -> void {
 }
 
 # conditional jump to a runtime trap stub (cc is the second byte of the 0F 8x form)
+# One instruction that does nothing, of n bytes (1 to 9).
+$fn: nop_of(ptr cx, int64 n) -> void {
+    $match (n) {
+        1 => { eb(cx, 0x90); }
+        2 => { ebytes2(cx, 0x66, 0x90); }
+        3 => { ebytes3(cx, 0x0F, 0x1F, 0x00); }
+        4 => { ebytes4(cx, 0x0F, 0x1F, 0x40, 0x00); }
+        5 => { ebytes4(cx, 0x0F, 0x1F, 0x44, 0x00); eb(cx, 0x00); }
+        6 => { ebytes4(cx, 0x66, 0x0F, 0x1F, 0x44); ebytes2(cx, 0x00, 0x00); }
+        7 => { ebytes3(cx, 0x0F, 0x1F, 0x80); e32(cx, 0); }
+        8 => { ebytes4(cx, 0x0F, 0x1F, 0x84, 0x00); e32(cx, 0); }
+        _ => { ebytes4(cx, 0x66, 0x0F, 0x1F, 0x84); eb(cx, 0x00); e32(cx, 0); }
+    }
+}
+# Before len bytes that hold a jump (a compare together with its jump): a jump that crosses or ends on a 32-byte boundary is not kept decoded by many
+# Intel processors (the erratum of the jump conditional code) and then runs much slower, so the bytes start at the next boundary instead. Functions
+# start on such a boundary.
+$fn: branch_room(ptr cx, int64 len) -> void {
+    $var: int64 used <- x_pos(cx) % 32;
+    $if (used + len < 32) { $ret; }
+    $var: int64 left <- 32 - used;
+    $while (left > 9) { nop_of(cx, 9); left <- left - 9; }
+    nop_of(cx, left);
+}
 $fn: jcc_trap(ptr cx, int64 cc, int64 kind) -> void {
     ebytes2(cx, 0x0F, cc);
     e32(cx, rd(rd(cx, X_TRAP) as ptr, kind * 8) - (x_pos(cx) + 4));
@@ -581,12 +606,21 @@ $fn: gen_cmp(ptr cx, ptr r) -> void {
     $if (ty_is_signed(ty)) { uns <- 0; }
     $var: int64 left <- ra_src(cx, rd(r, 24));
     $if (left < 0) { ld_a(cx, rd(r, 24)); left <- 0; }
-    $if (kt_const(cx, rd(r, 32))) { op_ri(cx, 7, left, kt_get(cx, rd(r, 32), 8)); }
-    $else {
-        $var: int64 right <- ra_src(cx, rd(r, 32));
+    $var: bool constant <- kt_const(cx, rd(r, 32));
+    $var: int64 right <- 1;
+    $if (!constant) {
+        right <- ra_src(cx, rd(r, 32));
         $if (right < 0) { ld_c(cx, rd(r, 32)); right <- 1; }
-        op_rr(cx, 0x39, left, right);
     }
+    # the compare and a jump that uses it are one unit to the processor
+    $var: ptr next <- rd(cx, X_NEXT) as ptr;
+    $if (next as int64 != 0 && (rd(next, 0) == VO_BRZ || rd(next, 0) == VO_BRNZ)) {
+        $var: int64 size <- 3;
+        $if (constant) { size <- 7; }
+        branch_room(cx, size + 6);
+    }
+    $if (constant) { op_ri(cx, 7, left, kt_get(cx, rd(r, 32), 8)); }
+    $else { op_rr(cx, 0x39, left, right); }
     $var: int64 cc <- 0x94;
     $if (op == VO_NE) { cc <- 0x95; }
     $else $if (op == VO_LT) { cc <- 0x9C; $if (uns == 1) { cc <- 0x92; } }
@@ -597,6 +631,14 @@ $fn: gen_cmp(ptr cx, ptr r) -> void {
     $var: ptr nx <- rd(cx, X_NEXT) as ptr;
     $if (nx as int64 != 0 && rd(cx, X_KSAFE) == 1 && (rd(nx, 0) == VO_BRZ || rd(nx, 0) == VO_BRNZ) && rd(nx, 24) == rd(r, 16) && kt_get(cx, rd(r, 16), 24) == 1 && kt_get(cx, rd(r, 16), 16) == 1) {
         $var: int64 jc <- cc - 0x10;
+        # a branch around a trap is one jump to the trap: taken when the branch would not be
+        $var: ptr trap <- rd(cx, X_NEXT2) as ptr;
+        $if (trap as int64 != 0 && rd(trap, 0) == VO_TRAP) {
+            $if (rd(nx, 0) == VO_BRNZ) { jc <- jc ^ 1; }
+            jcc_trap(cx, jc, rd(trap, 40));
+            wr(cx, X_SKIP, 2);
+            $ret;
+        }
         $if (rd(nx, 0) == VO_BRZ) { jc <- jc ^ 1; }
         ebytes2(cx, 0x0F, jc);
         add_jfix(cx, x_pos(cx), rd(nx, 40)); e32(cx, 0);
@@ -900,6 +942,7 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
         $var: int64 k <- 0;
         push_extra_args(cx, b);
         $while (k < b && k < 6) { mov_load(cx, arg_reg(k), temp_off(cx, rd(rd(cx, X_ARGS) as ptr, k * 8))); k <- k + 1; }
+        branch_room(cx, 5);
         eb(cx, 0xE8);
         $var: int64 n <- rd(cx, X_NCFIX);
         $if (n >= FIX_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "calls"); $sys_exit(1); }
@@ -1062,9 +1105,10 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
         $if (rd(cx, X_LBACK) != 0 && imm >= 0 && imm <= rd(cx, V_NLABEL) && rd(rd(cx, X_LBACK) as ptr, imm * 8) == 1) { $while (x_pos(cx) % 16 != 0) { eb(cx, 0x90); } }
         wr(rd(cx, X_LPOS) as ptr, imm * 8, x_pos(cx)); $ret;
     }
-    $if (op == VO_JMP) { eb(cx, 0xE9); add_jfix(cx, x_pos(cx), imm); e32(cx, 0); $ret; }
+    $if (op == VO_JMP) { branch_room(cx, 5); eb(cx, 0xE9); add_jfix(cx, x_pos(cx), imm); e32(cx, 0); $ret; }
     $if (op == VO_BRZ || op == VO_BRNZ) {
         ld_a(cx, a);
+        branch_room(cx, 9);
         ebytes3(cx, 0x48, 0x85, 0xC0);
         ebytes2(cx, 0x0F, 0x84);
         $if (op == VO_BRNZ) { store_u8(rd(cx, X_CODE) as ptr + x_pos(cx) - 1, 0x85); }
@@ -1839,8 +1883,17 @@ $fn: x86_gen_function(ptr cx, int64 fi) -> void {
         $var: int64 nj <- i + 1;
         $while (rd(cx, X_KT) != 0 && nj < n && kt_silent(rd(cx, X_KT) as ptr, vir_rec(cx, nj))) { nj <- nj + 1; }
         $if (nj < n) { wr(cx, X_NEXT, vir_rec(cx, nj) as int64); }
+        $var: int64 nj2 <- nj + 1;
+        $while (rd(cx, X_KT) != 0 && nj2 < n && kt_silent(rd(cx, X_KT) as ptr, vir_rec(cx, nj2))) { nj2 <- nj2 + 1; }
+        wr(cx, X_NEXT2, 0);
+        $if (nj2 < n) { wr(cx, X_NEXT2, vir_rec(cx, nj2) as int64); }
         gen_instr(cx, vir_rec(cx, i));
-        $if (rd(cx, X_SKIP) == 1) { wr(cx, X_SKIP, 0); wr(cx, X_RAXT, 0); i <- nj + 1; }
+        $if (rd(cx, X_SKIP) != 0) {
+            # the next one or two emitting instructions are already done
+            $var: int64 past <- nj + 1;
+            $if (rd(cx, X_SKIP) == 2) { past <- nj2 + 1; }
+            wr(cx, X_SKIP, 0); wr(cx, X_RAXT, 0); i <- past;
+        }
         $else { i <- i + 1; }
     }
     wr(cx, X_KT, 0); wr(cx, X_KN, 0); wr(cx, X_KSAFE, 0); wr(cx, X_NEXT, 0); wr(cx, X_LBACK, 0);
