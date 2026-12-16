@@ -89,6 +89,7 @@ rule(r"psi_?1", 1, "cat_trigamma", "gamma|special|beta", r"grad|series|integral"
 rule(r"Y_1", 1, "cat_bessel_y1", "bessel")
 for letter, fn in (("J", "j"), ("I", "i"), ("Y", "y"), ("K", "k")):
     rule(letter + r"_nu", 1, "cat_bessel_" + fn, "bessel|recurrence|derivative", args="nu, ")
+    rule(letter + r"_\((nu ?[+-] ?1)\)", 1, "cat_bessel_" + fn, "bessel|recurrence|derivative", args="{0}, ")
 rule(r"C_F", 1, "cat_fresnel_c", "special function")
 rule(r"S_F", 1, "cat_fresnel_s", "special function")
 rule(r"C", 1, "cat_fresnel_c", "special function", r"integral", has=r"pi\*x\*\*2/2")
@@ -107,6 +108,9 @@ for _, arity, target, *_ in rules:
     arity_of[target] = arity + (1 if target.startswith("cat_bessel_") and target != "cat_bessel_y1" else 0)
 
 # written names that are not a variable times a bracket although the name also stands alone
+# names the other overlays gave the same stubs
+RENAMED = {"gs_besseli_1": "gs_i_nu_1", "gs_besselk_1": "gs_k_nu_1", "gs_besselj_1": "gs_j_nu_1",
+           "gs_bessely_1": "gs_y_nu_1", "math_ln_f64": "gs_ln_1"}
 NOT_PRODUCT = re.compile(r"\s\(x\)|d/dt")
 
 
@@ -135,10 +139,10 @@ def rewrite(text, title, package, kinds):
                 commas += ch == "," and depth == 1
             if commas + 1 != arity:
                 return m.group(0)
-            name = target.format(*m.groups())
+            name = target if args else target.format(*m.groups())
             arity_of.setdefault(name, arity + (1 if args else 0))
             kinds["function"] += 1
-            return placeholder(name) + "(" + (args or "")
+            return placeholder(name) + "(" + (args.format(*m.groups()) if args else "")
 
         out = pattern.sub(sub, out)
     # a variable against a bracket is a product: n(n+1), 6 d (2 d - 1)
@@ -189,11 +193,15 @@ def main():
                     usable = b is not None and old_layout == new_layout
                     if changed and b != a and not usable:
                         totals["skipped: parameter layout would change"] += 1
+                        if os.environ.get("OVERLAY_LOG"):
+                            print("LAYOUT", package, index, side, rows[index - 1][1][:40], "|", (inp if side == "f" else out)[:60], "|", old_layout, "->", new_layout)
                     cells[(index, side)] = (a, b if usable and changed else a if not changed else None)
             wanted = collections.defaultdict(set)
             for a, b in cells.values():
                 wanted[a].add(b)
             for old, new_set in wanted.items():
+                if os.environ.get("OVERLAY_LOG") and new_set != {old} and (len(new_set) != 1 or None in new_set):
+                    print("SHARED", package, first[old], old, "->", sorted(map(str, new_set)))
                 if new_set == {old}:
                     continue
                 name = first[old]
@@ -205,10 +213,13 @@ def main():
                     totals["skipped: no such function"] += 1
                 elif where[name][1] == new:
                     totals["already done"] += 1
-                elif where[name][1] != old:
+                elif where[name][1] != old and re.sub(r"\w+(?=\()", lambda m: RENAMED.get(m.group(), m.group()),
+                                                      where[name][1]) != old:
                     totals["skipped: body was changed by another overlay"] += 1
+                    if os.environ.get("OVERLAY_LOG"):
+                        print(package, name, "\n   gen :", old, "\n   now :", where[name][1], "\n   want:", new)
                 else:
-                    edits[name] = (where[name][0], old, new)
+                    edits[name] = (where[name][0], where[name][1], new)
         for name, (path, old, new) in edits.items():
             sources[path], n = re.subn(r"^(\$fn: %s\(.*?\{ \$ret )%s(; \})$" % (name, re.escape(old)),
                                        lambda m: m.group(1) + new + m.group(2), sources[path], flags=re.M)
