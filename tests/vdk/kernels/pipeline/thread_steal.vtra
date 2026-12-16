@@ -1,0 +1,59 @@
+# status: one worker starts a tree of tasks and the others steal from it, while tasks also wait in the shared waitlist; every task runs exactly once
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/steal;
+$import: ../threads;
+$const: uint64 TREE <- 200000;          # tasks of the tree, numbered from one
+$const: uint64 SHARED <- 2000;          # tasks that go through the shared waitlist
+$var: Arr[uint64:200001] ran;
+$var: Arr[uint64:2048] shared;
+$var: Arr[uint64:8] count;             # 0 tasks of the tree run, 1 wrong results, 2 shared tasks run, 3 to 6 tasks by worker
+
+$unsafe $fn: bump(uint64 which) -> void { $var: uint64 old <- __atomic_add64__(((&count) as ptr) + (which as int64) * 8, 1); }
+$unsafe $fn: worker(uint64 me) -> void {
+    $var: int64 w <- wq_join();
+    $var: uint64 idle <- 0;
+    $if (me == 0) { $if (!wq_push(w, 1)) { bump(1); } }
+    $while ((__atomic_add64__((&count) as ptr, 0) < TREE || __atomic_add64__(((&count) as ptr) + 16, 0) < SHARED) && idle < 3000000) {
+        $var: uint64 task <- wq_next(w);
+        $if (task == NIL) { idle <- idle + 1; $var: uint64 moved <- ovf_drain(64); $sys_call(24); $continue; }
+        idle <- 0;
+        $if (task > 4294967295) {
+            # a task of the shared waitlist
+            bump(2);
+            $if (pipe_complete(task, 0) != R_OK) { bump(1); }
+            $continue;
+        }
+        $if (task > TREE) { bump(1); $continue; }
+        $if (__atomic_add64__(((&ran) as ptr) + (task as int64) * 8, 1) != 0) { bump(1); }
+        bump(0);
+        bump(3 + me);
+        $var: uint64 c <- task * 2;
+        $var: uint64 end <- c + 2;
+        $while (c < end) {
+            $if (c <= TREE) { $while (!wq_push(w, c)) { bump(1); c <- TREE; } }
+            c <- c + 1;
+        }
+    }
+}
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
+    $if (kernel_boot_storage() != R_OK) { $ret 9; }
+    $var: uint64 i <- 0;
+    $while (i < SHARED) {
+        $var: uint64 t <- task_new(2, i, 0, 0);
+        $if (t == NIL || t <= 4294967295) { $ret 10; }
+        $var: int64 r <- pipe_submit(t);
+        $if (r != R_OK && r != R_DIVERTED) { $ret 11; }
+        i <- i + 1;
+    }
+    $var: uint64 n <- 0;
+    $while (n < 4) { $if (thread_start(worker as uint64, n) <= 0) { $ret 12; } n <- n + 1; }
+    $if (!threads_wait()) { $ret 13; }
+    $if (count[1] != 0) { $ret 14; }
+    $if (count[0] != TREE) { $ret 15; }
+    $if (count[2] != SHARED) { $ret 16; }
+    i <- 1;
+    $while (i <= TREE) { $if (ran[i] != 1) { $ret 17; } i <- i + 1; }
+    # the work was shared: no worker sat idle
+    $if (count[3] == 0 || count[4] == 0 || count[5] == 0 || count[6] == 0) { $ret 18; }
+    $ret 0;
+}

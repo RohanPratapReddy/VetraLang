@@ -1,0 +1,77 @@
+# The queues of the workers. Every worker has a queue of its own: it adds and takes the newest task at the bottom without any lock, and a worker with
+# nothing to do takes the oldest task from the top of another queue. Only the last task of a queue is contested, and one swap settles it. What fits in
+# no queue of a worker goes into the shared waitlist, which every worker looks at when all the queues are empty.
+
+$import: kernel;
+
+$const: int64 WQ_WORKERS <- 64;
+$const: uint64 WQ_SLOTS <- 256;             # a power of two
+$var: Arr[uint64:512] wq_tops;              # one cache line for each worker: written by thieves
+$var: Arr[uint64:512] wq_bottoms;           # one cache line for each worker: written by the owner only
+$var: Arr[uint64:16384] wq_ring;
+$var: uint64 wq_count;
+
+$fn: wq_top(int64 w) -> ptr { $ret ((&wq_tops) as ptr) + w * 64; }
+$fn: wq_bottom(int64 w) -> ptr { $ret ((&wq_bottoms) as ptr) + w * 64; }
+$fn: wq_slot(int64 w, uint64 i) -> ptr { $ret ((&wq_ring) as ptr) + (w * WQ_SLOTS as int64 + (i % WQ_SLOTS) as int64) * 8; }
+
+# the number of the worker, or a negative value when there is no room for another
+$fn: wq_join() -> int64 {
+    $var: int64 w <- __atomic_add64__((&wq_count) as ptr, 1) as int64;
+    $if (w >= WQ_WORKERS) { $ret 0 - 1; }
+    $ret w;
+}
+
+# owner only; false when the queue is full
+$fn: wq_push(int64 w, uint64 task) -> bool {
+    $if (w < 0 || w >= WQ_WORKERS || task == NIL) { $ret false; }
+    $var: uint64 b <- __atomic_load64__(wq_bottom(w));
+    $if (b - __atomic_load64__(wq_top(w)) >= WQ_SLOTS) { $ret false; }
+    __atomic_store64__(wq_slot(w, b), task);
+    __atomic_store64__(wq_bottom(w), b + 1);
+    $ret true;
+}
+
+# owner only: the newest task, or NIL
+$fn: wq_pop(int64 w) -> uint64 {
+    $if (w < 0 || w >= WQ_WORKERS) { $ret NIL; }
+    $var: uint64 b <- __atomic_load64__(wq_bottom(w));
+    # the top only grows, so a queue seen empty is empty
+    $if (b <= __atomic_load64__(wq_top(w))) { $ret NIL; }
+    b <- b - 1;
+    # the swap is a full barrier: thieves see the shorter queue before the owner reads the top
+    $var: uint64 was <- __atomic_cas64__(wq_bottom(w), b + 1, b);
+    $var: uint64 t <- __atomic_load64__(wq_top(w));
+    $if (t > b) { __atomic_store64__(wq_bottom(w), b + 1); $ret NIL; }
+    $var: uint64 task <- __atomic_load64__(wq_slot(w, b));
+    $if (t < b) { $ret task; }
+    # the last one: whoever moves the top has it
+    $if (__atomic_cas64__(wq_top(w), t, t + 1) != t) { task <- NIL; }
+    __atomic_store64__(wq_bottom(w), b + 1);
+    $ret task;
+}
+
+# the oldest task of another queue, or NIL when it is empty or another thief was quicker
+$fn: wq_steal(int64 victim) -> uint64 {
+    $if (victim < 0 || victim >= WQ_WORKERS) { $ret NIL; }
+    $var: uint64 t <- __atomic_load64__(wq_top(victim));
+    $if (t >= __atomic_load64__(wq_bottom(victim))) { $ret NIL; }
+    $var: uint64 task <- __atomic_load64__(wq_slot(victim, t));
+    $if (__atomic_cas64__(wq_top(victim), t, t + 1) != t) { $ret NIL; }
+    $ret task;
+}
+
+# what a worker should run next: its own newest task, else the oldest of another, else the next of the shared waitlist
+$fn: wq_next(int64 w) -> uint64 {
+    $var: uint64 task <- wq_pop(w);
+    $if (task != NIL) { $ret task; }
+    $var: int64 n <- __atomic_load64__((&wq_count) as ptr) as int64;
+    $if (n > WQ_WORKERS) { n <- WQ_WORKERS; }
+    $var: int64 k <- 1;
+    $while (k < n) {
+        task <- wq_steal((w + k) % n);
+        $if (task != NIL) { $ret task; }
+        k <- k + 1;
+    }
+    $ret pipe_dequeue_next();
+}
