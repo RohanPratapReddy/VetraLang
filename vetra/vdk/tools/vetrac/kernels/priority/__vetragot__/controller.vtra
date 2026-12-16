@@ -102,9 +102,9 @@ $const: uint64 DR_RES   <- 40;
 $const: uint64 DR_PRE   <- 296;
 $const: uint64 DR_SIZE  <- 360;
 $const: uint64 ACCESS_PINNED <- 2;
-$fn: got_apply_flat(ptr g, uint64 session, ptr rec) -> uint64 {
+$fn: got_apply_flat_unlocked(ptr g, uint64 session, ptr rec) -> uint64 {
     $if (!ring0_ok(g, session)) { trap(g, E_FORBIDDEN_GOT); $ret E_ORDER_REJECTED; }
-    $if (gl64(rec, DR_EPOCH) != got_epoch(g)) { $ret decision_reject(g, 3, gl64(rec, DR_WORK)); }
+    $if (gl64(rec, DR_EPOCH) != got_epoch_unlocked(g)) { $ret decision_reject(g, 3, gl64(rec, DR_WORK)); }
     $var: uint64 nres <- gl64(rec, DR_NRES);
     $var: uint64 npre <- gl64(rec, DR_NPRE);
     $if (nres > 8 || npre > 8) { $ret decision_reject(g, 1, gl64(rec, DR_WORK)); }
@@ -124,7 +124,7 @@ $fn: got_apply_flat(ptr g, uint64 session, ptr rec) -> uint64 {
         $var: uint64 h <- alias_get(g, gl64(rec, DR_RES + k * 32));
         $var: uint64 r <- drive_replica(g, session, h, gl64(rec, DR_RES + k * 32 + 16), gl64(rec, DR_RES + k * 32 + 8));
         $if (r != E_NONE && bad == 0) { bad <- r; }
-        $if (gl64(rec, DR_RES + k * 32 + 24) == ACCESS_PINNED) { got_pin(g, extent_tenant(g, h), h); }
+        $if (gl64(rec, DR_RES + k * 32 + 24) == ACCESS_PINNED) { got_pin_unlocked(g, extent_tenant(g, h), h); }
         k <- k + 1;
     }
     k <- 0;
@@ -136,4 +136,12 @@ $fn: got_apply_flat(ptr g, uint64 session, ptr rec) -> uint64 {
     res_count(g, 0);
     dlog_append(g, 1, gl64(rec, DR_WORK), gl64(rec, DR_SEQ), bad);
     $ret bad;
+}
+
+# ---- the entry points: one caller at a time; code inside this kernel calls the _unlocked forms directly ----
+$fn: got_apply_flat(ptr g, uint64 session, ptr rec) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_apply_flat_unlocked(g, session, rec);
+    got_lock_leave();
+    $ret r;
 }

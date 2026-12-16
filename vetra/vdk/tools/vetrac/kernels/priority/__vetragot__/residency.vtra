@@ -111,7 +111,7 @@ $fn: dlog_append(ptr g, uint64 kind, uint64 extent, uint64 detail, uint64 result
     $if (tail - head >= DL_CAP) { gs64(g, G_DLOG + 16, head + 1); gs64(g, G_DLOG + 32, gl64(g, G_DLOG + 32) + 1); }
     $var: ptr e <- u_ptr(gl64(g, G_DLOG) + (tail & (DL_CAP - 1)) * DL_SIZE);
     $var: uint64 chain <- mix64(gl64(g, G_DLOG + 40) ^ (tail + 1) ^ mix64(kind ^ (extent <&s 8)) ^ mix64(detail + result));
-    gs64(e, 0, tail + 1); gs64(e, 8, kind); gs64(e, 16, extent); gs64(e, 24, detail); gs64(e, 32, (got_epoch(g) <&s 16) | (result & 0xFFFF)); gs64(e, 40, chain);
+    gs64(e, 0, tail + 1); gs64(e, 8, kind); gs64(e, 16, extent); gs64(e, 24, detail); gs64(e, 32, (got_epoch_unlocked(g) <&s 16) | (result & 0xFFFF)); gs64(e, 40, chain);
     gs64(g, G_DLOG + 40, chain);
     gs64(g, G_DLOG + 24, tail + 1);
 }
@@ -235,7 +235,7 @@ $fn: device_event(ptr g, uint64 session, uint64 dev, uint64 kind) -> uint64 {
     $var: uint64 r <- E_NONE;
     $if (kind == DE_THERMAL_HIGH) { gs8(dt, dev, DS_THROTTLED); }
     $else $if (kind == DE_THERMAL_OK || kind == DE_REPROBE_OK) { gs8(dt, dev, DS_READY); }
-    $else $if (kind == DE_PRESSURE) { r <- got_on_pressure(g, session, 1); }
+    $else $if (kind == DE_PRESSURE) { r <- got_on_pressure_unlocked(g, session, 1); }
     $else $if (kind == DE_LOST) {
         gs8(dt, dev, DS_LOST);
         $var: uint64 cap <- gl64(g, G_HT_REPL + 8);
@@ -373,7 +373,7 @@ $fn: decision_verify(ptr g, ptr d) -> uint64 {
     order_tag(g, d, want);
     $if (!g_equal(want, d + 48, 16)) { $ret decision_reject(g, 1, gl64(d, 24)); }
     $if (gl64(d, 8) <= gl64(g, G_DECSEQ)) { $ret decision_reject(g, 2, gl64(d, 24)); }
-    $if (gl64(d, 40) != got_epoch(g)) { $ret decision_reject(g, 3, gl64(d, 24)); }
+    $if (gl64(d, 40) != got_epoch_unlocked(g)) { $ret decision_reject(g, 3, gl64(d, 24)); }
     $ret E_NONE;
 }
 # execute a verified decision: the replica machine moves, the data movement becomes a command for the mechanism
@@ -400,8 +400,8 @@ $fn: decision_execute(ptr g, uint64 session, ptr d) -> uint64 {
     }
     $else $if (op == RC_HINT) {
         $var: uint64 ten <- extent_tenant(g, ext);
-        $if (fl == HINT_RESIDENT) { r <- got_pin(g, ten, ext); }
-        $else $if (fl == HINT_RELEASE) { r <- got_unpin(g, ten, ext); }
+        $if (fl == HINT_RESIDENT) { r <- got_pin_unlocked(g, ten, ext); }
+        $else $if (fl == HINT_RELEASE) { r <- got_unpin_unlocked(g, ten, ext); }
         $else $if (fl != HINT_COLD && fl != HINT_PREFETCH) { r <- E_POLICY_INVALID; }
         $if (r == E_NONE) { r <- cmd_push(g, RC_HINT, ext, src, fl); }
     }
@@ -413,7 +413,7 @@ $fn: decision_execute(ptr g, uint64 session, ptr d) -> uint64 {
     $else { r <- E_POLICY_INVALID; }
     $ret r;
 }
-$fn: got_route(ptr g, ptr d) -> uint64 {
+$fn: got_route_unlocked(ptr g, ptr d) -> uint64 {
     $var: uint64 v <- decision_verify(g, d);
     $if (v != E_NONE) { $ret v; }
     gs64(g, G_DECSEQ, gl64(d, 8));
@@ -448,7 +448,7 @@ $fn: res_report(ptr g, uint64 session, uint64 extent, uint64 src, uint64 ok) -> 
 # ---- the fast control word ---------------------------------------------------------------------------------------------------------------------
 # One 64 bit word with the classifier 0x01 in the top byte; bit 54 names this table among the controllers (55 pipeline, 53 controller); the action is bits 42..40:
 # 0 health, 1 pump the request ring, 2 rotation tick, 3 scrub, 4 collect replicas of freed extents. A word for another party is not ours (E_NONE, nothing done).
-$fn: got_ctrl_word(ptr g, uint64 session, uint64 word) -> uint64 {
+$fn: got_ctrl_word_unlocked(ptr g, uint64 session, uint64 word) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     $if ((word >&s 56) != 1) { $ret E_POLICY_INVALID; }
     $if (((word >&s 54) & 1) == 0) { $ret E_NONE; }
@@ -456,7 +456,7 @@ $fn: got_ctrl_word(ptr g, uint64 session, uint64 word) -> uint64 {
     $if (act == 0) { $ret sup_exec_health(g); }
     $if (act == 1) { $ret plane_pump(g, session, 64); }
     $if (act == 2) { $ret rot_tick(g, session); }
-    $if (act == 3) { got_scrub(g, session, 1024); $ret E_NONE; }
+    $if (act == 3) { got_scrub_unlocked(g, session, 1024); $ret E_NONE; }
     $if (act == 4) { repl_gc(g); $ret E_NONE; }
     $ret E_POLICY_INVALID;
 }
@@ -490,5 +490,19 @@ $fn: sup_res_reset(ptr g, uint64 session) -> uint64 {
     gs64(g, G_CMDQ + 16, gl64(g, G_CMDQ + 24));
     repl_gc(g);
     dlog_append(g, 5, 0, n, r);
+    $ret r;
+}
+
+# ---- the entry points: one caller at a time; code inside this kernel calls the _unlocked forms directly ----
+$fn: got_route(ptr g, ptr d) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_route_unlocked(g, d);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_ctrl_word(ptr g, uint64 session, uint64 word) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_ctrl_word_unlocked(g, session, word);
+    got_lock_leave();
     $ret r;
 }

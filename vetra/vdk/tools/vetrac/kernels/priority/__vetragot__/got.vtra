@@ -128,7 +128,7 @@ $fn: mix64(uint64 x) -> uint64 {
 # G_EPOCHW packs (epoch << 1) | active set. This is the one word that the flip changes atomically
 # (the compiler has no 16 byte atomic, so the pair of the specification is packed into 64 bits).
 $fn: epoch_word(ptr g) -> uint64 { $ret __atomic_load64__(padd(g, G_EPOCHW)); }
-$fn: got_epoch(ptr g) -> uint64 { $ret epoch_word(g) >&s 1; }
+$fn: got_epoch_unlocked(ptr g) -> uint64 { $ret epoch_word(g) >&s 1; }
 $fn: active_set(ptr g) -> uint64 { $ret epoch_word(g) & 1; }
 $fn: shadow_set(ptr g) -> uint64 { $ret 1 - (epoch_word(g) & 1); }
 $fn: sealed_open(ptr g) -> bool { $ret gl64(g, G_PKRU) == 1; }
@@ -283,7 +283,7 @@ $fn: ten_valid(ptr g, uint64 t) -> bool {
 # arena_bytes is the virtual extent of the kernel arena (it is mapped lazily; the budget decides what is actually used).
 # The tables start with 16 rows. Backends are added with got_tier_init, then got_budget_apply derives the budgets.
 $const: uint64 SET_MIN_CAP <- 16;
-$fn: got_boot(ptr g, uint64 arena_bytes, uint64 seed, uint64 entropy_mode, uint64 registry_bound) -> uint64 {
+$fn: got_boot_unlocked(ptr g, uint64 arena_bytes, uint64 seed, uint64 entropy_mode, uint64 registry_bound) -> uint64 {
     $if (registry_bound != 1) { $ret E_REG_UNBOUND; }
     $if (arena_bytes < 4194304) { $ret E_POLICY_INVALID; }
     g_zero(g, G_STATE_END);
@@ -339,8 +339,8 @@ $fn: got_boot(ptr g, uint64 arena_bytes, uint64 seed, uint64 entropy_mode, uint6
     gs64(g, G_FLAGS, GF_BOUND | GF_SEALED | GF_PHYS_BLOCKED);
     $ret E_NONE;
 }
-$fn: got_credential(ptr g) -> uint64 { $ret gl64(g, G_BOOT_CRED); }
-$fn: got_configure(ptr g, uint64 session, uint64 rekey_ms, uint64 jitter_us, uint64 ops_per_rot, uint64 ratio_milli, uint64 cow_floor_us) -> uint64 {
+$fn: got_credential_unlocked(ptr g) -> uint64 { $ret gl64(g, G_BOOT_CRED); }
+$fn: got_configure_unlocked(ptr g, uint64 session, uint64 rekey_ms, uint64 jitter_us, uint64 ops_per_rot, uint64 ratio_milli, uint64 cow_floor_us) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     $if (rekey_ms == 0 || rekey_ms > 0xFFFFFFFFFF || ratio_milli > 1000 || jitter_us > rekey_ms * 1000) { $ret E_POLICY_INVALID; }
     gs64(g, G_REKEY_MS, rekey_ms); gs64(g, G_JITTER_US, jitter_us); gs64(g, G_OPS_PER_ROT, ops_per_rot);
@@ -348,7 +348,7 @@ $fn: got_configure(ptr g, uint64 session, uint64 rekey_ms, uint64 jitter_us, uin
     $ret E_NONE;
 }
 # the keys of the budget (init bytes or percent of free, minimum, maximum bytes or percent, headroom percent, steps in bytes)
-$fn: got_budget_keys(ptr g, uint64 session, uint64 init_bytes, uint64 init_pct, uint64 min_bytes, uint64 max_bytes, uint64 max_pct, uint64 headroom_pct, uint64 grow_step, uint64 shrink_step) -> uint64 {
+$fn: got_budget_keys_unlocked(ptr g, uint64 session, uint64 init_bytes, uint64 init_pct, uint64 min_bytes, uint64 max_bytes, uint64 max_pct, uint64 headroom_pct, uint64 grow_step, uint64 shrink_step) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     $if (init_pct > 100 || max_pct > 100 || headroom_pct > 90 || init_pct > max_pct || grow_step < PAGE_SIZE || shrink_step < PAGE_SIZE) { $ret E_POLICY_INVALID; }
     $if (max_bytes != 0 && min_bytes > max_bytes) { $ret E_POLICY_INVALID; }
@@ -357,13 +357,13 @@ $fn: got_budget_keys(ptr g, uint64 session, uint64 init_bytes, uint64 init_pct, 
     $ret E_NONE;
 }
 # a physical tier of the simulated host: pages is what is free there right now
-$fn: got_tier_init(ptr g, uint64 session, uint64 tier, uint64 free_pages) -> uint64 {
+$fn: got_tier_init_unlocked(ptr g, uint64 session, uint64 tier, uint64 free_pages) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     $if (tier >= 6) { $ret E_TIER_UNAVAILABLE; }
     $ret pb_init(g, tier, free_pages);
 }
 # derive the starting budget of every tier and of the metadata from the memory that is free now
-$fn: got_budget_apply(ptr g, uint64 session) -> uint64 {
+$fn: got_budget_apply_unlocked(ptr g, uint64 session) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     $var: uint64 tier <- 0;
     $while (tier < 6) {
@@ -770,7 +770,7 @@ $fn: stat_sub(ptr g, uint64 i, uint64 v) -> void {
 }
 $fn: rotating(ptr g) -> bool { $ret gl64(g, G_ROT_STATE) == 1 || gl64(g, G_ROT_STATE) == 3; }
 # every mutation of a slot (kind 0) or an origin (kind 1) while a rotation builds the shadow is logged; the flip replays it
-$fn: got_touch(ptr g, uint64 kind, uint64 id) -> void {
+$fn: got_touch_unlocked(ptr g, uint64 kind, uint64 id) -> void {
     $if (!rotating(g)) { $ret; }
     $var: uint64 n <- gl64(g, G_ROT_DIRTY_N);
     $var: uint64 cap <- gl64(g, G_ROT_DIRTY_CAP);
@@ -849,7 +849,7 @@ $fn: page_release(ptr g, uint64 phys, bool secret) -> void {
 
 # ---- bind and free -------------------------------------------------------------------------------------
 # bind: a new handle of len bytes for a tenant. Result: the handle (a stable id, never reused in a boot), 0 with the error at err.
-$fn: got_bind(ptr g, uint64 tenant, uint64 logical_req, uint64 tier, uint64 node, uint64 len, uint64 flags, ptr err) -> uint64 {
+$fn: got_bind_unlocked(ptr g, uint64 tenant, uint64 logical_req, uint64 tier, uint64 node, uint64 len, uint64 flags, ptr err) -> uint64 {
     $if (!ten_valid(g, tenant)) { gs64(err, 0, E_NOT_OWNER); $ret 0; }
     $if (len == 0) { gs64(err, 0, E_SIZE_OVERFLOW); $ret 0; }
     $if (len > 0x0000FFFFFFFFFFFF) { gs64(err, 0, E_SIZE_OVERFLOW); $ret 0; }
@@ -870,7 +870,7 @@ $fn: got_bind(ptr g, uint64 tenant, uint64 logical_req, uint64 tier, uint64 node
     $if (ptr_u(pt) == 0) { gs64(err, 0, E_BUDGET_EXCEEDED); $ret 0; }
     $var: uint64 handle <- gl64(g, G_NEXT_HANDLE);
     $var: ptr key <- cur_key(g);
-    $var: uint64 epoch <- got_epoch(g);
+    $var: uint64 epoch <- got_epoch_unlocked(g);
     $var: uint64 i <- 0;
     $var: uint64 first_tier <- tier;
     $while (i < np) {
@@ -921,7 +921,7 @@ $fn: got_bind(ptr g, uint64 tenant, uint64 logical_req, uint64 tier, uint64 node
     gs64(tn, TN_UHANDLES, gl64(tn, TN_UHANDLES) + 1);
     gs64(g, G_HANDLES_LIVE, gl64(g, G_HANDLES_LIVE) + 1);
     gs64(g, G_PAGES_LIVE, gl64(g, G_PAGES_LIVE) + np);
-    got_touch(g, 0, handle);
+    got_touch_unlocked(g, 0, handle);
     gs64(err, 0, E_NONE);
     $ret handle;
 }
@@ -952,7 +952,7 @@ $fn: owner_row(ptr g, uint64 tenant, uint64 handle, ptr err) -> ptr {
 # ---- resolving a handle to its physical page (ring zero only) --------------------------------------
 # A seqlock style read: the epoch word is read before and after, a flip in between makes the reader retry once with the new set.
 # The physical coordinate never leaves the kernel except through a session checked function.
-$fn: got_resolve_page(ptr g, uint64 session, uint64 handle, uint64 page, ptr out_phys) -> uint64 {
+$fn: got_resolve_page_unlocked(ptr g, uint64 session, uint64 handle, uint64 page, ptr out_phys) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     $var: uint64 attempt <- 0;
     $while (attempt < 3) {
@@ -980,21 +980,21 @@ $fn: got_resolve_page(ptr g, uint64 session, uint64 handle, uint64 page, ptr out
 }
 # an offset ticket for ring zero consumers (descriptors of devices, the mover): the sealed value of one page in the current epoch.
 # It is only good in that epoch: after a rotation the ticket is dead (E8308), a forged value does not decode (E8307).
-$fn: got_ticket(ptr g, uint64 session, uint64 handle, uint64 page, ptr out) -> uint64 {
+$fn: got_ticket_unlocked(ptr g, uint64 session, uint64 handle, uint64 page, ptr out) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     $var: ptr ph <- padd(g, G_SCR_MISC + 448);
-    $var: uint64 r <- got_resolve_page(g, session, handle, page, ph);
+    $var: uint64 r <- got_resolve_page_unlocked(g, session, handle, page, ph);
     $if (r != E_NONE) { $ret r; }
     $if (gl64(ph, 0) == 0) { $ret E_TRANS_MISS; }
-    $var: uint64 epoch <- got_epoch(g);
+    $var: uint64 epoch <- got_epoch_unlocked(g);
     gs64(out, 0, handle); gs64(out, 8, gl64(ph, 0) ^ page_mask(g, cur_key(g), handle, page, epoch)); gs64(out, 16, epoch); gs64(out, 24, page);
     $ret E_NONE;
 }
-$fn: got_ticket_resolve(ptr g, uint64 session, ptr tk, ptr out_phys) -> uint64 {
+$fn: got_ticket_resolve_unlocked(ptr g, uint64 session, ptr tk, ptr out_phys) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
-    $if (gl64(tk, 16) != got_epoch(g)) { $ret trap(g, E_EPOCH_EXPIRED); }
+    $if (gl64(tk, 16) != got_epoch_unlocked(g)) { $ret trap(g, E_EPOCH_EXPIRED); }
     $var: ptr ph <- padd(g, G_SCR_MISC + 448);
-    $var: uint64 r <- got_resolve_page(g, session, gl64(tk, 0), gl64(tk, 24), ph);
+    $var: uint64 r <- got_resolve_page_unlocked(g, session, gl64(tk, 0), gl64(tk, 24), ph);
     $if (r != E_NONE) { $ret r; }
     $var: uint64 want <- gl64(ph, 0) ^ page_mask(g, cur_key(g), gl64(tk, 0), gl64(tk, 24), gl64(tk, 16));
     $if (want != gl64(tk, 8)) { $ret trap(g, E_FORBIDDEN_PHYS); }
@@ -1004,7 +1004,7 @@ $fn: got_ticket_resolve(ptr g, uint64 session, ptr tk, ptr out_phys) -> uint64 {
 
 # ---- pin, freeze, relocation counter ----------------------------------------------------------------
 $const: uint64 PIN_QUOTA_DEFAULT <- 65536;
-$fn: got_pin(ptr g, uint64 tenant, uint64 handle) -> uint64 {
+$fn: got_pin_unlocked(ptr g, uint64 tenant, uint64 handle) -> uint64 {
     $var: ptr err <- padd(g, G_SCR_MISC + 456);
     $var: ptr row <- owner_row(g, tenant, handle, err);
     $if (ptr_u(row) == 0) { $ret gl64(err, 0); }
@@ -1015,10 +1015,10 @@ $fn: got_pin(ptr g, uint64 tenant, uint64 handle) -> uint64 {
     gs64(row, R_PIN, gl64(row, R_PIN) + 1);
     gs16(row, R_FLAGS, gl16(row, R_FLAGS) | F_PINNED);
     row_seal(g, row);
-    got_touch(g, 0, handle);
+    got_touch_unlocked(g, 0, handle);
     $ret E_NONE;
 }
-$fn: got_unpin(ptr g, uint64 tenant, uint64 handle) -> uint64 {
+$fn: got_unpin_unlocked(ptr g, uint64 tenant, uint64 handle) -> uint64 {
     $var: ptr err <- padd(g, G_SCR_MISC + 456);
     $var: ptr row <- owner_row(g, tenant, handle, err);
     $if (ptr_u(row) == 0) { $ret gl64(err, 0); }
@@ -1027,20 +1027,20 @@ $fn: got_unpin(ptr g, uint64 tenant, uint64 handle) -> uint64 {
     gs64(row, R_PIN, gl64(row, R_PIN) - 1);
     $if (pins == 1) { gs16(row, R_FLAGS, gl16(row, R_FLAGS) & (0xFFFF ^ F_PINNED)); }
     row_seal(g, row);
-    got_touch(g, 0, handle);
+    got_touch_unlocked(g, 0, handle);
     $ret E_NONE;
 }
-$fn: got_freeze(ptr g, uint64 tenant, uint64 handle) -> uint64 {
+$fn: got_freeze_unlocked(ptr g, uint64 tenant, uint64 handle) -> uint64 {
     $var: ptr err <- padd(g, G_SCR_MISC + 456);
     $var: ptr row <- owner_row(g, tenant, handle, err);
     $if (ptr_u(row) == 0) { $ret gl64(err, 0); }
     gs16(row, R_FLAGS, gl16(row, R_FLAGS) | F_FROZEN);
     row_seal(g, row);
-    got_touch(g, 0, handle);
+    got_touch_unlocked(g, 0, handle);
     $ret E_NONE;
 }
 # the relocation counter of a handle moves on every committed relocation (the translation unit calls this after it moved the pages)
-$fn: got_bump_epoch_gen(ptr g, uint64 session, uint64 handle) -> uint64 {
+$fn: got_bump_epoch_gen_unlocked(ptr g, uint64 session, uint64 handle) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     $var: ptr err <- padd(g, G_SCR_MISC + 456);
     $var: ptr row <- row_of(g, handle, padd(g, G_SCR_MISC + 440), err);
@@ -1048,10 +1048,10 @@ $fn: got_bump_epoch_gen(ptr g, uint64 session, uint64 handle) -> uint64 {
     gs64(row, R_EGEN, gl64(row, R_EGEN) + 1);
     row_seal(g, row);
     ref_invalidate_stale(g, handle, gl64(row, R_EGEN));
-    got_touch(g, 0, handle);
+    got_touch_unlocked(g, 0, handle);
     $ret E_NONE;
 }
-$fn: got_egen(ptr g, uint64 handle) -> uint64 {
+$fn: got_egen_unlocked(ptr g, uint64 handle) -> uint64 {
     $var: ptr err <- padd(g, G_SCR_MISC + 456);
     $var: ptr row <- row_of(g, handle, padd(g, G_SCR_MISC + 440), err);
     $if (ptr_u(row) == 0) { $ret 0; }
@@ -1206,7 +1206,7 @@ $fn: clog_push(ptr g, uint64 kind, uint64 a, uint64 b) -> void {
     $var: uint64 tail <- gl64(g, G_CLOG_TAIL);
     $if (tail - head >= 256) { gs64(g, G_CLOG_HEAD, head + 1); gs64(g, G_CLOG_DROP, gl64(g, G_CLOG_DROP) + 1); }
     $var: ptr e <- u_ptr(gl64(g, G_CLOG) + (tail & 255) * 32);
-    gs64(e, 0, kind); gs64(e, 8, a); gs64(e, 16, b); gs64(e, 24, got_epoch(g));
+    gs64(e, 0, kind); gs64(e, 8, a); gs64(e, 16, b); gs64(e, 24, got_epoch_unlocked(g));
     gs64(g, G_CLOG_TAIL, tail + 1);
 }
 # pop the oldest event into out (4 words); false when there is none
@@ -1223,7 +1223,7 @@ $fn: pt_free(ptr g, ptr row) -> void {
     $var: uint64 pt <- gl64(row, R_PT);
     $if (pt != 0) { heap_free(g, u_ptr(pt), gl64(row, R_NPAGES) * PE_SIZE); }
 }
-$fn: got_free(ptr g, uint64 tenant, uint64 handle) -> uint64 {
+$fn: got_free_unlocked(ptr g, uint64 tenant, uint64 handle) -> uint64 {
     $var: ptr err <- padd(g, G_SCR_MISC + 456);
     $var: ptr row <- owner_row(g, tenant, handle, err);
     $if (ptr_u(row) == 0) { $ret gl64(err, 0); }
@@ -1243,7 +1243,7 @@ $fn: got_free(ptr g, uint64 tenant, uint64 handle) -> uint64 {
     gs64(tn, TN_UHANDLES, gl64(tn, TN_UHANDLES) - 1);
     gs64(g, G_HANDLES_LIVE, gl64(g, G_HANDLES_LIVE) - 1);
     gs64(g, G_PAGES_LIVE, gl64(g, G_PAGES_LIVE) - np);
-    got_touch(g, 0, handle);
+    got_touch_unlocked(g, 0, handle);
     clog_push(g, CL_FREE, handle, 0);
     $if (!rotating(g)) { set_shrink(g, slot_d(g)); }
     $ret E_NONE;
@@ -1307,7 +1307,7 @@ $fn: shadow_put(ptr g, uint64 d, ptr row) -> uint64 {
 $fn: rot_copy_row(ptr g, ptr src) -> uint64 {
     $var: uint64 sh <- shadow_set(g);
     $var: uint64 ac <- active_set(g);
-    $var: uint64 oe <- got_epoch(g);
+    $var: uint64 oe <- got_epoch_unlocked(g);
     $var: uint64 ne <- rot_new_epoch(g);
     $var: ptr okey <- set_key(g, ac);
     $var: ptr nkey <- set_key(g, sh);
@@ -1344,7 +1344,7 @@ $fn: rot_copy_row(ptr g, ptr src) -> uint64 {
 $fn: rot_copy_origin(ptr g, ptr src) -> uint64 {
     $var: uint64 sh <- shadow_set(g);
     $var: uint64 ac <- active_set(g);
-    $var: uint64 oe <- got_epoch(g);
+    $var: uint64 oe <- got_epoch_unlocked(g);
     $var: uint64 ne <- rot_new_epoch(g);
     $var: uint64 oid <- gl64(src, O_ID);
     $if (!org_verify(g, src)) { $ret E_ECC_DUE; }
@@ -1370,7 +1370,7 @@ $fn: clock_next(ptr g) -> uint64 {
     $ret clock_us(g) + add;
 }
 $fn: rot_new_epoch(ptr g) -> uint64 {
-    $var: uint64 e <- got_epoch(g) + 1;
+    $var: uint64 e <- got_epoch_unlocked(g) + 1;
     $if (gl64(g, G_ROT_TARGET) > e) { $ret gl64(g, G_ROT_TARGET); }
     $ret e;
 }
@@ -1523,7 +1523,7 @@ $fn: rot_run(ptr g, uint64 session) -> uint64 {
     $ret rot_flip(g, session);
 }
 # grace: advance the epoch and reclaim what the flip superseded
-$fn: got_reclaim(ptr g) -> uint64 {
+$fn: got_reclaim_unlocked(ptr g) -> uint64 {
     ebr_advance(g); ebr_advance(g);
     $ret ebr_collect(g);
 }
@@ -1770,19 +1770,19 @@ $fn: origin_row(ptr g, uint64 oid) -> ptr {
     $ret set_rows(g, origin_d(g)) + i * OR_SIZE;
 }
 $fn: origin_phys(ptr g, ptr o) -> uint64 {
-    $ret gl64(o, O_PHYS_A) ^ origin_mask(g, cur_key(g), gl64(o, O_ID), got_epoch(g));
+    $ret gl64(o, O_PHYS_A) ^ origin_mask(g, cur_key(g), gl64(o, O_ID), got_epoch_unlocked(g));
 }
 $fn: origin_mirror_phys(ptr g, ptr o) -> uint64 {
     $if (gl64(o, O_MIRROR) == 0) { $ret 0; }
-    $ret gl64(o, O_MIRROR) ^ origin_mask(g, cur_key(g), gl64(o, O_ID) | 0x4000000000000000, got_epoch(g));
+    $ret gl64(o, O_MIRROR) ^ origin_mask(g, cur_key(g), gl64(o, O_ID) | 0x4000000000000000, got_epoch_unlocked(g));
 }
 $fn: origin_set_phys(ptr g, ptr o, uint64 phys) -> void {
-    $var: uint64 m <- origin_mask(g, cur_key(g), gl64(o, O_ID), got_epoch(g));
+    $var: uint64 m <- origin_mask(g, cur_key(g), gl64(o, O_ID), got_epoch_unlocked(g));
     gs64(o, O_PHYS_A, phys ^ m); gs64(o, O_PHYS_B, phys ^ m); gs64(o, O_PHYS_C, phys ^ m);
 }
 $fn: origin_set_mirror(ptr g, ptr o, uint64 phys) -> void {
     $if (phys == 0) { gs64(o, O_MIRROR, 0); $ret; }
-    gs64(o, O_MIRROR, phys ^ origin_mask(g, cur_key(g), gl64(o, O_ID) | 0x4000000000000000, got_epoch(g)));
+    gs64(o, O_MIRROR, phys ^ origin_mask(g, cur_key(g), gl64(o, O_ID) | 0x4000000000000000, got_epoch_unlocked(g)));
 }
 # a new origin takes over a physical page (the page is not copied); the caller links pages to it afterwards
 $fn: origin_new(ptr g, uint64 scope, uint64 phys, uint64 hash, ptr err) -> uint64 {
@@ -1792,7 +1792,7 @@ $fn: origin_new(ptr g, uint64 scope, uint64 phys, uint64 hash, ptr err) -> uint6
     $var: ptr row <- heap_alloc_grow(g, OR_SIZE);
     $if (ptr_u(row) == 0) { gs64(err, 0, E_BUDGET_EXCEEDED); $ret 0; }
     gs8(row, O_STATE, ROW_FULL); gs8(row, O_TIER, pb_tier_of(phys)); gs16(row, O_SCOPE, scope);
-    gs64(row, O_ID, oid); gs64(row, O_REF, 0); gs64(row, O_HASH, hash); gs64(row, O_EPOCH, got_epoch(g));
+    gs64(row, O_ID, oid); gs64(row, O_REF, 0); gs64(row, O_HASH, hash); gs64(row, O_EPOCH, got_epoch_unlocked(g));
     origin_set_phys(g, row, phys);
     org_seal(g, row);
     $var: uint64 idx <- set_put_row(g, origin_d(g), row);
@@ -1800,7 +1800,7 @@ $fn: origin_new(ptr g, uint64 scope, uint64 phys, uint64 hash, ptr err) -> uint6
     $if (idx == NO_ROW) { gs64(err, 0, E_BUDGET_EXCEEDED); $ret 0; }
     gs64(g, G_NEXT_ORIGIN, oid + 1);
     stat_add(g, ST_ORIGINS, 1);
-    got_touch(g, 1, oid);
+    got_touch_unlocked(g, 1, oid);
     gs64(err, 0, E_NONE);
     $ret oid;
 }
@@ -1826,7 +1826,7 @@ $fn: origin_read(ptr g, uint64 oid, ptr dst) -> uint64 {
     pb_quarantine(g, ph);
     origin_set_phys(g, o, np);
     org_seal(g, o);
-    got_touch(g, 1, oid);
+    got_touch_unlocked(g, 1, oid);
     stat_add(g, ST_CONVERGE, 0);
     $ret E_NONE;
 }
@@ -1835,7 +1835,7 @@ $fn: origin_ref_inc(ptr g, uint64 oid) -> void {
     $if (ptr_u(o) == 0) { $ret; }
     gs64(o, O_REF, gl64(o, O_REF) + 1);
     org_seal(g, o);
-    got_touch(g, 1, oid);
+    got_touch_unlocked(g, 1, oid);
     # an origin that several pages share is replicated so that a damaged page can be rebuilt (the mirror is taken from the budget)
     $var: uint64 mmin <- gl64(g, G_MIRROR_MIN);
     $if (mmin == 0) { mmin <- 4; }
@@ -1865,12 +1865,12 @@ $fn: origin_ref_dec(ptr g, uint64 oid) -> void {
         origin_forget_keys(g, oid, o);
         set_delete_idx(g, origin_d(g), idx);
         stat_sub(g, ST_ORIGINS, 1);
-        got_touch(g, 1, oid);
+        got_touch_unlocked(g, 1, oid);
         $if (!rotating(g)) { set_shrink(g, origin_d(g)); }
         $ret;
     }
     org_seal(g, o);
-    got_touch(g, 1, oid);
+    got_touch_unlocked(g, 1, oid);
 }
 # the hash keys of an origin leave the lookup tables
 $fn: origin_forget_keys(ptr g, uint64 oid, ptr o) -> void {
@@ -1893,15 +1893,15 @@ $fn: entry_of(ptr g, ptr row, uint64 i, ptr err) -> ptr {
     $ret e;
 }
 $fn: row_phys(ptr g, ptr row, ptr e, uint64 i) -> uint64 {
-    $ret pe_get_phys(g, e, cur_key(g), gl64(row, R_HANDLE), i, got_epoch(g));
+    $ret pe_get_phys(g, e, cur_key(g), gl64(row, R_HANDLE), i, got_epoch_unlocked(g));
 }
 $fn: row_mirror(ptr g, ptr row, ptr e, uint64 i) -> uint64 {
-    $ret pe_get_mirror(g, e, cur_key(g), gl64(row, R_HANDLE), i, got_epoch(g));
+    $ret pe_get_mirror(g, e, cur_key(g), gl64(row, R_HANDLE), i, got_epoch_unlocked(g));
 }
 $fn: row_flag_quarantine(ptr g, ptr row) -> void {
     gs16(row, R_FLAGS, gl16(row, R_FLAGS) | F_QUARANTINE);
     row_seal(g, row);
-    got_touch(g, 0, gl64(row, R_HANDLE));
+    got_touch_unlocked(g, 0, gl64(row, R_HANDLE));
 }
 # a standalone page whose frame is damaged beyond ECC: rebuilt from its mirror when it has one, otherwise the row is quarantined
 $fn: page_repair(ptr g, ptr row, uint64 i, ptr e, ptr dst) -> uint64 {
@@ -1914,9 +1914,9 @@ $fn: page_repair(ptr g, ptr row, uint64 i, ptr e, ptr dst) -> uint64 {
     $if (np == 0) { row_flag_quarantine(g, row); $ret E_ECC_DUE; }
     $if (pb_write(g, np, dst, PAGE_SIZE) != E_NONE) { row_flag_quarantine(g, row); $ret E_ECC_DUE; }
     pb_quarantine(g, bad);
-    pe_put_phys(g, e, cur_key(g), gl64(row, R_HANDLE), i, got_epoch(g), np);
+    pe_put_phys(g, e, cur_key(g), gl64(row, R_HANDLE), i, got_epoch_unlocked(g), np);
     pe_seal(g, e);
-    got_touch(g, 0, gl64(row, R_HANDLE));
+    got_touch_unlocked(g, 0, gl64(row, R_HANDLE));
     $ret E_NONE;
 }
 # the whole page into dst (4096 bytes)
@@ -2024,7 +2024,7 @@ $fn: origin_upgrade_shared(ptr g, ptr row, ptr o) -> bool {
     $if (((gl64(ten_rec(g, sc), TN_ACL) >&s t1) & 1) == 0) { $ret false; }
     gs16(o, O_SCOPE, SCOPE_SHARED);
     org_seal(g, o);
-    got_touch(g, 1, gl64(o, O_ID));
+    got_touch_unlocked(g, 1, gl64(o, O_ID));
     $ret true;
 }
 $fn: can_dedup(ptr g, ptr row) -> bool {
@@ -2044,12 +2044,12 @@ $fn: link_exact(ptr g, ptr row, uint64 i, uint64 oid) -> void {
     origin_ref_inc(g, oid);
     $if ((gl16(row, R_FLAGS) & F_SHARED_IMMUT) == 0) { origin_clear_sharable(g, oid); }
     stat_add(g, ST_LINKED, 1);
-    got_touch(g, 0, gl64(row, R_HANDLE));
+    got_touch_unlocked(g, 0, gl64(row, R_HANDLE));
     clog_push(g, CL_DEDUP, gl64(row, R_HANDLE), oid);
 }
 $fn: origin_clear_sharable(ptr g, uint64 oid) -> void {
     $var: ptr o <- origin_row(g, oid);
-    $if (ptr_u(o) != 0 && (gl16(o, O_FLAGS) & 1) != 0) { gs16(o, O_FLAGS, gl16(o, O_FLAGS) & 0xFFFE); org_seal(g, o); got_touch(g, 1, oid); }
+    $if (ptr_u(o) != 0 && (gl16(o, O_FLAGS) & 1) != 0) { gs16(o, O_FLAGS, gl16(o, O_FLAGS) & 0xFFFE); org_seal(g, o); got_touch_unlocked(g, 1, oid); }
 }
 $fn: link_delta(ptr g, ptr row, uint64 i, uint64 oid, ptr blob, uint64 mode) -> void {
     $var: ptr e <- pe_at(u_ptr(gl64(row, R_PT)), i);
@@ -2068,7 +2068,7 @@ $fn: link_delta(ptr g, ptr row, uint64 i, uint64 oid, ptr blob, uint64 mode) -> 
     origin_clear_sharable(g, oid);
     stat_add(g, ST_DELTA_LINKED, 1);
     stat_add(g, ST_DELTA_BYTES, delta_len(blob));
-    got_touch(g, 0, gl64(row, R_HANDLE));
+    got_touch_unlocked(g, 0, gl64(row, R_HANDLE));
     clog_push(g, CL_DEDUP, gl64(row, R_HANDLE), oid);
 }
 # the keys of an origin page (its content hash and the hash of each 256 byte block) go into the lookup tables
@@ -2098,7 +2098,7 @@ $fn: promote_to_origin(ptr g, ptr row2, uint64 i2, uint64 scope, uint64 hash, pt
     gs64(o, O_REF, 1);
     org_seal(g, o);
     stat_add(g, ST_LINKED, 1);
-    got_touch(g, 0, gl64(row2, R_HANDLE));
+    got_touch_unlocked(g, 0, gl64(row2, R_HANDLE));
     origin_register(g, oid, hash, content);
     $ret oid;
 }
@@ -2322,7 +2322,7 @@ $fn: dedup_purge(ptr g) -> uint64 {
 }
 
 # ---- read and write -------------------------------------------------------------------------------------------------
-$fn: got_read(ptr g, uint64 tenant, uint64 handle, uint64 off, ptr dst, uint64 n) -> uint64 {
+$fn: got_read_unlocked(ptr g, uint64 tenant, uint64 handle, uint64 off, ptr dst, uint64 n) -> uint64 {
     $var: ptr err <- padd(g, G_SCR_MISC + 456);
     $var: ptr row <- owner_row(g, tenant, handle, err);
     $if (ptr_u(row) == 0) { $ret gl64(err, 0); }
@@ -2397,7 +2397,7 @@ $fn: cow_write(ptr g, ptr row, uint64 i, uint64 po, ptr src, uint64 m) -> uint64
             stat_add(g, ST_CONVERGE, 1);
             clock_advance(g, PATH_COST_CONVERGE);
             cow_pad(g, t0);
-            got_touch(g, 0, gl64(row, R_HANDLE));
+            got_touch_unlocked(g, 0, gl64(row, R_HANDLE));
             clog_push(g, CL_COW, gl64(row, R_HANDLE), 1);
             $ret E_NONE;
         }
@@ -2420,7 +2420,7 @@ $fn: cow_write(ptr g, ptr row, uint64 i, uint64 po, ptr src, uint64 m) -> uint64
             stat_add(g, ST_REDELTA, 1);
             clock_advance(g, PATH_COST_REDELTA);
             cow_pad(g, t0);
-            got_touch(g, 0, gl64(row, R_HANDLE));
+            got_touch_unlocked(g, 0, gl64(row, R_HANDLE));
             clog_push(g, CL_COW, gl64(row, R_HANDLE), 2);
             $ret E_NONE;
         }
@@ -2450,17 +2450,17 @@ $fn: cow_write(ptr g, ptr row, uint64 i, uint64 po, ptr src, uint64 m) -> uint64
         $var: uint64 oi <- origin_idx(g, oid);
         set_delete_idx(g, origin_d(g), oi);
         stat_sub(g, ST_ORIGINS, 1);
-        got_touch(g, 1, oid);
+        got_touch_unlocked(g, 1, oid);
     } $else { origin_ref_dec(g, oid); }
-    pe_put_phys(g, e, cur_key(g), gl64(row, R_HANDLE), i, got_epoch(g), ph);
-    pe_put_mirror(g, e, cur_key(g), gl64(row, R_HANDLE), i, got_epoch(g), mirror);
+    pe_put_phys(g, e, cur_key(g), gl64(row, R_HANDLE), i, got_epoch_unlocked(g), ph);
+    pe_put_mirror(g, e, cur_key(g), gl64(row, R_HANDLE), i, got_epoch_unlocked(g), mirror);
     gs8(e, P_MODE, DM_STANDALONE); gs64(e, P_ORIGIN, 0); gs64(e, P_DELTA, 0);
     pe_seal(g, e);
     stat_add(g, ST_COW, 1);
     stat_add(g, ST_PROMOTE, 1);
     clock_advance(g, PATH_COST_COW);
     cow_pad(g, t0);
-    got_touch(g, 0, gl64(row, R_HANDLE));
+    got_touch_unlocked(g, 0, gl64(row, R_HANDLE));
     clog_push(g, CL_COW, gl64(row, R_HANDLE), 3);
     $ret E_NONE;
 }
@@ -2468,7 +2468,7 @@ $fn: origin_phys_safe(ptr g, ptr o) -> uint64 {
     $if (ptr_u(o) == 0) { $ret pb_make(TIER_DRAM, 0, 1); }
     $ret origin_phys(g, o);
 }
-$fn: got_write(ptr g, uint64 tenant, uint64 handle, uint64 off, ptr src, uint64 n) -> uint64 {
+$fn: got_write_unlocked(ptr g, uint64 tenant, uint64 handle, uint64 off, ptr src, uint64 n) -> uint64 {
     $var: ptr err <- padd(g, G_SCR_MISC + 456);
     $var: ptr row <- owner_row(g, tenant, handle, err);
     $if (ptr_u(row) == 0) { $ret gl64(err, 0); }
@@ -2506,7 +2506,7 @@ $fn: got_write(ptr g, uint64 tenant, uint64 handle, uint64 off, ptr src, uint64 
     $ret E_NONE;
 }
 # a replica of every page of a handle in dram (a mirror frame per page), for rebuilding after an uncorrectable error
-$fn: got_replicate(ptr g, uint64 tenant, uint64 handle) -> uint64 {
+$fn: got_replicate_unlocked(ptr g, uint64 tenant, uint64 handle) -> uint64 {
     $var: ptr err <- padd(g, G_SCR_MISC + 456);
     $var: ptr row <- owner_row(g, tenant, handle, err);
     $if (ptr_u(row) == 0) { $ret gl64(err, 0); }
@@ -2523,16 +2523,16 @@ $fn: got_replicate(ptr g, uint64 tenant, uint64 handle) -> uint64 {
             $var: uint64 mp <- page_acquire(g, TIER_DRAM, 0, F_EXACT, err);
             $if (mp == 0) { $ret gl64(err, 0); }
             $if (pb_write(g, mp, tmp, PAGE_SIZE) != E_NONE) { page_release(g, mp, false); $ret E_ECC_DUE; }
-            pe_put_mirror(g, e, cur_key(g), gl64(row, R_HANDLE), i, got_epoch(g), mp);
+            pe_put_mirror(g, e, cur_key(g), gl64(row, R_HANDLE), i, got_epoch_unlocked(g), mp);
             pe_seal(g, e);
         }
         i <- i + 1;
     }
-    got_touch(g, 0, handle);
+    got_touch_unlocked(g, 0, handle);
     $ret E_NONE;
 }
 # the effect of dedup and deltas (memory-safety.md 9.5): saved bytes, shared origins, delta linked pages
-$fn: got_dedup_stats(ptr g, ptr out) -> void {
+$fn: got_dedup_stats_unlocked(ptr g, ptr out) -> void {
     $var: uint64 linked <- stat_get(g, ST_LINKED);
     $var: uint64 dl <- stat_get(g, ST_DELTA_LINKED);
     $var: uint64 db <- stat_get(g, ST_DELTA_BYTES);
@@ -2585,17 +2585,17 @@ $fn: retire_frame_of(ptr g, ptr row, uint64 i) -> uint64 {
     $var: uint64 np <- page_acquire(g, pb_tier_of(old), pb_node_of(old), 0, err);
     $if (np == 0) { $ret gl64(err, 0); }
     $if (pb_write(g, np, tmp, PAGE_SIZE) != E_NONE) { page_release(g, np, false); $ret E_ECC_DUE; }
-    pe_put_phys(g, e, cur_key(g), gl64(row, R_HANDLE), i, got_epoch(g), np);
+    pe_put_phys(g, e, cur_key(g), gl64(row, R_HANDLE), i, got_epoch_unlocked(g), np);
     pe_seal(g, e);
     pb_quarantine(g, old);
     gs64(g, G_SCRUB_RETIRED, gl64(g, G_SCRUB_RETIRED) + 1);
-    got_touch(g, 0, gl64(row, R_HANDLE));
+    got_touch_unlocked(g, 0, gl64(row, R_HANDLE));
     clog_push(g, CL_RETIRE, gl64(row, R_HANDLE), old);
     $ret E_NONE;
 }
 $fn: ce_threshold(ptr g) -> uint64 { $var: uint64 t <- gl64(g, G_PB_CE_THRESH); $if (t == 0) { $ret 8; } $ret t; }
 # one slice: up to n rows (all their pages) and n origin rows. Returns the number of rows looked at.
-$fn: got_scrub(ptr g, uint64 session, uint64 n) -> uint64 {
+$fn: got_scrub_unlocked(ptr g, uint64 session, uint64 n) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     $var: uint64 d <- slot_d(g);
     $var: uint64 cap <- set_cap(g, d);
@@ -2657,7 +2657,7 @@ $fn: got_scrub(ptr g, uint64 session, uint64 n) -> uint64 {
 }
 # a hardware event for one physical frame (the interrupt of the machine check): kind 1 corrected, kind 2 uncorrectable. The owner is found
 # and the event is handled in place; nothing propagates (E8312 is reported for what could not be rebuilt).
-$fn: got_ecc_event(ptr g, uint64 session, uint64 phys, uint64 kind) -> uint64 {
+$fn: got_ecc_event_unlocked(ptr g, uint64 session, uint64 phys, uint64 kind) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     $var: uint64 d <- slot_d(g);
     $var: uint64 cap <- set_cap(g, d);
@@ -2708,14 +2708,14 @@ $fn: got_ecc_event(ptr g, uint64 session, uint64 phys, uint64 kind) -> uint64 {
 # The memory controller (kernels/vmem) calls these by name: can_grow, on_pressure, release_slots, report_footprint. The kernel itself
 # also drives them: dedup and deltas are the first lever when the budget is tight, then cold origins are demoted to the compressed and
 # storage tiers, the tables are rebuilt smaller (a rotation builds a right sized shadow), the pre-staged pool and the scratch pages are returned.
-$fn: got_can_grow(ptr g, uint64 tier, uint64 bytes) -> bool {
+$fn: got_can_grow_unlocked(ptr g, uint64 tier, uint64 bytes) -> bool {
     $if (bytes > 0x0000FFFFFFFFFFFF || (tier >= 6 && tier != 255)) { $ret false; }
     $if (tier == 255) { $ret meta_can_grow(g, bytes); }
     $ret pb_can_grow(g, tier, (bytes + PAGE_SIZE - 1) // PAGE_SIZE);
 }
-$fn: got_pressure_level(ptr g) -> uint64 { $ret gl64(g, G_PRESSURE); }
+$fn: got_pressure_level_unlocked(ptr g) -> uint64 { $ret gl64(g, G_PRESSURE); }
 # move one origin page to another tier (a cold origin goes to the compressed or storage tier; its mirror stays in dram)
-$fn: got_demote_origin(ptr g, uint64 session, uint64 oid, uint64 tier) -> uint64 {
+$fn: got_demote_origin_unlocked(ptr g, uint64 session, uint64 oid, uint64 tier) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     $var: ptr o <- origin_row(g, oid);
     $if (ptr_u(o) == 0) { $ret E_TRANS_MISS; }
@@ -2734,11 +2734,11 @@ $fn: got_demote_origin(ptr g, uint64 session, uint64 oid, uint64 tier) -> uint64
     origin_set_phys(g, o, np);
     org_seal(g, o);
     page_release(g, old, false);
-    got_touch(g, 1, oid);
+    got_touch_unlocked(g, 1, oid);
     $ret E_NONE;
 }
 # demote origins that were not read since the last decay (heat zero), up to max_n; returns how many moved
-$fn: got_demote_cold(ptr g, uint64 session, uint64 max_n) -> uint64 {
+$fn: got_demote_cold_unlocked(ptr g, uint64 session, uint64 max_n) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     $var: uint64 od <- origin_d(g);
     $var: uint64 moved <- 0;
@@ -2748,13 +2748,13 @@ $fn: got_demote_cold(ptr g, uint64 session, uint64 max_n) -> uint64 {
     $while (k < set_cap(g, od) && moved < max_n) {
         $var: ptr o <- set_rows(g, od) + k * OR_SIZE;
         $if (gl8(o, 0) == ROW_FULL && gl32(o, O_HEAT) == 0 && pb_tier_of(origin_phys(g, o)) < TIER_ZRAM) {
-            $if (got_demote_origin(g, session, gl64(o, O_ID), target) == E_NONE) { moved <- moved + 1; }
+            $if (got_demote_origin_unlocked(g, session, gl64(o, O_ID), target) == E_NONE) { moved <- moved + 1; }
         }
         k <- k + 1;
     }
     $ret moved;
 }
-$fn: got_heat_decay(ptr g) -> void {
+$fn: got_heat_decay_unlocked(ptr g) -> void {
     $var: uint64 od <- origin_d(g);
     $var: uint64 k <- 0;
     $while (k < set_cap(g, od)) {
@@ -2764,7 +2764,7 @@ $fn: got_heat_decay(ptr g) -> void {
     }
 }
 # give back what is not needed: pool pages above the target, scratch pages, tables rebuilt smaller, budget steps. Returns the bytes returned.
-$fn: got_release_slots(ptr g, uint64 session, uint64 steps) -> uint64 {
+$fn: got_release_slots_unlocked(ptr g, uint64 session, uint64 steps) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     $var: uint64 before <- gl64(g, G_HEAP_BUDGET);
     $var: uint64 tb <- 0;
@@ -2778,7 +2778,7 @@ $fn: got_release_slots(ptr g, uint64 session, uint64 steps) -> uint64 {
     }
     cow_pool_trim(g, 0);
     dedup_trim(g);
-    got_reclaim(g);
+    got_reclaim_unlocked(g);
     $var: uint64 s <- 0;
     # the work of one call is bounded: a huge count must not hold the processor
     $var: uint64 most <- steps;
@@ -2804,7 +2804,7 @@ $fn: got_release_slots(ptr g, uint64 session, uint64 steps) -> uint64 {
     $ret ret_bytes;
 }
 # pressure from outside or from the budget: level 0 none, 1 moderate, 2 high, 3 critical
-$fn: got_on_pressure(ptr g, uint64 session, uint64 level) -> uint64 {
+$fn: got_on_pressure_unlocked(ptr g, uint64 session, uint64 level) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     $if (level > 3) { $ret E_POLICY_INVALID; }
     gs64(g, G_PRESSURE, level);
@@ -2812,15 +2812,15 @@ $fn: got_on_pressure(ptr g, uint64 session, uint64 level) -> uint64 {
     # 1. dedup and deltas first (aggressive: the hot tiers too, larger deltas, fewer matching blocks)
     dedup_scan(g, 64 * level * level, true);
     $if (level >= 2) {
-        got_heat_decay(g);
-        got_demote_cold(g, session, 16 * level);
+        got_heat_decay_unlocked(g);
+        got_demote_cold_unlocked(g, session, 16 * level);
         $if (!rotating(g) && (gl64(g, G_FLAGS) & GF_FROZEN) == 0) { rot_run(g, session); }
-        got_reclaim(g);
+        got_reclaim_unlocked(g);
     }
-    $if (level >= 3) { got_release_slots(g, session, 8); }
+    $if (level >= 3) { got_release_slots_unlocked(g, session, 8); }
     $ret E_NONE;
 }
-$fn: got_report_footprint(ptr g, ptr out) -> void {
+$fn: got_report_footprint_unlocked(ptr g, ptr out) -> void {
     gs64(out, 0, gl64(g, G_HEAP_LIVE)); gs64(out, 8, gl64(g, G_HEAP_BUDGET)); gs64(out, 16, gl64(g, G_HEAP_PEAK));
     $var: uint64 t <- 0;
     $while (t < 6) { gs64(out, 24 + t * 16, pb_used(g, t)); gs64(out, 32 + t * 16, pb_budget(g, t)); t <- t + 1; }
@@ -2831,11 +2831,197 @@ $fn: got_report_footprint(ptr g, ptr out) -> void {
     $if (gl64(g, G_SCRP) != 0) { scr <- 4 * PAGE_SIZE; }
     gs64(out, 168, scr); gs64(out, 176, gl64(g, G_PRESSURE)); gs64(out, 184, gl64(g, G_GROWS));
     gs64(out, 192, gl64(g, G_SHRINKS)); gs64(out, 200, gl64(g, G_GROW_REFUSED)); gs64(out, 208, ebr_pending(g));
-    gs64(out, 216, gl64(g, G_TEN_COUNT)); gs64(out, 224, got_epoch(g));
+    gs64(out, 216, gl64(g, G_TEN_COUNT)); gs64(out, 224, got_epoch_unlocked(g));
 }
-$fn: got_set_replication(ptr g, uint64 session, uint64 min_ref) -> uint64 {
+$fn: got_set_replication_unlocked(ptr g, uint64 session, uint64 min_ref) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     $if (min_ref == 0) { $ret E_POLICY_INVALID; }
     gs64(g, G_MIRROR_MIN, min_ref);
     $ret E_NONE;
+}
+
+# ---- the entry points: one caller at a time; code inside this kernel calls the _unlocked forms directly ----
+$fn: got_epoch(ptr g) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_epoch_unlocked(g);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_boot(ptr g, uint64 arena_bytes, uint64 seed, uint64 entropy_mode, uint64 registry_bound) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_boot_unlocked(g, arena_bytes, seed, entropy_mode, registry_bound);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_credential(ptr g) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_credential_unlocked(g);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_configure(ptr g, uint64 session, uint64 rekey_ms, uint64 jitter_us, uint64 ops_per_rot, uint64 ratio_milli, uint64 cow_floor_us) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_configure_unlocked(g, session, rekey_ms, jitter_us, ops_per_rot, ratio_milli, cow_floor_us);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_budget_keys(ptr g, uint64 session, uint64 init_bytes, uint64 init_pct, uint64 min_bytes, uint64 max_bytes, uint64 max_pct, uint64 headroom_pct, uint64 grow_step, uint64 shrink_step) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_budget_keys_unlocked(g, session, init_bytes, init_pct, min_bytes, max_bytes, max_pct, headroom_pct, grow_step, shrink_step);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_tier_init(ptr g, uint64 session, uint64 tier, uint64 free_pages) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_tier_init_unlocked(g, session, tier, free_pages);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_budget_apply(ptr g, uint64 session) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_budget_apply_unlocked(g, session);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_touch(ptr g, uint64 kind, uint64 id) -> void { got_lock_enter(); got_touch_unlocked(g, kind, id); got_lock_leave(); }
+$fn: got_bind(ptr g, uint64 tenant, uint64 logical_req, uint64 tier, uint64 node, uint64 len, uint64 flags, ptr err) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_bind_unlocked(g, tenant, logical_req, tier, node, len, flags, err);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_resolve_page(ptr g, uint64 session, uint64 handle, uint64 page, ptr out_phys) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_resolve_page_unlocked(g, session, handle, page, out_phys);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_ticket(ptr g, uint64 session, uint64 handle, uint64 page, ptr out) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_ticket_unlocked(g, session, handle, page, out);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_ticket_resolve(ptr g, uint64 session, ptr tk, ptr out_phys) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_ticket_resolve_unlocked(g, session, tk, out_phys);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_pin(ptr g, uint64 tenant, uint64 handle) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_pin_unlocked(g, tenant, handle);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_unpin(ptr g, uint64 tenant, uint64 handle) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_unpin_unlocked(g, tenant, handle);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_freeze(ptr g, uint64 tenant, uint64 handle) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_freeze_unlocked(g, tenant, handle);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_bump_epoch_gen(ptr g, uint64 session, uint64 handle) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_bump_epoch_gen_unlocked(g, session, handle);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_egen(ptr g, uint64 handle) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_egen_unlocked(g, handle);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_free(ptr g, uint64 tenant, uint64 handle) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_free_unlocked(g, tenant, handle);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_reclaim(ptr g) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_reclaim_unlocked(g);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_read(ptr g, uint64 tenant, uint64 handle, uint64 off, ptr dst, uint64 n) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_read_unlocked(g, tenant, handle, off, dst, n);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_write(ptr g, uint64 tenant, uint64 handle, uint64 off, ptr src, uint64 n) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_write_unlocked(g, tenant, handle, off, src, n);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_replicate(ptr g, uint64 tenant, uint64 handle) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_replicate_unlocked(g, tenant, handle);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_dedup_stats(ptr g, ptr out) -> void { got_lock_enter(); got_dedup_stats_unlocked(g, out); got_lock_leave(); }
+$fn: got_scrub(ptr g, uint64 session, uint64 n) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_scrub_unlocked(g, session, n);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_ecc_event(ptr g, uint64 session, uint64 phys, uint64 kind) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_ecc_event_unlocked(g, session, phys, kind);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_can_grow(ptr g, uint64 tier, uint64 bytes) -> bool {
+    got_lock_enter();
+    $var: bool r <- got_can_grow_unlocked(g, tier, bytes);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_pressure_level(ptr g) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_pressure_level_unlocked(g);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_demote_origin(ptr g, uint64 session, uint64 oid, uint64 tier) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_demote_origin_unlocked(g, session, oid, tier);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_demote_cold(ptr g, uint64 session, uint64 max_n) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_demote_cold_unlocked(g, session, max_n);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_heat_decay(ptr g) -> void { got_lock_enter(); got_heat_decay_unlocked(g); got_lock_leave(); }
+$fn: got_release_slots(ptr g, uint64 session, uint64 steps) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_release_slots_unlocked(g, session, steps);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_on_pressure(ptr g, uint64 session, uint64 level) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_on_pressure_unlocked(g, session, level);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_report_footprint(ptr g, ptr out) -> void { got_lock_enter(); got_report_footprint_unlocked(g, out); got_lock_leave(); }
+$fn: got_set_replication(ptr g, uint64 session, uint64 min_ref) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_set_replication_unlocked(g, session, min_ref);
+    got_lock_leave();
+    $ret r;
 }

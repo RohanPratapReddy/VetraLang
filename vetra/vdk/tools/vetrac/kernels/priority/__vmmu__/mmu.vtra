@@ -416,6 +416,16 @@ $const: int64 H_HEADER_BYTES      <- 4096;
 $const: int64 MAGIC_VALUE         <- 0x564D4D5500000001;
 
 # ---- raw access helpers (the unit is addressed by byte offsets) ----------------------------------------------------------------
+# one lock over the whole kernel: its tables are not safe for two callers at once
+$var: uint64 vmmu_lock;
+$fn: vmmu_lock_enter() -> void {
+    $var: int64 spins <- 0;
+    $while (__atomic_cas64__((&vmmu_lock) as ptr, 0, 1) != 0) {
+        spins <- spins + 1;
+        $if (spins >= 64) { spins <- 0; $sys_call(24); }
+    }
+}
+$fn: vmmu_lock_leave() -> void { __atomic_store64__((&vmmu_lock) as ptr, 0); }
 $fn: mm_rd(ptr b, int64 off) -> int64 { $ret load_i64(b + off); }
 $fn: mm_wr(ptr b, int64 off, int64 v) -> void { store_i64(b + off, v); }
 $fn: mm_rd32(ptr b, int64 off) -> int64 { $ret load_u32(b + off) as int64; }
@@ -457,7 +467,7 @@ $fn: mm_eq(ptr a, ptr b, int64 n) -> bool {
 }
 
 # ---- error names ---------------------------------------------------------------------------------------------------------------
-$fn: vmmu_error_name(int64 code) -> ptr {
+$fn: vmmu_error_name_unlocked(int64 code) -> ptr {
     $if (code == 8301) { $ret "StaleAddrRefError"; }
     $if (code == 8302) { $ret "IllegalRelocatedAccessError"; }
     $if (code == 8303) { $ret "AddrTransMissError"; }
@@ -504,7 +514,7 @@ $fn: vmmu_error_name(int64 code) -> ptr {
     $ret "unknown";
 }
 # true for every code that lies in the registry band E8300..E8399
-$fn: vmmu_error_in_band(int64 code) -> bool { $ret code >= 8300 && code <= 8399; }
+$fn: vmmu_error_in_band_unlocked(int64 code) -> bool { $ret code >= 8300 && code <= 8399; }
 
 # ---- pseudo random generator (xoshiro256 star star), seeded, deterministic ---------------------------------------------------
 $fn: mm_rotl(uint64 x, int64 k) -> uint64 { $ret (x <&s k) | (x >&s (64 - k)); }
@@ -1023,7 +1033,7 @@ $fn: ctl_scrub(ptr m) -> int64 { $ret mm_tmr_scrub(ctl_a(m), ctl_b(m), ctl_c(m),
 
 $fn: cfg_get(ptr cfg, int64 i) -> int64 { $ret load_i64(cfg + i * 8); }
 
-$fn: vmmu_valid(ptr m) -> bool { $ret m as int64 > 4096 && hd(m, H_MAGIC) == MAGIC_VALUE; }
+$fn: vmmu_valid_unlocked(ptr m) -> bool { $ret m as int64 > 4096 && hd(m, H_MAGIC) == MAGIC_VALUE; }
 
 # ============================================================================
 # event log, privilege (sealed tables), writer lock, row sequence locks, epoch based reclamation
@@ -1095,7 +1105,7 @@ $fn: log_count_kind(ptr m, int64 kind) -> int64 {
 $fn: fail(ptr m, int64 code) -> int64 { hs(m, H_LAST_ERR, code); $ret code; }
 
 # ---- privilege: the tables are reachable only with the token that the Ring-0 owner received at creation (Section 9.1) ----
-$fn: vmmu_token(ptr m) -> int64 {
+$fn: vmmu_token_unlocked(ptr m) -> int64 {
     $if (hd(m, H_SEALED) != 0) { hadd(m, H_SEAL_VIOLATIONS, 1); log_event(m, EV_SEAL_VIOL, 1, 0); $ret 0; }
     hs(m, H_SEALED, 1);
     $ret hd(m, H_SEAL_TOKEN);
@@ -1687,7 +1697,7 @@ $fn: pool_room(ptr m, int64 tier) -> int64 {
     $if (room < 0) { $ret 0; }
     $ret room;
 }
-$fn: vmmu_can_grow(ptr m, int64 bytes) -> bool {
+$fn: vmmu_can_grow_unlocked(ptr m, int64 bytes) -> bool {
     $if (bytes < 0 || bytes > 0x0000FFFFFFFFFFFF) { $ret false; }
     $var: int64 need <- mh_pages_for(bytes);
     $ret hd(m, H_META_USED) + need <= hd(m, H_META_MAX_PAGES);
@@ -1761,22 +1771,22 @@ $fn: fa_alloc_budget(ptr m, int64 tier, int64 n, int64 align, int64 owner) -> in
     $if (got < n) { $ret 0 - 1; }
     $ret fa_alloc(m, tier, n, align, owner);
 }
-$fn: vmmu_pool_claimed_bytes(ptr m) -> int64 {
+$fn: vmmu_pool_claimed_bytes_unlocked(ptr m) -> int64 {
     $var: int64 t <- 0;
     $var: int64 s <- 0;
     $while (t < TIER_COUNT) { s <- s + tier_claimed(m, t) * PAGE_BYTES; t <- t + 1; }
     $ret s;
 }
 # the footprint of the unit: pool frames in use or idle plus meta heap pages plus the fixed part
-$fn: vmmu_report_resident_footprint(ptr m) -> int64 {
-    $ret vmmu_pool_claimed_bytes(m) + mh_used_bytes(m) + hd(m, H_FIXED_BYTES);
+$fn: vmmu_report_resident_footprint_unlocked(ptr m) -> int64 {
+    $ret vmmu_pool_claimed_bytes_unlocked(m) + mh_used_bytes(m) + hd(m, H_FIXED_BYTES);
 }
 
 # ============================================================================
 # creation of a unit from a configuration
 # ============================================================================
 # fills a configuration block with the defaults of an architecture: host_free_frames is the memory that is free on the host in tier 2 at this moment
-$fn: vmmu_default_config(ptr cfg, int64 arch, int64 cpus, int64 host_free_frames, int64 seed) -> void {
+$fn: vmmu_default_config_unlocked(ptr cfg, int64 arch, int64 cpus, int64 host_free_frames, int64 seed) -> void {
     mm_zero(cfg, CFG_WORDS * 8);
     store_i64(cfg + CFG_ARCH * 8, arch);
     store_i64(cfg + CFG_CPUS * 8, mm_max(1, mm_min(cpus, MAX_CPUS)));
@@ -1820,7 +1830,7 @@ $fn: cfg_bud(ptr cfg, int64 t, int64 field) -> int64 { $ret load_i64(cfg + (CFGB
 $fn: cfg_bud_set(ptr cfg, int64 t, int64 field, int64 v) -> void { store_i64(cfg + (CFGB_BASE + t * CFGB_WORDS + field) * 8, v); }
 
 # validation of a configuration (Section 2.4: unknown or inconsistent values are rejected, never silently grown)
-$fn: vmmu_check_config(ptr cfg) -> int64 {
+$fn: vmmu_check_config_unlocked(ptr cfg) -> int64 {
     $var: int64 arch <- cfg_get(cfg, CFG_ARCH);
     $if (arch < 0 || arch >= ARCH_COUNT) { $ret E_POLICY_INVALID; }
     $if (cfg_get(cfg, CFG_CPUS) < 1 || cfg_get(cfg, CFG_CPUS) > MAX_CPUS) { $ret E_POLICY_INVALID; }
@@ -1873,8 +1883,8 @@ $fn: bud_initial_frames(ptr m, ptr cfg, int64 t) -> int64 {
 }
 
 # creates a unit; returns the pointer or 0 with the error code in the word at `err` (may be 0)
-$fn: vmmu_create(ptr cfg, ptr err) -> ptr {
-    $var: int64 code <- vmmu_check_config(cfg);
+$fn: vmmu_create_unlocked(ptr cfg, ptr err) -> ptr {
+    $var: int64 code <- vmmu_check_config_unlocked(cfg);
     $if (code != 0) { $if (err as int64 != 0) { store_i64(err, code); } $ret 0 as ptr; }
     $var: int64 ncpu <- cfg_get(cfg, CFG_CPUS);
     $var: int64 tcap <- cfg_get(cfg, CFG_TRANS);
@@ -2408,7 +2418,7 @@ $fn: tr_drop_row(ptr m, int64 handle) -> void {
 $fn: neg(int64 code) -> int64 { $ret 0 - code; }
 
 # creates a mapping of `bytes` in `tier` for `tenant`; returns the handle or minus the error code. flags: FL_SECRET, FL_GUARD, FL_FROZEN, FL_EXEC, FL_ZERO_ON_FREE
-$fn: vmmu_map_new(ptr m, int64 tok, int64 tenant, int64 tier, int64 bytes, int64 align, int64 perms, int64 flags) -> int64 {
+$fn: vmmu_map_new_unlocked(ptr m, int64 tok, int64 tenant, int64 tier, int64 bytes, int64 align, int64 perms, int64 flags) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $if (hd(m, H_QUIESCED) != 0) { $ret neg(fail(m, E_POLICY_VIOLATION)); }
@@ -2475,44 +2485,44 @@ $fn: vmmu_map_new(ptr m, int64 tok, int64 tenant, int64 tier, int64 bytes, int64
     ex_set(m, ex_row(m, xs), handle, tier, first, frames, EX_LIVE, tenant <&s 32, hd(m, H_LOG_SEQ));
     ctl_add(m, C_EXT_COUNT, 1);
     log_event(m, EV_MAP, handle, bytes);
-    vmmu_heat_touch(m, handle);
+    vmmu_heat_touch_unlocked(m, handle);
     $var: int64 hk <- pt_hook_map(m, handle);
     $if (hk != 0) { $ret neg(hk); }
     $ret handle;
 }
 # pointer value (compact_64) of a handle
-$fn: vmmu_handle_ptr(ptr m, int64 handle) -> int64 {
+$fn: vmmu_handle_ptr_unlocked(ptr m, int64 handle) -> int64 {
     $var: int64 i <- tr_find(m, handle);
     $if (i < 0) { $ret 0; }
     $ret load_i64(tr_row(m, i) + W_VA0 * 8);
 }
-$fn: vmmu_handle_len(ptr m, int64 handle) -> int64 {
+$fn: vmmu_handle_len_unlocked(ptr m, int64 handle) -> int64 {
     $var: int64 i <- tr_find(m, handle);
     $if (i < 0) { $ret 0 - 1; }
     $ret load_i64(tr_row(m, i) + W_LEN * 8);
 }
-$fn: vmmu_handle_flags(ptr m, int64 handle) -> int64 {
+$fn: vmmu_handle_flags_unlocked(ptr m, int64 handle) -> int64 {
     $var: int64 i <- tr_find(m, handle);
     $if (i < 0) { $ret 0 - 1; }
     $ret load_i64(tr_row(m, i) + W_FLAGS * 8);
 }
-$fn: vmmu_handle_epoch(ptr m, int64 handle) -> int64 {
+$fn: vmmu_handle_epoch_unlocked(ptr m, int64 handle) -> int64 {
     $var: int64 i <- tr_find(m, handle);
     $if (i < 0) { $ret 0 - 1; }
     $ret load_i64(tr_row(m, i) + W_EPOCH * 8);
 }
-$fn: vmmu_handle_tier(ptr m, int64 handle) -> int64 {
+$fn: vmmu_handle_tier_unlocked(ptr m, int64 handle) -> int64 {
     $var: int64 i <- tr_find(m, handle);
     $if (i < 0) { $ret 0 - 1; }
     $ret meta_tier(load_i64(tr_row(m, i) + W_META * 8));
 }
-$fn: vmmu_handle_pins(ptr m, int64 handle) -> int64 {
+$fn: vmmu_handle_pins_unlocked(ptr m, int64 handle) -> int64 {
     $var: int64 i <- tr_find(m, handle);
     $if (i < 0) { $ret 0 - 1; }
     $ret load_i64(tr_row(m, i) + W_PIN * 8) & 0xFFFFFFFF;
 }
 # first frame of a handle (Ring-0 only: the physical location stays sealed)
-$fn: vmmu_handle_pfn(ptr m, int64 tok, int64 handle) -> int64 {
+$fn: vmmu_handle_pfn_unlocked(ptr m, int64 tok, int64 handle) -> int64 {
     $if (priv(m, tok) != 0) { $ret neg(E_FORBIDDEN_GOT_ACCESS); }
     $var: int64 i <- tr_find(m, handle);
     $if (i < 0) { $ret neg(E_ADDR_TRANS_MISS); }
@@ -2532,7 +2542,7 @@ $fn: row_edit_flags(ptr m, int64 idx, int64 set_bits, int64 clear_bits) -> bool 
 }
 
 # ---- references ------------------------------------------------------------------------------------------------------------------
-$fn: vmmu_ref_register(ptr m, int64 tok, int64 referent, int64 site, int64 kind, int64 affinity) -> int64 {
+$fn: vmmu_ref_register_unlocked(ptr m, int64 tok, int64 referent, int64 site, int64 kind, int64 affinity) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $var: int64 ti <- tr_find(m, referent);
@@ -2559,7 +2569,7 @@ $fn: vmmu_ref_register(ptr m, int64 tok, int64 referent, int64 site, int64 kind,
     $if (tr_write_begin(tr)) { store_i64(tr + W_PIN * 8, load_i64(tr + W_PIN * 8) + (1 <&s 32)); tr_write_end(m, tr); }
     $ret slot;
 }
-$fn: vmmu_ref_unregister(ptr m, int64 tok, int64 slot) -> int64 {
+$fn: vmmu_ref_unregister_unlocked(ptr m, int64 tok, int64 slot) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     $var: int64 i <- rf_find(m, slot);
@@ -2598,7 +2608,7 @@ $fn: ref_invalidate_referent(ptr m, int64 referent) -> int64 {
     $ret n;
 }
 # the check of a dereference through a registered reference: invalid -> E8301; epoch behind the referent -> one refresh, then E8302
-$fn: vmmu_ref_check(ptr m, int64 slot) -> int64 {
+$fn: vmmu_ref_check_unlocked(ptr m, int64 slot) -> int64 {
     $var: int64 i <- rf_find(m, slot);
     $if (i < 0) { $ret fail(m, E_STALE_ADDR_REF); }
     $var: ptr r <- rf_row(m, i);
@@ -2620,7 +2630,7 @@ $fn: vmmu_ref_check(ptr m, int64 slot) -> int64 {
 }
 
 # ---- pins ------------------------------------------------------------------------------------------------------------------------
-$fn: vmmu_pin(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
+$fn: vmmu_pin_unlocked(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $var: int64 i <- tr_find(m, handle);
@@ -2642,7 +2652,7 @@ $fn: vmmu_pin(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
     log_event(m, EV_PIN, handle, len);
     $ret handle;
 }
-$fn: vmmu_unpin(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
+$fn: vmmu_unpin_unlocked(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     $var: int64 i <- tr_find(m, handle);
@@ -2664,7 +2674,7 @@ $fn: vmmu_unpin(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
 # ---- free ------------------------------------------------------------------------------------------------------------------------
 # frees a mapping: references are invalidated, the colour changes, a secret mapping is zeroed in constant time, the frames are quarantined for one
 # epoch period and the rows removed after it; a pinned mapping cannot be freed
-$fn: vmmu_free(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
+$fn: vmmu_free_unlocked(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     $var: int64 i <- tr_find(m, handle);
@@ -2730,7 +2740,7 @@ $fn: vmmu_free(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
 }
 
 # ---- protection ------------------------------------------------------------------------------------------------------------------
-$fn: vmmu_protect(ptr m, int64 tok, int64 tenant, int64 handle, int64 perms) -> int64 {
+$fn: vmmu_protect_unlocked(ptr m, int64 tok, int64 tenant, int64 handle, int64 perms) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     $var: int64 i <- tr_find(m, handle);
@@ -2753,7 +2763,7 @@ $fn: vmmu_protect(ptr m, int64 tok, int64 tenant, int64 handle, int64 perms) -> 
     $ret E_NONE;
 }
 # a frozen mapping is read only for good (the quantized weights of a backward pass, shared without locks)
-$fn: vmmu_freeze(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
+$fn: vmmu_freeze_unlocked(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     $var: int64 i <- tr_find(m, handle);
@@ -2772,7 +2782,7 @@ $fn: vmmu_freeze(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
 
 # ---- resolve: the access path of a logical address ------------------------------------------------------------------------------
 # returns the physical address (>= 0) or minus the error code; the address is returned only to Ring-0 callers (the load and store functions below use it)
-$fn: vmmu_resolve(ptr m, int64 tenant, int64 p, int64 len, int64 access) -> int64 {
+$fn: vmmu_resolve_unlocked(ptr m, int64 tenant, int64 p, int64 len, int64 access) -> int64 {
     $if ((p & 36028797018963968) != 0) { hs(m, H_LAST_FAULT, FK_FORGED_PHYS); $ret neg(fail(m, E_POISONED_POINTER)); }
     hadd(m, H_STAT_TRANSLATE, 1);
     $var: int64 off <- ptr_offset(p);
@@ -2814,37 +2824,37 @@ $fn: vmmu_resolve(ptr m, int64 tenant, int64 p, int64 len, int64 access) -> int6
     $if (hd(m, H_MTE_MODE) != 0 && ptr_colour(p) != meta_colour(mt)) { hs(m, H_LAST_FAULT, FK_TAG); $ret neg(fail(m, E_TAG_MISMATCH)); }
     $if (ptr_tier(p) != meta_tier(mt)) { hadd(m, H_STAT_HINT_MISS, 1); }
     $if ((access & ACC_WRITE) != 0 && (fl & FL_MIGRATING) != 0) { mig_note_write(m, handle, off - start, len); }
-    vmmu_heat_touch(m, handle);
+    vmmu_heat_touch_unlocked(m, handle);
     $ret row_paddr(m, b) + (off - start);
 }
 # loads and stores through a logical pointer; the status is in H_LAST_ERR (0 on success) and the load returns the value
-$fn: vmmu_load64(ptr m, int64 tenant, int64 p) -> int64 {
+$fn: vmmu_load64_unlocked(ptr m, int64 tenant, int64 p) -> int64 {
     hs(m, H_LAST_ERR, 0);
-    $var: int64 pa <- vmmu_resolve(m, tenant, p, 8, ACC_READ);
+    $var: int64 pa <- vmmu_resolve_unlocked(m, tenant, p, 8, ACC_READ);
     $if (pa < 0) { $ret 0; }
     $var: int64 v <- pm_r64(m, pa & (0 - 8));
     $if (hd(m, H_PM_STATUS) == 2) { $var: int64 r <- ecc_due(m, pa); $if (r != 0) { fail(m, r); $ret 0; } v <- pm_r64(m, pa & (0 - 8)); }
     $ret v;
 }
-$fn: vmmu_store64(ptr m, int64 tenant, int64 p, int64 v) -> int64 {
+$fn: vmmu_store64_unlocked(ptr m, int64 tenant, int64 p, int64 v) -> int64 {
     hs(m, H_LAST_ERR, 0);
-    $var: int64 pa <- vmmu_resolve(m, tenant, p, 8, ACC_WRITE);
+    $var: int64 pa <- vmmu_resolve_unlocked(m, tenant, p, 8, ACC_WRITE);
     $if (pa < 0) { $ret neg(pa); }
     pm_w64(m, pa & (0 - 8), v);
     replica_mirror_word(m, pa & (0 - 8));
     $ret E_NONE;
 }
-$fn: vmmu_load8(ptr m, int64 tenant, int64 p) -> int64 {
+$fn: vmmu_load8_unlocked(ptr m, int64 tenant, int64 p) -> int64 {
     hs(m, H_LAST_ERR, 0);
-    $var: int64 pa <- vmmu_resolve(m, tenant, p, 1, ACC_READ);
+    $var: int64 pa <- vmmu_resolve_unlocked(m, tenant, p, 1, ACC_READ);
     $if (pa < 0) { $ret 0; }
     $var: int64 v <- pm_r8(m, pa);
     $if (hd(m, H_PM_STATUS) == 2) { $var: int64 r <- ecc_due(m, pa); $if (r != 0) { fail(m, r); $ret 0; } v <- pm_r8(m, pa); }
     $ret v;
 }
-$fn: vmmu_store8(ptr m, int64 tenant, int64 p, int64 v) -> int64 {
+$fn: vmmu_store8_unlocked(ptr m, int64 tenant, int64 p, int64 v) -> int64 {
     hs(m, H_LAST_ERR, 0);
-    $var: int64 pa <- vmmu_resolve(m, tenant, p, 1, ACC_WRITE);
+    $var: int64 pa <- vmmu_resolve_unlocked(m, tenant, p, 1, ACC_WRITE);
     $if (pa < 0) { $ret neg(pa); }
     pm_w8(m, pa, v);
     replica_mirror_word(m, pa & (0 - 8));
@@ -3008,7 +3018,7 @@ $fn: as_arch(ptr m, int64 i) -> int64 { $ret load_i64(as_row(m, i) + AS_ARCH * 8
 $fn: as_asid(ptr m, int64 i) -> int64 { $ret load_i64(as_row(m, i) + AS_ASID * 8); }
 $fn: as_root(ptr m, int64 i) -> int64 { $ret pt_page_addr(m, load_i64(as_row(m, i) + AS_ROOT * 8) - 1); }
 # creates an address space; returns its index or minus the error code
-$fn: vmmu_as_create(ptr m, int64 tok, int64 arch, int64 tenant) -> int64 {
+$fn: vmmu_as_create_unlocked(ptr m, int64 tok, int64 arch, int64 tenant) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $if (arch < 0 || arch >= ARCH_COUNT) { $ret neg(fail(m, E_POLICY_INVALID)); }
@@ -3183,7 +3193,7 @@ $fn: pt_free_dir(ptr m, int64 arch, int64 page, int64 level) -> void {
     mh_free(m, page, PAGE_BYTES);
     hs(m, H_PT_USED, hd(m, H_PT_USED) - 1);
 }
-$fn: vmmu_as_destroy(ptr m, int64 tok, int64 as) -> int64 {
+$fn: vmmu_as_destroy_unlocked(ptr m, int64 tok, int64 as) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     $if (!as_valid(m, as)) { $ret fail(m, E_POLICY_INVALID); }
@@ -3466,7 +3476,7 @@ $fn: replica_pfn(ptr m, int64 handle) -> int64 {
     $var: int64 w <- load_i64(tr_row(m, i) + W_ORIGIN * 8);
     $ret w - 1;
 }
-$fn: vmmu_enable_replica(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
+$fn: vmmu_enable_replica_unlocked(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     $var: int64 i <- tr_find(m, handle);
@@ -3932,7 +3942,7 @@ $fn: mig_run(ptr m, int64 tok, int64 tenant, int64 handle, int64 dst_tier, int64
     e <- mig_commit(m, j);
     $ret e;
 }
-$fn: vmmu_migrate(ptr m, int64 tok, int64 tenant, int64 handle, int64 dst_tier) -> int64 { $ret mig_run(m, tok, tenant, handle, dst_tier, MM_MIGRATE, 0 - 1); }
+$fn: vmmu_migrate_unlocked(ptr m, int64 tok, int64 tenant, int64 handle, int64 dst_tier) -> int64 { $ret mig_run(m, tok, tenant, handle, dst_tier, MM_MIGRATE, 0 - 1); }
 
 # ============================================================================
 # the stack pointer (live extent accounting, dead variable flush, contiguous compaction), the compaction state machine, rotation of the sealed offsets,
@@ -4324,7 +4334,7 @@ $fn: cow_break(ptr m, int64 handle) -> int64 {
     $ret E_NONE;
 }
 # a mapping that shares the frames of another one until a write (the dedup of identical content uses the same mechanism); returns the handle or minus the error
-$fn: vmmu_clone_cow(ptr m, int64 tok, int64 tenant, int64 src) -> int64 {
+$fn: vmmu_clone_cow_unlocked(ptr m, int64 tok, int64 tenant, int64 src) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $if (hd(m, H_QUIESCED) != 0) { $ret neg(fail(m, E_POLICY_VIOLATION)); }
@@ -4381,7 +4391,7 @@ $fn: vmmu_clone_cow(ptr m, int64 tok, int64 tenant, int64 src) -> int64 {
     $ret handle;
 }
 # demand population: the frames of a lazy mapping are taken on the first touch
-$fn: vmmu_map_lazy(ptr m, int64 tok, int64 tenant, int64 tier, int64 bytes, int64 perms, int64 flags) -> int64 {
+$fn: vmmu_map_lazy_unlocked(ptr m, int64 tok, int64 tenant, int64 tier, int64 bytes, int64 perms, int64 flags) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $if (hd(m, H_QUIESCED) != 0) { $ret neg(fail(m, E_POLICY_VIOLATION)); }
@@ -4610,13 +4620,13 @@ $const: int64 ATC_ENTRIES <- 8;
 $fn: dv_row(ptr m, int64 d) -> ptr { $ret (hd(m, H_IOMMU_BASE) + d * DEVROW) as ptr; }
 $fn: dv_valid(ptr m, int64 d) -> bool { $ret d >= 0 && d < hd(m, H_NDEV) && load_i64(dv_row(m, d) + DV_ID * 8) != 0; }
 # attaches a device with the page table format of its kind; returns its index or minus the error
-$fn: vmmu_dev_attach(ptr m, int64 tok, int64 kind, int64 arch, int64 tenant) -> int64 {
+$fn: vmmu_dev_attach_unlocked(ptr m, int64 tok, int64 kind, int64 arch, int64 tenant) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $var: int64 d <- 0;
     $while (d < hd(m, H_NDEV) && load_i64(dv_row(m, d) + DV_ID * 8) != 0) { d <- d + 1; }
     $if (d >= hd(m, H_NDEV)) { $ret neg(fail(m, E_ASYNC_QUEUE_FULL)); }
-    $var: int64 as <- vmmu_as_create(m, tok, arch, tenant);
+    $var: int64 as <- vmmu_as_create_unlocked(m, tok, arch, tenant);
     $if (as < 0) { $ret as; }
     $var: ptr r <- dv_row(m, d);
     mm_zero(r, DEVROW);
@@ -4628,11 +4638,11 @@ $fn: vmmu_dev_attach(ptr m, int64 tok, int64 kind, int64 arch, int64 tenant) -> 
     store_i64(r + DV_TENANT * 8, tenant);
     $ret d;
 }
-$fn: vmmu_dev_detach(ptr m, int64 tok, int64 d) -> int64 {
+$fn: vmmu_dev_detach_unlocked(ptr m, int64 tok, int64 d) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     $if (!dv_valid(m, d)) { $ret fail(m, E_POLICY_INVALID); }
-    vmmu_as_destroy(m, tok, load_i64(dv_row(m, d) + DV_AS * 8));
+    vmmu_as_destroy_unlocked(m, tok, load_i64(dv_row(m, d) + DV_AS * 8));
     mm_zero(dv_row(m, d), DEVROW);
     $ret E_NONE;
 }
@@ -4648,7 +4658,7 @@ $fn: bus_pack(ptr m, int64 handle, int64 dev) -> int64 {
     $ret (handle & 0xFFFFFF) | ((ep & 0xFFFF) <&s 24) | ((bus_mac(m, handle, dev, ep) & 0x7FFFFF) <&s 40);
 }
 # maps a pinned mapping into the device address space and returns the bus handle, or minus the error
-$fn: vmmu_dev_map(ptr m, int64 tok, int64 dev, int64 handle) -> int64 {
+$fn: vmmu_dev_map_unlocked(ptr m, int64 tok, int64 dev, int64 handle) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $if (hd(m, H_QUIESCED) != 0) { $ret neg(fail(m, E_POLICY_VIOLATION)); }
@@ -4675,7 +4685,7 @@ $fn: vmmu_dev_map(ptr m, int64 tok, int64 dev, int64 handle) -> int64 {
     $ret bus_pack(m, handle, dev);
 }
 # validates a bus handle: the forged one is E8307, the one of an earlier rotation epoch E8308; returns the mapping handle or minus the error
-$fn: vmmu_bus_resolve(ptr m, int64 dev, int64 bus) -> int64 {
+$fn: vmmu_bus_resolve_unlocked(ptr m, int64 dev, int64 bus) -> int64 {
     $var: int64 handle <- bus & 0xFFFFFF;
     $var: int64 ep <- (bus >&s 24) & 0xFFFF;
     $var: int64 mac <- (bus >&s 40) & 0x7FFFFF;
@@ -4777,7 +4787,7 @@ $fn: dev_dma_copy(ptr m, int64 dev, int64 dst, int64 src, int64 len) -> int64 {
     $ret done;
 }
 # removes a mapping from the device (after an unpin or before a migration): page table entries, cache, a sequence the device acknowledges
-$fn: vmmu_dev_unmap(ptr m, int64 tok, int64 dev, int64 handle) -> int64 {
+$fn: vmmu_dev_unmap_unlocked(ptr m, int64 tok, int64 dev, int64 handle) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     $if (!dv_valid(m, dev)) { $ret fail(m, E_POLICY_INVALID); }
@@ -4792,7 +4802,7 @@ $fn: vmmu_dev_unmap(ptr m, int64 tok, int64 dev, int64 handle) -> int64 {
 }
 
 # ---- reverse translation: from a physical frame back to the mapping and its logical address (Ring-0 only) -----------------------------------
-$fn: vmmu_reverse_translate(ptr m, int64 tok, int64 paddr) -> int64 {
+$fn: vmmu_reverse_translate_unlocked(ptr m, int64 tok, int64 paddr) -> int64 {
     $if (priv(m, tok) != 0) { $ret neg(E_FORBIDDEN_GOT_ACCESS); }
     $if (!pm_valid(m, paddr, 1)) { $ret neg(fail(m, E_FORBIDDEN_PHYS_ADDR)); }
     $var: int64 pfn <- paddr >&s PAGE_SHIFT;
@@ -4812,8 +4822,8 @@ $fn: vmmu_reverse_translate(ptr m, int64 tok, int64 paddr) -> int64 {
     $ret neg(fail(m, E_ADDR_TRANS_MISS));
 }
 # the logical address of a physical byte (the tagged pointer of the mapping plus the offset)
-$fn: vmmu_reverse_logical(ptr m, int64 tok, int64 paddr) -> int64 {
-    $var: int64 h <- vmmu_reverse_translate(m, tok, paddr);
+$fn: vmmu_reverse_logical_unlocked(ptr m, int64 tok, int64 paddr) -> int64 {
+    $var: int64 h <- vmmu_reverse_translate_unlocked(m, tok, paddr);
     $if (h < 0) { $ret h; }
     $var: int64 x <- ex_find(m, h);
     $var: int64 ti <- tr_find(m, h);
@@ -4845,7 +4855,7 @@ $fn: sh_rebuild_all(ptr m) -> int64 {
     hs(m, H_SHADOW_CAP, cap);
     $ret E_NONE;
 }
-$fn: vmmu_enable_shadow(ptr m, int64 tok) -> int64 {
+$fn: vmmu_enable_shadow_unlocked(ptr m, int64 tok) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     $ret sh_rebuild_all(m);
@@ -5112,7 +5122,7 @@ $fn: mh_free_tmp(int64 addr, int64 bytes) -> void { $sys_munmap(addr as ptr, mm_
 $const: int64 CK_MAGIC     <- 0x54504B4355564D;
 $const: int64 CK_HDR       <- 104;
 $const: int64 CK_AAD       <- 64;
-$fn: vmmu_set_boot_key(ptr m, int64 tok, int64 k0, int64 k1, int64 k2, int64 k3) -> int64 {
+$fn: vmmu_set_boot_key_unlocked(ptr m, int64 tok, int64 k0, int64 k1, int64 k2, int64 k3) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     hs(m, H_BOOT_KEY0, k0); hs(m, H_BOOT_KEY1, k1); hs(m, H_BOOT_KEY2, k2); hs(m, H_BOOT_KEY3, k3);
@@ -5223,7 +5233,7 @@ $fn: ckpt_slot_ok(ptr m, int64 i) -> bool {
 }
 # the checkpoint: returns the sequence number or minus the error. Over quota the dead gaps are compacted away and the size retried once, then the slots grow
 # within the budget of the meta heap, otherwise E8317; the previous slot stays valid until the new one is verified and flipped to
-$fn: vmmu_checkpoint(ptr m, int64 tok) -> int64 {
+$fn: vmmu_checkpoint_unlocked(ptr m, int64 tok) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     ckpt_abort_jobs(m);
@@ -5259,9 +5269,9 @@ $fn: vmmu_checkpoint(ptr m, int64 tok) -> int64 {
     log_event(m, EV_CKPT, seq, bl);
     $ret seq;
 }
-$fn: vmmu_checkpoint_seq(ptr m) -> int64 { $ret hd(m, H_CKPT_SEQ); }
+$fn: vmmu_checkpoint_seq_unlocked(ptr m) -> int64 { $ret hd(m, H_CKPT_SEQ); }
 # after a clean completion the slots are given back (Section 10.3)
-$fn: vmmu_checkpoint_release(ptr m, int64 tok) -> int64 {
+$fn: vmmu_checkpoint_release_unlocked(ptr m, int64 tok) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     $if (hd(m, H_CKPT_BASE) != 0) { mh_free(m, hd(m, H_CKPT_BASE), 2 * hd(m, H_CKPT_SLOT_BYTES)); hs(m, H_CKPT_BASE, 0); }
@@ -5374,7 +5384,7 @@ $fn: ckpt_apply(ptr m, int64 tok, ptr body, int64 nmaps, int64 nrefs) -> int64 {
 }
 # restores the checkpoint of unit `src` into this unit (a fresh one, possibly of another size or architecture; the key is the one of the sealed boot zone);
 # returns the number of mappings or minus the error; fresh sealed offsets are minted afterwards
-$fn: vmmu_restore_from(ptr m, int64 tok, ptr src) -> int64 {
+$fn: vmmu_restore_from_unlocked(ptr m, int64 tok, ptr src) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $var: int64 pick <- ckpt_pick(src);
@@ -5442,7 +5452,7 @@ $const: int64 OP_COMPACT    <- 12;
 $const: int64 OP_REKEY      <- 13;
 $const: int64 OP_YIELD      <- 14;
 
-$fn: vmmu_sup_state(ptr m) -> int64 { $ret hd(m, H_SUP_STATE); }
+$fn: vmmu_sup_state_unlocked(ptr m) -> int64 { $ret hd(m, H_SUP_STATE); }
 # the number of control words that disagree between the three copies
 $fn: ctl_disagree(ptr m) -> int64 {
     $var: int64 n <- 0;
@@ -5455,7 +5465,7 @@ $fn: ctl_disagree(ptr m) -> int64 {
     $ret n;
 }
 # a bit set of the problems that the controller may order a recovery for (0 is healthy)
-$fn: vmmu_health(ptr m) -> int64 {
+$fn: vmmu_health_unlocked(ptr m) -> int64 {
     $var: int64 f <- 0;
     $if (hd(m, H_DUE_COUNT) > 0) { f <- f | HF_ECC_DUE; }
     $if (hd(m, H_QUARANTINED) > 0) { f <- f | HF_QUARANTINE; }
@@ -5475,17 +5485,17 @@ $fn: vmmu_health(ptr m) -> int64 {
 }
 # status words: 0 state, 1 health, 2 mappings, 3 references, 4 extents, 5 epoch, 6 rotation epoch, 7 resident bytes, 8 claimed bytes, 9 meta bytes,
 # 10 faults, 11 shootdowns, 12 moves, 13 aborts, 14 repaired, 15 last error
-$fn: vmmu_status(ptr m, ptr out) -> void {
-    store_i64(out, hd(m, H_SUP_STATE)); store_i64(out + 8, vmmu_health(m));
+$fn: vmmu_status_unlocked(ptr m, ptr out) -> void {
+    store_i64(out, hd(m, H_SUP_STATE)); store_i64(out + 8, vmmu_health_unlocked(m));
     store_i64(out + 16, ctl_get(m, C_TRANS_COUNT)); store_i64(out + 24, ctl_get(m, C_REF_COUNT)); store_i64(out + 32, ctl_get(m, C_EXT_COUNT));
     store_i64(out + 40, ctl_get(m, C_EPOCH)); store_i64(out + 48, ctl_get(m, C_GOT_EPOCH));
-    store_i64(out + 56, vmmu_report_resident_footprint(m)); store_i64(out + 64, vmmu_pool_claimed_bytes(m)); store_i64(out + 72, mh_used_bytes(m));
+    store_i64(out + 56, vmmu_report_resident_footprint_unlocked(m)); store_i64(out + 64, vmmu_pool_claimed_bytes_unlocked(m)); store_i64(out + 72, mh_used_bytes(m));
     store_i64(out + 80, hd(m, H_TRAP_COUNT)); store_i64(out + 88, hd(m, H_STAT_SHOOT)); store_i64(out + 96, hd(m, H_STAT_MOVES));
     store_i64(out + 104, hd(m, H_STAT_ABORTS)); store_i64(out + 112, hd(m, H_STAT_REPAIRED)); store_i64(out + 120, hd(m, H_LAST_ERR));
 }
 # quiesce: no new work is admitted, the migrations in flight are aborted (the source stays authoritative), the devices lose their translation caches
 # (their DMA cannot continue on stale translations), the control words are scrubbed; returns the number of migrations aborted
-$fn: vmmu_quiesce(ptr m, int64 tok) -> int64 {
+$fn: vmmu_quiesce_unlocked(ptr m, int64 tok) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     hs(m, H_SUP_STATE, SUP_QUIESCING);
@@ -5500,10 +5510,10 @@ $fn: vmmu_quiesce(ptr m, int64 tok) -> int64 {
     $ret n;
 }
 # drain: everything that can go back goes back: grace period work, dead extents, idle pool frames, shrunk tables; returns the bytes returned
-$fn: vmmu_drain(ptr m, int64 tok) -> int64 {
+$fn: vmmu_drain_unlocked(ptr m, int64 tok) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
-    $var: int64 before <- vmmu_report_resident_footprint(m);
+    $var: int64 before <- vmmu_report_resident_footprint_unlocked(m);
     hs(m, H_SUP_STATE, SUP_DRAINING);
     hs(m, H_DRAINING, 1);
     ebr_quiesce(m);
@@ -5519,11 +5529,11 @@ $fn: vmmu_drain(ptr m, int64 tok) -> int64 {
     ebr_quiesce(m);
     hs(m, H_DRAINING, 0);
     hs(m, H_SUP_STATE, SUP_DRAINED);
-    $var: int64 after <- vmmu_report_resident_footprint(m);
+    $var: int64 after <- vmmu_report_resident_footprint_unlocked(m);
     $if (after >= before) { $ret 0; }
     $ret before - after;
 }
-$fn: vmmu_resume(ptr m, int64 tok) -> int64 {
+$fn: vmmu_resume_unlocked(ptr m, int64 tok) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     hs(m, H_QUIESCED, 0);
@@ -5596,7 +5606,7 @@ $fn: unit_wipe(ptr m) -> void {
 }
 # reset: the tables are rebuilt. First from their replicas (scrub); when they are still inconsistent, from the last verified checkpoint (the mappings
 # are rebuilt with their handles and logical addresses). Returns the number of repairs or restored mappings, or minus the error
-$fn: vmmu_reset(ptr m, int64 tok) -> int64 {
+$fn: vmmu_reset_unlocked(ptr m, int64 tok) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $var: int64 was <- hd(m, H_SUP_STATE);
@@ -5627,15 +5637,15 @@ $fn: vmmu_reset(ptr m, int64 tok) -> int64 {
 }
 # power failure: new work stops, migrations and device translations are dropped, then a sealed record of the tables is written into the write ahead area
 # when it fits the window of the capacitors; otherwise E8313 and the previous checkpoint stays the recovery point
-$fn: vmmu_power_fail(ptr m, int64 tok, int64 window_bytes) -> int64 {
+$fn: vmmu_power_fail_unlocked(ptr m, int64 tok, int64 window_bytes) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
-    vmmu_quiesce(m, tok);
+    vmmu_quiesce_unlocked(m, tok);
     $var: Arr[int64:8] cell;
     $var: ptr c <- (&cell) as ptr;
     $var: int64 need <- ckpt_body(m, 0 as ptr, c) + CK_HDR + 16;
     $if (need > window_bytes) { hs(m, H_FALLBACK_LEVEL, 3); $ret fail(m, E_SHUTDOWN_CHECKPOINT); }
-    $var: int64 seq <- vmmu_checkpoint(m, tok);
+    $var: int64 seq <- vmmu_checkpoint_unlocked(m, tok);
     $if (seq < 0) { $ret neg(seq); }
     log_event(m, EV_FALLBACK, seq, window_bytes);
     $ret E_NONE;
@@ -5667,7 +5677,7 @@ $fn: siphash_word(uint64 k0, uint64 k1, uint64 msg) -> uint64 {
     sip_round4(v); sip_round4(v); sip_round4(v); sip_round4(v);
     $ret (load_i64(v) as uint64) ^ (load_i64(v + 8) as uint64) ^ (load_i64(v + 16) as uint64) ^ (load_i64(v + 24) as uint64);
 }
-$fn: vmmu_set_order_key(ptr m, int64 tok, int64 k0, int64 k1, int64 epoch) -> int64 {
+$fn: vmmu_set_order_key_unlocked(ptr m, int64 tok, int64 k0, int64 k1, int64 epoch) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     hs(m, H_ORDER_KEY, k0); hs(m, H_ORDER_KEY1, k1); hs(m, H_ORDER_EPOCH, epoch); hs(m, H_ORDER_SEQ, 0);
@@ -5676,7 +5686,7 @@ $fn: vmmu_set_order_key(ptr m, int64 tok, int64 k0, int64 k1, int64 epoch) -> in
 $fn: order_mac(ptr m, int64 word, int64 epoch) -> int64 { $ret siphash_word(hd(m, H_ORDER_KEY) as uint64, hd(m, H_ORDER_KEY1) as uint64, (word ^ epoch) as uint64) as int64; }
 $fn: order_pack(int64 op, int64 arg, int64 seq) -> int64 { $ret (op & 255) | ((arg & 0xFFFFFF) <&s 8) | ((seq & 0xFFFFFFFF) <&s 32); }
 # an accepted order is executed with the privilege of the controller; the result is the code of the operation
-$fn: vmmu_order_accept(ptr m, int64 word, int64 mac, int64 epoch) -> int64 {
+$fn: vmmu_order_accept_unlocked(ptr m, int64 word, int64 mac, int64 epoch) -> int64 {
     $if (hd(m, H_ORDER_KEY) == 0 && hd(m, H_ORDER_KEY1) == 0) { hadd(m, H_ORDERS_REJECTED, 1); $ret fail(m, E_ORDER_REJECTED); }
     $if (epoch != hd(m, H_ORDER_EPOCH) || order_mac(m, word, epoch) != mac) { hadd(m, H_ORDERS_REJECTED, 1); log_event(m, EV_SEAL_VIOL, 9924, word); $ret fail(m, E_ORDER_REJECTED); }
     $var: int64 seq <- (word >&s 32) & 0xFFFFFFFF;
@@ -5686,23 +5696,23 @@ $fn: vmmu_order_accept(ptr m, int64 word, int64 mac, int64 epoch) -> int64 {
     $var: int64 op <- word & 255;
     $var: int64 arg <- (word >&s 8) & 0xFFFFFF;
     $var: int64 tok <- hd(m, H_SEAL_TOKEN);
-    $if (op == OP_QUIESCE) { $var: int64 q <- vmmu_quiesce(m, tok); $if (q < 0) { $ret neg(q); } $ret E_NONE; }
-    $if (op == OP_DRAIN) { $var: int64 d <- vmmu_drain(m, tok); $if (d < 0) { $ret neg(d); } $ret E_NONE; }
-    $if (op == OP_RESUME) { $ret vmmu_resume(m, tok); }
-    $if (op == OP_RESET) { $var: int64 r <- vmmu_reset(m, tok); $if (r < 0) { $ret neg(r); } $ret E_NONE; }
-    $if (op == OP_CHECKPOINT) { $var: int64 s <- vmmu_checkpoint(m, tok); $if (s < 0) { $ret neg(s); } $ret E_NONE; }
+    $if (op == OP_QUIESCE) { $var: int64 q <- vmmu_quiesce_unlocked(m, tok); $if (q < 0) { $ret neg(q); } $ret E_NONE; }
+    $if (op == OP_DRAIN) { $var: int64 d <- vmmu_drain_unlocked(m, tok); $if (d < 0) { $ret neg(d); } $ret E_NONE; }
+    $if (op == OP_RESUME) { $ret vmmu_resume_unlocked(m, tok); }
+    $if (op == OP_RESET) { $var: int64 r <- vmmu_reset_unlocked(m, tok); $if (r < 0) { $ret neg(r); } $ret E_NONE; }
+    $if (op == OP_CHECKPOINT) { $var: int64 s <- vmmu_checkpoint_unlocked(m, tok); $if (s < 0) { $ret neg(s); } $ret E_NONE; }
     $if (op == OP_SCRUB) { tables_scrub(m, tok); ecc_scrub(m, mm_max(arg, 1)); $ret E_NONE; }
     $if (op == OP_COMPACT) { compact_cycle(m, tok, arg % TIER_COUNT); $ret E_NONE; }
     $if (op == OP_REKEY) { $var: int64 k <- got_rekey(m, tok); $if (k < 0) { $ret neg(k); } $ret E_NONE; }
-    $if (op == OP_YIELD) { vmmu_release_frames(m, tok, arg); $ret E_NONE; }
+    $if (op == OP_YIELD) { vmmu_release_frames_unlocked(m, tok, arg); $ret E_NONE; }
     $if (op == OP_PRESSURE) { hs(m, H_PRESSURE, arg); $ret E_NONE; }
-    $if (op == OP_SIGNAL) { $ret vmmu_on_signal(m, tok, arg); }
+    $if (op == OP_SIGNAL) { $ret vmmu_on_signal_unlocked(m, tok, arg); }
     $ret fail(m, E_POLICY_INVALID);
 }
 
 # ---- yielding to external pressure: frames go back first, then the tables shrink ---------------------------------------------------------------------------------
 # releases up to n frames (idle pool frames of every tier, compacting first when too few are idle); returns the number released
-$fn: vmmu_release_frames(ptr m, int64 tok, int64 n) -> int64 {
+$fn: vmmu_release_frames_unlocked(ptr m, int64 tok, int64 n) -> int64 {
     $if (priv(m, tok) != 0) { $ret neg(E_FORBIDDEN_GOT_ACCESS); }
     $var: int64 got <- 0;
     $var: int64 t <- TIER_COUNT - 1;
@@ -5716,10 +5726,10 @@ $fn: vmmu_release_frames(ptr m, int64 tok, int64 n) -> int64 {
         }
         t <- t - 1;
     }
-    $if (got < n) { vmmu_shrink_tables(m, tok); }
+    $if (got < n) { vmmu_shrink_tables_unlocked(m, tok); }
     $ret got;
 }
-$fn: vmmu_shrink_tables(ptr m, int64 tok) -> int64 {
+$fn: vmmu_shrink_tables_unlocked(ptr m, int64 tok) -> int64 {
     $if (priv(m, tok) != 0) { $ret neg(E_FORBIDDEN_GOT_ACCESS); }
     $var: int64 before <- mh_used_bytes(m);
     ebr_quiesce(m);
@@ -5728,7 +5738,7 @@ $fn: vmmu_shrink_tables(ptr m, int64 tok) -> int64 {
     $ret before - mh_used_bytes(m);
 }
 # pressure from outside (an external process wants frames): the pool of the tier gives back what it can, the rest is reported as pressure
-$fn: vmmu_on_external_pressure(ptr m, int64 tok, int64 tier, int64 frames) -> int64 {
+$fn: vmmu_on_external_pressure_unlocked(ptr m, int64 tok, int64 tier, int64 frames) -> int64 {
     $if (priv(m, tok) != 0) { $ret neg(E_FORBIDDEN_GOT_ACCESS); }
     $if (tier < 0 || tier >= TIER_COUNT || tier_absent(m, tier)) { $ret neg(fail(m, E_TIER_UNAVAILABLE)); }
     $var: int64 got <- pool_shrink(m, tier, mm_min(frames, tier_free(m, tier)));
@@ -5738,32 +5748,32 @@ $fn: vmmu_on_external_pressure(ptr m, int64 tok, int64 tier, int64 frames) -> in
         got <- got + pool_shrink(m, tier, mm_min(frames - got, tier_free(m, tier)));
     }
     bud_add(m, tier, BUD_YIELDED, got);
-    $if (got < frames) { bud_set(m, tier, BUD_PRESSURE, 1); vmmu_shrink_tables(m, tok); vmmu_tlb_tune(m, tok, true); }
+    $if (got < frames) { bud_set(m, tier, BUD_PRESSURE, 1); vmmu_shrink_tables_unlocked(m, tok); vmmu_tlb_tune_unlocked(m, tok, true); }
     $ret got;
 }
 
 # ---- signals: every signal has a defined, bounded effect; unknown ones are refused (never a panic) -----------------------------------------------------------------
-$fn: vmmu_on_signal(ptr m, int64 tok, int64 sig) -> int64 {
+$fn: vmmu_on_signal_unlocked(ptr m, int64 tok, int64 sig) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     hs(m, H_SIGNAL_LAST, sig);
     hadd(m, H_SIGNAL_COUNT, 1);
     $if (sig == SIG_TERM) {
-        vmmu_quiesce(m, tok);
-        $var: int64 s <- vmmu_checkpoint(m, tok);
-        vmmu_drain(m, tok);
+        vmmu_quiesce_unlocked(m, tok);
+        $var: int64 s <- vmmu_checkpoint_unlocked(m, tok);
+        vmmu_drain_unlocked(m, tok);
         hs(m, H_SUP_STATE, SUP_STOPPED);
         $if (s < 0) { $ret neg(s); }
         $ret E_NONE;
     }
-    $if (sig == SIG_INT || sig == SIG_STOP) { vmmu_quiesce(m, tok); $ret E_NONE; }
-    $if (sig == SIG_CONT) { $ret vmmu_resume(m, tok); }
+    $if (sig == SIG_INT || sig == SIG_STOP) { vmmu_quiesce_unlocked(m, tok); $ret E_NONE; }
+    $if (sig == SIG_CONT) { $ret vmmu_resume_unlocked(m, tok); }
     $if (sig == SIG_USR1) { $ret E_NONE; }
     $if (sig == SIG_USR2) { tables_scrub(m, tok); ecc_scrub(m, 64); $ret E_NONE; }
     $if (sig == SIG_HUP) { dun_init_defaults_keep(m); $ret E_NONE; }
     $if (sig == SIG_BUS) { ecc_scrub(m, 64); $ret E_NONE; }
     $if (sig == SIG_SEGV) { hs(m, H_FALLBACK_LEVEL, mm_max(hd(m, H_FALLBACK_LEVEL), 1)); $ret E_NONE; }
-    $if (sig == SIG_PWR) { $ret vmmu_power_fail(m, tok, hd(m, H_CKPT_SLOT_BYTES) * 4); }
+    $if (sig == SIG_PWR) { $ret vmmu_power_fail_unlocked(m, tok, hd(m, H_CKPT_SLOT_BYTES) * 4); }
     $ret fail(m, E_POLICY_INVALID);
 }
 # a reload keeps the values that the Phase-0 dunders set (they are applied once at the package root): the call only clears the transient counters
@@ -5774,26 +5784,26 @@ $fn: dun_init_defaults_keep(ptr m) -> void { dset(m, D_DISPATCH, 0); }
 # ============================================================================
 $var: ptr host_unit_ptr;
 $var: int64 host_unit_token;
-$fn: vmmu_host_create(ptr cfg, ptr err) -> ptr {
+$fn: vmmu_host_create_unlocked(ptr cfg, ptr err) -> ptr {
     $if (host_unit_ptr as int64 != 0) { $if (err as int64 != 0) { store_i64(err, E_HOST_SINGLETON_COLLISION); } $ret 0 as ptr; }
-    $var: ptr m <- vmmu_create(cfg, err);
+    $var: ptr m <- vmmu_create_unlocked(cfg, err);
     $if (m as int64 == 0) { $ret m; }
     host_unit_ptr <- m;
-    host_unit_token <- vmmu_token(m);
+    host_unit_token <- vmmu_token_unlocked(m);
     $ret m;
 }
-$fn: vmmu_host_get() -> ptr { $ret host_unit_ptr; }
-$fn: vmmu_host_token() -> int64 { $ret host_unit_token; }
+$fn: vmmu_host_get_unlocked() -> ptr { $ret host_unit_ptr; }
+$fn: vmmu_host_token_unlocked() -> int64 { $ret host_unit_token; }
 # the unit of the host with the default configuration of an architecture, created when it does not exist yet
-$fn: vmmu_host_default(int64 arch) -> ptr {
+$fn: vmmu_host_default_unlocked(int64 arch) -> ptr {
     $if (host_unit_ptr as int64 != 0) { $ret host_unit_ptr; }
     $var: Arr[int64:80] cfg;
     $var: ptr c <- (&cfg) as ptr;
-    vmmu_default_config(c, arch, 4, 4096, 0);
+    vmmu_default_config_unlocked(c, arch, 4, 4096, 0);
     $var: int64 e <- 0;
-    $ret vmmu_host_create(c, (&e) as ptr);
+    $ret vmmu_host_create_unlocked(c, (&e) as ptr);
 }
-$fn: vmmu_host_release() -> void { host_unit_ptr <- 0 as ptr; host_unit_token <- 0; }
+$fn: vmmu_host_release_unlocked() -> void { host_unit_ptr <- 0 as ptr; host_unit_token <- 0; }
 
 # ============================================================================
 # the remaining surface: strict provenance of pointer arithmetic, retirement of bad frames, adoption of frames (the free only law), catastrophic fallback,
@@ -5803,7 +5813,7 @@ $const: int64 POISON_BIT   <- 36028797018963968;
 $fn: ptr_poisoned(int64 p) -> bool { $ret (p & POISON_BIT) != 0; }
 # pointer arithmetic with provenance (Section 2.5.3): inside [base, base + len] of the mapping of p the pointer keeps its provenance, outside the result is
 # poisoned: it can be copied and compared but a dereference is E8352
-$fn: vmmu_ptr_add(ptr m, int64 p, int64 delta) -> int64 {
+$fn: vmmu_ptr_add_unlocked(ptr m, int64 p, int64 delta) -> int64 {
     $if (ptr_poisoned(p)) { $ret p; }
     $var: int64 idx <- lx_find(m, ptr_offset(p));
     $if (idx < 0) { $ret p | POISON_BIT; }
@@ -5817,7 +5827,7 @@ $fn: vmmu_ptr_add(ptr m, int64 p, int64 delta) -> int64 {
     $if (no < start || no > start + len) { $ret p | POISON_BIT; }
     $ret np;
 }
-$fn: vmmu_ptr_cmp_unordered(ptr m, int64 a, int64 b) -> bool {
+$fn: vmmu_ptr_cmp_unordered_unlocked(ptr m, int64 a, int64 b) -> bool {
     $var: int64 ia <- lx_find(m, ptr_offset(a));
     $var: int64 ib <- lx_find(m, ptr_offset(b));
     $ret ia != ib;
@@ -5865,7 +5875,7 @@ $fn: ecc_process_retirements(ptr m, int64 tok) -> int64 {
 }
 
 # ---- the free only law (Section 16.1): frames that an external process or the system holds can never become part of the pool -------------------------------
-$fn: vmmu_adopt_frames(ptr m, int64 tok, int64 tier, int64 pfn, int64 n) -> int64 {
+$fn: vmmu_adopt_frames_unlocked(ptr m, int64 tok, int64 tier, int64 pfn, int64 n) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     $if (tier < 0 || tier >= TIER_COUNT || tier_absent(m, tier) || n <= 0) { $ret fail(m, E_TIER_UNAVAILABLE); }
@@ -5892,7 +5902,7 @@ $fn: vmmu_adopt_frames(ptr m, int64 tok, int64 tier, int64 pfn, int64 n) -> int6
     $ret claimed;
 }
 # frames that belong to the operating system: marked so that no claim ever touches them
-$fn: vmmu_mark_foreign(ptr m, int64 tok, int64 tier, int64 pfn, int64 n) -> int64 {
+$fn: vmmu_mark_foreign_unlocked(ptr m, int64 tok, int64 tier, int64 pfn, int64 n) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     # a tier or a run of frames that cannot exist is refused before any table is indexed
@@ -5913,7 +5923,7 @@ $fn: contain_internal(ptr m, int64 level) -> int64 {
     log_event(m, EV_FALLBACK, level, 0);
     $if (level >= 2) { ckpt_abort_jobs(m); }
     $if (level >= 4) {
-        vmmu_checkpoint(m, hd(m, H_SEAL_TOKEN));
+        vmmu_checkpoint_unlocked(m, hd(m, H_SEAL_TOKEN));
         hs(m, H_SUP_STATE, SUP_FALLBACK);
         hs(m, H_QUIESCED, 1);
     }
@@ -5922,7 +5932,7 @@ $fn: contain_internal(ptr m, int64 level) -> int64 {
 
 # ---- the sanitized view of the memops bridge: tier, epoch and state only, never a physical address ------------------------------------------------------------
 # out: 0 tier, 1 epoch, 2 state (0 live, 1 migrating, 2 pinned, 3 dead, 4 lazy, 5 quarantined), 3 length, 4 flags without internal bits
-$fn: vmmu_describe(ptr m, int64 handle, ptr out) -> int64 {
+$fn: vmmu_describe_unlocked(ptr m, int64 handle, ptr out) -> int64 {
     $var: int64 i <- tr_find(m, handle);
     $if (i < 0) { $ret fail(m, E_ADDR_TRANS_MISS); }
     $var: Arr[int64:16] buf;
@@ -5942,7 +5952,7 @@ $fn: vmmu_describe(ptr m, int64 handle, ptr out) -> int64 {
 }
 # statistics of a tier (the record of the API): 0 capacity, 1 used, 2 pinned, 3 quarantined, 4 free runs, 5 largest free run, 6 hint misses, 7 promotions,
 # 8 demotions, 9 pressure in percent
-$fn: vmmu_tier_stats(ptr m, int64 tier, ptr out) -> void {
+$fn: vmmu_tier_stats_unlocked(ptr m, int64 tier, ptr out) -> void {
     $if (tier < 0 || tier >= TIER_COUNT) { $ret; }
     $var: int64 runs <- 0;
     $var: int64 quar <- 0;
@@ -5979,7 +5989,7 @@ $fn: arch_features(int64 arch) -> int64 {
     $ret CAP_ATS;
 }
 # out: 0 page size, 1 huge page size, 2 numa nodes, 3 features, 4 tiers present (bit set), 5 address mode, 6 processors, 7 address bits
-$fn: vmmu_capabilities(ptr m, ptr out) -> void {
+$fn: vmmu_capabilities_unlocked(ptr m, ptr out) -> void {
     store_i64(out, PAGE_BYTES); store_i64(out + 8, HUGE_FRAMES * PAGE_BYTES); store_i64(out + 16, dget(m, D_PROBED_NUMA));
     store_i64(out + 24, arch_features(hd(m, H_ARCH)));
     $var: int64 t <- 0;
@@ -6000,7 +6010,7 @@ $const: int64 OPC_CHECKPOINT  <- 9;
 $const: int64 OPC_RETIRE      <- 10;
 $const: int64 OPC_COMPACT     <- 11;
 $const: int64 OPC_ZEROIZE     <- 12;
-$fn: vmmu_op_class(int64 op) -> int64 {
+$fn: vmmu_op_class_unlocked(int64 op) -> int64 {
     $if (op == OPC_TRANSLATE || op == OPC_ALLOC || op == OPC_FREE) { $ret EXEC_COMPUTE; }
     $if (op == OPC_MIGRATE || op == OPC_CHECKPOINT || op == OPC_COMPACT) { $ret EXEC_ASYNC; }
     $if (op == OPC_PIN || op == OPC_PROTECT || op == OPC_COMMIT || op == OPC_SHOOTDOWN || op == OPC_RETIRE || op == OPC_ZEROIZE) { $ret EXEC_GATE; }
@@ -6008,7 +6018,7 @@ $fn: vmmu_op_class(int64 op) -> int64 {
 }
 
 # ---- NUMA tag of a mapping and the page migration engine of unified memory ------------------------------------------------------------------------------------
-$fn: vmmu_set_numa(ptr m, int64 tok, int64 tenant, int64 handle, int64 node) -> int64 {
+$fn: vmmu_set_numa_unlocked(ptr m, int64 tok, int64 tenant, int64 handle, int64 node) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     $if (node < 0 || node >= dget(m, D_PROBED_NUMA) || (dget(m, D_NUMA_MASK) & (1 <&s node)) == 0) { $ret fail(m, E_POLICY_INVALID); }
@@ -6022,7 +6032,7 @@ $fn: vmmu_set_numa(ptr m, int64 tok, int64 tenant, int64 handle, int64 node) -> 
     tr_write_end(m, row);
     $ret E_NONE;
 }
-$fn: vmmu_numa_of(ptr m, int64 handle) -> int64 {
+$fn: vmmu_numa_of_unlocked(ptr m, int64 handle) -> int64 {
     $var: int64 i <- tr_find(m, handle);
     $if (i < 0) { $ret 0 - 1; }
     $ret meta_numa(load_i64(tr_row(m, i) + W_META * 8));
@@ -6105,12 +6115,12 @@ $fn: resize_tier(ptr m, int64 tok, int64 tier, int64 frames) -> int64 {
     $if (frames < c) { pool_shrink(m, tier, c - frames); }
     $ret tier_claimed(m, tier);
 }
-$fn: map(ptr m, int64 tok, int64 tenant, int64 tier, int64 bytes, int64 align, int64 perm, int64 flags) -> int64 { $ret vmmu_map_new(m, tok, tenant, tier, bytes, align, perm, flags); }
-$fn: unmap(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 { $ret vmmu_free(m, tok, tenant, handle); }
+$fn: map(ptr m, int64 tok, int64 tenant, int64 tier, int64 bytes, int64 align, int64 perm, int64 flags) -> int64 { $ret vmmu_map_new_unlocked(m, tok, tenant, tier, bytes, align, perm, flags); }
+$fn: unmap(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 { $ret vmmu_free_unlocked(m, tok, tenant, handle); }
 # logical pointer to the physical address (checked, with the fault classes); minus the error
-$fn: translate(ptr m, int64 tenant, int64 p, int64 len, int64 access) -> int64 { $ret vmmu_resolve(m, tenant, p, len, access); }
-$fn: reverse_translate(ptr m, int64 tok, int64 paddr) -> int64 { $ret vmmu_reverse_translate(m, tok, paddr); }
-$fn: pin(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 { $ret vmmu_pin(m, tok, tenant, handle); }
+$fn: translate(ptr m, int64 tenant, int64 p, int64 len, int64 access) -> int64 { $ret vmmu_resolve_unlocked(m, tenant, p, len, access); }
+$fn: reverse_translate(ptr m, int64 tok, int64 paddr) -> int64 { $ret vmmu_reverse_translate_unlocked(m, tok, paddr); }
+$fn: pin(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 { $ret vmmu_pin_unlocked(m, tok, tenant, handle); }
 $fn: retire(ptr m, int64 tok, int64 pfn) -> int64 { $ret ecc_retire_frame(m, tok, pfn); }
 $fn: shootdown(ptr m, int64 tok, int64 asid, int64 va, int64 len) -> int64 {
     $var: int64 pe <- priv(m, tok);
@@ -6126,7 +6136,7 @@ $const: int64 TLB_MIN_SETS <- 4;
 $const: int64 TLB_MAX_SETS <- 1024;
 # the caches are rebuilt empty with a new geometry (a cache holds no truth: the flush is always correct); the old block returns after a grace period.
 # sets must be a power of two; returns the new set count or minus the error
-$fn: vmmu_tlb_resize(ptr m, int64 tok, int64 sets, int64 ways) -> int64 {
+$fn: vmmu_tlb_resize_unlocked(ptr m, int64 tok, int64 sets, int64 ways) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $if (sets < TLB_MIN_SETS || sets > TLB_MAX_SETS || (sets & (sets - 1)) != 0 || ways < 1 || ways > 16) { $ret neg(fail(m, E_POLICY_INVALID)); }
@@ -6149,16 +6159,16 @@ $fn: vmmu_tlb_resize(ptr m, int64 tok, int64 sets, int64 ways) -> int64 {
     $ret sets;
 }
 # policy: under pressure the caches halve down to the minimum; with no pressure and a miss ratio above three in four they double
-$fn: vmmu_tlb_tune(ptr m, int64 tok, bool pressure) -> int64 {
+$fn: vmmu_tlb_tune_unlocked(ptr m, int64 tok, bool pressure) -> int64 {
     $var: int64 sets <- hd(m, H_TLB_SETS);
-    $if (pressure && sets > TLB_MIN_SETS) { $ret vmmu_tlb_resize(m, tok, sets // 2, hd(m, H_TLB_WAYS)); }
+    $if (pressure && sets > TLB_MIN_SETS) { $ret vmmu_tlb_resize_unlocked(m, tok, sets // 2, hd(m, H_TLB_WAYS)); }
     $var: int64 hit <- hd(m, H_STAT_TLB_HIT);
     $var: int64 miss <- hd(m, H_STAT_TLB_MISS);
-    $if (!pressure && sets < TLB_MAX_SETS && miss > 3 * hit && miss > 256) { $ret vmmu_tlb_resize(m, tok, sets * 2, hd(m, H_TLB_WAYS)); }
+    $if (!pressure && sets < TLB_MAX_SETS && miss > 3 * hit && miss > 256) { $ret vmmu_tlb_resize_unlocked(m, tok, sets * 2, hd(m, H_TLB_WAYS)); }
     $ret sets;
 }
 
-$fn: vmmu_contain(ptr m, int64 tok, int64 level) -> int64 {
+$fn: vmmu_contain_unlocked(ptr m, int64 tok, int64 level) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     $ret contain_internal(m, level);
@@ -6167,7 +6177,7 @@ $fn: vmmu_contain(ptr m, int64 tok, int64 level) -> int64 {
 $fn: pf_handle(ptr m, int64 as, int64 va, int64 access) -> int64 {
     $if (hd(m, H_IN_FAULT) != 0) {
         hs(m, H_LAST_FAULT, FK_DOUBLE);
-        $if (hd(m, H_SNAP_BASE) != 0) { vmmu_snapshot_rollback(m, hd(m, H_SEAL_TOKEN)); }
+        $if (hd(m, H_SNAP_BASE) != 0) { vmmu_snapshot_rollback_unlocked(m, hd(m, H_SEAL_TOKEN)); }
         $ret fail(m, contain_internal(m, 4));
     }
     hs(m, H_IN_FAULT, 1);
@@ -6182,7 +6192,7 @@ $fn: pf_handle(ptr m, int64 as, int64 va, int64 access) -> int64 {
 # (the user facing layer) reaches the unit only through the named surface above. A user layer module never imports the unit: the lattice forbids it.
 # ============================================================================
 # the pressure level for the pipeline (0 none, 1 soft, 2 hard, 3 critical), derived from the budgets and the containment level
-$fn: vmmu_pressure_level(ptr m) -> int64 {
+$fn: vmmu_pressure_level_unlocked(ptr m) -> int64 {
     $var: int64 lv <- 0;
     $var: int64 t <- 0;
     $while (t < TIER_COUNT) {
@@ -6199,22 +6209,22 @@ $fn: vmmu_pressure_level(ptr m) -> int64 {
     $ret lv;
 }
 # the order word of the pressure operation (operation 7 of the pipeline supervisor) signed with the key of the unit: the caller sends word and mac
-$fn: vmmu_pressure_order(ptr m, int64 tok, int64 seq, ptr out) -> int64 {
+$fn: vmmu_pressure_order_unlocked(ptr m, int64 tok, int64 seq, ptr out) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
-    $var: int64 w <- order_pack(7, vmmu_pressure_level(m), seq);
+    $var: int64 w <- order_pack(7, vmmu_pressure_level_unlocked(m), seq);
     store_i64(out, w); store_i64(out + 8, order_mac(m, w, hd(m, H_ORDER_EPOCH))); store_i64(out + 16, hd(m, H_ORDER_EPOCH));
     $ret E_NONE;
 }
 # the share of the free memory of a tier that a client may budget (percent of what the pool could still claim plus what it holds idle)
-$fn: vmmu_client_budget(ptr m, int64 tier, int64 pct) -> int64 {
+$fn: vmmu_client_budget_unlocked(ptr m, int64 tier, int64 pct) -> int64 {
     $if (tier < 0 || tier >= TIER_COUNT || tier_absent(m, tier) || pct < 0 || pct > 100) { $ret 0 - 1; }
     $ret ((pool_room(m, tier) + tier_free(m, tier)) * PAGE_BYTES // 100) * pct;
 }
 # the event feed: copies up to `max` events newer than `after` (kinds of retirement, migration, quarantine, rekey, restore) to out as 32 byte records
 # (sequence, kind, a, b); returns the count; the newest sequence is read with vmmu_event_head
-$fn: vmmu_event_head(ptr m) -> int64 { $ret hd(m, H_LOG_SEQ); }
-$fn: vmmu_events_since(ptr m, int64 after, ptr out, int64 max) -> int64 {
+$fn: vmmu_event_head_unlocked(ptr m) -> int64 { $ret hd(m, H_LOG_SEQ); }
+$fn: vmmu_events_since_unlocked(ptr m, int64 after, ptr out, int64 max) -> int64 {
     $var: int64 cap <- hd(m, H_LOG_CAP);
     $var: int64 head <- hd(m, H_LOG_SEQ);
     $var: int64 s <- mm_max(after, head - cap);
@@ -6231,9 +6241,9 @@ $fn: vmmu_events_since(ptr m, int64 after, ptr out, int64 max) -> int64 {
     $ret n;
 }
 # the epoch that seals the physical addresses (a table that mirrors them re-reads after it changes)
-$fn: vmmu_seal_epoch(ptr m) -> int64 { $ret ctl_get(m, C_GOT_EPOCH); }
+$fn: vmmu_seal_epoch_unlocked(ptr m) -> int64 { $ret ctl_get(m, C_GOT_EPOCH); }
 # a frame of a mapping for a mirror table: the physical frame number of a handle of the tenant, or minus the error (ring 0 only)
-$fn: vmmu_frame_of(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
+$fn: vmmu_frame_of_unlocked(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $var: int64 i <- tr_find(m, handle);
@@ -6291,19 +6301,19 @@ $fn: fallback_tier(ptr m, int64 preferred, int64 k, int64 flags) -> int64 {
 }
 # an allocation that walks the chain: the first tier that can satisfy the request; mode 0 exact (no fallback), mode 1 with fallback;
 # the actual tier is read with vmmu_handle_tier. Exhaustion is E_FALLBACK_EXHAUSTED (E_CHECKPOINT_QUOTA for checkpoint data of tier 5).
-$fn: vmmu_map_chain(ptr m, int64 tok, int64 tenant, int64 preferred, int64 bytes, int64 align, int64 perms, int64 flags, int64 mode, int64 fbflags) -> int64 {
+$fn: vmmu_map_chain_unlocked(ptr m, int64 tok, int64 tenant, int64 preferred, int64 bytes, int64 align, int64 perms, int64 flags, int64 mode, int64 fbflags) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $if (preferred < 0 || preferred >= TIER_COUNT) { $ret neg(fail(m, E_TIER_UNAVAILABLE)); }
     $var: int64 fb <- fbflags;
     $if ((flags & FL_SECRET) != 0) { fb <- fb | FB_SECRET; }
-    $if (mode == 0) { $ret vmmu_map_new(m, tok, tenant, preferred, bytes, align, perms, flags); }
+    $if (mode == 0) { $ret vmmu_map_new_unlocked(m, tok, tenant, preferred, bytes, align, perms, flags); }
     $var: int64 k <- 0;
     $var: int64 last <- 0;
     $while (k < TIER_COUNT) {
         $var: int64 t <- fallback_tier(m, preferred, k, fb);
         $if (t < 0) { $break; }
-        $var: int64 h <- vmmu_map_new(m, tok, tenant, t, bytes, align, perms, flags);
+        $var: int64 h <- vmmu_map_new_unlocked(m, tok, tenant, t, bytes, align, perms, flags);
         $if (h > 0) { $ret h; }
         last <- neg(h);
         $if (last == E_SIZE_OVERFLOW || last == E_INVALID_ALIGNMENT || last == E_POLICY_VIOLATION || last == E_NOT_OWNER) { $ret h; }
@@ -6340,7 +6350,7 @@ $fn: heat_roll(ptr m, ptr e) -> void {
     store_i64(e + 8, (load_i64(e + 8) & (0 - 1 - 0xFFFF - (0xFFFF <&s 32))) | (w <&s 32));
 }
 # one access to a mapping (called by the translation path of every access)
-$fn: vmmu_heat_touch(ptr m, int64 handle) -> void {
+$fn: vmmu_heat_touch_unlocked(ptr m, int64 handle) -> void {
     $if (!heat_ensure(m)) { $ret; }
     $var: ptr e <- heat_ent(m, handle);
     $var: int64 w <- heat_win(m);
@@ -6392,7 +6402,7 @@ $fn: heat_mark_move(ptr m, int64 handle) -> void {
     $if (load_i64(e) != handle) { store_i64(e, handle); store_i64(e + 8, (heat_win(m) <&s 32) | 0); }
     store_i64(e + 8, (load_i64(e + 8) & 0xFFFFFFFFFFFF) | (heat_win(m) <&s 48));
 }
-$fn: vmmu_policy_set(ptr m, int64 tok, int64 key, int64 value) -> int64 {
+$fn: vmmu_policy_set_unlocked(ptr m, int64 tok, int64 key, int64 value) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     $if (key == 1 && value >= 1 && value <= 60000) { hs(m, H_POL_HOT_HITS, value); $ret E_NONE; }
@@ -6421,7 +6431,7 @@ $fn: policy_move(ptr m, int64 tok, int64 tenant, int64 handle, int64 dst) -> int
 # one pass of the policy at logical time now_ms: at most H_POL_MOVES moves. Hot mappings of tier 2 or 4 go to tier 1 (two windows above the threshold, after the
 # cool-down), cold mappings leave under pressure (tier 1 to 2, tier 2 to 4 or 3), tier 4 mappings idle for the archive time go to tier 5 under pressure until the
 # low mark. Pinned, secret, migrating, frozen-in-flight and quarantined mappings are never moved. Returns the number of moves or minus the error.
-$fn: vmmu_policy_tick(ptr m, int64 tok, int64 now_ms) -> int64 {
+$fn: vmmu_policy_tick_unlocked(ptr m, int64 tok, int64 now_ms) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $if (hd(m, H_QUIESCED) != 0) { $ret 0; }
@@ -6480,7 +6490,7 @@ $fn: vmmu_policy_tick(ptr m, int64 tok, int64 now_ms) -> int64 {
 }
 # the predictor says the mapping is needed within a few steps: it comes up to tier 2 (tier 1 for a device visible mapping) and is protected against demotion by
 # a fresh access stamp (near-miss retention)
-$fn: vmmu_policy_predict(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
+$fn: vmmu_policy_predict_unlocked(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $var: int64 i <- tr_find(m, handle);
@@ -6488,7 +6498,7 @@ $fn: vmmu_policy_predict(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 
     $var: int64 mt <- load_i64(tr_row(m, i) + W_META * 8);
     $if (meta_tenant(mt) != tenant) { $ret neg(fail(m, E_NOT_OWNER)); }
     $var: int64 tier <- meta_tier(mt);
-    vmmu_heat_touch(m, handle);
+    vmmu_heat_touch_unlocked(m, handle);
     $if (tier == TIER_ZRAM || tier == TIER_STORAGE) {
         $var: int64 e <- mig_run(m, tok, tenant, handle, TIER_DRAM, MM_MIGRATE, 0 - 1);
         $if (e != 0) { $ret neg(e); }
@@ -6499,7 +6509,7 @@ $fn: vmmu_policy_predict(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 
     $ret tier;
 }
 # spill: the coldest movable mappings of a tier go to the next tier of its chain until `want` frames are free or `nmax` moves were made
-$fn: vmmu_spill(ptr m, int64 tok, int64 tier, int64 want, int64 nmax) -> int64 {
+$fn: vmmu_spill_unlocked(ptr m, int64 tok, int64 tier, int64 want, int64 nmax) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $if (tier < 0 || tier >= TIER_COUNT) { $ret neg(fail(m, E_POLICY_INVALID)); }
@@ -6537,7 +6547,7 @@ $fn: vmmu_spill(ptr m, int64 tok, int64 tier, int64 want, int64 nmax) -> int64 {
 
 # ---- exposed provenance (Section 2.5.3): an integer made from a pointer may become a pointer again only for a mapping whose provenance was exposed ---------------
 # returns the integer address of the pointer (its offset) or minus the error; the mapping is marked exposed
-$fn: vmmu_expose_provenance(ptr m, int64 tenant, int64 p) -> int64 {
+$fn: vmmu_expose_provenance_unlocked(ptr m, int64 tenant, int64 p) -> int64 {
     $if (ptr_poisoned(p)) { $ret neg(fail(m, E_POISONED_POINTER)); }
     $var: int64 idx <- lx_find(m, ptr_offset(p));
     $if (idx < 0) { $ret neg(fail(m, E_ADDR_TRANS_MISS)); }
@@ -6550,7 +6560,7 @@ $fn: vmmu_expose_provenance(ptr m, int64 tenant, int64 p) -> int64 {
     $ret ptr_offset(p);
 }
 # the pointer for an integer: valid only inside a live mapping of the tenant whose provenance is exposed; otherwise the poisoned pointer
-$fn: vmmu_with_exposed_provenance(ptr m, int64 tenant, int64 addr) -> int64 {
+$fn: vmmu_with_exposed_provenance_unlocked(ptr m, int64 tenant, int64 addr) -> int64 {
     $var: int64 idx <- lx_find(m, addr);
     $if (idx < 0) { $ret addr | POISON_BIT; }
     $var: ptr le <- lx_ent(m, idx);
@@ -6575,7 +6585,7 @@ $const: int64 CL_SOLO_FILL     <- 250;
 $const: int64 CL_COOLDOWN_MS   <- 500;
 $const: int64 CL_WINDOW_MS     <- 10;
 $const: int64 CL_BEAT_LIMIT_US <- 50;
-$fn: vmmu_clone_signal(ptr m, int64 tok, int64 fill_pm, int64 now_ms) -> int64 {
+$fn: vmmu_clone_signal_unlocked(ptr m, int64 tok, int64 fill_pm, int64 now_ms) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $if (fill_pm < 0 || fill_pm > 1000 || now_ms < 0 || now_ms > 0x000FFFFFFFFFFFFF) { $ret neg(fail(m, E_POLICY_INVALID)); }
@@ -6610,7 +6620,7 @@ $fn: vmmu_clone_signal(ptr m, int64 tok, int64 fill_pm, int64 now_ms) -> int64 {
     $ret c;
 }
 # the clone that owns a slot: the high bits of the slot hash select the shard, shards map to the live clones in order
-$fn: vmmu_clone_shard(ptr m, int64 slot_hash) -> int64 {
+$fn: vmmu_clone_shard_unlocked(ptr m, int64 slot_hash) -> int64 {
     $var: int64 n <- hd(m, H_CLONES);
     $if (n <= 1) { $ret 0; }
     $var: int64 s <- (slot_hash >&s 56) & 255;
@@ -6621,14 +6631,14 @@ $fn: vmmu_clone_shard(ptr m, int64 slot_hash) -> int64 {
     $if (o > 0) { $ret o - 1; }
     $ret idx;
 }
-$fn: vmmu_clone_beat(ptr m, int64 id, int64 now_us) -> int64 {
+$fn: vmmu_clone_beat_unlocked(ptr m, int64 id, int64 now_us) -> int64 {
     $if (id < 0 || id >= hd(m, H_CLONES)) { $ret fail(m, E_CLONE_POOL_EXHAUSTED); }
     $if (load_i64(m + H_CL_OWNER + id * 8) == 0 - 2) { $ret fail(m, E_CLONE_POOL_EXHAUSTED); }
     store_i64(m + H_CL_BEATS + id * 8, now_us);
     $ret E_NONE;
 }
 # a clone that missed its heartbeat loses its lease (its slot is marked revoked) and the next live clone steals the ring; returns the number revoked
-$fn: vmmu_clone_watch(ptr m, int64 tok, int64 now_us) -> int64 {
+$fn: vmmu_clone_watch_unlocked(ptr m, int64 tok, int64 now_us) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $var: int64 n <- hd(m, H_CLONES);
@@ -6654,7 +6664,7 @@ $fn: vmmu_clone_watch(ptr m, int64 tok, int64 now_us) -> int64 {
 # the stack pointer view and the periodic checkpoint policy (Sections 8.4.3 introspection, 10.3 interval, retention and clean exit)
 # ============================================================================
 # out: 0 tier, 1 top of the arena in bytes from the tier start, 2 live bytes, 3 reclaimable dead bytes, 4 contiguous headroom in bytes, 5 compaction epoch
-$fn: vmmu_sp_snapshot(ptr m, int64 tier, ptr out) -> int64 {
+$fn: vmmu_sp_snapshot_unlocked(ptr m, int64 tier, ptr out) -> int64 {
     $if (tier < 0 || tier >= TIER_COUNT || tier_absent(m, tier)) { $ret fail(m, E_TIER_UNAVAILABLE); }
     store_i64(out, tier);
     store_i64(out + 8, sp_compute(m, tier) * PAGE_BYTES);
@@ -6665,7 +6675,7 @@ $fn: vmmu_sp_snapshot(ptr m, int64 tier, ptr out) -> int64 {
     $ret E_NONE;
 }
 # the interval of the periodic checkpoint: 250 ms is the default and the floor
-$fn: vmmu_checkpoint_policy(ptr m, int64 tok, int64 interval_ms, int64 retain_ms) -> int64 {
+$fn: vmmu_checkpoint_policy_unlocked(ptr m, int64 tok, int64 interval_ms, int64 retain_ms) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     $if (interval_ms < 250 || retain_ms < 1800000 || retain_ms > 604800000) { $ret fail(m, E_POLICY_INVALID); }
@@ -6674,35 +6684,35 @@ $fn: vmmu_checkpoint_policy(ptr m, int64 tok, int64 interval_ms, int64 retain_ms
 }
 # one tick: a checkpoint is taken when the interval has passed; a unit that is quiesced or in containment takes none (the containment took its own); returns the
 # sequence of the checkpoint or zero when none was due or minus the error
-$fn: vmmu_checkpoint_tick(ptr m, int64 tok, int64 now_ms) -> int64 {
+$fn: vmmu_checkpoint_tick_unlocked(ptr m, int64 tok, int64 now_ms) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $if (now_ms < 0 || now_ms > 0x000FFFFFFFFFFFFF) { $ret neg(fail(m, E_POLICY_INVALID)); }
     $if (hd(m, H_QUIESCED) != 0 || hd(m, H_FALLBACK_LEVEL) >= 2) { $ret 0; }
     $if (hd(m, H_CKPT_LAST_MS) != 0 && now_ms - hd(m, H_CKPT_LAST_MS) < hd(m, H_CKPT_INTERVAL_MS)) { $ret 0; }
-    $var: int64 s <- vmmu_checkpoint(m, tok);
+    $var: int64 s <- vmmu_checkpoint_unlocked(m, tok);
     $if (s < 0) { $ret s; }
     hs(m, H_CKPT_LAST_MS, now_ms + 1);
     hs(m, H_CKPT_STAMP_MS, now_ms + 1);
     $ret s;
 }
 # a clean end of the task deletes the slots at once; a faulted end keeps them until the retention time has passed
-$fn: vmmu_checkpoint_finish(ptr m, int64 tok, bool clean, int64 now_ms) -> int64 {
+$fn: vmmu_checkpoint_finish_unlocked(ptr m, int64 tok, bool clean, int64 now_ms) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     $if (now_ms < 0 || now_ms > 0x000FFFFFFFFFFFFF) { $ret fail(m, E_POLICY_INVALID); }
-    $if (clean) { hs(m, H_CKPT_FAULTED, 0); $ret vmmu_checkpoint_release(m, tok); }
+    $if (clean) { hs(m, H_CKPT_FAULTED, 0); $ret vmmu_checkpoint_release_unlocked(m, tok); }
     hs(m, H_CKPT_FAULTED, 1);
     hs(m, H_CKPT_STAMP_MS, now_ms + 1);
     $ret E_NONE;
 }
 # removes the retained slots of a faulted task after the retention time; returns 1 when reaped
-$fn: vmmu_checkpoint_reap(ptr m, int64 tok, int64 now_ms) -> int64 {
+$fn: vmmu_checkpoint_reap_unlocked(ptr m, int64 tok, int64 now_ms) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $if (hd(m, H_CKPT_FAULTED) == 0 || hd(m, H_CKPT_BASE) == 0) { $ret 0; }
     $if (now_ms + 1 - hd(m, H_CKPT_STAMP_MS) < hd(m, H_CKPT_RETAIN_MS)) { $ret 0; }
-    vmmu_checkpoint_release(m, tok);
+    vmmu_checkpoint_release_unlocked(m, tok);
     hs(m, H_CKPT_FAULTED, 0);
     hadd(m, H_STAT_CKPT_REAPED, 1);
     $ret 1;
@@ -6749,7 +6759,7 @@ $fn: snap_drop(ptr m) -> void {
     hs(m, H_SNAP_BASE, 0); hs(m, H_SNAP_BYTES, 0); hs(m, H_SNAP_ACTIVE, 0);
     ctl_set(m, C_SNAP_VER, 0); ctl_set(m, C_SNAP_CRC, 0); ctl_set(m, C_SNAP_BYTES, 0);
 }
-$fn: vmmu_snapshot_limit(ptr m, int64 tok, int64 bytes) -> int64 {
+$fn: vmmu_snapshot_limit_unlocked(ptr m, int64 tok, int64 bytes) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     $if (bytes < 0 || bytes > hd(m, H_META_PAGES) * PAGE_BYTES) { $ret fail(m, E_BUDGET_INVALID); }
@@ -6757,7 +6767,7 @@ $fn: vmmu_snapshot_limit(ptr m, int64 tok, int64 bytes) -> int64 {
     $ret E_NONE;
 }
 # takes the shadow copy; returns its version or minus the error (E_BUDGET_EXCEEDED when it does not fit in the limit or in the meta heap)
-$fn: vmmu_snapshot_take(ptr m, int64 tok) -> int64 {
+$fn: vmmu_snapshot_take_unlocked(ptr m, int64 tok) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $if (hd(m, H_SNAP_BASE) != 0) { snap_drop(m); }
@@ -6791,7 +6801,7 @@ $fn: vmmu_snapshot_take(ptr m, int64 tok) -> int64 {
     $ret ver;
 }
 # accepts the current state: the shadow copy is released and the reclamation resumes
-$fn: vmmu_snapshot_commit(ptr m, int64 tok) -> int64 {
+$fn: vmmu_snapshot_commit_unlocked(ptr m, int64 tok) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     $if (hd(m, H_SNAP_BASE) == 0) { $ret fail(m, E_POLICY_VIOLATION); }
@@ -6851,7 +6861,7 @@ $fn: snap_unmap_everywhere(ptr m, ptr row) -> void {
 # puts the tables and the pool back to the state of the shadow copy: moves in flight are aborted, rows that did not exist are unmapped, the page tables of the
 # rows that did exist are rebuilt; handles and logical addresses are never reused; frames retired or quarantined since the copy refuse the rollback (E8314
 # class: the caller restores the checkpoint instead)
-$fn: vmmu_snapshot_rollback(ptr m, int64 tok) -> int64 {
+$fn: vmmu_snapshot_rollback_unlocked(ptr m, int64 tok) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     $var: int64 v <- snap_verify(m);
@@ -6927,12 +6937,12 @@ $fn: vmmu_snapshot_rollback(ptr m, int64 tok) -> int64 {
     $ret E_NONE;
 }
 # a move under the protection of a shadow copy: any error rolls the tables back
-$fn: vmmu_migrate_safe(ptr m, int64 tok, int64 tenant, int64 handle, int64 dst_tier) -> int64 {
-    $var: int64 v <- vmmu_snapshot_take(m, tok);
-    $if (v < 0) { $ret vmmu_migrate(m, tok, tenant, handle, dst_tier); }
+$fn: vmmu_migrate_safe_unlocked(ptr m, int64 tok, int64 tenant, int64 handle, int64 dst_tier) -> int64 {
+    $var: int64 v <- vmmu_snapshot_take_unlocked(m, tok);
+    $if (v < 0) { $ret vmmu_migrate_unlocked(m, tok, tenant, handle, dst_tier); }
     $var: int64 e <- mig_run(m, tok, tenant, handle, dst_tier, MM_MIGRATE, 0 - 1);
-    $if (e == 0) { vmmu_snapshot_commit(m, tok); $ret E_NONE; }
-    $var: int64 r <- vmmu_snapshot_rollback(m, tok);
+    $if (e == 0) { vmmu_snapshot_commit_unlocked(m, tok); $ret E_NONE; }
+    $var: int64 r <- vmmu_snapshot_rollback_unlocked(m, tok);
     $if (r != 0) { snap_drop(m); $ret r; }
     $ret e;
 }
@@ -6963,14 +6973,14 @@ $fn: cont_make_order(ptr m, int64 now_ms, ptr out) -> void {
     hadd(m, H_STAT_DRAIN_ORD, 1);
 }
 # the acknowledgement of the pipeline: the sequence of the drain order and the work that is left
-$fn: vmmu_drain_ack(ptr m, int64 seq, int64 left) -> int64 {
+$fn: vmmu_drain_ack_unlocked(ptr m, int64 seq, int64 left) -> int64 {
     $if (seq != hd(m, H_CONT_SEQ) || hd(m, H_FALLBACK_LEVEL) < 1) { $ret fail(m, E_ORDER_REJECTED); }
     hs(m, H_CONT_ACK, 1); hs(m, H_CONT_LEFT, left);
     $ret E_NONE;
 }
-$fn: vmmu_contain_healthy(ptr m, bool ok) -> void { $if (ok) { hs(m, H_CONT_HEALTHY, 1); } $else { hs(m, H_CONT_HEALTHY, 0); } }
+$fn: vmmu_contain_healthy_unlocked(ptr m, bool ok) -> void { $if (ok) { hs(m, H_CONT_HEALTHY, 1); } $else { hs(m, H_CONT_HEALTHY, 0); } }
 # raises the level to at least `level` with the action of that level; out receives the drain order of level one (word, mac, epoch); returns the level reached
-$fn: vmmu_contain_raise(ptr m, int64 tok, int64 level, int64 now_ms, ptr out) -> int64 {
+$fn: vmmu_contain_raise_unlocked(ptr m, int64 tok, int64 level, int64 now_ms, ptr out) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $if (level < 1 || level > 5 || now_ms < 0 || now_ms > 0x000FFFFFFFFFFFFF) { $ret neg(fail(m, E_POLICY_INVALID)); }
@@ -6995,15 +7005,15 @@ $fn: vmmu_contain_raise(ptr m, int64 tok, int64 level, int64 now_ms, ptr out) ->
         log_event(m, EV_FALLBACK, 3, 0);
         ckpt_abort_jobs(m);
         $var: int64 r <- 0;
-        $if (hd(m, H_SNAP_BASE) != 0) { r <- vmmu_snapshot_rollback(m, tok); } $else { r <- E_POLICY_VIOLATION; }
-        $if (r != 0) { $ret vmmu_contain_raise(m, tok, 4, now_ms, out); }
+        $if (hd(m, H_SNAP_BASE) != 0) { r <- vmmu_snapshot_rollback_unlocked(m, tok); } $else { r <- E_POLICY_VIOLATION; }
+        $if (r != 0) { $ret vmmu_contain_raise_unlocked(m, tok, 4, now_ms, out); }
         $ret 3;
     }
     contain_internal(m, level);
     $ret level;
 }
 # one step of the waiting: returns the level after the step
-$fn: vmmu_contain_step(ptr m, int64 tok, int64 now_ms, ptr out) -> int64 {
+$fn: vmmu_contain_step_unlocked(ptr m, int64 tok, int64 now_ms, ptr out) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret neg(pe); }
     $var: int64 lv <- hd(m, H_FALLBACK_LEVEL);
@@ -7015,7 +7025,7 @@ $fn: vmmu_contain_step(ptr m, int64 tok, int64 now_ms, ptr out) -> int64 {
         $if (now_ms - t0 < hd(m, H_CONT_DEADLINE) * (1 <&s hd(m, H_CONT_PARKS))) { $ret 1; }
         hs(m, H_CONT_PARKS, hd(m, H_CONT_PARKS) + 1);
         $if (hd(m, H_CONT_PARKS) <= hd(m, H_CONT_MAXPARK)) { cont_make_order(m, now_ms, out); $ret 1; }
-        $ret vmmu_contain_raise(m, tok, 2, now_ms, out);
+        $ret vmmu_contain_raise_unlocked(m, tok, 2, now_ms, out);
     }
     # levels two and three step down after the quiet time with a healthy report; level two escalates when nothing improves within the deadline times the parks
     $if (hd(m, H_CONT_HEALTHY) == 1 && now_ms - t0 >= hd(m, H_CONT_QUIET)) {
@@ -7026,6 +7036,663 @@ $fn: vmmu_contain_step(ptr m, int64 tok, int64 now_ms, ptr out) -> int64 {
         log_event(m, EV_FALLBACK, lv - 1, 1);
         $ret lv - 1;
     }
-    $if (lv == 2 && hd(m, H_CONT_HEALTHY) == 0 && now_ms - t0 >= hd(m, H_CONT_DEADLINE) * (hd(m, H_CONT_MAXPARK) + 1)) { $ret vmmu_contain_raise(m, tok, 3, now_ms, out); }
+    $if (lv == 2 && hd(m, H_CONT_HEALTHY) == 0 && now_ms - t0 >= hd(m, H_CONT_DEADLINE) * (hd(m, H_CONT_MAXPARK) + 1)) { $ret vmmu_contain_raise_unlocked(m, tok, 3, now_ms, out); }
     $ret lv;
+}
+
+# ---- the entry points: one caller at a time; code inside this kernel calls the _unlocked forms directly ----
+$fn: vmmu_error_name(int64 code) -> ptr {
+    vmmu_lock_enter();
+    $var: ptr r <- vmmu_error_name_unlocked(code);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_error_in_band(int64 code) -> bool {
+    vmmu_lock_enter();
+    $var: bool r <- vmmu_error_in_band_unlocked(code);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_valid(ptr m) -> bool {
+    vmmu_lock_enter();
+    $var: bool r <- vmmu_valid_unlocked(m);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_token(ptr m) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_token_unlocked(m);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_can_grow(ptr m, int64 bytes) -> bool {
+    vmmu_lock_enter();
+    $var: bool r <- vmmu_can_grow_unlocked(m, bytes);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_pool_claimed_bytes(ptr m) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_pool_claimed_bytes_unlocked(m);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_report_resident_footprint(ptr m) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_report_resident_footprint_unlocked(m);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_default_config(ptr cfg, int64 arch, int64 cpus, int64 host_free_frames, int64 seed) -> void { vmmu_lock_enter(); vmmu_default_config_unlocked(cfg, arch, cpus, host_free_frames, seed); vmmu_lock_leave(); }
+$fn: vmmu_check_config(ptr cfg) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_check_config_unlocked(cfg);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_create(ptr cfg, ptr err) -> ptr {
+    vmmu_lock_enter();
+    $var: ptr r <- vmmu_create_unlocked(cfg, err);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_map_new(ptr m, int64 tok, int64 tenant, int64 tier, int64 bytes, int64 align, int64 perms, int64 flags) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_map_new_unlocked(m, tok, tenant, tier, bytes, align, perms, flags);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_handle_ptr(ptr m, int64 handle) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_handle_ptr_unlocked(m, handle);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_handle_len(ptr m, int64 handle) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_handle_len_unlocked(m, handle);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_handle_flags(ptr m, int64 handle) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_handle_flags_unlocked(m, handle);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_handle_epoch(ptr m, int64 handle) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_handle_epoch_unlocked(m, handle);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_handle_tier(ptr m, int64 handle) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_handle_tier_unlocked(m, handle);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_handle_pins(ptr m, int64 handle) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_handle_pins_unlocked(m, handle);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_handle_pfn(ptr m, int64 tok, int64 handle) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_handle_pfn_unlocked(m, tok, handle);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_ref_register(ptr m, int64 tok, int64 referent, int64 site, int64 kind, int64 affinity) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_ref_register_unlocked(m, tok, referent, site, kind, affinity);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_ref_unregister(ptr m, int64 tok, int64 slot) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_ref_unregister_unlocked(m, tok, slot);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_ref_check(ptr m, int64 slot) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_ref_check_unlocked(m, slot);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_pin(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_pin_unlocked(m, tok, tenant, handle);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_unpin(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_unpin_unlocked(m, tok, tenant, handle);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_free(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_free_unlocked(m, tok, tenant, handle);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_protect(ptr m, int64 tok, int64 tenant, int64 handle, int64 perms) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_protect_unlocked(m, tok, tenant, handle, perms);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_freeze(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_freeze_unlocked(m, tok, tenant, handle);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_resolve(ptr m, int64 tenant, int64 p, int64 len, int64 access) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_resolve_unlocked(m, tenant, p, len, access);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_load64(ptr m, int64 tenant, int64 p) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_load64_unlocked(m, tenant, p);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_store64(ptr m, int64 tenant, int64 p, int64 v) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_store64_unlocked(m, tenant, p, v);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_load8(ptr m, int64 tenant, int64 p) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_load8_unlocked(m, tenant, p);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_store8(ptr m, int64 tenant, int64 p, int64 v) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_store8_unlocked(m, tenant, p, v);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_as_create(ptr m, int64 tok, int64 arch, int64 tenant) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_as_create_unlocked(m, tok, arch, tenant);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_as_destroy(ptr m, int64 tok, int64 as) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_as_destroy_unlocked(m, tok, as);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_enable_replica(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_enable_replica_unlocked(m, tok, tenant, handle);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_migrate(ptr m, int64 tok, int64 tenant, int64 handle, int64 dst_tier) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_migrate_unlocked(m, tok, tenant, handle, dst_tier);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_clone_cow(ptr m, int64 tok, int64 tenant, int64 src) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_clone_cow_unlocked(m, tok, tenant, src);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_map_lazy(ptr m, int64 tok, int64 tenant, int64 tier, int64 bytes, int64 perms, int64 flags) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_map_lazy_unlocked(m, tok, tenant, tier, bytes, perms, flags);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_dev_attach(ptr m, int64 tok, int64 kind, int64 arch, int64 tenant) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_dev_attach_unlocked(m, tok, kind, arch, tenant);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_dev_detach(ptr m, int64 tok, int64 d) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_dev_detach_unlocked(m, tok, d);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_dev_map(ptr m, int64 tok, int64 dev, int64 handle) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_dev_map_unlocked(m, tok, dev, handle);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_bus_resolve(ptr m, int64 dev, int64 bus) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_bus_resolve_unlocked(m, dev, bus);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_dev_unmap(ptr m, int64 tok, int64 dev, int64 handle) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_dev_unmap_unlocked(m, tok, dev, handle);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_reverse_translate(ptr m, int64 tok, int64 paddr) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_reverse_translate_unlocked(m, tok, paddr);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_reverse_logical(ptr m, int64 tok, int64 paddr) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_reverse_logical_unlocked(m, tok, paddr);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_enable_shadow(ptr m, int64 tok) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_enable_shadow_unlocked(m, tok);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_set_boot_key(ptr m, int64 tok, int64 k0, int64 k1, int64 k2, int64 k3) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_set_boot_key_unlocked(m, tok, k0, k1, k2, k3);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_checkpoint(ptr m, int64 tok) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_checkpoint_unlocked(m, tok);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_checkpoint_seq(ptr m) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_checkpoint_seq_unlocked(m);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_checkpoint_release(ptr m, int64 tok) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_checkpoint_release_unlocked(m, tok);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_restore_from(ptr m, int64 tok, ptr src) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_restore_from_unlocked(m, tok, src);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_sup_state(ptr m) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_sup_state_unlocked(m);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_health(ptr m) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_health_unlocked(m);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_status(ptr m, ptr out) -> void { vmmu_lock_enter(); vmmu_status_unlocked(m, out); vmmu_lock_leave(); }
+$fn: vmmu_quiesce(ptr m, int64 tok) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_quiesce_unlocked(m, tok);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_drain(ptr m, int64 tok) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_drain_unlocked(m, tok);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_resume(ptr m, int64 tok) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_resume_unlocked(m, tok);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_reset(ptr m, int64 tok) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_reset_unlocked(m, tok);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_power_fail(ptr m, int64 tok, int64 window_bytes) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_power_fail_unlocked(m, tok, window_bytes);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_set_order_key(ptr m, int64 tok, int64 k0, int64 k1, int64 epoch) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_set_order_key_unlocked(m, tok, k0, k1, epoch);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_order_accept(ptr m, int64 word, int64 mac, int64 epoch) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_order_accept_unlocked(m, word, mac, epoch);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_release_frames(ptr m, int64 tok, int64 n) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_release_frames_unlocked(m, tok, n);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_shrink_tables(ptr m, int64 tok) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_shrink_tables_unlocked(m, tok);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_on_external_pressure(ptr m, int64 tok, int64 tier, int64 frames) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_on_external_pressure_unlocked(m, tok, tier, frames);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_on_signal(ptr m, int64 tok, int64 sig) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_on_signal_unlocked(m, tok, sig);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_host_create(ptr cfg, ptr err) -> ptr {
+    vmmu_lock_enter();
+    $var: ptr r <- vmmu_host_create_unlocked(cfg, err);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_host_get() -> ptr {
+    vmmu_lock_enter();
+    $var: ptr r <- vmmu_host_get_unlocked();
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_host_token() -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_host_token_unlocked();
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_host_default(int64 arch) -> ptr {
+    vmmu_lock_enter();
+    $var: ptr r <- vmmu_host_default_unlocked(arch);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_host_release() -> void { vmmu_lock_enter(); vmmu_host_release_unlocked(); vmmu_lock_leave(); }
+$fn: vmmu_ptr_add(ptr m, int64 p, int64 delta) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_ptr_add_unlocked(m, p, delta);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_ptr_cmp_unordered(ptr m, int64 a, int64 b) -> bool {
+    vmmu_lock_enter();
+    $var: bool r <- vmmu_ptr_cmp_unordered_unlocked(m, a, b);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_adopt_frames(ptr m, int64 tok, int64 tier, int64 pfn, int64 n) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_adopt_frames_unlocked(m, tok, tier, pfn, n);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_mark_foreign(ptr m, int64 tok, int64 tier, int64 pfn, int64 n) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_mark_foreign_unlocked(m, tok, tier, pfn, n);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_describe(ptr m, int64 handle, ptr out) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_describe_unlocked(m, handle, out);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_tier_stats(ptr m, int64 tier, ptr out) -> void { vmmu_lock_enter(); vmmu_tier_stats_unlocked(m, tier, out); vmmu_lock_leave(); }
+$fn: vmmu_capabilities(ptr m, ptr out) -> void { vmmu_lock_enter(); vmmu_capabilities_unlocked(m, out); vmmu_lock_leave(); }
+$fn: vmmu_op_class(int64 op) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_op_class_unlocked(op);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_set_numa(ptr m, int64 tok, int64 tenant, int64 handle, int64 node) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_set_numa_unlocked(m, tok, tenant, handle, node);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_numa_of(ptr m, int64 handle) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_numa_of_unlocked(m, handle);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_tlb_resize(ptr m, int64 tok, int64 sets, int64 ways) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_tlb_resize_unlocked(m, tok, sets, ways);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_tlb_tune(ptr m, int64 tok, bool pressure) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_tlb_tune_unlocked(m, tok, pressure);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_contain(ptr m, int64 tok, int64 level) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_contain_unlocked(m, tok, level);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_pressure_level(ptr m) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_pressure_level_unlocked(m);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_pressure_order(ptr m, int64 tok, int64 seq, ptr out) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_pressure_order_unlocked(m, tok, seq, out);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_client_budget(ptr m, int64 tier, int64 pct) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_client_budget_unlocked(m, tier, pct);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_event_head(ptr m) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_event_head_unlocked(m);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_events_since(ptr m, int64 after, ptr out, int64 max) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_events_since_unlocked(m, after, out, max);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_seal_epoch(ptr m) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_seal_epoch_unlocked(m);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_frame_of(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_frame_of_unlocked(m, tok, tenant, handle);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_map_chain(ptr m, int64 tok, int64 tenant, int64 preferred, int64 bytes, int64 align, int64 perms, int64 flags, int64 mode, int64 fbflags) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_map_chain_unlocked(m, tok, tenant, preferred, bytes, align, perms, flags, mode, fbflags);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_heat_touch(ptr m, int64 handle) -> void { vmmu_lock_enter(); vmmu_heat_touch_unlocked(m, handle); vmmu_lock_leave(); }
+$fn: vmmu_policy_set(ptr m, int64 tok, int64 key, int64 value) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_policy_set_unlocked(m, tok, key, value);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_policy_tick(ptr m, int64 tok, int64 now_ms) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_policy_tick_unlocked(m, tok, now_ms);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_policy_predict(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_policy_predict_unlocked(m, tok, tenant, handle);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_spill(ptr m, int64 tok, int64 tier, int64 want, int64 nmax) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_spill_unlocked(m, tok, tier, want, nmax);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_expose_provenance(ptr m, int64 tenant, int64 p) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_expose_provenance_unlocked(m, tenant, p);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_with_exposed_provenance(ptr m, int64 tenant, int64 addr) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_with_exposed_provenance_unlocked(m, tenant, addr);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_clone_signal(ptr m, int64 tok, int64 fill_pm, int64 now_ms) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_clone_signal_unlocked(m, tok, fill_pm, now_ms);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_clone_shard(ptr m, int64 slot_hash) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_clone_shard_unlocked(m, slot_hash);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_clone_beat(ptr m, int64 id, int64 now_us) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_clone_beat_unlocked(m, id, now_us);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_clone_watch(ptr m, int64 tok, int64 now_us) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_clone_watch_unlocked(m, tok, now_us);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_sp_snapshot(ptr m, int64 tier, ptr out) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_sp_snapshot_unlocked(m, tier, out);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_checkpoint_policy(ptr m, int64 tok, int64 interval_ms, int64 retain_ms) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_checkpoint_policy_unlocked(m, tok, interval_ms, retain_ms);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_checkpoint_tick(ptr m, int64 tok, int64 now_ms) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_checkpoint_tick_unlocked(m, tok, now_ms);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_checkpoint_finish(ptr m, int64 tok, bool clean, int64 now_ms) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_checkpoint_finish_unlocked(m, tok, clean, now_ms);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_checkpoint_reap(ptr m, int64 tok, int64 now_ms) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_checkpoint_reap_unlocked(m, tok, now_ms);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_snapshot_limit(ptr m, int64 tok, int64 bytes) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_snapshot_limit_unlocked(m, tok, bytes);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_snapshot_take(ptr m, int64 tok) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_snapshot_take_unlocked(m, tok);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_snapshot_commit(ptr m, int64 tok) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_snapshot_commit_unlocked(m, tok);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_snapshot_rollback(ptr m, int64 tok) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_snapshot_rollback_unlocked(m, tok);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_migrate_safe(ptr m, int64 tok, int64 tenant, int64 handle, int64 dst_tier) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_migrate_safe_unlocked(m, tok, tenant, handle, dst_tier);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_drain_ack(ptr m, int64 seq, int64 left) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_drain_ack_unlocked(m, seq, left);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_contain_healthy(ptr m, bool ok) -> void { vmmu_lock_enter(); vmmu_contain_healthy_unlocked(m, ok); vmmu_lock_leave(); }
+$fn: vmmu_contain_raise(ptr m, int64 tok, int64 level, int64 now_ms, ptr out) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_contain_raise_unlocked(m, tok, level, now_ms, out);
+    vmmu_lock_leave();
+    $ret r;
+}
+$fn: vmmu_contain_step(ptr m, int64 tok, int64 now_ms, ptr out) -> int64 {
+    vmmu_lock_enter();
+    $var: int64 r <- vmmu_contain_step_unlocked(m, tok, now_ms, out);
+    vmmu_lock_leave();
+    $ret r;
 }

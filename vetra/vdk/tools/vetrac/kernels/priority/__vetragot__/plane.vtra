@@ -143,19 +143,19 @@ $fn: plane_exec(ptr g, ptr e) -> void {
     $var: ptr err <- padd(g, G_SCR_MISC + 720);
     $var: uint64 session <- gl64(g, G_SESSION);
     $if (gl64(g, G_SHED) == 1 && (op == OP_DEDUP || op == OP_ROT_STEP || op == OP_SCRUB)) { code <- E_ROUTE_SATURATED; }
-    $else $if (op == OP_BIND) { res <- got_bind(g, ten, 0, b, 0, a, c, err); $if (res == 0) { code <- gl64(err, 0); } }
-    $else $if (op == OP_FREE) { code <- got_free(g, ten, h); }
-    $else $if (op == OP_WRITE) { code <- got_write(g, ten, h, a, u_ptr(b), c); }
-    $else $if (op == OP_READ) { code <- got_read(g, ten, h, a, u_ptr(b), c); }
-    $else $if (op == OP_PIN) { code <- got_pin(g, ten, h); }
-    $else $if (op == OP_UNPIN) { code <- got_unpin(g, ten, h); }
-    $else $if (op == OP_FREEZE) { code <- got_freeze(g, ten, h); }
-    $else $if (op == OP_REPLICATE) { code <- got_replicate(g, ten, h); }
+    $else $if (op == OP_BIND) { res <- got_bind_unlocked(g, ten, 0, b, 0, a, c, err); $if (res == 0) { code <- gl64(err, 0); } }
+    $else $if (op == OP_FREE) { code <- got_free_unlocked(g, ten, h); }
+    $else $if (op == OP_WRITE) { code <- got_write_unlocked(g, ten, h, a, u_ptr(b), c); }
+    $else $if (op == OP_READ) { code <- got_read_unlocked(g, ten, h, a, u_ptr(b), c); }
+    $else $if (op == OP_PIN) { code <- got_pin_unlocked(g, ten, h); }
+    $else $if (op == OP_UNPIN) { code <- got_unpin_unlocked(g, ten, h); }
+    $else $if (op == OP_FREEZE) { code <- got_freeze_unlocked(g, ten, h); }
+    $else $if (op == OP_REPLICATE) { code <- got_replicate_unlocked(g, ten, h); }
     $else $if (op == OP_DEDUP) { res <- dedup_scan(g, a, b == 1); }
     $else $if (op == OP_ROT_STEP) { $if (session == 0) { code <- E_FORBIDDEN_GOT; } $else { res <- rot_step(g, session, a); } }
-    $else $if (op == OP_SCRUB) { $if (session == 0) { code <- E_FORBIDDEN_GOT; } $else { res <- got_scrub(g, session, a); } }
-    $else $if (op == OP_PRESSURE) { $if (session == 0) { code <- E_FORBIDDEN_GOT; } $else { code <- got_on_pressure(g, session, a); } }
-    $else $if (op == OP_RELEASE) { $if (session == 0) { code <- E_FORBIDDEN_GOT; } $else { res <- got_release_slots(g, session, a); } }
+    $else $if (op == OP_SCRUB) { $if (session == 0) { code <- E_FORBIDDEN_GOT; } $else { res <- got_scrub_unlocked(g, session, a); } }
+    $else $if (op == OP_PRESSURE) { $if (session == 0) { code <- E_FORBIDDEN_GOT; } $else { code <- got_on_pressure_unlocked(g, session, a); } }
+    $else $if (op == OP_RELEASE) { $if (session == 0) { code <- E_FORBIDDEN_GOT; } $else { res <- got_release_slots_unlocked(g, session, a); } }
     $else { code <- E_POLICY_INVALID; }
     $if (code == E_NONE) { cq_set(g, cid, 2, 0, res); } $else { cq_set(g, cid, 3, code, res); }
 }
@@ -231,7 +231,7 @@ $fn: plane_device_fault(ptr g, uint64 session, uint64 d) -> uint64 {
                         $var: uint64 np <- page_acquire(g, TIER_DRAM, 0, 0, err);
                         $if (np == 0 || pb_write(g, np, tmp, PAGE_SIZE) != E_NONE) { ok <- false; }
                         $else {
-                            pe_put_phys(g, e, cur_key(g), gl64(r, R_HANDLE), pi, got_epoch(g), np);
+                            pe_put_phys(g, e, cur_key(g), gl64(r, R_HANDLE), pi, got_epoch_unlocked(g), np);
                             pe_seal(g, e);
                             page_release(g, old, (gl16(r, R_FLAGS) & F_SECRET) != 0);
                             moved <- moved + 1;
@@ -240,7 +240,7 @@ $fn: plane_device_fault(ptr g, uint64 session, uint64 d) -> uint64 {
                 }
                 pi <- pi + 1;
             }
-            $if (ok) { gs8(r, R_NODE, 0); row_seal(g, r); got_touch(g, 0, gl64(r, R_HANDLE)); }
+            $if (ok) { gs8(r, R_NODE, 0); row_seal(g, r); got_touch_unlocked(g, 0, gl64(r, R_HANDLE)); }
         }
         ri <- ri + 1;
     }
@@ -288,7 +288,7 @@ $fn: clone_init(ptr g, uint64 session, uint64 cores) -> uint64 {
     gs64(g, G_CLONE + CL_BOUND, bound);
     # the primary is shard zero and always exists
     gs64(shard_rec(g, 0), 0, 1);
-    gs64(shard_rec(g, 0), 8, got_epoch(g));
+    gs64(shard_rec(g, 0), 8, got_epoch_unlocked(g));
     gs64(shard_rec(g, 0), 16, clock_us(g));
     gs64(g, G_CLONE + CL_COUNT, 1);
     $ret E_NONE;
@@ -323,7 +323,7 @@ $fn: clone_spawn(ptr g, uint64 want) -> uint64 {
             $if (gl64(g, G_HEAP_BUDGET) != 0 && gl64(g, G_HEAP_LIVE) + CLONE_COST > gl64(g, G_HEAP_BUDGET)) {
                 $if (meta_grow(g, CLONE_COST) != E_NONE) { $break; }
             }
-            gs64(s, 0, 1); gs64(s, 8, got_epoch(g)); gs64(s, 16, clock_us(g)); gs64(s, 24, i); gs64(s, 32, 0);
+            gs64(s, 0, 1); gs64(s, 8, got_epoch_unlocked(g)); gs64(s, 16, clock_us(g)); gs64(s, 24, i); gs64(s, 32, 0);
             gs64(g, G_CLONE + CL_COUNT, clone_count(g) + 1);
             gs64(g, G_CLONE + CL_SPAWNED, gl64(g, G_CLONE + CL_SPAWNED) + 1);
             made <- made + 1;
@@ -719,7 +719,7 @@ $fn: img_build(ptr g, uint64 filter, ptr img, uint64 cap, ptr err) -> uint64 {
     $var: ptr tmp <- scr_page(g, 1);
     $if (ptr_u(tmp) == 0) { gs64(err, 0, E_BUDGET_EXCEEDED); $ret 0; }
     g_zero(img, IMG_HDR);
-    gs64(img, 0, IMG_MAGIC); gs64(img, 8, 1); gs64(img, 16, got_epoch(g));
+    gs64(img, 0, IMG_MAGIC); gs64(img, 8, 1); gs64(img, 16, got_epoch_unlocked(g));
     gs64(img, 48, gl64(g, G_NEXT_HANDLE)); gs64(img, 56, gl64(g, G_NEXT_ORIGIN));
     # tenants
     $var: uint64 nt <- 0;
@@ -877,7 +877,7 @@ $fn: ck_seal_image(ptr g, ptr img, uint64 n, ptr out, uint64 cap, ptr err) -> ui
     gs32(out, 0, CK_MAGIC); gs32(out, 4, ver); gs64(out, 8, n); gs64(out, 16, bl);
     $var: uint64 seq <- gl64(g, G_CKZ + 16) + 1;
     gs64(g, G_CKZ + 16, seq);
-    gs64(out, 24, seq); gs32(out, 32, rng_u64(g)); gs64(out, 40, got_epoch(g));
+    gs64(out, 24, seq); gs32(out, 32, rng_u64(g)); gs64(out, 40, got_epoch_unlocked(g));
     aead_seal(g, padd(g, G_CKKEY), out + 24, out, CKH_SIZE, body, bl, out + CKH_SIZE, out + CKH_SIZE + bl);
     secure_zero(tr, padn); secure_zero(padded, padn); secure_zero(rl, cl); secure_zero(ent, cl + 70000);
     stage_free(ent, cl + 70000);
@@ -885,7 +885,7 @@ $fn: ck_seal_image(ptr g, ptr img, uint64 n, ptr out, uint64 cap, ptr err) -> ui
     gs64(err, 0, E_NONE);
     $ret total;
 }
-$fn: got_ckpt_encode(ptr g, uint64 session, uint64 filter, ptr out, uint64 cap, ptr err) -> uint64 {
+$fn: got_ckpt_encode_unlocked(ptr g, uint64 session, uint64 filter, ptr out, uint64 cap, ptr err) -> uint64 {
     $if (!ring0_ok(g, session)) { gs64(err, 0, trap(g, E_FORBIDDEN_GOT)); $ret 0; }
     $var: uint64 est <- img_estimate(g, filter);
     $var: ptr img <- stage_alloc(est);
@@ -964,7 +964,7 @@ $fn: restore_slot(ptr g, ptr img, uint64 pos, ptr tenmap, ptr err) -> uint64 {
     $var: ptr pt <- heap_alloc_grow(g, np * PE_SIZE);
     $if (ptr_u(pt) == 0) { gs64(err, 0, E_BUDGET_EXCEEDED); $ret 0; }
     $var: ptr key <- cur_key(g);
-    $var: uint64 epoch <- got_epoch(g);
+    $var: uint64 epoch <- got_epoch_unlocked(g);
     $var: uint64 tier <- gl64(img, pos + 40);
     $var: uint64 p <- pos + IMG_SLOT;
     $var: uint64 j <- 0;
@@ -1042,7 +1042,7 @@ $fn: restore_slot(ptr g, ptr img, uint64 pos, ptr tenmap, ptr err) -> uint64 {
     gs64(tn, TN_UHANDLES, gl64(tn, TN_UHANDLES) + 1);
     gs64(g, G_HANDLES_LIVE, gl64(g, G_HANDLES_LIVE) + 1);
     gs64(g, G_PAGES_LIVE, gl64(g, G_PAGES_LIVE) + np);
-    got_touch(g, 0, handle);
+    got_touch_unlocked(g, 0, handle);
     $ret handle;
 }
 $fn: restore_origin(ptr g, ptr img, uint64 pos, ptr tenmap, ptr err) -> uint64 {
@@ -1063,14 +1063,14 @@ $fn: restore_origin(ptr g, ptr img, uint64 pos, ptr tenmap, ptr err) -> uint64 {
     $var: ptr row <- heap_alloc_grow(g, OR_SIZE);
     $if (ptr_u(row) == 0) { page_release(g, ph, true); gs64(err, 0, E_BUDGET_EXCEEDED); $ret 0; }
     gs8(row, O_STATE, ROW_FULL); gs8(row, O_TIER, pb_tier_of(ph)); gs16(row, O_SCOPE, scope); gs16(row, O_FLAGS, gl64(img, pos + 32));
-    gs64(row, O_ID, oid); gs64(row, O_REF, 0); gs64(row, O_HASH, gl64(img, pos + 24)); gs64(row, O_EPOCH, got_epoch(g));
+    gs64(row, O_ID, oid); gs64(row, O_REF, 0); gs64(row, O_HASH, gl64(img, pos + 24)); gs64(row, O_EPOCH, got_epoch_unlocked(g));
     origin_set_phys(g, row, ph);
     org_seal(g, row);
     $var: uint64 idx <- set_put_row(g, origin_d(g), row);
     heap_free(g, row, OR_SIZE);
     $if (idx == NO_ROW) { page_release(g, ph, true); gs64(err, 0, E_BUDGET_EXCEEDED); $ret 0; }
     stat_add(g, ST_ORIGINS, 1);
-    got_touch(g, 1, oid);
+    got_touch_unlocked(g, 1, oid);
     $ret oid;
 }
 # take away what a failed restore created (handles and origins by number)
@@ -1092,7 +1092,7 @@ $fn: restore_rollback(ptr g, ptr img, uint64 nh_done, uint64 no_done) -> void {
         $var: uint64 ten_saved <- gl64(img, pos + 16);
         $var: ptr err <- padd(g, G_SCR_MISC + 456);
         $var: ptr row <- row_of(g, handle, padd(g, G_SCR_MISC + 440), err);
-        $if (ptr_u(row) != 0) { got_free(g, gl16(row, R_TENANT), handle); }
+        $if (ptr_u(row) != 0) { got_free_unlocked(g, gl16(row, R_TENANT), handle); }
         pos <- pos + IMG_SLOT;
         $var: uint64 j <- 0;
         $while (j < np) {
@@ -1118,7 +1118,7 @@ $fn: restore_rollback(ptr g, ptr img, uint64 nh_done, uint64 no_done) -> void {
         i <- i + 1;
     }
 }
-$fn: got_ckpt_restore(ptr g, uint64 session, ptr blob, uint64 len, ptr err) -> uint64 {
+$fn: got_ckpt_restore_unlocked(ptr g, uint64 session, ptr blob, uint64 len, ptr err) -> uint64 {
     $if (!ring0_ok(g, session)) { gs64(err, 0, trap(g, E_FORBIDDEN_GOT)); $ret 0; }
     $if (len < CKH_SIZE + 16 || gl32(blob, 0) != CK_MAGIC || (gl32(blob, 4) != 1 && gl32(blob, 4) != 2)) { gs64(err, 0, E_CKPT_RESTORE); $ret 0; }
     $var: uint64 plain <- gl64(blob, 8);
@@ -1284,14 +1284,14 @@ $fn: zone_discard(ptr g, uint64 d) -> void {
     secure_zero(u_ptr(gl64(g, d)), 4096 + 2 * gl64(g, d + 8));
 }
 # save a checkpoint of the table (filter NO_ROW: all tenants, else one) into the zone. When it does not fit, the dead gaps are compacted away first and it is tried once more.
-$fn: got_ckpt_save(ptr g, uint64 session, uint64 filter, ptr err) -> uint64 {
+$fn: got_ckpt_save_unlocked(ptr g, uint64 session, uint64 filter, ptr err) -> uint64 {
     $if (!ring0_ok(g, session)) { gs64(err, 0, trap(g, E_FORBIDDEN_GOT)); $ret 0; }
     $var: uint64 attempt <- 0;
     $while (attempt < 2) {
         $var: uint64 est <- img_estimate(g, filter);
         $var: uint64 cap <- est + est // 2 + 4096;
         $var: ptr blob <- stage_alloc(cap);
-        $var: uint64 n <- got_ckpt_encode(g, session, filter, blob, cap, err);
+        $var: uint64 n <- got_ckpt_encode_unlocked(g, session, filter, blob, cap, err);
         $if (n != 0) {
             $var: uint64 zr <- zone_store(g, G_CKZ, blob, n);
             stage_free(blob, cap);
@@ -1299,37 +1299,37 @@ $fn: got_ckpt_save(ptr g, uint64 session, uint64 filter, ptr err) -> uint64 {
             gs64(err, 0, zr);
             $if (zr != E_CKPT_QUOTA) { $ret 0; }
         } $else { stage_free(blob, cap); }
-        $if (attempt == 0 && gl64(err, 0) == E_CKPT_QUOTA) { got_release_slots(g, session, 4); }
+        $if (attempt == 0 && gl64(err, 0) == E_CKPT_QUOTA) { got_release_slots_unlocked(g, session, 4); }
         $else { $ret 0; }
         attempt <- attempt + 1;
     }
     $ret 0;
 }
-$fn: got_ckpt_load(ptr g, uint64 session, ptr err) -> uint64 {
+$fn: got_ckpt_load_unlocked(ptr g, uint64 session, ptr err) -> uint64 {
     $if (!ring0_ok(g, session)) { gs64(err, 0, trap(g, E_FORBIDDEN_GOT)); $ret 0; }
     $var: uint64 cap <- gl64(g, G_CKZ + 8);
     $var: ptr blob <- stage_alloc(cap);
     $var: uint64 n <- zone_load(g, G_CKZ, blob, cap, err);
     $if (n == 0) { stage_free(blob, cap); $ret 0; }
-    $var: uint64 r <- got_ckpt_restore(g, session, blob, n, err);
+    $var: uint64 r <- got_ckpt_restore_unlocked(g, session, blob, n, err);
     stage_free(blob, cap);
     $ret r;
 }
 # a clean end of the task: the checkpoint is removed (one checkpoint per task, no disk growth)
-$fn: got_ckpt_finish(ptr g, uint64 session) -> uint64 {
+$fn: got_ckpt_finish_unlocked(ptr g, uint64 session) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     zone_discard(g, G_CKZ);
     $ret E_NONE;
 }
 # power failure or a thermal trip: the table is journaled inside the window or the previous journal entry stays the recovery point (E8313).
 # The time model is one microsecond per KiB of image.
-$fn: got_powerfail(ptr g, uint64 session, uint64 window_us, ptr err) -> uint64 {
+$fn: got_powerfail_unlocked(ptr g, uint64 session, uint64 window_us, ptr err) -> uint64 {
     $if (!ring0_ok(g, session)) { gs64(err, 0, trap(g, E_FORBIDDEN_GOT)); $ret 0; }
     $var: uint64 est <- img_estimate(g, NO_ROW);
     $if (est // 1024 > window_us) { gs64(err, 0, E_SHUTDOWN_CKPT); $ret 0; }
     $var: uint64 cap <- est + est // 2 + 4096;
     $var: ptr blob <- stage_alloc(cap);
-    $var: uint64 n <- got_ckpt_encode(g, session, NO_ROW, blob, cap, err);
+    $var: uint64 n <- got_ckpt_encode_unlocked(g, session, NO_ROW, blob, cap, err);
     $if (n == 0) { stage_free(blob, cap); $ret 0; }
     clock_advance(g, n // 1024);
     $var: uint64 zr <- zone_store(g, G_WALZ, blob, n);
@@ -1339,22 +1339,22 @@ $fn: got_powerfail(ptr g, uint64 session, uint64 window_us, ptr err) -> uint64 {
     $ret n;
 }
 # level 5: a double fault or machine check: the epoch consistent journal is committed and the fault becomes the typed E8309, never a panic
-$fn: got_emergency(ptr g, uint64 session, uint64 cause) -> uint64 {
+$fn: got_emergency_unlocked(ptr g, uint64 session, uint64 cause) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     fb_raise(g, 5);
     gs64(g, G_FLAGS, gl64(g, G_FLAGS) | GF_FALLBACK);
     $var: ptr err <- padd(g, G_SCR_MISC + 720);
-    got_powerfail(g, session, 1000000000, err);
+    got_powerfail_unlocked(g, session, 1000000000, err);
     clog_push(g, CL_RETIRE, cause, 5);
     $ret E_CATASTROPHIC;
 }
-$fn: got_wal_recover(ptr g, uint64 session, ptr err) -> uint64 {
+$fn: got_wal_recover_unlocked(ptr g, uint64 session, ptr err) -> uint64 {
     $if (!ring0_ok(g, session)) { gs64(err, 0, trap(g, E_FORBIDDEN_GOT)); $ret 0; }
     $var: uint64 cap <- gl64(g, G_WALZ + 8);
     $var: ptr blob <- stage_alloc(cap);
     $var: uint64 n <- zone_load(g, G_WALZ, blob, cap, err);
     $if (n == 0) { stage_free(blob, cap); $ret 0; }
-    $var: uint64 r <- got_ckpt_restore(g, session, blob, n, err);
+    $var: uint64 r <- got_ckpt_restore_unlocked(g, session, blob, n, err);
     stage_free(blob, cap);
     $if (r != 0 || gl64(err, 0) == E_NONE) { gs64(g, G_FLAGS, gl64(g, G_FLAGS) & (0xFFFFFFFFFFFFFFFF ^ GF_FALLBACK)); }
     $ret r;
@@ -1372,7 +1372,7 @@ $const: uint64 SIG_USR2  <- 12;
 $const: uint64 SIG_CONT  <- 18;
 $const: uint64 SIG_STOP  <- 19;
 $fn: sup_status(ptr g, ptr out) -> void {
-    gs64(out, 0, gl64(g, G_RUN)); gs64(out, 8, got_epoch(g)); gs64(out, 16, gl64(g, G_ROT_STATE)); gs64(out, 24, gl64(g, G_FB_LEVEL));
+    gs64(out, 0, gl64(g, G_RUN)); gs64(out, 8, got_epoch_unlocked(g)); gs64(out, 16, gl64(g, G_ROT_STATE)); gs64(out, 24, gl64(g, G_FB_LEVEL));
     gs64(out, 32, gl64(g, G_CRC_FAIL)); gs64(out, 40, gl64(g, G_TMR_FIX)); gs64(out, 48, gl64(g, G_SCRUB_LOST)); gs64(out, 56, rq_len(g));
     gs64(out, 64, clone_count(g)); gs64(out, 72, gl64(g, G_PRESSURE)); gs64(out, 80, gl64(g, G_TRAP6)); gs64(out, 88, gl64(g, G_TRAP7));
     gs64(out, 96, gl64(g, G_TRAP8)); gs64(out, 104, gl64(g, G_HANDLES_LIVE)); gs64(out, 112, set_count(g, origin_d(g)));
@@ -1435,7 +1435,7 @@ $fn: sup_reset(ptr g, uint64 session) -> uint64 {
     dedup_purge(g);
     cow_pool_trim(g, 0);
     dedup_trim(g);
-    got_reclaim(g);
+    got_reclaim_unlocked(g);
     gs64(g, G_SCRUB_LOST, 0);
     gs64(g, G_FLAGS, gl64(g, G_FLAGS) & (0xFFFFFFFFFFFFFFFF ^ GF_FALLBACK));
     gs64(g, G_SUP + 16, gl64(g, G_SUP + 16) + 1);
@@ -1452,11 +1452,11 @@ $fn: sup_on_signal(ptr g, uint64 session, uint64 sig) -> uint64 {
         $var: uint64 guard <- 0;
         $while (sup_drain(g, session, 64) > 0 && guard < 64) { guard <- guard + 1; }
         $var: ptr err <- padd(g, G_SCR_MISC + 720);
-        $if (gl64(g, G_WALZ) != 0) { got_powerfail(g, session, 1000000000, err); }
+        $if (gl64(g, G_WALZ) != 0) { got_powerfail_unlocked(g, session, 1000000000, err); }
     }
     $else $if (sig == SIG_HUP) { $if (!rotating(g)) { r <- rot_run(g, session); } }
-    $else $if (sig == SIG_USR1) { got_scrub(g, session, 4096); }
-    $else $if (sig == SIG_USR2) { r <- got_on_pressure(g, session, 1); }
+    $else $if (sig == SIG_USR1) { got_scrub_unlocked(g, session, 4096); }
+    $else $if (sig == SIG_USR2) { r <- got_on_pressure_unlocked(g, session, 1); }
     $else $if (sig == SIG_ALRM) { r <- rot_tick(g, session); }
     $else $if (sig == SIG_STOP) { sup_quiesce(g, session); }
     $else $if (sig == SIG_CONT) { r <- sup_resume(g, session); }
@@ -1527,9 +1527,9 @@ $fn: order_execute(ptr g, ptr order) -> uint64 {
     $else $if (op == ORD_DRAIN) { r <- sup_drain(g, s, a); }
     $else $if (op == ORD_RESET) { r <- sup_reset(g, s); }
     $else $if (op == ORD_ROTATE) { r <- rot_run(g, s); }
-    $else $if (op == ORD_PRESSURE) { r <- got_on_pressure(g, s, a); }
-    $else $if (op == ORD_SCRUB) { got_scrub(g, s, a); }
-    $else $if (op == ORD_CKPT) { got_ckpt_save(g, s, NO_ROW, padd(g, G_SCR_MISC + 720)); r <- gl64(padd(g, G_SCR_MISC + 720), 0); }
+    $else $if (op == ORD_PRESSURE) { r <- got_on_pressure_unlocked(g, s, a); }
+    $else $if (op == ORD_SCRUB) { got_scrub_unlocked(g, s, a); }
+    $else $if (op == ORD_CKPT) { got_ckpt_save_unlocked(g, s, NO_ROW, padd(g, G_SCR_MISC + 720)); r <- gl64(padd(g, G_SCR_MISC + 720), 0); }
     $else $if (op == ORD_SHUTDOWN) { r <- sup_on_signal_term(g, s); }
     $else { r <- E_POLICY_INVALID; }
     gs64(g, G_SESSION, saved);
@@ -1537,11 +1537,67 @@ $fn: order_execute(ptr g, ptr order) -> uint64 {
     $ret r;
 }
 $fn: sup_on_signal_term(ptr g, uint64 s) -> uint64 { $ret sup_on_signal(g, s, SIG_TERM); }
-$fn: got_order_accept(ptr g, ptr order) -> uint64 {
+$fn: got_order_accept_unlocked(ptr g, ptr order) -> uint64 {
     $var: uint64 v <- order_verify(g, order);
     $if (v != E_NONE) { $ret v; }
     gs64(g, G_ORDSEQ, gl64(order, 8));
     gs64(g, G_ORDOK, gl64(g, G_ORDOK) + 1);
     clog_push(g, CL_ORDER, gl64(order, 16), gl64(order, 8));
     $ret order_execute(g, order);
+}
+
+# ---- the entry points: one caller at a time; code inside this kernel calls the _unlocked forms directly ----
+$fn: got_ckpt_encode(ptr g, uint64 session, uint64 filter, ptr out, uint64 cap, ptr err) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_ckpt_encode_unlocked(g, session, filter, out, cap, err);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_ckpt_restore(ptr g, uint64 session, ptr blob, uint64 len, ptr err) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_ckpt_restore_unlocked(g, session, blob, len, err);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_ckpt_save(ptr g, uint64 session, uint64 filter, ptr err) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_ckpt_save_unlocked(g, session, filter, err);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_ckpt_load(ptr g, uint64 session, ptr err) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_ckpt_load_unlocked(g, session, err);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_ckpt_finish(ptr g, uint64 session) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_ckpt_finish_unlocked(g, session);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_powerfail(ptr g, uint64 session, uint64 window_us, ptr err) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_powerfail_unlocked(g, session, window_us, err);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_emergency(ptr g, uint64 session, uint64 cause) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_emergency_unlocked(g, session, cause);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_wal_recover(ptr g, uint64 session, ptr err) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_wal_recover_unlocked(g, session, err);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_order_accept(ptr g, ptr order) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_order_accept_unlocked(g, order);
+    got_lock_leave();
+    $ret r;
 }

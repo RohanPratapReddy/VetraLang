@@ -16,7 +16,7 @@ $const: uint64 G_HT_DDX   <- 14752;      # content hash and length -> the handle
 $const: uint64 G_HT_XEXEC <- 14784;      # the execution number of the layer above -> the execution of this table
 $const: uint64 AD_TOKEN_EPOCH_SHIFT <- 48;
 
-$fn: got_adapters_attach(ptr g, uint64 session) -> uint64 {
+$fn: got_adapters_attach_unlocked(ptr g, uint64 session) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     ad_g <- g;
     ad_s <- session;
@@ -27,13 +27,13 @@ $fn: ad_mask(ptr g, uint64 epoch) -> uint64 { $ret prf_mask(g, cur_key(g), 0x5EA
 $fn: ad_seal(int64 phys) -> int64 {
     $var: ptr g <- ad_g;
     $if (ptr_u(g) == 0 || !ring0_ok(g, ad_s) || (phys as uint64) >= (1 <&s AD_TOKEN_EPOCH_SHIFT)) { $ret 0 - (E_FORBIDDEN_GOT as int64); }
-    $var: uint64 ep <- got_epoch(g);
+    $var: uint64 ep <- got_epoch_unlocked(g);
     $ret ((((phys as uint64) ^ ad_mask(g, ep)) & 0xFFFFFFFFFFFF) | ((ep & 0xFFFF) <&s AD_TOKEN_EPOCH_SHIFT)) as int64;
 }
 $fn: ad_unseal(int64 token) -> int64 {
     $var: ptr g <- ad_g;
     $if (ptr_u(g) == 0 || !ring0_ok(g, ad_s)) { $ret 0 - (E_FORBIDDEN_GOT as int64); }
-    $var: uint64 ep <- got_epoch(g);
+    $var: uint64 ep <- got_epoch_unlocked(g);
     $if ((((token as uint64) >&s AD_TOKEN_EPOCH_SHIFT) & 0xFFFF) != (ep & 0xFFFF)) { trap(g, E_EPOCH_EXPIRED); $ret 0 - (E_EPOCH_EXPIRED as int64); }
     $ret (((token as uint64) & 0xFFFFFFFFFFFF) ^ ad_mask(g, ep)) as int64;
 }
@@ -42,7 +42,7 @@ $fn: ad_rotate() -> int64 {
     $if (ptr_u(g) == 0) { $ret 0 - (E_FORBIDDEN_GOT as int64); }
     $var: uint64 r <- rot_run(g, ad_s);
     $if (r != E_NONE) { $ret 0 - (r as int64); }
-    $ret got_epoch(g) as int64;
+    $ret got_epoch_unlocked(g) as int64;
 }
 # the canonical copy of a content: 0 when there is none (or its handle is gone)
 $fn: ad_dedup_lookup(int64 hash, int64 len) -> int64 {
@@ -110,4 +110,12 @@ $fn: ad_exec_of(ptr g, uint64 exec_id) -> uint64 {
     $var: uint64 xi <- ht_first(g, G_HT_XEXEC, exec_id);
     $if (xi == NO_ROW) { $ret 0; }
     $ret gl64(u_ptr(gl64(g, G_HT_XEXEC)), xi * 32 + 16);
+}
+
+# ---- the entry points: one caller at a time; code inside this kernel calls the _unlocked forms directly ----
+$fn: got_adapters_attach(ptr g, uint64 session) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_adapters_attach_unlocked(g, session);
+    got_lock_leave();
+    $ret r;
 }

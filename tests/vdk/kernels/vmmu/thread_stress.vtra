@@ -1,0 +1,36 @@
+# status: eight threads map, resolve and free on one unit at once; every mapping stays the caller's own and the tables still verify
+$import: common;
+$import: ../threads;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vmmu__/mmu;
+$var: Arr[uint64:2] wrong;
+$var: int64 unit_address;
+
+$unsafe $fn: worker(uint64 me) -> void {
+    $var: ptr m <- unit_address as ptr;
+    $var: int64 t <- g_tok;
+    $var: int64 tenant <- (1 + me % 4) as int64;
+    $var: int64 rw <- PERM_R | PERM_W;
+    $var: uint64 i <- 0;
+    $while (i < 3000) {
+        $var: int64 len <- 4096 * (1 + (i + me) % 3) as int64;
+        $var: int64 h <- vmmu_map_new(m, t, tenant, TIER_DRAM, len, 4096, rw, 0);
+        $if (h <= 0) { $var: uint64 w <- __atomic_add64__((&wrong) as ptr, 1); }
+        $else {
+            $if (vmmu_resolve(m, tenant, vmmu_handle_ptr(m, h), 8, ACC_READ) < 0) { $var: uint64 w2 <- __atomic_add64__(((&wrong) as ptr) + 8, 1); }
+            $if (vmmu_free(m, t, tenant, h) != 0) { $var: uint64 w3 <- __atomic_add64__((&wrong) as ptr, 1); }
+        }
+        i <- i + 1;
+    }
+}
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr m <- mk_unit(ARCH_X86_4, 8, 4096);
+    $if (m as int64 == 0) { $ret 1; }
+    unit_address <- m as int64;
+    $var: uint64 n <- 0;
+    $while (n < 8) { $if (thread_start(worker as uint64, n) <= 0) { $ret 2; } n <- n + 1; }
+    $if (!threads_wait()) { $ret 3; }
+    $if (wrong[0] != 0) { $ret 4; }
+    $if (wrong[1] != 0) { $ret 5; }
+    $if (tables_verify(m) != 0) { $ret 6; }
+    $ret 0;
+}

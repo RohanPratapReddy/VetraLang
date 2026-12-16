@@ -875,7 +875,7 @@ $fn: engine_route(ptr g, uint64 session, uint64 exec, uint64 call_key, uint64 bn
 $fn: ticket_mask(ptr g, uint64 exec, uint64 call_key, uint64 which, uint64 epoch) -> uint64 {
     $ret prf_mask(g, cur_key(g), mix64(exec ^ 0x5EED00000000) ^ mix64(call_key + which), epoch);
 }
-$fn: got_lookup(ptr g, uint64 session, uint64 exec, uint64 call_key, ptr out) -> uint64 {
+$fn: got_lookup_unlocked(ptr g, uint64 session, uint64 exec, uint64 call_key, ptr out) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     $var: uint64 i <- ht_first(g, G_HT_SERVE, call_key);
     $var: uint64 bnd <- 0;
@@ -889,7 +889,7 @@ $fn: got_lookup(ptr g, uint64 session, uint64 exec, uint64 call_key, ptr out) ->
     $if (ptr_u(b) == 0 || gl8(b, B_STATE) != 0) { $ret E_ENGINE_UNBOUND; }
     $var: ptr n <- nrow(g, gl64(b, B_NODE));
     $if (ptr_u(n) == 0 || gl8(n, N_STATE) != NS_READY) { $ret E_ENGINE_UNBOUND; }
-    $var: uint64 ep <- got_epoch(g);
+    $var: uint64 ep <- got_epoch_unlocked(g);
     gs64(out, 0, bnd ^ ticket_mask(g, exec, call_key, 1, ep));
     gs64(out, 8, ep);
     gs64(out, 16, gl8(b, B_ENG) ^ ticket_mask(g, exec, call_key, 2, ep));
@@ -897,9 +897,9 @@ $fn: got_lookup(ptr g, uint64 session, uint64 exec, uint64 call_key, ptr out) ->
     $ret E_NONE;
 }
 # decode a ticket (ring zero consumers): out gets the binding, the engine kind and the offset
-$fn: got_lookup_resolve(ptr g, uint64 session, uint64 exec, uint64 call_key, ptr tk, ptr out) -> uint64 {
+$fn: got_lookup_resolve_unlocked(ptr g, uint64 session, uint64 exec, uint64 call_key, ptr tk, ptr out) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
-    $if (gl64(tk, 8) != got_epoch(g)) { $ret trap(g, E_EPOCH_EXPIRED); }
+    $if (gl64(tk, 8) != got_epoch_unlocked(g)) { $ret trap(g, E_EPOCH_EXPIRED); }
     $var: uint64 ep <- gl64(tk, 8);
     $var: uint64 bnd <- gl64(tk, 0) ^ ticket_mask(g, exec, call_key, 1, ep);
     $var: ptr b <- brow(g, bnd);
@@ -1035,7 +1035,7 @@ $fn: rep_drop(ptr g) -> uint64 {
     $ret n;
 }
 # audit the handle rows against the replicas: a damaged or missing row comes back from its replica, or becomes a quarantined shell
-$fn: got_rows_audit(ptr g, uint64 session, ptr lost_out) -> uint64 {
+$fn: got_rows_audit_unlocked(ptr g, uint64 session, ptr lost_out) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     $if (rotating(g)) { $ret E_POLICY_VIOLATION; }
     rb_count(g, 48);
@@ -1374,7 +1374,7 @@ $const: uint64 ORD_EXEC_END      <- 36;
 $const: uint64 ORD_ROWS_AUDIT    <- 37;
 $fn: exec_order_accept(ptr g, ptr order) -> uint64 {
     $var: uint64 op <- gl64(order, 16);
-    $if (op < 32) { $ret got_order_accept(g, order); }
+    $if (op < 32) { $ret got_order_accept_unlocked(g, order); }
     $var: uint64 v <- order_verify(g, order);
     $if (v != E_NONE) { $ret v; }
     gs64(g, G_ORDSEQ, gl64(order, 8));
@@ -1391,9 +1391,29 @@ $fn: exec_order_accept(ptr g, ptr order) -> uint64 {
     $else $if (op == ORD_EXEC_RESUME) { r <- exec_resume(g, s, a); }
     $else $if (op == ORD_EXEC_REBUILD) { r <- exec_rebuild(g, s, a); }
     $else $if (op == ORD_EXEC_END) { r <- exec_end(g, s, a); }
-    $else $if (op == ORD_ROWS_AUDIT) { r <- got_rows_audit(g, s, padd(g, G_SCR_MISC + 1608)); }
+    $else $if (op == ORD_ROWS_AUDIT) { r <- got_rows_audit_unlocked(g, s, padd(g, G_SCR_MISC + 1608)); }
     $else { r <- E_POLICY_INVALID; }
     gs64(g, G_SESSION, saved);
     gs64(g, G_PKRU, saved_pk);
+    $ret r;
+}
+
+# ---- the entry points: one caller at a time; code inside this kernel calls the _unlocked forms directly ----
+$fn: got_lookup(ptr g, uint64 session, uint64 exec, uint64 call_key, ptr out) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_lookup_unlocked(g, session, exec, call_key, out);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_lookup_resolve(ptr g, uint64 session, uint64 exec, uint64 call_key, ptr tk, ptr out) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_lookup_resolve_unlocked(g, session, exec, call_key, tk, out);
+    got_lock_leave();
+    $ret r;
+}
+$fn: got_rows_audit(ptr g, uint64 session, ptr lost_out) -> uint64 {
+    got_lock_enter();
+    $var: uint64 r <- got_rows_audit_unlocked(g, session, lost_out);
+    got_lock_leave();
     $ret r;
 }
