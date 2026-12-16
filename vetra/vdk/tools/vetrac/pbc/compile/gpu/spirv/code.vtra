@@ -820,7 +820,7 @@ $fn: spv_gen_instr(ptr cx, ptr r) -> void {
     $var: int64 dst <- rd(r, 16);
     $var: int64 a <- 25;
     $var: int64 b <- 25;
-    $var: bool uses <- (op >= VO_ADD && op <= VO_GE) || op == VO_COPY || op == VO_STLOC || op == VO_LOAD || op == VO_STORE || op == VO_CAST || op == VO_BITCAST || op == VO_FSQRT || op == VO_SIMD || op == VO_SIMDMASK || op == VO_MEMCPY || op == VO_MEMZERO || op == VO_POPCNT || op == VO_BITREV || op == VO_FMA;
+    $var: bool uses <- (op >= VO_ADD && op <= VO_GE) || op == VO_COPY || op == VO_STLOC || op == VO_LOAD || op == VO_STORE || op == VO_CAST || op == VO_BITCAST || op == VO_FSQRT || op == VO_SIMD || op == VO_SIMDMASK || op == VO_MEMCPY || op == VO_MEMZERO || op == VO_POPCNT || op == VO_BITREV || op == VO_CLZ || op == VO_CTZ || op == VO_FMA;
     $if (uses) { a <- spv_temp_id(cx, rd(r, 24)); b <- spv_temp_id(cx, rd(r, 32)); }
     $var: int64 imm <- rd(r, 40);
     $var: int64 vt <- ty_mach(cx, rd(r, 8));
@@ -983,6 +983,29 @@ $fn: spv_gen_instr(ptr cx, ptr r) -> void {
         $if (op == VO_BITREV) { bop <- 204; }
         spv_op(cx, bop, 4); spv_w32(cx, rty); spv_w32(cx, bres); spv_w32(cx, a);
         spv_set_temp(cx, dst, bres);
+        $ret;
+    }
+    $if (op == VO_CLZ || op == VO_CTZ) {
+        # GLSL.std.450 FindUMsb (75) and FindILsb (73) of a value of up to 32 bits, both answering -1 for zero: the leading zeros are (width - 1) minus
+        # FindUMsb, the trailing zeros UMin (38) of FindILsb and the width; a narrow value is cut to its width first
+        $var: int64 zbits <- ty_bits(vt);
+        $var: int64 zx <- a;
+        $if (zbits < 32) {
+            $var: int64 zcut <- spv_next_id(cx);
+            spv_op(cx, SPV_OP_BAND, 5); spv_w32(cx, 4); spv_w32(cx, zcut); spv_w32(cx, a); spv_w32(cx, spv_const_of(cx, 4, (1 <&s zbits) - 1));
+            zx <- zcut;
+        }
+        $var: int64 zfind <- spv_next_id(cx);
+        $var: int64 zglsl <- 75;
+        $if (op == VO_CTZ) { zglsl <- 73; }
+        spv_op(cx, SPV_OP_EXT_INST, 6); spv_w32(cx, 4); spv_w32(cx, zfind); spv_w32(cx, 1); spv_w32(cx, zglsl); spv_w32(cx, zx);
+        $var: int64 zres <- spv_next_id(cx);
+        $if (op == VO_CLZ) {
+            spv_op(cx, SPV_OP_ISUB, 5); spv_w32(cx, 4); spv_w32(cx, zres); spv_w32(cx, spv_const_of(cx, 4, zbits - 1)); spv_w32(cx, zfind);
+        } $else {
+            spv_op(cx, SPV_OP_EXT_INST, 7); spv_w32(cx, 4); spv_w32(cx, zres); spv_w32(cx, 1); spv_w32(cx, 38); spv_w32(cx, zfind); spv_w32(cx, spv_const_of(cx, 4, zbits));
+        }
+        spv_set_temp(cx, dst, spv_norm(cx, zres, rd(r, 8)));
         $ret;
     }
     $if (op == VO_FSQRT) {

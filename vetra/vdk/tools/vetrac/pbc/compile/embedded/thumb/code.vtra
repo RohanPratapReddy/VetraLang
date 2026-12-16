@@ -176,7 +176,7 @@ $fn: th_bit_unary(ptr cx, int64 d, int64 a, int64 kind, int64 w) -> void {
     }
     th_store_result(cx, "r0", w, d);
 }
-# a conditional move of up to 32 bits on a Thumb 2 core: the value of c stays unless the condition word is not zero
+# a conditional move on a Thumb 2 core: the value of c stays unless the condition word is not zero
 $fn: th_select(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
     th_low(cx, a, "r0");
     th_low(cx, b, "r1");
@@ -184,6 +184,17 @@ $fn: th_select(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
     out_line(cx, "    cmp r0, #0");
     out_line(cx, "    it ne");
     out_line(cx, "    movne r2, r1");
+    $if (size_of_width(w) > 4) {
+        # the high words the same way, with the result of the low words kept in r3
+        out_line(cx, "    mov r3, r2");
+        th_high(cx, b, "r1");
+        th_high(cx, c, "r2");
+        out_line(cx, "    cmp r0, #0");
+        out_line(cx, "    it ne");
+        out_line(cx, "    movne r2, r1");
+        th_put(cx, "r3", "r2", d);
+        $ret;
+    }
     th_store_result(cx, "r2", w, d);
 }
 $fn: th_store_condition(ptr cx, ptr condition, int64 d) -> void {

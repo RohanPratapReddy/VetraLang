@@ -985,6 +985,8 @@ $fn: bo_native(ptr cx, int64 nat, int64 vo, int64 ty) -> bool {
     $if (target_rv(cx) && (rd(cx, C_FEATURES) & FEAT_ZBB) != 0) {
         $if (vo == VO_POPCNT || vo == VO_CLZ || vo == VO_CTZ || vo == VO_BSWAP) { $ret true; }
     }
+    # riscv64 with the Zicond extension named: a conditional move
+    $if (vo == VO_SELECT && target_rv(cx) && (rd(cx, C_FEATURES) & FEAT_ZICOND) != 0) { $ret true; }
     # amdgcn: count, leading and trailing zeros, bit reverse (scalar instructions); no byte swap instruction in the scalar set
     $if (target_amd(cx)) {
         $if (vo == VO_POPCNT || vo == VO_CLZ || vo == VO_CTZ || vo == VO_BITREV || vo == VO_BSWAP || vo == VO_FMA) { $ret true; }
@@ -995,10 +997,12 @@ $fn: bo_native(ptr cx, int64 nat, int64 vo, int64 ty) -> bool {
     }
     # a conditional move: cmov on x86_64, csel on aarch64, selp on nvptx64
     $if (vo == VO_SELECT && (rd(cx, C_TARGET) <= 1 || target_a64(cx) || target_ptx(cx))) { $ret true; }
-    # spirv: Fma of the GLSL set on floats, OpBitCount and OpBitReverse on 32 and 64 bit integers
+    # spirv: Fma of the GLSL set on floats, OpBitCount and OpBitReverse on 32 and 64 bit integers, FindUMsb and FindILsb for the leading and trailing zeros of up to 32 bits
     $if (target_spirv(cx)) {
         $if (vo == VO_FMA) { $ret true; }
         $if ((vo == VO_POPCNT || vo == VO_BITREV) && (ty_bits(ty) == 32 || ty_bits(ty) == 64)) { $ret true; }
+        # FindUMsb and FindILsb take 32 bit values; there is no byte swap instruction, so that stays on the shared expansion
+        $if ((vo == VO_CLZ || vo == VO_CTZ) && ty_bits(ty) <= 32) { $ret true; }
     }
     $ret false;
 }

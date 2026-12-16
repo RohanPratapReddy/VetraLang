@@ -7,7 +7,7 @@ $fn: pbc_usage() -> void {
     out_str(2, "usage: pbc [options] input.vbf -o output\n");
     out_str(2, "  -o file                  the executable (or the module of the GPU targets)\n");
     out_str(2, "  --target=name            x86_64-linux (default); aarch64-linux, riscv64-linux, x86_64 and aarch64 -freebsd,\n                           -netbsd, -openbsd, aarch64-android, x86_64 and aarch64 -windows and\n                           -macos, aarch64-ios, aarch64-ios-simulator, nvptx64, amdgcn, spirv (written, never run);\n                           riscv32, powerpc, thumb, x86, avr, msp430, mips, xtensa and the other chip families as assembly (-S), objects (-c) or programs (--ld=tool)\n  -O0 .. -O3               optimisation level\n");
-    out_str(2, "  --profile=dev|release    checks of the generated code\n  --features=list          optional extensions the code may use: zbb (riscv32, riscv64), popcnt (x86_64, tricore), fma (x86_64), coldfire_bits (m68k), nsau (xtensa), bitscan (arc); none by default\n  --gpu-arch=name, --gpu-baseline=name, --gpu-cubin-dir=dir   the GPU targets\n  --entry=name             the name of the kernel in the GPU output (default main)\n");
+    out_str(2, "  --profile=dev|release    checks of the generated code\n  --features=list          optional extensions the code may use: zbb (riscv32, riscv64), zicond (riscv64), popcnt (x86_64, tricore), fma (x86_64), coldfire_bits (m68k), nsau (xtensa), bitscan and swape (arc); none by default\n  --gpu-arch=name, --gpu-baseline=name, --gpu-cubin-dir=dir   the GPU targets\n  --entry=name             the name of the kernel in the GPU output (default main)\n");
     out_str(2, "  --dcv-recover FILE ...   DCVBF to source, key-gated (see the recovery section of the format)\n  --dcv-verify FILE [--seed HEX [--raw-key]]   the report of compl, then the recovery the seed allows\n  --dcv-inspect FILE       the sections of a DCVBF container\n");
     out_str(2, "  --help                   this text\n");
     out_str(2, "The container is trusted as native code: check its signature first.\n");
@@ -95,10 +95,12 @@ $fn: main(int64 argc, ptr argv) -> int64 {
                 $if (fe - fi == 3 && mem_eq(fv + fi, "zbb", 3)) { fl <- fl | FEAT_ZBB; }
                 $else $if (fe - fi == 6 && mem_eq(fv + fi, "popcnt", 6)) { fl <- fl | FEAT_POPCNT; }
                 $else $if (fe - fi == 3 && mem_eq(fv + fi, "fma", 3)) { fl <- fl | FEAT_FMA; }
+                $else $if (fe - fi == 5 && mem_eq(fv + fi, "swape", 5)) { fl <- fl | FEAT_SWAPE; }
+                $else $if (fe - fi == 6 && mem_eq(fv + fi, "zicond", 6)) { fl <- fl | FEAT_ZICOND; }
                 $else $if (fe - fi == 13 && mem_eq(fv + fi, "coldfire_bits", 13)) { fl <- fl | FEAT_COLDFIRE_BITS; }
                 $else $if (fe - fi == 4 && mem_eq(fv + fi, "nsau", 4)) { fl <- fl | FEAT_NSAU; }
                 $else $if (fe - fi == 7 && mem_eq(fv + fi, "bitscan", 7)) { fl <- fl | FEAT_BITSCAN; }
-                $else { out_str(2, "pbc: unknown feature in --features (known: zbb for riscv32 and riscv64, popcnt for x86_64 and tricore, fma for x86_64, coldfire_bits for m68k, nsau for xtensa, bitscan for arc)\n"); $ret 2; }
+                $else { out_str(2, "pbc: unknown feature in --features (known: zbb for riscv32 and riscv64, zicond for riscv64, popcnt for x86_64 and tricore, fma for x86_64, coldfire_bits for m68k, nsau for xtensa, bitscan and swape for arc)\n"); $ret 2; }
                 fi <- fe + 1;
             }
             wr(cx, C_FEATURES, fl);

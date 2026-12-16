@@ -106,6 +106,19 @@ $fn: arc_test_zero(ptr cx, int64 t) -> void {
 $fn: arc_bit_unary(ptr cx, int64 d, int64 a, int64 kind, int64 w) -> void {
     $var: int64 bits <- size_of_width(w) * 8;
     arc_get_a(cx, a);
+    $if (kind == BU_SWAP) {
+        # SWAPE (the swap option) reverses the four bytes of a word; a 16 bit value is moved down, a 64 bit one has its words exchanged
+        out_line(cx, "    swape r0, r0");
+        $if (bits == 16) { out_line(cx, "    lsr r0, r0, 16"); }
+        $if (bits == 64) {
+            out_line(cx, "    swape r1, r1");
+            out_line(cx, "    mov r2, r0");
+            out_line(cx, "    mov r0, r1");
+            out_line(cx, "    mov r1, r2");
+        }
+        arc_store_result(cx, w, d);
+        $ret;
+    }
     $if (bits == 8) { out_line(cx, "    extb r0, r0"); }
     $if (bits == 16) { out_line(cx, "    exth r0, r0"); }
     $if (kind == BU_LEADING) {

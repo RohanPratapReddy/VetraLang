@@ -211,3 +211,12 @@ Not done yet (next):
 - TriCore: POPCNT.W for the count of ones (with `popcnt`), 64 bit by the sum of both words.
 - SPARC V8 has no such instruction; fma on chips has no float unit to attach to.
 - Not run: suite, assembler checks (no assembler for xtensa, arc, msp430, pic24, tricore; ColdFire opcode numbers unverified), any chip execution.
+
+### Status: SPIR-V zeros, riscv64 Zicond, Thumb 64 bit select, ARC byte order, chip options (code and builds only)
+- SPIR-V: leading zeros as (width - 1) minus GLSL FindUMsb, trailing zeros as UMin of FindILsb and the width, for values of up to 32 bits (narrow values are cut to their width first). No byte swap instruction exists in SPIR-V, so that stays on the shared expansion; 64 bit zero counts too (FindUMsb and FindILsb take 32 bit operands).
+- riscv64: native conditional move with czero.eqz, czero.nez and or, when `--features=zicond` is named.
+- Thumb 2: the conditional move also covers 64 bit values (two passes of cmp, it ne, movne).
+- ARC: SWAPE (the swap option) for the byte order, `--features=swape`; 16 bit moved down, 64 bit with the words exchanged.
+- Chip registry: new setting `options` (comma separated names of `--features`). The chip description feeds `na_bit_mask`, so a chip names its own options instead of the command line. Set for esp32 and esp8266 (`nsau`; XCHAL_HAVE_NSA is 1 in the core configuration headers of the maker, also inherited by the s2 and s3). Not set for ARC, TriCore or ColdFire chips: the manuals list the options as optional and no source in the folder says which a given chip has.
+- Still not coded: SPARC V8 (no instruction), fma on chips (no float unit).
+- Checks owed: suite, assembler checks, execution (not run on request).

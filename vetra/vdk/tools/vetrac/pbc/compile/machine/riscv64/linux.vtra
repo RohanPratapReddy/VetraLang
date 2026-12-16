@@ -918,6 +918,16 @@ $fn: rv_gen_fma(ptr cx, ptr r) -> void {
     rv_from_float(cx, ty, 10, 0);
     rv_st(cx, rd(r, 16));
 }
+# a conditional move with the Zicond extension named (czero.eqz and czero.nez): the true value is kept when the condition byte is not zero, the false value when
+# it is, and or joins them
+$fn: rv_gen_select(ptr cx, ptr r) -> void {
+    rv_ld(cx, 10, rd(r, 24)); rv_ld(cx, 11, rd(r, 32)); rv_ld(cx, 12, rd(r, 40));
+    rv_i(cx, 0x13, 7, 10, 10, 255);
+    rv_r(cx, 0x33, 5, 0x07, 11, 11, 10);
+    rv_r(cx, 0x33, 7, 0x07, 12, 12, 10);
+    rv_r(cx, 0x33, 6, 0, 10, 11, 12);
+    rv_st(cx, rd(r, 16));
+}
 $fn: rv_gen_instr(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
     $var: int64 ty <- ty_mach(cx, rd(r, 8));
@@ -936,6 +946,7 @@ $fn: rv_gen_instr(ptr cx, ptr r) -> void {
     $if (op >= VO_SHL && op <= VO_ROR) { rv_gen_shift(cx, r); $ret; }
     $if (op == VO_FMA) { rv_gen_fma(cx, r); $ret; }
     $if (op >= VO_POPCNT && op <= VO_BITREV) { rv_gen_bitop(cx, r); $ret; }
+    $if (op == VO_SELECT) { rv_gen_select(cx, r); $ret; }
     $if (op == VO_NEG) { rv_ld(cx, 10, a); rv_sub(cx, 10, 0, 10); rv_norm(cx, 10, 10, ty); rv_st(cx, dst); $ret; }
     $if (op == VO_NOT) { rv_ld(cx, 10, a); rv_i(cx, 0x13, 4, 10, 10, 0 - 1); rv_norm(cx, 10, 10, ty); rv_st(cx, dst); $ret; }
     $if (op == VO_LNOT) { rv_ld(cx, 10, a); rv_i(cx, 0x13, 4, 10, 10, 1); rv_st(cx, dst); $ret; }

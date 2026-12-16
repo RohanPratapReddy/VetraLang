@@ -36,7 +36,43 @@ $fn: na_target(ptr name) -> int64 {
     $ret 0 - 1;
 }
 # the bit operations the chip path writes as instructions: bits 0 to 4 for values of up to 32 bits and bits 8 to 12 for 64 bit values (count, leading zeros, trailing zeros, byte order, bit order)
-$fn: na_bit_mask(ptr cx, int64 features) -> int64 {
+# whether the text from "from" up to "to" is the word
+$fn: na_word_is(ptr text, int64 from, int64 to, ptr word) -> bool {
+    $if (str_len(word) != to - from) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i < to - from) {
+        $if (byte_at(text, from + i) != byte_at(word, i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+# the features the description of the chip names in its setting "options", a list of the names of --features separated by commas
+$fn: na_chip_features(ptr cx) -> int64 {
+    $if (!chip_given(cx)) { $ret 0; }
+    $var: ptr s <- chip_setting(cx, "options");
+    $if (s as int64 == 0) { $ret 0; }
+    $var: ptr text <- rdp(s, CS_VALUE);
+    $var: int64 found <- 0;
+    $var: int64 from <- 0;
+    $var: int64 i <- 0;
+    $loop {
+        $var: int64 c <- byte_at(text, i);
+        $if (c == 44 || c == 0) {
+            $if (na_word_is(text, from, i, "zbb")) { found <- found | FEAT_ZBB; }
+            $if (na_word_is(text, from, i, "popcnt")) { found <- found | FEAT_POPCNT; }
+            $if (na_word_is(text, from, i, "coldfire_bits")) { found <- found | FEAT_COLDFIRE_BITS; }
+            $if (na_word_is(text, from, i, "nsau")) { found <- found | FEAT_NSAU; }
+            $if (na_word_is(text, from, i, "bitscan")) { found <- found | FEAT_BITSCAN; }
+            $if (na_word_is(text, from, i, "swape")) { found <- found | FEAT_SWAPE; }
+            $if (c == 0) { $break; }
+            from <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $ret found;
+}
+$fn: na_bit_mask(ptr cx, int64 given) -> int64 {
+    $var: int64 features <- given | na_chip_features(cx);
     $var: int64 t <- rd(cx, X_TARGET);
     # RISC-V 32 with the B extension named in --features=zbb: count, leading and trailing zeros and the byte order of up to 32 bits
     $if (t == TARGET_RISCV32) {
@@ -59,8 +95,10 @@ $fn: na_bit_mask(ptr cx, int64 features) -> int64 {
     }
     # ARC: FLS and FFS (the bit scan option) for the leading and trailing zeros of up to 32 bits, when named in --features=bitscan
     $if (t == TARGET_ARC) {
-        $if ((features & FEAT_BITSCAN) != 0) { $ret 0x0006; }
-        $ret 0;
+        $var: int64 arc_mask <- 0;
+        $if ((features & FEAT_BITSCAN) != 0) { arc_mask <- 0x0006; }
+        $if ((features & FEAT_SWAPE) != 0) { arc_mask <- arc_mask | 0x0808; }
+        $ret arc_mask;
     }
     # MSP430: SWPB for the byte order of 16, 32 and 64 bit values. PIC24: SWAP and EXCH likewise
     $if (t == TARGET_MSP430 || t == TARGET_PIC24) { $ret 0x0808; }
@@ -80,7 +118,7 @@ $fn: na_bit_mask(ptr cx, int64 features) -> int64 {
         $var: int64 core <- rd(cx, X_CORE);
         # rev: the cores of ARMv6-M, ARMv8-M base and ARMv6K have it; clz and rbit as well on the Thumb 2 cores, which are every other core, and the core that is not named
         # (the assembler is then given ARMv8-M main, see assembler_args); the cores before ARMv6 have neither
-        $var: int64 m <- 0x1081E;
+        $var: int64 m <- 0x101081E;
         $if (core == CORE_ARMV6M || core == CORE_ARMV8M_BASE || core == CORE_ARMV6K) { m <- 0x0808; }
         $if (core == CORE_ARMV4T || core == CORE_ARMV5TE) { m <- 0; }
         $ret m;
