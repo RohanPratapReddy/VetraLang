@@ -59,6 +59,20 @@ All 1,928 are gone. `tools/adv_math_gen/catalog_overlay.py` resolves the table c
 
 No cell that computed before became text. Checked by compiling all 122 table entry points and accessors, and by `tests/vdk/vlib_run/resolved_*_test.vtra` (148 rows of three packages against CPython on the workbook formulas). The `plain_*.vtra` build form was not regenerated: it treats these rows as before. `tests/vdk/engines/math`: the Python checks point at the old `vdk/engines` path and do not run, and case 10 of `selftest.vtra`, which loads no catalog table, fails.
 
+## Constants of the missing libraries
+
+Generated from each language's own tooling, so no value is typed by hand:
+
+| Source | Generator | Output |
+| :--- | :--- | :--- |
+| Rust `libc` (Linux, macOS, Windows) | `tools/gen_rust_libc_vtra.py` (rustc) | `_base/os/libc_consts/` |
+| Go standard library and modules | `tools/port_consts/goconst` (go/types) | `ports/go/` |
+| Python standard library and packages | `tools/port_consts/pyconst.py` | `ports/python/` |
+| Node | `tools/port_consts/jsconst.js` | `ports/javascript/` |
+| JDK | `tools/port_consts/JavaConst.java` | `ports/java/` |
+
+All modules compile and `tests/vdk/vlib_run/ports_test.vtra` reads some back. Audit: found 13,879 → 50,599, missing 284,923 → 248,168. These are values only: no function, method or type of those libraries was ported. About 116,000 of the missing rows are functions and methods, 84,000 constants and variables (49,000 of them `libc` values of platforms whose Rust target is not installed here; most others are not numbers or strings), 28,000 types and 11,000 fields.
+
 ## How it was checked
 
 `tools/ledger_audit.py` processes every row of every ledger table (`python3 -I tools/ledger_audit.py <output dir>`; it writes `rows.tsv`, one line per ledger row, `families.tsv`, `regress.tsv` and `summary.txt`). Two runs give identical output. `pdf_inventory.tsv` is checked against the ledger ids.

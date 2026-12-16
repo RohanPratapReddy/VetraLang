@@ -1,0 +1,22 @@
+$lang: 6;
+# Values of the generated constant modules that are known independently of the generators.
+$import: ../../../vetra/vdk/vre/vlib/ports/go/math;
+$import: ../../../vetra/vdk/vre/vlib/ports/go/time;
+$import: ../../../vetra/vdk/vre/vlib/ports/python/string;
+$import: ../../../vetra/vdk/vre/vlib/ports/java/java_lang;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$fn: main() -> int64 {
+    $var: int64 bad <- 0;
+    $if (MaxInt32 != 2147483647) { bad <- bad + 1; say("MaxInt32\n"); }
+    $if (MaxUint64 != 0xFFFFFFFFFFFFFFFF) { bad <- bad + 1; say("MaxUint64\n"); }
+    $if (SmallestNonzeroFloat64 <= 0.0) { bad <- bad + 1; say("SmallestNonzeroFloat64\n"); }
+    $if (Hour != 3600000000000) { bad <- bad + 1; say("Hour\n"); }
+    $var: str v_RFC3339 <- RFC3339;
+    $if (v_RFC3339.len != 25) { bad <- bad + 1; say("RFC3339\n"); }
+    $var: str v_ascii_lowercase <- ascii_lowercase;
+    $if (v_ascii_lowercase.len != 26) { bad <- bad + 1; say("ascii_lowercase\n"); }
+    $var: str v_punctuation <- punctuation;
+    $if (v_punctuation.len != 32) { bad <- bad + 1; say("punctuation\n"); }
+    $if (Integer_MIN_VALUE != 0 - 2147483648) { bad <- bad + 1; say("Integer_MIN_VALUE\n"); }
+    $ret bad;
+}

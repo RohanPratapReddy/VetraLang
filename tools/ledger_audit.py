@@ -576,6 +576,16 @@ def libc_platform(unit):
     return None
 
 
+# constants generated per unit under ports/<language>; line 2 of a module names its unit
+PORT_CONSTS = {}
+for _f in glob.glob(V + "/ports/*/*.vtra"):
+    _lines = open(_f).read().split("\n")
+    _m = re.match(r"# \S+ : constants of (\S+) (\S+)\. Generated", _lines[1])
+    if _m:
+        _names = {l.split()[2] for l in _lines if l.startswith("$const: ")}
+        PORT_CONSTS[_m.group(1), _m.group(2)] = (os.path.relpath(os.path.dirname(_f), V), _names)
+
+
 def aliased(lang, unit, name):
     """(vlib name, entries, different contract) for a row that vlib answers under another name"""
     parts = [p for p in re.split(r"::|\.", strip_name(name)) if p]
@@ -688,6 +698,11 @@ def lookup(lang, unit, name, kind, arity, module, vname):
         platform = libc_platform(unit)
         if platform and leaf in LIBC_CONSTS[platform]:
             offer(leaf, LIBC_CONSTS[platform][leaf], "constant")
+    if not res and kind in ("constant", "variable", "enumerator", "property") and (lang, unit) in PORT_CONSTS:
+        package, names = PORT_CONSTS[lang, unit]
+        ident = re.sub(r"\W", "_", name)
+        if ident in names:
+            offer(ident, [(package, "const", "ok", None)], "constant")
     # a C constant is named by its whole identifier, so the same constant anywhere under _base is that constant
     # Go syscall and the Python modules over the C headers reuse those identifiers with the same Linux values
     shared = lang == "c" or (lang, unit) in {("go", "syscall")} or (lang == "python" and unit in (
