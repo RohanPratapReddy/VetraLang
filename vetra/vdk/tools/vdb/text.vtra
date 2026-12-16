@@ -1,0 +1,66 @@
+$lang: 6;
+# ============================================================================
+# text: numbers to text, words of a command line and lines of standard input
+# ============================================================================
+
+$import: ../tool_support/host_io::*;
+
+$fn: db_hex(v: uint64) -> str {
+    $var: str digits <- "0123456789abcdef";
+    $var: str out <- "";
+    $var: uint64 n <- v;
+    $loop {
+        out <- digits.slice(n % 16, n % 16 + 1) + out;
+        n <- n // 16;
+        $if (n == 0) {
+            $break;
+        }
+    }
+    $ret "0x" + out;
+}
+$fn: db_decimal(v: uint64) -> str {
+    $var: str digits <- "0123456789";
+    $var: str out <- "";
+    $var: uint64 n <- v;
+    $loop {
+        out <- digits.slice(n % 10, n % 10 + 1) + out;
+        n <- n // 10;
+        $if (n == 0) {
+            $break;
+        }
+    }
+    $ret out;
+}
+$fn: db_words(line: str) -> $list[str] {
+    $var: $list[str] parts <- h_split(line, 32);
+    $var: $list[str] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $if (parts[i].length > 0) {
+            out.push(parts[i]);
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+# one line of standard input, byte by byte, so that the program being debugged can read what follows; false at the end
+$fn: db_read_line(line: &mut str) -> bool {
+    $var: ptr one <- $sys_mmap(4096) as ptr;
+    $var: $list[uint8] d <- [];
+    $var: bool got <- false;
+    $while (d.len() < 4096) {
+        $if ($sys_read(0, one, 1) != 1) {
+            $break;
+        }
+        got <- true;
+        $if (load_u8(one) == 10) {
+            $break;
+        }
+        d.push(load_u8(one));
+    }
+    $sys_munmap(one, 4096);
+    *line <- h_str_range(&d, 0, d.len());
+    $ret got;
+}
+
+$export: $all;

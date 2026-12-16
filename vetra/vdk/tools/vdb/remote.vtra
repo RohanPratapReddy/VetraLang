@@ -1,0 +1,554 @@
+$lang: 6;
+# ============================================================================
+# remote: a target behind a GDB remote server: a debug probe of a microcontroller (OpenOCD, J-Link, pyOCD, Black Magic, avarice,
+# mspdebug), an emulator (QEMU, simavr), or a debug server of an operating system (gdbserver, lldb-server, debugserver).
+# ============================================================================
+
+$import: ../tool_support/host_io::*;
+$import: ./text::*;
+$import: ./arch::*;
+$import: ./rsp::*;
+$import: ./symbols::*;
+
+$struct: DbPoint {
+    uint64 number;
+    uint64 address;
+    # the type of the Z packet: 0 software, 1 hardware, 2 write, 3 read, 4 access
+    uint64 type;
+    uint64 kind;
+    bool enabled;
+    bool once;
+    uint64 hits;
+    uint64 ignore;
+}
+$struct: DbRemote {
+    DbLink link;
+    DbArch arch;
+    bool live;
+    uint64 next_number;
+    $list[DbPoint] points;
+}
+
+$fn: db_remote_new() -> DbRemote {
+    $var: DbRemote t;
+    t.link <- db_link_new();
+    t.arch <- db_arch_empty("", 4, false, 4);
+    t.live <- false;
+    t.next_number <- 1;
+    t.points <- [];
+    $ret t;
+}
+
+$fn: db_hex_digit(c: uint8) -> int64 {
+    $if (c >= 48 && c <= 57) { $ret (c - 48) as int64; }
+    $if (c >= 97 && c <= 102) { $ret (c - 87) as int64; }
+    $if (c >= 65 && c <= 70) { $ret (c - 55) as int64; }
+    $ret 0 - 1;
+}
+# the bytes of a text of hexadecimal pairs, up to the first thing that is not a pair
+$fn: db_unhex(text: str) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i + 1 < text.length) {
+        $var: int64 h <- db_hex_digit(text.byte_at(i));
+        $var: int64 l <- db_hex_digit(text.byte_at(i + 1));
+        $if (h < 0 || l < 0) {
+            $break;
+        }
+        out.push((h * 16 + l) as uint8);
+        i <- i + 2;
+    }
+    $ret out;
+}
+$fn: db_tohex(data: &$list[uint8]) -> str {
+    $var: str digits <- "0123456789abcdef";
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < data.len()) {
+        out.push(digits.byte_at((data[i] >&s 4) as uint64));
+        out.push(digits.byte_at((data[i] & 15) as uint64));
+        i <- i + 1;
+    }
+    $ret h_str_range(&out, 0, out.len());
+}
+# a number without the 0x, as the protocol writes it
+$fn: db_wire(v: uint64) -> str {
+    $var: str h <- db_hex(v);
+    $ret h.slice(2, h.length);
+}
+# the value of bytes in the order of the target
+$fn: db_value(t: &DbRemote, data: &$list[uint8], at: uint64, count: uint64) -> uint64 {
+    $var: uint64 out <- 0;
+    $var: uint64 i <- 0;
+    $while (i < count && i < 8 && at + i < data.len()) {
+        $var: uint64 shift <- i * 8;
+        $if (t.arch.big_endian) {
+            shift <- (count - 1 - i) * 8;
+        }
+        out <- out | ((data[at + i] as uint64) <&s shift);
+        i <- i + 1;
+    }
+    $ret out;
+}
+$fn: db_value_bytes(t: &DbRemote, value: uint64, count: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $var: uint64 shift <- i * 8;
+        $if (t.arch.big_endian) {
+            shift <- (count - 1 - i) * 8;
+        }
+        $var: uint8 b <- 0;
+        $if (shift < 64) {
+            b <- ((value >&s shift) & 255) as uint8;
+        }
+        out.push(b);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# ---- what the server describes ----------------------------------------------------------------------------------------------------------
+# a whole document of qXfer, read in pieces; false when the server has none
+$fn: db_transfer(t: &mut DbRemote, object: str, annex: str, out: &mut str) -> bool {
+    $var: str all <- "";
+    $var: uint64 at <- 0;
+    $while (at < 1048576) {
+        $var: str r <- "";
+        $if (!db_ask(&mut t.link, "qXfer:" + object + ":read:" + annex + ":" + db_wire(at) + ",ffb", &mut r)) {
+            $ret false;
+        }
+        $if (r.length == 0 || !(r.byte_at(0) == 109 || r.byte_at(0) == 108)) {
+            $ret false;
+        }
+        all <- all + r.slice(1, r.length);
+        at <- at + r.length - 1;
+        $if (r.byte_at(0) == 108 || r.length == 1) {
+            $break;
+        }
+    }
+    *out <- all;
+    $ret all.length > 0;
+}
+# the value of an attribute inside one tag; "" when it is not there
+$fn: db_attribute(tag: str, name: str) -> str {
+    $var: str key <- " " + name + "=\"";
+    $var: int64 at <- tag.find(key);
+    $if (at < 0) {
+        $ret "";
+    }
+    $var: uint64 from <- at as uint64 + key.length;
+    $var: uint64 end <- from;
+    $while (end < tag.length && tag.byte_at(end) != 34) {
+        end <- end + 1;
+    }
+    $ret tag.slice(from, end);
+}
+# the registers of a target description, following its includes
+$fn: db_read_description(t: &mut DbRemote, annex: str, regs: &mut $list[DbReg], next: &mut uint64, depth: int64) -> bool {
+    $var: str doc <- "";
+    $if (depth > 4 || !db_transfer(t, "features", annex, &mut doc)) {
+        $ret false;
+    }
+    $var: $list[str] tags <- h_split(doc, 60);
+    $var: uint64 i <- 0;
+    $while (i < tags.len()) {
+        $var: str tag <- tags[i];
+        i <- i + 1;
+        $if (tag.starts_with("xi:include")) {
+            db_read_description(t, db_attribute(tag, "href"), regs, next, depth + 1);
+        } $else $if (tag.starts_with("reg ")) {
+            $var: DbReg r;
+            r.name <- db_attribute(tag, "name");
+            r.bits <- 0;
+            r.offset <- 0;
+            $var: uint64 bits <- 0;
+            $if (db_parse_number(db_attribute(tag, "bitsize"), false, &mut bits)) {
+                r.bits <- bits;
+            }
+            $var: uint64 number <- 0;
+            $if (db_parse_number(db_attribute(tag, "regnum"), false, &mut number)) {
+                *next <- number;
+            }
+            r.number <- *next;
+            *next <- *next + 1;
+            regs.push(r);
+        }
+    }
+    $ret regs.len() > 0;
+}
+# the "g" packet holds the registers in the order of their numbers
+$fn: db_layout(regs: &$list[DbReg]) -> $list[DbReg] {
+    $var: $list[DbReg] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < regs.len()) {
+        out.push(regs[i]);
+        $var: uint64 k <- out.len() - 1;
+        $while (k > 0 && out[k - 1].number > out[k].number) {
+            $var: DbReg swap <- out[k - 1];
+            out[k - 1] <- out[k];
+            out[k] <- swap;
+            k <- k - 1;
+        }
+        i <- i + 1;
+    }
+    $var: uint64 offset <- 0;
+    i <- 0;
+    $while (i < out.len()) {
+        out[i].offset <- offset;
+        offset <- offset + (out[i].bits + 7) // 8;
+        i <- i + 1;
+    }
+    $ret out;
+}
+# the register description of the LLDB servers, one register a request
+$fn: db_read_register_info(t: &mut DbRemote, regs: &mut $list[DbReg]) -> bool {
+    $var: uint64 n <- 0;
+    $while (n < 1024) {
+        $var: str r <- "";
+        $if (!db_ask(&mut t.link, "qRegisterInfo" + db_wire(n), &mut r) || !r.starts_with("name:")) {
+            $break;
+        }
+        $var: DbReg reg;
+        reg.name <- "";
+        reg.bits <- 0;
+        reg.number <- n;
+        reg.offset <- 0;
+        $var: str generic <- "";
+        $var: bool part <- false;
+        $var: $list[str] fields <- h_split(r, 59);
+        $var: uint64 i <- 0;
+        $while (i < fields.len()) {
+            $var: $list[str] pair <- h_split(fields[i], 58);
+            i <- i + 1;
+            $if (pair.len() < 2) {
+                $continue;
+            }
+            $var: uint64 v <- 0;
+            $if (pair[0] == "name") { reg.name <- pair[1]; }
+            $if (pair[0] == "generic") { generic <- pair[1]; }
+            $if (pair[0] == "container-regs") { part <- true; }
+            $if (pair[0] == "bitsize" && db_parse_number(pair[1], false, &mut v)) { reg.bits <- v; }
+            $if (pair[0] == "offset" && db_parse_number(pair[1], false, &mut v)) { reg.offset <- v; }
+        }
+        n <- n + 1;
+        $if (part) {
+            $continue;
+        }
+        regs.push(reg);
+        $if (generic == "pc") { t.arch.pc <- (regs.len() - 1) as int64; }
+        $if (generic == "sp") { t.arch.sp <- (regs.len() - 1) as int64; }
+        $if (generic == "fp") { t.arch.fp <- (regs.len() - 1) as int64; }
+        $if (generic == "ra") { t.arch.link <- (regs.len() - 1) as int64; }
+    }
+    $ret regs.len() > 0;
+}
+$fn: db_describe(t: &mut DbRemote) -> void {
+    $var: $list[DbReg] regs <- [];
+    $var: uint64 next <- 0;
+    $if (db_read_description(t, "target.xml", &mut regs, &mut next, 0)) {
+        t.arch.regs <- db_layout(&regs);
+        db_arch_apply_roles(&mut t.arch);
+        # servers name the frame and link registers in more than one way
+        $if (t.arch.fp < 0) { t.arch.fp <- db_reg_find(&t.arch, "x8"); }
+        $if (t.arch.link < 0) { t.arch.link <- db_reg_find(&t.arch, "lr"); }
+        $if (t.arch.pc < 0) { t.arch.pc <- db_reg_find(&t.arch, "pc"); }
+        $if (t.arch.sp < 0) { t.arch.sp <- db_reg_find(&t.arch, "sp"); }
+        $ret;
+    }
+    $var: $list[DbReg] info <- [];
+    $var: int64 pc <- t.arch.pc;
+    t.arch.pc <- 0 - 1;
+    t.arch.sp <- 0 - 1;
+    t.arch.fp <- 0 - 1;
+    t.arch.link <- 0 - 1;
+    $if (db_read_register_info(t, &mut info)) {
+        t.arch.regs <- info;
+    } $else {
+        db_arch_apply_roles(&mut t.arch);
+    }
+}
+
+$fn: db_remote_connect(t: &mut DbRemote, place: str) -> bool {
+    $if (!db_link_open(&mut t.link, place)) {
+        $ret false;
+    }
+    $var: str r <- "";
+    $if (!db_ask(&mut t.link, "qSupported:swbreak+;hwbreak+;xmlRegisters=i386,arm,mips", &mut r)) {
+        $ret false;
+    }
+    db_describe(t);
+    t.live <- db_ask(&mut t.link, "?", &mut r) && !(r.starts_with("W") || r.starts_with("X"));
+    $ret t.link.open;
+}
+
+# ---- registers and memory ---------------------------------------------------------------------------------------------------------------
+$fn: db_remote_register(t: &mut DbRemote, index: int64, value: &mut uint64) -> bool {
+    $if (index < 0 || index as uint64 >= t.arch.regs.len()) {
+        $ret false;
+    }
+    $var: DbReg reg <- t.arch.regs[index as uint64];
+    $var: uint64 size <- (reg.bits + 7) // 8;
+    $var: str r <- "";
+    # one register by number; a server without "p" sends all of them
+    $if (db_ask(&mut t.link, "p" + db_wire(reg.number), &mut r) && r.length >= size * 2 && !r.starts_with("E")) {
+        $var: $list[uint8] one <- db_unhex(r);
+        *value <- db_value(t, &one, 0, size);
+        $ret true;
+    }
+    $if (!db_ask(&mut t.link, "g", &mut r)) {
+        $ret false;
+    }
+    $var: $list[uint8] all <- db_unhex(r);
+    $if (reg.offset + size > all.len()) {
+        $ret false;
+    }
+    *value <- db_value(t, &all, reg.offset, size);
+    $ret true;
+}
+$fn: db_remote_set_register(t: &mut DbRemote, index: int64, value: uint64) -> bool {
+    $if (index < 0 || index as uint64 >= t.arch.regs.len()) {
+        $ret false;
+    }
+    $var: DbReg reg <- t.arch.regs[index as uint64];
+    $var: uint64 size <- (reg.bits + 7) // 8;
+    $var: $list[uint8] data <- db_value_bytes(t, value, size);
+    $var: str r <- "";
+    $if (db_ask(&mut t.link, "P" + db_wire(reg.number) + "=" + db_tohex(&data), &mut r) && r == "OK") {
+        $ret true;
+    }
+    $if (!db_ask(&mut t.link, "g", &mut r)) {
+        $ret false;
+    }
+    $var: $list[uint8] all <- db_unhex(r);
+    $if (reg.offset + size > all.len()) {
+        $ret false;
+    }
+    $var: uint64 i <- 0;
+    $while (i < size) {
+        all[reg.offset + i] <- data[i];
+        i <- i + 1;
+    }
+    $var: str answer <- "";
+    $ret db_ask(&mut t.link, "G" + db_tohex(&all), &mut answer) && answer == "OK";
+}
+$fn: db_remote_read(t: &mut DbRemote, address: uint64, count: uint64, out: &mut $list[uint8]) -> bool {
+    $var: str r <- "";
+    $if (!db_ask(&mut t.link, "m" + db_wire(address) + "," + db_wire(count), &mut r) || (r.starts_with("E") && r.length == 3)) {
+        $ret false;
+    }
+    *out <- db_unhex(r);
+    $ret out.len() == count;
+}
+$fn: db_remote_write(t: &mut DbRemote, address: uint64, data: &$list[uint8]) -> bool {
+    $var: str r <- "";
+    $ret db_ask(&mut t.link, "M" + db_wire(address) + "," + db_wire(data.len()) + ":" + db_tohex(data), &mut r) && r == "OK";
+}
+
+# ---- breakpoints and watchpoints --------------------------------------------------------------------------------------------------------
+# the size the server has to know: RISC-V and Thumb instructions come in two sizes
+$fn: db_break_kind(t: &mut DbRemote, address: uint64) -> uint64 {
+    $var: $list[uint8] b <- [];
+    $if ((t.arch.name == "riscv32" || t.arch.name == "riscv64") && db_remote_read(t, address, 2, &mut b)) {
+        $if ((b[0] & 3) == 3) { $ret 4; }
+        $ret 2;
+    }
+    $if (t.arch.name == "thumb" && db_remote_read(t, address, 2, &mut b)) {
+        $if ((b[1] >&s 3) >= 29) { $ret 3; }
+        $ret 2;
+    }
+    $ret t.arch.break_kind;
+}
+$fn: db_point_packet(t: &mut DbRemote, p: DbPoint, insert: bool) -> bool {
+    $var: str verb <- "z";
+    $if (insert) {
+        verb <- "Z";
+    }
+    $var: str r <- "";
+    $ret db_ask(&mut t.link, verb + db_decimal(p.type) + "," + db_wire(p.address) + "," + db_wire(p.kind), &mut r) && r == "OK";
+}
+# a breakpoint or a watchpoint; a software breakpoint the server cannot place (code in flash) becomes a hardware one. 0 when refused
+$fn: db_remote_add(t: &mut DbRemote, address: uint64, type: uint64, length: uint64, once: bool) -> uint64 {
+    $var: DbPoint p;
+    p.number <- t.next_number;
+    p.address <- address;
+    p.type <- type;
+    p.kind <- length;
+    $if (type < 2) {
+        p.kind <- db_break_kind(t, address);
+    }
+    p.enabled <- true;
+    p.once <- once;
+    p.hits <- 0;
+    p.ignore <- 0;
+    $if (!db_point_packet(t, p, true)) {
+        $if (type != 0) {
+            $ret 0;
+        }
+        p.type <- 1;
+        $if (!db_point_packet(t, p, true)) {
+            $ret 0;
+        }
+    }
+    t.points.push(p);
+    t.next_number <- t.next_number + 1;
+    $ret p.number;
+}
+$fn: db_remote_delete(t: &mut DbRemote, i: uint64) -> void {
+    $if (t.points[i].enabled) {
+        db_point_packet(t, t.points[i], false);
+    }
+    $var: $list[DbPoint] kept <- [];
+    $var: uint64 k <- 0;
+    $while (k < t.points.len()) {
+        $if (k != i) {
+            kept.push(t.points[k]);
+        }
+        k <- k + 1;
+    }
+    t.points <- kept;
+}
+$fn: db_remote_enable(t: &mut DbRemote, i: uint64, on: bool) -> bool {
+    $if (t.points[i].enabled == on) {
+        $ret true;
+    }
+    $if (!db_point_packet(t, t.points[i], on)) {
+        $ret false;
+    }
+    t.points[i].enabled <- on;
+    $ret true;
+}
+$fn: db_remote_point_at(t: &DbRemote, address: uint64, found: &mut uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.points.len()) {
+        $if (t.points[i].enabled && t.points[i].type < 2 && t.points[i].address == address) {
+            *found <- i;
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# ---- running ----------------------------------------------------------------------------------------------------------------------------
+# sends a resume request and waits for the stop reply; a line typed meanwhile interrupts the target. Console output of the target is shown
+$fn: db_remote_resume(t: &mut DbRemote, request: str, reply: &mut str) -> bool {
+    $var: $list[uint8] p <- db_bytes_of(request);
+    $if (!db_send(&mut t.link, &p)) {
+        $ret false;
+    }
+    # only a terminal can interrupt: lines piped in are commands that wait their turn
+    $var: ptr terminal <- $sys_mmap(4096) as ptr;
+    $var: bool listen <- $sys_call(16, 0, 21505, terminal) >= 0;
+    $sys_munmap(terminal, 4096);
+    $loop {
+        $var: bool typed <- false;
+        $if (listen && !db_wait_either(&mut t.link, &mut typed)) {
+            $if (typed) {
+                $var: str line <- "";
+                $if (db_read_line(&mut line)) {
+                    $var: ptr stop <- $sys_mmap(4096) as ptr;
+                    store_u8(stop, 3);
+                    h_write_fd(t.link.fd, stop, 1);
+                    $sys_munmap(stop, 4096);
+                } $else {
+                    listen <- false;
+                }
+            }
+            $continue;
+        }
+        $var: $list[uint8] r <- [];
+        $if (!db_receive(&mut t.link, &mut r)) {
+            $ret false;
+        }
+        $var: str text <- h_str_range(&r, 0, r.len());
+        $if (text.length > 1 && text.byte_at(0) == 79 && text != "OK") {
+            $var: $list[uint8] console <- db_unhex(text.slice(1, text.length));
+            h_out_bytes(&console);
+            $continue;
+        }
+        *reply <- text;
+        $ret true;
+    }
+}
+
+# ---- the image of a program -------------------------------------------------------------------------------------------------------------
+# the block size of the flash that holds an address, from the memory map of the server; 0 when the address is not in flash
+$fn: db_flash_block(map: str, address: uint64) -> uint64 {
+    $var: $list[str] tags <- h_split(map, 60);
+    $var: bool inside <- false;
+    $var: uint64 i <- 0;
+    $while (i < tags.len()) {
+        $var: str tag <- tags[i];
+        i <- i + 1;
+        $if (tag.starts_with("memory ")) {
+            inside <- false;
+            $var: uint64 start <- 0;
+            $var: uint64 length <- 0;
+            $if (db_attribute(tag, "type") == "flash" && db_parse_number(db_attribute(tag, "start"), false, &mut start) && db_parse_number(db_attribute(tag, "length"), false, &mut length)) {
+                inside <- address >= start && address - start < length;
+            }
+        } $else $if (inside && tag.starts_with("property name=\"blocksize\">")) {
+            $var: str number <- tag.slice(26, tag.length);
+            $var: uint64 block <- 0;
+            $if (db_parse_number(number, false, &mut block)) {
+                $ret block;
+            }
+        }
+    }
+    $ret 0;
+}
+# writes the loadable parts of a program: flash is erased and written with the flash packets of the server, the rest with memory writes
+$fn: db_remote_load(t: &mut DbRemote, parts: &$list[DbSegment], image: &$list[uint8]) -> bool {
+    $var: str map <- "";
+    db_transfer(t, "memory-map", "", &mut map);
+    $var: bool flashed <- false;
+    $var: uint64 s <- 0;
+    $while (s < parts.len()) {
+        $var: DbSegment g <- parts[s];
+        s <- s + 1;
+        $var: uint64 block <- db_flash_block(map, g.address);
+        $if (block > 0) {
+            $var: uint64 from <- g.address - g.address % block;
+            $var: uint64 length <- ((g.address + g.size - from + block - 1) // block) * block;
+            $var: str r <- "";
+            $if (!db_ask(&mut t.link, "vFlashErase:" + db_wire(from) + "," + db_wire(length), &mut r) || r != "OK") {
+                $ret false;
+            }
+            flashed <- true;
+        }
+        $var: uint64 done <- 0;
+        $while (done < g.size) {
+            $var: uint64 n <- g.size - done;
+            $if (n > 1024) {
+                n <- 1024;
+            }
+            $var: $list[uint8] piece <- [];
+            $var: uint64 k <- 0;
+            $while (k < n) {
+                piece.push(image[g.offset + done + k]);
+                k <- k + 1;
+            }
+            $if (block > 0) {
+                $var: $list[uint8] p <- db_bytes_of("vFlashWrite:" + db_wire(g.address + done) + ":");
+                k <- 0;
+                $while (k < piece.len()) {
+                    p.push(piece[k]);
+                    k <- k + 1;
+                }
+                $var: $list[uint8] r <- [];
+                $if (!db_send(&mut t.link, &p) || !db_receive(&mut t.link, &mut r) || r.len() != 2 || r[0] != 79) {
+                    $ret false;
+                }
+            } $else $if (!db_remote_write(t, g.address + done, &piece)) {
+                $ret false;
+            }
+            done <- done + n;
+        }
+        h_out("loaded " + db_decimal(g.size) + " bytes at " + db_hex(g.address) + "\n");
+    }
+    $var: str r <- "";
+    $ret !flashed || (db_ask(&mut t.link, "vFlashDone", &mut r) && r == "OK");
+}
+
+$export: $all;

@@ -1,0 +1,230 @@
+$lang: 6;
+# ============================================================================
+# rsp: the packets of the GDB remote serial protocol over TCP (an IPv4 address) or a serial device: framing, checksums,
+# acknowledgements, escapes and run length coding.
+# ============================================================================
+
+$import: ../tool_support/host_io::*;
+$import: ./text::*;
+
+$struct: DbLink {
+    int64 fd;
+    bool open;
+    ptr buffer;
+    uint64 have;
+    uint64 at;
+}
+
+$fn: db_link_new() -> DbLink {
+    $var: DbLink l;
+    l.fd <- 0 - 1;
+    l.open <- false;
+    l.buffer <- $sys_mmap(65536) as ptr;
+    l.have <- 0;
+    l.at <- 0;
+    $ret l;
+}
+
+# the four numbers of an address into the block of a socket address; false for anything else
+$fn: db_put_address(host: str, block: ptr) -> bool {
+    $var: str h <- host;
+    $if (h == "" || h == "localhost") {
+        h <- "127.0.0.1";
+    }
+    $var: $list[str] parts <- h_split(h, 46);
+    $if (parts.len() != 4) {
+        $ret false;
+    }
+    $var: uint64 i <- 0;
+    $while (i < 4) {
+        $var: int64 n <- h_parse_count(parts[i]);
+        $if (n < 0 || n > 255) {
+            $ret false;
+        }
+        store_u8(block + 4 + i, n as uint8);
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# raw bytes on a serial line: no echo, no line editing, no translation
+$fn: db_raw_line(fd: int64) -> bool {
+    $var: ptr t <- $sys_mmap(4096) as ptr;
+    $if ($sys_call(16, fd, 21505, t) < 0) {
+        $ret false;
+    }
+    # the input, output, control and local mode words are the first four
+    store_i32(t, 0);
+    store_i32(t + 4, 0);
+    store_i32(t + 8, 7346);
+    store_i32(t + 12, 0);
+    $ret $sys_call(16, fd, 21506, t) >= 0;
+}
+
+# "host:port" or the path of a serial device
+$fn: db_link_open(l: &mut DbLink, place: str) -> bool {
+    $if (place.starts_with("/")) {
+        l.fd <- $sys_open(h_cstr(place), 258, 0);
+        $if (l.fd < 0) {
+            $ret false;
+        }
+        l.open <- db_raw_line(l.fd);
+        $ret l.open;
+    }
+    $var: $list[str] parts <- h_split(place, 58);
+    $if (parts.len() != 2) {
+        $ret false;
+    }
+    $var: int64 port <- h_parse_count(parts[1]);
+    $var: ptr block <- $sys_mmap(4096) as ptr;
+    $if (port <= 0 || port > 65535 || !db_put_address(parts[0], block)) {
+        $ret false;
+    }
+    store_u8(block, 2);
+    store_u8(block + 2, (port >&s 8) as uint8);
+    store_u8(block + 3, (port & 255) as uint8);
+    l.fd <- $sys_call(41, 2, 1, 0);
+    $if (l.fd < 0 || $sys_call(42, l.fd, block, 16) < 0) {
+        $ret false;
+    }
+    l.open <- true;
+    $ret true;
+}
+
+# the next byte; -1 when the line is closed
+$fn: db_get(l: &mut DbLink) -> int64 {
+    $if (l.at >= l.have) {
+        $var: int64 n <- $sys_read(l.fd, l.buffer, 65536);
+        $if (n <= 0) {
+            l.open <- false;
+            $ret 0 - 1;
+        }
+        l.have <- n as uint64;
+        l.at <- 0;
+    }
+    $var: uint8 b <- load_u8(l.buffer + l.at);
+    l.at <- l.at + 1;
+    $ret b as int64;
+}
+# whether bytes wait, on the line (true) or on standard input (typed set); blocks until one of the two
+$fn: db_wait_either(l: &mut DbLink, typed: &mut bool) -> bool {
+    *typed <- false;
+    $if (l.at < l.have) {
+        $ret true;
+    }
+    $var: ptr p <- $sys_mmap(4096) as ptr;
+    store_i32(p, l.fd as int32);
+    store_i32(p + 4, 1);
+    store_i32(p + 8, 0);
+    store_i32(p + 12, 1);
+    $var: int64 n <- $sys_call(7, p, 2, 0 - 1);
+    $var: bool line <- (load_u32(p + 4) >&s 16) != 0;
+    *typed <- (load_u32(p + 12) >&s 16) != 0;
+    $sys_munmap(p, 4096);
+    $ret n > 0 && line;
+}
+
+$fn: db_bytes_of(text: str) -> $list[uint8] {
+    $ret h_bytes(text);
+}
+# one packet; the payload may hold any byte. false when the line breaks
+$fn: db_send(l: &mut DbLink, payload: &$list[uint8]) -> bool {
+    $var: $list[uint8] out <- [];
+    out.push(36);
+    $var: uint64 sum <- 0;
+    $var: uint64 i <- 0;
+    $while (i < payload.len()) {
+        $var: uint8 b <- payload[i];
+        $if (b == 35 || b == 36 || b == 125 || b == 42) {
+            out.push(125);
+            sum <- sum + 125;
+            b <- b ^ 32;
+        }
+        out.push(b);
+        sum <- sum + b as uint64;
+        i <- i + 1;
+    }
+    out.push(35);
+    $var: str digits <- "0123456789abcdef";
+    out.push(digits.byte_at((sum >&s 4) & 15));
+    out.push(digits.byte_at(sum & 15));
+    $var: ptr block <- $sys_mmap((out.len() + 8) as int64) as ptr;
+    i <- 0;
+    $while (i < out.len()) {
+        store_u8(block + i, out[i]);
+        i <- i + 1;
+    }
+    $var: uint64 tries <- 0;
+    $while (tries < 3) {
+        $if (!h_write_fd(l.fd, block, out.len())) {
+            l.open <- false;
+            $ret false;
+        }
+        $var: int64 c <- db_get(l);
+        $while (c >= 0 && c != 43 && c != 45) {
+            c <- db_get(l);
+        }
+        $if (c == 43) {
+            $ret true;
+        }
+        $if (c < 0) {
+            $ret false;
+        }
+        tries <- tries + 1;
+    }
+    $ret false;
+}
+# the payload of the next packet, expanded; false when the line breaks
+$fn: db_receive(l: &mut DbLink, out: &mut $list[uint8]) -> bool {
+    $var: int64 c <- db_get(l);
+    $while (c >= 0 && c != 36) {
+        c <- db_get(l);
+    }
+    $var: $list[uint8] d <- [];
+    $loop {
+        c <- db_get(l);
+        $if (c < 0) {
+            $ret false;
+        }
+        $if (c == 35) {
+            $break;
+        }
+        $if (c == 125) {
+            c <- db_get(l);
+            d.push((c ^ 32) as uint8);
+        } $else $if (c == 42 && d.len() > 0) {
+            $var: int64 times <- db_get(l) - 29;
+            $var: uint8 last <- d[d.len() - 1];
+            $var: int64 k <- 0;
+            $while (k < times) {
+                d.push(last);
+                k <- k + 1;
+            }
+        } $else {
+            d.push(c as uint8);
+        }
+        $if (d.len() > 4194304) {
+            $ret false;
+        }
+    }
+    db_get(l);
+    db_get(l);
+    $var: ptr ack <- $sys_mmap(4096) as ptr;
+    store_u8(ack, 43);
+    h_write_fd(l.fd, ack, 1);
+    $sys_munmap(ack, 4096);
+    *out <- d;
+    $ret true;
+}
+# sends a text and returns the reply as text; false when the line breaks
+$fn: db_ask(l: &mut DbLink, request: str, reply: &mut str) -> bool {
+    $var: $list[uint8] p <- db_bytes_of(request);
+    $var: $list[uint8] r <- [];
+    $if (!db_send(l, &p) || !db_receive(l, &mut r)) {
+        $ret false;
+    }
+    *reply <- h_str_range(&r, 0, r.len());
+    $ret true;
+}
+
+$export: $all;

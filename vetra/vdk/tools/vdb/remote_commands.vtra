@@ -1,0 +1,477 @@
+$lang: 6;
+# ============================================================================
+# remote_commands: the command language of vdb on a target behind a GDB remote server
+# ============================================================================
+
+$import: ../tool_support/host_io::*;
+$import: ./text::*;
+$import: ./arch::*;
+$import: ./rsp::*;
+$import: ./remote::*;
+$import: ./symbols::*;
+
+$struct: DbRemoteSession {
+    DbRemote target;
+    DbSymbols symbols;
+    str program;
+    bool failed;
+}
+
+$fn: db_rfail(s: &mut DbRemoteSession, message: str) -> void {
+    s.failed <- true;
+    h_err("vdb: " + message + "\n");
+}
+$fn: db_rplace(s: &mut DbRemoteSession, address: uint64) -> str {
+    $var: uint64 i <- 0;
+    $if (!db_symbol_holding(&s.symbols, address, &mut i)) {
+        $ret db_hex(address);
+    }
+    $var: str out <- db_hex(address) + " <" + s.symbols.items[i].name;
+    $var: uint64 past <- address - s.symbols.items[i].address;
+    $if (past > 0) {
+        out <- out + "+" + db_decimal(past);
+    }
+    $ret out + ">";
+}
+$fn: db_role(s: &mut DbRemoteSession, index: int64) -> uint64 {
+    $var: uint64 v <- 0;
+    db_remote_register(&mut s.target, index, &mut v);
+    $ret v;
+}
+$fn: db_rlocation(s: &mut DbRemoteSession, text: str, address: &mut uint64) -> bool {
+    $var: str t <- text;
+    $if (t.starts_with("*")) {
+        t <- t.slice(1, t.length);
+    }
+    $if (t.starts_with("$")) {
+        $var: str name <- t.slice(1, t.length);
+        $var: int64 i <- db_reg_find(&s.target.arch, name);
+        $if (i < 0 && name == "pc") { i <- s.target.arch.pc; }
+        $if (i < 0 && name == "sp") { i <- s.target.arch.sp; }
+        $if (i < 0 && name == "fp") { i <- s.target.arch.fp; }
+        $ret db_remote_register(&mut s.target, i, address);
+    }
+    $if (db_parse_number(t, false, address)) {
+        $ret true;
+    }
+    $ret db_symbol_named(&s.symbols, t, address);
+}
+
+# shows a stop reply and keeps the counts of the points; false when a breakpoint is to be passed over
+$fn: db_rstopped(s: &mut DbRemoteSession, reply: str) -> bool {
+    $if (reply.length < 3) {
+        db_rfail(s, "the server answered: " + reply);
+        $ret true;
+    }
+    $var: uint64 code <- 0;
+    db_parse_number(reply.slice(1, 3), true, &mut code);
+    $if (reply.byte_at(0) == 87) {
+        s.target.live <- false;
+        h_out("the program ended with status " + db_decimal(code) + "\n");
+        $ret true;
+    }
+    $if (reply.byte_at(0) == 88) {
+        s.target.live <- false;
+        h_out("the program was ended by signal " + db_decimal(code) + "\n");
+        $ret true;
+    }
+    $if (!(reply.byte_at(0) == 83 || reply.byte_at(0) == 84)) {
+        db_rfail(s, "the server answered: " + reply);
+        $ret true;
+    }
+    $var: int64 watched <- reply.find("watch:");
+    $var: uint64 pc <- db_role(s, s.target.arch.pc);
+    $var: uint64 i <- 0;
+    $if (watched >= 0) {
+        h_out("watchpoint at " + db_rplace(s, pc) + "\n");
+    } $else $if (code == 5 && db_remote_point_at(&s.target, pc, &mut i)) {
+        s.target.points[i].hits <- s.target.points[i].hits + 1;
+        $if (s.target.points[i].ignore > 0) {
+            s.target.points[i].ignore <- s.target.points[i].ignore - 1;
+            $ret false;
+        }
+        h_out("breakpoint " + db_decimal(s.target.points[i].number) + " at " + db_rplace(s, pc) + "\n");
+        $if (s.target.points[i].once) {
+            db_remote_delete(&mut s.target, i);
+        }
+    } $else $if (code == 5) {
+        h_out(db_rplace(s, pc) + "\n");
+    } $else {
+        h_out("signal " + db_decimal(code) + " at " + db_rplace(s, pc) + "\n");
+    }
+    $ret true;
+}
+# one instruction; a breakpoint at the current place is lifted for it
+$fn: db_rstep_quiet(s: &mut DbRemoteSession, reply: &mut str) -> bool {
+    $var: uint64 pc <- db_role(s, s.target.arch.pc);
+    $var: uint64 i <- 0;
+    $var: bool lifted <- db_remote_point_at(&s.target, pc, &mut i) && db_remote_enable(&mut s.target, i, false);
+    $var: bool ok <- db_remote_resume(&mut s.target, "s", reply);
+    $if (lifted) {
+        db_remote_enable(&mut s.target, i, true);
+    }
+    $ret ok;
+}
+$fn: db_rcontinue(s: &mut DbRemoteSession) -> void {
+    $loop {
+        $var: str reply <- "";
+        $var: uint64 i <- 0;
+        $if (db_remote_point_at(&s.target, db_role(s, s.target.arch.pc), &mut i)) {
+            $if (!db_rstep_quiet(s, &mut reply) || !(reply.starts_with("S05") || reply.starts_with("T05"))) {
+                db_rstopped(s, reply);
+                $ret;
+            }
+        }
+        $if (!db_remote_resume(&mut s.target, "c", &mut reply)) {
+            db_rfail(s, "the connection is lost");
+            s.target.live <- false;
+            $ret;
+        }
+        $if (db_rstopped(s, reply)) {
+            $ret;
+        }
+    }
+}
+$fn: db_rrun_to(s: &mut DbRemoteSession, address: uint64) -> void {
+    $var: uint64 i <- 0;
+    $if (!db_remote_point_at(&s.target, address, &mut i) && db_remote_add(&mut s.target, address, 0, 0, true) == 0) {
+        db_rfail(s, "cannot set a breakpoint at " + db_hex(address));
+        $ret;
+    }
+    db_rcontinue(s);
+}
+# one instruction, a called function running to its return: a call changes the link register, or pushes an address just behind itself
+$fn: db_rnext(s: &mut DbRemoteSession) -> void {
+    $var: uint64 before <- db_role(s, s.target.arch.pc);
+    $var: uint64 stack <- db_role(s, s.target.arch.sp);
+    $var: uint64 link <- db_role(s, s.target.arch.link);
+    $var: str reply <- "";
+    $if (!db_rstep_quiet(s, &mut reply)) {
+        db_rfail(s, "the connection is lost");
+        $ret;
+    }
+    $var: uint64 back <- 0;
+    $var: bool called <- false;
+    $if (s.target.arch.call_pushes) {
+        $var: $list[uint8] top <- [];
+        $var: uint64 now <- db_role(s, s.target.arch.sp);
+        $if (now == stack - s.target.arch.word && db_remote_read(&mut s.target, now, s.target.arch.word, &mut top)) {
+            back <- db_value(&s.target, &top, 0, s.target.arch.word);
+            called <- back > before && back <= before + 16;
+        }
+    } $else $if (s.target.arch.link >= 0) {
+        $var: uint64 now <- db_role(s, s.target.arch.link);
+        back <- now - now % 2;
+        called <- now != link && back > before && back <= before + 8 && db_role(s, s.target.arch.pc) != back;
+    }
+    $if (called) {
+        db_rrun_to(s, back);
+    } $else {
+        db_rstopped(s, reply);
+    }
+}
+# the caller of the frame whose pointer is given
+$fn: db_rframe(s: &mut DbRemoteSession, frame: uint64, next: &mut uint64, back: &mut uint64) -> bool {
+    $var: uint64 word <- s.target.arch.word;
+    $var: uint64 at <- frame;
+    $if (s.target.arch.frames == 2) {
+        at <- frame - 2 * word;
+    }
+    $var: $list[uint8] d <- [];
+    $if (s.target.arch.frames == 0 || frame == 0 || !db_remote_read(&mut s.target, at, 2 * word, &mut d)) {
+        $ret false;
+    }
+    *next <- db_value(&s.target, &d, 0, word);
+    *back <- db_value(&s.target, &d, word, word);
+    $ret *back != 0;
+}
+$fn: db_rbacktrace(s: &mut DbRemoteSession, limit: uint64) -> void {
+    h_out("#0  " + db_rplace(s, db_role(s, s.target.arch.pc)) + "\n");
+    $var: uint64 frame <- db_role(s, s.target.arch.fp);
+    $var: uint64 depth <- 1;
+    $var: uint64 next <- 0;
+    $var: uint64 back <- 0;
+    $while (depth < limit && db_rframe(s, frame, &mut next, &mut back)) {
+        h_out("#" + db_decimal(depth) + "  " + db_rplace(s, back) + "\n");
+        $if (next <= frame) {
+            $break;
+        }
+        frame <- next;
+        depth <- depth + 1;
+    }
+    $if (depth == 1 && s.target.arch.link >= 0) {
+        h_out("link register: " + db_rplace(s, db_role(s, s.target.arch.link)) + " (no frame chain is known for this processor)\n");
+    }
+}
+
+$fn: db_rexamine(s: &mut DbRemoteSession, form: str, place: str) -> void {
+    $var: uint64 at <- 0;
+    $if (!db_rlocation(s, place, &mut at)) {
+        db_rfail(s, "not an address: " + place);
+        $ret;
+    }
+    $var: uint64 size <- s.target.arch.word;
+    $var: str digits <- form;
+    $if (digits.length > 0) {
+        $var: uint8 last <- digits.byte_at(digits.length - 1);
+        $if (last == 98 || last == 119 || last == 103) {
+            $if (last == 98) { size <- 1; }
+            $if (last == 119) { size <- 4; }
+            $if (last == 103) { size <- 8; }
+            digits <- digits.slice(0, digits.length - 1);
+        }
+    }
+    $var: uint64 count <- 1;
+    $if (digits.length > 0 && (!db_parse_number(digits, false, &mut count) || count > 4096)) {
+        db_rfail(s, "the count is a number up to 4096");
+        $ret;
+    }
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $var: $list[uint8] d <- [];
+        $if (!db_remote_read(&mut s.target, at, size, &mut d)) {
+            db_rfail(s, "cannot read " + db_hex(at));
+            $ret;
+        }
+        h_out(db_hex(at) + ": " + db_hex(db_value(&s.target, &d, 0, size)) + "\n");
+        at <- at + size;
+        i <- i + 1;
+    }
+}
+
+$fn: db_rload(s: &mut DbRemoteSession) -> void {
+    $var: $list[uint8] image <- [];
+    $var: $list[DbSegment] parts <- [];
+    $if (s.program.length == 0 || !db_read_segments(s.program, &mut image, &mut parts)) {
+        db_rfail(s, "load needs an ELF program on the command line");
+        $ret;
+    }
+    $if (!db_remote_load(&mut s.target, &parts, &image)) {
+        db_rfail(s, "the server refused the image");
+        $ret;
+    }
+    db_remote_set_register(&mut s.target, s.target.arch.pc, s.symbols.entry);
+    h_out("program counter at " + db_rplace(s, s.symbols.entry) + "\n");
+}
+
+$fn: db_rchange(s: &mut DbRemoteSession, what: str, w: &$list[str]) -> void {
+    $var: uint64 number <- 0;
+    $if (w.len() < 2 || !(w[1] == "all" || db_parse_number(w[1], false, &mut number))) {
+        db_rfail(s, what + " takes a number or all");
+        $ret;
+    }
+    $var: uint64 count <- 0;
+    $if (what == "ignore" && (w.len() < 3 || !db_parse_number(w[2], false, &mut count))) {
+        db_rfail(s, "ignore takes a number and a count");
+        $ret;
+    }
+    $var: uint64 i <- s.target.points.len();
+    $while (i > 0) {
+        i <- i - 1;
+        $if (w[1] != "all" && s.target.points[i].number != number) {
+            $continue;
+        }
+        $if (what == "delete") {
+            db_remote_delete(&mut s.target, i);
+        } $else $if (what == "ignore") {
+            s.target.points[i].ignore <- count;
+        } $else $if (!db_remote_enable(&mut s.target, i, what == "enable")) {
+            db_rfail(s, "the server refused");
+        }
+    }
+}
+
+$fn: db_rhelp() -> void {
+    h_out("continue (c)   stepi (si)   nexti (ni)   finish   until LOC      (a typed line interrupts a running target)\n");
+    h_out("break (b) LOC  tbreak LOC   hbreak LOC   delete|disable|enable N|all   ignore N COUNT\n");
+    h_out("watch ADDR [LEN]   rwatch ADDR [LEN]   awatch ADDR [LEN]\n");
+    h_out("bt [N]   info breakpoints|regs|arch   info symbol|address X\n");
+    h_out("print $REG|NAME   set $REG VALUE   set *ADDR BYTE   x/N[b|w|g] ADDR\n");
+    h_out("load (write the program to the target)   monitor TEXT (to the probe, e.g. monitor reset halt)\n");
+    h_out("kill   detach   source FILE   help   quit (q)        AVR data memory is at 0x800000 + address\n");
+}
+
+$fn: db_rcommand(s: &mut DbRemoteSession, line: str, depth: int64) -> bool {
+    $var: $list[str] w <- db_words(line);
+    $if (w.len() == 0 || w[0].starts_with("#")) {
+        $ret true;
+    }
+    $var: str c <- w[0];
+    $var: str first <- "";
+    $if (w.len() > 1) {
+        first <- w[1];
+    }
+    $var: uint64 at <- 0;
+    $var: uint64 number <- 0;
+    $if (c == "quit" || c == "q") {
+        $ret false;
+    } $else $if (c == "help") {
+        db_rhelp();
+    } $else $if (c == "break" || c == "b" || c == "tbreak" || c == "hbreak") {
+        $var: uint64 type <- 0;
+        $if (c == "hbreak") { type <- 1; }
+        $if (!db_rlocation(s, first, &mut at)) {
+            db_rfail(s, c + " takes a function name or an address");
+        } $else {
+            number <- db_remote_add(&mut s.target, at, type, 0, c == "tbreak");
+            $if (number == 0) {
+                db_rfail(s, "the server cannot set a breakpoint at " + db_hex(at));
+            } $else {
+                h_out("breakpoint " + db_decimal(number) + " at " + db_rplace(s, at) + "\n");
+            }
+        }
+    } $else $if (c == "watch" || c == "rwatch" || c == "awatch") {
+        $var: uint64 type <- 2;
+        $if (c == "rwatch") { type <- 3; }
+        $if (c == "awatch") { type <- 4; }
+        $var: uint64 length <- s.target.arch.word;
+        $if (!db_rlocation(s, first, &mut at) || (w.len() > 2 && !db_parse_number(w[2], false, &mut length))) {
+            db_rfail(s, c + " takes an address and a length");
+        } $else {
+            number <- db_remote_add(&mut s.target, at, type, length, false);
+            $if (number == 0) {
+                db_rfail(s, "the server has no such watchpoint");
+            } $else {
+                h_out("watchpoint " + db_decimal(number) + " at " + db_hex(at) + "\n");
+            }
+        }
+    } $else $if (c == "delete" || c == "disable" || c == "enable" || c == "ignore") {
+        db_rchange(s, c, &w);
+    } $else $if (c == "continue" || c == "c" || c == "cont" || c == "run" || c == "r") {
+        db_rcontinue(s);
+    } $else $if (c == "stepi" || c == "si") {
+        $var: str reply <- "";
+        $if (db_rstep_quiet(s, &mut reply)) {
+            db_rstopped(s, reply);
+        } $else {
+            db_rfail(s, "the connection is lost");
+        }
+    } $else $if (c == "nexti" || c == "ni") {
+        db_rnext(s);
+    } $else $if (c == "until" || c == "advance") {
+        $if (!db_rlocation(s, first, &mut at)) {
+            db_rfail(s, c + " takes a location");
+        } $else {
+            db_rrun_to(s, at);
+        }
+    } $else $if (c == "finish") {
+        $var: uint64 next <- 0;
+        $var: uint64 back <- 0;
+        $if (db_rframe(s, db_role(s, s.target.arch.fp), &mut next, &mut back)) {
+            db_rrun_to(s, back - back % 2);
+        } $else {
+            db_rfail(s, "no caller can be read from a frame here: use until with the return address");
+        }
+    } $else $if (c == "bt" || c == "backtrace") {
+        $var: uint64 limit <- 64;
+        $if (w.len() > 1) { db_parse_number(first, false, &mut limit); }
+        db_rbacktrace(s, limit);
+    } $else $if (c == "info") {
+        $if (first == "regs" || first == "registers") {
+            $var: uint64 i <- 0;
+            $while (i < s.target.arch.regs.len()) {
+                $var: uint64 v <- 0;
+                $if (s.target.arch.regs[i].bits <= 64 && db_remote_register(&mut s.target, i as int64, &mut v)) {
+                    h_out(s.target.arch.regs[i].name + " " + db_hex(v) + "\n");
+                }
+                i <- i + 1;
+            }
+        } $else $if (first == "breakpoints" || first == "b") {
+            $var: $list[str] types <- ["break", "hbreak", "watch", "rwatch", "awatch"];
+            $var: uint64 i <- 0;
+            $while (i < s.target.points.len()) {
+                $var: DbPoint p <- s.target.points[i];
+                $var: str state <- "enabled";
+                $if (!p.enabled) { state <- "disabled"; }
+                h_out(db_decimal(p.number) + "  " + types[p.type] + "  " + state + "  hits " + db_decimal(p.hits) + "  " + db_rplace(s, p.address) + "\n");
+                i <- i + 1;
+            }
+        } $else $if (first == "arch") {
+            h_out(s.target.arch.name + ", " + db_decimal(s.target.arch.word * 8) + " bit addresses, " + db_decimal(s.target.arch.regs.len()) + " registers\n");
+        } $else $if (w.len() > 2 && db_rlocation(s, w[2], &mut at)) {
+            h_out(db_rplace(s, at) + "\n");
+        } $else {
+            db_rfail(s, "info takes breakpoints, regs, arch, symbol or address");
+        }
+    } $else $if (c == "print" || c == "p") {
+        $if (db_rlocation(s, first, &mut at)) {
+            h_out(db_hex(at) + "\n");
+        } $else {
+            db_rfail(s, "print takes a $register, a number or a function name");
+        }
+    } $else $if (c == "set") {
+        $var: uint64 value <- 0;
+        $if (w.len() < 3 || !db_rlocation(s, w[w.len() - 1], &mut value)) {
+            db_rfail(s, "set takes $register VALUE or *ADDRESS BYTE");
+        } $else $if (first.starts_with("$")) {
+            $var: int64 r <- db_reg_find(&s.target.arch, first.slice(1, first.length));
+            $if (!db_remote_set_register(&mut s.target, r, value)) {
+                db_rfail(s, "cannot set " + first);
+            }
+        } $else {
+            $var: $list[uint8] one <- [(value & 255) as uint8];
+            $if (!db_rlocation(s, first, &mut at) || value > 255 || !db_remote_write(&mut s.target, at, &one)) {
+                db_rfail(s, "cannot write " + first);
+            }
+        }
+    } $else $if (c == "x" || c.starts_with("x/")) {
+        $var: str form <- "";
+        $if (c.length > 2) { form <- c.slice(2, c.length); }
+        db_rexamine(s, form, first);
+    } $else $if (c == "load") {
+        db_rload(s);
+    } $else $if (c == "monitor") {
+        $var: str text <- "";
+        $var: uint64 i <- 1;
+        $while (i < w.len()) {
+            $if (i > 1) { text <- text + " "; }
+            text <- text + w[i];
+            i <- i + 1;
+        }
+        $var: $list[uint8] data <- h_bytes(text);
+        $var: str reply <- "";
+        $if (!db_remote_resume(&mut s.target, "qRcmd," + db_tohex(&data), &mut reply) || reply != "OK") {
+            db_rfail(s, "the server did not run the command");
+        }
+    } $else $if (c == "kill") {
+        $var: $list[uint8] k <- h_bytes("k");
+        db_send(&mut s.target.link, &k);
+        s.target.live <- false;
+        $ret false;
+    } $else $if (c == "detach") {
+        $ret false;
+    } $else $if (c == "source") {
+        $var: $list[uint8] d <- [];
+        $if (depth >= 8 || h_read_file(first, 1048576, &mut d) != H_READ_OK) {
+            db_rfail(s, "cannot read " + first);
+        } $else {
+            $var: $list[str] lines <- h_split(h_str_range(&d, 0, d.len()), 10);
+            $var: uint64 i <- 0;
+            $while (i < lines.len()) {
+                $if (!db_rcommand(s, lines[i], depth + 1)) {
+                    $ret false;
+                }
+                i <- i + 1;
+            }
+        }
+    } $else {
+        db_rfail(s, c + ": not a command of this build (help lists them)");
+    }
+    $ret true;
+}
+
+# removes the points and lets the target go
+$fn: db_rfinish_session(s: &mut DbRemoteSession) -> void {
+    $if (!s.target.link.open || !s.target.live) {
+        $ret;
+    }
+    $var: uint64 i <- s.target.points.len();
+    $while (i > 0) {
+        i <- i - 1;
+        db_remote_delete(&mut s.target, i);
+    }
+    $var: str r <- "";
+    db_ask(&mut s.target.link, "D", &mut r);
+}
+
+$export: $all;

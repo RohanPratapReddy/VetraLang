@@ -1,0 +1,238 @@
+$lang: 6;
+# ============================================================================
+# arch: what a remote debugger has to know of a processor: the registers (their names, sizes and places in the "g" packet), the byte
+# order, the size of an address, which register is the program counter, stack, frame and link register, and the kind of a software
+# breakpoint. The registers a server describes itself (target.xml or qRegisterInfo) replace the built in tables; the built in tables are
+# the layouts of the GDB servers for processors whose servers describe nothing, and have not been checked against each server.
+# ============================================================================
+
+$import: ../tool_support/host_io::*;
+$import: ./text::*;
+
+$struct: DbReg {
+    str name;
+    uint64 bits;
+    uint64 number;
+    uint64 offset;
+}
+$struct: DbArch {
+    str name;
+    uint64 word;
+    bool big_endian;
+    int64 pc;
+    int64 sp;
+    int64 fp;
+    int64 link;
+    uint64 break_kind;
+    # where the frame pointer chain keeps the caller: 0 none, 1 [fp] and [fp + word], 2 [fp - 2 word] and [fp - word]
+    uint64 frames;
+    bool call_pushes;
+    $list[DbReg] regs;
+}
+
+$fn: db_reg_add(a: &mut DbArch, name: str, bits: uint64) -> void {
+    $var: DbReg r;
+    r.name <- name;
+    r.bits <- bits;
+    r.number <- a.regs.len();
+    r.offset <- 0;
+    $if (a.regs.len() > 0) {
+        $var: DbReg last <- a.regs[a.regs.len() - 1];
+        r.offset <- last.offset + (last.bits + 7) // 8;
+        r.number <- last.number + 1;
+    }
+    a.regs.push(r);
+}
+$fn: db_reg_range(a: &mut DbArch, prefix: str, from: uint64, to: uint64, bits: uint64) -> void {
+    $var: uint64 i <- from;
+    $while (i <= to) {
+        db_reg_add(a, prefix + db_decimal(i), bits);
+        i <- i + 1;
+    }
+}
+$fn: db_reg_words(a: &mut DbArch, names: str, bits: uint64) -> void {
+    $var: $list[str] w <- db_words(names);
+    $var: uint64 i <- 0;
+    $while (i < w.len()) {
+        db_reg_add(a, w[i], bits);
+        i <- i + 1;
+    }
+}
+$fn: db_reg_find(a: &DbArch, name: str) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < a.regs.len()) {
+        $if (a.regs[i].name == name) {
+            $ret i as int64;
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+# the roles by the usual names, for tables that come from a server
+$fn: db_arch_roles(a: &mut DbArch, pc: str, sp: str, fp: str, link: str) -> void {
+    a.pc <- db_reg_find(a, pc);
+    a.sp <- db_reg_find(a, sp);
+    a.fp <- db_reg_find(a, fp);
+    a.link <- db_reg_find(a, link);
+}
+
+$fn: db_arch_empty(name: str, word: uint64, big: bool, kind: uint64) -> DbArch {
+    $var: DbArch a;
+    a.name <- name;
+    a.word <- word;
+    a.big_endian <- big;
+    a.pc <- 0 - 1;
+    a.sp <- 0 - 1;
+    a.fp <- 0 - 1;
+    a.link <- 0 - 1;
+    a.break_kind <- kind;
+    a.frames <- 0;
+    a.call_pushes <- false;
+    a.regs <- [];
+    $ret a;
+}
+$fn: db_arch_names() -> str {
+    $ret "x86_64 x86 aarch64 arm thumb riscv32 riscv64 powerpc powerpc_le mips mipsel loongarch64 m68k sparc sh4 sh4_be avr msp430 xtensa arc hexagon tricore rx stm8 s390x";
+}
+# the role names of a processor, used for the built in table and again for a table of a server
+$fn: db_arch_apply_roles(a: &mut DbArch) -> void {
+    $var: str n <- a.name;
+    $if (n == "x86_64") { db_arch_roles(a, "rip", "rsp", "rbp", ""); }
+    $else $if (n == "x86") { db_arch_roles(a, "eip", "esp", "ebp", ""); }
+    $else $if (n == "aarch64") { db_arch_roles(a, "pc", "sp", "x29", "x30"); }
+    $else $if (n == "arm") { db_arch_roles(a, "pc", "sp", "r11", "lr"); }
+    $else $if (n == "thumb") { db_arch_roles(a, "pc", "sp", "r7", "lr"); }
+    $else $if (n == "riscv32" || n == "riscv64") { db_arch_roles(a, "pc", "sp", "fp", "ra"); }
+    $else $if (n == "powerpc" || n == "powerpc_le") { db_arch_roles(a, "pc", "r1", "r31", "lr"); }
+    $else $if (n == "mips" || n == "mipsel") { db_arch_roles(a, "pc", "r29", "r30", "r31"); }
+    $else $if (n == "loongarch64") { db_arch_roles(a, "pc", "r3", "r22", "r1"); }
+    $else $if (n == "m68k") { db_arch_roles(a, "pc", "sp", "fp", ""); }
+    $else $if (n == "sparc") { db_arch_roles(a, "pc", "o6", "i6", "o7"); }
+    $else $if (n == "sh4" || n == "sh4_be") { db_arch_roles(a, "pc", "r15", "r14", "pr"); }
+    $else $if (n == "avr") { db_arch_roles(a, "pc", "sp", "", ""); }
+    $else $if (n == "msp430") { db_arch_roles(a, "r0", "r1", "r4", ""); }
+    $else $if (n == "xtensa") { db_arch_roles(a, "pc", "a1", "a7", "a0"); }
+    $else $if (n == "arc") { db_arch_roles(a, "pc", "sp", "fp", "blink"); }
+    $else $if (n == "hexagon") { db_arch_roles(a, "pc", "r29", "r30", "r31"); }
+    $else $if (n == "tricore") { db_arch_roles(a, "pc", "a10", "a14", "a11"); }
+    $else $if (n == "rx") { db_arch_roles(a, "pc", "r0", "r6", ""); }
+    $else $if (n == "stm8") { db_arch_roles(a, "pc", "sp", "", ""); }
+    $else { db_arch_roles(a, "pc", "r15", "r11", "r14"); }
+}
+
+# false for a name that is not in the list
+$fn: db_arch_named(name: str, out: &mut DbArch) -> bool {
+    $var: DbArch a <- db_arch_empty(name, 4, false, 4);
+    $if (name == "x86_64") {
+        a.word <- 8; a.break_kind <- 1; a.frames <- 1; a.call_pushes <- true;
+        db_reg_words(&mut a, "rax rbx rcx rdx rsi rdi rbp rsp r8 r9 r10 r11 r12 r13 r14 r15 rip", 64);
+        db_reg_words(&mut a, "eflags cs ss ds es fs gs", 32);
+    } $else $if (name == "x86") {
+        a.break_kind <- 1; a.frames <- 1; a.call_pushes <- true;
+        db_reg_words(&mut a, "eax ecx edx ebx esp ebp esi edi eip eflags cs ss ds es fs gs", 32);
+    } $else $if (name == "aarch64") {
+        a.word <- 8; a.frames <- 1;
+        db_reg_range(&mut a, "x", 0, 30, 64);
+        db_reg_words(&mut a, "sp pc", 64);
+        db_reg_words(&mut a, "cpsr", 32);
+    } $else $if (name == "arm" || name == "thumb") {
+        a.frames <- 1;
+        $if (name == "thumb") { a.break_kind <- 2; }
+        db_reg_range(&mut a, "r", 0, 12, 32);
+        db_reg_words(&mut a, "sp lr pc cpsr", 32);
+    } $else $if (name == "riscv32" || name == "riscv64") {
+        $var: uint64 bits <- 32;
+        $if (name == "riscv64") { a.word <- 8; bits <- 64; }
+        a.frames <- 2;
+        db_reg_words(&mut a, "zero ra sp gp tp t0 t1 t2 fp s1 a0 a1 a2 a3 a4 a5 a6 a7 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 t3 t4 t5 t6 pc", bits);
+    } $else $if (name == "powerpc" || name == "powerpc_le") {
+        a.big_endian <- name == "powerpc";
+        db_reg_range(&mut a, "r", 0, 31, 32);
+        db_reg_range(&mut a, "f", 0, 31, 64);
+        db_reg_words(&mut a, "pc msr cr lr ctr xer", 32);
+    } $else $if (name == "mips" || name == "mipsel") {
+        a.big_endian <- name == "mips";
+        db_reg_range(&mut a, "r", 0, 31, 32);
+        db_reg_words(&mut a, "sr lo hi bad cause pc", 32);
+    } $else $if (name == "loongarch64") {
+        a.word <- 8;
+        db_reg_range(&mut a, "r", 0, 31, 64);
+        db_reg_words(&mut a, "orig_a0 pc badv", 64);
+    } $else $if (name == "m68k") {
+        a.big_endian <- true; a.break_kind <- 2; a.frames <- 1; a.call_pushes <- true;
+        db_reg_range(&mut a, "d", 0, 7, 32);
+        db_reg_words(&mut a, "a0 a1 a2 a3 a4 a5 fp sp ps pc", 32);
+    } $else $if (name == "sparc") {
+        a.big_endian <- true;
+        db_reg_range(&mut a, "g", 0, 7, 32);
+        db_reg_range(&mut a, "o", 0, 7, 32);
+        db_reg_range(&mut a, "l", 0, 7, 32);
+        db_reg_range(&mut a, "i", 0, 7, 32);
+        db_reg_range(&mut a, "f", 0, 31, 32);
+        db_reg_words(&mut a, "y psr wim tbr pc npc", 32);
+    } $else $if (name == "sh4" || name == "sh4_be") {
+        a.big_endian <- name == "sh4_be"; a.break_kind <- 2;
+        db_reg_range(&mut a, "r", 0, 15, 32);
+        db_reg_words(&mut a, "pc pr gbr vbr mach macl sr", 32);
+    } $else $if (name == "avr") {
+        a.word <- 2; a.break_kind <- 2;
+        db_reg_range(&mut a, "r", 0, 31, 8);
+        db_reg_words(&mut a, "sreg", 8);
+        db_reg_words(&mut a, "sp", 16);
+        db_reg_words(&mut a, "pc", 32);
+    } $else $if (name == "msp430") {
+        a.word <- 2; a.break_kind <- 2; a.call_pushes <- true;
+        db_reg_range(&mut a, "r", 0, 15, 16);
+    } $else $if (name == "s390x") {
+        a.word <- 8; a.big_endian <- true; a.break_kind <- 2;
+    } $else $if (name == "xtensa" || name == "arc" || name == "hexagon" || name == "tricore" || name == "rx" || name == "stm8") {
+        # no built in table: the server has to describe the registers
+        $if (name == "xtensa" || name == "arc" || name == "tricore") { a.break_kind <- 2; }
+        $if (name == "rx" || name == "stm8") { a.break_kind <- 1; }
+        $if (name == "stm8") { a.word <- 2; a.big_endian <- true; }
+    } $else {
+        $ret false;
+    }
+    db_arch_apply_roles(&mut a);
+    *out <- a;
+    $ret true;
+}
+
+# the processor of an ELF machine number; "" when it is not known
+$fn: db_arch_of_elf(machine: uint64, wide: bool, big: bool) -> str {
+    $if (machine == 62) { $ret "x86_64"; }
+    $if (machine == 3) { $ret "x86"; }
+    $if (machine == 183) { $ret "aarch64"; }
+    $if (machine == 40) { $ret "thumb"; }
+    $if (machine == 243) {
+        $if (wide) { $ret "riscv64"; }
+        $ret "riscv32";
+    }
+    $if (machine == 20) {
+        $if (big) { $ret "powerpc"; }
+        $ret "powerpc_le";
+    }
+    $if (machine == 8) {
+        $if (big) { $ret "mips"; }
+        $ret "mipsel";
+    }
+    $if (machine == 258) { $ret "loongarch64"; }
+    $if (machine == 4) { $ret "m68k"; }
+    $if (machine == 2 || machine == 18) { $ret "sparc"; }
+    $if (machine == 42) {
+        $if (big) { $ret "sh4_be"; }
+        $ret "sh4";
+    }
+    $if (machine == 83) { $ret "avr"; }
+    $if (machine == 105) { $ret "msp430"; }
+    $if (machine == 94) { $ret "xtensa"; }
+    $if (machine == 93 || machine == 195) { $ret "arc"; }
+    $if (machine == 164) { $ret "hexagon"; }
+    $if (machine == 44) { $ret "tricore"; }
+    $if (machine == 173) { $ret "rx"; }
+    $if (machine == 186) { $ret "stm8"; }
+    $if (machine == 22) { $ret "s390x"; }
+    $ret "";
+}
+
+$export: $all;

@@ -1,0 +1,383 @@
+$lang: 6;
+# ============================================================================
+# symbols: the names of functions, from the symbol table of an ELF, Mach-O 64 or PE program when it has one, and from a text file of
+# "hexadecimal_address name" lines; and the loadable parts of an ELF program. A program without either is debugged by address.
+# ============================================================================
+
+$import: ../tool_support/host_io::*;
+
+$const: uint64 DB_IMAGE_LIMIT <- 268435456;
+
+$struct: DbSymbol {
+    str name;
+    uint64 address;
+    uint64 size;
+}
+$struct: DbSymbols {
+    $list[DbSymbol] items;
+    uint64 entry;
+    bool position_independent;
+    uint64 machine;
+    bool wide;
+    bool big_endian;
+}
+$struct: DbSegment {
+    uint64 offset;
+    uint64 address;
+    uint64 size;
+}
+
+$fn: db_symbols_new() -> DbSymbols {
+    $var: DbSymbols s;
+    s.items <- [];
+    s.entry <- 0;
+    s.position_independent <- false;
+    s.machine <- 0;
+    s.wide <- false;
+    s.big_endian <- false;
+    $ret s;
+}
+
+# a little endian number of "bytes" bytes; 0 past the end of the data
+$fn: db_number(data: &$list[uint8], at: uint64, bytes: uint64) -> uint64 {
+    $if (at > data.len() || bytes > data.len() - at) {
+        $ret 0;
+    }
+    $var: uint64 out <- 0;
+    $var: uint64 i <- 0;
+    $while (i < bytes) {
+        out <- out | ((data[at + i] as uint64) <&s (i * 8));
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: db_add_symbol(s: &mut DbSymbols, name: str, address: uint64, size: uint64) -> void {
+    $var: DbSymbol item;
+    item.name <- name;
+    item.address <- address;
+    item.size <- size;
+    s.items.push(item);
+}
+
+# a number in the byte order of the file
+$fn: db_field(data: &$list[uint8], at: uint64, bytes: uint64, big: bool) -> uint64 {
+    $if (!big) {
+        $ret db_number(data, at, bytes);
+    }
+    $if (at > data.len() || bytes > data.len() - at) {
+        $ret 0;
+    }
+    $var: uint64 out <- 0;
+    $var: uint64 i <- 0;
+    $while (i < bytes) {
+        out <- (out <&s 8) | (data[at + i] as uint64);
+        i <- i + 1;
+    }
+    $ret out;
+}
+$fn: db_name_at(data: &$list[uint8], from: uint64, limit: uint64) -> str {
+    $var: uint64 end <- from;
+    $while (end < data.len() && end - from < limit && data[end] != 0) {
+        end <- end + 1;
+    }
+    $if (from >= data.len() || end == from) {
+        $ret "";
+    }
+    $ret h_str_range(data, from, end);
+}
+
+# ELF of either width and either byte order
+$fn: db_read_elf(s: &mut DbSymbols, d: &$list[uint8]) -> bool {
+    $var: bool wide <- d[4] == 2;
+    $var: bool big <- d[5] == 2;
+    s.machine <- db_field(d, 18, 2, big);
+    s.wide <- wide;
+    s.big_endian <- big;
+    s.position_independent <- db_field(d, 16, 2, big) == 3;
+    $var: uint64 table <- 0;
+    $var: uint64 entry_size <- 0;
+    $var: uint64 count <- 0;
+    $if (wide) {
+        s.entry <- db_field(d, 24, 8, big);
+        table <- db_field(d, 40, 8, big);
+        entry_size <- db_field(d, 58, 2, big);
+        count <- db_field(d, 60, 2, big);
+    } $else {
+        s.entry <- db_field(d, 24, 4, big);
+        table <- db_field(d, 32, 4, big);
+        entry_size <- db_field(d, 46, 2, big);
+        count <- db_field(d, 48, 2, big);
+    }
+    $if (table == 0 || entry_size == 0) {
+        $ret true;
+    }
+    $var: uint64 word <- 4;
+    $var: uint64 symbol_size <- 16;
+    $var: uint64 offset_at <- 16;
+    $if (wide) {
+        word <- 8;
+        symbol_size <- 24;
+        offset_at <- 24;
+    }
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $var: uint64 header <- table + i * entry_size;
+        i <- i + 1;
+        $if (db_field(d, header + 4, 4, big) != 2) {
+            $continue;
+        }
+        $var: uint64 offset <- db_field(d, header + offset_at, word, big);
+        $var: uint64 size <- db_field(d, header + offset_at + word, word, big);
+        $var: uint64 names_header <- table + db_field(d, header + offset_at + 2 * word, 4, big) * entry_size;
+        $var: uint64 names <- db_field(d, names_header + offset_at, word, big);
+        $var: uint64 at <- 0;
+        $while (at + symbol_size <= size && offset + at < d.len()) {
+            $var: uint64 symbol <- offset + at;
+            at <- at + symbol_size;
+            $var: uint64 info <- 0;
+            $var: uint64 value <- 0;
+            $var: uint64 length <- 0;
+            $if (wide) {
+                info <- db_field(d, symbol + 4, 1, big);
+                value <- db_field(d, symbol + 8, 8, big);
+                length <- db_field(d, symbol + 16, 8, big);
+            } $else {
+                value <- db_field(d, symbol + 4, 4, big);
+                length <- db_field(d, symbol + 8, 4, big);
+                info <- db_field(d, symbol + 12, 1, big);
+            }
+            $if ((info & 15) != 2 || value == 0) {
+                $continue;
+            }
+            # the low bit of an ARM function address says Thumb and is not part of the address
+            $if (s.machine == 40) {
+                value <- value - value % 2;
+            }
+            $var: str name <- db_name_at(d, names + db_field(d, symbol, 4, big), 4096);
+            $if (name.length > 0) {
+                db_add_symbol(s, name, value, length);
+            }
+        }
+    }
+    $ret true;
+}
+
+# Mach-O 64 (macOS and iOS): the symbol table of the load command 2
+$fn: db_read_macho(s: &mut DbSymbols, d: &$list[uint8]) -> bool {
+    s.wide <- true;
+    s.machine <- 62;
+    $if (db_number(d, 4, 4) == 16777228) {
+        s.machine <- 183;
+    }
+    $var: uint64 commands <- db_number(d, 16, 4);
+    $var: uint64 at <- 32;
+    $var: uint64 i <- 0;
+    $while (i < commands && at < d.len()) {
+        $var: uint64 size <- db_number(d, at + 4, 4);
+        $if (db_number(d, at, 4) == 2) {
+            $var: uint64 symbols <- db_number(d, at + 8, 4);
+            $var: uint64 count <- db_number(d, at + 12, 4);
+            $var: uint64 names <- db_number(d, at + 16, 4);
+            $var: uint64 k <- 0;
+            $while (k < count && symbols + k * 16 < d.len()) {
+                $var: uint64 entry <- symbols + k * 16;
+                k <- k + 1;
+                $var: uint64 value <- db_number(d, entry + 8, 8);
+                $if ((db_number(d, entry + 4, 1) & 14) != 14 || value == 0) {
+                    $continue;
+                }
+                $var: str name <- db_name_at(d, names + db_number(d, entry, 4), 4096);
+                $if (name.length > 0) {
+                    db_add_symbol(s, name, value, 0);
+                }
+            }
+        }
+        $if (size == 0) {
+            $break;
+        }
+        at <- at + size;
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# PE (Windows): the functions of the COFF symbol table, addresses at the preferred image base
+$fn: db_read_pe(s: &mut DbSymbols, d: &$list[uint8]) -> bool {
+    $var: uint64 pe <- db_number(d, 60, 4);
+    $if (db_number(d, pe, 4) != 17744) {
+        $ret false;
+    }
+    s.wide <- true;
+    s.machine <- 62;
+    $if (db_number(d, pe + 4, 2) == 43620) {
+        s.machine <- 183;
+    }
+    $var: uint64 sections <- db_number(d, pe + 6, 2);
+    $var: uint64 symbols <- db_number(d, pe + 12, 4);
+    $var: uint64 count <- db_number(d, pe + 16, 4);
+    $var: uint64 first_section <- pe + 24 + db_number(d, pe + 20, 2);
+    $var: uint64 base <- db_number(d, pe + 48, 8);
+    s.entry <- base + db_number(d, pe + 40, 4);
+    $var: uint64 names <- symbols + count * 18;
+    $var: uint64 i <- 0;
+    $while (i < count && symbols > 0 && symbols + i * 18 < d.len()) {
+        $var: uint64 entry <- symbols + i * 18;
+        i <- i + 1 + db_number(d, entry + 17, 1);
+        $var: uint64 section <- db_number(d, entry + 12, 2);
+        $if (section == 0 || section > sections || (db_number(d, entry + 14, 2) >&s 4) != 2) {
+            $continue;
+        }
+        $var: str name <- db_name_at(d, entry, 8);
+        $if (db_number(d, entry, 4) == 0) {
+            name <- db_name_at(d, names + db_number(d, entry + 4, 4), 4096);
+        }
+        $var: uint64 start <- db_number(d, first_section + (section - 1) * 40 + 12, 4);
+        $if (name.length > 0) {
+            db_add_symbol(s, name, base + start + db_number(d, entry + 8, 4), 0);
+        }
+    }
+    $ret true;
+}
+
+# false when the file is not an ELF, Mach-O 64 or PE program
+$fn: db_read_program(s: &mut DbSymbols, path: str) -> bool {
+    $var: $list[uint8] d <- [];
+    $if (h_read_file_follow(path, DB_IMAGE_LIMIT, &mut d) != H_READ_OK || d.len() < 64) {
+        $ret false;
+    }
+    $var: uint64 magic <- db_number(&d, 0, 4);
+    $if (magic == 1179403647) { $ret db_read_elf(s, &d); }
+    $if (magic == 4277009103) { $ret db_read_macho(s, &d); }
+    $if (db_number(&d, 0, 2) == 23117) { $ret db_read_pe(s, &d); }
+    $ret false;
+}
+
+# the parts of an ELF program that are loaded into memory, at their load (physical) addresses
+$fn: db_read_segments(path: str, image: &mut $list[uint8], parts: &mut $list[DbSegment]) -> bool {
+    $var: $list[uint8] d <- [];
+    $if (h_read_file_follow(path, DB_IMAGE_LIMIT, &mut d) != H_READ_OK || d.len() < 64 || db_number(&d, 0, 4) != 1179403647) {
+        $ret false;
+    }
+    $var: bool wide <- d[4] == 2;
+    $var: bool big <- d[5] == 2;
+    $var: uint64 table <- db_field(&d, 28, 4, big);
+    $var: uint64 entry_size <- db_field(&d, 42, 2, big);
+    $var: uint64 count <- db_field(&d, 44, 2, big);
+    $if (wide) {
+        table <- db_field(&d, 32, 8, big);
+        entry_size <- db_field(&d, 54, 2, big);
+        count <- db_field(&d, 56, 2, big);
+    }
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $var: uint64 header <- table + i * entry_size;
+        i <- i + 1;
+        $if (db_field(&d, header, 4, big) != 1) {
+            $continue;
+        }
+        $var: DbSegment g;
+        $if (wide) {
+            g.offset <- db_field(&d, header + 8, 8, big);
+            g.address <- db_field(&d, header + 24, 8, big);
+            g.size <- db_field(&d, header + 32, 8, big);
+        } $else {
+            g.offset <- db_field(&d, header + 4, 4, big);
+            g.address <- db_field(&d, header + 12, 4, big);
+            g.size <- db_field(&d, header + 16, 4, big);
+        }
+        $if (g.size > 0 && g.offset <= d.len() && g.size <= d.len() - g.offset) {
+            parts.push(g);
+        }
+    }
+    *image <- d;
+    $ret parts.len() > 0;
+}
+
+# the digits of a hexadecimal number with or without 0x, or of a decimal one; false for anything else
+$fn: db_parse_number(text: str, hex: bool, value: &mut uint64) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 base <- 10;
+    $if (hex) {
+        base <- 16;
+    }
+    $if (text.starts_with("0x")) {
+        base <- 16;
+        i <- 2;
+    }
+    $if (i >= text.length) {
+        $ret false;
+    }
+    $var: uint64 out <- 0;
+    $while (i < text.length) {
+        $var: uint8 c <- text.byte_at(i);
+        $var: uint64 digit <- 99;
+        $if (c >= 48 && c <= 57) { digit <- (c - 48) as uint64; }
+        $if (c >= 97 && c <= 102) { digit <- (c - 87) as uint64; }
+        $if (c >= 65 && c <= 70) { digit <- (c - 55) as uint64; }
+        $if (digit >= base) {
+            $ret false;
+        }
+        out <- out * base + digit;
+        i <- i + 1;
+    }
+    *value <- out;
+    $ret true;
+}
+
+$fn: db_read_map(s: &mut DbSymbols, path: str) -> bool {
+    $var: $list[uint8] d <- [];
+    $if (h_read_file_follow(path, DB_IMAGE_LIMIT, &mut d) != H_READ_OK) {
+        $ret false;
+    }
+    $var: $list[str] lines <- h_split(h_str_range(&d, 0, d.len()), 10);
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: $list[str] words <- h_split(lines[i], 32);
+        i <- i + 1;
+        $var: uint64 address <- 0;
+        $if (words.len() >= 2 && db_parse_number(words[0], true, &mut address)) {
+            db_add_symbol(s, words[words.len() - 1], address, 0);
+        }
+    }
+    $ret true;
+}
+
+$fn: db_symbol_named(s: &DbSymbols, name: str, address: &mut uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.items.len()) {
+        $if (s.items[i].name == name) {
+            *address <- s.items[i].address;
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# the symbol that holds an address: the nearest one at or below it, within its size when the size is known
+$fn: db_symbol_holding(s: &DbSymbols, address: uint64, found: &mut uint64) -> bool {
+    $var: bool any_found <- false;
+    $var: uint64 best <- 0;
+    $var: uint64 i <- 0;
+    $while (i < s.items.len()) {
+        $var: uint64 start <- s.items[i].address;
+        $if (start <= address && (!any_found || start > s.items[best].address) && (s.items[i].size == 0 || address < start + s.items[i].size)) {
+            best <- i;
+            any_found <- true;
+        }
+        i <- i + 1;
+    }
+    *found <- best;
+    $ret any_found;
+}
+# moves every symbol by the load address of a position independent program
+$fn: db_relocate(s: &mut DbSymbols, base: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.items.len()) {
+        s.items[i].address <- s.items[i].address + base;
+        i <- i + 1;
+    }
+    s.entry <- s.entry + base;
+}
+
+$export: $all;

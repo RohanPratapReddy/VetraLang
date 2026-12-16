@@ -1,0 +1,556 @@
+$lang: 6;
+# ============================================================================
+# target: one traced process on Linux x86-64 through ptrace: launch and attach, software breakpoints, debug register watchpoints,
+# stepping, registers and memory. Nothing is simulated: every value is read from the process. Threads other than the first are not followed.
+# ============================================================================
+
+$import: ../tool_support/host_io::*;
+
+# ptrace requests of the kernel
+$const: int64 DB_TRACEME <- 0;
+$const: int64 DB_PEEKDATA <- 2;
+$const: int64 DB_PEEKUSER <- 3;
+$const: int64 DB_POKEDATA <- 5;
+$const: int64 DB_POKEUSER <- 6;
+$const: int64 DB_CONT <- 7;
+$const: int64 DB_SINGLESTEP <- 9;
+$const: int64 DB_GETREGS <- 12;
+$const: int64 DB_SETREGS <- 13;
+$const: int64 DB_ATTACH <- 16;
+$const: int64 DB_DETACH <- 17;
+$const: int64 DB_SETOPTIONS <- 16896;
+$const: int64 DB_EXITKILL <- 1048576;
+# the place of the debug registers in the user area of the kernel
+$const: int64 DB_DEBUG_REGISTERS <- 848;
+
+# the words of the register block, in the order of the kernel
+$const: int64 DB_REG_RBP <- 4;
+$const: int64 DB_REG_RIP <- 16;
+$const: int64 DB_REG_RSP <- 19;
+$const: int64 DB_REG_COUNT <- 27;
+
+# why the process stopped
+$const: int64 DB_STOP_EXITED <- 1;
+$const: int64 DB_STOP_KILLED <- 2;
+$const: int64 DB_STOP_BREAK <- 3;
+$const: int64 DB_STOP_STEP <- 4;
+$const: int64 DB_STOP_WATCH <- 5;
+$const: int64 DB_STOP_SIGNAL <- 6;
+$const: int64 DB_STOP_LOST <- 7;
+
+$struct: DbBreak {
+    uint64 number;
+    uint64 address;
+    uint8 original;
+    bool enabled;
+    bool once;
+    bool placed;
+    uint64 hits;
+    uint64 ignore;
+}
+$struct: DbWatch {
+    uint64 number;
+    uint64 address;
+    uint64 length;
+    uint64 access;
+}
+$struct: DbStop {
+    int64 kind;
+    int64 value;
+    uint64 number;
+}
+$struct: DbTarget {
+    int64 pid;
+    bool live;
+    bool attached;
+    int64 pending_signal;
+    uint64 next_number;
+    $list[DbBreak] breaks;
+    $list[DbWatch] watches;
+    ptr registers;
+    ptr word;
+}
+
+$fn: db_target_new() -> DbTarget {
+    $var: DbTarget t;
+    t.pid <- 0;
+    t.live <- false;
+    t.attached <- false;
+    t.pending_signal <- 0;
+    t.next_number <- 1;
+    t.breaks <- [];
+    t.watches <- [];
+    t.registers <- $sys_mmap(4096) as ptr;
+    t.word <- $sys_mmap(4096) as ptr;
+    $ret t;
+}
+
+$fn: db_stop_of(kind: int64, value: int64, number: uint64) -> DbStop {
+    $var: DbStop s;
+    s.kind <- kind;
+    s.value <- value;
+    s.number <- number;
+    $ret s;
+}
+
+# ---- raw access -------------------------------------------------------------------------------------------------------------------------
+$fn: db_ptrace(t: &mut DbTarget, request: int64, address: int64, data: int64) -> int64 {
+    $ret $sys_call(101, request, t.pid, address, data);
+}
+# the eight bytes at an address; false when the address is not mapped
+$fn: db_peek(t: &mut DbTarget, address: uint64, value: &mut uint64) -> bool {
+    $if (db_ptrace(t, DB_PEEKDATA, address as int64, t.word as int64) < 0) {
+        $ret false;
+    }
+    *value <- load_i64(t.word) as uint64;
+    $ret true;
+}
+# one byte through the aligned word that holds it, so that the end of a mapping is reachable
+$fn: db_peek_byte(t: &mut DbTarget, address: uint64, value: &mut uint8) -> bool {
+    $var: uint64 word <- 0;
+    $if (!db_peek(t, address - address % 8, &mut word)) {
+        $ret false;
+    }
+    *value <- ((word >&s ((address % 8) * 8)) & 255) as uint8;
+    $ret true;
+}
+$fn: db_poke_byte(t: &mut DbTarget, address: uint64, value: uint8) -> bool {
+    $var: uint64 base <- address - address % 8;
+    $var: uint64 word <- 0;
+    $if (!db_peek(t, base, &mut word)) {
+        $ret false;
+    }
+    $var: uint64 shift <- (address % 8) * 8;
+    $var: uint64 byte_mask <- 255;
+    word <- (word & (~(byte_mask <&s shift))) | ((value as uint64) <&s shift);
+    $ret db_ptrace(t, DB_POKEDATA, base as int64, word as int64) >= 0;
+}
+# the memory as the program wrote it: the bytes of placed breakpoints are shown with their original value
+$fn: db_read_byte(t: &mut DbTarget, address: uint64, value: &mut uint8) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.breaks.len()) {
+        $if (t.breaks[i].placed && t.breaks[i].address == address) {
+            *value <- t.breaks[i].original;
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret db_peek_byte(t, address, value);
+}
+$fn: db_read_word(t: &mut DbTarget, address: uint64, value: &mut uint64) -> bool {
+    $var: uint64 out <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 8) {
+        $var: uint8 b <- 0;
+        $if (!db_read_byte(t, address + i, &mut b)) {
+            $ret false;
+        }
+        out <- out | ((b as uint64) <&s (i * 8));
+        i <- i + 1;
+    }
+    *value <- out;
+    $ret true;
+}
+$fn: db_write_byte(t: &mut DbTarget, address: uint64, value: uint8) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.breaks.len()) {
+        $if (t.breaks[i].placed && t.breaks[i].address == address) {
+            t.breaks[i].original <- value;
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret db_poke_byte(t, address, value);
+}
+
+$fn: db_load_registers(t: &mut DbTarget) -> bool {
+    $ret db_ptrace(t, DB_GETREGS, 0, t.registers as int64) >= 0;
+}
+$fn: db_register(t: &mut DbTarget, index: int64) -> uint64 {
+    $if (!db_load_registers(t)) {
+        $ret 0;
+    }
+    $ret load_i64(t.registers + (index * 8) as uint64) as uint64;
+}
+$fn: db_set_register(t: &mut DbTarget, index: int64, value: uint64) -> bool {
+    $if (!db_load_registers(t)) {
+        $ret false;
+    }
+    store_i64(t.registers + (index * 8) as uint64, value as int64);
+    $ret db_ptrace(t, DB_SETREGS, 0, t.registers as int64) >= 0;
+}
+
+# ---- breakpoints ------------------------------------------------------------------------------------------------------------------------
+$fn: db_break_at(t: &mut DbTarget, address: uint64, found: &mut uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.breaks.len()) {
+        $if (t.breaks[i].enabled && t.breaks[i].address == address) {
+            *found <- i;
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: db_place(t: &mut DbTarget, i: uint64) -> bool {
+    $if (!t.live || t.breaks[i].placed) {
+        $ret true;
+    }
+    $var: uint8 original <- 0;
+    $if (!db_peek_byte(t, t.breaks[i].address, &mut original)) {
+        $ret false;
+    }
+    $if (!db_poke_byte(t, t.breaks[i].address, 204)) {
+        $ret false;
+    }
+    t.breaks[i].original <- original;
+    t.breaks[i].placed <- true;
+    $ret true;
+}
+$fn: db_lift(t: &mut DbTarget, i: uint64) -> void {
+    $if (t.live && t.breaks[i].placed) {
+        db_poke_byte(t, t.breaks[i].address, t.breaks[i].original);
+    }
+    t.breaks[i].placed <- false;
+}
+# a new breakpoint, placed at once when the process lives; 0 when the address cannot be written
+$fn: db_add_break(t: &mut DbTarget, address: uint64, once: bool) -> uint64 {
+    $var: DbBreak b;
+    b.number <- t.next_number;
+    b.address <- address;
+    b.original <- 0;
+    b.enabled <- true;
+    b.once <- once;
+    b.placed <- false;
+    b.hits <- 0;
+    b.ignore <- 0;
+    t.breaks.push(b);
+    $if (t.live && !db_place(t, t.breaks.len() - 1)) {
+        t.breaks[t.breaks.len() - 1].enabled <- false;
+        $ret 0;
+    }
+    t.next_number <- t.next_number + 1;
+    $ret b.number;
+}
+$fn: db_delete_break(t: &mut DbTarget, i: uint64) -> void {
+    db_lift(t, i);
+    $var: $list[DbBreak] kept <- [];
+    $var: uint64 k <- 0;
+    $while (k < t.breaks.len()) {
+        $if (k != i) {
+            kept.push(t.breaks[k]);
+        }
+        k <- k + 1;
+    }
+    t.breaks <- kept;
+}
+
+# ---- watchpoints ------------------------------------------------------------------------------------------------------------------------
+# writes the four debug address registers and the control register from the list
+$fn: db_apply_watches(t: &mut DbTarget) -> bool {
+    $if (!t.live) {
+        $ret true;
+    }
+    $var: uint64 control <- 0;
+    $var: uint64 i <- 0;
+    $while (i < t.watches.len()) {
+        $var: DbWatch w <- t.watches[i];
+        $if (db_ptrace(t, DB_POKEUSER, DB_DEBUG_REGISTERS + (i * 8) as int64, w.address as int64) < 0) {
+            $ret false;
+        }
+        # the length field: 1, 2, 4 and 8 bytes are 0, 1, 3 and 2
+        $var: uint64 code <- 0;
+        $if (w.length == 2) { code <- 1; }
+        $if (w.length == 4) { code <- 3; }
+        $if (w.length == 8) { code <- 2; }
+        control <- control | (1 <&s (i * 2)) | ((w.access | (code <&s 2)) <&s (16 + i * 4));
+        i <- i + 1;
+    }
+    $ret db_ptrace(t, DB_POKEUSER, DB_DEBUG_REGISTERS + 56, control as int64) >= 0;
+}
+# access 1 stops on writes, 3 on reads and writes; 0 when there is no free register, the address is not aligned or the kernel refuses
+$fn: db_add_watch(t: &mut DbTarget, address: uint64, length: uint64, access: uint64) -> uint64 {
+    $if (t.watches.len() >= 4 || !(length == 1 || length == 2 || length == 4 || length == 8) || address % length != 0) {
+        $ret 0;
+    }
+    $var: DbWatch w;
+    w.number <- t.next_number;
+    w.address <- address;
+    w.length <- length;
+    w.access <- access;
+    t.watches.push(w);
+    $if (!db_apply_watches(t)) {
+        t.watches.pop();
+        db_apply_watches(t);
+        $ret 0;
+    }
+    t.next_number <- t.next_number + 1;
+    $ret w.number;
+}
+$fn: db_delete_watch(t: &mut DbTarget, i: uint64) -> void {
+    $var: $list[DbWatch] kept <- [];
+    $var: uint64 k <- 0;
+    $while (k < t.watches.len()) {
+        $if (k != i) {
+            kept.push(t.watches[k]);
+        }
+        k <- k + 1;
+    }
+    t.watches <- kept;
+    db_apply_watches(t);
+}
+# the number of the watchpoint that fired since the last resume, 0 for none; the status register is cleared
+$fn: db_watch_hit(t: &mut DbTarget) -> uint64 {
+    $if (t.watches.len() == 0 || db_ptrace(t, DB_PEEKUSER, DB_DEBUG_REGISTERS + 48, t.word as int64) < 0) {
+        $ret 0;
+    }
+    $var: uint64 status <- load_i64(t.word) as uint64;
+    db_ptrace(t, DB_POKEUSER, DB_DEBUG_REGISTERS + 48, 0);
+    $var: uint64 i <- 0;
+    $while (i < t.watches.len()) {
+        $if ((status & (1 <&s i)) != 0) {
+            $ret t.watches[i].number;
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+# ---- running ----------------------------------------------------------------------------------------------------------------------------
+$fn: db_gone(t: &mut DbTarget) -> void {
+    t.live <- false;
+    t.pending_signal <- 0;
+    $var: uint64 i <- 0;
+    $while (i < t.breaks.len()) {
+        t.breaks[i].placed <- false;
+        i <- i + 1;
+    }
+}
+# waits for the next event of the process
+$fn: db_wait(t: &mut DbTarget) -> DbStop {
+    $if ($sys_call(61, t.pid, t.word, 0, 0) != t.pid) {
+        db_gone(t);
+        $ret db_stop_of(DB_STOP_LOST, 0, 0);
+    }
+    $var: int64 status <- load_u32(t.word) as int64;
+    $if ((status & 255) == 127) {
+        $ret db_stop_of(DB_STOP_SIGNAL, (status >&s 8) & 255, 0);
+    }
+    db_gone(t);
+    $if ((status & 127) != 0) {
+        $ret db_stop_of(DB_STOP_KILLED, status & 127, 0);
+    }
+    $ret db_stop_of(DB_STOP_EXITED, (status >&s 8) & 255, 0);
+}
+# one instruction, over a breakpoint if one is at the current place
+$fn: db_step_instruction(t: &mut DbTarget) -> DbStop {
+    $var: uint64 at <- db_register(t, DB_REG_RIP);
+    $var: uint64 i <- 0;
+    $var: bool lifted <- db_break_at(t, at, &mut i);
+    $if (lifted) {
+        db_lift(t, i);
+    }
+    $var: int64 signal <- t.pending_signal;
+    t.pending_signal <- 0;
+    $if (db_ptrace(t, DB_SINGLESTEP, 0, signal) < 0) {
+        $ret db_stop_of(DB_STOP_LOST, 0, 0);
+    }
+    $var: DbStop stop <- db_wait(t);
+    $if (lifted && t.live) {
+        db_place(t, i);
+    }
+    $if (stop.kind == DB_STOP_SIGNAL && stop.value == 5) {
+        $var: uint64 hit <- db_watch_hit(t);
+        $if (hit != 0) {
+            $ret db_stop_of(DB_STOP_WATCH, 0, hit);
+        }
+        $ret db_stop_of(DB_STOP_STEP, 0, 0);
+    }
+    $if (stop.kind == DB_STOP_SIGNAL && stop.value != 19) {
+        t.pending_signal <- stop.value;
+    }
+    $ret stop;
+}
+# runs until a breakpoint, a watchpoint, a signal or the end
+$fn: db_continue(t: &mut DbTarget) -> DbStop {
+    $loop {
+        $var: uint64 at <- db_register(t, DB_REG_RIP);
+        $var: uint64 here <- 0;
+        $if (db_break_at(t, at, &mut here)) {
+            $var: DbStop first <- db_step_instruction(t);
+            $if (first.kind != DB_STOP_STEP) {
+                $ret first;
+            }
+        }
+        $var: int64 signal <- t.pending_signal;
+        t.pending_signal <- 0;
+        $if (db_ptrace(t, DB_CONT, 0, signal) < 0) {
+            $ret db_stop_of(DB_STOP_LOST, 0, 0);
+        }
+        $var: DbStop stop <- db_wait(t);
+        $if (stop.kind != DB_STOP_SIGNAL) {
+            $ret stop;
+        }
+        $if (stop.value != 5) {
+            $if (stop.value != 19) {
+                t.pending_signal <- stop.value;
+            }
+            $ret stop;
+        }
+        $var: uint64 watched <- db_watch_hit(t);
+        $if (watched != 0) {
+            $ret db_stop_of(DB_STOP_WATCH, 0, watched);
+        }
+        $var: uint64 pc <- db_register(t, DB_REG_RIP);
+        $var: uint64 i <- 0;
+        $if (!db_break_at(t, pc - 1, &mut i)) {
+            $ret stop;
+        }
+        db_set_register(t, DB_REG_RIP, pc - 1);
+        t.breaks[i].hits <- t.breaks[i].hits + 1;
+        $if (t.breaks[i].ignore > 0) {
+            t.breaks[i].ignore <- t.breaks[i].ignore - 1;
+            $continue;
+        }
+        $var: uint64 number <- t.breaks[i].number;
+        $if (t.breaks[i].once) {
+            db_delete_break(t, i);
+        }
+        $ret db_stop_of(DB_STOP_BREAK, 0, number);
+    }
+}
+# runs to one address, keeping the breakpoints of the user
+$fn: db_run_to(t: &mut DbTarget, address: uint64) -> DbStop {
+    $var: uint64 found <- 0;
+    $if (db_break_at(t, address, &mut found)) {
+        $ret db_continue(t);
+    }
+    $var: uint64 number <- db_add_break(t, address, true);
+    $if (number == 0) {
+        $ret db_stop_of(DB_STOP_LOST, 0, 0);
+    }
+    $var: DbStop stop <- db_continue(t);
+    $var: uint64 i <- 0;
+    $while (i < t.breaks.len()) {
+        $if (t.breaks[i].number == number) {
+            db_delete_break(t, i);
+            $break;
+        }
+        i <- i + 1;
+    }
+    $if (stop.kind == DB_STOP_BREAK && stop.number == number) {
+        $ret db_stop_of(DB_STOP_STEP, 0, 0);
+    }
+    $ret stop;
+}
+# one instruction, a called function running to its return
+$fn: db_next_instruction(t: &mut DbTarget) -> DbStop {
+    $var: uint64 before <- db_register(t, DB_REG_RIP);
+    $var: uint64 stack <- db_register(t, DB_REG_RSP);
+    $var: DbStop stop <- db_step_instruction(t);
+    $if (stop.kind != DB_STOP_STEP || db_register(t, DB_REG_RSP) != stack - 8) {
+        $ret stop;
+    }
+    $var: uint64 back <- 0;
+    # a call leaves the address just behind itself on the stack; an instruction is at most 15 bytes long
+    $if (!db_read_word(t, stack - 8, &mut back) || back <= before || back > before + 15) {
+        $ret stop;
+    }
+    $ret db_run_to(t, back);
+}
+
+# ---- the process ------------------------------------------------------------------------------------------------------------------------
+$fn: db_start(t: &mut DbTarget) -> void {
+    t.live <- true;
+    t.pending_signal <- 0;
+    db_ptrace(t, DB_SETOPTIONS, 0, DB_EXITKILL);
+    $var: uint64 i <- 0;
+    $while (i < t.breaks.len()) {
+        t.breaks[i].placed <- false;
+        t.breaks[i].hits <- 0;
+        $if (t.breaks[i].enabled) {
+            db_place(t, i);
+        }
+        i <- i + 1;
+    }
+    db_apply_watches(t);
+}
+# starts the program stopped before its first instruction; the environment is the one given
+$fn: db_launch(t: &mut DbTarget, args: &$list[str], env: &$list[str]) -> bool {
+    $var: ptr block <- $sys_mmap(((args.len() + env.len() + 2) * 8) as int64) as ptr;
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        store_i64(block + i * 8, h_cstr(args[i]) as int64);
+        i <- i + 1;
+    }
+    store_i64(block + args.len() * 8, 0);
+    $var: ptr environment <- block + (args.len() + 1) * 8;
+    i <- 0;
+    $while (i < env.len()) {
+        store_i64(environment + i * 8, h_cstr(env[i]) as int64);
+        i <- i + 1;
+    }
+    store_i64(environment + env.len() * 8, 0);
+    $var: ptr program <- h_cstr(args[0]);
+    $var: int64 child <- $sys_call(57);
+    $if (child == 0) {
+        $sys_call(101, DB_TRACEME, 0, 0, 0);
+        $sys_call(59, program, block, environment);
+        $sys_exit(127);
+    }
+    $if (child < 0) {
+        $ret false;
+    }
+    t.pid <- child;
+    t.attached <- false;
+    $var: DbStop stop <- db_wait(t);
+    $if (stop.kind != DB_STOP_SIGNAL) {
+        $ret false;
+    }
+    db_start(t);
+    $ret true;
+}
+$fn: db_attach(t: &mut DbTarget, pid: int64) -> bool {
+    t.pid <- pid;
+    $if (db_ptrace(t, DB_ATTACH, 0, 0) < 0) {
+        $ret false;
+    }
+    $var: DbStop stop <- db_wait(t);
+    $if (stop.kind != DB_STOP_SIGNAL) {
+        $ret false;
+    }
+    t.attached <- true;
+    t.live <- true;
+    t.pending_signal <- 0;
+    $var: uint64 i <- 0;
+    $while (i < t.breaks.len()) {
+        db_place(t, i);
+        i <- i + 1;
+    }
+    db_apply_watches(t);
+    $ret true;
+}
+# leaves an attached process running without any mark of the debugger
+$fn: db_detach(t: &mut DbTarget) -> void {
+    $if (!t.live) {
+        $ret;
+    }
+    $var: uint64 i <- 0;
+    $while (i < t.breaks.len()) {
+        db_lift(t, i);
+        i <- i + 1;
+    }
+    db_ptrace(t, DB_POKEUSER, DB_DEBUG_REGISTERS + 56, 0);
+    db_ptrace(t, DB_DETACH, 0, t.pending_signal);
+    db_gone(t);
+}
+$fn: db_kill(t: &mut DbTarget) -> void {
+    $if (!t.live) {
+        $ret;
+    }
+    $sys_call(62, t.pid, 9);
+    $sys_call(61, t.pid, t.word, 0, 0);
+    db_gone(t);
+}
+
+$export: $all;

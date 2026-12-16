@@ -1,0 +1,728 @@
+$lang: 6;
+# ============================================================================
+# program: the command line and the command language of vdb, the debugger: native Linux x86-64 programs through ptrace, everything else through a
+# GDB remote server
+# (docs/cli/vetra-debug-execute-and-checkpoint-cli.md, Section 2). Commands that the document names and this program does not build
+# are refused by name.
+# ============================================================================
+
+$import: ../tool_support/host_io::*;
+$import: ./target::*;
+$import: ./symbols::*;
+$import: ./text::*;
+$import: ./arch::*;
+$import: ./rsp::*;
+$import: ./remote::*;
+$import: ./remote_commands::*;
+
+$struct: DbSession {
+    DbTarget target;
+    DbSymbols symbols;
+    $list[str] args;
+    $list[str] env;
+    bool relocated;
+    bool failed;
+}
+
+# ---- text -------------------------------------------------------------------------------------------------------------------------------
+$fn: db_fail(s: &mut DbSession, message: str) -> void {
+    s.failed <- true;
+    h_err("vdb: " + message + "\n");
+}
+# an address with the function that holds it
+$fn: db_place_text(s: &mut DbSession, address: uint64) -> str {
+    $var: uint64 i <- 0;
+    $if (!db_symbol_holding(&s.symbols, address, &mut i)) {
+        $ret db_hex(address);
+    }
+    $var: str out <- db_hex(address) + " <" + s.symbols.items[i].name;
+    $var: uint64 past <- address - s.symbols.items[i].address;
+    $if (past > 0) {
+        out <- out + "+" + db_decimal(past);
+    }
+    $ret out + ">";
+}
+
+# a number, "*number", a function name or a "$register"
+$fn: db_location(s: &mut DbSession, text: str, address: &mut uint64) -> bool {
+    $var: str t <- text;
+    $if (t.starts_with("*")) {
+        t <- t.slice(1, t.length);
+    }
+    $if (t.starts_with("$")) {
+        $var: int64 r <- db_register_index(t.slice(1, t.length));
+        $if (r < 0 || !s.target.live) {
+            $ret false;
+        }
+        *address <- db_register(&mut s.target, r);
+        $ret true;
+    }
+    $if (db_parse_number(t, false, address)) {
+        $ret true;
+    }
+    $ret db_symbol_named(&s.symbols, t, address);
+}
+
+# ---- registers --------------------------------------------------------------------------------------------------------------------------
+$fn: db_register_names() -> $list[str] {
+    $var: $list[str] names <- ["r15", "r14", "r13", "r12", "rbp", "rbx", "r11", "r10", "r9", "r8", "rax", "rcx", "rdx", "rsi", "rdi", "orig_rax", "rip", "cs", "eflags", "rsp", "ss", "fs_base", "gs_base", "ds", "es", "fs", "gs"];
+    $ret names;
+}
+$fn: db_register_index(name: str) -> int64 {
+    $var: str wanted <- name;
+    $if (wanted == "pc") { wanted <- "rip"; }
+    $if (wanted == "sp") { wanted <- "rsp"; }
+    $if (wanted == "fp") { wanted <- "rbp"; }
+    $var: $list[str] names <- db_register_names();
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $if (names[i] == wanted) {
+            $ret i as int64;
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+
+# ---- reports ----------------------------------------------------------------------------------------------------------------------------
+$fn: db_report(s: &mut DbSession, stop: DbStop) -> void {
+    $if (stop.kind == DB_STOP_EXITED) {
+        h_out("the program ended with status " + db_decimal(stop.value as uint64) + "\n");
+        $ret;
+    }
+    $if (stop.kind == DB_STOP_KILLED) {
+        h_out("the program was ended by signal " + db_decimal(stop.value as uint64) + "\n");
+        $ret;
+    }
+    $if (stop.kind == DB_STOP_LOST) {
+        db_fail(s, "the process is not under control any more");
+        $ret;
+    }
+    $var: str where <- db_place_text(s, db_register(&mut s.target, DB_REG_RIP));
+    $if (stop.kind == DB_STOP_BREAK) {
+        h_out("breakpoint " + db_decimal(stop.number) + " at " + where + "\n");
+    } $else $if (stop.kind == DB_STOP_WATCH) {
+        h_out("watchpoint " + db_decimal(stop.number) + " at " + where + "\n");
+    } $else $if (stop.kind == DB_STOP_SIGNAL) {
+        h_out("signal " + db_decimal(stop.value as uint64) + " at " + where + "\n");
+    } $else {
+        h_out(where + "\n");
+    }
+}
+
+# the load address of a position independent program: the lowest mapping of its file
+$fn: db_load_base(s: &mut DbSession) -> uint64 {
+    $var: ptr buffer <- $sys_mmap(65536) as ptr;
+    $var: int64 fd <- $sys_open(h_cstr("/proc/" + db_decimal(s.target.pid as uint64) + "/maps"), 0, 0);
+    $if (fd < 0) {
+        $ret 0;
+    }
+    $var: int64 n <- $sys_read(fd, buffer, 65535);
+    $sys_close(fd);
+    $var: $list[uint8] d <- [];
+    $var: int64 i <- 0;
+    $while (i < n) {
+        d.push(load_u8(buffer + i as uint64));
+        i <- i + 1;
+    }
+    $var: $list[str] lines <- h_split(h_str_range(&d, 0, d.len()), 10);
+    $var: uint64 k <- 0;
+    $while (k < lines.len()) {
+        $var: $list[str] words <- h_split(lines[k], 32);
+        k <- k + 1;
+        $if (words.len() < 2 || !words[words.len() - 1].ends_with("/" + db_file_name(s.args[0]))) {
+            $continue;
+        }
+        $var: $list[str] range <- h_split(words[0], 45);
+        $var: uint64 base <- 0;
+        $if (db_parse_number(range[0], true, &mut base)) {
+            $ret base;
+        }
+    }
+    $ret 0;
+}
+$fn: db_file_name(path: str) -> str {
+    $var: $list[str] parts <- h_split(path, 47);
+    $ret parts[parts.len() - 1];
+}
+
+$fn: db_run(s: &mut DbSession, stop_at_entry: bool) -> void {
+    $if (s.args.len() == 0) {
+        db_fail(s, "no program is loaded");
+        $ret;
+    }
+    $if (s.target.live) {
+        db_kill(&mut s.target);
+    }
+    $if (!db_launch(&mut s.target, &s.args, &s.env)) {
+        db_fail(s, "cannot start " + s.args[0]);
+        $ret;
+    }
+    $if (s.symbols.position_independent && !s.relocated) {
+        db_relocate(&mut s.symbols, db_load_base(s));
+        s.relocated <- true;
+    }
+    $if (stop_at_entry) {
+        $var: uint64 main_at <- s.symbols.entry;
+        db_symbol_named(&s.symbols, "main", &mut main_at);
+        db_report(s, db_run_to(&mut s.target, main_at));
+        $ret;
+    }
+    db_report(s, db_continue(&mut s.target));
+}
+
+# the chain of frame pointers: the saved frame pointer at [rbp] and the return address at [rbp + 8]
+$fn: db_backtrace(s: &mut DbSession, limit: uint64) -> void {
+    h_out("#0  " + db_place_text(s, db_register(&mut s.target, DB_REG_RIP)) + "\n");
+    $var: uint64 frame <- db_register(&mut s.target, DB_REG_RBP);
+    $var: uint64 depth <- 1;
+    $while (depth < limit && frame != 0 && frame % 8 == 0) {
+        $var: uint64 next <- 0;
+        $var: uint64 back <- 0;
+        $if (!db_read_word(&mut s.target, frame, &mut next) || !db_read_word(&mut s.target, frame + 8, &mut back) || back == 0) {
+            $break;
+        }
+        h_out("#" + db_decimal(depth) + "  " + db_place_text(s, back) + "\n");
+        $if (next <= frame) {
+            $break;
+        }
+        frame <- next;
+        depth <- depth + 1;
+    }
+}
+
+$fn: db_finish(s: &mut DbSession) -> void {
+    $var: uint64 frame <- db_register(&mut s.target, DB_REG_RBP);
+    $var: uint64 back <- 0;
+    $if (!db_read_word(&mut s.target, frame + 8, &mut back) || back == 0) {
+        db_fail(s, "no caller can be read from the frame pointer");
+        $ret;
+    }
+    # a deeper call of the same function returns to the same address first: go on until the frame is left
+    $loop {
+        $var: DbStop stop <- db_run_to(&mut s.target, back);
+        $if (stop.kind == DB_STOP_STEP && db_register(&mut s.target, DB_REG_RSP) <= frame) {
+            $continue;
+        }
+        db_report(s, stop);
+        $if (stop.kind == DB_STOP_STEP) {
+            h_out("value returned (rax) " + db_hex(db_register(&mut s.target, 10)) + "\n");
+        }
+        $ret;
+    }
+}
+
+# x/COUNT followed by b, w (4 bytes) or g (8 bytes), and the address
+$fn: db_examine(s: &mut DbSession, form: str, place: str) -> void {
+    $var: uint64 at <- 0;
+    $if (!db_location(s, place, &mut at)) {
+        db_fail(s, "not an address: " + place);
+        $ret;
+    }
+    $var: uint64 size <- 8;
+    $var: str digits <- form;
+    $if (digits.length > 0) {
+        $var: uint8 last <- digits.byte_at(digits.length - 1);
+        $if (last == 98 || last == 119 || last == 103) {
+            $if (last == 98) { size <- 1; }
+            $if (last == 119) { size <- 4; }
+            digits <- digits.slice(0, digits.length - 1);
+        }
+    }
+    $var: uint64 count <- 1;
+    $if (digits.length > 0 && (!db_parse_number(digits, false, &mut count) || count > 4096)) {
+        db_fail(s, "the count is a number up to 4096");
+        $ret;
+    }
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $var: uint64 value <- 0;
+        $var: uint64 k <- 0;
+        $while (k < size) {
+            $var: uint8 b <- 0;
+            $if (!db_read_byte(&mut s.target, at + k, &mut b)) {
+                db_fail(s, "cannot read " + db_hex(at + k));
+                $ret;
+            }
+            value <- value | ((b as uint64) <&s (k * 8));
+            k <- k + 1;
+        }
+        h_out(db_hex(at) + ": " + db_hex(value) + "\n");
+        at <- at + size;
+        i <- i + 1;
+    }
+}
+
+# ---- tables -----------------------------------------------------------------------------------------------------------------------------
+$fn: db_list_breaks(s: &mut DbSession) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.target.breaks.len()) {
+        $var: str state <- "enabled";
+        $if (!s.target.breaks[i].enabled) {
+            state <- "disabled";
+        }
+        h_out(db_decimal(s.target.breaks[i].number) + "  break  " + state + "  hits " + db_decimal(s.target.breaks[i].hits) + "  " + db_place_text(s, s.target.breaks[i].address) + "\n");
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < s.target.watches.len()) {
+        h_out(db_decimal(s.target.watches[i].number) + "  watch  " + db_decimal(s.target.watches[i].length) + " bytes  " + db_hex(s.target.watches[i].address) + "\n");
+        i <- i + 1;
+    }
+}
+# what is "delete", "disable", "enable" or "ignore"
+$fn: db_change(s: &mut DbSession, what: str, words: &$list[str]) -> void {
+    $var: uint64 number <- 0;
+    $if (words.len() < 2 || !(words[1] == "all" || db_parse_number(words[1], false, &mut number))) {
+        db_fail(s, what + " takes a number or all");
+        $ret;
+    }
+    $var: uint64 count <- 0;
+    $if (what == "ignore" && (words.len() < 3 || !db_parse_number(words[2], false, &mut count))) {
+        db_fail(s, "ignore takes a number and a count");
+        $ret;
+    }
+    $var: bool all <- words[1] == "all";
+    $var: bool found <- false;
+    $var: uint64 i <- s.target.breaks.len();
+    $while (i > 0) {
+        i <- i - 1;
+        $if (!all && s.target.breaks[i].number != number) {
+            $continue;
+        }
+        found <- true;
+        $if (what == "delete") {
+            db_delete_break(&mut s.target, i);
+        } $else $if (what == "disable") {
+            db_lift(&mut s.target, i);
+            s.target.breaks[i].enabled <- false;
+        } $else $if (what == "enable") {
+            s.target.breaks[i].enabled <- true;
+            db_place(&mut s.target, i);
+        } $else {
+            s.target.breaks[i].ignore <- count;
+        }
+    }
+    $if (what == "delete") {
+        $var: uint64 w <- s.target.watches.len();
+        $while (w > 0) {
+            w <- w - 1;
+            $if (all || s.target.watches[w].number == number) {
+                found <- true;
+                db_delete_watch(&mut s.target, w);
+            }
+        }
+    }
+    $if (!found && !all) {
+        db_fail(s, "no such number: " + words[1]);
+    }
+}
+
+$fn: db_help() -> void {
+    h_out("run [args]          start the program\n");
+    h_out("start               start and stop at main, or at the entry point\n");
+    h_out("continue (c)        stepi (si)  nexti (ni)  finish\n");
+    h_out("until LOC           run to a location\n");
+    h_out("break (b) LOC       tbreak LOC           LOC: function, address, *address, $register\n");
+    h_out("delete N|all        disable N|all        enable N|all        ignore N COUNT\n");
+    h_out("watch ADDR [LEN]    stop on writes       awatch ADDR [LEN]   stop on reads and writes\n");
+    h_out("bt [N]              call stack by frame pointers\n");
+    h_out("info breakpoints    info regs            info symbol ADDR    info address NAME\n");
+    h_out("print $REG          set $REG VALUE       set *ADDR BYTE\n");
+    h_out("x/N[b|w|g] ADDR     read memory\n");
+    h_out("kill    detach    source FILE    help    quit (q)\n");
+}
+
+# ---- commands ---------------------------------------------------------------------------------------------------------------------------
+# false when the debugger is to end
+$fn: db_command(s: &mut DbSession, line: str, depth: int64) -> bool {
+    $var: $list[str] w <- db_words(line);
+    $if (w.len() == 0 || w[0].starts_with("#")) {
+        $ret true;
+    }
+    $var: str c <- w[0];
+    $if (c == "quit" || c == "q") {
+        $ret false;
+    }
+    $if (c == "help") {
+        db_help();
+        $ret true;
+    }
+    $if (c == "run" || c == "start" || c == "r") {
+        $if (w.len() > 1 && s.args.len() > 0) {
+            $var: $list[str] args <- [s.args[0]];
+            $var: uint64 i <- 1;
+            $while (i < w.len()) {
+                args.push(w[i]);
+                i <- i + 1;
+            }
+            s.args <- args;
+        }
+        db_run(s, c == "start");
+        $ret true;
+    }
+    $if (c == "break" || c == "b" || c == "tbreak") {
+        $var: uint64 at <- 0;
+        $if (w.len() < 2 || !db_location(s, w[1], &mut at)) {
+            db_fail(s, "break takes a function name or an address");
+            $ret true;
+        }
+        $var: uint64 number <- db_add_break(&mut s.target, at, c == "tbreak");
+        $if (number == 0) {
+            db_fail(s, "cannot set a breakpoint at " + db_hex(at));
+        } $else {
+            h_out("breakpoint " + db_decimal(number) + " at " + db_place_text(s, at) + "\n");
+        }
+        $ret true;
+    }
+    $if (c == "delete" || c == "disable" || c == "enable" || c == "ignore") {
+        db_change(s, c, &w);
+        $ret true;
+    }
+    $if (c == "watch" || c == "awatch") {
+        $var: uint64 at <- 0;
+        $var: uint64 length <- 8;
+        $if (w.len() < 2 || !db_location(s, w[1], &mut at) || (w.len() > 2 && !db_parse_number(w[2], false, &mut length))) {
+            db_fail(s, c + " takes an address and a length of 1, 2, 4 or 8");
+            $ret true;
+        }
+        $var: uint64 access <- 1;
+        $if (c == "awatch") {
+            access <- 3;
+        }
+        $var: uint64 number <- db_add_watch(&mut s.target, at, length, access);
+        $if (number == 0) {
+            db_fail(s, "no watchpoint: four at most, lengths 1, 2, 4 or 8, the address a multiple of the length");
+        } $else {
+            h_out("watchpoint " + db_decimal(number) + " at " + db_hex(at) + "\n");
+        }
+        $ret true;
+    }
+    $if (c == "info") {
+        $var: str what <- "";
+        $if (w.len() > 1) {
+            what <- w[1];
+        }
+        $if (what == "breakpoints" || what == "b") {
+            db_list_breaks(s);
+        } $else $if (what == "symbol" || what == "address") {
+            $var: uint64 at <- 0;
+            $if (w.len() < 3 || !db_location(s, w[2], &mut at)) {
+                db_fail(s, "info " + what + " takes a name or an address");
+            } $else {
+                h_out(db_place_text(s, at) + "\n");
+            }
+        } $else $if (what == "regs" || what == "registers") {
+            $if (!s.target.live) {
+                db_fail(s, "the program is not running");
+                $ret true;
+            }
+            $var: $list[str] names <- db_register_names();
+            $var: uint64 i <- 0;
+            $while (i < names.len()) {
+                h_out(names[i] + " " + db_hex(db_register(&mut s.target, i as int64)) + "\n");
+                i <- i + 1;
+            }
+        } $else {
+            db_fail(s, "info takes breakpoints, regs, symbol or address");
+        }
+        $ret true;
+    }
+    $if (c == "source") {
+        $if (w.len() < 2 || depth >= 8) {
+            db_fail(s, "source takes a file; files are nested eight deep at most");
+            $ret true;
+        }
+        $ret db_script(s, w[1], depth + 1);
+    }
+    # everything below needs a process
+    $var: bool moves <- c == "continue" || c == "c" || c == "cont" || c == "stepi" || c == "si" || c == "nexti" || c == "ni" || c == "finish" || c == "until" || c == "advance";
+    $var: bool looks <- c == "bt" || c == "backtrace" || c == "print" || c == "p" || c == "set" || c == "kill" || c == "detach" || c == "x" || c.starts_with("x/");
+    $if (!moves && !looks) {
+        db_fail(s, c + ": not a command of this build (help lists them; source lines, locals, expressions and reverse execution are not built)");
+        $ret true;
+    }
+    $if (!s.target.live) {
+        db_fail(s, "the program is not running (use run or start)");
+        $ret true;
+    }
+    $if (c == "continue" || c == "c" || c == "cont") {
+        db_report(s, db_continue(&mut s.target));
+    } $else $if (c == "stepi" || c == "si") {
+        db_report(s, db_step_instruction(&mut s.target));
+    } $else $if (c == "nexti" || c == "ni") {
+        db_report(s, db_next_instruction(&mut s.target));
+    } $else $if (c == "finish") {
+        db_finish(s);
+    } $else $if (c == "until" || c == "advance") {
+        $var: uint64 at <- 0;
+        $if (w.len() < 2 || !db_location(s, w[1], &mut at)) {
+            db_fail(s, c + " takes a location");
+        } $else {
+            db_report(s, db_run_to(&mut s.target, at));
+        }
+    } $else $if (c == "bt" || c == "backtrace") {
+        $var: uint64 limit <- 64;
+        $if (w.len() > 1 && !db_parse_number(w[1], false, &mut limit)) {
+            db_fail(s, "bt takes a number");
+        } $else {
+            db_backtrace(s, limit);
+        }
+    } $else $if (c == "print" || c == "p") {
+        $var: uint64 value <- 0;
+        $if (w.len() < 2 || !db_location(s, w[1], &mut value)) {
+            db_fail(s, "print takes a $register, a number or a function name (expressions are not built)");
+        } $else {
+            h_out(db_hex(value) + "\n");
+        }
+    } $else $if (c == "set") {
+        $var: uint64 value <- 0;
+        $if (w.len() < 3 || !db_location(s, w[w.len() - 1], &mut value)) {
+            db_fail(s, "set takes $register VALUE or *ADDRESS BYTE");
+            $ret true;
+        }
+        $if (w[1].starts_with("$")) {
+            $var: int64 r <- db_register_index(w[1].slice(1, w[1].length));
+            $if (r < 0 || !db_set_register(&mut s.target, r, value)) {
+                db_fail(s, "cannot set " + w[1]);
+            }
+        } $else {
+            $var: uint64 at <- 0;
+            $if (!db_location(s, w[1], &mut at) || value > 255 || !db_write_byte(&mut s.target, at, value as uint8)) {
+                db_fail(s, "cannot write " + w[1]);
+            }
+        }
+    } $else $if (c == "kill") {
+        db_kill(&mut s.target);
+    } $else $if (c == "detach") {
+        db_detach(&mut s.target);
+    } $else {
+        $var: str form <- "";
+        $if (c.length > 2) {
+            form <- c.slice(2, c.length);
+        }
+        $if (w.len() < 2) {
+            db_fail(s, "x takes an address");
+        } $else {
+            db_examine(s, form, w[1]);
+        }
+    }
+    $ret true;
+}
+
+$fn: db_script(s: &mut DbSession, path: str, depth: int64) -> bool {
+    $var: $list[uint8] d <- [];
+    $if (h_read_file(path, 1048576, &mut d) != H_READ_OK) {
+        db_fail(s, "cannot read " + path);
+        $ret true;
+    }
+    $var: $list[str] lines <- h_split(h_str_range(&d, 0, d.len()), 10);
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $if (!db_command(s, lines[i], depth)) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: db_usage() -> void {
+    h_out("usage: vdb [flags] program [args]\n");
+    h_out("       vdb [flags] --attach PID [program]\n");
+    h_out("       vdb [flags] --remote HOST:PORT|/dev/tty... [--arch NAME] [program]\n");
+    h_out("  --break LOC         set a breakpoint (repeatable)      --tbreak LOC  once\n");
+    h_out("  --symbols FILE      lines of: hexadecimal_address name\n");
+    h_out("  --init FILE         commands to run first              --batch       end after them\n");
+}
+
+# a session on a GDB remote server: the processor comes from --arch or from the program
+$fn: db_remote_main(place: str, arch: str, program: str, map: str, early: &$list[str], init: str, batch: bool) -> int64 {
+    $var: DbRemoteSession s;
+    s.target <- db_remote_new();
+    s.symbols <- db_symbols_new();
+    s.program <- program;
+    s.failed <- false;
+    $if (program.length > 0 && !db_read_program(&mut s.symbols, program)) {
+        h_err("vdb: not an ELF, Mach-O or PE program: " + program + "\n");
+        $ret 2;
+    }
+    $if (map.length > 0 && !db_read_map(&mut s.symbols, map)) {
+        h_err("vdb: cannot read " + map + "\n");
+        $ret 2;
+    }
+    $var: str name <- arch;
+    $if (name.length == 0) {
+        name <- db_arch_of_elf(s.symbols.machine, s.symbols.wide, s.symbols.big_endian);
+    }
+    $if (!db_arch_named(name, &mut s.target.arch)) {
+        h_err("vdb: name the processor with --arch, one of: " + db_arch_names() + "\n");
+        $ret 2;
+    }
+    $if (!db_remote_connect(&mut s.target, place)) {
+        h_err("vdb: cannot connect to " + place + "\n");
+        $ret 1;
+    }
+    $if (s.target.arch.pc < 0 || s.target.arch.regs.len() == 0) {
+        h_err("vdb: the server describes no registers and " + name + " has no built in table\n");
+        $ret 1;
+    }
+    h_out("connected: " + name + " at " + db_rplace(&mut s, db_role(&mut s, s.target.arch.pc)) + "\n");
+    $var: bool going <- true;
+    $var: uint64 i <- 0;
+    $while (going && i < early.len()) {
+        going <- db_rcommand(&mut s, early[i], 0);
+        i <- i + 1;
+    }
+    $if (going && init.length > 0) {
+        going <- db_rcommand(&mut s, "source " + init, 0);
+    }
+    $var: str last <- "";
+    $while (going && !batch) {
+        h_out("(vdb) ");
+        $var: str line <- "";
+        $if (!db_read_line(&mut line)) {
+            $break;
+        }
+        $if (line.length == 0) {
+            line <- last;
+        }
+        $var: $list[str] words <- db_words(line);
+        last <- "";
+        $if (words.len() > 0 && (words[0] == "stepi" || words[0] == "si" || words[0] == "nexti" || words[0] == "ni" || words[0] == "c" || words[0] == "continue")) {
+            last <- line;
+        }
+        going <- db_rcommand(&mut s, line, 0);
+    }
+    db_rfinish_session(&mut s);
+    $if (batch && s.failed) {
+        $ret 1;
+    }
+    $ret 0;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: $list[str] args <- h_args(argc, argv);
+    $var: DbSession s;
+    s.target <- db_target_new();
+    s.symbols <- db_symbols_new();
+    s.args <- [];
+    s.env <- h_environment(argc, argv);
+    s.relocated <- false;
+    s.failed <- false;
+    $var: $list[str] early <- [];
+    $var: str init <- "";
+    $var: str map <- "";
+    $var: uint64 pid <- 0;
+    $var: str remote <- "";
+    $var: str arch <- "";
+    $var: bool batch <- false;
+    $var: uint64 i <- 1;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $if (s.args.len() > 0 || !a.starts_with("-")) {
+            s.args.push(a);
+            i <- i + 1;
+            $continue;
+        }
+        $if (a == "--help" || a == "-h") {
+            db_usage();
+            $ret 0;
+        }
+        $if (a == "--batch") {
+            batch <- true;
+            i <- i + 1;
+            $continue;
+        }
+        $if (a == "--") {
+            i <- i + 1;
+            $while (i < args.len()) {
+                s.args.push(args[i]);
+                i <- i + 1;
+            }
+            $break;
+        }
+        $if (i + 1 >= args.len() || !(a == "--break" || a == "--tbreak" || a == "--symbols" || a == "--init" || a == "--attach" || a == "--remote" || a == "--arch")) {
+            h_err("vdb: unknown flag or missing value: " + a + "\n");
+            $ret 2;
+        }
+        $var: str v <- args[i + 1];
+        $if (a == "--break") { early.push("break " + v); }
+        $if (a == "--tbreak") { early.push("tbreak " + v); }
+        $if (a == "--symbols") { map <- v; }
+        $if (a == "--remote") { remote <- v; }
+        $if (a == "--arch") { arch <- v; }
+        $if (a == "--init") { init <- v; }
+        $if (a == "--attach" && (!db_parse_number(v, false, &mut pid) || pid == 0)) {
+            h_err("vdb: --attach takes a process number\n");
+            $ret 2;
+        }
+        i <- i + 2;
+    }
+    $if (remote.length > 0) {
+        $var: str program <- "";
+        $if (s.args.len() > 0) {
+            program <- s.args[0];
+        }
+        $ret db_remote_main(remote, arch, program, map, &early, init, batch);
+    }
+    $if (s.args.len() == 0 && pid == 0) {
+        db_usage();
+        $ret 2;
+    }
+    $if (s.args.len() > 0 && (!db_read_program(&mut s.symbols, s.args[0]) || s.symbols.machine != 62)) {
+        h_err("vdb: not an x86-64 program (other processors are debugged through --remote): " + s.args[0] + "\n");
+        $ret 2;
+    }
+    $if (map.length > 0 && !db_read_map(&mut s.symbols, map)) {
+        h_err("vdb: cannot read " + map + "\n");
+        $ret 2;
+    }
+    $if (pid != 0) {
+        $if (!db_attach(&mut s.target, pid as int64)) {
+            h_err("vdb: cannot attach to the process\n");
+            $ret 1;
+        }
+        $if (s.symbols.position_independent) {
+            db_relocate(&mut s.symbols, db_load_base(&mut s));
+            s.relocated <- true;
+        }
+        h_out("attached at " + db_place_text(&mut s, db_register(&mut s.target, DB_REG_RIP)) + "\n");
+    }
+    $var: bool going <- true;
+    i <- 0;
+    $while (i < early.len()) {
+        going <- db_command(&mut s, early[i], 0);
+        i <- i + 1;
+    }
+    $if (going && init.length > 0) {
+        going <- db_script(&mut s, init, 1);
+    }
+    $var: str last <- "";
+    $while (going && !batch) {
+        h_out("(vdb) ");
+        $var: str line <- "";
+        $if (!db_read_line(&mut line)) {
+            $break;
+        }
+        # an empty line repeats the last stepping command
+        $if (line.length == 0) {
+            line <- last;
+        }
+        $var: $list[str] words <- db_words(line);
+        last <- "";
+        $if (words.len() > 0 && (words[0] == "stepi" || words[0] == "si" || words[0] == "nexti" || words[0] == "ni" || words[0] == "c" || words[0] == "continue")) {
+            last <- line;
+        }
+        going <- db_command(&mut s, line, 0);
+    }
+    $if (s.target.attached) {
+        db_detach(&mut s.target);
+    } $else {
+        db_kill(&mut s.target);
+    }
+    $if (batch && s.failed) {
+        $ret 1;
+    }
+    $ret 0;
+}
