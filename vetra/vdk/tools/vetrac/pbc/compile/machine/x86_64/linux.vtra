@@ -28,6 +28,7 @@ $const: int64 X_START_POS <- 5064;
 # registers kept across the instructions of one function: the table of the memory places held in them, how many, how many registers the prologue saves
 $const: int64 X_RA <- 5072;
 $const: int64 X_RN <- 5080;
+$const: int64 X_NPARAM <- 5152;
 $const: int64 X_RSAVE <- 5088;
 $const: int64 X_RBASE <- 5096;
 # facts about the temporaries of the function (a table of 40 bytes each), the instruction that follows the current one, whether it was taken into the current one
@@ -189,11 +190,8 @@ $fn: mov_imm(ptr cx, int64 reg, int64 v) -> void {
 $fn: ra_reg(int64 k) -> int64 { $match (k) { 0 => { $ret 3; } 1 => { $ret 12; } 2 => { $ret 13; } 3 => { $ret 14; } _ => { $ret 15; } } $ret 15; }
 # the place of the register that holds the memory place disp, or -1
 $fn: ra_find(ptr cx, int64 disp) -> int64 {
-    $var: int64 n <- rd(cx, X_RN);
-    $var: ptr tab <- rd(cx, X_RA) as ptr;
-    $var: int64 k <- 0;
-    $while (k < n) { $if (rd(tab, k * 8) == disp) { $ret k; } k <- k + 1; }
-    $ret 0 - 1;
+    $if (disp >= 0 || (0 - disp) % 8 != 0 || (0 - disp) / 8 >= rd(cx, X_RN)) { $ret 0 - 1; }
+    $ret rd(rd(cx, X_RA) as ptr, (0 - disp) / 8 * 8) - 1;
 }
 # mov dst, src (64 bits)
 $fn: mov_rr(ptr cx, int64 dst, int64 src) -> void {
@@ -1040,8 +1038,26 @@ $fn: ra_restore(ptr cx) -> void {
     $var: int64 k <- 0;
     $while (k < rd(cx, X_RSAVE)) { mov_load(cx, ra_reg(k), ra_save_disp(cx, k)); k <- k + 1; }
 }
-# Chooses the places. A place counts once per use and ten times inside a loop (a jump back to an earlier label). A slot whose address is taken, or an aggregate, stays in memory.
-# A function with inline assembly or a landing place keeps none, but saves all five registers: assembly may use them, and a jump to a landing place skips the callees' restores.
+# A place is a slot or a temporary; its number is its distance below the frame pointer in words. Places that are never live at the same time share a
+# register (a linear scan over their live ranges, the heavier range keeps the register). A range runs from the first to the last use in the order of the
+# code; one that crosses a jump or a label and touches a loop covers the whole loop, and an argument lives until the call that loads it.
+# A table of five words for each place: 0 first use (plus one), 8 last use, 16 weight, 24 the next place that starts at the same instruction.
+$fn: ra_use(ptr pl, int64 p, int64 at, int64 w) -> void {
+    $var: ptr e <- pl + p * 32;
+    $if (rd(e, 0) == 0) { wr(e, 0, at + 1); wr(e, 8, at); }
+    $if (at + 1 < rd(e, 0)) { wr(e, 0, at + 1); }
+    $if (at > rd(e, 8)) { wr(e, 8, at); }
+    wr(e, 16, rd(e, 16) + w);
+}
+# the place a read of temporary t takes its value from, or 0 when it takes it from no place of its own
+$fn: ra_temp_place(ptr cx, int64 ns, int64 t) -> int64 {
+    $if (kt_const(cx, t) || kt_get(cx, t, 32) == 1) { $ret 0; }
+    $var: int64 m <- kt_get(cx, t, 40);
+    $if (m != 0) { $ret m; }
+    $ret ns + t;
+}
+# A slot whose address is taken, or an aggregate, stays in memory. A function with inline assembly or a landing place keeps none, but saves all five
+# registers: assembly may use them, and a jump to a landing place skips the callees' restores.
 $fn: ra_choose(ptr cx) -> void {
     wr(cx, X_RN, 0); wr(cx, X_RSAVE, 0);
     $if (rd(cx, C_OPT) == 1 || target_bsd(cx) || target_win(cx) || target_mac(cx)) { $ret; }
@@ -1049,77 +1065,155 @@ $fn: ra_choose(ptr cx) -> void {
     $var: int64 ns <- rd(cx, V_NSLOT);
     $var: int64 nt <- rd(cx, V_NTEMP);
     $var: int64 nl <- rd(cx, V_NLABEL);
-    $var: ptr tab <- arena_alloc(cx, 64);
+    $var: int64 np <- ns + nt + 2;
+    $var: ptr tab <- arena_alloc(cx, np * 8);
     wr(cx, X_RA, tab as int64);
     $var: int64 mark <- arena_mark(cx);
     $var: ptr lpos <- arena_alloc(cx, (nl + 2) * 8);
-    $var: ptr wdiff <- arena_alloc(cx, (n + 2) * 8);
-    $var: ptr tscore <- arena_alloc(cx, (nt + 2) * 8);
-    $var: ptr sscore <- arena_alloc(cx, (ns + 2) * 8);
     $var: ptr sbad <- arena_alloc(cx, (ns + 2) * 8);
+    $var: ptr pl <- arena_alloc(cx, np * 32);
+    $var: ptr reach <- arena_alloc(cx, (n + 2) * 8);    # for the start of a loop: the last jump back to it (plus one)
+    $var: ptr lo <- arena_alloc(cx, (n + 2) * 8);       # the loop region an instruction is in: its first instruction (plus one), and its last
+    $var: ptr hi <- arena_alloc(cx, (n + 2) * 8);
+    $var: ptr cuts <- arena_alloc(cx, (n + 2) * 8);     # labels and jumps before an instruction
+    $var: ptr first <- arena_alloc(cx, (n + 2) * 8);    # the places that start at an instruction
     $var: int64 k <- 0;
     $while (k <= nl) { wr(lpos, k * 8, 0 - 1); k <- k + 1; }
     k <- 0;
-    $while (k <= n + 1) { wr(wdiff, k * 8, 0); k <- k + 1; }
+    $while (k < np) { wr(tab, k * 8, 0); wr(pl, k * 32, 0); wr(pl, k * 32 + 8, 0); wr(pl, k * 32 + 16, 0); wr(pl, k * 32 + 24, 0); k <- k + 1; }
     k <- 0;
-    $while (k <= nt) { wr(tscore, k * 8, 0); k <- k + 1; }
+    $while (k <= ns) { wr(sbad, k * 8, 0); k <- k + 1; }
     k <- 0;
-    $while (k <= ns) { wr(sscore, k * 8, 0); wr(sbad, k * 8, 0); k <- k + 1; }
+    $while (k <= n) { wr(reach, k * 8, 0); wr(first, k * 8, 0); k <- k + 1; }
+    $var: int64 cut <- 0;
     $var: bool saveall <- false;
     $var: int64 i <- 0;
     $while (i < n) {
         $var: ptr r <- vir_rec(cx, i);
         $var: int64 op <- rd(r, 0);
-        $if (op == VO_LABEL && rd(r, 40) >= 0 && rd(r, 40) <= nl) { wr(lpos, rd(r, 40) * 8, i); }
+        wr(cuts, i * 8, cut);
+        $if (op == VO_LABEL) { cut <- cut + 1; $if (rd(r, 40) >= 0 && rd(r, 40) <= nl) { wr(lpos, rd(r, 40) * 8, i); } }
         $if (op == VO_ASM || op == VO_LAND || op == VO_JUMPREC) { saveall <- true; }
         $if (op == VO_LEASLOT) {
             $var: int64 q <- rd(r, 40);
             $while (q < rd(r, 40) + rd(r, 32) && q <= ns) { $if (q >= 0) { wr(sbad, q * 8, 1); } q <- q + 1; }
         }
-        $if ((op == VO_JMP || op == VO_BRZ || op == VO_BRNZ) && rd(r, 40) >= 0 && rd(r, 40) <= nl) {
-            $var: int64 lp <- rd(lpos, rd(r, 40) * 8);
-            $if (lp >= 0) { wr(wdiff, lp * 8, rd(wdiff, lp * 8) + 1); wr(wdiff, (i + 1) * 8, rd(wdiff, (i + 1) * 8) - 1); }
+        $if (op == VO_JMP || op == VO_BRZ || op == VO_BRNZ) {
+            cut <- cut + 1;
+            $if (rd(r, 40) >= 0 && rd(r, 40) <= nl && rd(lpos, rd(r, 40) * 8) >= 0) { wr(reach, rd(lpos, rd(r, 40) * 8) * 8, i + 1); }
         }
         i <- i + 1;
     }
-    $if (saveall) {
-        wr(cx, X_RSAVE, 5);
-        arena_release(cx, mark);
-        $ret;
-    }
-    $var: int64 depth <- 0;
+    $if (saveall) { wr(cx, X_RSAVE, 5); arena_release(cx, mark); $ret; }
+    # loops that overlap become one region
+    $var: int64 from <- 0;
+    $var: int64 upto <- 0 - 1;
     i <- 0;
     $while (i < n) {
-        $var: ptr r <- vir_rec(cx, i);
-        $var: int64 op <- rd(r, 0);
-        depth <- depth + rd(wdiff, i * 8);
-        $var: int64 w <- 1;
-        $if (depth > 0) { w <- 10; }
-        $if (vop_defines(op) && rd(r, 16) >= 1 && rd(r, 16) < nt) { wr(tscore, rd(r, 16) * 8, rd(tscore, rd(r, 16) * 8) + w); }
-        $if (vir_reads_a(op) && rd(r, 24) >= 1 && rd(r, 24) < nt) { wr(tscore, rd(r, 24) * 8, rd(tscore, rd(r, 24) * 8) + w); }
-        $if (vop_uses_b(op) && rd(r, 32) >= 1 && rd(r, 32) < nt) { wr(tscore, rd(r, 32) * 8, rd(tscore, rd(r, 32) * 8) + w); }
-        $if (vop_uses_c(op) && rd(r, 40) >= 1 && rd(r, 40) < nt) { wr(tscore, rd(r, 40) * 8, rd(tscore, rd(r, 40) * 8) + w); }
-        $if ((op == VO_LDLOC || op == VO_STLOC) && rd(r, 40) >= 0 && rd(r, 40) < ns) { wr(sscore, rd(r, 40) * 8, rd(sscore, rd(r, 40) * 8) + w); }
+        $if (i > upto) { from <- 0; }
+        $if (rd(reach, i * 8) != 0) {
+            $if (from == 0) { from <- i + 1; upto <- rd(reach, i * 8) - 1; }
+            $else $if (rd(reach, i * 8) - 1 > upto) { upto <- rd(reach, i * 8) - 1; }
+        }
+        wr(lo, i * 8, from);
         i <- i + 1;
     }
-    $var: int64 tz <- 1;
-    $while (tz < nt) { $if (kt_const(cx, tz) || kt_get(cx, tz, 32) == 1 || kt_get(cx, tz, 40) != 0) { wr(tscore, tz * 8, 0); } tz <- tz + 1; }
-    $var: int64 chosen <- 0;
-    $while (chosen < 5) {
-        $var: int64 best <- 3;
-        $var: int64 bk <- 0 - 1;
-        $var: int64 bd <- 0;
-        $var: int64 t <- 1;
-        $while (t < nt) { $if (rd(tscore, t * 8) > best) { best <- rd(tscore, t * 8); bk <- t; bd <- 0 - 8 * (ns + t); } t <- t + 1; }
-        $var: int64 sl <- 0;
-        $while (sl < ns) { $if (rd(sbad, sl * 8) == 0 && rd(sscore, sl * 8) > best) { best <- rd(sscore, sl * 8); bk <- 1000000 + sl; bd <- 0 - 8 * (1 + sl); } sl <- sl + 1; }
-        $if (bk < 0) { $break; }
-        wr(tab, chosen * 8, bd);
-        $if (bk >= 1000000) { wr(sscore, (bk - 1000000) * 8, 0); } $else { wr(tscore, bk * 8, 0); }
-        chosen <- chosen + 1;
+    i <- n - 1;
+    upto <- 0 - 1;
+    $while (i >= 0) {
+        $if (rd(lo, i * 8) != 0 && upto < 0) { upto <- i; }
+        wr(hi, i * 8, upto);
+        $if (rd(lo, i * 8) == 0 || rd(lo, i * 8) == i + 1) { upto <- 0 - 1; }
+        i <- i - 1;
     }
-    wr(cx, X_RSAVE, chosen);
-    wr(cx, X_RN, chosen);
+    # the parameters are written on entry
+    $var: int64 nparam <- rd(cx, X_NPARAM);
+    k <- 0;
+    $while (k < nparam && k < ns) { ra_use(pl, k + 1, 0, 1); k <- k + 1; }
+    $var: int64 call <- n - 1;                          # the next instruction that loads recorded arguments
+    i <- n - 1;
+    $while (i >= 0) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        $var: int64 w <- 1;
+        $if (rd(lo, i * 8) != 0) { w <- 10; }
+        $if (op == VO_CALL || op == VO_CALLI || op == VO_ATOMIC || op == VO_SIMD || op == VO_SIMDMASK) { call <- i; }
+        $if (vop_defines(op) && rd(r, 16) >= 1 && rd(r, 16) < nt) {
+            $var: int64 d <- rd(r, 16);
+            $if (!kt_const(cx, d) && kt_get(cx, d, 32) != 1 && kt_get(cx, d, 40) == 0) { ra_use(pl, ns + d, i, w); }
+        }
+        $var: int64 used <- 0;
+        $while (used < 3) {
+            $var: int64 t <- 0;
+            $if (used == 0 && vir_reads_a(op)) { t <- rd(r, 24); }
+            $if (used == 1 && vop_uses_b(op)) { t <- rd(r, 32); }
+            $if (used == 2 && vop_uses_c(op)) { t <- rd(r, 40); }
+            $if (t >= 1 && t < nt) {
+                $var: int64 p <- ra_temp_place(cx, ns, t);
+                $if (p != 0) {
+                    ra_use(pl, p, i, w);
+                    $if (op == VO_ARG) { ra_use(pl, p, call, 0); }
+                }
+            }
+            used <- used + 1;
+        }
+        $if ((op == VO_LDLOC || op == VO_STLOC) && rd(r, 40) >= 0 && rd(r, 40) < ns) { ra_use(pl, rd(r, 40) + 1, i, w); }
+        i <- i - 1;
+    }
+    # ranges that cross a label or a jump cover the loops they touch; then each goes on the list of the instruction it starts at
+    $var: int64 p <- np - 1;
+    $while (p >= 1) {
+        $var: ptr e <- pl + p * 32;
+        $if (rd(e, 0) != 0 && !(p <= ns && rd(sbad, (p - 1) * 8) != 0)) {
+            $var: int64 a <- rd(e, 0) - 1;
+            $var: int64 b <- rd(e, 8);
+            $if (a >= 0 && b < n) {
+                $if (rd(cuts, a * 8) != rd(cuts, b * 8)) {
+                    $if (rd(lo, a * 8) != 0) { a <- rd(lo, a * 8) - 1; }
+                    $if (rd(lo, b * 8) != 0) { b <- rd(hi, b * 8); }
+                }
+                wr(e, 0, a + 1); wr(e, 8, b);
+                wr(e, 24, rd(first, a * 8));
+                wr(first, a * 8, p);
+            }
+        }
+        p <- p - 1;
+    }
+    $var: ptr holds <- arena_alloc(cx, 40);        # the place each register holds now
+    k <- 0;
+    $while (k < 5) { wr(holds, k * 8, 0); k <- k + 1; }
+    $var: int64 regs <- 0;
+    i <- 0;
+    $while (i < n) {
+        p <- rd(first, i * 8);
+        $while (p != 0) {
+            $var: ptr e <- pl + p * 32;
+            $if (rd(e, 16) >= 2) {
+                $var: int64 pick <- 0 - 1;
+                $var: int64 lightest <- 0;
+                k <- 0;
+                $while (k < 5 && pick < 0) {
+                    $if (rd(holds, k * 8) == 0 || rd(pl, rd(holds, k * 8) * 32 + 8) < i) { pick <- k; }
+                    $else $if (rd(pl, rd(holds, k * 8) * 32 + 16) < rd(pl, rd(holds, lightest * 8) * 32 + 16)) { lightest <- k; }
+                    k <- k + 1;
+                }
+                $if (pick < 0 && rd(pl, rd(holds, lightest * 8) * 32 + 16) < rd(e, 16)) {
+                    # the lighter range goes to memory for all of its life
+                    wr(tab, rd(holds, lightest * 8) * 8, 0);
+                    pick <- lightest;
+                }
+                $if (pick >= 0) {
+                    wr(holds, pick * 8, p);
+                    wr(tab, p * 8, pick + 1);
+                    $if (pick + 1 > regs) { regs <- pick + 1; }
+                }
+            }
+            p <- rd(e, 24);
+        }
+        i <- i + 1;
+    }
+    wr(cx, X_RSAVE, regs);
+    $if (regs > 0) { wr(cx, X_RN, np); }
     arena_release(cx, mark);
 }
 
@@ -1129,6 +1223,7 @@ $fn: x86_gen_function(ptr cx, int64 fi) -> void {
     $var: int64 ns <- rd(cx, V_NSLOT);
     wr(cx, X_NS, ns);
     $var: int64 mark <- arena_mark(cx);
+    wr(cx, X_NPARAM, rd(fr, 24) + rd(fr, 112));
     kt_scan(cx);
     ra_choose(cx);
     $var: int64 frame <- 8 * (ns + rd(cx, V_NTEMP));
