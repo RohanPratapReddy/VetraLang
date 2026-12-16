@@ -165,8 +165,22 @@ $fn: db_run(s: &mut DbSession, stop_at_entry: bool) -> void {
     $if (stop_at_entry) {
         $var: uint64 main_at <- s.symbols.entry;
         db_symbol_named(&s.symbols, "main", &mut main_at);
+        $if (main_at == db_register(&mut s.target, DB_REG_RIP)) {
+            db_report(s, db_stop_of(DB_STOP_STEP, 0, 0));
+            $ret;
+        }
         db_report(s, db_run_to(&mut s.target, main_at));
         $ret;
+    }
+    # the new program has not run its first instruction: a breakpoint on it is reached now (continuing would step over it)
+    $var: uint64 here <- 0;
+    $if (db_break_at(&s.target, db_register(&mut s.target, DB_REG_RIP), &mut here)) {
+        s.target.breaks[here].hits <- s.target.breaks[here].hits + 1;
+        $if (s.target.breaks[here].ignore == 0) {
+            db_report(s, db_stop_of(DB_STOP_BREAK, 0, s.target.breaks[here].number));
+            $ret;
+        }
+        s.target.breaks[here].ignore <- s.target.breaks[here].ignore - 1;
     }
     db_report(s, db_continue(&mut s.target));
 }

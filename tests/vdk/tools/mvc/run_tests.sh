@@ -11,6 +11,9 @@ trap 'rm -rf "$W"' EXIT
 export TMPDIR="$W"
 passed=0
 failed=0
+. "$HERE/../../../progress.sh"
+# the refusal cases are written out of cases.txt during the run
+progress_start "mvc" $(($(ls "$HERE"/run/*.vtra "$HERE"/compare/*.vtra "$HERE"/link/*.sh 2>/dev/null | wc -l) + $(grep -c '^=== ' "$HERE/refuse/cases.txt")))
 ok() { passed=$((passed + 1)); }
 bad() { failed=$((failed + 1)); echo "FAIL $*"; }
 
@@ -43,12 +46,13 @@ export VETRA_ROOT="$W/root" VETRA_TEST_DIR="$HERE/run"
 
 # programs: "# flags:" and "# status:" lines in the source, expected output in the .out file beside it
 for src in "$HERE"/run/*.vtra; do
+    progress_step "$(basename "$src")"
     name=$(basename "$src" .vtra)
     flags=$(header flags "$src")
     want=$(header status "$src")
     want=${want:-0}
     if ! make_program "$src" "$W/$name" "$flags" 2>"$W/$name.err"; then bad "$name does not build: $(head -3 "$W/$name.err")"; continue; fi
-    (cd "$W" && "$W/$name") >"$W/$name.got" 2>"$W/$name.stderr"
+    (cd "$W" && timeout 60 "$W/$name") >"$W/$name.got" 2>"$W/$name.stderr"
     status=$?
     if [ "$status" != "$want" ]; then bad "$name: status $status, expected $want: $(head -3 "$W/$name.stderr")"; continue; fi
     expected=$HERE/run/$name.out
@@ -63,6 +67,7 @@ awk -v dir="$W/refuse" 'BEGIN { system("mkdir -p " dir) }
     /^=== / { split(substr($0, 5), f, "|"); gsub(/ /, "", f[1]); gsub(/ /, "", f[2]); sub(/^ */, "", f[3]); n = f[1]; print f[2] > (dir "/" n ".expect"); print f[3] > (dir "/" n ".flags"); next }
     n { print > (dir "/" n ".vtra") }' "$HERE/refuse/cases.txt"
 for src in "$W"/refuse/*.vtra; do
+    progress_step "$(basename "$src")"
     name=$(basename "$src" .vtra)
     expect=$(cat "$W/refuse/$name.expect")
     flags=$(cat "$W/refuse/$name.flags")
@@ -77,6 +82,7 @@ done
 # comparisons with clang built C
 if command -v clang >/dev/null 2>&1; then
     for src in "$HERE"/compare/*.vtra; do
+        progress_step "$(basename "$src")"
         name=$(basename "$src" .vtra)
         flags=$(header flags "$src")
         case $flags in *--float=scalar*) units= ;; *) units=-mgeneral-regs-only ;; esac
@@ -90,6 +96,7 @@ fi
 
 # scripts of the folders that need more than one command
 for s in "$HERE"/link/*.sh; do
+    progress_step "$(basename "$s")"
     [ -f "$s" ] || continue
     if sh "$s" "$MVC" "$W" "$LOWER" >"$W/script.log" 2>&1; then ok; else bad "$(basename "$s"): $(tail -5 "$W/script.log")"; fi
 done

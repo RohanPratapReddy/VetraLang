@@ -819,6 +819,9 @@ $fn: vbfw_symbols(ptr cx, ptr w, ptr fs, ptr externs, ptr data) -> ptr {
         $var: ptr f <- list_get(fs, k) as ptr;
         $var: int64 attrs <- vbfw_attributes(rdp(f, IF_ATTR));
         $if (vbfw_returns_address(f)) { attrs <- attrs | VS_ADDRESS; }
+        # the back end calls functions of the run time library by name, from code that it writes itself
+        $var: ptr named <- rdp(f, IF_NAME);
+        $if (str_len(named) > 8 && mem_eq(named, "runtime_", 8)) { attrs <- attrs | VS_EXPORT; }
         $if (attrs != 0) {
             $if ((attrs & VS_USED) != 0 || (attrs & VS_WEAK) != 0 || (attrs & VS_NAKED) != 0 || (attrs & VS_INTERRUPT) != 0 || (attrs & VS_SECTION) != 0) { attrs <- attrs | VS_EXPORT; }
             vbfw_symbol(cx, fn_part, k, attrs, rdp(f, IF_ATTR), false, 0, rdp(f, IF_NAME));

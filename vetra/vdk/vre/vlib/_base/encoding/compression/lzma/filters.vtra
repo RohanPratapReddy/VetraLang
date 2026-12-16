@@ -75,7 +75,7 @@ $fn:"compress_xz_filter_x86"(uint64 start, bool enc, &[uint8] b) {
     $while (pos <= limit) {
         c <- b[pos] as uint64;
         $if (c != 0xE8 && c != 0xE9) { pos += 1; $continue; }
-        off <- (start + pos - prev_pos) & 0xFFFFFFFF;
+        off <- (start + pos + 0x100000000 - prev_pos) & 0xFFFFFFFF;
         prev_pos <- (start + pos) & 0xFFFFFFFF;
         $if (off > 5) { prev_mask <- 0; }
         $else { i <- 0; $while (i < off) { prev_mask <- (prev_mask & 0x77) <&s 1; i += 1; } }

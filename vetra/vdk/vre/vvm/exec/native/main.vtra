@@ -1,0 +1,178 @@
+$lang: 6;
+# ============================================================================
+# vbf_exec: runs a container as machine code.
+#
+# Use:    vbf_exec [--no-cache] [--cache-dir=DIR] [--profile=release|dev] [-O0..-O3] file.vbf [arguments of the program]
+#
+# The first run of a container compiles it with the back end of pbc and keeps the executable in the cache; later runs of the same
+# bytes start that executable at once. The key is the digest of the container, of this runner and of the options, so a changed
+# container, a new runner or other options compile again. The program is started with execve, so it has exactly the start-up, the
+# exit path, the threads, the foreign symbols, the trap messages and the status of an executable made by pbc.
+#
+# The cache is DIR, else $VETRA_EXEC_CACHE, else $HOME/.cache/vetra_exec. It is used only when it and the entry belong to this user
+# and nobody else can write them; otherwise, and with --no-cache, the executable is made in an anonymous file in memory.
+# x86_64 Linux. Status: that of the program; 1 the container is refused; 2 bad use; 70 the program could not be started.
+# ============================================================================
+$const: int64 NX_PATH_ROOM <- 4096;
+
+$fn: nx_usage() -> void { out_str(2, "usage: vbf_exec [--no-cache] [--cache-dir=DIR] [--profile=release|dev] [-O0..-O3] file.vbf [arguments]\n"); }
+$fn: nx_fail(ptr why) -> void {
+    out_str(2, "vbf_exec: ");
+    out_str(2, why);
+    out_str(2, "\n");
+    $sys_exit(70);
+}
+
+# appends the zero-terminated text s to the path at p, which holds n bytes; returns the new length
+$fn: nx_add(ptr p, int64 n, ptr s) -> int64 {
+    $var: int64 len <- str_len(s);
+    $if (n + len + 1 > NX_PATH_ROOM) { nx_fail("a path is too long"); }
+    mem_copy(p + n, s, len);
+    store_u8(p + n + len, 0 as uint8);
+    $ret n + len;
+}
+$fn: nx_add_number(ptr p, int64 n, int64 v) -> int64 {
+    $var: ptr digits <- $sys_mmap(4096) as ptr;
+    $var: int64 k <- 30;
+    store_u8(digits + 31, 0 as uint8);
+    $loop {
+        store_u8(digits + k, (48 + v % 10) as uint8);
+        v <- v / 10;
+        $if (v == 0) { $break; }
+        k <- k - 1;
+    }
+    $ret nx_add(p, n, digits + k);
+}
+
+# the value of NAME= in the environment, or 0
+$fn: nx_env(ptr envp, ptr name) -> ptr {
+    $var: int64 len <- str_len(name);
+    $var: int64 i <- 0;
+    $while (load_i64(envp + i * 8) != 0) {
+        $var: ptr e <- load_i64(envp + i * 8) as ptr;
+        $if (str_len(e) > len && mem_eq(e, name, len) && load_u8(e + len) == 61) { $ret e + len + 1; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+
+# true when path is of this user, of the wanted kind, and not writable by group or others (a link is not followed)
+$fn: nx_private(ptr path, int64 kind) -> bool {
+    $var: ptr sb <- $sys_mmap(4096) as ptr;
+    $if ($sys_call(6, path as int64, sb as int64, 0) != 0) { $ret false; }
+    $var: int64 mode <- load_u32(sb + 24) as int64;
+    $var: int64 owner <- load_u32(sb + 28) as int64;
+    $ret (mode & 0xF000) == kind && (mode & 0x12) == 0 && owner == $sys_call(102);
+}
+
+# the cache folder, made if it is not there; 0 when there is none that can be trusted
+$fn: nx_cache_folder(ptr given, ptr envp) -> ptr {
+    $var: ptr dir <- $sys_mmap(NX_PATH_ROOM) as ptr;
+    $var: ptr named <- given;
+    $if (named == 0) { named <- nx_env(envp, "VETRA_EXEC_CACHE"); }
+    $if (named != 0) { nx_add(dir, 0, named); }
+    $else {
+        $var: ptr home <- nx_env(envp, "HOME");
+        $if (home == 0) { $ret 0 as ptr; }
+        $var: int64 n <- nx_add(dir, 0, home);
+        n <- nx_add(dir, n, "/.cache");
+        $sys_call(83, dir as int64, 448, 0);
+        nx_add(dir, n, "/vetra_exec");
+    }
+    $sys_call(83, dir as int64, 448, 0);
+    $if (!nx_private(dir, 0x4000)) { $ret 0 as ptr; }
+    $ret dir;
+}
+
+$fn: nx_hex(ptr out, ptr bytes, int64 n) -> void {
+    $var: ptr digits <- "0123456789abcdef";
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 b <- load_u8(bytes + i) as int64;
+        store_u8(out + i * 2, load_u8(digits + (b >&s 4)));
+        store_u8(out + i * 2 + 1, load_u8(digits + (b & 15)));
+        i <- i + 1;
+    }
+    store_u8(out + n * 2, 0 as uint8);
+}
+
+# the name of the entry: the digest of the container, of the build of this runner and of the options, in hex
+$fn: nx_key(ptr cx, ptr data, int64 len) -> ptr {
+    $var: ptr sum <- sha_new(cx);
+    $var: ptr build <- nx_build_id();
+    sha_update(sum, build, str_len(build) as uint64);
+    $var: ptr opts <- arena_alloc(cx, 32);
+    store_i64(opts, rd(cx, P_DEV));
+    store_i64(opts + 8, rd(cx, C_OPT));
+    store_i64(opts + 16, len);
+    sha_update(sum, opts, 24 as uint64);
+    sha_update(sum, data, len as uint64);
+    $var: ptr out <- arena_alloc(cx, 32);
+    sha_final(sum, out);
+    $var: ptr text <- arena_alloc(cx, 80);
+    nx_hex(text, out, 32);
+    $ret text;
+}
+
+# compiles the container into the file at path
+$fn: nx_build(ptr cx, ptr data, int64 len, ptr path) -> void {
+    wr(cx, C_OUT_PATH, path as int64);
+    $if (backend_run(cx, data, len) != 0) { $sys_exit(1); }
+    elf_write(cx);
+    $if (rd(cx, C_ERRORS) > 0) { $sys_exit(1); }
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr cx <- $sys_mmap(65536) as ptr;
+    init_compiler(cx);
+    $var: ptr envp <- argv + (argc + 1) * 8;
+    $var: ptr named <- 0 as ptr;
+    $var: bool cached <- true;
+    $var: int64 first <- 1;
+    $while (first < argc) {
+        $var: ptr o <- load_i64(argv + first * 8) as ptr;
+        $var: int64 n <- str_len(o);
+        $if (name_is(o, n, "--no-cache")) { cached <- false; }
+        $else $if (n > 12 && mem_eq(o, "--cache-dir=", 12)) { named <- o + 12; }
+        $else $if (name_is(o, n, "--profile=release")) { wr(cx, P_DEV, 0); }
+        $else $if (name_is(o, n, "--profile=dev")) { wr(cx, P_DEV, 1); }
+        $else $if (n == 3 && load_u8(o) == 45 && load_u8(o + 1) == 79 && load_u8(o + 2) >= 48 && load_u8(o + 2) <= 51) { wr(cx, C_OPT, load_u8(o + 2) - 47); }
+        $else $if (n > 1 && load_u8(o) == 45) { nx_usage(); $ret 2; }
+        $else { $break; }
+        first <- first + 1;
+    }
+    $if (first >= argc) { nx_usage(); $ret 2; }
+    $var: ptr file <- load_i64(argv + first * 8) as ptr;
+    wr(cx, C_FROM_VBF, file as int64);
+    $var: ptr data <- read_file(cx, file);
+    $if (data == 0) { out_str(2, "vbf_exec: cannot read the VBF file\n"); $ret 2; }
+    $var: int64 len <- rd(cx, C_TMP_LEN);
+    # the program gets the words from the name of the container on, and the environment unchanged
+    $var: ptr args <- argv + first * 8;
+    $var: ptr dir <- 0 as ptr;
+    $if (cached) { dir <- nx_cache_folder(named, envp); }
+    $if (dir != 0) {
+        $var: ptr entry <- $sys_mmap(NX_PATH_ROOM) as ptr;
+        $var: int64 n <- nx_add(entry, 0, dir);
+        n <- nx_add(entry, n, "/");
+        nx_add(entry, n, nx_key(cx, data, len));
+        $if (nx_private(entry, 0x8000)) { $sys_call(59, entry as int64, args as int64, envp as int64); }
+        # written beside the entry and renamed, so that a run that starts meanwhile sees a whole file or none
+        $var: ptr part <- $sys_mmap(NX_PATH_ROOM) as ptr;
+        $var: int64 m <- nx_add(part, 0, entry);
+        m <- nx_add(part, m, ".");
+        nx_add_number(part, m, $sys_call(39));
+        nx_build(cx, data, len, part);
+        $if ($sys_call(82, part as int64, entry as int64, 0) != 0) { nx_fail("cannot keep the executable in the cache"); }
+        $sys_call(59, entry as int64, args as int64, envp as int64);
+        nx_fail("cannot start the executable");
+    }
+    $var: int64 fd <- $sys_call(319, "vbf_exec" as int64, 1, 0);
+    $if (fd < 0) { nx_fail("cannot make an anonymous file"); }
+    $var: ptr memory <- $sys_mmap(NX_PATH_ROOM) as ptr;
+    nx_add_number(memory, nx_add(memory, 0, "/proc/self/fd/"), fd);
+    nx_build(cx, data, len, memory);
+    $sys_call(59, memory as int64, args as int64, envp as int64);
+    nx_fail("cannot start the executable");
+    $ret 70;
+}

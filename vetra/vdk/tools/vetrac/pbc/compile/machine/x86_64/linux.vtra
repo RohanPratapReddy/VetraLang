@@ -442,6 +442,16 @@ $fn: gen_shift(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
     $var: int64 ty <- ty_mach(cx, rd(r, 8));
     $var: int64 bits <- ty_bits(ty);
+    # a count that is a constant inside the width needs neither the count register nor the test
+    $if ((op == VO_SHL || op == VO_SHR) && kt_const(cx, rd(r, 32)) && kt_get(cx, rd(r, 32), 8) >= 0 && kt_get(cx, rd(r, 32), 8) < bits) {
+        ld_a(cx, rd(r, 24));
+        $var: int64 how <- 0xE0;
+        $if (op == VO_SHR) { how <- 0xE8; $if (ty_is_signed(ty)) { how <- 0xF8; } }
+        ebytes3(cx, 0x48, 0xC1, how); eb(cx, kt_get(cx, rd(r, 32), 8));
+        $if (op == VO_SHL) { norm_rax(cx, ty); }
+        st_d(cx, rd(r, 16));
+        $ret;
+    }
     ld_a(cx, rd(r, 24)); ld_c(cx, rd(r, 32));
     $if (op == VO_SHL || op == VO_SHR) {
         # count >= width: zero (the sign for an arithmetic right shift)
@@ -691,6 +701,31 @@ $fn: gen_fcast(ptr cx, ptr r) -> void {
     st_d(cx, rd(r, 16));
 }
 
+# a block of assembly of a container of mvc: its inputs go to the argument registers in order, the value it leaves in rax is the result
+# (the convention of the stub that serves the blocks of compl). A function with a block keeps no value in a register (ra_choose) and
+# saves all five registers that survive a call, so the block may use any of them.
+$fn: gen_assembly(ptr cx, ptr r) -> void {
+    $var: int64 index <- rd(r, 40);
+    $var: int64 count <- rd(r, 32);
+    $var: ptr nt <- rd(cx, RD_NATIVE) as ptr;
+    $if (nt as int64 == 0 || index < 0 || index >= rd(nt, NT_BLOCKS)) { diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "an assembly block that the container does not carry"); $ret; }
+    $if (count > 6) { diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "an assembly block with more than six inputs on x86_64"); $ret; }
+    $var: ptr block <- (rd(nt, NT_BLOCK_LIST) + index * AB_BYTES) as ptr;
+    $var: ptr text <- rd(block, AB_TEXT) as ptr;
+    $var: ptr code <- arena_alloc(cx, ASM_MAX);
+    $var: ptr a <- arena_alloc(cx, 48);
+    wr(a, 0, code as int64); wr(a, 8, 0); wr(a, 16, text as int64); wr(a, 24, 0); wr(a, 32, str_len(text)); wr(a, 40, 0);
+    $if (!asm_encode(cx, a, rd(r, 48))) { $ret; }
+    $var: int64 len <- rd(a, 8);
+    # on a system with other call numbers a block may not enter the kernel by itself
+    $if ((target_mac(cx) || target_win(cx) || target_bsd(cx)) && asm_kernel_entry(cx, code, len, rd(r, 48))) { $ret; }
+    $var: int64 k <- 0;
+    $while (k < count) { mov_load(cx, arg_reg(k), temp_off(cx, rd(rd(cx, X_ARGS) as ptr, k * 8))); k <- k + 1; }
+    k <- 0;
+    $while (k < len) { eb(cx, load_u8(code + k) as int64); k <- k + 1; }
+    st_d(cx, rd(r, 16));
+}
+
 $fn: gen_instr(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
     # rax still holds the last stored temporary only when no code came after that store and control cannot arrive here from elsewhere
@@ -752,6 +787,7 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
         $ret;
     }
     $if (op == VO_ARG) { wr(rd(cx, X_ARGS) as ptr, imm * 8, a); $ret; }
+    $if (op == VO_ASM) { gen_assembly(cx, r); $ret; }
     $if (op == VO_CALL) {
         $var: int64 k <- 0;
         push_extra_args(cx, b);
@@ -1254,11 +1290,14 @@ $fn: x86_finish(ptr cx) -> void {
 $fn: backend_run(ptr cx, ptr file, int64 len) -> int64 {
     $if (vbf_has_flow(cx, file, len)) { $ret core_backend(cx, file, len); }
     $if (module_open(cx, file, len) != 0) { $ret 1; }
+    # the sections after the function section (the text of the assembly blocks); reading them moves the window of the reader
+    $var: int64 window <- rd(cx, B_REND);
+    $if (native_read(cx, file, len) != 0) { $ret 1; }
     $var: int64 nf <- rd(cx, RD_NF);
     $var: int64 total <- rd(cx, RD_TOTAL);
     $var: int64 k <- 0;
     # pass 2: verify, generate
-    wr(cx, B_RPOS, rd(cx, RD_BODY));
+    wr(cx, B_RPOS, rd(cx, RD_BODY)); wr(cx, B_REND, window); wr(cx, B_RERR, 0);
     be_begin(cx);
     k <- 0;
     $while (k < nf) {

@@ -63,6 +63,8 @@ $fn: na_emit_virb(ptr tl, ptr e, ptr file, int64 len, ptr asked, ptr chip, ptr s
     $var: ptr cx <- va_cx(e);
     wr(cx, RD_WIDE, 1);
     $if (module_open(cx, file, len) != 0) { trl_fail(tl, 0 - 1, TE_VERIFY, "the container cannot be read"); }
+    # reading the other sections moves the window of the reader: both of its ends are those of the function section again below
+    $var: int64 window <- rd(cx, B_REND);
     $if (native_read(cx, file, len) != 0) { trl_fail(tl, 0 - 1, TE_VERIFY, "a section of the container cannot be read"); }
     $var: int64 target <- na_container_target(cx, asked);
     $if (target < 0) { trl_fail(tl, 0 - 1, TE_UNSUPPORTED, "no native back end serves the isa of this container"); }
@@ -95,7 +97,7 @@ $fn: na_emit_virb(ptr tl, ptr e, ptr file, int64 len, ptr asked, ptr chip, ptr s
     $var: ptr m <- na_m(n);
     $var: int64 nf <- rd(cx, RD_NF);
     $var: int64 total <- rd(cx, RD_TOTAL);
-    wr(cx, B_RPOS, rd(cx, RD_BODY));
+    wr(cx, B_RPOS, rd(cx, RD_BODY)); wr(cx, B_REND, window); wr(cx, B_RERR, 0);
     $var: int64 k <- 0;
     $while (k < nf) {
         $var: int64 mark <- vir_begin(cx, 0);
