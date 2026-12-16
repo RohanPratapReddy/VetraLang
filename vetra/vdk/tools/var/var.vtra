@@ -1,7 +1,10 @@
 $lang: 6;
 # ============================================================================
 # var: the command line of the archive tool
-#   var create <archive> <folder>             writes the deterministic archive of the folder and prints its SHA-256
+#   var create <archive> <folder> [--compress]  writes the deterministic archive of the folder and prints the SHA-256 of the file
+#   var compress <file> <packed file>          compresses one file (bundle.vtra)
+#   var decompress <packed file> <file>        returns the original bytes, checked against their digest
+# list, verify and extract read compressed and uncompressed archives alike.
 #   var list <archive>                        the names, folders end in a slash
 #   var verify <archive> [--sha256=<hex>]     checks the whole archive, and its digest when one is given
 #   var extract <archive> <new folder> [--sha256=<hex>]
@@ -13,13 +16,14 @@ $lang: 6;
 $import: ../tool_support/digest::*;
 $import: ../tool_support/host_io::*;
 $import: ./archive::*;
+$import: ./bundle::*;
 
 $fn: var_refuse(why: str) -> int64 {
     h_err("var: ERR_CLI_ARCHIVE_REJECTED: " + why + "\n");
     $ret 1;
 }
 $fn: var_usage() -> int64 {
-    h_err("usage: var create <archive> <folder> | list <archive> | verify <archive> [--sha256=<hex>] | extract <archive> <folder> [--sha256=<hex>] | digest <archive>\n");
+    h_err("usage: var create <archive> <folder> [--compress] | compress <file> <out> | decompress <in> <out> | list <archive> | verify <archive> [--sha256=<hex>] | extract <archive> <folder> [--sha256=<hex>] | digest <archive>\n");
     $ret 2;
 }
 
@@ -27,6 +31,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
     $var: $list[str] words <- [];
     $var: str expected <- "";
+    $var: bool packing <- false;
     $var: uint64 i <- 1;
     $while (i < args.len()) {
         $var: str a <- args[i];
@@ -35,6 +40,8 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
             $if (!h_is_hex(expected, 64)) {
                 $ret var_usage();
             }
+        } $else $if (a == "--compress") {
+            packing <- true;
         } $else {
             $if (a.starts_with("--")) {
                 $ret var_usage();
@@ -49,6 +56,32 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: str command <- words[0];
     $var: str path <- words[1];
     $var: $list[uint8] bytes <- [];
+    $if (packing && command != "create") {
+        $ret var_usage();
+    }
+    $if (command == "compress" || command == "decompress") {
+        $if (words.len() != 3 || expected.length > 0) {
+            $ret var_usage();
+        }
+        $if (h_read_file(path, VAR_PACK_LIMIT, &mut bytes) != H_READ_OK) {
+            $ret var_refuse("cannot read " + path + " (missing, not a regular file or too large)");
+        }
+        $var: $list[uint8] made <- [];
+        $var: str fault <- "";
+        $if (command == "compress") {
+            fault <- var_pack_bytes(&bytes, &mut made);
+        } $else {
+            fault <- var_unpack_bytes(&bytes, &mut made);
+        }
+        $if (fault.length > 0) {
+            $ret var_refuse(fault);
+        }
+        $if (!h_write_new(words[2], made.data, made.len(), 420)) {
+            $ret var_refuse("cannot create " + words[2] + " (it must not exist)");
+        }
+        h_out(str_from_i64(bytes.len() as int64) + " -> " + str_from_i64(made.len() as int64) + " bytes\n");
+        $ret 0;
+    }
     $if (command == "create") {
         $if (words.len() != 3 || expected.length > 0) {
             $ret var_usage();
@@ -57,6 +90,14 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
         $var: str fault <- var_pack_tree(words[2], &none, &mut bytes);
         $if (fault.length > 0) {
             $ret var_refuse(fault);
+        }
+        $if (packing) {
+            $var: $list[uint8] made <- [];
+            fault <- var_pack_bytes(&bytes, &mut made);
+            $if (fault.length > 0) {
+                $ret var_refuse(fault);
+            }
+            bytes <- made;
         }
         $if (!h_write_new(path, bytes.data, bytes.len(), 420)) {
             $ret var_refuse("cannot create " + path + " (it must not exist)");
@@ -84,6 +125,14 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     }
     $if (expected.length > 0 && !digest_same(digest_sha256(&bytes), expected)) {
         $ret var_refuse("the digest of the archive is not the expected one");
+    }
+    $if (var_is_packed(&bytes)) {
+        $var: $list[uint8] plain <- [];
+        $var: str why <- var_unpack_bytes(&bytes, &mut plain);
+        $if (why.length > 0) {
+            $ret var_refuse(why);
+        }
+        bytes <- plain;
     }
     $if (extracting) {
         $var: str fault <- var_extract(&bytes, words[2]);

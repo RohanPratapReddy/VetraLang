@@ -1,0 +1,433 @@
+$lang: 6;
+# ============================================================================
+# tokenizer: what the archive compressor does to bytes before LZMA2, every step reversible byte for byte.
+#   source text     words are replaced by numbers in a dictionary that starts with the words of Vetra; the skeleton, the new words and
+#                   the numbers go into streams of their own
+#   bytecode        the bytes of records are regrouped into lanes (byte planes) of a stride
+#   machine code    relative call and jump targets become absolute ones (the branch converters of the library), or lanes
+# Which of the transforms of a kind is used is chosen by trying them (bundle.vtra), so nothing depends on the layout of a format.
+# ============================================================================
+
+$import: ../../vre/vlib/_base/encoding/compression/lzma/filters::*;
+
+# what a piece of a file is
+$const: uint64 VAR_KIND_RAW <- 0;
+$const: uint64 VAR_KIND_TEXT <- 1;
+$const: uint64 VAR_KIND_BYTECODE <- 2;
+$const: uint64 VAR_KIND_X <- 3;
+$const: uint64 VAR_KIND_AARCH <- 4;
+$const: uint64 VAR_KIND_RISCV <- 5;
+$const: uint64 VAR_KIND_THUMB <- 6;
+$const: uint64 VAR_KIND_ARM <- 7;
+$const: uint64 VAR_KIND_PPC <- 8;
+$const: uint64 VAR_KIND_SPARC <- 9;
+$const: uint64 VAR_KINDS <- 10;
+
+# the transforms
+$const: uint64 VAR_PLAIN <- 0;
+$const: uint64 VAR_TOKENS <- 1;
+$const: uint64 VAR_LANES <- 2;
+$const: uint64 VAR_DELTA <- 3;
+$const: uint64 VAR_BRANCH <- 4;
+
+$const: uint64 VAR_DICTIONARY_LIMIT <- 65535;
+$const: uint64 VAR_WORD_LIMIT <- 128;
+
+# ---- the dictionary -------------------------------------------------------------------------------------------------------------------
+$struct: VarWords {
+    $list[uint8] pool;
+    $list[uint64] starts;
+    $list[uint64] lengths;
+    # open addressing over word numbers plus one
+    $list[uint64] slots;
+}
+
+$fn: var_word_hash(a: &$list[uint8], from: uint64, n: uint64) -> uint64 {
+    $var: uint64 h <- 2166136261;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        h <- ((h ^ (a[from + i] as uint64)) * 16777619) & 4294967295;
+        i <- i + 1;
+    }
+    $ret h;
+}
+# the number of the word, or the dictionary size when it is not there; slot is where it belongs
+$fn: var_word_find(d: &VarWords, a: &$list[uint8], from: uint64, n: uint64, slot: &mut uint64) -> uint64 {
+    $var: uint64 s <- var_word_hash(a, from, n) & 131071;
+    $while (d.slots[s] != 0) {
+        $var: uint64 id <- d.slots[s] - 1;
+        $if (d.lengths[id] == n) {
+            $var: uint64 i <- 0;
+            $while (i < n && d.pool[d.starts[id] + i] == a[from + i]) {
+                i <- i + 1;
+            }
+            $if (i == n) {
+                *slot <- s;
+                $ret id;
+            }
+        }
+        s <- (s + 1) & 131071;
+    }
+    *slot <- s;
+    $ret d.starts.len();
+}
+$fn: var_word_add(d: &mut VarWords, a: &$list[uint8], from: uint64, n: uint64) -> void {
+    $var: uint64 slot <- 0;
+    $if (d.starts.len() >= VAR_DICTIONARY_LIMIT || var_word_find(d, a, from, n, &mut slot) < d.starts.len()) {
+        $ret;
+    }
+    d.slots[slot] <- d.starts.len() + 1;
+    d.starts.push(d.pool.len());
+    d.lengths.push(n);
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        d.pool.push(a[from + i]);
+        i <- i + 1;
+    }
+}
+# the dictionary both sides start with: the words of the Vetra dialect
+$fn: var_words_start(d: &mut VarWords) -> void {
+    d.pool <- [];
+    d.starts <- [];
+    d.lengths <- [];
+    d.slots <- [];
+    $var: uint64 i <- 0;
+    $while (i < 131072) {
+        d.slots.push(0);
+        i <- i + 1;
+    }
+    $var: str words <- "$lang $fn $var $if $else $while $loop $for $ret $break $continue $struct $enum $const $static $import $export $pub $module $all $list uint8 uint16 uint32 uint64 int8 int16 int32 int64 bool str ptr void Arr true false mut len push pop slice byte_at starts_with ends_with find length load_u8 store_u8 load_u32 load_i64 store_i64 $sys_call $sys_read $sys_open $sys_close $sys_mmap $sys_munmap $sys_exit argc argv main out err data name size value";
+    $var: $list[uint8] w <- [];
+    i <- 0;
+    $while (i <= words.length) {
+        $var: uint8 c <- 32;
+        $if (i < words.length) {
+            c <- words.byte_at(i);
+        }
+        $if (c == 32) {
+            var_word_add(d, &w, 0, w.len());
+            w <- [];
+        } $else {
+            w.push(c);
+        }
+        i <- i + 1;
+    }
+}
+
+$fn: var_word_head(c: uint8) -> bool {
+    $ret (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 36;
+}
+$fn: var_word_tail(c: uint8) -> bool {
+    $ret (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95;
+}
+$fn: var_put_number(out: &mut $list[uint8], v: uint64) -> void {
+    $var: uint64 rest <- v;
+    $while (rest >= 128) {
+        out.push(((rest & 127) | 128) as uint8);
+        rest <- rest >&s 7;
+    }
+    out.push(rest as uint8);
+}
+$fn: var_get_number(a: &$list[uint8], at: &mut uint64, v: &mut uint64) -> bool {
+    $var: uint64 out <- 0;
+    $var: uint64 shift <- 0;
+    $while (*at < a.len() && shift < 56) {
+        $var: uint8 b <- a[*at];
+        *at <- *at + 1;
+        out <- out | (((b & 127) as uint64) <&s shift);
+        $if (b < 128) {
+            *v <- out;
+            $ret true;
+        }
+        shift <- shift + 7;
+    }
+    $ret false;
+}
+$fn: var_put_fixed(out: &mut $list[uint8], v: uint64, bytes: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < bytes) {
+        out.push(((v >&s (8 * i)) & 255) as uint8);
+        i <- i + 1;
+    }
+}
+$fn: var_get_fixed(a: &$list[uint8], at: &mut uint64, bytes: uint64, v: &mut uint64) -> bool {
+    $if (*at > a.len() || bytes > a.len() - *at) {
+        $ret false;
+    }
+    $var: uint64 out <- 0;
+    $var: uint64 i <- 0;
+    $while (i < bytes) {
+        out <- out | ((a[*at + i] as uint64) <&s (8 * i));
+        i <- i + 1;
+    }
+    *at <- *at + bytes;
+    *v <- out;
+    $ret true;
+}
+$fn: var_append(out: &mut $list[uint8], a: &$list[uint8], from: uint64, n: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        out.push(a[from + i]);
+        i <- i + 1;
+    }
+}
+
+# ---- source text ----------------------------------------------------------------------------------------------------------------------
+# skeleton bytes: 0 escape of the next byte, 1 a new word, 2 a word of the dictionary; anything else stands for itself
+$fn: var_tokenize(a: &$list[uint8]) -> $list[uint8] {
+    $var: VarWords d;
+    var_words_start(&mut d);
+    $var: $list[uint8] bones <- [];
+    $var: $list[uint8] fresh <- [];
+    $var: $list[uint8] numbers <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 n <- a.len();
+    $while (i < n) {
+        $var: uint8 c <- a[i];
+        $if (var_word_head(c)) {
+            $var: uint64 end <- i + 1;
+            $while (end < n && end - i < VAR_WORD_LIMIT && var_word_tail(a[end])) {
+                end <- end + 1;
+            }
+            $var: uint64 length <- end - i;
+            $if (length < 2) {
+                bones.push(c);
+            } $else {
+                $var: uint64 slot <- 0;
+                $var: uint64 id <- var_word_find(&d, a, i, length, &mut slot);
+                $if (id < d.starts.len()) {
+                    bones.push(2);
+                    var_put_number(&mut numbers, id);
+                } $else {
+                    bones.push(1);
+                    var_append(&mut fresh, a, i, length);
+                    fresh.push(0);
+                    var_word_add(&mut d, a, i, length);
+                }
+            }
+            i <- end;
+            $continue;
+        }
+        $if (c >= 48 && c <= 57) {
+            # a number is kept whole, so that its letters are not taken for words
+            $while (i < n && var_word_tail(a[i])) {
+                bones.push(a[i]);
+                i <- i + 1;
+            }
+            $continue;
+        }
+        $if (c <= 2) {
+            bones.push(0);
+        }
+        bones.push(c);
+        i <- i + 1;
+    }
+    $var: $list[uint8] out <- [];
+    var_put_fixed(&mut out, bones.len(), 8);
+    var_put_fixed(&mut out, fresh.len(), 8);
+    var_put_fixed(&mut out, numbers.len(), 8);
+    var_append(&mut out, &bones, 0, bones.len());
+    var_append(&mut out, &fresh, 0, fresh.len());
+    var_append(&mut out, &numbers, 0, numbers.len());
+    $ret out;
+}
+# false for streams that do not give exactly size bytes
+$fn: var_detokenize(a: &$list[uint8], size: uint64, out: &mut $list[uint8]) -> bool {
+    $var: uint64 at <- 0;
+    $var: uint64 bones <- 0;
+    $var: uint64 fresh <- 0;
+    $var: uint64 numbers <- 0;
+    $if (!var_get_fixed(a, &mut at, 8, &mut bones) || !var_get_fixed(a, &mut at, 8, &mut fresh) || !var_get_fixed(a, &mut at, 8, &mut numbers)) {
+        $ret false;
+    }
+    $if (bones > a.len() || fresh > a.len() || numbers > a.len() || 24 + bones + fresh + numbers != a.len()) {
+        $ret false;
+    }
+    $var: VarWords d;
+    var_words_start(&mut d);
+    $var: uint64 b <- 24;
+    $var: uint64 bone_end <- 24 + bones;
+    $var: uint64 f <- bone_end;
+    $var: uint64 fresh_end <- bone_end + fresh;
+    $var: uint64 m <- fresh_end;
+    $while (b < bone_end) {
+        $var: uint8 c <- a[b];
+        b <- b + 1;
+        $if (c == 0) {
+            $if (b >= bone_end) {
+                $ret false;
+            }
+            out.push(a[b]);
+            b <- b + 1;
+        } $else $if (c == 1) {
+            $var: uint64 end <- f;
+            $while (end < fresh_end && a[end] != 0) {
+                end <- end + 1;
+            }
+            $if (end >= fresh_end || end - f > VAR_WORD_LIMIT) {
+                $ret false;
+            }
+            var_append(out, a, f, end - f);
+            var_word_add(&mut d, a, f, end - f);
+            f <- end + 1;
+        } $else $if (c == 2) {
+            $var: uint64 id <- 0;
+            $if (!var_get_number(a, &mut m, &mut id) || id >= d.starts.len()) {
+                $ret false;
+            }
+            var_append(out, &d.pool, d.starts[id], d.lengths[id]);
+        } $else {
+            out.push(c);
+        }
+        $if (out.len() > size) {
+            $ret false;
+        }
+    }
+    $ret out.len() == size && f == fresh_end && m == a.len();
+}
+
+# ---- lanes ----------------------------------------------------------------------------------------------------------------------------
+$fn: var_lanes(a: &$list[uint8], stride: uint64, forward: bool) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        out.push(0);
+        i <- i + 1;
+    }
+    $var: uint64 next <- 0;
+    $var: uint64 lane <- 0;
+    $while (lane < stride) {
+        i <- lane;
+        $while (i < a.len()) {
+            $if (forward) {
+                out[next] <- a[i];
+            } $else {
+                out[i] <- a[next];
+            }
+            next <- next + 1;
+            i <- i + stride;
+        }
+        lane <- lane + 1;
+    }
+    $ret out;
+}
+
+# ---- the transforms by number ------------------------------------------------------------------------------------------------------------
+$fn: var_forward(transform: uint64, param: uint64, a: &$list[uint8]) -> $list[uint8] {
+    $if (transform == VAR_TOKENS) {
+        $ret var_tokenize(a);
+    }
+    $if (transform == VAR_LANES) {
+        $ret var_lanes(a, param, true);
+    }
+    $var: $list[uint8] out <- [];
+    var_append(&mut out, a, 0, a.len());
+    $if (out.len() > 0 && transform == VAR_DELTA) {
+        compress_xz_filter_apply(COMP_XZ_FILTER_DELTA, param, true, &out[0..out.len()]);
+    }
+    $if (out.len() > 0 && transform == VAR_BRANCH) {
+        compress_xz_filter_apply(param, 0, true, &out[0..out.len()]);
+    }
+    $ret out;
+}
+# false for a transform or parameter that is not known, or data that does not give size bytes
+$fn: var_backward(transform: uint64, param: uint64, a: &$list[uint8], size: uint64, out: &mut $list[uint8]) -> bool {
+    $if (transform == VAR_TOKENS) {
+        $ret var_detokenize(a, size, out);
+    }
+    $if (a.len() != size) {
+        $ret false;
+    }
+    $if (transform == VAR_LANES) {
+        $if (param < 2 || param > 64) {
+            $ret false;
+        }
+        *out <- var_lanes(a, param, false);
+        $ret true;
+    }
+    var_append(out, a, 0, a.len());
+    $if (transform == VAR_PLAIN) {
+        $ret true;
+    }
+    $if (transform == VAR_DELTA) {
+        $if (param < 1 || param > 256) {
+            $ret false;
+        }
+        $if (out.len() > 0) {
+            compress_xz_filter_apply(COMP_XZ_FILTER_DELTA, param, false, &out[0..out.len()]);
+        }
+        $ret true;
+    }
+    $if (transform == VAR_BRANCH && compress_xz_filter_known(param) && param != COMP_XZ_FILTER_DELTA) {
+        $if (out.len() > 0) {
+            compress_xz_filter_apply(param, 0, false, &out[0..out.len()]);
+        }
+        $ret true;
+    }
+    $ret false;
+}
+
+# ---- what a piece is --------------------------------------------------------------------------------------------------------------------
+$fn: var_byte(a: &$list[uint8], at: uint64) -> uint64 {
+    $if (at >= a.len()) {
+        $ret 0;
+    }
+    $ret a[at] as uint64;
+}
+$fn: var_machine_kind(m: uint64) -> uint64 {
+    $if (m == 62 || m == 3) { $ret VAR_KIND_X; }
+    $if (m == 183) { $ret VAR_KIND_AARCH; }
+    $if (m == 243) { $ret VAR_KIND_RISCV; }
+    $if (m == 40) { $ret VAR_KIND_THUMB; }
+    $if (m == 20) { $ret VAR_KIND_PPC; }
+    $if (m == 2 || m == 18 || m == 43) { $ret VAR_KIND_SPARC; }
+    $ret VAR_KIND_RAW;
+}
+$fn: var_kind_of(a: &$list[uint8], from: uint64, n: uint64) -> uint64 {
+    $var: uint64 m <- var_byte(a, from) | (var_byte(a, from + 1) <&s 8) | (var_byte(a, from + 2) <&s 16) | (var_byte(a, from + 3) <&s 24);
+    # VBF, and DCVBF, which is a VBF with recovery tables: 0x89 'V' 'B' 'F'
+    $if (n >= 8 && m == 1178752649) {
+        $ret VAR_KIND_BYTECODE;
+    }
+    # ELF
+    $if (n >= 20 && m == 1179403647) {
+        $var: uint64 machine <- var_byte(a, from + 18) | (var_byte(a, from + 19) <&s 8);
+        $if (var_byte(a, from + 5) == 2) {
+            machine <- var_byte(a, from + 19) | (var_byte(a, from + 18) <&s 8);
+        }
+        $ret var_machine_kind(machine);
+    }
+    # Mach-O 64
+    $if (n >= 8 && m == 4277009103) {
+        $if (var_byte(a, from + 4) == 12) { $ret VAR_KIND_AARCH; }
+        $ret VAR_KIND_X;
+    }
+    # PE
+    $if (n >= 64 && (m & 65535) == 23117) {
+        $var: uint64 pe <- var_byte(a, from + 60) | (var_byte(a, from + 61) <&s 8);
+        $if (var_byte(a, from + pe + 4) == 100 && var_byte(a, from + pe + 5) == 170) { $ret VAR_KIND_AARCH; }
+        $ret VAR_KIND_X;
+    }
+    $var: uint64 look <- n;
+    $if (look > 4096) {
+        look <- 4096;
+    }
+    $var: uint64 odd <- 0;
+    $var: uint64 i <- 0;
+    $while (i < look) {
+        $var: uint8 c <- a[from + i];
+        $if (c == 0) {
+            $ret VAR_KIND_RAW;
+        }
+        $if (c < 32 && c != 9 && c != 10 && c != 13) {
+            odd <- odd + 1;
+        }
+        i <- i + 1;
+    }
+    $if (look > 0 && odd * 20 < look) {
+        $ret VAR_KIND_TEXT;
+    }
+    $ret VAR_KIND_RAW;
+}
+
+$export: $all;

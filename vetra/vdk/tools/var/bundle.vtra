@@ -1,0 +1,310 @@
+$lang: 6;
+# ============================================================================
+# bundle: the compressed form of an archive or of a single file, "VARZ".
+#   magic (8), version (1), original size (8), SHA-256 of the original (64 hexadecimal digits)
+#   number of segments (4); each: kind (1), length (number)          the original in order
+#   number of groups (1); each: kind (1), transform (1), parameter (1), property byte (1), size (8), transformed size (8),
+#                                packed size (8), LZMA2 stream       all segments of one kind, joined
+# A tar archive is cut into its headers and file data, and each file is classified, so that all source, all bytecode and all machine
+# code of each processor are compressed together. Unpacking returns the original bytes or nothing: the digest is checked last.
+# ============================================================================
+
+$import: ../tool_support/digest::*;
+$import: ../tool_support/host_io::*;
+$import: ./tokenizer::*;
+$import: ./lzma_pack::*;
+
+$const: uint64 VAR_PACK_LIMIT <- 220200960;
+$const: uint64 VAR_SEGMENT_LIMIT <- 100000;
+$const: uint64 VAR_SAMPLE <- 262144;
+
+$struct: VarSegment {
+    uint64 kind;
+    uint64 length;
+}
+$struct: VarPlan {
+    uint64 transform;
+    uint64 param;
+    uint64 props;
+}
+
+$fn: var_is_packed(a: &$list[uint8]) -> bool {
+    $ret a.len() >= 8 && a[0] == 137 && a[1] == 86 && a[2] == 65 && a[3] == 82 && a[4] == 90 && a[5] == 13 && a[6] == 10 && a[7] == 26;
+}
+
+# ---- cutting the original ---------------------------------------------------------------------------------------------------------------
+$fn: var_segment_add(list: &mut $list[VarSegment], kind: uint64, length: uint64) -> void {
+    $if (length == 0) {
+        $ret;
+    }
+    $if (list.len() > 0 && list[list.len() - 1].kind == kind) {
+        list[list.len() - 1].length <- list[list.len() - 1].length + length;
+        $ret;
+    }
+    $var: VarSegment s;
+    s.kind <- kind;
+    s.length <- length;
+    list.push(s);
+}
+$fn: var_is_tar(a: &$list[uint8], at: uint64) -> bool {
+    $ret at + 512 <= a.len() && a[at + 257] == 117 && a[at + 258] == 115 && a[at + 259] == 116 && a[at + 260] == 97 && a[at + 261] == 114;
+}
+$fn: var_segments(a: &$list[uint8]) -> $list[VarSegment] {
+    $var: $list[VarSegment] out <- [];
+    $var: uint64 at <- 0;
+    $while (var_is_tar(a, at) && out.len() < VAR_SEGMENT_LIMIT) {
+        $var: uint64 size <- 0;
+        $var: uint64 i <- at + 124;
+        $while (i < at + 136 && a[i] >= 48 && a[i] <= 55) {
+            size <- size * 8 + (a[i] - 48) as uint64;
+            i <- i + 1;
+        }
+        $var: uint64 data <- at + 512;
+        $if (size > a.len() - data) {
+            $break;
+        }
+        var_segment_add(&mut out, VAR_KIND_RAW, 512);
+        var_segment_add(&mut out, var_kind_of(a, data, size), size);
+        $var: uint64 padded <- ((size + 511) // 512) * 512;
+        $if (padded > a.len() - data) {
+            padded <- size;
+        }
+        var_segment_add(&mut out, VAR_KIND_RAW, padded - size);
+        at <- data + padded;
+    }
+    $if (at < a.len()) {
+        $var: uint64 kind <- VAR_KIND_RAW;
+        $if (at == 0) {
+            kind <- var_kind_of(a, 0, a.len());
+        }
+        var_segment_add(&mut out, kind, a.len() - at);
+    }
+    $ret out;
+}
+
+# ---- choosing a transform ---------------------------------------------------------------------------------------------------------------
+$fn: var_plan(transform: uint64, param: uint64, props: uint64) -> VarPlan {
+    $var: VarPlan p;
+    p.transform <- transform;
+    p.param <- param;
+    p.props <- props;
+    $ret p;
+}
+# property bytes: 93 = lc3 lp0 pb2, 3 = lc3 lp0 pb0, 0 = lc0 lp0 pb0, 102 = lc3 lp1 pb2, 91 = lc1 lp2 pb2
+$fn: var_plans(kind: uint64) -> $list[VarPlan] {
+    $var: $list[VarPlan] out <- [var_plan(VAR_PLAIN, 0, 93)];
+    $if (kind == VAR_KIND_TEXT) {
+        out.push(var_plan(VAR_TOKENS, 0, 3));
+        out.push(var_plan(VAR_PLAIN, 0, 3));
+    } $else $if (kind == VAR_KIND_BYTECODE) {
+        out.push(var_plan(VAR_PLAIN, 0, 91));
+        out.push(var_plan(VAR_LANES, 2, 0));
+        out.push(var_plan(VAR_LANES, 4, 0));
+        out.push(var_plan(VAR_LANES, 8, 0));
+    } $else $if (kind == VAR_KIND_X) {
+        out.push(var_plan(VAR_BRANCH, 4, 93));
+    } $else $if (kind == VAR_KIND_AARCH) {
+        out.push(var_plan(VAR_BRANCH, 10, 91));
+        out.push(var_plan(VAR_LANES, 4, 0));
+    } $else $if (kind == VAR_KIND_RISCV) {
+        out.push(var_plan(VAR_BRANCH, 11, 102));
+    } $else $if (kind == VAR_KIND_THUMB) {
+        out.push(var_plan(VAR_BRANCH, 8, 102));
+    } $else $if (kind == VAR_KIND_ARM) {
+        out.push(var_plan(VAR_BRANCH, 7, 91));
+    } $else $if (kind == VAR_KIND_PPC) {
+        out.push(var_plan(VAR_BRANCH, 5, 91));
+    } $else $if (kind == VAR_KIND_SPARC) {
+        out.push(var_plan(VAR_BRANCH, 9, 91));
+    } $else {
+        out.push(var_plan(VAR_DELTA, 1, 93));
+        out.push(var_plan(VAR_LANES, 4, 0));
+    }
+    $ret out;
+}
+# the plan that packs the first part of the group smallest
+$fn: var_choose(kind: uint64, group: &$list[uint8]) -> VarPlan {
+    $var: $list[VarPlan] plans <- var_plans(kind);
+    $var: uint64 n <- group.len();
+    $if (n > VAR_SAMPLE) {
+        n <- VAR_SAMPLE;
+    }
+    $var: $list[uint8] sample <- [];
+    var_append(&mut sample, group, 0, n);
+    $var: uint64 best <- 0;
+    $var: uint64 size <- 0;
+    $var: uint64 i <- 0;
+    $while (i < plans.len()) {
+        $var: $list[uint8] changed <- var_forward(plans[i].transform, plans[i].param, &sample);
+        $var: $list[uint8] packed <- [];
+        $if (var_lzma_pack(&changed, plans[i].props, &mut packed) == 0 && (size == 0 || packed.len() < size)) {
+            size <- packed.len();
+            best <- i;
+        }
+        i <- i + 1;
+    }
+    $ret plans[best];
+}
+
+# ---- packing ----------------------------------------------------------------------------------------------------------------------------
+# "" or the reason of the refusal
+$fn: var_pack_bytes(a: &$list[uint8], out: &mut $list[uint8]) -> str {
+    $if (a.len() > VAR_PACK_LIMIT) {
+        $ret "more than 210 MiB";
+    }
+    $var: $list[uint8] magic <- [137, 86, 65, 82, 90, 13, 10, 26, 1];
+    var_append(out, &magic, 0, magic.len());
+    var_put_fixed(out, a.len(), 8);
+    $var: str digest <- digest_sha256(a);
+    $var: uint64 i <- 0;
+    $while (i < 64) {
+        out.push(digest.byte_at(i));
+        i <- i + 1;
+    }
+    $var: $list[VarSegment] segments <- var_segments(a);
+    var_put_fixed(out, segments.len(), 4);
+    i <- 0;
+    $while (i < segments.len()) {
+        out.push(segments[i].kind as uint8);
+        var_put_number(out, segments[i].length);
+        i <- i + 1;
+    }
+    $var: $list[uint8] body <- [];
+    $var: uint64 groups <- 0;
+    $var: uint64 kind <- 0;
+    $while (kind < VAR_KINDS) {
+        $var: $list[uint8] group <- [];
+        $var: uint64 at <- 0;
+        i <- 0;
+        $while (i < segments.len()) {
+            $if (segments[i].kind == kind) {
+                var_append(&mut group, a, at, segments[i].length);
+            }
+            at <- at + segments[i].length;
+            i <- i + 1;
+        }
+        $if (group.len() > 0) {
+            $var: VarPlan plan <- var_choose(kind, &group);
+            $var: $list[uint8] changed <- var_forward(plan.transform, plan.param, &group);
+            $var: $list[uint8] packed <- [];
+            $if (var_lzma_pack(&changed, plan.props, &mut packed) != 0) {
+                $ret "the compressor refused a group";
+            }
+            body.push(kind as uint8);
+            body.push(plan.transform as uint8);
+            body.push(plan.param as uint8);
+            body.push(plan.props as uint8);
+            var_put_fixed(&mut body, group.len(), 8);
+            var_put_fixed(&mut body, changed.len(), 8);
+            var_put_fixed(&mut body, packed.len(), 8);
+            var_append(&mut body, &packed, 0, packed.len());
+            groups <- groups + 1;
+        }
+        kind <- kind + 1;
+    }
+    out.push(groups as uint8);
+    var_append(out, &body, 0, body.len());
+    $ret "";
+}
+
+# ---- unpacking --------------------------------------------------------------------------------------------------------------------------
+# "" and the original bytes, or the reason of the refusal
+$fn: var_unpack_bytes(a: &$list[uint8], out: &mut $list[uint8]) -> str {
+    $if (!var_is_packed(a) || a.len() < 85 || a[8] != 1) {
+        $ret "not a compressed archive of this version";
+    }
+    $var: uint64 at <- 9;
+    $var: uint64 size <- 0;
+    $if (!var_get_fixed(a, &mut at, 8, &mut size) || size > VAR_PACK_LIMIT) {
+        $ret "the stated size is over the limit";
+    }
+    $var: str digest <- h_str_range(a, at, at + 64);
+    at <- at + 64;
+    $var: uint64 count <- 0;
+    $if (!var_get_fixed(a, &mut at, 4, &mut count) || count > VAR_SEGMENT_LIMIT) {
+        $ret "too many segments";
+    }
+    $var: $list[VarSegment] segments <- [];
+    $var: $list[uint64] totals <- [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    $var: uint64 total <- 0;
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $var: VarSegment s;
+        $if (at >= a.len()) {
+            $ret "truncated";
+        }
+        s.kind <- a[at] as uint64;
+        at <- at + 1;
+        $if (!var_get_number(a, &mut at, &mut s.length) || s.kind >= VAR_KINDS || s.length > size - total) {
+            $ret "damaged segment table";
+        }
+        total <- total + s.length;
+        totals[s.kind] <- totals[s.kind] + s.length;
+        segments.push(s);
+        i <- i + 1;
+    }
+    $if (total != size || at >= a.len()) {
+        $ret "the segments do not make the stated size";
+    }
+    $var: uint64 groups <- a[at] as uint64;
+    at <- at + 1;
+    $var: $list[uint8] pool <- [];
+    $var: $list[uint64] starts <- [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    $var: $list[uint64] held <- [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    $var: uint64 g <- 0;
+    $while (g < groups) {
+        $if (a.len() - at < 28) {
+            $ret "truncated";
+        }
+        $var: uint64 kind <- a[at] as uint64;
+        $var: uint64 transform <- a[at + 1] as uint64;
+        $var: uint64 param <- a[at + 2] as uint64;
+        at <- at + 4;
+        $var: uint64 plain <- 0;
+        $var: uint64 changed <- 0;
+        $var: uint64 packed <- 0;
+        var_get_fixed(a, &mut at, 8, &mut plain);
+        var_get_fixed(a, &mut at, 8, &mut changed);
+        var_get_fixed(a, &mut at, 8, &mut packed);
+        # tokenized text is never more than three times its source, plus the stream lengths
+        $if (kind >= VAR_KINDS || held[kind] != 0 || plain != totals[kind] || plain == 0 || changed > plain * 3 + 24 || packed > a.len() - at) {
+            $ret "damaged group header";
+        }
+        $var: $list[uint8] stream <- [];
+        var_append(&mut stream, a, at, packed);
+        at <- at + packed;
+        $var: $list[uint8] middle <- [];
+        $if (var_lzma_unpack(&stream, changed, &mut middle) != 0) {
+            $ret "damaged compressed data";
+        }
+        $var: $list[uint8] group <- [];
+        $if (!var_backward(transform, param, &middle, plain, &mut group) || group.len() != plain) {
+            $ret "damaged transformed data";
+        }
+        starts[kind] <- pool.len();
+        held[kind] <- 1;
+        var_append(&mut pool, &group, 0, group.len());
+        g <- g + 1;
+    }
+    $if (at != a.len()) {
+        $ret "data after the end";
+    }
+    $var: $list[uint64] used <- [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    i <- 0;
+    $while (i < segments.len()) {
+        $var: uint64 kind <- segments[i].kind;
+        $if (held[kind] == 0) {
+            $ret "a group is missing";
+        }
+        var_append(out, &pool, starts[kind] + used[kind], segments[i].length);
+        used[kind] <- used[kind] + segments[i].length;
+        i <- i + 1;
+    }
+    $if (!digest_same(digest_sha256(out), digest)) {
+        *out <- [];
+        $ret "the digest of the content is wrong";
+    }
+    $ret "";
+}
+
+$export: $all;

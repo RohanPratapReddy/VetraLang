@@ -1,0 +1,285 @@
+$lang: 6;
+# ============================================================================
+# lzma_pack: the compressor and decompressor of the archive over LZMA2. The chunks are written here, with literal and position context
+# bits chosen by the caller and a match finder of its own (hash chains over a window of 8 MiB, one step of lazy matching); the range
+# coder, the coding of symbols and the decoder are the library's. The stream is ordinary LZMA2.
+# ============================================================================
+
+$import: ../../vre/vlib/_base/encoding/compression/errors::*;
+$import: ../../vre/vlib/_base/encoding/compression/support/range_coder::*;
+$import: ../../vre/vlib/_base/encoding/compression/lzma/decoder::*;
+$import: ../../vre/vlib/_base/encoding/compression/lzma/encoder::*;
+
+$const: uint64 VAR_WINDOW <- 8388608;
+$const: uint64 VAR_DEPTH <- 96;
+$const: uint64 VAR_NICE <- 128;
+
+$static: CompLzma var_model;
+
+$struct: VarFinder {
+    $list[uint32] head;
+    $list[uint32] prev;
+    # the positions below this one are in the chains
+    uint64 next;
+}
+
+$fn: var_finder_hash(s: &$list[uint8], i: uint64) -> uint64 {
+    $var: uint64 v <- (s[i] as uint64) | ((s[i + 1] as uint64) <&s 8) | ((s[i + 2] as uint64) <&s 16);
+    $ret ((v * 2654435761) >&s 12) & 1048575;
+}
+$fn: var_finder_new(f: &mut VarFinder, size: uint64) -> void {
+    f.head <- [];
+    f.prev <- [];
+    f.next <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 1048576) {
+        f.head.push(0);
+        i <- i + 1;
+    }
+    $var: uint64 window <- size;
+    $if (window > VAR_WINDOW) {
+        window <- VAR_WINDOW;
+    }
+    i <- 0;
+    $while (i < window) {
+        f.prev.push(0);
+        i <- i + 1;
+    }
+}
+$fn: var_finder_fill(f: &mut VarFinder, s: &$list[uint8], to: uint64) -> void {
+    $while (f.next < to) {
+        $if (f.next + 3 <= s.len()) {
+            $var: uint64 h <- var_finder_hash(s, f.next);
+            f.prev[f.next & (VAR_WINDOW - 1)] <- f.head[h];
+            f.head[h] <- (f.next + 1) as uint32;
+        }
+        f.next <- f.next + 1;
+    }
+}
+# the longest earlier occurrence of what begins at i; distance is stored less one, as LZMA codes it. 0 when none of 3 bytes or more
+$fn: var_finder_best(f: &mut VarFinder, s: &$list[uint8], i: uint64, end: uint64, distance: &mut uint64) -> uint64 {
+    var_finder_fill(f, s, i);
+    $var: uint64 limit <- end - i;
+    $if (limit > 273) {
+        limit <- 273;
+    }
+    *distance <- 0;
+    $if (limit < 3 || i + 3 > s.len()) {
+        $ret 0;
+    }
+    $var: uint64 best <- 0;
+    $var: uint64 far <- 0;
+    $var: uint64 chain <- VAR_DEPTH;
+    $var: uint64 at <- f.head[var_finder_hash(s, i)] as uint64;
+    $while (at != 0 && chain > 0) {
+        $var: uint64 c <- at - 1;
+        $if (c >= i || i - c >= VAR_WINDOW) {
+            $break;
+        }
+        $if (best < limit && s[c + best] == s[i + best]) {
+            $var: uint64 k <- 0;
+            $while (k < limit && s[c + k] == s[i + k]) {
+                k <- k + 1;
+            }
+            $if (k > best) {
+                best <- k;
+                far <- i - c - 1;
+                $if (k >= VAR_NICE || k >= limit) {
+                    $break;
+                }
+            }
+        }
+        $var: uint64 older <- f.prev[c & (VAR_WINDOW - 1)] as uint64;
+        $if (older >= at) {
+            $break;
+        }
+        at <- older;
+        chain <- chain - 1;
+    }
+    $if (best < 3 || (best == 3 && far >= 65536)) {
+        $ret 0;
+    }
+    *distance <- far;
+    $ret best;
+}
+
+# codes symbols from i until end or until the coder holds limit bytes; returns the position reached
+$fn: var_parse(f: &mut VarFinder, s: &$list[uint8], e: &mut CompRcEnc, from: uint64, end: uint64, limit: uint64) -> uint64 {
+    $var: uint64 i <- from;
+    $while (i < end && compress_rce_pending(e) + 40 < limit) {
+        $var: uint64 far <- 0;
+        $var: uint64 match <- var_finder_best(f, s, i, end, &mut far);
+        $var: uint64 again <- 0;
+        $var: uint64 which <- 0;
+        $var: Arr[uint64:4] reps;
+        reps[0] <- var_model.rep0;
+        reps[1] <- var_model.rep1;
+        reps[2] <- var_model.rep2;
+        reps[3] <- var_model.rep3;
+        $var: uint64 r <- 0;
+        $while (r < 4) {
+            $if (i > reps[r]) {
+                $var: uint64 length <- compress_lzma_erlen(&s[0..s.len()], i, end, reps[r]);
+                $if (length > again) {
+                    again <- length;
+                    which <- r;
+                }
+            }
+            r <- r + 1;
+        }
+        $var: uint64 step <- 1;
+        $if (again >= 2 && (again >= VAR_NICE || again + 1 >= match || (again + 2 >= match && far >= 512) || (again + 3 >= match && far >= 32768))) {
+            compress_lzma_erep(&var_model, e, i, again, which);
+            step <- again;
+        } $else {
+            $var: bool take <- match >= 3;
+            # a longer match one byte on is worth a literal here
+            $if (take && match < VAR_NICE && i + 1 < end) {
+                $var: uint64 later_far <- 0;
+                $var: uint64 later <- var_finder_best(f, s, i + 1, end, &mut later_far);
+                take <- !(later > match + 1 || (later == match + 1 && later_far <= far * 64));
+            }
+            $if (take) {
+                compress_lzma_ematch(&var_model, e, i, match, far);
+                step <- match;
+            } $else $if (i > var_model.rep0 && var_model.state >= 7 && s[i] == s[i - var_model.rep0 - 1]) {
+                compress_lzma_eshortrep(&var_model, e, i);
+            } $else {
+                compress_rce_bit(e, var_model.is_match[0:192], (var_model.state <&s 4) + (i & ((1 <&s var_model.pb) - 1)), 0);
+                compress_lzma_elit(&var_model, e, &s[0..s.len()], i, i);
+            }
+        }
+        i <- i + step;
+    }
+    $ret i;
+}
+
+# the property byte holds (pb * 5 + lp) * 9 + lc
+$fn: var_props_set(props: uint64) -> bool {
+    $if (props >= 225) {
+        $ret false;
+    }
+    var_model.lc <- props % 9;
+    var_model.lp <- (props // 9) % 5;
+    var_model.pb <- props // 45;
+    $ret var_model.lc + var_model.lp <= 4;
+}
+
+# s as LZMA2 chunks and the end byte, appended to out
+$fn: var_lzma_pack(s: &$list[uint8], props: uint64, out: &mut $list[uint8]) -> int64 {
+    $if (!var_props_set(props)) {
+        $ret ERR_COMP_INVALID_LEVEL_OR_WBITS;
+    }
+    compress_lzma_reset(&var_model);
+    $var: VarFinder f;
+    var_finder_new(&mut f, s.len());
+    $var: $list[uint8] chunk <- [];
+    $var: uint64 i <- 0;
+    $while (i < 70000) {
+        chunk.push(0);
+        i <- i + 1;
+    }
+    $var: uint64 n <- s.len();
+    $var: uint64 pos <- 0;
+    $var: bool first <- true;
+    $var: bool need_props <- true;
+    $var: bool need_state <- false;
+    $while (pos < n) {
+        $var: uint64 end <- pos + 2097152;
+        $if (end > n) {
+            end <- n;
+        }
+        $var: CompRcEnc e;
+        compress_rce_init(&e, &chunk[0..chunk.len()], 0);
+        $var: uint64 reached <- var_parse(&mut f, s, &mut e, pos, end, 65528);
+        compress_rce_flush(&e);
+        $var: uint64 plain <- reached - pos;
+        $var: uint64 packed <- e.pos;
+        $if (e.over != 0 || packed >= plain || packed > 65536) {
+            # stored pieces; the model starts again after them
+            $var: uint64 k <- 0;
+            $while (k < plain) {
+                $var: uint64 piece <- plain - k;
+                $if (piece > 65536) {
+                    piece <- 65536;
+                }
+                $if (first) {
+                    out.push(1);
+                    first <- false;
+                    need_props <- true;
+                } $else {
+                    out.push(2);
+                }
+                out.push((((piece - 1) >&s 8) & 255) as uint8);
+                out.push(((piece - 1) & 255) as uint8);
+                i <- 0;
+                $while (i < piece) {
+                    out.push(s[pos + k + i]);
+                    i <- i + 1;
+                }
+                k <- k + piece;
+            }
+            compress_lzma_reset(&var_model);
+            need_state <- true;
+        } $else {
+            $var: uint64 control <- 128;
+            $if (first) {
+                control <- 224;
+                first <- false;
+                need_props <- false;
+                need_state <- false;
+            } $else $if (need_props) {
+                control <- 192;
+                need_props <- false;
+                need_state <- false;
+            } $else $if (need_state) {
+                control <- 160;
+                need_state <- false;
+            }
+            out.push((control | ((plain - 1) >&s 16)) as uint8);
+            out.push((((plain - 1) >&s 8) & 255) as uint8);
+            out.push(((plain - 1) & 255) as uint8);
+            out.push((((packed - 1) >&s 8) & 255) as uint8);
+            out.push(((packed - 1) & 255) as uint8);
+            $if (control >= 192) {
+                out.push(props as uint8);
+            }
+            i <- 0;
+            $while (i < packed) {
+                out.push(chunk[i]);
+                i <- i + 1;
+            }
+        }
+        pos <- reached;
+    }
+    out.push(0);
+    $ret COMP_OK;
+}
+
+# exactly size bytes from the LZMA2 stream that fills src
+$fn: var_lzma_unpack(src: &$list[uint8], size: uint64, out: &mut $list[uint8]) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < size) {
+        out.push(0);
+        i <- i + 1;
+    }
+    # an empty destination has no memory behind it
+    $if (size == 0) {
+        $if (src.len() == 1 && src[0] == 0) {
+            $ret COMP_OK;
+        }
+        $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC;
+    }
+    $var: uint64 used <- 0;
+    $var: uint64 made <- 0;
+    $var: int64 st <- compress_lzma2_decode(&var_model, &src[0..src.len()], 0, &out[0..out.len()], 0, VAR_WINDOW, size, &used, &made);
+    $if (st != COMP_OK) {
+        $ret st;
+    }
+    $if (used != src.len() || made != size) {
+        $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC;
+    }
+    $ret COMP_OK;
+}
+
+$export: $all;
