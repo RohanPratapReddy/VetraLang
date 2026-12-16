@@ -97,7 +97,7 @@ $fn: rc_uses_second(ptr f) -> bool {
     $var: int64 off <- 0;
     $while (off < buf_len(code)) {
         $var: int64 op <- rd(buf_data(code) + off, IR_OP);
-        $if (op == IR_BINARY || op == IR_COMPARE || op == IR_NEGATE || op == IR_BOUNDS || op == IR_BOUNDS_WITHIN || op == IR_ATOMIC_EXCHANGE_IF || op == IR_ATOMIC_ADD || op == IR_ASSEMBLY) { $ret true; }
+        $if (op == IR_BINARY || op == IR_COMPARE || op == IR_NEGATE || op == IR_ATOMIC_EXCHANGE_IF || op == IR_ATOMIC_ADD || op == IR_ASSEMBLY) { $ret true; }
         off <- off + IR_BYTES;
     }
     $ret false;
@@ -439,24 +439,6 @@ $fn: rc_negate(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
     }
     rc_put(cx, rf, d, RC_A, n, signed_width(w));
 }
-$fn: rc_bounds(ptr cx, ptr rf, int64 a, int64 count) -> void {
-    $var: int64 n <- rc_size(rf, a);
-    $if (n < 2) { n <- 2; }
-    $if (count > 65535) { n <- 4; }
-    rc_get(cx, rf, a, RC_A, n);
-    avr_constant(cx, RC_B, count, n);
-    avr_chain(cx, "cp", "cpc", RC_A, RC_B, n);
-    avr_check(cx, "brlo", TRAP_BOUNDS);
-}
-$fn: rc_bounds_within(ptr cx, ptr rf, int64 a, int64 b) -> void {
-    $var: int64 n <- 2;
-    $if (rc_size(rf, a) > n) { n <- rc_size(rf, a); }
-    $if (rc_size(rf, b) > n) { n <- rc_size(rf, b); }
-    rc_get(cx, rf, a, RC_A, n);
-    rc_get(cx, rf, b, RC_B, n);
-    avr_chain(cx, "cp", "cpc", RC_A, RC_B, n);
-    avr_check(cx, "brlo", TRAP_BOUNDS);
-}
 
 # ---- memory -----------------------------------------------------------------------------------------------------------------------------
 $fn: rc_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
@@ -705,8 +687,6 @@ $fn: rc_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_ATOMIC_ADD) { rc_fetch_add(cx, rf, d, a, b, w); }
     # one processor, and mvc keeps the order of its accesses
     $else $if (op == IR_FENCE) { }
-    $else $if (op == IR_BOUNDS) { rc_bounds(cx, rf, a, c); }
-    $else $if (op == IR_BOUNDS_WITHIN) { rc_bounds_within(cx, rf, a, b); }
     $else $if (op == IR_ASSEMBLY) { rc_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { avr_trap(cx, c); }
     $else { die("pbc: an instruction the AVRrc back end does not have"); }

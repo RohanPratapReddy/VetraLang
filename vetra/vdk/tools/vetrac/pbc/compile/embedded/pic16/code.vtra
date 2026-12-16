@@ -259,11 +259,6 @@ $fn: p16_constant(ptr cx, ptr rf, int64 d, int64 v) -> void {
         p16_put_a(cx, rf, d);
     }
 }
-# continues when unsigned A < B (subtract leaves S2 bit 0 == 0), else traps
-$fn: p16_check_below(ptr cx, int64 kind) -> void {
-    p16_call(cx, "runtime_p16_subtract");
-    p16_check_bit(cx, P16_S2, 0, true, kind);
-}
 
 # ---- memory -----------------------------------------------------------------------------------------------------------------------------
 $fn: p16_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
@@ -514,16 +509,7 @@ $fn: p16_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_ATOMIC_EXCHANGE_IF) { p16_exchange_if(cx, rf, d, a, b, c, w); }
     $else $if (op == IR_ATOMIC_ADD) { p16_fetch_add(cx, rf, d, a, b, w); }
     $else $if (op == IR_FENCE) { }
-    $else $if (op == IR_BOUNDS) {
-        p16_literal(cx, c);
-        p16_call(cx, "runtime_p16_to_b");
-        p16_get_a(cx, rf, a);
-        p16_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        p16_get_a(cx, rf, a);
-        p16_get_b(cx, rf, b);
-        p16_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_ASSEMBLY) { p16_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_ASSEMBLY) { p16_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { p16_trap(cx, c); }
     $else { die("pbc: an instruction the PIC16 back end does not have"); }
 }

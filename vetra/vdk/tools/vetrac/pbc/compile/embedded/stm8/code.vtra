@@ -223,11 +223,6 @@ $fn: s8_constant(ptr cx, ptr rf, int64 d, int64 v) -> void {
         s8_put_a(cx, rf, d);
     }
 }
-# continues when the first value is below the second as unsigned numbers, else traps
-$fn: s8_check_below(ptr cx, int64 kind) -> void {
-    s8_call(cx, "runtime_s8_subtract");
-    s8_check(cx, "jrc", kind);
-}
 
 # ---- memory -----------------------------------------------------------------------------------------------------------------------------
 # the low n bytes of an area lie from here
@@ -468,16 +463,7 @@ $fn: s8_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_ATOMIC_ADD) { s8_fetch_add(cx, rf, d, a, b, w); }
     # one processor, and mvc keeps the order of its accesses
     $else $if (op == IR_FENCE) { }
-    $else $if (op == IR_BOUNDS) {
-        s8_literal(cx, c);
-        s8_call(cx, "runtime_s8_to_b");
-        s8_get_a(cx, rf, a);
-        s8_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        s8_get_a(cx, rf, a);
-        s8_get_b(cx, rf, b);
-        s8_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_ASSEMBLY) { s8_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_ASSEMBLY) { s8_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { s8_trap(cx, c); }
     $else { die("pbc: an instruction the STM8 back end does not have"); }
 }

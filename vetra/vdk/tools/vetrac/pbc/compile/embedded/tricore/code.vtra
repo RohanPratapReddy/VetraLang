@@ -378,11 +378,6 @@ $fn: tc_constant(ptr cx, int64 d, int64 v) -> void {
     tc_load_u32(cx, 3, (v >&s 32) & 4294967295);
     tc_put_a(cx, d);
 }
-# continues when unsigned A < B (runtime_tc_sub returns d0 = 0 iff A < B), else traps
-$fn: tc_check_below(ptr cx, int64 kind) -> void {
-    tc_call(cx, "runtime_tc_sub");
-    tc_check(cx, "jeq d0, #0", kind);
-}
 
 # ---- memory -----------------------------------------------------------------------------------------------------------------------------
 $fn: tc_load(ptr cx, int64 d, int64 a, int64 w) -> void {
@@ -643,16 +638,7 @@ $fn: tc_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_ATOMIC_EXCHANGE_IF) { tc_exchange_if(cx, d, a, b, c, w); }
     $else $if (op == IR_ATOMIC_ADD) { tc_fetch_add(cx, d, a, b, w); }
     $else $if (op == IR_FENCE) { out_line(cx, "    dsync"); }
-    $else $if (op == IR_BOUNDS) {
-        tc_load_u32(cx, 4, c & 4294967295);
-        tc_load_u32(cx, 5, (c >&s 32) & 4294967295);
-        tc_get_a(cx, a);
-        tc_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        tc_get_a(cx, a);
-        tc_get_b(cx, b);
-        tc_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_ASSEMBLY) { tc_assembly(cx, a as ptr); }
+    $else $if (op == IR_ASSEMBLY) { tc_assembly(cx, a as ptr); }
     $else $if (op == IR_TRAP) { tc_trap(cx, c); }
     $else { die("pbc: an instruction the TriCore back end does not have"); }
 }

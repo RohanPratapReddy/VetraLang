@@ -752,16 +752,7 @@ $fn: hx_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_ATOMIC_EXCHANGE_IF) { hx_exchange_if(cx, rf, d, a, b, c, w); }
     $else $if (op == IR_ATOMIC_ADD) { hx_fetch_add(cx, rf, d, a, b, w); }
     $else $if (op == IR_FENCE) { $if (c != MO_RELAXED) { out_line(cx, "    barrier"); } }
-    $else $if (op == IR_BOUNDS) {
-        hx_get(cx, rf, a, "r6", "r7");
-        hx_constant(cx, "r8", c);
-        hx_constant(cx, "r9", c >&s 32);
-        hx_require(cx, "cmp.gtu(r9:8,r7:6)", true, TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        hx_get(cx, rf, a, "r6", "r7");
-        hx_get(cx, rf, b, "r8", "r9");
-        hx_require(cx, "cmp.gtu(r9:8,r7:6)", true, TRAP_BOUNDS);
-    } $else $if (op == IR_ASSEMBLY) { hx_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_ASSEMBLY) { hx_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { hx_trap(cx, c); }
     $else { die("pbc: an instruction the Hexagon back end does not have"); }
 }

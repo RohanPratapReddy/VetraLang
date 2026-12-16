@@ -241,11 +241,6 @@ $fn: x5_constant(ptr cx, ptr rf, int64 d, int64 v) -> void {
         x5_put_a(cx, rf, d);
     }
 }
-# continues when the first value is below the second as unsigned numbers, else traps
-$fn: x5_check_below(ptr cx, int64 kind) -> void {
-    x5_call(cx, "runtime_51_subtract");
-    x5_check(cx, "jc", kind);
-}
 
 # ---- memory -----------------------------------------------------------------------------------------------------------------------------
 # the low n bytes of A lie from here
@@ -480,16 +475,7 @@ $fn: x5_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_ATOMIC_ADD) { x5_fetch_add(cx, rf, d, a, b, w); }
     # one processor, and mvc keeps the order of its accesses
     $else $if (op == IR_FENCE) { }
-    $else $if (op == IR_BOUNDS) {
-        x5_literal(cx, c);
-        x5_call(cx, "runtime_51_to_b");
-        x5_get_a(cx, rf, a);
-        x5_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        x5_get_a(cx, rf, a);
-        x5_get_b(cx, rf, b);
-        x5_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_ASSEMBLY) { x5_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_ASSEMBLY) { x5_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { x5_trap(cx, c); }
     $else { die("pbc: an instruction the 8051 back end does not have"); }
 }

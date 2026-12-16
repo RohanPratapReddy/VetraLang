@@ -94,11 +94,6 @@ $fn: sub_slice(ptr cx, ptr n, ptr want, ptr temps) -> void {
     $var: int64 l <- rd(lc, 0);
     $var: int64 h <- rd(hc, 0);
     $if ((known >= 0 && (h > known || l > known)) || (l >= 0 && h >= 0 && l > h)) { fail(cx, at, "index_out_of_range", "the constant bounds are outside the slice or reversed"); }
-    $if (rd(cx, X_CHECKS) != 0 && (rd(cx, X_DROPS) & DROP_BOUNDS) == 0) {
-        $var: int64 one <- ir_constant(cx, at, 1);
-        ir_emit(cx, at, IR_BOUNDS_WITHIN, 0, hi, ir_value(cx, at, IR_BINARY, count, one, B_ADD, 8), 0, 8);
-        ir_emit(cx, at, IR_BOUNDS_WITHIN, 0, lo, ir_value(cx, at, IR_BINARY, hi, one, B_ADD, 8), 0, 8);
-    }
     $var: int64 offset <- lo;
     $if (ty_size(e) > 1) { offset <- address_math(cx, at, B_MUL, lo, ir_constant(cx, at, ty_size(e))); }
     list_push(cx, temps, address_math(cx, at, B_ADD, address, offset));
@@ -626,6 +621,12 @@ $fn: builtin(ptr cx, ptr n, int64 sym) -> ptr {
     }
     $if (str_eq(name, "atomic_load") || str_eq(name, "atomic_store") || str_eq(name, "atomic_fetch_add") || str_eq(name, "atomic_compare_exchange")) { $ret atomic_word(cx, n, name); }
     $if (seed(cx) && (str_eq(name, "fn_addr") || str_eq(name, "addr_of") || str_eq(name, "call_ptr"))) { $ret seed_word(cx, n, name); }
+    # stops the program, on every target and in every build
+    $if (str_eq(name, "halt_trap")) {
+        need_arguments(cx, n, 0);
+        ir_emit(cx, at, IR_TRAP, 0, 0, 0, TRAP_UNDEFINED, 0);
+        $ret value(cx, V_NONE, t_void(cx), 0);
+    }
     # intrinsics of the compiler (names with two underscores) and assert are not functions somebody could supply later: they are refused
     $if (seed(cx) && !starts_with(name, "$") && !starts_with(name, "__") && !str_eq(name, "assert")) { $ret undefined_call(cx, n, sym); }
     fail_name(cx, at, "unknown_name", "unknown function", sym);

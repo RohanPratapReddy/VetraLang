@@ -92,28 +92,6 @@ $fn: r32_check(ptr cx, ptr ok, int64 kind) -> void {
     r32_trap_unless(cx, ok);
     r32_trap_end(cx, kind);
 }
-# continues when the 64 bit value (a_low, a_high) is below (b_low, b_high) as unsigned numbers, else traps
-$fn: r32_check_below(ptr cx, ptr al, ptr ah, ptr bl, ptr bh, int64 kind) -> void {
-    $var: int64 label <- local_label(cx);
-    out_text(cx, "    bltu ");
-    out_text(cx, ah);
-    out_text(cx, ", ");
-    out_text(cx, bh);
-    out_with(cx, ", .Lok", label, "");
-    out_text(cx, "    bne ");
-    out_text(cx, ah);
-    out_text(cx, ", ");
-    out_text(cx, bh);
-    out_with(cx, ", .Lno", label, "");
-    out_text(cx, "    bltu ");
-    out_text(cx, al);
-    out_text(cx, ", ");
-    out_text(cx, bl);
-    out_with(cx, ", .Lok", label, "");
-    out_with(cx, ".Lno", label, ":");
-    r32_trap(cx, kind);
-    out_with(cx, ".Lok", label, ":");
-}
 
 # ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
 # t0:t1 <- helper(t0:t1, t2:t3); the temporaries a and b are read again because a call keeps no register
@@ -700,16 +678,7 @@ $fn: r32_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_ATOMIC_EXCHANGE_IF) { r32_exchange_if(cx, rf, d, a, b, c, w); }
     $else $if (op == IR_ATOMIC_ADD) { r32_fetch_add(cx, rf, d, a, b, w); }
     $else $if (op == IR_FENCE) { rv_fence(cx, c); }
-    $else $if (op == IR_BOUNDS) {
-        r32_get(cx, rf, a, "t0", "t1");
-        rv_constant(cx, "t2", (c <&s 32) >&s 32);
-        rv_constant(cx, "t3", c >&s 32);
-        r32_check_below(cx, "t0", "t1", "t2", "t3", TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        r32_get(cx, rf, a, "t0", "t1");
-        r32_get(cx, rf, b, "t2", "t3");
-        r32_check_below(cx, "t0", "t1", "t2", "t3", TRAP_BOUNDS);
-    } $else $if (op == IR_ASSEMBLY) { r32_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_ASSEMBLY) { r32_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { r32_trap(cx, c); }
     $else $if (op == IR_LANDING) {
         r32_low(cx, rf, a, "t0");

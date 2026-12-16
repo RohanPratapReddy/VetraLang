@@ -315,11 +315,6 @@ $fn: avr_negate(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
     }
     avr_store_result(cx, rf, w, d);
 }
-# continues when the 64 bit value in the A registers is below the one in the B registers as unsigned numbers, else traps
-$fn: avr_check_below(ptr cx, int64 kind) -> void {
-    avr_chain(cx, "cp", "cpc", AVR_A, AVR_B, 8);
-    avr_check(cx, "brlo", kind);
-}
 
 # ---- memory -----------------------------------------------------------------------------------------------------------------------------
 # Z <- the address in the temporary; X holds it while Z forms the place of the slot
@@ -595,15 +590,7 @@ $fn: avr_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_ATOMIC_ADD) { avr_fetch_add(cx, rf, d, a, b, w); }
     # one processor, and mvc keeps the order of its accesses
     $else $if (op == IR_FENCE) { }
-    $else $if (op == IR_BOUNDS) {
-        avr_get(cx, rf, a, AVR_A, 8);
-        avr_constant(cx, AVR_B, c, 8);
-        avr_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        avr_get(cx, rf, a, AVR_A, 8);
-        avr_get(cx, rf, b, AVR_B, 8);
-        avr_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_ASSEMBLY) { avr_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_ASSEMBLY) { avr_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { avr_trap(cx, c); }
     $else { die("pbc: an instruction the AVR back end does not have"); }
 }

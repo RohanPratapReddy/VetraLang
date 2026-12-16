@@ -115,22 +115,6 @@ $fn: add_offset(ptr cx, ptr at, int64 base, int64 offset) -> int64 {
 }
 # arithmetic on addresses, offsets and counts: unchecked, in the pointer width, so that the result is again a whole address
 $fn: address_math(ptr cx, ptr at, int64 op, int64 a, int64 b) -> int64 { $ret ir_value(cx, at, IR_BINARY, a, b, op, word_bytes(cx)); }
-# an offset of a pointer that is wider than the pointer (a 64 bit integer on a narrow target) would lose bits unseen: with the bounds
-# checks on it traps unless it lies in -2 to the 31 up to 2 to the 32 (unsigned types: below 2 to the 32)
-$fn: offset_checked(ptr cx, ptr at, ptr t, int64 d) -> void {
-    $if (!ty_is_int(t) || ty_size(t) <= word_bytes(cx)) { $ret; }
-    $if (rd(cx, X_CHECKS) == 0 || (rd(cx, X_DROPS) & DROP_BOUNDS) != 0) { $ret; }
-    $var: int64 x <- d;
-    $var: int64 limit <- 4294967296;
-    $var: int64 half <- 2147483648;
-    # on a 16 bit target the same rule one size down: -2 to the 15 up to 2 to the 16
-    $if (word_bytes(cx) == 2) { limit <- 65536; half <- 32768; }
-    $if (ty_signed(t)) {
-        x <- ir_value(cx, at, IR_BINARY, d, ir_constant(cx, at, half), B_ADD, 8);
-        limit <- limit + half;
-    }
-    ir_emit(cx, at, IR_BOUNDS, 0, x, 0, limit, 8);
-}
 $fn: constant_offset_fits(ptr cx, ptr at, ptr n) -> void {
     $if (!narrow_pointers(cx)) { $ret; }
     $var: int64 lowest <- -2147483648;
@@ -326,7 +310,6 @@ $fn: scaled(ptr cx, ptr at, ptr n, int64 size) -> int64 {
         $ret ir_constant(cx, at, rd(n, VL_V) *% size);
     }
     $var: int64 d <- load_value(cx, at, n);
-    offset_checked(cx, at, t, d);
     $if (size == 1) { $ret d; }
     $ret address_math(cx, at, B_MUL, d, ir_constant(cx, at, size));
 }
@@ -621,7 +604,6 @@ $fn: view_element(ptr cx, ptr n, ptr v) -> ptr {
         $if (!ty_is_int(type_of(i))) { fail_types(cx, at, "type_mismatch", "an index is an integer", type_of(i), 0 as ptr); }
         x <- load_value(cx, at, i);
     }
-    $if (rd(cx, X_CHECKS) != 0 && (rd(cx, X_DROPS) & DROP_BOUNDS) == 0) { ir_emit(cx, at, IR_BOUNDS_WITHIN, 0, x, view_count(cx, at, v), 0, 8); }
     $if (ty_size(e) > 1) { x <- address_math(cx, at, B_MUL, x, ir_constant(cx, at, ty_size(e))); }
     $var: int64 base <- ir_value(cx, at, IR_LOAD, rd(v, VL_V), 0, 0, word_bytes(cx));
     $ret value(cx, V_ADDRESS, e, address_math(cx, at, B_ADD, base, x));
@@ -663,7 +645,6 @@ $fn: lower_index(ptr cx, ptr n) -> ptr {
         } $else {
             $if (!ty_is_int(type_of(i))) { fail_types(cx, at, "type_mismatch", "an index is an integer", type_of(i), 0 as ptr); }
             $var: int64 x <- load_value(cx, at, i);
-            $if (rd(cx, X_CHECKS) != 0 && (rd(cx, X_DROPS) & DROP_BOUNDS) == 0) { ir_emit(cx, at, IR_BOUNDS, 0, x, 0, rd(t, TY_COUNT), 8); }
             $if (ty_size(e) > 1) { x <- address_math(cx, at, B_MUL, x, ir_constant(cx, at, ty_size(e))); }
             d <- address_math(cx, at, B_ADD, base, x);
         }

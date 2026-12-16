@@ -847,16 +847,6 @@ $fn: x_instruction(ptr cx, ptr xf, ptr i) -> void {
     } $else $if (op == IR_FENCE) {
         # a locked operation orders everything mfence does for ordinary memory, and belongs to the general instructions
         $if (c == MO_SEQCST) { out_line(cx, "    lock orq $0, (%rsp)"); }
-    } $else $if (op == IR_BOUNDS) {
-        x_get(cx, xf, a, "%rax");
-        x_constant(cx, c, "%rcx");
-        out_line(cx, "    cmpq %rcx, %rax");
-        x_trap_if(cx, "jae", TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        x_get(cx, xf, a, "%rax");
-        x_get(cx, xf, b, "%rcx");
-        out_line(cx, "    cmpq %rcx, %rax");
-        x_trap_if(cx, "jae", TRAP_BOUNDS);
     } $else $if (op == IR_ASSEMBLY) { x_assembly(cx, xf, a as ptr); }
     $else $if (op == IR_TRAP) {
         x_trap_if(cx, "jmp", c);

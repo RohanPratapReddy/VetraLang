@@ -168,13 +168,9 @@ $struct: MvcSched {
     uint64 share_used;
 }
 
-# stops the program: the index is outside the array, which every build checks. The call chain shows the lines in a development build
+# stops the program, in every build
 $fn: runtime_sync_stop() -> void {
-    $var: uint8 one <- 0;
-    runtime_flag_write(&one, 1);
-    $var: Arr[uint8:1] stop;
-    $var: usize place <- runtime_flag_read(&one) as usize;
-    stop[place] <- 0;
+    halt_trap();
 }
 # a before b, for numbers that wrap
 $fn: runtime_before(uint64 a, uint64 b) -> bool { $ret (a -% b) >= 0x8000000000000000; }

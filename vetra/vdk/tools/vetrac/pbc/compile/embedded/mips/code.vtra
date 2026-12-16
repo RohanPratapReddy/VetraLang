@@ -148,16 +148,6 @@ $fn: mips_check(ptr cx, ptr ok, int64 kind) -> void {
     mips_trap(cx, kind);
     out_line(cx, "90:");
 }
-# continues when the 64 bit value (a_low, a_high) is below (b_low, b_high) as unsigned numbers, else traps
-$fn: mips_check_below(ptr cx, int64 kind) -> void {
-    $var: int64 label <- local_label(cx);
-    out_with(cx, "    bltu $t1, $t3, .Lok", label, "");
-    out_with(cx, "    bne $t1, $t3, .Lno", label, "");
-    out_with(cx, "    bltu $t0, $t2, .Lok", label, "");
-    out_with(cx, ".Lno", label, ":");
-    mips_trap(cx, kind);
-    out_with(cx, ".Lok", label, ":");
-}
 
 # ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
 # $t0:$t1 <- helper($t0:$t1, $t2:$t3); the temporaries a and b are read again because a call keeps no register. The helpers are weak: one
@@ -865,16 +855,7 @@ $fn: mips_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_ATOMIC_EXCHANGE_IF) { mips_exchange_if(cx, rf, d, a, b, c, w); }
     $else $if (op == IR_ATOMIC_ADD) { mips_fetch_add(cx, rf, d, a, b, w); }
     $else $if (op == IR_FENCE) { out_line(cx, "    sync"); }
-    $else $if (op == IR_BOUNDS) {
-        mips_get(cx, rf, a, "$t0", "$t1");
-        mips_constant(cx, "$t2", (c <&s 32) >&s 32);
-        mips_constant(cx, "$t3", c >&s 32);
-        mips_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        mips_get(cx, rf, a, "$t0", "$t1");
-        mips_get(cx, rf, b, "$t2", "$t3");
-        mips_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_ASSEMBLY) { mips_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_ASSEMBLY) { mips_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { mips_trap(cx, c); }
     $else { die("pbc: an instruction the MIPS back end does not have"); }
 }

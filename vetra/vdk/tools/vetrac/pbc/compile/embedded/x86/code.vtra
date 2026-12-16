@@ -596,16 +596,6 @@ $fn: i3_instruction(ptr cx, ptr xf, ptr i) -> void {
     $else $if (op == IR_FENCE) {
         # a locked operation orders what MFENCE orders for ordinary memory, and the 80486 has it
         $if (c == MO_SEQCST) { out_line(cx, "    lock orl $0, (%esp)"); }
-    } $else $if (op == IR_BOUNDS) {
-        i3_get(cx, xf, a, "%eax", "%edx");
-        out_with(cx, "    cmpl $", (c <&s 32) >&s 32, ", %eax");
-        out_with(cx, "    sbbl $", c >&s 32, ", %edx");
-        i3_check(cx, "jc ", TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        i3_get(cx, xf, a, "%eax", "%edx");
-        i3_from(cx, "cmpl", i3_offset(xf, b), "%eax");
-        i3_from(cx, "sbbl", i3_offset(xf, b) - 4, "%edx");
-        i3_check(cx, "jc ", TRAP_BOUNDS);
     } $else $if (op == IR_ASSEMBLY) { i3_assembly(cx, xf, a as ptr); }
     $else $if (op == IR_TRAP) { i3_trap(cx, c); }
     $else { die("pbc: an instruction the x86 back end does not have"); }

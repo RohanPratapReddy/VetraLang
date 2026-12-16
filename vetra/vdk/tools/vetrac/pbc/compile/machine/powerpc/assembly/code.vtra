@@ -181,18 +181,6 @@ $fn: ppc_check(ptr cx, ptr ok, int64 kind) -> void {
     ppc_trap(cx, kind);
     out_line(cx, "90:");
 }
-# continues when the 64 bit value in %r3 and %r4 is below the one in %r5 and %r6 as unsigned numbers, else traps
-$fn: ppc_check_below(ptr cx, int64 kind) -> void {
-    $var: int64 label <- local_label(cx);
-    out_line(cx, "    cmplw %r3, %r5");
-    out_with(cx, "    blt .Lok", label, "");
-    out_with(cx, "    bne .Lno", label, "");
-    out_line(cx, "    cmplw %r4, %r6");
-    out_with(cx, "    blt .Lok", label, "");
-    out_with(cx, ".Lno", label, ":");
-    ppc_trap(cx, kind);
-    out_with(cx, ".Lok", label, ":");
-}
 
 # ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
 # the helper takes the temporaries a and b as two 64 bit arguments; they are read again because a call keeps none of these registers
@@ -868,16 +856,7 @@ $fn: ppc_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_ATOMIC_EXCHANGE_IF) { ppc_exchange_if(cx, rf, d, a, b, c, w); }
     $else $if (op == IR_ATOMIC_ADD) { ppc_fetch_add(cx, rf, d, a, b, w); }
     $else $if (op == IR_FENCE) { out_line(cx, "    sync"); }
-    $else $if (op == IR_BOUNDS) {
-        ppc_first(cx, rf, a);
-        ppc_constant(cx, "%r6", c);
-        ppc_constant(cx, "%r5", c >&s 32);
-        ppc_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        ppc_first(cx, rf, a);
-        ppc_second(cx, rf, b);
-        ppc_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_ASSEMBLY) { ppc_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_ASSEMBLY) { ppc_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { ppc_trap(cx, c); }
     $else $if (op == IR_LANDING) {
         ppc_low(cx, rf, a, "%r4");

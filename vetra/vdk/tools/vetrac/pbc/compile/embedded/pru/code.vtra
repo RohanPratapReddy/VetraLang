@@ -270,10 +270,6 @@ $fn: pru_constant(ptr cx, int64 d, int64 v) -> void {
     pru_load_u32(cx, 15, (v >&s 32) & 4294967295);
     pru_put_a(cx, d);
 }
-$fn: pru_check_below(ptr cx, int64 kind) -> void {
-    pru_call(cx, "runtime_pru_sub");
-    pru_check_reg(cx, 26, false, kind);
-}
 
 # ---- memory -----------------------------------------------------------------------------------------------------------------------------
 $fn: pru_load(ptr cx, int64 d, int64 a, int64 w) -> void {
@@ -494,16 +490,7 @@ $fn: pru_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_ATOMIC_EXCHANGE_IF) { pru_exchange_if(cx, d, a, b, c, w); }
     $else $if (op == IR_ATOMIC_ADD) { pru_fetch_add(cx, d, a, b, w); }
     $else $if (op == IR_FENCE) { }
-    $else $if (op == IR_BOUNDS) {
-        pru_load_u32(cx, 16, c & 4294967295);
-        pru_load_u32(cx, 17, (c >&s 32) & 4294967295);
-        pru_get_a(cx, a);
-        pru_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        pru_get_a(cx, a);
-        pru_get_b(cx, b);
-        pru_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_ASSEMBLY) { pru_assembly(cx, a as ptr); }
+    $else $if (op == IR_ASSEMBLY) { pru_assembly(cx, a as ptr); }
     $else $if (op == IR_TRAP) { pru_trap(cx, c); }
     $else { die("pbc: an instruction the PRU back end does not have"); }
 }

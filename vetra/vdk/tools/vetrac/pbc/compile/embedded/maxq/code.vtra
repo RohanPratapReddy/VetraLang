@@ -251,11 +251,6 @@ $fn: maxq_constant(ptr cx, int64 d, int64 v) -> void {
     maxq_load_u16(cx, 3, (v >&s 48) & 65535);
     maxq_put_a(cx, d);
 }
-$fn: maxq_check_below(ptr cx, int64 kind) -> void {
-    maxq_call(cx, "runtime_maxq_sub");
-    out_line(cx, "    move ap, #13\n    or #0");
-    maxq_check_z(cx, false, kind);
-}
 
 # ---- memory -----------------------------------------------------------------------------------------------------------------------------
 $fn: maxq_load(ptr cx, int64 d, int64 a, int64 w) -> void {
@@ -484,18 +479,7 @@ $fn: maxq_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_ATOMIC_EXCHANGE_IF) { maxq_exchange_if(cx, d, a, b, c, w); }
     $else $if (op == IR_ATOMIC_ADD) { maxq_fetch_add(cx, d, a, b, w); }
     $else $if (op == IR_FENCE) { }
-    $else $if (op == IR_BOUNDS) {
-        maxq_load_u16(cx, 4, c & 65535);
-        maxq_load_u16(cx, 5, (c >&s 16) & 65535);
-        maxq_load_u16(cx, 6, (c >&s 32) & 65535);
-        maxq_load_u16(cx, 7, (c >&s 48) & 65535);
-        maxq_get_a(cx, a);
-        maxq_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        maxq_get_a(cx, a);
-        maxq_get_b(cx, b);
-        maxq_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_ASSEMBLY) { maxq_assembly(cx, a as ptr); }
+    $else $if (op == IR_ASSEMBLY) { maxq_assembly(cx, a as ptr); }
     $else $if (op == IR_TRAP) { maxq_trap(cx, c); }
     $else { die("pbc: an instruction the MAXQ back end does not have"); }
 }

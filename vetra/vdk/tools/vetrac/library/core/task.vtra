@@ -41,11 +41,9 @@ $fn: runtime_task_cancel(ptr task) -> void {
 $var: uint32 runtime_shield_most;
 $fn: runtime_task_shield_limit(uint32 resumes) -> void { runtime_shield_most <- resumes; }
 # a task did not leave $shield while the scope that drops it resumed it: most likely it waits there for something that only code behind that
-# scope brings about, and the program would hang. The write outside the array stops every build here, with the call chain
+# scope brings about, and the program would hang. Every build stops here
 $fn: runtime_task_shield_stuck() -> void {
-    $var: Arr[uint8:1] stop;
-    $var: usize place <- 1;
-    stop[place] <- 0;
+    halt_trap();
 }
 # the end of the scope that owns a task: an unfinished one is cancelled and resumed, so that its deferred blocks run. A task inside $shield
 # is resumed until it has left the block, but not for ever: past the limit of runtime_task_shield_limit the program stops in

@@ -226,13 +226,6 @@ $fn: th_check(ptr cx, ptr condition, int64 kind) -> void {
     th_trap(cx, kind);
     th_label(cx, label);
 }
-# continues when r0:r1 is below r2:r3 as unsigned numbers, else traps
-$fn: th_check_below(ptr cx, int64 kind) -> void {
-    out_line(cx, "    mov r4, r1");
-    out_line(cx, "    cmp r0, r2");
-    out_line(cx, "    sbcs r4, r3");
-    th_check(cx, "lo", kind);
-}
 
 # ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
 $fn: th_arithmetic32(ptr cx, int64 op, int64 w) -> void {
@@ -942,16 +935,7 @@ $fn: th_instruction(ptr cx, ptr tf, ptr rf, ptr i) -> void {
     $else $if (op == IR_ATOMIC_EXCHANGE_IF) { th_exchange_if(cx, d, a, b, c, w); }
     $else $if (op == IR_ATOMIC_ADD) { th_fetch_add(cx, d, a, b, w); }
     $else $if (op == IR_FENCE) { th_barrier(cx, c != MO_RELAXED); }
-    $else $if (op == IR_BOUNDS) {
-        th_get(cx, a, "r0", "r1");
-        th_constant(cx, "r2", c);
-        th_constant(cx, "r3", c >&s 32);
-        th_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        th_get(cx, a, "r0", "r1");
-        th_get(cx, b, "r2", "r3");
-        th_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_ASSEMBLY) { th_assembly(cx, a as ptr); }
+    $else $if (op == IR_ASSEMBLY) { th_assembly(cx, a as ptr); }
     $else $if (op == IR_TRAP) { th_trap(cx, c); }
     $else { die("pbc: an instruction the Thumb back end does not have"); }
 }

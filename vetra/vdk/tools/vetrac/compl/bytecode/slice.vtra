@@ -83,10 +83,11 @@ $fn: slice_bound(ptr cx) -> int64 {
     $if (!cast_to(cx, T_U64)) { $ret 0 - 1; }
     $ret mat(cx);
 }
-$fn: slice_check(ptr cx, int64 cond) -> void {
+# traps when bad is true
+$fn: slice_check(ptr cx, int64 bad) -> void {
     $if (bare_off(cx, 0)) { $ret; }
     $var: int64 ok <- vir_new_label(cx);
-    vir_emit(cx, VO_BRNZ | (T_BOOL <&s 8), 0, cond, 0, ok);
+    vir_emit(cx, VO_BRZ | (T_BOOL <&s 8), 0, bad, 0, ok);
     vir_emit(cx, VO_TRAP, 0, 0, 0, TRAP_BOUNDS);
     vir_emit(cx, VO_LABEL, 0, 0, 0, ok);
 }
@@ -137,7 +138,7 @@ $fn: parse_slice(ptr cx, int64 t, int64 addr, int64 at) -> void {
         $if (to < 0) { skip_to_bracket(cx); p_err(cx); $ret; }
         $if (inclusive) {
             # an inclusive end must itself be inside
-            slice_check(cx, vir_def(cx, VO_LT | (T_U64 <&s 8), T_BOOL, to, rd(src, 8), 0));
+            slice_check(cx, vir_def(cx, VO_GE | (T_U64 <&s 8), T_BOOL, to, rd(src, 8), 0));
             to <- vir_def(cx, VO_ADD | (T_U64 <&s 8), T_U64, to, vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, 1), 0);
         }
     }
@@ -154,8 +155,8 @@ $fn: parse_slice(ptr cx, int64 t, int64 addr, int64 at) -> void {
 
 # the part from..to of the source src (data, count, element type) checked against its bounds, as a slice value
 $fn: slice_part(ptr cx, ptr src, int64 from, int64 to, int64 at) -> void {
-    slice_check(cx, vir_def(cx, VO_LE | (T_U64 <&s 8), T_BOOL, from, to, 0));
-    slice_check(cx, vir_def(cx, VO_LE | (T_U64 <&s 8), T_BOOL, to, rd(src, 8), 0));
+    slice_check(cx, vir_def(cx, VO_GT | (T_U64 <&s 8), T_BOOL, from, to, 0));
+    slice_check(cx, vir_def(cx, VO_GT | (T_U64 <&s 8), T_BOOL, to, rd(src, 8), 0));
     $var: int64 elem <- rd(src, 16);
     $var: int64 st <- ty_slice(cx, elem, at);
     $if (st == T_ERR) { p_err(cx); $ret; }

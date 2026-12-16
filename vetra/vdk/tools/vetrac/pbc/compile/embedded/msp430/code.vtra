@@ -396,11 +396,6 @@ $fn: msp_negate(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
     }
     msp_store_result(cx, rf, w, d);
 }
-# continues when the 64 bit value in the A registers is below the one in the B registers as unsigned numbers, else traps
-$fn: msp_check_below(ptr cx, int64 kind) -> void {
-    msp_subtract_flags(cx);
-    msp_check(cx, "jlo", kind);
-}
 
 # ---- memory -----------------------------------------------------------------------------------------------------------------------------
 # a word access that must be one instruction reaches the right bytes only at an even address; a development build traps an odd one
@@ -735,15 +730,7 @@ $fn: msp_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_ATOMIC_ADD) { msp_fetch_add(cx, rf, d, a, b, w); }
     # one processor, and mvc keeps the order of its accesses
     $else $if (op == IR_FENCE) { }
-    $else $if (op == IR_BOUNDS) {
-        msp_get(cx, rf, a, MSP_A, 4);
-        msp_load_constant(cx, MSP_B, c, 4);
-        msp_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        msp_get(cx, rf, a, MSP_A, 4);
-        msp_get(cx, rf, b, MSP_B, 4);
-        msp_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_ASSEMBLY) { msp_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_ASSEMBLY) { msp_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { msp_trap(cx, c); }
     $else { die("pbc: an instruction the MSP430 back end does not have"); }
 }

@@ -269,11 +269,6 @@ $fn: rx_constant(ptr cx, int64 d, int64 v) -> void {
     rx_load_u32(cx, 2, (v >&s 32) & 4294967295);
     rx_put_a(cx, d);
 }
-# continues when unsigned A < B (runtime_rx_sub clears C iff A < B), else traps
-$fn: rx_check_below(ptr cx, int64 kind) -> void {
-    rx_call(cx, "runtime_rx_sub");
-    rx_check(cx, "bnc.b", kind);
-}
 
 # ---- memory -----------------------------------------------------------------------------------------------------------------------------
 $fn: rx_load(ptr cx, int64 d, int64 a, int64 w) -> void {
@@ -537,16 +532,7 @@ $fn: rx_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_ATOMIC_EXCHANGE_IF) { rx_exchange_if(cx, d, a, b, c, w); }
     $else $if (op == IR_ATOMIC_ADD) { rx_fetch_add(cx, d, a, b, w); }
     $else $if (op == IR_FENCE) { }
-    $else $if (op == IR_BOUNDS) {
-        rx_load_u32(cx, 3, c & 4294967295);
-        rx_load_u32(cx, 4, (c >&s 32) & 4294967295);
-        rx_get_a(cx, a);
-        rx_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        rx_get_a(cx, a);
-        rx_get_b(cx, b);
-        rx_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_ASSEMBLY) { rx_assembly(cx, a as ptr); }
+    $else $if (op == IR_ASSEMBLY) { rx_assembly(cx, a as ptr); }
     $else $if (op == IR_TRAP) { rx_trap(cx, c); }
     $else { die("pbc: an instruction the RX back end does not have"); }
 }

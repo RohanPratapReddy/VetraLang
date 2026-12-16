@@ -320,11 +320,6 @@ $fn: arc_constant(ptr cx, int64 d, int64 v) -> void {
     arc_load_u32(cx, 1, (v >&s 32) & 4294967295);
     arc_put_a(cx, d);
 }
-# continues when unsigned A < B (runtime_arc_sub sets C=1 (blo) iff A < B), else traps
-$fn: arc_check_below(ptr cx, int64 kind) -> void {
-    arc_call(cx, "runtime_arc_sub");
-    arc_check(cx, "blo", kind);
-}
 
 # ---- memory -----------------------------------------------------------------------------------------------------------------------------
 $fn: arc_load(ptr cx, int64 d, int64 a, int64 w) -> void {
@@ -587,16 +582,7 @@ $fn: arc_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_ATOMIC_EXCHANGE_IF) { arc_exchange_if(cx, d, a, b, c, w); }
     $else $if (op == IR_ATOMIC_ADD) { arc_fetch_add(cx, d, a, b, w); }
     $else $if (op == IR_FENCE) { }
-    $else $if (op == IR_BOUNDS) {
-        arc_load_u32(cx, 2, c & 4294967295);
-        arc_load_u32(cx, 3, (c >&s 32) & 4294967295);
-        arc_get_a(cx, a);
-        arc_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        arc_get_a(cx, a);
-        arc_get_b(cx, b);
-        arc_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_ASSEMBLY) { arc_assembly(cx, a as ptr); }
+    $else $if (op == IR_ASSEMBLY) { arc_assembly(cx, a as ptr); }
     $else $if (op == IR_TRAP) { arc_trap(cx, c); }
     $else { die("pbc: an instruction the ARC back end does not have"); }
 }

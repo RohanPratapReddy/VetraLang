@@ -185,21 +185,6 @@ $fn: sp_check(ptr cx, ptr ok, int64 kind) -> void {
     sp_trap(cx, kind);
     out_line(cx, "90:");
 }
-# continues when the 64 bit value in %o0 and %o1 is below the one in %o2 and %o3 as unsigned numbers, else traps
-$fn: sp_check_below(ptr cx, int64 kind) -> void {
-    $var: int64 label <- local_label(cx);
-    out_line(cx, "    cmp %o0, %o2");
-    out_with(cx, "    blu .Lok", label, "");
-    sp_nop(cx);
-    out_with(cx, "    bne .Lno", label, "");
-    sp_nop(cx);
-    out_line(cx, "    cmp %o1, %o3");
-    out_with(cx, "    blu .Lok", label, "");
-    sp_nop(cx);
-    out_with(cx, ".Lno", label, ":");
-    sp_trap(cx, kind);
-    out_with(cx, ".Lok", label, ":");
-}
 
 # ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
 # the helper takes the temporaries a and b as two 64 bit arguments; they are read again because a call keeps none of these registers
@@ -737,16 +722,7 @@ $fn: sp_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_ATOMIC_STORE) { sp_atomic_store(cx, rf, a, b, c, w); }
     $else $if (op == IR_ATOMIC_EXCHANGE_IF || op == IR_ATOMIC_ADD) { sp_no_exchange(); }
     $else $if (op == IR_FENCE) { sp_barrier(cx); }
-    $else $if (op == IR_BOUNDS) {
-        sp_first(cx, rf, a);
-        sp_constant(cx, "%o3", c);
-        sp_constant(cx, "%o2", c >&s 32);
-        sp_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        sp_first(cx, rf, a);
-        sp_second(cx, rf, b);
-        sp_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_ASSEMBLY) { sp_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_ASSEMBLY) { sp_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { sp_trap(cx, c); }
     $else { die("pbc: an instruction the SPARC back end does not have"); }
 }

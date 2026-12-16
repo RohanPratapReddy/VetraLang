@@ -265,11 +265,6 @@ $fn: c2_constant(ptr cx, int64 d, int64 v) -> void {
         c2_put_a(cx, d);
     }
 }
-# continues when unsigned A < B (subul/subbl leaves C=0 -> lo), else traps
-$fn: c2_check_below(ptr cx, int64 kind) -> void {
-    c2_call(cx, "runtime_c2000_subtract");
-    c2_check(cx, "lo", kind);
-}
 
 # ---- memory -----------------------------------------------------------------------------------------------------------------------------
 $fn: c2_load(ptr cx, int64 d, int64 a, int64 w) -> void {
@@ -551,16 +546,7 @@ $fn: c2_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_ATOMIC_EXCHANGE_IF) { c2_exchange_if(cx, d, a, b, c, w); }
     $else $if (op == IR_ATOMIC_ADD) { c2_fetch_add(cx, d, a, b, w); }
     $else $if (op == IR_FENCE) { }
-    $else $if (op == IR_BOUNDS) {
-        c2_literal(cx, c);
-        out_line(cx, "    movl xar0,@p\n    movl xar1,@acc");
-        c2_get_a(cx, a);
-        c2_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        c2_get_a(cx, a);
-        c2_get_b(cx, b);
-        c2_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_ASSEMBLY) { c2_assembly(cx, a as ptr); }
+    $else $if (op == IR_ASSEMBLY) { c2_assembly(cx, a as ptr); }
     $else $if (op == IR_TRAP) { c2_trap(cx, c); }
     $else { die("pbc: an instruction the C2000 back end does not have"); }
 }

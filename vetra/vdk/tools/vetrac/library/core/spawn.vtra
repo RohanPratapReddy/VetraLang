@@ -9,11 +9,8 @@ $fn: runtime_spawn_use(*MvcExecutor e) -> void { runtime_spawn_executor <- e as 
 $fn: runtime_spawn_task(ptr task) -> void {
     $var: bool taken <- false;
     $if (runtime_spawn_executor != (0 as ptr)) { taken <- runtime_executor_add(runtime_spawn_executor as *MvcExecutor, task); }
-    # the index is outside the array when the task was not taken: the bounds check of every build stops here
-    $var: Arr[uint8:1] stop;
-    $var: usize place <- 0;
-    $if (!taken) { place <- 1; }
-    stop[place] <- 0;
+    # a task that was not taken stops the program
+    $if (!taken) { halt_trap(); }
 }
 $fn: runtime_spawn_end(ptr task) -> void {
     $if (runtime_spawn_executor != (0 as ptr)) { runtime_executor_remove(runtime_spawn_executor as *MvcExecutor, task); }

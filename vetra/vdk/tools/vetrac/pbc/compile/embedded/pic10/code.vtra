@@ -538,20 +538,7 @@ $fn: p10_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_ATOMIC_EXCHANGE_IF) { p10_exchange_if(cx, rf, at, d, a, b, c, w); }
     $else $if (op == IR_ATOMIC_ADD) { p10_fetch_add(cx, rf, at, d, a, b, w); }
     $else $if (op == IR_FENCE) { }
-    $else $if (op == IR_BOUNDS) {
-        p10_get_a(cx, rf, a);
-        p10_set_w(cx, c & 255);
-        out_line(cx, "    movwf 0x1c");
-        p10_set_w(cx, (c >&s 8) & 255);
-        out_line(cx, "    movwf 0x1d");
-        p10_emit_sub(cx, false);
-        p10_check_bit(cx, 0x03, 0, true, TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        p10_get_a(cx, rf, a);
-        p10_get_b(cx, rf, b);
-        p10_emit_sub(cx, false);
-        p10_check_bit(cx, 0x03, 0, true, TRAP_BOUNDS);
-    } $else $if (op == IR_ASSEMBLY) { p10_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_ASSEMBLY) { p10_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { p10_trap(cx, c); }
     $else { die("pbc: an instruction the PIC10 back end does not have"); }
 }

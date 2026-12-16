@@ -227,11 +227,6 @@ $fn: p18_constant(ptr cx, ptr rf, int64 d, int64 v) -> void {
         p18_put_a(cx, rf, d);
     }
 }
-# continues when unsigned A < B (subwf/subwfb leaves C=0), else traps
-$fn: p18_check_below(ptr cx, int64 kind) -> void {
-    p18_call(cx, "runtime_p18_subtract");
-    p18_check(cx, "bnc", kind);
-}
 
 # ---- memory -----------------------------------------------------------------------------------------------------------------------------
 # n bytes between FSR0 and the low bytes of an area (little endian: area + 0)
@@ -466,16 +461,7 @@ $fn: p18_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_ATOMIC_EXCHANGE_IF) { p18_exchange_if(cx, rf, d, a, b, c, w); }
     $else $if (op == IR_ATOMIC_ADD) { p18_fetch_add(cx, rf, d, a, b, w); }
     $else $if (op == IR_FENCE) { }
-    $else $if (op == IR_BOUNDS) {
-        p18_literal(cx, c);
-        p18_call(cx, "runtime_p18_to_b");
-        p18_get_a(cx, rf, a);
-        p18_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        p18_get_a(cx, rf, a);
-        p18_get_b(cx, rf, b);
-        p18_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_ASSEMBLY) { p18_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_ASSEMBLY) { p18_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { p18_trap(cx, c); }
     $else { die("pbc: an instruction the PIC18 back end does not have"); }
 }

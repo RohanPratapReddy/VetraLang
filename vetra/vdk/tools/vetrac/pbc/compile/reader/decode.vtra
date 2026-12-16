@@ -222,6 +222,7 @@ $fn: lw_define(ptr ls, int64 temp, int64 mt) -> void {
 $fn: lw_trap_kind(int64 reason) -> int64 {
     $if (reason == 2) { $ret TRAP_OVERFLOW; }
     $if (reason == 1) { $ret TRAP_DIVZERO; }
+    $if (reason == 6) { $ret TRAP_BOUNDS; }
     $if (reason == 5 || reason == 6) { $ret 5; }
     $if (reason == 8) { $ret TRAP_NOMATCH; }
     $ret TRAP_UNREACHABLE;
@@ -1322,18 +1323,7 @@ $fn: lw_instr(ptr ls, int64 op, ptr pf) -> int64 {
     $else $if (op == 0x6E) { rmt <- mt0; res <- vir_def(cx, VO_NEG | (mt0 <&s 8), mt0, a, 0, 0); }
     $else $if (op == 0x6F) { rmt <- mt0; res <- vir_def(cx, VO_FSQRT | (mt0 <&s 8), mt0, a, 0, 1); }
     $else $if (op == 0x70) { rmt <- mt0; res <- vir_def(cx, VO_FSQRT | (mt0 <&s 8), mt0, a, 0, 0); }
-    # checks that do not split the block: bounds traps oob (6) when the first operand is not below the second (unsigned); trap.if traps with its reason when the i1 is true
-    $else $if (op == 0xBD) {
-        $var: int64 tyu <- lw_unsigned(w);
-        $var: int64 ba <- lw_cast(cx, mt0, tyu, a);
-        $var: int64 bb2 <- lw_cast(cx, lw_t(ls, o1), tyu, b);
-        $var: int64 bok <- vir_def(cx, VO_LT | (tyu <&s 8), T_BOOL, ba, bb2, 0);
-        $var: int64 lbok <- lw_nl(ls);
-        vir_emit(cx, VO_BRNZ | (T_BOOL <&s 8), 0, bok, 0, lbok);
-        vir_emit(cx, VO_TRAP, 0, 0, 0, 5);
-        lw_label_here(cx, lbok);
-        $ret 0;
-    }
+    # a check that does not split the block: trap.if traps with its reason when the i1 is true
     $else $if (op == 0xBE) {
         $var: int64 lcok <- lw_nl(ls);
         vir_emit(cx, VO_BRZ | (T_BOOL <&s 8), 0, a, 0, lcok);

@@ -2381,7 +2381,6 @@ $fn: cv_instr(ptr bs) -> int64 {
         $else $if (op == 0x9A || op == 0x9C) { $if (!cv_is(k0, CK_PTR) || !cv_is(k1, CK_INT) || bytes0 > 4) { $ret cv_bad(cx, "atomic operation"); } rk <- k1; }
         $else $if (op == 0x9B) { $var: int64 k4 <- cv_vkey(bs, o2); $if (!cv_is(k0, CK_PTR) || !cv_is(k1, CK_INT) || k4 != k1 || bytes0 > 4 || bytes1 > 4) { $ret cv_bad(cx, "atomic compare exchange"); } rk <- k1; }
         $else $if (op == 0xA6) { $if (bytes0 < 1 || bytes0 > 4) { $ret cv_bad(cx, "fence order"); } }
-        $else $if (op == 0xBD) { $if (!cv_is(k0, CK_INT) || k1 != k0) { $ret cv_bad(cx, "bounds needs two integers of one width"); } }
         $else $if (op == 0xBE) { $if (k0 != cv_key(CK_INT, 1)) { $ret cv_bad(cx, "trap.if needs an i1 condition"); } $if (bytes0 < 1 || bytes0 > 8) { $ret cv_bad(cx, "undefined trap reason"); } }
         $else $if (op == 0xB0) {
             rk <- cv_tkey(vx, t);
@@ -7412,7 +7411,7 @@ $fn: fl_function(ptr cx, ptr mx, ptr tab, int64 fi, ptr fi2uid) -> ptr {
     $var: int64 cb <- 0;
     $var: int64 lead <- 1;
     $var: int64 i <- 0;
-    # a check is a branch over a block that only traps (brnz ok, L; trap; L:) or (brz bad, L; trap; L:) whose label has no other use: it is written as `bounds` or
+    # a check is a branch over a block that only traps (brnz ok, L; trap; L:) or (brz bad, L; trap; L:) whose label has no other use: it is written as
     # `trap.if` inside the block, with no split and no trap block (docs/platform/vbf/9 Section 3.4); fz: 1 the branch of a brnz check, 2 of a brz check, 3 the trap and the label
     $var: ptr fz <- arena_alloc(cx, n * 8 + 8);
     mem_zero(fz, n * 8 + 8);
@@ -7554,27 +7553,17 @@ $fn: fl_function(ptr cx, ptr mx, ptr tab, int64 fi, ptr fi2uid) -> ptr {
             term <- 1;
         }
         $else $if ((op == VO_BRZ || op == VO_BRNZ) && rd(fz, i * 8) != 0) {
-            # the check: bounds when the condition is the unsigned comparison that precedes the branch, trap.if otherwise
+            # a trap under a condition: written as trap.if
             $var: int64 fcond <- rd(rd(fx, 16) as ptr, rd(r, 24) * 8);
             $var: int64 timm <- rd(vir_rec(cx, i + 1), 40);
             $var: int64 treason <- 7;
             $if (timm == TRAP_OVERFLOW) { treason <- 2; } $else $if (timm == TRAP_DIVZERO) { treason <- 1; } $else $if (timm == TRAP_NOMATCH) { treason <- 8; } $else $if (timm == 5) { treason <- 6; }
-            $var: int64 usedb <- 0;
-            $if (op == VO_BRNZ && timm == 5 && i > 0) {
-                $var: ptr pr0 <- vir_rec(cx, i - 1);
-                $if (rd(pr0, 0) == VO_LT && rd(pr0, 16) == rd(r, 24) && ty_is_unsigned(ty_mach(cx, rd(pr0, 8))) && !ty_is_float(ty_mach(cx, rd(pr0, 8)))) {
-                    fl_e(fx, 0xBD, 0, rd(rd(fx, 16) as ptr, rd(pr0, 24) * 8), rd(rd(fx, 16) as ptr, rd(pr0, 32) * 8), 0);
-                    usedb <- 1;
-                }
+            $var: int64 tcond <- fcond;
+            $if (op == VO_BRNZ) {
+                $var: int64 tcc <- fl_e(fx, 0x10, fl_t(fx, T_BOOL), 0, 0, 0 - 1);
+                tcond <- fl_e(fx, 0x42, 0, fcond, tcc, 0);
             }
-            $if (usedb == 0) {
-                $var: int64 tcond <- fcond;
-                $if (op == VO_BRNZ) {
-                    $var: int64 tcc <- fl_e(fx, 0x10, fl_t(fx, T_BOOL), 0, 0, 0 - 1);
-                    tcond <- fl_e(fx, 0x42, 0, fcond, tcc, 0);
-                }
-                fl_e(fx, 0xBE, 0, tcond, 0, treason);
-            }
+            fl_e(fx, 0xBE, 0, tcond, 0, treason);
         }
         $else $if (op == VO_BRZ || op == VO_BRNZ) {
             $var: int64 cond <- rd(rd(fx, 16) as ptr, rd(r, 24) * 8);

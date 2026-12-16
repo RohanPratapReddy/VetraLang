@@ -561,15 +561,6 @@ $fn: vbfw_instruction(ptr cx, ptr w, ptr i, ptr args) -> void {
             vbfw_emit(cx, w, VO_ATOMIC, ty, r, 0, n, sub, at);
             vbfw_result(cx, w, d, r, ty, at);
         } $else { vbfw_emit(cx, w, VO_ATOMIC, ty, 0, 0, n, sub, at); }
-    } $else $if (op == IR_BOUNDS || op == IR_BOUNDS_WITHIN) {
-        $var: int64 index <- vbfw_operand(cx, w, a, VT_U64, at);
-        $var: int64 limit <- 0;
-        $if (op == IR_BOUNDS) { limit <- vbfw_const(cx, w, VT_U64, c, at); } $else { limit <- vbfw_operand(cx, w, b, VT_U64, at); }
-        $var: int64 inside <- vbfw_compare(cx, w, VO_LT, VT_U64, index, limit, at);
-        $var: int64 ok <- vbfw_new_label(cx, w);
-        vbfw_emit(cx, w, VO_BRNZ, VT_VOID, 0, inside, 0, ok, at);
-        vbfw_emit(cx, w, VO_TRAP, VT_VOID, 0, 0, 0, vbfw_trap_number(TRAP_BOUNDS), at);
-        vbfw_emit(cx, w, VO_LABEL, VT_VOID, 0, 0, 0, ok, at);
     } $else $if (op == IR_TRAP) {
         vbfw_emit(cx, w, VO_TRAP, VT_VOID, 0, 0, 0, vbfw_trap_number(c), at);
     } $else $if (op == IR_ASSEMBLY) {

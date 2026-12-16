@@ -241,11 +241,6 @@ $fn: p24_constant(ptr cx, int64 d, int64 v) -> void {
         p24_put_a(cx, d);
     }
 }
-# continues when unsigned A < B (sub/subb leaves C=0 -> ltu), else traps
-$fn: p24_check_below(ptr cx, int64 kind) -> void {
-    p24_call(cx, "runtime_p24_subtract");
-    p24_check(cx, "bra ltu,", kind);
-}
 
 # ---- memory -----------------------------------------------------------------------------------------------------------------------------
 $fn: p24_load(ptr cx, int64 d, int64 a, int64 w) -> void {
@@ -520,16 +515,7 @@ $fn: p24_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_ATOMIC_EXCHANGE_IF) { p24_exchange_if(cx, d, a, b, c, w); }
     $else $if (op == IR_ATOMIC_ADD) { p24_fetch_add(cx, d, a, b, w); }
     $else $if (op == IR_FENCE) { }
-    $else $if (op == IR_BOUNDS) {
-        p24_literal(cx, c);
-        out_line(cx, "    mov w0,w4\n    mov w1,w5\n    mov w2,w6\n    mov w3,w7");
-        p24_get_a(cx, a);
-        p24_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        p24_get_a(cx, a);
-        p24_get_b(cx, b);
-        p24_check_below(cx, TRAP_BOUNDS);
-    } $else $if (op == IR_ASSEMBLY) { p24_assembly(cx, a as ptr); }
+    $else $if (op == IR_ASSEMBLY) { p24_assembly(cx, a as ptr); }
     $else $if (op == IR_TRAP) { p24_trap(cx, c); }
     $else { die("pbc: an instruction the PIC24 back end does not have"); }
 }

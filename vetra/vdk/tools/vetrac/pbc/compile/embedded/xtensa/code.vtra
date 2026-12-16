@@ -174,28 +174,6 @@ $fn: xt_check(ptr cx, ptr test, int64 kind) -> void {
     xt_trap(cx, kind);
     xt_ok(cx, label);
 }
-# continues when the 64 bit value (al, ah) is below (bl, bh) as unsigned numbers, else traps
-$fn: xt_check_below(ptr cx, ptr al, ptr ah, ptr bl, ptr bh, int64 kind) -> void {
-    $var: int64 label <- local_label(cx);
-    out_text(cx, "    bltu ");
-    out_text(cx, ah);
-    out_text(cx, ", ");
-    out_text(cx, bh);
-    out_with(cx, ", .Lok", label, "");
-    out_text(cx, "    bne ");
-    out_text(cx, ah);
-    out_text(cx, ", ");
-    out_text(cx, bh);
-    out_with(cx, ", .Lno", label, "");
-    out_text(cx, "    bltu ");
-    out_text(cx, al);
-    out_text(cx, ", ");
-    out_text(cx, bl);
-    out_with(cx, ", .Lok", label, "");
-    out_with(cx, ".Lno", label, ":");
-    xt_trap(cx, kind);
-    xt_ok(cx, label);
-}
 # continues when the value of the width in a8 is unchanged by cutting it to the width
 $fn: xt_check_fits(ptr cx, int64 w) -> void {
     xt_extend(cx, w, "a12", "a8");
@@ -749,16 +727,7 @@ $fn: xt_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_ATOMIC_EXCHANGE_IF || op == IR_ATOMIC_ADD) {
         die("error[unsupported_target]: the conditional store of Xtensa is an option a processor may be built without: atomic_fetch_add and atomic_compare_exchange are not built for xtensa (mask the interrupts around plain accesses)");
     } $else $if (op == IR_FENCE) { out_line(cx, "    memw"); }
-    $else $if (op == IR_BOUNDS) {
-        xt_get(cx, rf, a, "a8", "a9");
-        xt_constant(cx, "a10", (c <&s 32) >&s 32);
-        xt_constant(cx, "a11", c >&s 32);
-        xt_check_below(cx, "a8", "a9", "a10", "a11", TRAP_BOUNDS);
-    } $else $if (op == IR_BOUNDS_WITHIN) {
-        xt_get(cx, rf, a, "a8", "a9");
-        xt_get(cx, rf, b, "a10", "a11");
-        xt_check_below(cx, "a8", "a9", "a10", "a11", TRAP_BOUNDS);
-    } $else $if (op == IR_ASSEMBLY) { xt_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_ASSEMBLY) { xt_assembly(cx, rf, a as ptr); }
     $else $if (op == IR_TRAP) { xt_trap(cx, c); }
     $else { die("pbc: an instruction the xtensa back end does not have"); }
 }

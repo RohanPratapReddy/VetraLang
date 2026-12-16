@@ -6942,9 +6942,9 @@ $fn: parse_index(ptr cx) -> void {
     # bounds check: an index that is not below the length traps (a bypass region with $checks:$bounds writes none)
     $if (!bare_off(cx, 0)) {
     $var: int64 lim <- vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, count);
-    $var: int64 okc <- vir_def(cx, VO_LT | (T_U64 <&s 8), T_BOOL, idx, lim, 0);
+    $var: int64 past <- vir_def(cx, VO_GE | (T_U64 <&s 8), T_BOOL, idx, lim, 0);
     $var: int64 lok <- vir_new_label(cx);
-    vir_emit(cx, VO_BRNZ | (T_BOOL <&s 8), 0, okc, 0, lok);
+    vir_emit(cx, VO_BRZ | (T_BOOL <&s 8), 0, past, 0, lok);
     vir_emit(cx, VO_TRAP, 0, 0, 0, TRAP_BOUNDS);
     vir_emit(cx, VO_LABEL, 0, 0, 0, lok);
     }
@@ -6964,9 +6964,9 @@ $fn: soa_gather(ptr cx, int64 pty, int64 base, int64 rows, int64 at) -> void {
     wr(cx, V_SRCOFF, at);
     $if (!bare_off(cx, 0)) {
         $var: int64 lim <- vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, rows);
-        $var: int64 okc <- vir_def(cx, VO_LT | (T_U64 <&s 8), T_BOOL, idx, lim, 0);
+        $var: int64 past <- vir_def(cx, VO_GE | (T_U64 <&s 8), T_BOOL, idx, lim, 0);
         $var: int64 lok <- vir_new_label(cx);
-        vir_emit(cx, VO_BRNZ | (T_BOOL <&s 8), 0, okc, 0, lok);
+        vir_emit(cx, VO_BRZ | (T_BOOL <&s 8), 0, past, 0, lok);
         vir_emit(cx, VO_TRAP, 0, 0, 0, TRAP_BOUNDS);
         vir_emit(cx, VO_LABEL, 0, 0, 0, lok);
     }
