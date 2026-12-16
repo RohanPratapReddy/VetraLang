@@ -656,7 +656,10 @@ def lookup(lang, unit, name, kind, arity, module, vname):
         if not res and vname and (("_" in vname and len(vname) >= 6) or (vname.isupper() and len(vname) >= 4)):
             offer(vname, defs.get(vname, []), "recorded")
     # a C constant is named by its whole identifier, so the same constant anywhere under _base is that constant
-    if not res and lang == "c" and kind in UPPER and leaf.isupper() and ("_" in leaf or len(leaf) >= 6):
+    # Go syscall and the Python modules over the C headers reuse those identifiers with the same Linux values
+    shared = lang == "c" or (lang, unit) in {("go", "syscall")} or (lang == "python" and unit in (
+        "errno", "signal", "socket", "fcntl", "stat", "mmap", "select", "termios", "resource", "os"))
+    if not res and shared and kind in UPPER and leaf.isupper() and ("_" in leaf or len(leaf) >= 6):
         offer(leaf, [d for d in defs.get(leaf, []) if d[0].startswith("_base/") and d[1] in ("const", "static")], "constant")
     other = aliased(lang, unit, name)
     if other:

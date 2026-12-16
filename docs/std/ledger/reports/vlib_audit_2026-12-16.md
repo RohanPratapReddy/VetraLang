@@ -41,6 +41,10 @@ Added `strings_format/go_strconv.vtra`, `codec/go_varint.vtra`, `math/random/mer
 
 Added `vetra_net/netaddr.vtra` (IP addresses and prefixes) and `vetra_net/dns.vtra` (hosts file and a UDP stub resolver: no search domains, TCP retry or DNSSEC). Databases were already covered by `stdlib/db`. `tools/gen_cconst_vtra.py` generated 3,453 integer constants into `os/clib/constants/` from this machine's x86_64 glibc headers. The audit now matches a C constant by its exact name anywhere under `_base`, so part of the earlier missing count was never missing. Audit: found 12,773, missing 286,077; C constants still missing 2,096.
 
+## Where the plan stands
+
+Go `syscall` and the Python modules over C headers now match the same constants by name: found 13,879, missing 284,923. Of the missing rows, 193,673 are third-party libraries, 25,642 Java, 17,614 Rust, 15,388 Python, 10,133 Go, 9,496 C++, 6,237 C and 5,452 JavaScript standard library. None of the new code has been compiled or run.
+
 ## How it was checked
 
 `tools/ledger_audit.py` processes every row of every ledger table (`python3 -I tools/ledger_audit.py <output dir>`; it writes `rows.tsv`, one line per ledger row, `families.tsv`, `regress.tsv` and `summary.txt`). Two runs give identical output. `pdf_inventory.tsv` is checked against the ledger ids.
