@@ -14,7 +14,7 @@ trap 'rm -rf "$W"' EXIT
 export XDG_CACHE_HOME=$W/cache HOME=$W
 pass=0; fail=0
 . "$ROOT/tests/progress.sh"
-progress_start "job host" 9
+progress_start "job host" 10
 
 if [ -z "$HOST" ]; then
   HOST=$W/job_host
@@ -54,6 +54,27 @@ check bad_commands 1 'job 1 status dropped;job 2 status 0;' "\nnonsense\nafter\n
 progress_step commands_while_running
 ( printf "run $S\n"; sleep 1; printf "run $G\nstop\nrun $B\n" ) | timeout 120 "$HOST" "$EXEC" >"$W/out" 2>&1; got=$?
 if [ $got = 0 ] && [ "$(grep -c 'status 0' "$W/out")" = 2 ] && ! grep -q 'job 3' "$W/out"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL commands_while_running: $got"; cat "$W/out"; fi
+
+# a worker is killed while its job runs: that job ends with the signal, the job does not outlive it, and a new worker takes the next ones
+progress_step worker_killed
+build long '$fn: main(int64 argc, ptr argv) -> int64 { $var: uint64 i <- 0; $while (i < 60000000000) { i <- i + 1; } $ret 0; }'
+( printf "run $W/long.vbf\n"; sleep 3; i=0; while [ $i -lt 8 ]; do printf "run $G\n"; i=$((i+1)); done ) | "$HOST" "$EXEC" >"$W/out" 2>"$W/err" &
+last=$!
+job=""; i=0
+while [ -z "$job" ] && [ $i -lt 40 ]; do
+  sleep 0.05; i=$((i+1))
+  for h in $(cat /proc/$$/task/$$/children 2>/dev/null); do
+    [ "$(readlink "/proc/$h/exe")" = "$(readlink -f "$HOST")" ] || continue
+    for w in $(cat /proc/$h/task/$h/children 2>/dev/null); do
+      c=$(cat /proc/$w/task/$w/children 2>/dev/null); [ -n "$c" ] && { worker=$w; job=$c; }
+    done
+  done
+done
+[ -n "$job" ] && kill -9 $worker
+wait $last; got=$?
+sleep 0.2
+if [ -n "$job" ] && [ $got = 1 ] && grep -q '^job 1 status 137' "$W/out" && [ "$(grep -c 'status 0' "$W/out")" = 8 ] && ! kill -0 $job 2>/dev/null; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL worker_killed: status $got, job process '$job'"; cat "$W/out"; fi
 
 echo "job host: passed $pass, failed $fail"
 [ $fail = 0 ]

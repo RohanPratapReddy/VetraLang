@@ -8,7 +8,11 @@ $lang: 6;
 # The container of a job is held in $vmem memory from submission until the job ends, and the program that runs is made from those bytes. The
 # order, the dependencies and the completion of jobs are the waitlist kernel's (__pipeline__). Each job writes "job N status S" when it ends
 # (S is the exit status, 128 + signal, or "dropped").
+# The workers are processes that live as long as the host. The frames of $vmem are shared with them and its tables are not: a worker takes the
+# container of its job from the address board and holds it while it reads. A job runs in a child of its worker, so a job that crashes harms neither.
+# A worker that dies is replaced and its job ends with 128 + signal.
 $import: ../../../../tools/vetrac/kernels/vmem/core;
+$import: ../../../../tools/vetrac/kernels/vmem/shared;
 $import: ../../../../tools/vetrac/kernels/priority/__pipeline__/kernel;
 
 $const: uint64 JOBS <- 64;
@@ -19,7 +23,15 @@ $var: Arr[uint64:64] job_task;      # the task of the slot, 0 when the slot is f
 $var: Arr[int64:64] job_number;
 $var: Arr[int64:64] job_memory;     # the $vmem handle of the container
 $var: Arr[int64:64] job_bytes;
-$var: Arr[int64:64] job_pid;        # 0 until a worker runs it
+$var: Arr[int64:64] job_worker;     # the worker running it, counted from one; 0 until it is given out
+$var: Arr[int64:64] job_board;      # the entry of the container on the address board
+$var: Arr[int64:4] worker_pid;
+$var: Arr[int64:4] worker_pipe;     # read and write end of the pipe that gives it its jobs
+$var: Arr[int64:4] worker_job;      # the slot it runs, counted from one; 0 while idle
+$var: int64 done_pipe;              # read and write end of the pipe the workers report on
+$var: int64 replaced;               # workers that had to be started again
+$var: ptr run_executor;
+$var: ptr run_envp;
 $var: int64 tenant;
 $var: int64 next_number;
 $var: int64 running;
@@ -51,8 +63,9 @@ $unsafe $fn: say_end(int64 number, int64 status) -> void {
     $if (status < 0) { say("dropped\n"); } $else { say_number(status); say("\n"); }
 }
 $fn: free_slot(uint64 s) -> void {
+    $if (job_board[s] > 0) { vmem_unpublish(job_board[s] - 1); job_board[s] <- 0; }
     $if (job_memory[s] > 0) { $var: int64 r <- vm_free(tenant, job_memory[s]); $if (r != 0) { failed_jobs <- failed_jobs + 1; } }
-    job_task[s] <- 0; job_memory[s] <- 0; job_pid[s] <- 0; job_number[s] <- 0; job_bytes[s] <- 0;
+    job_task[s] <- 0; job_memory[s] <- 0; job_worker[s] <- 0; job_number[s] <- 0; job_bytes[s] <- 0;
 }
 # the address of the container of a slot, 0 when $vmem refuses it
 $fn: slot_address(uint64 s, int64 write) -> int64 {
@@ -83,7 +96,11 @@ $unsafe $fn: load_container(uint64 s, ptr path) -> bool {
         done <- done + got;
     }
     $sys_call(3, fd);
-    $ret at != 0 && done == size;
+    $if (at == 0 || done != size) { $ret false; }
+    $var: int64 entry <- vmem_publish(tenant, job_memory[s]);
+    $if (entry < 0) { $ret false; }
+    job_board[s] <- entry + 1;
+    $ret true;
 }
 # one job: a slot, its container in $vmem, its task, the dependency when one is named, and the submission
 $unsafe $fn: submit(ptr path, int64 before) -> void {
@@ -109,67 +126,138 @@ $unsafe $fn: submit(ptr path, int64 before) -> void {
     $var: int64 r2 <- pipe_submit(task);
     $if (r2 != R_OK && r2 != R_DIVERTED) { say("error the job is not accepted\n"); free_slot(s); say_end(number, 0 - 1); }
 }
-# the worker process of a job: the container goes from $vmem into an anonymous file, which the executor runs
-$unsafe $fn: worker(ptr executor, uint64 s, ptr envp) -> void {
-    $var: int64 at <- slot_address(s, 0);
+# ---- the workers ------------------------------------------------------------------------------------------------
+# the container of one job: from $vmem into an anonymous file, which the executor runs in a child; the answer is the status of the job
+$unsafe $fn: run_job(int64 w, int64 entry, int64 id, int64 size) -> int64 {
+    $var: int64 at <- shared_use_begin(w, 0, entry, id, size);
+    $while (at == 0) { $sys_call(24); at <- shared_use_begin(w, 0, entry, id, size); }
+    $if (at < 0) { $ret 70; }
     $var: int64 fd <- $sys_call(319, "job", 0);
-    $if (at == 0 || fd < 0) { $sys_exit(70); }
     $var: int64 done <- 0;
-    $while (done < job_bytes[s]) {
-        $var: int64 put <- $sys_call(1, fd, (at + done) as ptr, job_bytes[s] - done);
-        $if (put <= 0) { $sys_exit(70); }
+    $while (fd >= 0 && done < size) {
+        $var: int64 put <- $sys_call(1, fd, (at + done) as ptr, size - done);
+        $if (put <= 0) { $break; }
         done <- done + put;
     }
-    $var: Arr[uint8:40] name;
-    $var: ptr text <- "/proc/self/fd/";
-    $var: int64 n <- 0;
-    $while (load_u8(text + n) != 0) { name[n] <- load_u8(text + n); n <- n + 1; }
-    $var: int64 width <- 1;
-    $while (fd // width >= 10) { width <- width * 10; }
-    $while (width > 0) { name[n] <- (48 + (fd // width) % 10) as uint8; n <- n + 1; width <- width // 10; }
-    name[n] <- 0;
-    $var: Arr[int64:3] args;
-    args[0] <- executor as int64; args[1] <- (&name) as int64; args[2] <- 0;
-    $sys_call(59, executor, (&args) as ptr, envp);
-    $sys_exit(70);
+    shared_use_end(w, 0);
+    $if (fd < 0) { $ret 70; }
+    $if (done != size) { $sys_call(3, fd); $ret 70; }
+    $var: int64 pid <- $sys_call(57);
+    $if (pid == 0) {
+        # the job dies with its worker
+        $sys_call(157, 1, 9);
+        $var: Arr[uint8:40] name;
+        $var: ptr text <- "/proc/self/fd/";
+        $var: int64 n <- 0;
+        $while (load_u8(text + n) != 0) { name[n] <- load_u8(text + n); n <- n + 1; }
+        $var: int64 width <- 1;
+        $while (fd // width >= 10) { width <- width * 10; }
+        $while (width > 0) { name[n] <- (48 + (fd // width) % 10) as uint8; n <- n + 1; width <- width // 10; }
+        name[n] <- 0;
+        $var: Arr[int64:3] args;
+        args[0] <- run_executor as int64; args[1] <- (&name) as int64; args[2] <- 0;
+        $sys_call(59, run_executor, (&args) as ptr, run_envp);
+        $sys_exit(70);
+    }
+    $sys_call(3, fd);
+    $if (pid < 0) { $ret 70; }
+    $var: Arr[int64:1] status;
+    $if ($sys_call(61, pid, (&status) as ptr, 0, 0) != pid) { $ret 70; }
+    $var: int64 low <- status[0] & 127;
+    $if (low != 0) { $ret 128 + low; }
+    $ret (status[0] >&s 8) & 255;
 }
-$unsafe $fn: dispatch(ptr executor, ptr envp) -> void {
-    $while (running < (WORKERS as int64)) {
+# a worker takes one job at a time from its pipe and reports the status; a negative slot tells it to go
+$unsafe $fn: worker_loop(int64 w) -> void {
+    $sys_call(157, 1, 9);
+    $loop {
+        $var: Arr[int64:4] order;
+        $if ($sys_call(0, worker_pipe[w] & 0xFFFFFFFF, (&order) as ptr, 32) != 32 || order[0] < 0) { $sys_exit(0); }
+        $var: Arr[int64:2] report;
+        report[0] <- w;
+        report[1] <- run_job(w, order[1], order[2], order[3]);
+        $if ($sys_call(1, done_pipe >&s 32, (&report) as ptr, 16) != 16) { $sys_exit(70); }
+    }
+}
+$unsafe $fn: start_worker(int64 w) -> bool {
+    $var: Arr[int64:1] ends;
+    $if ($sys_call(293, (&ends) as ptr, 524288) != 0) { $ret false; }
+    worker_pipe[w] <- ends[0];
+    worker_job[w] <- 0;
+    $var: int64 pid <- $sys_call(57);
+    $if (pid == 0) { worker_loop(w); }
+    $if (pid < 0) { $ret false; }
+    worker_pid[w] <- pid;
+    $ret true;
+}
+# jobs whose turn has come go to idle workers
+$unsafe $fn: dispatch() -> void {
+    $var: int64 w <- 0;
+    $while (w < (WORKERS as int64)) {
+        $if (worker_job[w] != 0) { w <- w + 1; $continue; }
         $var: uint64 task <- pipe_dequeue_next();
         $if (task == NIL) { $break; }
         $var: uint64 s <- 0;
         $while (s < JOBS && job_task[s] != task) { s <- s + 1; }
         $if (s == JOBS) { $var: int64 r <- pipe_complete(task, 1); $continue; }
-        $var: int64 pid <- $sys_call(57);
-        $if (pid == 0) { worker(executor, s, envp); }
-        $if (pid < 0) { $var: int64 r2 <- pipe_complete(task, 1); say_end(job_number[s], 70); free_slot(s); $continue; }
-        job_pid[s] <- pid;
+        $var: Arr[int64:4] order;
+        order[0] <- s as int64; order[1] <- job_board[s] - 1; order[2] <- job_memory[s]; order[3] <- job_bytes[s];
+        # the host keeps both ends of the pipe open, so writing to a worker that has just died is no error
+        $if ($sys_call(1, worker_pipe[w] >&s 32, (&order) as ptr, 32) != 32) { $var: int64 r2 <- pipe_complete(task, 1); say_end(job_number[s], 70); free_slot(s); $continue; }
+        job_worker[s] <- w + 1;
+        worker_job[w] <- s as int64 + 1;
         running <- running + 1;
+        w <- w + 1;
     }
 }
-# ended workers complete their tasks; tasks that the kernel cancelled (their predecessor failed) are reported and released
+$unsafe $fn: finish(int64 w, int64 code) -> void {
+    $if (w < 0 || w >= (WORKERS as int64) || worker_job[w] == 0) { $ret; }
+    $var: uint64 s <- (worker_job[w] - 1) as uint64;
+    worker_job[w] <- 0;
+    $var: uint64 bad <- 0;
+    $if (code != 0) { bad <- 1; failed_jobs <- failed_jobs + 1; }
+    $var: int64 r <- pipe_complete(job_task[s], bad);
+    $var: int64 r2 <- pipe_reap(job_task[s]);
+    say_end(job_number[s], code);
+    running <- running - 1;
+    free_slot(s);
+}
+$unsafe $fn: reports() -> void {
+    $loop {
+        $var: Arr[int64:1] watch;
+        watch[0] <- (done_pipe & 0xFFFFFFFF) | (1 <&s 32);
+        $if ($sys_call(7, (&watch) as ptr, 1, 0) <= 0) { $break; }
+        $var: Arr[int64:2] report;
+        $if ($sys_call(0, done_pipe & 0xFFFFFFFF, (&report) as ptr, 16) != 16) { $break; }
+        finish(report[0], report[1]);
+    }
+}
+# reports are taken in and dead workers replaced; tasks that the kernel cancelled (their predecessor failed) are reported and released
 $unsafe $fn: collect() -> void {
+    reports();
     $loop {
         $var: int64 status <- 0;
         $var: int64 pid <- $sys_call(61, 0 - 1, (&status) as ptr, 1, 0);
         $if (pid <= 0) { $break; }
-        $var: uint64 s <- 0;
-        $while (s < JOBS && job_pid[s] != pid) { s <- s + 1; }
-        $if (s == JOBS) { $continue; }
+        $var: int64 w <- 0;
+        $while (w < (WORKERS as int64) && worker_pid[w] != pid) { w <- w + 1; }
+        $if (w == (WORKERS as int64)) { $continue; }
+        # what it reported before it died still counts
+        reports();
+        vmem_worker_dead(w);
         $var: int64 low <- status & 127;
         $var: int64 code <- (status >&s 8) & 255;
         $if (low != 0) { code <- 128 + low; }
-        $var: uint64 bad <- 0;
-        $if (code != 0) { bad <- 1; failed_jobs <- failed_jobs + 1; }
-        $var: int64 r <- pipe_complete(job_task[s], bad);
-        $var: int64 r2 <- pipe_reap(job_task[s]);
-        say_end(job_number[s], code);
-        running <- running - 1;
-        free_slot(s);
+        $if (code == 0) { code <- 70; }
+        finish(w, code);
+        $sys_call(3, worker_pipe[w] & 0xFFFFFFFF);
+        $sys_call(3, worker_pipe[w] >&s 32);
+        replaced <- replaced + 1;
+        $if (replaced > 64 || !start_worker(w)) { say("error the workers do not stay up\n"); $sys_exit(70); }
     }
     $var: uint64 c <- 0;
     $while (c < JOBS) {
-        $if (job_task[c] != 0 && job_pid[c] == 0) {
+        $if (job_task[c] != 0 && job_worker[c] == 0) {
             $var: uint64 row <- instr_row(job_task[c]);
             $if (row != NIL && task_state_now(row) == TS_CANCELLED) {
                 $var: int64 r3 <- pipe_reap(job_task[c]);
@@ -178,6 +266,17 @@ $unsafe $fn: collect() -> void {
             }
         }
         c <- c + 1;
+    }
+}
+$unsafe $fn: stop_workers() -> void {
+    $var: int64 w <- 0;
+    $while (w < (WORKERS as int64)) {
+        $var: Arr[int64:4] order;
+        order[0] <- 0 - 1;
+        $sys_call(1, worker_pipe[w] >&s 32, (&order) as ptr, 32);
+        $var: Arr[int64:1] status;
+        $sys_call(61, worker_pid[w], (&status) as ptr, 0, 0);
+        w <- w + 1;
     }
 }
 $fn: slot_free() -> bool {
@@ -213,7 +312,9 @@ $unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $if (argc < 2) { say("usage: job_host <vbf_exec>\n"); $ret 2; }
     $var: ptr executor <- load_i64(argv + 8) as ptr;
     $var: ptr envp <- argv + (argc + 1) * 8;
-    $if (vm_boot(0, 0, 64, 0 as ptr) < 0 || kernel_boot_storage() != R_OK) { say("error the kernels do not boot\n"); $ret 70; }
+    run_executor <- executor; run_envp <- envp;
+    # before the boot, so that the frames of the tiers are made shared; the workers are forked after it
+    $if (vmem_share_begin() as int64 == 0 || vm_boot(0, 0, 64, 0 as ptr) < 0 || kernel_boot_storage() != R_OK) { say("error the kernels do not boot\n"); $ret 70; }
     tenant <- vm_attach_tenant(1);
     $if (tenant <= 0) { say("error no tenant\n"); $ret 70; }
     $var: ptr input <- $sys_mmap(LINE_CAP * 2) as ptr;
@@ -222,10 +323,15 @@ $unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $var: bool stopped <- false;
     $var: bool ended <- false;          # no more input will come
     $var: bool too_long <- false;
+    $var: Arr[int64:1] ends;
+    $if ($sys_call(293, (&ends) as ptr, 524288) != 0 || vmem_share_workers(WORKERS as int64) != 0) { say("error no workers\n"); $ret 70; }
+    done_pipe <- ends[0];
+    $var: int64 w <- 0;
+    $while (w < (WORKERS as int64)) { $if (!start_worker(w)) { say("error no workers\n"); $ret 70; } w <- w + 1; }
     $while (!stopped || jobs_left()) {
-        dispatch(executor, envp);
+        dispatch();
         collect();
-        dispatch(executor, envp);
+        dispatch();
         # the complete lines in the buffer, as long as a job they may submit has a slot
         $var: int64 from <- 0;
         $var: int64 i <- 0;
@@ -250,16 +356,16 @@ $unsafe $fn: main(int64 argc, ptr argv) -> int64 {
         have <- have - from;
         $if (!waiting && have >= LINE_CAP) { too_long <- true; have <- 0; }
         $if (ended && !waiting) { stopped <- true; }
-        $var: Arr[int64:1] watch;
-        # standard input, asked for readable data; the wait is short while jobs run, so their end is seen at once
-        watch[0] <- 1 <&s 32;
-        $var: int64 wait <- 100;
-        $if (running > 0) { wait <- 1; }
+        # wait for a report or for input; a worker that died is looked for at least every tenth of a second
+        $var: Arr[int64:2] watch;
         $var: bool reading <- !stopped && !ended && !waiting;
+        watch[0] <- (done_pipe & 0xFFFFFFFF) | (1 <&s 32);
+        watch[1] <- 0xFFFFFFFF | (1 <&s 32);
+        $if (reading) { watch[1] <- 1 <&s 32; }
         $var: int64 ready <- 0;
-        $if (reading) { ready <- $sys_call(7, (&watch) as ptr, 1, wait); }
-        $else { $if (jobs_left()) { ready <- $sys_call(7, 0, 0, wait); } }
-        $if (reading && ready > 0) {
+        $if (reading || jobs_left()) { ready <- $sys_call(7, (&watch) as ptr, 2, 100); }
+        # the answer about standard input is in the top quarter of its entry
+        $if (reading && ready > 0 && (watch[1] >&s 48) != 0) {
             $var: int64 got <- $sys_call(0, 0, input + have, LINE_CAP * 2 - have - 1);
             $if (got <= 0) {
                 ended <- true;
@@ -268,6 +374,7 @@ $unsafe $fn: main(int64 argc, ptr argv) -> int64 {
             } $else { have <- have + got; }
         }
     }
+    stop_workers();
     $if (failed_jobs > 0) { $ret 1; }
     $ret 0;
 }
