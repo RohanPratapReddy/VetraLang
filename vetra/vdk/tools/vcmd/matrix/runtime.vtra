@@ -137,7 +137,7 @@ $fn: execution_command(c: &mut Ctx, word: str, args: &$list[str]) -> int64 {
     }
     $if (word == "load_from") {
         $if (words.len() < 2 || words[0] != "checkpoint") {
-            $ret fail(c, "ERR_CLI_CKPT_BAD_TARGET", "expected: vetra load_from checkpoint <ckpt_id>");
+            $ret fail(c, "ERR_CLI_CKPT_BAD_TARGET", "expected: vtral load_from checkpoint <ckpt_id>");
         }
         $ret fail(c, "ERR_CLI_CKPT_QUOTA_EXCEEDED", "no checkpoint zone is provisioned: restoring needs the virtual machine, which is not built; nothing was restored");
     }
@@ -152,7 +152,7 @@ $fn: execution_command(c: &mut Ctx, word: str, args: &$list[str]) -> int64 {
         $ret fail(c, "ERR_CLI_CKPT_QUOTA_EXCEEDED", "no checkpoint zone is provisioned: checkpoints need the virtual machine, which is not built; nothing was done");
     }
     $if (word == "exec" && engine.length > 0) {
-        $ret bad_flag(c, "vetra exec is native only and takes no --engine");
+        $ret bad_flag(c, "vtral exec is native only and takes no --engine");
     }
     $if (!(engine == "" || engine == "auto" || engine == "native" || engine == "vm")) {
         $ret bad_flag(c, "--engine takes auto, native or vm");
@@ -186,12 +186,12 @@ $fn: execution_command(c: &mut Ctx, word: str, args: &$list[str]) -> int64 {
         $ret fail(c, "ERR_CLI_PROFILE_CONFIG_INVALID", "nothing can be collected: profiling waits on the virtual machine; nothing was started");
     }
     $if (word == "exec" && words.len() > 0 && (words[0].ends_with(".vmar") || words[0].ends_with(".vcnt"))) {
-        $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", "vetra exec takes native programs; use vetra run or vvm run for an image");
+        $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", "vtral exec takes native programs; use vtral run or vvm run for an image");
     }
     $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", "the supervisor that starts programs is not built (it waits on the virtual machine); nothing was started");
 }
 
-# vetra vre and vetra vvm: every remaining word goes to the product unchanged
+# vtral vre and vtral vvm: every remaining word goes to the product unchanged
 $fn: product_command(c: &mut Ctx, product: str, args: &$list[str]) -> int64 {
     $if (c.overrides.len() > 0) {
         $ret bad_flag(c, "--config is not forwarded to " + product);
@@ -233,7 +233,7 @@ $fn: plain_words(c: &mut Ctx, args: &$list[str], words: &mut $list[str]) -> int6
     $ret ctx_finish(c);
 }
 
-# vetra runtime: only verify exists, as vre verify
+# vtral runtime: only verify exists, as vre verify
 $fn: runtime_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: str sub <- "";
     $if (args.len() > 0) {
@@ -249,12 +249,12 @@ $fn: runtime_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         $ret product_command(c, "vre", &full);
     }
     $if (sub == "install" || sub == "list" || sub == "use" || sub == "remove") {
-        $ret not_built(c, "vetra runtime " + sub);
+        $ret not_built(c, "vtral runtime " + sub);
     }
-    $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "vetra runtime " + sub);
+    $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "vtral runtime " + sub);
 }
 
-# vetra image: the digests are the digest tool's; everything that reads an image waits on the virtual machine
+# vtral image: the digests are the digest tool's; everything that reads an image waits on the virtual machine
 $fn: image_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: $list[str] words <- [];
     $var: int64 status <- plain_words(c, args, &mut words);
@@ -266,10 +266,10 @@ $fn: image_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         sub <- words[0];
     }
     $if (sub == "verify" || sub == "dis" || sub == "canon" || sub == "finalize" || sub == "fuzz") {
-        $ret not_built(c, "vetra image " + sub);
+        $ret not_built(c, "vtral image " + sub);
     }
     $if (!(sub == "sha256" || sub == "crc32c")) {
-        $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "vetra image " + sub);
+        $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "vtral image " + sub);
     }
     $if (words.len() < 2) {
         $ret bad_flag(c, "image " + sub + " needs a file");
@@ -278,7 +278,7 @@ $fn: image_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: uint64 i <- 1;
     $while (i < words.len()) {
         $if (h_stat(words[i]).kind != H_FILE) {
-            h_err("vetra image: " + words[i] + ": unreadable\n");
+            h_err("vtral image: " + words[i] + ": unreadable\n");
             $ret 66;
         }
         full.push(as_path(words[i]));

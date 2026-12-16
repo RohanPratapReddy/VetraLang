@@ -1,6 +1,6 @@
 $lang: 6;
 # ============================================================================
-# nano: `vetra nano` / `vetra edit` — conflict-free native terminal text
+# nano: `vtral nano` / `vtral edit` — conflict-free native terminal text
 # editor over raw Linux termios + ANSI escapes, with regex search via
 # vetra/vdk/tools/vetrac/engines/re/linear and --script-keys for deterministic testing.
 # ============================================================================
@@ -238,7 +238,7 @@ $fn: nano_render(b: &mut NanoBuf, rows: uint64, cols: uint64, line_nums: bool, n
     # title bar
     $var: str mod_mark <- "";
     $if (b.modified) { mod_mark <- " [Modified]"; }
-    frame <- frame + "\x1b[7m  vetra nano  |  " + b.filename + mod_mark + "\x1b[K\x1b[0m\r\n";
+    frame <- frame + "\x1b[7m  vtral nano  |  " + b.filename + mod_mark + "\x1b[K\x1b[0m\r\n";
     # text area
     $var: uint64 r <- 0;
     $while (r < body_rows) {
@@ -297,7 +297,7 @@ $fn: nano_run_scripted(b: &mut NanoBuf, seq: str, backup: bool, view_only: bool,
     $ret ST_OK;
 }
 
-# `vetra nano [FLAGS] [+LINE[,COL]] [FILE...]`
+# `vtral nano [FLAGS] [+LINE[,COL]] [FILE...]`
 $fn: nano_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: bool line_nums <- false;
     $var: bool backup <- false;
@@ -365,7 +365,7 @@ $fn: nano_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         $if (got == 1) { $continue; }
         $if (got == 2) { $ret ST_USAGE; }
         $if (a.starts_with("-") && a != "-") {
-            $ret bad_flag(c, a + ": unknown flag for nano (use long flags --linenumbers, --backup, --view, --tabsize; see vetra nano --help)");
+            $ret bad_flag(c, a + ": unknown flag for nano (use long flags --linenumbers, --backup, --view, --tabsize; see vtral nano --help)");
         }
         files.push(a);
         i <- i + 1;
@@ -392,7 +392,7 @@ $fn: nano_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $if (!is_tty) {
         $sys_munmap(orig_term as ptr, 4096);
         $sys_munmap(raw_term as ptr, 4096);
-        $ret bad_flag(c, "vetra nano: standard input is not a TTY (use --script-keys=... for non-interactive mode)");
+        $ret bad_flag(c, "vtral nano: standard input is not a TTY (use --script-keys=... for non-interactive mode)");
     }
     raw_copy(raw_term as ptr, orig_term as ptr, 64);
     # clear ICANON (2) | ECHO (8) | ISIG (1) | IEXTEN (32768) in c_lflag (offset 12)

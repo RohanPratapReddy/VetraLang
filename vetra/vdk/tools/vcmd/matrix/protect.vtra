@@ -1,7 +1,7 @@
 $lang: 6;
 # ============================================================================
 # protect: seal, keys, vc, dcvbf, vbf and inspect. Sealed containers are verified and inspected by the helper `vetra_core` (the seal units
-# of vetrac/seal, which also hold every refusal of vetra seal and vetra keys). Module checks run in the compiler. The words of the
+# of vetrac/seal, which also hold every refusal of vtral seal and vtral keys). Module checks run in the compiler. The words of the
 # installation key are handed to the helper `vetra_key` (vetrac/seal). Nothing here itself signs, decrypts or reads a private key; the
 # other signing and key words refuse until their backends are real.
 # ============================================================================
@@ -15,15 +15,15 @@ $import: ./compile::*;
 
 $const: uint64 ARTIFACT_LIMIT <- 268435456;
 
-# the words of `vetra keys` that belong to the installation key
+# the words of `vtral keys` that belong to the installation key
 $fn: installation_key_word(word: str) -> bool {
     $ret word == "init" || word == "status" || word == "renew" || word == "strip" || word == "public" || word == "protect" || word == "unprotect" || word == "sign" || word == "verify";
 }
 
 # the words of an installation key word as `vetra_key` gets them: unchanged when they name --root (--keys and --password-file stay as
-# given), else with the root of this installation added. The root is the runtime home above the "bin" folder that holds `vetra`, and it has
+# given), else with the root of this installation added. The root is the runtime home above the "bin" folder that holds `vtral`, and it has
 # to hold the sources of the key tool, as a release does (<root>/bin/vetra, <root>/vetra/vdk/tools/vetrac/seal). vetra_key assumes no
-# fixed folder either; the root is named here so that the tool acts on the installation of the running `vetra`. "" or why nothing is
+# fixed folder either; the root is named here so that the tool acts on the installation of the running `vtral`. "" or why nothing is
 # started.
 $fn: key_words(c: &Ctx, args: &$list[str], out: &mut $list[str]) -> str {
     $var: bool named <- false;
@@ -43,7 +43,7 @@ $fn: key_words(c: &Ctx, args: &$list[str], out: &mut $list[str]) -> str {
             home <- policy_home(h_parent(c.tools));
         }
         $if (home.length == 0 || (h_stat(h_join(home, "share/vetra")).kind != H_DIR && h_stat(h_join(home, "vetra/vdk/tools/vetrac/seal")).kind != H_DIR)) {
-            $ret "the installation root cannot be determined (expected <root>/bin/vetra and <root>/share/vetra); give --root=<folder>; nothing was done";
+            $ret "the installation root cannot be determined (expected <root>/bin/vtral and <root>/share/vetra); give --root=<folder>; nothing was done";
         }
     }
     i <- 0;
@@ -265,7 +265,7 @@ $fn: module_words(c: &mut Ctx, family: str, args: &$list[str], m: &mut Module) -
             $continue;
         }
         $if (a == "--seed" || a.starts_with("--seed=") || a == "--key" || a.starts_with("--key=") || a == "--decrypt") {
-            $ret sealing_refused(c, "vetra " + family, "opening recovery sections needs key handling, which is not available");
+            $ret sealing_refused(c, "vtral " + family, "opening recovery sections needs key handling, which is not available");
         }
         got <- global_flag(c, args, &mut i);
         $if (got == 1) {
@@ -275,7 +275,7 @@ $fn: module_words(c: &mut Ctx, family: str, args: &$list[str], m: &mut Module) -
             $ret ST_USAGE;
         }
         $if (a.starts_with("-")) {
-            $ret bad_flag(c, a + ": unknown or unbuilt flag of vetra " + family);
+            $ret bad_flag(c, a + ": unknown or unbuilt flag of vtral " + family);
         }
         $if (m.sub.length == 0) {
             m.sub <- a;
@@ -311,10 +311,10 @@ $fn: vbf_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     }
     $var: str sub <- m.sub;
     $if (sub == "inspect" || sub == "dis" || sub == "asm" || sub == "canon" || sub == "strip" || sub == "hash" || sub == "link" || sub == "patch" || sub == "upgrade") {
-        $ret not_built(c, "vetra vbf " + sub);
+        $ret not_built(c, "vtral vbf " + sub);
     }
     $if (!(sub == "verify" || sub == "lower" || sub == "diff")) {
-        $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "vetra vbf " + sub);
+        $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "vtral vbf " + sub);
     }
     $if (m.exit_code == 1 && sub != "diff") {
         $ret bad_flag(c, "--exit-code belongs to vbf diff");
@@ -377,7 +377,7 @@ $fn: vbf_command(c: &mut Ctx, args: &$list[str]) -> int64 {
 
 $fn: dcvbf_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $if (args.len() > 0 && (args[0] == "emit" || args[0] == "decompile" || args[0] == "rewrap" || args[0] == "approve")) {
-        $ret sealing_refused(c, "vetra dcvbf " + args[0], "this needs certificates, signing or decryption, and key handling is not available");
+        $ret sealing_refused(c, "vtral dcvbf " + args[0], "this needs certificates, signing or decryption, and key handling is not available");
     }
     $var: Module m <- module_new();
     $var: int64 status <- module_words(c, "dcvbf", args, &mut m);
@@ -386,10 +386,10 @@ $fn: dcvbf_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     }
     $var: str sub <- m.sub;
     $if (sub == "emit" || sub == "decompile" || sub == "rewrap" || sub == "approve") {
-        $ret sealing_refused(c, "vetra dcvbf " + sub, "this needs certificates, signing or decryption, and key handling is not available");
+        $ret sealing_refused(c, "vtral dcvbf " + sub, "this needs certificates, signing or decryption, and key handling is not available");
     }
     $if (!(sub == "inspect" || sub == "verify" || sub == "strip-recovery")) {
-        $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "vetra dcvbf " + sub);
+        $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "vtral dcvbf " + sub);
     }
     $if (m.files.len() != 1 || m.level.length > 0 || m.exit_code == 1 || (m.output.length > 0) != (sub == "strip-recovery")) {
         $ret bad_flag(c, "dcvbf " + sub + " takes one module (strip-recovery also -o)");
@@ -427,15 +427,15 @@ $fn: vc_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         sub <- args[0];
     }
     $if (sub == "issue" || sub == "revoke" || sub == "csr" || sub == "import" || sub == "vrl") {
-        $ret sealing_refused(c, "vetra vc " + sub, "certificate keys need a key store, which is not available");
+        $ret sealing_refused(c, "vtral vc " + sub, "certificate keys need a key store, which is not available");
     }
     $if (sub == "verify" || sub == "show" || sub == "export" || sub == "list") {
-        $ret not_built(c, "vetra vc " + sub);
+        $ret not_built(c, "vtral vc " + sub);
     }
-    $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "vetra vc " + sub);
+    $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "vtral vc " + sub);
 }
 
-# vetra inspect: the magic of the file decides; only the sealed container reader is built
+# vtral inspect: the magic of the file decides; only the sealed container reader is built
 $fn: inspect_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: $list[str] words <- [];
     $var: uint64 i <- 0;
@@ -471,7 +471,7 @@ $fn: inspect_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         $ret run_tool(c, "vetra_core", &full, false);
     }
     $if (is_module(&data)) {
-        $ret not_built(c, "vetra vbf inspect");
+        $ret not_built(c, "vtral vbf inspect");
     }
     $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", words[0] + ": no known magic");
 }

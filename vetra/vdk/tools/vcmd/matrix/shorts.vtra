@@ -1,0 +1,422 @@
+$lang: 6;
+# ============================================================================
+# shorts: one letter flags and their merging, as in "rm -rf". Each command has a list of entries, the letter first:
+#   x:--long   the letter stands for --long
+#   x+--long   --long takes a value: the rest of the word, or else the next word, given as a word of its own
+#   x=--long   the same, given as --long=value (tools that read only that form)
+#   x.         a short flag the command reads itself          x*   one it reads itself that takes a value
+# Every command also has -h, -q, -v and -C, -j, -W (value) of vtral unless its list gives the letter another meaning (grep -v, cat -v).
+# A word is split only when all of its letters are known; otherwise it is left as it stands (-O2, -fmax-errors). A word that begins with a
+# flag the command reads itself with a value (-ofile, -Ldir) is also left. Nothing after "--" is touched; for the debugger and for scripts
+# nothing after the program name is touched; the words of a find --exec belong to the program it runs.
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+
+$fn: short_spec(word: str) -> str {
+    $if (word == "build" || word == "compile" || word == "emit-vbf") {
+        $ret "a:--all r+--profile x+--exclude e+--emit c:--check t:--test d:--deterministic E+--enable X+--disable P+--preset b:--lib s:--stats i:--timings n:--no-prelude o* p* D* L* l*";
+    }
+    $if (word == "check") {
+        $ret "a:--all b:--lib x+--exclude E+--enable X+--disable P+--preset F:--fix A:--allow-dirty p*";
+    }
+    $if (word == "print") {
+        $ret "e+--emit";
+    }
+    $if (word == "make") {
+        $ret "c:--clean e:--explain-rebuild d+--directory L:--list-vars P+--preset R+--profile S+--sandbox g+--dump-dag B. n. q. k. s. t. w. f+--file j+--jobs l+-l o+-o";
+    }
+    $if (word == "new" || word == "init") {
+        $ret "t+--template l:--lib b:--bin e+--edition f:--force n+--name p+--path s+--vcs L+--license";
+    }
+    $if (word == "pkg") {
+        $ret "r+--registry t+--trust d:--dev n:--dry-run a:--aggressive b:--breaking p+--precise W:--workspace-dep F:--frozen-lockfile S:--strict-hashes k+--key s+--signature u:--undo V+--version f.";
+    }
+    $if (word == "clean") {
+        $ret "t+--target-dir r:--release c:--cache n:--dry-run p+--package";
+    }
+    $if (word == "cache") {
+        $ret "l:--list-translate c:--clean-translate k:--clean-ckpt-expired n:--dry-run o+--older-than";
+    }
+    $if (word == "fmt") {
+        $ret "c:--check w:--write s:--stdin e+--emit f+--config p:--print-ident i+--ident F+--files";
+    }
+    $if (word == "lint") {
+        $ret "d:--deny-warnings a+--allow w+--warn D+--deny f+--forbid F:--fix A:--allow-dirty l:--list-rules e+--explain";
+    }
+    $if (word == "doc") {
+        $ret "f+--format t+--theme o+--output p:--document-private-items n:--no-deps T:--test O:--open";
+    }
+    $if (word == "test") {
+        $ret "a:--all x+--exclude D:--doc l:--list e:--exact s+--skip i:--ignored I:--include-ignored t+--timeout f:--fail-fast k:--no-fail-fast n:--nocapture u:--shuffle S+--seed T+--test-threads F:--shared-folder c:--coverage E+--enable X+--disable P+--preset p*";
+    }
+    $if (word == "translate") {
+        $ret "l+--lang t+--tree s:--strict n:--dry-run r+--report a:--translate-all m+--map-types o+-o";
+    }
+    $if (word == "completions") {
+        $ret "i:--install p+--prefix";
+    }
+    $if (word == "tools") {
+        $ret "g+--group";
+    }
+    $if (word == "env") {
+        $ret "l:--list";
+    }
+    $if (word == "eval") {
+        $ret "e+--eval x+--eval-expr s:--eval-stdin m+--eval-import w+--eval-wrap i:--interactive-after D*";
+    }
+    $if (word == "repl") {
+        $ret "M:--multiline m+--eval-import i:--interactive-after D*";
+    }
+    $if (word == "vsh") {
+        $ret "c:--vsh-check d:--vsh-dump-ast t:--vsh-trace e:--vsh-errexit p:--vsh-pipefail u:--vsh-nounset N:--vsh-noclobber s:--vsh-strict x:--vsh-sandbox a+--vsh-arg";
+    }
+    $if (word == "seal") {
+        $ret "r+--root";
+    }
+    $if (word == "keys") {
+        $ret "r+--root k+--keys p+--public";
+    }
+    $if (word == "vbf" || word == "dcvbf") {
+        $ret "l+--level e:--exit-code k+--key o+-o";
+    }
+    $if (word == "debug") {
+        $ret "b+--break t+--tbreak s+--symbols i+--init n:--batch p+--attach r+--remote a+--arch g+--engine";
+    }
+    $if (word == "grep" || word == "vgrep") {
+        $ret "i:--ignore-case v:--invert-match w:--word-regexp x:--line-regexp c:--count l:--files-with-matches L:--files-without-match n:--line-number o:--only-matching q:--silent s:--no-messages b:--byte-offset e+--regexp f+--pattern-file m+--max-count B+--before-context C+--context E. F. G. P. N. H. I. a. r. R. Z. A+--after-context";
+    }
+    $if (word == "var" || word == "tar" || word == "archive") {
+        $ret "c:--create x:--extract t:--list r:--append A:--catenate f+--file j:--bzip2 O:--to-stdout k:--keep-old-files T+--files-from W:--verify p:--preserve-permissions a:--auto-compress u. d. z. J. Z. X+--exclude-from";
+    }
+    $if (word == "cat") {
+        $ret "n:--number b:--number-nonblank s:--squeeze-blank A:--show-all E:--show-ends T:--show-tabs v:--show-nonprinting e:--show-nonprinting-ends t:--show-nonprinting-tabs r:--reverse u. N.";
+    }
+    $if (word == "head") {
+        $ret "n+--lines c+--bytes z:--zero-terminated Z.";
+    }
+    $if (word == "tail") {
+        $ret "n+--lines c+--bytes f:--follow F:--follow-name r:--retry s+--sleep-interval p+--pid z:--zero-terminated Z.";
+    }
+    $if (word == "sed") {
+        $ret "n:--silent e+--expression f+--script-file i:--in-place r:--regexp-extended s:--separate z:--null-data E. Z. u.";
+    }
+    $if (word == "awk") {
+        $ret "F+--field-separator v+--assign f+--program-file e+--source E+--exec i:--in-place P:--posix";
+    }
+    $if (word == "nano" || word == "edit") {
+        $ret "l:--linenumbers B:--backup V:--view c:--constantshow i:--autoindent T+--tabsize E:--tabstospaces x:--nohelp";
+    }
+    $if (word == "crypto" || word == "enc" || word == "encrypt" || word == "decrypt" || word == "shred") {
+        $ret "s:--symmetric r+--recipient i+--identity c+--cipher K+--kdf n+--iter p+--password-file e+--pass-env a:--armor b:--batch P+--passes u:--unlink o+--output k+--key";
+    }
+    $if (word == "find") {
+        $ret "n+--name t+--type s+--size d+--maxdepth m+--mindepth p:--print 0:--print0 e:--empty x:--xdev L:--follow N+--newer P+--perm U+--user G+--group Z.";
+    }
+    $if (word == "ln") {
+        $ret "r:--relative a:--atomic H:--hard s. f. n.";
+    }
+    $if (word == "readlink") {
+        $ret "e:--canonicalize-existing c:--check-broken f. n.";
+    }
+    $ret "";
+}
+$fn: tool_short_spec(word: str) -> str {
+    $if (word == "vdb") {
+        $ret "b+--break t+--tbreak s+--symbols i+--init n:--batch p+--attach r+--remote a+--arch";
+    }
+    $if (word == "var") {
+        $ret "z:--compress s=--sha256";
+    }
+    $if (word == "vfmt") {
+        $ret "c:--check w:--write s:--stdin e=--emit f=--config p:--print-ident i=--ident F=--files j:--json";
+    }
+    $if (word == "vlint") {
+        $ret "d:--deny-warnings a=--allow w=--warn D=--deny f=--forbid F:--fix A:--allow-dirty l:--list-rules e=--explain m=--message-format";
+    }
+    $if (word == "vetradoc") {
+        $ret "o=--output c=--compiler s=--scratch p:--document-private-items T:--test f=--format t=--theme";
+    }
+    $if (word == "vtest") {
+        $ret "c=--compiler l:--list e:--exact k=--skip t=--timeout i:--ignored I:--include-ignored f:--fail-fast F:--no-fail-fast E:--fail-if-empty n:--nocapture u:--shuffle S=--seed T=--test-threads D:--doc s=--scratch x:--shared-folder a:--tap o*";
+    }
+    $if (word == "vmake") {
+        $ret "c:--clean e:--explain-rebuild l:--list-targets L:--list-vars B. n. q. k. s. t. d. v. f* j* C* o* W*";
+    }
+    $if (word == "vpackage") {
+        $ret "p=--project r=--registry t=--trust n:--dry-run d:--dev a:--aggressive b:--breaking l:--locked F:--frozen L:--lib o:--offline N=--name m=--member e=--edit f.";
+    }
+    $if (word == "mvc_testing") {
+        $ret "t=--target s=--os r=--run-with w=--run-word b=--build-word";
+    }
+    $if (word == "installer") {
+        $ret "p=--prefix w=--work r=--repo R=--root m:--minimal k:--no-keygen n:--no-verify o* h.";
+    }
+    $if (word == "mvc_cmd") {
+        $ret "m:--minimal r. d. e. f. h. n. p. x. z. o*";
+    }
+    $if (word == "vetra_key") {
+        $ret "r=--root k=--keys p=--public s=--signature w=--password-file";
+    }
+    $if (word == "vcfpack") {
+        $ret "m=--mode s=--stripe e=--erased";
+    }
+    $ret "";
+}
+
+$const: str SHARED_SHORTS <- "h. q. v. C* j* W*";
+
+# the entry of a letter in a list; "" when there is none
+$fn: short_entry(list: &$list[str], letter: uint8) -> str {
+    $var: uint64 i <- 0;
+    $while (i < list.len()) {
+        $if (list[i].length >= 2 && list[i].byte_at(0) == letter) {
+            $ret list[i];
+        }
+        i <- i + 1;
+    }
+    $ret "";
+}
+$fn: takes_next(list: &$list[str], word: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < list.len()) {
+        $var: str e <- list[i];
+        $if (e.length > 2 && (e.byte_at(1) == 43 || e.byte_at(1) == 61) && e.slice(2, e.length) == word) {
+            $ret true;
+        }
+        $if (e.length == 2 && e.byte_at(1) == 42 && word.length == 2 && word.byte_at(0) == 45 && word.byte_at(1) == e.byte_at(0)) {
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# one word of merged letters appended to out; false (and nothing appended) when it is not one. *value_next: the last letter still needs a value
+$fn: split_cluster(a: str, list: &$list[str], shared: &$list[str], out: &mut $list[str], value_next: &mut $list[str]) -> bool {
+    $var: $list[str] made <- [];
+    $var: uint64 i <- 1;
+    $while (i < a.length) {
+        $var: str e <- short_entry(list, a.byte_at(i));
+        $if (e.length == 0) {
+            e <- short_entry(shared, a.byte_at(i));
+        }
+        $if (e.length == 0) {
+            $ret false;
+        }
+        $var: uint8 kind <- e.byte_at(1);
+        $var: str flag <- "-" + a.slice(i, i + 1);
+        $if (e.length > 2) {
+            flag <- e.slice(2, e.length);
+        }
+        $if (kind == 58 || kind == 46) {
+            made.push(flag);
+            i <- i + 1;
+            $continue;
+        }
+        # a value: the rest of the word, or the next word
+        $if (kind == 42 && i == 1 && a.length > 2) {
+            $ret false;
+        }
+        $if (i + 1 < a.length) {
+            $var: str value <- a.slice(i + 1, a.length);
+            $if (value.starts_with("=")) {
+                value <- value.slice(1, value.length);
+            }
+            $if (kind == 61) {
+                made.push(flag + "=" + value);
+            } $else {
+                made.push(flag);
+                made.push(value);
+            }
+        } $else {
+            $if (kind == 61) {
+                value_next.push(flag);
+            } $else {
+                made.push(flag);
+            }
+        }
+        $break;
+    }
+    $var: uint64 k <- 0;
+    $while (k < made.len()) {
+        out.push(made[k]);
+        k <- k + 1;
+    }
+    $ret true;
+}
+
+# the words of a command with its short flags written out
+$fn: expand_words(spec: str, args: &$list[str], stop_at_operand: bool) -> $list[str] {
+    $var: $list[str] list <- h_split(spec, 32);
+    $var: $list[str] shared <- h_split(SHARED_SHORTS, 32);
+    $var: $list[str] out <- [];
+    $var: bool done <- false;
+    $var: bool program <- false;
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        i <- i + 1;
+        $if (done) {
+            out.push(a);
+            $continue;
+        }
+        $if (program) {
+            out.push(a);
+            $if (a == ";" || a == "+") {
+                program <- false;
+            }
+            $continue;
+        }
+        $if (a == "--") {
+            done <- true;
+            out.push(a);
+            $continue;
+        }
+        $if (a == "--exec" || a == "--execdir" || a == "--ok") {
+            program <- true;
+            out.push(a);
+            $continue;
+        }
+        $if (a.length < 2 || a.byte_at(0) != 45 || a.byte_at(1) == 45) {
+            out.push(a);
+            $if (stop_at_operand && !a.starts_with("-")) {
+                done <- true;
+            } $else $if (takes_next(&list, a) && i < args.len()) {
+                out.push(args[i]);
+                i <- i + 1;
+            }
+            $continue;
+        }
+        $var: $list[str] waiting <- [];
+        $var: uint64 before <- out.len();
+        $if (!split_cluster(a, &list, &shared, &mut out, &mut waiting)) {
+            out.push(a);
+            $continue;
+        }
+        $if (waiting.len() > 0) {
+            $if (i < args.len()) {
+                out.push(waiting[0] + "=" + args[i]);
+                i <- i + 1;
+            } $else {
+                # no value: the command says so
+                out.push(waiting[0]);
+            }
+            $continue;
+        }
+        # the value of a flag written out last goes through as it is
+        $if (out.len() > before && i < args.len() && takes_next(&list, out[out.len() - 1])) {
+            out.push(args[i]);
+            i <- i + 1;
+        }
+    }
+    $ret out;
+}
+
+$fn: stops_at_program(word: str) -> bool {
+    $ret word == "debug" || word == "vdb" || word == "vsh";
+}
+$fn: expand_shorts(word: str, rest: &$list[str]) -> $list[str] {
+    # vtral tool NAME ...: the list of the tool
+    $if (word == "tool") {
+        $var: $list[str] out <- [];
+        $if (rest.len() == 0) {
+            $ret out;
+        }
+        $var: $list[str] after <- [];
+        $var: uint64 i <- 1;
+        $while (i < rest.len()) {
+            after.push(rest[i]);
+            i <- i + 1;
+        }
+        out.push(rest[0]);
+        $var: str spec <- tool_short_spec(rest[0]);
+        $var: $list[str] written <- after;
+        $if (spec.length > 0) {
+            written <- expand_words(spec, &after, stops_at_program(rest[0]));
+        }
+        i <- 0;
+        $while (i < written.len()) {
+            out.push(written[i]);
+            i <- i + 1;
+        }
+        $ret out;
+    }
+    $var: str spec <- short_spec(word);
+    $if (spec.length == 0 && word != "var") {
+        spec <- tool_short_spec(word);
+    }
+    # a command without a list keeps its words; the compilers (compl, pbc, mvc) read their own letters
+    $if (spec.length == 0) {
+        $var: $list[str] same <- [];
+        $var: uint64 i <- 0;
+        $while (i < rest.len()) {
+            same.push(rest[i]);
+            i <- i + 1;
+        }
+        $ret same;
+    }
+    $ret expand_words(spec, rest, stops_at_program(word));
+}
+
+# "-qv" before the command: the letters that take no value, written out
+$fn: expand_leading(args: &$list[str]) -> $list[str] {
+    $var: $list[str] out <- [];
+    $var: bool leading <- true;
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        i <- i + 1;
+        $if (leading && a.length > 2 && a.byte_at(0) == 45) {
+            $var: uint64 k <- 1;
+            $while (k < a.length && (a.byte_at(k) == 104 || a.byte_at(k) == 113 || a.byte_at(k) == 118)) {
+                k <- k + 1;
+            }
+            $if (k == a.length) {
+                k <- 1;
+                $while (k < a.length) {
+                    out.push("-" + a.slice(k, k + 1));
+                    k <- k + 1;
+                }
+                $continue;
+            }
+        }
+        $if (!a.starts_with("-")) {
+            leading <- false;
+        }
+        out.push(a);
+    }
+    $ret out;
+}
+
+# "short flags: -a --all, -r --profile VALUE, ..." for the help of a command
+$fn: shorts_help(word: str) -> str {
+    $var: str spec <- short_spec(word);
+    $if (spec.length == 0) {
+        spec <- tool_short_spec(word);
+    }
+    $var: $list[str] list <- h_split(spec, 32);
+    $var: str out <- "";
+    $var: uint64 i <- 0;
+    $while (i < list.len()) {
+        $var: str e <- list[i];
+        i <- i + 1;
+        # a flag that stands for itself is not listed
+        $if (e.length <= 2 || (e.length == 4 && e.byte_at(3) == e.byte_at(0))) {
+            $continue;
+        }
+        $if (out.length > 0) {
+            out <- out + ", ";
+        }
+        out <- out + "-" + e.slice(0, 1) + " " + e.slice(2, e.length);
+        $if (e.byte_at(1) != 58) {
+            out <- out + " VALUE";
+        }
+    }
+    $if (out.length == 0) {
+        $ret "";
+    }
+    $ret "  short flags (may be merged): " + out + "\n";
+}
+
+$export: $all;

@@ -4,6 +4,7 @@ $lang: 6;
 # the one source of the help text and the completion scripts.
 # ============================================================================
 
+$import: ./shorts::*;
 $import: ../../tool_support/host_io::*;
 $import: ./report::*;
 $import: ./install::*;
@@ -26,7 +27,7 @@ $fn: command_table() -> $list[str] {
     t.push("print partly target-list | feature-switches | diagnostic-codes | file-names INPUT [--emit=bin|vbf|vmar]");
     t.push("run waits TARGET [-- APP_ARGS...]");
     t.push("exec waits PROGRAM [-- APP_ARGS...]");
-    t.push("debug waits TARGET");
+    t.push("debug built [--engine=auto|native] then the words of vdb: [--break LOC] [--tbreak LOC] [--symbols FILE] [--init FILE] [--batch] program [ARGS...] | --attach PID | --remote HOST:PORT|/dev/tty [--arch NAME] [program]");
     t.push("profile waits TARGET");
     t.push("load_from waits checkpoint ID");
     t.push("checkpoint waits list|inspect|verify|prune|export|import");
@@ -81,6 +82,23 @@ $fn: command_table() -> $list[str] {
     t.push("version built [--verbose]");
     t.push("metadata waits");
     t.push("repl built [FILE.vtra] [--multiline] [--eval-import=MODS] [--interactive-after] [-- APP_ARGS...]");
+    t.push("tool built NAME [words of the tool...]: every tool with all its commands and flags (vtral tool --help)");
+    t.push("vdb built [words of vdb, handed on unchanged] (the debugger)");
+    t.push("vfmt built [words of vfmt, handed on unchanged] (the formatter)");
+    t.push("vlint built [words of vlint, handed on unchanged] (the linter)");
+    t.push("vetradoc built [words of vetradoc, handed on unchanged] (the documentation generator)");
+    t.push("vtest built [words of vtest, handed on unchanged] (the test runner)");
+    t.push("vmake built [words of vmake, handed on unchanged] (the build driver)");
+    t.push("vpackage built [words of vpackage, handed on unchanged] (the package tool)");
+    t.push("vdigest built [words of vdigest, handed on unchanged] (digests)");
+    t.push("compl built [words of compl, handed on unchanged] (the main compiler)");
+    t.push("pbc built [words of pbc, handed on unchanged] (the back end)");
+    t.push("vetra_key built [words of vetra_key, handed on unchanged] (the installation key tool)");
+    t.push("installer built [words of installer, handed on unchanged] (the installer)");
+    t.push("mvc_cmd built [words of mvc_cmd, handed on unchanged] (the bootstrap command line)");
+    t.push("mvc_testing built [words of mvc_testing, handed on unchanged] (the test framework of mvc)");
+    t.push("vcf2bin built [words of vcf2bin, handed on unchanged] (table conversion)");
+    t.push("vcfpack built [words of vcfpack, handed on unchanged] (table container)");
     $ret t;
 }
 $fn: entry_word(line: str) -> str {
@@ -140,10 +158,10 @@ $fn: help_text(word: str) -> str {
     $if (word.length > 0) {
         $var: str line <- find_command(word);
         $if (line.length > 0) {
-            $ret "vetra " + word + " " + entry_synopsis(line) + "\n  " + state_text(entry_state(line)) + "\n  global flags: " + GLOBAL_WORDS + "\n";
+            $ret "vtral " + word + " " + entry_synopsis(line) + "\n  " + state_text(entry_state(line)) + "\n" + shorts_help(word) + "  global flags: " + GLOBAL_WORDS + "\n";
         }
     }
-    $var: str out <- "usage: vetra [GLOBAL_FLAGS] <COMMAND> [SUBCOMMAND] [COMMAND_FLAGS] [TARGET_OR_FILE...]\n       vetrac [GLOBAL_FLAGS] <build|compile|emit-ir|emit-asm|emit-vbf|emit-dcvbf|check|bootstrap|link|print|explain> ...\n\ncommands (* not built, refused):\n";
+    $var: str out <- "usage: vtral [GLOBAL_FLAGS] <COMMAND> [SUBCOMMAND] [COMMAND_FLAGS] [TARGET_OR_FILE...]\n       vetrac [GLOBAL_FLAGS] <build|compile|emit-ir|emit-asm|emit-vbf|emit-dcvbf|check|bootstrap|link|print|explain> ...\n\ncommands (* not built, refused):\n";
     $var: $list[str] t <- command_table();
     $var: uint64 i <- 0;
     $while (i < t.len()) {
@@ -151,7 +169,7 @@ $fn: help_text(word: str) -> str {
         $if (entry_state(t[i]) == "waits") {
             mark <- "* ";
         }
-        out <- out + mark + "vetra " + entry_word(t[i]) + " " + entry_synopsis(t[i]) + "\n";
+        out <- out + mark + "vtral " + entry_word(t[i]) + " " + entry_synopsis(t[i]) + "\n";
         i <- i + 1;
     }
     $ret out + "\nglobal flags: " + GLOBAL_WORDS + "\n";
@@ -173,10 +191,10 @@ $fn: print_version(c: &Ctx, verbose: bool) -> int64 {
     $var: str commit <- build_stamp(c, 0);
     $var: str date <- build_stamp(c, 1);
     $if (c.json == 1) {
-        h_out("{\"event\":\"version\",\"tool\":\"vetra\",\"version\":\"unversioned\",\"commit\":" + json_text(commit) + ",\"date\":" + json_text(date) + ",\"host\":\"x86_64-unknown-linux-gnu\"}\n");
+        h_out("{\"event\":\"version\",\"tool\":\"vtral\",\"version\":\"unversioned\",\"commit\":" + json_text(commit) + ",\"date\":" + json_text(date) + ",\"host\":\"x86_64-unknown-linux-gnu\"}\n");
         $ret ST_OK;
     }
-    h_out("vetra unversioned (" + commit + " " + date + ") x86_64-unknown-linux-gnu\n");
+    h_out("vtral unversioned (" + commit + " " + date + ") x86_64-unknown-linux-gnu\n");
     $if (verbose) {
         h_out("commit: " + commit + "\nbuild date: " + date + "\nbackend: compl x86_64-linux\nbootstrap stage: not recorded\nhost: x86_64-unknown-linux-gnu\nisa features: not probed\n");
     }
@@ -208,23 +226,23 @@ $fn: version_command(c: &mut Ctx, args: &$list[str]) -> int64 {
 }
 
 # ---- completions ----------------------------------------------------------------------------------------------------
-$const: str COMPLETION_MARK <- "# generated by vetra completions";
+$const: str COMPLETION_MARK <- "# generated by vtral completions";
 $fn: completion_script(shell: str) -> str {
     $var: str words <- command_words();
     $var: str flags <- GLOBAL_WORDS;
     $var: str head <- COMPLETION_MARK + "\n";
     $if (shell == "bash") {
-        $ret head + "complete -o default -W \"" + words + " " + flags + "\" vetra vetrac\n";
+        $ret head + "complete -o default -W \"" + words + " " + flags + "\" vtral vetrac\n";
     }
     $if (shell == "zsh") {
-        $ret "#compdef vetra vetrac\n" + head + "_arguments '1:command:(" + words + ")' '*:file:_files'\n";
+        $ret "#compdef vtral vetrac\n" + head + "_arguments '1:command:(" + words + ")' '*:file:_files'\n";
     }
     $if (shell == "fish") {
-        $var: str out <- head + "complete -c vetra -n __fish_use_subcommand -a \"" + words + "\"\n";
+        $var: str out <- head + "complete -c vtral -n __fish_use_subcommand -a \"" + words + "\"\n";
         $var: $list[str] all <- h_split(flags, 32);
         $var: uint64 i <- 0;
         $while (i < all.len()) {
-            out <- out + "complete -c vetra -l " + all[i].slice(2, all[i].length) + "\n";
+            out <- out + "complete -c vtral -l " + all[i].slice(2, all[i].length) + "\n";
             i <- i + 1;
         }
         $ret out;
@@ -242,12 +260,12 @@ $fn: completion_script(shell: str) -> str {
         i <- i + 1;
     }
     $if (shell == "powershell") {
-        $ret head + "Register-ArgumentCompleter -Native -CommandName vetra, vetrac -ScriptBlock {\n    param($wordToComplete)\n    @(" + quoted + ") | Where-Object { $_ -like \"$wordToComplete*\" }\n}\n";
+        $ret head + "Register-ArgumentCompleter -Native -CommandName vtral, vetrac -ScriptBlock {\n    param($wordToComplete)\n    @(" + quoted + ") | Where-Object { $_ -like \"$wordToComplete*\" }\n}\n";
     }
     $if (shell == "elvish") {
-        $ret head + "set edit:completion:arg-completer[vetra] = {|@args| put" + spaced + " }\n";
+        $ret head + "set edit:completion:arg-completer[vtral] = {|@args| put" + spaced + " }\n";
     }
-    $ret head + "def \"nu-complete vetra\" [] { [" + quoted + "] }\nexport extern vetra [command?: string@\"nu-complete vetra\", ...rest: string]\n";
+    $ret head + "def \"nu-complete vtral\" [] { [" + quoted + "] }\nexport extern vtral [command?: string@\"nu-complete vtral\", ...rest: string]\n";
 }
 $fn: completions_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: bool install <- false;
@@ -310,11 +328,11 @@ $fn: completions_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     }
     $var: str file <- "";
     $if (shell == "bash") {
-        file <- h_join(base, "bash-completion/completions/vetra");
+        file <- h_join(base, "bash-completion/completions/vtral");
     } $elif (shell == "zsh") {
-        file <- h_join(base, ".zfunc/_vetra");
+        file <- h_join(base, ".zfunc/_vtral");
     } $elif (shell == "fish") {
-        file <- h_join(base, ".config/fish/completions/vetra.fish");
+        file <- h_join(base, ".config/fish/completions/vtral.fish");
     } $else {
         $ret bad_flag(c, "--install has no standard folder for " + shell + "; redirect the script instead");
     }
@@ -322,7 +340,7 @@ $fn: completions_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $if (kind != H_MISSING) {
         $var: $list[uint8] old <- [];
         $if (kind != H_FILE || h_read_file(file, 1048576, &mut old) != H_READ_OK || !h_str_range(&old, 0, old.len()).contains(COMPLETION_MARK)) {
-            $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", file + " exists and was not written by vetra");
+            $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", file + " exists and was not written by vtral");
         }
     }
     $var: $list[uint8] bytes <- h_bytes(script);
@@ -514,8 +532,8 @@ $fn: env_command(c: &mut Ctx, args: &$list[str]) -> int64 {
 $fn: tool_table() -> $list[str] {
     $var: $list[str] t <- [];
     t.push("compl build the main compiler");
-    t.push("vmake build the build driver (vetra make)");
-    t.push("vpackage build packages in folder registries (vetra pkg)");
+    t.push("vmake build the build driver (vtral make)");
+    t.push("vpackage build packages in folder registries (vtral pkg)");
     t.push("pbc build translation of foreign input into VBF");
     t.push("vfmt doc the formatter");
     t.push("vlint doc the linter");
@@ -614,9 +632,9 @@ $fn: waiting_command(c: &mut Ctx, word: str, args: &$list[str]) -> int64 {
         $ret status;
     }
     $if (word == "asm") {
-        $ret not_built(c, "vetra asm (it waits on the virtual machine)");
+        $ret not_built(c, "vtral asm (it waits on the virtual machine)");
     }
-    $ret not_built(c, "vetra " + word);
+    $ret not_built(c, "vtral " + word);
 }
 
 $export: $all;

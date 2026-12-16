@@ -187,10 +187,10 @@ $struct: Pkg {
 # verifies nothing, and withdrawing a version signs nothing.
 $fn: registry_words(c: &mut Ctx, sub: str, words: &$list[str], undo: bool, registries: &$list[str], full: &mut $list[str]) -> int64 {
     $if (words.len() != 1 || words[0].length == 0 || words[0].starts_with("-")) {
-        $ret bad_flag(c, "vetra pkg " + sub + " takes one name");
+        $ret bad_flag(c, "vtral pkg " + sub + " takes one name");
     }
     $if (registries.len() == 0) {
-        $ret bad_flag(c, "vetra pkg " + sub + " needs --registry=<folder>");
+        $ret bad_flag(c, "vtral pkg " + sub + " needs --registry=<folder>");
     }
     $var: str word <- words[0];
     $var: int64 at <- word.find("@");
@@ -226,7 +226,7 @@ $fn: registry_words(c: &mut Ctx, sub: str, words: &$list[str], undo: bool, regis
 # the one word of add (<name> or <name>@<requirement>, or --version for the requirement) and of remove (<name>)
 $fn: change_word(c: &mut Ctx, sub: str, words: &$list[str], requirement: str, spec: &mut str) -> int64 {
     $if (words.len() != 1 || words[0].length == 0 || words[0].starts_with("-")) {
-        $ret bad_flag(c, "vetra pkg " + sub + " takes one name; several names in one call are not built");
+        $ret bad_flag(c, "vtral pkg " + sub + " takes one name; several names in one call are not built");
     }
     $var: str word <- words[0];
     $var: int64 at <- word.find("@");
@@ -310,10 +310,10 @@ $fn: workspace_words(c: &mut Ctx, sub: str, full: &mut $list[str]) -> int64 {
         $if (sub == "add" || sub == "remove") {
             $ret member_words(c, owner, full);
         }
-        $ret bad_flag(c, "this package lies in the workspace at " + owner + ", which holds the lock: run vetra pkg " + sub + " there");
+        $ret bad_flag(c, "this package lies in the workspace at " + owner + ", which holds the lock: run vtral pkg " + sub + " there");
     }
     $if (sub == "add" || sub == "remove" || sub == "publish") {
-        $ret bad_flag(c, "vetra pkg " + sub + " does not run at a workspace root, which has no dependencies of its own: run it in the folder of a member, or declare one for the members with pkg add --workspace-dep");
+        $ret bad_flag(c, "vtral pkg " + sub + " does not run at a workspace root, which has no dependencies of its own: run it in the folder of a member, or declare one for the members with pkg add --workspace-dep");
     }
     $if (sub == "sync" || sub == "update") {
         $var: uint64 before <- full.len();
@@ -420,9 +420,9 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
             }
             $if (a.starts_with("-")) {
                 $if (sub == "login" || sub == "logout") {
-                    $ret not_built(c, "vetra pkg " + sub);
+                    $ret not_built(c, "vtral pkg " + sub);
                 }
-                $ret bad_flag(c, a + ": unknown or unbuilt flag of vetra pkg");
+                $ret bad_flag(c, a + ": unknown or unbuilt flag of vtral pkg");
             }
             $if (sub.length == 0) {
                 sub <- a;
@@ -440,7 +440,7 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         $ret bad_flag(c, "pkg needs a subcommand");
     }
     $if (sub == "audit" || sub == "why" || sub == "outdated" || sub == "vendor" || sub == "fetch" || sub == "owner" || sub == "login" || sub == "logout" || sub == "cache" || sub == "facades") {
-        $ret not_built(c, "vetra pkg " + sub);
+        $ret not_built(c, "vtral pkg " + sub);
     }
     $if (undo && sub != "yank") {
         $ret bad_flag(c, "--undo belongs to pkg yank");
@@ -459,7 +459,7 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     }
     $if (sub == "add" || sub == "remove") {
         $if (dry || frozen_lock || key.length > 0 || signature.length > 0 || format.length > 0) {
-            $ret bad_flag(c, "vetra pkg " + sub + " takes a name, --dev, --registry=<folder> and --trust=<file>; --dry-run is not built");
+            $ret bad_flag(c, "vtral pkg " + sub + " takes a name, --dev, --registry=<folder> and --trust=<file>; --dry-run is not built");
         }
         $var: str spec <- "";
         status <- change_word(c, sub, &words, requirement, &mut spec);
@@ -470,7 +470,7 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     }
     $if (sub == "search" || sub == "info" || sub == "yank") {
         $if (dry || frozen_lock || key.length > 0 || signature.length > 0 || format.length > 0 || (trust.length > 0 && sub == "yank")) {
-            $ret bad_flag(c, "vetra pkg " + sub + " takes a name and --registry=<folder>; search and info also --trust=<file>");
+            $ret bad_flag(c, "vtral pkg " + sub + " takes a name and --registry=<folder>; search and info also --trust=<file>");
         }
         $var: $list[str] listing <- [];
         status <- registry_words(c, sub, &words, undo, &pass, &mut listing);
@@ -493,7 +493,7 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     }
     $if (sub == "link" || sub == "unlink") {
         $if (words.len() != 1) {
-            $ret bad_flag(c, "vetra pkg " + sub + " takes one argument");
+            $ret bad_flag(c, "vtral pkg " + sub + " takes one argument");
         }
         $var: str proj <- c.root;
         $if (proj.length == 0) { proj <- "."; }
@@ -506,14 +506,14 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: bool change <- sub == "add" || sub == "remove";
     $var: bool raise <- sub == "update";
     $if (!(change || raise || sub == "sync" || sub == "tree" || sub == "verify" || sub == "publish")) {
-        $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "vetra pkg " + sub + suggestion(sub, "add remove update sync publish tree audit search info why outdated verify vendor fetch"));
+        $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "vtral pkg " + sub + suggestion(sub, "add remove update sync publish tree audit search info why outdated verify vendor fetch"));
     }
     $var: bool strict <- listed(&words, "--strict-hashes");
     $if (raise && strict) {
         $ret bad_flag(c, "--strict-hashes belongs to pkg verify");
     }
     $if (!change && !raise && words.len() > 0 && !(strict && words.len() == 1 && sub == "verify")) {
-        $ret bad_flag(c, "vetra pkg " + sub + ": unexpected " + words[0]);
+        $ret bad_flag(c, "vtral pkg " + sub + ": unexpected " + words[0]);
     }
     $if (frozen_lock && sub != "sync") {
         $ret bad_flag(c, "--frozen-lockfile belongs to pkg sync");
@@ -533,14 +533,14 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: $list[str] full <- [sub, "--project=" + c.root, "--cache=" + below_root(c, h_join(target_folder(c, ""), "packages"))];
     $if (sub == "publish") {
         $if (c.seal.length > 0) {
-            $ret sealing_refused(c, "vetra pkg publish", "a protection scope is on and nothing can be sealed or signed");
+            $ret sealing_refused(c, "vtral pkg publish", "a protection scope is on and nothing can be sealed or signed");
         }
         $if (dry) {
             $if (key.length > 0 || signature.length > 0) {
                 $ret bad_flag(c, "--dry-run takes no key or signature");
             }
         } $elif (key.length == 0 || signature.length == 0) {
-            $ret fail(c, "ERR_CLI_PUBLISH_REJECTED", "vetra cannot sign yet: give --key and --signature made elsewhere, or use --dry-run; nothing was published");
+            $ret fail(c, "ERR_CLI_PUBLISH_REJECTED", "vtral cannot sign yet: give --key and --signature made elsewhere, or use --dry-run; nothing was published");
         } $else {
             full.push("--key=" + key);
             full.push("--signature=" + signature);

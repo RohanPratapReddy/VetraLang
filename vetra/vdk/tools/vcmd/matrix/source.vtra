@@ -131,7 +131,7 @@ $fn: fmt_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         $ret status;
     }
     $if (c.seal.length > 0) {
-        warn(c, "W_CLI_SEAL_IGNORED", "vetra fmt has no seal behaviour");
+        warn(c, "W_CLI_SEAL_IGNORED", "vtral fmt has no seal behaviour");
     }
     $if (!(emit == "" || emit == "files" || emit == "stdout" || emit == "diff")) {
         $ret bad_flag(c, "--emit takes files, stdout or diff");
@@ -279,7 +279,7 @@ $fn: lint_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         $ret status;
     }
     $if (c.seal.length > 0) {
-        warn(c, "W_CLI_SEAL_IGNORED", "vetra lint has no seal behaviour");
+        warn(c, "W_CLI_SEAL_IGNORED", "vtral lint has no seal behaviour");
     }
     # configured levels first, so that the command line has the last word
     $var: $list[str] full <- [];
@@ -529,9 +529,9 @@ $fn: doc_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         $ret status;
     }
     $if (testing) {
-        # doctests compile and run code, so they stand under the rules of vetra test
+        # doctests compile and run code, so they stand under the rules of vtral test
         $if (c.seal.length > 0) {
-            $ret sealing_refused(c, "vetra doc --test", "a protection scope is on and sources cannot be verified yet");
+            $ret sealing_refused(c, "vtral doc --test", "a protection scope is on and sources cannot be verified yet");
         }
         $if (format.length > 0 || output.length > 0 || theme.length > 0 || private) {
             $ret bad_flag(c, "--test runs the doctests and writes no documentation: no --format, --theme, --output or --document-private-items");
@@ -558,7 +558,7 @@ $fn: doc_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         $ret status;
     }
     $if (c.seal.length > 0) {
-        warn(c, "W_CLI_SEAL_IGNORED", "vetra doc has no seal behaviour");
+        warn(c, "W_CLI_SEAL_IGNORED", "vtral doc has no seal behaviour");
     }
     $if (format.length == 0) {
         format <- "html";
@@ -642,12 +642,12 @@ $fn: test_profile_words(c: &mut Ctx, out: &mut $list[str]) -> int64 {
         out.push(plan.level);
     }
     $if (plan.deterministic == 1) {
-        warn(c, "W_CLI_PROFILE_PARTLY", "tests are not built twice: deterministic of the profile is checked by vetra build only");
+        warn(c, "W_CLI_PROFILE_PARTLY", "tests are not built twice: deterministic of the profile is checked by vtral build only");
     }
     $ret ST_OK;
 }
 
-# the sources vetra test takes at a workspace root when none is named: src and tests of the members that named lists, of all with every,
+# the sources vtral test takes at a workspace root when none is named: src and tests of the members that named lists, of all with every,
 # else of the default members. Elsewhere nothing is added, and naming a member is refused. Without with_tests only src is taken.
 $fn: member_sources(c: &mut Ctx, named: &$list[str], every: bool, with_tests: bool, is: &mut bool, inputs: &mut $list[str]) -> int64 {
     $var: $list[str] none <- [];
@@ -664,10 +664,10 @@ $fn: member_sources_without(c: &mut Ctx, named: &$list[str], excluded: &$list[st
     }
     $if (!(*is)) {
         $if (named.len() > 0) {
-            $ret bad_flag(c, "--package belongs to vetra test at a workspace root");
+            $ret bad_flag(c, "--package belongs to vtral test at a workspace root");
         }
         $if (excluded.len() > 0) {
-            $ret bad_flag(c, "--exclude belongs to vetra test at a workspace root");
+            $ret bad_flag(c, "--exclude belongs to vtral test at a workspace root");
         }
         $ret ST_OK;
     }
@@ -831,13 +831,13 @@ $fn: test_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         $ret status;
     }
     $if (c.seal.length > 0) {
-        $ret sealing_refused(c, "vetra test", "a protection scope is on and sources cannot be verified yet");
+        $ret sealing_refused(c, "vtral test", "a protection scope is on and sources cannot be verified yet");
     }
     status <- test_profile_words(c, &mut pass);
     $if (status != ST_OK) {
         $ret status;
     }
-    # with --json the standard output carries the records of vetra, so a report needs a file
+    # with --json the standard output carries the records of vtral, so a report needs a file
     $if (c.json == 1 && (tap || (sarif && findings.length == 0))) {
         $ret bad_flag(c, "--json takes the standard output: no --tap, and SARIF goes to --sarif-out=<file>");
     }
@@ -921,7 +921,7 @@ $fn: run_tests(c: &mut Ctx, pass: &$list[str], inputs: &$list[str], filter: str)
         $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", "the compiler (compl) is not part of this installation");
     }
     append(&mut full, pass);
-    # with --json the records of vtest are the records of the command, and the summary of vetra closes the stream; --list writes none
+    # with --json the records of vtest are the records of the command, and the summary of vtral closes the stream; --list writes none
     $var: bool records <- c.json == 1 && !listed(pass, "--list");
     $if (records) {
         full.push("--message-format=json");
@@ -938,7 +938,7 @@ $fn: run_tests(c: &mut Ctx, pass: &$list[str], inputs: &$list[str], filter: str)
 }
 
 # check, with --fix: first the legacy spellings of the E0811 audit are rewritten in the named sources, else in those of the package, as
-# vetra lint --fix does it; then the sources are checked
+# vtral lint --fix does it; then the sources are checked
 $fn: check_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: bool fix <- false;
     $var: bool dirty <- false;
@@ -981,7 +981,7 @@ $fn: check_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         $ret status;
     }
     $if (c.seal.length > 0 || config_get(c, "seal.require").length > 0) {
-        $ret sealing_refused(c, "vetra check --fix", "a protection scope is on or required, and sources cannot be verified yet");
+        $ret sealing_refused(c, "vtral check --fix", "a protection scope is on or required, and sources cannot be verified yet");
     }
     $if (u.output.length > 0 || u.from.length > 0 || u.all == 1 || u.member.length > 0 || u.excluded.len() > 0) {
         $ret bad_flag(c, "--fix goes with named sources, or with the sources of the default members; it takes no output, module or selection");

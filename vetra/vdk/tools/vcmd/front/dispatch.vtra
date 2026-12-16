@@ -1,15 +1,15 @@
-# dispatch.vtra : the `vetra` command words that do real work (compile, seal, keys, version, help). Every other word of the command
+# dispatch.vtra : the `vtral` command words that do real work (compile, seal, keys, version, help). Every other word of the command
 # matrix refuses with a nonzero status. The build script renames the compiler's main to compl_main and defines prelude_path.
 
 $fn: front_usage(int64 fd) -> void {
-    out_str(fd, "vetra compile <compiler arguments>      compile with the main compiler (no sealing)\n");
-    out_str(fd, "vetra seal verify <file> --anchor <public key> [--seal=<list>] [--revoked-key <public key>]\n");
+    out_str(fd, "vtral compile <compiler arguments>      compile with the main compiler (no sealing)\n");
+    out_str(fd, "vtral seal verify <file> --anchor <public key> [--seal=<list>] [--revoked-key <public key>]\n");
     out_str(fd, "                  [--vrl <file>] [--seal-revocation=<strict|soft>] [--min-counter <n>] [--json]\n");
     out_str(fd, "                  [--org-anchor <public key> --may-certify <scopes> [--chain <certificate>]]\n");
     out_str(fd, "                  [--seal-trust <trust file, only narrows>]\n");
-    out_str(fd, "vetra seal inspect <file> [--json]      cleartext fields, not verified\n");
-    out_str(fd, "vetra keys fingerprint <public key>\n");
-    out_str(fd, "vetra --version | --help\n");
+    out_str(fd, "vtral seal inspect <file> [--json]      cleartext fields, not verified\n");
+    out_str(fd, "vtral keys fingerprint <public key>\n");
+    out_str(fd, "vtral --version | --help\n");
     out_str(fd, "Other commands of docs/cli are not built and exit with status 2.\n");
 }
 $fn: front_command_word(ptr w) -> bool {
@@ -34,11 +34,11 @@ $fn: front_compile(ptr line) -> int64 {
     }
     $while (i < argc) {
         $var: ptr a <- cmd_arg(argv, i);
-        $if (str_len(a) >= 6 && mem_eq(a, "--seal", 6)) { $ret seal_refuse("vetra compile", SEAL_KEYSTORE_UNAVAILABLE, "sealed output was requested and no supported key store can sign it"); }
+        $if (str_len(a) >= 6 && mem_eq(a, "--seal", 6)) { $ret seal_refuse("vtral compile", SEAL_KEYSTORE_UNAVAILABLE, "sealed output was requested and no supported key store can sign it"); }
         i <- i + 1;
     }
     $var: ptr env <- cmd_environment(line, "VETRA_SEAL");
-    $if (env as int64 != 0) { $if (!cmd_is(env, "off")) { $ret seal_refuse("vetra compile", SEAL_KEYSTORE_UNAVAILABLE, "VETRA_SEAL asks for sealed output and no supported key store can sign it"); } }
+    $if (env as int64 != 0) { $if (!cmd_is(env, "off")) { $ret seal_refuse("vtral compile", SEAL_KEYSTORE_UNAVAILABLE, "VETRA_SEAL asks for sealed output and no supported key store can sign it"); } }
     # the compiler sees argument 1 as its program name, which keeps the environment where it expects it
     $ret compl_main(argc - 1, argv + 8);
 }
@@ -51,9 +51,9 @@ $fn: front_main(ptr cx, int64 argc, ptr argv) -> int64 {
     $if (cmd_is(word, "seal")) { $ret seal_main(cx, line, 2); }
     $if (cmd_is(word, "keys")) { $ret keys_main(cx, line, 2); }
     $if (cmd_is(word, "--help") || cmd_is(word, "-h")) { front_usage(1); $ret EXIT_OK; }
-    $if (cmd_is(word, "--version")) { out_str(1, "vetra front end (unversioned build) x86_64-linux\n"); $ret EXIT_OK; }
+    $if (cmd_is(word, "--version")) { out_str(1, "vtral front end (unversioned build) x86_64-linux\n"); $ret EXIT_OK; }
     $if (cmd_is(word, "compile") || cmd_is(word, "-c")) { $ret front_compile(line); }
-    $if (front_command_word(word)) { out_str(2, "[E9231] ERR_CLI_UNKNOWN_COMMAND vetra "); out_str(2, word); out_str(2, ": this command is not built; nothing was done\n"); $ret EXIT_USAGE; }
+    $if (front_command_word(word)) { out_str(2, "[E9231] ERR_CLI_UNKNOWN_COMMAND vtral "); out_str(2, word); out_str(2, ": this command is not built; nothing was done\n"); $ret EXIT_USAGE; }
     out_str(2, "[E9231] ERR_CLI_UNKNOWN_COMMAND unknown command\n");
     $ret EXIT_USAGE;
 }

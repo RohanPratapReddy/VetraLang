@@ -251,9 +251,9 @@ $fn: parse_unit(c: &mut Ctx, args: &$list[str], mode: uint64, u: &mut Unit) -> i
         } $elif (compiler_pass_flag(a)) {
             u.pass.push(a);
         } $elif (a == "--emit-dcvbf" || a.starts_with("--recipient") || a.starts_with("--share-recipient")) {
-            $ret sealing_refused(c, "vetra compile", a + ": recoverable bytecode needs certificate holders, and key handling is not available");
+            $ret sealing_refused(c, "vtral compile", a + ": recoverable bytecode needs certificate holders, and key handling is not available");
         } $elif (a.starts_with("--seal-")) {
-            $ret sealing_refused(c, "vetra compile", "sealed output was requested and no supported key store can sign it");
+            $ret sealing_refused(c, "vtral compile", "sealed output was requested and no supported key store can sign it");
         } $elif (a.starts_with("--vc-") || a.starts_with("--dcv-") || a == "--crypto" || a == "--verify-core" || a == "--tree-check") {
             $ret bad_flag(c, a + ": not a compile option");
         } $elif (unbuilt_compile_flag(a) || (mode == CM_CHECK && (a == "--strict-phase0" || a == "--strict-stmac" || a == "--emit-diagnostics" || a.starts_with("--emit-diagnostics=") || a == "--allow-dirty"))) {
@@ -279,7 +279,7 @@ $fn: parse_unit(c: &mut Ctx, args: &$list[str], mode: uint64, u: &mut Unit) -> i
 # the settings of the invocation that the compiler can honour, as its arguments
 $fn: common_arguments(c: &mut Ctx, u: &mut Unit, mode: uint64, out: &mut $list[str]) -> int64 {
     $if (c.seal.length > 0 || config_get(c, "seal.require").length > 0) {
-        $ret sealing_refused(c, "vetra compile", "a protection scope is on or required, and no supported key store can sign or open sealed code");
+        $ret sealing_refused(c, "vtral compile", "a protection scope is on or required, and no supported key store can sign or open sealed code");
     }
     $if (!(c.target == "" || c.target == "native" || c.target == "x86_64" || c.target == "x86_64-linux" || c.target == "x86_64-unknown-linux-gnu")) {
         $ret fail(c, "ERR_CLI_BAD_TARGET_TRIPLE", c.target + ": the back end for this target is not built (built: x86_64-linux)");
@@ -423,7 +423,7 @@ $fn: chosen_members(c: &mut Ctx, u: &Unit, w: &Workspace, chosen: &mut $list[uin
 # Every member writes into the one target folder of the root.
 $fn: build_workspace(c: &mut Ctx, u: &mut Unit, mode: uint64, common: &mut $list[str], w: &Workspace) -> int64 {
     $if (!(mode == CM_BUILD || mode == CM_CHECK)) {
-        $ret bad_flag(c, "in a workspace only vetra build and vetra check take no input");
+        $ret bad_flag(c, "in a workspace only vtral build and vtral check take no input");
     }
     $if (u.output.length > 0 || u.emit.length > 0 || u.vbf.length > 0 || u.from.length > 0) {
         $ret bad_flag(c, "-o, --emit and --emit-vbf are not built for a workspace");
@@ -541,7 +541,7 @@ $fn: same_bytes(a: str, b: str) -> bool {
 $fn: compiler_status(c: &mut Ctx, status: int64) -> int64 {
     $if (status > 128) {
         c.errors <- c.errors + 1;
-        h_err("vetra: the compiler was terminated by a signal\n");
+        h_err("vtral: the compiler was terminated by a signal\n");
     }
     $ret status;
 }

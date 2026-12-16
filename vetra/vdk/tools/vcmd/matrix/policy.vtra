@@ -1,10 +1,10 @@
 $lang: 6;
 # ============================================================================
 # policy: the administrator's seal policy of an installation, <runtime-home>/conf/policy/seal.yml (docs/cli, architecture document, Section
-# 8.3; seal keys and VBF document, Section 5.2). The runtime home is the folder above the "bin" folder that holds the running `vetra`, as
+# 8.3; seal keys and VBF document, Section 5.2). The runtime home is the folder above the "bin" folder that holds the running `vtral`, as
 # for the runtime launcher; no flag or variable moves it. The floor turns scopes on that no flag, variable or configuration turns off; the
 # ceiling only forbids. A file that is there and cannot be trusted or understood stops the command: it is never read as "no policy", and a
-# file left beside `vetra`, where it was read before, stops it too.
+# file left beside `vtral`, where it was read before, stops it too.
 # ============================================================================
 
 $import: ../../tool_support/host_io::*;
@@ -246,7 +246,7 @@ $fn: policy_owner(path: str) -> uint64 {
     $ret uid;
 }
 
-# the runtime home of the folder that holds `vetra`: the folder above it when it is named "bin" (the release layout <home>/bin/vetra),
+# the runtime home of the folder that holds `vtral`: the folder above it when it is named "bin" (the release layout <home>/bin/vtral),
 # "" otherwise
 $fn: policy_home(beside: str) -> str {
     $if (!(beside == "bin" || beside.ends_with("/bin"))) {
@@ -264,7 +264,7 @@ $fn: policy_occupied(path: str) -> bool {
     $ret !(r == 0 - 2 || r == 0 - 20);
 }
 
-# reads the policy for the `vetra` that lies in the folder beside; "" (with present 0 when there is none) or why the command must stop
+# reads the policy for the `vtral` that lies in the folder beside; "" (with present 0 when there is none) or why the command must stop
 $fn: policy_load(beside: str, p: &mut Policy) -> str {
     $if (beside.length == 0) {
         $ret "";
@@ -272,11 +272,11 @@ $fn: policy_load(beside: str, p: &mut Policy) -> str {
     $var: str home <- policy_home(beside);
     $var: str old <- h_join(h_join(h_join(beside, "conf"), "policy"), "seal.yml");
     $if (policy_occupied(old)) {
-        $var: str there <- "<installation>/conf/policy/seal.yml of an installation that has vetra in its bin folder";
+        $var: str there <- "<installation>/conf/policy/seal.yml of an installation that has vtral in its bin folder";
         $if (home.length > 0) {
             there <- h_join(h_join(h_join(home, "conf"), "policy"), "seal.yml");
         }
-        $ret old + ": a seal policy is no longer read beside vetra; move it to " + there;
+        $ret old + ": a seal policy is no longer read beside vtral; move it to " + there;
     }
     $if (home.length == 0) {
         $ret "";

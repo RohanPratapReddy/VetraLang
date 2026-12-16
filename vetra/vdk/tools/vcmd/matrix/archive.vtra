@@ -1,9 +1,9 @@
 $lang: 6;
 # ============================================================================
-# archive: `vetra var` (aliases: `vetra tar`, `vetra archive`) — conflict-free
+# archive: `vtral var` (aliases: `vtral tar`, `vtral archive`) — conflict-free
 # tar-equivalent CLI backed by vetra/vdk/tools/var/archive.vtra (USTAR) and
 # vetra/vdk/vre/vlib/_base/re/grep.vtra (glob filtering).
-# Zero collisions with vcmd.csv and vetra grep short flags.
+# Zero collisions with vcmd.csv and vtral grep short flags.
 # ============================================================================
 
 $import: ../../tool_support/host_io::*;
@@ -338,7 +338,7 @@ $fn: var_collect_path(c: &Ctx, disk: str, rel: str, root_dev: uint64, depth: uin
     *processed <- *processed + 1;
     $if (c.verbose > 0) { h_err(arc_name + "\n"); }
     $if (opts.progress_every > 0 && (*processed % (opts.progress_every as uint64)) == 0) {
-        h_err("vetra var: processed " + str_from_u64(*processed) + " entries\n");
+        h_err("vtral var: processed " + str_from_u64(*processed) + " entries\n");
     }
     $ret "";
 }
@@ -405,7 +405,7 @@ $fn: var_save_archive(c: &mut Ctx, opts: &VarOpts, tar_bytes: &$list[uint8], all
     $ret ST_OK;
 }
 
-# `vetra var <create|extract|list|append|update|catenate|diff|delete|verify|digest> [FLAGS] [ARGS...]`
+# `vtral var <create|extract|list|append|update|catenate|diff|delete|verify|digest> [FLAGS] [ARGS...]`
 $fn: var_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: VarOpts opts <- var_opts_new();
     $var: $list[str] words <- [];
@@ -557,7 +557,7 @@ $fn: var_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         $if (got == 1) { $continue; }
         $if (got == 2) { $ret ST_USAGE; }
         $if (a.starts_with("-") && a != "-") {
-            $ret bad_flag(c, a + ": unknown flag for var (conflicting GNU short flags use subcommands or long forms; see vetra var --help)");
+            $ret bad_flag(c, a + ": unknown flag for var (conflicting GNU short flags use subcommands or long forms; see vtral var --help)");
         }
         words.push(a);
         i <- i + 1;

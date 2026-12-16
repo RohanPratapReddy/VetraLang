@@ -1,6 +1,6 @@
 $lang: 6;
 # ============================================================================
-# text_view: `vetra cat`, `vetra head`, and `vetra tail` — conflict-free native
+# text_view: `vtral cat`, `vtral head`, and `vtral tail` — conflict-free native
 # implementations of cat_commands_and_flags.xlsx and head_and_tail_commands_and_flags.xlsx.
 # ============================================================================
 
@@ -72,7 +72,7 @@ $fn: tv_push_visible(b: uint8, show_tabs: bool, show_nonprint: bool, out: &mut $
     out.push(b);
 }
 
-# `vetra cat [FLAGS] [FILE...]`
+# `vtral cat [FLAGS] [FILE...]`
 $fn: cat_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: bool num_all <- false;
     $var: bool num_nonblank <- false;
@@ -108,7 +108,7 @@ $fn: cat_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         $if (got == 1) { $continue; }
         $if (got == 2) { $ret ST_USAGE; }
         $if (a.starts_with("-")) {
-            $ret bad_flag(c, a + ": unknown flag for cat (see vetra cat --help)");
+            $ret bad_flag(c, a + ": unknown flag for cat (see vtral cat --help)");
         }
         files.push(a);
         i <- i + 1;
@@ -126,7 +126,7 @@ $fn: cat_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $while (i < files.len()) {
         $var: $list[uint8] data <- [];
         $if (!tv_read_input(files[i], &mut data)) {
-            h_err("vetra cat: " + files[i] + ": cannot read file\n");
+            h_err("vtral cat: " + files[i] + ": cannot read file\n");
             had_err <- true;
             i <- i + 1;
             $continue;
@@ -237,7 +237,7 @@ $fn: tv_sleep_ms(ms: int64) -> void {
     $sys_munmap(ts as ptr, 4096);
 }
 
-# shared implementation of `vetra head` (is_tail=false) and `vetra tail` (is_tail=true)
+# shared implementation of `vtral head` (is_tail=false) and `vtral tail` (is_tail=true)
 $fn: head_tail_command(c: &mut Ctx, args: &$list[str], is_tail: bool) -> int64 {
     $var: bool byte_mode <- false;
     $var: int64 count <- 10;
@@ -335,7 +335,7 @@ $fn: head_tail_command(c: &mut Ctx, args: &$list[str], is_tail: bool) -> int64 {
         $var: $list[uint8] data <- [];
         $if (!tv_read_input(f, &mut data)) {
             $if (!retry) {
-                h_err("vetra: " + f + ": cannot read file\n");
+                h_err("vtral: " + f + ": cannot read file\n");
                 had_err <- true;
             }
             i <- i + 1;

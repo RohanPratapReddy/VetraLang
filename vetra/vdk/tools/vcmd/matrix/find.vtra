@@ -1,6 +1,6 @@
 $lang: 6;
 # ============================================================================
-# find: full GNU-find-equivalent filesystem search engine (`vetra find`)
+# find: full GNU-find-equivalent filesystem search engine (`vtral find`)
 # Conflict-free Vetra flags (zero collisions with vcmd.csv):
 #   --or (not -o), --and (not -a), --follow/--follow-cli/--no-follow (not -L/-H/-P),
 #   --not / !, ( ... ), --prune, --maxdepth, --mindepth, --xdev, --depth, --daystart,
@@ -843,7 +843,7 @@ $fn: find_parse_primary(c: &mut Ctx, cfg: &mut FindCfg, toks: &$list[str], pos: 
         nodes.push(n);
         $ret (nodes.len() - 1) as int64;
     }
-    *err <- raw + ": unknown find option or test (see vetra find --help)";
+    *err <- raw + ": unknown find option or test (see vtral find --help)";
     $ret 0 - 1;
 }
 
@@ -995,7 +995,7 @@ $fn: find_eval(c: &Ctx, cfg: &mut FindCfg, nodes: &mut $list[FindNode], idx: int
         $if (st.kind == H_DIR) { ok <- h_rmdir(path); }
         $else { ok <- h_unlink(h_strip_trailing_slash(path)); }
         $if (!ok && !cfg.ignore_race) {
-            h_err("vetra find: cannot delete " + path + "\n");
+            h_err("vtral find: cannot delete " + path + "\n");
             cfg.exit_code <- 1;
         }
         $ret ok;
@@ -1101,7 +1101,7 @@ $fn: find_walk_expr(c: &Ctx, cfg: &mut FindCfg, nodes: &mut $list[FindNode], roo
     }
     $if (st.kind == H_MISSING) {
         $if (!cfg.ignore_race) {
-            h_err("vetra find: '" + path + "': No such file or directory\n");
+            h_err("vtral find: '" + path + "': No such file or directory\n");
             cfg.exit_code <- 1;
         }
         $ret;
@@ -1121,7 +1121,7 @@ $fn: find_walk_expr(c: &Ctx, cfg: &mut FindCfg, nodes: &mut $list[FindNode], roo
     $if (can_descend && cfg.maxdepth >= 0 && depth >= cfg.maxdepth as uint64) { can_descend <- false; }
     $if (can_descend && depth >= 128) { can_descend <- false; }
     $if (can_descend && find_anc_seen(cfg, st.dev, st.ino)) {
-        h_err("vetra find: filesystem loop detected: " + path + "\n");
+        h_err("vtral find: filesystem loop detected: " + path + "\n");
         can_descend <- false;
     }
 
