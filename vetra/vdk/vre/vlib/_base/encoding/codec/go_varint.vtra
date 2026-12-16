@@ -1,0 +1,60 @@
+$lang: 6;
+# go_varint.vtra : the varints of Go `encoding/binary`, over byte slices. Signed values are zigzag mapped.
+$struct: VarintRead {
+    uint64 value;
+    int64 n;
+}
+$struct: VarintReadSigned {
+    int64 value;
+    int64 n;
+}
+# bytes written; 0 when out is too short (Go panics there)
+$fn:"binary_put_uvarint"(&[uint8] out, uint64 value) -> uint64 {
+    $var: uint64 v <- value;
+    $var: uint64 i <- 0;
+    $while (v >= 128) {
+        $if (i >= out.len) { $ret 0; }
+        out[i] <- ((v & 127) | 128) as uint8;
+        v <- v >&s 7;
+        i += 1;
+    }
+    $if (i >= out.len) { $ret 0; }
+    out[i] <- v as uint8;
+    $ret i + 1;
+}
+# n > 0: bytes read; n == 0: the input ended first; n < 0: the value overflows 64 bits and -n bytes were seen
+$fn:"binary_uvarint"(&[uint8] data) -> VarintRead {
+    $var: uint64 v <- 0;
+    $var: uint64 shift <- 0;
+    $var: uint64 i <- 0;
+    $while (i < data.len) {
+        $if (i == 10) { $ret VarintRead { value: 0, n: 0 - (i as int64 + 1) }; }
+        $var: uint64 b <- data[i] as uint64;
+        $if (b < 128) {
+            $if (i == 9 && b > 1) { $ret VarintRead { value: 0, n: 0 - (i as int64 + 1) }; }
+            $ret VarintRead { value: v | (b <&s shift), n: i as int64 + 1 };
+        }
+        v <- v | ((b & 127) <&s shift);
+        shift += 7;
+        i += 1;
+    }
+    $ret VarintRead { value: 0, n: 0 };
+}
+$fn:"_binary_zigzag"(int64 value) -> uint64 {
+    $if (value >= 0) { $ret (value as uint64) <&s 1; }
+    $ret (((0 - (value + 1)) as uint64) <&s 1) | 1;
+}
+$fn:"binary_put_varint"(&[uint8] out, int64 value) -> uint64 { $ret binary_put_uvarint(out, _binary_zigzag(value)); }
+$fn:"binary_varint"(&[uint8] data) -> VarintReadSigned {
+    $var: VarintRead r <- binary_uvarint(data);
+    $var: int64 v <- (r.value >&s 1) as int64;
+    $if ((r.value & 1) == 1) { v <- 0 - v - 1; }
+    $ret VarintReadSigned { value: v, n: r.n };
+}
+# write after the first at bytes and return the new length, 0 when out is too short
+$fn:"binary_append_uvarint"(&[uint8] out, uint64 at, uint64 value) -> uint64 {
+    $var: uint64 n <- binary_put_uvarint(out[at:out.len], value);
+    $if (n == 0) { $ret 0; }
+    $ret at + n;
+}
+$fn:"binary_append_varint"(&[uint8] out, uint64 at, int64 value) -> uint64 { $ret binary_append_uvarint(out, at, _binary_zigzag(value)); }

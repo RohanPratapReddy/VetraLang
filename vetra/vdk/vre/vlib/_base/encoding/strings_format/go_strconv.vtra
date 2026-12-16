@@ -1,0 +1,360 @@
+$lang: 6;
+# go_strconv.vtra : the Go `strconv` conversions. Text goes into caller supplied byte slices; the Format and Quote
+# forms return the length written, -13322 when out is too small. Parse results carry a status: 0, STRCONV_SYNTAX or
+# STRCONV_RANGE.
+$import: ./charconv;
+$import: ./floatconv;
+$import: ./floatparse;
+$import: ./status;
+
+$const: int64 STRCONV_SYNTAX <- 1;
+$const: int64 STRCONV_RANGE <- 2;
+$const: int64 STRCONV_SHORT <- 0 - 13322;
+
+$struct: StrconvInt {
+    int64 value;
+    int64 status;
+}
+$struct: StrconvUint {
+    uint64 value;
+    int64 status;
+}
+$struct: StrconvFloat {
+    float64 value;
+    int64 status;
+}
+$struct: StrconvBool {
+    bool value;
+    int64 status;
+}
+
+# the bit patterns of the two float formats, read through a reference
+$fn:"_sc_f64_bits"(float64 x) -> uint64 { $var: float64 t <- x; $ret *((&t) as &uint64); }
+$fn:"_sc_f32_bits"(float32 x) -> uint32 { $var: float32 t <- x; $ret *((&t) as &uint32); }
+$fn:"_sc_f64_of"(uint64 b) -> float64 { $var: uint64 t <- b; $ret *((&t) as &float64); }
+$fn:"_sc_f32_of"(uint32 b) -> float32 { $var: uint32 t <- b; $ret *((&t) as &float32); }
+
+# ---------------------------------------------------------------- integers
+$fn:"_sc_digit"(uint8 c) -> uint64 {
+    $if (c >= '0' && c <= '9') { $ret (c - '0') as uint64; }
+    $if (c >= 'a' && c <= 'z') { $ret (c - 'a') as uint64 + 10; }
+    $if (c >= 'A' && c <= 'Z') { $ret (c - 'A') as uint64 + 10; }
+    $ret 99;
+}
+# digits from position at; base 0 reads a 0x, 0o, 0b or leading 0 prefix and then allows underscores
+$fn:"_sc_magnitude"(str s, uint64 at, uint64 base) -> StrconvUint {
+    $var: uint64 b <- base;
+    $var: uint64 i <- at;
+    $var: bool underscores <- base == 0;
+    $if (base == 1 || base > 36 || i >= s.len) { $ret StrconvUint { value: 0, status: STRCONV_SYNTAX }; }
+    $if (base == 0) {
+        b <- 10;
+        $if (s[i] == '0' && i + 1 < s.len) {
+            $var: uint8 m <- s[i + 1];
+            $if (m == 'x' || m == 'X') { b <- 16; i += 2; }
+            $elif (m == 'o' || m == 'O') { b <- 8; i += 2; }
+            $elif (m == 'b' || m == 'B') { b <- 2; i += 2; }
+            $else { b <- 8; i += 1; }
+        }
+    }
+    $if (i >= s.len) { $ret StrconvUint { value: 0, status: STRCONV_SYNTAX }; }
+    $var: uint64 v <- 0;
+    $var: bool over <- false;
+    $var: bool separated <- false;
+    $while (i < s.len) {
+        $if (s[i] == '_' && underscores) {
+            # an underscore must sit between two digits or follow the prefix
+            $if (separated || i + 1 >= s.len || i == at) { $ret StrconvUint { value: 0, status: STRCONV_SYNTAX }; }
+            separated <- true;
+            i += 1;
+            $continue;
+        }
+        separated <- false;
+        $var: uint64 d <- _sc_digit(s[i]);
+        $if (d >= b) { $ret StrconvUint { value: 0, status: STRCONV_SYNTAX }; }
+        $if (v > (0xFFFFFFFFFFFFFFFF - d) // b) { over <- true; }
+        $if (!over) { v <- v * b + d; }
+        i += 1;
+    }
+    $if (over) { $ret StrconvUint { value: 0xFFFFFFFFFFFFFFFF, status: STRCONV_RANGE }; }
+    $ret StrconvUint { value: v, status: 0 };
+}
+$fn:"strconv_parse_uint"(str s, uint64 base, uint64 bit_size) -> StrconvUint {
+    $var: StrconvUint r <- _sc_magnitude(s, 0, base);
+    $if (r.status == STRCONV_SYNTAX) { $ret r; }
+    $var: uint64 limit <- 0xFFFFFFFFFFFFFFFF;
+    $if (bit_size > 0 && bit_size < 64) { limit <- (1 <&s bit_size) - 1; }
+    $if (r.status == STRCONV_RANGE || r.value > limit) { $ret StrconvUint { value: limit, status: STRCONV_RANGE }; }
+    $ret r;
+}
+# out of range values are clamped to the limit of bit_size (0 means 64)
+$fn:"strconv_parse_int"(str s, uint64 base, uint64 bit_size) -> StrconvInt {
+    $var: uint64 at <- 0;
+    $var: bool negative <- false;
+    $if (s.len > 0 && (s[0] == '+' || s[0] == '-')) {
+        negative <- s[0] == '-';
+        at <- 1;
+    }
+    $var: StrconvUint r <- _sc_magnitude(s, at, base);
+    $if (r.status == STRCONV_SYNTAX) { $ret StrconvInt { value: 0, status: STRCONV_SYNTAX }; }
+    $var: uint64 bits <- bit_size;
+    $if (bits == 0 || bits > 64) { bits <- 64; }
+    $var: uint64 top <- 1 <&s (bits - 1);
+    $var: uint64 limit <- top - 1;
+    $if (negative) { limit <- top; }
+    $var: int64 status <- r.status;
+    $var: uint64 m <- r.value;
+    $if (status == STRCONV_RANGE || m > limit) {
+        status <- STRCONV_RANGE;
+        m <- limit;
+    }
+    $var: int64 v <- 0;
+    $if (!negative) { v <- m as int64; }
+    $elif (m > 0) { v <- 0 - ((m - 1) as int64) - 1; }
+    $ret StrconvInt { value: v, status: status };
+}
+$fn:"strconv_atoi"(str s) -> StrconvInt { $ret strconv_parse_int(s, 10, 64); }
+$fn:"strconv_format_uint"(uint64 value, uint64 base, &[uint8] out) -> int64 {
+    $var: ToCharsResult r;
+    cc_to_chars_u64(value, base, out, &r);
+    $if (r.ok != 1) { $ret STRCONV_SHORT; }
+    $ret r.written as int64;
+}
+$fn:"strconv_format_int"(int64 value, uint64 base, &[uint8] out) -> int64 {
+    $var: ToCharsResult r;
+    cc_to_chars_i64(value, base, out, &r);
+    $if (r.ok != 1) { $ret STRCONV_SHORT; }
+    $ret r.written as int64;
+}
+$fn:"strconv_itoa"(int64 value, &[uint8] out) -> int64 { $ret strconv_format_int(value, 10, out); }
+# the append forms write after the first at bytes and return the new length
+$fn:"strconv_append_int"(&[uint8] out, uint64 at, int64 value, uint64 base) -> int64 {
+    $var: int64 n <- strconv_format_int(value, base, out[at:out.len]);
+    $if (n < 0) { $ret n; }
+    $ret at as int64 + n;
+}
+$fn:"strconv_append_uint"(&[uint8] out, uint64 at, uint64 value, uint64 base) -> int64 {
+    $var: int64 n <- strconv_format_uint(value, base, out[at:out.len]);
+    $if (n < 0) { $ret n; }
+    $ret at as int64 + n;
+}
+
+# ---------------------------------------------------------------- booleans
+$fn:"strconv_parse_bool"(str s) -> StrconvBool {
+    $if (s == "1" || s == "t" || s == "T" || s == "true" || s == "TRUE" || s == "True") { $ret StrconvBool { value: true, status: 0 }; }
+    $if (s == "0" || s == "f" || s == "F" || s == "false" || s == "FALSE" || s == "False") { $ret StrconvBool { value: false, status: 0 }; }
+    $ret StrconvBool { value: false, status: STRCONV_SYNTAX };
+}
+$fn:"_sc_put"(str text, &[uint8] out, uint64 at) -> int64 {
+    $if (at + text.len > out.len) { $ret STRCONV_SHORT; }
+    $var: uint64 i <- 0;
+    $while (i < text.len) { out[at + i] <- text[i]; i += 1; }
+    $ret (at + text.len) as int64;
+}
+$fn:"strconv_format_bool"(bool b, &[uint8] out) -> int64 {
+    $if (b) { $ret _sc_put("true", out, 0); }
+    $ret _sc_put("false", out, 0);
+}
+$fn:"strconv_append_bool"(&[uint8] out, uint64 at, bool b) -> int64 {
+    $if (b) { $ret _sc_put("true", out, at); }
+    $ret _sc_put("false", out, at);
+}
+
+# ---------------------------------------------------------------- floating point
+# correctly rounded; decimal text or hexadecimal with a 0x prefix. bit_size is 32 or 64.
+$fn:"strconv_parse_float"(str s, uint64 bit_size) -> StrconvFloat {
+    $var: uint64 width <- 64;
+    $if (bit_size == 32) { width <- 32; }
+    $var: uint64 start <- 0;
+    $var: bool negative <- false;
+    $if (s.len > 0 && (s[0] == '+' || s[0] == '-')) {
+        negative <- s[0] == '-';
+        start <- 1;
+    }
+    $var: uint64 fmt <- 0;
+    $if (start + 1 < s.len && s[start] == '0' && (s[start + 1] == 'x' || s[start + 1] == 'X')) {
+        fmt <- 4;
+        start <- start + 2;
+    }
+    $var: uint64 bits <- 0;
+    $var: FromCharsResult r;
+    fc_from_chars_float(s[start:s.len], width, fmt, &bits, &r);
+    $if (r.ok != 1) {
+        $if (r.consumed == s.len - start && r.consumed > 0) { $ret StrconvFloat { value: 0.0, status: STRCONV_RANGE }; }
+        $ret StrconvFloat { value: 0.0, status: STRCONV_SYNTAX };
+    }
+    $if (r.consumed != s.len - start) { $ret StrconvFloat { value: 0.0, status: STRCONV_SYNTAX }; }
+    $var: float64 v <- 0.0;
+    $if (width == 64) { v <- _sc_f64_of(bits); }
+    $else { v <- _sc_f32_of(bits as uint32) as float64; }
+    $if (negative) { v <- 0.0 - v; }
+    $ret StrconvFloat { value: v, status: 0 };
+}
+# fmt is 'e', 'f' or 'g' (also 'E', 'G'); precision -1 gives the shortest text that reads back to the same value
+$fn:"strconv_format_float"(float64 value, uint8 fmt, int64 precision, uint64 bit_size, &[uint8] out) -> int64 {
+    $var: uint64 width <- 64;
+    $var: uint64 bits <- _sc_f64_bits(value);
+    $if (bit_size == 32) {
+        width <- 32;
+        bits <- _sc_f32_bits(value as float32) as uint64;
+    }
+    $if (precision < 0) {
+        $var: uint64 chars <- 0;
+        $if (fmt == 'e' || fmt == 'E') { chars <- 1; }
+        $elif (fmt == 'f') { chars <- 2; }
+        $var: ToCharsResult r;
+        fc_to_chars_float(bits, width, chars, 0 - 1, out, &r);
+        $if (r.ok != 1) { $ret STRCONV_SHORT; }
+        $ret r.written as int64;
+    }
+    $var: Arr[uint8:1100] tmp;
+    $var: uint64 n <- fc_format_float(bits, width, fmt as uint64, precision, false, tmp[0:1100]);
+    $if (n > out.len) { $ret STRCONV_SHORT; }
+    $var: uint64 i <- 0;
+    $while (i < n) { out[i] <- tmp[i]; i += 1; }
+    $ret n as int64;
+}
+$fn:"strconv_append_float"(&[uint8] out, uint64 at, float64 value, uint8 fmt, int64 precision, uint64 bit_size) -> int64 {
+    $var: int64 n <- strconv_format_float(value, fmt, precision, bit_size, out[at:out.len]);
+    $if (n < 0) { $ret n; }
+    $ret at as int64 + n;
+}
+
+# ---------------------------------------------------------------- quoting
+# one rune as it appears between quotes. ascii_only escapes everything past 0x7E.
+$fn:"_sc_escape"(uint64 r, uint8 quote, bool ascii_only, &[uint8] out, uint64 at) -> int64 {
+    $var: str hex <- "0123456789abcdef";
+    $var: uint8 letter <- 0;
+    $if (r == 7) { letter <- 'a'; }
+    $elif (r == 8) { letter <- 'b'; }
+    $elif (r == 12) { letter <- 'f'; }
+    $elif (r == 10) { letter <- 'n'; }
+    $elif (r == 13) { letter <- 'r'; }
+    $elif (r == 9) { letter <- 't'; }
+    $elif (r == 11) { letter <- 'v'; }
+    $elif (r == quote as uint64 || r == 92) { letter <- r as uint8; }
+    $if (letter != 0) {
+        $if (at + 2 > out.len) { $ret STRCONV_SHORT; }
+        out[at] <- 92;
+        out[at + 1] <- letter;
+        $ret (at + 2) as int64;
+    }
+    $if (r >= 32 && r < 127) {
+        $if (at + 1 > out.len) { $ret STRCONV_SHORT; }
+        out[at] <- r as uint8;
+        $ret (at + 1) as int64;
+    }
+    $var: uint64 digits <- 2;
+    $var: uint8 mark <- 'x';
+    $if (r >= 128) { digits <- 4; mark <- 'u'; }
+    $if (r >= 65536) { digits <- 8; mark <- 'U'; }
+    $if (!ascii_only && r >= 160 && r != 173) {
+        # printable beyond ASCII is kept as its UTF-8 bytes
+        $var: uint64 n <- 2;
+        $if (r >= 2048) { n <- 3; }
+        $if (r >= 65536) { n <- 4; }
+        $if (at + n > out.len) { $ret STRCONV_SHORT; }
+        $var: uint64 k <- n - 1;
+        $var: uint64 v <- r;
+        $while (k > 0) {
+            out[at + k] <- (128 | (v & 63)) as uint8;
+            v <- v >&s 6;
+            k -= 1;
+        }
+        $var: uint64 lead <- 192;
+        $if (n == 3) { lead <- 224; }
+        $if (n == 4) { lead <- 240; }
+        out[at] <- (lead | v) as uint8;
+        $ret (at + n) as int64;
+    }
+    $if (at + 2 + digits > out.len) { $ret STRCONV_SHORT; }
+    out[at] <- 92;
+    out[at + 1] <- mark;
+    $var: uint64 i <- 0;
+    $while (i < digits) {
+        out[at + 2 + i] <- hex[(r >&s (4 * (digits - 1 - i))) & 15];
+        i += 1;
+    }
+    $ret (at + 2 + digits) as int64;
+}
+# length of the UTF-8 sequence at i and its scalar; a bad byte has length 1 and scalar 0x110000 + byte
+$struct: _ScRune {
+    uint64 value;
+    uint64 size;
+}
+$fn:"_sc_rune"(str s, uint64 i) -> _ScRune {
+    $var: uint64 b <- s[i] as uint64;
+    $if (b < 128) { $ret _ScRune { value: b, size: 1 }; }
+    $var: uint64 n <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 least <- 0;
+    $if (b >= 194 && b <= 223) { n <- 2; v <- b & 31; least <- 128; }
+    $elif (b >= 224 && b <= 239) { n <- 3; v <- b & 15; least <- 2048; }
+    $elif (b >= 240 && b <= 244) { n <- 4; v <- b & 7; least <- 65536; }
+    $if (n == 0 || i + n > s.len) { $ret _ScRune { value: 0x110000 + b, size: 1 }; }
+    $var: uint64 k <- 1;
+    $while (k < n) {
+        $var: uint64 c <- s[i + k] as uint64;
+        $if ((c & 192) != 128) { $ret _ScRune { value: 0x110000 + b, size: 1 }; }
+        v <- (v <&s 6) | (c & 63);
+        k += 1;
+    }
+    $if (v < least || v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF)) { $ret _ScRune { value: 0x110000 + b, size: 1 }; }
+    $ret _ScRune { value: v, size: n };
+}
+$fn:"_sc_quote"(str s, bool ascii_only, &[uint8] out, uint64 start) -> int64 {
+    $if (start >= out.len) { $ret STRCONV_SHORT; }
+    out[start] <- '"';
+    $var: int64 at <- (start + 1) as int64;
+    $var: uint64 i <- 0;
+    $while (i < s.len) {
+        $var: _ScRune r <- _sc_rune(s, i);
+        $if (r.value >= 0x110000) {
+            # a byte that is not part of a character: \xNN
+            $var: str hex <- "0123456789abcdef";
+            $var: uint64 p <- at as uint64;
+            $if (p + 4 > out.len) { $ret STRCONV_SHORT; }
+            out[p] <- 92;
+            out[p + 1] <- 'x';
+            out[p + 2] <- hex[(r.value - 0x110000) >&s 4];
+            out[p + 3] <- hex[(r.value - 0x110000) & 15];
+            at <- at + 4;
+        } $else {
+            at <- _sc_escape(r.value, '"', ascii_only, out, at as uint64);
+            $if (at < 0) { $ret at; }
+        }
+        i += r.size;
+    }
+    $if (at as uint64 >= out.len) { $ret STRCONV_SHORT; }
+    out[at as uint64] <- '"';
+    $ret at + 1;
+}
+$fn:"strconv_quote"(str s, &[uint8] out) -> int64 { $ret _sc_quote(s, false, out, 0); }
+$fn:"strconv_quote_to_ascii"(str s, &[uint8] out) -> int64 { $ret _sc_quote(s, true, out, 0); }
+$fn:"strconv_append_quote"(&[uint8] out, uint64 at, str s) -> int64 { $ret _sc_quote(s, false, out, at); }
+$fn:"strconv_append_quote_to_ascii"(&[uint8] out, uint64 at, str s) -> int64 { $ret _sc_quote(s, true, out, at); }
+$fn:"_sc_quote_rune"(uint32 r, bool ascii_only, &[uint8] out, uint64 start) -> int64 {
+    $var: uint64 v <- r as uint64;
+    $if (v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF)) { v <- 0xFFFD; }
+    $if (start >= out.len) { $ret STRCONV_SHORT; }
+    out[start] <- 39;
+    $var: int64 at <- _sc_escape(v, 39, ascii_only, out, start + 1);
+    $if (at < 0) { $ret at; }
+    $if (at as uint64 >= out.len) { $ret STRCONV_SHORT; }
+    out[at as uint64] <- 39;
+    $ret at + 1;
+}
+$fn:"strconv_quote_rune"(uint32 r, &[uint8] out) -> int64 { $ret _sc_quote_rune(r, false, out, 0); }
+$fn:"strconv_quote_rune_to_ascii"(uint32 r, &[uint8] out) -> int64 { $ret _sc_quote_rune(r, true, out, 0); }
+$fn:"strconv_append_quote_rune"(&[uint8] out, uint64 at, uint32 r) -> int64 { $ret _sc_quote_rune(r, false, out, at); }
+$fn:"strconv_append_quote_rune_to_ascii"(&[uint8] out, uint64 at, uint32 r) -> int64 { $ret _sc_quote_rune(r, true, out, at); }
+# whether s can be written between backquotes unchanged: no control characters but tab, no backquote, valid UTF-8
+$fn:"strconv_can_backquote"(str s) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.len) {
+        $var: _ScRune r <- _sc_rune(s, i);
+        $if (r.value >= 0x110000 || r.value == 0xFEFF || r.value == 96 || r.value == 127 || (r.value < 32 && r.value != 9)) { $ret false; }
+        i += r.size;
+    }
+    $ret true;
+}

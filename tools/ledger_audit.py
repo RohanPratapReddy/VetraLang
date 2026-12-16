@@ -518,6 +518,25 @@ RUST_DURATION = alias([("TimeDuration_%s", "new as_secs as_millis as_micros as_n
 SYSCALLS = alias([("os_sys_%s", " ".join("~" + w for w in "accept access bind chdir chmod chown chroot clock_gettime close copy_file_range dup eventfd exit fallocate fchdir fchown fdatasync flock fork fstat fsync ftruncate getcwd getdents getegid geteuid getgid getloadavg getpgid getpgrp getpid getppid getrandom getrlimit getrusage getsid getuid getxattr ioctl isatty kill killpg lchown link listen lockf lseek lstat mkdir mkfifo mknod mmap mprotect munmap nice open pathconf pidfd_open pipe poll prlimit raise read readlink realpath recv removedirs rename renames rmdir sched_yield send sendfile setns setpgid setrlimit setsid setxattr shutdown sigaction socket socketpair stat statvfs symlink sync sysconf system tcgetpgrp tcsetpgrp timerfd_create truncate umask uname unlink unshare wait waitid write makedirs cpu_count get_blocking set_blocking get_inheritable set_inheritable times memfd_create getlogin_uid".split()))])
 
 
+PY_BASE64 = alias([("enc_%s", "~b64encode=enc_b64_encode ~b64decode=enc_b64_decode ~standard_b64encode=enc_b64_encode "
+                             "~standard_b64decode=enc_b64_decode ~urlsafe_b64encode=enc_b64_encode_with ~urlsafe_b64decode=enc_b64_decode_with "
+                             "~b32encode=enc_b32_encode ~b32decode=enc_b32_decode ~b32hexencode=enc_b32_encode ~b32hexdecode=enc_b32_decode "
+                             "~b16encode=enc_hex_encode ~b16decode=enc_hex_decode ~b85encode=enc_b85_encode ~b85decode=enc_b85_decode "
+                             "~z85encode=enc_z85_encode ~z85decode=enc_z85_decode ~encodebytes=enc_b64_encode ~decodebytes=enc_b64_decode")])
+PY_BINASCII = alias([("enc_%s", "~b2a_base64=enc_b64_encode ~a2b_base64=enc_b64_decode ~hexlify=enc_hex_encode ~unhexlify=enc_hex_decode "
+                               "~b2a_hex=enc_hex_encode ~a2b_hex=enc_hex_decode ~crc32 ~crc_hqx ~b2a_qp=enc_qp_encode ~a2b_qp=enc_qp_decode "
+                               "~b2a_uu=enc_uu_encode ~a2b_uu=enc_uu_decode")])
+GO_HEX = alias([("enc_%s", "~EncodeToString=enc_hex_encode ~DecodeString=enc_hex_decode ~Encode=enc_hex_encode ~Decode=enc_hex_decode "
+                          "~Dump=enc_hexdump")])
+PY_RANDOM = alias([("variate_%s", "~betavariate=variate_beta ~binomialvariate=variate_binomial ~expovariate=variate_exponential "
+                                  "~gammavariate=variate_gamma ~gauss=variate_normal ~normalvariate=variate_normal "
+                                  "~lognormvariate=variate_log_normal ~paretovariate=variate_pareto ~triangular=variate_triangular "
+                                  "~weibullvariate=variate_weibull")])
+
+
+PY_HASHLIB = alias([("hashlib_%s", "sha1 sha3_224 sha3_384 sha3_512 shake_128 shake_256 ~sha224 ~sha3_256")])
+
+
 def aliased(lang, unit, name):
     """(vlib name, entries, different contract) for a row that vlib answers under another name"""
     parts = [p for p in re.split(r"::|\.", strip_name(name)) if p]
@@ -560,6 +579,10 @@ def aliased(lang, unit, name):
     elif (lang == "python" and unit == "os") or (lang == "c" and unit in (
             "unistd.h", "fcntl.h", "sys/stat.h", "sys/mman.h", "sys/socket.h", "sys/wait.h", "signal.h", "poll.h", "sys/file.h", "sys/uio.h")):
         table = SYSCALLS
+    elif unit in ("base64", "binascii", "encoding/hex", "random") and lang in ("python", "go"):
+        table = {"base64": PY_BASE64, "binascii": PY_BINASCII, "encoding/hex": GO_HEX, "random": PY_RANDOM}[unit]
+    elif unit == "hashlib" and lang == "python":
+        table = PY_HASHLIB
     if table is None or leaf not in table:
         return None
     target, diff = table[leaf]

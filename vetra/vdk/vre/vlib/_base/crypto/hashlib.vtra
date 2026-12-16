@@ -1,0 +1,32 @@
+$lang: 6;
+# hashlib.vtra : the digests of Python `hashlib` that had no public one shot form: SHA-1, SHA-224, SHA-3 and SHAKE.
+# SHA-1 is kept for reading existing data; it is broken for signatures and anything that needs collision resistance.
+$import: ./hash/digest/sha256;
+$import: ./crypto_hash_mac_kdf;
+$import: ./ciphers_signatures_rng;
+
+$fn: hashlib_sha1(data: &$list[uint8]) -> $list[uint8] { $ret _crycip_sha1_oneshot(data); }
+$fn: hashlib_sha3_224(data: &$list[uint8]) -> $list[uint8] { $ret _cryhk_keccak_sponge(data, 144, 0x06, 28); }
+$fn: hashlib_sha3_256(data: &$list[uint8]) -> $list[uint8] { $ret _cryhk_keccak_sponge(data, 136, 0x06, 32); }
+$fn: hashlib_sha3_384(data: &$list[uint8]) -> $list[uint8] { $ret _cryhk_keccak_sponge(data, 104, 0x06, 48); }
+$fn: hashlib_sha3_512(data: &$list[uint8]) -> $list[uint8] { $ret _cryhk_keccak_sponge(data, 72, 0x06, 64); }
+$fn: hashlib_shake_128(data: &$list[uint8], length: uint64) -> $list[uint8] { $ret _cryhk_keccak_sponge(data, 168, 0x1F, length); }
+$fn: hashlib_shake_256(data: &$list[uint8], length: uint64) -> $list[uint8] { $ret _cryhk_keccak_sponge(data, 136, 0x1F, length); }
+# SHA-256 from its own initial state, cut to 28 bytes; out must hold them
+$fn:"hashlib_sha224"(&[uint8] data, &mut [uint8] out) {
+    $var: Sha256 s;
+    hash_sha256_init(&mut s);
+    s.state[0] <- 0xc1059ed8;
+    s.state[1] <- 0x367cd507;
+    s.state[2] <- 0x3070dd17;
+    s.state[3] <- 0xf70e5939;
+    s.state[4] <- 0xffc00b31;
+    s.state[5] <- 0x68581511;
+    s.state[6] <- 0x64f98fa7;
+    s.state[7] <- 0xbefa4fa4;
+    hash_sha256_update(&mut s, data);
+    $var: Arr[uint8:32] full;
+    hash_sha256_finish(&mut s, &mut full[0:32]);
+    $var: uint64 i <- 0;
+    $while (i < 28) { out[i] <- full[i]; i += 1; }
+}

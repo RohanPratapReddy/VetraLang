@@ -33,6 +33,10 @@ Not written: float parsing (`strtod`, `wcstod`), float formatting (`strfrom*`), 
 
 Added `algorithm/functional/{operator_fns,go_sort}.vtra`, `time/{js_date,py_calendar}.vtra`, `time/clocks/duration_ext.vtra`, `os/clib/system/time_more.vtra` and `fs/go_path.vtra`; more name mappings (C++ algorithms, Rust iterators and Duration, system calls). Audit: found 9,063, other width 652, other parameters 990, missing 289,918.
 
+## Step 4a, encoding, hashing, random and crypto (nothing compiled)
+
+Added `strings_format/go_strconv.vtra`, `codec/go_varint.vtra`, `math/random/mersenne.vtra` (CPython's `random` sequence), `crypto/secrets.vtra` and `crypto/hashlib.vtra`. Compression needed no new code. No test vectors have been run against MT19937 or the new digests. Audit: found 9,093, missing 289,811.
+
 ## How it was checked
 
 `tools/ledger_audit.py` processes every row of every ledger table (`python3 -I tools/ledger_audit.py <output dir>`; it writes `rows.tsv`, one line per ledger row, `families.tsv`, `regress.tsv` and `summary.txt`). Two runs give identical output. `pdf_inventory.tsv` is checked against the ledger ids.
