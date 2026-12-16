@@ -186,8 +186,21 @@ $fn: mov_imm(ptr cx, int64 reg, int64 v) -> void {
 }
 
 # mov reg, [rbp+disp32] for rax(0) rcx(1) rdx(2) rsi(6) rdi(7) r8 r9 r10
-# the registers that survive a call, in the order they are handed out
-$fn: ra_reg(int64 k) -> int64 { $match (k) { 0 => { $ret 3; } 1 => { $ret 12; } 2 => { $ret 13; } 3 => { $ret 14; } _ => { $ret 15; } } $ret 15; }
+# The registers that hold places: first the five that survive a call, then six that do not (rsi, rdi, r8 to r11), which only hold a place whose
+# whole life passes no instruction that uses them.
+$fn: ra_reg(int64 k) -> int64 {
+    $match (k) { 0 => { $ret 3; } 1 => { $ret 12; } 2 => { $ret 13; } 3 => { $ret 14; } 4 => { $ret 15; } 5 => { $ret 6; } 6 => { $ret 7; } _ => { } }
+    $ret k + 1;
+}
+# true for an instruction whose code uses no register but rax, rcx and rdx beside the ones that hold places
+$fn: ra_plain(ptr cx, ptr r) -> bool {
+    $var: int64 op <- rd(r, 0);
+    $if (ty_is_float(ty_mach(cx, rd(r, 8)))) { $ret false; }
+    $if (op == VO_CAST) { $ret !ty_is_float(ty_mach(cx, rd(r, 40) & (CAST_SAT - 1))) && rd(r, 40) < CAST_SAT; }
+    $if (op >= VO_CONST && op <= VO_MUL) { $ret true; }
+    $if (op >= VO_AND && op <= VO_STORE) { $ret true; }
+    $ret op == VO_RET || op == VO_LABEL || op == VO_JMP || op == VO_BRZ || op == VO_BRNZ || op == VO_STRADDR || op == VO_TRAP || op == VO_LEASLOT || op == VO_GADDR || op == VO_BITCAST;
+}
 # the place of the register that holds the memory place disp, or -1
 $fn: ra_find(ptr cx, int64 disp) -> int64 {
     $if (disp >= 0 || (0 - disp) % 8 != 0 || (0 - disp) / 8 >= rd(cx, X_RN)) { $ret 0 - 1; }
@@ -279,6 +292,85 @@ $fn: jmp_trap(ptr cx, int64 kind) -> void {
 $fn: jmp8(ptr cx, int64 cc) -> int64 { eb(cx, cc); eb(cx, 0); $ret x_pos(cx) - 1; }
 $fn: here8(ptr cx, int64 at) -> void { store_u8(rd(cx, X_CODE) as ptr + at, (x_pos(cx) - (at + 1)) as uint8); }
 
+# ---- the registers themselves ----------------------------------------------------------------------------------------------------------------
+# the register that holds the value of temporary t, or -1
+$fn: ra_src(ptr cx, int64 t) -> int64 {
+    $if (rd(cx, X_RN) == 0 || t < 1 || kt_const(cx, t)) { $ret 0 - 1; }
+    $var: int64 m <- kt_get(cx, t, 40);
+    $var: int64 disp <- temp_off(cx, t);
+    $if (m != 0) { disp <- 0 - 8 * m; }
+    $var: int64 k <- ra_find(cx, disp);
+    $if (k < 0) { $ret 0 - 1; }
+    $ret ra_reg(k);
+}
+# the register of a destination or a slot, or -1
+$fn: ra_at(ptr cx, int64 disp) -> int64 {
+    $var: int64 k <- ra_find(cx, disp);
+    $if (k < 0) { $ret 0 - 1; }
+    $ret ra_reg(k);
+}
+# reg = temporary t, as the first code of an instruction: the value may be in rax only, when its store was left out
+$fn: ra_into(ptr cx, int64 reg, int64 t) -> void {
+    $var: int64 from <- ra_src(cx, t);
+    $if (from < 0 && t != 0 && t == rd(cx, X_CARRY) && x_pos(cx) == rd(cx, X_START_POS)) { from <- 0; }
+    $if (from < 0) { mov_load(cx, reg, temp_off(cx, t)); $ret; }
+    $if (from != reg) { mov_rr(cx, reg, from); }
+}
+$fn: rex_w(ptr cx, int64 reg, int64 rm) -> void { eb(cx, 0x48 | ((reg >&s 3) <&s 2) | (rm >&s 3)); }
+# opcode /r with dst as the r/m operand: add 01, or 09, and 21, sub 29, xor 31, cmp 39
+$fn: op_rr(ptr cx, int64 code, int64 dst, int64 src) -> void { rex_w(cx, src, dst); eb(cx, code); eb(cx, 0xC0 | ((src & 7) <&s 3) | (dst & 7)); }
+# 81 /ext with a 32-bit constant: add 0, or 1, and 4, sub 5, xor 6, cmp 7
+$fn: op_ri(ptr cx, int64 ext, int64 dst, int64 v) -> void { rex_w(cx, 0, dst); eb(cx, 0x81); eb(cx, 0xC0 | (ext <&s 3) | (dst & 7)); e32(cx, v); }
+$fn: imul_rr(ptr cx, int64 dst, int64 src) -> void { rex_w(cx, dst, src); ebytes2(cx, 0x0F, 0xAF); eb(cx, 0xC0 | ((dst & 7) <&s 3) | (src & 7)); }
+$fn: imul_ri(ptr cx, int64 dst, int64 v) -> void { rex_w(cx, dst, dst); eb(cx, 0x69); eb(cx, 0xC0 | ((dst & 7) <&s 3) | (dst & 7)); e32(cx, v); }
+# dst op= (the constant v, or register src)
+$fn: ra_apply(ptr cx, int64 op, int64 dst, bool constant, int64 v, int64 src) -> void {
+    $if (op == VO_MUL) { $if (constant) { imul_ri(cx, dst, v); } $else { imul_rr(cx, dst, src); } $ret; }
+    $var: int64 code <- 0x01;
+    $var: int64 ext <- 0;
+    $if (op == VO_SUB) { code <- 0x29; ext <- 5; }
+    $else $if (op == VO_AND) { code <- 0x21; ext <- 4; }
+    $else $if (op == VO_OR) { code <- 0x09; ext <- 1; }
+    $else $if (op == VO_XOR) { code <- 0x31; ext <- 6; }
+    $if (constant) { op_ri(cx, ext, dst, v); } $else { op_rr(cx, code, dst, src); }
+}
+# A 64-bit add, subtract, multiply or bit operation that works in the registers: into the destination's own register when it has one, else in rax
+# with the second operand taken from its register. False when neither applies.
+$fn: ra_arith(ptr cx, ptr r) -> bool {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 chk <- rd(r, 40);
+    $var: bool sgn <- ty_is_signed(ty);
+    $if (ty_bits(ty) != 64) { $ret false; }
+    # a checked multiply without a sign needs the form that writes rdx
+    $if (op == VO_MUL && !sgn && chk == 1) { $ret false; }
+    $var: int64 a <- rd(r, 24);
+    $var: int64 b <- rd(r, 32);
+    $var: int64 d <- rd(r, 16);
+    $var: bool constant <- kt_const(cx, b);
+    $var: int64 v <- kt_get(cx, b, 8);
+    # times one and plus zero change nothing and cannot overflow
+    $var: bool nothing <- constant && ((op == VO_MUL && v == 1) || ((op == VO_ADD || op == VO_SUB || op == VO_OR || op == VO_XOR) && v == 0));
+    $var: int64 src <- 0 - 1;
+    $if (!constant) { src <- ra_src(cx, b); }
+    $var: int64 dst <- 0 - 1;
+    $if (kt_get(cx, d, 32) != 1) { dst <- ra_at(cx, temp_off(cx, d)); }
+    $var: bool own <- dst >= 0 && (constant || (src >= 0 && src != dst));
+    $if (!own && !nothing && src < 0) { $ret false; }
+    $var: int64 target <- 0;
+    $if (own) { target <- dst; ra_into(cx, dst, a); } $else { ld_a(cx, a); }
+    $if (!nothing) {
+        ra_apply(cx, op, target, constant, v, src);
+        $if (chk == 1 && (op == VO_ADD || op == VO_SUB || op == VO_MUL)) {
+            $var: int64 cc <- 0x80;
+            $if (!sgn && op != VO_MUL) { cc <- 0x82; }
+            jcc_trap(cx, cc, TRAP_OVERFLOW);
+        }
+    }
+    $if (!own) { st_d(cx, d); }
+    $ret true;
+}
+
 # after an arithmetic operation on a narrower type: trap unless the 64-bit result already equals its normalised form
 $fn: fits_check(ptr cx, int64 ty) -> void {
     norm_rcx(cx, ty);
@@ -293,6 +385,7 @@ $fn: gen_arith(ptr cx, ptr r) -> void {
     $var: int64 bits <- ty_bits(ty);
     $var: int64 sgn <- 0;
     $if (ty_is_signed(ty)) { sgn <- 1; }
+    $if (ra_arith(cx, r)) { $ret; }
     $var: bool ib <- kt_const(cx, rd(r, 32)) && (op != VO_MUL || sgn == 1);
     $var: int64 iv <- kt_get(cx, rd(r, 32), 8);
     ld_a(cx, rd(r, 24));
@@ -482,9 +575,14 @@ $fn: gen_cmp(ptr cx, ptr r) -> void {
     $var: int64 ty <- ty_mach(cx, rd(r, 8));
     $var: int64 uns <- 1;
     $if (ty_is_signed(ty)) { uns <- 0; }
-    ld_a(cx, rd(r, 24));
-    $if (kt_const(cx, rd(r, 32))) { ebytes2(cx, 0x48, 0x3D); e32(cx, kt_get(cx, rd(r, 32), 8)); }
-    $else { ld_c(cx, rd(r, 32)); ebytes3(cx, 0x48, 0x39, 0xC8); }
+    $var: int64 left <- ra_src(cx, rd(r, 24));
+    $if (left < 0) { ld_a(cx, rd(r, 24)); left <- 0; }
+    $if (kt_const(cx, rd(r, 32))) { op_ri(cx, 7, left, kt_get(cx, rd(r, 32), 8)); }
+    $else {
+        $var: int64 right <- ra_src(cx, rd(r, 32));
+        $if (right < 0) { ld_c(cx, rd(r, 32)); right <- 1; }
+        op_rr(cx, 0x39, left, right);
+    }
     $var: int64 cc <- 0x94;
     $if (op == VO_NE) { cc <- 0x95; }
     $else $if (op == VO_LT) { cc <- 0x9C; $if (uns == 1) { cc <- 0x92; } }
@@ -743,12 +841,20 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
         $else { ebytes2(cx, 0x48, 0xB8); e64(cx, imm); }
         st_d(cx, dst); $ret;
     }
-    $if (op == VO_COPY) { ld_a(cx, a); st_d(cx, dst); $ret; }
+    $if (op == VO_COPY) {
+        $if (kt_get(cx, dst, 32) != 1 && ra_at(cx, temp_off(cx, dst)) >= 0) { ra_into(cx, ra_at(cx, temp_off(cx, dst)), a); $ret; }
+        ld_a(cx, a); st_d(cx, dst); $ret;
+    }
     $if (op == VO_LDLOC) {
         $if (kt_get(cx, dst, 40) != 0) { wr(cx, X_RAXT, rd(cx, X_CARRY)); $ret; }
+        $if (kt_get(cx, dst, 32) != 1 && ra_at(cx, temp_off(cx, dst)) >= 0) { mov_load(cx, ra_at(cx, temp_off(cx, dst)), slot_off(cx, imm)); $ret; }
         mov_load(cx, 0, slot_off(cx, imm)); st_d(cx, dst); $ret;
     }
-    $if (op == VO_STLOC) { ld_a(cx, a); mov_store(cx, 0, slot_off(cx, imm)); $ret; }
+    $if (op == VO_STLOC) {
+        $if (ra_at(cx, slot_off(cx, imm)) >= 0) { ra_into(cx, ra_at(cx, slot_off(cx, imm)), a); $ret; }
+        $if (ra_src(cx, a) >= 0) { mov_store(cx, ra_src(cx, a), slot_off(cx, imm)); $ret; }
+        ld_a(cx, a); mov_store(cx, 0, slot_off(cx, imm)); $ret;
+    }
     $if (ty_is_float(ty) && ((op >= VO_ADD && op <= VO_DIV) || op == VO_NEG || (op >= VO_EQ && op <= VO_GE))) { gen_float(cx, r); $ret; }
     $if (op == VO_CAST && (ty_is_float(ty) || ty_is_float(ty_mach(cx, imm & (CAST_SAT - 1))))) { gen_fcast(cx, r); $ret; }
     $if (op >= VO_ADD && op <= VO_MUL) { gen_arith(cx, r); $ret; }
@@ -1077,6 +1183,7 @@ $fn: ra_choose(ptr cx) -> void {
     $var: ptr hi <- arena_alloc(cx, (n + 2) * 8);
     $var: ptr cuts <- arena_alloc(cx, (n + 2) * 8);     # labels and jumps before an instruction
     $var: ptr first <- arena_alloc(cx, (n + 2) * 8);    # the places that start at an instruction
+    $var: ptr dirty <- arena_alloc(cx, (n + 2) * 8);    # instructions before one that use more registers than rax, rcx and rdx
     $var: int64 k <- 0;
     $while (k <= nl) { wr(lpos, k * 8, 0 - 1); k <- k + 1; }
     k <- 0;
@@ -1085,6 +1192,7 @@ $fn: ra_choose(ptr cx) -> void {
     $while (k <= ns) { wr(sbad, k * 8, 0); k <- k + 1; }
     k <- 0;
     $while (k <= n) { wr(reach, k * 8, 0); wr(first, k * 8, 0); k <- k + 1; }
+    wr(dirty, 0, 0);
     $var: int64 cut <- 0;
     $var: bool saveall <- false;
     $var: int64 i <- 0;
@@ -1092,6 +1200,8 @@ $fn: ra_choose(ptr cx) -> void {
         $var: ptr r <- vir_rec(cx, i);
         $var: int64 op <- rd(r, 0);
         wr(cuts, i * 8, cut);
+        wr(dirty, i * 8 + 8, rd(dirty, i * 8));
+        $if (!ra_plain(cx, r)) { wr(dirty, i * 8 + 8, rd(dirty, i * 8) + 1); }
         $if (op == VO_LABEL) { cut <- cut + 1; $if (rd(r, 40) >= 0 && rd(r, 40) <= nl) { wr(lpos, rd(r, 40) * 8, i); } }
         $if (op == VO_ASM || op == VO_LAND || op == VO_JUMPREC) { saveall <- true; }
         $if (op == VO_LEASLOT) {
@@ -1179,41 +1289,50 @@ $fn: ra_choose(ptr cx) -> void {
         }
         p <- p - 1;
     }
-    $var: ptr holds <- arena_alloc(cx, 40);        # the place each register holds now
+    $var: ptr holds <- arena_alloc(cx, 88);        # the place each register holds now
     k <- 0;
-    $while (k < 5) { wr(holds, k * 8, 0); k <- k + 1; }
-    $var: int64 regs <- 0;
+    $while (k < 11) { wr(holds, k * 8, 0); k <- k + 1; }
+    $var: int64 saved <- 0;
     i <- 0;
     $while (i < n) {
         p <- rd(first, i * 8);
         $while (p != 0) {
             $var: ptr e <- pl + p * 32;
             $if (rd(e, 16) >= 2) {
+                # a parameter arrives in the argument registers, so it may only move to one that survives a call
+                $var: bool clean <- !(p <= nparam) && rd(dirty, rd(e, 8) * 8 + 8) == rd(dirty, i * 8 + 8);
                 $var: int64 pick <- 0 - 1;
-                $var: int64 lightest <- 0;
-                k <- 0;
-                $while (k < 5 && pick < 0) {
-                    $if (rd(holds, k * 8) == 0 || rd(pl, rd(holds, k * 8) * 32 + 8) < i) { pick <- k; }
-                    $else $if (rd(pl, rd(holds, k * 8) * 32 + 16) < rd(pl, rd(holds, lightest * 8) * 32 + 16)) { lightest <- k; }
-                    k <- k + 1;
+                $var: int64 lightest <- 0 - 1;
+                $var: int64 step <- 0;
+                $while (step < 11 && pick < 0) {
+                    # the registers that need no saving are tried first
+                    k <- (step + 5) % 11;
+                    $if (clean || k < 5) {
+                        $if (rd(holds, k * 8) == 0 || rd(pl, rd(holds, k * 8) * 32 + 8) < i) { pick <- k; }
+                        $else $if (lightest < 0) { lightest <- k; }
+                        $else $if (rd(pl, rd(holds, k * 8) * 32 + 16) < rd(pl, rd(holds, lightest * 8) * 32 + 16)) { lightest <- k; }
+                    }
+                    step <- step + 1;
                 }
-                $if (pick < 0 && rd(pl, rd(holds, lightest * 8) * 32 + 16) < rd(e, 16)) {
-                    # the lighter range goes to memory for all of its life
-                    wr(tab, rd(holds, lightest * 8) * 8, 0);
-                    pick <- lightest;
+                $if (pick < 0 && lightest >= 0) {
+                    $if (rd(pl, rd(holds, lightest * 8) * 32 + 16) < rd(e, 16)) {
+                        # the lighter range goes to memory for all of its life
+                        wr(tab, rd(holds, lightest * 8) * 8, 0);
+                        pick <- lightest;
+                    }
                 }
                 $if (pick >= 0) {
                     wr(holds, pick * 8, p);
                     wr(tab, p * 8, pick + 1);
-                    $if (pick + 1 > regs) { regs <- pick + 1; }
+                    $if (pick < 5 && pick + 1 > saved) { saved <- pick + 1; }
                 }
             }
             p <- rd(e, 24);
         }
         i <- i + 1;
     }
-    wr(cx, X_RSAVE, regs);
-    $if (regs > 0) { wr(cx, X_RN, np); }
+    wr(cx, X_RSAVE, saved);
+    wr(cx, X_RN, np);
     arena_release(cx, mark);
 }
 
