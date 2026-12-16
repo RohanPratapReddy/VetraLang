@@ -98,6 +98,8 @@ $fn: vm_unlink_origin(ptr tr) -> void {
 $fn: vm_materialize(int64 id) -> int64 {
     $var: ptr tr <- vm_tt_find(id);
     $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    # somebody holds its address: it stays where it is
+    $if (vm_rd(tr, TR_PINS) > 0) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
     $var: int64 began <- __rdtsc__() as int64;
     $var: int64 len <- vm_rd(tr, TR_LEN);
     $var: ptr tmp <- st_tmp(len + 16);
@@ -4964,6 +4966,8 @@ $fn: vm_overlay_merge(int64 id) -> int64 {
     $var: ptr tr <- vm_tt_find(id);
     $var: ptr l <- vm_ov_find(id);
     $if (tr as int64 == 0 || l as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    # somebody holds its address: it stays where it is
+    $if (vm_rd(tr, TR_PINS) > 0) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
     $if (vm_rd(l, 16) != 0) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
     $if (!vm_row_has(tr, VM_F_COMPRESSED)) { vm_overlay_drop(id); $ret 0; }
     $var: int64 len <- vm_rd(tr, TR_LEN);
@@ -6878,4 +6882,29 @@ $fn: vmem_qslab_descriptor(int64 slab, ptr out) -> int64 {
     $var: int64 r <- vmem_qslab_descriptor_unlocked(slab, out);
     vm_big_leave();
     $ret r;
+}
+
+# ---- access windows --------------------------------------------------------------------------------------------
+# The kernels move objects behind the back of their users (compaction, migration, demotion, deduplication), so an address is only good while the
+# object is held: vmem_access_begin gives the address and holds the object where it is, vmem_access_end lets it go. An address from vm_resolve
+# outside such a window may be stale by the time it is used. Every begin needs its end; a held object cannot be freed or moved.
+$fn: vmem_access_begin(int64 ptrval, int64 size, int64 write) -> int64 {
+    vm_big_enter();
+    $var: int64 a <- vm_resolve_unlocked(ptrval, size, write);
+    $if (a > 0) {
+        $var: ptr r <- vm_row_of_ptr(ptrval);
+        $if (r as int64 == 0) { a <- vm_fail(VM_E_ADDR_TRANS_MISS); }
+        $else { vm_wr(r, TR_PINS, vm_rd(r, TR_PINS) + 1); vm_row_commit(r); }
+    }
+    vm_big_leave();
+    $ret a;
+}
+$fn: vmem_access_end(int64 ptrval) -> int64 {
+    vm_big_enter();
+    $var: int64 e <- 0;
+    $var: ptr r <- vm_row_of_ptr(ptrval);
+    $if (r as int64 == 0) { e <- vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $else { $if (vm_rd(r, TR_PINS) <= 0) { e <- vm_fail(VM_E_POLICY_VIOLATION); } $else { vm_wr(r, TR_PINS, vm_rd(r, TR_PINS) - 1); vm_row_commit(r); } }
+    vm_big_leave();
+    $ret e;
 }
