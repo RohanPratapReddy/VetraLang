@@ -352,15 +352,18 @@ $var: int64 vm_crc_ready <- 0;
 # ---------------------------------------------------------------------------
 # a byte as a full width number: arithmetic on the raw result of a byte load would be done in the width of a byte
 # one lock over the whole controller: the tables are not safe for two callers at once
-$var: uint64 vm_big_lock;
+# served in the order of arrival, so a caller that takes the lock again and again (a background mover) cannot shut the others out
+$var: uint64 vm_big_next;
+$var: uint64 vm_big_serving;
 $fn: vm_big_enter() -> void {
+    $var: uint64 mine <- __atomic_add64__((&vm_big_next) as ptr, 1);
     $var: int64 spins <- 0;
-    $while (__atomic_cas64__((&vm_big_lock) as ptr, 0, 1) != 0) {
+    $while (__atomic_load64__((&vm_big_serving) as ptr) != mine) {
         spins <- spins + 1;
         $if (spins >= 64) { spins <- 0; $sys_call(24); }
     }
 }
-$fn: vm_big_leave() -> void { __atomic_store64__((&vm_big_lock) as ptr, 0); }
+$fn: vm_big_leave() -> void { $var: uint64 was <- __atomic_add64__((&vm_big_serving) as ptr, 1); }
 $fn: vm_u8(ptr p) -> int64 { $ret load_u8(p) as int64; }
 $fn: vm_rd(ptr p, int64 o) -> int64 { $ret load_i64(p + o); }
 $fn: vm_wr(ptr p, int64 o, int64 v) -> void { store_i64(p + o, v); }
