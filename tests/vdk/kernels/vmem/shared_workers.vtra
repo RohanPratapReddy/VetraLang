@@ -1,0 +1,114 @@
+# status: workers are processes that use published objects while the host compacts and frees; no byte is lost, a killed worker holding an object
+# neither damages the tables nor keeps the object held, and the work it had queued is taken back
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/engine;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/vmem/shared;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/steal;
+
+$const: int64 OBJECTS <- 16;
+$var: int64 tenant;
+$var: Arr[int64:16] ids;
+$var: Arr[int64:16] slots;
+$var: Arr[int64:16] spare;
+$var: int64 seen_moves;      # in the shared mapping: how often a worker found an object somewhere else than before
+
+# object k is used by worker k % 4 only, so its bytes have one writer
+$unsafe $fn: child(int64 w) -> void {
+    $var: int64 round <- 0;
+    $var: Arr[int64:16] last;
+    $var: Arr[int64:2] nap;
+    nap[0] <- 0; nap[1] <- 300000;
+    $while (round < 1500) {
+        $var: int64 k <- w;
+        $while (k < OBJECTS) {
+            $var: int64 a <- shared_use_begin(w, 0, slots[k], ids[k], 8192);
+            # zero: it is being moved; ask again
+            $while (a == 0) { $sys_call(24); a <- shared_use_begin(w, 0, slots[k], ids[k], 8192); }
+            $if (a < 0) { $sys_exit(21); }
+            $if (a > 0) {
+                $if (last[k] != 0 && last[k] != a) { $var: uint64 n <- __atomic_add64__(seen_moves as ptr, 1); }
+                last[k] <- a;
+                $var: uint8 seen <- load_u8(a as ptr);
+                $var: int64 i <- 0;
+                $while (i < 8192) {
+                    # the object is held across a pause, long enough for the host to try to move it
+                    $if (i == 4096) { $sys_call(35, (&nap) as ptr, 0); }
+                    $if (load_u8((a + i) as ptr) != seen) { $sys_exit(22); } store_u8((a + i) as ptr, seen +% 1); i <- i + 64; }
+                shared_use_end(w, 0);
+            }
+            k <- k + 4;
+        }
+        round <- round + 1;
+        $sys_call(24);
+    }
+    $sys_exit(0);
+}
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr at <- vmem_share_begin();
+    $if (at as int64 == 0) { $ret 10; }
+    wq_share(vmem_share_queues());
+    seen_moves <- vm_map_shared(4096) as int64;
+    $if (seen_moves == 0) { $ret 10; }
+    $if (kernel_boot_storage() != R_OK) { $ret 9; }
+    $if (vm_boot(0, 0, 64, 0 as ptr) < 0) { $ret 11; }
+    tenant <- vm_attach_tenant(1);
+    $var: int64 k <- 0;
+    $while (k < OBJECTS) {
+        # a spare object before each one leaves holes for the compactor to fill
+        spare[k] <- vm_alloc(tenant, 8192, 2, 8);
+        ids[k] <- vm_alloc(tenant, 8192, 2, 8);
+        $if (ids[k] <= 0 || spare[k] <= 0) { $ret 12; }
+        k <- k + 1;
+    }
+    k <- 0;
+    $while (k < OBJECTS) { slots[k] <- vmem_publish(tenant, ids[k]); $if (slots[k] < 0) { $ret 13; } $if (vm_free(tenant, spare[k]) != 0) { $ret 14; } k <- k + 1; }
+    $if (vmem_share_workers(5) != 0) { $ret 15; }
+
+    # worker 4 takes hold of object 0, queues three tasks, says so by dying of a fault
+    $var: int64 doomed <- $sys_call(57);
+    $if (doomed == 0) {
+        $var: int64 a <- shared_use_begin(4, 0, slots[0], ids[0], 8192);
+        $if (a <= 0) { $sys_exit(23); }
+        $var: bool one <- wq_push(4, 101);
+        $var: bool two <- wq_push(4, 102);
+        $var: bool three <- wq_push(4, 103);
+        store_u8(8 as ptr, 1);
+        $sys_exit(24);
+    }
+    $var: Arr[int64:1] status;
+    $if ($sys_call(61, doomed, (&status) as ptr, 0, 0) != doomed) { $ret 16; }
+    $if ((status[0] & 127) == 0) { $ret 17; }
+    # until the host takes note, the object counts as held
+    $if (vm_free(tenant, ids[0]) == 0) { $ret 18; }
+    vmem_worker_dead(4);
+    $var: uint64 back <- 101;
+    $while (back <= 103) { $if (wq_steal(4) != back) { $ret 19; } back <- back + 1; }
+
+    $var: Arr[int64:4] pids;
+    k <- 0;
+    $while (k < 4) { pids[k] <- $sys_call(57); $if (pids[k] == 0) { child(k); } $if (pids[k] < 0) { $ret 20; } k <- k + 1; }
+    $var: int64 live <- 4;
+    $var: int64 moved <- 0;
+    $while (live > 0) {
+        # every object is pushed to the other tier and back again, as fast as the workers let go of it
+        k <- 0;
+        $while (k < OBJECTS) {
+            $if (vmem_migrate(tenant, ids[k], 3) >= 0) { moved <- moved + 1; }
+            $if (vmem_migrate(tenant, ids[k], 2) >= 0) { moved <- moved + 1; }
+            k <- k + 1;
+        }
+        $var: int64 r <- vmem_compact_arena(2);
+        $var: int64 pid <- $sys_call(61, 0 - 1, (&status) as ptr, 1, 0);
+        $if (pid > 0) { $if (status[0] != 0) { $ret 30; } live <- live - 1; }
+        $sys_call(24);
+    }
+    $if (moved < 100) { $ret 31; }
+    $if (load_u64(seen_moves as ptr) < 20) { $ret 35; }
+    # a freed object is refused to a later worker
+    $if (vm_free(tenant, ids[1]) != 0) { $ret 32; }
+    $if (shared_use_begin(0, 0, slots[1], ids[1], 8192) >= 0) { $ret 33; }
+    $var: int64 a <- vm_resolve(vm_ptr_of(ids[2]), 8192, 0);
+    $if (a <= 0 || load_u8(a as ptr) != 220) { $ret 34; }
+    $ret 0;
+}

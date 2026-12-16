@@ -6920,7 +6920,7 @@ $fn: vm_seen_slot(int64 w, int64 ptrval) -> ptr {
     $ret ((&vm_seen) as ptr) + (w * VM_SEEN + ((ptrval ^ vm_lsr(ptrval, 12) ^ vm_lsr(ptrval, 4)) & (VM_SEEN - 1))) * 40;
 }
 $fn: vmem_worker_join() -> int64 {
-    $var: int64 w <- __atomic_add64__((&vm_worker_count) as ptr, 1) as int64;
+    $var: int64 w <- __atomic_add64__(vm_workers_word(), 1) as int64;
     $if (w >= VM_WORKERS) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
     $ret w;
 }

@@ -11,13 +11,22 @@ $var: Arr[uint64:512] wq_bottoms;           # one cache line for each worker: wr
 $var: Arr[uint64:16384] wq_ring;
 $var: uint64 wq_count;
 
-$fn: wq_top(int64 w) -> ptr { $ret ((&wq_tops) as ptr) + w * 64; }
-$fn: wq_bottom(int64 w) -> ptr { $ret ((&wq_bottoms) as ptr) + w * 64; }
-$fn: wq_slot(int64 w, uint64 i) -> ptr { $ret ((&wq_ring) as ptr) + (w * WQ_SLOTS as int64 + (i % WQ_SLOTS) as int64) * 8; }
+# the queues are in the program's own memory while the workers are threads, and in a mapping given by wq_share when they are processes
+$var: int64 wq_shared;
+$const: int64 WQ_SHARED_BYTES <- 139328;    # a count, 64 tops, 64 bottoms, 16384 slots
+$fn: wq_share(ptr at) -> void { wq_shared <- at as int64; }
+$fn: wq_counter() -> ptr { $if (wq_shared != 0) { $ret wq_shared as ptr; } $ret (&wq_count) as ptr; }
+$fn: wq_top(int64 w) -> ptr { $if (wq_shared != 0) { $ret (wq_shared + 64 + w * 64) as ptr; } $ret ((&wq_tops) as ptr) + w * 64; }
+$fn: wq_bottom(int64 w) -> ptr { $if (wq_shared != 0) { $ret (wq_shared + 4160 + w * 64) as ptr; } $ret ((&wq_bottoms) as ptr) + w * 64; }
+$fn: wq_slot(int64 w, uint64 i) -> ptr {
+    $var: int64 at <- (w * WQ_SLOTS as int64 + (i % WQ_SLOTS) as int64) * 8;
+    $if (wq_shared != 0) { $ret (wq_shared + 8256 + at) as ptr; }
+    $ret ((&wq_ring) as ptr) + at;
+}
 
 # the number of the worker, or a negative value when there is no room for another
 $fn: wq_join() -> int64 {
-    $var: int64 w <- __atomic_add64__((&wq_count) as ptr, 1) as int64;
+    $var: int64 w <- __atomic_add64__(wq_counter(), 1) as int64;
     $if (w >= WQ_WORKERS) { $ret 0 - 1; }
     $ret w;
 }
@@ -65,7 +74,7 @@ $fn: wq_steal(int64 victim) -> uint64 {
 $fn: wq_next(int64 w) -> uint64 {
     $var: uint64 task <- wq_pop(w);
     $if (task != NIL) { $ret task; }
-    $var: int64 n <- __atomic_load64__((&wq_count) as ptr) as int64;
+    $var: int64 n <- __atomic_load64__(wq_counter()) as int64;
     $if (n > WQ_WORKERS) { n <- WQ_WORKERS; }
     $var: int64 k <- 1;
     $while (k < n) {

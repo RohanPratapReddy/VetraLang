@@ -1,0 +1,76 @@
+# Workers that are processes. The host alone boots $vmem and changes its tables, which stay its own, so a worker that crashes cannot leave them half
+# changed. What both touch is shared: the frames of the tiers, a board with the current address of every published object, the cells in which a
+# worker posts what it is using, the versions, and the queues. A worker takes an address from the board and holds it exactly as a thread would; the
+# movers of the host leave a held object where it is. When a worker dies, the host clears what it held.
+
+$import: core;
+$import: engine;
+
+$const: int64 SH_BYTES <- 696320;          # up to the queues, and the queues
+
+# host, before vm_boot and before any worker is forked: the mapping for what is shared, or zero
+$fn: vmem_share_begin() -> ptr {
+    $var: ptr at <- vm_map_shared(SH_BYTES);
+    $if (at as int64 != 0) { vm_shared <- at as int64; }
+    $ret at;
+}
+# where the queues of the workers go in the mapping
+$fn: vmem_share_queues() -> ptr { $ret (vm_shared + SH_QUEUES) as ptr; }
+# host: the number of worker processes, numbered from zero; movers look at the cells of this many
+$fn: vmem_share_workers(int64 n) -> int64 {
+    $if (vm_shared == 0 || n < 0 || n > VM_WORKERS) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    __atomic_store64__(vm_workers_word(), n as uint64);
+    $ret 0;
+}
+# host: puts an object on the board and returns its entry
+$fn: vmem_publish(int64 tenant, int64 id) -> int64 {
+    $if (vm_shared == 0) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    vm_big_enter();
+    $var: ptr r <- vm_tt_find(id);
+    $var: int64 slot <- 0 - 1;
+    $if (r as int64 != 0 && !vm_row_has(r, VM_F_FREED) && !vm_row_has(r, VM_F_COMPRESSED) && !vm_row_has(r, VM_F_DELTA) && vm_rd(r, TR_TENANT) == tenant) {
+        $var: int64 k <- 0;
+        $while (k < vm_published && vm_rd(vm_board(k), 0) != 0) { k <- k + 1; }
+        $if (k < SH_BOARD_SLOTS) {
+            $var: ptr b <- vm_board(k);
+            vm_wr(b, 8, vm_row_index(r)); vm_wr(b, 16, vm_row_phys(r)); vm_wr(b, 24, vm_rd(r, TR_LEN));
+            __atomic_store64__(b, id as uint64);
+            $if (k == vm_published) { vm_published <- k + 1; }
+            slot <- k;
+        }
+    }
+    vm_big_leave();
+    $if (slot < 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $ret slot;
+}
+# host: takes an entry off the board
+$fn: vmem_unpublish(int64 slot) -> void {
+    vm_big_enter();
+    $if (slot >= 0 && slot < vm_published) { __atomic_store64__(vm_board(slot), 0); }
+    vm_big_leave();
+}
+# host: a worker has died; nothing is held by it any more
+$fn: vmem_worker_dead(int64 w) -> void {
+    $if (w < 0 || w >= VM_WORKERS) { $ret; }
+    $var: int64 k <- 0;
+    $while (k < VM_HOLD_CELLS) { __atomic_store64__(vm_hold_cell(w, k), 0); k <- k + 1; }
+}
+
+# worker: the address of the published object, held until shared_use_end; 0 when the object is being moved (ask again), negative when the entry does
+# not name this object any more or the request is wrong
+$fn: shared_use_begin(int64 w, int64 cell, int64 slot, int64 id, int64 size) -> int64 {
+    $if (w < 0 || w >= VM_WORKERS || cell < 0 || cell >= VM_HOLD_CELLS || slot < 0 || slot >= SH_BOARD_SLOTS || id <= 0 || size < 0) { $ret 0 - VM_E_INDEX_BOUNDS; }
+    $var: ptr mine <- vm_hold_cell(w, cell);
+    $if (__atomic_load64__(mine) != 0) { $ret 0 - VM_E_POLICY_VIOLATION; }
+    $var: ptr b <- vm_board(slot);
+    $if (__atomic_load64__(b) != id as uint64) { $ret 0 - VM_E_STALE_ADDR_REF; }
+    $var: int64 idx <- vm_rd(b, 8);
+    $var: uint64 posted <- __atomic_add64__(mine, (idx + 1) as uint64);
+    $var: uint64 v <- __atomic_load64__(vm_row_ver(idx));
+    $if ((v & 1) != 0) { __atomic_store64__(mine, 0); $ret 0; }
+    $if (__atomic_load64__(b) != id as uint64 || size > vm_rd(b, 24)) { __atomic_store64__(mine, 0); $ret 0 - VM_E_STALE_ADDR_REF; }
+    $ret vm_rd(b, 16);
+}
+$fn: shared_use_end(int64 w, int64 cell) -> void {
+    $if (w >= 0 && w < VM_WORKERS && cell >= 0 && cell < VM_HOLD_CELLS) { __atomic_store64__(vm_hold_cell(w, cell), 0); }
+}

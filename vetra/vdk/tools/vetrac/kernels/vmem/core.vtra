@@ -363,7 +363,9 @@ $fn: vm_big_enter() -> void {
         $if (spins >= 64) { spins <- 0; $sys_call(24); }
     }
 }
-$fn: vm_big_leave() -> void { $var: uint64 was <- __atomic_add64__((&vm_big_serving) as ptr, 1); }
+$fn: vm_big_leave() -> void {
+    $if (vm_shared != 0) { vm_board_settle(); }
+    $var: uint64 was <- __atomic_add64__((&vm_big_serving) as ptr, 1); }
 $fn: vm_u8(ptr p) -> int64 { $ret load_u8(p) as int64; }
 $fn: vm_rd(ptr p, int64 o) -> int64 { $ret load_i64(p + o); }
 $fn: vm_wr(ptr p, int64 o, int64 v) -> void { store_i64(p + o, v); }
@@ -921,7 +923,8 @@ $fn: vm_slab_class(int64 n, int64 align) -> int64 {
 $fn: vm_tier_setup(int64 t, int64 bytes, int64 kind, int64 latency_ns, int64 bandwidth_mb) -> int64 {
     $var: ptr d <- vm_tier(t);
     $var: int64 b <- vm_align_up(bytes, VM_PAGE);
-    $var: ptr base <- vm_map_chain(b);
+    $var: ptr base <- 0 as ptr;
+    $if (vm_shared != 0) { base <- vm_map_shared(b); } $else { base <- vm_map_chain(b); }
     $if (base as int64 == 0) { vm_wr(d, TD_PRESENT, 0); vm_wr(d, TD_ABSENT_REASON, 1); $if ((vm_deny_mask & VM_DENY_MAP) != 0) { $ret vm_fail(VM_E_BACKEND_CALL_FAILED); } $ret vm_fail(VM_E_TIER_UNAVAILABLE); }
     $var: int64 pages <- div_trunc(b, VM_PAGE);
     $var: ptr meta <- vm_map_chain(pages * 2 + 4096);
@@ -1177,6 +1180,13 @@ $var: int64 vm_static_used <- 0;
 $fn: vm_set_deny_mask(int64 m) -> void { vm_deny_mask <- m; }
 $fn: vm_set_static_arena(ptr base, int64 len) -> void { vm_static_base <- base as int64; vm_static_len <- len; vm_static_used <- 0; }
 # a mapping with the chain: the system call, else the static arena, else nothing
+# a mapping that forked processes share, or zero
+$fn: vm_map_shared(int64 bytes) -> ptr {
+    $if ((vm_deny_mask & VM_DENY_MAP) != 0) { $ret 0 as ptr; }
+    $var: int64 r <- $sys_call(9, 0, bytes, 3, 33, 0 - 1, 0);
+    $if (r < 0 && r > 0 - 4096) { $ret 0 as ptr; }
+    $ret r as ptr;
+}
 $fn: vm_map_chain(int64 bytes) -> ptr {
     $if ((vm_deny_mask & VM_DENY_MAP) == 0) {
         $var: int64 r <- $sys_mmap(bytes);
@@ -1386,11 +1396,47 @@ $const: int64 VM_HOLD_CELLS <- 8;
 $var: Arr[uint64:512] vm_hold_cells;        # one cache line of cells for each worker
 $var: Arr[uint64:65536] vm_row_vers;
 $var: uint64 vm_worker_count;
+# When the workers are processes, what they and the host both touch lives in one shared mapping (see shared.vtra); zero while they are threads.
+$var: int64 vm_shared;
+$const: int64 SH_WORKERS <- 0;             # offsets in the mapping
+$const: int64 SH_HOLDS <- 64;
+$const: int64 SH_VERS <- 8192;
+$const: int64 SH_BOARD <- 532480;          # after 65536 versions
+$const: int64 SH_QUEUES <- 548864;         # after 256 board entries of 64 bytes
+$const: int64 SH_BOARD_SLOTS <- 256;
+$var: int64 vm_published;                  # board entries in use; the host's own count
+$fn: vm_workers_word() -> ptr { $if (vm_shared != 0) { $ret (vm_shared + SH_WORKERS) as ptr; } $ret (&vm_worker_count) as ptr; }
+$fn: vm_board(int64 slot) -> ptr { $ret (vm_shared + SH_BOARD + slot * 64) as ptr; }
+# an entry of the board: handle, row, address, length. Written by the host only, while the version of the row is odd or the lock is held.
+$fn: vm_board_publish(int64 idx, ptr row) -> void {
+    $var: int64 k <- 0;
+    $while (k < vm_published) {
+        $var: ptr b <- vm_board(k);
+        $if (vm_rd(b, 8) == idx && vm_rd(b, 0) != 0) {
+            $if (vm_rd(b, 0) != vm_rd(row, TR_ID) || vm_row_has(row, VM_F_FREED) || vm_row_has(row, VM_F_COMPRESSED) || vm_row_has(row, VM_F_DELTA)) { vm_wr(b, 0, 0); }
+            $else { vm_wr(b, 16, vm_row_phys(row)); vm_wr(b, 24, vm_rd(row, TR_LEN)); }
+        }
+        k <- k + 1;
+    }
+}
+# a mover that marked a published object and then left it alone must not leave the workers refused: nothing moves once the lock is let go
+$fn: vm_board_settle() -> void {
+    $var: int64 k <- 0;
+    $while (k < vm_published) {
+        $var: ptr b <- vm_board(k);
+        $if (vm_rd(b, 0) != 0) {
+            $var: ptr v <- vm_row_ver(vm_rd(b, 8));
+            $var: uint64 now <- __atomic_load64__(v);
+            $if ((now & 1) != 0) { __atomic_store64__(v, now + 1); }
+        }
+        k <- k + 1;
+    }
+}
 $var: Arr[uint64:65536] vm_row_gones;       # the handle of an object that was freed into the cache of a worker
 $fn: vm_row_index(ptr row) -> int64 { $ret div_trunc((row as int64) - vm_rd(vm_ctl(), VC_TRANS), TR_SIZE); }
-$fn: vm_row_ver(int64 idx) -> ptr { $ret ((&vm_row_vers) as ptr) + (idx & 65535) * 8; }
+$fn: vm_row_ver(int64 idx) -> ptr { $if (vm_shared != 0) { $ret (vm_shared + SH_VERS + (idx & 65535) * 8) as ptr; } $ret ((&vm_row_vers) as ptr) + (idx & 65535) * 8; }
 $fn: vm_row_gone(int64 idx) -> ptr { $ret ((&vm_row_gones) as ptr) + (idx & 65535) * 8; }
-$fn: vm_hold_cell(int64 w, int64 cell) -> ptr { $ret ((&vm_hold_cells) as ptr) + (w * VM_HOLD_CELLS + cell) * 8; }
+$fn: vm_hold_cell(int64 w, int64 cell) -> ptr { $if (vm_shared != 0) { $ret (vm_shared + SH_HOLDS + (w * VM_HOLD_CELLS + cell) * 8) as ptr; } $ret ((&vm_hold_cells) as ptr) + (w * VM_HOLD_CELLS + cell) * 8; }
 # for every move and free: true when the object is pinned or in use; false means no worker can reach its old place any more. Called under the lock.
 $fn: vm_held(ptr tr) -> bool {
     $if (vm_rd(tr, TR_PINS) > 0) { $ret true; }
@@ -1399,7 +1445,7 @@ $fn: vm_held(ptr tr) -> bool {
     # odd, whoever else is doing the same: the swap is a full barrier, so the cells are read after it
     $var: uint64 was <- __atomic_load64__(v);
     $while (__atomic_cas64__(v, was, was | 1) != was) { was <- __atomic_load64__(v); }
-    $var: int64 n <- __atomic_load64__((&vm_worker_count) as ptr) as int64;
+    $var: int64 n <- __atomic_load64__(vm_workers_word()) as int64;
     $var: int64 w <- 0;
     $while (w < n && w < VM_WORKERS) {
         $var: int64 k <- 0;
@@ -1416,6 +1462,8 @@ $fn: vm_row_commit(ptr row) -> void {
     vm_mem_copy(vm_tt_base(2) + idx * TR_SIZE, row, TR_SIZE);
     # the entry is settled again, under a new version: what a worker remembered of the old one no longer counts
     $var: ptr v <- vm_row_ver(idx);
+    # the board is brought up to date before the version says the entry is settled
+    $if (vm_shared != 0) { vm_board_publish(idx, row); }
     __atomic_store64__(v, (__atomic_load64__(v) | 1) + 1);
 }
 $fn: vm_row_ok(ptr row) -> bool { $ret vm_rd(row, TR_CRC) == vm_row_crc(row); }
@@ -2566,7 +2614,9 @@ $fn: vm_release_pages(int64 t, int64 first, int64 count) -> int64 {
             $var: int64 addr <- vm_page_addr(t, i);
             $var: int64 len <- (j - i) * VM_PAGE;
             $var: int64 ok <- 0 - 1;
-            $if ((vm_deny_mask & VM_DENY_MAP) == 0 && vm_static_base == 0) { ok <- $sys_mmap_at(addr, len, 3); }
+            # a shared range keeps its mapping and gives its pages back; a private one is mapped afresh
+            $if (vm_shared != 0) { $if ($sys_call(28, addr, len, 9) == 0) { ok <- addr; } }
+            $else $if ((vm_deny_mask & VM_DENY_MAP) == 0 && vm_static_base == 0) { ok <- $sys_mmap_at(addr, len, 3); }
             $if (ok != addr) { vm_mem_zero(vm_p(addr), len); }
             $var: int64 k <- i;
             $while (k < j) { vm_page_set_committed(t, k, 0); k <- k + 1; }
