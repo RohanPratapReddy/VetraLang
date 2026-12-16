@@ -4,6 +4,7 @@ $lang: 6;
 # ============================================================================
 $import: ./t::{ DsumText, DsumPipe };
 $import: ./bd;
+$import: ../../../special/catalog_functions;
 $import: ../../../../../stdlib/math/core;
 
 $fn: r_2_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret p[0]; }
@@ -24,10 +25,10 @@ $fn: r_84_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64])
 $fn: r_86_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] * gs_binom_2(x, p[0])); }
 $fn: r_87_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_binom_2(x, p[1]) * gs_binom_2(p[1], p[0])); }
 $fn: r_88_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64((x + p[1]), p[0]); }
-$fn: r_136_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_d_2(p[0], x); }
-$fn: r_137_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_d_2(x, x); }
-$fn: r_138_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_n_2(x, p[0]); }
-$fn: r_148_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_v_2_1(gs_binom_2((2.0 * x), x)); }
+$fn: r_136_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_delannoy(p[0], x); }
+$fn: r_137_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_delannoy(x, x); }
+$fn: r_138_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_narayana(x, p[0]); }
+$fn: r_148_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_valuation2(gs_binom_2((2.0 * x), x)); }
 $fn: r_159_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_h__1((x + 1.0)); }
 $fn: r_164_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[0], 0.0); }
 $fn: r_165_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(p[0], x); }
@@ -39,24 +40,24 @@ $fn: r_207_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]
 $fn: r_223_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_c_q_1(p[0]); }
 $fn: r_227_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(x, p[0]) - 1.0); }
 $fn: r_235_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_floor_f64((math_floor_f64((x / p[0])) / p[1])); }
-$fn: r_236_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_ceiling_1(x); }
+$fn: r_236_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_ceiling(x); }
 $fn: r_247_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_f_4(x, p[2], p[0], p[1]); }
-$fn: r_253_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_s_2(p[0], x); }
-$fn: r_254_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_s_2(p[0], x) + gs_s_2(x, p[0])); }
-$fn: r_255_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_s_2((p[0] + x), x); }
-$fn: r_257_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_s_2(2.0, x); }
+$fn: r_253_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_dedekind_sum(p[0], x); }
+$fn: r_254_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (cat_dedekind_sum(p[0], x) + cat_dedekind_sum(x, p[0])); }
+$fn: r_255_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_dedekind_sum((p[0] + x), x); }
+$fn: r_257_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_dedekind_sum(2.0, x); }
 $fn: r_262_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_n_1(x); }
-$fn: r_263_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_r_2_1(x); }
-$fn: r_264_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_r_4_1(x); }
+$fn: r_263_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_squares2(x); }
+$fn: r_264_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_squares4(x); }
 $fn: r_268_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_j_k_1(x); }
 $fn: r_271_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(gs_mu_1(x), 2.0); }
 $fn: r_275_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_sigma_1(x); }
 $fn: r_277_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_p_1(x); }
 $fn: r_281_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_gcd_2(p[0], p[1]) * gs_lcm_2(p[0], p[1])); }
-$fn: r_285_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_q_1(x); }
+$fn: r_285_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_squarefree_count(x); }
 $fn: r_288_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_d_1(x); }
 $fn: r_289_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_m_1(x); }
-$fn: r_292_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_theta_1(x); }
+$fn: r_292_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_chebyshev_theta(x); }
 $fn: r_311_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_g_n_1(p[0]); }
 $fn: r_319_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_c__1((x + 1.0)) * p[0]); }
 $fn: r_325_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_t_1(x); }
@@ -64,7 +65,7 @@ $fn: r_340_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]
 $fn: r_362_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_zeta_1(x); }
 $fn: r_368_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_e_n_1(0.0); }
 $fn: r_373_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_zeta_1(0.0); }
-$fn: r_375_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_eta_1((0.0 - x)); }
+$fn: r_375_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_dirichlet_eta((0.0 - x)); }
 $fn: r_387_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((gs_f__1((x + 1.0)) * gs_f__1((x - 1.0))) - math_pow_f64(p[0], 2.0)); }
 $fn: r_388_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[0] * gs_f__1((x + 1.0))) - (gs_f__1((p[2] + 1.0)) * p[1])); }
 $fn: r_389_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_f__1((p[0] + x)); }
@@ -75,10 +76,10 @@ $fn: r_402_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]
 $fn: r_410_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_b__1((x + 1.0)); }
 $fn: r_414_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_s2_2(x, p[0]); }
 $fn: r_415_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_s2_2((x + 1.0), (p[0] + 1.0)); }
-$fn: r_416_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_c_2((x + 1.0), (p[0] + 1.0)); }
+$fn: r_416_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_stirling1((x + 1.0), (p[0] + 1.0)); }
 $fn: r_420_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_s2_2(x, 2.0); }
-$fn: r_422_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_a_2(x, p[0]); }
-$fn: r_424_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_l_2(x, p[0]); }
+$fn: r_422_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_eulerian(x, p[0]); }
+$fn: r_424_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_lah(x, p[0]); }
 $fn: r_431_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_p_1(((5.0 * x) + 4.0)); }
 $fn: r_438_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_p_n_1((1.0 + (2.0 * x))); }
 $fn: r_439_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_u_n_1(x); }
@@ -88,24 +89,24 @@ $fn: r_442_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]
 $fn: r_447_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_a__2(p[0], p[0]); }
 $fn: r_459_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (x * p[0]); }
 $fn: r_469_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret x; }
-$fn: r_516_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_b_1(x); }
+$fn: r_516_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_apery2(x); }
 $fn: r_517_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_c_1(x); }
 $fn: r_518_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((x + 2.0) * gs_cat__1((x + 1.0))); }
 $fn: r_525_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] * 1.0); }
 $fn: r_530_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_p_1(2.0); }
 $fn: r_544_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_b_n_1((x + p[0])); }
-$fn: r_554_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_sf_1(x); }
+$fn: r_554_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_superfactorial(x); }
 $fn: r_558_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_m_p_1(x); }
-$fn: r_562_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_d_1(math_pow_f64(10.0, x)); }
-$fn: r_563_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_pi_1(math_pow_f64(10.0, x)); }
+$fn: r_562_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_divisor_summatory(math_pow_f64(10.0, x)); }
+$fn: r_563_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_prime_count(math_pow_f64(10.0, x)); }
 $fn: r_564_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_phi_1(math_pow_f64(10.0, x)); }
 $fn: r_565_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_m_1(math_pow_f64(10.0, x)); }
-$fn: r_566_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_q_1(math_pow_f64(10.0, x)); }
-$fn: r_586_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((p[2] - p[0]) * fs[0]((p[0] - 1.0))) + ((((2.0 * p[0]) - p[2]) + ((p[1] - p[0]) * x)) * fs[0](p[0]))) + (gs_a_1((x - 1.0)) * fs[0]((p[0] + 1.0)))); }
+$fn: r_566_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_squarefree_count(math_pow_f64(10.0, x)); }
+$fn: r_586_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((((p[2] - p[0]) * fs[0]((p[0] - 1.0))) + ((((2.0 * p[0]) - p[2]) + ((p[1] - p[0]) * x)) * fs[0](p[0]))) + ((p[0] * (x - 1.0)) * fs[0]((p[0] + 1.0)))); }
 $fn: r_608_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / MATH_PI); }
 $fn: r_617_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_binom_2(x, p[0]) / math_pow_f64(2.0, x)); }
 $fn: r_623_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_s_1(p[0]); }
-$fn: r_624_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_pi_1(x); }
+$fn: r_624_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_prime_count(x); }
 $fn: r_625_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_phi_1(x); }
 $fn: r_627_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_s_1(x); }
 $fn: r_631_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(gs_eps__1((0.0 - 1.0)), x); }

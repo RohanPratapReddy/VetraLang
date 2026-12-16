@@ -5,6 +5,7 @@ $lang: 6;
 
 $import: ./t::{ GradText, GradPipe };
 $import: ./bd;
+$import: ../../special/catalog_functions;
 $import: ../../../../stdlib/math/core;
 
 $fn: x_1_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 0.0; }
@@ -261,11 +262,11 @@ $fn: x_257_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]
 $fn: x_258_d() -> GradText { $ret GradText { kind: 7, text: "Gamma(x) * (psi(x)**2 + psi_1(x))", var: "x" }; }
 $fn: x_259_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_gamma_1((x + 1.0)) * gs_psi_1((x + 1.0))); }
 $fn: x_260_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_psi_1(x); }
-$fn: x_261_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((0.0 - gs_psi_1(x)) / gs_gamma_1(x)); }
-$fn: x_262_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[0] * gs_gamma_1(((p[0] * x) + p[1]))) * gs_psi_1(((p[0] * x) + p[1]))); }
+$fn: x_261_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((0.0 - cat_digamma(x)) / gs_gamma_1(x)); }
+$fn: x_262_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[0] * gs_gamma_1(((p[0] * x) + p[1]))) * cat_digamma(((p[0] * x) + p[1]))); }
 $fn: x_263_d() -> GradText { $ret GradText { kind: 7, text: "wrt x: Gamma(x)*Gamma(y)*psi(x)", var: "x" }; }
 $fn: x_264_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((2.0 * (gs_gamma_1(x) * gs_gamma_1(x))) * gs_psi_1(x)); }
-$fn: x_265_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_gamma_1((x + (1.0 / 2.0))) * gs_psi_1((x + (1.0 / 2.0)))); }
+$fn: x_265_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_gamma_1((x + (1.0 / 2.0))) * cat_digamma((x + (1.0 / 2.0)))); }
 $fn: x_266_d() -> GradText { $ret GradText { kind: 7, text: "Gamma'(1/2) = -sqrt(pi)*(gamma_E + 2*ln(2))", var: "x" }; }
 $fn: x_267_d() -> GradText { $ret GradText { kind: 8, text: "-gamma_E", var: "x" }; }
 $fn: x_268_d() -> GradText { $ret GradText { kind: 8, text: "1 - gamma_E", var: "x" }; }
@@ -288,7 +289,7 @@ $fn: x_284_d() -> GradText { $ret GradText { kind: 7, text: "B * ((psi(x)-psi(x+
 $fn: x_285_d() -> GradText { $ret GradText { kind: 7, text: "wrt x: psi(x) - psi(x+y); wrt y: psi(y) - psi(x+y)", var: "x" }; }
 $fn: x_286_d() -> GradText { $ret GradText { kind: 7, text: "B(x,x) * 2 * (psi(x) - psi(2x))", var: "x" }; }
 $fn: x_287_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((0.0 - 1.0) / (x * x)); }
-$fn: x_288_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[2] * (((p[0] * gs_psi_1((p[0] * x))) + (p[1] * gs_psi_1((p[1] * x)))) - ((p[0] + p[1]) * gs_psi_1(((p[0] + p[1]) * x))))); }
+$fn: x_288_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[2] * (((p[0] * cat_digamma((p[0] * x))) + (p[1] * cat_digamma((p[1] * x)))) - ((p[0] + p[1]) * cat_digamma(((p[0] + p[1]) * x))))); }
 $fn: x_289_d() -> GradText { $ret GradText { kind: 7, text: "dB/da_i = B(a) * (psi(a_i) - psi(sum a_k))", var: "x" }; }
 $fn: x_290_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(x, (p[0] - 1.0)) * math_pow_f64((1.0 - x), (p[1] - 1.0))); }
 $fn: x_291_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((math_pow_f64(x, (p[0] - 1.0)) * math_pow_f64((1.0 - x), (p[1] - 1.0))) / p[2]); }
@@ -583,9 +584,9 @@ $fn: x_597_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]
 $fn: x_598_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret math_pow_f64(MATH_E, (0.0 - (x * x))); }
 $fn: x_599_d() -> GradText { $ret GradText { kind: 7, text: "H_(n-1)", var: "x" }; }
 $fn: x_600_d() -> GradText { $ret GradText { kind: 7, text: "Gamma(x) * psi(x) = Gamma(x) * psi_0(x)", var: "x" }; }
-$fn: x_601_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[0] * gs_gamma_1((p[0] * x))) * gs_psi_1((p[0] * x))); }
-$fn: x_602_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_gamma_1((x + p[0])) * gs_psi_1((x + p[0]))); }
-$fn: x_603_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[0] * math_pow_f64(gs_gamma_1(x), p[0])) * gs_psi_1(x)); }
+$fn: x_601_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[0] * gs_gamma_1((p[0] * x))) * cat_digamma((p[0] * x))); }
+$fn: x_602_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_gamma_1((x + p[0])) * cat_digamma((x + p[0]))); }
+$fn: x_603_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[0] * math_pow_f64(gs_gamma_1(x), p[0])) * cat_digamma(x)); }
 $fn: x_606_d() -> GradText { $ret GradText { kind: 8, text: "d/dx: B(x,y) * (psi(x) - psi(x+y)); d/dy: B(x,y) * (psi(y) - psi(x+y))", var: "x" }; }
 $fn: x_607_d() -> GradText { $ret GradText { kind: 7, text: "B(x, a) * (psi(x) - psi(x + a))", var: "x" }; }
 $fn: x_608_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(x, (p[0] - 1.0)) * math_pow_f64((1.0 - x), (p[1] - 1.0))); }
@@ -1522,7 +1523,7 @@ $fn: x_1550_d() -> GradText { $ret GradText { kind: 7, text: "d/dx[dedekind_eta_
 $fn: x_1551_d() -> GradText { $ret GradText { kind: 7, text: "a_(pn) + p**(k-1) a_(n/p)", var: "x" }; }
 $fn: x_1552_d() -> GradText { $ret GradText { kind: 8, text: "[f, g]_n = sum (-1)**r C(k+n-1, n-r) C(l+n-1, r) f^(r) g^(n-r)", var: "x" }; }
 $fn: x_1553_d() -> GradText { $ret GradText { kind: 7, text: "d/dx[derivative_of_gauss_hype(x)]", var: "x" }; }
-$fn: x_1554_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_psi_1((1.0 / 2.0)); }
+$fn: x_1554_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_digamma((1.0 / 2.0)); }
 $fn: x_1555_d() -> GradText { $ret GradText { kind: 7, text: "-sum (-1)**k ln(2k+1)(2k+1)**(-s)", var: "x" }; }
 $fn: x_1556_d() -> GradText { $ret GradText { kind: 8, text: "constant", var: "x" }; }
 $fn: x_1557_d() -> GradText { $ret GradText { kind: 7, text: "zeta'(3) = -sum ln(n)/n**3", var: "x" }; }
@@ -1905,7 +1906,7 @@ $fn: x_1937_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64
 $fn: x_1938_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (p[0] / (p[1] * (1.0 - p[1]))); }
 $fn: x_1939_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (MATH_PI * (gs_sec_1((MATH_PI * (p[0] - (1.0 / 2.0)))) * gs_sec_1((MATH_PI * (p[0] - (1.0 / 2.0)))))); }
 $fn: x_1940_d() -> GradText { $ret GradText { kind: 7, text: "1/(Gamma(g)*psi(g)) with g = g(y)", var: "x" }; }
-$fn: x_1941_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / gs_psi_1(fs[0](p[0]))); }
+$fn: x_1941_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / cat_digamma(fs[0](p[0]))); }
 $fn: x_1942_d() -> GradText { $ret GradText { kind: 7, text: "1/psi_1(g(y))", var: "x" }; }
 $fn: x_1943_d() -> GradText { $ret GradText { kind: 7, text: "g/sin(g) at g = g(y)", var: "x" }; }
 $fn: x_1944_d() -> GradText { $ret GradText { kind: 7, text: "g/e**g at g = g(y)", var: "x" }; }
@@ -2102,13 +2103,13 @@ $fn: x_2134_d() -> GradText { $ret GradText { kind: 7, text: "k**alpha * e**(k*x
 $fn: x_2135_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_sin_1((x + ((p[0] * MATH_PI) / 2.0))); }
 $fn: x_2136_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_cos_1((x + ((p[0] * MATH_PI) / 2.0))); }
 $fn: x_2137_d() -> GradText { $ret GradText { kind: 7, text: "-W(x)**2*(W(x) + 2) / (x**2*(1 + W(x))**3), x != 0", var: "x" }; }
-$fn: x_2138_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((0.0 - gs_gamma_1((1.0 - x))) * gs_psi_1((1.0 - x))); }
+$fn: x_2138_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((0.0 - gs_gamma_1((1.0 - x))) * cat_digamma((1.0 - x))); }
 $fn: x_2139_d() -> GradText { $ret GradText { kind: 8, text: "-pi**2 * cos(pi*x) / sin(pi*x)**2 (equals Gamma(x)*Gamma(1-x)*(psi(x) - psi(1-x)) = -pi*cot(pi*x)*Gamma(x)*Gamma(1-x))", var: "x" }; }
-$fn: x_2140_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((gs_gamma_1(x) / gs_gamma_1((x + p[0]))) * (gs_psi_1(x) - gs_psi_1((x + p[0])))); }
-$fn: x_2141_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((gs_gamma_1((x + p[0])) / gs_gamma_1((x + p[1]))) * (gs_psi_1((x + p[0])) - gs_psi_1((x + p[1])))); }
-$fn: x_2142_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((2.0 * gs_gamma_1((2.0 * x))) * gs_psi_1((2.0 * x))); }
+$fn: x_2140_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((gs_gamma_1(x) / gs_gamma_1((x + p[0]))) * (cat_digamma(x) - cat_digamma((x + p[0])))); }
+$fn: x_2141_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((gs_gamma_1((x + p[0])) / gs_gamma_1((x + p[1]))) * (cat_digamma((x + p[0])) - cat_digamma((x + p[1])))); }
+$fn: x_2142_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((2.0 * gs_gamma_1((2.0 * x))) * cat_digamma((2.0 * x))); }
 $fn: x_2143_d() -> GradText { $ret GradText { kind: 8, text: "Gamma(x)**2/Gamma(2*x) * (2*psi(x) - 2*psi(2*x)) = 2*B(x,x)*(psi(x) - psi(2*x))", var: "x" }; }
-$fn: x_2144_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((gs_gamma_1(x) * gs_gamma_1((x + (1.0 / 2.0)))) * (gs_psi_1(x) + gs_psi_1((x + (1.0 / 2.0))))); }
+$fn: x_2144_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((gs_gamma_1(x) * gs_gamma_1((x + (1.0 / 2.0)))) * (cat_digamma(x) + cat_digamma((x + (1.0 / 2.0))))); }
 $fn: x_2145_d(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((p[0] * gs_gamma_1((p[0] * x))) * gs_psi_1((p[0] * x))); }
 $fn: x_2146_d() -> GradText { $ret GradText { kind: 7, text: "C(2*x, x) * (2*psi(2*x + 1) - 2*psi(x + 1))", var: "x" }; }
 $fn: x_2147_d() -> GradText { $ret GradText { kind: 7, text: "(a)_x * psi(a + x)", var: "x" }; }

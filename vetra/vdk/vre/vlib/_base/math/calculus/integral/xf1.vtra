@@ -4,6 +4,7 @@ $lang: 6;
 # ============================================================================
 $import: ./t::{ IntgText, IntgPipe };
 $import: ./bd;
+$import: ../../special/catalog_functions;
 $import: ../../../../stdlib/math/core;
 
 $fn: x_1_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 0.0; }
@@ -112,9 +113,9 @@ $fn: x_113_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]
 $fn: x_114_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_cos_f64(x) / x); }
 $fn: x_115_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_exp_f64(x) / x); }
 $fn: x_116_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / math_ln_f64(x)); }
-$fn: x_117_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_gamma_1(x) * gs_psi_1(x)); }
-$fn: x_118_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_psi_1(x) * p[0]); }
-$fn: x_119_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_psi_1_1(x) * p[0]); }
+$fn: x_117_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_gamma_1(x) * cat_digamma(x)); }
+$fn: x_118_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (cat_digamma(x) * p[0]); }
+$fn: x_119_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (cat_trigamma(x) * p[0]); }
 $fn: x_121_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret fs[0](x); }
 $fn: x_122_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_pow_f64(x, p[0]) * math_exp_f64(x)); }
 $fn: x_123_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (((p[0] * math_pow_f64(x, (p[0] - 1.0))) + math_pow_f64(x, p[0])) * math_exp_f64(x)); }
@@ -132,7 +133,7 @@ $fn: x_135_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]
 $fn: x_137_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (fs[0](x) / (2.0 * math_sqrt_f64(fs[1](x)))); }
 $fn: x_138_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / (math_sin_f64(x) * math_cos_f64(x))); }
 $fn: x_139_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((1.0 / (1.0 + math_exp_f64((0.0 - x)))) * p[0]); }
-$fn: x_140_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_s_1(x) * (1.0 - gs_s_1(x))); }
+$fn: x_140_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (cat_sigmoid(x) * (1.0 - cat_sigmoid(x))); }
 $fn: x_141_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (math_ln_f64((1.0 + math_exp_f64(x))) * p[0]); }
 $fn: x_142_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 - math_pow_f64(math_tanh_f64(x), 2.0)); }
 $fn: x_143_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / (math_pow_f64(p[0], 2.0) + math_pow_f64(x, 2.0))); }
@@ -227,9 +228,9 @@ $fn: x_435_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]
 $fn: x_442_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (x * gs_erf_1(x)); }
 $fn: x_443_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_erf_1(((p[0] * x) + p[1])); }
 $fn: x_444_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (fs[0](x) * math_exp_f64((0.0 - math_pow_f64(gs_z_1(x), 2.0)))); }
-$fn: x_447_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_psi_1_1(x); }
-$fn: x_449_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((fs[0](x) * gs_gamma_1(fs[1](x))) * gs_psi_1(fs[1](x))); }
-$fn: x_450_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (fs[0](x) * gs_psi_1(fs[1](x))); }
+$fn: x_447_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret cat_trigamma(x); }
+$fn: x_449_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret ((fs[0](x) * gs_gamma_1(fs[1](x))) * cat_digamma(fs[1](x))); }
+$fn: x_450_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (fs[0](x) * cat_digamma(fs[1](x))); }
 $fn: x_454_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (gs_w_1(x) / x); }
 $fn: x_455_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret (1.0 / (x * (1.0 + gs_w_1(x)))); }
 $fn: x_456_f(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret gs_w_1(math_exp_f64(x)); }
