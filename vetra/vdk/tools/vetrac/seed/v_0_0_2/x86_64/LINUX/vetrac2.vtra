@@ -7,7 +7,10 @@ $lang: 6;
 ?/
 
 # the state of 64 MiB, then the buffer of the current token (a string literal may be up to 1 GiB; the pages are used only as far as the token fills them)
-$const: int64 ARENA_SIZE       <- 1140850688;
+$const: int64 ARENA_SIZE       <- 1149239296;
+# the table of constants (72 bytes an entry) lies behind everything else, in the last part of the arena
+$const: int64 OFF_CONSTS       <- 1140850688;
+$const: int64 CONSTS_MAX       <- 116508;
 $const: int64 OFF_TOK_BUF      <- 0x4000000;
 $const: int64 TOK_MAX          <- 1073741808;
 $const: int64 SRC_MAX          <- 1073741824;
@@ -925,7 +928,8 @@ $fn: find_enum_val(ptr st, int64 eidx, ptr vname) -> int64 {
 
 $fn: add_const(ptr st, ptr name, int64 val) -> void {
     $var: int64 cnt <- sg(st, 248);
-    $var: ptr cp <- st + 0xBC000 + cnt * 72;
+    $if (cnt >= CONSTS_MAX) { die_msg(st, "[ERR_BOOT_004] too many constants\n", 34); }
+    $var: ptr cp <- st + OFF_CONSTS + cnt * 72;
     str_copy(cp, name); store_i64(cp + 64, val);
     ss(st, 248, cnt + 1);
 }
@@ -934,7 +938,7 @@ $fn: find_const(ptr st, ptr name) -> int64 {
     $var: int64 cnt <- sg(st, 248);
     $var: int64 i <- 0;
     $while (i < cnt) {
-        $if (str_eq(st + 0xBC000 + i * 72, name) == 1) { $ret i; }
+        $if (str_eq(st + OFF_CONSTS + i * 72, name) == 1) { $ret i; }
         i <- i + 1;
     }
     $ret -1;
@@ -1269,7 +1273,7 @@ $fn: parse_primary_vbf(ptr st) -> void {
     }
     $var: int64 ci <- find_const(st, nm);
     $if (ci >= 0) {
-        vbf_push_const(st, load_i64(st + 0xBC000 + ci * 72 + 64));
+        vbf_push_const(st, load_i64(st + OFF_CONSTS + ci * 72 + 64));
         ss(st, 168, 64); ss(st, 176, 1); $ret;
     }
     die_msg(st, "[ERR_BOOT_004] ident\n", 21);
