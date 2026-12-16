@@ -45,6 +45,12 @@ Added `vetra_net/netaddr.vtra` (IP addresses and prefixes) and `vetra_net/dns.vt
 
 Go `syscall` and the Python modules over C headers now match the same constants by name: found 13,879, missing 284,923. Of the missing rows, 193,673 are third-party libraries, 25,642 Java, 17,614 Rust, 15,388 Python, 10,133 Go, 9,496 C++, 6,237 C and 5,452 JavaScript standard library. None of the new code has been compiled or run.
 
+## Testing (added later on 2026-12-16)
+
+The new and moved files compile, and `tests/vdk/vlib_run/run.sh` runs behaviour tests for part of them: random generator, hashes, `strconv`, paths, IP addresses, DNS messages, sorting, calendar, C and Go strings, bytes and Unicode (every code point), generated constants, `Parameter` dtypes, activations, special and numerical functions, `nn` gradients, layer outputs and losses. Fixed on the way: 19 files that did not compile, eight generators and hashes that trapped on overflow, and Go `unicode` predicates and case mappings that were wrong outside ASCII and Latin. Not behaviour tested: most calculus and discrete maths, live DNS queries, the older `ml` code.
+
+Open: the `bd.vtra` files under `_base/math` still hold 1,928 functions that return NaN as "not implemented" (from commit `3fb7b17a8`). The earlier math audit did not fill them.
+
 ## How it was checked
 
 `tools/ledger_audit.py` processes every row of every ledger table (`python3 -I tools/ledger_audit.py <output dir>`; it writes `rows.tsv`, one line per ledger row, `families.tsv`, `regress.tsv` and `summary.txt`). Two runs give identical output. `pdf_inventory.tsv` is checked against the ledger ids.
