@@ -1,0 +1,47 @@
+# functions with branches, several returns, variables of their own, loops and calls give the same values when they are copied into their callers
+$fn: clamp(int64 v, int64 lo, int64 hi) -> int64 { $if (v < lo) { $ret lo; } $if (v > hi) { $ret hi; } $ret v; }
+# a variable that only one path sets
+$fn: pick(int64 a, int64 b) -> int64 {
+    $var: int64 r;
+    $if (a > b) { r <- a - b; }
+    $ret r;
+}
+$fn: total(int64 n) -> int64 {
+    $var: int64 t <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) { t <- t + i; i <- i + 1; }
+    $ret t;
+}
+# unrolled once into itself and into its caller
+$fn: rec(int64 n, int64 a) -> int64 {
+    $if (n == 0) { $ret a; }
+    $if (a % 2 == 0) { $ret rec(n - 1, a // 2 + n); }
+    $ret rec(n - 1, a * 3 + 1) + n;
+}
+$fn: thrower(int64 x) -> int64 { $if (x > 3) { $throw 5, x; } $ret x; }
+$fn: wrapper(int64 x) -> int64 { $if (x < 0) { $ret 0; } $ret thrower(x) + 1; }
+$fn: caught() -> int64 {
+    $var: int64 sum <- 0;
+    $var: int64 i <- 0;
+    $while (i < 8) {
+        $try { sum <- sum + wrapper(i); } $catch (e: 5) { sum <- sum + 100 * e; }
+        i <- i + 1;
+    }
+    $ret sum;
+}
+$fn: run() -> int64 {
+    $var: int64 r <- 0;
+    $var: int64 i <- -50;
+    $while (i < 50) {
+        r <- r *% 31 +% (clamp(i, -10, 20) + pick(i, 3) * 1000 + total((i % 7 + 7) % 7) + pick(clamp(i, 0, 9), clamp(0 - i, 0, 9)));
+        i <- i + 1;
+    }
+    $ret r;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (run() != -3982352679309439395) { $ret 1; }
+    $if (rec(12, argc) != 75) { $ret 2; }
+    $if (rec(9, 40) != 53) { $ret 3; }
+    $if (caught() != 2210) { $ret 4; }
+    $ret 0;
+}
