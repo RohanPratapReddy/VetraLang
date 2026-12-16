@@ -1,0 +1,374 @@
+$lang: 6;
+# py_ntpath.vtra : the lexical functions of Python `ntpath` (Windows paths), with no access to the file system.
+# Where CPython asks for the current directory the caller passes it. Lower casing follows the Unicode simple mapping.
+$import: ./go_path;
+$import: ../container/string/string;
+$import: ../container/string/go_strings;
+
+$struct: _NtCut {
+    uint64 drive;     # the drive is cs[0 .. drive]
+    uint64 root;      # the root is cs[drive .. root], the rest follows
+}
+$fn: _nt_sep(c: uint32) -> bool { $ret c == '\\' || c == '/'; }
+$fn: _nt_find_sep(cs: &$list[uint32], from: uint64) -> uint64 {
+    $var: uint64 i <- from;
+    $while (i < cs.len() && !_nt_sep(cs[i])) { i <- i + 1; }
+    $ret i;
+}
+$fn: _nt_cut(cs: &$list[uint32]) -> _NtCut {
+    $var: uint64 n <- cs.len();
+    $if (n > 0 && _nt_sep(cs[0])) {
+        $if (n > 1 && _nt_sep(cs[1])) {
+            $var: uint64 start <- 2;
+            # \\?\UNC\ names the share after it
+            $if (n >= 8 && cs[2] == '?' && _nt_sep(cs[3]) && (cs[4] == 'U' || cs[4] == 'u') && (cs[5] == 'N' || cs[5] == 'n')
+                 && (cs[6] == 'C' || cs[6] == 'c') && _nt_sep(cs[7])) { start <- 8; }
+            $var: uint64 first <- _nt_find_sep(cs, start);
+            $if (first >= n) { $ret _NtCut { drive: n, root: n }; }
+            $var: uint64 second <- _nt_find_sep(cs, first + 1);
+            $if (second >= n) { $ret _NtCut { drive: n, root: n }; }
+            $ret _NtCut { drive: second, root: second + 1 };
+        }
+        $ret _NtCut { drive: 0, root: 1 };
+    }
+    $if (n > 1 && cs[1] == ':') {
+        $if (n > 2 && _nt_sep(cs[2])) { $ret _NtCut { drive: 2, root: 3 }; }
+        $ret _NtCut { drive: 2, root: 2 };
+    }
+    $ret _NtCut { drive: 0, root: 0 };
+}
+$fn: _nt_append(out: &mut $list[uint32], cs: &$list[uint32], from: uint64, to: uint64) -> void {
+    $var: uint64 i <- from;
+    $while (i < to) { out.push(cs[i]); i <- i + 1; }
+}
+$fn: _nt_str(cs: &$list[uint32]) -> VetraStr { $ret _gp_from(cs, 0, cs.len()); }
+$fn: _nt_slice(cs: &$list[uint32], from: uint64, to: uint64) -> $list[uint32] {
+    $var: $list[uint32] out <- [];
+    _nt_append(&mut out, cs, from, to);
+    $ret out;
+}
+# forward slashes written as backslashes
+$fn: _nt_back(cs: &$list[uint32]) -> $list[uint32] {
+    $var: $list[uint32] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) {
+        $if (cs[i] == '/') { out.push('\\'); } $else { out.push(cs[i]); }
+        i <- i + 1;
+    }
+    $ret out;
+}
+$fn: _nt_lower(cs: &$list[uint32]) -> $list[uint32] {
+    $var: VetraStr s <- _nt_str(cs);
+    $var: VetraStr low <- strings_to_lower(&s);
+    $ret low.chars();
+}
+$fn: _nt_same(a: &$list[uint32], b: &$list[uint32]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $if (a[i] != b[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: _nt_less(a: &$list[uint32], b: &$list[uint32]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < a.len() && i < b.len()) {
+        $if (a[i] != b[i]) { $ret a[i] < b[i]; }
+        i <- i + 1;
+    }
+    $ret a.len() < b.len();
+}
+# the non empty parts between backslashes
+$fn: _nt_parts(cs: &$list[uint32], from: uint64) -> $list[VetraStr] {
+    $var: $list[VetraStr] out <- $list[VetraStr]::new();
+    $var: uint64 i <- from;
+    $while (i < cs.len()) {
+        $if (cs[i] == '\\') { i <- i + 1; $continue; }
+        $var: uint64 end <- i;
+        $while (end < cs.len() && cs[end] != '\\') { end <- end + 1; }
+        out.push(_gp_from(cs, i, end));
+        i <- end;
+    }
+    $ret out;
+}
+$fn: _nt_is_dot(s: &VetraStr) -> bool {
+    $var: $list[uint32] c <- s.chars();
+    $ret c.len() == 1 && c[0] == '.';
+}
+$fn: _nt_is_dotdot(s: &VetraStr) -> bool {
+    $var: $list[uint32] c <- s.chars();
+    $ret c.len() == 2 && c[0] == '.' && c[1] == '.';
+}
+# prefix followed by the parts joined with backslashes
+$fn: _nt_build(prefix: &$list[uint32], parts: &$list[VetraStr], from: uint64, ups: uint64) -> VetraStr {
+    $var: $list[uint32] out <- _nt_slice(prefix, 0, prefix.len());
+    $var: bool any <- false;
+    $var: uint64 i <- 0;
+    $while (i < ups) {
+        $if (any) { out.push('\\'); }
+        out.push('.'); out.push('.');
+        any <- true;
+        i <- i + 1;
+    }
+    i <- from;
+    $while (i < parts.len()) {
+        $if (any) { out.push('\\'); }
+        $var: $list[uint32] c <- parts[i].chars();
+        _nt_append(&mut out, &c, 0, c.len());
+        any <- true;
+        i <- i + 1;
+    }
+    $ret _nt_str(&out);
+}
+
+$fn: ntpath_splitroot(p: &VetraStr) -> PathRoot {
+    $var: $list[uint32] cs <- p.chars();
+    $var: _NtCut c <- _nt_cut(&cs);
+    $ret PathRoot { drive: _gp_from(&cs, 0, c.drive), root: _gp_from(&cs, c.drive, c.root), tail: _gp_from(&cs, c.root, cs.len()) };
+}
+$fn: ntpath_splitdrive(p: &VetraStr) -> PathSplit {
+    $var: $list[uint32] cs <- p.chars();
+    $var: _NtCut c <- _nt_cut(&cs);
+    $ret PathSplit { dir: _gp_from(&cs, 0, c.drive), file: _gp_from(&cs, c.drive, cs.len()) };
+}
+$fn: ntpath_isabs(p: &VetraStr) -> bool {
+    $var: $list[uint32] cs <- p.chars();
+    $if (cs.len() >= 3 && cs[1] == ':' && _nt_sep(cs[2])) { $ret true; }
+    $ret cs.len() >= 2 && _nt_sep(cs[0]) && _nt_sep(cs[1]);
+}
+$fn: ntpath_normcase(p: &VetraStr) -> VetraStr {
+    $var: $list[uint32] cs <- p.chars();
+    $var: $list[uint32] b <- _nt_back(&cs);
+    $var: $list[uint32] low <- _nt_lower(&b);
+    $ret _nt_str(&low);
+}
+# parts[0] joined with every later part; a rooted part or another drive starts again
+$fn: ntpath_join(parts: &$list[VetraStr]) -> VetraStr {
+    $var: $list[uint32] drive <- [];
+    $var: $list[uint32] root <- [];
+    $var: $list[uint32] path <- [];
+    $var: uint64 k <- 0;
+    $while (k < parts.len()) {
+        $var: $list[uint32] cs <- parts[k].chars();
+        $var: _NtCut c <- _nt_cut(&cs);
+        $var: $list[uint32] d <- _nt_slice(&cs, 0, c.drive);
+        $var: $list[uint32] r <- _nt_slice(&cs, c.drive, c.root);
+        $var: $list[uint32] t <- _nt_slice(&cs, c.root, cs.len());
+        $var: bool restart <- k == 0;
+        $if (k > 0 && r.len() > 0) {
+            $if (d.len() > 0 || drive.len() == 0) { drive <- _nt_slice(&d, 0, d.len()); }
+            root <- _nt_slice(&r, 0, r.len());
+            path <- _nt_slice(&t, 0, t.len());
+            k <- k + 1;
+            $continue;
+        }
+        $if (k > 0 && d.len() > 0 && !_nt_same(&d, &drive)) {
+            $var: $list[uint32] a <- _nt_lower(&d);
+            $var: $list[uint32] b <- _nt_lower(&drive);
+            $if (!_nt_same(&a, &b)) { restart <- true; } $else { drive <- _nt_slice(&d, 0, d.len()); }
+        }
+        $if (restart) {
+            drive <- _nt_slice(&d, 0, d.len());
+            root <- _nt_slice(&r, 0, r.len());
+            path <- _nt_slice(&t, 0, t.len());
+        } $else {
+            $if (path.len() > 0 && !_nt_sep(path[path.len() - 1])) { path.push('\\'); }
+            _nt_append(&mut path, &t, 0, t.len());
+        }
+        k <- k + 1;
+    }
+    $var: $list[uint32] out <- _nt_slice(&drive, 0, drive.len());
+    $if (path.len() > 0 && root.len() == 0 && drive.len() > 0 && drive[drive.len() - 1] != ':' && !_nt_sep(drive[drive.len() - 1])) {
+        out.push('\\');
+    } $else {
+        _nt_append(&mut out, &root, 0, root.len());
+    }
+    _nt_append(&mut out, &path, 0, path.len());
+    $ret _nt_str(&out);
+}
+$fn: ntpath_split(p: &VetraStr) -> PathSplit {
+    $var: $list[uint32] cs <- p.chars();
+    $var: _NtCut c <- _nt_cut(&cs);
+    $var: uint64 i <- cs.len();
+    $while (i > c.root && !_nt_sep(cs[i - 1])) { i <- i - 1; }
+    $var: uint64 end <- i;
+    $while (end > c.root && _nt_sep(cs[end - 1])) { end <- end - 1; }
+    $ret PathSplit { dir: _gp_from(&cs, 0, end), file: _gp_from(&cs, i, cs.len()) };
+}
+$fn: ntpath_basename(p: &VetraStr) -> VetraStr { $var: PathSplit s <- ntpath_split(p); $ret s.file; }
+$fn: ntpath_dirname(p: &VetraStr) -> VetraStr { $var: PathSplit s <- ntpath_split(p); $ret s.dir; }
+# leading dots of the last element do not start an extension
+$fn: ntpath_splitext(p: &VetraStr) -> PathExt {
+    $var: $list[uint32] cs <- p.chars();
+    $var: uint64 first <- cs.len();
+    $while (first > 0 && !_nt_sep(cs[first - 1])) { first <- first - 1; }
+    $while (first < cs.len() && cs[first] == '.') { first <- first + 1; }
+    $var: uint64 i <- cs.len();
+    $while (i > first) {
+        i <- i - 1;
+        $if (cs[i] == '.') { $ret PathExt { root: _gp_from(&cs, 0, i), ext: _gp_from(&cs, i, cs.len()) }; }
+    }
+    $ret PathExt { root: p.to_owned(), ext: VetraStr::new() };
+}
+$fn: ntpath_normpath(p: &VetraStr) -> VetraStr {
+    $var: $list[uint32] raw <- p.chars();
+    $var: $list[uint32] cs <- _nt_back(&raw);
+    $var: _NtCut c <- _nt_cut(&cs);
+    $var: $list[VetraStr] parts <- _nt_parts(&cs, c.root);
+    $var: $list[VetraStr] kept <- $list[VetraStr]::new();
+    $var: uint64 count <- 0;      # elements of kept in use
+    $var: uint64 ups <- 0;        # leading ".." that stay
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $if (_nt_is_dotdot(&parts[i])) {
+            $if (count > 0) { count <- count - 1; }
+            $elif (c.root == c.drive) { ups <- ups + 1; }
+        } $elif (!_nt_is_dot(&parts[i])) {
+            $if (count < kept.len()) { kept[count] <- parts[i].to_owned(); } $else { kept.push(parts[i].to_owned()); }
+            count <- count + 1;
+        }
+        i <- i + 1;
+    }
+    $var: $list[VetraStr] live <- $list[VetraStr]::new();
+    i <- 0;
+    $while (i < count) { live.push(kept[i].to_owned()); i <- i + 1; }
+    $var: $list[uint32] prefix <- _nt_slice(&cs, 0, c.root);
+    $if (prefix.len() == 0 && live.len() == 0 && ups == 0) { $ret _gp_lit('.'); }
+    $ret _nt_build(&prefix, &live, 0, ups);
+}
+$fn: ntpath_abspath(p: &VetraStr, cwd: &VetraStr) -> VetraStr {
+    $if (ntpath_isabs(p)) { $ret ntpath_normpath(p); }
+    $var: $list[VetraStr] both <- $list[VetraStr]::new();
+    both.push(cwd.to_owned());
+    both.push(p.to_owned());
+    $var: VetraStr joined <- ntpath_join(&both);
+    $ret ntpath_normpath(&joined);
+}
+# not ok when p is empty or the two paths are on different drives
+$fn: ntpath_relpath(p: &VetraStr, start: &VetraStr, cwd: &VetraStr) -> PathRel {
+    $if (p.len() == 0) { $ret PathRel { path: VetraStr::new(), ok: false }; }
+    $var: VetraStr sa <- ntpath_abspath(start, cwd);
+    $var: VetraStr pa <- ntpath_abspath(p, cwd);
+    $var: $list[uint32] sc <- sa.chars();
+    $var: $list[uint32] pc <- pa.chars();
+    $var: _NtCut s <- _nt_cut(&sc);
+    $var: _NtCut t <- _nt_cut(&pc);
+    $var: $list[uint32] sd <- _nt_slice(&sc, 0, s.drive);
+    $var: $list[uint32] pd <- _nt_slice(&pc, 0, t.drive);
+    $var: $list[uint32] sdl <- _nt_lower(&sd);
+    $var: $list[uint32] pdl <- _nt_lower(&pd);
+    $if (!_nt_same(&sdl, &pdl)) { $ret PathRel { path: VetraStr::new(), ok: false }; }
+    $var: $list[VetraStr] from <- _nt_parts(&sc, s.root);
+    $var: $list[VetraStr] to <- _nt_parts(&pc, t.root);
+    $var: uint64 i <- 0;
+    $while (i < from.len() && i < to.len()) {
+        $var: $list[uint32] a <- from[i].chars();
+        $var: $list[uint32] b <- to[i].chars();
+        $var: $list[uint32] al <- _nt_lower(&a);
+        $var: $list[uint32] bl <- _nt_lower(&b);
+        $if (!_nt_same(&al, &bl)) { $break; }
+        i <- i + 1;
+    }
+    $if (from.len() == i && to.len() == i) { $ret PathRel { path: _gp_lit('.'), ok: true }; }
+    $var: $list[uint32] none <- [];
+    $ret PathRel { path: _nt_build(&none, &to, i, from.len() - i), ok: true };
+}
+# not ok for an empty list, or paths that differ in drive or in being rooted
+$fn: ntpath_commonpath(paths: &$list[VetraStr]) -> PathRel {
+    $var: PathRel bad <- PathRel { path: VetraStr::new(), ok: false };
+    $if (paths.len() == 0) { $ret bad; }
+    $var: $list[uint32] raw <- paths[0].chars();
+    $var: $list[uint32] first <- _nt_back(&raw);
+    $var: _NtCut f <- _nt_cut(&first);
+    $var: $list[uint32] low0 <- _nt_lower(&first);
+    $var: $list[VetraStr] all <- _nt_parts(&first, f.root);
+    $var: $list[VetraStr] common <- $list[VetraStr]::new();
+    $var: uint64 i <- 0;
+    $while (i < all.len()) {
+        $if (!_nt_is_dot(&all[i])) { common.push(all[i].to_owned()); }
+        i <- i + 1;
+    }
+    $var: uint64 keep <- common.len();
+    $var: uint64 k <- 1;
+    $while (k < paths.len()) {
+        $var: $list[uint32] r <- paths[k].chars();
+        $var: $list[uint32] b <- _nt_back(&r);
+        $var: $list[uint32] low <- _nt_lower(&b);
+        $var: _NtCut c <- _nt_cut(&low);
+        $var: $list[uint32] d0 <- _nt_slice(&low0, 0, f.drive);
+        $var: $list[uint32] d1 <- _nt_slice(&low, 0, c.drive);
+        $if (!_nt_same(&d0, &d1) || c.root - c.drive != f.root - f.drive) { $ret bad; }
+        $var: $list[VetraStr] mine <- _nt_parts(&low, c.root);
+        $var: uint64 j <- 0;
+        $var: uint64 m <- 0;
+        $while (m < mine.len() && j < keep) {
+            $if (_nt_is_dot(&mine[m])) { m <- m + 1; $continue; }
+            $var: $list[uint32] x <- common[j].chars();
+            $var: $list[uint32] xl <- _nt_lower(&x);
+            $var: $list[uint32] y <- mine[m].chars();
+            $if (!_nt_same(&xl, &y)) { $break; }
+            j <- j + 1;
+            m <- m + 1;
+        }
+        keep <- j;
+        k <- k + 1;
+    }
+    $var: $list[VetraStr] out <- $list[VetraStr]::new();
+    i <- 0;
+    $while (i < keep) { out.push(common[i].to_owned()); i <- i + 1; }
+    $var: $list[uint32] prefix <- _nt_slice(&first, 0, f.root);
+    $ret PathRel { path: _nt_build(&prefix, &out, 0, 0), ok: true };
+}
+# a trailing dot or space, a reserved character or a device name in any element after the drive
+$fn: ntpath_isreserved(p: &VetraStr) -> bool {
+    $var: $list[uint32] raw <- p.chars();
+    $var: $list[uint32] cs <- _nt_back(&raw);
+    $var: _NtCut c <- _nt_cut(&cs);
+    $var: $list[VetraStr] parts <- _nt_parts(&cs, c.root);
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $var: $list[uint32] n <- parts[i].chars();
+        $if (_nt_reserved_name(&n)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: _nt_reserved_name(n: &$list[uint32]) -> bool {
+    $var: uint64 len <- n.len();
+    $if (len == 0) { $ret false; }
+    $if (n[len - 1] == '.' || n[len - 1] == ' ') {
+        $ret !((len == 1 && n[0] == '.') || (len == 2 && n[0] == '.' && n[1] == '.'));
+    }
+    $var: uint64 i <- 0;
+    $while (i < len) {
+        $var: uint32 ch <- n[i];
+        $if (ch < 32 || ch == '"' || ch == '*' || ch == ':' || ch == '<' || ch == '>' || ch == '?' || ch == '|') { $ret true; }
+        i <- i + 1;
+    }
+    $var: uint64 end <- 0;
+    $while (end < len && n[end] != '.') { end <- end + 1; }
+    $while (end > 0 && n[end - 1] == ' ') { end <- end - 1; }
+    $if (end < 3 || end > 7) { $ret false; }
+    $var: $list[uint32] u <- [];
+    i <- 0;
+    $while (i < end) {
+        $var: uint32 ch <- n[i];
+        $if (ch >= 'a' && ch <= 'z') { ch <- ch - 32; }
+        u.push(ch);
+        i <- i + 1;
+    }
+    $if (end == 3) {
+        $ret (u[0] == 'C' && u[1] == 'O' && u[2] == 'N') || (u[0] == 'P' && u[1] == 'R' && u[2] == 'N')
+             || (u[0] == 'A' && u[1] == 'U' && u[2] == 'X') || (u[0] == 'N' && u[1] == 'U' && u[2] == 'L');
+    }
+    $if (end == 4) {
+        # COM1..COM9 and LPT1..LPT9, also with superscript one, two and three
+        $var: bool digit <- (u[3] >= '1' && u[3] <= '9') || u[3] == 0xB9 || u[3] == 0xB2 || u[3] == 0xB3;
+        $ret digit && ((u[0] == 'C' && u[1] == 'O' && u[2] == 'M') || (u[0] == 'L' && u[1] == 'P' && u[2] == 'T'));
+    }
+    $if (end == 6) { $ret u[0] == 'C' && u[1] == 'O' && u[2] == 'N' && u[3] == 'I' && u[4] == 'N' && u[5] == '$'; }
+    $if (end == 7) { $ret u[0] == 'C' && u[1] == 'O' && u[2] == 'N' && u[3] == 'O' && u[4] == 'U' && u[5] == 'T' && u[6] == '$'; }
+    $ret false;
+}
+$export: $all;

@@ -1,0 +1,260 @@
+$lang: 6;
+# go_bits.vtra : Go `math/bits`. Go `uint` is 64 bits wide. The two and three result forms return a struct.
+$import: ../../../stdlib/math/elementary/int_wide;
+
+$struct: Bits64Pair {
+    uint64 first;
+    uint64 second;
+}
+$struct: Bits32Pair {
+    uint32 first;
+    uint32 second;
+}
+$fn: bits_len8(x: uint8) -> int64 {
+    $var: uint64 v <- x as uint64;
+    $var: int64 n <- 0;
+    $while (v != 0) { n <- n + 1; v <- v >&s 1; }
+    $ret n;
+}
+$fn: bits_leading_zeros8(x: uint8) -> int64 { $ret 8 - bits_len8(x); }
+$fn: bits_trailing_zeros8(x: uint8) -> int64 {
+    $var: uint64 v <- x as uint64;
+    $if (v == 0) { $ret 8; }
+    $var: int64 n <- 0;
+    $while ((v & 1) == 0) { n <- n + 1; v <- v >&s 1; }
+    $ret n;
+}
+$fn: bits_ones_count8(x: uint8) -> int64 {
+    $var: uint64 v <- x as uint64;
+    $var: int64 n <- 0;
+    $while (v != 0) { n <- n + (v & 1) as int64; v <- v >&s 1; }
+    $ret n;
+}
+$fn: bits_reverse8(x: uint8) -> uint8 {
+    $var: uint64 v <- x as uint64;
+    $var: uint64 r <- 0;
+    $var: int64 i <- 0;
+    $while (i < 8) { r <- (r <&s 1) | (v & 1); v <- v >&s 1; i <- i + 1; }
+    $ret r as uint8;
+}
+# a negative k rotates right
+$fn: bits_rotate_left8(x: uint8, k: int64) -> uint8 {
+    $var: uint64 n <- (((k % 8) + 8) % 8) as uint64;
+    $if (n == 0) { $ret x; }
+    $var: uint64 v <- x as uint64;
+    $ret (((v <&s n) | (v >&s (8 - n))) & 0xFF) as uint8;
+}
+$fn: bits_len16(x: uint16) -> int64 {
+    $var: uint64 v <- x as uint64;
+    $var: int64 n <- 0;
+    $while (v != 0) { n <- n + 1; v <- v >&s 1; }
+    $ret n;
+}
+$fn: bits_leading_zeros16(x: uint16) -> int64 { $ret 16 - bits_len16(x); }
+$fn: bits_trailing_zeros16(x: uint16) -> int64 {
+    $var: uint64 v <- x as uint64;
+    $if (v == 0) { $ret 16; }
+    $var: int64 n <- 0;
+    $while ((v & 1) == 0) { n <- n + 1; v <- v >&s 1; }
+    $ret n;
+}
+$fn: bits_ones_count16(x: uint16) -> int64 {
+    $var: uint64 v <- x as uint64;
+    $var: int64 n <- 0;
+    $while (v != 0) { n <- n + (v & 1) as int64; v <- v >&s 1; }
+    $ret n;
+}
+$fn: bits_reverse16(x: uint16) -> uint16 {
+    $var: uint64 v <- x as uint64;
+    $var: uint64 r <- 0;
+    $var: int64 i <- 0;
+    $while (i < 16) { r <- (r <&s 1) | (v & 1); v <- v >&s 1; i <- i + 1; }
+    $ret r as uint16;
+}
+# a negative k rotates right
+$fn: bits_rotate_left16(x: uint16, k: int64) -> uint16 {
+    $var: uint64 n <- (((k % 16) + 16) % 16) as uint64;
+    $if (n == 0) { $ret x; }
+    $var: uint64 v <- x as uint64;
+    $ret (((v <&s n) | (v >&s (16 - n))) & 0xFFFF) as uint16;
+}
+$fn: bits_reverse_bytes16(x: uint16) -> uint16 {
+    $var: uint64 v <- x as uint64;
+    $var: uint64 r <- 0;
+    $var: int64 i <- 0;
+    $while (i < 2) { r <- (r <&s 8) | (v & 255); v <- v >&s 8; i <- i + 1; }
+    $ret r as uint16;
+}
+$fn: bits_len32(x: uint32) -> int64 {
+    $var: uint64 v <- x as uint64;
+    $var: int64 n <- 0;
+    $while (v != 0) { n <- n + 1; v <- v >&s 1; }
+    $ret n;
+}
+$fn: bits_leading_zeros32(x: uint32) -> int64 { $ret 32 - bits_len32(x); }
+$fn: bits_trailing_zeros32(x: uint32) -> int64 {
+    $var: uint64 v <- x as uint64;
+    $if (v == 0) { $ret 32; }
+    $var: int64 n <- 0;
+    $while ((v & 1) == 0) { n <- n + 1; v <- v >&s 1; }
+    $ret n;
+}
+$fn: bits_ones_count32(x: uint32) -> int64 {
+    $var: uint64 v <- x as uint64;
+    $var: int64 n <- 0;
+    $while (v != 0) { n <- n + (v & 1) as int64; v <- v >&s 1; }
+    $ret n;
+}
+$fn: bits_reverse32(x: uint32) -> uint32 {
+    $var: uint64 v <- x as uint64;
+    $var: uint64 r <- 0;
+    $var: int64 i <- 0;
+    $while (i < 32) { r <- (r <&s 1) | (v & 1); v <- v >&s 1; i <- i + 1; }
+    $ret r as uint32;
+}
+# a negative k rotates right
+$fn: bits_rotate_left32(x: uint32, k: int64) -> uint32 {
+    $var: uint64 n <- (((k % 32) + 32) % 32) as uint64;
+    $if (n == 0) { $ret x; }
+    $var: uint64 v <- x as uint64;
+    $ret (((v <&s n) | (v >&s (32 - n))) & 0xFFFFFFFF) as uint32;
+}
+$fn: bits_reverse_bytes32(x: uint32) -> uint32 {
+    $var: uint64 v <- x as uint64;
+    $var: uint64 r <- 0;
+    $var: int64 i <- 0;
+    $while (i < 4) { r <- (r <&s 8) | (v & 255); v <- v >&s 8; i <- i + 1; }
+    $ret r as uint32;
+}
+$fn: bits_len64(x: uint64) -> int64 {
+    $var: uint64 v <- x as uint64;
+    $var: int64 n <- 0;
+    $while (v != 0) { n <- n + 1; v <- v >&s 1; }
+    $ret n;
+}
+$fn: bits_leading_zeros64(x: uint64) -> int64 { $ret 64 - bits_len64(x); }
+$fn: bits_trailing_zeros64(x: uint64) -> int64 {
+    $var: uint64 v <- x as uint64;
+    $if (v == 0) { $ret 64; }
+    $var: int64 n <- 0;
+    $while ((v & 1) == 0) { n <- n + 1; v <- v >&s 1; }
+    $ret n;
+}
+$fn: bits_ones_count64(x: uint64) -> int64 {
+    $var: uint64 v <- x as uint64;
+    $var: int64 n <- 0;
+    $while (v != 0) { n <- n + (v & 1) as int64; v <- v >&s 1; }
+    $ret n;
+}
+$fn: bits_reverse64(x: uint64) -> uint64 {
+    $var: uint64 v <- x as uint64;
+    $var: uint64 r <- 0;
+    $var: int64 i <- 0;
+    $while (i < 64) { r <- (r <&s 1) | (v & 1); v <- v >&s 1; i <- i + 1; }
+    $ret r as uint64;
+}
+# a negative k rotates right
+$fn: bits_rotate_left64(x: uint64, k: int64) -> uint64 {
+    $var: uint64 n <- (((k % 64) + 64) % 64) as uint64;
+    $if (n == 0) { $ret x; }
+    $var: uint64 v <- x as uint64;
+    $ret (((v <&s n) | (v >&s (64 - n))) & 0xFFFFFFFFFFFFFFFF) as uint64;
+}
+$fn: bits_reverse_bytes64(x: uint64) -> uint64 {
+    $var: uint64 v <- x as uint64;
+    $var: uint64 r <- 0;
+    $var: int64 i <- 0;
+    $while (i < 8) { r <- (r <&s 8) | (v & 255); v <- v >&s 8; i <- i + 1; }
+    $ret r as uint64;
+}
+$fn: bits_len(x: uint64) -> int64 { $ret bits_len64(x); }
+$fn: bits_leading_zeros(x: uint64) -> int64 { $ret bits_leading_zeros64(x); }
+$fn: bits_trailing_zeros(x: uint64) -> int64 { $ret bits_trailing_zeros64(x); }
+$fn: bits_ones_count(x: uint64) -> int64 { $ret bits_ones_count64(x); }
+$fn: bits_reverse(x: uint64) -> uint64 { $ret bits_reverse64(x); }
+$fn: bits_reverse_bytes(x: uint64) -> uint64 { $ret bits_reverse_bytes64(x); }
+$fn: bits_rotate_left(x: uint64, k: int64) -> uint64 { $ret bits_rotate_left64(x, k); }
+
+# ---------------------------------------------------------------- carries
+# first is the sum or difference, second the carry or borrow out (0 or 1); carry must be 0 or 1
+$fn: bits_add64(x: uint64, y: uint64, carry: uint64) -> Bits64Pair {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: bool one <- math_overflowing_add_u64(x, y, &a);
+    $var: bool two <- math_overflowing_add_u64(a, carry, &b);
+    $var: uint64 c <- 0;
+    $if (one || two) { c <- 1; }
+    $ret Bits64Pair { first: b, second: c };
+}
+$fn: bits_sub64(x: uint64, y: uint64, borrow: uint64) -> Bits64Pair {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: bool one <- math_overflowing_sub_u64(x, y, &a);
+    $var: bool two <- math_overflowing_sub_u64(a, borrow, &b);
+    $var: uint64 c <- 0;
+    $if (one || two) { c <- 1; }
+    $ret Bits64Pair { first: b, second: c };
+}
+# first is the high word, second the low word
+$fn: bits_mul64(x: uint64, y: uint64) -> Bits64Pair {
+    $var: uint64 high <- 0;
+    $var: uint64 low <- math_widening_mul_u64(x, y, &high);
+    $ret Bits64Pair { first: high, second: low };
+}
+# (hi:lo) / y as quotient and remainder. Go panics when y is 0 or the quotient overflows (y <= hi); here ok is false
+$struct: BitsQuotient {
+    uint64 quotient;
+    uint64 remainder;
+    bool ok;
+}
+$fn: bits_div64(hi: uint64, lo: uint64, y: uint64) -> BitsQuotient {
+    $if (y == 0 || y <= hi) { $ret BitsQuotient { quotient: 0, remainder: 0, ok: false }; }
+    $var: uint64 r <- hi;
+    $var: uint64 rest <- lo;
+    $var: uint64 q <- 0;
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        $var: uint64 top <- r >&s 63;
+        r <- (r <&s 1) | (rest >&s 63);
+        rest <- rest <&s 1;
+        q <- q <&s 1;
+        $if (top != 0 || r >= y) {
+            r <- wrapping_sub(r, y);
+            q <- q | 1;
+        }
+        i <- i + 1;
+    }
+    $ret BitsQuotient { quotient: q, remainder: r, ok: true };
+}
+# (hi:lo) % y, defined for every hi; y must not be 0
+$fn: bits_rem64(hi: uint64, lo: uint64, y: uint64) -> uint64 { $ret bits_div64(hi % y, lo, y).remainder; }
+$fn: bits_add32(x: uint32, y: uint32, carry: uint32) -> Bits32Pair {
+    $var: uint64 s <- (x as uint64) + (y as uint64) + (carry as uint64);
+    $ret Bits32Pair { first: (s & 0xFFFFFFFF) as uint32, second: (s >&s 32) as uint32 };
+}
+$fn: bits_sub32(x: uint32, y: uint32, borrow: uint32) -> Bits32Pair {
+    $var: uint64 need <- (y as uint64) + (borrow as uint64);
+    $var: uint64 s <- (x as uint64) + 0x100000000 - need;
+    $var: uint32 out <- 0;
+    $if ((x as uint64) < need) { out <- 1; }
+    $ret Bits32Pair { first: (s & 0xFFFFFFFF) as uint32, second: out };
+}
+$fn: bits_mul32(x: uint32, y: uint32) -> Bits32Pair {
+    $var: uint64 p <- (x as uint64) * (y as uint64);
+    $ret Bits32Pair { first: (p >&s 32) as uint32, second: (p & 0xFFFFFFFF) as uint32 };
+}
+$fn: bits_div32(hi: uint32, lo: uint32, y: uint32) -> BitsQuotient {
+    $if (y == 0 || y <= hi) { $ret BitsQuotient { quotient: 0, remainder: 0, ok: false }; }
+    $var: uint64 n <- ((hi as uint64) <&s 32) | (lo as uint64);
+    $ret BitsQuotient { quotient: n / (y as uint64), remainder: n % (y as uint64), ok: true };
+}
+$fn: bits_rem32(hi: uint32, lo: uint32, y: uint32) -> uint32 {
+    $var: uint64 n <- ((hi as uint64) <&s 32) | (lo as uint64);
+    $ret (n % (y as uint64)) as uint32;
+}
+$fn: bits_add(x: uint64, y: uint64, carry: uint64) -> Bits64Pair { $ret bits_add64(x, y, carry); }
+$fn: bits_sub(x: uint64, y: uint64, borrow: uint64) -> Bits64Pair { $ret bits_sub64(x, y, borrow); }
+$fn: bits_mul(x: uint64, y: uint64) -> Bits64Pair { $ret bits_mul64(x, y); }
+$fn: bits_div(hi: uint64, lo: uint64, y: uint64) -> BitsQuotient { $ret bits_div64(hi, lo, y); }
+$fn: bits_rem(hi: uint64, lo: uint64, y: uint64) -> uint64 { $ret bits_rem64(hi, lo, y); }
+$export: $all;

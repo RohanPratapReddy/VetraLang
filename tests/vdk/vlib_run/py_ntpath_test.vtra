@@ -1,0 +1,873 @@
+$lang: 6;
+# expected values printed by CPython's ntpath with the current directory C:\work\dir
+$import: ../../../vetra/vdk/vre/vlib/_base/fs/py_ntpath;
+$import: ../../../vetra/vdk/vre/vlib/_base/fs/go_path;
+$import: ../../../vetra/vdk/vre/vlib/_base/container/string/string;
+$var: int64 bad;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$fn: _s(cs: str) -> VetraStr {
+    $var: $list[uint8] raw <- [];
+    $var: uint64 i <- 0;
+    $while (i < cs.len) { raw.push(cs[i]); i <- i + 1; }
+    $ret from_utf8_unchecked(raw);
+}
+$fn: eq(got: VetraStr, want: str, name: str) -> void {
+    $var: VetraStr w <- _s(want);
+    $var: $list[uint32] a <- got.chars();
+    $var: $list[uint32] b <- w.chars();
+    $var: bool same <- a.len() == b.len();
+    $var: uint64 i <- 0;
+    $while (same && i < a.len()) { same <- a[i] == b[i]; i <- i + 1; }
+    $if (!same) { bad <- bad + 1; say(name); say("\n"); }
+}
+$fn: case0() -> void {
+    $var: VetraStr p <- _s("");
+    eq(ntpath_normpath(&p), ".", "normpath ''");
+    eq(ntpath_normcase(&p), "", "normcase ''");
+    eq(ntpath_basename(&p), "", "basename ''");
+    eq(ntpath_dirname(&p), "", "dirname ''");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive ''");
+    eq(r.root.to_owned(), "", "splitroot.root ''");
+    eq(r.tail.to_owned(), "", "splitroot.tail ''");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext ''");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs ''"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved ''"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir", "abspath ''");
+}
+$fn: case1() -> void {
+    $var: VetraStr p <- _s(".");
+    eq(ntpath_normpath(&p), ".", "normpath '.'");
+    eq(ntpath_normcase(&p), ".", "normcase '.'");
+    eq(ntpath_basename(&p), ".", "basename '.'");
+    eq(ntpath_dirname(&p), "", "dirname '.'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive '.'");
+    eq(r.root.to_owned(), "", "splitroot.root '.'");
+    eq(r.tail.to_owned(), ".", "splitroot.tail '.'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext '.'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs '.'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved '.'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir", "abspath '.'");
+}
+$fn: case2() -> void {
+    $var: VetraStr p <- _s("..");
+    eq(ntpath_normpath(&p), "..", "normpath '..'");
+    eq(ntpath_normcase(&p), "..", "normcase '..'");
+    eq(ntpath_basename(&p), "..", "basename '..'");
+    eq(ntpath_dirname(&p), "", "dirname '..'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive '..'");
+    eq(r.root.to_owned(), "", "splitroot.root '..'");
+    eq(r.tail.to_owned(), "..", "splitroot.tail '..'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext '..'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs '..'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved '..'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work", "abspath '..'");
+}
+$fn: case3() -> void {
+    $var: VetraStr p <- _s("a");
+    eq(ntpath_normpath(&p), "a", "normpath 'a'");
+    eq(ntpath_normcase(&p), "a", "normcase 'a'");
+    eq(ntpath_basename(&p), "a", "basename 'a'");
+    eq(ntpath_dirname(&p), "", "dirname 'a'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive 'a'");
+    eq(r.root.to_owned(), "", "splitroot.root 'a'");
+    eq(r.tail.to_owned(), "a", "splitroot.tail 'a'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext 'a'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'a'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'a'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir\\a", "abspath 'a'");
+}
+$fn: case4() -> void {
+    $var: VetraStr p <- _s("a\\b");
+    eq(ntpath_normpath(&p), "a\\b", "normpath 'a\\\\b'");
+    eq(ntpath_normcase(&p), "a\\b", "normcase 'a\\\\b'");
+    eq(ntpath_basename(&p), "b", "basename 'a\\\\b'");
+    eq(ntpath_dirname(&p), "a", "dirname 'a\\\\b'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive 'a\\\\b'");
+    eq(r.root.to_owned(), "", "splitroot.root 'a\\\\b'");
+    eq(r.tail.to_owned(), "a\\b", "splitroot.tail 'a\\\\b'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext 'a\\\\b'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'a\\\\b'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'a\\\\b'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir\\a\\b", "abspath 'a\\\\b'");
+}
+$fn: case5() -> void {
+    $var: VetraStr p <- _s("a/b/c");
+    eq(ntpath_normpath(&p), "a\\b\\c", "normpath 'a/b/c'");
+    eq(ntpath_normcase(&p), "a\\b\\c", "normcase 'a/b/c'");
+    eq(ntpath_basename(&p), "c", "basename 'a/b/c'");
+    eq(ntpath_dirname(&p), "a/b", "dirname 'a/b/c'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive 'a/b/c'");
+    eq(r.root.to_owned(), "", "splitroot.root 'a/b/c'");
+    eq(r.tail.to_owned(), "a/b/c", "splitroot.tail 'a/b/c'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext 'a/b/c'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'a/b/c'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'a/b/c'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir\\a\\b\\c", "abspath 'a/b/c'");
+}
+$fn: case6() -> void {
+    $var: VetraStr p <- _s("C:");
+    eq(ntpath_normpath(&p), "C:", "normpath 'C:'");
+    eq(ntpath_normcase(&p), "c:", "normcase 'C:'");
+    eq(ntpath_basename(&p), "", "basename 'C:'");
+    eq(ntpath_dirname(&p), "C:", "dirname 'C:'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "C:", "splitroot.drive 'C:'");
+    eq(r.root.to_owned(), "", "splitroot.root 'C:'");
+    eq(r.tail.to_owned(), "", "splitroot.tail 'C:'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext 'C:'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'C:'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'C:'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir", "abspath 'C:'");
+}
+$fn: case7() -> void {
+    $var: VetraStr p <- _s("C:a");
+    eq(ntpath_normpath(&p), "C:a", "normpath 'C:a'");
+    eq(ntpath_normcase(&p), "c:a", "normcase 'C:a'");
+    eq(ntpath_basename(&p), "a", "basename 'C:a'");
+    eq(ntpath_dirname(&p), "C:", "dirname 'C:a'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "C:", "splitroot.drive 'C:a'");
+    eq(r.root.to_owned(), "", "splitroot.root 'C:a'");
+    eq(r.tail.to_owned(), "a", "splitroot.tail 'C:a'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext 'C:a'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'C:a'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'C:a'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir\\a", "abspath 'C:a'");
+}
+$fn: case8() -> void {
+    $var: VetraStr p <- _s("C:\\");
+    eq(ntpath_normpath(&p), "C:\\", "normpath 'C:\\\\'");
+    eq(ntpath_normcase(&p), "c:\\", "normcase 'C:\\\\'");
+    eq(ntpath_basename(&p), "", "basename 'C:\\\\'");
+    eq(ntpath_dirname(&p), "C:\\", "dirname 'C:\\\\'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "C:", "splitroot.drive 'C:\\\\'");
+    eq(r.root.to_owned(), "\\", "splitroot.root 'C:\\\\'");
+    eq(r.tail.to_owned(), "", "splitroot.tail 'C:\\\\'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext 'C:\\\\'");
+    $if (!ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'C:\\\\'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'C:\\\\'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\", "abspath 'C:\\\\'");
+}
+$fn: case9() -> void {
+    $var: VetraStr p <- _s("C:\\a\\b");
+    eq(ntpath_normpath(&p), "C:\\a\\b", "normpath 'C:\\\\a\\\\b'");
+    eq(ntpath_normcase(&p), "c:\\a\\b", "normcase 'C:\\\\a\\\\b'");
+    eq(ntpath_basename(&p), "b", "basename 'C:\\\\a\\\\b'");
+    eq(ntpath_dirname(&p), "C:\\a", "dirname 'C:\\\\a\\\\b'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "C:", "splitroot.drive 'C:\\\\a\\\\b'");
+    eq(r.root.to_owned(), "\\", "splitroot.root 'C:\\\\a\\\\b'");
+    eq(r.tail.to_owned(), "a\\b", "splitroot.tail 'C:\\\\a\\\\b'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext 'C:\\\\a\\\\b'");
+    $if (!ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'C:\\\\a\\\\b'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'C:\\\\a\\\\b'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\a\\b", "abspath 'C:\\\\a\\\\b'");
+}
+$fn: case10() -> void {
+    $var: VetraStr p <- _s("c:/A/B/");
+    eq(ntpath_normpath(&p), "c:\\A\\B", "normpath 'c:/A/B/'");
+    eq(ntpath_normcase(&p), "c:\\a\\b\\", "normcase 'c:/A/B/'");
+    eq(ntpath_basename(&p), "", "basename 'c:/A/B/'");
+    eq(ntpath_dirname(&p), "c:/A/B", "dirname 'c:/A/B/'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "c:", "splitroot.drive 'c:/A/B/'");
+    eq(r.root.to_owned(), "/", "splitroot.root 'c:/A/B/'");
+    eq(r.tail.to_owned(), "A/B/", "splitroot.tail 'c:/A/B/'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext 'c:/A/B/'");
+    $if (!ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'c:/A/B/'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'c:/A/B/'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "c:\\A\\B", "abspath 'c:/A/B/'");
+}
+$fn: case11() -> void {
+    $var: VetraStr p <- _s("\\");
+    eq(ntpath_normpath(&p), "\\", "normpath '\\\\'");
+    eq(ntpath_normcase(&p), "\\", "normcase '\\\\'");
+    eq(ntpath_basename(&p), "", "basename '\\\\'");
+    eq(ntpath_dirname(&p), "\\", "dirname '\\\\'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive '\\\\'");
+    eq(r.root.to_owned(), "\\", "splitroot.root '\\\\'");
+    eq(r.tail.to_owned(), "", "splitroot.tail '\\\\'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext '\\\\'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs '\\\\'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved '\\\\'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\", "abspath '\\\\'");
+}
+$fn: case12() -> void {
+    $var: VetraStr p <- _s("\\a\\b");
+    eq(ntpath_normpath(&p), "\\a\\b", "normpath '\\\\a\\\\b'");
+    eq(ntpath_normcase(&p), "\\a\\b", "normcase '\\\\a\\\\b'");
+    eq(ntpath_basename(&p), "b", "basename '\\\\a\\\\b'");
+    eq(ntpath_dirname(&p), "\\a", "dirname '\\\\a\\\\b'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive '\\\\a\\\\b'");
+    eq(r.root.to_owned(), "\\", "splitroot.root '\\\\a\\\\b'");
+    eq(r.tail.to_owned(), "a\\b", "splitroot.tail '\\\\a\\\\b'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext '\\\\a\\\\b'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs '\\\\a\\\\b'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved '\\\\a\\\\b'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\a\\b", "abspath '\\\\a\\\\b'");
+}
+$fn: case13() -> void {
+    $var: VetraStr p <- _s("/a/b");
+    eq(ntpath_normpath(&p), "\\a\\b", "normpath '/a/b'");
+    eq(ntpath_normcase(&p), "\\a\\b", "normcase '/a/b'");
+    eq(ntpath_basename(&p), "b", "basename '/a/b'");
+    eq(ntpath_dirname(&p), "/a", "dirname '/a/b'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive '/a/b'");
+    eq(r.root.to_owned(), "/", "splitroot.root '/a/b'");
+    eq(r.tail.to_owned(), "a/b", "splitroot.tail '/a/b'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext '/a/b'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs '/a/b'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved '/a/b'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\a\\b", "abspath '/a/b'");
+}
+$fn: case14() -> void {
+    $var: VetraStr p <- _s("D:\\x\\..\\y");
+    eq(ntpath_normpath(&p), "D:\\y", "normpath 'D:\\\\x\\\\..\\\\y'");
+    eq(ntpath_normcase(&p), "d:\\x\\..\\y", "normcase 'D:\\\\x\\\\..\\\\y'");
+    eq(ntpath_basename(&p), "y", "basename 'D:\\\\x\\\\..\\\\y'");
+    eq(ntpath_dirname(&p), "D:\\x\\..", "dirname 'D:\\\\x\\\\..\\\\y'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "D:", "splitroot.drive 'D:\\\\x\\\\..\\\\y'");
+    eq(r.root.to_owned(), "\\", "splitroot.root 'D:\\\\x\\\\..\\\\y'");
+    eq(r.tail.to_owned(), "x\\..\\y", "splitroot.tail 'D:\\\\x\\\\..\\\\y'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext 'D:\\\\x\\\\..\\\\y'");
+    $if (!ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'D:\\\\x\\\\..\\\\y'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'D:\\\\x\\\\..\\\\y'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "D:\\y", "abspath 'D:\\\\x\\\\..\\\\y'");
+}
+$fn: case15() -> void {
+    $var: VetraStr p <- _s("\\\\server\\share");
+    eq(ntpath_normpath(&p), "\\\\server\\share", "normpath '\\\\\\\\server\\\\share'");
+    eq(ntpath_normcase(&p), "\\\\server\\share", "normcase '\\\\\\\\server\\\\share'");
+    eq(ntpath_basename(&p), "", "basename '\\\\\\\\server\\\\share'");
+    eq(ntpath_dirname(&p), "\\\\server\\share", "dirname '\\\\\\\\server\\\\share'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "\\\\server\\share", "splitroot.drive '\\\\\\\\server\\\\share'");
+    eq(r.root.to_owned(), "", "splitroot.root '\\\\\\\\server\\\\share'");
+    eq(r.tail.to_owned(), "", "splitroot.tail '\\\\\\\\server\\\\share'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext '\\\\\\\\server\\\\share'");
+    $if (!ntpath_isabs(&p)) { bad <- bad + 1; say("isabs '\\\\\\\\server\\\\share'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved '\\\\\\\\server\\\\share'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "\\\\server\\share", "abspath '\\\\\\\\server\\\\share'");
+}
+$fn: case16() -> void {
+    $var: VetraStr p <- _s("\\\\server\\share\\dir\\f.txt");
+    eq(ntpath_normpath(&p), "\\\\server\\share\\dir\\f.txt", "normpath '\\\\\\\\server\\\\share\\\\dir\\\\f.txt'");
+    eq(ntpath_normcase(&p), "\\\\server\\share\\dir\\f.txt", "normcase '\\\\\\\\server\\\\share\\\\dir\\\\f.txt'");
+    eq(ntpath_basename(&p), "f.txt", "basename '\\\\\\\\server\\\\share\\\\dir\\\\f.txt'");
+    eq(ntpath_dirname(&p), "\\\\server\\share\\dir", "dirname '\\\\\\\\server\\\\share\\\\dir\\\\f.txt'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "\\\\server\\share", "splitroot.drive '\\\\\\\\server\\\\share\\\\dir\\\\f.txt'");
+    eq(r.root.to_owned(), "\\", "splitroot.root '\\\\\\\\server\\\\share\\\\dir\\\\f.txt'");
+    eq(r.tail.to_owned(), "dir\\f.txt", "splitroot.tail '\\\\\\\\server\\\\share\\\\dir\\\\f.txt'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), ".txt", "splitext.ext '\\\\\\\\server\\\\share\\\\dir\\\\f.txt'");
+    $if (!ntpath_isabs(&p)) { bad <- bad + 1; say("isabs '\\\\\\\\server\\\\share\\\\dir\\\\f.txt'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved '\\\\\\\\server\\\\share\\\\dir\\\\f.txt'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "\\\\server\\share\\dir\\f.txt", "abspath '\\\\\\\\server\\\\share\\\\dir\\\\f.txt'");
+}
+$fn: case17() -> void {
+    $var: VetraStr p <- _s("\\\\server");
+    eq(ntpath_normpath(&p), "\\\\server", "normpath '\\\\\\\\server'");
+    eq(ntpath_normcase(&p), "\\\\server", "normcase '\\\\\\\\server'");
+    eq(ntpath_basename(&p), "", "basename '\\\\\\\\server'");
+    eq(ntpath_dirname(&p), "\\\\server", "dirname '\\\\\\\\server'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "\\\\server", "splitroot.drive '\\\\\\\\server'");
+    eq(r.root.to_owned(), "", "splitroot.root '\\\\\\\\server'");
+    eq(r.tail.to_owned(), "", "splitroot.tail '\\\\\\\\server'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext '\\\\\\\\server'");
+    $if (!ntpath_isabs(&p)) { bad <- bad + 1; say("isabs '\\\\\\\\server'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved '\\\\\\\\server'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "\\\\server", "abspath '\\\\\\\\server'");
+}
+$fn: case18() -> void {
+    $var: VetraStr p <- _s("\\\\?\\UNC\\srv\\sh\\x");
+    eq(ntpath_normpath(&p), "\\\\?\\UNC\\srv\\sh\\x", "normpath '\\\\\\\\?\\\\UNC\\\\srv\\\\sh\\\\x'");
+    eq(ntpath_normcase(&p), "\\\\?\\unc\\srv\\sh\\x", "normcase '\\\\\\\\?\\\\UNC\\\\srv\\\\sh\\\\x'");
+    eq(ntpath_basename(&p), "x", "basename '\\\\\\\\?\\\\UNC\\\\srv\\\\sh\\\\x'");
+    eq(ntpath_dirname(&p), "\\\\?\\UNC\\srv\\sh\\", "dirname '\\\\\\\\?\\\\UNC\\\\srv\\\\sh\\\\x'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "\\\\?\\UNC\\srv\\sh", "splitroot.drive '\\\\\\\\?\\\\UNC\\\\srv\\\\sh\\\\x'");
+    eq(r.root.to_owned(), "\\", "splitroot.root '\\\\\\\\?\\\\UNC\\\\srv\\\\sh\\\\x'");
+    eq(r.tail.to_owned(), "x", "splitroot.tail '\\\\\\\\?\\\\UNC\\\\srv\\\\sh\\\\x'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext '\\\\\\\\?\\\\UNC\\\\srv\\\\sh\\\\x'");
+    $if (!ntpath_isabs(&p)) { bad <- bad + 1; say("isabs '\\\\\\\\?\\\\UNC\\\\srv\\\\sh\\\\x'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved '\\\\\\\\?\\\\UNC\\\\srv\\\\sh\\\\x'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "\\\\?\\UNC\\srv\\sh\\x", "abspath '\\\\\\\\?\\\\UNC\\\\srv\\\\sh\\\\x'");
+}
+$fn: case19() -> void {
+    $var: VetraStr p <- _s("\\\\?\\C:\\x");
+    eq(ntpath_normpath(&p), "\\\\?\\C:\\x", "normpath '\\\\\\\\?\\\\C:\\\\x'");
+    eq(ntpath_normcase(&p), "\\\\?\\c:\\x", "normcase '\\\\\\\\?\\\\C:\\\\x'");
+    eq(ntpath_basename(&p), "x", "basename '\\\\\\\\?\\\\C:\\\\x'");
+    eq(ntpath_dirname(&p), "\\\\?\\C:\\", "dirname '\\\\\\\\?\\\\C:\\\\x'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "\\\\?\\C:", "splitroot.drive '\\\\\\\\?\\\\C:\\\\x'");
+    eq(r.root.to_owned(), "\\", "splitroot.root '\\\\\\\\?\\\\C:\\\\x'");
+    eq(r.tail.to_owned(), "x", "splitroot.tail '\\\\\\\\?\\\\C:\\\\x'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext '\\\\\\\\?\\\\C:\\\\x'");
+    $if (!ntpath_isabs(&p)) { bad <- bad + 1; say("isabs '\\\\\\\\?\\\\C:\\\\x'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved '\\\\\\\\?\\\\C:\\\\x'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "\\\\?\\C:\\x", "abspath '\\\\\\\\?\\\\C:\\\\x'");
+}
+$fn: case20() -> void {
+    $var: VetraStr p <- _s("a\\.\\b\\..\\c");
+    eq(ntpath_normpath(&p), "a\\c", "normpath 'a\\\\.\\\\b\\\\..\\\\c'");
+    eq(ntpath_normcase(&p), "a\\.\\b\\..\\c", "normcase 'a\\\\.\\\\b\\\\..\\\\c'");
+    eq(ntpath_basename(&p), "c", "basename 'a\\\\.\\\\b\\\\..\\\\c'");
+    eq(ntpath_dirname(&p), "a\\.\\b\\..", "dirname 'a\\\\.\\\\b\\\\..\\\\c'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive 'a\\\\.\\\\b\\\\..\\\\c'");
+    eq(r.root.to_owned(), "", "splitroot.root 'a\\\\.\\\\b\\\\..\\\\c'");
+    eq(r.tail.to_owned(), "a\\.\\b\\..\\c", "splitroot.tail 'a\\\\.\\\\b\\\\..\\\\c'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext 'a\\\\.\\\\b\\\\..\\\\c'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'a\\\\.\\\\b\\\\..\\\\c'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'a\\\\.\\\\b\\\\..\\\\c'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir\\a\\c", "abspath 'a\\\\.\\\\b\\\\..\\\\c'");
+}
+$fn: case21() -> void {
+    $var: VetraStr p <- _s("..\\..\\a");
+    eq(ntpath_normpath(&p), "..\\..\\a", "normpath '..\\\\..\\\\a'");
+    eq(ntpath_normcase(&p), "..\\..\\a", "normcase '..\\\\..\\\\a'");
+    eq(ntpath_basename(&p), "a", "basename '..\\\\..\\\\a'");
+    eq(ntpath_dirname(&p), "..\\..", "dirname '..\\\\..\\\\a'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive '..\\\\..\\\\a'");
+    eq(r.root.to_owned(), "", "splitroot.root '..\\\\..\\\\a'");
+    eq(r.tail.to_owned(), "..\\..\\a", "splitroot.tail '..\\\\..\\\\a'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext '..\\\\..\\\\a'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs '..\\\\..\\\\a'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved '..\\\\..\\\\a'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\a", "abspath '..\\\\..\\\\a'");
+}
+$fn: case22() -> void {
+    $var: VetraStr p <- _s("C:..\\a");
+    eq(ntpath_normpath(&p), "C:..\\a", "normpath 'C:..\\\\a'");
+    eq(ntpath_normcase(&p), "c:..\\a", "normcase 'C:..\\\\a'");
+    eq(ntpath_basename(&p), "a", "basename 'C:..\\\\a'");
+    eq(ntpath_dirname(&p), "C:..", "dirname 'C:..\\\\a'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "C:", "splitroot.drive 'C:..\\\\a'");
+    eq(r.root.to_owned(), "", "splitroot.root 'C:..\\\\a'");
+    eq(r.tail.to_owned(), "..\\a", "splitroot.tail 'C:..\\\\a'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext 'C:..\\\\a'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'C:..\\\\a'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'C:..\\\\a'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\a", "abspath 'C:..\\\\a'");
+}
+$fn: case23() -> void {
+    $var: VetraStr p <- _s("C:\\..\\..\\a");
+    eq(ntpath_normpath(&p), "C:\\a", "normpath 'C:\\\\..\\\\..\\\\a'");
+    eq(ntpath_normcase(&p), "c:\\..\\..\\a", "normcase 'C:\\\\..\\\\..\\\\a'");
+    eq(ntpath_basename(&p), "a", "basename 'C:\\\\..\\\\..\\\\a'");
+    eq(ntpath_dirname(&p), "C:\\..\\..", "dirname 'C:\\\\..\\\\..\\\\a'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "C:", "splitroot.drive 'C:\\\\..\\\\..\\\\a'");
+    eq(r.root.to_owned(), "\\", "splitroot.root 'C:\\\\..\\\\..\\\\a'");
+    eq(r.tail.to_owned(), "..\\..\\a", "splitroot.tail 'C:\\\\..\\\\..\\\\a'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext 'C:\\\\..\\\\..\\\\a'");
+    $if (!ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'C:\\\\..\\\\..\\\\a'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'C:\\\\..\\\\..\\\\a'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\a", "abspath 'C:\\\\..\\\\..\\\\a'");
+}
+$fn: case24() -> void {
+    $var: VetraStr p <- _s("a\\b\\");
+    eq(ntpath_normpath(&p), "a\\b", "normpath 'a\\\\b\\\\'");
+    eq(ntpath_normcase(&p), "a\\b\\", "normcase 'a\\\\b\\\\'");
+    eq(ntpath_basename(&p), "", "basename 'a\\\\b\\\\'");
+    eq(ntpath_dirname(&p), "a\\b", "dirname 'a\\\\b\\\\'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive 'a\\\\b\\\\'");
+    eq(r.root.to_owned(), "", "splitroot.root 'a\\\\b\\\\'");
+    eq(r.tail.to_owned(), "a\\b\\", "splitroot.tail 'a\\\\b\\\\'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext 'a\\\\b\\\\'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'a\\\\b\\\\'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'a\\\\b\\\\'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir\\a\\b", "abspath 'a\\\\b\\\\'");
+}
+$fn: case25() -> void {
+    $var: VetraStr p <- _s("x.tar.gz");
+    eq(ntpath_normpath(&p), "x.tar.gz", "normpath 'x.tar.gz'");
+    eq(ntpath_normcase(&p), "x.tar.gz", "normcase 'x.tar.gz'");
+    eq(ntpath_basename(&p), "x.tar.gz", "basename 'x.tar.gz'");
+    eq(ntpath_dirname(&p), "", "dirname 'x.tar.gz'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive 'x.tar.gz'");
+    eq(r.root.to_owned(), "", "splitroot.root 'x.tar.gz'");
+    eq(r.tail.to_owned(), "x.tar.gz", "splitroot.tail 'x.tar.gz'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), ".gz", "splitext.ext 'x.tar.gz'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'x.tar.gz'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'x.tar.gz'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir\\x.tar.gz", "abspath 'x.tar.gz'");
+}
+$fn: case26() -> void {
+    $var: VetraStr p <- _s(".bashrc");
+    eq(ntpath_normpath(&p), ".bashrc", "normpath '.bashrc'");
+    eq(ntpath_normcase(&p), ".bashrc", "normcase '.bashrc'");
+    eq(ntpath_basename(&p), ".bashrc", "basename '.bashrc'");
+    eq(ntpath_dirname(&p), "", "dirname '.bashrc'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive '.bashrc'");
+    eq(r.root.to_owned(), "", "splitroot.root '.bashrc'");
+    eq(r.tail.to_owned(), ".bashrc", "splitroot.tail '.bashrc'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext '.bashrc'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs '.bashrc'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved '.bashrc'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir\\.bashrc", "abspath '.bashrc'");
+}
+$fn: case27() -> void {
+    $var: VetraStr p <- _s("..rc.txt");
+    eq(ntpath_normpath(&p), "..rc.txt", "normpath '..rc.txt'");
+    eq(ntpath_normcase(&p), "..rc.txt", "normcase '..rc.txt'");
+    eq(ntpath_basename(&p), "..rc.txt", "basename '..rc.txt'");
+    eq(ntpath_dirname(&p), "", "dirname '..rc.txt'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive '..rc.txt'");
+    eq(r.root.to_owned(), "", "splitroot.root '..rc.txt'");
+    eq(r.tail.to_owned(), "..rc.txt", "splitroot.tail '..rc.txt'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), ".txt", "splitext.ext '..rc.txt'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs '..rc.txt'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved '..rc.txt'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir\\..rc.txt", "abspath '..rc.txt'");
+}
+$fn: case28() -> void {
+    $var: VetraStr p <- _s("dir.d\\file");
+    eq(ntpath_normpath(&p), "dir.d\\file", "normpath 'dir.d\\\\file'");
+    eq(ntpath_normcase(&p), "dir.d\\file", "normcase 'dir.d\\\\file'");
+    eq(ntpath_basename(&p), "file", "basename 'dir.d\\\\file'");
+    eq(ntpath_dirname(&p), "dir.d", "dirname 'dir.d\\\\file'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive 'dir.d\\\\file'");
+    eq(r.root.to_owned(), "", "splitroot.root 'dir.d\\\\file'");
+    eq(r.tail.to_owned(), "dir.d\\file", "splitroot.tail 'dir.d\\\\file'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext 'dir.d\\\\file'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'dir.d\\\\file'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'dir.d\\\\file'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir\\dir.d\\file", "abspath 'dir.d\\\\file'");
+}
+$fn: case29() -> void {
+    $var: VetraStr p <- _s("a\\\\\\b");
+    eq(ntpath_normpath(&p), "a\\b", "normpath 'a\\\\\\\\\\\\b'");
+    eq(ntpath_normcase(&p), "a\\\\\\b", "normcase 'a\\\\\\\\\\\\b'");
+    eq(ntpath_basename(&p), "b", "basename 'a\\\\\\\\\\\\b'");
+    eq(ntpath_dirname(&p), "a", "dirname 'a\\\\\\\\\\\\b'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive 'a\\\\\\\\\\\\b'");
+    eq(r.root.to_owned(), "", "splitroot.root 'a\\\\\\\\\\\\b'");
+    eq(r.tail.to_owned(), "a\\\\\\b", "splitroot.tail 'a\\\\\\\\\\\\b'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext 'a\\\\\\\\\\\\b'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'a\\\\\\\\\\\\b'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'a\\\\\\\\\\\\b'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir\\a\\b", "abspath 'a\\\\\\\\\\\\b'");
+}
+$fn: case30() -> void {
+    $var: VetraStr p <- _s("C:\\a\\b\\..\\..\\..");
+    eq(ntpath_normpath(&p), "C:\\", "normpath 'C:\\\\a\\\\b\\\\..\\\\..\\\\..'");
+    eq(ntpath_normcase(&p), "c:\\a\\b\\..\\..\\..", "normcase 'C:\\\\a\\\\b\\\\..\\\\..\\\\..'");
+    eq(ntpath_basename(&p), "..", "basename 'C:\\\\a\\\\b\\\\..\\\\..\\\\..'");
+    eq(ntpath_dirname(&p), "C:\\a\\b\\..\\..", "dirname 'C:\\\\a\\\\b\\\\..\\\\..\\\\..'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "C:", "splitroot.drive 'C:\\\\a\\\\b\\\\..\\\\..\\\\..'");
+    eq(r.root.to_owned(), "\\", "splitroot.root 'C:\\\\a\\\\b\\\\..\\\\..\\\\..'");
+    eq(r.tail.to_owned(), "a\\b\\..\\..\\..", "splitroot.tail 'C:\\\\a\\\\b\\\\..\\\\..\\\\..'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext 'C:\\\\a\\\\b\\\\..\\\\..\\\\..'");
+    $if (!ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'C:\\\\a\\\\b\\\\..\\\\..\\\\..'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'C:\\\\a\\\\b\\\\..\\\\..\\\\..'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\", "abspath 'C:\\\\a\\\\b\\\\..\\\\..\\\\..'");
+}
+$fn: case31() -> void {
+    $var: VetraStr p <- _s("nul");
+    eq(ntpath_normpath(&p), "nul", "normpath 'nul'");
+    eq(ntpath_normcase(&p), "nul", "normcase 'nul'");
+    eq(ntpath_basename(&p), "nul", "basename 'nul'");
+    eq(ntpath_dirname(&p), "", "dirname 'nul'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive 'nul'");
+    eq(r.root.to_owned(), "", "splitroot.root 'nul'");
+    eq(r.tail.to_owned(), "nul", "splitroot.tail 'nul'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext 'nul'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'nul'"); say("\n"); }
+    $if (!ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'nul'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir\\nul", "abspath 'nul'");
+}
+$fn: case32() -> void {
+    $var: VetraStr p <- _s("a\\CON.txt");
+    eq(ntpath_normpath(&p), "a\\CON.txt", "normpath 'a\\\\CON.txt'");
+    eq(ntpath_normcase(&p), "a\\con.txt", "normcase 'a\\\\CON.txt'");
+    eq(ntpath_basename(&p), "CON.txt", "basename 'a\\\\CON.txt'");
+    eq(ntpath_dirname(&p), "a", "dirname 'a\\\\CON.txt'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive 'a\\\\CON.txt'");
+    eq(r.root.to_owned(), "", "splitroot.root 'a\\\\CON.txt'");
+    eq(r.tail.to_owned(), "a\\CON.txt", "splitroot.tail 'a\\\\CON.txt'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), ".txt", "splitext.ext 'a\\\\CON.txt'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'a\\\\CON.txt'"); say("\n"); }
+    $if (!ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'a\\\\CON.txt'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir\\a\\CON.txt", "abspath 'a\\\\CON.txt'");
+}
+$fn: case33() -> void {
+    $var: VetraStr p <- _s("com1");
+    eq(ntpath_normpath(&p), "com1", "normpath 'com1'");
+    eq(ntpath_normcase(&p), "com1", "normcase 'com1'");
+    eq(ntpath_basename(&p), "com1", "basename 'com1'");
+    eq(ntpath_dirname(&p), "", "dirname 'com1'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive 'com1'");
+    eq(r.root.to_owned(), "", "splitroot.root 'com1'");
+    eq(r.tail.to_owned(), "com1", "splitroot.tail 'com1'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext 'com1'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'com1'"); say("\n"); }
+    $if (!ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'com1'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir\\com1", "abspath 'com1'");
+}
+$fn: case34() -> void {
+    $var: VetraStr p <- _s("a\\b.");
+    eq(ntpath_normpath(&p), "a\\b.", "normpath 'a\\\\b.'");
+    eq(ntpath_normcase(&p), "a\\b.", "normcase 'a\\\\b.'");
+    eq(ntpath_basename(&p), "b.", "basename 'a\\\\b.'");
+    eq(ntpath_dirname(&p), "a", "dirname 'a\\\\b.'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive 'a\\\\b.'");
+    eq(r.root.to_owned(), "", "splitroot.root 'a\\\\b.'");
+    eq(r.tail.to_owned(), "a\\b.", "splitroot.tail 'a\\\\b.'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), ".", "splitext.ext 'a\\\\b.'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'a\\\\b.'"); say("\n"); }
+    $if (!ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'a\\\\b.'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir\\a\\b.", "abspath 'a\\\\b.'");
+}
+$fn: case35() -> void {
+    $var: VetraStr p <- _s("a\\b ");
+    eq(ntpath_normpath(&p), "a\\b ", "normpath 'a\\\\b '");
+    eq(ntpath_normcase(&p), "a\\b ", "normcase 'a\\\\b '");
+    eq(ntpath_basename(&p), "b ", "basename 'a\\\\b '");
+    eq(ntpath_dirname(&p), "a", "dirname 'a\\\\b '");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive 'a\\\\b '");
+    eq(r.root.to_owned(), "", "splitroot.root 'a\\\\b '");
+    eq(r.tail.to_owned(), "a\\b ", "splitroot.tail 'a\\\\b '");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext 'a\\\\b '");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'a\\\\b '"); say("\n"); }
+    $if (!ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'a\\\\b '"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir\\a\\b ", "abspath 'a\\\\b '");
+}
+$fn: case36() -> void {
+    $var: VetraStr p <- _s("lpt9.x");
+    eq(ntpath_normpath(&p), "lpt9.x", "normpath 'lpt9.x'");
+    eq(ntpath_normcase(&p), "lpt9.x", "normcase 'lpt9.x'");
+    eq(ntpath_basename(&p), "lpt9.x", "basename 'lpt9.x'");
+    eq(ntpath_dirname(&p), "", "dirname 'lpt9.x'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive 'lpt9.x'");
+    eq(r.root.to_owned(), "", "splitroot.root 'lpt9.x'");
+    eq(r.tail.to_owned(), "lpt9.x", "splitroot.tail 'lpt9.x'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), ".x", "splitext.ext 'lpt9.x'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'lpt9.x'"); say("\n"); }
+    $if (!ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'lpt9.x'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir\\lpt9.x", "abspath 'lpt9.x'");
+}
+$fn: case37() -> void {
+    $var: VetraStr p <- _s("conin$");
+    eq(ntpath_normpath(&p), "conin$", "normpath 'conin$'");
+    eq(ntpath_normcase(&p), "conin$", "normcase 'conin$'");
+    eq(ntpath_basename(&p), "conin$", "basename 'conin$'");
+    eq(ntpath_dirname(&p), "", "dirname 'conin$'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive 'conin$'");
+    eq(r.root.to_owned(), "", "splitroot.root 'conin$'");
+    eq(r.tail.to_owned(), "conin$", "splitroot.tail 'conin$'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext 'conin$'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'conin$'"); say("\n"); }
+    $if (!ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'conin$'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir\\conin$", "abspath 'conin$'");
+}
+$fn: case38() -> void {
+    $var: VetraStr p <- _s("a<b");
+    eq(ntpath_normpath(&p), "a<b", "normpath 'a<b'");
+    eq(ntpath_normcase(&p), "a<b", "normcase 'a<b'");
+    eq(ntpath_basename(&p), "a<b", "basename 'a<b'");
+    eq(ntpath_dirname(&p), "", "dirname 'a<b'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive 'a<b'");
+    eq(r.root.to_owned(), "", "splitroot.root 'a<b'");
+    eq(r.tail.to_owned(), "a<b", "splitroot.tail 'a<b'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext 'a<b'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'a<b'"); say("\n"); }
+    $if (!ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'a<b'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir\\a<b", "abspath 'a<b'");
+}
+$fn: case39() -> void {
+    $var: VetraStr p <- _s("Ünï\\Çode");
+    eq(ntpath_normpath(&p), "Ünï\\Çode", "normpath 'Ünï\\\\Çode'");
+    eq(ntpath_normcase(&p), "ünï\\çode", "normcase 'Ünï\\\\Çode'");
+    eq(ntpath_basename(&p), "Çode", "basename 'Ünï\\\\Çode'");
+    eq(ntpath_dirname(&p), "Ünï", "dirname 'Ünï\\\\Çode'");
+    $var: PathRoot r <- ntpath_splitroot(&p);
+    eq(r.drive.to_owned(), "", "splitroot.drive 'Ünï\\\\Çode'");
+    eq(r.root.to_owned(), "", "splitroot.root 'Ünï\\\\Çode'");
+    eq(r.tail.to_owned(), "Ünï\\Çode", "splitroot.tail 'Ünï\\\\Çode'");
+    $var: PathExt x <- ntpath_splitext(&p);
+    eq(x.ext.to_owned(), "", "splitext.ext 'Ünï\\\\Çode'");
+    $if (ntpath_isabs(&p)) { bad <- bad + 1; say("isabs 'Ünï\\\\Çode'"); say("\n"); }
+    $if (ntpath_isreserved(&p)) { bad <- bad + 1; say("isreserved 'Ünï\\\\Çode'"); say("\n"); }
+    eq(ntpath_abspath(&p, &_s("C:\\work\\dir")), "C:\\work\\dir\\Ünï\\Çode", "abspath 'Ünï\\\\Çode'");
+}
+$fn: case40() -> void {
+    $var: $list[VetraStr] j0 <- $list[VetraStr]::new(); j0.push(_s("")); j0.push(_s(""));
+    eq(ntpath_join(&j0), "", "join '' ''");
+    $var: $list[VetraStr] j1 <- $list[VetraStr]::new(); j1.push(_s("")); j1.push(_s("b"));
+    eq(ntpath_join(&j1), "b", "join '' 'b'");
+    $var: $list[VetraStr] j2 <- $list[VetraStr]::new(); j2.push(_s("")); j2.push(_s("\\b"));
+    eq(ntpath_join(&j2), "\\b", "join '' '\\\\b'");
+    $var: $list[VetraStr] j3 <- $list[VetraStr]::new(); j3.push(_s("")); j3.push(_s("C:b"));
+    eq(ntpath_join(&j3), "C:b", "join '' 'C:b'");
+    $var: $list[VetraStr] j4 <- $list[VetraStr]::new(); j4.push(_s("")); j4.push(_s("D:b"));
+    eq(ntpath_join(&j4), "D:b", "join '' 'D:b'");
+    $var: $list[VetraStr] j5 <- $list[VetraStr]::new(); j5.push(_s("")); j5.push(_s("c:\\z"));
+    eq(ntpath_join(&j5), "c:\\z", "join '' 'c:\\\\z'");
+    $var: $list[VetraStr] j6 <- $list[VetraStr]::new(); j6.push(_s("")); j6.push(_s("b\\"));
+    eq(ntpath_join(&j6), "b\\", "join '' 'b\\\\'");
+    $var: $list[VetraStr] j7 <- $list[VetraStr]::new(); j7.push(_s("a")); j7.push(_s(""));
+    eq(ntpath_join(&j7), "a\\", "join 'a' ''");
+}
+$fn: case41() -> void {
+    $var: $list[VetraStr] j0 <- $list[VetraStr]::new(); j0.push(_s("a")); j0.push(_s("b"));
+    eq(ntpath_join(&j0), "a\\b", "join 'a' 'b'");
+    $var: $list[VetraStr] j1 <- $list[VetraStr]::new(); j1.push(_s("a")); j1.push(_s("\\b"));
+    eq(ntpath_join(&j1), "\\b", "join 'a' '\\\\b'");
+    $var: $list[VetraStr] j2 <- $list[VetraStr]::new(); j2.push(_s("a")); j2.push(_s("C:b"));
+    eq(ntpath_join(&j2), "C:b", "join 'a' 'C:b'");
+    $var: $list[VetraStr] j3 <- $list[VetraStr]::new(); j3.push(_s("a")); j3.push(_s("D:b"));
+    eq(ntpath_join(&j3), "D:b", "join 'a' 'D:b'");
+    $var: $list[VetraStr] j4 <- $list[VetraStr]::new(); j4.push(_s("a")); j4.push(_s("c:\\z"));
+    eq(ntpath_join(&j4), "c:\\z", "join 'a' 'c:\\\\z'");
+    $var: $list[VetraStr] j5 <- $list[VetraStr]::new(); j5.push(_s("a")); j5.push(_s("b\\"));
+    eq(ntpath_join(&j5), "a\\b\\", "join 'a' 'b\\\\'");
+    $var: $list[VetraStr] j6 <- $list[VetraStr]::new(); j6.push(_s("C:\\a")); j6.push(_s(""));
+    eq(ntpath_join(&j6), "C:\\a\\", "join 'C:\\\\a' ''");
+    $var: $list[VetraStr] j7 <- $list[VetraStr]::new(); j7.push(_s("C:\\a")); j7.push(_s("b"));
+    eq(ntpath_join(&j7), "C:\\a\\b", "join 'C:\\\\a' 'b'");
+}
+$fn: case42() -> void {
+    $var: $list[VetraStr] j0 <- $list[VetraStr]::new(); j0.push(_s("C:\\a")); j0.push(_s("\\b"));
+    eq(ntpath_join(&j0), "C:\\b", "join 'C:\\\\a' '\\\\b'");
+    $var: $list[VetraStr] j1 <- $list[VetraStr]::new(); j1.push(_s("C:\\a")); j1.push(_s("C:b"));
+    eq(ntpath_join(&j1), "C:\\a\\b", "join 'C:\\\\a' 'C:b'");
+    $var: $list[VetraStr] j2 <- $list[VetraStr]::new(); j2.push(_s("C:\\a")); j2.push(_s("D:b"));
+    eq(ntpath_join(&j2), "D:b", "join 'C:\\\\a' 'D:b'");
+    $var: $list[VetraStr] j3 <- $list[VetraStr]::new(); j3.push(_s("C:\\a")); j3.push(_s("c:\\z"));
+    eq(ntpath_join(&j3), "c:\\z", "join 'C:\\\\a' 'c:\\\\z'");
+    $var: $list[VetraStr] j4 <- $list[VetraStr]::new(); j4.push(_s("C:\\a")); j4.push(_s("b\\"));
+    eq(ntpath_join(&j4), "C:\\a\\b\\", "join 'C:\\\\a' 'b\\\\'");
+    $var: $list[VetraStr] j5 <- $list[VetraStr]::new(); j5.push(_s("C:a")); j5.push(_s(""));
+    eq(ntpath_join(&j5), "C:a\\", "join 'C:a' ''");
+    $var: $list[VetraStr] j6 <- $list[VetraStr]::new(); j6.push(_s("C:a")); j6.push(_s("b"));
+    eq(ntpath_join(&j6), "C:a\\b", "join 'C:a' 'b'");
+    $var: $list[VetraStr] j7 <- $list[VetraStr]::new(); j7.push(_s("C:a")); j7.push(_s("\\b"));
+    eq(ntpath_join(&j7), "C:\\b", "join 'C:a' '\\\\b'");
+}
+$fn: case43() -> void {
+    $var: $list[VetraStr] j0 <- $list[VetraStr]::new(); j0.push(_s("C:a")); j0.push(_s("C:b"));
+    eq(ntpath_join(&j0), "C:a\\b", "join 'C:a' 'C:b'");
+    $var: $list[VetraStr] j1 <- $list[VetraStr]::new(); j1.push(_s("C:a")); j1.push(_s("D:b"));
+    eq(ntpath_join(&j1), "D:b", "join 'C:a' 'D:b'");
+    $var: $list[VetraStr] j2 <- $list[VetraStr]::new(); j2.push(_s("C:a")); j2.push(_s("c:\\z"));
+    eq(ntpath_join(&j2), "c:\\z", "join 'C:a' 'c:\\\\z'");
+    $var: $list[VetraStr] j3 <- $list[VetraStr]::new(); j3.push(_s("C:a")); j3.push(_s("b\\"));
+    eq(ntpath_join(&j3), "C:a\\b\\", "join 'C:a' 'b\\\\'");
+    $var: $list[VetraStr] j4 <- $list[VetraStr]::new(); j4.push(_s("c:")); j4.push(_s(""));
+    eq(ntpath_join(&j4), "c:", "join 'c:' ''");
+    $var: $list[VetraStr] j5 <- $list[VetraStr]::new(); j5.push(_s("c:")); j5.push(_s("b"));
+    eq(ntpath_join(&j5), "c:b", "join 'c:' 'b'");
+    $var: $list[VetraStr] j6 <- $list[VetraStr]::new(); j6.push(_s("c:")); j6.push(_s("\\b"));
+    eq(ntpath_join(&j6), "c:\\b", "join 'c:' '\\\\b'");
+    $var: $list[VetraStr] j7 <- $list[VetraStr]::new(); j7.push(_s("c:")); j7.push(_s("C:b"));
+    eq(ntpath_join(&j7), "C:b", "join 'c:' 'C:b'");
+}
+$fn: case44() -> void {
+    $var: $list[VetraStr] j0 <- $list[VetraStr]::new(); j0.push(_s("c:")); j0.push(_s("D:b"));
+    eq(ntpath_join(&j0), "D:b", "join 'c:' 'D:b'");
+    $var: $list[VetraStr] j1 <- $list[VetraStr]::new(); j1.push(_s("c:")); j1.push(_s("c:\\z"));
+    eq(ntpath_join(&j1), "c:\\z", "join 'c:' 'c:\\\\z'");
+    $var: $list[VetraStr] j2 <- $list[VetraStr]::new(); j2.push(_s("c:")); j2.push(_s("b\\"));
+    eq(ntpath_join(&j2), "c:b\\", "join 'c:' 'b\\\\'");
+    $var: $list[VetraStr] j3 <- $list[VetraStr]::new(); j3.push(_s("\\\\s\\h")); j3.push(_s(""));
+    eq(ntpath_join(&j3), "\\\\s\\h", "join '\\\\\\\\s\\\\h' ''");
+    $var: $list[VetraStr] j4 <- $list[VetraStr]::new(); j4.push(_s("\\\\s\\h")); j4.push(_s("b"));
+    eq(ntpath_join(&j4), "\\\\s\\h\\b", "join '\\\\\\\\s\\\\h' 'b'");
+    $var: $list[VetraStr] j5 <- $list[VetraStr]::new(); j5.push(_s("\\\\s\\h")); j5.push(_s("\\b"));
+    eq(ntpath_join(&j5), "\\\\s\\h\\b", "join '\\\\\\\\s\\\\h' '\\\\b'");
+    $var: $list[VetraStr] j6 <- $list[VetraStr]::new(); j6.push(_s("\\\\s\\h")); j6.push(_s("C:b"));
+    eq(ntpath_join(&j6), "C:b", "join '\\\\\\\\s\\\\h' 'C:b'");
+    $var: $list[VetraStr] j7 <- $list[VetraStr]::new(); j7.push(_s("\\\\s\\h")); j7.push(_s("D:b"));
+    eq(ntpath_join(&j7), "D:b", "join '\\\\\\\\s\\\\h' 'D:b'");
+}
+$fn: case45() -> void {
+    $var: $list[VetraStr] j0 <- $list[VetraStr]::new(); j0.push(_s("\\\\s\\h")); j0.push(_s("c:\\z"));
+    eq(ntpath_join(&j0), "c:\\z", "join '\\\\\\\\s\\\\h' 'c:\\\\z'");
+    $var: $list[VetraStr] j1 <- $list[VetraStr]::new(); j1.push(_s("\\\\s\\h")); j1.push(_s("b\\"));
+    eq(ntpath_join(&j1), "\\\\s\\h\\b\\", "join '\\\\\\\\s\\\\h' 'b\\\\'");
+    $var: $list[VetraStr] j2 <- $list[VetraStr]::new(); j2.push(_s("\\r")); j2.push(_s(""));
+    eq(ntpath_join(&j2), "\\r\\", "join '\\\\r' ''");
+    $var: $list[VetraStr] j3 <- $list[VetraStr]::new(); j3.push(_s("\\r")); j3.push(_s("b"));
+    eq(ntpath_join(&j3), "\\r\\b", "join '\\\\r' 'b'");
+    $var: $list[VetraStr] j4 <- $list[VetraStr]::new(); j4.push(_s("\\r")); j4.push(_s("\\b"));
+    eq(ntpath_join(&j4), "\\b", "join '\\\\r' '\\\\b'");
+    $var: $list[VetraStr] j5 <- $list[VetraStr]::new(); j5.push(_s("\\r")); j5.push(_s("C:b"));
+    eq(ntpath_join(&j5), "C:b", "join '\\\\r' 'C:b'");
+    $var: $list[VetraStr] j6 <- $list[VetraStr]::new(); j6.push(_s("\\r")); j6.push(_s("D:b"));
+    eq(ntpath_join(&j6), "D:b", "join '\\\\r' 'D:b'");
+    $var: $list[VetraStr] j7 <- $list[VetraStr]::new(); j7.push(_s("\\r")); j7.push(_s("c:\\z"));
+    eq(ntpath_join(&j7), "c:\\z", "join '\\\\r' 'c:\\\\z'");
+}
+$fn: case46() -> void {
+    $var: $list[VetraStr] j0 <- $list[VetraStr]::new(); j0.push(_s("\\r")); j0.push(_s("b\\"));
+    eq(ntpath_join(&j0), "\\r\\b\\", "join '\\\\r' 'b\\\\'");
+    $var: $list[VetraStr] j1 <- $list[VetraStr]::new(); j1.push(_s("D:\\")); j1.push(_s(""));
+    eq(ntpath_join(&j1), "D:\\", "join 'D:\\\\' ''");
+    $var: $list[VetraStr] j2 <- $list[VetraStr]::new(); j2.push(_s("D:\\")); j2.push(_s("b"));
+    eq(ntpath_join(&j2), "D:\\b", "join 'D:\\\\' 'b'");
+    $var: $list[VetraStr] j3 <- $list[VetraStr]::new(); j3.push(_s("D:\\")); j3.push(_s("\\b"));
+    eq(ntpath_join(&j3), "D:\\b", "join 'D:\\\\' '\\\\b'");
+    $var: $list[VetraStr] j4 <- $list[VetraStr]::new(); j4.push(_s("D:\\")); j4.push(_s("C:b"));
+    eq(ntpath_join(&j4), "C:b", "join 'D:\\\\' 'C:b'");
+    $var: $list[VetraStr] j5 <- $list[VetraStr]::new(); j5.push(_s("D:\\")); j5.push(_s("D:b"));
+    eq(ntpath_join(&j5), "D:\\b", "join 'D:\\\\' 'D:b'");
+    $var: $list[VetraStr] j6 <- $list[VetraStr]::new(); j6.push(_s("D:\\")); j6.push(_s("c:\\z"));
+    eq(ntpath_join(&j6), "c:\\z", "join 'D:\\\\' 'c:\\\\z'");
+    $var: $list[VetraStr] j7 <- $list[VetraStr]::new(); j7.push(_s("D:\\")); j7.push(_s("b\\"));
+    eq(ntpath_join(&j7), "D:\\b\\", "join 'D:\\\\' 'b\\\\'");
+}
+$fn: case47() -> void {
+    eq(ntpath_relpath(&_s("C:\\a\\b"), &_s("C:\\a"), &_s("C:\\work\\dir")).path.to_owned(), "b", "relpath 'C:\\\\a\\\\b' 'C:\\\\a'");
+    eq(ntpath_relpath(&_s("C:\\a"), &_s("C:\\a\\b\\c"), &_s("C:\\work\\dir")).path.to_owned(), "..\\..", "relpath 'C:\\\\a' 'C:\\\\a\\\\b\\\\c'");
+    eq(ntpath_relpath(&_s("c:\\A\\x"), &_s("C:\\a\\y"), &_s("C:\\work\\dir")).path.to_owned(), "..\\x", "relpath 'c:\\\\A\\\\x' 'C:\\\\a\\\\y'");
+    eq(ntpath_relpath(&_s("a"), &_s("a"), &_s("C:\\work\\dir")).path.to_owned(), ".", "relpath 'a' 'a'");
+    $if (ntpath_relpath(&_s("D:\\x"), &_s("C:\\x"), &_s("C:\\work\\dir")).ok) { bad <- bad + 1; say("relpath fails 'D:\\\\x'"); say("\n"); }
+    eq(ntpath_relpath(&_s("..\\q"), &_s("z"), &_s("C:\\work\\dir")).path.to_owned(), "..\\..\\q", "relpath '..\\\\q' 'z'");
+    $var: $list[VetraStr] g0 <- $list[VetraStr]::new();
+    g0.push(_s("C:\\a\\b"));
+    g0.push(_s("c:/A/c"));
+    eq(ntpath_commonpath(&g0).path.to_owned(), "C:\\a", "commonpath ['C:\\\\a\\\\b', 'c:/A/c']");
+    $var: $list[VetraStr] g1 <- $list[VetraStr]::new();
+    g1.push(_s("a\\b\\c"));
+    g1.push(_s("a\\b\\d"));
+    g1.push(_s("a\\b"));
+    eq(ntpath_commonpath(&g1).path.to_owned(), "a\\b", "commonpath ['a\\\\b\\\\c', 'a\\\\b\\\\d', 'a\\\\b']");
+    $var: $list[VetraStr] g2 <- $list[VetraStr]::new();
+    g2.push(_s("C:\\a"));
+    g2.push(_s("D:\\a"));
+    $if (ntpath_commonpath(&g2).ok) { bad <- bad + 1; say("commonpath fails ['C:\\\\a', 'D:\\\\a']"); say("\n"); }
+    $var: $list[VetraStr] g3 <- $list[VetraStr]::new();
+    g3.push(_s("\\a"));
+    g3.push(_s("a"));
+    $if (ntpath_commonpath(&g3).ok) { bad <- bad + 1; say("commonpath fails ['\\\\a', 'a']"); say("\n"); }
+    $var: $list[VetraStr] g4 <- $list[VetraStr]::new();
+    g4.push(_s("a\\.\\b"));
+    g4.push(_s("a\\b\\c"));
+    eq(ntpath_commonpath(&g4).path.to_owned(), "a\\b", "commonpath ['a\\\\.\\\\b', 'a\\\\b\\\\c']");
+    $var: $list[VetraStr] g5 <- $list[VetraStr]::new();
+    g5.push(_s("x"));
+    g5.push(_s("y"));
+    eq(ntpath_commonpath(&g5).path.to_owned(), "", "commonpath ['x', 'y']");
+}
+$fn: main() -> int64 {
+    case0();
+    case1();
+    case2();
+    case3();
+    case4();
+    case5();
+    case6();
+    case7();
+    case8();
+    case9();
+    case10();
+    case11();
+    case12();
+    case13();
+    case14();
+    case15();
+    case16();
+    case17();
+    case18();
+    case19();
+    case20();
+    case21();
+    case22();
+    case23();
+    case24();
+    case25();
+    case26();
+    case27();
+    case28();
+    case29();
+    case30();
+    case31();
+    case32();
+    case33();
+    case34();
+    case35();
+    case36();
+    case37();
+    case38();
+    case39();
+    case40();
+    case41();
+    case42();
+    case43();
+    case44();
+    case45();
+    case46();
+    case47();
+    $if (bad > 0) { $ret 1; }
+    $ret 0;
+}

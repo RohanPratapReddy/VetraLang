@@ -17,23 +17,29 @@ $const: int64 MATH_MIN_I64 <- 0 - 9223372036854775807 - 1;
 $const: int64 MATH_MAX_I64 <- 9223372036854775807;
 $const: uint64 MATH_MAX_U64 <- 0xFFFFFFFFFFFFFFFF;
 
-$fn:"math_wrapping_add_i64"(int64 a, int64 b) -> int64 { $ret a + b; }
-$fn:"math_wrapping_sub_i64"(int64 a, int64 b) -> int64 { $ret a - b; }
-$fn:"math_wrapping_mul_i64"(int64 a, int64 b) -> int64 { $ret a * b; }
-$fn:"math_wrapping_neg_i64"(int64 a) -> int64 { $ret 0 - a; }
-$fn:"math_wrapping_add_u64"(uint64 a, uint64 b) -> uint64 { $ret a + b; }
-$fn:"math_wrapping_sub_u64"(uint64 a, uint64 b) -> uint64 { $ret a - b; }
-$fn:"math_wrapping_mul_u64"(uint64 a, uint64 b) -> uint64 { $ret a * b; }
-$fn:"math_wrapping_neg_u64"(uint64 a) -> uint64 { $ret 0 - a; }
+$fn:"math_wrapping_add_i64"(int64 a, int64 b) -> int64 { $ret wrapping_add(a, b); }
+$fn:"math_wrapping_sub_i64"(int64 a, int64 b) -> int64 { $ret wrapping_sub(a, b); }
+$fn:"math_wrapping_mul_i64"(int64 a, int64 b) -> int64 { $ret wrapping_mul(a, b); }
+$fn:"math_wrapping_neg_i64"(int64 a) -> int64 {
+    $var: int64 zero <- 0;
+    $ret wrapping_sub(zero, a);
+}
+$fn:"math_wrapping_add_u64"(uint64 a, uint64 b) -> uint64 { $ret wrapping_add(a, b); }
+$fn:"math_wrapping_sub_u64"(uint64 a, uint64 b) -> uint64 { $ret wrapping_sub(a, b); }
+$fn:"math_wrapping_mul_u64"(uint64 a, uint64 b) -> uint64 { $ret wrapping_mul(a, b); }
+$fn:"math_wrapping_neg_u64"(uint64 a) -> uint64 {
+    $var: uint64 zero <- 0;
+    $ret wrapping_sub(zero, a);
+}
 
 $fn:"math_overflowing_add_i64"(int64 a, int64 b, &int64 out) -> bool {
-    $var: int64 r <- a + b;
+    $var: int64 r <- wrapping_add(a, b);
     *out <- r;
     $ret ((a ^ r) & (b ^ r)) < 0;
 }
 
 $fn:"math_overflowing_sub_i64"(int64 a, int64 b, &int64 out) -> bool {
-    $var: int64 r <- a - b;
+    $var: int64 r <- wrapping_sub(a, b);
     *out <- r;
     $ret ((a ^ b) & (a ^ r)) < 0;
 }
@@ -48,11 +54,11 @@ $fn:"math_widening_mul_i64"(int64 a, int64 b, &int64 high) -> uint64 {
     $var: uint64 mb <- b as uint64;
     $var: uint64 hi <- 0;
     $var: uint64 lo <- 0;
-    $if (a < 0) { ma <- (0 - a) as uint64; }
-    $if (b < 0) { mb <- (0 - b) as uint64; }
+    $if (a < 0) { ma <- math_wrapping_neg_i64(a) as uint64; }
+    $if (b < 0) { mb <- math_wrapping_neg_i64(b) as uint64; }
     lo <- hash_mul128(ma, mb, &hi);
     $if ((a < 0) != (b < 0)) {
-        lo <- (~lo) + 1;
+        lo <- math_wrapping_add_u64(~lo, 1);
         hi <- ~hi;
         $if (lo == 0) { hi <- hi + 1; }
     }
@@ -68,13 +74,13 @@ $fn:"math_overflowing_mul_i64"(int64 a, int64 b, &int64 out) -> bool {
 }
 
 $fn:"math_overflowing_add_u64"(uint64 a, uint64 b, &uint64 out) -> bool {
-    $var: uint64 r <- a + b;
+    $var: uint64 r <- wrapping_add(a, b);
     *out <- r;
     $ret r < a;
 }
 
 $fn:"math_overflowing_sub_u64"(uint64 a, uint64 b, &uint64 out) -> bool {
-    *out <- a - b;
+    *out <- wrapping_sub(a, b);
     $ret a < b;
 }
 
@@ -112,11 +118,11 @@ $fn:"math_checked_div_i64"(int64 a, int64 b, &int64 out) -> int64 {
     $var: uint64 mb <- b as uint64;
     $if (b == 0) { $ret MATH_E_ARGUMENT; }
     $if (a == MATH_MIN_I64 && b == -1) { $ret MATH_E_OVERFLOW; }
-    $if (a < 0) { ma <- (0 - a) as uint64; }
-    $if (b < 0) { mb <- (0 - b) as uint64; }
+    $if (a < 0) { ma <- math_wrapping_neg_i64(a) as uint64; }
+    $if (b < 0) { mb <- math_wrapping_neg_i64(b) as uint64; }
     q <- ma // mb;
     $if ((a < 0) != (b < 0)) {
-        *out <- 0 - (q as int64);
+        *out <- math_wrapping_neg_i64(q as int64);
     } $else {
         *out <- q as int64;
     }

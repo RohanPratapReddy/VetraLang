@@ -703,6 +703,9 @@ def lookup(lang, unit, name, kind, arity, module, vname):
         ident = re.sub(r"\W", "_", name)
         if ident in names:
             offer(ident, [(package, "const", "ok", None)], "constant")
+    # Python `posixpath` is `os.path` on Unix, which go_path.vtra holds as os_path_*
+    if not res and lang == "python" and unit == "posixpath" and kind == "function":
+        offer("os_path_" + leaf, defs.get("os_path_" + leaf, []), "mapped")
     # a C constant is named by its whole identifier, so the same constant anywhere under _base is that constant
     # Go syscall and the Python modules over the C headers reuse those identifiers with the same Linux values
     shared = lang == "c" or (lang, unit) in {("go", "syscall")} or (lang == "python" and unit in (

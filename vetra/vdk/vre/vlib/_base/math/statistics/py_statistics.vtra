@@ -1,0 +1,325 @@
+$lang: 6;
+# py_statistics.vtra : Python `statistics`. Data are float64 lists and results float64 (CPython sums exactly as
+# fractions, so results can differ in the last bits). Where CPython raises StatisticsError the result is NaN, or an
+# empty list. Generated in part from CPython's statistics.py (algorithm AS241 for the inverse normal CDF).
+$import: ../../../stdlib/math/core;
+$import: ./totals;
+
+$struct: NormalDist {
+    float64 mu;
+    float64 sigma;
+}
+$struct: LinearRegression {
+    float64 slope;
+    float64 intercept;
+}
+
+$fn: _pystat_nan() -> float64 { $ret num_f_nan(); }
+$fn: _pystat_sift(v: &mut $list[float64], start: uint64, end: uint64) -> void {
+    $var: uint64 root <- start;
+    $while (2 * root + 1 < end) {
+        $var: uint64 child <- 2 * root + 1;
+        $if (child + 1 < end && v[child] < v[child + 1]) { child <- child + 1; }
+        $if (!(v[root] < v[child])) { $ret; }
+        $var: float64 t <- v[root];
+        v[root] <- v[child];
+        v[child] <- t;
+        root <- child;
+    }
+}
+# an ascending copy
+$fn: _pystat_sorted(data: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] v <- [];
+    $var: uint64 i <- 0;
+    $while (i < data.len()) { v.push(data[i]); i <- i + 1; }
+    $var: uint64 n <- v.len();
+    $var: uint64 s <- n // 2;
+    $while (s > 0) { s <- s - 1; _pystat_sift(&mut v, s, n); }
+    $while (n > 1) {
+        n <- n - 1;
+        $var: float64 t <- v[0];
+        v[0] <- v[n];
+        v[n] <- t;
+        _pystat_sift(&mut v, 0, n);
+    }
+    $ret v;
+}
+
+# ---------------------------------------------------------------- averages
+$fn: statistics_mean(data: &$list[float64]) -> float64 {
+    $if (data.len() == 0) { $ret _pystat_nan(); }
+    $ret stats_exact_sum(data) / (data.len() as float64);
+}
+$fn: statistics_fmean(data: &$list[float64]) -> float64 { $ret statistics_mean(data); }
+$fn: statistics_fmean_weighted(data: &$list[float64], weights: &$list[float64]) -> float64 {
+    $if (data.len() == 0 || data.len() != weights.len()) { $ret _pystat_nan(); }
+    $var: $list[float64] p <- [];
+    $var: uint64 i <- 0;
+    $while (i < data.len()) { p.push(data[i] * weights[i]); i <- i + 1; }
+    $var: float64 den <- stats_exact_sum(weights);
+    $if (den == 0.0) { $ret _pystat_nan(); }
+    $ret stats_exact_sum(&p) / den;
+}
+# negative data give NaN; a zero gives 0
+$fn: statistics_geometric_mean(data: &$list[float64]) -> float64 {
+    $var: $list[float64] logs <- [];
+    $var: bool zero <- false;
+    $var: uint64 i <- 0;
+    $while (i < data.len()) {
+        $if (data[i] < 0.0) { $ret _pystat_nan(); }
+        $if (data[i] == 0.0) { zero <- true; } $else { logs.push(num_log(data[i])); }
+        i <- i + 1;
+    }
+    $if (data.len() == 0) { $ret _pystat_nan(); }
+    $if (zero) { $ret 0.0; }
+    $ret math_exp_f64(stats_exact_sum(&logs) / (data.len() as float64));
+}
+$fn: statistics_harmonic_mean(data: &$list[float64]) -> float64 {
+    $var: $list[float64] inv <- [];
+    $var: bool zero <- false;
+    $var: uint64 i <- 0;
+    $while (i < data.len()) {
+        $if (data[i] < 0.0) { $ret _pystat_nan(); }
+        $if (data[i] == 0.0) { zero <- true; } $else { inv.push(1.0 / data[i]); }
+        i <- i + 1;
+    }
+    $if (data.len() == 0) { $ret _pystat_nan(); }
+    $if (zero) { $ret 0.0; }
+    $ret (data.len() as float64) / stats_exact_sum(&inv);
+}
+
+# ---------------------------------------------------------------- medians and modes
+$fn: statistics_median(data: &$list[float64]) -> float64 {
+    $var: $list[float64] v <- _pystat_sorted(data);
+    $var: uint64 n <- v.len();
+    $if (n == 0) { $ret _pystat_nan(); }
+    $if (n % 2 == 1) { $ret v[n // 2]; }
+    $ret (v[n // 2 - 1] + v[n // 2]) / 2.0;
+}
+$fn: statistics_median_low(data: &$list[float64]) -> float64 {
+    $var: $list[float64] v <- _pystat_sorted(data);
+    $if (v.len() == 0) { $ret _pystat_nan(); }
+    $ret v[(v.len() - 1) // 2];
+}
+$fn: statistics_median_high(data: &$list[float64]) -> float64 {
+    $var: $list[float64] v <- _pystat_sorted(data);
+    $if (v.len() == 0) { $ret _pystat_nan(); }
+    $ret v[v.len() // 2];
+}
+$fn: statistics_median_grouped(data: &$list[float64], interval: float64) -> float64 {
+    $var: $list[float64] v <- _pystat_sorted(data);
+    $var: uint64 n <- v.len();
+    $if (n == 0) { $ret _pystat_nan(); }
+    $var: float64 x <- v[n // 2];
+    $var: uint64 below <- 0;
+    $var: uint64 equal <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (v[i] < x) { below <- below + 1; }
+        $if (v[i] == x) { equal <- equal + 1; }
+        i <- i + 1;
+    }
+    $ret x - interval / 2.0 + interval * ((n as float64) / 2.0 - (below as float64)) / (equal as float64);
+}
+# every most common value, in order of first appearance
+$fn: statistics_multimode(data: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] seen <- [];
+    $var: $list[uint64] counts <- [];
+    $var: uint64 best <- 0;
+    $var: uint64 i <- 0;
+    $while (i < data.len()) {
+        $var: uint64 j <- 0;
+        $while (j < seen.len() && seen[j] != data[i]) { j <- j + 1; }
+        $if (j == seen.len()) { seen.push(data[i]); counts.push(0); }
+        counts[j] <- counts[j] + 1;
+        $if (counts[j] > best) { best <- counts[j]; }
+        i <- i + 1;
+    }
+    $var: $list[float64] out <- [];
+    i <- 0;
+    $while (i < seen.len()) {
+        $if (counts[i] == best) { out.push(seen[i]); }
+        i <- i + 1;
+    }
+    $ret out;
+}
+$fn: statistics_mode(data: &$list[float64]) -> float64 {
+    $var: $list[float64] m <- statistics_multimode(data);
+    $if (m.len() == 0) { $ret _pystat_nan(); }
+    $ret m[0];
+}
+# n - 1 cut points; inclusive selects method="inclusive", otherwise "exclusive"
+$fn: statistics_quantiles(data: &$list[float64], n: uint64, inclusive: bool) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: $list[float64] v <- _pystat_sorted(data);
+    $var: uint64 ld <- v.len();
+    $if (n < 1 || ld == 0) { $ret out; }
+    $var: uint64 i <- 1;
+    $if (ld == 1) {
+        $while (i < n) { out.push(v[0]); i <- i + 1; }
+        $ret out;
+    }
+    $while (i < n) {
+        $var: uint64 m <- ld + 1;
+        $if (inclusive) { m <- ld - 1; }
+        $var: uint64 j <- i * m // n;
+        $if (!inclusive) {
+            $if (j < 1) { j <- 1; }
+            $if (j > ld - 1) { j <- ld - 1; }
+        }
+        # may be negative when the exclusive index was clamped
+        $var: float64 delta <- (i * m) as float64 - (j * n) as float64;
+        $var: float64 low <- v[j];
+        $var: float64 high <- v[j];
+        $if (inclusive) { high <- v[j + 1]; } $else { low <- v[j - 1]; }
+        out.push((low * ((n as float64) - delta) + high * delta) / (n as float64));
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# ---------------------------------------------------------------- spread
+# sum of squared deviations from the mean, with the rounding correction of the two pass algorithm
+$fn: _pystat_ss(data: &$list[float64], c: float64) -> float64 {
+    $var: $list[float64] sq <- [];
+    $var: $list[float64] dev <- [];
+    $var: uint64 i <- 0;
+    $while (i < data.len()) {
+        $var: float64 d <- data[i] - c;
+        dev.push(d);
+        sq.push(d * d);
+        i <- i + 1;
+    }
+    $var: float64 e <- stats_exact_sum(&dev);
+    $ret stats_exact_sum(&sq) - e * e / (data.len() as float64);
+}
+$fn: statistics_variance(data: &$list[float64]) -> float64 {
+    $if (data.len() < 2) { $ret _pystat_nan(); }
+    $ret _pystat_ss(data, statistics_mean(data)) / ((data.len() - 1) as float64);
+}
+$fn: statistics_pvariance(data: &$list[float64]) -> float64 {
+    $if (data.len() < 1) { $ret _pystat_nan(); }
+    $ret _pystat_ss(data, statistics_mean(data)) / (data.len() as float64);
+}
+$fn: statistics_stdev(data: &$list[float64]) -> float64 { $ret math_sqrt_f64(statistics_variance(data)); }
+$fn: statistics_pstdev(data: &$list[float64]) -> float64 { $ret math_sqrt_f64(statistics_pvariance(data)); }
+# sum of the products of the deviations of x and y
+$fn: _pystat_cross(x: &$list[float64], y: &$list[float64], cx: float64, cy: float64) -> float64 {
+    $var: $list[float64] p <- [];
+    $var: uint64 i <- 0;
+    $while (i < x.len()) { p.push((x[i] - cx) * (y[i] - cy)); i <- i + 1; }
+    $ret stats_exact_sum(&p);
+}
+$fn: statistics_covariance(x: &$list[float64], y: &$list[float64]) -> float64 {
+    $if (x.len() != y.len() || x.len() < 2) { $ret _pystat_nan(); }
+    $ret _pystat_cross(x, y, statistics_mean(x), statistics_mean(y)) / ((x.len() - 1) as float64);
+}
+# Pearson's coefficient (method="linear")
+$fn: statistics_correlation(x: &$list[float64], y: &$list[float64]) -> float64 {
+    $if (x.len() != y.len() || x.len() < 2) { $ret _pystat_nan(); }
+    $var: float64 mx <- statistics_mean(x);
+    $var: float64 my <- statistics_mean(y);
+    $var: float64 den <- math_sqrt_f64(_pystat_cross(x, x, mx, mx) * _pystat_cross(y, y, my, my));
+    $if (den == 0.0) { $ret _pystat_nan(); }
+    $ret _pystat_cross(x, y, mx, my) / den;
+}
+# proportional fits the line through the origin
+$fn: statistics_linear_regression(x: &$list[float64], y: &$list[float64], proportional: bool) -> LinearRegression {
+    $var: float64 nan <- _pystat_nan();
+    $if (x.len() != y.len() || x.len() < 2) { $ret LinearRegression { slope: nan, intercept: nan }; }
+    $var: float64 mx <- 0.0;
+    $var: float64 my <- 0.0;
+    $if (!proportional) { mx <- statistics_mean(x); my <- statistics_mean(y); }
+    $var: float64 sxx <- _pystat_cross(x, x, mx, mx);
+    $if (sxx == 0.0) { $ret LinearRegression { slope: nan, intercept: nan }; }
+    $var: float64 slope <- _pystat_cross(x, y, mx, my) / sxx;
+    $ret LinearRegression { slope: slope, intercept: my - slope * mx };
+}
+
+# ---------------------------------------------------------------- the normal distribution
+$fn: _pystat_inv_cdf(p: float64, mu: float64, sigma: float64) -> float64 {
+    $var: float64 q <- p - 0.5;
+    $if (fabs(q) <= 0.425) {
+        $var: float64 r <- 0.180625 - q * q;
+        $var: float64 num <- ((((((((2509.0809287301227) * r + 33430.57558358813) * r + 67265.7709270087) * r + 45921.95393154987) * r + 13731.69376550946) * r + 1971.5909503065513) * r + 133.14166789178438) * r + 3.3871328727963665) * q;
+        $var: float64 den <- (((((((5226.495278852854) * r + 28729.085735721943) * r + 39307.89580009271) * r + 21213.794301586597) * r + 5394.196021424751) * r + 687.1870074920579) * r + 42.31333070160091) * r + 1.0;
+        $ret mu + (num / den) * sigma;
+    }
+    $var: float64 r <- p;
+    $if (q > 0.0) { r <- 1.0 - p; }
+    r <- math_sqrt_f64(0.0 - num_log(r));
+    $var: float64 num <- 0.0;
+    $var: float64 den <- 1.0;
+    $if (r <= 5.0) {
+        r <- r - 1.6;
+        num <- (((((((0.0007745450142783414) * r + 0.022723844989269184) * r + 0.2417807251774506) * r + 1.2704582524523684) * r + 3.6478483247632045) * r + 5.769497221460691) * r + 4.630337846156546) * r + 1.4234371107496835;
+        den <- (((((((1.0507500716444169e-09) * r + 0.0005475938084995345) * r + 0.015198666563616457) * r + 0.14810397642748008) * r + 0.6897673349851) * r + 1.6763848301838038) * r + 2.053191626637759) * r + 1.0;
+    } $else {
+        r <- r - 5.0;
+        num <- (((((((2.0103343992922881e-07) * r + 2.7115555687434876e-05) * r + 0.0012426609473880784) * r + 0.026532189526576124) * r + 0.29656057182850487) * r + 1.7848265399172913) * r + 5.463784911164114) * r + 6.657904643501103;
+        den <- (((((((2.0442631033899397e-15) * r + 1.421511758316446e-07) * r + 1.8463183175100548e-05) * r + 0.0007868691311456133) * r + 0.014875361290850615) * r + 0.1369298809227358) * r + 0.599832206555888) * r + 1.0;
+    }
+    $var: float64 x <- num / den;
+    $if (q < 0.0) { x <- 0.0 - x; }
+    $ret mu + x * sigma;
+}
+$fn: normal_dist_from_samples(data: &$list[float64]) -> NormalDist {
+    $ret NormalDist { mu: statistics_mean(data), sigma: statistics_stdev(data) };
+}
+$fn: normal_dist_mean(d: &NormalDist) -> float64 { $ret d.mu; }
+$fn: normal_dist_median(d: &NormalDist) -> float64 { $ret d.mu; }
+$fn: normal_dist_mode(d: &NormalDist) -> float64 { $ret d.mu; }
+$fn: normal_dist_stdev(d: &NormalDist) -> float64 { $ret d.sigma; }
+$fn: normal_dist_variance(d: &NormalDist) -> float64 { $ret d.sigma * d.sigma; }
+$fn: normal_dist_pdf(d: &NormalDist, x: float64) -> float64 {
+    $var: float64 variance <- d.sigma * d.sigma;
+    $if (variance == 0.0) { $ret _pystat_nan(); }
+    $var: float64 diff <- x - d.mu;
+    $ret math_exp_f64(diff * diff / (-2.0 * variance)) / math_sqrt_f64(6.283185307179586 * variance);
+}
+$fn: normal_dist_cdf(d: &NormalDist, x: float64) -> float64 {
+    $if (d.sigma == 0.0) { $ret _pystat_nan(); }
+    $ret 0.5 * num_erfc((d.mu - x) / (d.sigma * 1.4142135623730951));
+}
+# p must lie in (0, 1)
+$fn: normal_dist_inv_cdf(d: &NormalDist, p: float64) -> float64 {
+    $if (p <= 0.0 || p >= 1.0) { $ret _pystat_nan(); }
+    $ret _pystat_inv_cdf(p, d.mu, d.sigma);
+}
+$fn: normal_dist_zscore(d: &NormalDist, x: float64) -> float64 {
+    $if (d.sigma == 0.0) { $ret _pystat_nan(); }
+    $ret (x - d.mu) / d.sigma;
+}
+$fn: normal_dist_quantiles(d: &NormalDist, n: uint64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 1;
+    $while (i < n) { out.push(normal_dist_inv_cdf(d, (i as float64) / (n as float64))); i <- i + 1; }
+    $ret out;
+}
+# the area common to the two densities
+$fn: normal_dist_overlap(a: &NormalDist, b: &NormalDist) -> float64 {
+    $var: float64 xs <- a.sigma;
+    $var: float64 xm <- a.mu;
+    $var: float64 ys <- b.sigma;
+    $var: float64 ym <- b.mu;
+    $if (ys < xs || (ys == xs && ym < xm)) {
+        xs <- b.sigma;
+        xm <- b.mu;
+        ys <- a.sigma;
+        ym <- a.mu;
+    }
+    $var: float64 xv <- xs * xs;
+    $var: float64 yv <- ys * ys;
+    $if (xv == 0.0 || yv == 0.0) { $ret _pystat_nan(); }
+    $var: float64 dv <- yv - xv;
+    $var: float64 dm <- fabs(ym - xm);
+    $if (dv == 0.0) { $ret 1.0 - num_erf(dm / (2.0 * xs * 1.4142135623730951)); }
+    $var: float64 lead <- xm * yv - ym * xv;
+    $var: float64 root <- xs * ys * math_sqrt_f64(dm * dm + dv * num_log(yv / xv));
+    $var: NormalDist x <- NormalDist { mu: xm, sigma: xs };
+    $var: NormalDist y <- NormalDist { mu: ym, sigma: ys };
+    $var: float64 x1 <- (lead + root) / dv;
+    $var: float64 x2 <- (lead - root) / dv;
+    $ret 1.0 - (fabs(normal_dist_cdf(&y, x1) - normal_dist_cdf(&x, x1)) + fabs(normal_dist_cdf(&y, x2) - normal_dist_cdf(&x, x2)));
+}
+$export: $all;

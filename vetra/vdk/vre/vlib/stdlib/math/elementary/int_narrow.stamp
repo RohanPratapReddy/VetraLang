@@ -119,7 +119,7 @@ $const: uint64 MATH_MIN_@S@ <- 0;
 $const: uint64 MATH_MAX_@S@ <- (1 <&s (@W@ * 8)) - 1;
 
 $fn:"math_wrapping_add_@S@"(@T@ a, @T@ b) -> @T@ { $ret ((a as uint64) + (b as uint64)) as @T@; }
-$fn:"math_wrapping_sub_@S@"(@T@ a, @T@ b) -> @T@ { $ret ((a as uint64) - (b as uint64)) as @T@; }
+$fn:"math_wrapping_sub_@S@"(@T@ a, @T@ b) -> @T@ { $ret wrapping_sub(a as uint64, b as uint64) as @T@; }
 $fn:"math_wrapping_mul_@S@"(@T@ a, @T@ b) -> @T@ { $ret ((a as uint64) * (b as uint64)) as @T@; }
 
 $fn:"math_overflowing_add_@S@"(@T@ a, @T@ b, &uint64 out) -> bool {
@@ -129,7 +129,7 @@ $fn:"math_overflowing_add_@S@"(@T@ a, @T@ b, &uint64 out) -> bool {
 }
 
 $fn:"math_overflowing_sub_@S@"(@T@ a, @T@ b, &uint64 out) -> bool {
-    $var: uint64 r <- (a as uint64) - (b as uint64);
+    $var: uint64 r <- wrapping_sub(a as uint64, b as uint64);
     *out <- (r as @T@) as uint64;
     $ret (a as uint64) < (b as uint64);
 }
