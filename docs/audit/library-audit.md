@@ -26,8 +26,8 @@ A text scan of the working tree (head `bc47ccb60`, with uncommitted files as the
 | `others` | 10 | 82 | 9672 | 2 (1) | 1 | 0 / 0 / 2 | 3 |
 | `vdk/tools` | 21 | 414 | 175569 | 578 (14) | 328 | 10 / 13 / 32 | 2 |
 | `vre/vvm` | 7 | 38 | 9695 | 100 (5) | 0 | 1 / 1 / 2 | 0 |
-| `vdk/engines` | 27 | 426 | 42214 | 0 | 0 | 0 / 2 / 1 | 23 |
-| `vdk/lookups` | 6 | 554 | 505760 | 0 | 0 | 0 / 0 / 0 | 2 |
+| `vdk/tools/vetrac/engines` | 27 | 426 | 42214 | 0 | 0 | 0 / 2 / 1 | 23 |
+| `vdk/tools/vetrac/lookups` | 6 | 554 | 505760 | 0 | 0 | 0 / 0 / 0 | 2 |
 | `vre/{delivery,foundation,operation,settings}` | 19 | 83 | 8496 | 1 (1) | 0 | 1 / 0 / 0 | 15 |
 
 In all 371 modules: 1360 kernel call sites in 58 modules; 251 modules have no test importing them directly; 4691 top level function names are defined in more than one module (the generated math files account for most).
@@ -418,7 +418,7 @@ Columns as counted above. `flush/number/hash` and `ledger` are empty when there 
 |vdigest|1|153||||1|||
 |vetrac/compl|32|44110|124||2/3/12|75|||
 |vetrac/ec|2|266|||||||
-|vetrac/encrypt|55|4813|13||0/0/3|2|||
+|vetrac/seal|55|4813|13||0/0/3|2|||
 |vetrac/kernels|79|50439|72|318|8/0/13|19|114||
 |vetrac/mvc|76|12111|71|4||58|||
 |vetrac/seal|9|2276|38|||5|7||

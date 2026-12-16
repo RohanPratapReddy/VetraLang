@@ -1,6 +1,6 @@
 # PART 10: WHAT HAS BEEN FIXED, AND WHAT HAS NOT
 
-- **NOTE**: Parts 1 to 9 describe the code at commit `f83282bf`. This part records the state after the fault fixing pass that followed. Finding identifiers are those of [part 1](1-existing-plan-and-audit.md). The trees have since moved to `vetra/vdk/engines/math` and `vetra/vdk/lookups`.
+- **NOTE**: Parts 1 to 9 describe the code at commit `f83282bf`. This part records the state after the fault fixing pass that followed. Finding identifiers are those of [part 1](1-existing-plan-and-audit.md). The trees have since moved to `vetra/vdk/tools/vetrac/engines/math` and `vetra/vdk/tools/vetrac/lookups`.
 - **NOTE**: Nothing was compiled. Behaviour was checked by running the `.vtra` sources through the Python translator `tests/vdk/engines/math/vt2py.py`. This shows what the algorithms do in float64. It does not show that the sources compile, nor anything about types, ownership or integer widths in the compiled form.
 
 ## Table of Contents
@@ -75,7 +75,7 @@ The workbooks were not changed. `tools/adv_math_gen/grad_overlay.py` keeps three
 
 # 5. CORRECTIONS TO PARTS 1 TO 9
 
-1. The audit left out the hand written derivative engine already in `vetra/vdk/engines/math/calculus/grad` (`hs`, `cn`, `rs` catalog access, `gst/` shadow tree engine, `ag/` automatic differentiation, about 10.5 thousand lines). Statements about "the grad engine" in parts 1 to 9 concern the generated `engine.vtra` only, and designs there must be reconciled with this engine before they are built.
+1. The audit left out the hand written derivative engine already in `vetra/vdk/tools/vetrac/engines/math/calculus/grad` (`hs`, `cn`, `rs` catalog access, `gst/` shadow tree engine, `ag/` automatic differentiation, about 10.5 thousand lines). Statements about "the grad engine" in parts 1 to 9 concern the generated `engine.vtra` only, and designs there must be reconciled with this engine before they are built.
 2. D4 said the binding contract of rule 14 is nowhere stated. It is: the parameter name table of the lookups gives `x;C;f,f_d1` for it, so `fs[1]` is `f'`.
 
 # 6. STILL OPEN

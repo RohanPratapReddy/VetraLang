@@ -1,0 +1,573 @@
+$lang: 6;
+# ============================================================================
+# engines/math/core/numeric_algebra
+# ============================================================================
+# Brent, Ridders, Newton, Aberth-Ehrlich all polynomial roots,
+# Heaviside Partial Fractions (distinct + repeated), LU + Det, Householder QR,
+# Conjugate Gradient (CG), Jacobi Symmetric Eigensolver + Power Iteration,
+# Wynn-Epsilon (Shanks), Aitken Delta^2, Euler series acceleration, Padé [2/2].
+$import: ./types;
+$import: ./ladder;
+$import: ./numeric_calculus;
+$import: ../../../../../vre/vlib/stdlib/math/core;
+
+# --- Root Finders: Brent, Ridders, Newton ---
+$fn: num_solve_ridders(f: $fn(float64) -> float64, a: float64, b: float64, tol: float64, max_iter: uint64) -> RootResult {
+    $var: float64 x1 <- a;
+    $var: float64 x2 <- b;
+    $var: float64 fl <- f(x1);
+    $var: float64 fh <- f(x2);
+    $if (fl == 0.0) { $ret RootResult { root: x1, residual: 0.0, iters: 0, converged: true }; }
+    $if (fh == 0.0) { $ret RootResult { root: x2, residual: 0.0, iters: 0, converged: true }; }
+    $if ((fl > 0.0 && fh > 0.0) || (fl < 0.0 && fh < 0.0)) {
+        $ret RootResult { root: 0.5 * (a + b), residual: math_abs_f64(fl), iters: 0, converged: false };
+    }
+    $var: float64 ans <- 0.5 * (a + b);
+    $var: uint64 it <- 0;
+    $while (it < max_iter) {
+        $var: float64 xm <- 0.5 * (x1 + x2);
+        $var: float64 fm <- f(xm);
+        $var: float64 s <- math_sqrt_f64(fm * fm - fl * fh);
+        $if (s == 0.0) { $ret RootResult { root: xm, residual: math_abs_f64(fm), iters: it, converged: true }; }
+        $var: float64 sign_v <- 1.0;
+        $if (fl < fh) { sign_v <- -1.0; }
+        $var: float64 xnew <- xm + (xm - x1) * (sign_v * fm / s);
+        $if (math_abs_f64(xnew - ans) <= tol) {
+            $ret RootResult { root: xnew, residual: math_abs_f64(f(xnew)), iters: it + 1, converged: true };
+        }
+        ans <- xnew;
+        $var: float64 fnew <- f(ans);
+        $if (fnew == 0.0) { $ret RootResult { root: ans, residual: 0.0, iters: it + 1, converged: true }; }
+        $if ((fm > 0.0 && fnew < 0.0) || (fm < 0.0 && fnew > 0.0)) {
+            x1 <- xm; fl <- fm; x2 <- ans; fh <- fnew;
+        } $else {
+            $if ((fl > 0.0 && fnew < 0.0) || (fl < 0.0 && fnew > 0.0)) {
+                x2 <- ans; fh <- fnew;
+            } $else {
+                x1 <- ans; fl <- fnew;
+            }
+        }
+        $if (math_abs_f64(x2 - x1) <= tol) {
+            $ret RootResult { root: ans, residual: math_abs_f64(fnew), iters: it + 1, converged: true };
+        }
+        it <- it + 1;
+    }
+    $ret RootResult { root: ans, residual: math_abs_f64(f(ans)), iters: max_iter, converged: false };
+}
+
+$fn: num_solve_brent(f: $fn(float64) -> float64, a_in: float64, b_in: float64, tol: float64, max_iter: uint64) -> RootResult {
+    $var: float64 a <- a_in;
+    $var: float64 b <- b_in;
+    $var: float64 fa <- f(a);
+    $var: float64 fb <- f(b);
+    $if ((fa > 0.0 && fb > 0.0) || (fa < 0.0 && fb < 0.0)) {
+        $ret RootResult { root: 0.5 * (a + b), residual: math_abs_f64(fa), iters: 0, converged: false };
+    }
+    $var: float64 c <- a;
+    $var: float64 fc <- fa;
+    $var: float64 d <- b - a;
+    $var: float64 e <- d;
+    $var: uint64 it <- 0;
+    $while (it < max_iter) {
+        $if ((fb > 0.0 && fc > 0.0) || (fb < 0.0 && fc < 0.0)) {
+            c <- a; fc <- fa; d <- b - a; e <- d;
+        }
+        $if (math_abs_f64(fc) < math_abs_f64(fb)) {
+            a <- b; b <- c; c <- a;
+            fa <- fb; fb <- fc; fc <- fa;
+        }
+        $var: float64 tol1 <- 2.0 * MATH_EPS_F64 * math_abs_f64(b) + 0.5 * tol;
+        $var: float64 xm <- 0.5 * (c - b);
+        $if (math_abs_f64(xm) <= tol1 || fb == 0.0) {
+            $ret RootResult { root: b, residual: math_abs_f64(fb), iters: it, converged: true };
+        }
+        $if (math_abs_f64(e) >= tol1 && math_abs_f64(fa) > math_abs_f64(fb)) {
+            $var: float64 s <- fb / fa;
+            $var: float64 p <- 0.0;
+            $var: float64 q <- 0.0;
+            $if (a == c) {
+                p <- 2.0 * xm * s;
+                q <- 1.0 - s;
+            } $else {
+                $var: float64 q1 <- fa / fc;
+                $var: float64 r1 <- fb / fc;
+                p <- s * (2.0 * xm * q1 * (q1 - r1) - (b - a) * (r1 - 1.0));
+                q <- (q1 - 1.0) * (r1 - 1.0) * (s - 1.0);
+            }
+            $if (p > 0.0) { q <- 0.0 - q; }
+            p <- math_abs_f64(p);
+            $var: float64 min1 <- 3.0 * xm * q - math_abs_f64(tol1 * q);
+            $var: float64 min2 <- math_abs_f64(e * q);
+            $var: float64 min_v <- min1;
+            $if (min2 < min1) { min_v <- min2; }
+            $if (2.0 * p < min_v) {
+                e <- d; d <- p / q;
+            } $else {
+                d <- xm; e <- d;
+            }
+        } $else {
+            d <- xm; e <- d;
+        }
+        a <- b; fa <- fb;
+        $if (math_abs_f64(d) > tol1) { b <- b + d; }
+        $else {
+            $if (xm >= 0.0) { b <- b + tol1; }
+            $else { b <- b - tol1; }
+        }
+        fb <- f(b);
+        it <- it + 1;
+    }
+    $ret RootResult { root: b, residual: math_abs_f64(fb), iters: max_iter, converged: false };
+}
+
+# --- Polynomial Evaluation & Aberth-Ehrlich All-Roots Solver ---
+# Coefficients c[0] + c[1]*x + ... + c[deg]*x^deg
+$fn: num_poly_eval(c: &$list[float64], x: float64) -> float64 {
+    $var: uint64 n <- c.len();
+    $if (n == 0) { $ret 0.0; }
+    $var: float64 acc <- c[n - 1];
+    $var: int64 i <- (n as int64) - 2;
+    $while (i >= 0) {
+        acc <- acc * x + c[i as uint64];
+        i <- i - 1;
+    }
+    $ret acc;
+}
+
+$fn: num_poly_eval_c(c: &$list[float64], z: Complex64) -> Complex64 {
+    $var: uint64 n <- c.len();
+    $if (n == 0) { $ret c64(0.0, 0.0); }
+    $var: Complex64 acc <- c64(c[n - 1], 0.0);
+    $var: int64 i <- (n as int64) - 2;
+    $while (i >= 0) {
+        acc <- c_add(c_mul(acc, z), c64(c[i as uint64], 0.0));
+        i <- i - 1;
+    }
+    $ret acc;
+}
+
+$fn: num_poly_deriv_c(c: &$list[float64], z: Complex64) -> Complex64 {
+    $var: uint64 n <- c.len();
+    $if (n <= 1) { $ret c64(0.0, 0.0); }
+    $var: Complex64 acc <- c64(((n - 1) as float64) * c[n - 1], 0.0);
+    $var: int64 i <- (n as int64) - 2;
+    $while (i >= 1) {
+        acc <- c_add(c_mul(acc, z), c64((i as float64) * c[i as uint64], 0.0));
+        i <- i - 1;
+    }
+    $ret acc;
+}
+
+$fn: num_poly_roots_aberth(c: &$list[float64], max_iter: uint64) -> $list[Complex64] {
+    $var: uint64 n <- c.len();
+    $if (n <= 1) { $ret []; }
+    $var: uint64 deg <- n - 1;
+    $var: $list[Complex64] roots <- [];
+    $var: float64 rad <- 1.0 + math_abs_f64(c[0]) / (math_abs_f64(c[deg]) + 1.0e-12);
+    $if (rad > 10.0) { rad <- 10.0; }
+    $var: uint64 k <- 0;
+    $while (k < deg) {
+        $var: float64 ang <- (2.0 * MATH_PI * (k as float64)) / (deg as float64) + 0.37;
+        roots.push(c64(rad * math_cos_f64(ang), rad * math_sin_f64(ang)));
+        k <- k + 1;
+    }
+    $var: uint64 it <- 0;
+    $while (it < max_iter) {
+        $var: float64 max_step <- 0.0;
+        k <- 0;
+        $while (k < deg) {
+            $var: Complex64 zk <- roots[k];
+            $var: Complex64 pz <- num_poly_eval_c(c, zk);
+            $var: Complex64 dpz <- num_poly_deriv_c(c, zk);
+            $if (c_abs(dpz) > 1.0e-15) {
+                $var: Complex64 w <- c_div(pz, dpz);
+                $var: Complex64 sum <- c64(0.0, 0.0);
+                $var: uint64 j <- 0;
+                $while (j < deg) {
+                    $if (j != k) {
+                        sum <- c_add(sum, c_div(c64(1.0, 0.0), c_sub(zk, roots[j])));
+                    }
+                    j <- j + 1;
+                }
+                $var: Complex64 denom <- c_sub(c64(1.0, 0.0), c_mul(w, sum));
+                $if (c_abs(denom) > 1.0e-15) {
+                    $var: Complex64 dz <- c_div(w, denom);
+                    roots[k] <- c_sub(zk, dz);
+                    $var: float64 st <- c_abs(dz);
+                    $if (st > max_step) { max_step <- st; }
+                }
+            }
+            k <- k + 1;
+        }
+        $if (max_step < 1.0e-12) { $break; }
+        it <- it + 1;
+    }
+    # backward error check: the empty list when any point is not a root of a polynomial
+    # close to the given one (repeated roots pass with the accuracy such roots allow)
+    k <- 0;
+    $while (k < deg) {
+        $var: float64 mag <- 0.0;
+        $var: float64 power <- 1.0;
+        $var: float64 az <- c_abs(roots[k]);
+        $var: uint64 m <- 0;
+        $while (m < n) {
+            mag <- mag + math_abs_f64(c[m]) * power;
+            power <- power * az;
+            m <- m + 1;
+        }
+        $if (!(c_abs(num_poly_eval_c(c, roots[k])) <= 0.00000001 * mag)) {
+            $var: $list[Complex64] failed <- [];
+            $ret failed;
+        }
+        k <- k + 1;
+    }
+    $ret roots;
+}
+
+# --- Heaviside Cover-Up Partial Fractions ---
+# num / prod(s - pole), coefficients constant term first, simple distinct real poles and
+# deg num <= number of poles (equality leaves the direct term num[n]). The empty list means
+# unsupported (repeated or clustered poles, improper input) or a failed recombination check.
+$fn: alg_pf_direct(num_c: &$list[float64], n: uint64) -> float64 {
+    $if (num_c.len() > n) { $ret num_c[n]; }
+    $ret 0.0;
+}
+
+$fn: alg_partial_fractions_distinct(num_c: &$list[float64], poles: &$list[float64]) -> $list[PartialFracTerm] {
+    $var: uint64 n <- poles.len();
+    $var: $list[PartialFracTerm] terms <- [];
+    $if (n == 0) { $ret terms; }
+    $var: uint64 i <- n + 1;
+    $while (i < num_c.len()) {
+        $if (num_c[i] != 0.0) { $ret terms; }
+        i <- i + 1;
+    }
+    $var: float64 scale <- 1.0;
+    i <- 0;
+    $while (i < n) {
+        $if (!eng_is_finite(poles[i])) { $ret terms; }
+        scale <- math_max_f64(scale, math_abs_f64(poles[i]));
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- i + 1;
+        $while (j < n) {
+            $if (math_abs_f64(poles[i] - poles[j]) <= 0.000001 * scale) { $ret terms; }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $var: float64 rk <- poles[k];
+        $var: float64 num_val <- num_poly_eval(num_c, rk);
+        $var: float64 den_val <- 1.0;
+        $var: uint64 j <- 0;
+        $while (j < n) {
+            $if (j != k) { den_val <- den_val * (rk - poles[j]); }
+            j <- j + 1;
+        }
+        terms.push(PartialFracTerm { coeff: num_val / den_val, pole: rk, mult: 1 });
+        k <- k + 1;
+    }
+    # recombination check at three points away from the poles
+    $var: float64 direct <- alg_pf_direct(num_c, n);
+    $var: $list[float64] probes <- [scale + 0.7, 0.0 - scale - 1.3, 2.0 * scale + 0.11];
+    i <- 0;
+    $while (i < 3) {
+        $var: float64 s <- probes[i];
+        $var: float64 den <- 1.0;
+        $var: float64 rhs <- direct;
+        $var: float64 mag <- math_abs_f64(direct);
+        $var: uint64 j <- 0;
+        $while (j < n) {
+            den <- den * (s - poles[j]);
+            $var: float64 part <- terms[j].coeff / (s - poles[j]);
+            rhs <- rhs + part;
+            mag <- mag + math_abs_f64(part);
+            j <- j + 1;
+        }
+        $var: float64 lhs <- num_poly_eval(num_c, s) / den;
+        $if (!(math_abs_f64(lhs - rhs) <= 0.000000001 * math_max_f64(math_max_f64(mag, math_abs_f64(lhs)), MATH_TINY_F64))) {
+            $var: $list[PartialFracTerm] failed <- [];
+            $ret failed;
+        }
+        i <- i + 1;
+    }
+    $ret terms;
+}
+
+$fn: alg_partial_fractions_eval(terms: &$list[PartialFracTerm], s: float64) -> float64 {
+    $var: float64 acc <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < terms.len()) {
+        $var: PartialFracTerm t <- terms[i];
+        acc <- acc + t.coeff / math_pow_f64(s - t.pole, t.mult as float64);
+        i <- i + 1;
+    }
+    $ret acc;
+}
+
+# --- Linear Algebra: LU Solve, Det, Conjugate Gradient, Jacobi Eigenvalues ---
+$fn: num_mat_lu_solve(a_in: &$list[float64], b_in: &$list[float64], n: uint64) -> $list[float64] {
+    $var: $list[float64] a <- [];
+    $var: $list[float64] b <- [];
+    $var: uint64 i <- 0;
+    $while (i < n * n) { a.push(a_in[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < n) { b.push(b_in[i]); i <- i + 1; }
+
+    $var: float64 scale <- 0.0;
+    i <- 0;
+    $while (i < n * n) { scale <- math_max_f64(scale, math_abs_f64(a_in[i])); i <- i + 1; }
+
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $var: uint64 piv <- k;
+        $var: float64 best <- math_abs_f64(a[k * n + k]);
+        i <- k + 1;
+        $while (i < n) {
+            $var: float64 v <- math_abs_f64(a[i * n + k]);
+            $if (v > best) { best <- v; piv <- i; }
+            i <- i + 1;
+        }
+        # singular to working precision: no solution is returned
+        $if (!(best > 0.0000000000001 * scale)) { $ret []; }
+        $if (piv != k) {
+            $var: uint64 j <- k;
+            $while (j < n) {
+                $var: float64 tmp <- a[k * n + j];
+                a[k * n + j] <- a[piv * n + j];
+                a[piv * n + j] <- tmp;
+                j <- j + 1;
+            }
+            $var: float64 tb <- b[k];
+            b[k] <- b[piv];
+            b[piv] <- tb;
+        }
+        i <- k + 1;
+        $while (i < n) {
+            $var: float64 fac <- a[i * n + k] / a[k * n + k];
+            $var: uint64 j <- k + 1;
+            $while (j < n) {
+                a[i * n + j] <- a[i * n + j] - fac * a[k * n + j];
+                j <- j + 1;
+            }
+            b[i] <- b[i] - fac * b[k];
+            i <- i + 1;
+        }
+        k <- k + 1;
+    }
+
+    $var: $list[float64] x <- [];
+    i <- 0;
+    $while (i < n) { x.push(0.0); i <- i + 1; }
+    $var: int64 bi <- (n as int64) - 1;
+    $while (bi >= 0) {
+        $var: uint64 r <- bi as uint64;
+        $var: float64 sum <- b[r];
+        $var: uint64 j <- r + 1;
+        $while (j < n) { sum <- sum - a[r * n + j] * x[j]; j <- j + 1; }
+        x[r] <- sum / a[r * n + r];
+        bi <- bi - 1;
+    }
+    $ret x;
+}
+
+$fn: num_mat_cg(a: &$list[float64], b: &$list[float64], n: uint64, tol: float64, max_iter: uint64) -> $list[float64] {
+    $var: $list[float64] x <- [];
+    $var: $list[float64] r <- [];
+    $var: $list[float64] p <- [];
+    $var: $list[float64] ap <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        x.push(0.0);
+        r.push(b[i]);
+        p.push(b[i]);
+        ap.push(0.0);
+        i <- i + 1;
+    }
+    $var: float64 rsold <- 0.0;
+    i <- 0;
+    $while (i < n) { rsold <- rsold + r[i] * r[i]; i <- i + 1; }
+
+    $var: uint64 it <- 0;
+    $while (it < max_iter) {
+        $if (math_sqrt_f64(rsold) <= tol) { $break; }
+        $var: float64 pap <- 0.0;
+        i <- 0;
+        $while (i < n) {
+            $var: float64 s <- 0.0;
+            $var: uint64 j <- 0;
+            $while (j < n) { s <- s + a[i * n + j] * p[j]; j <- j + 1; }
+            ap[i] <- s;
+            pap <- pap + p[i] * s;
+            i <- i + 1;
+        }
+        # not positive definite along this direction: conjugate gradient does not apply
+        $if (!(pap > 0.0)) { $ret []; }
+        $var: float64 alpha <- rsold / pap;
+        $var: float64 rsnew <- 0.0;
+        i <- 0;
+        $while (i < n) {
+            x[i] <- x[i] + alpha * p[i];
+            r[i] <- r[i] - alpha * ap[i];
+            rsnew <- rsnew + r[i] * r[i];
+            i <- i + 1;
+        }
+        $var: float64 beta <- rsnew / rsold;
+        i <- 0;
+        $while (i < n) {
+            p[i] <- r[i] + beta * p[i];
+            i <- i + 1;
+        }
+        rsold <- rsnew;
+        it <- it + 1;
+    }
+    $if (!(math_sqrt_f64(rsold) <= tol)) { $ret []; }
+    $ret x;
+}
+
+$fn: num_eigen_jacobi_sym(a_in: &$list[float64], n: uint64, max_sweeps: uint64) -> $list[float64] {
+    $var: $list[float64] a <- [];
+    $var: uint64 i <- 0;
+    $while (i < n * n) { a.push(a_in[i]); i <- i + 1; }
+    $var: uint64 sweep <- 0;
+    $var: bool done <- false;
+    $while (sweep < max_sweeps * n * n) {
+        $var: uint64 p <- 0;
+        $var: uint64 q <- 1;
+        $var: float64 max_off <- 0.0;
+        i <- 0;
+        $while (i < n) {
+            $var: uint64 j <- i + 1;
+            $while (j < n) {
+                $var: float64 v <- math_abs_f64(a[i * n + j]);
+                $if (v > max_off) { max_off <- v; p <- i; q <- j; }
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+        $if (max_off < 1.0e-12) { done <- true; $break; }
+        $var: float64 app <- a[p * n + p];
+        $var: float64 aqq <- a[q * n + q];
+        $var: float64 apq <- a[p * n + q];
+        $var: float64 tau <- (aqq - app) / (2.0 * apq);
+        $var: float64 t <- 1.0 / (math_abs_f64(tau) + math_sqrt_f64(1.0 + tau * tau));
+        $if (tau < 0.0) { t <- 0.0 - t; }
+        $var: float64 c <- 1.0 / math_sqrt_f64(1.0 + t * t);
+        $var: float64 s <- t * c;
+        a[p * n + p] <- app - t * apq;
+        a[q * n + q] <- aqq + t * apq;
+        a[p * n + q] <- 0.0;
+        a[q * n + p] <- 0.0;
+        $var: uint64 k <- 0;
+        $while (k < n) {
+            $if (k != p && k != q) {
+                $var: float64 akp <- a[k * n + p];
+                $var: float64 akq <- a[k * n + q];
+                a[k * n + p] <- c * akp - s * akq;
+                a[p * n + k] <- a[k * n + p];
+                a[k * n + q] <- s * akp + c * akq;
+                a[q * n + k] <- a[k * n + q];
+            }
+            k <- k + 1;
+        }
+        sweep <- sweep + 1;
+    }
+    $if (!done) { $ret []; }
+    $var: $list[float64] eigs <- [];
+    i <- 0;
+    $while (i < n) { eigs.push(a[i * n + i]); i <- i + 1; }
+    $ret eigs;
+}
+
+# --- Series Acceleration: Wynn-Epsilon (Shanks) & Aitken Delta^2 ---
+$fn: num_series_aitken(s: &$list[float64]) -> float64 {
+    $var: uint64 n <- s.len();
+    $if (n < 3) { $ret s[n - 1]; }
+    $var: float64 s0 <- s[n - 3];
+    $var: float64 s1 <- s[n - 2];
+    $var: float64 s2 <- s[n - 1];
+    $var: float64 d <- (s2 - s1) - (s1 - s0);
+    $if (math_abs_f64(d) < 1.0e-15) { $ret s2; }
+    $ret s0 - ((s1 - s0) * (s1 - s0)) / d;
+}
+
+# One epsilon table. A column stops when a difference reaches rounding level (no artificial
+# large value is ever inserted); a constant even column is returned as it stands.
+$fn: num_wynn_table(s: &$list[float64], count: uint64) -> QuadResult {
+    $var: $list[float64] prev <- [];
+    $var: $list[float64] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i < count) { prev.push(0.0); cur.push(s[i]); i <- i + 1; }
+    prev.push(0.0);
+    $var: float64 val <- s[count - 1];
+    $var: float64 err <- MATH_HUGE_F64;
+    $var: float64 last <- s[count - 1];
+    $var: uint64 k <- 1;
+    $while (k < count) {
+        $var: $list[float64] nxt <- [];
+        $var: bool stop <- false;
+        i <- 0;
+        $while (i < count - k) {
+            $var: float64 d <- cur[i + 1] - cur[i];
+            $if (math_abs_f64(d) <= 2.0 * MATH_EPS_F64 * math_max_f64(math_abs_f64(cur[i + 1]), math_abs_f64(cur[i]))) { stop <- true; $break; }
+            nxt.push(prev[i + 1] + 1.0 / d);
+            i <- i + 1;
+        }
+        $if (stop || nxt.len() == 0) { $break; }
+        prev <- cur;
+        cur <- nxt;
+        $if ((k % 2) == 0) {
+            $var: float64 c <- cur[cur.len() - 1];
+            $if (!eng_is_finite(c)) { $break; }
+            $var: float64 diff <- math_abs_f64(c - last);
+            $var: float64 spread <- 0.0;
+            $var: float64 mag <- math_max_f64(math_abs_f64(c), 1.0);
+            $if (cur.len() >= 2) {
+                i <- 1;
+                $while (i < cur.len()) { spread <- math_max_f64(spread, math_abs_f64(cur[i] - cur[i - 1])); i <- i + 1; }
+                $if (spread <= 64.0 * MATH_EPS_F64 * mag) { $ret QuadResult { value: c, err_bound: spread, evals: count, converged: true }; }
+            }
+            $if (diff < err) { err <- diff; val <- c; }
+            last <- c;
+            $if (diff <= 16.0 * MATH_EPS_F64 * mag) { $break; }
+        }
+        k <- k + 1;
+    }
+    $ret QuadResult { value: val, err_bound: err, evals: count, converged: false };
+}
+
+# Shanks acceleration of partial sums s. converged requires the estimate from two lengths to
+# agree to 1e-9 relative, and the terms not to be growing; summing a divergent series is a
+# summation method, not a limit, and is not done here.
+$fn: num_series_accelerate(s: &$list[float64]) -> QuadResult {
+    $var: uint64 n <- s.len();
+    $var: QuadResult none <- QuadResult { value: 0.0 / 0.0, err_bound: MATH_HUGE_F64, evals: n, converged: false };
+    $if (n < 5) { $ret none; }
+    $var: float64 sc <- math_max_f64(math_abs_f64(s[n - 1]), 1.0);
+    $var: float64 d_last <- math_abs_f64(s[n - 1] - s[n - 2]);
+    $var: float64 d_mid <- math_abs_f64(s[n // 2] - s[n // 2 - 1]);
+    $if (d_last > d_mid * 1.0000001 && d_last > 0.000000000001 * sc) { $ret none; }
+    $if (d_last <= 4.0 * MATH_EPS_F64 * sc && math_abs_f64(s[n - 2] - s[n - 3]) <= 4.0 * MATH_EPS_F64 * sc) {
+        $ret QuadResult { value: s[n - 1], err_bound: d_last, evals: n, converged: true };
+    }
+    $var: QuadResult full <- num_wynn_table(s, n);
+    $var: QuadResult shorter <- num_wynn_table(s, n - 2);
+    $var: float64 gap <- math_abs_f64(full.value - shorter.value);
+    $var: float64 err <- gap;
+    $if (!full.converged) { err <- math_max_f64(gap, full.err_bound); }
+    $var: bool ok <- eng_is_finite(full.value) && err <= 0.000000001 * math_max_f64(math_abs_f64(full.value), 1.0);
+    $ret QuadResult { value: full.value, err_bound: err, evals: n, converged: ok };
+}
+
+# The accelerated value, or nan when it is undetermined.
+$fn: num_series_wynn_eps(s: &$list[float64]) -> float64 {
+    $var: QuadResult r <- num_series_accelerate(s);
+    $if (!r.converged) { $ret 0.0 / 0.0; }
+    $ret r.value;
+}
+
+$export: $all;

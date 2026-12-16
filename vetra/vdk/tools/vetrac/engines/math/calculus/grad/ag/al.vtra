@@ -1,0 +1,800 @@
+$lang: 6;
+# ============================================================================
+# ARCHITECTURAL MITIGATION AND CREDIT-ASSIGNMENT ALTERNATIVES (Part II §13, §14, §18.2-§18.5)
+#   - activation Jacobian analysis, dead neurons, residual highways, DeepNorm / ReZero / LayerScale, gradient-flow audit
+#   - synthetic gradients (DNI) with critic divergence guard (E6007)
+#   - feedback alignment: FA, DFA, DTP
+#   - Forward-Forward (goodness, strip norm, dual-pass local training), predictive coding, equilibrium propagation
+#   - mode selection (18.5)
+# Location: vetra/vdk/tools/vetrac/engines/math/calculus/grad/ag/al.vtra
+# ============================================================================
+
+$import: ./ty::{
+    Tensor, AgFault, AutogradError, LegacyError, SyntheticGradDivergenceError, ActivationKind, NormKind, BackpropMode,
+    LockingSemantics, FeedbackAlignmentKind
+};
+$import: ./cx::{ round_f32, is_finite, kahan_sumsq, sqrt_f64 };
+$import: ./op::{ max_f, mat_mul_rect, xorshift };
+$import: ../../../../../../../vre/vlib/stdlib/math/core::{ math_exp_f64, math_ln_f64, math_abs_f64, math_pow_f64 };
+
+# ---------------------------------------------------------------------------
+# §14 ActivationJacobianAnalyzer: theoretical gain and derivative bounds
+# ---------------------------------------------------------------------------
+$struct: ActivationHealthReport {
+    uint8   activation;
+    float64 max_derivative_bound;
+    float64 dead_neuron_fraction;
+    float64 saturation_fraction;
+    bool    vanishing_risk;
+}
+
+# max |f'(a)| per activation (Sigmoid 0.25 and Tanh 1.0 vanish at depth; ReLU-family and gated units ~ 1)
+$fn: act_max_derivative(a: uint8) -> float64 {
+    $if (a == 0) { $ret 0.25; }
+    $if (a == 1) { $ret 1.0; }
+    $if (a == 2 || a == 3) { $ret 1.0; }
+    $if (a == 4) { $ret 1.0; }
+    $if (a == 5) { $ret 1.7581; }
+    $if (a == 6) { $ret 1.1289; }
+    $if (a == 7) { $ret 1.0998; }
+    $if (a == 8) { $ret 1.0900; }
+    $ret 1.0;
+}
+
+# expected |f'| gain at unit-variance inputs (theoretical_gain): used to flag exponential decay over depth
+$fn: act_theoretical_gain(a: uint8) -> float64 {
+    $if (a == 0) { $ret 0.2081; }
+    $if (a == 1) { $ret 0.6058; }
+    $if (a == 2) { $ret 0.7071; }
+    $if (a == 3) { $ret 0.7107; }
+    $if (a == 4) { $ret 0.7500; }
+    $if (a == 5) { $ret 1.0000; }
+    $if (a == 6) { $ret 0.8480; }
+    $if (a == 7) { $ret 0.8500; }
+    $ret 0.8600;
+}
+
+$fn: act_fn(a: uint8, x: float64) -> float64 {
+    $if (a == 0) { $ret 1.0 / (1.0 + math_exp_f64(0.0 - x)); }
+    $if (a == 1) { $var: float64 e <- math_exp_f64(2.0 * x); $ret (e - 1.0) / (e + 1.0); }
+    $if (a == 2) { $if (x > 0.0) { $ret x; } $ret 0.0; }
+    $if (a == 3) { $if (x > 0.0) { $ret x; } $ret 0.01 * x; }
+    $if (a == 4) { $if (x > 0.0) { $ret x; } $ret math_exp_f64(x) - 1.0; }
+    $if (a == 7) { $ret x / (1.0 + math_exp_f64(0.0 - x)); }
+    $if (a == 6) { $ret 0.5 * x * (1.0 + (1.0 / (1.0 + math_exp_f64(-1.702 * x)) * 2.0 - 1.0)); }
+    $ret x;
+}
+
+# fraction of pre-activations in the flat region (|a| > 3 for tanh / sigmoid, a < 0 for ReLU) and dead ReLU fraction
+$fn: audit_activations(act: uint8, pre: &Tensor, post: &Tensor) -> ActivationHealthReport {
+    $var: uint64 n <- pre.data.len();
+    $var: uint64 sat <- 0;
+    $var: uint64 dead <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 a <- pre.data[i];
+        $if ((act == 0 || act == 1) && (a > 3.0 || a < -3.0)) { sat <- sat + 1; }
+        $if ((act == 2 || act == 3) && a <= 0.0) { sat <- sat + 1; }
+        $if (act == 2 && post.data[i] == 0.0) { dead <- dead + 1; }
+        i <- i + 1;
+    }
+    $var: float64 nf <- 1.0;
+    $if (n > 0) { nf <- n as float64; }
+    $var: float64 bound <- act_max_derivative(act);
+    $ret ActivationHealthReport {
+        activation: act, max_derivative_bound: bound, dead_neuron_fraction: (dead as float64) / nf,
+        saturation_fraction: (sat as float64) / nf, vanishing_risk: bound < 0.5 || (sat as float64) / nf > 0.5
+    };
+}
+
+# vanishing bound over depth L: gain^L (Sigmoid <= 0.25^L)
+$fn: depth_gain(act: uint8, layers: uint32) -> float64 { $ret math_pow_f64(act_max_derivative(act), layers as float64); }
+
+$struct: DeadNeuronMonitor {
+    $list[float64] zero_rate_ema;
+    float64 dead_threshold;
+    float64 ema_decay;
+}
+
+$impl: DeadNeuronMonitor {
+    $fn: new(features: uint64, threshold: float64, decay: float64) -> DeadNeuronMonitor {
+        $var: $list[float64] e <- [];
+        $var: uint64 i <- 0;
+        $while (i < features) { e.push(0.0); i <- i + 1; }
+        $ret DeadNeuronMonitor { zero_rate_ema: e, dead_threshold: threshold, ema_decay: decay };
+    }
+
+    # post-activation batch (rows = batch, cols = features): updates the per-feature zero-rate EMA, returns mean dead ratio
+    $mtd: observe(post: &Tensor, batch: uint64) -> float64 {
+        $var: uint64 f <- $cslf.zero_rate_ema.len();
+        $var: uint64 j <- 0;
+        $var: uint64 dead <- 0;
+        $while (j < f) {
+            $var: uint64 zeros <- 0;
+            $var: uint64 b <- 0;
+            $while (b < batch) { $if (post.data[b * f + j] == 0.0) { zeros <- zeros + 1; } b <- b + 1; }
+            $var: float64 rate <- (zeros as float64) / (batch as float64);
+            $cslf.zero_rate_ema[j] <- $cslf.ema_decay * $cslf.zero_rate_ema[j] + (1.0 - $cslf.ema_decay) * rate;
+            $if ($cslf.zero_rate_ema[j] > $cslf.dead_threshold) { dead <- dead + 1; }
+            j <- j + 1;
+        }
+        $ret (dead as float64) / (f as float64);
+    }
+
+    $mtd: dead_mask() -> $list[bool] {
+        $var: $list[bool] m <- [];
+        $var: uint64 j <- 0;
+        $while (j < $cslf.zero_rate_ema.len()) { m.push($cslf.zero_rate_ema[j] > $cslf.dead_threshold); j <- j + 1; }
+        $ret m;
+    }
+}
+
+# ---------------------------------------------------------------------------
+# §14 residual highways and variance scaling
+# ---------------------------------------------------------------------------
+$struct: ResidualHighwayConfig {
+    bool    use_pre_norm;
+    bool    use_deepnorm;
+    bool    use_rezero;
+    bool    use_layer_scale;
+    float64 depth_scale;
+}
+
+$impl: ResidualHighwayConfig {
+    $fn: for_depth(layers: uint32) -> ResidualHighwayConfig {
+        $ret ResidualHighwayConfig { use_pre_norm: true, use_deepnorm: false, use_rezero: false, use_layer_scale: false, depth_scale: 1.0 / sqrt_f64(2.0 * (layers as float64)) };
+    }
+}
+
+# DeepNorm: residual branch scaled by alpha = (2L)^0.25, init by beta = (8L)^-0.25
+$fn: deepnorm_alpha(layers: uint32) -> float64 { $ret math_pow_f64(2.0 * (layers as float64), 0.25); }
+$fn: deepnorm_beta(layers: uint32) -> float64 { $ret math_pow_f64(8.0 * (layers as float64), -0.25); }
+
+$struct: ResidualGradientHighway {
+    ResidualHighwayConfig config;
+    Tensor gate_alpha;          # ReZero scalar (init 0) or LayerScale vector (init 1e-5)
+}
+
+$impl: ResidualGradientHighway {
+    $fn: new(cfg: ResidualHighwayConfig, hidden: uint64) -> ResidualGradientHighway {
+        $var: Tensor g <- Tensor::zeros([hidden]);
+        $var: uint64 i <- 0;
+        $if (cfg.use_layer_scale) { $while (i < hidden) { g.data[i] <- 0.00001; i <- i + 1; } }
+        $if (!cfg.use_rezero && !cfg.use_layer_scale) { i <- 0; $while (i < hidden) { g.data[i] <- cfg.depth_scale; i <- i + 1; } }
+        $ret ResidualGradientHighway { config: cfg, gate_alpha: g };
+    }
+
+    # h_{l+1} = h_l + alpha_l F(h_l): the Jacobian is I + alpha J_F, an unattenuated identity conduit
+    $mtd: forward(residual_x: &Tensor, branch_fx: &Tensor) -> Tensor {
+        $var: Tensor o <- Tensor { shape: residual_x.shape, data: [] };
+        $var: uint64 i <- 0;
+        $while (i < residual_x.data.len()) {
+            $var: float64 a <- $cslf.gate_alpha.data[i % ($cslf.gate_alpha.data.len() as uint64)];
+            o.data.push(residual_x.data[i] + a * branch_fx.data[i]);
+            i <- i + 1;
+        }
+        $ret o;
+    }
+
+    # with ||alpha J_F|| < 1 the smallest singular value of I + alpha J_F is >= 1 - ||alpha J_F||
+    $mtd: guaranteed_min_jacobian_singular_value(branch_lipschitz: float64) -> float64 {
+        $var: float64 a <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.gate_alpha.data.len()) { $var: float64 v <- math_abs_f64($cslf.gate_alpha.data[i]); $if (v > a) { a <- v; } i <- i + 1; }
+        $var: float64 m <- 1.0 - a * branch_lipschitz;
+        $if (m < 0.0) { $ret 0.0; }
+        $ret m;
+    }
+}
+
+$struct: VarianceScalingVerifier {
+    float64 tolerance;
+}
+
+$impl: VarianceScalingVerifier {
+    $fn: new() -> VarianceScalingVerifier { $ret VarianceScalingVerifier { tolerance: 0.25 }; }
+
+    # forward variance Var(h_L) stays O(1) when the residual projection carries 1/sqrt(2L)
+    $mtd: verify_residual_init(layers: uint32, branch_out_std: float64) -> Result[float64, AgFault] {
+        $var: float64 expected <- 1.0 / sqrt_f64(2.0 * (layers as float64));
+        $var: float64 ratio <- branch_out_std / expected;
+        $if (ratio > 1.0 + $cslf.tolerance || ratio < 1.0 - $cslf.tolerance) {
+            $ret Result[float64, AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_INVALID_CONFIG, "residual projection is not scaled by 1/sqrt(2L)"));
+        }
+        $ret Result[float64, AgFault]::Ok(ratio);
+    }
+
+    $mtd: apply_deepnorm_scaling(resid_weights: &$list[Tensor], layers: uint32) -> float64 {
+        $var: float64 beta <- deepnorm_beta(layers);
+        $var: uint64 i <- 0;
+        $while (i < resid_weights.len()) {
+            $var: uint64 j <- 0;
+            $while (j < resid_weights[i].data.len()) { resid_weights[i].data[j] <- round_f32(resid_weights[i].data[j] * beta); j <- j + 1; }
+            i <- i + 1;
+        }
+        $ret beta;
+    }
+}
+
+$struct: LayerGradientStats {
+    str     layer_name;
+    float64 grad_l2_norm;
+    float64 param_l2_norm;
+    float64 grad_to_param_ratio;
+    float64 dead_relu_ratio;
+    float64 cosine_to_prev_step;
+    bool    has_nan_or_inf;
+}
+
+$struct: GradientFlowAuditor {
+    $list[float64] layer_norm_ema;
+    float64 vanish_floor;
+    float64 explode_ceiling;
+    float64 ema_decay;
+    $list[Tensor] prev_grads;
+}
+
+$impl: GradientFlowAuditor {
+    $fn: new(vanish_floor: float64, explode_ceiling: float64) -> GradientFlowAuditor {
+        $ret GradientFlowAuditor { layer_norm_ema: [], vanish_floor: vanish_floor, explode_ceiling: explode_ceiling, ema_decay: 0.95, prev_grads: [] };
+    }
+
+    $mtd: audit_pipeline(names: &$list[str], params: &$list[Tensor], grads: &$list[Tensor], dead_ratios: &$list[float64]) -> $list[LayerGradientStats] {
+        $var: $list[LayerGradientStats] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < grads.len()) {
+            $var: float64 gn <- sqrt_f64(kahan_sumsq(&grads[i]));
+            $var: float64 pn <- sqrt_f64(kahan_sumsq(&params[i]));
+            $var: float64 cos <- 0.0;
+            $if (i < $cslf.prev_grads.len()) {
+                $var: float64 dot <- 0.0;
+                $var: float64 pn2 <- 0.0;
+                $var: uint64 j <- 0;
+                $while (j < grads[i].data.len() && j < $cslf.prev_grads[i].data.len()) {
+                    dot <- dot + grads[i].data[j] * $cslf.prev_grads[i].data[j];
+                    pn2 <- pn2 + $cslf.prev_grads[i].data[j] * $cslf.prev_grads[i].data[j];
+                    j <- j + 1;
+                }
+                $if (gn > 0.0 && pn2 > 0.0) { cos <- dot / (gn * sqrt_f64(pn2)); }
+            }
+            $while ($cslf.layer_norm_ema.len() <= i) { $cslf.layer_norm_ema.push(gn); }
+            $cslf.layer_norm_ema[i] <- $cslf.ema_decay * $cslf.layer_norm_ema[i] + (1.0 - $cslf.ema_decay) * gn;
+            $var: float64 dr <- 0.0;
+            $if (i < dead_ratios.len()) { dr <- dead_ratios[i]; }
+            $var: float64 ratio <- 0.0;
+            $if (pn > 0.0) { ratio <- gn / pn; }
+            out.push(LayerGradientStats { layer_name: names[i], grad_l2_norm: gn, param_l2_norm: pn, grad_to_param_ratio: ratio, dead_relu_ratio: dr, cosine_to_prev_step: cos, has_nan_or_inf: !is_finite(gn) });
+            i <- i + 1;
+        }
+        $cslf.prev_grads <- [];
+        i <- 0;
+        $while (i < grads.len()) { $cslf.prev_grads.push(Tensor { shape: grads[i].shape.clone(), data: grads[i].data.clone() }); i <- i + 1; }
+        $ret out;
+    }
+
+    $mtd: vanishing_layers(stats: &$list[LayerGradientStats]) -> $list[str] {
+        $var: $list[str] o <- [];
+        $var: uint64 i <- 0;
+        $while (i < stats.len()) { $if (stats[i].grad_l2_norm < $cslf.vanish_floor) { o.push(stats[i].layer_name); } i <- i + 1; }
+        $ret o;
+    }
+
+    $mtd: exploding_layers(stats: &$list[LayerGradientStats]) -> $list[str] {
+        $var: $list[str] o <- [];
+        $var: uint64 i <- 0;
+        $while (i < stats.len()) { $if (stats[i].grad_l2_norm > $cslf.explode_ceiling || stats[i].has_nan_or_inf) { o.push(stats[i].layer_name); } i <- i + 1; }
+        $ret o;
+    }
+
+    # signal-to-noise proxy: mean over layers of ||g|| / (||g|| spread across the EMA)
+    $mtd: mean_gradient_snr(stats: &$list[LayerGradientStats]) -> float64 {
+        $if (stats.len() == 0) { $ret 0.0; }
+        $var: float64 s <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < stats.len()) {
+            $var: float64 e <- 0.0;
+            $if (i < $cslf.layer_norm_ema.len()) { e <- $cslf.layer_norm_ema[i]; }
+            $var: float64 dev <- math_abs_f64(stats[i].grad_l2_norm - e) + 0.000000001;
+            s <- s + stats[i].grad_l2_norm / dev;
+            i <- i + 1;
+        }
+        $ret s / (stats.len() as float64);
+    }
+}
+
+# ---------------------------------------------------------------------------
+# §18.2 DNI: synthetic gradient critic M_l(h_l) ~ dL/dh_l, linear map initialised to zero (starts as plain SGD)
+# ---------------------------------------------------------------------------
+$struct: SyntheticGradientCritic {
+    str     stage_id;
+    Tensor  proj_w;          # hidden x hidden
+    Tensor  proj_b;
+    uint64  hidden;
+    uint32  warmup_vjp_steps;
+    uint32  steps_seen;
+    float64 loss_ema;
+    float64 max_mse_threshold;
+    uint32  low_cos_streak;
+}
+
+$impl: SyntheticGradientCritic {
+    $fn: new(stage: str, hidden: uint64, warmup: uint32, max_mse: float64) -> SyntheticGradientCritic {
+        $ret SyntheticGradientCritic {
+            stage_id: stage, proj_w: Tensor::zeros([hidden, hidden]), proj_b: Tensor::zeros([hidden]), hidden: hidden,
+            warmup_vjp_steps: warmup, steps_seen: 0, loss_ema: 0.0, max_mse_threshold: max_mse, low_cos_streak: 0
+        };
+    }
+
+    # predicted delta_hat = W h + b
+    $mtd: predict_grad(h: &Tensor) -> Tensor {
+        $var: uint64 n <- $cslf.hidden;
+        $var: Tensor o <- Tensor { shape: h.shape, data: [] };
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $var: float64 s <- $cslf.proj_b.data[i];
+            $var: uint64 j <- 0;
+            $while (j < n) { s <- s + $cslf.proj_w.data[i * n + j] * h.data[j]; j <- j + 1; }
+            o.data.push(s);
+            i <- i + 1;
+        }
+        $ret o;
+    }
+
+    # bootstrap target delta_boot = delta_hat_{l+1} dh_{l+1}/dh_l ; one SGD step on the critic MSE; E6007 on divergence
+    $mtd: update_critic_bootstrap(h: &Tensor, target: &Tensor, lr: float64) -> Result[float64, SyntheticGradDivergenceError] {
+        $var: Tensor p <- $cslf.predict_grad(h);
+        $var: uint64 n <- $cslf.hidden;
+        $var: float64 mse <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < n) { $var: float64 e <- p.data[i] - target.data[i]; mse <- mse + e * e; i <- i + 1; }
+        mse <- mse / (n as float64);
+        $if (!is_finite(mse) || mse > $cslf.max_mse_threshold) {
+            $ret Result[float64, SyntheticGradDivergenceError]::Err(SyntheticGradDivergenceError::make($cslf.stage_id, mse, "critic MSE above max_mse_threshold"));
+        }
+        i <- 0;
+        $while (i < n) {
+            $var: float64 e <- p.data[i] - target.data[i];
+            $var: uint64 j <- 0;
+            $while (j < n) { $cslf.proj_w.data[i * n + j] <- $cslf.proj_w.data[i * n + j] - lr * 2.0 * e * h.data[j] / (n as float64); j <- j + 1; }
+            $cslf.proj_b.data[i] <- $cslf.proj_b.data[i] - lr * 2.0 * e / (n as float64);
+            i <- i + 1;
+        }
+        $cslf.loss_ema <- 0.9 * $cslf.loss_ema + 0.1 * mse;
+        $cslf.steps_seen <- $cslf.steps_seen + 1;
+        $ret Result[float64, SyntheticGradDivergenceError]::Ok(mse);
+    }
+
+    # fall back to exact VJP while the critic is still in warm-up
+    $mtd: in_warmup() -> bool { $ret $cslf.steps_seen < $cslf.warmup_vjp_steps; }
+
+    # divergence monitor: cosine(predicted, true) below 0.1 for 3 consecutive checks falls back to exact VJP
+    $mtd: cosine_check(pred: &Tensor, truth: &Tensor) -> bool {
+        $var: float64 dot <- 0.0;
+        $var: float64 a <- 0.0;
+        $var: float64 b <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < pred.data.len()) { dot <- dot + pred.data[i] * truth.data[i]; a <- a + pred.data[i] * pred.data[i]; b <- b + truth.data[i] * truth.data[i]; i <- i + 1; }
+        $var: float64 cos <- 0.0;
+        $if (a > 0.0 && b > 0.0) { cos <- dot / (sqrt_f64(a) * sqrt_f64(b)); }
+        $if (cos < 0.1) { $cslf.low_cos_streak <- $cslf.low_cos_streak + 1; } $else { $cslf.low_cos_streak <- 0; }
+        $ret $cslf.low_cos_streak >= 3;
+    }
+}
+
+$struct: SyntheticGradientEngine {
+    $list[SyntheticGradientCritic] critics;
+    uint8 unlock_mode;
+}
+
+$impl: SyntheticGradientEngine {
+    $fn: new(mode: uint8) -> SyntheticGradientEngine { $ret SyntheticGradientEngine { critics: [], unlock_mode: mode }; }
+    $mtd: attach_critic(c: SyntheticGradientCritic) -> void { $cslf.critics.push(c); }
+
+    # one unlocked stage: local parameter gradient from delta_hat, immediate @param.chg (UpdateUnlocked); returns delta for stage l-1
+    $mtd: step_unlocked_stage(stage: uint64, h_in: &Tensor, w: &Tensor, lr: float64) -> Result[Tensor, SyntheticGradDivergenceError] {
+        $var: Tensor h <- $cslf.critics[stage].predict_grad(h_in);
+        $var: uint64 n <- $cslf.critics[stage].hidden;
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $var: uint64 j <- 0;
+            $while (j < n) { w.data[i * n + j] <- round_f32(w.data[i * n + j] - lr * h.data[i] * h_in.data[j]); j <- j + 1; }
+            i <- i + 1;
+        }
+        $ret Result[Tensor, SyntheticGradDivergenceError]::Ok(h);
+    }
+}
+
+# ---------------------------------------------------------------------------
+# §18.3 feedback alignment: B_l replaces W_l^T (fixed random, non-trainable $pbuf)
+# ---------------------------------------------------------------------------
+$struct: FeedbackAlignmentBridge {
+    uint8  kind;
+    Tensor fixed_b;          # layer_dim x in_err_dim
+    uint64 layer_dim;
+    uint64 err_dim;
+}
+
+$impl: FeedbackAlignmentBridge {
+    $fn: new(kind: uint8, err_dim: uint64, layer_dim: uint64, std_scale: float64, seed: uint64) -> FeedbackAlignmentBridge {
+        $var: Tensor b <- Tensor::zeros([layer_dim, err_dim]);
+        $var: uint64 s <- seed | 1;
+        $var: uint64 i <- 0;
+        $while (i < b.data.len()) {
+            s <- xorshift(s);
+            $var: float64 u1 <- ((s >&s 11) as float64) / 9007199254740992.0;
+            s <- xorshift(s);
+            $var: float64 u2 <- ((s >&s 11) as float64) / 9007199254740992.0;
+            $var: float64 r <- sqrt_f64(-2.0 * math_ln_f64(u1 + 0.0000000000000001));
+            b.data[i] <- std_scale * r * math_cos_approx(6.283185307179586 * u2);
+            i <- i + 1;
+        }
+        $ret FeedbackAlignmentBridge { kind: kind, fixed_b: b, layer_dim: layer_dim, err_dim: err_dim };
+    }
+
+    # delta_l = (B e) elementwise-times f'(a_l)
+    $mtd: propagate_error(err: &Tensor, act_deriv: &Tensor) -> Tensor {
+        $var: Tensor o <- Tensor::zeros([$cslf.layer_dim]);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.layer_dim) {
+            $var: float64 s <- 0.0;
+            $var: uint64 j <- 0;
+            $while (j < $cslf.err_dim) { s <- s + $cslf.fixed_b.data[i * $cslf.err_dim + j] * err.data[j]; j <- j + 1; }
+            o.data[i] <- s * act_deriv.data[i];
+            i <- i + 1;
+        }
+        $ret o;
+    }
+}
+
+$fn: math_cos_approx(x: float64) -> float64 {
+    $var: float64 t <- x;
+    $while (t > 3.141592653589793) { t <- t - 6.283185307179586; }
+    $while (t < -3.141592653589793) { t <- t + 6.283185307179586; }
+    $var: float64 t2 <- t * t;
+    $ret 1.0 - t2 / 2.0 + t2 * t2 / 24.0 - t2 * t2 * t2 / 720.0 + t2 * t2 * t2 * t2 / 40320.0;
+}
+
+$struct: FeedbackAlignmentEngine {
+    uint8 mode;
+    $list[FeedbackAlignmentBridge] bridges;
+}
+
+$impl: FeedbackAlignmentEngine {
+    $fn: new(mode: uint8) -> FeedbackAlignmentEngine { $ret FeedbackAlignmentEngine { mode: mode, bridges: [] }; }
+
+    # DFA: every hidden layer receives the output error directly; FA: the error flows layer to layer through B
+    $mtd: backward_local_alignment(output_error: &Tensor, act_derivs: &$list[Tensor]) -> $list[Tensor] {
+        $var: $list[Tensor] deltas <- [];
+        $var: Tensor cur <- Tensor { shape: output_error.shape.clone(), data: output_error.data.clone() };
+        $var: uint64 l <- 0;
+        $while (l < $cslf.bridges.len()) {
+            $var: Tensor d <- $cslf.bridges[l].propagate_error(&cur, &act_derivs[l]);
+            deltas.push(d);
+            $if ($cslf.mode == 0) { cur <- Tensor { shape: d.shape.clone(), data: d.data.clone() }; }     # FA chains layer to layer; DFA / DTP keep the global error
+            l <- l + 1;
+        }
+        $ret deltas;
+    }
+
+    # DTP: h_hat_l = h_l - G_l(h_{l+1}) + G_l(h_hat_{l+1}) with a learned approximate inverse G_l (linear here)
+    $fn: dtp_target(h_l: &Tensor, g_h_next: &Tensor, g_target_next: &Tensor) -> Tensor {
+        $var: Tensor o <- Tensor { shape: h_l.shape, data: [] };
+        $var: uint64 i <- 0;
+        $while (i < h_l.data.len()) { o.data.push(h_l.data[i] - g_h_next.data[i] + g_target_next.data[i]); i <- i + 1; }
+        $ret o;
+    }
+}
+
+# ---------------------------------------------------------------------------
+# §18.4 Forward-Forward: two local forward passes, goodness G = sum h^2 vs threshold theta
+# ---------------------------------------------------------------------------
+$struct: GoodnessMetric {
+    float64 threshold_theta;
+}
+
+$impl: GoodnessMetric {
+    $fn: new(theta: float64) -> GoodnessMetric { $ret GoodnessMetric { threshold_theta: theta }; }
+
+    $mtd: compute_goodness(h: &Tensor) -> float64 {
+        $var: float64 s <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < h.data.len()) { s <- s + h.data[i] * h.data[i]; i <- i + 1; }
+        $ret s;
+    }
+
+    # log(1 + exp(-(G+ - theta))) + log(1 + exp(G- - theta))
+    $mtd: ff_contrastive_loss(g_pos: float64, g_neg: float64) -> float64 {
+        $ret math_ln_f64(1.0 + math_exp_f64(0.0 - (g_pos - $cslf.threshold_theta))) + math_ln_f64(1.0 + math_exp_f64(g_neg - $cslf.threshold_theta));
+    }
+}
+
+$struct: ForwardForwardLayer {
+    Tensor weight;       # out x in
+    Tensor bias;
+    uint64 in_features;
+    uint64 out_features;
+    GoodnessMetric goodness;
+}
+
+$impl: ForwardForwardLayer {
+    $fn: new(inf: uint64, outf: uint64, theta: float64, seed: uint64) -> ForwardForwardLayer {
+        $var: Tensor w <- Tensor::zeros([outf, inf]);
+        $var: uint64 s <- seed | 1;
+        $var: uint64 i <- 0;
+        $while (i < w.data.len()) { s <- xorshift(s); w.data[i] <- (((s >&s 11) as float64) / 9007199254740992.0 - 0.5) * 2.0 / sqrt_f64(inf as float64); i <- i + 1; }
+        $ret ForwardForwardLayer { weight: w, bias: Tensor::zeros([outf]), in_features: inf, out_features: outf, goodness: GoodnessMetric::new(theta) };
+    }
+
+    $mtd: forward(x: &Tensor) -> Tensor {
+        $var: Tensor h <- Tensor::zeros([$cslf.out_features]);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.out_features) {
+            $var: float64 s <- $cslf.bias.data[i];
+            $var: uint64 j <- 0;
+            $while (j < $cslf.in_features) { s <- s + $cslf.weight.data[i * $cslf.in_features + j] * x.data[j]; j <- j + 1; }
+            $if (s < 0.0) { s <- 0.0; }
+            h.data[i] <- s;
+            i <- i + 1;
+        }
+        $ret h;
+    }
+
+    # pass only the unit direction upward: erases length (goodness) information
+    $mtd: strip_layer_norm(h: &Tensor) -> Tensor {
+        $var: float64 n <- sqrt_f64(kahan_sumsq(h)) + 0.00000001;
+        $var: Tensor o <- Tensor { shape: h.shape, data: [] };
+        $var: uint64 i <- 0;
+        $while (i < h.data.len()) { o.data.push(h.data[i] / n); i <- i + 1; }
+        $ret o;
+    }
+
+    # local objective, analytic gradient: dL/dG+ = -sigmoid(-(G+ - theta)); dL/dG- = sigmoid(G- - theta); dG/dh = 2h
+    $mtd: train_local_dual_pass(x_pos: &Tensor, x_neg: &Tensor, lr: float64) -> (Tensor, Tensor, float64) {
+        $var: Tensor hp <- $cslf.forward(x_pos);
+        $var: Tensor hn <- $cslf.forward(x_neg);
+        $var: float64 gp <- $cslf.goodness.compute_goodness(&hp);
+        $var: float64 gn <- $cslf.goodness.compute_goodness(&hn);
+        $var: float64 loss <- $cslf.goodness.ff_contrastive_loss(gp, gn);
+        $var: float64 dgp <- 0.0 - 1.0 / (1.0 + math_exp_f64(gp - $cslf.goodness.threshold_theta));
+        $var: float64 dgn <- 1.0 / (1.0 + math_exp_f64($cslf.goodness.threshold_theta - gn));
+        $var: uint64 i <- 0;
+        $while (i < $cslf.out_features) {
+            $var: float64 gbp <- dgp * 2.0 * hp.data[i];
+            $var: float64 gbn <- dgn * 2.0 * hn.data[i];
+            $var: uint64 j <- 0;
+            $while (j < $cslf.in_features) {
+                $cslf.weight.data[i * $cslf.in_features + j] <- round_f32($cslf.weight.data[i * $cslf.in_features + j] - lr * (gbp * x_pos.data[j] + gbn * x_neg.data[j]));
+                j <- j + 1;
+            }
+            $cslf.bias.data[i] <- round_f32($cslf.bias.data[i] - lr * (gbp + gbn));
+            i <- i + 1;
+        }
+        $ret ($cslf.strip_layer_norm(&hp), $cslf.strip_layer_norm(&hn), loss);
+    }
+}
+
+$struct: ForwardForwardEngine {
+    $list[ForwardForwardLayer] layers;
+}
+
+$impl: ForwardForwardEngine {
+    $fn: new(layers: $list[ForwardForwardLayer]) -> ForwardForwardEngine { $ret ForwardForwardEngine { layers: layers }; }
+
+    # label overlay: the first num_classes inputs are replaced by a one-hot of the label
+    $fn: overlay_label(x: &Tensor, label: uint64, num_classes: uint64) -> Tensor {
+        $var: Tensor o <- Tensor { shape: x.shape.clone(), data: x.data.clone() };
+        $var: uint64 i <- 0;
+        $while (i < num_classes && i < o.data.len()) { o.data[i] <- 0.0; i <- i + 1; }
+        $if (label < num_classes && label < o.data.len()) { o.data[label] <- 1.0; }
+        $ret o;
+    }
+
+    # positive pass: true label overlay, negative pass: a wrong label
+    $mtd: train_batch(xs: &$list[Tensor], ys: &$list[uint64], num_classes: uint64, lr: float64) -> float64 {
+        $var: float64 total <- 0.0;
+        $var: uint64 b <- 0;
+        $while (b < xs.len()) {
+            $var: uint64 wrong <- (ys[b] + 1) % num_classes;
+            $var: Tensor p <- ForwardForwardEngine::overlay_label(&xs[b], ys[b], num_classes);
+            $var: Tensor n <- ForwardForwardEngine::overlay_label(&xs[b], wrong, num_classes);
+            $var: uint64 l <- 0;
+            $while (l < $cslf.layers.len()) {
+                $var: (Tensor, Tensor, float64) r <- $cslf.layers[l].train_local_dual_pass(&p, &n, lr);
+                p <- r.0;
+                n <- r.1;
+                total <- total + r.2;
+                l <- l + 1;
+            }
+            b <- b + 1;
+        }
+        $ret total / (xs.len() as float64);
+    }
+
+    # predict: argmax over labels of the summed goodness across layers
+    $mtd: predict(x: &Tensor, num_classes: uint64) -> uint64 {
+        $var: uint64 best <- 0;
+        $var: float64 bg <- -1.0;
+        $var: uint64 c <- 0;
+        $while (c < num_classes) {
+            $var: Tensor cur <- ForwardForwardEngine::overlay_label(x, c, num_classes);
+            $var: float64 g <- 0.0;
+            $var: uint64 l <- 0;
+            $while (l < $cslf.layers.len()) {
+                $var: Tensor h <- $cslf.layers[l].forward(&cur);
+                g <- g + $cslf.layers[l].goodness.compute_goodness(&h);
+                cur <- $cslf.layers[l].strip_layer_norm(&h);
+                l <- l + 1;
+            }
+            $if (g > bg) { bg <- g; best <- c; }
+            c <- c + 1;
+        }
+        $ret best;
+    }
+}
+
+# ---------------------------------------------------------------------------
+# predictive coding: eps_l = h_l - W_l h_{l+1}; iterative relaxation of activities, then local weight updates
+# ---------------------------------------------------------------------------
+$struct: PredictiveCodingNetwork {
+    $list[Tensor] gen_weights;     # W_l maps layer l+1 activity to a prediction of layer l
+    $list[uint64] dims;
+    uint32  infer_steps;
+    float64 infer_rate;
+}
+
+$impl: PredictiveCodingNetwork {
+    $fn: new(dims: $list[uint64], steps: uint32, rate: float64) -> PredictiveCodingNetwork {
+        $var: $list[Tensor] w <- [];
+        $var: uint64 l <- 0;
+        $while (l + 1 < dims.len()) { w.push(Tensor::zeros([dims[l], dims[l + 1]])); l <- l + 1; }
+        $ret PredictiveCodingNetwork { gen_weights: w, dims: dims, infer_steps: steps, infer_rate: rate };
+    }
+
+    # clamp activity 0 = x_obs and the top = y_target, relax hidden activities to minimise the energy, then update W locally
+    $mtd: relax_and_update(x_obs: &Tensor, y_target: &Tensor, weight_lr: float64) -> float64 {
+        $var: uint64 L <- $cslf.dims.len();
+        $var: $list[Tensor] h <- [];
+        $var: uint64 l <- 0;
+        $while (l < L) { h.push(Tensor::zeros([$cslf.dims[l]])); l <- l + 1; }
+        h[0] <- Tensor { shape: x_obs.shape.clone(), data: x_obs.data.clone() };
+        h[L - 1] <- Tensor { shape: y_target.shape.clone(), data: y_target.data.clone() };
+        $var: uint32 t <- 0;
+        $var: float64 energy <- 0.0;
+        $while (t < $cslf.infer_steps) {
+            energy <- 0.0;
+            l <- 1;
+            $while (l + 1 < L) {
+                # error at layer l and layer l-1 contribution
+                $var: Tensor pred <- mat_vec(&$cslf.gen_weights[l], &h[l + 1], $cslf.dims[l], $cslf.dims[l + 1]);
+                $var: Tensor predm <- mat_vec(&$cslf.gen_weights[l - 1], &h[l], $cslf.dims[l - 1], $cslf.dims[l]);
+                $var: uint64 i <- 0;
+                $while (i < $cslf.dims[l]) {
+                    $var: float64 eps_l <- h[l].data[i] - pred.data[i];
+                    $var: float64 back <- 0.0;
+                    $var: uint64 r <- 0;
+                    $while (r < $cslf.dims[l - 1]) { back <- back + $cslf.gen_weights[l - 1].data[r * $cslf.dims[l] + i] * (h[l - 1].data[r] - predm.data[r]); r <- r + 1; }
+                    h[l].data[i] <- h[l].data[i] - $cslf.infer_rate * (eps_l - back);
+                    energy <- energy + 0.5 * eps_l * eps_l;
+                    i <- i + 1;
+                }
+                l <- l + 1;
+            }
+            t <- t + 1;
+        }
+        # local weight update: dW_l = eps_l h_{l+1}^T
+        l <- 0;
+        $while (l + 1 < L) {
+            $var: Tensor pred <- mat_vec(&$cslf.gen_weights[l], &h[l + 1], $cslf.dims[l], $cslf.dims[l + 1]);
+            $var: uint64 i <- 0;
+            $while (i < $cslf.dims[l]) {
+                $var: float64 e <- h[l].data[i] - pred.data[i];
+                $var: uint64 j <- 0;
+                $while (j < $cslf.dims[l + 1]) { $cslf.gen_weights[l].data[i * $cslf.dims[l + 1] + j] <- round_f32($cslf.gen_weights[l].data[i * $cslf.dims[l + 1] + j] + weight_lr * e * h[l + 1].data[j]); j <- j + 1; }
+                i <- i + 1;
+            }
+            l <- l + 1;
+        }
+        $ret energy;
+    }
+}
+
+$fn: mat_vec(w: &Tensor, v: &Tensor, rows: uint64, cols: uint64) -> Tensor {
+    $var: Tensor o <- Tensor::zeros([rows]);
+    $var: uint64 i <- 0;
+    $while (i < rows) {
+        $var: float64 s <- 0.0;
+        $var: uint64 j <- 0;
+        $while (j < cols) { s <- s + w.data[i * cols + j] * v.data[j]; j <- j + 1; }
+        o.data[i] <- s;
+        i <- i + 1;
+    }
+    $ret o;
+}
+
+# ---------------------------------------------------------------------------
+# equilibrium propagation: free fixed point vs weakly nudged (beta) fixed point; contrastive Hebbian update
+# energy model: E(s) = 0.5 |s|^2 - 0.5 s^T J s - x^T U s, cost C = 0.5 |s_out - y|^2
+# ---------------------------------------------------------------------------
+$struct: EquilibriumPropEngine {
+    float64 beta_nudge;
+    uint32  settle_steps;
+}
+
+$impl: EquilibriumPropEngine {
+    $fn: new(beta: float64, steps: uint32) -> EquilibriumPropEngine { $ret EquilibriumPropEngine { beta_nudge: beta, settle_steps: steps }; }
+
+    # relax s on E + beta C by gradient flow; out_dim cells at the end of s are the output
+    $mtd: settle(j: &Tensor, u: &Tensor, x: &Tensor, n: uint64, in_dim: uint64, y: &Tensor, beta: float64, out_dim: uint64) -> Tensor {
+        $var: Tensor s <- Tensor::zeros([n]);
+        $var: uint32 t <- 0;
+        $while (t < $cslf.settle_steps) {
+            $var: uint64 i <- 0;
+            $while (i < n) {
+                $var: float64 js <- 0.0;
+                $var: uint64 k <- 0;
+                $while (k < n) { js <- js + j.data[i * n + k] * s.data[k]; k <- k + 1; }
+                $var: float64 ux <- 0.0;
+                k <- 0;
+                $while (k < in_dim) { ux <- ux + u.data[i * in_dim + k] * x.data[k]; k <- k + 1; }
+                $var: float64 grad <- s.data[i] - js - ux;
+                $if (i >= n - out_dim) { grad <- grad + beta * (s.data[i] - y.data[i - (n - out_dim)]); }
+                s.data[i] <- s.data[i] - 0.1 * grad;
+                i <- i + 1;
+            }
+            t <- t + 1;
+        }
+        $ret s;
+    }
+
+    # dJ ~ (s_nudged s_nudged^T - s_free s_free^T) / beta ; dU ~ (s_nudged - s_free) x^T / beta
+    $mtd: contrastive_hebbian_step(j: &Tensor, u: &Tensor, x: &Tensor, n: uint64, in_dim: uint64, y: &Tensor, out_dim: uint64, lr: float64) -> float64 {
+        $var: Tensor sf <- $cslf.settle(j, u, x, n, in_dim, y, 0.0, out_dim);
+        $var: Tensor sn <- $cslf.settle(j, u, x, n, in_dim, y, $cslf.beta_nudge, out_dim);
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $var: uint64 k <- 0;
+            $while (k < n) { j.data[i * n + k] <- round_f32(j.data[i * n + k] + lr * (sn.data[i] * sn.data[k] - sf.data[i] * sf.data[k]) / $cslf.beta_nudge); k <- k + 1; }
+            k <- 0;
+            $while (k < in_dim) { u.data[i * in_dim + k] <- round_f32(u.data[i * in_dim + k] + lr * (sn.data[i] - sf.data[i]) * x.data[k] / $cslf.beta_nudge); k <- k + 1; }
+            i <- i + 1;
+        }
+        $var: float64 cost <- 0.0;
+        i <- 0;
+        $while (i < out_dim) { $var: float64 e <- sf.data[n - out_dim + i] - y.data[i]; cost <- cost + 0.5 * e * e; i <- i + 1; }
+        $ret cost;
+    }
+}
+
+# ---------------------------------------------------------------------------
+# §18.5 mode selection and cost table
+# ---------------------------------------------------------------------------
+$struct: ModeTraits {
+    uint8   mode;
+    float64 activation_memory_factor;     # relative to storing every activation (1.0)
+    float64 extra_compute;                # relative to exact backprop (1.0)
+    uint8   locking;                      # LockingSemantics
+    uint8   exact;                        # 1: exact gradients
+}
+
+$fn: mode_traits(m: uint8, layers: uint32) -> ModeTraits {
+    $var: float64 L <- layers as float64;
+    $if (m == 0) { $ret ModeTraits { mode: 0, activation_memory_factor: 1.0, extra_compute: 1.0, locking: 0, exact: 1 }; }
+    $if (m == 1) { $ret ModeTraits { mode: 1, activation_memory_factor: 1.0 / L, extra_compute: 1.0, locking: 0, exact: 1 }; }
+    $if (m == 2) { $ret ModeTraits { mode: 2, activation_memory_factor: 2.0 / sqrt_f64(L), extra_compute: 1.33, locking: 0, exact: 1 }; }
+    $if (m == 3) { $ret ModeTraits { mode: 3, activation_memory_factor: 1.0 / L, extra_compute: 1.33, locking: 0, exact: 1 }; }
+    $if (m == 4) { $ret ModeTraits { mode: 4, activation_memory_factor: 0.1, extra_compute: 1.08, locking: 3, exact: 0 }; }
+    $if (m == 5 || m == 6) { $ret ModeTraits { mode: m, activation_memory_factor: 1.0 / L, extra_compute: 1.0, locking: 2, exact: 0 }; }
+    $if (m == 7) { $ret ModeTraits { mode: 7, activation_memory_factor: 0.1, extra_compute: 2.0, locking: 4, exact: 0 }; }
+    $if (m == 8) { $ret ModeTraits { mode: 8, activation_memory_factor: 1.0, extra_compute: 20.0, locking: 4, exact: 0 }; }
+    $ret ModeTraits { mode: 9, activation_memory_factor: 2.0, extra_compute: 30.0, locking: 4, exact: 0 };
+}
+
+# choose the cheapest exact mode that fits memory; locking-free modes only when pipeline latency is the binding constraint
+$fn: select_mode(act_bytes: uint64, budget_bytes: uint64, layers: uint32, invertible_blocks: bool, need_unlocked: bool) -> uint8 {
+    $if (need_unlocked) { $ret 4; }
+    $if (act_bytes <= budget_bytes) { $ret 0; }
+    $if (invertible_blocks) { $ret 3; }
+    $ret 2;
+}
+
+$export: $all;

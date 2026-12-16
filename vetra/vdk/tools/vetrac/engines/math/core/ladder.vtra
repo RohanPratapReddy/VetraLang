@@ -1,0 +1,117 @@
+$lang: 6;
+# ============================================================================
+# engines/math/core/ladder
+# ============================================================================
+# Shared normalization, hashing, numeric verification, and fallback kernels.
+$import: ./types;
+$import: ../../../../../vre/vlib/stdlib/math/core;
+
+$fn: eng_norm_expr(s: str) -> str {
+    $var: uint64 n <- s.length;
+    $var: uint64 kept <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint8 b <- s.byte_at(i);
+        $if (b != 32 && b != 9 && b != 10 && b != 13) {
+            kept <- kept + 1;
+        }
+        i <- i + 1;
+    }
+    $if (kept == n) { $ret s; }
+    $var: str out <- str_alloc(kept);
+    $var: uint64 dst <- 0;
+    i <- 0;
+    $while (i < n) {
+        $var: uint8 b <- s.byte_at(i);
+        $if (b != 32 && b != 9 && b != 10 && b != 13) {
+            store_u8(out.as_ptr() + dst, b);
+            dst <- dst + 1;
+        }
+        i <- i + 1;
+    }
+    out.length <- kept;
+    $ret out;
+}
+
+$fn: eng_hash64(s: str, seed: uint64) -> uint64 {
+    $var: uint64 h <- 14695981039346656037 ^ seed;
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        h <- (h ^ (s.byte_at(i) as uint64)) *% 1099511628211;
+        i <- i + 1;
+    }
+    $ret h;
+}
+
+$fn: eng_central_diff(f: $fn(float64) -> float64, x: float64, h: float64) -> float64 {
+    $ret (f(x + h) - f(x - h)) / (2.0 * h);
+}
+
+$fn: eng_simpson_quad(f: $fn(float64) -> float64, a: float64, b: float64, n_steps: uint64) -> float64 {
+    $var: uint64 n <- n_steps;
+    $if (n < 2) { n <- 2; }
+    $if ((n % 2) == 1) { n <- n + 1; }
+    $var: float64 h <- (b - a) / (n as float64);
+    $var: float64 sum <- f(a) + f(b);
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $var: float64 x <- a + (i as float64) * h;
+        $if ((i % 2) == 0) { sum <- sum + 2.0 * f(x); }
+        $else { sum <- sum + 4.0 * f(x); }
+        i <- i + 1;
+    }
+    $ret sum * (h / 3.0);
+}
+
+$fn: eng_verify_deriv(f: $fn(float64) -> float64, df_val: float64, x: float64, tol: float64) -> bool {
+    $var: float64 num <- eng_central_diff(f, x, 1.0e-6);
+    $ret math_abs_f64(num - df_val) <= tol;
+}
+
+# Fourier conventions, relative to raw(v) = integral f(x) exp(-i v x) dx:
+#   angular non unitary F(w) = raw(w); angular unitary F(w) = raw(w) / sqrt(2 pi);
+#   ordinary frequency  F(xi) = raw(2 pi xi) with factor 1 (fourier-transforms.md).
+$fn: eng_conv_scale(conv: TransformConv) -> float64 {
+    $match: conv {
+        TransformConv::AngularNonUnitary => { $ret 1.0; },
+        TransformConv::AngularUnitary => { $ret 1.0 / math_sqrt_f64(2.0 * MATH_PI); },
+        TransformConv::OrdinaryFreq => { $ret 1.0; },
+    }
+}
+
+$fn: eng_conv_freq(conv: TransformConv, w: float64) -> float64 {
+    $match: conv {
+        TransformConv::AngularNonUnitary => { $ret w; },
+        TransformConv::AngularUnitary => { $ret w; },
+        TransformConv::OrdinaryFreq => { $ret 2.0 * MATH_PI * w; },
+    }
+}
+
+$fn: eng_is_finite(v: float64) -> bool {
+    # infinity minus infinity and nan minus nan are nan
+    $ret (v - v) == 0.0;
+}
+
+# Integer power by squaring: keeps the sign for negative bases.
+$fn: eng_ipow(base: float64, n: int64) -> float64 {
+    $var: float64 r <- 1.0;
+    $var: float64 b <- base;
+    $var: int64 e <- n;
+    $if (e < 0) { e <- 0 - e; }
+    $while (e > 0) {
+        $if ((e % 2) == 1) { r <- r * b; }
+        b <- b * b;
+        e <- e // 2;
+    }
+    $if (n < 0) { $ret 1.0 / r; }
+    $ret r;
+}
+
+# True for catalog cells that name a derivative without giving it, such as d/dx[name(x)].
+$fn: eng_is_placeholder_text(s: str) -> bool {
+    $if (s.length < 9) { $ret false; }
+    $if (!s.starts_with("d/dx[")) { $ret false; }
+    $ret s.ends_with("(x)]");
+}
+
+$export: $all;

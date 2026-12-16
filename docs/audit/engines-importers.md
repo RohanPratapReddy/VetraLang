@@ -1,4 +1,4 @@
-# Files outside `vdk/engines` and `vdk/lookups` that import them
+# Files outside `vdk/tools/vetrac/engines` and `vdk/tools/vetrac/lookups` that import them
 
 Made on 2026-12-03 by a path scan of tracked `.vtra` files (`$import`, `$module` and `$export` lines with relative paths). It replaces an earlier count of 128, which wrongly included files inside the two folders.
 5 files import by path; none names them as a package.

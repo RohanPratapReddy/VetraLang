@@ -15,7 +15,7 @@ import lk_format as lk
 REPO_ROOT = "/root/projects/Vetra"
 ADV_MATH_ROOT = os.path.join(REPO_ROOT, ".dmp/.adv-math")
 VLIB_MATH_ROOT = os.path.join(REPO_ROOT, "vetra/vdk/vre/vlib/_base/math")
-LOOKUPS_MATH_ROOT = os.path.join(REPO_ROOT, "vetra/vdk/lookups/math")
+LOOKUPS_MATH_ROOT = os.path.join(REPO_ROOT, "vetra/vdk/tools/vetrac/lookups/math")
 
 NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 

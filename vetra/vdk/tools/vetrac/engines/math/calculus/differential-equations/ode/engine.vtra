@@ -1,0 +1,153 @@
+$lang: 6;
+# ============================================================================
+# engine (calculus/differential-equations/ode) — linked to lookups/math/calculus/differential-equations/ode & vlib/_base/math/calculus/differential-equations/ode
+# ============================================================================
+$import: ../../../core/vpi;
+$import: ../../../../../lookups/math/calculus/differential-equations/ode/vpi;
+$import: ../../../../../../../vre/vlib/_base/math/calculus/differential-equations/ode/vpi;
+$import: ./config;
+$import: ./shadow;
+
+$struct: OdeEngine {
+    OdeShadowTree tree;
+    uint64 solved_count;
+}
+
+$impl: OdeEngine {
+    $fn: new() -> OdeEngine {
+        $ret OdeEngine { tree: OdeShadowTree::new(), solved_count: 0 };
+    }
+
+    $mtd: lookup_row(expr: str) -> uint32 {
+        $ret ode_lk_find_expr(eng_hash64(eng_norm_expr(expr), LK_SEED));
+    }
+
+    $mtd: search_head(head: str) -> uint32 {
+        $ret ode_lk_find_head(eng_hash64(head, LK_SEED));
+    }
+
+    $mtd: search_symbol(canon: str) -> uint32 {
+        $ret ode_lk_find_canon(eng_hash64(canon, LK_SEED));
+    }
+
+    $mtd: eval_rule(row_id: uint32, x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {
+        $var: EnginePlan pl <- plan_empty(EngineDomain::Calculus);
+        pl.row_id <- row_id;
+        pl.is_expr_sheet <- false;
+        $var: uint64 rid <- row_id as uint64;
+        $var: uint8 kk <- ode_a_rkk(rid);
+        $var: uint32 di <- ode_a_rdi(rid);
+        pl.fn_idx <- di;
+        $if ((kk & 16) == 0) {
+            $var: $fn(float64, &$list[float64], &$list[$fn(float64) -> float64]) -> float64 f <- ode_fn_r(di as uint64);
+            pl.value <- f(x, p, fs);
+            $if (eng_is_finite(pl.value)) {
+                pl.is_numeric <- true;
+                pl.status <- PlanStatus::SolvedClosedForm;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            } $else {
+                pl.status <- PlanStatus::Undetermined;
+            }
+            pl.rung_used <- 1;
+        } $else {
+            $var: $fn() -> OdeText tf <- ode_tx_r(di as uint64);
+            $var: OdeText tx <- tf();
+            pl.is_numeric <- false;
+            $if (eng_is_placeholder_text(tx.text)) {
+                pl.status <- PlanStatus::Unsupported;
+            } $else {
+                pl.text_result <- tx.text;
+                pl.status <- PlanStatus::SymbolicOnly;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            }
+            pl.rung_used <- 1;
+        }
+        $ret pl;
+    }
+
+    $mtd: eval_expr(row_id: uint32, x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {
+        $var: EnginePlan pl <- plan_empty(EngineDomain::Calculus);
+        pl.row_id <- row_id;
+        pl.is_expr_sheet <- true;
+        $var: uint64 rid <- row_id as uint64;
+        $var: uint8 kk <- ode_a_xkk(rid);
+        $var: uint32 di <- ode_a_xdi(rid);
+        pl.fn_idx <- di;
+        $if ((kk & 16) == 0) {
+            $var: $fn(float64, &$list[float64], &$list[$fn(float64) -> float64]) -> float64 f <- ode_fn_x(di as uint64);
+            pl.value <- f(x, p, fs);
+            $if (eng_is_finite(pl.value)) {
+                pl.is_numeric <- true;
+                pl.status <- PlanStatus::SolvedClosedForm;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            } $else {
+                pl.status <- PlanStatus::Undetermined;
+            }
+            pl.rung_used <- 1;
+        } $else {
+            $var: $fn() -> OdeText tf <- ode_tx_x(di as uint64);
+            $var: OdeText tx <- tf();
+            pl.is_numeric <- false;
+            $if (eng_is_placeholder_text(tx.text)) {
+                pl.status <- PlanStatus::Unsupported;
+            } $else {
+                pl.text_result <- tx.text;
+                pl.status <- PlanStatus::SymbolicOnly;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            }
+            pl.rung_used <- 1;
+        }
+        $ret pl;
+    }
+
+    $mtd: solve(req: EngineRequest, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {
+        $var: str norm <- eng_norm_expr(req.norm_expr);
+        $var: uint64 h <- eng_hash64(norm, LK_SEED);
+        $var: uint64 sig <- eng_request_sig(req, p);
+        # callable arguments cannot be part of a key, so such requests are never memoised
+        $var: bool keyed <- fs.len() == 0;
+        $if (keyed) {
+            $match: $cslf.tree.memo.get(h, sig, norm) {
+                Option[MemoEntry]::Some(me) => {
+                    $ret me.plan;
+                },
+                Option[MemoEntry]::None => {},
+            }
+        }
+        $var: uint32 encoded <- ode_lk_find_expr(eng_hash64(norm, LK_SEED));
+        $if (encoded == 0) {
+            $ret plan_empty(EngineDomain::Calculus);
+        }
+        $var: bool is_expr <- (encoded & 2147483648) != 0;
+        $var: uint32 row <- encoded & 2147483647;
+        $var: EnginePlan pl <- plan_empty(EngineDomain::Calculus);
+        $if (is_expr) {
+            pl <- $cslf.eval_expr(row, req.x, p, fs);
+        } $else {
+            pl <- $cslf.eval_rule(row, req.x, p, fs);
+        }
+        $if (keyed && pl.is_numeric) {
+            $cslf.tree.memo.put(h, sig, norm, pl);
+        }
+        $if (pl.is_numeric) { $cslf.solved_count <- $cslf.solved_count + 1; }
+        $ret pl;
+    }
+
+    $mtd: solve_rk4(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, n_steps: uint64) -> OdeResult {
+        $ret num_ode_rk4(f, t0, y0, t1, n_steps);
+    }
+
+    $mtd: solve_rk45(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, tol: float64) -> OdeResult {
+        $ret num_ode_rk45(f, t0, y0, t1, tol, 2000);
+    }
+
+    $mtd: solve_stiff_bdf2(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, n_steps: uint64) -> OdeResult {
+        $ret num_ode_bdf2(f, t0, y0, t1, n_steps);
+    }
+
+    $mtd: solve_bvp_shooting(f2: $fn(float64, float64, float64) -> float64, a: float64, alpha: float64, b: float64, beta: float64, s_lo: float64, s_hi: float64, tol: float64) -> OdeResult {
+        $ret num_bvp_shooting(f2, a, alpha, b, beta, s_lo, s_hi, tol);
+    }
+}
+
+$export: $all;

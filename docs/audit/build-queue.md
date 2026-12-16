@@ -18,7 +18,7 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | executor step 2 (owner, 2026-12-05): checked input, runs `compl --emit-vbf` output, two error codes | `docs/platform/vbf`, `docs/platform/vvm` | `vdk/vre/vvm` | stopped 2026-12-05 with uncommitted, unverified work in `vdk/vre/vvm` (4 files changed, `container_run.vtra` and its build script new); then asynchronous execution, sync marks, locks, deadlock resolvers and schedulers (Earliest Eligible Virtual Deadline First based) in executor and interpreter (owner, 2026-12-05) |
 | 2 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | stopped 2026-12-05 during a recheck; M list pushed through c6104233d and e5aaf23eb, report not received |
-| 3 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | first make `engines/math/calculus/grad/gst` and `ag` clean under `compl --strict-tree` (second names and use after move first), then the other engine folders; report each clean folder to the compiler for its strict list (owner, 2026-12-05). Then: E list (pass 11, 5c0e260b4, 231ad235c); `gst` and `ag` pass only under the in-tree leniency: make them pass the strict checks; `ag/qz`, most of `ag/al`, forward mode unexercised |
+| 3 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/tools/vetrac/engines`, `vdk/tools/vetrac/lookups` | first make `engines/math/calculus/grad/gst` and `ag` clean under `compl --strict-tree` (second names and use after move first), then the other engine folders; report each clean folder to the compiler for its strict list (owner, 2026-12-05). Then: E list (pass 11, 5c0e260b4, 231ad235c); `gst` and `ag` pass only under the in-tree leniency: make them pass the strict checks; `ag/qz`, most of `ag/al`, forward mode unexercised |
 | 4 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 5 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
 | 6 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (9952f8023); directory attributes stay unauthenticated until an authenticated transport exists |
@@ -39,7 +39,7 @@ Items with new owner decisions come first.
 | C | bootstrap | `docs/vetra` | `vdk/tools/vetrac/seed` |
 | D | library plan phases C to G | [library-plan.md](library-plan.md) | all libraries |
 
-A starts first when the compiler is complete. The engines item covers `vdk/engines` only, not the virtual machine.
+A starts first when the compiler is complete. The engines item covers `vdk/tools/vetrac/engines` only, not the virtual machine.
 
 ## `mvc` finished (plan steps A to D and the borrow check, 2026-12-03)
 - Last commit 2e0a75dc2. The engines and lookups rewrite is unblocked and takes the first free slot. VP-MVC-06 and VF-09 still read as open in the vulnerability pages.
@@ -84,7 +84,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - For the compiler (memory safety, program sources): `list[i].field <- f()` where `f` grows `list` is accepted and ends in a segmentation fault; the element appears to be addressed before the call. Seen with a small program (a method that pushes, assigned into a field of an element, 300 times) and in `string_ds/tries` and `heap/integer_heaps`. The sites found by search in these areas now assign through a local (38fd27dad); the search was by pattern and may have missed some.
 - VF-38: the library's own hash tables, text keys included, take a per process seed from the operating system random source and stop the program when it fails (938492a19; details in `vulnerability-fixes.md`). Order of iteration and timing may differ between runs where it follows the hash. `$dict` and `$set` in these areas (`algorithm/iterator`, `algorithm/graph`, `assoc_flat/index_map`, `container/string` and others) depend on the compiler part.
 - For system libraries: `crypto/hash/digest/siphash` adds with plain `+` and traps in the development profile; `container/ds/core` has its own wrapping SipHash for tables.
-- Blockers of the earlier pass: engine packages `dsa` and `testing` checked then; `vdk/engines/network` and `_base/encoding` pass `--lib --check` (fourth pass).
+- Blockers of the earlier pass: engine packages `dsa` and `testing` checked then; `vdk/tools/vetrac/engines/network` and `_base/encoding` pass `--lib --check` (fourth pass).
 - `KeyHash` (`container/ds/core`) covers integers, `bool` and, added by the system libraries item, `str`.
 - Catalog derivative layers declare no foreign functions; a row without an implementation returns not-a-number (3fb7b17a8).
 - Development profile traps: wrapping forms are in the hash, mixer, random seed, SHA-256 and Bloom filter double hashing code and at the sites the self checks reached. Other overflow is not reviewed.
@@ -197,7 +197,7 @@ See `mvc.md`, "Codec and crypto units". Checksums and LZ4 are mechanical, flate 
 
 ### Engines files that block `_base` (system libraries recount)
 
-`vdk/engines/pipe/parser.vtra` (unknown imports, line 602) and `vdk/engines/re/parser.vtra` stop the `_base` `pipe` and `re` facades; faults behind the error cap cannot be seen yet.
+`vdk/tools/vetrac/engines/pipe/parser.vtra` (unknown imports, line 602) and `vdk/tools/vetrac/engines/re/parser.vtra` stop the `_base` `pipe` and `re` facades; faults behind the error cap cannot be seen yet.
 
 ### YAML reader finding (development tools, read only, not run)
 
@@ -328,7 +328,7 @@ Compiler pass, after the exit hook: the effect of C `*(T*)&x` (as in the fast in
 - Done in the third pass: `VF-34` key half (no default root, `strip` fails when it cannot confirm), strict Ed25519 verification from the library, the key record also hashes the programs in `bin/vetra_libexec`.
 - Done (command line item, fifth pass): the comment above `key_words` in `vcmd/matrix/protect.vtra` no longer speaks of a default root in `vetra_key`.
 - Done in the second pass: password commands work in both profiles; new protection uses Argon2id 46 MiB, 1 pass (keys protected earlier stay readable); VF-20 fixed.
-- Hybrid suite 2 is not wired into `vetrac/encrypt` writer, parser, trust store or commands (waits for the owner); hybrid certificates undefined.
+- Hybrid suite 2 is not wired into `vetrac/seal` writer, parser, trust store or commands (waits for the owner); hybrid certificates undefined.
 - Stronger Argon2 parameters wait for faster generated code.
 - Container cases in `release-key.yml` never run; virtual machine and WSL steps untried; exact clones that keep every mark stay undetected.
 - Key tests in `tests/vdk/tools/seal_key` are uncommitted, so `release-key.yml` only warns on GitHub.
@@ -405,7 +405,7 @@ Compiler pass, after the exit hook: the effect of C `*(T*)&x` (as in the fast in
 ### R: runtime environment (`runtime-environment.md`)
 - Compiler pass: the same copies remain in `vre/registry` (verifier, view, check). The registry now assembles into a scratch file; `errors.vrg` was not regenerated.
 - Later pass of 2026-12-04: `integrity/digest.vtra` adjusted and re-checked; 18 runtime tests reported passing; nothing persisted depends on table order. Older "Library faults" and 3.7 GB lines below are stale. Open: registry collisions (compiler), items waiting on the VM and sealing.
-- Pass of 2026-12-04 (later): 18 runtime tests reported passing on a committed export; registry assembly memory 3.5 GB to 0.24 GB. Re-check `vre/integrity/digest.vtra` after the system libraries hash changes land. `vdk/lookups/errors.vrg` is behind the tree (engines and lookups item). `vre` already reads `conf/policy/seal.yml` under the runtime home (bears on VF-35).
+- Pass of 2026-12-04 (later): 18 runtime tests reported passing on a committed export; registry assembly memory 3.5 GB to 0.24 GB. Re-check `vre/integrity/digest.vtra` after the system libraries hash changes land. `vdk/tools/vetrac/lookups/errors.vrg` is behind the tree (engines and lookups item). `vre` already reads `conf/policy/seal.yml` under the runtime home (bears on VF-35).
 - Pass of 2026-12-03: distribution units compiled, tested and committed (the older bullet asking for it is done), signer finding closed, registry updated for the compiler move rules; 18 runtime tests reported passing. Open: items waiting on the virtual machine and on sealing; error registry assembly (duplicate names and codes); `vulnerability-fixes.md` VF-18 remark and VF-01 row are stale (vulnerability item).
 - Waits on the virtual machine: run and dry run, image and `.vlib` verification, boot image, instances, agent interface, conformance levels, non-Vetra hosting and value marshalling.
 - Waits on sealing: rematerialisation, sealed input, `.vsig` signatures, revocation feed lists, seal policy floor and ceiling.
@@ -454,9 +454,9 @@ Compiler pass, after the exit hook: the effect of C `*(T*)&x` (as in the fast in
 - Ed25519 and SHA-512 pass known answers; no independent review or constant time claim. Stored version numbers are outside the signed statement, so a writer can alter a version undetected.
 
 ### S: sealing (`seal-and-cli.md`)
-- Pass of 2026-12-04 (edc19d7ae): library review written, most of suite 1 ported to `vetrac/encrypt/typed` (not yet used by `vetra`). Open: port of the trust file, `seal`/`keys` commands and a program; front end change in `vcmd`; suite 2 after a review of `lattice_sign`. For system libraries: SHA-256 and SHA-512 finish and `hkdf_expand` do not wipe their state.
+- Pass of 2026-12-04 (edc19d7ae): library review written, most of suite 1 ported to `vetrac/seal/typed` (not yet used by `vetra`). Open: port of the trust file, `seal`/`keys` commands and a program; front end change in `vcmd`; suite 2 after a review of `lattice_sign`. For system libraries: SHA-256 and SHA-512 finish and `hkdf_expand` do not wipe their state.
 - Certificate chains and the trust file are tested and connected to `vetra seal verify`; lists that widen those of a higher authority are refused. Last run: 58 library, 103 certificate and trust file, 79 command checks passed.
-- Move to the full language (decided 2026-12-04): library review done; parser, envelope, pinned trust, revocation lists, certificate chains, verification, opening and assembly ported in `vetrac/encrypt/typed` (58 and 47 checks). Open: trust file, commands and program, then the front end switch (needs `vcmd`), then suite 2 after an ML-DSA review.
+- Move to the full language (decided 2026-12-04): library review done; parser, envelope, pinned trust, revocation lists, certificate chains, verification, opening and assembly ported in `vetrac/seal/typed` (58 and 47 checks). Open: trust file, commands and program, then the front end switch (needs `vcmd`), then suite 2 after an ML-DSA review.
 - Key store, signing, decryption, rewrap, `keys init` also wait on a key store the design accepts. Library: `argon2_gb` traps in development builds; SHA-2 finish and `hkdf_expand` leave keyed state.
 - Stored release counters, list epochs, installation trust file need the installation key and a byte format for the signed digest; V9 (runtime version and lowering feature source), V14 (negative vector 11), V15; rematerialisation and cache. Command line work is in list C.
 - `--org-anchor`, `--may-certify`, `--chain` are not flags in `docs/cli`.
@@ -507,7 +507,7 @@ Compiler pass, after the exit hook: the effect of C `*(T*)&x` (as in the fast in
 - The throwaway key a seal test run had created under `/opt/vetra` was removed on the owner's instruction.
 - `vetra` forwards the key words (`vcmd`): approved; done 2026-12-04 by the coordinating session.
 - The two refused test runs: approved after the files are read. `wasm_test.vtra`: run 2026-12-04 by the coordinating session (release passes, development exhausts the stack). Compiler regression programs of `tests/vetrac/compl/lang`: next vulnerability pass.
-- Sealing: move `vetrac/encrypt` to the full language, after a review of the library cryptography it needs (front end build change in `vcmd`).
+- Sealing: move `vetrac/seal` to the full language, after a review of the library cryptography it needs (front end build change in `vcmd`).
 - Naming: sign attributes and contexts: done (930559f6d, ea84118ae, VF-24).
 - Runtime: the release signature label `vetra-seal/v1/release` stays.
 - `mvc` ARM64 and RISC-V: run the output on the GitHub runner (user mode emulator installed there, not on this host).

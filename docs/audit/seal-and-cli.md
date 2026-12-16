@@ -7,14 +7,14 @@ Queue item "sealing and command line" of [build-queue.md](build-queue.md). Desig
 
 | Path (under `vetra/vdk/tools`) | Content |
 | :--- | :--- |
-| `vetrac/encrypt/vpi.vtra` | facade of the seal packages below |
-| `vetrac/encrypt/foundation` | `SealError` codes, bounded reading, constant time comparison, secret wiping, CRC-32C |
-| `vetrac/encrypt/container` | V1 to V3: header, trailer, canonical manifest, record and section tables |
-| `vetrac/encrypt/envelope` | signature messages, strict Ed25519, section keys and segments, key commitment, recipient wraps |
-| `vetrac/encrypt/policy` | keys pinned by the operator, signed revocation lists, publisher certificate chains, the trust file reader |
-| `vetrac/encrypt/pipeline` | V4 to V8 and V10 (`seal_verify`), V11 to V13 (`seal_content_key`, `seal_open_section`) |
-| `vetrac/encrypt/producer` | assembles and signs a container in memory |
-| `vetrac/encrypt/command` | `vetra seal`, `vetra keys` |
+| `vetrac/seal/vpi.vtra` | facade of the seal packages below |
+| `vetrac/seal/foundation` | `SealError` codes, bounded reading, constant time comparison, secret wiping, CRC-32C |
+| `vetrac/seal/container` | V1 to V3: header, trailer, canonical manifest, record and section tables |
+| `vetrac/seal/envelope` | signature messages, strict Ed25519, section keys and segments, key commitment, recipient wraps |
+| `vetrac/seal/policy` | keys pinned by the operator, signed revocation lists, publisher certificate chains, the trust file reader |
+| `vetrac/seal/pipeline` | V4 to V8 and V10 (`seal_verify`), V11 to V13 (`seal_content_key`, `seal_open_section`) |
+| `vetrac/seal/producer` | assembles and signs a container in memory |
+| `vetrac/seal/command` | `vetra seal`, `vetra keys` |
 | `vcmd/front`, `vcmd/build_front.sh` | the `vetra` front end and its build |
 
 Build: `sh vetra/vdk/tools/vcmd/build_front.sh <compl binary> <output> <work directory>`.
@@ -29,7 +29,7 @@ The commands of the front end other than `seal` and `keys` are described in [`co
 
 ## Review of the library cryptography for sealing (2026-12-04)
 
-Owner decision of 2026-12-04: move `vetrac/encrypt` to the full language after this review. Looked at: the units suite 1 needs, in
+Owner decision of 2026-12-04: move `vetrac/seal` to the full language after this review. Looked at: the units suite 1 needs, in
 `vre/vlib/stdlib/crypto` and the SHA-2 units of `_base/crypto/hash`. This is a reading and an answer check, not an independent audit.
 
 Answers: `tests/vdk/tools/seal/library_primitive_answers.vtra` (not committed) passes in both profiles: SHA-256 and SHA-512 of the standard
@@ -57,11 +57,11 @@ certificates (the libraries have no certificate checker). ML-DSA (`advanced_sche
 
 ## Full language port (2026-12-04)
 
-Owner decision of 2026-12-04: `vetrac/encrypt` moves to the full language. The new packages lie beside the seed units, in
-`vetrac/encrypt/typed`, and the facade `vetrac/encrypt/vpi.vtra` does not list them: `vetra` still runs the seed units. Suite 1 formats are
+Owner decision of 2026-12-04: `vetrac/seal` moves to the full language. The new packages lie beside the seed units, in
+`vetrac/seal/typed`, and the facade `vetrac/seal/vpi.vtra` does not list them: `vetra` still runs the seed units. Suite 1 formats are
 unchanged.
 
-| Package under `vetrac/encrypt/typed` | Content |
+| Package under `vetrac/seal/typed` | Content |
 | :--- | :--- |
 | `foundation` | `SealError` codes and the reason slot, bounded little endian access, UTF-8 check |
 | `container` | V1 to V3 over a byte slice; the parsed view holds range checked offsets |
@@ -96,7 +96,7 @@ owner to remove; nothing uses it as a trusted key on purpose and it is not in th
 coordinator decision), and a key creating word without `--root` writing to the system root is a point for the command line work.
 
 Front end build change, needed once a program exists (not made; `vcmd` belongs to the command line work): build
-`vetrac/encrypt/typed/program.vtra` with `--profile=release` into `vetra_libexec` as `vetra_key` is built, but not as an optional helper,
+`vetrac/seal/typed/program.vtra` with `--profile=release` into `vetra_libexec` as `vetra_key` is built, but not as an optional helper,
 and let the words `seal`, `keys` and sealed `inspect` start it instead of the seed units; then drop the `seal` facade lines and the seed
 units.
 
@@ -168,7 +168,7 @@ against manifest entries is not specified (any order accepted, sections must be 
 
 | Unit | What it did | Now |
 | :--- | :--- | :--- |
-| `vetrac/encrypt/core.vtra` | FNV-1a as core hash, a multiplication as signature, any nonzero tag verified, trust and revocation set by the signer itself | removed; replaced by the packages above |
+| `vetrac/seal/core.vtra` | FNV-1a as core hash, a multiplication as signature, any nonzero tag verified, trust and revocation set by the signer itself | removed; replaced by the packages above |
 | `vcmd/seal.vtra` | sign, encrypt and bundle returned a payload hash as success; other subcommands, `keys`, `vc`, `vvm`, `vre` returned OK; unknown key reference schemes became files; fingerprint of the reference text | removed |
 | `vcmd/core.vtra` | `new`, `pkg`, `check`, `fmt`, `lint`, `doc`, `test`, `bench`, `fuzz`, `translate`, `cache`, `bootstrap` reported success on fixed inputs | removed; the front end refuses those words |
 | `vcmd/build.vtra` | marked every make rule rebuilt without running it; compile returned OK without compiling | removed; `vetra compile` runs the real compiler |

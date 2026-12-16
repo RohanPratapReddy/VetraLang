@@ -1,7 +1,7 @@
 # MATH ENGINE LINKING PLAN: AUDIT, CAPABILITY LINKS, FALLBACK GRAPH, ROADMAP
 
 - **NOTE**: This is a planning document set written before any change. Faults it reports have since been fixed in part: [part 10](10-fix-status.md) records what is fixed, what is still open and two corrections to the audit. Designs in parts 2 to 9 are not implemented unless part 10 says so.
-- **NOTE**: Scope: `vetra/vdk/engines/math` (61 engines, `core`, `router`), `vetra/vdk/lookups`, `vetra/vdk/vre/vlib/_base/math`, and every folder of [`../../adv-math-calc`](../../adv-math-calc).
+- **NOTE**: Scope: `vetra/vdk/tools/vetrac/engines/math` (61 engines, `core`, `router`), `vetra/vdk/tools/vetrac/lookups`, `vetra/vdk/vre/vlib/_base/math`, and every folder of [`../../adv-math-calc`](../../adv-math-calc).
 - **NOTE**: Code snapshot: commit `f83282bf` (branch `staging`). The `core` and `router` files audited here were read shortly before that commit; their modification times did not change afterwards. The trees have changed since (see part 10).
 - **NOTE**: Evidence levels used below: **read** (source file read), **emulated** (the same algorithm re-run in Python float64, not compiled), **documented** (stated by a repository document), **cited** (external source, [part 9](9-roadmap-tests-questions-sources.md) Section 4), **proposed** (design in this set, not yet validated).
 

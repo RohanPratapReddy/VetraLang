@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate full grad-parity + docs/adv-math-calc lookup packages under vetra/vdk/lookups/math/."""
+"""Generate full grad-parity + docs/adv-math-calc lookup packages under vetra/vdk/tools/vetrac/lookups/math/."""
 
 import argparse
 import glob

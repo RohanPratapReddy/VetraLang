@@ -1,0 +1,462 @@
+$lang: 6;
+# ============================================================================
+# engines/math/core/numeric_transforms
+# ============================================================================
+# Talbot deformed Bromwich contour & Gaver-Stehfest Inverse Laplace,
+# Filon Fourier/InvFourier, Contour InvZ, Cooley-Tukey Radix-2 FFT/IFFT,
+# Bluestein arbitrary/prime-length FFT, DCT-II, DST-II, Hartley, FWHT, Haar DWT, NTT.
+$import: ./types;
+$import: ./ladder;
+$import: ./numeric_calculus;
+$import: ../../../../../vre/vlib/stdlib/math/core;
+
+# --- Talbot Deformed-Bromwich Contour Inverse Laplace ---
+# Modified Talbot contour (Weideman constants), midpoint rule on F(s + shift). m must be even
+# and at least 8. The contour does not enclose singularities far from the negative real axis:
+# use num_inv_laplace_checked unless that is already known.
+$fn: num_talbot_shifted(F: $fn(Complex64) -> Complex64, t: float64, m: uint64, shift: float64) -> float64 {
+    $if (!(t > 0.0) || m < 8 || (m % 2) != 0) { $ret 0.0 / 0.0; }
+    $var: float64 mf <- m $as float64;
+    $var: float64 h <- (2.0 * MATH_PI) / mf;
+    $var: float64 c1 <- 0.5017;
+    $var: float64 c2 <- 0.6407;
+    $var: float64 c3 <- 0.6122;
+    $var: float64 c4 <- 0.2645;
+    $var: float64 ans <- 0.0;
+    $var: uint64 k <- 0;
+    $while (k < m) {
+        $var: float64 th <- 0.0 - MATH_PI + ((k $as float64) + 0.5) * h;
+        $var: float64 cot_v <- math_cos_f64(c2 * th) / math_sin_f64(c2 * th);
+        $var: Complex64 s <- Complex64 {
+            re: (mf / t) * (c1 * th * cot_v - c3),
+            im: (mf / t) * (c4 * th)
+        };
+        $var: float64 a <- c2 * th;
+        $var: float64 sn <- math_sin_f64(a);
+        $var: Complex64 ds <- Complex64 { re: (mf / t) * c1 * (cot_v - a / (sn * sn)), im: (mf / t) * c4 };
+        $var: Complex64 st <- Complex64 { re: s.re * t, im: s.im * t };
+        $if (st.re > 700.0) { $ret 0.0 / 0.0; }
+        $var: Complex64 fs <- F(Complex64 { re: s.re + shift, im: s.im });
+        $var: Complex64 term <- c_mul(c_mul(c_exp(st), fs), ds);
+        ans <- ans + term.im;
+        k <- k + 1;
+    }
+    $ret (h / (2.0 * MATH_PI)) * ans;
+}
+
+$fn: num_inv_laplace_talbot(F: $fn(Complex64) -> Complex64, t: float64, m: uint64) -> float64 {
+    $ret num_talbot_shifted(F, t, m, 0.0);
+}
+
+# Abate-Whitt Euler algorithm (Fourier series with binomial averaging), order m <= 20.
+$fn: num_euler_shifted(F: $fn(Complex64) -> Complex64, t: float64, m: uint64, shift: float64) -> float64 {
+    $if (!(t > 0.0) || m < 4 || m > 20) { $ret 0.0 / 0.0; }
+    $var: $list[float64] xi <- [];
+    $var: uint64 k <- 0;
+    $while (k <= 2 * m) { xi.push(1.0); k <- k + 1; }
+    xi[0] <- 0.5;
+    $var: float64 unit <- eng_ipow(2.0, 0 - (m $as int64));
+    xi[2 * m] <- unit;
+    $var: float64 binom <- 1.0;
+    k <- 1;
+    $while (k < m) {
+        binom <- binom * ((m - k + 1) $as float64) / (k $as float64);
+        xi[2 * m - k] <- xi[2 * m - k + 1] + unit * binom;
+        k <- k + 1;
+    }
+    $var: float64 a <- (m $as float64) * MATH_LN10 / 3.0;
+    $var: float64 sum <- 0.0;
+    $var: float64 sign_v <- 1.0;
+    k <- 0;
+    $while (k <= 2 * m) {
+        $var: Complex64 s <- Complex64 { re: a / t + shift, im: MATH_PI * (k $as float64) / t };
+        $var: Complex64 fs <- F(s);
+        sum <- sum + sign_v * xi[k] * fs.re;
+        sign_v <- 0.0 - sign_v;
+        k <- k + 1;
+    }
+    $ret math_exp_f64(a) / t * sum;
+}
+
+# Looks along the line Re s = shift + 1/t for a peak of |F| at a height where neither contour
+# method resolves oscillation (height * t above 8, scanned to 2000 / t). A peak there means
+# that agreement of the two methods would not be trustworthy.
+$fn: num_laplace_high_singularity(F: $fn(Complex64) -> Complex64, t: float64, shift: float64) -> bool {
+    $var: float64 re <- shift + 1.0 / t;
+    $var: float64 older <- c_abs(F(Complex64 { re: re, im: 7.0 / t }));
+    $var: float64 last <- c_abs(F(Complex64 { re: re, im: 7.5 / t }));
+    $var: uint64 k <- 16;
+    $while (k <= 4000) {
+        $var: float64 cur <- c_abs(F(Complex64 { re: re, im: 0.5 * (k $as float64) / t }));
+        $if (last > older && last > cur * 1.000000001) { $ret true; }
+        older <- last;
+        last <- cur;
+        k <- k + 1;
+    }
+    $ret false;
+}
+
+# Inverse Laplace with evidence: two node counts of two different families must agree.
+# abscissa is a known upper bound of the real parts of the singularities (0 when none lies
+# right of the imaginary axis). converged = false means undetermined; value is then nan.
+# Delays exp(-a s) must be stripped by the caller. Singularities higher than 2000 / t
+# are not seen.
+$fn: num_inv_laplace_checked(F: $fn(Complex64) -> Complex64, t: float64, abscissa: float64, tol: float64) -> QuadResult {
+    $var: QuadResult none <- QuadResult { value: 0.0 / 0.0, err_bound: MATH_HUGE_F64, evals: 0, converged: false };
+    $if (!(t > 0.0)) { $ret none; }
+    $var: float64 sh <- math_max_f64(abscissa, 0.0);
+    $if (sh * t > 600.0) { $ret none; }
+    $var: float64 want <- tol;
+    $if (want <= 0.0) { want <- 0.000001; }
+    $if (num_laplace_high_singularity(F, t, sh)) { $ret none; }
+    $var: float64 k <- math_exp_f64(sh * t);
+    $var: float64 a <- k * num_talbot_shifted(F, t, 32, sh);
+    $var: float64 b <- k * num_talbot_shifted(F, t, 48, sh);
+    $var: float64 c <- k * num_euler_shifted(F, t, 14, sh);
+    $var: float64 d <- k * num_euler_shifted(F, t, 18, sh);
+    $if (!eng_is_finite(a) || !eng_is_finite(b) || !eng_is_finite(c) || !eng_is_finite(d)) { $ret none; }
+    $var: float64 sc <- math_max_f64(math_max_f64(math_abs_f64(b), math_abs_f64(d)), k * 0.01);
+    $var: float64 cross <- math_abs_f64(b - d);
+    $var: float64 fam_t <- math_abs_f64(a - b);
+    $var: float64 fam_e <- math_abs_f64(c - d);
+    $var: float64 err <- math_max_f64(cross, math_min_f64(fam_t, fam_e));
+    $if (cross <= want * sc && fam_t <= 10.0 * want * sc && fam_e <= 10.0 * want * sc) {
+        $ret QuadResult { value: b, err_bound: err, evals: 192, converged: true };
+    }
+    $ret QuadResult { value: 0.0 / 0.0, err_bound: err, evals: 192, converged: false };
+}
+
+# --- Gaver-Stehfest (N=12, IEEE-754 optimal) Inverse Laplace ---
+$fn: num_inv_laplace_stehfest(F: $fn(float64) -> float64, t: float64) -> float64 {
+    $if (t <= 0.0) { $ret 0.0 / 0.0; }
+    $var: $list[float64] v <- [
+        -0.016666666666666666, 16.016666666666666, -1247.0, 27554.333333333332,
+        -263280.8333333333, 1324138.7, -3891705.533333333, 7053286.333333333,
+        -8005336.5, 5552830.5, -2155507.2, 359251.2
+    ];
+    $var: float64 ln2_t <- MATH_LN2 / t;
+    $var: float64 sum <- 0.0;
+    $var: uint64 k <- 0;
+    $while (k < 12) {
+        $var: float64 s <- ((k + 1) as float64) * ln2_t;
+        sum <- sum + v[k] * F(s);
+        k <- k + 1;
+    }
+    $ret ln2_t * sum;
+}
+
+# --- Contour Inverse Z Transform ---
+$fn: num_factorial_f64(n: uint64) -> float64 {
+    $var: float64 r <- 1.0;
+    $var: uint64 i <- 2;
+    $while (i <= n) { r <- r * (i $as float64); i <- i + 1; }
+    $ret r;
+}
+
+# Gaver-Stehfest of even order n with computed weights.
+$fn: num_stehfest_order(F: $fn(float64) -> float64, t: float64, n: uint64) -> float64 {
+    $if (!(t > 0.0) || (n % 2) != 0 || n < 2 || n > 18) { $ret 0.0 / 0.0; }
+    $var: uint64 half <- n // 2;
+    $var: float64 a <- MATH_LN2 / t;
+    $var: float64 sum <- 0.0;
+    $var: uint64 k <- 1;
+    $while (k <= n) {
+        $var: float64 w <- 0.0;
+        $var: uint64 j <- (k + 1) // 2;
+        $var: uint64 top <- k;
+        $if (top > half) { top <- half; }
+        $while (j <= top) {
+            w <- w + eng_ipow(j $as float64, half $as int64) * num_factorial_f64(2 * j) /
+                (num_factorial_f64(half - j) * num_factorial_f64(j) * num_factorial_f64(j - 1) * num_factorial_f64(k - j) * num_factorial_f64(2 * j - k));
+            j <- j + 1;
+        }
+        $if (((k + half) % 2) == 1) { w <- 0.0 - w; }
+        sum <- sum + w * F((k $as float64) * a);
+        k <- k + 1;
+    }
+    $ret a * sum;
+}
+
+# Real axis inversion cannot see where the singularities are; the gap between orders 10 and
+# 12 is its only warning. converged = false means undetermined.
+$fn: num_inv_laplace_stehfest_checked(F: $fn(float64) -> float64, t: float64, tol: float64) -> QuadResult {
+    $var: float64 want <- tol;
+    $if (want <= 0.0) { want <- 0.01; }
+    $var: float64 a <- num_stehfest_order(F, t, 10);
+    $var: float64 b <- num_stehfest_order(F, t, 12);
+    $var: float64 gap <- math_abs_f64(a - b);
+    $if (eng_is_finite(b) && gap <= want * math_max_f64(math_abs_f64(b), 0.01)) {
+        $ret QuadResult { value: b, err_bound: gap, evals: 22, converged: true };
+    }
+    $ret QuadResult { value: 0.0 / 0.0, err_bound: gap, evals: 22, converged: false };
+}
+
+$fn: num_inv_z_contour(Fz: $fn(Complex64) -> Complex64, n: int64, r: float64, m: uint64) -> float64 {
+    $if (m == 0 || !(r > 0.0)) { $ret 0.0 / 0.0; }
+    $var: float64 dth <- (2.0 * MATH_PI) / (m as float64);
+    $var: float64 sum <- 0.0;
+    $var: uint64 k <- 0;
+    $while (k < m) {
+        $var: float64 th <- (k as float64) * dth;
+        $var: Complex64 z <- Complex64 { re: r * math_cos_f64(th), im: r * math_sin_f64(th) };
+        $var: float64 rn <- eng_ipow(r, n);
+        $var: float64 ang <- (n as float64) * th;
+        $var: Complex64 zn <- Complex64 { re: rn * math_cos_f64(ang), im: rn * math_sin_f64(ang) };
+        $var: Complex64 prod <- c_mul(Fz(z), zn);
+        sum <- sum + prod.re;
+        k <- k + 1;
+    }
+    $ret sum / (m as float64);
+}
+
+# The radius selects the region of convergence. Two radii inside it and two sample counts
+# must agree, otherwise converged = false.
+$fn: num_inv_z_contour_checked(Fz: $fn(Complex64) -> Complex64, n: int64, r: float64, m: uint64, tol: float64) -> QuadResult {
+    $var: float64 a <- num_inv_z_contour(Fz, n, r, m);
+    $var: float64 b <- num_inv_z_contour(Fz, n, r * 1.05, 2 * m);
+    $var: float64 gap <- math_abs_f64(a - b);
+    $if (eng_is_finite(b) && gap <= tol * math_max_f64(math_abs_f64(b), 1.0)) {
+        $ret QuadResult { value: b, err_bound: gap, evals: 3 * m, converged: true };
+    }
+    $ret QuadResult { value: 0.0 / 0.0, err_bound: gap, evals: 3 * m, converged: false };
+}
+
+# --- Filon Fourier Transform ---
+$fn: num_fourier_filon(f: $fn(float64) -> float64, w: float64, a: float64, b: float64, n_panels: uint64) -> Complex64 {
+    $var: float64 re <- num_quad_filon_cos(f, a, b, w, n_panels);
+    $var: float64 im <- 0.0 - num_quad_filon_sin(f, a, b, w, n_panels);
+    $ret Complex64 { re: re, im: im };
+}
+
+# --- Cooley-Tukey Radix-2 FFT / IFFT ---
+# Length must be a power of two (otherwise the empty list); other lengths go to Bluestein.
+$fn: num_fft_core(x: &$list[Complex64], invert: bool) -> $list[Complex64] {
+    $var: uint64 n <- x.len();
+    $if (n > 1 && (n & (n - 1)) != 0) { $ret []; }
+    $var: $list[Complex64] a <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { a.push(x[i]); i <- i + 1; }
+    $if (n <= 1) { $ret a; }
+
+    # Bit-reversal permutation
+    $var: uint64 j <- 0;
+    i <- 1;
+    $while (i < n) {
+        $var: uint64 bit <- n >&s 1;
+        $while ((j & bit) != 0) {
+            j <- j ^ bit;
+            bit <- bit >&s 1;
+        }
+        j <- j ^ bit;
+        $if (i < j) {
+            $var: Complex64 tmp <- a[i];
+            a[i] <- a[j];
+            a[j] <- tmp;
+        }
+        i <- i + 1;
+    }
+
+    $var: uint64 len <- 2;
+    $while (len <= n) {
+        $var: float64 ang <- (2.0 * MATH_PI) / (len as float64);
+        $if (!invert) { ang <- 0.0 - ang; }
+        $var: Complex64 wlen <- Complex64 { re: math_cos_f64(ang), im: math_sin_f64(ang) };
+        $var: uint64 half <- len >&s 1;
+        i <- 0;
+        $while (i < n) {
+            $var: Complex64 w <- Complex64 { re: 1.0, im: 0.0 };
+            j <- 0;
+            $while (j < half) {
+                $var: Complex64 u <- a[i + j];
+                $var: Complex64 v <- c_mul(a[i + j + half], w);
+                a[i + j] <- c_add(u, v);
+                a[i + j + half] <- c_sub(u, v);
+                w <- c_mul(w, wlen);
+                j <- j + 1;
+            }
+            i <- i + len;
+        }
+        len <- len <&s 1;
+    }
+
+    $if (invert) {
+        $var: float64 inv_n <- 1.0 / (n as float64);
+        i <- 0;
+        $while (i < n) {
+            a[i] <- Complex64 { re: a[i].re * inv_n, im: a[i].im * inv_n };
+            i <- i + 1;
+        }
+    }
+    $ret a;
+}
+
+$fn: num_fft_radix2(x: &$list[Complex64]) -> $list[Complex64] {
+    $ret num_fft_core(x, false);
+}
+
+$fn: num_ifft_radix2(x: &$list[Complex64]) -> $list[Complex64] {
+    $ret num_fft_core(x, true);
+}
+
+# --- Bluestein Chirp-Z FFT for arbitrary (including prime) N ---
+$fn: num_fft_bluestein(x: &$list[Complex64]) -> $list[Complex64] {
+    $var: uint64 n <- x.len();
+    $if (n <= 1) { $ret num_fft_radix2(x); }
+    $var: uint64 m <- 1;
+    $while (m < 2 * n - 1) { m <- m <&s 1; }
+
+    $var: $list[Complex64] a <- [];
+    $var: $list[Complex64] b <- [];
+    $var: uint64 k <- 0;
+    $while (k < m) {
+        a.push(Complex64 { re: 0.0, im: 0.0 });
+        b.push(Complex64 { re: 0.0, im: 0.0 });
+        k <- k + 1;
+    }
+
+    k <- 0;
+    $while (k < n) {
+        $var: float64 ang <- MATH_PI * ((k * k) as float64) / (n as float64);
+        $var: Complex64 chirp_neg <- Complex64 { re: math_cos_f64(ang), im: 0.0 - math_sin_f64(ang) };
+        $var: Complex64 chirp_pos <- Complex64 { re: math_cos_f64(ang), im: math_sin_f64(ang) };
+        a[k] <- c_mul(x[k], chirp_neg);
+        b[k] <- chirp_pos;
+        $if (k > 0) { b[m - k] <- chirp_pos; }
+        k <- k + 1;
+    }
+
+    $var: $list[Complex64] fa <- num_fft_radix2(&a);
+    $var: $list[Complex64] fb <- num_fft_radix2(&b);
+    $var: $list[Complex64] fc <- [];
+    k <- 0;
+    $while (k < m) {
+        fc.push(c_mul(fa[k], fb[k]));
+        k <- k + 1;
+    }
+    $var: $list[Complex64] c <- num_ifft_radix2(&fc);
+
+    $var: $list[Complex64] out <- [];
+    k <- 0;
+    $while (k < n) {
+        $var: float64 ang <- MATH_PI * ((k * k) as float64) / (n as float64);
+        $var: Complex64 chirp_neg <- Complex64 { re: math_cos_f64(ang), im: 0.0 - math_sin_f64(ang) };
+        out.push(c_mul(c[k], chirp_neg));
+        k <- k + 1;
+    }
+    $ret out;
+}
+
+# --- Direct DFT & Fast Convolution ---
+$fn: num_dft(x: &$list[Complex64]) -> $list[Complex64] {
+    $var: uint64 n <- x.len();
+    $var: $list[Complex64] out <- [];
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $var: Complex64 sum <- Complex64 { re: 0.0, im: 0.0 };
+        $var: uint64 j <- 0;
+        $while (j < n) {
+            $var: float64 ang <- (0.0 - 2.0 * MATH_PI * ((k * j) as float64)) / (n as float64);
+            $var: Complex64 w <- Complex64 { re: math_cos_f64(ang), im: math_sin_f64(ang) };
+            sum <- c_add(sum, c_mul(x[j], w));
+            j <- j + 1;
+        }
+        out.push(sum);
+        k <- k + 1;
+    }
+    $ret out;
+}
+
+$fn: num_convolve_fft(a: &$list[float64], b: &$list[float64]) -> $list[float64] {
+    $var: uint64 na <- a.len();
+    $var: uint64 nb <- b.len();
+    $if (na == 0 || nb == 0) { $ret []; }
+    $var: uint64 n <- na + nb - 1;
+    $var: uint64 m <- 1;
+    $while (m < n) { m <- m <&s 1; }
+    $var: $list[Complex64] ca <- [];
+    $var: $list[Complex64] cb <- [];
+    $var: uint64 i <- 0;
+    $while (i < m) {
+        $var: float64 va <- 0.0;
+        $var: float64 vb <- 0.0;
+        $if (i < na) { va <- a[i]; }
+        $if (i < nb) { vb <- b[i]; }
+        ca.push(Complex64 { re: va, im: 0.0 });
+        cb.push(Complex64 { re: vb, im: 0.0 });
+        i <- i + 1;
+    }
+    $var: $list[Complex64] fa <- num_fft_radix2(&ca);
+    $var: $list[Complex64] fb <- num_fft_radix2(&cb);
+    $var: $list[Complex64] fc <- [];
+    i <- 0;
+    $while (i < m) { fc.push(c_mul(fa[i], fb[i])); i <- i + 1; }
+    $var: $list[Complex64] cc <- num_ifft_radix2(&fc);
+    $var: $list[float64] out <- [];
+    i <- 0;
+    $while (i < n) { out.push(cc[i].re); i <- i + 1; }
+    $ret out;
+}
+
+# --- DCT-II, DST-II, Hartley, Fast Walsh-Hadamard, Haar DWT, NTT ---
+$fn: num_dct2(x: &$list[float64]) -> $list[float64] {
+    $var: uint64 n <- x.len();
+    $var: $list[float64] out <- [];
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $var: float64 s <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            s <- s + x[i] * math_cos_f64((MATH_PI * ((i as float64) + 0.5) * (k as float64)) / (n as float64));
+            i <- i + 1;
+        }
+        out.push(s);
+        k <- k + 1;
+    }
+    $ret out;
+}
+
+$fn: num_fwht(x: &$list[float64]) -> $list[float64] {
+    $var: uint64 n <- x.len();
+    $if (n > 1 && (n & (n - 1)) != 0) { $ret []; }
+    $var: $list[float64] a <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { a.push(x[i]); i <- i + 1; }
+    $var: uint64 h <- 1;
+    $while (h < n) {
+        i <- 0;
+        $while (i < n) {
+            $var: uint64 j <- i;
+            $while (j < i + h) {
+                $var: float64 u <- a[j];
+                $var: float64 v <- a[j + h];
+                a[j] <- u + v;
+                a[j + h] <- u - v;
+                j <- j + 1;
+            }
+            i <- i + 2 * h;
+        }
+        h <- h * 2;
+    }
+    $ret a;
+}
+
+$fn: num_dwt_haar(x: &$list[float64]) -> $list[float64] {
+    $var: uint64 n <- x.len();
+    $if ((n % 2) != 0) { $ret []; }
+    $var: $list[float64] out <- [];
+    $var: uint64 half <- n >&s 1;
+    $var: float64 inv_s2 <- 1.0 / math_sqrt_f64(2.0);
+    $var: uint64 i <- 0;
+    $while (i < half) {
+        out.push((x[2 * i] + x[2 * i + 1]) * inv_s2);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < half) {
+        out.push((x[2 * i] - x[2 * i + 1]) * inv_s2);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$export: $all;

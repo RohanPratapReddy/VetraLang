@@ -293,7 +293,7 @@ Every table below is generated from the files actually present under `docs/`; a 
 
 ## 3.1 Language & Code Conventions (`docs/conventions/` — 18 Specs)
 
-> **Nested Root**: Compiler targets map into `vetra/vdk/tools/vetrac/` (BUILT; classic `compiler/` and `engine_controls/`), base library targets into `vetra/vdk/vre/vlib/_base/` (BUILT; classic `std/core/`), math/cache into `vetra/vdk/vre/vlib/stdlib/` (BUILT; classic `std/`), and runtime engines into `vetra/vdk/engines/` (BUILT; classic `engines/`).
+> **Nested Root**: Compiler targets map into `vetra/vdk/tools/vetrac/` (BUILT; classic `compiler/` and `engine_controls/`), base library targets into `vetra/vdk/vre/vlib/_base/` (BUILT; classic `std/core/`), math/cache into `vetra/vdk/vre/vlib/stdlib/` (BUILT; classic `std/`), and runtime engines into `vetra/vdk/tools/vetrac/engines/` (BUILT; classic `engines/`).
 
 Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tools/check_layout.sh` compares module names only and cannot test them.
 | Specification Document | `vetra/` Implementation Target |
@@ -326,35 +326,35 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`string-dtype-and-operations.md`](../conventions/string-dtype-and-operations.md) | `compiler/lexer/src/scalars.vtra`, `compiler/sema/src/type_resolver.vtra` |
 
 ## 3.2 Engines & Memory Safety (`docs/engines/` — 16 Specs)
-Physical built runtime/compiler engine modules live under `vetra/vdk/tools/vetrac/` (`*.vtra`, BUILT), `vetra/vdk/engines/` (15 built engine packages: `advmath/`, `agent_swarm_sysdgn_vmem/`, `autograd_engine/`, `cache/`, `database/`, `distributed/`, `dsa/`, `hw_control/`, `memory_safety/`, `network/`, `pipe/`, `re/`, `security/`, `tensor/`, `testing_bench/`), alongside the classic `compiler/`, `engines/`, and `platform/` reference paths below.
+Physical built runtime/compiler engine modules live under `vetra/vdk/tools/vetrac/` (`*.vtra`, BUILT), `vetra/vdk/tools/vetrac/engines/` (15 built engine packages: `advmath/`, `agent_swarm_sysdgn_vmem/`, `autograd_engine/`, `cache/`, `database/`, `distributed/`, `dsa/`, `hw_control/`, `memory_safety/`, `network/`, `pipe/`, `re/`, `security/`, `tensor/`, `testing_bench/`), alongside the classic `compiler/`, `engines/`, and `platform/` reference paths below.
 
 | Specification Document | `vetra/` Implementation Target |
 | :--- | :--- |
 | [`compilation-engine.md`](../engines/compilation-engine.md) | `vdk/tools/vetrac/*.vtra` (BUILT; classic `compiler/{diagnostics,lexer,ast,parser,sema,vir,backends,obj,driver}/src/*.vtra`, `platform/vdk/compilation.vtra`, `compiler/vir/src/async_lowering.vtra`) |
-| [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `vdk/engines/advmath/*.vtra` (BUILT; classic `engines/advmath/{common,calculus,series_algebra,transforms,discrete}/*.vtra`) |
-| [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `vdk/engines/advmath/` (BUILT; classic `engines/advmath/float_methods/`) |
-| [`database-engine.md`](../engines/database-engine.md) | `vdk/engines/database/*.vtra` (BUILT; classic `engines/database/*.vtra` — non-blocking async I/O, zero-wait B+Tree/LSM writes over free `$vmem`, async MVCC) |
+| [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `vdk/tools/vetrac/engines/advmath/*.vtra` (BUILT; classic `engines/advmath/{common,calculus,series_algebra,transforms,discrete}/*.vtra`) |
+| [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `vdk/tools/vetrac/engines/advmath/` (BUILT; classic `engines/advmath/float_methods/`) |
+| [`database-engine.md`](../engines/database-engine.md) | `vdk/tools/vetrac/engines/database/*.vtra` (BUILT; classic `engines/database/*.vtra` — non-blocking async I/O, zero-wait B+Tree/LSM writes over free `$vmem`, async MVCC) |
 | [`debug-engine.md`](../engines/debug-engine.md) | `vdk/tools/vdb/*.vtra` (BUILT), `vdk/vre/vvm/execution_engine/executor_jit/vvm_debugger_agent.vtra` (classic `platform/vvm/debugger/*.vtra` — TTD tracing, Ring-0 `__pipeline__`, hardware watchpoints) |
 | [`execution-engine.md`](../engines/execution-engine.md) | `vdk/vre/vvm/execution_engine/*.vtra`, `vdk/vre/vvm/execution_engine/executor_jit/*.vtra` (BUILT; classic `platform/vvm/executor/*.vtra` — host singleton `$vmem`, Ring-0 `__pipeline__` PB-FCFE waitlist, rate limiter, elastic worker pools, OS giveaway, sync fallback) |
-| [`flowchart-parser-engine.md`](../engines/flowchart-parser-engine.md) | `vdk/engines/pipe/*.vtra` (BUILT; classic `engine/pipe/*.vtra`, `engines/flowchart_parser/*.vtra` — async DAG dispatch, Sugiyama layout, reactive streams) |
+| [`flowchart-parser-engine.md`](../engines/flowchart-parser-engine.md) | `vdk/tools/vetrac/engines/pipe/*.vtra` (BUILT; classic `engine/pipe/*.vtra`, `engines/flowchart_parser/*.vtra` — async DAG dispatch, Sugiyama layout, reactive streams) |
 | [`interpreter-engine.md`](../engines/interpreter-engine.md) | `vdk/vre/vvm/execution_engine/interpreter/` (classic `platform/vvm/interpreter/{spec,tools,unit}/*.vtra` — async bytecode dispatch, OSR tier-up, speculative branch prediction) |
-| [`memory-safety.md`](../engines/memory-safety.md) | `vdk/engines/memory_safety/*.vtra`, `vdk/tools/vetrac/sema_borrow_stmac.vtra` (BUILT; classic `engines/memory_safety/*.vtra` — includes `vmem_boundary_guard.vtra`, async borrow checker, non-blocking ARC) |
-| [`network-engine.md`](../engines/network-engine.md) | `vdk/engines/network/*.vtra` (BUILT; classic `engines/network/*.vtra` — zero-copy DPDK/io_uring/IOCP, async event loop) |
-| [`networking-and-distributed.md`](../engines/networking-and-distributed.md) | `vdk/engines/distributed/*.vtra` (BUILT; classic `engines/distributed/*.vtra` — Raft/Paxos, RDMA `$pshard` mesh, zero-wait RPC) |
-| [`process-and-hardware-control.md`](../engines/process-and-hardware-control.md) | `vdk/engines/hw_control/*.vtra` (BUILT; classic `engines/hw_control/*.vtra` — includes `mpu_prearm_controller.vtra`, `$spec_predict` pre-arming, NUMA migration) |
-| [`regex-parser-engine.md`](../engines/regex-parser-engine.md) | `vdk/engines/re/*.vtra` (BUILT; classic `engine/re/*.vtra`, `engines/regex_parser/*.vtra` — streaming DFA scanner, SIMD matching) |
-| [`security-and-cryptography.md`](../engines/security-and-cryptography.md) | `vdk/engines/security/*.vtra` (BUILT; classic `engines/security/*.vtra` — crypto coprocessor offloading, enclave attestation, audit log) |
-| [`tensor-engine.md`](../engines/tensor-engine.md) | `vdk/engines/tensor/*.vtra` (BUILT; classic `engines/tensor/*.vtra` — async tensor contractions, streaming DMA, `$diagconv` / `$einsum`) |
-| [`testing-and-benchmarking.md`](../engines/testing-and-benchmarking.md) | `vdk/engines/testing_bench/*.vtra`, `vetra/tests/` (BUILT engine; classic `engines/testing_bench/*.vtra`) |
+| [`memory-safety.md`](../engines/memory-safety.md) | `vdk/tools/vetrac/engines/memory_safety/*.vtra`, `vdk/tools/vetrac/sema_borrow_stmac.vtra` (BUILT; classic `engines/memory_safety/*.vtra` — includes `vmem_boundary_guard.vtra`, async borrow checker, non-blocking ARC) |
+| [`network-engine.md`](../engines/network-engine.md) | `vdk/tools/vetrac/engines/network/*.vtra` (BUILT; classic `engines/network/*.vtra` — zero-copy DPDK/io_uring/IOCP, async event loop) |
+| [`networking-and-distributed.md`](../engines/networking-and-distributed.md) | `vdk/tools/vetrac/engines/distributed/*.vtra` (BUILT; classic `engines/distributed/*.vtra` — Raft/Paxos, RDMA `$pshard` mesh, zero-wait RPC) |
+| [`process-and-hardware-control.md`](../engines/process-and-hardware-control.md) | `vdk/tools/vetrac/engines/hw_control/*.vtra` (BUILT; classic `engines/hw_control/*.vtra` — includes `mpu_prearm_controller.vtra`, `$spec_predict` pre-arming, NUMA migration) |
+| [`regex-parser-engine.md`](../engines/regex-parser-engine.md) | `vdk/tools/vetrac/engines/re/*.vtra` (BUILT; classic `engine/re/*.vtra`, `engines/regex_parser/*.vtra` — streaming DFA scanner, SIMD matching) |
+| [`security-and-cryptography.md`](../engines/security-and-cryptography.md) | `vdk/tools/vetrac/engines/security/*.vtra` (BUILT; classic `engines/security/*.vtra` — crypto coprocessor offloading, enclave attestation, audit log) |
+| [`tensor-engine.md`](../engines/tensor-engine.md) | `vdk/tools/vetrac/engines/tensor/*.vtra` (BUILT; classic `engines/tensor/*.vtra` — async tensor contractions, streaming DMA, `$diagconv` / `$einsum`) |
+| [`testing-and-benchmarking.md`](../engines/testing-and-benchmarking.md) | `vdk/tools/vetrac/engines/testing_bench/*.vtra`, `vetra/tests/` (BUILT engine; classic `engines/testing_bench/*.vtra`) |
 | [`translational-engine.md`](../engines/translational-engine.md) | `vdk/tools/vetrac/pbc/translate/*.vtra` (classic `platform/vdk/translational/*.vtra` — polyglot FFI dispatch, model store deserialization) |
-| [`autograd-engine.md`](../adv-math-calc/calculus/grad/autograd-engine.md) | `vdk/engines/autograd_engine/*.vtra`, `vdk/tools/vetrac/vir_autograd_passes.vtra` (BUILT; classic `engines/autograd_engine/*.vtra`, `compiler/vir/src/autograd_ir.vtra`) |
-| [`agentic-chain-and-graph-engine.md`](../engines/agentic-chain-and-graph-engine.md) | `vdk/engines/agent_swarm_sysdgn_vmem/*.vtra` (BUILT; classic `engines/agentic_chain_and_graph/*.vtra`) |
-| [`cache-engine.md`](../engines/cache-engine.md) | `vdk/engines/cache/*.vtra` (BUILT; classic `engines/cache/*.vtra`) |
-| [`dsa-engine.md`](../engines/dsa-engine.md) | `vdk/engines/dsa/*.vtra` (BUILT; classic `engines/dsa/*.vtra`) |
-| [`modern-agent-orchestration-engines.md`](../engines/modern-agent-orchestration-engines.md) | `vdk/engines/agent_swarm_sysdgn_vmem/*.vtra` (BUILT; classic `engines/modern_agent_orchestration/*.vtra`) |
-| [`swarm-fabric-and-dcompute-engine.md`](../engines/swarm-fabric-and-dcompute-engine.md) | `vdk/engines/agent_swarm_sysdgn_vmem/*.vtra` (BUILT; classic `engines/swarm_fabric_and_dcompute/*.vtra`) |
-| [`system-design-mesh-and-nodes-engine.md`](../engines/system-design-mesh-and-nodes-engine.md) | `vdk/engines/agent_swarm_sysdgn_vmem/*.vtra` (BUILT; classic `engines/system_design_mesh_and_nodes/*.vtra`) |
-| [`vmem-compressed-succinct-store-note.md`](../engines/vmem-compressed-succinct-store-note.md) | `vdk/engines/agent_swarm_sysdgn_vmem/*.vtra` (BUILT; classic `engines/vmem_succinct_store/*.vtra` -> `vdk/vre/vvm/execution_engine/compression/`) |
+| [`autograd-engine.md`](../adv-math-calc/calculus/grad/autograd-engine.md) | `vdk/tools/vetrac/engines/autograd_engine/*.vtra`, `vdk/tools/vetrac/vir_autograd_passes.vtra` (BUILT; classic `engines/autograd_engine/*.vtra`, `compiler/vir/src/autograd_ir.vtra`) |
+| [`agentic-chain-and-graph-engine.md`](../engines/agentic-chain-and-graph-engine.md) | `vdk/tools/vetrac/engines/agent_swarm_sysdgn_vmem/*.vtra` (BUILT; classic `engines/agentic_chain_and_graph/*.vtra`) |
+| [`cache-engine.md`](../engines/cache-engine.md) | `vdk/tools/vetrac/engines/cache/*.vtra` (BUILT; classic `engines/cache/*.vtra`) |
+| [`dsa-engine.md`](../engines/dsa-engine.md) | `vdk/tools/vetrac/engines/dsa/*.vtra` (BUILT; classic `engines/dsa/*.vtra`) |
+| [`modern-agent-orchestration-engines.md`](../engines/modern-agent-orchestration-engines.md) | `vdk/tools/vetrac/engines/agent_swarm_sysdgn_vmem/*.vtra` (BUILT; classic `engines/modern_agent_orchestration/*.vtra`) |
+| [`swarm-fabric-and-dcompute-engine.md`](../engines/swarm-fabric-and-dcompute-engine.md) | `vdk/tools/vetrac/engines/agent_swarm_sysdgn_vmem/*.vtra` (BUILT; classic `engines/swarm_fabric_and_dcompute/*.vtra`) |
+| [`system-design-mesh-and-nodes-engine.md`](../engines/system-design-mesh-and-nodes-engine.md) | `vdk/tools/vetrac/engines/agent_swarm_sysdgn_vmem/*.vtra` (BUILT; classic `engines/system_design_mesh_and_nodes/*.vtra`) |
+| [`vmem-compressed-succinct-store-note.md`](../engines/vmem-compressed-succinct-store-note.md) | `vdk/tools/vetrac/engines/agent_swarm_sysdgn_vmem/*.vtra` (BUILT; classic `engines/vmem_succinct_store/*.vtra` -> `vdk/vre/vvm/execution_engine/compression/`) |
 
 ## 3.3 Standard Libraries (`docs/std/` — 136 Specs across 13 Domains)
 
@@ -635,15 +635,15 @@ Physical built developer tool packages live under `vetra/vdk/tools/` (`vetrac/`,
 ## 3.5b Rule Books (`docs/others/` — 2 Documents)
 | Document | Target in `vetra/` |
 | :--- | :--- |
-| [`regex-rules.md`](../others/regex-rules.md) | `vetra/vdk/engines/re/` (BUILT; classic `engines/regex_parser/rules/` consumed by `std/core/regex`) |
-| [`flowchart-rules.md`](../others/flowchart-rules.md) | `vetra/vdk/engines/pipe/` (BUILT; classic `engines/flowchart_parser/rules/` consumed by `std/core/flowchart`) |
+| [`regex-rules.md`](../others/regex-rules.md) | `vetra/vdk/tools/vetrac/engines/re/` (BUILT; classic `engines/regex_parser/rules/` consumed by `std/core/regex`) |
+| [`flowchart-rules.md`](../others/flowchart-rules.md) | `vetra/vdk/tools/vetrac/engines/pipe/` (BUILT; classic `engines/flowchart_parser/rules/` consumed by `std/core/flowchart`) |
 
 ## 3.5c Platform Products (`docs/platform/` — 105 Documents, counted separately from the 210)
 
 The platform documents specify the products that sit on top of the language: the bytecode container VBF and its tools, code sealing (`seal`) and certificates (`VC`), the recoverable format DCVBF, the virtual machine VVM, the runtime environment VRE and the development kit VDK. Under the nested `VDK ⊃ VRE ⊃ VVM` architecture, their targets map into `vetra/vdk/tools/` (`vetrac/{bootstrapping,vbf,seal_vc,seed,translational}/` where `vbf/` unifies VBF + DCVBF, `vdb/`, `vetrap/`, `vetradoc/`, `var/`, `vcmd/`, `vpackage/`, `cli/`), `vetra/vdk/vre/` (`vlib/`, `engines/`), and `vetra/vdk/vre/vvm/` (`loader_subsystem/`, `execution_engine/`, `runtime_data_areas/`), alongside the classic `platform/` reference paths. Rules for this table:
 
 - The VLZ codec and the dictionary generator are **not duplicated**: they are built as parts of `vdk/vre/vlib/_base/` (classic `std/core/compress/`) and VBF rows reference them.
-- The VVM execution engine is `vdk/vre/vvm/execution_engine/` (`executor_jit/`, `interpreter/`, `garbage_collector/`, `thread_scheduler/`), while runtime engines live at `vdk/engines/` and `vdk/vre/vvm/{loader_subsystem,runtime_data_areas}/` hold the loader and runtime memory areas.
+- The VVM execution engine is `vdk/vre/vvm/execution_engine/` (`executor_jit/`, `interpreter/`, `garbage_collector/`, `thread_scheduler/`), while runtime engines live at `vdk/tools/vetrac/engines/` and `vdk/vre/vvm/{loader_subsystem,runtime_data_areas}/` hold the loader and runtime memory areas.
 - The tool catalog of the VDK is realised by the packages under `vdk/tools/` (`vetrac/`, `vdb/`, `vetrap/`, `vetradoc/`, `var/`, `vcmd/`, `vpackage/`, `cli/` — all BUILT).
 - Hardening and key-store adapters (`hardening`) call `vdk/vre/vlib/stdlib/crypto/` (BUILT; classic `std/crypto`); no cryptographic primitive is written twice (one-codec rule, Section 2.2).
 - Physical built modules under `vetra/vdk/tools/` and `vetra/vdk/vre/` are marked `BUILT` (`$lang: 6`), while tests under `tests/platform/<product>/` remain PLANNED.
@@ -766,7 +766,7 @@ The platform documents specify the products that sit on top of the language: the
 
 > **Add-only (2026-11-20)**: nine compression specifications (`16` to `24`) follow the 15 above; module `platform/vvm/compression/` with parts `codecs`, `registry`, `hybrid_store`, `succinct_store`, `columnar_store`, `llm_weights`, `neural_codec`, `text_code`, `vmem_tiers`, `views`, `safety`, `async_io` and `errors`, facade `vpi.vtra`, layering rule: the engine imports nothing from `std/`; `std/core/compress` re-exports the core codecs (rule 2 of document 16).
 
-### `platform/vre/` (10 Specs -> `vetra/vdk/vre/{vlib,vvm}/` + `vetra/vdk/engines/` + `vetra/vdk/tools/vetrac/bootstrapping/`, classic `platform/vre/`)
+### `platform/vre/` (10 Specs -> `vetra/vdk/vre/{vlib,vvm}/` + `vetra/vdk/tools/vetrac/engines/` + `vetra/vdk/tools/vetrac/bootstrapping/`, classic `platform/vre/`)
 | Specification | `vetra/` Implementation Target |
 | :--- | :--- |
 | [`1-runtime-contents-and-installed-layout.md`](../platform/vre/1-runtime-contents-and-installed-layout.md) | `platform/vre/layout.vtra` |

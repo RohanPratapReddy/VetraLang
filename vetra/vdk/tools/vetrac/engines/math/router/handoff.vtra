@@ -1,0 +1,229 @@
+$lang: 6;
+# ============================================================================
+# engines/math/router/handoff
+# ============================================================================
+# Cross-engine cooperation pipelines (Section 10 [TEC] of docs/adv-math-calc):
+# connects PartialFractions, Laplace/InvLaplace, InvZ, Integral, Grad, Limits,
+# ODE, BVP, PDE, Fourier/Transforms, Series, and Discrete/Recurrences.
+$import: ../core/vpi;
+$import: ../../../../../vre/vlib/stdlib/math/core;
+
+# Every pipeline reports a non success explicitly: status Undetermined or Unsupported with a
+# nan value, or converged = false. A stamp names a check that ran.
+$fn: plan_no_value(dom: EngineDomain, st: PlanStatus) -> EnginePlan {
+    $var: EnginePlan pl <- plan_empty(dom);
+    pl.status <- st;
+    pl.value <- 0.0 / 0.0;
+    pl.err_bound <- MATH_HUGE_F64;
+    $ret pl;
+}
+
+$fn: plan_numeric(dom: EngineDomain, value: float64, err: float64, stamp: VerifyStamp) -> EnginePlan {
+    $if (!eng_is_finite(value)) { $ret plan_no_value(dom, PlanStatus::Undetermined); }
+    $var: EnginePlan pl <- plan_empty(dom);
+    pl.status <- PlanStatus::SolvedNumeric;
+    pl.stamp <- stamp;
+    pl.is_numeric <- true;
+    pl.value <- value;
+    pl.err_bound <- err;
+    pl.rung_used <- 2;
+    $ret pl;
+}
+
+# 1. Causal rational inverse Laplace with simple real poles, num / prod(s - pole):
+# sum c_k exp(p_k t) for t >= 0, zero for t < 0. An equal degree numerator needs an impulse
+# and is unsupported. The stamp records the recombination check of the decomposition.
+$fn: pipeline_inv_laplace_rational(num_c: &$list[float64], poles: &$list[float64], t: float64) -> EnginePlan {
+    $var: $list[PartialFracTerm] terms <- alg_partial_fractions_distinct(num_c, poles);
+    $if (terms.len() == 0 || alg_pf_direct(num_c, poles.len()) != 0.0) { $ret plan_no_value(EngineDomain::Transforms, PlanStatus::Unsupported); }
+    $var: float64 acc <- 0.0;
+    $var: float64 mag <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < terms.len() && t >= 0.0) {
+        $var: PartialFracTerm tm <- terms[i];
+        $var: float64 part <- tm.coeff * math_exp_f64(tm.pole * t);
+        acc <- acc + part;
+        mag <- mag + math_abs_f64(part);
+        i <- i + 1;
+    }
+    $ret plan_numeric(EngineDomain::Transforms, acc, 16.0 * MATH_EPS_F64 * mag, VerifyStamp::NumericSpotChecked);
+}
+
+# 2. Causal rational inverse Z, region |z| > max |pole|, X(z) = num(z) / prod(z - pole):
+# x[n] = direct delta[n] + sum c_k p_k^(n-1) u[n-1]. Other regions are not handled here.
+$fn: pipeline_inv_z_rational(num_c: &$list[float64], poles: &$list[float64], n: int64) -> EnginePlan {
+    $var: $list[PartialFracTerm] terms <- alg_partial_fractions_distinct(num_c, poles);
+    $if (terms.len() == 0) { $ret plan_no_value(EngineDomain::Transforms, PlanStatus::Unsupported); }
+    $var: float64 acc <- 0.0;
+    $var: float64 mag <- 0.0;
+    $if (n == 0) { acc <- alg_pf_direct(num_c, poles.len()); }
+    $var: uint64 i <- 0;
+    $while (i < terms.len() && n >= 1) {
+        $var: PartialFracTerm tm <- terms[i];
+        $var: float64 part <- tm.coeff * eng_ipow(tm.pole, n - 1);
+        acc <- acc + part;
+        mag <- mag + math_abs_f64(part);
+        i <- i + 1;
+    }
+    $ret plan_numeric(EngineDomain::Transforms, acc, 16.0 * MATH_EPS_F64 * mag, VerifyStamp::NumericSpotChecked);
+}
+
+# 3. Definite integral: adaptive Gauss-Kronrod, or tanh-sinh for end point singularities.
+$fn: pipeline_integral_verified(f: $fn(float64) -> float64, a: float64, b: float64, tol: float64, is_singular: bool) -> QuadResult {
+    $if (is_singular) {
+        $ret num_quad_tanh_sinh(f, a, b, 60, 0.0625);
+    }
+    $ret num_quad_adaptive(f, a, b, tol, 14);
+}
+
+# 4. Limit of num / den at x0: numeric evidence about the quotient itself. (L'Hopital is not
+# applied numerically: derivative values at the point say nothing about lim num' / den'.)
+$fn: pipeline_limit_lhopital(num_f: $fn(float64) -> float64, den_f: $fn(float64) -> float64, x0: float64, eps: float64, delta: float64) -> LimitResult {
+    $ret num_limit_core(num_f, den_f, true, x0, eps);
+}
+
+# 5. ODE Adaptive RK45 or Stiff BDF2
+$fn: pipeline_ode_adaptive_or_stiff(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, tol: float64, is_stiff: bool) -> OdeResult {
+    $if (is_stiff) {
+        $ret num_ode_bdf2(f, t0, y0, t1, 64);
+    }
+    $ret num_ode_rk45(f, t0, y0, t1, tol, 2000);
+}
+
+# 6. 2-Point BVP Shooting (ODE RK4 + Bisection/Solve)
+$fn: pipeline_bvp_shooting(f2: $fn(float64, float64, float64) -> float64, a: float64, alpha: float64, b: float64, beta: float64, s_lo: float64, s_hi: float64, tol: float64) -> OdeResult {
+    $ret num_bvp_shooting(f2, a, alpha, b, beta, s_lo, s_hi, tol);
+}
+
+# 7. 1D Heat PDE via Crank-Nicolson
+$fn: pipeline_pde_heat(u0: &$list[float64], alpha: float64, dx: float64, dt: float64, n_steps: uint64) -> $list[float64] {
+    $ret num_pde_heat_cn(u0, alpha, dx, dt, n_steps);
+}
+
+# 8. Convention-aware Fourier Transform Bridge (Filon + eng_conv_scale)
+$fn: pipeline_transform_bridge(f: $fn(float64) -> float64, w: float64, conv: TransformConv, a: float64, b: float64, n_panels: uint64) -> Complex64 {
+    $var: Complex64 raw <- num_fourier_filon(f, eng_conv_freq(conv, w), a, b, n_panels);
+    $var: float64 sc <- eng_conv_scale(conv);
+    $ret Complex64 { re: raw.re * sc, im: raw.im * sc };
+}
+
+# 9. Series acceleration (Shanks / Wynn epsilon); nan when undetermined.
+$fn: pipeline_series_accelerate(term: $fn(uint64) -> float64, n_terms: uint64) -> float64 {
+    $var: $list[float64] psums <- [];
+    $var: float64 acc <- 0.0;
+    $var: uint64 k <- 0;
+    $while (k < n_terms) {
+        acc <- acc + term(k);
+        psums.push(acc);
+        k <- k + 1;
+    }
+    $ret num_series_wynn_eps(&psums);
+}
+
+# 10. Discrete Recurrence Discovery & Evaluation (Berlekamp-Massey -> Linear Recurrence)
+$fn: pipeline_discrete_recurrence(sample_seq: &$list[float64], n: uint64) -> float64 {
+    $var: $list[float64] coeffs <- disc_berlekamp_massey(sample_seq, 0.000000001);
+    $var: uint64 order <- coeffs.len();
+    # a recurrence fitted to fewer than 2 order + 2 samples has nothing left to check it
+    $if (order == 0 || sample_seq.len() < 2 * order + 2) { $ret 0.0 / 0.0; }
+    $var: uint64 i <- order;
+    $while (i < sample_seq.len()) {
+        $var: float64 v <- 0.0;
+        $var: uint64 j <- 0;
+        $while (j < order) { v <- v + coeffs[j] * sample_seq[i - 1 - j]; j <- j + 1; }
+        $if (!(math_abs_f64(v - sample_seq[i]) <= 0.000001 * math_max_f64(math_abs_f64(sample_seq[i]), 1.0))) { $ret 0.0 / 0.0; }
+        i <- i + 1;
+    }
+    $ret disc_linear_recurrence(&coeffs, sample_seq, n);
+}
+
+# ----------------------------------------------------------------------------
+# Routes from an engine's solve() after a table miss. Each needs an explicit request kind
+# and the stated arguments; anything else is Unsupported.
+# ----------------------------------------------------------------------------
+
+# calculus/grad: Numeric, fs[0] = f, differentiate at req.x.
+$fn: route_grad(req: EngineRequest, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {
+    $if (req.req_kind != RequestKind::Numeric || fs.len() < 1) { $ret plan_empty(EngineDomain::Calculus); }
+    $var: DiffResult d <- num_grad_guarded(fs[0], req.x, 0.0, req.tol, 0.0);
+    $if (d.status != DiffStatus::Smooth) { $ret plan_no_value(EngineDomain::Calculus, PlanStatus::Undetermined); }
+    $ret plan_numeric(EngineDomain::Calculus, d.value, d.err_bound, VerifyStamp::FallbackNumeric);
+}
+
+# calculus/integral: Numeric, fs[0] = integrand, p = [a, b].
+$fn: route_integral(req: EngineRequest, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {
+    $if (req.req_kind != RequestKind::Numeric || fs.len() < 1 || p.len() < 2) { $ret plan_empty(EngineDomain::Calculus); }
+    $var: QuadResult q <- pipeline_integral_verified(fs[0], p[0], p[1], req.tol, false);
+    $var: VerifyStamp stamp <- VerifyStamp::FallbackNumeric;
+    $if (!q.converged) {
+        q <- pipeline_integral_verified(fs[0], p[0], p[1], req.tol, true);
+    }
+    $if (!q.converged) { $ret plan_no_value(EngineDomain::Calculus, PlanStatus::Undetermined); }
+    $ret plan_numeric(EngineDomain::Calculus, q.value, q.err_bound, stamp);
+}
+
+# calculus/limits: Limit, fs = [f] or [num, den], at req.x.
+$fn: route_limit(req: EngineRequest, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {
+    $if (req.req_kind != RequestKind::Limit || fs.len() < 1 || fs.len() > 2) { $ret plan_empty(EngineDomain::Calculus); }
+    $var: bool quotient <- fs.len() == 2;
+    $var: uint64 di <- fs.len() - 1;
+    $var: LimitResult r <- num_limit_core(fs[0], fs[di], quotient, req.x, req.tol);
+    $if (r.status != LimitStatus::Exists) { $ret plan_no_value(EngineDomain::Calculus, PlanStatus::Undetermined); }
+    $ret plan_numeric(EngineDomain::Calculus, r.value, r.err_bound, VerifyStamp::FallbackNumeric);
+}
+
+# math/series: Series, fs[0] = term as a function of the index, p = [number of terms].
+$fn: route_series(req: EngineRequest, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {
+    $if (req.req_kind != RequestKind::Series || fs.len() < 1 || p.len() < 1 || !(p[0] >= 5.0 && p[0] <= 4096.0)) { $ret plan_empty(EngineDomain::Math); }
+    $var: uint64 count <- p[0] $as uint64;
+    $var: $list[float64] sums <- [];
+    $var: float64 acc <- 0.0;
+    $var: uint64 k <- 0;
+    $while (k < count) {
+        acc <- acc + fs[0](k $as float64);
+        sums.push(acc);
+        k <- k + 1;
+    }
+    $var: QuadResult q <- num_series_accelerate(&sums);
+    $if (!q.converged) { $ret plan_no_value(EngineDomain::Math, PlanStatus::Undetermined); }
+    $ret plan_numeric(EngineDomain::Math, q.value, q.err_bound, VerifyStamp::FallbackNumeric);
+}
+
+# Rational input packed as p = [number of numerator coefficients, numerator (constant term
+# first), poles].
+$fn: route_packed_ok(p: &$list[float64]) -> bool {
+    $if (p.len() < 3 || !(p[0] >= 1.0 && p[0] <= 64.0)) { $ret false; }
+    $ret p.len() >= (p[0] $as uint64) + 2;
+}
+
+# part 0: numerator coefficients, part 1: poles
+$fn: route_packed_part(p: &$list[float64], part: uint8) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 nn <- p[0] $as uint64;
+    $var: uint64 lo <- 1;
+    $var: uint64 hi <- nn + 1;
+    $if (part == 1) { lo <- nn + 1; hi <- p.len(); }
+    $var: uint64 i <- lo;
+    $while (i < hi) { out.push(p[i]); i <- i + 1; }
+    $ret out;
+}
+
+# transforms/inv-laplacian: Inverse, rational input, t = req.x.
+$fn: route_inv_laplace(req: EngineRequest, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {
+    $if (req.req_kind != RequestKind::Inverse || !route_packed_ok(p)) { $ret plan_empty(EngineDomain::Transforms); }
+    $var: $list[float64] num_c <- route_packed_part(p, 0);
+    $var: $list[float64] poles <- route_packed_part(p, 1);
+    $ret pipeline_inv_laplace_rational(&num_c, &poles, req.x);
+}
+
+# transforms/inv-z-transform: Inverse, rational input, causal region, n = req.x (an integer).
+$fn: route_inv_z(req: EngineRequest, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {
+    $if (req.req_kind != RequestKind::Inverse || !route_packed_ok(p)) { $ret plan_empty(EngineDomain::Transforms); }
+    $var: $list[float64] num_c <- route_packed_part(p, 0);
+    $var: $list[float64] poles <- route_packed_part(p, 1);
+    $var: int64 n <- req.x $as int64;
+    $if ((n $as float64) != req.x) { $ret plan_empty(EngineDomain::Transforms); }
+    $ret pipeline_inv_z_rational(&num_c, &poles, n);
+}
+
+$export: $all;

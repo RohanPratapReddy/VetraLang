@@ -1,0 +1,110 @@
+$lang: 6;
+# ============================================================================
+# GST PUBLIC API (§13) and EXPORTS (§16): the objects of $std::tree::grad::shadow as thin front ends over the
+# engine modules. $async methods return $handle[...] already resolved: the engine work itself is wait-free reads of
+# immutable snapshots, so a handle only carries the result across the $tc boundary.
+# Location: vetra/vdk/tools/vetrac/engines/math/calculus/grad/gst/ap.vtra
+# ============================================================================
+
+$import: ./ty::{ GstConfig, GstStats, GstError, GstFault, GradPlan, GradMode, FunctionGradSummary };
+$import: ./dp::{ AstArena, GradientTree, GradEmitter };
+$import: ./tr::{ GradShadowTree };
+$import: ./mt::{ GstRuleAutomaton, build_fusion_table };
+$import: ./tx::{ EvalEnv };
+$import: ./pn::{ Activity, BitSet, PlanOptions, gst_activity, gst_plan };
+$import: ./em::{ GradProgram, KernelCache, lower_plan, emit_bytecode, emit_vir, emit_fused_kernels };
+$import: ./sv::{ GstAsyncService, GradPlanGuard };
+
+# compiled rule automaton, shared immutable: compile once per catalog sha
+$fn: gst_automaton_compile(tree: GradientTree) -> $handle[Result[GstRuleAutomaton, GstFault]] {
+    $ret $handle[Result[GstRuleAutomaton, GstFault]]::ready(Result[GstRuleAutomaton, GstFault]::Ok(build_fusion_table(tree.sha)));
+}
+
+$struct: GradShadowBuilder {
+    GstAsyncService svc;
+}
+
+$impl: GradShadowBuilder {
+    $fn: new(tree: GradientTree, cfg: GstConfig) -> GradShadowBuilder {
+        $ret GradShadowBuilder { svc: GstAsyncService::start(tree, cfg) };
+    }
+
+    # stages A-C
+    $async $mtd: build(arena: &AstArena, def_id: uint64, tc: uint64) -> $handle[Result[GradShadowTree, GstFault]] {
+        $ret $handle[Result[GradShadowTree, GstFault]]::ready($cslf.svc.build(arena, def_id));
+    }
+}
+
+$struct: GstPlanner {
+    GradientTree tree;
+}
+
+$impl: GstPlanner {
+    $fn: new(tree: GradientTree) -> GstPlanner { $ret GstPlanner { tree: tree }; }
+
+    # stage D
+    $async $mtd: plan(gst: &GradShadowTree, wrt: &$list[uint32], mode: uint8, tc: uint64) -> $handle[Result[GradPlan, GstFault]] {
+        $var: $list[uint32] w <- wrt.clone();
+        $var: GstConfig cfg <- GstConfig::default_config();
+        $var: Result[Activity, GstFault] ar <- gst_activity(gst, &w, cfg);
+        $var: PlanOptions opt <- PlanOptions::reverse();
+        opt.mode <- mode;
+        $match: ar {
+            Result[Activity, GstFault]::Err(e) => { $ret $handle[Result[GradPlan, GstFault]]::ready(Result[GradPlan, GstFault]::Err(e)); },
+            Result[Activity, GstFault]::Ok(a) => {
+                $var: GstStats st <- GstStats::zero();
+                $ret $handle[Result[GradPlan, GstFault]]::ready(gst_plan(gst, &a, &w, opt, $cslf.tree.sha, &st));
+            }
+        }
+    }
+}
+
+$struct: GstEmitter {
+    GradEmitter emitter;
+    KernelCache kernels;
+}
+
+$impl: GstEmitter {
+    $fn: new(e: GradEmitter) -> GstEmitter { $ret GstEmitter { emitter: e, kernels: KernelCache::new() }; }
+
+    $async $mtd: emit_vir(plan: &GradPlan, tree: &GradShadowTree, tc: uint64) -> $handle[Result[$list[uint8], GstFault]] {
+        $var: GradProgram p <- lower_plan(plan, tree);
+        $cslf.emitter.emitted_vir <- $cslf.emitter.emitted_vir + 1;
+        $ret $handle[Result[$list[uint8], GstFault]]::ready(Result[$list[uint8], GstFault]::Ok(emit_vir(&p)));
+    }
+
+    $async $mtd: emit_bytecode(plan: &GradPlan, tree: &GradShadowTree, tc: uint64) -> $handle[Result[$list[uint8], GstFault]] {
+        $var: GradProgram p <- lower_plan(plan, tree);
+        $cslf.emitter.emitted_bytecode <- $cslf.emitter.emitted_bytecode + 1;
+        $ret $handle[Result[$list[uint8], GstFault]]::ready(Result[$list[uint8], GstFault]::Ok(emit_bytecode(&p)));
+    }
+
+    $async $mtd: emit_fused_kernels(plan: &GradPlan, tree: &GradShadowTree, tc: uint64) -> $handle[Result[$list[uint32], GstFault]] {
+        $var: GradProgram p <- lower_plan(plan, tree);
+        $cslf.emitter.emitted_kernels <- $cslf.emitter.emitted_kernels + 1;
+        $ret $handle[Result[$list[uint32], GstFault]]::ready(Result[$list[uint32], GstFault]::Ok(emit_fused_kernels(&p, &$cslf.kernels)));
+    }
+}
+
+# async facades of the service (summary / plan / eval_plan / invalidate)
+$async $fn: gst_summary(svc: &GstAsyncService, arena: &AstArena, def_id: uint64, tc: uint64) -> $handle[Result[FunctionGradSummary, GstFault]] {
+    $ret $handle[Result[FunctionGradSummary, GstFault]]::ready(svc.summary(arena, def_id));
+}
+
+$async $fn: gst_plan_async(svc: &GstAsyncService, arena: &AstArena, def_id: uint64, wrt: &$list[uint32], mode: uint8, tc: uint64) -> $handle[Result[GradPlan, GstFault]] {
+    $var: PlanOptions opt <- PlanOptions::reverse();
+    opt.mode <- mode;
+    $ret $handle[Result[GradPlan, GstFault]]::ready(svc.plan(arena, def_id, wrt, mode, opt));
+}
+
+$async $fn: gst_eval_plan(svc: &GstAsyncService, text: str, env: EvalEnv, mode: uint8, tc: uint64) -> $handle[Result[GradPlan, GstFault]] {
+    $var: PlanOptions opt <- PlanOptions::reverse();
+    opt.mode <- mode;
+    $ret $handle[Result[GradPlan, GstFault]]::ready(svc.eval_plan(text, env, mode, opt));
+}
+
+$async $fn: gst_invalidate(svc: &GstAsyncService, def_id: uint64, tc: uint64) -> $handle[uint32] {
+    $ret $handle[uint32]::ready(svc.invalidate(def_id));
+}
+
+$export: $all;

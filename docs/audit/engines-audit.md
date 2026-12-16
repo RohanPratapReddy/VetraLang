@@ -1,4 +1,4 @@
-# Engines (`vetra/vdk/engines`, `vetra/vdk/lookups`)
+# Engines (`vetra/vdk/tools/vetrac/engines`, `vetra/vdk/tools/vetrac/lookups`)
 
 Audit by reading of the engines added in commit f83282bf (the recovery point), compared with `vetra/vdk/vre/vlib`. Nothing
 here is verified by compiling. Since the audit started the trees moved from `vdk/vre/{engines,lookups}` to
@@ -168,7 +168,7 @@ names is not a type check.
 - `pipe/parser.vtra:1933` `register_flowchart_parser_pass_hook` returns a handle and registers nothing; `:1942`
   `on_fork_branch_done` returns an xor of its arguments; `:1946` `flow_fork_rate_tick` returns its input. Imitations.
 
-## Engine packages under `compl` (2026-12-03, `--check` of all 88 `vpi.vtra` files under `vdk/engines`)
+## Engine packages under `compl` (2026-12-03, `--check` of all 88 `vpi.vtra` files under `vdk/tools/vetrac/engines`)
 
 - Every math package compiles. `calculus/grad/cn.vtra`, the autograd package and the shadow tree package were corrected for it.
   A method is only found when its structure is declared in the module of its `$impl`, so `AutogradContext` and
@@ -195,7 +195,7 @@ names is not a type check.
 
 ## Math trees
 
-`vdk/engines/math`, `vdk/lookups`, `vlib/_base/math` and `tools/adv_math_gen` are being fixed by another agent after the move;
+`vdk/tools/vetrac/engines/math`, `vdk/tools/vetrac/lookups`, `vlib/_base/math` and `tools/adv_math_gen` are being fixed by another agent after the move;
 this cleanup does not edit them. Faults in the engines are described in `docs/engines/math-linking-plan/`. Catalog measurements
 taken before the move:
 

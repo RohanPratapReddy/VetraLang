@@ -104,5 +104,5 @@ Vetra uses a single post-quantum ML-DSA-87 (FIPS 204) installation keypair gener
 
 1. Done 2026-12-04 with the owner's approval: `vetra keys init/status/renew/strip/public/protect/unprotect/sign/verify` forwards to `vetra_key`, adding the root of its installation or refusing (`VF-34`). The change of `strip` and of the missing root in `vetra_key` itself was checked on `vetra_key`, not again through `vetra`. `protect` and `unprotect` were not tried through `vetra`.
 2. Argon2 is still slow in this compiler, which limits the parameters (section 2.1).
-3. Sealing does not use the installation key yet: wiring suite 2 into `vetrac/encrypt` waits for the owner (section 6). No operating system key store is used.
+3. Sealing does not use the installation key yet: wiring suite 2 into `vetrac/seal` waits for the owner (section 6). No operating system key store is used.
 4. A zone file that lists no transition up to now gives the offset of its last listed one; the rule text at its end is not read. This only affects the record.

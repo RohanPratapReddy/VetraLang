@@ -1,0 +1,268 @@
+$lang: 6;
+# ============================================================================
+# engines/math/core/numeric_discrete
+# ============================================================================
+# Miller-Rabin primality, Pollard-Rho factorization, Tonelli-Shanks mod sqrt,
+# ExtGCD / ModInv / CRT, Berlekamp-Massey recurrence discovery, matrix-exp
+# linear recurrence evaluation, Stirling2 / Bell, Euler-Maclaurin, Dijkstra.
+$import: ./types;
+$import: ./ladder;
+$import: ./numeric_calculus;
+$import: ../../../../../vre/vlib/stdlib/math/core;
+
+# a + b mod m for a, b < m, without overflow for any 64 bit modulus.
+$fn: disc_add_mod(a: uint64, b: uint64, m: uint64) -> uint64 {
+    $if (a >= m - b) { $ret a - (m - b); }
+    $ret a + b;
+}
+
+$fn: disc_mod_mul(a: uint64, b: uint64, m: uint64) -> uint64 {
+    $var: uint64 res <- 0;
+    $var: uint64 x <- a % m;
+    $var: uint64 y <- b % m;
+    $while (y > 0) {
+        $if ((y & 1) != 0) {
+            res <- disc_add_mod(res, x, m);
+        }
+        x <- disc_add_mod(x, x, m);
+        y <- y >&s 1;
+    }
+    $ret res;
+}
+
+$fn: disc_mod_pow(base: uint64, exp: uint64, m: uint64) -> uint64 {
+    $if (m == 1) { $ret 0; }
+    $var: uint64 res <- 1;
+    $var: uint64 b <- base % m;
+    $var: uint64 e <- exp;
+    $while (e > 0) {
+        $if ((e & 1) != 0) { res <- disc_mod_mul(res, b, m); }
+        b <- disc_mod_mul(b, b, m);
+        e <- e >&s 1;
+    }
+    $ret res;
+}
+
+$fn: disc_gcd(a_in: uint64, b_in: uint64) -> uint64 {
+    $var: uint64 a <- a_in;
+    $var: uint64 b <- b_in;
+    $while (b != 0) { $var: uint64 t <- a % b; a <- b; b <- t; }
+    $ret a;
+}
+
+$fn: disc_ext_gcd(a: int64, b: int64) -> $list[int64] {
+    $if (b == 0) { $ret [a, 1, 0]; }
+    $var: int64 old_r <- a;
+    $var: int64 r <- b;
+    $var: int64 old_s <- 1;
+    $var: int64 s <- 0;
+    $var: int64 old_t <- 0;
+    $var: int64 t <- 1;
+    $while (r != 0) {
+        # the quotient cut toward zero
+        $var: int64 q <- div_trunc(old_r, r);
+        $var: int64 nr <- old_r - q * r;
+        old_r <- r; r <- nr;
+        $var: int64 ns <- old_s - q * s;
+        old_s <- s; s <- ns;
+        $var: int64 nt <- old_t - q * t;
+        old_t <- t; t <- nt;
+    }
+    $ret [old_r, old_s, old_t];
+}
+
+$fn: disc_mod_inv(a: int64, m: int64) -> int64 {
+    $var: $list[int64] g <- disc_ext_gcd(a, m);
+    $if (g[0] != 1) { $ret -1; }
+    $var: int64 res <- g[1] % m;
+    $if (res < 0) { res <- res + m; }
+    $ret res;
+}
+
+$fn: disc_is_prime_mr(n: uint64) -> bool {
+    $if (n < 2) { $ret false; }
+    $if (n == 2 || n == 3 || n == 5 || n == 7) { $ret true; }
+    $if ((n % 2) == 0 || (n % 3) == 0 || (n % 5) == 0) { $ret false; }
+    $var: uint64 d <- n - 1;
+    $var: uint64 s <- 0;
+    $while ((d & 1) == 0) { d <- d >&s 1; s <- s + 1; }
+    $var: $list[uint64] bases <- [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37];
+    $var: uint64 i <- 0;
+    $while (i < bases.len()) {
+        $var: uint64 a <- bases[i];
+        $if (a >= n) { $break; }
+        $var: uint64 x <- disc_mod_pow(a, d, n);
+        $if (x != 1 && x != n - 1) {
+            $var: bool witness <- true;
+            $var: uint64 r <- 1;
+            $while (r < s) {
+                x <- disc_mod_mul(x, x, n);
+                $if (x == n - 1) { witness <- false; $break; }
+                r <- r + 1;
+            }
+            $if (witness) { $ret false; }
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: disc_pollard_rho(n: uint64) -> uint64 {
+    $if (n < 4) { $ret n; }
+    $if ((n % 2) == 0) { $ret 2; }
+    $if (disc_is_prime_mr(n)) { $ret n; }
+    $var: uint64 c <- 1;
+    $while (c < 20) {
+        $var: uint64 x <- 2;
+        $var: uint64 y <- 2;
+        $var: uint64 d <- 1;
+        $while (d == 1) {
+            x <- disc_add_mod(disc_mod_mul(x, x, n), c % n, n);
+            y <- disc_add_mod(disc_mod_mul(y, y, n), c % n, n);
+            y <- disc_add_mod(disc_mod_mul(y, y, n), c % n, n);
+            $var: uint64 diff <- 0;
+            $if (x > y) { diff <- x - y; } $else { diff <- y - x; }
+            d <- disc_gcd(diff, n);
+        }
+        $if (d != n) { $ret d; }
+        c <- c + 1;
+    }
+    $ret n;
+}
+
+$fn: disc_tonelli_shanks(n_in: uint64, p: uint64) -> int64 {
+    # -1 also for a composite modulus, where the method does not apply
+    $if (!disc_is_prime_mr(p)) { $ret -1; }
+    $var: uint64 n <- n_in % p;
+    $if (n == 0) { $ret 0; }
+    $if (p == 2) { $ret n $as int64; }
+    $if (disc_mod_pow(n, (p - 1) >&s 1, p) != 1) { $ret -1; }
+    $var: uint64 q <- p - 1;
+    $var: uint64 s <- 0;
+    $while ((q & 1) == 0) { q <- q >&s 1; s <- s + 1; }
+    $var: uint64 z <- 2;
+    $while (disc_mod_pow(z, (p - 1) >&s 1, p) != p - 1) { z <- z + 1; }
+    $var: uint64 m <- s;
+    $var: uint64 c <- disc_mod_pow(z, q, p);
+    $var: uint64 t <- disc_mod_pow(n, q, p);
+    $var: uint64 r <- disc_mod_pow(n, (q + 1) >&s 1, p);
+    $while (t != 1) {
+        $var: uint64 tt <- t;
+        $var: uint64 i <- 0;
+        $while (tt != 1 && i < m) {
+            tt <- disc_mod_mul(tt, tt, p);
+            i <- i + 1;
+        }
+        $var: uint64 b <- disc_mod_pow(c, 1 <&s (m - i - 1), p);
+        m <- i;
+        c <- disc_mod_mul(b, b, p);
+        t <- disc_mod_mul(t, c, p);
+        r <- disc_mod_mul(r, b, p);
+    }
+    $ret r as int64;
+}
+
+# --- Berlekamp-Massey over float64 + Linear Recurrence Evaluator ---
+$fn: disc_berlekamp_massey(seq: &$list[float64], tol: float64) -> $list[float64] {
+    $var: uint64 n <- seq.len();
+    $var: $list[float64] C <- [1.0];
+    $var: $list[float64] B <- [1.0];
+    $var: uint64 L <- 0;
+    $var: uint64 m <- 1;
+    $var: float64 b <- 1.0;
+
+    $var: uint64 idx <- 0;
+    $while (idx < n) {
+        $var: float64 d <- seq[idx];
+        $var: uint64 i <- 1;
+        $while (i <= L) {
+            d <- d + C[i] * seq[idx - i];
+            i <- i + 1;
+        }
+        $if (math_abs_f64(d) <= tol) {
+            m <- m + 1;
+        } $else {
+            $var: $list[float64] T <- [];
+            i <- 0;
+            $while (i < C.len()) { T.push(C[i]); i <- i + 1; }
+            $var: float64 coef <- d / b;
+            $while (C.len() < B.len() + m) { C.push(0.0); }
+            i <- 0;
+            $while (i < B.len()) {
+                C[i + m] <- C[i + m] - coef * B[i];
+                i <- i + 1;
+            }
+            $if (2 * L <= idx) {
+                L <- idx + 1 - L;
+                B <- T;
+                b <- d;
+                m <- 1;
+            } $else {
+                m <- m + 1;
+            }
+        }
+        idx <- idx + 1;
+    }
+    # Return recurrence coefficients a_1..a_L such that s[k] = sum_{i=1..L} a_i * s[k-i]
+    $var: $list[float64] rec <- [];
+    $var: uint64 k <- 1;
+    $while (k <= L) { rec.push(0.0 - C[k]); k <- k + 1; }
+    $ret rec;
+}
+
+$fn: disc_linear_recurrence(coeffs: &$list[float64], init: &$list[float64], n: uint64) -> float64 {
+    $var: uint64 k <- coeffs.len();
+    $if (n < init.len()) { $ret init[n]; }
+    $if (k == 0) { $ret 0.0; }
+    $var: $list[float64] win <- [];
+    $var: uint64 i <- 0;
+    $while (i < k) { win.push(init[i]); i <- i + 1; }
+    $var: uint64 step <- k;
+    $while (step <= n) {
+        $var: float64 nxt <- 0.0;
+        i <- 0;
+        $while (i < k) {
+            nxt <- nxt + coeffs[i] * win[k - 1 - i];
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i + 1 < k) { win[i] <- win[i + 1]; i <- i + 1; }
+        win[k - 1] <- nxt;
+        step <- step + 1;
+    }
+    $ret win[k - 1];
+}
+
+# --- Dijkstra Shortest Path ---
+$fn: disc_dijkstra(adj: &$list[float64], n: uint64, src: uint64) -> $list[float64] {
+    $var: $list[float64] dist <- [];
+    $var: $list[bool] vis <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { dist.push(1.0e30); vis.push(false); i <- i + 1; }
+    dist[src] <- 0.0;
+    $var: uint64 it <- 0;
+    $while (it < n) {
+        $var: int64 u <- -1;
+        $var: float64 best <- 1.0e30;
+        i <- 0;
+        $while (i < n) {
+            $if (!vis[i] && dist[i] < best) { best <- dist[i]; u <- i as int64; }
+            i <- i + 1;
+        }
+        $if (u < 0) { $break; }
+        $var: uint64 uu <- u as uint64;
+        vis[uu] <- true;
+        $var: uint64 v <- 0;
+        $while (v < n) {
+            $var: float64 w <- adj[uu * n + v];
+            $if (w >= 0.0 && dist[uu] + w < dist[v]) {
+                dist[v] <- dist[uu] + w;
+            }
+            v <- v + 1;
+        }
+        it <- it + 1;
+    }
+    $ret dist;
+}
+
+$export: $all;

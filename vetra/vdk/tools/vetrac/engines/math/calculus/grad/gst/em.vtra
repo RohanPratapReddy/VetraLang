@@ -1,0 +1,312 @@
+$lang: 6;
+# ============================================================================
+# GST EMISSION (§12): VIR grad.* group, Tier-1 GRAD_* bytecode (0x70..0x7F), fused kernels, JIT kernel
+# table (Phase-0 __autograd_jit__ / __autograd_jit_kernel_table__), deopt guards, autograd-engine handoff.
+# Location: vetra/vdk/tools/vetrac/engines/math/calculus/grad/gst/em.vtra
+# ============================================================================
+
+$import: ./ty::{ GradPlan, GradPlanStep, ParamTarget, GradMode, GstError, GstFault, GST_NONE_U32 };
+$import: ./dp::{ GradEmitter };
+$import: ./tr::{ GradShadowTree, StmtRecord };
+$import: ./pn::{ plan_loop_checkpoint, CkptSchedule };
+
+# Tier-1 opcode group (PENDING CONVENTION in the spec: 0x70..0x7F)
+$const: uint8 GRAD_RULE       <- 0x70;
+$const: uint8 GRAD_ACC        <- 0x71;
+$const: uint8 GRAD_TAPE_PUSH  <- 0x72;
+$const: uint8 GRAD_TAPE_POP   <- 0x73;
+$const: uint8 GRAD_BRANCH_BIT <- 0x74;
+$const: uint8 GRAD_FUSED_EW   <- 0x75;
+$const: uint8 GRAD_CKPT       <- 0x76;
+$const: uint8 GRAD_ADJ_ZERO   <- 0x77;
+
+$const: uint32 VIRB_MAGIC   <- 0x42524956;      # "VIRB"
+$const: uint32 GRADSEC_VERSION <- 1;
+
+$struct: GradInstr {
+    uint8  op;
+    uint8  flags;
+    uint16 n_in;
+    uint32 out;
+    uint32 rule;
+    uint32 imm;
+    uint32 in_off;
+}
+
+$struct: GradProgram {
+    uint64 plan_hash;
+    $list[GradInstr] code;
+    $list[uint32]    slot_table;
+}
+
+$impl: GradProgram {
+    $mtd: push(i: GradInstr) -> void { $cslf.code.push(i); }
+
+    $mtd: count_op(op: uint8) -> uint32 {
+        $var: uint32 c <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.code.len()) { $if ($cslf.code[i].op == op) { c <- c + 1; } i <- i + 1; }
+        $ret c;
+    }
+}
+
+# ---------------------------------------------------------------------------
+# lowering: plan -> instruction list
+#   - every adjoint slot is zeroed before its first write
+#   - data-dependent branches record one bit on the tape (forward) and read it back (backward)
+#   - dynamic loops push / pop residuals on the tape stack; static loops use per-iteration slots
+#   - fused chains become one GRAD_FUSED_EW
+#   - checkpoint policy becomes GRAD_CKPT boundaries
+# ---------------------------------------------------------------------------
+$fn: lower_plan(plan: &GradPlan, tree: &GradShadowTree) -> GradProgram {
+    $var: GradProgram p <- GradProgram { plan_hash: plan.plan_hash, code: [], slot_table: plan.slot_table };
+    $var: $list[uint8] zeroed <- [];
+    $var: uint32 i <- 0;
+    $while (i < plan.n_adj_slots) { zeroed.push(0); i <- i + 1; }
+    # branch decisions: read back in reverse order of recording
+    $var: uint64 b <- plan.branch_bits_nodes.len();
+    $while (b > 0) {
+        b <- b - 1;
+        p.push(GradInstr { op: GRAD_BRANCH_BIT, flags: 1, n_in: 0, out: 0, rule: GST_NONE_U32, imm: plan.branch_bits_nodes[b], in_off: 0 });
+    }
+    # loop residual stack for dynamic trip counts, snapshots for the checkpoint policy
+    $var: uint64 q <- 0;
+    $while (q < tree.stmts.len()) {
+        $var: StmtRecord sr <- tree.stmts[q];
+        $if (sr.trip == 2) {
+            p.push(GradInstr { op: GRAD_TAPE_POP, flags: 0, n_in: 0, out: 0, rule: GST_NONE_U32, imm: sr.region_node, in_off: 0 });
+        }
+        $if (sr.trip == 1 && plan.loop_policy.kind != 0) {
+            $var: CkptSchedule cs <- plan_loop_checkpoint(plan.loop_policy, sr.trip_count as uint64);
+            p.push(GradInstr { op: GRAD_CKPT, flags: plan.loop_policy.kind, n_in: 0, out: cs.snapshots, rule: GST_NONE_U32, imm: cs.interval, in_off: 0 });
+        }
+        q <- q + 1;
+    }
+    q <- 0;
+    $while (q < plan.steps.len()) {
+        $var: GradPlanStep st <- plan.steps[q];
+        $if (st.out_slot != GST_NONE_U32 && zeroed[st.out_slot as uint64] == 0) {
+            p.push(GradInstr { op: GRAD_ADJ_ZERO, flags: 0, n_in: 0, out: st.out_slot, rule: GST_NONE_U32, imm: 0, in_off: 0 });
+            zeroed[st.out_slot as uint64] <- 1;
+        }
+        $if (st.fused_chain_len > 1) {
+            p.push(GradInstr { op: GRAD_FUSED_EW, flags: st.accumulate, n_in: st.n_in, out: st.out_slot, rule: st.rule, imm: st.fused_chain_len as uint32, in_off: st.in_slots_off });
+        } $else {
+            p.push(GradInstr { op: GRAD_RULE, flags: st.accumulate, n_in: st.n_in, out: st.out_slot, rule: st.rule, imm: st.node, in_off: st.in_slots_off });
+        }
+        $if (st.accumulate == 1) {
+            p.push(GradInstr { op: GRAD_ACC, flags: 0, n_in: 0, out: st.out_slot, rule: st.rule, imm: st.node, in_off: 0 });
+        }
+        q <- q + 1;
+    }
+    # forward side: tape push for dynamic loops (executed before the backward program)
+    $ret p;
+}
+
+# ---------------------------------------------------------------------------
+# serialisation
+# ---------------------------------------------------------------------------
+$fn: put_u32(buf: &$list[uint8], v: uint32) -> void {
+    buf.push((v & 0xFF) as uint8);
+    buf.push(((v >&s 8) & 0xFF) as uint8);
+    buf.push(((v >&s 16) & 0xFF) as uint8);
+    buf.push(((v >&s 24) & 0xFF) as uint8);
+}
+
+$fn: put_u64(buf: &$list[uint8], v: uint64) -> void {
+    put_u32(buf, (v & 0xFFFFFFFF) as uint32);
+    put_u32(buf, (v >&s 32) as uint32);
+}
+
+$fn: put_str(buf: &$list[uint8], s: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len()) { buf.push(s.byte_at(i)); i <- i + 1; }
+}
+
+# Tier-1 bytecode: header, then 16 bytes per instruction
+#   [op:1][flags:1][n_in:2][out:4][rule:4][imm:4]   in_off is carried in the slot table section
+$fn: emit_bytecode(p: &GradProgram) -> $list[uint8] {
+    $var: $list[uint8] buf <- [];
+    put_u32(&buf, VIRB_MAGIC);
+    put_u32(&buf, GRADSEC_VERSION);
+    put_u64(&buf, p.plan_hash);
+    put_u32(&buf, p.code.len() as uint32);
+    put_u32(&buf, p.slot_table.len() as uint32);
+    $var: uint64 i <- 0;
+    $while (i < p.code.len()) {
+        $var: GradInstr c <- p.code[i];
+        buf.push(c.op);
+        buf.push(c.flags);
+        buf.push((c.n_in & 0xFF) as uint8);
+        buf.push((c.n_in >&s 8) as uint8);
+        put_u32(&buf, c.out);
+        put_u32(&buf, c.rule);
+        put_u32(&buf, c.imm);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < p.slot_table.len()) { put_u32(&buf, p.slot_table[i]); i <- i + 1; }
+    $ret buf;
+}
+
+$fn: op_text(op: uint8) -> str {
+    $if (op == GRAD_RULE) { $ret "grad.rule"; }
+    $if (op == GRAD_ACC) { $ret "grad.acc"; }
+    $if (op == GRAD_TAPE_PUSH) { $ret "grad.tape.push"; }
+    $if (op == GRAD_TAPE_POP) { $ret "grad.tape.pop"; }
+    $if (op == GRAD_BRANCH_BIT) { $ret "grad.branch.bit"; }
+    $if (op == GRAD_FUSED_EW) { $ret "grad.fused.ew"; }
+    $if (op == GRAD_CKPT) { $ret "grad.ckpt"; }
+    $ret "grad.zero";
+}
+
+$fn: u64_text(v: uint64) -> str {
+    $if (v == 0) { $ret "0"; }
+    $var: $list[str] dig <- ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    $var: str s <- "";
+    $var: uint64 x <- v;
+    $var: $list[uint8] d <- [];
+    $while (x > 0) { d.push((x % 10) as uint8); x <- x // 10; }
+    $var: uint64 i <- d.len();
+    $while (i > 0) { i <- i - 1; s <- s + dig[d[i] as uint64]; }
+    $ret s;
+}
+
+# textual .vir listing (--emit=ir), binary .virb carries the same plan in a versioned section
+$fn: emit_vir(p: &GradProgram) -> $list[uint8] {
+    $var: $list[uint8] buf <- [];
+    put_str(&buf, "; grad section v1 plan=" + u64_text(p.plan_hash) + "\n");
+    $var: uint64 i <- 0;
+    $while (i < p.code.len()) {
+        $var: GradInstr c <- p.code[i];
+        $var: str line <- op_text(c.op);
+        $if (c.op == GRAD_RULE || c.op == GRAD_FUSED_EW) {
+            line <- line + " @" + u64_text(c.rule as uint64) + ", %" + u64_text(c.out as uint64);
+            $var: uint32 k <- 0;
+            $while (k < c.n_in as uint32) { line <- line + ", %" + u64_text(p.slot_table[(c.in_off + k) as uint64] as uint64); k <- k + 1; }
+        } $else $if (c.op == GRAD_ACC || c.op == GRAD_ADJ_ZERO) {
+            line <- line + " %" + u64_text(c.out as uint64);
+        } $else $if (c.op == GRAD_CKPT) {
+            line <- line + " %" + u64_text(c.out as uint64) + ", tier" + u64_text(c.flags as uint64);
+        } $else {
+            line <- line + " %" + u64_text(c.imm as uint64);
+        }
+        put_str(&buf, line + "\n");
+        i <- i + 1;
+    }
+    $ret buf;
+}
+
+# ---------------------------------------------------------------------------
+# fused kernels: chains hashed by their rule ids and reused across plans (Tier-2 stencils / Tier-3 nodes)
+# ---------------------------------------------------------------------------
+$struct: KernelCache {
+    $list[uint64] keys;
+    $list[uint32] ids;
+}
+
+$impl: KernelCache {
+    $fn: new() -> KernelCache { $ret KernelCache { keys: [], ids: [] }; }
+
+    $mtd: get_or_add(key: uint64) -> uint32 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.keys.len()) { $if ($cslf.keys[i] == key) { $ret $cslf.ids[i]; } i <- i + 1; }
+        $var: uint32 id <- $cslf.ids.len() as uint32 + 1;
+        $cslf.keys.push(key);
+        $cslf.ids.push(id);
+        $ret id;
+    }
+}
+
+$fn: emit_fused_kernels(p: &GradProgram, cache: &KernelCache) -> $list[uint32] {
+    $var: $list[uint32] ids <- [];
+    $var: uint64 i <- 0;
+    $while (i < p.code.len()) {
+        $var: GradInstr c <- p.code[i];
+        $if (c.op == GRAD_FUSED_EW || c.op == GRAD_ACC) {
+            $var: uint64 key <- (((c.op as uint64) <&s 56) ^ ((c.rule as uint64) <&s 24) ^ (c.imm as uint64)) *% 0x9E3779B97F4A7C15;
+            ids.push(cache.get_or_add(key));
+        }
+        i <- i + 1;
+    }
+    $ret ids;
+}
+
+# Phase-0 __autograd_jit_kernel_table__: precompiled fused VJP + @param.chg kernels keyed by plan hash (OSR bypass)
+$struct: JitKernelEntry {
+    uint64 plan_hash;
+    $list[uint32] kernel_ids;
+    uint32 epoch;
+}
+
+$struct: JitKernelTable {
+    $list[JitKernelEntry] entries;
+}
+
+$impl: JitKernelTable {
+    $fn: new() -> JitKernelTable { $ret JitKernelTable { entries: [] }; }
+
+    $mtd: install(hash: uint64, ids: $list[uint32], epoch: uint32) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].plan_hash == hash) { $cslf.entries[i] <- JitKernelEntry { plan_hash: hash, kernel_ids: ids, epoch: epoch }; $ret; }
+            i <- i + 1;
+        }
+        $cslf.entries.push(JitKernelEntry { plan_hash: hash, kernel_ids: ids, epoch: epoch });
+    }
+
+    $mtd: find(hash: uint64) -> Option[JitKernelEntry] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) { $if ($cslf.entries[i].plan_hash == hash) { $ret Option[JitKernelEntry]::Some($cslf.entries[i]); } i <- i + 1; }
+        $ret Option[JitKernelEntry]::None;
+    }
+}
+
+# ---------------------------------------------------------------------------
+# deopt guards (11.5): shape / dtype / branch assumptions; a failed guard raises $deopt to the generic tape
+# ---------------------------------------------------------------------------
+$struct: GradGuard {
+    uint8  kind;         # 0 shape rank, 1 dtype, 2 branch bit
+    uint32 node;
+    uint32 expect;
+}
+
+$fn: guards_for(tree: &GradShadowTree) -> $list[GradGuard] {
+    $var: $list[GradGuard] g <- [];
+    $var: uint32 r <- 0;
+    $while (r < tree.region_nodes) {
+        $if (tree.n_child[r as uint64] == 0 && tree.hot[r as uint64].diff_kind == 1) {
+            g.push(GradGuard { kind: 0, node: tree.ast_of[r as uint64], expect: tree.rank[r as uint64] as uint32 });
+            g.push(GradGuard { kind: 1, node: tree.ast_of[r as uint64], expect: tree.dtype[r as uint64] as uint32 });
+        }
+        r <- r + 1;
+    }
+    $ret g;
+}
+
+$fn: guard_holds(g: GradGuard, observed_rank: uint32, observed_dtype: uint32, observed_branch: uint32) -> bool {
+    $if (g.kind == 0) { $ret observed_rank == g.expect; }
+    $if (g.kind == 1) { $ret observed_dtype == g.expect; }
+    $ret observed_branch == g.expect;
+}
+
+# ---------------------------------------------------------------------------
+# autograd-engine handoff (12.1): which engine input each plan output feeds
+# ---------------------------------------------------------------------------
+$enum: HandoffKind : uint8 {
+    ReverseVjp <- 0, ForwardJvp <- 1, CheckpointedVjp <- 2, LocalDni <- 3, LocalFf <- 4, LocalPc <- 5, LocalEp <- 6, GradAcc <- 7
+}
+
+$fn: handoff_kind(mode: uint8, policy_kind: uint8) -> uint8 {
+    $if (mode == 1) { $ret 1; }
+    $if (mode == 3) { $ret 3; }
+    $if (mode == 4) { $ret 4; }
+    $if (mode == 5) { $ret 5; }
+    $if (mode == 6) { $ret 6; }
+    $if (policy_kind != 0) { $ret 2; }
+    $ret 0;
+}
+
+$fn: grad_acc_pairs(plan: &GradPlan) -> $list[ParamTarget] { $ret plan.param_targets; }
+
+$export: $all;

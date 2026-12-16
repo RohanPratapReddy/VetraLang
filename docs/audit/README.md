@@ -6,7 +6,7 @@ name matches) and have not been recounted. **The libraries are not complete and 
 | Page | Content |
 | :--- | :--- |
 | [libraries.md](libraries.md) | `_base`, `stdlib`, `vndi`: what exists, what is missing |
-| [engines-audit.md](engines-audit.md) | `vdk/engines`: what is real, partial, imitation or duplicate; removal table |
+| [engines-audit.md](engines-audit.md) | `vdk/tools/vetrac/engines`: what is real, partial, imitation or duplicate; removal table |
 | [not-done.md](not-done.md) | what the pass of 2026-12-13 left open or lost (start here) |
 | [compl.md](compl.md) | `compl`: options, build route, what was verified, switches and exemptions |
 | [naming-enforcement.md](naming-enforcement.md) | how compl, mvc, pbc and vcmd enforce the naming rules, the codes E11112 to E11116 (2026-12-14) |

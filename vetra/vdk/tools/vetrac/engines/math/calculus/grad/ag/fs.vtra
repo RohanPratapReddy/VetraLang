@@ -1,0 +1,594 @@
+$lang: 6;
+# ============================================================================
+# FLOW AND PUBLIC API (Part I §10; Part II §12.3, §25, §26.2, §26.5, §26.6)
+#   - Ring-0 __pipeline__ gradient waitlist (PB-FCFE), rate limiter, lookahead pre-staging, near-miss reuse
+#   - AsyncBackpropCoordinatorFSM runtime driver, catastrophic NaN recovery with synchronous fallback, PinGuard
+#   - engine API contracts: autograd_backward / clip_grads / step / rollback_ckpt / zero_grad / accumulate / unscale
+#   - $std::autograd: backward, grad, jvp, vjp, hvp, no_grad, enable_grad, inference_mode, set_accum_quota,
+#     set_anomaly_mode; training loops with dynamic loss scaling
+#   - safety invariants: parametric exclusivity (E6001), hybrid ML / DL non-collision (E6004 / E6005)
+# Location: vetra/vdk/tools/vetrac/engines/math/calculus/grad/ag/fs.vtra
+# ============================================================================
+
+$import: ./ty::{
+    Tensor, AgFault, AgError, AutogradError, LegacyError, DeviceAccumQuota, GradientOverflowNanError,
+    ClipKind
+};
+$import: ./cx::{ is_finite, validate_quota, AgFsm, AutogradContext };
+$import: ./ex::{ LeafBinding, ForwardResult, BackwardResult, BranchTape, GraphHandle, gst_forward, gst_backward, seed_root, grads_for_inputs };
+$import: ./op::{
+    ParamGroup, Optimizer, AutogradEngine, AutogradEngineCfg, GradScaler, StepTelemetry, clip_global_norm, clip_value,
+    global_norm, AdaptiveGradClipper
+};
+$import: ../gst/ty::{ GradPlan, GstFault, FunctionGradSummary, LoopCheckpointPolicy };
+$import: ../gst/dp::{ AstArena, AstFunction, ExprDag };
+$import: ../gst/tr::{ GradShadowTree };
+$import: ../gst/pn::{ PlanOptions };
+$import: ../gst/sv::{ GstAsyncService };
+
+# ---------------------------------------------------------------------------
+# §25.2 Ring-0 __pipeline__ gradient waitlist: Priority-Based First-Come-First-Executed
+# ---------------------------------------------------------------------------
+$struct: WaitItem {
+    uint32 layer_id;
+    uint8  priority_tier;       # 0 highest
+    uint64 batch_epoch;
+    uint64 seq;                 # arrival order within a tier
+}
+
+$struct: BackpropWaitlist {
+    $list[WaitItem] items;
+    uint64 next_seq;
+}
+
+$impl: BackpropWaitlist {
+    $fn: new() -> BackpropWaitlist { $ret BackpropWaitlist { items: [], next_seq: 0 }; }
+
+    $mtd: enqueue(layer: uint32, tier: uint8, epoch: uint64) -> void {
+        $cslf.items.push(WaitItem { layer_id: layer, priority_tier: tier, batch_epoch: epoch, seq: $cslf.next_seq });
+        $cslf.next_seq <- $cslf.next_seq + 1;
+    }
+
+    # lowest tier number first, ties by arrival order (PB-FCFE)
+    $mtd: dequeue() -> Option[WaitItem] {
+        $if ($cslf.items.len() == 0) { $ret Option[WaitItem]::None; }
+        $var: uint64 best <- 0;
+        $var: uint64 i <- 1;
+        $while (i < $cslf.items.len()) {
+            $var: WaitItem a <- $cslf.items[i];
+            $var: WaitItem b <- $cslf.items[best];
+            $if (a.priority_tier < b.priority_tier || (a.priority_tier == b.priority_tier && a.seq < b.seq)) { best <- i; }
+            i <- i + 1;
+        }
+        $var: WaitItem out <- $cslf.items[best];
+        $var: $list[WaitItem] rest <- [];
+        i <- 0;
+        $while (i < $cslf.items.len()) { $if (i != best) { rest.push($cslf.items[i]); } i <- i + 1; }
+        $cslf.items <- rest;
+        $ret Option[WaitItem]::Some(out);
+    }
+
+    $mtd: depth() -> uint64 { $ret $cslf.items.len(); }
+}
+
+# ---------------------------------------------------------------------------
+# §25.4 gradient rate limiter: non-blocking token bucket keyed to VRAM pressure
+# ---------------------------------------------------------------------------
+$struct: RateLimiter {
+    uint32 capacity;
+    uint32 tokens;
+    uint32 refill_per_tick;
+    uint8  vram_pressure;       # 0 low .. 3 critical
+}
+
+$impl: RateLimiter {
+    $fn: new(capacity: uint32, refill: uint32) -> RateLimiter { $ret RateLimiter { capacity: capacity, tokens: capacity, refill_per_tick: refill, vram_pressure: 0 }; }
+
+    # high pressure shrinks the refill so backward launches are metered before CUDA-OOM fragmentation
+    $mtd: tick() -> void {
+        $var: uint32 r <- $cslf.refill_per_tick;
+        $if ($cslf.vram_pressure == 2) { r <- r // 2; }
+        $if ($cslf.vram_pressure >= 3) { r <- 0; }
+        $cslf.tokens <- $cslf.tokens + r;
+        $if ($cslf.tokens > $cslf.capacity) { $cslf.tokens <- $cslf.capacity; }
+    }
+
+    $mtd: try_acquire(n: uint32) -> bool {
+        $if ($cslf.tokens < n) { $ret false; }
+        $cslf.tokens <- $cslf.tokens - n;
+        $ret true;
+    }
+
+    $mtd: set_pressure(used_bytes: uint64, total_bytes: uint64) -> void {
+        $if (total_bytes == 0) { $ret; }
+        $var: uint64 pct <- used_bytes * 100 // total_bytes;
+        $if (pct >= 95) { $cslf.vram_pressure <- 3; } $else $if (pct >= 85) { $cslf.vram_pressure <- 2; } $else $if (pct >= 70) { $cslf.vram_pressure <- 1; } $else { $cslf.vram_pressure <- 0; }
+    }
+}
+
+# §25.3 lookahead: K steps of backward graphs are anticipated and optimizer state is pre-staged into tier 1
+$struct: PrestagePlan {
+    uint32 layer_id;
+    uint64 bytes_prestaged;
+}
+
+$fn: lookahead_prestage(layer_sizes: &$list[uint64], bytes_per_param_state: uint64, k: uint32, free_tier1_bytes: uint64) -> $list[PrestagePlan] {
+    $var: $list[PrestagePlan] out <- [];
+    $var: uint64 budget <- free_tier1_bytes;
+    $var: uint32 l <- 0;
+    $while (l < k && (l as uint64) < layer_sizes.len()) {
+        $var: uint64 need <- layer_sizes[l as uint64] * bytes_per_param_state;
+        $if (need > budget) { $break; }
+        out.push(PrestagePlan { layer_id: l, bytes_prestaged: need });
+        budget <- budget - need;
+        l <- l + 1;
+    }
+    $ret out;
+}
+
+# zero-loss near-miss locality: pre-staged state of an adjacent MoE expert stays resident when an expert is skipped
+$struct: NearMissCache {
+    $list[uint32] expert_ids;
+    $list[uint64] momentum_bytes;
+}
+
+$impl: NearMissCache {
+    $fn: new() -> NearMissCache { $ret NearMissCache { expert_ids: [], momentum_bytes: [] }; }
+    $mtd: keep(expert: uint32, bytes: uint64) -> void { $cslf.expert_ids.push(expert); $cslf.momentum_bytes.push(bytes); }
+
+    $mtd: reuse(expert: uint32) -> Option[uint64] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.expert_ids.len()) {
+            $if ($cslf.expert_ids[i] == expert) { $ret Option[uint64]::Some($cslf.momentum_bytes[i]); }
+            i <- i + 1;
+        }
+        $ret Option[uint64]::None;
+    }
+}
+
+# ---------------------------------------------------------------------------
+# PinGuard: gradient buffers are pinned (page-table commit gate) before any backward write (§25.7)
+# ---------------------------------------------------------------------------
+$struct: PinTable {
+    $list[uint64] pinned;
+}
+
+$struct: PinGuard {
+    uint64 slab;
+    uint8  held;
+}
+
+$impl: PinTable {
+    $fn: new() -> PinTable { $ret PinTable { pinned: [] }; }
+
+    $mtd: vmem_pin(slab: uint64) -> Result[PinGuard, AgFault] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.pinned.len()) {
+            $if ($cslf.pinned[i] == slab) { $ret Result[PinGuard, AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_PIN_FAILED, "slab already pinned exclusively")); }
+            i <- i + 1;
+        }
+        $cslf.pinned.push(slab);
+        $ret Result[PinGuard, AgFault]::Ok(PinGuard { slab: slab, held: 1 });
+    }
+
+    $mtd: release(g: PinGuard) -> void {
+        $var: $list[uint64] keep <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.pinned.len()) { $if ($cslf.pinned[i] != g.slab) { keep.push($cslf.pinned[i]); } i <- i + 1; }
+        $cslf.pinned <- keep;
+    }
+}
+
+# ---------------------------------------------------------------------------
+# §25.5 catastrophic divergence recovery: quarantine, roll back to the last validated checkpoint, lock-step fp32 step
+# ---------------------------------------------------------------------------
+$struct: ValidatedCkpt {
+    uint64 id;
+    $list[Tensor] params;
+    uint64 step;
+}
+
+$struct: RecoveryManager {
+    $list[ValidatedCkpt] ring;
+    uint32 max_keep;
+    uint64 next_id;
+    uint8  lock_step_active;
+    uint64 restored_id;
+}
+
+$impl: RecoveryManager {
+    $fn: new(max_keep: uint32) -> RecoveryManager { $ret RecoveryManager { ring: [], max_keep: max_keep, next_id: 1, lock_step_active: 0, restored_id: 0 }; }
+
+    # called at a synchronous validated point (selective checkpoint boundary / got_epoch++ commit)
+    $mtd: checkpoint(g: &ParamGroup, step: uint64) -> uint64 {
+        $var: $list[Tensor] snap <- [];
+        $var: uint64 i <- 0;
+        $while (i < g.params.len()) { snap.push(Tensor { shape: g.params[i].shape.clone(), data: g.params[i].data.clone() }); i <- i + 1; }
+        $var: uint64 id <- $cslf.next_id;
+        $cslf.next_id <- id + 1;
+        $cslf.ring.push(ValidatedCkpt { id: id, params: snap, step: step });
+        $while ($cslf.ring.len() > $cslf.max_keep as uint64) {
+            $var: $list[ValidatedCkpt] rest <- [];
+            $var: uint64 j <- 1;
+            $while (j < $cslf.ring.len()) { rest.push($cslf.ring[j]); j <- j + 1; }
+            $cslf.ring <- rest;
+        }
+        $ret id;
+    }
+
+    $mtd: latest() -> Option[uint64] {
+        $if ($cslf.ring.len() == 0) { $ret Option[uint64]::None; }
+        $ret Option[uint64]::Some($cslf.ring[$cslf.ring.len() - 1].id);
+    }
+
+    # autograd_rollback_ckpt: swap the restored slab in; E6103 / E6102 when it is unavailable
+    $mtd: rollback(g: &ParamGroup, ckpt_id: uint64) -> Result[uint64, AgFault] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.ring.len()) {
+            $if ($cslf.ring[i].id == ckpt_id) {
+                $var: uint64 p <- 0;
+                $while (p < g.params.len()) { g.params[p].data <- $cslf.ring[i].params[p].data.clone(); p <- p + 1; }       # the checkpoint stays as it was taken
+                $cslf.restored_id <- ckpt_id;
+                $cslf.lock_step_active <- 1;
+                $ret Result[uint64, AgFault]::Ok($cslf.ring[i].step);
+            }
+            i <- i + 1;
+        }
+        $ret Result[uint64, AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_CKPT_MISSING, "no validated checkpoint with that id"));
+    }
+
+    $mtd: sync_recovery_complete() -> void { $cslf.lock_step_active <- 0; }
+}
+
+# ---------------------------------------------------------------------------
+# AsyncBackpropCoordinatorFSM runtime driver (§25.6)
+# ---------------------------------------------------------------------------
+$enum: AbpPhase : uint8 {
+    Idle <- 0, Waitlisted <- 1, LookaheadPrearmed <- 2, RateThrottled <- 3, AsyncComputing <- 4, NearMissReused <- 5,
+    CatastrophicNanFault <- 6, SyncRecovery <- 7
+}
+
+$struct: AsyncBackpropCoordinator {
+    uint8  phase;
+    BackpropWaitlist waitlist;
+    RateLimiter      limiter;
+    NearMissCache    near_miss;
+    RecoveryManager  recovery;
+    uint32 layer_id;
+    uint32 nan_count;
+}
+
+$impl: AsyncBackpropCoordinator {
+    $fn: new(tokens: uint32, refill: uint32) -> AsyncBackpropCoordinator {
+        $ret AsyncBackpropCoordinator { phase: 0, waitlist: BackpropWaitlist::new(), limiter: RateLimiter::new(tokens, refill), near_miss: NearMissCache::new(), recovery: RecoveryManager::new(4), layer_id: 0, nan_count: 0 };
+    }
+
+    # events: backward_pass_surge, lookahead_prearm, vram_near_exhaustion, tokens_available, vram_freed, moe_expert_skipped,
+    # adjacent_expert_bound, nan_inf_detected, engage_checkpoint_recovery, synchronous_recovery_complete
+    $mtd: fire(ev: str) -> Result[uint8, AgFault] {
+        $var: uint8 p <- $cslf.phase;
+        $if (p == 0 && ev == "backward_pass_surge") { $cslf.phase <- 1; $ret Result[uint8, AgFault]::Ok(1); }
+        $if (p == 1 && ev == "lookahead_prearm") { $cslf.phase <- 2; $ret Result[uint8, AgFault]::Ok(2); }
+        $if (p == 2 && ev == "vram_near_exhaustion") { $cslf.phase <- 3; $ret Result[uint8, AgFault]::Ok(3); }
+        $if (p == 2 && ev == "tokens_available") { $cslf.phase <- 4; $ret Result[uint8, AgFault]::Ok(4); }
+        $if (p == 3 && ev == "vram_freed") { $cslf.phase <- 4; $ret Result[uint8, AgFault]::Ok(4); }
+        $if (p == 4 && ev == "moe_expert_skipped") { $cslf.phase <- 5; $ret Result[uint8, AgFault]::Ok(5); }
+        $if (p == 5 && ev == "adjacent_expert_bound") { $cslf.phase <- 4; $ret Result[uint8, AgFault]::Ok(4); }
+        $if (p == 4 && ev == "nan_inf_detected") { $cslf.phase <- 6; $ret Result[uint8, AgFault]::Ok(6); }
+        $if (p == 6 && ev == "engage_checkpoint_recovery") { $cslf.phase <- 7; $ret Result[uint8, AgFault]::Ok(7); }
+        $if (p == 7 && ev == "synchronous_recovery_complete") { $cslf.phase <- 0; $cslf.recovery.sync_recovery_complete(); $ret Result[uint8, AgFault]::Ok(0); }
+        $ret Result[uint8, AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_INVALID_MODE, "invalid coordinator event " + ev));
+    }
+
+    # one scheduling round: take the next waitlisted layer if a token is available, else throttle
+    $mtd: schedule_next() -> Option[uint32] {
+        # the token is taken only for a waiting layer, and without one the layer keeps its place in the order of arrival
+        $if ($cslf.waitlist.depth() == 0 || !$cslf.limiter.try_acquire(1)) { $ret Option[uint32]::None; }
+        $var: Option[WaitItem] w <- $cslf.waitlist.dequeue();
+        $match: w {
+            Option[WaitItem]::None => { $ret Option[uint32]::None; },
+            Option[WaitItem]::Some(it) => {
+                $cslf.layer_id <- it.layer_id;
+                $ret Option[uint32]::Some(it.layer_id);
+            }
+        }
+    }
+}
+
+# ---------------------------------------------------------------------------
+# engine-level graph container and API contracts (§26.2)
+# ---------------------------------------------------------------------------
+$struct: ParamGraph {
+    GstAsyncService svc;
+    AstArena        arena;
+    uint64          def_id;
+    $list[uint32]   wrt;
+    $list[LeafBinding] binds;
+    GraphHandle     handle;
+    AutogradContext ctx;
+    $list[uint32]   slot_of_param;     # ParamGroup index -> param slot
+}
+
+$struct: GradStats {
+    uint8   all_finite;
+    uint64  last_good_ckpt;
+    float64 grad_norm;
+    uint32  steps_run;
+    uint64  residual_bytes;
+}
+
+$struct: ClipPolicy {
+    uint8   kind;               # ClipKind
+    float64 bound;
+    float64 agc_rate;
+}
+
+$impl: ClipPolicy {
+    $fn: global_norm(max: float64) -> ClipPolicy { $ret ClipPolicy { kind: 1, bound: max, agc_rate: 0.0 }; }
+    $fn: value(b: float64) -> ClipPolicy { $ret ClipPolicy { kind: 2, bound: b, agc_rate: 0.0 }; }
+    $fn: agc(rate: float64) -> ClipPolicy { $ret ClipPolicy { kind: 3, bound: 0.0, agc_rate: rate }; }
+}
+
+$struct: AccumWindow {
+    uint32 n;
+    uint32 done;
+    uint8  no_sync;
+}
+
+# the forward pass reads the group's parameters as they are now: each is copied to its slot in the graph
+$fn: bind_params(g: &ParamGraph, grp: &ParamGroup) -> void {
+    $var: uint64 p <- 0;
+    $while (p < grp.params.len()) {
+        $var: bool found <- false;
+        $var: uint64 b <- 0;
+        $while (b < g.binds.len()) {
+            $if (g.binds[b].slot == g.slot_of_param[p]) {
+                g.binds[b].value <- Tensor { shape: grp.params[p].shape.clone(), data: grp.params[p].data.clone() };
+                found <- true;
+            }
+            b <- b + 1;
+        }
+        $if (!found) { g.binds.push(LeafBinding { slot: g.slot_of_param[p], value: Tensor { shape: grp.params[p].shape.clone(), data: grp.params[p].data.clone() } }); }
+        p <- p + 1;
+    }
+}
+
+# autograd_backward: forward + reverse over the compiled plan, adjoints written into the group's gradient slots
+$fn: autograd_backward(g: &ParamGraph, grp: &ParamGroup, loss_seed: Option[Tensor], rec: &RecoveryManager) -> Result[GradStats, AgFault] {
+    $var: Result[bool, AgFault] hb <- g.handle.begin_backward();
+    $match: hb { Result[bool, AgFault]::Err(e) => { $ret Result[GradStats, AgFault]::Err(e); }, Result[bool, AgFault]::Ok(_) => {} }
+    $var: Option[AstFunction] of <- g.arena.function_of(g.def_id);
+    $var: AstFunction f <- AstFunction { def_id: 0, body_root: 0, n_inputs: 0, input_nodes: [], output_nodes: [], class_id: 0 };
+    $match: of { Option[AstFunction]::None => { $ret Result[GradStats, AgFault]::Err(AgFault::ag(AgError::ERR_AG_NO_GRAD_CONTEXT, "unknown function")); }, Option[AstFunction]::Some(v) => { f <- v; } }
+    $var: Result[GradShadowTree, GstFault] br <- g.svc.build_function(&g.arena, f);
+    $var: GradShadowTree tree <- GradShadowTree { def_id: 0, ast_len: 0, region_nodes: 0, region_idx: [], ast_of: [], hot: [], hc: [], child_off: [], n_child: [], child_list: [], expr_kind: [], op: [], dtype: [], rank: [], param_slot: [], outputs: [], inputs: [], branch_nodes: [], stmts: [], cold: [], cold_of: [], version: [], dag: ExprDag::new(4), max_height: 0, summary: FunctionGradSummary { def_id: 0, n_in: 0, n_out: 0, out_depends_on_in: [], param_slots_touched: [], differentiable: 0, recursive: 0, plan_handle_hash: 0, residual_bytes: 0 } };
+    $match: br { Result[GradShadowTree, GstFault]::Err(e) => { $ret Result[GradStats, AgFault]::Err(AgFault::legacy(LegacyError::E6003_GradientPathCut, "GST build failed")); }, Result[GradShadowTree, GstFault]::Ok(v) => { tree <- v; } }
+    bind_params(g, grp);
+    $var: Result[ForwardResult, AgFault] fr <- gst_forward(&tree, &g.arena, &g.binds);
+    $var: ForwardResult fwd <- ForwardResult { vals: [], tape: BranchTape::new(), residual_bytes: 0 };
+    $match: fr { Result[ForwardResult, AgFault]::Err(e) => { $ret Result[GradStats, AgFault]::Err(e); }, Result[ForwardResult, AgFault]::Ok(v) => { fwd <- v; } }
+    $var: Tensor root <- fwd.vals[tree.outputs[0] as uint64];
+    $var: Result[Tensor, AgFault] sr <- seed_root(&root, loss_seed);
+    $var: Tensor seed <- Tensor::scalar(1.0);
+    $match: sr { Result[Tensor, AgFault]::Err(e) => { $ret Result[GradStats, AgFault]::Err(e); }, Result[Tensor, AgFault]::Ok(v) => { seed <- v; } }
+    $var: PlanOptions opt <- PlanOptions::reverse();
+    $var: Result[GradPlan, GstFault] pr <- g.svc.plan(&g.arena, g.def_id, &g.wrt, 0, opt);
+    $var: GradPlan plan <- GradPlan { plan_hash: 0, mode: 0, method: 0, quality: 0, n_steps: 0, n_adj_slots: 0, residual_bytes: 0, adjoint_bytes: 0, forward_residual_nodes: [], slot_table: [], steps: [], param_targets: [], loop_policy: LoopCheckpointPolicy { kind: 0, budget: 0 }, branch_bits_nodes: [] };
+    $match: pr { Result[GradPlan, GstFault]::Err(e) => { $ret Result[GradStats, AgFault]::Err(AgFault::legacy(LegacyError::E6003_GradientPathCut, "plan failed")); }, Result[GradPlan, GstFault]::Ok(v) => { plan <- v; } }
+    $var: Result[BackwardResult, AgFault] bwr <- gst_backward(&tree, &g.arena, &plan, &fwd, &[seed], &g.ctx);
+    $var: BackwardResult bw <- BackwardResult { adj: [], steps_run: 0, anomalies: 0 };
+    $match: bwr { Result[BackwardResult, AgFault]::Err(e) => { $ret Result[GradStats, AgFault]::Err(e); }, Result[BackwardResult, AgFault]::Ok(v) => { bw <- v; } }
+    # leaf adjoints -> @grad.acc into the group's gradient slots (deterministic slot order from plan.param_targets)
+    $var: bool finite <- true;
+    $var: uint64 p <- 0;
+    $while (p < grp.params.len()) {
+        $var: $list[uint32] one <- [g.slot_of_param[p]];
+        $var: Result[$list[Tensor], AgFault] gr <- grads_for_inputs(&tree, &bw, &one, true);
+        $match: gr {
+            Result[$list[Tensor], AgFault]::Err(e) => { $ret Result[GradStats, AgFault]::Err(e); },
+            Result[$list[Tensor], AgFault]::Ok(list) => {
+                $if (list[0].data.len() > 0) {
+                    $if (grp.grads[p].data.len() == 0) { grp.grads[p] <- Tensor::zeros(grp.params[p].shape); }
+                    $var: uint64 j <- 0;
+                    $while (j < list[0].data.len() && j < grp.grads[p].data.len()) {
+                        $if (!is_finite(list[0].data[j])) { finite <- false; }
+                        grp.grads[p].data[j] <- grp.grads[p].data[j] + list[0].data[j];
+                        j <- j + 1;
+                    }
+                }
+            }
+        }
+        p <- p + 1;
+    }
+    $var: uint64 last <- 0;
+    $var: Option[uint64] lc <- rec.latest();
+    $match: lc { Option[uint64]::Some(v) => { last <- v; }, Option[uint64]::None => {} }
+    $ret Result[GradStats, AgFault]::Ok(GradStats { all_finite: finite as uint8, last_good_ckpt: last, grad_norm: global_norm(&grp.grads), steps_run: bw.steps_run, residual_bytes: fwd.residual_bytes });
+}
+
+# autograd_clip_grads: unscale already applied by the caller; value -> global norm -> AGC
+$fn: autograd_clip_grads(grp: &ParamGroup, pol: ClipPolicy) -> Result[float64, AgFault] {
+    $var: float64 n <- global_norm(&grp.grads);
+    $if (!is_finite(n)) { $ret Result[float64, AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_NON_FINITE_GRAD, "non-finite gradient norm")); }
+    $if (pol.kind == 2) { clip_value(&grp.grads, pol.bound); }
+    $if (pol.kind == 1) { clip_global_norm(&grp.grads, pol.bound); }
+    $if (pol.kind == 3) {
+        $var: AdaptiveGradClipper a <- AdaptiveGradClipper::new(pol.agc_rate, 0.001);
+        $var: Result[float64, AgFault] r <- a.clip_gradients(&grp.params, &grp.grads, &grp.rows, &grp.cols);
+        $match: r { Result[float64, AgFault]::Err(e) => { $ret Result[float64, AgFault]::Err(e); }, Result[float64, AgFault]::Ok(_) => {} }
+    }
+    $ret Result[float64, AgFault]::Ok(n);
+}
+
+$fn: autograd_step(eng: &AutogradEngine, grp: &ParamGroup, opt: &Optimizer, lr: float64, loss: float64) -> Result[StepTelemetry, AgFault] {
+    $var: bool spike <- eng.spike_guard(loss);
+    $if (spike) {
+        $ret Result[StepTelemetry, AgFault]::Ok(StepTelemetry { step: eng.step, loss_scale: eng.scaler.scale, grad_norm: 0.0, clipped: 0, nonfinite: 0, lr: lr, tokens_per_s: 0.0, hbm_peak_bytes: 0, ckpt_bytes_saved: 0, recompute_ms: 0.0, allreduce_ms: 0.0 });
+    }
+    $var: Result[uint64, AgFault] r <- eng.apply_atomic_param_chg(grp, opt, lr);
+    $match: r { Result[uint64, AgFault]::Err(e) => { $ret Result[StepTelemetry, AgFault]::Err(e); }, Result[uint64, AgFault]::Ok(_) => {} }
+    $ret Result[StepTelemetry, AgFault]::Ok(StepTelemetry { step: eng.step, loss_scale: eng.scaler.scale, grad_norm: global_norm(&grp.grads), clipped: 0, nonfinite: 0, lr: lr, tokens_per_s: 0.0, hbm_peak_bytes: 0, ckpt_bytes_saved: 0, recompute_ms: 0.0, allreduce_ms: 0.0 });
+}
+
+$fn: autograd_rollback_ckpt(rec: &RecoveryManager, grp: &ParamGroup, ckpt: uint64) -> Result[uint64, AgFault] { $ret rec.rollback(grp, ckpt); }
+
+$fn: autograd_zero_grad(grp: &ParamGroup, set_to_none: bool) -> void {
+    $var: uint64 i <- 0;
+    $while (i < grp.grads.len()) {
+        $if (set_to_none) { grp.grads[i].data <- []; }
+        $else { $var: uint64 j <- 0; $while (j < grp.grads[i].data.len()) { grp.grads[i].data[j] <- 0.0; j <- j + 1; } }
+        i <- i + 1;
+    }
+}
+
+$fn: autograd_accumulate(n: uint32) -> AccumWindow { $ret AccumWindow { n: n, done: 0, no_sync: 1 }; }
+
+# autograd_unscale: multiplies by 1/S and checks isfinite in one pass; false = step skipped
+$fn: autograd_unscale(grp: &ParamGroup, sc: &GradScaler) -> bool { $ret sc.unscale(&grp.grads); }
+
+$fn: autograd_set_lr(lr: float64) -> Result[float64, AgFault] {
+    $if (!is_finite(lr) || lr <= 0.0) { $ret Result[float64, AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_INVALID_CONFIG, "lr must be finite and positive")); }
+    $ret Result[float64, AgFault]::Ok(lr);
+}
+
+# ---------------------------------------------------------------------------
+# §26.5 guarded micro-step and §26.6 mixed-precision accumulation loop
+# ---------------------------------------------------------------------------
+$fn: train_micro_step(g: &ParamGraph, grp: &ParamGroup, eng: &AutogradEngine, opt: &Optimizer, rec: &RecoveryManager, pol: ClipPolicy, lr: float64) -> Result[float64, AgFault] {
+    g.handle.freed <- 0;       # a micro step runs its own forward pass, so its graph is new
+    $var: Result[GradStats, AgFault] br <- autograd_backward(g, grp, Option[Tensor]::None, rec);
+    $var: GradStats gs <- GradStats { all_finite: 1, last_good_ckpt: 0, grad_norm: 0.0, steps_run: 0, residual_bytes: 0 };
+    $match: br { Result[GradStats, AgFault]::Err(e) => { $ret Result[float64, AgFault]::Err(e); }, Result[GradStats, AgFault]::Ok(v) => { gs <- v; } }
+    $if (gs.all_finite == 0) {
+        $var: Result[uint64, AgFault] rb <- autograd_rollback_ckpt(rec, grp, gs.last_good_ckpt);
+        $match: rb { Result[uint64, AgFault]::Err(e) => { $ret Result[float64, AgFault]::Err(e); }, Result[uint64, AgFault]::Ok(_) => {} }
+        $ret Result[float64, AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_NON_FINITE_GRAD, "non-finite gradients, rolled back"));
+    }
+    $var: Result[float64, AgFault] cr <- autograd_clip_grads(grp, pol);
+    $var: float64 norm <- 0.0;
+    $match: cr { Result[float64, AgFault]::Err(e) => { $ret Result[float64, AgFault]::Err(e); }, Result[float64, AgFault]::Ok(v) => { norm <- v; } }
+    $var: Result[StepTelemetry, AgFault] sr <- autograd_step(eng, grp, opt, lr, 0.0);
+    $match: sr { Result[StepTelemetry, AgFault]::Err(e) => { $ret Result[float64, AgFault]::Err(e); }, Result[StepTelemetry, AgFault]::Ok(_) => {} }
+    $ret Result[float64, AgFault]::Ok(norm);
+}
+
+# per micro-batch: scaled backward; every `accum` micro-batches: unscale, clip, step, zero, scaler update
+$struct: EpochState {
+    uint64  micro;
+    float64 loss_sum;
+    uint32  steps_applied;
+    uint32  steps_skipped;
+}
+
+$fn: accumulation_boundary(grp: &ParamGroup, sc: &GradScaler, eng: &AutogradEngine, opt: &Optimizer, pol: ClipPolicy, lr: float64, st: &EpochState) -> Result[bool, AgFault] {
+    $var: bool finite <- autograd_unscale(grp, sc);
+    $if (finite) {
+        $var: Result[float64, AgFault] cr <- autograd_clip_grads(grp, pol);
+        $match: cr { Result[float64, AgFault]::Err(e) => { $ret Result[bool, AgFault]::Err(e); }, Result[float64, AgFault]::Ok(_) => {} }
+        $var: Result[StepTelemetry, AgFault] sr <- autograd_step(eng, grp, opt, lr, 0.0);
+        $match: sr { Result[StepTelemetry, AgFault]::Err(e) => { $ret Result[bool, AgFault]::Err(e); }, Result[StepTelemetry, AgFault]::Ok(_) => {} }
+        sc.on_clean_step();
+        st.steps_applied <- st.steps_applied + 1;
+    } $else {
+        $var: Result[bool, AgFault] ov <- sc.on_overflow();
+        $match: ov { Result[bool, AgFault]::Err(e) => { $ret Result[bool, AgFault]::Err(e); }, Result[bool, AgFault]::Ok(_) => {} }
+        st.steps_skipped <- st.steps_skipped + 1;
+    }
+    autograd_zero_grad(grp, true);
+    $ret Result[bool, AgFault]::Ok(finite);
+}
+
+# ---------------------------------------------------------------------------
+# $std::autograd public API (§10.1)
+# ---------------------------------------------------------------------------
+$struct: SetQuotaArgs {
+    uint32 cpu_m;
+    uint32 gpu_n;
+    uint64 base_common_speed;
+    uint8  auto_calibrate;
+}
+
+# set_accum_quota: validated against E6134 (both devices zero)
+$fn: set_accum_quota(ctx: &AutogradContext, a: SetQuotaArgs) -> Result[uint8, AgFault] {
+    $var: DeviceAccumQuota q <- ctx.quota;
+    q.cpu_accum_m <- a.cpu_m;
+    q.gpu_accum_n <- a.gpu_n;
+    $if (a.base_common_speed > 0) { q.base_common_speed <- a.base_common_speed; }
+    q.auto_calibrate <- a.auto_calibrate;
+    $var: Result[uint8, AgFault] v <- validate_quota(q);
+    $match: v {
+        Result[uint8, AgFault]::Err(e) => { $ret Result[uint8, AgFault]::Err(e); },
+        Result[uint8, AgFault]::Ok(kind) => { ctx.quota <- q; ctx.device_mode <- kind; $ret Result[uint8, AgFault]::Ok(kind); }
+    }
+}
+
+$fn: set_anomaly_mode(ctx: &mut AutogradContext, on: bool) -> void { ctx.set_anomaly_mode(on); }
+
+# backward(outputs, grad_outputs?, retain_graph, create_graph, inputs?): accumulates into leaf .grad via @grad.acc
+$struct: BackwardOptions {
+    uint8 retain_graph;
+    uint8 create_graph;
+}
+
+$fn: api_backward(g: &ParamGraph, grp: &ParamGroup, grad_outputs: Option[Tensor], opts: BackwardOptions, rec: &RecoveryManager) -> Result[GradStats, AgFault] {
+    g.ctx.retain_graph <- opts.retain_graph;
+    g.ctx.create_graph <- opts.create_graph;
+    g.handle.retained <- opts.retain_graph;
+    $ret autograd_backward(g, grp, grad_outputs, rec);
+}
+
+# grad(outputs, inputs, ...): pure functional differentiation, leaf accumulators untouched
+$fn: api_grad(g: &ParamGraph, grad_outputs: Option[Tensor], inputs: &$list[uint32], allow_unused: bool) -> Result[$list[Tensor], AgFault] {
+    $var: Option[AstFunction] of <- g.arena.function_of(g.def_id);
+    $var: AstFunction f <- AstFunction { def_id: 0, body_root: 0, n_inputs: 0, input_nodes: [], output_nodes: [], class_id: 0 };
+    $match: of { Option[AstFunction]::None => { $ret Result[$list[Tensor], AgFault]::Err(AgFault::ag(AgError::ERR_AG_NO_GRAD_CONTEXT, "unknown function")); }, Option[AstFunction]::Some(v) => { f <- v; } }
+    $var: Result[GradShadowTree, GstFault] br <- g.svc.build_function(&g.arena, f);
+    $var: GradShadowTree tree <- GradShadowTree { def_id: 0, ast_len: 0, region_nodes: 0, region_idx: [], ast_of: [], hot: [], hc: [], child_off: [], n_child: [], child_list: [], expr_kind: [], op: [], dtype: [], rank: [], param_slot: [], outputs: [], inputs: [], branch_nodes: [], stmts: [], cold: [], cold_of: [], version: [], dag: ExprDag::new(4), max_height: 0, summary: FunctionGradSummary { def_id: 0, n_in: 0, n_out: 0, out_depends_on_in: [], param_slots_touched: [], differentiable: 0, recursive: 0, plan_handle_hash: 0, residual_bytes: 0 } };
+    $match: br { Result[GradShadowTree, GstFault]::Err(e) => { $ret Result[$list[Tensor], AgFault]::Err(AgFault::legacy(LegacyError::E6003_GradientPathCut, "GST build failed")); }, Result[GradShadowTree, GstFault]::Ok(v) => { tree <- v; } }
+    $var: Result[ForwardResult, AgFault] fr <- gst_forward(&tree, &g.arena, &g.binds);
+    $var: ForwardResult fwd <- ForwardResult { vals: [], tape: BranchTape::new(), residual_bytes: 0 };
+    $match: fr { Result[ForwardResult, AgFault]::Err(e) => { $ret Result[$list[Tensor], AgFault]::Err(e); }, Result[ForwardResult, AgFault]::Ok(v) => { fwd <- v; } }
+    $var: Tensor root <- fwd.vals[tree.outputs[0] as uint64];
+    $var: Result[Tensor, AgFault] sr <- seed_root(&root, grad_outputs);
+    $var: Tensor seed <- Tensor::scalar(1.0);
+    $match: sr { Result[Tensor, AgFault]::Err(e) => { $ret Result[$list[Tensor], AgFault]::Err(e); }, Result[Tensor, AgFault]::Ok(v) => { seed <- v; } }
+    $var: PlanOptions opt <- PlanOptions::reverse();
+    $var: Result[GradPlan, GstFault] pr <- g.svc.plan(&g.arena, g.def_id, inputs, 0, opt);
+    $var: GradPlan plan <- GradPlan { plan_hash: 0, mode: 0, method: 0, quality: 0, n_steps: 0, n_adj_slots: 0, residual_bytes: 0, adjoint_bytes: 0, forward_residual_nodes: [], slot_table: [], steps: [], param_targets: [], loop_policy: LoopCheckpointPolicy { kind: 0, budget: 0 }, branch_bits_nodes: [] };
+    $match: pr { Result[GradPlan, GstFault]::Err(e) => { $ret Result[$list[Tensor], AgFault]::Err(AgFault::legacy(LegacyError::E6003_GradientPathCut, "plan failed")); }, Result[GradPlan, GstFault]::Ok(v) => { plan <- v; } }
+    $var: Result[BackwardResult, AgFault] bwr <- gst_backward(&tree, &g.arena, &plan, &fwd, &[seed], &g.ctx);
+    $var: BackwardResult bw <- BackwardResult { adj: [], steps_run: 0, anomalies: 0 };
+    $match: bwr { Result[BackwardResult, AgFault]::Err(e) => { $ret Result[$list[Tensor], AgFault]::Err(e); }, Result[BackwardResult, AgFault]::Ok(v) => { bw <- v; } }
+    $ret grads_for_inputs(&tree, &bw, inputs, allow_unused);
+}
+
+# ---------------------------------------------------------------------------
+# §12.3 safety invariants
+# ---------------------------------------------------------------------------
+# container kinds: 0 $param, 1 $pbuf (forward-only statistics / fixed feedback), 2 $preg, 3 $plist, 4 $pdict, 5 $pshard,
+# 6 $pslice, 7 $parray, 8 $ppl, 9 non-parametric ($var, $buf, $reg, $arr, $list, $dict)
+$fn: check_parametric(kind: uint8, wants_gradient: bool) -> Result[bool, AgFault] {
+    $if (kind == 9 && wants_gradient) {
+        $ret Result[bool, AgFault]::Err(AgFault::legacy(LegacyError::E6001_NonParametricContainer, "gradient requested on a non-parametric container"));
+    }
+    $if (kind == 1 && wants_gradient) {
+        $ret Result[bool, AgFault]::Err(AgFault::legacy(LegacyError::E6001_NonParametricContainer, "$pbuf is forward-only and receives no gradient"));
+    }
+    $ret Result[bool, AgFault]::Ok(true);
+}
+
+# hybrid ML + DL inside one $ppl: frozen ml::* experts, trainable dl::* experts, bridge::* surrogates must not collide
+# domain: 0 ml (frozen), 1 dl (trainable), 2 bridge (surrogate)
+$fn: check_hybrid_domains(domains: &$list[uint8], mutated_across: &$list[bool]) -> Result[bool, AgFault] {
+    $var: uint64 i <- 0;
+    $while (i < domains.len()) {
+        $if (domains[i] == 0 && mutated_across[i]) {
+            $ret Result[bool, AgFault]::Err(AgFault::legacy(LegacyError::E6004_HybridMlDlCollision, "frozen ml expert crosses into a differentiable domain"));
+        }
+        $if (domains[i] == 2 && !mutated_across[i]) { i <- i + 1; $continue; }
+        i <- i + 1;
+    }
+    $ret Result[bool, AgFault]::Ok(true);
+}
+
+$export: $all;

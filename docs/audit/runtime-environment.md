@@ -136,7 +136,7 @@ Reused: the library registry byte access and builder, SHA-256, ustar and zstanda
 
 ## Registry against the current tree
 
-Assembly is refused: names with two numbers (`E_BUDGET_EXCEEDED`, `E_SHRINK_BLOCKED`) and three pairs of names on one code (`E_FORBIDDEN_GOT` with `ERR_FORBIDDEN_VETRAGOT_ACCESS`, `E_EPOCH_EXPIRED` with `ERR_GOT_EPOCH_EXPIRED`, `E_ECC_DUE` with `ERR_GOT_TMR_CORRUPTION`). Assembled again on 2026-12-04 with these five collisions. `vdk/lookups/errors.vrg` verifies and is reproduced byte for byte from its text view, but it is behind the tree: the check reports 3107 constants missing from it, two values it cannot read, and out of date tables in conventions section 8.16. Neither file was changed (lookups are written elsewhere, and assembly is refused until the collisions are gone).
+Assembly is refused: names with two numbers (`E_BUDGET_EXCEEDED`, `E_SHRINK_BLOCKED`) and three pairs of names on one code (`E_FORBIDDEN_GOT` with `ERR_FORBIDDEN_VETRAGOT_ACCESS`, `E_EPOCH_EXPIRED` with `ERR_GOT_EPOCH_EXPIRED`, `E_ECC_DUE` with `ERR_GOT_TMR_CORRUPTION`). Assembled again on 2026-12-04 with these five collisions. `vdk/tools/vetrac/lookups/errors.vrg` verifies and is reproduced byte for byte from its text view, but it is behind the tree: the check reports 3107 constants missing from it, two values it cannot read, and out of date tables in conventions section 8.16. Neither file was changed (lookups are written elsewhere, and assembly is refused until the collisions are gone).
 
 ## Document faults and choices
 

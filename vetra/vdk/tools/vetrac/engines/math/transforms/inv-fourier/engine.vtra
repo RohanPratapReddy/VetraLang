@@ -1,0 +1,157 @@
+$lang: 6;
+# ============================================================================
+# engine (transforms/inv-fourier) — linked to lookups/math/transforms/inv-fourier & vlib/_base/math/transforms/inv-fourier
+# ============================================================================
+$import: ../../core/vpi;
+$import: ../../../../lookups/math/transforms/inv-fourier/vpi;
+$import: ../../../../../../vre/vlib/_base/math/transforms/inv-fourier/vpi;
+$import: ./config;
+$import: ./shadow;
+
+$struct: IfourEngine {
+    IfourShadowTree tree;
+    uint64 solved_count;
+}
+
+$impl: IfourEngine {
+    $fn: new() -> IfourEngine {
+        $ret IfourEngine { tree: IfourShadowTree::new(), solved_count: 0 };
+    }
+
+    $mtd: lookup_row(expr: str) -> uint32 {
+        $ret ifour_lk_find_expr(eng_hash64(eng_norm_expr(expr), LK_SEED));
+    }
+
+    $mtd: search_head(head: str) -> uint32 {
+        $ret ifour_lk_find_head(eng_hash64(head, LK_SEED));
+    }
+
+    $mtd: search_symbol(canon: str) -> uint32 {
+        $ret ifour_lk_find_canon(eng_hash64(canon, LK_SEED));
+    }
+
+    $mtd: eval_rule(row_id: uint32, x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {
+        $var: EnginePlan pl <- plan_empty(EngineDomain::Transforms);
+        pl.row_id <- row_id;
+        pl.is_expr_sheet <- false;
+        $var: uint64 rid <- row_id as uint64;
+        $var: uint8 kk <- ifour_a_rkk(rid);
+        $var: uint32 di <- ifour_a_rdi(rid);
+        pl.fn_idx <- di;
+        $if ((kk & 16) == 0) {
+            $var: $fn(float64, &$list[float64], &$list[$fn(float64) -> float64]) -> float64 f <- ifour_fn_r(di as uint64);
+            pl.value <- f(x, p, fs);
+            $if (eng_is_finite(pl.value)) {
+                pl.is_numeric <- true;
+                pl.status <- PlanStatus::SolvedClosedForm;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            } $else {
+                pl.status <- PlanStatus::Undetermined;
+            }
+            pl.rung_used <- 1;
+        } $else {
+            $var: $fn() -> IfourText tf <- ifour_tx_r(di as uint64);
+            $var: IfourText tx <- tf();
+            pl.is_numeric <- false;
+            $if (eng_is_placeholder_text(tx.text)) {
+                pl.status <- PlanStatus::Unsupported;
+            } $else {
+                pl.text_result <- tx.text;
+                pl.status <- PlanStatus::SymbolicOnly;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            }
+            pl.rung_used <- 1;
+        }
+        $ret pl;
+    }
+
+    $mtd: eval_expr(row_id: uint32, x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {
+        $var: EnginePlan pl <- plan_empty(EngineDomain::Transforms);
+        pl.row_id <- row_id;
+        pl.is_expr_sheet <- true;
+        $var: uint64 rid <- row_id as uint64;
+        $var: uint8 kk <- ifour_a_xkk(rid);
+        $var: uint32 di <- ifour_a_xdi(rid);
+        pl.fn_idx <- di;
+        $if ((kk & 16) == 0) {
+            $var: $fn(float64, &$list[float64], &$list[$fn(float64) -> float64]) -> float64 f <- ifour_fn_x(di as uint64);
+            pl.value <- f(x, p, fs);
+            $if (eng_is_finite(pl.value)) {
+                pl.is_numeric <- true;
+                pl.status <- PlanStatus::SolvedClosedForm;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            } $else {
+                pl.status <- PlanStatus::Undetermined;
+            }
+            pl.rung_used <- 1;
+        } $else {
+            $var: $fn() -> IfourText tf <- ifour_tx_x(di as uint64);
+            $var: IfourText tx <- tf();
+            pl.is_numeric <- false;
+            $if (eng_is_placeholder_text(tx.text)) {
+                pl.status <- PlanStatus::Unsupported;
+            } $else {
+                pl.text_result <- tx.text;
+                pl.status <- PlanStatus::SymbolicOnly;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            }
+            pl.rung_used <- 1;
+        }
+        $ret pl;
+    }
+
+    $mtd: solve(req: EngineRequest, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {
+        $var: str norm <- eng_norm_expr(req.norm_expr);
+        $var: uint64 h <- eng_hash64(norm, LK_SEED);
+        $var: uint64 sig <- eng_request_sig(req, p);
+        # callable arguments cannot be part of a key, so such requests are never memoised
+        $var: bool keyed <- fs.len() == 0;
+        $if (keyed) {
+            $match: $cslf.tree.memo.get(h, sig, norm) {
+                Option[MemoEntry]::Some(me) => {
+                    $ret me.plan;
+                },
+                Option[MemoEntry]::None => {},
+            }
+        }
+        $var: uint32 encoded <- ifour_lk_find_expr(eng_hash64(norm, LK_SEED));
+        $if (encoded == 0) {
+            $ret plan_empty(EngineDomain::Transforms);
+        }
+        $var: bool is_expr <- (encoded & 2147483648) != 0;
+        $var: uint32 row <- encoded & 2147483647;
+        $var: EnginePlan pl <- plan_empty(EngineDomain::Transforms);
+        $if (is_expr) {
+            pl <- $cslf.eval_expr(row, req.x, p, fs);
+        } $else {
+            pl <- $cslf.eval_rule(row, req.x, p, fs);
+        }
+        $if (keyed && pl.is_numeric) {
+            $cslf.tree.memo.put(h, sig, norm, pl);
+        }
+        $if (pl.is_numeric) { $cslf.solved_count <- $cslf.solved_count + 1; }
+        $ret pl;
+    }
+
+    $mtd: solve_inv_laplace_checked(F: $fn(Complex64) -> Complex64, t: float64, abscissa: float64, tol: float64) -> QuadResult {
+        $ret num_inv_laplace_checked(F, t, abscissa, tol);
+    }
+
+    # Real axis samples only; converged = false means undetermined. The unguarded contour
+    # and Stehfest kernels are in core and are not offered as engine answers.
+    $mtd: solve_inv_laplace_stehfest(F: $fn(float64) -> float64, t: float64, tol: float64) -> QuadResult {
+        $ret num_inv_laplace_stehfest_checked(F, t, tol);
+    }
+
+    $mtd: solve_fourier_filon(f: $fn(float64) -> float64, w: float64, conv: TransformConv, a: float64, b: float64, n_panels: uint64) -> Complex64 {
+        $var: Complex64 raw <- num_fourier_filon(f, eng_conv_freq(conv, w), a, b, n_panels);
+        $var: float64 sc <- eng_conv_scale(conv);
+        $ret Complex64 { re: raw.re * sc, im: raw.im * sc };
+    }
+
+    $mtd: solve_inv_z_contour(Fz: $fn(Complex64) -> Complex64, n: int64, r: float64, m: uint64, tol: float64) -> QuadResult {
+        $ret num_inv_z_contour_checked(Fz, n, r, m, tol);
+    }
+}
+
+$export: $all;

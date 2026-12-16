@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate linked shadow-tree engines under vetra/vdk/engines/math/ and cross-tree facades."""
+"""Generate linked shadow-tree engines under vetra/vdk/tools/vetrac/engines/math/ and cross-tree facades."""
 
 import argparse
 import glob
@@ -12,7 +12,7 @@ import lk_format as lk
 
 REPO_ROOT = gam.REPO_ROOT
 DOCS_ROOT = os.path.join(REPO_ROOT, "docs/adv-math-calc")
-ENGINES_MATH_ROOT = os.path.join(REPO_ROOT, "vetra/vdk/engines/math")
+ENGINES_MATH_ROOT = os.path.join(REPO_ROOT, "vetra/vdk/tools/vetrac/engines/math")
 LOOKUPS_MATH_ROOT = gam.LOOKUPS_MATH_ROOT
 VLIB_MATH_ROOT = gam.VLIB_MATH_ROOT
 
@@ -712,7 +712,7 @@ $pub $module: transforms;
         write_str_arr_file(f, "A_eng_math_all_slugs", [s["slug"] for s in stats])
         f.write("$export: $all;\n")
 
-    # vetra/vdk/engines/vpi.vtra (the root engines facade) is hand maintained and is not written here.
+    # vetra/vdk/tools/vetrac/engines/vpi.vtra (the root engines facade) is hand maintained and is not written here.
 
     # 2. Lookups domain facades + lookups/vpi.vtra, in the form both mvc and compl accept
     for dom in ["calculus", "math", "transforms"]:
@@ -726,10 +726,10 @@ $pub $module: transforms;
                 f.write("\n")
         lk.write_file(os.path.join(LOOKUPS_MATH_ROOT, dom, "vpi.vtra"), f"lookups/math/{dom}/vpi", body)
 
-    with open(os.path.join(REPO_ROOT, "vetra/vdk/lookups/vpi.vtra"), "w") as f:
+    with open(os.path.join(REPO_ROOT, "vetra/vdk/tools/vetrac/lookups/vpi.vtra"), "w") as f:
         f.write("""$lang: 6;
 # ============================================================================
-# VETRA LOOKUPS FACADE (vetra/vdk/lookups/vpi.vtra)
+# VETRA LOOKUPS FACADE (vetra/vdk/tools/vetrac/lookups/vpi.vtra)
 # ============================================================================
 $module: math;
 """)

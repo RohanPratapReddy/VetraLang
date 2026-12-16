@@ -1,0 +1,663 @@
+$lang: 6;
+# ============================================================================
+# GST TEXT PATH (§6.6) AND EINSUM BACKWARD (§7)
+#   - expression text lexer (NUMBER / IDENT / OP / STRING token classes, linear time, capped)
+#   - Pratt parser into the typed AST arena so the text then follows stages A-E
+#   - canonical token hash (plan cache key for $eval)
+#   - $einsum equation parser and symbolic backward-equation derivation
+# Location: vetra/vdk/tools/vetrac/engines/math/calculus/grad/gst/tx.vtra
+# ============================================================================
+
+$import: ./ty::{ GstExprKind, GstStmtKind, GstError, GstFault, GST_NONE_U32 };
+$import: ./dp::{ AstNode, AstFunction, AstArena, GstOp, ORIGIN_LOCAL, ORIGIN_INPUT, ORIGIN_CONSTANT, ORIGIN_PARAM };
+
+# ---------------------------------------------------------------------------
+# lexer
+# ---------------------------------------------------------------------------
+$const: uint8 TK_NUM <- 0;
+$const: uint8 TK_IDENT <- 1;
+$const: uint8 TK_OP <- 2;
+$const: uint8 TK_STR <- 3;
+$const: uint8 TK_END <- 4;
+
+$struct: Tok {
+    uint8  kind;
+    str    text;
+    uint32 pos;
+}
+
+$fn: is_digit(b: uint8) -> bool { $ret b >= 48 && b <= 57; }
+$fn: is_ident_start(b: uint8) -> bool { $ret (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95; }
+$fn: is_ident_part(b: uint8) -> bool { $ret is_ident_start(b) || is_digit(b); }
+$fn: is_space(b: uint8) -> bool { $ret b == 32 || b == 9 || b == 10 || b == 13; }
+
+# longest-match operator at position i (two / three character forms first)
+$fn: op_len(s: str, i: uint64) -> uint64 {
+    $var: uint64 n <- s.len();
+    $var: uint8 c <- s.byte_at(i);
+    $var: uint8 c1 <- 0;
+    $if (i + 1 < n) { c1 <- s.byte_at(i + 1); }
+    $if (c == 42 && c1 == 42) { $ret 2; }                 # **
+    $if (c == 47 && c1 == 47) { $ret 2; }                 # //
+    $if (c == 64 && (c1 == 42 || c1 == 64)) { $ret 2; }   # @* @@
+    $if (c == 42 && c1 == 64) { $ret 2; }                 # *@
+    $if ((c == 60 || c == 62 || c == 61 || c == 33) && c1 == 61) { $ret 2; }
+    $if (c == 45 || c == 43 || c == 42 || c == 47 || c == 37 || c == 64 || c == 94 || c == 60 || c == 62 || c == 61 || c == 33 || c == 38 || c == 124) { $ret 1; }
+    $if (c == 40 || c == 41 || c == 44 || c == 91 || c == 93 || c == 58 || c == 46) { $ret 1; }
+    $ret 0;
+}
+
+$fn: gst_lex(text: str, max_bytes: uint32) -> Result[$list[Tok], GstFault] {
+    $if (text.len() > max_bytes as uint64) {
+        $ret Result[$list[Tok], GstFault]::Err(GstFault::at(GstError::GstTextTooLarge, GST_NONE_U32, "eval text exceeds max_eval_text_bytes"));
+    }
+    $var: $list[Tok] toks <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 n <- text.len();
+    $while (i < n) {
+        $var: uint8 c <- text.byte_at(i);
+        $if (is_space(c)) { i <- i + 1; $continue; }
+        $if (is_digit(c) || (c == 46 && i + 1 < n && is_digit(text.byte_at(i + 1)))) {
+            $var: uint64 j <- i;
+            $while (j < n && is_digit(text.byte_at(j))) { j <- j + 1; }
+            $if (j < n && text.byte_at(j) == 46) {
+                j <- j + 1;
+                $while (j < n && is_digit(text.byte_at(j))) { j <- j + 1; }
+            }
+            $if (j < n && (text.byte_at(j) == 101 || text.byte_at(j) == 69)) {
+                $var: uint64 k <- j + 1;
+                $if (k < n && (text.byte_at(k) == 43 || text.byte_at(k) == 45)) { k <- k + 1; }
+                $if (k < n && is_digit(text.byte_at(k))) {
+                    $while (k < n && is_digit(text.byte_at(k))) { k <- k + 1; }
+                    j <- k;
+                }
+            }
+            toks.push(Tok { kind: TK_NUM, text: text.slice(i, j), pos: i as uint32 });
+            i <- j;
+            $continue;
+        }
+        $if (is_ident_start(c)) {
+            $var: uint64 j <- i;
+            $while (j < n && is_ident_part(text.byte_at(j))) { j <- j + 1; }
+            toks.push(Tok { kind: TK_IDENT, text: text.slice(i, j), pos: i as uint32 });
+            i <- j;
+            $continue;
+        }
+        $if (c == 34) {
+            $var: uint64 j <- i + 1;
+            $while (j < n && text.byte_at(j) != 34) {
+                $if (text.byte_at(j) == 92 && j + 1 < n) { j <- j + 2; } $else { j <- j + 1; }
+            }
+            $if (j >= n) {
+                $ret Result[$list[Tok], GstFault]::Err(GstFault::at(GstError::GstTextLexError, GST_NONE_U32, "unterminated string at offset " + u32s(i as uint32)));
+            }
+            toks.push(Tok { kind: TK_STR, text: text.slice(i + 1, j), pos: i as uint32 });
+            i <- j + 1;
+            $continue;
+        }
+        $var: uint64 ol <- op_len(text, i);
+        $if (ol == 0) {
+            $ret Result[$list[Tok], GstFault]::Err(GstFault::at(GstError::GstTextLexError, GST_NONE_U32, "cannot tokenize at offset " + u32s(i as uint32)));
+        }
+        toks.push(Tok { kind: TK_OP, text: text.slice(i, i + ol), pos: i as uint32 });
+        i <- i + ol;
+    }
+    toks.push(Tok { kind: TK_END, text: "", pos: n as uint32 });
+    $ret Result[$list[Tok], GstFault]::Ok(toks);
+}
+
+$fn: u32s(v: uint32) -> str {
+    $if (v == 0) { $ret "0"; }
+    $var: str s <- "";
+    $var: uint32 x <- v;
+    $var: $list[uint8] d <- [];
+    $while (x > 0) { d.push((x % 10) as uint8); x <- x // 10; }
+    $var: uint64 i <- d.len();
+    $while (i > 0) {
+        i <- i - 1;
+        $var: $list[str] dig <- ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+        s <- s + dig[d[i] as uint64];
+    }
+    $ret s;
+}
+
+# canonical token hash: FNV-1a over (kind, text) of every token; whitespace never matters
+$fn: token_hash(toks: &$list[Tok]) -> uint64 {
+    $var: uint64 h <- 14695981039346656037;
+    $var: uint64 i <- 0;
+    $while (i < toks.len()) {
+        h <- (h ^ (toks[i].kind as uint64)) *% 1099511628211;
+        $var: uint64 j <- 0;
+        $while (j < toks[i].text.len()) {
+            h <- (h ^ (toks[i].text.byte_at(j) as uint64)) *% 1099511628211;
+            j <- j + 1;
+        }
+        h <- (h ^ 0xFF) *% 1099511628211;
+        i <- i + 1;
+    }
+    $ret h;
+}
+
+# ---------------------------------------------------------------------------
+# number parsing (decimal text -> float64 bits)
+# ---------------------------------------------------------------------------
+$fn: parse_f64(s: str) -> float64 {
+    $var: float64 mant <- 0.0;
+    $var: int32 scale <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- s.len();
+    $while (i < n && is_digit(s.byte_at(i))) { mant <- mant * 10.0 + ((s.byte_at(i) - 48) as float64); i <- i + 1; }
+    $if (i < n && s.byte_at(i) == 46) {
+        i <- i + 1;
+        $while (i < n && is_digit(s.byte_at(i))) { mant <- mant * 10.0 + ((s.byte_at(i) - 48) as float64); scale <- scale - 1; i <- i + 1; }
+    }
+    $var: int32 ex <- 0;
+    $var: bool neg <- false;
+    $if (i < n && (s.byte_at(i) == 101 || s.byte_at(i) == 69)) {
+        i <- i + 1;
+        $if (i < n && s.byte_at(i) == 45) { neg <- true; i <- i + 1; } $else $if (i < n && s.byte_at(i) == 43) { i <- i + 1; }
+        $while (i < n && is_digit(s.byte_at(i))) { ex <- ex * 10 + ((s.byte_at(i) - 48) as int32); i <- i + 1; }
+        $if (neg) { ex <- 0 - ex; }
+    }
+    $var: int32 e10 <- scale + ex;
+    $var: float64 v <- mant;
+    $while (e10 > 0) { v <- v * 10.0; e10 <- e10 - 1; }
+    $while (e10 < 0) { v <- v / 10.0; e10 <- e10 + 1; }
+    $ret v;
+}
+
+# ---------------------------------------------------------------------------
+# Pratt parser into the AST arena
+# ---------------------------------------------------------------------------
+$struct: EvalVar {
+    str    name;
+    uint8  kind;       # 0 input (active when requested), 1 param, 2 constant
+    uint32 slot;
+    uint8  rank;
+}
+
+$struct: EvalEnv {
+    $list[EvalVar] vars;
+}
+
+$impl: EvalEnv {
+    $fn: new() -> EvalEnv { $ret EvalEnv { vars: [] }; }
+
+    $mtd: add(name: str, kind: uint8, slot: uint32, rank: uint8) -> void {
+        $cslf.vars.push(EvalVar { name: name, kind: kind, slot: slot, rank: rank });
+    }
+
+    $mtd: find(name: str) -> Option[EvalVar] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.vars.len()) {
+            $if ($cslf.vars[i].name == name) { $ret Option[EvalVar]::Some($cslf.vars[i]); }
+            i <- i + 1;
+        }
+        $ret Option[EvalVar]::None;
+    }
+}
+
+$struct: Parser {
+    $list[Tok] toks;
+    uint64     pos;
+    EvalEnv    env;
+}
+
+$fn: mk_node(arena: &AstArena, kind: uint8, op: uint16, kids: &$list[uint32], dtype: uint8, rank: uint8) -> uint32 {
+    $var: uint32 id <- arena.nodes.len() as uint32;
+    $var: uint32 off <- arena.children.len() as uint32;
+    $var: uint64 i <- 0;
+    $while (i < kids.len()) { arena.children.push(kids[i]); i <- i + 1; }
+    arena.nodes.push(AstNode {
+        id: id, expr_kind: kind, stmt_kind: (GstStmtKind::NoStmt as uint8), op: op, child_off: off, n_children: kids.len() as uint16,
+        dtype: dtype, rank: rank, origin: ORIGIN_LOCAL, aflags: 0, param_slot: GST_NONE_U32, const_bits: 0, name_sym: 0,
+        callee_def: 0, span_line: 1, span_col: 1
+    });
+    $ret id;
+}
+
+$fn: name_index(arena: &AstArena, s: str) -> uint32 {
+    $var: uint64 i <- 0;
+    $while (i < arena.names.len()) {
+        $if (arena.names[i] == s) { $ret i as uint32; }
+        i <- i + 1;
+    }
+    arena.names.push(s);
+    $ret (arena.names.len() - 1) as uint32;
+}
+
+$fn: max_rank(arena: &AstArena, kids: &$list[uint32]) -> uint8 {
+    $var: uint8 r <- 0;
+    $var: uint64 i <- 0;
+    $while (i < kids.len()) {
+        $var: uint8 kr <- arena.nodes[kids[i] as uint64].rank;
+        $if (kr > r) { r <- kr; }
+        i <- i + 1;
+    }
+    $ret r;
+}
+
+$impl: Parser {
+    $mtd: peek() -> Tok { $ret $cslf.toks[$cslf.pos]; }
+
+    $mtd: next() -> Tok {
+        $var: Tok t <- $cslf.toks[$cslf.pos];
+        $if ($cslf.pos + 1 < $cslf.toks.len()) { $cslf.pos <- $cslf.pos + 1; }
+        $ret t;
+    }
+
+    $mtd: is_op(s: str) -> bool {
+        $var: Tok t <- $cslf.peek();
+        $ret t.kind == TK_OP && t.text == s;
+    }
+
+    $mtd: fail(msg: str) -> GstFault {
+        $ret GstFault::at(GstError::GstTextLexError, GST_NONE_U32, msg + " at offset " + u32s($cslf.peek().pos));
+    }
+
+    # binary precedence: higher binds tighter; 0 = not a binary operator
+    $fn: prec_of(op: str) -> uint8 {
+        $if (op == "<" || op == "<=" || op == ">" || op == ">=" || op == "==" || op == "!=") { $ret 1; }
+        $if (op == "+" || op == "-") { $ret 2; }
+        $if (op == "*" || op == "/" || op == "//" || op == "%" || op == "@" || op == "@*" || op == "@@" || op == "*@") { $ret 3; }
+        $if (op == "**" || op == "^") { $ret 5; }
+        $ret 0;
+    }
+
+    $mtd: parse_expr(arena: &AstArena, min_prec: uint8) -> Result[uint32, GstFault] {
+        $var: Result[uint32, GstFault] lr <- $cslf.parse_unary(arena);
+        $var: uint32 lhs <- 0;
+        $match: lr {
+            Result[uint32, GstFault]::Err(e) => { $ret Result[uint32, GstFault]::Err(e); },
+            Result[uint32, GstFault]::Ok(v) => { lhs <- v; }
+        }
+        $loop {
+            $var: Tok t <- $cslf.peek();
+            $if (t.kind != TK_OP) { $break; }
+            $var: uint8 p <- Parser::prec_of(t.text);
+            $if (p == 0 || p < min_prec) { $break; }
+            $cslf.next();
+            $var: uint8 next_min <- p + 1;
+            $if (t.text == "**" || t.text == "^") { next_min <- p; }          # power is right associative
+            $var: Result[uint32, GstFault] rr <- $cslf.parse_expr(arena, next_min);
+            $var: uint32 rhs <- 0;
+            $match: rr {
+                Result[uint32, GstFault]::Err(e) => { $ret Result[uint32, GstFault]::Err(e); },
+                Result[uint32, GstFault]::Ok(v) => { rhs <- v; }
+            }
+            lhs <- Parser::make_binary(arena, t.text, lhs, rhs);
+        }
+        $ret Result[uint32, GstFault]::Ok(lhs);
+    }
+
+    $fn: make_binary(arena: &AstArena, op: str, a: uint32, b: uint32) -> uint32 {
+        $var: $list[uint32] kids <- [a, b];
+        $var: uint8 rk <- max_rank(arena, &kids);
+        $if (op == "@") { $ret mk_node(arena, (GstExprKind::Matmul as uint8), 0, &kids, 0, rk); }
+        $if (op == "@*") { $ret mk_node(arena, (GstExprKind::Elemul as uint8), 0, &kids, 0, rk); }
+        $if (op == "@@") { $ret mk_node(arena, (GstExprKind::Tprod as uint8), 0, &kids, 0, rk); }
+        $if (op == "*@") { $ret mk_node(arena, (GstExprKind::DotProd as uint8), 0, &kids, 0, 0); }
+        $if (op == "<" || op == "<=" || op == ">" || op == ">=" || op == "==" || op == "!=") {
+            $var: uint16 code <- GstOp::Lt as uint16;
+            $if (op == "<=") { code <- GstOp::Le as uint16; } $else $if (op == ">") { code <- GstOp::Gt as uint16; } $else $if (op == ">=") { code <- GstOp::Ge as uint16; } $else $if (op == "==") { code <- GstOp::Eq as uint16; } $else $if (op == "!=") { code <- GstOp::Ne as uint16; }
+            $ret mk_node(arena, (GstExprKind::Compare as uint8), code, &kids, 5, 0);
+        }
+        $var: uint16 oc <- GstOp::Add as uint16;
+        $if (op == "-") { oc <- GstOp::Sub as uint16; } $else $if (op == "*") { oc <- GstOp::Mul as uint16; } $else $if (op == "/") { oc <- GstOp::Div as uint16; }
+        $else $if (op == "**" || op == "^") { oc <- GstOp::Pow as uint16; } $else $if (op == "//") { oc <- GstOp::FloorDiv as uint16; } $else $if (op == "%") { oc <- GstOp::Mod as uint16; }
+        $ret mk_node(arena, (GstExprKind::Binary as uint8), oc, &kids, 0, rk);
+    }
+
+    $mtd: parse_unary(arena: &AstArena) -> Result[uint32, GstFault] {
+        $if ($cslf.is_op("-")) {
+            $cslf.next();
+            # unary minus binds looser than ** : -x**2 == -(x**2)
+            $var: Result[uint32, GstFault] r <- $cslf.parse_expr(arena, 5);
+            $match: r {
+                Result[uint32, GstFault]::Err(e) => { $ret Result[uint32, GstFault]::Err(e); },
+                Result[uint32, GstFault]::Ok(v) => {
+                    $var: $list[uint32] kids <- [v];
+                    $ret Result[uint32, GstFault]::Ok(mk_node(arena, (GstExprKind::Unary as uint8), (GstOp::Neg as uint16), &kids, 0, arena.nodes[v as uint64].rank));
+                }
+            }
+        }
+        $if ($cslf.is_op("+")) { $cslf.next(); $ret $cslf.parse_unary(arena); }
+        $if ($cslf.is_op("!")) {
+            $cslf.next();
+            $var: Result[uint32, GstFault] r2 <- $cslf.parse_unary(arena);
+            $match: r2 {
+                Result[uint32, GstFault]::Err(e) => { $ret Result[uint32, GstFault]::Err(e); },
+                Result[uint32, GstFault]::Ok(v) => {
+                    $var: $list[uint32] kids <- [v];
+                    $ret Result[uint32, GstFault]::Ok(mk_node(arena, (GstExprKind::Unary as uint8), (GstOp::Not as uint16), &kids, 5, 0));
+                }
+            }
+        }
+        $ret $cslf.parse_postfix(arena);
+    }
+
+    $mtd: parse_args(arena: &AstArena) -> Result[$list[uint32], GstFault] {
+        $var: $list[uint32] args <- [];
+        $if ($cslf.is_op(")")) { $ret Result[$list[uint32], GstFault]::Ok(args); }
+        $loop {
+            $var: Result[uint32, GstFault] r <- $cslf.parse_expr(arena, 1);
+            $match: r {
+                Result[uint32, GstFault]::Err(e) => { $ret Result[$list[uint32], GstFault]::Err(e); },
+                Result[uint32, GstFault]::Ok(v) => { args.push(v); }
+            }
+            $if ($cslf.is_op(",")) { $cslf.next(); $continue; }
+            $break;
+        }
+        $ret Result[$list[uint32], GstFault]::Ok(args);
+    }
+
+    $mtd: parse_postfix(arena: &AstArena) -> Result[uint32, GstFault] {
+        $var: Result[uint32, GstFault] pr <- $cslf.parse_primary(arena);
+        $var: uint32 cur <- 0;
+        $match: pr {
+            Result[uint32, GstFault]::Err(e) => { $ret Result[uint32, GstFault]::Err(e); },
+            Result[uint32, GstFault]::Ok(v) => { cur <- v; }
+        }
+        $loop {
+            $if ($cslf.is_op("[")) {
+                $cslf.next();
+                $var: Result[uint32, GstFault] ir <- $cslf.parse_expr(arena, 1);
+                $var: uint32 idx <- 0;
+                $match: ir {
+                    Result[uint32, GstFault]::Err(e) => { $ret Result[uint32, GstFault]::Err(e); },
+                    Result[uint32, GstFault]::Ok(v) => { idx <- v; }
+                }
+                $var: uint8 kind <- GstExprKind::Index as uint8;
+                $if ($cslf.is_op(":")) {
+                    $cslf.next();
+                    kind <- GstExprKind::Slice as uint8;
+                    $var: Result[uint32, GstFault] jr <- $cslf.parse_expr(arena, 1);
+                    $match: jr {
+                        Result[uint32, GstFault]::Err(e) => { $ret Result[uint32, GstFault]::Err(e); },
+                        Result[uint32, GstFault]::Ok(_) => {}
+                    }
+                }
+                $if (!$cslf.is_op("]")) { $ret Result[uint32, GstFault]::Err($cslf.fail("expected ]")); }
+                $cslf.next();
+                $var: $list[uint32] kids <- [cur, idx];
+                cur <- mk_node(arena, kind, 0, &kids, arena.nodes[cur as uint64].dtype, arena.nodes[cur as uint64].rank);
+                $continue;
+            }
+            $if ($cslf.is_op(".")) {
+                $cslf.next();
+                $var: Tok f <- $cslf.next();
+                $if (f.kind != TK_IDENT) { $ret Result[uint32, GstFault]::Err($cslf.fail("expected field name")); }
+                $var: $list[uint32] kids <- [cur];
+                cur <- mk_node(arena, (GstExprKind::FieldAccess as uint8), 0, &kids, arena.nodes[cur as uint64].dtype, 0);
+                arena.nodes[cur as uint64].name_sym <- name_index(arena, f.text);
+                $continue;
+            }
+            $break;
+        }
+        $ret Result[uint32, GstFault]::Ok(cur);
+    }
+
+    $mtd: parse_primary(arena: &AstArena) -> Result[uint32, GstFault] {
+        $var: Tok t <- $cslf.next();
+        $if (t.kind == TK_NUM) {
+            $var: $list[uint32] none <- [];
+            $var: uint32 id <- mk_node(arena, (GstExprKind::Literal as uint8), 0, &none, 0, 0);
+            arena.nodes[id as uint64].const_bits <- parse_f64(t.text).to_bits();
+            arena.nodes[id as uint64].origin <- ORIGIN_CONSTANT;
+            $ret Result[uint32, GstFault]::Ok(id);
+        }
+        $if (t.kind == TK_STR) {
+            $var: $list[uint32] none <- [];
+            $var: uint32 id <- mk_node(arena, (GstExprKind::Literal as uint8), 0, &none, 6, 0);
+            arena.nodes[id as uint64].name_sym <- name_index(arena, t.text);
+            arena.nodes[id as uint64].origin <- ORIGIN_CONSTANT;
+            $ret Result[uint32, GstFault]::Ok(id);
+        }
+        $if (t.kind == TK_OP && t.text == "(") {
+            $var: Result[uint32, GstFault] r <- $cslf.parse_expr(arena, 1);
+            $var: uint32 inner <- 0;
+            $match: r {
+                Result[uint32, GstFault]::Err(e) => { $ret Result[uint32, GstFault]::Err(e); },
+                Result[uint32, GstFault]::Ok(v) => { inner <- v; }
+            }
+            $if ($cslf.is_op(",")) {
+                $var: $list[uint32] parts <- [inner];
+                $while ($cslf.is_op(",")) {
+                    $cslf.next();
+                    $var: Result[uint32, GstFault] r2 <- $cslf.parse_expr(arena, 1);
+                    $match: r2 {
+                        Result[uint32, GstFault]::Err(e) => { $ret Result[uint32, GstFault]::Err(e); },
+                        Result[uint32, GstFault]::Ok(v) => { parts.push(v); }
+                    }
+                }
+                $if (!$cslf.is_op(")")) { $ret Result[uint32, GstFault]::Err($cslf.fail("expected )")); }
+                $cslf.next();
+                $ret Result[uint32, GstFault]::Ok(mk_node(arena, (GstExprKind::GroupTuple as uint8), 0, &parts, 0, max_rank(arena, &parts)));
+            }
+            $if (!$cslf.is_op(")")) { $ret Result[uint32, GstFault]::Err($cslf.fail("expected )")); }
+            $cslf.next();
+            $ret Result[uint32, GstFault]::Ok(inner);
+        }
+        $if (t.kind == TK_IDENT) {
+            $if ($cslf.is_op("(")) {
+                $cslf.next();
+                $var: Result[$list[uint32], GstFault] ar <- $cslf.parse_args(arena);
+                $var: $list[uint32] args <- [];
+                $match: ar {
+                    Result[$list[uint32], GstFault]::Err(e) => { $ret Result[uint32, GstFault]::Err(e); },
+                    Result[$list[uint32], GstFault]::Ok(v) => { args <- v; }
+                }
+                $if (!$cslf.is_op(")")) { $ret Result[uint32, GstFault]::Err($cslf.fail("expected )")); }
+                $cslf.next();
+                $var: uint8 kind <- GstExprKind::Call as uint8;
+                $if (t.text == "einsum") { kind <- GstExprKind::Einsum as uint8; }
+                $if (t.text == "eigval") { kind <- GstExprKind::EigVal as uint8; }
+                $if (t.text == "eigvec") { kind <- GstExprKind::EigVec as uint8; }
+                $if (t.text == "diagconv") { kind <- GstExprKind::DiagConv as uint8; }
+                $var: uint32 id <- mk_node(arena, kind, 0, &args, 0, max_rank(arena, &args));
+                arena.nodes[id as uint64].name_sym <- name_index(arena, t.text);
+                $ret Result[uint32, GstFault]::Ok(id);
+            }
+            $var: $list[uint32] none <- [];
+            $var: uint32 id <- mk_node(arena, (GstExprKind::Ident as uint8), 0, &none, 0, 0);
+            arena.nodes[id as uint64].name_sym <- name_index(arena, t.text);
+            $if (t.text == "pi" || t.text == "e") {
+                arena.nodes[id as uint64].expr_kind <- GstExprKind::Literal as uint8;
+                $var: float64 cv <- 3.141592653589793;
+                $if (t.text == "e") { cv <- 2.718281828459045; }
+                arena.nodes[id as uint64].const_bits <- cv.to_bits();
+                arena.nodes[id as uint64].origin <- ORIGIN_CONSTANT;
+                $ret Result[uint32, GstFault]::Ok(id);
+            }
+            $var: Option[EvalVar] ev <- $cslf.env.find(t.text);
+            $match: ev {
+                Option[EvalVar]::Some(v) => {
+                    arena.nodes[id as uint64].rank <- v.rank;
+                    arena.nodes[id as uint64].param_slot <- v.slot;
+                    $if (v.kind == 1) { arena.nodes[id as uint64].origin <- ORIGIN_PARAM; }
+                    $else $if (v.kind == 0) { arena.nodes[id as uint64].origin <- ORIGIN_INPUT; }
+                    $else { arena.nodes[id as uint64].origin <- ORIGIN_CONSTANT; }
+                },
+                Option[EvalVar]::None => { arena.nodes[id as uint64].origin <- ORIGIN_CONSTANT; }
+            }
+            $ret Result[uint32, GstFault]::Ok(id);
+        }
+        $ret Result[uint32, GstFault]::Err($cslf.fail("unexpected token"));
+    }
+}
+
+# text -> AST function (single output) appended to the arena; the result then follows stages A-E
+$fn: parse_eval_text(text: str, env: EvalEnv, max_bytes: uint32, arena: &AstArena, def_id: uint64) -> Result[AstFunction, GstFault] {
+    $var: Result[$list[Tok], GstFault] lr <- gst_lex(text, max_bytes);
+    $var: $list[Tok] toks <- [];
+    $match: lr {
+        Result[$list[Tok], GstFault]::Err(e) => { $ret Result[AstFunction, GstFault]::Err(e); },
+        Result[$list[Tok], GstFault]::Ok(v) => { toks <- v; }
+    }
+    $var: Parser p <- Parser { toks: toks, pos: 0, env: env };
+    $var: Result[uint32, GstFault] er <- p.parse_expr(arena, 1);
+    $var: uint32 root <- 0;
+    $match: er {
+        Result[uint32, GstFault]::Err(e) => { $ret Result[AstFunction, GstFault]::Err(e); },
+        Result[uint32, GstFault]::Ok(v) => { root <- v; }
+    }
+    $if (p.peek().kind != TK_END) {
+        $ret Result[AstFunction, GstFault]::Err(p.fail("trailing tokens"));
+    }
+    $var: $list[uint32] ins <- [];
+    $var: uint64 i <- 0;
+    $while (i < arena.nodes.len()) {
+        $if (arena.nodes[i].expr_kind <= 2 && arena.nodes[i].origin == ORIGIN_INPUT) { ins.push(i as uint32); }
+        i <- i + 1;
+    }
+    $ret Result[AstFunction, GstFault]::Ok(AstFunction { def_id: def_id, body_root: root, n_inputs: ins.len() as uint32, input_nodes: ins, output_nodes: [root], class_id: 0 });
+}
+
+# ---------------------------------------------------------------------------
+# §7 einsum: parse "i j, j k -> i k" and derive the backward equation symbolically
+# ---------------------------------------------------------------------------
+$struct: EinsumEq {
+    $list[str] ins;
+    str        out;
+}
+
+$struct: EinsumBackward {
+    str        eq;            # backward equation: einsum(eq, G, other operands...)
+    $list[str] broadcast;     # labels of A absent from the others and the output: adjoint broadcasts along them
+    $list[str] diag;          # labels repeated inside A: the adjoint is scattered onto the diagonal
+    uint8      needs_scatter;
+}
+
+$fn: strip_spaces(s: str) -> str {
+    $var: str o <- "";
+    $var: uint64 i <- 0;
+    $while (i < s.len()) {
+        $if (s.byte_at(i) != 32) { o <- o + s.slice(i, i + 1); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+
+$fn: split_on(s: str, sep: uint8) -> $list[str] {
+    $var: $list[str] parts <- [];
+    $var: uint64 st <- 0;
+    $var: uint64 i <- 0;
+    $while (i < s.len()) {
+        $if (s.byte_at(i) == sep) { parts.push(s.slice(st, i)); st <- i + 1; }
+        i <- i + 1;
+    }
+    parts.push(s.slice(st, s.len()));
+    $ret parts;
+}
+
+$fn: count_label(s: str, c: str) -> uint32 {
+    $var: uint32 k <- 0;
+    $var: uint64 i <- 0;
+    $while (i < s.len()) { $if (s.slice(i, i + 1) == c) { k <- k + 1; } i <- i + 1; }
+    $ret k;
+}
+
+$fn: unique_labels(s: str) -> str {
+    $var: str o <- "";
+    $var: uint64 i <- 0;
+    $while (i < s.len()) {
+        $var: str c <- s.slice(i, i + 1);
+        $if (count_label(o, c) == 0) { o <- o + c; }
+        i <- i + 1;
+    }
+    $ret o;
+}
+
+$fn: parse_einsum(eq: str) -> Result[EinsumEq, GstFault] {
+    $var: str e <- strip_spaces(eq);
+    $var: Option[uint64] arrow <- Option[uint64]::None;
+    $var: uint64 i <- 0;
+    $while (i + 1 < e.len()) {
+        $if (e.byte_at(i) == 45 && e.byte_at(i + 1) == 62) { arrow <- Option[uint64]::Some(i); $break; }
+        i <- i + 1;
+    }
+    $var: str lhs <- e;
+    $var: str rhs <- "";
+    $var: bool explicit <- false;
+    $match: arrow {
+        Option[uint64]::Some(p) => { lhs <- e.slice(0, p); rhs <- e.slice(p + 2, e.len()); explicit <- true; },
+        Option[uint64]::None => {}
+    }
+    $var: $list[str] ins <- split_on(lhs, 44);
+    $var: uint64 k <- 0;
+    $while (k < ins.len()) {
+        $var: uint64 j <- 0;
+        $while (j < ins[k].len()) {
+            $var: uint8 b <- ins[k].byte_at(j);
+            $if (!((b >= 97 && b <= 122) || (b >= 65 && b <= 90))) {
+                $ret Result[EinsumEq, GstFault]::Err(GstFault::at(GstError::GstEinsumBackwardFailed, GST_NONE_U32, "bad index label in einsum equation"));
+            }
+            j <- j + 1;
+        }
+        k <- k + 1;
+    }
+    $if (!explicit) {
+        # implicit output: labels occurring exactly once over all operands, alphabetical
+        $var: str all <- "";
+        k <- 0;
+        $while (k < ins.len()) { all <- all + ins[k]; k <- k + 1; }
+        $var: str once <- "";
+        $var: uint8 c <- 65;
+        $while (c < 123) {
+            $var: str ch <- "";
+            $if (c <= 90 || c >= 97) {
+                $var: $list[str] alpha <- ["A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z"];
+                $if (c <= 90) { ch <- alpha[(c - 65) as uint64]; }
+                $else {
+                    $var: $list[str] low <- ["a","b","c","d","e","f","g","h","i","j","k","l","m","n","o","p","q","r","s","t","u","v","w","x","y","z"];
+                    ch <- low[(c - 97) as uint64];
+                }
+                $if (count_label(all, ch) == 1) { once <- once + ch; }
+            }
+            c <- c + 1;
+        }
+        rhs <- once;
+    }
+    $ret Result[EinsumEq, GstFault]::Ok(EinsumEq { ins: ins, out: rhs });
+}
+
+# backward wrt operand `wrt`: eq_A = "<out>,<other operands> -> <A's unique labels>"
+$fn: einsum_backward(eq: &EinsumEq, wrt: uint32) -> Result[EinsumBackward, GstFault] {
+    $if (wrt as uint64 >= eq.ins.len()) {
+        $ret Result[EinsumBackward, GstFault]::Err(GstFault::at(GstError::GstEinsumBackwardFailed, wrt, "operand index out of range"));
+    }
+    $var: str a <- eq.ins[wrt as uint64];
+    $var: str others <- "";
+    $var: str lhs <- eq.out;
+    $var: uint64 k <- 0;
+    $while (k < eq.ins.len()) {
+        $if (k != wrt as uint64) { lhs <- lhs + "," + eq.ins[k]; others <- others + eq.ins[k]; }
+        k <- k + 1;
+    }
+    # every output label must come from some operand, else the einsum itself is ill-formed
+    $var: uint64 i <- 0;
+    $while (i < eq.out.len()) {
+        $var: str c <- eq.out.slice(i, i + 1);
+        $var: uint32 total <- 0;
+        $var: uint64 q <- 0;
+        $while (q < eq.ins.len()) { total <- total + count_label(eq.ins[q], c); q <- q + 1; }
+        $if (total == 0) {
+            $ret Result[EinsumBackward, GstFault]::Err(GstFault::at(GstError::GstEinsumBackwardFailed, wrt, "output label absent from all operands"));
+        }
+        i <- i + 1;
+    }
+    $var: str ua <- unique_labels(a);
+    $var: $list[str] bcast <- [];
+    $var: $list[str] diag <- [];
+    $var: str target <- "";
+    i <- 0;
+    $while (i < ua.len()) {
+        $var: str c <- ua.slice(i, i + 1);
+        $if (count_label(a, c) > 1) { diag.push(c); }
+        $if (count_label(others, c) == 0 && count_label(eq.out, c) == 0) { bcast.push(c); } $else { target <- target + c; }
+        i <- i + 1;
+    }
+    $ret Result[EinsumBackward, GstFault]::Ok(EinsumBackward { eq: lhs + "->" + target, broadcast: bcast, diag: diag, needs_scatter: (diag.len() > 0) as uint8 });
+}
+
+$export: $all;

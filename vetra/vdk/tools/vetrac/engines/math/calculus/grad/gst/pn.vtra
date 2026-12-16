@@ -1,0 +1,796 @@
+$lang: 6;
+# ============================================================================
+# GST PLANNING (§8): activity analysis, minimal residual sets, CSE, elementwise-chain fusion, adjoint slot
+# coloring, schedule, checkpoint policies (Sqrt / Binomial), derivative-method dispatch (8.7), derivative
+# clean-up (8.8), kernel profile (8.9), plan hashing and path-cut (E6003) detection (§10).
+# Location: vetra/vdk/tools/vetrac/engines/math/calculus/grad/gst/pn.vtra
+# ============================================================================
+
+$import: ./ty::{
+    GstDiffKind, GstFlag, GstNodeHot, GradMode, GstMethod, GradQuality, GradPlan, GradPlanStep, ParamTarget,
+    LoopCheckpointPolicy, FunctionGradSummary, GstConfig, GstStats, GstError, GstFault, JacKind, CostClass, GST_NONE_U32, gst_insert
+};
+$import: ./dp::{ AstArena, RuleRef, rule_traits_of, GradientTree };
+$import: ./tr::{ GradShadowTree, StmtRecord, is_active_kind };
+$import: ./mt::{ node_head };
+
+# ---------------------------------------------------------------------------
+# bitsets over the region index (8.1): one linear sweep each, bit-parallel in 64-bit words
+# ---------------------------------------------------------------------------
+$struct: BitSet {
+    $list[uint64] words;
+    uint32        n;
+}
+
+$impl: BitSet {
+    $fn: new(n: uint32) -> BitSet {
+        $var: $list[uint64] w <- [];
+        $var: uint64 k <- ((n as uint64) + 63) // 64;
+        $var: uint64 i <- 0;
+        $while (i < k) { w.push(0); i <- i + 1; }
+        $ret BitSet { words: w, n: n };
+    }
+
+    $mtd: set(i: uint32) -> void { $cslf.words[(i // 64) as uint64] <- $cslf.words[(i // 64) as uint64] | (1 <&s ((i % 64) as uint64)); }
+    $mtd: get(i: uint32) -> bool { $ret (($cslf.words[(i // 64) as uint64] >&s ((i % 64) as uint64)) & 1) == 1; }
+
+    $mtd: and_with(o: BitSet) -> BitSet {
+        $var: BitSet r <- BitSet::new($cslf.n);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.words.len()) { r.words[i] <- $cslf.words[i] & o.words[i]; i <- i + 1; }
+        $ret r;
+    }
+
+    $mtd: count() -> uint32 {
+        $var: uint32 c <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.words.len()) {
+            $var: uint64 w <- $cslf.words[i];
+            $while (w != 0) { w <- w & (w - 1); c <- c + 1; }
+            i <- i + 1;
+        }
+        $ret c;
+    }
+}
+
+$struct: Activity {
+    BitSet varied;       # depends on an active input through any node
+    BitSet diff_varied;  # depends on an active input through differentiable nodes only
+    BitSet useful;       # reaches an output being differentiated
+    BitSet active;       # diff_varied and useful
+    uint32 n_active;
+}
+
+# wrt_slots empty = every param / input leaf is active
+$fn: is_wrt(tree: &GradShadowTree, r: uint32, wrt: &$list[uint32]) -> bool {
+    $if (tree.expr_kind[r as uint64] > 2 || tree.n_child[r as uint64] != 0) { $ret false; }
+    $if (tree.hot[r as uint64].diff_kind != 1) { $ret false; }
+    $if (wrt.len() == 0) { $ret true; }
+    $var: uint64 i <- 0;
+    $while (i < wrt.len()) { $if (wrt[i] == tree.param_slot[r as uint64]) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+
+# §8.1 + §10: activity; reports E6003 when the only paths from a param to the output cross a Discrete / Opaque node
+$fn: gst_activity(tree: &GradShadowTree, wrt: &$list[uint32], cfg: GstConfig) -> Result[Activity, GstFault] {
+    $var: uint32 n <- tree.region_nodes;
+    $var: BitSet varied <- BitSet::new(n);
+    $var: BitSet dvar <- BitSet::new(n);
+    $var: BitSet useful <- BitSet::new(n);
+    $var: uint32 r <- 0;
+    $while (r < n) {
+        $var: bool leaf <- is_wrt(tree, r, wrt);
+        $var: bool anyv <- leaf;
+        $var: bool anyd <- leaf;
+        $var: uint32 c <- 0;
+        $while (c < tree.n_child[r as uint64] as uint32) {
+            $var: uint32 ch <- tree.child(r, c);
+            $if (varied.get(ch)) { anyv <- true; }
+            $if (dvar.get(ch)) { anyd <- true; }
+            c <- c + 1;
+        }
+        $var: uint8 dk <- tree.hot[r as uint64].diff_kind;
+        $if (anyv && dk != 3) { varied.set(r); }
+        $if (anyv && dk != 3) { $if (leaf) { dvar.set(r); } }
+        $if (anyd && (dk == 1 || dk == 2)) { dvar.set(r); }
+        r <- r + 1;
+    }
+    $var: uint64 oi <- 0;
+    $while (oi < tree.outputs.len()) { useful.set(tree.outputs[oi]); oi <- oi + 1; }
+    r <- n;
+    $while (r > 0) {
+        r <- r - 1;
+        $if (!useful.get(r)) { $continue; }
+        $var: uint8 dk <- tree.hot[r as uint64].diff_kind;
+        $if (dk == 0) { $continue; }
+        $var: uint32 c <- 0;
+        $while (c < tree.n_child[r as uint64] as uint32) { useful.set(tree.child(r, c)); c <- c + 1; }
+    }
+    $var: BitSet act <- dvar.and_with(useful);
+    # E6003: a param reaches the output structurally but not differentiably
+    $var: BitSet structural <- varied.and_with(useful);
+    r <- 0;
+    $while (r < n) {
+        $if (structural.get(r) && !act.get(r) && is_wrt(tree, r, wrt) == false) {
+            $var: uint8 dk <- tree.hot[r as uint64].diff_kind;
+            $if ((dk == 4 || dk == 6) && child_active_feeds(tree, &act, r)) {
+                $ret Result[Activity, GstFault]::Err(GstFault::at(GstError::GradientPathCut, tree.ast_of[r as uint64], "Discrete/Opaque node on a param-to-loss path"));
+            }
+        }
+        r <- r + 1;
+    }
+    # active leaf parameters whose path to the output is cut entirely
+    r <- 0;
+    $var: uint32 inputs_total <- 0;
+    $var: uint32 inputs_alive <- 0;
+    $while (r < n) {
+        $if (is_wrt(tree, r, wrt)) {
+            inputs_total <- inputs_total + 1;
+            $if (act.get(r)) { inputs_alive <- inputs_alive + 1; }
+            $if (!act.get(r) && structural.get(r)) {
+                $var: Option[uint32] cut <- find_cut(tree, &act, r);
+                $match: cut {
+                    Option[uint32]::Some(cn) => { $ret Result[Activity, GstFault]::Err(GstFault::at(GstError::GradientPathCut, tree.ast_of[cn as uint64], "gradient path cut between param and loss")); },
+                    Option[uint32]::None => {}
+                }
+            }
+        }
+        r <- r + 1;
+    }
+    # opaque callee on an active path (E6130) and nodes without any rule (E6131)
+    r <- 0;
+    $while (r < n) {
+        $if (act.get(r) || (useful.get(r) && varied.get(r))) {
+            $var: GstNodeHot h <- tree.hot[r as uint64];
+            $if (h.diff_kind == 6 && h.match_source == 0 && cfg.allow_numeric_fallback == 0) {
+                $ret Result[Activity, GstFault]::Err(GstFault::at(GstError::GstOpaqueOnActivePath, tree.ast_of[r as uint64], "opaque callee on an active path"));
+            }
+            $if (act.get(r) && h.match_source == 0 && tree.n_child[r as uint64] > 0 && h.diff_kind != 6) {
+                $ret Result[Activity, GstFault]::Err(GstFault::at(GstError::GstNoRuleForNode, tree.ast_of[r as uint64], "no catalog leaf or structural rule for an active node"));
+            }
+        }
+        r <- r + 1;
+    }
+    $var: Activity a <- Activity { varied: varied, diff_varied: dvar, useful: useful, active: act, n_active: act.count() };
+    $ret Result[Activity, GstFault]::Ok(a);
+}
+
+$fn: child_active_feeds(tree: &GradShadowTree, act: &BitSet, r: uint32) -> bool {
+    $var: uint32 c <- 0;
+    $while (c < tree.n_child[r as uint64] as uint32) { $if (act.get(tree.child(r, c))) { $ret true; } c <- c + 1; }
+    $ret false;
+}
+
+# first Discrete / Opaque node on any path from leaf r toward the outputs
+$fn: find_cut(tree: &GradShadowTree, act: &BitSet, leaf: uint32) -> Option[uint32] {
+    $var: uint32 n <- tree.region_nodes;
+    $var: uint32 r <- leaf + 1;
+    $var: BitSet reach <- BitSet::new(n);
+    reach.set(leaf);
+    $while (r < n) {
+        $var: uint32 c <- 0;
+        $var: bool hit <- false;
+        $while (c < tree.n_child[r as uint64] as uint32) { $if (reach.get(tree.child(r, c))) { hit <- true; } c <- c + 1; }
+        $if (hit) {
+            reach.set(r);
+            $var: uint8 dk <- tree.hot[r as uint64].diff_kind;
+            $if (dk == 4 || dk == 6) { $ret Option[uint32]::Some(r); }
+        }
+        r <- r + 1;
+    }
+    $ret Option[uint32]::None;
+}
+
+# ---------------------------------------------------------------------------
+# §8.2 minimal residual sets, §8.3 CSE, §8.4 chain fusion
+# ---------------------------------------------------------------------------
+$const: uint64 ELEMS_PER_RANK <- 1024;
+
+$fn: node_elems(rank: uint8) -> uint64 {
+    $var: uint64 e <- 1;
+    $var: uint8 i <- 0;
+    $while (i < rank) { e <- e * ELEMS_PER_RANK; i <- i + 1; }
+    $ret e;
+}
+
+$fn: dtype_bytes(d: uint8) -> uint64 {
+    $if (d == 1) { $ret 8; }
+    $if (d == 2 || d == 3) { $ret 2; }
+    $if (d == 5) { $ret 1; }
+    $ret 4;
+}
+
+$fn: node_bytes(tree: &GradShadowTree, r: uint32) -> uint64 {
+    $ret node_elems(tree.rank[r as uint64]) * dtype_bytes(tree.dtype[r as uint64]);
+}
+
+$struct: ResidualSet {
+    $list[uint32] nodes;          # forward values to keep, deduplicated by hash-cons id
+    uint64        bytes;
+    $list[uint8]  kinds;          # parallel: ResidualKind actually kept for the node
+}
+
+# planner choice (8.5): cheap-but-large residuals are recomputed, expensive-but-small ones are saved
+$fn: choose_residual(kind: uint8, cost: uint8, bytes: uint64, recompute_threshold: uint64) -> uint8 {
+    $if (kind == 4 || kind == 5) { $ret kind; }
+    $if (kind != 0 && cost <= 1 && bytes >= recompute_threshold) { $ret 6; }
+    $ret kind;
+}
+
+$fn: gst_residuals(tree: &GradShadowTree, act: &Activity, recompute_threshold: uint64) -> ResidualSet {
+    $var: ResidualSet rs <- ResidualSet { nodes: [], bytes: 0, kinds: [] };
+    $var: $list[uint32] seen_hc <- [];
+    $var: uint32 r <- 0;
+    $while (r < tree.region_nodes) {
+        $if (!act.active.get(r) || tree.n_child[r as uint64] == 0) { r <- r + 1; $continue; }
+        $var: uint8 kind <- tree.hot[r as uint64].residual;
+        $var: RuleRef none <- RuleRef::none();
+        $var: uint8 cost <- 1;
+        $var: uint8 k2 <- choose_residual(kind, cost, node_bytes(tree, r), recompute_threshold);
+        tree.hot[r as uint64].residual <- k2;
+        $if (k2 == 6) { tree.hot[r as uint64].flags <- tree.hot[r as uint64].flags | (GstFlag::Recompute as uint16); r <- r + 1; $continue; }
+        $var: $list[uint32] want <- [];
+        $if (k2 == 2 || k2 == 3) { want.push(r); }
+        $if (k2 == 1 || k2 == 3 || k2 == 5) {
+            $var: uint32 c <- 0;
+            $while (c < tree.n_child[r as uint64] as uint32) {
+                $var: uint32 ch <- tree.child(r, c);
+                $if (act.active.get(ch) || tree.hot[ch as uint64].diff_kind == 0) { want.push(ch); }
+                c <- c + 1;
+            }
+        }
+        $var: uint64 w <- 0;
+        $while (w < want.len()) {
+            $var: uint32 node <- want[w];
+            $var: uint32 hcid <- tree.hc[node as uint64];
+            $var: bool dup <- false;
+            $var: uint64 s <- 0;
+            $while (s < seen_hc.len()) { $if (seen_hc[s] == hcid) { dup <- true; $break; } s <- s + 1; }
+            $if (!dup) {
+                seen_hc.push(hcid);
+                rs.nodes.push(node);
+                rs.kinds.push(k2);
+                $var: uint64 b <- node_bytes(tree, node);
+                $if (k2 == 4) { b <- (node_elems(tree.rank[node as uint64]) + 7) // 8; }
+                rs.bytes <- rs.bytes + b;
+                tree.hot[node as uint64].flags <- tree.hot[node as uint64].flags | (GstFlag::Residual as uint16);
+            }
+            w <- w + 1;
+        }
+        r <- r + 1;
+    }
+    $ret rs;
+}
+
+# fan-out per hash-cons id over active consumers: > 1 means the adjoint accumulates (8.3)
+$fn: gst_fanout(tree: &GradShadowTree, act: &Activity) -> $list[uint32] {
+    $var: $list[uint32] fan <- [];
+    $var: uint32 i <- 0;
+    $while (i < tree.region_nodes) { fan.push(0); i <- i + 1; }
+    $var: uint32 r <- 0;
+    $while (r < tree.region_nodes) {
+        $if (act.active.get(r)) {
+            $var: uint32 c <- 0;
+            $while (c < tree.n_child[r as uint64] as uint32) {
+                $var: uint32 ch <- tree.child(r, c);
+                $if (act.active.get(ch)) { fan[ch as uint64] <- fan[ch as uint64] + 1; }
+                c <- c + 1;
+            }
+        }
+        r <- r + 1;
+    }
+    # equal hash-cons ids are one adjoint: merge their fan-out onto the first occurrence
+    $var: uint32 a <- 0;
+    $while (a < tree.region_nodes) {
+        $if (fan[a as uint64] > 0) {
+            $var: uint32 b <- a + 1;
+            $while (b < tree.region_nodes) {
+                $if (tree.hc[b as uint64] == tree.hc[a as uint64] && fan[b as uint64] > 0) { fan[a as uint64] <- fan[a as uint64] + fan[b as uint64]; fan[b as uint64] <- 0; }
+                b <- b + 1;
+            }
+        }
+        a <- a + 1;
+    }
+    $ret fan;
+}
+
+# 8.4: a node is chain-fusable if its leaf is Scalar / Diagonal and it has exactly one active consumer and one active child
+$fn: chain_fusable(tree: &GradShadowTree, act: &Activity, fan: &$list[uint32], head_jac: &$list[uint8], r: uint32) -> bool {
+    $if (!act.active.get(r)) { $ret false; }
+    $if (head_jac[r as uint64] > 1) { $ret false; }
+    $if (fan[r as uint64] > 1) { $ret false; }
+    $if (tree.n_child[r as uint64] != 1) { $ret false; }
+    $ret true;
+}
+
+# ---------------------------------------------------------------------------
+# schedule, steps, slots (8.5)
+# ---------------------------------------------------------------------------
+$struct: SlotInterval {
+    uint32 node;
+    uint32 start;      # step index that first writes the adjoint
+    uint32 end;        # step index that consumes it
+    uint32 slot;
+}
+
+# greedy interval colouring: peak slots equal the maximum overlap, not the sum
+$fn: color_intervals(iv: &$list[SlotInterval]) -> uint32 {
+    $var: uint64 n <- iv.len();
+    # order by start (stable insertion sort; n is the number of active adjoints)
+    $var: $list[uint32] ord <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 pos <- 0;
+        $while (pos < ord.len() && iv[ord[pos] as uint64].start <= iv[i].start) { pos <- pos + 1; }
+        gst_insert(&mut ord, pos, i as uint32);
+        i <- i + 1;
+    }
+    $var: $list[uint32] slot_end <- [];      # end step of the interval currently holding each slot
+    $var: uint64 q <- 0;
+    $while (q < ord.len()) {
+        $var: uint64 id <- ord[q] as uint64;
+        $var: uint32 st <- iv[id].start;
+        $var: Option[uint64] pick <- Option[uint64]::None;
+        $var: uint64 s <- 0;
+        $while (s < slot_end.len()) {
+            $if (slot_end[s] < st) { pick <- Option[uint64]::Some(s); $break; }
+            s <- s + 1;
+        }
+        $match: pick {
+            Option[uint64]::Some(sl) => { iv[id].slot <- sl as uint32; slot_end[sl] <- iv[id].end; },
+            Option[uint64]::None => { iv[id].slot <- slot_end.len() as uint32; slot_end.push(iv[id].end); }
+        }
+        q <- q + 1;
+    }
+    $ret slot_end.len() as uint32;
+}
+
+# ---------------------------------------------------------------------------
+# loop checkpoint policies (8.5): StoreAll, Sqrt, Binomial (Revolve)
+# ---------------------------------------------------------------------------
+$fn: isqrt_ceil(t: uint64) -> uint64 {
+    $var: uint64 s <- 1;
+    $while (s * s < t) { s <- s + 1; }
+    $ret s;
+}
+
+$fn: binom(n: uint64, k: uint64) -> uint64 {
+    $if (k > n) { $ret 0; }
+    $var: uint64 kk <- k;
+    $if (n - k < kk) { kk <- n - k; }
+    $var: uint64 r <- 1;
+    $var: uint64 i <- 1;
+    $while (i <= kk) { r <- r * (n - kk + i) // i; i <- i + 1; }
+    $ret r;
+}
+
+# smallest repetition number r such that C(c + r, c) >= steps (Revolve: steps reversible with c snapshots, r sweeps)
+$fn: revolve_reps(steps: uint64, c: uint64) -> uint64 {
+    $if (c == 0) { $ret steps; }
+    $var: uint64 r <- 0;
+    $while (binom(c + r, c) < steps && r < 1000000) { r <- r + 1; }
+    $ret r;
+}
+
+$struct: CkptSchedule {
+    uint32 snapshots;        # stored states
+    uint64 extra_forward;    # extra forward steps incurred
+    uint32 interval;         # Sqrt: snapshot spacing
+}
+
+$fn: plan_loop_checkpoint(policy: LoopCheckpointPolicy, steps: uint64) -> CkptSchedule {
+    $if (policy.kind == 0) { $ret CkptSchedule { snapshots: steps as uint32, extra_forward: 0, interval: 1 }; }
+    $if (policy.kind == 1) {
+        $var: uint64 s <- isqrt_ceil(steps);
+        $ret CkptSchedule { snapshots: (2 * s) as uint32, extra_forward: steps, interval: s as uint32 };
+    }
+    $var: uint64 r <- revolve_reps(steps, policy.budget as uint64);
+    $ret CkptSchedule { snapshots: policy.budget, extra_forward: r * steps, interval: 0 };
+}
+
+# ---------------------------------------------------------------------------
+# §8.7 derivative-method dispatch: the cost model picks a method per function and requested order
+# ---------------------------------------------------------------------------
+$struct: MethodCtx {
+    uint32 n_active;          # active inputs (activity analysis)
+    uint32 m_out;             # outputs
+    uint32 order;             # derivative order requested
+    uint8  implicit_node;     # node marked $implicit / recognised solver loop
+    uint8  fixed_point;
+    uint8  large_m;
+    uint8  sparse_pattern;
+    uint8  analytic_blackbox;
+    uint8  black_box;
+    uint8  piecewise;
+    uint8  zero_grad_ae;      # step / round / argmax with a declared surrogate
+    uint8  symmetric_pd;
+    uint32 tangent_lanes;     # W
+    uint64 c_fwd;
+    uint64 c_rev;
+}
+
+$fn: ceil_div(a: uint64, b: uint64) -> uint64 {
+    $if (b == 0) { $ret a; }
+    $ret (a + b - 1) // b;
+}
+
+$fn: choose_method(c: MethodCtx) -> uint8 {
+    # (1) an implicit node is never differentiated through its iterations
+    $if (c.implicit_node == 1) {
+        $if (c.large_m == 1) { $ret 4; }
+        $ret 3;
+    }
+    $if (c.fixed_point == 1) { $ret 5; }
+    # (2) order two with a scalar objective: forward-over-reverse Hessian-vector products
+    $if (c.order == 2 && c.m_out == 1) { $ret 6; }
+    $if (c.order >= 3) { $ret 7; }
+    $if (c.analytic_blackbox == 1) { $ret 8; }
+    $if (c.zero_grad_ae == 1) { $ret 10; }
+    $if (c.black_box == 1 && c.n_active > 64) { $ret 11; }
+    $if (c.piecewise == 1 && c.n_active <= 1) { $ret 9; }
+    $if (c.sparse_pattern == 1) { $ret 2; }
+    # mode auto-selection: min(ceil(n_active / W) * C_fwd, C_rev); ties go to reverse for determinism
+    $var: uint64 w <- c.tangent_lanes as uint64;
+    $if (w == 0) { w <- 4; }
+    $var: uint64 fwd <- ceil_div(c.n_active as uint64, w) * c.c_fwd;
+    $if (fwd < c.c_rev) { $ret 0; }
+    $ret 1;
+}
+
+$fn: method_quality(m: uint8) -> uint8 {
+    $if (m == 10) { $ret 1; }          # Surrogate: Biased
+    $if (m == 11) { $ret 2; }          # Spsa: Stochastic
+    $if (m == 8) { $ret 3; }           # ComplexStep: flagged
+    $ret 0;
+}
+
+# surrogate table (8.7): declared rational / sigmoid / hard-tanh / clipped surrogates of a 0-to-1 step
+$fn: surrogate_grad(table: uint8, x: float64, beta: float64) -> float64 {
+    $if (table == 0) {
+        $var: float64 ax <- beta * x;
+        $if (ax < 0.0) { ax <- 0.0 - ax; }
+        $var: float64 d <- 1.0 + ax;
+        $ret 0.5 * beta / (d * d);
+    }
+    $if (table == 1) {
+        $var: float64 e <- 1.0 / (1.0 + gst_exp(0.0 - beta * x));
+        $ret beta * e * (1.0 - e);
+    }
+    $if (table == 2) {
+        $if (x > -1.0 && x < 1.0) { $ret beta; }
+        $ret 0.0;
+    }
+    $if (x > -0.5 && x < 0.5) { $ret beta; }
+    $ret 0.0;
+}
+
+$fn: gst_exp(x: float64) -> float64 {
+    # range-reduced series (used only by the surrogate table; the value kernels of 8.9 are separate)
+    $var: float64 k <- 0.0;
+    $var: float64 y <- x;
+    $while (y > 0.5) { y <- y - 0.6931471805599453; k <- k + 1.0; }
+    $while (y < -0.5) { y <- y + 0.6931471805599453; k <- k - 1.0; }
+    $var: float64 t <- 1.0;
+    $var: float64 s <- 1.0;
+    $var: uint32 i <- 1;
+    $while (i < 14) { t <- t * y / (i as float64); s <- s + t; i <- i + 1; }
+    $while (k > 0.0) { s <- s * 2.0; k <- k - 1.0; }
+    $while (k < 0.0) { s <- s / 2.0; k <- k + 1.0; }
+    $ret s;
+}
+
+# ---------------------------------------------------------------------------
+# §8.8 derivative clean-up on the emitted derivative DAG
+# ---------------------------------------------------------------------------
+$enum: DOp : uint8 { Const <- 0, Var <- 1, Add <- 2, Sub <- 3, Mul <- 4, Div <- 5, Neg <- 6, Fma <- 7, Call <- 8 }
+
+$struct: DNode {
+    uint8   op;
+    uint32  a;
+    uint32  b;
+    uint32  c;
+    float64 val;
+    uint32  sym;
+}
+
+$struct: DerivDag {
+    $list[DNode] nodes;
+}
+
+$impl: DerivDag {
+    $fn: new() -> DerivDag { $ret DerivDag { nodes: [] }; }
+
+    $mtd: add(n: DNode) -> uint32 {
+        # global value numbering of identical sub-DAGs
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes.len()) {
+            $var: DNode m <- $cslf.nodes[i];
+            $if (m.op == n.op && m.a == n.a && m.b == n.b && m.c == n.c && m.sym == n.sym && m.val == n.val) { $ret i as uint32; }
+            i <- i + 1;
+        }
+        $cslf.nodes.push(n);
+        $ret ($cslf.nodes.len() - 1) as uint32;
+    }
+
+    $mtd: is_const(id: uint32, v: float64) -> bool { $ret $cslf.nodes[id as uint64].op == 0 && $cslf.nodes[id as uint64].val == v; }
+
+    $mtd: konst(v: float64) -> uint32 { $ret $cslf.add(DNode { op: 0, a: 0, b: 0, c: 0, val: v, sym: 0 }); }
+
+    # 0 * x -> 0, x + 0 -> x, 1 * x -> x, x - 0 -> x, constant folding of seeds
+    $mtd: mul(a: uint32, b: uint32) -> uint32 {
+        $if ($cslf.is_const(a, 0.0) || $cslf.is_const(b, 0.0)) { $ret $cslf.konst(0.0); }
+        $if ($cslf.is_const(a, 1.0)) { $ret b; }
+        $if ($cslf.is_const(b, 1.0)) { $ret a; }
+        $if ($cslf.nodes[a as uint64].op == 0 && $cslf.nodes[b as uint64].op == 0) { $ret $cslf.konst($cslf.nodes[a as uint64].val * $cslf.nodes[b as uint64].val); }
+        $ret $cslf.add(DNode { op: 4, a: a, b: b, c: 0, val: 0.0, sym: 0 });
+    }
+
+    $mtd: add_n(a: uint32, b: uint32) -> uint32 {
+        $if ($cslf.is_const(a, 0.0)) { $ret b; }
+        $if ($cslf.is_const(b, 0.0)) { $ret a; }
+        $if ($cslf.nodes[a as uint64].op == 0 && $cslf.nodes[b as uint64].op == 0) { $ret $cslf.konst($cslf.nodes[a as uint64].val + $cslf.nodes[b as uint64].val); }
+        $ret $cslf.add(DNode { op: 2, a: a, b: b, c: 0, val: 0.0, sym: 0 });
+    }
+
+    $mtd: sub_n(a: uint32, b: uint32) -> uint32 {
+        $if ($cslf.is_const(b, 0.0)) { $ret a; }
+        $if ($cslf.nodes[a as uint64].op == 0 && $cslf.nodes[b as uint64].op == 0) { $ret $cslf.konst($cslf.nodes[a as uint64].val - $cslf.nodes[b as uint64].val); }
+        $ret $cslf.add(DNode { op: 3, a: a, b: b, c: 0, val: 0.0, sym: 0 });
+    }
+
+    $mtd: neg_n(a: uint32) -> uint32 {
+        $if ($cslf.nodes[a as uint64].op == 0) { $ret $cslf.konst(0.0 - $cslf.nodes[a as uint64].val); }
+        $ret $cslf.add(DNode { op: 6, a: a, b: 0, c: 0, val: 0.0, sym: 0 });
+    }
+
+    $mtd: len() -> uint32 { $ret $cslf.nodes.len() as uint32; }
+}
+
+# ---------------------------------------------------------------------------
+# §8.9 kernel profile: lane widths, accuracy classes, constants pools as hex bit patterns
+# ---------------------------------------------------------------------------
+$enum: UlpClass : uint8 { Class05 <- 0, Class10 <- 1, Class35 <- 2 }
+$enum: IsaFamily : uint8 { Sse <- 0, Neon <- 1, Avx2 <- 2, Avx512 <- 3 }
+
+$struct: KernelProfile {
+    uint8  isa;
+    uint8  ulp_class;
+    uint8  elem_bytes;       # 2 f16/bf16 (computed in f32 lanes), 4 f32, 8 f64
+    uint8  fma;
+    uint8  reproducible;     # explicit fma, contraction off
+}
+
+# lanes = register width / compute-element size; f16 / bf16 widen to f32 lanes
+$fn: kernel_lanes(p: KernelProfile) -> uint32 {
+    $var: uint32 width <- 128;
+    $if (p.isa == 2) { width <- 256; }
+    $if (p.isa == 3) { width <- 512; }
+    $var: uint32 eb <- p.elem_bytes as uint32;
+    $if (eb == 2) { eb <- 4; }
+    $ret width // (eb * 8);
+}
+
+$struct: KernelDesc {
+    str    name;
+    str    reduction;
+    uint8  poly_degree;
+    uint8  companion_extra_ops;
+    float64 ulp_f32;
+}
+
+$fn: kernel_table() -> $list[KernelDesc] {
+    $var: $list[KernelDesc] t <- [];
+    t.push(KernelDesc { name: "exp", reduction: "n=round(x*log2e); r=x-n*ln2 (two FMAs, 355/512 and -2.12194440e-4); 2^n by exponent insertion", poly_degree: 7, companion_extra_ops: 0, ulp_f32: 1.21 });
+    t.push(KernelDesc { name: "log", reduction: "integer split with 0x3f3504f3; r=m-1 in [-0.2929, 0.4142]", poly_degree: 8, companion_extra_ops: 1, ulp_f32: 0.91 });
+    t.push(KernelDesc { name: "sin", reduction: "k=round(2x/pi); three FMAs (0x3fc90fda, 7.54978941586159635e-8, 5.39030252995776476e-15); quadrant swap", poly_degree: 3, companion_extra_ops: 0, ulp_f32: 1.35 });
+    t.push(KernelDesc { name: "cos", reduction: "joint sincos reduction", poly_degree: 3, companion_extra_ops: 0, ulp_f32: 1.49 });
+    t.push(KernelDesc { name: "tan", reduction: "quotient of the joint kernel", poly_degree: 3, companion_extra_ops: 1, ulp_f32: 2.6 });
+    t.push(KernelDesc { name: "atan", reduction: "z=min(|x|,1/|x|), then tan(pi/8) second reduction", poly_degree: 9, companion_extra_ops: 1, ulp_f32: 2.0 });
+    t.push(KernelDesc { name: "tanh", reduction: "sech^2 = (1/cosh)^2, not 1 - tanh^2", poly_degree: 0, companion_extra_ops: 2, ulp_f32: 3.0 });
+    t.push(KernelDesc { name: "sigmoid", reduction: "e/(1+e)^2 with e=exp(-x), not s*(1-s)", poly_degree: 0, companion_extra_ops: 1, ulp_f32: 3.3 });
+    t.push(KernelDesc { name: "erf", reduction: "(2/sqrt(pi))*exp(-x^2) from the Gaussian factor of the value", poly_degree: 0, companion_extra_ops: 1, ulp_f32: 1.0 });
+    $ret t;
+}
+
+# broadcast-constant pools are hex bit patterns, never decimal text (8.9 constants pool)
+$fn: f32_bits_hex_ln2_hi() -> uint32 { $ret 0x3F317200; }
+$fn: f32_bits_hex_ln2_lo() -> uint32 { $ret 0x35BFBE8E; }
+$fn: f32_bits_hex_log2e() -> uint32 { $ret 0x3FB8AA3B; }
+$fn: f32_bits_hex_two_over_pi() -> uint32 { $ret 0x3F22F983; }
+$fn: f32_bits_hex_half_pi_1() -> uint32 { $ret 0x3FC90FDA; }
+
+# reciprocal estimates: rcp14 plus Newton steps by accuracy class
+$fn: recip_newton_steps(c: uint8) -> uint32 {
+    $if (c == 0) { $ret 2; }
+    $ret 1;
+}
+
+# ---------------------------------------------------------------------------
+# plan assembly (stage D)
+# ---------------------------------------------------------------------------
+$fn: fnv_mix(h: uint64, v: uint64) -> uint64 { $ret (h ^ v) *% 1099511628211; }
+
+$fn: plan_hash_of(def_id: uint64, wrt: &$list[uint32], mode: uint8, tree_sha: uint64, olevel: uint8) -> uint64 {
+    $var: uint64 h <- 14695981039346656037;
+    h <- fnv_mix(h, def_id);
+    $var: uint64 i <- 0;
+    $while (i < wrt.len()) { h <- fnv_mix(h, wrt[i] as uint64); i <- i + 1; }
+    h <- fnv_mix(h, mode as uint64);
+    h <- fnv_mix(h, tree_sha);
+    h <- fnv_mix(h, olevel as uint64);
+    $ret h;
+}
+
+$struct: PlanOptions {
+    uint8  mode;
+    uint8  olevel;
+    uint32 order;
+    uint8  checkpoint_kind;
+    uint32 checkpoint_budget;
+    uint64 recompute_threshold;
+    uint32 tangent_lanes;
+}
+
+$impl: PlanOptions {
+    $fn: reverse() -> PlanOptions {
+        $ret PlanOptions { mode: 0, olevel: 2, order: 1, checkpoint_kind: 0, checkpoint_budget: 0, recompute_threshold: 1048576, tangent_lanes: 4 };
+    }
+}
+
+$fn: gst_plan(tree: &GradShadowTree, act: &Activity, wrt: &$list[uint32], opt: PlanOptions, tree_sha: uint64, stats: &GstStats) -> Result[GradPlan, GstFault] {
+    $var: ResidualSet rs <- gst_residuals(tree, act, opt.recompute_threshold);
+    $var: $list[uint32] fan <- gst_fanout(tree, act);
+    # head Jacobian kinds per node from the matched leaf head
+    $var: $list[uint8] jac <- [];
+    $var: uint32 i <- 0;
+    $while (i < tree.region_nodes) { jac.push(2); i <- i + 1; }
+    $var: uint32 r <- 0;
+    $while (r < tree.region_nodes) {
+        $if (act.active.get(r) && tree.n_child[r as uint64] > 0) {
+            $var: uint8 k <- tree.expr_kind[r as uint64];
+            $if (k == 7 || k == 8) {
+                $var: uint16 op <- tree.op[r as uint64];
+                $if (op == 1 || op == 2 || op == 8) { jac[r as uint64] <- 0; }
+                $if (op == 3 || op == 4 || op == 5) { jac[r as uint64] <- 1; }
+            }
+            $if (tree.hot[r as uint64].match_source == 1 || tree.hot[r as uint64].match_source == 4) { jac[r as uint64] <- 1; }
+        }
+        r <- r + 1;
+    }
+    # reverse topological schedule: region indices are post-order, so descending order visits consumers first
+    $var: GradPlan plan <- GradPlan {
+        plan_hash: plan_hash_of(tree.def_id, wrt, opt.mode, tree_sha, opt.olevel), mode: opt.mode, method: 1, quality: 0,
+        n_steps: 0, n_adj_slots: 0, residual_bytes: rs.bytes, adjoint_bytes: 0,
+        forward_residual_nodes: rs.nodes, slot_table: [], steps: [], param_targets: [],
+        loop_policy: LoopCheckpointPolicy { kind: opt.checkpoint_kind, budget: opt.checkpoint_budget }, branch_bits_nodes: tree.branch_nodes
+    };
+    $var: $list[uint32] step_of <- [];
+    i <- 0;
+    $while (i < tree.region_nodes) { step_of.push(GST_NONE_U32); i <- i + 1; }
+    $var: $list[uint32] order <- [];
+    r <- tree.region_nodes;
+    $while (r > 0) {
+        r <- r - 1;
+        $if (act.active.get(r) && tree.n_child[r as uint64] > 0) { order.push(r); }
+    }
+    $var: uint64 s <- 0;
+    $while (s < order.len()) { step_of[order[s] as uint64] <- s as uint32; s <- s + 1; }
+    # adjoint intervals: adj(c) is first written by the earliest consumer step and consumed by c's own step
+    $var: $list[SlotInterval] ivs <- [];
+    $var: $list[uint32] iv_of <- [];
+    i <- 0;
+    $while (i < tree.region_nodes) { iv_of.push(GST_NONE_U32); i <- i + 1; }
+    $var: uint32 outs <- 0;
+    $while (outs < tree.outputs.len() as uint32) {
+        $var: uint32 o <- tree.outputs[outs as uint64];
+        $if (act.active.get(o) && iv_of[o as uint64] == GST_NONE_U32) {
+            iv_of[o as uint64] <- ivs.len() as uint32;
+            ivs.push(SlotInterval { node: o, start: 0, end: step_of[o as uint64], slot: 0 });
+        }
+        outs <- outs + 1;
+    }
+    s <- 0;
+    $while (s < order.len()) {
+        $var: uint32 node <- order[s];
+        $var: uint32 c <- 0;
+        $while (c < tree.n_child[node as uint64] as uint32) {
+            $var: uint32 ch <- tree.child(node, c);
+            $if (act.active.get(ch)) {
+                $if (iv_of[ch as uint64] == GST_NONE_U32) {
+                    iv_of[ch as uint64] <- ivs.len() as uint32;
+                    $var: uint32 end <- step_of[ch as uint64];
+                    $if (end == GST_NONE_U32) { end <- s as uint32; }
+                    ivs.push(SlotInterval { node: ch, start: s as uint32, end: end, slot: 0 });
+                }
+            }
+            c <- c + 1;
+        }
+        s <- s + 1;
+    }
+    plan.n_adj_slots <- color_intervals(&ivs);
+    # adjoint bytes: peak overlap of coloured slots, sized by the largest node in each slot
+    $var: $list[uint64] slot_bytes <- [];
+    i <- 0;
+    $while (i < plan.n_adj_slots) { slot_bytes.push(0); i <- i + 1; }
+    $var: uint64 q <- 0;
+    $while (q < ivs.len()) {
+        $var: uint64 b <- node_bytes(tree, ivs[q].node);
+        $if (b > slot_bytes[ivs[q].slot as uint64]) { slot_bytes[ivs[q].slot as uint64] <- b; }
+        tree.hot[ivs[q].node as uint64].adj_slot <- ivs[q].slot;
+        q <- q + 1;
+    }
+    $var: uint64 total <- 0;
+    q <- 0;
+    $while (q < slot_bytes.len()) { total <- total + slot_bytes[q]; q <- q + 1; }
+    plan.adjoint_bytes <- total;
+    # steps (with chain fusion of single-consumer Scalar / Diagonal leaves)
+    # a chain member has its adjoint from the step of the chain's head and no step of its own; members need not be
+    # neighbours in the order, so they are marked and passed over where they stand
+    $var: $list[uint8] fused <- [];
+    s <- 0;
+    $while (s < tree.region_nodes as uint64) { fused.push(0); s <- s + 1; }
+    s <- 0;
+    $while (s < order.len()) {
+        $var: uint32 node <- order[s];
+        $if (fused[node as uint64] == 1) { s <- s + 1; $continue; }
+        $var: uint32 chain <- 1;
+        $var: uint32 cur <- node;
+        $while (chain < 255 && chain_fusable(tree, act, &fan, &jac, cur) && tree.n_child[cur as uint64] == 1) {
+            $var: uint32 ch <- tree.child(cur, 0);
+            $if (!chain_fusable(tree, act, &fan, &jac, ch) || fan[ch as uint64] != 1) { $break; }
+            fused[ch as uint64] <- 1;
+            chain <- chain + 1;
+            cur <- ch;
+        }
+        $var: uint32 in_off <- plan.slot_table.len() as uint32;
+        $var: uint16 n_in <- 0;
+        $var: uint32 cc <- 0;
+        $while (cc < tree.n_child[node as uint64] as uint32) {
+            plan.slot_table.push(tree.child(node, cc));
+            n_in <- n_in + 1;
+            cc <- cc + 1;
+        }
+        $var: uint8 acc <- 0;
+        $if (fan[node as uint64] > 1) { acc <- 1; tree.hot[node as uint64].flags <- tree.hot[node as uint64].flags | (GstFlag::Accumulates as uint16); }
+        plan.steps.push(GradPlanStep { node: tree.ast_of[node as uint64], rule: tree.hot[node as uint64].rule, in_slots_off: in_off, n_in: n_in, out_slot: tree.hot[node as uint64].adj_slot, accumulate: acc, fused_chain_len: chain as uint8 });
+        s <- s + 1;
+    }
+    plan.n_steps <- plan.steps.len() as uint32;
+    # (param slot, adjoint slot) pairs in deterministic slot order
+    $var: $list[ParamTarget] pts <- [];
+    r <- 0;
+    $while (r < tree.region_nodes) {
+        $if (act.active.get(r) && tree.n_child[r as uint64] == 0 && tree.param_slot[r as uint64] != GST_NONE_U32 && tree.hot[r as uint64].adj_slot != GST_NONE_U32) {
+            $var: uint64 pos <- 0;
+            $while (pos < pts.len() && pts[pos].param_slot <= tree.param_slot[r as uint64]) { pos <- pos + 1; }
+            gst_insert(&mut pts, pos, ParamTarget { param_slot: tree.param_slot[r as uint64], adj_slot: tree.hot[r as uint64].adj_slot });
+        }
+        r <- r + 1;
+    }
+    plan.param_targets <- pts;
+    # derivative method from the cost model
+    $var: MethodCtx mc <- MethodCtx {
+        n_active: act.n_active, m_out: tree.outputs.len() as uint32, order: opt.order, implicit_node: 0, fixed_point: 0,
+        large_m: 0, sparse_pattern: 0, analytic_blackbox: 0, black_box: 0, piecewise: 0, zero_grad_ae: 0, symmetric_pd: 0,
+        tangent_lanes: opt.tangent_lanes, c_fwd: (tree.region_nodes as uint64), c_rev: (tree.region_nodes as uint64) * 4
+    };
+    $if (opt.mode == 2) { mc.order <- 2; }
+    $if (opt.mode == 7) { mc.order <- 3; }
+    $if (opt.mode == 8) { mc.sparse_pattern <- 1; }
+    $var: uint32 pwc <- 0;
+    r <- 0;
+    $while (r < tree.region_nodes) {
+        $if (tree.hot[r as uint64].diff_kind == 2) { pwc <- pwc + 1; }
+        $if (tree.hot[r as uint64].match_source == 8) { mc.analytic_blackbox <- 1; }
+        $if (tree.hot[r as uint64].match_source == 10) { mc.black_box <- 1; }
+        r <- r + 1;
+    }
+    $if (pwc > 0) { mc.piecewise <- 1; }
+    plan.method <- choose_method(mc);
+    plan.quality <- method_quality(plan.method);
+    $if (stats.numeric_fallbacks > 0 && plan.quality == 0) { plan.quality <- 3; }
+    stats.active_nodes <- stats.active_nodes + (act.n_active as uint64);
+    $ret Result[GradPlan, GstFault]::Ok(plan);
+}
+
+$export: $all;

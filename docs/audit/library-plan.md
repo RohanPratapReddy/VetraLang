@@ -11,8 +11,8 @@ applied to all libraries and modules.
 | `vdk/tools` | 414 | 82 (581) |
 | `vre/vvm` | 38 | 16 (100) |
 | `vlib/{stdlib,mvc,vndi}`, `others` | 1551 | 8 (16) |
-| `vdk/engines` | 426 | 0 |
-| `vdk/lookups` | 554 | essentially none |
+| `vdk/tools/vetrac/engines` | 426 | 0 |
+| `vdk/tools/vetrac/lookups` | 554 | essentially none |
 
 At least 29 files under `vlib` define their own flush function, and at least 14 functions turn numbers into text.
 
