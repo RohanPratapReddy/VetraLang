@@ -548,6 +548,34 @@ GO_NET = alias([("%s", "~ParseIP=netip_parse_addr ~ParseCIDR=netip_parse_prefix 
                        "~ParseAddrPort=netip_parse_addr_port")])
 
 
+LIBC_CONSTS = {p: {} for p in ("linux", "darwin", "windows")}
+for _p in LIBC_CONSTS:
+    _f = V + "/_base/os/libc_consts/%s.vtra" % _p
+    if os.path.exists(_f):
+        for _m in re.finditer(r"^\$const: \w+ (\w+) <-", open(_f).read(), re.M):
+            LIBC_CONSTS[_p][_m.group(1)] = [("_base/os/libc_consts", "const", "ok", None)]
+# Linux names that vlib already declared elsewhere were not declared again by the generator
+for _n, _d in defs.items():
+    for _x in _d:
+        if _x[0].startswith("_base/") and _x[1] in ("const", "static"):
+            LIBC_CONSTS["linux"].setdefault(_n, [_x])
+            break
+
+
+# the module of tools/gen_rust_libc_vtra.py that holds the values of a libc unit's platform
+def libc_platform(unit):
+    parts = unit.split("::")[1:]
+    if parts[:1] == ["windows"]:
+        return "windows"
+    if parts[:3] == ["unix", "bsd", "apple"]:
+        return "darwin"
+    linux = ["unix", "linux_like", "linux", "gnu", "b64", "x86_64"]
+    general = [["unix"], ["unix", "linux_like"], ["unix", "linux_like", "linux_l4re_shared"]] + [linux[:n] for n in (3, 4, 5)]
+    if not parts or parts in general or parts[:6] == linux:
+        return "linux"
+    return None
+
+
 def aliased(lang, unit, name):
     """(vlib name, entries, different contract) for a row that vlib answers under another name"""
     parts = [p for p in re.split(r"::|\.", strip_name(name)) if p]
@@ -655,6 +683,11 @@ def lookup(lang, unit, name, kind, arity, module, vname):
                 offer(c, members.get((parent.lower(), c), []), "method")
         if not res and vname and (("_" in vname and len(vname) >= 6) or (vname.isupper() and len(vname) >= 4)):
             offer(vname, defs.get(vname, []), "recorded")
+    # a Rust libc constant counts only where the generated module holds the value of that row's platform
+    if not res and lang == "rust" and unit.startswith("libc") and kind in UPPER:
+        platform = libc_platform(unit)
+        if platform and leaf in LIBC_CONSTS[platform]:
+            offer(leaf, LIBC_CONSTS[platform][leaf], "constant")
     # a C constant is named by its whole identifier, so the same constant anywhere under _base is that constant
     # Go syscall and the Python modules over the C headers reuse those identifiers with the same Linux values
     shared = lang == "c" or (lang, unit) in {("go", "syscall")} or (lang == "python" and unit in (
