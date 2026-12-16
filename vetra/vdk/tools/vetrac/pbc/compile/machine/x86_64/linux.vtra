@@ -359,7 +359,11 @@ $fn: ra_arith(ptr cx, ptr r) -> bool {
     $if (!own && !nothing && src < 0) { $ret false; }
     $var: int64 target <- 0;
     $if (own) { target <- dst; ra_into(cx, dst, a); } $else { ld_a(cx, a); }
-    $if (!nothing) {
+    $if (!nothing && op == VO_MUL && constant && chk != 1 && v > 1 && (v & (v - 1)) == 0) {
+        $var: int64 n <- 0;
+        $while ((1 <&s n) < v) { n <- n + 1; }
+        rex_w(cx, 0, target); eb(cx, 0xC1); eb(cx, 0xE0 | (target & 7)); eb(cx, n);
+    } $else $if (!nothing) {
         ra_apply(cx, op, target, constant, v, src);
         $if (chk == 1 && (op == VO_ADD || op == VO_SUB || op == VO_MUL)) {
             $var: int64 cc <- 0x80;
@@ -1241,12 +1245,28 @@ $fn: ra_choose(ptr cx) -> void {
     k <- 0;
     $while (k < nparam && k < ns) { ra_use(pl, k + 1, 0, 1); k <- k + 1; }
     $var: int64 call <- n - 1;                          # the next instruction that loads recorded arguments
+    # how many loops are around each instruction: the changes, summed while walking backwards
+    $var: ptr depth <- arena_alloc(cx, (n + 2) * 8);
+    k <- 0;
+    $while (k <= n) { wr(depth, k * 8, 0); k <- k + 1; }
+    k <- 0;
+    $while (k < n) {
+        $if (rd(reach, k * 8) != 0) {
+            $var: int64 end <- rd(reach, k * 8) - 1;
+            wr(depth, end * 8, rd(depth, end * 8) + 1);
+            $if (k > 0) { wr(depth, (k - 1) * 8, rd(depth, (k - 1) * 8) - 1); }
+        }
+        k <- k + 1;
+    }
+    $var: int64 deep <- 0;
     i <- n - 1;
     $while (i >= 0) {
         $var: ptr r <- vir_rec(cx, i);
         $var: int64 op <- rd(r, 0);
+        deep <- deep + rd(depth, i * 8);
         $var: int64 w <- 1;
-        $if (rd(lo, i * 8) != 0) { w <- 10; }
+        $var: int64 level <- 0;
+        $while (level < deep && level < 4) { w <- w * 10; level <- level + 1; }
         $if (op == VO_CALL || op == VO_CALLI || op == VO_ATOMIC || op == VO_SIMD || op == VO_SIMDMASK) { call <- i; }
         $if (vop_defines(op) && rd(r, 16) >= 1 && rd(r, 16) < nt) {
             $var: int64 d <- rd(r, 16);
@@ -1336,12 +1356,451 @@ $fn: ra_choose(ptr cx) -> void {
     arena_release(cx, mark);
 }
 
+# ---- fixed calculations are moved out of loops ----------------------------------------------------------------------------------------------
+# A loop runs from a label to the last jump back to it, and is entered only by running into that label. An instruction inside it whose value cannot
+# differ from one turn to the next, and that can never trap, is put just before the label: an address of a global or of the frame, a constant, a read
+# of a variable the loop does not write, and arithmetic without overflow checks on such values. Inner loops are done first, so that a value can travel
+# out through several of them. Instructions are only reordered; jumps name labels, so nothing else changes.
+$const: int64 HOIST_LOOPS <- 256;           # beyond these sizes a function is left as it is
+$const: int64 HOIST_CODE <- 200000;
+# true for an instruction that only computes, from its operands, and cannot trap
+$fn: hoist_pure(ptr cx, ptr r) -> bool {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $if (ty_is_float(ty)) { $ret false; }
+    $if (op == VO_ADD || op == VO_SUB || op == VO_MUL) { $ret rd(r, 40) != 1; }
+    $if (op >= VO_AND && op <= VO_XOR) { $ret true; }
+    $if (op >= VO_SHL && op <= VO_ROR) { $ret true; }
+    $if (op == VO_NEG || op == VO_NOT || op == VO_LNOT || op == VO_COPY || op == VO_BITCAST) { $ret true; }
+    $ret op == VO_CAST && rd(r, 40) < CAST_SAT && !ty_is_float(ty_mach(cx, rd(r, 40)));
+}
+# moves the fixed instructions of the loop from the label at s to the jump at e before the label
+$fn: hoist_loop(ptr cx, int64 s, int64 e, ptr defs, ptr at, ptr stored, ptr taken, ptr mark, ptr inv, ptr copy) -> void {
+    $var: int64 ns <- rd(cx, V_NSLOT);
+    $var: int64 nt <- rd(cx, V_NTEMP);
+    $var: int64 k <- 0;
+    $while (k < ns) { wr(stored, k * 8, 0); k <- k + 1; }
+    k <- 0;
+    $while (k < nt) { wr(at, k * 8, 0); wr(inv, k * 8, 0); k <- k + 1; }
+    $var: int64 i <- s;
+    $while (i <= e) {
+        $var: ptr r <- vir_rec(cx, i);
+        $if (rd(r, 0) == VO_STLOC && rd(r, 40) >= 0 && rd(r, 40) < ns) { wr(stored, rd(r, 40) * 8, 1); }
+        $if (vop_defines(rd(r, 0)) && rd(r, 16) >= 1 && rd(r, 16) < nt) { wr(at, rd(r, 16) * 8, i + 1); }
+        wr(mark, (i - s) * 8, 0);
+        i <- i + 1;
+    }
+    # which temporaries of the loop keep their value: 1 a value that is worth taking only with its user, 2 a computation
+    i <- s + 1;
+    $while (i < e) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        $var: int64 d <- rd(r, 16);
+        $if (vop_defines(op) && d >= 1 && d < nt && rd(defs, d * 8) == 1) {
+            $if (op == VO_CONST || op == VO_GADDR || op == VO_FNADDR || op == VO_STRADDR || op == VO_LEASLOT) { wr(inv, d * 8, 1); }
+            $else $if (op == VO_LDLOC) {
+                $if (rd(r, 40) >= 0 && rd(r, 40) < ns && rd(stored, rd(r, 40) * 8) == 0 && rd(taken, rd(r, 40) * 8) == 0) { wr(inv, d * 8, 1); }
+            } $else $if (hoist_pure(cx, r)) {
+                $var: int64 a <- 0;
+                $var: int64 b <- 0;
+                $if (vir_reads_a(op)) { a <- rd(r, 24); }
+                $if (vop_uses_b(op)) { b <- rd(r, 32); }
+                $if (a >= 1 && a < nt && (rd(at, a * 8) == 0 || rd(inv, a * 8) != 0) && (b < 1 || b >= nt || rd(at, b * 8) == 0 || rd(inv, b * 8) != 0)) { wr(inv, d * 8, 2); }
+            }
+        }
+        i <- i + 1;
+    }
+    # the computations, and backwards from them the values they are made of
+    $var: int64 moved <- 0;
+    i <- e - 1;
+    $while (i > s) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        $var: int64 d <- rd(r, 16);
+        $if (vop_defines(op) && d >= 1 && d < nt && rd(inv, d * 8) == 2) { wr(mark, (i - s) * 8, 1); }
+        $if (rd(mark, (i - s) * 8) == 1) {
+            moved <- moved + 1;
+            $if (vir_reads_a(op) && rd(r, 24) >= 1 && rd(r, 24) < nt && rd(at, rd(r, 24) * 8) != 0) { wr(mark, (rd(at, rd(r, 24) * 8) - 1 - s) * 8, 1); }
+            $if (vop_uses_b(op) && rd(r, 32) >= 1 && rd(r, 32) < nt && rd(at, rd(r, 32) * 8) != 0) { wr(mark, (rd(at, rd(r, 32) * 8) - 1 - s) * 8, 1); }
+        }
+        i <- i - 1;
+    }
+    $if (moved == 0) { $ret; }
+    $var: int64 to <- 0;
+    $var: int64 pass <- 1;
+    $while (pass >= 0) {
+        i <- s;
+        $while (i <= e) {
+            $if (rd(mark, (i - s) * 8) == pass) { mem_copy(copy + to * V_REC, vir_rec(cx, i), V_REC); to <- to + 1; }
+            i <- i + 1;
+        }
+        pass <- pass - 1;
+    }
+    mem_copy(vir_rec(cx, s), copy, to * V_REC);
+}
+# ---- a value that steps with the loop is kept running instead of multiplied out ------------------------------------------------------------------
+# A loop variable that changes only by adding a constant makes every v * m + a (m and a fixed in the loop) change by a fixed step. Such a value gets a
+# variable of its own: set from the formula before the loop, and moved on by the step where the loop variable is stored. The multiplication leaves the
+# loop. Only arithmetic without overflow checks is treated, where the two forms are equal to the bit.
+$const: int64 HOIST_GROW <- 8192;           # instructions, temporaries and variables one function may gain
+$const: int64 STEP_ROOTS <- 32;             # running values one loop may have
+
+$fn: op_new(ptr out, int64 at, int64 op, int64 ty, int64 dst, int64 a, int64 b, int64 imm, int64 src) -> int64 {
+    $var: ptr r <- out + at * V_REC;
+    wr(r, 0, op); wr(r, 8, ty); wr(r, 16, dst); wr(r, 24, a); wr(r, 32, b); wr(r, 40, imm); wr(r, 48, src);
+    $ret at + 1;
+}
+# the instruction that makes temporary t (plus one), when there is exactly one
+$fn: def_of(ptr defs, ptr def_at, int64 nt, int64 t) -> int64 {
+    $if (t < 1 || t >= nt || rd(defs, t * 8) != 1) { $ret 0; }
+    $ret rd(def_at, t * 8);
+}
+# true when temporary t has the same value on every turn of the loop at [s, e], and can be made again before it
+$fn: fixed_in(ptr cx, int64 t, int64 s, int64 e, ptr defs, ptr def_at, int64 nt, ptr stored, ptr taken) -> bool {
+    $var: int64 at <- def_of(defs, def_at, nt, t);
+    $if (at == 0) { $ret false; }
+    $var: ptr r <- vir_rec(cx, at - 1);
+    $var: int64 op <- rd(r, 0);
+    $if (at - 1 < s) { $ret true; }
+    $if (at - 1 > e) { $ret false; }
+    $if (op == VO_CONST || op == VO_GADDR) { $ret true; }
+    $ret op == VO_LDLOC && rd(stored, rd(r, 40) * 8) == 0 && rd(taken, rd(r, 40) * 8) == 0;
+}
+# writes, at the end of out, instructions that compute t afresh before the loop; returns the temporary that holds it. Values made before the loop are
+# used as they are.
+$fn: clone_value(ptr cx, int64 t, int64 s, ptr defs, ptr def_at, ptr lin, ptr out, ptr pos) -> int64 {
+    $var: int64 at <- rd(def_at, t * 8);
+    $var: ptr r <- vir_rec(cx, at - 1);
+    $if (at - 1 < s) { $ret t; }
+    $var: int64 op <- rd(r, 0);
+    $var: int64 a <- rd(r, 24);
+    $var: int64 b <- rd(r, 32);
+    $if (op == VO_ADD || op == VO_SUB || op == VO_MUL) {
+        a <- clone_value(cx, a, s, defs, def_at, lin, out, pos);
+        b <- clone_value(cx, b, s, defs, def_at, lin, out, pos);
+    }
+    $var: int64 d <- vir_new_temp(cx, rd(r, 8));
+    wr(pos, 0, op_new(out, rd(pos, 0), op, rd(r, 8), d, a, b, rd(r, 40), rd(r, 48)));
+    $ret d;
+}
+# the step of a linear value: what the loop variable adds, times every multiplier on the way
+$fn: clone_step(ptr cx, int64 t, int64 s, ptr defs, ptr def_at, ptr lin, ptr out, ptr pos, int64 by, int64 ty) -> int64 {
+    $var: ptr r <- vir_rec(cx, rd(def_at, t * 8) - 1);
+    $var: int64 op <- rd(r, 0);
+    $if (op == VO_LDLOC) {
+        $var: int64 d <- vir_new_temp(cx, ty);
+        wr(pos, 0, op_new(out, rd(pos, 0), VO_CONST, ty, d, 0, 0, by, rd(r, 48)));
+        $ret d;
+    }
+    $var: int64 inner <- rd(r, 24);
+    $var: int64 other <- rd(r, 32);
+    $if (rd(lin, inner * 8) == 0) { inner <- rd(r, 32); other <- rd(r, 24); }
+    $var: int64 step <- clone_step(cx, inner, s, defs, def_at, lin, out, pos, by, ty);
+    $if (op != VO_MUL) { $ret step; }
+    $var: int64 m <- clone_value(cx, other, s, defs, def_at, lin, out, pos);
+    $var: int64 d <- vir_new_temp(cx, ty);
+    wr(pos, 0, op_new(out, rd(pos, 0), VO_MUL, rd(r, 8), d, step, m, 0, rd(r, 48)));
+    $ret d;
+}
+$fn: reduce_loop(ptr cx, int64 s, int64 e, ptr taken, int64 ns, int64 nt, ptr budget) -> void {
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 mark0 <- arena_mark(cx);
+    $var: ptr defs <- arena_alloc(cx, (nt + 2) * 8);
+    $var: ptr def_at <- arena_alloc(cx, (nt + 2) * 8);
+    $var: ptr stored <- arena_alloc(cx, (ns + 2) * 8);     # variable: stores inside the loop
+    $var: ptr store <- arena_alloc(cx, (ns + 2) * 8);      # variable: its store (plus one)
+    $var: ptr by <- arena_alloc(cx, (ns + 2) * 8);         # variable: what each store adds, when that is a constant
+    $var: ptr lin <- arena_alloc(cx, (nt + 2) * 8);        # temporary: the variable it steps with (plus one)
+    $var: ptr heavy <- arena_alloc(cx, (nt + 2) * 8);      # temporary: a multiplication that is not a shift is in it
+    $var: ptr root <- arena_alloc(cx, (nt + 2) * 8);       # temporary: used by something that does not step with it
+    $var: int64 k <- 0;
+    $while (k <= nt) { wr(defs, k * 8, 0); wr(def_at, k * 8, 0); wr(lin, k * 8, 0); wr(heavy, k * 8, 0); wr(root, k * 8, 0); k <- k + 1; }
+    k <- 0;
+    $while (k <= ns) { wr(stored, k * 8, 0); wr(store, k * 8, 0); wr(by, k * 8, 0); k <- k + 1; }
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 d <- rd(r, 16);
+        $if (vop_defines(rd(r, 0)) && d >= 1 && d < nt) { wr(defs, d * 8, rd(defs, d * 8) + 1); wr(def_at, d * 8, i + 1); }
+        $if (i >= s && i <= e && rd(r, 0) == VO_STLOC && rd(r, 40) >= 0 && rd(r, 40) < ns) { wr(stored, rd(r, 40) * 8, rd(stored, rd(r, 40) * 8) + 1); wr(store, rd(r, 40) * 8, i + 1); }
+        i <- i + 1;
+    }
+    # the variables that step: one store in the loop, of itself plus or minus a constant
+    $var: bool any <- false;
+    k <- 0;
+    $while (k < ns) {
+        $if (rd(stored, k * 8) == 1 && rd(taken, k * 8) == 0) {
+            $var: int64 at <- def_of(defs, def_at, nt, rd(vir_rec(cx, rd(store, k * 8) - 1), 24));
+            $if (at != 0) {
+                $var: ptr r <- vir_rec(cx, at - 1);
+                $var: int64 op <- rd(r, 0);
+                $var: int64 x <- def_of(defs, def_at, nt, rd(r, 24));
+                $var: int64 y <- def_of(defs, def_at, nt, rd(r, 32));
+                $if ((op == VO_ADD || op == VO_SUB) && rd(r, 40) != 1 && ty_bits(ty_mach(cx, rd(r, 8))) == 64 && x != 0 && y != 0) {
+                    $if (rd(vir_rec(cx, x - 1), 0) == VO_LDLOC && rd(vir_rec(cx, x - 1), 40) == k && rd(vir_rec(cx, y - 1), 0) == VO_CONST) {
+                        $var: int64 c <- rd(vir_rec(cx, y - 1), 40);
+                        $if (op == VO_SUB) { c <- 0 - c; }
+                        wr(by, k * 8, c);
+                        $if (c != 0) { any <- true; }
+                    }
+                }
+            }
+        }
+        k <- k + 1;
+    }
+    $if (!any) { arena_release(cx, mark0); $ret; }
+    # which temporaries step with such a variable, within one straight run of code
+    $var: int64 since <- s;        # the first instruction of the run
+    i <- s;
+    $while (i <= e) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        $var: int64 d <- rd(r, 16);
+        $var: int64 a <- 0;
+        $var: int64 b <- 0;
+        $if (vir_reads_a(op)) { a <- rd(r, 24); }
+        $if (vop_uses_b(op)) { b <- rd(r, 32); }
+        $if (op == VO_LABEL || op == VO_JMP || op == VO_BRZ || op == VO_BRNZ) { since <- i + 1; }
+        $var: bool follows <- false;
+        $if (vop_defines(op) && d >= 1 && d < nt && rd(defs, d * 8) == 1) {
+            $if (op == VO_LDLOC && rd(r, 40) >= 0 && rd(r, 40) < ns && rd(by, rd(r, 40) * 8) != 0) { wr(lin, d * 8, rd(r, 40) + 1); }
+            $else $if ((op == VO_ADD || op == VO_SUB || op == VO_MUL) && rd(r, 40) != 1 && ty_bits(ty_mach(cx, rd(r, 8))) == 64 && a >= 1 && a < nt && b >= 1 && b < nt) {
+                $var: int64 inner <- a;
+                $var: int64 other <- b;
+                $if (op != VO_SUB && rd(lin, a * 8) == 0) { inner <- b; other <- a; }
+                $var: int64 v <- rd(lin, inner * 8) - 1;
+                # the inner value is from this run, and its variable has not been stored since it was read
+                $if (v >= 0 && rd(lin, other * 8) == 0 && def_of(defs, def_at, nt, inner) - 1 >= since && !(rd(store, v * 8) - 1 > def_of(defs, def_at, nt, inner) - 1 && rd(store, v * 8) - 1 < i) && fixed_in(cx, other, s, e, defs, def_at, nt, stored, taken)) {
+                    wr(lin, d * 8, v + 1);
+                    wr(heavy, d * 8, rd(heavy, inner * 8));
+                    $if (op == VO_MUL) {
+                        $var: ptr m <- vir_rec(cx, def_of(defs, def_at, nt, other) - 1);
+                        $var: int64 c <- rd(m, 40);
+                        $if (rd(m, 0) != VO_CONST || (c & (c - 1)) != 0) { wr(heavy, d * 8, 1); }
+                    }
+                    follows <- true;
+                }
+            }
+        }
+        $if (!follows) {
+            $if (a >= 1 && a < nt && rd(lin, a * 8) != 0) { wr(root, a * 8, 1); }
+            $if (b >= 1 && b < nt && rd(lin, b * 8) != 0) { wr(root, b * 8, 1); }
+        }
+        i <- i + 1;
+    }
+    # the roots that hold a multiplication each get a running variable; its setting goes to the code before the loop
+    $var: ptr pre <- arena_alloc(cx, STEP_ROOTS * 16 * V_REC);
+    $var: ptr pos <- arena_alloc(cx, 8);
+    wr(pos, 0, 0);
+    $var: ptr slot <- arena_alloc(cx, STEP_ROOTS * 8);
+    $var: ptr step <- arena_alloc(cx, STEP_ROOTS * 8);
+    $var: ptr var_of <- arena_alloc(cx, STEP_ROOTS * 8);
+    $var: ptr where <- arena_alloc(cx, STEP_ROOTS * 8);
+    $var: int64 count <- 0;
+    i <- s;
+    $while (i <= e && count < STEP_ROOTS && rd(pos, 0) < STEP_ROOTS * 8 && rd(budget, 0) > 64) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 d <- rd(r, 16);
+        $if (vop_defines(rd(r, 0)) && d >= 1 && d < nt && rd(root, d * 8) == 1 && rd(heavy, d * 8) == 1) {
+            $var: int64 v <- rd(lin, d * 8) - 1;
+            $var: int64 w <- vir_new_slot(cx, rd(r, 8));
+            $if (w >= 0) {
+                $var: int64 before <- rd(pos, 0);
+                $var: int64 first <- clone_value(cx, d, s, defs, def_at, lin, pre, pos);
+                wr(pos, 0, op_new(pre, rd(pos, 0), VO_STLOC, rd(r, 8), 0, first, 0, w, rd(r, 48)));
+                wr(step, count * 8, clone_step(cx, d, s, defs, def_at, lin, pre, pos, rd(by, v * 8), rd(r, 8)));
+                wr(slot, count * 8, w);
+                wr(var_of, count * 8, v);
+                wr(where, count * 8, i);
+                wr(budget, 0, rd(budget, 0) - (rd(pos, 0) - before) - 3);
+                count <- count + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $if (count == 0) { arena_release(cx, mark0); $ret; }
+    # the loop reads the running variable where it computed the value
+    k <- 0;
+    $while (k < count) {
+        $var: ptr r <- vir_rec(cx, rd(where, k * 8));
+        wr(r, 0, VO_LDLOC); wr(r, 24, 0); wr(r, 32, 0); wr(r, 40, rd(slot, k * 8));
+        k <- k + 1;
+    }
+    $var: int64 total <- n + rd(pos, 0) + count * 3;
+    $var: ptr out <- arena_alloc(cx, (total + 2) * V_REC);
+    mem_copy(out, vir_rec(cx, 0), s * V_REC);
+    mem_copy(out + s * V_REC, pre, rd(pos, 0) * V_REC);
+    $var: int64 to <- s + rd(pos, 0);
+    i <- s;
+    $while (i < n) {
+        mem_copy(out + to * V_REC, vir_rec(cx, i), V_REC);
+        to <- to + 1;
+        $if (i <= e && rd(vir_rec(cx, i), 0) == VO_STLOC) {
+            k <- 0;
+            $while (k < count) {
+                $if (rd(vir_rec(cx, i), 40) == rd(var_of, k * 8)) {
+                    $var: int64 ty <- rd(vir_rec(cx, rd(where, k * 8)), 8);
+                    $var: int64 src <- rd(vir_rec(cx, i), 48);
+                    $var: int64 old <- vir_new_temp(cx, ty);
+                    $var: int64 next <- vir_new_temp(cx, ty);
+                    to <- op_new(out, to, VO_LDLOC, ty, old, 0, 0, rd(slot, k * 8), src);
+                    to <- op_new(out, to, VO_ADD, ty, next, old, rd(step, k * 8), 0, src);
+                    to <- op_new(out, to, VO_STLOC, ty, 0, next, 0, rd(slot, k * 8), src);
+                }
+                k <- k + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    mem_copy(vir_rec(cx, 0), out, to * V_REC);
+    wr(cx, V_COUNT, to);
+    arena_release(cx, mark0);
+    drop_unused(cx);
+}
+# removes loads, constants and unchecked arithmetic whose value nothing reads any more
+$fn: drop_unused(ptr cx) -> void {
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 nt <- rd(cx, V_NTEMP);
+    $var: int64 mark0 <- arena_mark(cx);
+    $var: ptr uses <- arena_alloc(cx, (nt + 2) * 8);
+    $var: ptr gone <- arena_alloc(cx, (n + 2) * 8);
+    $var: int64 k <- 0;
+    $while (k <= nt) { wr(uses, k * 8, 0); k <- k + 1; }
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        $if (vir_reads_a(op) && rd(r, 24) >= 1 && rd(r, 24) < nt) { wr(uses, rd(r, 24) * 8, rd(uses, rd(r, 24) * 8) + 1); }
+        $if (vop_uses_b(op) && rd(r, 32) >= 1 && rd(r, 32) < nt) { wr(uses, rd(r, 32) * 8, rd(uses, rd(r, 32) * 8) + 1); }
+        $if (vop_uses_c(op) && rd(r, 40) >= 1 && rd(r, 40) < nt) { wr(uses, rd(r, 40) * 8, rd(uses, rd(r, 40) * 8) + 1); }
+        wr(gone, i * 8, 0);
+        i <- i + 1;
+    }
+    i <- n - 1;
+    $while (i >= 0) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        $var: int64 d <- rd(r, 16);
+        $if ((op == VO_LDLOC || op == VO_CONST || ((op == VO_ADD || op == VO_SUB || op == VO_MUL) && rd(r, 40) != 1 && !ty_is_float(ty_mach(cx, rd(r, 8))))) && d >= 1 && d < nt && rd(uses, d * 8) == 0) {
+            wr(gone, i * 8, 1);
+            $if (vir_reads_a(op) && rd(r, 24) >= 1 && rd(r, 24) < nt) { wr(uses, rd(r, 24) * 8, rd(uses, rd(r, 24) * 8) - 1); }
+            $if (vop_uses_b(op) && rd(r, 32) >= 1 && rd(r, 32) < nt) { wr(uses, rd(r, 32) * 8, rd(uses, rd(r, 32) * 8) - 1); }
+        }
+        i <- i - 1;
+    }
+    $var: int64 to <- 0;
+    i <- 0;
+    $while (i < n) {
+        $if (rd(gone, i * 8) == 0) {
+            $if (to != i) { mem_copy(vir_rec(cx, to), vir_rec(cx, i), V_REC); }
+            to <- to + 1;
+        }
+        i <- i + 1;
+    }
+    wr(cx, V_COUNT, to);
+    arena_release(cx, mark0);
+}
+$fn: loop_hoist(ptr cx) -> void {
+    $if (rd(cx, C_OPT) == 1) { $ret; }
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 nl <- rd(cx, V_NLABEL);
+    $var: int64 ns <- rd(cx, V_NSLOT);
+    $var: int64 nt <- rd(cx, V_NTEMP);
+    $if (nt + HOIST_GROW >= V_MAX_TEMP) { $ret; }
+    $if (n > HOIST_CODE || nl <= 0) { $ret; }
+    $var: int64 mark0 <- arena_mark(cx);
+    $var: ptr where <- arena_alloc(cx, (nl + 2) * 8);      # label: its instruction (plus one)
+    $var: ptr last <- arena_alloc(cx, (nl + 2) * 8);       # label: the last jump back to it (plus one)
+    $var: ptr defs <- arena_alloc(cx, (nt + HOIST_GROW + 2) * 8);
+    $var: ptr taken <- arena_alloc(cx, (ns + HOIST_GROW + 2) * 8);
+    $var: int64 k <- 0;
+    $while (k <= nl) { wr(where, k * 8, 0); wr(last, k * 8, 0); k <- k + 1; }
+    k <- 0;
+    $while (k <= nt + HOIST_GROW) { wr(defs, k * 8, 0); k <- k + 1; }
+    k <- 0;
+    $while (k <= ns + HOIST_GROW) { wr(taken, k * 8, 0); k <- k + 1; }
+    $var: bool give_up <- false;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        $var: int64 l <- rd(r, 40);
+        $if (op == VO_ASM || op == VO_LAND || op == VO_JUMPREC || op == VO_TRY) { give_up <- true; }
+        $if (op == VO_LABEL && l >= 0 && l < nl) { wr(where, l * 8, i + 1); }
+        $if ((op == VO_JMP || op == VO_BRZ || op == VO_BRNZ) && l >= 0 && l < nl && rd(where, l * 8) != 0) { wr(last, l * 8, i + 1); }
+        $if (vop_defines(op) && rd(r, 16) >= 1 && rd(r, 16) < nt) { wr(defs, rd(r, 16) * 8, rd(defs, rd(r, 16) * 8) + 1); }
+        $if (op == VO_LEASLOT) {
+            $var: int64 q <- l;
+            $while (q < l + rd(r, 32) && q <= ns) { $if (q >= 0) { wr(taken, q * 8, 1); } q <- q + 1; }
+        }
+        i <- i + 1;
+    }
+    $var: int64 loops <- 0;
+    k <- 0;
+    $while (k < nl) { $if (rd(last, k * 8) != 0) { loops <- loops + 1; } k <- k + 1; }
+    $if (give_up || loops == 0 || loops > HOIST_LOOPS) { arena_release(cx, mark0); $ret; }
+    $var: ptr at <- arena_alloc(cx, (nt + HOIST_GROW + 2) * 8);
+    $var: ptr inv <- arena_alloc(cx, (nt + HOIST_GROW + 2) * 8);
+    $var: ptr stored <- arena_alloc(cx, (ns + HOIST_GROW + 2) * 8);
+    $var: ptr inside <- arena_alloc(cx, (nl + 2) * 8);
+    $var: ptr mark <- arena_alloc(cx, (n + HOIST_GROW + 2) * 8);
+    $var: ptr copy <- arena_alloc(cx, (n + HOIST_GROW + 2) * V_REC);
+    $var: ptr budget <- arena_alloc(cx, 8);
+    wr(budget, 0, HOIST_GROW);
+    # shortest first: an inner loop is shorter than the loops around it, and moving code inside it leaves their ends where they are
+    $while (loops > 0) {
+        $var: int64 pick <- 0 - 1;
+        k <- 0;
+        $while (k < nl) {
+            $if (rd(last, k * 8) != 0 && (pick < 0 || rd(last, k * 8) - rd(where, k * 8) < rd(last, pick * 8) - rd(where, pick * 8))) { pick <- k; }
+            k <- k + 1;
+        }
+        # where the label and the last jump back to it are now
+        $var: int64 s <- 0 - 1;
+        $var: int64 e <- 0 - 1;
+        i <- 0;
+        $while (i < n) {
+            $var: ptr r <- vir_rec(cx, i);
+            $var: int64 op <- rd(r, 0);
+            $if (op == VO_LABEL && rd(r, 40) == pick) { s <- i; }
+            $if ((op == VO_JMP || op == VO_BRZ || op == VO_BRNZ) && rd(r, 40) == pick && s >= 0) { e <- i; }
+            i <- i + 1;
+        }
+        wr(last, pick * 8, 0);
+        loops <- loops - 1;
+        $if (s < 0 || e <= s) { $continue; }
+        # entered from outside only by running into its label
+        k <- 0;
+        $while (k < nl) { wr(inside, k * 8, 0); k <- k + 1; }
+        i <- s;
+        $while (i <= e) { $var: ptr r <- vir_rec(cx, i); $if (rd(r, 0) == VO_LABEL && rd(r, 40) >= 0 && rd(r, 40) < nl) { wr(inside, rd(r, 40) * 8, 1); } i <- i + 1; }
+        $var: bool closed <- true;
+        i <- 0;
+        $while (i < n) {
+            $var: ptr r <- vir_rec(cx, i);
+            $var: int64 op <- rd(r, 0);
+            $if ((i < s || i > e) && (op == VO_JMP || op == VO_BRZ || op == VO_BRNZ) && rd(r, 40) >= 0 && rd(r, 40) < nl && rd(inside, rd(r, 40) * 8) == 1) { closed <- false; }
+            i <- i + 1;
+        }
+        $if (!closed) { $continue; }
+        hoist_loop(cx, s, e, defs, at, stored, taken, mark, inv, copy);
+        # the code before the label has grown
+        i <- s;
+        $while (i <= e) { $if (rd(vir_rec(cx, i), 0) == VO_LABEL && rd(vir_rec(cx, i), 40) == pick) { s <- i; i <- e; } i <- i + 1; }
+        $if (n + rd(budget, 0) < V_MAX_INSTR && rd(cx, V_NTEMP) + HOIST_GROW < V_MAX_TEMP) { reduce_loop(cx, s, e, taken, rd(cx, V_NSLOT), rd(cx, V_NTEMP), budget); }
+        n <- rd(cx, V_COUNT);
+        nt <- rd(cx, V_NTEMP);
+    }
+    arena_release(cx, mark0);
+}
+
 # one function: prologue, parameter spill, the body, label resolution
 $fn: x86_gen_function(ptr cx, int64 fi) -> void {
     $var: ptr fr <- fn_rec(cx, fi);
+    $var: int64 mark <- arena_mark(cx);
+    loop_hoist(cx);
     $var: int64 ns <- rd(cx, V_NSLOT);
     wr(cx, X_NS, ns);
-    $var: int64 mark <- arena_mark(cx);
     wr(cx, X_NPARAM, rd(fr, 24) + rd(fr, 112));
     kt_scan(cx);
     ra_choose(cx);
@@ -1349,6 +1808,8 @@ $fn: x86_gen_function(ptr cx, int64 fi) -> void {
     wr(cx, X_RBASE, ns + rd(cx, V_NTEMP) + 1);
     $if (rd(cx, X_RSAVE) > 0) { frame <- frame + 8 * (rd(cx, X_RSAVE) + 1); }
     frame <- (frame + 15) & -16;
+    # a function starts on a 32-byte boundary: how fast it runs then does not depend on the size of the code before it
+    $while (x_pos(cx) % 32 != 0) { eb(cx, 0x90); }
     wr(fr, 40, x_pos(cx));
     wr(cx, X_LPOS, arena_alloc(cx, (rd(cx, V_NLABEL) + 1) * 8) as int64);
     wr(cx, X_NJFIX, 0);

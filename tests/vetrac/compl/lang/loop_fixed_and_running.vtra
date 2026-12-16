@@ -1,0 +1,101 @@
+# calculations moved out of loops and running products in place of multiplications keep every value
+$var: Arr[int64:400] tab;
+$fn: bump(&mut int64 p) -> void { *p <- *p + 2; }
+$fn: grid(int64 n) -> int64 {
+    $var: int64 r <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 j <- 0;
+        $while (j < n) {
+            $var: int64 a <- 0;
+            $var: int64 k <- 0;
+            $while (k < n) { a <- a + tab[i * n + k] * tab[k * n + j]; k <- k + 1; }
+            r <- r *% 31 +% a;
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret r;
+}
+$fn: down(int64 n, int64 m) -> int64 {
+    $var: int64 r <- 0;
+    $var: int64 i <- 20;
+    $while (i > -7) { r <- r *% 31 +% (i *% m +% n); i <- i - 3; }
+    $ret r;
+}
+# the loop variable steps only on some turns
+$fn: cond(int64 n, int64 m) -> int64 {
+    $var: int64 r <- 0;
+    $var: int64 i <- 0;
+    $var: int64 turn <- 0;
+    $while (turn < 30) {
+        r <- r *% 31 +% (i *% m +% i *% n *% 5);
+        $if (turn % 3 == 0) { i <- i + 2; }
+        turn <- turn + 1;
+    }
+    $ret r;
+}
+# a value read before the step is used after it, and the product is used again after it
+$fn: after(int64 n, int64 m) -> int64 {
+    $var: int64 r <- 0;
+    $var: int64 i <- 0;
+    $while (i < 25) {
+        $var: int64 v <- i *% m +% n;
+        i <- i + 1;
+        r <- r *% 31 +% (v +% i *% m);
+    }
+    $ret r;
+}
+$fn: twice(int64 m) -> int64 {
+    $var: int64 r <- 0;
+    $var: int64 i <- 0;
+    $while (i < 40) { r <- r *% 31 +% i *% m; i <- i + 1; i <- i + 2; }
+    $ret r;
+}
+# a factor that the loop changes is not fixed, neither directly nor through a reference
+$fn: changes(int64 n) -> int64 {
+    $var: int64 r <- 0;
+    $var: int64 m <- 3;
+    $var: int64 i <- 0;
+    $while (i < 20) { r <- r *% 31 +% (i *% m +% n *% m); m <- m + 1; i <- i + 1; }
+    $ret r;
+}
+$fn: pointer(int64 n) -> int64 {
+    $var: int64 r <- 0;
+    $var: int64 m <- 3;
+    $var: int64 i <- 0;
+    $while (i < 20) { r <- r *% 31 +% (i *% m +% n *% m); bump(&mut m); i <- i + 1; }
+    $ret r;
+}
+# nothing before a loop that does not run may trap
+$fn: empty(int64 m, int64 zero) -> int64 {
+    $var: int64 r <- 5;
+    $var: int64 i <- 0;
+    $while (i < zero) { r <- r +% i *% m +% 100 // zero; i <- i + 1; }
+    $ret r;
+}
+$fn: wrap(uint64 m) -> uint64 {
+    $var: uint64 r <- 0;
+    $var: uint64 five <- 5;
+    $var: uint64 i <- 0;
+    i <- i -% five;
+    $var: int64 turn <- 0;
+    $while (turn < 12) { r <- r *% 31 +% i *% m; i <- i +% 1; turn <- turn + 1; }
+    $ret r;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 k <- 0;
+    $while (k < 400) { tab[k] <- k * 7 + 3; k <- k + 1; }
+    $if (grid(19) != -2570528845975740575) { $ret 1; }
+    $if (grid(1) != 9) { $ret 2; }
+    $if (grid(0) != 0) { $ret 3; }
+    $if (down(4, 1000003) != -908405233666497124) { $ret 4; }
+    $if (cond(7, 11) != -3038453255609259956) { $ret 5; }
+    $if (after(9, 13) != -6248065804370790578) { $ret 6; }
+    $if (twice(17) != 6000001515092688229) { $ret 7; }
+    $if (changes(5) != 310795041827379982) { $ret 8; }
+    $if (pointer(5) != 3923349008730234686) { $ret 9; }
+    $if (empty(3, 0) != 5) { $ret 10; }
+    $if (wrap(1000003) % 1000000007 != 476836433) { $ret 11; }
+    $ret 0;
+}
