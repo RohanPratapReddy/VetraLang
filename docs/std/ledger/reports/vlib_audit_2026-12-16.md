@@ -75,7 +75,7 @@ All modules compile and `tests/vdk/vlib_run/ports_test.vtra` reads some back. Au
 
 ## Python and Go standard library functions (started)
 
-Written and checked against CPython and Go on the same inputs: Go `math/bits`; Python `statistics`, `ntpath`, `colorsys`, `curses.ascii` and `quopri`. Fixed on the way: `math_wrapping_*`, `math_overflowing_*` and the narrow unsigned subtraction in `stdlib/math/elementary` trapped on overflow. About 3,000 function and method rows of the two standard libraries remain.
+Written and checked against CPython and Go on the same inputs: Go `math/bits`; Python `statistics`, `ntpath`, `colorsys`, `curses.ascii`, `quopri`, `difflib` (without `HtmlDiff`), the `calendar` text layout and `base64.a85encode`/`a85decode`; Go `encoding/ascii85`. Fixed on the way: `math_wrapping_*`, `math_overflowing_*` and the narrow unsigned subtraction in `stdlib/math/elementary` trapped on overflow. About 3,000 function and method rows of the two standard libraries remain.
 
 ## How it was checked
 

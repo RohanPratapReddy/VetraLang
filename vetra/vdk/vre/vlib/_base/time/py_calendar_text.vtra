@@ -1,0 +1,195 @@
+$lang: 6;
+# py_calendar_text.vtra : the text layout of Python `calendar.TextCalendar` with the English names of the C locale.
+# `first` is the first day of the week, 0 = Monday. The text is returned as bytes.
+$import: ./py_calendar;
+
+$fn: _ct_add(out: &mut $list[uint8], s: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { out.push(s[i]); i <- i + 1; }
+}
+$fn: _ct_append(out: &mut $list[uint8], s: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len()) { out.push(s[i]); i <- i + 1; }
+}
+$fn: _ct_repeat(out: &mut $list[uint8], c: uint8, n: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(c); i <- i + 1; }
+}
+# Python str.center, including which side gets the odd space
+$fn: _ct_center(s: &$list[uint8], width: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 pad <- 0;
+    $if (width > s.len()) { pad <- width - s.len(); }
+    $var: uint64 left <- pad // 2 + (pad & width & 1);
+    _ct_repeat(&mut out, ' ', left);
+    _ct_append(&mut out, s);
+    _ct_repeat(&mut out, ' ', pad - left);
+    $ret out;
+}
+$fn: _ct_rstrip(out: &mut $list[uint8], from: &$list[uint8]) -> void {
+    $var: uint64 n <- from.len();
+    $while (n > 0 && (from[n - 1] == ' ' || from[n - 1] == '\n')) { n <- n - 1; }
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(from[i]); i <- i + 1; }
+}
+$fn: _ct_number(out: &mut $list[uint8], v: uint64) -> void {
+    $if (v >= 10) { _ct_number(out, v // 10); }
+    out.push((48 + v % 10) as uint8);
+}
+$fn: calendar_day_name(day: uint64) -> str {
+    $if (day == 0) { $ret "Monday"; }
+    $if (day == 1) { $ret "Tuesday"; }
+    $if (day == 2) { $ret "Wednesday"; }
+    $if (day == 3) { $ret "Thursday"; }
+    $if (day == 4) { $ret "Friday"; }
+    $if (day == 5) { $ret "Saturday"; }
+    $ret "Sunday";
+}
+$fn: calendar_month_name(month: uint64) -> str {
+    $if (month == 1) { $ret "January"; }
+    $if (month == 2) { $ret "February"; }
+    $if (month == 3) { $ret "March"; }
+    $if (month == 4) { $ret "April"; }
+    $if (month == 5) { $ret "May"; }
+    $if (month == 6) { $ret "June"; }
+    $if (month == 7) { $ret "July"; }
+    $if (month == 8) { $ret "August"; }
+    $if (month == 9) { $ret "September"; }
+    $if (month == 10) { $ret "October"; }
+    $if (month == 11) { $ret "November"; }
+    $ret "December";
+}
+# a day number, or blank for a day outside the month
+$fn: calendar_formatday(day: uint64, width: uint64) -> $list[uint8] {
+    $var: $list[uint8] s <- [];
+    $if (day != 0) {
+        $if (day < 10) { s.push(' '); }
+        _ct_number(&mut s, day);
+    }
+    $ret _ct_center(&s, width);
+}
+$fn: calendar_formatweek(week: &$list[uint64], width: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < week.len()) {
+        $if (i > 0) { out.push(' '); }
+        $var: $list[uint8] d <- calendar_formatday(week[i], width);
+        _ct_append(&mut out, &d);
+        i <- i + 1;
+    }
+    $ret out;
+}
+# the name cut to width: abbreviated below a width of 9
+$fn: calendar_formatweekday(day: uint64, width: uint64) -> $list[uint8] {
+    $var: str name <- calendar_day_name(day);
+    $var: uint64 n <- name.len;
+    $if (width < 9 && n > 3) { n <- 3; }
+    $if (width < n) { n <- width; }
+    $var: $list[uint8] s <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { s.push(name[i]); i <- i + 1; }
+    $ret _ct_center(&s, width);
+}
+$fn: calendar_formatweekheader(first: uint64, width: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < 7) {
+        $if (i > 0) { out.push(' '); }
+        $var: $list[uint8] d <- calendar_formatweekday((first + i) % 7, width);
+        _ct_append(&mut out, &d);
+        i <- i + 1;
+    }
+    $ret out;
+}
+$fn: calendar_formatmonthname(year: uint64, month: uint64, width: uint64, withyear: bool) -> $list[uint8] {
+    $var: $list[uint8] s <- [];
+    _ct_add(&mut s, calendar_month_name(month));
+    $if (withyear) { s.push(' '); _ct_number(&mut s, year); }
+    $ret _ct_center(&s, width);
+}
+# TextCalendar.formatmonth: w is the day column width, l the lines per week
+$fn: calendar_formatmonth(year: uint64, month: uint64, first: uint64, w: uint64, l: uint64) -> $list[uint8] {
+    $var: uint64 width <- w;
+    $if (width < 2) { width <- 2; }
+    $var: uint64 lines <- l;
+    $if (lines < 1) { lines <- 1; }
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] name <- calendar_formatmonthname(year, month, 7 * (width + 1) - 1, true);
+    _ct_rstrip(&mut out, &name);
+    _ct_repeat(&mut out, '\n', lines);
+    $var: $list[uint8] head <- calendar_formatweekheader(first, width);
+    _ct_rstrip(&mut out, &head);
+    _ct_repeat(&mut out, '\n', lines);
+    $var: $list[$list[uint64]] weeks <- calendar_monthdayscalendar(year as int64, month as uint8, first);
+    $var: uint64 i <- 0;
+    $while (i < weeks.len()) {
+        $var: $list[uint8] row <- calendar_formatweek(&weeks[i], width);
+        _ct_rstrip(&mut out, &row);
+        _ct_repeat(&mut out, '\n', lines);
+        i <- i + 1;
+    }
+    $ret out;
+}
+# TextCalendar.formatyear: c spaces between the m months of a row
+$fn: calendar_formatyear(year: uint64, first: uint64, w: uint64, l: uint64, c: uint64, m: uint64) -> $list[uint8] {
+    $var: uint64 width <- w;
+    $if (width < 2) { width <- 2; }
+    $var: uint64 lines <- l;
+    $if (lines < 1) { lines <- 1; }
+    $var: uint64 gap <- c;
+    $if (gap < 2) { gap <- 2; }
+    $var: uint64 across <- m;
+    $if (across < 1) { across <- 1; }
+    $var: uint64 column <- (width + 1) * 7 - 1;
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] number <- [];
+    _ct_number(&mut number, year);
+    $var: $list[uint8] title <- _ct_center(&number, column * across + gap * (across - 1));
+    _ct_rstrip(&mut out, &title);
+    _ct_repeat(&mut out, '\n', lines);
+    $var: $list[uint8] header <- calendar_formatweekheader(first, width);
+    $var: uint64 start <- 1;
+    $while (start <= 12) {
+        $var: uint64 end <- start + across;
+        $if (end > 13) { end <- 13; }
+        _ct_repeat(&mut out, '\n', lines);
+        $var: $list[uint8] names <- [];
+        $var: $list[uint8] heads <- [];
+        $var: uint64 height <- 0;
+        $var: uint64 k <- start;
+        $while (k < end) {
+            $if (k > start) { _ct_repeat(&mut names, ' ', gap); _ct_repeat(&mut heads, ' ', gap); }
+            $var: $list[uint8] n <- calendar_formatmonthname(year, k, column, false);
+            _ct_append(&mut names, &n);
+            $var: $list[uint8] h <- _ct_center(&header, column);
+            _ct_append(&mut heads, &h);
+            $var: $list[$list[uint64]] weeks <- calendar_monthdayscalendar(year as int64, k as uint8, first);
+            $if (weeks.len() > height) { height <- weeks.len(); }
+            k <- k + 1;
+        }
+        _ct_rstrip(&mut out, &names);
+        _ct_repeat(&mut out, '\n', lines);
+        _ct_rstrip(&mut out, &heads);
+        _ct_repeat(&mut out, '\n', lines);
+        $var: uint64 j <- 0;
+        $while (j < height) {
+            $var: $list[uint8] row <- [];
+            k <- start;
+            $while (k < end) {
+                $if (k > start) { _ct_repeat(&mut row, ' ', gap); }
+                $var: $list[$list[uint64]] weeks <- calendar_monthdayscalendar(year as int64, k as uint8, first);
+                $var: $list[uint8] cell <- [];
+                $if (j < weeks.len()) { cell <- calendar_formatweek(&weeks[j], width); }
+                $var: $list[uint8] centred <- _ct_center(&cell, column);
+                _ct_append(&mut row, &centred);
+                k <- k + 1;
+            }
+            _ct_rstrip(&mut out, &row);
+            _ct_repeat(&mut out, '\n', lines);
+            j <- j + 1;
+        }
+        start <- start + across;
+    }
+    $ret out;
+}
+$export: $all;

@@ -1,0 +1,158 @@
+$lang: 6;
+# ascii85.vtra : Ascii85 as Go `encoding/ascii85` and as Python `base64.a85encode` / `a85decode` write it.
+
+# ok is false for a byte that is not Ascii85, a group cut to one digit, or (Python) a value over 32 bits
+$struct: Ascii85Decoded {
+    $list[uint8] data;
+    bool ok;
+}
+
+$fn: _a85_word(data: &$list[uint8], at: uint64) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 k <- 0;
+    $while (k < 4) {
+        v <- v * 256;
+        $if (at + k < data.len()) { v <- v + data[at + k] as uint64; }
+        k <- k + 1;
+    }
+    $ret v;
+}
+# the first `digits` of the five base 85 digits of a word
+$fn: _a85_digits(out: &mut $list[uint8], v: uint64, digits: uint64) -> void {
+    $var: uint64 i <- 0;
+    $var: uint64 scale <- 52200625;      # 85 ** 4
+    $while (i < digits) {
+        out.push((33 + (v // scale) % 85) as uint8);
+        scale <- scale // 85;
+        i <- i + 1;
+    }
+}
+$fn: _a85_word_out(out: &mut $list[uint8], v: uint64, count: uint64) -> void {
+    $var: uint64 i <- 0;
+    $var: uint64 shift <- 24;
+    $while (i < count) {
+        out.push(((v >&s shift) & 255) as uint8);
+        $if (shift >= 8) { shift <- shift - 8; }
+        i <- i + 1;
+    }
+}
+
+$fn: ascii85_max_encoded_len(n: uint64) -> uint64 { $ret (n + 3) // 4 * 5; }
+$fn: ascii85_encode(data: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 at <- 0;
+    $while (at < data.len()) {
+        $var: uint64 left <- data.len() - at;
+        $var: uint64 v <- _a85_word(data, at);
+        $if (v == 0 && left >= 4) { out.push('z'); }
+        $elif (left >= 4) { _a85_digits(&mut out, v, 5); }
+        $else { _a85_digits(&mut out, v, left + 1); }
+        at <- at + 4;
+    }
+    $ret out;
+}
+# the whole input, as Decode with flush set
+$fn: ascii85_decode(src: &$list[uint8]) -> Ascii85Decoded {
+    $var: $list[uint8] out <- [];
+    $var: uint64 v <- 0;
+    $var: uint64 count <- 0;
+    $var: uint64 i <- 0;
+    $while (i < src.len()) {
+        $var: uint8 b <- src[i];
+        i <- i + 1;
+        $if (b <= ' ') { $continue; }
+        $if (b == 'z' && count == 0) { _a85_word_out(&mut out, 0, 4); $continue; }
+        $if (b < '!' || b > 'u') { $ret Ascii85Decoded { data: out, ok: false }; }
+        # Go keeps the value in 32 bits
+        v <- (v * 85 + (b - '!') as uint64) & 0xFFFFFFFF;
+        count <- count + 1;
+        $if (count == 5) { _a85_word_out(&mut out, v, 4); v <- 0; count <- 0; }
+    }
+    $if (count == 1) { $ret Ascii85Decoded { data: out, ok: false }; }
+    $if (count > 1) {
+        $var: uint64 k <- count;
+        $while (k < 5) { v <- (v * 85 + 84) & 0xFFFFFFFF; k <- k + 1; }
+        _a85_word_out(&mut out, v, count - 1);
+    }
+    $ret Ascii85Decoded { data: out, ok: true };
+}
+
+$fn: base64_a85encode(data: &$list[uint8], foldspaces: bool, wrapcol: uint64, pad: bool, adobe: bool) -> $list[uint8] {
+    $var: $list[uint8] body <- [];
+    $if (adobe) { body.push('<'); body.push('~'); }
+    $var: uint64 n <- data.len();
+    $var: uint64 at <- 0;
+    $while (at < n) {
+        $var: uint64 missing <- 0;
+        $if (at + 4 > n) { missing <- at + 4 - n; }
+        $var: uint64 keep <- 5 - missing;
+        $if (pad) { keep <- 5; }
+        $var: uint64 v <- _a85_word(data, at);
+        # a folded group is one byte; cut for a short tail it is written out again
+        $if (v == 0 && (missing == 0 || pad)) { body.push('z'); }
+        $elif (foldspaces && v == 0x20202020 && missing == 0) { body.push('y'); }
+        $else { _a85_digits(&mut body, v, keep); }
+        at <- at + 4;
+    }
+    $var: $list[uint8] out <- [];
+    $if (wrapcol == 0) {
+        out <- body;
+    } $else {
+        $var: uint64 width <- wrapcol;
+        $if (adobe && width < 2) { width <- 2; }
+        $var: uint64 i <- 0;
+        $var: uint64 last <- 0;
+        $while (i < body.len()) {
+            $if (i > 0 && i % width == 0) { out.push('\n'); last <- 0; }
+            out.push(body[i]);
+            last <- last + 1;
+            i <- i + 1;
+        }
+        $if (adobe && last + 2 > width) { out.push('\n'); }
+    }
+    $if (adobe) { out.push('~'); out.push('>'); }
+    $ret out;
+}
+$fn: base64_a85decode(src: &$list[uint8], foldspaces: bool, adobe: bool) -> Ascii85Decoded {
+    $var: $list[uint8] out <- [];
+    $var: uint64 from <- 0;
+    $var: uint64 to <- src.len();
+    $if (adobe) {
+        $if (to < 2 || src[to - 2] != '~' || src[to - 1] != '>') { $ret Ascii85Decoded { data: out, ok: false }; }
+        to <- to - 2;
+        $if (to >= 2 && src[0] == '<' && src[1] == '~') { from <- 2; }
+    }
+    $var: uint64 v <- 0;
+    $var: uint64 count <- 0;
+    $var: uint64 i <- from;
+    $while (i < to) {
+        $var: uint8 b <- src[i];
+        i <- i + 1;
+        $if (b >= '!' && b <= 'u') {
+            v <- v * 85 + (b - '!') as uint64;
+            count <- count + 1;
+            $if (count == 5) {
+                $if (v > 0xFFFFFFFF) { $ret Ascii85Decoded { data: out, ok: false }; }
+                _a85_word_out(&mut out, v, 4);
+                v <- 0;
+                count <- 0;
+            }
+        } $elif (b == 'z' || (foldspaces && b == 'y')) {
+            $if (count != 0) { $ret Ascii85Decoded { data: out, ok: false }; }
+            $var: uint64 word <- 0;
+            $if (b == 'y') { word <- 0x20202020; }
+            _a85_word_out(&mut out, word, 4);
+        } $elif (!(b == ' ' || (b >= 9 && b <= 13))) {
+            $ret Ascii85Decoded { data: out, ok: false };
+        }
+    }
+    # the tail is completed with "u" digits and the bytes they added dropped
+    $if (count > 1) {
+        $var: uint64 k <- count;
+        $while (k < 5) { v <- v * 85 + 84; k <- k + 1; }
+        $if (v > 0xFFFFFFFF) { $ret Ascii85Decoded { data: out, ok: false }; }
+        _a85_word_out(&mut out, v, count - 1);
+    }
+    $ret Ascii85Decoded { data: out, ok: true };
+}
+$export: $all;
