@@ -69,6 +69,50 @@ $fn: la_extend(ptr cx, int64 w, ptr target, ptr source) -> void {
     out_text(cx, source);
     out_with(cx, ", ", n * 8 - 1, ", 0");
 }
+# a bit operation of one value: the base instructions clz, ctz, revb and bitrev of words and doublewords; a narrow value is cut to its width first
+$fn: la_bit_unary(ptr cx, ptr rf, int64 d, int64 a, int64 kind, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    la_get(cx, rf, a, "$t0");
+    $if (kind == BU_SWAP) {
+        $if (bits == 64) { out_line(cx, "    revb.d $t0, $t0"); }
+        $else $if (bits == 32) { out_line(cx, "    revb.2w $t0, $t0"); }
+        $else { out_line(cx, "    revb.2h $t0, $t0"); }
+    } $else {
+        $if (bits < 32) { out_with(cx, "    bstrpick.d $t0, $t0, ", bits - 1, ", 0"); }
+        $if (kind == BU_LEADING) {
+            $if (bits == 64) { out_line(cx, "    clz.d $t0, $t0"); }
+            $else {
+                out_line(cx, "    clz.w $t0, $t0");
+                $if (bits < 32) { out_with(cx, "    addi.w $t0, $t0, -", 32 - bits, ""); }
+            }
+        } $else $if (kind == BU_TRAILING) {
+            $if (bits == 64) { out_line(cx, "    ctz.d $t0, $t0"); }
+            $else {
+                $if (bits == 8) { out_line(cx, "    ori $t0, $t0, 256"); }
+                $if (bits == 16) { out_line(cx, "    lu12i.w $t1, 16"); out_line(cx, "    or $t0, $t0, $t1"); }
+                out_line(cx, "    ctz.w $t0, $t0");
+            }
+        } $else {
+            $if (bits == 64) { out_line(cx, "    bitrev.d $t0, $t0"); }
+            $else {
+                out_line(cx, "    bitrev.w $t0, $t0");
+                $if (bits < 32) { out_with(cx, "    srli.w $t0, $t0, ", 32 - bits, ""); }
+            }
+        }
+    }
+    la_extend(cx, w, "$t0", "$t0");
+    la_put(cx, rf, "$t0", d);
+}
+# a conditional move: maskeqz clears the value of b when the condition is zero, masknez clears the value of c when it is not, and or joins them
+$fn: la_select(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c) -> void {
+    la_get(cx, rf, a, "$t0");
+    la_get(cx, rf, b, "$t1");
+    la_get(cx, rf, c, "$t2");
+    out_line(cx, "    maskeqz $t1, $t1, $t0");
+    out_line(cx, "    masknez $t2, $t2, $t0");
+    out_line(cx, "    or $t0, $t1, $t2");
+    la_put(cx, rf, "$t0", d);
+}
 $fn: la_load_name(int64 w) -> ptr {
     $var: int64 n <- size_of_width(w);
     $var: bool s <- signed_width(w);
@@ -517,7 +561,9 @@ $fn: la_instruction(ptr cx, ptr rf, ptr i) -> void {
         out_line(cx, "    nor $t0, $t0, $zero");
         la_extend(cx, w, "$t0", "$t0");
         la_put(cx, rf, "$t0", d);
-    } $else $if (op == IR_NEGATE) { la_negate(cx, rf, d, a, w); }
+    } $else $if (op == IR_BIT_UNARY) { la_bit_unary(cx, rf, d, a, c, w); }
+    $else $if (op == IR_SELECT) { la_select(cx, rf, d, a, b, c); }
+    $else $if (op == IR_NEGATE) { la_negate(cx, rf, d, a, w); }
     $else $if (op == IR_EXTEND) {
         la_get(cx, rf, a, "$t0");
         la_extend(cx, w, "$t0", "$t0");

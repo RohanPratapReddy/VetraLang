@@ -2653,3 +2653,96 @@ $fn: md_tab_at(ptr cx, int64 t, int64 k) -> ptr {
 
 # the flags of a member the class declares itself ("$abstract $mtd: x;"): the record per class keeps name, kind and flags
 $const: int64 MF_REC <- 32;
+
+# the name of an operation of the intermediate form, for a message
+$fn: vir_op_name(int64 op) -> ptr {
+    $if (op == 1) { $ret "const"; }
+    $if (op == 2) { $ret "copy"; }
+    $if (op == 3) { $ret "ldloc"; }
+    $if (op == 4) { $ret "stloc"; }
+    $if (op == 5) { $ret "add"; }
+    $if (op == 6) { $ret "sub"; }
+    $if (op == 7) { $ret "mul"; }
+    $if (op == 8) { $ret "div"; }
+    $if (op == 9) { $ret "rem"; }
+    $if (op == 10) { $ret "fdiv"; }
+    $if (op == 11) { $ret "and"; }
+    $if (op == 12) { $ret "or"; }
+    $if (op == 13) { $ret "xor"; }
+    $if (op == 14) { $ret "shl"; }
+    $if (op == 15) { $ret "shr"; }
+    $if (op == 16) { $ret "rol"; }
+    $if (op == 17) { $ret "ror"; }
+    $if (op == 18) { $ret "neg"; }
+    $if (op == 19) { $ret "not"; }
+    $if (op == 20) { $ret "lnot"; }
+    $if (op == 21) { $ret "eq"; }
+    $if (op == 22) { $ret "ne"; }
+    $if (op == 23) { $ret "lt"; }
+    $if (op == 24) { $ret "le"; }
+    $if (op == 25) { $ret "gt"; }
+    $if (op == 26) { $ret "ge"; }
+    $if (op == 27) { $ret "cast"; }
+    $if (op == 28) { $ret "load"; }
+    $if (op == 29) { $ret "store"; }
+    $if (op == 30) { $ret "arg"; }
+    $if (op == 31) { $ret "call"; }
+    $if (op == 32) { $ret "ret"; }
+    $if (op == 33) { $ret "label"; }
+    $if (op == 34) { $ret "jmp"; }
+    $if (op == 35) { $ret "brz"; }
+    $if (op == 36) { $ret "brnz"; }
+    $if (op == 37) { $ret "straddr"; }
+    $if (op == 38) { $ret "syscall"; }
+    $if (op == 39) { $ret "trap"; }
+    $if (op == 40) { $ret "leaslot"; }
+    $if (op == 41) { $ret "memcpy"; }
+    $if (op == 42) { $ret "memzero"; }
+    $if (op == 43) { $ret "fnaddr"; }
+    $if (op == 44) { $ret "calli"; }
+    $if (op == 45) { $ret "gaddr"; }
+    $if (op == 46) { $ret "atomic"; }
+    $if (op == 47) { $ret "bitcast"; }
+    $if (op == 48) { $ret "fsqrt"; }
+    $if (op == 49) { $ret "simd"; }
+    $if (op == 50) { $ret "simdmask"; }
+    $if (op == 51) { $ret "try"; }
+    $if (op == 52) { $ret "tryend"; }
+    $if (op == 53) { $ret "throw"; }
+    $if (op == 54) { $ret "catch"; }
+    $if (op == 55) { $ret "land"; }
+    $if (op == 56) { $ret "jumprec"; }
+    $if (op == 57) { $ret "aggget"; }
+    $if (op == 58) { $ret "aggput"; }
+    $if (op == 59) { $ret "gpu"; }
+    $if (op == 60) { $ret "gpu_void"; }
+    $if (op == 61) { $ret "asm"; }
+    $if (op == 62) { $ret "popcnt"; }
+    $if (op == 63) { $ret "clz"; }
+    $if (op == 64) { $ret "ctz"; }
+    $if (op == 65) { $ret "bswap"; }
+    $if (op == 66) { $ret "bitrev"; }
+    $if (op == 67) { $ret "satadd"; }
+    $if (op == 68) { $ret "satsub"; }
+    $if (op == 69) { $ret "fma"; }
+    $if (op == 70) { $ret "select"; }
+    $ret "unknown";
+}
+# "this VIR operation (name, number n) on target": the text of the error for an operation that a back end has no code for
+$fn: vir_unsupported_text(ptr cx, int64 op, ptr target) -> ptr {
+    $var: ptr nm <- vir_op_name(op);
+    $var: int64 ln <- str_len(nm);
+    $var: int64 tl <- str_len(target);
+    $var: ptr said <- arena_alloc(cx, ln + tl + 64);
+    $var: int64 at <- 0;
+    mem_copy(said, "this VIR operation (", 20); at <- 20;
+    mem_copy(said + at, nm, ln); at <- at + ln;
+    mem_copy(said + at, ", number ", 9); at <- at + 9;
+    $if (op >= 100) { store_u8(said + at, (48 + (op / 100) % 10) as uint8); at <- at + 1; }
+    $if (op >= 10) { store_u8(said + at, (48 + (op / 10) % 10) as uint8); at <- at + 1; }
+    store_u8(said + at, (48 + op % 10) as uint8); at <- at + 1;
+    mem_copy(said + at, ") on ", 5); at <- at + 5;
+    mem_copy(said + at, target, tl); at <- at + tl;
+    store_u8(said + at, 0);
+    $ret said;
+}

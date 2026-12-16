@@ -857,9 +857,43 @@ $fn: amd_gen_bitop(ptr cx, ptr r) -> void {
         $if (bits == 64) { amd_sopc(cx, 6, 8, 193); amd_sop2(cx, 10, 8, 192, 8); }
         $else { amd_sop2(cx, 7, 8, 8, 128 + bits); }
         amd_s_mov32_imm(cx, 9, 0);
+    } $else $if (op == VO_BSWAP) {
+        # v_perm_b32 takes the bytes in the order of a selector: 0x00010203 reverses four bytes, 0x0C0C0001 swaps two and clears the rest
+        $var: int64 sel <- 0x00010203;
+        $if (bits == 16) { sel <- 0x0C0C0001; }
+        amd_s_mov32_imm(cx, 10, sel);
+        amd_v_mov_from_s(cx, 6, 10);
+        $if (bits == 64) {
+            amd_v_mov64_from_s(cx, 2, 8);
+            amd_vop3_vvv(cx, 0x1ED, 0, 3, 3, 6, 0);
+            amd_vop3_vvv(cx, 0x1ED, 1, 2, 2, 6, 0);
+            amd_v_read64_to_s(cx, 8, 0);
+        } $else {
+            amd_v_mov_from_s(cx, 2, 8);
+            amd_vop3_vvv(cx, 0x1ED, 0, 2, 2, 6, 0);
+            amd_v_readfirstlane(cx, 8, 0);
+            amd_s_mov32_imm(cx, 9, 0);
+            amd_norm(cx, 8, ty_mach(cx, rd(r, 8)));
+        }
     } $else {
         amd_sop1(cx, 9, 8, 8);
         $if (bits < 64) { amd_sop2(cx, 31, 8, 8, 128 + 64 - bits); }
+    }
+    amd_st(cx, rd(r, 16));
+}
+# fused multiply-add on the vector unit: v_fma_f32 and v_fma_f64 (one rounding)
+$fn: amd_gen_fma(ptr cx, ptr r) -> void {
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    amd_ld(cx, 8, rd(r, 24)); amd_ld(cx, 10, rd(r, 32)); amd_ld(cx, 12, rd(r, 40));
+    $if (ty == T_F32) {
+        amd_v_mov_from_s(cx, 2, 8); amd_v_mov_from_s(cx, 4, 10); amd_v_mov_from_s(cx, 6, 12);
+        amd_vop3_vvv(cx, 0x1CB, 0, 2, 4, 6, 0);
+        amd_v_readfirstlane(cx, 8, 0);
+        amd_s_mov32_imm(cx, 9, 0);
+    } $else {
+        amd_v_mov64_from_s(cx, 2, 8); amd_v_mov64_from_s(cx, 4, 10); amd_v_mov64_from_s(cx, 6, 12);
+        amd_vop3_vvv(cx, 0x1CC, 0, 2, 4, 6, 0);
+        amd_v_read64_to_s(cx, 8, 0);
     }
     amd_st(cx, rd(r, 16));
 }
@@ -880,6 +914,7 @@ $fn: amd_gen_instr(ptr cx, ptr r) -> void {
     $if (op >= VO_DIV && op <= VO_FDIV) { amd_gen_div(cx, r); $ret; }
     $if (op >= VO_SHL && op <= VO_ROR) { amd_gen_shift(cx, r); $ret; }
     $if (op >= VO_POPCNT && op <= VO_BITREV) { amd_gen_bitop(cx, r); $ret; }
+    $if (op == VO_FMA) { amd_gen_fma(cx, r); $ret; }
     $if (op == VO_NEG) { amd_ld(cx, 8, a); amd_s_neg64(cx, 8, 8); amd_norm(cx, 8, ty); amd_st(cx, dst); $ret; }
     $if (op == VO_NOT) { amd_ld(cx, 8, a); amd_sop1(cx, 5, 8, 8); amd_norm(cx, 8, ty); amd_st(cx, dst); $ret; }
     $if (op == VO_LNOT) { amd_ld(cx, 8, a); amd_sop2(cx, 16, 8, 8, 0x81); amd_st(cx, dst); $ret; }
@@ -1034,7 +1069,7 @@ $fn: amd_gen_instr(ptr cx, ptr r) -> void {
         amd_br_here(cx, done);
         $ret;
     }
-    amd_unsupported(cx, rd(r, 48), "this VIR operation on amdgcn");
+    amd_unsupported(cx, rd(r, 48), vir_unsupported_text(cx, op, "amdgcn"));
 }
 
 # ---- function emission ------------------------------------------------------------------------------

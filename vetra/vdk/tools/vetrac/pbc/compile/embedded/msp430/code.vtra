@@ -116,6 +116,25 @@ $fn: msp_extend(ptr cx, int64 first, int64 n, bool s) -> void {
     }
 }
 # the result in the A registers, as a value of the width, into the temporary
+# the byte order of one value: SWPB swaps the two bytes of each word, and the words of a wider value change places
+$fn: msp_bit_unary(ptr cx, ptr rf, int64 d, int64 a, int64 kind, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    msp_get(cx, rf, a, MSP_A, 4);
+    $var: int64 words <- bits / 16;
+    $var: int64 k <- 0;
+    $while (k < words) { msp_one(cx, "swpb", MSP_A + k); k <- k + 1; }
+    $if (words >= 2) {
+        msp_pair(cx, "mov", MSP_A, MSP_B);
+        msp_pair(cx, "mov", MSP_A + words - 1, MSP_A);
+        msp_pair(cx, "mov", MSP_B, MSP_A + words - 1);
+    }
+    $if (words == 4) {
+        msp_pair(cx, "mov", MSP_A + 1, MSP_B);
+        msp_pair(cx, "mov", MSP_A + 2, MSP_A + 1);
+        msp_pair(cx, "mov", MSP_B, MSP_A + 2);
+    }
+    msp_store_result(cx, rf, w, d);
+}
 $fn: msp_store_result(ptr cx, ptr rf, int64 w, int64 d) -> void {
     msp_extend(cx, MSP_A, size_of_width(w), signed_width(w));
     msp_put(cx, rf, d, MSP_A);
@@ -686,7 +705,8 @@ $fn: msp_instruction(ptr cx, ptr rf, ptr i) -> void {
         $var: int64 k <- 0;
         $while (k < 4) { msp_one(cx, "inv", MSP_A + k); k <- k + 1; }
         msp_store_result(cx, rf, w, d);
-    } $else $if (op == IR_NEGATE) { msp_negate(cx, rf, d, a, w); }
+    } $else $if (op == IR_BIT_UNARY) { msp_bit_unary(cx, rf, d, a, c, w); }
+    $else $if (op == IR_NEGATE) { msp_negate(cx, rf, d, a, w); }
     $else $if (op == IR_EXTEND) {
         msp_get(cx, rf, a, MSP_A, 4);
         msp_store_result(cx, rf, w, d);

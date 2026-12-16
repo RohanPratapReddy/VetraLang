@@ -35,6 +35,58 @@ $fn: na_target(ptr name) -> int64 {
     $if (name_is(name, k, "maxq")) { $ret TARGET_MAXQ; }
     $ret 0 - 1;
 }
+# the bit operations the chip path writes as instructions: bits 0 to 4 for values of up to 32 bits and bits 8 to 12 for 64 bit values (count, leading zeros, trailing zeros, byte order, bit order)
+$fn: na_bit_mask(ptr cx, int64 features) -> int64 {
+    $var: int64 t <- rd(cx, X_TARGET);
+    # RISC-V 32 with the B extension named in --features=zbb: count, leading and trailing zeros and the byte order of up to 32 bits
+    $if (t == TARGET_RISCV32) {
+        $if ((features & FEAT_ZBB) != 0) { $ret 0x000F; }
+        $ret 0;
+    }
+    # LoongArch64: clz, ctz, revb and bitrev of words and doublewords are in the base instruction set; no count of ones
+    $if (t == TARGET_LOONGARCH64) { $ret 0x1011E1E; }
+    # MIPS32 release 2: clz, and wsbh with rotr for the byte order; the trailing zeros come from clz of (not x and x minus one)
+    $if (t == TARGET_MIPS) { $ret 0x101080E; }
+    # ColdFire BITREV, BYTEREV and FF1 (ISA_A+ and ISA_C; the 68000 has none), when named in --features=coldfire_bits: leading and trailing zeros of up to 32 bits, byte and bit order of 32 and 64 bit values
+    $if (t == TARGET_M68K) {
+        $if ((features & FEAT_COLDFIRE_BITS) != 0) { $ret 0x181E; }
+        $ret 0;
+    }
+    # Xtensa: the conditional move of the Core Architecture; NSAU (the Miscellaneous Operations option) when named in --features=nsau
+    $if (t == TARGET_XTENSA) {
+        $if ((features & FEAT_NSAU) != 0) { $ret 0x1010006; }
+        $ret 0x1010000;
+    }
+    # ARC: FLS and FFS (the bit scan option) for the leading and trailing zeros of up to 32 bits, when named in --features=bitscan
+    $if (t == TARGET_ARC) {
+        $if ((features & FEAT_BITSCAN) != 0) { $ret 0x0006; }
+        $ret 0;
+    }
+    # MSP430: SWPB for the byte order of 16, 32 and 64 bit values. PIC24: SWAP and EXCH likewise
+    $if (t == TARGET_MSP430 || t == TARGET_PIC24) { $ret 0x0808; }
+    # SH-4: the byte order of 16, 32 and 64 bit values by swap.b and swap.w
+    $if (t == TARGET_SH4) { $ret 0x0808; }
+    # TriCore: clz of up to 32 bits
+    $if (t == TARGET_TRICORE) {
+        # POPCNT.W exists from TC1.6.2 on, so it is named in --features=popcnt
+        $if ((features & FEAT_POPCNT) != 0) { $ret 0x1010103; }
+        $ret 0x1010002;
+    }
+    # Hexagon: cl0, ct0, brev, swiz of words, popcount of a pair; a 64 bit value is counted and reversed, and its bytes turned, but not counted for zeros
+    $if (t == TARGET_HEXAGON) { $ret 0x101191F; }
+    # PowerPC: cntlzw for the leading zeros of up to 32 bits, and with it the trailing zeros
+    $if (t == TARGET_POWERPC) { $ret 0x0006; }
+    $if (t == TARGET_THUMB) {
+        $var: int64 core <- rd(cx, X_CORE);
+        # rev: the cores of ARMv6-M, ARMv8-M base and ARMv6K have it; clz and rbit as well on the Thumb 2 cores, which are every other core, and the core that is not named
+        # (the assembler is then given ARMv8-M main, see assembler_args); the cores before ARMv6 have neither
+        $var: int64 m <- 0x1081E;
+        $if (core == CORE_ARMV6M || core == CORE_ARMV8M_BASE || core == CORE_ARMV6K) { m <- 0x0808; }
+        $if (core == CORE_ARMV4T || core == CORE_ARMV5TE) { m <- 0; }
+        $ret m;
+    }
+    $ret 0;
+}
 # the targets that have no float unit in their back end take the float operations as integer instructions
 $fn: na_soft_default(int64 t) -> int64 {
     $if (t == TARGET_X86_64 || t == TARGET_ARM64 || t == TARGET_RISCV64 || t == TARGET_RISCV32 || t == TARGET_POWERPC) { $ret 0; }
@@ -141,6 +193,11 @@ $fn: na_entry(ptr n, int64 f) -> void {
     $var: ptr m <- na_m(n);
     $var: int64 t <- rd(m, X_TARGET);
     $var: ptr name <- na_function_name(n, f);
+    # the start up code of the other chips is written from the description of a chip (start up code and a linker script); without one the unit has no entry, and says so
+    $if (t != TARGET_X86_64 && t != TARGET_ARM64 && t != TARGET_RISCV64 && t != TARGET_RISCV32 && t != TARGET_POWERPC) {
+        out_line(m, "# no start up code: this target needs a chip description (--chip) for it");
+        $ret;
+    }
     out_line(m, "    .text");
     out_line(m, "    .globl _start");
     out_line(m, "_start:");

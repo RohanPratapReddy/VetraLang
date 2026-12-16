@@ -158,3 +158,56 @@ Not done yet (next):
 - Wider atomics: already provided by `$atomic[T]` in `compl/prelude.vtra` (8, 16, 32, 64 bit; add, sub, and, or, xor, nand, min, max, exchange, compare and swap; word CAS loop for narrow widths). Native fetch-and/or/xor (lock and/or/xor, LSE ldclr/ldset/ldeor, amoand/amoor/amoxor, PTX atom.and/or/xor) would be speed only; not done. Acquire and release orderings are carried out as sequentially consistent.
 - `accepted_operations.vtra` list updated for the new operations.
 - Still open: bit extract and deposit, native select, reference-table rows, naming the operation in back-end errors, SPIR-V and chip-target natives, amdgcn byte swap and fma, 36-program build matrix.
+
+### Status: bit fields, SPIR-V natives, error text
+- `__bit_extract_<u8..u64, i8..i64>__(value, start, width)` and `__bit_insert_<u8..u64>__(value, field, start, width)` are front-end intrinsics built from shifts, masks and select (a width equal to the type width is handled). Signed extract sign-extends. Test: `tests/vetrac/compl/lang/bit_field_reference`. Suite: pass=535, the same 15 known failures. The two names in the plan, bext and bins, became these.
+- SPIR-V native forms: fma as GLSL.std.450 Fma, popcount as OpBitCount, bit reverse as OpBitReverse (32 and 64 bit integers). Checked only by counting the instructions in the output; no spirv-val on this host. clz, ctz and byte swap stay on the shared expansion (FindUMsb is 32 bit only).
+- Errors for an operation a back end has no code for now name it: "this VIR operation (name, number n) on target" (x86_64, aarch64, riscv64, nvptx64, amdgcn) through `vir_op_name` and `vir_unsupported_text` in `shared/container/vir.vtra`.
+- Reference-table rows (`shared/reference/data`): not added. The table is read by the table-driven chip back ends under keys such as `op/ffma/f64`; those back ends never receive the new operations (the expansion runs first), so a row would never be read. Add rows together with native chip forms.
+- A mini build matrix (the five new tests on six targets, release profile for SPIR-V): all compile on x86_64, aarch64, riscv64, nvptx64, amdgcn. SPIR-V refuses the big tests for reasons outside these operations (casts from some types not lowered, more than 4000 temporaries in the fma test, checked integer operations under the dev profile). The original 36-program matrix definition was lost with an earlier context; it has not been rerun.
+
+### Status: native select, AMD byte swap and fma
+- Select is native on x86_64 (test, mov, cmovne: bytes 48 0F 45 C1 in the output), aarch64 (cmp, csel; both words checked with clang) and nvptx64 (setp, selp.b64). riscv64 (without Zicond), amdgcn and SPIR-V keep the mask expansion.
+- amdgcn: byte swap (16, 32, 64 bit) by v_perm_b32 with a byte selector, and fma by v_fma_f32 and v_fma_f64; the opcodes and operand words were taken from clang's gfx900 assembler. The output was inspected; nothing was run on a device.
+- Suite: pass=535, the same 15 known failures.
+- Still open: native forms for chip targets (powerpc, thumb, mips, loongarch64, the microcontrollers), SPIR-V clz, ctz and byte swap, riscv64 select with Zicond, the original 36-program matrix.
+
+### Status: native forms on chip targets (code written; chip output not run)
+- New chip operation `IR_BIT_UNARY` (number 70, kind in c: `BU_COUNT`, `BU_LEADING`, `BU_TRAILING`, `BU_SWAP`, `BU_REVERSE`) in `compile/machine/common/layout.vtra`; `from_vbf/instructions.vtra` turns the five bit operations into it.
+- Which operations a chip takes natively is a bit set made by `na_bit_mask` (`from_vbf/targets.vtra`, bits 0-4 for values of up to 32 bits, bits 8-12 for 64 bit) and kept in the context slot `C_CHIP_BITS` (5808); the shared reader (`bo_chip_native`, `vir_expand_bits(cx, 2)`) cannot see the chip constants, which are built after it. `vir_expand_bits` now takes 0 (none), 1 (machine code targets) or 2 (chip path).
+- LoongArch64: clz, ctz, revb, bitrev at all widths (no count of ones). MIPS32r2: clz, ctz (32 minus clz of not x and x minus one), byte order by wsbh and rotr; 64 bit byte order only. Thumb: rev on ARMv6-M, ARMv8-M base and ARMv6K; clz, rbit and rev on the Thumb 2 cores (ARMv7-M, v7E-M, v8-M main, v7-A, v7-R), values of up to 32 bits (64 bit byte order too).
+- Checked: the compiler rebuilds itself; the LoongArch64 and MIPS output for a small program holds the new instructions (clz.w, ctz.w, revb.2w, revb.2h, revb.d, bitrev.w; clz, wsbh, rotr), and every instruction form was assembled by clang for loongarch64, mipsel (mips32r2), thumbv7m and thumbv6m. Not checked: Thumb in a program (the core is not set on the pbc command line, so the mask is empty and the expansion is used), execution on any chip.
+- Not done: count of ones on any chip; powerpc (cntlzw, popcntw), riscv32 (Zbb), hexagon, sparc, m68k, xtensa, tricore, sh4, arc and the 8 and 16 bit chips. They keep the shared expansion. fma and select on chips: not done.
+
+### Status: chip native forms, second round
+- Thumb: a core that is not named is built by the assembler as ARMv8-M main (`assembler_args`), so it now counts as a Thumb 2 core: clz, rbit and rev are used by default; only ARMv6-M, ARMv8-M base and ARMv6K get rev alone, ARMv4T and ARMv5TE none. (The first round left the default core out, so Thumb never took a native form.) Output of a test program holds `clz`, `rbit`, `rev`; the whole file assembles with clang (thumbv8m.main) apart from the generic `_start` stub that every non-described chip gets (lines like `li %r3, 0`, not mine).
+- Hexagon: cl0, ct0, brev, swiz (byte order) and popcount; count, bit reverse and byte order also at 64 bit, zeros at up to 32 bits. PowerPC: cntlzw for the leading zeros and, with it, the trailing zeros, up to 32 bits (no popcntw: not in every PowerPC core). The PowerPC output assembles with clang; Hexagon's instruction forms were checked with clang before the code was written.
+- Still on the shared expansion: riscv32 (needs Zbb named; the chip path has no feature switch), sparc, m68k, xtensa, tricore, sh4, arc and the 8 and 16 bit chips; count of ones on every chip but Hexagon; fma and select on every chip.
+
+### Status: chip native forms, third round (code and builds only; nothing run)
+- The generic start up code in `na_entry` was written for PowerPC and was given to every target that is not x86_64, arm64 or RISC-V (Thumb, Hexagon, MIPS and the others got `li %r3, 0`). Such a unit now carries one comment line saying that the target needs a chip description for start up code.
+- riscv32: count, leading and trailing zeros and the byte order of up to 32 bits through the B extension (cpop, clz, ctz, rev8, inside `.option arch, +zbb`), only when `--features=zbb` is given (`na_bit_mask` now takes the features). Instruction forms assembled with clang earlier; the pbc output was not looked at.
+- SH-4: byte order of 16, 32 and 64 bit values (swap.b, swap.w). TriCore: leading zeros of up to 32 bits (clz, extr.u, add). Neither assembler is on this host: the text is from the manuals and unchecked.
+- Not done: sparc, m68k, xtensa, arc and the 8 and 16 bit chips (no instruction known to be in every core of the family, or no assembler here to check one); count of ones except Hexagon and riscv32 with Zbb; fma and select on every chip (the chip back ends without a float unit take float operations as integer code, and riscv32 and PowerPC have no float).
+- Checks owed: run the chip output of every target above through its assembler, and the suite once more; both were left out on request.
+
+### Status: conditional move on chips, and what the chip documents allow (code and builds only)
+- New chip operation `IR_SELECT` (71): d is the value of b when a is not zero, else the value of the temporary named in c. Mask bit 16 is a move of up to 32 bits, bit 24 of 64 bits. Written for MIPS (movn on both words), LoongArch64 (maskeqz, masknez, or), Hexagon (cmp.eq, mux), TriCore (cmov through d15) and the Thumb 2 cores of up to 32 bits (cmp, it ne, movne). The instruction forms come from the instruction table (`.dmp/.chips/instruction_tables`, rows "extracted from manual" or "checked with assembler"); nothing was assembled or run.
+- Found in the chip documents and not coded, with the reason:
+  - SPARC V8 (the target of the build): no count, swap or move instruction; `popc` is V9 only.
+  - ColdFire: BITREV, BYTEREV and FF1 exist (CFPRM) but only on the later ISA versions; the chip registry holds no ISA key for m68k, so a build for a 68000 would get an instruction it lacks.
+  - Xtensa: NSAU is an option of the core (the Miscellaneous Operations option), MOVEQZ and MOVNEZ are in the core; the registry names no option per chip (an ESP8266 differs from an ESP32), so no mask can be made without a new key in the chip description.
+  - ARC (ARCv2 EM and HS): FFS, FLS, NORM and SWAP exist; the rows hold no description (SWAP exchanges the 16 bit halves, not the bytes), so the edge cases (zero input) are not known.
+  - TriCore POPCNT.W exists only from TC1.6.2; the registry holds one generic tricore chip with no core version.
+  - MSP430 SWPB and PIC24 SWAP exchange the two bytes of a 16 bit word; the emitters of those chips were not read for a 16 bit byte swap.
+  - fma: no chip of the chip path has a float unit in this path (floats are integer code), so nothing to attach it to.
+
+### Status: chip forms from the manuals, second part (code and builds only)
+- New feature names in `--features`: `coldfire_bits` (m68k), `nsau` (xtensa), `bitscan` (arc); `popcnt` now also gates TriCore POPCNT.W, `zbb` also riscv32. They stand in for the missing core keys in the chip registry: a build names the option its core has, and without it the shared expansion is used.
+- ColdFire (CFPRM, ISA_A+ and ISA_C): BITREV, BYTEREV, FF1 as opcode words (FF1 answers 32 for zero); leading zeros FF1, trailing zeros FF1 of the reversed bits with a guard bit for narrow values, 64 bit swaps by the register pair.
+- Xtensa: NSAU for leading and trailing zeros (with `nsau`); MOVNEZ select always (core instruction).
+- ARC (EM manual): FLS and FFS with the Z flag and add.z for the zero case, with `bitscan`. SWAP is not used (it swaps the 16 bit halves, not bytes); byte order stays on the shared expansion.
+- MSP430 SWPB and PIC24 SWAP/EXCH: byte order of 16, 32 and 64 bit values.
+- TriCore: POPCNT.W for the count of ones (with `popcnt`), 64 bit by the sum of both words.
+- SPARC V8 has no such instruction; fma on chips has no float unit to attach to.
+- Not run: suite, assembler checks (no assembler for xtensa, arc, msp430, pic24, tricore; ColdFire opcode numbers unverified), any chip execution.

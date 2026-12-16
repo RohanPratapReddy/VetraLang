@@ -145,6 +145,43 @@ $fn: m68_store_result(ptr cx, ptr rf, ptr reg, int64 w, int64 d) -> void {
     m68_put(cx, rf, "%d4", "%d5", d);
 }
 # the byte that the condition left in d6 as 0 or 1; changes d7
+# a bit operation of one value on a ColdFire with BITREV, BYTEREV and FF1 (ISA_A+, ISA_C), written as the numbers of the opcodes (CFPRM): FF1 0x04C0, BITREV
+# 0x00C0 and BYTEREV 0x02C0 plus the number of the data register; FF1 answers 32 for zero. The trailing zeros are FF1 of the reversed bits.
+$fn: m68_bit_unary(ptr cx, ptr rf, int64 d, int64 a, int64 kind, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    m68_first(cx, rf, a);
+    $if (kind == BU_SWAP) {
+        m68_word(cx, 704 + 1);
+        $if (bits == 64) {
+            m68_word(cx, 704);
+            m68_put(cx, rf, "%d0", "%d1", d);
+            $ret;
+        }
+        $if (bits == 16) { m68_number(cx, "lsr.l", 16, "%d1"); }
+        m68_store_result(cx, rf, "%d1", w, d);
+        $ret;
+    }
+    $if (kind == BU_REVERSE && bits == 64) {
+        m68_word(cx, 192 + 1);
+        m68_word(cx, 192);
+        m68_put(cx, rf, "%d0", "%d1", d);
+        $ret;
+    }
+    $if (bits == 8) { m68_number(cx, "and.l", 255, "%d1"); }
+    $if (bits == 16) { m68_number(cx, "and.l", 65535, "%d1"); }
+    $if (kind == BU_LEADING) {
+        m68_word(cx, 1216 + 1);
+        $if (bits < 32) { m68_number(cx, "sub.l", 32 - bits, "%d1"); }
+    } $else $if (kind == BU_TRAILING) {
+        $if (bits < 32) { m68_number(cx, "or.l", 1 <&s bits, "%d1"); }
+        m68_word(cx, 192 + 1);
+        m68_word(cx, 1216 + 1);
+    } $else {
+        m68_word(cx, 192 + 1);
+        $if (bits < 32) { m68_number(cx, "lsr.l", 32 - bits, "%d1"); }
+    }
+    m68_store_result(cx, rf, "%d1", w, d);
+}
 $fn: m68_store_condition(ptr cx, ptr rf, ptr set, int64 d) -> void {
     m68_two(cx, "    ", set, " %d6");
     m68_number(cx, "and.l", 1, "%d6");
@@ -655,7 +692,8 @@ $fn: m68_instruction(ptr cx, ptr rf, ptr i) -> void {
         out_line(cx, "    not.l %d1");
         $if (size_of_width(w) > 4) { m68_put(cx, rf, "%d1", "%d0", d); }
         $else { m68_store_result(cx, rf, "%d1", w, d); }
-    } $else $if (op == IR_NEGATE) { m68_negate(cx, rf, d, a, w); }
+    } $else $if (op == IR_BIT_UNARY) { m68_bit_unary(cx, rf, d, a, c, w); }
+    $else $if (op == IR_NEGATE) { m68_negate(cx, rf, d, a, w); }
     $else $if (op == IR_EXTEND) {
         m68_first(cx, rf, a);
         $if (size_of_width(w) > 4) { m68_put(cx, rf, "%d1", "%d0", d); }

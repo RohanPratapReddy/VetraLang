@@ -171,6 +171,49 @@ $fn: tc_test_zero(ptr cx, int64 t) -> void {
     tc_get_a(cx, t);
     out_line(cx, "    or d2, d2, d3");
 }
+# the leading zeros of a value of up to 32 bits: clz; a narrow value is cut to its width first and the count lowered by the bits above it
+$fn: tc_bit_unary(ptr cx, int64 d, int64 a, int64 kind, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    tc_get_a(cx, a);
+    $if (kind == BU_COUNT) {
+        $if (bits < 32) { out_with(cx, "    extr.u d2, d2, #0, #", bits, ""); }
+        out_line(cx, "    popcnt.w d2, d2");
+        $if (bits == 64) {
+            out_line(cx, "    popcnt.w d3, d3");
+            out_line(cx, "    add d2, d2, d3");
+            out_line(cx, "    mov d3, #0");
+        }
+        tc_store_result(cx, w, d);
+        $ret;
+    }
+    $if (bits < 32) { out_with(cx, "    extr.u d2, d2, #0, #", bits, ""); }
+    out_line(cx, "    clz d2, d2");
+    $if (bits < 32) { out_with(cx, "    add d2, d2, #-", 32 - bits, ""); }
+    tc_store_result(cx, w, d);
+}
+# the pair d6:d7 <- temporary t
+$fn: tc_get_c(ptr cx, int64 t) -> void {
+    $var: int64 off <- 8 * t;
+    $if (off + 4 <= 32767) {
+        out_with(cx, "    ld.w d6, [a14]", off, "");
+        out_with(cx, "    ld.w d7, [a14]", off + 4, "");
+    } $else {
+        tc_addr_fp(cx, 4, off);
+        out_line(cx, "    ld.w d6, [a4]0\n    ld.w d7, [a4]4");
+    }
+}
+# a conditional move: cmov takes the value of b into the copy of the value of c when d15 (the condition word) is not zero
+$fn: tc_select(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    tc_get_a(cx, a);
+    out_line(cx, "    mov d15, d2");
+    tc_get_b(cx, b);
+    tc_get_c(cx, c);
+    out_line(cx, "    cmov d6, d15, d4");
+    out_line(cx, "    cmov d7, d15, d5");
+    out_line(cx, "    mov d2, d6");
+    out_line(cx, "    mov d3, d7");
+    tc_store_result(cx, w, d);
+}
 $fn: tc_by_width(int64 n, ptr one, ptr two, ptr four) -> ptr {
     $if (n == 1) { $ret one; }
     $if (n == 2) { $ret two; }
@@ -570,7 +613,9 @@ $fn: tc_instruction(ptr cx, ptr rf, ptr i) -> void {
         tc_get_a(cx, a);
         out_line(cx, "    mov d8, #-1\n    xor d2, d2, d8\n    xor d3, d3, d8");
         tc_store_result(cx, w, d);
-    } $else $if (op == IR_NEGATE) { tc_negate(cx, d, a, w); }
+    } $else $if (op == IR_BIT_UNARY) { tc_bit_unary(cx, d, a, c, w); }
+    $else $if (op == IR_SELECT) { tc_select(cx, d, a, b, c, w); }
+    $else $if (op == IR_NEGATE) { tc_negate(cx, d, a, w); }
     $else $if (op == IR_EXTEND) {
         tc_get_a(cx, a);
         tc_store_result(cx, w, d);

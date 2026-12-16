@@ -55,6 +55,20 @@ $fn: p24_by_width(int64 n, ptr one, ptr two, ptr four) -> ptr {
     $if (n == 2) { $ret two; }
     $ret four;
 }
+# the byte order of one value: SWAP exchanges the two bytes of a word, and the words of a wider value change places with EXCH
+$fn: p24_bit_unary(ptr cx, int64 d, int64 a, int64 kind, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    p24_get_a(cx, a);
+    out_line(cx, "    swap w0");
+    $if (bits >= 32) { out_line(cx, "    swap w1"); out_line(cx, "    exch w0,w1"); }
+    $if (bits == 64) {
+        out_line(cx, "    swap w2");
+        out_line(cx, "    swap w3");
+        out_line(cx, "    exch w0,w3");
+        out_line(cx, "    exch w1,w2");
+    }
+    p24_store_result(cx, w, d);
+}
 $fn: p24_store_result(ptr cx, int64 w, int64 d) -> void {
     $var: int64 n <- size_of_width(w);
     $if (n < 8) {
@@ -479,7 +493,8 @@ $fn: p24_instruction(ptr cx, ptr rf, ptr i) -> void {
         p24_get_a(cx, a);
         p24_call(cx, "runtime_p24_invert");
         p24_store_result(cx, w, d);
-    } $else $if (op == IR_NEGATE) { p24_negate(cx, d, a, w); }
+    } $else $if (op == IR_BIT_UNARY) { p24_bit_unary(cx, d, a, c, w); }
+    $else $if (op == IR_NEGATE) { p24_negate(cx, d, a, w); }
     $else $if (op == IR_EXTEND) {
         p24_get_a(cx, a);
         p24_store_result(cx, w, d);

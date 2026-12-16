@@ -14,6 +14,15 @@ $const: int64 IR_VECTOR <- 67;
 $const: int64 IR_TIMESTAMP <- 68;
 # the interrupts of the core: c is 0 to mask them (d gets the state they had) or 1 to restore the state in a; only a 32 bit core without an operating system has it (riscv32, powerpc)
 $const: int64 IR_INTERRUPTS <- 69;
+# a bit operation on one value (a), the operation in c: counting ones, leading zeros, trailing zeros, reversing the bytes, reversing the bits; w is the width of the value; only a target that has the instructions gets it (see bo_chip_native)
+$const: int64 IR_BIT_UNARY <- 70;
+# a conditional move: d is the value of b when the value in a is not zero, else the value of the temporary named in c; w is the width of the values
+$const: int64 IR_SELECT <- 71;
+$const: int64 BU_COUNT <- 1;
+$const: int64 BU_LEADING <- 2;
+$const: int64 BU_TRAILING <- 3;
+$const: int64 BU_SWAP <- 4;
+$const: int64 BU_REVERSE <- 5;
 $fn: vector_name_x86(int64 code) -> ptr {
     $if (code == 0xFC) { $ret "paddb"; } $if (code == 0xFD) { $ret "paddw"; } $if (code == 0xFE) { $ret "paddd"; } $if (code == 0xD4) { $ret "paddq"; }
     $if (code == 0xF8) { $ret "psubb"; } $if (code == 0xF9) { $ret "psubw"; } $if (code == 0xFA) { $ret "psubd"; } $if (code == 0xFB) { $ret "psubq"; }

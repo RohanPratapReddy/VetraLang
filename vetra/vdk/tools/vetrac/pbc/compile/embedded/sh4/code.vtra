@@ -164,6 +164,27 @@ $fn: sh_test_zero(ptr cx, ptr rf, int64 t) -> void {
     sh_get_a(cx, rf, t);
     out_line(cx, "    or r1,r0\n    tst r0,r0");
 }
+# the byte order of one value: swap.b, swap.w and swap.b turn the four bytes of a word; the two bytes of a 16 bit value need swap.b alone
+$fn: sh_bit_unary(ptr cx, ptr rf, int64 d, int64 a, int64 kind, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    sh_get_a(cx, rf, a);
+    out_line(cx, "    swap.b r0,r0");
+    $if (bits >= 32) {
+        out_line(cx, "    swap.w r0,r0");
+        out_line(cx, "    swap.b r0,r0");
+    }
+    $if (bits == 64) {
+        out_line(cx, "    swap.b r1,r1");
+        out_line(cx, "    swap.w r1,r1");
+        out_line(cx, "    swap.b r1,r1");
+        out_line(cx, "    xor r1,r0");
+        out_line(cx, "    xor r0,r1");
+        out_line(cx, "    xor r1,r0");
+        sh_put_a(cx, rf, d);
+        $ret;
+    }
+    sh_store_result(cx, rf, w, d);
+}
 $fn: sh_by_width(int64 n, ptr one, ptr two, ptr four) -> ptr {
     $if (n == 1) { $ret one; }
     $if (n == 2) { $ret two; }
@@ -580,7 +601,8 @@ $fn: sh_instruction(ptr cx, ptr rf, ptr i) -> void {
         sh_get_a(cx, rf, a);
         out_line(cx, "    not r0,r0\n    not r1,r1");
         sh_store_result(cx, rf, w, d);
-    } $else $if (op == IR_NEGATE) { sh_negate(cx, rf, d, a, w); }
+    } $else $if (op == IR_BIT_UNARY) { sh_bit_unary(cx, rf, d, a, c, w); }
+    $else $if (op == IR_NEGATE) { sh_negate(cx, rf, d, a, w); }
     $else $if (op == IR_EXTEND) {
         sh_get_a(cx, rf, a);
         sh_store_result(cx, rf, w, d);

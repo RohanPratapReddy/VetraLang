@@ -896,6 +896,12 @@ $fn: a_gen_fma(ptr cx, ptr r) -> void {
     a_from_float(cx, ty, 0, 0);
     a_st(cx, rd(r, 16));
 }
+$fn: a_gen_select(ptr cx, ptr r) -> void {
+    a_ld(cx, 0, rd(r, 24)); a_ld(cx, 1, rd(r, 32)); a_ld(cx, 2, rd(r, 40));
+    ai(cx, 0xF100001F);
+    ai(cx, 0x9A821020);
+    a_st(cx, rd(r, 16));
+}
 $fn: a_gen_instr(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
     $var: int64 ty <- ty_mach(cx, rd(r, 8));
@@ -918,6 +924,7 @@ $fn: a_gen_instr(ptr cx, ptr r) -> void {
     $if (op == VO_LNOT) { a_ld(cx, 0, a); ai(cx, 0xD2400000); a_st(cx, dst); $ret; }
     $if (op >= VO_EQ && op <= VO_GE) { a_gen_cmp(cx, r); $ret; }
     $if (op == VO_FMA) { a_gen_fma(cx, r); $ret; }
+    $if (op == VO_SELECT) { a_gen_select(cx, r); $ret; }
     $if (op >= VO_POPCNT && op <= VO_BITREV) { a_gen_bitop(cx, r); $ret; }
     $if (op == VO_CAST || op == VO_BITCAST) { a_ld(cx, 0, a); a_norm(cx, 0, 0, ty); a_st(cx, dst); $ret; }
     $if (op == VO_LOAD) {
@@ -1024,7 +1031,7 @@ $fn: a_gen_instr(ptr cx, ptr r) -> void {
         ai(cx, 0xF9400401); ai(cx, 0x9100003F); ai(cx, 0xF940081D); ai(cx, 0xF9400C01); ai(cx, 0xD61F0020);
         $ret;
     }
-    diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this VIR operation on aarch64-linux");
+    diag_emit(cx, E_UNSUPPORTED, rd(r, 48), vir_unsupported_text(cx, op, "aarch64-linux"));
 }
 $fn: a_frame_reserve(ptr cx, int64 frame) -> void {
     $if (frame >= 4096) {

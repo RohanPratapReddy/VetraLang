@@ -120,6 +120,38 @@ $fn: xt_store_result(ptr cx, ptr rf, ptr reg, int64 w, int64 d) -> void {
     xt_widen(cx, w, "a9", "a8");
     xt_put(cx, rf, "a8", "a9", d);
 }
+# a bit operation of one value with NSAU (the Miscellaneous Operations option): NSAU is the count of leading zeros, and 32 for zero; the trailing zeros are 32 minus
+# NSAU of (not x and x minus one), a narrow value being cut to its width and given a bit just above it so that zero answers the width
+$fn: xt_bit_unary(ptr cx, ptr rf, int64 d, int64 a, int64 kind, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    xt_low(cx, rf, a, "a8");
+    $if (bits < 32) { out_with(cx, "    extui a8, a8, 0, ", bits, ""); }
+    $if (kind == BU_LEADING) {
+        out_line(cx, "    nsau a8, a8");
+        $if (bits < 32) { out_with(cx, "    addi a8, a8, -", 32 - bits, ""); }
+    } $else {
+        $if (bits < 32) { xt_constant(cx, "a12", 1 <&s bits); out_line(cx, "    or a8, a8, a12"); }
+        xt_constant(cx, "a12", 0 - 1);
+        out_line(cx, "    xor a10, a8, a12");
+        out_line(cx, "    addi a9, a8, -1");
+        out_line(cx, "    and a8, a9, a10");
+        out_line(cx, "    nsau a8, a8");
+        out_line(cx, "    neg a8, a8");
+        out_line(cx, "    addi a8, a8, 32");
+    }
+    xt_store_result(cx, rf, "a8", w, d);
+}
+# a conditional move of the Core Architecture: movnez takes the value of b into the copy of the value of c when the condition word is not zero
+$fn: xt_select(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    xt_low(cx, rf, a, "a8");
+    xt_get(cx, rf, b, "a10", "a11");
+    xt_get(cx, rf, c, "a12", "a13");
+    out_line(cx, "    movnez a12, a10, a8");
+    $if (size_of_width(w) > 4) {
+        out_line(cx, "    movnez a13, a11, a8");
+        xt_put(cx, rf, "a12", "a13", d);
+    } $else { xt_store_result(cx, rf, "a12", w, d); }
+}
 $fn: xt_store_word(ptr cx, ptr rf, ptr reg, int64 d) -> void {
     xt_constant(cx, "a15", 0);
     xt_move(cx, "a14", "a15");
@@ -686,7 +718,9 @@ $fn: xt_instruction(ptr cx, ptr rf, ptr i) -> void {
         out_line(cx, "    xor a9, a9, a12");
         $if (size_of_width(w) > 4) { xt_put(cx, rf, "a8", "a9", d); }
         $else { xt_store_result(cx, rf, "a8", w, d); }
-    } $else $if (op == IR_NEGATE) { xt_negate(cx, rf, d, a, w); }
+    } $else $if (op == IR_BIT_UNARY) { xt_bit_unary(cx, rf, d, a, c, w); }
+    $else $if (op == IR_SELECT) { xt_select(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_NEGATE) { xt_negate(cx, rf, d, a, w); }
     $else $if (op == IR_EXTEND) {
         xt_get(cx, rf, a, "a8", "a9");
         $if (size_of_width(w) > 4) { xt_put(cx, rf, "a8", "a9", d); }

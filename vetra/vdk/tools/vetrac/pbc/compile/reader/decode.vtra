@@ -954,8 +954,21 @@ $fn: bo_fma_single(ptr cx, int64 a, int64 b, int64 c) -> int64 {
 # A target whose back end has an instruction for the operation takes the operation as it is (a bit operation of the intermediate form); every other
 # target gets the same result from the plain operations below, which every back end has. The two give the same value for every input.
 # nat is true only on the paths whose back end is a VIR back end of the target in C_TARGET (not the chip path, where the target field names no instruction set)
-$fn: bo_native(ptr cx, bool nat, int64 vo, int64 ty) -> bool {
-    $if (!nat) { $ret false; }
+# the chip path: the bit operations the target has an instruction sequence for, by width (the set is made by na_bit_mask)
+$fn: bo_chip_native(ptr cx, int64 vo, int64 ty) -> bool {
+    $if (vo == VO_SELECT) {
+        $var: int64 s <- 16;
+        $if (ty_bits(ty) == 64) { s <- 24; }
+        $ret ((rd(cx, C_CHIP_BITS) >&s s) & 1) != 0;
+    }
+    $if (vo < VO_POPCNT || vo > VO_BITREV) { $ret false; }
+    $var: int64 k <- vo - VO_POPCNT;
+    $if (ty_bits(ty) == 64) { k <- k + 8; }
+    $ret ((rd(cx, C_CHIP_BITS) >&s k) & 1) != 0;
+}
+$fn: bo_native(ptr cx, int64 nat, int64 vo, int64 ty) -> bool {
+    $if (nat == 0) { $ret false; }
+    $if (nat == 2) { $ret bo_chip_native(cx, vo, ty); }
     # x86_64 (Linux): byte swap, leading and trailing zero counts (bsr, bsf) are in the base instruction set
     $if (rd(cx, C_TARGET) <= 1) {
         $if (vo == VO_BSWAP || vo == VO_CLZ || vo == VO_CTZ) { $ret true; }
@@ -974,11 +987,18 @@ $fn: bo_native(ptr cx, bool nat, int64 vo, int64 ty) -> bool {
     }
     # amdgcn: count, leading and trailing zeros, bit reverse (scalar instructions); no byte swap instruction in the scalar set
     $if (target_amd(cx)) {
-        $if (vo == VO_POPCNT || vo == VO_CLZ || vo == VO_CTZ || vo == VO_BITREV) { $ret true; }
+        $if (vo == VO_POPCNT || vo == VO_CLZ || vo == VO_CTZ || vo == VO_BITREV || vo == VO_BSWAP || vo == VO_FMA) { $ret true; }
     }
     # nvptx64: every bit operation has an instruction (popc, clz, brev, prmt); a shift or a minimum completes the narrow widths
     $if (target_ptx(cx)) {
         $if (vo >= VO_POPCNT && vo <= VO_BITREV) { $ret true; }
+    }
+    # a conditional move: cmov on x86_64, csel on aarch64, selp on nvptx64
+    $if (vo == VO_SELECT && (rd(cx, C_TARGET) <= 1 || target_a64(cx) || target_ptx(cx))) { $ret true; }
+    # spirv: Fma of the GLSL set on floats, OpBitCount and OpBitReverse on 32 and 64 bit integers
+    $if (target_spirv(cx)) {
+        $if (vo == VO_FMA) { $ret true; }
+        $if ((vo == VO_POPCNT || vo == VO_BITREV) && (ty_bits(ty) == 32 || ty_bits(ty) == 64)) { $ret true; }
     }
     $ret false;
 }
@@ -1076,7 +1096,8 @@ $fn: bo_saturate(ptr cx, int64 vo, int64 ty, int64 w, int64 sg, int64 a, int64 b
 }
 
 # the pass before the back end: every bit operation or saturating operation that the target has no instruction for becomes the plain operations
-$fn: vir_expand_bits(ptr cx, bool nat) -> void {
+# nat: 0 no target instruction (every operation is rewritten), 1 the machine code targets, 2 the targets of the chip path
+$fn: vir_expand_bits(ptr cx, int64 nat) -> void {
     $var: int64 n <- rd(cx, V_COUNT);
     $var: int64 i <- 0;
     $var: bool any_op <- false;

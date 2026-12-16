@@ -820,7 +820,7 @@ $fn: spv_gen_instr(ptr cx, ptr r) -> void {
     $var: int64 dst <- rd(r, 16);
     $var: int64 a <- 25;
     $var: int64 b <- 25;
-    $var: bool uses <- (op >= VO_ADD && op <= VO_GE) || op == VO_COPY || op == VO_STLOC || op == VO_LOAD || op == VO_STORE || op == VO_CAST || op == VO_BITCAST || op == VO_FSQRT || op == VO_SIMD || op == VO_SIMDMASK || op == VO_MEMCPY || op == VO_MEMZERO;
+    $var: bool uses <- (op >= VO_ADD && op <= VO_GE) || op == VO_COPY || op == VO_STLOC || op == VO_LOAD || op == VO_STORE || op == VO_CAST || op == VO_BITCAST || op == VO_FSQRT || op == VO_SIMD || op == VO_SIMDMASK || op == VO_MEMCPY || op == VO_MEMZERO || op == VO_POPCNT || op == VO_BITREV || op == VO_FMA;
     $if (uses) { a <- spv_temp_id(cx, rd(r, 24)); b <- spv_temp_id(cx, rd(r, 32)); }
     $var: int64 imm <- rd(r, 40);
     $var: int64 vt <- ty_mach(cx, rd(r, 8));
@@ -965,6 +965,24 @@ $fn: spv_gen_instr(ptr cx, ptr r) -> void {
         $var: int64 res <- spv_next_id(cx);
         spv_op(cx, sop, 4); spv_w32(cx, rty); spv_w32(cx, res); spv_w32(cx, a);
         spv_set_temp(cx, dst, spv_norm(cx, res, rd(r, 8)));
+        $ret;
+    }
+    $if (op == VO_FMA) {
+        # GLSL.std.450 Fma: one rounding
+        $var: int64 fres <- spv_next_id(cx);
+        $var: int64 fma_ty <- 8;
+        $if (vt == T_F64) { fma_ty <- 9; wr(st, 104, 1); }
+        spv_op(cx, SPV_OP_EXT_INST, 8); spv_w32(cx, fma_ty); spv_w32(cx, fres); spv_w32(cx, 1); spv_w32(cx, 50); spv_w32(cx, a); spv_w32(cx, b); spv_w32(cx, spv_temp_id(cx, imm));
+        spv_set_temp(cx, dst, fres);
+        $ret;
+    }
+    $if (op == VO_POPCNT || op == VO_BITREV) {
+        # OpBitCount (205) and OpBitReverse (204) of a 32 or 64 bit integer
+        $var: int64 bres <- spv_next_id(cx);
+        $var: int64 bop <- 205;
+        $if (op == VO_BITREV) { bop <- 204; }
+        spv_op(cx, bop, 4); spv_w32(cx, rty); spv_w32(cx, bres); spv_w32(cx, a);
+        spv_set_temp(cx, dst, bres);
         $ret;
     }
     $if (op == VO_FSQRT) {

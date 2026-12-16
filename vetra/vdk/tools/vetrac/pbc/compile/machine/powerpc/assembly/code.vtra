@@ -138,6 +138,25 @@ $fn: ppc_store_result(ptr cx, ptr rf, ptr reg, int64 w, int64 d) -> void {
     ppc_widen(cx, w, "%r10", "%r11");
     ppc_put(cx, rf, "%r11", "%r10", d);
 }
+# a bit operation of one value on PowerPC: cntlzw; the trailing zeros are 32 minus cntlzw of (not x and x minus one); a narrow value is cut to its width first
+$fn: ppc_bit_unary(ptr cx, ptr rf, int64 d, int64 a, int64 kind, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    ppc_first(cx, rf, a);
+    $if (bits == 8) { out_line(cx, "    clrlwi %r4, %r4, 24"); }
+    $if (bits == 16) { out_line(cx, "    clrlwi %r4, %r4, 16"); }
+    $if (kind == BU_LEADING) {
+        out_line(cx, "    cntlzw %r4, %r4");
+        $if (bits < 32) { out_with(cx, "    addi %r4, %r4, -", 32 - bits, ""); }
+    } $else {
+        $if (bits == 8) { out_line(cx, "    ori %r4, %r4, 256"); }
+        $if (bits == 16) { out_line(cx, "    oris %r4, %r4, 1"); }
+        out_line(cx, "    addi %r5, %r4, -1");
+        out_line(cx, "    andc %r4, %r5, %r4");
+        out_line(cx, "    cntlzw %r4, %r4");
+        out_line(cx, "    subfic %r4, %r4, 32");
+    }
+    ppc_store_result(cx, rf, "%r4", w, d);
+}
 $fn: ppc_store_bool(ptr cx, ptr rf, ptr reg, int64 d) -> void {
     ppc_immediate(cx, "li", "%r10", 0);
     ppc_put(cx, rf, reg, "%r10", d);
@@ -817,7 +836,8 @@ $fn: ppc_instruction(ptr cx, ptr rf, ptr i) -> void {
         out_line(cx, "    nor %r3, %r3, %r3");
         $if (size_of_width(w) > 4) { ppc_put(cx, rf, "%r4", "%r3", d); }
         $else { ppc_store_result(cx, rf, "%r4", w, d); }
-    } $else $if (op == IR_NEGATE) { ppc_negate(cx, rf, d, a, w); }
+    } $else $if (op == IR_BIT_UNARY) { ppc_bit_unary(cx, rf, d, a, c, w); }
+    $else $if (op == IR_NEGATE) { ppc_negate(cx, rf, d, a, w); }
     $else $if (op == IR_EXTEND) {
         ppc_first(cx, rf, a);
         $if (size_of_width(w) > 4) { ppc_put(cx, rf, "%r4", "%r3", d); }

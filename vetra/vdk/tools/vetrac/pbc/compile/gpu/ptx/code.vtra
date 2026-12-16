@@ -1093,6 +1093,12 @@ $fn: ptx_gen_fma(ptr cx, ptr r) -> void {
     ptx_from_flt(cx, ty, "%rd0", f0);
     ptx_st(cx, rd(r, 16));
 }
+$fn: ptx_gen_select(ptr cx, ptr r) -> void {
+    ptx_ld(cx, "%rd0", rd(r, 24)); ptx_ld(cx, "%rd1", rd(r, 32)); ptx_ld(cx, "%rd2", rd(r, 40));
+    ptx_str(cx, "    setp.ne.b64 %p0, %rd0, 0;\n");
+    ptx_str(cx, "    selp.b64 %rd0, %rd1, %rd2, %p0;\n");
+    ptx_st(cx, rd(r, 16));
+}
 $fn: ptx_gen_instr(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
     $var: int64 ty <- ty_mach(cx, rd(r, 8));
@@ -1110,6 +1116,7 @@ $fn: ptx_gen_instr(ptr cx, ptr r) -> void {
     $if (op >= VO_DIV && op <= VO_FDIV) { ptx_gen_div(cx, r); $ret; }
     $if (op >= VO_SHL && op <= VO_ROR) { ptx_gen_shift(cx, r); $ret; }
     $if (op == VO_FMA) { ptx_gen_fma(cx, r); $ret; }
+    $if (op == VO_SELECT) { ptx_gen_select(cx, r); $ret; }
     $if (op >= VO_POPCNT && op <= VO_BITREV) { ptx_gen_bitop(cx, r); $ret; }
     $if (op == VO_NEG) { ptx_ld(cx, "%rd0", a); ptx_str(cx, "    neg.s64 %rd0, %rd0;\n"); ptx_norm(cx, "%rd0", ty); ptx_st(cx, dst); $ret; }
     $if (op == VO_NOT) { ptx_ld(cx, "%rd0", a); ptx_str(cx, "    not.b64 %rd0, %rd0;\n"); ptx_norm(cx, "%rd0", ty); ptx_st(cx, dst); $ret; }
@@ -1236,7 +1243,7 @@ $fn: ptx_gen_instr(ptr cx, ptr r) -> void {
         ptx_str(cx, "_L"); ptx_dec(cx, lend); ptx_str(cx, ":\n");
         $ret;
     }
-    ptx_unsupported(cx, rd(r, 48), "this VIR operation on nvptx64");
+    ptx_unsupported(cx, rd(r, 48), vir_unsupported_text(cx, op, "nvptx64"));
 }
 
 # ---- function emission ------------------------------------------------------------------------------

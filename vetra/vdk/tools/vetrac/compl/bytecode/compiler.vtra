@@ -7110,11 +7110,26 @@ $fn: extremum_intrinsic_kind(ptr p, int64 n) -> int64 {
     $if (which == 2 && slot < 4) { $ret 0; }
     $ret 2200 + 10 * which + slot;
 }
+# bit field extract and insert: 2300 + type place 0 to 7 (u8 u16 u32 u64 i8 i16 i32 i64) extracts, 2310 + place 0 to 3 (unsigned types) inserts
+$fn: field_intrinsic_kind(ptr p, int64 n) -> int64 {
+    $if (n < 14) { $ret 0; }
+    $var: int64 which <- 0 - 1;
+    $var: int64 at <- 0;
+    $if (mem_eq(p, "__bit_extract_", 14)) { which <- 0; at <- 14; }
+    $if (n > 14 && mem_eq(p, "__bit_insert_", 13)) { which <- 1; at <- 13; }
+    $if (which < 0) { $ret 0; }
+    $var: int64 slot <- intrinsic_type_slot(p + at, n - at);
+    $if (slot < 0 || slot >= 8) { $ret 0; }
+    $if (which == 1 && slot >= 4) { $ret 0; }
+    $ret 2300 + 10 * which + slot;
+}
 $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
     $var: int64 bik <- bit_intrinsic_kind(p, n);
     $if (bik != 0) { $ret bik; }
     $var: int64 fik <- fused_intrinsic_kind(p, n);
     $if (fik != 0) { $ret fik; }
+    $var: int64 fld <- field_intrinsic_kind(p, n);
+    $if (fld != 0) { $ret fld; }
     $var: int64 xik <- extremum_intrinsic_kind(p, n);
     $if (xik != 0) { $ret xik; }
     $if (n >= 7 && mem_eq(p, "load_", 5)) {
@@ -7806,6 +7821,64 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
         }
         $else $if (kind == 417) { p_set(cx, 1, T_F64, vir_def(cx, VO_FSQRT | (T_F64 <&s 8), T_F64, rd(regs, 0), 0, 0)); }
         $else { p_set(cx, 1, to, vir_def(cx, VO_BITCAST | (to <&s 8), to, rd(regs, 0), 0, 0)); }
+        $ret;
+    }
+    $if (kind >= 2300 && kind < 2320) {
+        $var: int64 gw <- (kind - 2300) / 10;
+        $var: int64 gs <- (kind - 2300) % 10;
+        $var: int64 gt <- T_U8;
+        $match (gs) {
+            0 => { gt <- T_U8; }
+            1 => { gt <- T_U16; }
+            2 => { gt <- T_U32; }
+            3 => { gt <- T_U64; }
+            4 => { gt <- T_I8; }
+            5 => { gt <- T_I16; }
+            6 => { gt <- T_I32; }
+            _ => { gt <- T_I64; }
+        }
+        $var: int64 gn <- 3;
+        $if (gw == 1) { gn <- 4; }
+        wr(types, 0, gt); wr(types, 8, gt); wr(types, 16, gt); wr(types, 24, gt);
+        $if (parse_args(cx, gn, types, regs) < 0) { p_err(cx); $ret; }
+        $var: int64 gbits <- ty_bits(gt);
+        $var: int64 gv <- rd(regs, 0);
+        $var: int64 gstart <- rd(regs, 8);
+        $var: int64 gwidth <- rd(regs, 16);
+        $var: int64 gx <- 0;
+        $if (gw == 1) { gx <- rd(regs, 8); gstart <- rd(regs, 16); gwidth <- rd(regs, 24); }
+        $var: int64 gr <- 0;
+        $var: int64 gb <- vir_def(cx, VO_CONST | (gt <&s 8), gt, 0, 0, gbits);
+        $if (gw == 0 && gs >= 4) {
+            $var: int64 gl1 <- vir_def(cx, VO_SUB | (gt <&s 8), gt, gb, gstart, 0);
+            $var: int64 gl <- vir_def(cx, VO_SUB | (gt <&s 8), gt, gl1, gwidth, 0);
+            $var: int64 gup <- vir_def(cx, VO_SHL | (gt <&s 8), gt, gv, gl, 0);
+            $var: int64 gr2 <- vir_def(cx, VO_SUB | (gt <&s 8), gt, gb, gwidth, 0);
+            gr <- vir_def(cx, VO_SHR | (gt <&s 8), gt, gup, gr2, 0);
+            p_set(cx, 1, gt, gr);
+            $ret;
+        }
+        # the mask of width ones; a width of the whole type takes no shift
+        $var: int64 gfull <- vir_def(cx, VO_GE | (gt <&s 8), T_BOOL, gwidth, gb, 0);
+        $var: int64 gzero <- vir_def(cx, VO_CONST | (gt <&s 8), gt, 0, 0, 0);
+        $var: int64 gone <- vir_def(cx, VO_CONST | (gt <&s 8), gt, 0, 0, 1);
+        $var: int64 gsh <- vir_def(cx, VO_SELECT | (gt <&s 8), gt, gfull, gzero, gwidth);
+        $var: int64 gpow <- vir_def(cx, VO_SHL | (gt <&s 8), gt, gone, gsh, 0);
+        $var: int64 gmin <- vir_def(cx, VO_SUB | (gt <&s 8), gt, gpow, gone, 0);
+        $var: int64 gall <- vir_def(cx, VO_NOT | (gt <&s 8), gt, gzero, 0, 0);
+        $var: int64 gm <- vir_def(cx, VO_SELECT | (gt <&s 8), gt, gfull, gall, gmin);
+        $if (gw == 0) {
+            $var: int64 gdn <- vir_def(cx, VO_SHR | (gt <&s 8), gt, gv, gstart, 0);
+            gr <- vir_def(cx, VO_AND | (gt <&s 8), gt, gdn, gm, 0);
+        } $else {
+            $var: int64 gms <- vir_def(cx, VO_SHL | (gt <&s 8), gt, gm, gstart, 0);
+            $var: int64 gnm <- vir_def(cx, VO_NOT | (gt <&s 8), gt, gms, 0, 0);
+            $var: int64 gkeep <- vir_def(cx, VO_AND | (gt <&s 8), gt, gv, gnm, 0);
+            $var: int64 gxm <- vir_def(cx, VO_AND | (gt <&s 8), gt, gx, gm, 0);
+            $var: int64 gxs <- vir_def(cx, VO_SHL | (gt <&s 8), gt, gxm, gstart, 0);
+            gr <- vir_def(cx, VO_OR | (gt <&s 8), gt, gkeep, gxs, 0);
+        }
+        p_set(cx, 1, gt, gr);
         $ret;
     }
     $if (kind >= 2200 && kind < 2230) {

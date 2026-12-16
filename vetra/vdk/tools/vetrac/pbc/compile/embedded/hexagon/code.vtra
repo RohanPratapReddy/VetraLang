@@ -340,6 +340,59 @@ $fn: hx_load_bytes(ptr cx, ptr reg, int64 off, int64 n) -> void {
         out_line(cx, ",r15)");
     }
 }
+# a bit operation of one value on Hexagon (cl0, ct0, popcount, brev and swiz); a narrow value is cut to its width first
+$fn: hx_bit_unary(ptr cx, ptr rf, int64 d, int64 a, int64 kind, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    hx_get(cx, rf, a, "r6", "r7");
+    $if (kind == BU_SWAP) {
+        out_line(cx, "    r6 = swiz(r6)");
+        $if (bits == 64) {
+            out_line(cx, "    r7 = swiz(r7)");
+            out_line(cx, "    r7:6 = combine(r6,r7)");
+            hx_put(cx, rf, "r6", "r7", d);
+            $ret;
+        }
+        $if (bits == 16) { out_line(cx, "    r6 = lsr(r6,#16)"); }
+        hx_store_result(cx, rf, "r6", w, d);
+        $ret;
+    }
+    $if (kind == BU_REVERSE && bits == 64) {
+        out_line(cx, "    r6 = brev(r6)");
+        out_line(cx, "    r7 = brev(r7)");
+        out_line(cx, "    r7:6 = combine(r6,r7)");
+        hx_put(cx, rf, "r6", "r7", d);
+        $ret;
+    }
+    $if (bits == 8) { out_line(cx, "    r6 = zxtb(r6)"); }
+    $if (bits == 16) { out_line(cx, "    r6 = zxth(r6)"); }
+    $if (kind == BU_COUNT) {
+        $if (bits < 64) { out_line(cx, "    r7 = #0"); }
+        out_line(cx, "    r6 = popcount(r7:6)");
+        $if (bits == 64) { out_line(cx, "    r7 = #0"); hx_put(cx, rf, "r6", "r7", d); $ret; }
+    } $else $if (kind == BU_LEADING) {
+        out_line(cx, "    r6 = cl0(r6)");
+        $if (bits < 32) { out_with(cx, "    r6 = add(r6,#-", 32 - bits, ")"); }
+    } $else $if (kind == BU_TRAILING) {
+        $if (bits < 32) { out_with(cx, "    r6 = setbit(r6,#", bits, ")"); }
+        out_line(cx, "    r6 = ct0(r6)");
+    } $else {
+        out_line(cx, "    r6 = brev(r6)");
+        $if (bits < 32) { out_with(cx, "    r6 = lsr(r6,#", 32 - bits, ")"); }
+    }
+    hx_store_result(cx, rf, "r6", w, d);
+}
+# a conditional move: the predicate is true when the condition word is zero, and mux takes the value of c then and the value of b otherwise
+$fn: hx_select(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    hx_get(cx, rf, a, "r6", "r7");
+    hx_get(cx, rf, b, "r8", "r9");
+    hx_get(cx, rf, c, "r10", "r11");
+    out_line(cx, "    p0 = cmp.eq(r6,#0)");
+    out_line(cx, "    r6 = mux(p0,r10,r8)");
+    $if (size_of_width(w) > 4) {
+        out_line(cx, "    r7 = mux(p0,r11,r9)");
+        hx_put(cx, rf, "r6", "r7", d);
+    } $else { hx_store_result(cx, rf, "r6", w, d); }
+}
 $fn: hx_store_bytes(ptr cx, ptr reg, int64 off, int64 n) -> void {
     out_text(cx, "    r15 = ");
     out_line(cx, reg);
@@ -667,7 +720,9 @@ $fn: hx_instruction(ptr cx, ptr rf, ptr i) -> void {
         out_line(cx, "    r7 = sub(#-1,r7)");
         $if (size_of_width(w) > 4) { hx_put(cx, rf, "r6", "r7", d); }
         $else { hx_store_result(cx, rf, "r6", w, d); }
-    } $else $if (op == IR_NEGATE) { hx_negate(cx, rf, d, a, w); }
+    } $else $if (op == IR_BIT_UNARY) { hx_bit_unary(cx, rf, d, a, c, w); }
+    $else $if (op == IR_SELECT) { hx_select(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_NEGATE) { hx_negate(cx, rf, d, a, w); }
     $else $if (op == IR_EXTEND) {
         hx_get(cx, rf, a, "r6", "r7");
         $if (size_of_width(w) > 4) { hx_put(cx, rf, "r6", "r7", d); }

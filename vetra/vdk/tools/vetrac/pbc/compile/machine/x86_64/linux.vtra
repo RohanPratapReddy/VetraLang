@@ -528,6 +528,16 @@ $fn: gen_fma(ptr cx, ptr r) -> void {
     from_xmm0(cx, ty);
     st_d(cx, rd(r, 16));
 }
+# select: the condition is tested, the false value is moved, and cmovne takes the true value
+$fn: gen_select(ptr cx, ptr r) -> void {
+    ld_a(cx, rd(r, 24));
+    ld_c(cx, rd(r, 32));
+    mov_load(cx, 2, temp_off(cx, rd(r, 40)));
+    ebytes2(cx, 0x84, 0xC0);
+    ebytes3(cx, 0x48, 0x89, 0xD0);
+    ebytes4(cx, 0x48, 0x0F, 0x45, 0xC1);
+    st_d(cx, rd(r, 16));
+}
 $fn: gen_float(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
     $var: int64 ty <- ty_mach(cx, rd(r, 8));
@@ -771,6 +781,7 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
         $ret;
     }
     $if (op == VO_FMA) { gen_fma(cx, r); $ret; }
+    $if (op == VO_SELECT) { gen_select(cx, r); $ret; }
     $if (op == VO_BSWAP || op == VO_CLZ || op == VO_CTZ || op == VO_POPCNT) { gen_bitop(cx, r); $ret; }
     $if (op == VO_BITCAST) { ld_a(cx, a); norm_rax(cx, ty); st_d(cx, dst); $ret; }
     $if (op == VO_FSQRT && rd(r, 40) == 1) {
@@ -963,11 +974,7 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
         ebytes3(cx, 0xFF, 0x67, 0x18);
         $ret;
     }
-    # the message names the operation by its number so that the one a back end lacks is found at once
-    $var: ptr said <- arena_alloc(cx, 64);
-    mem_copy(said, "this VIR operation, number ", 27);
-    store_u8(said + 27, (48 + (op / 10) % 10) as uint8); store_u8(said + 28, (48 + op % 10) as uint8); store_u8(said + 29, 0);
-    diag_emit(cx, E_UNSUPPORTED, rd(r, 48), said);
+    diag_emit(cx, E_UNSUPPORTED, rd(r, 48), vir_unsupported_text(cx, op, "x86_64-linux"));
 }
 
 # Moves the stack pointer down by the frame. Stacks of threads and routines end in one guard page, so a large frame is taken a page at a time and every page
@@ -1260,7 +1267,7 @@ $fn: backend_run(ptr cx, ptr file, int64 len) -> int64 {
         $if (uid2 < 0) { $ret 1; }
         $if (vir_verify(cx, uid2) != 0) { $ret 1; }
         $if (rd(cx, C_OPT) != 1) { vir_simplify(cx); }
-        vir_expand_bits(cx, true);
+        vir_expand_bits(cx, 1);
         be_function(cx, uid2);
         vir_end(cx, mark2);
         k <- k + 1;

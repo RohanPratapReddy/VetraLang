@@ -472,6 +472,8 @@ $fn: na_instruction(ptr n, ptr r) -> void {
     $if (op == VO_ROL || op == VO_ROR) { na_rotate(n, d, op, ty, a, b); $ret; }
     $if (op == VO_NEG) { na_op(n, IR_NEGATE, d, a, 0, 0, na_width(n, ty)); $ret; }
     $if (op == VO_NOT) { na_op(n, IR_INVERT, d, a, 0, 0, na_width(n, ty)); $ret; }
+    $if (op == VO_SELECT) { na_op(n, IR_SELECT, d, a, b, imm, na_width(n, ty)); $ret; }
+    $if (op >= VO_POPCNT && op <= VO_BITREV) { na_op(n, IR_BIT_UNARY, d, a, 0, BU_COUNT + (op - VO_POPCNT), na_width(n, ty)); $ret; }
     $if (op == VO_LNOT) { na_op(n, IR_BINARY, d, a, na_constant(n, 1), B_XOR, 8); $ret; }
     $if (op >= VO_EQ && op <= VO_GE) { na_op(n, IR_COMPARE, d, a, b, C_EQ + (op - VO_EQ), na_width(n, ty)); $ret; }
     $if (op == VO_LOAD) { na_load(n, d, a, na_width(n, ty) & (255 | W_SIGNED)); $ret; }

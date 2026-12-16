@@ -1,0 +1,39 @@
+$lang: 6;
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: int64 bad <- 0;
+    $var: uint64 x <- 88172645463325252;
+    $var: int64 round <- 0;
+    $while (round < 600) {
+        x <- x ^ (x <&s 13); x <- x ^ (x >&s 7); x <- x ^ (x >&s 5) ^ (x <&s 17);
+        $var: uint64 y <- x ^ (x >&s 11) ^ 777;
+        $var: uint64 st <- y % 64;
+        $var: uint64 wd <- 1 + (x >&s 20) % (64 - st);
+        $var: uint64 m <- 0xFFFFFFFFFFFFFFFF;
+        $if (wd < 64) { m <- (1u64 <&s wd) - 1; }
+        $if (__bit_extract_u64__(x, st, wd) != ((x >&s st) & m)) { $if (bad == 0) { bad <- 1; } }
+        $var: uint64 ins <- (x & ~(m <&s st)) | ((y & m) <&s st);
+        $if (__bit_insert_u64__(x, y, st, wd) != ins) { $if (bad == 0) { bad <- 2; } }
+        $var: uint32 x32 <- (x & 4294967295) as uint32;
+        $var: uint32 y32 <- (y & 4294967295) as uint32;
+        $var: uint32 st32 <- (st % 32) as uint32;
+        $var: uint32 wd32 <- 1 + ((x >&s 20) % (32 - st32 as uint64)) as uint32;
+        $var: uint32 m32 <- 4294967295;
+        $if (wd32 < 32) { m32 <- (1u32 <&s wd32) - 1; }
+        $if (__bit_extract_u32__(x32, st32, wd32) != ((x32 >&s st32) & m32)) { $if (bad == 0) { bad <- 3; } }
+        $var: uint32 ins32 <- (x32 & ~(m32 <&s st32)) | ((y32 & m32) <&s st32);
+        $if (__bit_insert_u32__(x32, y32, st32, wd32) != ins32) { $if (bad == 0) { bad <- 4; } }
+        $var: int64 xi <- x as int64;
+        $var: int64 sti <- st as int64;
+        $var: int64 wdi <- wd as int64;
+        $var: int64 sgn <- (xi <&s (64 - sti - wdi)) >&s (64 - wdi);
+        $if (__bit_extract_i64__(xi, sti, wdi) != sgn) { $if (bad == 0) { bad <- 5; } }
+        round <- round + 1;
+    }
+    $var: uint64 all <- 0xFFFFFFFFFFFFFFFF;
+    $if (__bit_extract_u64__(all, 0, 64) != all) { $if (bad == 0) { bad <- 10; } }
+    $if (__bit_insert_u64__(0, all, 0, 64) != all) { $if (bad == 0) { bad <- 11; } }
+    $var: uint8 b8 <- 0xB5;
+    $if (__bit_extract_u8__(b8, 4, 4) != 0xB) { $if (bad == 0) { bad <- 12; } }
+    $if (__bit_insert_u8__(0, 0xF, 2, 3) != 0x1C) { $if (bad == 0) { bad <- 13; } }
+    $ret bad;
+}
