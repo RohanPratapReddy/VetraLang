@@ -962,7 +962,8 @@ $fn: vbfw_unified(ptr cx, ptr kinds, ptr bufs, int64 count, int64 required, int6
     $var: int64 total <- 0;
     k <- 0;
     $while (k < count) { total <- total + rd(list, k * 24 + 16); k <- k + 1; }
-    $var: int64 cap <- total + total // 2 + 1048576;
+    # a function body is a table of 56 byte rows in the container, about seven times the bytes it takes in the section
+    $var: int64 cap <- total * 16 + 1048576;
     $var: ptr out <- alloc(cx, cap + 64);
     $var: int64 n <- transcode_to_unified(list, count, required, flags, out, cap, work, need);
     $if (n < 0) { put_str(2, "mvc: error[container_refused]: "); put_str(2, transcode_error_text(0 - n)); put_str(2, "\n"); $sys_exit(1); }
