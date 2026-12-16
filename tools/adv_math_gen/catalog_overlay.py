@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""Rewrite the generated catalog rows that call a `gs_*` not-implemented stub where the row's formula says what is meant.
+"""Resolve every generated catalog cell that calls a `gs_*` not-implemented stub.
 
 The generator lowercases a called name, so `S(n,k)`, `s(h,k)` and `s(x)` share one stub. The rules below therefore go by
 the name as written, the package and the row's title, and are applied to the row's source formula, which is lowered
-again. Two kinds of rewrite:
-  - a named function (Stirling numbers, Chebyshev polynomials, theta series, ...) becomes a call into
-    _base/math/special/catalog_functions;
-  - a variable written against a bracket, as in n(n+1)/2, becomes a multiplication.
-A function is changed only when lowering the unchanged formulas reproduces its current body and the rewritten ones keep
-the row's variable, parameters and callables. Run from the repository root: python3 -B tools/adv_math_gen/catalog_overlay.py
+again. Each cell that called a stub becomes one of:
+  - a call into _base/math/special/catalog_functions, where the name is a known function (Stirling numbers, theta
+    series, ...), or a product, where a variable is written against a bracket as in n(n+1)/2;
+  - a call of a caller-supplied function, where the name is a one-letter or Greek symbol of one argument that the
+    formula leaves open, as p(t) or x'(t): it is listed among the row's callables;
+  - a text cell holding the formula as written, where nothing can compute it from the row's arguments: matrix and set
+    operations, distribution notation, prose, functions of several unspecified arguments.
+The stubs are then deleted. A cell is computed only when lowering the unchanged formula reproduces the current body.
+Run from the repository root, after the other overlays: python3 -B tools/adv_math_gen/catalog_overlay.py
 """
 import collections
 import glob
+import io
 import os
 import re
 import sys
@@ -19,9 +23,11 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
 import gen_adv_math as g
+import special_overlay as special
 
 ROOT = "vetra/vdk/vre/vlib/_base/math"
 LIBRARY = ROOT + "/special/catalog_functions"
+LOOKUPS = "vetra/vdk/tools/vetrac/lookups/math"
 rules = []
 
 
@@ -102,10 +108,13 @@ rule(r"ceiling", 1, "cat_ceiling")
 rule(r"GELU", 1, "cat_gelu", "gelu")
 rule(r"Swish", 1, "cat_swish", "swish")
 rule(r"Qstep", 1, "cat_qstep", "quantiser|qstep|h.264")
+rule(r"T_n", 1, "cat_chebyshev_tn", "chebyshev", args="n, ")
+rule(r"U_n", 1, "cat_chebyshev_un", "chebyshev", args="n, ")
+rule(r"P_n", 1, "cat_legendre_n", "legendre", args="n, ")
 
 arity_of = {}
-for _, arity, target, *_ in rules:
-    arity_of[target] = arity + (1 if target.startswith("cat_bessel_") and target != "cat_bessel_y1" else 0)
+for _, arity, target, _, _, args, _ in rules:
+    arity_of[target] = arity + (1 if args else 0)
 
 # written names that are not a variable times a bracket although the name also stands alone
 # names the other overlays gave the same stubs
@@ -150,100 +159,326 @@ def rewrite(text, title, package, kinds):
         for name in set(re.findall(r"(?<![A-Za-z0-9_])([a-zA-Z])\s*\(", out)):
             bare = re.search(r"(?<![A-Za-z0-9_'])%s(?![A-Za-z0-9_']|\s*\()" % name, out)
             annotation = re.search(r"(?<![A-Za-z0-9_])%s\s*\([a-z]{3,}\)" % name, out)
-            if bare and not annotation:
+            # the bracket repeats the name, as a product written that way does; a(t) does not
+            own = re.search(r"(?<![A-Za-z0-9_])%s\s*\([^()]*(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_'])" % (name, name), out)
+            if bare and own and not annotation:
                 out = re.sub(r"(?<![A-Za-z0-9_])(%s)\s*\(" % name, r"\1*(", out)
                 kinds["product"] += 1
     return out
 
 
-def lower_row(cells, registry):
-    var, params, calls, bodies = g.unify_row(tuple(g.lower_ast(c, registry) for c in cells))
-    return (var, params, calls), bodies
+GREEK = ("alpha|beta|gamma|delta|epsilon|eps|zeta|eta|theta|iota|kappa|lambda|mu|nu|xi|rho|sigma|tau|upsilon|phi|chi|"
+         "psi|omega|Gamma|Lambda|Xi|Phi|Psi|Sigma|Pi")
+SYMBOL = re.compile(r"^(?:[A-Za-z]|%s)(?:_[A-Za-z0-9]+)?_?$" % GREEK)
+# names that stand for an operator or an order of growth rather than a function of one number
+OPERATORS = {"O", "o", "d", "D", "E", "Delta", "delta", "nabla", "partial", "Theta", "Omega"}
+CALL = re.compile(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)('*)\(")
+KRONECKER = re.compile(r"[A-Za-z_0-9)]\s+\(x\)\s+[A-Za-z(]")
+
+
+def argument_of(text, start):
+    """The bracket's content from start (just past the opening bracket) and whether it holds one argument."""
+    depth, one = 1, True
+    for at in range(start, len(text)):
+        depth += text[at] == "("
+        depth -= text[at] == ")"
+        if depth == 0:
+            return text[start:at], one
+        one = one and not (text[at] == "," and depth == 1)
+    return text[start:], one
+
+
+def open_functions(text, package):
+    """The names of a formula that the caller has to supply."""
+    found = set()
+    for m in CALL.finditer(text):
+        name, primes = m.group(1), m.group(2)
+        low = name.lower()
+        canon = re.sub(r"[^a-z0-9_]", "_", g.FUNC_ALIASES.get(low, low))
+        argument, one = argument_of(text, m.end())
+        if not one or not SYMBOL.match(name) or name.split("_")[0] in OPERATORS or name.startswith("zz"):
+            continue
+        if canon in g.CORE_FUNCS or (canon in g.EX_FUNCS and name not in g.CALLABLE_BASES) or special.target(package, canon, 1):
+            continue
+        # a single capital as the argument is a matrix, graph or set; a name that also stands alone is ambiguous
+        if re.fullmatch(r"\s*[A-Z]\s*", argument) and not primes:
+            continue
+        if re.search(r"(?<![A-Za-z0-9_'])%s(?![A-Za-z0-9_']|\s*\()" % re.escape(name), text):
+            continue
+        found.add(name)
+    return found
+
+
+def lower_row(cells, package=None):
+    """Lower both cells against one layout; with a package, names the formula leaves open become callables."""
+    saved = set(g.CALLABLE_BASES)
+    try:
+        lowered = []
+        for text in cells:
+            if package is not None:
+                if KRONECKER.search(text):
+                    lowered.append(None)
+                    continue
+                g.CALLABLE_BASES.clear()
+                g.CALLABLE_BASES.update(saved | open_functions(text, package))
+            lowered.append(g.lower_ast(text, set()))
+        var, params, calls, bodies = g.unify_row(tuple(lowered))
+    finally:
+        g.CALLABLE_BASES.clear()
+        g.CALLABLE_BASES.update(saved)
+    return "%s;%s;%s" % (var, ",".join(params), ",".join(calls)), bodies
+
+
+def renamed(body):
+    return re.sub(r"\w+(?=\()", lambda m: RENAMED.get(m.group(), m.group()), body)
+
+
+FN_LINE = re.compile(r"^\$fn: (\w+)\(.*?\) -> (float64|\w+Text) \{ (.*) \}\n", re.M)
+CHUNK = re.compile(r"^\$fn: _(?:disp|res)_(fn|tx)_([rx])_\d+\(.*?\n\}\n", re.M | re.S)
+ARRAY = re.compile(r"^\$const: \$arr\[.*?, \d+\] A_(fn|tx)_([rx])_(\d+) <- \[(.*?)\];", re.M | re.S)
+
+
+def read_dispatch(files):
+    """(kind, sheet) -> the function names in index order."""
+    found = collections.defaultdict(dict)
+    arrays = collections.defaultdict(dict)
+    for text in files.values():
+        for m in CHUNK.finditer(text):
+            for i, name in re.findall(r"\$if \(i == (\d+)\) \{ \$ret (\w+); \}", m.group()):
+                found[m.group(1), m.group(2)][int(i)] = name
+        for m in ARRAY.finditer(text):
+            arrays[m.group(1), m.group(2)][int(m.group(3))] = re.findall(r"\w+", m.group(4))
+    for key, parts in arrays.items():
+        names = [n for k in sorted(parts) for n in parts[k]]
+        found[key] = dict(enumerate(names))
+    for key, table in found.items():
+        assert sorted(table) == list(range(len(table))), ("gaps in dispatch", key)
+    return {key: [table[i] for i in range(len(table))] for key, table in found.items()}
+
+
+def replace_numbers(text, name, values, kind):
+    out = io.StringIO()
+    g.lk.write_numbers(out, kind, name, values)
+    text, n = re.subn(r"^\$const: Arr\[%s:\d+\] %s <- \[.*?\];\n\n" % (kind, name), lambda m: out.getvalue(), text,
+                      flags=re.M | re.S)
+    assert n == 1, name
+    return text
+
+
+def replace_texts(text, name, values):
+    out = io.StringIO()
+    g.lk.write_text_table(out, name, values)
+    text, n = re.subn(r"^\$fn: %s_blob\(\).*?\n\$const: Arr\[uint32:\d+\] %s_off <- \[.*?\];\n\n" % (name, name),
+                      lambda m: out.getvalue(), text, flags=re.M | re.S)
+    assert n == 1, name
+    return text
+
+
+def resolve(package, totals):
+    folder = os.path.join(ROOT, package)
+    bd_path = folder + "/bd.vtra"
+    bd = open(bd_path).read()
+    stubs = set(re.findall(r"^\$fn: (gs_\w+)\(.*?\$ret 0\.0 / 0\.0; \}", bd, re.M))
+    if not stubs:
+        return
+    stub_call = re.compile(r"\b(?:%s)\(" % "|".join(sorted(stubs)))
+    filled = set(re.findall(r"^\$fn: (gs_\w+)\(", bd, re.M)) - stubs
+    look = os.path.join(LOOKUPS, package)
+    rows_text = open(look + "/rows.vtra").read()
+    tables = g.lk.read_tables([look + "/rows.vtra"])
+    upper = re.search(r"(\w+)_A_rkk\b", rows_text).group(1)
+    pn_name = next(n for n in tables if n.endswith("_pnt_text"))
+    slug = pn_name[:-len("_pnt_text")]
+    pn = list(tables[pn_name])
+    pn_id = {value: i for i, value in enumerate(pn)}
+    files = {p: open(p).read() for p in sorted(glob.glob(folder + "/*.vtra"))
+             if not os.path.basename(p).startswith(("plain_", "pw", "pl"))}
+    functions = {m.group(1): (m.group(2), m.group(3)) for text in files.values() for m in FN_LINE.finditer(text)}
+    dispatch = read_dispatch(files)
+    text_type = re.search(r"\$struct: (\w+Text)\b", files[folder + "/t.vtra"]).group(1)
+    books = [x for x in glob.glob(".dmp/.adv-math/%s/*.xlsx" % package) if "~$" not in x]
+    sheets = g.read_xlsx(books[0])
+
+    appended = collections.defaultdict(list)  # (kind, sheet) -> new function names
+    definitions = []
+    by_body = {}
+
+    def function_index(sheet, kind, body_text, name):
+        key = (sheet, kind, body_text)
+        if key not in by_body:
+            table = dispatch[kind, sheet]
+            for i, held in enumerate(table):
+                if held in functions and functions[held][1] == body_text:
+                    by_body[key] = i
+                    break
+            else:
+                by_body[key] = len(table) + len(appended[kind, sheet])
+                appended[kind, sheet].append(name)
+                if kind == "fn":
+                    definitions.append("$fn: %s(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64])"
+                                       " -> float64 { %s }\n" % (name, body_text))
+                else:
+                    definitions.append("$fn: %s() -> %s { %s }\n" % (name, text_type, body_text))
+        return by_body[key]
+
+    for sheet, rows in zip("rx", sheets):
+        column = {c: tables["%s_A_%s%s" % (upper, sheet, c)] for c in ("kk", "fi", "di", "pn")}
+        assert len(column["kk"]) == len(rows) + 1, (package, sheet, len(column["kk"]), len(rows))
+        for i, (_, title, inp, out) in enumerate(rows, 1):
+            kk = column["kk"][i]
+            held = {}
+            for side, shift, slot in (("f", 0, "fi"), ("d", 4, "di")):
+                if (kk >> shift) & 15 == 0:
+                    name = dispatch["fn", sheet][column[slot][i]]
+                    if name in functions:
+                        held[side] = functions[name][1]
+            todo = {side for side, b in held.items() if stub_call.search(b)}
+            if not todo:
+                continue
+            current = {side: re.sub(r"^\$ret (.*);$", r"\1", b) for side, b in held.items()}
+            kinds = collections.Counter()
+            new_text = [rewrite(t, title.strip(), package, kinds) for t in (inp, out)]
+            old_layout, old = lower_row((inp, out))
+            new_layout, new = lower_row(new_text, package)
+            same = pn[column["pn"][i]] == old_layout
+
+            def computable(side):
+                b = new["fd".index(side)]
+                return b is not None and not stub_call.search(b) and set(re.findall(r"\bgs_\w+(?=\()", b)) <= filled
+
+            def faithful(side):
+                k = "fd".index(side)
+                return current[side] in (old[k], new[k]) or (old[k] is not None and renamed(current[side]) == old[k])
+
+            now = pn[column["pn"][i]]
+
+            def kept(side):
+                """whether the current body still reads the same parameters under new_layout"""
+                a, b = now.split(";"), new_layout.split(";")
+                if a == b or not re.search(r"\bf?[ps]\[|(?<![\w.])x(?![\w\[])", current[side]):
+                    return True
+                return a[0] == b[0] and all(not a[k] or b[k].split(",")[:len(a[k].split(","))] == a[k].split(",")
+                                            for k in (1, 2))
+
+            wanted = {side for side in todo if same and faithful(side) and computable(side)}
+            # a cell that needs no change keeps working: the row is laid out anew only if it survives that
+            others = {side: new["fd".index(side)] if same and faithful(side) and computable(side)
+                      else current[side] if kept(side) else None for side in set(held) - todo}
+            relay = bool(wanted) and None not in others.values()
+            result = {}
+            for side in held:
+                if side in todo:
+                    fits = side in wanted and (relay or new_layout == now)
+                    result[side] = new["fd".index(side)] if fits else None
+                else:
+                    result[side] = others[side] if relay else current[side]
+            if relay and new_layout != now:
+                if new_layout not in pn_id:
+                    pn_id[new_layout] = len(pn)
+                    pn.append(new_layout)
+                column["pn"][i] = pn_id[new_layout]
+                totals["rows given new parameters or callables"] += 1
+            variable = pn[column["pn"][i]].split(";")[0] or "x"
+            for side, body in result.items():
+                shift, slot = (0, "fi") if side == "f" else (4, "di")
+                name = "%s_%d_%s_v" % (sheet, i, side)
+                if side not in todo and body == current[side]:
+                    continue
+                if body is None:
+                    source = (inp if side == "f" else out).strip()
+                    literal = '$ret %s { kind: 7, text: "%s", var: "%s" };' % (text_type, g.escape_vtra_str(source), variable)
+                    column[slot][i] = function_index(sheet, "tx", literal, name)
+                    column["kk"][i] |= 1 << shift
+                    if side in todo:
+                        totals["cells turned into text"] += 1
+                else:
+                    column[slot][i] = function_index(sheet, "fn", "$ret %s;" % body, name)
+                    if side in todo:
+                        totals["cells calling a supplied function" if "fs[" in body else "cells now computed"] += 1
+        for c, kind in (("kk", "uint8"), ("fi", "uint32"), ("di", "uint32"), ("pn", "uint32")):
+            rows_text = replace_numbers(rows_text, "%s_A_%s%s" % (upper, sheet, c), column[c], kind)
+
+    if len(pn) != len(tables[pn_name]):
+        rows_text = replace_texts(rows_text, pn_name, pn)
+        access = open(look + "/access.vtra").read()
+        access, n = re.subn(r"(\$if \(i < )%d(\) \{ \$unsafe \{ \$ret %s_blob)" % (len(tables[pn_name]), pn_name),
+                            lambda m: m.group(1) + str(len(pn)) + m.group(2), access)
+        assert n == 1, (package, "pn accessor")
+        open(look + "/access.vtra", "w").write(access)
+    open(look + "/rows.vtra", "w").write(rows_text)
+
+    # functions that call a stub have no row left: their slots answer as an unknown index does
+    dead = {name for name, (_, b) in functions.items() if stub_call.search(b)}
+    for path, text in files.items():
+        if path == bd_path or not dead:
+            continue
+        new = FN_LINE.sub(lambda m: "" if m.group(1) in dead else m.group(), text)
+        new = re.sub(r"(\$ret )(\w+)(; \})", lambda m: m.group(1) + (slug + "_nf" if m.group(2) in dead else m.group(2)) + m.group(3), new)
+        new = ARRAY.sub(lambda m: re.sub(r"\b([rx]_\w+)\b",
+                                         lambda n: slug + "_nf" if n.group(1) in dead else n.group(1), m.group()), new)
+        if new != text and re.search(r"\b%s_nf\b" % slug, new):
+            new = re.sub(r"^\$import: \./t::\{ (?![^}]*\b%s_nf\b)" % slug, "$import: ./t::{ %s_nf, " % slug, new, flags=re.M)
+        files[path] = new
+
+    if appended:
+        source = files[folder + "/rf1.vtra"]
+        imports = re.findall(r"^\$import: .*;\n", source, re.M)
+        library = "$import: %s;\n" % os.path.relpath(LIBRARY, folder)
+        imports = [x for x in imports if "./t" not in x and x != library]
+        for extra in ("./bd", "./ex"):
+            line = "$import: %s;\n" % extra
+            if line not in imports and os.path.exists(folder + "/%s.vtra" % extra[2:]):
+                imports.append(line)
+        core = "$import: %sstdlib/math/core;\n" % ("../" * (len(package.split("/")) + 2))
+        if not any(x.endswith("math/core;\n") for x in imports):
+            imports.append(core)
+        out = ["$lang: 6;\n# res (%s): the cells catalog_overlay.py resolved\n" % package,
+               "$import: ./t::{ %s };\n" % text_type] + imports + [library, "\n"] + definitions
+        guards = collections.defaultdict(list)
+        for (kind, sheet), names in sorted(appended.items()):
+            base = len(dispatch[kind, sheet])
+            result_type = "$fn(float64, &$list[float64], &$list[$fn(float64) -> float64]) -> float64" if kind == "fn" \
+                else "$fn() -> %s" % text_type
+            chunks = [names[k:k + 64] for k in range(0, len(names), 64)]
+            for c, chunk in enumerate(chunks):
+                out.append("\n$fn: _res_%s_%s_%d(i: uint64) -> %s {\n" % (kind, sheet, c, result_type))
+                out += ["    $if (i == %d) { $ret %s; }\n" % (base + c * 64 + k, n) for k, n in enumerate(chunk)]
+                out.append("    $ret %s;\n}\n" % chunk[0])
+                guards[kind, sheet].append("    $if (i >= %d && i < %d) { $ret _res_%s_%s_%d(i); }\n"
+                                           % (base + c * 64, base + c * 64 + len(chunk), kind, sheet, c))
+        out.append("\n$export: $all;\n")
+        open(folder + "/res.vtra", "w").write("".join(out))
+        for (kind, sheet), lines in guards.items():
+            head_re = re.compile(r"^\$fn: %s_%s_%s\(i: uint64\) -> .*\{\n" % (slug, kind, sheet), re.M)
+            path = next(p for p, t in files.items() if head_re.search(t))
+            text = head_re.sub(lambda m: m.group() + "".join(lines), files[path])
+            if "$import: ./res;" not in text:
+                text = re.sub(r"^\$import: \./t::", "$import: ./res;\n$import: ./t::", text, count=1, flags=re.M)
+            files[path] = text
+
+    for path, text in files.items():
+        if path != bd_path:
+            open(path, "w").write(text)
+    used = "".join(open(p).read() for p in glob.glob(folder + "/*.vtra") if p != bd_path)
+    for m in list(re.finditer(r"^\$fn: (gs_\w+)\(.*?\$ret 0\.0 / 0\.0; \}\n", bd, re.M)):
+        if re.search(r"\b%s\b" % m.group(1), used):
+            totals["stubs still referenced"] += 1
+        else:
+            bd = bd.replace(m.group(0), "")
+            totals["stubs removed"] += 1
+    bd = re.sub(r"^# --- not implemented: each gives not-a-number.*\n(?=\s*(?:\$export|\Z))", "", bd, flags=re.M)
+    open(bd_path, "w").write(bd)
 
 
 def main():
     totals = collections.Counter()
-    touched_files = set()
+    only = sys.argv[1:]
     for bd in sorted(glob.glob(ROOT + "/**/bd.vtra", recursive=True)):
-        folder = os.path.dirname(bd)
-        package = os.path.relpath(folder, ROOT)
-        books = [x for x in glob.glob(".dmp/.adv-math/%s/*.xlsx" % package) if "~$" not in x]
-        if not books:
+        package = os.path.relpath(os.path.dirname(bd), ROOT)
+        if only and package not in only:
             continue
-        sheets = g.read_xlsx(books[0])
-        sources = {p: open(p).read() for p in sorted(glob.glob(folder + "/[rx][fd][0-9]*.vtra"))}
-        where = {}
-        for path, text in sources.items():
-            for m in re.finditer(r"^\$fn: ([rx]_\d+_[fd])\(.*?\{ \$ret (.*); \}$", text, re.M):
-                where[m.group(1)] = (path, m.group(2))
-        edits = {}
-        for prefix, rows in zip("rx", sheets):
-            cells = {}  # (row, side) -> (old body, new body or None when the row's layout would change)
-            first = {}  # old body -> the function that holds it
-            for index, (_, title, inp, out) in enumerate(rows, 1):
-                registry = set()
-                kinds = collections.Counter()
-                new_text = [rewrite(t, title.strip(), package, kinds) for t in (inp, out)]
-                old_layout, old = lower_row((inp, out), registry)
-                new_layout, new = lower_row(new_text, registry)
-                for side, a, b, changed in zip("fd", old, new, (new_text[0] != inp, new_text[1] != out)):
-                    if a is None:
-                        continue
-                    first.setdefault(a, "%s_%d_%s" % (prefix, index, side))
-                    usable = b is not None and old_layout == new_layout
-                    if changed and b != a and not usable:
-                        totals["skipped: parameter layout would change"] += 1
-                        if os.environ.get("OVERLAY_LOG"):
-                            print("LAYOUT", package, index, side, rows[index - 1][1][:40], "|", (inp if side == "f" else out)[:60], "|", old_layout, "->", new_layout)
-                    cells[(index, side)] = (a, b if usable and changed else a if not changed else None)
-            wanted = collections.defaultdict(set)
-            for a, b in cells.values():
-                wanted[a].add(b)
-            for old, new_set in wanted.items():
-                if os.environ.get("OVERLAY_LOG") and new_set != {old} and (len(new_set) != 1 or None in new_set):
-                    print("SHARED", package, first[old], old, "->", sorted(map(str, new_set)))
-                if new_set == {old}:
-                    continue
-                name = first[old]
-                if len(new_set) != 1 or None in new_set:
-                    totals["skipped: function shared with a row read differently"] += 1
-                    continue
-                new = next(iter(new_set))
-                if name not in where:
-                    totals["skipped: no such function"] += 1
-                elif where[name][1] == new:
-                    totals["already done"] += 1
-                elif where[name][1] != old and re.sub(r"\w+(?=\()", lambda m: RENAMED.get(m.group(), m.group()),
-                                                      where[name][1]) != old:
-                    totals["skipped: body was changed by another overlay"] += 1
-                    if os.environ.get("OVERLAY_LOG"):
-                        print(package, name, "\n   gen :", old, "\n   now :", where[name][1], "\n   want:", new)
-                else:
-                    edits[name] = (where[name][0], where[name][1], new)
-        for name, (path, old, new) in edits.items():
-            sources[path], n = re.subn(r"^(\$fn: %s\(.*?\{ \$ret )%s(; \})$" % (name, re.escape(old)),
-                                       lambda m: m.group(1) + new + m.group(2), sources[path], flags=re.M)
-            assert n == 1, (path, name)
-            totals["functions rewritten"] += 1
-            totals["rewritten to a library function" if "cat_" in new else "rewritten to a product"] += 1
-            touched_files.add(path)
-        for path, text in sources.items():
-            if path not in touched_files:
-                continue
-            if re.search(r"\bcat_\w+\(", text) and "catalog_functions;" not in text:
-                imp = os.path.relpath(LIBRARY, folder)
-                text = re.sub(r"^(\$import: \./bd;)$", r"\1\n$import: %s;" % imp, text, count=1, flags=re.M) \
-                    if re.search(r"^\$import: \./bd;$", text, re.M) \
-                    else text.replace("\n$fn:", "\n$import: %s;\n$fn:" % imp, 1)
-            open(path, "w").write(text)
-        # drop the stubs nothing calls any more
-        rest = "".join(open(p).read() for p in glob.glob(folder + "/*.vtra") if not p.endswith("/bd.vtra"))
-        body = open(bd).read()
-        for m in list(re.finditer(r"^\$fn: (gs_\w+)\(.*?\$ret 0\.0 / 0\.0; \}\n", body, re.M)):
-            if not re.search(r"\b%s\b" % m.group(1), rest):
-                body = body.replace(m.group(0), "")
-                totals["stubs removed"] += 1
-        open(bd, "w").write(body)
+        resolve(package, totals)
+        print(package, flush=True)
     for key, value in sorted(totals.items()):
         print(value, key)
 

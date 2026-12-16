@@ -51,10 +51,13 @@ The new and moved files compile, and `tests/vdk/vlib_run/run.sh` runs behaviour 
 
 ### The `bd.vtra` not-implemented functions
 
-`tools/adv_math_gen/catalog_overlay.py` rewrote 372 generated functions that called them: named functions now call `_base/math/special/catalog_functions` (tested in `tests/vdk/vlib_run/catalog_test.vtra`), and variables written against a bracket, as in `n(n+1)/2`, now multiply. 160 of the 1,928 stubs are gone; 1,768 remain:
+All 1,928 are gone. `tools/adv_math_gen/catalog_overlay.py` resolves the table cells that called them:
 
-- Most stand for something the formula does not define: a function of the problem at hand (`p(t)`, `a(t)`, `x'(t)`), a matrix or set operation on a scalar parameter (`det(A)`, `tr(T)`), distribution notation (`Binomial(n,p)`) or prose read as a call. No algorithm exists for these as the rows are typed. The abstract functions could be made caller-supplied arguments, which needs the tables regenerated.
-- Some are real functions the overlay leaves alone: rows where the function needs a new row parameter (`J_nu(x)` with `nu` nowhere else in the row), and rows that share a generated function with a row that means something else. Both need the lookup tables rewritten.
+- named functions call `_base/math/special/catalog_functions`, and `n(n+1)/2` now multiplies;
+- a one-letter or Greek function of one argument that the formula leaves open (`p(t)`, `x'(t)`) is supplied by the caller, as `f(x)` already was (1,660 cells in the last pass);
+- matrix and set operations, distribution notation, prose and functions of several open arguments became text cells holding the formula, which engines report as unsupported (4,002 cells in the last pass).
+
+No cell that computed before became text. Checked by compiling all 122 table entry points and accessors, and by `tests/vdk/vlib_run/resolved_*_test.vtra` (148 rows of three packages against CPython on the workbook formulas). The `plain_*.vtra` build form was not regenerated: it treats these rows as before. `tests/vdk/engines/math`: the Python checks point at the old `vdk/engines` path and do not run, and case 10 of `selftest.vtra`, which loads no catalog table, fails.
 
 ## How it was checked
 
