@@ -37,15 +37,30 @@ $fn: pbc_input_word(int64 argc, ptr argv) -> ptr {
     $ret 0 as ptr;
 }
 
+# true when the command line names a target that only the assembly lowering serves (riscv32, powerpc, thumb, the chip families ...), not one of the
+# native targets of this program: "--target=name" or "--target name"
+$fn: pbc_chip_target(int64 argc, ptr argv) -> bool {
+    $var: int64 i <- 1;
+    $while (i < argc) {
+        $var: ptr a <- load_i64(argv + i * 8) as ptr;
+        $var: ptr tv <- 0 as ptr;
+        $if (str_len(a) > 9 && mem_eq(a, "--target=", 9)) { tv <- a + 9; }
+        $else $if (name_is(a, str_len(a), "--target") && i + 1 < argc) { tv <- load_i64(argv + (i + 1) * 8) as ptr; }
+        $if (tv as int64 != 0) { $ret target_find(tv, str_len(tv)) == 0 - 1 && na_target(tv) >= 0; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
 $fn: pbc_verb(int64 argc, ptr argv) -> int64 {
     $var: ptr w <- load_i64(argv + 8) as ptr;
     $var: int64 n <- str_len(w);
     $if (name_is(w, n, "emit-c") || name_is(w, n, "emit-asm") || name_is(w, n, "build") || name_is(w, n, "assemble")) { $ret trl_run(argc, argv); }
     $if (name_is(w, n, "tables")) { $ret ref_tool(argc - 1, argv + 8); }
     $if (trl_language(w) != 0) { $ret trl_run(argc, argv); }
-    # a container of mvc without a verb is the same as the verb build
+    # a container of mvc without a verb, or a container made for a chip target named by --target, is the same as the verb build
     $var: ptr input <- pbc_input_word(argc, argv);
-    $if (input as int64 != 0 && pbc_native_container(input)) {
+    $if (input as int64 != 0 && (pbc_native_container(input) || pbc_chip_target(argc, argv))) {
         $var: ptr av <- $sys_mmap(65536) as ptr;
         store_i64(av, load_i64(argv));
         $var: ptr word <- (av as int64 + 32768) as ptr;

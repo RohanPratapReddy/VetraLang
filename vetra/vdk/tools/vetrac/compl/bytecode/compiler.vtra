@@ -7031,7 +7031,92 @@ $fn: skip_to_square(ptr cx) -> void {
 
 # ---- calls and intrinsics --------------------------------------------------------------------------
 # intrinsic kinds: loads 100 + type, stores 200 + type, system calls 300 + number
+# the bit operations by name: __bit_count_T__, __bit_lead_T__ (leading zeros), __bit_trail_T__ (trailing zeros), __bit_swap_T__ (bytes reversed),
+# __bit_rev_T__ (bits reversed) for the unsigned types u8 .. u64, and __sat_add_T__, __sat_sub_T__ (saturating) for the signed and unsigned types; the kind
+# is 2000 + 8 * operation + type
+$fn: bit_intrinsic_kind(ptr p, int64 n) -> int64 {
+    $var: int64 at <- 0;
+    $var: int64 opi <- 0 - 1;
+    $if (n > 8 && mem_eq(p, "__bit_", 6)) {
+        at <- 6;
+        $if (mem_eq(p + at, "count_", 6)) { opi <- 0; at <- at + 6; }
+        $else $if (mem_eq(p + at, "lead_", 5)) { opi <- 1; at <- at + 5; }
+        $else $if (mem_eq(p + at, "trail_", 6)) { opi <- 2; at <- at + 6; }
+        $else $if (mem_eq(p + at, "swap_", 5)) { opi <- 3; at <- at + 5; }
+        $else $if (mem_eq(p + at, "rev_", 4)) { opi <- 4; at <- at + 4; }
+    }
+    $else $if (n > 8 && mem_eq(p, "__sat_", 6)) {
+        at <- 6;
+        $if (mem_eq(p + at, "add_", 4)) { opi <- 5; at <- at + 4; }
+        $else $if (mem_eq(p + at, "sub_", 4)) { opi <- 6; at <- at + 4; }
+    }
+    $if (opi < 0) { $ret 0; }
+    $var: int64 ti <- 0 - 1;
+    $var: int64 left <- n - at;
+    $if (left == 4 && mem_eq(p + at, "u8__", 4)) { ti <- 0; }
+    $else $if (left == 5 && mem_eq(p + at, "u16__", 5)) { ti <- 1; }
+    $else $if (left == 5 && mem_eq(p + at, "u32__", 5)) { ti <- 2; }
+    $else $if (left == 5 && mem_eq(p + at, "u64__", 5)) { ti <- 3; }
+    $else $if (opi >= 5 && left == 4 && mem_eq(p + at, "i8__", 4)) { ti <- 4; }
+    $else $if (opi >= 5 && left == 5 && mem_eq(p + at, "i16__", 5)) { ti <- 5; }
+    $else $if (opi >= 5 && left == 5 && mem_eq(p + at, "i32__", 5)) { ti <- 6; }
+    $else $if (opi >= 5 && left == 5 && mem_eq(p + at, "i64__", 5)) { ti <- 7; }
+    $if (ti < 0) { $ret 0; }
+    $ret 2000 + 8 * opi + ti;
+}
+# fused multiply-add and conditional select: 2100 and 2101 for the two float widths, 2110 and up for a select of the ten value types
+$fn: fused_intrinsic_kind(ptr p, int64 n) -> int64 {
+    $if (n == 11 && mem_eq(p, "__fma_f32__", 11)) { $ret 2100; }
+    $if (n == 11 && mem_eq(p, "__fma_f64__", 11)) { $ret 2101; }
+    $if (n > 12 && mem_eq(p, "__select_", 9)) {
+        $var: int64 left <- n - 9;
+        $if (left == 4 && mem_eq(p + 9, "u8__", 4)) { $ret 2110; }
+        $if (left == 5 && mem_eq(p + 9, "u16__", 5)) { $ret 2111; }
+        $if (left == 5 && mem_eq(p + 9, "u32__", 5)) { $ret 2112; }
+        $if (left == 5 && mem_eq(p + 9, "u64__", 5)) { $ret 2113; }
+        $if (left == 4 && mem_eq(p + 9, "i8__", 4)) { $ret 2114; }
+        $if (left == 5 && mem_eq(p + 9, "i16__", 5)) { $ret 2115; }
+        $if (left == 5 && mem_eq(p + 9, "i32__", 5)) { $ret 2116; }
+        $if (left == 5 && mem_eq(p + 9, "i64__", 5)) { $ret 2117; }
+        $if (left == 5 && mem_eq(p + 9, "f32__", 5)) { $ret 2118; }
+        $if (left == 5 && mem_eq(p + 9, "f64__", 5)) { $ret 2119; }
+    }
+    $ret 0;
+}
+# the value type named by the end of an intrinsic name (u8, u16, u32, u64, i8, i16, i32, i64, f32, f64, then two underscores): its place 0 to 9, or -1
+$fn: intrinsic_type_slot(ptr p, int64 left) -> int64 {
+    $if (left == 4 && mem_eq(p, "u8__", 4)) { $ret 0; }
+    $if (left == 5 && mem_eq(p, "u16__", 5)) { $ret 1; }
+    $if (left == 5 && mem_eq(p, "u32__", 5)) { $ret 2; }
+    $if (left == 5 && mem_eq(p, "u64__", 5)) { $ret 3; }
+    $if (left == 4 && mem_eq(p, "i8__", 4)) { $ret 4; }
+    $if (left == 5 && mem_eq(p, "i16__", 5)) { $ret 5; }
+    $if (left == 5 && mem_eq(p, "i32__", 5)) { $ret 6; }
+    $if (left == 5 && mem_eq(p, "i64__", 5)) { $ret 7; }
+    $if (left == 5 && mem_eq(p, "f32__", 5)) { $ret 8; }
+    $if (left == 5 && mem_eq(p, "f64__", 5)) { $ret 9; }
+    $ret 0 - 1;
+}
+# smallest, largest and absolute value: 2200 + 10 * (min 0, max 1, abs 2) + the type place; abs has no unsigned form
+$fn: extremum_intrinsic_kind(ptr p, int64 n) -> int64 {
+    $if (n < 10) { $ret 0; }
+    $var: int64 which <- 0 - 1;
+    $if (mem_eq(p, "__min_", 6)) { which <- 0; }
+    $if (mem_eq(p, "__max_", 6)) { which <- 1; }
+    $if (mem_eq(p, "__abs_", 6)) { which <- 2; }
+    $if (which < 0) { $ret 0; }
+    $var: int64 slot <- intrinsic_type_slot(p + 6, n - 6);
+    $if (slot < 0) { $ret 0; }
+    $if (which == 2 && slot < 4) { $ret 0; }
+    $ret 2200 + 10 * which + slot;
+}
 $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
+    $var: int64 bik <- bit_intrinsic_kind(p, n);
+    $if (bik != 0) { $ret bik; }
+    $var: int64 fik <- fused_intrinsic_kind(p, n);
+    $if (fik != 0) { $ret fik; }
+    $var: int64 xik <- extremum_intrinsic_kind(p, n);
+    $if (xik != 0) { $ret xik; }
     $if (n >= 7 && mem_eq(p, "load_", 5)) {
         $var: int64 t <- ty_lookup(p + 5, n - 5);
         $if (t >= T_I8 && t <= T_U64) { $ret 100 + t; }
@@ -7721,6 +7806,106 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
         }
         $else $if (kind == 417) { p_set(cx, 1, T_F64, vir_def(cx, VO_FSQRT | (T_F64 <&s 8), T_F64, rd(regs, 0), 0, 0)); }
         $else { p_set(cx, 1, to, vir_def(cx, VO_BITCAST | (to <&s 8), to, rd(regs, 0), 0, 0)); }
+        $ret;
+    }
+    $if (kind >= 2200 && kind < 2230) {
+        $var: int64 xw <- (kind - 2200) / 10;
+        $var: int64 xs <- (kind - 2200) % 10;
+        $var: int64 xt <- T_F64;
+        $match (xs) {
+            0 => { xt <- T_U8; }
+            1 => { xt <- T_U16; }
+            2 => { xt <- T_U32; }
+            3 => { xt <- T_U64; }
+            4 => { xt <- T_I8; }
+            5 => { xt <- T_I16; }
+            6 => { xt <- T_I32; }
+            7 => { xt <- T_I64; }
+            8 => { xt <- T_F32; }
+            _ => { xt <- T_F64; }
+        }
+        $var: int64 xn <- 2;
+        $if (xw == 2) { xn <- 1; }
+        wr(types, 0, xt); wr(types, 8, xt);
+        $if (parse_args(cx, xn, types, regs) < 0) { p_err(cx); $ret; }
+        $var: int64 xa <- rd(regs, 0);
+        $var: int64 xfloat <- 0;
+        $if (xs >= 8) { xfloat <- 1; }
+        $var: int64 xr <- 0;
+        $if (xw == 2) {
+            $if (xfloat == 1) {
+                $var: int64 xu <- T_U64;
+                $var: int64 xm <- 0x7FFFFFFFFFFFFFFF;
+                $if (xs == 8) { xu <- T_U32; xm <- 0x7FFFFFFF; }
+                $var: int64 xb <- vir_def(cx, VO_BITCAST | (xu <&s 8), xu, xa, 0, 0);
+                $var: int64 xk <- vir_def(cx, VO_CONST | (xu <&s 8), xu, 0, 0, xm);
+                $var: int64 xd <- vir_def(cx, VO_AND | (xu <&s 8), xu, xb, xk, 0);
+                xr <- vir_def(cx, VO_BITCAST | (xt <&s 8), xt, xd, 0, 0);
+            } $else {
+                $var: int64 xz <- vir_def(cx, VO_CONST | (xt <&s 8), xt, 0, 0, 0);
+                $var: int64 xneg <- vir_def(cx, VO_LT | (xt <&s 8), T_BOOL, xa, xz, 0);
+                $var: int64 xmin <- vir_def(cx, VO_NEG | (xt <&s 8), xt, xa, 0, 0);
+                xr <- vir_def(cx, VO_SELECT | (xt <&s 8), xt, xneg, xmin, xa);
+            }
+            p_set(cx, 1, xt, xr);
+            $ret;
+        }
+        $var: int64 xb2 <- rd(regs, 8);
+        $var: int64 xc <- 0;
+        $if (xw == 0) { xc <- vir_def(cx, VO_LT | (xt <&s 8), T_BOOL, xa, xb2, 0); }
+        $else { xc <- vir_def(cx, VO_GT | (xt <&s 8), T_BOOL, xa, xb2, 0); }
+        xr <- vir_def(cx, VO_SELECT | (xt <&s 8), xt, xc, xa, xb2);
+        $if (xfloat == 1) {
+            $var: int64 xan <- vir_def(cx, VO_NE | (xt <&s 8), T_BOOL, xa, xa, 0);
+            xr <- vir_def(cx, VO_SELECT | (xt <&s 8), xt, xan, xa, xr);
+            $var: int64 xbn <- vir_def(cx, VO_NE | (xt <&s 8), T_BOOL, xb2, xb2, 0);
+            xr <- vir_def(cx, VO_SELECT | (xt <&s 8), xt, xbn, xb2, xr);
+        }
+        p_set(cx, 1, xt, xr);
+        $ret;
+    }
+    $if (kind >= 2100 && kind < 2120) {
+        $var: int64 fty <- T_F64;
+        $var: int64 fvo <- VO_FMA;
+        $if (kind == 2100) { fty <- T_F32; }
+        $if (kind >= 2110) {
+            fvo <- VO_SELECT;
+            $var: int64 fti <- kind - 2110;
+            $match (fti) {
+                0 => { fty <- T_U8; }
+                1 => { fty <- T_U16; }
+                2 => { fty <- T_U32; }
+                3 => { fty <- T_U64; }
+                4 => { fty <- T_I8; }
+                5 => { fty <- T_I16; }
+                6 => { fty <- T_I32; }
+                7 => { fty <- T_I64; }
+                8 => { fty <- T_F32; }
+                _ => { fty <- T_F64; }
+            }
+            wr(types, 0, T_BOOL); wr(types, 8, fty); wr(types, 16, fty);
+        } $else { wr(types, 0, fty); wr(types, 8, fty); wr(types, 16, fty); }
+        $if (parse_args(cx, 3, types, regs) < 0) { p_err(cx); $ret; }
+        p_set(cx, 1, fty, vir_def(cx, fvo | (fty <&s 8), fty, rd(regs, 0), rd(regs, 8), rd(regs, 16)));
+        $ret;
+    }
+    $if (kind >= 2000 && kind < 2056) {
+        $var: int64 bk <- kind - 2000;
+        $var: int64 bop <- bk / 8;
+        $var: int64 bti <- bk % 8;
+        $var: int64 bty <- T_U8;
+        $if (bti == 1) { bty <- T_U16; } $else $if (bti == 2) { bty <- T_U32; } $else $if (bti == 3) { bty <- T_U64; }
+        $else $if (bti == 4) { bty <- T_I8; } $else $if (bti == 5) { bty <- T_I16; } $else $if (bti == 6) { bty <- T_I32; } $else $if (bti == 7) { bty <- T_I64; }
+        $var: int64 bn <- 1;
+        $if (bop >= 5) { bn <- 2; }
+        wr(types, 0, bty); wr(types, 8, bty);
+        $if (parse_args(cx, bn, types, regs) < 0) { p_err(cx); $ret; }
+        $var: int64 bvo <- VO_POPCNT + bop;
+        $var: int64 bimm <- 0;
+        $var: int64 bb <- 0;
+        $if (bop >= 5) { bb <- rd(regs, 8); $if (bti >= 4) { bimm <- 1; } }
+        $if (bop == 3 && ty_bits(bty) < 16) { p_err(cx); $ret; }
+        p_set(cx, 1, bty, vir_def(cx, bvo | (bty <&s 8), bty, rd(regs, 0), bb, bimm));
         $ret;
     }
     $if (kind >= 400 && kind < 413) {

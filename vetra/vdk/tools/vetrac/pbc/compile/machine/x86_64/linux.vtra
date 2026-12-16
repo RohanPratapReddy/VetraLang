@@ -119,6 +119,7 @@ $fn: kt_scan(ptr cx) -> void {
             $if (op == VO_CONST && rd(r, 40) >= -2147483648 && rd(r, 40) <= 2147483647) { wr(kt, d * 48, 1); wr(kt, d * 48 + 8, rd(r, 40)); }
         }
         $if (vir_reads_a(op) && rd(r, 24) >= 1 && rd(r, 24) < nt) { wr(kt, rd(r, 24) * 48 + 24, rd(kt, rd(r, 24) * 48 + 24) + 1); }
+        $if (vop_uses_c(op) && rd(r, 40) >= 1 && rd(r, 40) < nt) { wr(kt, rd(r, 40) * 48 + 24, rd(kt, rd(r, 40) * 48 + 24) + 1); }
         $if (vop_uses_b(op) && rd(r, 32) >= 1 && rd(r, 32) < nt) { wr(kt, rd(r, 32) * 48 + 24, rd(kt, rd(r, 32) * 48 + 24) + 1); }
         $if (op == VO_LEASLOT) {
             $var: int64 q <- rd(r, 40);
@@ -147,6 +148,7 @@ $fn: kt_scan(ptr cx) -> void {
                     $if (o2 == VO_LABEL || (o2 == VO_STLOC && rd(q2, 40) == rd(r, 40))) { good <- false; }
                     $if (vir_reads_a(o2) && rd(q2, 24) == d) { seen <- seen + 1; }
                     $if (vop_uses_b(o2) && rd(q2, 32) == d) { seen <- seen + 1; }
+                    $if (vop_uses_c(o2) && rd(q2, 40) == d) { seen <- seen + 1; }
                     j <- j + 1;
                 }
                 $if (good && seen == rd(kt, d * 48 + 24)) { wr(kt, d * 48 + 40, rd(r, 40) + 1); }
@@ -409,6 +411,33 @@ $fn: gen_div(ptr cx, ptr r) -> void {
     st_d(cx, rd(r, 16));
 }
 
+# byte swap, leading zeros, trailing zeros of an unsigned value (the register holds it zero-extended)
+$fn: gen_bitop(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 bits <- ty_bits(ty);
+    ld_a(cx, rd(r, 24));
+    $if (op == VO_POPCNT) { eb(cx, 0xF3); ebytes4(cx, 0x48, 0x0F, 0xB8, 0xC0); }
+    $else $if (op == VO_BSWAP) {
+        $if (bits == 64) { ebytes3(cx, 0x48, 0x0F, 0xC8); }
+        $else $if (bits == 32) { ebytes2(cx, 0x0F, 0xC8); }
+        $else { ebytes4(cx, 0x66, 0xC1, 0xC0, 0x08); norm_rax(cx, ty); }
+    } $else $if (op == VO_CTZ) {
+        # bits above the width are set at the width, so a zero value counts the width
+        $if (bits < 64) { eb(cx, 0x48); ebytes4(cx, 0x0F, 0xBA, 0xE8, bits); }
+        ebytes4(cx, 0x48, 0x0F, 0xBC, 0xC0);
+        $if (bits == 64) { eb(cx, 0xB9); e32(cx, 64); ebytes4(cx, 0x48, 0x0F, 0x44, 0xC1); }
+    } $else {
+        # index of the highest set bit (minus one for zero), the count is the width minus one minus the index
+        ebytes3(cx, 0x48, 0xC7, 0xC1); e32(cx, 0 - 1);
+        ebytes4(cx, 0x48, 0x0F, 0xBD, 0xC0);
+        ebytes4(cx, 0x48, 0x0F, 0x44, 0xC1);
+        ebytes3(cx, 0x48, 0xF7, 0xD8);
+        ebytes2(cx, 0x48, 0x05); e32(cx, bits - 1);
+    }
+    st_d(cx, rd(r, 16));
+}
+
 $fn: gen_shift(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
     $var: int64 ty <- ty_mach(cx, rd(r, 8));
@@ -487,6 +516,18 @@ $fn: to_xmm1(ptr cx, int64 ty) -> void { $if (ty == T_F32) { ebytes4(cx, 0x66, 0
 $fn: from_xmm0(ptr cx, int64 ty) -> void { $if (ty == T_F32) { ebytes4(cx, 0x66, 0x0F, 0x7E, 0xC0); } $else { eb(cx, 0x66); ebytes4(cx, 0x48, 0x0F, 0x7E, 0xC0); } }
 $fn: ucomis(ptr cx, int64 ty, int64 modrm) -> void { $if (ty == T_F32) { ebytes3(cx, 0x0F, 0x2E, modrm); } $else { ebytes4(cx, 0x66, 0x0F, 0x2E, modrm); } }
 
+# a * b + c with one rounding (vfmadd213sd, vfmadd213ss: needs the FMA extension, named with --features=fma)
+$fn: gen_fma(ptr cx, ptr r) -> void {
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    ld_a(cx, rd(r, 24));
+    ld_c(cx, rd(r, 32));
+    mov_load(cx, 2, temp_off(cx, rd(r, 40)));
+    to_xmm0(cx, ty); to_xmm1(cx, ty);
+    $if (ty == T_F32) { ebytes4(cx, 0x66, 0x0F, 0x6E, 0xD2); ebytes4(cx, 0xC4, 0xE2, 0x71, 0xA9); eb(cx, 0xC2); }
+    $else { eb(cx, 0x66); ebytes4(cx, 0x48, 0x0F, 0x6E, 0xD2); ebytes4(cx, 0xC4, 0xE2, 0xF1, 0xA9); eb(cx, 0xC2); }
+    from_xmm0(cx, ty);
+    st_d(cx, rd(r, 16));
+}
 $fn: gen_float(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
     $var: int64 ty <- ty_mach(cx, rd(r, 8));
@@ -729,6 +770,8 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
         ebytes4(cx, 0xF3, 0x0F, 0x7F, 0x07);
         $ret;
     }
+    $if (op == VO_FMA) { gen_fma(cx, r); $ret; }
+    $if (op == VO_BSWAP || op == VO_CLZ || op == VO_CTZ || op == VO_POPCNT) { gen_bitop(cx, r); $ret; }
     $if (op == VO_BITCAST) { ld_a(cx, a); norm_rax(cx, ty); st_d(cx, dst); $ret; }
     $if (op == VO_FSQRT && rd(r, 40) == 1) {
         # the absolute value: the sign bit is cleared in the integer register
@@ -1012,6 +1055,7 @@ $fn: ra_choose(ptr cx) -> void {
         $if (vop_defines(op) && rd(r, 16) >= 1 && rd(r, 16) < nt) { wr(tscore, rd(r, 16) * 8, rd(tscore, rd(r, 16) * 8) + w); }
         $if (vir_reads_a(op) && rd(r, 24) >= 1 && rd(r, 24) < nt) { wr(tscore, rd(r, 24) * 8, rd(tscore, rd(r, 24) * 8) + w); }
         $if (vop_uses_b(op) && rd(r, 32) >= 1 && rd(r, 32) < nt) { wr(tscore, rd(r, 32) * 8, rd(tscore, rd(r, 32) * 8) + w); }
+        $if (vop_uses_c(op) && rd(r, 40) >= 1 && rd(r, 40) < nt) { wr(tscore, rd(r, 40) * 8, rd(tscore, rd(r, 40) * 8) + w); }
         $if ((op == VO_LDLOC || op == VO_STLOC) && rd(r, 40) >= 0 && rd(r, 40) < ns) { wr(sscore, rd(r, 40) * 8, rd(sscore, rd(r, 40) * 8) + w); }
         i <- i + 1;
     }
@@ -1216,6 +1260,7 @@ $fn: backend_run(ptr cx, ptr file, int64 len) -> int64 {
         $if (uid2 < 0) { $ret 1; }
         $if (vir_verify(cx, uid2) != 0) { $ret 1; }
         $if (rd(cx, C_OPT) != 1) { vir_simplify(cx); }
+        vir_expand_bits(cx, true);
         be_function(cx, uid2);
         vir_end(cx, mark2);
         k <- k + 1;

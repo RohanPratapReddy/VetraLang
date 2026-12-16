@@ -1,0 +1,33 @@
+$lang: 6;
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: int64 bad <- 0;
+    $var: uint64 x <- 88172645463325252;
+    $var: int64 round <- 0;
+    $while (round < 500) {
+        x <- x ^ (x <&s 13); x <- x ^ (x >&s 7); x <- x ^ (x <&s 17);
+        $var: uint64 y <- x ^ (x >&s 5) ^ 12345;
+        $var: bool c <- (x & 1) == 1;
+        $var: uint64 e64 <- c ? x : y;
+        $if (__select_u64__(c, x, y) != e64) { $if (bad == 0) { bad <- 1; } }
+        $var: uint32 x32 <- (x & 4294967295) as uint32; $var: uint32 y32 <- (y & 4294967295) as uint32;
+        $var: uint32 e32 <- c ? x32 : y32;
+        $if (__select_u32__(c, x32, y32) != e32) { $if (bad == 0) { bad <- 2; } }
+        $var: int16 x16 <- (x & 65535) as int16; $var: int16 y16 <- (y & 65535) as int16;
+        $var: int16 e16 <- c ? x16 : y16;
+        $if (__select_i16__(c, x16, y16) != e16) { $if (bad == 0) { bad <- 3; } }
+        $var: uint8 x8 <- (x & 255) as uint8; $var: uint8 y8 <- (y & 255) as uint8;
+        $var: uint8 e8 <- c ? x8 : y8;
+        $if (__select_u8__(c, x8, y8) != e8) { $if (bad == 0) { bad <- 4; } }
+        $var: int64 xi <- x as int64; $var: int64 yi <- y as int64;
+        $var: int64 ei <- c ? xi : yi;
+        $if (__select_i64__(c, xi, yi) != ei) { $if (bad == 0) { bad <- 5; } }
+        $var: float64 xf <- (x & 1048575) as float64 * 0.37; $var: float64 yf <- (y & 1048575) as float64 * 1.9;
+        $var: float64 ef <- c ? xf : yf;
+        $if (__select_f64__(c, xf, yf) != ef) { $if (bad == 0) { bad <- 6; } }
+        $var: float32 xg <- (x & 1023) as float32 * 0.5f32; $var: float32 yg <- (y & 1023) as float32 * 3.0f32;
+        $var: float32 eg <- c ? xg : yg;
+        $if (__select_f32__(c, xg, yg) != eg) { $if (bad == 0) { bad <- 7; } }
+        round <- round + 1;
+    }
+    $ret bad;
+}

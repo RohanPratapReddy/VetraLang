@@ -1,0 +1,49 @@
+$lang: 6;
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: int64 bad <- 0;
+    $var: uint64 x <- 88172645463325252;
+    $var: int64 round <- 0;
+    $while (round < 500) {
+        x <- x ^ (x <&s 13); x <- x ^ (x >&s 7); x <- x ^ (x <&s 17);
+        $var: uint64 y <- x ^ (x >&s 5) ^ 12345;
+        $if (__min_u64__(x, y) != (x < y ? x : y)) { $if (bad == 0) { bad <- 1; } }
+        $if (__max_u64__(x, y) != (x > y ? x : y)) { $if (bad == 0) { bad <- 2; } }
+        $var: int64 xi <- x as int64; $var: int64 yi <- y as int64;
+        $if (__min_i64__(xi, yi) != (xi < yi ? xi : yi)) { $if (bad == 0) { bad <- 3; } }
+        $if (__max_i64__(xi, yi) != (xi > yi ? xi : yi)) { $if (bad == 0) { bad <- 4; } }
+        $var: int16 x16 <- (x & 65535) as int16; $var: int16 y16 <- (y & 65535) as int16;
+        $if (__min_i16__(x16, y16) != (x16 < y16 ? x16 : y16)) { $if (bad == 0) { bad <- 5; } }
+        $var: uint8 x8 <- (x & 255) as uint8; $var: uint8 y8 <- (y & 255) as uint8;
+        $if (__max_u8__(x8, y8) != (x8 > y8 ? x8 : y8)) { $if (bad == 0) { bad <- 6; } }
+        $var: int32 x32 <- (x & 4294967295) as int32;
+        $if (__abs_i32__(x32) != (x32 < 0 ? 0 - x32 : x32)) { $if (bad == 0) { bad <- 7; } }
+        $if (__abs_i64__(xi) != (xi < 0 ? 0 - xi : xi)) { $if (bad == 0) { bad <- 8; } }
+        $var: float64 xf <- ((x & 1048575) as float64 - 500000.0) * 0.37; $var: float64 yf <- ((y & 1048575) as float64 - 500000.0) * 1.9;
+        $if (__min_f64__(xf, yf) != (xf < yf ? xf : yf)) { $if (bad == 0) { bad <- 9; } }
+        $if (__max_f64__(xf, yf) != (xf > yf ? xf : yf)) { $if (bad == 0) { bad <- 10; } }
+        $if (__abs_f64__(xf) != (xf < 0.0 ? 0.0 - xf : xf)) { $if (bad == 0) { bad <- 11; } }
+        $var: float32 xg <- ((x & 1023) as float32 - 500.0f32) * 0.5f32; $var: float32 yg <- ((y & 1023) as float32 - 500.0f32) * 3.0f32;
+        $if (__min_f32__(xg, yg) != (xg < yg ? xg : yg)) { $if (bad == 0) { bad <- 12; } }
+        $if (__abs_f32__(xg) != (xg < 0.0f32 ? 0.0f32 - xg : xg)) { $if (bad == 0) { bad <- 13; } }
+        round <- round + 1;
+    }
+    # not a number: either operand gives not a number; the sign of zero is cleared by the absolute value
+    $var: uint64 nanbits <- 9221120237041090560;
+    $var: uint64 zbits <- 9223372036854775808;
+    $var: uint32 zbits32 <- 2147483648;
+    $var: float64 nn <- bitcast<float64>(nanbits);
+    $var: float64 one <- 1.5;
+    $var: float64 r1 <- __min_f64__(nn, one);
+    $var: float64 r2 <- __min_f64__(one, nn);
+    $var: float64 r3 <- __max_f64__(nn, one);
+    $var: float64 r4 <- __max_f64__(one, nn);
+    $if (r1 == r1) { $if (bad == 0) { bad <- 20; } }
+    $if (r2 == r2) { $if (bad == 0) { bad <- 21; } }
+    $if (r3 == r3) { $if (bad == 0) { bad <- 22; } }
+    $if (r4 == r4) { $if (bad == 0) { bad <- 23; } }
+    $var: float64 nz <- bitcast<float64>(zbits);
+    $if (bitcast<uint64>(__abs_f64__(nz)) != 0) { $if (bad == 0) { bad <- 24; } }
+    $var: float32 nzs <- bitcast<float32>(zbits32);
+    $if (bitcast<uint32>(__abs_f32__(nzs)) != 0) { $if (bad == 0) { bad <- 25; } }
+    $ret bad;
+}

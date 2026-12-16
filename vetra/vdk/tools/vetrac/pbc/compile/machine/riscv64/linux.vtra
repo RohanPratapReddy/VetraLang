@@ -888,6 +888,36 @@ $fn: rv_gen_simd(ptr cx, ptr r) -> void {
     diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this packed operation on riscv64-linux");
 }
 # ---- one operation of the intermediate code ----------------------------------------------------------------------------------
+# Zbb forms of count, leading zeros, trailing zeros and byte swap of an unsigned value (the register holds it zero-extended)
+$fn: rv_gen_bitop(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 bits <- ty_bits(ty_mach(cx, rd(r, 8)));
+    rv_ld(cx, 10, rd(r, 24));
+    $if (op == VO_POPCNT) { rv_i(cx, 0x13, 1, 10, 10, 0x602); }
+    $else $if (op == VO_CLZ) {
+        rv_i(cx, 0x13, 1, 10, 10, 0x600);
+        $if (bits < 64) { rv_i(cx, 0x13, 0, 10, 10, 0 - (64 - bits)); }
+    } $else $if (op == VO_CTZ) {
+        rv_i(cx, 0x13, 1, 10, 10, 0x601);
+        # a zero value counts 64: the count is at most the width
+        $if (bits < 64) { rv_li(cx, 11, bits); rv_r(cx, 0x33, 5, 0x05, 10, 10, 11); }
+    } $else {
+        rv_i(cx, 0x13, 5, 10, 10, 0x6B8);
+        $if (bits < 64) { rv_shr_i(cx, 10, 10, 64 - bits); }
+    }
+    rv_st(cx, rd(r, 16));
+}
+# a * b + c with one rounding (fmadd.d, fmadd.s; dynamic rounding mode, which is to nearest unless the program changed it)
+$fn: rv_gen_fma(ptr cx, ptr r) -> void {
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    rv_ld(cx, 10, rd(r, 24)); rv_ld(cx, 11, rd(r, 32)); rv_ld(cx, 12, rd(r, 40));
+    rv_to_float(cx, ty, 0, 10); rv_to_float(cx, ty, 1, 11); rv_to_float(cx, ty, 2, 12);
+    $var: int64 fmt <- 1;
+    $if (ty == T_F32) { fmt <- 0; }
+    rv_r(cx, 0x43, 7, 8 | fmt, 0, 0, 1);
+    rv_from_float(cx, ty, 10, 0);
+    rv_st(cx, rd(r, 16));
+}
 $fn: rv_gen_instr(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
     $var: int64 ty <- ty_mach(cx, rd(r, 8));
@@ -904,6 +934,8 @@ $fn: rv_gen_instr(ptr cx, ptr r) -> void {
     $if ((op >= VO_ADD && op <= VO_MUL) || (op >= VO_AND && op <= VO_XOR)) { rv_gen_arith(cx, r); $ret; }
     $if (op >= VO_DIV && op <= VO_FDIV) { rv_gen_div(cx, r); $ret; }
     $if (op >= VO_SHL && op <= VO_ROR) { rv_gen_shift(cx, r); $ret; }
+    $if (op == VO_FMA) { rv_gen_fma(cx, r); $ret; }
+    $if (op >= VO_POPCNT && op <= VO_BITREV) { rv_gen_bitop(cx, r); $ret; }
     $if (op == VO_NEG) { rv_ld(cx, 10, a); rv_sub(cx, 10, 0, 10); rv_norm(cx, 10, 10, ty); rv_st(cx, dst); $ret; }
     $if (op == VO_NOT) { rv_ld(cx, 10, a); rv_i(cx, 0x13, 4, 10, 10, 0 - 1); rv_norm(cx, 10, 10, ty); rv_st(cx, dst); $ret; }
     $if (op == VO_LNOT) { rv_ld(cx, 10, a); rv_i(cx, 0x13, 4, 10, 10, 1); rv_st(cx, dst); $ret; }

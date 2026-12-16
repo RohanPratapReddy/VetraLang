@@ -348,7 +348,26 @@ $const: int64 VO_GPU_VOID <- 60;
 # VO_ASM: a block of assembly text of the module (section 22), imm = its index, b = the number of inputs in the ARG sequence before it; dst = the word the block leaves in the result register (an I64 temp, unused when the block has no output)
 $const: int64 VO_ASM <- 61;
 
-$const: int64 VO_MAX <- 62;
+# the bit operations, one source and one result of the same integer type: the number of one bits, the leading zeros and the trailing zeros (the width of the
+# type for 0), the bytes reversed, the bits reversed
+$const: int64 VO_POPCNT <- 62;
+
+$const: int64 VO_CLZ <- 63;
+
+$const: int64 VO_CTZ <- 64;
+
+$const: int64 VO_BSWAP <- 65;
+
+$const: int64 VO_BITREV <- 66;
+# the saturating add and subtract of two integers of one type: imm = 1 for a signed type, 0 for an unsigned one; the result stays at the limit of the type
+$const: int64 VO_SATADD <- 67;
+
+$const: int64 VO_SATSUB <- 68;
+
+# fused multiply-add (a * b + c, one rounding) and select (a is true: b, else c): the third operand is a temporary named in imm (see vop_uses_c)
+$const: int64 VO_FMA <- 69;
+$const: int64 VO_SELECT <- 70;
+$const: int64 VO_MAX <- 71;
 # VO_LEASLOT: dst = address of a frame region (imm = first slot, b = number of slots); VO_MEMCPY: copy imm bytes from b to a;
 # VO_MEMZERO: clear imm bytes at a
 # VO_ADD/SUB/MUL carry imm = 1 when the operation traps on overflow
@@ -532,15 +551,18 @@ $fn: simd_opcode_ok(int64 c) -> bool {
 }
 
 $fn: vop_uses_a(int64 op) -> bool {
-    $ret op == VO_COPY || op == VO_STLOC || (op >= VO_ADD && op <= VO_LNOT) || (op >= VO_EQ && op <= VO_STORE) || op == VO_ARG || op == VO_BRZ || op == VO_BRNZ || op == VO_MEMCPY || op == VO_MEMZERO || op == VO_CALLI || op == VO_BITCAST || op == VO_FSQRT || op == VO_THROW || op == VO_LAND || op == VO_JUMPREC;
+    $ret op == VO_COPY || op == VO_STLOC || (op >= VO_ADD && op <= VO_LNOT) || (op >= VO_EQ && op <= VO_STORE) || op == VO_ARG || op == VO_BRZ || op == VO_BRNZ || op == VO_MEMCPY || op == VO_MEMZERO || op == VO_CALLI || op == VO_BITCAST || op == VO_FSQRT || op == VO_THROW || op == VO_LAND || op == VO_JUMPREC || (op >= VO_POPCNT && op <= VO_SATSUB) || op == VO_FMA || op == VO_SELECT;
 }
 
 $fn: vop_uses_b(int64 op) -> bool {
-    $ret (op >= VO_ADD && op <= VO_ROR) || (op >= VO_EQ && op <= VO_GE) || op == VO_STORE || op == VO_MEMCPY;
+    $ret (op >= VO_ADD && op <= VO_ROR) || (op >= VO_EQ && op <= VO_GE) || op == VO_STORE || op == VO_MEMCPY || op == VO_SATADD || op == VO_SATSUB || op == VO_FMA || op == VO_SELECT;
 }
 
+# the operations whose third operand is a temporary held in the immediate field
+$fn: vop_uses_c(int64 op) -> bool { $ret op == VO_FMA || op == VO_SELECT; }
+
 $fn: vop_defines(int64 op) -> bool {
-    $ret op == VO_ASM || op == VO_CONST || op == VO_COPY || op == VO_LDLOC || (op >= VO_ADD && op <= VO_NOT) || op == VO_LNOT || (op >= VO_EQ && op <= VO_LOAD) || op == VO_STRADDR || op == VO_SYSCALL || (op == VO_CALL) || op == VO_LEASLOT || op == VO_FNADDR || op == VO_CALLI || op == VO_GADDR || op == VO_BITCAST || op == VO_FSQRT || op == VO_SIMDMASK || op == VO_CATCH || op == VO_AGGGET || op == VO_GPU;
+    $ret op == VO_ASM || op == VO_CONST || op == VO_COPY || op == VO_LDLOC || (op >= VO_ADD && op <= VO_NOT) || op == VO_LNOT || (op >= VO_EQ && op <= VO_LOAD) || op == VO_STRADDR || op == VO_SYSCALL || (op == VO_CALL) || op == VO_LEASLOT || op == VO_FNADDR || op == VO_CALLI || op == VO_GADDR || op == VO_BITCAST || op == VO_FSQRT || op == VO_SIMDMASK || op == VO_CATCH || op == VO_AGGGET || op == VO_GPU || (op >= VO_POPCNT && op <= VO_SATSUB) || op == VO_FMA || op == VO_SELECT;
 }
 
 # added to the source type in a conversion record: the conversion saturates (not-a-number gives 0) instead of trapping
@@ -596,6 +618,10 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
         $if (vop_uses_b(op)) {
             $if (b < 1 || b >= rd(cx, V_NTEMP)) { vfail(cx, r, "operand b is not a temporary"); bad <- bad + 1; }
             $else $if (rd(defd, b * 8) == 0) { vfail(cx, r, "operand b used before its definition"); bad <- bad + 1; }
+        }
+        $if (vop_uses_c(op)) {
+            $if (imm < 1 || imm >= rd(cx, V_NTEMP)) { vfail(cx, r, "operand c is not a temporary"); bad <- bad + 1; }
+            $else $if (rd(defd, imm * 8) == 0) { vfail(cx, r, "operand c used before its definition"); bad <- bad + 1; }
         }
         $if (vop_defines(op) || (op == VO_ATOMIC && vir_atomic_result(imm))) {
             $if (dst < 1 || dst >= rd(cx, V_NTEMP)) { vfail(cx, r, "bad destination"); bad <- bad + 1; }
@@ -671,6 +697,11 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
         }
         $if (op == VO_FSQRT) {
             $if (!ty_is_float(ty) || vir_temp_type(cx, a) != ty || vir_temp_type(cx, dst) != ty) { vfail(cx, r, "square root needs a float"); bad <- bad + 1; }
+        }
+        $if (op >= VO_POPCNT && op <= VO_SATSUB) {
+            $if (!ty_is_int(ty) || ty == T_BOOL || vir_temp_type(cx, a) != ty || vir_temp_type(cx, dst) != ty) { vfail(cx, r, "a bit operation needs an integer and gives its type"); bad <- bad + 1; }
+            $if (op >= VO_SATADD && vir_temp_type(cx, b) != ty) { vfail(cx, r, "a saturating operation needs two operands of one type"); bad <- bad + 1; }
+            $if (op == VO_BSWAP && (ty_bits(ty) < 16 || ty_bits(ty) > 64)) { vfail(cx, r, "a byte swap needs 16, 32 or 64 bits"); bad <- bad + 1; }
         }
         $if (op == VO_GADDR) {
             $if (vir_temp_type(cx, dst) != T_PTR) { vfail(cx, r, "global address must be a pointer"); bad <- bad + 1; }
@@ -831,6 +862,7 @@ $fn: vir_promote(ptr cx) -> void {
             $if (!((op == VO_LOAD || op == VO_STORE) && whole && vir_slot_type(cx, sl) == ty)) { wr(bad, sl * 8, 1); }
         }
         $if (vop_uses_b(op) && b >= 1 && b < nt && rd(pslot, b * 8) != 0) { wr(bad, (rd(pslot, b * 8) - 1) * 8, 1); }
+        $if (vop_uses_c(op) && rd(r, 40) >= 1 && rd(r, 40) < nt && rd(pslot, rd(r, 40) * 8) != 0) { wr(bad, (rd(pslot, rd(r, 40) * 8) - 1) * 8, 1); }
         i <- i + 1;
     }
     i <- 0;
@@ -876,6 +908,7 @@ $fn: vir_simplify(ptr cx) -> void {
         $if (!gone) {
             $if (vir_reads_a(op) && rd(r, 24) >= 1 && rd(r, 24) < nt) { wr(r, 24, vir_resolve(rep, rd(r, 24))); }
             $if (vop_uses_b(op) && rd(r, 32) >= 1 && rd(r, 32) < nt) { wr(r, 32, vir_resolve(rep, rd(r, 32))); }
+            $if (vop_uses_c(op) && rd(r, 40) >= 1 && rd(r, 40) < nt) { wr(r, 40, vir_resolve(rep, rd(r, 40))); }
             $if (w != i) { mem_copy(vir_rec(cx, w) as ptr, r, V_REC); }
             w <- w + 1;
         }
@@ -890,6 +923,7 @@ $fn: vir_simplify(ptr cx) -> void {
         $var: int64 op <- rd(r, 0);
         $if (vir_reads_a(op) && rd(r, 24) >= 1 && rd(r, 24) < nt) { wr(uses, rd(r, 24) * 8, rd(uses, rd(r, 24) * 8) + 1); }
         $if (vop_uses_b(op) && rd(r, 32) >= 1 && rd(r, 32) < nt) { wr(uses, rd(r, 32) * 8, rd(uses, rd(r, 32) * 8) + 1); }
+        $if (vop_uses_c(op) && rd(r, 40) >= 1 && rd(r, 40) < nt) { wr(uses, rd(r, 40) * 8, rd(uses, rd(r, 40) * 8) + 1); }
         i <- i + 1;
     }
     w <- 0;
@@ -1069,11 +1103,12 @@ $fn: vir_dominance(ptr cx) -> int64 {
         $var: int64 ub <- rd(iblk, i * 8);
         $if (rd(rponum, ub * 8) >= 0) {
             $var: int64 w <- 0;
-            $while (w < 2) {
+            $while (w < 3) {
                 $var: int64 t <- 0;
                 $var: int64 wants <- 0;
                 $if (w == 0 && (vop_uses_a(op3) || op3 == VO_RET)) { t <- rd(r3, 24); wants <- 1; }
                 $if (w == 1 && vop_uses_b(op3)) { t <- rd(r3, 32); wants <- 1; }
+                $if (w == 2 && vop_uses_c(op3)) { t <- rd(r3, 40); wants <- 1; }
                 $if (wants == 1 && t >= 1 && t < rd(cx, V_NTEMP)) {
                     $var: int64 db <- rd(defblk, t * 8);
                     $var: int64 ok <- 0;

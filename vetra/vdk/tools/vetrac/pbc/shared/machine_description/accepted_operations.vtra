@@ -1,0 +1,47 @@
+# [$sync]: [$all]
+$lang: 6;
+# ============================================================================
+# The operations pbc accepts: the contract that compl and mvc emit against.
+#
+# The container names 61 operations of the intermediate form (VO_CONST .. VO_ASM; VO_TRY and VO_TRYEND are markers that the reader consumes).
+# What a target takes:
+#
+#   all targets      CONST COPY LDLOC STLOC ADD SUB MUL DIV REM FDIV AND OR XOR SHL SHR ROL ROR NEG NOT LNOT EQ NE LT LE GT GE CAST LOAD STORE ARG CALL RET
+#                    LABEL JMP BRZ BRNZ TRAP LEASLOT BITCAST FSQRT, POPCNT CLZ CTZ BSWAP BITREV SATADD SATSUB FMA SELECT (an operation the target has no
+#                    instruction for is rewritten by the reader into the base operations before a back end sees it), and the rest of the list below that the target is not said to refuse
+#   x86_64 family    all of the above, SYSCALL, STRADDR, MEMCPY, MEMZERO, FNADDR, CALLI, GADDR, ATOMIC, SIMD, SIMDMASK, LAND, JUMPREC, ASM
+#   arm64, riscv64   the same without ASM (the inline assembler encodes x86_64 only)
+#   nvptx64, amdgcn  the GPU operations (GPU, GPU_VOID), arithmetic, memory, branches, calls; no SYSCALL, no ASM
+#   spirv            the GPU operations, integers of 8 to 64 bits and floats, compares, casts, locals, memory, stack aggregates (LEASLOT, MEMCPY, MEMZERO of up
+#                    to 1024 bytes), strings and globals (STRADDR, GADDR through the data image), calls, and branches (as blocks of one switch in one loop);
+#                    no SYSCALL, ASM, FNADDR, CALLI, ATOMIC, TRAP, data that holds addresses, and with --profile=dev no checked integer operation and no
+#                    integer division (a module cannot trap; --profile=release drops the checks)
+#   all CPU targets  no GPU operation (GPU, GPU_VOID)
+#   every target     never THROW, CATCH, AGGGET, AGGPUT: the reader lowers them (to LAND, JUMPREC, loads and stores) before a back end sees the function
+#
+# A GPU back end refuses SYSCALL and ASM itself, and only in the functions that the entry function reaches (a library function that is never called may
+# hold them), so they are not part of the check below.
+# An operation outside the list stops the build with E_UNSUPPORTED, the number of the operation and the target. The back ends keep their own checks for
+# what depends on the operands (a width, a type, a flag); this list is the part that depends on the operation and the target alone.
+# ============================================================================
+
+# the reason an operation is not accepted by the target of the build, 0 when it is
+$fn: ao_reason(ptr cx, int64 op) -> ptr {
+    $if (op == VO_THROW || op == VO_CATCH || op == VO_AGGGET || op == VO_AGGPUT) { $ret "this operation is lowered by the reader before a back end, and cannot reach one"; }
+    $var: bool gpu <- target_ptx(cx) || target_amd(cx) || target_spirv(cx);
+    $if (!gpu && (op == VO_GPU || op == VO_GPU_VOID)) { $ret "a GPU operation needs a GPU target (nvptx64, amdgcn or spirv)"; }
+    $if ((target_a64(cx) || target_rv(cx)) && op == VO_ASM) { $ret "inline assembly is encoded for x86_64 only"; }
+    $ret 0 as ptr;
+}
+
+# every operation of the function in the buffer is on the list of the target; the first one that is not stops the build
+$fn: ao_check(ptr cx) -> void {
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: ptr why <- ao_reason(cx, rd(r, 0));
+        $if (why as int64 != 0) { diag_emit(cx, E_UNSUPPORTED, rd(r, 48), why); $ret; }
+        i <- i + 1;
+    }
+}

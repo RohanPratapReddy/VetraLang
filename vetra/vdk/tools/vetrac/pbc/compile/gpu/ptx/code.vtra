@@ -1052,6 +1052,47 @@ $fn: ptx_gen_gpu(ptr cx, ptr r) -> void {
 }
 
 # ---- single VIR instruction -------------------------------------------------------------------------
+# bit count, leading zeros, trailing zeros, byte swap, bit reverse of an unsigned value held zero-extended in %rd0
+$fn: ptx_gen_bitop(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 bits <- ty_bits(ty_mach(cx, rd(r, 8)));
+    ptx_ld(cx, "%rd0", rd(r, 24));
+    $if (op == VO_POPCNT) { ptx_str(cx, "    popc.b64 %r0, %rd0;\n    cvt.u64.u32 %rd0, %r0;\n"); }
+    $else $if (op == VO_CLZ) {
+        ptx_str(cx, "    clz.b64 %r0, %rd0;\n");
+        $if (bits < 64) { ptx_str(cx, "    sub.u32 %r0, %r0, "); ptx_dec(cx, 64 - bits); ptx_str(cx, ";\n"); }
+        ptx_str(cx, "    cvt.u64.u32 %rd0, %r0;\n");
+    } $else $if (op == VO_CTZ) {
+        # reverse, then count the leading zeros; a zero value counts 64, so the count is at most the width
+        ptx_str(cx, "    brev.b64 %rd0, %rd0;\n    clz.b64 %r0, %rd0;\n");
+        $if (bits < 64) { ptx_str(cx, "    min.u32 %r0, %r0, "); ptx_dec(cx, bits); ptx_str(cx, ";\n"); }
+        ptx_str(cx, "    cvt.u64.u32 %rd0, %r0;\n");
+    } $else $if (op == VO_BSWAP) {
+        $if (bits == 64) {
+            ptx_str(cx, "    mov.b64 {%r0, %r1}, %rd0;\n    prmt.b32 %r2, %r1, 0, 0x0123;\n    prmt.b32 %r3, %r0, 0, 0x0123;\n    mov.b64 %rd0, {%r2, %r3};\n");
+        } $else {
+            ptx_str(cx, "    cvt.u32.u64 %r0, %rd0;\n    prmt.b32 %r0, %r0, 0, 0x0123;\n");
+            $if (bits == 16) { ptx_str(cx, "    shr.u32 %r0, %r0, 16;\n"); }
+            ptx_str(cx, "    cvt.u64.u32 %rd0, %r0;\n");
+        }
+    } $else {
+        ptx_str(cx, "    brev.b64 %rd0, %rd0;\n");
+        $if (bits < 64) { ptx_str(cx, "    shr.u64 %rd0, %rd0, "); ptx_dec(cx, 64 - bits); ptx_str(cx, ";\n"); }
+    }
+    ptx_st(cx, rd(r, 16));
+}
+# a * b + c with one rounding
+$fn: ptx_gen_fma(ptr cx, ptr r) -> void {
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: bool f32 <- ty == T_F32;
+    $var: ptr f0 <- "%fd0"; $var: ptr f1 <- "%fd1"; $var: ptr f2 <- "%fd2"; $var: ptr sfx <- ".f64";
+    $if (f32) { f0 <- "%f0"; f1 <- "%f1"; f2 <- "%f2"; sfx <- ".f32"; }
+    ptx_ld(cx, "%rd0", rd(r, 24)); ptx_ld(cx, "%rd1", rd(r, 32)); ptx_ld(cx, "%rd2", rd(r, 40));
+    ptx_to_flt(cx, ty, f0, "%rd0"); ptx_to_flt(cx, ty, f1, "%rd1"); ptx_to_flt(cx, ty, f2, "%rd2");
+    ptx_str(cx, "    fma.rn"); ptx_str(cx, sfx); ptx_str(cx, " "); ptx_str(cx, f0); ptx_str(cx, ", "); ptx_str(cx, f0); ptx_str(cx, ", "); ptx_str(cx, f1); ptx_str(cx, ", "); ptx_str(cx, f2); ptx_str(cx, ";\n");
+    ptx_from_flt(cx, ty, "%rd0", f0);
+    ptx_st(cx, rd(r, 16));
+}
 $fn: ptx_gen_instr(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
     $var: int64 ty <- ty_mach(cx, rd(r, 8));
@@ -1068,6 +1109,8 @@ $fn: ptx_gen_instr(ptr cx, ptr r) -> void {
     $if ((op >= VO_ADD && op <= VO_MUL) || (op >= VO_AND && op <= VO_XOR)) { ptx_gen_arith(cx, r); $ret; }
     $if (op >= VO_DIV && op <= VO_FDIV) { ptx_gen_div(cx, r); $ret; }
     $if (op >= VO_SHL && op <= VO_ROR) { ptx_gen_shift(cx, r); $ret; }
+    $if (op == VO_FMA) { ptx_gen_fma(cx, r); $ret; }
+    $if (op >= VO_POPCNT && op <= VO_BITREV) { ptx_gen_bitop(cx, r); $ret; }
     $if (op == VO_NEG) { ptx_ld(cx, "%rd0", a); ptx_str(cx, "    neg.s64 %rd0, %rd0;\n"); ptx_norm(cx, "%rd0", ty); ptx_st(cx, dst); $ret; }
     $if (op == VO_NOT) { ptx_ld(cx, "%rd0", a); ptx_str(cx, "    not.b64 %rd0, %rd0;\n"); ptx_norm(cx, "%rd0", ty); ptx_st(cx, dst); $ret; }
     $if (op == VO_LNOT) { ptx_ld(cx, "%rd0", a); ptx_str(cx, "    xor.b64 %rd0, %rd0, 1;\n"); ptx_st(cx, dst); $ret; }

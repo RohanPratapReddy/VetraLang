@@ -858,6 +858,261 @@ $fn: lw_agg(ptr ls, int64 op, ptr pf) -> int64 {
     lw_vdef(ls, ireg, ak2);
     $ret 0;
 }
+# ---- conditional select and fused multiply-add ----------------------------------------------------------------------------------
+# the operations that the pass below may rewrite
+$fn: bo_expandable(int64 o) -> bool { $ret (o >= VO_POPCNT && o <= VO_SATSUB) || o == VO_FMA || o == VO_SELECT; }
+$fn: bo_fconst(ptr cx, int64 ty, int64 bits) -> int64 { $ret vir_def(cx, VO_CONST | (ty <&s 8), ty, 0, 0, bits); }
+# cond ? x : y without a branch: the mask is all ones for a true condition (a float or an address goes through an integer of its width)
+$fn: bo_select(ptr cx, int64 ty, int64 cond, int64 x, int64 y) -> int64 {
+    $if (ty == T_BOOL) {
+        $var: int64 c8 <- lw_cast(cx, T_BOOL, T_U8, cond);
+        $var: int64 x8 <- lw_cast(cx, T_BOOL, T_U8, x);
+        $var: int64 y8 <- lw_cast(cx, T_BOOL, T_U8, y);
+        $var: int64 m8 <- vir_def(cx, VO_NEG | (T_U8 <&s 8), T_U8, c8, 0, 0);
+        $var: int64 r8 <- bo_bin(cx, VO_OR, T_U8, bo_bin(cx, VO_AND, T_U8, x8, m8), bo_bin(cx, VO_AND, T_U8, y8, vir_def(cx, VO_NOT | (T_U8 <&s 8), T_U8, m8, 0, 0)));
+        $ret lw_cast(cx, T_U8, T_BOOL, r8);
+    }
+    $var: int64 u <- ty;
+    $var: int64 xx <- x;
+    $var: int64 yy <- y;
+    $if (ty_is_float(ty) || ty == T_PTR) {
+        u <- lw_unsigned(ty_bits(ty));
+        xx <- vir_def(cx, VO_BITCAST | (u <&s 8), u, x, 0, 0);
+        yy <- vir_def(cx, VO_BITCAST | (u <&s 8), u, y, 0, 0);
+    }
+    $var: int64 m <- vir_def(cx, VO_NEG | (u <&s 8), u, lw_cast(cx, T_BOOL, u, cond), 0, 0);
+    $var: int64 nm <- vir_def(cx, VO_NOT | (u <&s 8), u, m, 0, 0);
+    $var: int64 r <- bo_bin(cx, VO_OR, u, bo_bin(cx, VO_AND, u, xx, m), bo_bin(cx, VO_AND, u, yy, nm));
+    $if (u != ty) { r <- vir_def(cx, VO_BITCAST | (ty <&s 8), ty, r, 0, 0); }
+    $ret r;
+}
+$fn: bo_cmp(ptr cx, int64 vo, int64 ty, int64 x, int64 y) -> int64 { $ret vir_def(cx, vo | (ty <&s 8), T_BOOL, x, y, 0); }
+# both conditions true
+$fn: bo_both(ptr cx, int64 c1, int64 c2) -> int64 {
+    $var: int64 both <- bo_bin(cx, VO_AND, T_U8, lw_cast(cx, T_BOOL, T_U8, c1), lw_cast(cx, T_BOOL, T_U8, c2));
+    $ret lw_cast(cx, T_U8, T_BOOL, both);
+}
+# x + y of two doubles rounded to odd: the sum rounded to nearest, then made odd in its last bit when the sum was not exact (the rounding that keeps a second rounding correct)
+$fn: bo_add_odd(ptr cx, int64 x, int64 y) -> int64 {
+    $var: int64 s <- bo_bin(cx, VO_ADD, T_F64, x, y);
+    $var: int64 bb <- bo_bin(cx, VO_SUB, T_F64, s, x);
+    $var: int64 e <- bo_bin(cx, VO_ADD, T_F64, bo_bin(cx, VO_SUB, T_F64, x, bo_bin(cx, VO_SUB, T_F64, s, bb)), bo_bin(cx, VO_SUB, T_F64, y, bb));
+    $var: int64 zero <- bo_fconst(cx, T_F64, 0);
+    $var: int64 bits <- vir_def(cx, VO_BITCAST | (T_U64 <&s 8), T_U64, s, 0, 0);
+    $var: int64 low0 <- bo_cmp(cx, VO_EQ, T_U64, bo_bin(cx, VO_AND, T_U64, bits, bo_c(cx, T_U64, 1)), bo_c(cx, T_U64, 0));
+    $var: int64 inexact <- bo_both(cx, bo_cmp(cx, VO_NE, T_F64, e, zero), bo_cmp(cx, VO_EQ, T_F64, e, e));
+    $var: int64 adjust <- bo_both(cx, inexact, low0);
+    # the neighbour above the sum when the error and the sum have one sign, else the neighbour below (the step of one in the bit pattern)
+    $var: int64 same <- bo_cmp(cx, VO_EQ, T_U8, lw_cast(cx, T_BOOL, T_U8, bo_cmp(cx, VO_GT, T_F64, e, zero)), lw_cast(cx, T_BOOL, T_U8, bo_cmp(cx, VO_GT, T_F64, s, zero)));
+    $var: int64 step <- bo_select(cx, T_U64, same, bo_c(cx, T_U64, 1), bo_c(cx, T_U64, 0 - 1));
+    $var: int64 delta <- bo_select(cx, T_U64, adjust, step, bo_c(cx, T_U64, 0));
+    $ret vir_def(cx, VO_BITCAST | (T_F64 <&s 8), T_F64, bo_bin(cx, VO_ADD, T_U64, bits, delta), 0, 0);
+}
+$fn: bo_two_sum_high(ptr cx, int64 x, int64 y) -> int64 { $ret bo_bin(cx, VO_ADD, T_F64, x, y); }
+# the error of the sum s of x and y (exact: x + y = s + error)
+$fn: bo_two_sum_error(ptr cx, int64 x, int64 y, int64 s) -> int64 {
+    $var: int64 bb <- bo_bin(cx, VO_SUB, T_F64, s, x);
+    $ret bo_bin(cx, VO_ADD, T_F64, bo_bin(cx, VO_SUB, T_F64, x, bo_bin(cx, VO_SUB, T_F64, s, bb)), bo_bin(cx, VO_SUB, T_F64, y, bb));
+}
+# the part of a double that fits half the digits: a = hi + lo
+$fn: bo_split_hi(ptr cx, int64 a) -> int64 {
+    $var: int64 t <- bo_bin(cx, VO_MUL, T_F64, bo_fconst(cx, T_F64, 4728779608772575232), a);
+    $ret bo_bin(cx, VO_SUB, T_F64, t, bo_bin(cx, VO_SUB, T_F64, t, a));
+}
+# a * b + c with one rounding, for doubles: the exact product (Dekker) and the sum of three parts with the last addition rounded to odd (Boldo and Melquiond);
+# exact when no part of the product is below the range of the normal numbers or above 2^996 in magnitude; an operand or result that is not finite gives the plain a * b + c
+$fn: bo_fma_double(ptr cx, int64 a, int64 b, int64 c) -> int64 {
+    $var: int64 uh <- bo_bin(cx, VO_MUL, T_F64, a, b);
+    $var: int64 ah <- bo_split_hi(cx, a);
+    $var: int64 al <- bo_bin(cx, VO_SUB, T_F64, a, ah);
+    $var: int64 bh <- bo_split_hi(cx, b);
+    $var: int64 bl <- bo_bin(cx, VO_SUB, T_F64, b, bh);
+    $var: int64 e1 <- bo_bin(cx, VO_SUB, T_F64, bo_bin(cx, VO_MUL, T_F64, ah, bh), uh);
+    $var: int64 e2 <- bo_bin(cx, VO_ADD, T_F64, e1, bo_bin(cx, VO_MUL, T_F64, ah, bl));
+    $var: int64 e3 <- bo_bin(cx, VO_ADD, T_F64, e2, bo_bin(cx, VO_MUL, T_F64, al, bh));
+    $var: int64 ul <- bo_bin(cx, VO_ADD, T_F64, e3, bo_bin(cx, VO_MUL, T_F64, al, bl));
+    $var: int64 th <- bo_two_sum_high(cx, c, uh);
+    $var: int64 tl <- bo_two_sum_error(cx, c, uh, th);
+    $var: int64 v <- bo_add_odd(cx, tl, ul);
+    $var: int64 z <- bo_bin(cx, VO_ADD, T_F64, th, v);
+    $var: int64 plain <- bo_bin(cx, VO_ADD, T_F64, uh, c);
+    $var: int64 zero <- bo_fconst(cx, T_F64, 0);
+    $var: int64 r1 <- bo_select(cx, T_F64, bo_cmp(cx, VO_NE, T_F64, z, z), plain, z);
+    $ret bo_select(cx, T_F64, bo_cmp(cx, VO_EQ, T_F64, uh, zero), plain, r1);
+}
+# for floats of 32 bits: the product is exact in a double, the sum is rounded to odd in the double, and the one rounding to 32 bits follows
+$fn: bo_fma_single(ptr cx, int64 a, int64 b, int64 c) -> int64 {
+    $var: int64 da <- lw_cast(cx, T_F32, T_F64, a);
+    $var: int64 db <- lw_cast(cx, T_F32, T_F64, b);
+    $var: int64 dc <- lw_cast(cx, T_F32, T_F64, c);
+    $var: int64 p <- bo_bin(cx, VO_MUL, T_F64, da, db);
+    $var: int64 odd <- bo_add_odd(cx, p, dc);
+    $ret lw_cast(cx, T_F64, T_F32, odd);
+}
+
+# ---- bit operations and saturating arithmetic -------------------------------------------------------------------------------------
+# A target whose back end has an instruction for the operation takes the operation as it is (a bit operation of the intermediate form); every other
+# target gets the same result from the plain operations below, which every back end has. The two give the same value for every input.
+# nat is true only on the paths whose back end is a VIR back end of the target in C_TARGET (not the chip path, where the target field names no instruction set)
+$fn: bo_native(ptr cx, bool nat, int64 vo, int64 ty) -> bool {
+    $if (!nat) { $ret false; }
+    # x86_64 (Linux): byte swap, leading and trailing zero counts (bsr, bsf) are in the base instruction set
+    $if (rd(cx, C_TARGET) <= 1) {
+        $if (vo == VO_BSWAP || vo == VO_CLZ || vo == VO_CTZ) { $ret true; }
+        $if (vo == VO_POPCNT && (rd(cx, C_FEATURES) & FEAT_POPCNT) != 0) { $ret true; }
+        $if (vo == VO_FMA && (rd(cx, C_FEATURES) & FEAT_FMA) != 0) { $ret true; }
+    }
+    # fused multiply-add is in the base floating point set of aarch64 (fmadd), riscv64 (fmadd.d, fmadd.s) and nvptx64 (fma.rn)
+    $if (vo == VO_FMA && (target_a64(cx) || target_rv(cx) || target_ptx(cx))) { $ret true; }
+    # aarch64: count, leading and trailing zeros, byte swap and bit reverse (cnt, clz, rbit, rev) are in the base instruction set
+    $if (target_a64(cx)) {
+        $if (vo >= VO_POPCNT && vo <= VO_BITREV) { $ret true; }
+    }
+    # riscv64 with the Zbb extension named: count, leading and trailing zeros, byte swap
+    $if (target_rv(cx) && (rd(cx, C_FEATURES) & FEAT_ZBB) != 0) {
+        $if (vo == VO_POPCNT || vo == VO_CLZ || vo == VO_CTZ || vo == VO_BSWAP) { $ret true; }
+    }
+    # amdgcn: count, leading and trailing zeros, bit reverse (scalar instructions); no byte swap instruction in the scalar set
+    $if (target_amd(cx)) {
+        $if (vo == VO_POPCNT || vo == VO_CLZ || vo == VO_CTZ || vo == VO_BITREV) { $ret true; }
+    }
+    # nvptx64: every bit operation has an instruction (popc, clz, brev, prmt); a shift or a minimum completes the narrow widths
+    $if (target_ptx(cx)) {
+        $if (vo >= VO_POPCNT && vo <= VO_BITREV) { $ret true; }
+    }
+    $ret false;
+}
+$fn: bo_bin(ptr cx, int64 vo, int64 ty, int64 a, int64 b) -> int64 { $ret vir_def(cx, vo | (ty <&s 8), ty, a, b, 0); }
+$fn: bo_c(ptr cx, int64 ty, int64 v) -> int64 { $ret vir_def(cx, VO_CONST | (ty <&s 8), ty, 0, 0, v); }
+# the bits of a pattern of blocks of s ones, every second block, over the low w bits
+$fn: bo_mask(int64 s, int64 w) -> int64 {
+    $var: int64 m <- 0;
+    $var: int64 at <- 0;
+    $var: int64 block <- (1 <&s s) - 1;
+    $while (at < 64) { m <- m | (block <&s at); at <- at + 2 * s; }
+    $if (w < 64) { m <- m & ((1 <&s w) - 1); }
+    $ret m;
+}
+# x shifted right by n (unsigned type ty of width w)
+$fn: bo_shr(ptr cx, int64 ty, int64 x, int64 n) -> int64 { $ret bo_bin(cx, VO_SHR, ty, x, bo_c(cx, ty, n)); }
+$fn: bo_shl(ptr cx, int64 ty, int64 x, int64 n) -> int64 { $ret bo_bin(cx, VO_SHL, ty, x, bo_c(cx, ty, n)); }
+# the number of one bits of x
+$fn: bo_popcount(ptr cx, int64 ty, int64 w, int64 x) -> int64 {
+    $var: int64 m1 <- bo_c(cx, ty, bo_mask(1, w));
+    $var: int64 m2 <- bo_c(cx, ty, bo_mask(2, w));
+    $var: int64 m4 <- bo_c(cx, ty, bo_mask(4, w));
+    $var: int64 t1 <- bo_bin(cx, VO_AND, ty, bo_shr(cx, ty, x, 1), m1);
+    $var: int64 x1 <- bo_bin(cx, VO_SUB, ty, x, t1);
+    $var: int64 t2 <- bo_bin(cx, VO_AND, ty, bo_shr(cx, ty, x1, 2), m2);
+    $var: int64 x2 <- bo_bin(cx, VO_ADD, ty, bo_bin(cx, VO_AND, ty, x1, m2), t2);
+    $var: int64 x3 <- bo_bin(cx, VO_AND, ty, bo_bin(cx, VO_ADD, ty, x2, bo_shr(cx, ty, x2, 4)), m4);
+    $if (w == 8) { $ret x3; }
+    # the bytes added together by shifts and adds (a multiply is not in every instruction set)
+    $var: int64 acc <- x3;
+    $var: int64 sh <- 8;
+    $while (sh < w) { acc <- bo_bin(cx, VO_ADD, ty, acc, bo_shr(cx, ty, acc, sh)); sh <- sh * 2; }
+    $ret bo_bin(cx, VO_AND, ty, acc, bo_c(cx, ty, 127));
+}
+# the halves of every block of 2 * s bits exchanged
+$fn: bo_swap(ptr cx, int64 ty, int64 w, int64 x, int64 s) -> int64 {
+    $var: int64 m <- bo_c(cx, ty, bo_mask(s, w));
+    $var: int64 lo <- bo_bin(cx, VO_AND, ty, bo_shr(cx, ty, x, s), m);
+    $var: int64 hi <- bo_shl(cx, ty, bo_bin(cx, VO_AND, ty, x, m), s);
+    $ret bo_bin(cx, VO_OR, ty, lo, hi);
+}
+# a bit operation (VO_POPCNT .. VO_BITREV) of the unsigned value x of width w
+$fn: bo_unary(ptr cx, int64 vo, int64 ty, int64 w, int64 x) -> int64 {
+    $if (vo == VO_POPCNT) { $ret bo_popcount(cx, ty, w, x); }
+    $if (vo == VO_CLZ) {
+        $var: int64 sm <- x;
+        $var: int64 sh <- 1;
+        $while (sh < w) { sm <- bo_bin(cx, VO_OR, ty, sm, bo_shr(cx, ty, sm, sh)); sh <- sh * 2; }
+        $ret bo_bin(cx, VO_SUB, ty, bo_c(cx, ty, w), bo_popcount(cx, ty, w, sm));
+    }
+    $if (vo == VO_CTZ) {
+        $var: int64 nx <- vir_def(cx, VO_NOT | (ty <&s 8), ty, x, 0, 0);
+        $var: int64 below <- bo_bin(cx, VO_SUB, ty, x, bo_c(cx, ty, 1));
+        $ret bo_popcount(cx, ty, w, bo_bin(cx, VO_AND, ty, nx, below));
+    }
+    $var: int64 r <- x;
+    $var: int64 st <- w / 2;
+    $var: int64 last <- 8;
+    $if (vo == VO_BITREV) { last <- 1; }
+    $while (st >= last) { r <- bo_swap(cx, ty, w, r, st); st <- st / 2; }
+    $ret r;
+}
+# a saturating add or subtract of the values a and b of the type ty (signed when sg is 1) of width w
+$fn: bo_saturate(ptr cx, int64 vo, int64 ty, int64 w, int64 sg, int64 a, int64 b) -> int64 {
+    $var: int64 plain <- VO_ADD;
+    $if (vo == VO_SATSUB) { plain <- VO_SUB; }
+    $var: int64 r <- bo_bin(cx, plain, ty, a, b);
+    $var: int64 top <- w - 1;
+    $if (sg == 0) {
+        # the carry or the borrow is the top bit of a bit expression of a, b and r
+        $var: int64 na <- vir_def(cx, VO_NOT | (ty <&s 8), ty, a, 0, 0);
+        $var: int64 edge <- 0;
+        $if (vo == VO_SATADD) {
+            edge <- bo_bin(cx, VO_OR, ty, bo_bin(cx, VO_AND, ty, a, b), bo_bin(cx, VO_AND, ty, bo_bin(cx, VO_OR, ty, a, b), vir_def(cx, VO_NOT | (ty <&s 8), ty, r, 0, 0)));
+        } $else {
+            $var: int64 same <- vir_def(cx, VO_NOT | (ty <&s 8), ty, bo_bin(cx, VO_XOR, ty, a, b), 0, 0);
+            edge <- bo_bin(cx, VO_OR, ty, bo_bin(cx, VO_AND, ty, na, b), bo_bin(cx, VO_AND, ty, same, r));
+        }
+        $var: int64 bit <- bo_shr(cx, ty, edge, top);
+        $var: int64 mask <- vir_def(cx, VO_NEG | (ty <&s 8), ty, bit, 0, 0);
+        $if (vo == VO_SATADD) { $ret bo_bin(cx, VO_OR, ty, r, mask); }
+        $ret bo_bin(cx, VO_AND, ty, r, vir_def(cx, VO_NOT | (ty <&s 8), ty, mask, 0, 0));
+    }
+    # signed: overflow when the operands of an add have one sign and the result the other (a subtract: the operands differ and the result is not a's sign)
+    $var: int64 ovf <- 0;
+    $if (vo == VO_SATADD) { ovf <- bo_bin(cx, VO_AND, ty, bo_bin(cx, VO_XOR, ty, a, r), bo_bin(cx, VO_XOR, ty, b, r)); }
+    $else { ovf <- bo_bin(cx, VO_AND, ty, bo_bin(cx, VO_XOR, ty, a, b), bo_bin(cx, VO_XOR, ty, a, r)); }
+    $var: int64 om <- bo_bin(cx, VO_SHR, ty, ovf, bo_c(cx, ty, top));
+    $var: int64 lim <- bo_c(cx, ty, 9223372036854775807);
+    $if (w < 64) { lim <- bo_c(cx, ty, (1 <&s top) - 1); }
+    $var: int64 asg <- bo_bin(cx, VO_SHR, ty, a, bo_c(cx, ty, top));
+    $var: int64 sat <- bo_bin(cx, VO_XOR, ty, lim, asg);
+    $var: int64 keep <- bo_bin(cx, VO_AND, ty, r, vir_def(cx, VO_NOT | (ty <&s 8), ty, om, 0, 0));
+    $ret bo_bin(cx, VO_OR, ty, keep, bo_bin(cx, VO_AND, ty, sat, om));
+}
+
+# the pass before the back end: every bit operation or saturating operation that the target has no instruction for becomes the plain operations
+$fn: vir_expand_bits(ptr cx, bool nat) -> void {
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 i <- 0;
+    $var: bool any_op <- false;
+    $while (i < n) {
+        $var: int64 o <- rd(vir_rec(cx, i), 0);
+        $if (bo_expandable(o) && !bo_native(cx, nat, o, rd(vir_rec(cx, i), 8))) { any_op <- true; }
+        i <- i + 1;
+    }
+    $if (!any_op) { $ret; }
+    $var: ptr old <- arena_alloc(cx, n * V_REC);
+    mem_copy(old, vir_rec(cx, 0), n * V_REC);
+    wr(cx, V_COUNT, 0);
+    $var: int64 keep <- rd(cx, V_SRCOFF);
+    i <- 0;
+    $while (i < n) {
+        $var: ptr r <- (old as int64 + i * V_REC) as ptr;
+        $var: int64 op <- rd(r, 0);
+        $var: int64 ty <- rd(r, 8);
+        wr(cx, V_SRCOFF, rd(r, 48));
+        $if (bo_expandable(op) && !bo_native(cx, nat, op, ty)) {
+            $var: int64 w <- ty_bits(ty);
+            $var: int64 res <- 0;
+            $if (op == VO_SELECT) { res <- bo_select(cx, ty, rd(r, 24), rd(r, 32), rd(r, 40)); }
+            $else $if (op == VO_FMA) {
+                $if (ty == T_F32) { res <- bo_fma_single(cx, rd(r, 24), rd(r, 32), rd(r, 40)); }
+                $else { res <- bo_fma_double(cx, rd(r, 24), rd(r, 32), rd(r, 40)); }
+            }
+            $else $if (op <= VO_BITREV) { res <- bo_unary(cx, op, ty, w, rd(r, 24)); }
+            $else { res <- bo_saturate(cx, op, ty, w, rd(r, 40), rd(r, 24), rd(r, 32)); }
+            vir_emit(cx, VO_COPY | (ty <&s 8), rd(r, 16), res, 0, 0);
+        }
+        $else { vir_emit(cx, op | (ty <&s 8), rd(r, 16), rd(r, 24), rd(r, 32), rd(r, 40)); }
+        i <- i + 1;
+    }
+    wr(cx, V_SRCOFF, keep);
+}
 $fn: lw_instr(ptr ls, int64 op, ptr pf) -> int64 {
     $var: ptr cx <- rd(ls, 0) as ptr;
     $var: ptr vx <- rd(ls, 8) as ptr;
@@ -990,6 +1245,27 @@ $fn: lw_instr(ptr ls, int64 op, ptr pf) -> int64 {
         $var: int64 r7 <- vir_def(cx, vo6 | (tyr <&s 8), tyr, lw_cast(cx, mt0, tyr, a), lw_cast(cx, lw_t(ls, o1), tyr, b), 0);
         rmt <- mt0; res <- lw_cast(cx, tyr, mt0, r7);
     }
+    # bit counting, byte and bit reversal, saturating add and subtract
+    $else $if (op >= 0x4C && op <= 0x50) {
+        $var: int64 bw <- ty_bits(mt0);
+        $if (bw < 8 || bw > 64 || ((op == 0x4F) && bw < 16)) { $ret cv_bad(cx, "this operation needs an integer of 8 to 64 bits (a byte swap 16 to 64)"); }
+        $var: int64 tyu2 <- lw_unsigned(bw);
+        $var: int64 bvo <- VO_POPCNT + (op - 0x4C);
+        rmt <- mt0;
+        res <- lw_cast(cx, tyu2, mt0, vir_def(cx, bvo | (tyu2 <&s 8), tyu2, lw_cast(cx, mt0, tyu2, a), 0, 0));
+    }
+    $else $if (op == 0x23 || op == 0x24 || op == 0x28 || op == 0x29) {
+        $var: int64 sw <- ty_bits(mt0);
+        $var: int64 ssg <- 0;
+        $if (op == 0x23 || op == 0x28) { ssg <- 1; }
+        $var: int64 svo <- VO_SATADD;
+        $if (op >= 0x28) { svo <- VO_SATSUB; }
+        $if (sw < 8 || sw > 64) { $ret cv_bad(cx, "a saturating operation needs an integer of 8 to 64 bits"); }
+        $var: int64 sty <- lw_unsigned(sw);
+        $if (ssg == 1) { sty <- lw_signed(sw); }
+        rmt <- mt0;
+        res <- lw_cast(cx, sty, mt0, vir_def(cx, svo | (sty <&s 8), sty, lw_cast(cx, mt0, sty, a), lw_cast(cx, lw_t(ls, o1), sty, b), ssg));
+    }
     # comparisons
     $else $if (op >= 0x58 && op <= 0x61) {
         $var: int64 pr <- op - 0x58;
@@ -1016,6 +1292,8 @@ $fn: lw_instr(ptr ls, int64 op, ptr pf) -> int64 {
         $var: int64 vo9 <- VO_ADD + (op - 0x68);
         rmt <- mt0; res <- vir_def(cx, vo9 | (mt0 <&s 8), mt0, a, b, 0);
     }
+    $else $if (op == 0x6D) { rmt <- mt0; res <- vir_def(cx, VO_FMA | (mt0 <&s 8), mt0, a, b, lw_v(ls, o2)); }
+    $else $if (op == 0x63) { rmt <- lw_t(ls, o1); res <- vir_def(cx, VO_SELECT | (rmt <&s 8), rmt, a, b, lw_v(ls, o2)); }
     $else $if (op == 0x6E) { rmt <- mt0; res <- vir_def(cx, VO_NEG | (mt0 <&s 8), mt0, a, 0, 0); }
     $else $if (op == 0x6F) { rmt <- mt0; res <- vir_def(cx, VO_FSQRT | (mt0 <&s 8), mt0, a, 0, 1); }
     $else $if (op == 0x70) { rmt <- mt0; res <- vir_def(cx, VO_FSQRT | (mt0 <&s 8), mt0, a, 0, 0); }

@@ -58,6 +58,7 @@ $const: int64 SPV_OP_MEM_BARRIER  <- 225;
 $const: int64 SPV_OP_LABEL        <- 248;
 $const: int64 SPV_OP_BRANCH       <- 249;
 $const: int64 SPV_OP_BRANCH_COND  <- 250;
+$const: int64 SPV_OP_FN_CALL      <- 57;
 $const: int64 SPV_OP_RETURN       <- 253;
 $const: int64 SPV_OP_BALLOT       <- 339;
 $const: int64 SPV_OP_SHFL_XOR     <- 346;
@@ -132,8 +133,8 @@ $fn: spv_bump_ver(ptr cx, int64 ver) -> void {
 }
 
 $fn: spv_begin(ptr cx) -> void {
-    $var: ptr st <- arena_alloc(cx, 256);
-    mem_zero(st, 256);
+    $var: ptr st <- arena_alloc(cx, 1024);
+    mem_zero(st, 1024);
     wr(cx, X_TRAP, st as int64);
     wr(cx, X_ARGS, arena_alloc(cx, 256) as int64);
     $var: int64 cap <- 16384;
@@ -147,8 +148,25 @@ $fn: spv_begin(ptr cx) -> void {
     $var: int64 fcap <- rd(cx, Y_FN_COUNT) + 16;
     $if (fcap < 64) { fcap <- 64; }
     wr(st, 128, fcap);
-    wr(st, 120, arena_alloc(cx, fcap * 8) as int64);
+    wr(st, 120, spv_zalloc(cx, fcap * 8) as int64);
     wr(st, 152, arena_alloc(cx, 4096 * 8) as int64);
+    wr(st, 232, arena_alloc(cx, 4096 * 8) as int64);
+    wr(st, 240, arena_alloc(cx, 4096 * 8) as int64);
+    wr(st, 208, perm_alloc(cx, 4096) as int64);
+    wr(st, 216, 0);
+    wr(st, 224, 4096);
+    wr(st, 320, spv_zalloc(cx, fcap * 8) as int64);
+    wr(st, 328, spv_zalloc(cx, fcap * 8) as int64);
+    wr(st, 336, spv_zalloc(cx, fcap * 8) as int64);
+    wr(st, 344, spv_zalloc(cx, fcap * 8) as int64);
+    wr(st, 352, perm_alloc(cx, 8192 * 16) as int64);
+    wr(st, 360, 0);
+    wr(st, 496, perm_alloc(cx, 128 * 80) as int64);
+    wr(st, 504, 0);
+    wr(st, 512, spv_zalloc_perm(cx, 4096 * 24) as int64);
+    wr(st, 160, perm_alloc(cx, 4096) as int64);
+    wr(st, 168, 0);
+    wr(st, 176, 4096);
 
     # Parse --gpu-arch=<spv13|spv15|spv16|fat|...>
     $var: ptr aspec <- rd(cx, C_GPU_ARCH) as ptr;
@@ -168,17 +186,151 @@ $fn: spv_begin(ptr cx) -> void {
     }
 }
 
+$fn: spv_zalloc_perm(ptr cx, int64 n) -> ptr {
+    $var: ptr p <- perm_alloc(cx, n);
+    mem_zero(p, n);
+    $ret p;
+}
+$fn: spv_zalloc(ptr cx, int64 n) -> ptr {
+    $var: ptr p <- arena_alloc(cx, n);
+    mem_zero(p, n);
+    $ret p;
+}
+
+# the variables of a function are declared at the head of its first block: they are written to a buffer of their own and put in when the function ends
+#   200 where they go  208 buffer  216 length  224 capacity
+$fn: spv_vw(ptr cx, int64 w) -> void {
+    $var: ptr st <- spv_state(cx);
+    $var: int64 len <- rd(st, 216);
+    $if (len + 4 > rd(st, 224)) {
+        $var: int64 ncap <- rd(st, 224) * 2;
+        $var: ptr nb <- perm_alloc(cx, ncap);
+        mem_copy(nb, rd(st, 208) as ptr, len);
+        wr(st, 208, nb as int64);
+        wr(st, 224, ncap);
+    }
+    store_u32(rd(st, 208) as ptr + len, (w & 0xFFFFFFFF) as uint32);
+    wr(st, 216, len + 4);
+}
+$fn: spv_splice_vars(ptr cx) -> void {
+    $var: ptr st <- spv_state(cx);
+    $var: int64 vl <- rd(st, 216);
+    $if (vl == 0) { $ret; }
+    $var: int64 pos <- rd(st, 200);
+    $var: int64 tail <- rd(st, 8) - pos;
+    $var: ptr tmp <- arena_alloc(cx, tail + 8);
+    mem_copy(tmp, rd(st, 0) as ptr + pos, tail);
+    spv_grow(cx, vl);
+    mem_copy(rd(st, 0) as ptr + pos, rd(st, 208) as ptr, vl);
+    mem_copy(rd(st, 0) as ptr + pos + vl, tmp, tail);
+    wr(st, 8, rd(st, 8) + vl);
+    wr(st, 216, 0);
+}
+
+# the index of a type among those a variable or a pointer can have; -1 for any other
+$fn: spv_tidx(int64 t) -> int64 {
+    $if (t == 3) { $ret 0; } $if (t == 4) { $ret 1; } $if (t == 6) { $ret 2; } $if (t == 8) { $ret 3; } $if (t == 9) { $ret 4; }
+    $if (t == 41) { $ret 5; } $if (t == 42) { $ret 6; }
+    $ret 0 - 1;
+}
+# the pointer type to type t in the storage class sc (7 function, 5349 physical storage buffer), declared once among the types
+$fn: spv_ptr_ty(ptr cx, int64 t, int64 sc) -> int64 {
+    $var: ptr st <- spv_state(cx);
+    $var: int64 ix <- spv_tidx(t);
+    $var: int64 at <- 600 + ix * 8;
+    $if (sc != 7) { at <- 664 + ix * 8; }
+    $var: int64 id <- rd(st, at);
+    $if (id != 0) { $ret id; }
+    id <- spv_next_id(cx);
+    spv_cw(cx, (4 <&s 16) | SPV_OP_TYPE_PTR); spv_cw(cx, id); spv_cw(cx, sc); spv_cw(cx, t);
+    wr(st, at, id);
+    $ret id;
+}
+# the function type of a return type and np parameter types, declared once among the types
+$fn: spv_fn_type(ptr cx, int64 rt, int64 np, ptr pt) -> int64 {
+    $var: ptr st <- spv_state(cx);
+    $var: ptr tab <- rd(st, 496) as ptr;
+    $var: int64 n <- rd(st, 504);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr e <- tab + i * 80;
+        $var: bool same <- rd(e, 0) == rt && rd(e, 8) == np;
+        $var: int64 k <- 0;
+        $while (same && k < np) { $if (rd(e, 16 + k * 8) != rd(pt, k * 8)) { same <- false; } k <- k + 1; }
+        $if (same) { $ret rd(e, 64); }
+        i <- i + 1;
+    }
+    $var: int64 id <- spv_next_id(cx);
+    spv_cw(cx, ((3 + np) <&s 16) | SPV_OP_TYPE_FN); spv_cw(cx, id); spv_cw(cx, rt);
+    $var: ptr ne <- tab + n * 80;
+    wr(ne, 0, rt); wr(ne, 8, np);
+    $var: int64 j <- 0;
+    $while (j < np) { spv_cw(cx, rd(pt, j * 8)); wr(ne, 16 + j * 8, rd(pt, j * 8)); j <- j + 1; }
+    wr(ne, 64, id);
+    $if (n < 127) { wr(st, 504, n + 1); }
+    $ret id;
+}
+$fn: spv_fn_id(ptr cx, int64 fi) -> int64 {
+    $var: ptr st <- spv_state(cx);
+    $var: int64 id <- rd(rd(st, 120) as ptr, fi * 8);
+    $if (id == 0) {
+        $if (fi == rd(cx, B_ENTRY) - 1) { id <- 40; } $else { id <- spv_next_id(cx); }
+        wr(rd(st, 120) as ptr, fi * 8, id);
+    }
+    $ret id;
+}
+
+# the variable of a temporary that is used in a block other than the one that makes it (made on the first need)
+$fn: spv_temp_var(ptr cx, int64 slot, int64 ty) -> int64 {
+    $var: ptr st <- spv_state(cx);
+    $var: int64 v <- rd(rd(st, 240) as ptr, slot * 8);
+    $if (v != 0) { $ret v; }
+    v <- spv_next_id(cx);
+    spv_vw(cx, (4 <&s 16) | SPV_OP_VAR); spv_vw(cx, spv_ptr_ty(cx, ty, 7)); spv_vw(cx, v); spv_vw(cx, 7);
+    wr(rd(st, 240) as ptr, slot * 8, v);
+    $ret v;
+}
+# the variable of a local slot of the function
+$fn: spv_slot_var(ptr cx, int64 slot, int64 ty) -> int64 {
+    $var: ptr st <- spv_state(cx);
+    $var: int64 v <- rd(rd(st, 248) as ptr, slot * 8);
+    $if (v != 0) { $ret v; }
+    v <- spv_next_id(cx);
+    spv_vw(cx, (4 <&s 16) | SPV_OP_VAR); spv_vw(cx, spv_ptr_ty(cx, ty, 7)); spv_vw(cx, v); spv_vw(cx, 7);
+    wr(rd(st, 248) as ptr, slot * 8, v);
+    $ret v;
+}
+
+# the id that holds a temporary now: in a function made of blocks a value made in another block is loaded again from its variable
 $fn: spv_temp_id(ptr cx, int64 slot) -> int64 {
     $if (slot <= 0 || slot >= 4096) { $ret 25; }
-    $var: ptr tids <- rd(spv_state(cx), 152) as ptr;
-    $var: int64 id <- rd(tids, slot * 8);
+    $var: ptr st <- spv_state(cx);
+    $var: int64 id <- rd(rd(st, 152) as ptr, slot * 8);
     $if (id == 0) { $ret 25; }
+    $if (rd(st, 256) != 0 && rd(rd(st, 232) as ptr, slot * 8) != rd(st, 264)) {
+        $var: int64 v <- rd(rd(st, 240) as ptr, slot * 8);
+        $if (v == 0) { $ret id; }
+        $var: int64 ty <- spv_ty(cx, vir_temp_type(cx, slot));
+        $if (ty == 0) { ty <- 6; }
+        $var: int64 res <- spv_next_id(cx);
+        spv_op(cx, SPV_OP_LOAD, 4); spv_w32(cx, ty); spv_w32(cx, res); spv_w32(cx, v);
+        wr(rd(st, 152) as ptr, slot * 8, res);
+        wr(rd(st, 232) as ptr, slot * 8, rd(st, 264));
+        $ret res;
+    }
     $ret id;
 }
 
 $fn: spv_set_temp(ptr cx, int64 slot, int64 id) -> void {
-    $if (slot > 0 && slot < 4096) {
-        wr(rd(spv_state(cx), 152) as ptr, slot * 8, id);
+    $if (slot <= 0 || slot >= 4096) { $ret; }
+    $var: ptr st <- spv_state(cx);
+    wr(rd(st, 152) as ptr, slot * 8, id);
+    wr(rd(st, 232) as ptr, slot * 8, rd(st, 264));
+    $if (rd(st, 256) != 0) {
+        $var: int64 ty <- spv_ty(cx, vir_temp_type(cx, slot));
+        $if (ty == 0) { ty <- 6; }
+        $var: int64 v <- spv_temp_var(cx, slot, ty);
+        spv_op(cx, SPV_OP_STORE, 3); spv_w32(cx, v); spv_w32(cx, id);
     }
 }
 
@@ -306,98 +458,935 @@ $fn: spv_emit_gpu_instr(ptr cx, ptr r) -> void {
     spv_op(cx, SPV_OP_MEM_BARRIER, 3); spv_w32(cx, 22); spv_w32(cx, 24);
 }
 
+# the constants of the function body go into a buffer of their own: a module lists its types and constants before any function
+#   160 const_buf  168 const_len  176 const_cap  184 index of the instruction being lowered  192 count of instructions
+$fn: spv_cgrow(ptr cx, int64 extra) -> void {
+    $var: ptr st <- spv_state(cx);
+    $var: int64 len <- rd(st, 168);
+    $var: int64 cap <- rd(st, 176);
+    $if (len + extra <= cap) { $ret; }
+    $var: int64 ncap <- cap * 2;
+    $if (ncap < 4096) { ncap <- 4096; }
+    $while (ncap < len + extra) { ncap <- ncap * 2; }
+    $var: ptr nb <- perm_alloc(cx, ncap);
+    $if (len > 0) { mem_copy(nb, rd(st, 160) as ptr, len); }
+    wr(st, 160, nb as int64);
+    wr(st, 176, ncap);
+}
+$fn: spv_cw(ptr cx, int64 w) -> void {
+    spv_cgrow(cx, 4);
+    $var: ptr st <- spv_state(cx);
+    $var: int64 len <- rd(st, 168);
+    store_u32(rd(st, 160) as ptr + len, (w & 0xFFFFFFFF) as uint32);
+    wr(st, 168, len + 4);
+}
+# a constant of the SPIR-V type tyid (3 bool, 4 and 8 one word, 6 and 9 two words) holding the bit pattern v
+$fn: spv_const_of(ptr cx, int64 tyid, int64 v) -> int64 {
+    # a constant of one type and value is declared once
+    $var: ptr st0 <- spv_state(cx);
+    $var: ptr ctab <- rd(st0, 512) as ptr;
+    $var: int64 hs <- (v * 31 + tyid) & 4095;
+    $var: int64 probe <- 0;
+    $while (probe < 4096) {
+        $var: ptr ent <- ctab + hs * 24;
+        $if (rd(ent, 0) == 0) { $break; }
+        $if (rd(ent, 0) == tyid + 1 && rd(ent, 8) == v) { $ret rd(ent, 16); }
+        hs <- (hs + 1) & 4095;
+        probe <- probe + 1;
+    }
+    $var: int64 id <- spv_const_make(cx, tyid, v);
+    $if (probe < 4096) {
+        $var: ptr ne <- ctab + hs * 24;
+        wr(ne, 0, tyid + 1); wr(ne, 8, v); wr(ne, 16, id);
+    }
+    $ret id;
+}
+$fn: spv_const_make(ptr cx, int64 tyid, int64 v) -> int64 {
+    $var: int64 id <- spv_next_id(cx);
+    $if (tyid == 3) {
+        $var: int64 bop <- 42;
+        $if (v != 0) { bop <- 41; }
+        spv_cw(cx, (3 <&s 16) | bop); spv_cw(cx, 3); spv_cw(cx, id);
+        $ret id;
+    }
+    $if (tyid == 4 || tyid == 8) {
+        spv_cw(cx, (4 <&s 16) | SPV_OP_CONST); spv_cw(cx, tyid); spv_cw(cx, id); spv_cw(cx, v & 0xFFFFFFFF);
+        $ret id;
+    }
+    spv_cw(cx, (5 <&s 16) | SPV_OP_CONST); spv_cw(cx, tyid); spv_cw(cx, id); spv_cw(cx, v & 0xFFFFFFFF); spv_cw(cx, (v >&s 32) & 0xFFFFFFFF);
+    $ret id;
+}
+
+# the SPIR-V type of a VIR type: 3 bool, 4 and 6 an unsigned 32 and 64 bit integer (the sign is in the operation), 8 and 9 float; 0 for any other
+$fn: spv_ty(ptr cx, int64 vt) -> int64 {
+    $var: int64 t <- ty_mach(cx, vt);
+    $if (t == T_BOOL) { $ret 3; }
+    $if (t == T_PTR) { $ret 6; }
+    $if (t == T_F32) { $ret 8; }
+    $if (t == T_F64) { wr(spv_state(cx), 104, 1); $ret 9; }
+    $if (ty_is_int(t)) {
+        $var: int64 bits <- ty_bits(t);
+        $if (bits <= 32) { $ret 4; }
+        $if (bits == 64) { $ret 6; }
+    }
+    $ret 0;
+}
+# the SPIR-V type that memory holds for a VIR type: 4 and 6 integers of 32 and 64 bits, 41 and 42 integers of 8 and 16 bits, 8 and 9 floats; 0 for any other
+$fn: spv_mty(ptr cx, int64 vt) -> int64 {
+    $var: int64 t <- ty_mach(cx, vt);
+    $if (t == T_BOOL) { wr(spv_state(cx), 520, 1); $ret 41; }
+    $if (t == T_PTR) { $ret 6; }
+    $if (t == T_F32) { $ret 8; }
+    $if (t == T_F64) { wr(spv_state(cx), 104, 1); $ret 9; }
+    $if (ty_is_int(t)) {
+        $var: int64 bits <- ty_bits(t);
+        $if (bits == 8) { wr(spv_state(cx), 520, 1); $ret 41; }
+        $if (bits == 16) { wr(spv_state(cx), 528, 1); $ret 42; }
+        $if (bits == 32) { $ret 4; }
+        $if (bits == 64) { $ret 6; }
+    }
+    $ret 0;
+}
+
+# a function that cannot be lowered is noted; it is reported when the entry function reaches it, so that unused library code is not held against the program
+$fn: spv_note(ptr cx, int64 pos, ptr msg) -> void {
+    $var: ptr st <- spv_state(cx);
+    $var: int64 fi <- rd(st, 368);
+    $if (rd(rd(st, 336) as ptr, fi * 8) != 0) { $ret; }
+    wr(rd(st, 336) as ptr, fi * 8, msg as int64);
+    wr(rd(st, 344) as ptr, fi * 8, pos);
+}
+# the operation the back end does not lower is refused by name and number, never skipped
+$fn: spv_refuse(ptr cx, ptr r, ptr why) -> void {
+    $var: ptr said <- perm_alloc(cx, 192);
+    $var: int64 n <- 0;
+    $var: int64 op <- rd(r, 0);
+    mem_copy(said, "VIR operation ", 14); n <- 14;
+    $if (op >= 10) { store_u8(said + n, (48 + (op / 10) % 10) as uint8); n <- n + 1; }
+    store_u8(said + n, (48 + op % 10) as uint8); n <- n + 1;
+    mem_copy(said + n, " on spirv: ", 11); n <- n + 11;
+    $var: int64 wl <- str_len(why);
+    $if (wl > 150) { wl <- 150; }
+    mem_copy(said + n, why, wl); n <- n + wl;
+    store_u8(said + n, 0);
+    spv_note(cx, rd(r, 48), said);
+}
+
+# the return of the function: the entry function and a function without a value return nothing
+$fn: spv_emit_ret(ptr cx, ptr r) -> void {
+    $var: ptr st <- spv_state(cx);
+    $if (rd(st, 392) == 2) { spv_leave(cx); spv_op(cx, SPV_OP_RETURN, 1); $ret; }
+    $var: int64 slot <- rd(r, 24);
+    $if (slot == 0) { spv_refuse(cx, r, "a return without a value in a function that has one"); $ret; }
+    $var: int64 vt <- vir_temp_type(cx, slot);
+    $if (spv_ty(cx, vt) == 0) { spv_refuse(cx, r, "a value of this type is not returned"); $ret; }
+    $var: int64 word <- spv_to_word(cx, spv_temp_id(cx, slot), vt);
+    spv_leave(cx);
+    spv_op(cx, 254, 2); spv_w32(cx, word);
+}
+
+# the next block of a function made of blocks: the program counter is stored and the switch is entered again
+$fn: spv_goto(ptr cx, int64 blk) -> void {
+    $var: ptr st <- spv_state(cx);
+    spv_op(cx, SPV_OP_STORE, 3); spv_w32(cx, rd(st, 272)); spv_w32(cx, spv_const_of(cx, 4, blk));
+    spv_op(cx, SPV_OP_BRANCH, 2); spv_w32(cx, rd(st, 280));
+}
+$fn: spv_begin_block(ptr cx, int64 blk) -> void {
+    $var: ptr st <- spv_state(cx);
+    wr(st, 264, rd(st, 264) + 1);
+    spv_op(cx, SPV_OP_LABEL, 2); spv_w32(cx, rd(st, 312) + blk);
+}
+# the truth of a temporary as a bool: a bool as it is, an integer compared with zero
+$fn: spv_truth(ptr cx, ptr r) -> int64 {
+    $var: int64 slot <- rd(r, 24);
+    $var: int64 id <- spv_temp_id(cx, slot);
+    $var: int64 ty <- spv_ty(cx, vir_temp_type(cx, slot));
+    $if (ty == 3) { $ret id; }
+    $if (ty == 4 || ty == 6) {
+        $var: int64 res <- spv_next_id(cx);
+        spv_op(cx, 171, 5); spv_w32(cx, 3); spv_w32(cx, res); spv_w32(cx, id); spv_w32(cx, spv_const_of(cx, ty, 0));
+        $ret res;
+    }
+    spv_refuse(cx, r, "a branch on a float");
+    $ret 0;
+}
+
+# an integer of fewer than 32 bits lives in a 32 bit value that always holds the number itself (sign or zero extended): after an operation that can
+# leave other bits it is brought back
+$fn: spv_norm(ptr cx, int64 id, int64 vt) -> int64 {
+    $var: int64 t <- ty_mach(cx, vt);
+    $if (!ty_is_int(t)) { $ret id; }
+    $var: int64 bits <- ty_bits(t);
+    $if (bits >= 32) { $ret id; }
+    $var: int64 res <- spv_next_id(cx);
+    $if (ty_is_signed(t)) {
+        $var: int64 sh <- spv_const_of(cx, 4, 32 - bits);
+        $var: int64 up <- spv_next_id(cx);
+        spv_op(cx, SPV_OP_SHL, 5); spv_w32(cx, 4); spv_w32(cx, up); spv_w32(cx, id); spv_w32(cx, sh);
+        spv_op(cx, SPV_OP_SHR_A, 5); spv_w32(cx, 4); spv_w32(cx, res); spv_w32(cx, up); spv_w32(cx, sh);
+        $ret res;
+    }
+    $var: int64 mk <- spv_const_of(cx, 4, (1 <&s bits) - 1);
+    spv_op(cx, SPV_OP_BAND, 5); spv_w32(cx, 4); spv_w32(cx, res); spv_w32(cx, id); spv_w32(cx, mk);
+    $ret res;
+}
+
+# a word of the push constants (0 the base of the data image, 1 the base of the stacks, 2 the bytes of stack of one invocation)
+$fn: spv_push_word(ptr cx, int64 member) -> int64 {
+    $var: ptr st <- spv_state(cx);
+    wr(st, 544, 1);
+    $var: int64 ix <- spv_const_of(cx, 4, member);
+    $var: int64 p <- spv_next_id(cx);
+    spv_op(cx, 65, 5); spv_w32(cx, 48); spv_w32(cx, p); spv_w32(cx, 45); spv_w32(cx, ix);
+    $var: int64 v <- spv_next_id(cx);
+    spv_op(cx, SPV_OP_LOAD, 4); spv_w32(cx, 6); spv_w32(cx, v); spv_w32(cx, p);
+    $ret v;
+}
+
+# memory through a 64 bit address: the address becomes a physical storage buffer pointer; a value of 8 or 16 bits is widened or narrowed around the access
+$fn: spv_mem_load(ptr cx, int64 addr, int64 vt) -> int64 {
+    $var: int64 m <- spv_mty(cx, vt);
+    $var: int64 al <- 4;
+    $if (m == 41) { al <- 1; } $else $if (m == 42) { al <- 2; } $else $if (m == 6 || m == 9) { al <- 8; }
+    $var: int64 cp <- spv_next_id(cx);
+    spv_op(cx, 120, 4); spv_w32(cx, spv_ptr_ty(cx, m, 5349)); spv_w32(cx, cp); spv_w32(cx, addr);
+    $var: int64 res <- spv_next_id(cx);
+    spv_op(cx, SPV_OP_LOAD, 6); spv_w32(cx, m); spv_w32(cx, res); spv_w32(cx, cp); spv_w32(cx, 2); spv_w32(cx, al);
+    $if (m != 41 && m != 42) { $ret res; }
+    $var: int64 wide <- spv_next_id(cx);
+    $var: int64 cop <- 113;
+    $if (ty_is_signed(ty_mach(cx, vt))) { cop <- 114; }
+    spv_op(cx, cop, 4); spv_w32(cx, 4); spv_w32(cx, wide); spv_w32(cx, res);
+    $if (ty_mach(cx, vt) == T_BOOL) {
+        $var: int64 tv <- spv_next_id(cx);
+        spv_op(cx, 171, 5); spv_w32(cx, 3); spv_w32(cx, tv); spv_w32(cx, wide); spv_w32(cx, spv_const_of(cx, 4, 0));
+        $ret tv;
+    }
+    $ret wide;
+}
+$fn: spv_mem_store(ptr cx, int64 addr, int64 val, int64 vt) -> void {
+    $var: int64 m <- spv_mty(cx, vt);
+    $var: int64 al <- 4;
+    $if (m == 41) { al <- 1; } $else $if (m == 42) { al <- 2; } $else $if (m == 6 || m == 9) { al <- 8; }
+    $var: int64 cp <- spv_next_id(cx);
+    spv_op(cx, 120, 4); spv_w32(cx, spv_ptr_ty(cx, m, 5349)); spv_w32(cx, cp); spv_w32(cx, addr);
+    $var: int64 v <- val;
+    $if (ty_mach(cx, vt) == T_BOOL) {
+        v <- spv_next_id(cx);
+        spv_op(cx, 169, 6); spv_w32(cx, 4); spv_w32(cx, v); spv_w32(cx, val); spv_w32(cx, spv_const_of(cx, 4, 1)); spv_w32(cx, spv_const_of(cx, 4, 0));
+    }
+    $if (m == 41 || m == 42) {
+        $var: int64 w <- v;
+        v <- spv_next_id(cx);
+        spv_op(cx, 113, 4); spv_w32(cx, m); spv_w32(cx, v); spv_w32(cx, w);
+    }
+    spv_op(cx, SPV_OP_STORE, 5); spv_w32(cx, cp); spv_w32(cx, v); spv_w32(cx, 2); spv_w32(cx, al);
+}
+# the address of a byte offset from an address
+$fn: spv_addr_plus(ptr cx, int64 addr, int64 off) -> int64 {
+    $var: int64 res <- spv_next_id(cx);
+    spv_op(cx, SPV_OP_IADD, 5); spv_w32(cx, 6); spv_w32(cx, res); spv_w32(cx, addr); spv_w32(cx, spv_const_of(cx, 6, off));
+    $ret res;
+}
+# two SPIR-V types of the same width (4 with 8, 6 with 9) can be bit cast into one another
+$fn: spv_same_width(int64 x, int64 y) -> bool {
+    $if ((x == 4 || x == 8) && (y == 4 || y == 8)) { $ret true; }
+    $if ((x == 6 || x == 9) && (y == 6 || y == 9)) { $ret true; }
+    $ret false;
+}
+# the type of a slot: a slot without a type (a word of an aggregate) is a 64 bit integer
+$fn: spv_slot_vt(ptr cx, int64 slot) -> int64 {
+    $var: int64 t <- vir_slot_type(cx, slot);
+    $if (t == T_VOID) { $ret T_U64; }
+    $ret t;
+}
+# the address of a slot of the frame in memory (the slot s is at 8 * (1 + s) below the top of the frame, as on the processors)
+$fn: spv_slot_addr(ptr cx, int64 slot) -> int64 { $ret spv_addr_plus(cx, rd(spv_state(cx), 560), 0 - 8 * (1 + slot)); }
+# the frame is given back where the function ends
+$fn: spv_leave(ptr cx) -> void {
+    $var: ptr st <- spv_state(cx);
+    $if (rd(st, 552) != 0) { spv_op(cx, SPV_OP_STORE, 3); spv_w32(cx, 47); spv_w32(cx, rd(st, 568)); }
+}
+
+# a value crosses a call as a 64 bit word: a narrower integer is widened (by its sign), a float is bit cast, a bool becomes 0 or 1
+$fn: spv_to_word(ptr cx, int64 id, int64 vt) -> int64 {
+    $var: int64 ty <- spv_ty(cx, vt);
+    $if (ty == 6) { $ret id; }
+    $var: int64 res <- spv_next_id(cx);
+    $if (ty == 4) {
+        $var: int64 wop <- 113;
+        $if (ty_is_signed(ty_mach(cx, vt))) { wop <- 114; }
+        spv_op(cx, wop, 4); spv_w32(cx, 6); spv_w32(cx, res); spv_w32(cx, id);
+        $ret res;
+    }
+    $if (ty == 9) { spv_op(cx, SPV_OP_BITCAST, 4); spv_w32(cx, 6); spv_w32(cx, res); spv_w32(cx, id); $ret res; }
+    $if (ty == 8) {
+        $var: int64 w32 <- spv_next_id(cx);
+        spv_op(cx, SPV_OP_BITCAST, 4); spv_w32(cx, 4); spv_w32(cx, w32); spv_w32(cx, id);
+        spv_op(cx, 113, 4); spv_w32(cx, 6); spv_w32(cx, res); spv_w32(cx, w32);
+        $ret res;
+    }
+    # bool
+    spv_op(cx, 169, 6); spv_w32(cx, 6); spv_w32(cx, res); spv_w32(cx, id); spv_w32(cx, spv_const_of(cx, 6, 1)); spv_w32(cx, spv_const_of(cx, 6, 0));
+    $ret res;
+}
+$fn: spv_from_word(ptr cx, int64 id, int64 vt) -> int64 {
+    $var: int64 ty <- spv_ty(cx, vt);
+    $if (ty == 6) { $ret id; }
+    $var: int64 res <- spv_next_id(cx);
+    $if (ty == 4) { spv_op(cx, 113, 4); spv_w32(cx, 4); spv_w32(cx, res); spv_w32(cx, id); $ret spv_norm(cx, res, vt); }
+    $if (ty == 9) { spv_op(cx, SPV_OP_BITCAST, 4); spv_w32(cx, 9); spv_w32(cx, res); spv_w32(cx, id); $ret res; }
+    $if (ty == 8) {
+        $var: int64 w32 <- spv_next_id(cx);
+        spv_op(cx, 113, 4); spv_w32(cx, 4); spv_w32(cx, w32); spv_w32(cx, id);
+        spv_op(cx, SPV_OP_BITCAST, 4); spv_w32(cx, 8); spv_w32(cx, res); spv_w32(cx, w32);
+        $ret res;
+    }
+    spv_op(cx, 171, 5); spv_w32(cx, 3); spv_w32(cx, res); spv_w32(cx, id); spv_w32(cx, spv_const_of(cx, 6, 0));
+    $ret res;
+}
+
+# integer division and remainder: a module cannot trap, so with --profile=dev they are refused; with --profile=release a zero divisor gives 0 and
+# the lowest value divided by -1 wraps (the quotient is the negation, the remainder 0)
+$fn: spv_gen_div(ptr cx, ptr r, int64 a, int64 b) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 vt <- ty_mach(cx, rd(r, 8));
+    $var: int64 rty <- spv_ty(cx, rd(r, 8));
+    $if (rd(cx, P_DEV) != 0) { spv_refuse(cx, r, "integer division traps on a zero divisor and a module cannot trap (--profile=release gives 0)"); $ret; }
+    $if (rty != 4 && rty != 6) { spv_refuse(cx, r, "a division of this type is not lowered"); $ret; }
+    $var: int64 sgn <- 0;
+    $if (ty_is_signed(vt)) { sgn <- 1; }
+    $var: int64 zero <- spv_const_of(cx, rty, 0);
+    $var: int64 one <- spv_const_of(cx, rty, 1);
+    $var: int64 bz <- spv_next_id(cx);
+    spv_op(cx, 170, 5); spv_w32(cx, 3); spv_w32(cx, bz); spv_w32(cx, b); spv_w32(cx, zero);
+    $var: int64 bm <- 0;
+    $var: int64 unsafe <- bz;
+    $if (sgn != 0) {
+        bm <- spv_next_id(cx);
+        spv_op(cx, 170, 5); spv_w32(cx, 3); spv_w32(cx, bm); spv_w32(cx, b); spv_w32(cx, spv_const_of(cx, rty, 0 - 1));
+        unsafe <- spv_next_id(cx);
+        spv_op(cx, 166, 5); spv_w32(cx, 3); spv_w32(cx, unsafe); spv_w32(cx, bz); spv_w32(cx, bm);
+    }
+    $var: int64 sb <- spv_next_id(cx);
+    spv_op(cx, 169, 6); spv_w32(cx, rty); spv_w32(cx, sb); spv_w32(cx, unsafe); spv_w32(cx, one); spv_w32(cx, b);
+    $var: int64 res <- spv_next_id(cx);
+    $if (sgn == 0) {
+        $var: int64 uop <- 134;
+        $if (op == VO_REM) { uop <- 137; }
+        spv_op(cx, uop, 5); spv_w32(cx, rty); spv_w32(cx, res); spv_w32(cx, a); spv_w32(cx, sb);
+    } $else $if (op == VO_REM) {
+        $var: int64 sop <- 139;
+        $if (rd(r, 40) == REM_TRUNC) { sop <- 138; }
+        spv_op(cx, sop, 5); spv_w32(cx, rty); spv_w32(cx, res); spv_w32(cx, a); spv_w32(cx, sb);
+    } $else {
+        spv_op(cx, 135, 5); spv_w32(cx, rty); spv_w32(cx, res); spv_w32(cx, a); spv_w32(cx, sb);
+        $if (op == VO_FDIV) {
+            # floor: one less when the remainder is not zero and its sign is not the divisor's
+            $var: int64 rm <- spv_next_id(cx);
+            spv_op(cx, 138, 5); spv_w32(cx, rty); spv_w32(cx, rm); spv_w32(cx, a); spv_w32(cx, sb);
+            $var: int64 xr <- spv_next_id(cx);
+            spv_op(cx, SPV_OP_BXOR, 5); spv_w32(cx, rty); spv_w32(cx, xr); spv_w32(cx, rm); spv_w32(cx, sb);
+            $var: int64 ng <- spv_next_id(cx);
+            spv_op(cx, 177, 5); spv_w32(cx, 3); spv_w32(cx, ng); spv_w32(cx, xr); spv_w32(cx, zero);
+            $var: int64 nz <- spv_next_id(cx);
+            spv_op(cx, 171, 5); spv_w32(cx, 3); spv_w32(cx, nz); spv_w32(cx, rm); spv_w32(cx, zero);
+            $var: int64 nd <- spv_next_id(cx);
+            spv_op(cx, 167, 5); spv_w32(cx, 3); spv_w32(cx, nd); spv_w32(cx, nz); spv_w32(cx, ng);
+            $var: int64 q1 <- spv_next_id(cx);
+            spv_op(cx, SPV_OP_ISUB, 5); spv_w32(cx, rty); spv_w32(cx, q1); spv_w32(cx, res); spv_w32(cx, one);
+            $var: int64 q2 <- spv_next_id(cx);
+            spv_op(cx, 169, 6); spv_w32(cx, rty); spv_w32(cx, q2); spv_w32(cx, nd); spv_w32(cx, q1); spv_w32(cx, res);
+            res <- q2;
+        }
+    }
+    $var: int64 r1 <- res;
+    $if (sgn != 0) {
+        $var: int64 alt <- zero;
+        $if (op != VO_REM) {
+            alt <- spv_next_id(cx);
+            spv_op(cx, SPV_OP_ISUB, 5); spv_w32(cx, rty); spv_w32(cx, alt); spv_w32(cx, zero); spv_w32(cx, a);
+        }
+        r1 <- spv_next_id(cx);
+        spv_op(cx, 169, 6); spv_w32(cx, rty); spv_w32(cx, r1); spv_w32(cx, bm); spv_w32(cx, alt); spv_w32(cx, res);
+    }
+    $var: int64 r2 <- spv_next_id(cx);
+    spv_op(cx, 169, 6); spv_w32(cx, rty); spv_w32(cx, r2); spv_w32(cx, bz); spv_w32(cx, zero); spv_w32(cx, r1);
+    spv_set_temp(cx, rd(r, 16), spv_norm(cx, r2, rd(r, 8)));
+}
+
 $fn: spv_gen_instr(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
     $var: int64 dst <- rd(r, 16);
-    $var: int64 a <- spv_temp_id(cx, rd(r, 24));
-    $var: int64 b <- spv_temp_id(cx, rd(r, 32));
+    $var: int64 a <- 25;
+    $var: int64 b <- 25;
+    $var: bool uses <- (op >= VO_ADD && op <= VO_GE) || op == VO_COPY || op == VO_STLOC || op == VO_LOAD || op == VO_STORE || op == VO_CAST || op == VO_BITCAST || op == VO_FSQRT || op == VO_SIMD || op == VO_SIMDMASK || op == VO_MEMCPY || op == VO_MEMZERO;
+    $if (uses) { a <- spv_temp_id(cx, rd(r, 24)); b <- spv_temp_id(cx, rd(r, 32)); }
     $var: int64 imm <- rd(r, 40);
-    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 vt <- ty_mach(cx, rd(r, 8));
+    $var: ptr st <- spv_state(cx);
 
     $if (op == VO_ARG) { wr(rd(cx, X_ARGS) as ptr, imm * 8, rd(r, 24)); $ret; }
     $if (op == VO_GPU || op == VO_GPU_VOID) { spv_emit_gpu_instr(cx, r); $ret; }
     $if (op == VO_SIMD || op == VO_SIMDMASK) {
         $var: int64 res <- spv_next_id(cx);
         $var: int64 oc <- imm & 4095;
-        $var: int64 sop <- SPV_OP_IADD;
+        $var: int64 sop <- 0;
         $if (oc == 0xEF) { sop <- SPV_OP_BXOR; }
         $else $if (oc == 0xDB) { sop <- SPV_OP_BAND; }
         $else $if (oc == 0xEB) { sop <- SPV_OP_BOR; }
+        $else $if (oc == 0xFE) { sop <- SPV_OP_IADD; }
+        $else $if (oc == 0xFA) { sop <- SPV_OP_ISUB; }
+        $else { spv_refuse(cx, r, "this packed operation is not lowered"); $ret; }
         spv_op(cx, sop, 5); spv_w32(cx, 6); spv_w32(cx, res); spv_w32(cx, a); spv_w32(cx, b);
         $if (op == VO_SIMDMASK) { spv_set_temp(cx, dst, res); }
         $ret;
     }
-    $if (op == VO_CONST || op == VO_COPY || op == VO_LDLOC || op == VO_STRADDR || op == VO_GADDR || op == VO_LEASLOT) {
-        spv_set_temp(cx, dst, 25);
+    $if (op == VO_RET) { spv_emit_ret(cx, r); $ret; }
+
+    $var: int64 rty <- spv_ty(cx, rd(r, 8));
+    $if (op == VO_CONST) {
+        $if (rty == 0) { spv_refuse(cx, r, "a constant of this type is not lowered"); $ret; }
+        spv_set_temp(cx, dst, spv_const_of(cx, rty, imm));
         $ret;
     }
-    $if (op == VO_ADD || op == VO_SUB || op == VO_MUL || op == VO_DIV || op == VO_AND || op == VO_OR || op == VO_XOR) {
-        $var: int64 res <- spv_next_id(cx);
-        $var: int64 is_f <- 0;
-        $if (ty == T_F32 || ty == T_F64) { is_f <- 1; }
-        $var: int64 rty <- 6;
-        $if (ty == T_F32) { rty <- 8; }
-        $else $if (ty == T_F64) { rty <- 9; wr(spv_state(cx), 104, 1); }
-        $var: int64 sop <- SPV_OP_IADD;
-        $if (op == VO_ADD && is_f != 0) { sop <- SPV_OP_FADD; }
-        $else $if (op == VO_SUB && is_f != 0) { sop <- SPV_OP_FSUB; }
-        $else $if (op == VO_SUB) { sop <- SPV_OP_ISUB; }
-        $else $if (op == VO_MUL && is_f != 0) { sop <- SPV_OP_FMUL; }
-        $else $if (op == VO_MUL) { sop <- SPV_OP_IMUL; }
-        $else $if (op == VO_DIV && is_f != 0) { sop <- SPV_OP_FDIV; }
-        $else $if (op == VO_DIV) { sop <- SPV_OP_UDIV; }
+    $if (op == VO_COPY) { spv_set_temp(cx, dst, a); $ret; }
+    $if (rty == 0 && op != VO_FSQRT && ((op >= VO_ADD && op <= VO_GE) || op == VO_CAST || op == VO_BITCAST)) { spv_refuse(cx, r, "this type is not lowered (32 and 64 bit integers, float and bool only)"); $ret; }
+    $var: int64 is_f <- 0;
+    $if (ty_is_float(vt)) { is_f <- 1; }
+    $var: int64 sgn <- 0;
+    $if (ty_is_signed(vt)) { sgn <- 1; }
+
+    $if (op == VO_ADD || op == VO_SUB || op == VO_MUL || op == VO_AND || op == VO_OR || op == VO_XOR || op == VO_FDIV || op == VO_DIV) {
+        $var: int64 sop <- 0;
+        $if (op == VO_ADD) { sop <- SPV_OP_IADD; $if (is_f != 0) { sop <- SPV_OP_FADD; } }
+        $else $if (op == VO_SUB) { sop <- SPV_OP_ISUB; $if (is_f != 0) { sop <- SPV_OP_FSUB; } }
+        $else $if (op == VO_MUL) { sop <- SPV_OP_IMUL; $if (is_f != 0) { sop <- SPV_OP_FMUL; } }
         $else $if (op == VO_AND) { sop <- SPV_OP_BAND; }
         $else $if (op == VO_OR) { sop <- SPV_OP_BOR; }
         $else $if (op == VO_XOR) { sop <- SPV_OP_BXOR; }
+        $else { sop <- SPV_OP_FDIV; }
+        $if (op == VO_FDIV && is_f != 0) { spv_refuse(cx, r, "a floor division of floats is not lowered"); $ret; }
+        $if ((op == VO_FDIV || op == VO_DIV) && is_f == 0) { spv_gen_div(cx, r, a, b); $ret; }
+        $if (is_f != 0 && (op == VO_AND || op == VO_OR || op == VO_XOR)) { spv_refuse(cx, r, "a bit operation on a float is not lowered"); $ret; }
+        $if (is_f == 0 && (op == VO_ADD || op == VO_SUB || op == VO_MUL) && imm == 1 && rd(cx, P_DEV) != 0) { spv_refuse(cx, r, "a checked integer operation traps on overflow and a module cannot trap (--profile=release drops the check)"); $ret; }
+        $if (rty == 3) { spv_refuse(cx, r, "this operation on bool is not lowered"); $ret; }
+        $var: int64 res <- spv_next_id(cx);
         spv_op(cx, sop, 5); spv_w32(cx, rty); spv_w32(cx, res); spv_w32(cx, a); spv_w32(cx, b);
+        spv_set_temp(cx, dst, spv_norm(cx, res, rd(r, 8)));
+        $ret;
+    }
+    $if (op == VO_REM && is_f == 0) { spv_gen_div(cx, r, a, b); $ret; }
+    $if (op == VO_SHL || op == VO_SHR) {
+        $if (is_f != 0 || rty == 3) { spv_refuse(cx, r, "a shift of this type is not lowered"); $ret; }
+        $var: int64 bty <- spv_ty(cx, vir_temp_type(cx, rd(r, 32)));
+        $if (bty != 4 && bty != 6) { spv_refuse(cx, r, "the count of a shift is a 32 or 64 bit integer"); $ret; }
+        $var: int64 tbits <- ty_bits(vt);
+        # a count of the width or more
+        $var: int64 big <- spv_next_id(cx);
+        spv_op(cx, 174, 5); spv_w32(cx, 3); spv_w32(cx, big); spv_w32(cx, b); spv_w32(cx, spv_const_of(cx, bty, tbits));
+        $var: int64 amt <- spv_next_id(cx);
+        spv_op(cx, 169, 6); spv_w32(cx, bty); spv_w32(cx, amt); spv_w32(cx, big); spv_w32(cx, spv_const_of(cx, bty, 0)); spv_w32(cx, b);
+        $if (bty != rty) {
+            $var: int64 am2 <- spv_next_id(cx);
+            spv_op(cx, 113, 4); spv_w32(cx, rty); spv_w32(cx, am2); spv_w32(cx, amt);
+            amt <- am2;
+        }
+        $var: int64 sop <- SPV_OP_SHL;
+        $if (op == VO_SHR) { sop <- SPV_OP_SHR_L; $if (sgn != 0) { sop <- SPV_OP_SHR_A; } }
+        $var: int64 sh <- spv_next_id(cx);
+        spv_op(cx, sop, 5); spv_w32(cx, rty); spv_w32(cx, sh); spv_w32(cx, a); spv_w32(cx, amt);
+        $var: int64 fill <- spv_const_of(cx, rty, 0);
+        $if (op == VO_SHR && sgn != 0) {
+            $var: int64 wbits <- 32;
+            $if (rty == 6) { wbits <- 64; }
+            fill <- spv_next_id(cx);
+            spv_op(cx, SPV_OP_SHR_A, 5); spv_w32(cx, rty); spv_w32(cx, fill); spv_w32(cx, a); spv_w32(cx, spv_const_of(cx, rty, wbits - 1));
+        }
+        $var: int64 res <- spv_next_id(cx);
+        spv_op(cx, 169, 6); spv_w32(cx, rty); spv_w32(cx, res); spv_w32(cx, big); spv_w32(cx, fill); spv_w32(cx, sh);
+        spv_set_temp(cx, dst, spv_norm(cx, res, rd(r, 8)));
+        $ret;
+    }
+    $if (op == VO_NEG || op == VO_NOT || op == VO_LNOT) {
+        $var: int64 sop <- 200; # OpNot
+        $if (op == VO_NEG) { sop <- 126; $if (is_f != 0) { sop <- 127; } }
+        $if (op == VO_LNOT) { sop <- 168; }
+        $if ((op == VO_NOT && (is_f != 0 || rty == 3)) || (op == VO_LNOT && rty != 3) || (op == VO_NEG && rty == 3)) { spv_refuse(cx, r, "this operation on this type is not lowered"); $ret; }
+        $if (op == VO_NEG && is_f == 0 && imm == 1 && rd(cx, P_DEV) != 0) { spv_refuse(cx, r, "a checked negation traps on overflow and a module cannot trap (--profile=release drops the check)"); $ret; }
+        $var: int64 res <- spv_next_id(cx);
+        spv_op(cx, sop, 4); spv_w32(cx, rty); spv_w32(cx, res); spv_w32(cx, a);
+        spv_set_temp(cx, dst, spv_norm(cx, res, rd(r, 8)));
+        $ret;
+    }
+    $if (op >= VO_EQ && op <= VO_GE) {
+        # the result is a bool temporary; the operands have the type of the first one
+        $var: int64 ot <- ty_mach(cx, vir_temp_type(cx, rd(r, 24)));
+        $var: int64 k <- op - VO_EQ; # 0 eq, 1 ne, 2 lt, 3 le, 4 gt, 5 ge
+        $var: int64 sop <- 0;
+        $if (ot == T_BOOL) {
+            $if (k == 0) { sop <- 164; } $else $if (k == 1) { sop <- 165; }
+        } $else $if (ty_is_float(ot)) {
+            $if (k == 0) { sop <- 180; } $else $if (k == 1) { sop <- 183; } $else $if (k == 2) { sop <- 184; }
+            $else $if (k == 3) { sop <- 188; } $else $if (k == 4) { sop <- 186; } $else { sop <- 190; }
+        } $else $if (spv_ty(cx, ot) == 4 || spv_ty(cx, ot) == 6) {
+            $var: int64 sg <- 0;
+            $if (ty_is_signed(ot)) { sg <- 1; }
+            $if (k == 0) { sop <- 170; } $else $if (k == 1) { sop <- 171; }
+            $else $if (k == 2) { sop <- 176 + sg; } $else $if (k == 3) { sop <- 178 + sg; }
+            $else $if (k == 4) { sop <- 172 + sg; } $else { sop <- 174 + sg; }
+        }
+        $if (sop == 0) { spv_refuse(cx, r, "this comparison is not lowered"); $ret; }
+        $var: int64 res <- spv_next_id(cx);
+        spv_op(cx, sop, 5); spv_w32(cx, 3); spv_w32(cx, res); spv_w32(cx, a); spv_w32(cx, b);
         spv_set_temp(cx, dst, res);
+        $ret;
+    }
+    $if (op == VO_CAST || op == VO_BITCAST) {
+        $var: int64 from <- ty_mach(cx, vir_temp_type(cx, rd(r, 24)));
+        $var: int64 fty <- spv_ty(cx, from);
+        $var: int64 sop <- 0;
+        $if (op == VO_CAST && imm >= CAST_SAT) { spv_refuse(cx, r, "a saturating or checked conversion is not lowered"); $ret; }
+        $if (fty == 0 || fty == 3) { spv_refuse(cx, r, "a conversion from this type is not lowered"); $ret; }
+        $if (rty == 3) { spv_refuse(cx, r, "a conversion to bool is not lowered"); $ret; }
+        $if (op == VO_BITCAST) {
+            $if (ty_bits(from) != ty_bits(vt)) { spv_refuse(cx, r, "a bit cast between sizes is not lowered"); $ret; }
+            $if (fty == rty) { spv_set_temp(cx, dst, spv_norm(cx, a, rd(r, 8))); $ret; }
+            sop <- SPV_OP_BITCAST;
+        } $else $if (fty == rty && is_f == 0) { spv_set_temp(cx, dst, spv_norm(cx, a, rd(r, 8))); $ret; }
+        $else $if (is_f != 0 && ty_is_float(from)) { sop <- 115; }
+        $else $if (is_f != 0) { sop <- 112; $if (ty_is_signed(from)) { sop <- 111; } }
+        $else $if (ty_is_float(from)) {
+            $if (rd(cx, P_DEV) != 0) { spv_refuse(cx, r, "a float to integer conversion traps on an out of range value and a module cannot trap (--profile=release leaves the result open)"); $ret; }
+            sop <- 109;
+            $if (ty_is_signed(vt)) { sop <- 110; }
+        }
+        $else { sop <- 113; $if (ty_is_signed(from) && ty_bits(vt) > ty_bits(from)) { sop <- 114; } }
+        $var: int64 res <- spv_next_id(cx);
+        spv_op(cx, sop, 4); spv_w32(cx, rty); spv_w32(cx, res); spv_w32(cx, a);
+        spv_set_temp(cx, dst, spv_norm(cx, res, rd(r, 8)));
         $ret;
     }
     $if (op == VO_FSQRT) {
         $var: int64 res <- spv_next_id(cx);
         $var: int64 glop <- 31; # Sqrt
         $if (imm == 1) { glop <- 4; } # FAbs
-        $var: int64 fty <- 8;
-        $if (ty == T_F64) { fty <- 9; wr(spv_state(cx), 104, 1); }
-        spv_op(cx, SPV_OP_EXT_INST, 6); spv_w32(cx, fty); spv_w32(cx, res); spv_w32(cx, 1); spv_w32(cx, glop); spv_w32(cx, a);
+        $var: int64 fty2 <- 8;
+        $if (vt == T_F64) { fty2 <- 9; wr(st, 104, 1); }
+        spv_op(cx, SPV_OP_EXT_INST, 6); spv_w32(cx, fty2); spv_w32(cx, res); spv_w32(cx, 1); spv_w32(cx, glop); spv_w32(cx, a);
         spv_set_temp(cx, dst, res);
         $ret;
     }
-    $if (op == VO_SYSCALL) { diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "host system call ($sys_*) is not supported on spirv"); $ret; }
+    $if (op == VO_LDLOC || op == VO_STLOC) {
+        $var: int64 svt <- spv_slot_vt(cx, imm);
+        $var: int64 sty <- spv_ty(cx, svt);
+        $var: int64 tslot <- dst;
+        $if (op == VO_STLOC) { tslot <- rd(r, 24); }
+        $var: int64 tty <- spv_ty(cx, vir_temp_type(cx, tslot));
+        $if (rd(st, 552) != 0) {
+            # a function with a frame in memory: its slots are in it
+            $if (spv_mty(cx, svt) == 0) { spv_refuse(cx, r, "a local of this type is not lowered"); $ret; }
+            $var: int64 sa <- spv_slot_addr(cx, imm);
+            $if (op == VO_LDLOC) { spv_set_temp(cx, dst, spv_mem_load(cx, sa, svt)); $ret; }
+            spv_mem_store(cx, sa, a, svt);
+            $ret;
+        }
+        $if (sty == 0 || tty == 0) { spv_refuse(cx, r, "a local of this type is not lowered"); $ret; }
+        $var: int64 sv <- spv_slot_var(cx, imm, sty);
+        $if (op == VO_LDLOC) {
+            $var: int64 res <- spv_next_id(cx);
+            spv_op(cx, SPV_OP_LOAD, 4); spv_w32(cx, sty); spv_w32(cx, res); spv_w32(cx, sv);
+            $if (sty != tty) {
+                $if (!spv_same_width(sty, tty)) { spv_refuse(cx, r, "a local is read as a type of another width"); $ret; }
+                $var: int64 bc <- spv_next_id(cx);
+                spv_op(cx, SPV_OP_BITCAST, 4); spv_w32(cx, tty); spv_w32(cx, bc); spv_w32(cx, res);
+                res <- bc;
+            }
+            spv_set_temp(cx, dst, res);
+            $ret;
+        }
+        $var: int64 sval <- a;
+        $if (tty != sty) {
+            $if (!spv_same_width(sty, tty)) { spv_refuse(cx, r, "the value stored in a local has not its width"); $ret; }
+            sval <- spv_next_id(cx);
+            spv_op(cx, SPV_OP_BITCAST, 4); spv_w32(cx, sty); spv_w32(cx, sval); spv_w32(cx, a);
+        }
+        spv_op(cx, SPV_OP_STORE, 3); spv_w32(cx, sv); spv_w32(cx, sval);
+        $ret;
+    }
+    $if (op == VO_LOAD || op == VO_STORE) {
+        $if (spv_mty(cx, vt) == 0) { spv_refuse(cx, r, "memory is read and written as integers of 8 to 64 bits and floats only"); $ret; }
+        $if (spv_ty(cx, vir_temp_type(cx, rd(r, 24))) != 6) { spv_refuse(cx, r, "an address is a 64 bit integer"); $ret; }
+        $if (op == VO_LOAD) { spv_set_temp(cx, dst, spv_mem_load(cx, a, rd(r, 8))); $ret; }
+        spv_mem_store(cx, a, b, rd(r, 8));
+        $ret;
+    }
+    $if (op == VO_LEASLOT) {
+        $if (rd(st, 552) == 0) { spv_refuse(cx, r, "the address of a slot in a function without a frame"); $ret; }
+        spv_set_temp(cx, dst, spv_addr_plus(cx, rd(st, 560), 0 - 8 * (imm + rd(r, 32))));
+        $ret;
+    }
+    $if (op == VO_STRADDR || op == VO_GADDR) {
+        $var: int64 off <- imm;
+        $if (op == VO_GADDR) { off <- imm + ((rd(cx, Y_STR_LEN) + 15) & -16); }
+        $var: int64 dbase <- spv_push_word(cx, 0);
+        $var: int64 da <- spv_next_id(cx);
+        spv_op(cx, SPV_OP_IADD, 5); spv_w32(cx, 6); spv_w32(cx, da); spv_w32(cx, dbase); spv_w32(cx, spv_const_of(cx, 6, off));
+        spv_set_temp(cx, dst, da);
+        wr(st, 608, 1);
+        $ret;
+    }
+    $if (op == VO_MEMCPY || op == VO_MEMZERO) {
+        $if (imm > 1024) { spv_refuse(cx, r, "a copy or clear of more than 1024 bytes is not lowered"); $ret; }
+        $if (spv_ty(cx, vir_temp_type(cx, rd(r, 24))) != 6) { spv_refuse(cx, r, "an address is a 64 bit integer"); $ret; }
+        $var: int64 done <- 0;
+        $while (done < imm) {
+            $var: int64 chunk <- 1;
+            $var: int64 ct <- T_U8;
+            $if (imm - done >= 8) { chunk <- 8; ct <- T_U64; }
+            $else $if (imm - done >= 4) { chunk <- 4; ct <- T_U32; }
+            $else $if (imm - done >= 2) { chunk <- 2; ct <- T_U16; }
+            $var: int64 da <- spv_addr_plus(cx, a, done);
+            $if (op == VO_MEMCPY) { spv_mem_store(cx, da, spv_mem_load(cx, spv_addr_plus(cx, b, done), ct), ct); }
+            $else {
+                $var: int64 zt <- 4;
+                $if (chunk == 8) { zt <- 6; }
+                spv_mem_store(cx, da, spv_const_of(cx, zt, 0), ct);
+            }
+            done <- done + chunk;
+        }
+        $ret;
+    }
+    $if (op == VO_CALL) {
+        $var: int64 callee <- imm;
+        $var: int64 na <- rd(r, 32);
+        $if (callee == rd(st, 368)) { spv_refuse(cx, r, "a function that calls itself (a module has no recursion)"); $ret; }
+        $var: ptr cf <- fn_rec(cx, callee);
+        $var: int64 rid <- 2;
+        $if (rd(cf, 16) != T_VOID) { rid <- 6; }
+        $if (na > 6) { spv_refuse(cx, r, "a call with more than six arguments is not lowered"); $ret; }
+        $var: ptr es <- rd(st, 352) as ptr;
+        $var: int64 ne <- rd(st, 360);
+        $if (ne >= 8192) { spv_refuse(cx, r, "too many calls"); $ret; }
+        wr(es, ne * 16, rd(st, 368)); wr(es, ne * 16 + 8, callee);
+        wr(st, 360, ne + 1);
+        $var: int64 res <- spv_next_id(cx);
+        $var: int64 ak <- 0;
+        $var: ptr cargs <- spv_zalloc(cx, 64);
+        $while (ak < na) {
+            $var: int64 asl <- rd(rd(cx, X_ARGS) as ptr, ak * 8);
+            $if (spv_ty(cx, vir_temp_type(cx, asl)) == 0) { spv_refuse(cx, r, "an argument of this type is not lowered"); $ret; }
+            wr(cargs, ak * 8, spv_to_word(cx, spv_temp_id(cx, asl), vir_temp_type(cx, asl)));
+            ak <- ak + 1;
+        }
+        spv_op(cx, SPV_OP_FN_CALL, 4 + na); spv_w32(cx, rid); spv_w32(cx, res); spv_w32(cx, spv_fn_id(cx, callee));
+        ak <- 0;
+        $while (ak < na) { spv_w32(cx, rd(cargs, ak * 8)); ak <- ak + 1; }
+        $if (rid != 2) {
+            $if (spv_ty(cx, vt) == 0) { $ret; }
+            spv_set_temp(cx, dst, spv_from_word(cx, res, vt));
+        }
+        $ret;
+    }
+    # branches and labels are lowered where the blocks are made (spv_gen_function); the rest is not lowered, and said so
+    spv_refuse(cx, r, "this operation is not lowered");
 }
 
+# Every function is lowered; a function that cannot be is only noted, and the program is refused when the entry function reaches it (spv_finish).
+# A function without branches is straight code. One with branches or labels is made of blocks: SPIR-V for a shader allows structured control flow
+# only, so the blocks sit in the cases of one switch inside one loop, and a branch stores the number of the next block and goes round the loop.
+# Every value that lives from one block to another is held in a variable.
 $fn: spv_gen_function(ptr cx, int64 fi) -> void {
     $var: ptr st <- spv_state(cx);
     $var: ptr fr <- fn_rec(cx, fi);
     $var: int64 entry_fi <- rd(cx, B_ENTRY) - 1;
-    wr(rd(st, 120) as ptr, fi * 8, 1);
-    $if (fi != entry_fi) { $ret; }
+    $var: bool is_entry <- fi == entry_fi;
+    wr(st, 368, fi);
+    $var: int64 start <- rd(st, 8);
+    wr(rd(st, 320) as ptr, fi * 8, start);
+    wr(rd(st, 328) as ptr, fi * 8, 0);
 
-    wr(st, 32, fi);
-    wr(st, 144, 1);
-    $var: ptr nm <- rd(fr, 0) as ptr;
-    $var: int64 nl <- rd(fr, 8);
-    $if (nl == 0) {
-        $if (rd(cx, C_ENTRY) != 0) { nm <- rd(cx, C_ENTRY) as ptr; nl <- str_len(nm); }
-        $else { nm <- "main"; nl <- 4; }
+    $if (is_entry) {
+        wr(st, 32, fi);
+        wr(st, 144, 1);
+        $var: ptr nm <- rd(fr, 0) as ptr;
+        $var: int64 nl <- rd(fr, 8);
+        $if (nl == 0) {
+            $if (rd(cx, C_ENTRY) != 0) { nm <- rd(cx, C_ENTRY) as ptr; nl <- str_len(nm); }
+            $else { nm <- "main"; nl <- 4; }
+        }
+        wr(st, 40, nm as int64);
+        wr(st, 48, nl);
     }
-    wr(st, 40, nm as int64);
-    wr(st, 48, nl);
 
-    # Emit entry function body into st->body_buf
-    spv_op(cx, SPV_OP_FN, 5); spv_w32(cx, 2); spv_w32(cx, 40); spv_w32(cx, 0); spv_w32(cx, 12);
+    $var: int64 np <- rd(fr, 24) + rd(fr, 112);
+    $var: int64 rtid <- 2;
+    $var: ptr pty <- spv_zalloc(cx, 64);
+    $var: ptr pid <- spv_zalloc(cx, 64);
+    $if (np > 6) { spv_note(cx, 0, "a function with more than six parameters is not lowered"); $ret; }
+    # a value crosses a call as a 64 bit word
+    $if (!is_entry && rd(fr, 16) != T_VOID) { rtid <- 6; }
+    $var: int64 k <- 0;
+    $while (k < np) {
+        wr(pty, k * 8, 6);
+        k <- k + 1;
+    }
+    wr(st, 392, rtid);
+    $if (rd(cx, V_NTEMP) >= 4000) { spv_note(cx, 0, "too many temporaries"); $ret; }
+
+    $var: int64 fty <- 12;
+    $var: int64 nparams <- np;
+    $if (is_entry) { nparams <- 0; }
+    $else { fty <- spv_fn_type(cx, rtid, np, pty); }
+    $var: int64 fid <- spv_fn_id(cx, fi);
+    spv_op(cx, SPV_OP_FN, 5); spv_w32(cx, rtid); spv_w32(cx, fid); spv_w32(cx, 0); spv_w32(cx, fty);
+    k <- 0;
+    $while (k < nparams) {
+        $var: int64 q <- spv_next_id(cx);
+        spv_op(cx, 55, 3); spv_w32(cx, rd(pty, k * 8)); spv_w32(cx, q);
+        wr(pid, k * 8, q);
+        k <- k + 1;
+    }
     $var: int64 lbl0 <- spv_next_id(cx);
     spv_op(cx, SPV_OP_LABEL, 2); spv_w32(cx, lbl0);
+    wr(st, 200, rd(st, 8));
+    wr(st, 216, 0);
+    wr(st, 552, 0);
+    # the entry function holds room for the start of the stacks (spv_entry_init writes it, when a function needs a frame)
+    $if (is_entry) {
+        wr(st, 592, rd(st, 8));
+        $var: int64 nz <- 0;
+        $while (nz < 80) { spv_w32(cx, 65536); nz <- nz + 1; }
+    }
 
+    # tables of the function
+    mem_zero(rd(st, 152) as ptr, 4096 * 8);
+    mem_zero(rd(st, 232) as ptr, 4096 * 8);
+    mem_zero(rd(st, 240) as ptr, 4096 * 8);
+    wr(st, 248, spv_zalloc(cx, (rd(cx, V_NSLOT) + 2) * 8) as int64);
+    wr(st, 264, 1);
+
+    # the blocks: a function with a label or a branch is made of them
     $var: int64 n <- rd(cx, V_COUNT);
     $var: int64 i <- 0;
+    $var: int64 nb <- 1;
+    $var: bool flow <- false;
+    $var: ptr lblk <- spv_zalloc(cx, (rd(cx, V_NLABEL) + 2) * 8);
+    $var: bool dead0 <- false;
+    $var: bool framed <- false;
     $while (i < n) {
-        spv_gen_instr(cx, vir_rec(cx, i));
+        $var: ptr q0 <- vir_rec(cx, i);
+        $var: int64 o0 <- rd(q0, 0);
+        $if (o0 == VO_LEASLOT) { framed <- true; }
+        $if (o0 == VO_LABEL) {
+            flow <- true;
+            wr(lblk, rd(q0, 40) * 8, nb); nb <- nb + 1; dead0 <- false;
+        } $else $if (dead0) { }
+        $else $if (o0 == VO_JMP || o0 == VO_RET) { $if (o0 == VO_JMP) { flow <- true; } dead0 <- true; }
+        $else $if (o0 == VO_BRZ || o0 == VO_BRNZ) {
+            flow <- true;
+            $if (i + 1 < n && rd(vir_rec(cx, i + 1), 0) != VO_LABEL) { nb <- nb + 1; }
+        }
+        i <- i + 1;
+    }
+    wr(st, 256, 0);
+    $if (flow) { wr(st, 256, 1); }
+    wr(st, 288, nb);
+    wr(st, 304, lblk as int64);
+
+    # a function that takes the address of a slot has its frame in memory, above the frame of its caller
+    $if (framed) {
+        wr(st, 552, 1);
+        wr(st, 536, 1);
+        $var: int64 fsz <- (8 * rd(cx, V_NSLOT) + 15) & -16;
+        $var: int64 fbase <- spv_next_id(cx);
+        spv_op(cx, SPV_OP_LOAD, 4); spv_w32(cx, 6); spv_w32(cx, fbase); spv_w32(cx, 47);
+        $var: int64 ftop <- spv_next_id(cx);
+        spv_op(cx, SPV_OP_IADD, 5); spv_w32(cx, 6); spv_w32(cx, ftop); spv_w32(cx, fbase); spv_w32(cx, spv_const_of(cx, 6, fsz));
+        spv_op(cx, SPV_OP_STORE, 3); spv_w32(cx, 47); spv_w32(cx, ftop);
+        wr(st, 568, fbase);
+        wr(st, 560, ftop);
+    }
+
+    # the parameters go to the variables of their slots, in the type of the slot; the entry function has none, and its slots start at zero
+    k <- 0;
+    $while (k < np) {
+        $var: int64 sty <- spv_ty(cx, spv_slot_vt(cx, k));
+        $if (sty == 0) { spv_note(cx, 0, "a parameter of this type is not lowered"); }
+        $else $if (framed) {
+            $var: int64 mv <- spv_const_of(cx, sty, 0);
+            $if (!is_entry) { mv <- spv_from_word(cx, rd(pid, k * 8), spv_slot_vt(cx, k)); }
+            spv_mem_store(cx, spv_slot_addr(cx, k), mv, spv_slot_vt(cx, k));
+        }
+        $else {
+            $var: int64 sv <- spv_slot_var(cx, k, sty);
+            $var: int64 pv <- spv_const_of(cx, sty, 0);
+            $if (!is_entry) { pv <- spv_from_word(cx, rd(pid, k * 8), spv_slot_vt(cx, k)); }
+            spv_op(cx, SPV_OP_STORE, 3); spv_w32(cx, sv); spv_w32(cx, pv);
+        }
+        k <- k + 1;
+    }
+
+    $var: int64 hdr <- 0;
+    $var: int64 cont <- 0;
+    $var: int64 mrg <- 0;
+    $if (flow) {
+        hdr <- spv_next_id(cx);
+        $var: int64 sw <- spv_next_id(cx);
+        cont <- spv_next_id(cx);
+        mrg <- spv_next_id(cx);
+        wr(st, 280, spv_next_id(cx));
+        wr(st, 312, rd(st, 24));
+        wr(st, 24, rd(st, 24) + nb);
+        # the program counter, a variable that starts at block zero
+        $var: int64 pcv <- spv_next_id(cx);
+        spv_vw(cx, (5 <&s 16) | SPV_OP_VAR); spv_vw(cx, spv_ptr_ty(cx, 4, 7)); spv_vw(cx, pcv); spv_vw(cx, 7); spv_vw(cx, spv_const_of(cx, 4, 0));
+        wr(st, 272, pcv);
+        spv_op(cx, SPV_OP_BRANCH, 2); spv_w32(cx, hdr);
+        spv_op(cx, SPV_OP_LABEL, 2); spv_w32(cx, hdr);
+        spv_op(cx, 246, 4); spv_w32(cx, mrg); spv_w32(cx, cont); spv_w32(cx, 0);
+        spv_op(cx, SPV_OP_BRANCH, 2); spv_w32(cx, sw);
+        spv_op(cx, SPV_OP_LABEL, 2); spv_w32(cx, sw);
+        $var: int64 sel <- spv_next_id(cx);
+        spv_op(cx, SPV_OP_LOAD, 4); spv_w32(cx, 4); spv_w32(cx, sel); spv_w32(cx, pcv);
+        spv_op(cx, 247, 3); spv_w32(cx, rd(st, 280)); spv_w32(cx, 0);
+        spv_op(cx, 251, 3 + 2 * nb); spv_w32(cx, sel); spv_w32(cx, rd(st, 280));
+        $var: int64 bi <- 0;
+        $while (bi < nb) { spv_w32(cx, bi); spv_w32(cx, rd(st, 312) + bi); bi <- bi + 1; }
+        spv_begin_block(cx, 0);
+    }
+
+    $var: int64 cur <- 0;
+    $var: bool open <- true;
+    $var: bool dead <- false;
+    i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        wr(st, 184, i);
+        wr(st, 192, n);
+        $if (flow && op == VO_LABEL) {
+            $if (open) { spv_goto(cx, cur + 1); }
+            cur <- cur + 1;
+            spv_begin_block(cx, cur);
+            open <- true; dead <- false;
+            i <- i + 1;
+            $continue;
+        }
+        $if (dead) { i <- i + 1; $continue; }
+        $if (flow && op == VO_JMP) {
+            spv_goto(cx, rd(lblk, rd(r, 40) * 8));
+            open <- false; dead <- true;
+            i <- i + 1;
+            $continue;
+        }
+        $if (flow && (op == VO_BRZ || op == VO_BRNZ)) {
+            $var: int64 cnd <- spv_truth(cx, r);
+            $var: int64 tgt <- spv_const_of(cx, 4, rd(lblk, rd(r, 40) * 8));
+            $var: int64 fall <- spv_const_of(cx, 4, cur + 1);
+            $var: int64 pick <- spv_next_id(cx);
+            $var: int64 yes <- fall;
+            $var: int64 no <- tgt;
+            $if (op == VO_BRNZ) { yes <- tgt; no <- fall; }
+            spv_op(cx, 169, 6); spv_w32(cx, 4); spv_w32(cx, pick); spv_w32(cx, cnd); spv_w32(cx, yes); spv_w32(cx, no);
+            spv_op(cx, SPV_OP_STORE, 3); spv_w32(cx, rd(st, 272)); spv_w32(cx, pick);
+            spv_op(cx, SPV_OP_BRANCH, 2); spv_w32(cx, rd(st, 280));
+            open <- false;
+            $if (i + 1 < n && rd(vir_rec(cx, i + 1), 0) != VO_LABEL) {
+                cur <- cur + 1;
+                spv_begin_block(cx, cur);
+                open <- true;
+            }
+            i <- i + 1;
+            $continue;
+        }
+        spv_gen_instr(cx, r);
+        $if (op == VO_RET) {
+            open <- false; dead <- true;
+            $if (!flow) { $break; }
+        }
         i <- i + 1;
     }
 
-    spv_op(cx, SPV_OP_RETURN, 1);
+    $if (flow) {
+        $if (open) {
+            $if (rd(st, 392) == 2) { spv_leave(cx); spv_op(cx, SPV_OP_RETURN, 1); } $else { spv_op(cx, 255, 1); }
+        }
+        spv_op(cx, SPV_OP_LABEL, 2); spv_w32(cx, rd(st, 280));
+        spv_op(cx, SPV_OP_BRANCH, 2); spv_w32(cx, cont);
+        spv_op(cx, SPV_OP_LABEL, 2); spv_w32(cx, cont);
+        spv_op(cx, SPV_OP_BRANCH, 2); spv_w32(cx, hdr);
+        spv_op(cx, SPV_OP_LABEL, 2); spv_w32(cx, mrg);
+        spv_op(cx, 255, 1);
+    } $else $if (!dead) {
+        $if (rd(st, 392) == 2) { spv_leave(cx); spv_op(cx, SPV_OP_RETURN, 1); } $else { spv_op(cx, 255, 1); }
+    }
     spv_op(cx, SPV_OP_FN_END, 1);
+    $var: int64 vlen <- rd(st, 216);
+    spv_splice_vars(cx);
+    $if (is_entry) { wr(st, 592, rd(st, 592) + vlen); }
+    wr(st, 552, 0);
+    wr(rd(st, 328) as ptr, fi * 8, rd(st, 8) - start);
+    wr(st, 256, 0);
+}
+
+# the start of the entry function when a function has a frame in memory: the stack of this invocation begins at the base of the stacks plus the number
+# of the invocation times the bytes of stack of one invocation (the push constants hold both); it is written into the room that the entry function keeps
+$fn: spv_entry_init(ptr cx) -> void {
+    $var: ptr st <- spv_state(cx);
+    $var: ptr sbuf <- rd(st, 0) as ptr;
+    $var: int64 slen <- rd(st, 8);
+    $var: int64 scap <- rd(st, 16);
+    $var: ptr tmp <- perm_alloc(cx, 1024);
+    wr(st, 0, tmp as int64); wr(st, 8, 0); wr(st, 16, 1024);
+    wr(st, 544, 1);
+    $var: int64 base <- spv_push_word(cx, 1);
+    $var: int64 per <- spv_push_word(cx, 2);
+    $var: int64 wgv <- spv_next_id(cx);
+    spv_op(cx, SPV_OP_LOAD, 4); spv_w32(cx, 10); spv_w32(cx, wgv); spv_w32(cx, 31);
+    $var: int64 wgx <- spv_next_id(cx);
+    spv_op(cx, SPV_OP_COMP_EXTRACT, 5); spv_w32(cx, 4); spv_w32(cx, wgx); spv_w32(cx, wgv); spv_w32(cx, 0);
+    $var: int64 lv <- spv_next_id(cx);
+    spv_op(cx, SPV_OP_LOAD, 4); spv_w32(cx, 10); spv_w32(cx, lv); spv_w32(cx, 30);
+    $var: int64 lx <- spv_next_id(cx);
+    spv_op(cx, SPV_OP_COMP_EXTRACT, 5); spv_w32(cx, 4); spv_w32(cx, lx); spv_w32(cx, lv); spv_w32(cx, 0);
+    $var: int64 t1 <- spv_next_id(cx);
+    spv_op(cx, SPV_OP_IMUL, 5); spv_w32(cx, 4); spv_w32(cx, t1); spv_w32(cx, wgx); spv_w32(cx, spv_const_of(cx, 4, 64));
+    $var: int64 lin <- spv_next_id(cx);
+    spv_op(cx, SPV_OP_IADD, 5); spv_w32(cx, 4); spv_w32(cx, lin); spv_w32(cx, t1); spv_w32(cx, lx);
+    $var: int64 lin64 <- spv_next_id(cx);
+    spv_op(cx, SPV_OP_UCONVERT, 4); spv_w32(cx, 6); spv_w32(cx, lin64); spv_w32(cx, lin);
+    $var: int64 off <- spv_next_id(cx);
+    spv_op(cx, SPV_OP_IMUL, 5); spv_w32(cx, 6); spv_w32(cx, off); spv_w32(cx, lin64); spv_w32(cx, per);
+    $var: int64 sp0 <- spv_next_id(cx);
+    spv_op(cx, SPV_OP_IADD, 5); spv_w32(cx, 6); spv_w32(cx, sp0); spv_w32(cx, base); spv_w32(cx, off);
+    spv_op(cx, SPV_OP_STORE, 3); spv_w32(cx, 47); spv_w32(cx, sp0);
+    $var: int64 n <- rd(st, 8);
+    wr(st, 0, sbuf as int64); wr(st, 8, slen); wr(st, 16, scap);
+    $if (n > 80 * 4) { diag_emit(cx, E_UNSUPPORTED, 0, "internal: the start of the stacks does not fit"); $ret; }
+    mem_copy(sbuf + rd(st, 592), tmp, n);
+    $var: int64 pad <- n;
+    $while (pad < 80 * 4) { store_u32(sbuf + rd(st, 592) + pad, 65536 as uint32); pad <- pad + 4; }
+}
+
+# the data image: the strings, then the global data, as the program holds them; the host puts it in memory and gives its address in the push constants
+$fn: spv_data_image(ptr cx) -> void {
+    $var: ptr st <- spv_state(cx);
+    $if (rd(cx, Y_NRELOC) > 0) {
+        diag_emit(cx, E_UNSUPPORTED, 0, "data that holds addresses (of strings, globals or functions) is not lowered on spirv: its place in memory is not known when the module is made");
+        $ret;
+    }
+    $var: int64 plen <- rd(cx, Y_STR_LEN);
+    $var: int64 pal <- (plen + 15) & -16;
+    $var: int64 gsz <- rd(cx, Y_GSIZE);
+    $var: ptr img <- arena_alloc(cx, pal + gsz + 16);
+    mem_zero(img, pal + gsz + 16);
+    $if (plen > 0) { mem_copy(img, rd(cx, Y_STR_BASE) as ptr, plen); }
+    $var: int64 gin <- rd(cx, Y_GINIT);
+    $if (gin > gsz) { gin <- gsz; }
+    $if (gin > 0 && rd(cx, Y_GDATA) != 0) { mem_copy(img + pal, rd(cx, Y_GDATA) as ptr, gin); }
+    wr(st, 576, img as int64);
+    wr(st, 584, pal + gsz);
 }
 
 # Builds one complete SPIR-V binary module into a fresh arena buffer; writes length to out_len_slot
@@ -431,12 +1420,23 @@ $fn: spv_build_module(ptr cx, int64 spv_ver, int64 feat_mask, ptr body_ptr, int6
         spv_op(cx, SPV_OP_CAPABILITY, 2); spv_w32(cx, 65); # GroupNonUniformShuffle
     }
     $if ((feat_mask & 2) != 0) { spv_op(cx, SPV_OP_CAPABILITY, 2); spv_w32(cx, 9); } # Float16
+    $if ((feat_mask & 4) != 0) { spv_op(cx, SPV_OP_CAPABILITY, 2); spv_w32(cx, 6022); } # CooperativeMatrixKHR
+    $if (rd(st, 520) != 0) { spv_op(cx, SPV_OP_CAPABILITY, 2); spv_w32(cx, 39); spv_op(cx, SPV_OP_CAPABILITY, 2); spv_w32(cx, 4448); } # Int8, StorageBuffer8BitAccess
+    $if (rd(st, 528) != 0) { spv_op(cx, SPV_OP_CAPABILITY, 2); spv_w32(cx, 22); spv_op(cx, SPV_OP_CAPABILITY, 2); spv_w32(cx, 4433); } # Int16, StorageBuffer16BitAccess
     $if ((feat_mask & 4) != 0) {
-        # SPV_KHR_cooperative_matrix extension + CooperativeMatrixKHR capability (6022)
         $var: ptr ext_cm <- "SPV_KHR_cooperative_matrix";
         spv_op(cx, SPV_OP_EXTENSION, 1 + spv_str_words(str_len(ext_cm)));
         spv_emit_str(cx, ext_cm, str_len(ext_cm));
-        spv_op(cx, SPV_OP_CAPABILITY, 2); spv_w32(cx, 6022);
+    }
+    $if (rd(st, 520) != 0) {
+        $var: ptr ext8 <- "SPV_KHR_8bit_storage";
+        spv_op(cx, SPV_OP_EXTENSION, 1 + spv_str_words(str_len(ext8)));
+        spv_emit_str(cx, ext8, str_len(ext8));
+    }
+    $if (rd(st, 528) != 0) {
+        $var: ptr ext16 <- "SPV_KHR_16bit_storage";
+        spv_op(cx, SPV_OP_EXTENSION, 1 + spv_str_words(str_len(ext16)));
+        spv_emit_str(cx, ext16, str_len(ext16));
     }
 
     # OpExtInstImport %1 "GLSL.std.450"
@@ -451,10 +1451,21 @@ $fn: spv_build_module(ptr cx, int64 spv_ver, int64 feat_mask, ptr body_ptr, int6
     # OpEntryPoint GLCompute(5) %40 "<name>" %30 %31 %32 %33 %34 %35
     $var: ptr ename <- rd(st, 40) as ptr;
     $var: int64 elen <- rd(st, 48);
-    spv_op(cx, SPV_OP_ENTRY_POINT, 3 + spv_str_words(elen) + 6);
+    # from SPIR-V 1.4 every global variable that the function uses is listed
+    $var: int64 xtra <- 0;
+    $var: bool hasdata <- rd(st, 536) != 0 || rd(st, 544) != 0;
+    $if (spv_ver >= 0x00010400) {
+        $if (hasdata) { xtra <- xtra + 1; }
+        $if (rd(st, 536) != 0) { xtra <- xtra + 1; }
+    }
+    spv_op(cx, SPV_OP_ENTRY_POINT, 3 + spv_str_words(elen) + 6 + xtra);
     spv_w32(cx, 5); spv_w32(cx, 40);
     spv_emit_str(cx, ename, elen);
     spv_w32(cx, 30); spv_w32(cx, 31); spv_w32(cx, 32); spv_w32(cx, 33); spv_w32(cx, 34); spv_w32(cx, 35);
+    $if (spv_ver >= 0x00010400) {
+        $if (hasdata) { spv_w32(cx, 45); }
+        $if (rd(st, 536) != 0) { spv_w32(cx, 47); }
+    }
 
     # OpExecutionMode %40 LocalSize(17) 64 1 1 (compatible with both wave32 and wave64!)
     spv_op(cx, SPV_OP_EXEC_MODE, 6); spv_w32(cx, 40); spv_w32(cx, 17); spv_w32(cx, 64); spv_w32(cx, 1); spv_w32(cx, 1);
@@ -466,6 +1477,13 @@ $fn: spv_build_module(ptr cx, int64 spv_ver, int64 feat_mask, ptr body_ptr, int6
     spv_op(cx, SPV_OP_DECORATE, 4); spv_w32(cx, 33); spv_w32(cx, 11); spv_w32(cx, 24); # NumWorkgroups
     spv_op(cx, SPV_OP_DECORATE, 4); spv_w32(cx, 34); spv_w32(cx, 11); spv_w32(cx, 41); # SubgroupLocalInvocationId
     spv_op(cx, SPV_OP_DECORATE, 4); spv_w32(cx, 35); spv_w32(cx, 11); spv_w32(cx, 36); # SubgroupSize
+    $if (hasdata) {
+        # the push constants: the base of the data image, the base of the stacks, the bytes of stack of one invocation
+        spv_op(cx, SPV_OP_DECORATE, 3); spv_w32(cx, 43); spv_w32(cx, 2); # Block
+        spv_op(cx, 72, 5); spv_w32(cx, 43); spv_w32(cx, 0); spv_w32(cx, 35); spv_w32(cx, 0);
+        spv_op(cx, 72, 5); spv_w32(cx, 43); spv_w32(cx, 1); spv_w32(cx, 35); spv_w32(cx, 8);
+        spv_op(cx, 72, 5); spv_w32(cx, 43); spv_w32(cx, 2); spv_w32(cx, 35); spv_w32(cx, 16);
+    }
 
     # Core types & constants (IDs 2..28)
     spv_op(cx, SPV_OP_TYPE_VOID, 2); spv_w32(cx, 2);
@@ -476,6 +1494,8 @@ $fn: spv_build_module(ptr cx, int64 spv_ver, int64 feat_mask, ptr body_ptr, int6
     spv_op(cx, SPV_OP_TYPE_INT, 4); spv_w32(cx, 7); spv_w32(cx, 64); spv_w32(cx, 1);
     spv_op(cx, SPV_OP_TYPE_FLOAT, 3); spv_w32(cx, 8); spv_w32(cx, 32);
     $if (rd(st, 104) != 0) { spv_op(cx, SPV_OP_TYPE_FLOAT, 3); spv_w32(cx, 9); spv_w32(cx, 64); }
+    $if (rd(st, 520) != 0) { spv_op(cx, SPV_OP_TYPE_INT, 4); spv_w32(cx, 41); spv_w32(cx, 8); spv_w32(cx, 0); }
+    $if (rd(st, 528) != 0) { spv_op(cx, SPV_OP_TYPE_INT, 4); spv_w32(cx, 42); spv_w32(cx, 16); spv_w32(cx, 0); }
     spv_op(cx, SPV_OP_TYPE_VEC, 4); spv_w32(cx, 10); spv_w32(cx, 4); spv_w32(cx, 3);
     spv_op(cx, SPV_OP_TYPE_VEC, 4); spv_w32(cx, 11); spv_w32(cx, 4); spv_w32(cx, 4);
     spv_op(cx, SPV_OP_TYPE_FN, 3); spv_w32(cx, 12); spv_w32(cx, 2);
@@ -499,6 +1519,16 @@ $fn: spv_build_module(ptr cx, int64 spv_ver, int64 feat_mask, ptr body_ptr, int6
     spv_op(cx, SPV_OP_VAR, 4); spv_w32(cx, 14); spv_w32(cx, 34); spv_w32(cx, 1);
     spv_op(cx, SPV_OP_VAR, 4); spv_w32(cx, 14); spv_w32(cx, 35); spv_w32(cx, 1);
 
+    $if (hasdata) {
+        spv_op(cx, 30, 5); spv_w32(cx, 43); spv_w32(cx, 6); spv_w32(cx, 6); spv_w32(cx, 6);          # struct { u64, u64, u64 }
+        spv_op(cx, SPV_OP_TYPE_PTR, 4); spv_w32(cx, 44); spv_w32(cx, 9); spv_w32(cx, 43);            # PushConstant
+        spv_op(cx, SPV_OP_VAR, 4); spv_w32(cx, 44); spv_w32(cx, 45); spv_w32(cx, 9);
+        spv_op(cx, SPV_OP_TYPE_PTR, 4); spv_w32(cx, 48); spv_w32(cx, 9); spv_w32(cx, 6);
+    }
+    $if (rd(st, 536) != 0) {
+        spv_op(cx, SPV_OP_TYPE_PTR, 4); spv_w32(cx, 46); spv_w32(cx, 6); spv_w32(cx, 6);             # Private u64: the top of the stack
+        spv_op(cx, SPV_OP_VAR, 4); spv_w32(cx, 46); spv_w32(cx, 47); spv_w32(cx, 6);
+    }
     # Optional Workgroup shared memory (__vetra_shared[16384])
     $if (rd(st, 80) != 0) {
         spv_op(cx, SPV_OP_CONST, 4); spv_w32(cx, 4); spv_w32(cx, 39); spv_w32(cx, 4096);
@@ -506,6 +1536,11 @@ $fn: spv_build_module(ptr cx, int64 spv_ver, int64 feat_mask, ptr body_ptr, int6
         spv_op(cx, SPV_OP_TYPE_PTR, 4); spv_w32(cx, 37); spv_w32(cx, 4); spv_w32(cx, 36); # Workgroup(4)
         spv_op(cx, SPV_OP_VAR, 4); spv_w32(cx, 37); spv_w32(cx, 38); spv_w32(cx, 4);
     }
+
+    # the constants of the body
+    spv_grow(cx, rd(st, 168));
+    $if (rd(st, 168) > 0) { mem_copy(rd(st, 0) as ptr + rd(st, 8), rd(st, 160) as ptr, rd(st, 168)); }
+    wr(st, 8, rd(st, 8) + rd(st, 168));
 
     # Append function body words
     spv_grow(cx, body_len);
@@ -527,8 +1562,47 @@ $fn: spv_finish(ptr cx) -> void {
     $var: ptr st <- spv_state(cx);
     $if (rd(st, 144) == 0) { diag_emit(cx, E_ENTRY_MISSING, 0, 0); $ret; }
 
-    $var: ptr body_ptr <- rd(st, 0) as ptr;
-    $var: int64 body_len <- rd(st, 8);
+    # the functions the entry function reaches, by the calls that were noted; a function that was refused is reported only if it is one of them
+    $var: int64 nf <- rd(st, 128);
+    $var: ptr reach <- spv_zalloc(cx, nf * 8);
+    wr(reach, rd(st, 32) * 8, 1);
+    $var: ptr edges <- rd(st, 352) as ptr;
+    $var: int64 ned <- rd(st, 360);
+    $var: bool grew <- true;
+    $while (grew) {
+        grew <- false;
+        $var: int64 ei0 <- 0;
+        $while (ei0 < ned) {
+            $var: int64 from <- rd(edges, ei0 * 16);
+            $var: int64 to <- rd(edges, ei0 * 16 + 8);
+            $if (to >= 0 && to < nf && rd(reach, from * 8) == 1 && rd(reach, to * 8) == 0) { wr(reach, to * 8, 1); grew <- true; }
+            ei0 <- ei0 + 1;
+        }
+    }
+    $var: int64 fx <- 0;
+    $var: int64 total <- 0;
+    $while (fx < nf) {
+        $if (rd(reach, fx * 8) == 1) {
+            $if (rd(rd(st, 336) as ptr, fx * 8) != 0) { diag_emit(cx, E_UNSUPPORTED, rd(rd(st, 344) as ptr, fx * 8), rd(rd(st, 336) as ptr, fx * 8) as ptr); }
+            total <- total + rd(rd(st, 328) as ptr, fx * 8);
+        }
+        fx <- fx + 1;
+    }
+    $if (rd(cx, C_ERRORS) > 0) { $ret; }
+    $if (rd(st, 536) != 0) { spv_entry_init(cx); }
+    $if (rd(st, 608) != 0) { spv_data_image(cx); }
+    $if (rd(cx, C_ERRORS) > 0) { $ret; }
+    $var: ptr body_ptr <- arena_alloc(cx, total + 8);
+    $var: int64 body_len <- 0;
+    fx <- 0;
+    $while (fx < nf) {
+        $if (rd(reach, fx * 8) == 1) {
+            $var: int64 fl <- rd(rd(st, 328) as ptr, fx * 8);
+            mem_copy(body_ptr + body_len, rd(st, 0) as ptr + rd(rd(st, 320) as ptr, fx * 8), fl);
+            body_len <- body_len + fl;
+        }
+        fx <- fx + 1;
+    }
 
     # Single-tier plain .spv binary output
     $if (rd(st, 72) == 0) {
@@ -641,5 +1715,20 @@ $fn: spv_write(ptr cx) -> void {
     $if (!write_file(cx, rd(cx, C_OUT_PATH) as ptr, rd(cx, X_CODE) as ptr, rd(cx, X_LEN))) {
         out_str(2, "pbc: cannot write the SPIR-V output file\n");
         wr(cx, C_ERRORS, rd(cx, C_ERRORS) + 1);
+        $ret;
+    }
+    # the data image beside the module: <output>.data
+    $var: ptr st <- spv_state(cx);
+    $if (rd(st, 608) != 0) {
+        $var: ptr op <- rd(cx, C_OUT_PATH) as ptr;
+        $var: int64 ol <- str_len(op);
+        $var: ptr dp <- arena_alloc(cx, ol + 8);
+        mem_copy(dp, op, ol);
+        mem_copy(dp + ol, ".data", 5);
+        store_u8(dp + ol + 5, 0);
+        $if (!write_file(cx, dp, rd(st, 576) as ptr, rd(st, 584))) {
+            out_str(2, "pbc: cannot write the data image of the SPIR-V module\n");
+            wr(cx, C_ERRORS, rd(cx, C_ERRORS) + 1);
+        }
     }
 }

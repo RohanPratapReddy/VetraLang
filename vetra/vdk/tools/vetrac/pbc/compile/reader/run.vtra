@@ -146,6 +146,7 @@ $fn: vir_inline(ptr cx, ptr tab, int64 nfn) -> bool {
                         mem_copy(o, tr, V_REC);
                         $if (vop_uses_a(top)) { wr(o, 24, rd(tmap, rd(tr, 24) * 8)); }
                         $if (vop_uses_b(top)) { wr(o, 32, rd(tmap, rd(tr, 32) * 8)); }
+                        $if (vop_uses_c(top)) { wr(o, 40, rd(tmap, rd(tr, 40) * 8)); }
                         $if (vop_defines(top) && rd(tr, 16) != 0) {
                             wr(o, 16, vir_new_temp(cx, rd(ttypes, rd(tr, 16) * 8)));
                             wr(tmap, rd(tr, 16) * 8, rd(o, 16));
@@ -312,6 +313,8 @@ $fn: core_backend(ptr cx, ptr file, int64 len) -> int64 {
             vir_simplify(cx);
             $if (tpls as int64 != 0 && vir_inline(cx, tpls, nrows - nimp)) { vir_simplify(cx); }
         }
+        vir_expand_bits(cx, true);
+        ao_check(cx);
         be_function(cx, f);
         vir_end(cx, mark);
         wr(cx, B_RPOS, after); wr(cx, B_REND, rd(vx, 128) + rd(vx, 136)); wr(cx, B_RERR, 0);

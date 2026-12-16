@@ -1,0 +1,39 @@
+$lang: 6;
+$fn: clamp_s(v: int64, lo: int64, hi: int64) -> int64 { $if (v < lo) { $ret lo; } $if (v > hi) { $ret hi; } $ret v; }
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: uint64 x <- 88172645463325252;
+    $var: int64 round <- 0;
+    $var: int64 bad <- 0;
+    $while (round < 800) {
+        x <- x ^ (x <&s 13); x <- x ^ (x >&s 7); x <- x ^ (x <&s 17);
+        $var: uint64 y <- x ^ (x >&s 5) ^ 12345;
+        $if (round % 5 == 0) { y <- 255; } $if (round % 5 == 1) { x <- 0; } $if (round % 5 == 2) { x <- 18446744073709551615; }
+        # 8 bit
+        $var: int64 a8 <- (x & 255) as int64; $var: int64 b8 <- (y & 255) as int64;
+        $var: int64 sa8 <- ((a8 ^ 128) - 128); $var: int64 sb8 <- ((b8 ^ 128) - 128);
+        $if (__sat_add_u8__(a8 as uint8, b8 as uint8) as int64 != (a8 + b8 > 255 ? 255 : a8 + b8)) { $if (bad == 0) { bad <- 1; } }
+        $if (__sat_sub_u8__(a8 as uint8, b8 as uint8) as int64 != (a8 - b8 < 0 ? 0 : a8 - b8)) { $if (bad == 0) { bad <- 2; } }
+        $if (__sat_add_i8__(sa8 as int8, sb8 as int8) as int64 != clamp_s(sa8 + sb8, 0 - 128, 127)) { $if (bad == 0) { bad <- 3; } }
+        $if (__sat_sub_i8__(sa8 as int8, sb8 as int8) as int64 != clamp_s(sa8 - sb8, 0 - 128, 127)) { $if (bad == 0) { bad <- 4; } }
+        # 32 bit
+        $var: int64 a32 <- (x & 4294967295) as int64; $var: int64 b32 <- (y & 4294967295) as int64;
+        $var: int64 sa32 <- ((a32 ^ 2147483648) - 2147483648); $var: int64 sb32 <- ((b32 ^ 2147483648) - 2147483648);
+        $if (__sat_add_u32__(a32 as uint32, b32 as uint32) as int64 != (a32 + b32 > 4294967295 ? 4294967295 : a32 + b32)) { $if (bad == 0) { bad <- 5; } }
+        $if (__sat_sub_u32__(a32 as uint32, b32 as uint32) as int64 != (a32 - b32 < 0 ? 0 : a32 - b32)) { $if (bad == 0) { bad <- 6; } }
+        $if (__sat_add_i32__(sa32 as int32, sb32 as int32) as int64 != clamp_s(sa32 + sb32, 0 - 2147483648, 2147483647)) { $if (bad == 0) { bad <- 7; } }
+        $if (__sat_sub_i32__(sa32 as int32, sb32 as int32) as int64 != clamp_s(sa32 - sb32, 0 - 2147483648, 2147483647)) { $if (bad == 0) { bad <- 8; } }
+        # 64 bit: against the 128 bit view by halves
+        $var: int64 sa <- x as int64; $var: int64 sb <- y as int64;
+        $var: int64 r <- __sat_add_i64__(sa, sb);
+        $var: bool ovf <- ((sa >= 0) && (sb >= 0) && (sa + 0 > 9223372036854775807 - sb)) ;
+        $if (sa >= 0 && sb >= 0 && sa > 9223372036854775807 - sb) { $if (r != 9223372036854775807) { $if (bad == 0) { bad <- 9; } } }
+        $if (sa < 0 && sb < 0 && sa < (0 - 9223372036854775807 - 1) - sb) { $if (r != 0 - 9223372036854775807 - 1) { $if (bad == 0) { bad <- 10; } } }
+        $if (!(sa >= 0 && sb >= 0 && sa > 9223372036854775807 - sb) && !(sa < 0 && sb < 0 && sa < (0 - 9223372036854775807 - 1) - sb)) { $if (r != sa + sb) { $if (bad == 0) { bad <- 11; } } }
+        $var: uint64 ua <- __sat_add_u64__(x, y);
+        $if (x > 18446744073709551615 - y) { $if (ua != 18446744073709551615) { $if (bad == 0) { bad <- 12; } } } $else { $if (ua != x + y) { $if (bad == 0) { bad <- 13; } } }
+        $var: uint64 us <- __sat_sub_u64__(x, y);
+        $if (x < y) { $if (us != 0) { $if (bad == 0) { bad <- 14; } } } $else { $if (us != x - y) { $if (bad == 0) { bad <- 15; } } }
+        round <- round + 1;
+    }
+    $ret bad;
+}

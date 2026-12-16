@@ -6,8 +6,8 @@ $lang: 6;
 $fn: pbc_usage() -> void {
     out_str(2, "usage: pbc [options] input.vbf -o output\n");
     out_str(2, "  -o file                  the executable (or the module of the GPU targets)\n");
-    out_str(2, "  --target=name            x86_64-linux (default); aarch64-linux, riscv64-linux, x86_64 and aarch64 -freebsd,\n                           -netbsd, -openbsd, aarch64-android, x86_64 and aarch64 -windows and\n                           -macos, aarch64-ios, aarch64-ios-simulator, nvptx64, amdgcn (written, never run)\n  -O0 .. -O3               optimisation level\n");
-    out_str(2, "  --profile=dev|release    checks of the generated code\n  --gpu-arch=name, --gpu-baseline=name, --gpu-cubin-dir=dir   the GPU targets\n  --entry=name             the name of the kernel in the GPU output (default main)\n");
+    out_str(2, "  --target=name            x86_64-linux (default); aarch64-linux, riscv64-linux, x86_64 and aarch64 -freebsd,\n                           -netbsd, -openbsd, aarch64-android, x86_64 and aarch64 -windows and\n                           -macos, aarch64-ios, aarch64-ios-simulator, nvptx64, amdgcn, spirv (written, never run);\n                           riscv32, powerpc, thumb, x86, avr, msp430, mips, xtensa and the other chip families as assembly (-S), objects (-c) or programs (--ld=tool)\n  -O0 .. -O3               optimisation level\n");
+    out_str(2, "  --profile=dev|release    checks of the generated code\n  --features=list          optional extensions the code may use: zbb (riscv64), popcnt and fma (x86_64); none by default\n  --gpu-arch=name, --gpu-baseline=name, --gpu-cubin-dir=dir   the GPU targets\n  --entry=name             the name of the kernel in the GPU output (default main)\n");
     out_str(2, "  --dcv-recover FILE ...   DCVBF to source, key-gated (see the recovery section of the format)\n  --dcv-verify FILE [--seed HEX [--raw-key]]   the report of compl, then the recovery the seed allows\n  --dcv-inspect FILE       the sections of a DCVBF container\n");
     out_str(2, "  --help                   this text\n");
     out_str(2, "The container is trusted as native code: check its signature first.\n");
@@ -18,6 +18,7 @@ $fn: pbc_notes(ptr cx) -> void {
     $if (target_android(cx)) { out_str(2, "pbc: note: the aarch64-android target is written and has never been run on a device; do not trust its output\n"); }
     $if (target_ptx(cx)) { out_str(2, "pbc: note: the nvptx64 back end is written and has never been run on a GPU; do not trust its output\n"); }
     $if (target_amd(cx)) { out_str(2, "pbc: note: the amdgcn back end is written and has never been run on a GPU; do not trust its output\n"); }
+    $if (target_spirv(cx)) { out_str(2, "pbc: note: the spirv back end has never been run on a GPU; branches become blocks of one switch in one loop; memory, strings and globals are reached through push constants (data image base, stack base, stack bytes of one invocation; the image is written beside the module as <output>.data); checked arithmetic and integer division need --profile=release, and what it cannot lower (system calls, atomics, traps, indirect calls) is refused\n"); }
     $if (target_win(cx)) { out_str(2, "pbc: note: the back end for '"); out_str(2, target_name(rd(cx, C_TARGET) - 1)); out_str(2, "' is written and has never been run by its authors; do not trust its output\n"); }
     $if (target_mac(cx)) { out_str(2, "pbc: note: the back end for '"); out_str(2, target_name(rd(cx, C_TARGET) - 1)); out_str(2, "' is written and has never been run on that system; do not trust its output\n"); }
     $if (target_bsd(cx)) { out_str(2, "pbc: note: the back end for '"); out_str(2, target_name(rd(cx, C_TARGET) - 1)); out_str(2, "' is written and has never been run on that system; do not trust its output\n"); }
@@ -83,6 +84,22 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         }
         $else $if (str_len(arg) > 8 && mem_eq(arg, "--entry=", 8)) { wr(cx, C_ENTRY, (arg + 8) as int64); }
         $else $if (str_len(arg) > 11 && mem_eq(arg, "--gpu-arch=", 11)) { wr(cx, C_GPU_ARCH, (arg + 11) as int64); }
+        $else $if (str_len(arg) > 11 && mem_eq(arg, "--features=", 11)) {
+            $var: int64 fl <- 0;
+            $var: ptr fv <- (arg + 11) as ptr;
+            $var: int64 fi <- 0;
+            $var: int64 flen <- str_len(fv);
+            $while (fi < flen) {
+                $var: int64 fe <- fi;
+                $while (fe < flen && load_u8(fv + fe) != 44) { fe <- fe + 1; }
+                $if (fe - fi == 3 && mem_eq(fv + fi, "zbb", 3)) { fl <- fl | FEAT_ZBB; }
+                $else $if (fe - fi == 6 && mem_eq(fv + fi, "popcnt", 6)) { fl <- fl | FEAT_POPCNT; }
+                $else $if (fe - fi == 3 && mem_eq(fv + fi, "fma", 3)) { fl <- fl | FEAT_FMA; }
+                $else { out_str(2, "pbc: unknown feature in --features (known: zbb for riscv64, popcnt and fma for x86_64)\n"); $ret 2; }
+                fi <- fe + 1;
+            }
+            wr(cx, C_FEATURES, fl);
+        }
         $else $if (str_len(arg) > 15 && mem_eq(arg, "--gpu-baseline=", 15)) { wr(cx, C_GPU_BASELINE, (arg + 15) as int64); }
         $else $if (str_len(arg) > 16 && mem_eq(arg, "--gpu-cubin-dir=", 16)) { wr(cx, C_GPU_CUBIN, (arg + 16) as int64); }
         $else $if (str_len(arg) == 3 && load_u8(arg) == 45 && load_u8(arg + 1) == 79 && load_u8(arg + 2) >= 48 && load_u8(arg + 2) <= 51) { wr(cx, C_OPT, load_u8(arg + 2) - 47); }

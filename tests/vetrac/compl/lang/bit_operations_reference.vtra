@@ -1,0 +1,60 @@
+$lang: 6;
+$fn: ref_pop(x: uint64, w: int64) -> int64 {
+    $var: int64 n <- 0; $var: int64 i <- 0;
+    $while (i < w) { $if (((x >&s (i as uint64)) & 1) != 0) { n <- n + 1; } i <- i + 1; }
+    $ret n;
+}
+$fn: ref_clz(x: uint64, w: int64) -> int64 {
+    $var: int64 n <- 0; $var: int64 i <- w - 1;
+    $while (i >= 0) { $if (((x >&s (i as uint64)) & 1) != 0) { $ret n; } n <- n + 1; i <- i - 1; }
+    $ret n;
+}
+$fn: ref_ctz(x: uint64, w: int64) -> int64 {
+    $var: int64 n <- 0; $var: int64 i <- 0;
+    $while (i < w) { $if (((x >&s (i as uint64)) & 1) != 0) { $ret n; } n <- n + 1; i <- i + 1; }
+    $ret n;
+}
+$fn: ref_rev(x: uint64, w: int64) -> uint64 {
+    $var: uint64 r <- 0; $var: int64 i <- 0;
+    $while (i < w) { r <- (r <&s 1) | ((x >&s (i as uint64)) & 1); i <- i + 1; }
+    $ret r;
+}
+$fn: ref_swap(x: uint64, w: int64) -> uint64 {
+    $var: uint64 r <- 0; $var: int64 i <- 0;
+    $while (i < w // 8) { r <- (r <&s 8) | ((x >&s ((8 * i) as uint64)) & 255); i <- i + 1; }
+    $ret r;
+}
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: uint64 x <- 88172645463325252;
+    $var: int64 bad <- 0;
+    $var: int64 round <- 0;
+    $while (round < 600) {
+        # xorshift
+        x <- x ^ (x <&s 13); x <- x ^ (x >&s 7); x <- x ^ (x <&s 17);
+        $var: uint64 v <- x;
+        $if (round % 7 == 0) { v <- 0; } $if (round % 7 == 1) { v <- 18446744073709551615; } $if (round % 7 == 2) { v <- 1 <&s ((round % 64) as uint64); }
+        $var: uint64 v32 <- v & 4294967295; $var: uint64 v16 <- v & 65535; $var: uint64 v8 <- v & 255;
+        $if (__bit_count_u64__(v) as int64 != ref_pop(v, 64)) { $if (bad == 0) { bad <- 1; } }
+        $if (__bit_count_u32__(v32 as uint32) as int64 != ref_pop(v32, 32)) { $if (bad == 0) { bad <- 2; } }
+        $if (__bit_count_u16__(v16 as uint16) as int64 != ref_pop(v16, 16)) { $if (bad == 0) { bad <- 3; } }
+        $if (__bit_count_u8__(v8 as uint8) as int64 != ref_pop(v8, 8)) { $if (bad == 0) { bad <- 4; } }
+        $if (__bit_lead_u64__(v) as int64 != ref_clz(v, 64)) { $if (bad == 0) { bad <- 5; } }
+        $if (__bit_lead_u32__(v32 as uint32) as int64 != ref_clz(v32, 32)) { $if (bad == 0) { bad <- 6; } }
+        $if (__bit_lead_u16__(v16 as uint16) as int64 != ref_clz(v16, 16)) { $if (bad == 0) { bad <- 7; } }
+        $if (__bit_lead_u8__(v8 as uint8) as int64 != ref_clz(v8, 8)) { $if (bad == 0) { bad <- 8; } }
+        $if (__bit_trail_u64__(v) as int64 != ref_ctz(v, 64)) { $if (bad == 0) { bad <- 9; } }
+        $if (__bit_trail_u32__(v32 as uint32) as int64 != ref_ctz(v32, 32)) { $if (bad == 0) { bad <- 10; } }
+        $if (__bit_trail_u16__(v16 as uint16) as int64 != ref_ctz(v16, 16)) { $if (bad == 0) { bad <- 11; } }
+        $if (__bit_trail_u8__(v8 as uint8) as int64 != ref_ctz(v8, 8)) { $if (bad == 0) { bad <- 12; } }
+        $if (__bit_swap_u64__(v) != ref_swap(v, 64)) { $if (bad == 0) { bad <- 13; } }
+        $if (__bit_swap_u32__(v32 as uint32) as uint64 != ref_swap(v32, 32)) { $if (bad == 0) { bad <- 14; } }
+        $if (__bit_swap_u16__(v16 as uint16) as uint64 != ref_swap(v16, 16)) { $if (bad == 0) { bad <- 15; } }
+        $if (__bit_rev_u64__(v) != ref_rev(v, 64)) { $if (bad == 0) { bad <- 16; } }
+        $if (__bit_rev_u32__(v32 as uint32) as uint64 != ref_rev(v32, 32)) { $if (bad == 0) { bad <- 17; } }
+        $if (__bit_rev_u16__(v16 as uint16) as uint64 != ref_rev(v16, 16)) { $if (bad == 0) { bad <- 18; } }
+        $if (__bit_rev_u8__(v8 as uint8) as uint64 != ref_rev(v8, 8)) { $if (bad == 0) { bad <- 19; } }
+        round <- round + 1;
+    }
+    $if (bad != 0) { $ret bad; }
+    $ret 0;
+}

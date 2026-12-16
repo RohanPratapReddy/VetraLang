@@ -859,6 +859,43 @@ $fn: a_gen_simd(ptr cx, ptr r) -> void {
     a3(cx, base, 0, 0, 1);
     ai(cx, 0x3D800000);
 }
+# bit count, leading zeros, trailing zeros, byte swap, bit reverse of an unsigned value (the register holds it zero-extended)
+$fn: a_gen_bitop(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 bits <- ty_bits(ty);
+    a_ld(cx, 0, rd(r, 24));
+    $if (op == VO_POPCNT) {
+        # fmov d0, x0; cnt v0.8b, v0.8b; addv b0, v0.8b; umov w0, v0.b[0]
+        ai(cx, 0x9E670000); ai(cx, 0x0E205800); ai(cx, 0x0E31B800); ai(cx, 0x0E013C00);
+    } $else $if (op == VO_CLZ) {
+        ai(cx, 0xDAC01000);
+        $if (bits < 64) { ai(cx, 0xD1000000 | ((64 - bits) <&s 10)); }
+    } $else $if (op == VO_CTZ) {
+        ai(cx, 0xDAC00000); ai(cx, 0xDAC01000);
+        # a zero value counts 64: the count is at most the width
+        $if (bits < 64) { a_const(cx, 1, bits); a_cmp(cx, 0, 1); ai(cx, 0x9A813000); }
+    } $else $if (op == VO_BSWAP) {
+        $if (bits == 64) { ai(cx, 0xDAC00C00); }
+        $else $if (bits == 32) { ai(cx, 0x5AC00800); }
+        $else { ai(cx, 0x5AC00400); }
+    } $else {
+        $if (bits == 64) { ai(cx, 0xDAC00000); }
+        $else { ai(cx, 0x5AC00000); $if (bits < 32) { ai(cx, 0x53007C00 | ((32 - bits) <&s 16)); } }
+    }
+    a_st(cx, rd(r, 16));
+}
+# a * b + c with one rounding (fmadd)
+$fn: a_gen_fma(ptr cx, ptr r) -> void {
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    a_ld(cx, 0, rd(r, 24)); a_ld(cx, 1, rd(r, 32)); a_ld(cx, 2, rd(r, 40));
+    a_to_float(cx, ty, 0, 0); a_to_float(cx, ty, 1, 1); a_to_float(cx, ty, 2, 2);
+    $var: int64 base <- 0x1F400000;
+    $if (ty == T_F32) { base <- 0x1F000000; }
+    ai(cx, base | (1 <&s 16) | (2 <&s 10));
+    a_from_float(cx, ty, 0, 0);
+    a_st(cx, rd(r, 16));
+}
 $fn: a_gen_instr(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
     $var: int64 ty <- ty_mach(cx, rd(r, 8));
@@ -880,6 +917,8 @@ $fn: a_gen_instr(ptr cx, ptr r) -> void {
     $if (op == VO_NOT) { a_ld(cx, 0, a); a3(cx, 0xAA2003E0, 0, 0, 0); a_norm(cx, 0, 0, ty); a_st(cx, dst); $ret; }
     $if (op == VO_LNOT) { a_ld(cx, 0, a); ai(cx, 0xD2400000); a_st(cx, dst); $ret; }
     $if (op >= VO_EQ && op <= VO_GE) { a_gen_cmp(cx, r); $ret; }
+    $if (op == VO_FMA) { a_gen_fma(cx, r); $ret; }
+    $if (op >= VO_POPCNT && op <= VO_BITREV) { a_gen_bitop(cx, r); $ret; }
     $if (op == VO_CAST || op == VO_BITCAST) { a_ld(cx, 0, a); a_norm(cx, 0, 0, ty); a_st(cx, dst); $ret; }
     $if (op == VO_LOAD) {
         a_ld(cx, 0, a);
