@@ -849,7 +849,14 @@ $fn: page_release(ptr g, uint64 phys, bool secret) -> void {
 
 # ---- bind and free -------------------------------------------------------------------------------------
 # bind: a new handle of len bytes for a tenant. Result: the handle (a stable id, never reused in a boot), 0 with the error at err.
+# freed memory waits for its readers to pass before it is reused: a refusal for budget first takes back what is waiting, then tries once more
 $fn: got_bind_unlocked(ptr g, uint64 tenant, uint64 logical_req, uint64 tier, uint64 node, uint64 len, uint64 flags, ptr err) -> uint64 {
+    $var: uint64 h <- bind_once(g, tenant, logical_req, tier, node, len, flags, err);
+    $if (h != 0 || gl64(err, 0) != E_BUDGET_EXCEEDED) { $ret h; }
+    $if (got_reclaim_unlocked(g) == 0) { $ret 0; }
+    $ret bind_once(g, tenant, logical_req, tier, node, len, flags, err);
+}
+$fn: bind_once(ptr g, uint64 tenant, uint64 logical_req, uint64 tier, uint64 node, uint64 len, uint64 flags, ptr err) -> uint64 {
     $if (!ten_valid(g, tenant)) { gs64(err, 0, E_NOT_OWNER); $ret 0; }
     $if (len == 0) { gs64(err, 0, E_SIZE_OVERFLOW); $ret 0; }
     $if (len > 0x0000FFFFFFFFFFFF) { gs64(err, 0, E_SIZE_OVERFLOW); $ret 0; }

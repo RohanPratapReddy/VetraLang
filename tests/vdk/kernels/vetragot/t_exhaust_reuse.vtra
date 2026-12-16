@@ -1,0 +1,32 @@
+# status: binding until the table refuses, then freeing everything, gives the same number of handles round after round: a refused bind keeps nothing
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/core;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/got;
+$import: h;
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr g <- $sys_mmap(268435456) as ptr;
+    $if (vg_setup(g, 8192, 20) != E_NONE) { $ret 1; }
+    $var: ptr sc <- $sys_mmap(1048576) as ptr;
+    $var: ptr err <- sc;
+    $var: ptr held <- sc + 4096;
+    $var: int64 first <- 0;
+    $var: int64 round <- 0;
+    $while (round < 6) {
+        $var: int64 n <- 0;
+        $while (n < 100000) {
+            $var: uint64 h <- got_bind(g, 0, 0, TIER_DRAM, 0, 65536, 0, err);
+            $if (h == 0) { $break; }
+            store_i64(held + n * 8, h as int64);
+            n <- n + 1;
+        }
+        $if (n == 0 || n == 100000) { $ret 2; }
+        # the refused bind again and again: each must give back whatever it took
+        $var: int64 k <- 0;
+        $while (k < 300) { $if (got_bind(g, 0, 0, TIER_DRAM, 0, 65536, 0, err) != 0) { $ret 3; } k <- k + 1; }
+        $var: int64 i <- 0;
+        $while (i < n) { $if (got_free(g, 0, load_i64(held + i * 8) as uint64) != E_NONE) { $ret 4; } i <- i + 1; }
+        $if (round == 1) { first <- n; }
+        $if (round > 1 && n != first) { $ret 5; }
+        round <- round + 1;
+    }
+    $ret 0;
+}

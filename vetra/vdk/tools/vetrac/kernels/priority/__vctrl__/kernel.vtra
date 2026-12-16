@@ -574,6 +574,8 @@ $struct: SipState {
     uint64 words;
 }
 
+# set while one of the sealed entry points runs
+$var: uint64 vctrl_busy;
 $impl: SipState {
     $fn: round($cslf) -> void {
         $cslf.v0 <- wrapping_add($cslf.v0, $cslf.v1);
@@ -1687,6 +1689,15 @@ $impl: Ctl {
     }
     # a node enters the graph: the id is issued here when the submitter left it zero (the executor normally issues it); returns the table index or an error
     $fn: submit_node($cslf, n: &WorkNode) -> int64 {
+        # one caller at a time, and no waiting: the hooks reach this controller while other kernels hold their own locks
+        $var: uint64 held <- 0;
+        $unsafe { held <- __atomic_cas64__((&vctrl_busy) as ptr, 0, 1); }
+        $if (held != 0) { $ret ERR_UC_BACKPRESSURE; }
+        $var: int64 r <- $cslf.submit_node_unlocked(n);
+        $unsafe { __atomic_store64__((&vctrl_busy) as ptr, 0); }
+        $ret r;
+    }
+    $fn: submit_node_unlocked($cslf, n: &WorkNode) -> int64 {
         $var: int64 slot <- 0 - 1;
         $for (i in 0..$cslf.nwork) {
             $if ($cslf.work[i].state == WS_FREE && slot < 0) { slot <- i; }
@@ -2170,6 +2181,15 @@ $impl: Ctl {
     # ---- the read-only snapshot of the directory --------------------------------------------------------------------------------------------------------------------
     # COMPUTE: residency_query(extent) -> replicas; the answer is a copy, the directory stays private to the controller
     $fn: residency_query($cslf, lo: uint64, hi: uint64, id: int64, out: &mut ResView) -> int64 {
+        # one caller at a time, and no waiting: the hooks reach this controller while other kernels hold their own locks
+        $var: uint64 held <- 0;
+        $unsafe { held <- __atomic_cas64__((&vctrl_busy) as ptr, 0, 1); }
+        $if (held != 0) { $ret ERR_UC_BACKPRESSURE; }
+        $var: int64 r <- $cslf.residency_query_unlocked(lo, hi, id, out);
+        $unsafe { __atomic_store64__((&vctrl_busy) as ptr, 0); }
+        $ret r;
+    }
+    $fn: residency_query_unlocked($cslf, lo: uint64, hi: uint64, id: int64, out: &mut ResView) -> int64 {
         $if (!$cslf.authorized(lo, hi)) { $ret $cslf.deny(SCOPE_EXPRESSION); }
         $cslf.n.residency_probes <- $cslf.n.residency_probes + 1;
         $var: int64 e <- $cslf.ext_find(id);
@@ -2570,12 +2590,14 @@ $impl: Ctl {
         $ret $cslf.port.set_budget($cslf.bud[bi].tier, dv, $cslf.bud[bi].current);
     }
     $fn: charge($cslf, bi: int64, bytes: int64) -> int64 {
+        $if (bi < 0 || bi >= BUDGET_SLOTS || bytes < 0) { $ret ERR_UC_BUDGET_EXCEEDED; }
         $if (bytes > $cslf.bud[bi].current || $cslf.bud[bi].used > $cslf.bud[bi].current - bytes) { $ret ERR_UC_BUDGET_EXCEEDED; }
         $cslf.bud[bi].used <- $cslf.bud[bi].used + bytes;
         $cslf.bud[bi].peak_used <- max_i($cslf.bud[bi].peak_used, $cslf.bud[bi].used);
         $ret 0;
     }
     $fn: discharge($cslf, bi: int64, bytes: int64) -> void {
+        $if (bi < 0 || bi >= BUDGET_SLOTS || bytes < 0) { $ret; }
         $cslf.bud[bi].used <- max_i(0, $cslf.bud[bi].used - bytes);
     }
     # the signature of a scale order (like every decision)
@@ -3605,6 +3627,15 @@ $impl: Ctl {
     }
     # decide(batch) -> signed decisions. COMPUTE for the cache path, ASYNC overall (the executor reads the answer from the decision queue). Returns the number of signed decisions
     $fn: decide($cslf, lo: uint64, hi: uint64, idx: &Arr[int64:64], n: int64, out: &mut Arr[Decision:64]) -> int64 {
+        # one caller at a time, and no waiting: the hooks reach this controller while other kernels hold their own locks
+        $var: uint64 held <- 0;
+        $unsafe { held <- __atomic_cas64__((&vctrl_busy) as ptr, 0, 1); }
+        $if (held != 0) { $ret ERR_UC_BACKPRESSURE; }
+        $var: int64 r <- $cslf.decide_unlocked(lo, hi, idx, n, out);
+        $unsafe { __atomic_store64__((&vctrl_busy) as ptr, 0); }
+        $ret r;
+    }
+    $fn: decide_unlocked($cslf, lo: uint64, hi: uint64, idx: &Arr[int64:64], n: int64, out: &mut Arr[Decision:64]) -> int64 {
         $if (!$cslf.authorized(lo, hi)) { $ret 0 - 1; }
         $if (n < 0 || n > MAX_BATCH) { $ret 0 - 2; }
         $cslf.state <- CS_EVALUATING;
@@ -3642,10 +3673,19 @@ $impl: Ctl {
     $fn: decide_ready($cslf, lo: uint64, hi: uint64, out: &mut Arr[Decision:64], limit: int64) -> int64 {
         $var: Arr[int64:64] idx;
         $var: int64 n <- $cslf.next_batch(&mut idx, limit);
-        $ret $cslf.decide(lo, hi, &idx, n, out);
+        $ret $cslf.decide_unlocked(lo, hi, &idx, n, out);
     }
     # the decision to the executor: the signed decision becomes a launch order; the pipeline builds the packets from it
     $fn: route($cslf, lo: uint64, hi: uint64, d: &Decision, pkt: &mut Packet) -> int64 {
+        # one caller at a time, and no waiting: the hooks reach this controller while other kernels hold their own locks
+        $var: uint64 held <- 0;
+        $unsafe { held <- __atomic_cas64__((&vctrl_busy) as ptr, 0, 1); }
+        $if (held != 0) { $ret ERR_UC_BACKPRESSURE; }
+        $var: int64 r <- $cslf.route_unlocked(lo, hi, d, pkt);
+        $unsafe { __atomic_store64__((&vctrl_busy) as ptr, 0); }
+        $ret r;
+    }
+    $fn: route_unlocked($cslf, lo: uint64, hi: uint64, d: &Decision, pkt: &mut Packet) -> int64 {
         $if (!$cslf.authorized(lo, hi)) { $ret $cslf.deny(SCOPE_EXPRESSION); }
         $var: int64 v <- $cslf.verify_decision(d, $cslf.epoch);
         $if (v != 0) { $ret v; }
@@ -3849,6 +3889,15 @@ $impl: Ctl {
     }
     # COMMAND: the residency commands the policy wants executed, handed to the pipeline as packets (the entry point checks the authority)
     $fn: command($cslf, lo: uint64, hi: uint64, i: int64, pkt: &mut Packet) -> int64 {
+        # one caller at a time, and no waiting: the hooks reach this controller while other kernels hold their own locks
+        $var: uint64 held <- 0;
+        $unsafe { held <- __atomic_cas64__((&vctrl_busy) as ptr, 0, 1); }
+        $if (held != 0) { $ret ERR_UC_BACKPRESSURE; }
+        $var: int64 r <- $cslf.command_unlocked(lo, hi, i, pkt);
+        $unsafe { __atomic_store64__((&vctrl_busy) as ptr, 0); }
+        $ret r;
+    }
+    $fn: command_unlocked($cslf, lo: uint64, hi: uint64, i: int64, pkt: &mut Packet) -> int64 {
         $if (!$cslf.authorized(lo, hi)) { $ret $cslf.deny(SCOPE_EXPRESSION); }
         $if (i < 0 || i >= $cslf.ncmd) { $ret ERR_UC_PACKET_MALFORMED; }
         $var: Command c <- $cslf.cmd[i];
@@ -3998,6 +4047,15 @@ $impl: Ctl {
     }
     # REPORT: the completion of an item comes back (the profile and version update)
     $fn: report($cslf, lo: uint64, hi: uint64, c: &Completion) -> int64 {
+        # one caller at a time, and no waiting: the hooks reach this controller while other kernels hold their own locks
+        $var: uint64 held <- 0;
+        $unsafe { held <- __atomic_cas64__((&vctrl_busy) as ptr, 0, 1); }
+        $if (held != 0) { $ret ERR_UC_BACKPRESSURE; }
+        $var: int64 r <- $cslf.report_unlocked(lo, hi, c);
+        $unsafe { __atomic_store64__((&vctrl_busy) as ptr, 0); }
+        $ret r;
+    }
+    $fn: report_unlocked($cslf, lo: uint64, hi: uint64, c: &Completion) -> int64 {
         $if (!$cslf.authorized(lo, hi)) { $ret $cslf.deny(SCOPE_EXPRESSION); }
         $cslf.n.reports <- $cslf.n.reports + 1;
         $var: int64 w <- $cslf.find_work(c.work_id);
@@ -4136,6 +4194,15 @@ $impl: Ctl {
     }
     # DEVICE_EVENT: thermal, lost, pressure, drain, hot add, power; every event drops the cached placements and is a signed fact in the event log
     $fn: device_event($cslf, lo: uint64, hi: uint64, d: int64, kind: int64, value: int64) -> int64 {
+        # one caller at a time, and no waiting: the hooks reach this controller while other kernels hold their own locks
+        $var: uint64 held <- 0;
+        $unsafe { held <- __atomic_cas64__((&vctrl_busy) as ptr, 0, 1); }
+        $if (held != 0) { $ret ERR_UC_BACKPRESSURE; }
+        $var: int64 r <- $cslf.device_event_unlocked(lo, hi, d, kind, value);
+        $unsafe { __atomic_store64__((&vctrl_busy) as ptr, 0); }
+        $ret r;
+    }
+    $fn: device_event_unlocked($cslf, lo: uint64, hi: uint64, d: int64, kind: int64, value: int64) -> int64 {
         $if (!$cslf.authorized(lo, hi)) { $ret $cslf.deny(SCOPE_EXPRESSION); }
         $if (kind == EV_POWER_FAIL) { $ret $cslf.freeze(); }
         $if (kind == EV_POWER_OK) { $ret $cslf.thaw(); }
@@ -5235,7 +5302,7 @@ $impl: Ctl {
                 wn.hint_strict <- 0;
                 wn.task_group <- $cslf.party[caller].tenant;
                 wn.compilable <- 1;
-                $var: int64 slot <- $cslf.submit_node(&wn);
+                $var: int64 slot <- $cslf.submit_node_unlocked(&wn);
                 $if (slot < 0) { $ret ERR_UC_QUEUE_FULL; }
                 $cslf.submit_graph(slot, 1);
                 *ret <- $cslf.work[slot].work_id;

@@ -1,0 +1,30 @@
+# Hostile sizes, indexes and packet fields to the decision controller: each is refused with a status, none of them traps or changes a pool.
+$fn: main(int64 argc, ptr argv) -> int64 {
+    boot_ctl(61);
+    $var: int64 cpu <- add_cpu_dev(16, 2000, 64000000000, false);
+    $var: int64 bi <- ctl.bud_idx(cpu);
+    $if (bi < 0) { $ret 1; }
+    $var: int64 most <- 9223372036854775807;
+    $var: int64 before <- ctl.bud[bi].used;
+    $if (ctl.charge(bi, most) == 0) { $ret 2; }
+    $if (ctl.charge(bi, ctl.bud[bi].current + 1) == 0) { $ret 3; }
+    $if (ctl.charge(bi, 0 - 1) == 0) { $ret 4; }
+    $if (ctl.charge(bi, 0 - most) == 0) { $ret 5; }
+    $if (ctl.charge(0 - 1, 16) == 0 || ctl.charge(most, 16) == 0) { $ret 6; }
+    ctl.discharge(bi, 0 - most);
+    ctl.discharge(most, 16);
+    $if (ctl.bud[bi].used != before) { $ret 7; }
+    $if (ctl.charge(bi, 4096) != 0) { $ret 8; }
+    $if (ctl.charge(bi, most) == 0 || ctl.bud[bi].used != before + 4096) { $ret 9; }
+    ctl.discharge(bi, most);
+    $if (ctl.bud[bi].used != 0) { $ret 10; }
+    # the entries of the engine adapters
+    $if (ctrl_event_entry(0 - 1, 0, 0) != ERR_UC_PACKET_MALFORMED || ctrl_event_entry(most, most, most) != ERR_UC_PACKET_MALFORMED) { $ret 11; }
+    $if (ctrl_budget_entry(0 - 1, 100) != 100 || ctrl_budget_entry(most, 100) != 100 || ctrl_budget_entry(2, 0 - most) != 0) { $ret 12; }
+    $if (ctrl_budget_entry(2, most) < 0) { $ret 13; }
+    $if (ctl.fast_desc_set(0 - 1, 1) == 0 || ctl.fast_desc_set(most, 1) == 0) { $ret 14; }
+    $if (ctl.chain_set(16, 0) == 0 || ctl.chain_set(0, 0xFFFFFFFFFFFFFFFF) == 0) { $ret 15; }
+    $var: int64 i <- 0;
+    $while (i < 20000) { $var: int64 g <- ctrl_budget_entry(i % 11 - 1, most - i); $if (g < 0) { $ret 16; } $var: int64 o <- ctrl_poll_entry(); i <- i + 1; }
+    $ret 0;
+}
