@@ -1,0 +1,106 @@
+$lang: 6;
+# s08_adaptive_relu.vtra : survey 2402.09092, sections 4.2.9 to 4.2.35.
+
+$import: ./common;
+$import: ../../../../../../_base/container/math/piecewise/piecewise;
+
+# 4.2.9 parametric rectified exponential unit
+$fn: act_preu(x: float64, a: float64, b: float64) -> float64 { $if (x >= 0.0) { $ret a * x; } $ret a * x * act_exp(b * x); }
+# 4.2.10 randomly translational PReLU (variance 0.75^2); no offset at test time
+$fn: act_rt_prelu(x: float64, a: float64, sigma: float64, training: bool, state: &uint64) -> float64 {
+    $var: float64 b <- 0.0;
+    $if (training) { b <- sigma * act_randn(state); }
+    $if (x + b >= 0.0) { $ret x; }
+    $ret x / a;
+}
+# 4.2.11 probabilistic activation: g is the value of any activation; the ReLU form
+$fn: act_probact(g: float64, sigma: float64, state: &uint64) -> float64 { $ret g + sigma * act_randn(state); }
+$fn: act_probact_relu(x: float64, sigma: float64, state: &uint64) -> float64 { $ret act_probact(act_max(0.0, x), sigma, state); }
+# 4.2.11 chaotic injections of a value s into ReLU, variants 0 to 6 in the survey's order
+$fn: act_chaotic_injection(x: float64, s: float64, variant: uint8) -> float64 {
+    $var: float64 r <- act_max(x, 0.0);
+    $if (variant == 0) { $ret act_max(x + s, 0.0); }
+    $if (variant == 1) { $ret act_max(x * s, 0.0); }
+    $if (variant == 2) { $ret act_max(x + x * s, 0.0); }
+    $if (variant == 3) { $ret r + s; }
+    $if (variant == 4) { $ret r * s; }
+    $if (variant == 5) { $ret r + x * s; }
+    $ret r + r * s;
+}
+# 4.2.12 adaptive offset (b = c = 0.17): mean is the mean of the neuron's inputs
+$fn: act_aoaf(x: float64, mean: float64, b: float64, c: float64) -> float64 { $ret act_max(0.0, x - b * mean) + c * mean; }
+# 4.2.13 dynamic leaky ReLU and its exp form; mse is the test error of the previous epoch
+$fn: act_dlrelu(x: float64, a: float64, mse: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret a * mse * x; }
+$fn: act_exp_dlrelu(x: float64, mse: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret act_exp(-mse) * x; }
+# 4.2.14 dynamic ReLU: a is the midpoint of the batch's input range
+$fn: act_drelu_pw(a: float64) -> PiecewiseF64 { $ret act_pw_two(a, true, a, 0.0, 0.0, 1.0); }
+$fn: act_drelu(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_drelu_pw(a); $ret act_pw_eval(&pw, x); }
+# 4.2.15 flexible ReLU (both forms), 4.2.16 adaptive shifted ReLU, 4.2.17 StarReLU (a 0.8944, b -0.4472)
+$fn: act_frelu_pw(b: float64) -> PiecewiseF64 { $ret act_pw_two(0.0, true, b, 0.0, b, 1.0); }
+$fn: act_frelu(x: float64, b: float64) -> float64 { $var: PiecewiseF64 pw <- act_frelu_pw(b); $ret act_pw_eval(&pw, x); }
+$fn: act_frelu_shifted(x: float64, a: float64, b: float64) -> float64 { $ret act_max(x + a, 0.0) + b; }
+$fn: act_shilu(x: float64, a: float64, b: float64) -> float64 { $ret a * act_max(0.0, x) + b; }
+$fn: act_starrelu(x: float64, a: float64, b: float64) -> float64 { $var: float64 r <- act_max(x, 0.0); $ret a * r * r + b; }
+# 4.2.18 adaptive HardTanh: scale grows with the epochs
+$fn: act_adaptive_hardtanh(x: float64, scale: float64, b: float64) -> float64 { $ret act_clip(scale * (x - b), -1.0, 1.0); }
+# 4.2.19 attention-based ReLU (a 0.9, b 2.0)
+$fn: act_arelu(x: float64, a: float64, b: float64) -> float64 { $if (x >= 0.0) { $ret (1.0 + act_sigm(b)) * x; } $ret act_clip(a, 0.01, 0.99) * x; }
+# 4.2.20 dual parametric ReLU, 4.2.21 dual line (m -0.22), 4.2.22 piecewise linear unit
+$fn: act_dprelu_pw(a: float64, b: float64) -> PiecewiseF64 { $ret act_pw_two(0.0, true, 0.0, b, 0.0, a); }
+$fn: act_dprelu(x: float64, a: float64, b: float64) -> float64 { $var: PiecewiseF64 pw <- act_dprelu_pw(a, b); $ret act_pw_eval(&pw, x); }
+$fn: act_dual_line_pw(a: float64, b: float64, m: float64) -> PiecewiseF64 { $ret act_pw_two(0.0, true, m, b, m, a); }
+$fn: act_dual_line(x: float64, a: float64, b: float64, m: float64) -> float64 { $var: PiecewiseF64 pw <- act_dual_line_pw(a, b, m); $ret act_pw_eval(&pw, x); }
+$fn: act_pilu_pw(a: float64, b: float64, c: float64) -> PiecewiseF64 { $ret act_pw_two(c, true, c * (1.0 - b), b, c * (1.0 - a), a); }
+$fn: act_pilu(x: float64, a: float64, b: float64, c: float64) -> float64 { $var: PiecewiseF64 pw <- act_pilu_pw(a, b, c); $ret act_pw_eval(&pw, x); }
+# 4.2.23 dual parametric family: g is the value of any activation at x
+$fn: act_dpaf(x: float64, g: float64, a: float64, m: float64) -> float64 { $if (x >= 0.0) { $ret a * g + m; } $ret g + m; }
+# 4.2.24 fully parameterized activation: g1 and g2 are the values of the two functions at x
+$fn: act_fpaf(x: float64, g1: float64, g2: float64, a: float64, b: float64) -> float64 { $if (x >= 0.0) { $ret a * g1; } $ret b * g2; }
+# 4.2.25 elastic PReLU
+$fn: act_eprelu(x: float64, a: float64, alpha: float64, training: bool, state: &uint64) -> float64 {
+    $if (x < 0.0) { $ret x / a; }
+    $if (training) { $ret x * (1.0 - alpha + 2.0 * alpha * act_rand(state)); }
+    $ret x;
+}
+# 4.2.26 paired ReLU (a 0.5, c -0.5)
+$fn: act_paired_relu(x: float64, a: float64, b: float64, c: float64, d: float64) -> $list[float64] { $ret [act_max(a * x - b, 0.0), act_max(c * x - d, 0.0)]; }
+# 4.2.27 tent
+$fn: act_tent_pw(a: float64) -> PiecewiseF64 { $ret act_pw_tent(a); }
+$fn: act_pw_tent(a: float64) -> PiecewiseF64 {
+    $var: PiecewiseF64 pw <- act_pw_new();
+    pw.add_arm(act_pw_below(-a, true), PiecewiseArm::constant(0.0, 1));
+    pw.add_arm(act_pw_between(-a, 0.0, false, false), PiecewiseArm::linear(a, 1.0, 2));
+    pw.add_arm(act_pw_between(0.0, a, true, false), PiecewiseArm::linear(a, -1.0, 3));
+    pw.add_arm(act_pw_above(a, true), PiecewiseArm::constant(0.0, 4));
+    $ret pw;
+}
+$fn: act_tent(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_tent_pw(a); $ret act_pw_eval(&pw, x); }
+# 4.2.28 hat (a 2)
+$fn: act_hat_pw(a: float64) -> PiecewiseF64 {
+    $var: PiecewiseF64 pw <- act_pw_new();
+    pw.add_arm(act_pw_below(0.0, false), PiecewiseArm::constant(0.0, 1));
+    pw.add_arm(act_pw_between(0.0, a / 2.0, true, true), PiecewiseArm::linear(0.0, 1.0, 2));
+    pw.add_arm(act_pw_between(a / 2.0, a, false, true), PiecewiseArm::linear(a, -1.0, 3));
+    pw.add_arm(act_pw_above(a, false), PiecewiseArm::constant(0.0, 4));
+    $ret pw;
+}
+$fn: act_hat(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_hat_pw(a); $ret act_pw_eval(&pw, x); }
+# 4.2.29 ReLU memristor-like activation
+$fn: act_rmaf(x: float64, a: float64, b: float64, c: float64) -> float64 { $ret b / act_pow(0.25 * (1.0 + act_exp(-x)) + 0.75, c) * a * x; }
+# 4.2.30 parametric tanh linear unit
+$fn: act_ptelu(x: float64, a: float64, b: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret a * act_th(b * x); }
+# 4.2.31 tangent linear unit (a < 0), 4.2.32 PTaLU (a -0.75, b 1)
+$fn: act_ptalu(x: float64, a: float64, b: float64) -> float64 { $if (x >= b) { $ret x; } $if (x > a) { $ret act_th(x); } $ret act_th(a); }
+$fn: act_talu(x: float64, a: float64) -> float64 { $ret act_ptalu(x, a, 0.0); }
+# 4.2.33 TanhLU, 4.2.34 TeLU
+$fn: act_tanhlu(x: float64, a: float64, b: float64, c: float64) -> float64 { $ret a * act_th(b * x) + c * x; }
+$fn: act_telu(x: float64, a: float64) -> float64 {
+    $var: float64 e <- a * x;
+    $if (e < 0.0) { e <- act_exp(e) - 1.0; }
+    $ret x * act_th(e);
+}
+# 4.2.35 tanh based ReLU and its variant 2
+$fn: act_trelu(x: float64, b: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret act_th(b * x); }
+$fn: act_trelu2(x: float64, a: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret a * act_th(x); }
+
+$export: $all;

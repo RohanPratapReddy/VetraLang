@@ -1,0 +1,323 @@
+$lang: 6;
+# vision.vtra : padding, resizing, sampling and pixel shuffling.
+
+$import: ../../../../../../../../tools/vetrac/engines/math/calculus/grad/ag/ty::{ Tensor };
+$import: ../ops;
+$import: ../module::{ NnError };
+$import: ./util;
+$import: ./conv_pool;
+
+$const: uint8 F_PAD_CONSTANT <- 0;
+$const: uint8 F_PAD_REFLECT <- 1;
+$const: uint8 F_PAD_REPLICATE <- 2;
+$const: uint8 F_PAD_CIRCULAR <- 3;
+
+$const: uint8 F_NEAREST <- 0;
+$const: uint8 F_NEAREST_EXACT <- 1;
+$const: uint8 F_LINEAR <- 2;     # linear, bilinear or trilinear by the number of spatial axes
+$const: uint8 F_BICUBIC <- 3;
+$const: uint8 F_AREA <- 4;
+
+$const: uint8 F_GRID_ZEROS <- 0;
+$const: uint8 F_GRID_BORDER <- 1;
+$const: uint8 F_GRID_REFLECTION <- 2;
+
+# pad: (before, after) pairs, the last axis first
+$fn: f_pad(x: &Tensor, pad: &$list[int64], mode: uint8, value: float64) -> Result[Tensor, NnError] {
+    $var: uint64 rank <- x.shape.len();
+    $if (pad.len() % 2 != 0 || pad.len() / 2 > rank || x.data.len() == 0) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: $list[uint64] shape <- x.shape.clone();
+    $var: $list[int64] before <- [];
+    $var: uint64 a <- 0;
+    $while (a < rank) { before.push(0); a <- a + 1; }
+    $var: uint64 k <- 0;
+    $while (k < pad.len() // 2) {
+        a <- rank - 1 - k;
+        $var: int64 n <- shape[a] as int64 + pad[2 * k] + pad[2 * k + 1];
+        $if (n < 0) { $ret Err(NnError::ERR_NN_SHAPE); }
+        shape[a] <- n as uint64;
+        before[a] <- pad[2 * k];
+        k <- k + 1;
+    }
+    $var: Tensor y <- Tensor::zeros(shape);
+    $var: uint64 i <- 0;
+    $while (i < y.data.len()) {
+        $var: uint64 rest <- i;
+        $var: uint64 from <- 0;
+        $var: uint64 step <- 1;
+        $var: bool outside <- false;
+        a <- rank;
+        $while (a > 0) {
+            a <- a - 1;
+            $var: int64 n <- x.shape[a] as int64;
+            $var: int64 j <- (rest % y.shape[a]) as int64 - before[a];
+            rest <- rest // y.shape[a];
+            $if (j < 0 || j >= n) {
+                $if (mode == F_PAD_CONSTANT) { outside <- true; j <- 0; }
+                $elif (mode == F_PAD_REPLICATE) { $if (j < 0) { j <- 0; } $else { j <- n - 1; } }
+                $elif (mode == F_PAD_CIRCULAR) { j <- ((j % n) + n) % n; }
+                $else {
+                    $if (j < 0) { j <- -j; } $else { j <- 2 * (n - 1) - j; }
+                    $if (j < 0 || j >= n) { $ret Err(NnError::ERR_NN_SHAPE); }
+                }
+            }
+            from <- from + j as uint64 * step;
+            step <- step * x.shape[a];
+        }
+        $if (outside) { y.data[i] <- value; } $else { y.data[i] <- x.data[from]; }
+        i <- i + 1;
+    }
+    $ret Ok(y);
+}
+
+# the source indices and weights for one coordinate
+$struct: FTaps {
+    $list[int64] index;
+    $list[float64] weight;
+}
+
+$fn: f_cubic(t: float64) -> float64 {
+    $var: float64 a <- -0.75;
+    $var: float64 d <- fabs(t);
+    $if (d <= 1.0) { $ret (a + 2.0) * d * d * d - (a + 3.0) * d * d + 1.0; }
+    $if (d < 2.0) { $ret a * d * d * d - 5.0 * a * d * d + 8.0 * a * d - 4.0 * a; }
+    $ret 0.0;
+}
+
+$fn: f_taps(mode: uint8, at: float64) -> FTaps {
+    $if (mode == F_NEAREST) { $ret FTaps { index: [f_floor(at + 0.5)], weight: [1.0] }; }
+    $var: int64 low <- f_floor(at);
+    $var: float64 t <- at - low as float64;
+    $if (mode == F_LINEAR) { $ret FTaps { index: [low, low + 1], weight: [1.0 - t, t] }; }
+    $ret FTaps { index: [low - 1, low, low + 1, low + 2], weight: [f_cubic(t + 1.0), f_cubic(t), f_cubic(1.0 - t), f_cubic(2.0 - t)] };
+}
+
+$fn: f_clamp_index(i: int64, n: uint64) -> int64 {
+    $if (i < 0) { $ret 0; }
+    $if (i >= n as int64) { $ret n as int64 - 1; }
+    $ret i;
+}
+
+# x (batch, channels, spatial...); size: the output spatial sizes
+$fn: f_interpolate(x: &Tensor, size: &$list[uint64], mode: uint8, align_corners: bool) -> Result[Tensor, NnError] {
+    $var: uint64 rank <- x.shape.len();
+    $if (rank < 3 || rank > 5 || size.len() != rank - 2 || x.data.len() == 0) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: uint64 dims <- rank - 2;
+    $if (mode == F_AREA) { $ret f_values(f_adaptive(F_POOL_AVG, dims, x, size)); }
+    $var: $list[uint64] big <- f_spatial(x, dims);
+    $var: $list[uint64] small <- f_three(size, dims, 1);
+    $var: $list[FTaps] taps <- [];
+    $var: $list[uint64] first <- [];
+    $var: uint64 a <- 0;
+    $while (a < 3) {
+        first.push(taps.len());
+        $var: uint64 j <- 0;
+        $while (j < small[a]) {
+            $var: float64 ratio <- (big[a] as float64) / (small[a] as float64);
+            $var: float64 at <- (j as float64 + 0.5) * ratio - 0.5;
+            $if (align_corners && small[a] > 1) { at <- j as float64 * ((big[a] - 1) as float64) / ((small[a] - 1) as float64); }
+            $if (a < 3 - dims) { taps.push(FTaps { index: [0], weight: [1.0] }); }
+            $elif (mode == F_NEAREST) { taps.push(FTaps { index: [f_floor(j as float64 * ratio)], weight: [1.0] }); }
+            $elif (mode == F_NEAREST_EXACT) { taps.push(FTaps { index: [f_floor((j as float64 + 0.5) * ratio)], weight: [1.0] }); }
+            $else { taps.push(f_taps(mode, at)); }
+            j <- j + 1;
+        }
+        a <- a + 1;
+    }
+    $var: Tensor y <- Tensor::zeros(f_shape(x, x.shape[1], dims, &small));
+    $var: uint64 bv <- big[0] * big[1] * big[2];
+    $var: uint64 sv <- small[0] * small[1] * small[2];
+    $var: uint64 i <- 0;
+    $while (i < y.data.len()) {
+        $var: uint64 q <- i % sv;
+        $var: uint64 d <- first[0] + q // (small[1] * small[2]);
+        $var: uint64 h <- first[1] + (q // small[2]) % small[1];
+        $var: uint64 w <- first[2] + q % small[2];
+        $var: float64 sum <- 0.0;
+        $var: uint64 p <- 0;
+        $while (p < taps[d].index.len()) {
+            $var: uint64 r <- 0;
+            $while (r < taps[h].index.len()) {
+                $var: uint64 c <- 0;
+                $while (c < taps[w].index.len()) {
+                    $var: int64 zi <- f_clamp_index(taps[d].index[p], big[0]);
+                    $var: int64 yi <- f_clamp_index(taps[h].index[r], big[1]);
+                    $var: int64 xi <- f_clamp_index(taps[w].index[c], big[2]);
+                    $var: uint64 from <- (i // sv) * bv + (zi as uint64 * big[1] + yi as uint64) * big[2] + xi as uint64;
+                    sum <- sum + taps[d].weight[p] * taps[h].weight[r] * taps[w].weight[c] * x.data[from];
+                    c <- c + 1;
+                }
+                r <- r + 1;
+            }
+            p <- p + 1;
+        }
+        y.data[i] <- sum;
+        i <- i + 1;
+    }
+    $ret Ok(y);
+}
+$fn: f_upsample(x: &Tensor, size: &$list[uint64], mode: uint8, align_corners: bool) -> Result[Tensor, NnError] { $ret f_interpolate(x, size, mode, align_corners); }
+$fn: f_upsample_nearest(x: &Tensor, size: &$list[uint64]) -> Result[Tensor, NnError] { $ret f_interpolate(x, size, F_NEAREST, false); }
+$fn: f_upsample_bilinear(x: &Tensor, size: &$list[uint64]) -> Result[Tensor, NnError] { $ret f_interpolate(x, size, F_LINEAR, true); }
+
+# folds a position back into [low, high] as a mirror would
+$fn: f_mirror(v: float64, low: float64, high: float64) -> float64 {
+    $var: float64 span <- high - low;
+    $if (span <= 0.0) { $ret low; }
+    $var: float64 t <- v - low;
+    t <- t - (2.0 * span) * (f_floor(t / (2.0 * span)) as float64);
+    $if (t > span) { t <- 2.0 * span - t; }
+    $ret low + t;
+}
+
+# x (n, c, h, w) with grid (n, ho, wo, 2), or x (n, c, d, h, w) with grid (n, do, ho, wo, 3). Grid values lie in
+# [-1, 1] and are ordered (x, y) or (x, y, z). mode: F_NEAREST, F_LINEAR or F_BICUBIC (2d only).
+$fn: f_grid_sample(x: &Tensor, grid: &Tensor, mode: uint8, padding_mode: uint8, align_corners: bool) -> Result[Tensor, NnError] {
+    $var: uint64 rank <- x.shape.len();
+    $if ((rank != 4 && rank != 5) || grid.shape.len() != rank || grid.shape[0] != x.shape[0] || grid.shape[rank - 1] != rank - 2) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: uint64 dims <- rank - 2;
+    $if (dims == 3 && mode == F_BICUBIC) { $ret Err(NnError::ERR_NN_UNSUPPORTED); }
+    $var: $list[uint64] big <- f_spatial(x, dims);
+    $var: $list[uint64] small <- [];
+    $var: uint64 a <- 0;
+    $while (a < dims) { small.push(grid.shape[1 + a]); a <- a + 1; }
+    $var: $list[uint64] out_size <- f_three(&small, dims, 1);
+    $var: Tensor y <- Tensor::zeros(f_shape(x, x.shape[1], dims, &out_size));
+    $var: uint64 bv <- big[0] * big[1] * big[2];
+    $var: uint64 sv <- out_size[0] * out_size[1] * out_size[2];
+    $var: uint64 channels <- x.shape[1];
+    $var: uint64 i <- 0;
+    $while (i < y.data.len()) {
+        $var: uint64 n <- i // (channels * sv);
+        $var: $list[FTaps] taps <- [];
+        a <- 0;
+        $while (a < 3) {
+            $if (a < 3 - dims) { taps.push(FTaps { index: [0], weight: [1.0] }); }
+            $else {
+                # grid entries run x, y, z while the axes run z, y, x
+                $var: float64 g <- grid.data[(n * sv + i % sv) * dims + (2 - a)];
+                $var: float64 size <- big[a] as float64;
+                $var: float64 at <- (g + 1.0) * size / 2.0 - 0.5;
+                $var: float64 low <- -0.5;
+                $var: float64 high <- size - 0.5;
+                $if (align_corners) { at <- (g + 1.0) * (size - 1.0) / 2.0; low <- 0.0; high <- size - 1.0; }
+                $if (padding_mode == F_GRID_REFLECTION) { at <- f_mirror(at, low, high); }
+                $if (padding_mode != F_GRID_ZEROS) {
+                    $if (at < 0.0) { at <- 0.0; }
+                    $if (at > size - 1.0) { at <- size - 1.0; }
+                }
+                taps.push(f_taps(mode, at));
+            }
+            a <- a + 1;
+        }
+        $var: float64 sum <- 0.0;
+        $var: uint64 p <- 0;
+        $while (p < taps[0].index.len()) {
+            $var: uint64 r <- 0;
+            $while (r < taps[1].index.len()) {
+                $var: uint64 c <- 0;
+                $while (c < taps[2].index.len()) {
+                    $var: int64 zi <- taps[0].index[p];
+                    $var: int64 yi <- taps[1].index[r];
+                    $var: int64 xi <- taps[2].index[c];
+                    $if (padding_mode != F_GRID_ZEROS) { zi <- f_clamp_index(zi, big[0]); yi <- f_clamp_index(yi, big[1]); xi <- f_clamp_index(xi, big[2]); }
+                    $if (zi >= 0 && yi >= 0 && xi >= 0 && zi < big[0] as int64 && yi < big[1] as int64 && xi < big[2] as int64) {
+                        $var: uint64 from <- (i // sv) * bv + (zi as uint64 * big[1] + yi as uint64) * big[2] + xi as uint64;
+                        sum <- sum + taps[0].weight[p] * taps[1].weight[r] * taps[2].weight[c] * x.data[from];
+                    }
+                    c <- c + 1;
+                }
+                r <- r + 1;
+            }
+            p <- p + 1;
+        }
+        y.data[i] <- sum;
+        i <- i + 1;
+    }
+    $ret Ok(y);
+}
+
+# theta (n, 2, 3) with size (n, c, h, w), or (n, 3, 4) with size (n, c, d, h, w)
+$fn: f_affine_grid(theta: &Tensor, size: &$list[uint64], align_corners: bool) -> Result[Tensor, NnError] {
+    $if (size.len() != 4 && size.len() != 5) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: uint64 dims <- size.len() - 2;
+    $if (theta.data.len() != size[0] * dims * (dims + 1)) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: $list[uint64] shape <- [size[0]];
+    $var: uint64 points <- 1;
+    $var: uint64 a <- 0;
+    $while (a < dims) { shape.push(size[2 + a]); points <- points * size[2 + a]; a <- a + 1; }
+    shape.push(dims);
+    $var: Tensor y <- Tensor::zeros(shape);
+    $var: uint64 i <- 0;
+    $while (i < size[0] * points) {
+        # the base coordinate, x first
+        $var: $list[float64] base <- [];
+        $var: uint64 rest <- i % points;
+        a <- dims;
+        $while (a > 0) {
+            a <- a - 1;
+            $var: uint64 n <- size[2 + a];
+            $var: uint64 j <- rest % n;
+            rest <- rest // n;
+            $var: float64 v <- (2 * j + 1) as float64 / (n as float64) - 1.0;
+            $if (align_corners) { v <- 0.0; $if (n > 1) { v <- 2.0 * (j as float64) / ((n - 1) as float64) - 1.0; } }
+            base.push(v);
+        }
+        base.push(1.0);
+        $var: uint64 r <- 0;
+        $while (r < dims) {
+            $var: float64 s <- 0.0;
+            $var: uint64 c <- 0;
+            $while (c <= dims) { s <- s + theta.data[((i // points) * dims + r) * (dims + 1) + c] * base[c]; c <- c + 1; }
+            y.data[i * dims + r] <- s;
+            r <- r + 1;
+        }
+        i <- i + 1;
+    }
+    $ret Ok(y);
+}
+
+# moves x between (..., c * r * r, h, w) and (..., c, h * r, w * r)
+$fn: f_shuffle(x: &Tensor, factor: uint64, back: bool) -> Result[Tensor, NnError] {
+    $var: uint64 rank <- x.shape.len();
+    $var: uint64 r <- factor;
+    $if (rank < 3 || r == 0) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: uint64 c <- x.shape[rank - 3];
+    $var: uint64 h <- x.shape[rank - 2];
+    $var: uint64 w <- x.shape[rank - 1];
+    $var: $list[uint64] shape <- x.shape.clone();
+    $if (back) {
+        $if (h % r != 0 || w % r != 0) { $ret Err(NnError::ERR_NN_SHAPE); }
+        h <- h // r;
+        w <- w // r;
+        shape[rank - 3] <- c * r * r;
+        shape[rank - 2] <- h;
+        shape[rank - 1] <- w;
+    } $else {
+        $if (c % (r * r) != 0) { $ret Err(NnError::ERR_NN_SHAPE); }
+        c <- c // (r * r);
+        shape[rank - 3] <- c;
+        shape[rank - 2] <- h * r;
+        shape[rank - 1] <- w * r;
+    }
+    # c, h, w are now the sizes of the unshuffled side divided by r
+    $var: Tensor y <- Tensor::zeros(shape);
+    $var: uint64 block <- c * r * r * h * w;
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) {
+        $var: uint64 q <- i % block;
+        $var: uint64 channel <- q // (h * w);
+        $var: uint64 row <- (q // w) % h;
+        $var: uint64 col <- q % w;
+        $var: uint64 wide <- ((channel // (r * r)) * h * r + row * r + (channel // r) % r) * w * r + col * r + channel % r;
+        $var: uint64 start <- i - q;
+        $if (back) { y.data[start + q] <- x.data[start + wide]; }
+        $else { y.data[start + wide] <- x.data[start + q]; }
+        i <- i + 1;
+    }
+    $ret Ok(y);
+}
+$fn: f_pixel_shuffle(x: &Tensor, upscale_factor: uint64) -> Result[Tensor, NnError] { $ret f_shuffle(x, upscale_factor, false); }
+$fn: f_pixel_unshuffle(x: &Tensor, downscale_factor: uint64) -> Result[Tensor, NnError] { $ret f_shuffle(x, downscale_factor, true); }
+
+$export: $all;

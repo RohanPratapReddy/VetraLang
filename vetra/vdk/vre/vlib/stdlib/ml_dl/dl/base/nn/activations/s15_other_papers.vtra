@@ -1,0 +1,110 @@
+$lang: 6;
+# s15_other_papers.vtra : activations found only in the other six papers (mostly 2209.02681).
+
+$import: ./common;
+$import: ../../../../../../_base/container/math/piecewise/piecewise;
+
+$import: ./s02_silu_glu_softmax;
+# Gaussian radial function, inverse multiquadric, polyharmonic spline radial basis of order k
+$fn: act_gaussian(x: float64) -> float64 { $ret act_exp(-x * x); }
+$fn: act_inverse_multiquadric(x: float64, a: float64, b: float64) -> float64 { $ret 1.0 / sqrt((x - a) * (x - a) + b * b); }
+$fn: act_polyharmonic_unit(r: float64, k: uint64) -> float64 {
+    $var: float64 d <- fabs(r);
+    $if (d == 0.0) { $ret 0.0; }
+    $var: float64 p <- act_pow(d, k as float64);
+    $if (k % 2 == 0) { $ret p * act_log(d); }
+    $ret p;
+}
+$fn: act_polyharmonic_spline(x: float64, w: &$list[float64], c: &$list[float64], k: uint64) -> float64 {
+    $var: float64 s <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < w.len()) { s <- s + w[i] * act_polyharmonic_unit(x - c[i], k); i <- i + 1; }
+    $ret s;
+}
+# probabilistic maxout: unit i is drawn with softmax(lambda z) probabilities
+$fn: act_probout(z: &$list[float64], lambda: float64, state: &uint64) -> float64 {
+    $var: $list[float64] u <- [];
+    $var: uint64 i <- 0;
+    $while (i < z.len()) { u.push(lambda * z[i]); i <- i + 1; }
+    $var: $list[float64] p <- act_softmax_vec(&u);
+    $var: float64 r <- act_rand(state);
+    $var: float64 s <- 0.0;
+    i <- 0;
+    $while (i + 1 < p.len()) { s <- s + p[i]; $if (r < s) { $ret z[i]; } i <- i + 1; }
+    $ret z[z.len() - 1];
+}
+# Mittag-Leffler function E(alpha, beta), the base of the Mittag-Leffler fractional activations (series)
+$fn: act_mittag_leffler(x: float64, alpha: float64, beta: float64, terms: uint64) -> float64 {
+    $var: float64 s <- 0.0;
+    $var: float64 p <- 1.0;
+    $var: uint64 k <- 0;
+    $while (k < terms) {
+        $var: float64 g <- alpha * k as float64 + beta;
+        $if (g > 170.0) { $ret s; }
+        s <- s + p / act_ml_gamma(g);
+        p <- p * x;
+        k <- k + 1;
+    }
+    $ret s;
+}
+# gamma for positive arguments
+$fn: act_ml_gamma(x: float64) -> float64 {
+    $var: float64 y <- x;
+    $var: float64 f <- 1.0;
+    $while (y < 8.0) { f <- f * y; y <- y + 1.0; }
+    $var: float64 v <- 1.0 / (y * y);
+    $var: float64 t <- (1.0 / 12.0 - v * (1.0 / 360.0 - v * (1.0 / 1260.0 - v / 1680.0))) / y;
+    $ret act_exp((y - 0.5) * act_log(y) - y + 0.9189385332046727 + t) / f;
+}
+
+# complex activations; a complex number is [re, im]
+# split form: f_re and f_im are any real activation applied to the two parts
+$fn: act_complex_split(f_re: float64, f_im: float64) -> $list[float64] { $ret [f_re, f_im]; }
+# Kuroe and Taniguchi: each part x / (c + |x| / r)
+$fn: act_complex_kuroe(re: float64, im: float64, c: float64, r: float64) -> $list[float64] { $ret [re / (c + fabs(re) / r), im / (c + fabs(im) / r)]; }
+# Mobius transformation (a z + b) / (c z + d)
+$fn: act_complex_mobius(z: &$list[float64], a: &$list[float64], b: &$list[float64], c: &$list[float64], d: &$list[float64]) -> $list[float64] {
+    $var: float64 p <- a[0] * z[0] - a[1] * z[1] + b[0];
+    $var: float64 q <- a[0] * z[1] + a[1] * z[0] + b[1];
+    $var: float64 u <- c[0] * z[0] - c[1] * z[1] + d[0];
+    $var: float64 v <- c[0] * z[1] + c[1] * z[0] + d[1];
+    $var: float64 m <- u * u + v * v;
+    $ret [(p * u + q * v) / m, (q * u - p * v) / m];
+}
+# complex ReLU: z when both parts are non negative
+$fn: act_complex_relu(re: float64, im: float64) -> $list[float64] { $if (re >= 0.0 && im >= 0.0) { $ret [re, im]; } $ret [0.0, 0.0]; }
+# modReLU (named by the paper without a formula; the standard one is used): ReLU(|z| + b) z / |z|
+$fn: act_modrelu(re: float64, im: float64, b: float64) -> $list[float64] {
+    $var: float64 m <- sqrt(re * re + im * im);
+    $if (m == 0.0 || m + b <= 0.0) { $ret [0.0, 0.0]; }
+    $var: float64 s <- (m + b) / m;
+    $ret [s * re, s * im];
+}
+# cardioid (1 + cos(arg z)) z / 2; the paper prints it without the one half
+$fn: act_cardioid_gain(z_re: float64, z_im: float64) -> float64 {
+    $var: float64 m <- sqrt(z_re * z_re + z_im * z_im);
+    $if (m == 0.0) { $ret 0.0; }
+    $ret 1.0 + z_re / m;
+}
+$fn: act_cardioid(re: float64, im: float64) -> $list[float64] { $var: float64 g <- 0.5 * act_cardioid_gain(re, im); $ret [g * re, g * im]; }
+$fn: act_cardioid_printed(re: float64, im: float64) -> $list[float64] { $var: float64 g <- act_cardioid_gain(re, im); $ret [g * re, g * im]; }
+
+# quantized activations: binary sign, half wave Gaussian quantizer (ascending thresholds t, levels q),
+# PACT clipping with its uniform quantizer, and the straight through derivative
+$fn: act_binary_sign(x: float64) -> float64 { $if (x >= 0.0) { $ret 1.0; } $ret -1.0; }
+$fn: act_hwgq(x: float64, t: &$list[float64], q: &$list[float64]) -> float64 {
+    $if (x <= 0.0) { $ret 0.0; }
+    $var: float64 r <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < q.len()) { $if (x > t[i]) { r <- q[i]; } i <- i + 1; }
+    $ret r;
+}
+$fn: act_pact(x: float64, alpha: float64) -> float64 { $ret act_clip(x, 0.0, alpha); }
+$fn: act_pact_quantized(x: float64, alpha: float64, bits: uint64) -> float64 {
+    $var: float64 n <- act_pow(2.0, bits as float64) - 1.0;
+    $var: uint64 k <- (act_pact(x, alpha) * n / alpha + 0.5) as uint64;
+    $ret k as float64 * alpha / n;
+}
+$fn: act_ste_derivative(x: float64, low: float64, high: float64) -> float64 { $if (x >= low && x <= high) { $ret 1.0; } $ret 0.0; }
+
+$export: $all;

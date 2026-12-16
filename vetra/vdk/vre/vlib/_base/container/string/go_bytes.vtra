@@ -1,0 +1,413 @@
+$lang: 6;
+# go_bytes.vtra : the Go `bytes` package over byte lists. Offsets count bytes, -1 (0 - 1) means absent, and bytes that
+# are not valid UTF-8 are one rune each of value U+FFFD, as in Go. Results are copies. The *_seq forms return lists.
+$import: ./go_unicode;
+$import: ./string;
+
+$struct: BytesCut {
+    $list[uint8] before;
+    $list[uint8] after;
+    bool found;
+}
+$struct: BytesTrimmed {
+    $list[uint8] rest;
+    bool found;
+}
+
+$fn: bytes_sub(b: &$list[uint8], from: uint64, to: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: uint64 i <- from;
+    $while (i < to) { out.push(b[i]); i <- i + 1; }
+    $ret out;
+}
+$fn: bytes_clone(b: &$list[uint8]) -> $list[uint8] { $ret bytes_sub(b, 0, b.len()); }
+$fn: _bytes_at(b: &$list[uint8], sub: &$list[uint8], at: uint64) -> bool {
+    $if (at + sub.len() > b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < sub.len()) { $if (b[at + i] != sub[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _bytes_push(out: &mut $list[uint8], b: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { out.push(b[i]); i <- i + 1; }
+}
+# the rune at pos and its width
+$fn: _bytes_rune(b: &$list[uint8], pos: uint64) -> Utf8Rune {
+    $var: uint64 n <- utf8_rune_width_at(b, pos);
+    $if (n == 0) { $ret Utf8Rune { rune: UTF8_RUNE_ERROR, size: 1 }; }
+    $var: $list[uint8] one <- bytes_sub(b, pos, pos + n);
+    $ret utf8_decode_rune(&one);
+}
+$fn: _bytes_has_rune(set: &$list[uint8], r: uint32) -> bool {
+    $var: uint64 pos <- 0;
+    $while (pos < set.len()) {
+        $var: Utf8Rune d <- _bytes_rune(set, pos);
+        $if (d.rune == r) { $ret true; }
+        pos <- pos + d.size;
+    }
+    $ret false;
+}
+
+$fn: bytes_index(b: &$list[uint8], sub: &$list[uint8]) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i + sub.len() <= b.len()) { $if (_bytes_at(b, sub, i)) { $ret i as int64; } i <- i + 1; }
+    $ret 0 - 1;
+}
+$fn: bytes_last_index(b: &$list[uint8], sub: &$list[uint8]) -> int64 {
+    $if (sub.len() > b.len()) { $ret 0 - 1; }
+    $var: uint64 i <- b.len() - sub.len() + 1;
+    $while (i > 0) { i <- i - 1; $if (_bytes_at(b, sub, i)) { $ret i as int64; } }
+    $ret 0 - 1;
+}
+$fn: bytes_index_byte(b: &$list[uint8], c: uint8) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { $if (b[i] == c) { $ret i as int64; } i <- i + 1; }
+    $ret 0 - 1;
+}
+$fn: bytes_last_index_byte(b: &$list[uint8], c: uint8) -> int64 {
+    $var: uint64 i <- b.len();
+    $while (i > 0) { i <- i - 1; $if (b[i] == c) { $ret i as int64; } }
+    $ret 0 - 1;
+}
+$fn: bytes_index_rune(b: &$list[uint8], r: uint32) -> int64 {
+    $var: uint64 pos <- 0;
+    $while (pos < b.len()) {
+        $var: Utf8Rune d <- _bytes_rune(b, pos);
+        $if (d.rune == r) { $ret pos as int64; }
+        pos <- pos + d.size;
+    }
+    $ret 0 - 1;
+}
+$fn: bytes_index_any(b: &$list[uint8], chars: &$list[uint8]) -> int64 {
+    $var: uint64 pos <- 0;
+    $while (pos < b.len()) {
+        $var: Utf8Rune d <- _bytes_rune(b, pos);
+        $if (_bytes_has_rune(chars, d.rune)) { $ret pos as int64; }
+        pos <- pos + d.size;
+    }
+    $ret 0 - 1;
+}
+$fn: bytes_last_index_any(b: &$list[uint8], chars: &$list[uint8]) -> int64 {
+    $var: int64 found <- 0 - 1;
+    $var: uint64 pos <- 0;
+    $while (pos < b.len()) {
+        $var: Utf8Rune d <- _bytes_rune(b, pos);
+        $if (_bytes_has_rune(chars, d.rune)) { found <- pos as int64; }
+        pos <- pos + d.size;
+    }
+    $ret found;
+}
+$fn: bytes_index_func(b: &$list[uint8], pred: Fn(uint32) -> bool) -> int64 {
+    $var: uint64 pos <- 0;
+    $while (pos < b.len()) {
+        $var: Utf8Rune d <- _bytes_rune(b, pos);
+        $if (pred(d.rune)) { $ret pos as int64; }
+        pos <- pos + d.size;
+    }
+    $ret 0 - 1;
+}
+$fn: bytes_last_index_func(b: &$list[uint8], pred: Fn(uint32) -> bool) -> int64 {
+    $var: int64 found <- 0 - 1;
+    $var: uint64 pos <- 0;
+    $while (pos < b.len()) {
+        $var: Utf8Rune d <- _bytes_rune(b, pos);
+        $if (pred(d.rune)) { found <- pos as int64; }
+        pos <- pos + d.size;
+    }
+    $ret found;
+}
+
+$fn: bytes_contains(b: &$list[uint8], sub: &$list[uint8]) -> bool { $ret bytes_index(b, sub) >= 0; }
+$fn: bytes_contains_any(b: &$list[uint8], chars: &$list[uint8]) -> bool { $ret bytes_index_any(b, chars) >= 0; }
+$fn: bytes_contains_rune(b: &$list[uint8], r: uint32) -> bool { $ret bytes_index_rune(b, r) >= 0; }
+$fn: bytes_contains_func(b: &$list[uint8], pred: Fn(uint32) -> bool) -> bool { $ret bytes_index_func(b, pred) >= 0; }
+$fn: bytes_has_prefix(b: &$list[uint8], prefix: &$list[uint8]) -> bool { $ret _bytes_at(b, prefix, 0); }
+$fn: bytes_has_suffix(b: &$list[uint8], suffix: &$list[uint8]) -> bool {
+    $ret suffix.len() <= b.len() && _bytes_at(b, suffix, b.len() - suffix.len());
+}
+$fn: bytes_count(b: &$list[uint8], sub: &$list[uint8]) -> uint64 {
+    $if (sub.len() == 0) { $ret utf8_rune_count(b) + 1; }
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (i + sub.len() <= b.len()) {
+        $if (_bytes_at(b, sub, i)) { n <- n + 1; i <- i + sub.len(); } $else { i <- i + 1; }
+    }
+    $ret n;
+}
+$fn: bytes_compare(a: &$list[uint8], b: &$list[uint8]) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < a.len() && i < b.len()) {
+        $if (a[i] < b[i]) { $ret 0 - 1; }
+        $if (a[i] > b[i]) { $ret 1; }
+        i <- i + 1;
+    }
+    $if (a.len() < b.len()) { $ret 0 - 1; }
+    $if (a.len() > b.len()) { $ret 1; }
+    $ret 0;
+}
+$fn: bytes_equal(a: &$list[uint8], b: &$list[uint8]) -> bool { $ret a.len() == b.len() && _bytes_at(a, b, 0); }
+$fn: _bytes_fold(r: uint32) -> uint32 { $ret unicode_to_lower(unicode_to_upper(r)); }
+$fn: bytes_equal_fold(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $while (i < a.len() && j < b.len()) {
+        $var: Utf8Rune x <- _bytes_rune(a, i);
+        $var: Utf8Rune y <- _bytes_rune(b, j);
+        $if (_bytes_fold(x.rune) != _bytes_fold(y.rune)) { $ret false; }
+        i <- i + x.size;
+        j <- j + y.size;
+    }
+    $ret i == a.len() && j == b.len();
+}
+
+$fn: bytes_cut(b: &$list[uint8], sep: &$list[uint8]) -> BytesCut {
+    $var: int64 at <- bytes_index(b, sep);
+    $if (at < 0) { $ret BytesCut { before: bytes_clone(b), after: $list[uint8]::new(), found: false }; }
+    $ret BytesCut { before: bytes_sub(b, 0, at as uint64), after: bytes_sub(b, (at as uint64) + sep.len(), b.len()), found: true };
+}
+$fn: bytes_cut_prefix(b: &$list[uint8], prefix: &$list[uint8]) -> BytesTrimmed {
+    $if (!bytes_has_prefix(b, prefix)) { $ret BytesTrimmed { rest: bytes_clone(b), found: false }; }
+    $ret BytesTrimmed { rest: bytes_sub(b, prefix.len(), b.len()), found: true };
+}
+$fn: bytes_cut_suffix(b: &$list[uint8], suffix: &$list[uint8]) -> BytesTrimmed {
+    $if (!bytes_has_suffix(b, suffix)) { $ret BytesTrimmed { rest: bytes_clone(b), found: false }; }
+    $ret BytesTrimmed { rest: bytes_sub(b, 0, b.len() - suffix.len()), found: true };
+}
+$fn: bytes_trim_prefix(b: &$list[uint8], prefix: &$list[uint8]) -> $list[uint8] { $var: BytesTrimmed t <- bytes_cut_prefix(b, prefix); $ret t.rest; }
+$fn: bytes_trim_suffix(b: &$list[uint8], suffix: &$list[uint8]) -> $list[uint8] { $var: BytesTrimmed t <- bytes_cut_suffix(b, suffix); $ret t.rest; }
+
+# keep_sep leaves the separator on the piece it ended; n < 0 means every piece
+$fn: _bytes_split(b: &$list[uint8], sep: &$list[uint8], n: int64, keep_sep: bool) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] out <- $list[$list[uint8]]::new();
+    $if (n == 0) { $ret out; }
+    $var: uint64 start <- 0;
+    $var: uint64 i <- 0;
+    # an empty separator splits after every rune
+    $if (sep.len() == 0) {
+        $while (start < b.len() && (n < 0 || out.len() + 1 < (n as uint64))) {
+            $var: Utf8Rune d <- _bytes_rune(b, start);
+            out.push(bytes_sub(b, start, start + d.size));
+            start <- start + d.size;
+        }
+        $if (start < b.len()) { out.push(bytes_sub(b, start, b.len())); }
+        $ret out;
+    }
+    $while (i + sep.len() <= b.len() && (n < 0 || out.len() + 1 < (n as uint64))) {
+        $if (_bytes_at(b, sep, i)) {
+            $var: uint64 end <- i;
+            $if (keep_sep) { end <- i + sep.len(); }
+            out.push(bytes_sub(b, start, end));
+            i <- i + sep.len();
+            start <- i;
+        } $else {
+            i <- i + 1;
+        }
+    }
+    out.push(bytes_sub(b, start, b.len()));
+    $ret out;
+}
+$fn: bytes_split(b: &$list[uint8], sep: &$list[uint8]) -> $list[$list[uint8]] { $ret _bytes_split(b, sep, 0 - 1, false); }
+$fn: bytes_split_n(b: &$list[uint8], sep: &$list[uint8], n: int64) -> $list[$list[uint8]] { $ret _bytes_split(b, sep, n, false); }
+$fn: bytes_split_after(b: &$list[uint8], sep: &$list[uint8]) -> $list[$list[uint8]] { $ret _bytes_split(b, sep, 0 - 1, true); }
+$fn: bytes_split_after_n(b: &$list[uint8], sep: &$list[uint8], n: int64) -> $list[$list[uint8]] { $ret _bytes_split(b, sep, n, true); }
+$fn: bytes_split_seq(b: &$list[uint8], sep: &$list[uint8]) -> $list[$list[uint8]] { $ret bytes_split(b, sep); }
+$fn: bytes_split_after_seq(b: &$list[uint8], sep: &$list[uint8]) -> $list[$list[uint8]] { $ret bytes_split_after(b, sep); }
+$fn: bytes_fields_func(b: &$list[uint8], pred: Fn(uint32) -> bool) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] out <- $list[$list[uint8]]::new();
+    $var: uint64 start <- 0;
+    $var: uint64 pos <- 0;
+    $while (pos < b.len()) {
+        $var: Utf8Rune d <- _bytes_rune(b, pos);
+        $if (pred(d.rune)) {
+            $if (pos > start) { out.push(bytes_sub(b, start, pos)); }
+            start <- pos + d.size;
+        }
+        pos <- pos + d.size;
+    }
+    $if (b.len() > start) { out.push(bytes_sub(b, start, b.len())); }
+    $ret out;
+}
+$fn: bytes_fields(b: &$list[uint8]) -> $list[$list[uint8]] { $ret bytes_fields_func(b, unicode_is_space); }
+$fn: bytes_fields_seq(b: &$list[uint8]) -> $list[$list[uint8]] { $ret bytes_fields(b); }
+$fn: bytes_fields_func_seq(b: &$list[uint8], pred: Fn(uint32) -> bool) -> $list[$list[uint8]] { $ret bytes_fields_func(b, pred); }
+$fn: bytes_lines(b: &$list[uint8]) -> $list[$list[uint8]] {
+    $var: $list[uint8] nl <- $list[uint8]::new();
+    nl.push(10);
+    $var: $list[$list[uint8]] out <- bytes_split_after(b, &nl);
+    $if (out.len() > 0 && out[out.len() - 1].len() == 0) { out.pop(); }
+    $ret out;
+}
+$fn: bytes_join(parts: &$list[$list[uint8]], sep: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $if (i > 0) { _bytes_push(&mut out, sep); }
+        $var: $list[uint8] part <- parts[i];
+        _bytes_push(&mut out, &part);
+        i <- i + 1;
+    }
+    $ret out;
+}
+$fn: bytes_runes(b: &$list[uint8]) -> $list[uint32] {
+    $var: $list[uint32] out <- $list[uint32]::new();
+    $var: uint64 pos <- 0;
+    $while (pos < b.len()) {
+        $var: Utf8Rune d <- _bytes_rune(b, pos);
+        out.push(d.rune);
+        pos <- pos + d.size;
+    }
+    $ret out;
+}
+
+# a mapping result below zero drops the rune
+$fn: bytes_map(mapping: Fn(uint32) -> int64, b: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: uint64 pos <- 0;
+    $while (pos < b.len()) {
+        $var: Utf8Rune d <- _bytes_rune(b, pos);
+        $var: int64 r <- mapping(d.rune);
+        $if (r >= 0) { utf8_append_rune(&mut out, r as uint32); }
+        pos <- pos + d.size;
+    }
+    $ret out;
+}
+# kind: 0 lower, 1 upper, 2 title
+$fn: _bytes_case(b: &$list[uint8], turkic: bool, kind: uint8) -> $list[uint8] {
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: uint64 pos <- 0;
+    $while (pos < b.len()) {
+        $var: Utf8Rune d <- _bytes_rune(b, pos);
+        $var: uint32 c <- d.rune;
+        $if (turkic && kind == 0 && c == 73) { c <- 305; }
+        $elif (turkic && kind == 0 && c == 304) { c <- 105; }
+        $elif (turkic && kind != 0 && c == 105) { c <- 304; }
+        $elif (kind == 0) { c <- unicode_to_lower(c); }
+        $elif (kind == 1) { c <- unicode_to_upper(c); }
+        $else { c <- unicode_to_title(c); }
+        utf8_append_rune(&mut out, c);
+        pos <- pos + d.size;
+    }
+    $ret out;
+}
+$fn: bytes_to_lower(b: &$list[uint8]) -> $list[uint8] { $ret _bytes_case(b, false, 0); }
+$fn: bytes_to_upper(b: &$list[uint8]) -> $list[uint8] { $ret _bytes_case(b, false, 1); }
+$fn: bytes_to_title(b: &$list[uint8]) -> $list[uint8] { $ret _bytes_case(b, false, 2); }
+$fn: bytes_to_lower_special(turkic: bool, b: &$list[uint8]) -> $list[uint8] { $ret _bytes_case(b, turkic, 0); }
+$fn: bytes_to_upper_special(turkic: bool, b: &$list[uint8]) -> $list[uint8] { $ret _bytes_case(b, turkic, 1); }
+$fn: bytes_to_title_special(turkic: bool, b: &$list[uint8]) -> $list[uint8] { $ret _bytes_case(b, turkic, 2); }
+# title case of the first letter of each word
+$fn: bytes_title(b: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: bool start <- true;
+    $var: uint64 pos <- 0;
+    $while (pos < b.len()) {
+        $var: Utf8Rune d <- _bytes_rune(b, pos);
+        $var: uint32 c <- d.rune;
+        $if (start) { utf8_append_rune(&mut out, unicode_to_title(c)); } $else { utf8_append_rune(&mut out, c); }
+        start <- !(unicode_is_letter(c) || unicode_is_number(c) || c == 95 || (c >= 128 && !unicode_is_space(c)));
+        pos <- pos + d.size;
+    }
+    $ret out;
+}
+$fn: bytes_to_valid_utf8(b: &$list[uint8], replacement: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: bool bad <- false;
+    $var: uint64 pos <- 0;
+    $while (pos < b.len()) {
+        $var: uint64 n <- utf8_rune_width_at(b, pos);
+        $if (n == 0) {
+            $if (!bad) { _bytes_push(&mut out, replacement); }
+            bad <- true;
+            pos <- pos + 1;
+        } $else {
+            $var: uint64 j <- 0;
+            $while (j < n) { out.push(b[pos + j]); j <- j + 1; }
+            bad <- false;
+            pos <- pos + n;
+        }
+    }
+    $ret out;
+}
+
+$fn: bytes_repeat(b: &$list[uint8], count: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: uint64 i <- 0;
+    $while (i < count) { _bytes_push(&mut out, b); i <- i + 1; }
+    $ret out;
+}
+$fn: bytes_replace(b: &$list[uint8], old: &$list[uint8], new_bytes: &$list[uint8], n: int64) -> $list[uint8] {
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: int64 done <- 0;
+    $var: uint64 i <- 0;
+    $while (i < b.len()) {
+        $var: bool here <- (n < 0 || done < n) && _bytes_at(b, old, i);
+        $if (here && old.len() > 0) {
+            _bytes_push(&mut out, new_bytes);
+            i <- i + old.len();
+            done <- done + 1;
+        } $else {
+            # an empty old matches before each rune
+            $var: uint64 step <- 1;
+            $if (here) {
+                _bytes_push(&mut out, new_bytes);
+                done <- done + 1;
+            }
+            $if (old.len() == 0) { $var: Utf8Rune d <- _bytes_rune(b, i); step <- d.size; }
+            $var: uint64 j <- 0;
+            $while (j < step) { out.push(b[i + j]); j <- j + 1; }
+            i <- i + step;
+        }
+    }
+    $if (old.len() == 0 && (n < 0 || done < n)) { _bytes_push(&mut out, new_bytes); }
+    $ret out;
+}
+$fn: bytes_replace_all(b: &$list[uint8], old: &$list[uint8], new_bytes: &$list[uint8]) -> $list[uint8] { $ret bytes_replace(b, old, new_bytes, 0 - 1); }
+
+# drops runes from the chosen ends while the predicate holds
+$fn: _bytes_trim(b: &$list[uint8], pred: Fn(uint32) -> bool, at_start: bool, at_end: bool) -> $list[uint8] {
+    $var: uint64 from <- 0;
+    $var: uint64 to <- b.len();
+    $if (at_start) {
+        $while (from < to) {
+            $var: Utf8Rune d <- _bytes_rune(b, from);
+            $if (!pred(d.rune)) { $break; }
+            from <- from + d.size;
+        }
+    }
+    $if (at_end) {
+        $while (to > from) {
+            $var: $list[uint8] head <- bytes_sub(b, from, to);
+            $var: Utf8Rune d <- utf8_decode_last_rune(&head);
+            $if (!pred(d.rune)) { $break; }
+            to <- to - d.size;
+        }
+    }
+    $ret bytes_sub(b, from, to);
+}
+$fn: bytes_trim_func(b: &$list[uint8], pred: Fn(uint32) -> bool) -> $list[uint8] { $ret _bytes_trim(b, pred, true, true); }
+$fn: bytes_trim_left_func(b: &$list[uint8], pred: Fn(uint32) -> bool) -> $list[uint8] { $ret _bytes_trim(b, pred, true, false); }
+$fn: bytes_trim_right_func(b: &$list[uint8], pred: Fn(uint32) -> bool) -> $list[uint8] { $ret _bytes_trim(b, pred, false, true); }
+$fn: bytes_trim_space(b: &$list[uint8]) -> $list[uint8] { $ret _bytes_trim(b, unicode_is_space, true, true); }
+$fn: _bytes_cut_set(b: &$list[uint8], cutset: &$list[uint8], at_start: bool, at_end: bool) -> $list[uint8] {
+    $var: uint64 from <- 0;
+    $var: uint64 to <- b.len();
+    $if (at_start) {
+        $while (from < to) {
+            $var: Utf8Rune d <- _bytes_rune(b, from);
+            $if (!_bytes_has_rune(cutset, d.rune)) { $break; }
+            from <- from + d.size;
+        }
+    }
+    $if (at_end) {
+        $while (to > from) {
+            $var: $list[uint8] head <- bytes_sub(b, from, to);
+            $var: Utf8Rune d <- utf8_decode_last_rune(&head);
+            $if (!_bytes_has_rune(cutset, d.rune)) { $break; }
+            to <- to - d.size;
+        }
+    }
+    $ret bytes_sub(b, from, to);
+}
+$fn: bytes_trim(b: &$list[uint8], cutset: &$list[uint8]) -> $list[uint8] { $ret _bytes_cut_set(b, cutset, true, true); }
+$fn: bytes_trim_left(b: &$list[uint8], cutset: &$list[uint8]) -> $list[uint8] { $ret _bytes_cut_set(b, cutset, true, false); }
+$fn: bytes_trim_right(b: &$list[uint8], cutset: &$list[uint8]) -> $list[uint8] { $ret _bytes_cut_set(b, cutset, false, true); }

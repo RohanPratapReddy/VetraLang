@@ -1,0 +1,218 @@
+$lang: 6;
+# s14_spline_msrf.vtra : survey 2402.09092, sections 4.52 to 4.57.
+
+$import: ./common;
+$import: ../../../../../../_base/container/math/piecewise/piecewise;
+
+$import: ./s02_silu_glu_softmax;
+$import: ./s13_blending_pade;
+# 4.52 OPAU bases: 0 Chebyshev first kind, 1 second kind, 2 Laguerre, 3 Legendre, 4 probabilist's Hermite, 5 physicist's Hermite
+$fn: act_opau_basis(x: float64, count: uint64, kind: uint8) -> $list[float64] {
+    $if (kind == 0) { $ret act_orthogonal_basis(x, count, 0); }
+    $if (kind == 3) { $ret act_orthogonal_basis(x, count, 1); }
+    $if (kind == 5) { $ret act_orthogonal_basis(x, count, 2); }
+    $var: $list[float64] p <- [1.0];
+    $if (count < 2) { $ret p; }
+    $if (kind == 1) { p.push(2.0 * x); } $elif (kind == 2) { p.push(1.0 - x); } $else { p.push(x); }
+    $var: uint64 k <- 1;
+    $while (k + 1 < count) {
+        $var: float64 n <- k as float64;
+        $if (kind == 1) { p.push(2.0 * x * p[k] - p[k - 1]); }
+        $elif (kind == 2) { p.push(((2.0 * n + 1.0 - x) * p[k] - n * p[k - 1]) / (n + 1.0)); }
+        $else { p.push(x * p[k] - n * p[k - 1]); }
+        k <- k + 1;
+    }
+    $ret p;
+}
+# a = a0..am, b = b1..bn; safe uses absolute weights and terms
+$fn: act_opau_sum(x: float64, a: &$list[float64], b: &$list[float64], kind: uint8, safe: bool) -> float64 {
+    $var: uint64 count <- a.len();
+    $if (b.len() + 1 > count) { count <- b.len() + 1; }
+    $var: $list[float64] r <- act_opau_basis(x, count, kind);
+    $var: float64 top <- 0.0;
+    $var: uint64 j <- 0;
+    $while (j < a.len()) { top <- top + a[j] * r[j]; j <- j + 1; }
+    $var: float64 bottom <- 1.0;
+    j <- 0;
+    $while (j < b.len()) {
+        $if (safe) { bottom <- bottom + fabs(b[j]) * fabs(r[j + 1]); } $else { bottom <- bottom + b[j] * r[j + 1]; }
+        j <- j + 1;
+    }
+    $ret top / bottom;
+}
+$fn: act_opau(x: float64, a: &$list[float64], b: &$list[float64], kind: uint8) -> float64 { $ret act_opau_sum(x, a, b, kind, false); }
+$fn: act_opau_safe(x: float64, a: &$list[float64], b: &$list[float64], kind: uint8) -> float64 { $ret act_opau_sum(x, a, b, kind, true); }
+# 4.53 spline activation: knots q at x0 + h i (4 or more), cubic through the nearest knot and 3 to its right
+$fn: act_spline(x: float64, q: &$list[float64], x0: float64, h: float64) -> float64 {
+    $var: float64 p <- (x - x0) / h;
+    $var: uint64 i <- 0;
+    $if (p > 0.0) { i <- p as uint64; }
+    $if (i + 4 > q.len()) { i <- q.len() - 4; }
+    $var: float64 t <- p - i as float64;
+    $ret q[i] * (t - 1.0) * (t - 2.0) * (t - 3.0) / -6.0 + q[i + 1] * t * (t - 2.0) * (t - 3.0) / 2.0 + q[i + 2] * t * (t - 1.0) * (t - 3.0) / -2.0 + q[i + 3] * t * (t - 1.0) * (t - 2.0) / 6.0;
+}
+# piecewise polynomial activation: ascending points q, four coefficients for each of the q.len() + 1 pieces
+$fn: act_ppaf_pw(q: &$list[float64], coef: &$list[float64]) -> PiecewiseF64 {
+    $var: PiecewiseF64 pw <- act_pw_new();
+    pw.add_arm(act_pw_below(q[0], false), PiecewiseArm::poly3(coef[0], coef[1], coef[2], coef[3], 1));
+    $var: uint64 i <- 1;
+    $while (i < q.len()) {
+        pw.add_arm(act_pw_between(q[i - 1], q[i], true, false), PiecewiseArm::poly3(coef[4 * i], coef[4 * i + 1], coef[4 * i + 2], coef[4 * i + 3], (i + 1) as uint32));
+        i <- i + 1;
+    }
+    $var: uint64 n <- 4 * q.len();
+    pw.add_arm(act_pw_above(q[q.len() - 1], true), PiecewiseArm::poly3(coef[n], coef[n + 1], coef[n + 2], coef[n + 3], (q.len() + 1) as uint32));
+    $ret pw;
+}
+$fn: act_ppaf(x: float64, q: &$list[float64], coef: &$list[float64]) -> float64 { $var: PiecewiseF64 pw <- act_ppaf_pw(q, coef); $ret act_pw_eval(&pw, x); }
+# zeroth order form: k / m from q_k up to q_{k+1}, with m points
+$fn: act_ppaf_step(x: float64, q: &$list[float64]) -> float64 {
+    $var: uint64 k <- 0;
+    $while (k < q.len() && x >= q[k]) { k <- k + 1; }
+    $ret k as float64 / q.len() as float64;
+}
+# linear splines as one hidden ReLU layer
+$fn: act_relu_spline(x: float64, a: &$list[float64], b: &$list[float64], c: &$list[float64]) -> float64 {
+    $var: float64 r <- 0.0;
+    $var: uint64 k <- 0;
+    $while (k < a.len()) { r <- r + a[k] * act_max(b[k] * x + c[k], 0.0); k <- k + 1; }
+    $ret r;
+}
+# 4.54 truncated Gaussian unit: mean of N(z, sigma^2) cut to [lo, hi]. The printed denominator has the reverse sign.
+$fn: act_normal_pdf(x: float64) -> float64 { $ret act_exp(-x * x / 2.0) / sqrt(2.0 * ACT_PI); }
+$fn: act_trug(x: float64, lo: float64, hi: float64, sigma: float64) -> float64 {
+    $var: float64 u <- (lo - x) / sigma;
+    $var: float64 v <- (hi - x) / sigma;
+    $ret x + sigma * (act_normal_pdf(u) - act_normal_pdf(v)) / (act_phi(v) - act_phi(u));
+}
+$fn: act_trug_printed(x: float64, lo: float64, hi: float64, sigma: float64) -> float64 { $ret 2.0 * x - act_trug(x, lo, hi, sigma); }
+
+# 4.55 mollified square root family, eps > 0 small
+$fn: act_msrf_abs(x: float64, eps: float64) -> float64 { $ret sqrt(x * x + eps); }
+$fn: act_squareplus(x: float64, eps: float64) -> float64 { $ret 0.5 * (x + act_msrf_abs(x, eps)); }
+$fn: act_stepplus(x: float64, eps: float64) -> float64 { $ret 0.5 * (1.0 + x / act_msrf_abs(x, eps)); }
+$fn: act_bipolarplus(x: float64, eps: float64) -> float64 { $ret x / act_msrf_abs(x, eps); }
+# LReLUPlus; SMU-1 is the same with eps = mu^2
+$fn: act_lreluplus(x: float64, a: float64, eps: float64) -> float64 { $ret 0.5 * (x + a * x + act_msrf_abs((1.0 - a) * x, eps)); }
+$fn: act_smu1(x: float64, a: float64, mu: float64) -> float64 { $ret act_lreluplus(x, a, mu * mu); }
+$fn: act_vreluplus(x: float64, eps: float64) -> float64 { $ret act_msrf_abs(x, eps); }
+$fn: act_softshrinkplus(x: float64, a: float64, eps: float64) -> float64 { $ret x + 0.5 * (act_msrf_abs(x - a, eps) - act_msrf_abs(x + a, eps)); }
+$fn: act_panplus(x: float64, a: float64, eps: float64) -> float64 { $ret -a + 0.5 * (act_msrf_abs(x - a, eps) + act_msrf_abs(x + a, eps)); }
+$fn: act_breluplus(x: float64, eps: float64) -> float64 { $ret 0.5 * (1.0 + act_msrf_abs(x, eps) - act_msrf_abs(x - 1.0, eps)); }
+# the one half goes with the second term (slope a outside [-t, t], 1 inside)
+$fn: act_sreluplus(x: float64, a: float64, t: float64, eps: float64) -> float64 { $ret a * x + 0.5 * (a - 1.0) * (act_msrf_abs(x - t, eps) - act_msrf_abs(x + t, eps)); }
+$fn: act_hardtanhplus(x: float64, eps: float64) -> float64 { $ret 0.5 * (act_msrf_abs(x + 1.0, eps) - act_msrf_abs(x - 1.0, eps)); }
+$fn: act_hardshrinkplus(x: float64, a: float64, eps: float64) -> float64 { $ret x * (1.0 + 0.5 * ((x - a) / act_msrf_abs(x - a, eps) - (x + a) / act_msrf_abs(x + a, eps))); }
+$fn: act_melu_unit_plus(x: float64, b: float64, c: float64, eps: float64) -> float64 { $var: float64 u <- c - act_msrf_abs(x - b, eps); $ret 0.5 * (u + act_msrf_abs(u, eps)); }
+$fn: act_meluplus(x: float64, prelu_a: float64, a: &$list[float64], b: &$list[float64], c: &$list[float64], eps: float64) -> float64 {
+    $var: float64 r <- act_lreluplus(x, 1.0 / prelu_a, eps);
+    $var: uint64 j <- 0;
+    $while (j < a.len()) { r <- r + a[j] * act_melu_unit_plus(x, b[j], c[j], eps); j <- j + 1; }
+    $ret r;
+}
+# TSAFPlus on the corrected trapezoid, and as printed
+$fn: act_tsafplus(x: float64, a: float64, b: float64, c: float64, eps: float64) -> float64 {
+    $ret (act_squareplus(x - a + c, eps) - act_squareplus(x - a, eps) - act_squareplus(x - b, eps) + act_squareplus(x - b - c, eps)) / c;
+}
+$fn: act_tsafplus_printed(x: float64, a: float64, b: float64, c: float64, eps: float64) -> float64 {
+    $ret (act_msrf_abs(x - a + c, eps) + fabs(x - a) + fabs(x + b - c) - fabs(x - b)) / c;
+}
+# ELUPlus (the negative part needs a minus to smooth ELU; the printed plus is kept too)
+$fn: act_eluplus(x: float64, a: float64, eps: float64) -> float64 { $var: float64 u <- (act_exp(x) - 1.0) / a; $ret act_squareplus(x, eps) + 0.5 * (u - act_msrf_abs(u, eps)); }
+$fn: act_eluplus_printed(x: float64, a: float64, eps: float64) -> float64 { $ret act_squareplus(x, eps) + act_squareplus((act_exp(x) - 1.0) / a, eps); }
+$fn: act_swishplus(x: float64, eps: float64) -> float64 { $ret x * act_stepplus(x, eps); }
+# MishPlus: BipolarPlus of SquarePlus, as the text describes; the formula nests BipolarPlus twice
+$fn: act_mishplus(x: float64, eps: float64) -> float64 { $ret x * act_bipolarplus(act_squareplus(x, eps), eps); }
+$fn: act_mishplus_printed(x: float64, eps: float64) -> float64 { $ret x * act_bipolarplus(act_bipolarplus(x, eps), eps); }
+$fn: act_logishplus(x: float64, eps: float64) -> float64 { $ret x * act_log(1.0 + act_stepplus(x, eps)); }
+$fn: act_softsignplus(x: float64, eps: float64) -> float64 { $ret x / (1.0 + act_msrf_abs(x, eps)); }
+$fn: act_signreluplus(x: float64, eps: float64) -> float64 { $ret act_squareplus(x, eps) + 0.5 * (x - act_msrf_abs(x, eps)) / act_msrf_abs(1.0 - x, eps); }
+
+# 4.56.1 variable activation function (also AFU): unit input, then the blend of the unit outputs plus a0
+$fn: act_vaf_input(x: float64, b: float64, c: float64) -> float64 { $ret b * x + c; }
+$fn: act_vaf(g: &$list[float64], a: &$list[float64], a0: float64) -> float64 { $ret a0 + act_abu(g, a); }
+# 4.56.2 flexible activation bag: f holds the bag outputs, s the scores of the selective head.
+# mode 0 all, 1 hard, 2 sigmoid, 3 softmax, 4 Gumbel softmax
+$fn: act_fab(f: &$list[float64], s: &$list[float64], mode: uint8, state: &uint64) -> float64 {
+    $if (mode == 3) { $ret act_abu_softmax(f, s); }
+    $if (mode == 4) {
+        $var: $list[float64] g <- [];
+        $var: uint64 i <- 0;
+        $while (i < s.len()) { g.push(s[i] - act_log(-act_log(act_max(act_rand(state), 0.000000000001)))); i <- i + 1; }
+        $ret act_abu_softmax(f, &g);
+    }
+    $if (mode == 2) { $ret act_gabu(f, s); }
+    $var: float64 r <- 0.0;
+    $var: uint64 best <- 0;
+    $var: uint64 k <- 0;
+    $while (k < f.len()) {
+        r <- r + f[k];
+        $if (s[k] > s[best]) { best <- k; }
+        k <- k + 1;
+    }
+    $if (mode == 1) { $ret f[best]; }
+    $ret r;
+}
+# 4.56.3 dynamic ReLU: a and b come from a small hyper network
+$fn: act_dy_relu(x: float64, a: &$list[float64], b: &$list[float64]) -> float64 {
+    $var: float64 best <- a[0] * x + b[0];
+    $var: uint64 k <- 1;
+    $while (k < a.len()) { best <- act_max(best, a[k] * x + b[k]); k <- k + 1; }
+    $ret best;
+}
+# 4.56.4 trainable activations of random networks
+$fn: act_random_sigmoid(x: float64, a: float64, b: float64) -> float64 { $ret act_sigm(a * x + b); }
+$fn: act_random_sine(x: float64, a: float64, b: float64) -> float64 { $ret act_sin(a * x + b); }
+$fn: act_random_exp(x: float64, a: float64, b: float64) -> float64 { $ret act_exp(-a * fabs(x - b)); }
+$fn: act_random_hardlimit(x: float64, a: float64, b: float64) -> float64 { $if (a * x + b <= 0.0) { $ret 1.0; } $ret 0.0; }
+$fn: act_random_multiquadratic(x: float64, a: float64, b: float64) -> float64 { $ret sqrt((x - a) * (x - a) + b * b); }
+# 4.56.5 kernel activation function: dictionary d, gamma = 1 / (6 spacing^2); KAF plus another activation adds its value
+$fn: act_kaf_gamma(spacing: float64) -> float64 { $ret 1.0 / (6.0 * spacing * spacing); }
+$fn: act_kaf(x: float64, a: &$list[float64], d: &$list[float64], gamma: float64) -> float64 {
+    $var: float64 r <- 0.0;
+    $var: uint64 j <- 0;
+    $while (j < d.len()) { r <- r + a[j] * act_exp(-gamma * (x - d[j]) * (x - d[j])); j <- j + 1; }
+    $ret r;
+}
+# 2D form over all pairs of dictionary elements; a has d.len() * d.len() entries
+$fn: act_kaf2d(x: float64, y: float64, a: &$list[float64], d: &$list[float64], gamma: float64) -> float64 {
+    $var: float64 r <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < d.len()) {
+        $var: uint64 j <- 0;
+        $while (j < d.len()) {
+            r <- r + a[i * d.len() + j] * act_exp(-gamma * ((x - d[i]) * (x - d[i]) + (y - d[j]) * (y - d[j])));
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret r;
+}
+$fn: act_kaf_plus(x: float64, g: float64, a: &$list[float64], d: &$list[float64], gamma: float64) -> float64 { $ret act_kaf(x, a, d, gamma) + g; }
+# 4.57 SAVE inspired activations (table 3)
+$fn: act_save_sine(x: float64, a: float64, b: float64, c: float64) -> float64 { $ret a * act_sin(b * x + c); }
+$fn: act_save_tanh(x: float64, a: float64, b: float64, c: float64) -> float64 { $ret a * act_th(b * x + c); }
+$fn: act_save_neutral(x: float64, a: float64) -> float64 { $ret x + a; }
+$fn: act_save_relu_power(x: float64, a: float64, b: float64) -> float64 { $ret a * act_pow(act_max(x, 0.0), b); }
+$fn: act_save_exp(x: float64, a: float64, b: float64) -> float64 { $ret a * act_exp(b * x); }
+# f holds f_j(x)
+$fn: act_save_multilevel(f: &$list[float64], a: &$list[float64]) -> float64 {
+    $var: float64 r <- 0.0;
+    $var: uint64 j <- 0;
+    $while (j < f.len()) { r <- r + a[j] * act_max(f[j], 0.0); j <- j + 1; }
+    $ret r;
+}
+$fn: act_save_shifted_relu(x: float64, a: float64) -> float64 { $ret act_max(x - a, 0.0); }
+$fn: act_save_harmonized(x: float64, a: &$list[float64]) -> float64 {
+    $var: float64 r <- 0.0;
+    $var: uint64 j <- 0;
+    $while (j < a.len()) { r <- r + a[j] * act_max(x, 0.0); j <- j + 1; }
+    $ret r;
+}
+$fn: act_save_value_power(x: float64, a: float64, b: float64) -> float64 { $ret a * act_pow(x, 1.0 - b); }
+$fn: act_save_value_exp(x: float64, a: float64, b: float64) -> float64 { $ret a * (1.0 - act_exp(-b * x)); }
+$fn: act_save_prisoner_product(f: float64, g: float64) -> float64 { $ret act_max(f * g, 0.0); }
+$fn: act_save_prisoner_exp(x: float64, a: float64) -> float64 { $ret act_max(act_exp(x) / (1.0 + act_exp(-a * x)), 0.0); }
+$fn: act_save_shipwreck(x: float64, a: float64, b: float64, c: float64, d: float64) -> float64 { $ret act_max((a * x + b) / (c * x + d), 0.0); }
+
+$export: $all;

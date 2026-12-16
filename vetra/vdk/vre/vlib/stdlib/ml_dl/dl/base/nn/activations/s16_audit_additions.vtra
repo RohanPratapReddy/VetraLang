@@ -1,0 +1,163 @@
+$lang: 6;
+# s16_audit_additions.vtra : found by the second audit of the papers: basic, competitive, gated, spline and complex valued forms.
+
+$import: ./common;
+$import: ./s09_elu_adaptive;
+$import: ../../../../../../_base/container/math/piecewise/piecewise;
+
+# basic forms: identity, linear, cosine, step with a threshold (0 when x <= t)
+$fn: act_identity(x: float64) -> float64 { $ret x; }
+$fn: act_linear(x: float64, a: float64) -> float64 { $ret a * x; }
+$fn: act_cosine_raw(x: float64) -> float64 { $ret act_cos(x); }
+$fn: act_step_pw(t: float64) -> PiecewiseF64 { $ret act_pw_two(t, false, 0.0, 0.0, 1.0, 0.0); }
+$fn: act_step(x: float64, t: float64) -> float64 { $var: PiecewiseF64 pw <- act_step_pw(t); $ret act_pw_eval(&pw, x); }
+
+# 2209.02681: noisy softplus (Liu and Furber). The paper only names it; the formula is the cited authors'.
+# sigma is the input noise level (> 0), k a fitted scale
+$fn: act_noisy_softplus(x: float64, k: float64, sigma: float64) -> float64 { $var: float64 s <- k * sigma; $ret s * act_softplus1(x / s); }
+
+# bi-modal derivative sigmoid as 2209.02681 prints it, with a difference (the survey's form adds)
+$fn: act_bimodal_sigmoid_diff(x: float64, a: float64) -> float64 { $ret 0.5 * (act_sigm(x) - act_sigm(x - a)); }
+
+# 2005.00817: gated mix of leaky ReLU (x / lrelu_a below zero) and ELU, gate sigmoid(beta x)
+$fn: act_gated_lrelu_elu(x: float64, beta: float64, lrelu_a: float64) -> float64 {
+    $ret act_mix_lrelu_elu(x, act_sigm(beta * x), lrelu_a);
+}
+# hierarchical activation: the largest of m gated PReLU and PELU units, one parameter of each kind per unit (m >= 1)
+$fn: act_hierarchical(x: float64, beta: &$list[float64], prelu_a: &$list[float64], pelu_a: &$list[float64], pelu_b: &$list[float64]) -> float64 {
+    $var: float64 r <- act_mix_prelu_pelu(x, beta[0], prelu_a[0], pelu_a[0], pelu_b[0]);
+    $var: uint64 i <- 1;
+    $while (i < beta.len()) {
+        r <- act_max(r, act_mix_prelu_pelu(x, beta[i], prelu_a[i], pelu_a[i], pelu_b[i]));
+        i <- i + 1;
+    }
+    $ret r;
+}
+
+# local winner take all on one block: only the largest values pass, the rest give 0
+$fn: act_lwta_vec(x: &$list[float64]) -> $list[float64] {
+    $var: float64 top <- -1.0 / 0.0;
+    $var: uint64 i <- 0;
+    $while (i < x.len()) { top <- act_max(top, x[i]); i <- i + 1; }
+    $var: $list[float64] r <- [];
+    i <- 0;
+    $while (i < x.len()) {
+        $if (x[i] == top) { r.push(x[i]); } $else { r.push(0.0); }
+        i <- i + 1;
+    }
+    $ret r;
+}
+
+# activation ensemble: g_j is evaluated at x + delta_j, scaled to [0, 1] by its batch minimum and maximum,
+# then weighted by alpha_j and eta_j
+$fn: act_ensemble_input(x: float64, delta: float64) -> float64 { $ret x + delta; }
+$fn: act_ensemble_shifted(g: &$list[float64], alpha: &$list[float64], eta: &$list[float64], low: &$list[float64], high: &$list[float64], eps: float64) -> float64 {
+    $var: float64 r <- 0.0;
+    $var: uint64 j <- 0;
+    $while (j < g.len()) { r <- r + alpha[j] * eta[j] * (g[j] - low[j]) / (high[j] - low[j] + eps); j <- j + 1; }
+    $ret r;
+}
+
+# Catmull-Rom cubic spline activation: control points q (at least 4) spaced h apart, q[0] at x0.
+# The curve runs from q[1] to q[q.len() - 2]; outside it the end span is extended.
+$fn: act_catmull_rom(x: float64, q: &$list[float64], x0: float64, h: float64) -> float64 {
+    $var: float64 p <- (x - x0) / h - 1.0;
+    $var: uint64 i <- 0;
+    $if (p > 0.0) { i <- p as uint64; }
+    $if (i + 4 > q.len()) { i <- q.len() - 4; }
+    $var: float64 t <- p - i as float64;
+    $var: float64 c3 <- -q[i] + 3.0 * q[i + 1] - 3.0 * q[i + 2] + q[i + 3];
+    $var: float64 c2 <- 2.0 * q[i] - 5.0 * q[i + 1] + 4.0 * q[i + 2] - q[i + 3];
+    $var: float64 c1 <- q[i + 2] - q[i];
+    $ret 0.5 * (((c3 * t + c2) * t + c1) * t + 2.0 * q[i + 1]);
+}
+
+# slope recovery term of adaptive slopes (a loss term, not an activation).
+# layer wise: a holds one slope per hidden layer
+$fn: act_slope_recovery_layer(a: &$list[float64]) -> float64 {
+    $var: float64 s <- 0.0;
+    $var: uint64 k <- 0;
+    $while (k < a.len()) { s <- s + act_exp(a[k]); k <- k + 1; }
+    $ret (a.len() as float64) / s;
+}
+# neuron wise: a holds the slopes of all layers one after another, n the neuron count of each layer
+$fn: act_slope_recovery_neuron(a: &$list[float64], n: &$list[uint64]) -> float64 {
+    $var: float64 s <- 0.0;
+    $var: uint64 at <- 0;
+    $var: uint64 k <- 0;
+    $while (k < n.len()) {
+        $var: float64 m <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < n[k]) { m <- m + a[at]; at <- at + 1; i <- i + 1; }
+        s <- s + act_exp(m / (n[k] as float64));
+        k <- k + 1;
+    }
+    $ret (n.len() as float64) / s;
+}
+
+# complex valued activations of z = re + i im, returned as [re, im]
+
+# argument of z in [0, 2 pi), 0 for z = 0
+$fn: act_complex_arg(re: float64, im: float64) -> float64 {
+    $var: float64 a <- 0.0;
+    $if (re > 0.0) { a <- act_atan(im / re); }
+    $elif (re < 0.0) { a <- act_atan(im / re) + ACT_PI; }
+    $elif (im > 0.0) { a <- 0.5 * ACT_PI; }
+    $elif (im < 0.0) { a <- -0.5 * ACT_PI; }
+    $if (a < 0.0) { a <- a + 2.0 * ACT_PI; }
+    $ret a;
+}
+# multi-valued neuron (Aizenberg): z goes to the root of unity of its sector, k >= 1 equal sectors
+$fn: act_multivalued(re: float64, im: float64, k: uint64) -> $list[float64] {
+    $var: float64 step <- 2.0 * ACT_PI / (k as float64);
+    $var: uint64 j <- (act_complex_arg(re, im) / step) as uint64;
+    $if (j >= k) { j <- k - 1; }
+    $var: float64 a <- (j as float64) * step;
+    $ret [act_cos(a), act_sin(a)];
+}
+# complex signum (Jankowski): the paper describes it by the same multi-valued threshold rule
+$fn: act_csign(re: float64, im: float64, k: uint64) -> $list[float64] { $ret act_multivalued(re, im, k); }
+
+# fully complex logistic sigmoid 1 / (1 + e^-z); it has poles at z = i (2n + 1) pi
+$fn: act_complex_sigmoid(re: float64, im: float64) -> $list[float64] {
+    $var: float64 e <- act_exp(-re);
+    $var: float64 p <- 1.0 + e * act_cos(im);
+    $var: float64 q <- -e * act_sin(im);
+    $var: float64 m <- p * p + q * q;
+    $ret [p / m, -q / m];
+}
+# fully complex tanh; it has poles at z = i (n + 1/2) pi
+$fn: act_complex_tanh(re: float64, im: float64) -> $list[float64] {
+    $if (fabs(re) > 20.0) { $ret [act_sgn(re), 0.0]; }
+    $var: float64 u <- act_exp(2.0 * re);
+    $var: float64 v <- act_exp(-2.0 * re);
+    $var: float64 m <- 0.5 * (u + v) + act_cos(2.0 * im);
+    $ret [0.5 * (u - v) / m, act_sin(2.0 * im) / m];
+}
+# split forms: the real function on each part
+$fn: act_split_sigmoid(re: float64, im: float64) -> $list[float64] { $ret [act_sigm(re), act_sigm(im)]; }
+$fn: act_split_tanh(re: float64, im: float64) -> $list[float64] { $ret [act_th(re), act_th(im)]; }
+# Birx and Pipenberg, with the exponent signs as printed: parts 1 / (1 + e^re) and 1 / (1 + e^im)
+$fn: act_birx_pipenberg(re: float64, im: float64) -> $list[float64] { $ret [act_sigm(-re), act_sigm(-im)]; }
+# the paper prints the sum of the two parts
+$fn: act_birx_pipenberg_printed(re: float64, im: float64) -> float64 { $ret act_sigm(-re) + act_sigm(-im); }
+# Noest phasor z / |z| (0 for z = 0)
+$fn: act_phasor(re: float64, im: float64) -> $list[float64] {
+    $var: float64 m <- sqrt(re * re + im * im);
+    $if (m == 0.0) { $ret [0.0, 0.0]; }
+    $ret [re / m, im / m];
+}
+# Georgiou and Koutsougeras phase-amplitude z / (c + |z| / r); the printed formula is garbled
+$fn: act_phase_amplitude(re: float64, im: float64, c: float64, r: float64) -> $list[float64] {
+    $var: float64 d <- c + sqrt(re * re + im * im) / r;
+    $ret [re / d, im / d];
+}
+# Hirose tanh(|z|) e^(i arg z)
+$fn: act_hirose(re: float64, im: float64) -> $list[float64] {
+    $var: float64 m <- sqrt(re * re + im * im);
+    $if (m == 0.0) { $ret [0.0, 0.0]; }
+    $var: float64 g <- act_th(m) / m;
+    $ret [g * re, g * im];
+}
+
+$export: $all;

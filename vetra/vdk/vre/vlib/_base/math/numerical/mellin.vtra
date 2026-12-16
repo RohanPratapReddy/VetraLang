@@ -1,0 +1,768 @@
+$lang: 6;
+# mellin.vtra : the fallback methods of docs/adv-math-calc/transforms/mellin-transform (chapters P06.C02 to C13).
+# F(s) = integral over (0, inf) of x^(s - 1) f(x) dx with complex s.
+$import: ../../../stdlib/math/numerics/float/scalar/core;
+$import: ./complex_ops;
+$import: ./quadrature;
+
+$const: float64 _ML_PI <- 3.141592653589793;
+
+# --- C02: fundamental strip from the end slopes ---
+# least squares slope of log|f| against log x on 10 points per decade over 3 decades, from x0 towards dir
+$fn: _ml_slope(f: $fn(float64) -> float64, x0: float64, dir: float64, slope: &float64) -> bool {
+    $var: float64 sx <- 0.0;
+    $var: float64 sy <- 0.0;
+    $var: float64 sxx <- 0.0;
+    $var: float64 sxy <- 0.0;
+    $var: float64 n <- 0.0;
+    $var: int64 k <- 0;
+    $while (k <= 30) {
+        $var: float64 x <- x0 * num_pow(10.0, dir * (k as float64) / 10.0);
+        $var: float64 v <- fabs(f(x));
+        $if (v > 0.0 && !num_isinf(v)) {
+            $var: float64 u <- num_log(x);
+            $var: float64 y <- num_log(v);
+            sx <- sx + u;
+            sy <- sy + y;
+            sxx <- sxx + u * u;
+            sxy <- sxy + u * y;
+            n <- n + 1.0;
+        }
+        k <- k + 1;
+    }
+    $if (n < 2.0) { $ret false; }
+    *slope <- (n * sxy - sx * sy) / (n * sxx - sx * sx);
+    $ret true;
+}
+# the strip alpha < Re s < beta. A tail that underflows to zero gives an infinite edge.
+# Returns false when the strip is empty.
+$fn: mellin_strip(f: $fn(float64) -> float64, alpha: &float64, beta: &float64) -> bool {
+    $var: float64 p <- 0.0;
+    $if (_ml_slope(f, 1.0e-6, -1.0, &p)) { *alpha <- 0.0 - p; } $else { *alpha <- 0.0 - num_f_inf(); }
+    $var: float64 q <- 0.0;
+    $if (_ml_slope(f, 1.0e3, 1.0, &q)) {
+        # a slope that keeps steepening is faster than any power
+        $var: float64 q2 <- 0.0;
+        $if (_ml_slope(f, 3.0e1, 1.0, &q2) && q < q2 - 1.0 && q < -20.0) { *beta <- num_f_inf(); }
+        $else { *beta <- 0.0 - q; }
+    } $else { *beta <- num_f_inf(); }
+    $ret *alpha < *beta;
+}
+
+# --- C03: log substitution x = e^t ---
+# trapezoid sum with step h over [t_min, t_max]
+$fn: mellin_log_trapezoid(f: $fn(float64) -> float64, s: NCx, t_min: float64, t_max: float64, h: float64) -> NCx {
+    $var: NCx sum <- nc(0.0, 0.0);
+    $var: uint64 n <- num_floor((t_max - t_min) / h) as uint64;
+    $var: uint64 j <- 0;
+    $while (j <= n) {
+        $var: float64 t <- t_min + h * (j as float64);
+        $var: float64 v <- f(num_exp(t));
+        $if (v != 0.0) {
+            $var: NCx term <- nc_scale(nc_exp(nc(s.re * t, s.im * t)), v);
+            sum <- nc_add(sum, term);
+        }
+        j <- j + 1;
+    }
+    $ret nc_scale(sum, h);
+}
+# truncation rule for f = O(x^-alpha) at 0 and O(x^-beta) at infinity with alpha < c < beta
+$fn: mellin_log_range(c: float64, alpha: float64, beta: float64, eps: float64, t_min: &float64, t_max: &float64) -> bool {
+    $if (!(alpha < c && c < beta && eps > 0.0 && eps < 1.0)) { $ret false; }
+    $var: float64 l <- 0.0 - num_log(eps);
+    # an infinite edge means f falls off faster than any power on that side
+    $if (num_isinf(alpha)) { *t_min <- 0.0 - num_log(l) - 1.0; } $else { *t_min <- 0.0 - l / (c - alpha); }
+    $if (num_isinf(beta)) { *t_max <- num_log(l) + 1.0; } $else { *t_max <- l / (beta - c); }
+    $ret true;
+}
+# F(c + i w_k), w_k = 2 pi k / (n h) for k = 0..n-1 (indices past n/2 are negative frequencies)
+$fn: mellin_log_fft(f: $fn(float64) -> float64, c: float64, t_min: float64, h: float64, n: uint64, out: &mut $list[NCx]) -> bool {
+    $var: $list[NCx] a <- [];
+    $var: uint64 j <- 0;
+    $while (j < n) {
+        $var: float64 t <- t_min + h * (j as float64);
+        a.push(nc(num_exp(c * t) * f(num_exp(t)), 0.0));
+        j <- j + 1;
+    }
+    # the kernel is e^(+i w t), so this is the unscaled inverse transform
+    $if (!nc_fft(&mut a, true)) { $ret false; }
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $var: float64 w <- 2.0 * _ML_PI * (k as float64) / ((n as float64) * h);
+        $if (k > n // 2) { w <- w - 2.0 * _ML_PI / h; }
+        $var: NCx phase <- nc(num_cos(w * t_min), num_sin(w * t_min));
+        out.push(nc_scale(nc_mul(a[k], phase), h * (n as float64)));
+        k <- k + 1;
+    }
+    $ret true;
+}
+
+# --- C04: quadrature on the half line ---
+# exp-sinh: x = exp(pi/2 sinh t); exp-exp: x = exp(t - exp(-t)) for exponentially decaying f
+$fn: _ml_de(f: $fn(float64) -> float64, s: NCx, h: float64, exp_exp: bool) -> NCx {
+    $var: NCx sum <- nc(0.0, 0.0);
+    $var: int64 n <- num_ceil(7.0 / h) as int64;
+    $if (exp_exp) { n <- num_ceil(40.0 / h) as int64; }
+    $var: int64 k <- 0 - n;
+    $while (k <= n) {
+        $var: float64 t <- h * (k as float64);
+        $var: float64 u <- 0.0;
+        $var: float64 du <- 0.0;
+        $if (exp_exp) { u <- t - num_exp(0.0 - t); du <- 1.0 + num_exp(0.0 - t); }
+        $else { u <- 0.5 * _ML_PI * num_sinh(t); du <- 0.5 * _ML_PI * num_cosh(t); }
+        $if (u > -700.0 && u < 700.0) {
+            $var: float64 v <- f(num_exp(u));
+            $if (v != 0.0 && s.re * u < 700.0) {
+                sum <- nc_add(sum, nc_scale(nc_exp(nc(s.re * u, s.im * u)), v * du));
+            }
+        }
+        k <- k + 1;
+    }
+    $ret nc_scale(sum, h);
+}
+$fn: mellin_exp_sinh(f: $fn(float64) -> float64, s: NCx, h: float64) -> NCx { $ret _ml_de(f, s, h, false); }
+$fn: mellin_exp_exp(f: $fn(float64) -> float64, s: NCx, h: float64) -> NCx { $ret _ml_de(f, s, h, true); }
+# sinc rule in t with N points a side and step sqrt(pi d / (a N))
+$fn: mellin_sinc(f: $fn(float64) -> float64, s: NCx, d: float64, a: float64, n: uint64) -> NCx {
+    $var: float64 h <- sqrt(_ML_PI * d / (a * (n as float64)));
+    $ret mellin_log_trapezoid(f, s, 0.0 - h * (n as float64), h * (n as float64), h);
+}
+# integral x^(s-1) e^(-x) g(x) dx for real s > 0 by generalised Gauss-Laguerre
+$fn: mellin_gauss_laguerre(g: $fn(float64) -> float64, s: float64, n: uint64) -> float64 {
+    $var: $list[float64] x <- [];
+    $var: $list[float64] w <- [];
+    $if (!nq_gauss_laguerre(n, s - 1.0, &mut x, &mut w)) { $ret num_f_nan(); }
+    $var: float64 sum <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) { sum <- sum + w[i] * g(x[i]); i <- i + 1; }
+    $ret sum;
+}
+# split at 1 and map the tail by y = 1/x; a0 is the exponent of f at 0 (f ~ x^a0),
+# ainf the decay exponent at infinity (f ~ x^-ainf). Needs -a0 < s < ainf.
+$fn: mellin_gauss_jacobi_split(f: $fn(float64) -> float64, s: float64, a0: float64, ainf: float64, n: uint64) -> float64 {
+    $if (!(s + a0 > 0.0 && ainf - s > 0.0)) { $ret num_f_nan(); }
+    $var: float64 total <- 0.0;
+    $var: int64 piece <- 0;
+    $while (piece < 2) {
+        $var: float64 e <- s + a0 - 1.0;
+        $if (piece == 1) { e <- ainf - s - 1.0; }
+        $var: $list[float64] x <- [];
+        $var: $list[float64] w <- [];
+        $if (!nq_gauss_jacobi(n, 0.0, e, &mut x, &mut w)) { $ret num_f_nan(); }
+        $var: float64 scale <- num_pow(0.5, e + 1.0);
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $var: float64 y <- 0.5 * (1.0 + x[i]);
+            $var: float64 v <- 0.0;
+            $if (piece == 0) { v <- f(y) * num_pow(y, 0.0 - a0); }
+            $else { v <- f(1.0 / y) * num_pow(y, 0.0 - ainf); }
+            total <- total + scale * w[i] * v;
+            i <- i + 1;
+        }
+        piece <- piece + 1;
+    }
+    $ret total;
+}
+# tail c x^(-b) beyond X integrated exactly: c X^(s-b) / (b - s), for Re s < b
+$fn: mellin_algebraic_tail(c: float64, b: float64, big_x: float64, s: NCx) -> NCx {
+    $if (!(s.re < b && big_x > 0.0)) { $ret nc(num_f_nan(), num_f_nan()); }
+    $var: NCx p <- nc_rpow(big_x, nc(s.re - b, s.im));
+    $ret nc_scale(nc_div(p, nc(b - s.re, 0.0 - s.im)), c);
+}
+# Aitken delta squared over I(X), I(2X), I(4X)
+$fn: mellin_richardson_limit(i1: float64, i2: float64, i4: float64) -> float64 {
+    $var: float64 d <- (i4 - i2) - (i2 - i1);
+    $if (d == 0.0) { $ret i4; }
+    $ret i4 - (i4 - i2) * (i4 - i2) / d;
+}
+# Monte Carlo: samples x_i of density proportional to f with total mass z; returns F(s), std_err its standard error
+$fn: mellin_monte_carlo(samples: &$list[float64], z: float64, s: float64, std_err: &float64) -> float64 {
+    $var: float64 n <- 0.0;
+    $var: float64 mean <- 0.0;
+    $var: float64 m2 <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < samples.len()) {
+        $var: float64 v <- num_pow(samples[i], s - 1.0);
+        n <- n + 1.0;
+        $var: float64 d <- v - mean;
+        mean <- mean + d / n;
+        m2 <- m2 + d * (v - mean);
+        i <- i + 1;
+    }
+    $if (n < 2.0) { *std_err <- num_f_inf(); $ret num_f_nan(); }
+    *std_err <- z * sqrt(m2 / (n - 1.0) / n);
+    $ret z * mean;
+}
+
+# --- C05: continuation and exact forms ---
+# continuation left of the strip: f(x) ~ sum c_j x^(a_j) near 0; F is the integral of the remainder on (0,1),
+# plus c_j / (s + a_j), plus the integral over (1, inf); h is the trapezoid step in t = ln x
+$fn: mellin_continued(f: $fn(float64) -> float64, c: &$list[float64], a: &$list[float64], s: NCx, t_min: float64, t_max: float64, h: float64) -> NCx {
+    $var: NCx total <- nc(0.0, 0.0);
+    $var: uint64 n <- num_ceil(0.0 - t_min / h) as uint64;
+    $var: uint64 m <- num_ceil(t_max / h) as uint64;
+    # each half is a trapezoid with its end value at t = 0 halved
+    $var: int64 side <- 0;
+    $while (side < 2) {
+        $var: uint64 count <- n;
+        $var: float64 dir <- 0.0 - h;
+        $if (side == 1) { count <- m; dir <- h; }
+        $var: uint64 k <- 0;
+        $while (k <= count) {
+            $var: float64 t <- dir * (k as float64);
+            $var: float64 x <- num_exp(t);
+            $var: float64 v <- f(x);
+            $if (side == 0) {
+                $var: uint64 j <- 0;
+                $while (j < c.len()) { v <- v - c[j] * num_pow(x, a[j]); j <- j + 1; }
+            }
+            $var: float64 weight <- h;
+            $if (k == 0) { weight <- 0.5 * h; }
+            $if (v != 0.0) { total <- nc_add(total, nc_scale(nc_exp(nc(s.re * t, s.im * t)), v * weight)); }
+            k <- k + 1;
+        }
+        side <- side + 1;
+    }
+    $var: uint64 j <- 0;
+    $while (j < c.len()) {
+        total <- nc_add(total, nc_div(nc(c[j], 0.0), nc(s.re + a[j], s.im)));
+        j <- j + 1;
+    }
+    $ret total;
+}
+# f = c_k x^(a_k) on (x_k, x_(k+1)): exact transform, knots has one more entry than c
+$fn: mellin_piecewise_power(knots: &$list[float64], c: &$list[float64], a: &$list[float64], s: NCx) -> NCx {
+    $var: NCx total <- nc(0.0, 0.0);
+    $var: uint64 k <- 0;
+    $while (k < c.len()) {
+        $var: NCx e <- nc(s.re + a[k], s.im);
+        $var: NCx hi <- nc(0.0, 0.0);
+        $var: NCx lo <- nc(0.0, 0.0);
+        $if (nc_abs(e) == 0.0) {
+            total <- nc_add(total, nc(c[k] * num_log(knots[k + 1] / knots[k]), 0.0));
+        } $else {
+            hi <- nc_rpow(knots[k + 1], e);
+            $if (knots[k] > 0.0) { lo <- nc_rpow(knots[k], e); }
+            total <- nc_add(total, nc_scale(nc_div(nc_sub(hi, lo), e), c[k]));
+        }
+        k <- k + 1;
+    }
+    $ret total;
+}
+# f ~ sum a_j e^(-b_j x) gives F(s) = Gamma(s) sum a_j b_j^(-s)
+$fn: mellin_exponential_sum(a: &$list[float64], b: &$list[float64], s: NCx) -> NCx {
+    $var: NCx sum <- nc(0.0, 0.0);
+    $var: uint64 j <- 0;
+    $while (j < a.len()) {
+        sum <- nc_add(sum, nc_scale(nc_rpow(b[j], nc(0.0 - s.re, 0.0 - s.im)), a[j]));
+        j <- j + 1;
+    }
+    $ret nc_mul(nc_gamma(s), sum);
+}
+
+# --- C06: Mellin-Barnes integrals and Meijer G ---
+# integrand of G^{m,n}_{p,q}: prod_{j<m} G(b_j - s) prod_{j<n} G(1 - a_j + s) / (prod_{j>=m} G(1 - b_j + s) prod_{j>=n} G(a_j - s))
+$fn: _ml_meijer_log(a: &$list[float64], b: &$list[float64], m: uint64, n: uint64, s: NCx) -> NCx {
+    $var: NCx r <- nc(0.0, 0.0);
+    $var: uint64 j <- 0;
+    $while (j < b.len()) {
+        $if (j < m) { r <- nc_add(r, nc_lgamma(nc(b[j] - s.re, 0.0 - s.im))); }
+        $else { r <- nc_sub(r, nc_lgamma(nc(1.0 - b[j] + s.re, s.im))); }
+        j <- j + 1;
+    }
+    j <- 0;
+    $while (j < a.len()) {
+        $if (j < n) { r <- nc_add(r, nc_lgamma(nc(1.0 - a[j] + s.re, s.im))); }
+        $else { r <- nc_sub(r, nc_lgamma(nc(a[j] - s.re, 0.0 - s.im))); }
+        j <- j + 1;
+    }
+    $ret r;
+}
+# G(x), x > 0, by the trapezoid on Re s = c (c separating the two pole families), delta = m + n - (p + q)/2 > 0
+$fn: meijer_g_line(a: &$list[float64], b: &$list[float64], m: uint64, n: uint64, x: float64, c: float64, h: float64, eps: float64) -> NCx {
+    $var: float64 delta <- (m as float64) + (n as float64) - 0.5 * ((a.len() + b.len()) as float64);
+    $if (!(delta > 0.0 && x > 0.0)) { $ret nc(num_f_nan(), num_f_nan()); }
+    $var: float64 cut <- (0.0 - num_log(eps)) / (_ML_PI * delta) + 10.0;
+    $var: float64 lx <- num_log(x);
+    $var: int64 count <- num_ceil(cut / h) as int64;
+    $var: NCx sum <- nc(0.0, 0.0);
+    $var: int64 k <- 0 - count;
+    $while (k <= count) {
+        $var: NCx s <- nc(c, h * (k as float64));
+        $var: NCx lg <- _ml_meijer_log(a, b, m, n, s);
+        sum <- nc_add(sum, nc_exp(nc(lg.re + s.re * lx, lg.im + s.im * lx)));
+        k <- k + 1;
+    }
+    $ret nc_scale(sum, h / (2.0 * _ML_PI));
+}
+# residue series for simple poles (no two of b_0..b_(m-1) differ by an integer); converges for p < q, or p = q and x < 1
+$fn: meijer_g_residues(a: &$list[float64], b: &$list[float64], m: uint64, n: uint64, x: float64, terms: uint64) -> float64 {
+    $var: float64 total <- 0.0;
+    $var: uint64 h <- 0;
+    $while (h < m) {
+        $var: uint64 k <- 0;
+        $var: float64 sign <- 1.0;
+        $var: float64 lfact <- 0.0;
+        $while (k < terms) {
+            $if (k > 0) { sign <- 0.0 - sign; lfact <- lfact + num_log(k as float64); }
+            $var: float64 s <- b[h] + (k as float64);
+            $var: NCx r <- nc(0.0, 0.0);
+            $var: bool zero <- false;
+            $var: uint64 j <- 0;
+            $while (j < b.len()) {
+                $if (j < m) { $if (j != h) { r <- nc_add(r, nc_lgamma(nc(b[j] - s, 0.0))); } }
+                $else {
+                    $var: float64 z <- 1.0 - b[j] + s;
+                    $if (z <= 0.0 && z == num_floor(z)) { zero <- true; } $else { r <- nc_sub(r, nc_lgamma(nc(z, 0.0))); }
+                }
+                j <- j + 1;
+            }
+            j <- 0;
+            $while (j < a.len()) {
+                $if (j < n) { r <- nc_add(r, nc_lgamma(nc(1.0 - a[j] + s, 0.0))); }
+                $else {
+                    $var: float64 z <- a[j] - s;
+                    $if (z <= 0.0 && z == num_floor(z)) { zero <- true; } $else { r <- nc_sub(r, nc_lgamma(nc(z, 0.0))); }
+                }
+                j <- j + 1;
+            }
+            $if (!zero) {
+                $var: float64 term <- sign * num_exp(r.re - lfact + s * num_log(x)) * num_cos(r.im);
+                total <- total + term;
+                $if (k > 4 && fabs(term) <= 1.0e-17 * fabs(total)) { $break; }
+            }
+            k <- k + 1;
+        }
+        h <- h + 1;
+    }
+    $ret total;
+}
+# first Barnes lemma
+$fn: barnes_first_lemma(a: NCx, b: NCx, c: NCx, d: NCx) -> NCx {
+    $var: NCx r <- nc_add(nc_lgamma(nc_add(a, c)), nc_lgamma(nc_add(a, d)));
+    r <- nc_add(r, nc_add(nc_lgamma(nc_add(b, c)), nc_lgamma(nc_add(b, d))));
+    r <- nc_sub(r, nc_lgamma(nc_add(nc_add(a, b), nc_add(c, d))));
+    $ret nc_exp(r);
+}
+
+# --- C07: asymptotic expansions from poles ---
+# large lambda expansion from poles s0[j] with coefficients: a pole contributes
+# -lambda^(-s0) (r1[j] + r2[j] ln lambda); r2 = 0 for a simple pole
+$fn: mellin_pole_expansion(s0: &$list[float64], r1: &$list[float64], r2: &$list[float64], lambda: float64) -> float64 {
+    $var: float64 sum <- 0.0;
+    $var: float64 l <- num_log(lambda);
+    $var: uint64 j <- 0;
+    $while (j < s0.len()) {
+        sum <- sum - num_exp(0.0 - s0[j] * l) * (r1[j] + r2[j] * l);
+        j <- j + 1;
+    }
+    $ret sum;
+}
+# harmonic sum S(x) = sum_k lambda_k f(mu_k x), summed directly until the terms are negligible
+$fn: mellin_harmonic_sum(f: $fn(float64) -> float64, lambda: $fn(uint64) -> float64, mu: $fn(uint64) -> float64, x: float64, max_terms: uint64) -> float64 {
+    $var: float64 sum <- 0.0;
+    $var: uint64 small <- 0;
+    $var: uint64 k <- 1;
+    $while (k <= max_terms && small < 8) {
+        $var: float64 term <- lambda(k) * f(mu(k) * x);
+        sum <- sum + term;
+        $if (fabs(term) <= 1.0e-17 * fabs(sum)) { small <- small + 1; } $else { small <- 0; }
+        k <- k + 1;
+    }
+    $ret sum;
+}
+
+# --- C08: Mellin convolution and multiplicative structure ---
+# (f*g)(x) = integral f(x/y) g(y) dy/y on the grid x_j = e^(2 t_min + j h), j < 2n, by zero padded FFT
+$fn: mellin_convolution(f: $fn(float64) -> float64, g: $fn(float64) -> float64, t_min: float64, h: float64, n: uint64, out: &mut $list[float64]) -> bool {
+    $var: $list[NCx] a <- [];
+    $var: $list[NCx] b <- [];
+    $var: uint64 j <- 0;
+    $while (j < 2 * n) {
+        $var: float64 u <- 0.0;
+        $var: float64 v <- 0.0;
+        $if (j < n) {
+            $var: float64 x <- num_exp(t_min + h * (j as float64));
+            u <- f(x);
+            v <- g(x);
+        }
+        a.push(nc(u, 0.0));
+        b.push(nc(v, 0.0));
+        j <- j + 1;
+    }
+    $if (!nc_fft(&mut a, false) || !nc_fft(&mut b, false)) { $ret false; }
+    j <- 0;
+    $while (j < 2 * n) { a[j] <- nc_mul(a[j], b[j]); j <- j + 1; }
+    nc_fft(&mut a, true);
+    j <- 0;
+    $while (j < 2 * n) { out.push(h * a[j].re); j <- j + 1; }
+    $ret true;
+}
+# Hadamard fractional integral of order order > 0 at x > a:
+# (1/Gamma(order)) integral over (a, x) of (ln(x/t))^(order-1) f(t) dt/t, by Gauss-Jacobi in u = ln(x/t)
+$fn: hadamard_integral(f: $fn(float64) -> float64, order: float64, a: float64, x: float64, n: uint64) -> float64 {
+    $if (!(order > 0.0 && a > 0.0 && x > a)) { $ret num_f_nan(); }
+    $var: $list[float64] z <- [];
+    $var: $list[float64] w <- [];
+    $if (!nq_gauss_jacobi(n, 0.0, order - 1.0, &mut z, &mut w)) { $ret num_f_nan(); }
+    $var: float64 half <- 0.5 * num_log(x / a);
+    $var: float64 sum <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) { sum <- sum + w[i] * f(x * num_exp(0.0 - half * (1.0 + z[i]))); i <- i + 1; }
+    $ret sum * num_pow(half, order) * num_exp(0.0 - num_lgamma(order));
+}
+# index of y = u + K*u: winding number of 1 + K(c + i w), k_values sampled along increasing w
+$fn: mellin_wiener_hopf_index(k_values: &$list[NCx]) -> int64 {
+    $var: float64 turn <- 0.0;
+    $var: uint64 j <- 1;
+    $while (j < k_values.len()) {
+        $var: NCx p <- nc(1.0 + k_values[j - 1].re, k_values[j - 1].im);
+        $var: NCx q <- nc(1.0 + k_values[j].re, k_values[j].im);
+        $var: NCx ratio <- nc_div(q, p);
+        turn <- turn + num_atan_two(ratio.im, ratio.re);
+        j <- j + 1;
+    }
+    $ret num_floor(turn / (2.0 * _ML_PI) + 0.5) as int64;
+}
+
+# --- C09: Fourier-Mellin image registration (square images, side a power of two, row major) ---
+$fn: _ml_fft2(a: &mut $list[NCx], side: uint64, inverse: bool) -> bool {
+    $var: int64 pass <- 0;
+    $while (pass < 2) {
+        $var: uint64 r <- 0;
+        $while (r < side) {
+            $var: $list[NCx] line <- [];
+            $var: uint64 c <- 0;
+            $while (c < side) {
+                $var: uint64 at <- r * side + c;
+                $if (pass == 1) { at <- c * side + r; }
+                line.push(a[at]);
+                c <- c + 1;
+            }
+            $if (!nc_fft(&mut line, inverse)) { $ret false; }
+            c <- 0;
+            $while (c < side) {
+                $var: uint64 at <- r * side + c;
+                $if (pass == 1) { at <- c * side + r; }
+                a[at] <- line[c];
+                c <- c + 1;
+            }
+            r <- r + 1;
+        }
+        pass <- pass + 1;
+    }
+    $ret true;
+}
+# Hann windowed, high passed (Reddy-Chatterji) magnitude spectrum with the zero frequency at the centre
+$fn: _ml_spectrum(img: &$list[float64], side: uint64, out: &mut $list[float64]) -> bool {
+    $var: float64 n <- side as float64;
+    $var: $list[NCx] a <- [];
+    $var: uint64 i <- 0;
+    $while (i < side * side) {
+        $var: float64 wy <- 0.5 - 0.5 * num_cospi(2.0 * ((i // side) as float64) / n);
+        $var: float64 wx <- 0.5 - 0.5 * num_cospi(2.0 * ((i % side) as float64) / n);
+        a.push(nc(img[i] * wx * wy, 0.0));
+        i <- i + 1;
+    }
+    $if (!_ml_fft2(&mut a, side, false)) { $ret false; }
+    i <- 0;
+    $while (i < side * side) {
+        $var: uint64 row <- (i // side + side // 2) % side;
+        $var: uint64 col <- (i % side + side // 2) % side;
+        $var: float64 u <- ((i // side) as float64) / n - 0.5;
+        $var: float64 v <- ((i % side) as float64) / n - 0.5;
+        $var: float64 hp <- (1.0 - num_cospi(u) * num_cospi(v));
+        hp <- hp * (2.0 - num_cospi(u) * num_cospi(v));
+        out.push(nc_abs(a[row * side + col]) * hp);
+        i <- i + 1;
+    }
+    $ret true;
+}
+# bilinear log-polar resampling about the centre: rows are angles over [0, pi), columns radii r_min..r_max
+$fn: log_polar(img: &$list[float64], side: uint64, r_min: float64, r_max: float64, out_side: uint64, out: &mut $list[float64]) -> bool {
+    $if (!(r_min > 0.0 && r_max > r_min)) { $ret false; }
+    $var: float64 centre <- (side / 2) as float64;
+    $var: float64 step <- num_log(r_max / r_min) / (out_side as float64);
+    $var: uint64 i <- 0;
+    $while (i < out_side * out_side) {
+        $var: float64 th <- _ML_PI * ((i // out_side) as float64) / (out_side as float64);
+        $var: float64 r <- r_min * num_exp(step * ((i % out_side) as float64));
+        $var: float64 x <- centre + r * num_cos(th);
+        $var: float64 y <- centre + r * num_sin(th);
+        $var: float64 v <- 0.0;
+        $if (x >= 0.0 && y >= 0.0 && x < (side - 1) as float64 && y < (side - 1) as float64) {
+            $var: uint64 x0 <- x as uint64;
+            $var: uint64 y0 <- y as uint64;
+            $var: float64 fx <- x - (x0 as float64);
+            $var: float64 fy <- y - (y0 as float64);
+            v <- (1.0 - fy) * ((1.0 - fx) * img[y0 * side + x0] + fx * img[y0 * side + x0 + 1])
+                + fy * ((1.0 - fx) * img[(y0 + 1) * side + x0] + fx * img[(y0 + 1) * side + x0 + 1]);
+        }
+        out.push(v);
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: _ml_parabola(l: float64, c: float64, r: float64) -> float64 {
+    $var: float64 d <- l - 2.0 * c + r;
+    $if (d == 0.0) { $ret 0.0; }
+    $ret 0.5 * (l - r) / d;
+}
+# shift (dx, dy) with b(x) = a(x - shift), from the normalised cross power spectrum, parabolic sub pixel fit
+$fn: phase_correlation(a: &$list[float64], b: &$list[float64], side: uint64, dx: &float64, dy: &float64) -> bool {
+    $var: $list[NCx] fa <- [];
+    $var: $list[NCx] fb <- [];
+    $var: uint64 i <- 0;
+    $while (i < side * side) { fa.push(nc(a[i], 0.0)); fb.push(nc(b[i], 0.0)); i <- i + 1; }
+    $if (!_ml_fft2(&mut fa, side, false) || !_ml_fft2(&mut fb, side, false)) { $ret false; }
+    i <- 0;
+    $while (i < side * side) {
+        $var: NCx c <- nc_mul(fb[i], nc_conj(fa[i]));
+        $var: float64 m <- nc_abs(c);
+        $if (m > 0.0) { c <- nc_scale(c, 1.0 / m); }
+        fa[i] <- c;
+        i <- i + 1;
+    }
+    _ml_fft2(&mut fa, side, true);
+    $var: uint64 best <- 0;
+    i <- 1;
+    $while (i < side * side) { $if (fa[i].re > fa[best].re) { best <- i; } i <- i + 1; }
+    $var: uint64 py <- best // side;
+    $var: uint64 px <- best % side;
+    $var: float64 sx <- px as float64;
+    $var: float64 sy <- py as float64;
+    sx <- sx + _ml_parabola(fa[py * side + (px + side - 1) % side].re, fa[best].re, fa[py * side + (px + 1) % side].re);
+    sy <- sy + _ml_parabola(fa[((py + side - 1) % side) * side + px].re, fa[best].re, fa[((py + 1) % side) * side + px].re);
+    $if (sx > (side / 2) as float64) { sx <- sx - (side as float64); }
+    $if (sy > (side / 2) as float64) { sy <- sy - (side as float64); }
+    *dx <- sx;
+    *dy <- sy;
+    $ret true;
+}
+# rotation (radians, modulo pi) and scale with b = a rotated by angle and magnified by scale
+$fn: fourier_mellin_register(a: &$list[float64], b: &$list[float64], side: uint64, angle: &float64, scale: &float64) -> bool {
+    $var: $list[float64] sa <- [];
+    $var: $list[float64] sb <- [];
+    $if (!_ml_spectrum(a, side, &mut sa) || !_ml_spectrum(b, side, &mut sb)) { $ret false; }
+    $var: float64 r_max <- ((side / 2) - 1) as float64;
+    $var: $list[float64] pa <- [];
+    $var: $list[float64] pb <- [];
+    $if (!log_polar(&sa, side, 1.0, r_max, side, &mut pa) || !log_polar(&sb, side, 1.0, r_max, side, &mut pb)) { $ret false; }
+    $var: float64 dx <- 0.0;
+    $var: float64 dy <- 0.0;
+    $if (!phase_correlation(&pa, &pb, side, &dx, &dy)) { $ret false; }
+    *angle <- _ML_PI * dy / (side as float64);
+    # magnifying the image shrinks its spectrum
+    *scale <- num_exp(0.0 - dx * num_log(r_max) / (side as float64));
+    $ret true;
+}
+
+# --- C10: sampled and noisy data ---
+# trapezoid in ln x over sorted positive sample points
+$fn: mellin_from_samples(x: &$list[float64], f: &$list[float64], s: NCx) -> NCx {
+    $var: NCx sum <- nc(0.0, 0.0);
+    $var: uint64 n <- x.len();
+    $var: uint64 i <- 0;
+    $while (i < n && n > 1) {
+        $var: float64 left <- num_log(x[i]);
+        $var: float64 right <- left;
+        $if (i > 0) { left <- num_log(x[i - 1]); }
+        $if (i + 1 < n) { right <- num_log(x[i + 1]); }
+        sum <- nc_add(sum, nc_scale(nc_rpow(x[i], s), f[i] * 0.5 * (right - left)));
+        i <- i + 1;
+    }
+    $ret sum;
+}
+# sample mean of X^(s-1) and its relative standard error
+$fn: mellin_moment_estimate(x: &$list[float64], s: float64, rel_err: &float64) -> float64 {
+    $var: float64 err <- 0.0;
+    $var: float64 m <- mellin_monte_carlo(x, 1.0, s, &err);
+    *rel_err <- err / fabs(m);
+    $ret m;
+}
+# Tikhonov smoothing with second differences: (I + alpha D'D) y = g, a five diagonal Cholesky solve
+$fn: mellin_smooth(g: &$list[float64], alpha: float64, out: &mut $list[float64]) -> bool {
+    $var: uint64 n <- g.len();
+    $if (n < 3 || !(alpha >= 0.0)) { $ret false; }
+    $var: $list[float64] d <- [];
+    $var: $list[float64] e <- [];
+    $var: $list[float64] f <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { d.push(1.0); e.push(0.0); f.push(0.0); i <- i + 1; }
+    i <- 0;
+    $while (i + 2 < n) {
+        d[i] <- d[i] + alpha;
+        d[i + 1] <- d[i + 1] + 4.0 * alpha;
+        d[i + 2] <- d[i + 2] + alpha;
+        e[i + 1] <- e[i + 1] - 2.0 * alpha;
+        e[i + 2] <- e[i + 2] - 2.0 * alpha;
+        f[i + 2] <- f[i + 2] + alpha;
+        i <- i + 1;
+    }
+    # L L' factor: f[i] = L(i,i-2), e[i] = L(i,i-1), d[i] = L(i,i)
+    i <- 0;
+    $while (i < n) {
+        $if (i >= 2) { f[i] <- f[i] / d[i - 2]; }
+        $if (i >= 1) {
+            $var: float64 cross <- 0.0;
+            $if (i >= 2) { cross <- f[i] * e[i - 1]; }
+            e[i] <- (e[i] - cross) / d[i - 1];
+        }
+        d[i] <- sqrt(d[i] - e[i] * e[i] - f[i] * f[i]);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < n) {
+        $var: float64 v <- g[i];
+        $if (i >= 1) { v <- v - e[i] * out[i - 1]; }
+        $if (i >= 2) { v <- v - f[i] * out[i - 2]; }
+        out.push(v / d[i]);
+        i <- i + 1;
+    }
+    i <- n;
+    $while (i > 0) {
+        i <- i - 1;
+        $var: float64 v <- out[i];
+        $if (i + 1 < n) { v <- v - e[i + 1] * out[i + 1]; }
+        $if (i + 2 < n) { v <- v - f[i + 2] * out[i + 2]; }
+        out[i] <- v / d[i];
+    }
+    $ret true;
+}
+
+# --- C11: inversion ---
+# f(x) = x^(-c)/(2 pi) integral F(c + i w) e^(-i w ln x) dw over |w| <= w_max;
+# sigma = true applies the Lanczos sigma factor against Gibbs oscillation at jumps
+$fn: mellin_inverse_line(big_f: $fn(NCx) -> NCx, x: float64, c: float64, h: float64, w_max: float64, sigma: bool) -> NCx {
+    $var: int64 n <- num_floor(w_max / h) as int64;
+    $var: float64 lx <- num_log(x);
+    $var: NCx sum <- nc(0.0, 0.0);
+    $var: int64 k <- 0 - n;
+    $while (k <= n) {
+        $var: float64 w <- h * (k as float64);
+        $var: NCx term <- nc_mul(big_f(nc(c, w)), nc(num_cos(w * lx), 0.0 - num_sin(w * lx)));
+        $if (sigma && k != 0) {
+            $var: float64 r <- (k as float64) / ((n + 1) as float64);
+            term <- nc_scale(term, num_sinpi(r) / (_ML_PI * r));
+        }
+        sum <- nc_add(sum, term);
+        k <- k + 1;
+    }
+    $ret nc_scale(sum, h * num_exp(0.0 - c * lx) / (2.0 * _ML_PI));
+}
+# Talbot contour s = c0 + (n/t)(th cot th + i th) for t = ln x > 0, F analytic left of the contour's poles side
+$fn: mellin_inverse_talbot(big_f: $fn(NCx) -> NCx, x: float64, c0: float64, n: uint64) -> float64 {
+    $if (!(x > 1.0) || n < 2 || n % 2 != 0) { $ret num_f_nan(); }
+    $var: float64 t <- num_log(x);
+    $var: float64 r <- (n as float64) / t;
+    $var: float64 sum <- 0.0;
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $var: float64 th <- 0.0 - _ML_PI + 2.0 * _ML_PI * ((k as float64) + 0.5) / (n as float64);
+        $var: float64 cot <- num_cos(th) / num_sin(th);
+        # p is the two sided Laplace variable of f(e^(-u)); s = -p is the Mellin variable
+        $var: NCx p <- nc(c0 + r * th * cot, r * th);
+        $var: NCx dp <- nc(r * (cot - th / (num_sin(th) * num_sin(th))), r);
+        $var: NCx v <- nc_mul(nc_exp(nc(p.re * t, p.im * t)), big_f(nc(0.0 - p.re, 0.0 - p.im)));
+        sum <- sum + nc_mul(v, dp).im;
+        k <- k + 1;
+    }
+    $ret sum / (n as float64);
+}
+# f(x) = -sum of residues of F(s) x^(-s) for simple poles to the right of the line
+$fn: mellin_inverse_residues(poles: &$list[NCx], residues: &$list[NCx], x: float64) -> NCx {
+    $var: NCx sum <- nc(0.0, 0.0);
+    $var: uint64 j <- 0;
+    $while (j < poles.len()) {
+        sum <- nc_sub(sum, nc_mul(residues[j], nc_rpow(x, nc(0.0 - poles[j].re, 0.0 - poles[j].im))));
+        j <- j + 1;
+    }
+    $ret sum;
+}
+
+# --- C12: Perron and arithmetic summatory functions ---
+# truncated Perron integral (1/2 pi i) int_{c-iT}^{c+iT} D(s) x^s ds / s; order > 0 gives the Riesz mean
+# sum a(n) (1 - n/x)^order with kernel Gamma(order+1) Gamma(s) / Gamma(s+order+1)
+$fn: perron_sum(dirichlet: $fn(NCx) -> NCx, x: float64, c: float64, big_t: float64, h: float64, order: uint64) -> float64 {
+    $var: int64 n <- num_floor(big_t / h) as int64;
+    $var: float64 lx <- num_log(x);
+    $var: float64 sum <- 0.0;
+    $var: int64 k <- 0 - n;
+    $while (k <= n) {
+        $var: NCx s <- nc(c, h * (k as float64));
+        $var: NCx kernel <- nc_div(nc(1.0, 0.0), s);
+        $var: uint64 j <- 1;
+        $while (j <= order) {
+            kernel <- nc_mul(kernel, nc_div(nc(j as float64, 0.0), nc(s.re + (j as float64), s.im)));
+            j <- j + 1;
+        }
+        $var: NCx v <- nc_mul(nc_mul(dirichlet(s), nc_exp(nc(s.re * lx, s.im * lx))), kernel);
+        sum <- sum + v.re;
+        k <- k + 1;
+    }
+    $ret sum * h / (2.0 * _ML_PI);
+}
+# exponentially smoothed sum a(n) e^(-n/x) = (1/2 pi i) int D(s) Gamma(s) x^s ds
+$fn: perron_smoothed(dirichlet: $fn(NCx) -> NCx, x: float64, c: float64, h: float64) -> float64 {
+    $var: int64 n <- num_ceil(40.0 / h) as int64;
+    $var: float64 lx <- num_log(x);
+    $var: float64 sum <- 0.0;
+    $var: int64 k <- 0 - n;
+    $while (k <= n) {
+        $var: NCx s <- nc(c, h * (k as float64));
+        $var: NCx v <- nc_mul(dirichlet(s), nc_gamma(s));
+        sum <- sum + nc_mul(v, nc_exp(nc(s.re * lx, s.im * lx))).re;
+        k <- k + 1;
+    }
+    $ret sum * h / (2.0 * _ML_PI);
+}
+# psi(x) = x - sum over zeros rho of x^rho / rho - ln(2 pi) - ln(1 - x^-2) / 2; zero_t holds the imaginary
+# parts of zeros 1/2 + i t with t > 0, each counted with its conjugate
+$fn: chebyshev_psi_explicit(x: float64, zero_t: &$list[float64]) -> float64 {
+    $if (!(x > 1.0)) { $ret num_f_nan(); }
+    $var: float64 lx <- num_log(x);
+    $var: float64 sum <- 0.0;
+    $var: uint64 j <- 0;
+    $while (j < zero_t.len()) {
+        $var: float64 t <- zero_t[j];
+        $var: NCx q <- nc_div(nc(num_cos(t * lx), num_sin(t * lx)), nc(0.5, t));
+        sum <- sum + 2.0 * sqrt(x) * q.re;
+        j <- j + 1;
+    }
+    $ret x - sum - num_log(2.0 * _ML_PI) - 0.5 * num_log(1.0 - 1.0 / (x * x));
+}
+# Borwein algorithm 2 for zeta(s), Re s > 0, s != 1
+$fn: zeta_borwein(s: NCx, n: uint64) -> NCx {
+    $var: $list[float64] d <- [];
+    $var: float64 term <- 1.0 / (n as float64);
+    $var: float64 acc <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i <= n) {
+        acc <- acc + term;
+        d.push((n as float64) * acc);
+        term <- term * 4.0 * ((n + i) as float64) * ((n - i) as float64) / (((2 * i + 1) * (2 * i + 2)) as float64);
+        i <- i + 1;
+    }
+    $var: NCx sum <- nc(0.0, 0.0);
+    $var: float64 sign <- 1.0;
+    i <- 0;
+    $while (i < n) {
+        $var: NCx p <- nc_rpow((i + 1) as float64, nc(0.0 - s.re, 0.0 - s.im));
+        sum <- nc_add(sum, nc_scale(p, sign * (d[i] - d[n])));
+        sign <- 0.0 - sign;
+        i <- i + 1;
+    }
+    $var: NCx two <- nc_rpow(2.0, nc(1.0 - s.re, 0.0 - s.im));
+    $var: NCx den <- nc_scale(nc(1.0 - two.re, 0.0 - two.im), d[n]);
+    $ret nc_div(nc(0.0 - sum.re, 0.0 - sum.im), den);
+}
+
+# --- C13: certification by two routes ---
+$fn: mellin_certified(f: $fn(float64) -> float64, s: NCx, t_min: float64, t_max: float64, tol: float64, value: &NCx) -> bool {
+    $var: NCx a <- mellin_log_trapezoid(f, s, t_min, t_max, 0.0625);
+    $var: NCx b <- mellin_exp_sinh(f, s, 0.03125);
+    *value <- b;
+    $ret nc_abs(nc_sub(a, b)) <= tol * (nc_abs(b) + tol);
+}
+
+$export: $all;

@@ -1,0 +1,1200 @@
+$lang: 6;
+# module.vtra : Module, the layers and containers of torch.nn. One class carries every layer: its kind, its sizes, its
+# Parameters, its child modules and what the backward pass needs from the last forward.
+#
+# Make a module with a factory (Module::linear(4, 8, true)), add children to the containers, then call init(seed) once
+# on the outermost module (factories leave weights zero except normalization weights).
+# forward keeps what backward needs; backward takes d loss / d output, returns d loss / d input and adds the
+# parameter gradients into the Parameters. Inputs are batch first: (batch, features), (batch, channels, spatial...),
+# (batch, time, features). Parameters are float32.
+#
+# kind                  forward                      backward
+# most layers           forward(x)                   backward(g)
+# bilinear              forward2(x1, x2)             backward2(g)
+# attention             forward_qkv(q, k, v)         backward_qkv(g)     (forward / backward are self attention)
+# rnn / lstm / gru cell forward_cell(x, h, c)        backward_cell(gh, gc), last step first
+# module / parameter list and dict hold things; they have no forward.
+
+$import: ../../../../../../../tools/vetrac/engines/math/calculus/grad/ag/ty::{ Tensor, AgFault };
+$import: ../../../../../../../tools/vetrac/engines/math/calculus/grad/ag/op::{ OptCfg, GradScaler };
+$import: ../layers;
+$import: ../parameter;
+$import: ../engine;
+$import: ./ops;
+$import: ./conv;
+$import: ./norm;
+$import: ./recurrent;
+$import: ./attention;
+
+$enum: NnError : uint16 {
+    ERR_NN_CONFIG <- 6300,
+    ERR_NN_SHAPE <- 6301,
+    ERR_NN_NO_FORWARD <- 6302,
+    ERR_NN_UNSUPPORTED <- 6303,
+    ERR_NN_KEY <- 6304,
+    ERR_NN_PARAMETER <- 6305
+}
+
+$const: uint8 NNM_SEQUENTIAL <- 0;
+$const: uint8 NNM_MODULE_LIST <- 1;
+$const: uint8 NNM_MODULE_DICT <- 2;
+$const: uint8 NNM_PARAMETER_LIST <- 3;
+$const: uint8 NNM_PARAMETER_DICT <- 4;
+$const: uint8 NNM_IDENTITY <- 5;
+$const: uint8 NNM_LINEAR <- 6;
+$const: uint8 NNM_BILINEAR <- 7;
+$const: uint8 NNM_EMBEDDING <- 8;
+$const: uint8 NNM_ACTIVATION <- 9;
+$const: uint8 NNM_DROPOUT <- 10;
+$const: uint8 NNM_CONV <- 11;
+$const: uint8 NNM_CONV_TRANSPOSE <- 12;
+$const: uint8 NNM_MAX_POOL <- 13;
+$const: uint8 NNM_AVG_POOL <- 14;
+$const: uint8 NNM_LAYER_NORM <- 15;
+$const: uint8 NNM_RMS_NORM <- 16;
+$const: uint8 NNM_BATCH_NORM <- 17;
+$const: uint8 NNM_GROUP_NORM <- 18;
+$const: uint8 NNM_INSTANCE_NORM <- 19;
+$const: uint8 NNM_CELL <- 20;
+$const: uint8 NNM_RECURRENT <- 21;
+$const: uint8 NNM_ATTENTION <- 22;
+
+$struct: NnPair {
+    Tensor first;
+    Tensor second;
+}
+
+$struct: NnTriple {
+    Tensor query;
+    Tensor key;
+    Tensor value;
+}
+
+$fn: nn_blank(kind: uint8) -> Module {
+    $ret Module {
+        kind: kind, cfg: [], eps: 0.00001, rate: 0.0, training: true, rng: 88172645463325252, params: [], names: [],
+        children: [], buffers: [], cache: [], steps: [], seen: []
+    };
+}
+
+# appends a float32 parameter of the given shape
+$fn: nn_new_parameter(m: &Module, shape: $list[uint64]) -> Result[bool, NnError] {
+    $var: Result[Parameter, ParamError] made <- Parameter::zeros(param_float(32), shape, true);
+    $match: made {
+        Err(_) => { $ret Err(NnError::ERR_NN_PARAMETER); },
+        Ok(p) => { m.params.push(p); }
+    }
+    $ret Ok(true);
+}
+
+# the shape of a convolution or pooling problem for one input shape
+$fn: nn_conv_spec(m: &Module, x_shape: &$list[uint64]) -> Result[NnConvSpec, NnError] {
+    $var: uint64 dims <- m.cfg[0];
+    $if (x_shape.len() != dims + 2) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: bool pooling <- m.kind == NNM_MAX_POOL || m.kind == NNM_AVG_POOL;
+    $var: bool transposed <- m.kind == NNM_CONV_TRANSPOSE;
+    $if (!pooling && x_shape[1] != m.cfg[1]) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: $list[uint64] given <- [1, 1, 1];
+    $var: $list[uint64] other <- [1, 1, 1];
+    $var: $list[uint64] kernel <- [];
+    $var: $list[uint64] stride <- [];
+    $var: $list[uint64] padding <- [];
+    $var: $list[uint64] dilation <- [];
+    $var: uint64 a <- 0;
+    $while (a < 3) {
+        kernel.push(m.cfg[3 + a]);
+        stride.push(m.cfg[6 + a]);
+        padding.push(m.cfg[9 + a]);
+        dilation.push(m.cfg[12 + a]);
+        $if (a >= 3 - dims) { given[a] <- x_shape[2 + a - (3 - dims)]; }
+        $var: uint64 reach <- dilation[a] * (kernel[a] - 1) + 1;
+        $if (transposed) {
+            $if (given[a] == 0) { $ret Err(NnError::ERR_NN_SHAPE); }
+            $var: uint64 full <- (given[a] - 1) * stride[a] + reach;
+            $if (a >= 3 - dims) { full <- full + m.cfg[16 + a]; }
+            $if (full <= 2 * padding[a]) { $ret Err(NnError::ERR_NN_SHAPE); }
+            other[a] <- full - 2 * padding[a];
+        } $else {
+            $if (given[a] + 2 * padding[a] < reach) { $ret Err(NnError::ERR_NN_SHAPE); }
+            other[a] <- (given[a] + 2 * padding[a] - reach) // stride[a] + 1;
+        }
+        a <- a + 1;
+    }
+    $var: uint64 in_channels <- x_shape[1];
+    $var: uint64 out_channels <- m.cfg[2];
+    $if (pooling) { out_channels <- in_channels; }
+    $var: uint64 groups <- m.cfg[15];
+    $if (transposed) {
+        $ret Ok(NnConvSpec { batch: x_shape[0], big_channels: out_channels, small_channels: in_channels, groups: groups, big: other, small: given, kernel: kernel, stride: stride, padding: padding, dilation: dilation });
+    }
+    $ret Ok(NnConvSpec { batch: x_shape[0], big_channels: in_channels, small_channels: out_channels, groups: groups, big: given, small: other, kernel: kernel, stride: stride, padding: padding, dilation: dilation });
+}
+
+# (batch, channels, spatial...) with the spatial axes of spec, as many as dims
+$fn: nn_conv_shape(dims: uint64, batch: uint64, channels: uint64, sizes: &$list[uint64]) -> $list[uint64] {
+    $var: $list[uint64] s <- [batch, channels];
+    $var: uint64 a <- 3 - dims;
+    $while (a < 3) { s.push(sizes[a]); a <- a + 1; }
+    $ret s;
+}
+
+# adds bias[c] to every element of channel c of a (batch, channels, ...) tensor
+$fn: nn_add_channel_bias(y: &Tensor, bias: &Tensor) -> void {
+    $if (bias.data.len() == 0) { $ret; }
+    $var: uint64 channels <- y.shape[1];
+    $var: uint64 run <- y.data.len() // (y.shape[0] * channels);
+    $var: uint64 i <- 0;
+    $while (i < y.data.len()) { y.data[i] <- y.data[i] + bias.data[(i // run) % channels]; i <- i + 1; }
+}
+
+$fn: nn_channel_sums(g: &Tensor) -> Tensor {
+    $var: uint64 channels <- g.shape[1];
+    $var: uint64 run <- g.data.len() // (g.shape[0] * channels);
+    $var: Tensor out <- Tensor::zeros([channels]);
+    $var: uint64 i <- 0;
+    $while (i < g.data.len()) {
+        $var: uint64 c <- (i // run) % channels;
+        out.data[c] <- out.data[c] + g.data[i];
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# the slice (batch, width) at time t of a (batch, time, features) tensor, starting at feature `from`
+$fn: nn_time_slice(x: &Tensor, t: uint64, from: uint64, width: uint64) -> Tensor {
+    $var: uint64 batch <- x.shape[0];
+    $var: Tensor out <- Tensor::zeros([batch, width]);
+    $var: uint64 n <- 0;
+    $while (n < batch) {
+        $var: uint64 j <- 0;
+        $while (j < width) { out.data[n * width + j] <- x.data[(n * x.shape[1] + t) * x.shape[2] + from + j]; j <- j + 1; }
+        n <- n + 1;
+    }
+    $ret out;
+}
+
+$fn: nn_time_add(x: &Tensor, t: uint64, from: uint64, part: &Tensor) -> void {
+    $var: uint64 width <- part.shape[1];
+    $var: uint64 n <- 0;
+    $while (n < part.shape[0]) {
+        $var: uint64 j <- 0;
+        $while (j < width) {
+            $var: uint64 at <- (n * x.shape[1] + t) * x.shape[2] + from + j;
+            x.data[at] <- x.data[at] + part.data[n * width + j];
+            j <- j + 1;
+        }
+        n <- n + 1;
+    }
+}
+
+$cls: ($name <- "Module") {
+    uint8 kind;
+    $list[uint64] cfg;
+    float64 eps;
+    float64 rate;                 # dropout probability, or the BatchNorm momentum
+    bool training;
+    uint64 rng;
+    $list[Parameter] params;
+    $list[str] names;             # the keys of a module or parameter dict
+    $list[Module] children;
+    $list[Tensor] buffers;        # BatchNorm running mean and variance
+    $list[Tensor] cache;
+    $list[NnStep] steps;
+    $list[uint64] seen;           # the input shape of the last forward
+
+    # ------------------------------------------------------------------ containers
+    $mtd: sequential() -> Module { $ret nn_blank(NNM_SEQUENTIAL); }
+    $mtd: module_list() -> Module { $ret nn_blank(NNM_MODULE_LIST); }
+    $mtd: module_dict() -> Module { $ret nn_blank(NNM_MODULE_DICT); }
+    $mtd: parameter_list() -> Module { $ret nn_blank(NNM_PARAMETER_LIST); }
+    $mtd: parameter_dict() -> Module { $ret nn_blank(NNM_PARAMETER_DICT); }
+
+    $mtd: append(child: Module) -> Result[bool, NnError] {
+        $if ($cslf.kind != NNM_SEQUENTIAL && $cslf.kind != NNM_MODULE_LIST) { $ret Err(NnError::ERR_NN_UNSUPPORTED); }
+        $cslf.children.push(child);
+        $ret Ok(true);
+    }
+
+    $mtd: append_parameter(p: Parameter) -> Result[bool, NnError] {
+        $if ($cslf.kind != NNM_PARAMETER_LIST) { $ret Err(NnError::ERR_NN_UNSUPPORTED); }
+        $cslf.params.push(p);
+        $ret Ok(true);
+    }
+
+    # the position of a key, or the number of keys when it is absent
+    $mtd: key_index(key: str) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.names.len()) { $if ($cslf.names[i] == key) { $ret i; } i <- i + 1; }
+        $ret i;
+    }
+
+    $mtd: put_module(key: str, child: Module) -> Result[bool, NnError] {
+        $if ($cslf.kind != NNM_MODULE_DICT) { $ret Err(NnError::ERR_NN_UNSUPPORTED); }
+        $var: uint64 i <- $cslf.key_index(key);
+        $if (i < $cslf.names.len()) { $cslf.children[i] <- child; $ret Ok(true); }
+        $cslf.names.push(key);
+        $cslf.children.push(child);
+        $ret Ok(true);
+    }
+
+    $mtd: put_parameter(key: str, p: Parameter) -> Result[bool, NnError] {
+        $if ($cslf.kind != NNM_PARAMETER_DICT) { $ret Err(NnError::ERR_NN_UNSUPPORTED); }
+        $var: uint64 i <- $cslf.key_index(key);
+        $if (i < $cslf.names.len()) { $cslf.params[i] <- p; $ret Ok(true); }
+        $cslf.names.push(key);
+        $cslf.params.push(p);
+        $ret Ok(true);
+    }
+
+    # ------------------------------------------------------------------ factories
+    $mtd: identity() -> Module { $ret nn_blank(NNM_IDENTITY); }
+
+    $mtd: linear(inputs: uint64, outputs: uint64, bias: bool) -> Result[Module, NnError] {
+        $if (inputs == 0 || outputs == 0) { $ret Err(NnError::ERR_NN_CONFIG); }
+        $var: Module m <- nn_blank(NNM_LINEAR);
+        m.cfg <- [inputs, outputs];
+        nn_new_parameter(&m, [outputs, inputs])?;
+        $if (bias) { nn_new_parameter(&m, [outputs])?; }
+        $ret Ok(m);
+    }
+
+    $mtd: bilinear(first: uint64, second: uint64, outputs: uint64, bias: bool) -> Result[Module, NnError] {
+        $if (first == 0 || second == 0 || outputs == 0) { $ret Err(NnError::ERR_NN_CONFIG); }
+        $var: Module m <- nn_blank(NNM_BILINEAR);
+        m.cfg <- [first, second, outputs];
+        nn_new_parameter(&m, [outputs, first, second])?;
+        $if (bias) { nn_new_parameter(&m, [outputs])?; }
+        $ret Ok(m);
+    }
+
+    $mtd: embedding(count: uint64, dim: uint64) -> Result[Module, NnError] {
+        $if (count == 0 || dim == 0) { $ret Err(NnError::ERR_NN_CONFIG); }
+        $var: Module m <- nn_blank(NNM_EMBEDDING);
+        m.cfg <- [count, dim];
+        nn_new_parameter(&m, [count, dim])?;
+        $ret Ok(m);
+    }
+
+    # act: NN_RELU, NN_LEAKY_RELU, NN_SIGMOID, NN_TANH, NN_GELU, NN_SILU, NN_SOFTPLUS
+    $mtd: activation(act: uint8) -> Module {
+        $var: Module m <- nn_blank(NNM_ACTIVATION);
+        m.cfg <- [act as uint64];
+        $ret m;
+    }
+
+    # dims 0: Dropout (elements); 1, 2, 3: Dropout1d, 2d, 3d (whole channels)
+    $mtd: dropout_of(dims: uint64, probability: float64) -> Result[Module, NnError] {
+        $if (dims > 3 || !(probability >= 0.0 && probability <= 1.0)) { $ret Err(NnError::ERR_NN_CONFIG); }
+        $var: Module m <- nn_blank(NNM_DROPOUT);
+        m.cfg <- [dims];
+        m.rate <- probability;
+        $ret Ok(m);
+    }
+    $mtd: dropout(probability: float64) -> Result[Module, NnError] { $ret Module::dropout_of(0, probability); }
+    $mtd: dropout1d(probability: float64) -> Result[Module, NnError] { $ret Module::dropout_of(1, probability); }
+    $mtd: dropout2d(probability: float64) -> Result[Module, NnError] { $ret Module::dropout_of(2, probability); }
+    $mtd: dropout3d(probability: float64) -> Result[Module, NnError] { $ret Module::dropout_of(3, probability); }
+
+    # cfg: dims, in, out, kernel[3], stride[3], padding[3], dilation[3], groups, output padding[3]
+    $mtd: convolution(kind: uint8, dims: uint64, inputs: uint64, outputs: uint64, kernel: uint64, stride: uint64, padding: uint64, dilation: uint64, groups: uint64, output_padding: uint64, bias: bool) -> Result[Module, NnError] {
+        $if (inputs == 0 || outputs == 0 || kernel == 0 || stride == 0 || dilation == 0 || groups == 0) { $ret Err(NnError::ERR_NN_CONFIG); }
+        $if (inputs % groups != 0 || outputs % groups != 0 || (output_padding >= stride && output_padding >= dilation && output_padding != 0)) { $ret Err(NnError::ERR_NN_CONFIG); }
+        $var: Module m <- nn_blank(kind);
+        m.cfg <- [dims, inputs, outputs];
+        $var: $list[uint64] sizes <- [kernel, stride, padding, dilation];
+        $var: $list[uint64] none <- [1, 1, 0, 1];
+        $var: uint64 which <- 0;
+        $while (which < 4) {
+            $var: uint64 a <- 0;
+            $while (a < 3) {
+                $if (a >= 3 - dims) { m.cfg.push(sizes[which]); } $else { m.cfg.push(none[which]); }
+                a <- a + 1;
+            }
+            which <- which + 1;
+        }
+        m.cfg.push(groups);
+        $var: uint64 a <- 0;
+        $while (a < 3) {
+            $if (a >= 3 - dims) { m.cfg.push(output_padding); } $else { m.cfg.push(0); }
+            a <- a + 1;
+        }
+        $var: uint64 rows <- outputs;
+        $var: uint64 columns <- inputs // groups;
+        $if (kind == NNM_CONV_TRANSPOSE) { rows <- inputs; columns <- outputs // groups; }
+        $var: $list[uint64] shape <- [rows, columns];
+        a <- 0;
+        $while (a < dims) { shape.push(kernel); a <- a + 1; }
+        nn_new_parameter(&m, shape)?;
+        $if (bias) { nn_new_parameter(&m, [outputs])?; }
+        $ret Ok(m);
+    }
+    $mtd: conv1d(inputs: uint64, outputs: uint64, kernel: uint64, stride: uint64, padding: uint64, dilation: uint64, groups: uint64, bias: bool) -> Result[Module, NnError] {
+        $ret Module::convolution(NNM_CONV, 1, inputs, outputs, kernel, stride, padding, dilation, groups, 0, bias);
+    }
+    $mtd: conv2d(inputs: uint64, outputs: uint64, kernel: uint64, stride: uint64, padding: uint64, dilation: uint64, groups: uint64, bias: bool) -> Result[Module, NnError] {
+        $ret Module::convolution(NNM_CONV, 2, inputs, outputs, kernel, stride, padding, dilation, groups, 0, bias);
+    }
+    $mtd: conv3d(inputs: uint64, outputs: uint64, kernel: uint64, stride: uint64, padding: uint64, dilation: uint64, groups: uint64, bias: bool) -> Result[Module, NnError] {
+        $ret Module::convolution(NNM_CONV, 3, inputs, outputs, kernel, stride, padding, dilation, groups, 0, bias);
+    }
+    $mtd: conv_transpose1d(inputs: uint64, outputs: uint64, kernel: uint64, stride: uint64, padding: uint64, output_padding: uint64, dilation: uint64, groups: uint64, bias: bool) -> Result[Module, NnError] {
+        $ret Module::convolution(NNM_CONV_TRANSPOSE, 1, inputs, outputs, kernel, stride, padding, dilation, groups, output_padding, bias);
+    }
+    $mtd: conv_transpose2d(inputs: uint64, outputs: uint64, kernel: uint64, stride: uint64, padding: uint64, output_padding: uint64, dilation: uint64, groups: uint64, bias: bool) -> Result[Module, NnError] {
+        $ret Module::convolution(NNM_CONV_TRANSPOSE, 2, inputs, outputs, kernel, stride, padding, dilation, groups, output_padding, bias);
+    }
+    $mtd: conv_transpose3d(inputs: uint64, outputs: uint64, kernel: uint64, stride: uint64, padding: uint64, output_padding: uint64, dilation: uint64, groups: uint64, bias: bool) -> Result[Module, NnError] {
+        $ret Module::convolution(NNM_CONV_TRANSPOSE, 3, inputs, outputs, kernel, stride, padding, dilation, groups, output_padding, bias);
+    }
+
+    # max pooling (maximum true) or average pooling in dims dimensions; padded places count as zero in the average
+    $mtd: pool(maximum: bool, dims: uint64, kernel: uint64, stride: uint64, padding: uint64) -> Result[Module, NnError] {
+        $if (dims < 1 || dims > 3 || kernel == 0 || stride == 0 || 2 * padding > kernel) { $ret Err(NnError::ERR_NN_CONFIG); }
+        $var: Module m <- nn_blank(NNM_AVG_POOL);
+        $if (maximum) { m.kind <- NNM_MAX_POOL; }
+        m.cfg <- [dims, 0, 0];
+        $var: $list[uint64] sizes <- [kernel, stride, padding, 1];
+        $var: $list[uint64] none <- [1, 1, 0, 1];
+        $var: uint64 which <- 0;
+        $while (which < 4) {
+            $var: uint64 a <- 0;
+            $while (a < 3) {
+                $if (a >= 3 - dims) { m.cfg.push(sizes[which]); } $else { m.cfg.push(none[which]); }
+                a <- a + 1;
+            }
+            which <- which + 1;
+        }
+        m.cfg.push(1);
+        $ret Ok(m);
+    }
+
+    # normalizes the last axes, whose sizes are `normalized`
+    $mtd: layer_norm(normalized: $list[uint64]) -> Result[Module, NnError] {
+        $var: uint64 size <- nn_count(&normalized);
+        $if (normalized.len() == 0 || size == 0) { $ret Err(NnError::ERR_NN_CONFIG); }
+        $var: Module m <- nn_blank(NNM_LAYER_NORM);
+        m.cfg <- [size];
+        nn_new_parameter(&m, [size])?;
+        nn_new_parameter(&m, [size])?;
+        m.set_unit_weight()?;
+        $ret Ok(m);
+    }
+
+    $mtd: rms_norm(size: uint64) -> Result[Module, NnError] {
+        $if (size == 0) { $ret Err(NnError::ERR_NN_CONFIG); }
+        $var: Module m <- nn_blank(NNM_RMS_NORM);
+        m.eps <- 0.000001;
+        m.cfg <- [size];
+        nn_new_parameter(&m, [size])?;
+        m.set_unit_weight()?;
+        $ret Ok(m);
+    }
+
+    # cfg: dims (0 for any), channels, groups
+    $mtd: channel_norm(kind: uint8, dims: uint64, channels: uint64, groups: uint64, affine: bool) -> Result[Module, NnError] {
+        $if (channels == 0 || groups == 0 || channels % groups != 0) { $ret Err(NnError::ERR_NN_CONFIG); }
+        $var: Module m <- nn_blank(kind);
+        m.cfg <- [dims, channels, groups];
+        m.rate <- 0.1;
+        $if (affine) {
+            nn_new_parameter(&m, [channels])?;
+            nn_new_parameter(&m, [channels])?;
+            m.set_unit_weight()?;
+        }
+        $if (kind == NNM_BATCH_NORM) {
+            $var: Tensor mean <- Tensor::zeros([channels]);
+            $var: Tensor variance <- Tensor::zeros([channels]);
+            $var: uint64 i <- 0;
+            $while (i < channels) { variance.data[i] <- 1.0; i <- i + 1; }
+            m.buffers.push(mean);
+            m.buffers.push(variance);
+        }
+        $ret Ok(m);
+    }
+    # BatchNorm1d takes (batch, channels) or (batch, channels, length)
+    $mtd: batch_norm1d(channels: uint64) -> Result[Module, NnError] { $ret Module::channel_norm(NNM_BATCH_NORM, 1, channels, 1, true); }
+    $mtd: batch_norm2d(channels: uint64) -> Result[Module, NnError] { $ret Module::channel_norm(NNM_BATCH_NORM, 2, channels, 1, true); }
+    $mtd: batch_norm3d(channels: uint64) -> Result[Module, NnError] { $ret Module::channel_norm(NNM_BATCH_NORM, 3, channels, 1, true); }
+    $mtd: group_norm(groups: uint64, channels: uint64) -> Result[Module, NnError] { $ret Module::channel_norm(NNM_GROUP_NORM, 0, channels, groups, true); }
+    # no weight or bias and no running statistics, as torch's defaults
+    $mtd: instance_norm1d(channels: uint64) -> Result[Module, NnError] { $ret Module::channel_norm(NNM_INSTANCE_NORM, 1, channels, 1, false); }
+    $mtd: instance_norm2d(channels: uint64) -> Result[Module, NnError] { $ret Module::channel_norm(NNM_INSTANCE_NORM, 2, channels, 1, false); }
+    $mtd: instance_norm3d(channels: uint64) -> Result[Module, NnError] { $ret Module::channel_norm(NNM_INSTANCE_NORM, 3, channels, 1, false); }
+
+    $mtd: cell(cell_kind: uint8, inputs: uint64, hidden: uint64) -> Result[Module, NnError] {
+        $if (inputs == 0 || hidden == 0) { $ret Err(NnError::ERR_NN_CONFIG); }
+        $var: Module m <- nn_blank(NNM_CELL);
+        m.cfg <- [cell_kind as uint64, inputs, hidden, 1, 1];
+        $var: uint64 rows <- nn_cell_gates(cell_kind) * hidden;
+        nn_new_parameter(&m, [rows, inputs])?;
+        nn_new_parameter(&m, [rows, hidden])?;
+        nn_new_parameter(&m, [rows])?;
+        nn_new_parameter(&m, [rows])?;
+        $ret Ok(m);
+    }
+    $mtd: rnn_cell(inputs: uint64, hidden: uint64) -> Result[Module, NnError] { $ret Module::cell(NN_CELL_TANH, inputs, hidden); }
+    $mtd: lstm_cell(inputs: uint64, hidden: uint64) -> Result[Module, NnError] { $ret Module::cell(NN_CELL_LSTM, inputs, hidden); }
+    $mtd: gru_cell(inputs: uint64, hidden: uint64) -> Result[Module, NnError] { $ret Module::cell(NN_CELL_GRU, inputs, hidden); }
+
+    $mtd: recurrent(cell_kind: uint8, inputs: uint64, hidden: uint64, layers: uint64, bidirectional: bool) -> Result[Module, NnError] {
+        $if (inputs == 0 || hidden == 0 || layers == 0) { $ret Err(NnError::ERR_NN_CONFIG); }
+        $var: Module m <- nn_blank(NNM_RECURRENT);
+        $var: uint64 directions <- 1;
+        $if (bidirectional) { directions <- 2; }
+        m.cfg <- [cell_kind as uint64, inputs, hidden, layers, directions];
+        $var: uint64 rows <- nn_cell_gates(cell_kind) * hidden;
+        $var: uint64 l <- 0;
+        $while (l < layers) {
+            $var: uint64 width <- inputs;
+            $if (l > 0) { width <- directions * hidden; }
+            $var: uint64 d <- 0;
+            $while (d < directions) {
+                nn_new_parameter(&m, [rows, width])?;
+                nn_new_parameter(&m, [rows, hidden])?;
+                nn_new_parameter(&m, [rows])?;
+                nn_new_parameter(&m, [rows])?;
+                d <- d + 1;
+            }
+            l <- l + 1;
+        }
+        $ret Ok(m);
+    }
+    $mtd: rnn(inputs: uint64, hidden: uint64, layers: uint64, bidirectional: bool) -> Result[Module, NnError] { $ret Module::recurrent(NN_CELL_TANH, inputs, hidden, layers, bidirectional); }
+    $mtd: lstm(inputs: uint64, hidden: uint64, layers: uint64, bidirectional: bool) -> Result[Module, NnError] { $ret Module::recurrent(NN_CELL_LSTM, inputs, hidden, layers, bidirectional); }
+    $mtd: gru(inputs: uint64, hidden: uint64, layers: uint64, bidirectional: bool) -> Result[Module, NnError] { $ret Module::recurrent(NN_CELL_GRU, inputs, hidden, layers, bidirectional); }
+
+    # cfg: embedding, heads, causal, projected
+    $mtd: attention(embed: uint64, heads: uint64, causal: bool, projected: bool) -> Result[Module, NnError] {
+        $if (embed == 0 || heads == 0 || embed % heads != 0) { $ret Err(NnError::ERR_NN_CONFIG); }
+        $var: Module m <- nn_blank(NNM_ATTENTION);
+        m.cfg <- [embed, heads, 0, 0];
+        $if (causal) { m.cfg[2] <- 1; }
+        $if (projected) {
+            m.cfg[3] <- 1;
+            $var: uint64 i <- 0;
+            $while (i < 4) {
+                nn_new_parameter(&m, [embed, embed])?;
+                nn_new_parameter(&m, [embed])?;
+                i <- i + 1;
+            }
+        }
+        $ret Ok(m);
+    }
+    $mtd: mha(embed: uint64, heads: uint64, causal: bool) -> Result[Module, NnError] { $ret Module::attention(embed, heads, causal, true); }
+    # attention with no projections, so no parameters
+    $mtd: flash_attention(embed: uint64, heads: uint64, causal: bool) -> Result[Module, NnError] { $ret Module::attention(embed, heads, causal, false); }
+
+    # ------------------------------------------------------------------ parameters
+    # the value of parameter i as a tensor; an absent (optional) parameter is the empty tensor
+    $mtd: value(i: uint64) -> Result[Tensor, NnError] {
+        $if (i >= $cslf.params.len()) { $ret Ok(nn_empty()); }
+        $var: Result[Tensor, ParamError] t <- $cslf.params[i].to_tensor();
+        $match: t { Err(_) => { $ret Err(NnError::ERR_NN_PARAMETER); }, Ok(x) => { $ret Ok(x); } }
+    }
+
+    $mtd: add_grad(i: uint64, g: &Tensor) -> Result[bool, NnError] {
+        $if (i >= $cslf.params.len()) { $ret Ok(true); }
+        $if (!$cslf.params[i].requires_grad) { $ret Ok(true); }
+        $var: Result[bool, ParamError] put <- $cslf.params[i].accumulate_grad(g);
+        $match: put { Err(_) => { $ret Err(NnError::ERR_NN_PARAMETER); }, Ok(_) => {} }
+        $ret Ok(true);
+    }
+
+    $mtd: set_unit_weight() -> Result[bool, NnError] {
+        $var: uint64 k <- 0;
+        $while (k < $cslf.params[0].real_count()) {
+            $var: Result[bool, ParamError] put <- $cslf.params[0].set_real(k, 1.0);
+            $match: put { Err(_) => { $ret Err(NnError::ERR_NN_PARAMETER); }, Ok(_) => {} }
+            k <- k + 1;
+        }
+        $ret Ok(true);
+    }
+
+    # uniform in +- 1 / sqrt(fan in) for weights and their biases (+- sqrt(3) for an embedding); normalization weights
+    # keep one and zero. Also seeds dropout. The seed runs through the children, so equal layers start differently.
+    $mtd: init(seed: uint64) -> Result[uint64, NnError] {
+        $var: uint64 state <- seed;
+        $if (state == 0) { state <- 1; }
+        $var: bool random <- $cslf.kind == NNM_LINEAR || $cslf.kind == NNM_BILINEAR || $cslf.kind == NNM_EMBEDDING || $cslf.kind == NNM_CONV
+            || $cslf.kind == NNM_CONV_TRANSPOSE || $cslf.kind == NNM_CELL || $cslf.kind == NNM_RECURRENT || $cslf.kind == NNM_ATTENTION;
+        $var: uint64 fan <- 1;
+        $var: uint64 i <- 0;
+        $while (random && i < $cslf.params.len()) {
+            $if ($cslf.params[i].shape.len() >= 2) {
+                fan <- 1;
+                $var: uint64 a <- 1;
+                $while (a < $cslf.params[i].shape.len()) { fan <- fan * $cslf.params[i].shape[a]; a <- a + 1; }
+                $if ($cslf.kind == NNM_BILINEAR) { fan <- $cslf.cfg[0]; }
+            }
+            $var: float64 bound <- 1.0 / sqrt(fan as float64);
+            $if ($cslf.kind == NNM_CELL || $cslf.kind == NNM_RECURRENT) { bound <- 1.0 / sqrt($cslf.cfg[2] as float64); }
+            $if ($cslf.kind == NNM_EMBEDDING) { bound <- 1.7320508075688772; }
+            $var: uint64 k <- 0;
+            $while (k < $cslf.params[i].real_count()) {
+                $var: float64 v <- (2.0 * nn_random(&state) - 1.0) * bound;
+                $var: Result[bool, ParamError] put <- $cslf.params[i].set_real(k, v);
+                $match: put { Err(_) => { $ret Err(NnError::ERR_NN_PARAMETER); }, Ok(_) => {} }
+                k <- k + 1;
+            }
+            i <- i + 1;
+        }
+        nn_random(&state);
+        $cslf.rng <- state;
+        i <- 0;
+        $while (i < $cslf.children.len()) {
+            state <- $cslf.children[i].init(state)?;
+            i <- i + 1;
+        }
+        $ret Ok(state);
+    }
+
+    # copies of every parameter, this module first, then the children in order
+    $mtd: collect(out: &$list[Parameter]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.params.len()) {
+            out.push(Parameter {
+                dtype: $cslf.params[i].dtype, shape: $cslf.params[i].shape.clone(), raw: $cslf.params[i].raw.clone(),
+                requires_grad: $cslf.params[i].requires_grad, grad: nn_copy(&$cslf.params[i].grad)
+            });
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < $cslf.children.len()) { $cslf.children[i].collect(out); i <- i + 1; }
+    }
+
+    # takes the values of a list in the order of collect; returns the position after the last one taken
+    $mtd: assign(from: &$list[Parameter], at: uint64) -> uint64 {
+        $var: uint64 next <- at;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.params.len() && next < from.len()) {
+            $cslf.params[i].raw <- from[next].raw.clone();
+            next <- next + 1;
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < $cslf.children.len()) { next <- $cslf.children[i].assign(from, next); i <- i + 1; }
+        $ret next;
+    }
+
+    $mtd: zero_grad(set_to_none: bool) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.params.len()) { $cslf.params[i].zero_grad(set_to_none); i <- i + 1; }
+        i <- 0;
+        $while (i < $cslf.children.len()) { $cslf.children[i].zero_grad(set_to_none); i <- i + 1; }
+    }
+
+    $mtd: num_parameters() -> uint64 {
+        $var: uint64 n <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.params.len()) { n <- n + $cslf.params[i].numel(); i <- i + 1; }
+        i <- 0;
+        $while (i < $cslf.children.len()) { n <- n + $cslf.children[i].num_parameters(); i <- i + 1; }
+        $ret n;
+    }
+
+    # train(true) / train(false) (eval): dropout and BatchNorm differ
+    $mtd: train(mode: bool) -> void {
+        $cslf.training <- mode;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.children.len()) { $cslf.children[i].train(mode); i <- i + 1; }
+    }
+
+    # ------------------------------------------------------------------ forward and backward
+    $mtd: forward(x: &Tensor) -> Result[Tensor, NnError] {
+        $var: uint8 k <- $cslf.kind;
+        $if (k == NNM_SEQUENTIAL) {
+            $var: Tensor y <- nn_copy(x);
+            $var: uint64 i <- 0;
+            $while (i < $cslf.children.len()) { y <- $cslf.children[i].forward(&y)?; i <- i + 1; }
+            $ret Ok(y);
+        }
+        $if (k == NNM_IDENTITY) { $ret Ok(nn_copy(x)); }
+        $if (k == NNM_LINEAR) {
+            $if (x.shape.len() == 0 || x.shape[x.shape.len() - 1] != $cslf.cfg[0]) { $ret Err(NnError::ERR_NN_SHAPE); }
+            $var: Tensor w <- $cslf.value(0)?;
+            $var: Tensor b <- $cslf.value(1)?;
+            $cslf.cache <- [nn_copy(x)];
+            $ret Ok(nn_affine(x, &w, &b));
+        }
+        $if (k == NNM_EMBEDDING) { $ret $cslf.embedding_forward(x); }
+        $if (k == NNM_ACTIVATION) {
+            $var: Tensor y <- nn_like(x);
+            $var: uint64 i <- 0;
+            $while (i < x.data.len()) { y.data[i] <- nn_act($cslf.cfg[0] as uint8, x.data[i]); i <- i + 1; }
+            $cslf.cache <- [nn_copy(x)];
+            $ret Ok(y);
+        }
+        $if (k == NNM_DROPOUT) { $ret $cslf.dropout_forward(x); }
+        $if (k == NNM_CONV || k == NNM_CONV_TRANSPOSE) { $ret $cslf.conv_forward(x); }
+        $if (k == NNM_MAX_POOL || k == NNM_AVG_POOL) {
+            $var: NnConvSpec s <- nn_conv_spec(&$cslf, &x.shape)?;
+            $var: Tensor y <- Tensor::zeros(nn_conv_shape($cslf.cfg[0], s.batch, s.small_channels, &s.small));
+            $var: Tensor none <- nn_empty();
+            nn_pool(&s, k == NNM_MAX_POOL, x, &none, &y);
+            $cslf.cache <- [nn_copy(x)];
+            $ret Ok(y);
+        }
+        $if (k == NNM_LAYER_NORM || k == NNM_RMS_NORM || k == NNM_BATCH_NORM || k == NNM_GROUP_NORM || k == NNM_INSTANCE_NORM) { $ret $cslf.norm_forward(x); }
+        $if (k == NNM_CELL) {
+            $var: Tensor none <- nn_empty();
+            $ret $cslf.cell_first(x, &none);
+        }
+        $if (k == NNM_RECURRENT) { $ret $cslf.recurrent_forward(x); }
+        $if (k == NNM_ATTENTION) { $ret $cslf.forward_qkv(x, x, x); }
+        $ret Err(NnError::ERR_NN_UNSUPPORTED);
+    }
+
+    $mtd: backward(g: &Tensor) -> Result[Tensor, NnError] {
+        $var: uint8 k <- $cslf.kind;
+        $if (k == NNM_SEQUENTIAL) {
+            $var: Tensor d <- nn_copy(g);
+            $var: uint64 i <- $cslf.children.len();
+            $while (i > 0) { i <- i - 1; d <- $cslf.children[i].backward(&d)?; }
+            $ret Ok(d);
+        }
+        $if (k == NNM_IDENTITY) { $ret Ok(nn_copy(g)); }
+        $if (k == NNM_CELL) {
+            $var: Tensor none <- nn_empty();
+            $var: NnCellGrad r <- $cslf.backward_cell(g, &none)?;
+            $ret Ok(r.dx);
+        }
+        $if (k == NNM_ATTENTION) {
+            $var: NnTriple r <- $cslf.backward_qkv(g)?;
+            nn_add_into(&r.query, &r.key);
+            nn_add_into(&r.query, &r.value);
+            $ret Ok(r.query);
+        }
+        $if (k == NNM_RECURRENT) { $ret $cslf.recurrent_backward(g); }
+        $if (k == NNM_LINEAR) {
+            $if ($cslf.cache.len() == 0) { $ret Err(NnError::ERR_NN_NO_FORWARD); }
+            $var: Tensor w <- $cslf.value(0)?;
+            $if (g.data.len() * w.shape[1] != $cslf.cache[0].data.len() * w.shape[0]) { $ret Err(NnError::ERR_NN_SHAPE); }
+            $var: Tensor dx <- nn_like(&$cslf.cache[0]);
+            $var: Tensor dw <- nn_like(&w);
+            $var: Tensor db <- nn_empty();
+            $if ($cslf.params.len() > 1) { db <- Tensor::zeros([w.shape[0]]); }
+            nn_affine_back(&$cslf.cache[0], &w, g, &dx, &dw, &db);
+            $cslf.add_grad(0, &dw)?;
+            $cslf.add_grad(1, &db)?;
+            $ret Ok(dx);
+        }
+        $if (k == NNM_EMBEDDING) { $ret $cslf.embedding_backward(g); }
+        $if ($cslf.cache.len() == 0) { $ret Err(NnError::ERR_NN_NO_FORWARD); }
+        $if (k == NNM_ACTIVATION) {
+            $if (g.data.len() != $cslf.cache[0].data.len()) { $ret Err(NnError::ERR_NN_SHAPE); }
+            $var: Tensor d <- nn_like(&$cslf.cache[0]);
+            $var: uint64 i <- 0;
+            $while (i < g.data.len()) { d.data[i] <- g.data[i] * nn_act_slope($cslf.cfg[0] as uint8, $cslf.cache[0].data[i]); i <- i + 1; }
+            $ret Ok(d);
+        }
+        $if (k == NNM_DROPOUT) {
+            $if (g.data.len() != $cslf.cache[0].data.len()) { $ret Err(NnError::ERR_NN_SHAPE); }
+            $var: Tensor d <- nn_like(&$cslf.cache[0]);
+            $var: uint64 i <- 0;
+            $while (i < g.data.len()) { d.data[i] <- g.data[i] * $cslf.cache[0].data[i]; i <- i + 1; }
+            $ret Ok(d);
+        }
+        $if (k == NNM_CONV || k == NNM_CONV_TRANSPOSE) { $ret $cslf.conv_backward(g); }
+        $if (k == NNM_MAX_POOL || k == NNM_AVG_POOL) {
+            $var: NnConvSpec s <- nn_conv_spec(&$cslf, &$cslf.cache[0].shape)?;
+            $if (g.data.len() != s.batch * s.small_channels * nn_count(&s.small)) { $ret Err(NnError::ERR_NN_SHAPE); }
+            $var: Tensor dx <- nn_like(&$cslf.cache[0]);
+            nn_pool(&s, k == NNM_MAX_POOL, &$cslf.cache[0], g, &dx);
+            $ret Ok(dx);
+        }
+        $if (k == NNM_LAYER_NORM || k == NNM_RMS_NORM || k == NNM_BATCH_NORM || k == NNM_GROUP_NORM || k == NNM_INSTANCE_NORM) { $ret $cslf.norm_backward(g); }
+        $ret Err(NnError::ERR_NN_UNSUPPORTED);
+    }
+
+    # x holds indices as numbers; the output has one more axis of size dim
+    $mtd: embedding_forward(x: &Tensor) -> Result[Tensor, NnError] {
+        $var: uint64 count <- $cslf.cfg[0];
+        $var: uint64 dim <- $cslf.cfg[1];
+        $var: Tensor w <- $cslf.value(0)?;
+        $var: $list[uint64] shape <- x.shape.clone();
+        shape.push(dim);
+        $var: Tensor y <- Tensor::zeros(shape);
+        $var: uint64 i <- 0;
+        $while (i < x.data.len()) {
+            $if (!(x.data[i] >= 0.0 && x.data[i] < count as float64)) { $ret Err(NnError::ERR_NN_SHAPE); }
+            $var: uint64 row <- x.data[i] as uint64;
+            $var: uint64 d <- 0;
+            $while (d < dim) { y.data[i * dim + d] <- w.data[row * dim + d]; d <- d + 1; }
+            i <- i + 1;
+        }
+        $cslf.cache <- [nn_copy(x)];
+        $ret Ok(y);
+    }
+
+    # indices have no gradient: zeros are returned
+    $mtd: embedding_backward(g: &Tensor) -> Result[Tensor, NnError] {
+        $if ($cslf.cache.len() == 0) { $ret Err(NnError::ERR_NN_NO_FORWARD); }
+        $var: uint64 dim <- $cslf.cfg[1];
+        $if (g.data.len() != $cslf.cache[0].data.len() * dim) { $ret Err(NnError::ERR_NN_SHAPE); }
+        $var: Tensor dw <- Tensor::zeros([$cslf.cfg[0], dim]);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.cache[0].data.len()) {
+            $var: uint64 row <- $cslf.cache[0].data[i] as uint64;
+            $var: uint64 d <- 0;
+            $while (d < dim) { dw.data[row * dim + d] <- dw.data[row * dim + d] + g.data[i * dim + d]; d <- d + 1; }
+            i <- i + 1;
+        }
+        $cslf.add_grad(0, &dw)?;
+        $ret Ok(nn_like(&$cslf.cache[0]));
+    }
+
+    # inverted dropout; the cache is the scale of every element, so backward is one product
+    $mtd: dropout_forward(x: &Tensor) -> Result[Tensor, NnError] {
+        $var: uint64 dims <- $cslf.cfg[0];
+        $var: uint64 run <- 1;
+        $if (dims != 0) {
+            $if (x.shape.len() != dims + 2) { $ret Err(NnError::ERR_NN_SHAPE); }
+            run <- x.data.len() // (x.shape[0] * x.shape[1]);
+        }
+        $var: Tensor mask <- nn_like(x);
+        $var: Tensor y <- nn_like(x);
+        $var: float64 keep <- 1.0 - $cslf.rate;
+        $var: float64 scale <- 1.0;
+        $var: uint64 state <- $cslf.rng;
+        $var: uint64 i <- 0;
+        $while (i < x.data.len()) {
+            $if (i % run == 0) {
+                scale <- 1.0;
+                $if ($cslf.training) {
+                    scale <- 0.0;
+                    $if (nn_random(&state) < keep) { scale <- 1.0 / keep; }
+                }
+            }
+            mask.data[i] <- scale;
+            y.data[i] <- x.data[i] * scale;
+            i <- i + 1;
+        }
+        $cslf.rng <- state;
+        $cslf.cache <- [mask];
+        $ret Ok(y);
+    }
+
+    $mtd: conv_forward(x: &Tensor) -> Result[Tensor, NnError] {
+        $var: NnConvSpec s <- nn_conv_spec(&$cslf, &x.shape)?;
+        $var: Tensor w <- $cslf.value(0)?;
+        $var: Tensor b <- $cslf.value(1)?;
+        $var: Tensor y <- nn_empty();
+        $if ($cslf.kind == NNM_CONV) {
+            y <- Tensor::zeros(nn_conv_shape($cslf.cfg[0], s.batch, s.small_channels, &s.small));
+            nn_conv(NN_CONV_TO_SMALL, &s, &w, x, x, &y);
+        } $else {
+            y <- Tensor::zeros(nn_conv_shape($cslf.cfg[0], s.batch, s.big_channels, &s.big));
+            nn_conv(NN_CONV_TO_BIG, &s, &w, x, x, &y);
+        }
+        nn_add_channel_bias(&y, &b);
+        $cslf.cache <- [nn_copy(x)];
+        $ret Ok(y);
+    }
+
+    $mtd: conv_backward(g: &Tensor) -> Result[Tensor, NnError] {
+        $var: NnConvSpec s <- nn_conv_spec(&$cslf, &$cslf.cache[0].shape)?;
+        $var: Tensor w <- $cslf.value(0)?;
+        $var: Tensor dx <- nn_like(&$cslf.cache[0]);
+        $var: Tensor dw <- nn_like(&w);
+        $if ($cslf.kind == NNM_CONV) {
+            $if (g.data.len() != s.batch * s.small_channels * nn_count(&s.small)) { $ret Err(NnError::ERR_NN_SHAPE); }
+            nn_conv(NN_CONV_TO_BIG, &s, &w, g, g, &dx);
+            nn_conv(NN_CONV_TO_WEIGHT, &s, &w, &$cslf.cache[0], g, &dw);
+        } $else {
+            $if (g.data.len() != s.batch * s.big_channels * nn_count(&s.big)) { $ret Err(NnError::ERR_NN_SHAPE); }
+            nn_conv(NN_CONV_TO_SMALL, &s, &w, g, g, &dx);
+            nn_conv(NN_CONV_TO_WEIGHT, &s, &w, g, &$cslf.cache[0], &dw);
+        }
+        $cslf.add_grad(0, &dw)?;
+        $if ($cslf.params.len() > 1) {
+            $var: Tensor db <- nn_channel_sums(g);
+            $cslf.add_grad(1, &db)?;
+        }
+        $ret Ok(dx);
+    }
+
+    # the normalization problem for the input shape in `seen`
+    $mtd: norm_spec() -> Result[NnNormSpec, NnError] {
+        $var: uint64 total <- nn_count(&$cslf.seen);
+        $if ($cslf.kind == NNM_LAYER_NORM || $cslf.kind == NNM_RMS_NORM) {
+            $var: uint64 size <- $cslf.cfg[0];
+            $if (total == 0 || total % size != 0) { $ret Err(NnError::ERR_NN_SHAPE); }
+            $ret Ok(NnNormSpec { mode: NN_NORM_TRAILING, channels: 1, spatial: 1, size: size });
+        }
+        $var: uint64 dims <- $cslf.cfg[0];
+        $var: uint64 rank <- $cslf.seen.len();
+        $if (rank < 2 || total == 0 || $cslf.seen[1] != $cslf.cfg[1]) { $ret Err(NnError::ERR_NN_SHAPE); }
+        $if (dims == 1 && $cslf.kind == NNM_BATCH_NORM && rank != 2 && rank != 3) { $ret Err(NnError::ERR_NN_SHAPE); }
+        $if (dims == 1 && $cslf.kind == NNM_INSTANCE_NORM && rank != 3) { $ret Err(NnError::ERR_NN_SHAPE); }
+        $if (dims > 1 && rank != dims + 2) { $ret Err(NnError::ERR_NN_SHAPE); }
+        $var: uint8 mode <- NN_NORM_BATCH;
+        $if ($cslf.kind == NNM_GROUP_NORM) { mode <- NN_NORM_GROUP; }
+        $if ($cslf.kind == NNM_INSTANCE_NORM) { mode <- NN_NORM_INSTANCE; }
+        $ret Ok(NnNormSpec { mode: mode, channels: $cslf.cfg[1], spatial: total // ($cslf.seen[0] * $cslf.cfg[1]), size: $cslf.cfg[2] });
+    }
+
+    # cache: xhat, per group variance
+    $mtd: norm_forward(x: &Tensor) -> Result[Tensor, NnError] {
+        $cslf.seen <- x.shape.clone();
+        $var: NnNormSpec s <- $cslf.norm_spec()?;
+        $var: bool batch <- $cslf.kind == NNM_BATCH_NORM;
+        $var: bool subtract <- $cslf.kind != NNM_RMS_NORM;
+        $var: $list[float64] mean <- [];
+        $var: $list[float64] variance <- [];
+        $if (batch && !$cslf.training) {
+            mean <- $cslf.buffers[0].data.clone();
+            variance <- $cslf.buffers[1].data.clone();
+        } $else {
+            $var: uint64 per <- x.data.len() // nn_norm_groups(&s, x.data.len());
+            $if (batch && per < 2) { $ret Err(NnError::ERR_NN_SHAPE); }
+            nn_norm_stats(&s, x, subtract, &mean, &variance);
+            $if (batch) {
+                $var: uint64 c <- 0;
+                $while (c < mean.len()) {
+                    $var: float64 unbiased <- variance[c] * (per as float64) / ((per - 1) as float64);
+                    $cslf.buffers[0].data[c] <- (1.0 - $cslf.rate) * $cslf.buffers[0].data[c] + $cslf.rate * mean[c];
+                    $cslf.buffers[1].data[c] <- (1.0 - $cslf.rate) * $cslf.buffers[1].data[c] + $cslf.rate * unbiased;
+                    c <- c + 1;
+                }
+            }
+        }
+        $var: Tensor w <- $cslf.value(0)?;
+        $var: Tensor b <- $cslf.value(1)?;
+        $var: Tensor xhat <- nn_like(x);
+        $var: Tensor y <- nn_like(x);
+        nn_norm_apply(&s, x, &mean, &variance, $cslf.eps, &w, &b, &xhat, &y);
+        $cslf.cache <- [xhat, Tensor::from_vec(variance)];
+        $ret Ok(y);
+    }
+
+    # call backward in the same train / eval mode as the forward it follows
+    $mtd: norm_backward(g: &Tensor) -> Result[Tensor, NnError] {
+        $var: NnNormSpec s <- $cslf.norm_spec()?;
+        $if (g.data.len() != $cslf.cache[0].data.len()) { $ret Err(NnError::ERR_NN_SHAPE); }
+        $var: Tensor w <- $cslf.value(0)?;
+        $var: Tensor dx <- nn_like(&$cslf.cache[0]);
+        $var: Tensor dw <- nn_empty();
+        $var: Tensor db <- nn_empty();
+        $if ($cslf.params.len() > 0) { dw <- nn_like(&w); }
+        $if ($cslf.params.len() > 1) { db <- nn_like(&w); }
+        $var: bool through <- $cslf.kind != NNM_BATCH_NORM || $cslf.training;
+        nn_norm_back(&s, g, &$cslf.cache[0], &$cslf.cache[1].data, $cslf.eps, $cslf.kind != NNM_RMS_NORM, through, &w, &dx, &dw, &db);
+        $cslf.add_grad(0, &dw)?;
+        $cslf.add_grad(1, &db)?;
+        $ret Ok(dx);
+    }
+
+    # ------------------------------------------------------------------ cells
+    # one step from state (h, c); an empty h or c stands for zeros. Returns (new h, new c); c is empty unless LSTM.
+    $mtd: forward_cell(x: &Tensor, h: &Tensor, c: &Tensor) -> Result[NnPair, NnError] {
+        $if ($cslf.kind != NNM_CELL) { $ret Err(NnError::ERR_NN_UNSUPPORTED); }
+        $var: uint8 cell_kind <- $cslf.cfg[0] as uint8;
+        $var: uint64 hidden <- $cslf.cfg[2];
+        $if (x.shape.len() != 2 || x.shape[1] != $cslf.cfg[1]) { $ret Err(NnError::ERR_NN_SHAPE); }
+        $var: uint64 batch <- x.shape[0];
+        $var: Tensor h0 <- nn_copy(h);
+        $var: Tensor c0 <- nn_copy(c);
+        $if (h0.data.len() == 0) { h0 <- Tensor::zeros([batch, hidden]); }
+        $if (cell_kind == NN_CELL_LSTM && c0.data.len() == 0) { c0 <- Tensor::zeros([batch, hidden]); }
+        $if (h0.data.len() != batch * hidden || (cell_kind == NN_CELL_LSTM && c0.data.len() != batch * hidden)) { $ret Err(NnError::ERR_NN_SHAPE); }
+        $var: Tensor w_ih <- $cslf.value(0)?;
+        $var: Tensor w_hh <- $cslf.value(1)?;
+        $var: Tensor b_ih <- $cslf.value(2)?;
+        $var: Tensor b_hh <- $cslf.value(3)?;
+        $var: NnStep step <- nn_cell_forward(cell_kind, &w_ih, &w_hh, &b_ih, &b_hh, x, &h0, &c0);
+        $var: NnPair out <- NnPair { first: nn_copy(&step.h2), second: nn_copy(&step.c2) };
+        $cslf.steps.push(step);
+        $ret Ok(out);
+    }
+
+    $mtd: cell_first(x: &Tensor, none: &Tensor) -> Result[Tensor, NnError] {
+        $var: NnPair state <- $cslf.forward_cell(x, none, none)?;
+        $ret Ok(state.first);
+    }
+
+    # undoes the latest remembered step: gh and gc are d loss / d (new h, new c); gc may be empty
+    $mtd: backward_cell(gh: &Tensor, gc: &Tensor) -> Result[NnCellGrad, NnError] {
+        $if ($cslf.kind != NNM_CELL) { $ret Err(NnError::ERR_NN_UNSUPPORTED); }
+        $var: uint64 n <- $cslf.steps.len();
+        $if (n == 0) { $ret Err(NnError::ERR_NN_NO_FORWARD); }
+        $if (gh.data.len() != $cslf.steps[n - 1].h.data.len()) { $ret Err(NnError::ERR_NN_SHAPE); }
+        $var: Tensor w_ih <- $cslf.value(0)?;
+        $var: Tensor w_hh <- $cslf.value(1)?;
+        $var: NnCellGrad r <- nn_cell_backward($cslf.cfg[0] as uint8, &w_ih, &w_hh, &$cslf.steps[n - 1], gh, gc);
+        $cslf.add_grad(0, &r.dw_ih)?;
+        $cslf.add_grad(1, &r.dw_hh)?;
+        $cslf.add_grad(2, &r.db_ih)?;
+        $cslf.add_grad(3, &r.db_hh)?;
+        $var: $list[NnStep] rest <- [];
+        $var: uint64 i <- 0;
+        $while (i + 1 < n) { rest.push($cslf.steps[i]); i <- i + 1; }
+        $cslf.steps <- rest;
+        $ret Ok(r);
+    }
+
+    # ------------------------------------------------------------------ RNN, LSTM, GRU
+    # x (batch, time, inputs) from zero states to (batch, time, directions * hidden); cache: final h and c per layer and direction
+    $mtd: recurrent_forward(x: &Tensor) -> Result[Tensor, NnError] {
+        $var: uint8 cell_kind <- $cslf.cfg[0] as uint8;
+        $var: uint64 hidden <- $cslf.cfg[2];
+        $var: uint64 directions <- $cslf.cfg[4];
+        $if (x.shape.len() != 3 || x.shape[2] != $cslf.cfg[1] || x.shape[1] == 0) { $ret Err(NnError::ERR_NN_SHAPE); }
+        $var: uint64 batch <- x.shape[0];
+        $var: uint64 time <- x.shape[1];
+        $cslf.steps <- [];
+        $cslf.cache <- [];
+        $var: Tensor current <- nn_copy(x);
+        $var: uint64 l <- 0;
+        $while (l < $cslf.cfg[3]) {
+            $var: Tensor output <- Tensor::zeros([batch, time, directions * hidden]);
+            $var: uint64 d <- 0;
+            $while (d < directions) {
+                $var: uint64 first <- (l * directions + d) * 4;
+                $var: Tensor w_ih <- $cslf.value(first)?;
+                $var: Tensor w_hh <- $cslf.value(first + 1)?;
+                $var: Tensor b_ih <- $cslf.value(first + 2)?;
+                $var: Tensor b_hh <- $cslf.value(first + 3)?;
+                $var: Tensor h <- Tensor::zeros([batch, hidden]);
+                $var: Tensor c <- nn_empty();
+                $if (cell_kind == NN_CELL_LSTM) { c <- Tensor::zeros([batch, hidden]); }
+                $var: uint64 step <- 0;
+                $while (step < time) {
+                    $var: uint64 t <- step;
+                    $if (d == 1) { t <- time - 1 - step; }
+                    $var: Tensor xt <- nn_time_slice(&current, t, 0, current.shape[2]);
+                    $var: NnStep s <- nn_cell_forward(cell_kind, &w_ih, &w_hh, &b_ih, &b_hh, &xt, &h, &c);
+                    h <- nn_copy(&s.h2);
+                    c <- nn_copy(&s.c2);
+                    nn_time_add(&output, t, d * hidden, &h);
+                    $cslf.steps.push(s);
+                    step <- step + 1;
+                }
+                $cslf.cache.push(h);
+                $cslf.cache.push(c);
+                d <- d + 1;
+            }
+            current <- output;
+            l <- l + 1;
+        }
+        $cslf.seen <- x.shape.clone();
+        $ret Ok(current);
+    }
+
+    # backpropagation through time
+    $mtd: recurrent_backward(g: &Tensor) -> Result[Tensor, NnError] {
+        $if ($cslf.steps.len() == 0) { $ret Err(NnError::ERR_NN_NO_FORWARD); }
+        $var: uint8 cell_kind <- $cslf.cfg[0] as uint8;
+        $var: uint64 hidden <- $cslf.cfg[2];
+        $var: uint64 directions <- $cslf.cfg[4];
+        $var: uint64 batch <- $cslf.seen[0];
+        $var: uint64 time <- $cslf.seen[1];
+        $if (g.data.len() != batch * time * directions * hidden) { $ret Err(NnError::ERR_NN_SHAPE); }
+        $var: Tensor above <- Tensor { shape: [batch, time, directions * hidden], data: g.data.clone() };
+        $var: uint64 l <- $cslf.cfg[3];
+        $while (l > 0) {
+            l <- l - 1;
+            $var: uint64 width <- $cslf.cfg[1];
+            $if (l > 0) { width <- directions * hidden; }
+            $var: Tensor below <- Tensor::zeros([batch, time, width]);
+            $var: uint64 d <- 0;
+            $while (d < directions) {
+                $var: uint64 first <- (l * directions + d) * 4;
+                $var: Tensor w_ih <- $cslf.value(first)?;
+                $var: Tensor w_hh <- $cslf.value(first + 1)?;
+                $var: Tensor gh <- Tensor::zeros([batch, hidden]);
+                $var: Tensor gc <- nn_empty();
+                $if (cell_kind == NN_CELL_LSTM) { gc <- Tensor::zeros([batch, hidden]); }
+                $var: uint64 step <- time;
+                $while (step > 0) {
+                    step <- step - 1;
+                    $var: uint64 t <- step;
+                    $if (d == 1) { t <- time - 1 - step; }
+                    $var: Tensor from_output <- nn_time_slice(&above, t, d * hidden, hidden);
+                    nn_add_into(&gh, &from_output);
+                    $var: NnCellGrad r <- nn_cell_backward(cell_kind, &w_ih, &w_hh, &$cslf.steps[(l * directions + d) * time + step], &gh, &gc);
+                    $cslf.add_grad(first, &r.dw_ih)?;
+                    $cslf.add_grad(first + 1, &r.dw_hh)?;
+                    $cslf.add_grad(first + 2, &r.db_ih)?;
+                    $cslf.add_grad(first + 3, &r.db_hh)?;
+                    nn_time_add(&below, t, 0, &r.dx);
+                    gh <- nn_copy(&r.dh);
+                    gc <- nn_copy(&r.dc);
+                }
+                d <- d + 1;
+            }
+            above <- below;
+        }
+        $ret Ok(above);
+    }
+
+    # ------------------------------------------------------------------ bilinear
+    $mtd: forward2(x1: &Tensor, x2: &Tensor) -> Result[Tensor, NnError] {
+        $if ($cslf.kind != NNM_BILINEAR) { $ret Err(NnError::ERR_NN_UNSUPPORTED); }
+        $var: uint64 n1 <- $cslf.cfg[0];
+        $var: uint64 n2 <- $cslf.cfg[1];
+        $var: uint64 outputs <- $cslf.cfg[2];
+        $if (x1.data.len() % n1 != 0 || x2.data.len() % n2 != 0 || x1.data.len() // n1 != x2.data.len() // n2) { $ret Err(NnError::ERR_NN_SHAPE); }
+        $var: uint64 rows <- x1.data.len() // n1;
+        $var: Tensor w <- $cslf.value(0)?;
+        $var: Tensor b <- $cslf.value(1)?;
+        $var: Tensor y <- Tensor::zeros([rows, outputs]);
+        $var: uint64 r <- 0;
+        $while (r < rows) {
+            $var: uint64 o <- 0;
+            $while (o < outputs) {
+                $var: float64 s <- 0.0;
+                $if (b.data.len() != 0) { s <- b.data[o]; }
+                $var: uint64 i <- 0;
+                $while (i < n1) {
+                    $var: uint64 j <- 0;
+                    $while (j < n2) { s <- s + x1.data[r * n1 + i] * w.data[(o * n1 + i) * n2 + j] * x2.data[r * n2 + j]; j <- j + 1; }
+                    i <- i + 1;
+                }
+                y.data[r * outputs + o] <- s;
+                o <- o + 1;
+            }
+            r <- r + 1;
+        }
+        $cslf.cache <- [nn_copy(x1), nn_copy(x2)];
+        $ret Ok(y);
+    }
+
+    $mtd: backward2(g: &Tensor) -> Result[NnPair, NnError] {
+        $if ($cslf.kind != NNM_BILINEAR || $cslf.cache.len() < 2) { $ret Err(NnError::ERR_NN_NO_FORWARD); }
+        $var: uint64 n1 <- $cslf.cfg[0];
+        $var: uint64 n2 <- $cslf.cfg[1];
+        $var: uint64 outputs <- $cslf.cfg[2];
+        $var: uint64 rows <- $cslf.cache[0].data.len() // n1;
+        $if (g.data.len() != rows * outputs) { $ret Err(NnError::ERR_NN_SHAPE); }
+        $var: Tensor w <- $cslf.value(0)?;
+        $var: Tensor d1 <- nn_like(&$cslf.cache[0]);
+        $var: Tensor d2 <- nn_like(&$cslf.cache[1]);
+        $var: Tensor dw <- nn_like(&w);
+        $var: Tensor db <- Tensor::zeros([outputs]);
+        $var: uint64 r <- 0;
+        $while (r < rows) {
+            $var: uint64 o <- 0;
+            $while (o < outputs) {
+                $var: float64 d <- g.data[r * outputs + o];
+                db.data[o] <- db.data[o] + d;
+                $var: uint64 i <- 0;
+                $while (i < n1) {
+                    $var: uint64 j <- 0;
+                    $while (j < n2) {
+                        $var: uint64 at <- (o * n1 + i) * n2 + j;
+                        $var: float64 a <- $cslf.cache[0].data[r * n1 + i];
+                        $var: float64 b <- $cslf.cache[1].data[r * n2 + j];
+                        d1.data[r * n1 + i] <- d1.data[r * n1 + i] + d * w.data[at] * b;
+                        d2.data[r * n2 + j] <- d2.data[r * n2 + j] + d * w.data[at] * a;
+                        dw.data[at] <- dw.data[at] + d * a * b;
+                        j <- j + 1;
+                    }
+                    i <- i + 1;
+                }
+                o <- o + 1;
+            }
+            r <- r + 1;
+        }
+        $cslf.add_grad(0, &dw)?;
+        $cslf.add_grad(1, &db)?;
+        $ret Ok(NnPair { first: d1, second: d2 });
+    }
+
+    # ------------------------------------------------------------------ attention
+    # query (batch, tokens, embed), key and value (batch, keys, embed).
+    # cache: query, key, value, their split heads, the split output, the joined output
+    $mtd: forward_qkv(query: &Tensor, key: &Tensor, value: &Tensor) -> Result[Tensor, NnError] {
+        $if ($cslf.kind != NNM_ATTENTION) { $ret Err(NnError::ERR_NN_UNSUPPORTED); }
+        $var: uint64 embed <- $cslf.cfg[0];
+        $var: uint64 heads <- $cslf.cfg[1];
+        $if (query.shape.len() != 3 || key.shape.len() != 3 || value.shape.len() != 3) { $ret Err(NnError::ERR_NN_SHAPE); }
+        $if (query.shape[2] != embed || key.shape[2] != embed || value.shape[2] != embed || key.shape[1] != value.shape[1] || key.shape[1] == 0) { $ret Err(NnError::ERR_NN_SHAPE); }
+        $if (query.shape[0] != key.shape[0] || query.shape[0] != value.shape[0]) { $ret Err(NnError::ERR_NN_SHAPE); }
+        $var: Tensor q <- nn_copy(query);
+        $var: Tensor k <- nn_copy(key);
+        $var: Tensor v <- nn_copy(value);
+        $if ($cslf.cfg[3] == 1) {
+            $var: Tensor wq <- $cslf.value(0)?;
+            $var: Tensor bq <- $cslf.value(1)?;
+            $var: Tensor wk <- $cslf.value(2)?;
+            $var: Tensor bk <- $cslf.value(3)?;
+            $var: Tensor wv <- $cslf.value(4)?;
+            $var: Tensor bv <- $cslf.value(5)?;
+            q <- nn_affine(query, &wq, &bq);
+            k <- nn_affine(key, &wk, &bk);
+            v <- nn_affine(value, &wv, &bv);
+        }
+        $var: NnAttnSpec s <- NnAttnSpec { batch: query.shape[0], heads: heads, queries: query.shape[1], keys: key.shape[1], dim: embed // heads, causal: $cslf.cfg[2] == 1 };
+        $var: Tensor qs <- nn_split_heads(&q, s.batch, s.queries, heads, s.dim, false);
+        $var: Tensor ks <- nn_split_heads(&k, s.batch, s.keys, heads, s.dim, false);
+        $var: Tensor vs <- nn_split_heads(&v, s.batch, s.keys, heads, s.dim, false);
+        $var: Tensor split <- nn_flash_attention(&s, &qs, &ks, &vs);
+        $var: Tensor joined <- nn_split_heads(&split, s.batch, s.queries, heads, s.dim, true);
+        $var: Tensor y <- nn_copy(&joined);
+        $if ($cslf.cfg[3] == 1) {
+            $var: Tensor wo <- $cslf.value(6)?;
+            $var: Tensor bo <- $cslf.value(7)?;
+            y <- nn_affine(&joined, &wo, &bo);
+        }
+        $cslf.cache <- [nn_copy(query), nn_copy(key), nn_copy(value), qs, ks, vs, split, joined];
+        $ret Ok(y);
+    }
+
+    # one projection backward: returns d loss / d input and adds the gradients of parameters at, at + 1
+    $mtd: project_back(at: uint64, input: &Tensor, g: &Tensor) -> Result[Tensor, NnError] {
+        $var: Tensor w <- $cslf.value(at)?;
+        $var: Tensor dx <- nn_like(input);
+        $var: Tensor dw <- nn_like(&w);
+        $var: Tensor db <- Tensor::zeros([w.shape[0]]);
+        nn_affine_back(input, &w, g, &dx, &dw, &db);
+        $cslf.add_grad(at, &dw)?;
+        $cslf.add_grad(at + 1, &db)?;
+        $ret Ok(dx);
+    }
+
+    $mtd: backward_qkv(g: &Tensor) -> Result[NnTriple, NnError] {
+        $if ($cslf.kind != NNM_ATTENTION || $cslf.cache.len() < 8) { $ret Err(NnError::ERR_NN_NO_FORWARD); }
+        $var: uint64 heads <- $cslf.cfg[1];
+        $var: NnAttnSpec s <- NnAttnSpec { batch: $cslf.cache[0].shape[0], heads: heads, queries: $cslf.cache[0].shape[1], keys: $cslf.cache[1].shape[1], dim: $cslf.cfg[0] // heads, causal: $cslf.cfg[2] == 1 };
+        $if (g.data.len() != $cslf.cache[0].data.len()) { $ret Err(NnError::ERR_NN_SHAPE); }
+        $var: Tensor joined <- Tensor { shape: $cslf.cache[0].shape.clone(), data: g.data.clone() };
+        $if ($cslf.cfg[3] == 1) { joined <- $cslf.project_back(6, &$cslf.cache[7], g)?; }
+        $var: Tensor split <- nn_split_heads(&joined, s.batch, s.queries, heads, s.dim, false);
+        $var: Tensor dqs <- nn_like(&$cslf.cache[3]);
+        $var: Tensor dks <- nn_like(&$cslf.cache[4]);
+        $var: Tensor dvs <- nn_like(&$cslf.cache[5]);
+        nn_flash_attention_back(&s, &$cslf.cache[3], &$cslf.cache[4], &$cslf.cache[5], &$cslf.cache[6], &split, &dqs, &dks, &dvs);
+        $var: Tensor dq <- nn_split_heads(&dqs, s.batch, s.queries, heads, s.dim, true);
+        $var: Tensor dk <- nn_split_heads(&dks, s.batch, s.keys, heads, s.dim, true);
+        $var: Tensor dv <- nn_split_heads(&dvs, s.batch, s.keys, heads, s.dim, true);
+        $if ($cslf.cfg[3] == 1) {
+            dq <- $cslf.project_back(0, &$cslf.cache[0], &dq)?;
+            dk <- $cslf.project_back(2, &$cslf.cache[1], &dk)?;
+            dv <- $cslf.project_back(4, &$cslf.cache[2], &dv)?;
+        }
+        $ret Ok(NnTriple { query: dq, key: dk, value: dv });
+    }
+}
+
+# ------------------------------------------------------------------ training through the engine
+$fn: nn_optimizer(m: &Module, cfg: OptCfg) -> Result[ParamOptimizer, AgFault] {
+    $var: $list[Parameter] params <- [];
+    m.collect(&params);
+    $ret dl_optimizer(&params, cfg);
+}
+
+# one step from the gradients the modules hold (see dl_step); call m.zero_grad before the next accumulation
+$fn: nn_step(m: &Module, po: &ParamOptimizer, scaler: &GradScaler, max_norm: float64, lr: float64) -> Result[bool, AgFault] {
+    $var: $list[Parameter] params <- [];
+    m.collect(&params);
+    $var: Result[bool, AgFault] done <- dl_step(po, &params, scaler, max_norm, lr);
+    $match: done {
+        Err(e) => { $ret Err(e); },
+        Ok(moved) => {
+            $if (moved) { m.assign(&params, 0); }
+            $ret Ok(moved);
+        }
+    }
+}
+
+$export: $all;

@@ -1,0 +1,130 @@
+$lang: 6;
+# s01_sigmoid.vtra : survey 2402.09092, sections 3.1 and 3.2 (binary and sigmoid families).
+
+$import: ./common;
+$import: ../../../../../../_base/container/math/piecewise/piecewise;
+
+# 3.1 binary step and sign
+$fn: act_binary_pw() -> PiecewiseF64 {
+    $var: PiecewiseF64 pw <- act_pw_new();
+    pw.add_arm(act_pw_below(0.0, false), PiecewiseArm::constant(0.0, 1));
+    pw.add_arm(act_pw_above(0.0, true), PiecewiseArm::constant(1.0, 2));
+    $ret pw;
+}
+$fn: act_binary(x: float64) -> float64 { $var: PiecewiseF64 pw <- act_binary_pw(); $ret act_pw_eval(&pw, x); }
+$fn: act_sign_pw() -> PiecewiseF64 {
+    $var: PiecewiseF64 pw <- act_pw_new();
+    pw.add_arm(act_pw_below(0.0, false), PiecewiseArm::constant(-1.0, 1));
+    pw.add_arm(act_pw_between(0.0, 0.0, true, true), PiecewiseArm::constant(0.0, 2));
+    pw.add_arm(act_pw_above(0.0, false), PiecewiseArm::constant(1.0, 3));
+    $ret pw;
+}
+$fn: act_sign(x: float64) -> float64 { $var: PiecewiseF64 pw <- act_sign_pw(); $ret act_pw_eval(&pw, x); }
+
+# 3.2 logistic sigmoid, probit, tanh and its variants
+$fn: act_sigmoid(x: float64) -> float64 { $ret act_sigm(x); }
+$fn: act_probit(x: float64) -> float64 { $ret act_phi(x); }
+$fn: act_tanh(x: float64) -> float64 { $ret act_th(x); }
+$fn: act_tanh_half(x: float64) -> float64 { $ret act_th(x / 2.0); }
+# 3.2 scaled sigmoid 4 sigma(x) - 2
+$fn: act_scaled_sigmoid(x: float64) -> float64 { $ret 4.0 * act_sigm(x) - 2.0; }
+# 3.2.1 shifted and scaled sigmoid
+$fn: act_sss(x: float64, a: float64, b: float64) -> float64 { $ret act_sigm(a * (x - b)); }
+# 3.2.2 variant sigmoid function
+$fn: act_vsf(x: float64, a: float64, b: float64, c: float64) -> float64 { $ret a * act_sigm(b * x) - c; }
+# 3.2.3 scaled tanh (LeCun: a 1.7159, b 2/3)
+$fn: act_stanh(x: float64, a: float64, b: float64) -> float64 { $ret a * act_th(b * x); }
+# 3.2.3 bi-modal derivative sigmoid
+$fn: act_bimodal_sigmoid(x: float64, b: float64) -> float64 { $ret 0.5 * (act_sigm(x) + act_sigm(x + b)); }
+# 3.2.4 arctan and its scalings
+$fn: act_arctan(x: float64) -> float64 { $ret act_atan(x); }
+$fn: act_arctan_gr(x: float64) -> float64 { $ret act_atan(x) / ((1.0 + sqrt(2.0)) / 2.0); }
+$fn: act_arctan_pi(x: float64) -> float64 { $ret act_atan(x) / ACT_PI; }
+$fn: act_arctan_golden(x: float64) -> float64 { $ret act_atan(x) / ((1.0 + sqrt(5.0)) / 2.0); }
+$fn: act_arctan_e(x: float64) -> float64 { $ret act_atan(x) / ACT_E; }
+# 3.2.5 sigmoid-algebraic, a >= 0
+$fn: act_sigmoid_algebraic(x: float64, a: float64) -> float64 {
+    $var: float64 u <- 1.0 + a * fabs(x);
+    $ret act_sigm(x * u / (1.0 + fabs(x) * u));
+}
+# 3.2.6 triple-state sigmoid
+$fn: act_ts_sigmoid(x: float64, a: float64, b: float64) -> float64 { $ret act_sigm(x) * (act_sigm(x) + act_sigm(x - a) + act_sigm(x - b)); }
+# 3.2.7 improved logistic sigmoid (lower branch as the survey prints it)
+$fn: act_improved_sigmoid(x: float64, a: float64, b: float64) -> float64 {
+    $if (x >= b) { $ret a * (x - b) + act_sigm(b); }
+    $if (x <= -b) { $ret a * (x + b) + act_sigm(b); }
+    $ret act_sigm(x);
+}
+# 3.2.8 SigLin
+$fn: act_siglin(x: float64, a: float64) -> float64 { $ret act_sigm(x) + a * x; }
+# 3.2.9 penalized tanh, a > 1
+$fn: act_ptanh(x: float64, a: float64) -> float64 { $if (x >= 0.0) { $ret act_th(x); } $ret act_th(x) / a; }
+# 3.2.10 soft-root-sign (a 2, b 3)
+$fn: act_srs(x: float64, a: float64, b: float64) -> float64 { $ret x / (x / a + act_exp(-x / b)); }
+# 3.2.11 soft clipping
+$fn: act_soft_clipping(x: float64, a: float64) -> float64 { $ret (act_softplus1(a * x) - act_softplus1(a * (x - 1.0))) / a; }
+# 3.2.12 Hexpo
+$fn: act_hexpo(x: float64, a: float64, b: float64, c: float64, d: float64) -> float64 {
+    $if (x >= 0.0) { $ret -a * (act_exp(-x / b) - 1.0); }
+    $ret c * (act_exp(-x / d) - 1.0);
+}
+# 3.2.13 softsign
+$fn: act_softsign(x: float64) -> float64 { $ret x / (1.0 + fabs(x)); }
+# 3.2.14 smooth step
+$fn: act_smooth_step_pw(a: float64) -> PiecewiseF64 {
+    $var: PiecewiseF64 pw <- act_pw_new();
+    pw.add_arm(act_pw_below(-a / 2.0, true), PiecewiseArm::constant(0.0, 1));
+    pw.add_arm(act_pw_between(-a / 2.0, a / 2.0, false, false), PiecewiseArm::poly3(0.5, 3.0 / (2.0 * a), 0.0, -2.0 / (a * a * a), 2));
+    pw.add_arm(act_pw_above(a / 2.0, true), PiecewiseArm::constant(1.0, 3));
+    $ret pw;
+}
+$fn: act_smooth_step(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_smooth_step_pw(a); $ret act_pw_eval(&pw, x); }
+# 3.2.15 Elliott
+$fn: act_elliott(x: float64) -> float64 { $ret 0.5 * x / (1.0 + fabs(x)) + 0.5; }
+# 3.2.16 sinc-sigmoid (unnormalized sinc; sigma is never zero)
+$fn: act_sinc_sigmoid(x: float64) -> float64 { $var: float64 s <- act_sigm(x); $if (s == 0.0) { $ret 1.0; } $ret act_sin(s) / s; }
+# 3.2.17 sigmoid-Gumbel
+$fn: act_sigmoid_gumbel(x: float64) -> float64 { $ret act_sigm(x) * act_exp(-act_exp(-x)); }
+# 3.2.18 NewSigmoid
+$fn: act_new_sigmoid(x: float64) -> float64 { $ret (act_exp(x) - act_exp(-x)) / sqrt(2.0 * (act_exp(2.0 * x) + act_exp(-2.0 * x))); }
+# 3.2.19 Root2sigmoid
+$fn: act_root2sigmoid(x: float64) -> float64 {
+    $var: float64 r <- sqrt(2.0);
+    $var: float64 u <- act_pow(r, x);
+    $var: float64 v <- act_pow(r, -x);
+    $ret (u - v) / (2.0 * r * sqrt(act_pow(r, 2.0 * x) + act_pow(r, -2.0 * x)));
+}
+# 3.2.20 LogLog
+$fn: act_loglog(x: float64) -> float64 { $ret act_exp(-act_exp(-x)); }
+# 3.2.21 complementary LogLog and its modified form
+$fn: act_cloglog(x: float64) -> float64 { $ret 1.0 - act_exp(-act_exp(-x)); }
+$fn: act_cloglogm(x: float64) -> float64 { $ret 1.0 - 2.0 * act_exp(-0.7 * act_exp(-x)); }
+# 3.2.22 SechSig and parametric SechSig
+$fn: act_sech(x: float64) -> float64 { $ret 2.0 / (act_exp(x) + act_exp(-x)); }
+$fn: act_sechsig(x: float64) -> float64 { $ret (x + act_sech(x)) * act_sigm(x); }
+$fn: act_psechsig(x: float64, a: float64) -> float64 { $ret (x + a * act_sech(x + a)) * act_sigm(x); }
+# 3.2.23 TanhSig and parametric TanhSig
+$fn: act_tanhsig(x: float64) -> float64 { $ret (x + act_th(x)) * act_sigm(x); }
+$fn: act_ptanhsig(x: float64, a: float64) -> float64 { $ret (x + a * act_th(x + a)) * act_sigm(x); }
+# 3.2.24 multistate and symmetrical multistate
+$fn: act_msaf(x: float64, a: float64, b: &$list[float64]) -> float64 {
+    $var: float64 s <- a;
+    $var: uint64 k <- 0;
+    $while (k < b.len()) { s <- s + act_sigm(x - b[k]); k <- k + 1; }
+    $ret s;
+}
+$fn: act_symmsaf(x: float64, a: float64) -> float64 { $ret -1.0 + act_sigm(x) + act_sigm(x + a); }
+# 3.2.25 rootsig and the unnamed sigmoids
+$fn: act_rootsig(x: float64, a: float64) -> float64 { $ret a * x / (1.0 + sqrt(1.0 + a * a * x * x)); }
+$fn: act_unnamed_sigmoid1(x: float64, a: float64) -> float64 { $ret x * (act_sgn(x) * x - a) / (x * x - a * a); }
+$fn: act_unnamed_sigmoid2(x: float64, a: float64) -> float64 { $ret a * x / (1.0 + fabs(a * x)); }
+$fn: act_unnamed_sigmoid3(x: float64, a: float64) -> float64 { $ret a * x / sqrt(1.0 + a * a * x * x); }
+# 3.2.26 g(x) for x >= 0, h(x) for x < 0
+$fn: act_sigmoid2(x: float64) -> float64 { $ret 2.0 * act_sigm(x) - 1.0; }
+$fn: act_comb_sig2_tanh(x: float64) -> float64 { $if (x >= 0.0) { $ret act_sigmoid2(x); } $ret act_th(x); }
+$fn: act_comb_sig2_zero(x: float64) -> float64 { $if (x >= 0.0) { $ret act_sigmoid2(x); } $ret 0.0; }
+$fn: act_comb_tanh_zero(x: float64) -> float64 { $if (x >= 0.0) { $ret act_th(x); } $ret 0.0; }
+$fn: act_comb_sig2_lin(x: float64, a: float64) -> float64 { $if (x >= 0.0) { $ret act_sigmoid2(x); } $ret a * x; }
+$fn: act_comb_tanh_lin(x: float64, a: float64) -> float64 { $if (x >= 0.0) { $ret act_th(x); } $ret a * x; }
+
+$export: $all;

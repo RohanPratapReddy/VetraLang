@@ -1,0 +1,119 @@
+$lang: 6;
+# s12_universal_hinges.vtra : survey 2402.09092, sections 4.22 to 4.41.
+
+$import: ./common;
+$import: ../../../../../../_base/container/math/piecewise/piecewise;
+
+# 4.22 universal activation, 4.23 LEAF
+$fn: act_uaf(x: float64, a: float64, b: float64, c: float64, d: float64, e: float64) -> float64 { $ret act_softplus1(a * (x + b) + c * x * x) - act_softplus1(d * (x - b)) + e; }
+$fn: act_leaf(x: float64, a: float64, b: float64, c: float64, d: float64) -> float64 { $ret (a * x + b) * act_sigm(c * x) + d; }
+# 4.24 generalized ReLU (a > 0, a != 1), 4.25 multiquadratic
+$fn: act_grelu(x: float64, a: float64, b: float64) -> float64 { $ret act_softplus1(b * x * act_log(a)) / (b * act_log(a)); }
+$fn: act_maf(x: float64, a: float64, b: float64) -> float64 { $ret sqrt((x - a) * (x - a) + b * b); }
+# 4.26 EIS family; EIS-1 keeps the printed z in the denominator
+$fn: act_eis(x: float64, a: float64, b: float64, c: float64, d: float64, e: float64) -> float64 { $ret x * act_pow(act_softplus1(x), a) / (sqrt(b + c * x * x) + d * act_exp(-e * x)); }
+$fn: act_eis1(x: float64, d: float64, e: float64) -> float64 { $ret x * act_softplus1(x) / (x + d * act_exp(-e * x)); }
+$fn: act_eis2(x: float64, b: float64, c: float64) -> float64 { $ret x * act_softplus1(x) / sqrt(b + c * x * x); }
+$fn: act_eis3(x: float64, d: float64, e: float64) -> float64 { $ret x / (1.0 + d * act_exp(-e * x)); }
+# 4.26.1 ELU and parameterized softplus mix (a fixed for ELUs+2)
+$fn: act_elus2l(x: float64, a: float64, b: float64) -> float64 {
+    $var: float64 e <- x;
+    $if (x < 0.0) { e <- act_exp(x) - 1.0; }
+    $ret b * e + (1.0 - b) * (act_softplus1(x) - a);
+}
+# 4.27 global local neuron, 4.28 neuron adaptive activation
+$fn: act_gln(x: float64, a: float64, b: float64) -> float64 { $var: float64 s <- act_sigm(a); $ret s * act_sin(x) + (1.0 - s) * act_th(x) - b; }
+$fn: act_naf(x: float64, a: float64, b: float64, c: float64, d: float64) -> float64 { $ret a * act_exp(-b * x * x) + c / (1.0 + act_exp(-d * x)); }
+# 4.28.1 scaled logistic sigmoid, SLS-SS, and the six parameter NAF
+$fn: act_scaled_logistic(x: float64, a: float64, b: float64) -> float64 { $ret a * act_sigm(b * x); }
+$fn: act_sls_ss(x: float64, a: float64, b: float64, c: float64, d: float64) -> float64 { $ret a * act_sin(b * x) + c * act_sigm(d * x); }
+$fn: act_naf6(x: float64, a: float64, b: float64, c: float64, d: float64, e: float64, f: float64) -> float64 { $ret a * act_sin(b * x) + c * act_exp(-d * x * x) + e * act_sigm(f * x); }
+# 4.29 adaptive piecewise linear unit, 4.30 SPLASH, 4.31 multi bias (ReLU)
+$fn: act_aplu(x: float64, a: &$list[float64], b: &$list[float64]) -> float64 {
+    $var: float64 r <- act_max(x, 0.0);
+    $var: uint64 s <- 0;
+    $while (s < a.len()) { r <- r + a[s] * act_max(0.0, b[s] - x); s <- s + 1; }
+    $ret r;
+}
+$fn: act_splash(x: float64, a_pos: &$list[float64], a_neg: &$list[float64], b: &$list[float64]) -> float64 {
+    $var: float64 r <- 0.0;
+    $var: uint64 s <- 0;
+    $while (s < b.len()) { r <- r + a_pos[s] * act_max(0.0, x - b[s]) + a_neg[s] * act_max(0.0, -x - b[s]); s <- s + 1; }
+    $ret r;
+}
+$fn: act_mba_vec(x: float64, b: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] r <- [];
+    $var: uint64 k <- 0;
+    $while (k < b.len()) { r.push(act_max(x + b[k], 0.0)); k <- k + 1; }
+    $ret r;
+}
+# 4.32 Mexican ReLU, 4.32.1 modified, 4.32.2 Gaussian ReLU (weights a, centres b, half widths c; prelu_a as in 4.2.1)
+$fn: act_mexican_hat_unit(x: float64, b: float64, c: float64) -> float64 { $ret act_max(c - fabs(x - b), 0.0); }
+$fn: act_galu_unit(x: float64, b: float64, c: float64) -> float64 { $ret act_mexican_hat_unit(x, b, c) + act_min(fabs(x - b - 2.0 * c) - c, 0.0); }
+$fn: act_melu_sum(x: float64, prelu_a: float64, a: &$list[float64], b: &$list[float64], c: &$list[float64], gaussian: bool) -> float64 {
+    $var: float64 r <- x;
+    $if (x < 0.0) { r <- x / prelu_a; }
+    $var: uint64 j <- 0;
+    $while (j < a.len()) {
+        $if (gaussian) { r <- r + a[j] * act_galu_unit(x, b[j], c[j]); } $else { r <- r + a[j] * act_mexican_hat_unit(x, b[j], c[j]); }
+        j <- j + 1;
+    }
+    $ret r;
+}
+$fn: act_melu(x: float64, prelu_a: float64, a: &$list[float64], b: &$list[float64], c: &$list[float64]) -> float64 { $ret act_melu_sum(x, prelu_a, a, b, c, false); }
+$fn: act_galu(x: float64, prelu_a: float64, a: &$list[float64], b: &$list[float64], c: &$list[float64]) -> float64 { $ret act_melu_sum(x, prelu_a, a, b, c, true); }
+$fn: act_mmelu(x: float64, a: float64, b: float64, c: float64) -> float64 { $ret a * act_mexican_hat_unit(x, c, b) + (1.0 - a) * act_max(x, 0.0); }
+# 4.32.3 adaptive Hard-Swish
+$fn: act_adaptive_hard_swish(x: float64, b: float64) -> float64 { $ret 2.0 * x * act_clip(0.2 * b * x + 0.5, 0.0, 1.0); }
+# 4.33 S-shaped ReLU (tl < tr)
+$fn: act_srelu_pw(tl: float64, al: float64, tr: float64, ar: float64) -> PiecewiseF64 {
+    $var: PiecewiseF64 pw <- act_pw_new();
+    pw.add_arm(act_pw_below(tl, true), PiecewiseArm::linear(tl - al * tl, al, 1));
+    pw.add_arm(act_pw_between(tl, tr, false, false), PiecewiseArm::linear(0.0, 1.0, 2));
+    pw.add_arm(act_pw_above(tr, true), PiecewiseArm::linear(tr - ar * tr, ar, 3));
+    $ret pw;
+}
+$fn: act_srelu(x: float64, tl: float64, al: float64, tr: float64, ar: float64) -> float64 { $var: PiecewiseF64 pw <- act_srelu_pw(tl, al, tr, ar); $ret act_pw_eval(&pw, x); }
+# 4.33.1 N-activation, 4.33.2 ALiSA and LiSA (the same with fixed slopes)
+$fn: act_n_activation(x: float64, a: float64, b: float64) -> float64 {
+    $var: float64 low <- act_min(a, b);
+    $var: float64 high <- act_max(a, b);
+    $if (x < low) { $ret x - 2.0 * low; }
+    $if (x > high) { $ret x - 2.0 * high; }
+    $ret -x;
+}
+$fn: act_alisa(x: float64, al: float64, ar: float64) -> float64 { $ret act_srelu(x, 0.0, al, 1.0, ar); }
+$fn: act_lisa(x: float64, al: float64, ar: float64) -> float64 { $ret act_alisa(x, al, ar); }
+# 4.34 alternated left ReLU (layer is the layer number)
+$fn: act_all_relu(x: float64, a: float64, layer: uint64) -> float64 {
+    $if (x > 0.0) { $ret x; }
+    $if (layer % 2 == 0) { $ret -a * x; }
+    $ret a * x;
+}
+# 4.35 piecewise linear unit (a 0.1, b 1)
+$fn: act_plu(x: float64, a: float64, b: float64) -> float64 { $ret act_max(a * (x + b) - b, act_min(a * (x - b) + b, x)); }
+# 4.36 adaptive linear unit
+$fn: act_adalu(x: float64, a: float64, b: float64, c: float64, d: float64, e: float64) -> float64 {
+    $var: float64 t <- x - a;
+    $var: float64 s <- d;
+    $if (t > 0.0) { s <- c; }
+    $if (s * t > e) { $ret s * t + b; }
+    $ret e + b;
+}
+# 4.37 trapezoid activation (a < b, c in (0, 1]). The printed signs do not give a trapezoid; both are kept.
+$fn: act_tsaf(x: float64, a: float64, b: float64, c: float64) -> float64 {
+    $ret (act_max(x - a + c, 0.0) - act_max(x - a, 0.0) - act_max(x - b, 0.0) + act_max(x - b - c, 0.0)) / c;
+}
+$fn: act_tsaf_printed(x: float64, a: float64, b: float64, c: float64) -> float64 {
+    $ret (act_max(x - a + c, 0.0) + act_max(x - a, 0.0) + act_max(x + b - c, 0.0) - act_max(x - b, 0.0)) / c;
+}
+# 4.38 ARiA (Richard's curve) and ARiA2
+$fn: act_richards(x: float64, lower: float64, upper: float64, b: float64, c: float64, q: float64, v: float64) -> float64 { $ret lower + (upper - lower) / act_pow(c + q * act_exp(-b * x), 1.0 / v); }
+$fn: act_aria(x: float64, lower: float64, upper: float64, b: float64, c: float64, q: float64, v: float64) -> float64 { $ret x * act_richards(x, lower, upper, b, c, q, v); }
+$fn: act_aria2(x: float64, a: float64, b: float64) -> float64 { $ret x * act_pow(1.0 + act_exp(-b * x), -a); }
+# 4.39 modified Weibull, 4.40 sincos, 4.41 sine plus sigmoid
+$fn: act_mwf(x: float64, a: float64, b: float64, c: float64, d: float64) -> float64 { $ret act_pow(x / a, b - 1.0) * act_exp(-act_pow(x / c, d)); }
+$fn: act_sincos(x: float64, a: float64, b: float64, c: float64, d: float64) -> float64 { $ret a * act_sin(b * x) + c * act_cos(d * x); }
+$fn: act_css(x: float64, a: float64, b: float64, c: float64, d: float64) -> float64 { $ret a * act_sin(b * x) + c * act_sigm(d * x); }
+
+$export: $all;

@@ -1,0 +1,161 @@
+$lang: 6;
+# quadrature.vtra : Gauss rules by Golub and Welsch, adaptive Gauss-Kronrod, double exponential rules.
+$import: ../../../stdlib/math/numerics/float/scalar/core;
+
+# eigenvalues of a symmetric tridiagonal matrix (diagonal d, off diagonal e[0..n-2]) by implicit QL;
+# z receives the first component of each normalised eigenvector
+$fn: _nq_ql(d: &mut $list[float64], e: &mut $list[float64], z: &mut $list[float64]) -> bool {
+    $var: uint64 n <- d.len();
+    $var: uint64 l <- 0;
+    $while (l < n) {
+        $var: int64 iter <- 0;
+        $while (true) {
+            $var: uint64 m <- l;
+            $while (m + 1 < n) {
+                $var: float64 dd <- fabs(d[m]) + fabs(d[m + 1]);
+                $if (fabs(e[m]) <= 1.2e-16 * dd) { $break; }
+                m <- m + 1;
+            }
+            $if (m == l) { $break; }
+            $if (iter == 60) { $ret false; }
+            iter <- iter + 1;
+            $var: float64 g <- (d[l + 1] - d[l]) / (2.0 * e[l]);
+            $var: float64 r <- sqrt(g * g + 1.0);
+            g <- d[m] - d[l] + e[l] / (g + num_copysign(r, g));
+            $var: float64 s <- 1.0;
+            $var: float64 c <- 1.0;
+            $var: float64 p <- 0.0;
+            $var: uint64 i <- m;
+            $var: bool deflated <- false;
+            $while (i > l) {
+                i <- i - 1;
+                $var: float64 f <- s * e[i];
+                $var: float64 b <- c * e[i];
+                r <- sqrt(f * f + g * g);
+                e[i + 1] <- r;
+                $if (r == 0.0) { d[i + 1] <- d[i + 1] - p; e[m] <- 0.0; deflated <- true; $break; }
+                s <- f / r;
+                c <- g / r;
+                g <- d[i + 1] - p;
+                r <- (d[i] - g) * s + 2.0 * c * b;
+                p <- s * r;
+                d[i + 1] <- g + p;
+                g <- c * r - b;
+                f <- z[i + 1];
+                z[i + 1] <- s * z[i] + c * f;
+                z[i] <- c * z[i] - s * f;
+            }
+            $if (!deflated) { d[l] <- d[l] - p; e[l] <- g; e[m] <- 0.0; }
+        }
+        l <- l + 1;
+    }
+    $ret true;
+}
+# generalised Gauss-Laguerre rule for weight x^alpha e^(-x), alpha > -1: fills nodes and weights
+$fn: nq_gauss_laguerre(n: uint64, alpha: float64, x: &mut $list[float64], w: &mut $list[float64]) -> bool {
+    $if (n == 0 || !(alpha > -1.0)) { $ret false; }
+    $var: $list[float64] e <- [];
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $var: float64 j <- (k + 1) as float64;
+        x.push(2.0 * (k as float64) + alpha + 1.0);
+        e.push(sqrt(j * (j + alpha)));
+        $var: float64 first <- 0.0;
+        $if (k == 0) { first <- 1.0; }
+        w.push(first);
+        k <- k + 1;
+    }
+    e[n - 1] <- 0.0;
+    $if (!_nq_ql(x, &mut e, w)) { $ret false; }
+    $var: float64 mu0 <- num_exp(num_lgamma(alpha + 1.0));
+    k <- 0;
+    $while (k < n) { w[k] <- mu0 * w[k] * w[k]; k <- k + 1; }
+    $ret true;
+}
+# Gauss-Jacobi rule on [-1, 1] for weight (1 - x)^a (1 + x)^b, a, b > -1
+$fn: nq_gauss_jacobi(n: uint64, a: float64, b: float64, x: &mut $list[float64], w: &mut $list[float64]) -> bool {
+    $if (n == 0 || !(a > -1.0 && b > -1.0)) { $ret false; }
+    $var: $list[float64] e <- [];
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $var: float64 j <- k as float64;
+        $var: float64 s <- 2.0 * j + a + b;
+        $if (k == 0) { x.push((b - a) / (a + b + 2.0)); }
+        $else { x.push((b * b - a * a) / (s * (s + 2.0))); }
+        $var: float64 m <- j + 1.0;
+        $var: float64 t <- 2.0 * m + a + b;
+        $var: float64 q <- 0.0;
+        $if (k == 0) { q <- 4.0 * (1.0 + a) * (1.0 + b) / (t * t * (t + 1.0)); }
+        $else { q <- 4.0 * m * (m + a) * (m + b) * (m + a + b) / (t * t * (t + 1.0) * (t - 1.0)); }
+        e.push(sqrt(q));
+        $var: float64 first <- 0.0;
+        $if (k == 0) { first <- 1.0; }
+        w.push(first);
+        k <- k + 1;
+    }
+    e[n - 1] <- 0.0;
+    $if (!_nq_ql(x, &mut e, w)) { $ret false; }
+    $var: float64 mu0 <- num_exp((a + b + 1.0) * 0.6931471805599453 + num_lgamma(a + 1.0) + num_lgamma(b + 1.0) - num_lgamma(a + b + 2.0));
+    k <- 0;
+    $while (k < n) { w[k] <- mu0 * w[k] * w[k]; k <- k + 1; }
+    $ret true;
+}
+
+# 7 point Gauss, 15 point Kronrod on [a, b]; err receives |K15 - G7|
+$fn: nq_gk15(f: $fn(float64) -> float64, a: float64, b: float64, err: &float64) -> float64 {
+    $var: $list[float64] xk <- [0.991455371120812639, 0.949107912342758525, 0.864864423359769073, 0.741531185599394440,
+        0.586087235467691130, 0.405845151377397167, 0.207784955007898468, 0.0];
+    $var: $list[float64] wk <- [0.022935322010529225, 0.063092092629978553, 0.104790010322250184, 0.140653259715525919,
+        0.169004726639267903, 0.190350578064785410, 0.204432940075298892, 0.209482141084727828];
+    $var: $list[float64] wg <- [0.129484966168869693, 0.279705391489276668, 0.381830050505118945, 0.417959183673469388];
+    $var: float64 c <- 0.5 * (a + b);
+    $var: float64 h <- 0.5 * (b - a);
+    $var: float64 fc <- f(c);
+    $var: float64 k <- wk[7] * fc;
+    $var: float64 g <- wg[3] * fc;
+    $var: uint64 i <- 0;
+    $while (i < 7) {
+        $var: float64 v <- f(c - h * xk[i]) + f(c + h * xk[i]);
+        k <- k + wk[i] * v;
+        $if (i % 2 == 1) { g <- g + wg[i // 2] * v; }
+        i <- i + 1;
+    }
+    *err <- fabs(h * (k - g));
+    $ret h * k;
+}
+# adaptive bisection: the panel with the largest error estimate is split until the total is below tol
+$fn: nq_adaptive(f: $fn(float64) -> float64, a: float64, b: float64, tol: float64, max_panels: uint64, err: &float64) -> float64 {
+    $var: $list[float64] lo <- [a];
+    $var: $list[float64] hi <- [b];
+    $var: float64 e0 <- 0.0;
+    $var: $list[float64] val <- [nq_gk15(f, a, b, &e0)];
+    $var: $list[float64] er <- [e0];
+    $while (true) {
+        $var: float64 total <- 0.0;
+        $var: float64 sum <- 0.0;
+        $var: uint64 worst <- 0;
+        $var: uint64 i <- 0;
+        $while (i < lo.len()) {
+            total <- total + er[i];
+            sum <- sum + val[i];
+            $if (er[i] > er[worst]) { worst <- i; }
+            i <- i + 1;
+        }
+        $if (total <= tol || lo.len() >= max_panels) { *err <- total; $ret sum; }
+        $var: float64 m <- 0.5 * (lo[worst] + hi[worst]);
+        $var: float64 el <- 0.0;
+        $var: float64 er2 <- 0.0;
+        $var: float64 vl <- nq_gk15(f, lo[worst], m, &el);
+        $var: float64 vr <- nq_gk15(f, m, hi[worst], &er2);
+        lo.push(m);
+        hi.push(hi[worst]);
+        val.push(vr);
+        er.push(er2);
+        hi[worst] <- m;
+        val[worst] <- vl;
+        er[worst] <- el;
+    }
+    *err <- num_f_nan();
+    $ret num_f_nan();
+}
+$export: $all;

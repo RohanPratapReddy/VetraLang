@@ -388,3 +388,70 @@ $fn:"num_unit_sphere_point"(&uint64 state, &[float64] out) -> int64 {
     }
     $ret ADV_E_INEXACT;
 }
+# modf: the fractional part with the sign of x, the whole part through ipart (C modf, Go Modf)
+$fn:"num_modf"(float64 x, &float64 ipart) -> float64 {
+    $if (x != x) { *ipart <- x; $ret x; }
+    $var: float64 t <- num_trunc(x);
+    *ipart <- t;
+    $if (num_isinf(x)) { $ret num_copysign(0.0, x); }
+    $ret num_copysign(x - t, x);
+}
+# atan2(y, x) / pi
+$fn:"num_atan2pi"(float64 y, float64 x) -> float64 { $ret num_atan_two(y, x) * 0.3183098861837907; }
+# C canonicalize: every binary64 encoding is canonical, a signalling NaN becomes quiet. 0 on success.
+$fn:"num_canonicalize"(&float64 cx, &float64 x) -> int64 {
+    $var: float64 v <- *x;
+    $if (v != v) { v <- num_from_bits(num_bits_of(v) | 2251799813685248); }
+    *cx <- v;
+    $ret 0;
+}
+# scaled complementary error function exp(x^2) erfc(x)
+$fn:"num_erfcx"(float64 x) -> float64 {
+    $if (x >= 2.0) { $ret num_erfcx_cf(x); }
+    $ret num_exp(x * x) * num_erfc(x);
+}
+# -1, 1, or x itself for a zero or NaN (JavaScript Math.sign)
+$fn:"num_sign"(float64 x) -> float64 {
+    $if (x > 0.0) { $ret 1.0; }
+    $if (x < 0.0) { $ret 0.0 - 1.0; }
+    $ret x;
+}
+# complex parts, conjugate and classification
+$fn:"num_creal"(float64 a, float64 b) -> float64 { $ret a; }
+$fn:"num_cimag"(float64 a, float64 b) -> float64 { $ret b; }
+$fn:"num_conj"(float64 a, float64 b, &float64 re, &float64 im) -> int64 { *re <- a; *im <- num_negz(b); $ret ADV_OK; }
+$fn:"num_cinf"(&float64 re, &float64 im) -> int64 { *re <- num_f_inf(); *im <- num_f_inf(); $ret ADV_OK; }
+$fn:"num_cnan"(&float64 re, &float64 im) -> int64 { *re <- num_f_nan(); *im <- num_f_nan(); $ret ADV_OK; }
+$fn:"num_cisinf"(float64 a, float64 b) -> bool { $ret num_isinf(a) || num_isinf(b); }
+$fn:"num_cisfinite"(float64 a, float64 b) -> bool { $ret num_isfinite(a) && num_isfinite(b); }
+# Python cmath.isnan: either part is a NaN
+$fn:"num_cisnan"(float64 a, float64 b) -> bool { $ret a != a || b != b; }
+# Go cmplx.IsNaN: either part is a NaN and neither is an infinity
+$fn:"num_cisnan_not_inf"(float64 a, float64 b) -> bool { $ret num_cisnan(a, b) && !num_cisinf(a, b); }
+# Python cmath.isclose with its relative and absolute tolerances
+$fn:"num_cisclose"(float64 a, float64 b, float64 c, float64 d, float64 rel_tol, float64 abs_tol) -> bool {
+    $if (rel_tol < 0.0 || abs_tol < 0.0) { $ret false; }
+    $if (a == c && b == d) { $ret true; }
+    $if (num_cisinf(a, b) || num_cisinf(c, d)) { $ret false; }
+    $var: float64 diff <- num_hypot(a - c, b - d);
+    $ret diff <= rel_tol * num_fmax(num_hypot(a, b), num_hypot(c, d)) || diff <= abs_tol;
+}
+$fn:"num_clog10"(float64 a, float64 b, &float64 re, &float64 im) -> int64 {
+    num_clog(a, b, re, im);
+    *re <- *re * 0.4342944819032518;
+    *im <- *im * 0.4342944819032518;
+    $ret ADV_OK;
+}
+# cot z = 1 / tan z
+$fn:"num_ccot"(float64 a, float64 b, &float64 re, &float64 im) -> int64 {
+    $var: float64 tr <- 0.0;
+    $var: float64 ti <- 0.0;
+    # cosh and sinh overflow past |b| = 710, long after cot has reached -i sign(b) in binary64
+    $if (fabs(b) > 40.0) { *re <- 0.0; *im <- num_copysign(1.0, 0.0 - b); $ret ADV_OK; }
+    num_ctan(a, b, &tr, &ti);
+    num_cdiv_helper(1.0, 0.0, tr, ti, re, im);
+    $ret ADV_OK;
+}
+# modulus and argument, and back (Python polar and rect, Go Polar and Rect)
+$fn:"num_cpolar"(float64 a, float64 b, &float64 r, &float64 theta) -> int64 { *r <- num_hypot(a, b); *theta <- num_atan_two(b, a); $ret ADV_OK; }
+$fn:"num_crect"(float64 r, float64 theta, &float64 re, &float64 im) -> int64 { *re <- r * num_cos(theta); *im <- r * num_sin(theta); $ret ADV_OK; }

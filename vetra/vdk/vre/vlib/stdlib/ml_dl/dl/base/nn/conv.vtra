@@ -1,0 +1,115 @@
+$lang: 6;
+# conv.vtra : convolution, transposed convolution and pooling in one, two or three dimensions. The 1d and 2d cases are
+# the 3d case with leading spatial sizes of one.
+
+$import: ../../../../../../../tools/vetrac/engines/math/calculus/grad/ag/ty::{ Tensor };
+
+# big and small are the two sides of a convolution (for Conv: input and output; for ConvTranspose: output and input).
+# sizes are (depth, height, width).
+$struct: NnConvSpec {
+    uint64 batch;
+    uint64 big_channels;
+    uint64 small_channels;
+    uint64 groups;
+    $list[uint64] big;
+    $list[uint64] small;
+    $list[uint64] kernel;
+    $list[uint64] stride;
+    $list[uint64] padding;
+    $list[uint64] dilation;
+}
+
+$const: uint8 NN_CONV_TO_SMALL <- 0;    # out (small) += w * a (big)
+$const: uint8 NN_CONV_TO_BIG <- 1;      # out (big) += w * a (small)
+$const: uint8 NN_CONV_TO_WEIGHT <- 2;   # out (weight) += a (big) * b (small)
+
+# the weight is (small_channels, big_channels / groups, kd, kh, kw) in all three modes
+$fn: nn_conv(mode: uint8, s: &NnConvSpec, w: &Tensor, a: &Tensor, b: &Tensor, out: &Tensor) -> void {
+    $var: uint64 cs <- s.small_channels // s.groups;
+    $var: uint64 cb <- s.big_channels // s.groups;
+    $var: uint64 bv <- s.big[0] * s.big[1] * s.big[2];
+    $var: uint64 sv <- s.small[0] * s.small[1] * s.small[2];
+    $var: uint64 kv <- s.kernel[0] * s.kernel[1] * s.kernel[2];
+    $var: uint64 n <- 0;
+    $while (n < s.batch) {
+        $var: uint64 oc <- 0;
+        $while (oc < s.small_channels) {
+            $var: uint64 group <- oc // cs;
+            $var: uint64 ic <- 0;
+            $while (ic < cb) {
+                $var: uint64 bc <- group * cb + ic;
+                $var: uint64 p <- 0;
+                $while (p < sv) {
+                    $var: uint64 pd <- p // (s.small[1] * s.small[2]);
+                    $var: uint64 ph <- (p // s.small[2]) % s.small[1];
+                    $var: uint64 pw <- p % s.small[2];
+                    $var: uint64 k <- 0;
+                    $while (k < kv) {
+                        $var: uint64 kd <- k // (s.kernel[1] * s.kernel[2]);
+                        $var: uint64 kh <- (k // s.kernel[2]) % s.kernel[1];
+                        $var: uint64 kw <- k % s.kernel[2];
+                        $var: int64 d <- (pd * s.stride[0] + kd * s.dilation[0]) as int64 - s.padding[0] as int64;
+                        $var: int64 h <- (ph * s.stride[1] + kh * s.dilation[1]) as int64 - s.padding[1] as int64;
+                        $var: int64 x <- (pw * s.stride[2] + kw * s.dilation[2]) as int64 - s.padding[2] as int64;
+                        $if (d >= 0 && h >= 0 && x >= 0 && d < s.big[0] as int64 && h < s.big[1] as int64 && x < s.big[2] as int64) {
+                            $var: uint64 bi <- (n * s.big_channels + bc) * bv + (d as uint64 * s.big[1] + h as uint64) * s.big[2] + x as uint64;
+                            $var: uint64 si <- (n * s.small_channels + oc) * sv + p;
+                            $var: uint64 wi <- (oc * cb + ic) * kv + k;
+                            $if (mode == NN_CONV_TO_SMALL) { out.data[si] <- out.data[si] + w.data[wi] * a.data[bi]; }
+                            $elif (mode == NN_CONV_TO_BIG) { out.data[bi] <- out.data[bi] + w.data[wi] * a.data[si]; }
+                            $else { out.data[wi] <- out.data[wi] + a.data[bi] * b.data[si]; }
+                        }
+                        k <- k + 1;
+                    }
+                    p <- p + 1;
+                }
+                ic <- ic + 1;
+            }
+            oc <- oc + 1;
+        }
+        n <- n + 1;
+    }
+}
+
+# Max or average pooling over s.kernel; channels are pooled one by one (big_channels == small_channels). With g empty the
+# pooled values go to out (small); with g (small) given, the input gradient is added into out (big).
+$fn: nn_pool(s: &NnConvSpec, maximum: bool, x: &Tensor, g: &Tensor, out: &Tensor) -> void {
+    $var: uint64 bv <- s.big[0] * s.big[1] * s.big[2];
+    $var: uint64 sv <- s.small[0] * s.small[1] * s.small[2];
+    $var: uint64 kv <- s.kernel[0] * s.kernel[1] * s.kernel[2];
+    $var: uint64 plane <- 0;
+    $while (plane < s.batch * s.big_channels) {
+        $var: uint64 p <- 0;
+        $while (p < sv) {
+            $var: uint64 pd <- p // (s.small[1] * s.small[2]);
+            $var: uint64 ph <- (p // s.small[2]) % s.small[1];
+            $var: uint64 pw <- p % s.small[2];
+            $var: float64 total <- 0.0;
+            $var: float64 best <- -1.0 / 0.0;
+            $var: uint64 at <- 0;
+            $var: uint64 k <- 0;
+            $while (k < kv) {
+                $var: int64 d <- (pd * s.stride[0] + k // (s.kernel[1] * s.kernel[2])) as int64 - s.padding[0] as int64;
+                $var: int64 h <- (ph * s.stride[1] + (k // s.kernel[2]) % s.kernel[1]) as int64 - s.padding[1] as int64;
+                $var: int64 w <- (pw * s.stride[2] + k % s.kernel[2]) as int64 - s.padding[2] as int64;
+                $if (d >= 0 && h >= 0 && w >= 0 && d < s.big[0] as int64 && h < s.big[1] as int64 && w < s.big[2] as int64) {
+                    $var: uint64 bi <- plane * bv + (d as uint64 * s.big[1] + h as uint64) * s.big[2] + w as uint64;
+                    total <- total + x.data[bi];
+                    $if (x.data[bi] > best) { best <- x.data[bi]; at <- bi; }
+                    $if (!maximum && g.data.len() != 0) { out.data[bi] <- out.data[bi] + g.data[plane * sv + p] / (kv as float64); }
+                }
+                k <- k + 1;
+            }
+            $if (g.data.len() == 0) {
+                $if (maximum) { out.data[plane * sv + p] <- best; }
+                $else { out.data[plane * sv + p] <- total / (kv as float64); }
+            } $elif (maximum) {
+                out.data[at] <- out.data[at] + g.data[plane * sv + p];
+            }
+            p <- p + 1;
+        }
+        plane <- plane + 1;
+    }
+}
+
+$export: $all;

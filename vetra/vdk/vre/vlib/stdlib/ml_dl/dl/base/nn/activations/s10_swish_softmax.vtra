@@ -1,0 +1,126 @@
+$lang: 6;
+# s10_swish_softmax.vtra : survey 2402.09092, sections 4.2.58 to 4.7.
+
+$import: ./common;
+$import: ../../../../../../_base/container/math/piecewise/piecewise;
+
+$import: ./s02_silu_glu_softmax;
+# 4.2.58 rectified parametric sigmoid unit: shrinkage and stretchage parts, mixed by a
+$fn: act_repsku(x: float64, b: float64, c: float64, d: float64, e: float64) -> float64 {
+    $if (x < b) { $ret 0.0; }
+    $ret (x - b) / (1.0 + act_exp(-act_sgn(x - c) * act_pow(fabs(x - c) / d, e)));
+}
+$fn: act_repshu(x: float64, b: float64, c: float64, d: float64, e: float64) -> float64 { $if (x < b) { $ret 0.0; } $ret 2.0 * x - act_repsku(x, b, c, d, e); }
+$fn: act_repsu(x: float64, a: float64, b: float64, c: float64, d: float64, e: float64) -> float64 { $ret a * act_repsku(x, b, c, d, e) + (1.0 - a) * act_repshu(x, b, c, d, e); }
+# 4.2.59 parametric deformable ELU (b 0.9)
+$fn: act_pdelu(x: float64, a: float64, b: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret a * (act_pow(act_max(1.0 + (1.0 - b) * x, 0.0), 1.0 / (1.0 - b)) - 1.0); }
+# 4.2.60 elastic ELU: k = clip(s, 0, 2), s ~ N(1, sigma^2), sigma ~ U(0, eps) in training, 1 otherwise
+$fn: act_eelu(x: float64, a: float64, b: float64, eps: float64, training: bool, state: &uint64) -> float64 {
+    $if (x < 0.0) { $ret a * (act_exp(b * x) - 1.0); }
+    $var: float64 k <- 1.0;
+    $if (training) { $var: float64 sigma <- eps * act_rand(state); k <- act_clip(1.0 + sigma * act_randn(state), 0.0, 2.0); }
+    $ret k * x;
+}
+# 4.2.61 parametric first power linear unit with sign: a x below a Heaviside exponent
+$fn: act_pfplus(x: float64, a: float64, b: float64) -> float64 { $if (x >= 0.0) { $ret a * x; } $ret a * x / (1.0 - b * x); }
+# 4.2.62 parametric variational linear unit
+$fn: act_pvlu(x: float64, a: float64, b: float64) -> float64 { $ret act_max(0.0, x) + a * act_sin(b * x); }
+
+# 4.3 shape autotuning sigmoid (a > 0), 4.3.1 generalized tanh, 4.3.2 trainable amplitude (g: value of any activation)
+$fn: act_shape_autotuning(x: float64, a: float64) -> float64 { $ret 2.0 * (1.0 - act_exp(-a * x)) / (a * (1.0 + act_exp(-a * x))); }
+$fn: act_generalized_tanh(x: float64, a: float64, b: float64) -> float64 { $ret a * (1.0 - act_exp(-b * x)) / (1.0 + act_exp(-b * x)); }
+$fn: act_trainable_amplitude(g: float64, a: float64, b: float64) -> float64 { $ret a * g + b; }
+# 4.3.3 adaptive slope sigmoid, 4.3.4 slope varying activation
+$fn: act_assf(x: float64, a: float64) -> float64 { $ret act_sigm(a * x); }
+$fn: act_svaf(x: float64, a: float64) -> float64 { $ret act_th(a * x); }
+# 4.3.5 TanhSoft and its three cases
+$fn: act_tanhsoft(x: float64, a: float64, b: float64, c: float64, d: float64) -> float64 { $ret act_th(a * x + b * act_exp(c * x)) * act_log(d + act_exp(x)); }
+$fn: act_tanhsoft1(x: float64, a: float64) -> float64 { $ret act_th(a * x) * act_softplus1(x); }
+$fn: act_tanhsoft2(x: float64, b: float64, c: float64) -> float64 { $ret x * act_th(b * act_exp(c * x)); }
+$fn: act_tanhsoft3(x: float64, a: float64) -> float64 { $ret act_log(1.0 + act_exp(x) * act_th(a * x)); }
+# 4.3.6 parametric sigmoid, 4.3.7 parametric sigmoid function (power m)
+$fn: act_psigmoid(x: float64, a: float64, b: float64) -> float64 { $ret a * act_sigm(b * x); }
+$fn: act_psf(x: float64, m: float64) -> float64 { $ret act_pow(act_sigm(x), m); }
+# 4.3.8 STAC-tanh
+$fn: act_stac_tanh(x: float64, a: float64, b: float64) -> float64 {
+    $if (x < -a) { $ret act_th(-a + b * (x + a)); }
+    $if (x > a) { $ret act_th(a + b * (x - a)); }
+    $ret act_th(x);
+}
+# 4.3.9 generalized Riccati activation (b > 0, c > 0)
+$fn: act_gra(x: float64, a: float64, b: float64, c: float64) -> float64 { $ret 1.0 - a / (a + act_pow(1.0 + b * x, c)); }
+
+# 4.4.1 swish (ACON-A, PSiLU), 4.4.2 AHAF, 4.4.3 parametric shifted SiLU, 4.4.4 E-swish
+$fn: act_swish(x: float64, a: float64) -> float64 { $ret x * act_sigm(a * x); }
+$fn: act_ahaf(x: float64, a: float64, b: float64) -> float64 { $ret a * x * act_sigm(b * x); }
+$fn: act_pssilu(x: float64, a: float64, b: float64) -> float64 { $ret x * (act_sigm(a * x) - b) / (1.0 - b); }
+$fn: act_e_swish(x: float64, a: float64) -> float64 { $ret a * x * act_sigm(x); }
+# 4.4.5 ACON-B (a 1, b 0.25), 4.4.6 ACON-C (a 1, b 0, c 1). MetaACON-C: a comes from a small network.
+$fn: act_acon_c(x: float64, a: float64, b: float64, c: float64) -> float64 { $ret (c - b) * x * act_sigm(a * (c - b) * x) + b * x; }
+$fn: act_acon_b(x: float64, a: float64, b: float64) -> float64 { $ret act_acon_c(x, a, b, 1.0); }
+# 4.4.7 PSGU (also TSReLU learnable), 4.4.8 TBSReLU learnable
+$fn: act_psgu(x: float64, a: float64) -> float64 { $ret x * act_th(a * act_sigm(x)); }
+$fn: act_tbsrelu_learnable(x: float64, a: float64) -> float64 { $ret x * act_th(a * (1.0 - act_exp(-x)) / (1.0 + act_exp(-x))); }
+# 4.4.9 PATS: a from U(l, u) in training; its expected value otherwise (the source does not say)
+$fn: act_pats(x: float64, l: float64, u: float64, training: bool, state: &uint64) -> float64 {
+    $var: float64 a <- (l + u) / 2.0;
+    $if (training) { a <- l + (u - l) * act_rand(state); }
+    $ret x * act_atan(a * ACT_PI * act_sigm(x));
+}
+# 4.4.10 adaptive quadratic linear unit (a > 0)
+$fn: act_aqulu_pw(a: float64, b: float64) -> PiecewiseF64 {
+    $var: PiecewiseF64 pw <- act_pw_new();
+    pw.add_arm(act_pw_below(-b / a, false), PiecewiseArm::constant(0.0, 1));
+    pw.add_arm(act_pw_between(-b / a, (1.0 - b) / a, true, false), PiecewiseArm::poly3(0.0, b, a, 0.0, 2));
+    pw.add_arm(act_pw_above((1.0 - b) / a, true), PiecewiseArm::linear(0.0, 1.0, 3));
+    $ret pw;
+}
+$fn: act_aqulu(x: float64, a: float64, b: float64) -> float64 { $var: PiecewiseF64 pw <- act_aqulu_pw(a, b); $ret act_pw_eval(&pw, x); }
+# 4.4.11 SinLU, 4.4.12 ErfAct, 4.4.13 parametric serf, 4.4.14 Swim (a 0.5)
+$fn: act_sinlu(x: float64, a: float64, b: float64) -> float64 { $ret (x + a * act_sin(b * x)) * act_sigm(x); }
+$fn: act_erfact(x: float64, a: float64, b: float64) -> float64 { $ret x * act_erf(a * act_exp(b * x)); }
+$fn: act_pserf(x: float64, a: float64, b: float64) -> float64 { $ret x * act_erf(a * act_softplus1(b * x)); }
+$fn: act_swim(x: float64, a: float64) -> float64 { $ret x * 0.5 * (1.0 + a * x / sqrt(1.0 + x * x)); }
+
+# 4.5 tuned softmax: the integrals of exp give exp, so softmax plus c
+$fn: act_tsoftmax_vec(z: &$list[float64], c: float64) -> $list[float64] {
+    $var: $list[float64] r <- act_softmax_vec(z);
+    $var: uint64 i <- 0;
+    $while (i < r.len()) { r[i] <- r[i] + c; i <- i + 1; }
+    $ret r;
+}
+# 4.6 generalized Lehmer mean and 4.7 generalized power mean (alpha > 0, alpha != 1)
+$fn: act_glm(x: &$list[float64], alpha: float64, beta: float64) -> float64 {
+    $var: float64 top <- 0.0;
+    $var: float64 bottom <- 0.0;
+    $var: uint64 k <- 0;
+    $while (k < x.len()) {
+        top <- top + act_pow(alpha, (beta + 1.0) * x[k]);
+        bottom <- bottom + act_pow(alpha, beta * x[k]);
+        k <- k + 1;
+    }
+    $ret act_log(top / bottom) / act_log(alpha);
+}
+$fn: act_gpm(x: &$list[float64], alpha: float64, beta: float64) -> float64 {
+    $var: float64 s <- 0.0;
+    $var: uint64 k <- 0;
+    $while (k < x.len()) { s <- s + act_pow(alpha, beta * x[k]); k <- k + 1; }
+    $ret (act_log(s) - act_log(x.len() as float64)) / (beta * act_log(alpha));
+}
+# 4.6 and 4.7 softmax after normalizing by the mean M(a, b) and the spread M(c, d); power true picks the power mean
+$fn: act_mean_softmax(z: &$list[float64], a: float64, b: float64, c: float64, d: float64, power: bool) -> $list[float64] {
+    $var: float64 m <- 0.0;
+    $if (power) { m <- act_gpm(z, a, b); } $else { m <- act_glm(z, a, b); }
+    $var: $list[float64] u <- [];
+    $var: uint64 i <- 0;
+    $while (i < z.len()) { u.push(z[i] - m); i <- i + 1; }
+    $var: float64 s <- 0.0;
+    $if (power) { s <- act_gpm(&u, c, d); } $else { s <- act_glm(&u, c, d); }
+    i <- 0;
+    $while (i < u.len()) { u[i] <- u[i] / s; i <- i + 1; }
+    $ret act_softmax_vec(&u);
+}
+$fn: act_glsoftmax_vec(z: &$list[float64], a: float64, b: float64, c: float64, d: float64) -> $list[float64] { $ret act_mean_softmax(z, a, b, c, d, false); }
+$fn: act_gpsoftmax_vec(z: &$list[float64], a: float64, b: float64, c: float64, d: float64) -> $list[float64] { $ret act_mean_softmax(z, a, b, c, d, true); }
+
+$export: $all;

@@ -1,0 +1,194 @@
+$lang: 6;
+# s13_blending_pade.vtra : survey 2402.09092, sections 4.42 to 4.51.
+
+$import: ./common;
+$import: ../../../../../../_base/container/math/piecewise/piecewise;
+
+$import: ./s02_silu_glu_softmax;
+# 4.42 catalytic activation (g: value of any activation), 4.43 expcos
+$fn: act_cataf(x: float64, g: float64, a: float64) -> float64 { $ret x * act_sin(a) + g * act_cos(a); }
+$fn: act_expcos(x: float64, a: float64, b: float64) -> float64 { $ret act_exp(-a * x * x) * act_cos(b * x); }
+# 4.44 MTLU (also PWLU): ascending anchors c (K of them, K >= 1), K + 1 lines a z + b
+$fn: act_mtlu_pw(a: &$list[float64], b: &$list[float64], c: &$list[float64]) -> PiecewiseF64 {
+    $var: PiecewiseF64 pw <- act_pw_new();
+    pw.add_arm(act_pw_below(c[0], true), PiecewiseArm::linear(b[0], a[0], 1));
+    $var: uint64 i <- 1;
+    $while (i < c.len()) { pw.add_arm(act_pw_between(c[i - 1], c[i], false, true), PiecewiseArm::linear(b[i], a[i], (i + 1) as uint32)); i <- i + 1; }
+    pw.add_arm(act_pw_above(c[c.len() - 1], false), PiecewiseArm::linear(b[c.len()], a[c.len()], (c.len() + 1) as uint32));
+    $ret pw;
+}
+$fn: act_mtlu(x: float64, a: &$list[float64], b: &$list[float64], c: &$list[float64]) -> float64 { $var: PiecewiseF64 pw <- act_mtlu_pw(a, b, c); $ret act_pw_eval(&pw, x); }
+# 4.45 CPN: MTLU with a non-linear term; g is the value of the non-linear function at x, d the anchors
+$fn: act_cpn(x: float64, g: float64, a: &$list[float64], b: &$list[float64], c: &$list[float64], d: &$list[float64]) -> float64 {
+    $var: uint64 i <- 0;
+    $while (i < d.len() && x > d[i]) { i <- i + 1; }
+    $ret a[i] * x + b[i] + c[i] * g;
+}
+$fn: act_cpn_nl(x: float64, a: &$list[float64], b: &$list[float64], c: &$list[float64]) -> float64 {
+    $var: float64 s <- x * act_sigm(x);
+    $var: float64 best <- a[0] * x + b[0] * s + c[0];
+    $var: uint64 k <- 1;
+    $while (k < a.len()) { best <- act_max(best, a[k] * x + b[k] * s + c[k]); k <- k + 1; }
+    $ret best;
+}
+# 4.46 look up table unit: values b at a0 + s j (a0 -12, s 0.1, 241 points); ends are held outside
+$fn: act_lutu(x: float64, b: &$list[float64], a0: float64, s: float64) -> float64 {
+    $var: float64 p <- (x - a0) / s;
+    $if (p <= 0.0) { $ret b[0]; }
+    $var: uint64 n <- b.len() - 1;
+    $if (p >= n as float64) { $ret b[n]; }
+    $var: uint64 j <- p as uint64;
+    $var: float64 t <- p - j as float64;
+    $ret b[j] * (1.0 - t) + b[j + 1] * t;
+}
+$fn: act_cosine_mask(x: float64, tau: float64) -> float64 { $if (x < -tau || x > tau) { $ret 0.0; } $ret (1.0 + act_cos(ACT_PI * x / tau)) / (2.0 * tau); }
+# smoothed form, tau = t s
+$fn: act_lutu_smooth(x: float64, y: &$list[float64], a0: float64, s: float64, t: uint64) -> float64 {
+    $var: float64 tau <- t as float64 * s;
+    $var: float64 r <- 0.0;
+    $var: uint64 j <- 0;
+    $while (j < y.len()) { r <- r + y[j] * act_cosine_mask(x - (a0 + s * j as float64), tau); j <- j + 1; }
+    $ret r;
+}
+# 4.47 maxout
+$fn: act_maxout(x: float64, w: &$list[float64], b: &$list[float64]) -> float64 {
+    $var: float64 best <- w[0] * x + b[0];
+    $var: uint64 k <- 1;
+    $while (k < w.len()) { best <- act_max(best, w[k] * x + b[k]); k <- k + 1; }
+    $ret best;
+}
+# 4.48 adaptive blending unit: g holds the values of the pool functions (for the shifted form, g_j(x - b_j))
+$fn: act_abu(g: &$list[float64], a: &$list[float64]) -> float64 {
+    $var: float64 r <- 0.0;
+    $var: uint64 j <- 0;
+    $while (j < g.len()) { r <- r + a[j] * g[j]; j <- j + 1; }
+    $ret r;
+}
+# weights made to sum to one: by their sum, by clipping negatives first, or by softmax
+$fn: act_abu_normalized(g: &$list[float64], a: &$list[float64], clip_negative: bool) -> float64 {
+    $var: float64 r <- 0.0;
+    $var: float64 s <- 0.0;
+    $var: uint64 j <- 0;
+    $while (j < g.len()) {
+        $var: float64 w <- a[j];
+        $if (clip_negative) { w <- act_max(w, 0.0); }
+        r <- r + w * g[j];
+        s <- s + w;
+        j <- j + 1;
+    }
+    $ret r / s;
+}
+$fn: act_abu_softmax(g: &$list[float64], a: &$list[float64]) -> float64 { $var: $list[float64] w <- act_softmax_vec(a); $ret act_abu(g, &w); }
+# activation ensemble: low and high are each function's minimum and maximum over the minibatch
+$fn: act_activation_ensemble(g: &$list[float64], a: &$list[float64], low: &$list[float64], high: &$list[float64], eps: float64) -> float64 {
+    $var: float64 r <- 0.0;
+    $var: uint64 j <- 0;
+    $while (j < g.len()) { r <- r + a[j] * (g[j] - low[j]) / (high[j] - low[j] + eps); j <- j + 1; }
+    $ret r;
+}
+# 4.48.1 trainable compound activation: the input of function j, then the mean (v1) or softmax weights (v2)
+$fn: act_tca_input(x: float64, a: float64, b: float64) -> float64 { $ret act_exp(a) * x + b; }
+$fn: act_tca(f: &$list[float64]) -> float64 {
+    $var: float64 s <- 0.0;
+    $var: uint64 j <- 0;
+    $while (j < f.len()) { s <- s + f[j]; j <- j + 1; }
+    $ret s / f.len() as float64;
+}
+$fn: act_tca_v2(f: &$list[float64], a: &$list[float64]) -> float64 { $ret act_abu_softmax(f, a); }
+# 4.48.2 average of a pool, 4.48.3 gating adaptive blending unit
+$fn: act_apaf(h: &$list[float64], a: &$list[float64]) -> float64 { $ret act_abu_normalized(h, a, false); }
+$fn: act_gabu(g: &$list[float64], a: &$list[float64]) -> float64 {
+    $var: float64 r <- 0.0;
+    $var: uint64 j <- 0;
+    $while (j < g.len()) { r <- r + act_sigm(a[j]) * g[j]; j <- j + 1; }
+    $ret r;
+}
+# 4.48.4 deep Kronecker network: function j takes b_j z, outputs are blended by a
+$fn: act_dknn_input(x: float64, b: float64) -> float64 { $ret b * x; }
+$fn: act_dknn(g: &$list[float64], a: &$list[float64]) -> float64 { $ret act_abu(g, a); }
+# 4.48.5 rowdy: g0 = value of the base function, a[0] its weight, a[j] weights c sin(j c x) or c cos(j c x)
+$fn: act_rowdy(x: float64, g0: float64, a: &$list[float64], c: float64, cosine: bool) -> float64 {
+    $var: float64 r <- a[0] * g0;
+    $var: uint64 j <- 1;
+    $while (j < a.len()) {
+        $var: float64 t <- j as float64 * c * x;
+        $if (cosine) { r <- r + a[j] * c * act_cos(t); } $else { r <- r + a[j] * c * act_sin(t); }
+        j <- j + 1;
+    }
+    $ret r;
+}
+# 4.48.6 self learnable activation: polynomial with coefficients a
+$fn: act_slaf(x: float64, a: &$list[float64]) -> float64 {
+    $var: float64 r <- 0.0;
+    $var: uint64 j <- a.len();
+    $while (j > 0) { j <- j - 1; r <- r * x + a[j]; }
+    $ret r;
+}
+# 4.48.7 Chebyshev, 4.48.8 Legendre, 4.48.9 Hermite (kind 0, 1, 2): sum a_j P_j(x)
+$fn: act_orthogonal_basis(x: float64, count: uint64, kind: uint8) -> $list[float64] {
+    $var: $list[float64] p <- [1.0];
+    $if (count < 2) { $ret p; }
+    $if (kind == 2) { p.push(2.0 * x); } $else { p.push(x); }
+    $var: uint64 k <- 1;
+    $while (k + 1 < count) {
+        $var: float64 n <- k as float64;
+        $if (kind == 0) { p.push(2.0 * x * p[k] - p[k - 1]); }
+        $elif (kind == 1) { p.push((2.0 * n + 1.0) / (n + 1.0) * x * p[k] - n / (n + 1.0) * p[k - 1]); }
+        $else { p.push(2.0 * x * p[k] - 2.0 * n * p[k - 1]); }
+        k <- k + 1;
+    }
+    $ret p;
+}
+$fn: act_chpaf(x: float64, a: &$list[float64]) -> float64 { $var: $list[float64] p <- act_orthogonal_basis(x, a.len(), 0); $ret act_abu(&p, a); }
+$fn: act_lpaf(x: float64, a: &$list[float64]) -> float64 { $var: $list[float64] p <- act_orthogonal_basis(x, a.len(), 1); $ret act_abu(&p, a); }
+$fn: act_hpaf(x: float64, a: &$list[float64]) -> float64 { $var: $list[float64] p <- act_orthogonal_basis(x, a.len(), 2); $ret act_abu(&p, a); }
+# 4.48.10 mixture of Gaussian unit
+$fn: act_mogu(x: float64, a: &$list[float64], sigma: &$list[float64], mu: &$list[float64]) -> float64 {
+    $var: float64 r <- 0.0;
+    $var: uint64 j <- 0;
+    $while (j < a.len()) {
+        $var: float64 v <- sigma[j] * sigma[j];
+        r <- r + a[j] / sqrt(2.0 * ACT_PI * v) * act_exp(-(x - mu[j]) * (x - mu[j]) / (2.0 * v));
+        j <- j + 1;
+    }
+    $ret r;
+}
+# 4.48.11 Fourier series activation: b and c have the rank r (5)
+$fn: act_fsa(x: float64, a: float64, b: &$list[float64], c: &$list[float64], d: float64) -> float64 {
+    $var: float64 r <- a;
+    $var: uint64 j <- 0;
+    $while (j < b.len()) { $var: float64 t <- (j + 1) as float64 * d * x; r <- r + b[j] * act_cos(t) + c[j] * act_sin(t); j <- j + 1; }
+    $ret r;
+}
+# 4.49 Pade activation unit: a = a0..am, b = b1..bn; safe takes the absolute value of the denominator sum
+$fn: act_pau_tail(x: float64, b: &$list[float64]) -> float64 {
+    $var: float64 r <- 0.0;
+    $var: uint64 k <- b.len();
+    $while (k > 0) { k <- k - 1; r <- (r + b[k]) * x; }
+    $ret r;
+}
+$fn: act_pau(x: float64, a: &$list[float64], b: &$list[float64]) -> float64 { $ret act_slaf(x, a) / (1.0 + act_pau_tail(x, b)); }
+$fn: act_pau_safe(x: float64, a: &$list[float64], b: &$list[float64]) -> float64 { $ret act_slaf(x, a) / (1.0 + fabs(act_pau_tail(x, b))); }
+# 4.50 randomized PAU: each coefficient drawn from U((1 - alpha) c, (1 + alpha) c) in training. (The survey prints
+# c plus such a draw, which would double every coefficient.)
+$fn: act_rpau_draw(c: &$list[float64], alpha: float64, state: &uint64) -> $list[float64] {
+    $var: $list[float64] r <- [];
+    $var: uint64 j <- 0;
+    $while (j < c.len()) { r.push(c[j] * (1.0 - alpha + 2.0 * alpha * act_rand(state))); j <- j + 1; }
+    $ret r;
+}
+$fn: act_rpau(x: float64, a: &$list[float64], b: &$list[float64], alpha: float64, training: bool, state: &uint64) -> float64 {
+    $if (!training) { $ret act_pau_safe(x, a, b); }
+    $var: $list[float64] an <- act_rpau_draw(a, alpha, state);
+    $var: $list[float64] bn <- act_rpau_draw(b, alpha, state);
+    $ret act_pau_safe(x, &an, &bn);
+}
+# 4.51 enhanced rational activation (eps 1e-6; the denominator has no real poles)
+$fn: act_era(x: float64, a: &$list[float64], c: &$list[float64], d: &$list[float64], eps: float64) -> float64 {
+    $var: float64 q <- 1.0;
+    $var: uint64 k <- 0;
+    $while (k < c.len()) { q <- q * ((x - c[k]) * (x - c[k]) + d[k] * d[k]); k <- k + 1; }
+    $ret act_slaf(x, a) / (eps + q);
+}
+
+$export: $all;

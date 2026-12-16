@@ -1,0 +1,82 @@
+$lang: 6;
+# core.vtra : tensor shape, stride and dtype model of the dl foundation library (doc sections 0, 2, 3).
+#   Shapes are uint64 arrays (rank = slice length), dtype ids DLC_F32 .. DLC_I8 with a byte size table.
+#   dlc_numel(&[uint64] shape) -> uint64
+#   dlc_strides(&[uint64] shape, &[uint64] out)                      contiguous row major strides in elements
+#   dlc_ravel(&[uint64] shape, &[uint64] idx) -> uint64              offset, ERR value 0xFFFFFFFFFFFFFFFF when out of range
+#   dlc_broadcast(&[uint64] a, &[uint64] b, &[uint64] out) -> int64  right aligned broadcast; out needs max rank entries; ERR_DLC_SHAPE_MISMATCH
+#   dlc_dtype_size(id) -> uint64, dlc_dtype_is_float(id) -> uint64
+#   dlc_grad_exclusive(role_a, role_b) -> int64                      param roles are mutually exclusive containers
+
+$const: int64 ERR_DLC_SHAPE_MISMATCH <- 6310;
+$const: int64 ERR_DLC_INVALID_DTYPE <- 6311;
+$const: uint64 DLC_F32 <- 0;
+$const: uint64 DLC_F16 <- 1;
+$const: uint64 DLC_BF16 <- 2;
+$const: uint64 DLC_I64 <- 3;
+$const: uint64 DLC_I32 <- 4;
+$const: uint64 DLC_I8 <- 5;
+$const: uint64 DLC_BOOL <- 6;
+
+$fn:"dlc_numel"(&[uint64] shape) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 1;
+    $while (i < shape.len()) { n *= shape[i]; i += 1; }
+    $ret n;
+}
+
+$fn:"dlc_strides"(&[uint64] shape, &[uint64] out) {
+    $var: uint64 i <- shape.len();
+    $var: uint64 acc <- 1;
+    $while (i > 0) { i -= 1; out[i] <- acc; acc *= shape[i]; }
+    $ret;
+}
+
+$fn:"dlc_ravel"(&[uint64] shape, &[uint64] idx) -> uint64 {
+    $var: uint64 i <- shape.len();
+    $var: uint64 acc <- 1;
+    $var: uint64 off <- 0;
+    $if (idx.len() != shape.len()) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $while (i > 0) {
+        i -= 1;
+        $if (idx[i] >= shape[i]) { $ret 0xFFFFFFFFFFFFFFFF; }
+        off += idx[i] * acc; acc *= shape[i];
+    }
+    $ret off;
+}
+
+$fn:"dlc_broadcast"(&[uint64] a, &[uint64] b, &[uint64] out) -> int64 {
+    $var: uint64 r <- a.len();
+    $var: uint64 i <- 0;
+    $var: uint64 x <- 0;
+    $var: uint64 y <- 0;
+    $if (b.len() > r) { r <- b.len(); }
+    $while (i < r) {
+        x <- 1; y <- 1;
+        $if (i < a.len()) { x <- a[a.len() - 1 - i]; }
+        $if (i < b.len()) { y <- b[b.len() - 1 - i]; }
+        $if (x != y && x != 1 && y != 1) { $ret ERR_DLC_SHAPE_MISMATCH; }
+        $if (x == 1) { out[r - 1 - i] <- y; } $else { out[r - 1 - i] <- x; }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"dlc_dtype_size"(uint64 id) -> uint64 {
+    $if (id == DLC_F32 || id == DLC_I32) { $ret 4; }
+    $if (id == DLC_F16 || id == DLC_BF16) { $ret 2; }
+    $if (id == DLC_I64) { $ret 8; }
+    $if (id == DLC_I8 || id == DLC_BOOL) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"dlc_dtype_is_float"(uint64 id) -> uint64 {
+    $if (id <= DLC_BF16) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"dlc_grad_exclusive"(uint64 role_a, uint64 role_b) -> int64 {
+    $if (role_a != 0 && role_b != 0 && role_a != role_b) { $ret ERR_DLC_INVALID_DTYPE; }
+    $ret 0;
+}
+

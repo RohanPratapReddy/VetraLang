@@ -1,0 +1,469 @@
+$lang: 6;
+# layers_fn.vtra : linear, normalization, dropout, sparse, distance, attention and low precision functions.
+
+$import: ../../../../../../../../tools/vetrac/engines/math/calculus/grad/ag/ty::{ Tensor };
+$import: ../../layers;
+$import: ../ops;
+$import: ../norm;
+$import: ../module::{ NnError, Module };
+$import: ./util;
+$import: ./activation;
+
+# weight (out, in); bias may be empty
+$fn: f_linear(x: &Tensor, weight: &Tensor, bias: &Tensor) -> Result[Tensor, NnError] {
+    $if (x.shape.len() == 0 || weight.shape.len() != 2 || x.shape[x.shape.len() - 1] != weight.shape[1]) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $ret Ok(nn_affine(x, weight, bias));
+}
+
+# x1 (rows, n1), x2 (rows, n2), weight (out, n1, n2)
+$fn: f_bilinear(x1: &Tensor, x2: &Tensor, weight: &Tensor, bias: &Tensor) -> Result[Tensor, NnError] {
+    $if (weight.shape.len() != 3) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: uint64 outputs <- weight.shape[0];
+    $var: uint64 n1 <- weight.shape[1];
+    $var: uint64 n2 <- weight.shape[2];
+    $if (x1.data.len() % n1 != 0 || x2.data.len() % n2 != 0 || x1.data.len() // n1 != x2.data.len() // n2) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: uint64 rows <- x1.data.len() // n1;
+    $var: Tensor y <- Tensor::zeros([rows, outputs]);
+    $var: uint64 i <- 0;
+    $while (i < rows * outputs) {
+        $var: uint64 r <- i // outputs;
+        $var: uint64 o <- i % outputs;
+        $var: float64 s <- 0.0;
+        $if (bias.data.len() != 0) { s <- bias.data[o]; }
+        $var: uint64 j <- 0;
+        $while (j < n1 * n2) {
+            s <- s + x1.data[r * n1 + j // n2] * weight.data[o * n1 * n2 + j] * x2.data[r * n2 + j % n2];
+            j <- j + 1;
+        }
+        y.data[i] <- s;
+        i <- i + 1;
+    }
+    $ret Ok(y);
+}
+
+$fn: f_normalize_with(s: &NnNormSpec, x: &Tensor, mean: &$list[float64], var: &$list[float64], weight: &Tensor, bias: &Tensor, eps: float64) -> Tensor {
+    $var: Tensor xhat <- nn_like(x);
+    $var: Tensor y <- nn_like(x);
+    nn_norm_apply(s, x, mean, var, eps, weight, bias, &xhat, &y);
+    $ret y;
+}
+
+# size: element count of the normalized trailing axes
+$fn: f_layer_norm(x: &Tensor, size: uint64, weight: &Tensor, bias: &Tensor, eps: float64) -> Result[Tensor, NnError] {
+    $if (size == 0 || x.data.len() % size != 0) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: NnNormSpec s <- NnNormSpec { mode: NN_NORM_TRAILING, channels: 1, spatial: 1, size: size };
+    $var: $list[float64] mean <- [];
+    $var: $list[float64] var <- [];
+    nn_norm_stats(&s, x, true, &mean, &var);
+    $ret Ok(f_normalize_with(&s, x, &mean, &var, weight, bias, eps));
+}
+
+$fn: f_rms_norm(x: &Tensor, size: uint64, weight: &Tensor, eps: float64) -> Result[Tensor, NnError] {
+    $if (size == 0 || x.data.len() % size != 0) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: NnNormSpec s <- NnNormSpec { mode: NN_NORM_TRAILING, channels: 1, spatial: 1, size: size };
+    $var: $list[float64] mean <- [];
+    $var: $list[float64] var <- [];
+    nn_norm_stats(&s, x, false, &mean, &var);
+    $var: Tensor none <- nn_empty();
+    $ret Ok(f_normalize_with(&s, x, &mean, &var, weight, &none, eps));
+}
+
+$fn: f_channel_spec(mode: uint8, x: &Tensor, groups: uint64) -> Result[NnNormSpec, NnError] {
+    $if (x.shape.len() < 2 || x.data.len() == 0 || groups == 0 || x.shape[1] % groups != 0) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $ret Ok(NnNormSpec { mode: mode, channels: x.shape[1], spatial: x.data.len() // (x.shape[0] * x.shape[1]), size: groups });
+}
+
+$fn: f_group_norm(x: &Tensor, groups: uint64, weight: &Tensor, bias: &Tensor, eps: float64) -> Result[Tensor, NnError] {
+    $var: NnNormSpec s <- f_channel_spec(NN_NORM_GROUP, x, groups)?;
+    $var: $list[float64] mean <- [];
+    $var: $list[float64] var <- [];
+    nn_norm_stats(&s, x, true, &mean, &var);
+    $ret Ok(f_normalize_with(&s, x, &mean, &var, weight, bias, eps));
+}
+
+# running_mean and running_var (channels) are used when not training, and updated when training; both may be empty
+$fn: f_running_norm(mode: uint8, x: &Tensor, running_mean: &Tensor, running_var: &Tensor, weight: &Tensor, bias: &Tensor, training: bool, momentum: float64, eps: float64) -> Result[Tensor, NnError] {
+    $var: NnNormSpec s <- f_channel_spec(mode, x, 1)?;
+    $var: $list[float64] mean <- [];
+    $var: $list[float64] var <- [];
+    $if (!training && running_mean.data.len() == s.channels && mode == NN_NORM_BATCH) {
+        mean <- running_mean.data.clone();
+        var <- running_var.data.clone();
+    } $elif (!training && running_mean.data.len() == s.channels) {
+        $var: uint64 i <- 0;
+        $while (i < nn_norm_groups(&s, x.data.len())) {
+            mean.push(running_mean.data[i % s.channels]);
+            var.push(running_var.data[i % s.channels]);
+            i <- i + 1;
+        }
+    } $else {
+        $var: uint64 per <- x.data.len() // nn_norm_groups(&s, x.data.len());
+        $if (per < 2) { $ret Err(NnError::ERR_NN_SHAPE); }
+        nn_norm_stats(&s, x, true, &mean, &var);
+        $if (running_mean.data.len() == s.channels) {
+            # instance norm updates with the average over the batch
+            $var: uint64 copies <- mean.len() // s.channels;
+            $var: uint64 c <- 0;
+            $while (c < s.channels) {
+                $var: float64 m <- 0.0;
+                $var: float64 v <- 0.0;
+                $var: uint64 n <- 0;
+                $while (n < copies) { m <- m + mean[n * s.channels + c]; v <- v + var[n * s.channels + c]; n <- n + 1; }
+                m <- m / (copies as float64);
+                v <- v / (copies as float64) * (per as float64) / ((per - 1) as float64);
+                running_mean.data[c] <- (1.0 - momentum) * running_mean.data[c] + momentum * m;
+                running_var.data[c] <- (1.0 - momentum) * running_var.data[c] + momentum * v;
+                c <- c + 1;
+            }
+        }
+    }
+    $ret Ok(f_normalize_with(&s, x, &mean, &var, weight, bias, eps));
+}
+$fn: f_batch_norm(x: &Tensor, running_mean: &Tensor, running_var: &Tensor, weight: &Tensor, bias: &Tensor, training: bool, momentum: float64, eps: float64) -> Result[Tensor, NnError] {
+    $ret f_running_norm(NN_NORM_BATCH, x, running_mean, running_var, weight, bias, training, momentum, eps);
+}
+$fn: f_instance_norm(x: &Tensor, running_mean: &Tensor, running_var: &Tensor, weight: &Tensor, bias: &Tensor, use_input_stats: bool, momentum: float64, eps: float64) -> Result[Tensor, NnError] {
+    $ret f_running_norm(NN_NORM_INSTANCE, x, running_mean, running_var, weight, bias, use_input_stats, momentum, eps);
+}
+
+# across `size` neighbouring channels
+$fn: f_local_response_norm(x: &Tensor, size: uint64, alpha: float64, beta: float64, k: float64) -> Result[Tensor, NnError] {
+    $if (x.shape.len() < 3 || size == 0) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: FAxis a <- f_axis(x, 1);
+    $var: Tensor y <- nn_like(x);
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) {
+        $var: int64 c <- ((i // a.inner) % a.n) as int64;
+        $var: int64 j <- c - (size // 2) as int64;
+        $var: int64 end <- c + ((size - 1) // 2) as int64;
+        $var: float64 sum <- 0.0;
+        $while (j <= end) {
+            $if (j >= 0 && j < a.n as int64) {
+                $var: float64 v <- x.data[(i as int64 + (j - c) * a.inner as int64) as uint64];
+                sum <- sum + v * v;
+            }
+            j <- j + 1;
+        }
+        y.data[i] <- x.data[i] / f_pow(k + alpha * sum / (size as float64), beta);
+        i <- i + 1;
+    }
+    $ret Ok(y);
+}
+
+# x / max(its p-norm along dim, eps)
+$fn: f_normalize(x: &Tensor, p: float64, dim: int64, eps: float64) -> Tensor {
+    $var: FAxis a <- f_axis(x, dim);
+    $var: Tensor y <- nn_like(x);
+    $var: uint64 line <- 0;
+    $while (line < a.outer * a.inner) {
+        $var: uint64 first <- (line // a.inner) * a.n * a.inner + line % a.inner;
+        $var: float64 total <- 0.0;
+        $var: uint64 k <- 0;
+        $while (k < a.n) { total <- f_norm_add(total, x.data[first + k * a.inner], p); k <- k + 1; }
+        $var: float64 norm <- f_norm_end(total, p);
+        $if (norm < eps) { norm <- eps; }
+        k <- 0;
+        $while (k < a.n) { y.data[first + k * a.inner] <- x.data[first + k * a.inner] / norm; k <- k + 1; }
+        line <- line + 1;
+    }
+    $ret y;
+}
+
+# ------------------------------------------------------------------ dropout
+# channels true drops whole channels (axis 1)
+$fn: f_drop(x: &Tensor, p: float64, training: bool, channels: bool, state: &uint64) -> Tensor {
+    $var: Tensor y <- nn_copy(x);
+    $if (!training) { $ret y; }
+    $var: uint64 run <- 1;
+    $if (channels && x.shape.len() >= 2) { run <- x.data.len() // (x.shape[0] * x.shape[1]); }
+    $var: float64 scale <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < y.data.len()) {
+        $if (i % run == 0) {
+            scale <- 0.0;
+            $if (nn_random(state) >= p) { scale <- 1.0 / (1.0 - p); }
+        }
+        y.data[i] <- y.data[i] * scale;
+        i <- i + 1;
+    }
+    $ret y;
+}
+$fn: f_dropout(x: &Tensor, p: float64, training: bool, state: &uint64) -> Tensor { $ret f_drop(x, p, training, false, state); }
+$fn: f_dropout1d(x: &Tensor, p: float64, training: bool, state: &uint64) -> Tensor { $ret f_drop(x, p, training, true, state); }
+$fn: f_dropout2d(x: &Tensor, p: float64, training: bool, state: &uint64) -> Tensor { $ret f_drop(x, p, training, true, state); }
+$fn: f_dropout3d(x: &Tensor, p: float64, training: bool, state: &uint64) -> Tensor { $ret f_drop(x, p, training, true, state); }
+
+# keeps mean and variance of SELU activations
+$fn: f_alpha_drop(x: &Tensor, p: float64, training: bool, channels: bool, state: &uint64) -> Tensor {
+    $var: Tensor y <- nn_copy(x);
+    $if (!training || p == 0.0) { $ret y; }
+    $var: float64 low <- -1.7580993408473766;
+    $var: float64 a <- 1.0 / sqrt((1.0 - p) * (1.0 + p * low * low));
+    $var: float64 b <- -a * low * p;
+    $var: uint64 run <- 1;
+    $if (channels && x.shape.len() >= 2) { run <- x.data.len() // (x.shape[0] * x.shape[1]); }
+    $var: bool keep <- true;
+    $var: uint64 i <- 0;
+    $while (i < y.data.len()) {
+        $if (i % run == 0) { keep <- nn_random(state) >= p; }
+        $var: float64 v <- low;
+        $if (keep) { v <- y.data[i]; }
+        y.data[i] <- a * v + b;
+        i <- i + 1;
+    }
+    $ret y;
+}
+$fn: f_alpha_dropout(x: &Tensor, p: float64, training: bool, state: &uint64) -> Tensor { $ret f_alpha_drop(x, p, training, false, state); }
+$fn: f_feature_alpha_dropout(x: &Tensor, p: float64, training: bool, state: &uint64) -> Tensor { $ret f_alpha_drop(x, p, training, true, state); }
+
+# ------------------------------------------------------------------ sparse
+# x holds indices; weight (count, dim); max_norm > 0 shrinks longer rows in the result
+$fn: f_embedding(x: &Tensor, weight: &Tensor, max_norm: float64) -> Result[Tensor, NnError] {
+    $if (weight.shape.len() != 2) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: uint64 count <- weight.shape[0];
+    $var: uint64 dim <- weight.shape[1];
+    $var: $list[uint64] shape <- x.shape.clone();
+    shape.push(dim);
+    $var: Tensor y <- Tensor::zeros(shape);
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) {
+        $if (!(x.data[i] >= 0.0 && x.data[i] < count as float64)) { $ret Err(NnError::ERR_NN_SHAPE); }
+        $var: uint64 row <- x.data[i] as uint64;
+        $var: float64 norm <- 0.0;
+        $var: uint64 d <- 0;
+        $while (d < dim) { norm <- norm + weight.data[row * dim + d] * weight.data[row * dim + d]; d <- d + 1; }
+        norm <- sqrt(norm);
+        $var: float64 scale <- 1.0;
+        $if (max_norm > 0.0 && norm > max_norm) { scale <- max_norm / (norm + 0.0000001); }
+        d <- 0;
+        $while (d < dim) { y.data[i * dim + d] <- weight.data[row * dim + d] * scale; d <- d + 1; }
+        i <- i + 1;
+    }
+    $ret Ok(y);
+}
+
+# bag b is indices offsets[b] up to the next offset; mode: F_SUM, F_MEAN or F_BAG_MAX
+$const: uint8 F_BAG_MAX <- 4;
+$fn: f_embedding_bag(indices: &Tensor, weight: &Tensor, offsets: &$list[uint64], mode: uint8) -> Result[Tensor, NnError] {
+    $var: Tensor none <- nn_empty();
+    $var: Tensor rows <- f_embedding(indices, weight, 0.0)?;
+    $var: uint64 dim <- weight.shape[1];
+    $var: Tensor y <- Tensor::zeros([offsets.len(), dim]);
+    $var: uint64 b <- 0;
+    $while (b < offsets.len()) {
+        $var: uint64 from <- offsets[b];
+        $var: uint64 to <- indices.data.len();
+        $if (b + 1 < offsets.len()) { to <- offsets[b + 1]; }
+        $if (from > to || to > indices.data.len()) { $ret Err(NnError::ERR_NN_SHAPE); }
+        $var: uint64 d <- 0;
+        $while (d < dim && to > from) {
+            $var: float64 v <- 0.0;
+            $if (mode == F_BAG_MAX) { v <- -1.0 / 0.0; }
+            $var: uint64 i <- from;
+            $while (i < to) {
+                $var: float64 e <- rows.data[i * dim + d];
+                $if (mode == F_BAG_MAX) { $if (e > v) { v <- e; } } $else { v <- v + e; }
+                i <- i + 1;
+            }
+            $if (mode == F_MEAN) { v <- v / ((to - from) as float64); }
+            y.data[b * dim + d] <- v;
+            d <- d + 1;
+        }
+        b <- b + 1;
+    }
+    $ret Ok(y);
+}
+
+# classes 0: one more than the largest index
+$fn: f_one_hot(x: &Tensor, classes: uint64) -> Result[Tensor, NnError] {
+    $var: uint64 n <- classes;
+    $var: uint64 i <- 0;
+    $while (classes == 0 && i < x.data.len()) { $if (x.data[i] >= n as float64) { n <- x.data[i] as uint64 + 1; } i <- i + 1; }
+    $var: $list[uint64] shape <- x.shape.clone();
+    shape.push(n);
+    $var: Tensor y <- Tensor::zeros(shape);
+    i <- 0;
+    $while (i < x.data.len()) {
+        $if (!(x.data[i] >= 0.0 && x.data[i] < n as float64)) { $ret Err(NnError::ERR_NN_SHAPE); }
+        y.data[i * n + x.data[i] as uint64] <- 1.0;
+        i <- i + 1;
+    }
+    $ret Ok(y);
+}
+
+# ------------------------------------------------------------------ distance
+# along the last axis; eps is added to each difference
+$fn: f_pairwise_distance(x1: &Tensor, x2: &Tensor, p: float64, eps: float64, keepdim: bool) -> Result[Tensor, NnError] {
+    $if (x1.shape.len() == 0 || x1.data.len() != x2.data.len()) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: uint64 dim <- x1.shape[x1.shape.len() - 1];
+    $var: $list[uint64] shape <- [];
+    $var: uint64 a <- 0;
+    $while (a + 1 < x1.shape.len()) { shape.push(x1.shape[a]); a <- a + 1; }
+    $if (keepdim) { shape.push(1); }
+    $var: Tensor y <- Tensor::zeros(shape);
+    $var: uint64 r <- 0;
+    $while (r < y.data.len()) {
+        $var: float64 total <- 0.0;
+        $var: uint64 d <- 0;
+        $while (d < dim) { total <- f_norm_add(total, x1.data[r * dim + d] - x2.data[r * dim + d] + eps, p); d <- d + 1; }
+        y.data[r] <- f_norm_end(total, p);
+        r <- r + 1;
+    }
+    $ret Ok(y);
+}
+
+$fn: f_cosine_similarity(x1: &Tensor, x2: &Tensor, dim: int64, eps: float64) -> Result[Tensor, NnError] {
+    $if (x1.shape.len() == 0 || x1.data.len() != x2.data.len()) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: FAxis a <- f_axis(x1, dim);
+    $var: int64 cut <- dim;
+    $if (cut < 0) { cut <- cut + x1.shape.len() as int64; }
+    $var: $list[uint64] shape <- [];
+    $var: uint64 i <- 0;
+    $while (i < x1.shape.len()) { $if (i != cut as uint64) { shape.push(x1.shape[i]); } i <- i + 1; }
+    $var: Tensor y <- Tensor::zeros(shape);
+    $var: uint64 line <- 0;
+    $while (line < a.outer * a.inner) {
+        $var: uint64 first <- (line // a.inner) * a.n * a.inner + line % a.inner;
+        $var: float64 dot <- 0.0;
+        $var: float64 n1 <- 0.0;
+        $var: float64 n2 <- 0.0;
+        $var: uint64 k <- 0;
+        $while (k < a.n) {
+            $var: float64 u <- x1.data[first + k * a.inner];
+            $var: float64 v <- x2.data[first + k * a.inner];
+            dot <- dot + u * v;
+            n1 <- n1 + u * u;
+            n2 <- n2 + v * v;
+            k <- k + 1;
+        }
+        n1 <- sqrt(n1);
+        n2 <- sqrt(n2);
+        $if (n1 < eps) { n1 <- eps; }
+        $if (n2 < eps) { n2 <- eps; }
+        y.data[line] <- dot / (n1 * n2);
+        line <- line + 1;
+    }
+    $ret Ok(y);
+}
+
+# distances of every pair of rows of x (n, d), in the order (0,1), (0,2), ..., (1,2), ...
+$fn: f_pdist(x: &Tensor, p: float64) -> Result[Tensor, NnError] {
+    $if (x.shape.len() != 2 || x.shape[0] == 0) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: uint64 n <- x.shape[0];
+    $var: uint64 dim <- x.shape[1];
+    $var: $list[float64] r <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- i + 1;
+        $while (j < n) {
+            $var: float64 total <- 0.0;
+            $var: uint64 d <- 0;
+            $while (d < dim) { total <- f_norm_add(total, x.data[i * dim + d] - x.data[j * dim + d], p); d <- d + 1; }
+            r.push(f_norm_end(total, p));
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret Ok(Tensor::from_vec(r));
+}
+
+# ------------------------------------------------------------------ attention
+# query (..., L, E), key (..., S, E), value (..., S, V). mask: empty, or an additive mask repeated over the leading
+# axes (-infinity hides a key). scale 0 means 1 / sqrt(E).
+$fn: f_scaled_dot_product_attention(query: &Tensor, key: &Tensor, value: &Tensor, mask: &Tensor, dropout_p: float64, is_causal: bool, scale: float64, state: &uint64) -> Result[Tensor, NnError] {
+    $var: uint64 rank <- query.shape.len();
+    $if (rank < 2 || key.shape.len() != rank || value.shape.len() != rank) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: uint64 rows <- query.shape[rank - 2];
+    $var: uint64 dim <- query.shape[rank - 1];
+    $var: uint64 keys <- key.shape[rank - 2];
+    $var: uint64 width <- value.shape[rank - 1];
+    $if (rows == 0 || dim == 0 || keys == 0 || key.shape[rank - 1] != dim || value.shape[rank - 2] != keys) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: uint64 batch <- query.data.len() // (rows * dim);
+    $if (key.data.len() != batch * keys * dim || value.data.len() != batch * keys * width) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: float64 factor <- scale;
+    $if (scale == 0.0) { factor <- 1.0 / sqrt(dim as float64); }
+    $var: $list[uint64] shape <- query.shape.clone();
+    shape[rank - 1] <- width;
+    $var: Tensor y <- Tensor::zeros(shape);
+    $var: uint64 r <- 0;
+    $while (r < batch * rows) {
+        $var: uint64 b <- r // rows;
+        $var: Tensor score <- f_full([keys], -1.0 / 0.0);
+        $var: uint64 j <- 0;
+        $while (j < keys) {
+            $if (!is_causal || j <= r % rows) {
+                $var: float64 s <- 0.0;
+                $var: uint64 d <- 0;
+                $while (d < dim) { s <- s + query.data[r * dim + d] * key.data[(b * keys + j) * dim + d]; d <- d + 1; }
+                s <- s * factor;
+                $if (mask.data.len() != 0) { s <- s + mask.data[(r * keys + j) % mask.data.len()]; }
+                score.data[j] <- s;
+            }
+            j <- j + 1;
+        }
+        $var: Tensor w <- f_softmax(&score, 0);
+        j <- 0;
+        $while (j < keys) {
+            $var: float64 weight <- w.data[j];
+            $if (dropout_p > 0.0) {
+                $if (nn_random(state) < dropout_p) { weight <- 0.0; } $else { weight <- weight / (1.0 - dropout_p); }
+            }
+            $var: uint64 d <- 0;
+            $while (d < width) { y.data[r * width + d] <- y.data[r * width + d] + weight * value.data[(b * keys + j) * width + d]; d <- d + 1; }
+            j <- j + 1;
+        }
+        r <- r + 1;
+    }
+    $ret Ok(y);
+}
+
+# ------------------------------------------------------------------ low precision matrix products
+# The scales are applied to values already decoded to numbers; FP8 storage itself is not modelled.
+# out = alpha * (a * scale_a) (b * scale_b) + beta * input. a (m, k), b (k, n); a scale is one number, per row of a
+# or per column of b. input may be empty.
+$fn: f_scaled_addmm_(input: &Tensor, a: &Tensor, b: &Tensor, scale_a: &Tensor, scale_b: &Tensor, alpha: float64, beta: float64) -> Result[bool, NnError] {
+    $if (a.shape.len() != 2 || b.shape.len() != 2 || a.shape[1] != b.shape[0] || input.data.len() != a.shape[0] * b.shape[1]) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: uint64 n <- b.shape[1];
+    $var: uint64 inner <- a.shape[1];
+    $var: uint64 i <- 0;
+    $while (i < input.data.len()) {
+        $var: float64 s <- 0.0;
+        $var: uint64 k <- 0;
+        $while (k < inner) { s <- s + a.data[(i // n) * inner + k] * b.data[k * n + i % n]; k <- k + 1; }
+        s <- s * scale_a.data[(i // n) % scale_a.data.len()] * scale_b.data[(i % n) % scale_b.data.len()];
+        input.data[i] <- alpha * s + beta * input.data[i];
+        i <- i + 1;
+    }
+    $ret Ok(true);
+}
+$fn: f_scaled_addmm(input: &Tensor, a: &Tensor, b: &Tensor, scale_a: &Tensor, scale_b: &Tensor, alpha: float64, beta: float64) -> Result[Tensor, NnError] {
+    $var: Tensor y <- nn_copy(input);
+    f_scaled_addmm_(&y, a, b, scale_a, scale_b, alpha, beta)?;
+    $ret Ok(y);
+}
+$fn: f_scaled_mm(a: &Tensor, b: &Tensor, scale_a: &Tensor, scale_b: &Tensor) -> Result[Tensor, NnError] {
+    $if (a.shape.len() != 2 || b.shape.len() != 2) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: Tensor y <- Tensor::zeros([a.shape[0], b.shape[1]]);
+    f_scaled_addmm_(&y, a, b, scale_a, scale_b, 1.0, 0.0)?;
+    $ret Ok(y);
+}
+$fn: f_grouped_mm(a: &$list[Tensor], b: &$list[Tensor]) -> Result[$list[Tensor], NnError] {
+    $if (a.len() != b.len()) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: $list[Tensor] r <- [];
+    $var: Tensor one <- f_scalar(1.0);
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { r.push(f_scaled_mm(&a[i], &b[i], &one, &one)?); i <- i + 1; }
+    $ret Ok(r);
+}
+$fn: f_scaled_grouped_mm(a: &$list[Tensor], b: &$list[Tensor], scale_a: &$list[Tensor], scale_b: &$list[Tensor]) -> Result[$list[Tensor], NnError] {
+    $if (a.len() != b.len() || a.len() != scale_a.len() || a.len() != scale_b.len()) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: $list[Tensor] r <- [];
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { r.push(f_scaled_mm(&a[i], &b[i], &scale_a[i], &scale_b[i])?); i <- i + 1; }
+    $ret Ok(r);
+}
+
+# there is one device here, so this is the module's forward
+$fn: f_data_parallel(module: &Module, x: &Tensor) -> Result[Tensor, NnError] { $ret module.forward(x); }
+
+$export: $all;

@@ -4,7 +4,9 @@
 The workbook .dmp/.adv-math/calculus/grad/derivatives.xlsx is only read. Run this after
 anything regenerates the calculus/grad kernels; a second run changes nothing. It also
 lists the workbook rows whose derivative cell is a placeholder, d/dx[name(x)], so that
-they can be filled in; engines report such rows as unsupported.
+they can be filled in; engines report such rows as unsupported. Numeric kernels whose row
+holds an antiderivative (... + C), mangled cells, or is listed in grad_not_derivative_rows.csv
+are made to answer nan.
 
 usage: grad_overlay.py [--check] [--list]
   --check  change nothing, exit 1 if a correction is not in place
@@ -22,6 +24,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 KERNELS = os.path.join(ROOT, "vetra/vdk/vre/vlib/_base/math/calculus/grad")
 WORKBOOK = os.path.join(ROOT, ".dmp/.adv-math/calculus/grad/derivatives.xlsx")
 LISTING = os.path.join(ROOT, "tools/adv_math_gen/grad_placeholder_rows.csv")
+# rows whose derivative cell did not match a finite difference of the expression (theorems, identities, other
+# variables, n-th derivative statements); a row is withheld only while its cell still reads as recorded
+NOT_DERIVATIVES = os.path.join(ROOT, "tools/adv_math_gen/grad_not_derivative_rows.csv")
 
 SIG = "(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64"
 
@@ -75,7 +80,56 @@ def apply_imports(check, stale):
     return missing
 
 
+def not_derivatives():
+    """kernel name -> why, for numeric kernels whose workbook row does not hold what the name says."""
+    antiderivative = re.compile(r"\+\s*C\s*$")
+    constant_c = re.compile(r"(?<![A-Za-z0-9_])C(?![A-Za-z0-9_(])")
+    bracket = re.compile(r"^(?:d/d\w+|d2/d\w+|grad) \[(.*)\]$")
+    found = {}
+    with open(NOT_DERIVATIVES, encoding="utf-8", newline="") as fh:
+        recorded = {r["kernel"]: r["derivative_cell"] for r in csv.DictReader(fh)}
+    for sheet, cells in sheet_rows(WORKBOOK):
+        if len(cells) < 4 or not re.match(r"^\d+(\.0)?$", cells[0]):
+            continue
+        prefix = {"Rules": "r", "Expressions": "x"}.get(sheet)
+        if prefix is None:
+            continue
+        name = "%s_%d_" % (prefix, int(float(cells[0])))
+        title, expr, out = (c.strip() for c in cells[1:4])
+        if recorded.get(name + "d") == out:
+            found[name + "d"] = "does not differentiate the expression"
+        # "+ C" with no constant C in the expression is a constant of integration
+        if antiderivative.search(out) and not constant_c.search(expr):
+            found[name + "d"] = "antiderivative"
+        # a row titled d/dx [body] whose expression is only a fragment of body has mangled cells
+        title_of = bracket.match(title)
+        if title_of:
+            body = re.sub(r"\s*\(.*?\)$", "", title_of.group(1)).replace(" ", "")
+            if expr.replace(" ", "") != body:
+                found[name + "f"] = found[name + "d"] = "mangled cells"
+    return found
+
+
+def withhold(text, names):
+    """Replaces the body of each named numeric kernel by nan; returns (text, how many changed)."""
+    numeric = re.compile(r"^(\$fn: ([rx]_\d+_[fd])%s) \{ \$ret (.*); \}$" % re.escape(SIG), re.M)
+    changed = 0
+
+    def nan(m):
+        nonlocal changed
+        if m.group(2) not in names or m.group(3) == "0.0 / 0.0":
+            return m.group(0)
+        changed += 1
+        return m.group(1) + " { $ret 0.0 / 0.0; }"
+
+    return numeric.sub(nan, text), changed
+
+
 def apply(check):
+    if not os.path.exists(WORKBOOK):
+        print("missing workbook %s: cannot tell which rows are not derivatives" % os.path.relpath(WORKBOOK, ROOT))
+        return 1
+    names = not_derivatives()
     pending = dict(CORRECTIONS)
     stale = []
     missing = apply_imports(check, stale)
@@ -96,6 +150,9 @@ def apply(check):
         new, large = re.subn(r"\bMATH_HUGE_F64\b", "math_inf_f64()", new)
         if large:
             stale.append((os.path.basename(path), "%d infinity cells written as a finite constant" % large))
+        new, withheld = withhold(new, names)
+        if withheld:
+            stale.append((os.path.basename(path), "%d kernels that are not derivatives answer nan" % withheld))
         if new != text and not check:
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(new)

@@ -1,0 +1,133 @@
+$lang: 6;
+# s04_relu_more.vtra : survey 2402.09092, sections 3.6.30 to 3.6.53.
+
+$import: ./common;
+$import: ../../../../../../_base/container/math/piecewise/piecewise;
+
+# 3.6.30 SoftModulusQ (the survey's first condition is |x| <= 1)
+$fn: act_soft_modulus_q_pw() -> PiecewiseF64 {
+    $var: PiecewiseF64 pw <- act_pw_new();
+    pw.add_arm(act_pw_below(-1.0, false), PiecewiseArm::linear(0.0, -1.0, 1));
+    pw.add_arm(act_pw_between(-1.0, 0.0, true, false), PiecewiseArm::poly3(0.0, 0.0, 2.0, 1.0, 2));
+    pw.add_arm(act_pw_between(0.0, 1.0, true, true), PiecewiseArm::poly3(0.0, 0.0, 2.0, -1.0, 3));
+    pw.add_arm(act_pw_above(1.0, false), PiecewiseArm::linear(0.0, 1.0, 4));
+    $ret pw;
+}
+$fn: act_soft_modulus_q(x: float64) -> float64 { $var: PiecewiseF64 pw <- act_soft_modulus_q_pw(); $ret act_pw_eval(&pw, x); }
+# 3.6.31 SoftModulusT (a 0.01)
+$fn: act_soft_modulus_t(x: float64, a: float64) -> float64 { $ret x * act_th(x / a); }
+# 3.6.32 SignReLU (DLU)
+$fn: act_sign_relu(x: float64, a: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret a * x / (fabs(x) + 1.0); }
+# 3.6.33 Li-ReLU
+$fn: act_li_relu_pw(a: float64) -> PiecewiseF64 { $ret act_pw_two(0.0, true, 0.0, a, 0.0, a + 1.0); }
+$fn: act_li_relu(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_li_relu_pw(a); $ret act_pw_eval(&pw, x); }
+# 3.6.34 CReLU: (ReLU(x), ReLU(-x))
+$fn: act_crelu(x: float64) -> $list[float64] { $ret [act_max(x, 0.0), act_max(-x, 0.0)]; }
+# 3.6.35 negative CReLU: (ReLU(x), -ReLU(-x))
+$fn: act_ncrelu(x: float64) -> $list[float64] { $ret [act_max(x, 0.0), -act_max(-x, 0.0)]; }
+# 3.6.35 bipolar activation with g = ReLU: g(x) for even neurons, -g(-x) for odd ones
+$fn: act_baf_relu_vec(x: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] r <- [];
+    $var: uint64 i <- 0;
+    $while (i < x.len()) {
+        $if (i % 2 == 0) { r.push(act_max(x[i], 0.0)); } $else { r.push(-act_max(-x[i], 0.0)); }
+        i <- i + 1;
+    }
+    $ret r;
+}
+# 3.6.36 DualReLU
+$fn: act_dual_relu(x: float64, x2: float64) -> float64 { $ret act_max(0.0, x) - act_max(0.0, x2); }
+# 3.6.37 orthogonal permutation linear unit on pairs (0,1), (2,3), ...
+$fn: act_oplu_vec(x: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] r <- x.clone();
+    $var: uint64 i <- 0;
+    $while (i + 1 < x.len()) {
+        r[i] <- act_max(x[i], x[i + 1]);
+        r[i + 1] <- act_min(x[i], x[i + 1]);
+        i <- i + 2;
+    }
+    $ret r;
+}
+# 3.6.38 elastic ReLU: slope from U(1 - alpha, 1 + alpha) in training, 1 otherwise
+$fn: act_erelu(x: float64, alpha: float64, training: bool, state: &uint64) -> float64 {
+    $if (x < 0.0) { $ret 0.0; }
+    $if (training) { $ret x * (1.0 - alpha + 2.0 * alpha * act_rand(state)); }
+    $ret x;
+}
+# 3.6.39 rectified power unit; squared (ReQU) and cubic (ReCU) cases
+$fn: act_repu(x: float64, a: float64) -> float64 { $if (x >= 0.0) { $ret act_pow(x, a); } $ret 0.0; }
+$fn: act_requ_pw() -> PiecewiseF64 {
+    $var: PiecewiseF64 pw <- act_pw_new();
+    pw.add_arm(act_pw_below(0.0, false), PiecewiseArm::constant(0.0, 1));
+    pw.add_arm(act_pw_above(0.0, true), PiecewiseArm::poly3(0.0, 0.0, 1.0, 0.0, 2));
+    $ret pw;
+}
+$fn: act_requ(x: float64) -> float64 { $var: PiecewiseF64 pw <- act_requ_pw(); $ret act_pw_eval(&pw, x); }
+$fn: act_recu_pw() -> PiecewiseF64 {
+    $var: PiecewiseF64 pw <- act_pw_new();
+    pw.add_arm(act_pw_below(0.0, false), PiecewiseArm::constant(0.0, 1));
+    pw.add_arm(act_pw_above(0.0, true), PiecewiseArm::poly3(0.0, 0.0, 0.0, 1.0, 2));
+    $ret pw;
+}
+$fn: act_recu(x: float64) -> float64 { $var: PiecewiseF64 pw <- act_recu_pw(); $ret act_pw_eval(&pw, x); }
+# 3.6.39 alternating RePU: exponent b on odd epochs, 1/b on even ones, their mean at test time
+$fn: act_repu_alternating(x: float64, b: float64, epoch: uint64, training: bool) -> float64 {
+    $if (!training) { $ret 0.5 * (act_repu(x, b) + act_repu(x, 1.0 / b)); }
+    $if (epoch % 2 == 1) { $ret act_repu(x, b); }
+    $ret act_repu(x, 1.0 / b);
+}
+# 3.6.40 approximate ReLU
+$fn: act_apprelu(x: float64, a: float64, b: float64) -> float64 { $if (x >= 0.0) { $ret a * act_pow(x, b); } $ret 0.0; }
+# 3.6.41 even and odd power linear activation functions
+$fn: act_eplaf(x: float64, d: float64) -> float64 {
+    $if (x >= 1.0) { $ret x - (1.0 - 1.0 / d); }
+    $if (x < -1.0) { $ret -x - (1.0 - 1.0 / d); }
+    $ret act_pow(fabs(x), d) / d;
+}
+$fn: act_oplaf(x: float64, d: float64) -> float64 {
+    $if (x >= 1.0 || x < -1.0 || x >= 0.0) { $ret act_eplaf(x, d); }
+    $ret -act_pow(fabs(x), d) / d;
+}
+# 3.6.42 average biased ReLU: a is the mean of the input map
+$fn: act_abrelu_vec(x: &$list[float64]) -> $list[float64] {
+    $var: float64 a <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < x.len()) { a <- a + x[i]; i <- i + 1; }
+    a <- a / (x.len() as float64);
+    $var: $list[float64] r <- [];
+    i <- 0;
+    $while (i < x.len()) { r.push(act_max(x[i] - a, 0.0)); i <- i + 1; }
+    $ret r;
+}
+# 3.6.43 delay ReLU, a > 0
+$fn: act_drlu_pw(a: float64) -> PiecewiseF64 { $ret act_pw_two(a, true, 0.0, 0.0, -a, 1.0); }
+$fn: act_drlu(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_drlu_pw(a); $ret act_pw_eval(&pw, x); }
+# 3.6.44 displaced ReLU
+$fn: act_disrelu_pw(a: float64) -> PiecewiseF64 { $ret act_pw_two(-a, true, -a, 0.0, 0.0, 1.0); }
+$fn: act_disrelu(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_disrelu_pw(a); $ret act_pw_eval(&pw, x); }
+# 3.6.45 modified leaky ReLU
+$fn: act_mlrelu_pw(a: float64) -> PiecewiseF64 { $ret act_pw_two(-a, false, 0.0, -a, 0.0, 1.0); }
+$fn: act_mlrelu(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_mlrelu_pw(a); $ret act_pw_eval(&pw, x); }
+# 3.6.46 flatted-T swish (T -0.20); T = 0 is ReLU-Swish
+$fn: act_fts(x: float64, t: float64) -> float64 { $if (x >= 0.0) { $ret x * act_sigm(x) + t; } $ret t; }
+$fn: act_relu_swish(x: float64) -> float64 { $ret act_fts(x, 0.0); }
+# 3.6.47 optimal activation function
+$fn: act_oaf(x: float64) -> float64 { $ret act_max(x, 0.0) + x * act_sigm(x); }
+# 3.6.48 exponential linear unit
+$fn: act_elu(x: float64, a: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret (act_exp(x) - 1.0) / a; }
+# 3.6.49 rectified exponential unit
+$fn: act_reu(x: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret x * act_exp(x); }
+# 3.6.50 and 3.6.51 apical dendrite activations
+$fn: act_ada(x: float64, a: float64, b: float64) -> float64 { $if (x >= 0.0) { $ret act_exp(-a * x + b); } $ret 0.0; }
+$fn: act_lada(x: float64, a: float64, b: float64, c: float64) -> float64 { $if (x >= 0.0) { $ret act_exp(-a * x + b); } $ret c * x; }
+# 3.6.52 sigmoid linear unit
+$fn: act_siglu(x: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret (1.0 - act_exp(-2.0 * x)) / (1.0 + act_exp(-2.0 * x)); }
+# 3.6.53 swish and ReLU activation (a 0.5, b 0.7)
+$fn: act_sara(x: float64, a: float64, b: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret x / (1.0 + a * act_exp(-b * x)); }
+# 3.7 maxsig
+$fn: act_maxsig(x: float64) -> float64 { $ret act_max(x, act_sigm(x)); }
+# 3.7.1 tanh linear unit and maxtanh
+$fn: act_thlu(x: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret act_th(x / 2.0); }
+$fn: act_maxtanh(x: float64) -> float64 { $ret act_max(x, act_th(x)); }
+
+$export: $all;

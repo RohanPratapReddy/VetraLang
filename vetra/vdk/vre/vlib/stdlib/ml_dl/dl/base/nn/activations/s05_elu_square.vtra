@@ -1,0 +1,136 @@
+$lang: 6;
+# s05_elu_square.vtra : survey 2402.09092, sections 3.7.2 to 3.8 (ELU family and square based functions).
+
+$import: ./common;
+$import: ../../../../../../_base/container/math/piecewise/piecewise;
+
+$fn: act_elu1(x: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret act_exp(x) - 1.0; }
+# 3.7.2 DualELU
+$fn: act_dual_elu(x: float64, x2: float64) -> float64 { $ret act_elu1(x) - act_elu1(x2); }
+# 3.7.3 difference ELU (a 0.3, b 0.1)
+$fn: act_diff_elu(x: float64, a: float64, b: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret a * (x * act_exp(x) - b * act_exp(b * x)); }
+# 3.7.4 polynomial linear unit (FPLUS)
+$fn: act_polylu(x: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret 1.0 / (1.0 - x) - 1.0; }
+# 3.7.5 inverse polynomial linear unit, 3.7.6 power linear unit
+$fn: act_iplu(x: float64, a: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret 1.0 / (1.0 + act_pow(-x, a)); }
+$fn: act_polu(x: float64, a: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret act_pow(1.0 - x, -a) - 1.0; }
+# 3.7.7 power function linear unit, 3.7.8 faster form
+$fn: act_pflu(x: float64) -> float64 { $ret x * 0.5 * (1.0 + x / sqrt(1.0 + x * x)); }
+$fn: act_fpflu(x: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret x + x * x / sqrt(1.0 + x * x); }
+# 3.7.9 elastic adaptively parametric compounded unit: in training the positive slope is s ~ N(0, 0.01) when 0.5 < s < 1.5,
+# else 1 (as the survey prints it)
+$fn: act_eacu(x: float64, a: float64, training: bool, state: &uint64) -> float64 {
+    $if (x < 0.0) { $ret a * x * act_th(act_softplus1(a * x)); }
+    $var: float64 b <- 1.0;
+    $if (training) { $var: float64 s <- 0.1 * act_randn(state); $if (s > 0.5 && s < 1.5) { b <- s; } }
+    $ret b * x;
+}
+# 3.7.10 Lipschitz ReLU: phi and mu are the values of the two chosen functions at x
+$fn: act_l_relu(x: float64, phi: float64, mu: float64) -> float64 { $if (x > 0.0) { $ret act_max(phi, 0.0); } $ret act_min(mu, 0.0); }
+# 3.7.11 SELU, 3.7.12 leaky SELU, 3.7.13 SERLU, 3.7.14 scaled SELU (a 1.05078, b 1.6733)
+$fn: act_selu(x: float64, a: float64, b: float64) -> float64 { $if (x >= 0.0) { $ret a * x; } $ret a * b * (act_exp(x) - 1.0); }
+$fn: act_lselu(x: float64, a: float64, b: float64, c: float64) -> float64 { $if (x >= 0.0) { $ret a * x; } $ret a * b * (act_exp(x) - 1.0) + a * c * x; }
+$fn: act_serlu(x: float64, a: float64, b: float64) -> float64 { $if (x >= 0.0) { $ret a * x; } $ret a * b * x * act_exp(x); }
+$fn: act_sselu(x: float64, a: float64, b: float64, c: float64) -> float64 { $if (x >= 0.0) { $ret a * x; } $ret a * b * (act_exp(c * x) - 1.0); }
+# 3.7.15 RSigELU and 3.7.19 RSigELUD
+$fn: act_rsigelud(x: float64, a: float64, b: float64) -> float64 {
+    $if (x > 1.0) { $ret x * act_sigm(x) * a + x; }
+    $if (x >= 0.0) { $ret x; }
+    $ret b * (act_exp(x) - 1.0);
+}
+$fn: act_rsigelu(x: float64, a: float64) -> float64 { $ret act_rsigelud(x, a, a); }
+# 3.7.16 HardSReLUE
+$fn: act_hard_srelue(x: float64, a: float64) -> float64 {
+    $if (x >= 0.0) { $ret a * x * act_clip((x + 1.0) / 2.0, 0.0, 1.0) + x; }
+    $ret a * (act_exp(x) - 1.0);
+}
+# 3.7.17 ELiSH
+$fn: act_elish(x: float64) -> float64 { $if (x >= 0.0) { $ret x * act_sigm(x); } $ret (act_exp(x) - 1.0) * act_sigm(x); }
+# 3.7.18 HardELiSH as the survey prints it, and with (e^x - 1) below zero, which keeps it continuous
+$fn: act_hard_elish(x: float64) -> float64 {
+    $var: float64 h <- act_clip((x + 1.0) / 2.0, 0.0, 1.0);
+    $if (x >= 0.0) { $ret x * h; }
+    $ret (1.0 + act_exp(-x)) * h;
+}
+$fn: act_hard_elish_continuous(x: float64) -> float64 {
+    $var: float64 h <- act_clip((x + 1.0) / 2.0, 0.0, 1.0);
+    $if (x >= 0.0) { $ret x * h; }
+    $ret (act_exp(x) - 1.0) * h;
+}
+# 3.7.20 LS-ReLU
+$fn: act_ls_relu(x: float64, a: float64, b: float64) -> float64 {
+    $if (x <= 0.0) { $ret x / (1.0 + fabs(x)); }
+    $if (x <= b) { $ret x; }
+    $ret act_log(a * x + 1.0) + fabs(act_log(a * b + 1.0) - b);
+}
+
+# 3.8 the shared hardware operator
+$fn: act_square_op(x: float64) -> float64 { $ret -fabs(x) * x; }
+# constant, two polynomials of degree <= 3 split at 0 on [lo, hi], then a linear or polynomial right arm
+$fn: act_pw_square(lo: float64, hi: float64, low: float64, n1: float64, n2: float64, m0: float64, p1: float64, p2: float64, r0: float64, r1: float64, r2: float64) -> PiecewiseF64 {
+    $var: PiecewiseF64 pw <- act_pw_new();
+    pw.add_arm(act_pw_below(lo, false), PiecewiseArm::constant(low, 1));
+    pw.add_arm(act_pw_between(lo, 0.0, true, false), PiecewiseArm::poly3(m0, n1, n2, 0.0, 2));
+    pw.add_arm(act_pw_between(0.0, hi, true, true), PiecewiseArm::poly3(m0, p1, p2, 0.0, 3));
+    pw.add_arm(act_pw_above(hi, false), PiecewiseArm::poly3(r0, r1, r2, 0.0, 4));
+    $ret pw;
+}
+# 3.8.1 SQNL
+$fn: act_sqnl_pw() -> PiecewiseF64 { $ret act_pw_square(-2.0, 2.0, -1.0, 1.0, 0.25, 0.0, 1.0, -0.25, 1.0, 0.0, 0.0); }
+$fn: act_sqnl(x: float64) -> float64 { $var: PiecewiseF64 pw <- act_sqnl_pw(); $ret act_pw_eval(&pw, x); }
+# 3.8.6 LogSQNL
+$fn: act_log_sqnl_pw() -> PiecewiseF64 { $ret act_pw_square(-2.0, 2.0, 0.0, 0.5, 0.125, 0.5, 0.5, -0.125, 1.0, 0.0, 0.0); }
+$fn: act_log_sqnl(x: float64) -> float64 { $var: PiecewiseF64 pw <- act_log_sqnl_pw(); $ret act_pw_eval(&pw, x); }
+# constant below -2 (or -1/2), a quadratic in the middle, a polynomial above
+$fn: act_pw_square_unit(lo: float64, hi: float64, low: float64, m0: float64, m1: float64, m2: float64, r1: float64, r2: float64) -> PiecewiseF64 {
+    $var: PiecewiseF64 pw <- act_pw_new();
+    pw.add_arm(act_pw_below(lo, false), PiecewiseArm::constant(low, 1));
+    pw.add_arm(act_pw_between(lo, hi, true, true), PiecewiseArm::poly3(m0, m1, m2, 0.0, 2));
+    pw.add_arm(act_pw_above(hi, false), PiecewiseArm::poly3(0.0, r1, r2, 0.0, 3));
+    $ret pw;
+}
+# 3.8.2 SQLU, 3.8.3 squish, 3.8.4 SqREU
+$fn: act_sqlu_pw() -> PiecewiseF64 { $ret act_pw_square_unit(-2.0, 0.0, -1.0, 0.0, 1.0, 0.25, 1.0, 0.0); }
+$fn: act_sqlu(x: float64) -> float64 { $var: PiecewiseF64 pw <- act_sqlu_pw(); $ret act_pw_eval(&pw, x); }
+$fn: act_squish_pw() -> PiecewiseF64 { $ret act_pw_square_unit(-2.0, 0.0, 0.0, 0.0, 1.0, 0.5, 1.0, 1.0 / 32.0); }
+$fn: act_squish(x: float64) -> float64 { $var: PiecewiseF64 pw <- act_squish_pw(); $ret act_pw_eval(&pw, x); }
+$fn: act_sqreu_pw() -> PiecewiseF64 { $ret act_pw_square_unit(-2.0, 0.0, 0.0, 0.0, 1.0, 0.5, 1.0, 0.0); }
+$fn: act_sqreu(x: float64) -> float64 { $var: PiecewiseF64 pw <- act_sqreu_pw(); $ret act_pw_eval(&pw, x); }
+# 3.8.5 SqSoftplus: middle arm (x + 1/2)^2 / 2 (continuous); the survey prints x + (x + 1/2)^2 / 2, given as _printed
+$fn: act_sq_softplus_pw() -> PiecewiseF64 { $ret act_pw_square_unit(-0.5, 0.5, 0.0, 0.125, 0.5, 0.5, 1.0, 0.0); }
+$fn: act_sq_softplus(x: float64) -> float64 { $var: PiecewiseF64 pw <- act_sq_softplus_pw(); $ret act_pw_eval(&pw, x); }
+$fn: act_sq_softplus_printed_pw() -> PiecewiseF64 { $ret act_pw_square_unit(-0.5, 0.5, 0.0, 0.125, 1.5, 0.5, 1.0, 0.0); }
+$fn: act_sq_softplus_printed(x: float64) -> float64 { $var: PiecewiseF64 pw <- act_sq_softplus_printed_pw(); $ret act_pw_eval(&pw, x); }
+# 3.8.7 square softmax (c 4)
+$fn: act_sqmax_vec(z: &$list[float64], c: float64) -> $list[float64] {
+    $var: $list[float64] r <- [];
+    $var: float64 sum <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < z.len()) { r.push((z[i] + c) * (z[i] + c)); sum <- sum + r[i]; i <- i + 1; }
+    i <- 0;
+    $while (i < r.len()) { r[i] <- r[i] / sum; i <- i + 1; }
+    $ret r;
+}
+# 3.8.8 linear quadratic activation. The linear parts use a x +- (1 - 2a + a^2), which meets the middle arm;
+# the survey prints x in place of the second a, given as _printed.
+$fn: act_linq_pw(a: float64) -> PiecewiseF64 {
+    $var: float64 t <- 2.0 - 2.0 * a;
+    $var: float64 c <- 1.0 - 2.0 * a + a * a;
+    $var: PiecewiseF64 pw <- act_pw_new();
+    pw.add_arm(act_pw_below(-t, true), PiecewiseArm::linear(-c, a, 1));
+    pw.add_arm(act_pw_between(-t, 0.0, false, false), PiecewiseArm::poly3(0.0, 1.0, 0.25, 0.0, 2));
+    pw.add_arm(act_pw_between(0.0, t, true, false), PiecewiseArm::poly3(0.0, 1.0, -0.25, 0.0, 3));
+    pw.add_arm(act_pw_above(t, true), PiecewiseArm::linear(c, a, 4));
+    $ret pw;
+}
+$fn: act_linq(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_linq_pw(a); $ret act_pw_eval(&pw, x); }
+$fn: act_linq_printed(x: float64, a: float64) -> float64 {
+    $if (x >= 2.0 - 2.0 * a) { $ret a * x + (1.0 - 2.0 * x + x * x); }
+    $if (x <= -2.0 + 2.0 * a) { $ret a * x - (1.0 - 2.0 * x + x * x); }
+    $ret 0.25 * x * (4.0 - fabs(x));
+}
+# 3.8.9 inverse square root linear unit, 3.8.10 inverse square root unit
+$fn: act_isrlu(x: float64, a: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret x / sqrt(1.0 + a * x * x); }
+$fn: act_isru(x: float64, a: float64) -> float64 { $ret x / sqrt(1.0 + a * x * x); }
+
+$export: $all;

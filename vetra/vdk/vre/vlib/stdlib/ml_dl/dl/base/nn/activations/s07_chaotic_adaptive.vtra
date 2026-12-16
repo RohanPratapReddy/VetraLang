@@ -1,0 +1,114 @@
+$lang: 6;
+# s07_chaotic_adaptive.vtra : survey 2402.09092, sections 3.38 to 4.2.8.
+
+$import: ./common;
+$import: ../../../../../../_base/container/math/piecewise/piecewise;
+
+# 3.38 polyexp, 3.39 exponential, 3.40 E-Tanh, 3.40.1 evolved tanh and ReLU combinations
+$fn: act_polyexp(x: float64, a: float64, b: float64, c: float64, d: float64) -> float64 { $ret (a * x * x + b * x + c) * act_exp(-d * x * x); }
+$fn: act_exponential(x: float64) -> float64 { $ret act_exp(-x); }
+$fn: act_e_tanh(x: float64, a: float64) -> float64 { $ret a * act_exp(x) * act_th(x); }
+$fn: act_evolved_recurrent(x: float64, a: float64) -> float64 { $ret a * act_th(x * x) + act_max(x, 0.0); }
+$fn: act_evolved_regular(x: float64) -> float64 { $if (x <= 0.0) { $ret act_max(x, 0.0); } $ret act_max(act_th(act_log(x)), x); }
+# 3.41 wave, 3.42 NCU, 3.43 triple, 3.44 SQU
+$fn: act_wave(x: float64, a: float64) -> float64 { $ret (1.0 - x * x) * act_exp(-a * x * x); }
+$fn: act_ncu(x: float64) -> float64 { $ret x - x * x * x; }
+$fn: act_triple(x: float64, a: float64) -> float64 { $ret a * x * x * x; }
+$fn: act_squ(x: float64) -> float64 { $ret x * x + x; }
+# 3.45 KDAC (c 0.01). The survey does not define k: it is an argument. h in f is read as hmax, h in r as hmin.
+$fn: act_clip01(x: float64) -> float64 { $ret act_clip(x, 0.0, 1.0); }
+$fn: act_kdac_hmax(x: float64, y: float64, c: float64) -> float64 { $ret act_clip01(0.5 - 0.5 * (x - y) / c); }
+$fn: act_kdac_hmin(x: float64, y: float64, c: float64) -> float64 { $ret act_clip01(0.5 + 0.5 * (x - y) / c); }
+$fn: act_kdac(x: float64, a: float64, b: float64, c: float64, k: float64) -> float64 {
+    $var: float64 p <- a * x;
+    $var: float64 s <- act_th(x);
+    $var: float64 q <- act_kdac_hmin(b * x, s, c);
+    $var: float64 r <- p;
+    $if (x <= 0.0) { r <- b * x * (1.0 - q) + s * act_kdac_hmin(q, s, c) + k * q * (1.0 - q); }
+    $var: float64 h <- act_kdac_hmax(p, r, c);
+    $ret p * (1.0 - h) + r * h + k * h * (1.0 - h);
+}
+# 3.46 k winners take all
+$fn: act_kwta_vec(z: &$list[float64], k: uint64) -> $list[float64] {
+    $var: $list[float64] r <- [];
+    $var: uint64 j <- 0;
+    $while (j < z.len()) {
+        # rank of z[j]: how many are larger, ties going to the earlier element
+        $var: uint64 above <- 0;
+        $var: uint64 i <- 0;
+        $while (i < z.len()) { $if (z[i] > z[j] || (z[i] == z[j] && i < j)) { above <- above + 1; } i <- i + 1; }
+        $if (above < k) { r.push(z[j]); } $else { r.push(0.0); }
+        j <- j + 1;
+    }
+    $ret r;
+}
+# 3.47 volatility activation: standard deviation of the inputs (the difference is squared; as printed the sum is zero)
+$fn: act_vbaf_vec(z: &$list[float64]) -> float64 {
+    $var: float64 n <- z.len() as float64;
+    $var: float64 mean <- 0.0;
+    $var: uint64 j <- 0;
+    $while (j < z.len()) { mean <- mean + z[j]; j <- j + 1; }
+    mean <- mean / n;
+    $var: float64 s <- 0.0;
+    j <- 0;
+    $while (j < z.len()) { s <- s + (mean - z[j]) * (mean - z[j]); j <- j + 1; }
+    $ret sqrt(s / n);
+}
+# 3.48.1 hybrid chaotic: one output per neuron of the next layer by the logistic map (r 4)
+$fn: act_hcaf(x: float64, r: float64, outputs: uint64) -> $list[float64] {
+    $var: $list[float64] c <- [];
+    $var: float64 v <- act_sigm(x);
+    $var: uint64 j <- 0;
+    $while (j < outputs) { v <- r * v * (1.0 - v); c.push(v); j <- j + 1; }
+    $ret c;
+}
+# 3.48.2 fusion of chaotic activation: hidden and output units
+$fn: act_fcaf_hidden(z: float64, r: float64, a: float64, b: float64) -> float64 { $ret r * z * (1.0 - z) + z + a - b / (2.0 * ACT_PI) * act_sin(2.0 * ACT_PI * z); }
+$fn: act_fcaf_output(z: float64, r: float64, a: float64, b: float64, c: float64, d: float64) -> float64 { $ret act_fcaf_hidden(z, r, a, b) + act_exp(-c * z * z) + d; }
+# 3.48.3 cascade chaotic, a and b in [0, 1]; previous is the preceding neuron's input
+$fn: act_ccaf(previous: float64, a: float64, b: float64) -> float64 { $ret a * act_sin(ACT_PI * b * act_sin(ACT_PI * previous)); }
+
+# 4.1 TAAF: alpha f(beta z + gamma) + delta, as the step before and the step after any activation f
+$fn: act_taaf_input(z: float64, beta: float64, gamma: float64) -> float64 { $ret beta * z + gamma; }
+$fn: act_taaf_output(f: float64, alpha: float64, delta: float64) -> float64 { $ret alpha * f + delta; }
+# 4.2.1 PReLU (x / a below zero, as the survey defines it), 4.2.2 positive PReLU
+$fn: act_prelu(x: float64, a: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret x / a; }
+$fn: act_prelu_pos_pw(a: float64) -> PiecewiseF64 { $ret act_pw_two(0.0, true, 0.0, 0.0, 0.0, a); }
+$fn: act_prelu_pos(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_prelu_pos_pw(a); $ret act_pw_eval(&pw, x); }
+# 4.2.3 margin ReLU
+$fn: act_margin_relu_pw(a: float64) -> PiecewiseF64 { $ret act_pw_two(a, true, a, 0.0, 0.0, 1.0); }
+$fn: act_margin_relu(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_margin_relu_pw(a); $ret act_pw_eval(&pw, x); }
+# 4.2.4 funnel ReLU and funnel PReLU on an (h, w) map with a 3x3 window p (9 values); places outside count as zero.
+# a = 0 gives FunReLU. FunPReLU, "defined similarly": max(z - t, 0) + a min(z - t, 0) + t.
+$fn: act_funprelu_map(z: &$list[float64], h: uint64, w: uint64, p: &$list[float64], a: float64) -> $list[float64] {
+    $var: $list[float64] r <- [];
+    $var: uint64 i <- 0;
+    $while (i < h * w) {
+        $var: float64 t <- 0.0;
+        $var: uint64 k <- 0;
+        $while (k < 9) {
+            $var: int64 m <- (i // w) as int64 + (k // 3) as int64 - 1;
+            $var: int64 n <- (i % w) as int64 + (k % 3) as int64 - 1;
+            $if (m >= 0 && n >= 0 && m < h as int64 && n < w as int64) { t <- t + z[m as uint64 * w + n as uint64] * p[k]; }
+            k <- k + 1;
+        }
+        r.push(act_max(z[i] - t, 0.0) + a * act_min(z[i] - t, 0.0) + t);
+        i <- i + 1;
+    }
+    $ret r;
+}
+$fn: act_funrelu_map(z: &$list[float64], h: uint64, w: uint64, p: &$list[float64]) -> $list[float64] { $ret act_funprelu_map(z, h, w, p, 0.0); }
+# 4.2.5 react PReLU: horizontal shift a, vertical shift b, negative slope c
+$fn: act_rprelu_pw(a: float64, b: float64, c: float64) -> PiecewiseF64 { $ret act_pw_two(a, true, b - c * a, c, b - a, 1.0); }
+$fn: act_rprelu(x: float64, a: float64, b: float64, c: float64) -> float64 { $var: PiecewiseF64 pw <- act_rprelu_pw(a, b, c); $ret act_pw_eval(&pw, x); }
+# 4.2.6 smooth activation unit
+$fn: act_sau(x: float64, a: float64, b: float64) -> float64 {
+    $ret 1.0 / (2.0 * b) * sqrt(2.0 / ACT_PI) * act_exp(-b * b * x * x / 2.0) + (1.0 + 1.0 / a) / 2.0 * x + (1.0 - 1.0 / a) / 2.0 * x * act_erf(b * x / sqrt(2.0));
+}
+# 4.2.7 smooth maximum unit
+$fn: act_smu(x: float64, a: float64, b: float64) -> float64 { $ret ((1.0 + a) * x + (1.0 - a) * x * act_erf(b * (1.0 - a) * x)) / 2.0; }
+# 4.2.8 leaky learnable ReLU
+$fn: act_lelelu_pw(a: float64) -> PiecewiseF64 { $ret act_pw_two(0.0, true, 0.0, 0.01 * a, 0.0, a); }
+$fn: act_lelelu(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_lelelu_pw(a); $ret act_pw_eval(&pw, x); }
+
+$export: $all;

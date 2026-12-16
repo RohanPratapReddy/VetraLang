@@ -1,0 +1,111 @@
+$lang: 6;
+# engine.vtra : Parameter on the autograd engine (vetrac/engines/math/calculus/grad/ag): the engine's optimizers,
+# global norm clipping, gradient scaler and matrix product, fed from and written back to Parameters.
+# The engine works on float64 tensors and rounds what it updates to float32, so a float64 parameter keeps float32
+# accuracy after a step.
+# A ParamOptimizer belongs to the list it was made from: pass the same parameters, in the same order, to every step.
+
+$import: ./parameter;
+$import: ../../../../../../tools/vetrac/engines/math/calculus/grad/ag/ty::{ Tensor, AgFault, AutogradError };
+$import: ../../../../../../tools/vetrac/engines/math/calculus/grad/ag/op::{ OptCfg, ParamGroup, Optimizer, GradScaler, clip_global_norm };
+$import: ../../../../../../tools/vetrac/engines/math/calculus/grad/ag/ex::{ matmul };
+
+# a failed Parameter access, as the engine reports errors
+$fn: dl_param_fault(detail: str) -> AgFault { $ret AgFault::autograd(AutogradError::ERR_AUTOGRAD_SHAPE_MISMATCH, detail); }
+
+$struct: ParamOptimizer {
+    ParamGroup   group;
+    Optimizer    opt;
+    $list[uint64] index;    # group position -> position in the parameter list
+}
+
+# takes the parameters that require a gradient; a frozen one stays out of the group
+$fn: dl_optimizer(params: &$list[Parameter], cfg: OptCfg) -> Result[ParamOptimizer, AgFault] {
+    $var: $list[Tensor] values <- [];
+    $var: $list[uint64] index <- [];
+    $var: uint64 i <- 0;
+    $while (i < params.len()) {
+        $if (params[i].requires_grad) {
+            $var: Result[Tensor, ParamError] t <- params[i].to_tensor();
+            $match: t { Err(_) => { $ret Err(dl_param_fault("parameter cannot be read as float64")); }, Ok(x) => { values.push(x); } }
+            index.push(i);
+        }
+        i <- i + 1;
+    }
+    $var: ParamGroup group <- ParamGroup::new(values);
+    $var: Optimizer opt <- Optimizer::new(cfg, &group);
+    $ret Ok(ParamOptimizer { group: group, opt: opt, index: index });
+}
+
+# copies weights and gradients into the group
+$fn: dl_load(po: &ParamOptimizer, params: &$list[Parameter]) -> Result[bool, AgFault] {
+    $var: uint64 k <- 0;
+    $while (k < po.index.len()) {
+        $var: uint64 i <- po.index[k];
+        $if (i >= params.len()) { $ret Err(dl_param_fault("parameter list is shorter than the optimizer's")); }
+        $var: Result[Tensor, ParamError] t <- params[i].to_tensor();
+        $match: t {
+            Err(_) => { $ret Err(dl_param_fault("parameter cannot be read as float64")); },
+            Ok(x) => {
+                $if (x.data.len() != po.group.params[k].data.len()) { $ret Err(dl_param_fault("parameter changed its element count")); }
+                po.group.params[k] <- x;
+            }
+        }
+        # a parameter frozen after the optimizer was made has no gradient here, so the engine skips it
+        $if (params[i].requires_grad) { po.group.grads[k] <- Tensor { shape: params[i].tensor_shape(), data: params[i].grad.data.clone() }; }
+        $else { po.group.grads[k] <- Tensor { shape: [], data: [] }; }
+        k <- k + 1;
+    }
+    $ret Ok(true);
+}
+
+$fn: dl_store(po: &ParamOptimizer, params: &$list[Parameter]) -> Result[bool, AgFault] {
+    $var: uint64 k <- 0;
+    $while (k < po.index.len()) {
+        $var: uint64 i <- po.index[k];
+        $if (po.group.grads[k].data.len() != 0) {
+            $var: Result[bool, ParamError] put <- params[i].copy_from_tensor(&po.group.params[k]);
+            $match: put { Err(_) => { $ret Err(dl_param_fault("updated value cannot be written back")); }, Ok(_) => {} }
+        }
+        k <- k + 1;
+    }
+    $ret Ok(true);
+}
+
+# one optimizer step; scaler unscales the gradients first (pass a disabled scaler for none) and max_norm > 0 clips the
+# global norm. Ok(false): a gradient or the norm was not finite, the scale was backed off and no weight moved.
+# The gradients of the parameters themselves are left as they were; call zero_grad before the next accumulation.
+$fn: dl_step(po: &ParamOptimizer, params: &$list[Parameter], scaler: &GradScaler, max_norm: float64, lr: float64) -> Result[bool, AgFault] {
+    $var: Result[bool, AgFault] loaded <- dl_load(po, params);
+    $match: loaded { Err(e) => { $ret Err(e); }, Ok(_) => {} }
+    $var: bool finite <- scaler.unscale(&po.group.grads);
+    $if (finite && max_norm > 0.0) {
+        $var: float64 norm <- clip_global_norm(&po.group.grads, max_norm);
+        $if (norm - norm != 0.0) { finite <- false; }
+    }
+    $if (!finite) {
+        $var: Result[bool, AgFault] back <- scaler.on_overflow();
+        $match: back { Err(e) => { $ret Err(e); }, Ok(_) => {} }
+        $ret Ok(false);
+    }
+    $var: Result[bool, AgFault] stepped <- po.opt.step(&po.group, lr);
+    $match: stepped { Err(e) => { $ret Err(e); }, Ok(_) => {} }
+    $var: Result[bool, AgFault] stored <- dl_store(po, params);
+    $match: stored { Err(e) => { $ret Err(e); }, Ok(_) => {} }
+    scaler.on_clean_step();
+    $ret Ok(true);
+}
+
+# x (m by k) times a two dimensional real weight (k by n)
+$fn: dl_matmul(x: &Tensor, w: &Parameter) -> Result[Tensor, AgFault] {
+    $if (x.shape.len() != 2 || w.shape.len() != 2 || w.dtype.kind == PARAM_CMPLX || x.shape[1] != w.shape[0]) {
+        $ret Err(dl_param_fault("matmul needs (m, k) times a real (k, n) weight"));
+    }
+    $var: Result[Tensor, ParamError] t <- w.to_tensor();
+    $match: t {
+        Err(_) => { $ret Err(dl_param_fault("weight cannot be read as float64")); },
+        Ok(wt) => { $ret Ok(matmul(x, &wt, x.shape[0], x.shape[1], w.shape[1])); }
+    }
+}
+
+$export: $all;

@@ -1,0 +1,152 @@
+$lang: 6;
+# heapq.vtra : binary heaps kept in a plain list, as Python's heapq does. The smallest element is at index 0; the
+# _max forms keep the largest there. BinaryHeap in array_heaps.vtra is the container form.
+
+$fn: _heapq_before[T](a: T, b: T, largest: bool) -> bool {
+    $if (largest) { $ret b < a; }
+    $ret a < b;
+}
+$fn: _heapq_up[T](h: &mut $list[T], at: uint64, largest: bool) -> void {
+    $var: uint64 i <- at;
+    $var: T item <- h[i];
+    $while (i > 0) {
+        $var: uint64 parent <- (i - 1) // 2;
+        $if (!_heapq_before[T](item, h[parent], largest)) { $break; }
+        h[i] <- h[parent];
+        i <- parent;
+    }
+    h[i] <- item;
+}
+$fn: _heapq_down[T](h: &mut $list[T], at: uint64, largest: bool) -> void {
+    $var: uint64 n <- h.len();
+    $var: uint64 i <- at;
+    $var: T item <- h[i];
+    $while (2 * i + 1 < n) {
+        $var: uint64 child <- 2 * i + 1;
+        $if (child + 1 < n && _heapq_before[T](h[child + 1], h[child], largest)) { child <- child + 1; }
+        $if (!_heapq_before[T](h[child], item, largest)) { $break; }
+        h[i] <- h[child];
+        i <- child;
+    }
+    h[i] <- item;
+}
+$fn: _heapq_build[T](h: &mut $list[T], largest: bool) -> void {
+    $var: uint64 i <- h.len() // 2;
+    $while (i > 0) { i <- i - 1; _heapq_down[T](h, i, largest); }
+}
+$fn: _heapq_take[T](h: &mut $list[T], largest: bool) -> Option[T] {
+    $if (h.len() == 0) { $ret Option[T]::None; }
+    $var: T top <- h[0];
+    $var: T last <- h[h.len() - 1];
+    h.pop();
+    $if (h.len() > 0) { h[0] <- last; _heapq_down[T](h, 0, largest); }
+    $ret Option[T]::Some(top);
+}
+# pops then pushes; None (and a plain push) when the heap was empty
+$fn: _heapq_swap_top[T](h: &mut $list[T], item: T, largest: bool) -> Option[T] {
+    $if (h.len() == 0) { h.push(item); $ret Option[T]::None; }
+    $var: T top <- h[0];
+    h[0] <- item;
+    _heapq_down[T](h, 0, largest);
+    $ret Option[T]::Some(top);
+}
+# pushes then pops: the item itself comes back when it would be on top
+$fn: _heapq_pass[T](h: &mut $list[T], item: T, largest: bool) -> T {
+    $if (h.len() == 0 || !_heapq_before[T](h[0], item, largest)) { $ret item; }
+    $var: T top <- h[0];
+    h[0] <- item;
+    _heapq_down[T](h, 0, largest);
+    $ret top;
+}
+
+$fn: heapq_heapify[T](h: &mut $list[T]) -> void { _heapq_build[T](h, false); }
+$fn: heapq_heappush[T](h: &mut $list[T], item: T) -> void { h.push(item); _heapq_up[T](h, h.len() - 1, false); }
+$fn: heapq_heappop[T](h: &mut $list[T]) -> Option[T] { $ret _heapq_take[T](h, false); }
+$fn: heapq_heapreplace[T](h: &mut $list[T], item: T) -> Option[T] { $ret _heapq_swap_top[T](h, item, false); }
+$fn: heapq_heappushpop[T](h: &mut $list[T], item: T) -> T { $ret _heapq_pass[T](h, item, false); }
+$fn: heapq_heapify_max[T](h: &mut $list[T]) -> void { _heapq_build[T](h, true); }
+$fn: heapq_heappush_max[T](h: &mut $list[T], item: T) -> void { h.push(item); _heapq_up[T](h, h.len() - 1, true); }
+$fn: heapq_heappop_max[T](h: &mut $list[T]) -> Option[T] { $ret _heapq_take[T](h, true); }
+$fn: heapq_heapreplace_max[T](h: &mut $list[T], item: T) -> Option[T] { $ret _heapq_swap_top[T](h, item, true); }
+$fn: heapq_heappushpop_max[T](h: &mut $list[T], item: T) -> T { $ret _heapq_pass[T](h, item, true); }
+# restores the order after h[index] was changed
+$fn: heapq_fix[T](h: &mut $list[T], index: uint64) -> void {
+    $if (index >= h.len()) { $ret; }
+    _heapq_up[T](h, index, false);
+    _heapq_down[T](h, index, false);
+}
+$fn: heapq_remove[T](h: &mut $list[T], index: uint64) -> Option[T] {
+    $if (index >= h.len()) { $ret Option[T]::None; }
+    $var: T item <- h[index];
+    $var: T last <- h[h.len() - 1];
+    h.pop();
+    $if (index < h.len()) { h[index] <- last; heapq_fix[T](h, index); }
+    $ret Option[T]::Some(item);
+}
+
+# the n smallest in ascending order, O(len log n)
+$fn: heapq_nsmallest[T](n: uint64, xs: &$list[T]) -> $list[T] {
+    $var: $list[T] keep <- $list[T]::new();
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (keep.len() < n) { heapq_heappush_max[T](&mut keep, xs[i]); }
+        $elif (n > 0) { _heapq_pass[T](&mut keep, xs[i], true); }
+        i <- i + 1;
+    }
+    # emptying the max heap from the back gives ascending order
+    $var: $list[T] out <- $list[T]::new();
+    i <- 0;
+    $while (i < keep.len()) { out.push(keep[i]); i <- i + 1; }
+    i <- out.len();
+    $while (keep.len() > 0) {
+        i <- i - 1;
+        $match: heapq_heappop_max[T](&mut keep) { Option[T]::Some(v) => { out[i] <- v; }, Option[T]::None => {} }
+    }
+    $ret out;
+}
+# the n largest in descending order
+$fn: heapq_nlargest[T](n: uint64, xs: &$list[T]) -> $list[T] {
+    $var: $list[T] keep <- $list[T]::new();
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (keep.len() < n) { heapq_heappush[T](&mut keep, xs[i]); }
+        $elif (n > 0) { _heapq_pass[T](&mut keep, xs[i], false); }
+        i <- i + 1;
+    }
+    $var: $list[T] out <- $list[T]::new();
+    i <- 0;
+    $while (i < keep.len()) { out.push(keep[i]); i <- i + 1; }
+    i <- out.len();
+    $while (keep.len() > 0) {
+        i <- i - 1;
+        $match: heapq_heappop[T](&mut keep) { Option[T]::Some(v) => { out[i] <- v; }, Option[T]::None => {} }
+    }
+    $ret out;
+}
+# merges ascending lists into one ascending list; equal elements keep the order of the lists
+$fn: heapq_merge[T](parts: &$list[$list[T]]) -> $list[T] {
+    $var: $list[uint64] at <- $list[uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) { at.push(0); i <- i + 1; }
+    $var: $list[T] out <- $list[T]::new();
+    $loop {
+        $var: uint64 best <- parts.len();
+        i <- 0;
+        $while (i < parts.len()) {
+            $var: $list[T] part <- parts[i];
+            $if (at[i] < part.len()) {
+                $if (best == parts.len()) { best <- i; }
+                $else {
+                    $var: $list[T] lead <- parts[best];
+                    $if (part[at[i]] < lead[at[best]]) { best <- i; }
+                }
+            }
+            i <- i + 1;
+        }
+        $if (best == parts.len()) { $break; }
+        $var: $list[T] from <- parts[best];
+        out.push(from[at[best]]);
+        at[best] <- at[best] + 1;
+    }
+    $ret out;
+}

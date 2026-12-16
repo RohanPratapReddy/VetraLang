@@ -1,0 +1,278 @@
+$lang: 6;
+# activation.vtra : the non-linear activation functions. Names ending in _ change x in place.
+
+$import: ../../../../../../../../tools/vetrac/engines/math/calculus/grad/ag/ty::{ Tensor };
+$import: ../../layers;
+$import: ../ops;
+$import: ./util;
+
+$fn: f_threshold_(x: &Tensor, limit: float64, value: float64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) { $if (!(x.data[i] > limit)) { x.data[i] <- value; } i <- i + 1; }
+}
+$fn: f_threshold(x: &Tensor, limit: float64, value: float64) -> Tensor { $var: Tensor y <- nn_copy(x); f_threshold_(&y, limit, value); $ret y; }
+
+$fn: f_relu_(x: &Tensor) -> void {
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) { $if (x.data[i] < 0.0) { x.data[i] <- 0.0; } i <- i + 1; }
+}
+$fn: f_relu(x: &Tensor) -> Tensor { $var: Tensor y <- nn_copy(x); f_relu_(&y); $ret y; }
+
+$fn: f_hardtanh_(x: &Tensor, low: float64, high: float64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) {
+        $if (x.data[i] < low) { x.data[i] <- low; }
+        $if (x.data[i] > high) { x.data[i] <- high; }
+        i <- i + 1;
+    }
+}
+$fn: f_hardtanh(x: &Tensor, low: float64, high: float64) -> Tensor { $var: Tensor y <- nn_copy(x); f_hardtanh_(&y, low, high); $ret y; }
+$fn: f_relu6(x: &Tensor) -> Tensor { $ret f_hardtanh(x, 0.0, 6.0); }
+
+$fn: f_hardswish(x: &Tensor) -> Tensor {
+    $var: Tensor y <- nn_like(x);
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) {
+        $var: float64 v <- x.data[i];
+        $if (v >= 3.0) { y.data[i] <- v; }
+        $elif (v > -3.0) { y.data[i] <- v * (v + 3.0) / 6.0; }
+        i <- i + 1;
+    }
+    $ret y;
+}
+
+$fn: f_hardsigmoid(x: &Tensor) -> Tensor {
+    $var: Tensor y <- nn_like(x);
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) {
+        $var: float64 v <- x.data[i] / 6.0 + 0.5;
+        $if (v > 1.0) { v <- 1.0; }
+        $if (v < 0.0) { v <- 0.0; }
+        y.data[i] <- v;
+        i <- i + 1;
+    }
+    $ret y;
+}
+
+$fn: f_celu_(x: &Tensor, alpha: float64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) { $if (x.data[i] <= 0.0) { x.data[i] <- alpha * (lay_exp(x.data[i] / alpha) - 1.0); } i <- i + 1; }
+}
+$fn: f_elu_(x: &Tensor, alpha: float64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) { $if (x.data[i] <= 0.0) { x.data[i] <- alpha * (lay_exp(x.data[i]) - 1.0); } i <- i + 1; }
+}
+$fn: f_elu(x: &Tensor, alpha: float64) -> Tensor { $var: Tensor y <- nn_copy(x); f_elu_(&y, alpha); $ret y; }
+$fn: f_celu(x: &Tensor, alpha: float64) -> Tensor { $var: Tensor y <- nn_copy(x); f_celu_(&y, alpha); $ret y; }
+
+$fn: f_selu(x: &Tensor) -> Tensor {
+    $var: Tensor y <- f_elu(x, 1.6732632423543772);
+    $var: uint64 i <- 0;
+    $while (i < y.data.len()) { y.data[i] <- y.data[i] * 1.0507009873554805; i <- i + 1; }
+    $ret y;
+}
+
+$fn: f_leaky_relu_(x: &Tensor, slope: float64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) { $if (x.data[i] < 0.0) { x.data[i] <- x.data[i] * slope; } i <- i + 1; }
+}
+$fn: f_leaky_relu(x: &Tensor, slope: float64) -> Tensor { $var: Tensor y <- nn_copy(x); f_leaky_relu_(&y, slope); $ret y; }
+
+# weight holds one slope, or one per channel (axis 1)
+$fn: f_prelu(x: &Tensor, weight: &Tensor) -> Tensor {
+    $var: FAxis a <- f_axis(x, 1);
+    $var: Tensor y <- nn_copy(x);
+    $var: uint64 i <- 0;
+    $while (i < y.data.len()) {
+        $if (y.data[i] < 0.0) { y.data[i] <- y.data[i] * weight.data[((i // a.inner) % a.n) % weight.data.len()]; }
+        i <- i + 1;
+    }
+    $ret y;
+}
+
+# training draws each negative slope from [low, high]; otherwise their mean is used. state: random generator, not zero.
+$fn: f_rrelu_(x: &Tensor, low: float64, high: float64, training: bool, state: &uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) {
+        $if (x.data[i] <= 0.0) {
+            $var: float64 s <- (low + high) / 2.0;
+            $if (training) { s <- low + (high - low) * nn_random(state); }
+            x.data[i] <- x.data[i] * s;
+        }
+        i <- i + 1;
+    }
+}
+$fn: f_rrelu(x: &Tensor, low: float64, high: float64, training: bool, state: &uint64) -> Tensor { $var: Tensor y <- nn_copy(x); f_rrelu_(&y, low, high, training, state); $ret y; }
+
+# the first half along dim times the sigmoid of the second half
+$fn: f_glu(x: &Tensor, dim: int64) -> Tensor {
+    $var: FAxis a <- f_axis(x, dim);
+    $var: uint64 half <- a.n // 2;
+    $var: $list[uint64] shape <- x.shape.clone();
+    $var: int64 d <- dim;
+    $if (d < 0) { d <- d + shape.len() as int64; }
+    shape[d as uint64] <- half;
+    $var: Tensor y <- Tensor::zeros(shape);
+    $var: uint64 o <- 0;
+    $while (o < a.outer) {
+        $var: uint64 j <- 0;
+        $while (j < half * a.inner) {
+            $var: uint64 at <- o * a.n * a.inner + j;
+            y.data[o * half * a.inner + j] <- x.data[at] * lay_sigmoid(x.data[at + half * a.inner]);
+            j <- j + 1;
+        }
+        o <- o + 1;
+    }
+    $ret y;
+}
+
+# approximate true is the tanh form
+$fn: f_gelu(x: &Tensor, approximate: bool) -> Tensor {
+    $var: Tensor y <- nn_like(x);
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) {
+        $if (approximate) { y.data[i] <- nn_act(NN_GELU, x.data[i]); }
+        $else { y.data[i] <- 0.5 * x.data[i] * (1.0 + f_erf(x.data[i] * 0.7071067811865476)); }
+        i <- i + 1;
+    }
+    $ret y;
+}
+
+$fn: f_map(kind: uint8, x: &Tensor) -> Tensor {
+    $var: Tensor y <- nn_like(x);
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) { y.data[i] <- nn_act(kind, x.data[i]); i <- i + 1; }
+    $ret y;
+}
+$fn: f_tanh(x: &Tensor) -> Tensor { $ret f_map(NN_TANH, x); }
+$fn: f_sigmoid(x: &Tensor) -> Tensor { $ret f_map(NN_SIGMOID, x); }
+$fn: f_silu(x: &Tensor) -> Tensor { $ret f_map(NN_SILU, x); }
+
+$fn: f_softplus(x: &Tensor, beta: float64, limit: float64) -> Tensor {
+    $var: Tensor y <- nn_like(x);
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) {
+        $var: float64 v <- x.data[i];
+        $if (v * beta > limit) { y.data[i] <- v; }
+        $else { y.data[i] <- lay_log(1.0 + lay_exp(v * beta)) / beta; }
+        i <- i + 1;
+    }
+    $ret y;
+}
+
+$fn: f_mish(x: &Tensor) -> Tensor {
+    $var: Tensor y <- f_softplus(x, 1.0, 30.0);
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) { y.data[i] <- x.data[i] * lay_tanh(y.data[i]); i <- i + 1; }
+    $ret y;
+}
+
+$fn: f_logsigmoid(x: &Tensor) -> Tensor {
+    $var: Tensor y <- nn_like(x);
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) {
+        $var: float64 v <- x.data[i];
+        $if (v >= 0.0) { y.data[i] <- -lay_log(1.0 + lay_exp(-v)); }
+        $else { y.data[i] <- v - lay_log(1.0 + lay_exp(v)); }
+        i <- i + 1;
+    }
+    $ret y;
+}
+
+$fn: f_hardshrink(x: &Tensor, lambd: float64) -> Tensor {
+    $var: Tensor y <- nn_copy(x);
+    $var: uint64 i <- 0;
+    $while (i < y.data.len()) { $if (fabs(y.data[i]) <= lambd) { y.data[i] <- 0.0; } i <- i + 1; }
+    $ret y;
+}
+
+$fn: f_softshrink(x: &Tensor, lambd: float64) -> Tensor {
+    $var: Tensor y <- nn_like(x);
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) {
+        $if (x.data[i] > lambd) { y.data[i] <- x.data[i] - lambd; }
+        $elif (x.data[i] < -lambd) { y.data[i] <- x.data[i] + lambd; }
+        i <- i + 1;
+    }
+    $ret y;
+}
+
+$fn: f_tanhshrink(x: &Tensor) -> Tensor {
+    $var: Tensor y <- nn_like(x);
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) { y.data[i] <- x.data[i] - lay_tanh(x.data[i]); i <- i + 1; }
+    $ret y;
+}
+
+$fn: f_softsign(x: &Tensor) -> Tensor {
+    $var: Tensor y <- nn_like(x);
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) { y.data[i] <- x.data[i] / (1.0 + fabs(x.data[i])); i <- i + 1; }
+    $ret y;
+}
+
+$fn: f_log_softmax(x: &Tensor, dim: int64) -> Tensor {
+    $var: FAxis a <- f_axis(x, dim);
+    $var: Tensor y <- nn_like(x);
+    $var: uint64 o <- 0;
+    $while (o < a.outer) {
+        $var: uint64 j <- 0;
+        $while (j < a.inner) {
+            $var: uint64 first <- o * a.n * a.inner + j;
+            $var: float64 top <- -1.0 / 0.0;
+            $var: uint64 k <- 0;
+            $while (k < a.n) { $if (x.data[first + k * a.inner] > top) { top <- x.data[first + k * a.inner]; } k <- k + 1; }
+            $var: float64 sum <- 0.0;
+            k <- 0;
+            $while (k < a.n) { sum <- sum + lay_exp(x.data[first + k * a.inner] - top); k <- k + 1; }
+            $var: float64 shift <- top + lay_log(sum);
+            k <- 0;
+            $while (k < a.n) { y.data[first + k * a.inner] <- x.data[first + k * a.inner] - shift; k <- k + 1; }
+            j <- j + 1;
+        }
+        o <- o + 1;
+    }
+    $ret y;
+}
+
+$fn: f_softmax(x: &Tensor, dim: int64) -> Tensor {
+    $var: Tensor y <- f_log_softmax(x, dim);
+    $var: uint64 i <- 0;
+    $while (i < y.data.len()) { y.data[i] <- lay_exp(y.data[i]); i <- i + 1; }
+    $ret y;
+}
+
+$fn: f_softmin(x: &Tensor, dim: int64) -> Tensor {
+    $var: Tensor n <- nn_copy(x);
+    $var: uint64 i <- 0;
+    $while (i < n.data.len()) { n.data[i] <- -n.data[i]; i <- i + 1; }
+    $ret f_softmax(&n, dim);
+}
+
+# hard true returns the one hot of the largest entry
+$fn: f_gumbel_softmax(logits: &Tensor, tau: float64, hard: bool, dim: int64, state: &uint64) -> Tensor {
+    $var: Tensor n <- nn_copy(logits);
+    $var: uint64 i <- 0;
+    $while (i < n.data.len()) {
+        $var: float64 u <- nn_random(state);
+        $if (u <= 0.0) { u <- 0.00000000000000000001; }
+        n.data[i] <- (n.data[i] - lay_log(-lay_log(u))) / tau;
+        i <- i + 1;
+    }
+    $var: Tensor y <- f_softmax(&n, dim);
+    $if (!hard) { $ret y; }
+    $var: FAxis a <- f_axis(&y, dim);
+    $var: Tensor one <- nn_like(&y);
+    $var: uint64 o <- 0;
+    $while (o < a.outer * a.inner) {
+        $var: uint64 first <- (o // a.inner) * a.n * a.inner + o % a.inner;
+        $var: uint64 best <- 0;
+        $var: uint64 k <- 1;
+        $while (k < a.n) { $if (y.data[first + k * a.inner] > y.data[first + best * a.inner]) { best <- k; } k <- k + 1; }
+        one.data[first + best * a.inner] <- 1.0;
+        o <- o + 1;
+    }
+    $ret one;
+}
+
+$export: $all;

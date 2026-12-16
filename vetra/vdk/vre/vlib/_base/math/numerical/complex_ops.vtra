@@ -1,0 +1,114 @@
+$lang: 6;
+# complex_ops.vtra : the complex arithmetic, complex gamma and radix 2 FFT shared by the numerical methods.
+$import: ../../../stdlib/math/numerics/float/scalar/core;
+
+$pub $struct: NCx { float64 re; float64 im; }
+$fn: nc(re: float64, im: float64) -> NCx { $ret NCx { re: re, im: im }; }
+$fn: nc_add(a: NCx, b: NCx) -> NCx { $ret nc(a.re + b.re, a.im + b.im); }
+$fn: nc_sub(a: NCx, b: NCx) -> NCx { $ret nc(a.re - b.re, a.im - b.im); }
+$fn: nc_mul(a: NCx, b: NCx) -> NCx { $ret nc(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re); }
+$fn: nc_scale(a: NCx, k: float64) -> NCx { $ret nc(a.re * k, a.im * k); }
+$fn: nc_conj(a: NCx) -> NCx { $ret nc(a.re, 0.0 - a.im); }
+$fn: nc_abs(a: NCx) -> float64 {
+    $var: float64 x <- fabs(a.re);
+    $var: float64 y <- fabs(a.im);
+    $if (x < y) { $var: float64 t <- x; x <- y; y <- t; }
+    $if (x == 0.0) { $ret 0.0; }
+    $ret x * sqrt(1.0 + (y / x) * (y / x));
+}
+$fn: nc_div(a: NCx, b: NCx) -> NCx {
+    $if (fabs(b.re) >= fabs(b.im)) {
+        $var: float64 r <- b.im / b.re;
+        $var: float64 d <- b.re + b.im * r;
+        $ret nc((a.re + a.im * r) / d, (a.im - a.re * r) / d);
+    }
+    $var: float64 r <- b.re / b.im;
+    $var: float64 d <- b.re * r + b.im;
+    $ret nc((a.re * r + a.im) / d, (a.im * r - a.re) / d);
+}
+$fn: nc_exp(a: NCx) -> NCx {
+    $var: float64 m <- num_exp(a.re);
+    $ret nc(m * num_cos(a.im), m * num_sin(a.im));
+}
+$fn: nc_log(a: NCx) -> NCx { $ret nc(num_log(nc_abs(a)), num_atan_two(a.im, a.re)); }
+# x^s for real x > 0
+$fn: nc_rpow(x: float64, s: NCx) -> NCx {
+    $var: float64 l <- num_log(x);
+    $ret nc_exp(nc(s.re * l, s.im * l));
+}
+
+# log Gamma(z), Lanczos g = 7 with reflection for Re z < 1/2
+$fn: nc_lgamma(z: NCx) -> NCx {
+    $if (z.re < 0.5) {
+        # pi / (sin(pi z) Gamma(1 - z)); sin written so that a large imaginary part does not overflow
+        $var: float64 pi <- 3.141592653589793;
+        $var: NCx other <- nc_lgamma(nc(1.0 - z.re, 0.0 - z.im));
+        $var: float64 y <- pi * z.im;
+        $var: float64 damp <- num_exp(0.0 - 2.0 * fabs(y));
+        $var: float64 sx <- num_sinpi(z.re);
+        $var: float64 cx <- num_cospi(z.re);
+        $var: float64 sg <- 1.0;
+        $if (y < 0.0) { sg <- 0.0 - 1.0; }
+        $var: NCx unit <- nc(0.5 * sx * (1.0 + damp), 0.5 * sg * cx * (1.0 - damp));
+        $var: NCx ls <- nc_add(nc(fabs(y), 0.0), nc_log(unit));
+        $ret nc_sub(nc_sub(nc(num_log(pi), 0.0), ls), other);
+    }
+    $var: $list[float64] c <- [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313,
+        -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+    $var: NCx w <- nc(z.re - 1.0, z.im);
+    $var: NCx acc <- nc(c[0], 0.0);
+    $var: uint64 i <- 1;
+    $while (i < 9) {
+        acc <- nc_add(acc, nc_div(nc(c[i], 0.0), nc(w.re + (i as float64), w.im)));
+        i <- i + 1;
+    }
+    $var: NCx t <- nc(w.re + 7.5, w.im);
+    $var: NCx r <- nc_mul(nc(w.re + 0.5, w.im), nc_log(t));
+    r <- nc_add(nc_sub(r, t), nc_log(acc));
+    $ret nc(r.re + 0.9189385332046727, r.im);
+}
+$fn: nc_gamma(z: NCx) -> NCx { $ret nc_exp(nc_lgamma(z)); }
+
+# in place radix 2 FFT; the length must be a power of two. inverse divides by the length.
+$fn: nc_fft(a: &mut $list[NCx], inverse: bool) -> bool {
+    $var: uint64 n <- a.len();
+    $var: uint64 m <- 1;
+    $while (m < n) { m <- m * 2; }
+    $if (m != n || n == 0) { $ret false; }
+    $var: uint64 j <- 0;
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $var: uint64 bit <- n // 2;
+        $while (bit > 0 && (j // bit) % 2 == 1) { j <- j - bit; bit <- bit // 2; }
+        j <- j + bit;
+        $if (i < j) { $var: NCx t <- a[i]; a[i] <- a[j]; a[j] <- t; }
+        i <- i + 1;
+    }
+    $var: float64 sg <- -2.0;
+    $if (inverse) { sg <- 2.0; }
+    $var: uint64 len <- 2;
+    $while (len <= n) {
+        $var: uint64 k <- 0;
+        $while (k < len // 2) {
+            $var: float64 ang <- sg * (k as float64) / (len as float64);
+            $var: NCx w <- nc(num_cospi(ang), num_sinpi(ang));
+            $var: uint64 s <- k;
+            $while (s < n) {
+                $var: NCx u <- a[s];
+                $var: NCx v <- nc_mul(a[s + len // 2], w);
+                a[s] <- nc_add(u, v);
+                a[s + len // 2] <- nc_sub(u, v);
+                s <- s + len;
+            }
+            k <- k + 1;
+        }
+        len <- len * 2;
+    }
+    $if (inverse) {
+        i <- 0;
+        $while (i < n) { a[i] <- nc_scale(a[i], 1.0 / (n as float64)); i <- i + 1; }
+    }
+    $ret true;
+}
+
+$export: $all;

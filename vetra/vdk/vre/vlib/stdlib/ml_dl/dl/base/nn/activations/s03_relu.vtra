@@ -1,0 +1,136 @@
+$lang: 6;
+# s03_relu.vtra : survey 2402.09092, sections 3.6 to 3.6.29.
+
+$import: ./common;
+$import: ../../../../../../_base/container/math/piecewise/piecewise;
+
+# 3.6 ReLU
+$fn: act_relu_pw() -> PiecewiseF64 { $ret act_pw_two(0.0, true, 0.0, 0.0, 0.0, 1.0); }
+$fn: act_relu(x: float64) -> float64 { $var: PiecewiseF64 pw <- act_relu_pw(); $ret act_pw_eval(&pw, x); }
+# 3.6.1 shifted ReLU max(-1, x)
+$fn: act_shifted_relu_pw() -> PiecewiseF64 { $ret act_pw_two(-1.0, true, -1.0, 0.0, 0.0, 1.0); }
+$fn: act_shifted_relu(x: float64) -> float64 { $var: PiecewiseF64 pw <- act_shifted_relu_pw(); $ret act_pw_eval(&pw, x); }
+# 3.6.2 leaky ReLU, x / a below zero (a 100)
+$fn: act_lrelu_pw(a: float64) -> PiecewiseF64 { $ret act_pw_two(0.0, true, 0.0, 1.0 / a, 0.0, 1.0); }
+$fn: act_lrelu(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_lrelu_pw(a); $ret act_pw_eval(&pw, x); }
+# 3.6.2 very leaky ReLU (a 3)
+$fn: act_vlrelu_pw() -> PiecewiseF64 { $ret act_pw_two(0.0, true, 0.0, 1.0 / 3.0, 0.0, 1.0); }
+$fn: act_vlrelu(x: float64) -> float64 { $var: PiecewiseF64 pw <- act_vlrelu_pw(); $ret act_pw_eval(&pw, x); }
+# 3.6.2 optimized leaky ReLU
+$fn: act_olrelu_pw(l: float64, u: float64) -> PiecewiseF64 { $ret act_pw_two(0.0, true, 0.0, act_exp(-(u + l) / (u - l)), 0.0, 1.0); }
+$fn: act_olrelu(x: float64, l: float64, u: float64) -> float64 { $var: PiecewiseF64 pw <- act_olrelu_pw(l, u); $ret act_pw_eval(&pw, x); }
+# 3.6.3 randomized leaky ReLU: a from U(l, u) in training, (l + u) / 2 otherwise
+$fn: act_rrelu(x: float64, l: float64, u: float64, training: bool, state: &uint64) -> float64 {
+    $if (x >= 0.0) { $ret x; }
+    $if (training) { $ret x / (l + (u - l) * act_rand(state)); }
+    $ret x / ((l + u) / 2.0);
+}
+# 3.6.4 softsign randomized leaky ReLU (l 1/8, u 1/3)
+$fn: act_s_rrelu(x: float64, l: float64, u: float64, state: &uint64) -> float64 {
+    $var: float64 q <- 1.0 / ((1.0 + x) * (1.0 + x));
+    $if (x >= 0.0) { $ret q + x; }
+    $ret q + (l + (u - l) * act_rand(state)) * x;
+}
+# 3.6.5 sloped ReLU
+$fn: act_sloped_relu_pw(a: float64) -> PiecewiseF64 { $ret act_pw_two(0.0, true, 0.0, 0.0, 0.0, a); }
+$fn: act_sloped_relu(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_sloped_relu_pw(a); $ret act_pw_eval(&pw, x); }
+# 3.6.6 noisy ReLU: sigma is the standard deviation of the layer inputs
+$fn: act_nrelu(x: float64, sigma: float64, state: &uint64) -> float64 { $ret act_max(0.0, x + sigma * act_randn(state)); }
+# 3.6.7 SineReLU
+$fn: act_sine_relu(x: float64, a: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret a * (act_sin(x) - act_cos(x)); }
+# 3.6.8 minsin
+$fn: act_minsin(x: float64) -> float64 { $if (x >= 0.0) { $ret act_sin(x); } $ret x; }
+# 3.6.9 variational linear unit
+$fn: act_vlu(x: float64, a: float64, b: float64) -> float64 { $ret act_max(0.0, x) + a * act_sin(b * x); }
+# 3.6.10 spatial context-aware activation: dw is the depth-wise convolution of x
+$fn: act_scaa(x: &$list[float64], dw: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] r <- [];
+    $var: uint64 i <- 0;
+    $while (i < x.len()) { r.push(act_max(x[i], dw[i])); i <- i + 1; }
+    $ret r;
+}
+# 3.6.11 randomly translational ReLU (variance 0.75^2); no jitter at test time
+$fn: act_rt_relu(x: float64, sigma: float64, training: bool, state: &uint64) -> float64 {
+    $var: float64 a <- 0.0;
+    $if (training) { a <- sigma * act_randn(state); }
+    $ret act_max(0.0, x + a);
+}
+# 3.6.12 natural-logarithm ReLU
+$fn: act_nlrelu(x: float64, a: float64) -> float64 { $ret act_log(a * act_max(0.0, x) + 1.0); }
+# 3.6.13 softplus linear unit, general and the recommended a 1, b 2, c 2 ln 2
+$fn: act_slu_general(x: float64, a: float64, b: float64, c: float64) -> float64 { $if (x >= 0.0) { $ret a * x; } $ret b * act_log(act_exp(x) + 1.0) - c; }
+$fn: act_slu(x: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret 2.0 * act_log((act_exp(x) + 1.0) / 2.0); }
+# 3.6.14 rectified softplus
+$fn: act_resp(x: float64, a: float64) -> float64 { $if (x >= 0.0) { $ret a * x + act_log(2.0); } $ret act_log(1.0 + act_exp(x)); }
+# 3.6.15 parametric rectified non-linear unit
+$fn: act_prenu(x: float64, a: float64) -> float64 { $if (x >= 0.0) { $ret x - a * act_log(x + 1.0); } $ret 0.0; }
+# 3.6.16 bounded ReLU (ReLUN)
+$fn: act_brelu_pw(a: float64) -> PiecewiseF64 { $ret act_pw_three(0.0, a, false, false, 0.0, 0.0, 0.0, 1.0, a, 0.0); }
+$fn: act_brelu(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_brelu_pw(a); $ret act_pw_eval(&pw, x); }
+# 3.6.17 hard sigmoid
+$fn: act_hard_sigmoid_pw() -> PiecewiseF64 { $ret act_pw_three(-1.0, 1.0, true, true, 0.0, 0.0, 0.5, 0.5, 1.0, 0.0); }
+$fn: act_hard_sigmoid(x: float64) -> float64 { $var: PiecewiseF64 pw <- act_hard_sigmoid_pw(); $ret act_pw_eval(&pw, x); }
+# 3.6.17 hard sigmoid, 0.2 x + 0.5 form
+$fn: act_hard_sigmoid_alt_pw() -> PiecewiseF64 { $ret act_pw_three(-2.5, 2.5, true, true, 0.0, 0.0, 0.5, 0.2, 1.0, 0.0); }
+$fn: act_hard_sigmoid_alt(x: float64) -> float64 { $var: PiecewiseF64 pw <- act_hard_sigmoid_alt_pw(); $ret act_pw_eval(&pw, x); }
+# 3.6.18 HardTanh
+$fn: act_hardtanh_pw(a: float64, b: float64) -> PiecewiseF64 { $ret act_pw_three(a, b, true, true, a, 0.0, 0.0, 1.0, b, 0.0); }
+$fn: act_hardtanh(x: float64, a: float64, b: float64) -> float64 { $var: PiecewiseF64 pw <- act_hardtanh_pw(a, b); $ret act_pw_eval(&pw, x); }
+# 3.6.19 vertically shifted HardTanh
+$fn: act_sv_hardtanh_pw(a: float64) -> PiecewiseF64 { $ret act_pw_three(-1.0, 1.0, true, true, -1.0 + a, 0.0, a, 1.0, 1.0 + a, 0.0); }
+$fn: act_sv_hardtanh(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_sv_hardtanh_pw(a); $ret act_pw_eval(&pw, x); }
+# 3.6.19 horizontally shifted HardTanh
+$fn: act_sh_hardtanh_pw(a: float64) -> PiecewiseF64 { $ret act_pw_three(-1.0 - a, 1.0 - a, true, true, -1.0, 0.0, 0.0, 1.0, 1.0, 0.0); }
+$fn: act_sh_hardtanh(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_sh_hardtanh_pw(a); $ret act_pw_eval(&pw, x); }
+# 3.6.20 hard swish: the middle arm x (x/6 + 1/2) is quadratic
+$fn: act_hard_swish_pw() -> PiecewiseF64 {
+    $var: PiecewiseF64 pw <- act_pw_new();
+    pw.add_arm(act_pw_below(-3.0, true), PiecewiseArm::constant(0.0, 1));
+    pw.add_arm(act_pw_between(-3.0, 3.0, false, false), PiecewiseArm::poly3(0.0, 0.5, 1.0 / 6.0, 0.0, 2));
+    pw.add_arm(act_pw_above(3.0, true), PiecewiseArm::linear(0.0, 1.0, 3));
+    $ret pw;
+}
+$fn: act_hard_swish(x: float64) -> float64 { $var: PiecewiseF64 pw <- act_hard_swish_pw(); $ret act_pw_eval(&pw, x); }
+# 3.6.21 truncated rectified (a 1)
+$fn: act_trec_pw(a: float64) -> PiecewiseF64 { $ret act_pw_two(a, false, 0.0, 0.0, 0.0, 1.0); }
+$fn: act_trec(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_trec_pw(a); $ret act_pw_eval(&pw, x); }
+# 3.6.22 Hardshrink
+$fn: act_hardshrink_pw(a: float64) -> PiecewiseF64 { $ret act_pw_three(-a, a, true, true, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0); }
+$fn: act_hardshrink(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_hardshrink_pw(a); $ret act_pw_eval(&pw, x); }
+# 3.6.23 Softshrink
+$fn: act_softshrink_pw(a: float64) -> PiecewiseF64 { $ret act_pw_three(-a, a, true, true, a, 1.0, 0.0, 0.0, -a, 1.0); }
+$fn: act_softshrink(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_softshrink_pw(a); $ret act_pw_eval(&pw, x); }
+# 3.6.24 bounded leaky ReLU
+$fn: act_blrelu_pw(a: float64, b: float64) -> PiecewiseF64 { $ret act_pw_three(0.0, b, false, true, 0.0, a, 0.0, 1.0, (1.0 - a) * b, a); }
+$fn: act_blrelu(x: float64, a: float64, b: float64) -> float64 { $var: PiecewiseF64 pw <- act_blrelu_pw(a, b); $ret act_pw_eval(&pw, x); }
+# 3.6.25 V-shaped ReLU (also the modulus activation)
+$fn: act_vrelu_pw() -> PiecewiseF64 { $ret act_pw_two(0.0, true, 0.0, -1.0, 0.0, 1.0); }
+$fn: act_vrelu(x: float64) -> float64 { $var: PiecewiseF64 pw <- act_vrelu_pw(); $ret act_pw_eval(&pw, x); }
+# 3.6.26 pan function
+$fn: act_pan_pw(a: float64) -> PiecewiseF64 { $ret act_pw_three(-a, a, false, false, -a, -1.0, 0.0, 0.0, -a, 1.0); }
+$fn: act_pan(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_pan_pw(a); $ret act_pw_eval(&pw, x); }
+# 3.6.27 absolute linear unit, a in [0, 1]
+$fn: act_abslu_pw(a: float64) -> PiecewiseF64 { $ret act_pw_two(0.0, true, 0.0, -a, 0.0, 1.0); }
+$fn: act_abslu(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_abslu_pw(a); $ret act_pw_eval(&pw, x); }
+# 3.6.28 mirrored ReLU
+$fn: act_mrelu_pw() -> PiecewiseF64 {
+    $var: PiecewiseF64 pw <- act_pw_new();
+    pw.add_arm(act_pw_below(-1.0, false), PiecewiseArm::constant(0.0, 1));
+    pw.add_arm(act_pw_between(-1.0, 0.0, true, true), PiecewiseArm::linear(1.0, 1.0, 2));
+    pw.add_arm(act_pw_between(0.0, 1.0, false, true), PiecewiseArm::linear(1.0, -1.0, 3));
+    pw.add_arm(act_pw_above(1.0, false), PiecewiseArm::constant(0.0, 4));
+    $ret pw;
+}
+$fn: act_mrelu(x: float64) -> float64 { $var: PiecewiseF64 pw <- act_mrelu_pw(); $ret act_pw_eval(&pw, x); }
+# 3.6.29 leaky single-peaked triangle linear unit
+$fn: act_lsptlu_pw(a: float64) -> PiecewiseF64 {
+    $var: PiecewiseF64 pw <- act_pw_new();
+    pw.add_arm(act_pw_below(0.0, false), PiecewiseArm::linear(0.0, 0.2, 1));
+    pw.add_arm(act_pw_between(0.0, a, true, true), PiecewiseArm::linear(0.0, 1.0, 2));
+    pw.add_arm(act_pw_between(a, 2.0 * a, false, false), PiecewiseArm::linear(2.0 * a, -1.0, 3));
+    pw.add_arm(act_pw_above(2.0 * a, true), PiecewiseArm::constant(0.0, 4));
+    $ret pw;
+}
+$fn: act_lsptlu(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_lsptlu_pw(a); $ret act_pw_eval(&pw, x); }
+
+$export: $all;

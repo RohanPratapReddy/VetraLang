@@ -1,0 +1,440 @@
+$lang: 6;
+# wchar.vtra : the wide string and multibyte functions of <wchar.h> and <stdlib.h>. wchar_t is uint32 and the multibyte
+# encoding is UTF-8. (size_t)-1 is CLIB_MB_INVALID and (size_t)-2 is CLIB_MB_INCOMPLETE.
+$import: ./string;
+$import: ./ctype;
+$import: ../system/status;
+$import: ../../../../container/string/string::{ char32_display_width };
+
+$const: uint64 CLIB_MB_INVALID <- 0xFFFFFFFFFFFFFFFF;
+$const: uint64 CLIB_MB_INCOMPLETE <- 0xFFFFFFFFFFFFFFFE;
+$const: uint32 C_WEOF <- 0xFFFFFFFF;
+
+$fn:"clib_wref"(&uint32 p, uint64 i) -> &uint32 { $ret ((p as uint64) + i * 4) as ptr as &uint32; }
+$fn:"clib_wnull"() -> &uint32 {
+    $var: uint64 zero <- 0;
+    $ret zero as ptr as &uint32;
+}
+$fn:"clib_wfold"(uint64 c) -> uint64 {
+    $if (c >= 'A' && c <= 'Z') { $ret c + 32; }
+    $ret c;
+}
+
+$fn:"c_wcsnlen"(&uint32 s, uint64 maxlen) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < maxlen && clib_wide_at(s, i) != 0) { i += 1; }
+    $ret i;
+}
+$fn:"clib_wcompare"(&uint32 a, &uint32 b, uint64 n, bool fold) -> int32 {
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 x <- clib_wide_at(a, i);
+        $var: uint64 y <- clib_wide_at(b, i);
+        $if (fold) { x <- clib_wfold(x); y <- clib_wfold(y); }
+        $if (x < y) { $ret 0 - 1; }
+        $if (x > y) { $ret 1; }
+        $if (x == 0) { $ret 0; }
+        i += 1;
+    }
+    $ret 0;
+}
+$fn:"c_wcsncmp"(&uint32 a, &uint32 b, uint64 n) -> int32 { $ret clib_wcompare(a, b, n, false); }
+$fn:"c_wcscasecmp"(&uint32 a, &uint32 b) -> int32 { $ret clib_wcompare(a, b, 0xFFFFFFFFFFFFFFFF, true); }
+$fn:"c_wcsncasecmp"(&uint32 a, &uint32 b, uint64 n) -> int32 { $ret clib_wcompare(a, b, n, true); }
+$fn:"c_wcscasecmp_l"(&uint32 a, &uint32 b, uint64 locale) -> int32 { $ret c_wcscasecmp(a, b); }
+$fn:"c_wcsncasecmp_l"(&uint32 a, &uint32 b, uint64 n, uint64 locale) -> int32 { $ret c_wcsncasecmp(a, b, n); }
+$fn:"c_wcscoll"(&uint32 a, &uint32 b) -> int32 { $ret c_wcscmp(a, b); }
+$fn:"c_wcscoll_l"(&uint32 a, &uint32 b, uint64 locale) -> int32 { $ret c_wcscmp(a, b); }
+
+$fn:"c_wcpcpy"(&uint32 d, &uint32 s) -> &uint32 {
+    $var: uint64 i <- 0;
+    $while (clib_wide_at(s, i) != 0) { *clib_wref(d, i) <- *clib_wref(s, i); i += 1; }
+    *clib_wref(d, i) <- 0;
+    $ret clib_wref(d, i);
+}
+$fn:"c_wcscpy"(&uint32 d, &uint32 s) -> &uint32 {
+    c_wcpcpy(d, s);
+    $ret d;
+}
+$fn:"c_wcsncpy"(&uint32 d, &uint32 s, uint64 n) -> &uint32 {
+    $var: uint64 i <- 0;
+    $while (i < n && clib_wide_at(s, i) != 0) { *clib_wref(d, i) <- *clib_wref(s, i); i += 1; }
+    $while (i < n) { *clib_wref(d, i) <- 0; i += 1; }
+    $ret d;
+}
+$fn:"c_wcpncpy"(&uint32 d, &uint32 s, uint64 n) -> &uint32 {
+    $var: uint64 len <- c_wcsnlen(s, n);
+    c_wcsncpy(d, s, n);
+    $ret clib_wref(d, len);
+}
+$fn:"c_wcsncat"(&uint32 d, &uint32 s, uint64 n) -> &uint32 {
+    $var: uint64 at <- c_wcslen(d);
+    $var: uint64 i <- 0;
+    $while (i < n && clib_wide_at(s, i) != 0) { *clib_wref(d, at + i) <- *clib_wref(s, i); i += 1; }
+    *clib_wref(d, at + i) <- 0;
+    $ret d;
+}
+$fn:"c_wcscat"(&uint32 d, &uint32 s) -> &uint32 {
+    c_wcpcpy(clib_wref(d, c_wcslen(d)), s);
+    $ret d;
+}
+$fn:"c_wcslcpy"(&uint32 d, &uint32 s, uint64 size) -> uint64 {
+    $var: uint64 len <- c_wcslen(s);
+    $if (size > 0) {
+        $var: uint64 i <- 0;
+        $while (i + 1 < size && i < len) { *clib_wref(d, i) <- *clib_wref(s, i); i += 1; }
+        *clib_wref(d, i) <- 0;
+    }
+    $ret len;
+}
+$fn:"c_wcslcat"(&uint32 d, &uint32 s, uint64 size) -> uint64 {
+    $var: uint64 at <- c_wcsnlen(d, size);
+    $if (at == size) { $ret size + c_wcslen(s); }
+    $ret at + c_wcslcpy(clib_wref(d, at), s, size - at);
+}
+
+$fn:"c_wcschrnul"(&uint32 s, uint32 wc) -> &uint32 {
+    $var: uint64 i <- 0;
+    $while (clib_wide_at(s, i) != 0 && *clib_wref(s, i) != wc) { i += 1; }
+    $ret clib_wref(s, i);
+}
+$fn:"c_wcschr"(&uint32 s, uint32 wc) -> &uint32 {
+    $var: &uint32 p <- c_wcschrnul(s, wc);
+    $if (*p != wc) { $ret clib_wnull(); }
+    $ret p;
+}
+$fn:"c_wcsrchr"(&uint32 s, uint32 wc) -> &uint32 {
+    $var: uint64 i <- c_wcslen(s) + 1;
+    $while (i > 0) {
+        i -= 1;
+        $if (*clib_wref(s, i) == wc) { $ret clib_wref(s, i); }
+    }
+    $ret clib_wnull();
+}
+$fn:"clib_win_set"(&uint32 set, uint32 wc) -> bool {
+    $var: uint64 i <- 0;
+    $while (clib_wide_at(set, i) != 0) {
+        $if (*clib_wref(set, i) == wc) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+$fn:"c_wcsspn"(&uint32 s, &uint32 accept) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (clib_wide_at(s, i) != 0 && clib_win_set(accept, *clib_wref(s, i))) { i += 1; }
+    $ret i;
+}
+$fn:"c_wcscspn"(&uint32 s, &uint32 reject) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (clib_wide_at(s, i) != 0 && !clib_win_set(reject, *clib_wref(s, i))) { i += 1; }
+    $ret i;
+}
+$fn:"c_wcspbrk"(&uint32 s, &uint32 accept) -> &uint32 {
+    $var: uint64 i <- c_wcscspn(s, accept);
+    $if (clib_wide_at(s, i) == 0) { $ret clib_wnull(); }
+    $ret clib_wref(s, i);
+}
+$fn:"c_wcsstr"(&uint32 hay, &uint32 needle) -> &uint32 {
+    $if (*needle == 0) { $ret hay; }
+    $var: uint64 i <- 0;
+    $while (clib_wide_at(hay, i) != 0) {
+        $var: uint64 j <- 0;
+        $while (clib_wide_at(needle, j) != 0 && clib_wide_at(hay, i + j) == clib_wide_at(needle, j)) { j += 1; }
+        $if (clib_wide_at(needle, j) == 0) { $ret clib_wref(hay, i); }
+        i += 1;
+    }
+    $ret clib_wnull();
+}
+$fn:"c_wcswcs"(&uint32 hay, &uint32 needle) -> &uint32 { $ret c_wcsstr(hay, needle); }
+# saveptr holds the address of the rest, 0 when nothing is left
+$fn:"c_wcstok"(&uint32 s, &uint32 delim, &uint64 saveptr) -> &uint32 {
+    $var: &uint32 p <- s;
+    $if ((p as uint64) == 0) {
+        $if (*saveptr == 0) { $ret clib_wnull(); }
+        p <- (*saveptr) as ptr as &uint32;
+    }
+    p <- clib_wref(p, c_wcsspn(p, delim));
+    $if (*p == 0) { *saveptr <- 0; $ret clib_wnull(); }
+    $var: uint64 end <- c_wcscspn(p, delim);
+    $if (clib_wide_at(p, end) == 0) {
+        *saveptr <- 0;
+    } $else {
+        *clib_wref(p, end) <- 0;
+        *saveptr <- (p as uint64) + (end + 1) * 4;
+    }
+    $ret p;
+}
+$fn:"c_wcsxfrm"(&uint32 d, &uint32 s, uint64 n) -> uint64 {
+    $var: uint64 len <- c_wcslen(s);
+    $if (len < n) { c_wcscpy(d, s); }
+    $ret len;
+}
+$fn:"c_wcsxfrm_l"(&uint32 d, &uint32 s, uint64 n, uint64 locale) -> uint64 { $ret c_wcsxfrm(d, s, n); }
+
+$fn:"c_wmemchr"(&uint32 s, uint32 wc, uint64 n) -> &uint32 {
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (*clib_wref(s, i) == wc) { $ret clib_wref(s, i); }
+        i += 1;
+    }
+    $ret clib_wnull();
+}
+$fn:"c_wmemcmp"(&uint32 a, &uint32 b, uint64 n) -> int32 {
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (*clib_wref(a, i) < *clib_wref(b, i)) { $ret 0 - 1; }
+        $if (*clib_wref(a, i) > *clib_wref(b, i)) { $ret 1; }
+        i += 1;
+    }
+    $ret 0;
+}
+$fn:"c_wmemmove"(&uint32 d, &uint32 s, uint64 n) -> &uint32 {
+    $if ((d as uint64) <= (s as uint64)) { $ret c_wmemcpy(d, s, n); }
+    $var: uint64 i <- n;
+    $while (i > 0) { i -= 1; *clib_wref(d, i) <- *clib_wref(s, i); }
+    $ret d;
+}
+$fn:"c_wmempcpy"(&uint32 d, &uint32 s, uint64 n) -> &uint32 {
+    c_wmemcpy(d, s, n);
+    $ret clib_wref(d, n);
+}
+$fn:"c_wmemset"(&uint32 s, uint32 wc, uint64 n) -> &uint32 {
+    $var: uint64 i <- 0;
+    $while (i < n) { *clib_wref(s, i) <- wc; i += 1; }
+    $ret s;
+}
+
+# columns taken by a character: -1 for a control character, 0 for NUL and combining marks, 2 for wide ones
+$fn:"c_wcwidth"(uint32 wc) -> int32 {
+    $if (wc == 0) { $ret 0; }
+    $if (wc < 32 || (wc >= 127 && wc < 160)) { $ret 0 - 1; }
+    $ret char32_display_width(wc) as int32;
+}
+$fn:"c_wcswidth"(&uint32 s, uint64 n) -> int32 {
+    $var: int32 total <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n && clib_wide_at(s, i) != 0) {
+        $var: int32 w <- c_wcwidth(*clib_wref(s, i));
+        $if (w < 0) { $ret 0 - 1; }
+        total <- total + w;
+        i += 1;
+    }
+    $ret total;
+}
+
+# ---------------------------------------------------------------- multibyte (UTF-8)
+# the conversion state is CMbState of clib: s0 holds the bits gathered so far, s1 the bytes still wanted (low byte)
+# and the length of the sequence (next byte). A zeroed state is the initial one.
+$fn:"c_mbsinit"(&CMbState st) -> int32 {
+    $if ((st.s1 & 255) == 0) { $ret 1; }
+    $ret 0;
+}
+# returns the bytes used by this call, 0 for the NUL character, CLIB_MB_INCOMPLETE after consuming all n bytes of an
+# unfinished character, or CLIB_MB_INVALID
+$fn:"c_mbrtowc"(&uint32 pwc, &uint8 s, uint64 n, &CMbState st) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint32 b <- (*clib_at(s, i)) as uint32;
+        i += 1;
+        $if ((st.s1 & 255) == 0) {
+            $if (b < 128) {
+                $if ((pwc as uint64) != 0) { *pwc <- b; }
+                $if (b == 0) { $ret 0; }
+                $ret i;
+            }
+            $if (b >= 194 && b <= 223) { st.s0 <- b & 31; st.s1 <- 1 | (2 <&s 8); }
+            $elif (b >= 224 && b <= 239) { st.s0 <- b & 15; st.s1 <- 2 | (3 <&s 8); }
+            $elif (b >= 240 && b <= 244) { st.s0 <- b & 7; st.s1 <- 3 | (4 <&s 8); }
+            $else { $ret CLIB_MB_INVALID; }
+        } $else {
+            $if ((b & 192) != 128) { st.s1 <- 0; $ret CLIB_MB_INVALID; }
+            st.s0 <- (st.s0 <&s 6) | (b & 63);
+            st.s1 <- st.s1 - 1;
+            $if ((st.s1 & 255) == 0) {
+                $var: uint32 v <- st.s0;
+                $var: uint32 least <- 128;
+                $if ((st.s1 >&s 8) == 3) { least <- 2048; }
+                $if ((st.s1 >&s 8) == 4) { least <- 65536; }
+                st.s1 <- 0;
+                $if (v < least || v > 1114111 || (v >= 55296 && v <= 57343)) { $ret CLIB_MB_INVALID; }
+                $if ((pwc as uint64) != 0) { *pwc <- v; }
+                $ret i;
+            }
+        }
+    }
+    $ret CLIB_MB_INCOMPLETE;
+}
+$fn:"c_mbrlen"(&uint8 s, uint64 n, &CMbState st) -> uint64 { $ret c_mbrtowc(clib_wnull(), s, n, st); }
+# writes at most 4 bytes
+$fn:"c_wcrtomb"(&uint8 s, uint32 wc, &CMbState st) -> uint64 {
+    st.s1 <- 0;
+    $if (wc < 128) { *s <- wc as uint8; $ret 1; }
+    $if (wc < 2048) {
+        *s <- (192 | (wc >&s 6)) as uint8;
+        *clib_at(s, 1) <- (128 | (wc & 63)) as uint8;
+        $ret 2;
+    }
+    $if (wc >= 55296 && wc <= 57343) { $ret CLIB_MB_INVALID; }
+    $if (wc < 65536) {
+        *s <- (224 | (wc >&s 12)) as uint8;
+        *clib_at(s, 1) <- (128 | ((wc >&s 6) & 63)) as uint8;
+        *clib_at(s, 2) <- (128 | (wc & 63)) as uint8;
+        $ret 3;
+    }
+    $if (wc > 1114111) { $ret CLIB_MB_INVALID; }
+    *s <- (240 | (wc >&s 18)) as uint8;
+    *clib_at(s, 1) <- (128 | ((wc >&s 12) & 63)) as uint8;
+    *clib_at(s, 2) <- (128 | ((wc >&s 6) & 63)) as uint8;
+    *clib_at(s, 3) <- (128 | (wc & 63)) as uint8;
+    $ret 4;
+}
+$fn:"c_btowc"(int32 c) -> uint32 {
+    $if (c >= 0 && c < 128) { $ret c as uint32; }
+    $ret C_WEOF;
+}
+$fn:"c_wctob"(uint32 wc) -> int32 {
+    $if (wc < 128) { $ret wc as int32; }
+    $ret 0 - 1;
+}
+# src holds the address of the next byte; it is set to 0 once the NUL has been converted. A null dst only counts.
+$fn:"c_mbsnrtowcs"(&uint32 dst, &uint64 src, uint64 nms, uint64 len, &CMbState st) -> uint64 {
+    $var: &uint8 s <- clib_ref(*src);
+    $var: uint64 used <- 0;
+    $var: uint64 out <- 0;
+    $var: uint32 wc <- 0;
+    $while (used < nms && ((dst as uint64) == 0 || out < len)) {
+        $var: uint64 r <- c_mbrtowc(&wc, clib_at(s, used), nms - used, st);
+        $if (r == CLIB_MB_INVALID) { $ret r; }
+        $if (r == CLIB_MB_INCOMPLETE) { used <- nms; $break; }
+        $if ((dst as uint64) != 0) { *clib_wref(dst, out) <- wc; }
+        $if (r == 0) {
+            $if ((dst as uint64) != 0) { *src <- 0; }
+            $ret out;
+        }
+        used += r;
+        out += 1;
+    }
+    $if ((dst as uint64) != 0) { *src <- (s as uint64) + used; }
+    $ret out;
+}
+$fn:"c_mbsrtowcs"(&uint32 dst, &uint64 src, uint64 len, &CMbState st) -> uint64 {
+    $ret c_mbsnrtowcs(dst, src, c_strlen(clib_ref(*src)) + 1, len, st);
+}
+$fn:"c_wcsnrtombs"(&uint8 dst, &uint64 src, uint64 nwc, uint64 len, &CMbState st) -> uint64 {
+    $var: &uint32 s <- (*src) as ptr as &uint32;
+    $var: Arr[uint8:4] buf;
+    $var: uint64 i <- 0;
+    $var: uint64 out <- 0;
+    $while (i < nwc) {
+        $var: uint64 r <- c_wcrtomb(&buf[0], *clib_wref(s, i), st);
+        $if (r == CLIB_MB_INVALID) { $ret r; }
+        $if ((dst as uint64) != 0) {
+            $if (out + r > len) { $break; }
+            $var: uint64 j <- 0;
+            $while (j < r) { *clib_at(dst, out + j) <- buf[j]; j += 1; }
+        }
+        $if (*clib_wref(s, i) == 0) {
+            $if ((dst as uint64) != 0) { *src <- 0; }
+            $ret out;
+        }
+        out += r;
+        i += 1;
+    }
+    $if ((dst as uint64) != 0) { *src <- (s as uint64) + i * 4; }
+    $ret out;
+}
+$fn:"c_wcsrtombs"(&uint8 dst, &uint64 src, uint64 len, &CMbState st) -> uint64 {
+    $var: &uint32 s <- (*src) as ptr as &uint32;
+    $ret c_wcsnrtombs(dst, src, c_wcslen(s) + 1, len, st);
+}
+# the <stdlib.h> forms: stateless, -1 on a bad or unfinished character
+$fn:"c_mbtowc"(&uint32 pwc, &uint8 s, uint64 n) -> int32 {
+    $if ((s as uint64) == 0) { $ret 0; }
+    $var: CMbState st <- CMbState { s0: 0, s1: 0 };
+    $var: uint64 r <- c_mbrtowc(pwc, s, n, &st);
+    $if (r == CLIB_MB_INVALID || r == CLIB_MB_INCOMPLETE) { $ret 0 - 1; }
+    $ret r as int32;
+}
+$fn:"c_mblen"(&uint8 s, uint64 n) -> int32 { $ret c_mbtowc(clib_wnull(), s, n); }
+$fn:"c_wctomb"(&uint8 s, uint32 wc) -> int32 {
+    $if ((s as uint64) == 0) { $ret 0; }
+    $var: CMbState st <- CMbState { s0: 0, s1: 0 };
+    $var: uint64 r <- c_wcrtomb(s, wc, &st);
+    $if (r == CLIB_MB_INVALID) { $ret 0 - 1; }
+    $ret r as int32;
+}
+$fn:"c_mbstowcs"(&uint32 dst, &uint8 src, uint64 n) -> uint64 {
+    $var: CMbState st <- CMbState { s0: 0, s1: 0 };
+    $var: uint64 p <- src as uint64;
+    $ret c_mbsrtowcs(dst, &p, n, &st);
+}
+$fn:"c_wcstombs"(&uint8 dst, &uint32 src, uint64 n) -> uint64 {
+    $var: CMbState st <- CMbState { s0: 0, s1: 0 };
+    $var: uint64 p <- src as uint64;
+    $ret c_wcsrtombs(dst, &p, n, &st);
+}
+
+# ---------------------------------------------------------------- wide integer parsing
+# the same rules as c_strtol; end receives the number of characters consumed (0 when there is no number), status 0,
+# 34 (ERANGE, the value is clamped) or 22 (EINVAL, bad base)
+$fn:"clib_wscan"(&uint32 s, int32 base, &uint64 neg, &uint64 mag, &uint64 over, &uint64 end) -> int32 {
+    *neg <- 0; *mag <- 0; *over <- 0; *end <- 0;
+    $if (base < 0 || base == 1 || base > 36) { $ret 22; }
+    $var: uint64 b <- base as uint64;
+    $var: uint64 i <- 0;
+    $while (clib_wide_at(s, i) == 32 || (clib_wide_at(s, i) >= 9 && clib_wide_at(s, i) <= 13)) { i += 1; }
+    $if (clib_wide_at(s, i) == '+' || clib_wide_at(s, i) == '-') {
+        $if (clib_wide_at(s, i) == '-') { *neg <- 1; }
+        i += 1;
+    }
+    $if (clib_wide_at(s, i) == '0') {
+        $var: uint64 mark <- clib_wfold(clib_wide_at(s, i + 1));
+        $if (mark == 'x' && (b == 0 || b == 16) && clib_wdigit(clib_wide_at(s, i + 2)) < 16) { b <- 16; i += 2; }
+        $elif (mark == 'b' && (b == 0 || b == 2) && clib_wdigit(clib_wide_at(s, i + 2)) < 2) { b <- 2; i += 2; }
+        $elif (b == 0) { b <- 8; }
+    }
+    $if (b == 0) { b <- 10; }
+    $loop {
+        $var: uint64 d <- clib_wdigit(clib_wide_at(s, i));
+        $if (d >= b) { $break; }
+        $if (*mag > (0xFFFFFFFFFFFFFFFF - d) // b) { *over <- 1; }
+        $if (*over == 0) { *mag <- *mag * b + d; }
+        i += 1;
+        *end <- i;
+    }
+    $ret 0;
+}
+$fn:"clib_wdigit"(uint64 c) -> uint64 {
+    $if (c >= '0' && c <= '9') { $ret c - '0'; }
+    $if (c >= 'a' && c <= 'z') { $ret c - 'a' + 10; }
+    $if (c >= 'A' && c <= 'Z') { $ret c - 'A' + 10; }
+    $ret 99;
+}
+$fn:"c_wcstoll"(&uint32 s, &uint64 end, int32 base, &int32 status) -> int64 {
+    $var: uint64 neg <- 0; $var: uint64 mag <- 0; $var: uint64 over <- 0; $var: uint64 used <- 0;
+    *status <- clib_wscan(s, base, &neg, &mag, &over, &used);
+    *end <- used;
+    $var: uint64 limit <- 0x7FFFFFFFFFFFFFFF + neg;
+    $if (over != 0 || mag > limit) { *status <- 34; mag <- limit; }
+    $if (neg != 0) {
+        $if (mag == 0x8000000000000000) { $ret 0 - 0x7FFFFFFFFFFFFFFF - 1; }
+        $ret 0 - (mag as int64);
+    }
+    $ret mag as int64;
+}
+$fn:"c_wcstoull"(&uint32 s, &uint64 end, int32 base, &int32 status) -> uint64 {
+    $var: uint64 neg <- 0; $var: uint64 mag <- 0; $var: uint64 over <- 0; $var: uint64 used <- 0;
+    *status <- clib_wscan(s, base, &neg, &mag, &over, &used);
+    *end <- used;
+    $if (over != 0) { *status <- 34; $ret 0xFFFFFFFFFFFFFFFF; }
+    $if (neg != 0 && mag != 0) { $ret (0xFFFFFFFFFFFFFFFF - mag) + 1; }
+    $ret mag;
+}
+$fn:"c_wcstol"(&uint32 s, &uint64 end, int32 base, &int32 status) -> int64 { $ret c_wcstoll(s, end, base, status); }
+$fn:"c_wcstoq"(&uint32 s, &uint64 end, int32 base, &int32 status) -> int64 { $ret c_wcstoll(s, end, base, status); }
+$fn:"c_wcstoul"(&uint32 s, &uint64 end, int32 base, &int32 status) -> uint64 { $ret c_wcstoull(s, end, base, status); }
+$fn:"c_wcstouq"(&uint32 s, &uint64 end, int32 base, &int32 status) -> uint64 { $ret c_wcstoull(s, end, base, status); }
+$fn:"c_wcstol_l"(&uint32 s, &uint64 end, int32 base, &int32 status, uint64 locale) -> int64 { $ret c_wcstoll(s, end, base, status); }
+$fn:"c_wcstoll_l"(&uint32 s, &uint64 end, int32 base, &int32 status, uint64 locale) -> int64 { $ret c_wcstoll(s, end, base, status); }
+$fn:"c_wcstoul_l"(&uint32 s, &uint64 end, int32 base, &int32 status, uint64 locale) -> uint64 { $ret c_wcstoull(s, end, base, status); }
+$fn:"c_wcstoull_l"(&uint32 s, &uint64 end, int32 base, &int32 status, uint64 locale) -> uint64 { $ret c_wcstoull(s, end, base, status); }

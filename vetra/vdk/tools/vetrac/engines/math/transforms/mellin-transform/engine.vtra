@@ -5,6 +5,9 @@ $lang: 6;
 $import: ../../core/vpi;
 $import: ../../../../lookups/math/transforms/mellin-transform/vpi;
 $import: ../../../../../../vre/vlib/_base/math/transforms/mellin-transform/vpi;
+$import: ../../../../../../vre/vlib/_base/math/numerical/complex_ops;
+$import: ../../../../../../vre/vlib/_base/math/numerical/quadrature;
+$import: ../../../../../../vre/vlib/_base/math/numerical/mellin;
 $import: ./config;
 $import: ./shadow;
 
@@ -152,6 +155,165 @@ $impl: MellEngine {
     $mtd: solve_inv_z_contour(Fz: $fn(Complex64) -> Complex64, n: int64, r: float64, m: uint64, tol: float64) -> QuadResult {
         $ret num_inv_z_contour_checked(Fz, n, r, m, tol);
     }
+
+    # --- numerical methods (engine_overlay.py) ---
+    # false when the strip is empty, Re s is outside it, or the two routes disagree
+    $mtd: solve_mellin(f: $fn(float64) -> float64, s: NCx, tol: float64, value: &NCx) -> bool {
+        $var: float64 alpha <- 0.0;
+        $var: float64 beta <- 0.0;
+        $var: float64 t_min <- 0.0;
+        $var: float64 t_max <- 0.0;
+        $if (!mellin_strip(f, &alpha, &beta)) { $ret false; }
+        $if (!mellin_log_range(s.re, alpha, beta, tol * 1.0e-2, &t_min, &t_max)) { $ret false; }
+        $if (!mellin_certified(f, s, t_min, t_max, tol, value)) { $ret false; }
+        $cslf.solved_count <- $cslf.solved_count + 1;
+        $ret true;
+    }
+
+    $mtd: mellin_strip(f: $fn(float64) -> float64, alpha: &float64, beta: &float64) -> bool {
+        $ret mellin_strip(f, alpha, beta);
+    }
+
+    $mtd: solve_mellin_log_trapezoid(f: $fn(float64) -> float64, s: NCx, t_min: float64, t_max: float64, h: float64) -> NCx {
+        $ret mellin_log_trapezoid(f, s, t_min, t_max, h);
+    }
+
+    $mtd: solve_mellin_fft(f: $fn(float64) -> float64, c: float64, t_min: float64, h: float64, n: uint64, out: &mut $list[NCx]) -> bool {
+        $ret mellin_log_fft(f, c, t_min, h, n, out);
+    }
+
+    $mtd: solve_mellin_exp_sinh(f: $fn(float64) -> float64, s: NCx, h: float64) -> NCx {
+        $ret mellin_exp_sinh(f, s, h);
+    }
+
+    $mtd: solve_mellin_exp_exp(f: $fn(float64) -> float64, s: NCx, h: float64) -> NCx {
+        $ret mellin_exp_exp(f, s, h);
+    }
+
+    $mtd: solve_mellin_sinc(f: $fn(float64) -> float64, s: NCx, d: float64, a: float64, n: uint64) -> NCx {
+        $ret mellin_sinc(f, s, d, a, n);
+    }
+
+    $mtd: solve_mellin_gauss_laguerre(g: $fn(float64) -> float64, s: float64, n: uint64) -> float64 {
+        $ret mellin_gauss_laguerre(g, s, n);
+    }
+
+    $mtd: solve_mellin_gauss_jacobi(f: $fn(float64) -> float64, s: float64, a0: float64, ainf: float64, n: uint64) -> float64 {
+        $ret mellin_gauss_jacobi_split(f, s, a0, ainf, n);
+    }
+
+    $mtd: solve_mellin_adaptive(f: $fn(float64) -> float64, a: float64, b: float64, tol: float64, max_panels: uint64, err: &float64) -> float64 {
+        $ret nq_adaptive(f, a, b, tol, max_panels, err);
+    }
+
+    $mtd: mellin_tail(c: float64, b: float64, big_x: float64, s: NCx) -> NCx {
+        $ret mellin_algebraic_tail(c, b, big_x, s);
+    }
+
+    $mtd: mellin_limit(i1: float64, i2: float64, i4: float64) -> float64 {
+        $ret mellin_richardson_limit(i1, i2, i4);
+    }
+
+    $mtd: solve_mellin_monte_carlo(samples: &$list[float64], z: float64, s: float64, std_err: &float64) -> float64 {
+        $ret mellin_monte_carlo(samples, z, s, std_err);
+    }
+
+    $mtd: solve_mellin_continued(f: $fn(float64) -> float64, c: &$list[float64], a: &$list[float64], s: NCx, t_min: float64, t_max: float64, h: float64) -> NCx {
+        $ret mellin_continued(f, c, a, s, t_min, t_max, h);
+    }
+
+    $mtd: solve_mellin_piecewise(knots: &$list[float64], c: &$list[float64], a: &$list[float64], s: NCx) -> NCx {
+        $ret mellin_piecewise_power(knots, c, a, s);
+    }
+
+    $mtd: solve_mellin_exponential_sum(a: &$list[float64], b: &$list[float64], s: NCx) -> NCx {
+        $ret mellin_exponential_sum(a, b, s);
+    }
+
+    $mtd: solve_meijer_g_line(a: &$list[float64], b: &$list[float64], m: uint64, n: uint64, x: float64, c: float64, h: float64, eps: float64) -> NCx {
+        $ret meijer_g_line(a, b, m, n, x, c, h, eps);
+    }
+
+    $mtd: solve_meijer_g_residues(a: &$list[float64], b: &$list[float64], m: uint64, n: uint64, x: float64, terms: uint64) -> float64 {
+        $ret meijer_g_residues(a, b, m, n, x, terms);
+    }
+
+    $mtd: solve_barnes_lemma(a: NCx, b: NCx, c: NCx, d: NCx) -> NCx {
+        $ret barnes_first_lemma(a, b, c, d);
+    }
+
+    $mtd: solve_pole_expansion(s0: &$list[float64], r1: &$list[float64], r2: &$list[float64], lambda: float64) -> float64 {
+        $ret mellin_pole_expansion(s0, r1, r2, lambda);
+    }
+
+    $mtd: solve_harmonic_sum(f: $fn(float64) -> float64, lambda: $fn(uint64) -> float64, mu: $fn(uint64) -> float64, x: float64, max_terms: uint64) -> float64 {
+        $ret mellin_harmonic_sum(f, lambda, mu, x, max_terms);
+    }
+
+    $mtd: solve_mellin_convolution(f: $fn(float64) -> float64, g: $fn(float64) -> float64, t_min: float64, h: float64, n: uint64, out: &mut $list[float64]) -> bool {
+        $ret mellin_convolution(f, g, t_min, h, n, out);
+    }
+
+    $mtd: solve_hadamard_integral(f: $fn(float64) -> float64, order: float64, a: float64, x: float64, n: uint64) -> float64 {
+        $ret hadamard_integral(f, order, a, x, n);
+    }
+
+    $mtd: wiener_hopf_index(k_values: &$list[NCx]) -> int64 {
+        $ret mellin_wiener_hopf_index(k_values);
+    }
+
+    $mtd: resample_log_polar(img: &$list[float64], side: uint64, r_min: float64, r_max: float64, out_side: uint64, out: &mut $list[float64]) -> bool {
+        $ret log_polar(img, side, r_min, r_max, out_side, out);
+    }
+
+    $mtd: solve_shift(a: &$list[float64], b: &$list[float64], side: uint64, dx: &float64, dy: &float64) -> bool {
+        $ret phase_correlation(a, b, side, dx, dy);
+    }
+
+    $mtd: solve_registration(a: &$list[float64], b: &$list[float64], side: uint64, angle: &float64, scale: &float64) -> bool {
+        $ret fourier_mellin_register(a, b, side, angle, scale);
+    }
+
+    $mtd: solve_mellin_samples(x: &$list[float64], f: &$list[float64], s: NCx) -> NCx {
+        $ret mellin_from_samples(x, f, s);
+    }
+
+    $mtd: solve_moment(x: &$list[float64], s: float64, rel_err: &float64) -> float64 {
+        $ret mellin_moment_estimate(x, s, rel_err);
+    }
+
+    $mtd: smooth_samples(g: &$list[float64], alpha: float64, out: &mut $list[float64]) -> bool {
+        $ret mellin_smooth(g, alpha, out);
+    }
+
+    $mtd: solve_inv_mellin_line(big_f: $fn(NCx) -> NCx, x: float64, c: float64, h: float64, w_max: float64, sigma: bool) -> NCx {
+        $ret mellin_inverse_line(big_f, x, c, h, w_max, sigma);
+    }
+
+    $mtd: solve_inv_mellin_talbot(big_f: $fn(NCx) -> NCx, x: float64, c0: float64, n: uint64) -> float64 {
+        $ret mellin_inverse_talbot(big_f, x, c0, n);
+    }
+
+    $mtd: solve_inv_mellin_residues(poles: &$list[NCx], residues: &$list[NCx], x: float64) -> NCx {
+        $ret mellin_inverse_residues(poles, residues, x);
+    }
+
+    $mtd: solve_perron(dirichlet: $fn(NCx) -> NCx, x: float64, c: float64, big_t: float64, h: float64, order: uint64) -> float64 {
+        $ret perron_sum(dirichlet, x, c, big_t, h, order);
+    }
+
+    $mtd: solve_perron_smoothed(dirichlet: $fn(NCx) -> NCx, x: float64, c: float64, h: float64) -> float64 {
+        $ret perron_smoothed(dirichlet, x, c, h);
+    }
+
+    $mtd: solve_chebyshev_psi(x: float64, zero_t: &$list[float64]) -> float64 {
+        $ret chebyshev_psi_explicit(x, zero_t);
+    }
+
+    $mtd: solve_zeta(s: NCx, n: uint64) -> NCx {
+        $ret zeta_borwein(s, n);
+    }
+
 }
 
 $export: $all;

@@ -1,0 +1,76 @@
+$lang: 6;
+# s09_elu_adaptive.vtra : survey 2402.09092, sections 4.2.36 to 4.2.57.
+
+$import: ./common;
+$import: ../../../../../../_base/container/math/piecewise/piecewise;
+
+# 4.2.36 rectified linear tanh (a -1.5, b 0)
+$fn: act_reltanh(x: float64, a: float64, b: float64) -> float64 {
+    $if (x <= a) { $var: float64 t <- act_th(a); $ret (1.0 - t * t) * (x - a) + t; }
+    $if (x >= b) { $var: float64 t <- act_th(b); $ret (1.0 - t * t) * (x - b) + t; }
+    $ret act_th(x);
+}
+# 4.2.37 bendable linear unit (a in [-1, 1]), 4.2.38 rectified BLU
+$fn: act_blu(x: float64, a: float64) -> float64 { $ret a * (sqrt(x * x + 1.0) - 1.0) + x; }
+$fn: act_reblu(x: float64, a: float64) -> float64 { $if (x > 0.0) { $ret act_blu(x, a); } $ret 0.0; }
+# 4.2.39 DELU
+$fn: act_delu(x: float64, a: float64) -> float64 { $if (x >= 0.0) { $ret (a + 0.5) * x + fabs(act_exp(-x) - 1.0); } $ret x * act_sigm(x); }
+# 4.2.40 soft clipping mish (a 1; learnable start 0.25), 4.2.41 soft clipping swish
+$fn: act_sc_mish(x: float64, a: float64) -> float64 { $ret act_max(0.0, x * act_th(act_softplus1(a * x))); }
+$fn: act_sc_swish(x: float64) -> float64 { $ret act_max(0.0, x * act_sigm(x)); }
+# 4.2.42 parametric swish (a 1, b 1, c 0); R_S is the a = 1 case
+$fn: act_p_swish(x: float64, a: float64, b: float64, c: float64) -> float64 { $if (x <= c) { $ret a * x * act_sigm(b * x); } $ret x; }
+$fn: act_r_s(x: float64, b: float64, c: float64) -> float64 { $ret act_p_swish(x, 1.0, b, c); }
+# 4.2.43 parametric ELU: with an independent slope c, and the differentiable form c = a / b
+$fn: act_pelu_free(x: float64, a: float64, b: float64, c: float64) -> float64 { $if (x >= 0.0) { $ret c * x; } $ret a * (act_exp(x / b) - 1.0); }
+$fn: act_pelu(x: float64, a: float64, b: float64) -> float64 { $ret act_pelu_free(x, a, b, a / b); }
+# 4.2.44 extended ELU: b c = exp(a c) - 1
+$fn: act_edelu(x: float64, a: float64, b: float64, c: float64) -> float64 { $if (x >= c) { $ret x; } $ret (act_exp(a * x) - 1.0) / b; }
+# 4.2.45 mixtures. LReLU slope x / lrelu_a, ELU parameter 1
+$fn: act_mix_lrelu_elu(x: float64, a: float64, lrelu_a: float64) -> float64 {
+    $var: float64 l <- x;
+    $var: float64 e <- x;
+    $if (x < 0.0) { l <- x / lrelu_a; e <- act_exp(x) - 1.0; }
+    $ret a * l + (1.0 - a) * e;
+}
+$fn: act_mix_prelu_pelu(x: float64, a: float64, prelu_a: float64, pelu_a: float64, pelu_b: float64) -> float64 {
+    $var: float64 g <- act_sigm(a * x);
+    $var: float64 p <- x;
+    $if (x < 0.0) { p <- x / prelu_a; }
+    $ret g * p + (1.0 - g) * act_pelu(x, pelu_a, pelu_b);
+}
+# 4.2.46 fast ELU and 4.2.47 P+FELU: 2^(x / ln 2) computed as a power of two
+$fn: act_felu(x: float64, a: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret a * (act_pow(2.0, x / 0.6931471805599453) - 1.0); }
+$fn: act_p_felu(x: float64, a: float64, b: float64) -> float64 { $ret act_felu(x, a) + b; }
+# 4.2.48 multiple parametric ELU
+$fn: act_mpelu(x: float64, a: float64, b: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret a * (act_exp(b * x) - 1.0); }
+# 4.2.49 P-E2-ReLU (a 0.4, b 0.3), P-E2-Id and P-E2-ReLU-1 (a 0.5)
+$fn: act_elu_one(x: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret act_exp(x) - 1.0; }
+$fn: act_pe2_relu(x: float64, a: float64, b: float64) -> float64 { $ret a * act_max(x, 0.0) + b * act_elu_one(x) + (1.0 - a - b) * -act_elu_one(-x); }
+$fn: act_pe2_id(x: float64, a: float64) -> float64 { $ret a * x + (1.0 - a) * (act_elu_one(x) - act_elu_one(-x)); }
+$fn: act_pe2_relu1(x: float64, a: float64) -> float64 { $ret a * act_max(x, 0.0) + (1.0 - a) * (act_elu_one(x) - act_elu_one(-x)); }
+# 4.2.50 soft exponential
+$fn: act_soft_exponential(x: float64, a: float64) -> float64 {
+    $if (a > 0.0) { $ret (act_exp(a * x) - 1.0) / a + a; }
+    $if (a == 0.0) { $ret x; }
+    $ret -act_log(1.0 - a * (x + a)) / a;
+}
+# 4.2.51 CELU, 4.2.52 ErfReLU
+$fn: act_celu(x: float64, a: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret a * (act_exp(x / a) - 1.0); }
+$fn: act_erf_relu(x: float64, a: float64) -> float64 { $if (x >= 0.0) { $ret x; } $ret a * act_erf(x); }
+# 4.2.53 parametric SELU, 4.2.54 leaky, 4.2.55 with reposition parameter
+$fn: act_lpselu_rp(x: float64, a: float64, b: float64, c: float64, m: float64) -> float64 {
+    $if (x >= 0.0) { $ret a * x + m; }
+    $ret a * b * (act_exp(x) - 1.0) + c * x + m;
+}
+$fn: act_pselu(x: float64, a: float64, b: float64) -> float64 { $ret act_lpselu_rp(x, a, b, 0.0, 0.0); }
+$fn: act_lpselu(x: float64, a: float64, b: float64, c: float64) -> float64 { $ret act_lpselu_rp(x, a, b, c, 0.0); }
+# 4.2.56 shifted ELU family
+$fn: act_shelu(x: float64, a: float64, b: float64) -> float64 { $if (x + b >= 0.0) { $ret x + b; } $ret a * (act_exp(x + b) - 1.0); }
+$fn: act_svelu(x: float64, a: float64, b: float64) -> float64 { $if (x >= 0.0) { $ret x + b; } $ret a * (act_exp(x) - 1.0) + b; }
+$fn: act_pshelu(x: float64, a: float64, b: float64, c: float64) -> float64 { $ret act_pelu(x + c, a, b); }
+$fn: act_psvelu(x: float64, a: float64, b: float64, c: float64) -> float64 { $ret act_pelu(x, a, b) + c; }
+# 4.2.57 tunable swish
+$fn: act_t_swish(x: float64, a: float64, b: float64, c: float64) -> float64 { $if (x >= c) { $ret x; } $ret a * x * act_sigm(b * x); }
+
+$export: $all;

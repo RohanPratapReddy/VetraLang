@@ -1,0 +1,97 @@
+$lang: 6;
+# s06_shapes.vtra : survey 2402.09092, sections 3.8.11 to 3.37.
+
+$import: ./common;
+$import: ../../../../../../_base/container/math/piecewise/piecewise;
+
+$fn: act_cosh(x: float64) -> float64 { $ret 0.5 * (act_exp(x) + act_exp(-x)); }
+$fn: act_sinh(x: float64) -> float64 { $ret 0.5 * (act_exp(x) - act_exp(-x)); }
+# 3.8.11 modified Elliott
+$fn: act_mef(x: float64) -> float64 { $ret x / sqrt(1.0 + x * x) + 0.5; }
+# 3.9 square root activation and S-shaped activation
+$fn: act_sqrt_af(x: float64) -> float64 { $if (x >= 0.0) { $ret sqrt(x); } $ret -sqrt(-x); }
+$fn: act_ssaf(x: float64, a: float64) -> float64 { $if (x >= 0.0) { $ret sqrt(2.0 * a * x); } $ret -sqrt(-2.0 * a * x); }
+# 3.10 bent identity, 3.11 Mishra
+$fn: act_bent_identity(x: float64) -> float64 { $ret (sqrt(x * x + 1.0) - 1.0) / 2.0 + x; }
+$fn: act_mishra(x: float64) -> float64 { $var: float64 u <- x / (1.0 + fabs(x)); $ret 0.5 * u * u + 0.5 * u; }
+# 3.12 Saha-Bora (k 0.98, alpha 0.5), for x in [0, 1]
+$fn: act_sbaf(x: float64, k: float64, alpha: float64) -> float64 { $ret 1.0 / (1.0 + k * act_pow(x, alpha) * act_pow(1.0 - x, 1.0 - alpha)); }
+# 3.13 logarithmic activation (symlog), 3.14 symexp
+$fn: act_laf(x: float64) -> float64 { $if (x >= 0.0) { $ret act_log(x + 1.0); } $ret -act_log(1.0 - x); }
+$fn: act_symexp(x: float64) -> float64 { $ret act_sgn(x) * (act_exp(fabs(x)) - 1.0); }
+# 3.15 scaled polynomial constant unit; a > 0, b in (0, 1), c > 0, d >= 1
+$fn: act_spocu_r(x: float64) -> float64 { $var: float64 x3 <- x * x * x; $ret x3 * (x3 * x * x - 2.0 * x3 * x + 2.0); }
+$fn: act_spocu_h(x: float64, d: float64) -> float64 { $if (x >= d) { $ret act_spocu_r(d); } $if (x >= 0.0) { $ret act_spocu_r(x); } $ret x; }
+$fn: act_spocu(x: float64, a: float64, b: float64, c: float64, d: float64) -> float64 { $ret a * act_spocu_h(x / c + b, d) - a * act_spocu_h(b, d); }
+# 3.16 polynomial universal activation function
+$fn: act_puaf(x: float64, a: float64, b: float64, c: float64) -> float64 {
+    $if (x > c) { $ret act_pow(x, a); }
+    $if (x < -c) { $ret 0.0; }
+    $var: float64 p <- act_pow(c + x, b);
+    $ret act_pow(x, a) * p / (p + act_pow(c - x, b));
+}
+# 3.17 softplus, 3.18 parametric softplus (a 1.5, b ln 2), 3.18.1 Soft++ (a 1, b 2)
+$fn: act_softplus(x: float64) -> float64 { $ret act_softplus1(x); }
+$fn: act_psoftplus(x: float64, a: float64, b: float64) -> float64 { $ret a * (act_softplus1(x) - b); }
+$fn: act_softpp(x: float64, a: float64, b: float64) -> float64 { $ret act_softplus1(a * x) + x / b - act_log(2.0); }
+# 3.19 rand softplus: a comes from the noise level of the layer input
+$fn: act_rsp(x: float64, a: float64) -> float64 { $ret (1.0 - a) * act_max(0.0, x) + a * act_softplus1(x); }
+# 3.20 Aranda-Ordaz, a > 0
+$fn: act_aranda_ordaz(x: float64, a: float64) -> float64 { $ret 1.0 - act_pow(1.0 + a * act_exp(x), -1.0 / a); }
+# 3.21 bi-firing
+$fn: act_bfire_pw(a: float64) -> PiecewiseF64 {
+    $var: PiecewiseF64 pw <- act_pw_new();
+    pw.add_arm(act_pw_below(-a, false), PiecewiseArm::linear(-a / 2.0, -1.0, 1));
+    pw.add_arm(act_pw_between(-a, a, true, true), PiecewiseArm::poly3(0.0, 0.0, 0.5 / a, 0.0, 2));
+    pw.add_arm(act_pw_above(a, false), PiecewiseArm::linear(-a / 2.0, 1.0, 3));
+    $ret pw;
+}
+$fn: act_bfire(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_bfire_pw(a); $ret act_pw_eval(&pw, x); }
+# 3.22 bounded bi-firing
+$fn: act_bbfire_pw(a: float64, b: float64) -> PiecewiseF64 {
+    $var: float64 t <- b + a / 2.0;
+    $var: PiecewiseF64 pw <- act_pw_new();
+    pw.add_arm(act_pw_below(-t, false), PiecewiseArm::constant(b, 1));
+    pw.add_arm(act_pw_between(-t, -a, true, false), PiecewiseArm::linear(-a / 2.0, -1.0, 2));
+    pw.add_arm(act_pw_between(-a, a, true, true), PiecewiseArm::poly3(0.0, 0.0, 0.5 / a, 0.0, 3));
+    pw.add_arm(act_pw_between(a, t, false, true), PiecewiseArm::linear(-a / 2.0, 1.0, 4));
+    pw.add_arm(act_pw_above(t, false), PiecewiseArm::constant(b, 5));
+    $ret pw;
+}
+$fn: act_bbfire(x: float64, a: float64, b: float64) -> float64 { $var: PiecewiseF64 pw <- act_bbfire_pw(a, b); $ret act_pw_eval(&pw, x); }
+# 3.23 piecewise Mexican hat (a 4)
+$fn: act_pmaf(x: float64, a: float64) -> float64 {
+    $var: float64 u <- x - a;
+    $if (x < 0.0) { u <- x + a; }
+    $ret 2.0 / sqrt(3.0) * act_pow(ACT_PI, -0.25) * (1.0 - u * u) * act_exp(-u * u / 2.0);
+}
+# 3.24 piecewise radial basis function (a 3, b 1)
+$fn: act_prbf(x: float64, a: float64, b: float64) -> float64 {
+    $var: float64 u <- x;
+    $if (x >= a) { u <- x - 2.0 * a; }
+    $if (x <= -a) { u <- x + 2.0 * a; }
+    $ret act_exp(-(u * u) / (b * b));
+}
+# 3.25 comb-H-sine, 3.26 modified arcsinh, 3.27 hyper-sinh, 3.28 arctid
+$fn: act_comb_h_sine(x: float64, a: float64) -> float64 { $ret act_sinh(a * x) + act_asinh(a * x); }
+$fn: act_m_arcsinh(x: float64) -> float64 { $ret act_asinh(x) * sqrt(fabs(x)) / 12.0; }
+$fn: act_hyper_sinh(x: float64) -> float64 { $if (x > 0.0) { $ret act_sinh(x) / 3.0; } $ret x * x * x / 4.0; }
+$fn: act_arctid(x: float64) -> float64 { $var: float64 t <- act_atan(x); $ret t * t - x; }
+# 3.29 sine, 3.30 cosine, 3.31 cosid, 3.32 sinp
+$fn: act_sine_pi(x: float64) -> float64 { $ret act_sin(ACT_PI * x); }
+$fn: act_sine(x: float64) -> float64 { $ret act_sin(x); }
+$fn: act_scaled_sine(x: float64, a: float64) -> float64 { $ret 0.5 * act_sin(a * x) + 0.3; }
+$fn: act_cosine_af(x: float64) -> float64 { $ret 1.0 - act_cos(x); }
+$fn: act_cosid(x: float64) -> float64 { $ret act_cos(x) - x; }
+$fn: act_sinp(x: float64, a: float64) -> float64 { $ret act_sin(x) - a * x; }
+# 3.33 growing cosine unit, 3.34 amplifying sine unit
+$fn: act_gcu(x: float64) -> float64 { $ret x * act_cos(x); }
+$fn: act_asu(x: float64) -> float64 { $ret x * act_sin(x); }
+# 3.35 sinc (1 at zero) and shifted sine unit, 3.36 decaying sine unit
+$fn: act_sinc(x: float64) -> float64 { $if (x == 0.0) { $ret 1.0; } $ret act_sin(ACT_PI * x) / (ACT_PI * x); }
+$fn: act_ssu(x: float64) -> float64 { $ret ACT_PI * act_sinc(x - ACT_PI); }
+$fn: act_dsu(x: float64) -> float64 { $ret ACT_PI / 2.0 * (act_sinc(x - ACT_PI) - act_sinc(x + ACT_PI)); }
+# 3.37 hyperbolic cosine linearized squashing function
+$fn: act_hclsh(x: float64) -> float64 { $if (x >= 0.0) { $ret act_log(act_cosh(x) + x * act_cosh(x / 2.0)); } $ret act_log(act_cosh(x)) + x; }
+
+$export: $all;

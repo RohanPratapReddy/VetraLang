@@ -1,0 +1,91 @@
+$lang: 6;
+# ctype_wide.vtra : the rest of <wctype.h> and the locale forms of <ctype.h>. Only the C locale exists, so the sets are
+# the ASCII ones (as for c_iswalpha) and the locale handle of the *_l forms selects nothing.
+$import: ./ctype;
+$fn:"c_iswalnum"(uint32 wc) -> bool { $ret wc < 128 && c_isalnum(wc as int32); }
+$fn:"c_iswblank"(uint32 wc) -> bool { $ret wc < 128 && c_isblank(wc as int32); }
+$fn:"c_iswcntrl"(uint32 wc) -> bool { $ret wc < 128 && c_iscntrl(wc as int32); }
+$fn:"c_iswgraph"(uint32 wc) -> bool { $ret wc < 128 && c_isgraph(wc as int32); }
+$fn:"c_iswlower"(uint32 wc) -> bool { $ret wc < 128 && c_islower(wc as int32); }
+$fn:"c_iswprint"(uint32 wc) -> bool { $ret wc < 128 && c_isprint(wc as int32); }
+$fn:"c_iswpunct"(uint32 wc) -> bool { $ret wc < 128 && c_ispunct(wc as int32); }
+$fn:"c_iswupper"(uint32 wc) -> bool { $ret wc < 128 && c_isupper(wc as int32); }
+$fn:"c_iswxdigit"(uint32 wc) -> bool { $ret wc < 128 && c_isxdigit(wc as int32); }
+
+$fn:"c_isalnum_l"(int32 ch, uint64 locale) -> bool { $ret c_isalnum(ch); }
+$fn:"c_isalpha_l"(int32 ch, uint64 locale) -> bool { $ret c_isalpha(ch); }
+$fn:"c_isascii_l"(int32 ch, uint64 locale) -> bool { $ret c_isascii(ch); }
+$fn:"c_isblank_l"(int32 ch, uint64 locale) -> bool { $ret c_isblank(ch); }
+$fn:"c_iscntrl_l"(int32 ch, uint64 locale) -> bool { $ret c_iscntrl(ch); }
+$fn:"c_isdigit_l"(int32 ch, uint64 locale) -> bool { $ret c_isdigit(ch); }
+$fn:"c_isgraph_l"(int32 ch, uint64 locale) -> bool { $ret c_isgraph(ch); }
+$fn:"c_islower_l"(int32 ch, uint64 locale) -> bool { $ret c_islower(ch); }
+$fn:"c_isprint_l"(int32 ch, uint64 locale) -> bool { $ret c_isprint(ch); }
+$fn:"c_ispunct_l"(int32 ch, uint64 locale) -> bool { $ret c_ispunct(ch); }
+$fn:"c_isspace_l"(int32 ch, uint64 locale) -> bool { $ret c_isspace(ch); }
+$fn:"c_isupper_l"(int32 ch, uint64 locale) -> bool { $ret c_isupper(ch); }
+$fn:"c_isxdigit_l"(int32 ch, uint64 locale) -> bool { $ret c_isxdigit(ch); }
+$fn:"c_toascii_l"(int32 ch, uint64 locale) -> int32 { $ret c_toascii(ch); }
+$fn:"c_tolower_l"(int32 ch, uint64 locale) -> int32 { $ret c_tolower(ch); }
+$fn:"c_toupper_l"(int32 ch, uint64 locale) -> int32 { $ret c_toupper(ch); }
+$fn:"c_iswalnum_l"(uint32 wc, uint64 locale) -> bool { $ret c_iswalnum(wc); }
+$fn:"c_iswalpha_l"(uint32 wc, uint64 locale) -> bool { $ret c_iswalpha(wc); }
+$fn:"c_iswblank_l"(uint32 wc, uint64 locale) -> bool { $ret c_iswblank(wc); }
+$fn:"c_iswcntrl_l"(uint32 wc, uint64 locale) -> bool { $ret c_iswcntrl(wc); }
+$fn:"c_iswdigit_l"(uint32 wc, uint64 locale) -> bool { $ret c_iswdigit(wc); }
+$fn:"c_iswgraph_l"(uint32 wc, uint64 locale) -> bool { $ret c_iswgraph(wc); }
+$fn:"c_iswlower_l"(uint32 wc, uint64 locale) -> bool { $ret c_iswlower(wc); }
+$fn:"c_iswprint_l"(uint32 wc, uint64 locale) -> bool { $ret c_iswprint(wc); }
+$fn:"c_iswpunct_l"(uint32 wc, uint64 locale) -> bool { $ret c_iswpunct(wc); }
+$fn:"c_iswspace_l"(uint32 wc, uint64 locale) -> bool { $ret c_iswspace(wc); }
+$fn:"c_iswupper_l"(uint32 wc, uint64 locale) -> bool { $ret c_iswupper(wc); }
+$fn:"c_iswxdigit_l"(uint32 wc, uint64 locale) -> bool { $ret c_iswxdigit(wc); }
+$fn:"c_towlower_l"(uint32 wc, uint64 locale) -> uint32 { $ret c_towlower(wc); }
+$fn:"c_towupper_l"(uint32 wc, uint64 locale) -> uint32 { $ret c_towupper(wc); }
+
+# a class handle is the position of its name below, starting at 1; 0 is no class
+$fn:"c_wctype"(str name) -> uint64 {
+    $if (name == "alnum") { $ret 1; }
+    $if (name == "alpha") { $ret 2; }
+    $if (name == "blank") { $ret 3; }
+    $if (name == "cntrl") { $ret 4; }
+    $if (name == "digit") { $ret 5; }
+    $if (name == "graph") { $ret 6; }
+    $if (name == "lower") { $ret 7; }
+    $if (name == "print") { $ret 8; }
+    $if (name == "punct") { $ret 9; }
+    $if (name == "space") { $ret 10; }
+    $if (name == "upper") { $ret 11; }
+    $if (name == "xdigit") { $ret 12; }
+    $ret 0;
+}
+$fn:"c_iswctype"(uint32 wc, uint64 class) -> bool {
+    $if (class == 1) { $ret c_iswalnum(wc); }
+    $if (class == 2) { $ret c_iswalpha(wc); }
+    $if (class == 3) { $ret c_iswblank(wc); }
+    $if (class == 4) { $ret c_iswcntrl(wc); }
+    $if (class == 5) { $ret c_iswdigit(wc); }
+    $if (class == 6) { $ret c_iswgraph(wc); }
+    $if (class == 7) { $ret c_iswlower(wc); }
+    $if (class == 8) { $ret c_iswprint(wc); }
+    $if (class == 9) { $ret c_iswpunct(wc); }
+    $if (class == 10) { $ret c_iswspace(wc); }
+    $if (class == 11) { $ret c_iswupper(wc); }
+    $if (class == 12) { $ret c_iswxdigit(wc); }
+    $ret false;
+}
+# a mapping handle: 1 tolower, 2 toupper, 0 none
+$fn:"c_wctrans"(str name) -> uint64 {
+    $if (name == "tolower") { $ret 1; }
+    $if (name == "toupper") { $ret 2; }
+    $ret 0;
+}
+$fn:"c_towctrans"(uint32 wc, uint64 mapping) -> uint32 {
+    $if (mapping == 1) { $ret c_towlower(wc); }
+    $if (mapping == 2) { $ret c_towupper(wc); }
+    $ret wc;
+}
+$fn:"c_wctype_l"(str name, uint64 locale) -> uint64 { $ret c_wctype(name); }
+$fn:"c_iswctype_l"(uint32 wc, uint64 class, uint64 locale) -> bool { $ret c_iswctype(wc, class); }
+$fn:"c_wctrans_l"(str name, uint64 locale) -> uint64 { $ret c_wctrans(name); }
+$fn:"c_towctrans_l"(uint32 wc, uint64 mapping, uint64 locale) -> uint32 { $ret c_towctrans(wc, mapping); }

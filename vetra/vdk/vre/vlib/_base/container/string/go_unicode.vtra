@@ -1,0 +1,244 @@
+$lang: 6;
+# go_unicode.vtra : the Go `unicode`, `unicode/utf8` and `unicode/utf16` packages. A rune is a uint32 scalar.
+# The unicode_is_* predicates follow the tables of ./string.
+$import: ./string;
+$import: ./code_units;
+
+$const: uint32 UTF8_RUNE_ERROR <- 65533;
+
+# ---------------------------------------------------------------- unicode
+$fn: unicode_is_control(r: uint32) -> bool { $ret char32_is_control(r); }
+# general category Nd (Unicode 16.0.0): every block is ten characters, listed by its zero
+$fn: unicode_is_digit(r: uint32) -> bool {
+    $if (r < 128) { $ret r >= 48 && r <= 57; }
+    $const: Arr[uint32:75] zeros <- [1632, 1776, 1984, 2406, 2534, 2662, 2790, 2918, 3046, 3174, 3302, 3430, 3558, 3664, 3792, 3872, 4160, 4240, 6112, 6160, 6470, 6608, 6784, 6800, 6992, 7088, 7232, 7248, 42528, 43216, 43264, 43472, 43504, 43600, 44016, 65296, 66720, 68912, 68928, 69734, 69872, 69942, 70096, 70384, 70736, 70864, 71248, 71360, 71376, 71386, 71472, 71904, 72016, 72688, 72784, 73040, 73120, 73552, 90416, 92768, 92864, 93008, 93552, 118000, 120782, 120792, 120802, 120812, 120822, 123200, 123632, 124144, 124401, 125264, 130032];
+    $var: uint64 i <- 0;
+    $while (i < 75 && zeros[i] <= r) {
+        $if (r < zeros[i] + 10) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: unicode_is_letter(r: uint32) -> bool { $ret char32_is_alphabetic(r); }
+$fn: unicode_is_lower(r: uint32) -> bool { $ret char32_is_lowercase(r); }
+$fn: unicode_is_upper(r: uint32) -> bool { $ret char32_is_uppercase(r); }
+$fn: unicode_is_title(r: uint32) -> bool {
+    $if (r == 453 || r == 456 || r == 459 || r == 498) { $ret true; }
+    $if (r >= 8072 && r <= 8111) { $ret (r & 8) != 0; }
+    $ret r == 8124 || r == 8140 || r == 8188;
+}
+$fn: unicode_is_mark(r: uint32) -> bool { $ret char32_is_mark(r); }
+$fn: unicode_is_number(r: uint32) -> bool { $ret char32_is_numeric(r); }
+$fn: unicode_is_punct(r: uint32) -> bool { $ret char32_is_punctuation(r); }
+$fn: unicode_is_symbol(r: uint32) -> bool { $ret char32_is_symbol(r); }
+$fn: unicode_is_space(r: uint32) -> bool { $ret char32_is_whitespace(r); }
+# letters, marks, numbers, punctuation, symbols and the ASCII space
+$fn: unicode_is_print(r: uint32) -> bool {
+    $ret r == 32 || char32_is_alphabetic(r) || char32_is_mark(r) || char32_is_numeric(r) || char32_is_punctuation(r) || char32_is_symbol(r);
+}
+$fn: unicode_rune_is_graphic(r: uint32) -> bool { $ret unicode_is_print(r) || (char32_is_whitespace(r) && !char32_is_control(r) && r != 8232 && r != 8233); }
+$fn: unicode_to_upper(r: uint32) -> uint32 {
+    $var: $list[uint32] m <- char32_to_uppercase_full(r);
+    $if (m.len() == 1) { $ret m[0]; }
+    $ret r;
+}
+$fn: unicode_to_lower(r: uint32) -> uint32 {
+    $var: $list[uint32] m <- char32_to_lowercase_full(r);
+    $if (r == 304) { $ret 105; }
+    $if (m.len() == 1) { $ret m[0]; }
+    $ret r;
+}
+$fn: unicode_to_title(r: uint32) -> uint32 {
+    $if (r >= 452 && r <= 460) { $ret ((r - 452) // 3) * 3 + 453; }
+    $if (r >= 497 && r <= 499) { $ret 498; }
+    $ret unicode_to_upper(r);
+}
+# Go's unicode.To: 0 upper, 1 lower, 2 title, anything else the replacement rune
+$fn: unicode_to(to_case: int64, r: uint32) -> uint32 {
+    $if (to_case == 0) { $ret unicode_to_upper(r); }
+    $if (to_case == 1) { $ret unicode_to_lower(r); }
+    $if (to_case == 2) { $ret unicode_to_title(r); }
+    $ret UTF8_RUNE_ERROR;
+}
+# membership of r in the class named by a predicate, and in any of several
+$fn: unicode_in(r: uint32, classes: &$list[Fn(uint32) -> bool]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < classes.len()) {
+        $var: Fn(uint32) -> bool member <- classes[i];
+        $if (member(r)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: unicode_is_one_of(classes: &$list[Fn(uint32) -> bool], r: uint32) -> bool { $ret unicode_in(r, classes); }
+
+# ---------------------------------------------------------------- unicode/utf8
+$fn: utf8_valid_rune(r: uint32) -> bool { $ret r < 55296 || (r > 57343 && r <= 1114111); }
+# bytes needed for r; -1 for a surrogate or a value past U+10FFFF
+$fn: utf8_rune_len(r: uint32) -> int64 {
+    $if (!utf8_valid_rune(r)) { $ret 0 - 1; }
+    $ret char32_len_utf8(r) as int64;
+}
+$fn: utf8_rune_start(b: uint8) -> bool { $ret (b & 192) != 128; }
+# length of the valid encoding starting at pos, 0 when the bytes there are not one
+$fn: utf8_rune_width_at(raw: &$list[uint8], pos: uint64) -> uint64 {
+    $if (pos >= raw.len()) { $ret 0; }
+    $var: uint8 b0 <- raw[pos];
+    $if (b0 < 128) { $ret 1; }
+    $var: uint64 n <- 0;
+    $var: uint8 lo <- 128;
+    $var: uint8 hi <- 191;
+    $if (b0 >= 194 && b0 <= 223) { n <- 2; }
+    $elif (b0 >= 224 && b0 <= 239) {
+        n <- 3;
+        $if (b0 == 224) { lo <- 160; }
+        $if (b0 == 237) { hi <- 159; }
+    } $elif (b0 >= 240 && b0 <= 244) {
+        n <- 4;
+        $if (b0 == 240) { lo <- 144; }
+        $if (b0 == 244) { hi <- 143; }
+    }
+    $if (n == 0 || pos + n > raw.len()) { $ret 0; }
+    $if (raw[pos + 1] < lo || raw[pos + 1] > hi) { $ret 0; }
+    $var: uint64 i <- 2;
+    $while (i < n) { $if (utf8_rune_start(raw[pos + i])) { $ret 0; } i <- i + 1; }
+    $ret n;
+}
+$struct: Utf8Rune {
+    uint32 rune;
+    uint64 size;
+}
+# empty input gives (RuneError, 0), a bad encoding (RuneError, 1)
+$fn: utf8_decode_rune(raw: &$list[uint8]) -> Utf8Rune {
+    $if (raw.len() == 0) { $ret Utf8Rune { rune: UTF8_RUNE_ERROR, size: 0 }; }
+    $var: uint64 n <- utf8_rune_width_at(raw, 0);
+    $if (n == 0) { $ret Utf8Rune { rune: UTF8_RUNE_ERROR, size: 1 }; }
+    $var: uint32 v <- raw[0] as uint32;
+    $if (n == 2) { v <- v & 31; }
+    $elif (n == 3) { v <- v & 15; }
+    $elif (n == 4) { v <- v & 7; }
+    $var: uint64 i <- 1;
+    $while (i < n) { v <- (v <&s 6) | ((raw[i] & 63) as uint32); i <- i + 1; }
+    $ret Utf8Rune { rune: v, size: n };
+}
+$fn: utf8_decode_last_rune(raw: &$list[uint8]) -> Utf8Rune {
+    $if (raw.len() == 0) { $ret Utf8Rune { rune: UTF8_RUNE_ERROR, size: 0 }; }
+    $match: utf8_decode_last(raw, raw.len()) {
+        Option[TailScalar]::Some(t) => { $ret Utf8Rune { rune: t.scalar, size: raw.len() - t.start }; },
+        Option[TailScalar]::None => { $ret Utf8Rune { rune: UTF8_RUNE_ERROR, size: 1 }; }
+    }
+}
+$fn: utf8_decode_rune_in_string(s: &VetraStr) -> Utf8Rune { $var: $list[uint8] raw <- s.as_bytes(); $ret utf8_decode_rune(&raw); }
+$fn: utf8_decode_last_rune_in_string(s: &VetraStr) -> Utf8Rune { $var: $list[uint8] raw <- s.as_bytes(); $ret utf8_decode_last_rune(&raw); }
+# appends the encoding of r (of RuneError when r is not valid) and returns the number of bytes
+$fn: utf8_encode_rune(out: &mut $list[uint8], r: uint32) -> uint64 {
+    $var: uint32 c <- r;
+    $if (!utf8_valid_rune(r)) { c <- UTF8_RUNE_ERROR; }
+    $var: $list[uint8] enc <- char32_encode_utf8(c);
+    $var: uint64 i <- 0;
+    $while (i < enc.len()) { out.push(enc[i]); i <- i + 1; }
+    $ret enc.len();
+}
+$fn: utf8_append_rune(out: &mut $list[uint8], r: uint32) -> void { utf8_encode_rune(out, r); }
+# whether the bytes start with a whole rune; a bad encoding counts as a whole one-byte rune
+$fn: utf8_full_rune(raw: &$list[uint8]) -> bool {
+    $if (raw.len() == 0) { $ret false; }
+    $var: uint8 b0 <- raw[0];
+    $var: uint64 need <- 1;
+    $if (b0 >= 194 && b0 <= 223) { need <- 2; }
+    $elif (b0 >= 224 && b0 <= 239) { need <- 3; }
+    $elif (b0 >= 240 && b0 <= 244) { need <- 4; }
+    $if (raw.len() >= need) { $ret true; }
+    $if (raw.len() > 1) {
+        $var: uint8 b1 <- raw[1];
+        $var: uint8 lo <- 128;
+        $var: uint8 hi <- 191;
+        $if (b0 == 224) { lo <- 160; }
+        $if (b0 == 237) { hi <- 159; }
+        $if (b0 == 240) { lo <- 144; }
+        $if (b0 == 244) { hi <- 143; }
+        $if (b1 < lo || b1 > hi) { $ret true; }
+    }
+    $if (raw.len() > 2 && utf8_rune_start(raw[2])) { $ret true; }
+    $ret false;
+}
+$fn: utf8_full_rune_in_string(s: &VetraStr) -> bool { $var: $list[uint8] raw <- s.as_bytes(); $ret utf8_full_rune(&raw); }
+# each bad byte counts as one rune
+$fn: utf8_rune_count(raw: &$list[uint8]) -> uint64 {
+    $var: uint64 pos <- 0;
+    $var: uint64 count <- 0;
+    $while (pos < raw.len()) {
+        $var: uint64 n <- utf8_rune_width_at(raw, pos);
+        $if (n == 0) { n <- 1; }
+        pos <- pos + n;
+        count <- count + 1;
+    }
+    $ret count;
+}
+$fn: utf8_rune_count_in_string(s: &VetraStr) -> uint64 { $var: $list[uint8] raw <- s.as_bytes(); $ret utf8_rune_count(&raw); }
+$fn: utf8_valid(raw: &$list[uint8]) -> bool {
+    $var: uint64 pos <- 0;
+    $while (pos < raw.len()) {
+        $var: uint64 n <- utf8_rune_width_at(raw, pos);
+        $if (n == 0) { $ret false; }
+        pos <- pos + n;
+    }
+    $ret true;
+}
+$fn: utf8_valid_string(s: &VetraStr) -> bool { $var: $list[uint8] raw <- s.as_bytes(); $ret utf8_valid(&raw); }
+
+# ---------------------------------------------------------------- unicode/utf16
+$fn: utf16_is_surrogate(r: uint32) -> bool { $ret r >= 55296 && r <= 57343; }
+$fn: utf16_rune_len(r: uint32) -> int64 {
+    $if (!utf8_valid_rune(r)) { $ret 0 - 1; }
+    $if (r >= 65536) { $ret 2; }
+    $ret 1;
+}
+$fn: utf16_decode_rune(high: uint32, low: uint32) -> uint32 {
+    $if (high >= 55296 && high <= 56319 && low >= 56320 && low <= 57343) {
+        $ret 65536 + (((high - 55296) <&s 10) | (low - 56320));
+    }
+    $ret UTF8_RUNE_ERROR;
+}
+$struct: Utf16Pair {
+    uint32 high;
+    uint32 low;
+}
+# the two halves of a rune above U+FFFF, else (RuneError, RuneError)
+$fn: utf16_encode_rune(r: uint32) -> Utf16Pair {
+    $if (r < 65536 || r > 1114111) { $ret Utf16Pair { high: UTF8_RUNE_ERROR, low: UTF8_RUNE_ERROR }; }
+    $var: uint32 v <- r - 65536;
+    $ret Utf16Pair { high: 55296 + (v >&s 10), low: 56320 + (v & 1023) };
+}
+$fn: utf16_append_rune(out: &mut $list[uint16], r: uint32) -> void {
+    $if (!utf8_valid_rune(r)) { out.push(UTF8_RUNE_ERROR as uint16); $ret; }
+    $if (r < 65536) { out.push(r as uint16); $ret; }
+    $var: Utf16Pair p <- utf16_encode_rune(r);
+    out.push(p.high as uint16);
+    out.push(p.low as uint16);
+}
+$fn: utf16_encode(runes: &$list[uint32]) -> $list[uint16] {
+    $var: $list[uint16] out <- $list[uint16]::new();
+    $var: uint64 i <- 0;
+    $while (i < runes.len()) { utf16_append_rune(&mut out, runes[i]); i <- i + 1; }
+    $ret out;
+}
+# an unpaired half becomes RuneError
+$fn: utf16_decode(units: &$list[uint16]) -> $list[uint32] {
+    $var: $list[uint32] out <- $list[uint32]::new();
+    $var: uint64 i <- 0;
+    $while (i < units.len()) {
+        $var: uint32 u <- units[i] as uint32;
+        $if (!utf16_is_surrogate(u)) { out.push(u); i <- i + 1; }
+        $elif (u <= 56319 && i + 1 < units.len() && units[i + 1] >= 56320 && units[i + 1] <= 57343) {
+            out.push(utf16_decode_rune(u, units[i + 1] as uint32));
+            i <- i + 2;
+        }
+        $else { out.push(UTF8_RUNE_ERROR); i <- i + 1; }
+    }
+    $ret out;
+}
+
+$const: uint32 UTF8_MAX_RUNE <- 1114111;
+$const: uint32 UTF8_RUNE_SELF <- 128;
+$const: uint64 UTF8_UTFMAX <- 4;

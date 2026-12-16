@@ -1,0 +1,377 @@
+$lang: 6;
+# integral_functions.vtra : special functions on top of the float library: exponential, sine, cosine and logarithmic
+# integrals, polylogarithms, erfi, Airy, Bessel with sign rules, Dirichlet eta, the arithmetic geometric mean,
+# inverse hyperbolic functions and flux limiters. Arguments outside a real domain give a not-a-number value.
+$import: ../../../stdlib/math/numerics/float/scalar/core;
+$import: ../../../stdlib/math/numerics/float/scalar/more;
+
+$const: float64 _IF_PI <- 3.141592653589793;
+$const: float64 _IF_GAMMA <- 0.5772156649015329;
+
+# --- exponential and logarithmic integrals ---
+$fn: special_ei(x: float64) -> float64 { $ret num_expint(x); }
+# E1(x) = -Ei(-x), real for x > 0
+$fn: special_e1(x: float64) -> float64 {
+    $if (!(x >= 0.0)) { $ret num_f_nan(); }
+    $if (x == 0.0) { $ret num_f_inf(); }
+    $ret 0.0 - num_expint(0.0 - x);
+}
+# li(x) = Ei(ln x), principal value past 1
+$fn: special_li(x: float64) -> float64 {
+    $if (!(x >= 0.0)) { $ret num_f_nan(); }
+    $if (x == 0.0) { $ret 0.0; }
+    $if (x == 1.0) { $ret 0.0 - num_f_inf(); }
+    $ret num_expint(num_log(x));
+}
+
+# --- sine and cosine integrals: power series up to |x| = 2, continued fraction for E1(ix) beyond ---
+$fn: _if_cisi(t: float64, ci: &float64, si: &float64) -> bool {
+    $if (t <= 2.0) {
+        $var: float64 term <- 1.0;
+        $var: float64 s <- 0.0;
+        $var: float64 c <- 0.0;
+        $var: int64 k <- 1;
+        $while (k < 60) {
+            term <- term * t / (k as float64);
+            $var: float64 v <- term / (k as float64);
+            $if (k % 4 == 1) { s <- s + v; }
+            $if (k % 4 == 2) { c <- c - v; }
+            $if (k % 4 == 3) { s <- s - v; }
+            $if (k % 4 == 0) { c <- c + v; }
+            $if (v < 1.0e-18) { $break; }
+            k <- k + 1;
+        }
+        *ci <- _IF_GAMMA + num_log(t) + c;
+        *si <- s;
+        $ret true;
+    }
+    # modified Lentz on complex numbers: b = 1 + i t, then b grows by 2 at each step
+    $var: float64 br <- 1.0;
+    $var: float64 bi <- t;
+    $var: float64 cr <- 1.0e300;
+    $var: float64 ci_ <- 0.0;
+    $var: float64 m <- br * br + bi * bi;
+    $var: float64 dr <- br / m;
+    $var: float64 di <- 0.0 - bi / m;
+    $var: float64 hr <- dr;
+    $var: float64 hi <- di;
+    $var: int64 i <- 1;
+    $while (i < 500) {
+        $var: float64 a <- 0.0 - (i as float64) * (i as float64);
+        br <- br + 2.0;
+        $var: float64 pr <- a * dr + br;
+        $var: float64 pi_ <- a * di + bi;
+        m <- pr * pr + pi_ * pi_;
+        dr <- pr / m;
+        di <- 0.0 - pi_ / m;
+        m <- cr * cr + ci_ * ci_;
+        cr <- br + a * cr / m;
+        ci_ <- bi - a * ci_ / m;
+        $var: float64 er <- cr * dr - ci_ * di;
+        $var: float64 ei <- cr * di + ci_ * dr;
+        $var: float64 nr <- hr * er - hi * ei;
+        hi <- hr * ei + hi * er;
+        hr <- nr;
+        $if (fabs(er - 1.0) + fabs(ei) < 1.0e-16) { $break; }
+        i <- i + 1;
+    }
+    $var: float64 co <- num_cos(t);
+    $var: float64 sn <- num_sin(t);
+    $var: float64 re <- hr * co + hi * sn;
+    $var: float64 im <- hi * co - hr * sn;
+    *ci <- 0.0 - re;
+    *si <- 0.5 * _IF_PI + im;
+    $ret true;
+}
+# Si(x) = integral of sin t / t from 0 to x, odd
+$fn: special_si(x: float64) -> float64 {
+    $if (x != x) { $ret x; }
+    $if (x == 0.0) { $ret x; }
+    $if (num_isinf(x)) { $ret num_copysign(0.5 * _IF_PI, x); }
+    $var: float64 ci <- 0.0;
+    $var: float64 si <- 0.0;
+    _if_cisi(fabs(x), &ci, &si);
+    $if (x < 0.0) { $ret 0.0 - si; }
+    $ret si;
+}
+# Ci(x), real for x > 0
+$fn: special_ci(x: float64) -> float64 {
+    $if (!(x >= 0.0)) { $ret num_f_nan(); }
+    $if (x == 0.0) { $ret 0.0 - num_f_inf(); }
+    $if (num_isinf(x)) { $ret 0.0; }
+    $var: float64 ci <- 0.0;
+    $var: float64 si <- 0.0;
+    _if_cisi(x, &ci, &si);
+    $ret ci;
+}
+# Shi(x) = integral of sinh t / t from 0 to x
+$fn: special_shi(x: float64) -> float64 {
+    $if (x != x) { $ret x; }
+    $if (fabs(x) > 1.0) { $ret 0.5 * (num_expint(x) - num_expint(0.0 - x)); }
+    $var: float64 p <- x;
+    $var: float64 sum <- x;
+    $var: int64 k <- 1;
+    $while (k < 30) {
+        p <- p * x * x / ((2 * k * (2 * k + 1)) as float64);
+        sum <- sum + p / ((2 * k + 1) as float64);
+        k <- k + 1;
+    }
+    $ret sum;
+}
+
+# --- alternating series acceleration (Cohen, Rodriguez Villegas, Zagier) ---
+# sum over k >= 0 of (-1)^k / (step k + 1)^s times x^(step k), for |x| <= 1 and s > 0
+$fn: _if_alternating(x: float64, s: float64, step: int64) -> float64 {
+    $var: int64 n <- 28;
+    $var: float64 d <- num_pow(3.0 + sqrt(8.0), n as float64);
+    d <- 0.5 * (d + 1.0 / d);
+    $var: float64 b <- 0.0 - 1.0;
+    $var: float64 c <- 0.0 - d;
+    $var: float64 acc <- 0.0;
+    $var: float64 u <- 1.0;
+    $var: float64 q <- 1.0;
+    $var: int64 j <- 0;
+    $while (j < step) { q <- q * x; j <- j + 1; }
+    $var: int64 k <- 0;
+    $while (k < n) {
+        c <- b - c;
+        acc <- acc + c * u * num_pow((step * k + 1) as float64, 0.0 - s);
+        u <- u * q;
+        b <- ((k + n) as float64) * ((k - n) as float64) * b / (((k as float64) + 0.5) * ((k + 1) as float64));
+        k <- k + 1;
+    }
+    $ret acc / d;
+}
+# Dirichlet eta(s) = sum of (-1)^(n-1) / n^s, continued to every real s
+$fn: special_eta(s: float64) -> float64 {
+    $if (s != s) { $ret s; }
+    $if (s > 0.0) { $ret _if_alternating(1.0, s, 1); }
+    $ret (1.0 - num_pow(2.0, 1.0 - s)) * num_riemann_zeta(s);
+}
+# inverse tangent integral Ti2(x) = integral of atan t / t from 0 to x, odd
+$fn: special_ti2(x: float64) -> float64 {
+    $if (x != x) { $ret x; }
+    $var: float64 a <- fabs(x);
+    $var: float64 r <- 0.0;
+    $if (a <= 1.0) { r <- a * _if_alternating(a, 2.0, 2); }
+    $else { r <- (1.0 / a) * _if_alternating(1.0 / a, 2.0, 2) + 0.5 * _IF_PI * num_log(a); }
+    $ret num_copysign(r, x);
+}
+
+# --- polylogarithms ---
+$fn: _if_li_series(n: int64, x: float64) -> float64 {
+    $var: float64 p <- 1.0;
+    $var: float64 sum <- 0.0;
+    $var: int64 k <- 1;
+    $while (k < 200) {
+        p <- p * x;
+        $var: float64 v <- p * num_pow(k as float64, 0.0 - (n as float64));
+        sum <- sum + v;
+        $if (fabs(v) <= 1.0e-17 * fabs(sum)) { $break; }
+        k <- k + 1;
+    }
+    $ret sum;
+}
+# Li2 on the real line up to 1
+$fn: special_li2(x: float64) -> float64 {
+    $if (!(x <= 1.0)) { $ret num_f_nan(); }
+    $var: float64 z2 <- _IF_PI * _IF_PI / 6.0;
+    $if (x == 1.0) { $ret z2; }
+    $if (x < -1.0) {
+        $var: float64 l <- num_log(0.0 - x);
+        $ret 0.0 - z2 - 0.5 * l * l - special_li2(1.0 / x);
+    }
+    $if (x < -0.5) {
+        $var: float64 m <- num_log(1.0 - x);
+        $ret 0.0 - _if_li_series(2, x / (x - 1.0)) - 0.5 * m * m;
+    }
+    $if (x > 0.5) { $ret z2 - num_log(x) * num_log(1.0 - x) - _if_li_series(2, 1.0 - x); }
+    $ret _if_li_series(2, x);
+}
+# Li_n(x) for a whole n >= 2 and |x| <= 1
+$fn: special_polylog(n: int64, x: float64) -> float64 {
+    $if (x != x) { $ret x; }
+    $if (n < 2 || fabs(x) > 1.0) { $ret num_f_nan(); }
+    $if (n == 2) { $ret special_li2(x); }
+    $if (x == 1.0) { $ret num_riemann_zeta(n as float64); }
+    # the square relation moves arguments near -1 next to 1
+    $if (x < -0.75) { $ret num_pow(2.0, (1 - n) as float64) * special_polylog(n, x * x) - special_polylog(n, 0.0 - x); }
+    $if (x <= 0.75) { $ret _if_li_series(n, x); }
+    # expansion in m = ln x (|m| < 2 pi)
+    $var: float64 m <- num_log(x);
+    $var: float64 sum <- 0.0;
+    $var: float64 p <- 1.0;
+    $var: int64 k <- 0;
+    $while (k < n + 24) {
+        $if (k == n - 1) {
+            $var: float64 h <- 0.0;
+            $var: int64 j <- 1;
+            $while (j < n) { h <- h + 1.0 / (j as float64); j <- j + 1; }
+            sum <- sum + p * (h - num_log(0.0 - m));
+        } $else {
+            sum <- sum + p * num_riemann_zeta((n - k) as float64);
+        }
+        k <- k + 1;
+        p <- p * m / (k as float64);
+    }
+    $ret sum;
+}
+$fn: special_li3(x: float64) -> float64 { $ret special_polylog(3, x); }
+
+# --- imaginary error function erfi(x) = -i erf(ix) ---
+$fn: special_erfi(x: float64) -> float64 {
+    $if (x != x) { $ret x; }
+    $var: float64 a <- fabs(x);
+    $var: float64 r <- 0.0;
+    $if (a > 26.7) { r <- num_f_inf(); }
+    $elif (a <= 6.0) {
+        $var: float64 p <- a;
+        $var: float64 sum <- a;
+        $var: int64 k <- 1;
+        $while (k < 200) {
+            p <- p * a * a / (k as float64);
+            $var: float64 v <- p / ((2 * k + 1) as float64);
+            sum <- sum + v;
+            $if (v <= 1.0e-17 * sum) { $break; }
+            k <- k + 1;
+        }
+        r <- 1.1283791670955126 * sum;
+    } $else {
+        $var: float64 t <- 1.0;
+        $var: float64 sum <- 1.0;
+        $var: int64 k <- 1;
+        $while (k < 36) {
+            t <- t * ((2 * k - 1) as float64) / (2.0 * a * a);
+            sum <- sum + t;
+            $if (t < 1.0e-17) { $break; }
+            k <- k + 1;
+        }
+        r <- num_exp(a * a) * sum / (a * sqrt(_IF_PI));
+    }
+    $ret num_copysign(r, x);
+}
+
+# --- Bessel functions with the sign rules of integer orders ---
+$fn: special_bessel_j(nu: float64, x: float64) -> float64 {
+    $if (x >= 0.0) { $ret num_cyl_bessel_j(nu, x); }
+    $if (nu != num_floor(nu)) { $ret num_f_nan(); }
+    $var: float64 v <- num_cyl_bessel_j(nu, 0.0 - x);
+    $if ((nu as int64) % 2 != 0) { $ret 0.0 - v; }
+    $ret v;
+}
+$fn: special_bessel_i(nu: float64, x: float64) -> float64 {
+    $if (x >= 0.0) { $ret num_cyl_bessel_i(nu, x); }
+    $if (nu != num_floor(nu)) { $ret num_f_nan(); }
+    $var: float64 v <- num_cyl_bessel_i(nu, 0.0 - x);
+    $if ((nu as int64) % 2 != 0) { $ret 0.0 - v; }
+    $ret v;
+}
+$fn: special_bessel_y(nu: float64, x: float64) -> float64 { $ret num_cyl_neumann(nu, x); }
+$fn: special_bessel_k(nu: float64, x: float64) -> float64 { $ret num_cyl_bessel_k(nu, x); }
+$fn: special_j0(x: float64) -> float64 { $ret special_bessel_j(0.0, x); }
+$fn: special_j1(x: float64) -> float64 { $ret special_bessel_j(1.0, x); }
+$fn: special_i0(x: float64) -> float64 { $ret special_bessel_i(0.0, x); }
+$fn: special_i1(x: float64) -> float64 { $ret special_bessel_i(1.0, x); }
+$fn: special_y0(x: float64) -> float64 { $ret num_cyl_neumann(0.0, x); }
+$fn: special_k0(x: float64) -> float64 { $ret num_cyl_bessel_k(0.0, x); }
+$fn: special_k1(x: float64) -> float64 { $ret num_cyl_bessel_k(1.0, x); }
+
+# --- Airy functions: Maclaurin series for |x| <= 2, Bessel functions of order 1/3 beyond (DLMF 9.4, 9.6) ---
+$fn: _if_airy_series(x: float64, f: &float64, g: &float64) -> bool {
+    $var: float64 x3 <- x * x * x;
+    $var: float64 tf <- 1.0;
+    $var: float64 tg <- x;
+    $var: float64 sf <- 1.0;
+    $var: float64 sg <- x;
+    $var: int64 k <- 1;
+    $while (k < 30) {
+        tf <- tf * x3 / (((3 * k - 1) * (3 * k)) as float64);
+        tg <- tg * x3 / (((3 * k) * (3 * k + 1)) as float64);
+        sf <- sf + tf;
+        sg <- sg + tg;
+        k <- k + 1;
+    }
+    *f <- sf;
+    *g <- sg;
+    $ret true;
+}
+$fn: special_airy_ai(x: float64) -> float64 {
+    $if (x != x) { $ret x; }
+    $var: float64 third <- 1.0 / 3.0;
+    $if (x > 2.0) { $ret sqrt(x / 3.0) / _IF_PI * num_cyl_bessel_k(third, 2.0 / 3.0 * x * sqrt(x)); }
+    $if (x < -2.0) {
+        $var: float64 a <- 0.0 - x;
+        $var: float64 z <- 2.0 / 3.0 * a * sqrt(a);
+        $ret 0.5 * sqrt(a) * (num_cyl_bessel_j(third, z) - num_cyl_neumann(third, z) / sqrt(3.0));
+    }
+    $var: float64 f <- 0.0;
+    $var: float64 g <- 0.0;
+    _if_airy_series(x, &f, &g);
+    $ret 0.3550280538878172 * f - 0.2588194037928068 * g;
+}
+$fn: special_airy_bi(x: float64) -> float64 {
+    $if (x != x) { $ret x; }
+    $var: float64 third <- 1.0 / 3.0;
+    $if (x > 2.0) {
+        $var: float64 z <- 2.0 / 3.0 * x * sqrt(x);
+        # I_(-1/3) = I_(1/3) + (2 / pi) sin(pi / 3) K_(1/3)
+        $ret sqrt(x / 3.0) * (2.0 * num_cyl_bessel_i(third, z) + sqrt(3.0) / _IF_PI * num_cyl_bessel_k(third, z));
+    }
+    $if (x < -2.0) {
+        $var: float64 a <- 0.0 - x;
+        $var: float64 z <- 2.0 / 3.0 * a * sqrt(a);
+        $ret 0.0 - 0.5 * sqrt(a) * (num_cyl_bessel_j(third, z) / sqrt(3.0) + num_cyl_neumann(third, z));
+    }
+    $var: float64 f <- 0.0;
+    $var: float64 g <- 0.0;
+    _if_airy_series(x, &f, &g);
+    $ret sqrt(3.0) * (0.3550280538878172 * f + 0.2588194037928068 * g);
+}
+
+# --- arithmetic geometric mean of two non negative numbers ---
+$fn: special_agm(a: float64, b: float64) -> float64 {
+    $if (!(a >= 0.0 && b >= 0.0)) { $ret num_f_nan(); }
+    $if (a == 0.0 || b == 0.0) { $ret 0.0; }
+    $var: float64 u <- a;
+    $var: float64 v <- b;
+    $var: int64 k <- 0;
+    $while (k < 60 && fabs(u - v) > 1.0e-15 * u) {
+        $var: float64 m <- 0.5 * (u + v);
+        v <- sqrt(u) * sqrt(v);
+        u <- m;
+        k <- k + 1;
+    }
+    $ret 0.5 * (u + v);
+}
+
+# --- inverse reciprocal hyperbolic functions ---
+$fn: special_asech(x: float64) -> float64 {
+    $if (!(x > 0.0 && x <= 1.0)) { $ret num_f_nan(); }
+    $ret num_log((1.0 + sqrt((1.0 - x) * (1.0 + x))) / x);
+}
+$fn: special_acsch(x: float64) -> float64 {
+    $if (x != x) { $ret x; }
+    $if (x == 0.0) { $ret num_f_nan(); }
+    $var: float64 a <- fabs(x);
+    $ret num_copysign(num_log(1.0 / a + sqrt(1.0 / (a * a) + 1.0)), x);
+}
+$fn: special_acoth(x: float64) -> float64 {
+    $if (!(fabs(x) > 1.0)) { $ret num_f_nan(); }
+    $ret 0.5 * num_log((x + 1.0) / (x - 1.0));
+}
+
+# --- flux limiters and the equivalent rectangular bandwidth of hearing (hertz) ---
+$fn: special_superbee(r: float64) -> float64 {
+    $var: float64 a <- 2.0 * r;
+    $if (a > 1.0) { a <- 1.0; }
+    $var: float64 b <- r;
+    $if (b > 2.0) { b <- 2.0; }
+    $if (b > a) { a <- b; }
+    $if (a < 0.0) { $ret 0.0; }
+    $ret a;
+}
+$fn: special_ospre(r: float64) -> float64 { $ret 1.5 * (r * r + r) / (r * r + r + 1.0); }
+# Glasberg and Moore: 24.7 (4.37 f / 1000 + 1)
+$fn: special_erb(f: float64) -> float64 { $ret 24.7 * (0.00437 * f + 1.0); }
+
+$export: $all;

@@ -1,0 +1,153 @@
+$lang: 6;
+# recurrent.vtra : one time step of the RNN, LSTM and GRU cells, forward and backward, in torch's parameter layout:
+# w_ih (gates * hidden, inputs), w_hh (gates * hidden, hidden), b_ih and b_hh (gates * hidden).
+# Gate order: LSTM input, forget, cell, output; GRU reset, update, new.
+
+$import: ../../../../../../../tools/vetrac/engines/math/calculus/grad/ag/ty::{ Tensor };
+$import: ../layers;
+$import: ./ops;
+
+$const: uint8 NN_CELL_TANH <- 0;
+$const: uint8 NN_CELL_RELU <- 1;
+$const: uint8 NN_CELL_LSTM <- 2;
+$const: uint8 NN_CELL_GRU <- 3;
+
+$fn: nn_cell_gates(kind: uint8) -> uint64 {
+    $if (kind == NN_CELL_LSTM) { $ret 4; }
+    $if (kind == NN_CELL_GRU) { $ret 3; }
+    $ret 1;
+}
+
+# everything the backward step needs; c and c2 are empty unless LSTM
+$struct: NnStep {
+    Tensor x;       # (batch, inputs)
+    Tensor h;       # (batch, hidden), the state that came in
+    Tensor c;
+    Tensor gate;    # (batch, gates * hidden), the activated gates
+    Tensor from_h;  # (batch, gates * hidden), w_hh h + b_hh
+    Tensor h2;      # the new state
+    Tensor c2;
+}
+
+$struct: NnCellGrad {
+    Tensor dx;
+    Tensor dh;
+    Tensor dc;
+    Tensor dw_ih;
+    Tensor dw_hh;
+    Tensor db_ih;
+    Tensor db_hh;
+}
+
+$fn: nn_cell_forward(kind: uint8, w_ih: &Tensor, w_hh: &Tensor, b_ih: &Tensor, b_hh: &Tensor, x: &Tensor, h: &Tensor, c: &Tensor) -> NnStep {
+    $var: uint64 hidden <- w_hh.shape[1];
+    $var: uint64 gates <- nn_cell_gates(kind);
+    $var: uint64 batch <- h.data.len() // hidden;
+    $var: Tensor a <- nn_affine(x, w_ih, b_ih);
+    $var: Tensor from_h <- nn_affine(h, w_hh, b_hh);
+    $var: Tensor gate <- nn_like(&a);
+    $var: Tensor h2 <- nn_like(h);
+    $var: Tensor c2 <- nn_like(c);
+    $var: uint64 n <- 0;
+    $while (n < batch) {
+        $var: uint64 j <- 0;
+        $while (j < hidden) {
+            $var: uint64 at <- n * hidden + j;
+            $var: uint64 row <- n * gates * hidden + j;
+            $if (kind == NN_CELL_LSTM) {
+                $var: float64 i <- lay_sigmoid(a.data[row] + from_h.data[row]);
+                $var: float64 f <- lay_sigmoid(a.data[row + hidden] + from_h.data[row + hidden]);
+                $var: float64 g <- lay_tanh(a.data[row + 2 * hidden] + from_h.data[row + 2 * hidden]);
+                $var: float64 o <- lay_sigmoid(a.data[row + 3 * hidden] + from_h.data[row + 3 * hidden]);
+                gate.data[row] <- i;
+                gate.data[row + hidden] <- f;
+                gate.data[row + 2 * hidden] <- g;
+                gate.data[row + 3 * hidden] <- o;
+                c2.data[at] <- f * c.data[at] + i * g;
+                h2.data[at] <- o * lay_tanh(c2.data[at]);
+            } $elif (kind == NN_CELL_GRU) {
+                $var: float64 r <- lay_sigmoid(a.data[row] + from_h.data[row]);
+                $var: float64 z <- lay_sigmoid(a.data[row + hidden] + from_h.data[row + hidden]);
+                $var: float64 m <- lay_tanh(a.data[row + 2 * hidden] + r * from_h.data[row + 2 * hidden]);
+                gate.data[row] <- r;
+                gate.data[row + hidden] <- z;
+                gate.data[row + 2 * hidden] <- m;
+                h2.data[at] <- (1.0 - z) * m + z * h.data[at];
+            } $else {
+                $var: float64 s <- a.data[row] + from_h.data[row];
+                gate.data[row] <- s;
+                $if (kind == NN_CELL_RELU) { h2.data[at] <- nn_act(NN_RELU, s); } $else { h2.data[at] <- lay_tanh(s); }
+            }
+            j <- j + 1;
+        }
+        n <- n + 1;
+    }
+    $ret NnStep { x: nn_copy(x), h: nn_copy(h), c: nn_copy(c), gate: gate, from_h: from_h, h2: h2, c2: c2 };
+}
+
+$fn: nn_cell_backward(kind: uint8, w_ih: &Tensor, w_hh: &Tensor, s: &NnStep, g_h: &Tensor, g_c: &Tensor) -> NnCellGrad {
+    $var: uint64 hidden <- w_hh.shape[1];
+    $var: uint64 gates <- nn_cell_gates(kind);
+    $var: uint64 batch <- s.h.data.len() // hidden;
+    $var: Tensor da <- nn_like(&s.gate);
+    $var: Tensor db <- nn_like(&s.gate);
+    $var: Tensor dh <- nn_like(&s.h);
+    $var: Tensor dc <- nn_like(&s.c);
+    $var: uint64 n <- 0;
+    $while (n < batch) {
+        $var: uint64 j <- 0;
+        $while (j < hidden) {
+            $var: uint64 at <- n * hidden + j;
+            $var: uint64 row <- n * gates * hidden + j;
+            $var: float64 out <- g_h.data[at];
+            $if (kind == NN_CELL_LSTM) {
+                $var: float64 i <- s.gate.data[row];
+                $var: float64 f <- s.gate.data[row + hidden];
+                $var: float64 g <- s.gate.data[row + 2 * hidden];
+                $var: float64 o <- s.gate.data[row + 3 * hidden];
+                $var: float64 t <- lay_tanh(s.c2.data[at]);
+                $var: float64 cell <- out * o * (1.0 - t * t);
+                $if (g_c.data.len() != 0) { cell <- cell + g_c.data[at]; }
+                da.data[row] <- cell * g * i * (1.0 - i);
+                da.data[row + hidden] <- cell * s.c.data[at] * f * (1.0 - f);
+                da.data[row + 2 * hidden] <- cell * i * (1.0 - g * g);
+                da.data[row + 3 * hidden] <- out * t * o * (1.0 - o);
+                dc.data[at] <- cell * f;
+                db.data[row] <- da.data[row];
+                db.data[row + hidden] <- da.data[row + hidden];
+                db.data[row + 2 * hidden] <- da.data[row + 2 * hidden];
+                db.data[row + 3 * hidden] <- da.data[row + 3 * hidden];
+            } $elif (kind == NN_CELL_GRU) {
+                $var: float64 r <- s.gate.data[row];
+                $var: float64 z <- s.gate.data[row + hidden];
+                $var: float64 m <- s.gate.data[row + 2 * hidden];
+                $var: float64 u <- out * (1.0 - z) * (1.0 - m * m);
+                da.data[row] <- u * s.from_h.data[row + 2 * hidden] * r * (1.0 - r);
+                da.data[row + hidden] <- out * (s.h.data[at] - m) * z * (1.0 - z);
+                da.data[row + 2 * hidden] <- u;
+                db.data[row] <- da.data[row];
+                db.data[row + hidden] <- da.data[row + hidden];
+                db.data[row + 2 * hidden] <- u * r;
+                dh.data[at] <- out * z;
+            } $else {
+                $var: float64 slope <- 1.0;
+                $if (kind == NN_CELL_RELU) { slope <- nn_act_slope(NN_RELU, s.gate.data[row]); }
+                $else { slope <- nn_act_slope(NN_TANH, s.gate.data[row]); }
+                da.data[row] <- out * slope;
+                db.data[row] <- out * slope;
+            }
+            j <- j + 1;
+        }
+        n <- n + 1;
+    }
+    $var: Tensor dx <- nn_like(&s.x);
+    $var: Tensor dw_ih <- nn_like(w_ih);
+    $var: Tensor dw_hh <- nn_like(w_hh);
+    $var: Tensor db_ih <- Tensor::zeros([w_ih.shape[0]]);
+    $var: Tensor db_hh <- Tensor::zeros([w_hh.shape[0]]);
+    nn_affine_back(&s.x, w_ih, &da, &dx, &dw_ih, &db_ih);
+    nn_affine_back(&s.h, w_hh, &db, &dh, &dw_hh, &db_hh);
+    $ret NnCellGrad { dx: dx, dh: dh, dc: dc, dw_ih: dw_ih, dw_hh: dw_hh, db_ih: db_ih, db_hh: db_hh };
+}
+
+$export: $all;

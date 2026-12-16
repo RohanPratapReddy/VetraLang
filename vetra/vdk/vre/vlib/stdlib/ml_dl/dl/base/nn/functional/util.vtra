@@ -1,0 +1,106 @@
+$lang: 6;
+# util.vtra : shared helpers of the functional package. torch.nn.functional names carry the prefix f_.
+
+$import: ../../../../../../../../tools/vetrac/engines/math/calculus/grad/ag/ty::{ Tensor };
+$import: ../../layers;
+$import: ../ops;
+
+$const: uint8 F_NONE <- 0;
+$const: uint8 F_MEAN <- 1;
+$const: uint8 F_SUM <- 2;
+$const: uint8 F_BATCHMEAN <- 3;
+
+# a tensor cut at one axis: outer * n * inner elements
+$struct: FAxis {
+    uint64 outer;
+    uint64 n;
+    uint64 inner;
+}
+
+# dim may count from the end (-1 is the last axis); a scalar is one element
+$fn: f_axis(x: &Tensor, dim: int64) -> FAxis {
+    $var: int64 rank <- x.shape.len() as int64;
+    $var: int64 d <- dim;
+    $if (d < 0) { d <- d + rank; }
+    $var: FAxis a <- FAxis { outer: 1, n: 1, inner: 1 };
+    $var: int64 i <- 0;
+    $while (i < rank) {
+        $if (i < d) { a.outer <- a.outer * x.shape[i as uint64]; }
+        $elif (i == d) { a.n <- x.shape[i as uint64]; }
+        $else { a.inner <- a.inner * x.shape[i as uint64]; }
+        i <- i + 1;
+    }
+    $ret a;
+}
+
+$fn: f_full(shape: $list[uint64], value: float64) -> Tensor {
+    $var: Tensor t <- Tensor::zeros(shape);
+    $var: uint64 i <- 0;
+    $while (i < t.data.len()) { t.data[i] <- value; i <- i + 1; }
+    $ret t;
+}
+
+$fn: f_scalar(v: float64) -> Tensor { $ret Tensor { shape: [], data: [v] }; }
+
+$fn: f_floor(x: float64) -> int64 {
+    $var: int64 i <- x as int64;
+    $if ((i as float64) > x) { i <- i - 1; }
+    $ret i;
+}
+
+$fn: f_pow(x: float64, p: float64) -> float64 {
+    $if (p == 1.0) { $ret x; }
+    $if (p == 2.0) { $ret x * x; }
+    $if (x == 0.0) { $ret 0.0; }
+    $ret lay_exp(p * lay_log(x));
+}
+
+# adds |v|^p to a running p-norm total; an infinite p keeps the maximum
+$fn: f_norm_add(total: float64, v: float64, p: float64) -> float64 {
+    $var: float64 a <- fabs(v);
+    $if (p == 1.0 / 0.0) { $if (a > total) { $ret a; } $ret total; }
+    $ret total + f_pow(a, p);
+}
+
+$fn: f_norm_end(total: float64, p: float64) -> float64 {
+    $if (p == 1.0 / 0.0) { $ret total; }
+    $ret f_pow(total, 1.0 / p);
+}
+
+$fn: f_erf(x: float64) -> float64 {
+    $var: float64 a <- fabs(x);
+    $if (a >= 6.0) { $if (x > 0.0) { $ret 1.0; } $ret -1.0; }
+    $var: float64 r <- 0.0;
+    $if (a < 2.0) {
+        $var: float64 term <- a;
+        $var: float64 sum <- a;
+        $var: uint64 n <- 1;
+        $while (n < 40) {
+            term <- term * (-a * a) / (n as float64);
+            sum <- sum + term / ((2 * n + 1) as float64);
+            n <- n + 1;
+        }
+        r <- 1.1283791670955126 * sum;
+    } $else {
+        # continued fraction of erfc
+        $var: float64 f <- a;
+        $var: uint64 n <- 60;
+        $while (n > 0) { f <- a + (n as float64) * 0.5 / f; n <- n - 1; }
+        r <- 1.0 - lay_exp(-a * a) / (f * 1.772453850905516);
+    }
+    $if (x < 0.0) { $ret -r; }
+    $ret r;
+}
+
+# F_NONE keeps the elements; F_MEAN and F_SUM give a scalar; F_BATCHMEAN divides the sum by the first size
+$fn: f_reduce(t: &Tensor, reduction: uint8) -> Tensor {
+    $if (reduction == F_NONE) { $ret nn_copy(t); }
+    $var: float64 s <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < t.data.len()) { s <- s + t.data[i]; i <- i + 1; }
+    $if (reduction == F_MEAN) { s <- s / (t.data.len() as float64); }
+    $if (reduction == F_BATCHMEAN && t.shape.len() != 0) { s <- s / (t.shape[0] as float64); }
+    $ret f_scalar(s);
+}
+
+$export: $all;

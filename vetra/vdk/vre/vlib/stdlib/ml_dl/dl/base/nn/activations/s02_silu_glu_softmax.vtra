@@ -1,0 +1,119 @@
+$lang: 6;
+# s02_silu_glu_softmax.vtra : survey 2402.09092, sections 3.3 to 3.5 (sigmoid-weighted linear units, gated units, softmax).
+
+$import: ./common;
+$import: ../../../../../../_base/container/math/piecewise/piecewise;
+
+# 3.3 SiLU
+$fn: act_silu(x: float64) -> float64 { $ret x * act_sigm(x); }
+# 3.3 weighted sigmoid gate unit: x_i times sigmoid(w.x + bias)
+$fn: act_wig(x: &$list[float64], w: &$list[float64], bias: float64) -> $list[float64] {
+    $var: float64 s <- bias;
+    $var: uint64 i <- 0;
+    $while (i < x.len()) { s <- s + w[i] * x[i]; i <- i + 1; }
+    $var: float64 g <- act_sigm(s);
+    $var: $list[float64] r <- [];
+    i <- 0;
+    $while (i < x.len()) { r.push(x[i] * g); i <- i + 1; }
+    $ret r;
+}
+# 3.3.1 GELU, its tanh and sigmoid approximations, and GELU with a mean and deviation
+$fn: act_gelu(x: float64) -> float64 { $ret x * act_phi(x); }
+$fn: act_gelu_tanh(x: float64) -> float64 { $ret 0.5 * x * (1.0 + act_th(sqrt(2.0 / ACT_PI) * (x + 0.044715 * x * x * x))); }
+$fn: act_gelu_sigmoid(x: float64) -> float64 { $ret x * act_sigm(1.702 * x); }
+$fn: act_gelu_general(x: float64, mu: float64, sigma: float64) -> float64 { $ret x * act_phi((x - mu) / sigma); }
+# 3.3.2 symmetrical GELU
+$fn: act_sgelu(x: float64, a: float64) -> float64 { $ret a * x * act_erf(x / sqrt(2.0)); }
+# 3.3.3 Cauchy linear unit
+$fn: act_calu(x: float64) -> float64 { $ret x * (act_atan(x) / ACT_PI + 0.5); }
+# 3.3.4 Laplace linear unit
+$fn: act_lalu(x: float64) -> float64 { $if (x >= 0.0) { $ret x * (1.0 - 0.5 * act_exp(-x)); } $ret x * 0.5 * act_exp(x); }
+# 3.3.5 collapsing linear unit
+$fn: act_colu(x: float64) -> float64 { $ret x / (1.0 - x * act_exp(-(x + act_exp(x)))); }
+# 3.3.6 triple-state swish
+$fn: act_ts_swish(x: float64, a: float64, b: float64) -> float64 { $ret x * act_sigm(x) * (act_sigm(x) + act_sigm(x - a) + act_sigm(x - b)); }
+# 3.3.7 generalized swish, 3.3.8 exponential swish, 3.3.9 sigmoid derivative form
+$fn: act_generalized_swish(x: float64) -> float64 { $ret x * act_sigm(act_exp(-x)); }
+$fn: act_exponential_swish(x: float64) -> float64 { $ret act_exp(-x) * act_sigm(x); }
+$fn: act_sigmoid_derivative(x: float64) -> float64 { $ret act_exp(-x) * act_sigm(x) * act_sigm(x); }
+# 3.3.10 to 3.3.14
+$fn: act_gish(x: float64) -> float64 { $ret x * act_log(2.0 - act_exp(-act_exp(x))); }
+$fn: act_logish(x: float64) -> float64 { $ret x * act_log(1.0 + act_sigm(x)); }
+$fn: act_loglogish(x: float64) -> float64 { $ret x * (1.0 - act_exp(-act_exp(x))); }
+$fn: act_expexpish(x: float64) -> float64 { $ret x * act_exp(-act_exp(-x)); }
+$fn: act_self_arctan(x: float64) -> float64 { $ret x * act_atan(x); }
+# 3.3.15 parametric logish (a 1, b 10)
+$fn: act_plogish(x: float64, a: float64, b: float64) -> float64 { $ret a * x * act_log(1.0 + act_sigm(b * x)); }
+# 3.3.16 Phish, 3.3.17 Suish, 3.3.18 TSReLU, 3.3.19 TBSReLU
+$fn: act_phish(x: float64) -> float64 { $ret x * act_th(act_gelu(x)); }
+$fn: act_suish(x: float64) -> float64 { $ret act_max(x, x * act_exp(-fabs(x))); }
+$fn: act_tsrelu(x: float64) -> float64 { $ret x * act_th(act_sigm(x)); }
+$fn: act_tbsrelu(x: float64) -> float64 { $ret x * act_th((1.0 - act_exp(-x)) / (1.0 + act_exp(-x))); }
+# 3.3.20 log-sigmoid
+$fn: act_log_sigmoid(x: float64) -> float64 { $if (x >= 0.0) { $ret -act_log(1.0 + act_exp(-x)); } $ret x - act_log(1.0 + act_exp(x)); }
+# 3.3.21 dSiLU, 3.3.22 DoubleSiLU, 3.3.23 MSiLU
+$fn: act_dsilu(x: float64) -> float64 { $ret act_sigm(x) * (1.0 + x * (1.0 - act_sigm(x))); }
+$fn: act_double_silu(x: float64) -> float64 { $ret x * act_sigm(x * act_sigm(x)); }
+$fn: act_msilu(x: float64) -> float64 { $ret x * act_sigm(x) + (act_exp(-x * x) - 1.0) / 4.0; }
+# 3.3.24 TSiLU, 3.3.25 ASiLU, 3.3.26 SwAT
+$fn: act_tsilu(x: float64) -> float64 { $ret act_th(x * act_sigm(x)); }
+$fn: act_asilu(x: float64) -> float64 { $ret act_atan(x * act_sigm(x)); }
+$fn: act_swat(x: float64) -> float64 { $ret x * act_sigm(x * act_atan(x)); }
+# 3.3.27 rectified hyperbolic secant, 3.3.28 LiSHT
+$fn: act_rectified_sech(x: float64) -> float64 { $ret x * 2.0 / (act_exp(x) + act_exp(-x)); }
+$fn: act_lisht(x: float64) -> float64 { $ret x * act_th(x); }
+# 3.3.29 Mish and the unstable relative named with it
+$fn: act_mish(x: float64) -> float64 { $ret x * act_th(act_softplus1(x)); }
+$fn: act_log_tanh_exp(x: float64) -> float64 { $ret x * act_log(1.0 + act_th(act_exp(x))); }
+# 3.3.30 Smish (a 1, b 1), 3.3.31 TanhExp, 3.3.32 Serf
+$fn: act_smish(x: float64, a: float64, b: float64) -> float64 { $ret a * x * act_th(act_log(1.0 + act_sigm(b * x))); }
+$fn: act_tanhexp(x: float64) -> float64 { $ret x * act_th(act_exp(x)); }
+$fn: act_serf(x: float64) -> float64 { $ret x * act_erf(act_softplus1(x)); }
+# 3.3.33 EANAF, 3.3.34 SinSig, 3.3.35 SiELU
+$fn: act_eanaf(x: float64) -> float64 { $if (x > 30.0) { $ret x; } $ret x * act_exp(x) / (act_exp(x) + 2.0); }
+$fn: act_sinsig(x: float64) -> float64 { $ret x * act_sin(ACT_PI / 2.0 * act_sigm(x)); }
+$fn: act_sielu(x: float64) -> float64 { $ret x * act_sigm(2.0 * sqrt(2.0 / ACT_PI) * (x + 0.044715 * x * x * x)); }
+
+# 3.4 gated units: a gates with z2, element by element. kind: 0 GLU, 1 GTU, 2 ReGLU, 3 GEGLU, 4 SwiGLU (beta)
+$fn: act_gated(kind: uint8, z: &$list[float64], z2: &$list[float64], beta: float64) -> $list[float64] {
+    $var: $list[float64] r <- [];
+    $var: uint64 i <- 0;
+    $while (i < z.len()) {
+        $var: float64 v <- z2[i];
+        $if (kind == 0) { r.push(z[i] * act_sigm(v)); }
+        $elif (kind == 1) { r.push(act_th(z[i]) * act_sigm(v)); }
+        $elif (kind == 2) { r.push(z[i] * act_max(v, 0.0)); }
+        $elif (kind == 3) { r.push(z[i] * act_gelu(v)); }
+        $else { r.push(z[i] * v * act_sigm(beta * v)); }
+        i <- i + 1;
+    }
+    $ret r;
+}
+$fn: act_glu_vec(z: &$list[float64], z2: &$list[float64]) -> $list[float64] { $ret act_gated(0, z, z2, 1.0); }
+$fn: act_gtu_vec(z: &$list[float64], z2: &$list[float64]) -> $list[float64] { $ret act_gated(1, z, z2, 1.0); }
+$fn: act_reglu_vec(z: &$list[float64], z2: &$list[float64]) -> $list[float64] { $ret act_gated(2, z, z2, 1.0); }
+$fn: act_geglu_vec(z: &$list[float64], z2: &$list[float64]) -> $list[float64] { $ret act_gated(3, z, z2, 1.0); }
+$fn: act_swiglu_vec(z: &$list[float64], z2: &$list[float64], beta: float64) -> $list[float64] { $ret act_gated(4, z, z2, beta); }
+
+# 3.5 softmax
+$fn: act_softmax_vec(z: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] r <- [];
+    $var: float64 top <- -1.0 / 0.0;
+    $var: uint64 i <- 0;
+    $while (i < z.len()) { top <- act_max(top, z[i]); i <- i + 1; }
+    $var: float64 sum <- 0.0;
+    i <- 0;
+    $while (i < z.len()) { r.push(act_exp(z[i] - top)); sum <- sum + r[i]; i <- i + 1; }
+    i <- 0;
+    $while (i < r.len()) { r[i] <- r[i] / sum; i <- i + 1; }
+    $ret r;
+}
+# 3.5.1 beta-softmax: the survey's integrals of exp(b z) give exp(b z)/b, so this is softmax of b z. b: a random positive integer.
+$fn: act_beta_softmax_vec(z: &$list[float64], b: uint64) -> $list[float64] {
+    $var: $list[float64] s <- [];
+    $var: uint64 i <- 0;
+    $while (i < z.len()) { s.push((b as float64) * z[i]); i <- i + 1; }
+    $ret act_softmax_vec(&s);
+}
+
+$export: $all;

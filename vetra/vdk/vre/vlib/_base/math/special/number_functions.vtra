@@ -1,0 +1,159 @@
+$lang: 6;
+# number_functions.vtra : arithmetic functions of a real argument that must hold a whole number.
+# A value that is not a whole number in range gives a not-a-number value.
+$import: ../../../stdlib/math/numerics/float/scalar/core;
+
+# n as uint64 when x is a whole number in [lo, 10^12], else 0 and false
+$fn: _nf_whole(x: float64, lo: float64, n: &uint64) -> bool {
+    *n <- 0;
+    $if (!(x >= lo && x <= 1.0e12) || x != num_floor(x)) { $ret false; }
+    *n <- x as uint64;
+    $ret true;
+}
+
+# Moebius mu(n), n >= 1
+$fn: special_mobius(x: float64) -> float64 {
+    $var: uint64 n <- 0;
+    $if (!_nf_whole(x, 1.0, &n)) { $ret num_f_nan(); }
+    $var: float64 r <- 1.0;
+    $var: uint64 p <- 2;
+    $while (p * p <= n) {
+        $if (n % p == 0) {
+            n <- n // p;
+            $if (n % p == 0) { $ret 0.0; }
+            r <- 0.0 - r;
+        }
+        p <- p + 1;
+    }
+    $if (n > 1) { r <- 0.0 - r; }
+    $ret r;
+}
+# Euler totient, n >= 1
+$fn: special_totient(x: float64) -> float64 {
+    $var: uint64 n <- 0;
+    $if (!_nf_whole(x, 1.0, &n)) { $ret num_f_nan(); }
+    $var: uint64 r <- n;
+    $var: uint64 p <- 2;
+    $while (p * p <= n) {
+        $if (n % p == 0) {
+            $while (n % p == 0) { n <- n // p; }
+            r <- r - r // p;
+        }
+        p <- p + 1;
+    }
+    $if (n > 1) { r <- r - r // n; }
+    $ret r as float64;
+}
+# number of divisors (sigma = false) or their sum (sigma = true)
+$fn: _nf_divisors(n: uint64, sigma: bool) -> float64 {
+    $var: float64 r <- 0.0;
+    $var: uint64 d <- 1;
+    $while (d * d <= n) {
+        $if (n % d == 0) {
+            $var: uint64 e <- n // d;
+            $if (sigma) { r <- r + (d as float64); } $else { r <- r + 1.0; }
+            $if (e != d) { $if (sigma) { r <- r + (e as float64); } $else { r <- r + 1.0; } }
+        }
+        d <- d + 1;
+    }
+    $ret r;
+}
+$fn: special_divisor_count(x: float64) -> float64 {
+    $var: uint64 n <- 0;
+    $if (!_nf_whole(x, 1.0, &n)) { $ret num_f_nan(); }
+    $ret _nf_divisors(n, false);
+}
+$fn: special_divisor_sum(x: float64) -> float64 {
+    $var: uint64 n <- 0;
+    $if (!_nf_whole(x, 1.0, &n)) { $ret num_f_nan(); }
+    $ret _nf_divisors(n, true);
+}
+# pi(x): primes up to x (x <= 10^7), sieve of Eratosthenes over odd numbers
+$fn: special_prime_count(x: float64) -> float64 {
+    $if (!(x <= 1.0e7)) { $ret num_f_nan(); }
+    $if (x < 2.0) { $ret 0.0; }
+    $var: uint64 n <- x as uint64;
+    $var: $list[bool] composite <- [];
+    $var: uint64 i <- 0;
+    $while (i <= n / 2) { composite.push(false); i <- i + 1; }
+    $var: uint64 count <- 1;
+    $var: uint64 v <- 3;
+    $while (v <= n) {
+        $if (!composite[v // 2]) {
+            count <- count + 1;
+            $var: uint64 m <- v * v;
+            $while (m <= n) { composite[m // 2] <- true; m <- m + 2 * v; }
+        }
+        v <- v + 2;
+    }
+    $ret count as float64;
+}
+# Chebyshev psi(x): sum of ln p over prime powers p^k <= x (x <= 10^6)
+$fn: special_chebyshev_psi(x: float64) -> float64 {
+    $if (!(x <= 1.0e6)) { $ret num_f_nan(); }
+    $if (x < 2.0) { $ret 0.0; }
+    $var: uint64 n <- x as uint64;
+    $var: $list[bool] composite <- [];
+    $var: uint64 i <- 0;
+    $while (i <= n) { composite.push(false); i <- i + 1; }
+    $var: float64 sum <- 0.0;
+    $var: uint64 p <- 2;
+    $while (p <= n) {
+        $if (!composite[p]) {
+            $var: uint64 m <- p * p;
+            $while (m <= n) { composite[m] <- true; m <- m + p; }
+            $var: uint64 q <- p;
+            $var: float64 l <- num_log(p as float64);
+            $while (q <= n) { sum <- sum + l; q <- q * p; }
+        }
+        p <- p + 1;
+    }
+    $ret sum;
+}
+# subfactorial !n: d(n) = n d(n-1) + (-1)^n
+$fn: special_derangements(x: float64) -> float64 {
+    $var: uint64 n <- 0;
+    $if (!_nf_whole(x, 0.0, &n)) { $ret num_f_nan(); }
+    $var: float64 d <- 1.0;
+    $var: uint64 k <- 1;
+    $while (k <= n && d - d == 0.0) {
+        d <- (k as float64) * d;
+        $if (k % 2 == 0) { d <- d + 1.0; } $else { d <- d - 1.0; }
+        k <- k + 1;
+    }
+    $ret d;
+}
+# reflected binary Gray code and its inverse
+$fn: special_gray(x: float64) -> float64 {
+    $var: uint64 n <- 0;
+    $if (!_nf_whole(x, 0.0, &n)) { $ret num_f_nan(); }
+    # exclusive or of n and n / 2, bit by bit
+    $var: uint64 a <- n;
+    $var: uint64 b <- n // 2;
+    $var: uint64 r <- 0;
+    $var: uint64 bit <- 1;
+    $while (a > 0 || b > 0) {
+        $if (a % 2 != b % 2) { r <- r + bit; }
+        a <- a // 2;
+        b <- b // 2;
+        bit <- bit * 2;
+    }
+    $ret r as float64;
+}
+$fn: special_gray_inverse(x: float64) -> float64 {
+    $var: uint64 g <- 0;
+    $if (!_nf_whole(x, 0.0, &g)) { $ret num_f_nan(); }
+    # bit i of the answer is the parity of the Gray bits from i upward
+    $var: uint64 bit <- 1;
+    $while (bit <= g // 2) { bit <- bit * 2; }
+    $var: uint64 r <- 0;
+    $var: uint64 parity <- 0;
+    $while (bit > 0) {
+        parity <- (parity + (g // bit) % 2) % 2;
+        r <- r + parity * bit;
+        bit <- bit // 2;
+    }
+    $ret r as float64;
+}
+
+$export: $all;

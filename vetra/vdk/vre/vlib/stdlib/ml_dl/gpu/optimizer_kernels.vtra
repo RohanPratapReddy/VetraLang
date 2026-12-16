@@ -2,12 +2,16 @@
 $lang: 6;
 $import: ./gpu_mem::*;
 # ============================================================================
-# optimizer_kernels: Fused GPU PTX optimizer, GradScaler, and clipping kernels
-# Mirrors all 21 OptKinds in vetra/vdk/engines/math/calculus/grad/ag/op.vtra:
-#   SGD (momentum/Nesterov), Adagrad, RMSprop, Adadelta, Adam, AdamW, AMSGrad,
-#   NAdam, RAdam, Adamax, Adafactor, Adan, Lion, LAMB, LARS, SophiaG, Shampoo,
-#   Muon (Newton-Schulz), Prodigy, ScheduleFreeAdamW, AdamMini + SAM/EMA/AGC.
+# optimizer_kernels: Fused GPU PTX optimizer, unscale, and clipping kernels
+# Kernels exist for SGD (momentum/Nesterov), AdamW, Lion, SophiaG and RMSprop, plus unscale, global-norm clipping and EMA.
+# The other OptKinds of vetra/vdk/engines/math/calculus/grad/ag/op.vtra have no kernel here.
 # ============================================================================
+
+# sqrt(v) for v >= 0: there is no sqrt intrinsic, and v * rsqrt(v) alone is NaN at zero
+$fn: opt_sqrt_f32(float32 v) -> float32 {
+    $if (v > (0.0 as float32)) { $ret v * __gpu_rsqrt_f32__(v); }
+    $ret v;
+}
 
 # 1. Fused SGD with momentum, weight decay & optional Nesterov
 $fn: opt_sgd_f32(ptr param, ptr grad, ptr mom_buf, uint64 n, float32 lr, float32 mu, float32 wd, uint64 nesterov) -> void {
@@ -36,7 +40,7 @@ $fn: opt_adamw_f32(ptr param, ptr grad, ptr m1, ptr m2, uint64 n, float32 lr, fl
         $var: float32 m_hat <- m * inv_bc1;
         $var: float32 v_hat <- v * inv_bc2;
         $var: float32 p_decayed <- p * ((1.0 as float32) - lr * wd);
-        $var: float32 step <- m_hat * __gpu_rsqrt_f32__(v_hat + eps * eps);
+        $var: float32 step <- m_hat / (opt_sqrt_f32(v_hat) + eps);
         store_f32(param + i * 4, __gpu_fma_f32__((0.0 as float32) - lr, step, p_decayed));
     }
 }
@@ -58,8 +62,8 @@ $fn: opt_lion_f32(ptr param, ptr grad, ptr m1, uint64 n, float32 lr, float32 b1,
     }
 }
 
-# 4. Fused SophiaG (diagonal Hessian-preconditioned clipped update)
-$fn: opt_sophia_f32(ptr param, ptr grad, ptr m1, ptr hess, uint64 n, float32 lr, float32 b1, float32 rho, float32 wd, float32 eps) -> void {
+# 4. Fused SophiaG: w -= lr * clip(m / max(gamma * h, eps), rho), h the diagonal Hessian estimate
+$fn: opt_sophia_f32(ptr param, ptr grad, ptr m1, ptr hess, uint64 n, float32 lr, float32 b1, float32 gamma, float32 rho, float32 wd, float32 eps) -> void {
     $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
     $if (i < n) {
         $var: float32 p <- load_f32(param + i * 4);
@@ -67,17 +71,17 @@ $fn: opt_sophia_f32(ptr param, ptr grad, ptr m1, ptr hess, uint64 n, float32 lr,
         $var: float32 m <- __gpu_fma_f32__(b1, load_f32(m1 + i * 4), ((1.0 as float32) - b1) * g);
         store_f32(m1 + i * 4, m);
         $var: float32 h <- load_f32(hess + i * 4);
-        $var: float32 denom <- rho * h;
+        $var: float32 denom <- gamma * h;
         $if (denom < eps) { denom <- eps; }
         $var: float32 r <- m / denom;
-        $if (r > (1.0 as float32)) { r <- 1.0 as float32; }
-        $if (r < (-1.0 as float32)) { r <- -1.0 as float32; }
+        $if (r > rho) { r <- rho; }
+        $if (r < (0.0 as float32) - rho) { r <- (0.0 as float32) - rho; }
         $var: float32 p_dec <- p * ((1.0 as float32) - lr * wd);
         store_f32(param + i * 4, __gpu_fma_f32__((0.0 as float32) - lr, r, p_dec));
     }
 }
 
-# 5. Fused RMSprop / Adagrad update
+# 5. Fused RMSprop update
 $fn: opt_rmsprop_f32(ptr param, ptr grad, ptr sq_avg, uint64 n, float32 lr, float32 alpha, float32 eps, float32 wd) -> void {
     $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
     $if (i < n) {
@@ -85,31 +89,44 @@ $fn: opt_rmsprop_f32(ptr param, ptr grad, ptr sq_avg, uint64 n, float32 lr, floa
         $var: float32 g <- __gpu_fma_f32__(wd, p, load_f32(grad + i * 4));
         $var: float32 v <- __gpu_fma_f32__(alpha, load_f32(sq_avg + i * 4), ((1.0 as float32) - alpha) * g * g);
         store_f32(sq_avg + i * 4, v);
-        store_f32(param + i * 4, __gpu_fma_f32__((0.0 as float32) - lr, g * __gpu_rsqrt_f32__(v + eps * eps), p));
+        store_f32(param + i * 4, __gpu_fma_f32__((0.0 as float32) - lr, g / (opt_sqrt_f32(v) + eps), p));
     }
 }
 
-# 6. GradScaler unscale + GPU-side global-norm L2 reduction (zero host sync stall)
-$fn: opt_unscale_and_norm_f32(ptr grad, uint64 n, float32 inv_scale, ptr norm_sq_out) -> void {
+# 6. GradScaler unscale + isfinite check + global squared norm, one pass.
+# The caller zeroes norm_sq_out and nonfinite_out. A nonzero nonfinite_out means: skip the step and back off the scale.
+$fn: opt_unscale_and_norm_f32(ptr grad, uint64 n, float32 inv_scale, ptr norm_sq_out, ptr nonfinite_out) -> void {
     $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
     $var: float32 g2 <- 0.0 as float32;
+    $var: float32 bad <- 0.0 as float32;
     $if (i < n) {
         $var: float32 g <- load_f32(grad + i * 4) * inv_scale;
         store_f32(grad + i * 4, g);
         g2 <- g * g;
+        $if (g - g != (0.0 as float32)) { bad <- 1.0 as float32; }
     }
     g2 <- gpu_wave_reduce_sum_f32(g2);
-    $if (__gpu_lane_id__() == 0) { __gpu_atomic_add_f32__(norm_sq_out, g2); }
+    bad <- gpu_wave_reduce_sum_f32(bad);
+    $if (__gpu_lane_id__() == 0) {
+        __gpu_atomic_add_f32__(norm_sq_out, g2);
+        __gpu_atomic_add_f32__(nonfinite_out, bad);
+    }
 }
 
-# 7. Global-norm / AGC gradient clipping
-$fn: opt_clip_grad_f32(ptr grad, uint64 n, ptr norm_sq_ptr, float32 max_norm, float32 eps) -> void {
+# 7. Global-norm gradient clipping: coef = min(1, max_norm / (norm + eps)), eps 1e-6 in the spec (autograd-engine.md 17.4).
+# A norm that is not finite (a nan gradient, or finite gradients whose squares overflow) is added to nonfinite_out and
+# leaves the gradients as they are; the caller must then skip the step.
+$fn: opt_clip_grad_f32(ptr grad, uint64 n, ptr norm_sq_ptr, float32 max_norm, float32 eps, ptr nonfinite_out) -> void {
     $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
     $if (i < n) {
-        $var: float32 inv_n <- __gpu_rsqrt_f32__(load_f32(norm_sq_ptr) + eps);
-        $var: float32 coef <- max_norm * inv_n;
-        $if (coef < (1.0 as float32)) {
-            store_f32(grad + i * 4, load_f32(grad + i * 4) * coef);
+        $var: float32 norm_sq <- load_f32(norm_sq_ptr);
+        $if (norm_sq - norm_sq != (0.0 as float32)) {
+            $if (i == 0) { __gpu_atomic_add_f32__(nonfinite_out, 1.0 as float32); }
+        } $else {
+            $var: float32 coef <- max_norm / (opt_sqrt_f32(norm_sq) + eps);
+            $if (coef < (1.0 as float32)) {
+                store_f32(grad + i * 4, load_f32(grad + i * 4) * coef);
+            }
         }
     }
 }

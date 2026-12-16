@@ -1,0 +1,297 @@
+$lang: 6;
+# go_strings.vtra : the Go `strings` package over VetraStr. Indexes are byte offsets and -1 (0 - 1) means absent, as in Go.
+# The *_seq forms return the finished list rather than a lazy sequence.
+$import: ./string;
+$import: ./text_methods;
+$import: ./go_unicode;
+
+$fn: _go_in_set(c: uint32, set: &$list[uint32]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < set.len()) { $if (set[i] == c) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: strings_index(s: &VetraStr, sub: &VetraStr) -> int64 {
+    $match: s.find(*sub) {
+        Option[uint64]::Some(i) => { $ret i as int64; },
+        Option[uint64]::None => { $ret 0 - 1; }
+    }
+}
+$fn: strings_last_index(s: &VetraStr, sub: &VetraStr) -> int64 {
+    $match: s.rfind(*sub) {
+        Option[uint64]::Some(i) => { $ret i as int64; },
+        Option[uint64]::None => { $ret 0 - 1; }
+    }
+}
+$fn: strings_index_byte(s: &VetraStr, c: uint8) -> int64 {
+    $var: $list[uint8] raw <- s.as_bytes();
+    $var: uint64 i <- 0;
+    $while (i < raw.len()) { $if (raw[i] == c) { $ret i as int64; } i <- i + 1; }
+    $ret 0 - 1;
+}
+$fn: strings_last_index_byte(s: &VetraStr, c: uint8) -> int64 {
+    $var: $list[uint8] raw <- s.as_bytes();
+    $var: uint64 i <- raw.len();
+    $while (i > 0) { i <- i - 1; $if (raw[i] == c) { $ret i as int64; } }
+    $ret 0 - 1;
+}
+$fn: strings_index_func(s: &VetraStr, pred: Fn(uint32) -> bool) -> int64 {
+    $var: $list[CharIndexPair] pairs <- s.char_indices();
+    $var: uint64 i <- 0;
+    $while (i < pairs.len()) { $if (pred(pairs[i].scalar)) { $ret pairs[i].byte_offset as int64; } i <- i + 1; }
+    $ret 0 - 1;
+}
+$fn: strings_last_index_func(s: &VetraStr, pred: Fn(uint32) -> bool) -> int64 {
+    $var: $list[CharIndexPair] pairs <- s.char_indices();
+    $var: uint64 i <- pairs.len();
+    $while (i > 0) { i <- i - 1; $if (pred(pairs[i].scalar)) { $ret pairs[i].byte_offset as int64; } }
+    $ret 0 - 1;
+}
+$fn: strings_index_rune(s: &VetraStr, r: uint32) -> int64 {
+    $var: $list[CharIndexPair] pairs <- s.char_indices();
+    $var: uint64 i <- 0;
+    $while (i < pairs.len()) { $if (pairs[i].scalar == r) { $ret pairs[i].byte_offset as int64; } i <- i + 1; }
+    $ret 0 - 1;
+}
+$fn: strings_index_any(s: &VetraStr, chars: &VetraStr) -> int64 {
+    $var: $list[CharIndexPair] pairs <- s.char_indices();
+    $var: $list[uint32] set <- chars.chars();
+    $var: uint64 i <- 0;
+    $while (i < pairs.len()) { $if (_go_in_set(pairs[i].scalar, &set)) { $ret pairs[i].byte_offset as int64; } i <- i + 1; }
+    $ret 0 - 1;
+}
+$fn: strings_last_index_any(s: &VetraStr, chars: &VetraStr) -> int64 {
+    $var: $list[CharIndexPair] pairs <- s.char_indices();
+    $var: $list[uint32] set <- chars.chars();
+    $var: uint64 i <- pairs.len();
+    $while (i > 0) { i <- i - 1; $if (_go_in_set(pairs[i].scalar, &set)) { $ret pairs[i].byte_offset as int64; } }
+    $ret 0 - 1;
+}
+
+$fn: strings_contains(s: &VetraStr, sub: &VetraStr) -> bool { $ret s.contains(*sub); }
+$fn: strings_contains_any(s: &VetraStr, chars: &VetraStr) -> bool { $ret strings_index_any(s, chars) >= 0; }
+$fn: strings_contains_rune(s: &VetraStr, r: uint32) -> bool { $ret strings_index_rune(s, r) >= 0; }
+$fn: strings_contains_func(s: &VetraStr, pred: Fn(uint32) -> bool) -> bool { $ret strings_index_func(s, pred) >= 0; }
+$fn: strings_has_prefix(s: &VetraStr, prefix: &VetraStr) -> bool { $ret s.starts_with(*prefix); }
+$fn: strings_has_suffix(s: &VetraStr, suffix: &VetraStr) -> bool { $ret s.ends_with(*suffix); }
+# an empty substring counts the gaps between characters
+$fn: strings_count(s: &VetraStr, sub: &VetraStr) -> uint64 {
+    $if (sub.len() == 0) { $ret s.char_count() + 1; }
+    $ret text_match_offsets(s, sub, 0).len();
+}
+$fn: strings_compare(a: &VetraStr, b: &VetraStr) -> int64 {
+    $var: $list[uint8] x <- a.as_bytes();
+    $var: $list[uint8] y <- b.as_bytes();
+    $var: uint64 i <- 0;
+    $while (i < x.len() && i < y.len()) {
+        $if (x[i] < y[i]) { $ret 0 - 1; }
+        $if (x[i] > y[i]) { $ret 1; }
+        i <- i + 1;
+    }
+    $if (x.len() < y.len()) { $ret 0 - 1; }
+    $if (x.len() > y.len()) { $ret 1; }
+    $ret 0;
+}
+$fn: strings_equal_fold(a: &VetraStr, b: &VetraStr) -> bool { $ret text_equal_fold(a, b); }
+$fn: strings_clone(s: &VetraStr) -> VetraStr { $ret s.to_owned(); }
+
+$fn: strings_cut(s: &VetraStr, sep: &VetraStr) -> TextCut {
+    $if (sep.len() == 0) { $ret TextCut { before: VetraStr::new(), after: s.to_owned(), found: true }; }
+    $ret text_cut(s, sep);
+}
+$fn: strings_cut_prefix(s: &VetraStr, prefix: &VetraStr) -> Option[VetraStr] { $ret s.strip_prefix(*prefix); }
+$fn: strings_cut_suffix(s: &VetraStr, suffix: &VetraStr) -> Option[VetraStr] { $ret s.strip_suffix(*suffix); }
+
+# ---------------------------------------------------------------- splitting
+# the characters cs[from..to) as a string
+$fn: _go_part(cs: &$list[uint32], from: uint64, to: uint64) -> VetraStr {
+    $var: VetraStr out <- VetraStr::new();
+    $var: uint64 i <- from;
+    $while (i < to) { out.push(cs[i]); i <- i + 1; }
+    $ret out;
+}
+# one string per character
+$fn: _go_explode(s: &VetraStr, limit: int64) -> $list[VetraStr] {
+    $var: $list[uint32] cs <- s.chars();
+    $var: $list[VetraStr] out <- $list[VetraStr]::new();
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) {
+        $if (limit > 0 && i + 1 == (limit as uint64)) { out.push(_go_part(&cs, i, cs.len())); $ret out; }
+        out.push(_go_part(&cs, i, i + 1));
+        i <- i + 1;
+    }
+    $ret out;
+}
+# n < 0 means every piece, n == 0 none, otherwise at most n with the remainder in the last
+$fn: strings_split_n(s: &VetraStr, sep: &VetraStr, n: int64) -> $list[VetraStr] {
+    $if (n == 0) { $ret $list[VetraStr]::new(); }
+    $if (sep.len() == 0) { $ret _go_explode(s, n); }
+    $if (n == 1) { $var: $list[VetraStr] one <- $list[VetraStr]::new(); one.push(s.to_owned()); $ret one; }
+    $if (n < 0) { $ret text_split_limited(s, sep, 0); }
+    $ret text_split_limited(s, sep, (n - 1) as uint64);
+}
+$fn: strings_split(s: &VetraStr, sep: &VetraStr) -> $list[VetraStr] { $ret strings_split_n(s, sep, 0 - 1); }
+$fn: strings_split_after_n(s: &VetraStr, sep: &VetraStr, n: int64) -> $list[VetraStr] {
+    $if (n == 0) { $ret $list[VetraStr]::new(); }
+    $if (sep.len() == 0) { $ret _go_explode(s, n); }
+    $var: $list[VetraStr] all <- text_split_after(s, sep);
+    $if (n < 0 || all.len() <= (n as uint64)) { $ret all; }
+    $var: $list[VetraStr] out <- $list[VetraStr]::new();
+    $var: uint64 i <- 0;
+    $while (i + 1 < (n as uint64)) { out.push(all[i]); i <- i + 1; }
+    $var: VetraStr rest <- VetraStr::new();
+    $while (i < all.len()) { rest.push_str(all[i]); i <- i + 1; }
+    out.push(rest);
+    $ret out;
+}
+$fn: strings_split_after(s: &VetraStr, sep: &VetraStr) -> $list[VetraStr] { $ret strings_split_after_n(s, sep, 0 - 1); }
+$fn: strings_split_seq(s: &VetraStr, sep: &VetraStr) -> $list[VetraStr] { $ret strings_split(s, sep); }
+$fn: strings_split_after_seq(s: &VetraStr, sep: &VetraStr) -> $list[VetraStr] { $ret strings_split_after(s, sep); }
+$fn: strings_fields(s: &VetraStr) -> $list[VetraStr] { $ret s.split_whitespace(); }
+$fn: strings_fields_func(s: &VetraStr, pred: Fn(uint32) -> bool) -> $list[VetraStr] { $ret text_fields_by(s, pred); }
+$fn: strings_fields_seq(s: &VetraStr) -> $list[VetraStr] { $ret strings_fields(s); }
+$fn: strings_fields_func_seq(s: &VetraStr, pred: Fn(uint32) -> bool) -> $list[VetraStr] { $ret text_fields_by(s, pred); }
+# each line keeps its "\n"
+$fn: strings_lines(s: &VetraStr) -> $list[VetraStr] {
+    $var: VetraStr nl <- VetraStr::new();
+    nl.push(10);
+    $var: $list[VetraStr] out <- text_split_after(s, &nl);
+    $if (out.len() > 0 && out[out.len() - 1].len() == 0) { out.pop(); }
+    $ret out;
+}
+$fn: strings_join(parts: &$list[VetraStr], sep: &VetraStr) -> VetraStr {
+    $var: VetraStr out <- VetraStr::new();
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $if (i > 0) { out.push_str(*sep); }
+        out.push_str(parts[i]);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# ---------------------------------------------------------------- mapping and case
+# a mapping result below zero drops the character
+$fn: strings_map(mapping: Fn(uint32) -> int64, s: &VetraStr) -> VetraStr {
+    $var: $list[uint32] cs <- s.chars();
+    $var: VetraStr out <- VetraStr::new();
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) {
+        $var: int64 r <- mapping(cs[i]);
+        $if (r >= 0) { out.push(r as uint32); }
+        i <- i + 1;
+    }
+    $ret out;
+}
+$fn: strings_to_upper(s: &VetraStr) -> VetraStr { $ret s.to_upper(); }
+$fn: strings_to_lower(s: &VetraStr) -> VetraStr { $ret s.to_lower(); }
+# title case of every letter (the simple mapping; the digraphs with a separate title form are handled by _go_title_rune)
+$fn: _go_title_rune(c: uint32) -> uint32 {
+    $if (c >= 452 && c <= 460) { $ret ((c - 452) // 3) * 3 + 453; }
+    $if (c >= 497 && c <= 499) { $ret 498; }
+    $var: $list[uint32] u <- char32_to_uppercase_full(c);
+    $if (u.len() == 1) { $ret u[0]; }
+    $ret c;
+}
+$fn: strings_to_title(s: &VetraStr) -> VetraStr {
+    $var: $list[uint32] cs <- s.chars();
+    $var: VetraStr out <- VetraStr::new();
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) { out.push(_go_title_rune(cs[i])); i <- i + 1; }
+    $ret out;
+}
+# Turkic casing: dotted and dotless i keep their pairing; turkic = false is the ordinary mapping
+$fn: _go_case_special(s: &VetraStr, turkic: bool, kind: uint8) -> VetraStr {
+    $var: $list[uint32] cs <- s.chars();
+    $var: VetraStr out <- VetraStr::new();
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) {
+        $var: uint32 c <- cs[i];
+        $if (kind == 0 && turkic && c == 73) { out.push(305); }
+        $elif (kind == 0 && turkic && c == 304) { out.push(105); }
+        $elif (kind != 0 && turkic && c == 105) { out.push(304); }
+        $elif (kind == 2) { out.push(_go_title_rune(c)); }
+        $else {
+            $var: $list[uint32] m <- $list[uint32]::new();
+            $if (kind == 0) { m <- char32_to_lowercase_full(c); } $else { m <- char32_to_uppercase_full(c); }
+            $var: uint64 j <- 0;
+            $while (j < m.len()) { out.push(m[j]); j <- j + 1; }
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+$fn: strings_to_lower_special(turkic: bool, s: &VetraStr) -> VetraStr { $ret _go_case_special(s, turkic, 0); }
+$fn: strings_to_upper_special(turkic: bool, s: &VetraStr) -> VetraStr { $ret _go_case_special(s, turkic, 1); }
+$fn: strings_to_title_special(turkic: bool, s: &VetraStr) -> VetraStr { $ret _go_case_special(s, turkic, 2); }
+# title case of the first letter of each word; a word starts after a separator
+$fn: _go_is_separator(c: uint32) -> bool {
+    $if (c < 128) { $ret !(char32_is_alphanumeric(c) || c == 95); }
+    $if (char32_is_alphanumeric(c)) { $ret false; }
+    $ret char32_is_whitespace(c);
+}
+$fn: strings_title(s: &VetraStr) -> VetraStr {
+    $var: $list[uint32] cs <- s.chars();
+    $var: VetraStr out <- VetraStr::new();
+    $var: uint32 previous <- 32;
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) {
+        $if (_go_is_separator(previous)) { out.push(_go_title_rune(cs[i])); } $else { out.push(cs[i]); }
+        previous <- cs[i];
+        i <- i + 1;
+    }
+    $ret out;
+}
+# each run of invalid bytes becomes one copy of replacement
+$fn: strings_to_valid_utf8(s: &VetraStr, replacement: &VetraStr) -> VetraStr {
+    $var: $list[uint8] raw <- s.as_bytes();
+    $var: $list[uint8] rep <- replacement.as_bytes();
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: bool bad <- false;
+    $var: uint64 pos <- 0;
+    $while (pos < raw.len()) {
+        $var: uint64 n <- utf8_rune_width_at(&raw, pos);
+        $if (n == 0) {
+            $if (!bad) { $var: uint64 j <- 0; $while (j < rep.len()) { out.push(rep[j]); j <- j + 1; } }
+            bad <- true;
+            pos <- pos + 1;
+        } $else {
+            $var: uint64 j <- 0;
+            $while (j < n) { out.push(raw[pos + j]); j <- j + 1; }
+            bad <- false;
+            pos <- pos + n;
+        }
+    }
+    $ret VetraStr::from_validated_bytes(out, true);
+}
+
+# ---------------------------------------------------------------- repeat, replace, trim
+# the Go function panics when the length overflows; here that is the error of VetraStr::repeat
+$fn: strings_repeat(s: &VetraStr, count: uint64) -> Result[VetraStr, StringError] { $ret s.repeat(count); }
+# n < 0 replaces every match; an empty old string matches before each character and at the end
+$fn: strings_replace(s: &VetraStr, old: &VetraStr, new_text: &VetraStr, n: int64) -> VetraStr {
+    $if (n == 0) { $ret s.to_owned(); }
+    $if (old.len() == 0) {
+        $var: $list[uint32] cs <- s.chars();
+        $var: VetraStr out <- VetraStr::new();
+        $var: int64 done <- 0;
+        $var: uint64 i <- 0;
+        $while (i <= cs.len()) {
+            $if (n < 0 || done < n) { out.push_str(*new_text); done <- done + 1; }
+            $if (i < cs.len()) { out.push(cs[i]); }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+    $if (n < 0) { $ret s.replace(*old, *new_text); }
+    $ret text_replace_limited(s, old, new_text, n as uint64);
+}
+$fn: strings_replace_all(s: &VetraStr, old: &VetraStr, new_text: &VetraStr) -> VetraStr { $ret strings_replace(s, old, new_text, 0 - 1); }
+$fn: strings_trim(s: &VetraStr, cutset: &VetraStr) -> VetraStr { $ret text_trim_set(s, cutset, true, true); }
+$fn: strings_trim_left(s: &VetraStr, cutset: &VetraStr) -> VetraStr { $ret text_trim_set(s, cutset, true, false); }
+$fn: strings_trim_right(s: &VetraStr, cutset: &VetraStr) -> VetraStr { $ret text_trim_set(s, cutset, false, true); }
+$fn: strings_trim_func(s: &VetraStr, pred: Fn(uint32) -> bool) -> VetraStr { $ret text_trim_by(s, pred, true, true); }
+$fn: strings_trim_left_func(s: &VetraStr, pred: Fn(uint32) -> bool) -> VetraStr { $ret text_trim_by(s, pred, true, false); }
+$fn: strings_trim_right_func(s: &VetraStr, pred: Fn(uint32) -> bool) -> VetraStr { $ret text_trim_by(s, pred, false, true); }
+$fn: strings_trim_space(s: &VetraStr) -> VetraStr { $ret s.trim(); }
+$fn: strings_trim_prefix(s: &VetraStr, prefix: &VetraStr) -> VetraStr { $ret text_remove_prefix(s, prefix); }
+$fn: strings_trim_suffix(s: &VetraStr, suffix: &VetraStr) -> VetraStr { $ret text_remove_suffix(s, suffix); }

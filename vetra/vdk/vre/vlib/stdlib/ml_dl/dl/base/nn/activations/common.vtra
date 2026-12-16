@@ -1,0 +1,144 @@
+$lang: 6;
+# common.vtra : what every activation file builds on. Activation names carry the prefix act_.
+#
+# Forms:
+#   $fn: act_<name>(x: float64, <parameters>) -> float64          one value
+#   $fn: act_<name>_pw(<parameters>) -> PiecewiseF64              branches that are all polynomials of degree <= 3
+#   $fn: act_<name>_vec(x: &$list[float64], ...) -> $list[float64] activations that need the whole vector
+#   $struct + $impl                                               activations with state
+
+$import: ../../../../../../_base/container/math/piecewise/piecewise;
+$import: ../../layers;
+$import: ../../tensors/float_ops;
+
+$const: float64 ACT_PI <- 3.141592653589793;
+$const: float64 ACT_E <- 2.718281828459045;
+
+# math: exp, log, sigmoid, tanh come from layers (lay_exp, lay_log, lay_sigmoid, lay_tanh); sqrt and fabs are built in;
+# sin and cos from float_ops (dlc_sin, dlc_cos)
+$fn: act_exp(x: float64) -> float64 { $ret lay_exp(x); }
+$fn: act_log(x: float64) -> float64 { $ret lay_log(x); }
+$fn: act_sigm(x: float64) -> float64 { $ret lay_sigmoid(x); }
+$fn: act_th(x: float64) -> float64 { $ret lay_tanh(x); }
+$fn: act_sin(x: float64) -> float64 { $ret dlc_sin(x); }
+$fn: act_cos(x: float64) -> float64 { $ret dlc_cos(x); }
+$fn: act_max(a: float64, b: float64) -> float64 { $if (a > b) { $ret a; } $ret b; }
+$fn: act_min(a: float64, b: float64) -> float64 { $if (a < b) { $ret a; } $ret b; }
+$fn: act_clip(x: float64, lo: float64, hi: float64) -> float64 { $ret act_min(act_max(x, lo), hi); }
+$fn: act_sgn(x: float64) -> float64 { $if (x > 0.0) { $ret 1.0; } $if (x < 0.0) { $ret -1.0; } $ret 0.0; }
+
+# x^p for x >= 0 (0^0 is 1); a negative x is allowed only with a whole p
+$fn: act_pow(x: float64, p: float64) -> float64 {
+    $if (p == 0.0) { $ret 1.0; }
+    $if (x > 0.0) { $ret lay_exp(p * lay_log(x)); }
+    $if (x == 0.0) { $if (p > 0.0) { $ret 0.0; } $ret 1.0 / 0.0; }
+    $var: int64 n <- p as int64;
+    $if ((n as float64) != p) { $ret 0.0 / 0.0; }
+    $var: float64 r <- lay_exp(p * lay_log(-x));
+    $if (n % 2 != 0) { $ret -r; }
+    $ret r;
+}
+$fn: act_softplus1(x: float64) -> float64 { $if (x > 30.0) { $ret x; } $ret lay_log(1.0 + lay_exp(x)); }
+
+$fn: act_atan(x: float64) -> float64 {
+    $if (x > 1.0) { $ret 1.5707963267948966 - act_atan(1.0 / x); }
+    $if (x < -1.0) { $ret -1.5707963267948966 - act_atan(1.0 / x); }
+    # halve the angle twice, then the series converges fast
+    $var: float64 t <- x / (1.0 + sqrt(1.0 + x * x));
+    t <- t / (1.0 + sqrt(1.0 + t * t));
+    $var: float64 term <- t;
+    $var: float64 sum <- t;
+    $var: uint64 n <- 1;
+    $while (n < 24) {
+        term <- -term * t * t;
+        sum <- sum + term / ((2 * n + 1) as float64);
+        n <- n + 1;
+    }
+    $ret 4.0 * sum;
+}
+$fn: act_asinh(x: float64) -> float64 {
+    $if (x < 0.0) { $ret -lay_log(-x + sqrt(x * x + 1.0)); }
+    $ret lay_log(x + sqrt(x * x + 1.0));
+}
+$fn: act_erf(x: float64) -> float64 {
+    $var: float64 a <- fabs(x);
+    $if (a >= 6.0) { $ret act_sgn(x); }
+    $var: float64 r <- 0.0;
+    $if (a < 2.0) {
+        $var: float64 term <- a;
+        $var: float64 sum <- a;
+        $var: uint64 n <- 1;
+        $while (n < 40) {
+            term <- term * (-a * a) / (n as float64);
+            sum <- sum + term / ((2 * n + 1) as float64);
+            n <- n + 1;
+        }
+        r <- 1.1283791670955126 * sum;
+    } $else {
+        $var: float64 f <- a;
+        $var: uint64 n <- 60;
+        $while (n > 0) { f <- a + (n as float64) * 0.5 / f; n <- n - 1; }
+        r <- 1.0 - lay_exp(-a * a) / (f * 1.772453850905516);
+    }
+    $if (x < 0.0) { $ret -r; }
+    $ret r;
+}
+# standard normal cumulative distribution
+$fn: act_phi(x: float64) -> float64 { $ret 0.5 * (1.0 + act_erf(x * 0.7071067811865476)); }
+
+# xorshift64*; the state must not be zero. Uniform in [0, 1).
+$fn: act_rand(state: &uint64) -> float64 {
+    $var: uint64 s <- *state;
+    s <- s ^ (s >&s 12);
+    s <- s ^ (s <&s 25);
+    s <- s ^ (s >&s 27);
+    *state <- s;
+    $ret ((s * 2685821657736338717) >&s 11) as float64 / 9007199254740992.0;
+}
+# standard normal sample (Box Muller)
+$fn: act_randn(state: &uint64) -> float64 {
+    $var: float64 u <- 1.0 - act_rand(state);
+    $var: float64 v <- act_rand(state);
+    $ret sqrt(-2.0 * lay_log(u)) * dlc_cos(2.0 * ACT_PI * v);
+}
+
+# ---------------------------------------------------------------- piecewise building
+# intervals run from left to right and must not overlap. left_closed / right_closed say whether that end is included.
+$fn: act_pw_new() -> PiecewiseF64 { $ret PiecewiseF64::new(PiecewiseMode::Rectilinear, 1); }
+# (-inf, hi) or (-inf, hi]
+$fn: act_pw_below(hi: float64, right_closed: bool) -> PwInterval1D { $ret PwInterval1D::new(0.0, hi, false, right_closed, true, false).unwrap(); }
+# (lo, inf) or [lo, inf)
+$fn: act_pw_above(lo: float64, left_closed: bool) -> PwInterval1D { $ret PwInterval1D::new(lo, 0.0, left_closed, false, false, true).unwrap(); }
+$fn: act_pw_between(lo: float64, hi: float64, left_closed: bool, right_closed: bool) -> PwInterval1D { $ret PwInterval1D::new(lo, hi, left_closed, right_closed, false, false).unwrap(); }
+# value of a container at x; NaN where no interval covers x
+$fn: act_pw_eval(pw: &PiecewiseF64, x: float64) -> float64 {
+    $match: pw.eval_1d(x) { Ok(v) => { $ret v; }, Err(_) => { $ret 0.0 / 0.0; } }
+}
+
+# two linear arms c0 + c1 x split at t; t_right: t belongs to the right arm
+$fn: act_pw_two(t: float64, t_right: bool, l0: float64, l1: float64, r0: float64, r1: float64) -> PiecewiseF64 {
+    $var: PiecewiseF64 pw <- act_pw_new();
+    pw.add_arm(act_pw_below(t, !t_right), PiecewiseArm::linear(l0, l1, 1));
+    pw.add_arm(act_pw_above(t, t_right), PiecewiseArm::linear(r0, r1, 2));
+    $ret pw;
+}
+# three linear arms split at lo < hi; lo_mid / hi_mid: the breakpoint belongs to the middle arm
+$fn: act_pw_three(lo: float64, hi: float64, lo_mid: bool, hi_mid: bool, l0: float64, l1: float64, m0: float64, m1: float64, h0: float64, h1: float64) -> PiecewiseF64 {
+    $var: PiecewiseF64 pw <- act_pw_new();
+    pw.add_arm(act_pw_below(lo, !lo_mid), PiecewiseArm::linear(l0, l1, 1));
+    pw.add_arm(act_pw_between(lo, hi, lo_mid, hi_mid), PiecewiseArm::linear(m0, m1, 2));
+    pw.add_arm(act_pw_above(hi, !hi_mid), PiecewiseArm::linear(h0, h1, 3));
+    $ret pw;
+}
+
+# Example of the container form:
+#   $fn: act_hardtanh_pw() -> PiecewiseF64 {
+#       $var: PiecewiseF64 pw <- act_pw_new();
+#       pw.add_arm(act_pw_below(-1.0, true), PiecewiseArm::constant(-1.0, 1));
+#       pw.add_arm(act_pw_between(-1.0, 1.0, false, false), PiecewiseArm::linear(0.0, 1.0, 2));
+#       pw.add_arm(act_pw_above(1.0, true), PiecewiseArm::constant(1.0, 3));
+#       $ret pw;
+#   }
+# PiecewiseArm::constant(v, id), ::linear(c0, c1, id) = c0 + c1 x, ::poly3(c0, c1, c2, c3, id).
+
+$export: $all;

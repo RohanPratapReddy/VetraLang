@@ -1,0 +1,95 @@
+$lang: 6;
+# stdlib_more.vtra : further <stdlib.h> and <sys/wait.h> functions: the reentrant random generators of glibc, the
+# radix 64 pair, the wait status macros and the BSD and C2x spellings.
+$import: ./string;
+
+# glibc rand_r: three steps of a 32 bit linear congruential generator
+$fn:"clib_lcg32"(uint64 x) -> uint64 { $ret (x * 1103515245 + 12345) & 0xFFFFFFFF; }
+$fn:"c_rand_r"(&uint32 seed) -> int32 {
+    $var: uint64 next <- clib_lcg32((*seed) as uint64);
+    $var: uint64 result <- (next // 65536) % 2048;
+    next <- clib_lcg32(next);
+    result <- (result <&s 10) ^ ((next // 65536) % 1024);
+    next <- clib_lcg32(next);
+    result <- (result <&s 10) ^ ((next // 65536) % 1024);
+    *seed <- next as uint32;
+    $ret result as int32;
+}
+
+# the 48 bit generator X = (0x5DEECE66D * X + 0xB) mod 2^48; the product is formed in two halves to stay within 64 bits
+$fn:"clib_next48"(&uint16 xsubi) -> uint64 {
+    $var: uint64 at <- xsubi as uint64;
+    $var: &uint16 p1 <- (at + 2) as ptr as &uint16;
+    $var: &uint16 p2 <- (at + 4) as ptr as &uint16;
+    $var: uint64 x <- ((*xsubi) as uint64) | (((*p1) as uint64) <&s 16) | (((*p2) as uint64) <&s 32);
+    $var: uint64 low <- (x & 0xFFFFFF) * 0x5DEECE66D;
+    $var: uint64 high <- (((x >&s 24) * 0x5DEECE66D) & 0xFFFFFF) <&s 24;
+    x <- (low + high + 0xB) & 0xFFFFFFFFFFFF;
+    *xsubi <- (x & 0xFFFF) as uint16;
+    *p1 <- ((x >&s 16) & 0xFFFF) as uint16;
+    *p2 <- (x >&s 32) as uint16;
+    $ret x;
+}
+# xsubi is three uint16, least significant first
+$fn:"c_erand48"(&uint16 xsubi) -> float64 { $ret (clib_next48(xsubi) as float64) / 281474976710656.0; }
+$fn:"c_nrand48"(&uint16 xsubi) -> int64 { $ret (clib_next48(xsubi) >&s 17) as int64; }
+$fn:"c_jrand48"(&uint16 xsubi) -> int64 {
+    $var: uint64 top <- clib_next48(xsubi) >&s 16;
+    $if (top >= 0x80000000) { $ret (top as int64) - 0x100000000; }
+    $ret top as int64;
+}
+
+# radix 64 of a 32 bit value, digits ./0-9A-Za-z, least significant first; out needs 7 bytes
+$fn:"c_l64a"(int64 value, &uint8 out) -> &uint8 {
+    $var: uint64 v <- (value as uint64) & 0xFFFFFFFF;
+    $var: uint64 n <- 0;
+    $while (v != 0 && n < 6) {
+        $var: uint64 d <- v & 63;
+        $var: uint64 c <- 0;
+        $if (d < 12) { c <- 46 + d; }
+        $elif (d < 38) { c <- 65 + d - 12; }
+        $else { c <- 97 + d - 38; }
+        *clib_at(out, n) <- c as uint8;
+        v <- v >&s 6;
+        n += 1;
+    }
+    *clib_at(out, n) <- 0;
+    $ret out;
+}
+$fn:"c_a64l"(&uint8 s) -> int64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 6) {
+        $var: uint64 c <- (*clib_at(s, i)) as uint64;
+        $var: uint64 d <- 0;
+        $if (c >= 46 && c <= 57) { d <- c - 46; }
+        $elif (c >= 65 && c <= 90) { d <- c - 65 + 12; }
+        $elif (c >= 97 && c <= 122) { d <- c - 97 + 38; }
+        $else { $break; }
+        v <- v | (d <&s (6 * i));
+        i += 1;
+    }
+    v <- v & 0xFFFFFFFF;
+    $if (v >= 0x80000000) { $ret (v as int64) - 0x100000000; }
+    $ret v as int64;
+}
+
+# the magnitude as an unsigned value, defined for the minimum too
+$fn:"c_uabs"(int32 n) -> uint32 {
+    $if (n < 0) { $ret (0 - (n as int64)) as uint32; }
+    $ret n as uint32;
+}
+$fn:"c_ullabs"(int64 n) -> uint64 {
+    $if (n < 0) { $ret ((0 - (n + 1)) as uint64) + 1; }
+    $ret n as uint64;
+}
+$fn:"c_ulabs"(int64 n) -> uint64 { $ret c_ullabs(n); }
+
+# wait status
+$fn:"c_wexitstatus"(int32 status) -> int32 { $ret (status >&s 8) & 0xFF; }
+$fn:"c_wtermsig"(int32 status) -> int32 { $ret status & 0x7F; }
+$fn:"c_wstopsig"(int32 status) -> int32 { $ret c_wexitstatus(status); }
+$fn:"c_wifexited"(int32 status) -> bool { $ret c_wtermsig(status) == 0; }
+$fn:"c_wifsignaled"(int32 status) -> bool { $ret c_wtermsig(status) != 0 && c_wtermsig(status) != 0x7F; }
+$fn:"c_wifstopped"(int32 status) -> bool { $ret (status & 0xFF) == 0x7F; }
+$fn:"c_wifcontinued"(int32 status) -> bool { $ret status == 0xFFFF; }

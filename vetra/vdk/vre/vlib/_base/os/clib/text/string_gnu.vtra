@@ -1,0 +1,183 @@
+$lang: 6;
+# string_gnu.vtra : the GNU and BSD additions to <string.h> over NUL terminated byte strings, in the C locale.
+# The *_l forms take a locale handle and, only the C locale existing here, behave as the plain forms.
+$import: ./string;
+$import: ../data/memory;
+
+$fn:"clib_end"(&uint8 p) -> uint64 { $ret (p as uint64) + c_strlen(p); }
+
+# stpcpy returns the terminator it wrote, stpncpy the first zero byte it wrote or dst + n
+$fn:"c_stpcpy"(&uint8 dst, &uint8 src) -> &uint8 {
+    c_strcpy(dst, src);
+    $ret clib_at(dst, c_strlen(src));
+}
+$fn:"c_stpncpy"(&uint8 dst, &uint8 src, uint64 n) -> &uint8 {
+    $var: uint64 len <- c_strnlen(src, n);
+    c_strncpy(dst, src, n);
+    $ret clib_at(dst, len);
+}
+$fn:"c_mempcpy"(&uint8 dst, &uint8 src, uint64 n) -> &uint8 {
+    $var: uint64 i <- 0;
+    $while (i < n) { *clib_at(dst, i) <- *clib_at(src, i); i += 1; }
+    $ret clib_at(dst, n);
+}
+$fn:"c_memrchr"(&uint8 s, int32 ch, uint64 n) -> &uint8 {
+    $var: uint64 want <- (ch as int64) as uint64 & 0xFF;
+    $var: uint64 i <- n;
+    $while (i > 0) {
+        i -= 1;
+        $if (((*clib_at(s, i)) as uint64) == want) { $ret clib_at(s, i); }
+    }
+    $ret clib_null();
+}
+# the byte must be present, as in C
+$fn:"c_rawmemchr"(&uint8 s, int32 ch) -> &uint8 {
+    $var: uint64 want <- (ch as int64) as uint64 & 0xFF;
+    $var: uint64 i <- 0;
+    $while (((*clib_at(s, i)) as uint64) != want) { i += 1; }
+    $ret clib_at(s, i);
+}
+$fn:"c_strchrnul"(&uint8 s, int32 ch) -> &uint8 {
+    $var: uint64 want <- (ch as int64) as uint64 & 0xFF;
+    $var: uint64 i <- 0;
+    $while (*clib_at(s, i) != 0 && ((*clib_at(s, i)) as uint64) != want) { i += 1; }
+    $ret clib_at(s, i);
+}
+$fn:"c_memmem"(&uint8 hay, uint64 haylen, &uint8 needle, uint64 needlelen) -> &uint8 {
+    $if (needlelen == 0) { $ret hay; }
+    $if (needlelen > haylen) { $ret clib_null(); }
+    $var: uint64 i <- 0;
+    $while (i <= haylen - needlelen) {
+        $var: uint64 j <- 0;
+        $while (j < needlelen && *clib_at(hay, i + j) == *clib_at(needle, j)) { j += 1; }
+        $if (j == needlelen) { $ret clib_at(hay, i); }
+        i += 1;
+    }
+    $ret clib_null();
+}
+$fn:"clib_fold"(uint8 c) -> uint8 {
+    $if (c >= 'A' && c <= 'Z') { $ret c + 32; }
+    $ret c;
+}
+$fn:"c_strcasestr"(&uint8 hay, &uint8 needle) -> &uint8 {
+    $var: uint64 i <- 0;
+    $loop {
+        $var: uint64 j <- 0;
+        $while (*clib_at(needle, j) != 0 && clib_fold(*clib_at(hay, i + j)) == clib_fold(*clib_at(needle, j))) { j += 1; }
+        $if (*clib_at(needle, j) == 0) { $ret clib_at(hay, i); }
+        $if (*clib_at(hay, i) == 0) { $ret clib_null(); }
+        i += 1;
+    }
+    $ret clib_null();
+}
+$fn:"c_strcoll"(&uint8 a, &uint8 b) -> int32 { $ret c_strcmp(a, b); }
+$fn:"c_strcoll_l"(&uint8 a, &uint8 b, uint64 locale) -> int32 { $ret c_strcmp(a, b); }
+# the C locale transform is the identity; returns the length of src, writing only what fits in n bytes with the terminator
+$fn:"c_strxfrm"(&uint8 dst, &uint8 src, uint64 n) -> uint64 {
+    $var: uint64 len <- c_strlen(src);
+    $if (len < n) { c_strcpy(dst, src); }
+    $ret len;
+}
+$fn:"c_strxfrm_l"(&uint8 dst, &uint8 src, uint64 n, uint64 locale) -> uint64 { $ret c_strxfrm(dst, src, n); }
+# both return the length of the string they tried to build, so a result >= size means truncation
+$fn:"c_strlcpy"(&uint8 dst, &uint8 src, uint64 size) -> uint64 {
+    $var: uint64 len <- c_strlen(src);
+    $if (size > 0) {
+        $var: uint64 i <- 0;
+        $while (i + 1 < size && i < len) { *clib_at(dst, i) <- *clib_at(src, i); i += 1; }
+        *clib_at(dst, i) <- 0;
+    }
+    $ret len;
+}
+$fn:"c_strlcat"(&uint8 dst, &uint8 src, uint64 size) -> uint64 {
+    $var: uint64 at <- c_strnlen(dst, size);
+    $if (at == size) { $ret size + c_strlen(src); }
+    $ret at + c_strlcpy(clib_at(dst, at), src, size - at);
+}
+# cursor holds the address of the rest of the string, 0 when it is used up
+$fn:"c_strsep"(&uint64 cursor, &uint8 delim) -> &uint8 {
+    $if (*cursor == 0) { $ret clib_null(); }
+    $var: &uint8 start <- clib_ref(*cursor);
+    $var: uint64 end <- c_strcspn(start, delim);
+    $if (*clib_at(start, end) == 0) { *cursor <- 0; $ret start; }
+    *clib_at(start, end) <- 0;
+    *cursor <- (start as uint64) + end + 1;
+    $ret start;
+}
+# GNU basename: what follows the last '/', possibly empty
+$fn:"c_basename"(&uint8 path) -> &uint8 {
+    $var: &uint8 slash <- c_strrchr(path, '/');
+    $if ((slash as uint64) == 0) { $ret path; }
+    $ret clib_at(slash, 1);
+}
+# volatile writes keep the clearing from being optimized away
+$fn:"c_explicit_bzero"(&uint8 s, uint64 n) {
+    c_memset_explicit(s, 0, n);
+}
+$fn:"c_memfrob"(&uint8 s, uint64 n) -> &uint8 {
+    $var: uint64 i <- 0;
+    $while (i < n) { *clib_at(s, i) <- *clib_at(s, i) ^ 42; i += 1; }
+    $ret s;
+}
+
+# strverscmp: digit runs compare by value, and runs with a leading zero as fractions (000 < 00 < 01 < 010 < 09 < 0 < 1 < 9 < 10).
+# The state machine is the one of glibc: states 0 (text), 3 (integer part), 6 (fraction), 9 (leading zeros).
+$fn:"clib_vclass"(uint8 c) -> uint64 {
+    $if (c == '0') { $ret 2; }
+    $if (c >= '1' && c <= '9') { $ret 1; }
+    $ret 0;
+}
+$fn:"c_strverscmp"(&uint8 a, &uint8 b) -> int32 {
+    $var: Arr[uint64:12] next <- [0, 3, 9, 0, 3, 3, 0, 6, 6, 0, 6, 9];
+    # 2 = compare the bytes, 3 = compare the lengths of the digit runs, else the answer itself
+    $var: Arr[int32:36] kind <- [2, 2, 2, 2, 3, 2, 2, 2, 2,
+                                 2, -1, -1, 1, 3, 3, 1, 3, 3,
+                                 2, 2, 2, 2, 2, 2, 2, 2, 2,
+                                 2, 1, 1, -1, 2, 2, -1, 2, 2];
+    $var: uint64 i <- 0;
+    $var: uint8 x <- *a;
+    $var: uint8 y <- *b;
+    $var: uint64 state <- clib_vclass(x);
+    $while (x == y) {
+        $if (x == 0) { $ret 0; }
+        state <- next[state];
+        i += 1;
+        x <- *clib_at(a, i);
+        y <- *clib_at(b, i);
+        state <- state + clib_vclass(x);
+    }
+    $var: int32 diff <- 1;
+    $if (x < y) { diff <- 0 - 1; }
+    $var: int32 rule <- kind[state * 3 + clib_vclass(y)];
+    $if (rule == 2) { $ret diff; }
+    $if (rule != 3) { $ret rule; }
+    $var: uint64 k <- i + 1;
+    $while (clib_vclass(*clib_at(a, k)) != 0) {
+        $if (clib_vclass(*clib_at(b, k)) == 0) { $ret 1; }
+        k += 1;
+    }
+    $if (clib_vclass(*clib_at(b, k)) != 0) { $ret 0 - 1; }
+    $ret diff;
+}
+
+# Linux signal names and descriptions (the x86 and arm64 numbering); an empty string for other numbers
+$fn:"c_sigabbrev_np"(int32 sig) -> str {
+    $var: Arr[str:32] names <- ["", "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV", "USR2", "PIPE", "ALRM",
+        "TERM", "STKFLT", "CHLD", "CONT", "STOP", "TSTP", "TTIN", "TTOU", "URG", "XCPU", "XFSZ", "VTALRM", "PROF", "WINCH", "POLL", "PWR", "SYS"];
+    $if (sig < 1 || sig > 31) { $ret ""; }
+    $ret names[sig as uint64];
+}
+$fn:"c_sigdescr_np"(int32 sig) -> str {
+    $var: Arr[str:32] texts <- ["", "Hangup", "Interrupt", "Quit", "Illegal instruction", "Trace/breakpoint trap", "Aborted", "Bus error",
+        "Floating point exception", "Killed", "User defined signal 1", "Segmentation fault", "User defined signal 2", "Broken pipe", "Alarm clock",
+        "Terminated", "Stack fault", "Child exited", "Continued", "Stopped (signal)", "Stopped", "Stopped (tty input)", "Stopped (tty output)",
+        "Urgent I/O condition", "CPU time limit exceeded", "File size limit exceeded", "Virtual timer expired", "Profiling timer expired",
+        "Window changed", "I/O possible", "Power failure", "Bad system call"];
+    $if (sig < 1 || sig > 31) { $ret ""; }
+    $ret texts[sig as uint64];
+}
+$fn:"c_strsignal"(int32 sig) -> str {
+    $var: str text <- c_sigdescr_np(sig);
+    $if (text.len == 0) { $ret "Unknown signal"; }
+    $ret text;
+}

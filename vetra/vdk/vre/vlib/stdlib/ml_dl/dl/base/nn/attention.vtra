@@ -1,0 +1,157 @@
+$lang: 6;
+# attention.vtra : scaled dot product attention computed as FlashAttention does it: keys are visited in blocks with an
+# online softmax, so the score matrix is never stored, and the backward pass recomputes one query row at a time.
+# This is the CPU form of the algorithm, not a GPU kernel.
+# q (batch, heads, queries, dim), k and v (batch, heads, keys, dim), all flat. causal: query i sees keys 0..i.
+
+$import: ../../../../../../../tools/vetrac/engines/math/calculus/grad/ag/ty::{ Tensor };
+$import: ../layers;
+$import: ./ops;
+
+$const: uint64 NN_FLASH_BLOCK <- 64;
+
+$struct: NnAttnSpec {
+    uint64 batch;
+    uint64 heads;
+    uint64 queries;
+    uint64 keys;
+    uint64 dim;
+    bool   causal;
+}
+
+$fn: nn_attn_visible(s: &NnAttnSpec, i: uint64) -> uint64 {
+    $if (s.causal && i + 1 < s.keys) { $ret i + 1; }
+    $ret s.keys;
+}
+
+$fn: nn_attn_score(q: &Tensor, k: &Tensor, q_at: uint64, k_at: uint64, dim: uint64) -> float64 {
+    $var: float64 s <- 0.0;
+    $var: uint64 d <- 0;
+    $while (d < dim) { s <- s + q.data[q_at + d] * k.data[k_at + d]; d <- d + 1; }
+    $ret s / sqrt(dim as float64);
+}
+
+$fn: nn_flash_attention(s: &NnAttnSpec, q: &Tensor, k: &Tensor, v: &Tensor) -> Tensor {
+    $var: Tensor out <- Tensor::zeros([s.batch, s.heads, s.queries, s.dim]);
+    $var: uint64 head <- 0;
+    $while (head < s.batch * s.heads) {
+        $var: uint64 i <- 0;
+        $while (i < s.queries) {
+            $var: uint64 q_at <- (head * s.queries + i) * s.dim;
+            $var: uint64 visible <- nn_attn_visible(s, i);
+            $var: float64 top <- -1.0 / 0.0;
+            $var: float64 norm <- 0.0;
+            $var: uint64 start <- 0;
+            $while (start < visible) {
+                $var: uint64 end <- start + NN_FLASH_BLOCK;
+                $if (end > visible) { end <- visible; }
+                $var: $list[float64] scores <- [];
+                $var: float64 best <- top;
+                $var: uint64 j <- start;
+                $while (j < end) {
+                    $var: float64 x <- nn_attn_score(q, k, q_at, (head * s.keys + j) * s.dim, s.dim);
+                    scores.push(x);
+                    $if (x > best) { best <- x; }
+                    j <- j + 1;
+                }
+                # what was summed so far moves to the new maximum
+                $var: float64 rescale <- 0.0;
+                $if (start != 0) { rescale <- lay_exp(top - best); }
+                norm <- norm * rescale;
+                $var: uint64 d <- 0;
+                $while (d < s.dim) { out.data[q_at + d] <- out.data[q_at + d] * rescale; d <- d + 1; }
+                top <- best;
+                j <- start;
+                $while (j < end) {
+                    $var: float64 p <- lay_exp(scores[j - start] - top);
+                    norm <- norm + p;
+                    d <- 0;
+                    $while (d < s.dim) { out.data[q_at + d] <- out.data[q_at + d] + p * v.data[(head * s.keys + j) * s.dim + d]; d <- d + 1; }
+                    j <- j + 1;
+                }
+                start <- end;
+            }
+            $var: uint64 d <- 0;
+            $while (d < s.dim) { out.data[q_at + d] <- out.data[q_at + d] / norm; d <- d + 1; }
+            i <- i + 1;
+        }
+        head <- head + 1;
+    }
+    $ret out;
+}
+
+# adds the gradients of q, k and v for the output gradient g
+$fn: nn_flash_attention_back(s: &NnAttnSpec, q: &Tensor, k: &Tensor, v: &Tensor, out: &Tensor, g: &Tensor, dq: &Tensor, dk: &Tensor, dv: &Tensor) -> void {
+    $var: float64 scale <- 1.0 / sqrt(s.dim as float64);
+    $var: uint64 head <- 0;
+    $while (head < s.batch * s.heads) {
+        $var: uint64 i <- 0;
+        $while (i < s.queries) {
+            $var: uint64 q_at <- (head * s.queries + i) * s.dim;
+            $var: uint64 visible <- nn_attn_visible(s, i);
+            $var: $list[float64] p <- [];
+            $var: float64 top <- -1.0 / 0.0;
+            $var: uint64 j <- 0;
+            $while (j < visible) {
+                $var: float64 x <- nn_attn_score(q, k, q_at, (head * s.keys + j) * s.dim, s.dim);
+                p.push(x);
+                $if (x > top) { top <- x; }
+                j <- j + 1;
+            }
+            $var: float64 norm <- 0.0;
+            j <- 0;
+            $while (j < visible) { p[j] <- lay_exp(p[j] - top); norm <- norm + p[j]; j <- j + 1; }
+            $var: float64 mean <- 0.0;
+            $var: uint64 d <- 0;
+            $while (d < s.dim) { mean <- mean + g.data[q_at + d] * out.data[q_at + d]; d <- d + 1; }
+            j <- 0;
+            $while (j < visible) {
+                $var: uint64 k_at <- (head * s.keys + j) * s.dim;
+                $var: float64 w <- p[j] / norm;
+                $var: float64 along <- 0.0;
+                d <- 0;
+                $while (d < s.dim) { along <- along + g.data[q_at + d] * v.data[k_at + d]; d <- d + 1; }
+                $var: float64 ds <- w * (along - mean) * scale;
+                d <- 0;
+                $while (d < s.dim) {
+                    dv.data[k_at + d] <- dv.data[k_at + d] + w * g.data[q_at + d];
+                    dq.data[q_at + d] <- dq.data[q_at + d] + ds * k.data[k_at + d];
+                    dk.data[k_at + d] <- dk.data[k_at + d] + ds * q.data[q_at + d];
+                    d <- d + 1;
+                }
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+        head <- head + 1;
+    }
+}
+
+# (batch, tokens, heads * dim) to (batch, heads, tokens, dim); back reverses it
+$fn: nn_split_heads(x: &Tensor, batch: uint64, tokens: uint64, heads: uint64, dim: uint64, back: bool) -> Tensor {
+    $var: $list[uint64] shape <- [batch, heads, tokens, dim];
+    $if (back) { shape <- [batch, tokens, heads * dim]; }
+    $var: Tensor out <- Tensor::zeros(shape);
+    $var: uint64 n <- 0;
+    $while (n < batch) {
+        $var: uint64 t <- 0;
+        $while (t < tokens) {
+            $var: uint64 h <- 0;
+            $while (h < heads) {
+                $var: uint64 d <- 0;
+                $while (d < dim) {
+                    $var: uint64 joined <- ((n * tokens + t) * heads + h) * dim + d;
+                    $var: uint64 split <- ((n * heads + h) * tokens + t) * dim + d;
+                    $if (back) { out.data[joined] <- x.data[split]; } $else { out.data[split] <- x.data[joined]; }
+                    d <- d + 1;
+                }
+                h <- h + 1;
+            }
+            t <- t + 1;
+        }
+        n <- n + 1;
+    }
+    $ret out;
+}
+
+$export: $all;

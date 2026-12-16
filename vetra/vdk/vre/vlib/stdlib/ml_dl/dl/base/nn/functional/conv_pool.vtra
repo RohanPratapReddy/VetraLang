@@ -1,0 +1,364 @@
+$lang: 6;
+# conv_pool.vtra : convolution, pooling, unfold and fold. Size lists have one entry per spatial axis.
+
+$import: ../../../../../../../../tools/vetrac/engines/math/calculus/grad/ag/ty::{ Tensor };
+$import: ../ops;
+$import: ../conv;
+$import: ../module::{ NnError };
+$import: ./util;
+
+$const: uint8 F_POOL_MAX <- 0;
+$const: uint8 F_POOL_AVG <- 1;
+$const: uint8 F_POOL_LP <- 2;
+
+# a list of dims entries extended with leading fill to three
+$fn: f_three(v: &$list[uint64], dims: uint64, fill: uint64) -> $list[uint64] {
+    $var: $list[uint64] r <- [];
+    $var: uint64 a <- 0;
+    $while (a < 3) {
+        $if (a >= 3 - dims) { r.push(v[a - (3 - dims)]); } $else { r.push(fill); }
+        a <- a + 1;
+    }
+    $ret r;
+}
+
+$fn: f_spatial(x: &Tensor, dims: uint64) -> $list[uint64] {
+    $var: $list[uint64] v <- [];
+    $var: uint64 a <- 0;
+    $while (a < dims) { v.push(x.shape[2 + a]); a <- a + 1; }
+    $ret f_three(&v, dims, 1);
+}
+
+$fn: f_shape(x: &Tensor, channels: uint64, dims: uint64, sizes: &$list[uint64]) -> $list[uint64] {
+    $var: $list[uint64] s <- [x.shape[0], channels];
+    $var: uint64 a <- 3 - dims;
+    $while (a < 3) { s.push(sizes[a]); a <- a + 1; }
+    $ret s;
+}
+
+# x (batch, channels, spatial...); weight (out, in / groups, kernel...); bias may be empty
+$fn: f_conv(dims: uint64, x: &Tensor, weight: &Tensor, bias: &Tensor, stride: &$list[uint64], padding: &$list[uint64], dilation: &$list[uint64], groups: uint64) -> Result[Tensor, NnError] {
+    $if (x.shape.len() != dims + 2 || weight.shape.len() != dims + 2 || groups == 0 || x.shape[1] != weight.shape[1] * groups || weight.shape[0] % groups != 0) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: $list[uint64] ws <- [];
+    $var: uint64 a <- 0;
+    $while (a < dims) { ws.push(weight.shape[2 + a]); a <- a + 1; }
+    $var: $list[uint64] big <- f_spatial(x, dims);
+    $var: $list[uint64] k <- f_three(&ws, dims, 1);
+    $var: $list[uint64] s <- f_three(stride, dims, 1);
+    $var: $list[uint64] p <- f_three(padding, dims, 0);
+    $var: $list[uint64] d <- f_three(dilation, dims, 1);
+    $var: $list[uint64] small <- [];
+    a <- 0;
+    $while (a < 3) {
+        $var: uint64 reach <- d[a] * (k[a] - 1) + 1;
+        $if (s[a] == 0 || big[a] + 2 * p[a] < reach) { $ret Err(NnError::ERR_NN_SHAPE); }
+        small.push((big[a] + 2 * p[a] - reach) // s[a] + 1);
+        a <- a + 1;
+    }
+    $var: NnConvSpec spec <- NnConvSpec { batch: x.shape[0], big_channels: x.shape[1], small_channels: weight.shape[0], groups: groups, big: big, small: small, kernel: k, stride: s, padding: p, dilation: d };
+    $var: Tensor y <- Tensor::zeros(f_shape(x, spec.small_channels, dims, &spec.small));
+    nn_conv(NN_CONV_TO_SMALL, &spec, weight, x, x, &y);
+    f_channel_bias(&y, bias);
+    $ret Ok(y);
+}
+
+# weight (in, out / groups, kernel...)
+$fn: f_conv_transpose(dims: uint64, x: &Tensor, weight: &Tensor, bias: &Tensor, stride: &$list[uint64], padding: &$list[uint64], output_padding: &$list[uint64], groups: uint64, dilation: &$list[uint64]) -> Result[Tensor, NnError] {
+    $if (x.shape.len() != dims + 2 || weight.shape.len() != dims + 2 || groups == 0 || x.shape[1] != weight.shape[0] || weight.shape[0] % groups != 0) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: $list[uint64] ws <- [];
+    $var: uint64 a <- 0;
+    $while (a < dims) { ws.push(weight.shape[2 + a]); a <- a + 1; }
+    $var: $list[uint64] small <- f_spatial(x, dims);
+    $var: $list[uint64] k <- f_three(&ws, dims, 1);
+    $var: $list[uint64] s <- f_three(stride, dims, 1);
+    $var: $list[uint64] p <- f_three(padding, dims, 0);
+    $var: $list[uint64] extra <- f_three(output_padding, dims, 0);
+    $var: $list[uint64] d <- f_three(dilation, dims, 1);
+    $var: $list[uint64] big <- [];
+    a <- 0;
+    $while (a < 3) {
+        $if (small[a] == 0 || s[a] == 0) { $ret Err(NnError::ERR_NN_SHAPE); }
+        $var: uint64 full <- (small[a] - 1) * s[a] + d[a] * (k[a] - 1) + 1 + extra[a];
+        $if (full <= 2 * p[a]) { $ret Err(NnError::ERR_NN_SHAPE); }
+        big.push(full - 2 * p[a]);
+        a <- a + 1;
+    }
+    $var: NnConvSpec spec <- NnConvSpec { batch: x.shape[0], big_channels: weight.shape[1] * groups, small_channels: x.shape[1], groups: groups, big: big, small: small, kernel: k, stride: s, padding: p, dilation: d };
+    $var: Tensor y <- Tensor::zeros(f_shape(x, spec.big_channels, dims, &spec.big));
+    nn_conv(NN_CONV_TO_BIG, &spec, weight, x, x, &y);
+    f_channel_bias(&y, bias);
+    $ret Ok(y);
+}
+
+$fn: f_channel_bias(y: &Tensor, bias: &Tensor) -> void {
+    $if (bias.data.len() == 0) { $ret; }
+    $var: uint64 run <- y.data.len() // (y.shape[0] * y.shape[1]);
+    $var: uint64 i <- 0;
+    $while (i < y.data.len()) { y.data[i] <- y.data[i] + bias.data[(i // run) % y.shape[1]]; i <- i + 1; }
+}
+
+$fn: f_conv1d(x: &Tensor, w: &Tensor, b: &Tensor, stride: &$list[uint64], padding: &$list[uint64], dilation: &$list[uint64], groups: uint64) -> Result[Tensor, NnError] { $ret f_conv(1, x, w, b, stride, padding, dilation, groups); }
+$fn: f_conv2d(x: &Tensor, w: &Tensor, b: &Tensor, stride: &$list[uint64], padding: &$list[uint64], dilation: &$list[uint64], groups: uint64) -> Result[Tensor, NnError] { $ret f_conv(2, x, w, b, stride, padding, dilation, groups); }
+$fn: f_conv3d(x: &Tensor, w: &Tensor, b: &Tensor, stride: &$list[uint64], padding: &$list[uint64], dilation: &$list[uint64], groups: uint64) -> Result[Tensor, NnError] { $ret f_conv(3, x, w, b, stride, padding, dilation, groups); }
+$fn: f_conv_transpose1d(x: &Tensor, w: &Tensor, b: &Tensor, stride: &$list[uint64], padding: &$list[uint64], output_padding: &$list[uint64], groups: uint64, dilation: &$list[uint64]) -> Result[Tensor, NnError] { $ret f_conv_transpose(1, x, w, b, stride, padding, output_padding, groups, dilation); }
+$fn: f_conv_transpose2d(x: &Tensor, w: &Tensor, b: &Tensor, stride: &$list[uint64], padding: &$list[uint64], output_padding: &$list[uint64], groups: uint64, dilation: &$list[uint64]) -> Result[Tensor, NnError] { $ret f_conv_transpose(2, x, w, b, stride, padding, output_padding, groups, dilation); }
+$fn: f_conv_transpose3d(x: &Tensor, w: &Tensor, b: &Tensor, stride: &$list[uint64], padding: &$list[uint64], output_padding: &$list[uint64], groups: uint64, dilation: &$list[uint64]) -> Result[Tensor, NnError] { $ret f_conv_transpose(3, x, w, b, stride, padding, output_padding, groups, dilation); }
+
+# windows of one spatial axis: from start[i] up to (not including) end[i], stepping by gap; places outside are padding
+$struct: FWindows {
+    $list[int64] start;
+    $list[int64] end;
+    int64 gap;
+}
+
+$struct: FPooled {
+    Tensor values;
+    Tensor indices;    # flat position in the spatial block of the maximum
+}
+
+# divisor: 0 counts every place of the window (padding included), 1 only real ones, any other value is used as given
+$fn: f_pool_windows(mode: uint8, dims: uint64, x: &Tensor, w: &$list[FWindows], p: float64, divisor: uint64) -> FPooled {
+    $var: $list[uint64] big <- f_spatial(x, dims);
+    $var: $list[uint64] small <- [w[0].start.len(), w[1].start.len(), w[2].start.len()];
+    $var: Tensor y <- Tensor::zeros(f_shape(x, x.shape[1], dims, &small));
+    $var: Tensor at <- nn_like(&y);
+    $var: uint64 bv <- big[0] * big[1] * big[2];
+    $var: uint64 sv <- small[0] * small[1] * small[2];
+    $var: uint64 i <- 0;
+    $while (i < y.data.len()) {
+        $var: uint64 plane <- i // sv;
+        $var: uint64 q <- i % sv;
+        $var: uint64 pd <- q // (small[1] * small[2]);
+        $var: uint64 ph <- (q // small[2]) % small[1];
+        $var: uint64 pw <- q % small[2];
+        $var: float64 total <- 0.0;
+        $var: float64 best <- -1.0 / 0.0;
+        $var: uint64 spot <- 0;
+        $var: uint64 all <- 0;
+        $var: uint64 real <- 0;
+        $var: int64 d <- w[0].start[pd];
+        $while (d < w[0].end[pd]) {
+            $var: int64 h <- w[1].start[ph];
+            $while (h < w[1].end[ph]) {
+                $var: int64 c <- w[2].start[pw];
+                $while (c < w[2].end[pw]) {
+                    all <- all + 1;
+                    $if (d >= 0 && h >= 0 && c >= 0 && d < big[0] as int64 && h < big[1] as int64 && c < big[2] as int64) {
+                        $var: uint64 pos <- (d as uint64 * big[1] + h as uint64) * big[2] + c as uint64;
+                        $var: float64 v <- x.data[plane * bv + pos];
+                        real <- real + 1;
+                        $if (mode == F_POOL_LP) { total <- f_norm_add(total, v, p); } $else { total <- total + v; }
+                        $if (v > best) { best <- v; spot <- pos; }
+                    }
+                    c <- c + w[2].gap;
+                }
+                h <- h + w[1].gap;
+            }
+            d <- d + w[0].gap;
+        }
+        $if (mode == F_POOL_MAX) { y.data[i] <- best; at.data[i] <- spot as float64; }
+        $elif (mode == F_POOL_LP) { y.data[i] <- f_norm_end(total, p); }
+        $else {
+            $var: uint64 n <- divisor;
+            $if (divisor == 0) { n <- all; }
+            $if (divisor == 1) { n <- real; }
+            y.data[i] <- total / (n as float64);
+        }
+        i <- i + 1;
+    }
+    $ret FPooled { values: y, indices: at };
+}
+
+# kernel, stride, padding, dilation per spatial axis; ceil_mode rounds the output size up
+$fn: f_pool(mode: uint8, dims: uint64, x: &Tensor, kernel: &$list[uint64], stride: &$list[uint64], padding: &$list[uint64], dilation: &$list[uint64], ceil_mode: bool, p: float64, divisor: uint64) -> Result[FPooled, NnError] {
+    $if (x.shape.len() != dims + 2) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: $list[uint64] big <- f_spatial(x, dims);
+    $var: $list[uint64] k <- f_three(kernel, dims, 1);
+    $var: $list[uint64] s <- f_three(stride, dims, 1);
+    $var: $list[uint64] pad <- f_three(padding, dims, 0);
+    $var: $list[uint64] dil <- f_three(dilation, dims, 1);
+    $var: $list[FWindows] w <- [];
+    $var: uint64 a <- 0;
+    $while (a < 3) {
+        $var: uint64 reach <- dil[a] * (k[a] - 1) + 1;
+        $if (k[a] == 0 || s[a] == 0 || big[a] + 2 * pad[a] < reach) { $ret Err(NnError::ERR_NN_SHAPE); }
+        $var: uint64 span <- big[a] + 2 * pad[a] - reach;
+        $var: uint64 n <- span // s[a] + 1;
+        $if (ceil_mode) {
+            n <- (span + s[a] - 1) // s[a] + 1;
+            $if ((n - 1) * s[a] >= big[a] + pad[a]) { n <- n - 1; }
+        }
+        $var: $list[int64] first <- [];
+        $var: $list[int64] last <- [];
+        $var: uint64 j <- 0;
+        $while (j < n) {
+            $var: int64 from <- (j * s[a]) as int64 - pad[a] as int64;
+            $var: int64 to <- from + reach as int64;
+            # ceil_mode windows stop at the end of the padded input
+            $if (to > (big[a] + pad[a]) as int64) { to <- (big[a] + pad[a]) as int64; }
+            first.push(from);
+            last.push(to);
+            j <- j + 1;
+        }
+        w.push(FWindows { start: first, end: last, gap: dil[a] as int64 });
+        a <- a + 1;
+    }
+    $ret Ok(f_pool_windows(mode, dims, x, &w, p, divisor));
+}
+
+$fn: f_adaptive(mode: uint8, dims: uint64, x: &Tensor, output: &$list[uint64]) -> Result[FPooled, NnError] {
+    $if (x.shape.len() != dims + 2) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: $list[uint64] big <- f_spatial(x, dims);
+    $var: $list[uint64] small <- f_three(output, dims, 1);
+    $var: $list[FWindows] w <- [];
+    $var: uint64 a <- 0;
+    $while (a < 3) {
+        $var: $list[int64] first <- [];
+        $var: $list[int64] last <- [];
+        $var: uint64 j <- 0;
+        $while (j < small[a]) {
+            first.push((j * big[a] // small[a]) as int64);
+            last.push((((j + 1) * big[a] + small[a] - 1) // small[a]) as int64);
+            j <- j + 1;
+        }
+        w.push(FWindows { start: first, end: last, gap: 1 });
+        a <- a + 1;
+    }
+    $ret Ok(f_pool_windows(mode, dims, x, &w, 1.0, 1));
+}
+
+$fn: f_values(r: Result[FPooled, NnError]) -> Result[Tensor, NnError] {
+    $match: r { Err(e) => { $ret Err(e); }, Ok(p) => { $ret Ok(nn_copy(&p.values)); } }
+}
+
+# max pooling: kernel, stride, padding, dilation, ceil_mode; take .values and .indices
+$fn: f_max_pool_indices(dims: uint64, x: &Tensor, k: &$list[uint64], s: &$list[uint64], p: &$list[uint64], d: &$list[uint64], ceil_mode: bool) -> Result[FPooled, NnError] { $ret f_pool(F_POOL_MAX, dims, x, k, s, p, d, ceil_mode, 1.0, 1); }
+$fn: f_max_pool1d(x: &Tensor, k: &$list[uint64], s: &$list[uint64], p: &$list[uint64], d: &$list[uint64], ceil_mode: bool) -> Result[Tensor, NnError] { $ret f_values(f_max_pool_indices(1, x, k, s, p, d, ceil_mode)); }
+$fn: f_max_pool2d(x: &Tensor, k: &$list[uint64], s: &$list[uint64], p: &$list[uint64], d: &$list[uint64], ceil_mode: bool) -> Result[Tensor, NnError] { $ret f_values(f_max_pool_indices(2, x, k, s, p, d, ceil_mode)); }
+$fn: f_max_pool3d(x: &Tensor, k: &$list[uint64], s: &$list[uint64], p: &$list[uint64], d: &$list[uint64], ceil_mode: bool) -> Result[Tensor, NnError] { $ret f_values(f_max_pool_indices(3, x, k, s, p, d, ceil_mode)); }
+
+$fn: f_avg_pool(dims: uint64, x: &Tensor, k: &$list[uint64], s: &$list[uint64], p: &$list[uint64], ceil_mode: bool, count_include_pad: bool, divisor_override: uint64) -> Result[Tensor, NnError] {
+    $var: uint64 divisor <- divisor_override;
+    $if (divisor_override == 0 && !count_include_pad) { divisor <- 1; }
+    $var: $list[uint64] one <- [1, 1, 1];
+    $ret f_values(f_pool(F_POOL_AVG, dims, x, k, s, p, &one, ceil_mode, 1.0, divisor));
+}
+$fn: f_avg_pool1d(x: &Tensor, k: &$list[uint64], s: &$list[uint64], p: &$list[uint64], ceil_mode: bool, count_include_pad: bool) -> Result[Tensor, NnError] { $ret f_avg_pool(1, x, k, s, p, ceil_mode, count_include_pad, 0); }
+$fn: f_avg_pool2d(x: &Tensor, k: &$list[uint64], s: &$list[uint64], p: &$list[uint64], ceil_mode: bool, count_include_pad: bool, divisor_override: uint64) -> Result[Tensor, NnError] { $ret f_avg_pool(2, x, k, s, p, ceil_mode, count_include_pad, divisor_override); }
+$fn: f_avg_pool3d(x: &Tensor, k: &$list[uint64], s: &$list[uint64], p: &$list[uint64], ceil_mode: bool, count_include_pad: bool, divisor_override: uint64) -> Result[Tensor, NnError] { $ret f_avg_pool(3, x, k, s, p, ceil_mode, count_include_pad, divisor_override); }
+
+$fn: f_lp_pool(dims: uint64, x: &Tensor, norm_type: float64, k: &$list[uint64], s: &$list[uint64], ceil_mode: bool) -> Result[Tensor, NnError] {
+    $var: $list[uint64] zero <- [0, 0, 0];
+    $var: $list[uint64] one <- [1, 1, 1];
+    $ret f_values(f_pool(F_POOL_LP, dims, x, k, s, &zero, &one, ceil_mode, norm_type, 1));
+}
+$fn: f_lp_pool1d(x: &Tensor, norm_type: float64, k: &$list[uint64], s: &$list[uint64], ceil_mode: bool) -> Result[Tensor, NnError] { $ret f_lp_pool(1, x, norm_type, k, s, ceil_mode); }
+$fn: f_lp_pool2d(x: &Tensor, norm_type: float64, k: &$list[uint64], s: &$list[uint64], ceil_mode: bool) -> Result[Tensor, NnError] { $ret f_lp_pool(2, x, norm_type, k, s, ceil_mode); }
+$fn: f_lp_pool3d(x: &Tensor, norm_type: float64, k: &$list[uint64], s: &$list[uint64], ceil_mode: bool) -> Result[Tensor, NnError] { $ret f_lp_pool(3, x, norm_type, k, s, ceil_mode); }
+
+$fn: f_adaptive_max_pool1d(x: &Tensor, output: &$list[uint64]) -> Result[Tensor, NnError] { $ret f_values(f_adaptive(F_POOL_MAX, 1, x, output)); }
+$fn: f_adaptive_max_pool2d(x: &Tensor, output: &$list[uint64]) -> Result[Tensor, NnError] { $ret f_values(f_adaptive(F_POOL_MAX, 2, x, output)); }
+$fn: f_adaptive_max_pool3d(x: &Tensor, output: &$list[uint64]) -> Result[Tensor, NnError] { $ret f_values(f_adaptive(F_POOL_MAX, 3, x, output)); }
+$fn: f_adaptive_avg_pool1d(x: &Tensor, output: &$list[uint64]) -> Result[Tensor, NnError] { $ret f_values(f_adaptive(F_POOL_AVG, 1, x, output)); }
+$fn: f_adaptive_avg_pool2d(x: &Tensor, output: &$list[uint64]) -> Result[Tensor, NnError] { $ret f_values(f_adaptive(F_POOL_AVG, 2, x, output)); }
+$fn: f_adaptive_avg_pool3d(x: &Tensor, output: &$list[uint64]) -> Result[Tensor, NnError] { $ret f_values(f_adaptive(F_POOL_AVG, 3, x, output)); }
+
+$fn: f_fractional(dims: uint64, x: &Tensor, kernel: &$list[uint64], output: &$list[uint64], state: &uint64) -> Result[FPooled, NnError] {
+    $if (x.shape.len() != dims + 2) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: $list[uint64] big <- f_spatial(x, dims);
+    $var: $list[uint64] k <- f_three(kernel, dims, 1);
+    $var: $list[uint64] small <- f_three(output, dims, 1);
+    $var: $list[FWindows] w <- [];
+    $var: uint64 a <- 0;
+    $while (a < 3) {
+        $if (small[a] == 0 || big[a] < k[a] + small[a] - 1) { $ret Err(NnError::ERR_NN_SHAPE); }
+        $var: float64 u <- nn_random(state);
+        $var: float64 alpha <- 0.0;
+        $if (small[a] > 1) { alpha <- ((big[a] - k[a]) as float64) / ((small[a] - 1) as float64); }
+        $var: $list[int64] first <- [];
+        $var: $list[int64] last <- [];
+        $var: uint64 j <- 0;
+        $while (j < small[a]) {
+            $var: int64 from <- f_floor((j as float64 + u) * alpha) - f_floor(u * alpha);
+            $if (j + 1 == small[a]) { from <- (big[a] - k[a]) as int64; }
+            first.push(from);
+            last.push(from + k[a] as int64);
+            j <- j + 1;
+        }
+        w.push(FWindows { start: first, end: last, gap: 1 });
+        a <- a + 1;
+    }
+    $ret Ok(f_pool_windows(F_POOL_MAX, dims, x, &w, 1.0, 1));
+}
+$fn: f_fractional_max_pool2d(x: &Tensor, kernel: &$list[uint64], output: &$list[uint64], state: &uint64) -> Result[Tensor, NnError] { $ret f_values(f_fractional(2, x, kernel, output, state)); }
+$fn: f_fractional_max_pool3d(x: &Tensor, kernel: &$list[uint64], output: &$list[uint64], state: &uint64) -> Result[Tensor, NnError] { $ret f_values(f_fractional(3, x, kernel, output, state)); }
+
+# puts every value back at its index in a spatial block of sizes `output`; the rest is zero
+$fn: f_max_unpool(dims: uint64, x: &Tensor, indices: &Tensor, output: &$list[uint64]) -> Result[Tensor, NnError] {
+    $if (x.shape.len() != dims + 2 || indices.data.len() != x.data.len()) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: $list[uint64] big <- f_three(output, dims, 1);
+    $var: Tensor y <- Tensor::zeros(f_shape(x, x.shape[1], dims, &big));
+    $var: uint64 bv <- big[0] * big[1] * big[2];
+    $var: uint64 sv <- x.data.len() // (x.shape[0] * x.shape[1]);
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) {
+        $var: uint64 at <- indices.data[i] as uint64;
+        $if (at >= bv) { $ret Err(NnError::ERR_NN_SHAPE); }
+        y.data[(i // sv) * bv + at] <- x.data[i];
+        i <- i + 1;
+    }
+    $ret Ok(y);
+}
+$fn: f_max_unpool1d(x: &Tensor, indices: &Tensor, output: &$list[uint64]) -> Result[Tensor, NnError] { $ret f_max_unpool(1, x, indices, output); }
+$fn: f_max_unpool2d(x: &Tensor, indices: &Tensor, output: &$list[uint64]) -> Result[Tensor, NnError] { $ret f_max_unpool(2, x, indices, output); }
+$fn: f_max_unpool3d(x: &Tensor, indices: &Tensor, output: &$list[uint64]) -> Result[Tensor, NnError] { $ret f_max_unpool(3, x, indices, output); }
+
+# (batch, channels, h, w) to (batch, channels * kh * kw, blocks); size lists are (h, w)
+$fn: f_blocks(back: bool, x: &Tensor, y: &Tensor, channels: uint64, h: uint64, w: uint64, k: &$list[uint64], dil: &$list[uint64], pad: &$list[uint64], s: &$list[uint64]) -> void {
+    $var: uint64 rows <- (h + 2 * pad[0] - dil[0] * (k[0] - 1) - 1) // s[0] + 1;
+    $var: uint64 cols <- (w + 2 * pad[1] - dil[1] * (k[1] - 1) - 1) // s[1] + 1;
+    $var: uint64 batch <- x.shape[0];
+    $var: uint64 n <- 0;
+    $while (n < batch * channels) {
+        $var: uint64 t <- 0;
+        $while (t < k[0] * k[1]) {
+            $var: uint64 b <- 0;
+            $while (b < rows * cols) {
+                $var: int64 i <- ((b // cols) * s[0] + (t // k[1]) * dil[0]) as int64 - pad[0] as int64;
+                $var: int64 j <- ((b % cols) * s[1] + (t % k[1]) * dil[1]) as int64 - pad[1] as int64;
+                $if (i >= 0 && j >= 0 && i < h as int64 && j < w as int64) {
+                    $var: uint64 image <- (n * h + i as uint64) * w + j as uint64;
+                    $var: uint64 column <- (n * k[0] * k[1] + t) * rows * cols + b;
+                    $if (back) { y.data[image] <- y.data[image] + x.data[column]; }
+                    $else { y.data[column] <- x.data[image]; }
+                }
+                b <- b + 1;
+            }
+            t <- t + 1;
+        }
+        n <- n + 1;
+    }
+}
+
+$fn: f_unfold(x: &Tensor, k: &$list[uint64], dilation: &$list[uint64], padding: &$list[uint64], stride: &$list[uint64]) -> Result[Tensor, NnError] {
+    $if (x.shape.len() != 4 || stride[0] == 0 || stride[1] == 0) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: uint64 rows <- (x.shape[2] + 2 * padding[0] - dilation[0] * (k[0] - 1) - 1) // stride[0] + 1;
+    $var: uint64 cols <- (x.shape[3] + 2 * padding[1] - dilation[1] * (k[1] - 1) - 1) // stride[1] + 1;
+    $var: Tensor y <- Tensor::zeros([x.shape[0], x.shape[1] * k[0] * k[1], rows * cols]);
+    f_blocks(false, x, &y, x.shape[1], x.shape[2], x.shape[3], k, dilation, padding, stride);
+    $ret Ok(y);
+}
+
+# the adjoint of unfold: overlapping places are summed
+$fn: f_fold(x: &Tensor, output: &$list[uint64], k: &$list[uint64], dilation: &$list[uint64], padding: &$list[uint64], stride: &$list[uint64]) -> Result[Tensor, NnError] {
+    $if (x.shape.len() != 3 || stride[0] == 0 || stride[1] == 0 || x.shape[1] % (k[0] * k[1]) != 0) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: uint64 channels <- x.shape[1] // (k[0] * k[1]);
+    $var: uint64 rows <- (output[0] + 2 * padding[0] - dilation[0] * (k[0] - 1) - 1) // stride[0] + 1;
+    $var: uint64 cols <- (output[1] + 2 * padding[1] - dilation[1] * (k[1] - 1) - 1) // stride[1] + 1;
+    $if (rows * cols != x.shape[2]) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: Tensor y <- Tensor::zeros([x.shape[0], channels, output[0], output[1]]);
+    f_blocks(true, x, &y, channels, output[0], output[1], k, dilation, padding, stride);
+    $ret Ok(y);
+}
+
+$export: $all;

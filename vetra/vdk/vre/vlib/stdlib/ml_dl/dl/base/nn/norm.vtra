@@ -1,0 +1,118 @@
+$lang: 6;
+# norm.vtra : the one kernel behind LayerNorm, RMSNorm, BatchNorm, GroupNorm and InstanceNorm. Every element belongs to
+# one group (whose mean and variance normalize it) and one affine index (whose weight and bias scale it).
+
+$import: ../../../../../../../tools/vetrac/engines/math/calculus/grad/ag/ty::{ Tensor };
+
+$const: uint8 NN_NORM_TRAILING <- 0;    # LayerNorm, RMSNorm: groups are runs of `size` elements
+$const: uint8 NN_NORM_BATCH <- 1;       # one group per channel
+$const: uint8 NN_NORM_GROUP <- 2;       # per sample, `size` channel groups
+$const: uint8 NN_NORM_INSTANCE <- 3;    # per sample and channel
+
+# mode NN_NORM_TRAILING ignores channels and spatial; size is the trailing element count (TRAILING) or group count (GROUP)
+$struct: NnNormSpec {
+    uint8  mode;
+    uint64 channels;
+    uint64 spatial;
+    uint64 size;
+}
+
+$fn: nn_norm_group(s: &NnNormSpec, i: uint64) -> uint64 {
+    $if (s.mode == NN_NORM_TRAILING) { $ret i // s.size; }
+    $var: uint64 c <- (i // s.spatial) % s.channels;
+    $if (s.mode == NN_NORM_BATCH) { $ret c; }
+    $var: uint64 n <- i // (s.spatial * s.channels);
+    $if (s.mode == NN_NORM_GROUP) { $ret n * s.size + c // (s.channels // s.size); }
+    $ret n * s.channels + c;
+}
+
+$fn: nn_norm_affine(s: &NnNormSpec, i: uint64) -> uint64 {
+    $if (s.mode == NN_NORM_TRAILING) { $ret i % s.size; }
+    $ret (i // s.spatial) % s.channels;
+}
+
+$fn: nn_norm_groups(s: &NnNormSpec, total: uint64) -> uint64 {
+    $if (s.mode == NN_NORM_TRAILING) { $ret total // s.size; }
+    $if (s.mode == NN_NORM_BATCH) { $ret s.channels; }
+    $var: uint64 n <- total // (s.spatial * s.channels);
+    $if (s.mode == NN_NORM_GROUP) { $ret n * s.size; }
+    $ret n * s.channels;
+}
+
+# mean (zero when subtract is false) and mean square about it, per group
+$fn: nn_norm_stats(s: &NnNormSpec, x: &Tensor, subtract: bool, mean: &$list[float64], var: &$list[float64]) -> void {
+    $var: uint64 groups <- nn_norm_groups(s, x.data.len());
+    $var: $list[float64] count <- [];
+    $var: uint64 g <- 0;
+    $while (g < groups) { count.push(0.0); mean.push(0.0); var.push(0.0); g <- g + 1; }
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) {
+        g <- nn_norm_group(s, i);
+        count[g] <- count[g] + 1.0;
+        $if (subtract) { mean[g] <- mean[g] + x.data[i]; }
+        i <- i + 1;
+    }
+    g <- 0;
+    $while (g < groups) { mean[g] <- mean[g] / count[g]; g <- g + 1; }
+    i <- 0;
+    $while (i < x.data.len()) {
+        g <- nn_norm_group(s, i);
+        $var: float64 d <- x.data[i] - mean[g];
+        var[g] <- var[g] + d * d;
+        i <- i + 1;
+    }
+    g <- 0;
+    $while (g < groups) { var[g] <- var[g] / count[g]; g <- g + 1; }
+}
+
+# xhat = (x - mean) / sqrt(var + eps), y = xhat * weight + bias (either may be empty)
+$fn: nn_norm_apply(s: &NnNormSpec, x: &Tensor, mean: &$list[float64], var: &$list[float64], eps: float64, weight: &Tensor, bias: &Tensor, xhat: &Tensor, y: &Tensor) -> void {
+    $var: uint64 i <- 0;
+    $while (i < x.data.len()) {
+        $var: uint64 g <- nn_norm_group(s, i);
+        $var: uint64 a <- nn_norm_affine(s, i);
+        $var: float64 v <- (x.data[i] - mean[g]) / sqrt(var[g] + eps);
+        xhat.data[i] <- v;
+        $if (weight.data.len() != 0) { v <- v * weight.data[a]; }
+        $if (bias.data.len() != 0) { v <- v + bias.data[a]; }
+        y.data[i] <- v;
+        i <- i + 1;
+    }
+}
+
+# through: whether the statistics came from x (false for BatchNorm using running statistics)
+$fn: nn_norm_back(s: &NnNormSpec, g_out: &Tensor, xhat: &Tensor, var: &$list[float64], eps: float64, subtract: bool, through: bool, weight: &Tensor, dx: &Tensor, dweight: &Tensor, dbias: &Tensor) -> void {
+    $var: uint64 groups <- var.len();
+    $var: $list[float64] count <- [];
+    $var: $list[float64] sum <- [];
+    $var: $list[float64] dot <- [];
+    $var: uint64 g <- 0;
+    $while (g < groups) { count.push(0.0); sum.push(0.0); dot.push(0.0); g <- g + 1; }
+    $var: uint64 i <- 0;
+    $while (i < g_out.data.len()) {
+        g <- nn_norm_group(s, i);
+        $var: uint64 a <- nn_norm_affine(s, i);
+        $var: float64 d <- g_out.data[i];
+        $if (dweight.data.len() != 0) { dweight.data[a] <- dweight.data[a] + d * xhat.data[i]; }
+        $if (dbias.data.len() != 0) { dbias.data[a] <- dbias.data[a] + d; }
+        $if (weight.data.len() != 0) { d <- d * weight.data[a]; }
+        dx.data[i] <- d;
+        count[g] <- count[g] + 1.0;
+        sum[g] <- sum[g] + d;
+        dot[g] <- dot[g] + d * xhat.data[i];
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < g_out.data.len()) {
+        g <- nn_norm_group(s, i);
+        $var: float64 d <- dx.data[i];
+        $if (through) {
+            $if (subtract) { d <- d - sum[g] / count[g]; }
+            d <- d - xhat.data[i] * dot[g] / count[g];
+        }
+        dx.data[i] <- d / sqrt(var[g] + eps);
+        i <- i + 1;
+    }
+}
+
+$export: $all;

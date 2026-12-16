@@ -1,0 +1,468 @@
+$lang: 6;
+# parameter.vtra : Parameter, the learnable weight container (torch.nn.Parameter; std-deep-learning-library.md, $param).
+# A Parameter holds a shape, one dtype for all its elements, the elements as packed bytes, a requires_grad flag and a
+# gradient. The dtype is one of seven families, each in the widths of docs/conventions:
+#   int      4 8 16 32 64 128 256 512 1k 2k 4k 8k
+#   uint     those and 16k
+#   float    float4-2e1m, float8-3e4m, float8-4e3m, float16, bfloat16, float32, float64, float128, float256 .. float16k
+#   bool
+#   cmplx    a pair (real, imaginary) of any int, uint or float above
+#   decimal  $decimal(esize, msize): esize exponent nibbles and msize mantissa nibbles
+#   fraction $frac of any uint width: sign, numerator, denominator
+# There is no constructor for any other family (char, str, byte, ptr, containers).
+# Element layout, little endian: int / uint / float ceil(bits / 8) bytes; bool 1; cmplx real then imaginary; fraction
+# 1 sign byte, numerator, denominator; decimal 1 sign byte, exponent nibbles, mantissa nibbles.
+# Arithmetic here is float64: float up to 64 bits, int / uint / bool / fraction up to 64 bits can be read as float64.
+# Only float and complex float up to 64 bits can require a gradient. Wider formats and decimal are reached as bytes.
+# The narrow floats follow the IEEE rule (an all ones exponent is infinity or nan).
+
+$import: ../../../../../../tools/vetrac/engines/math/calculus/grad/ag/ty::{ Tensor };
+
+$const: uint8 PARAM_INT <- 0;
+$const: uint8 PARAM_UINT <- 1;
+$const: uint8 PARAM_FLOAT <- 2;
+$const: uint8 PARAM_BOOL <- 3;
+$const: uint8 PARAM_CMPLX <- 4;
+$const: uint8 PARAM_DECIMAL <- 5;
+$const: uint8 PARAM_FRACTION <- 6;
+$const: uint64 PARAM_DECIMAL_NIBBLE_LIMIT <- 1048576;
+$const: uint64 PARAM_BYTE_LIMIT <- 1099511627776;
+
+$enum: ParamError : uint16 {
+    ERR_PARAM_DTYPE <- 6320,
+    ERR_PARAM_SHAPE <- 6321,
+    ERR_PARAM_INDEX <- 6322,
+    ERR_PARAM_ACCESS <- 6323,
+    ERR_PARAM_RANGE <- 6324,
+    ERR_PARAM_NO_GRAD <- 6325
+}
+
+# kind: the family. part: the family of one component (cmplx: int, uint or float; otherwise the kind itself).
+# bits: the width of one component. exp_bits: exponent bits of a float up to 128 bits, else 0. esize, msize: decimal only.
+$struct: ParamDtype {
+    uint8  kind;
+    uint8  part;
+    uint64 bits;
+    uint64 exp_bits;
+    uint64 esize;
+    uint64 msize;
+}
+
+$fn: param_is_int_width(bits: uint64) -> bool {
+    $ret bits == 4 || bits == 8 || bits == 16 || bits == 32 || bits == 64 || bits == 128 || bits == 256 || bits == 512
+        || bits == 1024 || bits == 2048 || bits == 4096 || bits == 8192;
+}
+
+$fn: param_is_uint_width(bits: uint64) -> bool { $ret param_is_int_width(bits) || bits == 16384; }
+
+# the exponent bits that the plain name of a float width stands for
+$fn: param_float_exp_bits(bits: uint64) -> uint64 {
+    $if (bits == 4) { $ret 2; }
+    $if (bits == 16) { $ret 5; }
+    $if (bits == 32) { $ret 8; }
+    $if (bits == 64) { $ret 11; }
+    $if (bits == 128) { $ret 15; }
+    $ret 0;
+}
+
+$fn: param_float_is_valid(bits: uint64, exp_bits: uint64) -> bool {
+    $if (bits == 8) { $ret exp_bits == 3 || exp_bits == 4; }
+    $if (bits == 16) { $ret exp_bits == 5 || exp_bits == 8; }
+    $if (bits == 4 || bits == 32 || bits == 64 || bits == 128) { $ret exp_bits == param_float_exp_bits(bits); }
+    $if (bits == 256 || bits == 512 || bits == 1024 || bits == 2048 || bits == 4096 || bits == 8192 || bits == 16384) { $ret exp_bits == 0; }
+    $ret false;
+}
+
+$fn: param_dtype_make(kind: uint8, part: uint8, bits: uint64, exp_bits: uint64) -> ParamDtype {
+    $ret ParamDtype { kind: kind, part: part, bits: bits, exp_bits: exp_bits, esize: 0, msize: 0 };
+}
+
+# the constructors of a dtype; a width the family does not have gives a dtype that param_dtype_is_valid refuses
+$fn: param_int(bits: uint64) -> ParamDtype { $ret param_dtype_make(PARAM_INT, PARAM_INT, bits, 0); }
+$fn: param_uint(bits: uint64) -> ParamDtype { $ret param_dtype_make(PARAM_UINT, PARAM_UINT, bits, 0); }
+$fn: param_float(bits: uint64) -> ParamDtype { $ret param_dtype_make(PARAM_FLOAT, PARAM_FLOAT, bits, param_float_exp_bits(bits)); }
+$fn: param_float8_3e4m() -> ParamDtype { $ret param_dtype_make(PARAM_FLOAT, PARAM_FLOAT, 8, 3); }
+$fn: param_float8_4e3m() -> ParamDtype { $ret param_dtype_make(PARAM_FLOAT, PARAM_FLOAT, 8, 4); }
+$fn: param_bfloat16() -> ParamDtype { $ret param_dtype_make(PARAM_FLOAT, PARAM_FLOAT, 16, 8); }
+$fn: param_bool() -> ParamDtype { $ret param_dtype_make(PARAM_BOOL, PARAM_BOOL, 1, 0); }
+$fn: param_fraction(bits: uint64) -> ParamDtype { $ret param_dtype_make(PARAM_FRACTION, PARAM_UINT, bits, 0); }
+
+# the complex type over an int, uint or float dtype
+$fn: param_cmplx(component: ParamDtype) -> ParamDtype {
+    $var: uint8 part <- component.kind;
+    $if (part != PARAM_INT && part != PARAM_UINT && part != PARAM_FLOAT) { part <- PARAM_CMPLX; }
+    $ret param_dtype_make(PARAM_CMPLX, part, component.bits, component.exp_bits);
+}
+
+$fn: param_decimal(esize: uint64, msize: uint64) -> ParamDtype {
+    $ret ParamDtype { kind: PARAM_DECIMAL, part: PARAM_DECIMAL, bits: 0, exp_bits: 0, esize: esize, msize: msize };
+}
+
+$fn: param_dtype_is_valid(d: ParamDtype) -> bool {
+    $if (d.kind == PARAM_CMPLX) {
+        $if (d.part == PARAM_INT) { $ret param_is_int_width(d.bits); }
+        $if (d.part == PARAM_UINT) { $ret param_is_uint_width(d.bits); }
+        $if (d.part == PARAM_FLOAT) { $ret param_float_is_valid(d.bits, d.exp_bits); }
+        $ret false;
+    }
+    $if (d.kind == PARAM_FRACTION) { $ret d.part == PARAM_UINT && param_is_uint_width(d.bits); }
+    $if (d.part != d.kind) { $ret false; }
+    $if (d.kind == PARAM_INT) { $ret param_is_int_width(d.bits); }
+    $if (d.kind == PARAM_UINT) { $ret param_is_uint_width(d.bits); }
+    $if (d.kind == PARAM_FLOAT) { $ret param_float_is_valid(d.bits, d.exp_bits); }
+    $if (d.kind == PARAM_BOOL) { $ret d.bits == 1; }
+    $if (d.kind == PARAM_DECIMAL) {
+        $ret d.esize > 0 && d.msize > 0 && d.esize <= PARAM_DECIMAL_NIBBLE_LIMIT && d.msize <= PARAM_DECIMAL_NIBBLE_LIMIT;
+    }
+    $ret false;
+}
+
+$fn: param_component_bytes(d: ParamDtype) -> uint64 { $ret (d.bits + 7) // 8; }
+
+# bytes of one element of a valid dtype
+$fn: param_element_bytes(d: ParamDtype) -> uint64 {
+    $if (d.kind == PARAM_CMPLX) { $ret 2 * param_component_bytes(d); }
+    $if (d.kind == PARAM_FRACTION) { $ret 1 + 2 * param_component_bytes(d); }
+    $if (d.kind == PARAM_DECIMAL) { $ret 1 + (d.esize + 1) // 2 + (d.msize + 1) // 2; }
+    $ret param_component_bytes(d);
+}
+
+# a gradient exists for the real and complex floating types that float64 covers
+$fn: param_dtype_is_trainable(d: ParamDtype) -> bool {
+    $ret (d.kind == PARAM_FLOAT || (d.kind == PARAM_CMPLX && d.part == PARAM_FLOAT)) && d.bits <= 64;
+}
+
+# 2^k for k in -1022 to 1023
+$fn: param_pow2(k: int64) -> float64 { $ret __bitcast_f64__(((k + 1023) as uint64 <&s 52) as int64); }
+
+# the value of a float pattern of 1 sign, ebits exponent and mbits mantissa bits
+$fn: param_float_decode(p: uint64, ebits: uint64, mbits: uint64) -> float64 {
+    $if (ebits == 11) { $ret __bitcast_f64__(p as int64); }
+    $var: uint64 emax <- (1 <&s ebits) - 1;
+    $var: uint64 sign <- (p >&s (ebits + mbits)) & 1;
+    $var: uint64 e <- (p >&s mbits) & emax;
+    $var: uint64 f <- p & ((1 <&s mbits) - 1);
+    $var: int64 bias <- ((1 <&s (ebits - 1)) - 1) as int64;
+    $var: float64 v <- 0.0;
+    $if (e == emax) {
+        $if (f != 0) { $ret 0.0 / 0.0; }
+        v <- 1.0 / 0.0;
+    } $elif (e == 0) {
+        v <- (f as float64) * param_pow2(1 - bias - (mbits as int64));
+    } $else {
+        v <- ((f + (1 <&s mbits)) as float64) * param_pow2((e as int64) - bias - (mbits as int64));
+    }
+    $if (sign == 1) { v <- v * -1.0; }
+    $ret v;
+}
+
+# the nearest pattern of v, ties to even; a magnitude above the range becomes infinity
+$fn: param_float_encode(v: float64, ebits: uint64, mbits: uint64) -> uint64 {
+    $var: uint64 b <- __bitcast_i64__(v) as uint64;
+    $if (ebits == 11) { $ret b; }
+    $var: uint64 sign <- (b >&s 63) <&s (ebits + mbits);
+    $var: uint64 e <- (b >&s 52) & 2047;
+    $var: uint64 f <- b & ((1 <&s 52) - 1);
+    $var: uint64 top <- ((1 <&s ebits) - 1) <&s mbits;
+    $if (e == 2047) {
+        $if (f != 0) { $ret sign | top | (1 <&s (mbits - 1)); }
+        $ret sign | top;
+    }
+    # a float64 subnormal is below half the smallest number of every narrower format
+    $if (e == 0) { $ret sign; }
+    $var: int64 bias <- ((1 <&s (ebits - 1)) - 1) as int64;
+    $var: int64 ne <- (e as int64) - 1023 + bias;
+    $var: uint64 shift <- 52 - mbits;
+    $if (ne <= 0) {
+        shift <- shift + (1 - ne) as uint64;
+        ne <- 0;
+    }
+    $if (shift > 53) { $ret sign; }
+    $var: uint64 sig <- f | (1 <&s 52);
+    $var: uint64 q <- sig >&s shift;
+    $var: uint64 rest <- sig & ((1 <&s shift) - 1);
+    $var: uint64 half <- 1 <&s (shift - 1);
+    $if (rest > half || (rest == half && (q & 1) == 1)) { q <- q + 1; }
+    # q still holds the leading one of a normal number, so adding it also carries into the exponent
+    $if (ne > 0) { q <- q + (((ne - 1) as uint64) <&s mbits); }
+    $if (q > top) { q <- top; }
+    $ret sign | q;
+}
+
+$cls: ($name <- "Parameter") {
+    ParamDtype dtype;
+    $list[uint64] shape;
+    $list[uint8] raw;
+    bool requires_grad;
+    Tensor grad;            # float64, one value per real component; empty data means no gradient
+
+    # --- factory ---
+    # all elements zero (a fraction is 0/1); a gradient can only be asked for a trainable dtype
+    $mtd: zeros(dtype: ParamDtype, shape: $list[uint64], requires_grad: bool) -> Result[Parameter, ParamError] {
+        $if (!param_dtype_is_valid(dtype)) { $ret Err(ParamError::ERR_PARAM_DTYPE); }
+        $if (requires_grad && !param_dtype_is_trainable(dtype)) { $ret Err(ParamError::ERR_PARAM_DTYPE); }
+        $var: uint64 width <- param_element_bytes(dtype);
+        $var: uint64 n <- 1;
+        $var: uint64 i <- 0;
+        $while (i < shape.len()) {
+            $if (shape[i] != 0 && n > PARAM_BYTE_LIMIT // width // shape[i]) { $ret Err(ParamError::ERR_PARAM_SHAPE); }
+            n <- n * shape[i];
+            i <- i + 1;
+        }
+        $var: $list[uint8] raw <- [];
+        i <- 0;
+        $while (i < n * width) { raw.push(0); i <- i + 1; }
+        $if (dtype.kind == PARAM_FRACTION) {
+            i <- 0;
+            $while (i < n) {
+                raw[i * width + 1 + param_component_bytes(dtype)] <- 1;
+                i <- i + 1;
+            }
+        }
+        $ret Ok(Parameter { dtype: dtype, shape: shape, raw: raw, requires_grad: requires_grad, grad: Tensor { shape: [], data: [] } });
+    }
+
+    # --- layout ---
+    $mtd: numel() -> uint64 {
+        $var: uint64 n <- 1;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.shape.len()) { n <- n * $cslf.shape[i]; i <- i + 1; }
+        $ret n;
+    }
+
+    # complex elements count twice: (real, imaginary)
+    $mtd: real_count() -> uint64 {
+        $if ($cslf.dtype.kind == PARAM_CMPLX) { $ret 2 * $cslf.numel(); }
+        $ret $cslf.numel();
+    }
+
+    # the shape of the engine tensor: a complex parameter gets a last axis of length 2
+    $mtd: tensor_shape() -> $list[uint64] {
+        $var: $list[uint64] s <- $cslf.shape.clone();
+        $if ($cslf.dtype.kind == PARAM_CMPLX) { s.push(2); }
+        $ret s;
+    }
+
+    # --- raw access, for every dtype ---
+    $mtd: get_bytes(i: uint64) -> Result[$list[uint8], ParamError] {
+        $if (i >= $cslf.numel()) { $ret Err(ParamError::ERR_PARAM_INDEX); }
+        $var: uint64 width <- param_element_bytes($cslf.dtype);
+        $var: $list[uint8] out <- [];
+        $var: uint64 k <- 0;
+        $while (k < width) { out.push($cslf.raw[i * width + k]); k <- k + 1; }
+        $ret Ok(out);
+    }
+
+    $mtd: set_bytes(i: uint64, value: &$list[uint8]) -> Result[bool, ParamError] {
+        $if (i >= $cslf.numel()) { $ret Err(ParamError::ERR_PARAM_INDEX); }
+        $var: uint64 width <- param_element_bytes($cslf.dtype);
+        $if (value.len() != width) { $ret Err(ParamError::ERR_PARAM_SHAPE); }
+        $var: uint64 k <- 0;
+        $while (k < width) { $cslf.raw[i * width + k] <- value[k]; k <- k + 1; }
+        $ret Ok(true);
+    }
+
+    # the low 64 bits of the field of size bytes at offset at
+    $mtd: load(at: uint64, size: uint64) -> uint64 {
+        $var: uint64 v <- 0;
+        $var: uint64 k <- 0;
+        $while (k < size && k < 8) { v <- v | (($cslf.raw[at + k] as uint64) <&s (8 * k)); k <- k + 1; }
+        $ret v;
+    }
+
+    # writes v into the field; bytes above the eighth take fill
+    $mtd: store(at: uint64, size: uint64, v: uint64, fill: uint8) -> void {
+        $var: uint64 k <- 0;
+        $while (k < size) {
+            $if (k < 8) { $cslf.raw[at + k] <- ((v >&s (8 * k)) & 255) as uint8; }
+            $else { $cslf.raw[at + k] <- fill; }
+            k <- k + 1;
+        }
+    }
+
+    # whether every byte of the field above the eighth is fill
+    $mtd: high_is(at: uint64, size: uint64, fill: uint8) -> bool {
+        $var: uint64 k <- 8;
+        $while (k < size) {
+            $if ($cslf.raw[at + k] != fill) { $ret false; }
+            k <- k + 1;
+        }
+        $ret true;
+    }
+
+    # --- integers and booleans ---
+    # int, uint and bool parameters; a value of a wider type that does not fit 64 bits is refused (use get_bytes)
+    $mtd: get_int(i: uint64) -> Result[int64, ParamError] {
+        $var: uint8 kind <- $cslf.dtype.kind;
+        $if (kind != PARAM_INT && kind != PARAM_UINT && kind != PARAM_BOOL) { $ret Err(ParamError::ERR_PARAM_ACCESS); }
+        $if (i >= $cslf.numel()) { $ret Err(ParamError::ERR_PARAM_INDEX); }
+        $var: uint64 size <- param_component_bytes($cslf.dtype);
+        $var: uint64 bits <- $cslf.dtype.bits;
+        $var: uint64 v <- $cslf.load(i * size, size);
+        $if (kind == PARAM_INT && bits < 64 && ((v >&s (bits - 1)) & 1) == 1) { v <- v | ~((1 <&s bits) - 1); }
+        $var: uint8 fill <- 0;
+        $if (kind == PARAM_INT && (v >&s 63) == 1) { fill <- 255; }
+        $if (!$cslf.high_is(i * size, size, fill)) { $ret Err(ParamError::ERR_PARAM_RANGE); }
+        # an unsigned value of 2^63 or more does not fit int64 unless the dtype is exactly uint64 (then the bits are returned)
+        $if (kind == PARAM_UINT && bits > 64 && (v >&s 63) == 1) { $ret Err(ParamError::ERR_PARAM_RANGE); }
+        $ret Ok(v as int64);
+    }
+
+    # for uint64 and wider unsigned types a negative v stands for the 64 bit pattern only when the dtype is uint64
+    $mtd: set_int(i: uint64, v: int64) -> Result[bool, ParamError] {
+        $var: uint8 kind <- $cslf.dtype.kind;
+        $if (kind != PARAM_INT && kind != PARAM_UINT && kind != PARAM_BOOL) { $ret Err(ParamError::ERR_PARAM_ACCESS); }
+        $if (i >= $cslf.numel()) { $ret Err(ParamError::ERR_PARAM_INDEX); }
+        $var: uint64 bits <- $cslf.dtype.bits;
+        $if (kind == PARAM_BOOL && v != 0 && v != 1) { $ret Err(ParamError::ERR_PARAM_RANGE); }
+        $if (kind == PARAM_UINT && v < 0 && bits != 64) { $ret Err(ParamError::ERR_PARAM_RANGE); }
+        $if (kind == PARAM_UINT && bits < 64 && ((v as uint64) >&s bits) != 0) { $ret Err(ParamError::ERR_PARAM_RANGE); }
+        $if (kind == PARAM_INT && bits < 64) {
+            $var: int64 limit <- (1 <&s (bits - 1)) as int64;
+            $if (v < 0 - limit || v >= limit) { $ret Err(ParamError::ERR_PARAM_RANGE); }
+        }
+        $var: uint64 size <- param_component_bytes($cslf.dtype);
+        $var: uint8 fill <- 0;
+        $if (kind == PARAM_INT && v < 0) { fill <- 255; }
+        $var: uint64 p <- v as uint64;
+        # uint4 keeps the upper nibble of its byte zero; int4 is kept sign extended
+        $cslf.store(i * size, size, p, fill);
+        $ret Ok(true);
+    }
+
+    # --- fractions ---
+    $mtd: set_fraction(i: uint64, negative: bool, num: uint64, denom: uint64) -> Result[bool, ParamError] {
+        $if ($cslf.dtype.kind != PARAM_FRACTION) { $ret Err(ParamError::ERR_PARAM_ACCESS); }
+        $if (i >= $cslf.numel()) { $ret Err(ParamError::ERR_PARAM_INDEX); }
+        $if (denom == 0) { $ret Err(ParamError::ERR_PARAM_RANGE); }
+        $var: uint64 a <- num;
+        $var: uint64 b <- denom;
+        $while (b != 0) {
+            $var: uint64 r <- a % b;
+            a <- b;
+            b <- r;
+        }
+        $var: uint64 n <- num // a;
+        $var: uint64 d <- denom // a;
+        $var: uint64 bits <- $cslf.dtype.bits;
+        $if (bits < 64 && ((n >&s bits) != 0 || (d >&s bits) != 0)) { $ret Err(ParamError::ERR_PARAM_RANGE); }
+        $var: uint64 size <- param_component_bytes($cslf.dtype);
+        $var: uint64 at <- i * param_element_bytes($cslf.dtype);
+        $if (negative && n != 0) { $cslf.raw[at] <- 1; } $else { $cslf.raw[at] <- 0; }
+        $cslf.store(at + 1, size, n, 0);
+        $cslf.store(at + 1 + size, size, d, 0);
+        $ret Ok(true);
+    }
+
+    $mtd: get_fraction(i: uint64, &bool negative, &uint64 num, &uint64 denom) -> Result[bool, ParamError] {
+        $if ($cslf.dtype.kind != PARAM_FRACTION) { $ret Err(ParamError::ERR_PARAM_ACCESS); }
+        $if (i >= $cslf.numel()) { $ret Err(ParamError::ERR_PARAM_INDEX); }
+        $var: uint64 size <- param_component_bytes($cslf.dtype);
+        $var: uint64 at <- i * param_element_bytes($cslf.dtype);
+        $if (!$cslf.high_is(at + 1, size, 0) || !$cslf.high_is(at + 1 + size, size, 0)) { $ret Err(ParamError::ERR_PARAM_RANGE); }
+        *negative <- $cslf.raw[at] != 0;
+        *num <- $cslf.load(at + 1, size);
+        *denom <- $cslf.load(at + 1 + size, size);
+        $ret Ok(true);
+    }
+
+    # --- float64 view ---
+    # the k-th real component (k < real_count) of any dtype except decimal and formats above 64 bits
+    $mtd: get_real(k: uint64) -> Result[float64, ParamError] {
+        $if (k >= $cslf.real_count()) { $ret Err(ParamError::ERR_PARAM_INDEX); }
+        $var: uint8 kind <- $cslf.dtype.kind;
+        $if (kind == PARAM_DECIMAL) { $ret Err(ParamError::ERR_PARAM_ACCESS); }
+        $if (kind == PARAM_FRACTION) {
+            $var: bool negative <- false;
+            $var: uint64 n <- 0;
+            $var: uint64 d <- 1;
+            $var: Result[bool, ParamError] got <- $cslf.get_fraction(k, &negative, &n, &d);
+            $match: got { Err(e) => { $ret Err(e); }, Ok(_) => {} }
+            $var: float64 q <- (n as float64) / (d as float64);
+            $if (negative) { q <- q * -1.0; }
+            $ret Ok(q);
+        }
+        $var: uint64 bits <- $cslf.dtype.bits;
+        $var: uint64 size <- param_component_bytes($cslf.dtype);
+        $var: uint64 p <- $cslf.load(k * size, size);
+        $var: uint8 part <- $cslf.dtype.part;
+        $if (part == PARAM_FLOAT) {
+            $if (bits > 64) { $ret Err(ParamError::ERR_PARAM_ACCESS); }
+            $ret Ok(param_float_decode(p, $cslf.dtype.exp_bits, bits - 1 - $cslf.dtype.exp_bits));
+        }
+        $var: uint8 fill <- 0;
+        $if (part == PARAM_INT) {
+            $if (bits < 64 && ((p >&s (bits - 1)) & 1) == 1) { p <- p | ~((1 <&s bits) - 1); }
+            $if ((p >&s 63) == 1) { fill <- 255; }
+        }
+        $if (!$cslf.high_is(k * size, size, fill)) { $ret Err(ParamError::ERR_PARAM_RANGE); }
+        $if (part == PARAM_INT) { $ret Ok((p as int64) as float64); }
+        $ret Ok(p as float64);
+    }
+
+    # float and complex float parameters up to 64 bits; v is rounded to the dtype
+    $mtd: set_real(k: uint64, v: float64) -> Result[bool, ParamError] {
+        $if (!param_dtype_is_trainable($cslf.dtype)) { $ret Err(ParamError::ERR_PARAM_ACCESS); }
+        $if (k >= $cslf.real_count()) { $ret Err(ParamError::ERR_PARAM_INDEX); }
+        $var: uint64 size <- param_component_bytes($cslf.dtype);
+        $var: uint64 p <- param_float_encode(v, $cslf.dtype.exp_bits, $cslf.dtype.bits - 1 - $cslf.dtype.exp_bits);
+        $cslf.store(k * size, size, p, 0);
+        $ret Ok(true);
+    }
+
+    # the values as an engine tensor
+    $mtd: to_tensor() -> Result[Tensor, ParamError] {
+        $var: $list[float64] data <- [];
+        $var: uint64 n <- $cslf.real_count();
+        $var: uint64 k <- 0;
+        $while (k < n) {
+            $var: Result[float64, ParamError] v <- $cslf.get_real(k);
+            $match: v { Err(e) => { $ret Err(e); }, Ok(x) => { data.push(x); } }
+            k <- k + 1;
+        }
+        $ret Ok(Tensor { shape: $cslf.tensor_shape(), data: data });
+    }
+
+    $mtd: copy_from_tensor(t: &Tensor) -> Result[bool, ParamError] {
+        $if (t.data.len() != $cslf.real_count()) { $ret Err(ParamError::ERR_PARAM_SHAPE); }
+        $var: uint64 k <- 0;
+        $while (k < t.data.len()) {
+            $var: Result[bool, ParamError] put <- $cslf.set_real(k, t.data[k]);
+            $match: put { Err(e) => { $ret Err(e); }, Ok(_) => {} }
+            k <- k + 1;
+        }
+        $ret Ok(true);
+    }
+
+    # --- gradient ---
+    $mtd: accumulate_grad(g: &Tensor) -> Result[bool, ParamError] {
+        $if (!$cslf.requires_grad) { $ret Err(ParamError::ERR_PARAM_NO_GRAD); }
+        $if (g.data.len() != $cslf.real_count()) { $ret Err(ParamError::ERR_PARAM_SHAPE); }
+        $if ($cslf.grad.data.len() == 0) {
+            $cslf.grad <- Tensor { shape: $cslf.tensor_shape(), data: g.data.clone() };
+            $ret Ok(true);
+        }
+        $var: uint64 k <- 0;
+        $while (k < g.data.len()) { $cslf.grad.data[k] <- $cslf.grad.data[k] + g.data[k]; k <- k + 1; }
+        $ret Ok(true);
+    }
+
+    # set_to_none drops the gradient, otherwise it is zeroed in place
+    $mtd: zero_grad(set_to_none: bool) -> void {
+        $if (set_to_none) { $cslf.grad.data <- []; }
+        $else {
+            $var: uint64 k <- 0;
+            $while (k < $cslf.grad.data.len()) { $cslf.grad.data[k] <- 0.0; k <- k + 1; }
+        }
+    }
+
+    $mtd: freeze() -> void { $cslf.requires_grad <- false; }
+
+    $mtd: unfreeze() -> Result[bool, ParamError] {
+        $if (!param_dtype_is_trainable($cslf.dtype)) { $ret Err(ParamError::ERR_PARAM_DTYPE); }
+        $cslf.requires_grad <- true;
+        $ret Ok(true);
+    }
+}
+
+$export: $all;

@@ -7,11 +7,10 @@ $import: ./gpu_mem::*;
 # Covers:
 #   - MatMul VJP: dA = dC @ B^T, dB = A^T @ dC (with @grad.acc accumulation)
 #   - Fused Softmax + CrossEntropy VJP (GST fused leaf: (s - one_hot(y)) / N)
-#   - MSE & Huber loss VJPs
-#   - ReLU / Sigmoid / SiLU activation VJPs
-#   - RMSNorm VJP (dx + atomic dgamma)
+#   - MSE loss VJP
+#   - ReLU / Sigmoid activation VJPs
 #   - Embedding scatter-add VJP (__gpu_atomic_add_f32__)
-#   - Feedback Alignment (FA/DFA) & Forward-Forward (FF) local goodness VJP
+#   - Forward-Forward (FF) local goodness VJP
 #   - Hybrid CPU+GPU m:n gradient buffer reduction (DeviceAccumQuota)
 # ============================================================================
 
@@ -50,6 +49,7 @@ $fn: vjp_matmul_db_f32(ptr a, ptr dc, ptr db, uint64 m, uint64 n, uint64 k, uint
 }
 
 # GST Fused Leaf: Softmax + CrossEntropy VJP -> dlogits[r, c] = (probs[r, c] - (c == target[r])) * inv_batch
+# A target outside [0, classes) gives its row nan, which the unscale kernel reports.
 $fn: vjp_softmax_ce_f32(ptr probs, ptr targets_u32, ptr dlogits, uint64 batch, uint64 classes) -> void {
     $var: uint64 idx <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
     $var: uint64 total <- batch * classes;
@@ -59,6 +59,7 @@ $fn: vjp_softmax_ce_f32(ptr probs, ptr targets_u32, ptr dlogits, uint64 batch, u
         $var: uint64 tgt <- load_u32(targets_u32 + r * 4) as uint64;
         $var: float32 p <- load_f32(probs + idx * 4);
         $if (c == tgt) { p <- p - (1.0 as float32); }
+        $if (tgt >= classes) { p <- (0.0 as float32) / (0.0 as float32); }
         store_f32(dlogits + idx * 4, p / (batch as float32));
     }
 }
@@ -111,14 +112,15 @@ $fn: vjp_forward_forward_f32(ptr h, ptr dh, float32 sign_pos_neg, float32 goodne
     }
 }
 
-# Hybrid CPU + GPU m:n speed-proportional gradient reduction (DeviceAccumQuota)
-# Combines CPU $preg (m micro-batches) + GPU $preg (n micro-batches) -> normalized grad = (g_cpu + g_gpu) / (m + n)
-$fn: vjp_hybrid_mn_reduce_f32(ptr grad_gpu, ptr grad_cpu_staged, uint64 m_cpu, uint64 n_gpu, uint64 len) -> void {
+# Hybrid CPU + GPU m:n speed-proportional gradient reduction (DeviceAccumQuota), sample exact (autograd-engine.md 4.1).
+# Each buffer holds the SUM of its device's per micro-batch MEAN gradients: m_cpu of size b_cpu, n_gpu of size b_gpu.
+# grad = (b_cpu * g_cpu + b_gpu * g_gpu) / (m_cpu * b_cpu + n_gpu * b_gpu). With no samples at all nothing is written.
+$fn: vjp_hybrid_mn_reduce_f32(ptr grad_gpu, ptr grad_cpu_staged, uint64 m_cpu, uint64 b_cpu, uint64 n_gpu, uint64 b_gpu, uint64 len) -> void {
     $var: uint64 i <- __gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__();
-    $if (i < len) {
-        $var: float32 inv_tot <- (1.0 as float32) / ((m_cpu + n_gpu) as float32);
-        $var: float32 sum <- load_f32(grad_gpu + i * 4) + load_f32(grad_cpu_staged + i * 4);
-        store_f32(grad_gpu + i * 4, sum * inv_tot);
+    $var: uint64 total <- m_cpu * b_cpu + n_gpu * b_gpu;
+    $if (i < len && total > 0) {
+        $var: float32 sum <- __gpu_fma_f32__(b_cpu as float32, load_f32(grad_cpu_staged + i * 4), (b_gpu as float32) * load_f32(grad_gpu + i * 4));
+        store_f32(grad_gpu + i * 4, sum / (total as float32));
     }
 }
 

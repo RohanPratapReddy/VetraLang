@@ -1,0 +1,163 @@
+$lang: 6;
+# s11_fractional.vtra : survey 2402.09092, sections 4.8 to 4.21.
+
+$import: ./common;
+$import: ../../../../../../_base/container/math/piecewise/piecewise;
+
+# 4.8 adaptive radial basis function, 4.9 PGELU, 4.10 PFTS, 4.11 PFPM, 4.12 GEU
+$fn: act_arbf(x: float64, a: float64, b: float64) -> float64 { $ret act_exp(-(x - a) * (x - a) / (2.0 * b * b)); }
+$fn: act_pgelu(x: float64, a: float64) -> float64 { $ret x * act_phi(x / a); }
+$fn: act_pfts(x: float64, t: float64) -> float64 { $if (x >= 0.0) { $ret x * act_sigm(x) + t; } $ret t; }
+$fn: act_pfpm(x: float64, p: float64) -> float64 { $if (x >= 0.0) { $ret x * act_th(act_softplus1(x)) + p; } $ret p; }
+$fn: act_geu(x: float64, a: float64) -> float64 { $ret act_phi(x / a); }
+# 4.13 scaled gamma tanh (the survey's powers), 4.14 react sign
+$fn: act_sgt(x: float64, a: float64, b: float64, c: float64, d: float64) -> float64 { $if (x >= 0.0) { $ret a * act_pow(x, b); } $ret c * act_pow(x, d); }
+$fn: act_rsign_pw(a: float64) -> PiecewiseF64 { $ret act_pw_two(a, true, -1.0, 0.0, 1.0, 0.0); }
+$fn: act_rsign(x: float64, a: float64) -> float64 { $var: PiecewiseF64 pw <- act_rsign_pw(a); $ret act_pw_eval(&pw, x); }
+# 4.15 P-SIG-RAMP (a in [0, 1], b > 0)
+$fn: act_p_sig_ramp(x: float64, a: float64, b: float64) -> float64 {
+    $if (x >= 1.0 / (2.0 * b)) { $ret 1.0; }
+    $if (x <= -1.0 / (2.0 * b)) { $ret 0.0; }
+    $ret a * act_sigm(x) + (1.0 - a) * (b * x + 0.5);
+}
+# 4.16 locally adaptive activations g(n a x), n > 1 fixed (1 for the plain form)
+$fn: act_laaf_sigmoid(x: float64, a: float64, n: float64) -> float64 { $ret act_sigm(n * a * x); }
+$fn: act_laaf_tanh(x: float64, a: float64, n: float64) -> float64 { $ret act_th(n * a * x); }
+$fn: act_laaf_relu(x: float64, a: float64, n: float64) -> float64 { $ret act_max(0.0, n * a * x); }
+$fn: act_laaf_lrelu(x: float64, a: float64, n: float64, b: float64) -> float64 { $ret act_max(0.0, n * a * x) - b * act_max(0.0, -n * a * x); }
+# 4.16.1 adaptive slope tanh, 4.16.2 PSTanh, 4.16.3 SSinH, 4.16.4 SExp
+$fn: act_adaptive_slope_tanh(x: float64, a: float64) -> float64 { $ret act_th(a * x); }
+$fn: act_pstanh(x: float64, a: float64, b: float64) -> float64 { $ret x * a * (1.0 + act_th(b * x)); }
+$fn: act_ssinh(x: float64, a: float64, b: float64) -> float64 { $ret a * 0.5 * (act_exp(b * x) - act_exp(-b * x)); }
+$fn: act_sexp(x: float64, a: float64, b: float64) -> float64 { $ret a * (act_exp(b * x) - 1.0); }
+# 4.16.5 logmoid unit (a 1, b 1), 4.16.6 CosLU, 4.16.7 adaptive Gumbel (a > 0)
+$fn: act_lau(x: float64, a: float64, b: float64) -> float64 { $ret x * act_log(1.0 + a * act_sigm(b * x)); }
+$fn: act_coslu(x: float64, a: float64, b: float64) -> float64 { $ret (x + a * act_cos(b * x)) * act_sigm(x); }
+$fn: act_agumb(x: float64, a: float64) -> float64 { $ret 1.0 - act_pow(1.0 + a * act_exp(x), -1.0 / a); }
+# 4.17 shape autotuning adaptive activation
+$fn: act_saaaf(x: float64, a: float64, b: float64) -> float64 { $ret x / (x / a + act_exp(-x / b)); }
+# 4.18 noisy activations: h is the saturating activation at x, u its linearization there.
+# noise is |xi| (half normal) or xi (normal)
+$fn: act_noise(half: bool, state: &uint64) -> float64 { $var: float64 e <- act_randn(state); $if (half) { $ret fabs(e); } $ret e; }
+$fn: act_noisy(x: float64, h: float64, u: float64, a: float64, c: float64, p: float64, noise: float64) -> float64 {
+    $var: float64 s <- act_sigm(p * (h - u));
+    $ret a * h + (1.0 - a) * u - act_sgn(x) * act_sgn(1.0 - a) * c * s * s * noise;
+}
+# noise on the input: the result is what h is then applied to
+$fn: act_noisy_input(x: float64, scale: float64, noise: float64) -> float64 { $ret x + scale * noise; }
+$fn: act_noisy_input_scale(h: float64, u: float64, c: float64, p: float64) -> float64 { $var: float64 s <- act_sigm(p * (h - u)); $ret c * s * s; }
+
+# 4.19 fractional activations
+$fn: act_gamma(x: float64) -> float64 {
+    $if (x < 0.5) { $ret ACT_PI / (act_sin(ACT_PI * x) * act_gamma(1.0 - x)); }
+    # Lanczos, g = 7
+    $var: $list[float64] c <- [676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 0.000009984369578019572, 0.00000015056327351493116];
+    $var: float64 y <- x - 1.0;
+    $var: float64 s <- 0.99999999999980993;
+    $var: uint64 i <- 0;
+    $while (i < 8) { s <- s + c[i] / (y + (i + 1) as float64); i <- i + 1; }
+    $var: float64 t <- y + 7.5;
+    $ret 2.5066282746310005 * act_pow(t, y + 0.5) * act_exp(-t) * s;
+}
+# Grunwald-Letnikov derivative of order a, truncated: samples[n] = f(x - n h)
+$fn: act_frac_gl(samples: &$list[float64], a: float64, h: float64) -> float64 {
+    $var: float64 w <- 1.0;
+    $var: float64 s <- 0.0;
+    $var: uint64 n <- 0;
+    $while (n < samples.len()) {
+        $if (n > 0) { w <- -w * (a - (n as float64) + 1.0) / (n as float64); }
+        s <- s + w * samples[n];
+        n <- n + 1;
+    }
+    $ret s / act_pow(h, a);
+}
+# 4.19.1 fractional ReLU
+$fn: act_frac_relu(x: float64, a: float64) -> float64 { $if (x <= 0.0) { $ret 0.0; } $ret act_pow(x, 1.0 - a) / act_gamma(2.0 - a); }
+# 4.19.2 fractional softplus and 4.19.3 fractional tanh: h is the step, terms the series length
+$fn: act_frac_softplus(x: float64, a: float64, h: float64, terms: uint64) -> float64 {
+    $var: $list[float64] f <- [];
+    $var: uint64 n <- 0;
+    $while (n < terms) { f.push(act_softplus1(x - (n as float64) * h)); n <- n + 1; }
+    $ret act_frac_gl(&f, a, h);
+}
+$fn: act_frac_tanh(x: float64, a: float64, h: float64, terms: uint64) -> float64 {
+    $var: $list[float64] f <- [];
+    $var: uint64 n <- 0;
+    $while (n < terms) { f.push(act_th(x - (n as float64) * h)); n <- n + 1; }
+    $ret act_frac_gl(&f, a, h);
+}
+# 4.19.4 fractional adaptive linear unit, the approximation (a in [0, 2], b in [1, 10])
+$fn: act_falu(x: float64, a: float64, b: float64) -> float64 {
+    $var: float64 g <- x * act_sigm(b * x);
+    $if (a <= 1.0) { $ret g + a * act_sigm(b * x) * (1.0 - g); }
+    $var: float64 h <- g + act_sigm(x) * (1.0 - g);
+    $ret g + a * act_sigm(b * x) * (1.0 - 2.0 * h);
+}
+# fractional powers of a negative x are taken as sign(x) |x|^(1-a)
+$fn: act_frac_line(x: float64, a: float64) -> float64 { $ret act_sgn(x) * act_pow(fabs(x), 1.0 - a) / act_gamma(2.0 - a); }
+# 4.19.5 fractional leaky ReLU (slope 0.1) and 4.19.6 fractional PReLU
+$fn: act_frac_prelu(x: float64, a: float64, b: float64) -> float64 { $if (x >= 0.0) { $ret act_frac_line(x, a); } $ret b * act_frac_line(x, a); }
+$fn: act_frac_lrelu(x: float64, a: float64) -> float64 { $ret act_frac_prelu(x, a, 0.1); }
+# 4.19.7 fractional ELU; for x < 0, x^(k-a) is taken as x^k |x|^(-a)
+$fn: act_frac_elu(x: float64, a: float64, b: float64) -> float64 {
+    $if (x >= 0.0) { $ret act_frac_line(x, a); }
+    $var: float64 power <- 1.0;
+    $var: float64 s <- 0.0;
+    $var: uint64 k <- 0;
+    $while (k < 60) { s <- s + power / act_gamma((k as float64) + 1.0 - a); power <- power * x; k <- k + 1; }
+    $ret b * act_pow(fabs(x), -a) * (s - 1.0 / act_gamma(1.0 - a));
+}
+# D^a of x sigmoid(x) as a power series (converges for |x| < pi). The Taylor coefficients of the sigmoid come from
+# s' = s - s^2, which gives the survey's Bernoulli number terms. For x < 0, |x|^(-a) as above.
+$fn: act_frac_silu_series(x: float64, a: float64) -> float64 {
+    $var: $list[float64] c <- [0.5];
+    $var: uint64 n <- 0;
+    $while (n < 40) {
+        $var: float64 q <- c[n];
+        $var: uint64 i <- 0;
+        $while (i <= n) { q <- q - c[i] * c[n - i]; i <- i + 1; }
+        c.push(q / ((n + 1) as float64));
+        n <- n + 1;
+    }
+    $var: float64 ratio <- 1.0 / act_gamma(2.0 - a);
+    $var: float64 power <- x;
+    $var: float64 s <- 0.0;
+    $var: uint64 k <- 0;
+    $while (k < c.len()) {
+        $if (k > 0) { ratio <- ratio * ((k + 1) as float64) / ((k + 1) as float64 - a); }
+        s <- s + c[k] * ratio * power;
+        power <- power * x;
+        k <- k + 1;
+    }
+    $ret s * act_pow(fabs(x), -a);
+}
+# 4.19.8 fractional SiLU, variant 1 (x itself above zero) and variant 2 (x sigmoid(x) everywhere)
+$fn: act_frac_silu1(x: float64, a: float64) -> float64 { $if (x >= 0.0) { $ret act_frac_line(x, a); } $ret act_frac_silu_series(x, a); }
+$fn: act_frac_silu2(x: float64, a: float64) -> float64 { $if (x == 0.0) { $ret 0.0; } $ret act_frac_silu_series(x, a); }
+# D^a of x Phi(x). The series of x Phi(x) has a plus sign before the sum; the survey prints a minus.
+$fn: act_frac_gelu_series(x: float64, a: float64) -> float64 {
+    $var: float64 ratio <- 2.0 / act_gamma(3.0 - a);
+    $var: float64 power <- x * x;
+    $var: float64 term <- 1.0;
+    $var: float64 s <- 0.0;
+    $var: uint64 k <- 0;
+    $while (k < 60) {
+        $if (k > 0) {
+            $var: float64 m <- (2 * k + 1) as float64;
+            ratio <- ratio * (m + 1.0) * m / ((m + 1.0 - a) * (m - a));
+            term <- term * -0.5 / (k as float64);
+            power <- power * x * x;
+        }
+        s <- s + term * power * ratio / ((2 * k + 1) as float64);
+        k <- k + 1;
+    }
+    $ret 0.5 * act_frac_line(x, a) + s * act_pow(fabs(x), -a) / sqrt(2.0 * ACT_PI);
+}
+# 4.19.9 fractional GELU, variants 1 and 2
+$fn: act_frac_gelu1(x: float64, a: float64) -> float64 { $if (x >= 0.0) { $ret act_frac_line(x, a); } $ret act_frac_gelu_series(x, a); }
+$fn: act_frac_gelu2(x: float64, a: float64) -> float64 { $if (x == 0.0) { $ret 0.0; } $ret act_frac_gelu_series(x, a); }
+# 4.20 scaled softsign, 4.21 parameterized softplus (a in [0, 1], trainable or fixed)
+$fn: act_scaled_softsign(x: float64, a: float64, b: float64) -> float64 { $ret a * x / (b + fabs(x)); }
+$fn: act_param_softplus(x: float64, a: float64) -> float64 { $ret act_softplus1(x) - a; }
+
+$export: $all;

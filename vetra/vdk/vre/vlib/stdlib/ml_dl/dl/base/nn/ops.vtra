@@ -1,0 +1,162 @@
+$lang: 6;
+# ops.vtra : dense tensor helpers of the neural network modules: linear map, activations, random numbers, losses.
+# Tensors are the engine's (shape and row major float64 data). Gradient results are added into caller tensors.
+
+$import: ../../../../../../../tools/vetrac/engines/math/calculus/grad/ag/ty::{ Tensor };
+$import: ../layers;
+
+$const: uint8 NN_IDENTITY <- 0;
+$const: uint8 NN_RELU <- 1;
+$const: uint8 NN_LEAKY_RELU <- 2;
+$const: uint8 NN_SIGMOID <- 3;
+$const: uint8 NN_TANH <- 4;
+$const: uint8 NN_GELU <- 5;
+$const: uint8 NN_SILU <- 6;
+$const: uint8 NN_SOFTPLUS <- 7;
+
+$fn: nn_empty() -> Tensor { $ret Tensor { shape: [], data: [] }; }
+
+$fn: nn_copy(t: &Tensor) -> Tensor { $ret Tensor { shape: t.shape.clone(), data: t.data.clone() }; }
+
+$fn: nn_like(t: &Tensor) -> Tensor { $ret Tensor::zeros(t.shape.clone()); }
+
+$fn: nn_count(shape: &$list[uint64]) -> uint64 {
+    $var: uint64 n <- 1;
+    $var: uint64 i <- 0;
+    $while (i < shape.len()) { n <- n * shape[i]; i <- i + 1; }
+    $ret n;
+}
+
+$fn: nn_add_into(to: &Tensor, from: &Tensor) -> void {
+    $var: uint64 i <- 0;
+    $while (i < from.data.len()) { to.data[i] <- to.data[i] + from.data[i]; i <- i + 1; }
+}
+
+# y = x w^T + b with x (rows, inputs), w (outputs, inputs), b (outputs) or empty; y keeps x's leading axes
+$fn: nn_affine(x: &Tensor, w: &Tensor, b: &Tensor) -> Tensor {
+    $var: uint64 outputs <- w.shape[0];
+    $var: uint64 inputs <- w.shape[1];
+    $var: uint64 rows <- x.data.len() // inputs;
+    $var: $list[uint64] shape <- x.shape.clone();
+    shape[shape.len() - 1] <- outputs;
+    $var: Tensor y <- Tensor::zeros(shape);
+    $var: uint64 r <- 0;
+    $while (r < rows) {
+        $var: uint64 o <- 0;
+        $while (o < outputs) {
+            $var: float64 s <- 0.0;
+            $if (b.data.len() != 0) { s <- b.data[o]; }
+            $var: uint64 i <- 0;
+            $while (i < inputs) { s <- s + x.data[r * inputs + i] * w.data[o * inputs + i]; i <- i + 1; }
+            y.data[r * outputs + o] <- s;
+            o <- o + 1;
+        }
+        r <- r + 1;
+    }
+    $ret y;
+}
+
+# the gradients of nn_affine for the output gradient g, added into dx, dw and db (db may be empty)
+$fn: nn_affine_back(x: &Tensor, w: &Tensor, g: &Tensor, dx: &Tensor, dw: &Tensor, db: &Tensor) -> void {
+    $var: uint64 outputs <- w.shape[0];
+    $var: uint64 inputs <- w.shape[1];
+    $var: uint64 rows <- x.data.len() // inputs;
+    $var: uint64 r <- 0;
+    $while (r < rows) {
+        $var: uint64 o <- 0;
+        $while (o < outputs) {
+            $var: float64 d <- g.data[r * outputs + o];
+            $if (db.data.len() != 0) { db.data[o] <- db.data[o] + d; }
+            $var: uint64 i <- 0;
+            $while (i < inputs) {
+                dx.data[r * inputs + i] <- dx.data[r * inputs + i] + d * w.data[o * inputs + i];
+                dw.data[o * inputs + i] <- dw.data[o * inputs + i] + d * x.data[r * inputs + i];
+                i <- i + 1;
+            }
+            o <- o + 1;
+        }
+        r <- r + 1;
+    }
+}
+
+$fn: nn_act(kind: uint8, x: float64) -> float64 {
+    $if (kind == NN_RELU) { $if (x > 0.0) { $ret x; } $ret 0.0; }
+    $if (kind == NN_LEAKY_RELU) { $if (x > 0.0) { $ret x; } $ret 0.01 * x; }
+    $if (kind == NN_SIGMOID) { $ret lay_sigmoid(x); }
+    $if (kind == NN_TANH) { $ret lay_tanh(x); }
+    # GELU in its tanh form
+    $if (kind == NN_GELU) { $ret 0.5 * x * (1.0 + lay_tanh(0.7978845608028654 * (x + 0.044715 * x * x * x))); }
+    $if (kind == NN_SILU) { $ret x * lay_sigmoid(x); }
+    $if (kind == NN_SOFTPLUS) { $if (x > 30.0) { $ret x; } $ret lay_log(1.0 + lay_exp(x)); }
+    $ret x;
+}
+
+$fn: nn_act_slope(kind: uint8, x: float64) -> float64 {
+    $if (kind == NN_RELU) { $if (x > 0.0) { $ret 1.0; } $ret 0.0; }
+    $if (kind == NN_LEAKY_RELU) { $if (x > 0.0) { $ret 1.0; } $ret 0.01; }
+    $if (kind == NN_SIGMOID) { $var: float64 s <- lay_sigmoid(x); $ret s * (1.0 - s); }
+    $if (kind == NN_TANH) { $var: float64 t <- lay_tanh(x); $ret 1.0 - t * t; }
+    $if (kind == NN_GELU) {
+        $var: float64 u <- 0.7978845608028654 * (x + 0.044715 * x * x * x);
+        $var: float64 t <- lay_tanh(u);
+        $ret 0.5 * (1.0 + t) + 0.5 * x * (1.0 - t * t) * 0.7978845608028654 * (1.0 + 0.134145 * x * x);
+    }
+    $if (kind == NN_SILU) { $var: float64 s <- lay_sigmoid(x); $ret s + x * s * (1.0 - s); }
+    $if (kind == NN_SOFTPLUS) { $ret lay_sigmoid(x); }
+    $ret 1.0;
+}
+
+# xorshift64*; the state must not be zero
+$fn: nn_random(state: &uint64) -> float64 {
+    $var: uint64 s <- *state;
+    s <- s ^ (s >&s 12);
+    s <- s ^ (s <&s 25);
+    s <- s ^ (s >&s 27);
+    *state <- s;
+    $ret ((s * 2685821657736338717) >&s 11) as float64 / 9007199254740992.0;
+}
+
+# mean squared error; grad receives d loss / d prediction. NaN when the sizes differ.
+$fn: nn_mse_loss(prediction: &Tensor, target: &Tensor, grad: &Tensor) -> float64 {
+    $var: uint64 n <- prediction.data.len();
+    $if (n == 0 || target.data.len() != n || grad.data.len() != n) { $ret 0.0 / 0.0; }
+    $var: float64 sum <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 d <- prediction.data[i] - target.data[i];
+        sum <- sum + d * d;
+        grad.data[i] <- 2.0 * d / (n as float64);
+        i <- i + 1;
+    }
+    $ret sum / (n as float64);
+}
+
+# mean softmax cross entropy of logits (rows, classes) against one class index per row; NaN for a bad shape or index
+$fn: nn_cross_entropy_loss(logits: &Tensor, targets: &$list[uint64], grad: &Tensor) -> float64 {
+    $var: uint64 rows <- targets.len();
+    $if (rows == 0 || logits.data.len() % rows != 0 || grad.data.len() != logits.data.len()) { $ret 0.0 / 0.0; }
+    $var: uint64 classes <- logits.data.len() // rows;
+    $var: float64 loss <- 0.0;
+    $var: uint64 r <- 0;
+    $while (r < rows) {
+        $if (targets[r] >= classes) { $ret 0.0 / 0.0; }
+        $var: float64 top <- logits.data[r * classes];
+        $var: uint64 c <- 1;
+        $while (c < classes) { $if (logits.data[r * classes + c] > top) { top <- logits.data[r * classes + c]; } c <- c + 1; }
+        $var: float64 sum <- 0.0;
+        c <- 0;
+        $while (c < classes) { sum <- sum + lay_exp(logits.data[r * classes + c] - top); c <- c + 1; }
+        c <- 0;
+        $while (c < classes) {
+            $var: float64 p <- lay_exp(logits.data[r * classes + c] - top) / sum;
+            $if (c == targets[r]) { p <- p - 1.0; }
+            grad.data[r * classes + c] <- p / (rows as float64);
+            c <- c + 1;
+        }
+        loss <- loss - (logits.data[r * classes + targets[r]] - top - lay_log(sum));
+        r <- r + 1;
+    }
+    $ret loss / (rows as float64);
+}
+
+$export: $all;
