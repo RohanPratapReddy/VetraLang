@@ -73,6 +73,10 @@ Generated from each language's own tooling, so no value is typed by hand:
 
 All modules compile and `tests/vdk/vlib_run/ports_test.vtra` reads some back. Audit: found 13,879 → 50,599, missing 284,923 → 248,168. These are values only: no function, method or type of those libraries was ported. About 116,000 of the missing rows are functions and methods, 84,000 constants and variables (49,000 of them `libc` values of platforms whose Rust target is not installed here; most others are not numbers or strings), 28,000 types and 11,000 fields.
 
+## Python and Go standard library functions (started)
+
+Written and checked against CPython and Go on the same inputs: Go `math/bits`; Python `statistics`, `ntpath`, `colorsys`, `curses.ascii` and `quopri`. Fixed on the way: `math_wrapping_*`, `math_overflowing_*` and the narrow unsigned subtraction in `stdlib/math/elementary` trapped on overflow. About 3,000 function and method rows of the two standard libraries remain.
+
 ## How it was checked
 
 `tools/ledger_audit.py` processes every row of every ledger table (`python3 -I tools/ledger_audit.py <output dir>`; it writes `rows.tsv`, one line per ledger row, `families.tsv`, `regress.tsv` and `summary.txt`). Two runs give identical output. `pdf_inventory.tsv` is checked against the ledger ids.

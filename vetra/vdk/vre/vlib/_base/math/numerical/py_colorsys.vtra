@@ -1,0 +1,103 @@
+$lang: 6;
+# py_colorsys.vtra : Python `colorsys`, conversions between RGB and the HLS, HSV and YIQ colour systems; every
+# coordinate is in 0..1 except the I and Q of YIQ.
+
+$struct: ColorTriple {
+    float64 first;
+    float64 second;
+    float64 third;
+}
+$fn: _cs_triple(a: float64, b: float64, c: float64) -> ColorTriple { $ret ColorTriple { first: a, second: b, third: c }; }
+$fn: _cs_max(a: float64, b: float64, c: float64) -> float64 {
+    $var: float64 m <- a;
+    $if (b > m) { m <- b; }
+    $if (c > m) { m <- c; }
+    $ret m;
+}
+$fn: _cs_min(a: float64, b: float64, c: float64) -> float64 {
+    $var: float64 m <- a;
+    $if (b < m) { m <- b; }
+    $if (c < m) { m <- c; }
+    $ret m;
+}
+# x modulo 1, in [0, 1); hues are small so stepping is enough
+$fn: _cs_frac(x: float64) -> float64 {
+    $var: float64 v <- x;
+    $while (v >= 1.0) { v <- v - 1.0; }
+    $while (v < 0.0) { v <- v + 1.0; }
+    $ret v;
+}
+$fn: _cs_hue(r: float64, g: float64, b: float64, top: float64, range: float64) -> float64 {
+    $var: float64 rc <- (top - r) / range;
+    $var: float64 gc <- (top - g) / range;
+    $var: float64 bc <- (top - b) / range;
+    $var: float64 h <- 4.0 + gc - rc;
+    $if (r == top) { h <- bc - gc; }
+    $elif (g == top) { h <- 2.0 + rc - bc; }
+    $ret _cs_frac(h / 6.0);
+}
+# (hue, lightness, saturation)
+$fn: colorsys_rgb_to_hls(r: float64, g: float64, b: float64) -> ColorTriple {
+    $var: float64 top <- _cs_max(r, g, b);
+    $var: float64 low <- _cs_min(r, g, b);
+    $var: float64 sum <- top + low;
+    $var: float64 range <- top - low;
+    $var: float64 l <- sum / 2.0;
+    $if (low == top) { $ret _cs_triple(0.0, l, 0.0); }
+    $var: float64 s <- range / (2.0 - top - low);
+    $if (l <= 0.5) { s <- range / sum; }
+    $ret _cs_triple(_cs_hue(r, g, b, top, range), l, s);
+}
+$fn: _cs_v(m1: float64, m2: float64, hue: float64) -> float64 {
+    $var: float64 h <- _cs_frac(hue);
+    $if (h < 1.0 / 6.0) { $ret m1 + (m2 - m1) * h * 6.0; }
+    $if (h < 0.5) { $ret m2; }
+    $if (h < 2.0 / 3.0) { $ret m1 + (m2 - m1) * (2.0 / 3.0 - h) * 6.0; }
+    $ret m1;
+}
+$fn: colorsys_hls_to_rgb(h: float64, l: float64, s: float64) -> ColorTriple {
+    $if (s == 0.0) { $ret _cs_triple(l, l, l); }
+    $var: float64 m2 <- l + s - (l * s);
+    $if (l <= 0.5) { m2 <- l * (1.0 + s); }
+    $var: float64 m1 <- 2.0 * l - m2;
+    $ret _cs_triple(_cs_v(m1, m2, h + 1.0 / 3.0), _cs_v(m1, m2, h), _cs_v(m1, m2, h - 1.0 / 3.0));
+}
+# (hue, saturation, value)
+$fn: colorsys_rgb_to_hsv(r: float64, g: float64, b: float64) -> ColorTriple {
+    $var: float64 top <- _cs_max(r, g, b);
+    $var: float64 low <- _cs_min(r, g, b);
+    $var: float64 range <- top - low;
+    $if (low == top) { $ret _cs_triple(0.0, 0.0, top); }
+    $ret _cs_triple(_cs_hue(r, g, b, top, range), range / top, top);
+}
+$fn: colorsys_hsv_to_rgb(h: float64, s: float64, v: float64) -> ColorTriple {
+    $if (s == 0.0) { $ret _cs_triple(v, v, v); }
+    $var: int64 i <- (h * 6.0) as int64;
+    $var: float64 f <- h * 6.0 - (i as float64);
+    $var: float64 p <- v * (1.0 - s);
+    $var: float64 q <- v * (1.0 - s * f);
+    $var: float64 t <- v * (1.0 - s * (1.0 - f));
+    $var: int64 k <- ((i % 6) + 6) % 6;
+    $if (k == 0) { $ret _cs_triple(v, t, p); }
+    $if (k == 1) { $ret _cs_triple(q, v, p); }
+    $if (k == 2) { $ret _cs_triple(p, v, t); }
+    $if (k == 3) { $ret _cs_triple(p, q, v); }
+    $if (k == 4) { $ret _cs_triple(t, p, v); }
+    $ret _cs_triple(v, p, q);
+}
+$fn: colorsys_rgb_to_yiq(r: float64, g: float64, b: float64) -> ColorTriple {
+    $var: float64 y <- 0.30 * r + 0.59 * g + 0.11 * b;
+    $ret _cs_triple(y, 0.74 * (r - y) - 0.27 * (b - y), 0.48 * (r - y) + 0.41 * (b - y));
+}
+$fn: _cs_clip(x: float64) -> float64 {
+    $if (x < 0.0) { $ret 0.0; }
+    $if (x > 1.0) { $ret 1.0; }
+    $ret x;
+}
+$fn: colorsys_yiq_to_rgb(y: float64, i: float64, q: float64) -> ColorTriple {
+    $var: float64 r <- y + 0.9468822170900693 * i + 0.6235565819861433 * q;
+    $var: float64 g <- y - 0.27478764629897834 * i - 0.6356910791873801 * q;
+    $var: float64 b <- y - 1.1085450346420322 * i + 1.7090069284064666 * q;
+    $ret _cs_triple(_cs_clip(r), _cs_clip(g), _cs_clip(b));
+}
+$export: $all;

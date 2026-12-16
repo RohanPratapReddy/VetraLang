@@ -1,0 +1,96 @@
+$lang: 6;
+# py_quopri.vtra : Python `quopri`, the quoted-printable encoding of RFC 1521 (CPython's own Python form of it).
+
+$const: uint64 _QP_WIDTH <- 76;
+
+$fn: _qp_hex(out: &mut $list[uint8], c: uint8) -> void {
+    $var: str digits <- "0123456789ABCDEF";
+    out.push('=');
+    out.push(digits[(c as uint64) // 16]);
+    out.push(digits[(c as uint64) % 16]);
+}
+$fn: quopri_needsquoting(c: uint8, quotetabs: bool, header: bool) -> bool {
+    $if (c == ' ' || c == '\t') { $ret quotetabs; }
+    $if (c == '_') { $ret header; }
+    $ret c == '=' || c < ' ' || c > '~';
+}
+# one output line; a space or tab at its end, or a lone ".", is written quoted
+$fn: _qp_write(out: &mut $list[uint8], line: &$list[uint8], from: uint64, to: uint64, soft: bool, newline: bool) -> void {
+    $var: uint64 end <- to;
+    $var: bool last_blank <- to > from && (line[to - 1] == ' ' || line[to - 1] == '\t');
+    $var: bool dot <- to - from == 1 && line[from] == '.';
+    $if (last_blank) { end <- to - 1; }
+    $var: uint64 i <- from;
+    $if (!dot) {
+        $while (i < end) { out.push(line[i]); i <- i + 1; }
+    }
+    $if (last_blank) { _qp_hex(out, line[to - 1]); }
+    $elif (dot) { _qp_hex(out, '.'); }
+    $if (soft) { out.push('='); out.push('\n'); }
+    $elif (newline) { out.push('\n'); }
+}
+$fn: quopri_encode(data: &$list[uint8], quotetabs: bool, header: bool) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 n <- data.len();
+    $var: uint64 at <- 0;
+    $while (at < n) {
+        $var: uint64 end <- at;
+        $while (end < n && data[end] != '\n') { end <- end + 1; }
+        $var: bool newline <- end < n;
+        $var: $list[uint8] line <- [];
+        $var: uint64 i <- at;
+        $while (i < end) {
+            $var: uint8 c <- data[i];
+            $if (quopri_needsquoting(c, quotetabs, header)) { _qp_hex(&mut line, c); }
+            $elif (header && c == ' ') { line.push('_'); }
+            $else { line.push(c); }
+            i <- i + 1;
+        }
+        # soft breaks keep every line within the limit, the "=" included
+        $var: uint64 from <- 0;
+        $while (line.len() - from > _QP_WIDTH) {
+            _qp_write(&mut out, &line, from, from + _QP_WIDTH - 1, true, false);
+            from <- from + _QP_WIDTH - 1;
+        }
+        _qp_write(&mut out, &line, from, line.len(), false, newline);
+        at <- end + 1;
+    }
+    $ret out;
+}
+$fn: _qp_value(c: uint8) -> int64 {
+    $if (c >= '0' && c <= '9') { $ret (c - '0') as int64; }
+    $if (c >= 'a' && c <= 'f') { $ret (c - 'a') as int64 + 10; }
+    $if (c >= 'A' && c <= 'F') { $ret (c - 'A') as int64 + 10; }
+    $ret -1;
+}
+# bad escapes are left as they stand
+$fn: quopri_decode(data: &$list[uint8], header: bool) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 size <- data.len();
+    $var: uint64 at <- 0;
+    $while (at < size) {
+        $var: uint64 stop <- at;
+        $while (stop < size && data[stop] != '\n') { stop <- stop + 1; }
+        $var: bool partial <- stop >= size;
+        $var: uint64 n <- stop;
+        $if (!partial) {
+            $while (n > at && (data[n - 1] == ' ' || data[n - 1] == '\t' || data[n - 1] == '\r')) { n <- n - 1; }
+        }
+        $var: uint64 i <- at;
+        $while (i < n) {
+            $var: uint8 c <- data[i];
+            $if (c == '_' && header) { out.push(' '); i <- i + 1; }
+            $elif (c != '=') { out.push(c); i <- i + 1; }
+            $elif (i + 1 == n && !partial) { partial <- true; $break; }
+            $elif (i + 1 < n && data[i + 1] == '=') { out.push('='); i <- i + 2; }
+            $elif (i + 2 < n && _qp_value(data[i + 1]) >= 0 && _qp_value(data[i + 2]) >= 0) {
+                out.push((_qp_value(data[i + 1]) * 16 + _qp_value(data[i + 2])) as uint8);
+                i <- i + 3;
+            } $else { out.push(c); i <- i + 1; }
+        }
+        $if (!partial) { out.push('\n'); }
+        at <- stop + 1;
+    }
+    $ret out;
+}
+$export: $all;

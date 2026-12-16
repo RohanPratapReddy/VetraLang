@@ -1,0 +1,32 @@
+$lang: 6;
+# py_curses_ascii.vtra : Python `curses.ascii`, classification of a character code (and of no locale).
+
+$fn: curses_ascii_isupper(c: int64) -> bool { $ret c >= 65 && c <= 90; }
+$fn: curses_ascii_islower(c: int64) -> bool { $ret c >= 97 && c <= 122; }
+$fn: curses_ascii_isalpha(c: int64) -> bool { $ret curses_ascii_isupper(c) || curses_ascii_islower(c); }
+$fn: curses_ascii_isdigit(c: int64) -> bool { $ret c >= 48 && c <= 57; }
+$fn: curses_ascii_isalnum(c: int64) -> bool { $ret curses_ascii_isalpha(c) || curses_ascii_isdigit(c); }
+$fn: curses_ascii_isascii(c: int64) -> bool { $ret c >= 0 && c <= 127; }
+$fn: curses_ascii_isblank(c: int64) -> bool { $ret c == 9 || c == 32; }
+$fn: curses_ascii_iscntrl(c: int64) -> bool { $ret (c >= 0 && c <= 31) || c == 127; }
+$fn: curses_ascii_isgraph(c: int64) -> bool { $ret c >= 33 && c <= 126; }
+$fn: curses_ascii_isprint(c: int64) -> bool { $ret c >= 32 && c <= 126; }
+$fn: curses_ascii_ispunct(c: int64) -> bool { $ret curses_ascii_isgraph(c) && !curses_ascii_isalnum(c); }
+$fn: curses_ascii_isspace(c: int64) -> bool { $ret (c >= 9 && c <= 13) || c == 32; }
+$fn: curses_ascii_isxdigit(c: int64) -> bool { $ret curses_ascii_isdigit(c) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102); }
+$fn: curses_ascii_isctrl(c: int64) -> bool { $ret c >= 0 && c < 32; }
+$fn: curses_ascii_ismeta(c: int64) -> bool { $ret c > 127; }
+$fn: curses_ascii_ascii(c: int64) -> int64 { $ret c & 0x7F; }
+$fn: curses_ascii_ctrl(c: int64) -> int64 { $ret c & 0x1F; }
+$fn: curses_ascii_alt(c: int64) -> int64 { $ret c | 0x80; }
+# the printable name of a byte: "a", "^A", "^?", "!^A" for the meta forms
+$fn: curses_ascii_unctrl(c: int64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $if ((c & 0x80) != 0) { out.push('!'); }
+    $var: int64 low <- c & 0x7F;
+    $if (c == 0x7F) { out.push('^'); out.push('?'); }
+    $elif (curses_ascii_isprint(low)) { out.push(low as uint8); }
+    $else { out.push('^'); out.push(((low | 0x20) + 0x20) as uint8); }
+    $ret out;
+}
+$export: $all;
