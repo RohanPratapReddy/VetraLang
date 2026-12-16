@@ -2503,8 +2503,12 @@ $fn: vm_release_pages(int64 t, int64 first, int64 count) -> int64 {
     $var: int64 released <- 0;
     $var: int64 i <- first;
     $var: int64 end <- first + count;
-    $while (i < end) {
-        $if (vm_page_committed(t, i) != 0 && vm_tier_pm(t, i) == PM_FREE) {
+    # only committed pages can be given back: once all of them have been seen, the rest of the reservation need not be walked
+    $var: int64 left <- div_trunc(vm_rd(d, TD_COMMITTED), VM_PAGE);
+    $while (i < end && left > 0) {
+        $var: int64 seen <- 0;
+        $if (vm_page_committed(t, i) != 0) { seen <- 1; }
+        $if (seen == 1 && vm_tier_pm(t, i) == PM_FREE) {
             $var: int64 j <- i;
             $while (j < end && vm_page_committed(t, j) != 0 && vm_tier_pm(t, j) == PM_FREE) { j <- j + 1; }
             $var: int64 addr <- vm_page_addr(t, i);
@@ -2518,8 +2522,9 @@ $fn: vm_release_pages(int64 t, int64 first, int64 count) -> int64 {
             vm_wr(d, TD_TRIMMED, vm_rd(d, TD_TRIMMED) + len);
             vm_note_write(t, addr, len);
             released <- released + (j - i);
+            left <- left - (j - i);
             i <- j;
-        } $else { i <- i + 1; }
+        } $else { left <- left - seen; i <- i + 1; }
     }
     $ret released;
 }
