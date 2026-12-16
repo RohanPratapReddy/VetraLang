@@ -1,0 +1,65 @@
+$lang: 6;
+# status 0, or the number of the first failing check: GNU string additions, wide strings, secrets
+$import: ../../../vetra/vdk/vre/vlib/_base/os/clib/text/string_gnu;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/clib/text/wchar;
+$import: ../../../vetra/vdk/vre/vlib/_base/crypto/secrets;
+
+$fn: z(s: str, out: &mut [uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { out[i] <- s[i]; i += 1; }
+    out[i] <- 0;
+}
+$fn: sign(v: int32) -> int64 {
+    $if (v < 0) { $ret 0 - 1; }
+    $if (v > 0) { $ret 1; }
+    $ret 0;
+}
+$fn: main() -> int64 {
+    $var: Arr[uint8:32] a;
+    $var: Arr[uint8:32] b;
+    $var: Arr[uint8:32] d;
+    z("Hello, World", &mut a[0:32]);
+    z("o, w", &mut b[0:32]);
+    $var: &uint8 p <- c_strcasestr(&a[0], &b[0]);
+    $if ((p as uint64) != (&a[0] as uint64) + 4) { $ret 1; }
+    $var: &uint8 q <- c_stpcpy(&d[0], &a[0]);
+    $if ((q as uint64) != (&d[0] as uint64) + 12) { $ret 2; }
+    $if (c_strlcpy(&d[0], &a[0], 4) != 12 || d[3] != 0 || d[2] != 'l') { $ret 3; }
+    z("1.09", &mut a[0:32]);
+    z("1.1", &mut b[0:32]);
+    $if (sign(c_strverscmp(&a[0], &b[0])) != 0 - 1) { $ret 4; }
+    z("item10", &mut a[0:32]);
+    z("item9", &mut b[0:32]);
+    $if (sign(c_strverscmp(&a[0], &b[0])) != 1) { $ret 5; }
+    z("/usr/lib/x", &mut a[0:32]);
+    $if ((c_basename(&a[0]) as uint64) != (&a[0] as uint64) + 9) { $ret 6; }
+
+    $var: Arr[uint32:6] w <- [104, 101, 108, 108, 111, 0];
+    $var: Arr[uint32:3] x <- [108, 108, 0];
+    $var: Arr[uint32:16] y;
+    c_wcscpy(&y[0], &w[0]);
+    $if (y[4] != 111 || y[5] != 0) { $ret 10; }
+    $var: &uint32 at <- c_wcsstr(&w[0], &x[0]);
+    $if ((at as uint64) != (&w[0] as uint64) + 8) { $ret 11; }
+    c_wcsncat(&y[0], &x[0], 1);
+    $if (y[5] != 108 || y[6] != 0) { $ret 12; }
+    $if (c_wcwidth(65) != 1 || c_wcwidth(0x4E00) != 2 || c_wcwidth(7) != 0 - 1) { $ret 13; }
+
+    $var: Arr[uint8:64] token;
+    $if (secrets_token_hex(16, &mut token[0:64]) != 32) { $ret 30; }
+    $var: uint64 i <- 0;
+    $while (i < 32) {
+        $var: uint8 c <- token[i];
+        $if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) { $ret 31; }
+        i += 1;
+    }
+    $if (secrets_token_urlsafe(32, &mut token[0:64]) != 43) { $ret 32; }
+    $var: uint64 r <- 0;
+    i <- 0;
+    $while (i < 100) {
+        $if (secrets_randbits(5, &mut r) != 0 || r > 31) { $ret 33; }
+        $if (secrets_randbelow(7, &mut r) < 0 || r >= 7) { $ret 34; }
+        i += 1;
+    }
+    $ret 0;
+}

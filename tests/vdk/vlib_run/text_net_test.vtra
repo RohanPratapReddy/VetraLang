@@ -1,0 +1,137 @@
+$lang: 6;
+# status 0, or the number of the first failing check: strconv, varints, lexical paths, IP addresses, DNS messages
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/strings_format/go_strconv;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/codec/go_varint;
+$import: ../../../vetra/vdk/vre/vlib/_base/fs/go_path;
+$import: ../../../vetra/vdk/vre/vlib/_base/vetra_net/netaddr;
+$import: ../../../vetra/vdk/vre/vlib/_base/vetra_net/dns;
+
+$fn: same(a: &[uint8], n: int64, want: str) -> bool {
+    $if (n != want.len as int64) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < want.len) { $if (a[i] != want[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn: text(cs: str) -> VetraStr {
+    $var: VetraStr out <- VetraStr::new();
+    $var: uint64 i <- 0;
+    $while (i < cs.len) { out.push(cs[i] as uint32); i += 1; }
+    $ret out;
+}
+$fn: eq(a: &VetraStr, want: str) -> bool {
+    $var: VetraStr w <- text(want);
+    $ret str_eq(a, &w);
+}
+
+$fn: main() -> int64 {
+    $var: StrconvInt v <- strconv_parse_int("-9223372036854775808", 10, 64);
+    $if (v.status != 0 || v.value + 1 != 0 - 9223372036854775807) { $ret 1; }
+    v <- strconv_parse_int("9223372036854775808", 10, 64);
+    $if (v.status != STRCONV_RANGE || v.value != 9223372036854775807) { $ret 2; }
+    v <- strconv_parse_int("0x_1F", 0, 64);
+    $if (v.status != 0 || v.value != 31) { $ret 3; }
+    v <- strconv_parse_int("1__0", 0, 64);
+    $if (v.status != STRCONV_SYNTAX) { $ret 4; }
+    v <- strconv_parse_int("200", 10, 8);
+    $if (v.status != STRCONV_RANGE || v.value != 127) { $ret 5; }
+    $var: StrconvUint u <- strconv_parse_uint("18446744073709551615", 10, 64);
+    $if (u.status != 0 || u.value != 0xFFFFFFFFFFFFFFFF) { $ret 6; }
+    $var: Arr[uint8:128] out;
+    $if (!same(out[0:128], strconv_format_int(0 - 255, 16, out[0:128]), "-ff")) { $ret 7; }
+    $if (!same(out[0:128], strconv_itoa(1234567, out[0:128]), "1234567")) { $ret 8; }
+    $var: StrconvFloat f <- strconv_parse_float("3.25e2", 64);
+    $if (f.status != 0 || f.value != 325.0) { $ret 9; }
+    f <- strconv_parse_float("-0.1", 64);
+    $if (f.status != 0 || f.value != 0.0 - 0.1) { $ret 10; }
+    f <- strconv_parse_float("1.5x", 64);
+    $if (f.status != STRCONV_SYNTAX) { $ret 11; }
+    $if (!same(out[0:128], strconv_format_float(0.1, 'g', 0 - 1, 64, out[0:128]), "0.1")) { $ret 12; }
+    $if (!same(out[0:128], strconv_format_float(3.14159, 'f', 2, 64, out[0:128]), "3.14")) { $ret 13; }
+    $if (!same(out[0:128], strconv_quote("a\tb\"c", out[0:128]), "\"a\\tb\\\"c\"")) { $ret 14; }
+    $if (!same(out[0:128], strconv_quote_rune_to_ascii(0x263A, out[0:128]), "'\\u263a'")) { $ret 15; }
+    $var: StrconvBool t <- strconv_parse_bool("True");
+    $if (t.status != 0 || !t.value) { $ret 16; }
+
+    $if (binary_put_uvarint(out[0:128], 300) != 2 || out[0] != 0xAC || out[1] != 2) { $ret 20; }
+    $var: VarintRead r <- binary_uvarint(out[0:2]);
+    $if (r.value != 300 || r.n != 2) { $ret 21; }
+    $var: uint64 n <- binary_put_varint(out[0:128], 0 - 65);
+    $var: VarintReadSigned s <- binary_varint(out[0:n]);
+    $if (n != 2 || s.value != 0 - 65 || s.n != 2) { $ret 22; }
+
+    $var: VetraStr p <- text("a/b/../c");
+    $var: VetraStr q <- path_clean(&p);
+    $if (!eq(&q, "a/c")) { $ret 30; }
+    p <- text("/../a//b/.");
+    q <- path_clean(&p);
+    $if (!eq(&q, "/a/b")) { $ret 31; }
+    p <- text("../../a");
+    q <- path_clean(&p);
+    $if (!eq(&q, "../../a")) { $ret 32; }
+    p <- text("a/..");
+    q <- path_clean(&p);
+    $if (!eq(&q, ".")) { $ret 33; }
+    p <- text("x.tar.gz");
+    $var: PathExt e <- os_path_splitext(&p);
+    $if (!eq(&e.root, "x.tar") || !eq(&e.ext, ".gz")) { $ret 34; }
+    p <- text("a/.bashrc");
+    e <- os_path_splitext(&p);
+    $if (!eq(&e.ext, "")) { $ret 35; }
+    p <- text("/");
+    $var: PathSplit sp <- os_path_split(&p);
+    $if (!eq(&sp.dir, "/") || !eq(&sp.file, "")) { $ret 36; }
+    $var: VetraStr pat <- text("a*/[b-d]?.txt");
+    p <- text("abc/c1.txt");
+    $var: PathMatch m <- path_match(&pat, &p);
+    $if (!m.matched || m.bad_pattern) { $ret 37; }
+    p <- text("a/x/c1.txt");
+    m <- path_match(&pat, &p);
+    $if (m.matched) { $ret 38; }
+    pat <- text("[");
+    m <- path_match(&pat, &p);
+    $if (!m.bad_pattern) { $ret 39; }
+    p <- text("/a/b/c");
+    $var: VetraStr base <- text("/a/d");
+    $var: PathRel rel <- filepath_rel(&base, &p);
+    $if (!rel.ok || !eq(&rel.path, "../b/c")) { $ret 40; }
+
+    $var: IpAddr a <- netip_parse_addr("192.168.1.200");
+    $if (!a.valid || a.v6 || a.lo != 0xC0A801C8 || !ip_is_private(&a)) { $ret 50; }
+    a <- netip_parse_addr("01.2.3.4");
+    $if (a.valid) { $ret 51; }
+    a <- netip_parse_addr("2001:0db8:0000:0000:0000:ff00:0042:8329");
+    $var: Arr[uint8:64] ip;
+    $if (!a.valid || !same(ip[0:64], ip_format(&a, ip[0:64]) as int64, "2001:db8::ff00:42:8329")) { $ret 52; }
+    a <- netip_parse_addr("::ffff:10.0.0.1");
+    $if (!a.valid || !same(ip[0:64], ip_format(&a, ip[0:64]) as int64, "::ffff:10.0.0.1")) { $ret 53; }
+    a <- netip_parse_addr("::");
+    $if (!a.valid || !ip_is_unspecified(&a) || !same(ip[0:64], ip_format(&a, ip[0:64]) as int64, "::")) { $ret 54; }
+    a <- netip_parse_addr("1::2::3");
+    $if (a.valid) { $ret 55; }
+    $var: IpPrefix net <- netip_parse_prefix("10.1.0.0/16");
+    a <- netip_parse_addr("10.1.200.3");
+    $if (!net.valid || !ip_prefix_contains(&net, &a)) { $ret 56; }
+    a <- netip_parse_addr("10.2.0.1");
+    $if (ip_prefix_contains(&net, &a)) { $ret 57; }
+    $var: IpAddrPort ap <- netip_parse_addr_port("[::1]:8080");
+    $if (!ap.valid || ap.port != 8080 || !ip_is_loopback(&ap.addr)) { $ret 58; }
+    $if (!same(ip[0:64], net_join_host_port("::1", "80", ip[0:64]) as int64, "[::1]:80")) { $ret 59; }
+    $if (net_htonl(0x01020304) != 0x04030201) { $ret 60; }
+
+    $var: Arr[uint8:64] msg;
+    $var: int64 len <- dns_build_query("example.com", DNS_A, 0x1234, msg[0:64]);
+    $if (len != 29 || msg[0] != 0x12 || msg[12] != 7 || msg[20] != 3 || msg[24] != 0) { $ret 70; }
+    # the query with the response bit and one compressed A record appended
+    msg[2] <- 0x81;
+    msg[7] <- 1;
+    $var: Arr[uint8:16] rr <- [0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 93, 184, 216, 34];
+    $var: uint64 i <- 0;
+    $while (i < 16) { msg[29 + i] <- rr[i]; i += 1; }
+    $var: $list[IpAddr] found <- $list[IpAddr]::new();
+    $if (dns_parse_response(msg[0:64], 45, 0x1234, DNS_A, &mut found) != 1 || found[0].lo != 0x5DB8D822) { $ret 71; }
+    $if (dns_parse_response(msg[0:64], 40, 0x1234, DNS_A, &mut found) != DNS_E_PROTOCOL) { $ret 72; }
+    $if (dns_parse_response(msg[0:64], 45, 0x9999, DNS_A, &mut found) != DNS_E_PROTOCOL) { $ret 73; }
+    $var: $list[IpAddr] local <- $list[IpAddr]::new();
+    $if (dns_lookup_hosts("localhost", &mut local) == 0) { $ret 74; }
+    $ret 0;
+}

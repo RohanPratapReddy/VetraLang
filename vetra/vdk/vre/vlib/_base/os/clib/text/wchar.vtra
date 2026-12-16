@@ -46,35 +46,35 @@ $fn:"c_wcsncasecmp_l"(&uint32 a, &uint32 b, uint64 n, uint64 locale) -> int32 { 
 $fn:"c_wcscoll"(&uint32 a, &uint32 b) -> int32 { $ret c_wcscmp(a, b); }
 $fn:"c_wcscoll_l"(&uint32 a, &uint32 b, uint64 locale) -> int32 { $ret c_wcscmp(a, b); }
 
-$fn:"c_wcpcpy"(&uint32 d, &uint32 s) -> &uint32 {
+$fn:"c_wcpcpy"['a](&'a uint32 d, &uint32 s) -> &'a uint32 {
     $var: uint64 i <- 0;
     $while (clib_wide_at(s, i) != 0) { *clib_wref(d, i) <- *clib_wref(s, i); i += 1; }
     *clib_wref(d, i) <- 0;
     $ret clib_wref(d, i);
 }
-$fn:"c_wcscpy"(&uint32 d, &uint32 s) -> &uint32 {
+$fn:"c_wcscpy"['a](&'a uint32 d, &uint32 s) -> &'a uint32 {
     c_wcpcpy(d, s);
     $ret d;
 }
-$fn:"c_wcsncpy"(&uint32 d, &uint32 s, uint64 n) -> &uint32 {
+$fn:"c_wcsncpy"['a](&'a uint32 d, &uint32 s, uint64 n) -> &'a uint32 {
     $var: uint64 i <- 0;
     $while (i < n && clib_wide_at(s, i) != 0) { *clib_wref(d, i) <- *clib_wref(s, i); i += 1; }
     $while (i < n) { *clib_wref(d, i) <- 0; i += 1; }
     $ret d;
 }
-$fn:"c_wcpncpy"(&uint32 d, &uint32 s, uint64 n) -> &uint32 {
+$fn:"c_wcpncpy"['a](&'a uint32 d, &uint32 s, uint64 n) -> &'a uint32 {
     $var: uint64 len <- c_wcsnlen(s, n);
     c_wcsncpy(d, s, n);
     $ret clib_wref(d, len);
 }
-$fn:"c_wcsncat"(&uint32 d, &uint32 s, uint64 n) -> &uint32 {
+$fn:"c_wcsncat"['a](&'a uint32 d, &uint32 s, uint64 n) -> &'a uint32 {
     $var: uint64 at <- c_wcslen(d);
     $var: uint64 i <- 0;
     $while (i < n && clib_wide_at(s, i) != 0) { *clib_wref(d, at + i) <- *clib_wref(s, i); i += 1; }
     *clib_wref(d, at + i) <- 0;
     $ret d;
 }
-$fn:"c_wcscat"(&uint32 d, &uint32 s) -> &uint32 {
+$fn:"c_wcscat"['a](&'a uint32 d, &uint32 s) -> &'a uint32 {
     c_wcpcpy(clib_wref(d, c_wcslen(d)), s);
     $ret d;
 }
@@ -129,12 +129,12 @@ $fn:"c_wcscspn"(&uint32 s, &uint32 reject) -> uint64 {
     $while (clib_wide_at(s, i) != 0 && !clib_win_set(reject, *clib_wref(s, i))) { i += 1; }
     $ret i;
 }
-$fn:"c_wcspbrk"(&uint32 s, &uint32 accept) -> &uint32 {
+$fn:"c_wcspbrk"['a](&'a uint32 s, &uint32 accept) -> &'a uint32 {
     $var: uint64 i <- c_wcscspn(s, accept);
     $if (clib_wide_at(s, i) == 0) { $ret clib_wnull(); }
     $ret clib_wref(s, i);
 }
-$fn:"c_wcsstr"(&uint32 hay, &uint32 needle) -> &uint32 {
+$fn:"c_wcsstr"['a](&'a uint32 hay, &uint32 needle) -> &'a uint32 {
     $if (*needle == 0) { $ret hay; }
     $var: uint64 i <- 0;
     $while (clib_wide_at(hay, i) != 0) {
@@ -145,9 +145,9 @@ $fn:"c_wcsstr"(&uint32 hay, &uint32 needle) -> &uint32 {
     }
     $ret clib_wnull();
 }
-$fn:"c_wcswcs"(&uint32 hay, &uint32 needle) -> &uint32 { $ret c_wcsstr(hay, needle); }
+$fn:"c_wcswcs"['a](&'a uint32 hay, &uint32 needle) -> &'a uint32 { $ret c_wcsstr(hay, needle); }
 # saveptr holds the address of the rest, 0 when nothing is left
-$fn:"c_wcstok"(&uint32 s, &uint32 delim, &uint64 saveptr) -> &uint32 {
+$fn:"c_wcstok"['a](&'a uint32 s, &uint32 delim, &uint64 saveptr) -> &'a uint32 {
     $var: &uint32 p <- s;
     $if ((p as uint64) == 0) {
         $if (*saveptr == 0) { $ret clib_wnull(); }
@@ -188,13 +188,13 @@ $fn:"c_wmemcmp"(&uint32 a, &uint32 b, uint64 n) -> int32 {
     }
     $ret 0;
 }
-$fn:"c_wmemmove"(&uint32 d, &uint32 s, uint64 n) -> &uint32 {
+$fn:"c_wmemmove"['a](&'a uint32 d, &uint32 s, uint64 n) -> &'a uint32 {
     $if ((d as uint64) <= (s as uint64)) { $ret c_wmemcpy(d, s, n); }
     $var: uint64 i <- n;
     $while (i > 0) { i -= 1; *clib_wref(d, i) <- *clib_wref(s, i); }
     $ret d;
 }
-$fn:"c_wmempcpy"(&uint32 d, &uint32 s, uint64 n) -> &uint32 {
+$fn:"c_wmempcpy"['a](&'a uint32 d, &uint32 s, uint64 n) -> &'a uint32 {
     c_wmemcpy(d, s, n);
     $ret clib_wref(d, n);
 }

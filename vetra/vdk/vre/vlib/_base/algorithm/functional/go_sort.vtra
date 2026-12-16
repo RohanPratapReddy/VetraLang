@@ -92,16 +92,20 @@ $struct: SortInterface {
     Fn() -> uint64 len;
     Fn(uint64, uint64) -> bool less;
     Fn(uint64, uint64) -> void swap;
+    bool reversed;
+}
+$fn: _sort_less(data: SortInterface, i: uint64, j: uint64) -> bool {
+    $if (data.reversed) { $ret data.less(j, i); }
+    $ret data.less(i, j);
 }
 $fn: sort_reverse(data: SortInterface) -> SortInterface {
-    $var: Fn(uint64, uint64) -> bool inner <- data.less;
-    $ret SortInterface { len: data.len, less: $lambda(i: uint64, j: uint64) -> bool: inner(j, i), swap: data.swap };
+    $ret SortInterface { len: data.len, less: data.less, swap: data.swap, reversed: !data.reversed };
 }
 $fn: sort_is_sorted(data: SortInterface) -> bool {
     $var: uint64 i <- data.len();
     $while (i > 1) {
         i <- i - 1;
-        $if (data.less(i, i - 1)) { $ret false; }
+        $if (_sort_less(data, i, i - 1)) { $ret false; }
     }
     $ret true;
 }
@@ -109,8 +113,8 @@ $fn: _sort_sift(data: SortInterface, root: uint64, end: uint64) -> void {
     $var: uint64 at <- root;
     $while (2 * at + 1 < end) {
         $var: uint64 child <- 2 * at + 1;
-        $if (child + 1 < end && data.less(child, child + 1)) { child <- child + 1; }
-        $if (!data.less(at, child)) { $break; }
+        $if (child + 1 < end && _sort_less(data, child, child + 1)) { child <- child + 1; }
+        $if (!_sort_less(data, at, child)) { $break; }
         data.swap(at, child);
         at <- child;
     }
@@ -131,7 +135,7 @@ $fn: _sort_insertion(data: SortInterface, a: uint64, b: uint64) -> void {
     $var: uint64 i <- a + 1;
     $while (i < b) {
         $var: uint64 j <- i;
-        $while (j > a && data.less(j, j - 1)) { data.swap(j, j - 1); j <- j - 1; }
+        $while (j > a && _sort_less(data, j, j - 1)) { data.swap(j, j - 1); j <- j - 1; }
         i <- i + 1;
     }
 }
@@ -154,7 +158,7 @@ $fn: _sort_sym_merge(data: SortInterface, a: uint64, m: uint64, b: uint64) -> vo
         $var: uint64 hi <- b;
         $while (lo < hi) {
             $var: uint64 h <- (lo + hi) // 2;
-            $if (data.less(h, a)) { lo <- h + 1; } $else { hi <- h; }
+            $if (_sort_less(data, h, a)) { lo <- h + 1; } $else { hi <- h; }
         }
         $var: uint64 k <- a;
         $while (k + 1 < lo) { data.swap(k, k + 1); k <- k + 1; }
@@ -165,7 +169,7 @@ $fn: _sort_sym_merge(data: SortInterface, a: uint64, m: uint64, b: uint64) -> vo
         $var: uint64 hi <- m;
         $while (lo < hi) {
             $var: uint64 h <- (lo + hi) // 2;
-            $if (!data.less(m, h)) { lo <- h + 1; } $else { hi <- h; }
+            $if (!_sort_less(data, m, h)) { lo <- h + 1; } $else { hi <- h; }
         }
         $var: uint64 k <- m;
         $while (k > lo) { data.swap(k, k - 1); k <- k - 1; }
@@ -179,7 +183,7 @@ $fn: _sort_sym_merge(data: SortInterface, a: uint64, m: uint64, b: uint64) -> vo
     $var: uint64 p <- n - 1;
     $while (start < r) {
         $var: uint64 c <- (start + r) // 2;
-        $if (!data.less(p - c, c)) { start <- c + 1; } $else { r <- c; }
+        $if (!_sort_less(data, p - c, c)) { start <- c + 1; } $else { r <- c; }
     }
     $var: uint64 end <- n - start;
     $if (start < m && m < end) { _sort_rotate(data, start, m, end); }

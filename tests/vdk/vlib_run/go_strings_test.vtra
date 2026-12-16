@@ -1,0 +1,77 @@
+$lang: 6;
+# status 0, or the number of the first failing check: Go strings, the rand48 family and l64a
+$import: ../../../vetra/vdk/vre/vlib/_base/container/string/string;
+$import: ../../../vetra/vdk/vre/vlib/_base/container/string/go_strings;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/clib/text/stdlib_more;
+
+$fn: t(cs: str) -> VetraStr {
+    $var: VetraStr out <- VetraStr::new();
+    $var: uint64 i <- 0;
+    $while (i < cs.len) { out.push(cs[i] as uint32); i += 1; }
+    $ret out;
+}
+$fn: eq(a: &VetraStr, want: str) -> bool {
+    $var: VetraStr w <- t(want);
+    $ret str_eq(a, &w);
+}
+$fn: main() -> int64 {
+    $var: VetraStr s <- t("chicken");
+    $var: VetraStr ken <- t("ken");
+    $var: VetraStr k <- t("k");
+    $var: VetraStr c <- t("c");
+    $var: VetraStr none <- t("");
+    $if (strings_index(&s, &ken) != 4 || strings_index(&s, &none) != 0) { $ret 1; }
+    $if (strings_last_index(&s, &c) != 3 || strings_count(&s, &c) != 2 || strings_count(&s, &none) != 8) { $ret 2; }
+    $if (!strings_contains(&s, &ken) || !strings_has_prefix(&s, &c) || strings_has_suffix(&s, &k)) { $ret 3; }
+
+    s <- t("a,b,c,");
+    $var: VetraStr comma <- t(",");
+    $var: $list[VetraStr] parts <- strings_split(&s, &comma);
+    $if (parts.len() != 4 || !eq(&parts[0], "a") || !eq(&parts[3], "")) { $ret 10; }
+    parts <- strings_split_n(&s, &comma, 2);
+    $if (parts.len() != 2 || !eq(&parts[1], "b,c,")) { $ret 11; }
+    parts <- strings_split_after(&s, &comma);
+    $if (parts.len() != 4 || !eq(&parts[0], "a,")) { $ret 12; }
+    s <- t("  foo bar  baz   ");
+    parts <- strings_fields(&s);
+    $if (parts.len() != 3 || !eq(&parts[2], "baz")) { $ret 13; }
+    $var: VetraStr dash <- t("-");
+    $var: VetraStr joined <- strings_join(&parts, &dash);
+    $if (!eq(&joined, "foo-bar-baz")) { $ret 14; }
+    $var: VetraStr r <- strings_trim_space(&s);
+    $if (!eq(&r, "foo bar  baz")) { $ret 15; }
+
+    s <- t("oink oink oink");
+    $var: VetraStr oi <- t("oink");
+    $var: VetraStr moo <- t("moo");
+    $var: VetraStr ky <- t("ky");
+    r <- strings_replace(&s, &k, &ky, 2);
+    $if (!eq(&r, "oinky oinky oink")) { $ret 20; }
+    r <- strings_replace_all(&s, &oi, &moo);
+    $if (!eq(&r, "moo moo moo")) { $ret 21; }
+    s <- t("xyHello, Gophersyx");
+    $var: VetraStr xy <- t("xy");
+    r <- strings_trim(&s, &xy);
+    $if (!eq(&r, "Hello, Gophers")) { $ret 22; }
+    s <- t("hELLO wORLD");
+    r <- strings_to_upper(&s);
+    $if (!eq(&r, "HELLO WORLD")) { $ret 23; }
+    r <- strings_title(&s);
+    $if (!eq(&r, "HELLO WORLD")) { $ret 24; }
+    r <- strings_to_lower(&s);
+    $var: VetraStr up <- t("HeLLo WoRlD");
+    $if (!eq(&r, "hello world") || !strings_equal_fold(&s, &up)) { $ret 25; }
+    s <- t("key=value=2");
+    $var: VetraStr is <- t("=");
+    $var: TextCut cut <- strings_cut(&s, &is);
+    $if (!cut.found || !eq(&cut.before, "key") || !eq(&cut.after, "value=2")) { $ret 26; }
+
+    # glibc: the drand48 state 0x1234abcd330e after srand48(0x1234abcd)
+    $var: Arr[uint16:3] x <- [0x330E, 0xABCD, 0x1234];
+    $var: float64 d <- c_erand48(&x[0]);
+    $if (!(d > 0.0 && d < 1.0)) { $ret 30; }
+    $var: Arr[uint8:8] six;
+    c_l64a(123456, &six[0]);
+    $if (c_a64l(&six[0]) != 123456) { $ret 31; }
+    $ret 0;
+}

@@ -61,9 +61,9 @@ $fn:"lay_hard_sigmoid_q16"(uint64 x, uint64 neg) -> uint64 {
 }
 
 $fn:"lay_dropout_keep"(uint64 seed, uint64 index, uint64 p_q16) -> uint64 {
-    $var: uint64 h <- (seed + index) * 6364136223846793005 + 1442695040888963407;
+    $var: uint64 h <- wrapping_add(wrapping_mul(wrapping_add(seed, index), 6364136223846793005), 1442695040888963407);
     h <- h ^ (h >&s 29);
-    h <- h * 6364136223846793005;
+    h <- wrapping_mul(h, 6364136223846793005);
     $if (((h >&s 40) & 65535) < p_q16) { $ret 0; }
     $ret 1;
 }

@@ -88,12 +88,12 @@ $fn: nn_new_parameter(m: &Module, shape: $list[uint64]) -> Result[bool, NnError]
 }
 
 # the shape of a convolution or pooling problem for one input shape
-$fn: nn_conv_spec(m: &Module, x_shape: &$list[uint64]) -> Result[NnConvSpec, NnError] {
-    $var: uint64 dims <- m.cfg[0];
+$fn: nn_conv_spec(kind: uint8, cfg: &$list[uint64], x_shape: &$list[uint64]) -> Result[NnConvSpec, NnError] {
+    $var: uint64 dims <- cfg[0];
     $if (x_shape.len() != dims + 2) { $ret Err(NnError::ERR_NN_SHAPE); }
-    $var: bool pooling <- m.kind == NNM_MAX_POOL || m.kind == NNM_AVG_POOL;
-    $var: bool transposed <- m.kind == NNM_CONV_TRANSPOSE;
-    $if (!pooling && x_shape[1] != m.cfg[1]) { $ret Err(NnError::ERR_NN_SHAPE); }
+    $var: bool pooling <- kind == NNM_MAX_POOL || kind == NNM_AVG_POOL;
+    $var: bool transposed <- kind == NNM_CONV_TRANSPOSE;
+    $if (!pooling && x_shape[1] != cfg[1]) { $ret Err(NnError::ERR_NN_SHAPE); }
     $var: $list[uint64] given <- [1, 1, 1];
     $var: $list[uint64] other <- [1, 1, 1];
     $var: $list[uint64] kernel <- [];
@@ -102,16 +102,16 @@ $fn: nn_conv_spec(m: &Module, x_shape: &$list[uint64]) -> Result[NnConvSpec, NnE
     $var: $list[uint64] dilation <- [];
     $var: uint64 a <- 0;
     $while (a < 3) {
-        kernel.push(m.cfg[3 + a]);
-        stride.push(m.cfg[6 + a]);
-        padding.push(m.cfg[9 + a]);
-        dilation.push(m.cfg[12 + a]);
+        kernel.push(cfg[3 + a]);
+        stride.push(cfg[6 + a]);
+        padding.push(cfg[9 + a]);
+        dilation.push(cfg[12 + a]);
         $if (a >= 3 - dims) { given[a] <- x_shape[2 + a - (3 - dims)]; }
         $var: uint64 reach <- dilation[a] * (kernel[a] - 1) + 1;
         $if (transposed) {
             $if (given[a] == 0) { $ret Err(NnError::ERR_NN_SHAPE); }
             $var: uint64 full <- (given[a] - 1) * stride[a] + reach;
-            $if (a >= 3 - dims) { full <- full + m.cfg[16 + a]; }
+            $if (a >= 3 - dims) { full <- full + cfg[16 + a]; }
             $if (full <= 2 * padding[a]) { $ret Err(NnError::ERR_NN_SHAPE); }
             other[a] <- full - 2 * padding[a];
         } $else {
@@ -121,9 +121,9 @@ $fn: nn_conv_spec(m: &Module, x_shape: &$list[uint64]) -> Result[NnConvSpec, NnE
         a <- a + 1;
     }
     $var: uint64 in_channels <- x_shape[1];
-    $var: uint64 out_channels <- m.cfg[2];
+    $var: uint64 out_channels <- cfg[2];
     $if (pooling) { out_channels <- in_channels; }
-    $var: uint64 groups <- m.cfg[15];
+    $var: uint64 groups <- cfg[15];
     $if (transposed) {
         $ret Ok(NnConvSpec { batch: x_shape[0], big_channels: out_channels, small_channels: in_channels, groups: groups, big: other, small: given, kernel: kernel, stride: stride, padding: padding, dilation: dilation });
     }
@@ -627,7 +627,7 @@ $cls: ($name <- "Module") {
         $if (k == NNM_DROPOUT) { $ret $cslf.dropout_forward(x); }
         $if (k == NNM_CONV || k == NNM_CONV_TRANSPOSE) { $ret $cslf.conv_forward(x); }
         $if (k == NNM_MAX_POOL || k == NNM_AVG_POOL) {
-            $var: NnConvSpec s <- nn_conv_spec(&$cslf, &x.shape)?;
+            $var: NnConvSpec s <- nn_conv_spec($cslf.kind, &$cslf.cfg, &x.shape)?;
             $var: Tensor y <- Tensor::zeros(nn_conv_shape($cslf.cfg[0], s.batch, s.small_channels, &s.small));
             $var: Tensor none <- nn_empty();
             nn_pool(&s, k == NNM_MAX_POOL, x, &none, &y);
@@ -696,7 +696,7 @@ $cls: ($name <- "Module") {
         }
         $if (k == NNM_CONV || k == NNM_CONV_TRANSPOSE) { $ret $cslf.conv_backward(g); }
         $if (k == NNM_MAX_POOL || k == NNM_AVG_POOL) {
-            $var: NnConvSpec s <- nn_conv_spec(&$cslf, &$cslf.cache[0].shape)?;
+            $var: NnConvSpec s <- nn_conv_spec($cslf.kind, &$cslf.cfg, &$cslf.cache[0].shape)?;
             $if (g.data.len() != s.batch * s.small_channels * nn_count(&s.small)) { $ret Err(NnError::ERR_NN_SHAPE); }
             $var: Tensor dx <- nn_like(&$cslf.cache[0]);
             nn_pool(&s, k == NNM_MAX_POOL, &$cslf.cache[0], g, &dx);
@@ -775,7 +775,7 @@ $cls: ($name <- "Module") {
     }
 
     $mtd: conv_forward(x: &Tensor) -> Result[Tensor, NnError] {
-        $var: NnConvSpec s <- nn_conv_spec(&$cslf, &x.shape)?;
+        $var: NnConvSpec s <- nn_conv_spec($cslf.kind, &$cslf.cfg, &x.shape)?;
         $var: Tensor w <- $cslf.value(0)?;
         $var: Tensor b <- $cslf.value(1)?;
         $var: Tensor y <- nn_empty();
@@ -792,7 +792,7 @@ $cls: ($name <- "Module") {
     }
 
     $mtd: conv_backward(g: &Tensor) -> Result[Tensor, NnError] {
-        $var: NnConvSpec s <- nn_conv_spec(&$cslf, &$cslf.cache[0].shape)?;
+        $var: NnConvSpec s <- nn_conv_spec($cslf.kind, &$cslf.cfg, &$cslf.cache[0].shape)?;
         $var: Tensor w <- $cslf.value(0)?;
         $var: Tensor dx <- nn_like(&$cslf.cache[0]);
         $var: Tensor dw <- nn_like(&w);

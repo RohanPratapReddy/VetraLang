@@ -1,0 +1,133 @@
+$lang: 6;
+# status 0, or the number of layers whose analytic gradient differs from a central difference; each one is printed
+$import: ../../../vetra/vdk/tools/vetrac/engines/math/calculus/grad/ag/ty::{ Tensor };
+$import: ../../../vetra/vdk/vre/vlib/stdlib/ml_dl/dl/base/nn/module;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/ml_dl/dl/base/nn/ops;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/ml_dl/dl/base/parameter;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/strings_format/go_strconv;
+
+$var: int64 bad;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$fn: num(v: float64) -> void {
+    $var: Arr[uint8:400] b;
+    $var: int64 n <- strconv_format_float(v, 'g', 0 - 1, 64, b[0:400]);
+    say(b[0:n as uint64]);
+}
+$fn: mag(v: float64) -> float64 {
+    $if (v < 0.0) { $ret 0.0 - v; }
+    $ret v;
+}
+# distinct values away from zero, so no kink or tie of a piecewise layer sits under a difference step
+$fn: input(shape: $list[uint64]) -> Tensor {
+    $var: uint64 n <- 1;
+    $var: uint64 i <- 0;
+    $while (i < shape.len()) { n <- n * shape[i]; i <- i + 1; }
+    $var: $list[float64] data <- $list[float64]::new();
+    i <- 0;
+    $while (i < n) {
+        $var: float64 v <- (((i * 37 + 11) % 101) as float64) / 50.0 - 1.0 + 0.0031;
+        data.push(v);
+        i <- i + 1;
+    }
+    $ret Tensor { shape: shape, data: data };
+}
+$fn: weight(k: uint64) -> float64 { $ret (((k * 53 + 7) % 29) as float64) / 14.0 - 1.0; }
+$fn: loss(m: &Module, x: &Tensor) -> Result[float64, NnError] {
+    $var: Tensor y <- m.forward(x)?;
+    $var: float64 sum <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < y.data.len()) { sum <- sum + weight(i) * y.data[i]; i <- i + 1; }
+    $ret Ok(sum);
+}
+# the largest difference between the two gradients, over the inputs and every parameter, relative to 1 + size
+$fn: worst(m: &Module, x: &Tensor) -> Result[float64, NnError] {
+    $var: float64 h <- 0.00001;
+    m.zero_grad(false);
+    $var: Tensor y <- m.forward(x)?;
+    $var: Tensor c <- Tensor { shape: y.shape.clone(), data: y.data.clone() };
+    $var: uint64 i <- 0;
+    $while (i < c.data.len()) { c.data[i] <- weight(i); i <- i + 1; }
+    $var: Tensor dx <- m.backward(&c)?;
+    $var: float64 most <- 0.0;
+    $var: uint64 p <- 0;
+    $while (p < m.params.len()) {
+        $var: uint64 k <- 0;
+        $while (k < m.params[p].real_count()) {
+            $var: float64 keep <- m.params[p].get_real(k).unwrap();
+            m.params[p].set_real(k, keep + h).unwrap();
+            # the parameter may be stored narrower than float64: divide by the step that was really taken
+            $var: float64 above <- m.params[p].get_real(k).unwrap();
+            $var: float64 up <- loss(m, x)?;
+            m.params[p].set_real(k, keep - h).unwrap();
+            $var: float64 below <- m.params[p].get_real(k).unwrap();
+            $var: float64 down <- loss(m, x)?;
+            m.params[p].set_real(k, keep).unwrap();
+            $var: float64 want <- (up - down) / (above - below);
+            $var: float64 got <- 0.0;
+            $if (k < m.params[p].grad.data.len()) { got <- m.params[p].grad.data[k]; }
+            $var: float64 e <- mag(got - want) / (1.0 + mag(want));
+            $if (!(e <= most)) { most <- e; }
+            k <- k + 1;
+        }
+        p <- p + 1;
+    }
+    $var: Tensor moved <- Tensor { shape: x.shape.clone(), data: x.data.clone() };
+    i <- 0;
+    $while (i < x.data.len()) {
+        moved.data[i] <- x.data[i] + h;
+        $var: float64 up <- loss(m, &moved)?;
+        moved.data[i] <- x.data[i] - h;
+        $var: float64 down <- loss(m, &moved)?;
+        moved.data[i] <- x.data[i];
+        $var: float64 want <- (up - down) / (2.0 * h);
+        $var: float64 got <- 0.0;
+        $if (i < dx.data.len()) { got <- dx.data[i]; }
+        $var: float64 e <- mag(got - want) / (1.0 + mag(want));
+        $if (!(e <= most)) { most <- e; }
+        i <- i + 1;
+    }
+    $ret Ok(most);
+}
+$fn: judge(name: str, made: Result[Module, NnError], shape: $list[uint64]) -> void {
+    $match: made {
+        Err(_) => { bad <- bad + 1; say(name); say(": not built\n"); },
+        Ok(m) => {
+            m.init(12345).unwrap();
+            $var: Tensor x <- input(shape);
+            $match: worst(&m, &x) {
+                Err(_) => { bad <- bad + 1; say(name); say(": forward or backward failed\n"); },
+                Ok(e) => { $if (!(e <= 0.0001)) { bad <- bad + 1; say(name); say(": difference "); num(e); say("\n"); } }
+            }
+        }
+    }
+}
+$fn: main() -> int64 {
+    judge("linear", Module::linear(4, 3, true), [2, 4]);
+    judge("relu", Ok(Module::activation(NN_RELU)), [2, 5]);
+    judge("leaky_relu", Ok(Module::activation(NN_LEAKY_RELU)), [2, 5]);
+    judge("sigmoid", Ok(Module::activation(NN_SIGMOID)), [2, 5]);
+    judge("tanh", Ok(Module::activation(NN_TANH)), [2, 5]);
+    judge("gelu", Ok(Module::activation(NN_GELU)), [2, 5]);
+    judge("silu", Ok(Module::activation(NN_SILU)), [2, 5]);
+    judge("softplus", Ok(Module::activation(NN_SOFTPLUS)), [2, 5]);
+    judge("conv1d", Module::conv1d(2, 3, 3, 1, 1, 1, 1, true), [2, 2, 5]);
+    judge("conv2d", Module::conv2d(2, 4, 3, 2, 1, 1, 2, true), [2, 2, 5, 5]);
+    judge("conv3d", Module::conv3d(1, 2, 2, 1, 0, 1, 1, true), [1, 1, 3, 3, 3]);
+    judge("conv_transpose1d", Module::conv_transpose1d(2, 3, 3, 2, 1, 1, 1, 1, true), [2, 2, 4]);
+    judge("conv_transpose2d", Module::conv_transpose2d(2, 2, 3, 2, 1, 1, 1, 1, true), [1, 2, 3, 3]);
+    judge("max_pool2d", Module::pool(true, 2, 2, 2, 0), [1, 2, 4, 4]);
+    judge("avg_pool2d", Module::pool(false, 2, 3, 2, 1), [1, 2, 5, 5]);
+    judge("layer_norm", Module::layer_norm([4]), [3, 4]);
+    judge("rms_norm", Module::rms_norm(4), [3, 4]);
+    judge("batch_norm1d", Module::batch_norm1d(3), [4, 3, 2]);
+    judge("batch_norm2d", Module::batch_norm2d(2), [3, 2, 2, 2]);
+    judge("group_norm", Module::group_norm(2, 4), [2, 4, 3]);
+    judge("instance_norm1d", Module::instance_norm1d(3), [2, 3, 4]);
+    judge("mha", Module::mha(4, 2, false), [2, 3, 4]);
+    judge("mha_causal", Module::mha(4, 2, true), [1, 3, 4]);
+    judge("flash_attention", Module::flash_attention(4, 2, false), [2, 3, 4]);
+    judge("rnn", Module::rnn(3, 4, 1, false), [3, 2, 3]);
+    judge("lstm", Module::lstm(3, 4, 2, true), [3, 2, 3]);
+    judge("gru", Module::gru(3, 4, 1, false), [3, 2, 3]);
+    $ret bad;
+}

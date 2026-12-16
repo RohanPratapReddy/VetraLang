@@ -7,16 +7,16 @@ $import: ../data/memory;
 $fn:"clib_end"(&uint8 p) -> uint64 { $ret (p as uint64) + c_strlen(p); }
 
 # stpcpy returns the terminator it wrote, stpncpy the first zero byte it wrote or dst + n
-$fn:"c_stpcpy"(&uint8 dst, &uint8 src) -> &uint8 {
+$fn:"c_stpcpy"['a](&'a uint8 dst, &uint8 src) -> &'a uint8 {
     c_strcpy(dst, src);
     $ret clib_at(dst, c_strlen(src));
 }
-$fn:"c_stpncpy"(&uint8 dst, &uint8 src, uint64 n) -> &uint8 {
+$fn:"c_stpncpy"['a](&'a uint8 dst, &uint8 src, uint64 n) -> &'a uint8 {
     $var: uint64 len <- c_strnlen(src, n);
     c_strncpy(dst, src, n);
     $ret clib_at(dst, len);
 }
-$fn:"c_mempcpy"(&uint8 dst, &uint8 src, uint64 n) -> &uint8 {
+$fn:"c_mempcpy"['a](&'a uint8 dst, &uint8 src, uint64 n) -> &'a uint8 {
     $var: uint64 i <- 0;
     $while (i < n) { *clib_at(dst, i) <- *clib_at(src, i); i += 1; }
     $ret clib_at(dst, n);
@@ -43,7 +43,7 @@ $fn:"c_strchrnul"(&uint8 s, int32 ch) -> &uint8 {
     $while (*clib_at(s, i) != 0 && ((*clib_at(s, i)) as uint64) != want) { i += 1; }
     $ret clib_at(s, i);
 }
-$fn:"c_memmem"(&uint8 hay, uint64 haylen, &uint8 needle, uint64 needlelen) -> &uint8 {
+$fn:"c_memmem"['a](&'a uint8 hay, uint64 haylen, &uint8 needle, uint64 needlelen) -> &'a uint8 {
     $if (needlelen == 0) { $ret hay; }
     $if (needlelen > haylen) { $ret clib_null(); }
     $var: uint64 i <- 0;
@@ -59,7 +59,7 @@ $fn:"clib_fold"(uint8 c) -> uint8 {
     $if (c >= 'A' && c <= 'Z') { $ret c + 32; }
     $ret c;
 }
-$fn:"c_strcasestr"(&uint8 hay, &uint8 needle) -> &uint8 {
+$fn:"c_strcasestr"['a](&'a uint8 hay, &uint8 needle) -> &'a uint8 {
     $var: uint64 i <- 0;
     $loop {
         $var: uint64 j <- 0;
@@ -95,7 +95,7 @@ $fn:"c_strlcat"(&uint8 dst, &uint8 src, uint64 size) -> uint64 {
     $ret at + c_strlcpy(clib_at(dst, at), src, size - at);
 }
 # cursor holds the address of the rest of the string, 0 when it is used up
-$fn:"c_strsep"(&uint64 cursor, &uint8 delim) -> &uint8 {
+$fn:"c_strsep"['a](&'a uint64 cursor, &uint8 delim) -> &'a uint8 {
     $if (*cursor == 0) { $ret clib_null(); }
     $var: &uint8 start <- clib_ref(*cursor);
     $var: uint64 end <- c_strcspn(start, delim);
