@@ -49,7 +49,12 @@ Go `syscall` and the Python modules over C headers now match the same constants 
 
 The new and moved files compile, and `tests/vdk/vlib_run/run.sh` runs behaviour tests for part of them: random generator, hashes, `strconv`, paths, IP addresses, DNS messages, sorting, calendar, C and Go strings, bytes and Unicode (every code point), generated constants, `Parameter` dtypes, activations, special and numerical functions, `nn` gradients, layer outputs and losses. Fixed on the way: 19 files that did not compile, eight generators and hashes that trapped on overflow, and Go `unicode` predicates and case mappings that were wrong outside ASCII and Latin. Not behaviour tested: most calculus and discrete maths, live DNS queries, the older `ml` code.
 
-Open: the `bd.vtra` files under `_base/math` still hold 1,928 functions that return NaN as "not implemented" (from commit `3fb7b17a8`). The earlier math audit did not fill them.
+### The `bd.vtra` not-implemented functions
+
+`tools/adv_math_gen/catalog_overlay.py` rewrote 372 generated functions that called them: named functions now call `_base/math/special/catalog_functions` (tested in `tests/vdk/vlib_run/catalog_test.vtra`), and variables written against a bracket, as in `n(n+1)/2`, now multiply. 160 of the 1,928 stubs are gone; 1,768 remain:
+
+- Most stand for something the formula does not define: a function of the problem at hand (`p(t)`, `a(t)`, `x'(t)`), a matrix or set operation on a scalar parameter (`det(A)`, `tr(T)`), distribution notation (`Binomial(n,p)`) or prose read as a call. No algorithm exists for these as the rows are typed. The abstract functions could be made caller-supplied arguments, which needs the tables regenerated.
+- Some are real functions the overlay leaves alone: rows where the function needs a new row parameter (`J_nu(x)` with `nu` nowhere else in the row), and rows that share a generated function with a row that means something else. Both need the lookup tables rewritten.
 
 ## How it was checked
 
