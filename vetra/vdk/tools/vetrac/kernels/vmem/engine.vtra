@@ -1382,7 +1382,10 @@ $fn: vm_compact_tier_impl(int64 t) -> int64 {
     $var: ptr tab <- st_tmp(cap2 * 16);
     $if (tab as int64 == 0) { vm_fsm_reset(); $ret vm_fail(VM_E_COMPACTION_OOM); }
     vm_phys_index(t, tab, cap2);
-    $var: int64 total <- vm_rd(d, TD_BUDGET_PAGES);
+    # nothing lies above the used extent, and runs only move down: the scan ends there
+    $var: int64 total <- vm_used_extent(t);
+    # no page below low is free, so the search for room starts there
+    $var: int64 low <- 0;
     $var: int64 moved <- 0;
     $var: int64 p <- 0;
     $while (p < total) {
@@ -1398,7 +1401,8 @@ $fn: vm_compact_tier_impl(int64 t) -> int64 {
             }
             $if (movable == 1) {
                 # the first run of free pages below p that fits
-                $var: int64 q <- 0;
+                $while (low < p && vm_tier_pm(t, low) != PM_FREE) { low <- low + 1; }
+                $var: int64 q <- low;
                 $var: int64 run <- 0;
                 $var: int64 start <- 0;
                 $var: int64 found <- 0 - 1;
@@ -4653,6 +4657,14 @@ $fn: vm_alloc_infallible(int64 tenant, int64 len, int64 tier, int64 align) -> in
     $if (h >= 0) { $ret h; }
     $var: int64 e <- vm_last_error();
     $if (e == VM_E_QUIESCED || e == VM_E_NOT_OWNER || e == VM_E_SIZE_OVERFLOW) { $ret h; }
+    # a size that no tier could ever hold must not compact memory or push other tenants' objects down
+    $var: int64 most <- 0;
+    $var: int64 t <- 0;
+    $while (t < VM_TIER_COUNT) {
+        $if (vm_tier_present(t)) { most <- vm_max(most, vm_rd(vm_tier(t), TD_RESERVED)); }
+        t <- t + 1;
+    }
+    $if (len <= 0 || len > most) { $ret h; }
     vm_ad_compact_tier(VM_T2_DRAM);
     h <- vm_alloc(tenant, len, tier, align);
     $if (h >= 0) { $ret h; }

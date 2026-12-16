@@ -2609,7 +2609,10 @@ $fn: vm_budget_key(int64 t, int64 key, int64 value) -> int64 {
     $if (key == BKEY_MAX_BYTES) {
         $if (value != 0 && value < vm_rd(d, TD_MIN)) { $ret vm_fail(VM_E_BUDGET_INVALID); }
         $if (value == 0) { vm_wr(d, TD_MAX, vm_min(div_trunc(vm_tier_ext_free(t) * vm_rd(d, TD_MAX_PERCENT), 100), vm_rd(d, TD_RESERVED))); $ret 0; }
-        vm_wr(d, TD_MAX, vm_min(vm_align_up(value, VM_PAGE), vm_rd(d, TD_RESERVED))); $ret 0;
+        vm_wr(d, TD_MAX, vm_min(vm_align_up(value, VM_PAGE), vm_rd(d, TD_RESERVED)));
+        # a maximum below the budget already granted takes the budget down with it (what is in use stays)
+        $if (vm_tier_present(t) && vm_rd(d, TD_BUDGET) > vm_rd(d, TD_MAX)) { vm_budget_shrink_to(t, vm_rd(d, TD_MAX)); }
+        $ret 0;
     }
     $if (key == BKEY_MAX_PERCENT) {
         # a tier never takes everything that is free; the caches at most half
