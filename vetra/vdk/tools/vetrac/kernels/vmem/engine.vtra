@@ -6723,7 +6723,9 @@ $fn: vmem_flush_cache(int64 tenant, int64 p, int64 len, int64 persist) -> int64 
 }
 $fn: vmem_compact_arena(int64 tier) -> int64 {
     vm_big_enter();
+    vm_got_open();
     $var: int64 r <- vmem_compact_arena_unlocked(tier);
+    vm_got_close();
     vm_big_leave();
     $ret r;
 }
@@ -6960,4 +6962,147 @@ $fn: vmem_use_end(int64 w, int64 cell) -> int64 {
     $if (w < 0 || w >= VM_WORKERS || cell < 0 || cell >= VM_HOLD_CELLS) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
     __atomic_store64__(vm_hold_cell(w, cell), 0);
     $ret 0;
+}
+
+# ---- the memory of a worker -------------------------------------------------------------------------------------
+# A worker hands out and takes back objects of its own without the lock. A freed object is refused to everyone at once; before it is given out again
+# it gets a new colour, so that an old pointer does not match, and its bytes are cleared. That is done for all of them together, under the lock.
+$const: int64 VM_LENT <- 3;
+$const: int64 VM_READY <- 1;
+$const: int64 VM_DIRTY <- 2;
+$const: int64 VM_KEPT <- 32;                # objects a worker keeps track of
+$const: int64 VM_BATCH <- 8;                # objects of one size made ready together
+$const: int64 VM_KEPT_MAX <- 65536;         # larger objects are not kept
+$var: Arr[int64:12288] vm_kept;             # 64 workers, 32 objects: handle, pointer, size, tenant, state, row
+$fn: vm_kept_at(int64 w, int64 k) -> ptr { $ret ((&vm_kept) as ptr) + (w * VM_KEPT + k) * 48; }
+$fn: vm_kept_find(int64 w, int64 id) -> ptr {
+    $var: int64 k <- 0;
+    $while (k < VM_KEPT) { $var: ptr e <- vm_kept_at(w, k); $if (vm_rd(e, 32) != 0 && vm_rd(e, 0) == id) { $ret e; } k <- k + 1; }
+    $ret 0 as ptr;
+}
+$fn: vm_kept_ready(int64 w, int64 tenant, int64 size) -> int64 {
+    $var: int64 k <- 0;
+    $while (k < VM_KEPT) {
+        $var: ptr e <- vm_kept_at(w, k);
+        $if (vm_rd(e, 32) == VM_READY && vm_rd(e, 16) == size && vm_rd(e, 24) == tenant) { vm_wr(e, 32, VM_LENT); $ret vm_rd(e, 0); }
+        k <- k + 1;
+    }
+    $ret 0;
+}
+# under the lock: the freed objects of the worker get a new colour and are cleared; one that is no longer plain memory is freed for good
+$fn: vm_kept_recycle(int64 w) -> void {
+    $var: int64 k <- 0;
+    $while (k < VM_KEPT) {
+        $var: ptr e <- vm_kept_at(w, k);
+        $if (vm_rd(e, 32) == VM_DIRTY) {
+            $var: int64 id <- vm_rd(e, 0);
+            $var: ptr r <- vm_tt_find(id);
+            $var: int64 keep <- 0;
+            $if (r as int64 != 0 && !vm_row_has(r, VM_F_FREED)) {
+                __atomic_store64__(vm_row_gone(vm_row_index(r)), 0);
+                $if (vm_row_has(r, VM_F_PERM_R) && vm_row_has(r, VM_F_PERM_W) && !vm_row_has(r, VM_F_FROZEN) && !vm_row_has(r, VM_F_COMPRESSED) && !vm_row_has(r, VM_F_DELTA) && !vm_row_has(r, VM_F_SHARED_VIEW) && !vm_row_has(r, VM_F_ORIGIN_SHARED) && vm_rd(r, TR_PINS) == 0 && vm_row_phys(r) != 0) {
+                    vm_wr(r, TR_COLOUR, (vm_rd(r, TR_COLOUR) % 15) + 1);
+                    vm_row_commit(r);
+                    vm_mem_zero(vm_p(vm_row_phys(r)), vm_rd(r, TR_LEN));
+                    vm_wr(e, 8, vm_ptr_of(id));
+                    keep <- 1;
+                } $else { $var: int64 x <- vm_free_unlocked(vm_rd(e, 24), id); }
+            }
+            $if (keep == 1) { vm_wr(e, 32, VM_READY); } $else { vm_wr(e, 32, 0); }
+        }
+        k <- k + 1;
+    }
+}
+# a free entry, or one holding an unused object of another kind, which is then freed; none when all are lent
+$fn: vm_kept_room(int64 w) -> ptr {
+    $var: int64 k <- 0;
+    $while (k < VM_KEPT) { $var: ptr e <- vm_kept_at(w, k); $if (vm_rd(e, 32) == 0) { $ret e; } k <- k + 1; }
+    k <- 0;
+    $while (k < VM_KEPT) {
+        $var: ptr e <- vm_kept_at(w, k);
+        $if (vm_rd(e, 32) == VM_READY) { $var: int64 x <- vm_free_unlocked(vm_rd(e, 24), vm_rd(e, 0)); vm_wr(e, 32, 0); $ret e; }
+        k <- k + 1;
+    }
+    $ret 0 as ptr;
+}
+$fn: vm_kept_add(ptr e, int64 tenant, int64 size, int64 state) -> int64 {
+    $var: int64 id <- vm_alloc_unlocked(tenant, size, 2, 8);
+    $if (id <= 0) { $ret id; }
+    $var: ptr r <- vm_tt_find(id);
+    $if (e as int64 == 0 || r as int64 == 0 || vm_row_index(r) >= 65536) { $ret id; }
+    vm_wr(e, 0, id); vm_wr(e, 8, vm_ptr_of(id)); vm_wr(e, 16, size); vm_wr(e, 24, tenant); vm_wr(e, 40, vm_row_index(r)); vm_wr(e, 32, state);
+    $ret id;
+}
+$fn: vmem_worker_alloc(int64 w, int64 tenant, int64 size) -> int64 {
+    $if (w < 0 || w >= VM_WORKERS || size <= 0) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
+    $var: int64 id <- vm_kept_ready(w, tenant, size);
+    $if (id > 0) { $ret id; }
+    vm_big_enter();
+    # the key page is opened once for the whole batch: each opening and sealing is a call to the system
+    vm_got_open();
+    vm_kept_recycle(w);
+    id <- vm_kept_ready(w, tenant, size);
+    $if (id <= 0) {
+        $if (size > VM_KEPT_MAX) { id <- vm_alloc_unlocked(tenant, size, 2, 8); }
+        $else {
+            id <- vm_kept_add(vm_kept_room(w), tenant, size, VM_LENT);
+            $var: int64 n <- 1;
+            $while (id > 0 && n < VM_BATCH) {
+                $var: ptr e <- vm_kept_room(w);
+                $if (e as int64 == 0 || vm_kept_add(e, tenant, size, VM_READY) <= 0) { $break; }
+                n <- n + 1;
+            }
+        }
+    }
+    vm_got_close();
+    vm_big_leave();
+    $ret id;
+}
+# the pointer of an object the worker was given; no lock for one it keeps
+$fn: vmem_worker_ptr(int64 w, int64 id) -> int64 {
+    $if (w >= 0 && w < VM_WORKERS) {
+        $var: ptr e <- vm_kept_find(w, id);
+        $if (e as int64 != 0 && vm_rd(e, 32) == VM_LENT) { $ret vm_rd(e, 8); }
+    }
+    vm_big_enter();
+    $var: int64 p <- vm_ptr_of(id);
+    vm_big_leave();
+    $ret p;
+}
+# frees without the lock an object the worker was given; any other goes the usual way
+$fn: vmem_worker_free(int64 w, int64 tenant, int64 id) -> int64 {
+    $if (w < 0 || w >= VM_WORKERS) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
+    $var: ptr e <- vm_kept_find(w, id);
+    $if (e as int64 != 0) {
+        $if (vm_rd(e, 32) != VM_LENT) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+        $if (vm_rd(e, 24) != tenant) { $ret vm_fail(VM_E_NOT_OWNER); }
+        $var: int64 idx <- vm_rd(e, 40);
+        $var: ptr r <- vm_tt_base(0) + idx * TR_SIZE;
+        $if (vm_rd(r, TR_ID) == id && !vm_row_has(r, VM_F_FREED)) {
+            # refused from here on; then, as a mover does, look whether somebody is using it
+            __atomic_store64__(vm_row_gone(idx), id as uint64);
+            $if (vm_held(r)) { __atomic_store64__(vm_row_gone(idx), 0); $ret vm_fail(VM_E_PINNED_RELOCATION); }
+            vm_wr(e, 32, VM_DIRTY);
+            $ret 0;
+        }
+        vm_wr(e, 32, 0);
+    }
+    $ret vm_free(tenant, id);
+}
+# gives back everything the worker keeps but has not lent out; for a worker that is done
+$fn: vmem_worker_flush(int64 w) -> int64 {
+    $if (w < 0 || w >= VM_WORKERS) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
+    vm_big_enter();
+    vm_got_open();
+    vm_kept_recycle(w);
+    $var: int64 k <- 0;
+    $var: int64 n <- 0;
+    $while (k < VM_KEPT) {
+        $var: ptr e <- vm_kept_at(w, k);
+        $if (vm_rd(e, 32) == VM_READY) { $var: int64 x <- vm_free_unlocked(vm_rd(e, 24), vm_rd(e, 0)); vm_wr(e, 32, 0); n <- n + 1; }
+        k <- k + 1;
+    }
+    vm_got_close();
+    vm_big_leave();
+    $ret n;
 }

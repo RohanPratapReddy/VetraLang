@@ -402,6 +402,13 @@ $fn: vm_bitlen(int64 x) -> int64 {
 $fn: vm_mem_copy(ptr dst, ptr src, int64 n) -> void {
     $var: int64 i <- 0;
     $if (dst as int64 <= src as int64 || dst as int64 >= (src as int64) + n) {
+        # eight words a turn when the ranges do not overlap within a turn
+        $while (i + 64 <= n && (src as int64 - dst as int64 >= 64 || dst as int64 - src as int64 >= n)) {
+            $var: ptr d <- dst + i; $var: ptr f <- src + i;
+            store_i64(d, load_i64(f)); store_i64(d + 8, load_i64(f + 8)); store_i64(d + 16, load_i64(f + 16)); store_i64(d + 24, load_i64(f + 24));
+            store_i64(d + 32, load_i64(f + 32)); store_i64(d + 40, load_i64(f + 40)); store_i64(d + 48, load_i64(f + 48)); store_i64(d + 56, load_i64(f + 56));
+            i <- i + 64;
+        }
         $while (i + 8 <= n) { store_i64(dst + i, load_i64(src + i)); i <- i + 8; }
         $while (i < n) { store_u8(dst + i, load_u8(src + i)); i <- i + 1; }
         $ret;
@@ -411,6 +418,13 @@ $fn: vm_mem_copy(ptr dst, ptr src, int64 n) -> void {
 }
 $fn: vm_mem_zero(ptr p, int64 n) -> void {
     $var: int64 i <- 0;
+    # eight words a turn: the loop costs far more than the stores
+    $while (i + 64 <= n) {
+        $var: ptr q <- p + i;
+        store_i64(q, 0); store_i64(q + 8, 0); store_i64(q + 16, 0); store_i64(q + 24, 0);
+        store_i64(q + 32, 0); store_i64(q + 40, 0); store_i64(q + 48, 0); store_i64(q + 56, 0);
+        i <- i + 64;
+    }
     $while (i + 8 <= n) { store_i64(p + i, 0); i <- i + 8; }
     $while (i < n) { store_u8(p + i, 0); i <- i + 1; }
 }
@@ -1372,16 +1386,19 @@ $const: int64 VM_HOLD_CELLS <- 8;
 $var: Arr[uint64:512] vm_hold_cells;        # one cache line of cells for each worker
 $var: Arr[uint64:65536] vm_row_vers;
 $var: uint64 vm_worker_count;
+$var: Arr[uint64:65536] vm_row_gones;       # the handle of an object that was freed into the cache of a worker
 $fn: vm_row_index(ptr row) -> int64 { $ret div_trunc((row as int64) - vm_rd(vm_ctl(), VC_TRANS), TR_SIZE); }
 $fn: vm_row_ver(int64 idx) -> ptr { $ret ((&vm_row_vers) as ptr) + (idx & 65535) * 8; }
+$fn: vm_row_gone(int64 idx) -> ptr { $ret ((&vm_row_gones) as ptr) + (idx & 65535) * 8; }
 $fn: vm_hold_cell(int64 w, int64 cell) -> ptr { $ret ((&vm_hold_cells) as ptr) + (w * VM_HOLD_CELLS + cell) * 8; }
 # for every move and free: true when the object is pinned or in use; false means no worker can reach its old place any more. Called under the lock.
 $fn: vm_held(ptr tr) -> bool {
     $if (vm_rd(tr, TR_PINS) > 0) { $ret true; }
     $var: int64 idx <- vm_row_index(tr);
     $var: ptr v <- vm_row_ver(idx);
+    # odd, whoever else is doing the same: the swap is a full barrier, so the cells are read after it
     $var: uint64 was <- __atomic_load64__(v);
-    $var: uint64 before <- __atomic_add64__(v, 1 - (was & 1));
+    $while (__atomic_cas64__(v, was, was | 1) != was) { was <- __atomic_load64__(v); }
     $var: int64 n <- __atomic_load64__((&vm_worker_count) as ptr) as int64;
     $var: int64 w <- 0;
     $while (w < n && w < VM_WORKERS) {
@@ -2240,6 +2257,7 @@ $fn: vm_free_unlocked(int64 tenant, int64 id) -> int64 {
     $var: ptr tr <- vm_tt_find(id);
     $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
     $if (vm_row_has(tr, VM_F_FREED)) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+    $if (__atomic_load64__(vm_row_gone(vm_row_index(tr))) == id as uint64) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
     $if (tenant != 0 && vm_rd(tr, TR_TENANT) != tenant) { $ret vm_fail(VM_E_NOT_OWNER); }
     $if (vm_held(tr)) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
     $if (vm_row_has(tr, VM_F_STATIC) && tenant != 0) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
@@ -2305,7 +2323,7 @@ $fn: vm_resolve_unlocked(int64 ptrval, int64 size, int64 write) -> int64 {
     }
     $var: ptr tr <- vm_tt_find(id);
     $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
-    $if (vm_row_has(tr, VM_F_FREED)) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+    $if (vm_row_has(tr, VM_F_FREED) || __atomic_load64__(vm_row_gone(vm_row_index(tr))) == id as uint64) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
     # the colour tag of the pointer must match the allocation
     $if (vm_ptr_colour(ptrval) != 0 && vm_ptr_colour(ptrval) != vm_rd(tr, TR_COLOUR)) { $ret vm_fail(VM_E_TAG_MISMATCH); }
     $var: int64 rel <- off - vm_rd(tr, TR_LOGICAL);
