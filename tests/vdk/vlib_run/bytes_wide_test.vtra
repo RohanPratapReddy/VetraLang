@@ -1,0 +1,91 @@
+$lang: 6;
+# status 0, or the number of the first failing check: Go bytes and unicode, wide character classes, ELF macros, durations,
+# C time and the functional list operations
+$import: ../../../vetra/vdk/vre/vlib/_base/container/string/go_bytes;
+$import: ../../../vetra/vdk/vre/vlib/_base/container/string/go_unicode;
+$import: ../../../vetra/vdk/vre/vlib/_base/container/ds/linear/functional_ops;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/clib/text/ctype_wide;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/elf_format/functions;
+$import: ../../../vetra/vdk/vre/vlib/_base/time/clocks/duration;
+$import: ../../../vetra/vdk/vre/vlib/_base/time/clocks/duration_ext;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/clib/system/time_more;
+
+$fn: b(s: str) -> $list[uint8] {
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: uint64 i <- 0;
+    $while (i < s.len) { out.push(s[i]); i += 1; }
+    $ret out;
+}
+$fn: eq(a: &$list[uint8], s: str) -> bool {
+    $var: $list[uint8] w <- b(s);
+    $ret bytes_equal(a, &w);
+}
+$fn: main() -> int64 {
+    $var: $list[uint8] s <- b("chicken");
+    $var: $list[uint8] ken <- b("ken");
+    $var: $list[uint8] c <- b("c");
+    $var: $list[uint8] none <- b("");
+    $if (bytes_index(&s, &ken) != 4 || bytes_last_index(&s, &c) != 3 || bytes_count(&s, &c) != 2 || bytes_count(&s, &none) != 8) { $ret 1; }
+    $if (bytes_compare(&c, &ken) != 0 - 1 || bytes_compare(&s, &s) != 0 || !bytes_has_suffix(&s, &ken)) { $ret 2; }
+    s <- b("a,b,c,");
+    $var: $list[uint8] comma <- b(",");
+    $var: $list[$list[uint8]] parts <- bytes_split(&s, &comma);
+    $if (parts.len() != 4 || !eq(&parts[2], "c") || !eq(&parts[3], "")) { $ret 3; }
+    $var: $list[uint8] dash <- b("-");
+    $var: $list[uint8] j <- bytes_join(&parts, &dash);
+    $if (!eq(&j, "a-b-c-")) { $ret 4; }
+    s <- b("  foo bar  baz   ");
+    parts <- bytes_fields(&s);
+    $var: $list[uint8] r <- bytes_trim_space(&s);
+    $if (parts.len() != 3 || !eq(&r, "foo bar  baz")) { $ret 5; }
+    s <- b("oink oink oink");
+    $var: $list[uint8] k <- b("k");
+    $var: $list[uint8] ky <- b("ky");
+    r <- bytes_replace(&s, &k, &ky, 2);
+    $if (!eq(&r, "oinky oinky oink")) { $ret 6; }
+    r <- bytes_to_upper(&s);
+    $if (!eq(&r, "OINK OINK OINK")) { $ret 7; }
+
+    $if (!unicode_is_letter(0xE9) || !unicode_is_letter(0x3B1) || !unicode_is_letter(0x4E00) || unicode_is_letter(0x660)) { $ret 10; }
+    $if (!unicode_is_digit(0x660) || unicode_is_digit(0x2160) || !unicode_is_number(0x2160)) { $ret 11; }
+    $if (!unicode_is_mark(0x300) || !unicode_is_punct(0x2014) || !unicode_is_symbol(0x20AC)) { $ret 12; }
+    $if (!unicode_is_space(0xA0) || !unicode_is_space(0x3000) || !unicode_is_title(0x1C5)) { $ret 13; }
+    $if (unicode_to_upper(0xE9) != 0xC9 || unicode_to_lower(0x410) != 0x430 || unicode_to_upper(0x3B1) != 0x391) { $ret 14; }
+    $var: $list[uint8] enc <- $list[uint8]::new();
+    $if (utf8_encode_rune(&mut enc, 0x20AC) != 3 || enc[0] != 0xE2 || enc[1] != 0x82 || enc[2] != 0xAC) { $ret 15; }
+    $var: Utf8Rune d <- utf8_decode_rune(&enc);
+    $if (d.rune != 0x20AC || d.size != 3 || !utf8_valid(&enc) || utf8_rune_count(&enc) != 1) { $ret 16; }
+    $var: $list[uint8] broken <- [0xC0, 0x80];
+    $var: $list[uint8] surrogate <- [0xED, 0xA0, 0x80];
+    $if (utf8_valid(&broken) || utf8_valid(&surrogate)) { $ret 17; }
+    $var: Utf16Pair p <- utf16_encode_rune(0x1F600);
+    $if (utf16_decode_rune(p.high as uint32, p.low as uint32) != 0x1F600) { $ret 18; }
+
+    $if (c_iswalnum(0x4E00) || !c_iswalnum('z') || !c_iswpunct('!') || c_iswxdigit('g') || !c_iswxdigit('F') || !c_iswupper('A')) { $ret 20; }
+    $if (!c_iswctype('7', c_wctype("digit")) || c_towctrans('a', c_wctrans("toupper")) != 'A') { $ret 21; }
+
+    $if (ELF64_R_INFO(5, 7) != 21474836487 || ELF64_R_SYM(21474836487) != 5 || ELF64_R_TYPE(21474836487) != 7) { $ret 30; }
+    $if (ELF32_ST_INFO(1, 2) != 18 || ELF32_ST_BIND(18) != 1 || ELF32_ST_TYPE(18) != 2) { $ret 31; }
+
+    $var: TimeDuration t <- TimeDuration_from_millis(1500);
+    $if (TimeDuration_as_millis_f64(&t) != 1500.0) { $ret 40; }
+    $var: TimeDuration m <- TimeDuration_saturating_mul(&t, 3);
+    $if (TimeDuration_as_secs(&m) != 4 || m.nanos != 500000000) { $ret 41; }
+    $var: CTimeTm tm;
+    $if (c_gmtime(1797417005, &tm) < 0) { $ret 42; }
+    $var: Arr[uint8:32] line;
+    $var: uint64 n <- c_asctime_r(&tm, line[0:32]);
+    $var: $list[uint8] got <- $list[uint8]::new();
+    $var: uint64 i <- 0;
+    $while (i < n) { got.push(line[i]); i += 1; }
+    $if (!eq(&got, "Wed Dec 16 10:30:05 2026\n")) { $ret 43; }
+    $if (c_dysize(2000) != 366 || c_dysize(1900) != 365 || c_difftime(10, 4) != 6.0) { $ret 44; }
+
+    $var: $list[int64] xs <- [1, 2, 3, 4, 5];
+    $var: $list[int64] sq <- list_map[int64, int64](&xs, $lambda(v: int64) -> int64: v * v);
+    $var: $list[int64] odd <- list_filter[int64](&xs, $lambda(v: int64) -> bool: v % 2 == 1);
+    $if (sq[4] != 25 || odd.len() != 3) { $ret 50; }
+    $if (list_fold[int64, int64](&xs, 100, $lambda(a: int64, v: int64) -> int64: a - v) != 85) { $ret 51; }
+    $if (!list_any[int64](&xs, $lambda(v: int64) -> bool: v > 4) || list_every[int64](&xs, $lambda(v: int64) -> bool: v > 1)) { $ret 52; }
+    $ret 0;
+}

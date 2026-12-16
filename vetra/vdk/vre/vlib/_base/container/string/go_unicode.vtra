@@ -3,51 +3,34 @@ $lang: 6;
 # The unicode_is_* predicates follow the tables of ./string.
 $import: ./string;
 $import: ./code_units;
+$import: ./go_unicode_tables;
 
 $const: uint32 UTF8_RUNE_ERROR <- 65533;
 
 # ---------------------------------------------------------------- unicode
 $fn: unicode_is_control(r: uint32) -> bool { $ret char32_is_control(r); }
-# general category Nd (Unicode 16.0.0): every block is ten characters, listed by its zero
-$fn: unicode_is_digit(r: uint32) -> bool {
-    $if (r < 128) { $ret r >= 48 && r <= 57; }
-    $const: Arr[uint32:75] zeros <- [1632, 1776, 1984, 2406, 2534, 2662, 2790, 2918, 3046, 3174, 3302, 3430, 3558, 3664, 3792, 3872, 4160, 4240, 6112, 6160, 6470, 6608, 6784, 6800, 6992, 7088, 7232, 7248, 42528, 43216, 43264, 43472, 43504, 43600, 44016, 65296, 66720, 68912, 68928, 69734, 69872, 69942, 70096, 70384, 70736, 70864, 71248, 71360, 71376, 71386, 71472, 71904, 72016, 72688, 72784, 73040, 73120, 73552, 90416, 92768, 92864, 93008, 93552, 118000, 120782, 120792, 120802, 120812, 120822, 123200, 123632, 124144, 124401, 125264, 130032];
-    $var: uint64 i <- 0;
-    $while (i < 75 && zeros[i] <= r) {
-        $if (r < zeros[i] + 10) { $ret true; }
-        i <- i + 1;
-    }
-    $ret false;
+# the predicates follow the general categories, as the tables of Go `unicode` do
+$fn: unicode_is_digit(r: uint32) -> bool { $ret unicode_class_of(r) == 6; }
+$fn: unicode_is_letter(r: uint32) -> bool { $var: uint8 k <- unicode_class_of(r); $ret k >= 1 && k <= 4; }
+$fn: unicode_is_lower(r: uint32) -> bool { $ret unicode_class_of(r) == 2; }
+$fn: unicode_is_upper(r: uint32) -> bool { $ret unicode_class_of(r) == 1; }
+$fn: unicode_is_title(r: uint32) -> bool { $ret unicode_class_of(r) == 3; }
+$fn: unicode_is_mark(r: uint32) -> bool { $ret unicode_class_of(r) == 5; }
+$fn: unicode_is_number(r: uint32) -> bool { $var: uint8 k <- unicode_class_of(r); $ret k == 6 || k == 7; }
+$fn: unicode_is_punct(r: uint32) -> bool { $ret unicode_class_of(r) == 8; }
+$fn: unicode_is_symbol(r: uint32) -> bool { $ret unicode_class_of(r) == 9; }
+$fn: unicode_is_space(r: uint32) -> bool {
+    $if (r < 128) { $ret r == 32 || (r >= 9 && r <= 13); }
+    $ret r == 133 || unicode_class_of(r) >= 10;
 }
-$fn: unicode_is_letter(r: uint32) -> bool { $ret char32_is_alphabetic(r); }
-$fn: unicode_is_lower(r: uint32) -> bool { $ret char32_is_lowercase(r); }
-$fn: unicode_is_upper(r: uint32) -> bool { $ret char32_is_uppercase(r); }
-$fn: unicode_is_title(r: uint32) -> bool {
-    $if (r == 453 || r == 456 || r == 459 || r == 498) { $ret true; }
-    $if (r >= 8072 && r <= 8111) { $ret (r & 8) != 0; }
-    $ret r == 8124 || r == 8140 || r == 8188;
-}
-$fn: unicode_is_mark(r: uint32) -> bool { $ret char32_is_mark(r); }
-$fn: unicode_is_number(r: uint32) -> bool { $ret char32_is_numeric(r); }
-$fn: unicode_is_punct(r: uint32) -> bool { $ret char32_is_punctuation(r); }
-$fn: unicode_is_symbol(r: uint32) -> bool { $ret char32_is_symbol(r); }
-$fn: unicode_is_space(r: uint32) -> bool { $ret char32_is_whitespace(r); }
 # letters, marks, numbers, punctuation, symbols and the ASCII space
 $fn: unicode_is_print(r: uint32) -> bool {
-    $ret r == 32 || char32_is_alphabetic(r) || char32_is_mark(r) || char32_is_numeric(r) || char32_is_punctuation(r) || char32_is_symbol(r);
+    $var: uint8 k <- unicode_class_of(r);
+    $ret r == 32 || (k >= 1 && k <= 9);
 }
-$fn: unicode_rune_is_graphic(r: uint32) -> bool { $ret unicode_is_print(r) || (char32_is_whitespace(r) && !char32_is_control(r) && r != 8232 && r != 8233); }
-$fn: unicode_to_upper(r: uint32) -> uint32 {
-    $var: $list[uint32] m <- char32_to_uppercase_full(r);
-    $if (m.len() == 1) { $ret m[0]; }
-    $ret r;
-}
-$fn: unicode_to_lower(r: uint32) -> uint32 {
-    $var: $list[uint32] m <- char32_to_lowercase_full(r);
-    $if (r == 304) { $ret 105; }
-    $if (m.len() == 1) { $ret m[0]; }
-    $ret r;
-}
+$fn: unicode_rune_is_graphic(r: uint32) -> bool { $var: uint8 k <- unicode_class_of(r); $ret k >= 1 && k <= 10; }
+$fn: unicode_to_upper(r: uint32) -> uint32 { $ret unicode_simple_upper(r); }
+$fn: unicode_to_lower(r: uint32) -> uint32 { $ret unicode_simple_lower(r); }
 $fn: unicode_to_title(r: uint32) -> uint32 {
     $if (r >= 452 && r <= 460) { $ret ((r - 452) // 3) * 3 + 453; }
     $if (r >= 497 && r <= 499) { $ret 498; }
