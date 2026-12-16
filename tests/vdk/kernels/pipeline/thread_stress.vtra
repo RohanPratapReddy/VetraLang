@@ -1,0 +1,58 @@
+# status: four threads submit dependent pairs while one dispatcher runs them; every task runs exactly once and never before the one it waits for
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel;
+$import: ../threads;
+$const: uint64 PAIRS <- 20000;          # pairs per producer
+$const: uint64 TOTAL <- 160000;
+$var: Arr[uint64:160000] ran;
+$var: Arr[uint64:4] count;              # 0 tasks run, 1 wrong results, 2 refused calls
+
+$unsafe $fn: bump(uint64 which) -> void { $var: uint64 old <- __atomic_add64__(((&count) as ptr) + (which as int64) * 8, 1); }
+$unsafe $fn: producer(uint64 me) -> void {
+    $var: uint64 i <- 0;
+    $while (i < PAIRS) {
+        $var: uint64 n <- (me * PAIRS + i) * 2;
+        $var: uint64 a <- task_new(2, n, 0, 0);
+        $while (a == NIL) { $sys_call(24); a <- task_new(2, n, 0, 0); }
+        $var: uint64 b <- task_new(2, n + 1, 0, 0);
+        $while (b == NIL) { $sys_call(24); b <- task_new(2, n + 1, 0, 0); }
+        $if (pipe_add_dep(a, b) != R_OK) { bump(2); }
+        $var: int64 r <- pipe_submit(b);
+        $if (r != R_OK && r != R_DIVERTED) { bump(2); }
+        r <- pipe_submit(a);
+        $if (r != R_OK && r != R_DIVERTED) { bump(2); }
+        i <- i + 1;
+    }
+}
+$unsafe $fn: consumer(uint64 me) -> void {
+    $var: uint64 idle <- 0;
+    $while (__atomic_add64__((&count) as ptr, 0) < TOTAL && idle < 2000000) {
+        $var: uint64 task <- pipe_dequeue_next();
+        $if (task == NIL) { idle <- idle + 1; $var: uint64 moved <- ovf_drain(4096); $sys_call(24); $continue; }
+        idle <- 0;
+        $var: uint64 row <- instr_row(task);
+        $if (row == NIL) { bump(1); $continue; }
+        $var: uint64 n <- task_payload[row];
+        $if (__atomic_add64__(((&ran) as ptr) + (n as int64) * 8, 1) != 0) { bump(1); }
+        # the second of a pair runs only after the first has run
+        $if ((n & 1) == 1 && __atomic_add64__(((&ran) as ptr) + (n as int64 - 1) * 8, 0) == 0) { bump(1); }
+        $if (pipe_complete(task, 0) != R_OK) { bump(2); }
+        # the first of a pair stays until its successor has been released; reaping is refused only while it is not finished
+        $if (pipe_reap(task) != R_OK) { bump(2); }
+        bump(0);
+    }
+}
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
+    $if (kernel_boot_storage() != R_OK) { $ret 1; }
+    $var: uint64 n <- 0;
+    $while (n < 4) {
+        $if (n == 0 && thread_start(consumer as uint64, n) <= 0) { $ret 2; }
+        $if (thread_start(producer as uint64, n) <= 0) { $ret 2; }
+        n <- n + 1;
+    }
+    $if (!threads_wait()) { $ret 3; }
+    $if (count[0] != TOTAL) { $ret 4; }
+    $if (count[1] != 0) { $ret 5; }
+    $if (count[2] != 0) { $ret 6; }
+    $if (pipe_depth_total() != 0) { $ret 7; }
+    $ret 0;
+}

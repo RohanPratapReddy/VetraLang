@@ -945,7 +945,10 @@ $fn: seg_install(lane: uint64, k: uint64) -> int64 {
     $var: uint64 cur <- __atomic_load64__((&rseg[slot]) as ptr);
     $if (cur != 0) {
         $if ((cur >&s 16) == k + 1) { $ret R_OK; }
-        $ret R_BUSY;
+        # a producer can install a segment just after the dispatcher has passed and retired it: nothing else would ever take that one out,
+        # and it would block this slot for good
+        $if (cur == SEG_RETIRING || (cur >&s 16) > dk) { $ret R_BUSY; }
+        seg_drop(lane, slot, cur);
     }
     $if (!bud_grant(SEG_BYTES, false)) { growth_wanted[lane] <- 1; $ret R_BUDGET; }
     $var: uint64 ch <- rc_alloc();
@@ -968,7 +971,11 @@ $fn: seg_retire(lane: uint64, k: uint64) -> void {
     $var: uint64 slot <- lane * SEG_TABLE + (k & (SEG_TABLE - 1));
     $var: uint64 e <- __atomic_load64__((&rseg[slot]) as ptr);
     $if (e == 0 || (e >&s 16) != k + 1) { $ret; }
-    __atomic_store64__((&rseg[slot]) as ptr, 0);
+    seg_drop(lane, slot, e);
+}
+# takes an installed entry out of its slot and returns its chunk; only the caller whose compare-and-swap wins frees it
+$fn: seg_drop(lane: uint64, slot: uint64, e: uint64) -> void {
+    $if (__atomic_cas64__((&rseg[slot]) as ptr, e, 0) != e) { $ret; }
     rc_free((e & 0xFFFF) - 1);
     bud_return(SEG_BYTES);
     __atomic_add64__((&seg_installed[lane]) as ptr, ATOMIC_MINUS_ONE);
@@ -1329,7 +1336,15 @@ $fn: pipe_scan(lane: uint64, budget: uint64) -> uint64 {
 }
 
 # ASYNC: puts the overflow records back into the rings in ticket order; stops when the rings refuse (frozen or full); returns the number moved
+$var: uint64 ovf_busy;
+# one drainer at a time, like the dispatcher: the scratch array has a single owner
 $fn: ovf_drain(budget: uint64) -> uint64 {
+    $if (__atomic_cas64__((&ovf_busy) as ptr, 0, 1) != 0) { $ret 0; }
+    $var: uint64 moved <- ovf_move(budget);
+    __atomic_store64__((&ovf_busy) as ptr, 0);
+    $ret moved;
+}
+$fn: ovf_move(budget: uint64) -> uint64 {
     $var: uint64 head <- __atomic_xchg64__((&ovf_head) as ptr, 0);
     $var: uint64 n <- 0;
     $while (head != 0 && n < budget && n < OVF_MAX) {
@@ -1491,7 +1506,15 @@ $fn: lane_take(lane: uint64) -> uint64 {
 }
 # ASYNC dequeue_next(): the instruction id of the next task to run, or NIL. Lanes in order (kernel, critical, standard, background); a lower lane whose
 # oldest ready task is older than starve_ticks is served first, once per logical tick, so no lane starves.
+# one consumer at a time: the ready heaps have a single owner, so a second caller gets nothing and tries again
+$var: uint64 dequeue_busy;
 $fn: pipe_dequeue_next() -> uint64 {
+    $if (__atomic_cas64__((&dequeue_busy) as ptr, 0, 1) != 0) { $ret NIL; }
+    $var: uint64 task <- ready_take();
+    __atomic_store64__((&dequeue_busy) as ptr, 0);
+    $ret task;
+}
+$fn: ready_take() -> uint64 {
     $var: uint64 lane <- 0;
     $while (lane < LANE_COUNT) { lane_refill(lane); lane <- lane + 1; }
     $var: uint64 now <- kernel_now();
@@ -2184,14 +2207,13 @@ $fn: rl_refill_value(milli: uint64, last: uint64, now: uint64, c: uint64) -> uin
     $if (now <= last) { $ret milli; }
     # every factor is bounded before it is multiplied, and a class that was never configured divides by one: no input can trap
     $var: uint64 delta <- now - last;
-    $if (delta > 0xFFFFFFFF) { delta <- 0xFFFFFFFF; }
     $var: uint64 rate <- rl_rate[c];
     $if (rate > 0xFFFFFF) { rate <- 0xFFFFFF; }
-    $var: uint64 factor <- rl_factor();
-    $if (factor > 0xFF) { factor <- 0xFF; }
+    $var: uint64 step <- rate * rl_factor();
+    $if (step != 0 && delta > 0x7FFFFFFFFFFFFFFF // step) { delta <- 0x7FFFFFFFFFFFFFFF // step; }
     $var: uint64 div <- rl_throttle_div[c];
     $if (div == 0) { div <- 1; }
-    $var: uint64 add <- delta * rate * factor // div;
+    $var: uint64 add <- delta * step // div;
     $var: uint64 cap <- rl_cap[c];
     $if (cap > 0xFFFFFFFF) { cap <- 0xFFFFFFFF; }
     $var: uint64 top <- cap * 1000;
