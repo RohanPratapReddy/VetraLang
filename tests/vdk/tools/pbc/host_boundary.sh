@@ -2,6 +2,9 @@
 # The host boundary: outside pbc nothing calls the system raw. Every file under vetra/ except pbc may hold at most the number of raw
 # system calls ("$sys_call(") that host_boundary_allow.txt lists for it, and a file not listed holds none. The list only shrinks:
 # a count below the allowance is reported so that the allowance is lowered with the migration (sh host_boundary.sh --update).
+# What stays on the list on purpose: the user library and the development runtime of mvc (vetrac/library): they are programs of mvc, whose $sys_call
+# takes the program's own numbers per architecture by design; the guest-call forwarding of the executor (computed numbers); a number of pbc's own
+# (spawn on Windows). Everything else is meant to reach zero.
 # Runs from anywhere.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
