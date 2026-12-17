@@ -1,0 +1,833 @@
+$lang: 6;
+# sym_expr.vtra : symbolic expressions with exact (unbounded) rational coefficients.
+#   parse / print            sy_parse, sy_text            operators + - * / ^, unary minus, parentheses, numbers (integers, decimals),
+#                                                          names, and the functions sin cos tan asin acos atan sinh cosh tanh exp ln log sqrt
+#   canonical simplification sy_simplify                  flatten, constant folding, like-term collection, like-base merging, integer powers,
+#                                                          sin^2+cos^2, parity of odd/even functions, exp/ln inverses; the result is a
+#                                                          canonical form, so structurally equal results mean equal expressions
+#   expansion                sy_expand                    distribution of products over sums and integer powers of sums
+#   calculus                 sy_diff, sy_integrate        exact derivative of any expression; antiderivatives of polynomial terms,
+#                                                          powers of linear forms, and sin/cos/exp/sinh/cosh of linear forms (no constant)
+#   substitution, evaluation sy_subs, sy_eval             with float64 values (pi and e are known constants)
+# Expressions are trees: a number (rational), a name, an n-ary sum, an n-ary product, a power, or a one argument function.
+$import: ../integer/big_int;
+$import: ../../../stdlib/math/core;
+$import: ../../../stdlib/math/numerics/float/scalar/core;
+
+$const: uint64 SY_NUM <- 0;
+$const: uint64 SY_VAR <- 1;
+$const: uint64 SY_ADD <- 2;
+$const: uint64 SY_MUL <- 3;
+$const: uint64 SY_POW <- 4;
+$const: uint64 SY_FN <- 5;
+
+$struct: Sym {
+    uint64 kind;
+    BigInt num;                  # SY_NUM: numerator
+    BigInt den;                  # SY_NUM: denominator, always positive, in lowest terms
+    $list[uint8] name;           # SY_VAR: the name; SY_FN: the function name
+    $list[Sym] args;             # operands
+}
+$struct: SymParse {
+    bool ok;
+    uint64 at;
+    Sym e;
+}
+$struct: SymInt {
+    bool ok;
+    Sym e;
+}
+$struct: SymLin {
+    bool ok;
+    Sym a;
+    Sym b;
+}
+$struct: _SyCur {
+    uint64 pos;
+    bool ok;
+}
+
+# ---------------------------------------------------------------- rationals
+$fn: _bq(a: &BigInt, b: &BigInt) -> BigInt {
+    $match: big_divide(a, b) {
+        Result[BigDivision, BigFault]::Ok(d) => { $ret d.quotient; },
+        Result[BigDivision, BigFault]::Err(e) => { $ret big_zero(); },
+    }
+    $ret big_zero();
+}
+$fn: _one() -> BigInt { $ret big_from_i64(1); }
+$fn: sy_num(n: &BigInt, d: &BigInt) -> Sym {
+    $var: BigInt nn <- big_copy(n);
+    $var: BigInt dd <- big_copy(d);
+    $if (big_is_zero(&dd)) { $ret Sym { kind: 0, num: big_zero(), den: _one(), name: [], args: $list[Sym]::new() }; }
+    $if (dd.negative) { nn <- big_negate(&nn); dd <- big_negate(&dd); }
+    $if (big_is_zero(&nn)) { dd <- _one(); }
+    $else {
+        $var: BigInt g <- big_gcd(&big_abs(&nn), &dd);
+        $if (!big_equal(&g, &_one())) { nn <- _bq(&nn, &g); dd <- _bq(&dd, &g); }
+    }
+    $ret Sym { kind: 0, num: nn, den: dd, name: [], args: $list[Sym]::new() };
+}
+$fn: sy_int(v: int64) -> Sym { $ret sy_num(&big_from_i64(v), &_one()); }
+$fn: _name(s: str) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: sy_var(name: str) -> Sym { $ret Sym { kind: 1, num: big_zero(), den: _one(), name: _name(name), args: $list[Sym]::new() }; }
+$fn: sy_node(kind: uint64, args: $list[Sym]) -> Sym { $ret Sym { kind: kind, num: big_zero(), den: _one(), name: [], args: args }; }
+$fn: sy_node2(kind: uint64, a: Sym, b: Sym) -> Sym {
+    $var: $list[Sym] l <- $list[Sym]::new();
+    l.push(a);
+    l.push(b);
+    $ret sy_node(kind, l);
+}
+$fn: sy_call(name: str, a: Sym) -> Sym {
+    $var: $list[Sym] l <- $list[Sym]::new();
+    l.push(a);
+    $ret Sym { kind: 5, num: big_zero(), den: _one(), name: _name(name), args: l };
+}
+$fn: sy_clone(a: &Sym) -> Sym {
+    $var: $list[Sym] l <- $list[Sym]::new();
+    $var: uint64 i <- 0;
+    $while (i < a.args.len()) { l.push(sy_clone(&a.args[i])); i <- i + 1; }
+    $ret Sym { kind: a.kind, num: big_copy(&a.num), den: big_copy(&a.den), name: a.name.clone(), args: l };
+}
+$fn: _q_add(a: &Sym, b: &Sym) -> Sym {
+    $ret sy_num(&big_add(&big_multiply(&a.num, &b.den), &big_multiply(&b.num, &a.den)), &big_multiply(&a.den, &b.den));
+}
+$fn: _q_mul(a: &Sym, b: &Sym) -> Sym { $ret sy_num(&big_multiply(&a.num, &b.num), &big_multiply(&a.den, &b.den)); }
+$fn: _q_cmp(a: &Sym, b: &Sym) -> int64 { $ret big_compare(&big_multiply(&a.num, &b.den), &big_multiply(&b.num, &a.den)); }
+$fn: _is_num(a: &Sym, v: int64) -> bool {
+    $ret a.kind == 0 && big_equal(&a.den, &_one()) && big_equal(&a.num, &big_from_i64(v));
+}
+$fn: _is_int(a: &Sym) -> bool { $ret a.kind == 0 && big_equal(&a.den, &_one()); }
+$fn: _int_value(a: &Sym) -> int64 {
+    $match: big_to_i64(&a.num) { Option[int64]::Some(v) => { $ret v; }, Option[int64]::None => { $ret 0; }, }
+    $ret 0;
+}
+$fn: _small_int(a: &Sym, lim: int64) -> bool {
+    $if (!_is_int(a)) { $ret false; }
+    $match: big_to_i64(&a.num) { Option[int64]::Some(v) => { $ret v >= (0 - lim) && v <= lim; }, Option[int64]::None => { $ret false; }, }
+    $ret false;
+}
+
+# ---------------------------------------------------------------- order and equality
+$fn: _tcmp(a: &$list[uint8], b: &$list[uint8]) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < a.len() && i < b.len()) {
+        $if (a[i] < b[i]) { $ret 0 - 1; }
+        $if (a[i] > b[i]) { $ret 1; }
+        i <- i + 1;
+    }
+    $if (a.len() < b.len()) { $ret 0 - 1; }
+    $if (a.len() > b.len()) { $ret 1; }
+    $ret 0;
+}
+# total order: numbers first, then names, then sums, products, powers, functions; compound ones by content
+$fn: sy_cmp(a: &Sym, b: &Sym) -> int64 {
+    $if (a.kind < b.kind) { $ret 0 - 1; }
+    $if (a.kind > b.kind) { $ret 1; }
+    $if (a.kind == 0) { $ret _q_cmp(a, b); }
+    $if (a.kind == 1) { $ret _tcmp(&a.name, &b.name); }
+    $if (a.kind == 5) {
+        $var: int64 c <- _tcmp(&a.name, &b.name);
+        $if (c != 0) { $ret c; }
+    }
+    $if (a.args.len() < b.args.len()) { $ret 0 - 1; }
+    $if (a.args.len() > b.args.len()) { $ret 1; }
+    $var: uint64 i <- 0;
+    $while (i < a.args.len()) {
+        $var: int64 c <- sy_cmp(&a.args[i], &b.args[i]);
+        $if (c != 0) { $ret c; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+$fn: sy_equal(a: &Sym, b: &Sym) -> bool { $ret sy_cmp(a, b) == 0; }
+$fn: _sorted(items: &$list[Sym]) -> $list[Sym] {
+    $var: $list[uint64] ord <- [];
+    $var: uint64 i <- 0;
+    $while (i < items.len()) { ord.push(i); i <- i + 1; }
+    i <- 1;
+    $while (i < ord.len()) {
+        $var: uint64 key <- ord[i];
+        $var: uint64 j <- i;
+        $while (j > 0 && sy_cmp(&items[ord[j - 1]], &items[key]) > 0) { ord[j] <- ord[j - 1]; j <- j - 1; }
+        ord[j] <- key;
+        i <- i + 1;
+    }
+    $var: $list[Sym] out <- $list[Sym]::new();
+    i <- 0;
+    $while (i < ord.len()) { out.push(sy_clone(&items[ord[i]])); i <- i + 1; }
+    $ret out;
+}
+$fn: sy_free(e: &Sym, v: &$list[uint8]) -> bool {
+    $if (e.kind == 1) { $ret _tcmp(&e.name, v) != 0; }
+    $var: uint64 i <- 0;
+    $while (i < e.args.len()) { $if (!sy_free(&e.args[i], v)) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+# ---------------------------------------------------------------- simplification
+$fn: _neg(a: Sym) -> Sym { $ret sy_node2(3, sy_int(0 - 1), a); }
+$fn: _root_floor(n: &BigInt, q: uint64) -> BigInt {
+    $var: BigInt lo <- big_zero();
+    $var: BigInt hi <- _bg_p2(big_bit_length(n) / q + 1);
+    $while (big_compare(&lo, &hi) < 0) {
+        $var: BigInt mid <- big_shift_right(&big_add(&big_add(&lo, &hi), &_one()), 1);
+        $var: BigInt pw <- _bpow(&mid, q);
+        $if (big_compare(&pw, n) <= 0) { lo <- mid; } $else { hi <- big_subtract(&mid, &_one()); }
+    }
+    $ret lo;
+}
+$fn: _bg_p2(k: uint64) -> BigInt {
+    $match: big_shift_left(&_one(), k) { Result[BigInt, BigFault]::Ok(v) => { $ret v; }, Result[BigInt, BigFault]::Err(e) => { $ret big_zero(); }, }
+    $ret big_zero();
+}
+$fn: _bpow(a: &BigInt, n: uint64) -> BigInt {
+    $match: big_power(a, n) { Result[BigInt, BigFault]::Ok(v) => { $ret v; }, Result[BigInt, BigFault]::Err(e) => { $ret big_zero(); }, }
+    $ret big_zero();
+}
+# exact q-th root of a non-negative integer, if there is one (ok = false otherwise)
+$struct: _Root { bool ok; BigInt v; }
+$fn: _exact_root(n: &BigInt, q: uint64) -> _Root {
+    $var: BigInt r <- _root_floor(n, q);
+    $if (big_equal(&_bpow(&r, q), n)) { $ret _Root { ok: true, v: r }; }
+    $ret _Root { ok: false, v: big_zero() };
+}
+$fn: _split_coef(t: &Sym) -> SymInt {
+    # a term c*rest -> (c, rest); ok is unused here, e holds rest
+    $ret SymInt { ok: true, e: sy_clone(t) };
+}
+$fn: _simp_add(e: &Sym) -> Sym {
+    $var: $list[Sym] flat <- $list[Sym]::new();
+    $var: uint64 i <- 0;
+    $while (i < e.args.len()) {
+        $var: Sym s <- sy_simplify(&e.args[i]);
+        $if (s.kind == 2) {
+            $var: uint64 j <- 0;
+            $while (j < s.args.len()) { flat.push(sy_clone(&s.args[j])); j <- j + 1; }
+        } $else { flat.push(s); }
+        i <- i + 1;
+    }
+    $var: Sym cst <- sy_int(0);
+    $var: $list[Sym] gr <- $list[Sym]::new();
+    $var: $list[Sym] co <- $list[Sym]::new();
+    i <- 0;
+    $while (i < flat.len()) {
+        $var: Sym t <- sy_clone(&flat[i]);
+        $if (t.kind == 0) { cst <- _q_add(&cst, &t); i <- i + 1; $continue; }
+        $var: Sym coef <- sy_int(1);
+        $var: Sym rest <- sy_clone(&t);
+        $if (t.kind == 3 && t.args[0].kind == 0) {
+            coef <- sy_clone(&t.args[0]);
+            $if (t.args.len() == 2) { rest <- sy_clone(&t.args[1]); }
+            $else {
+                $var: $list[Sym] rl <- $list[Sym]::new();
+                $var: uint64 k <- 1;
+                $while (k < t.args.len()) { rl.push(sy_clone(&t.args[k])); k <- k + 1; }
+                rest <- sy_node(3, rl);
+            }
+        }
+        $var: bool found <- false;
+        $var: uint64 j <- 0;
+        $while (j < gr.len() && !found) {
+            $if (sy_cmp(&gr[j], &rest) == 0) {
+                $var: Sym nc <- _q_add(&co[j], &coef);
+                co[j] <- nc;
+                found <- true;
+            }
+            j <- j + 1;
+        }
+        $if (!found) { gr.push(rest); co.push(coef); }
+        i <- i + 1;
+    }
+    # sin(u)^2 + cos(u)^2 = 1
+    $var: uint64 a <- 0;
+    $while (a < gr.len()) {
+        $if (!_is_num(&co[a], 0) && gr[a].kind == 4 && _is_num(&gr[a].args[1], 2) && gr[a].args[0].kind == 5 && _tcmp(&gr[a].args[0].name, &_name("sin")) == 0) {
+            $var: uint64 b <- 0;
+            $while (b < gr.len()) {
+                $if (b != a && !_is_num(&co[a], 0) && _q_cmp(&co[a], &co[b]) == 0 && gr[b].kind == 4 && _is_num(&gr[b].args[1], 2) && gr[b].args[0].kind == 5 && _tcmp(&gr[b].args[0].name, &_name("cos")) == 0 && sy_cmp(&gr[a].args[0].args[0], &gr[b].args[0].args[0]) == 0) {
+                    cst <- _q_add(&cst, &co[a]);
+                    co[a] <- sy_int(0);
+                    co[b] <- sy_int(0);
+                }
+                b <- b + 1;
+            }
+        }
+        a <- a + 1;
+    }
+    $var: $list[Sym] out <- $list[Sym]::new();
+    $if (!_is_num(&cst, 0)) { out.push(cst); }
+    i <- 0;
+    $while (i < gr.len()) {
+        $if (!_is_num(&co[i], 0)) {
+            $if (_is_num(&co[i], 1)) { out.push(sy_clone(&gr[i])); }
+            $else {
+                $var: $list[Sym] ml <- $list[Sym]::new();
+                ml.push(sy_clone(&co[i]));
+                $if (gr[i].kind == 3) {
+                    $var: uint64 k <- 0;
+                    $while (k < gr[i].args.len()) { ml.push(sy_clone(&gr[i].args[k])); k <- k + 1; }
+                } $else { ml.push(sy_clone(&gr[i])); }
+                out.push(sy_node(3, ml));
+            }
+        }
+        i <- i + 1;
+    }
+    $if (out.len() == 0) { $ret sy_int(0); }
+    $if (out.len() == 1) { $ret sy_clone(&out[0]); }
+    $ret sy_node(2, _sorted(&out));
+}
+$fn: _simp_mul(e: &Sym) -> Sym {
+    $var: Sym cst <- sy_int(1);
+    $var: $list[Sym] flat <- $list[Sym]::new();
+    $var: uint64 i <- 0;
+    $while (i < e.args.len()) {
+        $var: Sym s <- sy_simplify(&e.args[i]);
+        $if (s.kind == 0) { cst <- _q_mul(&cst, &s); }
+        $elif (s.kind == 3) {
+            $var: uint64 j <- 0;
+            $while (j < s.args.len()) {
+                $if (s.args[j].kind == 0) { cst <- _q_mul(&cst, &s.args[j]); } $else { flat.push(sy_clone(&s.args[j])); }
+                j <- j + 1;
+            }
+        } $else { flat.push(s); }
+        i <- i + 1;
+    }
+    $if (_is_num(&cst, 0)) { $ret sy_int(0); }
+    $var: $list[Sym] bases <- $list[Sym]::new();
+    $var: $list[Sym] exps <- $list[Sym]::new();
+    i <- 0;
+    $while (i < flat.len()) {
+        $var: Sym base <- sy_clone(&flat[i]);
+        $var: Sym ex <- sy_int(1);
+        $if (flat[i].kind == 4) { base <- sy_clone(&flat[i].args[0]); ex <- sy_clone(&flat[i].args[1]); }
+        $var: bool found <- false;
+        $var: uint64 j <- 0;
+        $while (j < bases.len() && !found) {
+            $if (sy_cmp(&bases[j], &base) == 0) {
+                $var: Sym ne <- sy_simplify(&sy_node2(2, sy_clone(&exps[j]), ex));
+                exps[j] <- ne;
+                found <- true;
+            }
+            j <- j + 1;
+        }
+        $if (!found) { bases.push(base); exps.push(ex); }
+        i <- i + 1;
+    }
+    $var: $list[Sym] out <- $list[Sym]::new();
+    $var: bool changed <- false;
+    i <- 0;
+    $while (i < bases.len()) {
+        $var: Sym p <- sy_simplify(&sy_node2(4, sy_clone(&bases[i]), sy_clone(&exps[i])));
+        $if (p.kind == 0) { cst <- _q_mul(&cst, &p); changed <- true; }
+        $elif (p.kind == 3) {
+            $var: uint64 j <- 0;
+            $while (j < p.args.len()) {
+                $if (p.args[j].kind == 0) { cst <- _q_mul(&cst, &p.args[j]); } $else { out.push(sy_clone(&p.args[j])); }
+                j <- j + 1;
+            }
+            changed <- true;
+        } $else { out.push(p); }
+        i <- i + 1;
+    }
+    $if (_is_num(&cst, 0)) { $ret sy_int(0); }
+    $var: $list[Sym] all <- $list[Sym]::new();
+    $if (!_is_num(&cst, 1)) { all.push(sy_clone(&cst)); }
+    $var: $list[Sym] sorted <- _sorted(&out);
+    i <- 0;
+    $while (i < sorted.len()) { all.push(sy_clone(&sorted[i])); i <- i + 1; }
+    $if (all.len() == 0) { $ret sy_int(1); }
+    $if (all.len() == 1) { $ret sy_clone(&all[0]); }
+    $var: Sym r <- sy_node(3, all);
+    $if (changed) { $ret sy_simplify(&r); }
+    $ret r;
+}
+$fn: _simp_pow(e: &Sym) -> Sym {
+    $var: Sym b <- sy_simplify(&e.args[0]);
+    $var: Sym x <- sy_simplify(&e.args[1]);
+    $if (_is_num(&x, 0)) { $ret sy_int(1); }
+    $if (_is_num(&x, 1)) { $ret b; }
+    $if (_is_num(&b, 1)) { $ret sy_int(1); }
+    $if (b.kind == 0 && _is_num(&b, 0) && x.kind == 0 && x.num.negative == false) { $ret sy_int(0); }
+    $if (b.kind == 0 && !_is_num(&b, 0) && _small_int(&x, 2000)) {
+        $var: int64 n <- _int_value(&x);
+        $var: uint64 an <- n as uint64;
+        $if (n < 0) { an <- (0 - n) as uint64; }
+        $var: BigInt pn <- _bpow(&b.num, an);
+        $var: BigInt pd <- _bpow(&b.den, an);
+        $if (n < 0) { $ret sy_num(&pd, &pn); }
+        $ret sy_num(&pn, &pd);
+    }
+    # exact roots of positive rationals: 4^(1/2) = 2, (8/27)^(2/3) = 4/9
+    $if (b.kind == 0 && !b.num.negative && !_is_num(&b, 0) && x.kind == 0 && !big_equal(&x.den, &_one())) {
+        $match: big_to_u64(&x.den) {
+            Option[uint64]::Some(q) => {
+                $if (q >= 2 && q <= 64) {
+                    $var: _Root rn <- _exact_root(&b.num, q);
+                    $var: _Root rd <- _exact_root(&b.den, q);
+                    $if (rn.ok && rd.ok) {
+                        $var: Sym base <- sy_num(&rn.v, &rd.v);
+                        $ret sy_simplify(&sy_node2(4, base, sy_num(&x.num, &_one())));
+                    }
+                }
+            },
+            Option[uint64]::None => { },
+        }
+    }
+    $if (b.kind == 4 && _is_int(&x)) {
+        $var: Sym ne <- sy_node2(3, sy_clone(&b.args[1]), sy_clone(&x));
+        $ret sy_simplify(&sy_node2(4, sy_clone(&b.args[0]), ne));
+    }
+    $if (b.kind == 3 && _is_int(&x)) {
+        $var: $list[Sym] fs <- $list[Sym]::new();
+        $var: uint64 i <- 0;
+        $while (i < b.args.len()) { fs.push(sy_node2(4, sy_clone(&b.args[i]), sy_clone(&x))); i <- i + 1; }
+        $ret sy_simplify(&sy_node(3, fs));
+    }
+    $ret sy_node2(4, b, x);
+}
+$fn: _fname_is(f: &Sym, s: str) -> bool { $ret f.kind == 5 && _tcmp(&f.name, &_name(s)) == 0; }
+$fn: _simp_fn(e: &Sym) -> Sym {
+    $var: Sym u <- sy_simplify(&e.args[0]);
+    $var: $list[uint8] nm <- e.name.clone();
+    $var: bool odd <- _tcmp(&nm, &_name("sin")) == 0 || _tcmp(&nm, &_name("tan")) == 0 || _tcmp(&nm, &_name("atan")) == 0 || _tcmp(&nm, &_name("sinh")) == 0 || _tcmp(&nm, &_name("tanh")) == 0 || _tcmp(&nm, &_name("asin")) == 0;
+    $var: bool even <- _tcmp(&nm, &_name("cos")) == 0 || _tcmp(&nm, &_name("cosh")) == 0;
+    $if ((odd || even) && ((u.kind == 0 && u.num.negative) || (u.kind == 3 && u.args[0].kind == 0 && u.args[0].num.negative))) {
+        $var: Sym pos <- sy_simplify(&sy_node2(3, sy_int(0 - 1), sy_clone(&u)));
+        $var: Sym f <- Sym { kind: 5, num: big_zero(), den: _one(), name: nm.clone(), args: $list[Sym]::new() };
+        f.args.push(pos);
+        $if (even) { $ret f; }
+        $ret sy_simplify(&sy_node2(3, sy_int(0 - 1), f));
+    }
+    $if (u.kind == 0 && _is_num(&u, 0)) {
+        $if (_tcmp(&nm, &_name("sin")) == 0 || _tcmp(&nm, &_name("tan")) == 0 || _tcmp(&nm, &_name("asin")) == 0 || _tcmp(&nm, &_name("atan")) == 0 || _tcmp(&nm, &_name("sinh")) == 0 || _tcmp(&nm, &_name("tanh")) == 0) { $ret sy_int(0); }
+        $if (_tcmp(&nm, &_name("cos")) == 0 || _tcmp(&nm, &_name("cosh")) == 0 || _tcmp(&nm, &_name("exp")) == 0) { $ret sy_int(1); }
+    }
+    $if (u.kind == 0 && _is_num(&u, 1) && _tcmp(&nm, &_name("ln")) == 0) { $ret sy_int(0); }
+    $if (_tcmp(&nm, &_name("exp")) == 0 && _fname_is(&u, "ln")) { $ret sy_clone(&u.args[0]); }
+    $if (_tcmp(&nm, &_name("ln")) == 0 && _fname_is(&u, "exp")) { $ret sy_clone(&u.args[0]); }
+    $var: Sym f <- Sym { kind: 5, num: big_zero(), den: _one(), name: nm, args: $list[Sym]::new() };
+    f.args.push(u);
+    $ret f;
+}
+$fn: sy_simplify(e: &Sym) -> Sym {
+    $if (e.kind == 0 || e.kind == 1) { $ret sy_clone(e); }
+    $if (e.kind == 2) { $ret _simp_add(e); }
+    $if (e.kind == 3) { $ret _simp_mul(e); }
+    $if (e.kind == 4) { $ret _simp_pow(e); }
+    $ret _simp_fn(e);
+}
+
+# ---------------------------------------------------------------- expansion
+$fn: _terms(a: &Sym) -> $list[Sym] {
+    $var: $list[Sym] o <- $list[Sym]::new();
+    $if (a.kind == 2) {
+        $var: uint64 i <- 0;
+        $while (i < a.args.len()) { o.push(sy_clone(&a.args[i])); i <- i + 1; }
+    } $else { o.push(sy_clone(a)); }
+    $ret o;
+}
+$fn: _mul_sums(a: &Sym, b: &Sym) -> Sym {
+    $var: $list[Sym] ta <- _terms(a);
+    $var: $list[Sym] tb <- _terms(b);
+    $var: $list[Sym] out <- $list[Sym]::new();
+    $var: uint64 i <- 0;
+    $while (i < ta.len()) {
+        $var: uint64 j <- 0;
+        $while (j < tb.len()) {
+            out.push(sy_simplify(&sy_node2(3, sy_clone(&ta[i]), sy_clone(&tb[j]))));
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret sy_simplify(&sy_node(2, out));
+}
+$fn: sy_expand(e: &Sym) -> Sym {
+    $if (e.kind == 0 || e.kind == 1) { $ret sy_clone(e); }
+    $if (e.kind == 2) {
+        $var: $list[Sym] l <- $list[Sym]::new();
+        $var: uint64 i <- 0;
+        $while (i < e.args.len()) { l.push(sy_expand(&e.args[i])); i <- i + 1; }
+        $ret sy_simplify(&sy_node(2, l));
+    }
+    $if (e.kind == 3) {
+        $var: Sym acc <- sy_int(1);
+        $var: uint64 i <- 0;
+        $while (i < e.args.len()) {
+            $var: Sym c <- sy_expand(&e.args[i]);
+            acc <- _mul_sums(&acc, &c);
+            i <- i + 1;
+        }
+        $ret acc;
+    }
+    $if (e.kind == 4) {
+        $var: Sym b <- sy_expand(&e.args[0]);
+        $var: Sym x <- sy_simplify(&e.args[1]);
+        $if (b.kind == 2 && _small_int(&x, 64) && _int_value(&x) >= 2) {
+            $var: int64 n <- _int_value(&x);
+            $var: Sym acc <- sy_clone(&b);
+            $var: int64 k <- 1;
+            $while (k < n) { acc <- _mul_sums(&acc, &b); k <- k + 1; }
+            $ret acc;
+        }
+        $ret sy_simplify(&sy_node2(4, b, x));
+    }
+    $var: Sym f <- Sym { kind: 5, num: big_zero(), den: _one(), name: e.name.clone(), args: $list[Sym]::new() };
+    f.args.push(sy_expand(&e.args[0]));
+    $ret sy_simplify(&f);
+}
+
+# ---------------------------------------------------------------- differentiation
+$fn: _d(e: &Sym, v: &$list[uint8]) -> Sym {
+    $if (e.kind == 0) { $ret sy_int(0); }
+    $if (e.kind == 1) { $if (_tcmp(&e.name, v) == 0) { $ret sy_int(1); } $ret sy_int(0); }
+    $if (e.kind == 2) {
+        $var: $list[Sym] l <- $list[Sym]::new();
+        $var: uint64 i <- 0;
+        $while (i < e.args.len()) { l.push(_d(&e.args[i], v)); i <- i + 1; }
+        $ret sy_node(2, l);
+    }
+    $if (e.kind == 3) {
+        $var: $list[Sym] sum <- $list[Sym]::new();
+        $var: uint64 i <- 0;
+        $while (i < e.args.len()) {
+            $var: $list[Sym] fs <- $list[Sym]::new();
+            $var: uint64 j <- 0;
+            $while (j < e.args.len()) {
+                $if (j == i) { fs.push(_d(&e.args[j], v)); } $else { fs.push(sy_clone(&e.args[j])); }
+                j <- j + 1;
+            }
+            sum.push(sy_node(3, fs));
+            i <- i + 1;
+        }
+        $ret sy_node(2, sum);
+    }
+    $if (e.kind == 4) {
+        $var: Sym b <- sy_clone(&e.args[0]);
+        $var: Sym x <- sy_clone(&e.args[1]);
+        $if (sy_free(&x, v)) {
+            # x * b^(x-1) * b'
+            $var: Sym m1 <- sy_node2(2, sy_clone(&x), sy_int(0 - 1));
+            $ret sy_node(3, _l3(sy_clone(&x), sy_node2(4, sy_clone(&b), m1), _d(&b, v)));
+        }
+        # b^x * (x' ln b + x b' / b)
+        $var: Sym t1 <- sy_node2(3, _d(&x, v), sy_call("ln", sy_clone(&b)));
+        $var: Sym t2 <- sy_node(3, _l3(sy_clone(&x), _d(&b, v), sy_node2(4, sy_clone(&b), sy_int(0 - 1))));
+        $ret sy_node2(3, sy_node2(4, sy_clone(&b), sy_clone(&x)), sy_node2(2, t1, t2));
+    }
+    $var: Sym u <- sy_clone(&e.args[0]);
+    $var: Sym du <- _d(&u, v);
+    $var: Sym outer <- sy_int(0);
+    $if (_fname_is(e, "sin")) { outer <- sy_call("cos", sy_clone(&u)); }
+    $elif (_fname_is(e, "cos")) { outer <- sy_node2(3, sy_int(0 - 1), sy_call("sin", sy_clone(&u))); }
+    $elif (_fname_is(e, "tan")) { outer <- sy_node2(4, sy_call("cos", sy_clone(&u)), sy_int(0 - 2)); }
+    $elif (_fname_is(e, "exp")) { outer <- sy_call("exp", sy_clone(&u)); }
+    $elif (_fname_is(e, "ln")) { outer <- sy_node2(4, sy_clone(&u), sy_int(0 - 1)); }
+    $elif (_fname_is(e, "sinh")) { outer <- sy_call("cosh", sy_clone(&u)); }
+    $elif (_fname_is(e, "cosh")) { outer <- sy_call("sinh", sy_clone(&u)); }
+    $elif (_fname_is(e, "tanh")) { outer <- sy_node2(2, sy_int(1), sy_node2(3, sy_int(0 - 1), sy_node2(4, sy_call("tanh", sy_clone(&u)), sy_int(2)))); }
+    $elif (_fname_is(e, "atan")) { outer <- sy_node2(4, sy_node2(2, sy_int(1), sy_node2(4, sy_clone(&u), sy_int(2))), sy_int(0 - 1)); }
+    $else {
+        $var: Sym inner <- sy_node2(2, sy_int(1), sy_node2(3, sy_int(0 - 1), sy_node2(4, sy_clone(&u), sy_int(2))));
+        $var: Sym root <- sy_node2(4, inner, sy_num(&big_from_i64(0 - 1), &big_from_i64(2)));
+        $if (_fname_is(e, "asin")) { outer <- root; } $else { outer <- sy_node2(3, sy_int(0 - 1), root); }
+    }
+    $ret sy_node2(3, outer, du);
+}
+$fn: _l3(a: Sym, b: Sym, c: Sym) -> $list[Sym] {
+    $var: $list[Sym] l <- $list[Sym]::new();
+    l.push(a);
+    l.push(b);
+    l.push(c);
+    $ret l;
+}
+$fn: sy_diff(e: &Sym, v: str) -> Sym {
+    $var: $list[uint8] nm <- _name(v);
+    $ret sy_simplify(&_d(e, &nm));
+}
+$fn: sy_diff_n(e: &Sym, v: str, n: uint64) -> Sym {
+    $var: Sym r <- sy_simplify(e);
+    $var: uint64 i <- 0;
+    $while (i < n) { r <- sy_diff(&r, v); i <- i + 1; }
+    $ret r;
+}
+
+# ---------------------------------------------------------------- substitution and evaluation
+$fn: sy_subs(e: &Sym, v: str, by: &Sym) -> Sym {
+    $var: $list[uint8] nm <- _name(v);
+    $ret sy_simplify(&_subs(e, &nm, by));
+}
+$fn: _subs(e: &Sym, v: &$list[uint8], by: &Sym) -> Sym {
+    $if (e.kind == 1 && _tcmp(&e.name, v) == 0) { $ret sy_clone(by); }
+    $var: $list[Sym] l <- $list[Sym]::new();
+    $var: uint64 i <- 0;
+    $while (i < e.args.len()) { l.push(_subs(&e.args[i], v, by)); i <- i + 1; }
+    $ret Sym { kind: e.kind, num: big_copy(&e.num), den: big_copy(&e.den), name: e.name.clone(), args: l };
+}
+$fn: sy_eval(e: &Sym, names: &$list[$list[uint8]], vals: &$list[float64]) -> float64 {
+    $if (e.kind == 0) { $ret big_to_f64(&e.num) / big_to_f64(&e.den); }
+    $if (e.kind == 1) {
+        $var: uint64 i <- 0;
+        $while (i < names.len()) { $if (_tcmp(&names[i], &e.name) == 0) { $ret vals[i]; } i <- i + 1; }
+        $if (_tcmp(&e.name, &_name("pi")) == 0) { $ret 3.141592653589793; }
+        $if (_tcmp(&e.name, &_name("e")) == 0) { $ret 2.718281828459045; }
+        $ret 0.0 / 0.0;
+    }
+    $if (e.kind == 2) {
+        $var: float64 s <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < e.args.len()) { s <- s + sy_eval(&e.args[i], names, vals); i <- i + 1; }
+        $ret s;
+    }
+    $if (e.kind == 3) {
+        $var: float64 s <- 1.0;
+        $var: uint64 i <- 0;
+        $while (i < e.args.len()) { s <- s * sy_eval(&e.args[i], names, vals); i <- i + 1; }
+        $ret s;
+    }
+    $if (e.kind == 4) { $ret math_pow_f64(sy_eval(&e.args[0], names, vals), sy_eval(&e.args[1], names, vals)); }
+    $var: float64 u <- sy_eval(&e.args[0], names, vals);
+    $if (_fname_is(e, "sin")) { $ret math_sin_f64(u); }
+    $if (_fname_is(e, "cos")) { $ret math_cos_f64(u); }
+    $if (_fname_is(e, "tan")) { $ret math_tan_f64(u); }
+    $if (_fname_is(e, "asin")) { $ret math_asin_f64(u); }
+    $if (_fname_is(e, "acos")) { $ret math_acos_f64(u); }
+    $if (_fname_is(e, "atan")) { $ret math_atan_f64(u); }
+    $if (_fname_is(e, "sinh")) { $ret math_sinh_f64(u); }
+    $if (_fname_is(e, "cosh")) { $ret math_cosh_f64(u); }
+    $if (_fname_is(e, "tanh")) { $ret math_tanh_f64(u); }
+    $if (_fname_is(e, "exp")) { $ret math_exp_f64(u); }
+    $ret math_ln_f64(u);
+}
+
+# ---------------------------------------------------------------- integration
+$fn: sy_linear(u: &Sym, v: &$list[uint8]) -> SymLin {
+    $var: Sym a <- sy_simplify(&_d(u, v));
+    $if (!sy_free(&a, v) || _is_num(&a, 0)) { $ret SymLin { ok: false, a: sy_int(0), b: sy_int(0) }; }
+    $var: Sym vv <- Sym { kind: 1, num: big_zero(), den: _one(), name: v.clone(), args: $list[Sym]::new() };
+    $var: Sym b <- sy_simplify(&sy_node2(2, sy_clone(u), sy_node(3, _l3(sy_int(0 - 1), sy_clone(&a), vv))));
+    $if (!sy_free(&b, v)) { $ret SymLin { ok: false, a: sy_int(0), b: sy_int(0) }; }
+    $ret SymLin { ok: true, a: a, b: b };
+}
+$fn: _recip(a: &Sym) -> Sym { $ret sy_node2(4, sy_clone(a), sy_int(0 - 1)); }
+$fn: _int_term(t: &Sym, v: &$list[uint8]) -> SymInt {
+    $var: $list[Sym] fs <- _factors(t);
+    $var: $list[Sym] coef <- $list[Sym]::new();
+    $var: $list[Sym] dep <- $list[Sym]::new();
+    $var: uint64 i <- 0;
+    $while (i < fs.len()) {
+        $if (sy_free(&fs[i], v)) { coef.push(sy_clone(&fs[i])); } $else { dep.push(sy_clone(&fs[i])); }
+        i <- i + 1;
+    }
+    $var: Sym vv <- Sym { kind: 1, num: big_zero(), den: _one(), name: v.clone(), args: $list[Sym]::new() };
+    $var: Sym c <- sy_node(3, coef);
+    $var: SymInt bad <- SymInt { ok: false, e: sy_int(0) };
+    $if (dep.len() == 0) { $ret SymInt { ok: true, e: sy_node2(3, c, vv) }; }
+    $if (dep.len() > 1) { $ret bad; }
+    $var: Sym f <- sy_clone(&dep[0]);
+    $var: Sym r <- sy_int(0);
+    $if (f.kind == 4 && sy_free(&f.args[1], v) && f.args[1].kind == 0) {
+        $var: SymLin l <- sy_linear(&f.args[0], v);
+        $if (!l.ok) { $ret bad; }
+        $if (_is_num(&f.args[1], 0 - 1)) { r <- sy_node2(3, _recip(&l.a), sy_call("ln", sy_clone(&f.args[0]))); }
+        $else {
+            $var: Sym n1 <- sy_simplify(&sy_node2(2, sy_clone(&f.args[1]), sy_int(1)));
+            r <- sy_node(3, _l3(_recip(&n1), _recip(&l.a), sy_node2(4, sy_clone(&f.args[0]), n1)));
+        }
+    } $elif (f.kind == 1) {
+        r <- sy_node2(3, sy_num(&_one(), &big_from_i64(2)), sy_node2(4, f, sy_int(2)));
+    } $elif (f.kind == 5) {
+        $var: SymLin l <- sy_linear(&f.args[0], v);
+        $if (!l.ok) { $ret bad; }
+        $var: Sym u <- sy_clone(&f.args[0]);
+        $var: Sym ra <- _recip(&l.a);
+        $if (_fname_is(&f, "exp")) { r <- sy_node2(3, ra, sy_call("exp", u)); }
+        $elif (_fname_is(&f, "sin")) { r <- sy_node(3, _l3(sy_int(0 - 1), ra, sy_call("cos", u))); }
+        $elif (_fname_is(&f, "cos")) { r <- sy_node2(3, ra, sy_call("sin", u)); }
+        $elif (_fname_is(&f, "sinh")) { r <- sy_node2(3, ra, sy_call("cosh", u)); }
+        $elif (_fname_is(&f, "cosh")) { r <- sy_node2(3, ra, sy_call("sinh", u)); }
+        $elif (_fname_is(&f, "ln") && sy_equal(&f.args[0], &vv)) { r <- sy_node2(2, sy_node2(3, vv, sy_call("ln", sy_clone(&vv))), sy_node2(3, sy_int(0 - 1), sy_clone(&vv))); }
+        $else { $ret bad; }
+    } $else { $ret bad; }
+    $ret SymInt { ok: true, e: sy_node2(3, c, r) };
+}
+$fn: _factors(t: &Sym) -> $list[Sym] {
+    $var: $list[Sym] o <- $list[Sym]::new();
+    $if (t.kind == 3) {
+        $var: uint64 i <- 0;
+        $while (i < t.args.len()) { o.push(sy_clone(&t.args[i])); i <- i + 1; }
+    } $else { o.push(sy_clone(t)); }
+    $ret o;
+}
+$fn: sy_integrate(e: &Sym, v: str) -> SymInt {
+    $var: $list[uint8] nm <- _name(v);
+    $var: Sym x <- sy_expand(e);
+    $var: $list[Sym] ts <- _terms(&x);
+    $var: $list[Sym] out <- $list[Sym]::new();
+    $var: uint64 i <- 0;
+    $while (i < ts.len()) {
+        $var: SymInt r <- _int_term(&ts[i], &nm);
+        $if (!r.ok) { $ret SymInt { ok: false, e: sy_int(0) }; }
+        out.push(r.e);
+        i <- i + 1;
+    }
+    $ret SymInt { ok: true, e: sy_simplify(&sy_node(2, out)) };
+}
+
+# ---------------------------------------------------------------- text
+$fn: _bt(n: &BigInt) -> $list[uint8] {
+    $match: big_to_text(n, 10) { Result[$list[uint8], BigFault]::Ok(t) => { $ret t; }, Result[$list[uint8], BigFault]::Err(e) => { $ret _name("?"); }, }
+    $ret _name("?");
+}
+$fn: _cat(o: &mut $list[uint8], s: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len()) { o.push(s[i]); i <- i + 1; }
+}
+$fn: _put(o: &mut $list[uint8], e: &Sym) -> void {
+    $if (e.kind == 0) {
+        $if (e.num.negative || !big_equal(&e.den, &_one())) { o.push('('); }
+        _cat(o, &_bt(&e.num));
+        $if (!big_equal(&e.den, &_one())) { o.push('/'); _cat(o, &_bt(&e.den)); }
+        $if (e.num.negative || !big_equal(&e.den, &_one())) { o.push(')'); }
+        $ret;
+    }
+    $if (e.kind == 1) { _cat(o, &e.name); $ret; }
+    $if (e.kind == 5) { _cat(o, &e.name); o.push('('); _put(o, &e.args[0]); o.push(')'); $ret; }
+    $if (e.kind == 4) { o.push('('); _put(o, &e.args[0]); o.push('^'); _put(o, &e.args[1]); o.push(')'); $ret; }
+    $var: uint8 op <- '+';
+    $if (e.kind == 3) { op <- '*'; }
+    o.push('(');
+    $var: uint64 i <- 0;
+    $while (i < e.args.len()) {
+        $if (i > 0) { o.push(op); }
+        _put(o, &e.args[i]);
+        i <- i + 1;
+    }
+    o.push(')');
+}
+$fn: sy_text(e: &Sym) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    _put(&mut o, e);
+    $ret o;
+}
+
+# ---------------------------------------------------------------- parser
+$fn: _is_digit(c: uint8) -> bool { $ret c >= '0' && c <= '9'; }
+$fn: _is_alpha(c: uint8) -> bool { $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
+$fn: _skip(t: &$list[uint8], c: &mut _SyCur) -> void {
+    $while (c.pos < t.len() && (t[c.pos] == ' ' || t[c.pos] == '\t' || t[c.pos] == '\n')) { c.pos <- c.pos + 1; }
+}
+$fn: _p_atom(t: &$list[uint8], c: &mut _SyCur, depth: uint64) -> Sym {
+    _skip(t, c);
+    $if (c.pos >= t.len() || depth > 200) { c.ok <- false; $ret sy_int(0); }
+    $var: uint8 ch <- t[c.pos];
+    $if (ch == '(') {
+        c.pos <- c.pos + 1;
+        $var: Sym e <- _p_sum(t, c, depth + 1);
+        _skip(t, c);
+        $if (c.pos < t.len() && t[c.pos] == ')') { c.pos <- c.pos + 1; } $else { c.ok <- false; }
+        $ret e;
+    }
+    $if (_is_digit(ch) || ch == '.') {
+        $var: $list[uint8] digits <- [];
+        $var: uint64 frac <- 0;
+        $var: bool seen <- false;
+        $var: bool any <- false;
+        $while (c.pos < t.len() && (_is_digit(t[c.pos]) || (t[c.pos] == '.' && !seen))) {
+            $if (t[c.pos] == '.') { seen <- true; } $else { digits.push(t[c.pos]); any <- true; $if (seen) { frac <- frac + 1; } }
+            c.pos <- c.pos + 1;
+        }
+        $if (!any) { c.ok <- false; $ret sy_int(0); }
+        $var: BigInt n <- big_zero();
+        $match: big_from_text(&digits, 10) { Result[BigInt, BigFault]::Ok(v) => { n <- v; }, Result[BigInt, BigFault]::Err(e) => { c.ok <- false; }, }
+        $var: BigInt d <- _bpow(&big_from_i64(10), frac);
+        $ret sy_num(&n, &d);
+    }
+    $if (_is_alpha(ch)) {
+        $var: $list[uint8] id <- [];
+        $while (c.pos < t.len() && (_is_alpha(t[c.pos]) || _is_digit(t[c.pos]))) { id.push(t[c.pos]); c.pos <- c.pos + 1; }
+        $var: uint64 save <- c.pos;
+        _skip(t, c);
+        $if (c.pos < t.len() && t[c.pos] == '(') {
+            c.pos <- c.pos + 1;
+            $var: Sym a <- _p_sum(t, c, depth + 1);
+            _skip(t, c);
+            $if (c.pos < t.len() && t[c.pos] == ')') { c.pos <- c.pos + 1; } $else { c.ok <- false; $ret sy_int(0); }
+            $if (_tcmp(&id, &_name("sqrt")) == 0) { $ret sy_node2(4, a, sy_num(&_one(), &big_from_i64(2))); }
+            $if (_tcmp(&id, &_name("log")) == 0) { $ret sy_call("ln", a); }
+            $var: bool known <- false;
+            $var: uint64 k <- 0;
+            $while (k < 11) {
+                $if (_tcmp(&id, &_name(_fn_names(k))) == 0) { known <- true; }
+                k <- k + 1;
+            }
+            $if (!known) { c.ok <- false; $ret sy_int(0); }
+            $var: Sym f <- Sym { kind: 5, num: big_zero(), den: _one(), name: id, args: $list[Sym]::new() };
+            f.args.push(a);
+            $ret f;
+        }
+        c.pos <- save;
+        $ret Sym { kind: 1, num: big_zero(), den: _one(), name: id, args: $list[Sym]::new() };
+    }
+    c.ok <- false;
+    $ret sy_int(0);
+}
+$fn: _fn_names(k: uint64) -> str {
+    $if (k == 0) { $ret "sin"; } $if (k == 1) { $ret "cos"; } $if (k == 2) { $ret "tan"; } $if (k == 3) { $ret "asin"; } $if (k == 4) { $ret "acos"; }
+    $if (k == 5) { $ret "atan"; } $if (k == 6) { $ret "sinh"; } $if (k == 7) { $ret "cosh"; } $if (k == 8) { $ret "tanh"; }
+    $if (k == 9) { $ret "exp"; }
+    $ret "ln";
+}
+$fn: _p_unary(t: &$list[uint8], c: &mut _SyCur, depth: uint64) -> Sym {
+    _skip(t, c);
+    $if (c.pos < t.len() && t[c.pos] == '-') {
+        c.pos <- c.pos + 1;
+        $ret sy_node2(3, sy_int(0 - 1), _p_unary(t, c, depth + 1));
+    }
+    $if (c.pos < t.len() && t[c.pos] == '+') { c.pos <- c.pos + 1; $ret _p_unary(t, c, depth + 1); }
+    $var: Sym base <- _p_atom(t, c, depth);
+    _skip(t, c);
+    $if (c.pos < t.len() && t[c.pos] == '^') {
+        c.pos <- c.pos + 1;
+        $var: Sym ex <- _p_unary(t, c, depth + 1);
+        $ret sy_node2(4, base, ex);
+    }
+    $ret base;
+}
+$fn: _p_prod(t: &$list[uint8], c: &mut _SyCur, depth: uint64) -> Sym {
+    $var: Sym acc <- _p_unary(t, c, depth);
+    $while (c.ok) {
+        _skip(t, c);
+        $if (c.pos >= t.len()) { $break; }
+        $if (t[c.pos] == '*') { c.pos <- c.pos + 1; $var: Sym r <- _p_unary(t, c, depth); acc <- sy_node2(3, acc, r); }
+        $elif (t[c.pos] == '/') { c.pos <- c.pos + 1; $var: Sym r <- _p_unary(t, c, depth); acc <- sy_node2(3, acc, sy_node2(4, r, sy_int(0 - 1))); }
+        $else { $break; }
+    }
+    $ret acc;
+}
+$fn: _p_sum(t: &$list[uint8], c: &mut _SyCur, depth: uint64) -> Sym {
+    $var: Sym acc <- _p_prod(t, c, depth);
+    $while (c.ok) {
+        _skip(t, c);
+        $if (c.pos >= t.len()) { $break; }
+        $if (t[c.pos] == '+') { c.pos <- c.pos + 1; $var: Sym r <- _p_prod(t, c, depth); acc <- sy_node2(2, acc, r); }
+        $elif (t[c.pos] == '-') { c.pos <- c.pos + 1; $var: Sym r <- _p_prod(t, c, depth); acc <- sy_node2(2, acc, sy_node2(3, sy_int(0 - 1), r)); }
+        $else { $break; }
+    }
+    $ret acc;
+}
+# the raw tree of the text; sy_simplify turns it into canonical form
+$fn: sy_parse(text: &$list[uint8]) -> SymParse {
+    $var: _SyCur c <- _SyCur { pos: 0, ok: true };
+    $var: Sym e <- _p_sum(text, &mut c, 0);
+    _skip(text, &mut c);
+    $if (c.ok && c.pos != text.len()) { c.ok <- false; }
+    $ret SymParse { ok: c.ok, at: c.pos, e: e };
+}
+$fn: sy_parse_str(text: str) -> SymParse { $var: $list[uint8] t <- _name(text); $ret sy_parse(&t); }
+$export: $all;
