@@ -9,8 +9,8 @@ $lang: 6;
 #   everything else a string. Quoted scalars and scalars tagged !!str or "!" are always strings. Mapping keys must be scalars;
 #   a non-string key becomes its text. The tags !!str !!int !!float !!bool !!null !!map !!seq are applied; other tags are ignored.
 #   Limits: input 16 MiB, nesting 200, 4 million nodes, and 1 million nodes added by alias expansions (yaml_set_alias_limit changes that; a document that expands more is refused),
-#   an implicit key must sit on one line and be at most 1024 bytes, duplicate keys are an error, hex and octal integers must fit
-#   64 bits. NEL (U+0085) is a line break and becomes \n, as in libyaml; LS and PS (U+2028, U+2029) are ordinary characters (libyaml breaks lines on them). Not supported: complex (collection) keys, !!binary/!!set/!!omap and
+#   an implicit key must sit on one line and be at most 1024 characters, duplicate keys are an error, hex and octal integers of up to 4096 decimal digits are
+#   converted (longer ones stay strings). NEL (U+0085) is a line break and becomes \n, as in libyaml; LS and PS (U+2028, U+2029) are ordinary characters (libyaml breaks lines on them). Not supported: complex (collection) keys, !!binary/!!set/!!omap and
 #   other typed tags, tag URIs beyond the handles above.
 $import: ./json_tree;
 
@@ -253,17 +253,27 @@ $fn: _y_number(t: &$list[uint8], text: &mut $list[uint8]) -> uint64 {
     $if (i == 0 && n > 2 && t[0] == '0' && (t[1] == 'x' || t[1] == 'o')) {
         $var: uint64 base <- 16;
         $if (t[1] == 'o') { base <- 8; }
-        $var: uint64 v <- 0;
+        # the value in decimal, however large (little endian digits)
+        $var: $list[uint8] dec <- [];
+        dec.push(0);
         $var: uint64 k <- 2;
         $while (k < n) {
             $var: int64 d <- _y_hexv(t[k]);
             $if (d < 0 || d as uint64 >= base) { $ret 0; }
-            $if (v > (18446744073709551615 - d as uint64) // base) { $ret 0; }
-            v <- v * base + d as uint64;
+            $var: uint64 carry <- d as uint64;
+            $var: uint64 z <- 0;
+            $while (z < dec.len() as uint64) {
+                $var: uint64 cur <- (dec[z] as uint64) * base + carry;
+                dec[z] <- (cur % 10) as uint8;
+                carry <- cur // 10;
+                z <- z + 1;
+            }
+            $while (carry > 0) { dec.push((carry % 10) as uint8); carry <- carry // 10; }
+            $if (dec.len() > 4096) { $ret 0; }
             k <- k + 1;
         }
-        $var: $list[uint8] s <- _y_utoa(v);
-        $var: uint64 q <- 0; $while (q < s.len() as uint64) { text.push(s[q]); q <- q + 1; }
+        $var: uint64 q <- dec.len() as uint64;
+        $while (q > 0) { q <- q - 1; text.push('0' + dec[q]); }
         $ret 1;
     }
     # decimal: digits [. digits] [e[+-]digits]
@@ -694,8 +704,13 @@ $fn: _y_tag(y: &mut _Y) -> uint64 {
     $var: uint64 start <- y.p;
     $if (_y_at(y, y.p + 1) == '<') {
         y.p <- y.p + 2;
-        $while (y.p < y.t.len() as uint64 && y.t[y.p] != '>' && !_y_bz(y.t[y.p])) { raw.push(y.t[y.p]); y.p <- y.p + 1; }
+        $while (y.p < y.t.len() as uint64 && (_y_uri_char(y.t[y.p], false) || y.t[y.p] == ',' || y.t[y.p] == '[' || y.t[y.p] == ']')) {
+            $if (y.t[y.p] == '%' && (_y_hexv(_y_at(y, y.p + 1)) < 0 || _y_hexv(_y_at(y, y.p + 2)) < 0)) { _y_fail(y, "did not find URI escaped octet"); $ret 0; }
+            raw.push(y.t[y.p]);
+            y.p <- y.p + 1;
+        }
         $if (_y_cur(y) != '>') { _y_fail(y, "did not find the expected '>'"); $ret 0; }
+        $if (raw.len() == 0) { _y_fail(y, "did not find expected tag URI"); $ret 0; }
         y.p <- y.p + 1;
         $var: $list[uint8] pre <- _yb("tag:yaml.org,2002:");
         $var: $list[uint8] suf <- [];
@@ -972,7 +987,7 @@ $fn: _y_flow_seq(y: &mut _Y) -> JVal {
         $var: bool colon <- d == ':';
         $if (colon || explicit) {
             $if (!explicit && (y.lmulti || _y_has_break(y, kstart, y.p))) { _y_fail(y, "mapping keys must be on one line"); $break; }
-            $if (!explicit && y.p - kstart > 1024) { _y_fail(y, "the simple key is too long"); $break; }
+            $if (!explicit && _y_chars(y, kstart, y.p) > 1024) { _y_fail(y, "the simple key is too long"); $break; }
             $var: JVal val <- jv_new(0);
             $if (colon) {
                 y.p <- y.p + 1;
@@ -1039,7 +1054,7 @@ $fn: _y_flow_map(y: &mut _Y) -> JVal {
         $var: bool colon <- d == ':';
         $if (colon) {
             $if (!explicit && (kmulti || _y_has_break(y, kstart, y.p))) { _y_fail(y, "mapping keys must be on one line"); $break; }
-            $if (!explicit && y.p - kstart > 1024) { _y_fail(y, "the simple key is too long"); $break; }
+            $if (!explicit && _y_chars(y, kstart, y.p) > 1024) { _y_fail(y, "the simple key is too long"); $break; }
             y.p <- y.p + 1;
             val <- _y_flow_value(y);
             $if (!y.ok) { $break; }
@@ -1095,6 +1110,13 @@ $fn: _y_token(y: &mut _Y, n: int64, tag: uint64) -> JVal {
     $ret v;
 }
 # whether the token at y.p is followed (on its line) by a ':' that makes it an implicit key; the state is restored
+# the number of characters (UTF-8 sequences) in t[a, b)
+$fn: _y_chars(y: &_Y, a: uint64, b: uint64) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- a;
+    $while (i < b) { $if ((y.t[i] & 192) != 128) { n <- n + 1; } i <- i + 1; }
+    $ret n;
+}
 $fn: _y_key_ahead(y: &mut _Y, n: int64) -> bool {
     $var: uint64 sp <- y.p;
     $var: bool sk <- y.skey;
@@ -1110,7 +1132,7 @@ $fn: _y_key_ahead(y: &mut _Y, n: int64) -> bool {
         $var: uint64 kend <- y.p;
         $var: uint64 q <- y.p;
         $while (q < y.t.len() as uint64 && _y_blank(y.t[q])) { q <- q + 1; }
-        $if (_y_at(y, q) == ':' && _y_bz(_y_at(y, q + 1)) && !y.lmulti && !_y_has_break(y, sp, kend) && kend - sp <= 1024) { res <- true; }
+        $if (_y_at(y, q) == ':' && _y_bz(_y_at(y, q + 1)) && !y.lmulti && !_y_has_break(y, sp, kend) && _y_chars(y, sp, q) <= 1024) { res <- true; }
     }
     y.ok <- true; y.err <- []; y.p <- sp; y.skey <- sk; y.flow <- sf; y.depth <- sd; y.nodes <- sn; y.lp <- slp; y.lmulti <- slm;
     $while (y.an.len() as uint64 > sa) { y.an.pop(); y.av.pop(); y.asz.pop(); }
@@ -1178,6 +1200,7 @@ $fn: _y_block_map(y: &mut _Y, col: int64, fk: JVal, have_first: bool, first_plai
                 _y_fail(y, "did not find expected key"); $break;
             } $else {
                 # an implicit key, with its properties
+                $var: uint64 kst <- y.p;
                 $var: _YProps pr <- _y_props(y);
                 $if (!y.ok) { $break; }
                 $if (pr.crossed) { _y_fail(y, "did not find expected key"); $break; }
@@ -1194,7 +1217,7 @@ $fn: _y_block_map(y: &mut _Y, col: int64, fk: JVal, have_first: bool, first_plai
                 $var: uint64 kend <- y.p;
                 $while (_y_blank(_y_cur(y))) { y.p <- y.p + 1; }
                 $if (!(_y_cur(y) == ':' && _y_bz(_y_at(y, y.p + 1)))) { _y_fail(y, "could not find expected ':'"); $break; }
-                $if (y.lmulti || _y_has_break(y, kend, y.p) || kend as int64 - (_y_col(y, kend) as int64) < 0) { _y_fail(y, "mapping keys must be on one line"); $break; }
+                $if (y.lmulti || _y_has_break(y, kend, y.p) || _y_chars(y, kst, y.p) > 1024 || kend as int64 - (_y_col(y, kend) as int64) < 0) { _y_fail(y, "mapping keys must be on one line"); $break; }
                 has_value <- true;
             }
         }
@@ -1248,6 +1271,7 @@ $fn: _y_node_inner(y: &mut _Y, n: int64, inline_ok: bool, seq_at_n: bool) -> JVa
     }
     # properties
     $var: int64 pcol <- col;
+    $var: uint64 pstart <- y.p;
     $var: _YProps pr <- _y_props(y);
     $if (!y.ok) { $ret jv_new(0); }
     $var: int64 tcol <- col;
@@ -1264,12 +1288,24 @@ $fn: _y_node_inner(y: &mut _Y, n: int64, inline_ok: bool, seq_at_n: bool) -> JVa
     # properties on a line of their own may be followed by the properties of a key on the next one
     $var: _YProps tp <- none;
     $var: int64 tpcol <- tcol;
+    $var: uint64 tpstart <- y.p;
     $if (pr.crossed && (c == '&' || c == '!')) {
         tpcol <- _y_col(y, y.p);
         tp <- _y_props(y);
         $if (!y.ok) { $ret jv_new(0); }
-        $if (tp.crossed) { _y_fail(y, "found too many property lines"); $ret jv_new(0); }
-        tcol <- _y_col(y, y.p);
+        $if (tp.crossed) {
+            # properties on two lines of their own all belong to the node that follows
+            $if ((pr.has_anchor && tp.has_anchor) || (pr.tag != 0 && tp.tag != 0)) { _y_fail(y, "found duplicate property"); $ret jv_new(0); }
+            $if (tp.has_anchor) { pr.has_anchor <- true; pr.anchor <- tp.anchor.clone(); }
+            $if (tp.tag != 0) { pr.tag <- tp.tag; }
+            tp <- none;
+            $if (_y_end(y)) { $ret _y_empty(y, &pr); }
+            tcol <- _y_col(y, y.p);
+            $if (tcol <= n) {
+                $if (!(seq_at_n && tcol == n && _y_cur(y) == '-' && _y_bz(_y_at(y, y.p + 1)))) { $ret _y_empty(y, &pr); }
+            }
+            $if (_y_cur(y) == '&' || _y_cur(y) == '!') { _y_fail(y, "found too many property lines"); $ret jv_new(0); }
+        } $else { tcol <- _y_col(y, y.p); }
         c <- _y_cur(y);
     }
     $var: bool tp_any <- tp.has_anchor || tp.tag != 0;
@@ -1319,6 +1355,9 @@ $fn: _y_node_inner(y: &mut _Y, n: int64, inline_ok: bool, seq_at_n: bool) -> JVa
     $if (is_key) { tok_tag <- tp.tag; } $else { tok_tag <- _y_comb_tag(y, pr.tag, tp.tag); }
     $if (!y.ok) { $ret jv_new(0); }
     $var: uint64 ks <- y.p;
+    $var: uint64 kstart0 <- ks;
+    $if (is_key && tp_any) { kstart0 <- tpstart; }
+    $if (!pr.crossed && (pr.has_anchor || pr.tag != 0)) { kstart0 <- pstart; }
     $var: JVal tv <- _y_token(y, n, tok_tag);
     $if (!y.ok) { $ret jv_new(0); }
     $var: bool tplain <- y.lp;
@@ -1328,7 +1367,7 @@ $fn: _y_node_inner(y: &mut _Y, n: int64, inline_ok: bool, seq_at_n: bool) -> JVa
     $while (q < y.t.len() as uint64 && _y_blank(y.t[q])) { q <- q + 1; }
     $if (_y_at(y, q) == ':' && _y_bz(_y_at(y, q + 1))) {
         $if (!can_coll) { _y_fail(y, "mapping values are not allowed in this context"); $ret jv_new(0); }
-        $if (tmulti || _y_has_break(y, ks, kend) || kend - ks > 1024) { _y_fail(y, "mapping keys must be on one line"); $ret jv_new(0); }
+        $if (tmulti || _y_has_break(y, ks, kend) || _y_chars(y, kstart0, q) > 1024) { _y_fail(y, "mapping keys must be on one line"); $ret jv_new(0); }
         $if (pr.crossed && pr.tag > 1 && pr.tag != 7 && pr.tag != 9) { _y_fail(y, "a mapping carries a wrong tag"); $ret jv_new(0); }
         $var: int64 mcol <- tcol;
         $if (!pr.crossed && (pr.has_anchor || pr.tag != 0)) { mcol <- pcol; }
@@ -1410,6 +1449,13 @@ $fn: _y_stream(y: &mut _Y, docs: &mut JVal) -> void {
         $var: bool explicit <- false;
         $if (_y_marker(y, y.p) && y.t[y.p] == '-') { explicit <- true; y.p <- y.p + 3; y.skey <- false; }
         $elif (directives) { _y_fail(y, "did not find expected <document start>"); $break; }
+        $elif (!allow_implicit && _y_marker(y, y.p) && y.t[y.p] == '.') {
+            # libyaml skips further document end markers between documents, but starts no document without ---
+            y.p <- y.p + 3;
+            _y_skip_line(y);
+            $if (y.p < y.t.len() as uint64 && y.t[y.p] != '\n') { _y_fail(y, "did not find expected <document start>"); $break; }
+            $continue;
+        }
         $elif (!allow_implicit) { _y_fail(y, "did not find expected <document start>"); $break; }
         $elif (_y_marker(y, y.p)) {
             # a stray document end marker: allowed only after a document
@@ -1429,7 +1475,6 @@ $fn: _y_stream(y: &mut _Y, docs: &mut JVal) -> void {
                 y.p <- y.p + 3;
                 _y_skip_line(y);
                 $if (y.p < y.t.len() as uint64 && y.t[y.p] != '\n') { _y_fail(y, "did not find expected <document start>"); $break; }
-                allow_implicit <- true;
             }
             $continue;
         }
