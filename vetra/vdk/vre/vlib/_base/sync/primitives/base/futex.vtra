@@ -32,12 +32,12 @@ $fn:"sync_yield"() {
     $ret;
 }
 
-# sync_now_ns() -> CLOCK_MONOTONIC in nanoseconds (clock_gettime 228), 0 when the kernel refuses
+# sync_now_ns() -> CLOCK_MONOTONIC in nanoseconds (the host clock), 0 when the kernel refuses
 $fn:"sync_now_ns"() -> uint64 {
     $var: Arr[uint64:2] ts;
     ts[0] <- 0;
     ts[1] <- 0;
-    $if ($sys_call(228, 1, &ts[0]) < 0) { $ret 0; }
+    $if (__sys_clock_ns__(&ts[0] as ptr) < 0) { $ret 0; }
     $ret ts[0] * 1000000000 + ts[1];
 }
 

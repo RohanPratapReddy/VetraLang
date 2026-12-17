@@ -2481,6 +2481,20 @@ $fn: x_host(ptr cx, ptr r, int64 imm) -> void {
         ebytes2(cx, 0x31, 0xFF);
         x_kernel(cx, 204, rd(r, 48)); $ret;
     }
+    $if (imm == HOST_THREAD_SET_NAME || imm == HOST_THREAD_GET_NAME) {
+        mov_load(cx, 6, temp_off(cx, rd(args, 0)));
+        eb(cx, 0xBF); $if (imm == HOST_THREAD_SET_NAME) { e32(cx, 15); } $else { e32(cx, 16); }
+        x_kernel(cx, 157, rd(r, 48)); $ret;
+    }
+    $if (imm == HOST_THREAD_AFFINITY) {
+        mov_load(cx, 7, temp_off(cx, rd(args, 0))); mov_load(cx, 6, temp_off(cx, rd(args, 8))); mov_load(cx, 2, temp_off(cx, rd(args, 16)));
+        x_kernel(cx, 203, rd(r, 48)); $ret;
+    }
+    $if (imm == HOST_THREAD_PRIORITY) {
+        mov_load(cx, 6, temp_off(cx, rd(args, 0))); mov_load(cx, 2, temp_off(cx, rd(args, 8)));
+        ebytes2(cx, 0x31, 0xFF);
+        x_kernel(cx, 141, rd(r, 48)); $ret;
+    }
     $if (imm == HOST_THREAD_ID) { x_kernel(cx, 186, rd(r, 48)); $ret; }
     $if (imm == HOST_YIELD) { x_kernel(cx, 24, rd(r, 48)); $ret; }
     host_refuse(cx, imm, rd(r, 48));

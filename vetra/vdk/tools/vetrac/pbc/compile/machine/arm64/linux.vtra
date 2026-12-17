@@ -618,6 +618,12 @@ $fn: a_host(ptr cx, ptr r, int64 imm) -> void {
     $if (imm == HOST_WAIT) { a_ld(cx, 0, rd(args, 0)); a_ld(cx, 2, rd(args, 8)); a_ld(cx, 3, rd(args, 16)); a_const(cx, 1, 0); a_host_call(cx, 98); a_st(cx, rd(r, 16)); $ret; }
     $if (imm == HOST_WAKE) { a_ld(cx, 0, rd(args, 0)); a_ld(cx, 2, rd(args, 8)); a_const(cx, 1, 1); a_host_call(cx, 98); a_st(cx, rd(r, 16)); $ret; }
     $if (imm == HOST_CPU_MASK) { a_ld(cx, 2, rd(args, 0)); a_ld(cx, 1, rd(args, 8)); a_const(cx, 0, 0); a_host_call(cx, 123); a_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_THREAD_SET_NAME || imm == HOST_THREAD_GET_NAME) {
+        a_ld(cx, 1, rd(args, 0)); a_const(cx, 0, 15); $if (imm == HOST_THREAD_GET_NAME) { a_const(cx, 0, 16); }
+        a_host_call(cx, 167); a_st(cx, rd(r, 16)); $ret;
+    }
+    $if (imm == HOST_THREAD_AFFINITY) { a_ld(cx, 0, rd(args, 0)); a_ld(cx, 1, rd(args, 8)); a_ld(cx, 2, rd(args, 16)); a_host_call(cx, 122); a_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_THREAD_PRIORITY) { a_ld(cx, 1, rd(args, 0)); a_ld(cx, 2, rd(args, 8)); a_const(cx, 0, 0); a_host_call(cx, 140); a_st(cx, rd(r, 16)); $ret; }
     $if (imm == HOST_THREAD_ID) { a_host_call(cx, 178); a_st(cx, rd(r, 16)); $ret; }
     $if (imm == HOST_YIELD) { a_host_call(cx, 124); a_st(cx, rd(r, 16)); $ret; }
     host_refuse(cx, imm, rd(r, 48));

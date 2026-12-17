@@ -138,18 +138,16 @@ $fn:"conc_threads_reap"() -> uint64 {
 
 $fn:"conc_this_thread_sleep_ns"(uint64 ns) -> int64 {
     $var: Arr[uint64:2] req;
-    $var: Arr[uint64:2] rem;
-    $var: int64 r <- 0;
-    req[0] <- ns // 1000000000;
-    req[1] <- ns % 1000000000;
+    $var: uint64 deadline <- sync_deadline(ns);
+    $var: uint64 left <- ns;
+    $if (ns == 0) { $ret CONC_OK; }
     $loop {
-        rem[0] <- 0;
-        rem[1] <- 0;
-        r <- $sys_call(230, 1, 0, &req[0], &rem[0]);
-        $if (r == 0) { $break; }
-        $if (r != -4) { $ret CONC_E_UNSUPPORTED; }
-        req[0] <- rem[0];
-        req[1] <- rem[1];
+        req[0] <- left // 1000000000;
+        req[1] <- left % 1000000000;
+        $var: int64 r <- __sys_nanosleep__(&req[0] as ptr);
+        $if (r != 0 && r != -4) { $ret CONC_E_UNSUPPORTED; }
+        $if (sync_expired(deadline)) { $break; }
+        left <- sync_remaining_ns(deadline);
     }
     $ret CONC_OK;
 }
@@ -162,7 +160,7 @@ $fn:"conc_this_thread_set_name"(str name) -> int64 {
     $while (i < 16) { conc_name_buf[i] <- 0; i += 1; }
     i <- 0;
     $while (i < name.len) { conc_name_buf[i] <- name[i]; i += 1; }
-    $if ($sys_call(157, 15, &conc_name_buf[0], 0, 0, 0) < 0) { $ret CONC_E_UNSUPPORTED; }
+    $if ($host_thread_set_name(&conc_name_buf[0] as uint64) < 0) { $ret CONC_E_UNSUPPORTED; }
     $ret CONC_OK;
 }
 
@@ -170,7 +168,7 @@ $fn:"conc_this_thread_name"(&[uint8] out) -> int64 {
     $var: uint64 n <- 0;
     $var: uint64 i <- 0;
     $while (i < 32) { conc_name_buf[i] <- 0; i += 1; }
-    $if ($sys_call(157, 16, &conc_name_buf[0], 0, 0, 0) < 0) { $ret CONC_E_UNSUPPORTED; }
+    $if ($host_thread_get_name(&conc_name_buf[0] as uint64) < 0) { $ret CONC_E_UNSUPPORTED; }
     $while (n < 16 && conc_name_buf[n] != 0) { n += 1; }
     $if (n > out.len) { $ret CONC_E_INVALID_ARGUMENT; }
     i <- 0;
@@ -203,7 +201,7 @@ $fn:"conc_thread_set_affinity"(&ConcThread t, uint64 mask) -> int64 {
     $var: Arr[uint64:1] m;
     m[0] <- mask;
     $if (mask == 0) { $ret CONC_E_INVALID_ARGUMENT; }
-    $if ($sys_call(203, atomic_load_u64((((t as uint64) + 8) as ptr as &uint8)), 8, &m[0]) < 0) { $ret CONC_E_UNSUPPORTED; }
+    $if ($host_thread_affinity(atomic_load_u64((((t as uint64) + 8) as ptr as &uint8)) as int64, 8, &m[0] as uint64) < 0) { $ret CONC_E_UNSUPPORTED; }
     $ret CONC_OK;
 }
 
@@ -214,6 +212,6 @@ $fn:"conc_thread_set_priority"(&ConcThread t, uint64 level) -> int64 {
     $if (level == 0) { nice <- 19; }
     $if (level == 1) { nice <- 10; }
     $if (level == 3) { nice <- 0 - 10; }
-    $if ($sys_call(141, 0, atomic_load_u64((((t as uint64) + 8) as ptr as &uint8)), nice) < 0) { $ret CONC_E_UNSUPPORTED; }
+    $if ($host_thread_priority(atomic_load_u64((((t as uint64) + 8) as ptr as &uint8)) as int64, nice) < 0) { $ret CONC_E_UNSUPPORTED; }
     $ret CONC_OK;
 }

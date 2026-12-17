@@ -497,6 +497,12 @@ $fn: rv_host(ptr cx, ptr r, int64 imm) -> void {
     $if (imm == HOST_WAIT) { rv_ld(cx, 10, rd(args, 0)); rv_ld(cx, 12, rd(args, 8)); rv_ld(cx, 13, rd(args, 16)); rv_li(cx, 11, 0); rv_ecall(cx, 98); rv_st(cx, rd(r, 16)); $ret; }
     $if (imm == HOST_WAKE) { rv_ld(cx, 10, rd(args, 0)); rv_ld(cx, 12, rd(args, 8)); rv_li(cx, 11, 1); rv_ecall(cx, 98); rv_st(cx, rd(r, 16)); $ret; }
     $if (imm == HOST_CPU_MASK) { rv_ld(cx, 12, rd(args, 0)); rv_ld(cx, 11, rd(args, 8)); rv_li(cx, 10, 0); rv_ecall(cx, 123); rv_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_THREAD_SET_NAME || imm == HOST_THREAD_GET_NAME) {
+        rv_ld(cx, 11, rd(args, 0)); rv_li(cx, 10, 15); $if (imm == HOST_THREAD_GET_NAME) { rv_li(cx, 10, 16); }
+        rv_ecall(cx, 167); rv_st(cx, rd(r, 16)); $ret;
+    }
+    $if (imm == HOST_THREAD_AFFINITY) { rv_ld(cx, 10, rd(args, 0)); rv_ld(cx, 11, rd(args, 8)); rv_ld(cx, 12, rd(args, 16)); rv_ecall(cx, 122); rv_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_THREAD_PRIORITY) { rv_ld(cx, 11, rd(args, 0)); rv_ld(cx, 12, rd(args, 8)); rv_li(cx, 10, 0); rv_ecall(cx, 140); rv_st(cx, rd(r, 16)); $ret; }
     $if (imm == HOST_THREAD_ID) { rv_ecall(cx, 178); rv_st(cx, rd(r, 16)); $ret; }
     $if (imm == HOST_YIELD) { rv_ecall(cx, 124); rv_st(cx, rd(r, 16)); $ret; }
     host_refuse(cx, imm, rd(r, 48));
