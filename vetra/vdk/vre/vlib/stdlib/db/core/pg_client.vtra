@@ -1,0 +1,778 @@
+$lang: 6;
+# pg_client.vtra : a PostgreSQL client in the shape of PEP 249 / JDBC, with no sockets in it.
+#   The connection is a state machine over bytes. The caller moves them: pg_take_output gives what is to be written to the socket, pg_feed takes what was read
+#   (any split, down to single bytes). A connection in the state PG_READY has nothing in flight. Everything below is deterministic: the client nonce of the
+#   SCRAM exchange is given by the caller (from a random source of its own).
+#   startup        protocol 3.0, user, database, application_name; authentication: trust, cleartext password, MD5, SCRAM-SHA-256 (RFC 5802, RFC 7677,
+#                  server signature checked, iteration count capped at 1048576); other methods end the connection with ERR_DB_OPERATIONAL
+#   queries        simple Query for statements without parameters (several statements give several results) and Parse/Bind/Describe/Execute/Sync for
+#                  statements with parameters ($1 .. $n, text format, types left to the server); results with column names, type OIDs, text cells, command tags
+#                  and row counts, errors with SQLSTATE, message, detail and hint, mapped to DbErrorKind with db_sqlstate_kind
+#   transactions   PEP 249 behaviour: with autocommit off the first statement in a session starts a transaction (BEGIN is sent in front of it) and commit and
+#                  rollback end it; the server's transaction status byte is kept (I, T, E)
+#   other          ParameterStatus, BackendKeyData, notices, NOTIFY messages (kept up to 1024), cancel request bytes, Terminate
+# Not covered: TLS (SSLRequest and what follows), GSS/SSPI/Kerberos/certificate authentication, SASLprep of non-ASCII passwords (the bytes are used as given),
+#   channel binding (SCRAM-SHA-256-PLUS), COPY (a COPY statement fails with ERR_DB_COPY_ABORTED and the server is told), binary format, prepared statement
+#   reuse, portals with row limits, replication and the function-call protocol, pooling and sockets.
+$import: ./errors;
+$import: ../../../_base/vetra_net/cloud_sign;
+$import: ../../../_base/encoding/identifiers/uuid_md5;
+
+$const: uint64 PG_NEW <- 0;
+$const: uint64 PG_STARTUP <- 1;            # startup sent, waiting for the authentication request
+$const: uint64 PG_AUTH <- 2;               # in an authentication exchange
+$const: uint64 PG_AUTH_OK <- 3;            # authenticated, waiting for ReadyForQuery
+$const: uint64 PG_READY <- 4;
+$const: uint64 PG_BUSY <- 5;
+$const: uint64 PG_CLOSED <- 6;
+$const: uint64 PG_FAILED <- 7;
+
+$const: uint64 PGP_NULL <- 0;
+$const: uint64 PGP_INT <- 1;
+$const: uint64 PGP_TEXT <- 2;
+$const: uint64 PGP_BYTES <- 3;
+$const: uint64 PGP_BOOL <- 4;
+
+$const: uint64 PG_SCRAM_MAX_ITERATIONS <- 1048576;
+$const: uint64 PG_MAX_MESSAGE <- 1073741824;
+
+$struct: PgParam { uint64 kind; int64 i; $list[uint8] s; }
+$struct: PgCol { $list[uint8] name; uint64 type_oid; int64 type_len; int64 type_mod; uint64 format; }
+$struct: PgCell { bool null; $list[uint8] data; }
+$struct: PgRow { $list[PgCell] cells; }
+$struct: PgResult {
+    bool failed; int64 kind; $list[uint8] sqlstate; $list[uint8] message; $list[uint8] detail; $list[uint8] hint;
+    bool has_desc; $list[PgCol] cols; $list[PgRow] rows;
+    $list[uint8] tag; bool has_count; uint64 rows_affected; bool empty;
+}
+$struct: PgNotice { $list[uint8] severity; $list[uint8] sqlstate; $list[uint8] message; }
+$struct: PgNotification { uint64 pid; $list[uint8] channel; $list[uint8] payload; }
+$struct: PgConn {
+    uint64 state;
+    $list[uint8] out; $list[uint8] inb;
+    $list[uint8] user; $list[uint8] password; $list[uint8] database; $list[uint8] app;
+    bool autocommit; bool require_scram;
+    $list[uint8] nonce; $list[uint8] scram_bare; $list[uint8] scram_first; $list[uint8] scram_server_sig; bool scram_verified; bool scram_used;
+    $list[$list[uint8]] param_names; $list[$list[uint8]] param_values;
+    uint64 pid; uint64 secret; uint8 txn_status;
+    $list[PgResult] done; $list[uint64] expect; $list[uint64] starts; uint64 cur;
+    $list[PgNotice] notices; $list[PgNotification] notifications; uint64 notifications_lost;
+    int64 fail_kind; $list[uint8] fail_state; $list[uint8] fail_message;
+    bool internal_failed; int64 internal_kind; $list[uint8] internal_message;
+    uint64 queries; bool in_copy;
+}
+$struct: PgCursor { uint64 set; uint64 pos; uint64 arraysize; bool closed; }
+
+$fn: _pg_bytes(s: str) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: _pg_put(o: &mut $list[uint8], s: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+}
+$fn: _pg_put_b(o: &mut $list[uint8], b: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { o.push(b[i]); i <- i + 1; }
+}
+$fn: _pg_put32(o: &mut $list[uint8], v: uint64) -> void {
+    o.push(((v >&s 24) & 255) as uint8); o.push(((v >&s 16) & 255) as uint8); o.push(((v >&s 8) & 255) as uint8); o.push((v & 255) as uint8);
+}
+$fn: _pg_put16(o: &mut $list[uint8], v: uint64) -> void { o.push(((v >&s 8) & 255) as uint8); o.push((v & 255) as uint8); }
+$fn: _pg_get32(b: &$list[uint8], at: uint64) -> uint64 {
+    $ret ((b[at] as uint64) <&s 24) | ((b[at + 1] as uint64) <&s 16) | ((b[at + 2] as uint64) <&s 8) | (b[at + 3] as uint64);
+}
+$fn: _pg_get16(b: &$list[uint8], at: uint64) -> uint64 { $ret ((b[at] as uint64) <&s 8) | (b[at + 1] as uint64); }
+# a message: type byte, length, body
+$fn: _pg_msg(o: &mut $list[uint8], t: uint8, body: &$list[uint8]) -> void {
+    o.push(t);
+    _pg_put32(o, body.len() as uint64 + 4);
+    _pg_put_b(o, body);
+}
+$fn: _pg_has_nul(b: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { $if (b[i] == 0) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: pg_conn_new(user: &$list[uint8], password: &$list[uint8], database: &$list[uint8], app: &$list[uint8], nonce: &$list[uint8]) -> PgConn {
+    $ret PgConn { state: PG_NEW, out: [], inb: [], user: user.clone(), password: password.clone(), database: database.clone(), app: app.clone(),
+        autocommit: false, require_scram: false, nonce: nonce.clone(), scram_bare: [], scram_first: [], scram_server_sig: [], scram_verified: false, scram_used: false,
+        param_names: [], param_values: [], pid: 0, secret: 0, txn_status: 'I', done: [], expect: [], starts: [], cur: XML_NONE_PG,
+        notices: [], notifications: [], notifications_lost: 0, fail_kind: 0, fail_state: [], fail_message: [], internal_failed: false, internal_kind: 0, internal_message: [], queries: 0, in_copy: false };
+}
+$const: uint64 XML_NONE_PG <- 18446744073709551615;
+$fn: pg_take_output(c: &mut PgConn) -> $list[uint8] {
+    $var: $list[uint8] o <- c.out.clone();
+    c.out <- [];
+    $ret o;
+}
+# the startup message: call once, then send pg_take_output
+$fn: pg_start(c: &mut PgConn) -> int64 {
+    $if (c.state != PG_NEW) { $ret ERR_DB_PROGRAMMING; }
+    $if (_pg_has_nul(&c.user) || _pg_has_nul(&c.database) || _pg_has_nul(&c.app) || c.user.len() == 0 || c.nonce.len() < 8) { $ret ERR_DB_PROGRAMMING; }
+    $var: $list[uint8] b <- [];
+    _pg_put32(&mut b, 196608);
+    _pg_put(&mut b, "user"); b.push(0); _pg_put_b(&mut b, &c.user); b.push(0);
+    $if (c.database.len() > 0) { _pg_put(&mut b, "database"); b.push(0); _pg_put_b(&mut b, &c.database); b.push(0); }
+    $if (c.app.len() > 0) { _pg_put(&mut b, "application_name"); b.push(0); _pg_put_b(&mut b, &c.app); b.push(0); }
+    _pg_put(&mut b, "client_encoding"); b.push(0); _pg_put(&mut b, "UTF8"); b.push(0);
+    b.push(0);
+    _pg_put32(&mut c.out, b.len() as uint64 + 4);
+    _pg_put_b(&mut c.out, &b);
+    c.state <- PG_STARTUP;
+    $ret 0;
+}
+$fn: pg_cancel_request(pid: uint64, secret: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    _pg_put32(&mut o, 16); _pg_put32(&mut o, 80877102); _pg_put32(&mut o, pid); _pg_put32(&mut o, secret);
+    $ret o;
+}
+$fn: _pg_fail(c: &mut PgConn, kind: int64, state: str, message: &$list[uint8]) -> int64 {
+    c.state <- PG_FAILED;
+    c.fail_kind <- kind;
+    c.fail_state <- _pg_bytes(state);
+    c.fail_message <- message.clone();
+    $ret kind;
+}
+$fn: _pg_fail_s(c: &mut PgConn, kind: int64, message: str) -> int64 { $ret _pg_fail(c, kind, "", &_pg_bytes(message)); }
+# ---------------------------------------------------------------- authentication
+$fn: _pg_hex(d: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < d.len()) {
+        $var: uint8 h <- d[i] >&s 4;
+        $var: uint8 l <- d[i] & 15;
+        $if (h < 10) { o.push('0' + h); } $else { o.push('a' + (h - 10)); }
+        $if (l < 10) { o.push('0' + l); } $else { o.push('a' + (l - 10)); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: _pg_md5(d: &$list[uint8]) -> $list[uint8] {
+    $var: Arr[uint8:16] h;
+    md5_digest(d[0:d.len() as uint64], h[0:16]);
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < 16) { o.push(h[i]); i <- i + 1; }
+    $ret o;
+}
+# PBKDF2-HMAC-SHA-256 with one block (32 bytes), as SCRAM's Hi()
+$fn: _pg_hi(pw: &$list[uint8], salt: &$list[uint8], iters: uint64) -> $list[uint8] {
+    $var: $list[uint8] s <- salt.clone();
+    s.push(0); s.push(0); s.push(0); s.push(1);
+    $var: $list[uint8] u <- cs_hmac(pw, &s);
+    $var: $list[uint8] t <- u.clone();
+    $var: uint64 i <- 1;
+    $while (i < iters) {
+        u <- cs_hmac(pw, &u);
+        $var: uint64 k <- 0;
+        $while (k < 32) { t[k] <- t[k] ^ u[k]; k <- k + 1; }
+        i <- i + 1;
+    }
+    $ret t;
+}
+$fn: _pg_password_message(c: &mut PgConn, pw: &$list[uint8]) -> void {
+    $var: $list[uint8] b <- pw.clone();
+    b.push(0);
+    _pg_msg(&mut c.out, 'p', &b);
+}
+$fn: _pg_scram_first(c: &mut PgConn) -> void {
+    $var: $list[uint8] bare <- _pg_bytes("n=,r=");
+    _pg_put_b(&mut bare, &c.nonce);
+    c.scram_bare <- bare.clone();
+    $var: $list[uint8] first <- _pg_bytes("n,,");
+    _pg_put_b(&mut first, &bare);
+    $var: $list[uint8] b <- _pg_bytes("SCRAM-SHA-256");
+    b.push(0);
+    _pg_put32(&mut b, first.len() as uint64);
+    _pg_put_b(&mut b, &first);
+    _pg_msg(&mut c.out, 'p', &b);
+    c.scram_used <- true;
+}
+# splits "a=..,b=.." into the value of the attribute with the letter, ok false when absent
+$fn: _pg_attr(s: &$list[uint8], letter: uint8) -> XmlStrPg {
+    $var: uint64 i <- 0;
+    $while (i < s.len()) {
+        $var: uint64 j <- i;
+        $while (j < s.len() && s[j] != ',') { j <- j + 1; }
+        $if (j > i + 1 && s[i] == letter && s[i + 1] == '=') {
+            $var: $list[uint8] v <- [];
+            $var: uint64 k <- i + 2;
+            $while (k < j) { v.push(s[k]); k <- k + 1; }
+            $ret XmlStrPg { ok: true, v: v };
+        }
+        i <- j + 1;
+    }
+    $ret XmlStrPg { ok: false, v: [] };
+}
+$struct: XmlStrPg { bool ok; $list[uint8] v; }
+$fn: _pg_digits(s: &$list[uint8]) -> int64 {
+    $if (s.len() == 0 || s.len() > 9) { $ret 0 - 1; }
+    $var: int64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < s.len()) {
+        $if (s[i] < '0' || s[i] > '9') { $ret 0 - 1; }
+        v <- v * 10 + (s[i] - '0') as int64;
+        i <- i + 1;
+    }
+    $ret v;
+}
+$fn: _pg_scram_continue(c: &mut PgConn, data: &$list[uint8]) -> int64 {
+    $var: XmlStrPg r <- _pg_attr(data, 'r');
+    $var: XmlStrPg s <- _pg_attr(data, 's');
+    $var: XmlStrPg ic <- _pg_attr(data, 'i');
+    $if (!r.ok || !s.ok || !ic.ok) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "malformed SCRAM server-first message"); }
+    $if (r.v.len() <= c.nonce.len() + 0) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "the server nonce does not extend the client nonce"); }
+    $var: uint64 k <- 0;
+    $while (k < c.nonce.len()) { $if (r.v[k] != c.nonce[k]) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "the server nonce does not extend the client nonce"); } k <- k + 1; }
+    $var: int64 iters <- _pg_digits(&ic.v);
+    $if (iters < 1 || iters as uint64 > PG_SCRAM_MAX_ITERATIONS) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "bad SCRAM iteration count"); }
+    $var: CsDecoded salt <- cs_base64_decode(&s.v);
+    $if (!salt.ok || salt.bytes.len() == 0) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "bad SCRAM salt"); }
+    c.scram_first <- data.clone();
+    $var: $list[uint8] wop <- _pg_bytes("c=biws,r=");
+    _pg_put_b(&mut wop, &r.v);
+    $var: $list[uint8] am <- c.scram_bare.clone();
+    am.push(',');
+    _pg_put_b(&mut am, data);
+    am.push(',');
+    _pg_put_b(&mut am, &wop);
+    $var: $list[uint8] salted <- _pg_hi(&c.password, &salt.bytes, iters as uint64);
+    $var: $list[uint8] ck <- cs_hmac(&salted, &_pg_bytes("Client Key"));
+    $var: $list[uint8] sk <- cs_sha256(&ck);
+    $var: $list[uint8] sig <- cs_hmac(&sk, &am);
+    $var: $list[uint8] proof <- [];
+    k <- 0;
+    $while (k < 32) { proof.push(ck[k] ^ sig[k]); k <- k + 1; }
+    c.scram_server_sig <- cs_hmac(&cs_hmac(&salted, &_pg_bytes("Server Key")), &am);
+    $var: $list[uint8] fin <- wop.clone();
+    _pg_put(&mut fin, ",p=");
+    _pg_put_b(&mut fin, &cs_base64(&proof));
+    _pg_msg(&mut c.out, 'p', &fin);
+    $ret 0;
+}
+$fn: _pg_scram_final(c: &mut PgConn, data: &$list[uint8]) -> int64 {
+    $var: XmlStrPg v <- _pg_attr(data, 'v');
+    $if (!v.ok) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "the server did not prove that it knows the password"); }
+    $var: CsDecoded got <- cs_base64_decode(&v.v);
+    $if (!got.ok || got.bytes.len() != 32) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "bad SCRAM server signature"); }
+    $var: uint64 d <- 0;
+    $var: uint64 k <- 0;
+    $while (k < 32) { d <- d | ((got.bytes[k] ^ c.scram_server_sig[k]) as uint64); k <- k + 1; }
+    $if (d != 0) { $ret _pg_fail(c, ERR_DB_CONNECTION_FAILED, "28P01", &_pg_bytes("the server signature does not match: the server does not know the password")); }
+    c.scram_verified <- true;
+    $ret 0;
+}
+$fn: _pg_auth(c: &mut PgConn, body: &$list[uint8]) -> int64 {
+    $if (body.len() < 4) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "short authentication message"); }
+    $var: uint64 code <- _pg_get32(body, 0);
+    $var: $list[uint8] rest <- [];
+    $var: uint64 i <- 4;
+    $while (i < body.len()) { rest.push(body[i]); i <- i + 1; }
+    $if (code == 0) {
+        $if (c.scram_used && !c.scram_verified) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "the server said authentication succeeded without proving itself"); }
+        $if (c.require_scram && !c.scram_used) { $ret _pg_fail_s(c, ERR_DB_OPERATIONAL, "the server did not ask for SCRAM and the connection requires it"); }
+        c.state <- PG_AUTH_OK;
+        $ret 0;
+    }
+    $if (c.state != PG_STARTUP && c.state != PG_AUTH) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "unexpected authentication message"); }
+    $if (code == 3) {
+        $if (c.require_scram) { $ret _pg_fail_s(c, ERR_DB_OPERATIONAL, "the server asked for a cleartext password and the connection requires SCRAM"); }
+        c.state <- PG_AUTH;
+        _pg_password_message(c, &c.password.clone());
+        $ret 0;
+    }
+    $if (code == 5) {
+        $if (c.require_scram) { $ret _pg_fail_s(c, ERR_DB_OPERATIONAL, "the server asked for an MD5 password and the connection requires SCRAM"); }
+        $if (rest.len() != 4) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "bad MD5 salt"); }
+        $var: $list[uint8] inner <- c.password.clone();
+        _pg_put_b(&mut inner, &c.user);
+        $var: $list[uint8] h1 <- _pg_hex(&_pg_md5(&inner));
+        _pg_put_b(&mut h1, &rest);
+        $var: $list[uint8] pw <- _pg_bytes("md5");
+        _pg_put_b(&mut pw, &_pg_hex(&_pg_md5(&h1)));
+        c.state <- PG_AUTH;
+        _pg_password_message(c, &pw);
+        $ret 0;
+    }
+    $if (code == 10) {
+        $var: bool has <- false;
+        $var: $list[uint8] cur <- [];
+        $var: uint64 k <- 0;
+        $while (k < rest.len()) {
+            $if (rest[k] == 0) { $if (cur.len() > 0 && xml_eq_pg(&cur, "SCRAM-SHA-256")) { has <- true; } cur <- []; } $else { cur.push(rest[k]); }
+            k <- k + 1;
+        }
+        $if (!has) { $ret _pg_fail_s(c, ERR_DB_OPERATIONAL, "the server offers no SASL mechanism that is supported"); }
+        c.state <- PG_AUTH;
+        _pg_scram_first(c);
+        $ret 0;
+    }
+    $if (code == 11 && c.scram_used) { $ret _pg_scram_continue(c, &rest); }
+    $if (code == 12 && c.scram_used) { $ret _pg_scram_final(c, &rest); }
+    $ret _pg_fail_s(c, ERR_DB_OPERATIONAL, "this authentication method is not supported");
+}
+$fn: xml_eq_pg(a: &$list[uint8], s: str) -> bool {
+    $if (a.len() != s.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (a[i] != s[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# ---------------------------------------------------------------- messages from the server
+$fn: _pg_cstr(b: &$list[uint8], at: uint64, end: uint64, out: &mut $list[uint8]) -> uint64 {
+    $var: uint64 i <- at;
+    $while (i < end && b[i] != 0) { out.push(b[i]); i <- i + 1; }
+    $if (i >= end) { $ret XML_NONE_PG; }
+    $ret i + 1;
+}
+$fn: _pg_new_result(c: &mut PgConn) -> void {
+    c.done.push(PgResult { failed: false, kind: 0, sqlstate: [], message: [], detail: [], hint: [], has_desc: false, cols: [], rows: [], tag: [], has_count: false, rows_affected: 0, empty: false });
+    c.cur <- c.done.len() as uint64 - 1;
+}
+# the current result: one is opened by the first message that needs it
+$fn: _pg_cur(c: &mut PgConn) -> uint64 {
+    $if (c.cur == XML_NONE_PG) { _pg_new_result(c); }
+    $ret c.cur;
+}
+$struct: PgErrFields { bool ok; $list[uint8] sev; $list[uint8] state; $list[uint8] msg; $list[uint8] detail; $list[uint8] hint; }
+$fn: _pg_error_fields(b: &$list[uint8], at: uint64, end: uint64) -> PgErrFields {
+    $var: PgErrFields r <- PgErrFields { ok: false, sev: [], state: [], msg: [], detail: [], hint: [] };
+    $var: uint64 i <- at;
+    $var: bool v_seen <- false;
+    $while (i < end && b[i] != 0) {
+        $var: uint8 t <- b[i];
+        $var: $list[uint8] v <- [];
+        i <- _pg_cstr(b, i + 1, end, &mut v);
+        $if (i == XML_NONE_PG) { $ret r; }
+        $if (t == 'S' && !v_seen) { r.sev <- v; }
+        $elif (t == 'V') { r.sev <- v; v_seen <- true; }
+        $elif (t == 'C') { r.state <- v; }
+        $elif (t == 'M') { r.msg <- v; }
+        $elif (t == 'D') { r.detail <- v; }
+        $elif (t == 'H') { r.hint <- v; }
+    }
+    r.ok <- true;
+    $ret r;
+}
+$fn: _pg_message(c: &mut PgConn, t: uint8, b: &$list[uint8]) -> int64 {
+    $var: uint64 n <- b.len() as uint64;
+    $if (t == 'R') { $ret _pg_auth(c, b); }
+    $if (t == 'E' || t == 'N') {
+        $var: PgErrFields ef <- _pg_error_fields(b, 0, n);
+        $if (!ef.ok) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "malformed error message"); }
+        $if (t == 'N') {
+            $if (c.notices.len() < 1024) { c.notices.push(PgNotice { severity: ef.sev.clone(), sqlstate: ef.state.clone(), message: ef.msg.clone() }); }
+            $ret 0;
+        }
+        $var: int64 kind <- ERR_DB_OPERATIONAL;
+        $if (ef.state.len() == 5) { kind <- db_sqlstate_kind(ef.state[0:5]); }
+        $if (c.state == PG_STARTUP || c.state == PG_AUTH || c.state == PG_AUTH_OK) {
+            $var: int64 fk <- _pg_fail(c, kind, "", &ef.msg);
+            c.fail_state <- ef.state.clone();
+            $ret fk;
+        }
+        $var: uint64 ix <- _pg_cur(c);
+        $if (!c.done[ix].failed) {
+            c.done[ix].failed <- true;
+            c.done[ix].kind <- kind;
+            c.done[ix].sqlstate <- ef.state.clone();
+            c.done[ix].message <- ef.msg.clone();
+            c.done[ix].detail <- ef.detail.clone();
+            c.done[ix].hint <- ef.hint.clone();
+        }
+        $ret 0;
+    }
+    $if (t == 'S') {
+        $var: $list[uint8] nm <- [];
+        $var: uint64 p <- _pg_cstr(b, 0, n, &mut nm);
+        $if (p == XML_NONE_PG) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "malformed ParameterStatus"); }
+        $var: $list[uint8] vl <- [];
+        $if (_pg_cstr(b, p, n, &mut vl) == XML_NONE_PG) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "malformed ParameterStatus"); }
+        $var: uint64 q <- 0;
+        $while (q < c.param_names.len()) {
+            $if (xml_eq_lists_pg(&c.param_names[q], &nm)) { c.param_values[q] <- vl.clone(); $ret 0; }
+            q <- q + 1;
+        }
+        c.param_names.push(nm);
+        c.param_values.push(vl);
+        $ret 0;
+    }
+    $if (t == 'K') {
+        $if (n != 8) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "malformed BackendKeyData"); }
+        c.pid <- _pg_get32(b, 0);
+        c.secret <- _pg_get32(b, 4);
+        $ret 0;
+    }
+    $if (t == 'Z') {
+        $if (n != 1) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "malformed ReadyForQuery"); }
+        $if (b[0] != 'I' && b[0] != 'T' && b[0] != 'E') { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "bad transaction status"); }
+        c.txn_status <- b[0];
+        c.in_copy <- false;
+        $if (c.state == PG_AUTH_OK) { c.state <- PG_READY; $ret 0; }
+        $if (c.state != PG_BUSY || c.expect.len() == 0) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "ReadyForQuery without a query"); }
+        $var: uint64 kind <- c.expect[0];
+        $var: uint64 start <- c.starts[0];
+        c.expect.remove(0);
+        c.starts.remove(0);
+        c.cur <- XML_NONE_PG;
+        $if (kind == 1) {
+            # an internal statement (BEGIN, COMMIT, ROLLBACK): its error is kept, its results are dropped
+            $var: uint64 q <- start;
+            $while (q < c.done.len()) {
+                $if (c.done[q].failed) { c.internal_failed <- true; c.internal_kind <- c.done[q].kind; c.internal_message <- c.done[q].message.clone(); }
+                q <- q + 1;
+            }
+            $while (c.done.len() as uint64 > start) { c.done.pop(); }
+        }
+        $if (c.expect.len() == 0) { c.state <- PG_READY; }
+        $ret 0;
+    }
+    $if (c.state == PG_AUTH_OK || c.state == PG_STARTUP || c.state == PG_AUTH || c.state == PG_NEW) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "unexpected message during startup"); }
+    $if (t == 'A') {
+        $if (n < 6) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "malformed NotificationResponse"); }
+        $var: $list[uint8] ch <- [];
+        $var: uint64 p <- _pg_cstr(b, 4, n, &mut ch);
+        $if (p == XML_NONE_PG) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "malformed NotificationResponse"); }
+        $var: $list[uint8] pl <- [];
+        $if (_pg_cstr(b, p, n, &mut pl) == XML_NONE_PG) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "malformed NotificationResponse"); }
+        $if (c.notifications.len() < 1024) { c.notifications.push(PgNotification { pid: _pg_get32(b, 0), channel: ch, payload: pl }); } $else { c.notifications_lost <- c.notifications_lost + 1; }
+        $ret 0;
+    }
+    $if (t == '1' || t == '2' || t == '3' || t == 't' || t == 's') { $ret 0; }
+    $if (t == 'T') {
+        $if (n < 2) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "malformed RowDescription"); }
+        $var: uint64 nf <- _pg_get16(b, 0);
+        $var: uint64 ix <- _pg_cur(c);
+        $if (c.done[ix].has_desc) { _pg_new_result(c); ix <- c.cur; }
+        c.done[ix].has_desc <- true;
+        $var: uint64 p <- 2;
+        $var: uint64 f <- 0;
+        $while (f < nf) {
+            $var: $list[uint8] nm <- [];
+            p <- _pg_cstr(b, p, n, &mut nm);
+            $if (p == XML_NONE_PG || p + 18 > n) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "malformed RowDescription"); }
+            $var: int64 tl <- _pg_get16(b, p + 10) as int64;
+            $if (tl >= 32768) { tl <- tl - 65536; }
+            $var: int64 tm <- _pg_get32(b, p + 12) as int64;
+            $if (tm >= 2147483648) { tm <- tm - 4294967296; }
+            c.done[ix].cols.push(PgCol { name: nm, type_oid: _pg_get32(b, p + 6), type_len: tl, type_mod: tm, format: _pg_get16(b, p + 16) });
+            p <- p + 18;
+            f <- f + 1;
+        }
+        $if (p != n) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "malformed RowDescription"); }
+        $ret 0;
+    }
+    $if (t == 'D') {
+        $var: uint64 ix <- _pg_cur(c);
+        $if (!c.done[ix].has_desc || n < 2) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "DataRow without RowDescription"); }
+        $var: uint64 nc <- _pg_get16(b, 0);
+        $if (nc != c.done[ix].cols.len() as uint64) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "DataRow with the wrong number of columns"); }
+        $var: $list[PgCell] cells <- [];
+        $var: uint64 p <- 2;
+        $var: uint64 k <- 0;
+        $while (k < nc) {
+            $if (p + 4 > n) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "malformed DataRow"); }
+            $var: uint64 l <- _pg_get32(b, p);
+            p <- p + 4;
+            $if (l == 4294967295) { cells.push(PgCell { null: true, data: [] }); }
+            $else {
+                $if (l > n - p) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "malformed DataRow"); }
+                $var: $list[uint8] d <- [];
+                $var: uint64 q <- 0;
+                $while (q < l) { d.push(b[p + q]); q <- q + 1; }
+                cells.push(PgCell { null: false, data: d });
+                p <- p + l;
+            }
+            k <- k + 1;
+        }
+        $if (p != n) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "malformed DataRow"); }
+        c.done[ix].rows.push(PgRow { cells: cells });
+        $ret 0;
+    }
+    $if (t == 'C') {
+        $var: $list[uint8] tag <- [];
+        $if (_pg_cstr(b, 0, n, &mut tag) == XML_NONE_PG) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "malformed CommandComplete"); }
+        $var: uint64 ix <- _pg_cur(c);
+        c.done[ix].tag <- tag.clone();
+        # the row count is the last word of the tag when it is a number: INSERT 0 5, UPDATE 3, SELECT 2, MOVE, FETCH, COPY
+        $var: uint64 e <- tag.len() as uint64;
+        $var: uint64 s <- e;
+        $while (s > 0 && tag[s - 1] >= '0' && tag[s - 1] <= '9') { s <- s - 1; }
+        $if (s < e && s > 0 && tag[s - 1] == 32 && e - s <= 18) {
+            $var: uint64 v <- 0;
+            $var: uint64 q <- s;
+            $while (q < e) { v <- v * 10 + (tag[q] - '0') as uint64; q <- q + 1; }
+            c.done[ix].has_count <- true;
+            c.done[ix].rows_affected <- v;
+        }
+        c.cur <- XML_NONE_PG;
+        $ret 0;
+    }
+    $if (t == 'I') {
+        _pg_new_result(c);
+        c.done[c.cur].empty <- true;
+        c.cur <- XML_NONE_PG;
+        $ret 0;
+    }
+    $if (t == 'n') { $ret 0; }
+    $if (t == 'G') {
+        $var: uint64 ix <- _pg_cur(c);
+        c.done[ix].failed <- true; c.done[ix].kind <- ERR_DB_COPY_ABORTED; c.done[ix].message <- _pg_bytes("COPY is not supported");
+        c.in_copy <- true;
+        _pg_msg(&mut c.out, 'f', &_pg_bytes("COPY is not supported\0"));
+        $ret 0;
+    }
+    $if (t == 'H' || t == 'W') {
+        $var: uint64 ix <- _pg_cur(c);
+        c.done[ix].failed <- true; c.done[ix].kind <- ERR_DB_COPY_ABORTED; c.done[ix].message <- _pg_bytes("COPY is not supported");
+        c.in_copy <- true;
+        $ret 0;
+    }
+    $if ((t == 'd' || t == 'c') && c.in_copy) { $ret 0; }
+    $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "unknown message type from the server");
+}
+$fn: xml_eq_lists_pg(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# takes bytes read from the server; returns 0 or the error kind that ended the connection
+$fn: pg_feed(c: &mut PgConn, data: &$list[uint8]) -> int64 {
+    $if (c.state == PG_FAILED) { $ret c.fail_kind; }
+    $if (c.state == PG_CLOSED || c.state == PG_NEW) { $ret ERR_DB_PROGRAMMING; }
+    $var: uint64 i <- 0;
+    $while (i < data.len()) { c.inb.push(data[i]); i <- i + 1; }
+    $var: uint64 pos <- 0;
+    $while (c.state != PG_FAILED) {
+        $if (c.inb.len() as uint64 - pos < 5) { $break; }
+        $var: uint8 t <- c.inb[pos];
+        $var: uint64 len <- _pg_get32(&c.inb, pos + 1);
+        $if (len < 4 || len > PG_MAX_MESSAGE) { $ret _pg_fail_s(c, ERR_DB_PROTOCOL_VIOLATION, "bad message length"); }
+        $if (c.inb.len() as uint64 - pos < 1 + len) { $break; }
+        $var: $list[uint8] body <- [];
+        $var: uint64 q <- pos + 5;
+        $var: uint64 e <- pos + 1 + len;
+        $while (q < e) { body.push(c.inb[q]); q <- q + 1; }
+        pos <- e;
+        $var: int64 st <- _pg_message(c, t, &body);
+        $if (st != 0) { $break; }
+    }
+    $var: $list[uint8] rest <- [];
+    $var: uint64 q2 <- pos;
+    $while (q2 < c.inb.len()) { rest.push(c.inb[q2]); q2 <- q2 + 1; }
+    c.inb <- rest;
+    $if (c.state == PG_FAILED) { $ret c.fail_kind; }
+    $ret 0;
+}
+# ---------------------------------------------------------------- queries
+$fn: _pg_param_text(p: &PgParam, o: &mut $list[uint8]) -> void {
+    $if (p.kind == PGP_INT) {
+        $var: int64 v <- p.i;
+        $if (v < 0) { o.push('-'); }
+        $var: uint64 u <- v as uint64;
+        $if (v < 0) { u <- ((0 - (v + 1)) as uint64) + 1; }
+        $var: $list[uint8] d <- [];
+        $if (u == 0) { d.push('0'); }
+        $while (u > 0) { d.push('0' + (u % 10) as uint8); u <- u // 10; }
+        $var: uint64 k <- d.len() as uint64;
+        $while (k > 0) { k <- k - 1; o.push(d[k]); }
+    } $elif (p.kind == PGP_BOOL) { $if (p.i != 0) { o.push('t'); } $else { o.push('f'); } }
+    $elif (p.kind == PGP_BYTES) { o.push(92); o.push('x'); _pg_put_b(o, &_pg_hex(&p.s)); }
+    $else { _pg_put_b(o, &p.s); }
+}
+$fn: _pg_send(c: &mut PgConn, sql: &$list[uint8], params: &$list[PgParam], kind: uint64) -> int64 {
+    $if (_pg_has_nul(sql)) { $ret ERR_DB_PROGRAMMING; }
+    $if (params.len() > 65535) { $ret ERR_DB_PROGRAMMING; }
+    $var: uint64 pi <- 0;
+    $while (pi < params.len()) {
+        $if (params[pi].kind == PGP_TEXT && _pg_has_nul(&params[pi].s)) { $ret ERR_DB_DATA; }
+        pi <- pi + 1;
+    }
+    $if (params.len() == 0) {
+        $var: $list[uint8] b <- sql.clone();
+        b.push(0);
+        _pg_msg(&mut c.out, 'Q', &b);
+    } $else {
+        $var: $list[uint8] p <- [];
+        p.push(0);
+        _pg_put_b(&mut p, sql);
+        p.push(0);
+        _pg_put16(&mut p, 0);
+        _pg_msg(&mut c.out, 'P', &p);
+        $var: $list[uint8] b <- [];
+        b.push(0); b.push(0);
+        _pg_put16(&mut b, 0);
+        _pg_put16(&mut b, params.len() as uint64);
+        $var: uint64 k <- 0;
+        $while (k < params.len()) {
+            $if (params[k].kind == PGP_NULL) { _pg_put32(&mut b, 4294967295); }
+            $else {
+                $var: $list[uint8] t <- [];
+                _pg_param_text(&params[k], &mut t);
+                _pg_put32(&mut b, t.len() as uint64);
+                _pg_put_b(&mut b, &t);
+            }
+            k <- k + 1;
+        }
+        _pg_put16(&mut b, 0);
+        _pg_msg(&mut c.out, 'B', &b);
+        _pg_msg(&mut c.out, 'D', &_pg_bytes("P\0"));
+        $var: $list[uint8] e <- [];
+        e.push(0);
+        _pg_put32(&mut e, 0);
+        _pg_msg(&mut c.out, 'E', &e);
+        _pg_msg(&mut c.out, 'S', &[]);
+    }
+    c.expect.push(kind);
+    c.starts.push(c.done.len() as uint64);
+    c.state <- PG_BUSY;
+    c.queries <- c.queries + 1;
+    $ret 0;
+}
+$fn: _pg_is_control(sql: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < sql.len() && (sql[i] == 32 || sql[i] == 9 || sql[i] == 10 || sql[i] == 13)) { i <- i + 1; }
+    $var: $list[uint8] w <- [];
+    $while (i < sql.len() && ((sql[i] | 32) >= 'a' && (sql[i] | 32) <= 'z') && w.len() < 12) { w.push(sql[i] | 32); i <- i + 1; }
+    $ret xml_eq_pg(&w, "begin") || xml_eq_pg(&w, "start") || xml_eq_pg(&w, "commit") || xml_eq_pg(&w, "rollback") || xml_eq_pg(&w, "end") || xml_eq_pg(&w, "abort") || xml_eq_pg(&w, "savepoint") || xml_eq_pg(&w, "release");
+}
+# the results of the previous query are dropped; with autocommit off a transaction is started in front of the first statement
+$fn: pg_execute(c: &mut PgConn, cur: &mut PgCursor, sql: &$list[uint8], params: &$list[PgParam]) -> int64 {
+    $if (c.state != PG_READY) { $ret ERR_DB_PROGRAMMING; }
+    $if (cur.closed) { $ret ERR_DB_CURSOR_CLOSED; }
+    c.done <- [];
+    c.cur <- XML_NONE_PG;
+    c.internal_failed <- false;
+    cur.set <- 0;
+    cur.pos <- 0;
+    $if (!c.autocommit && c.txn_status == 'I' && !_pg_is_control(sql)) {
+        $var: int64 s <- _pg_send(c, &_pg_bytes("BEGIN"), &[], 1);
+        $if (s != 0) { $ret s; }
+    }
+    $ret _pg_send(c, sql, params, 0);
+}
+$fn: pg_commit(c: &mut PgConn) -> int64 {
+    $if (c.state != PG_READY) { $ret ERR_DB_PROGRAMMING; }
+    $if (c.txn_status == 'I') { $ret 0; }
+    c.internal_failed <- false;
+    c.done <- [];
+    $ret _pg_send(c, &_pg_bytes("COMMIT"), &[], 1);
+}
+$fn: pg_rollback(c: &mut PgConn) -> int64 {
+    $if (c.state != PG_READY) { $ret ERR_DB_PROGRAMMING; }
+    $if (c.txn_status == 'I') { $ret 0; }
+    c.internal_failed <- false;
+    c.done <- [];
+    $ret _pg_send(c, &_pg_bytes("ROLLBACK"), &[], 1);
+}
+$fn: pg_close(c: &mut PgConn) -> void {
+    $if (c.state == PG_CLOSED) { $ret; }
+    $if (c.state != PG_FAILED && c.state != PG_NEW) { _pg_msg(&mut c.out, 'X', &[]); }
+    c.state <- PG_CLOSED;
+}
+$fn: pg_cursor() -> PgCursor { $ret PgCursor { set: 0, pos: 0, arraysize: 1, closed: false }; }
+# ---------------------------------------------------------------- reading results (valid when the connection is READY again)
+$fn: pg_result_count(c: &PgConn) -> uint64 { $ret c.done.len() as uint64; }
+$fn: pg_failed(c: &PgConn, cur: &PgCursor) -> bool { $ret cur.set < c.done.len() && c.done[cur.set].failed; }
+$fn: pg_error_kind(c: &PgConn, cur: &PgCursor) -> int64 { $if (cur.set < c.done.len() && c.done[cur.set].failed) { $ret c.done[cur.set].kind; } $ret 0; }
+# rows affected by the statement of the cursor's result, or -1 when unknown (PEP 249 rowcount)
+$fn: pg_rowcount(c: &PgConn, cur: &PgCursor) -> int64 {
+    $if (cur.set >= c.done.len() || c.done[cur.set].failed) { $ret 0 - 1; }
+    $if (c.done[cur.set].has_desc) { $ret c.done[cur.set].rows.len() as int64; }
+    $if (c.done[cur.set].has_count) { $ret c.done[cur.set].rows_affected as int64; }
+    $ret 0 - 1;
+}
+$fn: pg_has_rows(c: &PgConn, cur: &PgCursor) -> bool { $ret cur.set < c.done.len() && !c.done[cur.set].failed && c.done[cur.set].has_desc; }
+$fn: pg_column_count(c: &PgConn, cur: &PgCursor) -> uint64 { $if (pg_has_rows(c, cur)) { $ret c.done[cur.set].cols.len() as uint64; } $ret 0; }
+$fn: pg_column_name(c: &PgConn, cur: &PgCursor, i: uint64) -> $list[uint8] { $ret c.done[cur.set].cols[i].name.clone(); }
+$fn: pg_column_type(c: &PgConn, cur: &PgCursor, i: uint64) -> uint64 { $ret c.done[cur.set].cols[i].type_oid; }
+$fn: pg_row_count_available(c: &PgConn, cur: &PgCursor) -> uint64 { $if (pg_has_rows(c, cur) && cur.pos < c.done[cur.set].rows.len() as uint64) { $ret c.done[cur.set].rows.len() as uint64 - cur.pos; } $ret 0; }
+# the cell of the next row, advancing only when the whole row was read with pg_next_row
+$fn: pg_next_row(c: &PgConn, cur: &mut PgCursor) -> bool {
+    $if (!pg_has_rows(c, cur) || cur.pos >= c.done[cur.set].rows.len() as uint64) { $ret false; }
+    cur.pos <- cur.pos + 1;
+    $ret true;
+}
+# the cell of the row that pg_next_row last returned
+$fn: pg_cell(c: &PgConn, cur: &PgCursor, col: uint64) -> PgCell {
+    $var: uint64 r <- cur.pos - 1;
+    $if (!c.done[cur.set].rows[r].cells[col].null) { $ret PgCell { null: false, data: c.done[cur.set].rows[r].cells[col].data.clone() }; }
+    $ret PgCell { null: true, data: [] };
+}
+# the next result of a multi-statement query
+$fn: pg_nextset(c: &PgConn, cur: &mut PgCursor) -> bool {
+    $if (cur.set + 1 >= c.done.len() as uint64) { $ret false; }
+    cur.set <- cur.set + 1;
+    cur.pos <- 0;
+    $ret true;
+}
+$struct: PgInt { bool ok; int64 v; }
+$fn: pg_cell_int(cell: &PgCell) -> PgInt {
+    $if (cell.null || cell.data.len() == 0 || cell.data.len() > 20) { $ret PgInt { ok: false, v: 0 }; }
+    $var: bool neg <- cell.data[0] == '-';
+    $var: uint64 i <- 0;
+    $if (neg || cell.data[0] == '+') { i <- 1; }
+    $if (i >= cell.data.len() as uint64) { $ret PgInt { ok: false, v: 0 }; }
+    $var: uint64 v <- 0;
+    $while (i < cell.data.len() as uint64) {
+        $if (cell.data[i] < '0' || cell.data[i] > '9') { $ret PgInt { ok: false, v: 0 }; }
+        $var: uint64 d <- (cell.data[i] - '0') as uint64;
+        $if (v > (18446744073709551615 - d) // 10) { $ret PgInt { ok: false, v: 0 }; }
+        v <- v * 10 + d;
+        i <- i + 1;
+    }
+    $if (neg) {
+        $if (v > 9223372036854775808) { $ret PgInt { ok: false, v: 0 }; }
+        $if (v == 0) { $ret PgInt { ok: true, v: 0 }; }
+        $var: int64 m <- (v - 1) as int64;
+        $ret PgInt { ok: true, v: (0 - m) - 1 };
+    }
+    $if (v > 9223372036854775807) { $ret PgInt { ok: false, v: 0 }; }
+    $ret PgInt { ok: true, v: v as int64 };
+}
+$struct: PgBool { bool ok; bool v; }
+$fn: pg_cell_bool(cell: &PgCell) -> PgBool {
+    $if (cell.null || cell.data.len() != 1) { $ret PgBool { ok: false, v: false }; }
+    $if (cell.data[0] == 't') { $ret PgBool { ok: true, v: true }; }
+    $if (cell.data[0] == 'f') { $ret PgBool { ok: true, v: false }; }
+    $ret PgBool { ok: false, v: false };
+}
+$struct: PgBytes { bool ok; $list[uint8] v; }
+# bytea in hex form (\x...) or in the old escape form
+$fn: pg_cell_bytes(cell: &PgCell) -> PgBytes {
+    $var: PgBytes bad <- PgBytes { ok: false, v: [] };
+    $if (cell.null) { $ret bad; }
+    $var: PgBytes r <- PgBytes { ok: true, v: [] };
+    $var: uint64 n <- cell.data.len() as uint64;
+    $if (n >= 2 && cell.data[0] == 92 && cell.data[1] == 'x') {
+        $if ((n - 2) % 2 != 0) { $ret bad; }
+        $var: uint64 i <- 2;
+        $while (i < n) {
+            $var: int64 h <- _pg_hexval(cell.data[i]);
+            $var: int64 l <- _pg_hexval(cell.data[i + 1]);
+            $if (h < 0 || l < 0) { $ret bad; }
+            r.v.push((h * 16 + l) as uint8);
+            i <- i + 2;
+        }
+        $ret r;
+    }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (cell.data[i] != 92) { r.v.push(cell.data[i]); i <- i + 1; }
+        $elif (i + 1 < n && cell.data[i + 1] == 92) { r.v.push(92); i <- i + 2; }
+        $elif (i + 3 < n && cell.data[i + 1] >= '0' && cell.data[i + 1] <= '3' && cell.data[i + 2] >= '0' && cell.data[i + 2] <= '7' && cell.data[i + 3] >= '0' && cell.data[i + 3] <= '7') {
+            r.v.push((((cell.data[i + 1] - '0') as uint64) * 64 + ((cell.data[i + 2] - '0') as uint64) * 8 + ((cell.data[i + 3] - '0') as uint64)) as uint8);
+            i <- i + 4;
+        } $else { $ret bad; }
+    }
+    $ret r;
+}
+$fn: _pg_hexval(c: uint8) -> int64 {
+    $if (c >= '0' && c <= '9') { $ret (c - '0') as int64; }
+    $if ((c | 32) >= 'a' && (c | 32) <= 'f') { $ret ((c | 32) - 'a') as int64 + 10; }
+    $ret 0 - 1;
+}
+$export: $all;
