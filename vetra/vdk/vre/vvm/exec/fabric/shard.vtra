@@ -1,0 +1,39 @@
+$lang: 6;
+# shard: what a program that the job host runs as one of several shards (scatter) needs to take its own part of the work.
+#
+# The host gives every shard VETRA_SHARD (its number, from zero), VETRA_SHARDS (how many), VETRA_GROUP and VETRA_DEVICE (kind:index). Shards are shared over the
+# devices by their weights, so a device that weighs twice as much gets twice as many shards and so twice as much of the range: a program that cuts its range
+# with shard_range spreads over the devices in proportion without knowing them. The parts tile the range exactly: no item is left out or taken twice.
+$unsafe $fn: shard_text(ptr envp, ptr key) -> ptr {
+    $var: int64 i <- 0;
+    $while (load_i64(envp + i * 8) != 0) {
+        $var: ptr e <- load_i64(envp + i * 8) as ptr;
+        $var: int64 k <- 0;
+        $while (load_u8(key + k) != 0 && load_u8(e + k) == load_u8(key + k)) { k <- k + 1; }
+        $if (load_u8(key + k) == 0) { $ret e + k; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+# the number that the variable key (written with its "=") holds, or fallback when it is not there or is not a number
+$unsafe $fn: shard_number(ptr envp, ptr key, int64 fallback) -> int64 {
+    $var: ptr t <- shard_text(envp, key);
+    $if (t as int64 == 0 || load_u8(t) < 48 || load_u8(t) > 57) { $ret fallback; }
+    $var: int64 v <- 0;
+    $var: int64 n <- 0;
+    $while (load_u8(t + n) >= 48 && load_u8(t + n) <= 57 && n < 15) { v <- v * 10 + (load_u8(t + n) as int64) - 48; n <- n + 1; }
+    $ret v;
+}
+$unsafe $fn: shard_index(ptr envp) -> int64 { $ret shard_number(envp, "VETRA_SHARD=", 0); }
+$unsafe $fn: shard_count(ptr envp) -> int64 {
+    $var: int64 n <- shard_number(envp, "VETRA_SHARDS=", 1);
+    $if (n < 1) { $ret 1; }
+    $ret n;
+}
+# the first item of shard number shard, of shards parts of total items; the end of the part is the start of the next
+$fn: shard_start(int64 total, int64 shards, int64 shard) -> int64 {
+    $if (shards < 1 || shard <= 0) { $ret 0; }
+    $if (shard >= shards) { $ret total; }
+    $ret total * shard // shards;
+}
+$fn: shard_end(int64 total, int64 shards, int64 shard) -> int64 { $ret shard_start(total, shards, shard + 1); }

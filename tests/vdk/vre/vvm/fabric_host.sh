@@ -16,16 +16,68 @@ trap 'rm -rf "$W"' EXIT
 export XDG_CACHE_HOME=$W/cache HOME=$W
 pass=0; fail=0
 . "$ROOT/tests/progress.sh"
-progress_start "fabric host" 17
+progress_start "fabric host" 21
 if [ -z "$HOST" ]; then
   HOST=$W/job_host
   sh "$NATIVE" --privilege=off "$ROOT/vetra/vdk/vre/vvm/exec/kernel_host/main.vtra" -o "$HOST" >"$W/log" 2>&1 || { cat "$W/log"; exit 1; }
 fi
-build() { printf '$lang: 6;\n%s\n' "$2" > "$W/$1.vtra"; sh "$NATIVE" --emit-vbf "$W/$1.vbf" "$W/$1.vtra" -o "$W/$1" >"$W/log" 2>&1 || { cat "$W/log"; exit 1; }; }
+build() { printf '$lang: 6;\n%s\n' "$2" > "$W/$1.vtra"; sh "$NATIVE" --privilege=off --emit-vbf "$W/$1.vbf" "$W/$1.vtra" -o "$W/$1" >"$W/log" 2>&1 || { cat "$W/log"; exit 1; }; }
 build good '$fn: main(int64 argc, ptr argv) -> int64 { $ret 0; }'
 build bad '$fn: main(int64 argc, ptr argv) -> int64 { $ret 7; }'
 build slow '$fn: main(int64 argc, ptr argv) -> int64 { $var: int64 i <- 0; $while (i < 300000000) { i <- i + 1; } $ret 0; }'
 G=$W/good.vbf; B=$W/bad.vbf; S=$W/slow.vbf
+build calls '$unsafe $fn: main(int64 argc, ptr argv) -> int64 { $ret $sys_call(39); }'
+C=$W/calls.vbf
+sh "$NATIVE" --privilege=off "$ROOT/vetra/vdk/vre/vvm/exec/fabric/launchers/cuda.vtra" -o "$W/cuda_launcher" >"$W/log" 2>&1 || { cat "$W/log"; exit 1; }
+export VETRA_PBC=$PBC
+cat > "$W/ranges.vtra" <<EOT
+\$lang: 6;
+\$import: $ROOT/vetra/vdk/vre/vvm/exec/fabric/shard::*;
+\$unsafe \$fn: put(ptr buf, int64 at, int64 v) -> int64 {
+    \$var: Arr[uint8:24] d;
+    \$var: int64 n <- fab_number_text((&d) as ptr, v);
+    \$var: int64 i <- 0;
+    \$while (i < n) { store_u8(buf + at + i, d[i]); i <- i + 1; }
+    \$ret at + n;
+}
+\$unsafe \$fn: main(int64 argc, ptr argv) -> int64 {
+    \$var: ptr envp <- argv + (argc + 1) * 8;
+    \$var: int64 total <- 1000;
+    \$var: int64 i <- shard_index(envp);
+    \$var: int64 n <- shard_count(envp);
+    \$var: Arr[uint8:64] name;
+    \$var: int64 at <- 0;
+    \$var: ptr base <- "range.";
+    \$while (load_u8(base + at) != 0) { name[at] <- load_u8(base + at); at <- at + 1; }
+    at <- put((&name) as ptr, at, i);
+    name[at] <- 0;
+    \$var: Arr[uint8:64] text;
+    \$var: int64 t <- put((&text) as ptr, 0, shard_start(total, n, i));
+    text[t] <- 32; t <- t + 1;
+    t <- put((&text) as ptr, t, shard_end(total, n, i));
+    text[t] <- 10; t <- t + 1;
+    \$var: int64 fd <- \$sys_call(2, (&name) as ptr, 577, 420);
+    \$if (fd < 0) { \$ret 3; }
+    \$sys_call(1, fd, (&text) as ptr, t);
+    \$sys_call(3, fd);
+    \$ret 0;
+}
+EOT
+sed -i 's/fab_number_text/shard_put_number/' "$W/ranges.vtra"
+cat >> "$W/ranges.vtra" <<'EOT'
+$unsafe $fn: shard_put_number(ptr dst, int64 v) -> int64 {
+    $var: Arr[uint8:24] digits;
+    $var: int64 at <- 23;
+    $var: int64 rest <- v;
+    $loop { digits[at] <- (48 + rest % 10) as uint8; rest <- rest // 10; at <- at - 1; $if (rest == 0) { $break; } }
+    $var: int64 n <- 23 - at;
+    $var: int64 i <- 0;
+    $while (i < n) { store_u8(dst + i, digits[at + 1 + i]); i <- i + 1; }
+    $ret n;
+}
+EOT
+sh "$NATIVE" --privilege=off --emit-vbf "$W/ranges.vbf" "$W/ranges.vtra" -o "$W/ranges" >"$W/log" 2>&1 || { cat "$W/log"; exit 1; }
+R=$W/ranges.vbf
 
 # the host: four cores on two nodes, two GPUs (the second twice as heavy), a TPU that nothing can launch, a virtual video card that is no device
 H=$W/host
@@ -158,6 +210,28 @@ printf 'device npu 1 %s 100 %s\n' "$((size * 3 / 2))" "$W/launch.sh" > "$H/etc/v
 run "run on npu $S\nrun on npu $S\nstop\n"
 first_end=$(grep -n '^job 1 status 0' "$W/out" | cut -d: -f1); second_place=$(grep -n '^place 2 ' "$W/out" | cut -d: -f1)
 if [ "$refused" = 1 ] && [ "$got" = 0 ] && [ -n "$first_end" ] && [ -n "$second_place" ] && [ "$second_place" -gt "$first_end" ] && grep -q '^job 2 status 0' "$W/out"; then ok; else bad_ device_memory "refused=$refused status $got first_end=$first_end second_place=$second_place" "$(cat "$W/out")"; fi
+
+progress_step cuda_launcher_without_driver
+printf 'bind gpu 0 %s\nbind gpu 1 %s\n' "$W/cuda_launcher" "$W/launch.sh" > "$H/etc/vetra/fabric.devices"
+run "run on gpu:0 $G\nrun on gpu:1 $G\nstop\n"
+if [ "$got" = 1 ] && grep -q '^place 1 gpu:0' "$W/out" && grep -q '^job 1 status 81' "$W/out" && grep -q '^job 2 status 0' "$W/out" && grep -q 'CUDA driver or the device is not there' "$W/err"; then ok; else bad_ cuda_without_driver "status $got" "$(cat "$W/out")" "$(cat "$W/err")"; fi
+
+progress_step cuda_launcher_refuses_system_calls
+run "run on gpu:0 $C\nstop\n"
+if [ "$got" = 1 ] && grep -q '^job 1 status 90' "$W/out" && grep -q 'host system call' "$W/err" && grep -q 'cannot be turned into PTX' "$W/err"; then ok; else bad_ cuda_refuses_calls "status $got" "$(cat "$W/out")" "$(cat "$W/err")"; fi
+
+progress_step one_program_spread_over_devices
+printf 'bind gpu 0 %s\nbind gpu 1 %s\nweight gpu 0 30\nweight gpu 1 60\n' "$W/launch.sh" "$W/launch.sh" > "$H/etc/vetra/fabric.devices"
+mkdir -p "$W/ranges_out"; rm -f "$W/ranges_out"/range.*
+cd "$W/ranges_out"; run "scatter 13 on any $R\nstop\n"; cd "$ROOT"
+cat "$W/ranges_out"/range.* 2>/dev/null | sort -n > "$W/ranges_all"
+files=$(ls "$W/ranges_out" | grep -c '^range\.')
+tiles=$(awk 'BEGIN{e=0;ok=1} {if ($1!=e) ok=0; e=$2} END{print (ok && e==1000) ? "yes" : "no"}' "$W/ranges_all")
+if [ "$got" = 0 ] && [ "$files" = 13 ] && [ "$tiles" = yes ] && grep -q '^group 1 shards 13 status 0' "$W/out"; then ok; else bad_ one_program_spread "status $got files=$files tiles=$tiles" "$(cat "$W/ranges_all")" "$(cat "$W/out")"; fi
+
+progress_step spread_follows_the_weights
+g0=$(grep -c '^place [0-9]* gpu:0' "$W/out"); g1=$(grep -c '^place [0-9]* gpu:1' "$W/out"); cp=$(grep -c '^place [0-9]* cpu:' "$W/out")
+if [ "$((g0 + g1 + cp))" = 13 ] && [ "$g1" -gt "$g0" ] && [ "$cp" -ge 1 ]; then ok; else bad_ spread_follows_weights "gpu0=$g0 gpu1=$g1 cpu=$cp"; fi
 
 echo "fabric host: passed $pass, failed $fail"
 [ "$fail" = 0 ]
