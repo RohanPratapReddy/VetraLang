@@ -1,0 +1,55 @@
+$lang: 6;
+# import_boundary: graph from sources, the three contract types, ignored imports and the report; expected texts are those of import-linter / grimp on the same package (route order normalised).
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/code_quality/import_boundary/api;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$fn: w(s: str) -> $list[uint8] { $var: $list[uint8] t <- []; $var: uint64 i <- 0; $while (i < s.len) { t.push(s[i]); i <- i + 1; } $ret t; }
+$fn: eq(a: &$list[uint8], b: &$list[uint8]) -> bool { $if (a.len() != b.len()) { $ret false; } $var: uint64 i <- 0; $while (i < a.len() as uint64) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; } $ret true; }
+$fn: main() -> int64 {
+    $var: $list[$list[uint8]] names <- [];
+    $var: $list[$list[uint8]] srcs <- [];
+    $var: uint64 bad <- 0;
+    names.push(w("pkg/__init__.py")); srcs.push(w(""));
+    names.push(w("pkg/a/__init__.py")); srcs.push(w("\n"));
+    names.push(w("pkg/a/x.py")); srcs.push(w("from pkg.a import x\nimport pkg.d.z\nfrom pkg.c.y import something\n"));
+    names.push(w("pkg/a/y.py")); srcs.push(w("import pkg.c.x\n"));
+    names.push(w("pkg/a/z.py")); srcs.push(w("from pkg.c.x import something\n"));
+    names.push(w("pkg/b/__init__.py")); srcs.push(w("from pkg import b\n"));
+    names.push(w("pkg/b/x.py")); srcs.push(w("import pkg.b.y\nfrom pkg.d.y import something\nfrom pkg.c.y import something\n"));
+    names.push(w("pkg/b/y.py")); srcs.push(w("\n"));
+    names.push(w("pkg/c/__init__.py")); srcs.push(w("from pkg import d\n"));
+    names.push(w("pkg/c/x.py")); srcs.push(w("from pkg.c import x\nfrom pkg.d import x\n"));
+    names.push(w("pkg/c/y.py")); srcs.push(w("from pkg.a.x import something\n"));
+    names.push(w("pkg/d/__init__.py")); srcs.push(w("\n"));
+    names.push(w("pkg/d/x.py")); srcs.push(w("\n"));
+    names.push(w("pkg/d/y.py")); srcs.push(w("\n"));
+    names.push(w("pkg/d/z.py")); srcs.push(w("import pkg.b.x\nfrom pkg.d import y\nfrom pkg.a.z import something\n"));
+    {
+        $var: $list[uint8] out <- [];
+        $var: $list[uint8] errs <- [];
+        $var: uint64 ex <- 9;
+        $var: $list[uint8] cfg <- w("[importlinter]\nroot_package = pkg\n\n[importlinter:contract:1]\nname = C\ntype = layers\nlayers =\n    pkg.a\n    pkg.b | pkg.c\n    pkg.d\n");
+        import_boundary_main(&names, &srcs, &cfg, &mut out, &mut errs, &mut ex);
+        $var: $list[uint8] want <- w("---------\nContracts\n---------\n\nAnalyzed 15 files, 16 dependencies.\n-----------------------------------\n\nC BROKEN\n\nContracts: 0 kept, 1 broken.\n\n\n----------------\nBroken contracts\n----------------\n\nC\n-\n\npkg.b is not allowed to import pkg.c:\n\n- pkg.b.x -> pkg.c.y (l.3)\n\n\npkg.c is not allowed to import pkg.a:\n\n- pkg.c.y -> pkg.a.x (l.1)\n\n\npkg.d is not allowed to import pkg.a:\n\n- pkg.d.z -> pkg.a.z (l.3)\n\n\npkg.d is not allowed to import pkg.b:\n\n- pkg.d.z -> pkg.b.x (l.1)\n\n\n");
+        $if (!eq(&out, &want) || ex != 1) { say("layers: differs\n"); bad <- bad + 1; }
+    }
+    {
+        $var: $list[uint8] out <- [];
+        $var: $list[uint8] errs <- [];
+        $var: uint64 ex <- 9;
+        $var: $list[uint8] cfg <- w("[importlinter]\nroot_package = pkg\n\n[importlinter:contract:1]\nname = C\ntype = independence\nmodules =\n    pkg.a\n    pkg.b\n    pkg.d\n");
+        import_boundary_main(&names, &srcs, &cfg, &mut out, &mut errs, &mut ex);
+        $var: $list[uint8] want <- w("---------\nContracts\n---------\n\nAnalyzed 15 files, 16 dependencies.\n-----------------------------------\n\nC BROKEN\n\nContracts: 0 kept, 1 broken.\n\n\n----------------\nBroken contracts\n----------------\n\nC\n-\n\npkg.a is not allowed to import pkg.d:\n\n- pkg.a.x -> pkg.d.z (l.2)\n\n- pkg.a.y (l.1)\n  & pkg.a.z -> pkg.c.x (l.1)\n  pkg.c.x -> pkg.d.x (l.2)\n\n\npkg.b is not allowed to import pkg.a:\n\n- pkg.b.x -> pkg.c.y (l.3)\n  pkg.c.y -> pkg.a.x (l.1)\n\n\npkg.b is not allowed to import pkg.d:\n\n- pkg.b.x -> pkg.d.y (l.2)\n\n\npkg.d is not allowed to import pkg.a:\n\n- pkg.d.z -> pkg.a.z (l.3)\n\n\npkg.d is not allowed to import pkg.b:\n\n- pkg.d.z -> pkg.b.x (l.1)\n\n\n");
+        $if (!eq(&out, &want) || ex != 1) { say("ind: differs\n"); bad <- bad + 1; }
+    }
+    {
+        $var: $list[uint8] out <- [];
+        $var: $list[uint8] errs <- [];
+        $var: uint64 ex <- 9;
+        $var: $list[uint8] cfg <- w("[importlinter]\nroot_package = pkg\n\n[importlinter:contract:1]\nname = C\ntype = forbidden\nsource_modules =\n    pkg.a\nforbidden_modules =\n    pkg.c\nignored_imports =\n    pkg.a.x -> pkg.c.y\n");
+        import_boundary_main(&names, &srcs, &cfg, &mut out, &mut errs, &mut ex);
+        $var: $list[uint8] want <- w("---------\nContracts\n---------\n\nAnalyzed 15 files, 16 dependencies.\n-----------------------------------\n\nC BROKEN (1 ignored import)\n\nContracts: 0 kept, 1 broken.\n\n\n----------------\nBroken contracts\n----------------\n\nC\n-\n\npkg.a is not allowed to import pkg.c:\n\n-   pkg.a.x -> pkg.d.z (l.2)\n    pkg.d.z -> pkg.b.x (l.1)\n    pkg.b.x -> pkg.c.y (l.3)\n\n-   pkg.a.y -> pkg.c.x (l.1)\n\n-   pkg.a.z -> pkg.c.x (l.1)\n\n\n");
+        $if (!eq(&out, &want) || ex != 1) { say("forb: differs\n"); bad <- bad + 1; }
+    }
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}

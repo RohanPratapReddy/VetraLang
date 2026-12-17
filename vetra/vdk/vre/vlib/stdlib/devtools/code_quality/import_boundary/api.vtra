@@ -1,0 +1,777 @@
+$lang: 6;
+# import_boundary_api.vtra : the import graph, the contracts and the report of import-linter / grimp (doc sections 1-3) over sources the caller has read.
+#   import_boundary_build_graph(names, sources, roots, &graph)         module names from the file names (pkg/a/__init__.py -> pkg.a, pkg/a/x.py -> pkg.a.x), one edge per
+#                                                                     (importer, imported) pair with the line numbers of the import statements (grimp rules: an imported
+#                                                                     name that is a module is the edge target, else the module that holds it; relative imports resolved)
+#   import_boundary_parse_config(text, &config)                       `.importlinter` / setup.cfg INI: [importlinter] root_package(s), [importlinter:contract:ID]
+#   import_boundary_check(&graph, &config, &report)                   forbidden (source_modules, forbidden_modules, allow_indirect_imports, ignore_imports),
+#                                                                     layers (layers with `|` siblings and (optional) layers, containers, ignore_imports),
+#                                                                     independence (modules, ignore_imports)
+#   import_boundary_render(&report, &out)                             the text of lint-imports without its banner
+#   import_boundary_main(names, sources, config_text, &out, &exit)    exit 0 all kept, 1 broken or invalid configuration
+#   Not covered: custom contract types, exhaustive layers, allowed_imports, as_packages = false, external packages, the grouped `&` routes that grimp prints when several
+#   chains share their first or last link (here every chain is listed on its own).
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../../source_parsing/syntax_tree/api;
+$import: ../unused_find/scan;
+$import: ./errors;
+$import: ./logic;
+
+$struct: IbGraph {
+    $list[$list[uint8]] mods;
+    $list[uint64] esrc; $list[uint64] edst; $list[$list[uint64]] elines; $list[$list[uint64]] adj;
+    uint64 files;
+}
+$struct: IbContract { $list[uint8] id; $list[uint8] name; uint64 type; $list[$list[uint8]] a; $list[$list[uint8]] b; $list[$list[uint8]] ignore; $list[$list[uint8]] containers; bool indirect_ok; uint64 alert; bool warn; }
+$struct: IbConfig { $list[$list[uint8]] roots; $list[IbContract] contracts; }
+$struct: IbRoute { $list[uint64] heads; $list[uint64] middle; $list[uint64] tails; }
+$struct: IbBroken { $list[uint8] importer; $list[uint8] imported; $list[IbRoute] routes; }
+$struct: IbResult { uint64 contract; bool kept; uint64 ignored; $list[IbBroken] broken; }
+$struct: IbReport { uint64 files; uint64 deps; $list[IbResult] results; }
+
+$fn: _ib_mod(g: &IbGraph, name: &$list[uint8]) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < g.mods.len() as uint64) { $if (_uf_same(&g.mods[i], name)) { $ret i; } i <- i + 1; }
+    $ret PY_NIL;
+}
+$fn: _ib_add_mod(g: &mut IbGraph, name: &$list[uint8]) -> uint64 {
+    $var: uint64 m <- _ib_mod(g, name);
+    $if (m != PY_NIL) { $ret m; }
+    g.mods.push(_uf_copy(name));
+    g.adj.push([]);
+    $ret g.mods.len() as uint64 - 1;
+}
+$fn: _ib_add_edge(g: &mut IbGraph, s: uint64, d: uint64, line: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < g.adj[s].len() as uint64) {
+        $var: uint64 e <- g.adj[s][i];
+        $if (g.edst[e] == d) {
+            $var: uint64 j <- 0;
+            $while (j < g.elines[e].len() as uint64) { $if (g.elines[e][j] == line) { $ret; } j <- j + 1; }
+            g.elines[e].push(line);
+            $ret;
+        }
+        i <- i + 1;
+    }
+    g.esrc.push(s); g.edst.push(d); g.elines.push([line]);
+    g.adj[s].push(g.esrc.len() as uint64 - 1);
+}
+# pkg/a/x.py -> pkg.a.x, pkg/a/__init__.py -> pkg.a ; false when the file is not a module below a root
+$fn: _ib_modname(file: &$list[uint8], out: &mut $list[uint8], is_pkg: &mut bool) -> bool {
+    $var: $list[uint8] t <- [];
+    $var: uint64 n <- file.len() as uint64;
+    $if (n < 3 || !_uf_ends(file, ".py")) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i + 3 < n) { $if ((*file)[i] == '/') { t.push('.'); } $else { t.push((*file)[i]); } i <- i + 1; }
+    $if (_uf_ends(&t, ".__init__")) { $var: uint64 k <- 0; $var: $list[uint8] u <- []; $while (k + 9 < t.len() as uint64) { u.push(t[k]); k <- k + 1; } *out <- u; *is_pkg <- true; $ret true; }
+    $if (_uf_eq(&t, "__init__")) { $ret false; }
+    *out <- t;
+    *is_pkg <- false;
+    $ret true;
+}
+$fn: _ib_parent(m: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 cut <- 0;
+    $var: uint64 i <- 0;
+    $while (i < m.len() as uint64) { $if ((*m)[i] == '.') { cut <- i; } i <- i + 1; }
+    $var: $list[uint8] o <- [];
+    i <- 0;
+    $while (i < cut) { o.push((*m)[i]); i <- i + 1; }
+    $ret o;
+}
+# the module (or the longest module prefix) that a dotted import names; PY_NIL when none is internal
+$fn: _ib_resolve(g: &IbGraph, dotted: &$list[uint8]) -> uint64 {
+    $var: $list[uint8] cur <- _uf_copy(dotted);
+    $while (cur.len() > 0) {
+        $var: uint64 m <- _ib_mod(g, &cur);
+        $if (m != PY_NIL) { $ret m; }
+        cur <- _ib_parent(&cur);
+    }
+    $ret PY_NIL;
+}
+$fn: _ib_stmt_imports(g: &mut IbGraph, a: &PyAst, importer: uint64, imp_name: &$list[uint8], is_pkg: bool, n: uint64) -> void {
+    $var: uint64 k <- py_kind(a, n);
+    $var: uint64 line <- py_node_line0(a, n);
+    $if (k == PYK_IMPORT) {
+        $var: uint64 al <- py_get_val(a, n, 0);
+        $var: uint64 i <- 0;
+        $while (i < a.lists[al].len() as uint64) {
+            $var: uint64 t <- _ib_resolve(g, &_uf_str(a, a.lists[al][i], 0));
+            $if (t != PY_NIL) { _ib_add_edge(g, importer, t, line); }
+            i <- i + 1;
+        }
+    } $elif (k == PYK_IMPORTFROM) {
+        $var: $list[uint8] base <- [];
+        $if (py_get_tag(a, n, 0) == PYV_STR) { base <- _uf_str(a, n, 0); }
+        $var: uint64 level <- py_get_val(a, n, 2);
+        $if (level > 0) {
+            $var: $list[uint8] pk <- _uf_copy(imp_name);
+            $if (!is_pkg) { pk <- _ib_parent(&pk); }
+            $var: uint64 up <- 1;
+            $while (up < level) { pk <- _ib_parent(&pk); up <- up + 1; }
+            $if (base.len() > 0) { $if (pk.len() > 0) { pk.push('.'); } _uf_catl(&mut pk, &base); }
+            base <- pk;
+        }
+        $var: uint64 al <- py_get_val(a, n, 1);
+        $var: uint64 i <- 0;
+        $while (i < a.lists[al].len() as uint64) {
+            $var: $list[uint8] nm <- _uf_str(a, a.lists[al][i], 0);
+            $var: $list[uint8] full <- _uf_copy(&base);
+            $if (full.len() > 0 && !_uf_eq(&nm, "*")) { full.push('.'); }
+            $if (!_uf_eq(&nm, "*")) { _uf_catl(&mut full, &nm); }
+            $var: uint64 t <- _ib_mod(g, &full);
+            $if (t == PY_NIL) { t <- _ib_resolve(g, &base); }
+            $if (t != PY_NIL) { _ib_add_edge(g, importer, t, line); }
+            i <- i + 1;
+        }
+    }
+}
+$fn: import_boundary_build_graph(names: &$list[$list[uint8]], sources: &$list[$list[uint8]], roots: &$list[$list[uint8]], g: &mut IbGraph) -> int64 {
+    g.mods <- []; g.esrc <- []; g.edst <- []; g.elines <- []; g.adj <- []; g.files <- 0;
+    $var: $list[$list[uint8]] mn <- [];
+    $var: $list[bool] pk <- [];
+    $var: $list[uint64] keep <- [];
+    $var: uint64 i <- 0;
+    $while (i < names.len() as uint64) {
+        $var: $list[uint8] m <- [];
+        $var: bool ip <- false;
+        $var: bool under <- false;
+        $if (_ib_modname(&names[i], &mut m, &mut ip)) {
+            $var: uint64 rt <- 0;
+            $while (rt < roots.len() as uint64) { $if (import_boundary_is_descendant(&m, &(*roots)[rt]) == 1) { under <- true; } rt <- rt + 1; }
+        }
+        $if (under) {
+            _ib_add_mod(g, &m);
+            mn.push(m); pk.push(ip); keep.push(i);
+        }
+        i <- i + 1;
+    }
+    g.files <- mn.len() as uint64;
+    i <- 0;
+    $while (i < mn.len() as uint64) {
+        $var: PyAst a <- PyAst { ok: true, error: [], err_at: 0, root: 0, src: [], lstart: [], tt: [], tb: [], te: [], nk: [], nb: [], ne: [], nf: [], ft: [], fv: [], lists: [], strs: [], pos: 0, lim: 0, depth: 0, fdepth: 0, ret: 0 };
+        $if (syntax_tree_parse(&sources[keep[i]], 0, &mut a) == 0 && a.ok) {
+            $var: uint64 imp <- _ib_mod(g, &mn[i]);
+            $var: uint64 n <- 0;
+            $while (n < a.nk.len() as uint64) { _ib_stmt_imports(g, &a, imp, &mn[i], pk[i], n); n <- n + 1; }
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+# ---------------------------------------------------------------- chains
+$fn: _ib_in(g: &IbGraph, m: uint64, root: &$list[uint8]) -> bool { $ret import_boundary_is_descendant(&g.mods[m], root) == 1; }
+$fn: _ib_chain_less(g: &IbGraph, x: &IbRoute, y: &IbRoute) -> bool {
+    $var: $list[uint64] a <- [x.heads[0]];
+    $var: $list[uint64] b <- [y.heads[0]];
+    $var: uint64 i <- 0;
+    $while (i < x.middle.len() as uint64) { a.push(x.middle[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < y.middle.len() as uint64) { b.push(y.middle[i]); i <- i + 1; }
+    a.push(x.tails[0]); b.push(y.tails[0]);
+    i <- 0;
+    $while (i < a.len() as uint64 && i < b.len() as uint64) {
+        $var: int64 c <- _uf_cmp(&g.mods[a[i]], &g.mods[b[i]]);
+        $if (c != 0) { $ret c < 0; }
+        i <- i + 1;
+    }
+    $ret a.len() < b.len();
+}
+$fn: _ib_path_less(g: &IbGraph, x: &IbRoute, y: &IbRoute) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < x.middle.len() as uint64 && i < y.middle.len() as uint64) {
+        $var: int64 c <- _uf_cmp(&g.mods[x.middle[i]], &g.mods[y.middle[i]]);
+        $if (c != 0) { $ret c < 0; }
+        i <- i + 1;
+    }
+    $if (x.middle.len() != y.middle.len()) { $ret x.middle.len() < y.middle.len(); }
+    $ret _uf_cmp(&g.mods[x.heads[0]], &g.mods[y.heads[0]]) < 0;
+}
+# the routes from the package importer to the package imported (grimp's find_shortest_chains with as_packages): the direct imports one by one, then the
+# shortest chains through other modules found on the graph where both packages are squashed to one node, each chain's links being removed after it is taken
+$fn: _ib_routes(g: &IbGraph, importer: &$list[uint8], imported: &$list[uint8], blocked: &$list[uint8], eign: &$list[uint8], direct_only: bool) -> $list[IbRoute] {
+    $var: $list[IbRoute] out <- [];
+    $var: uint64 n <- g.mods.len() as uint64;
+    $var: $list[uint8] inu <- [];
+    $var: $list[uint8] ind <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (_ib_in(g, i, importer)) { inu.push(1); } $else { inu.push(0); }
+        $if (_ib_in(g, i, imported)) { ind.push(1); } $else { ind.push(0); }
+        i <- i + 1;
+    }
+    # direct imports, one route each (u sorted by name, then d)
+    $var: $list[uint64] direct_e <- [];
+    i <- 0;
+    $while (i < g.esrc.len() as uint64) {
+        $if (eign[i] == 0 && inu[g.esrc[i]] == 1 && ind[g.edst[i]] == 1 && g.esrc[i] != g.edst[i]) { direct_e.push(i); }
+        i <- i + 1;
+    }
+    $var: uint64 p <- 1;
+    $while (p < direct_e.len() as uint64) {
+        $var: uint64 q <- p;
+        $while (q > 0 && (_uf_cmp(&g.mods[g.esrc[direct_e[q]]], &g.mods[g.esrc[direct_e[q - 1]]]) < 0 || (g.esrc[direct_e[q]] == g.esrc[direct_e[q - 1]] && _uf_cmp(&g.mods[g.edst[direct_e[q]]], &g.mods[g.edst[direct_e[q - 1]]]) < 0))) {
+            $var: uint64 tmp <- direct_e[q]; direct_e[q] <- direct_e[q - 1]; direct_e[q - 1] <- tmp; q <- q - 1;
+        }
+        p <- p + 1;
+    }
+    i <- 0;
+    $while (i < direct_e.len() as uint64) { out.push(IbRoute { heads: [g.esrc[direct_e[i]]], middle: [], tails: [g.edst[direct_e[i]]] }); i <- i + 1; }
+    $if (direct_only) { $ret out; }
+    # the squashed graph: SU = n, SD = n + 1
+    $var: $list[uint64] qs <- [];
+    $var: $list[uint64] qd <- [];
+    $var: $list[uint8] qx <- [];
+    i <- 0;
+    $while (i < g.esrc.len() as uint64) {
+        $var: uint64 s <- g.esrc[i];
+        $var: uint64 d <- g.edst[i];
+        $if (eign[i] == 0 && s != d) {
+            $var: uint64 ns <- s;
+            $var: uint64 nd <- d;
+            $var: bool ok <- true;
+            $if (inu[s] == 1) { ns <- n; } $elif (ind[s] == 1) { ok <- false; } $elif (blocked[s] == 1 && false) { ok <- false; }
+            $if (ind[d] == 1) { nd <- n + 1; } $elif (inu[d] == 1) { ok <- false; }
+            $if (inu[s] == 1 && ind[d] == 1) { ok <- false; }
+            $if (ok && ns != n + 1 && nd != n && (ns == n || blocked[s] == 0) && (nd == n + 1 || blocked[d] == 0)) {
+                $var: bool dup <- false;
+                $var: uint64 k <- 0;
+                $while (k < qs.len() as uint64) { $if (qs[k] == ns && qd[k] == nd) { dup <- true; } k <- k + 1; }
+                $if (!dup) { qs.push(ns); qd.push(nd); qx.push(0); }
+            }
+        }
+        i <- i + 1;
+    }
+    $var: bool more <- true;
+    $while (more) {
+        # breadth first search from SU to SD; neighbours in edge order
+        $var: $list[uint64] prev <- [];
+        $var: $list[uint64] pe <- [];
+        $var: $list[uint8] seen <- [];
+        i <- 0;
+        $while (i < n + 2) { prev.push(PY_NIL); pe.push(PY_NIL); seen.push(0); i <- i + 1; }
+        seen[n] <- 1;
+        $var: $list[uint64] qu <- [n];
+        $var: uint64 h <- 0;
+        $var: bool found <- false;
+        $while (h < qu.len() as uint64 && !found) {
+            $var: uint64 x <- qu[h];
+            h <- h + 1;
+            $var: uint64 e <- 0;
+            $while (e < qs.len() as uint64 && !found) {
+                $if (qx[e] == 0 && qs[e] == x && seen[qd[e]] == 0) {
+                    seen[qd[e]] <- 1; prev[qd[e]] <- x; pe[qd[e]] <- e;
+                    $if (qd[e] == n + 1) { found <- true; } $else { qu.push(qd[e]); }
+                }
+                e <- e + 1;
+            }
+        }
+        $if (!found) { more <- false; }
+        $else {
+            $var: $list[uint64] mid <- [];
+            $var: uint64 c <- n + 1;
+            $while (c != n) { $if (c != n + 1) { mid.push(c); } qx[pe[c]] <- 1; c <- prev[c]; }
+            $var: $list[uint64] middle <- [];
+            $var: uint64 k <- mid.len() as uint64;
+            $while (k > 0) { k <- k - 1; middle.push(mid[k]); }
+            $var: IbRoute rt <- IbRoute { heads: [], middle: middle, tails: [] };
+            $var: uint64 e2 <- 0;
+            $while (e2 < g.esrc.len() as uint64) {
+                $if (eign[e2] == 0 && inu[g.esrc[e2]] == 1 && g.edst[e2] == middle[0]) { rt.heads.push(g.esrc[e2]); }
+                $if (eign[e2] == 0 && ind[g.edst[e2]] == 1 && g.esrc[e2] == middle[middle.len() as uint64 - 1]) { rt.tails.push(g.edst[e2]); }
+                e2 <- e2 + 1;
+            }
+            _ib_sorted_mods(g, &mut rt.heads);
+            _ib_sorted_mods(g, &mut rt.tails);
+            out.push(rt);
+        }
+    }
+    # sort the indirect routes (the direct ones stay first)
+    $var: uint64 first_ind <- direct_e.len() as uint64;
+    i <- first_ind + 1;
+    $while (i < out.len() as uint64) {
+        $var: uint64 j <- i;
+        $while (j > first_ind && _ib_path_less(g, &out[j], &out[j - 1])) { $var: IbRoute tmp <- out[j]; out[j] <- out[j - 1]; out[j - 1] <- tmp; j <- j - 1; }
+        i <- i + 1;
+    }
+    $ret out;
+}
+# ---------------------------------------------------------------- configuration (INI)
+$fn: _ib_trim(t: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 b <- 0;
+    $var: uint64 e <- t.len() as uint64;
+    $while (b < e && ((*t)[b] == ' ' || (*t)[b] == 9 || (*t)[b] == 13)) { b <- b + 1; }
+    $while (e > b && ((*t)[e - 1] == ' ' || (*t)[e - 1] == 9 || (*t)[e - 1] == 13)) { e <- e - 1; }
+    $var: $list[uint8] o <- [];
+    $while (b < e) { o.push((*t)[b]); b <- b + 1; }
+    $ret o;
+}
+$fn: _ib_lines(v: &$list[uint8], o: &mut $list[$list[uint8]]) -> void {
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i <= v.len() as uint64) {
+        $if (i == v.len() as uint64 || (*v)[i] == 10) { $var: $list[uint8] t <- _ib_trim(&cur); $if (t.len() > 0) { o.push(t); } cur <- []; } $else { cur.push((*v)[i]); }
+        i <- i + 1;
+    }
+}
+$fn: _ib_set(c: &mut IbContract, key: &$list[uint8], val: &$list[uint8]) -> void {
+    $if (_uf_eq(key, "name")) { c.name <- _ib_trim(val); }
+    $elif (_uf_eq(key, "type")) {
+        $var: $list[uint8] t <- _ib_trim(val);
+        $if (_uf_eq(&t, "forbidden")) { c.type <- 1; } $elif (_uf_eq(&t, "layers")) { c.type <- 2; } $elif (_uf_eq(&t, "independence")) { c.type <- 3; } $else { c.type <- 99; }
+    }
+    $elif (_uf_eq(key, "source_modules") || _uf_eq(key, "layers") || _uf_eq(key, "modules")) { _ib_lines(val, &mut c.a); }
+    $elif (_uf_eq(key, "forbidden_modules")) { _ib_lines(val, &mut c.b); }
+    $elif (_uf_eq(key, "ignore_imports")) { _ib_lines(val, &mut c.ignore); c.warn <- true; }
+    $elif (_uf_eq(key, "ignored_imports")) { _ib_lines(val, &mut c.ignore); }
+    $elif (_uf_eq(key, "containers")) { _ib_lines(val, &mut c.containers); }
+    $elif (_uf_eq(key, "allow_indirect_imports")) { $var: $list[uint8] t <- _uf_lower(&_ib_trim(val)); c.indirect_ok <- _uf_eq(&t, "true"); }
+    $elif (_uf_eq(key, "unmatched_ignore_imports_alerting")) {
+        $var: $list[uint8] t <- _uf_lower(&_ib_trim(val));
+        $if (_uf_eq(&t, "none")) { c.alert <- 0; } $elif (_uf_eq(&t, "warn")) { c.alert <- 1; } $else { c.alert <- 2; }
+    }
+}
+$fn: import_boundary_parse_config(text: &$list[uint8], cfg: &mut IbConfig) -> int64 {
+    cfg.roots <- []; cfg.contracts <- [];
+    $var: $list[$list[uint8]] lines <- [];
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i <= text.len() as uint64) {
+        $if (i == text.len() as uint64 || (*text)[i] == 10) { lines.push(cur); cur <- []; } $else { cur.push((*text)[i]); }
+        i <- i + 1;
+    }
+    $var: uint64 section <- 0;             # 0 none, 1 importlinter, 2 contract
+    $var: $list[uint8] key <- [];
+    $var: $list[uint8] val <- [];
+    $var: bool have <- false;
+    i <- 0;
+    $while (i <= lines.len() as uint64) {
+        $var: $list[uint8] ln <- [];
+        $if (i < lines.len() as uint64) { ln <- lines[i]; }
+        $var: $list[uint8] tr <- _ib_trim(&ln);
+        $var: bool cont <- i < lines.len() as uint64 && ln.len() > 0 && (ln[0] == ' ' || ln[0] == 9) && have && tr.len() > 0 && tr[0] != '#' && tr[0] != ';';
+        $if (cont) { val.push(10); _uf_catl(&mut val, &tr); }
+        $else {
+            # flush the pending key
+            $if (have) {
+                $if (section == 1) {
+                    $if (_uf_eq(&key, "root_package")) { cfg.roots.push(_ib_trim(&val)); }
+                    $elif (_uf_eq(&key, "root_packages")) { _ib_lines(&val, &mut cfg.roots); }
+                }
+                $elif (section == 2) { _ib_set(&mut cfg.contracts[cfg.contracts.len() as uint64 - 1], &key, &val); }
+                have <- false;
+            }
+            $if (i < lines.len() as uint64 && tr.len() > 0 && tr[0] != '#' && tr[0] != ';') {
+                $if (tr[0] == '[') {
+                    section <- 0;
+                    $if (_uf_eq(&tr, "[importlinter]")) { section <- 1; }
+                    $elif (_uf_starts(&tr, "[importlinter:contract:") && tr[tr.len() as uint64 - 1] == ']') {
+                        section <- 2;
+                        $var: $list[uint8] cid <- [];
+                        $var: uint64 q <- 23;
+                        $while (q + 1 < tr.len() as uint64) { cid.push(tr[q]); q <- q + 1; }
+                        cfg.contracts.push(IbContract { id: cid, name: _uf_copy(&cid), type: 0, a: [], b: [], ignore: [], containers: [], indirect_ok: false, alert: 2, warn: false });
+                    }
+                } $elif (section != 0) {
+                    $var: uint64 eq <- PY_NIL;
+                    $var: uint64 q <- 0;
+                    $while (q < tr.len() as uint64 && eq == PY_NIL) { $if (tr[q] == '=' || tr[q] == ':') { eq <- q; } q <- q + 1; }
+                    $if (eq != PY_NIL) {
+                        key <- []; val <- [];
+                        q <- 0;
+                        $while (q < eq) { key.push(tr[q]); q <- q + 1; }
+                        key <- _ib_trim(&key);
+                        q <- eq + 1;
+                        $while (q < tr.len() as uint64) { val.push(tr[q]); q <- q + 1; }
+                        val <- _ib_trim(&val);
+                        have <- true;
+                    }
+                }
+            }
+        }
+        i <- i + 1;
+    }
+    $if (cfg.roots.len() == 0) { $ret ERR_IMPORT_BOUNDARY_CONFIG_ERROR; }
+    $ret 0;
+}
+# ---------------------------------------------------------------- contracts
+# the modules that a module expression names in the graph
+$fn: _ib_expand(g: &IbGraph, expr: &$list[uint8], out: &mut $list[uint64]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < g.mods.len() as uint64) {
+        $var: uint64 ok <- 0;
+        $if (import_boundary_pattern_match(expr, &g.mods[i], &mut ok) == 0 && ok == 1) { out.push(i); }
+        i <- i + 1;
+    }
+}
+$fn: _ib_sorted_mods(g: &IbGraph, ids: &mut $list[uint64]) -> void {
+    $var: uint64 i <- 1;
+    $while (i < ids.len() as uint64) {
+        $var: uint64 j <- i;
+        $while (j > 0 && _uf_cmp(&g.mods[(*ids)[j]], &g.mods[(*ids)[j - 1]]) < 0) { $var: uint64 t <- (*ids)[j]; (*ids)[j] <- (*ids)[j - 1]; (*ids)[j - 1] <- t; j <- j - 1; }
+        i <- i + 1;
+    }
+}
+# the flags of the edges that the ignore expressions remove; an expression that matches nothing is an error with alert 2
+$fn: _ib_ignore_edges(g: &IbGraph, c: &IbContract, eign: &mut $list[uint8], missing: &mut $list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < g.esrc.len() as uint64) { eign.push(0); i <- i + 1; }
+    $var: uint64 s <- 0;
+    $while (s < c.ignore.len() as uint64) {
+        $var: bool hit <- false;
+        i <- 0;
+        $while (i < g.esrc.len() as uint64) {
+            $var: uint64 ok <- 0;
+            $if (import_boundary_ignore_match(&c.ignore[s], &g.mods[g.esrc[i]], &g.mods[g.edst[i]], &mut ok) == 0 && ok == 1) { (*eign)[i] <- 1; hit <- true; }
+            i <- i + 1;
+        }
+        $if (!hit && c.alert == 2) { *missing <- _uf_copy(&c.ignore[s]); $ret false; }
+        s <- s + 1;
+    }
+    $ret true;
+}
+$fn: _ib_add_broken(r: &mut IbResult, g: &IbGraph, importer: uint64, imported: uint64, routes: &$list[IbRoute]) -> void {
+    r.kept <- false;
+    r.broken.push(IbBroken { importer: _uf_copy(&g.mods[importer]), imported: _uf_copy(&g.mods[imported]), routes: *routes });
+}
+$fn: _ib_forbidden(g: &IbGraph, c: &IbContract, eign: &$list[uint8], r: &mut IbResult) -> void {
+    $var: $list[uint64] src <- [];
+    $var: $list[uint64] frb <- [];
+    $var: uint64 i <- 0;
+    $while (i < c.a.len() as uint64) { _ib_expand(g, &c.a[i], &mut src); i <- i + 1; }
+    i <- 0;
+    $while (i < c.b.len() as uint64) { _ib_expand(g, &c.b[i], &mut frb); i <- i + 1; }
+    _ib_sorted_mods(g, &mut src);
+    _ib_sorted_mods(g, &mut frb);
+    $var: $list[uint8] none <- [];
+    i <- 0;
+    $while (i < g.mods.len() as uint64) { none.push(0); i <- i + 1; }
+    # grouped by (forbidden, source) like import-linter's sort key
+    $var: uint64 f <- 0;
+    $while (f < frb.len() as uint64) {
+        $var: uint64 s <- 0;
+        $while (s < src.len() as uint64) {
+            $if (src[s] != frb[f]) {
+                $var: $list[IbRoute] ch <- _ib_routes(g, &g.mods[src[s]], &g.mods[frb[f]], &none, eign, c.indirect_ok);
+                $if (ch.len() > 0) { _ib_add_broken(r, g, src[s], frb[f], &ch); }
+            }
+            s <- s + 1;
+        }
+        f <- f + 1;
+    }
+}
+$fn: _ib_independence(g: &IbGraph, c: &IbContract, eign: &$list[uint8], r: &mut IbResult) -> void {
+    $var: $list[uint64] mods <- [];
+    $var: uint64 i <- 0;
+    $while (i < c.a.len() as uint64) { _ib_expand(g, &c.a[i], &mut mods); i <- i + 1; }
+    $var: $list[uint8] blocked <- [];
+    i <- 0;
+    $while (i < g.mods.len() as uint64) { blocked.push(0); i <- i + 1; }
+    i <- 0;
+    $while (i < g.mods.len() as uint64) {
+        $var: uint64 j <- 0;
+        $while (j < mods.len() as uint64) { $if (_ib_in(g, i, &g.mods[mods[j]])) { blocked[i] <- 1; } j <- j + 1; }
+        i <- i + 1;
+    }
+    $var: uint64 x <- 0;
+    $while (x < mods.len() as uint64) {
+        $var: uint64 y <- 0;
+        $while (y < mods.len() as uint64) {
+            $if (x != y) {
+                $var: $list[IbRoute] ch <- _ib_routes(g, &g.mods[mods[x]], &g.mods[mods[y]], &blocked, eign, false);
+                $if (ch.len() > 0) { _ib_add_broken(r, g, mods[x], mods[y], &ch); }
+            }
+            y <- y + 1;
+        }
+        x <- x + 1;
+    }
+}
+# layers: each entry of c.a is a layer, `a | b` siblings, `(a)` optional; containers prefix the names
+$fn: _ib_layer_names(c: &IbContract, container: &$list[uint8], li: uint64, out: &mut $list[$list[uint8]], optional: &mut bool) -> void {
+    $var: $list[uint8] ln <- c.a[li];
+    *optional <- false;
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i <= ln.len() as uint64) {
+        $if (i == ln.len() as uint64 || ln[i] == '|') {
+            $var: $list[uint8] t <- _ib_trim(&cur);
+            $if (t.len() > 2 && t[0] == '(' && t[t.len() as uint64 - 1] == ')') {
+                $var: $list[uint8] u <- [];
+                $var: uint64 q <- 1;
+                $while (q + 1 < t.len() as uint64) { u.push(t[q]); q <- q + 1; }
+                t <- u;
+                *optional <- true;
+            }
+            $if (t.len() > 0) {
+                $var: $list[uint8] full <- [];
+                $if (container.len() > 0) { _uf_catl(&mut full, container); full.push('.'); }
+                _uf_catl(&mut full, &t);
+                out.push(full);
+            }
+            cur <- [];
+        } $else { cur.push(ln[i]); }
+        i <- i + 1;
+    }
+}
+$fn: _ib_layers_one(g: &IbGraph, c: &IbContract, container: &$list[uint8], eign: &$list[uint8], r: &mut IbResult) -> void {
+    $var: $list[uint64] lmod <- [];
+    $var: $list[uint64] llayer <- [];
+    $var: uint64 li <- 0;
+    $while (li < c.a.len() as uint64) {
+        $var: $list[$list[uint8]] names <- [];
+        $var: bool opt <- false;
+        _ib_layer_names(c, container, li, &mut names, &mut opt);
+        $var: uint64 q <- 0;
+        $while (q < names.len() as uint64) {
+            $var: uint64 m <- _ib_mod(g, &names[q]);
+            $if (m != PY_NIL) { lmod.push(m); llayer.push(li); }
+            q <- q + 1;
+        }
+        li <- li + 1;
+    }
+    $var: $list[uint8] blocked <- [];
+    $var: uint64 i <- 0;
+    $while (i < g.mods.len() as uint64) {
+        $var: uint8 b <- 0;
+        $var: uint64 j <- 0;
+        $while (j < lmod.len() as uint64) { $if (_ib_in(g, i, &g.mods[lmod[j]])) { b <- 1; } j <- j + 1; }
+        blocked.push(b);
+        i <- i + 1;
+    }
+    $var: uint64 a <- 0;
+    $while (a < lmod.len() as uint64) {
+        $var: uint64 b2 <- 0;
+        $while (b2 < lmod.len() as uint64) {
+            $var: bool illegal <- false;
+            $if (a != b2 && (llayer[b2] < llayer[a] || llayer[b2] == llayer[a])) { illegal <- true; }
+            $if (illegal) {
+                $var: $list[IbRoute] ch <- _ib_routes(g, &g.mods[lmod[a]], &g.mods[lmod[b2]], &blocked, eign, false);
+                $if (ch.len() > 0) { _ib_add_broken(r, g, lmod[a], lmod[b2], &ch); }
+            }
+            b2 <- b2 + 1;
+        }
+        a <- a + 1;
+    }
+}
+$fn: _ib_layers(g: &IbGraph, c: &IbContract, eign: &$list[uint8], r: &mut IbResult) -> void {
+    $if (c.containers.len() == 0) { _ib_layers_one(g, c, &_uf_lit(""), eign, r); $ret; }
+    $var: uint64 i <- 0;
+    $while (i < c.containers.len() as uint64) { _ib_layers_one(g, c, &c.containers[i], eign, r); i <- i + 1; }
+}
+$fn: import_boundary_check(g: &IbGraph, cfg: &IbConfig, rep: &mut IbReport, err: &mut $list[uint8]) -> int64 {
+    rep.files <- g.files;
+    rep.deps <- g.esrc.len() as uint64;
+    rep.results <- [];
+    $var: uint64 i <- 0;
+    $while (i < cfg.contracts.len() as uint64) {
+        $var: IbResult r <- IbResult { contract: i, kept: true, ignored: 0, broken: [] };
+        $var: $list[uint8] eign <- [];
+        $var: $list[uint8] missing <- [];
+        $if (!_ib_ignore_edges(g, &cfg.contracts[i], &mut eign, &mut missing)) {
+            _uf_cat(err, "No matches for ignored import ");
+            _uf_catl(err, &missing);
+            _uf_cat(err, ".\n");
+            $ret ERR_IMPORT_BOUNDARY_CONFIG_ERROR;
+        }
+        $var: uint64 t <- cfg.contracts[i].type;
+        $if (t == 1) { _ib_forbidden(g, &cfg.contracts[i], &eign, &mut r); }
+        $elif (t == 2) { _ib_layers(g, &cfg.contracts[i], &eign, &mut r); }
+        $elif (t == 3) { _ib_independence(g, &cfg.contracts[i], &eign, &mut r); }
+        $else { $ret ERR_IMPORT_BOUNDARY_BAD_CONTRACT_TYPE; }
+        $var: uint64 ig <- 0;
+        $var: uint64 ei <- 0;
+        $while (ei < eign.len() as uint64) { $if (eign[ei] == 1) { ig <- ig + 1; } ei <- ei + 1; }
+        r.ignored <- ig;
+        rep.results.push(r);
+        i <- i + 1;
+    }
+    $ret 0;
+}
+# ---------------------------------------------------------------- report
+$fn: _ib_line_numbers(o: &mut $list[uint8], g: &IbGraph, s: uint64, d: uint64) -> void {
+    $var: uint64 e <- 0;
+    $var: uint64 i <- 0;
+    $while (i < g.adj[s].len() as uint64) { $if (g.edst[g.adj[s][i]] == d) { e <- g.adj[s][i]; } i <- i + 1; }
+    $var: $list[uint64] ls <- g.elines[e];
+    i <- 1;
+    $while (i < ls.len() as uint64) {
+        $var: uint64 j <- i;
+        $while (j > 0 && ls[j] < ls[j - 1]) { $var: uint64 t <- ls[j]; ls[j] <- ls[j - 1]; ls[j - 1] <- t; j <- j - 1; }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < ls.len() as uint64) {
+        $if (i > 0) { _uf_cat(o, ", "); }
+        _uf_cat(o, "l.");
+        _uf_num(o, ls[i]);
+        i <- i + 1;
+    }
+}
+$fn: import_boundary_render(g: &IbGraph, cfg: &IbConfig, rep: &IbReport, out: &mut $list[uint8]) -> int64 {
+    _uf_cat(out, "---------\nContracts\n---------\n\nAnalyzed ");
+    _uf_num(out, rep.files);
+    _uf_cat(out, " files, ");
+    _uf_num(out, rep.deps);
+    _uf_cat(out, " dependencies.\n");
+    $var: uint64 w <- 0;
+    $var: $list[uint8] hd <- _uf_lit("Analyzed ");
+    _uf_num(&mut hd, rep.files);
+    _uf_cat(&mut hd, " files, ");
+    _uf_num(&mut hd, rep.deps);
+    _uf_cat(&mut hd, " dependencies.");
+    $while (w < hd.len() as uint64) { out.push('-'); w <- w + 1; }
+    _uf_cat(out, "\n\n");
+    $var: uint64 kept <- 0;
+    $var: uint64 broken <- 0;
+    $var: uint64 i <- 0;
+    $while (i < rep.results.len() as uint64) {
+        _uf_catl(out, &cfg.contracts[rep.results[i].contract].name);
+        $if (rep.results[i].kept) { _uf_cat(out, " KEPT"); kept <- kept + 1; } $else { _uf_cat(out, " BROKEN"); broken <- broken + 1; }
+        $var: bool wn <- cfg.contracts[rep.results[i].contract].warn;
+        $if (rep.results[i].ignored > 0 || wn) {
+            _uf_cat(out, " (");
+            $if (rep.results[i].ignored > 0) {
+                _uf_num(out, rep.results[i].ignored);
+                $if (rep.results[i].ignored == 1) { _uf_cat(out, " ignored import"); } $else { _uf_cat(out, " ignored imports"); }
+            }
+            $if (wn) { $if (rep.results[i].ignored > 0) { _uf_cat(out, ", "); } _uf_cat(out, "1 warning"); }
+            _uf_cat(out, ")");
+        }
+        _uf_cat(out, "\n");
+        i <- i + 1;
+    }
+    _uf_cat(out, "\nContracts: ");
+    _uf_num(out, kept);
+    _uf_cat(out, " kept, ");
+    _uf_num(out, broken);
+    _uf_cat(out, " broken.\n");
+    $var: bool anywarn <- false;
+    i <- 0;
+    $while (i < cfg.contracts.len() as uint64) { $if (cfg.contracts[i].warn) { anywarn <- true; } i <- i + 1; }
+    $if (anywarn) {
+        _uf_cat(out, "\n--------\nWarnings\n--------\n\n");
+        i <- 0;
+        $while (i < rep.results.len() as uint64) {
+            $var: IbContract wc <- cfg.contracts[rep.results[i].contract];
+            $if (wc.warn) {
+                _uf_catl(out, &wc.name);
+                _uf_cat(out, "\n");
+                $var: uint64 u2 <- 0;
+                $while (u2 < wc.name.len() as uint64) { out.push('-'); u2 <- u2 + 1; }
+                _uf_cat(out, "\n\n- The 'ignore_imports' option is deprecated. Use 'ignored_imports' instead.\n");
+            }
+            i <- i + 1;
+        }
+    }
+    $if (broken == 0) { $ret 0; }
+    _uf_cat(out, "\n\n----------------\nBroken contracts\n----------------\n\n");
+    i <- 0;
+    $while (i < rep.results.len() as uint64) {
+        $if (!rep.results[i].kept) {
+            $var: $list[uint8] nm <- cfg.contracts[rep.results[i].contract].name;
+            _uf_catl(out, &nm);
+            _uf_cat(out, "\n");
+            $var: uint64 u <- 0;
+            $while (u < nm.len() as uint64) { out.push('-'); u <- u + 1; }
+            _uf_cat(out, "\n\n");
+            $var: uint64 b <- 0;
+            $while (b < rep.results[i].broken.len() as uint64) {
+                _uf_catl(out, &rep.results[i].broken[b].importer);
+                _uf_cat(out, " is not allowed to import ");
+                _uf_catl(out, &rep.results[i].broken[b].imported);
+                _uf_cat(out, ":\n\n");
+                $var: uint64 ty <- cfg.contracts[rep.results[i].contract].type;
+                $var: $list[IbRoute] rts <- rep.results[i].broken[b].routes;
+                $if (ty == 1) {
+                    $var: uint64 s1 <- 1;
+                    $while (s1 < rts.len() as uint64) {
+                        $var: uint64 s2 <- s1;
+                        $while (s2 > 0 && _ib_chain_less(g, &rts[s2], &rts[s2 - 1])) { $var: IbRoute tm <- rts[s2]; rts[s2] <- rts[s2 - 1]; rts[s2 - 1] <- tm; s2 <- s2 - 1; }
+                        s1 <- s1 + 1;
+                    }
+                }
+                $var: uint64 c <- 0;
+                $while (c < rts.len() as uint64) {
+                    $var: IbRoute rt <- rts[c];
+                    $var: $list[uint64] p <- [rt.heads[0]];
+                    $var: uint64 k <- 0;
+                    $while (k < rt.middle.len() as uint64) { p.push(rt.middle[k]); k <- k + 1; }
+                    p.push(rt.tails[0]);
+                    k <- 0;
+                    $while (k + 1 < p.len() as uint64) {
+                        $var: bool first <- k == 0;
+                        $var: bool last <- k + 2 == p.len() as uint64;
+                        $if (ty == 1) {
+                            $if (first) { _uf_cat(out, "-   "); } $else { _uf_cat(out, "    "); }
+                        } $else {
+                            $if (first) { _uf_cat(out, "- "); } $else { _uf_cat(out, "  "); }
+                        }
+                        $var: uint64 nh <- rt.heads.len() as uint64;
+                        $if (ty != 1 && first && p.len() > 2 && nh > 1) {
+                            $var: uint64 hh <- 0;
+                            $while (hh + 1 < nh) {
+                                $if (hh > 0) { _uf_cat(out, "  & "); }
+                                _uf_catl(out, &g.mods[rt.heads[hh]]);
+                                _uf_cat(out, " (");
+                                _ib_line_numbers(out, g, rt.heads[hh], p[1]);
+                                _uf_cat(out, ")\n");
+                                hh <- hh + 1;
+                            }
+                            _uf_cat(out, "  & ");
+                            _uf_catl(out, &g.mods[rt.heads[nh - 1]]);
+                            _uf_cat(out, " -> ");
+                            _uf_catl(out, &g.mods[p[1]]);
+                            _uf_cat(out, " (");
+                            _ib_line_numbers(out, g, rt.heads[nh - 1], p[1]);
+                            _uf_cat(out, ")\n");
+                        } $else {
+                            _uf_catl(out, &g.mods[p[k]]);
+                            _uf_cat(out, " -> ");
+                            _uf_catl(out, &g.mods[p[k + 1]]);
+                            _uf_cat(out, " (");
+                            _ib_line_numbers(out, g, p[k], p[k + 1]);
+                            _uf_cat(out, ")\n");
+                        }
+                        $if (ty != 1 && last && p.len() > 2 && rt.tails.len() > 1) {
+                            $var: uint64 ind <- g.mods[p[k]].len() as uint64 + 6;
+                            $var: uint64 tt <- 1;
+                            $while (tt < rt.tails.len() as uint64) {
+                                $var: uint64 sp <- 0;
+                                $while (sp < ind) { out.push(' '); sp <- sp + 1; }
+                                _uf_cat(out, "& ");
+                                _uf_catl(out, &g.mods[rt.tails[tt]]);
+                                _uf_cat(out, " (");
+                                _ib_line_numbers(out, g, p[k], rt.tails[tt]);
+                                _uf_cat(out, ")\n");
+                                tt <- tt + 1;
+                            }
+                        }
+                        k <- k + 1;
+                    }
+                    _uf_cat(out, "\n");
+                    c <- c + 1;
+                }
+                _uf_cat(out, "\n");
+                b <- b + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+$fn: import_boundary_main(names: &$list[$list[uint8]], sources: &$list[$list[uint8]], config: &$list[uint8], out: &mut $list[uint8], errs: &mut $list[uint8], exit_code: &mut uint64) -> int64 {
+    $var: IbConfig cfg <- IbConfig { roots: [], contracts: [] };
+    *exit_code <- 1;
+    $var: int64 st <- import_boundary_parse_config(config, &mut cfg);
+    $if (st != 0) { $ret st; }
+    $var: IbGraph g <- IbGraph { mods: [], esrc: [], edst: [], elines: [], adj: [], files: 0 };
+    import_boundary_build_graph(names, sources, &cfg.roots, &mut g);
+    $var: IbReport rep <- IbReport { files: 0, deps: 0, results: [] };
+    st <- import_boundary_check(&g, &cfg, &mut rep, errs);
+    $if (st != 0) { $ret 0; }
+    import_boundary_render(&g, &cfg, &rep, out);
+    $var: uint64 i <- 0;
+    *exit_code <- 0;
+    $while (i < rep.results.len() as uint64) { $if (!rep.results[i].kept) { *exit_code <- 1; } i <- i + 1; }
+    $ret 0;
+}
