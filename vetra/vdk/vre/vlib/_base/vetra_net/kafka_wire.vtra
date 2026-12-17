@@ -1,0 +1,628 @@
+$lang: 6;
+# kafka_wire.vtra : the Apache Kafka binary protocol (the non-flexible versions, request header v1 / response header v0):
+#   ApiVersions v0-v2, Metadata v1-v8, Produce v3-v8, Fetch v4-v11 requests and responses, and record batches (message format v2:
+#   CRC-32C, varint records with headers). Compressed batches are recognised and reported but their records are not expanded.
+# Each request function returns the whole frame including the 4 byte size. Each response function takes the bytes after the size
+# prefix (correlation id first) and the version that was requested.
+$import: ../crypto/hash/checksum/crc;
+
+$const: uint64 KAFKA_PRODUCE <- 0;
+$const: uint64 KAFKA_FETCH <- 1;
+$const: uint64 KAFKA_METADATA <- 3;
+$const: uint64 KAFKA_API_VERSIONS <- 18;
+
+$struct: KafkaHeader {
+    $list[uint8] key;
+    $list[uint8] value;
+    bool has_value;
+}
+$struct: KafkaRecord {
+    int64 timestamp_delta;
+    int64 offset_delta;
+    bool has_key;
+    $list[uint8] key;
+    bool has_value;
+    $list[uint8] value;
+    $list[KafkaHeader] headers;
+}
+$struct: KafkaBatch {
+    int64 base_offset;
+    int64 partition_leader_epoch;
+    uint64 attributes;               # bits 0-2 compression, 3 timestamp type, 4 transactional, 5 control
+    int64 last_offset_delta;
+    int64 first_timestamp;
+    int64 max_timestamp;
+    int64 producer_id;
+    int64 producer_epoch;
+    int64 base_sequence;
+    $list[KafkaRecord] records;
+}
+$struct: KafkaBatchRead {
+    bool ok;
+    bool crc_ok;
+    uint64 compression;              # non zero: the records were not expanded
+    uint64 size;                     # bytes the batch took
+    KafkaBatch batch;
+}
+
+# ---------------------------------------------------------------- primitives
+$fn: _kw_u(o: &mut $list[uint8], v: uint64, n: uint64) -> void {
+    $var: uint64 i <- n;
+    $while (i > 0) { o.push(((v >&s ((i - 1) * 8)) & 0xFF) as uint8); i <- i - 1; }
+}
+$fn: _kw_i16(o: &mut $list[uint8], v: int64) -> void { _kw_u(o, v as uint64, 2); }
+$fn: _kw_i32(o: &mut $list[uint8], v: int64) -> void { _kw_u(o, v as uint64, 4); }
+$fn: _kw_i64(o: &mut $list[uint8], v: int64) -> void { _kw_u(o, v as uint64, 8); }
+$fn: _kw_zz(v: int64) -> uint64 {
+    $if (v < 0) { $ret (((0 - (v + 1)) as uint64) <&s 1) | 1; }
+    $ret (v as uint64) <&s 1;
+}
+$fn: _kw_varint(o: &mut $list[uint8], v: int64) -> void {
+    $var: uint64 x <- _kw_zz(v);
+    $while (x >= 0x80) { o.push(((x & 0x7F) | 0x80) as uint8); x <- x >&s 7; }
+    o.push(x as uint8);
+}
+$fn: _kw_app(o: &mut $list[uint8], a: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64) { o.push(a[i]); i <- i + 1; }
+}
+$fn: _kw_str(o: &mut $list[uint8], s: &$list[uint8]) -> void { _kw_i16(o, s.len() as int64); _kw_app(o, s); }
+$fn: _kw_nstr(o: &mut $list[uint8], s: &$list[uint8], present: bool) -> void {
+    $if (!present) { _kw_i16(o, 0 - 1); } $else { _kw_str(o, s); }
+}
+$fn: _kw_bytes(o: &mut $list[uint8], s: &$list[uint8]) -> void { _kw_i32(o, s.len() as int64); _kw_app(o, s); }
+$fn: kafka_text(s: str) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+    $ret o;
+}
+
+# a read cursor over a response
+$struct: KafkaCur {
+    uint64 pos;
+    bool ok;
+}
+$fn: _kr_need(d: &$list[uint8], c: &mut KafkaCur, n: uint64) -> bool {
+    $if (!c.ok || c.pos + n > d.len() as uint64) { c.ok <- false; $ret false; }
+    $ret true;
+}
+$fn: _kr_u(d: &$list[uint8], c: &mut KafkaCur, n: uint64) -> uint64 {
+    $if (!_kr_need(d, c, n)) { $ret 0; }
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) { v <- (v <&s 8) | (d[c.pos + i] as uint64); i <- i + 1; }
+    c.pos <- c.pos + n;
+    $ret v;
+}
+$fn: _kr_i8(d: &$list[uint8], c: &mut KafkaCur) -> int64 {
+    $var: uint64 v <- _kr_u(d, c, 1);
+    $if (v >= 0x80) { $ret (v as int64) - 0x100; }
+    $ret v as int64;
+}
+$fn: _kr_i16(d: &$list[uint8], c: &mut KafkaCur) -> int64 {
+    $var: uint64 v <- _kr_u(d, c, 2);
+    $if (v >= 0x8000) { $ret (v as int64) - 0x10000; }
+    $ret v as int64;
+}
+$fn: _kr_i32(d: &$list[uint8], c: &mut KafkaCur) -> int64 {
+    $var: uint64 v <- _kr_u(d, c, 4);
+    $if (v >= 0x80000000) { $ret (v as int64) - 0x100000000; }
+    $ret v as int64;
+}
+$fn: _kr_i64(d: &$list[uint8], c: &mut KafkaCur) -> int64 { $ret _kr_u(d, c, 8) as int64; }
+$fn: _kr_varint(d: &$list[uint8], c: &mut KafkaCur) -> int64 {
+    $var: uint64 x <- 0;
+    $var: uint64 shift <- 0;
+    $while (c.ok) {
+        $var: uint64 b <- _kr_u(d, c, 1);
+        $if (!c.ok) { $break; }
+        x <- x | ((b & 0x7F) <&s shift);
+        $if (b < 0x80) { $break; }
+        shift <- shift + 7;
+        $if (shift > 63) { c.ok <- false; $break; }
+    }
+    $if ((x & 1) != 0) { $ret 0 - ((x >&s 1) as int64) - 1; }
+    $ret (x >&s 1) as int64;
+}
+$fn: _kr_take(d: &$list[uint8], c: &mut KafkaCur, n: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (!_kr_need(d, c, n)) { $ret o; }
+    $var: uint64 i <- 0;
+    $while (i < n) { o.push(d[c.pos + i]); i <- i + 1; }
+    c.pos <- c.pos + n;
+    $ret o;
+}
+# a string with an int16 length; a null (-1) reads as empty
+$fn: _kr_str(d: &$list[uint8], c: &mut KafkaCur) -> $list[uint8] {
+    $var: int64 n <- _kr_i16(d, c);
+    $if (n < 0) { $var: $list[uint8] e <- []; $ret e; }
+    $ret _kr_take(d, c, n as uint64);
+}
+$fn: _kr_count(d: &$list[uint8], c: &mut KafkaCur) -> uint64 {
+    $var: int64 n <- _kr_i32(d, c);
+    $if (n < 0) { $ret 0; }
+    # an array cannot have more elements than there are bytes left
+    $if ((n as uint64) > (d.len() as uint64) - c.pos) { c.ok <- false; $ret 0; }
+    $ret n as uint64;
+}
+
+# ---------------------------------------------------------------- record batches
+$fn: kafka_batch_new() -> KafkaBatch {
+    $ret KafkaBatch { base_offset: 0, partition_leader_epoch: 0 - 1, attributes: 0, last_offset_delta: 0, first_timestamp: 0, max_timestamp: 0, producer_id: 0 - 1,
+        producer_epoch: 0 - 1, base_sequence: 0 - 1, records: $list[KafkaRecord]::new() };
+}
+$fn: kafka_record(key: &$list[uint8], has_key: bool, value: &$list[uint8], has_value: bool) -> KafkaRecord {
+    $var: $list[uint8] k <- [];
+    _kw_app(&mut k, key);
+    $var: $list[uint8] v <- [];
+    _kw_app(&mut v, value);
+    $ret KafkaRecord { timestamp_delta: 0, offset_delta: 0, has_key: has_key, key: k, has_value: has_value, value: v, headers: $list[KafkaHeader]::new() };
+}
+$fn: _kw_record(r: &KafkaRecord) -> $list[uint8] {
+    $var: $list[uint8] body <- [];
+    body.push(0);
+    _kw_varint(&mut body, r.timestamp_delta);
+    _kw_varint(&mut body, r.offset_delta);
+    $if (r.has_key) { _kw_varint(&mut body, r.key.len() as int64); _kw_app(&mut body, &r.key); } $else { _kw_varint(&mut body, 0 - 1); }
+    $if (r.has_value) { _kw_varint(&mut body, r.value.len() as int64); _kw_app(&mut body, &r.value); } $else { _kw_varint(&mut body, 0 - 1); }
+    _kw_varint(&mut body, r.headers.len() as int64);
+    $var: uint64 i <- 0;
+    $while (i < r.headers.len() as uint64) {
+        _kw_varint(&mut body, r.headers[i].key.len() as int64); _kw_app(&mut body, &r.headers[i].key);
+        $if (r.headers[i].has_value) { _kw_varint(&mut body, r.headers[i].value.len() as int64); _kw_app(&mut body, &r.headers[i].value); }
+        $else { _kw_varint(&mut body, 0 - 1); }
+        i <- i + 1;
+    }
+    $var: $list[uint8] o <- [];
+    _kw_varint(&mut o, body.len() as int64);
+    _kw_app(&mut o, &body);
+    $ret o;
+}
+# one uncompressed v2 batch; the offsets, timestamps, counts and the CRC are taken from the batch fields and records
+$fn: kafka_batch_encode(b: &KafkaBatch) -> $list[uint8] {
+    $var: $list[uint8] tail <- [];
+    _kw_i16(&mut tail, b.attributes as int64);
+    _kw_i32(&mut tail, b.last_offset_delta);
+    _kw_i64(&mut tail, b.first_timestamp);
+    _kw_i64(&mut tail, b.max_timestamp);
+    _kw_i64(&mut tail, b.producer_id);
+    _kw_i16(&mut tail, b.producer_epoch);
+    _kw_i32(&mut tail, b.base_sequence);
+    _kw_i32(&mut tail, b.records.len() as int64);
+    $var: uint64 i <- 0;
+    $while (i < b.records.len() as uint64) { $var: $list[uint8] r <- _kw_record(&b.records[i]); _kw_app(&mut tail, &r); i <- i + 1; }
+    $var: uint64 crc <- hash_crc_crc32c(tail[0:tail.len() as uint64]);
+    $var: $list[uint8] o <- [];
+    _kw_i64(&mut o, b.base_offset);
+    _kw_i32(&mut o, 4 + 1 + 4 + tail.len() as int64);
+    _kw_i32(&mut o, b.partition_leader_epoch);
+    o.push(2);
+    _kw_u(&mut o, crc, 4);
+    _kw_app(&mut o, &tail);
+    $ret o;
+}
+# reads one batch at d[at ..]; ok is false for anything but a complete magic 2 batch
+$fn: kafka_batch_read(d: &$list[uint8], at: uint64) -> KafkaBatchRead {
+    $var: KafkaBatchRead r <- KafkaBatchRead { ok: false, crc_ok: false, compression: 0, size: 0, batch: kafka_batch_new() };
+    $var: KafkaCur c <- KafkaCur { pos: at, ok: true };
+    r.batch.base_offset <- _kr_i64(d, &mut c);
+    $var: int64 len <- _kr_i32(d, &mut c);
+    $if (!c.ok || len < 49 || at + 12 + (len as uint64) > d.len() as uint64) { $ret r; }
+    r.size <- 12 + len as uint64;
+    r.batch.partition_leader_epoch <- _kr_i32(d, &mut c);
+    $var: int64 magic <- _kr_i8(d, &mut c);
+    $if (magic != 2) { $ret r; }
+    $var: uint64 crc <- _kr_u(d, &mut c, 4);
+    $var: uint64 crc_from <- c.pos;
+    r.batch.attributes <- _kr_u(d, &mut c, 2);
+    r.batch.last_offset_delta <- _kr_i32(d, &mut c);
+    r.batch.first_timestamp <- _kr_i64(d, &mut c);
+    r.batch.max_timestamp <- _kr_i64(d, &mut c);
+    r.batch.producer_id <- _kr_i64(d, &mut c);
+    r.batch.producer_epoch <- _kr_i16(d, &mut c);
+    r.batch.base_sequence <- _kr_i32(d, &mut c);
+    $var: int64 n <- _kr_i32(d, &mut c);
+    $var: uint64 end <- at + r.size;
+    $var: $list[uint8] sl <- [];
+    $var: uint64 k <- crc_from;
+    $while (k < end) { sl.push(d[k]); k <- k + 1; }
+    r.crc_ok <- hash_crc_crc32c(sl[0:sl.len() as uint64]) == crc;
+    r.compression <- r.batch.attributes & 7;
+    $if (!c.ok) { $ret r; }
+    $if (r.compression != 0) { r.ok <- true; $ret r; }
+    $if (n < 0 || (n as uint64) > end - c.pos) { $ret r; }
+    $var: int64 i <- 0;
+    $while (i < n && c.ok) {
+        $var: int64 rl <- _kr_varint(d, &mut c);
+        $var: uint64 rend <- c.pos + rl as uint64;
+        $if (rl < 0 || rend > end) { $ret r; }
+        $var: KafkaRecord rec <- KafkaRecord { timestamp_delta: 0, offset_delta: 0, has_key: false, key: [], has_value: false, value: [], headers: $list[KafkaHeader]::new() };
+        _kr_i8(d, &mut c);
+        rec.timestamp_delta <- _kr_varint(d, &mut c);
+        rec.offset_delta <- _kr_varint(d, &mut c);
+        $var: int64 kl <- _kr_varint(d, &mut c);
+        $if (kl >= 0) { rec.has_key <- true; rec.key <- _kr_take(d, &mut c, kl as uint64); }
+        $var: int64 vl <- _kr_varint(d, &mut c);
+        $if (vl >= 0) { rec.has_value <- true; rec.value <- _kr_take(d, &mut c, vl as uint64); }
+        $var: int64 hn <- _kr_varint(d, &mut c);
+        $if (hn < 0 || (hn as uint64) > end - c.pos) { $ret r; }
+        $var: int64 j <- 0;
+        $while (j < hn && c.ok) {
+            $var: KafkaHeader h <- KafkaHeader { key: [], value: [], has_value: false };
+            $var: int64 hk <- _kr_varint(d, &mut c);
+            $if (hk >= 0) { h.key <- _kr_take(d, &mut c, hk as uint64); }
+            $var: int64 hv <- _kr_varint(d, &mut c);
+            $if (hv >= 0) { h.has_value <- true; h.value <- _kr_take(d, &mut c, hv as uint64); }
+            rec.headers.push(h);
+            j <- j + 1;
+        }
+        $if (c.pos != rend) { $ret r; }
+        r.batch.records.push(rec);
+        i <- i + 1;
+    }
+    r.ok <- c.ok && c.pos == end;
+    $ret r;
+}
+# every batch of a record set (a Fetch partition's records); stops at a truncated tail, which brokers may send
+$fn: kafka_record_set_read(d: &$list[uint8]) -> $list[KafkaBatchRead] {
+    $var: $list[KafkaBatchRead] out <- [];
+    $var: uint64 at <- 0;
+    $while (at + 12 <= d.len() as uint64) {
+        $var: KafkaBatchRead r <- kafka_batch_read(d, at);
+        $if (r.size == 0) { $break; }
+        $var: uint64 sz <- r.size;
+        $if (!r.ok && at + sz > d.len() as uint64) { $break; }
+        out.push(r);
+        at <- at + sz;
+        $if (!out[out.len() as uint64 - 1].ok) { $break; }
+    }
+    $ret out;
+}
+
+# ---------------------------------------------------------------- requests
+$fn: _kafka_frame(api_key: uint64, version: uint64, corr: int64, client_id: &$list[uint8], body: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] h <- [];
+    _kw_i16(&mut h, api_key as int64);
+    _kw_i16(&mut h, version as int64);
+    _kw_i32(&mut h, corr);
+    _kw_str(&mut h, client_id);
+    $var: $list[uint8] o <- [];
+    _kw_i32(&mut o, (h.len() + body.len()) as int64);
+    _kw_app(&mut o, &h);
+    _kw_app(&mut o, body);
+    $ret o;
+}
+$fn: kafka_api_versions_request(version: uint64, corr: int64, client_id: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    $ret _kafka_frame(KAFKA_API_VERSIONS, version, corr, client_id, &b);
+}
+# topics null means every topic (version 1 and later); allow_auto_create is sent from version 4, include_authorized_ops (v8)
+$fn: kafka_metadata_request(version: uint64, corr: int64, client_id: &$list[uint8], topics: &$list[$list[uint8]], all_topics: bool,
+    allow_auto_create: bool, include_cluster_ops: bool, include_topic_ops: bool) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    $if (all_topics) { _kw_i32(&mut b, 0 - 1); } $else {
+        _kw_i32(&mut b, topics.len() as int64);
+        $var: uint64 i <- 0;
+        $while (i < topics.len() as uint64) { _kw_str(&mut b, &topics[i]); i <- i + 1; }
+    }
+    $if (version >= 4) { $if (allow_auto_create) { b.push(1); } $else { b.push(0); } }
+    $if (version >= 8) {
+        $if (include_cluster_ops) { b.push(1); } $else { b.push(0); }
+        $if (include_topic_ops) { b.push(1); } $else { b.push(0); }
+    }
+    $ret _kafka_frame(KAFKA_METADATA, version, corr, client_id, &b);
+}
+$struct: KafkaProducePart {
+    int64 partition;
+    $list[uint8] records;          # a record set: batches back to back
+}
+$struct: KafkaProduceTopic {
+    $list[uint8] name;
+    $list[KafkaProducePart] parts;
+}
+$fn: kafka_produce_request(version: uint64, corr: int64, client_id: &$list[uint8], txn_id: &$list[uint8], has_txn: bool, acks: int64, timeout_ms: int64,
+    topics: &$list[KafkaProduceTopic]) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    $if (version >= 3) { _kw_nstr(&mut b, txn_id, has_txn); }
+    _kw_i16(&mut b, acks);
+    _kw_i32(&mut b, timeout_ms);
+    _kw_i32(&mut b, topics.len() as int64);
+    $var: uint64 i <- 0;
+    $while (i < topics.len() as uint64) {
+        _kw_str(&mut b, &topics[i].name);
+        _kw_i32(&mut b, topics[i].parts.len() as int64);
+        $var: uint64 j <- 0;
+        $while (j < topics[i].parts.len() as uint64) {
+            _kw_i32(&mut b, topics[i].parts[j].partition);
+            _kw_bytes(&mut b, &topics[i].parts[j].records);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret _kafka_frame(KAFKA_PRODUCE, version, corr, client_id, &b);
+}
+$struct: KafkaFetchPart {
+    int64 partition;
+    int64 current_leader_epoch;    # version 9 and later is flexible-free only through 11: sent from version 9
+    int64 fetch_offset;
+    int64 log_start_offset;        # version 5 and later
+    int64 max_bytes;
+}
+$struct: KafkaFetchTopic {
+    $list[uint8] name;
+    $list[KafkaFetchPart] parts;
+}
+$fn: kafka_fetch_request(version: uint64, corr: int64, client_id: &$list[uint8], max_wait_ms: int64, min_bytes: int64, max_bytes: int64, isolation: int64,
+    session_id: int64, session_epoch: int64, topics: &$list[KafkaFetchTopic], rack_id: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    _kw_i32(&mut b, 0 - 1);                  # replica id: a consumer
+    _kw_i32(&mut b, max_wait_ms);
+    _kw_i32(&mut b, min_bytes);
+    $if (version >= 3) { _kw_i32(&mut b, max_bytes); }
+    $if (version >= 4) { b.push(isolation as uint8); }
+    $if (version >= 7) { _kw_i32(&mut b, session_id); _kw_i32(&mut b, session_epoch); }
+    _kw_i32(&mut b, topics.len() as int64);
+    $var: uint64 i <- 0;
+    $while (i < topics.len() as uint64) {
+        _kw_str(&mut b, &topics[i].name);
+        _kw_i32(&mut b, topics[i].parts.len() as int64);
+        $var: uint64 j <- 0;
+        $while (j < topics[i].parts.len() as uint64) {
+            _kw_i32(&mut b, topics[i].parts[j].partition);
+            $if (version >= 9) { _kw_i32(&mut b, topics[i].parts[j].current_leader_epoch); }
+            _kw_i64(&mut b, topics[i].parts[j].fetch_offset);
+            $if (version >= 5) { _kw_i64(&mut b, topics[i].parts[j].log_start_offset); }
+            _kw_i32(&mut b, topics[i].parts[j].max_bytes);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $if (version >= 7) { _kw_i32(&mut b, 0); }          # no forgotten topics
+    $if (version >= 11) { _kw_str(&mut b, rack_id); }
+    $ret _kafka_frame(KAFKA_FETCH, version, corr, client_id, &b);
+}
+
+# ---------------------------------------------------------------- responses
+$struct: KafkaApiRange {
+    int64 api_key;
+    int64 min_version;
+    int64 max_version;
+}
+$struct: KafkaApiVersionsResponse {
+    bool ok;
+    int64 correlation;
+    int64 error;
+    $list[KafkaApiRange] apis;
+    int64 throttle_ms;
+}
+$fn: kafka_api_versions_response(d: &$list[uint8], version: uint64) -> KafkaApiVersionsResponse {
+    $var: KafkaApiVersionsResponse r <- KafkaApiVersionsResponse { ok: false, correlation: 0, error: 0, apis: $list[KafkaApiRange]::new(), throttle_ms: 0 };
+    $var: KafkaCur c <- KafkaCur { pos: 0, ok: true };
+    r.correlation <- _kr_i32(d, &mut c);
+    r.error <- _kr_i16(d, &mut c);
+    $var: uint64 n <- _kr_count(d, &mut c);
+    $var: uint64 i <- 0;
+    $while (i < n && c.ok) {
+        $var: int64 k <- _kr_i16(d, &mut c);
+        $var: int64 lo <- _kr_i16(d, &mut c);
+        $var: int64 hi <- _kr_i16(d, &mut c);
+        r.apis.push(KafkaApiRange { api_key: k, min_version: lo, max_version: hi });
+        i <- i + 1;
+    }
+    $if (version >= 1) { r.throttle_ms <- _kr_i32(d, &mut c); }
+    r.ok <- c.ok && c.pos == d.len() as uint64;
+    $ret r;
+}
+$struct: KafkaBroker {
+    int64 node_id;
+    $list[uint8] host;
+    int64 port;
+    $list[uint8] rack;
+    bool has_rack;
+}
+$struct: KafkaPartitionMeta {
+    int64 error;
+    int64 partition;
+    int64 leader;
+    int64 leader_epoch;
+    $list[int64] replicas;
+    $list[int64] isr;
+    $list[int64] offline;
+}
+$struct: KafkaTopicMeta {
+    int64 error;
+    $list[uint8] name;
+    bool internal;
+    $list[KafkaPartitionMeta] parts;
+    int64 authorized_ops;
+}
+$struct: KafkaMetadataResponse {
+    bool ok;
+    int64 correlation;
+    int64 throttle_ms;
+    $list[KafkaBroker] brokers;
+    $list[uint8] cluster_id;
+    int64 controller;
+    $list[KafkaTopicMeta] topics;
+    int64 cluster_ops;
+}
+$fn: _kr_i32s(d: &$list[uint8], c: &mut KafkaCur) -> $list[int64] {
+    $var: $list[int64] o <- [];
+    $var: uint64 n <- _kr_count(d, c);
+    $var: uint64 i <- 0;
+    $while (i < n && c.ok) { o.push(_kr_i32(d, c)); i <- i + 1; }
+    $ret o;
+}
+$fn: kafka_metadata_response(d: &$list[uint8], version: uint64) -> KafkaMetadataResponse {
+    $var: KafkaMetadataResponse r <- KafkaMetadataResponse { ok: false, correlation: 0, throttle_ms: 0, brokers: $list[KafkaBroker]::new(), cluster_id: [], controller: 0 - 1,
+        topics: $list[KafkaTopicMeta]::new(), cluster_ops: 0 };
+    $var: KafkaCur c <- KafkaCur { pos: 0, ok: true };
+    r.correlation <- _kr_i32(d, &mut c);
+    $if (version >= 3) { r.throttle_ms <- _kr_i32(d, &mut c); }
+    $var: uint64 nb <- _kr_count(d, &mut c);
+    $var: uint64 i <- 0;
+    $while (i < nb && c.ok) {
+        $var: KafkaBroker b <- KafkaBroker { node_id: 0, host: [], port: 0, rack: [], has_rack: false };
+        b.node_id <- _kr_i32(d, &mut c);
+        b.host <- _kr_str(d, &mut c);
+        b.port <- _kr_i32(d, &mut c);
+        $if (version >= 1) {
+            $var: int64 rl <- _kr_i16(d, &mut c);
+            $if (rl >= 0) { b.has_rack <- true; b.rack <- _kr_take(d, &mut c, rl as uint64); }
+        }
+        r.brokers.push(b);
+        i <- i + 1;
+    }
+    $if (version >= 2) {
+        $var: int64 cl <- _kr_i16(d, &mut c);
+        $if (cl >= 0) { r.cluster_id <- _kr_take(d, &mut c, cl as uint64); }
+    }
+    $if (version >= 1) { r.controller <- _kr_i32(d, &mut c); }
+    $var: uint64 nt <- _kr_count(d, &mut c);
+    i <- 0;
+    $while (i < nt && c.ok) {
+        $var: KafkaTopicMeta t <- KafkaTopicMeta { error: 0, name: [], internal: false, parts: $list[KafkaPartitionMeta]::new(), authorized_ops: 0 };
+        t.error <- _kr_i16(d, &mut c);
+        t.name <- _kr_str(d, &mut c);
+        $if (version >= 1) { t.internal <- _kr_u(d, &mut c, 1) != 0; }
+        $var: uint64 np <- _kr_count(d, &mut c);
+        $var: uint64 j <- 0;
+        $while (j < np && c.ok) {
+            $var: KafkaPartitionMeta p <- KafkaPartitionMeta { error: 0, partition: 0, leader: 0, leader_epoch: 0 - 1, replicas: [], isr: [], offline: [] };
+            p.error <- _kr_i16(d, &mut c);
+            p.partition <- _kr_i32(d, &mut c);
+            p.leader <- _kr_i32(d, &mut c);
+            $if (version >= 7) { p.leader_epoch <- _kr_i32(d, &mut c); }
+            p.replicas <- _kr_i32s(d, &mut c);
+            p.isr <- _kr_i32s(d, &mut c);
+            $if (version >= 5) { p.offline <- _kr_i32s(d, &mut c); }
+            t.parts.push(p);
+            j <- j + 1;
+        }
+        $if (version >= 8) { t.authorized_ops <- _kr_i32(d, &mut c); }
+        r.topics.push(t);
+        i <- i + 1;
+    }
+    $if (version >= 8) { r.cluster_ops <- _kr_i32(d, &mut c); }
+    r.ok <- c.ok && c.pos == d.len() as uint64;
+    $ret r;
+}
+$struct: KafkaProducePartResp {
+    int64 partition;
+    int64 error;
+    int64 base_offset;
+    int64 log_append_time;
+    int64 log_start_offset;
+    $list[int64] error_batch_index;
+    $list[uint8] error_message;
+}
+$struct: KafkaProduceTopicResp {
+    $list[uint8] name;
+    $list[KafkaProducePartResp] parts;
+}
+$struct: KafkaProduceResponse {
+    bool ok;
+    int64 correlation;
+    $list[KafkaProduceTopicResp] topics;
+    int64 throttle_ms;
+}
+$fn: kafka_produce_response(d: &$list[uint8], version: uint64) -> KafkaProduceResponse {
+    $var: KafkaProduceResponse r <- KafkaProduceResponse { ok: false, correlation: 0, topics: $list[KafkaProduceTopicResp]::new(), throttle_ms: 0 };
+    $var: KafkaCur c <- KafkaCur { pos: 0, ok: true };
+    r.correlation <- _kr_i32(d, &mut c);
+    $var: uint64 nt <- _kr_count(d, &mut c);
+    $var: uint64 i <- 0;
+    $while (i < nt && c.ok) {
+        $var: KafkaProduceTopicResp t <- KafkaProduceTopicResp { name: _kr_str(d, &mut c), parts: $list[KafkaProducePartResp]::new() };
+        $var: uint64 np <- _kr_count(d, &mut c);
+        $var: uint64 j <- 0;
+        $while (j < np && c.ok) {
+            $var: KafkaProducePartResp p <- KafkaProducePartResp { partition: 0, error: 0, base_offset: 0, log_append_time: 0 - 1, log_start_offset: 0 - 1, error_batch_index: [], error_message: [] };
+            p.partition <- _kr_i32(d, &mut c);
+            p.error <- _kr_i16(d, &mut c);
+            p.base_offset <- _kr_i64(d, &mut c);
+            $if (version >= 2) { p.log_append_time <- _kr_i64(d, &mut c); }
+            $if (version >= 5) { p.log_start_offset <- _kr_i64(d, &mut c); }
+            $if (version >= 8) {
+                $var: uint64 ne <- _kr_count(d, &mut c);
+                $var: uint64 k <- 0;
+                $while (k < ne && c.ok) { p.error_batch_index.push(_kr_i32(d, &mut c)); _kr_str(d, &mut c); k <- k + 1; }
+                p.error_message <- _kr_str(d, &mut c);
+            }
+            t.parts.push(p);
+            j <- j + 1;
+        }
+        r.topics.push(t);
+        i <- i + 1;
+    }
+    $if (version >= 1) { r.throttle_ms <- _kr_i32(d, &mut c); }
+    r.ok <- c.ok && c.pos == d.len() as uint64;
+    $ret r;
+}
+$struct: KafkaAborted {
+    int64 producer_id;
+    int64 first_offset;
+}
+$struct: KafkaFetchPartResp {
+    int64 partition;
+    int64 error;
+    int64 high_watermark;
+    int64 last_stable_offset;
+    int64 log_start_offset;
+    $list[KafkaAborted] aborted;
+    int64 preferred_read_replica;
+    $list[uint8] records;
+}
+$struct: KafkaFetchTopicResp {
+    $list[uint8] name;
+    $list[KafkaFetchPartResp] parts;
+}
+$struct: KafkaFetchResponse {
+    bool ok;
+    int64 correlation;
+    int64 throttle_ms;
+    int64 error;
+    int64 session_id;
+    $list[KafkaFetchTopicResp] topics;
+}
+$fn: kafka_fetch_response(d: &$list[uint8], version: uint64) -> KafkaFetchResponse {
+    $var: KafkaFetchResponse r <- KafkaFetchResponse { ok: false, correlation: 0, throttle_ms: 0, error: 0, session_id: 0, topics: $list[KafkaFetchTopicResp]::new() };
+    $var: KafkaCur c <- KafkaCur { pos: 0, ok: true };
+    r.correlation <- _kr_i32(d, &mut c);
+    $if (version >= 1) { r.throttle_ms <- _kr_i32(d, &mut c); }
+    $if (version >= 7) { r.error <- _kr_i16(d, &mut c); r.session_id <- _kr_i32(d, &mut c); }
+    $var: uint64 nt <- _kr_count(d, &mut c);
+    $var: uint64 i <- 0;
+    $while (i < nt && c.ok) {
+        $var: KafkaFetchTopicResp t <- KafkaFetchTopicResp { name: _kr_str(d, &mut c), parts: $list[KafkaFetchPartResp]::new() };
+        $var: uint64 np <- _kr_count(d, &mut c);
+        $var: uint64 j <- 0;
+        $while (j < np && c.ok) {
+            $var: KafkaFetchPartResp p <- KafkaFetchPartResp { partition: 0, error: 0, high_watermark: 0, last_stable_offset: 0 - 1, log_start_offset: 0 - 1, aborted: $list[KafkaAborted]::new(),
+                preferred_read_replica: 0 - 1, records: [] };
+            p.partition <- _kr_i32(d, &mut c);
+            p.error <- _kr_i16(d, &mut c);
+            p.high_watermark <- _kr_i64(d, &mut c);
+            $if (version >= 4) { p.last_stable_offset <- _kr_i64(d, &mut c); }
+            $if (version >= 5) { p.log_start_offset <- _kr_i64(d, &mut c); }
+            $if (version >= 4) {
+                $var: int64 na <- _kr_i32(d, &mut c);
+                $if (na > 0) {
+                    $var: int64 k <- 0;
+                    $while (k < na && c.ok) { $var: int64 pid <- _kr_i64(d, &mut c); $var: int64 fo <- _kr_i64(d, &mut c); p.aborted.push(KafkaAborted { producer_id: pid, first_offset: fo }); k <- k + 1; }
+                }
+            }
+            $if (version >= 11) { p.preferred_read_replica <- _kr_i32(d, &mut c); }
+            $var: int64 rl <- _kr_i32(d, &mut c);
+            $if (rl > 0) { p.records <- _kr_take(d, &mut c, rl as uint64); }
+            t.parts.push(p);
+            j <- j + 1;
+        }
+        r.topics.push(t);
+        i <- i + 1;
+    }
+    r.ok <- c.ok && c.pos == d.len() as uint64;
+    $ret r;
+}
+$export: $all;

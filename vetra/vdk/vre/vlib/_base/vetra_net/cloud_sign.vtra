@@ -1,0 +1,559 @@
+$lang: 6;
+# cloud_sign.vtra : request signing for object-storage and cloud HTTP APIs.
+#   AWS Signature Version 4: header authorisation and query-string presigning, for every service (path encoded twice) and for
+#     S3 (the path is used as sent, no dot-segment removal), with the optional session token header.
+#   Google Cloud Storage "GOOG4-HMAC-SHA256": the same algorithm with the GOOG4 key prefix and scope terminator.
+#   Azure Storage: Shared Key and Shared Key Lite authorisation headers, and the HMAC of a service/account SAS string to sign.
+# All text is carried as lists of bytes. GCS "GOOG4-RSA-SHA256" (signing with a service account's RSA key) is not here: the
+# crypto library has RSA verification only.
+$import: ../crypto/hash/digest/sha256;
+$import: ../crypto/fixed/mac_derive;
+
+$struct: SigPair {
+    $list[uint8] name;
+    $list[uint8] value;
+}
+# algorithm: "AWS4-HMAC-SHA256" or "GOOG4-HMAC-SHA256"; key_prefix: "AWS4" or "GOOG4"; terminator: "aws4_request" or "goog4_request".
+# datetime is yyyymmddThhmmssZ. payload_hash is the hex SHA-256 of the body, or "UNSIGNED-PAYLOAD". s3_style uses the path as
+# sent. The caller puts every header to sign (host, x-amz-date, x-amz-content-sha256, x-amz-security-token ...) in headers.
+# path is the URL path as sent (already percent encoded); other services get dot segments removed and the path encoded once more.
+$struct: SigV4Params {
+    $list[uint8] method;
+    $list[uint8] path;
+    $list[SigPair] query;
+    $list[SigPair] headers;
+    $list[uint8] payload_hash;
+    $list[uint8] service;
+    $list[uint8] region;
+    $list[uint8] datetime;
+    $list[uint8] access_key;
+    $list[uint8] secret;
+    $list[uint8] algorithm;
+    $list[uint8] key_prefix;
+    $list[uint8] terminator;
+    bool s3_style;
+}
+$struct: SigV4Result {
+    $list[uint8] canonical_request;
+    $list[uint8] string_to_sign;
+    $list[uint8] signature;            # lower case hex
+    $list[uint8] signed_headers;
+    $list[uint8] credential_scope;
+    $list[uint8] authorization;        # the Authorization header value
+}
+
+$fn: cs_bytes(s: str) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: _cs_put(o: &mut $list[uint8], s: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+}
+$fn: _cs_app(o: &mut $list[uint8], a: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64) { o.push(a[i]); i <- i + 1; }
+}
+$fn: _cs_copy(a: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    _cs_app(&mut o, a);
+    $ret o;
+}
+$fn: cs_sha256(d: &$list[uint8]) -> $list[uint8] {
+    $var: Arr[uint8:32] h;
+    hash_sha256_digest(d[0:d.len() as uint64], h[0:32]);
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < 32) { o.push(h[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: cs_hmac(key: &$list[uint8], msg: &$list[uint8]) -> $list[uint8] {
+    $var: Arr[uint8:32] t;
+    crypto_hmac_sha256(key[0:key.len() as uint64], msg[0:msg.len() as uint64], t[0:32]);
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < 32) { o.push(t[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: cs_hex(d: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < d.len() as uint64) {
+        $var: uint8 hi <- d[i] >&s 4;
+        $var: uint8 lo <- d[i] & 15;
+        $if (hi < 10) { o.push('0' + hi); } $else { o.push('a' + hi - 10); }
+        $if (lo < 10) { o.push('0' + lo); } $else { o.push('a' + lo - 10); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: cs_hex_sha256(d: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] h <- cs_sha256(d);
+    $ret cs_hex(&h);
+}
+$fn: cs_base64(d: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: str tbl <- "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    $var: uint64 i <- 0;
+    $var: uint64 n <- d.len() as uint64;
+    $while (i + 3 <= n) {
+        $var: uint64 v <- ((d[i] as uint64) <&s 16) | ((d[i + 1] as uint64) <&s 8) | (d[i + 2] as uint64);
+        o.push(tbl[(v >&s 18) & 63]); o.push(tbl[(v >&s 12) & 63]); o.push(tbl[(v >&s 6) & 63]); o.push(tbl[v & 63]);
+        i <- i + 3;
+    }
+    $if (n - i == 1) {
+        $var: uint64 v <- (d[i] as uint64) <&s 16;
+        o.push(tbl[(v >&s 18) & 63]); o.push(tbl[(v >&s 12) & 63]); o.push('='); o.push('=');
+    } $elif (n - i == 2) {
+        $var: uint64 v <- ((d[i] as uint64) <&s 16) | ((d[i + 1] as uint64) <&s 8);
+        o.push(tbl[(v >&s 18) & 63]); o.push(tbl[(v >&s 12) & 63]); o.push(tbl[(v >&s 6) & 63]); o.push('=');
+    }
+    $ret o;
+}
+$struct: CsDecoded {
+    $list[uint8] bytes;
+    bool ok;
+}
+$fn: _cs_b64val(c: uint8) -> int64 {
+    $if (c >= 'A' && c <= 'Z') { $ret (c - 'A') as int64; }
+    $if (c >= 'a' && c <= 'z') { $ret (c - 'a') as int64 + 26; }
+    $if (c >= '0' && c <= '9') { $ret (c - '0') as int64 + 52; }
+    $if (c == '+') { $ret 62; }
+    $if (c == '/') { $ret 63; }
+    $ret -1;
+}
+# standard base64 with padding; ok is false for anything else
+$fn: cs_base64_decode(s: &$list[uint8]) -> CsDecoded {
+    $var: CsDecoded r <- CsDecoded { bytes: [], ok: false };
+    $var: uint64 n <- s.len() as uint64;
+    $if (n % 4 != 0) { $ret r; }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: int64 a <- _cs_b64val(s[i]);
+        $var: int64 b <- _cs_b64val(s[i + 1]);
+        $var: bool last <- i + 4 == n;
+        $var: bool p2 <- last && s[i + 2] == '=' && s[i + 3] == '=';
+        $var: bool p1 <- last && !p2 && s[i + 3] == '=';
+        $var: int64 c <- 0;
+        $var: int64 d <- 0;
+        $if (!p2) { c <- _cs_b64val(s[i + 2]); }
+        $if (!p2 && !p1) { d <- _cs_b64val(s[i + 3]); }
+        $if (a < 0 || b < 0 || (!p2 && c < 0) || (!p1 && !p2 && d < 0)) { $ret r; }
+        $var: uint64 v <- ((a as uint64) <&s 18) | ((b as uint64) <&s 12) | ((c as uint64) <&s 6) | (d as uint64);
+        r.bytes.push(((v >&s 16) & 0xFF) as uint8);
+        $if (!p2) { r.bytes.push(((v >&s 8) & 0xFF) as uint8); }
+        $if (!p1 && !p2) { r.bytes.push((v & 0xFF) as uint8); }
+        i <- i + 4;
+    }
+    r.ok <- true;
+    $ret r;
+}
+$fn: _cs_unreserved(c: uint8) -> bool {
+    $ret (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~';
+}
+# RFC 3986 percent encoding with upper case hex; a slash stays when keep_slash
+$fn: cs_uri_encode(s: &$list[uint8], keep_slash: bool) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: str hx <- "0123456789ABCDEF";
+    $var: uint64 i <- 0;
+    $while (i < s.len() as uint64) {
+        $var: uint8 c <- s[i];
+        $if (_cs_unreserved(c) || (keep_slash && c == '/')) { o.push(c); }
+        $else { o.push('%'); o.push(hx[(c >&s 4) as uint64]); o.push(hx[(c & 15) as uint64]); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: _cs_cmp(a: &$list[uint8], b: &$list[uint8]) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64 && i < b.len() as uint64) {
+        $if (a[i] != b[i]) { $if (a[i] < b[i]) { $ret -1; } $ret 1; }
+        i <- i + 1;
+    }
+    $if (a.len() < b.len()) { $ret -1; }
+    $if (a.len() > b.len()) { $ret 1; }
+    $ret 0;
+}
+$fn: _cs_lower(a: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64) {
+        $if (a[i] >= 'A' && a[i] <= 'Z') { o.push(a[i] + 32); } $else { o.push(a[i]); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+# trims and collapses runs of spaces and tabs to one space (the SigV4 header value form)
+$fn: _cs_trim_all(a: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: bool pending <- false;
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64) {
+        $if (a[i] == ' ' || a[i] == '\t') { pending <- o.len() > 0; }
+        $else {
+            $if (pending) { o.push(' '); pending <- false; }
+            o.push(a[i]);
+        }
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: cs_pair(name: str, value: str) -> SigPair {
+    $ret SigPair { name: cs_bytes(name), value: cs_bytes(value) };
+}
+# RFC 3986 remove_dot_segments over a path (empty segments are dropped, a trailing slash is kept)
+$fn: _cs_normalize_path(p: &$list[uint8]) -> $list[uint8] {
+    $var: $list[$list[uint8]] segs <- [];
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i <= p.len() as uint64) {
+        $if (i == p.len() as uint64 || p[i] == '/') {
+            $if (cur.len() == 0 || (cur.len() == 1 && cur[0] == '.')) { }
+            $elif (cur.len() == 2 && cur[0] == '.' && cur[1] == '.') { $if (segs.len() > 0) { segs.pop(); } }
+            $else { segs.push(cur); }
+            cur <- [];
+        } $else { cur.push(p[i]); }
+        i <- i + 1;
+    }
+    $var: $list[uint8] o <- [];
+    o.push('/');
+    i <- 0;
+    $while (i < segs.len() as uint64) {
+        $if (i > 0) { o.push('/'); }
+        _cs_app(&mut o, &segs[i]);
+        i <- i + 1;
+    }
+    $if (p.len() > 1 && p[p.len() as uint64 - 1] == '/' && o.len() > 1) { o.push('/'); }
+    $ret o;
+}
+# indices of pairs ordered by (name, value); encode_first compares the encoded forms
+$fn: _cs_order(items: &$list[SigPair], lower_names: bool) -> $list[uint64] {
+    $var: $list[uint64] ord <- [];
+    $var: uint64 i <- 0;
+    $while (i < items.len() as uint64) {
+        $var: uint64 j <- ord.len() as uint64;
+        ord.push(i);
+        $while (j > 0) {
+            $var: uint64 a <- ord[j - 1];
+            $var: uint64 b <- ord[j];
+            $var: int64 c <- 0;
+            $if (lower_names) {
+                $var: $list[uint8] na <- _cs_lower(&items[a].name);
+                $var: $list[uint8] nb <- _cs_lower(&items[b].name);
+                c <- _cs_cmp(&na, &nb);
+            } $else { c <- _cs_cmp(&items[a].name, &items[b].name); }
+            $if (c == 0) { c <- _cs_cmp(&items[a].value, &items[b].value); }
+            $if (c <= 0) { $break; }
+            ord[j - 1] <- b;
+            ord[j] <- a;
+            j <- j - 1;
+        }
+        i <- i + 1;
+    }
+    $ret ord;
+}
+# name=value joined by & with both parts encoded, sorted by the encoded name and value
+$fn: cs_canonical_query(q: &$list[SigPair]) -> $list[uint8] {
+    $var: $list[SigPair] enc <- [];
+    $var: uint64 i <- 0;
+    $while (i < q.len() as uint64) {
+        enc.push(SigPair { name: cs_uri_encode(&q[i].name, false), value: cs_uri_encode(&q[i].value, false) });
+        i <- i + 1;
+    }
+    $var: $list[uint64] ord <- _cs_order(&enc, false);
+    $var: $list[uint8] o <- [];
+    i <- 0;
+    $while (i < ord.len() as uint64) {
+        $if (i > 0) { o.push('&'); }
+        _cs_app(&mut o, &enc[ord[i]].name);
+        o.push('=');
+        _cs_app(&mut o, &enc[ord[i]].value);
+        i <- i + 1;
+    }
+    $ret o;
+}
+$struct: _CsHeaders {
+    $list[uint8] canonical;
+    $list[uint8] signed;
+}
+$fn: _cs_canonical_headers(h: &$list[SigPair]) -> _CsHeaders {
+    $var: _CsHeaders r <- _CsHeaders { canonical: [], signed: [] };
+    $var: $list[uint64] ord <- _cs_order(h, true);
+    $var: uint64 i <- 0;
+    $while (i < ord.len() as uint64) {
+        $var: $list[uint8] name <- _cs_lower(&h[ord[i]].name);
+        $var: uint64 j <- i;
+        $var: $list[uint8] vals <- [];
+        # repeated names are merged in the order given, joined by commas
+        $var: uint64 k <- 0;
+        $var: bool first <- true;
+        $while (k < h.len() as uint64) {
+            $var: $list[uint8] nk <- _cs_lower(&h[k].name);
+            $if (_cs_cmp(&nk, &name) == 0) {
+                $if (!first) { vals.push(','); }
+                $var: $list[uint8] t <- _cs_trim_all(&h[k].value);
+                _cs_app(&mut vals, &t);
+                first <- false;
+            }
+            k <- k + 1;
+        }
+        $while (j + 1 < ord.len() as uint64) {
+            $var: $list[uint8] nn <- _cs_lower(&h[ord[j + 1]].name);
+            $if (_cs_cmp(&nn, &name) != 0) { $break; }
+            j <- j + 1;
+        }
+        _cs_app(&mut r.canonical, &name);
+        r.canonical.push(':');
+        _cs_app(&mut r.canonical, &vals);
+        r.canonical.push(10);
+        $if (r.signed.len() > 0) { r.signed.push(';'); }
+        _cs_app(&mut r.signed, &name);
+        i <- j + 1;
+    }
+    $ret r;
+}
+$fn: sigv4_params(method: str, path: str, service: str, region: str, datetime: str, access_key: str, secret: str) -> SigV4Params {
+    $ret SigV4Params { method: cs_bytes(method), path: cs_bytes(path), query: $list[SigPair]::new(), headers: $list[SigPair]::new(),
+        payload_hash: cs_bytes("UNSIGNED-PAYLOAD"), service: cs_bytes(service), region: cs_bytes(region), datetime: cs_bytes(datetime),
+        access_key: cs_bytes(access_key), secret: cs_bytes(secret), algorithm: cs_bytes("AWS4-HMAC-SHA256"), key_prefix: cs_bytes("AWS4"),
+        terminator: cs_bytes("aws4_request"), s3_style: false };
+}
+# switches the parameters to Google Cloud Storage's HMAC signing
+$fn: sigv4_use_gcs(p: &mut SigV4Params) -> void {
+    p.algorithm <- cs_bytes("GOOG4-HMAC-SHA256");
+    p.key_prefix <- cs_bytes("GOOG4");
+    p.terminator <- cs_bytes("goog4_request");
+    p.s3_style <- true;
+}
+$fn: _cs_date(p: &SigV4Params) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < 8 && i < p.datetime.len() as uint64) { o.push(p.datetime[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: _cs_scope(p: &SigV4Params) -> $list[uint8] {
+    $var: $list[uint8] o <- _cs_date(p);
+    o.push('/'); _cs_app(&mut o, &p.region);
+    o.push('/'); _cs_app(&mut o, &p.service);
+    o.push('/'); _cs_app(&mut o, &p.terminator);
+    $ret o;
+}
+$fn: cs_canonical_path(p: &SigV4Params) -> $list[uint8] {
+    $if (p.path.len() == 0) { $var: $list[uint8] s <- []; s.push('/'); $ret s; }
+    $if (p.s3_style) { $ret _cs_copy(&p.path); }
+    $var: $list[uint8] n <- _cs_normalize_path(&p.path);
+    $ret cs_uri_encode(&n, true);
+}
+$fn: sigv4_signing_key(p: &SigV4Params) -> $list[uint8] {
+    $var: $list[uint8] k <- cs_bytes("");
+    _cs_app(&mut k, &p.key_prefix);
+    _cs_app(&mut k, &p.secret);
+    $var: $list[uint8] d <- _cs_date(p);
+    $var: $list[uint8] k1 <- cs_hmac(&k, &d);
+    $var: $list[uint8] k2 <- cs_hmac(&k1, &p.region);
+    $var: $list[uint8] k3 <- cs_hmac(&k2, &p.service);
+    $ret cs_hmac(&k3, &p.terminator);
+}
+# the signature over exactly the headers and query in the parameters
+$fn: sigv4_sign(p: &SigV4Params) -> SigV4Result {
+    $var: _CsHeaders ch <- _cs_canonical_headers(&p.headers);
+    $var: $list[uint8] cr <- [];
+    _cs_app(&mut cr, &p.method); cr.push(10);
+    $var: $list[uint8] cp <- cs_canonical_path(p);
+    _cs_app(&mut cr, &cp); cr.push(10);
+    $var: $list[uint8] cq <- cs_canonical_query(&p.query);
+    _cs_app(&mut cr, &cq); cr.push(10);
+    _cs_app(&mut cr, &ch.canonical); cr.push(10);
+    _cs_app(&mut cr, &ch.signed); cr.push(10);
+    _cs_app(&mut cr, &p.payload_hash);
+    $var: $list[uint8] scope <- _cs_scope(p);
+    $var: $list[uint8] sts <- [];
+    _cs_app(&mut sts, &p.algorithm); sts.push(10);
+    _cs_app(&mut sts, &p.datetime); sts.push(10);
+    _cs_app(&mut sts, &scope); sts.push(10);
+    $var: $list[uint8] crh <- cs_hex_sha256(&cr);
+    _cs_app(&mut sts, &crh);
+    $var: $list[uint8] key <- sigv4_signing_key(p);
+    $var: $list[uint8] raw <- cs_hmac(&key, &sts);
+    $var: $list[uint8] sig <- cs_hex(&raw);
+    $var: $list[uint8] auth <- [];
+    _cs_app(&mut auth, &p.algorithm);
+    _cs_put(&mut auth, " Credential=");
+    _cs_app(&mut auth, &p.access_key); auth.push('/'); _cs_app(&mut auth, &scope);
+    _cs_put(&mut auth, ", SignedHeaders=");
+    _cs_app(&mut auth, &ch.signed);
+    _cs_put(&mut auth, ", Signature=");
+    _cs_app(&mut auth, &sig);
+    $ret SigV4Result { canonical_request: cr, string_to_sign: sts, signature: sig, signed_headers: ch.signed, credential_scope: scope, authorization: auth };
+}
+# query-string presigning: adds the X-Amz-* (or X-Goog-*) parameters, signs, and returns the full query string with the
+# signature appended. The headers in the parameters must contain host.
+$fn: sigv4_presign(p: &mut SigV4Params, expires: uint64) -> $list[uint8] {
+    $var: bool goog <- p.key_prefix.len() == 5;
+    $var: $list[uint8] pre <- cs_bytes("X-Amz-");
+    $if (goog) { pre <- cs_bytes("X-Goog-"); }
+    $var: $list[uint8] scope <- _cs_scope(p);
+    $var: $list[uint8] cred <- _cs_copy(&p.access_key);
+    cred.push('/'); _cs_app(&mut cred, &scope);
+    $var: _CsHeaders ch <- _cs_canonical_headers(&p.headers);
+    $var: $list[uint8] exp <- [];
+    $var: uint64 v <- expires;
+    $var: $list[uint8] rev <- [];
+    $if (v == 0) { rev.push('0'); }
+    $while (v > 0) { rev.push('0' + (v % 10) as uint8); v <- v // 10; }
+    $var: uint64 i <- rev.len() as uint64;
+    $while (i > 0) { exp.push(rev[i - 1]); i <- i - 1; }
+    $var: $list[uint8] n1 <- _cs_copy(&pre); _cs_put(&mut n1, "Algorithm");
+    $var: $list[uint8] n2 <- _cs_copy(&pre); _cs_put(&mut n2, "Credential");
+    $var: $list[uint8] n3 <- _cs_copy(&pre); _cs_put(&mut n3, "Date");
+    $var: $list[uint8] n4 <- _cs_copy(&pre); _cs_put(&mut n4, "Expires");
+    $var: $list[uint8] n5 <- _cs_copy(&pre); _cs_put(&mut n5, "SignedHeaders");
+    p.query.push(SigPair { name: n1, value: _cs_copy(&p.algorithm) });
+    p.query.push(SigPair { name: n2, value: cred });
+    p.query.push(SigPair { name: n3, value: _cs_copy(&p.datetime) });
+    p.query.push(SigPair { name: n4, value: exp });
+    p.query.push(SigPair { name: n5, value: _cs_copy(&ch.signed) });
+    $var: SigV4Result r <- sigv4_sign(p);
+    $var: $list[uint8] q <- cs_canonical_query(&p.query);
+    q.push('&');
+    _cs_app(&mut q, &pre); _cs_put(&mut q, "Signature=");
+    _cs_app(&mut q, &r.signature);
+    $ret q;
+}
+
+# ---------------------------------------------------------------- Azure Storage
+$struct: AzureRequest {
+    $list[uint8] method;
+    $list[uint8] content_encoding;
+    $list[uint8] content_language;
+    $list[uint8] content_length;       # empty text for zero
+    $list[uint8] content_md5;
+    $list[uint8] content_type;
+    $list[uint8] date;
+    $list[uint8] if_modified_since;
+    $list[uint8] if_match;
+    $list[uint8] if_none_match;
+    $list[uint8] if_unmodified_since;
+    $list[uint8] range;
+    $list[SigPair] headers;            # all request headers; the x-ms-* ones are canonicalised from here
+    $list[uint8] account;
+    $list[uint8] path;                 # the URL path, starting with the container
+    $list[SigPair] query;
+}
+$fn: azure_request(method: str, account: str, path: str) -> AzureRequest {
+    $ret AzureRequest { method: cs_bytes(method), content_encoding: [], content_language: [], content_length: [], content_md5: [], content_type: [],
+        date: [], if_modified_since: [], if_match: [], if_none_match: [], if_unmodified_since: [], range: [], headers: $list[SigPair]::new(),
+        account: cs_bytes(account), path: cs_bytes(path), query: $list[SigPair]::new() };
+}
+$fn: _az_xms_headers(r: &AzureRequest) -> $list[uint8] {
+    $var: $list[SigPair] xs <- [];
+    $var: uint64 i <- 0;
+    $while (i < r.headers.len() as uint64) {
+        $var: $list[uint8] n <- _cs_lower(&r.headers[i].name);
+        $if (n.len() >= 5 && n[0] == 'x' && n[1] == '-' && n[2] == 'm' && n[3] == 's' && n[4] == '-') {
+            xs.push(SigPair { name: n, value: _cs_trim_all(&r.headers[i].value) });
+        }
+        i <- i + 1;
+    }
+    $var: $list[uint64] ord <- _cs_order(&xs, false);
+    $var: $list[uint8] o <- [];
+    i <- 0;
+    $while (i < ord.len() as uint64) {
+        _cs_app(&mut o, &xs[ord[i]].name); o.push(':'); _cs_app(&mut o, &xs[ord[i]].value); o.push(10);
+        i <- i + 1;
+    }
+    $ret o;
+}
+# canonicalised resource: /account/path, then each query parameter name lower cased, values for one name sorted and joined by
+# commas, one name per line
+$fn: _az_resource(r: &AzureRequest, lite: bool) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    o.push('/'); _cs_app(&mut o, &r.account);
+    $if (r.path.len() == 0 || r.path[0] != '/') { o.push('/'); }
+    _cs_app(&mut o, &r.path);
+    $if (lite) {
+        # Shared Key Lite keeps only the comp parameter
+        $var: uint64 i <- 0;
+        $while (i < r.query.len() as uint64) {
+            $var: $list[uint8] n <- _cs_lower(&r.query[i].name);
+            $if (n.len() == 4 && n[0] == 'c' && n[1] == 'o' && n[2] == 'm' && n[3] == 'p') { _cs_put(&mut o, "?comp="); _cs_app(&mut o, &r.query[i].value); }
+            i <- i + 1;
+        }
+        $ret o;
+    }
+    $var: $list[SigPair] q <- [];
+    $var: uint64 i <- 0;
+    $while (i < r.query.len() as uint64) { q.push(SigPair { name: _cs_lower(&r.query[i].name), value: _cs_copy(&r.query[i].value) }); i <- i + 1; }
+    $var: $list[uint64] ord <- _cs_order(&q, false);
+    i <- 0;
+    $while (i < ord.len() as uint64) {
+        $var: uint64 k <- ord[i];
+        $if (i > 0 && _cs_cmp(&q[ord[i - 1]].name, &q[k].name) == 0) { o.push(','); _cs_app(&mut o, &q[k].value); }
+        $else { o.push(10); _cs_app(&mut o, &q[k].name); o.push(':'); _cs_app(&mut o, &q[k].value); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: azure_string_to_sign(r: &AzureRequest) -> $list[uint8] {
+    $var: $list[uint8] s <- [];
+    _cs_app(&mut s, &r.method); s.push(10);
+    _cs_app(&mut s, &r.content_encoding); s.push(10);
+    _cs_app(&mut s, &r.content_language); s.push(10);
+    _cs_app(&mut s, &r.content_length); s.push(10);
+    _cs_app(&mut s, &r.content_md5); s.push(10);
+    _cs_app(&mut s, &r.content_type); s.push(10);
+    _cs_app(&mut s, &r.date); s.push(10);
+    _cs_app(&mut s, &r.if_modified_since); s.push(10);
+    _cs_app(&mut s, &r.if_match); s.push(10);
+    _cs_app(&mut s, &r.if_none_match); s.push(10);
+    _cs_app(&mut s, &r.if_unmodified_since); s.push(10);
+    _cs_app(&mut s, &r.range); s.push(10);
+    $var: $list[uint8] x <- _az_xms_headers(r);
+    _cs_app(&mut s, &x);
+    $var: $list[uint8] res <- _az_resource(r, false);
+    _cs_app(&mut s, &res);
+    $ret s;
+}
+$fn: azure_string_to_sign_lite(r: &AzureRequest) -> $list[uint8] {
+    $var: $list[uint8] s <- [];
+    _cs_app(&mut s, &r.method); s.push(10);
+    _cs_app(&mut s, &r.content_md5); s.push(10);
+    _cs_app(&mut s, &r.content_type); s.push(10);
+    _cs_app(&mut s, &r.date); s.push(10);
+    $var: $list[uint8] x <- _az_xms_headers(r);
+    _cs_app(&mut s, &x);
+    $var: $list[uint8] res <- _az_resource(r, true);
+    _cs_app(&mut s, &res);
+    $ret s;
+}
+# base64 of HMAC-SHA256 of the text with the base64-decoded account key; empty when the key is not valid base64
+$fn: azure_sign(key_b64: &$list[uint8], text: &$list[uint8]) -> $list[uint8] {
+    $var: CsDecoded k <- cs_base64_decode(key_b64);
+    $if (!k.ok) { $ret []; }
+    $var: $list[uint8] mac <- cs_hmac(&k.bytes, text);
+    $ret cs_base64(&mac);
+}
+# the Authorization header value: "SharedKey account:signature"
+$fn: azure_authorization(r: &AzureRequest, key_b64: &$list[uint8], lite: bool) -> $list[uint8] {
+    $var: $list[uint8] sts <- [];
+    $if (lite) { sts <- azure_string_to_sign_lite(r); } $else { sts <- azure_string_to_sign(r); }
+    $var: $list[uint8] sig <- azure_sign(key_b64, &sts);
+    $var: $list[uint8] o <- [];
+    $if (lite) { _cs_put(&mut o, "SharedKeyLite "); } $else { _cs_put(&mut o, "SharedKey "); }
+    _cs_app(&mut o, &r.account); o.push(':'); _cs_app(&mut o, &sig);
+    $ret o;
+}
+# a SAS signature: the fields are joined by newlines in the order the service version defines, and signed like the headers
+$fn: azure_sas_signature(key_b64: &$list[uint8], fields: &$list[$list[uint8]]) -> $list[uint8] {
+    $var: $list[uint8] s <- [];
+    $var: uint64 i <- 0;
+    $while (i < fields.len() as uint64) {
+        $if (i > 0) { s.push(10); }
+        _cs_app(&mut s, &fields[i]);
+        i <- i + 1;
+    }
+    $ret azure_sign(key_b64, &s);
+}
+$export: $all;

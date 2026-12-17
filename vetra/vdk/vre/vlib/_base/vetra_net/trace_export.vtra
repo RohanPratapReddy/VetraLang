@@ -1,0 +1,857 @@
+$lang: 6;
+# trace_export.vtra : wire encoders for the three tracing back ends.
+#   OTLP: the ExportTraceServiceRequest protobuf message (opentelemetry-proto trace/v1, collector/trace/v1) and its OTLP/JSON form
+#     (lowerCamelCase names, ids as lower case hex, 64 bit integers as decimal strings, enums as numbers, defaults left out).
+#   Zipkin: the v2 JSON span list.
+#   Jaeger: the jaeger.thrift Batch in the Thrift binary and compact protocols, and the compact "emitBatch" one-way message the
+#     agent's UDP port takes.
+# One in-memory span model feeds all three. An attribute is a string, bool, int, double or bytes value (arrays and nested maps are
+# not modelled).
+$import: ../encoding/strings_format/go_strconv;
+$import: ../math/special/go_erfinv;
+
+$const: uint64 TRACE_KV_STRING <- 0;
+$const: uint64 TRACE_KV_BOOL <- 1;
+$const: uint64 TRACE_KV_INT <- 2;
+$const: uint64 TRACE_KV_DOUBLE <- 3;
+$const: uint64 TRACE_KV_BYTES <- 4;
+# span kind: 0 unspecified, 1 internal, 2 server, 3 client, 4 producer, 5 consumer. status code: 0 unset, 1 ok, 2 error
+
+$struct: TraceKV {
+    $list[uint8] key;
+    uint64 kind;
+    $list[uint8] sval;         # string or bytes value
+    int64 ival;
+    float64 dval;
+    bool bval;
+}
+$struct: TraceEvent {
+    uint64 time_ns;
+    $list[uint8] name;
+    $list[TraceKV] attrs;
+    uint64 dropped_attrs;
+}
+$struct: TraceLink {
+    $list[uint8] trace_id;
+    $list[uint8] span_id;
+    $list[uint8] trace_state;
+    $list[TraceKV] attrs;
+    uint64 dropped_attrs;
+    uint64 flags;
+}
+$struct: TraceSpan {
+    $list[uint8] trace_id;          # 16 bytes
+    $list[uint8] span_id;           # 8 bytes
+    $list[uint8] parent_span_id;    # 8 bytes, or empty for a root span
+    $list[uint8] trace_state;
+    $list[uint8] name;
+    uint64 kind;
+    uint64 start_ns;
+    uint64 end_ns;
+    $list[TraceKV] attrs;
+    uint64 dropped_attrs;
+    $list[TraceEvent] events;
+    uint64 dropped_events;
+    $list[TraceLink] links;
+    uint64 dropped_links;
+    uint64 status_code;
+    $list[uint8] status_message;
+    uint64 flags;
+}
+$struct: TraceScopeSpans {
+    $list[uint8] scope_name;
+    $list[uint8] scope_version;
+    $list[TraceKV] scope_attrs;
+    $list[TraceSpan] spans;
+    $list[uint8] schema_url;
+}
+$struct: TraceResourceSpans {
+    $list[TraceKV] resource_attrs;
+    $list[TraceScopeSpans] scopes;
+    $list[uint8] schema_url;
+}
+$struct: TraceExport {
+    $list[TraceResourceSpans] resources;
+}
+
+$fn: _te_app(o: &mut $list[uint8], a: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64) { o.push(a[i]); i <- i + 1; }
+}
+$fn: _te_put(o: &mut $list[uint8], s: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+}
+$fn: trace_kv_str(key: str, value: str) -> TraceKV {
+    $var: $list[uint8] k <- [];
+    _te_put(&mut k, key);
+    $var: $list[uint8] v <- [];
+    _te_put(&mut v, value);
+    $ret TraceKV { key: k, kind: 0, sval: v, ival: 0, dval: 0.0, bval: false };
+}
+$fn: trace_kv_int(key: str, value: int64) -> TraceKV {
+    $var: $list[uint8] k <- [];
+    _te_put(&mut k, key);
+    $ret TraceKV { key: k, kind: 2, sval: [], ival: value, dval: 0.0, bval: false };
+}
+$fn: trace_kv_bool(key: str, value: bool) -> TraceKV {
+    $var: $list[uint8] k <- [];
+    _te_put(&mut k, key);
+    $ret TraceKV { key: k, kind: 1, sval: [], ival: 0, dval: 0.0, bval: value };
+}
+$fn: trace_kv_double(key: str, value: float64) -> TraceKV {
+    $var: $list[uint8] k <- [];
+    _te_put(&mut k, key);
+    $ret TraceKV { key: k, kind: 3, sval: [], ival: 0, dval: value, bval: false };
+}
+$fn: trace_span_new() -> TraceSpan {
+    $ret TraceSpan { trace_id: [], span_id: [], parent_span_id: [], trace_state: [], name: [], kind: 0, start_ns: 0, end_ns: 0, attrs: $list[TraceKV]::new(), dropped_attrs: 0,
+        events: $list[TraceEvent]::new(), dropped_events: 0, links: $list[TraceLink]::new(), dropped_links: 0, status_code: 0, status_message: [], flags: 0 };
+}
+
+# ---------------------------------------------------------------- protobuf writer
+$fn: _pb_varint(o: &mut $list[uint8], v: uint64) -> void {
+    $var: uint64 x <- v;
+    $while (x >= 0x80) { o.push(((x & 0x7F) | 0x80) as uint8); x <- x >&s 7; }
+    o.push(x as uint8);
+}
+$fn: _pb_tag(o: &mut $list[uint8], field: uint64, wire: uint64) -> void { _pb_varint(o, (field <&s 3) | wire); }
+$fn: _pb_u64(o: &mut $list[uint8], field: uint64, v: uint64) -> void { $if (v != 0) { _pb_tag(o, field, 0); _pb_varint(o, v); } }
+$fn: _pb_fixed64(o: &mut $list[uint8], field: uint64, v: uint64) -> void {
+    $if (v != 0) {
+        _pb_tag(o, field, 1);
+        $var: uint64 i <- 0;
+        $while (i < 8) { o.push(((v >&s (i * 8)) & 0xFF) as uint8); i <- i + 1; }
+    }
+}
+$fn: _pb_fixed32(o: &mut $list[uint8], field: uint64, v: uint64) -> void {
+    $if (v != 0) {
+        _pb_tag(o, field, 5);
+        $var: uint64 i <- 0;
+        $while (i < 4) { o.push(((v >&s (i * 8)) & 0xFF) as uint8); i <- i + 1; }
+    }
+}
+$fn: _pb_bytes(o: &mut $list[uint8], field: uint64, b: &$list[uint8]) -> void {
+    $if (b.len() > 0) { _pb_tag(o, field, 2); _pb_varint(o, b.len() as uint64); _te_app(o, b); }
+}
+# a nested message field, written even when empty
+$fn: _pb_msg(o: &mut $list[uint8], field: uint64, b: &$list[uint8]) -> void {
+    _pb_tag(o, field, 2); _pb_varint(o, b.len() as uint64); _te_app(o, b);
+}
+$fn: _pb_any_value(kv: &TraceKV) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (kv.kind == 0) { _pb_tag(&mut o, 1, 2); _pb_varint(&mut o, kv.sval.len() as uint64); _te_app(&mut o, &kv.sval); }
+    $elif (kv.kind == 1) { _pb_tag(&mut o, 2, 0); _pb_varint(&mut o, kv.bval as uint64); }
+    $elif (kv.kind == 2) { _pb_tag(&mut o, 3, 0); _pb_varint(&mut o, kv.ival as uint64); }
+    $elif (kv.kind == 3) {
+        _pb_tag(&mut o, 4, 1);
+        $var: uint64 b <- math_float64bits(kv.dval);
+        $var: uint64 i <- 0;
+        $while (i < 8) { o.push(((b >&s (i * 8)) & 0xFF) as uint8); i <- i + 1; }
+    }
+    $else { _pb_tag(&mut o, 7, 2); _pb_varint(&mut o, kv.sval.len() as uint64); _te_app(&mut o, &kv.sval); }
+    $ret o;
+}
+$fn: _pb_kv(kv: &TraceKV) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    _pb_bytes(&mut o, 1, &kv.key);
+    $var: $list[uint8] v <- _pb_any_value(kv);
+    _pb_msg(&mut o, 2, &v);
+    $ret o;
+}
+$fn: _pb_kvs(o: &mut $list[uint8], field: uint64, l: &$list[TraceKV]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < l.len() as uint64) { $var: $list[uint8] m <- _pb_kv(&l[i]); _pb_msg(o, field, &m); i <- i + 1; }
+}
+$fn: _pb_event(e: &TraceEvent) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    _pb_fixed64(&mut o, 1, e.time_ns);
+    _pb_bytes(&mut o, 2, &e.name);
+    _pb_kvs(&mut o, 3, &e.attrs);
+    _pb_u64(&mut o, 4, e.dropped_attrs);
+    $ret o;
+}
+$fn: _pb_link(l: &TraceLink) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    _pb_bytes(&mut o, 1, &l.trace_id);
+    _pb_bytes(&mut o, 2, &l.span_id);
+    _pb_bytes(&mut o, 3, &l.trace_state);
+    _pb_kvs(&mut o, 4, &l.attrs);
+    _pb_u64(&mut o, 5, l.dropped_attrs);
+    _pb_fixed32(&mut o, 6, l.flags);
+    $ret o;
+}
+$fn: _pb_span(s: &TraceSpan) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    _pb_bytes(&mut o, 1, &s.trace_id);
+    _pb_bytes(&mut o, 2, &s.span_id);
+    _pb_bytes(&mut o, 3, &s.trace_state);
+    _pb_bytes(&mut o, 4, &s.parent_span_id);
+    _pb_bytes(&mut o, 5, &s.name);
+    _pb_u64(&mut o, 6, s.kind);
+    _pb_fixed64(&mut o, 7, s.start_ns);
+    _pb_fixed64(&mut o, 8, s.end_ns);
+    _pb_kvs(&mut o, 9, &s.attrs);
+    _pb_u64(&mut o, 10, s.dropped_attrs);
+    $var: uint64 i <- 0;
+    $while (i < s.events.len() as uint64) { $var: $list[uint8] m <- _pb_event(&s.events[i]); _pb_msg(&mut o, 11, &m); i <- i + 1; }
+    _pb_u64(&mut o, 12, s.dropped_events);
+    i <- 0;
+    $while (i < s.links.len() as uint64) { $var: $list[uint8] m <- _pb_link(&s.links[i]); _pb_msg(&mut o, 13, &m); i <- i + 1; }
+    _pb_u64(&mut o, 14, s.dropped_links);
+    $if (s.status_code != 0 || s.status_message.len() > 0) {
+        $var: $list[uint8] st <- [];
+        _pb_bytes(&mut st, 2, &s.status_message);
+        _pb_u64(&mut st, 3, s.status_code);
+        _pb_msg(&mut o, 15, &st);
+    }
+    _pb_fixed32(&mut o, 16, s.flags);
+    $ret o;
+}
+$fn: _pb_scope_spans(ss: &TraceScopeSpans) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (ss.scope_name.len() > 0 || ss.scope_version.len() > 0 || ss.scope_attrs.len() > 0) {
+        $var: $list[uint8] sc <- [];
+        _pb_bytes(&mut sc, 1, &ss.scope_name);
+        _pb_bytes(&mut sc, 2, &ss.scope_version);
+        _pb_kvs(&mut sc, 3, &ss.scope_attrs);
+        _pb_msg(&mut o, 1, &sc);
+    }
+    $var: uint64 i <- 0;
+    $while (i < ss.spans.len() as uint64) { $var: $list[uint8] m <- _pb_span(&ss.spans[i]); _pb_msg(&mut o, 2, &m); i <- i + 1; }
+    _pb_bytes(&mut o, 3, &ss.schema_url);
+    $ret o;
+}
+$fn: _pb_resource_spans(rs: &TraceResourceSpans) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (rs.resource_attrs.len() > 0) {
+        $var: $list[uint8] r <- [];
+        _pb_kvs(&mut r, 1, &rs.resource_attrs);
+        _pb_msg(&mut o, 1, &r);
+    }
+    $var: uint64 i <- 0;
+    $while (i < rs.scopes.len() as uint64) { $var: $list[uint8] m <- _pb_scope_spans(&rs.scopes[i]); _pb_msg(&mut o, 2, &m); i <- i + 1; }
+    _pb_bytes(&mut o, 3, &rs.schema_url);
+    $ret o;
+}
+# the body of an OTLP/HTTP (application/x-protobuf) or OTLP/gRPC message
+$fn: otlp_encode_proto(e: &TraceExport) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < e.resources.len() as uint64) { $var: $list[uint8] m <- _pb_resource_spans(&e.resources[i]); _pb_msg(&mut o, 1, &m); i <- i + 1; }
+    $ret o;
+}
+# the 5 byte gRPC length prefix a unary OTLP/gRPC call puts before the message
+$fn: grpc_frame(msg: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    o.push(0);
+    $var: uint64 n <- msg.len() as uint64;
+    o.push(((n >&s 24) & 0xFF) as uint8); o.push(((n >&s 16) & 0xFF) as uint8); o.push(((n >&s 8) & 0xFF) as uint8); o.push((n & 0xFF) as uint8);
+    _te_app(&mut o, msg);
+    $ret o;
+}
+
+# ---------------------------------------------------------------- JSON helpers
+$fn: _js_str(o: &mut $list[uint8], s: &$list[uint8]) -> void {
+    o.push('"');
+    $var: uint64 i <- 0;
+    $while (i < s.len() as uint64) {
+        $var: uint8 c <- s[i];
+        $if (c == '"') { _te_put(o, "\\\""); }
+        $elif (c == '\\') { _te_put(o, "\\\\"); }
+        $elif (c == 10) { _te_put(o, "\\n"); }
+        $elif (c == 13) { _te_put(o, "\\r"); }
+        $elif (c == 9) { _te_put(o, "\\t"); }
+        $elif (c == 8) { _te_put(o, "\\b"); }
+        $elif (c == 12) { _te_put(o, "\\f"); }
+        $elif (c < 0x20) {
+            _te_put(o, "\\u00");
+            $var: uint8 hi <- c >&s 4;
+            $var: uint8 lo <- c & 15;
+            $if (hi < 10) { o.push('0' + hi); } $else { o.push('a' + hi - 10); }
+            $if (lo < 10) { o.push('0' + lo); } $else { o.push('a' + lo - 10); }
+        }
+        $else { o.push(c); }
+        i <- i + 1;
+    }
+    o.push('"');
+}
+$fn: _js_hex(o: &mut $list[uint8], b: &$list[uint8]) -> void {
+    o.push('"');
+    $var: uint64 i <- 0;
+    $while (i < b.len() as uint64) {
+        $var: uint8 hi <- b[i] >&s 4;
+        $var: uint8 lo <- b[i] & 15;
+        $if (hi < 10) { o.push('0' + hi); } $else { o.push('a' + hi - 10); }
+        $if (lo < 10) { o.push('0' + lo); } $else { o.push('a' + lo - 10); }
+        i <- i + 1;
+    }
+    o.push('"');
+}
+$fn: _js_b64(o: &mut $list[uint8], d: &$list[uint8]) -> void {
+    o.push('"');
+    _b64_raw(o, d);
+    o.push('"');
+}
+$fn: _b64_raw(o: &mut $list[uint8], d: &$list[uint8]) -> void {
+    $var: str tbl <- "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    $var: uint64 i <- 0;
+    $var: uint64 n <- d.len() as uint64;
+    $while (i + 3 <= n) {
+        $var: uint64 v <- ((d[i] as uint64) <&s 16) | ((d[i + 1] as uint64) <&s 8) | (d[i + 2] as uint64);
+        o.push(tbl[(v >&s 18) & 63]); o.push(tbl[(v >&s 12) & 63]); o.push(tbl[(v >&s 6) & 63]); o.push(tbl[v & 63]);
+        i <- i + 3;
+    }
+    $if (n - i == 1) {
+        $var: uint64 v <- (d[i] as uint64) <&s 16;
+        o.push(tbl[(v >&s 18) & 63]); o.push(tbl[(v >&s 12) & 63]); o.push('='); o.push('=');
+    } $elif (n - i == 2) {
+        $var: uint64 v <- ((d[i] as uint64) <&s 16) | ((d[i + 1] as uint64) <&s 8);
+        o.push(tbl[(v >&s 18) & 63]); o.push(tbl[(v >&s 12) & 63]); o.push(tbl[(v >&s 6) & 63]); o.push('=');
+    }
+}
+$fn: _js_u64(o: &mut $list[uint8], v: uint64) -> void {
+    $var: $list[uint8] rev <- [];
+    $var: uint64 x <- v;
+    $if (x == 0) { rev.push('0'); }
+    $while (x > 0) { rev.push('0' + (x % 10) as uint8); x <- x // 10; }
+    $var: uint64 i <- rev.len() as uint64;
+    $while (i > 0) { o.push(rev[i - 1]); i <- i - 1; }
+}
+$fn: _js_i64(o: &mut $list[uint8], v: int64) -> void {
+    $if (v < 0) { o.push('-'); _js_u64(o, (0 - (v + 1)) as uint64 + 1); } $else { _js_u64(o, v as uint64); }
+}
+# a finite double in a form every JSON reader takes: plain digits for 1e-6 <= |x| < 1e21, exponent form otherwise
+$fn: _js_f64(o: &mut $list[uint8], v: float64) -> void {
+    $var: Arr[uint8:400] b;
+    $var: float64 a <- v;
+    $if (a < 0.0) { a <- 0.0 - a; }
+    $var: uint8 fmt <- 'f';
+    $if (a != 0.0 && (a < 0.000001 || a >= 1.0e21)) { fmt <- 'e'; }
+    $var: int64 n <- strconv_format_float(v, fmt, 0 - 1, 64, b[0:400]);
+    $var: int64 i <- 0;
+    $while (i < n) { o.push(b[i as uint64]); i <- i + 1; }
+}
+$fn: _js_f64_json(o: &mut $list[uint8], v: float64) -> void {
+    $if (v != v) { _te_put(o, "\"NaN\""); $ret; }
+    $if (v > 1.7976931348623157e308) { _te_put(o, "\"Infinity\""); $ret; }
+    $if (v < 0.0 - 1.7976931348623157e308) { _te_put(o, "\"-Infinity\""); $ret; }
+    _js_f64(o, v);
+}
+$fn: _otlp_json_value(o: &mut $list[uint8], kv: &TraceKV) -> void {
+    o.push('{');
+    $if (kv.kind == 0) { _te_put(o, "\"stringValue\":"); _js_str(o, &kv.sval); }
+    $elif (kv.kind == 1) { $if (kv.bval) { _te_put(o, "\"boolValue\":true"); } $else { _te_put(o, "\"boolValue\":false"); } }
+    $elif (kv.kind == 2) { _te_put(o, "\"intValue\":\""); _js_i64(o, kv.ival); o.push('"'); }
+    $elif (kv.kind == 3) { _te_put(o, "\"doubleValue\":"); _js_f64_json(o, kv.dval); }
+    $else { _te_put(o, "\"bytesValue\":"); _js_b64(o, &kv.sval); }
+    o.push('}');
+}
+$fn: _otlp_json_kvs(o: &mut $list[uint8], name: str, l: &$list[TraceKV]) -> void {
+    o.push('"'); _te_put(o, name); _te_put(o, "\":[");
+    $var: uint64 i <- 0;
+    $while (i < l.len() as uint64) {
+        $if (i > 0) { o.push(','); }
+        _te_put(o, "{\"key\":");
+        _js_str(o, &l[i].key);
+        _te_put(o, ",\"value\":");
+        _otlp_json_value(o, &l[i]);
+        o.push('}');
+        i <- i + 1;
+    }
+    o.push(']');
+}
+# a field with a decimal-string 64 bit value, left out when zero; first says whether a comma is needed before it
+$fn: _otlp_json_u64(o: &mut $list[uint8], first: &mut bool, name: str, v: uint64) -> void {
+    $if (v == 0) { $ret; }
+    $if (!(*first)) { o.push(','); }
+    *first <- false;
+    o.push('"'); _te_put(o, name); _te_put(o, "\":\""); _js_u64(o, v); o.push('"');
+}
+$fn: _otlp_json_num(o: &mut $list[uint8], first: &mut bool, name: str, v: uint64) -> void {
+    $if (v == 0) { $ret; }
+    $if (!(*first)) { o.push(','); }
+    *first <- false;
+    o.push('"'); _te_put(o, name); _te_put(o, "\":"); _js_u64(o, v);
+}
+$fn: _otlp_json_str(o: &mut $list[uint8], first: &mut bool, name: str, s: &$list[uint8], hex: bool) -> void {
+    $if (s.len() == 0) { $ret; }
+    $if (!(*first)) { o.push(','); }
+    *first <- false;
+    o.push('"'); _te_put(o, name); _te_put(o, "\":");
+    $if (hex) { _js_hex(o, s); } $else { _js_str(o, s); }
+}
+$fn: _otlp_json_attrs(o: &mut $list[uint8], first: &mut bool, name: str, l: &$list[TraceKV]) -> void {
+    $if (l.len() == 0) { $ret; }
+    $if (!(*first)) { o.push(','); }
+    *first <- false;
+    _otlp_json_kvs(o, name, l);
+}
+$fn: _otlp_json_event(o: &mut $list[uint8], e: &TraceEvent) -> void {
+    $var: bool f <- true;
+    o.push('{');
+    _otlp_json_u64(o, &mut f, "timeUnixNano", e.time_ns);
+    _otlp_json_str(o, &mut f, "name", &e.name, false);
+    _otlp_json_attrs(o, &mut f, "attributes", &e.attrs);
+    _otlp_json_num(o, &mut f, "droppedAttributesCount", e.dropped_attrs);
+    o.push('}');
+}
+$fn: _otlp_json_link(o: &mut $list[uint8], l: &TraceLink) -> void {
+    $var: bool f <- true;
+    o.push('{');
+    _otlp_json_str(o, &mut f, "traceId", &l.trace_id, true);
+    _otlp_json_str(o, &mut f, "spanId", &l.span_id, true);
+    _otlp_json_str(o, &mut f, "traceState", &l.trace_state, false);
+    _otlp_json_attrs(o, &mut f, "attributes", &l.attrs);
+    _otlp_json_num(o, &mut f, "droppedAttributesCount", l.dropped_attrs);
+    _otlp_json_num(o, &mut f, "flags", l.flags);
+    o.push('}');
+}
+$fn: _otlp_json_span(o: &mut $list[uint8], s: &TraceSpan) -> void {
+    $var: bool f <- true;
+    o.push('{');
+    _otlp_json_str(o, &mut f, "traceId", &s.trace_id, true);
+    _otlp_json_str(o, &mut f, "spanId", &s.span_id, true);
+    _otlp_json_str(o, &mut f, "traceState", &s.trace_state, false);
+    _otlp_json_str(o, &mut f, "parentSpanId", &s.parent_span_id, true);
+    _otlp_json_str(o, &mut f, "name", &s.name, false);
+    _otlp_json_num(o, &mut f, "kind", s.kind);
+    _otlp_json_u64(o, &mut f, "startTimeUnixNano", s.start_ns);
+    _otlp_json_u64(o, &mut f, "endTimeUnixNano", s.end_ns);
+    _otlp_json_attrs(o, &mut f, "attributes", &s.attrs);
+    _otlp_json_num(o, &mut f, "droppedAttributesCount", s.dropped_attrs);
+    $if (s.events.len() > 0) {
+        $if (!f) { o.push(','); }
+        f <- false;
+        _te_put(o, "\"events\":[");
+        $var: uint64 i <- 0;
+        $while (i < s.events.len() as uint64) { $if (i > 0) { o.push(','); } _otlp_json_event(o, &s.events[i]); i <- i + 1; }
+        o.push(']');
+    }
+    _otlp_json_num(o, &mut f, "droppedEventsCount", s.dropped_events);
+    $if (s.links.len() > 0) {
+        $if (!f) { o.push(','); }
+        f <- false;
+        _te_put(o, "\"links\":[");
+        $var: uint64 i <- 0;
+        $while (i < s.links.len() as uint64) { $if (i > 0) { o.push(','); } _otlp_json_link(o, &s.links[i]); i <- i + 1; }
+        o.push(']');
+    }
+    _otlp_json_num(o, &mut f, "droppedLinksCount", s.dropped_links);
+    $if (s.status_code != 0 || s.status_message.len() > 0) {
+        $if (!f) { o.push(','); }
+        f <- false;
+        _te_put(o, "\"status\":{");
+        $var: bool g <- true;
+        _otlp_json_str(o, &mut g, "message", &s.status_message, false);
+        _otlp_json_num(o, &mut g, "code", s.status_code);
+        o.push('}');
+    }
+    _otlp_json_num(o, &mut f, "flags", s.flags);
+    o.push('}');
+}
+$fn: otlp_encode_json(e: &TraceExport) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    _te_put(&mut o, "{\"resourceSpans\":[");
+    $var: uint64 r <- 0;
+    $while (r < e.resources.len() as uint64) {
+        $if (r > 0) { o.push(','); }
+        $var: bool f <- true;
+        o.push('{');
+        $if (e.resources[r].resource_attrs.len() > 0) {
+            f <- false;
+            _te_put(&mut o, "\"resource\":{");
+            _otlp_json_kvs(&mut o, "attributes", &e.resources[r].resource_attrs);
+            o.push('}');
+        }
+        $if (e.resources[r].scopes.len() > 0) {
+            $if (!f) { o.push(','); }
+            f <- false;
+            _te_put(&mut o, "\"scopeSpans\":[");
+            $var: uint64 s <- 0;
+            $while (s < e.resources[r].scopes.len() as uint64) {
+                $if (s > 0) { o.push(','); }
+                o.push('{');
+                $var: bool g <- true;
+                $if (e.resources[r].scopes[s].scope_name.len() > 0 || e.resources[r].scopes[s].scope_version.len() > 0 || e.resources[r].scopes[s].scope_attrs.len() > 0) {
+                    g <- false;
+                    _te_put(&mut o, "\"scope\":{");
+                    $var: bool h <- true;
+                    _otlp_json_str(&mut o, &mut h, "name", &e.resources[r].scopes[s].scope_name, false);
+                    _otlp_json_str(&mut o, &mut h, "version", &e.resources[r].scopes[s].scope_version, false);
+                    _otlp_json_attrs(&mut o, &mut h, "attributes", &e.resources[r].scopes[s].scope_attrs);
+                    o.push('}');
+                }
+                $if (e.resources[r].scopes[s].spans.len() > 0) {
+                    $if (!g) { o.push(','); }
+                    g <- false;
+                    _te_put(&mut o, "\"spans\":[");
+                    $var: uint64 k <- 0;
+                    $while (k < e.resources[r].scopes[s].spans.len() as uint64) {
+                        $if (k > 0) { o.push(','); }
+                        _otlp_json_span(&mut o, &e.resources[r].scopes[s].spans[k]);
+                        k <- k + 1;
+                    }
+                    o.push(']');
+                }
+                _otlp_json_str(&mut o, &mut g, "schemaUrl", &e.resources[r].scopes[s].schema_url, false);
+                o.push('}');
+                s <- s + 1;
+            }
+            o.push(']');
+        }
+        _otlp_json_str(&mut o, &mut f, "schemaUrl", &e.resources[r].schema_url, false);
+        o.push('}');
+        r <- r + 1;
+    }
+    _te_put(&mut o, "]}");
+    $ret o;
+}
+
+# ---------------------------------------------------------------- Zipkin v2
+$fn: _kv_text(kv: &TraceKV) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (kv.kind == 0) { _te_app(&mut o, &kv.sval); }
+    $elif (kv.kind == 4) { _b64_raw(&mut o, &kv.sval); }
+    $elif (kv.kind == 1) { $if (kv.bval) { _te_put(&mut o, "true"); } $else { _te_put(&mut o, "false"); } }
+    $elif (kv.kind == 2) { _js_i64(&mut o, kv.ival); }
+    $else { _js_f64_json_plain(&mut o, kv.dval); }
+    $ret o;
+}
+$fn: _js_f64_json_plain(o: &mut $list[uint8], v: float64) -> void {
+    $if (v != v) { _te_put(o, "NaN"); $ret; }
+    $if (v > 1.7976931348623157e308) { _te_put(o, "Infinity"); $ret; }
+    $if (v < 0.0 - 1.7976931348623157e308) { _te_put(o, "-Infinity"); $ret; }
+    _js_f64(o, v);
+}
+$fn: _find_attr(l: &$list[TraceKV], key: str) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < l.len() as uint64) {
+        $var: bool same <- l[i].key.len() as uint64 == key.len;
+        $var: uint64 k <- 0;
+        $while (same && k < key.len) { $if (l[i].key[k] != key[k]) { same <- false; } k <- k + 1; }
+        $if (same) { $ret i as int64; }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+# the service name of a resource: service.name, or unknown_service
+$fn: trace_service_name(rs: &TraceResourceSpans) -> $list[uint8] {
+    $var: int64 i <- _find_attr(&rs.resource_attrs, "service.name");
+    $if (i >= 0) { $ret _kv_text(&rs.resource_attrs[i as uint64]); }
+    $var: $list[uint8] o <- [];
+    _te_put(&mut o, "unknown_service");
+    $ret o;
+}
+$fn: _zk_span(o: &mut $list[uint8], s: &TraceSpan, service: &$list[uint8]) -> void {
+    o.push('{');
+    _te_put(o, "\"traceId\":"); _js_hex(o, &s.trace_id);
+    $if (s.parent_span_id.len() > 0) { _te_put(o, ",\"parentId\":"); _js_hex(o, &s.parent_span_id); }
+    _te_put(o, ",\"id\":"); _js_hex(o, &s.span_id);
+    $if (s.kind == 2) { _te_put(o, ",\"kind\":\"SERVER\""); }
+    $elif (s.kind == 3) { _te_put(o, ",\"kind\":\"CLIENT\""); }
+    $elif (s.kind == 4) { _te_put(o, ",\"kind\":\"PRODUCER\""); }
+    $elif (s.kind == 5) { _te_put(o, ",\"kind\":\"CONSUMER\""); }
+    $if (s.name.len() > 0) { _te_put(o, ",\"name\":"); _js_str(o, &s.name); }
+    $if (s.start_ns != 0) { _te_put(o, ",\"timestamp\":"); _js_u64(o, s.start_ns // 1000); }
+    $if (s.end_ns >= s.start_ns && s.end_ns != 0) {
+        $var: uint64 d <- (s.end_ns - s.start_ns) // 1000;
+        $if (d == 0) { d <- 1; }
+        _te_put(o, ",\"duration\":"); _js_u64(o, d);
+    }
+    $if (service.len() > 0) { _te_put(o, ",\"localEndpoint\":{\"serviceName\":"); _js_str(o, service); o.push('}'); }
+    $if (s.events.len() > 0) {
+        _te_put(o, ",\"annotations\":[");
+        $var: uint64 i <- 0;
+        $while (i < s.events.len() as uint64) {
+            $if (i > 0) { o.push(','); }
+            _te_put(o, "{\"timestamp\":"); _js_u64(o, s.events[i].time_ns // 1000);
+            _te_put(o, ",\"value\":"); _js_str(o, &s.events[i].name); o.push('}');
+            i <- i + 1;
+        }
+        o.push(']');
+    }
+    # tags: every attribute as text, then the status (error carries its message, or "" ) when set
+    $var: $list[TraceKV] tags <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.attrs.len() as uint64) {
+        tags.push(TraceKV { key: _te_copy(&s.attrs[i].key), kind: 0, sval: _kv_text(&s.attrs[i]), ival: 0, dval: 0.0, bval: false });
+        i <- i + 1;
+    }
+    $if (s.status_code == 2) {
+        tags.push(TraceKV { key: _te_copy_str("error"), kind: 0, sval: _te_copy(&s.status_message), ival: 0, dval: 0.0, bval: false });
+    }
+    $if (tags.len() > 0) {
+        _te_put(o, ",\"tags\":{");
+        i <- 0;
+        $while (i < tags.len() as uint64) {
+            $if (i > 0) { o.push(','); }
+            _js_str(o, &tags[i].key); o.push(':'); _js_str(o, &tags[i].sval);
+            i <- i + 1;
+        }
+        o.push('}');
+    }
+    o.push('}');
+}
+$fn: _te_copy(a: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    _te_app(&mut o, a);
+    $ret o;
+}
+$fn: _te_copy_str(s: str) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    _te_put(&mut o, s);
+    $ret o;
+}
+# a Zipkin v2 JSON array holding every span of the export
+$fn: zipkin_encode_json(e: &TraceExport) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    o.push('[');
+    $var: bool first <- true;
+    $var: uint64 r <- 0;
+    $while (r < e.resources.len() as uint64) {
+        $var: $list[uint8] svc <- trace_service_name(&e.resources[r]);
+        $var: uint64 s <- 0;
+        $while (s < e.resources[r].scopes.len() as uint64) {
+            $var: uint64 k <- 0;
+            $while (k < e.resources[r].scopes[s].spans.len() as uint64) {
+                $if (!first) { o.push(','); }
+                first <- false;
+                _zk_span(&mut o, &e.resources[r].scopes[s].spans[k], &svc);
+                k <- k + 1;
+            }
+            s <- s + 1;
+        }
+        r <- r + 1;
+    }
+    o.push(']');
+    $ret o;
+}
+
+# ---------------------------------------------------------------- Jaeger Thrift
+# proto: 0 binary protocol, 1 compact protocol. The writer keeps the last field id of the enclosing struct for the compact deltas.
+$struct: _Th {
+    $list[uint8] out;
+    bool compact;
+    $list[int64] last;            # stack of the last field id per open struct
+}
+$fn: _th_zz64(v: int64) -> uint64 {
+    $if (v < 0) { $ret (((0 - (v + 1)) as uint64) <&s 1) | 1; }
+    $ret (v as uint64) <&s 1;
+}
+$fn: _th_varint(t: &mut _Th, v: uint64) -> void { _pb_varint(&mut t.out, v); }
+$fn: _th_be(t: &mut _Th, v: uint64, n: uint64) -> void {
+    $var: uint64 i <- n;
+    $while (i > 0) { t.out.push(((v >&s ((i - 1) * 8)) & 0xFF) as uint8); i <- i - 1; }
+}
+# thrift type numbers: binary 2 bool, 3 byte, 4 double, 6 i16, 8 i32, 10 i64, 11 string, 12 struct, 15 list; compact 1/2 bool,
+# 4 i16, 5 i32, 6 i64, 7 double, 8 binary, 9 list, 12 struct
+$fn: _th_ctype(b: uint64) -> uint64 {
+    $if (b == 2) { $ret 1; }
+    $if (b == 3) { $ret 3; }
+    $if (b == 4) { $ret 7; }
+    $if (b == 6) { $ret 4; }
+    $if (b == 8) { $ret 5; }
+    $if (b == 10) { $ret 6; }
+    $if (b == 11) { $ret 8; }
+    $if (b == 15) { $ret 9; }
+    $ret 12;
+}
+$fn: _th_field(t: &mut _Th, id: int64, btype: uint64, bool_value: bool) -> void {
+    $if (!t.compact) { t.out.push(btype as uint8); _th_be(t, id as uint64, 2); $ret; }
+    $var: uint64 ct <- _th_ctype(btype);
+    $if (btype == 2) { $if (bool_value) { ct <- 1; } $else { ct <- 2; } }
+    $var: int64 prev <- t.last[t.last.len() as uint64 - 1];
+    $var: int64 delta <- id - prev;
+    $if (delta > 0 && delta <= 15) { t.out.push((((delta as uint64) <&s 4) | ct) as uint8); }
+    $else { t.out.push(ct as uint8); _th_varint(t, _th_zz64(id)); }
+    t.last[t.last.len() as uint64 - 1] <- id;
+}
+$fn: _th_begin(t: &mut _Th) -> void { t.last.push(0); }
+$fn: _th_stop(t: &mut _Th) -> void { t.out.push(0); t.last.pop(); }
+$fn: _th_i64(t: &mut _Th, id: int64, v: int64) -> void {
+    _th_field(t, id, 10, false);
+    $if (t.compact) { _th_varint(t, _th_zz64(v)); } $else { _th_be(t, v as uint64, 8); }
+}
+$fn: _th_i32(t: &mut _Th, id: int64, v: int64) -> void {
+    _th_field(t, id, 8, false);
+    $if (t.compact) { _th_varint(t, _th_zz64(v)); } $else { _th_be(t, v as uint64, 4); }
+}
+$fn: _th_bool(t: &mut _Th, id: int64, v: bool) -> void {
+    _th_field(t, id, 2, v);
+    $if (!t.compact) { $if (v) { t.out.push(1); } $else { t.out.push(0); } }
+}
+$fn: _th_double(t: &mut _Th, id: int64, v: float64) -> void {
+    _th_field(t, id, 4, false);
+    $var: uint64 b <- math_float64bits(v);
+    $if (t.compact) {
+        $var: uint64 i <- 0;
+        $while (i < 8) { t.out.push(((b >&s (i * 8)) & 0xFF) as uint8); i <- i + 1; }
+    } $else { _th_be(t, b, 8); }
+}
+$fn: _th_binary(t: &mut _Th, id: int64, s: &$list[uint8]) -> void {
+    _th_field(t, id, 11, false);
+    $if (t.compact) { _th_varint(t, s.len() as uint64); } $else { _th_be(t, s.len() as uint64, 4); }
+    _te_app(&mut t.out, s);
+}
+$fn: _th_list(t: &mut _Th, id: int64, elem_btype: uint64, n: uint64) -> void {
+    _th_field(t, id, 15, false);
+    $if (t.compact) {
+        $var: uint64 ct <- _th_ctype(elem_btype);
+        $if (n < 15) { t.out.push(((n <&s 4) | ct) as uint8); } $else { t.out.push((0xF0 | ct) as uint8); _th_varint(t, n); }
+    } $else { t.out.push(elem_btype as uint8); _th_be(t, n, 4); }
+}
+$fn: _th_struct_field(t: &mut _Th, id: int64) -> void { _th_field(t, id, 12, false); }
+$fn: _th_tag(t: &mut _Th, kv: &TraceKV) -> void {
+    _th_begin(t);
+    _th_binary(t, 1, &kv.key);
+    # TagType: 0 STRING, 1 DOUBLE, 2 BOOL, 3 LONG, 4 BINARY
+    $if (kv.kind == 0) { _th_i32(t, 2, 0); _th_binary(t, 3, &kv.sval); }
+    $elif (kv.kind == 3) { _th_i32(t, 2, 1); _th_double(t, 4, kv.dval); }
+    $elif (kv.kind == 1) { _th_i32(t, 2, 2); _th_bool(t, 5, kv.bval); }
+    $elif (kv.kind == 2) { _th_i32(t, 2, 3); _th_i64(t, 6, kv.ival); }
+    $else { _th_i32(t, 2, 4); _th_binary(t, 7, &kv.sval); }
+    _th_stop(t);
+}
+$fn: _be64(b: &$list[uint8], at: uint64) -> int64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 8) {
+        $var: uint64 x <- 0;
+        $if (at + i < b.len() as uint64) { x <- b[at + i] as uint64; }
+        v <- (v <&s 8) | x;
+        i <- i + 1;
+    }
+    $ret v as int64;
+}
+$fn: _span_kind_name(k: uint64) -> str {
+    $if (k == 2) { $ret "server"; }
+    $if (k == 3) { $ret "client"; }
+    $if (k == 4) { $ret "producer"; }
+    $if (k == 5) { $ret "consumer"; }
+    $ret "";
+}
+# the tags a span gets: its attributes, span.kind, and the error status
+$fn: _jaeger_span_tags(s: &TraceSpan) -> $list[TraceKV] {
+    $var: $list[TraceKV] tags <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.attrs.len() as uint64) {
+        tags.push(TraceKV { key: _te_copy(&s.attrs[i].key), kind: s.attrs[i].kind, sval: _te_copy(&s.attrs[i].sval), ival: s.attrs[i].ival, dval: s.attrs[i].dval, bval: s.attrs[i].bval });
+        i <- i + 1;
+    }
+    $var: str kn <- _span_kind_name(s.kind);
+    $if (kn.len > 0) { tags.push(trace_kv_str("span.kind", kn)); }
+    $if (s.status_code == 2) {
+        tags.push(trace_kv_bool("error", true));
+        tags.push(trace_kv_str("otel.status_code", "ERROR"));
+        $if (s.status_message.len() > 0) { tags.push(TraceKV { key: _te_copy_str("otel.status_description"), kind: 0, sval: _te_copy(&s.status_message), ival: 0, dval: 0.0, bval: false }); }
+    } $elif (s.status_code == 1) { tags.push(trace_kv_str("otel.status_code", "OK")); }
+    $ret tags;
+}
+$fn: _th_span(t: &mut _Th, s: &TraceSpan) -> void {
+    _th_begin(t);
+    $var: int64 hi <- _be64(&s.trace_id, 0);
+    $var: int64 lo <- _be64(&s.trace_id, 8);
+    _th_i64(t, 1, lo);
+    _th_i64(t, 2, hi);
+    _th_i64(t, 3, _be64(&s.span_id, 0));
+    $if (s.parent_span_id.len() > 0) { _th_i64(t, 4, _be64(&s.parent_span_id, 0)); } $else { _th_i64(t, 4, 0); }
+    _th_binary(t, 5, &s.name);
+    $if (s.links.len() > 0) {
+        _th_list(t, 6, 12, s.links.len() as uint64);
+        $var: uint64 i <- 0;
+        $while (i < s.links.len() as uint64) {
+            _th_begin(t);
+            _th_i32(t, 1, 1);                      # FOLLOWS_FROM
+            _th_i64(t, 2, _be64(&s.links[i].trace_id, 8));
+            _th_i64(t, 3, _be64(&s.links[i].trace_id, 0));
+            _th_i64(t, 4, _be64(&s.links[i].span_id, 0));
+            _th_stop(t);
+            i <- i + 1;
+        }
+    }
+    _th_i32(t, 7, (s.flags & 1) as int64);
+    _th_i64(t, 8, (s.start_ns // 1000) as int64);
+    $var: uint64 d <- 0;
+    $if (s.end_ns > s.start_ns) { d <- (s.end_ns - s.start_ns) // 1000; }
+    _th_i64(t, 9, d as int64);
+    $var: $list[TraceKV] tags <- _jaeger_span_tags(s);
+    $if (tags.len() > 0) {
+        _th_list(t, 10, 12, tags.len() as uint64);
+        $var: uint64 i <- 0;
+        $while (i < tags.len() as uint64) { _th_tag(t, &tags[i]); i <- i + 1; }
+    }
+    $if (s.events.len() > 0) {
+        _th_list(t, 11, 12, s.events.len() as uint64);
+        $var: uint64 i <- 0;
+        $while (i < s.events.len() as uint64) {
+            _th_begin(t);
+            _th_i64(t, 1, (s.events[i].time_ns // 1000) as int64);
+            _th_list(t, 2, 12, 1 + s.events[i].attrs.len() as uint64);
+            $var: TraceKV ev <- TraceKV { key: _te_copy_str("event"), kind: 0, sval: _te_copy(&s.events[i].name), ival: 0, dval: 0.0, bval: false };
+            _th_tag(t, &ev);
+            $var: uint64 k <- 0;
+            $while (k < s.events[i].attrs.len() as uint64) { _th_tag(t, &s.events[i].attrs[k]); k <- k + 1; }
+            _th_stop(t);
+            i <- i + 1;
+        }
+    }
+    _th_stop(t);
+}
+# the Batch of one resource: its service name and remaining attributes as the Process, every span as a Span
+$fn: jaeger_encode_batch(rs: &TraceResourceSpans, compact: bool) -> $list[uint8] {
+    $var: _Th t <- _Th { out: [], compact: compact, last: $list[int64]::new() };
+    _jaeger_batch(&mut t, rs);
+    $ret t.out;
+}
+$fn: _jaeger_batch(t: &mut _Th, rs: &TraceResourceSpans) -> void {
+    _th_begin(t);
+    _th_struct_field(t, 1);
+    _th_begin(t);
+    $var: $list[uint8] svc <- trace_service_name(rs);
+    _th_binary(t, 1, &svc);
+    $var: $list[TraceKV] ptags <- [];
+    $var: uint64 i <- 0;
+    $while (i < rs.resource_attrs.len() as uint64) {
+        $var: bool is_svc <- _find_attr(&rs.resource_attrs, "service.name") == i as int64;
+        $if (!is_svc) {
+            ptags.push(TraceKV { key: _te_copy(&rs.resource_attrs[i].key), kind: rs.resource_attrs[i].kind, sval: _te_copy(&rs.resource_attrs[i].sval),
+                ival: rs.resource_attrs[i].ival, dval: rs.resource_attrs[i].dval, bval: rs.resource_attrs[i].bval });
+        }
+        i <- i + 1;
+    }
+    $if (ptags.len() > 0) {
+        _th_list(t, 2, 12, ptags.len() as uint64);
+        i <- 0;
+        $while (i < ptags.len() as uint64) { _th_tag(t, &ptags[i]); i <- i + 1; }
+    }
+    _th_stop(t);
+    $var: uint64 n <- 0;
+    $var: uint64 s <- 0;
+    $while (s < rs.scopes.len() as uint64) { n <- n + rs.scopes[s].spans.len() as uint64; s <- s + 1; }
+    _th_list(t, 2, 12, n);
+    s <- 0;
+    $while (s < rs.scopes.len() as uint64) {
+        $var: uint64 k <- 0;
+        $while (k < rs.scopes[s].spans.len() as uint64) { _th_span(t, &rs.scopes[s].spans[k]); k <- k + 1; }
+        s <- s + 1;
+    }
+    _th_stop(t);
+}
+# the compact protocol one-way message "emitBatch" for the agent's UDP port (one datagram per batch)
+$fn: jaeger_emit_batch_compact(rs: &TraceResourceSpans, seqid: uint64) -> $list[uint8] {
+    $var: _Th t <- _Th { out: [], compact: true, last: $list[int64]::new() };
+    t.out.push(0x82);
+    t.out.push(0x81);                          # version 1, message type ONEWAY (4) in the upper three bits is (4 << 5) | 1
+    t.out[1] <- (1 | (4 <&s 5)) as uint8;
+    _th_varint(&mut t, seqid);
+    $var: $list[uint8] name <- _te_copy_str("emitBatch");
+    _th_varint(&mut t, name.len() as uint64);
+    _te_app(&mut t.out, &name);
+    _th_begin(&mut t);                         # the call's argument struct
+    _th_struct_field(&mut t, 1);
+    _jaeger_batch(&mut t, rs);
+    _th_stop(&mut t);
+    $ret t.out;
+}
+$export: $all;

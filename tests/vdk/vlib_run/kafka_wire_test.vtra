@@ -1,0 +1,1234 @@
+$lang: 6;
+# Kafka wire protocol: ApiVersions v0-2, Metadata v1-8, Produce v3-8 and Fetch v4-11. Every request is built from a description and must
+# equal the bytes the segmentio/kafka-go protocol package writes for the same message; every response written by that package is decoded
+# and compared with the values it was written from (fields a version does not carry read as their defaults). Record batches (headers,
+# null and empty keys and values, CRC-32C) are built, read back and re-encoded.
+$import: ../../../vetra/vdk/vre/vlib/_base/vetra_net/kafka_wire;
+$var: int64 bad;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$fn: num(n: uint64) -> void {
+    $var: uint64 v <- n;
+    $var: $list[uint8] dg <- [];
+    $if (v == 0) { dg.push('0'); }
+    $while (v > 0) { dg.push(('0' as uint8) + (v % 10) as uint8); v <- v // 10; }
+    $var: uint64 k <- dg.len();
+    $while (k > 0) { k <- k - 1; $var: uint8 c <- dg[k]; $sys_call(1, 1, (&c) as &uint8, 1); }
+}
+$fn: hexval(c: uint8) -> uint8 {
+    $if (c >= '0' && c <= '9') { $ret c - '0'; }
+    $ret c - 'a' + 10;
+}
+$fn: unhex(h: str) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i + 1 < h.len) { out.push(hexval(h[i]) * 16 + hexval(h[i + 1])); i <- i + 2; }
+    $ret out;
+}
+$fn: nums(h: str) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: uint64 v <- 0;
+    $var: bool any <- false;
+    $var: uint64 i <- 0;
+    $while (i < h.len) {
+        $if (h[i] == ' ') { $if (any) { out.push(v); } v <- 0; any <- false; }
+        $else { v <- v * 10 + (h[i] - '0') as uint64; any <- true; }
+        i <- i + 1;
+    }
+    $if (any) { out.push(v); }
+    $ret out;
+}
+$fn: add(o: &mut $list[uint64], v: uint64) -> void { o.push(v); }
+$fn: addbytes(o: &mut $list[uint64], b: &$list[uint8]) -> void {
+    add(o, b.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { add(o, b[i] as uint64); i <- i + 1; }
+}
+$fn: same(what: str, n: uint64, a: &$list[uint8], b: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64 && i < b.len() as uint64 && a[i] == b[i]) { i <- i + 1; }
+    $if (a.len() != b.len() || i < a.len() as uint64) {
+        bad <- bad + 1;
+        say(what); say(" "); num(n); say(" differs at "); num(i); say(" of "); num(a.len() as uint64); say(" vs "); num(b.len() as uint64); say("\n");
+    }
+}
+$fn: cmp(what: str, n: uint64, got: &$list[uint64], want: &$list[uint64]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < got.len() && i < want.len() && got[i] == want[i]) { i <- i + 1; }
+    $if (got.len() != want.len() || i < got.len()) {
+        bad <- bad + 1;
+        say(what); say(" "); num(n); say(" differs at "); num(i); say(" of "); num(got.len()); say(" vs "); num(want.len());
+        $if (i < got.len() && i < want.len()) { say(" got "); num(got[i]); say(" want "); num(want[i]); }
+        say("\n");
+    }
+}
+$fn: fi(o: &mut $list[uint64], v: int64) -> void { o.push(v as uint64); }
+$fn: fbytes(o: &mut $list[uint64], b: &$list[uint8]) -> void {
+    o.push(b.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < b.len() as uint64) { o.push(b[i] as uint64); i <- i + 1; }
+}
+$fn: fp_read(o: &mut $list[uint64], r: &KafkaBatchRead) -> void {
+    o.push(r.ok as uint64); o.push(r.crc_ok as uint64); o.push(r.compression); o.push(r.size);
+    fi(o, r.batch.base_offset); fi(o, r.batch.partition_leader_epoch); o.push(r.batch.attributes); fi(o, r.batch.last_offset_delta);
+    fi(o, r.batch.first_timestamp); fi(o, r.batch.max_timestamp); fi(o, r.batch.producer_id); fi(o, r.batch.producer_epoch); fi(o, r.batch.base_sequence);
+    o.push(r.batch.records.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.batch.records.len() as uint64) {
+        fi(o, r.batch.records[i].timestamp_delta); fi(o, r.batch.records[i].offset_delta);
+        o.push(r.batch.records[i].has_key as uint64); fbytes(o, &r.batch.records[i].key);
+        o.push(r.batch.records[i].has_value as uint64); fbytes(o, &r.batch.records[i].value);
+        o.push(r.batch.records[i].headers.len() as uint64);
+        $var: uint64 k <- 0;
+        $while (k < r.batch.records[i].headers.len() as uint64) {
+            fbytes(o, &r.batch.records[i].headers[k].key);
+            o.push(r.batch.records[i].headers[k].has_value as uint64); fbytes(o, &r.batch.records[i].headers[k].value);
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+}
+$fn: fp_records(o: &mut $list[uint64], d: &$list[uint8]) -> void {
+    $var: $list[KafkaBatchRead] bs <- kafka_record_set_read(d);
+    o.push(bs.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < bs.len() as uint64) { fp_read(o, &bs[i]); i <- i + 1; }
+}
+$fn: hdr(k: str, v: $list[uint8], has: bool) -> KafkaHeader { $ret KafkaHeader { key: kafka_text(k), value: v, has_value: has }; }
+$fn: rec(key: $list[uint8], hk: bool, value: $list[uint8], hv: bool, delta: int64, off: int64) -> KafkaRecord {
+    $var: KafkaRecord r <- kafka_record(&key, hk, &value, hv);
+    r.timestamp_delta <- delta;
+    r.offset_delta <- off;
+    $ret r;
+}
+$fn: set_batch(id: uint64) -> KafkaBatch {
+    $var: KafkaBatch b <- kafka_batch_new();
+    $if (id == 0) {
+        b.first_timestamp <- 1700000000000; b.max_timestamp <- 1700000000000; b.last_offset_delta <- 0;
+        $var: KafkaRecord r0 <- rec(unhex("6b"), true, unhex("76"), true, 0, 0);
+        b.records.push(r0);
+    }
+    $if (id == 1) {
+        b.first_timestamp <- 1700000000100; b.max_timestamp <- 1700000000250; b.last_offset_delta <- 3;
+        $var: KafkaRecord r0 <- rec(unhex(""), false, unhex("6669727374"), true, 0, 0);
+        b.records.push(r0);
+        $var: KafkaRecord r1 <- rec(unhex("6b657932"), true, unhex(""), false, 0, 1);
+        b.records.push(r1);
+        $var: KafkaRecord r2 <- rec(unhex(""), true, unhex(""), true, 150, 2);
+        b.records.push(r2);
+        $var: KafkaRecord r3 <- rec(unhex("62696e00ff"), true, unhex("010203010203010203010203010203"), true, -1, 3);
+        r3.headers.push(hdr("h1", unhex("78"), true));
+        r3.headers.push(hdr("h2", unhex(""), false));
+        r3.headers.push(hdr("", unhex(""), true));
+        r3.headers.push(hdr("trace", unhex("c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5"), true));
+        b.records.push(r3);
+    }
+    $if (id == 2) {
+        b.first_timestamp <- 1700000001000; b.max_timestamp <- 1700000002000; b.last_offset_delta <- 1;
+        $var: KafkaRecord r0 <- rec(unhex("626967"), true, unhex("edbf88465f03aded29ab14c256e7d85056791a384320c434956872d72c886bcb8fae166602d21cc1fb470c79d939013e6567a9042a44082bfe65d723cb622f4a58151b8a4c89113ece795216bb2cb138bbe76bcd6509c2a800dd396d71e38aa62d9d91341c0dc3dbfeb17f21d97631cdbebd479457840f195886543d4b06181fe66ac79607b59148f68e462c973c21d7e748c4568cfdb232188d41582b537106675af2e9c62a58f686220edf9e21992072463433fbe81efa1b0ebf7cea76befd7c122b18d1d0232960115c2b210fb5f0f30d26aa2ba404ede54cc5f44636b276e742627137381a3d262abe350cef66bd297802836507e0810b34d51d80f3a1701e8c4399135fb4ce039a300fa2e07ed5a4fbb1ccdc6a288d9aeceee9e1c55fa8cd1ea62f57a20d606cba462bace4c56cab2609d7f074a532ed019169247205a1152e4ca85331cecac745b6b78a67a4c55d5b57049c0a8ef5da2f8b9149e7f5765ba94bb11a8eb00d5f31e844ae6b44d86e67d80519b5febe1fbecceddf6132552bb5857ef05f06ab72580e1c66ad9142a998ca1227cf7de8ed15a0584966c34dc210cb4792d5f65c30ff8581bfb107651eed9f34690765ed3f829e9773055bd48bbdb2a5520e446b2d186b0984e0b7b42630d1da5a1e7c4fd7ba62b2d11152a08dea9493dfd8351db772d384bae7bf21d05d203ca5d8fd099ede28c78463f1560f7b95043c0266e134c28c5f259d49d75d659cf291f3a0ed1df42d29d0ac25f4534cfad3fe3b0691e02887568d03a8e2bea55952a2a3a9f429a6913082991ec9f2239cd377e796c0e7156b543c23282f9304f6941be457512c88313d5180be85726664fc63d089ee7dce2d82884d5e0ac344e9ff3e36c6c9aa4471ac78b72b372b00b9edbc70e503e783ae50bc2096698852cf3e0d794d085c24ce41d68ff525d44c8f374d48f48503bc32903c0075f554b48d6554ac09782a6204cc"), true, 0, 0);
+        b.records.push(r0);
+        $var: KafkaRecord r1 <- rec(unhex("6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b"), true, unhex("767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676"), true, 1000, 1);
+        b.records.push(r1);
+    }
+    $ret b;
+}
+$fn: set_bytes(id: uint64) -> $list[uint8] { $var: KafkaBatch b <- set_batch(id); $ret kafka_batch_encode(&b); }
+$fn: c0() -> void {
+    $var: $list[uint8] mine <- set_bytes(0);
+    $var: $list[uint8] go <- unhex("00000000000000000000003affffffff02e99b8dd80000000000000000018bcfe568000000018bcfe56800ffffffffffffffffffffffffffff0000000110000000026b027600");
+    same("batch encode", 0, &mine, &go);
+    $var: KafkaBatchRead rd <- kafka_batch_read(&go, 0);
+    $var: $list[uint64] got <- [];
+    fp_read(&mut got, &rd);
+    $var: $list[uint64] want <- nums("1 1 0 70 0 18446744073709551615 0 0 1700000000000 1700000000000 18446744073709551615 18446744073709551615 18446744073709551615 1 0 0 1 1 107 1 1 118 0");
+    cmp("batch read", 0, &got, &want);
+    $var: $list[uint8] re <- kafka_batch_encode(&rd.batch);
+    same("batch re-encode", 0, &re, &go);
+    go[go.len() as uint64 - 1] <- go[go.len() as uint64 - 1] ^ 1;
+    $var: KafkaBatchRead bad2 <- kafka_batch_read(&go, 0);
+    $if (bad2.crc_ok) { bad <- bad + 1; say("corrupt batch passed crc\n"); }
+}
+$fn: c1() -> void {
+    $var: $list[uint8] mine <- set_bytes(1);
+    $var: $list[uint8] go <- unhex("00000000000000000000009cffffffff02b0008a0a0000000000030000018bcfe568640000018bcfe568faffffffffffffffffffffffffffff0000000416000000010a66697273740014000002086b65793201000e00ac020400000094010001060a62696e00ff1e0102030102030102030102030102030804683102780468320100000a74726163653cc8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5");
+    same("batch encode", 1, &mine, &go);
+    $var: KafkaBatchRead rd <- kafka_batch_read(&go, 0);
+    $var: $list[uint64] got <- [];
+    fp_read(&mut got, &rd);
+    $var: $list[uint64] want <- nums("1 1 0 168 0 18446744073709551615 0 3 1700000000100 1700000000250 18446744073709551615 18446744073709551615 18446744073709551615 4 0 0 0 0 1 5 102 105 114 115 116 0 0 1 1 4 107 101 121 50 0 0 0 150 2 1 0 1 0 0 18446744073709551615 3 1 5 98 105 110 0 255 1 15 1 2 3 1 2 3 1 2 3 1 2 3 1 2 3 4 2 104 49 1 1 120 2 104 50 0 0 0 1 0 5 116 114 97 99 101 1 30 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229");
+    cmp("batch read", 1, &got, &want);
+    $var: $list[uint8] re <- kafka_batch_encode(&rd.batch);
+    same("batch re-encode", 1, &re, &go);
+    go[go.len() as uint64 - 1] <- go[go.len() as uint64 - 1] ^ 1;
+    $var: KafkaBatchRead bad2 <- kafka_batch_read(&go, 0);
+    $if (bad2.crc_ok) { bad <- bad + 1; say("corrupt batch passed crc\n"); }
+}
+$fn: c2() -> void {
+    $var: $list[uint8] mine <- set_bytes(2);
+    $var: $list[uint8] go <- unhex("0000000000000000000004f8ffffffff02f29c95090000000000010000018bcfe56be80000018bcfe56fd0ffffffffffffffffffffffffffff000000028c0b00000006626967f80aedbf88465f03aded29ab14c256e7d85056791a384320c434956872d72c886bcb8fae166602d21cc1fb470c79d939013e6567a9042a44082bfe65d723cb622f4a58151b8a4c89113ece795216bb2cb138bbe76bcd6509c2a800dd396d71e38aa62d9d91341c0dc3dbfeb17f21d97631cdbebd479457840f195886543d4b06181fe66ac79607b59148f68e462c973c21d7e748c4568cfdb232188d41582b537106675af2e9c62a58f686220edf9e21992072463433fbe81efa1b0ebf7cea76befd7c122b18d1d0232960115c2b210fb5f0f30d26aa2ba404ede54cc5f44636b276e742627137381a3d262abe350cef66bd297802836507e0810b34d51d80f3a1701e8c4399135fb4ce039a300fa2e07ed5a4fbb1ccdc6a288d9aeceee9e1c55fa8cd1ea62f57a20d606cba462bace4c56cab2609d7f074a532ed019169247205a1152e4ca85331cecac745b6b78a67a4c55d5b57049c0a8ef5da2f8b9149e7f5765ba94bb11a8eb00d5f31e844ae6b44d86e67d80519b5febe1fbecceddf6132552bb5857ef05f06ab72580e1c66ad9142a998ca1227cf7de8ed15a0584966c34dc210cb4792d5f65c30ff8581bfb107651eed9f34690765ed3f829e9773055bd48bbdb2a5520e446b2d186b0984e0b7b42630d1da5a1e7c4fd7ba62b2d11152a08dea9493dfd8351db772d384bae7bf21d05d203ca5d8fd099ede28c78463f1560f7b95043c0266e134c28c5f259d49d75d659cf291f3a0ed1df42d29d0ac25f4534cfad3fe3b0691e02887568d03a8e2bea55952a2a3a9f429a6913082991ec9f2239cd377e796c0e7156b543c23282f9304f6941be457512c88313d5180be85726664fc63d089ee7dce2d82884d5e0ac344e9ff3e36c6c9aa4471ac78b72b372b00b9edbc70e503e783ae50bc2096698852cf3e0d794d085c24ce41d68ff525d44c8f374d48f48503bc32903c0075f554b48d6554ac09782a6204cc00fa0700d00f0290036b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6bd80476767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767600");
+    same("batch encode", 2, &mine, &go);
+    $var: KafkaBatchRead rd <- kafka_batch_read(&go, 0);
+    $var: $list[uint64] got <- [];
+    fp_read(&mut got, &rd);
+    $var: $list[uint64] want <- nums("1 1 0 1284 0 18446744073709551615 0 1 1700000001000 1700000002000 18446744073709551615 18446744073709551615 18446744073709551615 2 0 0 1 3 98 105 103 1 700 237 191 136 70 95 3 173 237 41 171 20 194 86 231 216 80 86 121 26 56 67 32 196 52 149 104 114 215 44 136 107 203 143 174 22 102 2 210 28 193 251 71 12 121 217 57 1 62 101 103 169 4 42 68 8 43 254 101 215 35 203 98 47 74 88 21 27 138 76 137 17 62 206 121 82 22 187 44 177 56 187 231 107 205 101 9 194 168 0 221 57 109 113 227 138 166 45 157 145 52 28 13 195 219 254 177 127 33 217 118 49 205 190 189 71 148 87 132 15 25 88 134 84 61 75 6 24 31 230 106 199 150 7 181 145 72 246 142 70 44 151 60 33 215 231 72 196 86 140 253 178 50 24 141 65 88 43 83 113 6 103 90 242 233 198 42 88 246 134 34 14 223 158 33 153 32 114 70 52 51 251 232 30 250 27 14 191 124 234 118 190 253 124 18 43 24 209 208 35 41 96 17 92 43 33 15 181 240 243 13 38 170 43 164 4 237 229 76 197 244 70 54 178 118 231 66 98 113 55 56 26 61 38 42 190 53 12 239 102 189 41 120 2 131 101 7 224 129 11 52 213 29 128 243 161 112 30 140 67 153 19 95 180 206 3 154 48 15 162 224 126 213 164 251 177 204 220 106 40 141 154 236 238 233 225 197 95 168 205 30 166 47 87 162 13 96 108 186 70 43 172 228 197 108 171 38 9 215 240 116 165 50 237 1 145 105 36 114 5 161 21 46 76 168 83 49 206 202 199 69 182 183 138 103 164 197 93 91 87 4 156 10 142 245 218 47 139 145 73 231 245 118 91 169 75 177 26 142 176 13 95 49 232 68 174 107 68 216 110 103 216 5 25 181 254 190 31 190 204 237 223 97 50 85 43 181 133 126 240 95 6 171 114 88 14 28 102 173 145 66 169 152 202 18 39 207 125 232 237 21 160 88 73 102 195 77 194 16 203 71 146 213 246 92 48 255 133 129 191 177 7 101 30 237 159 52 105 7 101 237 63 130 158 151 115 5 91 212 139 189 178 165 82 14 68 107 45 24 107 9 132 224 183 180 38 48 209 218 90 30 124 79 215 186 98 178 209 17 82 160 141 234 148 147 223 216 53 29 183 114 211 132 186 231 191 33 208 93 32 60 165 216 253 9 158 222 40 199 132 99 241 86 15 123 149 4 60 2 102 225 52 194 140 95 37 157 73 215 93 101 156 242 145 243 160 237 29 244 45 41 208 172 37 244 83 76 250 211 254 59 6 145 224 40 135 86 141 3 168 226 190 165 89 82 162 163 169 244 41 166 145 48 130 153 30 201 242 35 156 211 119 231 150 192 231 21 107 84 60 35 40 47 147 4 246 148 27 228 87 81 44 136 49 61 81 128 190 133 114 102 100 252 99 208 137 238 125 206 45 130 136 77 94 10 195 68 233 255 62 54 198 201 170 68 113 172 120 183 43 55 43 0 185 237 188 112 229 3 231 131 174 80 188 32 150 105 136 82 207 62 13 121 77 8 92 36 206 65 214 143 245 37 212 76 143 55 77 72 244 133 3 188 50 144 60 0 117 245 84 180 141 101 84 172 9 120 42 98 4 204 0 1000 1 1 200 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 1 300 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 0");
+    cmp("batch read", 2, &got, &want);
+    $var: $list[uint8] re <- kafka_batch_encode(&rd.batch);
+    same("batch re-encode", 2, &re, &go);
+    go[go.len() as uint64 - 1] <- go[go.len() as uint64 - 1] ^ 1;
+    $var: KafkaBatchRead bad2 <- kafka_batch_read(&go, 0);
+    $if (bad2.crc_ok) { bad <- bad + 1; say("corrupt batch passed crc\n"); }
+}
+$fn: c3() -> void {
+    $var: $list[uint8] client <- kafka_text("cli");
+    $var: $list[uint8] rq <- kafka_api_versions_request(0, 100, &client);
+    $var: $list[uint8] rs <- unhex("0000006400000000000500000000000800010000000b0003000000080012000000030020ffff0005");
+    $var: KafkaApiVersionsResponse r <- kafka_api_versions_response(&rs, 0);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation);
+    got[1] <- 0;
+    $if (r.correlation != 100) { bad <- bad + 1; say("correlation\n"); }
+    fi(&mut got, r.error); got.push(r.apis.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.apis.len() as uint64) { fi(&mut got, r.apis[i].api_key); fi(&mut got, r.apis[i].min_version); fi(&mut got, r.apis[i].max_version); i <- i + 1; }
+    fi(&mut got, r.throttle_ms);
+    $var: $list[uint8] goreq <- unhex("0000000d00120000000000640003636c69");
+    same("apiversions request v0", 3, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 0 0 5 0 0 8 1 0 11 3 0 8 18 0 3 32 18446744073709551615 5 0");
+    cmp("apiversions response v0", 3, &got, &want);
+}
+$fn: c4() -> void {
+    $var: $list[uint8] client <- kafka_text("cli");
+    $var: $list[uint8] rq <- kafka_api_versions_request(1, 101, &client);
+    $var: $list[uint8] rs <- unhex("0000006500230000000500000000000800010000000b0003000000080012000000030020ffff000500000011");
+    $var: KafkaApiVersionsResponse r <- kafka_api_versions_response(&rs, 1);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation);
+    got[1] <- 0;
+    $if (r.correlation != 101) { bad <- bad + 1; say("correlation\n"); }
+    fi(&mut got, r.error); got.push(r.apis.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.apis.len() as uint64) { fi(&mut got, r.apis[i].api_key); fi(&mut got, r.apis[i].min_version); fi(&mut got, r.apis[i].max_version); i <- i + 1; }
+    fi(&mut got, r.throttle_ms);
+    $var: $list[uint8] goreq <- unhex("0000000d00120001000000650003636c69");
+    same("apiversions request v1", 4, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 0 35 5 0 0 8 1 0 11 3 0 8 18 0 3 32 18446744073709551615 5 17");
+    cmp("apiversions response v1", 4, &got, &want);
+}
+$fn: c5() -> void {
+    $var: $list[uint8] client <- kafka_text("cli");
+    $var: $list[uint8] rq <- kafka_api_versions_request(2, 102, &client);
+    $var: $list[uint8] rs <- unhex("0000006600000000000500000000000800010000000b0003000000080012000000030020ffff000500000011");
+    $var: KafkaApiVersionsResponse r <- kafka_api_versions_response(&rs, 2);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation);
+    got[1] <- 0;
+    $if (r.correlation != 102) { bad <- bad + 1; say("correlation\n"); }
+    fi(&mut got, r.error); got.push(r.apis.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.apis.len() as uint64) { fi(&mut got, r.apis[i].api_key); fi(&mut got, r.apis[i].min_version); fi(&mut got, r.apis[i].max_version); i <- i + 1; }
+    fi(&mut got, r.throttle_ms);
+    $var: $list[uint8] goreq <- unhex("0000000d00120002000000660003636c69");
+    same("apiversions request v2", 5, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 0 0 5 0 0 8 1 0 11 3 0 8 18 0 3 32 18446744073709551615 5 17");
+    cmp("apiversions response v2", 5, &got, &want);
+}
+$fn: c6() -> void {
+    $var: $list[uint8] client <- kafka_text("meta-client");
+    $var: $list[$list[uint8]] topics <- [];
+    topics.push(kafka_text("a"));
+    topics.push(kafka_text("topic-b"));
+    $var: $list[uint8] rq <- kafka_metadata_request(1, 201, &client, &topics, false, true, true, false);
+    $var: $list[uint8] rs <- unhex("000000c90000000200000001000a62312e6578616d706c6500002384000272317fffffff000268320000ffffffff0000000100000002000000066f72646572730000000002000000000000000000010000000200000001000000020000000100000001000900000001ffffffff0000000000000000000300125f5f636f6e73756d65725f6f6666736574730100000000");
+    $var: KafkaMetadataResponse r <- kafka_metadata_response(&rs, 1);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); fi(&mut got, r.throttle_ms); got.push(r.brokers.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.brokers.len() as uint64) {
+        fi(&mut got, r.brokers[i].node_id); fbytes(&mut got, &r.brokers[i].host); fi(&mut got, r.brokers[i].port); got.push(r.brokers[i].has_rack as uint64); fbytes(&mut got, &r.brokers[i].rack);
+        i <- i + 1;
+    }
+    fbytes(&mut got, &r.cluster_id); fi(&mut got, r.controller); got.push(r.topics.len() as uint64);
+    i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fi(&mut got, r.topics[i].error); fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].internal as uint64); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].leader); fi(&mut got, r.topics[i].parts[j].leader_epoch);
+            got.push(r.topics[i].parts[j].replicas.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].replicas.len() as uint64) { fi(&mut got, r.topics[i].parts[j].replicas[q]); q <- q + 1; }
+            got.push(r.topics[i].parts[j].isr.len() as uint64);
+            q <- 0;
+            $while (q < r.topics[i].parts[j].isr.len() as uint64) { fi(&mut got, r.topics[i].parts[j].isr[q]); q <- q + 1; }
+            got.push(r.topics[i].parts[j].offline.len() as uint64);
+            q <- 0;
+            $while (q < r.topics[i].parts[j].offline.len() as uint64) { fi(&mut got, r.topics[i].parts[j].offline[q]); q <- q + 1; }
+            j <- j + 1;
+        }
+        fi(&mut got, r.topics[i].authorized_ops);
+        i <- i + 1;
+    }
+    fi(&mut got, r.cluster_ops);
+    $var: $list[uint8] goreq <- unhex("0000002500030001000000c9000b6d6574612d636c69656e74000000020001610007746f7069632d62");
+    same("metadata request v1", 6, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 201 0 2 1 10 98 49 46 101 120 97 109 112 108 101 9092 1 2 114 49 2147483647 2 104 50 65535 0 0 0 1 2 0 6 111 114 100 101 114 115 0 2 0 0 1 18446744073709551615 2 1 2 1 1 0 9 1 18446744073709551615 18446744073709551615 0 0 0 0 3 18 95 95 99 111 110 115 117 109 101 114 95 111 102 102 115 101 116 115 1 0 0 0");
+    cmp("metadata response v1", 6, &got, &want);
+}
+$fn: c7() -> void {
+    $var: $list[uint8] client <- kafka_text("meta-client");
+    $var: $list[$list[uint8]] topics <- [];
+    topics.push(kafka_text("a"));
+    topics.push(kafka_text("topic-b"));
+    $var: $list[uint8] rq <- kafka_metadata_request(2, 202, &client, &topics, false, true, true, false);
+    $var: $list[uint8] rs <- unhex("000000ca0000000200000001000a62312e6578616d706c6500002384000272317fffffff000268320000ffffffff0005636c752d310000000100000002000000066f72646572730000000002000000000000000000010000000200000001000000020000000100000001000900000001ffffffff0000000000000000000300125f5f636f6e73756d65725f6f6666736574730100000000");
+    $var: KafkaMetadataResponse r <- kafka_metadata_response(&rs, 2);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); fi(&mut got, r.throttle_ms); got.push(r.brokers.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.brokers.len() as uint64) {
+        fi(&mut got, r.brokers[i].node_id); fbytes(&mut got, &r.brokers[i].host); fi(&mut got, r.brokers[i].port); got.push(r.brokers[i].has_rack as uint64); fbytes(&mut got, &r.brokers[i].rack);
+        i <- i + 1;
+    }
+    fbytes(&mut got, &r.cluster_id); fi(&mut got, r.controller); got.push(r.topics.len() as uint64);
+    i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fi(&mut got, r.topics[i].error); fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].internal as uint64); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].leader); fi(&mut got, r.topics[i].parts[j].leader_epoch);
+            got.push(r.topics[i].parts[j].replicas.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].replicas.len() as uint64) { fi(&mut got, r.topics[i].parts[j].replicas[q]); q <- q + 1; }
+            got.push(r.topics[i].parts[j].isr.len() as uint64);
+            q <- 0;
+            $while (q < r.topics[i].parts[j].isr.len() as uint64) { fi(&mut got, r.topics[i].parts[j].isr[q]); q <- q + 1; }
+            got.push(r.topics[i].parts[j].offline.len() as uint64);
+            q <- 0;
+            $while (q < r.topics[i].parts[j].offline.len() as uint64) { fi(&mut got, r.topics[i].parts[j].offline[q]); q <- q + 1; }
+            j <- j + 1;
+        }
+        fi(&mut got, r.topics[i].authorized_ops);
+        i <- i + 1;
+    }
+    fi(&mut got, r.cluster_ops);
+    $var: $list[uint8] goreq <- unhex("0000002500030002000000ca000b6d6574612d636c69656e74000000020001610007746f7069632d62");
+    same("metadata request v2", 7, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 202 0 2 1 10 98 49 46 101 120 97 109 112 108 101 9092 1 2 114 49 2147483647 2 104 50 65535 0 0 5 99 108 117 45 49 1 2 0 6 111 114 100 101 114 115 0 2 0 0 1 18446744073709551615 2 1 2 1 1 0 9 1 18446744073709551615 18446744073709551615 0 0 0 0 3 18 95 95 99 111 110 115 117 109 101 114 95 111 102 102 115 101 116 115 1 0 0 0");
+    cmp("metadata response v2", 7, &got, &want);
+}
+$fn: c8() -> void {
+    $var: $list[uint8] client <- kafka_text("meta-client");
+    $var: $list[$list[uint8]] topics <- [];
+    topics.push(kafka_text("a"));
+    topics.push(kafka_text("topic-b"));
+    $var: $list[uint8] rq <- kafka_metadata_request(3, 203, &client, &topics, false, true, true, false);
+    $var: $list[uint8] rs <- unhex("000000cb000000210000000200000001000a62312e6578616d706c6500002384000272317fffffff000268320000ffffffff0005636c752d310000000100000002000000066f72646572730000000002000000000000000000010000000200000001000000020000000100000001000900000001ffffffff0000000000000000000300125f5f636f6e73756d65725f6f6666736574730100000000");
+    $var: KafkaMetadataResponse r <- kafka_metadata_response(&rs, 3);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); fi(&mut got, r.throttle_ms); got.push(r.brokers.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.brokers.len() as uint64) {
+        fi(&mut got, r.brokers[i].node_id); fbytes(&mut got, &r.brokers[i].host); fi(&mut got, r.brokers[i].port); got.push(r.brokers[i].has_rack as uint64); fbytes(&mut got, &r.brokers[i].rack);
+        i <- i + 1;
+    }
+    fbytes(&mut got, &r.cluster_id); fi(&mut got, r.controller); got.push(r.topics.len() as uint64);
+    i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fi(&mut got, r.topics[i].error); fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].internal as uint64); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].leader); fi(&mut got, r.topics[i].parts[j].leader_epoch);
+            got.push(r.topics[i].parts[j].replicas.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].replicas.len() as uint64) { fi(&mut got, r.topics[i].parts[j].replicas[q]); q <- q + 1; }
+            got.push(r.topics[i].parts[j].isr.len() as uint64);
+            q <- 0;
+            $while (q < r.topics[i].parts[j].isr.len() as uint64) { fi(&mut got, r.topics[i].parts[j].isr[q]); q <- q + 1; }
+            got.push(r.topics[i].parts[j].offline.len() as uint64);
+            q <- 0;
+            $while (q < r.topics[i].parts[j].offline.len() as uint64) { fi(&mut got, r.topics[i].parts[j].offline[q]); q <- q + 1; }
+            j <- j + 1;
+        }
+        fi(&mut got, r.topics[i].authorized_ops);
+        i <- i + 1;
+    }
+    fi(&mut got, r.cluster_ops);
+    $var: $list[uint8] goreq <- unhex("0000002500030003000000cb000b6d6574612d636c69656e74000000020001610007746f7069632d62");
+    same("metadata request v3", 8, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 203 33 2 1 10 98 49 46 101 120 97 109 112 108 101 9092 1 2 114 49 2147483647 2 104 50 65535 0 0 5 99 108 117 45 49 1 2 0 6 111 114 100 101 114 115 0 2 0 0 1 18446744073709551615 2 1 2 1 1 0 9 1 18446744073709551615 18446744073709551615 0 0 0 0 3 18 95 95 99 111 110 115 117 109 101 114 95 111 102 102 115 101 116 115 1 0 0 0");
+    cmp("metadata response v3", 8, &got, &want);
+}
+$fn: c9() -> void {
+    $var: $list[uint8] client <- kafka_text("meta-client");
+    $var: $list[$list[uint8]] topics <- [];
+    topics.push(kafka_text("a"));
+    topics.push(kafka_text("topic-b"));
+    $var: $list[uint8] rq <- kafka_metadata_request(4, 204, &client, &topics, false, true, true, false);
+    $var: $list[uint8] rs <- unhex("000000cc000000210000000200000001000a62312e6578616d706c6500002384000272317fffffff000268320000ffffffff0005636c752d310000000100000002000000066f72646572730000000002000000000000000000010000000200000001000000020000000100000001000900000001ffffffff0000000000000000000300125f5f636f6e73756d65725f6f6666736574730100000000");
+    $var: KafkaMetadataResponse r <- kafka_metadata_response(&rs, 4);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); fi(&mut got, r.throttle_ms); got.push(r.brokers.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.brokers.len() as uint64) {
+        fi(&mut got, r.brokers[i].node_id); fbytes(&mut got, &r.brokers[i].host); fi(&mut got, r.brokers[i].port); got.push(r.brokers[i].has_rack as uint64); fbytes(&mut got, &r.brokers[i].rack);
+        i <- i + 1;
+    }
+    fbytes(&mut got, &r.cluster_id); fi(&mut got, r.controller); got.push(r.topics.len() as uint64);
+    i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fi(&mut got, r.topics[i].error); fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].internal as uint64); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].leader); fi(&mut got, r.topics[i].parts[j].leader_epoch);
+            got.push(r.topics[i].parts[j].replicas.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].replicas.len() as uint64) { fi(&mut got, r.topics[i].parts[j].replicas[q]); q <- q + 1; }
+            got.push(r.topics[i].parts[j].isr.len() as uint64);
+            q <- 0;
+            $while (q < r.topics[i].parts[j].isr.len() as uint64) { fi(&mut got, r.topics[i].parts[j].isr[q]); q <- q + 1; }
+            got.push(r.topics[i].parts[j].offline.len() as uint64);
+            q <- 0;
+            $while (q < r.topics[i].parts[j].offline.len() as uint64) { fi(&mut got, r.topics[i].parts[j].offline[q]); q <- q + 1; }
+            j <- j + 1;
+        }
+        fi(&mut got, r.topics[i].authorized_ops);
+        i <- i + 1;
+    }
+    fi(&mut got, r.cluster_ops);
+    $var: $list[uint8] goreq <- unhex("0000002600030004000000cc000b6d6574612d636c69656e74000000020001610007746f7069632d6201");
+    same("metadata request v4", 9, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 204 33 2 1 10 98 49 46 101 120 97 109 112 108 101 9092 1 2 114 49 2147483647 2 104 50 65535 0 0 5 99 108 117 45 49 1 2 0 6 111 114 100 101 114 115 0 2 0 0 1 18446744073709551615 2 1 2 1 1 0 9 1 18446744073709551615 18446744073709551615 0 0 0 0 3 18 95 95 99 111 110 115 117 109 101 114 95 111 102 102 115 101 116 115 1 0 0 0");
+    cmp("metadata response v4", 9, &got, &want);
+}
+$fn: c10() -> void {
+    $var: $list[uint8] client <- kafka_text("meta-client");
+    $var: $list[$list[uint8]] topics <- [];
+    topics.push(kafka_text("a"));
+    topics.push(kafka_text("topic-b"));
+    $var: $list[uint8] rq <- kafka_metadata_request(5, 205, &client, &topics, false, true, true, false);
+    $var: $list[uint8] rs <- unhex("000000cd000000210000000200000001000a62312e6578616d706c6500002384000272317fffffff000268320000ffffffff0005636c752d310000000100000002000000066f726465727300000000020000000000000000000100000002000000010000000200000001000000010000000100000002000900000001ffffffff000000000000000000000000000300125f5f636f6e73756d65725f6f6666736574730100000000");
+    $var: KafkaMetadataResponse r <- kafka_metadata_response(&rs, 5);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); fi(&mut got, r.throttle_ms); got.push(r.brokers.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.brokers.len() as uint64) {
+        fi(&mut got, r.brokers[i].node_id); fbytes(&mut got, &r.brokers[i].host); fi(&mut got, r.brokers[i].port); got.push(r.brokers[i].has_rack as uint64); fbytes(&mut got, &r.brokers[i].rack);
+        i <- i + 1;
+    }
+    fbytes(&mut got, &r.cluster_id); fi(&mut got, r.controller); got.push(r.topics.len() as uint64);
+    i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fi(&mut got, r.topics[i].error); fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].internal as uint64); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].leader); fi(&mut got, r.topics[i].parts[j].leader_epoch);
+            got.push(r.topics[i].parts[j].replicas.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].replicas.len() as uint64) { fi(&mut got, r.topics[i].parts[j].replicas[q]); q <- q + 1; }
+            got.push(r.topics[i].parts[j].isr.len() as uint64);
+            q <- 0;
+            $while (q < r.topics[i].parts[j].isr.len() as uint64) { fi(&mut got, r.topics[i].parts[j].isr[q]); q <- q + 1; }
+            got.push(r.topics[i].parts[j].offline.len() as uint64);
+            q <- 0;
+            $while (q < r.topics[i].parts[j].offline.len() as uint64) { fi(&mut got, r.topics[i].parts[j].offline[q]); q <- q + 1; }
+            j <- j + 1;
+        }
+        fi(&mut got, r.topics[i].authorized_ops);
+        i <- i + 1;
+    }
+    fi(&mut got, r.cluster_ops);
+    $var: $list[uint8] goreq <- unhex("0000002600030005000000cd000b6d6574612d636c69656e74000000020001610007746f7069632d6201");
+    same("metadata request v5", 10, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 205 33 2 1 10 98 49 46 101 120 97 109 112 108 101 9092 1 2 114 49 2147483647 2 104 50 65535 0 0 5 99 108 117 45 49 1 2 0 6 111 114 100 101 114 115 0 2 0 0 1 18446744073709551615 2 1 2 1 1 1 2 9 1 18446744073709551615 18446744073709551615 0 0 0 0 3 18 95 95 99 111 110 115 117 109 101 114 95 111 102 102 115 101 116 115 1 0 0 0");
+    cmp("metadata response v5", 10, &got, &want);
+}
+$fn: c11() -> void {
+    $var: $list[uint8] client <- kafka_text("meta-client");
+    $var: $list[$list[uint8]] topics <- [];
+    topics.push(kafka_text("a"));
+    topics.push(kafka_text("topic-b"));
+    $var: $list[uint8] rq <- kafka_metadata_request(6, 206, &client, &topics, false, true, true, false);
+    $var: $list[uint8] rs <- unhex("000000ce000000210000000200000001000a62312e6578616d706c6500002384000272317fffffff000268320000ffffffff0005636c752d310000000100000002000000066f726465727300000000020000000000000000000100000002000000010000000200000001000000010000000100000002000900000001ffffffff000000000000000000000000000300125f5f636f6e73756d65725f6f6666736574730100000000");
+    $var: KafkaMetadataResponse r <- kafka_metadata_response(&rs, 6);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); fi(&mut got, r.throttle_ms); got.push(r.brokers.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.brokers.len() as uint64) {
+        fi(&mut got, r.brokers[i].node_id); fbytes(&mut got, &r.brokers[i].host); fi(&mut got, r.brokers[i].port); got.push(r.brokers[i].has_rack as uint64); fbytes(&mut got, &r.brokers[i].rack);
+        i <- i + 1;
+    }
+    fbytes(&mut got, &r.cluster_id); fi(&mut got, r.controller); got.push(r.topics.len() as uint64);
+    i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fi(&mut got, r.topics[i].error); fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].internal as uint64); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].leader); fi(&mut got, r.topics[i].parts[j].leader_epoch);
+            got.push(r.topics[i].parts[j].replicas.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].replicas.len() as uint64) { fi(&mut got, r.topics[i].parts[j].replicas[q]); q <- q + 1; }
+            got.push(r.topics[i].parts[j].isr.len() as uint64);
+            q <- 0;
+            $while (q < r.topics[i].parts[j].isr.len() as uint64) { fi(&mut got, r.topics[i].parts[j].isr[q]); q <- q + 1; }
+            got.push(r.topics[i].parts[j].offline.len() as uint64);
+            q <- 0;
+            $while (q < r.topics[i].parts[j].offline.len() as uint64) { fi(&mut got, r.topics[i].parts[j].offline[q]); q <- q + 1; }
+            j <- j + 1;
+        }
+        fi(&mut got, r.topics[i].authorized_ops);
+        i <- i + 1;
+    }
+    fi(&mut got, r.cluster_ops);
+    $var: $list[uint8] goreq <- unhex("0000002600030006000000ce000b6d6574612d636c69656e74000000020001610007746f7069632d6201");
+    same("metadata request v6", 11, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 206 33 2 1 10 98 49 46 101 120 97 109 112 108 101 9092 1 2 114 49 2147483647 2 104 50 65535 0 0 5 99 108 117 45 49 1 2 0 6 111 114 100 101 114 115 0 2 0 0 1 18446744073709551615 2 1 2 1 1 1 2 9 1 18446744073709551615 18446744073709551615 0 0 0 0 3 18 95 95 99 111 110 115 117 109 101 114 95 111 102 102 115 101 116 115 1 0 0 0");
+    cmp("metadata response v6", 11, &got, &want);
+}
+$fn: c12() -> void {
+    $var: $list[uint8] client <- kafka_text("meta-client");
+    $var: $list[$list[uint8]] topics <- [];
+    topics.push(kafka_text("a"));
+    topics.push(kafka_text("topic-b"));
+    $var: $list[uint8] rq <- kafka_metadata_request(7, 207, &client, &topics, false, true, true, false);
+    $var: $list[uint8] rs <- unhex("000000cf000000210000000200000001000a62312e6578616d706c6500002384000272317fffffff000268320000ffffffff0005636c752d310000000100000002000000066f72646572730000000002000000000000000000010000000500000002000000010000000200000001000000010000000100000002000900000001ffffffffffffffff000000000000000000000000000300125f5f636f6e73756d65725f6f6666736574730100000000");
+    $var: KafkaMetadataResponse r <- kafka_metadata_response(&rs, 7);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); fi(&mut got, r.throttle_ms); got.push(r.brokers.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.brokers.len() as uint64) {
+        fi(&mut got, r.brokers[i].node_id); fbytes(&mut got, &r.brokers[i].host); fi(&mut got, r.brokers[i].port); got.push(r.brokers[i].has_rack as uint64); fbytes(&mut got, &r.brokers[i].rack);
+        i <- i + 1;
+    }
+    fbytes(&mut got, &r.cluster_id); fi(&mut got, r.controller); got.push(r.topics.len() as uint64);
+    i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fi(&mut got, r.topics[i].error); fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].internal as uint64); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].leader); fi(&mut got, r.topics[i].parts[j].leader_epoch);
+            got.push(r.topics[i].parts[j].replicas.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].replicas.len() as uint64) { fi(&mut got, r.topics[i].parts[j].replicas[q]); q <- q + 1; }
+            got.push(r.topics[i].parts[j].isr.len() as uint64);
+            q <- 0;
+            $while (q < r.topics[i].parts[j].isr.len() as uint64) { fi(&mut got, r.topics[i].parts[j].isr[q]); q <- q + 1; }
+            got.push(r.topics[i].parts[j].offline.len() as uint64);
+            q <- 0;
+            $while (q < r.topics[i].parts[j].offline.len() as uint64) { fi(&mut got, r.topics[i].parts[j].offline[q]); q <- q + 1; }
+            j <- j + 1;
+        }
+        fi(&mut got, r.topics[i].authorized_ops);
+        i <- i + 1;
+    }
+    fi(&mut got, r.cluster_ops);
+    $var: $list[uint8] goreq <- unhex("0000002600030007000000cf000b6d6574612d636c69656e74000000020001610007746f7069632d6201");
+    same("metadata request v7", 12, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 207 33 2 1 10 98 49 46 101 120 97 109 112 108 101 9092 1 2 114 49 2147483647 2 104 50 65535 0 0 5 99 108 117 45 49 1 2 0 6 111 114 100 101 114 115 0 2 0 0 1 5 2 1 2 1 1 1 2 9 1 18446744073709551615 18446744073709551615 0 0 0 0 3 18 95 95 99 111 110 115 117 109 101 114 95 111 102 102 115 101 116 115 1 0 0 0");
+    cmp("metadata response v7", 12, &got, &want);
+}
+$fn: c13() -> void {
+    $var: $list[uint8] client <- kafka_text("meta-client");
+    $var: $list[$list[uint8]] topics <- [];
+    topics.push(kafka_text("a"));
+    topics.push(kafka_text("topic-b"));
+    $var: $list[uint8] rq <- kafka_metadata_request(8, 208, &client, &topics, false, true, true, false);
+    $var: $list[uint8] rs <- unhex("000000d0000000210000000200000001000a62312e6578616d706c6500002384000272317fffffff000268320000ffffffff0005636c752d310000000100000002000000066f72646572730000000002000000000000000000010000000500000002000000010000000200000001000000010000000100000002000900000001ffffffffffffffff00000000000000000000000080000000000300125f5f636f6e73756d65725f6f6666736574730100000000000000080000004d");
+    $var: KafkaMetadataResponse r <- kafka_metadata_response(&rs, 8);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); fi(&mut got, r.throttle_ms); got.push(r.brokers.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.brokers.len() as uint64) {
+        fi(&mut got, r.brokers[i].node_id); fbytes(&mut got, &r.brokers[i].host); fi(&mut got, r.brokers[i].port); got.push(r.brokers[i].has_rack as uint64); fbytes(&mut got, &r.brokers[i].rack);
+        i <- i + 1;
+    }
+    fbytes(&mut got, &r.cluster_id); fi(&mut got, r.controller); got.push(r.topics.len() as uint64);
+    i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fi(&mut got, r.topics[i].error); fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].internal as uint64); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].leader); fi(&mut got, r.topics[i].parts[j].leader_epoch);
+            got.push(r.topics[i].parts[j].replicas.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].replicas.len() as uint64) { fi(&mut got, r.topics[i].parts[j].replicas[q]); q <- q + 1; }
+            got.push(r.topics[i].parts[j].isr.len() as uint64);
+            q <- 0;
+            $while (q < r.topics[i].parts[j].isr.len() as uint64) { fi(&mut got, r.topics[i].parts[j].isr[q]); q <- q + 1; }
+            got.push(r.topics[i].parts[j].offline.len() as uint64);
+            q <- 0;
+            $while (q < r.topics[i].parts[j].offline.len() as uint64) { fi(&mut got, r.topics[i].parts[j].offline[q]); q <- q + 1; }
+            j <- j + 1;
+        }
+        fi(&mut got, r.topics[i].authorized_ops);
+        i <- i + 1;
+    }
+    fi(&mut got, r.cluster_ops);
+    $var: $list[uint8] goreq <- unhex("0000002800030008000000d0000b6d6574612d636c69656e74000000020001610007746f7069632d62010100");
+    same("metadata request v8", 13, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 208 33 2 1 10 98 49 46 101 120 97 109 112 108 101 9092 1 2 114 49 2147483647 2 104 50 65535 0 0 5 99 108 117 45 49 1 2 0 6 111 114 100 101 114 115 0 2 0 0 1 5 2 1 2 1 1 1 2 9 1 18446744073709551615 18446744073709551615 0 0 0 18446744071562067968 3 18 95 95 99 111 110 115 117 109 101 114 95 111 102 102 115 101 116 115 1 0 8 77");
+    cmp("metadata response v8", 13, &got, &want);
+}
+$fn: c14() -> void {
+    $var: $list[uint8] client <- kafka_text("c");
+    $var: $list[$list[uint8]] topics <- [];
+    $var: $list[uint8] rq <- kafka_metadata_request(1, 230, &client, &topics, false, false, false, false);
+    $var: $list[uint8] rs <- unhex("000000e600000000ffffffff00000000");
+    $var: KafkaMetadataResponse r <- kafka_metadata_response(&rs, 1);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); fi(&mut got, r.throttle_ms); got.push(r.brokers.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.brokers.len() as uint64) {
+        fi(&mut got, r.brokers[i].node_id); fbytes(&mut got, &r.brokers[i].host); fi(&mut got, r.brokers[i].port); got.push(r.brokers[i].has_rack as uint64); fbytes(&mut got, &r.brokers[i].rack);
+        i <- i + 1;
+    }
+    fbytes(&mut got, &r.cluster_id); fi(&mut got, r.controller); got.push(r.topics.len() as uint64);
+    i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fi(&mut got, r.topics[i].error); fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].internal as uint64); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].leader); fi(&mut got, r.topics[i].parts[j].leader_epoch);
+            got.push(r.topics[i].parts[j].replicas.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].replicas.len() as uint64) { fi(&mut got, r.topics[i].parts[j].replicas[q]); q <- q + 1; }
+            got.push(r.topics[i].parts[j].isr.len() as uint64);
+            q <- 0;
+            $while (q < r.topics[i].parts[j].isr.len() as uint64) { fi(&mut got, r.topics[i].parts[j].isr[q]); q <- q + 1; }
+            got.push(r.topics[i].parts[j].offline.len() as uint64);
+            q <- 0;
+            $while (q < r.topics[i].parts[j].offline.len() as uint64) { fi(&mut got, r.topics[i].parts[j].offline[q]); q <- q + 1; }
+            j <- j + 1;
+        }
+        fi(&mut got, r.topics[i].authorized_ops);
+        i <- i + 1;
+    }
+    fi(&mut got, r.cluster_ops);
+    $var: $list[uint8] goreq <- unhex("0000000f00030001000000e600016300000000");
+    same("metadata request v1", 14, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 230 0 0 0 18446744073709551615 0 0");
+    cmp("metadata response v1", 14, &got, &want);
+}
+$fn: c15() -> void {
+    $var: $list[uint8] client <- kafka_text("c");
+    $var: $list[$list[uint8]] topics <- [];
+    $var: $list[uint8] rq <- kafka_metadata_request(4, 231, &client, &topics, true, false, false, false);
+    $var: $list[uint8] rs <- unhex("000000e7000000000000000100000001000a62312e6578616d706c6500002384000272310001780000000100000000");
+    $var: KafkaMetadataResponse r <- kafka_metadata_response(&rs, 4);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); fi(&mut got, r.throttle_ms); got.push(r.brokers.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.brokers.len() as uint64) {
+        fi(&mut got, r.brokers[i].node_id); fbytes(&mut got, &r.brokers[i].host); fi(&mut got, r.brokers[i].port); got.push(r.brokers[i].has_rack as uint64); fbytes(&mut got, &r.brokers[i].rack);
+        i <- i + 1;
+    }
+    fbytes(&mut got, &r.cluster_id); fi(&mut got, r.controller); got.push(r.topics.len() as uint64);
+    i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fi(&mut got, r.topics[i].error); fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].internal as uint64); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].leader); fi(&mut got, r.topics[i].parts[j].leader_epoch);
+            got.push(r.topics[i].parts[j].replicas.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].replicas.len() as uint64) { fi(&mut got, r.topics[i].parts[j].replicas[q]); q <- q + 1; }
+            got.push(r.topics[i].parts[j].isr.len() as uint64);
+            q <- 0;
+            $while (q < r.topics[i].parts[j].isr.len() as uint64) { fi(&mut got, r.topics[i].parts[j].isr[q]); q <- q + 1; }
+            got.push(r.topics[i].parts[j].offline.len() as uint64);
+            q <- 0;
+            $while (q < r.topics[i].parts[j].offline.len() as uint64) { fi(&mut got, r.topics[i].parts[j].offline[q]); q <- q + 1; }
+            j <- j + 1;
+        }
+        fi(&mut got, r.topics[i].authorized_ops);
+        i <- i + 1;
+    }
+    fi(&mut got, r.cluster_ops);
+    $var: $list[uint8] goreq <- unhex("0000001000030004000000e7000163ffffffff00");
+    same("metadata request v4", 15, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 231 0 1 1 10 98 49 46 101 120 97 109 112 108 101 9092 1 2 114 49 1 120 1 0 0");
+    cmp("metadata response v4", 15, &got, &want);
+}
+$fn: c16() -> void {
+    $var: $list[uint8] client <- kafka_text("c");
+    $var: $list[$list[uint8]] topics <- [];
+    $var: $list[uint8] rq <- kafka_metadata_request(8, 232, &client, &topics, true, true, true, true);
+    $var: $list[uint8] rs <- unhex("000000e8000000000000000100000001000a62312e6578616d706c650000238400027231000178000000010000000000000000");
+    $var: KafkaMetadataResponse r <- kafka_metadata_response(&rs, 8);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); fi(&mut got, r.throttle_ms); got.push(r.brokers.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.brokers.len() as uint64) {
+        fi(&mut got, r.brokers[i].node_id); fbytes(&mut got, &r.brokers[i].host); fi(&mut got, r.brokers[i].port); got.push(r.brokers[i].has_rack as uint64); fbytes(&mut got, &r.brokers[i].rack);
+        i <- i + 1;
+    }
+    fbytes(&mut got, &r.cluster_id); fi(&mut got, r.controller); got.push(r.topics.len() as uint64);
+    i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fi(&mut got, r.topics[i].error); fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].internal as uint64); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].leader); fi(&mut got, r.topics[i].parts[j].leader_epoch);
+            got.push(r.topics[i].parts[j].replicas.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].replicas.len() as uint64) { fi(&mut got, r.topics[i].parts[j].replicas[q]); q <- q + 1; }
+            got.push(r.topics[i].parts[j].isr.len() as uint64);
+            q <- 0;
+            $while (q < r.topics[i].parts[j].isr.len() as uint64) { fi(&mut got, r.topics[i].parts[j].isr[q]); q <- q + 1; }
+            got.push(r.topics[i].parts[j].offline.len() as uint64);
+            q <- 0;
+            $while (q < r.topics[i].parts[j].offline.len() as uint64) { fi(&mut got, r.topics[i].parts[j].offline[q]); q <- q + 1; }
+            j <- j + 1;
+        }
+        fi(&mut got, r.topics[i].authorized_ops);
+        i <- i + 1;
+    }
+    fi(&mut got, r.cluster_ops);
+    $var: $list[uint8] goreq <- unhex("0000001200030008000000e8000163ffffffff010101");
+    same("metadata request v8", 16, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 232 0 1 1 10 98 49 46 101 120 97 109 112 108 101 9092 1 2 114 49 1 120 1 0 0");
+    cmp("metadata response v8", 16, &got, &want);
+}
+$fn: c17() -> void {
+    $var: $list[uint8] client <- kafka_text("prod");
+    $var: $list[KafkaProduceTopic] topics <- [];
+    $var: KafkaProduceTopic t0 <- KafkaProduceTopic { name: kafka_text("orders"), parts: $list[KafkaProducePart]::new() };
+    t0.parts.push(KafkaProducePart { partition: 0, records: set_bytes(0) });
+    t0.parts.push(KafkaProducePart { partition: 3, records: set_bytes(1) });
+    topics.push(t0);
+    $var: KafkaProduceTopic t1 <- KafkaProduceTopic { name: kafka_text("t2"), parts: $list[KafkaProducePart]::new() };
+    t1.parts.push(KafkaProducePart { partition: 1, records: set_bytes(2) });
+    topics.push(t1);
+    $var: $list[uint8] txn <- kafka_text("tx-3");
+    $var: $list[uint8] rq <- kafka_produce_request(3, 303, &client, &txn, true, -1, 30000, &topics);
+    $var: $list[uint8] rs <- unhex("0000012f0000000200066f7264657273000000020000000000000000011f71fb04cbffffffffffffffff000000030006ffffffffffffffff0000018bcfe56be700027432000000000000000c");
+    $var: KafkaProduceResponse r <- kafka_produce_response(&rs, 3);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); got.push(r.topics.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].base_offset);
+            fi(&mut got, r.topics[i].parts[j].log_append_time); fi(&mut got, r.topics[i].parts[j].log_start_offset);
+            got.push(r.topics[i].parts[j].error_batch_index.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].error_batch_index.len() as uint64) { fi(&mut got, r.topics[i].parts[j].error_batch_index[q]); q <- q + 1; }
+            fbytes(&mut got, &r.topics[i].parts[j].error_message);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    fi(&mut got, r.throttle_ms);
+    $var: $list[uint8] goreq <- unhex("0000063c000000030000012f000470726f64000474782d33ffff000075300000000200066f726465727300000002000000000000004600000000000000000000003affffffff02e99b8dd80000000000000000018bcfe568000000018bcfe56800ffffffffffffffffffffffffffff0000000110000000026b02760000000003000000a800000000000000000000009cffffffff02b0008a0a0000000000030000018bcfe568640000018bcfe568faffffffffffffffffffffffffffff0000000416000000010a66697273740014000002086b65793201000e00ac020400000094010001060a62696e00ff1e0102030102030102030102030102030804683102780468320100000a74726163653cc8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5000274320000000100000001000005040000000000000000000004f8ffffffff02f29c95090000000000010000018bcfe56be80000018bcfe56fd0ffffffffffffffffffffffffffff000000028c0b00000006626967f80aedbf88465f03aded29ab14c256e7d85056791a384320c434956872d72c886bcb8fae166602d21cc1fb470c79d939013e6567a9042a44082bfe65d723cb622f4a58151b8a4c89113ece795216bb2cb138bbe76bcd6509c2a800dd396d71e38aa62d9d91341c0dc3dbfeb17f21d97631cdbebd479457840f195886543d4b06181fe66ac79607b59148f68e462c973c21d7e748c4568cfdb232188d41582b537106675af2e9c62a58f686220edf9e21992072463433fbe81efa1b0ebf7cea76befd7c122b18d1d0232960115c2b210fb5f0f30d26aa2ba404ede54cc5f44636b276e742627137381a3d262abe350cef66bd297802836507e0810b34d51d80f3a1701e8c4399135fb4ce039a300fa2e07ed5a4fbb1ccdc6a288d9aeceee9e1c55fa8cd1ea62f57a20d606cba462bace4c56cab2609d7f074a532ed019169247205a1152e4ca85331cecac745b6b78a67a4c55d5b57049c0a8ef5da2f8b9149e7f5765ba94bb11a8eb00d5f31e844ae6b44d86e67d80519b5febe1fbecceddf6132552bb5857ef05f06ab72580e1c66ad9142a998ca1227cf7de8ed15a0584966c34dc210cb4792d5f65c30ff8581bfb107651eed9f34690765ed3f829e9773055bd48bbdb2a5520e446b2d186b0984e0b7b42630d1da5a1e7c4fd7ba62b2d11152a08dea9493dfd8351db772d384bae7bf21d05d203ca5d8fd099ede28c78463f1560f7b95043c0266e134c28c5f259d49d75d659cf291f3a0ed1df42d29d0ac25f4534cfad3fe3b0691e02887568d03a8e2bea55952a2a3a9f429a6913082991ec9f2239cd377e796c0e7156b543c23282f9304f6941be457512c88313d5180be85726664fc63d089ee7dce2d82884d5e0ac344e9ff3e36c6c9aa4471ac78b72b372b00b9edbc70e503e783ae50bc2096698852cf3e0d794d085c24ce41d68ff525d44c8f374d48f48503bc32903c0075f554b48d6554ac09782a6204cc00fa0700d00f0290036b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6bd80476767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767600");
+    same("produce request v3", 17, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 303 2 6 111 114 100 101 114 115 2 0 0 1234567890123 18446744073709551615 18446744073709551615 0 0 3 6 18446744073709551615 1700000000999 18446744073709551615 0 0 2 116 50 0 12");
+    cmp("produce response v3", 17, &got, &want);
+}
+$fn: c18() -> void {
+    $var: $list[uint8] client <- kafka_text("prod");
+    $var: $list[KafkaProduceTopic] topics <- [];
+    $var: KafkaProduceTopic t0 <- KafkaProduceTopic { name: kafka_text("orders"), parts: $list[KafkaProducePart]::new() };
+    t0.parts.push(KafkaProducePart { partition: 0, records: set_bytes(0) });
+    t0.parts.push(KafkaProducePart { partition: 3, records: set_bytes(1) });
+    topics.push(t0);
+    $var: KafkaProduceTopic t1 <- KafkaProduceTopic { name: kafka_text("t2"), parts: $list[KafkaProducePart]::new() };
+    t1.parts.push(KafkaProducePart { partition: 1, records: set_bytes(2) });
+    topics.push(t1);
+    $var: $list[uint8] txn <- kafka_text("");
+    $var: $list[uint8] rq <- kafka_produce_request(4, 304, &client, &txn, false, 1, 30000, &topics);
+    $var: $list[uint8] rs <- unhex("000001300000000200066f7264657273000000020000000000000000011f71fb04cbffffffffffffffff000000030006ffffffffffffffff0000018bcfe56be700027432000000000000000c");
+    $var: KafkaProduceResponse r <- kafka_produce_response(&rs, 4);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); got.push(r.topics.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].base_offset);
+            fi(&mut got, r.topics[i].parts[j].log_append_time); fi(&mut got, r.topics[i].parts[j].log_start_offset);
+            got.push(r.topics[i].parts[j].error_batch_index.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].error_batch_index.len() as uint64) { fi(&mut got, r.topics[i].parts[j].error_batch_index[q]); q <- q + 1; }
+            fbytes(&mut got, &r.topics[i].parts[j].error_message);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    fi(&mut got, r.throttle_ms);
+    $var: $list[uint8] goreq <- unhex("000006380000000400000130000470726f64ffff0001000075300000000200066f726465727300000002000000000000004600000000000000000000003affffffff02e99b8dd80000000000000000018bcfe568000000018bcfe56800ffffffffffffffffffffffffffff0000000110000000026b02760000000003000000a800000000000000000000009cffffffff02b0008a0a0000000000030000018bcfe568640000018bcfe568faffffffffffffffffffffffffffff0000000416000000010a66697273740014000002086b65793201000e00ac020400000094010001060a62696e00ff1e0102030102030102030102030102030804683102780468320100000a74726163653cc8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5000274320000000100000001000005040000000000000000000004f8ffffffff02f29c95090000000000010000018bcfe56be80000018bcfe56fd0ffffffffffffffffffffffffffff000000028c0b00000006626967f80aedbf88465f03aded29ab14c256e7d85056791a384320c434956872d72c886bcb8fae166602d21cc1fb470c79d939013e6567a9042a44082bfe65d723cb622f4a58151b8a4c89113ece795216bb2cb138bbe76bcd6509c2a800dd396d71e38aa62d9d91341c0dc3dbfeb17f21d97631cdbebd479457840f195886543d4b06181fe66ac79607b59148f68e462c973c21d7e748c4568cfdb232188d41582b537106675af2e9c62a58f686220edf9e21992072463433fbe81efa1b0ebf7cea76befd7c122b18d1d0232960115c2b210fb5f0f30d26aa2ba404ede54cc5f44636b276e742627137381a3d262abe350cef66bd297802836507e0810b34d51d80f3a1701e8c4399135fb4ce039a300fa2e07ed5a4fbb1ccdc6a288d9aeceee9e1c55fa8cd1ea62f57a20d606cba462bace4c56cab2609d7f074a532ed019169247205a1152e4ca85331cecac745b6b78a67a4c55d5b57049c0a8ef5da2f8b9149e7f5765ba94bb11a8eb00d5f31e844ae6b44d86e67d80519b5febe1fbecceddf6132552bb5857ef05f06ab72580e1c66ad9142a998ca1227cf7de8ed15a0584966c34dc210cb4792d5f65c30ff8581bfb107651eed9f34690765ed3f829e9773055bd48bbdb2a5520e446b2d186b0984e0b7b42630d1da5a1e7c4fd7ba62b2d11152a08dea9493dfd8351db772d384bae7bf21d05d203ca5d8fd099ede28c78463f1560f7b95043c0266e134c28c5f259d49d75d659cf291f3a0ed1df42d29d0ac25f4534cfad3fe3b0691e02887568d03a8e2bea55952a2a3a9f429a6913082991ec9f2239cd377e796c0e7156b543c23282f9304f6941be457512c88313d5180be85726664fc63d089ee7dce2d82884d5e0ac344e9ff3e36c6c9aa4471ac78b72b372b00b9edbc70e503e783ae50bc2096698852cf3e0d794d085c24ce41d68ff525d44c8f374d48f48503bc32903c0075f554b48d6554ac09782a6204cc00fa0700d00f0290036b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6bd80476767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767600");
+    same("produce request v4", 18, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 304 2 6 111 114 100 101 114 115 2 0 0 1234567890123 18446744073709551615 18446744073709551615 0 0 3 6 18446744073709551615 1700000000999 18446744073709551615 0 0 2 116 50 0 12");
+    cmp("produce response v4", 18, &got, &want);
+}
+$fn: c19() -> void {
+    $var: $list[uint8] client <- kafka_text("prod");
+    $var: $list[KafkaProduceTopic] topics <- [];
+    $var: KafkaProduceTopic t0 <- KafkaProduceTopic { name: kafka_text("orders"), parts: $list[KafkaProducePart]::new() };
+    t0.parts.push(KafkaProducePart { partition: 0, records: set_bytes(0) });
+    t0.parts.push(KafkaProducePart { partition: 3, records: set_bytes(1) });
+    topics.push(t0);
+    $var: KafkaProduceTopic t1 <- KafkaProduceTopic { name: kafka_text("t2"), parts: $list[KafkaProducePart]::new() };
+    t1.parts.push(KafkaProducePart { partition: 1, records: set_bytes(2) });
+    topics.push(t1);
+    $var: $list[uint8] txn <- kafka_text("tx-5");
+    $var: $list[uint8] rq <- kafka_produce_request(5, 305, &client, &txn, true, -1, 30000, &topics);
+    $var: $list[uint8] rs <- unhex("000001310000000200066f7264657273000000020000000000000000011f71fb04cbffffffffffffffff0000000000000005000000030006ffffffffffffffff0000018bcfe56be7000000000000000000027432000000000000000c");
+    $var: KafkaProduceResponse r <- kafka_produce_response(&rs, 5);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); got.push(r.topics.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].base_offset);
+            fi(&mut got, r.topics[i].parts[j].log_append_time); fi(&mut got, r.topics[i].parts[j].log_start_offset);
+            got.push(r.topics[i].parts[j].error_batch_index.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].error_batch_index.len() as uint64) { fi(&mut got, r.topics[i].parts[j].error_batch_index[q]); q <- q + 1; }
+            fbytes(&mut got, &r.topics[i].parts[j].error_message);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    fi(&mut got, r.throttle_ms);
+    $var: $list[uint8] goreq <- unhex("0000063c0000000500000131000470726f64000474782d35ffff000075300000000200066f726465727300000002000000000000004600000000000000000000003affffffff02e99b8dd80000000000000000018bcfe568000000018bcfe56800ffffffffffffffffffffffffffff0000000110000000026b02760000000003000000a800000000000000000000009cffffffff02b0008a0a0000000000030000018bcfe568640000018bcfe568faffffffffffffffffffffffffffff0000000416000000010a66697273740014000002086b65793201000e00ac020400000094010001060a62696e00ff1e0102030102030102030102030102030804683102780468320100000a74726163653cc8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5000274320000000100000001000005040000000000000000000004f8ffffffff02f29c95090000000000010000018bcfe56be80000018bcfe56fd0ffffffffffffffffffffffffffff000000028c0b00000006626967f80aedbf88465f03aded29ab14c256e7d85056791a384320c434956872d72c886bcb8fae166602d21cc1fb470c79d939013e6567a9042a44082bfe65d723cb622f4a58151b8a4c89113ece795216bb2cb138bbe76bcd6509c2a800dd396d71e38aa62d9d91341c0dc3dbfeb17f21d97631cdbebd479457840f195886543d4b06181fe66ac79607b59148f68e462c973c21d7e748c4568cfdb232188d41582b537106675af2e9c62a58f686220edf9e21992072463433fbe81efa1b0ebf7cea76befd7c122b18d1d0232960115c2b210fb5f0f30d26aa2ba404ede54cc5f44636b276e742627137381a3d262abe350cef66bd297802836507e0810b34d51d80f3a1701e8c4399135fb4ce039a300fa2e07ed5a4fbb1ccdc6a288d9aeceee9e1c55fa8cd1ea62f57a20d606cba462bace4c56cab2609d7f074a532ed019169247205a1152e4ca85331cecac745b6b78a67a4c55d5b57049c0a8ef5da2f8b9149e7f5765ba94bb11a8eb00d5f31e844ae6b44d86e67d80519b5febe1fbecceddf6132552bb5857ef05f06ab72580e1c66ad9142a998ca1227cf7de8ed15a0584966c34dc210cb4792d5f65c30ff8581bfb107651eed9f34690765ed3f829e9773055bd48bbdb2a5520e446b2d186b0984e0b7b42630d1da5a1e7c4fd7ba62b2d11152a08dea9493dfd8351db772d384bae7bf21d05d203ca5d8fd099ede28c78463f1560f7b95043c0266e134c28c5f259d49d75d659cf291f3a0ed1df42d29d0ac25f4534cfad3fe3b0691e02887568d03a8e2bea55952a2a3a9f429a6913082991ec9f2239cd377e796c0e7156b543c23282f9304f6941be457512c88313d5180be85726664fc63d089ee7dce2d82884d5e0ac344e9ff3e36c6c9aa4471ac78b72b372b00b9edbc70e503e783ae50bc2096698852cf3e0d794d085c24ce41d68ff525d44c8f374d48f48503bc32903c0075f554b48d6554ac09782a6204cc00fa0700d00f0290036b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6bd80476767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767600");
+    same("produce request v5", 19, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 305 2 6 111 114 100 101 114 115 2 0 0 1234567890123 18446744073709551615 5 0 0 3 6 18446744073709551615 1700000000999 0 0 0 2 116 50 0 12");
+    cmp("produce response v5", 19, &got, &want);
+}
+$fn: c20() -> void {
+    $var: $list[uint8] client <- kafka_text("prod");
+    $var: $list[KafkaProduceTopic] topics <- [];
+    $var: KafkaProduceTopic t0 <- KafkaProduceTopic { name: kafka_text("orders"), parts: $list[KafkaProducePart]::new() };
+    t0.parts.push(KafkaProducePart { partition: 0, records: set_bytes(0) });
+    t0.parts.push(KafkaProducePart { partition: 3, records: set_bytes(1) });
+    topics.push(t0);
+    $var: KafkaProduceTopic t1 <- KafkaProduceTopic { name: kafka_text("t2"), parts: $list[KafkaProducePart]::new() };
+    t1.parts.push(KafkaProducePart { partition: 1, records: set_bytes(2) });
+    topics.push(t1);
+    $var: $list[uint8] txn <- kafka_text("");
+    $var: $list[uint8] rq <- kafka_produce_request(6, 306, &client, &txn, false, 1, 30000, &topics);
+    $var: $list[uint8] rs <- unhex("000001320000000200066f7264657273000000020000000000000000011f71fb04cbffffffffffffffff0000000000000005000000030006ffffffffffffffff0000018bcfe56be7000000000000000000027432000000000000000c");
+    $var: KafkaProduceResponse r <- kafka_produce_response(&rs, 6);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); got.push(r.topics.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].base_offset);
+            fi(&mut got, r.topics[i].parts[j].log_append_time); fi(&mut got, r.topics[i].parts[j].log_start_offset);
+            got.push(r.topics[i].parts[j].error_batch_index.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].error_batch_index.len() as uint64) { fi(&mut got, r.topics[i].parts[j].error_batch_index[q]); q <- q + 1; }
+            fbytes(&mut got, &r.topics[i].parts[j].error_message);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    fi(&mut got, r.throttle_ms);
+    $var: $list[uint8] goreq <- unhex("000006380000000600000132000470726f64ffff0001000075300000000200066f726465727300000002000000000000004600000000000000000000003affffffff02e99b8dd80000000000000000018bcfe568000000018bcfe56800ffffffffffffffffffffffffffff0000000110000000026b02760000000003000000a800000000000000000000009cffffffff02b0008a0a0000000000030000018bcfe568640000018bcfe568faffffffffffffffffffffffffffff0000000416000000010a66697273740014000002086b65793201000e00ac020400000094010001060a62696e00ff1e0102030102030102030102030102030804683102780468320100000a74726163653cc8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5000274320000000100000001000005040000000000000000000004f8ffffffff02f29c95090000000000010000018bcfe56be80000018bcfe56fd0ffffffffffffffffffffffffffff000000028c0b00000006626967f80aedbf88465f03aded29ab14c256e7d85056791a384320c434956872d72c886bcb8fae166602d21cc1fb470c79d939013e6567a9042a44082bfe65d723cb622f4a58151b8a4c89113ece795216bb2cb138bbe76bcd6509c2a800dd396d71e38aa62d9d91341c0dc3dbfeb17f21d97631cdbebd479457840f195886543d4b06181fe66ac79607b59148f68e462c973c21d7e748c4568cfdb232188d41582b537106675af2e9c62a58f686220edf9e21992072463433fbe81efa1b0ebf7cea76befd7c122b18d1d0232960115c2b210fb5f0f30d26aa2ba404ede54cc5f44636b276e742627137381a3d262abe350cef66bd297802836507e0810b34d51d80f3a1701e8c4399135fb4ce039a300fa2e07ed5a4fbb1ccdc6a288d9aeceee9e1c55fa8cd1ea62f57a20d606cba462bace4c56cab2609d7f074a532ed019169247205a1152e4ca85331cecac745b6b78a67a4c55d5b57049c0a8ef5da2f8b9149e7f5765ba94bb11a8eb00d5f31e844ae6b44d86e67d80519b5febe1fbecceddf6132552bb5857ef05f06ab72580e1c66ad9142a998ca1227cf7de8ed15a0584966c34dc210cb4792d5f65c30ff8581bfb107651eed9f34690765ed3f829e9773055bd48bbdb2a5520e446b2d186b0984e0b7b42630d1da5a1e7c4fd7ba62b2d11152a08dea9493dfd8351db772d384bae7bf21d05d203ca5d8fd099ede28c78463f1560f7b95043c0266e134c28c5f259d49d75d659cf291f3a0ed1df42d29d0ac25f4534cfad3fe3b0691e02887568d03a8e2bea55952a2a3a9f429a6913082991ec9f2239cd377e796c0e7156b543c23282f9304f6941be457512c88313d5180be85726664fc63d089ee7dce2d82884d5e0ac344e9ff3e36c6c9aa4471ac78b72b372b00b9edbc70e503e783ae50bc2096698852cf3e0d794d085c24ce41d68ff525d44c8f374d48f48503bc32903c0075f554b48d6554ac09782a6204cc00fa0700d00f0290036b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6bd80476767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767600");
+    same("produce request v6", 20, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 306 2 6 111 114 100 101 114 115 2 0 0 1234567890123 18446744073709551615 5 0 0 3 6 18446744073709551615 1700000000999 0 0 0 2 116 50 0 12");
+    cmp("produce response v6", 20, &got, &want);
+}
+$fn: c21() -> void {
+    $var: $list[uint8] client <- kafka_text("prod");
+    $var: $list[KafkaProduceTopic] topics <- [];
+    $var: KafkaProduceTopic t0 <- KafkaProduceTopic { name: kafka_text("orders"), parts: $list[KafkaProducePart]::new() };
+    t0.parts.push(KafkaProducePart { partition: 0, records: set_bytes(0) });
+    t0.parts.push(KafkaProducePart { partition: 3, records: set_bytes(1) });
+    topics.push(t0);
+    $var: KafkaProduceTopic t1 <- KafkaProduceTopic { name: kafka_text("t2"), parts: $list[KafkaProducePart]::new() };
+    t1.parts.push(KafkaProducePart { partition: 1, records: set_bytes(2) });
+    topics.push(t1);
+    $var: $list[uint8] txn <- kafka_text("tx-7");
+    $var: $list[uint8] rq <- kafka_produce_request(7, 307, &client, &txn, true, -1, 30000, &topics);
+    $var: $list[uint8] rs <- unhex("000001330000000200066f7264657273000000020000000000000000011f71fb04cbffffffffffffffff0000000000000005000000030006ffffffffffffffff0000018bcfe56be7000000000000000000027432000000000000000c");
+    $var: KafkaProduceResponse r <- kafka_produce_response(&rs, 7);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); got.push(r.topics.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].base_offset);
+            fi(&mut got, r.topics[i].parts[j].log_append_time); fi(&mut got, r.topics[i].parts[j].log_start_offset);
+            got.push(r.topics[i].parts[j].error_batch_index.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].error_batch_index.len() as uint64) { fi(&mut got, r.topics[i].parts[j].error_batch_index[q]); q <- q + 1; }
+            fbytes(&mut got, &r.topics[i].parts[j].error_message);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    fi(&mut got, r.throttle_ms);
+    $var: $list[uint8] goreq <- unhex("0000063c0000000700000133000470726f64000474782d37ffff000075300000000200066f726465727300000002000000000000004600000000000000000000003affffffff02e99b8dd80000000000000000018bcfe568000000018bcfe56800ffffffffffffffffffffffffffff0000000110000000026b02760000000003000000a800000000000000000000009cffffffff02b0008a0a0000000000030000018bcfe568640000018bcfe568faffffffffffffffffffffffffffff0000000416000000010a66697273740014000002086b65793201000e00ac020400000094010001060a62696e00ff1e0102030102030102030102030102030804683102780468320100000a74726163653cc8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5000274320000000100000001000005040000000000000000000004f8ffffffff02f29c95090000000000010000018bcfe56be80000018bcfe56fd0ffffffffffffffffffffffffffff000000028c0b00000006626967f80aedbf88465f03aded29ab14c256e7d85056791a384320c434956872d72c886bcb8fae166602d21cc1fb470c79d939013e6567a9042a44082bfe65d723cb622f4a58151b8a4c89113ece795216bb2cb138bbe76bcd6509c2a800dd396d71e38aa62d9d91341c0dc3dbfeb17f21d97631cdbebd479457840f195886543d4b06181fe66ac79607b59148f68e462c973c21d7e748c4568cfdb232188d41582b537106675af2e9c62a58f686220edf9e21992072463433fbe81efa1b0ebf7cea76befd7c122b18d1d0232960115c2b210fb5f0f30d26aa2ba404ede54cc5f44636b276e742627137381a3d262abe350cef66bd297802836507e0810b34d51d80f3a1701e8c4399135fb4ce039a300fa2e07ed5a4fbb1ccdc6a288d9aeceee9e1c55fa8cd1ea62f57a20d606cba462bace4c56cab2609d7f074a532ed019169247205a1152e4ca85331cecac745b6b78a67a4c55d5b57049c0a8ef5da2f8b9149e7f5765ba94bb11a8eb00d5f31e844ae6b44d86e67d80519b5febe1fbecceddf6132552bb5857ef05f06ab72580e1c66ad9142a998ca1227cf7de8ed15a0584966c34dc210cb4792d5f65c30ff8581bfb107651eed9f34690765ed3f829e9773055bd48bbdb2a5520e446b2d186b0984e0b7b42630d1da5a1e7c4fd7ba62b2d11152a08dea9493dfd8351db772d384bae7bf21d05d203ca5d8fd099ede28c78463f1560f7b95043c0266e134c28c5f259d49d75d659cf291f3a0ed1df42d29d0ac25f4534cfad3fe3b0691e02887568d03a8e2bea55952a2a3a9f429a6913082991ec9f2239cd377e796c0e7156b543c23282f9304f6941be457512c88313d5180be85726664fc63d089ee7dce2d82884d5e0ac344e9ff3e36c6c9aa4471ac78b72b372b00b9edbc70e503e783ae50bc2096698852cf3e0d794d085c24ce41d68ff525d44c8f374d48f48503bc32903c0075f554b48d6554ac09782a6204cc00fa0700d00f0290036b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6bd80476767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767600");
+    same("produce request v7", 21, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 307 2 6 111 114 100 101 114 115 2 0 0 1234567890123 18446744073709551615 5 0 0 3 6 18446744073709551615 1700000000999 0 0 0 2 116 50 0 12");
+    cmp("produce response v7", 21, &got, &want);
+}
+$fn: c22() -> void {
+    $var: $list[uint8] client <- kafka_text("prod");
+    $var: $list[KafkaProduceTopic] topics <- [];
+    $var: KafkaProduceTopic t0 <- KafkaProduceTopic { name: kafka_text("orders"), parts: $list[KafkaProducePart]::new() };
+    t0.parts.push(KafkaProducePart { partition: 0, records: set_bytes(0) });
+    t0.parts.push(KafkaProducePart { partition: 3, records: set_bytes(1) });
+    topics.push(t0);
+    $var: KafkaProduceTopic t1 <- KafkaProduceTopic { name: kafka_text("t2"), parts: $list[KafkaProducePart]::new() };
+    t1.parts.push(KafkaProducePart { partition: 1, records: set_bytes(2) });
+    topics.push(t1);
+    $var: $list[uint8] txn <- kafka_text("");
+    $var: $list[uint8] rq <- kafka_produce_request(8, 308, &client, &txn, false, 1, 30000, &topics);
+    $var: $list[uint8] rs <- unhex("000001340000000200066f7264657273000000020000000000000000011f71fb04cbffffffffffffffff00000000000000050000000200000000ffff00000002ffff000a626164207265636f7264000000030006ffffffffffffffff0000018bcfe56be7000000000000000000000000ffff00027432000000000000000c");
+    $var: KafkaProduceResponse r <- kafka_produce_response(&rs, 8);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); got.push(r.topics.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].base_offset);
+            fi(&mut got, r.topics[i].parts[j].log_append_time); fi(&mut got, r.topics[i].parts[j].log_start_offset);
+            got.push(r.topics[i].parts[j].error_batch_index.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].error_batch_index.len() as uint64) { fi(&mut got, r.topics[i].parts[j].error_batch_index[q]); q <- q + 1; }
+            fbytes(&mut got, &r.topics[i].parts[j].error_message);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    fi(&mut got, r.throttle_ms);
+    $var: $list[uint8] goreq <- unhex("000006380000000800000134000470726f64ffff0001000075300000000200066f726465727300000002000000000000004600000000000000000000003affffffff02e99b8dd80000000000000000018bcfe568000000018bcfe56800ffffffffffffffffffffffffffff0000000110000000026b02760000000003000000a800000000000000000000009cffffffff02b0008a0a0000000000030000018bcfe568640000018bcfe568faffffffffffffffffffffffffffff0000000416000000010a66697273740014000002086b65793201000e00ac020400000094010001060a62696e00ff1e0102030102030102030102030102030804683102780468320100000a74726163653cc8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5000274320000000100000001000005040000000000000000000004f8ffffffff02f29c95090000000000010000018bcfe56be80000018bcfe56fd0ffffffffffffffffffffffffffff000000028c0b00000006626967f80aedbf88465f03aded29ab14c256e7d85056791a384320c434956872d72c886bcb8fae166602d21cc1fb470c79d939013e6567a9042a44082bfe65d723cb622f4a58151b8a4c89113ece795216bb2cb138bbe76bcd6509c2a800dd396d71e38aa62d9d91341c0dc3dbfeb17f21d97631cdbebd479457840f195886543d4b06181fe66ac79607b59148f68e462c973c21d7e748c4568cfdb232188d41582b537106675af2e9c62a58f686220edf9e21992072463433fbe81efa1b0ebf7cea76befd7c122b18d1d0232960115c2b210fb5f0f30d26aa2ba404ede54cc5f44636b276e742627137381a3d262abe350cef66bd297802836507e0810b34d51d80f3a1701e8c4399135fb4ce039a300fa2e07ed5a4fbb1ccdc6a288d9aeceee9e1c55fa8cd1ea62f57a20d606cba462bace4c56cab2609d7f074a532ed019169247205a1152e4ca85331cecac745b6b78a67a4c55d5b57049c0a8ef5da2f8b9149e7f5765ba94bb11a8eb00d5f31e844ae6b44d86e67d80519b5febe1fbecceddf6132552bb5857ef05f06ab72580e1c66ad9142a998ca1227cf7de8ed15a0584966c34dc210cb4792d5f65c30ff8581bfb107651eed9f34690765ed3f829e9773055bd48bbdb2a5520e446b2d186b0984e0b7b42630d1da5a1e7c4fd7ba62b2d11152a08dea9493dfd8351db772d384bae7bf21d05d203ca5d8fd099ede28c78463f1560f7b95043c0266e134c28c5f259d49d75d659cf291f3a0ed1df42d29d0ac25f4534cfad3fe3b0691e02887568d03a8e2bea55952a2a3a9f429a6913082991ec9f2239cd377e796c0e7156b543c23282f9304f6941be457512c88313d5180be85726664fc63d089ee7dce2d82884d5e0ac344e9ff3e36c6c9aa4471ac78b72b372b00b9edbc70e503e783ae50bc2096698852cf3e0d794d085c24ce41d68ff525d44c8f374d48f48503bc32903c0075f554b48d6554ac09782a6204cc00fa0700d00f0290036b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6bd80476767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767600");
+    same("produce request v8", 22, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 308 2 6 111 114 100 101 114 115 2 0 0 1234567890123 18446744073709551615 5 2 0 2 10 98 97 100 32 114 101 99 111 114 100 3 6 18446744073709551615 1700000000999 0 0 0 2 116 50 0 12");
+    cmp("produce response v8", 22, &got, &want);
+}
+$fn: c23() -> void {
+    $var: $list[uint8] client <- kafka_text("fetch-c");
+    $var: $list[KafkaFetchTopic] topics <- [];
+    $var: KafkaFetchTopic t0 <- KafkaFetchTopic { name: kafka_text("orders"), parts: $list[KafkaFetchPart]::new() };
+    t0.parts.push(KafkaFetchPart { partition: 0, current_leader_epoch: 4, fetch_offset: 1000, log_start_offset: (0 - 1), max_bytes: 1048576 });
+    t0.parts.push(KafkaFetchPart { partition: 2, current_leader_epoch: (0 - 1), fetch_offset: 0, log_start_offset: 7, max_bytes: 65536 });
+    topics.push(t0);
+    $var: KafkaFetchTopic t1 <- KafkaFetchTopic { name: kafka_text("t2"), parts: $list[KafkaFetchPart]::new() };
+    topics.push(t1);
+    $var: $list[uint8] rack <- kafka_text("rack-9");
+    $var: $list[uint8] rq <- kafka_fetch_request(4, 404, &client, 500, 1, 52428800, 1, 11, 3, &topics, &rack);
+    $var: $list[uint8] rs <- unhex("00000194000000090000000200066f7264657273000000020000000000000000000000001388000000000000137e0000000200000000000000070000000000000064000000000000000800000000000000c8000000a800000000000000000000009cffffffff02b0008a0a0000000000030000018bcfe568640000018bcfe568faffffffffffffffffffffffffffff0000000416000000010a66697273740014000002086b65793201000e00ac020400000094010001060a62696e00ff1e0102030102030102030102030102030804683102780468320100000a74726163653cc8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e500000002000100000000000000000000000000000000000000000000004600000000000000000000003affffffff02e99b8dd80000000000000000018bcfe568000000018bcfe56800ffffffffffffffffffffffffffff0000000110000000026b02760000027432000000010000000100000000000000000009000000000000000900000000000005040000000000000000000004f8ffffffff02f29c95090000000000010000018bcfe56be80000018bcfe56fd0ffffffffffffffffffffffffffff000000028c0b00000006626967f80aedbf88465f03aded29ab14c256e7d85056791a384320c434956872d72c886bcb8fae166602d21cc1fb470c79d939013e6567a9042a44082bfe65d723cb622f4a58151b8a4c89113ece795216bb2cb138bbe76bcd6509c2a800dd396d71e38aa62d9d91341c0dc3dbfeb17f21d97631cdbebd479457840f195886543d4b06181fe66ac79607b59148f68e462c973c21d7e748c4568cfdb232188d41582b537106675af2e9c62a58f686220edf9e21992072463433fbe81efa1b0ebf7cea76befd7c122b18d1d0232960115c2b210fb5f0f30d26aa2ba404ede54cc5f44636b276e742627137381a3d262abe350cef66bd297802836507e0810b34d51d80f3a1701e8c4399135fb4ce039a300fa2e07ed5a4fbb1ccdc6a288d9aeceee9e1c55fa8cd1ea62f57a20d606cba462bace4c56cab2609d7f074a532ed019169247205a1152e4ca85331cecac745b6b78a67a4c55d5b57049c0a8ef5da2f8b9149e7f5765ba94bb11a8eb00d5f31e844ae6b44d86e67d80519b5febe1fbecceddf6132552bb5857ef05f06ab72580e1c66ad9142a998ca1227cf7de8ed15a0584966c34dc210cb4792d5f65c30ff8581bfb107651eed9f34690765ed3f829e9773055bd48bbdb2a5520e446b2d186b0984e0b7b42630d1da5a1e7c4fd7ba62b2d11152a08dea9493dfd8351db772d384bae7bf21d05d203ca5d8fd099ede28c78463f1560f7b95043c0266e134c28c5f259d49d75d659cf291f3a0ed1df42d29d0ac25f4534cfad3fe3b0691e02887568d03a8e2bea55952a2a3a9f429a6913082991ec9f2239cd377e796c0e7156b543c23282f9304f6941be457512c88313d5180be85726664fc63d089ee7dce2d82884d5e0ac344e9ff3e36c6c9aa4471ac78b72b372b00b9edbc70e503e783ae50bc2096698852cf3e0d794d085c24ce41d68ff525d44c8f374d48f48503bc32903c0075f554b48d6554ac09782a6204cc00fa0700d00f0290036b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6bd80476767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767600");
+    $var: KafkaFetchResponse r <- kafka_fetch_response(&rs, 4);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); fi(&mut got, r.throttle_ms); fi(&mut got, r.error); fi(&mut got, r.session_id); got.push(r.topics.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].high_watermark);
+            fi(&mut got, r.topics[i].parts[j].last_stable_offset); fi(&mut got, r.topics[i].parts[j].log_start_offset);
+            got.push(r.topics[i].parts[j].aborted.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].aborted.len() as uint64) { fi(&mut got, r.topics[i].parts[j].aborted[q].producer_id); fi(&mut got, r.topics[i].parts[j].aborted[q].first_offset); q <- q + 1; }
+            fi(&mut got, r.topics[i].parts[j].preferred_read_replica);
+            fp_records(&mut got, &r.topics[i].parts[j].records);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $var: $list[uint8] goreq <- unhex("0000005a0001000400000194000766657463682d63ffffffff000001f40000000103200000010000000200066f7264657273000000020000000000000000000003e800100000000000020000000000000000000100000002743200000000");
+    same("fetch request v4", 23, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 404 9 0 0 2 6 111 114 100 101 114 115 2 0 0 5000 4990 18446744073709551615 2 7 100 8 200 18446744073709551615 1 1 1 0 168 0 18446744073709551615 0 3 1700000000100 1700000000250 18446744073709551615 18446744073709551615 18446744073709551615 4 0 0 0 0 1 5 102 105 114 115 116 0 0 1 1 4 107 101 121 50 0 0 0 150 2 1 0 1 0 0 18446744073709551615 3 1 5 98 105 110 0 255 1 15 1 2 3 1 2 3 1 2 3 1 2 3 1 2 3 4 2 104 49 1 1 120 2 104 50 0 0 0 1 0 5 116 114 97 99 101 1 30 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 2 1 0 0 18446744073709551615 0 18446744073709551615 1 1 1 0 70 0 18446744073709551615 0 0 1700000000000 1700000000000 18446744073709551615 18446744073709551615 18446744073709551615 1 0 0 1 1 107 1 1 118 0 2 116 50 1 1 0 9 9 18446744073709551615 0 18446744073709551615 1 1 1 0 1284 0 18446744073709551615 0 1 1700000001000 1700000002000 18446744073709551615 18446744073709551615 18446744073709551615 2 0 0 1 3 98 105 103 1 700 237 191 136 70 95 3 173 237 41 171 20 194 86 231 216 80 86 121 26 56 67 32 196 52 149 104 114 215 44 136 107 203 143 174 22 102 2 210 28 193 251 71 12 121 217 57 1 62 101 103 169 4 42 68 8 43 254 101 215 35 203 98 47 74 88 21 27 138 76 137 17 62 206 121 82 22 187 44 177 56 187 231 107 205 101 9 194 168 0 221 57 109 113 227 138 166 45 157 145 52 28 13 195 219 254 177 127 33 217 118 49 205 190 189 71 148 87 132 15 25 88 134 84 61 75 6 24 31 230 106 199 150 7 181 145 72 246 142 70 44 151 60 33 215 231 72 196 86 140 253 178 50 24 141 65 88 43 83 113 6 103 90 242 233 198 42 88 246 134 34 14 223 158 33 153 32 114 70 52 51 251 232 30 250 27 14 191 124 234 118 190 253 124 18 43 24 209 208 35 41 96 17 92 43 33 15 181 240 243 13 38 170 43 164 4 237 229 76 197 244 70 54 178 118 231 66 98 113 55 56 26 61 38 42 190 53 12 239 102 189 41 120 2 131 101 7 224 129 11 52 213 29 128 243 161 112 30 140 67 153 19 95 180 206 3 154 48 15 162 224 126 213 164 251 177 204 220 106 40 141 154 236 238 233 225 197 95 168 205 30 166 47 87 162 13 96 108 186 70 43 172 228 197 108 171 38 9 215 240 116 165 50 237 1 145 105 36 114 5 161 21 46 76 168 83 49 206 202 199 69 182 183 138 103 164 197 93 91 87 4 156 10 142 245 218 47 139 145 73 231 245 118 91 169 75 177 26 142 176 13 95 49 232 68 174 107 68 216 110 103 216 5 25 181 254 190 31 190 204 237 223 97 50 85 43 181 133 126 240 95 6 171 114 88 14 28 102 173 145 66 169 152 202 18 39 207 125 232 237 21 160 88 73 102 195 77 194 16 203 71 146 213 246 92 48 255 133 129 191 177 7 101 30 237 159 52 105 7 101 237 63 130 158 151 115 5 91 212 139 189 178 165 82 14 68 107 45 24 107 9 132 224 183 180 38 48 209 218 90 30 124 79 215 186 98 178 209 17 82 160 141 234 148 147 223 216 53 29 183 114 211 132 186 231 191 33 208 93 32 60 165 216 253 9 158 222 40 199 132 99 241 86 15 123 149 4 60 2 102 225 52 194 140 95 37 157 73 215 93 101 156 242 145 243 160 237 29 244 45 41 208 172 37 244 83 76 250 211 254 59 6 145 224 40 135 86 141 3 168 226 190 165 89 82 162 163 169 244 41 166 145 48 130 153 30 201 242 35 156 211 119 231 150 192 231 21 107 84 60 35 40 47 147 4 246 148 27 228 87 81 44 136 49 61 81 128 190 133 114 102 100 252 99 208 137 238 125 206 45 130 136 77 94 10 195 68 233 255 62 54 198 201 170 68 113 172 120 183 43 55 43 0 185 237 188 112 229 3 231 131 174 80 188 32 150 105 136 82 207 62 13 121 77 8 92 36 206 65 214 143 245 37 212 76 143 55 77 72 244 133 3 188 50 144 60 0 117 245 84 180 141 101 84 172 9 120 42 98 4 204 0 1000 1 1 200 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 1 300 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 0");
+    cmp("fetch response v4", 23, &got, &want);
+}
+$fn: c24() -> void {
+    $var: $list[uint8] client <- kafka_text("fetch-c");
+    $var: $list[KafkaFetchTopic] topics <- [];
+    $var: KafkaFetchTopic t0 <- KafkaFetchTopic { name: kafka_text("orders"), parts: $list[KafkaFetchPart]::new() };
+    t0.parts.push(KafkaFetchPart { partition: 0, current_leader_epoch: 4, fetch_offset: 1000, log_start_offset: (0 - 1), max_bytes: 1048576 });
+    t0.parts.push(KafkaFetchPart { partition: 2, current_leader_epoch: (0 - 1), fetch_offset: 0, log_start_offset: 7, max_bytes: 65536 });
+    topics.push(t0);
+    $var: KafkaFetchTopic t1 <- KafkaFetchTopic { name: kafka_text("t2"), parts: $list[KafkaFetchPart]::new() };
+    topics.push(t1);
+    $var: $list[uint8] rack <- kafka_text("rack-9");
+    $var: $list[uint8] rq <- kafka_fetch_request(5, 405, &client, 500, 1, 52428800, 1, 11, 3, &topics, &rack);
+    $var: $list[uint8] rs <- unhex("00000195000000090000000200066f7264657273000000020000000000000000000000001388000000000000137e00000000000000030000000200000000000000070000000000000064000000000000000800000000000000c8000000a800000000000000000000009cffffffff02b0008a0a0000000000030000018bcfe568640000018bcfe568faffffffffffffffffffffffffffff0000000416000000010a66697273740014000002086b65793201000e00ac020400000094010001060a62696e00ff1e0102030102030102030102030102030804683102780468320100000a74726163653cc8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5000000020001000000000000000000000000000000000000000000000000000000000000004600000000000000000000003affffffff02e99b8dd80000000000000000018bcfe568000000018bcfe56800ffffffffffffffffffffffffffff0000000110000000026b027600000274320000000100000001000000000000000000090000000000000009000000000000000000000000000005040000000000000000000004f8ffffffff02f29c95090000000000010000018bcfe56be80000018bcfe56fd0ffffffffffffffffffffffffffff000000028c0b00000006626967f80aedbf88465f03aded29ab14c256e7d85056791a384320c434956872d72c886bcb8fae166602d21cc1fb470c79d939013e6567a9042a44082bfe65d723cb622f4a58151b8a4c89113ece795216bb2cb138bbe76bcd6509c2a800dd396d71e38aa62d9d91341c0dc3dbfeb17f21d97631cdbebd479457840f195886543d4b06181fe66ac79607b59148f68e462c973c21d7e748c4568cfdb232188d41582b537106675af2e9c62a58f686220edf9e21992072463433fbe81efa1b0ebf7cea76befd7c122b18d1d0232960115c2b210fb5f0f30d26aa2ba404ede54cc5f44636b276e742627137381a3d262abe350cef66bd297802836507e0810b34d51d80f3a1701e8c4399135fb4ce039a300fa2e07ed5a4fbb1ccdc6a288d9aeceee9e1c55fa8cd1ea62f57a20d606cba462bace4c56cab2609d7f074a532ed019169247205a1152e4ca85331cecac745b6b78a67a4c55d5b57049c0a8ef5da2f8b9149e7f5765ba94bb11a8eb00d5f31e844ae6b44d86e67d80519b5febe1fbecceddf6132552bb5857ef05f06ab72580e1c66ad9142a998ca1227cf7de8ed15a0584966c34dc210cb4792d5f65c30ff8581bfb107651eed9f34690765ed3f829e9773055bd48bbdb2a5520e446b2d186b0984e0b7b42630d1da5a1e7c4fd7ba62b2d11152a08dea9493dfd8351db772d384bae7bf21d05d203ca5d8fd099ede28c78463f1560f7b95043c0266e134c28c5f259d49d75d659cf291f3a0ed1df42d29d0ac25f4534cfad3fe3b0691e02887568d03a8e2bea55952a2a3a9f429a6913082991ec9f2239cd377e796c0e7156b543c23282f9304f6941be457512c88313d5180be85726664fc63d089ee7dce2d82884d5e0ac344e9ff3e36c6c9aa4471ac78b72b372b00b9edbc70e503e783ae50bc2096698852cf3e0d794d085c24ce41d68ff525d44c8f374d48f48503bc32903c0075f554b48d6554ac09782a6204cc00fa0700d00f0290036b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6bd80476767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767600");
+    $var: KafkaFetchResponse r <- kafka_fetch_response(&rs, 5);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); fi(&mut got, r.throttle_ms); fi(&mut got, r.error); fi(&mut got, r.session_id); got.push(r.topics.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].high_watermark);
+            fi(&mut got, r.topics[i].parts[j].last_stable_offset); fi(&mut got, r.topics[i].parts[j].log_start_offset);
+            got.push(r.topics[i].parts[j].aborted.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].aborted.len() as uint64) { fi(&mut got, r.topics[i].parts[j].aborted[q].producer_id); fi(&mut got, r.topics[i].parts[j].aborted[q].first_offset); q <- q + 1; }
+            fi(&mut got, r.topics[i].parts[j].preferred_read_replica);
+            fp_records(&mut got, &r.topics[i].parts[j].records);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $var: $list[uint8] goreq <- unhex("0000006a0001000500000195000766657463682d63ffffffff000001f40000000103200000010000000200066f7264657273000000020000000000000000000003e8ffffffffffffffff001000000000000200000000000000000000000000000007000100000002743200000000");
+    same("fetch request v5", 24, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 405 9 0 0 2 6 111 114 100 101 114 115 2 0 0 5000 4990 3 2 7 100 8 200 18446744073709551615 1 1 1 0 168 0 18446744073709551615 0 3 1700000000100 1700000000250 18446744073709551615 18446744073709551615 18446744073709551615 4 0 0 0 0 1 5 102 105 114 115 116 0 0 1 1 4 107 101 121 50 0 0 0 150 2 1 0 1 0 0 18446744073709551615 3 1 5 98 105 110 0 255 1 15 1 2 3 1 2 3 1 2 3 1 2 3 1 2 3 4 2 104 49 1 1 120 2 104 50 0 0 0 1 0 5 116 114 97 99 101 1 30 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 2 1 0 0 0 0 18446744073709551615 1 1 1 0 70 0 18446744073709551615 0 0 1700000000000 1700000000000 18446744073709551615 18446744073709551615 18446744073709551615 1 0 0 1 1 107 1 1 118 0 2 116 50 1 1 0 9 9 0 0 18446744073709551615 1 1 1 0 1284 0 18446744073709551615 0 1 1700000001000 1700000002000 18446744073709551615 18446744073709551615 18446744073709551615 2 0 0 1 3 98 105 103 1 700 237 191 136 70 95 3 173 237 41 171 20 194 86 231 216 80 86 121 26 56 67 32 196 52 149 104 114 215 44 136 107 203 143 174 22 102 2 210 28 193 251 71 12 121 217 57 1 62 101 103 169 4 42 68 8 43 254 101 215 35 203 98 47 74 88 21 27 138 76 137 17 62 206 121 82 22 187 44 177 56 187 231 107 205 101 9 194 168 0 221 57 109 113 227 138 166 45 157 145 52 28 13 195 219 254 177 127 33 217 118 49 205 190 189 71 148 87 132 15 25 88 134 84 61 75 6 24 31 230 106 199 150 7 181 145 72 246 142 70 44 151 60 33 215 231 72 196 86 140 253 178 50 24 141 65 88 43 83 113 6 103 90 242 233 198 42 88 246 134 34 14 223 158 33 153 32 114 70 52 51 251 232 30 250 27 14 191 124 234 118 190 253 124 18 43 24 209 208 35 41 96 17 92 43 33 15 181 240 243 13 38 170 43 164 4 237 229 76 197 244 70 54 178 118 231 66 98 113 55 56 26 61 38 42 190 53 12 239 102 189 41 120 2 131 101 7 224 129 11 52 213 29 128 243 161 112 30 140 67 153 19 95 180 206 3 154 48 15 162 224 126 213 164 251 177 204 220 106 40 141 154 236 238 233 225 197 95 168 205 30 166 47 87 162 13 96 108 186 70 43 172 228 197 108 171 38 9 215 240 116 165 50 237 1 145 105 36 114 5 161 21 46 76 168 83 49 206 202 199 69 182 183 138 103 164 197 93 91 87 4 156 10 142 245 218 47 139 145 73 231 245 118 91 169 75 177 26 142 176 13 95 49 232 68 174 107 68 216 110 103 216 5 25 181 254 190 31 190 204 237 223 97 50 85 43 181 133 126 240 95 6 171 114 88 14 28 102 173 145 66 169 152 202 18 39 207 125 232 237 21 160 88 73 102 195 77 194 16 203 71 146 213 246 92 48 255 133 129 191 177 7 101 30 237 159 52 105 7 101 237 63 130 158 151 115 5 91 212 139 189 178 165 82 14 68 107 45 24 107 9 132 224 183 180 38 48 209 218 90 30 124 79 215 186 98 178 209 17 82 160 141 234 148 147 223 216 53 29 183 114 211 132 186 231 191 33 208 93 32 60 165 216 253 9 158 222 40 199 132 99 241 86 15 123 149 4 60 2 102 225 52 194 140 95 37 157 73 215 93 101 156 242 145 243 160 237 29 244 45 41 208 172 37 244 83 76 250 211 254 59 6 145 224 40 135 86 141 3 168 226 190 165 89 82 162 163 169 244 41 166 145 48 130 153 30 201 242 35 156 211 119 231 150 192 231 21 107 84 60 35 40 47 147 4 246 148 27 228 87 81 44 136 49 61 81 128 190 133 114 102 100 252 99 208 137 238 125 206 45 130 136 77 94 10 195 68 233 255 62 54 198 201 170 68 113 172 120 183 43 55 43 0 185 237 188 112 229 3 231 131 174 80 188 32 150 105 136 82 207 62 13 121 77 8 92 36 206 65 214 143 245 37 212 76 143 55 77 72 244 133 3 188 50 144 60 0 117 245 84 180 141 101 84 172 9 120 42 98 4 204 0 1000 1 1 200 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 1 300 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 0");
+    cmp("fetch response v5", 24, &got, &want);
+}
+$fn: c25() -> void {
+    $var: $list[uint8] client <- kafka_text("fetch-c");
+    $var: $list[KafkaFetchTopic] topics <- [];
+    $var: KafkaFetchTopic t0 <- KafkaFetchTopic { name: kafka_text("orders"), parts: $list[KafkaFetchPart]::new() };
+    t0.parts.push(KafkaFetchPart { partition: 0, current_leader_epoch: 4, fetch_offset: 1000, log_start_offset: (0 - 1), max_bytes: 1048576 });
+    t0.parts.push(KafkaFetchPart { partition: 2, current_leader_epoch: (0 - 1), fetch_offset: 0, log_start_offset: 7, max_bytes: 65536 });
+    topics.push(t0);
+    $var: KafkaFetchTopic t1 <- KafkaFetchTopic { name: kafka_text("t2"), parts: $list[KafkaFetchPart]::new() };
+    topics.push(t1);
+    $var: $list[uint8] rack <- kafka_text("rack-9");
+    $var: $list[uint8] rq <- kafka_fetch_request(6, 406, &client, 500, 1, 52428800, 1, 11, 3, &topics, &rack);
+    $var: $list[uint8] rs <- unhex("00000196000000090000000200066f7264657273000000020000000000000000000000001388000000000000137e00000000000000030000000200000000000000070000000000000064000000000000000800000000000000c8000000a800000000000000000000009cffffffff02b0008a0a0000000000030000018bcfe568640000018bcfe568faffffffffffffffffffffffffffff0000000416000000010a66697273740014000002086b65793201000e00ac020400000094010001060a62696e00ff1e0102030102030102030102030102030804683102780468320100000a74726163653cc8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5000000020001000000000000000000000000000000000000000000000000000000000000004600000000000000000000003affffffff02e99b8dd80000000000000000018bcfe568000000018bcfe56800ffffffffffffffffffffffffffff0000000110000000026b027600000274320000000100000001000000000000000000090000000000000009000000000000000000000000000005040000000000000000000004f8ffffffff02f29c95090000000000010000018bcfe56be80000018bcfe56fd0ffffffffffffffffffffffffffff000000028c0b00000006626967f80aedbf88465f03aded29ab14c256e7d85056791a384320c434956872d72c886bcb8fae166602d21cc1fb470c79d939013e6567a9042a44082bfe65d723cb622f4a58151b8a4c89113ece795216bb2cb138bbe76bcd6509c2a800dd396d71e38aa62d9d91341c0dc3dbfeb17f21d97631cdbebd479457840f195886543d4b06181fe66ac79607b59148f68e462c973c21d7e748c4568cfdb232188d41582b537106675af2e9c62a58f686220edf9e21992072463433fbe81efa1b0ebf7cea76befd7c122b18d1d0232960115c2b210fb5f0f30d26aa2ba404ede54cc5f44636b276e742627137381a3d262abe350cef66bd297802836507e0810b34d51d80f3a1701e8c4399135fb4ce039a300fa2e07ed5a4fbb1ccdc6a288d9aeceee9e1c55fa8cd1ea62f57a20d606cba462bace4c56cab2609d7f074a532ed019169247205a1152e4ca85331cecac745b6b78a67a4c55d5b57049c0a8ef5da2f8b9149e7f5765ba94bb11a8eb00d5f31e844ae6b44d86e67d80519b5febe1fbecceddf6132552bb5857ef05f06ab72580e1c66ad9142a998ca1227cf7de8ed15a0584966c34dc210cb4792d5f65c30ff8581bfb107651eed9f34690765ed3f829e9773055bd48bbdb2a5520e446b2d186b0984e0b7b42630d1da5a1e7c4fd7ba62b2d11152a08dea9493dfd8351db772d384bae7bf21d05d203ca5d8fd099ede28c78463f1560f7b95043c0266e134c28c5f259d49d75d659cf291f3a0ed1df42d29d0ac25f4534cfad3fe3b0691e02887568d03a8e2bea55952a2a3a9f429a6913082991ec9f2239cd377e796c0e7156b543c23282f9304f6941be457512c88313d5180be85726664fc63d089ee7dce2d82884d5e0ac344e9ff3e36c6c9aa4471ac78b72b372b00b9edbc70e503e783ae50bc2096698852cf3e0d794d085c24ce41d68ff525d44c8f374d48f48503bc32903c0075f554b48d6554ac09782a6204cc00fa0700d00f0290036b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6bd80476767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767600");
+    $var: KafkaFetchResponse r <- kafka_fetch_response(&rs, 6);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); fi(&mut got, r.throttle_ms); fi(&mut got, r.error); fi(&mut got, r.session_id); got.push(r.topics.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].high_watermark);
+            fi(&mut got, r.topics[i].parts[j].last_stable_offset); fi(&mut got, r.topics[i].parts[j].log_start_offset);
+            got.push(r.topics[i].parts[j].aborted.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].aborted.len() as uint64) { fi(&mut got, r.topics[i].parts[j].aborted[q].producer_id); fi(&mut got, r.topics[i].parts[j].aborted[q].first_offset); q <- q + 1; }
+            fi(&mut got, r.topics[i].parts[j].preferred_read_replica);
+            fp_records(&mut got, &r.topics[i].parts[j].records);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $var: $list[uint8] goreq <- unhex("0000006a0001000600000196000766657463682d63ffffffff000001f40000000103200000010000000200066f7264657273000000020000000000000000000003e8ffffffffffffffff001000000000000200000000000000000000000000000007000100000002743200000000");
+    same("fetch request v6", 25, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 406 9 0 0 2 6 111 114 100 101 114 115 2 0 0 5000 4990 3 2 7 100 8 200 18446744073709551615 1 1 1 0 168 0 18446744073709551615 0 3 1700000000100 1700000000250 18446744073709551615 18446744073709551615 18446744073709551615 4 0 0 0 0 1 5 102 105 114 115 116 0 0 1 1 4 107 101 121 50 0 0 0 150 2 1 0 1 0 0 18446744073709551615 3 1 5 98 105 110 0 255 1 15 1 2 3 1 2 3 1 2 3 1 2 3 1 2 3 4 2 104 49 1 1 120 2 104 50 0 0 0 1 0 5 116 114 97 99 101 1 30 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 2 1 0 0 0 0 18446744073709551615 1 1 1 0 70 0 18446744073709551615 0 0 1700000000000 1700000000000 18446744073709551615 18446744073709551615 18446744073709551615 1 0 0 1 1 107 1 1 118 0 2 116 50 1 1 0 9 9 0 0 18446744073709551615 1 1 1 0 1284 0 18446744073709551615 0 1 1700000001000 1700000002000 18446744073709551615 18446744073709551615 18446744073709551615 2 0 0 1 3 98 105 103 1 700 237 191 136 70 95 3 173 237 41 171 20 194 86 231 216 80 86 121 26 56 67 32 196 52 149 104 114 215 44 136 107 203 143 174 22 102 2 210 28 193 251 71 12 121 217 57 1 62 101 103 169 4 42 68 8 43 254 101 215 35 203 98 47 74 88 21 27 138 76 137 17 62 206 121 82 22 187 44 177 56 187 231 107 205 101 9 194 168 0 221 57 109 113 227 138 166 45 157 145 52 28 13 195 219 254 177 127 33 217 118 49 205 190 189 71 148 87 132 15 25 88 134 84 61 75 6 24 31 230 106 199 150 7 181 145 72 246 142 70 44 151 60 33 215 231 72 196 86 140 253 178 50 24 141 65 88 43 83 113 6 103 90 242 233 198 42 88 246 134 34 14 223 158 33 153 32 114 70 52 51 251 232 30 250 27 14 191 124 234 118 190 253 124 18 43 24 209 208 35 41 96 17 92 43 33 15 181 240 243 13 38 170 43 164 4 237 229 76 197 244 70 54 178 118 231 66 98 113 55 56 26 61 38 42 190 53 12 239 102 189 41 120 2 131 101 7 224 129 11 52 213 29 128 243 161 112 30 140 67 153 19 95 180 206 3 154 48 15 162 224 126 213 164 251 177 204 220 106 40 141 154 236 238 233 225 197 95 168 205 30 166 47 87 162 13 96 108 186 70 43 172 228 197 108 171 38 9 215 240 116 165 50 237 1 145 105 36 114 5 161 21 46 76 168 83 49 206 202 199 69 182 183 138 103 164 197 93 91 87 4 156 10 142 245 218 47 139 145 73 231 245 118 91 169 75 177 26 142 176 13 95 49 232 68 174 107 68 216 110 103 216 5 25 181 254 190 31 190 204 237 223 97 50 85 43 181 133 126 240 95 6 171 114 88 14 28 102 173 145 66 169 152 202 18 39 207 125 232 237 21 160 88 73 102 195 77 194 16 203 71 146 213 246 92 48 255 133 129 191 177 7 101 30 237 159 52 105 7 101 237 63 130 158 151 115 5 91 212 139 189 178 165 82 14 68 107 45 24 107 9 132 224 183 180 38 48 209 218 90 30 124 79 215 186 98 178 209 17 82 160 141 234 148 147 223 216 53 29 183 114 211 132 186 231 191 33 208 93 32 60 165 216 253 9 158 222 40 199 132 99 241 86 15 123 149 4 60 2 102 225 52 194 140 95 37 157 73 215 93 101 156 242 145 243 160 237 29 244 45 41 208 172 37 244 83 76 250 211 254 59 6 145 224 40 135 86 141 3 168 226 190 165 89 82 162 163 169 244 41 166 145 48 130 153 30 201 242 35 156 211 119 231 150 192 231 21 107 84 60 35 40 47 147 4 246 148 27 228 87 81 44 136 49 61 81 128 190 133 114 102 100 252 99 208 137 238 125 206 45 130 136 77 94 10 195 68 233 255 62 54 198 201 170 68 113 172 120 183 43 55 43 0 185 237 188 112 229 3 231 131 174 80 188 32 150 105 136 82 207 62 13 121 77 8 92 36 206 65 214 143 245 37 212 76 143 55 77 72 244 133 3 188 50 144 60 0 117 245 84 180 141 101 84 172 9 120 42 98 4 204 0 1000 1 1 200 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 1 300 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 0");
+    cmp("fetch response v6", 25, &got, &want);
+}
+$fn: c26() -> void {
+    $var: $list[uint8] client <- kafka_text("fetch-c");
+    $var: $list[KafkaFetchTopic] topics <- [];
+    $var: KafkaFetchTopic t0 <- KafkaFetchTopic { name: kafka_text("orders"), parts: $list[KafkaFetchPart]::new() };
+    t0.parts.push(KafkaFetchPart { partition: 0, current_leader_epoch: 4, fetch_offset: 1000, log_start_offset: (0 - 1), max_bytes: 1048576 });
+    t0.parts.push(KafkaFetchPart { partition: 2, current_leader_epoch: (0 - 1), fetch_offset: 0, log_start_offset: 7, max_bytes: 65536 });
+    topics.push(t0);
+    $var: KafkaFetchTopic t1 <- KafkaFetchTopic { name: kafka_text("t2"), parts: $list[KafkaFetchPart]::new() };
+    topics.push(t1);
+    $var: $list[uint8] rack <- kafka_text("rack-9");
+    $var: $list[uint8] rq <- kafka_fetch_request(7, 407, &client, 500, 1, 52428800, 1, 11, 3, &topics, &rack);
+    $var: $list[uint8] rs <- unhex("00000197000000090000000000150000000200066f7264657273000000020000000000000000000000001388000000000000137e00000000000000030000000200000000000000070000000000000064000000000000000800000000000000c8000000a800000000000000000000009cffffffff02b0008a0a0000000000030000018bcfe568640000018bcfe568faffffffffffffffffffffffffffff0000000416000000010a66697273740014000002086b65793201000e00ac020400000094010001060a62696e00ff1e0102030102030102030102030102030804683102780468320100000a74726163653cc8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5000000020001000000000000000000000000000000000000000000000000000000000000004600000000000000000000003affffffff02e99b8dd80000000000000000018bcfe568000000018bcfe56800ffffffffffffffffffffffffffff0000000110000000026b027600000274320000000100000001000000000000000000090000000000000009000000000000000000000000000005040000000000000000000004f8ffffffff02f29c95090000000000010000018bcfe56be80000018bcfe56fd0ffffffffffffffffffffffffffff000000028c0b00000006626967f80aedbf88465f03aded29ab14c256e7d85056791a384320c434956872d72c886bcb8fae166602d21cc1fb470c79d939013e6567a9042a44082bfe65d723cb622f4a58151b8a4c89113ece795216bb2cb138bbe76bcd6509c2a800dd396d71e38aa62d9d91341c0dc3dbfeb17f21d97631cdbebd479457840f195886543d4b06181fe66ac79607b59148f68e462c973c21d7e748c4568cfdb232188d41582b537106675af2e9c62a58f686220edf9e21992072463433fbe81efa1b0ebf7cea76befd7c122b18d1d0232960115c2b210fb5f0f30d26aa2ba404ede54cc5f44636b276e742627137381a3d262abe350cef66bd297802836507e0810b34d51d80f3a1701e8c4399135fb4ce039a300fa2e07ed5a4fbb1ccdc6a288d9aeceee9e1c55fa8cd1ea62f57a20d606cba462bace4c56cab2609d7f074a532ed019169247205a1152e4ca85331cecac745b6b78a67a4c55d5b57049c0a8ef5da2f8b9149e7f5765ba94bb11a8eb00d5f31e844ae6b44d86e67d80519b5febe1fbecceddf6132552bb5857ef05f06ab72580e1c66ad9142a998ca1227cf7de8ed15a0584966c34dc210cb4792d5f65c30ff8581bfb107651eed9f34690765ed3f829e9773055bd48bbdb2a5520e446b2d186b0984e0b7b42630d1da5a1e7c4fd7ba62b2d11152a08dea9493dfd8351db772d384bae7bf21d05d203ca5d8fd099ede28c78463f1560f7b95043c0266e134c28c5f259d49d75d659cf291f3a0ed1df42d29d0ac25f4534cfad3fe3b0691e02887568d03a8e2bea55952a2a3a9f429a6913082991ec9f2239cd377e796c0e7156b543c23282f9304f6941be457512c88313d5180be85726664fc63d089ee7dce2d82884d5e0ac344e9ff3e36c6c9aa4471ac78b72b372b00b9edbc70e503e783ae50bc2096698852cf3e0d794d085c24ce41d68ff525d44c8f374d48f48503bc32903c0075f554b48d6554ac09782a6204cc00fa0700d00f0290036b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6bd80476767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767600");
+    $var: KafkaFetchResponse r <- kafka_fetch_response(&rs, 7);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); fi(&mut got, r.throttle_ms); fi(&mut got, r.error); fi(&mut got, r.session_id); got.push(r.topics.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].high_watermark);
+            fi(&mut got, r.topics[i].parts[j].last_stable_offset); fi(&mut got, r.topics[i].parts[j].log_start_offset);
+            got.push(r.topics[i].parts[j].aborted.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].aborted.len() as uint64) { fi(&mut got, r.topics[i].parts[j].aborted[q].producer_id); fi(&mut got, r.topics[i].parts[j].aborted[q].first_offset); q <- q + 1; }
+            fi(&mut got, r.topics[i].parts[j].preferred_read_replica);
+            fp_records(&mut got, &r.topics[i].parts[j].records);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $var: $list[uint8] goreq <- unhex("000000760001000700000197000766657463682d63ffffffff000001f40000000103200000010000000b000000030000000200066f7264657273000000020000000000000000000003e8ffffffffffffffff00100000000000020000000000000000000000000000000700010000000274320000000000000000");
+    same("fetch request v7", 26, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 407 9 0 21 2 6 111 114 100 101 114 115 2 0 0 5000 4990 3 2 7 100 8 200 18446744073709551615 1 1 1 0 168 0 18446744073709551615 0 3 1700000000100 1700000000250 18446744073709551615 18446744073709551615 18446744073709551615 4 0 0 0 0 1 5 102 105 114 115 116 0 0 1 1 4 107 101 121 50 0 0 0 150 2 1 0 1 0 0 18446744073709551615 3 1 5 98 105 110 0 255 1 15 1 2 3 1 2 3 1 2 3 1 2 3 1 2 3 4 2 104 49 1 1 120 2 104 50 0 0 0 1 0 5 116 114 97 99 101 1 30 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 2 1 0 0 0 0 18446744073709551615 1 1 1 0 70 0 18446744073709551615 0 0 1700000000000 1700000000000 18446744073709551615 18446744073709551615 18446744073709551615 1 0 0 1 1 107 1 1 118 0 2 116 50 1 1 0 9 9 0 0 18446744073709551615 1 1 1 0 1284 0 18446744073709551615 0 1 1700000001000 1700000002000 18446744073709551615 18446744073709551615 18446744073709551615 2 0 0 1 3 98 105 103 1 700 237 191 136 70 95 3 173 237 41 171 20 194 86 231 216 80 86 121 26 56 67 32 196 52 149 104 114 215 44 136 107 203 143 174 22 102 2 210 28 193 251 71 12 121 217 57 1 62 101 103 169 4 42 68 8 43 254 101 215 35 203 98 47 74 88 21 27 138 76 137 17 62 206 121 82 22 187 44 177 56 187 231 107 205 101 9 194 168 0 221 57 109 113 227 138 166 45 157 145 52 28 13 195 219 254 177 127 33 217 118 49 205 190 189 71 148 87 132 15 25 88 134 84 61 75 6 24 31 230 106 199 150 7 181 145 72 246 142 70 44 151 60 33 215 231 72 196 86 140 253 178 50 24 141 65 88 43 83 113 6 103 90 242 233 198 42 88 246 134 34 14 223 158 33 153 32 114 70 52 51 251 232 30 250 27 14 191 124 234 118 190 253 124 18 43 24 209 208 35 41 96 17 92 43 33 15 181 240 243 13 38 170 43 164 4 237 229 76 197 244 70 54 178 118 231 66 98 113 55 56 26 61 38 42 190 53 12 239 102 189 41 120 2 131 101 7 224 129 11 52 213 29 128 243 161 112 30 140 67 153 19 95 180 206 3 154 48 15 162 224 126 213 164 251 177 204 220 106 40 141 154 236 238 233 225 197 95 168 205 30 166 47 87 162 13 96 108 186 70 43 172 228 197 108 171 38 9 215 240 116 165 50 237 1 145 105 36 114 5 161 21 46 76 168 83 49 206 202 199 69 182 183 138 103 164 197 93 91 87 4 156 10 142 245 218 47 139 145 73 231 245 118 91 169 75 177 26 142 176 13 95 49 232 68 174 107 68 216 110 103 216 5 25 181 254 190 31 190 204 237 223 97 50 85 43 181 133 126 240 95 6 171 114 88 14 28 102 173 145 66 169 152 202 18 39 207 125 232 237 21 160 88 73 102 195 77 194 16 203 71 146 213 246 92 48 255 133 129 191 177 7 101 30 237 159 52 105 7 101 237 63 130 158 151 115 5 91 212 139 189 178 165 82 14 68 107 45 24 107 9 132 224 183 180 38 48 209 218 90 30 124 79 215 186 98 178 209 17 82 160 141 234 148 147 223 216 53 29 183 114 211 132 186 231 191 33 208 93 32 60 165 216 253 9 158 222 40 199 132 99 241 86 15 123 149 4 60 2 102 225 52 194 140 95 37 157 73 215 93 101 156 242 145 243 160 237 29 244 45 41 208 172 37 244 83 76 250 211 254 59 6 145 224 40 135 86 141 3 168 226 190 165 89 82 162 163 169 244 41 166 145 48 130 153 30 201 242 35 156 211 119 231 150 192 231 21 107 84 60 35 40 47 147 4 246 148 27 228 87 81 44 136 49 61 81 128 190 133 114 102 100 252 99 208 137 238 125 206 45 130 136 77 94 10 195 68 233 255 62 54 198 201 170 68 113 172 120 183 43 55 43 0 185 237 188 112 229 3 231 131 174 80 188 32 150 105 136 82 207 62 13 121 77 8 92 36 206 65 214 143 245 37 212 76 143 55 77 72 244 133 3 188 50 144 60 0 117 245 84 180 141 101 84 172 9 120 42 98 4 204 0 1000 1 1 200 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 1 300 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 0");
+    cmp("fetch response v7", 26, &got, &want);
+}
+$fn: c27() -> void {
+    $var: $list[uint8] client <- kafka_text("fetch-c");
+    $var: $list[KafkaFetchTopic] topics <- [];
+    $var: KafkaFetchTopic t0 <- KafkaFetchTopic { name: kafka_text("orders"), parts: $list[KafkaFetchPart]::new() };
+    t0.parts.push(KafkaFetchPart { partition: 0, current_leader_epoch: 4, fetch_offset: 1000, log_start_offset: (0 - 1), max_bytes: 1048576 });
+    t0.parts.push(KafkaFetchPart { partition: 2, current_leader_epoch: (0 - 1), fetch_offset: 0, log_start_offset: 7, max_bytes: 65536 });
+    topics.push(t0);
+    $var: KafkaFetchTopic t1 <- KafkaFetchTopic { name: kafka_text("t2"), parts: $list[KafkaFetchPart]::new() };
+    topics.push(t1);
+    $var: $list[uint8] rack <- kafka_text("rack-9");
+    $var: $list[uint8] rq <- kafka_fetch_request(8, 408, &client, 500, 1, 52428800, 1, 11, 3, &topics, &rack);
+    $var: $list[uint8] rs <- unhex("00000198000000090000000000150000000200066f7264657273000000020000000000000000000000001388000000000000137e00000000000000030000000200000000000000070000000000000064000000000000000800000000000000c8000000a800000000000000000000009cffffffff02b0008a0a0000000000030000018bcfe568640000018bcfe568faffffffffffffffffffffffffffff0000000416000000010a66697273740014000002086b65793201000e00ac020400000094010001060a62696e00ff1e0102030102030102030102030102030804683102780468320100000a74726163653cc8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5000000020001000000000000000000000000000000000000000000000000000000000000004600000000000000000000003affffffff02e99b8dd80000000000000000018bcfe568000000018bcfe56800ffffffffffffffffffffffffffff0000000110000000026b027600000274320000000100000001000000000000000000090000000000000009000000000000000000000000000005040000000000000000000004f8ffffffff02f29c95090000000000010000018bcfe56be80000018bcfe56fd0ffffffffffffffffffffffffffff000000028c0b00000006626967f80aedbf88465f03aded29ab14c256e7d85056791a384320c434956872d72c886bcb8fae166602d21cc1fb470c79d939013e6567a9042a44082bfe65d723cb622f4a58151b8a4c89113ece795216bb2cb138bbe76bcd6509c2a800dd396d71e38aa62d9d91341c0dc3dbfeb17f21d97631cdbebd479457840f195886543d4b06181fe66ac79607b59148f68e462c973c21d7e748c4568cfdb232188d41582b537106675af2e9c62a58f686220edf9e21992072463433fbe81efa1b0ebf7cea76befd7c122b18d1d0232960115c2b210fb5f0f30d26aa2ba404ede54cc5f44636b276e742627137381a3d262abe350cef66bd297802836507e0810b34d51d80f3a1701e8c4399135fb4ce039a300fa2e07ed5a4fbb1ccdc6a288d9aeceee9e1c55fa8cd1ea62f57a20d606cba462bace4c56cab2609d7f074a532ed019169247205a1152e4ca85331cecac745b6b78a67a4c55d5b57049c0a8ef5da2f8b9149e7f5765ba94bb11a8eb00d5f31e844ae6b44d86e67d80519b5febe1fbecceddf6132552bb5857ef05f06ab72580e1c66ad9142a998ca1227cf7de8ed15a0584966c34dc210cb4792d5f65c30ff8581bfb107651eed9f34690765ed3f829e9773055bd48bbdb2a5520e446b2d186b0984e0b7b42630d1da5a1e7c4fd7ba62b2d11152a08dea9493dfd8351db772d384bae7bf21d05d203ca5d8fd099ede28c78463f1560f7b95043c0266e134c28c5f259d49d75d659cf291f3a0ed1df42d29d0ac25f4534cfad3fe3b0691e02887568d03a8e2bea55952a2a3a9f429a6913082991ec9f2239cd377e796c0e7156b543c23282f9304f6941be457512c88313d5180be85726664fc63d089ee7dce2d82884d5e0ac344e9ff3e36c6c9aa4471ac78b72b372b00b9edbc70e503e783ae50bc2096698852cf3e0d794d085c24ce41d68ff525d44c8f374d48f48503bc32903c0075f554b48d6554ac09782a6204cc00fa0700d00f0290036b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6bd80476767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767600");
+    $var: KafkaFetchResponse r <- kafka_fetch_response(&rs, 8);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); fi(&mut got, r.throttle_ms); fi(&mut got, r.error); fi(&mut got, r.session_id); got.push(r.topics.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].high_watermark);
+            fi(&mut got, r.topics[i].parts[j].last_stable_offset); fi(&mut got, r.topics[i].parts[j].log_start_offset);
+            got.push(r.topics[i].parts[j].aborted.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].aborted.len() as uint64) { fi(&mut got, r.topics[i].parts[j].aborted[q].producer_id); fi(&mut got, r.topics[i].parts[j].aborted[q].first_offset); q <- q + 1; }
+            fi(&mut got, r.topics[i].parts[j].preferred_read_replica);
+            fp_records(&mut got, &r.topics[i].parts[j].records);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $var: $list[uint8] goreq <- unhex("000000760001000800000198000766657463682d63ffffffff000001f40000000103200000010000000b000000030000000200066f7264657273000000020000000000000000000003e8ffffffffffffffff00100000000000020000000000000000000000000000000700010000000274320000000000000000");
+    same("fetch request v8", 27, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 408 9 0 21 2 6 111 114 100 101 114 115 2 0 0 5000 4990 3 2 7 100 8 200 18446744073709551615 1 1 1 0 168 0 18446744073709551615 0 3 1700000000100 1700000000250 18446744073709551615 18446744073709551615 18446744073709551615 4 0 0 0 0 1 5 102 105 114 115 116 0 0 1 1 4 107 101 121 50 0 0 0 150 2 1 0 1 0 0 18446744073709551615 3 1 5 98 105 110 0 255 1 15 1 2 3 1 2 3 1 2 3 1 2 3 1 2 3 4 2 104 49 1 1 120 2 104 50 0 0 0 1 0 5 116 114 97 99 101 1 30 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 2 1 0 0 0 0 18446744073709551615 1 1 1 0 70 0 18446744073709551615 0 0 1700000000000 1700000000000 18446744073709551615 18446744073709551615 18446744073709551615 1 0 0 1 1 107 1 1 118 0 2 116 50 1 1 0 9 9 0 0 18446744073709551615 1 1 1 0 1284 0 18446744073709551615 0 1 1700000001000 1700000002000 18446744073709551615 18446744073709551615 18446744073709551615 2 0 0 1 3 98 105 103 1 700 237 191 136 70 95 3 173 237 41 171 20 194 86 231 216 80 86 121 26 56 67 32 196 52 149 104 114 215 44 136 107 203 143 174 22 102 2 210 28 193 251 71 12 121 217 57 1 62 101 103 169 4 42 68 8 43 254 101 215 35 203 98 47 74 88 21 27 138 76 137 17 62 206 121 82 22 187 44 177 56 187 231 107 205 101 9 194 168 0 221 57 109 113 227 138 166 45 157 145 52 28 13 195 219 254 177 127 33 217 118 49 205 190 189 71 148 87 132 15 25 88 134 84 61 75 6 24 31 230 106 199 150 7 181 145 72 246 142 70 44 151 60 33 215 231 72 196 86 140 253 178 50 24 141 65 88 43 83 113 6 103 90 242 233 198 42 88 246 134 34 14 223 158 33 153 32 114 70 52 51 251 232 30 250 27 14 191 124 234 118 190 253 124 18 43 24 209 208 35 41 96 17 92 43 33 15 181 240 243 13 38 170 43 164 4 237 229 76 197 244 70 54 178 118 231 66 98 113 55 56 26 61 38 42 190 53 12 239 102 189 41 120 2 131 101 7 224 129 11 52 213 29 128 243 161 112 30 140 67 153 19 95 180 206 3 154 48 15 162 224 126 213 164 251 177 204 220 106 40 141 154 236 238 233 225 197 95 168 205 30 166 47 87 162 13 96 108 186 70 43 172 228 197 108 171 38 9 215 240 116 165 50 237 1 145 105 36 114 5 161 21 46 76 168 83 49 206 202 199 69 182 183 138 103 164 197 93 91 87 4 156 10 142 245 218 47 139 145 73 231 245 118 91 169 75 177 26 142 176 13 95 49 232 68 174 107 68 216 110 103 216 5 25 181 254 190 31 190 204 237 223 97 50 85 43 181 133 126 240 95 6 171 114 88 14 28 102 173 145 66 169 152 202 18 39 207 125 232 237 21 160 88 73 102 195 77 194 16 203 71 146 213 246 92 48 255 133 129 191 177 7 101 30 237 159 52 105 7 101 237 63 130 158 151 115 5 91 212 139 189 178 165 82 14 68 107 45 24 107 9 132 224 183 180 38 48 209 218 90 30 124 79 215 186 98 178 209 17 82 160 141 234 148 147 223 216 53 29 183 114 211 132 186 231 191 33 208 93 32 60 165 216 253 9 158 222 40 199 132 99 241 86 15 123 149 4 60 2 102 225 52 194 140 95 37 157 73 215 93 101 156 242 145 243 160 237 29 244 45 41 208 172 37 244 83 76 250 211 254 59 6 145 224 40 135 86 141 3 168 226 190 165 89 82 162 163 169 244 41 166 145 48 130 153 30 201 242 35 156 211 119 231 150 192 231 21 107 84 60 35 40 47 147 4 246 148 27 228 87 81 44 136 49 61 81 128 190 133 114 102 100 252 99 208 137 238 125 206 45 130 136 77 94 10 195 68 233 255 62 54 198 201 170 68 113 172 120 183 43 55 43 0 185 237 188 112 229 3 231 131 174 80 188 32 150 105 136 82 207 62 13 121 77 8 92 36 206 65 214 143 245 37 212 76 143 55 77 72 244 133 3 188 50 144 60 0 117 245 84 180 141 101 84 172 9 120 42 98 4 204 0 1000 1 1 200 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 1 300 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 0");
+    cmp("fetch response v8", 27, &got, &want);
+}
+$fn: c28() -> void {
+    $var: $list[uint8] client <- kafka_text("fetch-c");
+    $var: $list[KafkaFetchTopic] topics <- [];
+    $var: KafkaFetchTopic t0 <- KafkaFetchTopic { name: kafka_text("orders"), parts: $list[KafkaFetchPart]::new() };
+    t0.parts.push(KafkaFetchPart { partition: 0, current_leader_epoch: 4, fetch_offset: 1000, log_start_offset: (0 - 1), max_bytes: 1048576 });
+    t0.parts.push(KafkaFetchPart { partition: 2, current_leader_epoch: (0 - 1), fetch_offset: 0, log_start_offset: 7, max_bytes: 65536 });
+    topics.push(t0);
+    $var: KafkaFetchTopic t1 <- KafkaFetchTopic { name: kafka_text("t2"), parts: $list[KafkaFetchPart]::new() };
+    topics.push(t1);
+    $var: $list[uint8] rack <- kafka_text("rack-9");
+    $var: $list[uint8] rq <- kafka_fetch_request(9, 409, &client, 500, 1, 52428800, 1, 11, 3, &topics, &rack);
+    $var: $list[uint8] rs <- unhex("00000199000000090000000000150000000200066f7264657273000000020000000000000000000000001388000000000000137e00000000000000030000000200000000000000070000000000000064000000000000000800000000000000c8000000a800000000000000000000009cffffffff02b0008a0a0000000000030000018bcfe568640000018bcfe568faffffffffffffffffffffffffffff0000000416000000010a66697273740014000002086b65793201000e00ac020400000094010001060a62696e00ff1e0102030102030102030102030102030804683102780468320100000a74726163653cc8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5000000020001000000000000000000000000000000000000000000000000000000000000004600000000000000000000003affffffff02e99b8dd80000000000000000018bcfe568000000018bcfe56800ffffffffffffffffffffffffffff0000000110000000026b027600000274320000000100000001000000000000000000090000000000000009000000000000000000000000000005040000000000000000000004f8ffffffff02f29c95090000000000010000018bcfe56be80000018bcfe56fd0ffffffffffffffffffffffffffff000000028c0b00000006626967f80aedbf88465f03aded29ab14c256e7d85056791a384320c434956872d72c886bcb8fae166602d21cc1fb470c79d939013e6567a9042a44082bfe65d723cb622f4a58151b8a4c89113ece795216bb2cb138bbe76bcd6509c2a800dd396d71e38aa62d9d91341c0dc3dbfeb17f21d97631cdbebd479457840f195886543d4b06181fe66ac79607b59148f68e462c973c21d7e748c4568cfdb232188d41582b537106675af2e9c62a58f686220edf9e21992072463433fbe81efa1b0ebf7cea76befd7c122b18d1d0232960115c2b210fb5f0f30d26aa2ba404ede54cc5f44636b276e742627137381a3d262abe350cef66bd297802836507e0810b34d51d80f3a1701e8c4399135fb4ce039a300fa2e07ed5a4fbb1ccdc6a288d9aeceee9e1c55fa8cd1ea62f57a20d606cba462bace4c56cab2609d7f074a532ed019169247205a1152e4ca85331cecac745b6b78a67a4c55d5b57049c0a8ef5da2f8b9149e7f5765ba94bb11a8eb00d5f31e844ae6b44d86e67d80519b5febe1fbecceddf6132552bb5857ef05f06ab72580e1c66ad9142a998ca1227cf7de8ed15a0584966c34dc210cb4792d5f65c30ff8581bfb107651eed9f34690765ed3f829e9773055bd48bbdb2a5520e446b2d186b0984e0b7b42630d1da5a1e7c4fd7ba62b2d11152a08dea9493dfd8351db772d384bae7bf21d05d203ca5d8fd099ede28c78463f1560f7b95043c0266e134c28c5f259d49d75d659cf291f3a0ed1df42d29d0ac25f4534cfad3fe3b0691e02887568d03a8e2bea55952a2a3a9f429a6913082991ec9f2239cd377e796c0e7156b543c23282f9304f6941be457512c88313d5180be85726664fc63d089ee7dce2d82884d5e0ac344e9ff3e36c6c9aa4471ac78b72b372b00b9edbc70e503e783ae50bc2096698852cf3e0d794d085c24ce41d68ff525d44c8f374d48f48503bc32903c0075f554b48d6554ac09782a6204cc00fa0700d00f0290036b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6bd80476767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767600");
+    $var: KafkaFetchResponse r <- kafka_fetch_response(&rs, 9);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); fi(&mut got, r.throttle_ms); fi(&mut got, r.error); fi(&mut got, r.session_id); got.push(r.topics.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].high_watermark);
+            fi(&mut got, r.topics[i].parts[j].last_stable_offset); fi(&mut got, r.topics[i].parts[j].log_start_offset);
+            got.push(r.topics[i].parts[j].aborted.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].aborted.len() as uint64) { fi(&mut got, r.topics[i].parts[j].aborted[q].producer_id); fi(&mut got, r.topics[i].parts[j].aborted[q].first_offset); q <- q + 1; }
+            fi(&mut got, r.topics[i].parts[j].preferred_read_replica);
+            fp_records(&mut got, &r.topics[i].parts[j].records);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $var: $list[uint8] goreq <- unhex("0000007e0001000900000199000766657463682d63ffffffff000001f40000000103200000010000000b000000030000000200066f726465727300000002000000000000000400000000000003e8ffffffffffffffff0010000000000002ffffffff0000000000000000000000000000000700010000000274320000000000000000");
+    same("fetch request v9", 28, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 409 9 0 21 2 6 111 114 100 101 114 115 2 0 0 5000 4990 3 2 7 100 8 200 18446744073709551615 1 1 1 0 168 0 18446744073709551615 0 3 1700000000100 1700000000250 18446744073709551615 18446744073709551615 18446744073709551615 4 0 0 0 0 1 5 102 105 114 115 116 0 0 1 1 4 107 101 121 50 0 0 0 150 2 1 0 1 0 0 18446744073709551615 3 1 5 98 105 110 0 255 1 15 1 2 3 1 2 3 1 2 3 1 2 3 1 2 3 4 2 104 49 1 1 120 2 104 50 0 0 0 1 0 5 116 114 97 99 101 1 30 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 2 1 0 0 0 0 18446744073709551615 1 1 1 0 70 0 18446744073709551615 0 0 1700000000000 1700000000000 18446744073709551615 18446744073709551615 18446744073709551615 1 0 0 1 1 107 1 1 118 0 2 116 50 1 1 0 9 9 0 0 18446744073709551615 1 1 1 0 1284 0 18446744073709551615 0 1 1700000001000 1700000002000 18446744073709551615 18446744073709551615 18446744073709551615 2 0 0 1 3 98 105 103 1 700 237 191 136 70 95 3 173 237 41 171 20 194 86 231 216 80 86 121 26 56 67 32 196 52 149 104 114 215 44 136 107 203 143 174 22 102 2 210 28 193 251 71 12 121 217 57 1 62 101 103 169 4 42 68 8 43 254 101 215 35 203 98 47 74 88 21 27 138 76 137 17 62 206 121 82 22 187 44 177 56 187 231 107 205 101 9 194 168 0 221 57 109 113 227 138 166 45 157 145 52 28 13 195 219 254 177 127 33 217 118 49 205 190 189 71 148 87 132 15 25 88 134 84 61 75 6 24 31 230 106 199 150 7 181 145 72 246 142 70 44 151 60 33 215 231 72 196 86 140 253 178 50 24 141 65 88 43 83 113 6 103 90 242 233 198 42 88 246 134 34 14 223 158 33 153 32 114 70 52 51 251 232 30 250 27 14 191 124 234 118 190 253 124 18 43 24 209 208 35 41 96 17 92 43 33 15 181 240 243 13 38 170 43 164 4 237 229 76 197 244 70 54 178 118 231 66 98 113 55 56 26 61 38 42 190 53 12 239 102 189 41 120 2 131 101 7 224 129 11 52 213 29 128 243 161 112 30 140 67 153 19 95 180 206 3 154 48 15 162 224 126 213 164 251 177 204 220 106 40 141 154 236 238 233 225 197 95 168 205 30 166 47 87 162 13 96 108 186 70 43 172 228 197 108 171 38 9 215 240 116 165 50 237 1 145 105 36 114 5 161 21 46 76 168 83 49 206 202 199 69 182 183 138 103 164 197 93 91 87 4 156 10 142 245 218 47 139 145 73 231 245 118 91 169 75 177 26 142 176 13 95 49 232 68 174 107 68 216 110 103 216 5 25 181 254 190 31 190 204 237 223 97 50 85 43 181 133 126 240 95 6 171 114 88 14 28 102 173 145 66 169 152 202 18 39 207 125 232 237 21 160 88 73 102 195 77 194 16 203 71 146 213 246 92 48 255 133 129 191 177 7 101 30 237 159 52 105 7 101 237 63 130 158 151 115 5 91 212 139 189 178 165 82 14 68 107 45 24 107 9 132 224 183 180 38 48 209 218 90 30 124 79 215 186 98 178 209 17 82 160 141 234 148 147 223 216 53 29 183 114 211 132 186 231 191 33 208 93 32 60 165 216 253 9 158 222 40 199 132 99 241 86 15 123 149 4 60 2 102 225 52 194 140 95 37 157 73 215 93 101 156 242 145 243 160 237 29 244 45 41 208 172 37 244 83 76 250 211 254 59 6 145 224 40 135 86 141 3 168 226 190 165 89 82 162 163 169 244 41 166 145 48 130 153 30 201 242 35 156 211 119 231 150 192 231 21 107 84 60 35 40 47 147 4 246 148 27 228 87 81 44 136 49 61 81 128 190 133 114 102 100 252 99 208 137 238 125 206 45 130 136 77 94 10 195 68 233 255 62 54 198 201 170 68 113 172 120 183 43 55 43 0 185 237 188 112 229 3 231 131 174 80 188 32 150 105 136 82 207 62 13 121 77 8 92 36 206 65 214 143 245 37 212 76 143 55 77 72 244 133 3 188 50 144 60 0 117 245 84 180 141 101 84 172 9 120 42 98 4 204 0 1000 1 1 200 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 1 300 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 0");
+    cmp("fetch response v9", 28, &got, &want);
+}
+$fn: c29() -> void {
+    $var: $list[uint8] client <- kafka_text("fetch-c");
+    $var: $list[KafkaFetchTopic] topics <- [];
+    $var: KafkaFetchTopic t0 <- KafkaFetchTopic { name: kafka_text("orders"), parts: $list[KafkaFetchPart]::new() };
+    t0.parts.push(KafkaFetchPart { partition: 0, current_leader_epoch: 4, fetch_offset: 1000, log_start_offset: (0 - 1), max_bytes: 1048576 });
+    t0.parts.push(KafkaFetchPart { partition: 2, current_leader_epoch: (0 - 1), fetch_offset: 0, log_start_offset: 7, max_bytes: 65536 });
+    topics.push(t0);
+    $var: KafkaFetchTopic t1 <- KafkaFetchTopic { name: kafka_text("t2"), parts: $list[KafkaFetchPart]::new() };
+    topics.push(t1);
+    $var: $list[uint8] rack <- kafka_text("rack-9");
+    $var: $list[uint8] rq <- kafka_fetch_request(10, 410, &client, 500, 1, 52428800, 1, 11, 3, &topics, &rack);
+    $var: $list[uint8] rs <- unhex("0000019a000000090000000000150000000200066f7264657273000000020000000000000000000000001388000000000000137e00000000000000030000000200000000000000070000000000000064000000000000000800000000000000c8000000a800000000000000000000009cffffffff02b0008a0a0000000000030000018bcfe568640000018bcfe568faffffffffffffffffffffffffffff0000000416000000010a66697273740014000002086b65793201000e00ac020400000094010001060a62696e00ff1e0102030102030102030102030102030804683102780468320100000a74726163653cc8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5000000020001000000000000000000000000000000000000000000000000000000000000004600000000000000000000003affffffff02e99b8dd80000000000000000018bcfe568000000018bcfe56800ffffffffffffffffffffffffffff0000000110000000026b027600000274320000000100000001000000000000000000090000000000000009000000000000000000000000000005040000000000000000000004f8ffffffff02f29c95090000000000010000018bcfe56be80000018bcfe56fd0ffffffffffffffffffffffffffff000000028c0b00000006626967f80aedbf88465f03aded29ab14c256e7d85056791a384320c434956872d72c886bcb8fae166602d21cc1fb470c79d939013e6567a9042a44082bfe65d723cb622f4a58151b8a4c89113ece795216bb2cb138bbe76bcd6509c2a800dd396d71e38aa62d9d91341c0dc3dbfeb17f21d97631cdbebd479457840f195886543d4b06181fe66ac79607b59148f68e462c973c21d7e748c4568cfdb232188d41582b537106675af2e9c62a58f686220edf9e21992072463433fbe81efa1b0ebf7cea76befd7c122b18d1d0232960115c2b210fb5f0f30d26aa2ba404ede54cc5f44636b276e742627137381a3d262abe350cef66bd297802836507e0810b34d51d80f3a1701e8c4399135fb4ce039a300fa2e07ed5a4fbb1ccdc6a288d9aeceee9e1c55fa8cd1ea62f57a20d606cba462bace4c56cab2609d7f074a532ed019169247205a1152e4ca85331cecac745b6b78a67a4c55d5b57049c0a8ef5da2f8b9149e7f5765ba94bb11a8eb00d5f31e844ae6b44d86e67d80519b5febe1fbecceddf6132552bb5857ef05f06ab72580e1c66ad9142a998ca1227cf7de8ed15a0584966c34dc210cb4792d5f65c30ff8581bfb107651eed9f34690765ed3f829e9773055bd48bbdb2a5520e446b2d186b0984e0b7b42630d1da5a1e7c4fd7ba62b2d11152a08dea9493dfd8351db772d384bae7bf21d05d203ca5d8fd099ede28c78463f1560f7b95043c0266e134c28c5f259d49d75d659cf291f3a0ed1df42d29d0ac25f4534cfad3fe3b0691e02887568d03a8e2bea55952a2a3a9f429a6913082991ec9f2239cd377e796c0e7156b543c23282f9304f6941be457512c88313d5180be85726664fc63d089ee7dce2d82884d5e0ac344e9ff3e36c6c9aa4471ac78b72b372b00b9edbc70e503e783ae50bc2096698852cf3e0d794d085c24ce41d68ff525d44c8f374d48f48503bc32903c0075f554b48d6554ac09782a6204cc00fa0700d00f0290036b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6bd80476767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767600");
+    $var: KafkaFetchResponse r <- kafka_fetch_response(&rs, 10);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); fi(&mut got, r.throttle_ms); fi(&mut got, r.error); fi(&mut got, r.session_id); got.push(r.topics.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].high_watermark);
+            fi(&mut got, r.topics[i].parts[j].last_stable_offset); fi(&mut got, r.topics[i].parts[j].log_start_offset);
+            got.push(r.topics[i].parts[j].aborted.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].aborted.len() as uint64) { fi(&mut got, r.topics[i].parts[j].aborted[q].producer_id); fi(&mut got, r.topics[i].parts[j].aborted[q].first_offset); q <- q + 1; }
+            fi(&mut got, r.topics[i].parts[j].preferred_read_replica);
+            fp_records(&mut got, &r.topics[i].parts[j].records);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $var: $list[uint8] goreq <- unhex("0000007e0001000a0000019a000766657463682d63ffffffff000001f40000000103200000010000000b000000030000000200066f726465727300000002000000000000000400000000000003e8ffffffffffffffff0010000000000002ffffffff0000000000000000000000000000000700010000000274320000000000000000");
+    same("fetch request v10", 29, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 410 9 0 21 2 6 111 114 100 101 114 115 2 0 0 5000 4990 3 2 7 100 8 200 18446744073709551615 1 1 1 0 168 0 18446744073709551615 0 3 1700000000100 1700000000250 18446744073709551615 18446744073709551615 18446744073709551615 4 0 0 0 0 1 5 102 105 114 115 116 0 0 1 1 4 107 101 121 50 0 0 0 150 2 1 0 1 0 0 18446744073709551615 3 1 5 98 105 110 0 255 1 15 1 2 3 1 2 3 1 2 3 1 2 3 1 2 3 4 2 104 49 1 1 120 2 104 50 0 0 0 1 0 5 116 114 97 99 101 1 30 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 2 1 0 0 0 0 18446744073709551615 1 1 1 0 70 0 18446744073709551615 0 0 1700000000000 1700000000000 18446744073709551615 18446744073709551615 18446744073709551615 1 0 0 1 1 107 1 1 118 0 2 116 50 1 1 0 9 9 0 0 18446744073709551615 1 1 1 0 1284 0 18446744073709551615 0 1 1700000001000 1700000002000 18446744073709551615 18446744073709551615 18446744073709551615 2 0 0 1 3 98 105 103 1 700 237 191 136 70 95 3 173 237 41 171 20 194 86 231 216 80 86 121 26 56 67 32 196 52 149 104 114 215 44 136 107 203 143 174 22 102 2 210 28 193 251 71 12 121 217 57 1 62 101 103 169 4 42 68 8 43 254 101 215 35 203 98 47 74 88 21 27 138 76 137 17 62 206 121 82 22 187 44 177 56 187 231 107 205 101 9 194 168 0 221 57 109 113 227 138 166 45 157 145 52 28 13 195 219 254 177 127 33 217 118 49 205 190 189 71 148 87 132 15 25 88 134 84 61 75 6 24 31 230 106 199 150 7 181 145 72 246 142 70 44 151 60 33 215 231 72 196 86 140 253 178 50 24 141 65 88 43 83 113 6 103 90 242 233 198 42 88 246 134 34 14 223 158 33 153 32 114 70 52 51 251 232 30 250 27 14 191 124 234 118 190 253 124 18 43 24 209 208 35 41 96 17 92 43 33 15 181 240 243 13 38 170 43 164 4 237 229 76 197 244 70 54 178 118 231 66 98 113 55 56 26 61 38 42 190 53 12 239 102 189 41 120 2 131 101 7 224 129 11 52 213 29 128 243 161 112 30 140 67 153 19 95 180 206 3 154 48 15 162 224 126 213 164 251 177 204 220 106 40 141 154 236 238 233 225 197 95 168 205 30 166 47 87 162 13 96 108 186 70 43 172 228 197 108 171 38 9 215 240 116 165 50 237 1 145 105 36 114 5 161 21 46 76 168 83 49 206 202 199 69 182 183 138 103 164 197 93 91 87 4 156 10 142 245 218 47 139 145 73 231 245 118 91 169 75 177 26 142 176 13 95 49 232 68 174 107 68 216 110 103 216 5 25 181 254 190 31 190 204 237 223 97 50 85 43 181 133 126 240 95 6 171 114 88 14 28 102 173 145 66 169 152 202 18 39 207 125 232 237 21 160 88 73 102 195 77 194 16 203 71 146 213 246 92 48 255 133 129 191 177 7 101 30 237 159 52 105 7 101 237 63 130 158 151 115 5 91 212 139 189 178 165 82 14 68 107 45 24 107 9 132 224 183 180 38 48 209 218 90 30 124 79 215 186 98 178 209 17 82 160 141 234 148 147 223 216 53 29 183 114 211 132 186 231 191 33 208 93 32 60 165 216 253 9 158 222 40 199 132 99 241 86 15 123 149 4 60 2 102 225 52 194 140 95 37 157 73 215 93 101 156 242 145 243 160 237 29 244 45 41 208 172 37 244 83 76 250 211 254 59 6 145 224 40 135 86 141 3 168 226 190 165 89 82 162 163 169 244 41 166 145 48 130 153 30 201 242 35 156 211 119 231 150 192 231 21 107 84 60 35 40 47 147 4 246 148 27 228 87 81 44 136 49 61 81 128 190 133 114 102 100 252 99 208 137 238 125 206 45 130 136 77 94 10 195 68 233 255 62 54 198 201 170 68 113 172 120 183 43 55 43 0 185 237 188 112 229 3 231 131 174 80 188 32 150 105 136 82 207 62 13 121 77 8 92 36 206 65 214 143 245 37 212 76 143 55 77 72 244 133 3 188 50 144 60 0 117 245 84 180 141 101 84 172 9 120 42 98 4 204 0 1000 1 1 200 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 1 300 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 0");
+    cmp("fetch response v10", 29, &got, &want);
+}
+$fn: c30() -> void {
+    $var: $list[uint8] client <- kafka_text("fetch-c");
+    $var: $list[KafkaFetchTopic] topics <- [];
+    $var: KafkaFetchTopic t0 <- KafkaFetchTopic { name: kafka_text("orders"), parts: $list[KafkaFetchPart]::new() };
+    t0.parts.push(KafkaFetchPart { partition: 0, current_leader_epoch: 4, fetch_offset: 1000, log_start_offset: (0 - 1), max_bytes: 1048576 });
+    t0.parts.push(KafkaFetchPart { partition: 2, current_leader_epoch: (0 - 1), fetch_offset: 0, log_start_offset: 7, max_bytes: 65536 });
+    topics.push(t0);
+    $var: KafkaFetchTopic t1 <- KafkaFetchTopic { name: kafka_text("t2"), parts: $list[KafkaFetchPart]::new() };
+    topics.push(t1);
+    $var: $list[uint8] rack <- kafka_text("rack-9");
+    $var: $list[uint8] rq <- kafka_fetch_request(11, 411, &client, 500, 1, 52428800, 1, 11, 3, &topics, &rack);
+    $var: $list[uint8] rs <- unhex("0000019b000000090000000000150000000200066f7264657273000000020000000000000000000000001388000000000000137e00000000000000030000000200000000000000070000000000000064000000000000000800000000000000c800000002000000a800000000000000000000009cffffffff02b0008a0a0000000000030000018bcfe568640000018bcfe568faffffffffffffffffffffffffffff0000000416000000010a66697273740014000002086b65793201000e00ac020400000094010001060a62696e00ff1e0102030102030102030102030102030804683102780468320100000a74726163653cc8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e500000002000100000000000000000000000000000000000000000000000000000000ffffffff0000004600000000000000000000003affffffff02e99b8dd80000000000000000018bcfe568000000018bcfe56800ffffffffffffffffffffffffffff0000000110000000026b027600000274320000000100000001000000000000000000090000000000000009000000000000000000000000ffffffff000005040000000000000000000004f8ffffffff02f29c95090000000000010000018bcfe56be80000018bcfe56fd0ffffffffffffffffffffffffffff000000028c0b00000006626967f80aedbf88465f03aded29ab14c256e7d85056791a384320c434956872d72c886bcb8fae166602d21cc1fb470c79d939013e6567a9042a44082bfe65d723cb622f4a58151b8a4c89113ece795216bb2cb138bbe76bcd6509c2a800dd396d71e38aa62d9d91341c0dc3dbfeb17f21d97631cdbebd479457840f195886543d4b06181fe66ac79607b59148f68e462c973c21d7e748c4568cfdb232188d41582b537106675af2e9c62a58f686220edf9e21992072463433fbe81efa1b0ebf7cea76befd7c122b18d1d0232960115c2b210fb5f0f30d26aa2ba404ede54cc5f44636b276e742627137381a3d262abe350cef66bd297802836507e0810b34d51d80f3a1701e8c4399135fb4ce039a300fa2e07ed5a4fbb1ccdc6a288d9aeceee9e1c55fa8cd1ea62f57a20d606cba462bace4c56cab2609d7f074a532ed019169247205a1152e4ca85331cecac745b6b78a67a4c55d5b57049c0a8ef5da2f8b9149e7f5765ba94bb11a8eb00d5f31e844ae6b44d86e67d80519b5febe1fbecceddf6132552bb5857ef05f06ab72580e1c66ad9142a998ca1227cf7de8ed15a0584966c34dc210cb4792d5f65c30ff8581bfb107651eed9f34690765ed3f829e9773055bd48bbdb2a5520e446b2d186b0984e0b7b42630d1da5a1e7c4fd7ba62b2d11152a08dea9493dfd8351db772d384bae7bf21d05d203ca5d8fd099ede28c78463f1560f7b95043c0266e134c28c5f259d49d75d659cf291f3a0ed1df42d29d0ac25f4534cfad3fe3b0691e02887568d03a8e2bea55952a2a3a9f429a6913082991ec9f2239cd377e796c0e7156b543c23282f9304f6941be457512c88313d5180be85726664fc63d089ee7dce2d82884d5e0ac344e9ff3e36c6c9aa4471ac78b72b372b00b9edbc70e503e783ae50bc2096698852cf3e0d794d085c24ce41d68ff525d44c8f374d48f48503bc32903c0075f554b48d6554ac09782a6204cc00fa0700d00f0290036b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6bd80476767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767600");
+    $var: KafkaFetchResponse r <- kafka_fetch_response(&rs, 11);
+    $var: $list[uint64] got <- [];
+    got.push(r.ok as uint64); fi(&mut got, r.correlation); fi(&mut got, r.throttle_ms); fi(&mut got, r.error); fi(&mut got, r.session_id); got.push(r.topics.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < r.topics.len() as uint64) {
+        fbytes(&mut got, &r.topics[i].name); got.push(r.topics[i].parts.len() as uint64);
+        $var: uint64 j <- 0;
+        $while (j < r.topics[i].parts.len() as uint64) {
+            fi(&mut got, r.topics[i].parts[j].partition); fi(&mut got, r.topics[i].parts[j].error); fi(&mut got, r.topics[i].parts[j].high_watermark);
+            fi(&mut got, r.topics[i].parts[j].last_stable_offset); fi(&mut got, r.topics[i].parts[j].log_start_offset);
+            got.push(r.topics[i].parts[j].aborted.len() as uint64);
+            $var: uint64 q <- 0;
+            $while (q < r.topics[i].parts[j].aborted.len() as uint64) { fi(&mut got, r.topics[i].parts[j].aborted[q].producer_id); fi(&mut got, r.topics[i].parts[j].aborted[q].first_offset); q <- q + 1; }
+            fi(&mut got, r.topics[i].parts[j].preferred_read_replica);
+            fp_records(&mut got, &r.topics[i].parts[j].records);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $var: $list[uint8] goreq <- unhex("000000860001000b0000019b000766657463682d63ffffffff000001f40000000103200000010000000b000000030000000200066f726465727300000002000000000000000400000000000003e8ffffffffffffffff0010000000000002ffffffff000000000000000000000000000000070001000000027432000000000000000000067261636b2d39");
+    same("fetch request v11", 30, &rq, &goreq);
+    $var: $list[uint64] want <- nums("1 411 9 0 21 2 6 111 114 100 101 114 115 2 0 0 5000 4990 3 2 7 100 8 200 2 1 1 1 0 168 0 18446744073709551615 0 3 1700000000100 1700000000250 18446744073709551615 18446744073709551615 18446744073709551615 4 0 0 0 0 1 5 102 105 114 115 116 0 0 1 1 4 107 101 121 50 0 0 0 150 2 1 0 1 0 0 18446744073709551615 3 1 5 98 105 110 0 255 1 15 1 2 3 1 2 3 1 2 3 1 2 3 1 2 3 4 2 104 49 1 1 120 2 104 50 0 0 0 1 0 5 116 114 97 99 101 1 30 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 2 1 0 0 0 0 18446744073709551615 1 1 1 0 70 0 18446744073709551615 0 0 1700000000000 1700000000000 18446744073709551615 18446744073709551615 18446744073709551615 1 0 0 1 1 107 1 1 118 0 2 116 50 1 1 0 9 9 0 0 18446744073709551615 1 1 1 0 1284 0 18446744073709551615 0 1 1700000001000 1700000002000 18446744073709551615 18446744073709551615 18446744073709551615 2 0 0 1 3 98 105 103 1 700 237 191 136 70 95 3 173 237 41 171 20 194 86 231 216 80 86 121 26 56 67 32 196 52 149 104 114 215 44 136 107 203 143 174 22 102 2 210 28 193 251 71 12 121 217 57 1 62 101 103 169 4 42 68 8 43 254 101 215 35 203 98 47 74 88 21 27 138 76 137 17 62 206 121 82 22 187 44 177 56 187 231 107 205 101 9 194 168 0 221 57 109 113 227 138 166 45 157 145 52 28 13 195 219 254 177 127 33 217 118 49 205 190 189 71 148 87 132 15 25 88 134 84 61 75 6 24 31 230 106 199 150 7 181 145 72 246 142 70 44 151 60 33 215 231 72 196 86 140 253 178 50 24 141 65 88 43 83 113 6 103 90 242 233 198 42 88 246 134 34 14 223 158 33 153 32 114 70 52 51 251 232 30 250 27 14 191 124 234 118 190 253 124 18 43 24 209 208 35 41 96 17 92 43 33 15 181 240 243 13 38 170 43 164 4 237 229 76 197 244 70 54 178 118 231 66 98 113 55 56 26 61 38 42 190 53 12 239 102 189 41 120 2 131 101 7 224 129 11 52 213 29 128 243 161 112 30 140 67 153 19 95 180 206 3 154 48 15 162 224 126 213 164 251 177 204 220 106 40 141 154 236 238 233 225 197 95 168 205 30 166 47 87 162 13 96 108 186 70 43 172 228 197 108 171 38 9 215 240 116 165 50 237 1 145 105 36 114 5 161 21 46 76 168 83 49 206 202 199 69 182 183 138 103 164 197 93 91 87 4 156 10 142 245 218 47 139 145 73 231 245 118 91 169 75 177 26 142 176 13 95 49 232 68 174 107 68 216 110 103 216 5 25 181 254 190 31 190 204 237 223 97 50 85 43 181 133 126 240 95 6 171 114 88 14 28 102 173 145 66 169 152 202 18 39 207 125 232 237 21 160 88 73 102 195 77 194 16 203 71 146 213 246 92 48 255 133 129 191 177 7 101 30 237 159 52 105 7 101 237 63 130 158 151 115 5 91 212 139 189 178 165 82 14 68 107 45 24 107 9 132 224 183 180 38 48 209 218 90 30 124 79 215 186 98 178 209 17 82 160 141 234 148 147 223 216 53 29 183 114 211 132 186 231 191 33 208 93 32 60 165 216 253 9 158 222 40 199 132 99 241 86 15 123 149 4 60 2 102 225 52 194 140 95 37 157 73 215 93 101 156 242 145 243 160 237 29 244 45 41 208 172 37 244 83 76 250 211 254 59 6 145 224 40 135 86 141 3 168 226 190 165 89 82 162 163 169 244 41 166 145 48 130 153 30 201 242 35 156 211 119 231 150 192 231 21 107 84 60 35 40 47 147 4 246 148 27 228 87 81 44 136 49 61 81 128 190 133 114 102 100 252 99 208 137 238 125 206 45 130 136 77 94 10 195 68 233 255 62 54 198 201 170 68 113 172 120 183 43 55 43 0 185 237 188 112 229 3 231 131 174 80 188 32 150 105 136 82 207 62 13 121 77 8 92 36 206 65 214 143 245 37 212 76 143 55 77 72 244 133 3 188 50 144 60 0 117 245 84 180 141 101 84 172 9 120 42 98 4 204 0 1000 1 1 200 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 107 1 300 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 118 0");
+    cmp("fetch response v11", 30, &got, &want);
+}
+$fn: main() -> int64 {
+    c0();
+    c1();
+    c2();
+    c3();
+    c4();
+    c5();
+    c6();
+    c7();
+    c8();
+    c9();
+    c10();
+    c11();
+    c12();
+    c13();
+    c14();
+    c15();
+    c16();
+    c17();
+    c18();
+    c19();
+    c20();
+    c21();
+    c22();
+    c23();
+    c24();
+    c25();
+    c26();
+    c27();
+    c28();
+    c29();
+    c30();
+    $if (bad > 0) { $ret 1; }
+    $ret 0;
+}
