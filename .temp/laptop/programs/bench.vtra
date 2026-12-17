@@ -1,0 +1,21 @@
+$lang: 6;
+$import: @REPO@/vetra/vdk/vre/vlib/_base/concurrency/execution/par;
+$import: @REPO@/vetra/vdk/vre/vlib/_base/hw/gpu/par_gpu;
+# 8 million items (64 MB each way), a few operations each; checks the first and last
+$unsafe $fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: int64 n <- 8000000;
+    $var: ptr a <- $sys_mmap(n * 8) as ptr;
+    $var: ptr b <- $sys_mmap(n * 8) as ptr;
+    $var: int64 k <- 7;
+    $var: int64 i <- 0;
+    $while (i < n) { store_i64(a + i * 8, i); i <- i + 1; }
+    $par_for: (x in 0..n; $pool <- "gpu"; $in <- (a: n * 8); $out <- (b: n * 8); $args <- (k)) {
+        $var: int64 v <- load_i64(a + x * 8);
+        $var: int64 r <- 0;
+        $var: int64 j <- 0;
+        $while (j < 64) { r <- (r + v * k + j) % 1000003; j <- j + 1; }
+        store_i64(b + x * 8, r);
+    }
+    $if (load_i64(b) != 2 * 0 + (64 * 63 // 2) % 1000003) { $ret 1; }
+    $ret 0;
+}

@@ -1,0 +1,19 @@
+$lang: 6;
+$import: ../../../../vetra/vdk/vre/vlib/_base/concurrency/execution/par;
+$import: ../../../../vetra/vdk/vre/vlib/_base/hw/gpu/par_gpu;
+# a loop with the pool "gpu" and no gpu or launcher beside the program: it runs on the cpu threads, all the clauses reach the body, an inclusive range is run to its end
+$unsafe $fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: int64 n <- 64;
+    $var: ptr a <- $sys_mmap(n * 8) as ptr;
+    $var: ptr b <- $sys_mmap(n * 8) as ptr;
+    $var: int64 k <- 5;
+    $var: int64 i <- 0;
+    $while (i < n) { store_i64(a + i * 8, i); store_i64(b + i * 8, 0 - 1); i <- i + 1; }
+    $par_for: (x in 0..=n - 2; $pool <- "gpu"; $in <- (a: n * 8); $out <- (b: n * 8); $args <- (k)) {
+        store_i64(b + x * 8, load_i64(a + x * 8) * k);
+    }
+    i <- 0;
+    $while (i < n - 1) { $if (load_i64(b + i * 8) != i * 5) { $ret 1; } i <- i + 1; }
+    $if (load_i64(b + (n - 1) * 8) != 0 - 1) { $ret 2; }
+    $ret 0;
+}

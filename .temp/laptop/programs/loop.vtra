@@ -1,0 +1,21 @@
+$lang: 6;
+$import: @REPO@/vetra/vdk/vre/vlib/_base/concurrency/execution/par;
+$import: @REPO@/vetra/vdk/vre/vlib/_base/hw/gpu/par_gpu;
+# b[x] = a[x] * k + x on the GPU; the program checks the sum
+$unsafe $fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: int64 n <- 1000;
+    $var: ptr a <- $sys_mmap(n * 8) as ptr;
+    $var: ptr b <- $sys_mmap(n * 8) as ptr;
+    $var: int64 k <- 3;
+    $var: int64 i <- 0;
+    $while (i < n) { store_i64(a + i * 8, i * 2); i <- i + 1; }
+    $par_for: (x in 0..n; $pool <- "gpu"; $in <- (a: n * 8); $out <- (b: n * 8); $args <- (k)) {
+        $var: int64 v <- load_i64(a + x * 8);
+        store_i64(b + x * 8, v * k + x);
+    }
+    $var: int64 sum <- 0;
+    i <- 0;
+    $while (i < n) { sum <- sum + load_i64(b + i * 8); i <- i + 1; }
+    $if (sum != 7 * (n * (n - 1) // 2)) { $ret 1; }
+    $ret 0;
+}
