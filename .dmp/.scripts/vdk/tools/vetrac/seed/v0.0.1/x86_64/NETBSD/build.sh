@@ -9,7 +9,7 @@ V0_DIR="$DIR/../../../v_0_0_0/x86_64/NETBSD"
 T="${TMPDIR:-/tmp}"
 mkdir -p "$T"
 cd "$DIR"
-sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')\" "$T/vetrac1_netbsd.vtra"
+sh "$(printf '%s' "$DIR/assemble.sh" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')" "$T/vetrac1_netbsd.vtra"
 cleanup() { rm -f seed0.o seed0 seed_v000 vetrac_v001_s1 vetrac_v001_s2 vetrac_v001_s3 smoke1 smoke1.vbf smoke1_direct smoke1_from_vbf "$T/vetrac1_netbsd.vtra"; }
 trap cleanup EXIT
 as --64 "$V0_DIR/seed.s" -o seed0.o

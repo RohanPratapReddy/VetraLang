@@ -15,7 +15,7 @@ T="${TMPDIR:-/tmp}"
 W="$T/vetra_seed2_x86_64_macos_$$"
 mkdir -p "$W"
 trap 'rm -rf "$W"' EXIT
-sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')\" "$DIR/vetrac2.vtra"
+sh "$(printf '%s' "$DIR/assemble.sh" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')" "$DIR/vetrac2.vtra"
 "$V1" "$DIR/vetrac2.vtra" -o "$W/s1"
 "$W/s1" "$DIR/vetrac2.vtra" -o "$W/s2"
 "$W/s2" "$DIR/vetrac2.vtra" -o "$W/s3"

@@ -19,7 +19,7 @@ esac
 mkdir -p "$W"
 trap 'rm -rf "$W"' EXIT
 
-sh \"$(printf '%s' \"$ONE/assemble.sh\" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')\" "$W/stage1.vtra"
+sh "$(printf '%s' "$ONE/assemble.sh" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')" "$W/stage1.vtra"
 
 # 1. the assembler seed (GNU as and ld, no C library; no relaxation, the global pointer is not set)
 as -march=rv64im -mno-relax -I "$DIR" "$DIR/seed.s" -o "$W/seed.o"

@@ -24,7 +24,7 @@ mkdir -p "$W"
 trap 'rm -rf "$W"' EXIT
 
 # 1. the first stage and v0.0.1
-sh \"$(printf '%s' \"$ONE/assemble.sh\" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')\" "$W/stage1.vtra"
+sh "$(printf '%s' "$ONE/assemble.sh" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')" "$W/stage1.vtra"
 if [ -z "$FIRST" ]; then
     as -march=rv64im -mno-relax -I "$ZERO" "$ZERO/seed.s" -o "$W/seed.o"
     ld --no-relax "$W/seed.o" -o "$W/seed"
@@ -33,11 +33,11 @@ if [ -z "$FIRST" ]; then
 fi
 "$FIRST" "$W/stage1.vtra" --target=riscv64 -o "$W/stage2"
 "$W/stage2" "$W/stage1.vtra" --target=riscv64 -o "$W/stage3"
-sh \"$(printf '%s' \"$V1/assemble.sh\" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')\" "$W/vetrac1.vtra"
+sh "$(printf '%s' "$V1/assemble.sh" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')" "$W/vetrac1.vtra"
 "$W/stage3" "$W/vetrac1.vtra" --target=riscv64 -o "$W/v1"
 
 # 2. v0.0.2 built by v0.0.1, then by itself twice
-sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')\" "$W/vetrac2.vtra"
+sh "$(printf '%s' "$DIR/assemble.sh" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')" "$W/vetrac2.vtra"
 "$W/v1" "$W/vetrac2.vtra" -o "$W/s1"
 "$W/s1" "$W/vetrac2.vtra" -o "$W/s2"
 "$W/s2" "$W/vetrac2.vtra" -o "$W/s3"

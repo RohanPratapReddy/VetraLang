@@ -4,7 +4,7 @@ set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd | sed 's|^\(.*\)/\.dmp/\.scripts/vdk/|\1/vetra/vdk/|')"
 V0_DIR="$DIR/../../../v_0_0_0/x86_64/LINUX"
 cd "$DIR"
-sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')\"
+sh "$(printf '%s' "$DIR/assemble.sh" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')"
 TMPDIR_V="${TMPDIR:-/root/.tmp}"; mkdir -p "$TMPDIR_V"
 
 cleanup() {

@@ -8,7 +8,7 @@ DIR="$(cd "$(dirname "$0")" && pwd | sed 's|^\(.*\)/\.dmp/\.scripts/vdk/|\1/vetr
 T="${TMPDIR:-/tmp}"
 mkdir -p "$T"
 cd "$DIR"
-sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')\" "$DIR/stage1.vtra"
+sh "$(printf '%s' "$DIR/assemble.sh" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')" "$DIR/stage1.vtra"
 cleanup() { rm -f seed.o seed stage1 stage2 stage3 smoke0 smoke3 bc_d bc_b bc_r bc_x.bc; }
 trap cleanup EXIT
 as --64 seed.s -o seed.o

@@ -13,7 +13,7 @@ ONE="$DIR/../../x86_64/LINUX"
 T="${TMPDIR:-/tmp}"
 mkdir -p "$T"
 cd "$DIR"
-sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')\" "$DIR/stage1.vtra"
+sh "$(printf '%s' "$DIR/assemble.sh" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')" "$DIR/stage1.vtra"
 cleanup() { rm -f seed.o seed stage1 stage2 stage3 smoke0 smoke3 bc_b bc_r bc_x.bc bad.vtra bad; }
 trap cleanup EXIT
 cc -c seed.s -o seed.o 2>/dev/null || as seed.s -o seed.o
