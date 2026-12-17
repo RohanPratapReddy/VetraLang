@@ -13,7 +13,7 @@ $import: ../../source_parsing/syntax_tree/api;
 $import: ./errors;
 $import: ./whitelists;
 
-$struct: UfItem { uint64 kind; $list[uint8] name; $list[uint8] file; uint64 first; uint64 last; $list[uint8] msg; uint64 conf; uint64 node; uint64 col; }
+$struct: UfItem { uint64 kind; $list[uint8] name; $list[uint8] file; uint64 first; uint64 last; $list[uint8] msg; uint64 conf; uint64 node; uint64 col; uint64 flags; }
 $struct: UfState {
     $list[UfItem] items;
     $list[$list[uint8]] used;
@@ -29,6 +29,7 @@ $struct: UfState {
     $list[uint8] nofall;
     $list[$list[uint8]] imported;            # every module name that an import statement names (each dotted component and each imported name)
     bool has_main;                           # the module tests __name__ == "__main__"
+    uint64 cur_flags;                        # flags of the definition being made (8 decorated, 128 framework decorator)
     bool dynamic;                            # the module calls getattr, setattr, globals or locals
     $list[$list[uint8]] dyn_files;           # the modules for which dynamic was set
     $list[$list[uint8]] main_files;          # the modules with an `if __name__ == "__main__"` test
@@ -42,7 +43,7 @@ $struct: UfState {
     uint64 exit_code;
 }
 $fn: unused_find_new() -> UfState {
-    $var: UfState s <- UfState { items: [], used: [], used_tab: [], seen_tab: [], ign_names: [], ign_decos: [], file: [], is_test: false, is_init: false, nq_line: [], nq_code: [], nofall: [], imported: [], has_main: false, dynamic: false, dyn_files: [], main_files: [], scanned: [], cl_file: [], cl_first: [], cl_last: [], cl_base: [], cl_base_of: [], err_line: 0, exit_code: 0 };
+    $var: UfState s <- UfState { items: [], used: [], used_tab: [], seen_tab: [], ign_names: [], ign_decos: [], file: [], is_test: false, is_init: false, nq_line: [], nq_code: [], nofall: [], imported: [], has_main: false, cur_flags: 0, dynamic: false, dyn_files: [], main_files: [], scanned: [], cl_file: [], cl_first: [], cl_last: [], cl_base: [], cl_base_of: [], err_line: 0, exit_code: 0 };
     $var: uint64 i <- 0;
     $while (i < 1024) { s.used_tab.push([]); s.seen_tab.push([]); i <- i + 1; }
     $ret s;
@@ -321,7 +322,7 @@ $fn: _uf_define(v: &mut UfState, a: &PyAst, kind: uint64, name: &$list[uint8], f
     $var: uint64 first <- _uf_first_line(a, first_node);
     $var: $list[uint8] code <- _uf_code_of(kind);
     $if (_uf_ignore(v, mode, name) || _uf_match_any(name, &v.ign_names) || _uf_noqa_ignored(v, first, &code)) { $ret; }
-    $var: UfItem it <- UfItem { kind: kind, name: _uf_copy(name), file: _uf_copy(&v.file), first: first, last: py_node_line1(a, last_node), msg: _uf_copy(&msg), conf: conf, node: first_node, col: py_node_col0(a, first_node) + 1 };
+    $var: UfItem it <- UfItem { kind: kind, name: _uf_copy(name), file: _uf_copy(&v.file), first: first, last: py_node_line1(a, last_node), msg: _uf_copy(&msg), conf: conf, node: first_node, col: py_node_col0(a, first_node) + 1, flags: v.cur_flags };
     $if (msg.len() == 0) {
         $var: $list[uint8] m <- _uf_lit("unused ");
         _uf_cat(&mut m, _uf_kind_name(kind));
@@ -738,6 +739,25 @@ $fn: _uf_add_aliases(v: &mut UfState, a: &PyAst, n: uint64, names_field: uint64)
         i <- i + 1;
     }
 }
+# 8 when decorated, plus 128 when a decorator is a framework entry point (route, command, fixture, receiver ... by the last name component)
+$fn: _uf_deco_flags(dn: &$list[$list[uint8]]) -> uint64 {
+    $if (dn.len() == 0) { $ret 0; }
+    $var: uint64 fl <- 8;
+    $var: $list[$list[uint8]] magic <- [_uf_lit("route"), _uf_lit("get"), _uf_lit("post"), _uf_lit("put"), _uf_lit("delete"), _uf_lit("patch"), _uf_lit("fixture"), _uf_lit("receiver"), _uf_lit("command"), _uf_lit("task"), _uf_lit("listener"), _uf_lit("on_event"), _uf_lit("middleware"), _uf_lit("errorhandler"), _uf_lit("before_request"), _uf_lit("after_request"), _uf_lit("validator"), _uf_lit("field_validator"), _uf_lit("hookimpl"), _uf_lit("subscriber")];
+    $var: uint64 i <- 0;
+    $while (i < dn.len() as uint64) {
+        $var: $list[uint8] last <- [];
+        $var: uint64 j <- 0;
+        $var: uint64 b <- 1;
+        $while (j < (*dn)[i].len() as uint64) { $if ((*dn)[i][j] == '.') { b <- j + 1; } j <- j + 1; }
+        j <- b;
+        $while (j < (*dn)[i].len() as uint64) { last.push((*dn)[i][j]); j <- j + 1; }
+        $var: uint64 m <- 0;
+        $while (m < magic.len() as uint64) { $if (_uf_same(&last, &magic[m])) { fl <- fl + 128; $ret fl; } m <- m + 1; }
+        i <- i + 1;
+    }
+    $ret fl;
+}
 $fn: _uf_visit_funcdef(v: &mut UfState, a: &PyAst, n: uint64) -> void {
     $var: uint64 dl <- py_get_val(a, n, 3);
     $var: $list[$list[uint8]] dn <- [];
@@ -758,10 +778,12 @@ $fn: _uf_visit_funcdef(v: &mut UfState, a: &PyAst, n: uint64) -> void {
     }
     $if (is_prop) { typ <- 5; } $elif (is_static || first_self) { typ <- 4; }
     $if (_uf_match_any_list(&dn, &v.ign_decos)) { $ret; }
+    v.cur_flags <- _uf_deco_flags(&dn);
     $var: $list[uint8] name <- _uf_str(a, n, 0);
     $if (typ == 5) { _uf_define(v, a, 5, &name, n, n, [], 60, 0); }
     $elif (typ == 4) { _uf_define(v, a, 4, &name, n, n, [], 60, 4); }
     $else { _uf_define(v, a, 2, &name, n, n, [], 60, 3); }
+    v.cur_flags <- 0;
 }
 $fn: _uf_match_any_list(names: &$list[$list[uint8]], pats: &$list[$list[uint8]]) -> bool {
     $var: uint64 i <- 0;

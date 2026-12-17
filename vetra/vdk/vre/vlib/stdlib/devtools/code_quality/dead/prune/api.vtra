@@ -1,0 +1,460 @@
+$lang: 6;
+# dead_prune_api.vtra : the analysis, report, pruner and gate of dead_prune (doc sections 1-3) over sources the caller has read (names and bytes).
+#   Definitions and references are found by name over the whole project (unused_find core); each unreferenced definition gets the confidence of section 3.2 from
+#   its flags (private, dunder, test file, decorated, listed in __all__, module with dynamic access, __init__ file, framework decorator) and is reported when the
+#   confidence reaches the threshold (default 60). Optional analyzers: quality limits (complexity, nesting, arguments, lines), dangerous calls, hardcoded secrets.
+#   dead_prune_analyze(names, sources, &opts, &report)                   findings in file and line order, quality/danger/secret findings, score and grade
+#   dead_prune_render(&report, &opts, &out)                              plain list, or JSON with opts.json
+#   dead_prune_prune(names, sources, &report, &selected, &opts, &texts, &diffs)   delete (or comment out) the selected unused definitions; with opts.dry only diffs
+#   dead_prune_select(&report, answers, &selected)                       the interactive step without a terminal: answers are 1-based finding numbers, `all`, or empty
+#   dead_prune_main(argv, names, sources, &out, &texts, &exit)           PATH options of doc 2.1 that do not touch the file system
+#   Score: 100 minus the share of unused definitions (percent) minus one per quality, danger or secret finding, floor 0; grade from dead_prune_grade.
+#   Gate: exit 1 with --gate when a danger or secret finding exists or when --strict and any finding remains.
+$import: ../../../source_parsing/syntax_tree/py_ast;
+$import: ../../../source_parsing/syntax_tree/py_kinds;
+$import: ../../../source_parsing/syntax_tree/api;
+$import: ../../unused_find/scan;
+$import: ../../complexity/metric/visit;
+$import: ../../complexity/metric/api;
+$import: ../remove/fix;
+$import: ./errors;
+$import: ./logic;
+
+$struct: PrFinding { uint64 item; uint64 conf; uint64 flags; }
+$struct: PrExtra { uint64 type; $list[uint8] file; uint64 line; $list[uint8] name; uint64 value; uint64 limit; $list[uint8] msg; }
+$struct: PrReport { UfState state; $list[PrFinding] unused; $list[PrExtra] extra; uint64 defs; uint64 score; uint64 grade; uint64 critical; }
+$struct: PrOpts {
+    uint64 confidence; bool quality; bool danger; bool secrets; bool gate; bool strict; bool dry; bool comment_out; bool json; bool interactive;
+    uint64 max_complexity; uint64 max_nesting; uint64 max_args; uint64 max_lines;
+    $list[$list[uint8]] ignore; $list[$list[uint8]] whitelist; $list[$list[uint8]] exclude;
+}
+$fn: dead_prune_opts() -> PrOpts {
+    $ret PrOpts { confidence: 60, quality: false, danger: false, secrets: false, gate: false, strict: false, dry: false, comment_out: false, json: false, interactive: false,
+                  max_complexity: 10, max_nesting: 3, max_args: 5, max_lines: 50, ignore: [], whitelist: [], exclude: [] };
+}
+$fn: dead_prune_report_new() -> PrReport {
+    $ret PrReport { state: unused_find_new(), unused: [], extra: [], defs: 0, score: 100, grade: 0, critical: 0 };
+}
+# extra finding types: 0 complexity, 1 nesting, 2 arguments, 3 lines, 4 danger, 5 secret
+$fn: _pp_add(r: &mut PrReport, type: uint64, file: &$list[uint8], line: uint64, name: &$list[uint8], value: uint64, limit: uint64, msg: str) -> void {
+    r.extra.push(PrExtra { type: type, file: _uf_copy(file), line: line, name: _uf_copy(name), value: value, limit: limit, msg: _uf_lit(msg) });
+    $if (type >= 4) { r.critical <- r.critical + 1; }
+}
+$fn: _pp_ci_contains(t: &$list[uint8], s: str) -> bool { $ret _uf_contains(&_uf_lower(t), s); }
+$fn: _pp_alnum(c: uint8) -> bool { $ret _uf_alpha(c) || _uf_digit(c); }
+# a known credential token inside a string: AKIA + 16, ghp_ + 36, sk- + 20, xox[bp]- + 10
+$fn: _pp_token(t: &$list[uint8]) -> bool {
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 need <- 0;
+        $var: uint64 skip <- 0;
+        $if (_uf_starts_at(t, i, "AKIA")) { skip <- 4; need <- 16; }
+        $elif (_uf_starts_at(t, i, "ghp_")) { skip <- 4; need <- 36; }
+        $elif (_uf_starts_at(t, i, "sk-")) { skip <- 3; need <- 20; }
+        $elif (_uf_starts_at(t, i, "xoxb-") || _uf_starts_at(t, i, "xoxp-")) { skip <- 5; need <- 10; }
+        $if (need > 0) {
+            $var: uint64 j <- i + skip;
+            $var: uint64 c <- 0;
+            $while (j < n && (_pp_alnum((*t)[j]) || (*t)[j] == '-' || (*t)[j] == '_')) { c <- c + 1; j <- j + 1; }
+            $if (c >= need) { $ret true; }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: _uf_starts_at(t: &$list[uint8], at: uint64, s: str) -> bool {
+    $if (at + s.len > t.len() as uint64) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if ((*t)[at + i] != s[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _pp_is_control(k: uint64) -> bool {
+    $ret k == PYK_IF || k == PYK_FOR || k == PYK_ASYNCFOR || k == PYK_WHILE || k == PYK_TRY || k == PYK_TRYSTAR || k == PYK_WITH || k == PYK_ASYNCWITH || k == PYK_MATCH;
+}
+# the deepest nesting of control statements below the node (nested definitions are separate)
+$fn: _pp_depth(a: &PyAst, n: uint64, d: uint64) -> uint64 {
+    $var: uint64 k <- py_kind(a, n);
+    $var: uint64 here <- d;
+    $if (_pp_is_control(k)) { here <- d + 1; }
+    $var: uint64 best <- here;
+    $var: uint64 nf <- py_kind_nfields(k);
+    $var: uint64 f <- 0;
+    $while (f < nf) {
+        $var: uint64 tag <- py_get_tag(a, n, f);
+        $if (tag == PYV_NODE) {
+            $var: uint64 c <- py_get_val(a, n, f);
+            $var: uint64 ck <- py_kind(a, c);
+            $if (ck != PYK_FUNCTIONDEF && ck != PYK_ASYNCFUNCTIONDEF && ck != PYK_CLASSDEF && ck != PYK_LAMBDA) { $var: uint64 x <- _pp_depth(a, c, here); $if (x > best) { best <- x; } }
+        } $elif (tag == PYV_LIST && py_field_kind(k, f) <= 1) {
+            $var: uint64 l <- py_get_val(a, n, f);
+            $var: uint64 j <- 0;
+            $while (j < a.lists[l].len() as uint64) {
+                $var: uint64 c2 <- a.lists[l][j];
+                $if (c2 != PY_NIL) {
+                    $var: uint64 ck2 <- py_kind(a, c2);
+                    $if (ck2 != PYK_FUNCTIONDEF && ck2 != PYK_ASYNCFUNCTIONDEF && ck2 != PYK_CLASSDEF && ck2 != PYK_LAMBDA) { $var: uint64 x2 <- _pp_depth(a, c2, here); $if (x2 > best) { best <- x2; } }
+                }
+                j <- j + 1;
+            }
+        }
+        f <- f + 1;
+    }
+    $ret best;
+}
+$fn: _pp_count(a: &PyAst, n: uint64, f: uint64) -> uint64 {
+    $if (py_get_tag(a, n, f) != PYV_LIST) { $ret 0; }
+    $ret a.lists[py_get_val(a, n, f)].len() as uint64;
+}
+$fn: _pp_scan_tree(r: &mut PrReport, o: &PrOpts, name: &$list[uint8], src: &$list[uint8]) -> void {
+    $var: PyAst a <- PyAst { ok: true, error: [], err_at: 0, root: 0, src: [], lstart: [], tt: [], tb: [], te: [], nk: [], nb: [], ne: [], nf: [], ft: [], fv: [], lists: [], strs: [], pos: 0, lim: 0, depth: 0, fdepth: 0, ret: 0 };
+    $if (syntax_tree_parse(src, 0, &mut a) != 0 || !a.ok) { $ret; }
+    $var: uint64 n <- 0;
+    $while (n < a.nk.len() as uint64) {
+        $var: uint64 k <- py_kind(&a, n);
+        $if (o.quality && (k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF)) {
+            $var: $list[uint8] fname <- _uf_str(&a, n, 0);
+            $var: uint64 ar <- py_get_val(&a, n, 1);
+            $var: uint64 na <- _pp_count(&a, ar, 0) + _pp_count(&a, ar, 1) + _pp_count(&a, ar, 3);
+            $if (py_get_tag(&a, ar, 2) == PYV_NODE) { na <- na + 1; }
+            $if (py_get_tag(&a, ar, 5) == PYV_NODE) { na <- na + 1; }
+            $if (na > o.max_args) { _pp_add(r, 2, name, py_node_line0(&a, n), &fname, na, o.max_args, "too many arguments"); }
+            $var: uint64 ln <- py_node_line1(&a, n) - py_node_line0(&a, n) + 1;
+            $if (ln > o.max_lines) { _pp_add(r, 3, name, py_node_line0(&a, n), &fname, ln, o.max_lines, "function too long"); }
+            $var: uint64 dp <- 0;
+            $var: uint64 bl <- py_get_val(&a, n, 2);
+            $var: uint64 j <- 0;
+            $while (j < a.lists[bl].len() as uint64) { $var: uint64 x <- _pp_depth(&a, a.lists[bl][j], 0); $if (x > dp) { dp <- x; } j <- j + 1; }
+            $if (dp > o.max_nesting) { _pp_add(r, 1, name, py_node_line0(&a, n), &fname, dp, o.max_nesting, "nesting too deep"); }
+        }
+        $if (o.danger && k == PYK_CALL) {
+            $var: $list[uint8] cn <- _uf_deco_name(&a, n);
+            $var: bool shell <- false;
+            $var: uint64 kl <- py_get_val(&a, n, 2);
+            $var: uint64 q <- 0;
+            $while (q < a.lists[kl].len() as uint64) {
+                $var: uint64 kw <- a.lists[kl][q];
+                $if (py_get_tag(&a, kw, 0) == PYV_STR && _uf_eq(&_uf_str(&a, kw, 0), "shell")) {
+                    $var: uint64 kv <- py_get_val(&a, kw, 1);
+                    $if (py_kind(&a, kv) == PYK_CONSTANT && py_get_tag(&a, kv, 0) == PYV_BOOL && py_get_val(&a, kv, 0) == 1) { shell <- true; }
+                }
+                q <- q + 1;
+            }
+            $if (_uf_eq(&cn, "@eval") || _uf_eq(&cn, "@exec")) { _pp_add(r, 4, name, py_node_line0(&a, n), &cn, 0, 0, "dangerous call: dynamic code execution"); }
+            $elif (_uf_eq(&cn, "@pickle.loads") || _uf_eq(&cn, "@pickle.load") || _uf_eq(&cn, "@marshal.loads") || _uf_eq(&cn, "@marshal.load")) { _pp_add(r, 4, name, py_node_line0(&a, n), &cn, 0, 0, "dangerous call: unsafe deserialization"); }
+            $elif (_uf_eq(&cn, "@os.system") || _uf_eq(&cn, "@os.popen")) { _pp_add(r, 4, name, py_node_line0(&a, n), &cn, 0, 0, "dangerous call: shell command"); }
+            $elif (shell && _uf_starts(&cn, "@subprocess.")) { _pp_add(r, 4, name, py_node_line0(&a, n), &cn, 0, 0, "dangerous call: subprocess with shell=True"); }
+        }
+        $if (o.secrets && k == PYK_ASSIGN) {
+            $var: uint64 val <- py_get_val(&a, n, 1);
+            $if (_uf_is_string(&a, val) && a.strs[py_get_val(&a, val, 0)].len() >= 8) {
+                $var: uint64 tl <- py_get_val(&a, n, 0);
+                $var: uint64 q <- 0;
+                $while (q < a.lists[tl].len() as uint64) {
+                    $var: uint64 t <- a.lists[tl][q];
+                    $if (py_kind(&a, t) == PYK_NAME) {
+                        $var: $list[uint8] id <- _uf_str(&a, t, 0);
+                        $if (_pp_ci_contains(&id, "password") || _pp_ci_contains(&id, "passwd") || _pp_ci_contains(&id, "secret") || _pp_ci_contains(&id, "token") || _pp_ci_contains(&id, "api_key") || _pp_ci_contains(&id, "apikey") || _pp_ci_contains(&id, "private_key")) {
+                            _pp_add(r, 5, name, py_node_line0(&a, n), &id, 0, 0, "hardcoded credential");
+                        }
+                    }
+                    q <- q + 1;
+                }
+            }
+        }
+        $if (o.secrets && k == PYK_CONSTANT && py_get_tag(&a, n, 0) == PYV_STR && _pp_token(&a.strs[py_get_val(&a, n, 0)])) {
+            _pp_add(r, 5, name, py_node_line0(&a, n), &_uf_lit("token"), 0, 0, "credential token in a string");
+        }
+        n <- n + 1;
+    }
+    $if (o.quality) {
+        $var: CcResult cc <- CcResult { pool: [], blocks: [], total_complexity: 0, module_complexity: 0 };
+        $if (complexity_metric_cyclomatic_visit(src, false, &mut cc) == 0) {
+            $var: uint64 b <- 0;
+            $while (b < cc.pool.len() as uint64) {
+                $if (cc.pool[b].kind == 0) {
+                    $var: uint64 v <- cc_block_complexity(&cc, b);
+                    $if (v > o.max_complexity) { _pp_add(r, 0, name, cc.pool[b].lineno, &cc.pool[b].name, v, o.max_complexity, "complexity too high"); }
+                }
+                b <- b + 1;
+            }
+        }
+    }
+}
+$fn: _pp_flags(s: &UfState, it: &UfItem) -> uint64 {
+    $var: uint64 fl <- it.flags;
+    $if (_uf_starts(&it.name, "_") && !_uf_special(&it.name)) { fl <- fl | 1; }
+    $if (_uf_special(&it.name)) { fl <- fl | 2; }
+    $if (_uf_is_test_file(&it.file)) { fl <- fl | 4; }
+    $var: uint64 b <- 0;
+    $var: uint64 q <- 0;
+    $while (q < it.file.len() as uint64) { $if (it.file[q] == '/') { b <- q + 1; } q <- q + 1; }
+    $var: $list[uint8] base <- [];
+    q <- b;
+    $while (q < it.file.len() as uint64) { base.push(it.file[q]); q <- q + 1; }
+    $if (_uf_eq(&base, "__init__.py")) { fl <- fl | 64; }
+    $var: uint64 d <- 0;
+    $while (d < s.dyn_files.len() as uint64) { $if (_uf_same(&s.dyn_files[d], &it.file)) { fl <- fl | 32; } d <- d + 1; }
+    $ret fl;
+}
+$fn: _pp_excluded(name: &$list[uint8], o: &PrOpts) -> bool {
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i <= name.len() as uint64) {
+        $if (i == name.len() as uint64 || (*name)[i] == '/') {
+            $if (cur.len() > 0) {
+                $if (dead_prune_is_default_excluded(&cur) == 1) { $ret true; }
+                $var: uint64 e <- 0;
+                $while (e < o.exclude.len() as uint64) { $if (_uf_same(&cur, &o.exclude[e])) { $ret true; } e <- e + 1; }
+            }
+            cur <- [];
+        } $else { cur.push((*name)[i]); }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: dead_prune_analyze(names: &$list[$list[uint8]], sources: &$list[$list[uint8]], o: &PrOpts, r: &mut PrReport) -> int64 {
+    r.state <- unused_find_new();
+    r.unused <- []; r.extra <- []; r.critical <- 0;
+    $var: $list[$list[uint8]] none <- [];
+    $var: uint64 i <- 0;
+    $while (i < names.len() as uint64) {
+        $if (!_pp_excluded(&names[i], o)) {
+            unused_find_scan_source(&mut r.state, &names[i], &sources[i], &none, &none);
+            _pp_scan_tree(r, o, &names[i], &sources[i]);
+        }
+        i <- i + 1;
+    }
+    unused_find_scan_whitelists(&mut r.state, &none, &none);
+    $var: $list[uint64] order <- [];
+    $var: int64 st <- unused_find_items(&r.state, 0, false, &mut order);
+    $if (st != 0) { $ret st; }
+    r.defs <- 0;
+    i <- 0;
+    $while (i < r.state.items.len() as uint64) { $if (r.state.items[i].kind < 7) { r.defs <- r.defs + 1; } i <- i + 1; }
+    i <- 0;
+    $while (i < order.len() as uint64) {
+        $var: uint64 id <- order[i];
+        $var: uint64 fl <- _pp_flags(&r.state, &r.state.items[id]);
+        $var: uint64 conf <- 0;
+        $if (r.state.items[id].kind == 7) { conf <- 100; }
+        $else { dead_prune_confidence(fl, &mut conf); }
+        $var: bool keep <- dead_prune_reported(conf, o.confidence) == 1;
+        $if (keep && (_uf_match_any(&r.state.items[id].name, &o.ignore) || _uf_match_any(&r.state.items[id].name, &o.whitelist))) { keep <- false; }
+        $if (keep) { r.unused.push(PrFinding { item: id, conf: conf, flags: fl }); }
+        i <- i + 1;
+    }
+    $var: uint64 pct <- 0;
+    $if (r.defs > 0) { pct <- (r.unused.len() as uint64 * 100) // r.defs; }
+    $var: uint64 pen <- pct + r.extra.len() as uint64;
+    $if (pen >= 100) { r.score <- 0; } $else { r.score <- 100 - pen; }
+    r.grade <- dead_prune_grade(r.score);
+    $ret 0;
+}
+$fn: _pp_kind_label(kind: uint64) -> str {
+    $if (kind == 7) { $ret "unreachable code"; }
+    $ret _uf_kind_name(kind);
+}
+$fn: _pp_json_str(o: &mut $list[uint8], t: &$list[uint8]) -> void {
+    o.push('"');
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint8 c <- (*t)[i];
+        $if (c == '"' || c == '\\') { o.push('\\'); o.push(c); }
+        $elif (c == 10) { o.push('\\'); o.push('n'); }
+        $elif (c < 32) { o.push(' '); }
+        $else { o.push(c); }
+        i <- i + 1;
+    }
+    o.push('"');
+}
+$fn: dead_prune_render(r: &PrReport, o: &PrOpts, out: &mut $list[uint8]) -> int64 {
+    $var: uint64 i <- 0;
+    $if (o.json) {
+        _uf_cat(out, "{\"unused\": [");
+        $while (i < r.unused.len() as uint64) {
+            $var: uint64 id <- r.unused[i].item;
+            $if (i > 0) { _uf_cat(out, ", "); }
+            _uf_cat(out, "{\"type\": ");
+            _pp_json_str(out, &_uf_lit(_pp_kind_label(r.state.items[id].kind)));
+            _uf_cat(out, ", \"name\": ");
+            _pp_json_str(out, &r.state.items[id].name);
+            _uf_cat(out, ", \"file\": ");
+            _pp_json_str(out, &r.state.items[id].file);
+            _uf_cat(out, ", \"line\": ");
+            _uf_num(out, r.state.items[id].first);
+            _uf_cat(out, ", \"confidence\": ");
+            _uf_num(out, r.unused[i].conf);
+            out.push('}');
+            i <- i + 1;
+        }
+        _uf_cat(out, "], \"findings\": [");
+        i <- 0;
+        $while (i < r.extra.len() as uint64) {
+            $if (i > 0) { _uf_cat(out, ", "); }
+            _uf_cat(out, "{\"rule\": ");
+            _pp_json_str(out, &_pp_rule(r.extra[i].type));
+            _uf_cat(out, ", \"file\": ");
+            _pp_json_str(out, &r.extra[i].file);
+            _uf_cat(out, ", \"line\": ");
+            _uf_num(out, r.extra[i].line);
+            _uf_cat(out, ", \"message\": ");
+            _pp_json_str(out, &r.extra[i].msg);
+            out.push('}');
+            i <- i + 1;
+        }
+        _uf_cat(out, "], \"score\": ");
+        _uf_num(out, r.score);
+        _uf_cat(out, ", \"grade\": \"");
+        out.push(_pp_letter(r.grade));
+        _uf_cat(out, "\"}\n");
+        $ret 0;
+    }
+    $while (i < r.unused.len() as uint64) {
+        $var: uint64 id <- r.unused[i].item;
+        _uf_catl(out, &r.state.items[id].file);
+        out.push(':');
+        _uf_num(out, r.state.items[id].first);
+        _uf_cat(out, ": unused ");
+        _uf_cat(out, _pp_kind_label(r.state.items[id].kind));
+        $if (r.state.items[id].kind != 7) { _uf_cat(out, " `"); _uf_catl(out, &r.state.items[id].name); out.push('`'); }
+        _uf_cat(out, " (");
+        _uf_num(out, r.unused[i].conf);
+        _uf_cat(out, "% confidence)\n");
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < r.extra.len() as uint64) {
+        _uf_catl(out, &r.extra[i].file);
+        out.push(':');
+        _uf_num(out, r.extra[i].line);
+        _uf_cat(out, ": ");
+        _uf_catl(out, &_pp_rule(r.extra[i].type));
+        _uf_cat(out, ": ");
+        _uf_catl(out, &r.extra[i].msg);
+        $if (r.extra[i].type < 4) { _uf_cat(out, " ("); _uf_catl(out, &r.extra[i].name); _uf_cat(out, ": "); _uf_num(out, r.extra[i].value); _uf_cat(out, " > "); _uf_num(out, r.extra[i].limit); out.push(')'); }
+        out.push(10);
+        i <- i + 1;
+    }
+    _uf_cat(out, "score ");
+    _uf_num(out, r.score);
+    _uf_cat(out, " grade ");
+    out.push(_pp_letter(r.grade));
+    out.push(10);
+    $ret 0;
+}
+$fn: _pp_letter(g: uint64) -> uint8 { $if (g >= 4) { $ret 'F'; } $ret ('A' as uint8) + g as uint8; }
+$fn: _pp_rule(t: uint64) -> $list[uint8] {
+    $if (t == 0) { $ret _uf_lit("complexity"); }
+    $if (t == 1) { $ret _uf_lit("nesting"); }
+    $if (t == 2) { $ret _uf_lit("arguments"); }
+    $if (t == 3) { $ret _uf_lit("length"); }
+    $if (t == 4) { $ret _uf_lit("danger"); }
+    $ret _uf_lit("secret");
+}
+# the interactive pick without a terminal: answers like "1 3 5", "all" or "" (none) -> indices into report.unused
+$fn: dead_prune_select(r: &PrReport, answers: &$list[uint8], selected: &mut $list[uint64]) -> int64 {
+    $if (_uf_eq(answers, "all")) {
+        $var: uint64 i <- 0;
+        $while (i < r.unused.len() as uint64) { selected.push(i); i <- i + 1; }
+        $ret 0;
+    }
+    $var: uint64 v <- 0;
+    $var: bool have <- false;
+    $var: uint64 j <- 0;
+    $while (j <= answers.len() as uint64) {
+        $if (j < answers.len() as uint64 && (*answers)[j] >= '0' && (*answers)[j] <= '9') { v <- v * 10 + ((*answers)[j] - '0') as uint64; have <- true; }
+        $else {
+            $if (have) {
+                $if (v < 1 || v > r.unused.len() as uint64) { $ret ERR_DEAD_PRUNE_BAD_SELECTION; }
+                selected.push(v - 1);
+            }
+            v <- 0; have <- false;
+        }
+        j <- j + 1;
+    }
+    $ret 0;
+}
+$fn: dead_prune_prune(names: &$list[$list[uint8]], sources: &$list[$list[uint8]], r: &PrReport, selected: &$list[uint64], o: &PrOpts, texts: &mut $list[$list[uint8]], diffs: &mut $list[uint8]) -> int64 {
+    $var: uint64 fi <- 0;
+    $while (fi < names.len() as uint64) {
+        $var: $list[UfItem] mine <- [];
+        $var: uint64 k <- 0;
+        $while (k < selected.len() as uint64) {
+            $var: uint64 id <- r.unused[(*selected)[k]].item;
+            $if (_uf_same(&r.state.items[id].file, &names[fi])) { mine.push(r.state.items[id]); }
+            k <- k + 1;
+        }
+        $var: FixResult fr <- FixResult { text: [], diff: [], removed: 0, skipped: 0, emptied: 0 };
+        $if (mine.len() > 0 && dead_remove_fix_source(&names[fi], &sources[fi], &mine, o.comment_out, &mut fr) == 0) {
+            $if (!o.dry) { texts.push(fr.text); } $else { texts.push(sources[fi]); }
+            _uf_catl(diffs, &fr.diff);
+        } $else { texts.push(sources[fi]); }
+        fi <- fi + 1;
+    }
+    $ret 0;
+}
+$fn: _pp_csv(t: &$list[uint8], o: &mut $list[$list[uint8]]) -> void {
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i <= t.len() as uint64) {
+        $if (i == t.len() as uint64 || (*t)[i] == ',') { $if (cur.len() > 0) { o.push(cur); } cur <- []; } $else { cur.push((*t)[i]); }
+        i <- i + 1;
+    }
+}
+$fn: _pp_num(t: &$list[uint8], v: &mut uint64) -> bool {
+    $if (t.len() == 0) { $ret false; }
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if ((*t)[i] < '0' || (*t)[i] > '9' || n > 100000) { $ret false; } n <- n * 10 + ((*t)[i] - '0') as uint64; i <- i + 1; }
+    *v <- n;
+    $ret true;
+}
+$fn: dead_prune_main(argv: &$list[$list[uint8]], names: &$list[$list[uint8]], sources: &$list[$list[uint8]], answers: &$list[uint8], out: &mut $list[uint8], texts: &mut $list[$list[uint8]], exit_code: &mut uint64) -> int64 {
+    $var: PrOpts o <- dead_prune_opts();
+    $var: uint64 i <- 0;
+    *exit_code <- 2;
+    $while (i < argv.len() as uint64) {
+        $var: $list[uint8] w <- argv[i];
+        $if (_uf_eq(&w, "--json")) { o.json <- true; }
+        $elif (_uf_eq(&w, "--table") || _uf_eq(&w, "--tree") || _uf_eq(&w, "--tui") || _uf_eq(&w, "--verbose") || _uf_eq(&w, "-v") || _uf_eq(&w, "--no-default-excludes")) { }
+        $elif (_uf_eq(&w, "--interactive") || _uf_eq(&w, "-i")) { o.interactive <- true; }
+        $elif (_uf_eq(&w, "--dry-run")) { o.dry <- true; }
+        $elif (_uf_eq(&w, "--comment-out")) { o.comment_out <- true; }
+        $elif (_uf_eq(&w, "--quality")) { o.quality <- true; }
+        $elif (_uf_eq(&w, "--danger")) { o.danger <- true; }
+        $elif (_uf_eq(&w, "--secrets")) { o.secrets <- true; }
+        $elif (_uf_eq(&w, "--gate")) { o.gate <- true; }
+        $elif (_uf_eq(&w, "--strict")) { o.strict <- true; }
+        $elif (_uf_eq(&w, "--confidence") || _uf_eq(&w, "--exclude-folder") || _uf_eq(&w, "--include-folder") || _uf_eq(&w, "--ignore") || _uf_eq(&w, "--whitelist")) {
+            $if (i + 1 >= argv.len() as uint64) { $ret ERR_DEAD_PRUNE_BAD_CONFIDENCE; }
+            i <- i + 1;
+            $if (_uf_eq(&w, "--confidence")) {
+                $var: uint64 c <- 0;
+                $if (!_pp_num(&argv[i], &mut c) || c > 100) { $ret ERR_DEAD_PRUNE_BAD_CONFIDENCE; }
+                o.confidence <- c;
+            }
+            $elif (_uf_eq(&w, "--exclude-folder")) { o.exclude.push(argv[i]); }
+            $elif (_uf_eq(&w, "--ignore")) { _pp_csv(&argv[i], &mut o.ignore); }
+            $elif (_uf_eq(&w, "--whitelist")) { _pp_csv(&argv[i], &mut o.whitelist); }
+        }
+        $elif (w.len() > 1 && w[0] == '-') { $ret ERR_DEAD_PRUNE_BAD_CONFIDENCE; }
+        i <- i + 1;
+    }
+    $var: PrReport r <- dead_prune_report_new();
+    $var: int64 st <- dead_prune_analyze(names, sources, &o, &mut r);
+    $if (st != 0) { $ret st; }
+    $var: $list[uint64] sel <- [];
+    $if (o.interactive || o.comment_out || o.dry) {
+        $if (o.interactive) { st <- dead_prune_select(&r, answers, &mut sel); $if (st != 0) { $ret st; } }
+        $else { $var: uint64 q <- 0; $while (q < r.unused.len() as uint64) { sel.push(q); q <- q + 1; } }
+        $var: $list[uint8] diffs <- [];
+        dead_prune_prune(names, sources, &r, &sel, &o, texts, &mut diffs);
+        $if (o.dry) { _uf_catl(out, &diffs); }
+    } $else { dead_prune_render(&r, &o, out); }
+    $var: uint64 count <- r.unused.len() as uint64 + r.extra.len() as uint64;
+    *exit_code <- 0;
+    $if (o.gate && r.critical > 0) { *exit_code <- 1; }
+    $elif (o.gate) { *exit_code <- dead_prune_gate_exit(count, o.strict as uint64); }
+    $ret 0;
+}

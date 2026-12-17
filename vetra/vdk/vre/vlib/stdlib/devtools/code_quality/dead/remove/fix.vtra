@@ -85,6 +85,9 @@ $fn: _fx_is_blank_line(t: &$list[uint8]) -> bool {
     $while (i < t.len() as uint64) { $var: uint8 c <- t[i]; $if (c != ' ' && c != 9 && c != 10 && c != 13 && c != 12) { $ret false; } i <- i + 1; }
     $ret true;
 }
+$fn: _fx_top_def(t: &$list[uint8]) -> bool {
+    $ret _uf_starts(t, "def ") || _uf_starts(t, "class ") || _uf_starts(t, "@") || _uf_starts(t, "async def ");
+}
 $fn: _fx_indent(t: &$list[uint8]) -> $list[uint8] {
     $var: $list[uint8] o <- [];
     $var: uint64 i <- 0;
@@ -254,6 +257,7 @@ $fn: dead_remove_fix_source(name: &$list[uint8], src: &$list[uint8], items: &$li
         n <- n + 1;
     }
     # mark the lines
+    $var: $list[bool] nps <- [];
     i <- 0;
     $while (i < sa.len() as uint64) {
         $var: uint64 line <- sa[i];
@@ -281,16 +285,52 @@ $fn: dead_remove_fix_source(name: &$list[uint8], src: &$list[uint8], items: &$li
             _uf_catl(&mut pt, &_fx_eol(&ft));
             $if (comment_out) { ins_[line] <- pt; } $else { rep_[line] <- pt; }
         }
-        # the blank lines that follow a span go with it when blank lines precede it too (two blank lines stay between top level blocks)
-        $if (!comment_out) {
-            $var: bool prev_blank <- line == 1 || _fx_is_blank_line(&_fx_line_text(&a, line - 1));
-            $if (prev_blank) {
-                $var: uint64 nx <- last + 1;
-                $while (nx <= nl && _fx_is_blank_line(&_fx_line_text(&a, nx)) && !needs_pass) { del_[nx] <- 1; nx <- nx + 1; }
-            }
-        }
+        nps.push(needs_pass);
         r.removed <- r.removed + 1;
         i <- i + 1;
+    }
+    # the blank lines that follow a span go with it when blank lines (or other deleted lines) precede it too, so that two blank lines stay between top level blocks
+    $if (!comment_out) {
+        $var: $list[uint64] ord <- [];
+        i <- 0;
+        $while (i < sa.len() as uint64) { ord.push(i); i <- i + 1; }
+        i <- 0;
+        $while (i < ord.len() as uint64) {
+            $var: uint64 m <- i;
+            $var: uint64 j <- i + 1;
+            $while (j < ord.len() as uint64) { $if (sa[ord[j]] < sa[ord[m]]) { m <- j; } j <- j + 1; }
+            $var: uint64 tmp <- ord[i];
+            ord[i] <- ord[m];
+            ord[m] <- tmp;
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < ord.len() as uint64) {
+            $var: uint64 s <- ord[i];
+            $var: uint64 p <- sa[s];
+            $while (p > 1 && del_[p - 1] == 1) { p <- p - 1; }
+            $var: bool prev_blank <- p == 1 || _fx_is_blank_line(&_fx_line_text(&a, p - 1));
+            $if (prev_blank && !nps[s]) {
+                $var: uint64 nx <- sb[s] + 1;
+                $var: uint64 first_blank <- nx;
+                $while (nx <= nl && (del_[nx] == 1 || _fx_is_blank_line(&_fx_line_text(&a, nx)))) { nx <- nx + 1; }
+                # a top level definition that follows keeps two blank lines before it
+                $var: uint64 keep <- 0;
+                $if (nx <= nl && _fx_top_def(&_fx_line_text(&a, nx))) {
+                    $var: uint64 pre <- 0;
+                    $var: uint64 q <- p;
+                    $while (q > 1 && _fx_is_blank_line(&_fx_line_text(&a, q - 1)) && del_[q - 1] == 0) { pre <- pre + 1; q <- q - 1; }
+                    $if (pre < 2) { keep <- 2 - pre; }
+                }
+                $var: uint64 mk <- first_blank;
+                $while (mk < nx) {
+                    $if (keep > 0 && del_[mk] == 0 && _fx_is_blank_line(&_fx_line_text(&a, mk))) { keep <- keep - 1; }
+                    $else { del_[mk] <- 1; }
+                    mk <- mk + 1;
+                }
+            }
+            i <- i + 1;
+        }
     }
     i <- 0;
     $while (i < rew_stmt.len() as uint64) {
