@@ -147,6 +147,21 @@ $fn: target_win(ptr cx) -> bool { $ret rd(cx, C_TARGET) == WIN_X86 || target_win
 $fn: target_a64(ptr cx) -> bool { $ret rd(cx, C_TARGET) == 2 || rd(cx, C_TARGET) == FB_A64 || rd(cx, C_TARGET) == NB_A64 || rd(cx, C_TARGET) == OB_A64 || rd(cx, C_TARGET) == AN_A64 || target_mac_a64(cx) || target_win_a64(cx); }
 
 $fn: target_rv(ptr cx) -> bool { $ret rd(cx, C_TARGET) == 3; }
+# the targets whose kernel is Linux (the three Linux back ends, Android included)
+$fn: target_host_linux(ptr cx) -> bool { $ret !(target_bsd(cx) || target_mac(cx) || target_win(cx)); }
+$fn: host_name(int64 op) -> ptr {
+    $match (op) {
+        16385 => { $ret "thread_start"; } 16386 => { $ret "thread_exit"; } 16387 => { $ret "wait"; } 16388 => { $ret "wake"; }
+        16389 => { $ret "cpu_mask"; } 16390 => { $ret "thread_id"; } 16391 => { $ret "yield"; }
+        _ => { }
+    }
+    $ret "unknown";
+}
+# a host operation that the target has no lowering for: named, never silently skipped
+$fn: host_refuse(ptr cx, int64 op, int64 pos) -> void {
+    out_str(2, "pbc: the host operation "); out_str(2, host_name(op) as ptr); out_str(2, " is not lowered for this target\n");
+    diag_emit(cx, E_UNSUPPORTED, pos, "this host operation on this target (no lowering is written for it)");
+}
 
 $fn: target_nbsd(ptr cx) -> bool { $ret rd(cx, C_TARGET) == NB_X86 || rd(cx, C_TARGET) == NB_A64; }
 

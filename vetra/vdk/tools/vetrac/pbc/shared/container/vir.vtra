@@ -1176,6 +1176,24 @@ $const: int64 C_DYNFIX <- 3424;
 
 # not a system call: the machine back end exchanges the first of the two cells of the exception handling
 $const: int64 SYS_EXC_SWAP <- 1000;
+# Host operations: what a program asks of the machine and its system without naming either. They travel as system call operations whose number lies in
+# this band; only pbc lowers them, one way for each target, or refuses them by name. Nothing outside pbc maps a number of this band to a system call.
+#   thread_start(entry, arg, stack_top, tid_word) -> id   a new thread runs entry(arg) on the stack that ends at stack_top (16 byte aligned) and ends when entry returns;
+#                     tid_word (a word of memory) holds the id when the call returns and becomes 0 when the thread has ended, and the end wakes the waiters of that word
+#   thread_exit(status)                    ends the calling thread
+#   wait(word, expected, limit) -> 0 | negative   sleeps while *word == expected, until a wake, or until the limit (two 64 bit words: seconds, nanoseconds; 0: none)
+#   wake(word, count) -> woken             wakes at most count sleepers on word
+#   cpu_mask(buffer, bytes) -> bytes       the cpus the process may run on, one bit each
+#   thread_id() -> id, yield()
+$const: int64 HOST_BAND <- 16384;
+$const: int64 HOST_THREAD_START <- 16385;
+$const: int64 HOST_THREAD_EXIT <- 16386;
+$const: int64 HOST_WAIT <- 16387;
+$const: int64 HOST_WAKE <- 16388;
+$const: int64 HOST_CPU_MASK <- 16389;
+$const: int64 HOST_THREAD_ID <- 16390;
+$const: int64 HOST_YIELD <- 16391;
+$const: int64 HOST_CLONE_FLAGS <- 3477248;
 
 $const: int64 EXT_MARK_A <- 0x7E1D5A93C4B02F6D;
 

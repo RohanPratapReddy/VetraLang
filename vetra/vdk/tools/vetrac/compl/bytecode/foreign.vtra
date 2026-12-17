@@ -407,6 +407,29 @@ $fn: parse_vec_literal(ptr cx, int64 want) -> void {
     $if (rd(cx, P_T) == lanes) { wr(cx, P_T, want); }
 }
 
+# $host_<operation>(arguments): a host operation (pbc/shared/container/vir.vtra); the number of arguments is that of the operation, each an integer or an address
+$fn: host_operation(ptr cx, int64 at, int64 kind) -> void {
+    $if (cur_level(cx) == 2) { diag_emit(cx, E_PRIV_SYSCALL, at, 0); p_err(cx); $ret; }
+    $var: int64 want <- 0;
+    $if (kind == 1410) { want <- 4; } $else $if (kind == 1411) { want <- 1; } $else $if (kind == 1412) { want <- 3; }
+    $else $if (kind == 1413 || kind == 1414) { want <- 2; }
+    $if (!expect_op(cx, op1(40), "(")) { p_err(cx); $ret; }
+    $var: ptr regs <- arena_alloc(cx, 64);
+    $var: int64 n <- 0;
+    $while (n < want) {
+        $if (n > 0) { $if (!expect_op(cx, op1(44), ",")) { p_err(cx); $ret; } }
+        parse_expr(cx);
+        $if (rd(cx, P_T) == T_ERR) { p_err(cx); $ret; }
+        $if (rd(cx, P_T) == T_ILIT) { $if (!coerce(cx, T_I64)) { $ret; } }
+        $else $if (rd(cx, P_T) != T_I64) { $if (!cast_to(cx, T_I64)) { $ret; } }
+        wr(regs, n * 8, mat(cx));
+        n <- n + 1;
+    }
+    $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+    wr(cx, V_SRCOFF, at);
+    p_set(cx, 1, T_I64, sys_emit(cx, regs, n, 16384 + (kind - 1409), T_I64));
+}
+
 # $sys_call(number, a, ..): the raw system call of the running operating system with up to six integer or address arguments; the number is a constant
 $fn: raw_syscall(ptr cx, int64 at) -> void {
     $if (cur_level(cx) == 2) { diag_emit(cx, E_PRIV_SYSCALL, at, 0); p_err(cx); $ret; }

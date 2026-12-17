@@ -1,7 +1,7 @@
 $lang: 6;
-# threads.vtra : real operating system threads (std-concurrency-library section 2) over the raw clone system call, a mapped stack with a guard page and the kernel wait queue.
+# threads.vtra : real operating system threads (std-concurrency-library section 2) over the host operations of the target (thread start, wait and wake, cpu mask: pbc lowers them for each target), a mapped stack with a guard page.
 #   $struct:ConcThread { tid, thread_id, state, result, stack_base, stack_len }  the control block lives with the caller (it must stay valid until join or, for a detached thread, until the
-#       thread is reaped); tid holds a placeholder (1) until clone stores the kernel thread id into it, and the kernel clears it to 0 when the thread exits (CLONE_CHILD_CLEARTID); thread_id is the id the thread stored itself.
+#       thread is reaped); tid holds a placeholder (1) until the start stores the thread id into it, and it becomes 0 when the thread has ended (the end wakes its waiters); thread_id is the id the thread stored itself.
 #   conc_thread_spawn(&ConcThread t, $fn(uint64) -> int64 entry, uint64 arg, uint64 stack_bytes) -> int64   0, ERR_CONC_INVALID_ARGUMENT (entry missing, stack below 16 KiB),
 #       ERR_CONC_THREAD_SPAWN_FAILED (no memory, thread limit); stack_bytes 0 = 2 MiB, rounded up to a page, one guard page below it
 #   conc_thread_join(&ConcThread t, uint64 timeout_ns, &int64 result) -> int64   sleeps until the thread exited; 0 and the entry's return value, ERR_CONC_OPERATION_TIMED_OUT, ERR_CONC_NOT_JOINABLE
@@ -21,94 +21,45 @@ $struct:ConcThread {
     uint64 result;
     uint64 stack_base;
     uint64 stack_len;
+    uint64 entry;
+    uint64 entry_arg;
 }
 
 # state: 0 never started, 1 running (joinable), 2 joined, 3 detached
-$const: uint64 CONC_CLONE_FLAGS <- 0x3D0F00;
 $const: uint64 CONC_DEFAULT_STACK <- 2097152;
 $const: uint64 CONC_PAGE <- 4096;
 
-# the hand-over of the start record: one spawner at a time owns it, the new thread copies it and releases it
-# the lock word and the record live in a buffer (buffers are 16 byte aligned: a 64 bit atomic on a misaligned static could split a cache line)
-$buf[uint8:64] conc_hand_mem;
-$struct:ConcHand { $fn(uint64) -> int64 entry; uint64 arg; uint64 thread; }
-
 $buf[uint8:1024] conc_detached;
 
-$fn:"conc_hand_ptr"() -> &ConcHand { $ret (&conc_hand_mem[16]) as &ConcHand; }
-
-# the lock word: the first eight bytes of the buffer
-$fn:"conc_hand_lock"() -> &uint8 { $ret &conc_hand_mem[0]; }
-
-$fn:"conc_thread_main"() {
-    $var: &ConcHand ch <- conc_hand_ptr();
-    $var: $fn(uint64) -> int64 entry <- ch.entry;
-    $var: uint64 arg <- ch.arg;
-    $var: &ConcThread t <- ch.thread as ptr as &ConcThread;
+# what the new thread runs: it records its id, runs the entry of its control block and stores the answer; the end of the thread is the host's
+$fn:"conc_thread_body"(uint64 arg) -> int64 {
+    $var: &ConcThread t <- arg as ptr as &ConcThread;
+    $var: $fn(uint64) -> int64 entry <- t.entry as ptr as $fn(uint64) -> int64;
     $var: int64 r <- 0;
     atomic_store_u64((((t as uint64) + 8) as ptr as &uint8), sync_gettid());
-    atomic_store_release_u64(conc_hand_lock(), 0);
-    r <- entry(arg);
+    r <- entry(t.entry_arg);
     atomic_store_u64((((t as uint64) + 24) as ptr as &uint8), r as uint64);
-    # the thread ends here: nothing stands below this frame on its stack
-    $sys_call(60, 0);
-}
-
-# The raw clone call. The new thread must not run on in the frame of the spawner: both would store the answer of the call into the same slots. So the call is
-# the whole of an assembly block, and the function return the compiler places behind it (it restores saved registers, at most seven words, and returns) is what
-# both threads run next: the spawner returns here, and the new thread takes its words from its own stack, every one of which holds the address of
-# conc_thread_main. This depends on that return taking nothing through the frame pointer; tests/vdk/vre/exit_threads and conc_threads show it.
-$fn:"conc_clone_start"(uint64 flags, uint64 stack, uint64 tid_word) -> int64 {
-    $var: int64 r <- 0;
-    $unsafe {
-        $asm: ($target <- "x86_64", $in <- (flags, stack, tid_word), $out <- r) {
-            mov r10, rdx
-            xor r8, r8
-            mov rax, 56
-            syscall
-        }
-    }
-    $ret r;
-}
-
-# fills the words the new thread starts on and answers its stack pointer, eight bytes off a sixteen byte boundary
-$fn:"conc_start_stack"(uint64 limit) -> uint64 {
-    $var: uint64 top <- ((limit - 128) & ~15) + 8;
-    $var: $fn() start <- &conc_thread_main;
-    $var: uint64 i <- 0;
-    $unsafe {
-        $while (i < 8) {
-            $var: &mut uint64 word <- (top + i * 8) as ptr as &mut uint64;
-            *word <- start as ptr as uint64;
-            i += 1;
-        }
-    }
-    $ret top;
+    $ret 0;
 }
 
 $fn:"conc_thread_spawn"(&ConcThread t, $fn(uint64) -> int64 entry, uint64 arg, uint64 stack_bytes) -> int64 {
     $var: uint64 len <- stack_bytes;
     $var: int64 base <- 0;
     $var: uint64 top <- 0;
-    $var: &ConcHand ch <- conc_hand_ptr();
+    $var: $fn(uint64) -> int64 body <- &conc_thread_body;
     $if (len == 0) { len <- CONC_DEFAULT_STACK; }
     $if (len < 16384) { $ret CONC_E_INVALID_ARGUMENT; }
     len <- ((len + CONC_PAGE - 1) // CONC_PAGE) * CONC_PAGE + CONC_PAGE;
-    base <- $sys_call(9, 0, len, 3, 0x20022, -1, 0);
+    base <- $sys_mmap(len as int64);
     $if (base < 0 && base > -4096) { $ret CONC_E_THREAD_SPAWN_FAILED; }
-    $sys_call(10, base, CONC_PAGE, 0);
-    top <- conc_start_stack((base as uint64) + len);
+    $sys_mprotect(base as ptr, CONC_PAGE as int64, 0);
+    top <- ((((base as uint64) + len) - 128) & ~15);
     t.tid <- 1; t.thread_id <- 0; t.state <- 0; t.result <- 0; t.stack_base <- base as uint64; t.stack_len <- len;
-    $while (atomic_compare_exchange_u64(conc_hand_lock(), 0, 1) != 0) { sync_yield(); }
-    ch.entry <- entry;
-    ch.arg <- arg;
-    ch.thread <- t as uint64;
-    $if (conc_clone_start(CONC_CLONE_FLAGS, top, t as uint64) < 0) {
-        atomic_store_u64(conc_hand_lock(), 0);
-        $sys_call(11, t.stack_base, t.stack_len);
+    t.entry <- entry as ptr as uint64; t.entry_arg <- arg;
+    $if ($host_thread_start(body as ptr as uint64, t as uint64, top, t as uint64) <= 0) {
+        $sys_munmap(base as ptr, len as int64);
         $ret CONC_E_THREAD_SPAWN_FAILED;
     }
-    $while (atomic_load_acquire_u64(conc_hand_lock()) != 0) { sync_yield(); }
     atomic_store_u64((((t as uint64) + 16) as ptr as &uint8), 1);
     $ret CONC_OK;
 }
@@ -135,16 +86,16 @@ $fn:"conc_thread_join"(&ConcThread t, uint64 timeout_ns, &int64 result) -> int64
         $if ((tid & 0xFFFFFFFF) == 0) { $break; }
         $if (sync_expired(deadline)) { $ret CONC_E_OPERATION_TIMED_OUT; }
         $if (timeout_ns == 0) {
-            $sys_call(202, t as &uint8, 0, tid & 0xFFFFFFFF, 0, 0, 0);
+            $host_wait(t as uint64, tid & 0xFFFFFFFF, 0);
         } $else {
             ts[0] <- sync_remaining_ns(deadline) // 1000000000;
             ts[1] <- sync_remaining_ns(deadline) % 1000000000;
-            $sys_call(202, t as &uint8, 0, tid & 0xFFFFFFFF, &ts[0], 0, 0);
+            $host_wait(t as uint64, tid & 0xFFFFFFFF, &ts[0] as uint64);
         }
     }
     *result <- atomic_load_u64((((t as uint64) + 24) as ptr as &uint8)) as int64;
     atomic_store_u64((((t as uint64) + 16) as ptr as &uint8), 2);
-    $sys_call(11, t.stack_base, t.stack_len);
+    $sys_munmap(t.stack_base as ptr, t.stack_len as int64);
     $ret CONC_OK;
 }
 
@@ -175,7 +126,7 @@ $fn:"conc_threads_reap"() -> uint64 {
             $var: &ConcThread t <- p as ptr as &ConcThread;
             $if (atomic_load_acquire_u64(p as ptr as &uint8) == 0) {
                 $if (atomic_compare_exchange_u64(&conc_detached[i * 8], p, 0) == p) {
-                    $sys_call(11, t.stack_base, t.stack_len);
+                    $sys_munmap(t.stack_base as ptr, t.stack_len as int64);
                     n += 1;
                 }
             }
@@ -229,14 +180,14 @@ $fn:"conc_this_thread_name"(&[uint8] out) -> int64 {
 
 $buf[uint8:128] conc_cpu_mask;
 
-# conc_hardware_concurrency: sched_getaffinity (204) of this process: the number of set bits, 0 when the kernel refuses
+# conc_hardware_concurrency: the cpu mask of this process (a host operation): the number of set bits, 0 when the system refuses
 $fn:"conc_hardware_concurrency"() -> uint64 {
     $var: int64 r <- 0;
     $var: uint64 i <- 0;
     $var: uint64 n <- 0;
     $var: uint64 b <- 0;
     $while (i < 128) { conc_cpu_mask[i] <- 0; i += 1; }
-    r <- $sys_call(204, 0, 128, &conc_cpu_mask[0]);
+    r <- $host_cpu_mask(&conc_cpu_mask[0] as uint64, 128);
     $if (r <= 0) { $ret 0; }
     i <- 0;
     $while (i < (r as uint64)) {

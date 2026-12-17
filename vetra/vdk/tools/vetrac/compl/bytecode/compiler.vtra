@@ -7189,6 +7189,13 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
     $if (name_is(p, n, "__exc_chain_swap__")) { $ret 1404; }
     $if (name_is(p, n, "__hash_value__")) { $ret 1405; }
     $if (name_is(p, n, "$sys_call")) { $ret 1406; }
+    $if (name_is(p, n, "$host_thread_start")) { $ret 1410; }
+    $if (name_is(p, n, "$host_thread_exit")) { $ret 1411; }
+    $if (name_is(p, n, "$host_wait")) { $ret 1412; }
+    $if (name_is(p, n, "$host_wake")) { $ret 1413; }
+    $if (name_is(p, n, "$host_cpu_mask")) { $ret 1414; }
+    $if (name_is(p, n, "$host_thread_id")) { $ret 1415; }
+    $if (name_is(p, n, "$host_yield")) { $ret 1416; }
     # GPU intrinsics (kind 1500..1534 -> VO_GPU / VO_GPU_VOID)
     $if (name_is(p, n, "__gpu_tid_x__")) { $ret 1500; }
     $if (name_is(p, n, "__gpu_tid_y__")) { $ret 1501; }
@@ -7729,6 +7736,7 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
     }
     $if (kind == 1405) { hash_intrinsic(cx, at); $ret; }
     $if (kind == 1406) { raw_syscall(cx, at); $ret; }
+    $if (kind >= 1410 && kind <= 1416) { host_operation(cx, at, kind); $ret; }
     $if (kind >= 1500 && kind <= 1534) {
         switch_refuse(cx, SW_GPU, at);
         $var: int64 gop <- kind - 1500;

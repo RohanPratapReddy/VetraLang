@@ -1,37 +1,34 @@
 $lang: 6;
-# sync/base/futex.vtra : the kernel wait queue of the blocking forms (futex system call 202) and the thread id.
+# sync/base/futex.vtra : the wait queue of the blocking forms (the host operations wait and wake) and the thread id.
 #   sync_futex_wait(&uint8 word, uint64 expected, uint64 timeout_ns) -> int64     sleeps while the 32 bit word equals expected; 0 when woken, when the word differed or after
 #                                                                                a signal (callers re-check their condition in a loop), ERR_SYNC_WAIT_TIMEOUT when the timeout (0 = none) ran out first
 #   sync_futex_wake(&uint8 word, uint64 count) -> int64                          wakes at most count waiters of the word, returns how many were woken (negative: the kernel error)
 #   sync_gettid() -> uint64, sync_yield()                                        the kernel thread id (gettid), sched_yield
-# The private forms (op 128, 129) are used: the word is shared by threads of one process only.
+# The host wait and wake match each other and the end of a thread (which wakes the waiters of its id word), for threads of one process or of several that share the word.
 $import: ./orders;
-
-$const: uint64 SYNC_FUTEX_WAIT_PRIVATE <- 128;
-$const: uint64 SYNC_FUTEX_WAKE_PRIVATE <- 129;
 
 $fn:"sync_futex_wait"(&uint8 word, uint64 expected, uint64 timeout_ns) -> int64 {
     $var: Arr[uint64:2] ts;
     $var: int64 r <- 0;
     $if (timeout_ns == 0) {
-        r <- $sys_call(202, word, SYNC_FUTEX_WAIT_PRIVATE, expected, 0, 0, 0);
+        r <- $host_wait(word as uint64, expected, 0);
     } $else {
         ts[0] <- timeout_ns // 1000000000;
         ts[1] <- timeout_ns % 1000000000;
-        r <- $sys_call(202, word, SYNC_FUTEX_WAIT_PRIVATE, expected, &ts[0], 0, 0);
+        r <- $host_wait(word as uint64, expected, &ts[0] as uint64);
     }
     $if (r == -110) { $ret SYNC_E_WAIT_TIMEOUT; }
     $ret 0;
 }
 
 $fn:"sync_futex_wake"(&uint8 word, uint64 count) -> int64 {
-    $ret $sys_call(202, word, SYNC_FUTEX_WAKE_PRIVATE, count, 0, 0, 0);
+    $ret $host_wake(word as uint64, count);
 }
 
-$fn:"sync_gettid"() -> uint64 { $ret $sys_call(186) as uint64; }
+$fn:"sync_gettid"() -> uint64 { $ret $host_thread_id() as uint64; }
 
 $fn:"sync_yield"() {
-    $sys_call(24);
+    $host_yield();
     $ret;
 }
 

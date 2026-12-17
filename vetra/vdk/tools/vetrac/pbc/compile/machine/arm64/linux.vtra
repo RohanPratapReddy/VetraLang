@@ -466,7 +466,7 @@ $fn: a_syscall_same(int64 n) -> int64 {
         74 => { $ret 82; } 75 => { $ret 83; } 77 => { $ret 46; } 79 => { $ret 17; } 80 => { $ret 49; } 81 => { $ret 50; } 91 => { $ret 52; }
         93 => { $ret 55; } 95 => { $ret 166; } 96 => { $ret 169; } 99 => { $ret 179; } 102 => { $ret 174; } 104 => { $ret 176; } 107 => { $ret 175; }
         108 => { $ret 177; } 109 => { $ret 154; } 110 => { $ret 173; } 112 => { $ret 157; } 121 => { $ret 155; } 157 => { $ret 167; }
-        186 => { $ret 178; } 202 => { $ret 98; } 203 => { $ret 122; } 204 => { $ret 123; } 217 => { $ret 61; } 218 => { $ret 96; }
+        141 => { $ret 140; } 186 => { $ret 178; } 202 => { $ret 98; } 203 => { $ret 122; } 204 => { $ret 123; } 217 => { $ret 61; } 218 => { $ret 96; }
         228 => { $ret 113; } 229 => { $ret 114; } 230 => { $ret 115; } 231 => { $ret 94; } 234 => { $ret 131; } 258 => { $ret 34; }
         263 => { $ret 35; } 264 => { $ret 38; } 266 => { $ret 36; } 267 => { $ret 78; } 268 => { $ret 53; } 269 => { $ret 48; } 273 => { $ret 99; }
         288 => { $ret 242; } 290 => { $ret 19; } 291 => { $ret 20; } 292 => { $ret 24; } 293 => { $ret 59; } 302 => { $ret 261; }
@@ -599,6 +599,29 @@ $fn: a_gen_layout_syscall(ptr cx, ptr r, int64 imm) -> bool {
     }
     $ret false;
 }
+# The host operations (shared/container/vir.vtra) on Linux: the entry (x9) and its argument (x10) reach the new thread in the registers the kernel keeps.
+$fn: a_host_call(ptr cx, int64 nr) -> void { a_const(cx, 8, nr); ai(cx, 0xD4000001); }
+$fn: a_host(ptr cx, ptr r, int64 imm) -> void {
+    $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $if (!target_host_linux(cx)) { host_refuse(cx, imm, rd(r, 48)); $ret; }
+    $if (imm == HOST_THREAD_START) {
+        a_ld(cx, 9, rd(args, 0)); a_ld(cx, 10, rd(args, 8)); a_ld(cx, 1, rd(args, 16)); a_ld(cx, 2, rd(args, 24)); a_ld(cx, 4, rd(args, 24));
+        a_const(cx, 0, HOST_CLONE_FLAGS); a_const(cx, 3, 0);
+        a_host_call(cx, 220);
+        $var: int64 parent <- a_fwd(cx, 0xB5000000);
+        ai(cx, 0xAA0A03E0); ai(cx, 0xD63F0120);
+        a_host_call(cx, 93);
+        a_here(cx, parent);
+        a_st(cx, rd(r, 16)); $ret;
+    }
+    $if (imm == HOST_THREAD_EXIT) { a_ld(cx, 0, rd(args, 0)); a_host_call(cx, 93); a_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_WAIT) { a_ld(cx, 0, rd(args, 0)); a_ld(cx, 2, rd(args, 8)); a_ld(cx, 3, rd(args, 16)); a_const(cx, 1, 0); a_host_call(cx, 98); a_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_WAKE) { a_ld(cx, 0, rd(args, 0)); a_ld(cx, 2, rd(args, 8)); a_const(cx, 1, 1); a_host_call(cx, 98); a_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_CPU_MASK) { a_ld(cx, 2, rd(args, 0)); a_ld(cx, 1, rd(args, 8)); a_const(cx, 0, 0); a_host_call(cx, 123); a_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_THREAD_ID) { a_host_call(cx, 178); a_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_YIELD) { a_host_call(cx, 124); a_st(cx, rd(r, 16)); $ret; }
+    host_refuse(cx, imm, rd(r, 48));
+}
 $fn: a_gen_syscall(ptr cx, ptr r) -> void {
     $var: int64 imm <- rd(r, 40);
     $var: int64 b <- rd(r, 32);
@@ -610,6 +633,7 @@ $fn: a_gen_syscall(ptr cx, ptr r) -> void {
         ai(cx, 0xF9000000 | (1 <&s 5) | 2);
         a_st(cx, rd(r, 16)); $ret;
     }
+    $if (imm >= HOST_BAND) { a_host(cx, r, imm); $ret; }
     # a BSD kernel takes its own way (machinecode/bsd_arm64.vtra): nothing below reaches it
     $if (target_bsd(cx)) { ab_gen_syscall(cx, r); $ret; }
     $if (target_mac(cx)) { mac_a_syscall(cx, r); $ret; }
@@ -664,7 +688,7 @@ $fn: a_gen_syscall(ptr cx, ptr r) -> void {
     $else $if (imm == 57) { a_const(cx, 0, 17); a_const(cx, 1, 0); a_const(cx, 2, 0); a_const(cx, 3, 0); a_const(cx, 4, 0); nr <- 220; }
     # clone: the thread pointer and the child's id word change places
     $else $if (imm == 56) { a_mov(cx, 9, 3); a_mov(cx, 3, 4); a_mov(cx, 4, 9); nr <- 220; }
-    $if (nr < 0) { diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this system call on aarch64-linux (its number or its structures differ and no translation is written)"); $ret; }
+    $if (nr < 0) { out_str(2, "pbc: aarch64-linux: no translation for the system call with the x86-64 Linux number "); out_dec(cx, 2, imm); out_str(2, "\n"); diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this system call on aarch64-linux (its number or its structures differ and no translation is written)"); $ret; }
     a_const(cx, 8, nr);
     ai(cx, 0xD4000001);
     a_st(cx, rd(r, 16));

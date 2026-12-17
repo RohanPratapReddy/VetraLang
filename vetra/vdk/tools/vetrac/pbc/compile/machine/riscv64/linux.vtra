@@ -479,6 +479,28 @@ $fn: rv_stat_layout(ptr cx, int64 b) -> void {
     rv_s(cx, 3, 0, b, 120); rv_s(cx, 3, 0, b, 128); rv_s(cx, 3, 0, b, 136);
     rv_here(cx, failed);
 }
+# The host operations (shared/container/vir.vtra) on Linux: the entry (t0) and its argument (t1) reach the new thread in registers the kernel keeps.
+$fn: rv_host(ptr cx, ptr r, int64 imm) -> void {
+    $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $if (!target_host_linux(cx)) { host_refuse(cx, imm, rd(r, 48)); $ret; }
+    $if (imm == HOST_THREAD_START) {
+        rv_ld(cx, 5, rd(args, 0)); rv_ld(cx, 6, rd(args, 8)); rv_ld(cx, 11, rd(args, 16)); rv_ld(cx, 12, rd(args, 24)); rv_ld(cx, 14, rd(args, 24));
+        rv_li(cx, 10, HOST_CLONE_FLAGS); rv_li(cx, 13, 0);
+        rv_ecall(cx, 220);
+        $var: int64 parent <- rv_fwd(cx, 1, 10, 0);
+        rv_mv(cx, 10, 6); e32(cx, 0x000280E7);
+        rv_ecall(cx, 93);
+        rv_here(cx, parent);
+        rv_st(cx, rd(r, 16)); $ret;
+    }
+    $if (imm == HOST_THREAD_EXIT) { rv_ld(cx, 10, rd(args, 0)); rv_ecall(cx, 93); rv_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_WAIT) { rv_ld(cx, 10, rd(args, 0)); rv_ld(cx, 12, rd(args, 8)); rv_ld(cx, 13, rd(args, 16)); rv_li(cx, 11, 0); rv_ecall(cx, 98); rv_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_WAKE) { rv_ld(cx, 10, rd(args, 0)); rv_ld(cx, 12, rd(args, 8)); rv_li(cx, 11, 1); rv_ecall(cx, 98); rv_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_CPU_MASK) { rv_ld(cx, 12, rd(args, 0)); rv_ld(cx, 11, rd(args, 8)); rv_li(cx, 10, 0); rv_ecall(cx, 123); rv_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_THREAD_ID) { rv_ecall(cx, 178); rv_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_YIELD) { rv_ecall(cx, 124); rv_st(cx, rd(r, 16)); $ret; }
+    host_refuse(cx, imm, rd(r, 48));
+}
 $fn: rv_gen_syscall(ptr cx, ptr r) -> void {
     $var: int64 imm <- rd(r, 40);
     $var: int64 b <- rd(r, 32);
@@ -490,6 +512,7 @@ $fn: rv_gen_syscall(ptr cx, ptr r) -> void {
         rv_s(cx, 3, 12, 11, 0);
         rv_st(cx, rd(r, 16)); $ret;
     }
+    $if (imm >= HOST_BAND) { rv_host(cx, r, imm); $ret; }
     rv_args(cx, b);
     # the two short forms of mmap of the intermediate code: at a fixed address (address, length, protection) and anonymous memory (length)
     $if ((imm == 109 && b == 3) || (imm == 9 && b == 1)) {
@@ -549,7 +572,7 @@ $fn: rv_gen_syscall(ptr cx, ptr r) -> void {
     $else $if (imm == 57) { rv_li(cx, 10, 17); rv_li(cx, 11, 0); rv_li(cx, 12, 0); rv_li(cx, 13, 0); rv_li(cx, 14, 0); nr <- 220; }
     # clone: the thread pointer and the child's id word change places
     $else $if (imm == 56) { rv_mv(cx, 5, 13); rv_mv(cx, 13, 14); rv_mv(cx, 14, 5); nr <- 220; }
-    $if (nr < 0) { diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this system call on riscv64-linux (its number or its structures differ and no translation is written)"); $ret; }
+    $if (nr < 0) { out_str(2, "pbc: riscv64-linux: no translation for the system call with the x86-64 Linux number "); out_dec(cx, 2, imm); out_str(2, "\n"); diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this system call on riscv64-linux (its number or its structures differ and no translation is written)"); $ret; }
     rv_ecall(cx, nr);
     rv_st(cx, rd(r, 16));
 }
