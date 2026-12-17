@@ -1,0 +1,403 @@
+$lang: 6;
+# wasm_numeric.vtra : the numeric instructions of WebAssembly (opcodes 0x45 to 0xC4 and the saturating conversions of
+# 0xFC 0 to 7). A value is the bit pattern in a uint64: an i32 in the low 32 bits with the rest 0, an f32 as its
+# 32 bit pattern, an f64 as its 64 bit pattern. A trap is reported in the trap field: 3 integer divide by zero,
+# 4 integer overflow, 5 invalid conversion to integer.
+$import: ../../../stdlib/math/numerics/float/scalar/core;
+$import: ../../../stdlib/math/core;
+
+$struct: WxOut {
+    uint64 value;
+    uint64 trap;
+}
+$const: uint64 WX_M32 <- 0xFFFFFFFF;
+
+$fn: wx_f32(b: uint64) -> float32 { $var: uint32 t <- (b & 0xFFFFFFFF) as uint32; $ret *((&t) as &float32); }
+$fn: wx_f32_bits(f: float32) -> uint64 { $var: float32 t <- f; $var: uint32 u <- *((&t) as &uint32); $ret u as uint64; }
+$fn: wx_f64(b: uint64) -> float64 { $var: uint64 t <- b; $ret *((&t) as &float64); }
+$fn: wx_f64_bits(f: float64) -> uint64 { $var: float64 t <- f; $ret *((&t) as &uint64); }
+$fn: _wx_s32(v: uint64) -> int64 {
+    $if ((v & 0x80000000) != 0) { $ret ((v & WX_M32) | 0xFFFFFFFF00000000) as int64; }
+    $ret (v & WX_M32) as int64;
+}
+$fn: _wx_s64(v: uint64) -> int64 { $ret v as int64; }
+$fn: _wx_ok(v: uint64) -> WxOut { $ret WxOut { value: v, trap: 0 }; }
+$fn: _wx_trap(t: uint64) -> WxOut { $ret WxOut { value: 0, trap: t }; }
+$fn: _wx_bool(b: bool) -> WxOut { $var: uint64 v <- 0; $if (b) { v <- 1; } $ret WxOut { value: v, trap: 0 }; }
+$fn: _wx_xor(a: uint64, b: uint64) -> uint64 { $ret (a | b) - (a & b); }
+$fn: _wx_mask(width: uint64) -> uint64 {
+    $if (width == 32) { $ret WX_M32; }
+    $ret 0xFFFFFFFFFFFFFFFF;
+}
+$fn: _wx_clz(v: uint64, width: uint64) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- width;
+    $while (i > 0) {
+        i <- i - 1;
+        $if (((v >&s i) & 1) != 0) { $ret n; }
+        n <- n + 1;
+    }
+    $ret n;
+}
+$fn: _wx_ctz(v: uint64, width: uint64) -> uint64 {
+    $var: uint64 n <- 0;
+    $while (n < width) {
+        $if (((v >&s n) & 1) != 0) { $ret n; }
+        n <- n + 1;
+    }
+    $ret width;
+}
+$fn: _wx_popcnt(v: uint64) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 x <- v;
+    $while (x != 0) { n <- n + (x & 1); x <- x >&s 1; }
+    $ret n;
+}
+# the arithmetic shift right of a width bit value
+$fn: _wx_sar(v: uint64, k: uint64, width: uint64) -> uint64 {
+    $var: uint64 m <- _wx_mask(width);
+    $var: uint64 s <- k % width;
+    $if (s == 0) { $ret v & m; }
+    $var: uint64 r <- (v & m) >&s s;
+    $if (((v >&s (width - 1)) & 1) != 0) { r <- r | ((m <&s (width - s)) & m); }
+    $ret r;
+}
+$fn: _wx_rotl(v: uint64, k: uint64, width: uint64) -> uint64 {
+    $var: uint64 m <- _wx_mask(width);
+    $var: uint64 s <- k % width;
+    $if (s == 0) { $ret v & m; }
+    $ret (((v & m) <&s s) | ((v & m) >&s (width - s))) & m;
+}
+$fn: _wx_rotr(v: uint64, k: uint64, width: uint64) -> uint64 {
+    $var: uint64 s <- k % width;
+    $ret _wx_rotl(v, width - s, width);
+}
+# magnitude of a signed value of the given width, as an unsigned number
+$fn: _wx_mag(v: uint64, width: uint64) -> uint64 {
+    $if (((v >&s (width - 1)) & 1) == 0) { $ret v & _wx_mask(width); }
+    $ret wrapping_sub(0, v) & _wx_mask(width);
+}
+$fn: _wx_neg_bit(v: uint64, width: uint64) -> bool { $ret ((v >&s (width - 1)) & 1) != 0; }
+$fn: _wx_div(op: uint64, a: uint64, b: uint64, width: uint64) -> WxOut {
+    $var: uint64 m <- _wx_mask(width);
+    $var: uint64 x <- a & m;
+    $var: uint64 y <- b & m;
+    $if (y == 0) { $ret _wx_trap(3); }
+    # op 0 div_s, 1 div_u, 2 rem_s, 3 rem_u
+    $if (op == 1) { $ret _wx_ok(x // y); }
+    $if (op == 3) { $ret _wx_ok(x % y); }
+    $var: uint64 minv <- 1 <&s (width - 1);
+    $var: uint64 ones <- m;
+    $if (op == 0 && x == minv && y == ones) { $ret _wx_trap(4); }
+    $var: uint64 mx <- _wx_mag(x, width);
+    $var: uint64 my <- _wx_mag(y, width);
+    $var: bool nx <- _wx_neg_bit(x, width);
+    $var: bool ny <- _wx_neg_bit(y, width);
+    $if (op == 0) {
+        $var: uint64 q <- mx // my;
+        $if (nx != ny) { q <- wrapping_sub(0, q) & m; }
+        $ret _wx_ok(q);
+    }
+    $var: uint64 r <- mx % my;
+    $if (nx) { r <- wrapping_sub(0, r) & m; }
+    $ret _wx_ok(r);
+}
+$fn: _wx_signed_lt(a: uint64, b: uint64, width: uint64) -> bool {
+    $var: uint64 flip <- 1 <&s (width - 1);
+    $var: uint64 x <- _wx_xor(a & _wx_mask(width), flip);
+    $var: uint64 y <- _wx_xor(b & _wx_mask(width), flip);
+    $ret x < y;
+}
+$fn: _wx_is_nan(x: float64) -> bool { $ret x != x; }
+$fn: _wx_neg_zero(x: float64) -> bool { $ret x == 0.0 && (wx_f64_bits(x) >&s 63) == 1; }
+# the nearest integer, ties to even; the sign of a zero result follows the argument
+$fn: _wx_nearest(x: float64) -> float64 {
+    $if (x != x || x - x != 0.0) { $ret x; }
+    $var: float64 ax <- fabs(x);
+    $if (ax >= 4503599627370496.0) { $ret x; }
+    $var: float64 f <- num_floor(ax);
+    $var: float64 d <- ax - f;
+    $var: float64 r <- f;
+    $if (d > 0.5) { r <- f + 1.0; }
+    $elif (d == 0.5) {
+        $var: float64 h <- num_floor(f / 2.0) * 2.0;
+        $if (h != f) { r <- f + 1.0; }
+    }
+    $if ((wx_f64_bits(x) >&s 63) == 1) { $ret wx_f64(wx_f64_bits(r) | 0x8000000000000000); }
+    $ret r;
+}
+$fn: _wx_trunc(x: float64) -> float64 {
+    $if (x != x || x - x != 0.0) { $ret x; }
+    $var: float64 r <- num_trunc(x);
+    $if (r == 0.0 && (wx_f64_bits(x) >&s 63) == 1) { $ret wx_f64(0x8000000000000000); }
+    $ret r;
+}
+$fn: _wx_floor(x: float64) -> float64 {
+    $if (x != x || x - x != 0.0) { $ret x; }
+    $var: float64 r <- num_floor(x);
+    $if (r == 0.0 && (wx_f64_bits(x) >&s 63) == 1) { $ret wx_f64(0x8000000000000000); }
+    $ret r;
+}
+$fn: _wx_ceil(x: float64) -> float64 {
+    $if (x != x || x - x != 0.0) { $ret x; }
+    $var: float64 r <- num_ceil(x);
+    $if (r == 0.0 && (wx_f64_bits(x) >&s 63) == 1) { $ret wx_f64(0x8000000000000000); }
+    $ret r;
+}
+$fn: _wx_min(a: float64, b: float64) -> float64 {
+    $if (a != a) { $ret a; }
+    $if (b != b) { $ret b; }
+    $if (a == 0.0 && b == 0.0) {
+        $if ((wx_f64_bits(a) >&s 63) == 1) { $ret a; }
+        $ret b;
+    }
+    $if (a < b) { $ret a; }
+    $ret b;
+}
+$fn: _wx_max(a: float64, b: float64) -> float64 {
+    $if (a != a) { $ret a; }
+    $if (b != b) { $ret b; }
+    $if (a == 0.0 && b == 0.0) {
+        $if ((wx_f64_bits(a) >&s 63) == 0) { $ret a; }
+        $ret b;
+    }
+    $if (a > b) { $ret a; }
+    $ret b;
+}
+# a 2 ** k as a double, k in [-1022, 1023]
+$fn: _wx_pow2(k: int64) -> float64 {
+    $var: uint64 e <- (k + 1023) as uint64;
+    $ret wx_f64(e <&s 52);
+}
+# the unsigned integer x rounded to a value of at most bits significant bits (to nearest, ties to even), as a double
+$fn: _wx_round_u64(x: uint64, bits: uint64) -> float64 {
+    $if (x == 0) { $ret 0.0; }
+    $var: uint64 n <- 64 - _wx_clz(x, 64);
+    $if (n <= bits) { $ret (x as int64) as float64; }
+    $var: uint64 shift <- n - bits;
+    $var: uint64 mant <- x >&s shift;
+    $var: uint64 rem <- x & ((1 <&s shift) - 1);
+    $var: uint64 half <- 1 <&s (shift - 1);
+    $if (rem > half || (rem == half && (mant & 1) == 1)) { mant <- mant + 1; }
+    # a mantissa of at most 53 bits is exact as a double; the power of two is exact too
+    $var: float64 m <- (mant as int64) as float64;
+    $ret m * _wx_pow2(shift as int64);
+}
+$fn: _wx_from_u64(x: uint64, bits: uint64) -> float64 { $ret _wx_round_u64(x, bits); }
+$fn: _wx_from_s64(x: uint64, bits: uint64) -> float64 {
+    $if ((x >&s 63) == 1) { $ret 0.0 - _wx_round_u64(wrapping_sub(0, x), bits); }
+    $ret _wx_round_u64(x, bits);
+}
+$fn: _wx_f32_of(d: float64) -> uint64 { $ret wx_f32_bits(d as float32); }
+# float to integer: kind 0 i32 signed, 1 i32 unsigned, 2 i64 signed, 3 i64 unsigned; sat clamps and maps NaN to 0
+$fn: _wx_trunc_int(d: float64, kind: uint64, sat: bool) -> WxOut {
+    $if (d != d) {
+        $if (sat) { $ret _wx_ok(0); }
+        $ret _wx_trap(5);
+    }
+    $var: float64 t <- num_trunc(d);
+    $var: float64 lo <- 0.0;
+    $var: float64 hi <- 0.0;
+    $if (kind == 0) { lo <- 0.0 - 2147483648.0; hi <- 2147483648.0; }
+    $elif (kind == 1) { lo <- 0.0; hi <- 4294967296.0; }
+    $elif (kind == 2) { lo <- 0.0 - 9223372036854775808.0; hi <- 9223372036854775808.0; }
+    $else { lo <- 0.0; hi <- 18446744073709551616.0; }
+    # in range when lo <= t < hi (the lower bound of an unsigned kind admits -0.x, which truncates to 0)
+    $var: bool below <- t < lo;
+    $var: bool above <- t >= hi;
+    $if (below || above) {
+        $if (!sat) { $ret _wx_trap(4); }
+        $if (kind == 0) { $if (below) { $ret _wx_ok(0x80000000); } $ret _wx_ok(0x7FFFFFFF); }
+        $if (kind == 1) { $if (below) { $ret _wx_ok(0); } $ret _wx_ok(WX_M32); }
+        $if (kind == 2) { $if (below) { $ret _wx_ok(0x8000000000000000); } $ret _wx_ok(0x7FFFFFFFFFFFFFFF); }
+        $if (below) { $ret _wx_ok(0); }
+        $ret _wx_ok(0xFFFFFFFFFFFFFFFF);
+    }
+    # the cast of exactly -2^63 to int64 traps in the compiler, so that value is made here
+    $if (kind == 2 && t == lo) { $ret _wx_ok(0x8000000000000000); }
+    $if (kind == 0 || kind == 2) {
+        $var: int64 v <- t as int64;
+        $var: uint64 u <- v as uint64;
+        $if (kind == 0) { u <- u & WX_M32; }
+        $ret _wx_ok(u);
+    }
+    $if (t < 9223372036854775808.0) { $ret _wx_ok((t as int64) as uint64); }
+    $ret _wx_ok(((t - 9223372036854775808.0) as int64) as uint64 + 0x8000000000000000);
+}
+# a binary instruction; a and b are the operands (b on top)
+$fn: wx_binary(op: uint64, a: uint64, b: uint64) -> WxOut {
+    $if (op >= 0x46 && op <= 0x4F) {
+        $var: uint64 x <- a & WX_M32;
+        $var: uint64 y <- b & WX_M32;
+        $var: uint64 k <- op - 0x46;
+        $if (k == 0) { $ret _wx_bool(x == y); }
+        $if (k == 1) { $ret _wx_bool(x != y); }
+        $if (k == 2) { $ret _wx_bool(_wx_signed_lt(x, y, 32)); }
+        $if (k == 3) { $ret _wx_bool(x < y); }
+        $if (k == 4) { $ret _wx_bool(_wx_signed_lt(y, x, 32)); }
+        $if (k == 5) { $ret _wx_bool(x > y); }
+        $if (k == 6) { $ret _wx_bool(!_wx_signed_lt(y, x, 32)); }
+        $if (k == 7) { $ret _wx_bool(x <= y); }
+        $if (k == 8) { $ret _wx_bool(!_wx_signed_lt(x, y, 32)); }
+        $ret _wx_bool(x >= y);
+    }
+    $if (op >= 0x51 && op <= 0x5A) {
+        $var: uint64 k <- op - 0x51;
+        $if (k == 0) { $ret _wx_bool(a == b); }
+        $if (k == 1) { $ret _wx_bool(a != b); }
+        $if (k == 2) { $ret _wx_bool(_wx_signed_lt(a, b, 64)); }
+        $if (k == 3) { $ret _wx_bool(a < b); }
+        $if (k == 4) { $ret _wx_bool(_wx_signed_lt(b, a, 64)); }
+        $if (k == 5) { $ret _wx_bool(a > b); }
+        $if (k == 6) { $ret _wx_bool(!_wx_signed_lt(b, a, 64)); }
+        $if (k == 7) { $ret _wx_bool(a <= b); }
+        $if (k == 8) { $ret _wx_bool(!_wx_signed_lt(a, b, 64)); }
+        $ret _wx_bool(a >= b);
+    }
+    $if (op >= 0x5B && op <= 0x66) {
+        $var: float64 x <- 0.0;
+        $var: float64 y <- 0.0;
+        $var: uint64 k <- op - 0x5B;
+        $if (op <= 0x60) { x <- wx_f32(a) as float64; y <- wx_f32(b) as float64; }
+        $else { x <- wx_f64(a); y <- wx_f64(b); k <- op - 0x61; }
+        $if (k == 0) { $ret _wx_bool(x == y); }
+        $if (k == 1) { $ret _wx_bool(!(x == y)); }
+        $if (k == 2) { $ret _wx_bool(x < y); }
+        $if (k == 3) { $ret _wx_bool(x > y); }
+        $if (k == 4) { $ret _wx_bool(x <= y); }
+        $ret _wx_bool(x >= y);
+    }
+    $if (op >= 0x6A && op <= 0x78) {
+        $var: uint64 x <- a & WX_M32;
+        $var: uint64 y <- b & WX_M32;
+        $var: uint64 k <- op - 0x6A;
+        $if (k == 0) { $ret _wx_ok((x + y) & WX_M32); }
+        $if (k == 1) { $ret _wx_ok(wrapping_sub(x, y) & WX_M32); }
+        $if (k == 2) { $ret _wx_ok((x * y) & WX_M32); }
+        $if (k >= 3 && k <= 6) { $ret _wx_div(k - 3, x, y, 32); }
+        $if (k == 7) { $ret _wx_ok(x & y); }
+        $if (k == 8) { $ret _wx_ok(x | y); }
+        $if (k == 9) { $ret _wx_ok(_wx_xor(x, y)); }
+        $if (k == 10) { $ret _wx_ok((x <&s (y % 32)) & WX_M32); }
+        $if (k == 11) { $ret _wx_ok(_wx_sar(x, y, 32)); }
+        $if (k == 12) { $ret _wx_ok(x >&s (y % 32)); }
+        $if (k == 13) { $ret _wx_ok(_wx_rotl(x, y, 32)); }
+        $ret _wx_ok(_wx_rotr(x, y, 32));
+    }
+    $if (op >= 0x7C && op <= 0x8A) {
+        $var: uint64 k <- op - 0x7C;
+        $if (k == 0) { $ret _wx_ok(wrapping_add(a, b)); }
+        $if (k == 1) { $ret _wx_ok(wrapping_sub(a, b)); }
+        $if (k == 2) { $ret _wx_ok(wrapping_mul(a, b)); }
+        $if (k >= 3 && k <= 6) { $ret _wx_div(k - 3, a, b, 64); }
+        $if (k == 7) { $ret _wx_ok(a & b); }
+        $if (k == 8) { $ret _wx_ok(a | b); }
+        $if (k == 9) { $ret _wx_ok(_wx_xor(a, b)); }
+        $if (k == 10) { $ret _wx_ok(a <&s (b % 64)); }
+        $if (k == 11) { $ret _wx_ok(_wx_sar(a, b, 64)); }
+        $if (k == 12) { $ret _wx_ok(a >&s (b % 64)); }
+        $if (k == 13) { $ret _wx_ok(_wx_rotl(a, b, 64)); }
+        $ret _wx_ok(_wx_rotr(a, b, 64));
+    }
+    $if (op >= 0x92 && op <= 0x98) {
+        $var: float64 x <- wx_f32(a) as float64;
+        $var: float64 y <- wx_f32(b) as float64;
+        $var: uint64 k <- op - 0x92;
+        $if (k == 0) { $ret _wx_ok(_wx_f32_of(x + y)); }
+        $if (k == 1) { $ret _wx_ok(_wx_f32_of(x - y)); }
+        $if (k == 2) { $ret _wx_ok(_wx_f32_of(x * y)); }
+        $if (k == 3) { $ret _wx_ok(_wx_f32_of(x / y)); }
+        $if (k == 4) { $ret _wx_ok(_wx_f32_of(_wx_min(x, y))); }
+        $if (k == 5) { $ret _wx_ok(_wx_f32_of(_wx_max(x, y))); }
+        $ret _wx_ok((a & 0x7FFFFFFF) | (b & 0x80000000));
+    }
+    $if (op >= 0xA0 && op <= 0xA6) {
+        $var: float64 x <- wx_f64(a);
+        $var: float64 y <- wx_f64(b);
+        $var: uint64 k <- op - 0xA0;
+        $if (k == 0) { $ret _wx_ok(wx_f64_bits(x + y)); }
+        $if (k == 1) { $ret _wx_ok(wx_f64_bits(x - y)); }
+        $if (k == 2) { $ret _wx_ok(wx_f64_bits(x * y)); }
+        $if (k == 3) { $ret _wx_ok(wx_f64_bits(x / y)); }
+        $if (k == 4) { $ret _wx_ok(wx_f64_bits(_wx_min(x, y))); }
+        $if (k == 5) { $ret _wx_ok(wx_f64_bits(_wx_max(x, y))); }
+        $ret _wx_ok((a & 0x7FFFFFFFFFFFFFFF) | (b & 0x8000000000000000));
+    }
+    $ret _wx_trap(0xFFFF);
+}
+# a unary instruction (tests, bit counts, float functions, conversions, sign extensions)
+$fn: wx_unary(op: uint64, a: uint64) -> WxOut {
+    $if (op == 0x45) { $ret _wx_bool((a & WX_M32) == 0); }
+    $if (op == 0x50) { $ret _wx_bool(a == 0); }
+    $if (op == 0x67) { $ret _wx_ok(_wx_clz(a & WX_M32, 32)); }
+    $if (op == 0x68) { $ret _wx_ok(_wx_ctz(a & WX_M32, 32)); }
+    $if (op == 0x69) { $ret _wx_ok(_wx_popcnt(a & WX_M32)); }
+    $if (op == 0x79) { $ret _wx_ok(_wx_clz(a, 64)); }
+    $if (op == 0x7A) { $ret _wx_ok(_wx_ctz(a, 64)); }
+    $if (op == 0x7B) { $ret _wx_ok(_wx_popcnt(a)); }
+    $if (op >= 0x8B && op <= 0x91) {
+        $var: uint64 k <- op - 0x8B;
+        $if (k == 0) { $ret _wx_ok(a & 0x7FFFFFFF); }
+        $if (k == 1) { $ret _wx_ok(_wx_xor(a & WX_M32, 0x80000000)); }
+        $var: float64 x <- wx_f32(a) as float64;
+        $if (k == 2) { $ret _wx_ok(_wx_f32_of(_wx_ceil(x))); }
+        $if (k == 3) { $ret _wx_ok(_wx_f32_of(_wx_floor(x))); }
+        $if (k == 4) { $ret _wx_ok(_wx_f32_of(_wx_trunc(x))); }
+        $if (k == 5) { $ret _wx_ok(_wx_f32_of(_wx_nearest(x))); }
+        $ret _wx_ok(_wx_f32_of(sqrt(x)));
+    }
+    $if (op >= 0x99 && op <= 0x9F) {
+        $var: uint64 k <- op - 0x99;
+        $if (k == 0) { $ret _wx_ok(a & 0x7FFFFFFFFFFFFFFF); }
+        $if (k == 1) { $ret _wx_ok(_wx_xor(a, 0x8000000000000000)); }
+        $var: float64 x <- wx_f64(a);
+        $if (k == 2) { $ret _wx_ok(wx_f64_bits(_wx_ceil(x))); }
+        $if (k == 3) { $ret _wx_ok(wx_f64_bits(_wx_floor(x))); }
+        $if (k == 4) { $ret _wx_ok(wx_f64_bits(_wx_trunc(x))); }
+        $if (k == 5) { $ret _wx_ok(wx_f64_bits(_wx_nearest(x))); }
+        $ret _wx_ok(wx_f64_bits(sqrt(x)));
+    }
+    $if (op == 0xA7) { $ret _wx_ok(a & WX_M32); }
+    $if (op == 0xA8) { $ret _wx_trunc_int(wx_f32(a) as float64, 0, false); }
+    $if (op == 0xA9) { $ret _wx_trunc_int(wx_f32(a) as float64, 1, false); }
+    $if (op == 0xAA) { $ret _wx_trunc_int(wx_f64(a), 0, false); }
+    $if (op == 0xAB) { $ret _wx_trunc_int(wx_f64(a), 1, false); }
+    $if (op == 0xAC) { $ret _wx_ok((_wx_s32(a)) as uint64); }
+    $if (op == 0xAD) { $ret _wx_ok(a & WX_M32); }
+    $if (op == 0xAE) { $ret _wx_trunc_int(wx_f32(a) as float64, 2, false); }
+    $if (op == 0xAF) { $ret _wx_trunc_int(wx_f32(a) as float64, 3, false); }
+    $if (op == 0xB0) { $ret _wx_trunc_int(wx_f64(a), 2, false); }
+    $if (op == 0xB1) { $ret _wx_trunc_int(wx_f64(a), 3, false); }
+    $if (op == 0xB2) { $ret _wx_ok(_wx_f32_of(_wx_from_s64((_wx_s32(a)) as uint64, 24))); }
+    $if (op == 0xB3) { $ret _wx_ok(_wx_f32_of(_wx_from_u64(a & WX_M32, 24))); }
+    $if (op == 0xB4) { $ret _wx_ok(_wx_f32_of(_wx_from_s64(a, 24))); }
+    $if (op == 0xB5) { $ret _wx_ok(_wx_f32_of(_wx_from_u64(a, 24))); }
+    $if (op == 0xB6) { $ret _wx_ok(_wx_f32_of(wx_f64(a))); }
+    $if (op == 0xB7) { $ret _wx_ok(wx_f64_bits(_wx_from_s64((_wx_s32(a)) as uint64, 53))); }
+    $if (op == 0xB8) { $ret _wx_ok(wx_f64_bits(_wx_from_u64(a & WX_M32, 53))); }
+    $if (op == 0xB9) { $ret _wx_ok(wx_f64_bits(_wx_from_s64(a, 53))); }
+    $if (op == 0xBA) { $ret _wx_ok(wx_f64_bits(_wx_from_u64(a, 53))); }
+    $if (op == 0xBB) { $ret _wx_ok(wx_f64_bits(wx_f32(a) as float64)); }
+    $if (op == 0xBC) { $ret _wx_ok(a & WX_M32); }
+    $if (op == 0xBD) { $ret _wx_ok(a); }
+    $if (op == 0xBE) { $ret _wx_ok(a & WX_M32); }
+    $if (op == 0xBF) { $ret _wx_ok(a); }
+    $if (op == 0xC0) { $ret _wx_ok(((a & 0xFF) | (0xFFFFFF00 * ((a >&s 7) & 1))) & WX_M32); }
+    $if (op == 0xC1) { $ret _wx_ok(((a & 0xFFFF) | (0xFFFF0000 * ((a >&s 15) & 1))) & WX_M32); }
+    $if (op == 0xC2) { $ret _wx_ok((a & 0xFF) | (0xFFFFFFFFFFFFFF00 * ((a >&s 7) & 1))); }
+    $if (op == 0xC3) { $ret _wx_ok((a & 0xFFFF) | (0xFFFFFFFFFFFF0000 * ((a >&s 15) & 1))); }
+    $if (op == 0xC4) { $ret _wx_ok((a & WX_M32) | (0xFFFFFFFF00000000 * ((a >&s 31) & 1))); }
+    # saturating conversions: 0xFC00 + sub
+    $if (op >= 0xFC00 && op <= 0xFC07) {
+        $var: uint64 k <- op - 0xFC00;
+        $var: float64 d <- 0.0;
+        $if (k == 0 || k == 1 || k == 4 || k == 5) { d <- wx_f32(a) as float64; } $else { d <- wx_f64(a); }
+        $var: uint64 kind <- 0;
+        $if (k == 1 || k == 3) { kind <- 1; }
+        $elif (k == 4 || k == 6) { kind <- 2; }
+        $elif (k == 5 || k == 7) { kind <- 3; }
+        $ret _wx_trunc_int(d, kind, true);
+    }
+    $ret _wx_trap(0xFFFF);
+}
+$export: $all;

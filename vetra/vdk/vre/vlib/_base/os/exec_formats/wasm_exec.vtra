@@ -1,0 +1,705 @@
+$lang: 6;
+# wasm_exec.vtra : a WebAssembly interpreter. Instantiation decodes the module (wasm_decode), builds the memory, tables,
+# globals and a table of block ends, applies the active data and element segments and runs the start function. A call
+# returns the result values (bit patterns, see wasm_numeric) or a trap code.
+#
+# Supported: all of core 2.0 except the vector instructions: control flow with multi value blocks, calls and indirect
+# calls, locals and globals, memory (one memory, 32 bit addresses, at most 1024 pages), tables with reference types,
+# bulk memory and table operations, saturating conversions, sign extension. A module that imports anything, or whose
+# code uses a vector, atomic, exception or tail call opcode, does not instantiate. The module is assumed to validate:
+# types are not checked, only structure.
+# Calls use an explicit call stack (at most 20000 frames deep, trap 8 beyond that), not the native stack.
+# Trap codes: 1 unreachable, 2 out of bounds memory access, 3 integer divide by zero, 4 integer overflow,
+# 5 invalid conversion, 6 indirect call type mismatch, 7 uninitialized element, 8 call stack exhausted,
+# 9 out of bounds table access, 10 unsupported or unresolved, 11 malformed code, 12 unknown function or argument count.
+$import: ./ef_reader;
+$import: ./wasm_decode;
+$import: ./wasm_numeric;
+
+$const: uint64 WX_MAX_PAGES <- 1024;
+$const: uint64 WX_MAX_DEPTH <- 20000;
+$const: uint64 WX_NO_MAX <- 0xFFFFFFFFFFFFFFFF;
+
+$struct: WasmInstance {
+    WasmModule module;
+    $list[uint8] code;
+    $list[uint8] mem;
+    bool has_mem;
+    uint64 mem_max;
+    $list[uint64] globals;
+    $list[uint64] tab;
+    $list[uint64] tab_base;
+    $list[uint64] tab_size;
+    $list[uint64] tab_max;
+    $list[uint8] elem_dropped;
+    $list[uint8] data_dropped;
+    $list[uint64] side_end;
+    $list[uint64] side_else;
+    $list[uint64] side_base;
+    uint64 depth;
+    bool ok;
+    uint64 trap;               # the trap of the start function or of a segment that did not fit
+}
+$struct: WasmResult {
+    bool ok;
+    uint64 trap;
+    $list[uint64] values;
+}
+$struct: _WxFrame {
+    $list[uint64] st;
+    $list[uint64] loc;
+    $list[uint64] lab_target;
+    $list[uint64] lab_height;
+    $list[uint64] lab_arity;
+    $list[uint8] lab_loop;
+    uint64 loc_base;
+    uint64 lab_base;
+    $list[uint64] cs_func;
+    $list[uint64] cs_pc;
+    $list[uint64] cs_loc_base;
+    $list[uint64] cs_lab_base;
+    bool bad;
+}
+
+$fn: _wx_fail(t: uint64) -> WasmResult { $var: $list[uint64] none <- []; $ret WasmResult { ok: false, trap: t, values: none }; }
+$fn: _wx_pop(fr: &mut _WxFrame) -> uint64 {
+    $var: uint64 n <- fr.st.len();
+    $if (n == 0) { fr.bad <- true; $ret 0; }
+    $var: uint64 v <- fr.st[n - 1];
+    fr.st.pop();
+    $ret v;
+}
+$fn: _wx_cut(l: &mut $list[uint64], n: uint64) -> void {
+    $while (l.len() > n) { l.pop(); }
+}
+# skips the immediates of op; false when the opcode is not supported
+$fn: _wx_skip_imm(code: &$list[uint8], rd: &mut ByteReader, op: uint64) -> bool {
+    $if (op == 0x00 || op == 0x01 || op == 0x05 || op == 0x0B || op == 0x0F || op == 0x1A || op == 0x1B || op == 0xD1) { $ret true; }
+    $if (op >= 0x45 && op <= 0xC4) { $ret true; }
+    $if (op >= 0x02 && op <= 0x04) { br_sleb(code, rd, 33); $ret rd.ok; }
+    $if (op == 0x0C || op == 0x0D || op == 0x10 || (op >= 0x20 && op <= 0x26) || op == 0xD2) { br_uleb(code, rd, 32); $ret rd.ok; }
+    $if (op == 0x0E) {
+        $var: uint64 n <- br_uleb(code, rd, 32);
+        $var: uint64 i <- 0;
+        $while (rd.ok && i <= n) { br_uleb(code, rd, 32); i <- i + 1; }
+        $ret rd.ok;
+    }
+    $if (op == 0x11 || (op >= 0x28 && op <= 0x3E)) { br_uleb(code, rd, 32); br_uleb(code, rd, 32); $ret rd.ok; }
+    $if (op == 0x1C) { $var: uint64 n <- br_uleb(code, rd, 32); br_skip(rd, n); $ret rd.ok; }
+    $if (op == 0x3F || op == 0x40 || op == 0xD0) { br_u8(code, rd); $ret rd.ok; }
+    $if (op == 0x41) { br_sleb(code, rd, 32); $ret rd.ok; }
+    $if (op == 0x42) { br_sleb(code, rd, 64); $ret rd.ok; }
+    $if (op == 0x43) { br_skip(rd, 4); $ret rd.ok; }
+    $if (op == 0x44) { br_skip(rd, 8); $ret rd.ok; }
+    $if (op == 0xFC) {
+        $var: uint64 sub <- br_uleb(code, rd, 32);
+        $if (sub <= 7) { $ret rd.ok; }
+        $if (sub == 8) { br_uleb(code, rd, 32); br_u8(code, rd); $ret rd.ok; }
+        $if (sub == 9 || sub == 13 || (sub >= 15 && sub <= 17)) { br_uleb(code, rd, 32); $ret rd.ok; }
+        $if (sub == 10) { br_u8(code, rd); br_u8(code, rd); $ret rd.ok; }
+        $if (sub == 11) { br_u8(code, rd); $ret rd.ok; }
+        $if (sub == 12 || sub == 14) { br_uleb(code, rd, 32); br_uleb(code, rd, 32); $ret rd.ok; }
+        $ret false;
+    }
+    $ret false;
+}
+# records the end (and else) of every block of the function with the given body, in the side tables
+$fn: _wx_scan(inst: &mut WasmInstance, f: uint64) -> bool {
+    $var: uint64 start <- inst.module.codes[f].body_start;
+    $var: uint64 end <- inst.module.codes[f].body_end;
+    $var: uint64 base <- inst.side_end.len();
+    inst.side_base.push(base);
+    $var: uint64 i <- start;
+    $while (i < end) { inst.side_end.push(0); inst.side_else.push(0); i <- i + 1; }
+    $var: $list[uint64] open <- [];
+    $var: $list[uint64] elses <- [];
+    $var: ByteReader rd <- br_at(start, end);
+    $while (rd.ok && rd.pos < end) {
+        $var: uint64 at <- rd.pos;
+        $var: uint64 op <- br_u8(&inst.code, &mut rd) as uint64;
+        $if (!_wx_skip_imm(&inst.code, &mut rd, op)) { $ret false; }
+        $if (op >= 0x02 && op <= 0x04) { open.push(at); elses.push(0); }
+        $elif (op == 0x05) {
+            $if (open.len() == 0) { $ret false; }
+            elses[elses.len() - 1] <- at;
+            inst.side_else[base + open[open.len() - 1] - start] <- at;
+        } $elif (op == 0x0B) {
+            $if (open.len() > 0) {
+                $var: uint64 b <- open[open.len() - 1];
+                inst.side_end[base + b - start] <- at;
+                $var: uint64 e <- elses[elses.len() - 1];
+                $if (e != 0) { inst.side_end[base + e - start] <- at; }
+                open.pop();
+                elses.pop();
+            }
+        }
+    }
+    $ret rd.ok && open.len() == 0;
+}
+# the value of a constant expression
+$fn: _wx_const(inst: &WasmInstance, start: uint64, end: uint64) -> uint64 {
+    $var: $list[uint64] st <- [];
+    $var: ByteReader rd <- br_at(start, end);
+    $while (rd.ok && rd.pos < end) {
+        $var: uint64 op <- br_u8(&inst.code, &mut rd) as uint64;
+        $if (op == 0x0B) { $break; }
+        $if (op == 0x41) { st.push((br_sleb(&inst.code, &mut rd, 32) as uint64) & WX_M32); }
+        $elif (op == 0x42) { st.push(br_sleb(&inst.code, &mut rd, 64) as uint64); }
+        $elif (op == 0x43) { st.push(br_uint(&inst.code, &mut rd, 4, false)); }
+        $elif (op == 0x44) { st.push(br_uint(&inst.code, &mut rd, 8, false)); }
+        $elif (op == 0x23) {
+            $var: uint64 g <- br_uleb(&inst.code, &mut rd, 32);
+            $if (g < inst.globals.len()) { st.push(inst.globals[g]); } $else { st.push(0); }
+        }
+        $elif (op == 0xD0) { br_u8(&inst.code, &mut rd); st.push(0); }
+        $elif (op == 0xD2) { st.push(br_uleb(&inst.code, &mut rd, 32) + 1); }
+        $elif ((op >= 0x6A && op <= 0x6C) || (op >= 0x7C && op <= 0x7E)) {
+            $if (st.len() >= 2) {
+                $var: uint64 b <- st[st.len() - 1];
+                st.pop();
+                $var: uint64 a <- st[st.len() - 1];
+                st.pop();
+                st.push(wx_binary(op, a, b).value);
+            }
+        }
+        $else { $break; }
+    }
+    $if (st.len() == 0) { $ret 0; }
+    $ret st[st.len() - 1];
+}
+$fn: _wx_load(inst: &WasmInstance, ea: uint64, size: uint64) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < size) { v <- v | ((inst.mem[ea + i] as uint64) <&s (8 * i)); i <- i + 1; }
+    $ret v;
+}
+$fn: _wx_store(inst: &mut WasmInstance, ea: uint64, size: uint64, v: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < size) { inst.mem[ea + i] <- ((v >&s (8 * i)) & 255) as uint8; i <- i + 1; }
+}
+$fn: _wx_sx(v: uint64, bits: uint64, width: uint64) -> uint64 {
+    $var: uint64 m <- (1 <&s bits) - 1;
+    $var: uint64 x <- v & m;
+    $if (((x >&s (bits - 1)) & 1) == 1) { x <- x | ((_wx_mask(width) <&s bits) & _wx_mask(width)); }
+    $ret x;
+}
+$fn: _wx_grow_mem(inst: &mut WasmInstance, n: uint64) -> uint64 {
+    $var: uint64 cur <- inst.mem.len() // 65536;
+    $var: uint64 limit <- WX_MAX_PAGES;
+    $if (inst.mem_max < limit) { limit <- inst.mem_max; }
+    $if (n > limit || cur + n > limit) { $ret WX_M32; }
+    $var: uint64 add <- n * 65536;
+    $var: uint64 i <- 0;
+    $while (i < add) { inst.mem.push(0); i <- i + 1; }
+    $ret cur;
+}
+$fn: _wx_grow_table(inst: &mut WasmInstance, t: uint64, n: uint64, init: uint64) -> uint64 {
+    $var: uint64 cur <- inst.tab_size[t];
+    $if (n > 10000000 || cur + n > inst.tab_max[t] || cur + n > 10000000) { $ret WX_M32; }
+    $var: $list[uint64] out <- [];
+    $var: uint64 k <- 0;
+    $var: uint64 nt <- inst.tab_base.len();
+    $while (k < nt) {
+        $var: uint64 b <- inst.tab_base[k];
+        $var: uint64 s <- inst.tab_size[k];
+        inst.tab_base[k] <- out.len();
+        $var: uint64 j <- 0;
+        $while (j < s) { out.push(inst.tab[b + j]); j <- j + 1; }
+        $if (k == t) {
+            j <- 0;
+            $while (j < n) { out.push(init); j <- j + 1; }
+            inst.tab_size[k] <- s + n;
+        }
+        k <- k + 1;
+    }
+    inst.tab <- out;
+    $ret cur;
+}
+$fn: _wx_elem_value(inst: &WasmInstance, e: uint64, i: uint64) -> uint64 {
+    $if (inst.module.elems[e].uses_exprs) {
+        $ret _wx_const(inst, inst.module.elems[e].exprs[2 * i], inst.module.elems[e].exprs[2 * i + 1]);
+    }
+    $ret inst.module.elems[e].funcs[i] + 1;
+}
+$fn: _wx_elem_len(inst: &WasmInstance, e: uint64) -> uint64 {
+    $if (inst.elem_dropped[e] == 1) { $ret 0; }
+    $if (inst.module.elems[e].uses_exprs) { $ret inst.module.elems[e].exprs.len() // 2; }
+    $ret inst.module.elems[e].funcs.len();
+}
+$fn: _wx_blocktype(inst: &WasmInstance, bt: int64, which: uint64) -> uint64 {
+    # which 0 parameters, 1 results
+    $if (bt == -64) { $ret 0; }
+    $if (bt < 0) { $if (which == 1) { $ret 1; } $ret 0; }
+    $var: uint64 t <- bt as uint64;
+    $if (t >= inst.module.types.len()) { $ret 0; }
+    $if (which == 0) { $ret inst.module.types[t].params.len(); }
+    $ret inst.module.types[t].results.len();
+}
+$fn: _wx_push_label(fr: &mut _WxFrame, target: uint64, height: uint64, arity: uint64, is_loop: bool) -> void {
+    fr.lab_target.push(target);
+    fr.lab_height.push(height);
+    fr.lab_arity.push(arity);
+    $if (is_loop) { fr.lab_loop.push(1); } $else { fr.lab_loop.push(0); }
+}
+# branches to the label l deep; returns the new pc
+$fn: _wx_branch(fr: &mut _WxFrame, l: uint64) -> uint64 {
+    $var: uint64 n <- fr.lab_target.len();
+    $if (l >= n - fr.lab_base) { fr.bad <- true; $ret 0; }
+    $var: uint64 idx <- n - 1 - l;
+    $var: uint64 arity <- fr.lab_arity[idx];
+    $var: uint64 height <- fr.lab_height[idx];
+    $var: uint64 target <- fr.lab_target[idx];
+    $var: bool is_loop <- fr.lab_loop[idx] == 1;
+    $if (fr.st.len() < arity + height) { fr.bad <- true; $ret 0; }
+    $var: $list[uint64] keep <- [];
+    $var: uint64 top <- fr.st.len();
+    $var: uint64 i <- top - arity;
+    $while (i < top) { keep.push(fr.st[i]); i <- i + 1; }
+    _wx_cut(&mut fr.st, height);
+    i <- 0;
+    $while (i < arity) { fr.st.push(keep[i]); i <- i + 1; }
+    $var: uint64 keep_labels <- idx;
+    $if (is_loop) { keep_labels <- idx + 1; }
+    $while (fr.lab_target.len() > keep_labels) {
+        fr.lab_target.pop(); fr.lab_height.pop(); fr.lab_arity.pop(); fr.lab_loop.pop();
+    }
+    $ret target;
+}
+$fn: _wx_find_type_same(inst: &WasmInstance, a: uint64, b: uint64) -> bool {
+    $if (a == b) { $ret true; }
+    $var: uint64 i <- 0;
+    $if (inst.module.types[a].params.len() != inst.module.types[b].params.len() || inst.module.types[a].results.len() != inst.module.types[b].results.len()) { $ret false; }
+    $while (i < inst.module.types[a].params.len()) {
+        $if (inst.module.types[a].params[i] != inst.module.types[b].params[i]) { $ret false; }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < inst.module.types[a].results.len()) {
+        $if (inst.module.types[a].results[i] != inst.module.types[b].results[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: _wx_is_unary(op: uint64) -> bool {
+    $ret op == 0x45 || op == 0x50 || (op >= 0x67 && op <= 0x69) || (op >= 0x79 && op <= 0x7B) || (op >= 0x8B && op <= 0x91)
+        || (op >= 0x99 && op <= 0x9F) || (op >= 0xA7 && op <= 0xC4);
+}
+# the effective address of an access of size bytes, or WX_NO_MAX when it is out of bounds
+$fn: _wx_ea(inst: &WasmInstance, base: uint64, off: uint64, size: uint64) -> uint64 {
+    $var: uint64 ea <- (base & WX_M32) + off;
+    $if (ea + size > inst.mem.len()) { $ret WX_NO_MAX; }
+    $ret ea;
+}
+$fn: _wx_call_args(fr: &mut _WxFrame, n: uint64) -> $list[uint64] {
+    $var: $list[uint64] a <- [];
+    $if (fr.st.len() < n) { fr.bad <- true; $ret a; }
+    $var: uint64 i <- fr.st.len() - n;
+    $while (i < fr.st.len()) { a.push(fr.st[i]); i <- i + 1; }
+    _wx_cut(&mut fr.st, fr.st.len() - n);
+    $ret a;
+}
+$fn: _wx_exec_fc(inst: &mut WasmInstance, fr: &mut _WxFrame, rd: &mut ByteReader) -> uint64 {
+    $var: uint64 trap <- 0;
+    $var: uint64 i <- 0;
+            $var: uint64 sub <- br_uleb(&inst.code, rd, 32);
+            $if (sub <= 7) {
+                $var: WxOut o <- wx_unary(0xFC00 + sub, _wx_pop(fr));
+                fr.st.push(o.value);
+            } $elif (sub == 8) {
+                $var: uint64 seg <- br_uleb(&inst.code, rd, 32);
+                br_u8(&inst.code, rd);
+                $var: uint64 n <- _wx_pop(fr) & WX_M32;
+                $var: uint64 s <- _wx_pop(fr) & WX_M32;
+                $var: uint64 d <- _wx_pop(fr) & WX_M32;
+                $var: uint64 seglen <- 0;
+                $if (seg < inst.module.datas.len() && inst.data_dropped[seg] == 0) { seglen <- inst.module.datas[seg].data_end - inst.module.datas[seg].data_start; }
+                $if (s + n > seglen || d + n > inst.mem.len()) { trap <- 2; }
+                $else {
+                    i <- 0;
+                    $while (i < n) { inst.mem[d + i] <- inst.code[inst.module.datas[seg].data_start + s + i]; i <- i + 1; }
+                }
+            } $elif (sub == 9) {
+                $var: uint64 seg <- br_uleb(&inst.code, rd, 32);
+                $if (seg < inst.data_dropped.len()) { inst.data_dropped[seg] <- 1; }
+            } $elif (sub == 10) {
+                br_u8(&inst.code, rd); br_u8(&inst.code, rd);
+                $var: uint64 n <- _wx_pop(fr) & WX_M32;
+                $var: uint64 s <- _wx_pop(fr) & WX_M32;
+                $var: uint64 d <- _wx_pop(fr) & WX_M32;
+                $if (s + n > inst.mem.len() || d + n > inst.mem.len()) { trap <- 2; }
+                $elif (d <= s) {
+                    i <- 0;
+                    $while (i < n) { inst.mem[d + i] <- inst.mem[s + i]; i <- i + 1; }
+                } $else {
+                    i <- n;
+                    $while (i > 0) { i <- i - 1; inst.mem[d + i] <- inst.mem[s + i]; }
+                }
+            } $elif (sub == 11) {
+                br_u8(&inst.code, rd);
+                $var: uint64 n <- _wx_pop(fr) & WX_M32;
+                $var: uint64 v <- _wx_pop(fr) & 255;
+                $var: uint64 d <- _wx_pop(fr) & WX_M32;
+                $if (d + n > inst.mem.len()) { trap <- 2; }
+                $else { i <- 0; $while (i < n) { inst.mem[d + i] <- v as uint8; i <- i + 1; } }
+            } $elif (sub == 12) {
+                $var: uint64 seg <- br_uleb(&inst.code, rd, 32);
+                $var: uint64 tb <- br_uleb(&inst.code, rd, 32);
+                $var: uint64 n <- _wx_pop(fr) & WX_M32;
+                $var: uint64 s <- _wx_pop(fr) & WX_M32;
+                $var: uint64 d <- _wx_pop(fr) & WX_M32;
+                $if (seg >= inst.module.elems.len() || tb >= inst.tab_size.len()) { $ret 11; }
+                $if (s + n > _wx_elem_len(inst, seg) || d + n > inst.tab_size[tb]) { trap <- 9; }
+                $else {
+                    i <- 0;
+                    $while (i < n) { inst.tab[inst.tab_base[tb] + d + i] <- _wx_elem_value(inst, seg, s + i); i <- i + 1; }
+                }
+            } $elif (sub == 13) {
+                $var: uint64 seg <- br_uleb(&inst.code, rd, 32);
+                $if (seg < inst.elem_dropped.len()) { inst.elem_dropped[seg] <- 1; }
+            } $elif (sub == 14) {
+                $var: uint64 dt <- br_uleb(&inst.code, rd, 32);
+                $var: uint64 st <- br_uleb(&inst.code, rd, 32);
+                $var: uint64 n <- _wx_pop(fr) & WX_M32;
+                $var: uint64 s <- _wx_pop(fr) & WX_M32;
+                $var: uint64 d <- _wx_pop(fr) & WX_M32;
+                $if (dt >= inst.tab_size.len() || st >= inst.tab_size.len()) { $ret 11; }
+                $if (s + n > inst.tab_size[st] || d + n > inst.tab_size[dt]) { trap <- 9; }
+                $elif (d <= s) {
+                    i <- 0;
+                    $while (i < n) { inst.tab[inst.tab_base[dt] + d + i] <- inst.tab[inst.tab_base[st] + s + i]; i <- i + 1; }
+                } $else {
+                    i <- n;
+                    $while (i > 0) { i <- i - 1; inst.tab[inst.tab_base[dt] + d + i] <- inst.tab[inst.tab_base[st] + s + i]; }
+                }
+            } $elif (sub == 15) {
+                $var: uint64 tb <- br_uleb(&inst.code, rd, 32);
+                $var: uint64 n <- _wx_pop(fr) & WX_M32;
+                $var: uint64 init <- _wx_pop(fr);
+                $if (tb >= inst.tab_size.len()) { $ret 11; }
+                fr.st.push(_wx_grow_table(inst, tb, n, init));
+            } $elif (sub == 16) {
+                $var: uint64 tb <- br_uleb(&inst.code, rd, 32);
+                $if (tb >= inst.tab_size.len()) { $ret 11; }
+                fr.st.push(inst.tab_size[tb]);
+            } $elif (sub == 17) {
+                $var: uint64 tb <- br_uleb(&inst.code, rd, 32);
+                $var: uint64 n <- _wx_pop(fr) & WX_M32;
+                $var: uint64 v <- _wx_pop(fr);
+                $var: uint64 d <- _wx_pop(fr) & WX_M32;
+                $if (tb >= inst.tab_size.len()) { $ret 11; }
+                $if (d + n > inst.tab_size[tb]) { trap <- 9; }
+                $else { i <- 0; $while (i < n) { inst.tab[inst.tab_base[tb] + d + i] <- v; i <- i + 1; } }
+            } $else { trap <- 10; }
+        
+    $ret trap;
+}
+$fn: _wx_exec_mem(inst: &mut WasmInstance, fr: &mut _WxFrame, rd: &mut ByteReader, op: uint64) -> uint64 {
+    $var: uint64 trap <- 0;
+    $var: uint64 i <- 0;
+            br_uleb(&inst.code, rd, 32);
+            $var: uint64 off <- br_uleb(&inst.code, rd, 32);
+            $var: uint64 size <- 4;
+            $var: uint64 width <- 32;
+            $var: bool signed <- false;
+            $if (op == 0x29 || op == 0x2B || op == 0x37 || op == 0x39) { size <- 8; }
+            $if (op == 0x2C || op == 0x2D || op == 0x30 || op == 0x31 || op == 0x3A || op == 0x3C) { size <- 1; }
+            $if (op == 0x2E || op == 0x2F || op == 0x32 || op == 0x33 || op == 0x3B || op == 0x3D) { size <- 2; }
+            $if (op >= 0x30 && op <= 0x35) { width <- 64; }
+            $if (op == 0x29 || op == 0x2B) { width <- 64; }
+            $if (op == 0x2C || op == 0x2E || op == 0x30 || op == 0x32 || op == 0x34) { signed <- true; }
+            $if (op <= 0x35) {
+                $var: uint64 ea <- _wx_ea(inst, _wx_pop(fr), off, size);
+                $if (ea == WX_NO_MAX) { trap <- 2; }
+                $else {
+                    $var: uint64 v <- _wx_load(inst, ea, size);
+                    $if (signed) { v <- _wx_sx(v, 8 * size, width); }
+                    fr.st.push(v);
+                }
+            } $else {
+                $var: uint64 v <- _wx_pop(fr);
+                $var: uint64 ea <- _wx_ea(inst, _wx_pop(fr), off, size);
+                $if (ea == WX_NO_MAX) { trap <- 2; } $else { _wx_store(inst, ea, size, v); }
+            }
+        
+    $ret trap;
+}
+$fn: _wx_exec_table(inst: &mut WasmInstance, fr: &mut _WxFrame, rd: &mut ByteReader, op: uint64) -> uint64 {
+    $var: uint64 trap <- 0;
+    $var: uint64 i <- 0;
+            $var: uint64 tb <- br_uleb(&inst.code, rd, 32);
+            $var: uint64 v <- 0;
+            $if (op == 0x26) { v <- _wx_pop(fr); }
+            $var: uint64 ix <- _wx_pop(fr) & WX_M32;
+            $if (tb >= inst.tab_size.len() || ix >= inst.tab_size[tb]) { trap <- 9; }
+            $elif (op == 0x25) { fr.st.push(inst.tab[inst.tab_base[tb] + ix]); }
+            $else { inst.tab[inst.tab_base[tb] + ix] <- v; }
+        
+    $ret trap;
+}
+# moves the np arguments from the stack into new locals, adds the zeroed locals and opens the function label
+$fn: _wx_enter(inst: &WasmInstance, fr: &mut _WxFrame, g: uint64) -> void {
+    $var: uint64 ty <- inst.module.funcs[g];
+    $var: uint64 np <- inst.module.types[ty].params.len();
+    $var: uint64 nr <- inst.module.types[ty].results.len();
+    fr.loc_base <- fr.loc.len();
+    $var: uint64 i <- fr.st.len() - np;
+    $while (i < fr.st.len()) { fr.loc.push(fr.st[i]); i <- i + 1; }
+    _wx_cut(&mut fr.st, fr.st.len() - np);
+    i <- 0;
+    $while (i < inst.module.codes[g].local_counts.len()) {
+        $var: uint64 c <- inst.module.codes[g].local_counts[i];
+        $var: uint64 k <- 0;
+        $while (k < c) { fr.loc.push(0); k <- k + 1; }
+        i <- i + 1;
+    }
+    fr.lab_base <- fr.lab_target.len();
+    _wx_push_label(fr, inst.module.codes[g].body_end, fr.st.len(), nr, false);
+}
+$fn: _wx_run(inst: &mut WasmInstance, f: uint64, args: &$list[uint64]) -> WasmResult {
+    $if (f >= inst.module.funcs.len()) { $ret _wx_fail(10); }
+    $var: uint64 ty <- inst.module.funcs[f];
+    $var: uint64 np <- inst.module.types[ty].params.len();
+    $var: uint64 nr <- inst.module.types[ty].results.len();
+    $if (args.len() != np) { $ret _wx_fail(12); }
+    $var: _WxFrame fr <- _WxFrame { st: [], loc: [], lab_target: [], lab_height: [], lab_arity: [], lab_loop: [], loc_base: 0, lab_base: 0,
+        cs_func: [], cs_pc: [], cs_loc_base: [], cs_lab_base: [], bad: false };
+    $var: uint64 i <- 0;
+    $while (i < np) { fr.st.push(args[i]); i <- i + 1; }
+    $var: uint64 cur <- f;
+    _wx_enter(inst, &mut fr, cur);
+    $var: uint64 start <- inst.module.codes[cur].body_start;
+    $var: uint64 end <- inst.module.codes[cur].body_end;
+    $var: uint64 base <- inst.side_base[cur];
+    $var: ByteReader rd <- br_at(start, end);
+    $var: uint64 trap <- 0;
+    $while (trap == 0) {
+        $if (fr.bad || rd.pos >= end) { trap <- 11; $break; }
+        $var: uint64 at <- rd.pos;
+        $var: uint64 op <- br_u8(&inst.code, &mut rd) as uint64;
+        $if (op >= 0x45 && op <= 0xC4) {
+            $if (_wx_is_unary(op)) {
+                $var: uint64 a <- _wx_pop(&mut fr);
+                $var: WxOut o <- wx_unary(op, a);
+                $if (o.trap != 0) { trap <- o.trap; } $else { fr.st.push(o.value); }
+            } $else {
+                $var: uint64 b <- _wx_pop(&mut fr);
+                $var: uint64 a <- _wx_pop(&mut fr);
+                $var: WxOut o <- wx_binary(op, a, b);
+                $if (o.trap != 0) { trap <- o.trap; } $else { fr.st.push(o.value); }
+            }
+        } $elif (op >= 0x20 && op <= 0x22) {
+            $var: uint64 x <- br_uleb(&inst.code, &mut rd, 32);
+            $if (x >= fr.loc.len() - fr.loc_base) { trap <- 11; }
+            $elif (op == 0x20) { fr.st.push(fr.loc[fr.loc_base + x]); }
+            $elif (op == 0x21) { fr.loc[fr.loc_base + x] <- _wx_pop(&mut fr); }
+            $else {
+                $var: uint64 v <- _wx_pop(&mut fr);
+                fr.loc[fr.loc_base + x] <- v;
+                fr.st.push(v);
+            }
+        } $elif (op == 0x41) { fr.st.push((br_sleb(&inst.code, &mut rd, 32) as uint64) & WX_M32); }
+        $elif (op == 0x42) { fr.st.push(br_sleb(&inst.code, &mut rd, 64) as uint64); }
+        $elif (op == 0x43) { fr.st.push(br_uint(&inst.code, &mut rd, 4, false)); }
+        $elif (op == 0x44) { fr.st.push(br_uint(&inst.code, &mut rd, 8, false)); }
+        $elif (op == 0x0B) {
+            $if (fr.lab_target.len() <= fr.lab_base) { trap <- 11; $break; }
+            fr.lab_target.pop(); fr.lab_height.pop(); fr.lab_arity.pop(); fr.lab_loop.pop();
+        } $elif (op >= 0x02 && op <= 0x04) {
+            $var: int64 bt <- br_sleb(&inst.code, &mut rd, 33);
+            $var: uint64 bp <- _wx_blocktype(inst, bt, 0);
+            $var: uint64 bres <- _wx_blocktype(inst, bt, 1);
+            $var: uint64 endpc <- inst.side_end[base + at - start];
+            $var: uint64 c <- 1;
+            $if (op == 0x04) { c <- _wx_pop(&mut fr) & WX_M32; }
+            $if (fr.st.len() < bp) { trap <- 11; $break; }
+            $var: uint64 h <- fr.st.len() - bp;
+            $if (op == 0x03) { _wx_push_label(&mut fr, rd.pos, h, bp, true); }
+            $else { _wx_push_label(&mut fr, endpc + 1, h, bres, false); }
+            $if (op == 0x04 && c == 0) {
+                $var: uint64 el <- inst.side_else[base + at - start];
+                $if (el != 0) { rd.pos <- el + 1; } $else { rd.pos <- endpc; }
+            }
+        } $elif (op == 0x05) { rd.pos <- inst.side_end[base + at - start]; }
+        $elif (op == 0x0C || op == 0x0D) {
+            $var: uint64 l <- br_uleb(&inst.code, &mut rd, 32);
+            $var: uint64 c <- 1;
+            $if (op == 0x0D) { c <- _wx_pop(&mut fr) & WX_M32; }
+            $if (c != 0) { rd.pos <- _wx_branch(&mut fr, l); }
+        } $elif (op == 0x0E) {
+            $var: uint64 n <- br_uleb(&inst.code, &mut rd, 32);
+            $var: $list[uint64] targets <- [];
+            $var: uint64 k <- 0;
+            $while (rd.ok && k <= n) { targets.push(br_uleb(&inst.code, &mut rd, 32)); k <- k + 1; }
+            $var: uint64 ix <- _wx_pop(&mut fr) & WX_M32;
+            $var: uint64 l <- targets[n];
+            $if (ix < n) { l <- targets[ix]; }
+            rd.pos <- _wx_branch(&mut fr, l);
+        } $elif (op == 0x0F) { rd.pos <- _wx_branch(&mut fr, fr.lab_target.len() - fr.lab_base - 1); }
+        $elif (op == 0x10 || op == 0x11) {
+            $var: uint64 g <- 0;
+            $if (op == 0x10) { g <- br_uleb(&inst.code, &mut rd, 32); }
+            $else {
+                $var: uint64 ti <- br_uleb(&inst.code, &mut rd, 32);
+                $var: uint64 tb <- br_uleb(&inst.code, &mut rd, 32);
+                $var: uint64 ix <- _wx_pop(&mut fr) & WX_M32;
+                $if (tb >= inst.tab_size.len() || ix >= inst.tab_size[tb]) { trap <- 9; $break; }
+                $var: uint64 v <- inst.tab[inst.tab_base[tb] + ix];
+                $if (v == 0) { trap <- 7; $break; }
+                g <- v - 1;
+                $if (g >= inst.module.funcs.len()) { trap <- 10; $break; }
+                $if (ti >= inst.module.types.len() || !_wx_find_type_same(inst, inst.module.funcs[g], ti)) { trap <- 6; $break; }
+            }
+            $if (g >= inst.module.funcs.len()) { trap <- 10; $break; }
+            $if (fr.cs_func.len() >= WX_MAX_DEPTH) { trap <- 8; $break; }
+            $if (fr.st.len() < inst.module.types[inst.module.funcs[g]].params.len()) { trap <- 11; $break; }
+            fr.cs_func.push(cur); fr.cs_pc.push(rd.pos); fr.cs_loc_base.push(fr.loc_base); fr.cs_lab_base.push(fr.lab_base);
+            cur <- g;
+            _wx_enter(inst, &mut fr, cur);
+            start <- inst.module.codes[cur].body_start;
+            end <- inst.module.codes[cur].body_end;
+            base <- inst.side_base[cur];
+            rd <- br_at(start, end);
+        } $elif (op == 0x1A) { _wx_pop(&mut fr); }
+        $elif (op == 0x1B || op == 0x1C) {
+            $if (op == 0x1C) { $var: uint64 n <- br_uleb(&inst.code, &mut rd, 32); br_skip(&mut rd, n); }
+            $var: uint64 c <- _wx_pop(&mut fr) & WX_M32;
+            $var: uint64 b <- _wx_pop(&mut fr);
+            $var: uint64 a <- _wx_pop(&mut fr);
+            $if (c != 0) { fr.st.push(a); } $else { fr.st.push(b); }
+        } $elif (op == 0x23 || op == 0x24) {
+            $var: uint64 x <- br_uleb(&inst.code, &mut rd, 32);
+            $if (x >= inst.globals.len()) { trap <- 11; }
+            $elif (op == 0x23) { fr.st.push(inst.globals[x]); }
+            $else { inst.globals[x] <- _wx_pop(&mut fr); }
+        } $elif (op == 0x25 || op == 0x26) { trap <- _wx_exec_table(inst, &mut fr, &mut rd, op); } $elif (op >= 0x28 && op <= 0x3E) { trap <- _wx_exec_mem(inst, &mut fr, &mut rd, op); } $elif (op == 0x3F) { br_u8(&inst.code, &mut rd); fr.st.push(inst.mem.len() // 65536); }
+        $elif (op == 0x40) { br_u8(&inst.code, &mut rd); fr.st.push(_wx_grow_mem(inst, _wx_pop(&mut fr) & WX_M32)); }
+        $elif (op == 0xD0) { br_u8(&inst.code, &mut rd); fr.st.push(0); }
+        $elif (op == 0xD1) { $var: uint64 v <- _wx_pop(&mut fr); $if (v == 0) { fr.st.push(1); } $else { fr.st.push(0); } }
+        $elif (op == 0xD2) { fr.st.push(br_uleb(&inst.code, &mut rd, 32) + 1); }
+        $elif (op == 0x00) { trap <- 1; }
+        $elif (op == 0x01) { }
+        $elif (op == 0xFC) { trap <- _wx_exec_fc(inst, &mut fr, &mut rd); } $else { trap <- 10; }
+
+        $if (trap == 0 && fr.lab_target.len() == fr.lab_base) {
+            _wx_cut(&mut fr.loc, fr.loc_base);
+            $if (fr.cs_func.len() == 0) { $break; }
+            $var: uint64 k <- fr.cs_func.len() - 1;
+            cur <- fr.cs_func[k];
+            $var: uint64 rpc <- fr.cs_pc[k];
+            fr.loc_base <- fr.cs_loc_base[k];
+            fr.lab_base <- fr.cs_lab_base[k];
+            fr.cs_func.pop(); fr.cs_pc.pop(); fr.cs_loc_base.pop(); fr.cs_lab_base.pop();
+            start <- inst.module.codes[cur].body_start;
+            end <- inst.module.codes[cur].body_end;
+            base <- inst.side_base[cur];
+            rd <- br_at(rpc, end);
+        }
+    }
+    $if (trap != 0) { $ret _wx_fail(trap); }
+    $if (!rd.ok || fr.bad || fr.st.len() < nr) { $ret _wx_fail(11); }
+    $var: $list[uint64] out <- [];
+    i <- fr.st.len() - nr;
+    $while (i < fr.st.len()) { out.push(fr.st[i]); i <- i + 1; }
+    $ret WasmResult { ok: true, trap: 0, values: out };
+}
+$fn: wasm_call(inst: &mut WasmInstance, func: uint64, args: &$list[uint64]) -> WasmResult { $ret _wx_run(inst, func, args); }
+# the index of the export with this name and kind (0 function), or -1
+$fn: wasm_find_export(inst: &WasmInstance, name: &$list[uint8], kind: uint8) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < inst.module.exports.len()) {
+        $if (inst.module.exports[i].kind == kind && inst.module.exports[i].name.len() == name.len()) {
+            $var: bool same <- true;
+            $var: uint64 k <- 0;
+            $while (same && k < name.len()) { same <- inst.module.exports[i].name[k] == name[k]; k <- k + 1; }
+            $if (same) { $ret inst.module.exports[i].index as int64; }
+        }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+$fn: wasm_call_export(inst: &mut WasmInstance, name: &$list[uint8], args: &$list[uint64]) -> WasmResult {
+    $var: int64 f <- wasm_find_export(inst, name, 0);
+    $if (f < 0) { $ret _wx_fail(12); }
+    $ret _wx_run(inst, f as uint64, args);
+}
+$fn: _wx_instance_fail(inst: &mut WasmInstance, t: uint64) -> void { inst.ok <- false; inst.trap <- t; }
+# ok is false when the module is not well formed (trap 0), uses what is not supported (10) or a segment or the start
+# function traps (the trap code)
+$fn: wasm_instantiate(code: &$list[uint8]) -> WasmInstance {
+    $var: WasmModule m <- wasm_decode(code);
+    $var: $list[uint8] copy <- [];
+    $var: uint64 i <- 0;
+    $while (i < code.len()) { copy.push(code[i]); i <- i + 1; }
+    $var: WasmInstance inst <- WasmInstance { module: m, code: copy, mem: [], has_mem: false, mem_max: WX_MAX_PAGES, globals: [], tab: [], tab_base: [],
+        tab_size: [], tab_max: [], elem_dropped: [], data_dropped: [], side_end: [], side_else: [], side_base: [], depth: 0, ok: false, trap: 0 };
+    $if (!inst.module.ok) { $ret inst; }
+    $if (inst.module.imports.len() > 0) { inst.trap <- 10; $ret inst; }
+    i <- 0;
+    $while (i < inst.module.codes.len()) {
+        $if (!_wx_scan(&mut inst, i)) { inst.trap <- 10; $ret inst; }
+        i <- i + 1;
+    }
+    $if (inst.module.memories.len() > 0) {
+        inst.has_mem <- true;
+        $if (inst.module.memories[0].min > WX_MAX_PAGES || inst.module.memories[0].is64) { inst.trap <- 10; $ret inst; }
+        $if (inst.module.memories[0].has_max) { inst.mem_max <- inst.module.memories[0].max; }
+        $var: uint64 bytes <- inst.module.memories[0].min * 65536;
+        i <- 0;
+        $while (i < bytes) { inst.mem.push(0); i <- i + 1; }
+    }
+    i <- 0;
+    $while (i < inst.module.globals.len()) {
+        $var: uint64 v <- _wx_const(&inst, inst.module.globals[i].init_start, inst.module.globals[i].init_end);
+        inst.globals.push(v);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < inst.module.tables.len()) {
+        $var: uint64 mn <- inst.module.tables[i].limits.min;
+        $if (mn > 10000000) { inst.trap <- 10; $ret inst; }
+        inst.tab_base.push(inst.tab.len());
+        inst.tab_size.push(mn);
+        $if (inst.module.tables[i].limits.has_max) { inst.tab_max.push(inst.module.tables[i].limits.max); } $else { inst.tab_max.push(WX_NO_MAX); }
+        $var: uint64 k <- 0;
+        $while (k < mn) { inst.tab.push(0); k <- k + 1; }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < inst.module.elems.len()) { inst.elem_dropped.push(0); i <- i + 1; }
+    i <- 0;
+    $while (i < inst.module.datas.len()) { inst.data_dropped.push(0); i <- i + 1; }
+    i <- 0;
+    $while (i < inst.module.elems.len()) {
+        $var: uint8 mode <- inst.module.elems[i].mode;
+        $if (mode == 0) {
+            $var: uint64 tb <- inst.module.elems[i].table;
+            $var: uint64 off <- _wx_const(&inst, inst.module.elems[i].off_start, inst.module.elems[i].off_end) & WX_M32;
+            $var: uint64 n <- _wx_elem_len(&inst, i);
+            $if (tb >= inst.tab_size.len() || off + n > inst.tab_size[tb]) { inst.trap <- 9; $ret inst; }
+            $var: uint64 k <- 0;
+            $while (k < n) { inst.tab[inst.tab_base[tb] + off + k] <- _wx_elem_value(&inst, i, k); k <- k + 1; }
+        }
+        $if (mode != 1) { inst.elem_dropped[i] <- 1; }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < inst.module.datas.len()) {
+        $if (inst.module.datas[i].mode == 0) {
+            $var: uint64 off <- _wx_const(&inst, inst.module.datas[i].off_start, inst.module.datas[i].off_end) & WX_M32;
+            $var: uint64 n <- inst.module.datas[i].data_end - inst.module.datas[i].data_start;
+            $if (!inst.has_mem || off + n > inst.mem.len()) { inst.trap <- 2; $ret inst; }
+            $var: uint64 k <- 0;
+            $while (k < n) { inst.mem[off + k] <- inst.code[inst.module.datas[i].data_start + k]; k <- k + 1; }
+            inst.data_dropped[i] <- 1;
+        }
+        i <- i + 1;
+    }
+    $if (inst.module.has_start) {
+        $var: $list[uint64] none <- [];
+        $var: WasmResult r <- _wx_run(&mut inst, inst.module.start, &none);
+        $if (!r.ok) { inst.trap <- r.trap; $ret inst; }
+    }
+    inst.ok <- true;
+    $ret inst;
+}
+$export: $all;

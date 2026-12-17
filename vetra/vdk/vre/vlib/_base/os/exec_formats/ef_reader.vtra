@@ -1,0 +1,138 @@
+$lang: 6;
+# ef_reader.vtra : the bounded byte reader that the executable format parsers share. Reading past the end, or an
+# over long or out of range LEB128 number, clears ok and returns 0; once ok is clear every later read returns 0.
+
+$struct: ByteReader {
+    uint64 pos;
+    uint64 end;
+    bool ok;
+}
+$fn: br_new(n: uint64) -> ByteReader { $ret ByteReader { pos: 0, end: n, ok: true }; }
+$fn: br_at(pos: uint64, end: uint64) -> ByteReader { $ret ByteReader { pos: pos, end: end, ok: pos <= end }; }
+$fn: br_left(r: &ByteReader) -> uint64 {
+    $if (!r.ok || r.pos > r.end) { $ret 0; }
+    $ret r.end - r.pos;
+}
+$fn: br_u8(data: &$list[uint8], r: &mut ByteReader) -> uint8 {
+    $if (!r.ok || r.pos >= r.end || r.pos >= data.len()) { r.ok <- false; $ret 0; }
+    $var: uint8 v <- data[r.pos];
+    r.pos <- r.pos + 1;
+    $ret v;
+}
+# an unsigned integer of size bytes (1..8)
+$fn: br_uint(data: &$list[uint8], r: &mut ByteReader, size: uint64, big: bool) -> uint64 {
+    $if (!r.ok || r.pos > r.end || size > r.end - r.pos || r.pos + size > data.len()) { r.ok <- false; $ret 0; }
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < size) {
+        $var: uint64 b <- data[r.pos + i] as uint64;
+        $var: uint64 shift <- 8 * i;
+        $if (big) { shift <- 8 * (size - 1 - i); }
+        v <- v | (b <&s shift);
+        i <- i + 1;
+    }
+    r.pos <- r.pos + size;
+    $ret v;
+}
+$fn: br_u16(data: &$list[uint8], r: &mut ByteReader) -> uint64 { $ret br_uint(data, r, 2, false); }
+$fn: br_u32(data: &$list[uint8], r: &mut ByteReader) -> uint64 { $ret br_uint(data, r, 4, false); }
+$fn: br_u64(data: &$list[uint8], r: &mut ByteReader) -> uint64 { $ret br_uint(data, r, 8, false); }
+$fn: br_skip(r: &mut ByteReader, n: uint64) -> void {
+    $if (!r.ok || r.pos > r.end || n > r.end - r.pos) { r.ok <- false; $ret; }
+    r.pos <- r.pos + n;
+}
+$fn: br_bytes(data: &$list[uint8], r: &mut ByteReader, n: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $if (!r.ok || r.pos > r.end || n > r.end - r.pos || r.pos + n > data.len()) { r.ok <- false; $ret out; }
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(data[r.pos + i]); i <- i + 1; }
+    r.pos <- r.pos + n;
+    $ret out;
+}
+# a NUL terminated string; the NUL is consumed and not returned
+$fn: br_cstr(data: &$list[uint8], r: &mut ByteReader) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $while (true) {
+        $if (!r.ok || r.pos >= r.end || r.pos >= data.len()) { r.ok <- false; $ret out; }
+        $var: uint8 c <- data[r.pos];
+        r.pos <- r.pos + 1;
+        $if (c == 0) { $ret out; }
+        out.push(c);
+    }
+    $ret out;
+}
+# an unsigned LEB128 number of at most maxbits bits
+$fn: br_uleb(data: &$list[uint8], r: &mut ByteReader, maxbits: uint64) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 shift <- 0;
+    $while (true) {
+        $var: uint8 b <- br_u8(data, r);
+        $if (!r.ok) { $ret 0; }
+        $var: uint64 low <- (b & 0x7F) as uint64;
+        $if (shift >= 64) { r.ok <- false; $ret 0; }
+        $if (shift + 7 > maxbits && (low >&s (maxbits - shift)) != 0) { r.ok <- false; $ret 0; }
+        v <- v | (low <&s shift);
+        $if ((b & 0x80) == 0) { $ret v; }
+        shift <- shift + 7;
+        $if (shift >= maxbits) { r.ok <- false; $ret 0; }
+    }
+    $ret v;
+}
+# a signed LEB128 number of at most maxbits bits
+$fn: br_sleb(data: &$list[uint8], r: &mut ByteReader, maxbits: uint64) -> int64 {
+    $var: uint64 v <- 0;
+    $var: uint64 shift <- 0;
+    $while (true) {
+        $var: uint8 b <- br_u8(data, r);
+        $if (!r.ok) { $ret 0; }
+        $var: uint64 low <- (b & 0x7F) as uint64;
+        $if (shift >= 64) { r.ok <- false; $ret 0; }
+        $if (shift + 7 > maxbits) {
+            # the bits past the number must repeat its sign bit
+            $var: uint64 used <- maxbits - shift;
+            $var: uint64 top <- low >&s (used - 1);
+            $var: uint64 full <- 0x7F >&s (used - 1);
+            $if (top != 0 && top != full) { r.ok <- false; $ret 0; }
+        }
+        v <- v | (low <&s shift);
+        shift <- shift + 7;
+        $if ((b & 0x80) == 0) {
+            $if (shift < 64 && (b & 0x40) != 0) { v <- v | (0xFFFFFFFFFFFFFFFF <&s shift); }
+            $ret v as int64;
+        }
+        $if (shift >= maxbits + 7) { r.ok <- false; $ret 0; }
+    }
+    $ret 0;
+}
+# the text is well formed UTF-8 (no surrogates, no overlong forms, nothing past U+10FFFF)
+$fn: ef_utf8_valid(s: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- s.len();
+    $while (i < n) {
+        $var: uint64 c <- s[i] as uint64;
+        $var: uint64 extra <- 0;
+        $var: uint64 lo <- 0x80;
+        $var: uint64 hi <- 0xBF;
+        $if (c < 0x80) { i <- i + 1; $continue; }
+        $elif (c >= 0xC2 && c <= 0xDF) { extra <- 1; }
+        $elif (c == 0xE0) { extra <- 2; lo <- 0xA0; }
+        $elif (c == 0xED) { extra <- 2; hi <- 0x9F; }
+        $elif (c >= 0xE1 && c <= 0xEF) { extra <- 2; }
+        $elif (c == 0xF0) { extra <- 3; lo <- 0x90; }
+        $elif (c == 0xF4) { extra <- 3; hi <- 0x8F; }
+        $elif (c >= 0xF1 && c <= 0xF3) { extra <- 3; }
+        $else { $ret false; }
+        $if (i + extra >= n) { $ret false; }
+        $var: uint64 d <- s[i + 1] as uint64;
+        $if (d < lo || d > hi) { $ret false; }
+        $var: uint64 k <- 2;
+        $while (k <= extra) {
+            $var: uint64 e <- s[i + k] as uint64;
+            $if (e < 0x80 || e > 0xBF) { $ret false; }
+            k <- k + 1;
+        }
+        i <- i + extra + 1;
+    }
+    $ret true;
+}
+$export: $all;
