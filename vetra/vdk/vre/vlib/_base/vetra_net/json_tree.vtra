@@ -1,0 +1,291 @@
+$lang: 6;
+# json_tree.vtra : a general JSON value tree (RFC 8259): strict parse with a depth limit, member lookup, compact writer in the
+# escaping of Go's encoding/json (so that "<", ">" and "&" become < > &), and typed accessors.
+#   number literals are kept as text so that 64 bit integers survive; object members keep their order
+
+$const: uint64 JV_NULL <- 0;
+$const: uint64 JV_BOOL <- 1;
+$const: uint64 JV_NUMBER <- 2;
+$const: uint64 JV_STRING <- 3;
+$const: uint64 JV_ARRAY <- 4;
+$const: uint64 JV_OBJECT <- 5;
+
+$struct: JVal {
+    uint64 kind;
+    bool b;
+    $list[uint8] text;           # string contents (decoded), or the number literal
+    $list[JVal] items;           # array elements or object member values
+    $list[$list[uint8]] keys;    # object member names
+}
+$struct: JvResult {
+    bool ok;
+    uint64 at;                   # offset of the error
+    JVal root;
+}
+$struct: _JvCur {
+    uint64 pos;
+    bool ok;
+    uint64 depth;
+}
+
+$fn: jv_new(kind: uint64) -> JVal { $ret JVal { kind: kind, b: false, text: [], items: $list[JVal]::new(), keys: $list[$list[uint8]]::new() }; }
+$fn: jv_str(s: &$list[uint8]) -> JVal {
+    $var: JVal v <- jv_new(3);
+    $var: uint64 i <- 0;
+    $while (i < s.len() as uint64) { v.text.push(s[i]); i <- i + 1; }
+    $ret v;
+}
+$fn: jv_lit(kind: uint64, s: str) -> JVal {
+    $var: JVal v <- jv_new(kind);
+    $var: uint64 i <- 0;
+    $while (i < s.len) { v.text.push(s[i]); i <- i + 1; }
+    $ret v;
+}
+$fn: jv_text_eq(a: &$list[uint8], w: str) -> bool {
+    $if (a.len() as uint64 != w.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < w.len) { $if (a[i] != w[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# the index of a member of an object, or -1
+$fn: jv_find(v: &JVal, key: str) -> int64 {
+    $if (v.kind != 5) { $ret 0 - 1; }
+    $var: uint64 i <- 0;
+    $while (i < v.keys.len() as uint64) { $if (jv_text_eq(&v.keys[i], key)) { $ret i as int64; } i <- i + 1; }
+    $ret 0 - 1;
+}
+$fn: jv_has(v: &JVal, key: str) -> bool { $ret jv_find(v, key) >= 0; }
+$fn: jv_set(v: &mut JVal, key: str, x: JVal) -> void {
+    $var: $list[uint8] k <- [];
+    $var: uint64 i <- 0;
+    $while (i < key.len) { k.push(key[i]); i <- i + 1; }
+    v.keys.push(k);
+    v.items.push(x);
+}
+$fn: jv_push(v: &mut JVal, x: JVal) -> void { v.items.push(x); }
+# the unsigned integer a number literal holds; ok is false for signs, fractions, exponents and overflow
+$struct: JvUint { bool ok; uint64 value; }
+$fn: jv_uint(v: &JVal) -> JvUint {
+    $var: JvUint r <- JvUint { ok: false, value: 0 };
+    $if (v.kind != 2 || v.text.len() == 0 || v.text.len() > 20) { $ret r; }
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (i < v.text.len() as uint64) {
+        $var: uint8 c <- v.text[i];
+        $if (c < '0' || c > '9') { $ret r; }
+        $var: uint64 d <- (c - '0') as uint64;
+        $if (n > 1844674407370955161 || (n == 1844674407370955161 && d > 5)) { $ret r; }
+        n <- n * 10 + d;
+        i <- i + 1;
+    }
+    r.ok <- true;
+    r.value <- n;
+    $ret r;
+}
+
+$fn: _jv_ws(t: &$list[uint8], c: &mut _JvCur) -> void {
+    $while (c.pos < t.len() as uint64 && (t[c.pos] == ' ' || t[c.pos] == '\t' || t[c.pos] == '\r' || t[c.pos] == '\n')) { c.pos <- c.pos + 1; }
+}
+$fn: _jv_hex4(t: &$list[uint8], c: &mut _JvCur) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 4) {
+        $if (c.pos >= t.len() as uint64) { c.ok <- false; $ret 0; }
+        $var: uint8 h <- t[c.pos];
+        $var: uint64 d <- 0;
+        $if (h >= '0' && h <= '9') { d <- (h - '0') as uint64; }
+        $elif (h >= 'a' && h <= 'f') { d <- (h - 'a') as uint64 + 10; }
+        $elif (h >= 'A' && h <= 'F') { d <- (h - 'A') as uint64 + 10; }
+        $else { c.ok <- false; $ret 0; }
+        v <- (v <&s 4) | d;
+        c.pos <- c.pos + 1;
+        i <- i + 1;
+    }
+    $ret v;
+}
+$fn: _jv_utf8(o: &mut $list[uint8], cp: uint64) -> void {
+    $if (cp < 0x80) { o.push(cp as uint8); }
+    $elif (cp < 0x800) { o.push((0xC0 | (cp >&s 6)) as uint8); o.push((0x80 | (cp & 0x3F)) as uint8); }
+    $elif (cp < 0x10000) { o.push((0xE0 | (cp >&s 12)) as uint8); o.push((0x80 | ((cp >&s 6) & 0x3F)) as uint8); o.push((0x80 | (cp & 0x3F)) as uint8); }
+    $else { o.push((0xF0 | (cp >&s 18)) as uint8); o.push((0x80 | ((cp >&s 12) & 0x3F)) as uint8); o.push((0x80 | ((cp >&s 6) & 0x3F)) as uint8); o.push((0x80 | (cp & 0x3F)) as uint8); }
+}
+# the string whose opening quote is at c.pos
+$fn: _jv_string(t: &$list[uint8], c: &mut _JvCur) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    c.pos <- c.pos + 1;
+    $while (c.ok) {
+        $if (c.pos >= t.len() as uint64) { c.ok <- false; $break; }
+        $var: uint8 ch <- t[c.pos];
+        $if (ch == '"') { c.pos <- c.pos + 1; $ret o; }
+        $if (ch < 0x20) { c.ok <- false; $break; }
+        $if (ch != '\\') { o.push(ch); c.pos <- c.pos + 1; $continue; }
+        c.pos <- c.pos + 1;
+        $if (c.pos >= t.len() as uint64) { c.ok <- false; $break; }
+        $var: uint8 e <- t[c.pos];
+        c.pos <- c.pos + 1;
+        $if (e == '"' || e == '\\' || e == '/') { o.push(e); }
+        $elif (e == 'b') { o.push(8); }
+        $elif (e == 'f') { o.push(12); }
+        $elif (e == 'n') { o.push(10); }
+        $elif (e == 'r') { o.push(13); }
+        $elif (e == 't') { o.push(9); }
+        $elif (e == 'u') {
+            $var: uint64 cp <- _jv_hex4(t, c);
+            $if (cp >= 0xD800 && cp < 0xDC00) {
+                $if (c.pos + 1 < t.len() as uint64 && t[c.pos] == '\\' && t[c.pos + 1] == 'u') {
+                    $var: uint64 save <- c.pos;
+                    c.pos <- c.pos + 2;
+                    $var: uint64 lo <- _jv_hex4(t, c);
+                    $if (lo >= 0xDC00 && lo < 0xE000) { cp <- 0x10000 + ((cp - 0xD800) <&s 10) + (lo - 0xDC00); }
+                    $else { c.pos <- save; cp <- 0xFFFD; }
+                } $else { cp <- 0xFFFD; }
+            } $elif (cp >= 0xDC00 && cp < 0xE000) { cp <- 0xFFFD; }
+            _jv_utf8(&mut o, cp);
+        } $else { c.ok <- false; }
+    }
+    $ret o;
+}
+$fn: _jv_isdig(ch: uint8) -> bool { $ret ch >= '0' && ch <= '9'; }
+$fn: _jv_number(t: &$list[uint8], c: &mut _JvCur) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 n <- t.len() as uint64;
+    $if (c.pos < n && t[c.pos] == '-') { o.push('-'); c.pos <- c.pos + 1; }
+    $if (c.pos >= n || !_jv_isdig(t[c.pos])) { c.ok <- false; $ret o; }
+    $if (t[c.pos] == '0') { o.push('0'); c.pos <- c.pos + 1; }
+    $else { $while (c.pos < n && _jv_isdig(t[c.pos])) { o.push(t[c.pos]); c.pos <- c.pos + 1; } }
+    $if (c.pos < n && t[c.pos] == '.') {
+        o.push('.'); c.pos <- c.pos + 1;
+        $if (c.pos >= n || !_jv_isdig(t[c.pos])) { c.ok <- false; $ret o; }
+        $while (c.pos < n && _jv_isdig(t[c.pos])) { o.push(t[c.pos]); c.pos <- c.pos + 1; }
+    }
+    $if (c.pos < n && (t[c.pos] == 'e' || t[c.pos] == 'E')) {
+        o.push(t[c.pos]); c.pos <- c.pos + 1;
+        $if (c.pos < n && (t[c.pos] == '+' || t[c.pos] == '-')) { o.push(t[c.pos]); c.pos <- c.pos + 1; }
+        $if (c.pos >= n || !_jv_isdig(t[c.pos])) { c.ok <- false; $ret o; }
+        $while (c.pos < n && _jv_isdig(t[c.pos])) { o.push(t[c.pos]); c.pos <- c.pos + 1; }
+    }
+    $ret o;
+}
+$fn: _jv_word(t: &$list[uint8], c: &mut _JvCur, w: str) -> bool {
+    $if (c.pos + w.len > t.len() as uint64) { c.ok <- false; $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < w.len) { $if (t[c.pos + i] != w[i]) { c.ok <- false; $ret false; } i <- i + 1; }
+    c.pos <- c.pos + w.len;
+    $ret true;
+}
+$fn: _jv_value(t: &$list[uint8], c: &mut _JvCur) -> JVal {
+    $var: JVal v <- jv_new(0);
+    _jv_ws(t, c);
+    $if (c.pos >= t.len() as uint64 || c.depth > 1000) { c.ok <- false; $ret v; }
+    $var: uint8 ch <- t[c.pos];
+    $if (ch == '{') {
+        v.kind <- 5;
+        c.pos <- c.pos + 1;
+        c.depth <- c.depth + 1;
+        _jv_ws(t, c);
+        $if (c.pos < t.len() as uint64 && t[c.pos] == '}') { c.pos <- c.pos + 1; c.depth <- c.depth - 1; $ret v; }
+        $while (c.ok) {
+            _jv_ws(t, c);
+            $if (c.pos >= t.len() as uint64 || t[c.pos] != '"') { c.ok <- false; $break; }
+            v.keys.push(_jv_string(t, c));
+            _jv_ws(t, c);
+            $if (c.pos >= t.len() as uint64 || t[c.pos] != ':') { c.ok <- false; $break; }
+            c.pos <- c.pos + 1;
+            v.items.push(_jv_value(t, c));
+            _jv_ws(t, c);
+            $if (c.pos >= t.len() as uint64) { c.ok <- false; $break; }
+            $if (t[c.pos] == ',') { c.pos <- c.pos + 1; $continue; }
+            $if (t[c.pos] == '}') { c.pos <- c.pos + 1; $break; }
+            c.ok <- false;
+        }
+        c.depth <- c.depth - 1;
+    } $elif (ch == '[') {
+        v.kind <- 4;
+        c.pos <- c.pos + 1;
+        c.depth <- c.depth + 1;
+        _jv_ws(t, c);
+        $if (c.pos < t.len() as uint64 && t[c.pos] == ']') { c.pos <- c.pos + 1; c.depth <- c.depth - 1; $ret v; }
+        $while (c.ok) {
+            v.items.push(_jv_value(t, c));
+            _jv_ws(t, c);
+            $if (c.pos >= t.len() as uint64) { c.ok <- false; $break; }
+            $if (t[c.pos] == ',') { c.pos <- c.pos + 1; $continue; }
+            $if (t[c.pos] == ']') { c.pos <- c.pos + 1; $break; }
+            c.ok <- false;
+        }
+        c.depth <- c.depth - 1;
+    } $elif (ch == '"') { v.kind <- 3; v.text <- _jv_string(t, c); }
+    $elif (ch == 't') { v.kind <- 1; v.b <- true; _jv_word(t, c, "true"); }
+    $elif (ch == 'f') { v.kind <- 1; _jv_word(t, c, "false"); }
+    $elif (ch == 'n') { _jv_word(t, c, "null"); }
+    $else { v.kind <- 2; v.text <- _jv_number(t, c); }
+    $ret v;
+}
+$fn: jv_parse(t: &$list[uint8]) -> JvResult {
+    $var: _JvCur c <- _JvCur { pos: 0, ok: true, depth: 0 };
+    $var: JVal v <- _jv_value(t, &mut c);
+    $if (c.ok) {
+        _jv_ws(t, &mut c);
+        $if (c.pos != t.len() as uint64) { c.ok <- false; }
+    }
+    $ret JvResult { ok: c.ok, at: c.pos, root: v };
+}
+
+# ---------------------------------------------------------------- writing
+$fn: _jw_hex(o: &mut $list[uint8], v: uint64) -> void {
+    $var: uint64 i <- 4;
+    $while (i > 0) {
+        $var: uint64 d <- (v >&s ((i - 1) * 4)) & 15;
+        $if (d < 10) { o.push(('0' + d) as uint8); } $else { o.push(('a' + (d - 10)) as uint8); }
+        i <- i - 1;
+    }
+}
+$fn: jv_write_string(o: &mut $list[uint8], s: &$list[uint8]) -> void {
+    o.push('"');
+    $var: uint64 i <- 0;
+    $var: uint64 n <- s.len() as uint64;
+    $while (i < n) {
+        $var: uint8 ch <- s[i];
+        $if (ch == '"') { o.push('\\'); o.push('"'); }
+        $elif (ch == '\\') { o.push('\\'); o.push('\\'); }
+        $elif (ch == '\n') { o.push('\\'); o.push('n'); }
+        $elif (ch == '\r') { o.push('\\'); o.push('r'); }
+        $elif (ch == '\t') { o.push('\\'); o.push('t'); }
+        $elif (ch == 8) { o.push('\\'); o.push('b'); }
+        $elif (ch == 12) { o.push('\\'); o.push('f'); }
+        $elif (ch < 0x20 || ch == '<' || ch == '>' || ch == '&') { o.push('\\'); o.push('u'); _jw_hex(o, ch as uint64); }
+        $elif (ch == 0xE2 && i + 2 < n && s[i + 1] == 0x80 && (s[i + 2] == 0xA8 || s[i + 2] == 0xA9)) {
+            o.push('\\'); o.push('u'); _jw_hex(o, 0x2000 + (s[i + 2] as uint64 - 0x80)); i <- i + 2;
+        }
+        $else { o.push(ch); }
+        i <- i + 1;
+    }
+    o.push('"');
+}
+$fn: jv_write_into(o: &mut $list[uint8], v: &JVal) -> void {
+    $if (v.kind == 0) { o.push('n'); o.push('u'); o.push('l'); o.push('l'); }
+    $elif (v.kind == 1) {
+        $if (v.b) { o.push('t'); o.push('r'); o.push('u'); o.push('e'); } $else { o.push('f'); o.push('a'); o.push('l'); o.push('s'); o.push('e'); }
+    }
+    $elif (v.kind == 2) { $var: uint64 i <- 0; $while (i < v.text.len() as uint64) { o.push(v.text[i]); i <- i + 1; } }
+    $elif (v.kind == 3) { jv_write_string(o, &v.text); }
+    $elif (v.kind == 4) {
+        o.push('[');
+        $var: uint64 i <- 0;
+        $while (i < v.items.len() as uint64) { $if (i > 0) { o.push(','); } jv_write_into(o, &v.items[i]); i <- i + 1; }
+        o.push(']');
+    } $else {
+        o.push('{');
+        $var: uint64 i <- 0;
+        $while (i < v.items.len() as uint64) {
+            $if (i > 0) { o.push(','); }
+            jv_write_string(o, &v.keys[i]);
+            o.push(':');
+            jv_write_into(o, &v.items[i]);
+            i <- i + 1;
+        }
+        o.push('}');
+    }
+}
+$fn: jv_write(v: &JVal) -> $list[uint8] { $var: $list[uint8] o <- []; jv_write_into(&mut o, v); $ret o; }
+$export: $all;

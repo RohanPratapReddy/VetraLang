@@ -1,0 +1,970 @@
+$lang: 6;
+# oci_registry.vtra : the client side of the container image formats and the registry HTTP API (distribution spec v2).
+#   Image references: the grammar and normalisation of distribution/reference ("ubuntu" -> docker.io/library/ubuntu), digests as
+#     go-digest accepts them (sha256, sha384, sha512, lower case hex of the exact length), the familiar form, tag-name-only.
+#   OCI image manifest and image index (also the Docker schema 2 manifest and manifest list, which share the shape): parsed with
+#     the rules of Go's encoding/json for the image-spec structs (case insensitive member names, unknown members ignored, null
+#     members, last duplicate wins) and written in the field order of those structs with omitempty and sorted annotations.
+#   Registry authentication challenges (WWW-Authenticate) as docker/distribution parses them, and the token request URL.
+#   The v2 request URLs: base, catalog, tags, manifests, blobs, blob uploads, referrers.
+#   Registry error bodies.
+$import: ../crypto/hash/digest/sha256;
+$import: ../crypto/hash/digest/sha512;
+$import: ./json_tree;
+
+# ---------------------------------------------------------------- small helpers
+$fn: _oc_bytes(s: str) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: _oc_apps(o: &mut $list[uint8], s: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+}
+$fn: _oc_app(o: &mut $list[uint8], a: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64) { o.push(a[i]); i <- i + 1; }
+}
+$fn: _oc_sub(t: &$list[uint8], a: uint64, b: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- a;
+    $while (i < b) { o.push(t[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: _oc_eq(a: &$list[uint8], w: str) -> bool { $ret jv_text_eq(a, w); }
+$fn: _oc_same(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _oc_index(t: &$list[uint8], c: uint8, from: uint64, to: uint64) -> int64 {
+    $var: uint64 i <- from;
+    $while (i < to) { $if (t[i] == c) { $ret i as int64; } i <- i + 1; }
+    $ret 0 - 1;
+}
+$fn: _oc_lower(c: uint8) -> uint8 { $if (c >= 'A' && c <= 'Z') { $ret c + 32; } $ret c; }
+$fn: _oc_alnum(c: uint8) -> bool { $ret (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); }
+$fn: _oc_alnum_any(c: uint8) -> bool { $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'); }
+$fn: _oc_alpha(c: uint8) -> bool { $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+$fn: _oc_digit(c: uint8) -> bool { $ret c >= '0' && c <= '9'; }
+$fn: _oc_lhex(c: uint8) -> bool { $ret (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }
+$fn: _oc_xhex(c: uint8) -> bool { $ret _oc_lhex(c) || (c >= 'A' && c <= 'F'); }
+
+# ---------------------------------------------------------------- digests
+# the length in bytes of a digest algorithm, 0 when it is not one go-digest knows
+$fn: oci_digest_size(alg: &$list[uint8]) -> uint64 {
+    $if (_oc_eq(alg, "sha256")) { $ret 32; }
+    $if (_oc_eq(alg, "sha384")) { $ret 48; }
+    $if (_oc_eq(alg, "sha512")) { $ret 64; }
+    $ret 0;
+}
+# algo:hex with the algorithm known and the hex lower case and of the exact length
+$fn: oci_digest_valid(d: &$list[uint8]) -> bool {
+    $var: int64 colon <- _oc_index(d, ':', 0, d.len() as uint64);
+    $if (colon <= 0 || colon as uint64 + 1 == d.len() as uint64) { $ret false; }
+    $var: $list[uint8] alg <- _oc_sub(d, 0, colon as uint64);
+    $var: uint64 size <- oci_digest_size(&alg);
+    $if (size == 0) { $ret false; }
+    $if (d.len() as uint64 - colon as uint64 - 1 != size * 2) { $ret false; }
+    $var: uint64 i <- colon as uint64 + 1;
+    $while (i < d.len() as uint64) { $if (!_oc_lhex(d[i])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _oc_hex(o: &mut $list[uint8], b: &[uint8], n: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 hi <- (b[i] as uint64) >&s 4;
+        $var: uint64 lo <- (b[i] as uint64) & 15;
+        $if (hi < 10) { o.push(('0' + hi) as uint8); } $else { o.push(('a' + (hi - 10)) as uint8); }
+        $if (lo < 10) { o.push(('0' + lo) as uint8); } $else { o.push(('a' + (lo - 10)) as uint8); }
+        i <- i + 1;
+    }
+}
+# "sha256:<hex>" of data; an empty list for an algorithm other than sha256, sha384 and sha512
+$fn: oci_digest_compute(alg: str, data: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < 64) { out.push(0); i <- i + 1; }
+    $if (alg.len == 6 && alg[0] == 's' && alg[3] == '2' && alg[4] == '5' && alg[5] == '6') { hash_sha256_digest(data, &mut out); _oc_apps(&mut o, "sha256:"); _oc_hex(&mut o, &out, 32); }
+    $elif (alg.len == 6 && alg[0] == 's' && alg[3] == '3' && alg[4] == '8' && alg[5] == '4') { hash_sha384_digest(data, &mut out); _oc_apps(&mut o, "sha384:"); _oc_hex(&mut o, &out, 48); }
+    $elif (alg.len == 6 && alg[0] == 's' && alg[3] == '5' && alg[4] == '1' && alg[5] == '2') { hash_sha512_digest(data, &mut out); _oc_apps(&mut o, "sha512:"); _oc_hex(&mut o, &out, 64); }
+    $ret o;
+}
+
+# ---------------------------------------------------------------- references
+$struct: OciRef {
+    bool ok;
+    $list[uint8] domain;
+    $list[uint8] path;
+    $list[uint8] tag;
+    $list[uint8] digest;
+}
+$fn: _oc_ref_new() -> OciRef { $ret OciRef { ok: false, domain: [], path: [], tag: [], digest: [] }; }
+
+# path component: [a-z0-9]+ (separator [a-z0-9]+)* with separators ".", "_", "__" or one or more "-"
+$fn: _oc_path_component(t: &$list[uint8], a: uint64, b: uint64) -> bool {
+    $var: uint64 i <- a;
+    $if (a >= b) { $ret false; }
+    $while (true) {
+        $if (i >= b || !_oc_alnum(t[i])) { $ret false; }
+        $while (i < b && _oc_alnum(t[i])) { i <- i + 1; }
+        $if (i == b) { $ret true; }
+        $if (t[i] == '.') { i <- i + 1; }
+        $elif (t[i] == '_') {
+            i <- i + 1;
+            $if (i < b && t[i] == '_') { i <- i + 1; }
+        } $elif (t[i] == '-') { $while (i < b && t[i] == '-') { i <- i + 1; } }
+        $else { $ret false; }
+    }
+    $ret false;
+}
+$fn: _oc_domain_component(t: &$list[uint8], a: uint64, b: uint64) -> bool {
+    $if (a >= b || !_oc_alnum_any(t[a]) || !_oc_alnum_any(t[b - 1])) { $ret false; }
+    $var: uint64 i <- a;
+    $while (i < b) { $if (!_oc_alnum_any(t[i]) && t[i] != '-') { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _oc_domain_name(t: &$list[uint8], a: uint64, b: uint64) -> bool {
+    $var: uint64 start <- a;
+    $var: uint64 i <- a;
+    $while (i <= b) {
+        $if (i == b || t[i] == '.') {
+            $if (!_oc_domain_component(t, start, i)) { $ret false; }
+            start <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+# host (domain name or [ipv6]) with an optional :port
+$fn: _oc_domain_and_port(t: &$list[uint8], a: uint64, b: uint64) -> bool {
+    $if (a >= b) { $ret false; }
+    $var: uint64 host_end <- b;
+    $if (t[a] == '[') {
+        $var: int64 close <- _oc_index(t, ']', a, b);
+        $if (close < 0 || close as uint64 == a + 1) { $ret false; }
+        $var: uint64 i <- a + 1;
+        $while (i < close as uint64) { $if (!_oc_xhex(t[i]) && t[i] != ':') { $ret false; } i <- i + 1; }
+        host_end <- close as uint64 + 1;
+        $if (host_end == b) { $ret true; }
+    } $else {
+        $var: int64 colon <- _oc_index(t, ':', a, b);
+        $if (colon >= 0) { host_end <- colon as uint64; }
+        $if (!_oc_domain_name(t, a, host_end)) { $ret false; }
+        $if (host_end == b) { $ret true; }
+    }
+    $if (t[host_end] != ':' || host_end + 1 >= b) { $ret false; }
+    $var: uint64 j <- host_end + 1;
+    $while (j < b) { $if (!_oc_digit(t[j])) { $ret false; } j <- j + 1; }
+    $ret true;
+}
+$fn: _oc_word(c: uint8) -> bool { $ret _oc_alnum_any(c) || c == '_'; }
+$fn: _oc_tag_valid(t: &$list[uint8], a: uint64, b: uint64) -> bool {
+    $if (a >= b || b - a > 128 || !_oc_word(t[a])) { $ret false; }
+    $var: uint64 i <- a + 1;
+    $while (i < b) { $if (!_oc_word(t[i]) && t[i] != '.' && t[i] != '-') { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# the reference grammar of a digest, then go-digest's validation
+$fn: _oc_digest_pattern(t: &$list[uint8], a: uint64, b: uint64) -> bool {
+    $var: int64 colon <- _oc_index(t, ':', a, b);
+    $if (colon < 0) { $ret false; }
+    $var: uint64 c <- colon as uint64;
+    $if (c - a == 0 || b - c - 1 < 32) { $ret false; }
+    $var: uint64 i <- a;
+    $while (i < c) {
+        $if (!_oc_alpha(t[i])) { $ret false; }
+        i <- i + 1;
+        $while (i < c && _oc_alnum_any(t[i])) { i <- i + 1; }
+        $if (i < c) {
+            $if (t[i] != '-' && t[i] != '_' && t[i] != '+' && t[i] != '.') { $ret false; }
+            i <- i + 1;
+            $if (i >= c) { $ret false; }
+        }
+    }
+    i <- c + 1;
+    $while (i < b) { $if (!_oc_xhex(t[i])) { $ret false; } i <- i + 1; }
+    $var: $list[uint8] d <- _oc_sub(t, a, b);
+    $ret oci_digest_valid(&d);
+}
+# distribution/reference.Parse: [domain/]path[:tag][@digest], no normalisation
+$fn: oci_ref_parse(s: &$list[uint8]) -> OciRef {
+    $var: OciRef r <- _oc_ref_new();
+    $var: uint64 n <- s.len() as uint64;
+    $if (n == 0) { $ret r; }
+    $var: uint64 left_end <- n;
+    $var: int64 at <- _oc_index(s, '@', 0, n);
+    $if (at >= 0) {
+        left_end <- at as uint64;
+        $if (!_oc_digest_pattern(s, at as uint64 + 1, n)) { $ret r; }
+        r.digest <- _oc_sub(s, at as uint64 + 1, n);
+    }
+    $var: int64 slash <- _oc_index(s, '/', 0, left_end);
+    $var: uint64 rest_start <- 0;
+    $if (slash >= 0) { rest_start <- slash as uint64 + 1; }
+    $var: uint64 name_end <- left_end;
+    $var: int64 colon <- _oc_index(s, ':', rest_start, left_end);
+    $if (colon >= 0) {
+        name_end <- colon as uint64;
+        $if (!_oc_tag_valid(s, colon as uint64 + 1, left_end)) { $ret r; }
+        r.tag <- _oc_sub(s, colon as uint64 + 1, left_end);
+    }
+    $var: uint64 i <- rest_start;
+    $var: uint64 start <- rest_start;
+    $while (i <= name_end) {
+        $if (i == name_end || s[i] == '/') {
+            $if (!_oc_path_component(s, start, i)) { $ret r; }
+            start <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $if (slash >= 0) {
+        $if (_oc_domain_and_port(s, 0, slash as uint64)) {
+            r.domain <- _oc_sub(s, 0, slash as uint64);
+            r.path <- _oc_sub(s, slash as uint64 + 1, name_end);
+        } $elif (_oc_path_component(s, 0, slash as uint64)) {
+            r.path <- _oc_sub(s, 0, name_end);
+        } $else { $ret r; }
+    } $else { r.path <- _oc_sub(s, 0, name_end); }
+    $if (r.path.len() > 255) { $ret r; }
+    r.ok <- true;
+    $ret r;
+}
+# distribution/reference.ParseNormalizedNamed: "ubuntu:22.04" -> docker.io/library/ubuntu:22.04
+$fn: oci_ref_parse_normalized(s: &$list[uint8]) -> OciRef {
+    $var: uint64 n <- s.len() as uint64;
+    $if (n == 64) {
+        $var: bool all <- true;
+        $var: uint64 k <- 0;
+        $while (k < n) { $if (!_oc_lhex(s[k])) { all <- false; } k <- k + 1; }
+        $if (all) { $ret _oc_ref_new(); }
+    }
+    $var: $list[uint8] full <- [];
+    $var: int64 slash <- _oc_index(s, '/', 0, n);
+    $var: $list[uint8] domain <- [];
+    $var: $list[uint8] remote <- [];
+    $if (slash < 0) { domain <- _oc_bytes("docker.io"); remote <- _oc_bytes("library/"); _oc_app(&mut remote, s); }
+    $else {
+        $var: $list[uint8] first <- _oc_sub(s, 0, slash as uint64);
+        $var: $list[uint8] after <- _oc_sub(s, slash as uint64 + 1, n);
+        $var: bool has_upper <- false;
+        $var: uint64 k <- 0;
+        $while (k < first.len() as uint64) { $if (first[k] >= 'A' && first[k] <= 'Z') { has_upper <- true; } k <- k + 1; }
+        $if (_oc_eq(&first, "localhost")) { domain <- first; remote <- after; }
+        $elif (_oc_eq(&first, "index.docker.io")) { domain <- _oc_bytes("docker.io"); remote <- after; }
+        $elif (_oc_index(&first, '.', 0, first.len() as uint64) >= 0 || _oc_index(&first, ':', 0, first.len() as uint64) >= 0) { domain <- first; remote <- after; }
+        $elif (has_upper) { domain <- first; remote <- after; }
+        $else { domain <- _oc_bytes("docker.io"); remote <- _oc_sub(s, 0, n); }
+        $if (_oc_eq(&domain, "docker.io") && _oc_index(&remote, '/', 0, remote.len() as uint64) < 0) {
+            $var: $list[uint8] pre <- _oc_bytes("library/");
+            _oc_app(&mut pre, &remote);
+            remote <- pre;
+        }
+    }
+    # the repository name (up to the first colon of the remainder) must be lower case
+    $var: int64 rc <- _oc_index(&remote, ':', 0, remote.len() as uint64);
+    $var: uint64 re <- remote.len() as uint64;
+    $if (rc >= 0) { re <- rc as uint64; }
+    $var: uint64 q <- 0;
+    $while (q < re) { $if (remote[q] >= 'A' && remote[q] <= 'Z') { $ret _oc_ref_new(); } q <- q + 1; }
+    _oc_app(&mut full, &domain);
+    full.push('/');
+    _oc_app(&mut full, &remote);
+    $ret oci_ref_parse(&full);
+}
+$fn: oci_ref_name(r: &OciRef) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (r.domain.len() > 0) { _oc_app(&mut o, &r.domain); o.push('/'); }
+    _oc_app(&mut o, &r.path);
+    $ret o;
+}
+$fn: oci_ref_string(r: &OciRef) -> $list[uint8] {
+    $var: $list[uint8] o <- oci_ref_name(r);
+    $if (r.tag.len() > 0) { o.push(':'); _oc_app(&mut o, &r.tag); }
+    $if (r.digest.len() > 0) { o.push('@'); _oc_app(&mut o, &r.digest); }
+    $ret o;
+}
+# the form Docker shows: docker.io and library/ are dropped
+$fn: oci_ref_familiar(r: &OciRef) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: $list[uint8] path <- r.path;
+    $if (_oc_eq(&r.domain, "docker.io")) {
+        $if (path.len() > 8 && _oc_eq(&_oc_sub(&path, 0, 8), "library/") && _oc_index(&path, '/', 8, path.len() as uint64) < 0) { path <- _oc_sub(&path, 8, path.len() as uint64); }
+    } $elif (r.domain.len() > 0) { _oc_app(&mut o, &r.domain); o.push('/'); }
+    _oc_app(&mut o, &path);
+    $if (r.tag.len() > 0) { o.push(':'); _oc_app(&mut o, &r.tag); }
+    $if (r.digest.len() > 0) { o.push('@'); _oc_app(&mut o, &r.digest); }
+    $ret o;
+}
+# a reference with neither tag nor digest gets the tag latest
+$fn: oci_ref_tag_name_only(r: &OciRef) -> OciRef {
+    $var: OciRef o <- OciRef { ok: r.ok, domain: r.domain, path: r.path, tag: r.tag, digest: r.digest };
+    $if (o.tag.len() == 0 && o.digest.len() == 0) { o.tag <- _oc_bytes("latest"); }
+    $ret o;
+}
+
+# ---------------------------------------------------------------- descriptors, manifests, indexes
+$struct: OciPlatform {
+    $list[uint8] architecture;
+    $list[uint8] os;
+    $list[uint8] os_version;
+    $list[$list[uint8]] os_features;
+    $list[uint8] variant;
+}
+$struct: OciDescriptor {
+    $list[uint8] media_type;
+    $list[uint8] digest;
+    int64 size;
+    $list[$list[uint8]] urls;
+    $list[$list[uint8]] ann_keys;
+    $list[$list[uint8]] ann_vals;
+    $list[uint8] data;
+    bool has_platform;
+    OciPlatform platform;
+    $list[uint8] artifact_type;
+}
+$struct: OciManifest {
+    bool ok;
+    int64 schema_version;
+    $list[uint8] media_type;
+    $list[uint8] artifact_type;
+    OciDescriptor config;
+    bool layers_set;             # false when the member was absent or null: the writer then emits null, as Go does for a nil slice
+    $list[OciDescriptor] layers;
+    bool has_subject;
+    OciDescriptor subject;
+    $list[$list[uint8]] ann_keys;
+    $list[$list[uint8]] ann_vals;
+}
+$struct: OciIndex {
+    bool ok;
+    int64 schema_version;
+    $list[uint8] media_type;
+    $list[uint8] artifact_type;
+    bool manifests_set;
+    $list[OciDescriptor] manifests;
+    bool has_subject;
+    OciDescriptor subject;
+    $list[$list[uint8]] ann_keys;
+    $list[$list[uint8]] ann_vals;
+}
+$struct: _OcCtx { bool ok; }
+$struct: _OcI64 { bool ok; bool null; int64 value; }
+
+$fn: oci_platform_new() -> OciPlatform {
+    $ret OciPlatform { architecture: [], os: [], os_version: [], os_features: $list[$list[uint8]]::new(), variant: [] };
+}
+$fn: oci_descriptor_new() -> OciDescriptor {
+    $ret OciDescriptor { media_type: [], digest: [], size: 0, urls: $list[$list[uint8]]::new(), ann_keys: $list[$list[uint8]]::new(), ann_vals: $list[$list[uint8]]::new(), data: [], has_platform: false, platform: oci_platform_new(), artifact_type: [] };
+}
+$fn: oci_manifest_new() -> OciManifest {
+    $ret OciManifest { ok: false, schema_version: 0, media_type: [], artifact_type: [], config: oci_descriptor_new(), layers_set: false, layers: $list[OciDescriptor]::new(), has_subject: false, subject: oci_descriptor_new(), ann_keys: $list[$list[uint8]]::new(), ann_vals: $list[$list[uint8]]::new() };
+}
+$fn: oci_index_new() -> OciIndex {
+    $ret OciIndex { ok: false, schema_version: 0, media_type: [], artifact_type: [], manifests_set: false, manifests: $list[OciDescriptor]::new(), has_subject: false, subject: oci_descriptor_new(), ann_keys: $list[$list[uint8]]::new(), ann_vals: $list[$list[uint8]]::new() };
+}
+# Go matches a member name exactly or ignoring case
+$fn: _oc_fold_eq(k: &$list[uint8], w: str) -> bool {
+    $if (k.len() as uint64 != w.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < w.len) { $if (_oc_lower(k[i]) != _oc_lower(w[i])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _oc_set_string(v: &JVal, dst: &mut $list[uint8], c: &mut _OcCtx) -> void {
+    $if (v.kind == 0) { $ret; }
+    $if (v.kind != 3) { c.ok <- false; $ret; }
+    *dst <- v.text;
+}
+$fn: _oc_i64(v: &JVal) -> _OcI64 {
+    $var: _OcI64 r <- _OcI64 { ok: false, null: false, value: 0 };
+    $if (v.kind == 0) { r.ok <- true; r.null <- true; $ret r; }
+    $if (v.kind != 2) { $ret r; }
+    $var: uint64 i <- 0;
+    $var: bool neg <- false;
+    $if (v.text.len() > 0 && v.text[0] == '-') { neg <- true; i <- 1; }
+    $if (i >= v.text.len() as uint64) { $ret r; }
+    $var: uint64 mag <- 0;
+    $while (i < v.text.len() as uint64) {
+        $var: uint8 ch <- v.text[i];
+        $if (ch < '0' || ch > '9') { $ret r; }
+        $var: uint64 d <- (ch - '0') as uint64;
+        $if (mag > 1844674407370955161 || (mag == 1844674407370955161 && d > 5)) { $ret r; }
+        mag <- mag * 10 + d;
+        i <- i + 1;
+    }
+    $if (!neg && mag > 9223372036854775807) { $ret r; }
+    $if (neg && mag > 9223372036854775808) { $ret r; }
+    $if (!neg) { r.value <- mag as int64; }
+    $elif (mag == 9223372036854775808) { r.value <- (0 - 9223372036854775807) - 1; }
+    $else { r.value <- 0 - (mag as int64); }
+    r.ok <- true;
+    $ret r;
+}
+$fn: _oc_set_strings(v: &JVal, dst: &mut $list[$list[uint8]], c: &mut _OcCtx) -> void {
+    $if (v.kind == 0) { *dst <- $list[$list[uint8]]::new(); $ret; }
+    $if (v.kind != 4) { c.ok <- false; $ret; }
+    $var: uint64 i <- 0;
+    $while (i < v.items.len() as uint64) {
+        $if (i >= dst.len() as uint64) { $var: $list[uint8] e <- []; dst.push(e); }
+        $if (v.items[i].kind == 3) { dst[i] <- v.items[i].text; }
+        $elif (v.items[i].kind != 0) { c.ok <- false; $ret; }
+        i <- i + 1;
+    }
+    $while (dst.len() as uint64 > v.items.len() as uint64) { dst.pop(); }
+}
+$fn: _oc_set_map(v: &JVal, keys: &mut $list[$list[uint8]], vals: &mut $list[$list[uint8]], c: &mut _OcCtx) -> void {
+    $if (v.kind == 0) { *keys <- $list[$list[uint8]]::new(); *vals <- $list[$list[uint8]]::new(); $ret; }
+    $if (v.kind != 5) { c.ok <- false; $ret; }
+    $var: uint64 i <- 0;
+    $while (i < v.items.len() as uint64) {
+        $var: $list[uint8] val <- [];
+        $if (v.items[i].kind == 3) { val <- v.items[i].text; }
+        $elif (v.items[i].kind != 0) { c.ok <- false; $ret; }
+        $var: bool found <- false;
+        $var: uint64 j <- 0;
+        $while (j < keys.len() as uint64) {
+            $if (_oc_same(&(*keys)[j], &v.keys[i])) { (*vals)[j] <- val; found <- true; $break; }
+            j <- j + 1;
+        }
+        $if (!found) { keys.push(v.keys[i]); vals.push(val); }
+        i <- i + 1;
+    }
+}
+$fn: _oc_b64_val(c: uint8) -> int64 {
+    $if (c >= 'A' && c <= 'Z') { $ret (c - 'A') as int64; }
+    $if (c >= 'a' && c <= 'z') { $ret (c - 'a') as int64 + 26; }
+    $if (c >= '0' && c <= '9') { $ret (c - '0') as int64 + 52; }
+    $if (c == '+') { $ret 62; }
+    $if (c == '/') { $ret 63; }
+    $ret 0 - 1;
+}
+# standard base64 with padding; carriage returns and line feeds are ignored, as Go's decoder does
+$struct: OciBytes { bool ok; $list[uint8] data; }
+$fn: oci_base64_decode(s: &$list[uint8]) -> OciBytes {
+    $var: OciBytes r <- OciBytes { ok: false, data: [] };
+    $var: $list[uint8] t <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len() as uint64) { $if (s[i] != '\r' && s[i] != '\n') { t.push(s[i]); } i <- i + 1; }
+    $if (t.len() % 4 != 0) { $ret r; }
+    i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint64 acc <- 0;
+        $var: uint64 pad <- 0;
+        $var: uint64 k <- 0;
+        $while (k < 4) {
+            $var: uint8 ch <- t[i + k];
+            $if (ch == '=') {
+                $if (i + 4 != t.len() as uint64 || k < 2) { $ret r; }
+                pad <- pad + 1;
+                acc <- acc <&s 6;
+            } $else {
+                $if (pad > 0) { $ret r; }
+                $var: int64 v <- _oc_b64_val(ch);
+                $if (v < 0) { $ret r; }
+                acc <- (acc <&s 6) | (v as uint64);
+            }
+            k <- k + 1;
+        }
+        r.data.push(((acc >&s 16) & 0xFF) as uint8);
+        $if (pad < 2) { r.data.push(((acc >&s 8) & 0xFF) as uint8); }
+        $if (pad < 1) { r.data.push((acc & 0xFF) as uint8); }
+        i <- i + 4;
+    }
+    r.ok <- true;
+    $ret r;
+}
+$fn: oci_base64_encode(d: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: $list[uint8] al <- _oc_bytes("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
+    $var: uint64 i <- 0;
+    $var: uint64 n <- d.len() as uint64;
+    $while (i < n) {
+        $var: uint64 b0 <- d[i] as uint64;
+        $var: uint64 b1 <- 0;
+        $var: uint64 b2 <- 0;
+        $if (i + 1 < n) { b1 <- d[i + 1] as uint64; }
+        $if (i + 2 < n) { b2 <- d[i + 2] as uint64; }
+        $var: uint64 w <- (b0 <&s 16) | (b1 <&s 8) | b2;
+        o.push(al[(w >&s 18) & 63]);
+        o.push(al[(w >&s 12) & 63]);
+        $if (i + 1 < n) { o.push(al[(w >&s 6) & 63]); } $else { o.push('='); }
+        $if (i + 2 < n) { o.push(al[w & 63]); } $else { o.push('='); }
+        i <- i + 3;
+    }
+    $ret o;
+}
+$fn: _oc_platform_apply(v: &JVal, p: &mut OciPlatform, c: &mut _OcCtx) -> void {
+    $var: uint64 i <- 0;
+    $while (i < v.items.len() as uint64 && c.ok) {
+        $var: &$list[uint8] k <- &v.keys[i];
+        $if (_oc_fold_eq(k, "architecture")) { _oc_set_string(&v.items[i], &mut p.architecture, c); }
+        $elif (_oc_fold_eq(k, "os")) { _oc_set_string(&v.items[i], &mut p.os, c); }
+        $elif (_oc_fold_eq(k, "os.version")) { _oc_set_string(&v.items[i], &mut p.os_version, c); }
+        $elif (_oc_fold_eq(k, "os.features")) { _oc_set_strings(&v.items[i], &mut p.os_features, c); }
+        $elif (_oc_fold_eq(k, "variant")) { _oc_set_string(&v.items[i], &mut p.variant, c); }
+        i <- i + 1;
+    }
+}
+$fn: _oc_desc_apply(v: &JVal, d: &mut OciDescriptor, c: &mut _OcCtx) -> void {
+    $if (v.kind == 0) { $ret; }
+    $if (v.kind != 5) { c.ok <- false; $ret; }
+    $var: uint64 i <- 0;
+    $while (i < v.items.len() as uint64 && c.ok) {
+        $var: &$list[uint8] k <- &v.keys[i];
+        $var: &JVal x <- &v.items[i];
+        $if (_oc_fold_eq(k, "mediaType")) { _oc_set_string(x, &mut d.media_type, c); }
+        $elif (_oc_fold_eq(k, "digest")) { _oc_set_string(x, &mut d.digest, c); }
+        $elif (_oc_fold_eq(k, "size")) {
+            $var: _OcI64 n <- _oc_i64(x);
+            $if (!n.ok) { c.ok <- false; } $elif (!n.null) { d.size <- n.value; }
+        }
+        $elif (_oc_fold_eq(k, "urls")) { _oc_set_strings(x, &mut d.urls, c); }
+        $elif (_oc_fold_eq(k, "annotations")) { _oc_set_map(x, &mut d.ann_keys, &mut d.ann_vals, c); }
+        $elif (_oc_fold_eq(k, "data")) {
+            $if (x.kind == 0) { d.data <- []; }
+            $elif (x.kind != 3) { c.ok <- false; }
+            $else {
+                $var: OciBytes b <- oci_base64_decode(&x.text);
+                $if (!b.ok) { c.ok <- false; } $else { d.data <- b.data; }
+            }
+        }
+        $elif (_oc_fold_eq(k, "platform")) {
+            $if (x.kind == 0) { d.has_platform <- false; d.platform <- oci_platform_new(); }
+            $elif (x.kind != 5) { c.ok <- false; }
+            $else {
+                $if (!d.has_platform) { d.platform <- oci_platform_new(); }
+                d.has_platform <- true;
+                _oc_platform_apply(x, &mut d.platform, c);
+            }
+        }
+        $elif (_oc_fold_eq(k, "artifactType")) { _oc_set_string(x, &mut d.artifact_type, c); }
+        i <- i + 1;
+    }
+}
+$fn: _oc_desc_list(v: &JVal, dst: &mut $list[OciDescriptor], set: &mut bool, c: &mut _OcCtx) -> void {
+    $if (v.kind == 0) { *dst <- $list[OciDescriptor]::new(); *set <- false; $ret; }
+    $if (v.kind != 4) { c.ok <- false; $ret; }
+    $var: uint64 i <- 0;
+    $while (i < v.items.len() as uint64 && c.ok) {
+        $if (i >= dst.len() as uint64) { dst.push(oci_descriptor_new()); }
+        _oc_desc_apply(&v.items[i], &mut dst[i], c);
+        i <- i + 1;
+    }
+    $while (dst.len() as uint64 > v.items.len() as uint64) { dst.pop(); }
+    *set <- true;
+}
+$fn: _oc_subject(x: &JVal, has: &mut bool, d: &mut OciDescriptor, c: &mut _OcCtx) -> void {
+    $if (x.kind == 0) { *has <- false; *d <- oci_descriptor_new(); $ret; }
+    $if (x.kind != 5) { c.ok <- false; $ret; }
+    $if (!*has) { *d <- oci_descriptor_new(); }
+    *has <- true;
+    _oc_desc_apply(x, d, c);
+}
+$fn: oci_manifest_parse(src: &$list[uint8]) -> OciManifest {
+    $var: OciManifest m <- oci_manifest_new();
+    $var: JvResult j <- jv_parse(src);
+    $if (!j.ok || (j.root.kind != 5 && j.root.kind != 0)) { $ret m; }
+    $var: _OcCtx c <- _OcCtx { ok: true };
+    $var: JVal root <- j.root;
+    $var: uint64 i <- 0;
+    $while (i < root.items.len() as uint64 && c.ok) {
+        $var: &$list[uint8] k <- &root.keys[i];
+        $var: &JVal x <- &root.items[i];
+        $if (_oc_fold_eq(k, "schemaVersion")) {
+            $var: _OcI64 n <- _oc_i64(x);
+            $if (!n.ok) { c.ok <- false; } $elif (!n.null) { m.schema_version <- n.value; }
+        }
+        $elif (_oc_fold_eq(k, "mediaType")) { _oc_set_string(x, &mut m.media_type, &mut c); }
+        $elif (_oc_fold_eq(k, "artifactType")) { _oc_set_string(x, &mut m.artifact_type, &mut c); }
+        $elif (_oc_fold_eq(k, "config")) { _oc_desc_apply(x, &mut m.config, &mut c); }
+        $elif (_oc_fold_eq(k, "layers")) { _oc_desc_list(x, &mut m.layers, &mut m.layers_set, &mut c); }
+        $elif (_oc_fold_eq(k, "subject")) { _oc_subject(x, &mut m.has_subject, &mut m.subject, &mut c); }
+        $elif (_oc_fold_eq(k, "annotations")) { _oc_set_map(x, &mut m.ann_keys, &mut m.ann_vals, &mut c); }
+        i <- i + 1;
+    }
+    m.ok <- c.ok;
+    $ret m;
+}
+$fn: oci_index_parse(src: &$list[uint8]) -> OciIndex {
+    $var: OciIndex m <- oci_index_new();
+    $var: JvResult j <- jv_parse(src);
+    $if (!j.ok || (j.root.kind != 5 && j.root.kind != 0)) { $ret m; }
+    $var: _OcCtx c <- _OcCtx { ok: true };
+    $var: JVal root <- j.root;
+    $var: uint64 i <- 0;
+    $while (i < root.items.len() as uint64 && c.ok) {
+        $var: &$list[uint8] k <- &root.keys[i];
+        $var: &JVal x <- &root.items[i];
+        $if (_oc_fold_eq(k, "schemaVersion")) {
+            $var: _OcI64 n <- _oc_i64(x);
+            $if (!n.ok) { c.ok <- false; } $elif (!n.null) { m.schema_version <- n.value; }
+        }
+        $elif (_oc_fold_eq(k, "mediaType")) { _oc_set_string(x, &mut m.media_type, &mut c); }
+        $elif (_oc_fold_eq(k, "artifactType")) { _oc_set_string(x, &mut m.artifact_type, &mut c); }
+        $elif (_oc_fold_eq(k, "manifests")) { _oc_desc_list(x, &mut m.manifests, &mut m.manifests_set, &mut c); }
+        $elif (_oc_fold_eq(k, "subject")) { _oc_subject(x, &mut m.has_subject, &mut m.subject, &mut c); }
+        $elif (_oc_fold_eq(k, "annotations")) { _oc_set_map(x, &mut m.ann_keys, &mut m.ann_vals, &mut c); }
+        i <- i + 1;
+    }
+    m.ok <- c.ok;
+    $ret m;
+}
+
+# ---- writers (field order and omitempty as in the Go structs)
+$fn: _oc_w_key(o: &mut $list[uint8], first: &mut bool, name: str) -> void {
+    $if (!*first) { o.push(','); }
+    *first <- false;
+    jv_write_string(o, &_oc_bytes(name));
+    o.push(':');
+}
+$fn: _oc_w_int(o: &mut $list[uint8], v: int64) -> void {
+    $if (v == 0) { o.push('0'); $ret; }
+    $var: $list[uint8] t <- [];
+    $var: uint64 m <- 0;
+    $var: bool neg <- v < 0;
+    $if (neg) { $if (v == (0 - 9223372036854775807) - 1) { m <- 9223372036854775808; } $else { m <- (0 - v) as uint64; } }
+    $else { m <- v as uint64; }
+    $while (m > 0) { t.push(('0' + (m % 10)) as uint8); m <- m / 10; }
+    $if (neg) { o.push('-'); }
+    $var: uint64 i <- t.len() as uint64;
+    $while (i > 0) { o.push(t[i - 1]); i <- i - 1; }
+}
+$fn: _oc_w_strings(o: &mut $list[uint8], l: &$list[$list[uint8]]) -> void {
+    o.push('[');
+    $var: uint64 i <- 0;
+    $while (i < l.len() as uint64) { $if (i > 0) { o.push(','); } jv_write_string(o, &l[i]); i <- i + 1; }
+    o.push(']');
+}
+$fn: _oc_w_map(o: &mut $list[uint8], keys: &$list[$list[uint8]], vals: &$list[$list[uint8]]) -> void {
+    $var: $list[uint64] order <- [];
+    $var: uint64 i <- 0;
+    $while (i < keys.len() as uint64) { order.push(i); i <- i + 1; }
+    i <- 1;
+    $while (i < order.len() as uint64) {
+        $var: uint64 x <- order[i];
+        $var: uint64 j <- i;
+        $while (j > 0 && _oc_less(&keys[x], &keys[order[j - 1]])) { order[j] <- order[j - 1]; j <- j - 1; }
+        order[j] <- x;
+        i <- i + 1;
+    }
+    o.push('{');
+    i <- 0;
+    $while (i < order.len() as uint64) {
+        $if (i > 0) { o.push(','); }
+        jv_write_string(o, &keys[order[i]]);
+        o.push(':');
+        jv_write_string(o, &vals[order[i]]);
+        i <- i + 1;
+    }
+    o.push('}');
+}
+$fn: _oc_less(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64 && i < b.len() as uint64) {
+        $if (a[i] != b[i]) { $ret a[i] < b[i]; }
+        i <- i + 1;
+    }
+    $ret a.len() < b.len();
+}
+$fn: _oc_w_platform(o: &mut $list[uint8], p: &OciPlatform) -> void {
+    $var: bool f <- true;
+    o.push('{');
+    _oc_w_key(o, &mut f, "architecture"); jv_write_string(o, &p.architecture);
+    _oc_w_key(o, &mut f, "os"); jv_write_string(o, &p.os);
+    $if (p.os_version.len() > 0) { _oc_w_key(o, &mut f, "os.version"); jv_write_string(o, &p.os_version); }
+    $if (p.os_features.len() > 0) { _oc_w_key(o, &mut f, "os.features"); _oc_w_strings(o, &p.os_features); }
+    $if (p.variant.len() > 0) { _oc_w_key(o, &mut f, "variant"); jv_write_string(o, &p.variant); }
+    o.push('}');
+}
+$fn: oci_descriptor_write(o: &mut $list[uint8], d: &OciDescriptor) -> void {
+    $var: bool f <- true;
+    o.push('{');
+    _oc_w_key(o, &mut f, "mediaType"); jv_write_string(o, &d.media_type);
+    _oc_w_key(o, &mut f, "digest"); jv_write_string(o, &d.digest);
+    _oc_w_key(o, &mut f, "size"); _oc_w_int(o, d.size);
+    $if (d.urls.len() > 0) { _oc_w_key(o, &mut f, "urls"); _oc_w_strings(o, &d.urls); }
+    $if (d.ann_keys.len() > 0) { _oc_w_key(o, &mut f, "annotations"); _oc_w_map(o, &d.ann_keys, &d.ann_vals); }
+    $if (d.data.len() > 0) { _oc_w_key(o, &mut f, "data"); jv_write_string(o, &oci_base64_encode(&d.data)); }
+    $if (d.has_platform) { _oc_w_key(o, &mut f, "platform"); _oc_w_platform(o, &d.platform); }
+    $if (d.artifact_type.len() > 0) { _oc_w_key(o, &mut f, "artifactType"); jv_write_string(o, &d.artifact_type); }
+    o.push('}');
+}
+$fn: _oc_w_descs(o: &mut $list[uint8], set: bool, l: &$list[OciDescriptor]) -> void {
+    $if (!set) { _oc_apps(o, "null"); $ret; }
+    o.push('[');
+    $var: uint64 i <- 0;
+    $while (i < l.len() as uint64) { $if (i > 0) { o.push(','); } oci_descriptor_write(o, &l[i]); i <- i + 1; }
+    o.push(']');
+}
+$fn: oci_manifest_write(m: &OciManifest) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: bool f <- true;
+    o.push('{');
+    _oc_w_key(&mut o, &mut f, "schemaVersion"); _oc_w_int(&mut o, m.schema_version);
+    $if (m.media_type.len() > 0) { _oc_w_key(&mut o, &mut f, "mediaType"); jv_write_string(&mut o, &m.media_type); }
+    $if (m.artifact_type.len() > 0) { _oc_w_key(&mut o, &mut f, "artifactType"); jv_write_string(&mut o, &m.artifact_type); }
+    _oc_w_key(&mut o, &mut f, "config"); oci_descriptor_write(&mut o, &m.config);
+    _oc_w_key(&mut o, &mut f, "layers"); _oc_w_descs(&mut o, m.layers_set, &m.layers);
+    $if (m.has_subject) { _oc_w_key(&mut o, &mut f, "subject"); oci_descriptor_write(&mut o, &m.subject); }
+    $if (m.ann_keys.len() > 0) { _oc_w_key(&mut o, &mut f, "annotations"); _oc_w_map(&mut o, &m.ann_keys, &m.ann_vals); }
+    o.push('}');
+    $ret o;
+}
+$fn: oci_index_write(m: &OciIndex) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: bool f <- true;
+    o.push('{');
+    _oc_w_key(&mut o, &mut f, "schemaVersion"); _oc_w_int(&mut o, m.schema_version);
+    $if (m.media_type.len() > 0) { _oc_w_key(&mut o, &mut f, "mediaType"); jv_write_string(&mut o, &m.media_type); }
+    $if (m.artifact_type.len() > 0) { _oc_w_key(&mut o, &mut f, "artifactType"); jv_write_string(&mut o, &m.artifact_type); }
+    _oc_w_key(&mut o, &mut f, "manifests"); _oc_w_descs(&mut o, m.manifests_set, &m.manifests);
+    $if (m.has_subject) { _oc_w_key(&mut o, &mut f, "subject"); oci_descriptor_write(&mut o, &m.subject); }
+    $if (m.ann_keys.len() > 0) { _oc_w_key(&mut o, &mut f, "annotations"); _oc_w_map(&mut o, &m.ann_keys, &m.ann_vals); }
+    o.push('}');
+    $ret o;
+}
+# the descriptor of a manifest's bytes: its media type, digest and size
+$fn: oci_descriptor_of(media_type: &$list[uint8], data: &$list[uint8]) -> OciDescriptor {
+    $var: OciDescriptor d <- oci_descriptor_new();
+    d.media_type <- *media_type;
+    d.digest <- oci_digest_compute("sha256", data);
+    d.size <- data.len() as int64;
+    $ret d;
+}
+
+# ---------------------------------------------------------------- authentication challenges
+# One WWW-Authenticate header value as docker/distribution parses it: the lower cased scheme and the parameters (names lower cased,
+# the last of a repeated name wins). Parsing stops quietly at the first malformed parameter, keeping what came before.
+$struct: OciChallenge {
+    bool ok;                     # false when the value has no scheme
+    $list[uint8] scheme;
+    $list[$list[uint8]] keys;
+    $list[$list[uint8]] vals;
+}
+$fn: _oc_is_space(c: uint8) -> bool { $ret c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+$fn: _oc_is_token(c: uint8) -> bool {
+    $if (c <= 31 || c >= 127) { $ret false; }
+    $ret c != ' ' && c != '"' && c != '(' && c != ')' && c != ',' && c != '/' && c != ':' && c != ';' && c != '<' && c != '=' && c != '>' && c != '?' && c != '@' && c != '[' && c != ']' && c != '\\' && c != '{' && c != '}';
+}
+$fn: _oc_skip_space(t: &$list[uint8], at: uint64) -> uint64 {
+    $var: uint64 i <- at;
+    $while (i < t.len() as uint64 && _oc_is_space(t[i])) { i <- i + 1; }
+    $ret i;
+}
+$fn: _oc_token_end(t: &$list[uint8], at: uint64) -> uint64 {
+    $var: uint64 i <- at;
+    $while (i < t.len() as uint64 && _oc_is_token(t[i])) { i <- i + 1; }
+    $ret i;
+}
+$struct: _OcQuoted { bool ok; $list[uint8] value; uint64 next; }
+# a token, or a quoted string with backslash escapes; ok is false for an unterminated string
+$fn: _oc_token_or_quoted(t: &$list[uint8], at: uint64) -> _OcQuoted {
+    $var: _OcQuoted r <- _OcQuoted { ok: true, value: [], next: at };
+    $var: uint64 n <- t.len() as uint64;
+    $if (at >= n || t[at] != '"') {
+        $var: uint64 e <- _oc_token_end(t, at);
+        r.value <- _oc_sub(t, at, e);
+        r.next <- e;
+        $ret r;
+    }
+    $var: uint64 i <- at + 1;
+    $var: bool esc <- false;
+    $while (i < n) {
+        $var: uint8 b <- t[i];
+        $if (esc) { r.value.push(b); esc <- false; }
+        $elif (b == '\\') { esc <- true; }
+        $elif (b == '"') { r.next <- i + 1; $ret r; }
+        $else { r.value.push(b); }
+        i <- i + 1;
+    }
+    r.ok <- false;
+    r.value <- [];
+    r.next <- n;
+    $ret r;
+}
+$fn: oci_challenge_parse(h: &$list[uint8]) -> OciChallenge {
+    $var: OciChallenge c <- OciChallenge { ok: false, scheme: [], keys: $list[$list[uint8]]::new(), vals: $list[$list[uint8]]::new() };
+    $var: uint64 n <- h.len() as uint64;
+    $var: uint64 e <- _oc_token_end(h, 0);
+    $if (e == 0) { $ret c; }
+    c.ok <- true;
+    $var: uint64 i <- 0;
+    $while (i < e) { c.scheme.push(_oc_lower(h[i])); i <- i + 1; }
+    $var: uint64 pos <- _oc_skip_space(h, e);
+    $var: bool first <- true;
+    $while (true) {
+        $if (!first) {
+            $if (pos >= n || h[pos] != ',') { $ret c; }
+            pos <- pos + 1;
+        }
+        # (the first parameter follows an unwritten comma, as in the Go parser)
+        first <- false;
+        pos <- _oc_skip_space(h, pos);
+        $var: uint64 ke <- _oc_token_end(h, pos);
+        $if (ke == pos) { $ret c; }
+        $var: $list[uint8] key <- [];
+        $var: uint64 k <- pos;
+        $while (k < ke) { key.push(_oc_lower(h[k])); k <- k + 1; }
+        $if (ke >= n || h[ke] != '=') { $ret c; }
+        $var: _OcQuoted q <- _oc_token_or_quoted(h, ke + 1);
+        $if (!q.ok || q.value.len() == 0) { $ret c; }
+        $var: bool found <- false;
+        $var: uint64 j <- 0;
+        $while (j < c.keys.len() as uint64) { $if (_oc_same(&c.keys[j], &key)) { c.vals[j] <- q.value; found <- true; $break; } j <- j + 1; }
+        $if (!found) { c.keys.push(key); c.vals.push(q.value); }
+        pos <- _oc_skip_space(h, q.next);
+    }
+    $ret c;
+}
+$fn: oci_challenge_get(c: &OciChallenge, name: str) -> $list[uint8] {
+    $var: uint64 j <- 0;
+    $while (j < c.keys.len() as uint64) { $if (_oc_eq(&c.keys[j], name)) { $ret c.vals[j]; } j <- j + 1; }
+    $ret [];
+}
+
+# ---------------------------------------------------------------- URLs
+# Go's url.QueryEscape
+$fn: oci_query_escape(s: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len() as uint64) {
+        $var: uint8 c <- s[i];
+        $if (_oc_alnum_any(c) || c == '-' || c == '_' || c == '.' || c == '~') { o.push(c); }
+        $elif (c == ' ') { o.push('+'); }
+        $else {
+            o.push('%');
+            $var: uint64 hi <- (c as uint64) >&s 4;
+            $var: uint64 lo <- (c as uint64) & 15;
+            $if (hi < 10) { o.push(('0' + hi) as uint8); } $else { o.push(('A' + (hi - 10)) as uint8); }
+            $if (lo < 10) { o.push(('0' + lo) as uint8); } $else { o.push(('A' + (lo - 10)) as uint8); }
+        }
+        i <- i + 1;
+    }
+    $ret o;
+}
+# url.Values.Encode: keys sorted, values in the order given, "?" is not included
+$fn: oci_query_encode(keys: &$list[$list[uint8]], vals: &$list[$list[uint8]]) -> $list[uint8] {
+    $var: $list[uint64] order <- [];
+    $var: uint64 i <- 0;
+    $while (i < keys.len() as uint64) { order.push(i); i <- i + 1; }
+    i <- 1;
+    $while (i < order.len() as uint64) {
+        $var: uint64 x <- order[i];
+        $var: uint64 j <- i;
+        $while (j > 0 && _oc_less(&keys[x], &keys[order[j - 1]])) { order[j] <- order[j - 1]; j <- j - 1; }
+        order[j] <- x;
+        i <- i + 1;
+    }
+    $var: $list[uint8] o <- [];
+    i <- 0;
+    $while (i < order.len() as uint64) {
+        $if (i > 0) { o.push('&'); }
+        _oc_app(&mut o, &oci_query_escape(&keys[order[i]]));
+        o.push('=');
+        _oc_app(&mut o, &oci_query_escape(&vals[order[i]]));
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: _oc_url(base: &$list[uint8], path: &$list[uint8], qk: &$list[$list[uint8]], qv: &$list[$list[uint8]]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    _oc_app(&mut o, base);
+    _oc_app(&mut o, path);
+    $if (qk.len() > 0) { o.push('?'); _oc_app(&mut o, &oci_query_encode(qk, qv)); }
+    $ret o;
+}
+$fn: _oc_empty_q() -> $list[$list[uint8]] { $ret $list[$list[uint8]]::new(); }
+# base is scheme://host[:port] with no trailing slash. name is a repository path such as "library/ubuntu".
+$fn: oci_url_base(base: &$list[uint8]) -> $list[uint8] { $var: $list[$list[uint8]] q <- _oc_empty_q(); $ret _oc_url(base, &_oc_bytes("/v2/"), &q, &q); }
+$fn: oci_url_catalog(base: &$list[uint8], qk: &$list[$list[uint8]], qv: &$list[$list[uint8]]) -> $list[uint8] { $ret _oc_url(base, &_oc_bytes("/v2/_catalog"), qk, qv); }
+$fn: oci_url_tags(base: &$list[uint8], name: &$list[uint8], qk: &$list[$list[uint8]], qv: &$list[$list[uint8]]) -> $list[uint8] {
+    $var: $list[uint8] p <- _oc_bytes("/v2/"); _oc_app(&mut p, name); _oc_apps(&mut p, "/tags/list");
+    $ret _oc_url(base, &p, qk, qv);
+}
+# reference is a tag or a digest
+$fn: oci_url_manifest(base: &$list[uint8], name: &$list[uint8], reference: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] p <- _oc_bytes("/v2/"); _oc_app(&mut p, name); _oc_apps(&mut p, "/manifests/"); _oc_app(&mut p, reference);
+    $var: $list[$list[uint8]] q <- _oc_empty_q();
+    $ret _oc_url(base, &p, &q, &q);
+}
+$fn: oci_url_blob(base: &$list[uint8], name: &$list[uint8], digest: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] p <- _oc_bytes("/v2/"); _oc_app(&mut p, name); _oc_apps(&mut p, "/blobs/"); _oc_app(&mut p, digest);
+    $var: $list[$list[uint8]] q <- _oc_empty_q();
+    $ret _oc_url(base, &p, &q, &q);
+}
+$fn: oci_url_blob_upload(base: &$list[uint8], name: &$list[uint8], qk: &$list[$list[uint8]], qv: &$list[$list[uint8]]) -> $list[uint8] {
+    $var: $list[uint8] p <- _oc_bytes("/v2/"); _oc_app(&mut p, name); _oc_apps(&mut p, "/blobs/uploads/");
+    $ret _oc_url(base, &p, qk, qv);
+}
+$fn: oci_url_blob_upload_chunk(base: &$list[uint8], name: &$list[uint8], uuid: &$list[uint8], qk: &$list[$list[uint8]], qv: &$list[$list[uint8]]) -> $list[uint8] {
+    $var: $list[uint8] p <- _oc_bytes("/v2/"); _oc_app(&mut p, name); _oc_apps(&mut p, "/blobs/uploads/"); _oc_app(&mut p, uuid);
+    $ret _oc_url(base, &p, qk, qv);
+}
+# the referrers API of the distribution spec 1.1; artifact_type may be empty
+$fn: oci_url_referrers(base: &$list[uint8], name: &$list[uint8], digest: &$list[uint8], artifact_type: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] p <- _oc_bytes("/v2/"); _oc_app(&mut p, name); _oc_apps(&mut p, "/referrers/"); _oc_app(&mut p, digest);
+    $var: $list[$list[uint8]] qk <- _oc_empty_q();
+    $var: $list[$list[uint8]] qv <- _oc_empty_q();
+    $if (artifact_type.len() > 0) { qk.push(_oc_bytes("artifactType")); qv.push(*artifact_type); }
+    $ret _oc_url(base, &p, &qk, &qv);
+}
+# the request to a Bearer realm: realm?service=...&scope=... (every scope as its own parameter), as the Docker token flow sends it
+$fn: oci_token_url(c: &OciChallenge, scopes: &$list[$list[uint8]]) -> $list[uint8] {
+    $var: $list[uint8] realm <- oci_challenge_get(c, "realm");
+    $var: $list[uint8] service <- oci_challenge_get(c, "service");
+    $var: $list[uint8] o <- realm;
+    $var: bool first <- true;
+    $if (service.len() > 0) { o.push('?'); _oc_apps(&mut o, "service="); _oc_app(&mut o, &oci_query_escape(&service)); first <- false; }
+    $var: uint64 i <- 0;
+    $while (i < scopes.len() as uint64) {
+        $if (first) { o.push('?'); first <- false; } $else { o.push('&'); }
+        _oc_apps(&mut o, "scope="); _oc_app(&mut o, &oci_query_escape(&scopes[i]));
+        i <- i + 1;
+    }
+    $ret o;
+}
+# the scope string of a repository action: repository:library/ubuntu:pull,push
+$fn: oci_scope(kind: str, name: &$list[uint8], actions: str) -> $list[uint8] {
+    $var: $list[uint8] o <- _oc_bytes(kind);
+    o.push(':'); _oc_app(&mut o, name); o.push(':'); _oc_apps(&mut o, actions);
+    $ret o;
+}
+
+# ---------------------------------------------------------------- error bodies
+# {"errors":[{"code":"NAME_UNKNOWN","message":"...","detail":...}]}; detail is kept as compact JSON text
+$struct: OciErrors {
+    bool ok;
+    $list[$list[uint8]] codes;
+    $list[$list[uint8]] messages;
+    $list[$list[uint8]] details;
+}
+$fn: oci_errors_parse(body: &$list[uint8]) -> OciErrors {
+    $var: OciErrors r <- OciErrors { ok: false, codes: $list[$list[uint8]]::new(), messages: $list[$list[uint8]]::new(), details: $list[$list[uint8]]::new() };
+    $var: JvResult j <- jv_parse(body);
+    $if (!j.ok || j.root.kind != 5) { $ret r; }
+    $var: int64 e <- jv_find(&j.root, "errors");
+    $if (e < 0 || j.root.items[e as uint64].kind != 4) { $ret r; }
+    $var: uint64 i <- 0;
+    $while (i < j.root.items[e as uint64].items.len() as uint64) {
+        $var: &JVal x <- &j.root.items[e as uint64].items[i];
+        $if (x.kind != 5) { $ret r; }
+        $var: int64 c <- jv_find(x, "code");
+        $var: int64 m <- jv_find(x, "message");
+        $var: int64 d <- jv_find(x, "detail");
+        $var: $list[uint8] code <- [];
+        $var: $list[uint8] msg <- [];
+        $var: $list[uint8] det <- [];
+        $if (c >= 0 && x.items[c as uint64].kind == 3) { code <- x.items[c as uint64].text; }
+        $if (m >= 0 && x.items[m as uint64].kind == 3) { msg <- x.items[m as uint64].text; }
+        $if (d >= 0) { det <- jv_write(&x.items[d as uint64]); }
+        r.codes.push(code); r.messages.push(msg); r.details.push(det);
+        i <- i + 1;
+    }
+    r.ok <- true;
+    $ret r;
+}
+$export: $all;
