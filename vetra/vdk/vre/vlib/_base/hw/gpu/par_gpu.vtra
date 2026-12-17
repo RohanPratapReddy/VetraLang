@@ -152,8 +152,25 @@ $unsafe $fn: par_gpu_run(ptr name, int64 lo, int64 hi, int64 k, ptr kinds, ptr v
         j <- j + 1;
     }
     store_i64(args + w * 8, 0);
-    $var: ptr noenv <- text + 12288;
+    # the environment of the program goes on to the launcher (the paths of the driver library may be in it)
+    $var: ptr envbuf <- $sys_mmap(131072) as ptr;
+    $var: ptr noenv <- envbuf + 65536;
     store_i64(noenv, 0);
+    $var: int64 en <- 0;
+    $var: int64 efd <- $sys_call(2, "/proc/self/environ", 0, 0);
+    $if (efd >= 0) {
+        $loop { $var: int64 er <- $sys_call(0, efd, envbuf + en, 65535 - en); $if (er <= 0) { $break; } en <- en + er; }
+        $sys_call(3, efd);
+        store_u8(envbuf + en, 0);
+        $var: int64 ew <- 0;
+        $var: int64 eat <- 0;
+        $while (eat < en && ew < 4000) {
+            store_i64(noenv + ew * 8, (envbuf + eat) as int64); ew <- ew + 1;
+            $while (eat < en && load_u8(envbuf + eat) != 0) { eat <- eat + 1; }
+            eat <- eat + 1;
+        }
+        store_i64(noenv + ew * 8, 0);
+    }
     $var: int64 status <- 7;
     $var: int64 pid <- $sys_call(57);
     $if (pid == 0) { $sys_call(59, tool, args, noenv); $sys_exit(7); }
@@ -182,6 +199,7 @@ $unsafe $fn: par_gpu_run(ptr name, int64 lo, int64 hi, int64 k, ptr kinds, ptr v
             j <- j + 1;
         }
     }
+    $sys_munmap(envbuf, 131072);
     $sys_call(3, fd);
     $sys_munmap(text, 16384);
     $ret status;
