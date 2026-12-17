@@ -1,0 +1,646 @@
+$lang: 6;
+# Correctly rounded elementary functions over BigFloat: exp, exp2, log, log2, log10, sin, cos, tan, atan, asin, acos, atan2,
+# sinh, cosh, tanh, pow, and the constants pi, ln 2 and e.
+# Each function evaluates at a working precision above the target with a proven-by-construction error bound and retries with more
+# bits until the interval [y - err, y + err] rounds to a single number (Ziv's strategy), so the result is the correctly rounded
+# one and the ternary value is exact. Arguments whose binary exponent exceeds 62 (|x| >= 2^62) for exp, sin and cos are not
+# handled: exp gives infinity or zero, sin and cos give NaN.
+$import: ./big_int;
+$import: ./big_float;
+
+$struct: BfEval { bool ok; BigFloat y; int64 e_err; }
+
+$fn: _n_add(a: &BigFloat, b: &BigFloat, p: uint64) -> BigFloat { $ret bf_add(a, b, p, 0).value; }
+$fn: _n_sub(a: &BigFloat, b: &BigFloat, p: uint64) -> BigFloat { $ret bf_sub(a, b, p, 0).value; }
+$fn: _n_mul(a: &BigFloat, b: &BigFloat, p: uint64) -> BigFloat { $ret bf_mul(a, b, p, 0).value; }
+$fn: _n_div(a: &BigFloat, b: &BigFloat, p: uint64) -> BigFloat { $ret bf_div(a, b, p, 0).value; }
+$fn: _n_sqrt(a: &BigFloat, p: uint64) -> BigFloat { $ret bf_sqrt(a, p, 0).value; }
+$fn: _n_i(v: int64, p: uint64) -> BigFloat { $ret bf_from_i64(v, p, 0).value; }
+$fn: _n_pos(v: int64) -> int64 { $if (v > 0) { $ret v; } $ret 0; }
+$fn: _n_eval(y: BigFloat, rel: int64) -> BfEval {
+    $var: int64 e <- 0;
+    $if (y.kind == 1) { e <- bf_exponent(&y) + rel; }
+    $ret BfEval { ok: true, y: y, e_err: e };
+}
+
+# ---------------------------------------------------------------- constants (fixed point)
+$fn: _fx_atan_inv(n: uint64, w: uint64) -> BigInt {
+    $var: BigInt x <- _bg_divmod(&_bg_shl(&_bg_one(), w), &big_from_u64(n)).quotient;
+    $var: BigInt n2 <- big_from_u64(n * n);
+    $var: BigInt sum <- big_copy(&x);
+    $var: BigInt term <- big_copy(&x);
+    $var: uint64 k <- 1;
+    $var: bool minus <- true;
+    $while (true) {
+        term <- _bg_divmod(&term, &n2).quotient;
+        $if (big_is_zero(&term)) { $break; }
+        k <- k + 2;
+        $var: BigInt t <- _bg_divmod(&term, &big_from_u64(k)).quotient;
+        $if (minus) { sum <- big_subtract(&sum, &t); } $else { sum <- big_add(&sum, &t); }
+        minus <- !minus;
+    }
+    $ret sum;
+}
+# pi * 2^w (error a few units)
+$fn: _fx_pi(w: uint64) -> BigInt {
+    $var: BigInt a <- _fx_atan_inv(5, w + 8);
+    $var: BigInt b <- _fx_atan_inv(239, w + 8);
+    $var: BigInt s <- big_subtract(&big_multiply(&big_from_u64(4), &a), &b);
+    $var: BigInt p <- big_multiply(&big_from_u64(4), &s);
+    $ret big_shift_right(&p, 8);
+}
+# ln 2 * 2^w
+$fn: _fx_ln2(w: uint64) -> BigInt {
+    $var: uint64 g <- w + 8;
+    $var: BigInt x <- _bg_divmod(&_bg_shl(&_bg_one(), g), &big_from_u64(3)).quotient;
+    $var: BigInt sum <- big_copy(&x);
+    $var: BigInt term <- big_copy(&x);
+    $var: uint64 k <- 1;
+    $while (true) {
+        term <- _bg_divmod(&term, &big_from_u64(9)).quotient;
+        $if (big_is_zero(&term)) { $break; }
+        k <- k + 2;
+        sum <- big_add(&sum, &_bg_divmod(&term, &big_from_u64(k)).quotient);
+    }
+    $var: BigInt r <- big_multiply(&big_from_u64(2), &sum);
+    $ret big_shift_right(&r, 8);
+}
+# pi and ln 2 rounded to p bits (nearest) - used inside the evaluators with a few bits to spare
+$fn: _c_pi(p: uint64) -> BigFloat { $var: BigInt f <- _fx_pi(p + 24); $ret bf_round(false, &f, 0 - ((p + 24) as int64), false, p, 0).value; }
+$fn: _c_ln2(p: uint64) -> BigFloat { $var: BigInt f <- _fx_ln2(p + 24); $ret bf_round(false, &f, 0 - ((p + 24) as int64), false, p, 0).value; }
+
+# ---------------------------------------------------------------- evaluators (return y within 2^e_err of the true value)
+$fn: _ev_exp(x: &BigFloat, wi: uint64) -> BfEval {
+    $var: int64 ex <- bf_exponent(x);
+    $var: uint64 kb <- _n_pos(ex) as uint64;
+    $var: uint64 wp <- wi + kb + 24;
+    $var: uint64 s <- 10;
+    $var: BigFloat ln2 <- _c_ln2(wp + kb + 8);
+    $var: BigFloat q <- _n_div(x, &ln2, kb + 24);
+    $var: BigInt kk <- bf_to_bigint(&q, 0);
+    $var: int64 k <- 0;
+    $match: big_to_i64(&kk) { Option[int64]::Some(v) => { k <- v; }, Option[int64]::None => { k <- 0; }, }
+    $var: BigFloat kf <- bf_from_bigint(&kk, kb + 8, 0).value;
+    $var: BigFloat t <- _n_mul(&kf, &ln2, wp + kb + 8);
+    $var: BigFloat r <- _n_sub(x, &t, wp + kb + 8);
+    $var: uint64 wq <- wp + s + 8;
+    $var: BigFloat r2 <- bf_mul_2exp(&r, 0 - (s as int64));
+    $var: BigFloat one <- _n_i(1, wq);
+    $var: BigFloat sum <- bf_copy(&one);
+    $var: BigFloat term <- bf_copy(&one);
+    $var: uint64 n <- 1;
+    $while (n < 100000) {
+        $var: BigFloat tn <- _n_mul(&term, &r2, wq);
+        term <- _n_div(&tn, &_n_i(n as int64, 64), wq);
+        $if (term.kind == 0 || bf_exponent(&term) < 0 - (wq as int64)) { $break; }
+        sum <- _n_add(&sum, &term, wq);
+        n <- n + 1;
+    }
+    $var: uint64 i <- 0;
+    $while (i < s) { sum <- _n_mul(&sum, &sum, wq); i <- i + 1; }
+    $var: BigFloat res <- bf_mul_2exp(&sum, k);
+    $ret _n_eval(res, 0 - (wi as int64));
+}
+$fn: _ev_log(x: &BigFloat, wi: uint64) -> BfEval {
+    $var: int64 L <- bf_exponent(x);
+    $var: uint64 lb <- 64;
+    $var: uint64 wp <- wi + 32 + lb;
+    $var: BigFloat m <- bf_mul_2exp(x, 0 - L);
+    # m in [0.5, 1): move it to [0.7071, 1.4142)
+    $var: BigFloat half <- _n_i(1, 8);
+    $var: BigFloat mm <- _n_mul(&m, &m, big_bit_length(&m.mant) * 2 + 8);
+    half <- bf_mul_2exp(&half, 0 - 1);
+    $if (bf_cmp(&mm, &half) < 0) { m <- bf_mul_2exp(&m, 1); L <- L - 1; }
+    $var: BigFloat one <- _n_i(1, 8);
+    $var: BigFloat num <- bf_sub(&m, &one, big_bit_length(&m.mant) + 70, 0).value;
+    $var: BigFloat den <- _n_add(&m, &one, wp);
+    $var: BigFloat y <- bf_zero(false, wp);
+    $if (num.kind != 0) {
+        $var: BigFloat z <- _n_div(&num, &den, wp);
+        $var: BigFloat z2 <- _n_mul(&z, &z, wp);
+        $var: BigFloat pw <- bf_copy(&z);
+        $var: BigFloat sum <- bf_copy(&z);
+        $var: uint64 j <- 1;
+        $while (j < 100000) {
+            pw <- _n_mul(&pw, &z2, wp);
+            $var: BigFloat tt <- _n_div(&pw, &_n_i((2 * j + 1) as int64, 64), wp);
+            $if (tt.kind == 0 || bf_exponent(&tt) < bf_exponent(&sum) - (wp as int64) - 4) { $break; }
+            sum <- _n_add(&sum, &tt, wp);
+            j <- j + 1;
+        }
+        y <- bf_mul_2exp(&sum, 1);
+    }
+    $if (L != 0) {
+        $var: BigFloat ln2 <- _c_ln2(wp + 16);
+        $var: BigFloat lf <- _n_mul(&_n_i(L, 70), &ln2, wp + 8);
+        y <- _n_add(&y, &lf, wp);
+    }
+    $ret _n_eval(y, 0 - (wi as int64));
+}
+# sin(r) and cos(r) for |r| <= 1 by Taylor series; which: 0 sin, 1 cos
+$fn: _series_sincos(r: &BigFloat, which: uint64, wq: uint64) -> BigFloat {
+    $var: BigFloat r2 <- _n_mul(r, r, wq);
+    $var: BigFloat term <- _n_i(1, wq);
+    $var: uint64 n <- 0;
+    $if (which == 0) { term <- bf_copy(r); n <- 1; }
+    $var: BigFloat sum <- bf_copy(&term);
+    $while (n < 200000) {
+        $var: BigFloat t2 <- _n_mul(&term, &r2, wq);
+        $var: uint64 d <- (n + 1) * (n + 2);
+        term <- _n_div(&t2, &_n_i(d as int64, 64), wq);
+        term <- bf_neg(&term);
+        n <- n + 2;
+        $if (term.kind == 0 || sum.kind == 0) { $break; }
+        $if (bf_exponent(&term) < bf_exponent(&sum) - (wq as int64) - 4) { $break; }
+        sum <- _n_add(&sum, &term, wq);
+    }
+    $ret sum;
+}
+# sin and cos of x at working precision: [sin, cos] with an absolute error bound exponent
+$struct: BfSinCos { bool ok; BigFloat s; BigFloat c; int64 abs_err; bool reduced; }
+$fn: _ev_sincos(x: &BigFloat, wi: uint64) -> BfSinCos {
+    $var: int64 ex <- bf_exponent(x);
+    $var: uint64 kb <- _n_pos(ex) as uint64;
+    $var: uint64 wp <- wi + kb + 24;
+    $var: BigFloat r <- bf_copy(x);
+    $var: uint64 quad <- 0;
+    $var: bool reduced <- false;
+    $if (ex > 0) {
+        reduced <- true;
+        $var: BigFloat pi2 <- bf_mul_2exp(&_c_pi(wp + kb + 16), 0 - 1);
+        $var: BigFloat q <- _n_div(x, &pi2, kb + 24);
+        $var: BigInt kk <- bf_to_bigint(&q, 0);
+        $var: BigFloat kf <- bf_from_bigint(&kk, kb + 8, 0).value;
+        $var: BigFloat t <- _n_mul(&kf, &pi2, wp + kb + 16);
+        r <- _n_sub(x, &t, wp + kb + 16);
+        $var: BigInt kabs <- big_abs(&kk);
+        $var: uint64 low <- 0;
+        $if (big_test_bit(&kabs, 0)) { low <- low + 1; }
+        $if (big_test_bit(&kabs, 1)) { low <- low + 2; }
+        $if (kk.negative) { quad <- (4 - low) % 4; } $else { quad <- low; }
+    }
+    $var: BigFloat sr <- _series_sincos(&r, 0, wp + 8);
+    $var: BigFloat cr <- _series_sincos(&r, 1, wp + 8);
+    $var: BigFloat s <- bf_copy(&sr);
+    $var: BigFloat c <- bf_copy(&cr);
+    $if (quad == 1) { s <- bf_copy(&cr); c <- bf_neg(&sr); }
+    $elif (quad == 2) { s <- bf_neg(&sr); c <- bf_neg(&cr); }
+    $elif (quad == 3) { s <- bf_neg(&cr); c <- bf_copy(&sr); }
+    $ret BfSinCos { ok: true, s: s, c: c, abs_err: 0 - (wi as int64) - 8, reduced: reduced };
+}
+$fn: _ev_sin(x: &BigFloat, wi: uint64, which: uint64) -> BfEval {
+    $var: BfSinCos sc <- _ev_sincos(x, wi);
+    $var: BigFloat y <- bf_copy(&sc.s);
+    $if (which == 1) { y <- bf_copy(&sc.c); }
+    $if (sc.reduced) { $ret BfEval { ok: true, y: y, e_err: sc.abs_err + 4 }; }
+    $ret _n_eval(y, 0 - (wi as int64));
+}
+$fn: _ev_tan(x: &BigFloat, wi: uint64) -> BfEval {
+    $var: BfSinCos sc <- _ev_sincos(x, wi + 8);
+    $var: BigFloat y <- _n_div(&sc.s, &sc.c, wi + 16);
+    $if (!sc.reduced) { $ret _n_eval(y, 0 - (wi as int64)); }
+    # absolute errors of s and c are 2^abs_err: the relative error of the quotient is that over the smaller of |s| and |c|
+    $var: int64 em <- bf_exponent(&sc.s);
+    $if (bf_exponent(&sc.c) < em) { em <- bf_exponent(&sc.c); }
+    $ret _n_eval(y, sc.abs_err + 4 - em);
+}
+$fn: _ev_atan(x: &BigFloat, wi: uint64) -> BfEval {
+    $var: uint64 wp <- wi + 40;
+    $var: BigFloat t <- bf_abs(x);
+    $var: bool inv <- false;
+    $var: BigFloat one <- _n_i(1, 8);
+    $if (bf_cmp(&t, &one) > 0) { t <- _n_div(&one, &t, wp); inv <- true; }
+    $var: uint64 h <- 0;
+    $while (h < 3) {
+        $var: BigFloat t2 <- _n_mul(&t, &t, wp);
+        $var: BigFloat sq <- _n_sqrt(&_n_add(&t2, &one, wp), wp);
+        t <- _n_div(&t, &_n_add(&sq, &one, wp), wp);
+        h <- h + 1;
+    }
+    $var: BigFloat z2 <- _n_mul(&t, &t, wp);
+    $var: BigFloat pw <- bf_copy(&t);
+    $var: BigFloat sum <- bf_copy(&t);
+    $var: uint64 j <- 1;
+    $var: bool minus <- true;
+    $while (j < 100000) {
+        pw <- _n_mul(&pw, &z2, wp);
+        $var: BigFloat tt <- _n_div(&pw, &_n_i((2 * j + 1) as int64, 64), wp);
+        $if (tt.kind == 0 || bf_exponent(&tt) < bf_exponent(&sum) - (wp as int64) - 4) { $break; }
+        $if (minus) { sum <- _n_sub(&sum, &tt, wp); } $else { sum <- _n_add(&sum, &tt, wp); }
+        minus <- !minus;
+        j <- j + 1;
+    }
+    $var: BigFloat y <- bf_mul_2exp(&sum, 3);
+    $if (inv) {
+        $var: BigFloat pi2 <- bf_mul_2exp(&_c_pi(wp), 0 - 1);
+        y <- _n_sub(&pi2, &y, wp);
+    }
+    $if (x.neg) { y <- bf_neg(&y); }
+    $ret _n_eval(y, 0 - (wi as int64));
+}
+
+$fn: _series_sinh(x: &BigFloat, wq: uint64) -> BigFloat {
+    $var: BigFloat x2 <- _n_mul(x, x, wq);
+    $var: BigFloat term <- bf_copy(x);
+    $var: BigFloat sum <- bf_copy(x);
+    $var: uint64 n <- 1;
+    $while (n < 200000) {
+        $var: BigFloat t2 <- _n_mul(&term, &x2, wq);
+        $var: uint64 d <- (n + 1) * (n + 2);
+        term <- _n_div(&t2, &_n_i(d as int64, 64), wq);
+        n <- n + 2;
+        $if (term.kind == 0) { $break; }
+        $if (bf_exponent(&term) < bf_exponent(&sum) - (wq as int64) - 4) { $break; }
+        sum <- _n_add(&sum, &term, wq);
+    }
+    $ret sum;
+}
+# 0 sinh, 1 cosh, 2 tanh
+$fn: _ev_hyp(x: &BigFloat, wi: uint64, which: uint64) -> BfEval {
+    $var: int64 ex <- bf_exponent(x);
+    $var: uint64 wp <- wi + 40 + _n_pos(ex) as uint64;
+    $var: BigFloat one <- _n_i(1, 8);
+    $if (ex <= 0 && which != 1) {
+        $var: BigFloat sh <- _series_sinh(x, wp);
+        $if (which == 0) { $ret _n_eval(sh, 0 - (wi as int64)); }
+        $var: BigFloat e <- _ev_exp(x, wp).y;
+        $var: BigFloat ei <- _n_div(&one, &e, wp);
+        $var: BigFloat ch <- bf_mul_2exp(&_n_add(&e, &ei, wp), 0 - 1);
+        $ret _n_eval(_n_div(&sh, &ch, wp), 0 - (wi as int64));
+    }
+    $if (which == 2) {
+        $var: BigFloat e2 <- _ev_exp(&bf_mul_2exp(x, 1), wp).y;
+        $var: BigFloat den <- _n_add(&e2, &one, wp);
+        $var: BigFloat y <- _n_sub(&one, &_n_div(&bf_mul_2exp(&one, 1), &den, wp), wp);
+        $ret _n_eval(y, 0 - (wi as int64));
+    }
+    $var: BigFloat e <- _ev_exp(x, wp).y;
+    $var: BigFloat ei <- _n_div(&one, &e, wp);
+    $var: BigFloat r <- _n_sub(&e, &ei, wp);
+    $if (which == 1) { r <- _n_add(&e, &ei, wp); }
+    $ret _n_eval(bf_mul_2exp(&r, 0 - 1), 0 - (wi as int64));
+}
+$fn: _ev_pow(x: &BigFloat, y: &BigFloat, wi: uint64) -> BfEval {
+    $var: BigFloat ax <- bf_abs(x);
+    $var: uint64 w1 <- wi + 64;
+    $var: BigFloat l <- _ev_log(&ax, w1).y;
+    $var: BigFloat t <- _n_mul(y, &l, w1);
+    $var: uint64 extra <- _n_pos(bf_exponent(&t)) as uint64 + _n_pos(bf_exponent(y)) as uint64;
+    $if (extra > 0) {
+        w1 <- wi + 64 + extra;
+        l <- _ev_log(&ax, w1).y;
+        t <- _n_mul(y, &l, w1);
+    }
+    $var: BfEval r <- _ev_exp(&t, wi + 16);
+    $ret _n_eval(r.y, 0 - (wi as int64));
+}
+$fn: _ev_asin(x: &BigFloat, wi: uint64, acos: bool) -> BfEval {
+    $var: uint64 wp <- wi + 40;
+    $var: BigFloat one <- _n_i(1, 8);
+    $var: BigFloat a <- bf_sub(&one, x, big_bit_length(&x.mant) + 80, 0).value;
+    $var: BigFloat b <- bf_add(&one, x, big_bit_length(&x.mant) + 80, 0).value;
+    $if (acos) {
+        $var: BigFloat q <- _n_sqrt(&_n_div(&a, &b, wp), wp);
+        $var: BigFloat t <- _ev_atan(&q, wp).y;
+        $ret _n_eval(bf_mul_2exp(&t, 1), 0 - (wi as int64));
+    }
+    $var: BigFloat u <- _n_sqrt(&_n_mul(&a, &b, wp), wp);
+    $var: BigFloat q <- _n_div(x, &u, wp);
+    $ret _n_eval(_ev_atan(&q, wp).y, 0 - (wi as int64));
+}
+$fn: _ev_atan2(y: &BigFloat, x: &BigFloat, wi: uint64) -> BfEval {
+    $var: uint64 wp <- wi + 48;
+    $var: BigFloat t <- _n_div(y, x, wp);
+    $var: BigFloat a <- _ev_atan(&t, wp).y;
+    $if (x.neg) {
+        $var: BigFloat pi <- _c_pi(wp);
+        $if (y.neg) { a <- _n_sub(&a, &pi, wp); } $else { a <- _n_add(&a, &pi, wp); }
+    }
+    $ret _n_eval(a, 0 - (wi as int64));
+}
+# 0 exp, 1 exp2, 2 log, 3 log2, 4 log10, 5 sin, 6 cos, 7 tan, 8 atan, 9 asin, 10 acos, 11 sinh, 12 cosh, 13 tanh, 14 atan2, 15 pow, 16 pi, 17 ln2
+$fn: _ev(op: uint64, x: &BigFloat, z: &BigFloat, wi: uint64) -> BfEval {
+    $if (op == 0) { $ret _ev_exp(x, wi); }
+    $if (op == 1) {
+        $var: uint64 wp <- wi + 40 + _n_pos(bf_exponent(x)) as uint64;
+        $var: BigFloat t <- _n_mul(x, &_c_ln2(wp), wp);
+        $ret _n_eval(_ev_exp(&t, wi + 8).y, 0 - (wi as int64));
+    }
+    $if (op == 2) { $ret _ev_log(x, wi); }
+    $if (op == 3 || op == 4) {
+        $var: uint64 wp <- wi + 40;
+        $var: BigFloat l <- _ev_log(x, wp).y;
+        $var: BigFloat d <- _c_ln2(wp);
+        $if (op == 4) { d <- _ev_log(&_n_i(10, 8), wp).y; }
+        $ret _n_eval(_n_div(&l, &d, wp), 0 - (wi as int64));
+    }
+    $if (op == 5) { $ret _ev_sin(x, wi, 0); }
+    $if (op == 6) { $ret _ev_sin(x, wi, 1); }
+    $if (op == 7) { $ret _ev_tan(x, wi); }
+    $if (op == 8) { $ret _ev_atan(x, wi); }
+    $if (op == 9) { $ret _ev_asin(x, wi, false); }
+    $if (op == 10) { $ret _ev_asin(x, wi, true); }
+    $if (op == 11) { $ret _ev_hyp(x, wi, 0); }
+    $if (op == 12) { $ret _ev_hyp(x, wi, 1); }
+    $if (op == 13) { $ret _ev_hyp(x, wi, 2); }
+    $if (op == 14) { $ret _ev_atan2(x, z, wi); }
+    $if (op == 15) { $ret _ev_pow(x, z, wi); }
+    $if (op == 16) { $ret _n_eval(_c_pi(wi + 16), 0 - (wi as int64)); }
+    $ret _n_eval(_c_ln2(wi + 16), 0 - (wi as int64));
+}
+# Ziv's loop: raise the working precision until the interval around the evaluation rounds to one value
+$fn: _ziv(op: uint64, x: &BigFloat, z: &BigFloat, prec: uint64, mode: uint64) -> BfOut {
+    $var: uint64 wi <- prec + 32;
+    $var: uint64 tries <- 0;
+    $var: BfOut last <- BfOut { value: bf_nan(prec), ternary: 0 };
+    $while (tries < 20) {
+        $var: BfEval ev <- _ev(op, x, z, wi);
+        $var: BigFloat y <- ev.y;
+        $if (y.kind != 1) { $ret BfOut { value: bf_round_to(&y, prec, mode).value, ternary: 0 }; }
+        $var: BigFloat delta <- BigFloat { kind: 1, neg: false, mant: _bg_one(), exp: ev.e_err, prec: 2 };
+        $var: uint64 pp <- 64;
+        $var: int64 span <- bf_exponent(&y) - ev.e_err;
+        $if (span > 0) { pp <- (span as uint64) + 64; }
+        $var: BigFloat lo <- bf_sub(&y, &delta, pp, 0).value;
+        $var: BigFloat hi <- bf_add(&y, &delta, pp, 0).value;
+        $var: BfOut r1 <- bf_round_to(&lo, prec, mode);
+        $var: BfOut r2 <- bf_round_to(&hi, prec, mode);
+        last <- bf_round_to(&y, prec, mode);
+        $if (bf_cmp(&r1.value, &r2.value) == 0) {
+            $var: BigFloat r <- r1.value;
+            $var: bool inside <- bf_cmp(&lo, &r) <= 0 && bf_cmp(&r, &hi) <= 0;
+            $if (!inside) {
+                $var: int64 c <- bf_cmp(&r, &y);
+                $ret BfOut { value: r, ternary: c };
+            }
+        }
+        wi <- wi + wi / 2 + 32;
+        tries <- tries + 1;
+    }
+    $ret last;
+}
+
+# ---------------------------------------------------------------- public functions
+$fn: _one(prec: uint64) -> BigFloat { $ret bf_from_i64(1, prec, 0).value; }
+$fn: _nan(prec: uint64) -> BfOut { $ret BfOut { value: bf_nan(prec), ternary: 0 }; }
+$fn: bf_const_pi(prec: uint64, mode: uint64) -> BfOut { $var: BigFloat z <- bf_zero(false, 8); $ret _ziv(16, &z, &z, prec, mode); }
+$fn: bf_const_ln2(prec: uint64, mode: uint64) -> BfOut { $var: BigFloat z <- bf_zero(false, 8); $ret _ziv(17, &z, &z, prec, mode); }
+$fn: bf_const_e(prec: uint64, mode: uint64) -> BfOut { $var: BigFloat o <- _one(8); $ret _ziv(0, &o, &o, prec, mode); }
+
+$fn: bf_exp(x: &BigFloat, prec: uint64, mode: uint64) -> BfOut {
+    $if (x.kind == 3) { $ret _nan(prec); }
+    $if (x.kind == 2) { $if (x.neg) { $ret BfOut { value: bf_zero(false, prec), ternary: 0 }; } $ret BfOut { value: bf_inf(false, prec), ternary: 0 }; }
+    $if (x.kind == 0) { $ret BfOut { value: _one(prec), ternary: 0 }; }
+    $if (bf_exponent(x) > 62) {
+        $if (x.neg) { $ret BfOut { value: bf_zero(false, prec), ternary: 0 - 1 }; }
+        $ret BfOut { value: bf_inf(false, prec), ternary: 1 };
+    }
+    $var: BigFloat z <- bf_zero(false, 8);
+    $ret _ziv(0, x, &z, prec, mode);
+}
+$fn: bf_exp2(x: &BigFloat, prec: uint64, mode: uint64) -> BfOut {
+    $if (x.kind == 3) { $ret _nan(prec); }
+    $if (x.kind == 2) { $if (x.neg) { $ret BfOut { value: bf_zero(false, prec), ternary: 0 }; } $ret BfOut { value: bf_inf(false, prec), ternary: 0 }; }
+    $if (x.kind == 0) { $ret BfOut { value: _one(prec), ternary: 0 }; }
+    $if (bf_exponent(x) > 62) {
+        $if (x.neg) { $ret BfOut { value: bf_zero(false, prec), ternary: 0 - 1 }; }
+        $ret BfOut { value: bf_inf(false, prec), ternary: 1 };
+    }
+    $if (bf_is_integer(x)) {
+        $var: BigInt k <- bf_to_bigint(x, 1);
+        $match: big_to_i64(&k) { Option[int64]::Some(v) => { $ret bf_round(false, &_bg_one(), v, false, prec, mode); }, Option[int64]::None => { }, }
+    }
+    $var: BigFloat z <- bf_zero(false, 8);
+    $ret _ziv(1, x, &z, prec, mode);
+}
+$fn: _log_family(op: uint64, x: &BigFloat, prec: uint64, mode: uint64) -> BfOut {
+    $if (x.kind == 3) { $ret _nan(prec); }
+    $if (x.kind == 0) { $ret BfOut { value: bf_inf(true, prec), ternary: 0 }; }
+    $if (x.neg) { $ret _nan(prec); }
+    $if (x.kind == 2) { $ret BfOut { value: bf_inf(false, prec), ternary: 0 }; }
+    $var: BigFloat one <- _one(8);
+    $if (bf_cmp(x, &one) == 0) { $ret BfOut { value: bf_zero(false, prec), ternary: 0 }; }
+    $if (op == 3 && big_is_zero(&big_shift_right(&x.mant, 1))) { $ret bf_from_i64(x.exp, prec, mode); }
+    $if (op == 4 && x.exp >= 0 && x.exp < 4000) {
+        $var: BigInt p5 <- _bg_pow(&big_from_u64(5), x.exp as uint64);
+        $if (big_equal(&p5, &x.mant)) { $ret bf_from_i64(x.exp, prec, mode); }
+    }
+    $var: BigFloat z <- bf_zero(false, 8);
+    $ret _ziv(op, x, &z, prec, mode);
+}
+$fn: bf_log(x: &BigFloat, prec: uint64, mode: uint64) -> BfOut { $ret _log_family(2, x, prec, mode); }
+$fn: bf_log2(x: &BigFloat, prec: uint64, mode: uint64) -> BfOut { $ret _log_family(3, x, prec, mode); }
+$fn: bf_log10(x: &BigFloat, prec: uint64, mode: uint64) -> BfOut { $ret _log_family(4, x, prec, mode); }
+$fn: _trig(op: uint64, x: &BigFloat, prec: uint64, mode: uint64) -> BfOut {
+    $if (x.kind == 3 || x.kind == 2) { $ret _nan(prec); }
+    $if (x.kind == 0) {
+        $if (op == 6) { $ret BfOut { value: _one(prec), ternary: 0 }; }
+        $ret BfOut { value: bf_copy(x), ternary: 0 };
+    }
+    $if (bf_exponent(x) > 62) { $ret _nan(prec); }
+    $var: BigFloat z <- bf_zero(false, 8);
+    $ret _ziv(op, x, &z, prec, mode);
+}
+$fn: bf_sin(x: &BigFloat, prec: uint64, mode: uint64) -> BfOut { $ret _trig(5, x, prec, mode); }
+$fn: bf_cos(x: &BigFloat, prec: uint64, mode: uint64) -> BfOut { $ret _trig(6, x, prec, mode); }
+$fn: bf_tan(x: &BigFloat, prec: uint64, mode: uint64) -> BfOut { $ret _trig(7, x, prec, mode); }
+$fn: bf_atan(x: &BigFloat, prec: uint64, mode: uint64) -> BfOut {
+    $if (x.kind == 3) { $ret _nan(prec); }
+    $if (x.kind == 0) { $ret BfOut { value: bf_copy(x), ternary: 0 }; }
+    $var: BigFloat z <- bf_zero(false, 8);
+    $if (x.kind == 2) {
+        $var: BfOut p <- _ziv(16, &z, &z, prec, mode);
+        $var: BigFloat h <- bf_mul_2exp(&p.value, 0 - 1);
+        $if (x.neg) { $ret BfOut { value: bf_neg(&h), ternary: 0 - p.ternary }; }
+        $ret BfOut { value: h, ternary: p.ternary };
+    }
+    $var: BfOut r <- _ziv(8, x, &z, prec, mode);
+    $ret r;
+}
+$fn: bf_asin(x: &BigFloat, prec: uint64, mode: uint64) -> BfOut {
+    $if (x.kind == 3 || x.kind == 2) { $ret _nan(prec); }
+    $if (x.kind == 0) { $ret BfOut { value: bf_copy(x), ternary: 0 }; }
+    $var: BigFloat one <- _one(8);
+    $var: BigFloat ax <- bf_abs(x);
+    $var: int64 c <- bf_cmp(&ax, &one);
+    $var: BigFloat z <- bf_zero(false, 8);
+    $if (c > 0) { $ret _nan(prec); }
+    $if (c == 0) {
+        # asin(+-1) = +-pi/2, rounded in the direction that suits the sign
+        $var: uint64 m2 <- mode;
+        $if (x.neg) { $if (mode == 2) { m2 <- 3; } $elif (mode == 3) { m2 <- 2; } }
+        $var: BfOut p <- _ziv(16, &z, &z, prec, m2);
+        $var: BigFloat h <- bf_mul_2exp(&p.value, 0 - 1);
+        $if (x.neg) { $ret BfOut { value: bf_neg(&h), ternary: 0 - p.ternary }; }
+        $ret BfOut { value: h, ternary: p.ternary };
+    }
+    $ret _ziv(9, x, &z, prec, mode);
+}
+$fn: bf_acos(x: &BigFloat, prec: uint64, mode: uint64) -> BfOut {
+    $if (x.kind == 3 || x.kind == 2) { $ret _nan(prec); }
+    $var: BigFloat one <- _one(8);
+    $var: BigFloat ax <- bf_abs(x);
+    $var: int64 c <- bf_cmp(&ax, &one);
+    $var: BigFloat z <- bf_zero(false, 8);
+    $if (c > 0) { $ret _nan(prec); }
+    $if (c == 0) {
+        $if (!x.neg) { $ret BfOut { value: bf_zero(false, prec), ternary: 0 }; }
+        $ret _ziv(16, &z, &z, prec, mode);
+    }
+    $if (x.kind == 0) {
+        $var: BfOut p <- _ziv(16, &z, &z, prec, mode);
+        $ret BfOut { value: bf_mul_2exp(&p.value, 0 - 1), ternary: p.ternary };
+    }
+    $ret _ziv(10, x, &z, prec, mode);
+}
+$fn: bf_sinh(x: &BigFloat, prec: uint64, mode: uint64) -> BfOut {
+    $if (x.kind == 3) { $ret _nan(prec); }
+    $if (x.kind == 2 || x.kind == 0) { $ret BfOut { value: bf_copy(x), ternary: 0 }; }
+    $if (bf_exponent(x) > 62) { $ret BfOut { value: bf_inf(x.neg, prec), ternary: 0 }; }
+    $var: BigFloat z <- bf_zero(false, 8);
+    $ret _ziv(11, x, &z, prec, mode);
+}
+$fn: bf_cosh(x: &BigFloat, prec: uint64, mode: uint64) -> BfOut {
+    $if (x.kind == 3) { $ret _nan(prec); }
+    $if (x.kind == 2) { $ret BfOut { value: bf_inf(false, prec), ternary: 0 }; }
+    $if (x.kind == 0) { $ret BfOut { value: _one(prec), ternary: 0 }; }
+    $if (bf_exponent(x) > 62) { $ret BfOut { value: bf_inf(false, prec), ternary: 0 }; }
+    $var: BigFloat z <- bf_zero(false, 8);
+    $ret _ziv(12, x, &z, prec, mode);
+}
+$fn: bf_tanh(x: &BigFloat, prec: uint64, mode: uint64) -> BfOut {
+    $if (x.kind == 3) { $ret _nan(prec); }
+    $if (x.kind == 0) { $ret BfOut { value: bf_copy(x), ternary: 0 }; }
+    $var: BigFloat lim <- _n_i((prec + 8) as int64, 64);
+    $var: BigFloat ax <- bf_abs(x);
+    $if (x.kind == 2 || bf_cmp(&ax, &lim) > 0) {
+        # 1 - tiny: just below one in magnitude
+        $var: BigInt m <- big_subtract(&_bg_shl(&_bg_one(), prec + 3), &_bg_one());
+        $var: BfOut r <- bf_round(x.neg, &m, 0 - ((prec + 3) as int64), x.kind != 2, prec, mode);
+        $if (x.kind == 2) {
+            $var: BigFloat o <- bf_from_i64(1, prec, 0).value;
+            $if (x.neg) { o <- bf_neg(&o); }
+            $ret BfOut { value: o, ternary: 0 };
+        }
+        $ret r;
+    }
+    $var: BigFloat z <- bf_zero(false, 8);
+    $ret _ziv(13, x, &z, prec, mode);
+}
+$fn: _odd_integer(y: &BigFloat) -> bool { $ret y.kind == 1 && y.exp == 0; }
+$fn: bf_atan2(y: &BigFloat, x: &BigFloat, prec: uint64, mode: uint64) -> BfOut {
+    $if (y.kind == 3 || x.kind == 3) { $ret _nan(prec); }
+    $var: BigFloat z <- bf_zero(false, 8);
+    $if (y.kind == 0) {
+        $if (x.neg) {
+            $var: uint64 m2 <- mode;
+            $if (y.neg) { $if (mode == 2) { m2 <- 3; } $elif (mode == 3) { m2 <- 2; } }
+            $var: BfOut p <- _ziv(16, &z, &z, prec, m2);
+            $if (y.neg) { $ret BfOut { value: bf_neg(&p.value), ternary: 0 - p.ternary }; }
+            $ret p;
+        }
+        $ret BfOut { value: bf_zero(y.neg, prec), ternary: 0 };
+    }
+    $if (x.kind == 0 || y.kind == 2) {
+        $if (x.kind == 2 && y.kind == 2) {
+            # +-pi/4 or +-3pi/4
+            $var: BfOut p <- _ziv(16, &z, &z, prec + 4, 0);
+            $var: BigFloat q <- bf_mul_2exp(&p.value, 0 - 2);
+            $if (x.neg) { q <- bf_mul(&q, &_n_i(3, 8), prec, mode).value; } $else { q <- bf_round_to(&q, prec, mode).value; }
+            $if (y.neg) { q <- bf_neg(&q); }
+            $ret BfOut { value: q, ternary: 0 };
+        }
+        $var: uint64 m2 <- mode;
+        $if (y.neg) { $if (mode == 2) { m2 <- 3; } $elif (mode == 3) { m2 <- 2; } }
+        $var: BfOut p <- _ziv(16, &z, &z, prec, m2);
+        $var: BigFloat h <- bf_mul_2exp(&p.value, 0 - 1);
+        $if (y.neg) { $ret BfOut { value: bf_neg(&h), ternary: 0 - p.ternary }; }
+        $ret BfOut { value: h, ternary: p.ternary };
+    }
+    $if (x.kind == 2) {
+        $if (x.neg) {
+            $var: uint64 m2 <- mode;
+            $if (y.neg) { $if (mode == 2) { m2 <- 3; } $elif (mode == 3) { m2 <- 2; } }
+            $var: BfOut p <- _ziv(16, &z, &z, prec, m2);
+            $if (y.neg) { $ret BfOut { value: bf_neg(&p.value), ternary: 0 - p.ternary }; }
+            $ret p;
+        }
+        $ret BfOut { value: bf_zero(y.neg, prec), ternary: 0 };
+    }
+    $ret _ziv(14, y, x, prec, mode);
+}
+# x^y with the C99 special cases; exact integer powers are computed exactly
+$fn: bf_pow(x: &BigFloat, y: &BigFloat, prec: uint64, mode: uint64) -> BfOut {
+    $var: BigFloat one <- _one(8);
+    $if (y.kind == 0) { $ret BfOut { value: _one(prec), ternary: 0 }; }
+    $if (x.kind == 1 && !x.neg && x.exp == 0 && big_equal(&x.mant, &_bg_one())) { $ret BfOut { value: _one(prec), ternary: 0 }; }
+    $if (x.kind == 3 || y.kind == 3) { $ret _nan(prec); }
+    $var: bool yint <- bf_is_integer(y);
+    $var: bool yodd <- _odd_integer(y);
+    $if (y.kind == 2) {
+        $var: BigFloat ax <- bf_abs(x);
+        $var: int64 c <- bf_cmp(&ax, &one);
+        $if (c == 0) { $ret BfOut { value: _one(prec), ternary: 0 }; }
+        $if ((c < 0) == !y.neg) { $ret BfOut { value: bf_zero(false, prec), ternary: 0 }; }
+        $ret BfOut { value: bf_inf(false, prec), ternary: 0 };
+    }
+    $if (x.kind == 0) {
+        $var: bool sneg <- x.neg && yodd;
+        $if (y.neg) { $ret BfOut { value: bf_inf(sneg, prec), ternary: 0 }; }
+        $ret BfOut { value: bf_zero(sneg, prec), ternary: 0 };
+    }
+    $if (x.kind == 2) {
+        $var: bool sneg <- x.neg && yodd;
+        $if (y.neg) { $ret BfOut { value: bf_zero(sneg, prec), ternary: 0 }; }
+        $ret BfOut { value: bf_inf(sneg, prec), ternary: 0 };
+    }
+    $if (x.neg && !yint) { $ret _nan(prec); }
+    $var: bool rneg <- x.neg && yodd;
+    $var: BigFloat ax <- bf_abs(x);
+    # exact paths: an integer exponent that keeps the exact power small
+    $var: uint64 lm <- big_bit_length(&ax.mant);
+    $if (yint && bf_exponent(y) <= 20) {
+        $var: BigInt yi <- bf_to_bigint(y, 1);
+        $var: uint64 n <- 0;
+        $match: big_to_i64(&yi) { Option[int64]::Some(v) => { $if (v < 0) { n <- (0 - v) as uint64; } $else { n <- v as uint64; } }, Option[int64]::None => { n <- 0; }, }
+        $if (n > 0 && n * lm < 2000000) {
+            $var: BigInt pm <- _bg_pow(&ax.mant, n);
+            $var: int64 pe <- ax.exp * (n as int64);
+            $if (!y.neg) { $var: BfOut r <- bf_round(rneg, &pm, pe, false, prec, mode); $ret r; }
+            $var: BigFloat den <- BigFloat { kind: 1, neg: false, mant: pm, exp: pe, prec: n * lm + 8 };
+            $var: BfOut q <- bf_div(&one, &den, prec, mode);
+            $if (rneg) { $ret BfOut { value: bf_neg(&q.value), ternary: 0 - q.ternary }; }
+            $ret q;
+        }
+    }
+    # dyadic exponents n/2^b with an exactly representable result: take b exact square roots, then the integer power
+    $if (!yint && y.exp < 0 && y.exp >= 0 - 12) {
+        $var: uint64 b <- (0 - y.exp) as uint64;
+        $var: BigInt m <- big_copy(&ax.mant);
+        $var: int64 e <- ax.exp;
+        $var: bool ok <- true;
+        $var: uint64 t <- 0;
+        $while (t < b && ok) {
+            $if (e % 2 != 0) { m <- _bg_shl(&m, 1); e <- e - 1; }
+            $var: BigInt rt <- _bg_isqrt(&m);
+            $if (big_equal(&big_multiply(&rt, &rt), &m)) { m <- rt; e <- e // 2; } $else { ok <- false; }
+            t <- t + 1;
+        }
+        $if (ok) {
+            $var: BigInt ym <- big_copy(&y.mant);
+            $var: uint64 n <- 0;
+            $match: big_to_u64(&ym) { Option[uint64]::Some(v) => { n <- v; }, Option[uint64]::None => { n <- 0; }, }
+            $if (n > 0 && n * big_bit_length(&m) < 2000000) {
+                $var: BigInt pm <- _bg_pow(&m, n);
+                $var: int64 pe <- e * (n as int64);
+                $if (!y.neg) { $ret bf_round(false, &pm, pe, false, prec, mode); }
+                $var: BigFloat den <- BigFloat { kind: 1, neg: false, mant: pm, exp: pe, prec: n * big_bit_length(&m) + 8 };
+                $ret bf_div(&one, &den, prec, mode);
+            }
+        }
+    }
+    $var: BfOut r <- _ziv(15, &ax, y, prec, mode);
+    $if (rneg) { $ret BfOut { value: bf_neg(&r.value), ternary: 0 - r.ternary }; }
+    $ret r;
+}
+$export: $all;
