@@ -1,0 +1,348 @@
+$lang: 6;
+# sfnt_glyf.vtra : TrueType outlines: the 'loca' and 'glyf' tables. Simple glyphs (contours of on and off curve points) and composite
+# glyphs (components with offsets or matched points, scale, x/y scale or a 2x2 matrix, USE_MY_METRICS) are decoded to one list of
+# contours in font units. Component matrices are applied the way FreeType does it (16.16 fixed point, FT_MulFix rounding), so the
+# points are the same integers FreeType gives with FT_LOAD_NO_SCALE. Hinting instructions are skipped, not run.
+# Limits against hostile files: composite depth 16, 4096 components and 200000 points per glyph.
+#
+# SfFace gathers the tables a glyph needs; sf_face opens a font and loads them once.
+$import: ./sfnt_core;
+$import: ./sfnt_tables;
+$import: ./sfnt_cmap;
+
+$struct: SfFace {
+    bool ok;
+    SfFont font;
+    SfHead head;
+    SfHhea hhea;
+    SfMaxp maxp;
+    uint64 glyf_offset;
+    uint64 glyf_length;
+    uint64 loca_offset;
+    uint64 loca_length;
+    bool has_glyf;
+}
+$fn: sf_face(d: &$list[uint8], index: uint64) -> SfFace {
+    $var: SfFont f <- sf_open(d, index);
+    $var: SfHead h <- sf_load_head(d, &f);
+    $var: SfHhea hh <- sf_load_hhea(d, &f);
+    $var: SfMaxp mx <- sf_load_maxp(d, &f);
+    $var: SfSpan g <- sf_span(&f, "glyf");
+    $var: SfSpan l <- sf_span(&f, "loca");
+    $var: bool ok <- f.ok && h.ok && mx.ok && hh.ok && h.units_per_em > 0;
+    $ret SfFace { ok: ok, font: f, head: h, hhea: hh, maxp: mx, glyf_offset: g.offset, glyf_length: g.length,
+        loca_offset: l.offset, loca_length: l.length, has_glyf: g.found && l.found };
+}
+$fn: sf_face_advance(d: &$list[uint8], fc: &SfFace, gid: uint64) -> uint64 { $ret sf_advance(d, &fc.font, &fc.hhea, gid); }
+$fn: sf_face_lsb(d: &$list[uint8], fc: &SfFace, gid: uint64) -> int64 { $ret sf_lsb(d, &fc.font, &fc.hhea, gid); }
+
+$struct: SfGlyph {
+    bool ok;
+    int64 n_contours_header;     # the number of contours the glyph header states (negative for a composite)
+    int64 xmin; int64 ymin; int64 xmax; int64 ymax;     # the bounding box of the header
+    $list[int64] xs;
+    $list[int64] ys;
+    $list[uint8] on;             # 1 for an on curve point
+    $list[uint64] ends;          # index of the last point of each contour
+    uint64 metrics_gid;          # the glyph whose metrics apply: the component flagged USE_MY_METRICS, else the glyph itself
+    int64 metrics_xmin;          # the header xMin of that glyph
+    uint64 components;           # components read, counting nested ones
+}
+$fn: sf_glyph_new() -> SfGlyph {
+    $ret SfGlyph { ok: false, n_contours_header: 0, xmin: 0, ymin: 0, xmax: 0, ymax: 0, xs: [], ys: [], on: [], ends: [], metrics_gid: 0, metrics_xmin: 0, components: 0 };
+}
+
+# FreeType's FT_MulFix: (a * b) / 65536 rounded to nearest, ties away from zero
+$fn: _gl_mulfix(a: int64, b: int64) -> int64 {
+    $var: int64 s <- 1;
+    $var: int64 x <- a;
+    $var: int64 y <- b;
+    $if (x < 0) { x <- 0 - x; s <- 0 - s; }
+    $if (y < 0) { y <- 0 - y; s <- 0 - s; }
+    $var: int64 c <- (x * y + 32768) // 65536;
+    $if (s < 0) { $ret 0 - c; }
+    $ret c;
+}
+$struct: _GlRange { bool ok; uint64 start; uint64 size; }
+# where the data of a glyph lies inside 'glyf', following FreeType's reading of 'loca'
+$fn: _gl_locate(d: &$list[uint8], fc: &SfFace, gid: uint64) -> _GlRange {
+    $var: _GlRange bad <- _GlRange { ok: false, start: 0, size: 0 };
+    $if (!fc.has_glyf || gid >= fc.maxp.num_glyphs) { $ret bad; }
+    $var: uint64 p1 <- 0;
+    $var: uint64 p2 <- 0;
+    $var: uint64 entries <- 0;
+    $if (fc.head.index_to_loc_format == 0) {
+        entries <- fc.loca_length // 2;
+        $if (gid >= entries) { $ret _GlRange { ok: true, start: 0, size: 0 }; }
+        p1 <- sf_u16(d, fc.loca_offset + 2 * gid) * 2;
+        p2 <- p1;
+        $if (gid + 1 < entries) { p2 <- sf_u16(d, fc.loca_offset + 2 * gid + 2) * 2; }
+    } $else {
+        entries <- fc.loca_length // 4;
+        $if (gid >= entries) { $ret _GlRange { ok: true, start: 0, size: 0 }; }
+        p1 <- sf_u32(d, fc.loca_offset + 4 * gid);
+        p2 <- p1;
+        $if (gid + 1 < entries) { p2 <- sf_u32(d, fc.loca_offset + 4 * gid + 4); }
+    }
+    $if (p1 > fc.glyf_length) { $ret _GlRange { ok: true, start: 0, size: 0 }; }
+    $if (p2 > fc.glyf_length) { p2 <- fc.glyf_length; }
+    $var: uint64 size <- 0;
+    $if (p2 >= p1) { size <- p2 - p1; } $else { size <- fc.glyf_length - p1; }
+    $ret _GlRange { ok: true, start: fc.glyf_offset + p1, size: size };
+}
+
+$fn: _gl_simple(d: &$list[uint8], base: uint64, size: uint64, n: uint64, g: &mut SfGlyph) -> bool {
+    $if (10 + 2 * n + 2 > size) { $ret false; }
+    $var: uint64 prev <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 e <- sf_u16(d, base + 10 + 2 * i);
+        $if (i > 0 && e <= prev) { $ret false; }
+        g.ends.push(e);
+        prev <- e;
+        i <- i + 1;
+    }
+    $var: uint64 npts <- prev + 1;
+    $var: uint64 p <- 10 + 2 * n;
+    $var: uint64 ilen <- sf_u16(d, base + p);
+    p <- p + 2 + ilen;
+    $if (p > size) { $ret false; }
+    $var: $list[uint8] flags <- [];
+    $while (flags.len() < npts) {
+        $if (p >= size) { $ret false; }
+        $var: uint8 fl <- sf_u8(d, base + p) as uint8;
+        p <- p + 1;
+        flags.push(fl);
+        $if ((fl & 8) != 0) {
+            $if (p >= size) { $ret false; }
+            $var: uint64 rep <- sf_u8(d, base + p);
+            p <- p + 1;
+            $if (flags.len() + rep > npts) { $ret false; }
+            $var: uint64 r <- 0;
+            $while (r < rep) { flags.push(fl); r <- r + 1; }
+        }
+    }
+    $var: int64 x <- 0;
+    i <- 0;
+    $while (i < npts) {
+        $var: uint8 fl <- flags[i];
+        $if ((fl & 2) != 0) {
+            $if (p + 1 > size) { $ret false; }
+            $var: int64 dx <- sf_u8(d, base + p) as int64;
+            p <- p + 1;
+            $if ((fl & 16) != 0) { x <- x + dx; } $else { x <- x - dx; }
+        } $elif ((fl & 16) == 0) {
+            $if (p + 2 > size) { $ret false; }
+            x <- x + sf_i16(d, base + p);
+            p <- p + 2;
+        }
+        g.xs.push(x);
+        g.on.push(fl & 1);
+        i <- i + 1;
+    }
+    $var: int64 y <- 0;
+    i <- 0;
+    $while (i < npts) {
+        $var: uint8 fl <- flags[i];
+        $if ((fl & 4) != 0) {
+            $if (p + 1 > size) { $ret false; }
+            $var: int64 dy <- sf_u8(d, base + p) as int64;
+            p <- p + 1;
+            $if ((fl & 32) != 0) { y <- y + dy; } $else { y <- y - dy; }
+        } $elif ((fl & 32) == 0) {
+            $if (p + 2 > size) { $ret false; }
+            y <- y + sf_i16(d, base + p);
+            p <- p + 2;
+        }
+        g.ys.push(y);
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: _gl_load(d: &$list[uint8], fc: &SfFace, gid: uint64, depth: uint64, budget: &mut SfGlyph, g: &mut SfGlyph) -> bool {
+    $var: _GlRange r <- _gl_locate(d, fc, gid);
+    $if (!r.ok) { $ret false; }
+    g.metrics_gid <- gid;
+    g.metrics_xmin <- 0;
+    $if (r.size == 0) { g.n_contours_header <- 0; $ret true; }
+    $if (r.size < 10) { $ret false; }
+    $var: int64 nc <- sf_i16(d, r.start);
+    g.n_contours_header <- nc;
+    g.xmin <- sf_i16(d, r.start + 2);
+    g.metrics_xmin <- g.xmin;
+    g.ymin <- sf_i16(d, r.start + 4);
+    g.xmax <- sf_i16(d, r.start + 6);
+    g.ymax <- sf_i16(d, r.start + 8);
+    $if (nc >= 0) {
+        $if (nc == 0) { $ret true; }
+        $ret _gl_simple(d, r.start, r.size, nc as uint64, g);
+    }
+    $if (nc != 0 - 1 || depth >= 16) { $ret false; }
+    # composite: components follow the header
+    $var: uint64 p <- 10;
+    $var: bool more <- true;
+    $while (more) {
+        $if (p + 4 > r.size) { $ret false; }
+        $var: uint64 flags <- sf_u16(d, r.start + p);
+        $var: uint64 cg <- sf_u16(d, r.start + p + 2);
+        p <- p + 4;
+        $var: int64 a1 <- 0;
+        $var: int64 a2 <- 0;
+        $if ((flags & 1) != 0) {
+            $if (p + 4 > r.size) { $ret false; }
+            $if ((flags & 2) != 0) { a1 <- sf_i16(d, r.start + p); a2 <- sf_i16(d, r.start + p + 2); }
+            $else { a1 <- sf_u16(d, r.start + p) as int64; a2 <- sf_u16(d, r.start + p + 2) as int64; }
+            p <- p + 4;
+        } $else {
+            $if (p + 2 > r.size) { $ret false; }
+            $if ((flags & 2) != 0) { a1 <- sf_i8(d, r.start + p); a2 <- sf_i8(d, r.start + p + 1); }
+            $else { a1 <- sf_u8(d, r.start + p) as int64; a2 <- sf_u8(d, r.start + p + 1) as int64; }
+            p <- p + 2;
+        }
+        # the matrix in 16.16: xx yx xy yy
+        $var: int64 xx <- 65536;
+        $var: int64 yx <- 0;
+        $var: int64 xy <- 0;
+        $var: int64 yy <- 65536;
+        $var: bool xf <- false;
+        $if ((flags & 8) != 0) {
+            $if (p + 2 > r.size) { $ret false; }
+            xx <- sf_i16(d, r.start + p) * 4;
+            yy <- xx;
+            p <- p + 2;
+            xf <- true;
+        } $elif ((flags & 64) != 0) {
+            $if (p + 4 > r.size) { $ret false; }
+            xx <- sf_i16(d, r.start + p) * 4;
+            yy <- sf_i16(d, r.start + p + 2) * 4;
+            p <- p + 4;
+            xf <- true;
+        } $elif ((flags & 128) != 0) {
+            $if (p + 8 > r.size) { $ret false; }
+            xx <- sf_i16(d, r.start + p) * 4;
+            yx <- sf_i16(d, r.start + p + 2) * 4;
+            xy <- sf_i16(d, r.start + p + 4) * 4;
+            yy <- sf_i16(d, r.start + p + 6) * 4;
+            p <- p + 8;
+            xf <- true;
+        }
+        budget.components <- budget.components + 1;
+        $if (budget.components > 4096) { $ret false; }
+        $var: SfGlyph c <- sf_glyph_new();
+        $if (!_gl_load(d, fc, cg, depth + 1, budget, &mut c)) { $ret false; }
+        $var: uint64 np <- c.xs.len();
+        $if (g.xs.len() + np > 200000) { $ret false; }
+        $if (xf) {
+            $var: uint64 k <- 0;
+            $while (k < np) {
+                $var: int64 px <- c.xs[k];
+                $var: int64 py <- c.ys[k];
+                c.xs[k] <- _gl_mulfix(px, xx) + _gl_mulfix(py, xy);
+                c.ys[k] <- _gl_mulfix(px, yx) + _gl_mulfix(py, yy);
+                k <- k + 1;
+            }
+        }
+        $var: int64 ox <- 0;
+        $var: int64 oy <- 0;
+        $if ((flags & 2) != 0) {
+            ox <- a1;
+            oy <- a2;
+            # Apple's reading: with SCALED_COMPONENT_OFFSET the offset is scaled by the length of the matrix rows
+            $if (xf && (flags & 2048) != 0 && (flags & 4096) == 0 && (ox != 0 || oy != 0)) {
+                ox <- _gl_mulfix(ox, _gl_hypot(xx, xy));
+                oy <- _gl_mulfix(oy, _gl_hypot(yy, yx));
+            }
+        } $else {
+            # point matching: point a1 of the glyph so far is placed on point a2 of the component
+            $if (a1 < 0 || (a1 as uint64) >= g.xs.len() || (a2 as uint64) >= np) { $ret false; }
+            ox <- g.xs[a1 as uint64] - c.xs[a2 as uint64];
+            oy <- g.ys[a1 as uint64] - c.ys[a2 as uint64];
+        }
+        $var: uint64 base_pts <- g.xs.len();
+        $var: uint64 k2 <- 0;
+        $while (k2 < np) {
+            g.xs.push(c.xs[k2] + ox);
+            g.ys.push(c.ys[k2] + oy);
+            g.on.push(c.on[k2]);
+            k2 <- k2 + 1;
+        }
+        $var: uint64 e <- 0;
+        $while (e < c.ends.len()) { g.ends.push(c.ends[e] + base_pts); e <- e + 1; }
+        $if ((flags & 512) != 0) { g.metrics_gid <- c.metrics_gid; g.metrics_xmin <- c.metrics_xmin; }
+        more <- (flags & 32) != 0;
+    }
+    $ret true;
+}
+# the length of the vector (x, y) in 16.16, rounded (FreeType uses a CORDIC approximation that can differ by one unit)
+$fn: _gl_hypot(x: int64, y: int64) -> int64 {
+    $var: int64 ax <- x;
+    $var: int64 ay <- y;
+    $if (ax < 0) { ax <- 0 - ax; }
+    $if (ay < 0) { ay <- 0 - ay; }
+    $var: int64 sq <- ax * ax + ay * ay;
+    $var: int64 lo <- 0;
+    $var: int64 hi <- 3037000499;
+    $while (lo < hi) {
+        $var: int64 mid <- (lo + hi + 1) // 2;
+        $if (mid * mid <= sq) { lo <- mid; } $else { hi <- mid - 1; }
+    }
+    $ret lo;
+}
+# The outline of a glyph in font units (ok false when the glyph data is damaged or the font has no glyf table).
+$fn: sf_glyph(d: &$list[uint8], fc: &SfFace, gid: uint64) -> SfGlyph {
+    $var: SfGlyph g <- sf_glyph_new();
+    $var: SfGlyph budget <- sf_glyph_new();
+    g.ok <- fc.ok && _gl_load(d, fc, gid, 0, &mut budget, &mut g);
+    g.components <- budget.components;
+    $if (!g.ok) { $ret sf_glyph_new(); }
+    $ret g;
+}
+# FreeType does not hand out the glyf coordinates as stored: it moves the outline left by xMin - lsb of the glyph whose metrics apply, so
+# that the left side bearing point is the origin. sf_glyph_shift gives that amount, for code that wants the same positions.
+$fn: sf_glyph_shift(d: &$list[uint8], fc: &SfFace, g: &SfGlyph) -> int64 {
+    $ret g.metrics_xmin - sf_lsb(d, &fc.font, &fc.hhea, g.metrics_gid);
+}
+# the extent of the points (xmin ymin xmax ymax); all zero for a glyph without points
+$fn: sf_glyph_cbox(g: &SfGlyph) -> $list[int64] {
+    $if (g.xs.len() == 0) { $ret [0, 0, 0, 0]; }
+    $var: int64 x0 <- g.xs[0];
+    $var: int64 x1 <- g.xs[0];
+    $var: int64 y0 <- g.ys[0];
+    $var: int64 y1 <- g.ys[0];
+    $var: uint64 i <- 1;
+    $while (i < g.xs.len()) {
+        $if (g.xs[i] < x0) { x0 <- g.xs[i]; }
+        $if (g.xs[i] > x1) { x1 <- g.xs[i]; }
+        $if (g.ys[i] < y0) { y0 <- g.ys[i]; }
+        $if (g.ys[i] > y1) { y1 <- g.ys[i]; }
+        i <- i + 1;
+    }
+    $ret [x0, y0, x1, y1];
+}
+# a 32 bit FNV-1a digest of an outline: the number of contours, their end points, then x, y and the on curve flag of every point
+$fn: _gl_mix(h: uint64, v: int64) -> uint64 {
+    $var: uint64 w <- ((v + 4294967296) as uint64) & 4294967295;
+    $var: uint64 acc <- h;
+    $var: uint64 k <- 0;
+    $while (k < 4) {
+        acc <- ((acc ^ ((w >&s (8 * k)) & 255)) * 16777619) & 4294967295;
+        k <- k + 1;
+    }
+    $ret acc;
+}
+$fn: sf_glyph_digest(g: &SfGlyph) -> uint64 {
+    $var: uint64 h <- 2166136261;
+    h <- _gl_mix(h, g.ends.len() as int64);
+    $var: uint64 i <- 0;
+    $while (i < g.ends.len()) { h <- _gl_mix(h, g.ends[i] as int64); i <- i + 1; }
+    i <- 0;
+    $while (i < g.xs.len()) {
+        h <- _gl_mix(h, g.xs[i]);
+        h <- _gl_mix(h, g.ys[i]);
+        h <- _gl_mix(h, g.on[i] as int64);
+        i <- i + 1;
+    }
+    $ret h;
+}
+$export: $all;
