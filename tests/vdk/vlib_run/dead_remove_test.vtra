@@ -1,0 +1,43 @@
+$lang: 6;
+# dead_remove: report, rule selection, name globs, dry-run diff and fixer on two modules (expected texts verified by hand; the diff applied with patch(1) gives the fixed text).
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/code_quality/dead/remove/api;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$fn: w(s: str) -> $list[uint8] { $var: $list[uint8] t <- []; $var: uint64 i <- 0; $while (i < s.len) { t.push(s[i]); i <- i + 1; } $ret t; }
+$fn: eq(a: &$list[uint8], b: &$list[uint8]) -> bool { $if (a.len() != b.len()) { $ret false; } $var: uint64 i <- 0; $while (i < a.len() as uint64) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; } $ret true; }
+$fn: run(av: &$list[$list[uint8]], src: &$list[uint8], want: str, code: uint64, tag: str) -> uint64 {
+    $var: $list[$list[uint8]] names <- [w("m.py")];
+    $var: $list[$list[uint8]] srcs <- [*src];
+    $var: $list[uint8] out <- [];
+    $var: $list[$list[uint8]] texts <- [];
+    $var: uint64 ex <- 9;
+    dead_remove_main(av, &names, &srcs, &mut out, &mut texts, &mut ex);
+    $var: $list[uint8] ww <- w(want);
+    $if (!eq(&out, &ww) || ex != code) { say(tag); say(": differs\n"); $ret 1; }
+    $ret 0;
+}
+$fn: fixed(src: &$list[uint8], want: str, tag: str) -> uint64 {
+    $var: $list[$list[uint8]] names <- [w("m.py")];
+    $var: $list[$list[uint8]] srcs <- [*src];
+    $var: $list[$list[uint8]] texts <- [];
+    $var: $list[uint8] out <- [];
+    $var: uint64 ex <- 9;
+    $var: $list[$list[uint8]] av <- [w("--fix"), w("--quiet")];
+    dead_remove_main(&av, &names, &srcs, &mut out, &mut texts, &mut ex);
+    $var: $list[uint8] ww <- w(want);
+    $if (texts.len() != 1 || !eq(&texts[0], &ww)) { say(tag); say(": fixed text differs\n"); $ret 1; }
+    $ret 0;
+}
+$fn: main() -> int64 {
+    $var: uint64 bad <- 0;
+    $var: $list[uint8] g1 <- w("import os, sys, json\nfrom a import b, c\n\n\ndef used():\n    return sys.argv\n\n\ndef dead(x):\n    return x + 1\n\n\nclass Dead:\n    def m(self):\n        pass\n\n\nclass Live:\n    @property\n    def p(self):\n        return 1\n\n    def unused_method(self):\n        return 2\n\n    def keep(self):\n        return os.name\n\n\ndef after():\n    return 1\n    print(\"unreachable\")\n\n\nused()\nLive().keep()\nz = 5\na, b2 = 1, 2\n");
+    $var: $list[uint8] g2 <- w("if cond:\n    import os\nelse:\n    y = 2\nf(cond)\n");
+    $var: $list[$list[uint8]] av <- [];
+    av <- []; bad <- bad + run(&av, &g1, "m.py:1:1: DC07 Unused import `json`\nm.py:2:1: DC07 Unused import `b`\nm.py:2:1: DC07 Unused import `c`\nm.py:9:1: DC02 Unused function `dead`\nm.py:13:1: DC03 Unused class `Dead`\nm.py:14:5: DC04 Unused method `m`\nm.py:19:5: DC08 Unused property `p`\nm.py:23:5: DC04 Unused method `unused_method`\nm.py:30:1: DC02 Unused function `after`\nm.py:32:5: DC10 unreachable code after 'return'\nm.py:37:1: DC01 Unused variable `z`\nm.py:38:1: DC01 Unused variable `a`\nm.py:38:4: DC01 Unused variable `b2`\n", 1, "report");
+    av <- [w("--only"), w("DC07,DC10")]; bad <- bad + run(&av, &g1, "m.py:1:1: DC07 Unused import `json`\nm.py:2:1: DC07 Unused import `b`\nm.py:2:1: DC07 Unused import `c`\nm.py:32:5: DC10 unreachable code after 'return'\n", 1, "only");
+    av <- [w("--ignore-names"), w("Dead,dead,u*"), w("--count")]; bad <- bad + run(&av, &g1, "m.py:1:1: DC07 Unused import `json`\nm.py:2:1: DC07 Unused import `b`\nm.py:2:1: DC07 Unused import `c`\nm.py:14:5: DC04 Unused method `m`\nm.py:19:5: DC08 Unused property `p`\nm.py:30:1: DC02 Unused function `after`\nm.py:32:5: DC10 unreachable code after 'return'\nm.py:37:1: DC01 Unused variable `z`\nm.py:38:1: DC01 Unused variable `a`\nm.py:38:4: DC01 Unused variable `b2`\n10\n", 1, "ignore-names");
+    av <- [w("--fix"), w("--dry")]; bad <- bad + run(&av, &g1, "--- m.py\n+++ m.py\n@@ -1,5 +1,4 @@\n-import os, sys, json\n+import os, sys\n-from a import b, c\n \n \n def used():\n@@ -6,33 +5,12 @@\n     return sys.argv\n \n \n-def dead(x):\n-    return x + 1\n-\n-\n-class Dead:\n-    def m(self):\n-        pass\n-\n-\n class Live:\n-    @property\n-    def p(self):\n-        return 1\n \n-    def unused_method(self):\n-        return 2\n-\n     def keep(self):\n         return os.name\n \n \n-def after():\n-    return 1\n-    print(\"unreachable\")\n-\n-\n used()\n Live().keep()\n-z = 5\n a, b2 = 1, 2\nRemoved 10 definitions\n", 1, "dry");
+    bad <- bad + fixed(&g1, "import os, sys\n\n\ndef used():\n    return sys.argv\n\n\nclass Live:\n\n    def keep(self):\n        return os.name\n\n\nused()\nLive().keep()\na, b2 = 1, 2\n", "fix g1");
+    bad <- bad + fixed(&g2, "if cond:\n    pass\nelse:\n    pass\nf(cond)\n", "fix g2");
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}

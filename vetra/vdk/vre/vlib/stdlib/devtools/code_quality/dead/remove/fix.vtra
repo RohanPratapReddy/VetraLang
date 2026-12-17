@@ -1,0 +1,404 @@
+$lang: 6;
+# dead_remove_fix.vtra : the fixer of dead_remove (doc section 3.2): deletes the line spans of reported definitions from one source text (or comments them out),
+#   extending upward over decorators, keeping two blank lines between top level blocks, inserting `pass` into a block that is left empty, and rewriting a one-line
+#   `import a, b` / `from m import a, b` to the names still used. Spans that are not statements of their own lines (`a = 1; b = 2`, `a, b = f()`, arguments) are
+#   reported by the analysis but left alone and counted in skipped.
+#   dead_remove_fix_source(name, src, items, comment_out, &result)    items: the unused items of this file (UfItem); result.text is the new source, result.diff the unified diff
+$import: ../../../source_parsing/syntax_tree/py_ast;
+$import: ../../../source_parsing/syntax_tree/py_kinds;
+$import: ../../../source_parsing/syntax_tree/api;
+$import: ../../unused_find/scan;
+$import: ./errors;
+
+$struct: FixResult { $list[uint8] text; $list[uint8] diff; uint64 removed; uint64 skipped; uint64 emptied; }
+
+# the number of real lines (the line table has an entry for the empty text after a final line break)
+$fn: _fx_nlines(a: &PyAst) -> uint64 {
+    $var: uint64 n <- a.lstart.len() as uint64;
+    $if (n > 1 && a.lstart[n - 1] >= a.src.len() as uint64) { $ret n - 1; }
+    $ret n;
+}
+$fn: _fx_is_stmt(k: uint64) -> bool {
+    $ret k == PYK_ASSERT || k == PYK_ASSIGN || k == PYK_ASYNCFOR || k == PYK_ASYNCFUNCTIONDEF || k == PYK_ASYNCWITH || k == PYK_AUGASSIGN || k == PYK_ANNASSIGN ||
+         k == PYK_BREAK || k == PYK_CLASSDEF || k == PYK_CONTINUE || k == PYK_DELETE || k == PYK_EXPR || k == PYK_FOR || k == PYK_FUNCTIONDEF || k == PYK_GLOBAL ||
+         k == PYK_IF || k == PYK_IMPORT || k == PYK_IMPORTFROM || k == PYK_MATCH || k == PYK_NONLOCAL || k == PYK_PASS || k == PYK_RAISE || k == PYK_RETURN ||
+         k == PYK_TRY || k == PYK_TRYSTAR || k == PYK_TYPEALIAS || k == PYK_WHILE || k == PYK_WITH;
+}
+# the innermost statement whose byte range holds the node (PY_NIL when none)
+$fn: _fx_stmt_of(a: &PyAst, n: uint64) -> uint64 {
+    $var: uint64 best <- PY_NIL;
+    $var: uint64 i <- 0;
+    $while (i < a.nk.len() as uint64) {
+        $if (_fx_is_stmt(py_kind(a, i)) && a.nb[i] <= a.nb[n] && a.ne[i] >= a.ne[n]) {
+            $if (best == PY_NIL || a.ne[i] - a.nb[i] < a.ne[best] - a.nb[best]) { best <- i; }
+        }
+        i <- i + 1;
+    }
+    $ret best;
+}
+$fn: _fx_first_line(a: &PyAst, s: uint64) -> uint64 { $ret _uf_first_line(a, s); }
+# the byte offset where the statement starts on its first line (decorated definitions start at the first decorator's @)
+$fn: _fx_start_off(a: &PyAst, s: uint64) -> uint64 {
+    $var: uint64 k <- py_kind(a, s);
+    $if (k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF || k == PYK_CLASSDEF) {
+        $var: uint64 df <- 3;
+        $if (k == PYK_CLASSDEF) { df <- 4; }
+        $var: uint64 l <- py_get_val(a, s, df);
+        $if (a.lists[l].len() > 0) {
+            $var: uint64 d <- a.lists[l][0];
+            $var: uint64 o <- a.nb[d];
+            $while (o > 0 && a.src[o - 1] != '@') { o <- o - 1; }
+            $if (o > 0) { $ret o - 1; }
+        }
+    }
+    $ret a.nb[s];
+}
+$fn: _fx_blank(a: &PyAst, ls: uint64, le: uint64) -> bool {
+    $var: uint64 i <- ls;
+    $while (i < le) { $var: uint8 c <- a.src[i]; $if (c != ' ' && c != 9 && c != 10 && c != 13 && c != 12) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# the statement stands on its own lines: only blanks before it, only blanks or a comment after it
+$fn: _fx_own_lines(a: &PyAst, s: uint64) -> bool {
+    $var: uint64 b <- _fx_start_off(a, s);
+    $var: uint64 ls <- a.lstart[py_line_of(a, b) - 1];
+    $var: uint64 i <- ls;
+    $while (i < b) { $if (a.src[i] != ' ' && a.src[i] != 9 && a.src[i] != 12) { $ret false; } i <- i + 1; }
+    $var: uint64 e <- a.ne[s];
+    $while (e < a.src.len() as uint64 && a.src[e] != 10 && a.src[e] != 13) {
+        $if (a.src[e] == '#') { $ret true; }
+        $if (a.src[e] != ' ' && a.src[e] != 9 && a.src[e] != 12) { $ret false; }
+        e <- e + 1;
+    }
+    $ret true;
+}
+$fn: _fx_line_text(a: &PyAst, line: uint64) -> $list[uint8] {
+    $var: uint64 b <- a.lstart[line - 1];
+    $var: uint64 e <- a.src.len() as uint64;
+    $if (line < a.lstart.len() as uint64) { e <- a.lstart[line]; }
+    $var: $list[uint8] o <- [];
+    $while (b < e) { o.push(a.src[b]); b <- b + 1; }
+    $ret o;
+}
+$fn: _fx_is_blank_line(t: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $var: uint8 c <- t[i]; $if (c != ' ' && c != 9 && c != 10 && c != 13 && c != 12) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _fx_indent(t: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64 && (t[i] == ' ' || t[i] == 9)) { o.push(t[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: _fx_eol(t: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 n <- t.len() as uint64;
+    $if (n >= 2 && t[n - 2] == 13 && t[n - 1] == 10) { o.push(13); o.push(10); }
+    $elif (n >= 1 && (t[n - 1] == 10 || t[n - 1] == 13)) { o.push(t[n - 1]); }
+    $ret o;
+}
+# the binding name of an import alias (the top level part of a dotted name without `as`)
+$fn: _fx_binding(a: &PyAst, al: uint64) -> $list[uint8] {
+    $if (py_get_tag(a, al, 1) == PYV_STR) { $ret _uf_str(a, al, 1); }
+    $var: $list[uint8] full <- _uf_str(a, al, 0);
+    $var: $list[uint8] o <- [];
+    $var: uint64 j <- 0;
+    $while (j < full.len() as uint64 && full[j] != '.') { o.push(full[j]); j <- j + 1; }
+    $ret o;
+}
+$fn: _fx_item_unused(items: &$list[UfItem], file: &$list[uint8], kind: uint64, node: uint64, name: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < items.len() as uint64) {
+        $if ((*items)[i].kind == kind && (*items)[i].node == node && _uf_same(&(*items)[i].name, name)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: dead_remove_fix_source(name: &$list[uint8], src: &$list[uint8], items: &$list[UfItem], comment_out: bool, r: &mut FixResult) -> int64 {
+    r.text <- []; r.diff <- []; r.removed <- 0; r.skipped <- 0; r.emptied <- 0;
+    $var: PyAst a <- PyAst { ok: true, error: [], err_at: 0, root: 0, src: [], lstart: [], tt: [], tb: [], te: [], nk: [], nb: [], ne: [], nf: [], ft: [], fv: [], lists: [], strs: [], pos: 0, lim: 0, depth: 0, fdepth: 0, ret: 0 };
+    $if (syntax_tree_parse(src, 0, &mut a) != 0 || !a.ok) { r.text <- *src; $ret ERR_DEAD_REMOVE_SYNTAX_ERROR; }
+    $var: uint64 nl <- _fx_nlines(&a);
+    # the statements to delete (node ids), and the one-line import rewrites (statement, new text)
+    $var: $list[uint64] gone <- [];
+    $var: $list[uint64] rew_stmt <- [];
+    $var: $list[$list[uint8]] rew_text <- [];
+    $var: $list[uint64] spans_a <- [];
+    $var: $list[uint64] spans_b <- [];
+    $var: uint64 i <- 0;
+    $while (i < items.len() as uint64) {
+        $var: uint64 kind <- (*items)[i].kind;
+        $var: uint64 node <- (*items)[i].node;
+        $var: uint64 st <- PY_NIL;
+        $var: uint64 sk <- 0;
+        $if (kind == 7) {
+            # statements after return/raise/break/continue: the lines first..last of the item
+            $if (_uf_starts(&(*items)[i].msg, "unreachable code after")) { spans_a.push((*items)[i].first); spans_b.push((*items)[i].last); }
+            $else { r.skipped <- r.skipped + 1; }
+        } $elif (kind == 1 || kind == 2 || kind == 4 || kind == 5) {
+            st <- node;
+            $if (_fx_own_lines(&a, st)) { gone.push(st); } $else { r.skipped <- r.skipped + 1; }
+        } $elif (kind == 3) {
+            st <- node;
+            $var: uint64 skn <- py_kind(&a, st);
+            $var: uint64 lf <- 0;
+            $if (skn == PYK_IMPORT) { lf <- 0; } $else { lf <- 1; }
+            $var: uint64 al <- py_get_val(&a, st, lf);
+            $var: uint64 total <- a.lists[al].len() as uint64;
+            $var: uint64 dead <- 0;
+            $var: uint64 j <- 0;
+            $while (j < total) {
+                $if (_fx_item_unused(items, name, 3, st, &_fx_binding(&a, a.lists[al][j]))) { dead <- dead + 1; }
+                j <- j + 1;
+            }
+            $var: bool seen <- false;
+            $var: uint64 q <- 0;
+            $while (q < gone.len() as uint64) { $if (gone[q] == st) { seen <- true; } q <- q + 1; }
+            q <- 0;
+            $while (q < rew_stmt.len() as uint64) { $if (rew_stmt[q] == st) { seen <- true; } q <- q + 1; }
+            $if (seen) { } $elif (!_fx_own_lines(&a, st)) { r.skipped <- r.skipped + 1; }
+            $elif (dead >= total) { gone.push(st); }
+            $else {
+                $var: uint64 l0 <- py_node_line0(&a, st);
+                $var: uint64 l1 <- py_node_line1(&a, st);
+                $if (l0 != l1) { r.skipped <- r.skipped + 1; }
+                $else {
+                    $var: $list[uint8] nt <- [];
+                    $var: uint64 pos <- a.lstart[py_node_line0(&a, st) - 1];
+                    $var: uint64 first_alias <- a.nb[a.lists[al][0]];
+                    $while (pos < first_alias) { nt.push(a.src[pos]); pos <- pos + 1; }
+                    $var: bool first <- true;
+                    j <- 0;
+                    $while (j < total) {
+                        $if (!_fx_item_unused(items, name, 3, st, &_fx_binding(&a, a.lists[al][j]))) {
+                            $if (!first) { nt.push(','); nt.push(' '); }
+                            first <- false;
+                            $var: uint64 p <- a.nb[a.lists[al][j]];
+                            $while (p < a.ne[a.lists[al][j]]) { nt.push(a.src[p]); p <- p + 1; }
+                        }
+                        j <- j + 1;
+                    }
+                    $var: uint64 tail <- a.ne[a.lists[al][total - 1]];
+                    $var: uint64 lend <- a.src.len() as uint64;
+                    $if (py_node_line0(&a, st) < nl) { lend <- a.lstart[py_node_line0(&a, st)]; }
+                    $while (tail < lend) { nt.push(a.src[tail]); tail <- tail + 1; }
+                    rew_stmt.push(st);
+                    rew_text.push(nt);
+                }
+            }
+        } $elif (kind == 6 || kind == 0) {
+            st <- _fx_stmt_of(&a, node);
+            $if (st == PY_NIL) { r.skipped <- r.skipped + 1; }
+            $else {
+                sk <- py_kind(&a, st);
+                $var: bool ok <- false;
+                $if (sk == PYK_ASSIGN) {
+                    $var: uint64 tl <- py_get_val(&a, st, 0);
+                    $if (a.lists[tl].len() == 1 && a.lists[tl][0] == node) { ok <- true; }
+                } $elif (sk == PYK_ANNASSIGN) { $if (py_get_val(&a, st, 0) == node) { ok <- true; } }
+                $if (ok && _fx_own_lines(&a, st)) { gone.push(st); } $else { r.skipped <- r.skipped + 1; }
+            }
+        }
+        i <- i + 1;
+    }
+    # line table: 1..nl
+    $var: $list[uint8] del_ <- [];
+    $var: $list[uint8] cmt_ <- [];
+    $var: $list[$list[uint8]] rep_ <- [];
+    $var: $list[$list[uint8]] ins_ <- [];
+    $var: uint64 z <- 0;
+    $while (z <= nl + 1) { del_.push(0); cmt_.push(0); rep_.push([]); ins_.push([]); z <- z + 1; }
+    # spans of the statements to delete (inclusive lines), the emptied bodies need a pass
+    $var: $list[uint64] sa <- [];
+    $var: $list[uint64] sb <- [];
+    i <- 0;
+    $while (i < gone.len() as uint64) {
+        sa.push(py_line_of(&a, _fx_start_off(&a, gone[i])));
+        sb.push(py_node_line1(&a, gone[i]));
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < spans_a.len() as uint64) { sa.push(spans_a[i]); sb.push(spans_b[i]); i <- i + 1; }
+    # whole bodies that lose every statement: the first span of such a body becomes `pass`
+    $var: $list[uint64] pass_line <- [];
+    $var: uint64 n <- 0;
+    $while (n < a.nk.len() as uint64) {
+        $var: uint64 k <- py_kind(&a, n);
+        $var: uint64 nf <- py_kind_nfields(k);
+        $var: uint64 f <- 0;
+        $while (f < nf) {
+            $if (py_get_tag(&a, n, f) == PYV_LIST && py_field_kind(k, f) <= 1) {
+                $var: uint64 l <- py_get_val(&a, n, f);
+                $if (a.lists[l].len() > 0 && a.lists[l][0] != PY_NIL && _fx_is_stmt(py_kind(&a, a.lists[l][0])) && k != PYK_MODULE) {
+                    $var: bool all_gone <- true;
+                    $var: uint64 j <- 0;
+                    $while (j < a.lists[l].len() as uint64) {
+                        $var: uint64 s <- a.lists[l][j];
+                        $var: bool hit <- false;
+                        $var: uint64 q <- 0;
+                        $while (q < gone.len() as uint64) { $if (gone[q] == s) { hit <- true; } q <- q + 1; }
+                        $if (!hit) {
+                            $var: uint64 sl <- py_node_line0(&a, s);
+                            q <- 0;
+                            $while (q < spans_a.len() as uint64) { $if (spans_a[q] <= sl && sl <= spans_b[q]) { hit <- true; } q <- q + 1; }
+                        }
+                        $if (!hit) { all_gone <- false; }
+                        j <- j + 1;
+                    }
+                    $if (all_gone) { pass_line.push(_fx_first_line(&a, a.lists[l][0])); r.emptied <- r.emptied + 1; }
+                }
+            }
+            f <- f + 1;
+        }
+        n <- n + 1;
+    }
+    # mark the lines
+    i <- 0;
+    $while (i < sa.len() as uint64) {
+        $var: uint64 line <- sa[i];
+        $var: uint64 last <- sb[i];
+        $var: $list[uint8] ft <- _fx_line_text(&a, line);
+        $var: $list[uint8] ind <- _fx_indent(&ft);
+        $var: bool needs_pass <- false;
+        $var: uint64 q <- 0;
+        $while (q < pass_line.len() as uint64) { $if (pass_line[q] == line) { needs_pass <- true; } q <- q + 1; }
+        # a span inside a larger deleted span needs nothing of its own
+        q <- 0;
+        $while (q < sa.len() as uint64) {
+            $if (q != i && sa[q] <= line && last <= sb[q] && (sa[q] < line || sb[q] > last)) { needs_pass <- false; }
+            q <- q + 1;
+        }
+        $var: uint64 ln <- line;
+        $while (ln <= last && ln <= nl) {
+            $if (comment_out) { $if (!_fx_is_blank_line(&_fx_line_text(&a, ln))) { cmt_[ln] <- 1; } $else { del_[ln] <- 0; } }
+            $else { del_[ln] <- 1; }
+            ln <- ln + 1;
+        }
+        $if (needs_pass) {
+            $var: $list[uint8] pt <- _fx_copy(&ind);
+            _uf_cat(&mut pt, "pass");
+            _uf_catl(&mut pt, &_fx_eol(&ft));
+            $if (comment_out) { ins_[line] <- pt; } $else { rep_[line] <- pt; }
+        }
+        # the blank lines that follow a span go with it when blank lines precede it too (two blank lines stay between top level blocks)
+        $if (!comment_out) {
+            $var: bool prev_blank <- line == 1 || _fx_is_blank_line(&_fx_line_text(&a, line - 1));
+            $if (prev_blank) {
+                $var: uint64 nx <- last + 1;
+                $while (nx <= nl && _fx_is_blank_line(&_fx_line_text(&a, nx)) && !needs_pass) { del_[nx] <- 1; nx <- nx + 1; }
+            }
+        }
+        r.removed <- r.removed + 1;
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < rew_stmt.len() as uint64) {
+        $var: uint64 ln <- py_node_line0(&a, rew_stmt[i]);
+        $if (del_[ln] == 0 && cmt_[ln] == 0) { rep_[ln] <- rew_text[i]; r.removed <- r.removed + 1; }
+        i <- i + 1;
+    }
+    # compose the text and the diff
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] hunks_body <- [];
+    $var: uint64 ln2 <- 1;
+    $while (ln2 <= nl) {
+        $var: $list[uint8] t <- _fx_line_text(&a, ln2);
+        $if (ins_[ln2].len() > 0) { _uf_catl(&mut out, &ins_[ln2]); }
+        $if (rep_[ln2].len() > 0) { _uf_catl(&mut out, &rep_[ln2]); }
+        $elif (cmt_[ln2] == 1) {
+            $var: $list[uint8] ind2 <- _fx_indent(&t);
+            _uf_catl(&mut out, &ind2);
+            _uf_cat(&mut out, "# ");
+            $var: uint64 p <- ind2.len() as uint64;
+            $while (p < t.len() as uint64) { out.push(t[p]); p <- p + 1; }
+        }
+        $elif (del_[ln2] == 0) { _uf_catl(&mut out, &t); }
+        ln2 <- ln2 + 1;
+    }
+    r.text <- out;
+    dead_remove_diff(name, &a, &del_, &cmt_, &rep_, &ins_, &mut r.diff);
+    $ret 0;
+}
+$fn: _fx_copy(a: &$list[uint8]) -> $list[uint8] { $ret _uf_copy(a); }
+# unified diff (3 lines of context) of the line edits: del_ gone, cmt_ commented out, rep_ replaced, ins_ inserted before
+$fn: dead_remove_diff(name: &$list[uint8], a: &PyAst, del_: &$list[uint8], cmt_: &$list[uint8], rep_: &$list[$list[uint8]], ins_: &$list[$list[uint8]], out: &mut $list[uint8]) -> void {
+    $var: uint64 nl <- _fx_nlines(a);
+    $var: $list[uint64] changed <- [];
+    $var: uint64 ln <- 1;
+    $while (ln <= nl) {
+        $if (del_[ln] == 1 || cmt_[ln] == 1 || rep_[ln].len() > 0 || ins_[ln].len() > 0) { changed.push(ln); }
+        ln <- ln + 1;
+    }
+    $if (changed.len() == 0) { $ret; }
+    _uf_cat(out, "--- ");
+    _uf_catl(out, name);
+    _uf_cat(out, "\n+++ ");
+    _uf_catl(out, name);
+    out.push(10);
+    $var: uint64 ci <- 0;
+    $var: int64 shift <- 0;
+    $while (ci < changed.len() as uint64) {
+        $var: uint64 lo <- changed[ci];
+        $var: uint64 hi <- changed[ci];
+        $var: uint64 cj <- ci + 1;
+        $while (cj < changed.len() as uint64 && changed[cj] <= hi + 6) { hi <- changed[cj]; cj <- cj + 1; }
+        $var: uint64 from <- 1;
+        $if (lo > 3) { from <- lo - 3; }
+        $var: uint64 to <- hi + 3;
+        $if (to > nl) { to <- nl; }
+        $var: $list[uint8] body <- [];
+        $var: uint64 oc <- 0;
+        $var: uint64 nc <- 0;
+        $var: uint64 l <- from;
+        $while (l <= to) {
+            $var: $list[uint8] t <- _fx_line_text(a, l);
+            $var: bool no_nl <- t.len() > 0 && t[t.len() as uint64 - 1] != 10 && t[t.len() as uint64 - 1] != 13;
+            $if (ins_[l].len() > 0) { body.push('+'); _fx_diff_text(&mut body, &ins_[l]); nc <- nc + 1; }
+            $if (rep_[l].len() > 0) {
+                body.push('-'); _fx_diff_text(&mut body, &t); oc <- oc + 1;
+                $if (no_nl) { _uf_cat(&mut body, "\n\\ No newline at end of file\n"); }
+                body.push('+'); _fx_diff_text(&mut body, &rep_[l]); nc <- nc + 1;
+            } $elif (cmt_[l] == 1) {
+                body.push('-'); _fx_diff_text(&mut body, &t); oc <- oc + 1;
+                $if (no_nl) { _uf_cat(&mut body, "\n\\ No newline at end of file\n"); }
+                $var: $list[uint8] ind <- _fx_indent(&t);
+                body.push('+'); _uf_catl(&mut body, &ind); _uf_cat(&mut body, "# ");
+                $var: uint64 p <- ind.len() as uint64;
+                $var: $list[uint8] rest <- [];
+                $while (p < t.len() as uint64) { rest.push(t[p]); p <- p + 1; }
+                _fx_diff_text(&mut body, &rest); nc <- nc + 1;
+            } $elif (del_[l] == 1) {
+                body.push('-'); _fx_diff_text(&mut body, &t); oc <- oc + 1;
+                $if (no_nl) { _uf_cat(&mut body, "\n\\ No newline at end of file\n"); }
+            } $else {
+                body.push(' '); _fx_diff_text(&mut body, &t); oc <- oc + 1; nc <- nc + 1;
+                $if (no_nl) { _uf_cat(&mut body, "\n\\ No newline at end of file\n"); }
+            }
+            l <- l + 1;
+        }
+        $var: int64 ns <- from as int64 + shift;
+        _uf_cat(out, "@@ -");
+        _uf_num(out, from);
+        out.push(',');
+        _uf_num(out, oc);
+        _uf_cat(out, " +");
+        _uf_num(out, ns as uint64);
+        out.push(',');
+        _uf_num(out, nc);
+        _uf_cat(out, " @@\n");
+        _uf_catl(out, &body);
+        shift <- shift + nc as int64 - oc as int64;
+        ci <- cj;
+    }
+}
+# a line with its terminator; a last line without one gets a newline in the diff text (the marker line follows)
+$fn: _fx_diff_text(o: &mut $list[uint8], t: &$list[uint8]) -> void {
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 e <- n;
+    $while (e > 0 && (t[e - 1] == 10 || t[e - 1] == 13)) { e <- e - 1; }
+    $var: uint64 i <- 0;
+    $while (i < e) { o.push(t[i]); i <- i + 1; }
+    $if (e == n) { $ret; }
+    o.push(10);
+}

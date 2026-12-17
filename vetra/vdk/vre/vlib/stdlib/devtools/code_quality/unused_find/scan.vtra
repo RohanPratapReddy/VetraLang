@@ -13,7 +13,7 @@ $import: ../../source_parsing/syntax_tree/api;
 $import: ./errors;
 $import: ./whitelists;
 
-$struct: UfItem { uint64 kind; $list[uint8] name; $list[uint8] file; uint64 first; uint64 last; $list[uint8] msg; uint64 conf; }
+$struct: UfItem { uint64 kind; $list[uint8] name; $list[uint8] file; uint64 first; uint64 last; $list[uint8] msg; uint64 conf; uint64 node; uint64 col; }
 $struct: UfState {
     $list[UfItem] items;
     $list[$list[uint8]] used;
@@ -27,11 +27,22 @@ $struct: UfState {
     $list[uint64] nq_line;
     $list[$list[uint8]] nq_code;
     $list[uint8] nofall;
+    $list[$list[uint8]] imported;            # every module name that an import statement names (each dotted component and each imported name)
+    bool has_main;                           # the module tests __name__ == "__main__"
+    bool dynamic;                            # the module calls getattr, setattr, globals or locals
+    $list[$list[uint8]] dyn_files;           # the modules for which dynamic was set
+    $list[$list[uint8]] main_files;          # the modules with an `if __name__ == "__main__"` test
+    $list[$list[uint8]] scanned;             # every module name scanned
+    $list[$list[uint8]] cl_file;             # classes: file, first and last line, and the names of the bases (cl_base_of: index of the class)
+    $list[uint64] cl_first;
+    $list[uint64] cl_last;
+    $list[$list[uint8]] cl_base;
+    $list[uint64] cl_base_of;
     uint64 err_line;
     uint64 exit_code;
 }
 $fn: unused_find_new() -> UfState {
-    $var: UfState s <- UfState { items: [], used: [], used_tab: [], seen_tab: [], ign_names: [], ign_decos: [], file: [], is_test: false, is_init: false, nq_line: [], nq_code: [], nofall: [], err_line: 0, exit_code: 0 };
+    $var: UfState s <- UfState { items: [], used: [], used_tab: [], seen_tab: [], ign_names: [], ign_decos: [], file: [], is_test: false, is_init: false, nq_line: [], nq_code: [], nofall: [], imported: [], has_main: false, dynamic: false, dyn_files: [], main_files: [], scanned: [], cl_file: [], cl_first: [], cl_last: [], cl_base: [], cl_base_of: [], err_line: 0, exit_code: 0 };
     $var: uint64 i <- 0;
     $while (i < 1024) { s.used_tab.push([]); s.seen_tab.push([]); i <- i + 1; }
     $ret s;
@@ -310,7 +321,7 @@ $fn: _uf_define(v: &mut UfState, a: &PyAst, kind: uint64, name: &$list[uint8], f
     $var: uint64 first <- _uf_first_line(a, first_node);
     $var: $list[uint8] code <- _uf_code_of(kind);
     $if (_uf_ignore(v, mode, name) || _uf_match_any(name, &v.ign_names) || _uf_noqa_ignored(v, first, &code)) { $ret; }
-    $var: UfItem it <- UfItem { kind: kind, name: _uf_copy(name), file: _uf_copy(&v.file), first: first, last: py_node_line1(a, last_node), msg: _uf_copy(&msg), conf: conf };
+    $var: UfItem it <- UfItem { kind: kind, name: _uf_copy(name), file: _uf_copy(&v.file), first: first, last: py_node_line1(a, last_node), msg: _uf_copy(&msg), conf: conf, node: first_node, col: py_node_col0(a, first_node) + 1 };
     $if (msg.len() == 0) {
         $var: $list[uint8] m <- _uf_lit("unused ");
         _uf_cat(&mut m, _uf_kind_name(kind));
@@ -697,12 +708,25 @@ $fn: _uf_is_locals_call(a: &PyAst, n: uint64) -> bool {
     $var: uint64 f <- py_get_val(a, n, 0);
     $ret py_kind(a, f) == PYK_NAME && _uf_eq(&a.strs[py_get_val(a, f, 0)], "locals") && a.lists[py_get_val(a, n, 1)].len() == 0 && a.lists[py_get_val(a, n, 2)].len() == 0;
 }
+$fn: _uf_note_import(v: &mut UfState, t: &$list[uint8]) -> void {
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i <= t.len() as uint64) {
+        $if (i == t.len() as uint64 || t[i] == '.') {
+            $if (cur.len() > 0 && !_uf_eq(&cur, "*")) { v.imported.push(cur); }
+            cur <- [];
+        } $else { cur.push(t[i]); }
+        i <- i + 1;
+    }
+}
 $fn: _uf_add_aliases(v: &mut UfState, a: &PyAst, n: uint64, names_field: uint64) -> void {
+    $if (names_field == 1 && py_get_tag(a, n, 0) == PYV_STR) { _uf_note_import(v, &_uf_str(a, n, 0)); }
     $var: uint64 l <- py_get_val(a, n, names_field);
     $var: uint64 i <- 0;
     $while (i < a.lists[l].len() as uint64) {
         $var: uint64 al <- a.lists[l][i];
         $var: $list[uint8] full <- _uf_str(a, al, 0);
+        _uf_note_import(v, &full);
         $var: $list[uint8] top <- [];
         $var: uint64 j <- 0;
         $while (j < full.len() as uint64 && full[j] != '.') { top.push(full[j]); j <- j + 1; }
@@ -779,6 +803,7 @@ $fn: _uf_visit_node(v: &mut UfState, a: &PyAst, n: uint64, k: uint64) -> void {
         $var: uint64 na <- a.lists[args].len() as uint64;
         $if (py_kind(a, f) == PYK_NAME) {
             $var: $list[uint8] id <- _uf_str(a, f, 0);
+            $if (_uf_eq(&id, "getattr") || _uf_eq(&id, "setattr") || _uf_eq(&id, "globals") || _uf_eq(&id, "locals")) { v.dynamic <- true; }
             $if ((_uf_eq(&id, "getattr") && na >= 2 && na <= 3) || (_uf_eq(&id, "hasattr") && na == 2)) {
                 $var: uint64 an <- a.lists[args][1];
                 $if (_uf_is_string(a, an)) { _uf_use(v, &a.strs[py_get_val(a, an, 0)]); }
@@ -795,7 +820,29 @@ $fn: _uf_visit_node(v: &mut UfState, a: &PyAst, n: uint64, k: uint64) -> void {
             $if (has) { _uf_format_uses(v, &a.strs[py_get_val(a, py_get_val(a, f, 0), 0)]); }
         }
     }
+    $elif (k == PYK_IF) {
+        $var: uint64 tst <- py_get_val(a, n, 0);
+        $if (py_kind(a, tst) == PYK_COMPARE) {
+            $var: uint64 lf <- py_get_val(a, tst, 0);
+            $if (py_kind(a, lf) == PYK_NAME && _uf_eq(&_uf_str(a, lf, 0), "__name__")) { v.has_main <- true; }
+        }
+    }
     $elif (k == PYK_CLASSDEF) {
+        $var: uint64 ci <- v.cl_first.len() as uint64;
+        v.cl_file.push(_uf_copy(&v.file));
+        v.cl_first.push(py_node_line0(a, n));
+        v.cl_last.push(py_node_line1(a, n));
+        $var: uint64 bl <- py_get_val(a, n, 1);
+        $var: uint64 bi <- 0;
+        $while (bi < a.lists[bl].len() as uint64) {
+            $var: $list[uint8] bn <- _uf_deco_name(a, a.lists[bl][bi]);
+            $var: $list[uint8] bs <- [];
+            $var: uint64 bq <- 1;
+            $while (bq < bn.len() as uint64) { bs.push(bn[bq]); bq <- bq + 1; }
+            v.cl_base.push(bs);
+            v.cl_base_of.push(ci);
+            bi <- bi + 1;
+        }
         $var: uint64 dl <- py_get_val(a, n, 4);
         $var: uint64 i <- 0;
         $while (i < a.lists[dl].len() as uint64) {
@@ -898,9 +945,14 @@ $fn: unused_find_scan_source(v: &mut UfState, name: &$list[uint8], src: &$list[u
         $ret ERR_UNUSED_FIND_SYNTAX_ERROR;
     }
     v.nofall <- [];
+    v.dynamic <- false;
+    v.has_main <- false;
+    v.scanned.push(_uf_copy(name));
     $var: uint64 z <- 0;
     $while (z < a.nk.len() as uint64) { v.nofall.push(0); z <- z + 1; }
     _uf_visit(v, &a, a.root);
+    $if (v.dynamic) { v.dyn_files.push(_uf_copy(name)); }
+    $if (v.has_main) { v.main_files.push(_uf_copy(name)); }
     $ret 0;
 }
 # the whitelists of the imported modules (vulture scans whitelists/<module>_whitelist.py once per imported name)

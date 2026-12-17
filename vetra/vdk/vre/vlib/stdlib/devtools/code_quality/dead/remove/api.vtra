@@ -1,0 +1,241 @@
+$lang: 6;
+# dead_remove_api.vtra : analysis, selection, report and fix of dead_remove (doc sections 2 and 3) over sources the caller has read (names and bytes).
+#   Rules (doc 2.1): DC01 unused-variable, DC02 unused-function, DC03 unused-class, DC04 unused-method, DC05 unused-attribute, DC07 unused-import, DC08 unused-property,
+#   DC09 unused-file (a module no scanned file imports), DC10 unreachable-code, DC12 unused-argument; DC06 (other names) is never produced because loop targets are
+#   variables here; DC11 empty-body is counted by the fixer (result.emptied) when a `pass` had to be inserted.
+#   The definitions and uses are found by name over the whole project (unused_find core); function locals are resolved by the same rule.
+#   dead_remove_analyze(names, sources, &opts, &findings)           the findings (rule, file, line, col, message) in file and line order
+#   dead_remove_report(&findings, &out)                              `path:line:col: DCxx message`
+#   dead_remove_fix_project(names, sources, &opts, &texts, &diffs, &removed, &remaining)    fix every file; texts are the new sources
+#   dead_remove_main(argv, names, sources, &out, &texts, &exit)     --fix --dry --only --ignore --ignore-names --ignore-names-in-files --ignore-names-if-inherits-from
+#                                                                    --ignore-names-if-decorated --count --quiet; exit 0 nothing (left) to report, 1 problems remain
+$import: ../../../source_parsing/syntax_tree/py_ast;
+$import: ../../unused_find/scan;
+$import: ./errors;
+$import: ./logic;
+$import: ./fix;
+
+$struct: DcFinding { uint64 rule; $list[uint8] file; uint64 line; uint64 col; $list[uint8] msg; uint64 item; }
+$struct: DcOpts {
+    $list[uint8] only; $list[uint8] ignore;
+    $list[$list[uint8]] ignore_names; $list[$list[uint8]] ignore_files; $list[$list[uint8]] ignore_bases; $list[$list[uint8]] ignore_decorated;
+    bool fix; bool dry; bool count; bool quiet;
+}
+$fn: dead_remove_opts() -> DcOpts {
+    $ret DcOpts { only: [], ignore: [], ignore_names: [], ignore_files: [], ignore_bases: [], ignore_decorated: [], fix: false, dry: false, count: false, quiet: false };
+}
+$fn: _dr_rule(kind: uint64, conf: uint64) -> uint64 {
+    $if (kind == 6) { $if (conf == 100) { $ret 12; } $ret 1; }
+    $if (kind == 2) { $ret 2; }
+    $if (kind == 1) { $ret 3; }
+    $if (kind == 4) { $ret 4; }
+    $if (kind == 0) { $ret 5; }
+    $if (kind == 3) { $ret 7; }
+    $if (kind == 5) { $ret 8; }
+    $ret 10;
+}
+$fn: _dr_code(rule: uint64) -> $list[uint8] {
+    $var: $list[uint8] c <- _uf_lit("DC");
+    c.push(('0' as uint8) + (rule // 10) as uint8);
+    c.push(('0' as uint8) + (rule % 10) as uint8);
+    $ret c;
+}
+$fn: _dr_selected(o: &DcOpts, rule: uint64) -> bool {
+    $var: $list[uint8] code <- _dr_code(rule);
+    $if (o.only.len() > 0 && dead_remove_code_selected(&o.only, &code) == 0) { $ret false; }
+    $if (o.ignore.len() > 0 && dead_remove_code_selected(&o.ignore, &code) == 1) { $ret false; }
+    $ret true;
+}
+$fn: _dr_name_of_rule(rule: uint64) -> str {
+    $if (rule == 1) { $ret "variable"; }
+    $if (rule == 2) { $ret "function"; }
+    $if (rule == 3) { $ret "class"; }
+    $if (rule == 4) { $ret "method"; }
+    $if (rule == 5) { $ret "attribute"; }
+    $if (rule == 7) { $ret "import"; }
+    $if (rule == 8) { $ret "property"; }
+    $if (rule == 12) { $ret "argument"; }
+    $ret "code";
+}
+# the base class filter: the item lies in a class (or is that class) with a base that matches one of the globs
+$fn: _dr_in_class_with_base(s: &UfState, file: &$list[uint8], line: uint64, globs: &$list[$list[uint8]]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.cl_base.len() as uint64) {
+        $var: uint64 c <- s.cl_base_of[i];
+        $if (_uf_same(&s.cl_file[c], file) && s.cl_first[c] <= line && line <= s.cl_last[c] && _uf_match_any(&s.cl_base[i], globs)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: _dr_module_name(file: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 b <- 0;
+    $var: uint64 q <- 0;
+    $while (q < file.len() as uint64) { $if ((*file)[q] == '/') { b <- q + 1; } q <- q + 1; }
+    $var: $list[uint8] o <- [];
+    q <- b;
+    $while (q < file.len() as uint64 && !((*file)[q] == '.' && _uf_ends(file, ".py") && q + 3 == file.len() as uint64)) { o.push((*file)[q]); q <- q + 1; }
+    $ret o;
+}
+$fn: _dr_has(list: &$list[$list[uint8]], t: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < list.len() as uint64) { $if (_uf_same(&(*list)[i], t)) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# the project scan: one state over every source, whitelists, and the unused items in report order
+$fn: _dr_scan(names: &$list[$list[uint8]], sources: &$list[$list[uint8]], o: &DcOpts, s: &mut UfState, order: &mut $list[uint64], bad: &mut $list[uint64]) -> int64 {
+    $var: $list[$list[uint8]] none <- [];
+    $var: uint64 i <- 0;
+    $while (i < names.len() as uint64) {
+        $if (unused_find_scan_source(s, &names[i], &sources[i], &none, &o.ignore_decorated) != 0) { bad.push(i); }
+        i <- i + 1;
+    }
+    $ret unused_find_items(s, 0, false, order);
+}
+$fn: dead_remove_analyze(names: &$list[$list[uint8]], sources: &$list[$list[uint8]], o: &DcOpts, s: &mut UfState, findings: &mut $list[DcFinding]) -> int64 {
+    $var: $list[uint64] order <- [];
+    $var: $list[uint64] bad <- [];
+    $var: int64 st <- _dr_scan(names, sources, o, s, &mut order, &mut bad);
+    $if (st != 0) { $ret st; }
+    $var: uint64 i <- 0;
+    $while (i < order.len() as uint64) {
+        $var: uint64 id <- order[i];
+        $var: uint64 rule <- _dr_rule(s.items[id].kind, s.items[id].conf);
+        $var: bool keep <- _dr_selected(o, rule);
+        $if (keep && s.items[id].kind != 7 && _uf_match_any(&s.items[id].name, &o.ignore_names)) { keep <- false; }
+        $if (keep && _uf_match_any(&s.items[id].file, &o.ignore_files)) { keep <- false; }
+        $if (keep && o.ignore_bases.len() > 0 && s.items[id].kind != 7 && _dr_in_class_with_base(s, &s.items[id].file, s.items[id].first, &o.ignore_bases)) { keep <- false; }
+        $if (keep) {
+            $var: DcFinding f <- DcFinding { rule: rule, file: s.items[id].file, line: s.items[id].first, col: s.items[id].col, msg: [], item: id };
+            $var: $list[uint8] m <- [];
+            $if (rule == 10) { m <- s.items[id].msg; }
+            $else {
+                _uf_cat(&mut m, "Unused ");
+                _uf_cat(&mut m, _dr_name_of_rule(rule));
+                _uf_cat(&mut m, " `");
+                _uf_catl(&mut m, &s.items[id].name);
+                _uf_cat(&mut m, "`");
+            }
+            f.msg <- m;
+            findings.push(f);
+        }
+        i <- i + 1;
+    }
+    # DC09: a module that no scanned file imports (not a package __init__, a test, or a script with a __main__ guard)
+    $if (_dr_selected(o, 9)) {
+        i <- 0;
+        $while (i < s.scanned.len() as uint64) {
+            $var: $list[uint8] mod <- _dr_module_name(&s.scanned[i]);
+            $var: bool is_init <- _uf_eq(&mod, "__init__") || _uf_eq(&mod, "__main__") || _uf_eq(&mod, "conftest") || _uf_is_test_file(&s.scanned[i]);
+            $if (!is_init && !_dr_has(&s.imported, &mod) && !_dr_has(&s.main_files, &s.scanned[i]) && !_uf_match_any(&s.scanned[i], &o.ignore_files) && s.scanned.len() > 1) {
+                $var: $list[uint8] m <- _uf_lit("Unused file `");
+                _uf_catl(&mut m, &s.scanned[i]);
+                m.push('`');
+                findings.push(DcFinding { rule: 9, file: s.scanned[i], line: 1, col: 1, msg: m, item: PY_NIL });
+            }
+            i <- i + 1;
+        }
+    }
+    $ret 0;
+}
+$fn: dead_remove_report(findings: &$list[DcFinding], out: &mut $list[uint8]) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < findings.len() as uint64) {
+        _uf_catl(out, &(*findings)[i].file);
+        out.push(':');
+        _uf_num(out, (*findings)[i].line);
+        out.push(':');
+        _uf_num(out, (*findings)[i].col);
+        _uf_cat(out, ": ");
+        _uf_catl(out, &_dr_code((*findings)[i].rule));
+        out.push(' ');
+        _uf_catl(out, &(*findings)[i].msg);
+        out.push(10);
+        i <- i + 1;
+    }
+    $ret 0;
+}
+$fn: dead_remove_fix_project(names: &$list[$list[uint8]], sources: &$list[$list[uint8]], o: &DcOpts, texts: &mut $list[$list[uint8]], diffs: &mut $list[uint8], removed: &mut uint64, remaining: &mut uint64) -> int64 {
+    $var: UfState s <- unused_find_new();
+    $var: $list[DcFinding] findings <- [];
+    $var: int64 st <- dead_remove_analyze(names, sources, o, &mut s, &mut findings);
+    $if (st != 0) { $ret st; }
+    *removed <- 0;
+    *remaining <- 0;
+    $var: uint64 fi <- 0;
+    $while (fi < names.len() as uint64) {
+        $var: $list[UfItem] mine <- [];
+        $var: uint64 k <- 0;
+        $while (k < findings.len() as uint64) {
+            $if (findings[k].item != PY_NIL && _uf_same(&findings[k].file, &names[fi])) { mine.push(s.items[findings[k].item]); }
+            k <- k + 1;
+        }
+        $var: FixResult r <- FixResult { text: [], diff: [], removed: 0, skipped: 0, emptied: 0 };
+        $if (mine.len() > 0 && dead_remove_fix_source(&names[fi], &sources[fi], &mine, false, &mut r) == 0) {
+            texts.push(r.text);
+            _uf_catl(diffs, &r.diff);
+            *removed <- *removed + r.removed;
+            *remaining <- *remaining + r.skipped;
+        } $else { texts.push(sources[fi]); }
+        fi <- fi + 1;
+    }
+    # the findings of rules without a fix (unused files, other skipped ones) stay
+    $var: uint64 k2 <- 0;
+    $while (k2 < findings.len() as uint64) { $if (findings[k2].rule == 9) { *remaining <- *remaining + 1; } k2 <- k2 + 1; }
+    $ret 0;
+}
+$fn: _dr_csv(t: &$list[uint8], o: &mut $list[$list[uint8]]) -> void {
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i <= t.len() as uint64) {
+        $if (i == t.len() as uint64 || t[i] == ',') { $if (cur.len() > 0) { o.push(cur); } cur <- []; } $else { cur.push(t[i]); }
+        i <- i + 1;
+    }
+}
+$fn: dead_remove_main(argv: &$list[$list[uint8]], names: &$list[$list[uint8]], sources: &$list[$list[uint8]], out: &mut $list[uint8], texts: &mut $list[$list[uint8]], exit_code: &mut uint64) -> int64 {
+    $var: DcOpts o <- dead_remove_opts();
+    $var: uint64 i <- 0;
+    *exit_code <- 2;
+    $while (i < argv.len() as uint64) {
+        $var: $list[uint8] w <- argv[i];
+        $if (_uf_eq(&w, "--fix")) { o.fix <- true; }
+        $elif (_uf_eq(&w, "--dry")) { o.dry <- true; }
+        $elif (_uf_eq(&w, "--count")) { o.count <- true; }
+        $elif (_uf_eq(&w, "--quiet") || _uf_eq(&w, "-q")) { o.quiet <- true; }
+        $elif (_uf_eq(&w, "--no-color") || _uf_eq(&w, "--verbose") || _uf_eq(&w, "-v")) { }
+        $elif (_uf_eq(&w, "--only") || _uf_eq(&w, "--ignore") || _uf_eq(&w, "--ignore-names") || _uf_eq(&w, "--ignore-names-in-files") || _uf_eq(&w, "--ignore-names-if-inherits-from") || _uf_eq(&w, "--ignore-names-if-decorated") || _uf_eq(&w, "--exclude")) {
+            $if (i + 1 >= argv.len() as uint64) { $ret ERR_DEAD_REMOVE_CONFIG_ERROR; }
+            i <- i + 1;
+            $if (_uf_eq(&w, "--only")) { o.only <- argv[i]; }
+            $elif (_uf_eq(&w, "--ignore")) { o.ignore <- argv[i]; }
+            $elif (_uf_eq(&w, "--ignore-names")) { _dr_csv(&argv[i], &mut o.ignore_names); }
+            $elif (_uf_eq(&w, "--ignore-names-in-files")) { _dr_csv(&argv[i], &mut o.ignore_files); }
+            $elif (_uf_eq(&w, "--ignore-names-if-inherits-from")) { _dr_csv(&argv[i], &mut o.ignore_bases); }
+            $elif (_uf_eq(&w, "--ignore-names-if-decorated")) { _dr_csv(&argv[i], &mut o.ignore_decorated); }
+        }
+        $elif (w.len() > 1 && w[0] == '-') { $ret ERR_DEAD_REMOVE_CONFIG_ERROR; }
+        i <- i + 1;
+    }
+    $if (o.fix) {
+        $var: $list[uint8] diffs <- [];
+        $var: uint64 removed <- 0;
+        $var: uint64 remaining <- 0;
+        $var: int64 st <- dead_remove_fix_project(names, sources, &o, texts, &mut diffs, &mut removed, &mut remaining);
+        $if (st != 0) { $ret st; }
+        $if (o.dry) { _uf_catl(out, &diffs); *texts <- []; }
+        $if (!o.quiet) {
+            _uf_cat(out, "Removed ");
+            _uf_num(out, removed);
+            _uf_cat(out, " definitions\n");
+        }
+        *exit_code <- dead_remove_exit_code(remaining);
+        $ret 0;
+    }
+    $var: UfState s <- unused_find_new();
+    $var: $list[DcFinding] findings <- [];
+    $var: int64 st2 <- dead_remove_analyze(names, sources, &o, &mut s, &mut findings);
+    $if (st2 != 0) { $ret st2; }
+    $if (!o.quiet) { dead_remove_report(&findings, out); }
+    $if (o.count) { _uf_num(out, findings.len() as uint64); out.push(10); }
+    *exit_code <- dead_remove_exit_code(findings.len() as uint64);
+    $ret 0;
+}
