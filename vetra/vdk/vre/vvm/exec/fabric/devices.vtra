@@ -1,0 +1,492 @@
+$lang: 6;
+# fabric devices: the processors a job can run on, found from what the operating system exposes (or from a tree of files that describes a host), and
+# written down in one table. A device is a group of processor cores on one NUMA node, a GPU, a TPU, a DPU or another neural or matrix unit.
+#
+#   found by the probe                          cores of every node with processors (sysfs node and cpu lists)
+#                                               PCI devices by class, vendor and device number (display and 3D controllers, processing
+#                                               accelerators, known data processing unit parts); the video memory when the driver names it
+#   told by the file <root>/etc/vetra/fabric.devices   (a device the probe cannot see, a launcher for a device it found, a weight, a device taken out)
+#       device <kind> <units> <memory bytes> <weight> <launcher>
+#       bind <kind> <index> <launcher>
+#       weight <kind> <index> <weight>
+#       down <kind> <index>
+#
+# A processor group runs jobs itself. Every other device runs a job through its launcher: a program that is started with the path of the executor and
+# the path of the container and that has the device in its environment. A device without a launcher is listed and never given work: the kernels
+# can name the device, but the code that talks to its driver is the launcher's.
+$const: int64 FAB_MAX <- 64;
+$const: int64 FK_CPU <- 1;
+$const: int64 FK_GPU <- 2;
+$const: int64 FK_TPU <- 3;
+$const: int64 FK_DPU <- 4;
+$const: int64 FK_NPU <- 5;
+$const: int64 FS_DETECTED <- 0;      # seen, with no launcher: no work is given
+$const: int64 FS_UP <- 1;
+$const: int64 FS_DOWN <- 2;          # taken out by the file
+$const: int64 FAB_CPU_WORDS <- 4;    # 256 cores in a group
+$const: int64 FAB_LAUNCH <- 128;     # bytes of a launcher path
+
+$var: Arr[int64:64] fab_kind;
+$var: Arr[int64:64] fab_index;       # the number among the devices of its kind
+$var: Arr[int64:64] fab_units;       # cores, or the compute units that the file says
+$var: Arr[int64:64] fab_memory;      # bytes, 0 when unknown
+$var: Arr[int64:64] fab_weight;      # nominal share of work, in the same unit for every device
+$var: Arr[int64:64] fab_state;
+$var: Arr[int64:64] fab_node;        # NUMA node, -1 when unknown
+$var: Arr[int64:64] fab_vendor;
+$var: Arr[int64:64] fab_model;
+$var: Arr[int64:256] fab_cores;      # four words of core bits for each processor group
+$var: Arr[uint8:8192] fab_launcher;  # 128 bytes for each device, empty when none
+$var: Arr[int64:8] fab_of_kind;      # how many devices of each kind
+$var: int64 fab_count;
+
+$unsafe $fn: fab_length(ptr s) -> int64 { $var: int64 n <- 0; $while (load_u8(s + n) != 0) { n <- n + 1; } $ret n; }
+$unsafe $fn: fab_equal(ptr a, ptr b) -> bool {
+    $var: int64 i <- 0;
+    $while (load_u8(a + i) != 0 && load_u8(a + i) == load_u8(b + i)) { i <- i + 1; }
+    $ret load_u8(a + i) == load_u8(b + i);
+}
+$unsafe $fn: fab_reset() -> void {
+    $var: int64 i <- 0;
+    $while (i < FAB_MAX) {
+        fab_kind[i] <- 0; fab_index[i] <- 0; fab_units[i] <- 0; fab_memory[i] <- 0; fab_weight[i] <- 0; fab_state[i] <- 0; fab_node[i] <- 0 - 1;
+        fab_vendor[i] <- 0; fab_model[i] <- 0; store_u8((&fab_launcher) as ptr + i * FAB_LAUNCH, 0);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < 256) { fab_cores[i] <- 0; i <- i + 1; }
+    i <- 0;
+    $while (i < 8) { fab_of_kind[i] <- 0; i <- i + 1; }
+    fab_count <- 0;
+}
+$fn: fab_launcher_of(int64 d) -> ptr { $ret (&fab_launcher) as ptr + d * FAB_LAUNCH; }
+$unsafe $fn: fab_set_launcher(int64 d, ptr path) -> bool {
+    $var: int64 n <- fab_length(path);
+    $if (n <= 0 || n >= FAB_LAUNCH) { $ret false; }
+    $var: ptr to <- fab_launcher_of(d);
+    $var: int64 i <- 0;
+    $while (i < n) { store_u8(to + i, load_u8(path + i)); i <- i + 1; }
+    store_u8(to + n, 0);
+    $ret true;
+}
+# the weight a device of this kind has when nothing says otherwise
+$fn: fab_default_weight(int64 kind, int64 units) -> int64 {
+    $if (kind == FK_CPU) { $ret units * 8; }
+    $if (kind == FK_GPU) { $ret 512; }
+    $if (kind == FK_TPU) { $ret 1024; }
+    $if (kind == FK_NPU) { $ret 256; }
+    $ret 64;
+}
+$fn: fab_kind_name(int64 kind) -> ptr {
+    $if (kind == FK_CPU) { $ret "cpu"; }
+    $if (kind == FK_GPU) { $ret "gpu"; }
+    $if (kind == FK_TPU) { $ret "tpu"; }
+    $if (kind == FK_DPU) { $ret "dpu"; }
+    $if (kind == FK_NPU) { $ret "npu"; }
+    $ret "none";
+}
+# the kind that a word names, or 0
+$unsafe $fn: fab_kind_of_word(ptr w) -> int64 {
+    $if (fab_equal(w, "cpu")) { $ret FK_CPU; }
+    $if (fab_equal(w, "gpu")) { $ret FK_GPU; }
+    $if (fab_equal(w, "tpu")) { $ret FK_TPU; }
+    $if (fab_equal(w, "dpu")) { $ret FK_DPU; }
+    $if (fab_equal(w, "npu")) { $ret FK_NPU; }
+    $ret 0;
+}
+# a new device; -1 when the table is full
+$fn: fab_add(int64 kind, int64 units, int64 memory, int64 weight, int64 node) -> int64 {
+    $if (fab_count >= FAB_MAX || kind < 1 || kind > 5) { $ret 0 - 1; }
+    $var: int64 d <- fab_count;
+    fab_count <- fab_count + 1;
+    fab_kind[d] <- kind; fab_units[d] <- units; fab_memory[d] <- memory; fab_node[d] <- node;
+    fab_index[d] <- fab_of_kind[kind];
+    fab_of_kind[kind] <- fab_of_kind[kind] + 1;
+    fab_weight[d] <- weight;
+    $if (weight <= 0) { fab_weight[d] <- fab_default_weight(kind, units); }
+    fab_state[d] <- FS_DETECTED;
+    $if (kind == FK_CPU) { fab_state[d] <- FS_UP; }
+    $ret d;
+}
+# the device of a kind and number, or -1
+$fn: fab_find(int64 kind, int64 index) -> int64 {
+    $var: int64 d <- 0;
+    $while (d < fab_count) { $if (fab_kind[d] == kind && fab_index[d] == index) { $ret d; } d <- d + 1; }
+    $ret 0 - 1;
+}
+$fn: fab_runnable(int64 d) -> bool { $ret d >= 0 && d < fab_count && fab_state[d] == FS_UP; }
+# the devices of a kind that can be given work
+$fn: fab_runnable_count(int64 kind) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 d <- 0;
+    $while (d < fab_count) { $if (fab_kind[d] == kind && fab_state[d] == FS_UP) { n <- n + 1; } d <- d + 1; }
+    $ret n;
+}
+$fn: fab_core_has(int64 d, int64 core) -> bool {
+    $if (core < 0 || core >= 256) { $ret false; }
+    $ret ((fab_cores[d * FAB_CPU_WORDS + (core >&s 6)] >&s (core & 63)) & 1) != 0;
+}
+# the k-th core of a processor group, or -1
+$fn: fab_core_at(int64 d, int64 k) -> int64 {
+    $var: int64 seen <- 0;
+    $var: int64 c <- 0;
+    $while (c < 256) {
+        $if (fab_core_has(d, c)) { $if (seen == k) { $ret c; } seen <- seen + 1; }
+        c <- c + 1;
+    }
+    $ret 0 - 1;
+}
+
+# ---- reading files ---------------------------------------------------------------------------------------------------------------------------------
+# the file at path into buf (at most max - 1 bytes, ended by a zero byte); the length, or -1 when it cannot be opened
+$unsafe $fn: fab_read(ptr path, ptr buf, int64 max) -> int64 {
+    $var: int64 fd <- $sys_call(2, path, 0, 0);
+    $if (fd < 0) { $ret 0 - 1; }
+    $var: int64 n <- 0;
+    $loop {
+        $if (n >= max - 1) { $break; }
+        $var: int64 got <- $sys_call(0, fd, buf + n, max - 1 - n);
+        $if (got <= 0) { $break; }
+        n <- n + got;
+    }
+    $sys_call(3, fd);
+    store_u8(buf + n, 0);
+    $ret n;
+}
+# dst = root + a + b + c, each ended by a zero byte; dst holds 4096 bytes
+$unsafe $fn: fab_path(ptr dst, ptr root, ptr a, ptr b, ptr c) -> void {
+    $var: int64 n <- 0;
+    $var: int64 part <- 0;
+    $while (part < 4) {
+        $var: ptr s <- root;
+        $if (part == 1) { s <- a; } $else $if (part == 2) { s <- b; } $else $if (part == 3) { s <- c; }
+        $var: int64 i <- 0;
+        $while (n < 4090 && load_u8(s + i) != 0) { store_u8(dst + n, load_u8(s + i)); n <- n + 1; i <- i + 1; }
+        part <- part + 1;
+    }
+    store_u8(dst + n, 0);
+}
+# the decimal or 0x hexadecimal number at the start of the text; -1 when there is none
+$unsafe $fn: fab_number(ptr t, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < n && (load_u8(t + i) == 32 || load_u8(t + i) == 9)) { i <- i + 1; }
+    $var: int64 neg <- 0;
+    $if (i < n && load_u8(t + i) == 45) { neg <- 1; i <- i + 1; }
+    $var: int64 base <- 10;
+    $if (i + 1 < n && load_u8(t + i) == 48 && (load_u8(t + i + 1) == 120 || load_u8(t + i + 1) == 88)) { base <- 16; i <- i + 2; }
+    $var: int64 v <- 0;
+    $var: int64 digits <- 0;
+    $while (i < n && digits < 18) {
+        $var: int64 c <- load_u8(t + i) as int64;
+        $var: int64 d <- 0 - 1;
+        $if (c >= 48 && c <= 57) { d <- c - 48; }
+        $else $if (base == 16 && c >= 97 && c <= 102) { d <- c - 87; }
+        $else $if (base == 16 && c >= 65 && c <= 70) { d <- c - 55; }
+        $if (d < 0) { $break; }
+        v <- v * base + d;
+        digits <- digits + 1;
+        i <- i + 1;
+    }
+    $if (digits == 0) { $ret 0 - 1; }
+    $if (neg == 1) { $ret 0 - v; }
+    $ret v;
+}
+# the position after key in the text, or -1
+$unsafe $fn: fab_after(ptr t, int64 n, ptr key) -> int64 {
+    $var: int64 k <- fab_length(key);
+    $var: int64 i <- 0;
+    $while (i + k <= n) {
+        $var: int64 j <- 0;
+        $while (j < k && load_u8(t + i + j) == load_u8(key + j)) { j <- j + 1; }
+        $if (j == k) { $ret i + k; }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+# a list such as "0-3,8,10-11" into core bits (the four words at out, which are not cleared); the number of cores
+$unsafe $fn: fab_list(ptr t, int64 n, ptr out) -> int64 {
+    $var: int64 count <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $while (i < n && (load_u8(t + i) < 48 || load_u8(t + i) > 57)) { $if (load_u8(t + i) == 0) { i <- n; } $else { i <- i + 1; } }
+        $if (i >= n) { $break; }
+        $var: int64 lo <- 0;
+        $while (i < n && load_u8(t + i) >= 48 && load_u8(t + i) <= 57 && lo < 100000) { lo <- lo * 10 + (load_u8(t + i) as int64) - 48; i <- i + 1; }
+        $var: int64 hi <- lo;
+        $if (i < n && load_u8(t + i) == 45) {
+            i <- i + 1;
+            hi <- 0;
+            $while (i < n && load_u8(t + i) >= 48 && load_u8(t + i) <= 57 && hi < 100000) { hi <- hi * 10 + (load_u8(t + i) as int64) - 48; i <- i + 1; }
+        }
+        $var: int64 c <- lo;
+        $while (c <= hi && c < 256) {
+            $var: ptr word <- out + (c >&s 6) * 8;
+            $var: int64 bit <- 1 <&s (c & 63);
+            $if ((load_i64(word) & bit) == 0) { store_i64(word, load_i64(word) | bit); count <- count + 1; }
+            c <- c + 1;
+        }
+    }
+    $ret count;
+}
+# the names in a directory, each ended by a zero byte, one after the other in out; how many (names that start with a dot are left out)
+$unsafe $fn: fab_names(ptr dir, ptr out, int64 cap, ptr scratch) -> int64 {
+    $var: int64 fd <- $sys_call(2, dir, 0x10000, 0);
+    $if (fd < 0) { $ret 0; }
+    $var: int64 used <- 0;
+    $var: int64 count <- 0;
+    $loop {
+        $var: int64 got <- $sys_call(217, fd, scratch, 8192);
+        $if (got <= 0) { $break; }
+        $var: int64 at <- 0;
+        $while (at < got) {
+            $var: int64 len <- (load_u8(scratch + at + 16) as int64) | ((load_u8(scratch + at + 17) as int64) <&s 8);
+            $var: ptr name <- scratch + at + 19;
+            $var: int64 n <- fab_length(name);
+            $if (n > 0 && load_u8(name) != 46 && used + n + 1 < cap) {
+                $var: int64 k <- 0;
+                $while (k < n) { store_u8(out + used + k, load_u8(name + k)); k <- k + 1; }
+                store_u8(out + used + n, 0);
+                used <- used + n + 1;
+                count <- count + 1;
+            }
+            $if (len <= 0) { $break; }
+            at <- at + len;
+        }
+    }
+    $sys_call(3, fd);
+    $ret count;
+}
+# the names that fab_names found, put in order of their bytes (the directory lists them in no order, and a device must keep its number); start[k] is where name k begins
+$unsafe $fn: fab_sort_names(ptr names, int64 count, ptr start) -> void {
+    $var: int64 at <- 0;
+    $var: int64 i <- 0;
+    $while (i < count) { store_i64(start + i * 8, (names + at) as int64); at <- at + fab_length(names + at) + 1; i <- i + 1; }
+    i <- 1;
+    $while (i < count) {
+        $var: int64 key <- load_i64(start + i * 8);
+        $var: int64 j <- i - 1;
+        $while (j >= 0 && fab_less(key as ptr, load_i64(start + j * 8) as ptr)) { store_i64(start + (j + 1) * 8, load_i64(start + j * 8)); j <- j - 1; }
+        store_i64(start + (j + 1) * 8, key);
+        i <- i + 1;
+    }
+}
+$unsafe $fn: fab_less(ptr a, ptr b) -> bool {
+    $var: int64 i <- 0;
+    $while (load_u8(a + i) != 0 && load_u8(a + i) == load_u8(b + i)) { i <- i + 1; }
+    $ret load_u8(a + i) < load_u8(b + i);
+}
+$unsafe $fn: fab_number_text(ptr dst, int64 v) -> int64 {
+    $var: Arr[uint8:24] digits;
+    $var: int64 at <- 23;
+    $var: int64 rest <- v;
+    $var: int64 sign <- 0;
+    $if (v < 0) { sign <- 1; rest <- 0 - v; }
+    $loop {
+        digits[at] <- (48 + rest % 10) as uint8;
+        rest <- rest // 10;
+        at <- at - 1;
+        $if (rest == 0) { $break; }
+    }
+    $var: int64 n <- 23 - at;
+    $var: int64 i <- 0;
+    $if (sign == 1) { store_u8(dst, 45); }
+    $while (i < n) { store_u8(dst + sign + i, digits[at + 1 + i]); i <- i + 1; }
+    store_u8(dst + sign + n, 0);
+    $ret n + sign;
+}
+
+# ---- the probe -------------------------------------------------------------------------------------------------------------------------------------
+# the processor groups: one device for each NUMA node that has cores, or one for the whole machine when the nodes are not listed
+$unsafe $fn: fab_probe_cores(ptr root, ptr buf, ptr path) -> void {
+    $var: Arr[int64:4] online;
+    $var: int64 k <- 0;
+    $while (k < 4) { online[k] <- 0; k <- k + 1; }
+    $var: int64 n <- 0;
+    fab_path(path, root, "/sys/devices/system/cpu/online", "", "");
+    n <- fab_read(path, buf, 4096);
+    $var: int64 cores <- 0;
+    $if (n > 0) { cores <- fab_list(buf, n, (&online) as ptr); }
+    $var: Arr[int64:4] nodes;
+    k <- 0;
+    $while (k < 4) { nodes[k] <- 0; k <- k + 1; }
+    fab_path(path, root, "/sys/devices/system/node/online", "", "");
+    n <- fab_read(path, buf, 4096);
+    $var: int64 nn <- 0;
+    $if (n > 0) { nn <- fab_list(buf, n, (&nodes) as ptr); }
+    $var: int64 added <- 0;
+    $var: int64 node <- 0;
+    $while (node < 256 && cores > 0) {
+        $if (nn > 0 && ((nodes[node >&s 6] >&s (node & 63)) & 1) == 0) { node <- node + 1; $continue; }
+        $if (nn == 0 && node > 0) { $break; }
+        $var: Arr[int64:4] mine;
+        k <- 0;
+        $while (k < 4) { mine[k] <- 0; k <- k + 1; }
+        $var: int64 have <- 0;
+        $if (nn > 0) {
+            $var: Arr[uint8:32] dec;
+            fab_number_text((&dec) as ptr, node);
+            fab_path(path, root, "/sys/devices/system/node/node", (&dec) as ptr, "/cpulist");
+            n <- fab_read(path, buf, 4096);
+            $if (n > 0) { have <- fab_list(buf, n, (&mine) as ptr); }
+        } $else { k <- 0; $while (k < 4) { mine[k] <- online[k]; k <- k + 1; } have <- cores; }
+        # only cores that are online
+        $var: int64 count <- 0;
+        k <- 0;
+        $while (k < 4) {
+            mine[k] <- mine[k] & online[k];
+            $var: int64 bits <- mine[k];
+            $while (bits != 0) { count <- count + 1; bits <- bits & (bits - 1); }
+            k <- k + 1;
+        }
+        $if (count > 0) {
+            $var: int64 memory <- 0;
+            $if (nn > 0) {
+                $var: Arr[uint8:32] dec2;
+                fab_number_text((&dec2) as ptr, node);
+                fab_path(path, root, "/sys/devices/system/node/node", (&dec2) as ptr, "/meminfo");
+                n <- fab_read(path, buf, 8192);
+            } $else { fab_path(path, root, "/proc/meminfo", "", ""); n <- fab_read(path, buf, 8192); }
+            $if (n > 0) {
+                $var: int64 p <- fab_after(buf, n, "MemTotal:");
+                $if (p >= 0) { $var: int64 kb <- fab_number(buf + p, n - p); $if (kb > 0) { memory <- kb * 1024; } }
+            }
+            $var: int64 d <- fab_add(FK_CPU, count, memory, 0, node);
+            $if (d >= 0) {
+                k <- 0;
+                $while (k < 4) { fab_cores[d * FAB_CPU_WORDS + k] <- mine[k]; k <- k + 1; }
+                added <- added + 1;
+            }
+        }
+        node <- node + 1;
+    }
+}
+# true for the video controllers of virtual machines, which have no compute behind them
+$fn: fab_virtual_vendor(int64 v) -> bool { $ret v == 0x1234 || v == 0x1af4 || v == 0x15ad || v == 0x1b36 || v == 0x80ee || v == 0x1414; }
+# the kind a PCI device is, or 0 when it is none of them
+$fn: fab_pci_kind(int64 class, int64 vendor, int64 model) -> int64 {
+    $var: int64 base <- (class >&s 16) & 255;
+    $var: int64 sub <- (class >&s 8) & 255;
+    # BlueField parts of Mellanox, Pensando, Fungible: network controllers that carry a data processing unit
+    $if (vendor == 0x15b3 && (model == 0xa2d2 || model == 0xa2d6 || model == 0xa2dc || model == 0xa2df || model == 0xc2d1)) { $ret FK_DPU; }
+    $if (vendor == 0x1dd8 || vendor == 0x1dad) { $ret FK_DPU; }
+    $if (base == 3 && !fab_virtual_vendor(vendor)) { $ret FK_GPU; }
+    $if (base == 18) { $if (vendor == 0x1ae0) { $ret FK_TPU; } $ret FK_NPU; }
+    $if (base == 11 && sub == 64 && vendor != 0x8086) { $ret FK_NPU; }
+    $ret 0;
+}
+$unsafe $fn: fab_probe_pci(ptr root, ptr buf, ptr path) -> void {
+    $var: ptr names <- $sys_mmap(65536) as ptr;
+    $var: ptr scratch <- $sys_mmap(8192) as ptr;
+    $var: ptr dir <- $sys_mmap(4096) as ptr;
+    fab_path(dir, root, "/sys/bus/pci/devices", "", "");
+    $var: int64 count <- fab_names(dir, names, 65536, scratch);
+    $if (count > 4096) { count <- 4096; }
+    $var: ptr order <- $sys_mmap(count * 8 + 8) as ptr;
+    fab_sort_names(names, count, order);
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $var: ptr name <- load_i64(order + i * 8) as ptr;
+        fab_path(path, root, "/sys/bus/pci/devices/", name, "/class");
+        $var: int64 n <- fab_read(path, buf, 64);
+        $var: int64 class <- 0 - 1;
+        $if (n > 0) { class <- fab_number(buf, n); }
+        fab_path(path, root, "/sys/bus/pci/devices/", name, "/vendor");
+        n <- fab_read(path, buf, 64);
+        $var: int64 vendor <- 0 - 1;
+        $if (n > 0) { vendor <- fab_number(buf, n); }
+        fab_path(path, root, "/sys/bus/pci/devices/", name, "/device");
+        n <- fab_read(path, buf, 64);
+        $var: int64 model <- 0 - 1;
+        $if (n > 0) { model <- fab_number(buf, n); }
+        $var: int64 kind <- 0;
+        $if (class >= 0 && vendor >= 0) { kind <- fab_pci_kind(class, vendor, model); }
+        $if (kind != 0) {
+            $var: int64 memory <- 0;
+            fab_path(path, root, "/sys/bus/pci/devices/", name, "/mem_info_vram_total");
+            n <- fab_read(path, buf, 64);
+            $if (n > 0) { $var: int64 vram <- fab_number(buf, n); $if (vram > 0) { memory <- vram; } }
+            fab_path(path, root, "/sys/bus/pci/devices/", name, "/numa_node");
+            n <- fab_read(path, buf, 64);
+            $var: int64 node <- 0 - 1;
+            $if (n > 0) { node <- fab_number(buf, n); }
+            $var: int64 d <- fab_add(kind, 0, memory, 0, node);
+            $if (d >= 0) { fab_vendor[d] <- vendor; fab_model[d] <- model; }
+        }
+        i <- i + 1;
+    }
+    $sys_munmap(order, count * 8 + 8); $sys_munmap(names, 65536); $sys_munmap(scratch, 8192); $sys_munmap(dir, 4096);
+}
+# the next word of a line: the position after it, the word in out (at most 127 bytes); -1 at the end of the line
+$unsafe $fn: fab_word(ptr t, int64 n, int64 at, ptr out) -> int64 {
+    $var: int64 i <- at;
+    $while (i < n && (load_u8(t + i) == 32 || load_u8(t + i) == 9)) { i <- i + 1; }
+    $if (i >= n || load_u8(t + i) == 10 || load_u8(t + i) == 13) { $ret 0 - 1; }
+    $var: int64 k <- 0;
+    $while (i < n && k < 127 && load_u8(t + i) != 32 && load_u8(t + i) != 9 && load_u8(t + i) != 10 && load_u8(t + i) != 13) { store_u8(out + k, load_u8(t + i)); k <- k + 1; i <- i + 1; }
+    store_u8(out + k, 0);
+    $ret i;
+}
+$unsafe $fn: fab_word_number(ptr w) -> int64 { $ret fab_number(w, fab_length(w)); }
+# one line of the file of devices
+$unsafe $fn: fab_manifest_line(ptr line, int64 n) -> void {
+    $var: Arr[uint8:128] a;
+    $var: Arr[uint8:128] b;
+    $var: Arr[uint8:128] c;
+    $var: Arr[uint8:128] e;
+    $var: Arr[uint8:128] f;
+    $var: Arr[uint8:128] g;
+    $var: ptr wa <- (&a) as ptr; $var: ptr wb <- (&b) as ptr; $var: ptr wc <- (&c) as ptr; $var: ptr we <- (&e) as ptr; $var: ptr wf <- (&f) as ptr; $var: ptr wg <- (&g) as ptr;
+    $var: int64 p <- fab_word(line, n, 0, wa);
+    $if (p < 0 || load_u8(wa) == 35) { $ret; }
+    $var: int64 p2 <- fab_word(line, n, p, wb);
+    $if (p2 < 0) { $ret; }
+    $var: int64 kind <- fab_kind_of_word(wb);
+    $if (kind == 0) { $ret; }
+    $var: int64 p3 <- fab_word(line, n, p2, wc);
+    $if (p3 < 0) { $ret; }
+    $var: int64 p4 <- fab_word(line, n, p3, we);
+    $var: int64 p5 <- 0 - 1;
+    $if (p4 >= 0) { p5 <- fab_word(line, n, p4, wf); }
+    $var: int64 p6 <- 0 - 1;
+    $if (p5 >= 0) { p6 <- fab_word(line, n, p5, wg); }
+    $if (fab_equal(wa, "device")) {
+        # device <kind> <units> <memory> <weight> <launcher>
+        $if (p4 < 0 || p5 < 0 || p6 < 0) { $ret; }
+        $var: int64 units <- fab_word_number(wc);
+        $var: int64 d <- fab_add(kind, units, fab_word_number(we), fab_word_number(wf), 0 - 1);
+        $if (d >= 0 && fab_set_launcher(d, wg)) { fab_state[d] <- FS_UP; }
+        $ret;
+    }
+    $var: int64 index <- fab_word_number(wc);
+    $var: int64 d2 <- fab_find(kind, index);
+    $if (d2 < 0) { $ret; }
+    $if (fab_equal(wa, "bind") && p4 >= 0) { $if (fab_set_launcher(d2, we) && fab_state[d2] != FS_DOWN) { fab_state[d2] <- FS_UP; } $ret; }
+    $if (fab_equal(wa, "weight") && p4 >= 0) { $var: int64 w <- fab_word_number(we); $if (w > 0) { fab_weight[d2] <- w; } $ret; }
+    $if (fab_equal(wa, "down")) { fab_state[d2] <- FS_DOWN; }
+}
+$unsafe $fn: fab_probe_manifest(ptr root, ptr buf, ptr path) -> void {
+    fab_path(path, root, "/etc/vetra/fabric.devices", "", "");
+    $var: ptr text <- $sys_mmap(65536) as ptr;
+    $var: int64 n <- fab_read(path, text, 65536);
+    $var: int64 from <- 0;
+    $var: int64 i <- 0;
+    $while (n > 0 && i <= n) {
+        $if (i == n || load_u8(text + i) == 10) {
+            fab_manifest_line(text + from, i - from);
+            from <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $sys_munmap(text, 65536);
+}
+# the table of devices of the host under root ("" for this host); the number of devices. A device that only a launcher can run stays FS_DETECTED until one is bound
+$unsafe $fn: fab_probe(ptr root) -> int64 {
+    fab_reset();
+    $var: ptr buf <- $sys_mmap(65536) as ptr;
+    $var: ptr path <- $sys_mmap(4096) as ptr;
+    fab_probe_cores(root, buf, path);
+    fab_probe_pci(root, buf, path);
+    fab_probe_manifest(root, buf, path);
+    $sys_munmap(buf, 65536); $sys_munmap(path, 4096);
+    $ret fab_count;
+}

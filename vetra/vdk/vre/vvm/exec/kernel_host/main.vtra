@@ -1,10 +1,17 @@
 $lang: 6;
 # vvm job host: the kernels are booted once and stay resident; jobs run through them until the host is told to stop. x86_64 Linux, a hosted
 # process (ring 3): built with --privilege=off, never loaded into the processor's ring 0 from here.
-#   job_host <vbf_exec>        commands on standard input, one a line:
-#     run <file.vbf>           a job; it starts as soon as a worker is free
-#     after <job> <file.vbf>   a job that starts only when job <job> has ended well; it is dropped when that job fails
-#     stop                     waits for the jobs, then ends (the end of the input does the same)
+#   job_host <vbf_exec> [--root <folder>] [--workers <n>]   commands on standard input, one a line:
+#     run [on <want>] <file.vbf>           a job; it starts as soon as a worker of the device it is meant for is free
+#     after <job> [on <want>] <file.vbf>   a job that starts only when job <job> has ended well; it is dropped when that job fails
+#     scatter <shards> [on <want>] <file.vbf>   one container run as <shards> shards, shared over the devices of the want in proportion to their weights;
+#                                          each shard knows its place (VETRA_SHARD, VETRA_SHARDS, VETRA_DEVICE) and the group ends with "group G shards N status S"
+#     pools                                the devices and their workers
+#     stop                                 waits for the jobs, then ends (the end of the input does the same)
+# A want says where a job may run (see fabric/policy): "cpu" (the default), "gpu,cpu" (a GPU if one can run work, else the processors), "gpu:1", "any".
+# The devices are found at the start (see fabric/devices): a pool of workers for every processor group, pinned one to a core, and one worker for every
+# other device that has a launcher. A job for a device that is not in the host is refused when it is submitted, and never moved to another kind.
+# A job placed on a device other than a processor group has its container frozen and shared to the unit of that device in $vmem before it starts.
 # The container of a job is held in $vmem memory from submission until the job ends, and the program that runs is made from those bytes. The
 # order, the dependencies and the completion of jobs are the waitlist kernel's (__pipeline__). Each job writes "job N status S" when it ends
 # (S is the exit status, 128 + signal, or "dropped").
@@ -14,9 +21,11 @@ $lang: 6;
 $import: ../../../../tools/vetrac/kernels/vmem/core;
 $import: ../../../../tools/vetrac/kernels/vmem/shared;
 $import: ../../../../tools/vetrac/kernels/priority/__pipeline__/kernel;
+$import: ../fabric/policy;
 
 $const: uint64 JOBS <- 64;
-$const: uint64 WORKERS <- 4;
+$const: int64 MAXW <- 32;
+$const: int64 GROUPS <- 16;
 $const: int64 LINE_CAP <- 4096;
 
 $var: Arr[uint64:64] job_task;      # the task of the slot, 0 when the slot is free
@@ -25,9 +34,27 @@ $var: Arr[int64:64] job_memory;     # the $vmem handle of the container
 $var: Arr[int64:64] job_bytes;
 $var: Arr[int64:64] job_worker;     # the worker running it, counted from one; 0 until it is given out
 $var: Arr[int64:64] job_board;      # the entry of the container on the address board
-$var: Arr[int64:4] worker_pid;
-$var: Arr[int64:4] worker_pipe;     # read and write end of the pipe that gives it its jobs
-$var: Arr[int64:4] worker_job;      # the slot it runs, counted from one; 0 while idle
+$var: Arr[int64:64] job_want;       # where the job may run
+$var: Arr[int64:64] job_dev;        # the device it was given, -1 before
+$var: Arr[int64:64] job_group;      # the group of shards it belongs to, 0 for none
+$var: Arr[int64:64] job_shard;
+$var: Arr[int64:64] job_shards;
+$var: Arr[int64:64] job_staged;     # 1 while the kernel has handed it over and no worker of its device has taken it
+$var: Arr[int64:32] worker_pid;
+$var: Arr[int64:32] worker_pipe;    # read and write end of the pipe that gives it its jobs
+$var: Arr[int64:32] worker_job;     # the slot it runs, counted from one; 0 while idle
+$var: Arr[int64:32] worker_dev;     # the device it belongs to
+$var: Arr[int64:32] worker_core;    # the core it is pinned to, -1 for none
+$var: int64 nworkers;
+$var: Arr[int64:16] group_total;    # shards of a group: submitted, still to end, the first status that was not zero
+$var: Arr[int64:16] group_left;
+$var: Arr[int64:16] group_status;
+$var: Arr[int64:16] group_open;
+$var: int64 next_group;
+$var: int64 tgt_want;               # what the command in hand named
+$var: ptr tgt_path;
+$var: Arr[int64:300] env_ptrs;      # the environment of a job: that of the host and the places of the job
+$var: Arr[uint8:1024] env_text;
 $var: int64 done_pipe;              # read and write end of the pipe the workers report on
 $var: int64 replaced;               # workers that had to be started again
 $var: ptr run_executor;
@@ -47,6 +74,7 @@ $unsafe $fn: say_number(int64 v) -> void {
     $var: Arr[uint8:24] digits;
     $var: int64 at <- 23;
     $var: int64 rest <- v;
+    $if (v < 0) { say("-"); rest <- 0 - v; }
     $loop {
         digits[at] <- (48 + rest % 10) as uint8;
         rest <- rest // 10;
@@ -54,6 +82,15 @@ $unsafe $fn: say_number(int64 v) -> void {
         $if (rest == 0) { $break; }
     }
     $sys_write(1, (&digits) as ptr + at + 1, 23 - at);
+}
+$unsafe $fn: group_note(int64 group, int64 status) -> void {
+    $if (group <= 0 || group >= GROUPS || group_open[group] == 0) { $ret; }
+    $if (status != 0 && group_status[group] == 0) { group_status[group] <- status; $if (status < 0) { group_status[group] <- 1; } }
+    group_left[group] <- group_left[group] - 1;
+    $if (group_left[group] == 0) {
+        group_open[group] <- 0;
+        say("group "); say_number(group); say(" shards "); say_number(group_total[group]); say(" status "); say_number(group_status[group]); say("\n");
+    }
 }
 $unsafe $fn: say_end(int64 number, int64 status) -> void {
     $if (status != 0) { failed_at[number % 4096] <- number; }
@@ -66,6 +103,12 @@ $fn: free_slot(uint64 s) -> void {
     $if (job_board[s] > 0) { vmem_unpublish(job_board[s] - 1); job_board[s] <- 0; }
     $if (job_memory[s] > 0) { $var: int64 r <- vm_free(tenant, job_memory[s]); $if (r != 0) { failed_jobs <- failed_jobs + 1; } }
     job_task[s] <- 0; job_memory[s] <- 0; job_worker[s] <- 0; job_number[s] <- 0; job_bytes[s] <- 0;
+    job_want[s] <- 0; job_dev[s] <- 0 - 1; job_group[s] <- 0; job_shard[s] <- 0; job_shards[s] <- 0; job_staged[s] <- 0;
+}
+# a job that ends: its line, and the group that it belongs to
+$unsafe $fn: end_job(int64 number, int64 status, int64 group) -> void {
+    say_end(number, status);
+    group_note(group, status);
 }
 # the address of the container of a slot, 0 when $vmem refuses it
 $fn: slot_address(uint64 s, int64 write) -> int64 {
@@ -103,32 +146,74 @@ $unsafe $fn: load_container(uint64 s, ptr path) -> bool {
     $ret true;
 }
 # one job: a slot, its container in $vmem, its task, the dependency when one is named, and the submission
-$unsafe $fn: submit(ptr path, int64 before) -> void {
+$unsafe $fn: submit(ptr path, int64 before, int64 want, int64 group, int64 shard, int64 shards) -> void {
     next_number <- next_number + 1;
     $var: int64 number <- next_number;
     $var: uint64 s <- 0;
     $while (s < JOBS && job_task[s] != 0) { s <- s + 1; }
-    $if (s == JOBS) { say("error no free job slot\n"); say_end(number, 0 - 1); $ret; }
-    $if (before >= number) { say("error no job with that number yet\n"); say_end(number, 0 - 1); $ret; }
-    $if (before > 0 && failed_at[before % 4096] == before) { say_end(number, 0 - 1); $ret; }
-    $if (!load_container(s, path)) { say("error the container cannot be loaded\n"); free_slot(s); failed_jobs <- failed_jobs + 1; say_end(number, 0 - 1); $ret; }
+    $if (s == JOBS) { say("error no free job slot\n"); end_job(number, 0 - 1, group); $ret; }
+    $if (before >= number) { say("error no job with that number yet\n"); end_job(number, 0 - 1, group); $ret; }
+    $if (before > 0 && failed_at[before % 4096] == before) { end_job(number, 0 - 1, group); $ret; }
+    # no device of the kinds that the job names can run work: refused here, not moved to another kind
+    $if (fw_rank(want) < 0) { say("error no device can run this job\n"); failed_jobs <- failed_jobs + 1; end_job(number, 0 - 1, group); $ret; }
+    $if (!load_container(s, path)) { say("error the container cannot be loaded\n"); free_slot(s); failed_jobs <- failed_jobs + 1; end_job(number, 0 - 1, group); $ret; }
     $var: uint64 task <- task_new(2, s, 0, 0);
-    $if (task == NIL) { say("error no free task\n"); free_slot(s); say_end(number, 0 - 1); $ret; }
+    $if (task == NIL) { say("error no free task\n"); free_slot(s); end_job(number, 0 - 1, group); $ret; }
     job_task[s] <- task; job_number[s] <- number;
+    job_want[s] <- want; job_dev[s] <- 0 - 1; job_group[s] <- group; job_shard[s] <- shard; job_shards[s] <- shards; job_staged[s] <- 0;
     # a job named as the one to wait for that has ended already left no task: nothing to wait for
     $if (before > 0) {
         $var: uint64 p <- slot_of_number(before);
         $if (p < JOBS) {
             $var: int64 r <- pipe_add_dep(job_task[p], task);
-            $if (r != R_OK && r != R_DONE_ALREADY) { say("error the dependency is refused\n"); free_slot(s); say_end(number, 0 - 1); $ret; }
+            $if (r != R_OK && r != R_DONE_ALREADY) { say("error the dependency is refused\n"); free_slot(s); end_job(number, 0 - 1, group); $ret; }
         }
     }
     $var: int64 r2 <- pipe_submit(task);
-    $if (r2 != R_OK && r2 != R_DIVERTED) { say("error the job is not accepted\n"); free_slot(s); say_end(number, 0 - 1); }
+    $if (r2 != R_OK && r2 != R_DIVERTED) { say("error the job is not accepted\n"); free_slot(s); end_job(number, 0 - 1, group); }
 }
 # ---- the workers ------------------------------------------------------------------------------------------------
 # the container of one job: from $vmem into an anonymous file, which the executor runs in a child; the answer is the status of the job
-$unsafe $fn: run_job(int64 w, int64 entry, int64 id, int64 size) -> int64 {
+# the text at env_at in env_text grows by "KEY=" and the text or the number; the pointer of it is the next entry of env_ptrs
+$var: int64 env_n;
+$var: int64 env_at;
+$unsafe $fn: env_add(ptr key, ptr text, int64 number, bool is_number) -> void {
+    $if (env_n >= 298 || env_at >= 900) { $ret; }
+    $var: ptr here <- (&env_text) as ptr + env_at;
+    $var: int64 n <- 0;
+    $while (load_u8(key + n) != 0 && env_at + n < 960) { store_u8(here + n, load_u8(key + n)); n <- n + 1; }
+    store_u8(here + n, 61); n <- n + 1;
+    $if (is_number) { n <- n + fab_number_text(here + n, number); }
+    $else { $var: int64 k <- 0; $while (load_u8(text + k) != 0 && env_at + n < 1020) { store_u8(here + n, load_u8(text + k)); n <- n + 1; k <- k + 1; } store_u8(here + n, 0); }
+    env_ptrs[env_n] <- here as int64;
+    env_n <- env_n + 1;
+    env_at <- env_at + n + 1;
+}
+# "kind:index" of a device
+$unsafe $fn: device_text(ptr dst, int64 d) -> void {
+    $var: ptr k <- fab_kind_name(fab_kind[d]);
+    $var: int64 n <- 0;
+    $while (load_u8(k + n) != 0) { store_u8(dst + n, load_u8(k + n)); n <- n + 1; }
+    store_u8(dst + n, 58); n <- n + 1;
+    fab_number_text(dst + n, fab_index[d]);
+}
+# the environment of a job: the host's, then the device it runs on, its core, and its place among the shards
+$unsafe $fn: build_env(int64 w, int64 dev, int64 shard, int64 shards, int64 group) -> void {
+    env_n <- 0; env_at <- 0;
+    $var: int64 k <- 0;
+    $while (k < 250 && load_i64(run_envp + k * 8) != 0) { env_ptrs[k] <- load_i64(run_envp + k * 8); k <- k + 1; }
+    env_n <- k;
+    $var: Arr[uint8:40] name;
+    device_text((&name) as ptr, dev);
+    env_add("VETRA_DEVICE", (&name) as ptr, 0, false);
+    env_add("VETRA_DEVICE_UNITS", "", fab_units[dev], true);
+    $if (worker_core[w] >= 0) { env_add("VETRA_CORE", "", worker_core[w], true); }
+    env_add("VETRA_SHARD", "", shard, true);
+    env_add("VETRA_SHARDS", "", shards, true);
+    $if (group > 0) { env_add("VETRA_GROUP", "", group, true); }
+    env_ptrs[env_n] <- 0;
+}
+$unsafe $fn: run_job(int64 w, int64 entry, int64 id, int64 size, int64 dev, int64 shard, int64 shards, int64 group) -> int64 {
     $var: int64 at <- shared_use_begin(w, 0, entry, id, size);
     $while (at == 0) { $sys_call(24); at <- shared_use_begin(w, 0, entry, id, size); }
     $if (at < 0) { $ret 70; }
@@ -154,9 +239,16 @@ $unsafe $fn: run_job(int64 w, int64 entry, int64 id, int64 size) -> int64 {
         $while (fd // width >= 10) { width <- width * 10; }
         $while (width > 0) { name[n] <- (48 + (fd // width) % 10) as uint8; n <- n + 1; width <- width // 10; }
         name[n] <- 0;
-        $var: Arr[int64:3] args;
-        args[0] <- run_executor as int64; args[1] <- (&name) as int64; args[2] <- 0;
-        $sys_call(59, run_executor, (&args) as ptr, run_envp);
+        $var: Arr[int64:4] args;
+        build_env(w, dev, shard, shards, group);
+        $if (fab_kind[dev] == FK_CPU) {
+            args[0] <- run_executor as int64; args[1] <- (&name) as int64; args[2] <- 0;
+            $sys_call(59, run_executor, (&args) as ptr, (&env_ptrs) as ptr);
+        } $else {
+            # every other device runs through its launcher, which is given the executor and the container
+            args[0] <- fab_launcher_of(dev) as int64; args[1] <- run_executor as int64; args[2] <- (&name) as int64; args[3] <- 0;
+            $sys_call(59, fab_launcher_of(dev), (&args) as ptr, (&env_ptrs) as ptr);
+        }
         $sys_exit(70);
     }
     $sys_call(3, fd);
@@ -170,12 +262,19 @@ $unsafe $fn: run_job(int64 w, int64 entry, int64 id, int64 size) -> int64 {
 # a worker takes one job at a time from its pipe and reports the status; a negative slot tells it to go
 $unsafe $fn: worker_loop(int64 w) -> void {
     $sys_call(157, 1, 9);
+    # a worker of a processor group stays on one core of it, and the jobs that it starts stay there too
+    $if (worker_core[w] >= 0) {
+        $var: Arr[int64:4] mask;
+        mask[0] <- 0; mask[1] <- 0; mask[2] <- 0; mask[3] <- 0;
+        mask[worker_core[w] >&s 6] <- 1 <&s (worker_core[w] & 63);
+        $sys_call(203, 0, 32, (&mask) as ptr);
+    }
     $loop {
-        $var: Arr[int64:4] order;
-        $if ($sys_call(0, worker_pipe[w] & 0xFFFFFFFF, (&order) as ptr, 32) != 32 || order[0] < 0) { $sys_exit(0); }
+        $var: Arr[int64:8] order;
+        $if ($sys_call(0, worker_pipe[w] & 0xFFFFFFFF, (&order) as ptr, 64) != 64 || order[0] < 0) { $sys_exit(0); }
         $var: Arr[int64:2] report;
         report[0] <- w;
-        report[1] <- run_job(w, order[1], order[2], order[3]);
+        report[1] <- run_job(w, order[1], order[2], order[3], worker_dev[w], order[4], order[5], order[6]);
         $if ($sys_call(1, done_pipe >&s 32, (&report) as ptr, 16) != 16) { $sys_exit(70); }
     }
 }
@@ -190,35 +289,102 @@ $unsafe $fn: start_worker(int64 w) -> bool {
     worker_pid[w] <- pid;
     $ret true;
 }
-# jobs whose turn has come go to idle workers
-$unsafe $fn: dispatch() -> void {
+# the unit of $vmem that a device of this kind is
+$fn: unit_of_kind(int64 kind) -> int64 {
+    $if (kind == FK_GPU) { $ret 2; }
+    $if (kind == FK_DPU) { $ret 16; }
+    $if (kind == FK_TPU || kind == FK_NPU) { $ret 8; }
+    $ret 1;
+}
+# the job in slot s goes to device d if a worker of it is idle: its container is made visible to the unit of the device first. False when no worker was free
+$unsafe $fn: assign(uint64 s, int64 d) -> bool {
     $var: int64 w <- 0;
-    $while (w < (WORKERS as int64)) {
-        $if (worker_job[w] != 0) { w <- w + 1; $continue; }
+    $while (w < nworkers && !(worker_dev[w] == d && worker_job[w] == 0)) { w <- w + 1; }
+    $if (w == nworkers) { $ret false; }
+    $var: int64 group <- job_group[s];
+    $if (fab_kind[d] != FK_CPU) {
+        # a frozen container is read only for everyone; the device sees it through its unit
+        $var: int64 fr <- vmem_freeze(tenant, job_memory[s]);
+        $var: int64 sh <- 0 - 1;
+        $if (fr == 0 || fr == 0 - VM_E_PROTECTION_CONFLICT) { sh <- vmem_share(tenant, job_memory[s], unit_of_kind(fab_kind[d])); }
+        $if (sh < 0) {
+            say("error the container cannot be shown to the device\n");
+            $var: int64 r <- pipe_complete(job_task[s], 1);
+            $var: int64 r1 <- pipe_reap(job_task[s]);
+            failed_jobs <- failed_jobs + 1;
+            end_job(job_number[s], 70, group);
+            free_slot(s);
+            $ret true;
+        }
+    }
+    $var: Arr[int64:8] order;
+    order[0] <- s as int64; order[1] <- job_board[s] - 1; order[2] <- job_memory[s]; order[3] <- job_bytes[s];
+    order[4] <- job_shard[s]; order[5] <- job_shards[s]; order[6] <- group; order[7] <- 0;
+    # the host keeps both ends of the pipe open, so writing to a worker that has just died is no error
+    $if ($sys_call(1, worker_pipe[w] >&s 32, (&order) as ptr, 64) != 64) {
+        $var: int64 r2 <- pipe_complete(job_task[s], 1);
+        end_job(job_number[s], 70, group);
+        free_slot(s);
+        $ret true;
+    }
+    job_worker[s] <- w + 1; job_dev[s] <- d; job_staged[s] <- 0;
+    worker_job[w] <- s as int64 + 1;
+    fab_load[d] <- fab_load[d] + 1;
+    running <- running + 1;
+    say("place "); say_number(job_number[s]); say(" ");
+    $var: Arr[uint8:40] name;
+    device_text((&name) as ptr, d);
+    say((&name) as ptr);
+    $if (worker_core[w] >= 0) { say(" core "); say_number(worker_core[w]); }
+    say("\n");
+    $ret true;
+}
+# jobs whose turn has come are taken from the kernel, which keeps their order and their dependencies, and go to the devices they are meant for: a job whose
+# device has no idle worker waits, and the jobs behind it for other devices go on
+$unsafe $fn: dispatch() -> void {
+    $loop {
         $var: uint64 task <- pipe_dequeue_next();
         $if (task == NIL) { $break; }
         $var: uint64 s <- 0;
         $while (s < JOBS && job_task[s] != task) { s <- s + 1; }
         $if (s == JOBS) { $var: int64 r <- pipe_complete(task, 1); $continue; }
-        $var: Arr[int64:4] order;
-        order[0] <- s as int64; order[1] <- job_board[s] - 1; order[2] <- job_memory[s]; order[3] <- job_bytes[s];
-        # the host keeps both ends of the pipe open, so writing to a worker that has just died is no error
-        $if ($sys_call(1, worker_pipe[w] >&s 32, (&order) as ptr, 32) != 32) { $var: int64 r2 <- pipe_complete(task, 1); say_end(job_number[s], 70); free_slot(s); $continue; }
-        job_worker[s] <- w + 1;
-        worker_job[w] <- s as int64 + 1;
-        running <- running + 1;
-        w <- w + 1;
+        job_staged[s] <- 1;
+    }
+    $var: int64 last <- 0;
+    $loop {
+        $var: uint64 pick <- JOBS;
+        $var: uint64 s2 <- 0;
+        $while (s2 < JOBS) {
+            $if (job_task[s2] != 0 && job_staged[s2] == 1 && job_number[s2] > last && (pick == JOBS || job_number[s2] < job_number[pick])) { pick <- s2; }
+            s2 <- s2 + 1;
+        }
+        $if (pick == JOBS) { $break; }
+        last <- job_number[pick];
+        $var: int64 rank <- fw_rank(job_want[pick]);
+        $if (rank < 0) {
+            # the device it was meant for has gone out of service since the job was submitted
+            say("error no device can run this job\n");
+            $var: int64 r3 <- pipe_complete(job_task[pick], 1);
+            $var: int64 r4 <- pipe_reap(job_task[pick]);
+            failed_jobs <- failed_jobs + 1;
+            end_job(job_number[pick], 0 - 1, job_group[pick]);
+            free_slot(pick);
+            $continue;
+        }
+        $var: int64 d <- fw_pick(job_want[pick], rank);
+        $if (d >= 0) { assign(pick, d); }
     }
 }
 $unsafe $fn: finish(int64 w, int64 code) -> void {
-    $if (w < 0 || w >= (WORKERS as int64) || worker_job[w] == 0) { $ret; }
+    $if (w < 0 || w >= nworkers || worker_job[w] == 0) { $ret; }
     $var: uint64 s <- (worker_job[w] - 1) as uint64;
     worker_job[w] <- 0;
+    $if (job_dev[s] >= 0 && fab_load[job_dev[s]] > 0) { fab_load[job_dev[s]] <- fab_load[job_dev[s]] - 1; }
     $var: uint64 bad <- 0;
     $if (code != 0) { bad <- 1; failed_jobs <- failed_jobs + 1; }
     $var: int64 r <- pipe_complete(job_task[s], bad);
     $var: int64 r2 <- pipe_reap(job_task[s]);
-    say_end(job_number[s], code);
+    end_job(job_number[s], code, job_group[s]);
     running <- running - 1;
     free_slot(s);
 }
@@ -240,8 +406,8 @@ $unsafe $fn: collect() -> void {
         $var: int64 pid <- $sys_call(61, 0 - 1, (&status) as ptr, 1, 0);
         $if (pid <= 0) { $break; }
         $var: int64 w <- 0;
-        $while (w < (WORKERS as int64) && worker_pid[w] != pid) { w <- w + 1; }
-        $if (w == (WORKERS as int64)) { $continue; }
+        $while (w < nworkers && worker_pid[w] != pid) { w <- w + 1; }
+        $if (w == nworkers) { $continue; }
         # what it reported before it died still counts
         reports();
         vmem_worker_dead(w);
@@ -261,7 +427,7 @@ $unsafe $fn: collect() -> void {
             $var: uint64 row <- instr_row(job_task[c]);
             $if (row != NIL && task_state_now(row) == TS_CANCELLED) {
                 $var: int64 r3 <- pipe_reap(job_task[c]);
-                say_end(job_number[c], 0 - 1);
+                end_job(job_number[c], 0 - 1, job_group[c]);
                 free_slot(c);
             }
         }
@@ -270,10 +436,10 @@ $unsafe $fn: collect() -> void {
 }
 $unsafe $fn: stop_workers() -> void {
     $var: int64 w <- 0;
-    $while (w < (WORKERS as int64)) {
-        $var: Arr[int64:4] order;
+    $while (w < nworkers) {
+        $var: Arr[int64:8] order;
         order[0] <- 0 - 1;
-        $sys_call(1, worker_pipe[w] >&s 32, (&order) as ptr, 32);
+        $sys_call(1, worker_pipe[w] >&s 32, (&order) as ptr, 64);
         $var: Arr[int64:1] status;
         $sys_call(61, worker_pid[w], (&status) as ptr, 0, 0);
         w <- w + 1;
@@ -294,16 +460,92 @@ $unsafe $fn: starts(ptr line, ptr word) -> int64 {
     $while (load_u8(word + i) != 0) { $if (load_u8(line + i) != load_u8(word + i)) { $ret 0; } i <- i + 1; }
     $ret i;
 }
+# "on <want> " at the start of a command's tail: sets tgt_want and tgt_path to what follows; false for a want that no text makes (the default is the cores)
+$unsafe $fn: take_target(ptr p) -> bool {
+    tgt_want <- fw_item(FK_CPU, 0 - 1);
+    tgt_path <- p;
+    $if (starts(p, "on ") == 0) { $ret true; }
+    $var: int64 i <- 3;
+    $while (load_u8(p + i) == 32) { i <- i + 1; }
+    $var: int64 n <- 0;
+    $while (load_u8(p + i + n) != 0 && load_u8(p + i + n) != 32) { n <- n + 1; }
+    $var: int64 want <- fw_parse(p + i, n);
+    $if (want < 0 || load_u8(p + i + n) != 32) { $ret false; }
+    tgt_want <- want;
+    $var: int64 j <- i + n;
+    $while (load_u8(p + j) == 32) { j <- j + 1; }
+    tgt_path <- p + j;
+    $ret true;
+}
+$unsafe $fn: say_text_number(ptr key, int64 v) -> void { say(" "); say(key); say(" "); say_number(v); }
+# the devices and their workers
+$unsafe $fn: pools() -> void {
+    $var: int64 d <- 0;
+    $while (d < fab_count) {
+        $var: Arr[uint8:40] name;
+        device_text((&name) as ptr, d);
+        say("device "); say_number(d); say(" "); say((&name) as ptr); say(" state ");
+        $if (fab_state[d] == FS_UP) { say("up"); } $else $if (fab_state[d] == FS_DOWN) { say("down"); } $else { say("detected"); }
+        say_text_number("units", fab_units[d]); say_text_number("workers", fab_workers[d]); say_text_number("memory", fab_memory[d]); say_text_number("weight", fab_weight[d]);
+        say_text_number("node", fab_node[d]);
+        say("\n");
+        d <- d + 1;
+    }
+}
+# a container run as shards over the devices of the want, in proportion to their weights
+$unsafe $fn: scatter(int64 total, int64 want, ptr path) -> void {
+    $if (total < 1 || total > 32) { say("error the shards are one to thirty-two\n"); failed_jobs <- failed_jobs + 1; $ret; }
+    $if (fw_rank(want) < 0) { say("error no device can run this job\n"); failed_jobs <- failed_jobs + 1; $ret; }
+    $if (next_group + 1 >= GROUPS) { say("error too many groups\n"); failed_jobs <- failed_jobs + 1; $ret; }
+    $var: Arr[int64:64] shares;
+    $var: int64 devices <- fw_split(total, want, (&shares) as ptr);
+    $if (devices == 0) { say("error no device can run this job\n"); failed_jobs <- failed_jobs + 1; $ret; }
+    next_group <- next_group + 1;
+    $var: int64 g <- next_group;
+    group_total[g] <- total; group_left[g] <- total; group_status[g] <- 0; group_open[g] <- 1;
+    $var: int64 shard <- 0;
+    $var: int64 d <- 0;
+    $while (d < fab_count) {
+        $var: int64 k <- 0;
+        $while (k < shares[d]) {
+            submit(path, 0, fw_item(fab_kind[d], fab_index[d]), g, shard, total);
+            shard <- shard + 1;
+            k <- k + 1;
+        }
+        d <- d + 1;
+    }
+}
 # one command; true when it is "stop"
 $unsafe $fn: command(ptr line) -> bool {
     $if (starts(line, "stop") > 0) { $ret true; }
+    $if (starts(line, "pools") > 0) { pools(); $ret false; }
     $var: int64 n <- starts(line, "run ");
-    $if (n > 0) { submit(line + n, 0); $ret false; }
+    $if (n > 0) {
+        $if (!take_target(line + n)) { say("error the device list is not valid\n"); failed_jobs <- failed_jobs + 1; $ret false; }
+        submit(tgt_path, 0, tgt_want, 0, 0, 1);
+        $ret false;
+    }
+    n <- starts(line, "scatter ");
+    $if (n > 0) {
+        $var: int64 total <- 0;
+        $var: int64 digits <- 0;
+        $while (load_u8(line + n) >= 48 && load_u8(line + n) <= 57 && digits < 6) { total <- total * 10 + (load_u8(line + n) as int64) - 48; n <- n + 1; digits <- digits + 1; }
+        $if (digits > 0 && load_u8(line + n) == 32) {
+            $if (!take_target(line + n + 1)) { say("error the device list is not valid\n"); failed_jobs <- failed_jobs + 1; $ret false; }
+            $if (starts(line + n + 1, "on ") == 0) { tgt_want <- fw_parse("any", 3); }
+            scatter(total, tgt_want, tgt_path);
+            $ret false;
+        }
+    }
     n <- starts(line, "after ");
     $if (n > 0) {
         $var: int64 before <- 0;
         $while (load_u8(line + n) >= 48 && load_u8(line + n) <= 57 && before < 1000000000) { before <- before * 10 + (load_u8(line + n) as int64) - 48; n <- n + 1; }
-        $if (load_u8(line + n) == 32 && before > 0) { submit(line + n + 1, before); $ret false; }
+        $if (load_u8(line + n) == 32 && before > 0) {
+            $if (!take_target(line + n + 1)) { say("error the device list is not valid\n"); failed_jobs <- failed_jobs + 1; $ret false; }
+            submit(tgt_path, before, tgt_want, 0, 0, 1);
+            $ret false;
+        }
     }
     $if (load_u8(line) != 0) { say("error unknown command\n"); }
     $ret false;
@@ -313,6 +555,66 @@ $unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr executor <- load_i64(argv + 8) as ptr;
     $var: ptr envp <- argv + (argc + 1) * 8;
     run_executor <- executor; run_envp <- envp;
+    # options: --root <folder> describes the host by files, --workers <n> is how many processes the processor groups get
+    $var: ptr root <- "";
+    $var: int64 cpu_workers <- 0;
+    $var: int64 ai <- 2;
+    $while (ai < argc) {
+        $var: ptr arg <- load_i64(argv + ai * 8) as ptr;
+        $if (starts(arg, "--root") == 6 && ai + 1 < argc) { root <- load_i64(argv + (ai + 1) * 8) as ptr; ai <- ai + 2; $continue; }
+        $if (starts(arg, "--workers") == 9 && ai + 1 < argc) {
+            $var: ptr num <- load_i64(argv + (ai + 1) * 8) as ptr;
+            $var: int64 v <- 0;
+            $var: int64 q <- 0;
+            $while (load_u8(num + q) >= 48 && load_u8(num + q) <= 57 && q < 6) { v <- v * 10 + (load_u8(num + q) as int64) - 48; q <- q + 1; }
+            $if (q == 0 || load_u8(num + q) != 0 || v < 1) { say("usage: job_host <vbf_exec> [--root <folder>] [--workers <n>]\n"); $ret 2; }
+            cpu_workers <- v;
+            ai <- ai + 2;
+            $continue;
+        }
+        say("usage: job_host <vbf_exec> [--root <folder>] [--workers <n>]\n");
+        $ret 2;
+    }
+    # the devices, and the workers: a pool for each processor group (one worker for each core, as many as fit), one worker for each other device that has a launcher
+    fab_probe(root);
+    $if (fab_runnable_count(FK_CPU) == 0) {
+        # a host that does not say what its processors are still has some
+        $var: int64 c <- fab_add(FK_CPU, 4, 0, 0, 0);
+        $if (c >= 0) { fab_state[c] <- FS_UP; }
+    }
+    $var: int64 cores_total <- 0;
+    $var: int64 devs <- 0;
+    $var: int64 accel <- 0;
+    $while (devs < fab_count) {
+        $if (fab_runnable(devs)) { $if (fab_kind[devs] == FK_CPU) { cores_total <- cores_total + fab_units[devs]; } $else { accel <- accel + 1; } }
+        devs <- devs + 1;
+    }
+    $var: int64 budget <- cores_total;
+    $if (budget > MAXW - accel) { budget <- MAXW - accel; }
+    $if (cpu_workers > 0 && cpu_workers < budget) { budget <- cpu_workers; }
+    $if (budget < 1) { budget <- 1; }
+    nworkers <- 0;
+    devs <- 0;
+    $while (devs < fab_count) {
+        $if (fab_runnable(devs) && nworkers < MAXW) {
+            $var: int64 want_w <- 1;
+            $if (fab_kind[devs] == FK_CPU) {
+                want_w <- budget * fab_units[devs] // cores_total;
+                $if (want_w < 1) { want_w <- 1; }
+                $if (nworkers + want_w > MAXW) { want_w <- MAXW - nworkers; }
+            }
+            $var: int64 k <- 0;
+            $while (k < want_w) {
+                worker_dev[nworkers] <- devs;
+                worker_core[nworkers] <- 0 - 1;
+                $if (fab_kind[devs] == FK_CPU) { worker_core[nworkers] <- fab_core_at(devs, k); }
+                nworkers <- nworkers + 1;
+                k <- k + 1;
+            }
+            fab_workers[devs] <- want_w;
+        }
+        devs <- devs + 1;
+    }
     # before the boot, so that the frames of the tiers are made shared; the workers are forked after it
     $if (vmem_share_begin() as int64 == 0 || vm_boot(0, 0, 64, 0 as ptr) < 0 || kernel_boot_storage() != R_OK) { say("error the kernels do not boot\n"); $ret 70; }
     tenant <- vm_attach_tenant(1);
@@ -324,10 +626,10 @@ $unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $var: bool ended <- false;          # no more input will come
     $var: bool too_long <- false;
     $var: Arr[int64:1] ends;
-    $if ($sys_call(293, (&ends) as ptr, 524288) != 0 || vmem_share_workers(WORKERS as int64) != 0) { say("error no workers\n"); $ret 70; }
+    $if ($sys_call(293, (&ends) as ptr, 524288) != 0 || vmem_share_workers(nworkers) != 0) { say("error no workers\n"); $ret 70; }
     done_pipe <- ends[0];
     $var: int64 w <- 0;
-    $while (w < (WORKERS as int64)) { $if (!start_worker(w)) { say("error no workers\n"); $ret 70; } w <- w + 1; }
+    $while (w < nworkers) { $if (!start_worker(w)) { say("error no workers\n"); $ret 70; } w <- w + 1; }
     $while (!stopped || jobs_left()) {
         dispatch();
         collect();

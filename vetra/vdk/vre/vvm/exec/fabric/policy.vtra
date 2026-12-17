@@ -1,0 +1,145 @@
+$lang: 6;
+# fabric policy: which device a job goes to, and how a job that is cut into shards is shared out.
+#
+# A want says where a job may run: up to four items, in order of preference, each a kind (and perhaps the number of one device). It is written
+#     gpu,cpu          a GPU if the host has one that can run work, else a processor group
+#     gpu:1            exactly the second GPU
+#     any              every device that can run work, the least loaded first
+# A want does not slip to the next item because the first is busy: it waits for a device of the first item that exists. Only the absence of such a device
+# sends a job on, and a want that no device can serve at all is refused when the job is submitted.
+$import: ./devices;
+
+$const: int64 FW_ANY <- 255;
+$var: Arr[int64:64] fab_workers;     # the workers of each device
+$var: Arr[int64:64] fab_load;        # the jobs running on each device now
+
+# one item of a want: the kind, and the number of the device plus one (0 for any device of the kind)
+$fn: fw_item(int64 kind, int64 index) -> int64 { $ret (kind <&s 8) | (index + 1); }
+$fn: fw_get(int64 want, int64 k) -> int64 { $ret (want >&s (k * 16)) & 0xFFFF; }
+$fn: fw_matches(int64 item, int64 d) -> bool {
+    $if (item == 0 || d < 0 || d >= fab_count) { $ret false; }
+    $var: int64 kind <- item >&s 8;
+    $var: int64 index <- (item & 255) - 1;
+    $if (kind != FW_ANY && kind != fab_kind[d]) { $ret false; }
+    $ret index < 0 || index == fab_index[d];
+}
+# the want in the text up to a blank or the end; the want, or -1 for a text that is no want. n is how many bytes of the text count
+$unsafe $fn: fw_parse(ptr t, int64 n) -> int64 {
+    $var: int64 want <- 0;
+    $var: int64 items <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: Arr[uint8:16] word;
+        $var: int64 k <- 0;
+        $while (i < n && load_u8(t + i) != 44 && load_u8(t + i) != 58 && k < 15) { word[k] <- load_u8(t + i); k <- k + 1; i <- i + 1; }
+        word[k] <- 0;
+        $var: int64 kind <- fab_kind_of_word((&word) as ptr);
+        $if (fab_equal((&word) as ptr, "any")) { kind <- FW_ANY; }
+        $if (kind == 0 || items >= 4) { $ret 0 - 1; }
+        $var: int64 index <- 0 - 1;
+        $if (i < n && load_u8(t + i) == 58) {
+            i <- i + 1;
+            $var: int64 v <- 0;
+            $var: int64 digits <- 0;
+            $while (i < n && load_u8(t + i) >= 48 && load_u8(t + i) <= 57 && digits < 6) { v <- v * 10 + (load_u8(t + i) as int64) - 48; digits <- digits + 1; i <- i + 1; }
+            $if (digits == 0 || v > 200 || kind == FW_ANY) { $ret 0 - 1; }
+            index <- v;
+        }
+        want <- want | (fw_item(kind, index) <&s (items * 16));
+        items <- items + 1;
+        $if (i < n) { $if (load_u8(t + i) != 44) { $ret 0 - 1; } i <- i + 1; $if (i >= n) { $ret 0 - 1; } }
+    }
+    $if (items == 0) { $ret 0 - 1; }
+    $ret want;
+}
+# the first item that some device can run work for, or -1
+$fn: fw_rank(int64 want) -> int64 {
+    $var: int64 k <- 0;
+    $while (k < 4) {
+        $var: int64 item <- fw_get(want, k);
+        $if (item == 0) { $break; }
+        $var: int64 d <- 0;
+        $while (d < fab_count) { $if (fab_runnable(d) && fw_matches(item, d)) { $ret k; } d <- d + 1; }
+        k <- k + 1;
+    }
+    $ret 0 - 1;
+}
+# the device for a job: of the devices that the item at rank names, the one with the lowest load for its weight that still has a worker free; -1 when none has
+$fn: fw_pick(int64 want, int64 rank) -> int64 {
+    $var: int64 item <- fw_get(want, rank);
+    $var: int64 best <- 0 - 1;
+    $var: int64 best_score <- 0;
+    $var: int64 d <- 0;
+    $while (d < fab_count) {
+        $if (fab_runnable(d) && fw_matches(item, d) && fab_load[d] < fab_workers[d]) {
+            $var: int64 w <- fab_weight[d];
+            $if (w < 1) { w <- 1; }
+            # the load after this job, for the weight of the device: a heavy device takes more jobs before a light one is chosen
+            $var: int64 score <- (fab_load[d] + 1) * 1000000 // w;
+            $if (best < 0 || score < best_score) { best <- d; best_score <- score; }
+        }
+        d <- d + 1;
+    }
+    $ret best;
+}
+$fn: fw_any_runnable(int64 want) -> bool { $ret fw_rank(want) >= 0; }
+# Shares a job of total shards over every runnable device that the want names (all items count, in no order): the share of device d is written to
+# shares[d] in proportion to its weight, the remainders going to the largest fractions. When there are fewer shards than devices the heaviest devices
+# get one each. The number of devices that got a share; 0 when no device is named.
+$unsafe $fn: fw_split(int64 total, int64 want, ptr shares) -> int64 {
+    $var: int64 d <- 0;
+    $var: int64 sum <- 0;
+    $var: int64 eligible <- 0;
+    $while (d < FAB_MAX) {
+        store_i64(shares + d * 8, 0);
+        $if (d < fab_count && fab_runnable(d)) {
+            $var: int64 k <- 0;
+            $var: bool named <- false;
+            $while (k < 4) { $if (fw_matches(fw_get(want, k), d)) { named <- true; } k <- k + 1; }
+            $if (named) { sum <- sum + fab_weight[d]; eligible <- eligible + 1; }
+        }
+        d <- d + 1;
+    }
+    $if (eligible == 0 || total <= 0 || sum <= 0) { $ret 0; }
+    $var: Arr[int64:64] rest;
+    $var: Arr[int64:64] used;
+    $var: int64 given <- 0;
+    d <- 0;
+    $while (d < FAB_MAX) {
+        rest[d] <- 0 - 1; used[d] <- 0;
+        $if (d < fab_count && fab_runnable(d)) {
+            $var: int64 k2 <- 0;
+            $var: bool named2 <- false;
+            $while (k2 < 4) { $if (fw_matches(fw_get(want, k2), d)) { named2 <- true; } k2 <- k2 + 1; }
+            $if (named2) {
+                $var: int64 share <- total * fab_weight[d] // sum;
+                store_i64(shares + d * 8, share);
+                given <- given + share;
+                rest[d] <- total * fab_weight[d] % sum;
+            }
+        }
+        d <- d + 1;
+    }
+    # what is left goes one by one to the device with the largest remainder (the heavier one when equal)
+    $while (given < total) {
+        $var: int64 best <- 0 - 1;
+        d <- 0;
+        $while (d < FAB_MAX) {
+            $if (rest[d] >= 0 && used[d] == 0 && (best < 0 || rest[d] > rest[best] || (rest[d] == rest[best] && fab_weight[d] > fab_weight[best]))) { best <- d; }
+            d <- d + 1;
+        }
+        $if (best < 0) {
+            # every remainder is used: start again from the heaviest
+            d <- 0;
+            $while (d < FAB_MAX) { used[d] <- 0; d <- d + 1; }
+            $continue;
+        }
+        used[best] <- 1;
+        store_i64(shares + best * 8, load_i64(shares + best * 8) + 1);
+        given <- given + 1;
+    }
+    $var: int64 devices <- 0;
+    d <- 0;
+    $while (d < FAB_MAX) { $if (load_i64(shares + d * 8) > 0) { devices <- devices + 1; } d <- d + 1; }
+    $ret devices;
+}

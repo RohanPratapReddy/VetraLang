@@ -1,0 +1,81 @@
+$lang: 6;
+# the probe and the policy of the fabric, on a host that is described by a tree of files (the folder is the first argument)
+$import: ../../../../../vetra/vdk/vre/vvm/exec/fabric/policy;
+
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
+    $if (argc < 2) { $ret 2; }
+    $var: ptr root <- load_i64(argv + 8) as ptr;
+    $var: int64 n <- fab_probe(root);
+    $if (n != 7) { $ret 10; }
+    $if (fab_of_kind[FK_CPU] != 2 || fab_of_kind[FK_GPU] != 2 || fab_of_kind[FK_TPU] != 1 || fab_of_kind[FK_DPU] != 1 || fab_of_kind[FK_NPU] != 1) { $ret 11; }
+    # the processor groups: a node each, four cores, the cores of the second node start at 4
+    $var: int64 c0 <- fab_find(FK_CPU, 0);
+    $var: int64 c1 <- fab_find(FK_CPU, 1);
+    $if (fab_units[c0] != 4 || fab_units[c1] != 4) { $ret 12; }
+    $if (fab_core_at(c0, 0) != 0 || fab_core_at(c0, 3) != 3 || fab_core_at(c1, 0) != 4 || fab_core_at(c1, 3) != 7 || fab_core_at(c1, 4) != 0 - 1) { $ret 13; }
+    $if (fab_memory[c0] != 8589934592 || fab_node[c1] != 1) { $ret 14; }
+    $if (fab_state[c0] != FS_UP || fab_weight[c0] != 32) { $ret 15; }
+    # the video controllers: the card of the virtual machine and the network card are not devices
+    $var: int64 g0 <- fab_find(FK_GPU, 0);
+    $var: int64 g1 <- fab_find(FK_GPU, 1);
+    $if (fab_vendor[g0] != 0x10de || fab_vendor[g1] != 0x1002) { $ret 16; }
+    $if (fab_memory[g1] != 17163091968 || fab_memory[g0] != 0) { $ret 17; }
+    # a launcher makes a device run work; a weight from the file replaces the default
+    $if (fab_state[g0] != FS_UP || fab_state[g1] != FS_UP || !fab_equal(fab_launcher_of(g0), "/bin/launch_a")) { $ret 18; }
+    $if (fab_weight[g0] != 512 || fab_weight[g1] != 900) { $ret 19; }
+    # a part the probe found and the file did not give a launcher stays listed and gets nothing
+    $var: int64 t0 <- fab_find(FK_TPU, 0);
+    $if (t0 < 0 || fab_state[t0] != FS_DETECTED || fab_runnable(t0)) { $ret 20; }
+    $var: int64 u0 <- fab_find(FK_DPU, 0);
+    $if (u0 < 0 || fab_state[u0] != FS_DOWN) { $ret 21; }
+    $var: int64 p0 <- fab_find(FK_NPU, 0);
+    $if (p0 < 0 || fab_units[p0] != 4 || fab_memory[p0] != 1073741824 || fab_weight[p0] != 300 || fab_state[p0] != FS_UP) { $ret 22; }
+    # wants
+    $var: int64 w <- fw_parse("gpu,cpu", 7);
+    $if (w < 0 || fw_get(w, 0) != fw_item(FK_GPU, 0 - 1) || fw_get(w, 1) != fw_item(FK_CPU, 0 - 1) || fw_get(w, 2) != 0) { $ret 30; }
+    $if (fw_parse("gpu:1", 5) != fw_item(FK_GPU, 1)) { $ret 31; }
+    $if (fw_parse("", 0) != 0 - 1 || fw_parse("gpux", 4) != 0 - 1 || fw_parse("gpu,", 4) != 0 - 1 || fw_parse(",gpu", 4) != 0 - 1 || fw_parse("gpu:", 4) != 0 - 1) { $ret 32; }
+    $if (fw_parse("cpu,gpu,tpu,dpu,npu", 19) != 0 - 1) { $ret 33; }
+    $if (fw_parse("any:1", 5) != 0 - 1 || fw_parse("gpu:999", 7) != 0 - 1) { $ret 34; }
+    # the first item with a device that can run work; the tpu has no launcher and the dpu is down
+    $if (fw_rank(fw_parse("tpu,gpu", 7)) != 1) { $ret 35; }
+    $if (fw_rank(fw_parse("dpu", 3)) != 0 - 1 || fw_rank(fw_parse("tpu", 3)) != 0 - 1) { $ret 36; }
+    $if (fw_rank(fw_parse("gpu:5,cpu", 9)) != 1 || fw_rank(fw_parse("npu", 3)) != 0) { $ret 37; }
+    # the pick: least load for the weight, among the devices that have a worker free
+    fab_workers[g0] <- 2; fab_workers[g1] <- 2; fab_workers[c0] <- 4; fab_workers[c1] <- 4; fab_workers[p0] <- 1;
+    $var: int64 gw <- fw_parse("gpu", 3);
+    $if (fw_pick(gw, 0) != g1) { $ret 40; }
+    # one job on the heavy device: the idle one costs less for its weight (1953 against 2222), and with one job on each the heavy one is cheaper again
+    fab_load[g1] <- 1;
+    $if (fw_pick(gw, 0) != g0) { $ret 41; }
+    fab_load[g0] <- 1;
+    $if (fw_pick(gw, 0) != g1) { $ret 46; }
+    fab_load[g0] <- 0;
+    fab_load[g1] <- 2;
+    $if (fw_pick(gw, 0) != g0) { $ret 42; }
+    fab_load[g0] <- 2;
+    $if (fw_pick(gw, 0) != 0 - 1) { $ret 43; }
+    fab_load[g0] <- 0; fab_load[g1] <- 0;
+    $var: int64 aw <- fw_parse("any", 3);
+    $if (fw_pick(aw, 0) != g1) { $ret 44; }
+    $if (fw_pick(fw_parse("gpu:0", 5), 0) != g0) { $ret 45; }
+    # shards: proportional to the weights, and every shard goes somewhere
+    $var: Arr[int64:64] shares;
+    $var: int64 sw <- fw_parse("gpu,cpu", 7);
+    $var: int64 used <- fw_split(100, sw, (&shares) as ptr);
+    $if (used != 4) { $ret 50; }
+    $var: int64 total <- 0;
+    $var: int64 k <- 0;
+    $while (k < 64) { total <- total + shares[k]; k <- k + 1; }
+    $if (total != 100) { $ret 51; }
+    # weights 512 900 32 32: 1476 in all
+    $if (shares[g1] < 60 || shares[g1] > 62 || shares[g0] < 34 || shares[g0] > 35 || shares[c0] < 2 || shares[c0] > 3) { $ret 52; }
+    $var: int64 few <- fw_split(2, sw, (&shares) as ptr);
+    $if (few != 2 || shares[g1] != 1 || shares[g0] != 1 || shares[c0] != 0) { $ret 53; }
+    $if (fw_split(0, sw, (&shares) as ptr) != 0 || fw_split(5, fw_parse("dpu", 3), (&shares) as ptr) != 0) { $ret 54; }
+    $var: int64 one <- fw_split(7, fw_parse("cpu", 3), (&shares) as ptr);
+    $if (one != 2 || shares[c0] + shares[c1] != 7 || shares[g0] != 0) { $ret 55; }
+    # a host with nothing: no devices
+    $if (fab_probe("/root/.tmp/fabric_nothing_here") != 0) { $ret 60; }
+    $ret 0;
+}

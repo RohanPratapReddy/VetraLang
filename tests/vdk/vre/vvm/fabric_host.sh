@@ -1,0 +1,127 @@
+#!/bin/sh
+# The job host with a fabric of devices: pools of workers for the cores (pinned), GPUs that run through a launcher, jobs placed by want, shards shared over
+# the devices by weight, and refusals. The host is described by a tree of files (--root), so the devices need not be there; the launcher is a script that
+# records the device and the shard it is given and then runs the executor, so what is checked is the routing, the environment, the memory visibility and the
+# failure handling, not a GPU. Usage: fabric_host.sh <compl> <pbc> <vbf_exec> [job_host already built]
+set -u
+ulimit -c 0
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../../../.." && pwd)
+export COMPL=${1:?compl} PBC=${2:?pbc}
+EXEC=${3:?vbf_exec}
+HOST=${4:-}
+NATIVE=$ROOT/vetra/vdk/tools/vetrac/compile_native.sh
+W=$(mktemp -d "${TMPDIR:-/root/.tmp}/fabrichost.XXXXXXXXXX") || exit 2
+trap 'rm -rf "$W"' EXIT
+export XDG_CACHE_HOME=$W/cache HOME=$W
+pass=0; fail=0
+. "$ROOT/tests/progress.sh"
+progress_start "fabric host" 14
+if [ -z "$HOST" ]; then
+  HOST=$W/job_host
+  sh "$NATIVE" --privilege=off "$ROOT/vetra/vdk/vre/vvm/exec/kernel_host/main.vtra" -o "$HOST" >"$W/log" 2>&1 || { cat "$W/log"; exit 1; }
+fi
+build() { printf '$lang: 6;\n%s\n' "$2" > "$W/$1.vtra"; sh "$NATIVE" --emit-vbf "$W/$1.vbf" "$W/$1.vtra" -o "$W/$1" >"$W/log" 2>&1 || { cat "$W/log"; exit 1; }; }
+build good '$fn: main(int64 argc, ptr argv) -> int64 { $ret 0; }'
+build bad '$fn: main(int64 argc, ptr argv) -> int64 { $ret 7; }'
+build slow '$fn: main(int64 argc, ptr argv) -> int64 { $var: int64 i <- 0; $while (i < 300000000) { i <- i + 1; } $ret 0; }'
+G=$W/good.vbf; B=$W/bad.vbf; S=$W/slow.vbf
+
+# the host: four cores on two nodes, two GPUs (the second twice as heavy), a TPU that nothing can launch, a virtual video card that is no device
+H=$W/host
+mkdir -p "$H/sys/devices/system/cpu" "$H/sys/devices/system/node/node0" "$H/sys/devices/system/node/node1" "$H/sys/bus/pci/devices" "$H/etc/vetra"
+printf '0-3\n' > "$H/sys/devices/system/cpu/online"; printf '0-1\n' > "$H/sys/devices/system/node/online"
+printf '0-1\n' > "$H/sys/devices/system/node/node0/cpulist"; printf '2-3\n' > "$H/sys/devices/system/node/node1/cpulist"
+printf 'Node 0 MemTotal:       4194304 kB\n' > "$H/sys/devices/system/node/node0/meminfo"; printf 'Node 1 MemTotal:       4194304 kB\n' > "$H/sys/devices/system/node/node1/meminfo"
+pci() { d=$H/sys/bus/pci/devices/$1; mkdir -p "$d"; printf '%s\n' "$2" > "$d/class"; printf '%s\n' "$3" > "$d/vendor"; printf '%s\n' "$4" > "$d/device"; }
+pci 0000:01:00.0 0x030200 0x10de 0x2330
+pci 0000:02:00.0 0x030000 0x1002 0x744c
+pci 0000:03:00.0 0x120000 0x1ae0 0x0062
+pci 0000:00:02.0 0x030000 0x1234 0x1111
+cat > "$W/launch.sh" <<'EOT'
+#!/bin/sh
+echo "$VETRA_DEVICE units=$VETRA_DEVICE_UNITS shard=$VETRA_SHARD of $VETRA_SHARDS group=${VETRA_GROUP:-0}" >> "$FABRIC_LOG"
+exec "$@"
+EOT
+chmod +x "$W/launch.sh"
+printf 'bind gpu 0 %s\nbind gpu 1 %s\nweight gpu 0 500\nweight gpu 1 1000\n' "$W/launch.sh" "$W/launch.sh" > "$H/etc/vetra/fabric.devices"
+export FABRIC_LOG=$W/launch.log
+
+run() { # commands -> $W/out
+  : > "$FABRIC_LOG"
+  printf "$1" | timeout 120 "$HOST" "$EXEC" --root "$H" >"$W/out" 2>"$W/err"; got=$?
+}
+ok() { pass=$((pass+1)); }
+bad_() { fail=$((fail+1)); echo "FAIL $1"; shift; for x in "$@"; do echo "  $x" | cut -c1-300; done; }
+
+progress_step pools
+run "pools\nstop\n"
+want='device 0 cpu:0 state up units 2 workers 2 memory 4294967296 weight 16 node 0
+device 1 cpu:1 state up units 2 workers 2 memory 4294967296 weight 16 node 1
+device 2 gpu:0 state up units 0 workers 1 memory 0 weight 500 node -1
+device 3 gpu:1 state up units 0 workers 1 memory 0 weight 1000 node -1
+device 4 tpu:0 state detected units 0 workers 0 memory 0 weight 1024 node -1'
+if [ "$got" = 0 ] && [ "$(grep '^device ' "$W/out")" = "$want" ]; then ok; else bad_ pools "status $got" "$(grep '^device ' "$W/out")"; fi
+
+progress_step run_on_gpu
+run "run on gpu $G\nstop\n"
+if [ "$got" = 0 ] && grep -q '^job 1 status 0' "$W/out" && grep -q '^place 1 gpu:' "$W/out" && [ "$(wc -l < "$FABRIC_LOG")" = 1 ] && grep -q 'shard=0 of 1 group=0' "$FABRIC_LOG"; then ok; else bad_ run_on_gpu "status $got" "$(cat "$W/out")" "$(cat "$FABRIC_LOG")"; fi
+
+progress_step run_on_exact_gpu
+run "run on gpu:0 $G\nrun on gpu:1 $G\nstop\n"
+if [ "$got" = 0 ] && grep -q '^place 1 gpu:0' "$W/out" && grep -q '^place 2 gpu:1' "$W/out" && grep -q '^gpu:0 ' "$FABRIC_LOG" && grep -q '^gpu:1 ' "$FABRIC_LOG"; then ok; else bad_ run_on_exact_gpu "status $got" "$(cat "$W/out")" "$(cat "$FABRIC_LOG")"; fi
+
+progress_step refused_without_device
+run "run on tpu $G\nrun on dpu $G\nrun on gpu:7 $G\nrun on cpu $G\nstop\n"
+if [ "$got" = 1 ] && [ "$(grep -c 'error no device can run this job' "$W/out")" = 3 ] && grep -q '^job 1 status dropped' "$W/out" && grep -q '^job 4 status 0' "$W/out" && [ ! -s "$FABRIC_LOG" ]; then ok; else bad_ refused_without_device "status $got" "$(cat "$W/out")"; fi
+
+progress_step preference_falls_to_next_kind
+run "run on tpu,cpu $G\nstop\n"
+if [ "$got" = 0 ] && grep -q '^place 1 cpu:' "$W/out" && grep -q '^job 1 status 0' "$W/out"; then ok; else bad_ preference "status $got" "$(cat "$W/out")"; fi
+
+progress_step default_is_cpu_and_pinned
+run "run $G\nrun $G\nrun $G\nrun $G\nstop\n"
+cores=$(grep '^place ' "$W/out" | sed -n 's/.* core \([0-9]*\)$/\1/p' | sort -u | tr '\n' ' ')
+if [ "$got" = 0 ] && [ "$(grep -c '^place [0-9]* cpu:' "$W/out")" = 4 ] && [ -n "$cores" ]; then ok; else bad_ default_cpu "status $got" "cores: $cores" "$(cat "$W/out")"; fi
+
+progress_step cpu_and_gpu_at_once
+run "run on gpu $S\nrun on cpu $S\nrun on gpu $S\nstop\n"
+first_job=$(grep -n '^job ' "$W/out" | head -1 | cut -d: -f1); last_place=$(grep -n '^place ' "$W/out" | tail -1 | cut -d: -f1)
+if [ "$got" = 0 ] && [ "$(grep -c '^place ' "$W/out")" = 3 ] && [ "$last_place" -lt "$first_job" ] && [ "$(grep -c 'status 0' "$W/out")" = 3 ]; then ok; else bad_ cpu_and_gpu_at_once "status $got" "$(cat "$W/out")"; fi
+
+progress_step scatter_by_weight
+run "scatter 12 on gpu $G\nstop\n"
+n0=$(grep -c '^gpu:0 ' "$FABRIC_LOG"); n1=$(grep -c '^gpu:1 ' "$FABRIC_LOG")
+shards=$(sed -n 's/.*shard=\([0-9]*\) of 12.*/\1/p' "$FABRIC_LOG" | sort -n | tr '\n' ' ')
+if [ "$got" = 0 ] && grep -q '^group 1 shards 12 status 0' "$W/out" && [ "$n0" = 4 ] && [ "$n1" = 8 ] && [ "$shards" = "0 1 2 3 4 5 6 7 8 9 10 11 " ] && ! grep -q 'group=0' "$FABRIC_LOG"; then ok; else bad_ scatter_by_weight "status $got" "gpu0 $n0 gpu1 $n1 shards $shards" "$(cat "$W/out")"; fi
+
+progress_step scatter_over_cores
+run "scatter 8 on cpu $G\nstop\n"
+c0=$(grep -c '^place [0-9]* cpu:0' "$W/out"); c1=$(grep -c '^place [0-9]* cpu:1' "$W/out")
+if [ "$got" = 0 ] && grep -q '^group 1 shards 8 status 0' "$W/out" && [ "$c0" = 4 ] && [ "$c1" = 4 ]; then ok; else bad_ scatter_over_cores "status $got" "cpu0 $c0 cpu1 $c1" "$(cat "$W/out")"; fi
+
+progress_step scatter_mixed
+run "scatter 20 on gpu,cpu $G\nstop\n"
+total=$(( $(grep -c '^place ' "$W/out") ))
+if [ "$got" = 0 ] && grep -q '^group 1 shards 20 status 0' "$W/out" && [ "$total" = 20 ]; then ok; else bad_ scatter_mixed "status $got" "$(cat "$W/out")"; fi
+
+progress_step scatter_failure_is_reported
+run "scatter 6 on gpu $B\nstop\n"
+if [ "$got" = 1 ] && grep -q '^group 1 shards 6 status 7' "$W/out"; then ok; else bad_ scatter_failure "status $got" "$(cat "$W/out")"; fi
+
+progress_step launcher_missing
+printf 'bind gpu 0 /nonexistent/launcher\nbind gpu 1 %s\n' "$W/launch.sh" > "$H/etc/vetra/fabric.devices"
+run "run on gpu:0 $G\nrun on gpu:1 $G\nrun on cpu $G\nstop\n"
+if [ "$got" = 1 ] && grep -q '^job 1 status 70' "$W/out" && grep -q '^job 2 status 0' "$W/out" && grep -q '^job 3 status 0' "$W/out"; then ok; else bad_ launcher_missing "status $got" "$(cat "$W/out")"; fi
+printf 'bind gpu 0 %s\nbind gpu 1 %s\nweight gpu 0 500\nweight gpu 1 1000\n' "$W/launch.sh" "$W/launch.sh" > "$H/etc/vetra/fabric.devices"
+
+progress_step bad_commands
+run "run on $G\nrun on gpu,,cpu $G\nscatter 0 on gpu $G\nscatter 99 on gpu $G\nscatter x $G\nscatter 3 on tpu $G\nrun on gpu\nrun on cpu $G\nstop\n"
+if [ "$got" = 1 ] && grep -q '^job [0-9]* status 0' "$W/out" && [ "$(grep -c '^job .* status 0' "$W/out")" = 1 ]; then ok; else bad_ bad_commands "status $got" "$(cat "$W/out")"; fi
+
+progress_step order_and_device
+run "run on gpu $S\nafter 1 on cpu $G\nafter 2 on gpu $B\nafter 3 on gpu $G\nstop\n"
+if [ "$got" = 1 ] && grep -q '^job 1 status 0' "$W/out" && grep -q '^job 2 status 0' "$W/out" && grep -q '^job 3 status 7' "$W/out" && grep -q '^job 4 status dropped' "$W/out"; then ok; else bad_ order_and_device "status $got" "$(cat "$W/out")"; fi
+
+echo "fabric host: passed $pass, failed $fail"
+[ "$fail" = 0 ]
