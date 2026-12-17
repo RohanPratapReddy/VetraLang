@@ -1,0 +1,321 @@
+$lang: 6;
+# macho_parse.vtra : Mach-O files: fat (universal) headers, the mach header of 32 and 64 bit files in either byte
+# order, the load commands (segments and sections, symbol table, dynamic symbol table, dylibs, UUID, entry point,
+# build version, rpath, linkedit data commands), nlist symbols and relocation entries (normal and scattered).
+$import: ./ef_reader;
+
+# load command numbers
+$const: uint64 LC_REQ_DYLD <- 0x80000000;
+$const: uint64 LC_SEGMENT <- 0x1;
+$const: uint64 LC_SYMTAB <- 0x2;
+$const: uint64 LC_DYSYMTAB <- 0xB;
+$const: uint64 LC_LOAD_DYLIB <- 0xC;
+$const: uint64 LC_ID_DYLIB <- 0xD;
+$const: uint64 LC_LOAD_DYLINKER <- 0xE;
+$const: uint64 LC_SEGMENT_64 <- 0x19;
+$const: uint64 LC_UUID <- 0x1B;
+$const: uint64 LC_RPATH <- 0x8000001C;
+$const: uint64 LC_CODE_SIGNATURE <- 0x1D;
+$const: uint64 LC_DYLD_INFO <- 0x22;
+$const: uint64 LC_DYLD_INFO_ONLY <- 0x80000022;
+$const: uint64 LC_FUNCTION_STARTS <- 0x26;
+$const: uint64 LC_MAIN <- 0x80000028;
+$const: uint64 LC_BUILD_VERSION <- 0x32;
+$const: uint64 LC_SOURCE_VERSION <- 0x2A;
+
+$struct: MachoArch {
+    uint64 cputype;
+    uint64 cpusubtype;
+    uint64 offset;
+    uint64 size;
+    uint64 align;
+}
+$struct: MachoCmd {
+    uint64 cmd;
+    uint64 size;
+    uint64 offset;             # file offset of the command
+}
+$struct: MachoSegment {
+    $list[uint8] name;
+    uint64 vmaddr;
+    uint64 vmsize;
+    uint64 fileoff;
+    uint64 filesize;
+    uint64 maxprot;
+    uint64 initprot;
+    uint64 nsects;
+    uint64 flags;
+    uint64 first_section;      # index into the file's section list
+}
+$struct: MachoSection {
+    $list[uint8] sectname;
+    $list[uint8] segname;
+    uint64 addr;
+    uint64 size;
+    uint64 offset;
+    uint64 align;
+    uint64 reloff;
+    uint64 nreloc;
+    uint64 flags;
+    uint64 reserved1;
+    uint64 reserved2;
+    uint64 reserved3;
+}
+$struct: MachoFile {
+    bool ok;
+    uint64 base;               # offset of the slice in the file
+    bool is64;
+    bool big;
+    uint64 cputype;
+    uint64 cpusubtype;
+    uint64 filetype;
+    uint64 ncmds;
+    uint64 sizeofcmds;
+    uint64 flags;
+    $list[MachoCmd] cmds;
+    $list[MachoSegment] segments;
+    $list[MachoSection] sections;
+    uint64 symoff;
+    uint64 nsyms;
+    uint64 stroff;
+    uint64 strsize;
+    $list[uint64] dysymtab;    # the 18 fields of LC_DYSYMTAB in order, empty if there is none
+}
+$struct: MachoSymbol {
+    uint64 strx;
+    uint64 type;
+    uint64 sect;
+    uint64 desc;
+    uint64 value;
+}
+$struct: MachoReloc {
+    uint64 address;
+    uint64 symbolnum;          # the symbol or section number, or the value of a scattered entry
+    bool pcrel;
+    uint64 length;             # log2 of the size in bytes
+    bool is_extern;
+    uint64 type;
+    bool scattered;
+}
+
+# the table of a fat file, empty for a thin file or something else
+$fn: macho_fat_archs(d: &$list[uint8]) -> $list[MachoArch] {
+    $var: $list[MachoArch] out <- [];
+    $var: ByteReader r <- br_new(d.len());
+    $var: uint64 magic <- br_uint(d, &mut r, 4, true);
+    $var: bool is64 <- false;
+    $if (magic == 0xCAFEBABF) { is64 <- true; }
+    $elif (magic != 0xCAFEBABE) { $ret out; }
+    $var: uint64 n <- br_uint(d, &mut r, 4, true);
+    $var: uint64 i <- 0;
+    $while (r.ok && i < n && i < 64) {
+        $var: MachoArch a <- MachoArch { cputype: 0, cpusubtype: 0, offset: 0, size: 0, align: 0 };
+        a.cputype <- br_uint(d, &mut r, 4, true);
+        a.cpusubtype <- br_uint(d, &mut r, 4, true);
+        $if (is64) {
+            a.offset <- br_uint(d, &mut r, 8, true); a.size <- br_uint(d, &mut r, 8, true);
+            a.align <- br_uint(d, &mut r, 4, true); br_skip(&mut r, 4);
+        } $else {
+            a.offset <- br_uint(d, &mut r, 4, true); a.size <- br_uint(d, &mut r, 4, true);
+            a.align <- br_uint(d, &mut r, 4, true);
+        }
+        $if (!r.ok || a.offset > d.len() as uint64 || a.size > (d.len() as uint64) - a.offset) { $while (out.len() > 0) { out.pop(); } $ret out; }
+        out.push(a);
+        i <- i + 1;
+    }
+    $if (!r.ok) { $while (out.len() > 0) { out.pop(); } }
+    $ret out;
+}
+$fn: _mo_cstr16(d: &$list[uint8], at: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < 16 && d[at + i] != 0) { o.push(d[at + i]); i <- i + 1; }
+    $ret o;
+}
+# parses the thin Mach-O file starting at base (0 for a thin file, the architecture's offset in a fat file)
+$fn: macho_parse(d: &$list[uint8], base: uint64) -> MachoFile {
+    $var: MachoFile f <- MachoFile { ok: false, base: base, is64: false, big: false, cputype: 0, cpusubtype: 0, filetype: 0, ncmds: 0, sizeofcmds: 0, flags: 0,
+        cmds: $list[MachoCmd]::new(), segments: $list[MachoSegment]::new(), sections: $list[MachoSection]::new(), symoff: 0, nsyms: 0, stroff: 0, strsize: 0, dysymtab: $list[uint64]::new() };
+    $if (base + 28 > d.len() as uint64) { $ret f; }
+    $var: ByteReader r <- br_at(base, d.len() as uint64);
+    $var: uint64 m <- br_uint(d, &mut r, 4, false);
+    $if (m == 0xFEEDFACE) { }
+    $elif (m == 0xFEEDFACF) { f.is64 <- true; }
+    $elif (m == 0xCEFAEDFE) { f.big <- true; }
+    $elif (m == 0xCFFAEDFE) { f.big <- true; f.is64 <- true; }
+    $else { $ret f; }
+    $var: bool be <- f.big;
+    f.cputype <- br_uint(d, &mut r, 4, be);
+    f.cpusubtype <- br_uint(d, &mut r, 4, be);
+    f.filetype <- br_uint(d, &mut r, 4, be);
+    f.ncmds <- br_uint(d, &mut r, 4, be);
+    f.sizeofcmds <- br_uint(d, &mut r, 4, be);
+    f.flags <- br_uint(d, &mut r, 4, be);
+    $if (f.is64) { br_skip(&mut r, 4); }
+    $if (!r.ok || f.sizeofcmds > br_left(&r)) { $ret f; }
+    $var: uint64 cmds_end <- r.pos + f.sizeofcmds;
+    $var: uint64 i <- 0;
+    $while (i < f.ncmds) {
+        $var: uint64 at <- r.pos;
+        $if (at + 8 > cmds_end) { $ret f; }
+        $var: uint64 cmd <- br_uint(d, &mut r, 4, be);
+        $var: uint64 size <- br_uint(d, &mut r, 4, be);
+        $if (size < 8 || at + size > cmds_end) { $ret f; }
+        f.cmds.push(MachoCmd { cmd: cmd, size: size, offset: at });
+        $var: ByteReader c <- br_at(r.pos, at + size);
+        $if (cmd == 0x19 || cmd == 0x1) {
+            $var: bool w <- cmd == 0x19;
+            $var: MachoSegment s <- MachoSegment { name: _mo_cstr16(d, c.pos), vmaddr: 0, vmsize: 0, fileoff: 0, filesize: 0, maxprot: 0, initprot: 0, nsects: 0, flags: 0, first_section: f.sections.len() };
+            $if (c.pos + 16 > c.end) { $ret f; }
+            br_skip(&mut c, 16);
+            $var: uint64 aw <- 4;
+            $if (w) { aw <- 8; }
+            s.vmaddr <- br_uint(d, &mut c, aw, be); s.vmsize <- br_uint(d, &mut c, aw, be);
+            s.fileoff <- br_uint(d, &mut c, aw, be); s.filesize <- br_uint(d, &mut c, aw, be);
+            s.maxprot <- br_uint(d, &mut c, 4, be); s.initprot <- br_uint(d, &mut c, 4, be);
+            s.nsects <- br_uint(d, &mut c, 4, be); s.flags <- br_uint(d, &mut c, 4, be);
+            $if (!c.ok) { $ret f; }
+            $var: uint64 k <- 0;
+            $while (k < s.nsects) {
+                $var: uint64 sec_size <- 68;
+                $if (w) { sec_size <- 80; }
+                $if (c.pos + sec_size > c.end) { $ret f; }
+                $var: MachoSection x <- MachoSection { sectname: _mo_cstr16(d, c.pos), segname: _mo_cstr16(d, c.pos + 16), addr: 0, size: 0, offset: 0, align: 0, reloff: 0, nreloc: 0,
+                    flags: 0, reserved1: 0, reserved2: 0, reserved3: 0 };
+                br_skip(&mut c, 32);
+                x.addr <- br_uint(d, &mut c, aw, be); x.size <- br_uint(d, &mut c, aw, be);
+                x.offset <- br_uint(d, &mut c, 4, be); x.align <- br_uint(d, &mut c, 4, be);
+                x.reloff <- br_uint(d, &mut c, 4, be); x.nreloc <- br_uint(d, &mut c, 4, be);
+                x.flags <- br_uint(d, &mut c, 4, be); x.reserved1 <- br_uint(d, &mut c, 4, be); x.reserved2 <- br_uint(d, &mut c, 4, be);
+                $if (w) { x.reserved3 <- br_uint(d, &mut c, 4, be); }
+                f.sections.push(x);
+                k <- k + 1;
+            }
+            f.segments.push(s);
+        }
+        $elif (cmd == 0x2) {
+            f.symoff <- br_uint(d, &mut c, 4, be); f.nsyms <- br_uint(d, &mut c, 4, be);
+            f.stroff <- br_uint(d, &mut c, 4, be); f.strsize <- br_uint(d, &mut c, 4, be);
+            $if (!c.ok) { $ret f; }
+        }
+        $elif (cmd == 0xB) {
+            $var: uint64 k <- 0;
+            $while (k < 18) { f.dysymtab.push(br_uint(d, &mut c, 4, be)); k <- k + 1; }
+            $if (!c.ok) { $ret f; }
+        }
+        r.pos <- at + size;
+        i <- i + 1;
+    }
+    f.ok <- true;
+    $ret f;
+}
+$fn: _mo_string_at(d: &$list[uint8], limit: uint64, at: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- at;
+    $while (i < limit && i < d.len() as uint64 && d[i] != 0) { o.push(d[i]); i <- i + 1; }
+    $ret o;
+}
+# a string held inside a load command, given the offset field's position in the command (dylib: 8, rpath: 8, dylinker: 8)
+$fn: macho_cmd_string(d: &$list[uint8], f: &MachoFile, cmd_index: uint64, field: uint64) -> $list[uint8] {
+    $var: $list[uint8] none <- [];
+    $if (cmd_index >= f.cmds.len() as uint64) { $ret none; }
+    $var: uint64 at <- f.cmds[cmd_index].offset;
+    $var: uint64 end <- at + f.cmds[cmd_index].size;
+    $var: ByteReader r <- br_at(at + field, end);
+    $var: uint64 off <- br_uint(d, &mut r, 4, f.big);
+    $if (!r.ok || off >= f.cmds[cmd_index].size) { $ret none; }
+    $ret _mo_string_at(d, end, at + off);
+}
+# the 16 bytes of the LC_UUID command, empty if there is none
+$fn: macho_uuid(d: &$list[uint8], f: &MachoFile) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < f.cmds.len() as uint64) {
+        $if (f.cmds[i].cmd == 0x1B && f.cmds[i].size >= 24) {
+            $var: uint64 k <- 0;
+            $while (k < 16) { o.push(d[f.cmds[i].offset + 8 + k]); k <- k + 1; }
+            $ret o;
+        }
+        i <- i + 1;
+    }
+    $ret o;
+}
+# entryoff and stacksize of LC_MAIN, as (found, entryoff, stacksize) in a three element list
+$fn: macho_entry(d: &$list[uint8], f: &MachoFile) -> $list[uint64] {
+    $var: $list[uint64] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < f.cmds.len() as uint64) {
+        $if (f.cmds[i].cmd == 0x80000028 && f.cmds[i].size >= 24) {
+            $var: ByteReader r <- br_at(f.cmds[i].offset + 8, f.cmds[i].offset + f.cmds[i].size);
+            o.push(1); o.push(br_uint(d, &mut r, 8, f.big)); o.push(br_uint(d, &mut r, 8, f.big));
+            $ret o;
+        }
+        i <- i + 1;
+    }
+    o.push(0); o.push(0); o.push(0);
+    $ret o;
+}
+$fn: macho_symbols(d: &$list[uint8], f: &MachoFile) -> $list[MachoSymbol] {
+    $var: $list[MachoSymbol] out <- [];
+    $var: uint64 sz <- 12;
+    $if (f.is64) { sz <- 16; }
+    $var: uint64 i <- 0;
+    $while (i < f.nsyms) {
+        $var: ByteReader r <- br_at(f.base + f.symoff + i * sz, d.len() as uint64);
+        $var: MachoSymbol s <- MachoSymbol { strx: 0, type: 0, sect: 0, desc: 0, value: 0 };
+        s.strx <- br_uint(d, &mut r, 4, f.big);
+        s.type <- br_u8(d, &mut r) as uint64;
+        s.sect <- br_u8(d, &mut r) as uint64;
+        s.desc <- br_uint(d, &mut r, 2, f.big);
+        $if (f.is64) { s.value <- br_uint(d, &mut r, 8, f.big); } $else { s.value <- br_uint(d, &mut r, 4, f.big); }
+        $if (!r.ok) { $while (out.len() > 0) { out.pop(); } $ret out; }
+        out.push(s);
+        i <- i + 1;
+    }
+    $ret out;
+}
+$fn: macho_symbol_name(d: &$list[uint8], f: &MachoFile, s: &MachoSymbol) -> $list[uint8] {
+    $var: $list[uint8] none <- [];
+    $if (s.strx >= f.strsize) { $ret none; }
+    $ret _mo_string_at(d, f.base + f.stroff + f.strsize, f.base + f.stroff + s.strx);
+}
+$fn: macho_relocs(d: &$list[uint8], f: &MachoFile, section: uint64) -> $list[MachoReloc] {
+    $var: $list[MachoReloc] out <- [];
+    $if (section >= f.sections.len() as uint64) { $ret out; }
+    $var: uint64 n <- f.sections[section].nreloc;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: ByteReader r <- br_at(f.base + f.sections[section].reloff + i * 8, d.len() as uint64);
+        $var: uint64 w0 <- br_uint(d, &mut r, 4, f.big);
+        $var: uint64 w1 <- br_uint(d, &mut r, 4, f.big);
+        $if (!r.ok) { $while (out.len() > 0) { out.pop(); } $ret out; }
+        $var: MachoReloc x <- MachoReloc { address: 0, symbolnum: 0, pcrel: false, length: 0, is_extern: false, type: 0, scattered: false };
+        $if ((w0 & 0x80000000) != 0 && f.cputype != 0x01000007 && f.cputype != 0x0100000C) {
+            x.scattered <- true;
+            x.address <- w0 & 0xFFFFFF;
+            x.type <- (w0 >&s 24) & 0xF;
+            x.length <- (w0 >&s 28) & 3;
+            x.pcrel <- ((w0 >&s 30) & 1) != 0;
+            x.symbolnum <- w1;
+        } $else {
+            x.address <- w0;
+            $if (f.big) {
+                x.symbolnum <- w1 >&s 8;
+                x.pcrel <- ((w1 >&s 7) & 1) != 0;
+                x.length <- (w1 >&s 5) & 3;
+                x.is_extern <- ((w1 >&s 4) & 1) != 0;
+                x.type <- w1 & 0xF;
+            } $else {
+                x.symbolnum <- w1 & 0xFFFFFF;
+                x.pcrel <- ((w1 >&s 24) & 1) != 0;
+                x.length <- (w1 >&s 25) & 3;
+                x.is_extern <- ((w1 >&s 27) & 1) != 0;
+                x.type <- (w1 >&s 28) & 0xF;
+            }
+        }
+        out.push(x);
+        i <- i + 1;
+    }
+    $ret out;
+}
+$export: $all;

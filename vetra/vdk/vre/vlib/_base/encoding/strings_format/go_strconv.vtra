@@ -187,7 +187,9 @@ $fn:"strconv_parse_float"(str s, uint64 bit_size) -> StrconvFloat {
     $var: float64 v <- 0.0;
     $if (width == 64) { v <- _sc_f64_of(bits); }
     $else { v <- _sc_f32_of(bits as uint32) as float64; }
-    $if (negative) { v <- 0.0 - v; }
+    $if (negative) {
+        $if (v == 0.0) { v <- _sc_f64_of(0x8000000000000000); } $else { v <- 0.0 - v; }
+    }
     $ret StrconvFloat { value: v, status: 0 };
 }
 # fmt is 'e', 'f' or 'g' (also 'E', 'G'); precision -1 gives the shortest text that reads back to the same value

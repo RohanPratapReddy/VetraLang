@@ -1,0 +1,616 @@
+$lang: 6;
+# geo_formats.vtra : GeoJSON (RFC 7946) and ESRI Shapefile (.shp, .shx) with dBase (.dbf) attribute tables.
+# GeoJSON: every geometry type, GeometryCollection, Feature and FeatureCollection are parsed from UTF-8 text into
+# flat arrays and written back. Coordinates are read with the correctly rounded float parser, so a number written by
+# geojson_write reads back to the same value. Properties are kept as the raw JSON text of the object.
+# Shapefile: all shape types (null, point, polyline, polygon, multipoint, with Z and M variants, multipatch).
+$import: ./go_strconv;
+
+# ---------------------------------------------------------------- GeoJSON model
+# kind: 1 Point, 2 MultiPoint, 3 LineString, 4 MultiLineString, 5 Polygon, 6 MultiPolygon, 7 GeometryCollection
+# xy holds x and y of every position in order; z holds the altitude of every position (0 when absent) and has_z is set
+# when any position had one. part_sizes: the number of positions of each line or ring (one entry for Point, MultiPoint and
+# LineString). group_sizes: for Polygon one entry (rings), for MultiPolygon the ring count of each polygon.
+# members: for a GeometryCollection the indices of its geometries in the document list
+$struct: GeoJsonGeometry {
+    uint64 kind;
+    $list[float64] xy;
+    $list[float64] z;
+    bool has_z;
+    $list[uint64] part_sizes;
+    $list[uint64] group_sizes;
+    $list[uint64] members;
+}
+$struct: GeoJsonFeature {
+    int64 geometry;            # index into the document's geometries, -1 for a null geometry
+    bool has_id;
+    bool id_is_string;
+    $list[uint8] id;           # the decoded string, or the number's text
+    bool has_properties;
+    $list[uint8] properties;   # raw JSON text of the properties object
+}
+# root: 1 a geometry (the last one in the list), 2 a Feature, 3 a FeatureCollection
+$struct: GeoJsonDoc {
+    uint64 root;
+    $list[GeoJsonGeometry] geometries;
+    $list[GeoJsonFeature] features;
+    bool ok;
+    uint64 error_at;
+}
+$struct: _JCur {
+    uint64 pos;
+    bool ok;
+}
+
+$fn: _js_peek(t: &$list[uint8], c: &_JCur) -> uint8 {
+    $if (c.pos >= t.len() as uint64) { $ret 0; }
+    $ret t[c.pos];
+}
+$fn: _js_ws(t: &$list[uint8], c: &mut _JCur) -> void {
+    $while (c.pos < t.len() as uint64 && (t[c.pos] == ' ' || t[c.pos] == '\t' || t[c.pos] == '\n' || t[c.pos] == '\r')) { c.pos <- c.pos + 1; }
+}
+$fn: _js_expect(t: &$list[uint8], c: &mut _JCur, ch: uint8) -> void {
+    _js_ws(t, c);
+    $if (c.pos < t.len() as uint64 && t[c.pos] == ch) { c.pos <- c.pos + 1; } $else { c.ok <- false; }
+}
+$fn: _js_hex4(t: &$list[uint8], c: &mut _JCur) -> uint32 {
+    $var: uint32 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 4) {
+        $if (c.pos >= t.len() as uint64) { c.ok <- false; $ret 0; }
+        $var: uint8 h <- t[c.pos];
+        $var: uint32 d <- 0;
+        $if (h >= '0' && h <= '9') { d <- (h - '0') as uint32; }
+        $elif (h >= 'a' && h <= 'f') { d <- (h - 'a' + 10) as uint32; }
+        $elif (h >= 'A' && h <= 'F') { d <- (h - 'A' + 10) as uint32; }
+        $else { c.ok <- false; $ret 0; }
+        v <- v * 16 + d;
+        c.pos <- c.pos + 1;
+        i <- i + 1;
+    }
+    $ret v;
+}
+$fn: _js_utf8(out: &mut $list[uint8], cp: uint32) -> void {
+    $if (cp < 0x80) { out.push(cp as uint8); }
+    $elif (cp < 0x800) { out.push((0xC0 | (cp >&s 6)) as uint8); out.push((0x80 | (cp & 0x3F)) as uint8); }
+    $elif (cp < 0x10000) { out.push((0xE0 | (cp >&s 12)) as uint8); out.push((0x80 | ((cp >&s 6) & 0x3F)) as uint8); out.push((0x80 | (cp & 0x3F)) as uint8); }
+    $else {
+        out.push((0xF0 | (cp >&s 18)) as uint8); out.push((0x80 | ((cp >&s 12) & 0x3F)) as uint8);
+        out.push((0x80 | ((cp >&s 6) & 0x3F)) as uint8); out.push((0x80 | (cp & 0x3F)) as uint8);
+    }
+}
+# a JSON string at the cursor, decoded to UTF-8
+$fn: _js_string(t: &$list[uint8], c: &mut _JCur) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    _js_expect(t, c, '"');
+    $while (c.ok) {
+        $if (c.pos >= t.len() as uint64) { c.ok <- false; $break; }
+        $var: uint8 ch <- t[c.pos];
+        c.pos <- c.pos + 1;
+        $if (ch == '"') { $ret out; }
+        $if (ch < 0x20) { c.ok <- false; $break; }
+        $if (ch != '\\') { out.push(ch); $continue; }
+        $if (c.pos >= t.len() as uint64) { c.ok <- false; $break; }
+        $var: uint8 e <- t[c.pos];
+        c.pos <- c.pos + 1;
+        $if (e == 'n') { out.push(10); } $elif (e == 't') { out.push(9); } $elif (e == 'r') { out.push(13); }
+        $elif (e == 'b') { out.push(8); } $elif (e == 'f') { out.push(12); }
+        $elif (e == '"' || e == '\\' || e == '/') { out.push(e); }
+        $elif (e == 'u') {
+            $var: uint32 cp <- _js_hex4(t, c);
+            $if (c.ok && cp >= 0xD800 && cp < 0xDC00) {
+                $if (c.pos + 1 < t.len() as uint64 && t[c.pos] == '\\' && t[c.pos + 1] == 'u') {
+                    c.pos <- c.pos + 2;
+                    $var: uint32 lo <- _js_hex4(t, c);
+                    $if (c.ok && lo >= 0xDC00 && lo < 0xE000) { cp <- 0x10000 + ((cp - 0xD800) <&s 10) + (lo - 0xDC00); } $else { c.ok <- false; }
+                } $else { c.ok <- false; }
+            } $elif (c.ok && cp >= 0xDC00 && cp < 0xE000) { c.ok <- false; }
+            $if (c.ok) { _js_utf8(&mut out, cp); }
+        }
+        $else { c.ok <- false; }
+    }
+    $ret out;
+}
+$fn: _js_is_digit(ch: uint8) -> bool { $ret ch >= '0' && ch <= '9'; }
+$fn: _js_number(t: &$list[uint8], c: &mut _JCur) -> float64 {
+    _js_ws(t, c);
+    $var: Arr[uint8:400] buf;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- c.pos;
+    $var: uint64 end <- t.len() as uint64;
+    $if (i < end && t[i] == '-') { buf[n] <- '-'; n <- n + 1; i <- i + 1; }
+    $if (i >= end || !_js_is_digit(t[i])) { c.ok <- false; $ret 0.0; }
+    $if (t[i] == '0' && i + 1 < end && _js_is_digit(t[i + 1])) { c.ok <- false; $ret 0.0; }
+    $while (i < end && _js_is_digit(t[i]) && n < 390) { buf[n] <- t[i]; n <- n + 1; i <- i + 1; }
+    $if (i < end && t[i] == '.') {
+        buf[n] <- '.'; n <- n + 1; i <- i + 1;
+        $if (i >= end || !_js_is_digit(t[i])) { c.ok <- false; $ret 0.0; }
+        $while (i < end && _js_is_digit(t[i]) && n < 390) { buf[n] <- t[i]; n <- n + 1; i <- i + 1; }
+    }
+    $if (i < end && (t[i] == 'e' || t[i] == 'E')) {
+        buf[n] <- 'e'; n <- n + 1; i <- i + 1;
+        $if (i < end && (t[i] == '+' || t[i] == '-')) { buf[n] <- t[i]; n <- n + 1; i <- i + 1; }
+        $if (i >= end || !_js_is_digit(t[i])) { c.ok <- false; $ret 0.0; }
+        $while (i < end && _js_is_digit(t[i]) && n < 395) { buf[n] <- t[i]; n <- n + 1; i <- i + 1; }
+    }
+    $if (n >= 395) { c.ok <- false; $ret 0.0; }
+    $var: StrconvFloat r <- strconv_parse_float(buf[0:n], 64);
+    $if (r.status != 0) { c.ok <- false; $ret 0.0; }
+    c.pos <- i;
+    $ret r.value;
+}
+$fn: _js_literal(t: &$list[uint8], c: &mut _JCur, w: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < w.len) {
+        $if (c.pos + i >= t.len() as uint64 || t[c.pos + i] != w[i]) { $ret false; }
+        i <- i + 1;
+    }
+    c.pos <- c.pos + w.len;
+    $ret true;
+}
+$fn: _js_skip(t: &$list[uint8], c: &mut _JCur, depth: uint64) -> void {
+    $if (depth > 512) { c.ok <- false; $ret; }
+    _js_ws(t, c);
+    $var: uint8 ch <- _js_peek(t, c);
+    $if (ch == '{') {
+        c.pos <- c.pos + 1;
+        _js_ws(t, c);
+        $if (_js_peek(t, c) == '}') { c.pos <- c.pos + 1; $ret; }
+        $while (c.ok) {
+            _js_string(t, c);
+            _js_expect(t, c, ':');
+            _js_skip(t, c, depth + 1);
+            _js_ws(t, c);
+            $var: uint8 d <- _js_peek(t, c);
+            $if (d == ',') { c.pos <- c.pos + 1; $continue; }
+            $if (d == '}') { c.pos <- c.pos + 1; $ret; }
+            c.ok <- false;
+        }
+    }
+    $elif (ch == '[') {
+        c.pos <- c.pos + 1;
+        _js_ws(t, c);
+        $if (_js_peek(t, c) == ']') { c.pos <- c.pos + 1; $ret; }
+        $while (c.ok) {
+            _js_skip(t, c, depth + 1);
+            _js_ws(t, c);
+            $var: uint8 d <- _js_peek(t, c);
+            $if (d == ',') { c.pos <- c.pos + 1; $continue; }
+            $if (d == ']') { c.pos <- c.pos + 1; $ret; }
+            c.ok <- false;
+        }
+    }
+    $elif (ch == '"') { _js_string(t, c); }
+    $elif (ch == 't') { $if (!_js_literal(t, c, "true")) { c.ok <- false; } }
+    $elif (ch == 'f') { $if (!_js_literal(t, c, "false")) { c.ok <- false; } }
+    $elif (ch == 'n') { $if (!_js_literal(t, c, "null")) { c.ok <- false; } }
+    $else { _js_number(t, c); }
+}
+$fn: _js_eq(a: &$list[uint8], w: str) -> bool {
+    $if (a.len() as uint64 != w.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < w.len) { $if (a[i] != w[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _gj_kind(name: &$list[uint8]) -> uint64 {
+    $if (_js_eq(name, "Point")) { $ret 1; }
+    $if (_js_eq(name, "MultiPoint")) { $ret 2; }
+    $if (_js_eq(name, "LineString")) { $ret 3; }
+    $if (_js_eq(name, "MultiLineString")) { $ret 4; }
+    $if (_js_eq(name, "Polygon")) { $ret 5; }
+    $if (_js_eq(name, "MultiPolygon")) { $ret 6; }
+    $if (_js_eq(name, "GeometryCollection")) { $ret 7; }
+    $ret 0;
+}
+# one position: [x, y] or [x, y, z, ...]; appends to the geometry
+$fn: _gj_position(t: &$list[uint8], c: &mut _JCur, g: &mut GeoJsonGeometry) -> void {
+    _js_expect(t, c, '[');
+    $var: float64 x <- _js_number(t, c);
+    _js_expect(t, c, ',');
+    $var: float64 y <- _js_number(t, c);
+    $var: float64 z <- 0.0;
+    _js_ws(t, c);
+    $if (_js_peek(t, c) == ',') {
+        c.pos <- c.pos + 1;
+        z <- _js_number(t, c);
+        g.has_z <- true;
+        _js_ws(t, c);
+        $while (c.ok && _js_peek(t, c) == ',') { c.pos <- c.pos + 1; _js_number(t, c); _js_ws(t, c); }
+    }
+    _js_expect(t, c, ']');
+    g.xy.push(x); g.xy.push(y); g.z.push(z);
+}
+# an array of positions; returns how many
+$fn: _gj_positions(t: &$list[uint8], c: &mut _JCur, g: &mut GeoJsonGeometry) -> uint64 {
+    _js_expect(t, c, '[');
+    $var: uint64 n <- 0;
+    _js_ws(t, c);
+    $if (_js_peek(t, c) == ']') { c.pos <- c.pos + 1; $ret 0; }
+    $while (c.ok) {
+        _gj_position(t, c, g);
+        n <- n + 1;
+        _js_ws(t, c);
+        $var: uint8 d <- _js_peek(t, c);
+        $if (d == ',') { c.pos <- c.pos + 1; $continue; }
+        $if (d == ']') { c.pos <- c.pos + 1; $break; }
+        c.ok <- false;
+    }
+    $ret n;
+}
+# an array of arrays of positions (rings or lines); returns how many arrays
+$fn: _gj_parts(t: &$list[uint8], c: &mut _JCur, g: &mut GeoJsonGeometry) -> uint64 {
+    _js_expect(t, c, '[');
+    $var: uint64 n <- 0;
+    _js_ws(t, c);
+    $if (_js_peek(t, c) == ']') { c.pos <- c.pos + 1; $ret 0; }
+    $while (c.ok) {
+        $var: uint64 m <- _gj_positions(t, c, g);
+        g.part_sizes.push(m);
+        n <- n + 1;
+        _js_ws(t, c);
+        $var: uint8 d <- _js_peek(t, c);
+        $if (d == ',') { c.pos <- c.pos + 1; $continue; }
+        $if (d == ']') { c.pos <- c.pos + 1; $break; }
+        c.ok <- false;
+    }
+    $ret n;
+}
+$fn: _gj_geometry(t: &$list[uint8], c: &mut _JCur, doc: &mut GeoJsonDoc, depth: uint64) -> int64 {
+    _js_ws(t, c);
+    $if (_js_peek(t, c) == 'n') {
+        $if (_js_literal(t, c, "null")) { $ret -1; }
+        c.ok <- false;
+        $ret -1;
+    }
+    $if (depth > 64) { c.ok <- false; $ret -1; }
+    _js_expect(t, c, '{');
+    $var: uint64 kind <- 0;
+    $var: bool has_coords <- false;
+    $var: uint64 coords_at <- 0;
+    $var: bool has_geoms <- false;
+    $var: uint64 geoms_at <- 0;
+    _js_ws(t, c);
+    $if (_js_peek(t, c) == '}') { c.pos <- c.pos + 1; c.ok <- false; $ret -1; }
+    $while (c.ok) {
+        $var: $list[uint8] key <- _js_string(t, c);
+        _js_expect(t, c, ':');
+        _js_ws(t, c);
+        $if (_js_eq(&key, "type")) {
+            $var: $list[uint8] name <- _js_string(t, c);
+            kind <- _gj_kind(&name);
+        } $elif (_js_eq(&key, "coordinates")) { has_coords <- true; coords_at <- c.pos; _js_skip(t, c, 0); }
+        $elif (_js_eq(&key, "geometries")) { has_geoms <- true; geoms_at <- c.pos; _js_skip(t, c, 0); }
+        $else { _js_skip(t, c, 0); }
+        _js_ws(t, c);
+        $var: uint8 d <- _js_peek(t, c);
+        $if (d == ',') { c.pos <- c.pos + 1; $continue; }
+        $if (d == '}') { c.pos <- c.pos + 1; $break; }
+        c.ok <- false;
+    }
+    $if (!c.ok || kind == 0) { c.ok <- false; $ret -1; }
+    $var: GeoJsonGeometry g <- GeoJsonGeometry { kind: kind, xy: $list[float64]::new(), z: $list[float64]::new(), has_z: false, part_sizes: $list[uint64]::new(),
+        group_sizes: $list[uint64]::new(), members: $list[uint64]::new() };
+    $var: _JCur q <- _JCur { pos: 0, ok: true };
+    $if (kind == 7) {
+        $if (!has_geoms) { c.ok <- false; $ret -1; }
+        q.pos <- geoms_at;
+        _js_expect(t, &mut q, '[');
+        _js_ws(t, &mut q);
+        $if (_js_peek(t, &q) == ']') { q.pos <- q.pos + 1; }
+        $else {
+            $while (q.ok) {
+                $var: int64 m <- _gj_geometry(t, &mut q, doc, depth + 1);
+                $if (m < 0) { q.ok <- false; $break; }
+                g.members.push(m as uint64);
+                _js_ws(t, &mut q);
+                $var: uint8 d <- _js_peek(t, &q);
+                $if (d == ',') { q.pos <- q.pos + 1; $continue; }
+                $if (d == ']') { q.pos <- q.pos + 1; $break; }
+                q.ok <- false;
+            }
+        }
+    } $else {
+        $if (!has_coords) { c.ok <- false; $ret -1; }
+        q.pos <- coords_at;
+        $if (kind == 1) {
+            _js_expect(t, &mut q, '[');
+            _js_ws(t, &mut q);
+            $var: uint64 np <- 0;
+            $if (_js_peek(t, &q) == ']') { q.pos <- q.pos + 1; } $else {
+                q.pos <- coords_at;
+                _gj_position(t, &mut q, &mut g);
+                np <- 1;
+            }
+            g.part_sizes.push(np);
+        }
+        $elif (kind == 2 || kind == 3) { $var: uint64 n <- _gj_positions(t, &mut q, &mut g); g.part_sizes.push(n); }
+        $elif (kind == 4) { _gj_parts(t, &mut q, &mut g); }
+        $elif (kind == 5) { $var: uint64 n <- _gj_parts(t, &mut q, &mut g); g.group_sizes.push(n); }
+        $else {
+            _js_expect(t, &mut q, '[');
+            _js_ws(t, &mut q);
+            $if (_js_peek(t, &q) == ']') { q.pos <- q.pos + 1; }
+            $else {
+                $while (q.ok) {
+                    $var: uint64 n <- _gj_parts(t, &mut q, &mut g);
+                    g.group_sizes.push(n);
+                    _js_ws(t, &mut q);
+                    $var: uint8 d <- _js_peek(t, &q);
+                    $if (d == ',') { q.pos <- q.pos + 1; $continue; }
+                    $if (d == ']') { q.pos <- q.pos + 1; $break; }
+                    q.ok <- false;
+                }
+            }
+        }
+    }
+    $if (!q.ok) { c.ok <- false; $ret -1; }
+    doc.geometries.push(g);
+    $ret (doc.geometries.len() as int64) - 1;
+}
+$fn: _gj_feature(t: &$list[uint8], c: &mut _JCur, doc: &mut GeoJsonDoc) -> void {
+    _js_expect(t, c, '{');
+    $var: GeoJsonFeature f <- GeoJsonFeature { geometry: -1, has_id: false, id_is_string: false, id: [], has_properties: false, properties: [] };
+    $var: bool is_feature <- false;
+    $var: bool has_geom <- false;
+    $var: uint64 geom_at <- 0;
+    _js_ws(t, c);
+    $while (c.ok) {
+        $var: $list[uint8] key <- _js_string(t, c);
+        _js_expect(t, c, ':');
+        _js_ws(t, c);
+        $if (_js_eq(&key, "type")) { $var: $list[uint8] name <- _js_string(t, c); is_feature <- _js_eq(&name, "Feature"); }
+        $elif (_js_eq(&key, "geometry")) { has_geom <- true; geom_at <- c.pos; _js_skip(t, c, 0); }
+        $elif (_js_eq(&key, "properties")) {
+            $var: uint64 s <- c.pos;
+            _js_skip(t, c, 0);
+            $if (!(c.pos - s == 4 && t[s] == 'n')) {
+                f.has_properties <- true;
+                $var: uint64 i <- s;
+                $while (i < c.pos) { f.properties.push(t[i]); i <- i + 1; }
+            }
+        }
+        $elif (_js_eq(&key, "id")) {
+            f.has_id <- true;
+            $if (_js_peek(t, c) == '"') { f.id_is_string <- true; f.id <- _js_string(t, c); }
+            $else {
+                $var: uint64 s <- c.pos;
+                _js_number(t, c);
+                $var: uint64 i <- s;
+                $while (i < c.pos) { f.id.push(t[i]); i <- i + 1; }
+            }
+        }
+        $else { _js_skip(t, c, 0); }
+        _js_ws(t, c);
+        $var: uint8 d <- _js_peek(t, c);
+        $if (d == ',') { c.pos <- c.pos + 1; $continue; }
+        $if (d == '}') { c.pos <- c.pos + 1; $break; }
+        c.ok <- false;
+    }
+    $if (!c.ok || !is_feature) { c.ok <- false; $ret; }
+    $if (has_geom) {
+        $var: _JCur q <- _JCur { pos: geom_at, ok: true };
+        f.geometry <- _gj_geometry(t, &mut q, doc, 0);
+        $if (!q.ok) { c.ok <- false; $ret; }
+    }
+    doc.features.push(f);
+}
+$fn: geojson_parse(t: &$list[uint8]) -> GeoJsonDoc {
+    $var: GeoJsonDoc doc <- GeoJsonDoc { root: 0, geometries: $list[GeoJsonGeometry]::new(), features: $list[GeoJsonFeature]::new(), ok: false, error_at: 0 };
+    $var: _JCur c <- _JCur { pos: 0, ok: true };
+    # a UTF-8 byte order mark is tolerated
+    $if (t.len() >= 3 && t[0] == 0xEF && t[1] == 0xBB && t[2] == 0xBF) { c.pos <- 3; }
+    _js_ws(t, &mut c);
+    $var: uint64 start <- c.pos;
+    $var: _JCur p <- _JCur { pos: start, ok: true };
+    # find the type of the root object
+    $var: uint64 kind <- 0;
+    $if (_js_peek(t, &p) != '{') { doc.error_at <- start; $ret doc; }
+    p.pos <- p.pos + 1;
+    _js_ws(t, &mut p);
+    $while (p.ok && _js_peek(t, &p) != '}') {
+        $var: $list[uint8] key <- _js_string(t, &mut p);
+        _js_expect(t, &mut p, ':');
+        _js_ws(t, &mut p);
+        $if (_js_eq(&key, "type")) {
+            $var: $list[uint8] name <- _js_string(t, &mut p);
+            $if (_js_eq(&name, "Feature")) { kind <- 100; }
+            $elif (_js_eq(&name, "FeatureCollection")) { kind <- 101; }
+            $else { kind <- _gj_kind(&name); }
+        } $else { _js_skip(t, &mut p, 0); }
+        _js_ws(t, &mut p);
+        $if (_js_peek(t, &p) == ',') { p.pos <- p.pos + 1; _js_ws(t, &mut p); }
+        $else { $break; }
+    }
+    $if (!p.ok || kind == 0) { doc.error_at <- p.pos; $ret doc; }
+    c.pos <- start;
+    $if (kind == 100) {
+        doc.root <- 2;
+        _gj_feature(t, &mut c, &mut doc);
+    } $elif (kind == 101) {
+        doc.root <- 3;
+        _js_expect(t, &mut c, '{');
+        $var: bool got <- false;
+        _js_ws(t, &mut c);
+        $while (c.ok && _js_peek(t, &c) != '}') {
+            $var: $list[uint8] key <- _js_string(t, &mut c);
+            _js_expect(t, &mut c, ':');
+            _js_ws(t, &mut c);
+            $if (_js_eq(&key, "features")) {
+                got <- true;
+                _js_expect(t, &mut c, '[');
+                _js_ws(t, &mut c);
+                $if (_js_peek(t, &c) == ']') { c.pos <- c.pos + 1; }
+                $else {
+                    $while (c.ok) {
+                        _gj_feature(t, &mut c, &mut doc);
+                        _js_ws(t, &mut c);
+                        $var: uint8 d <- _js_peek(t, &c);
+                        $if (d == ',') { c.pos <- c.pos + 1; $continue; }
+                        $if (d == ']') { c.pos <- c.pos + 1; $break; }
+                        c.ok <- false;
+                    }
+                }
+            } $else { _js_skip(t, &mut c, 0); }
+            _js_ws(t, &mut c);
+            $if (_js_peek(t, &c) == ',') { c.pos <- c.pos + 1; _js_ws(t, &mut c); } $else { $break; }
+        }
+        _js_expect(t, &mut c, '}');
+        $if (!got) { c.ok <- false; }
+    } $else {
+        doc.root <- 1;
+        _gj_geometry(t, &mut c, &mut doc, 0);
+    }
+    $if (c.ok) {
+        _js_ws(t, &mut c);
+        $if (c.pos != t.len() as uint64) { c.ok <- false; }
+    }
+    doc.ok <- c.ok;
+    doc.error_at <- c.pos;
+    $ret doc;
+}
+
+# ---------------------------------------------------------------- GeoJSON writer
+$fn: _gw_put(out: &mut $list[uint8], s: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { out.push(s[i]); i <- i + 1; }
+}
+$fn: _gw_num(out: &mut $list[uint8], v: float64) -> void {
+    $var: Arr[uint8:400] b;
+    $var: int64 n <- strconv_format_float(v, 'f', 0 - 1, 64, b[0:400]);
+    $var: int64 i <- 0;
+    $while (i < n) { out.push(b[i as uint64]); i <- i + 1; }
+}
+$fn: _gw_string(out: &mut $list[uint8], s: &$list[uint8]) -> void {
+    out.push('"');
+    $var: uint64 i <- 0;
+    $while (i < s.len() as uint64) {
+        $var: uint8 ch <- s[i];
+        $if (ch == '"') { _gw_put(out, "\\\""); }
+        $elif (ch == '\\') { _gw_put(out, "\\\\"); }
+        $elif (ch == 10) { _gw_put(out, "\\n"); }
+        $elif (ch == 13) { _gw_put(out, "\\r"); }
+        $elif (ch == 9) { _gw_put(out, "\\t"); }
+        $elif (ch < 0x20) {
+            _gw_put(out, "\\u00");
+            $var: uint8 hi <- ch >&s 4;
+            $var: uint8 lo <- ch & 15;
+            $if (hi < 10) { out.push('0' + hi); } $else { out.push('a' + hi - 10); }
+            $if (lo < 10) { out.push('0' + lo); } $else { out.push('a' + lo - 10); }
+        }
+        $else { out.push(ch); }
+        i <- i + 1;
+    }
+    out.push('"');
+}
+$fn: _gw_position(out: &mut $list[uint8], g: &GeoJsonGeometry, idx: uint64) -> void {
+    out.push('[');
+    _gw_num(out, g.xy[idx * 2]);
+    out.push(',');
+    _gw_num(out, g.xy[idx * 2 + 1]);
+    $if (g.has_z) { out.push(','); _gw_num(out, g.z[idx]); }
+    out.push(']');
+}
+# the positions of one part starting at position `at`
+$fn: _gw_part(out: &mut $list[uint8], g: &GeoJsonGeometry, at: uint64, n: uint64) -> void {
+    out.push('[');
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (i > 0) { out.push(','); } _gw_position(out, g, at + i); i <- i + 1; }
+    out.push(']');
+}
+$fn: _gw_geometry(out: &mut $list[uint8], doc: &GeoJsonDoc, gi: uint64) -> void {
+    $var: uint64 kind <- doc.geometries[gi].kind;
+    $if (kind == 1) { _gw_put(out, "{\"type\":\"Point\",\"coordinates\":"); }
+    $elif (kind == 2) { _gw_put(out, "{\"type\":\"MultiPoint\",\"coordinates\":"); }
+    $elif (kind == 3) { _gw_put(out, "{\"type\":\"LineString\",\"coordinates\":"); }
+    $elif (kind == 4) { _gw_put(out, "{\"type\":\"MultiLineString\",\"coordinates\":"); }
+    $elif (kind == 5) { _gw_put(out, "{\"type\":\"Polygon\",\"coordinates\":"); }
+    $elif (kind == 6) { _gw_put(out, "{\"type\":\"MultiPolygon\",\"coordinates\":"); }
+    $else { _gw_put(out, "{\"type\":\"GeometryCollection\",\"geometries\":"); }
+    $if (kind == 7) {
+        out.push('[');
+        $var: uint64 m <- 0;
+        $while (m < doc.geometries[gi].members.len() as uint64) {
+            $if (m > 0) { out.push(','); }
+            _gw_geometry(out, doc, doc.geometries[gi].members[m]);
+            m <- m + 1;
+        }
+        out.push(']');
+    }
+    $elif (kind == 1) {
+        $if (doc.geometries[gi].part_sizes[0] == 0) { out.push('['); out.push(']'); }
+        $else { _gw_position(out, &doc.geometries[gi], 0); }
+    }
+    $elif (kind == 2 || kind == 3) { _gw_part(out, &doc.geometries[gi], 0, doc.geometries[gi].part_sizes[0]); }
+    $elif (kind == 4 || kind == 5) {
+        out.push('[');
+        $var: uint64 at <- 0;
+        $var: uint64 k <- 0;
+        $while (k < doc.geometries[gi].part_sizes.len() as uint64) {
+            $if (k > 0) { out.push(','); }
+            _gw_part(out, &doc.geometries[gi], at, doc.geometries[gi].part_sizes[k]);
+            at <- at + doc.geometries[gi].part_sizes[k];
+            k <- k + 1;
+        }
+        out.push(']');
+    }
+    $else {
+        out.push('[');
+        $var: uint64 at <- 0;
+        $var: uint64 k <- 0;
+        $var: uint64 p <- 0;
+        $while (p < doc.geometries[gi].group_sizes.len() as uint64) {
+            $if (p > 0) { out.push(','); }
+            out.push('[');
+            $var: uint64 r <- 0;
+            $while (r < doc.geometries[gi].group_sizes[p]) {
+                $if (r > 0) { out.push(','); }
+                _gw_part(out, &doc.geometries[gi], at, doc.geometries[gi].part_sizes[k]);
+                at <- at + doc.geometries[gi].part_sizes[k];
+                k <- k + 1;
+                r <- r + 1;
+            }
+            out.push(']');
+            p <- p + 1;
+        }
+        out.push(']');
+    }
+    out.push('}');
+}
+$fn: _gw_feature(out: &mut $list[uint8], doc: &GeoJsonDoc, fi: uint64) -> void {
+    _gw_put(out, "{\"type\":\"Feature\"");
+    $if (doc.features[fi].has_id) {
+        _gw_put(out, ",\"id\":");
+        $if (doc.features[fi].id_is_string) { _gw_string(out, &doc.features[fi].id); }
+        $else {
+            $var: uint64 i <- 0;
+            $while (i < doc.features[fi].id.len() as uint64) { out.push(doc.features[fi].id[i]); i <- i + 1; }
+        }
+    }
+    _gw_put(out, ",\"geometry\":");
+    $if (doc.features[fi].geometry < 0) { _gw_put(out, "null"); } $else { _gw_geometry(out, doc, doc.features[fi].geometry as uint64); }
+    _gw_put(out, ",\"properties\":");
+    $if (!doc.features[fi].has_properties) { _gw_put(out, "null"); }
+    $else {
+        $var: uint64 i <- 0;
+        $while (i < doc.features[fi].properties.len() as uint64) { out.push(doc.features[fi].properties[i]); i <- i + 1; }
+    }
+    out.push('}');
+}
+$fn: geojson_write(doc: &GeoJsonDoc) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $if (!doc.ok) { $ret out; }
+    $if (doc.root == 1) { _gw_geometry(&mut out, doc, (doc.geometries.len() as uint64) - 1); }
+    $elif (doc.root == 2) { _gw_feature(&mut out, doc, 0); }
+    $else {
+        _gw_put(&mut out, "{\"type\":\"FeatureCollection\",\"features\":[");
+        $var: uint64 i <- 0;
+        $while (i < doc.features.len() as uint64) {
+            $if (i > 0) { out.push(','); }
+            _gw_feature(&mut out, doc, i);
+            i <- i + 1;
+        }
+        _gw_put(&mut out, "]}");
+    }
+    $ret out;
+}
+$export: $all;

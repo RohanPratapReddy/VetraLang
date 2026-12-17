@@ -1,0 +1,467 @@
+$lang: 6;
+# geo_shapefile.vtra : the ESRI Shapefile format (.shp main file and .shx index) for every shape type (Null, Point,
+# PolyLine, Polygon, MultiPoint, their Z and M variants and MultiPatch), the dBase III/IV table (.dbf) that carries the
+# attributes, and writers for all three. Layout follows the ESRI Shapefile Technical Description (July 1998).
+$import: ../../math/special/go_erfinv;
+$import: ./go_strconv;
+
+$const: uint64 SHP_NULL <- 0;
+$const: uint64 SHP_POINT <- 1;
+$const: uint64 SHP_POLYLINE <- 3;
+$const: uint64 SHP_POLYGON <- 5;
+$const: uint64 SHP_MULTIPOINT <- 8;
+$const: uint64 SHP_POINT_Z <- 11;
+$const: uint64 SHP_POLYLINE_Z <- 13;
+$const: uint64 SHP_POLYGON_Z <- 15;
+$const: uint64 SHP_MULTIPOINT_Z <- 18;
+$const: uint64 SHP_POINT_M <- 21;
+$const: uint64 SHP_POLYLINE_M <- 23;
+$const: uint64 SHP_POLYGON_M <- 25;
+$const: uint64 SHP_MULTIPOINT_M <- 28;
+$const: uint64 SHP_MULTIPATCH <- 31;
+
+# one record. bbox is xmin, ymin, xmax, ymax (not used by the point types). z and m are parallel to x and y when has_z or
+# has_m. zmin/zmax/mmin/mmax are the ranges stored in the record. parts holds the index of the first point of each part;
+# part_types is only filled for MultiPatch.
+$struct: ShpRecord {
+    uint64 number;
+    uint64 type;
+    $list[float64] bbox;
+    $list[uint64] parts;
+    $list[uint64] part_types;
+    $list[float64] x;
+    $list[float64] y;
+    bool has_z;
+    $list[float64] z;
+    bool has_m;
+    $list[float64] m;
+    float64 zmin;
+    float64 zmax;
+    float64 mmin;
+    float64 mmax;
+}
+# bbox: xmin, ymin, xmax, ymax, zmin, zmax, mmin, mmax of the file header
+$struct: ShpFile {
+    bool ok;
+    uint64 length_bytes;
+    uint64 version;
+    uint64 type;
+    $list[float64] bbox;
+    $list[ShpRecord] records;
+}
+$struct: ShxEntry {
+    uint64 offset;             # in bytes
+    uint64 length;             # content length in bytes, without the 8 byte record header
+}
+$struct: ShpOut {
+    $list[uint8] shp;
+    $list[uint8] shx;
+}
+
+$fn: _sh_u32le(d: &$list[uint8], at: uint64) -> uint64 {
+    $ret (d[at] as uint64) | ((d[at + 1] as uint64) <&s 8) | ((d[at + 2] as uint64) <&s 16) | ((d[at + 3] as uint64) <&s 24);
+}
+$fn: _sh_u32be(d: &$list[uint8], at: uint64) -> uint64 {
+    $ret (d[at + 3] as uint64) | ((d[at + 2] as uint64) <&s 8) | ((d[at + 1] as uint64) <&s 16) | ((d[at] as uint64) <&s 24);
+}
+$fn: _sh_f64(d: &$list[uint8], at: uint64) -> float64 {
+    $var: uint64 b <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 8) { b <- b | ((d[at + i] as uint64) <&s (i * 8)); i <- i + 1; }
+    $ret math_float64frombits(b);
+}
+$fn: _sh_put_u32le(o: &mut $list[uint8], v: uint64) -> void {
+    o.push((v & 0xFF) as uint8); o.push(((v >&s 8) & 0xFF) as uint8); o.push(((v >&s 16) & 0xFF) as uint8); o.push(((v >&s 24) & 0xFF) as uint8);
+}
+$fn: _sh_put_u32be(o: &mut $list[uint8], v: uint64) -> void {
+    o.push(((v >&s 24) & 0xFF) as uint8); o.push(((v >&s 16) & 0xFF) as uint8); o.push(((v >&s 8) & 0xFF) as uint8); o.push((v & 0xFF) as uint8);
+}
+$fn: _sh_put_f64(o: &mut $list[uint8], v: float64) -> void {
+    $var: uint64 b <- math_float64bits(v);
+    $var: uint64 i <- 0;
+    $while (i < 8) { o.push(((b >&s (i * 8)) & 0xFF) as uint8); i <- i + 1; }
+}
+$fn: _sh_has_z(t: uint64) -> bool { $ret t == 11 || t == 13 || t == 15 || t == 18 || t == 31; }
+$fn: _sh_has_m_kind(t: uint64) -> bool { $ret t == 11 || t == 13 || t == 15 || t == 18 || t == 21 || t == 23 || t == 25 || t == 28 || t == 31; }
+$fn: _sh_valid_type(t: uint64) -> bool {
+    $ret t == 0 || t == 1 || t == 3 || t == 5 || t == 8 || t == 11 || t == 13 || t == 15 || t == 18 || t == 21 || t == 23 || t == 25 || t == 28 || t == 31;
+}
+$fn: _sh_empty_record(number: uint64, type: uint64) -> ShpRecord {
+    $ret ShpRecord { number: number, type: type, bbox: $list[float64]::new(), parts: $list[uint64]::new(), part_types: $list[uint64]::new(), x: $list[float64]::new(),
+        y: $list[float64]::new(), has_z: false, z: $list[float64]::new(), has_m: false, m: $list[float64]::new(), zmin: 0.0, zmax: 0.0, mmin: 0.0, mmax: 0.0 };
+}
+# the record whose content starts at `at` (the shape type) and is `len` bytes long; false when it is malformed
+$fn: _sh_record(d: &$list[uint8], at: uint64, len: uint64, r: &mut ShpRecord) -> bool {
+    $if (len < 4) { $ret false; }
+    $var: uint64 end <- at + len;
+    $var: uint64 t <- _sh_u32le(d, at);
+    r.type <- t;
+    $var: uint64 p <- at + 4;
+    $if (t == 0) { $ret true; }
+    $if (!_sh_valid_type(t)) { $ret false; }
+    $if (t == 1 || t == 11 || t == 21) {
+        $var: uint64 need <- 20;
+        $if (t == 11) { need <- 28; }
+        $if (t == 21) { need <- 28; }
+        $if (len < need) { $ret false; }
+        r.x.push(_sh_f64(d, p)); r.y.push(_sh_f64(d, p + 8));
+        $if (t == 11) {
+            r.has_z <- true; r.z.push(_sh_f64(d, p + 16));
+            $if (len >= 36) { r.has_m <- true; r.m.push(_sh_f64(d, p + 24)); }
+        }
+        $if (t == 21) { r.has_m <- true; r.m.push(_sh_f64(d, p + 16)); }
+        $ret true;
+    }
+    # everything else starts with the bounding box
+    $if (len < 4 + 32 + 4) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < 4) { r.bbox.push(_sh_f64(d, p + i * 8)); i <- i + 1; }
+    p <- p + 32;
+    $var: uint64 nparts <- 0;
+    $var: bool has_parts <- t == 3 || t == 5 || t == 13 || t == 15 || t == 23 || t == 25 || t == 31;
+    $if (has_parts) {
+        $if (len < 4 + 32 + 8) { $ret false; }
+        nparts <- _sh_u32le(d, p); p <- p + 4;
+    }
+    $var: uint64 npoints <- _sh_u32le(d, p); p <- p + 4;
+    $if (nparts > 0x1000000 || npoints > 0x4000000) { $ret false; }
+    $var: uint64 need <- p + nparts * 4 + npoints * 16;
+    $if (t == 31) { need <- need + nparts * 4; }
+    $if (need > end) { $ret false; }
+    i <- 0;
+    $while (i < nparts) { r.parts.push(_sh_u32le(d, p + i * 4)); i <- i + 1; }
+    p <- p + nparts * 4;
+    $if (t == 31) {
+        i <- 0;
+        $while (i < nparts) { r.part_types.push(_sh_u32le(d, p + i * 4)); i <- i + 1; }
+        p <- p + nparts * 4;
+    }
+    i <- 0;
+    $while (i < npoints) { r.x.push(_sh_f64(d, p + i * 16)); r.y.push(_sh_f64(d, p + i * 16 + 8)); i <- i + 1; }
+    p <- p + npoints * 16;
+    $if (_sh_has_z(t)) {
+        $if (p + 16 + npoints * 8 > end) { $ret false; }
+        r.has_z <- true;
+        r.zmin <- _sh_f64(d, p); r.zmax <- _sh_f64(d, p + 8);
+        p <- p + 16;
+        i <- 0;
+        $while (i < npoints) { r.z.push(_sh_f64(d, p + i * 8)); i <- i + 1; }
+        p <- p + npoints * 8;
+    }
+    $if (_sh_has_m_kind(t) && p + 16 + npoints * 8 <= end) {
+        r.has_m <- true;
+        r.mmin <- _sh_f64(d, p); r.mmax <- _sh_f64(d, p + 8);
+        p <- p + 16;
+        i <- 0;
+        $while (i < npoints) { r.m.push(_sh_f64(d, p + i * 8)); i <- i + 1; }
+        p <- p + npoints * 8;
+    }
+    $ret p <= end;
+}
+$fn: shp_parse(d: &$list[uint8]) -> ShpFile {
+    $var: ShpFile f <- ShpFile { ok: false, length_bytes: 0, version: 0, type: 0, bbox: $list[float64]::new(), records: $list[ShpRecord]::new() };
+    $if (d.len() < 100 || _sh_u32be(d, 0) != 9994) { $ret f; }
+    f.length_bytes <- _sh_u32be(d, 24) * 2;
+    f.version <- _sh_u32le(d, 28);
+    f.type <- _sh_u32le(d, 32);
+    $var: uint64 i <- 0;
+    $while (i < 8) { f.bbox.push(_sh_f64(d, 36 + i * 8)); i <- i + 1; }
+    $if (f.version != 1000 || !_sh_valid_type(f.type) || f.length_bytes < 100 || f.length_bytes > d.len() as uint64) { $ret f; }
+    $var: uint64 at <- 100;
+    $while (at + 8 <= f.length_bytes) {
+        $var: uint64 number <- _sh_u32be(d, at);
+        $var: uint64 len <- _sh_u32be(d, at + 4) * 2;
+        $if (at + 8 + len > f.length_bytes) { $ret f; }
+        $var: ShpRecord r <- _sh_empty_record(number, 99);
+        $if (!_sh_record(d, at + 8, len, &mut r)) { $ret f; }
+        f.records.push(r);
+        at <- at + 8 + len;
+    }
+    f.ok <- at == f.length_bytes;
+    $ret f;
+}
+$fn: shx_parse(d: &$list[uint8]) -> $list[ShxEntry] {
+    $var: $list[ShxEntry] out <- [];
+    $if (d.len() < 100 || _sh_u32be(d, 0) != 9994) { $ret out; }
+    $var: uint64 total <- _sh_u32be(d, 24) * 2;
+    $if (total < 100 || total > d.len() as uint64) { $ret out; }
+    $var: uint64 at <- 100;
+    $while (at + 8 <= total) {
+        out.push(ShxEntry { offset: _sh_u32be(d, at) * 2, length: _sh_u32be(d, at + 4) * 2 });
+        at <- at + 8;
+    }
+    $ret out;
+}
+
+# ---------------------------------------------------------------- writer
+# the content bytes of a record (the shape type first)
+$fn: _sh_content(r: &ShpRecord, file_has_m: bool) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 t <- r.type;
+    _sh_put_u32le(&mut o, t);
+    $if (t == 0) { $ret o; }
+    $var: uint64 n <- r.x.len() as uint64;
+    $if (t == 1 || t == 11 || t == 21) {
+        _sh_put_f64(&mut o, r.x[0]); _sh_put_f64(&mut o, r.y[0]);
+        $if (t == 11) {
+            _sh_put_f64(&mut o, r.z[0]);
+            $if (r.has_m) { _sh_put_f64(&mut o, r.m[0]); }
+            $elif (file_has_m) { _sh_put_f64(&mut o, 0.0 - 1.0e40); }
+        }
+        $if (t == 21) {
+            $if (r.has_m) { _sh_put_f64(&mut o, r.m[0]); } $else { _sh_put_f64(&mut o, 0.0 - 1.0e40); }
+        }
+        $ret o;
+    }
+    $var: float64 xmin <- 0.0;
+    $var: float64 ymin <- 0.0;
+    $var: float64 xmax <- 0.0;
+    $var: float64 ymax <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (i == 0 || r.x[i] < xmin) { xmin <- r.x[i]; }
+        $if (i == 0 || r.x[i] > xmax) { xmax <- r.x[i]; }
+        $if (i == 0 || r.y[i] < ymin) { ymin <- r.y[i]; }
+        $if (i == 0 || r.y[i] > ymax) { ymax <- r.y[i]; }
+        i <- i + 1;
+    }
+    _sh_put_f64(&mut o, xmin); _sh_put_f64(&mut o, ymin); _sh_put_f64(&mut o, xmax); _sh_put_f64(&mut o, ymax);
+    $var: bool has_parts <- t == 3 || t == 5 || t == 13 || t == 15 || t == 23 || t == 25 || t == 31;
+    $if (has_parts) { _sh_put_u32le(&mut o, r.parts.len() as uint64); }
+    _sh_put_u32le(&mut o, n);
+    i <- 0;
+    $while (has_parts && i < r.parts.len() as uint64) { _sh_put_u32le(&mut o, r.parts[i]); i <- i + 1; }
+    $if (t == 31) { i <- 0; $while (i < r.part_types.len() as uint64) { _sh_put_u32le(&mut o, r.part_types[i]); i <- i + 1; } }
+    i <- 0;
+    $while (i < n) { _sh_put_f64(&mut o, r.x[i]); _sh_put_f64(&mut o, r.y[i]); i <- i + 1; }
+    $if (_sh_has_z(t)) {
+        $var: float64 lo <- 0.0;
+        $var: float64 hi <- 0.0;
+        i <- 0;
+        $while (i < n) { $if (i == 0 || r.z[i] < lo) { lo <- r.z[i]; } $if (i == 0 || r.z[i] > hi) { hi <- r.z[i]; } i <- i + 1; }
+        _sh_put_f64(&mut o, lo); _sh_put_f64(&mut o, hi);
+        i <- 0;
+        $while (i < n) { _sh_put_f64(&mut o, r.z[i]); i <- i + 1; }
+    }
+    $if (_sh_has_m_kind(t) && (r.has_m || file_has_m)) {
+        $var: float64 lo <- 0.0;
+        $var: float64 hi <- 0.0;
+        $var: bool any <- false;
+        i <- 0;
+        $while (i < n) {
+            $var: float64 v <- 0.0 - 1.0e40;
+            $if (r.has_m) { v <- r.m[i]; }
+            $if (v > 0.0 - 1.0e38) {
+                $if (!any || v < lo) { lo <- v; }
+                $if (!any || v > hi) { hi <- v; }
+                any <- true;
+            }
+            i <- i + 1;
+        }
+        _sh_put_f64(&mut o, lo); _sh_put_f64(&mut o, hi);
+        i <- 0;
+        $while (i < n) { $if (r.has_m) { _sh_put_f64(&mut o, r.m[i]); } $else { _sh_put_f64(&mut o, 0.0 - 1.0e40); } i <- i + 1; }
+    }
+    $ret o;
+}
+$fn: _sh_header(o: &mut $list[uint8], total_bytes: uint64, type: uint64, b: &$list[float64]) -> void {
+    _sh_put_u32be(o, 9994);
+    $var: uint64 i <- 0;
+    $while (i < 5) { _sh_put_u32be(o, 0); i <- i + 1; }
+    _sh_put_u32be(o, total_bytes // 2);
+    _sh_put_u32le(o, 1000);
+    _sh_put_u32le(o, type);
+    i <- 0;
+    $while (i < 8) { _sh_put_f64(o, b[i]); i <- i + 1; }
+}
+# writes .shp and .shx for the records; the header's bounding box is computed from the records
+$fn: shp_write(f: &ShpFile) -> ShpOut {
+    $var: ShpOut out <- ShpOut { shp: $list[uint8]::new(), shx: $list[uint8]::new() };
+    $var: $list[float64] bb <- [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    $var: bool any_xy <- false;
+    $var: bool any_z <- false;
+    $var: bool any_m <- false;
+    $var: bool file_has_m <- false;
+    $var: uint64 ri <- 0;
+    $while (ri < f.records.len() as uint64) { $if (f.records[ri].has_m) { file_has_m <- true; } ri <- ri + 1; }
+    $var: $list[uint8] body <- [];
+    $var: $list[uint8] index <- [];
+    ri <- 0;
+    $while (ri < f.records.len() as uint64) {
+        $var: $list[uint8] c <- _sh_content(&f.records[ri], file_has_m);
+        _sh_put_u32be(&mut body, ri + 1);
+        _sh_put_u32be(&mut body, (c.len() as uint64) // 2);
+        $var: uint64 off <- 100 + (body.len() as uint64) - 8;
+        _sh_put_u32be(&mut index, off // 2);
+        _sh_put_u32be(&mut index, (c.len() as uint64) // 2);
+        $var: uint64 k <- 0;
+        $while (k < c.len() as uint64) { body.push(c[k]); k <- k + 1; }
+        $var: uint64 j <- 0;
+        $while (j < f.records[ri].x.len() as uint64) {
+            $var: float64 x <- f.records[ri].x[j];
+            $var: float64 y <- f.records[ri].y[j];
+            $if (!any_xy || x < bb[0]) { bb[0] <- x; }
+            $if (!any_xy || y < bb[1]) { bb[1] <- y; }
+            $if (!any_xy || x > bb[2]) { bb[2] <- x; }
+            $if (!any_xy || y > bb[3]) { bb[3] <- y; }
+            any_xy <- true;
+            $if (f.records[ri].has_z) {
+                $var: float64 z <- f.records[ri].z[j];
+                $if (!any_z || z < bb[4]) { bb[4] <- z; }
+                $if (!any_z || z > bb[5]) { bb[5] <- z; }
+                any_z <- true;
+            }
+            $if (f.records[ri].has_m) {
+                $var: float64 mv <- f.records[ri].m[j];
+                $if (mv > 0.0 - 1.0e38) {
+                    $if (!any_m || mv < bb[6]) { bb[6] <- mv; }
+                    $if (!any_m || mv > bb[7]) { bb[7] <- mv; }
+                    any_m <- true;
+                }
+            }
+            j <- j + 1;
+        }
+        ri <- ri + 1;
+    }
+    _sh_header(&mut out.shp, 100 + body.len() as uint64, f.type, &bb);
+    ri <- 0;
+    $while (ri < body.len() as uint64) { out.shp.push(body[ri]); ri <- ri + 1; }
+    _sh_header(&mut out.shx, 100 + index.len() as uint64, f.type, &bb);
+    ri <- 0;
+    $while (ri < index.len() as uint64) { out.shx.push(index[ri]); ri <- ri + 1; }
+    $ret out;
+}
+
+# ---------------------------------------------------------------- dBase table
+$struct: DbfField {
+    $list[uint8] name;
+    uint8 type;                # C character, N numeric, F float, D date, L logical, M memo
+    uint64 length;
+    uint64 decimals;
+    uint64 offset;             # inside the record, after the deletion flag byte
+}
+$struct: DbfFile {
+    bool ok;
+    uint64 version;
+    uint64 year;               # years since 1900 in the header
+    uint64 month;
+    uint64 day;
+    uint64 nrecords;
+    uint64 header_len;
+    uint64 record_len;
+    $list[DbfField] fields;
+}
+$struct: DbfCell {
+    $list[uint8] bytes;
+}
+$fn: dbf_parse(d: &$list[uint8]) -> DbfFile {
+    $var: DbfFile f <- DbfFile { ok: false, version: 0, year: 0, month: 0, day: 0, nrecords: 0, header_len: 0, record_len: 0, fields: $list[DbfField]::new() };
+    $if (d.len() < 33) { $ret f; }
+    f.version <- d[0] as uint64; f.year <- d[1] as uint64; f.month <- d[2] as uint64; f.day <- d[3] as uint64;
+    f.nrecords <- _sh_u32le(d, 4);
+    f.header_len <- (d[8] as uint64) | ((d[9] as uint64) <&s 8);
+    f.record_len <- (d[10] as uint64) | ((d[11] as uint64) <&s 8);
+    $if (f.header_len < 33 || f.header_len > d.len() as uint64 || f.record_len < 1) { $ret f; }
+    $var: uint64 at <- 32;
+    $var: uint64 off <- 0;
+    $while (at + 32 <= f.header_len && d[at] != 0x0D) {
+        $var: DbfField x <- DbfField { name: [], type: d[at + 11], length: d[at + 16] as uint64, decimals: d[at + 17] as uint64, offset: off };
+        $var: uint64 k <- 0;
+        $while (k < 11 && d[at + k] != 0) { x.name.push(d[at + k]); k <- k + 1; }
+        off <- off + x.length;
+        f.fields.push(x);
+        at <- at + 32;
+    }
+    $if (at >= f.header_len || d[at] != 0x0D || off + 1 != f.record_len) { $ret f; }
+    $if (f.header_len + f.nrecords * f.record_len > d.len() as uint64) { $ret f; }
+    f.ok <- true;
+    $ret f;
+}
+$fn: dbf_deleted(d: &$list[uint8], f: &DbfFile, rec: uint64) -> bool {
+    $ret d[f.header_len + rec * f.record_len] == 0x2A;
+}
+# the field's bytes as stored (padded)
+$fn: dbf_raw(d: &$list[uint8], f: &DbfFile, rec: uint64, field: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 at <- f.header_len + rec * f.record_len + 1 + f.fields[field].offset;
+    $var: uint64 i <- 0;
+    $while (i < f.fields[field].length) { o.push(d[at + i]); i <- i + 1; }
+    $ret o;
+}
+# the text without the padding spaces and NUL bytes on the right (and on the left for numbers)
+$fn: dbf_text(d: &$list[uint8], f: &DbfFile, rec: uint64, field: uint64) -> $list[uint8] {
+    $var: $list[uint8] raw <- dbf_raw(d, f, rec, field);
+    $var: uint64 end <- raw.len() as uint64;
+    $while (end > 0 && (raw[end - 1] == ' ' || raw[end - 1] == 0)) { end <- end - 1; }
+    $var: uint64 start <- 0;
+    $var: uint8 t <- f.fields[field].type;
+    $if (t == 'N' || t == 'F') { $while (start < end && raw[start] == ' ') { start <- start + 1; } }
+    $var: $list[uint8] o <- [];
+    $while (start < end) { o.push(raw[start]); start <- start + 1; }
+    $ret o;
+}
+$struct: DbfNumber {
+    float64 value;
+    bool ok;
+}
+$fn: dbf_number(d: &$list[uint8], f: &DbfFile, rec: uint64, field: uint64) -> DbfNumber {
+    $var: $list[uint8] t <- dbf_text(d, f, rec, field);
+    $if (t.len() == 0 || t.len() > 300) { $ret DbfNumber { value: 0.0, ok: false }; }
+    $var: Arr[uint8:300] b;
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { b[i] <- t[i]; i <- i + 1; }
+    $var: StrconvFloat r <- strconv_parse_float(b[0:t.len() as uint64], 64);
+    $ret DbfNumber { value: r.value, ok: r.status == 0 };
+}
+# writes a table: cells holds the values row by row (fields.len() cells per row), padded or cut to the field length
+# (right padded with spaces; numbers left padded). deleted marks rows whose flag byte is '*'
+$fn: dbf_write(fields: &$list[DbfField], cells: &$list[DbfCell], deleted: &$list[bool], year: uint64, month: uint64, day: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 nf <- fields.len() as uint64;
+    $var: uint64 nrec <- 0;
+    $if (nf > 0) { nrec <- (cells.len() as uint64) // nf; }
+    $var: uint64 rl <- 1;
+    $var: uint64 i <- 0;
+    $while (i < nf) { rl <- rl + fields[i].length; i <- i + 1; }
+    $var: uint64 hl <- 33 + nf * 32;
+    o.push(3); o.push(year as uint8); o.push(month as uint8); o.push(day as uint8);
+    _sh_put_u32le(&mut o, nrec);
+    o.push((hl & 0xFF) as uint8); o.push(((hl >&s 8) & 0xFF) as uint8);
+    o.push((rl & 0xFF) as uint8); o.push(((rl >&s 8) & 0xFF) as uint8);
+    i <- 0;
+    $while (i < 20) { o.push(0); i <- i + 1; }
+    i <- 0;
+    $while (i < nf) {
+        $var: uint64 k <- 0;
+        $while (k < 11) { $if (k < fields[i].name.len() as uint64 && k < 10) { o.push(fields[i].name[k]); } $else { o.push(0); } k <- k + 1; }
+        o.push(fields[i].type);
+        k <- 0;
+        $while (k < 4) { o.push(0); k <- k + 1; }
+        o.push(fields[i].length as uint8); o.push(fields[i].decimals as uint8);
+        k <- 0;
+        $while (k < 14) { o.push(0); k <- k + 1; }
+        i <- i + 1;
+    }
+    o.push(0x0D);
+    $var: uint64 r <- 0;
+    $while (r < nrec) {
+        $if (r < deleted.len() as uint64 && deleted[r]) { o.push(0x2A); } $else { o.push(0x20); }
+        i <- 0;
+        $while (i < nf) {
+            $var: uint64 len <- fields[i].length;
+            $var: uint64 n <- cells[r * nf + i].bytes.len() as uint64;
+            $if (n > len) { n <- len; }
+            $var: bool right <- fields[i].type == 'N' || fields[i].type == 'F';
+            $var: uint64 k <- 0;
+            $if (right) { $while (k < len - n) { o.push(' '); k <- k + 1; } }
+            k <- 0;
+            $while (k < n) { o.push(cells[r * nf + i].bytes[k]); k <- k + 1; }
+            $if (!right) { k <- n; $while (k < len) { o.push(' '); k <- k + 1; } }
+            i <- i + 1;
+        }
+        r <- r + 1;
+    }
+    o.push(0x1A);
+    $ret o;
+}
+$export: $all;

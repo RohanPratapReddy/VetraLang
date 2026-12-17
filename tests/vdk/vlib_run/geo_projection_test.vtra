@@ -1,0 +1,190 @@
+$lang: 6;
+# map projections against the worked examples of IOGP Geomatics Guidance Note 7-2 (the EPSG formulas): Mercator A, B
+# and C, spherical Mercator, Pseudo-Mercator, Transverse Mercator (OSGB), Lambert Conic Conformal 1SP and 2SP, oblique
+# and polar stereographic, Lambert Azimuthal Equal Area, geocentric conversion, and Snyder's Albers example (USGS
+# Professional Paper 1395), plus the Vincenty example Flinders Peak to Buninyong and round trips.
+$import: ../../../vetra/vdk/vre/vlib/_base/math/numerical/geo_projection;
+$var: int64 bad;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$fn: num(n: uint64) -> void {
+    $var: uint64 v <- n;
+    $var: $list[uint8] dg <- [];
+    $if (v == 0) { dg.push('0'); }
+    $while (v > 0) { dg.push(('0' as uint8) + (v % 10) as uint8); v <- v // 10; }
+    $var: uint64 k <- dg.len();
+    $while (k > 0) { k <- k - 1; $var: uint8 c <- dg[k]; $sys_call(1, 1, (&c) as &uint8, 1); }
+}
+$fn: fnum(x: float64) -> void {
+    $var: int64 v <- (x * 1000000.0) as int64;
+    $if (v < 0) { say("-"); v <- 0 - v; }
+    num(v as uint64);
+}
+$fn: chk(label: str, got: float64, want: float64, tol: float64) -> void {
+    $var: float64 d <- got - want;
+    $if (d < 0.0) { d <- 0.0 - d; }
+    $if (d > tol || d != d) {
+        bad <- bad + 1;
+        say(label); say(": got "); fnum(got); say(" want "); fnum(want); say(" (micro units)\n");
+    }
+}
+$fn: dms(sign: float64, d: float64, m: float64, s: float64) -> float64 { $ret sign * geo_deg(d + m / 60.0 + s / 3600.0); }
+
+$fn: t_mercator() -> void {
+    $var: GeoEllipsoid bessel <- geo_ellipsoid(6377397.155, 299.15281);
+    $var: GeoParams p <- geo_params(0.0, geo_deg(110.0), 0.0, 0.0, 0.997, 3900000.0, 900000.0);
+    $var: GeoXY r <- geo_mercator_forward(&bessel, &p, dms(-1.0, 3.0, 0.0, 0.0), geo_deg(120.0));
+    chk("merc A E", r.x, 5009726.58, 0.01); chk("merc A N", r.y, 569150.82, 0.01);
+    $var: GeoXY b <- geo_mercator_inverse(&bessel, &p, 5009726.58, 569150.82);
+    chk("merc A lat", b.x, dms(-1.0, 3.0, 0.0, 0.0), 1.0e-9); chk("merc A lon", b.y, geo_deg(120.0), 1.0e-9);
+    $var: GeoEllipsoid kr <- geo_ellipsoid(6378245.0, 298.3);
+    $var: float64 k0 <- geo_mercator_k0(&kr, geo_deg(42.0));
+    chk("merc B k0", k0, 0.744260894, 1.0e-8);
+    $var: GeoParams pb <- geo_params(0.0, geo_deg(51.0), 0.0, 0.0, k0, 0.0, 0.0);
+    $var: GeoXY rb <- geo_mercator_forward(&kr, &pb, geo_deg(53.0), geo_deg(53.0));
+    chk("merc B E", rb.x, 165704.29, 0.01); chk("merc B N", rb.y, 5171848.07, 0.01);
+    $var: GeoXY bb <- geo_mercator_inverse(&kr, &pb, 165704.29, 5171848.07);
+    chk("merc B lat", bb.x, geo_deg(53.0), 1.0e-9); chk("merc B lon", bb.y, geo_deg(53.0), 1.0e-9);
+    $var: GeoParams pc <- geo_params(geo_deg(42.0), geo_deg(51.0), geo_deg(42.0), 0.0, 0.0, 0.0, 0.0);
+    $var: GeoXY rc <- geo_mercator_c_forward(&kr, &pc, geo_deg(53.0), geo_deg(53.0));
+    chk("merc C E", rc.x, 165704.29, 0.01); chk("merc C N", rc.y, 1351950.22, 0.01);
+    $var: GeoXY bc <- geo_mercator_c_inverse(&kr, &pc, 165704.29, 1351950.22);
+    chk("merc C lat", bc.x, geo_deg(53.0), 1.0e-9); chk("merc C lon", bc.y, geo_deg(53.0), 1.0e-9);
+    $var: GeoEllipsoid sph <- geo_ellipsoid(6371007.0, 0.0);
+    $var: GeoParams ps <- geo_params(0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0);
+    $var: float64 la <- dms(1.0, 24.0, 22.0, 54.433);
+    $var: float64 lo <- dms(-1.0, 100.0, 20.0, 0.0);
+    $var: GeoXY rs <- geo_mercator_forward(&sph, &ps, la, lo);
+    chk("merc sphere E", rs.x, -11156569.90, 0.01); chk("merc sphere N", rs.y, 2796869.94, 0.01);
+    $var: GeoXY bs <- geo_mercator_inverse(&sph, &ps, -11156569.90, 2796869.94);
+    chk("merc sphere lat", bs.x, la, 1.0e-9); chk("merc sphere lon", bs.y, lo, 1.0e-9);
+}
+$fn: t_pseudo() -> void {
+    $var: GeoEllipsoid w <- geo_wgs84();
+    $var: GeoParams p <- geo_params(0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0);
+    $var: float64 la <- dms(1.0, 24.0, 22.0, 54.433);
+    $var: float64 lo <- dms(-1.0, 100.0, 20.0, 0.0);
+    $var: GeoXY r <- geo_pseudo_mercator_forward(&w, &p, la, lo);
+    chk("pseudo E", r.x, -11169055.58, 0.01); chk("pseudo N", r.y, 2800000.00, 0.01);
+    $var: GeoXY b <- geo_pseudo_mercator_inverse(&w, &p, -11169055.58, 2810000.00);
+    chk("pseudo lat", b.x, 0.426970023, 1.0e-9); chk("pseudo lon", b.y, lo, 1.0e-9);
+    $var: GeoEllipsoid w2 <- geo_ellipsoid(6378137.0, 298.2572236);
+    $var: GeoParams q <- geo_params(0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0);
+    $var: GeoXY m <- geo_mercator_forward(&w2, &q, dms(1.0, 24.0, 22.0, 54.433), lo);
+    chk("world merc E", m.x, -11169055.58, 0.01);
+    chk("world merc N", m.y, 2782367.06, 0.01);
+}
+$fn: t_tm() -> void {
+    $var: GeoEllipsoid airy <- geo_ellipsoid(6377563.396, 299.32496);
+    $var: GeoParams p <- geo_params(geo_deg(49.0), geo_deg(-2.0), 0.0, 0.0, 0.9996012717, 400000.0, -100000.0);
+    $var: GeoXY r <- geo_tm_forward(&airy, &p, geo_deg(50.5), geo_deg(0.5));
+    chk("tm E", r.x, 577274.99, 0.01); chk("tm N", r.y, 69740.50, 0.01);
+    $var: GeoXY b <- geo_tm_inverse(&airy, &p, 577274.99, 69740.50);
+    chk("tm lat", b.x, geo_deg(50.5), 1.0e-8); chk("tm lon", b.y, geo_deg(0.5), 1.0e-8);
+    # exact round trip, southern hemisphere and far from the origin
+    $var: GeoEllipsoid w <- geo_wgs84();
+    $var: GeoParams u <- geo_utm_params(geo_utm_zone(geo_deg(151.2)), false);
+    chk("utm zone", geo_utm_zone(geo_deg(151.2)) as float64, 56.0, 0.0);
+    chk("utm cm", u.lon0, geo_deg(153.0), 1.0e-12);
+    $var: GeoXY s <- geo_tm_forward(&w, &u, geo_deg(-33.86), geo_deg(151.2));
+    $var: GeoXY sb <- geo_tm_inverse(&w, &u, s.x, s.y);
+    chk("utm south lat", sb.x, geo_deg(-33.86), 1.0e-11); chk("utm south lon", sb.y, geo_deg(151.2), 1.0e-11);
+    $var: GeoXY o <- geo_tm_forward(&w, &u, 0.0, geo_deg(153.0));
+    chk("utm origin E", o.x, 500000.0, 1.0e-6); chk("utm origin N", o.y, 10000000.0, 1.0e-6);
+}
+$fn: t_lcc() -> void {
+    $var: GeoEllipsoid c66 <- geo_ellipsoid(6378206.4, 294.97870);
+    $var: float64 ft <- 1200.0 / 3937.0;
+    $var: GeoParams p <- geo_params(dms(1.0, 27.0, 50.0, 0.0), dms(-1.0, 99.0, 0.0, 0.0), dms(1.0, 28.0, 23.0, 0.0), dms(1.0, 30.0, 17.0, 0.0), 0.0, 2000000.0 * ft, 0.0);
+    $var: GeoXY r <- geo_lcc2_forward(&c66, &p, geo_deg(28.5), geo_deg(-96.0));
+    chk("lcc2 E", r.x / ft, 2963503.91, 0.01); chk("lcc2 N", r.y / ft, 254759.80, 0.01);
+    $var: GeoXY b <- geo_lcc2_inverse(&c66, &p, 2963503.91 * ft, 254759.80 * ft);
+    chk("lcc2 lat", b.x, geo_deg(28.5), 1.0e-9); chk("lcc2 lon", b.y, geo_deg(-96.0), 1.0e-9);
+    $var: GeoParams q <- geo_params(geo_deg(18.0), geo_deg(-77.0), 0.0, 0.0, 1.0, 250000.0, 150000.0);
+    $var: float64 la <- dms(1.0, 17.0, 55.0, 55.80);
+    $var: float64 lo <- dms(-1.0, 76.0, 56.0, 37.26);
+    $var: GeoXY r1 <- geo_lcc1_forward(&c66, &q, la, lo);
+    chk("lcc1 E", r1.x, 255966.58, 0.01); chk("lcc1 N", r1.y, 142493.51, 0.01);
+    $var: GeoXY b1 <- geo_lcc1_inverse(&c66, &q, 255966.58, 142493.51);
+    chk("lcc1 lat", b1.x, la, 1.0e-9); chk("lcc1 lon", b1.y, lo, 1.0e-9);
+}
+$fn: t_stereo() -> void {
+    $var: GeoEllipsoid bessel <- geo_ellipsoid(6377397.155, 299.15281);
+    $var: GeoParams p <- geo_params(dms(1.0, 52.0, 9.0, 22.178), dms(1.0, 5.0, 23.0, 15.5), 0.0, 0.0, 0.9999079, 155000.0, 463000.0);
+    $var: GeoXY r <- geo_stereo_forward(&bessel, &p, geo_deg(53.0), geo_deg(6.0));
+    chk("stereo E", r.x, 196105.283, 0.002); chk("stereo N", r.y, 557057.739, 0.002);
+    $var: GeoXY b <- geo_stereo_inverse(&bessel, &p, 196105.283, 557057.739);
+    chk("stereo lat", b.x, geo_deg(53.0), 1.0e-9); chk("stereo lon", b.y, geo_deg(6.0), 1.0e-9);
+    $var: GeoEllipsoid w <- geo_ellipsoid(6378137.0, 298.2572236);
+    $var: GeoParams n <- geo_params(geo_deg(90.0), 0.0, 0.0, 0.0, 0.994, 2000000.0, 2000000.0);
+    $var: GeoXY u <- geo_polar_forward(&w, &n, geo_deg(73.0), geo_deg(44.0));
+    chk("ups E", u.x, 3320416.75, 0.01); chk("ups N", u.y, 632668.43, 0.01);
+    $var: GeoXY ub <- geo_polar_inverse(&w, &n, 3320416.75, 632668.43);
+    chk("ups lat", ub.x, geo_deg(73.0), 1.0e-9); chk("ups lon", ub.y, geo_deg(44.0), 1.0e-9);
+    $var: float64 k0 <- geo_polar_k0(&w, geo_deg(-71.0));
+    chk("polar B k0", k0, 0.97276901, 1.0e-8);
+    $var: GeoParams s <- geo_params(geo_deg(-90.0), geo_deg(70.0), 0.0, 0.0, k0, 6000000.0, 6000000.0);
+    $var: GeoXY a <- geo_polar_forward(&w, &s, geo_deg(-75.0), geo_deg(120.0));
+    chk("aap E", a.x, 7255380.79, 0.01); chk("aap N", a.y, 7053389.56, 0.01);
+    $var: GeoXY ab <- geo_polar_inverse(&w, &s, 7255380.79, 7053389.56);
+    chk("aap lat", ab.x, geo_deg(-75.0), 1.0e-9); chk("aap lon", ab.y, geo_deg(120.0), 1.0e-9);
+}
+$fn: t_equal_area() -> void {
+    $var: GeoEllipsoid g <- geo_ellipsoid(6378137.0, 298.2572221);
+    $var: GeoParams p <- geo_params(geo_deg(52.0), geo_deg(10.0), 0.0, 0.0, 1.0, 4321000.0, 3210000.0);
+    $var: GeoXY r <- geo_laea_forward(&g, &p, geo_deg(50.0), geo_deg(5.0));
+    chk("laea E", r.x, 3962799.45, 0.01); chk("laea N", r.y, 2999718.85, 0.01);
+    $var: GeoXY b <- geo_laea_inverse(&g, &p, 3962799.45, 2999718.85);
+    chk("laea lat", b.x, geo_deg(50.0), 1.0e-9); chk("laea lon", b.y, geo_deg(5.0), 1.0e-9);
+    # polar aspect round trips
+    $var: GeoParams np <- geo_params(geo_deg(90.0), geo_deg(20.0), 0.0, 0.0, 1.0, 0.0, 0.0);
+    $var: GeoXY pr <- geo_laea_forward(&g, &np, geo_deg(70.0), geo_deg(-30.0));
+    $var: GeoXY pb <- geo_laea_inverse(&g, &np, pr.x, pr.y);
+    chk("laea north lat", pb.x, geo_deg(70.0), 1.0e-9); chk("laea north lon", pb.y, geo_deg(-30.0), 1.0e-9);
+    $var: GeoParams sp <- geo_params(geo_deg(-90.0), geo_deg(20.0), 0.0, 0.0, 1.0, 0.0, 0.0);
+    $var: GeoXY sr <- geo_laea_forward(&g, &sp, geo_deg(-65.0), geo_deg(100.0));
+    $var: GeoXY sb <- geo_laea_inverse(&g, &sp, sr.x, sr.y);
+    chk("laea south lat", sb.x, geo_deg(-65.0), 1.0e-9); chk("laea south lon", sb.y, geo_deg(100.0), 1.0e-9);
+    # Snyder, USGS PP 1395 p. 292: Albers, Clarke 1866, parallels 29.5 and 45.5, origin 23N 96W, point 35N 75W
+    $var: GeoEllipsoid c66 <- geo_ellipsoid(6378206.4, 294.97866);
+    $var: GeoParams a <- geo_params(geo_deg(23.0), geo_deg(-96.0), geo_deg(29.5), geo_deg(45.5), 1.0, 0.0, 0.0);
+    $var: GeoXY ar <- geo_albers_forward(&c66, &a, geo_deg(35.0), geo_deg(-75.0));
+    chk("albers x", ar.x, 1885472.7, 0.1); chk("albers y", ar.y, 1535925.0, 0.1);
+    $var: GeoXY ab <- geo_albers_inverse(&c66, &a, ar.x, ar.y);
+    chk("albers lat", ab.x, geo_deg(35.0), 1.0e-9); chk("albers lon", ab.y, geo_deg(-75.0), 1.0e-9);
+}
+$fn: t_geodesy() -> void {
+    $var: GeoEllipsoid w <- geo_ellipsoid(6378137.0, 298.2572236);
+    $var: GeoXYZ g <- geo_from_geocentric(&w, 3771793.968, 140253.342, 5124304.349);
+    chk("geoc lat", g.x, dms(1.0, 53.0, 48.0, 33.820), 1.0e-9);
+    chk("geoc lon", g.y, dms(1.0, 2.0, 7.0, 46.380), 1.0e-9);
+    chk("geoc h", g.z, 73.0, 0.001);
+    $var: GeoXYZ c <- geo_to_geocentric(&w, g.x, g.y, g.z);
+    chk("geoc x", c.x, 3771793.968, 1.0e-6); chk("geoc y", c.y, 140253.342, 1.0e-6); chk("geoc z", c.z, 5124304.349, 1.0e-6);
+    # Flinders Peak to Buninyong (Geoscience Australia, GRS80)
+    $var: GeoEllipsoid g80 <- geo_grs80();
+    $var: float64 la1 <- dms(-1.0, 37.0, 57.0, 3.72030);
+    $var: float64 lo1 <- dms(1.0, 144.0, 25.0, 29.52440);
+    $var: float64 la2 <- dms(-1.0, 37.0, 39.0, 10.15610);
+    $var: float64 lo2 <- dms(1.0, 143.0, 55.0, 35.38390);
+    $var: GeoGeodesic v <- geo_vincenty_inverse(&g80, la1, lo1, la2, lo2);
+    $if (!v.ok) { bad <- bad + 1; say("vincenty failed\n"); $ret; }
+    chk("vincenty s", v.distance, 54972.271, 0.001);
+    chk("vincenty az1", v.azimuth1 * 57.29577951308232 + 360.0, 306.0 + 52.0 / 60.0 + 5.37 / 3600.0, 0.00001);
+    chk("vincenty az2", v.azimuth2 * 57.29577951308232 + 360.0, 307.0 + 10.0 / 60.0 + 25.07 / 3600.0, 0.00001);
+    $var: GeoXYZ d <- geo_vincenty_direct(&g80, la1, lo1, v.azimuth1, v.distance);
+    chk("direct lat", d.x, la2, 1.0e-10); chk("direct lon", d.y, lo2, 1.0e-10);
+    chk("direct az2", d.z, v.azimuth2, 1.0e-9);
+    chk("haversine", geo_haversine(6371000.0, 0.0, 0.0, 0.0, geo_deg(1.0)), 6371000.0 * geo_deg(1.0), 1.0e-6);
+    chk("haversine pole", geo_haversine(1.0, geo_deg(90.0), 0.0, geo_deg(-90.0), 0.0), 3.141592653589793, 1.0e-12);
+}
+$fn: main() -> int64 {
+    t_mercator();
+    t_pseudo();
+    t_tm();
+    t_lcc();
+    t_stereo();
+    t_equal_area();
+    t_geodesy();
+    $if (bad > 0) { $ret 1; }
+    $ret 0;
+}

@@ -1,0 +1,334 @@
+$lang: 6;
+# pe_parse.vtra : PE/COFF: Windows images (PE32 and PE32+) and COFF object files. The DOS header, COFF header,
+# optional header with the data directories, the section table, the COFF symbol table with its string table,
+# relocations, the import directory (by name and by ordinal) and the export directory.
+$import: ./ef_reader;
+
+$struct: PeSection {
+    $list[uint8] name;
+    uint64 vsize;
+    uint64 vaddr;
+    uint64 rawsize;
+    uint64 rawptr;
+    uint64 relocptr;
+    uint64 lineptr;
+    uint64 nreloc;
+    uint64 nline;
+    uint64 chars;
+}
+$struct: PeFile {
+    bool ok;
+    bool is_image;             # a PE image; false for a bare COFF object
+    uint64 pe_off;             # offset of the COFF header
+    uint64 machine;
+    uint64 nsections;
+    uint64 timestamp;
+    uint64 symptr;
+    uint64 nsyms;
+    uint64 opt_size;
+    uint64 chars;
+    uint64 magic;              # 0x10b PE32, 0x20b PE32+, 0 when there is no optional header
+    bool plus;
+    uint64 linker_major;
+    uint64 linker_minor;
+    uint64 size_code;
+    uint64 size_idata;
+    uint64 size_udata;
+    uint64 entry;
+    uint64 base_code;
+    uint64 base_data;          # PE32 only
+    uint64 image_base;
+    uint64 section_align;
+    uint64 file_align;
+    uint64 os_major;
+    uint64 os_minor;
+    uint64 img_major;
+    uint64 img_minor;
+    uint64 sub_major;
+    uint64 sub_minor;
+    uint64 win32_version;
+    uint64 size_image;
+    uint64 size_headers;
+    uint64 checksum;
+    uint64 subsystem;
+    uint64 dll_chars;
+    uint64 stack_reserve;
+    uint64 stack_commit;
+    uint64 heap_reserve;
+    uint64 heap_commit;
+    uint64 loader_flags;
+    uint64 ndirs;
+    $list[uint64] dirs;        # rva and size pairs, in the order of the IMAGE_DIRECTORY_ENTRY numbers
+    $list[PeSection] sections;
+}
+$struct: PeSymbol {
+    uint64 index;              # position in the table counting auxiliary records
+    $list[uint8] name;
+    uint64 value;
+    int64 section;             # 1 based, 0 undefined, -1 absolute, -2 debug
+    uint64 type;
+    uint64 storage_class;
+    uint64 naux;
+}
+$struct: PeReloc {
+    uint64 vaddr;
+    uint64 symidx;
+    uint64 type;
+}
+$struct: PeImportEntry {
+    bool by_ordinal;
+    uint64 value;              # the ordinal, or the hint of a name import
+    $list[uint8] name;
+}
+$struct: PeImport {
+    $list[uint8] dll;
+    uint64 lookup_rva;
+    uint64 iat_rva;
+    $list[PeImportEntry] entries;
+}
+$struct: PeExport {
+    uint64 ordinal;
+    uint64 rva;
+    bool has_name;
+    $list[uint8] name;
+}
+$struct: PeExports {
+    bool present;
+    $list[uint8] dll;
+    uint64 ordinal_base;
+    $list[PeExport] entries;
+}
+
+$fn: _pe_name8(d: &$list[uint8], at: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < 8 && d[at + i] != 0) { o.push(d[at + i]); i <- i + 1; }
+    $ret o;
+}
+$fn: pe_parse(d: &$list[uint8]) -> PeFile {
+    $var: PeFile f <- PeFile { ok: false, is_image: false, pe_off: 0, machine: 0, nsections: 0, timestamp: 0, symptr: 0, nsyms: 0, opt_size: 0, chars: 0, magic: 0, plus: false,
+        linker_major: 0, linker_minor: 0, size_code: 0, size_idata: 0, size_udata: 0, entry: 0, base_code: 0, base_data: 0, image_base: 0, section_align: 0, file_align: 0,
+        os_major: 0, os_minor: 0, img_major: 0, img_minor: 0, sub_major: 0, sub_minor: 0, win32_version: 0, size_image: 0, size_headers: 0, checksum: 0, subsystem: 0,
+        dll_chars: 0, stack_reserve: 0, stack_commit: 0, heap_reserve: 0, heap_commit: 0, loader_flags: 0, ndirs: 0, dirs: $list[uint64]::new(), sections: $list[PeSection]::new() };
+    $var: uint64 n <- d.len() as uint64;
+    $if (n < 20) { $ret f; }
+    $var: ByteReader r <- br_new(n);
+    $if (d[0] == 'M' && d[1] == 'Z') {
+        $if (n < 0x40) { $ret f; }
+        r.pos <- 0x3C;
+        $var: uint64 e <- br_uint(d, &mut r, 4, false);
+        $if (e + 24 > n || d[e] != 'P' || d[e + 1] != 'E' || d[e + 2] != 0 || d[e + 3] != 0) { $ret f; }
+        f.is_image <- true;
+        f.pe_off <- e + 4;
+    }
+    r.pos <- f.pe_off;
+    f.machine <- br_uint(d, &mut r, 2, false);
+    f.nsections <- br_uint(d, &mut r, 2, false);
+    f.timestamp <- br_uint(d, &mut r, 4, false);
+    f.symptr <- br_uint(d, &mut r, 4, false);
+    f.nsyms <- br_uint(d, &mut r, 4, false);
+    f.opt_size <- br_uint(d, &mut r, 2, false);
+    f.chars <- br_uint(d, &mut r, 2, false);
+    $if (!r.ok) { $ret f; }
+    $var: uint64 opt_end <- r.pos + f.opt_size;
+    $if (opt_end > n) { $ret f; }
+    $if (f.opt_size > 0) {
+        f.magic <- br_uint(d, &mut r, 2, false);
+        $if (f.magic == 0x20B) { f.plus <- true; }
+        $elif (f.magic != 0x10B) { $ret f; }
+        f.linker_major <- br_u8(d, &mut r) as uint64; f.linker_minor <- br_u8(d, &mut r) as uint64;
+        f.size_code <- br_uint(d, &mut r, 4, false); f.size_idata <- br_uint(d, &mut r, 4, false); f.size_udata <- br_uint(d, &mut r, 4, false);
+        f.entry <- br_uint(d, &mut r, 4, false); f.base_code <- br_uint(d, &mut r, 4, false);
+        $var: uint64 w <- 4;
+        $if (f.plus) { w <- 8; } $else { f.base_data <- br_uint(d, &mut r, 4, false); }
+        f.image_base <- br_uint(d, &mut r, w, false);
+        f.section_align <- br_uint(d, &mut r, 4, false); f.file_align <- br_uint(d, &mut r, 4, false);
+        f.os_major <- br_uint(d, &mut r, 2, false); f.os_minor <- br_uint(d, &mut r, 2, false);
+        f.img_major <- br_uint(d, &mut r, 2, false); f.img_minor <- br_uint(d, &mut r, 2, false);
+        f.sub_major <- br_uint(d, &mut r, 2, false); f.sub_minor <- br_uint(d, &mut r, 2, false);
+        f.win32_version <- br_uint(d, &mut r, 4, false); f.size_image <- br_uint(d, &mut r, 4, false);
+        f.size_headers <- br_uint(d, &mut r, 4, false); f.checksum <- br_uint(d, &mut r, 4, false);
+        f.subsystem <- br_uint(d, &mut r, 2, false); f.dll_chars <- br_uint(d, &mut r, 2, false);
+        f.stack_reserve <- br_uint(d, &mut r, w, false); f.stack_commit <- br_uint(d, &mut r, w, false);
+        f.heap_reserve <- br_uint(d, &mut r, w, false); f.heap_commit <- br_uint(d, &mut r, w, false);
+        f.loader_flags <- br_uint(d, &mut r, 4, false); f.ndirs <- br_uint(d, &mut r, 4, false);
+        $if (!r.ok || f.ndirs > 16) { $ret f; }
+        $var: uint64 i <- 0;
+        $while (i < f.ndirs && r.pos + 8 <= opt_end) {
+            f.dirs.push(br_uint(d, &mut r, 4, false)); f.dirs.push(br_uint(d, &mut r, 4, false));
+            i <- i + 1;
+        }
+        $while (f.dirs.len() < 32) { f.dirs.push(0); }
+    }
+    r.pos <- opt_end;
+    $var: uint64 k <- 0;
+    $while (k < f.nsections) {
+        $if (r.pos + 40 > n) { $ret f; }
+        $var: PeSection s <- PeSection { name: _pe_name8(d, r.pos), vsize: 0, vaddr: 0, rawsize: 0, rawptr: 0, relocptr: 0, lineptr: 0, nreloc: 0, nline: 0, chars: 0 };
+        br_skip(&mut r, 8);
+        s.vsize <- br_uint(d, &mut r, 4, false); s.vaddr <- br_uint(d, &mut r, 4, false);
+        s.rawsize <- br_uint(d, &mut r, 4, false); s.rawptr <- br_uint(d, &mut r, 4, false);
+        s.relocptr <- br_uint(d, &mut r, 4, false); s.lineptr <- br_uint(d, &mut r, 4, false);
+        s.nreloc <- br_uint(d, &mut r, 2, false); s.nline <- br_uint(d, &mut r, 2, false);
+        s.chars <- br_uint(d, &mut r, 4, false);
+        f.sections.push(s);
+        k <- k + 1;
+    }
+    f.ok <- r.ok;
+    $ret f;
+}
+$fn: _pe_cstr(d: &$list[uint8], at: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- at;
+    $while (i < d.len() as uint64 && d[i] != 0) { o.push(d[i]); i <- i + 1; }
+    $ret o;
+}
+# the file offset of a relative virtual address, or -1
+$fn: pe_rva_offset(f: &PeFile, rva: uint64) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < f.sections.len() as uint64) {
+        $var: uint64 span <- f.sections[i].vsize;
+        $if (f.sections[i].rawsize > span) { span <- f.sections[i].rawsize; }
+        $if (rva >= f.sections[i].vaddr && rva - f.sections[i].vaddr < span && rva - f.sections[i].vaddr < f.sections[i].rawsize) {
+            $ret (f.sections[i].rawptr + (rva - f.sections[i].vaddr)) as int64;
+        }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+$fn: pe_symbols(d: &$list[uint8], f: &PeFile) -> $list[PeSymbol] {
+    $var: $list[PeSymbol] out <- [];
+    $if (f.symptr == 0 || f.nsyms == 0) { $ret out; }
+    $var: uint64 strtab <- f.symptr + f.nsyms * 18;
+    $var: uint64 i <- 0;
+    $while (i < f.nsyms) {
+        $var: uint64 at <- f.symptr + i * 18;
+        $if (at + 18 > d.len() as uint64) { $while (out.len() > 0) { out.pop(); } $ret out; }
+        $var: PeSymbol s <- PeSymbol { index: i, name: [], value: 0, section: 0, type: 0, storage_class: 0, naux: 0 };
+        $var: ByteReader r <- br_at(at + 8, at + 18);
+        $if (d[at] == 0 && d[at + 1] == 0 && d[at + 2] == 0 && d[at + 3] == 0) {
+            $var: ByteReader q <- br_at(at + 4, at + 8);
+            $var: uint64 off <- br_uint(d, &mut q, 4, false);
+            s.name <- _pe_cstr(d, strtab + off);
+        } $else { s.name <- _pe_name8(d, at); }
+        s.value <- br_uint(d, &mut r, 4, false);
+        $var: uint64 sec <- br_uint(d, &mut r, 2, false);
+        $if (sec >= 0x8000) { s.section <- (sec as int64) - 65536; } $else { s.section <- sec as int64; }
+        s.type <- br_uint(d, &mut r, 2, false);
+        s.storage_class <- br_u8(d, &mut r) as uint64;
+        s.naux <- br_u8(d, &mut r) as uint64;
+        out.push(s);
+        i <- i + 1 + s.naux;
+    }
+    $ret out;
+}
+$fn: pe_relocs(d: &$list[uint8], f: &PeFile, section: uint64) -> $list[PeReloc] {
+    $var: $list[PeReloc] out <- [];
+    $if (section >= f.sections.len() as uint64) { $ret out; }
+    $var: uint64 n <- f.sections[section].nreloc;
+    $var: uint64 p <- f.sections[section].relocptr;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: ByteReader r <- br_at(p + i * 10, d.len() as uint64);
+        $var: PeReloc x <- PeReloc { vaddr: 0, symidx: 0, type: 0 };
+        x.vaddr <- br_uint(d, &mut r, 4, false); x.symidx <- br_uint(d, &mut r, 4, false); x.type <- br_uint(d, &mut r, 2, false);
+        $if (!r.ok) { $while (out.len() > 0) { out.pop(); } $ret out; }
+        out.push(x);
+        i <- i + 1;
+    }
+    $ret out;
+}
+$fn: pe_imports(d: &$list[uint8], f: &PeFile) -> $list[PeImport] {
+    $var: $list[PeImport] out <- [];
+    $if (!f.is_image || f.dirs.len() < 4 || f.dirs[2] == 0) { $ret out; }
+    $var: int64 off <- pe_rva_offset(f, f.dirs[2]);
+    $if (off < 0) { $ret out; }
+    $var: uint64 tw <- 4;
+    $if (f.plus) { tw <- 8; }
+    $var: uint64 ordflag <- 0x80000000;
+    $if (f.plus) { ordflag <- 0x8000000000000000; }
+    $var: uint64 i <- 0;
+    $while (i < 4096) {
+        $var: ByteReader r <- br_at((off as uint64) + i * 20, d.len() as uint64);
+        $var: uint64 lookup <- br_uint(d, &mut r, 4, false);
+        br_skip(&mut r, 8);
+        $var: uint64 name_rva <- br_uint(d, &mut r, 4, false);
+        $var: uint64 iat <- br_uint(d, &mut r, 4, false);
+        $if (!r.ok || (lookup == 0 && name_rva == 0 && iat == 0)) { $break; }
+        $var: PeImport im <- PeImport { dll: [], lookup_rva: lookup, iat_rva: iat, entries: $list[PeImportEntry]::new() };
+        $var: int64 no <- pe_rva_offset(f, name_rva);
+        $if (no >= 0) { im.dll <- _pe_cstr(d, no as uint64); }
+        $var: uint64 table <- lookup;
+        $if (table == 0) { table <- iat; }
+        $var: int64 to <- pe_rva_offset(f, table);
+        $if (to >= 0) {
+            $var: uint64 k <- 0;
+            $while (k < 65536) {
+                $var: ByteReader q <- br_at((to as uint64) + k * tw, d.len() as uint64);
+                $var: uint64 v <- br_uint(d, &mut q, tw, false);
+                $if (!q.ok || v == 0) { $break; }
+                $var: PeImportEntry e <- PeImportEntry { by_ordinal: false, value: 0, name: [] };
+                $if ((v & ordflag) != 0) { e.by_ordinal <- true; e.value <- v & 0xFFFF; }
+                $else {
+                    $var: int64 ho <- pe_rva_offset(f, v & 0x7FFFFFFF);
+                    $if (ho >= 0) {
+                        $var: ByteReader hr <- br_at(ho as uint64, d.len() as uint64);
+                        e.value <- br_uint(d, &mut hr, 2, false);
+                        e.name <- _pe_cstr(d, (ho as uint64) + 2);
+                    }
+                }
+                im.entries.push(e);
+                k <- k + 1;
+            }
+        }
+        out.push(im);
+        i <- i + 1;
+    }
+    $ret out;
+}
+$fn: pe_exports(d: &$list[uint8], f: &PeFile) -> PeExports {
+    $var: PeExports o <- PeExports { present: false, dll: [], ordinal_base: 0, entries: $list[PeExport]::new() };
+    $if (!f.is_image || f.dirs.len() < 2 || f.dirs[0] == 0) { $ret o; }
+    $var: int64 off <- pe_rva_offset(f, f.dirs[0]);
+    $if (off < 0) { $ret o; }
+    $var: ByteReader r <- br_at(off as uint64, d.len() as uint64);
+    br_skip(&mut r, 12);
+    $var: uint64 name_rva <- br_uint(d, &mut r, 4, false);
+    o.ordinal_base <- br_uint(d, &mut r, 4, false);
+    $var: uint64 nfuncs <- br_uint(d, &mut r, 4, false);
+    $var: uint64 nnames <- br_uint(d, &mut r, 4, false);
+    $var: uint64 funcs <- br_uint(d, &mut r, 4, false);
+    $var: uint64 names <- br_uint(d, &mut r, 4, false);
+    $var: uint64 ords <- br_uint(d, &mut r, 4, false);
+    $if (!r.ok || nfuncs > 65536 || nnames > 65536) { $ret o; }
+    o.present <- true;
+    $var: int64 no <- pe_rva_offset(f, name_rva);
+    $if (no >= 0) { o.dll <- _pe_cstr(d, no as uint64); }
+    $var: int64 fo <- pe_rva_offset(f, funcs);
+    $var: int64 nmo <- pe_rva_offset(f, names);
+    $var: int64 oo <- pe_rva_offset(f, ords);
+    $var: uint64 i <- 0;
+    $while (i < nfuncs && fo >= 0) {
+        $var: ByteReader q <- br_at((fo as uint64) + i * 4, d.len() as uint64);
+        $var: uint64 rva <- br_uint(d, &mut q, 4, false);
+        $if (!q.ok) { $break; }
+        o.entries.push(PeExport { ordinal: o.ordinal_base + i, rva: rva, has_name: false, name: [] });
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < nnames && nmo >= 0 && oo >= 0) {
+        $var: ByteReader q <- br_at((nmo as uint64) + i * 4, d.len() as uint64);
+        $var: uint64 nrva <- br_uint(d, &mut q, 4, false);
+        $var: ByteReader p <- br_at((oo as uint64) + i * 2, d.len() as uint64);
+        $var: uint64 idx <- br_uint(d, &mut p, 2, false);
+        $if (!q.ok || !p.ok) { $break; }
+        $var: int64 so <- pe_rva_offset(f, nrva);
+        $if (so >= 0 && idx < o.entries.len() as uint64) {
+            o.entries[idx].has_name <- true;
+            o.entries[idx].name <- _pe_cstr(d, so as uint64);
+        }
+        i <- i + 1;
+    }
+    $ret o;
+}
+$export: $all;

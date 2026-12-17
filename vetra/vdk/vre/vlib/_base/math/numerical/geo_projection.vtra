@@ -1,0 +1,630 @@
+$lang: 6;
+# geo_projection.vtra : map projections and geodesy on an ellipsoid, following IOGP Geomatics Guidance Note 7-2
+# (EPSG): Mercator (variants A, B and C, and the spherical case), Popular Visualisation Pseudo-Mercator, Transverse Mercator
+# (the JHS/Krueger series, also UTM), Lambert Conic Conformal (1SP and 2SP), Albers Equal Area, Oblique Stereographic,
+# Polar Stereographic (variants A and B), Lambert Azimuthal Equal Area (oblique and polar), geographic/geocentric
+# conversion, and Vincenty's direct and inverse geodesic problems with the haversine great circle distance.
+# Angles are radians, lengths metres. Every forward function takes (lat, lon) and returns the easting and northing,
+# every inverse function takes (easting, northing) and returns (lat, lon).
+$import: ../../../stdlib/math/core;
+
+$const: float64 GEO_PI <- 3.141592653589793;
+
+$struct: GeoEllipsoid {
+    float64 a;
+    float64 f;
+    float64 b;
+    float64 e2;
+    float64 e;
+}
+# the parameters of the CRS; unused ones stay 0. lat0, lon0: natural or false origin; lat1, lat2: standard parallels;
+# k0: scale factor at the natural origin; fe, fn: false easting and northing
+$struct: GeoParams {
+    float64 lat0;
+    float64 lon0;
+    float64 lat1;
+    float64 lat2;
+    float64 k0;
+    float64 fe;
+    float64 fn;
+}
+$struct: GeoXY {
+    float64 x;
+    float64 y;
+    bool ok;
+}
+
+$fn: geo_deg(d: float64) -> float64 { $ret d * 0.017453292519943295; }
+$fn: geo_ellipsoid(a: float64, inv_f: float64) -> GeoEllipsoid {
+    $var: float64 f <- 0.0;
+    $if (inv_f > 0.0) { f <- 1.0 / inv_f; }
+    $var: float64 e2 <- 2.0 * f - f * f;
+    $ret GeoEllipsoid { a: a, f: f, b: a * (1.0 - f), e2: e2, e: sqrt(e2) };
+}
+$fn: geo_wgs84() -> GeoEllipsoid { $ret geo_ellipsoid(6378137.0, 298.257223563); }
+$fn: geo_grs80() -> GeoEllipsoid { $ret geo_ellipsoid(6378137.0, 298.257222101); }
+$fn: geo_params(lat0: float64, lon0: float64, lat1: float64, lat2: float64, k0: float64, fe: float64, fn: float64) -> GeoParams {
+    $ret GeoParams { lat0: lat0, lon0: lon0, lat1: lat1, lat2: lat2, k0: k0, fe: fe, fn: fn };
+}
+$fn: _geo_xy(x: float64, y: float64) -> GeoXY { $ret GeoXY { x: x, y: y, ok: true }; }
+$fn: _geo_bad() -> GeoXY { $ret GeoXY { x: 0.0, y: 0.0, ok: false }; }
+$fn: _geo_asinh(x: float64) -> float64 {
+    $var: float64 ax <- x;
+    $if (ax < 0.0) { ax <- 0.0 - ax; }
+    $var: float64 r <- math_ln_f64(ax + sqrt(ax * ax + 1.0));
+    $if (x < 0.0) { $ret 0.0 - r; }
+    $ret r;
+}
+$fn: _geo_atanh(x: float64) -> float64 { $ret 0.5 * math_ln_f64((1.0 + x) / (1.0 - x)); }
+# (1 - e sin) / (1 + e sin) raised to e/2
+$fn: _geo_pe(el: &GeoEllipsoid, lat: float64) -> float64 {
+    $var: float64 s <- el.e * math_sin_f64(lat);
+    $ret math_exp_f64(0.5 * el.e * math_ln_f64((1.0 - s) / (1.0 + s)));
+}
+# the latitude from the conformal latitude chi (Mercator, Polar Stereographic)
+$fn: _geo_lat_from_chi(el: &GeoEllipsoid, chi: float64) -> float64 {
+    $var: float64 e2 <- el.e2;
+    $var: float64 e4 <- e2 * e2;
+    $var: float64 e6 <- e4 * e2;
+    $var: float64 e8 <- e4 * e4;
+    $ret chi + (e2 / 2.0 + 5.0 * e4 / 24.0 + e6 / 12.0 + 13.0 * e8 / 360.0) * math_sin_f64(2.0 * chi)
+        + (7.0 * e4 / 48.0 + 29.0 * e6 / 240.0 + 811.0 * e8 / 11520.0) * math_sin_f64(4.0 * chi)
+        + (7.0 * e6 / 120.0 + 81.0 * e8 / 1120.0) * math_sin_f64(6.0 * chi)
+        + (4279.0 * e8 / 161280.0) * math_sin_f64(8.0 * chi);
+}
+# the latitude from the authalic latitude beta (Albers, Lambert Azimuthal Equal Area)
+$fn: _geo_lat_from_beta(el: &GeoEllipsoid, beta: float64) -> float64 {
+    $var: float64 e2 <- el.e2;
+    $var: float64 e4 <- e2 * e2;
+    $var: float64 e6 <- e4 * e2;
+    $ret beta + (e2 / 3.0 + 31.0 * e4 / 180.0 + 517.0 * e6 / 5040.0) * math_sin_f64(2.0 * beta)
+        + (23.0 * e4 / 360.0 + 251.0 * e6 / 3780.0) * math_sin_f64(4.0 * beta)
+        + (761.0 * e6 / 45360.0) * math_sin_f64(6.0 * beta);
+}
+# q of the equal-area projections: (1 - e2) {sin/(1 - e2 sin2) - (1/2e) ln[(1 - e sin)/(1 + e sin)]}
+$fn: _geo_q(el: &GeoEllipsoid, lat: float64) -> float64 {
+    $var: float64 s <- math_sin_f64(lat);
+    $if (el.e < 1.0e-12) { $ret 2.0 * s; }
+    $var: float64 es <- el.e * s;
+    $ret (1.0 - el.e2) * (s / (1.0 - el.e2 * s * s) - (1.0 / (2.0 * el.e)) * math_ln_f64((1.0 - es) / (1.0 + es)));
+}
+$fn: _geo_m(el: &GeoEllipsoid, lat: float64) -> float64 {
+    $var: float64 s <- math_sin_f64(lat);
+    $ret math_cos_f64(lat) / sqrt(1.0 - el.e2 * s * s);
+}
+
+# ---------------------------------------------------------------- Mercator
+# the isometric part: ln{tan(pi/4 + lat/2) [(1 - e sin)/(1 + e sin)]^(e/2)}
+$fn: _geo_merc_y(el: &GeoEllipsoid, lat: float64) -> float64 {
+    $ret math_ln_f64(math_tan_f64(GEO_PI / 4.0 + lat / 2.0) * _geo_pe(el, lat));
+}
+# variant A (1SP): lon0, k0, fe, fn are used. With a sphere (inv_f 0) this is the spherical Mercator
+$fn: geo_mercator_forward(el: &GeoEllipsoid, p: &GeoParams, lat: float64, lon: float64) -> GeoXY {
+    $if (lat >= GEO_PI / 2.0 - 1.0e-9 || lat <= 0.0 - GEO_PI / 2.0 + 1.0e-9) { $ret _geo_bad(); }
+    $ret _geo_xy(p.fe + el.a * p.k0 * (lon - p.lon0), p.fn + el.a * p.k0 * _geo_merc_y(el, lat));
+}
+$fn: geo_mercator_inverse(el: &GeoEllipsoid, p: &GeoParams, e: float64, n: float64) -> GeoXY {
+    $var: float64 t <- math_exp_f64((p.fn - n) / (el.a * p.k0));
+    $var: float64 chi <- GEO_PI / 2.0 - 2.0 * math_atan_f64(t);
+    $ret _geo_xy(_geo_lat_from_chi(el, chi), (e - p.fe) / (el.a * p.k0) + p.lon0);
+}
+# variant B: the scale factor at the equator from the standard parallel lat1 (then use the A functions)
+$fn: geo_mercator_k0(el: &GeoEllipsoid, lat1: float64) -> float64 {
+    $var: float64 s <- math_sin_f64(lat1);
+    $ret math_cos_f64(lat1) / sqrt(1.0 - el.e2 * s * s);
+}
+# variant C: lat1 standard parallel, lat0 false origin latitude, lon0 false origin longitude, fe and fn at the false origin
+$fn: geo_mercator_c_forward(el: &GeoEllipsoid, p: &GeoParams, lat: float64, lon: float64) -> GeoXY {
+    $var: float64 k0 <- geo_mercator_k0(el, p.lat1);
+    $var: float64 m <- el.a * k0 * _geo_merc_y(el, p.lat0);
+    $ret _geo_xy(p.fe + el.a * k0 * (lon - p.lon0), (p.fn - m) + el.a * k0 * _geo_merc_y(el, lat));
+}
+$fn: geo_mercator_c_inverse(el: &GeoEllipsoid, p: &GeoParams, e: float64, n: float64) -> GeoXY {
+    $var: float64 k0 <- geo_mercator_k0(el, p.lat1);
+    $var: float64 m <- el.a * k0 * _geo_merc_y(el, p.lat0);
+    $var: float64 t <- math_exp_f64((p.fn - m - n) / (el.a * k0));
+    $var: float64 chi <- GEO_PI / 2.0 - 2.0 * math_atan_f64(t);
+    $ret _geo_xy(_geo_lat_from_chi(el, chi), (e - p.fe) / (el.a * k0) + p.lon0);
+}
+# Popular Visualisation Pseudo-Mercator ("Web Mercator"): lon0, fe, fn used
+$fn: geo_pseudo_mercator_forward(el: &GeoEllipsoid, p: &GeoParams, lat: float64, lon: float64) -> GeoXY {
+    $ret _geo_xy(p.fe + el.a * (lon - p.lon0), p.fn + el.a * math_ln_f64(math_tan_f64(GEO_PI / 4.0 + lat / 2.0)));
+}
+$fn: geo_pseudo_mercator_inverse(el: &GeoEllipsoid, p: &GeoParams, e: float64, n: float64) -> GeoXY {
+    $var: float64 d <- (p.fn - n) / el.a;
+    $ret _geo_xy(GEO_PI / 2.0 - 2.0 * math_atan_f64(math_exp_f64(d)), (e - p.fe) / el.a + p.lon0);
+}
+
+# ---------------------------------------------------------------- Transverse Mercator (JHS series)
+$struct: _GeoTm {
+    float64 b;
+    float64 h1;
+    float64 h2;
+    float64 h3;
+    float64 h4;
+    float64 g1;
+    float64 g2;
+    float64 g3;
+    float64 g4;
+    float64 m0;
+}
+$fn: _geo_tm_xi_eta0(el: &GeoEllipsoid, lat: float64, dlon: float64) -> GeoXY {
+    $var: float64 q <- _geo_asinh(math_tan_f64(lat)) - el.e * _geo_atanh(el.e * math_sin_f64(lat));
+    $var: float64 beta <- math_atan_f64(math_sinh_f64(q));
+    $var: float64 eta0 <- _geo_atanh(math_cos_f64(beta) * math_sin_f64(dlon));
+    $var: float64 xi0 <- math_asin_f64(math_sin_f64(beta) * math_cosh_f64(eta0));
+    $ret _geo_xy(xi0, eta0);
+}
+$fn: _geo_tm_consts(el: &GeoEllipsoid, lat0: float64) -> _GeoTm {
+    $var: float64 n <- el.f / (2.0 - el.f);
+    $var: float64 n2 <- n * n;
+    $var: float64 n3 <- n2 * n;
+    $var: float64 n4 <- n2 * n2;
+    $var: _GeoTm c <- _GeoTm { b: el.a / (1.0 + n) * (1.0 + n2 / 4.0 + n4 / 64.0),
+        h1: n / 2.0 - (2.0 / 3.0) * n2 + (5.0 / 16.0) * n3 + (41.0 / 180.0) * n4,
+        h2: (13.0 / 48.0) * n2 - (3.0 / 5.0) * n3 + (557.0 / 1440.0) * n4,
+        h3: (61.0 / 240.0) * n3 - (103.0 / 140.0) * n4,
+        h4: (49561.0 / 161280.0) * n4,
+        g1: n / 2.0 - (2.0 / 3.0) * n2 + (37.0 / 96.0) * n3 - (1.0 / 360.0) * n4,
+        g2: (1.0 / 48.0) * n2 + (1.0 / 15.0) * n3 - (437.0 / 1440.0) * n4,
+        g3: (17.0 / 480.0) * n3 - (37.0 / 840.0) * n4,
+        g4: (4397.0 / 161280.0) * n4,
+        m0: 0.0 };
+    $if (lat0 == 0.0) { c.m0 <- 0.0; }
+    $elif (lat0 >= GEO_PI / 2.0) { c.m0 <- c.b * (GEO_PI / 2.0); }
+    $elif (lat0 <= 0.0 - GEO_PI / 2.0) { c.m0 <- c.b * (0.0 - GEO_PI / 2.0); }
+    $else {
+        $var: float64 q0 <- _geo_asinh(math_tan_f64(lat0)) - el.e * _geo_atanh(el.e * math_sin_f64(lat0));
+        $var: float64 x0 <- math_atan_f64(math_sinh_f64(q0));
+        c.m0 <- c.b * (x0 + c.h1 * math_sin_f64(2.0 * x0) + c.h2 * math_sin_f64(4.0 * x0) + c.h3 * math_sin_f64(6.0 * x0) + c.h4 * math_sin_f64(8.0 * x0));
+    }
+    $ret c;
+}
+# lat0, lon0, k0, fe, fn used
+$fn: geo_tm_forward(el: &GeoEllipsoid, p: &GeoParams, lat: float64, lon: float64) -> GeoXY {
+    $var: _GeoTm c <- _geo_tm_consts(el, p.lat0);
+    $var: GeoXY z <- _geo_tm_xi_eta0(el, lat, lon - p.lon0);
+    $var: float64 xi0 <- z.x;
+    $var: float64 eta0 <- z.y;
+    $var: float64 xi <- xi0 + c.h1 * math_sin_f64(2.0 * xi0) * math_cosh_f64(2.0 * eta0) + c.h2 * math_sin_f64(4.0 * xi0) * math_cosh_f64(4.0 * eta0)
+        + c.h3 * math_sin_f64(6.0 * xi0) * math_cosh_f64(6.0 * eta0) + c.h4 * math_sin_f64(8.0 * xi0) * math_cosh_f64(8.0 * eta0);
+    $var: float64 eta <- eta0 + c.h1 * math_cos_f64(2.0 * xi0) * math_sinh_f64(2.0 * eta0) + c.h2 * math_cos_f64(4.0 * xi0) * math_sinh_f64(4.0 * eta0)
+        + c.h3 * math_cos_f64(6.0 * xi0) * math_sinh_f64(6.0 * eta0) + c.h4 * math_cos_f64(8.0 * xi0) * math_sinh_f64(8.0 * eta0);
+    $ret _geo_xy(p.fe + p.k0 * c.b * eta, p.fn + p.k0 * (c.b * xi - c.m0));
+}
+$fn: geo_tm_inverse(el: &GeoEllipsoid, p: &GeoParams, e: float64, n: float64) -> GeoXY {
+    $var: _GeoTm c <- _geo_tm_consts(el, p.lat0);
+    $var: float64 eta <- (e - p.fe) / (c.b * p.k0);
+    $var: float64 xi <- ((n - p.fn) + p.k0 * c.m0) / (c.b * p.k0);
+    $var: float64 xi0 <- xi - (c.g1 * math_sin_f64(2.0 * xi) * math_cosh_f64(2.0 * eta) + c.g2 * math_sin_f64(4.0 * xi) * math_cosh_f64(4.0 * eta)
+        + c.g3 * math_sin_f64(6.0 * xi) * math_cosh_f64(6.0 * eta) + c.g4 * math_sin_f64(8.0 * xi) * math_cosh_f64(8.0 * eta));
+    $var: float64 eta0 <- eta - (c.g1 * math_cos_f64(2.0 * xi) * math_sinh_f64(2.0 * eta) + c.g2 * math_cos_f64(4.0 * xi) * math_sinh_f64(4.0 * eta)
+        + c.g3 * math_cos_f64(6.0 * xi) * math_sinh_f64(6.0 * eta) + c.g4 * math_cos_f64(8.0 * xi) * math_sinh_f64(8.0 * eta));
+    $var: float64 beta <- math_asin_f64(math_sin_f64(xi0) / math_cosh_f64(eta0));
+    $var: float64 q1 <- _geo_asinh(math_tan_f64(beta));
+    $var: float64 q2 <- q1;
+    $var: uint64 it <- 0;
+    $while (it < 100) {
+        $var: float64 nq <- q1 + el.e * _geo_atanh(el.e * math_tanh_f64(q2));
+        $var: float64 dq <- nq - q2;
+        q2 <- nq;
+        $if (dq < 1.0e-15 && dq > 0.0 - 1.0e-15) { $break; }
+        it <- it + 1;
+    }
+    $ret _geo_xy(math_atan_f64(math_sinh_f64(q2)), p.lon0 + math_asin_f64(math_tanh_f64(eta0) / math_cos_f64(beta)));
+}
+# UTM: the zone number of a longitude, the central meridian of a zone, and the forward and inverse conversions
+$fn: geo_utm_zone(lon: float64) -> int64 {
+    $var: float64 d <- lon * 57.29577951308232;
+    $var: int64 z <- ((d + 180.0) / 6.0) as int64 + 1;
+    $if (z > 60) { z <- 60; }
+    $if (z < 1) { z <- 1; }
+    $ret z;
+}
+$fn: geo_utm_params(zone: int64, north: bool) -> GeoParams {
+    $var: float64 fn <- 0.0;
+    $if (!north) { fn <- 10000000.0; }
+    $ret GeoParams { lat0: 0.0, lon0: geo_deg(((zone - 1) * 6 - 180 + 3) as float64), lat1: 0.0, lat2: 0.0, k0: 0.9996, fe: 500000.0, fn: fn };
+}
+
+# ---------------------------------------------------------------- Lambert Conic Conformal
+$fn: _geo_lcc_t(el: &GeoEllipsoid, lat: float64) -> float64 {
+    $ret math_tan_f64(GEO_PI / 4.0 - lat / 2.0) / _geo_pe(el, lat);
+}
+$struct: _GeoLcc {
+    float64 n;
+    float64 f;
+    float64 r0;
+}
+# lat0 false origin, lat1 and lat2 the standard parallels, lon0, fe, fn at the false origin
+$fn: _geo_lcc2_consts(el: &GeoEllipsoid, p: &GeoParams) -> _GeoLcc {
+    $var: float64 m1 <- _geo_m(el, p.lat1);
+    $var: float64 m2 <- _geo_m(el, p.lat2);
+    $var: float64 t1 <- _geo_lcc_t(el, p.lat1);
+    $var: float64 t2 <- _geo_lcc_t(el, p.lat2);
+    $var: float64 tf <- _geo_lcc_t(el, p.lat0);
+    $var: float64 n <- (math_ln_f64(m1) - math_ln_f64(m2)) / (math_ln_f64(t1) - math_ln_f64(t2));
+    $var: float64 f <- m1 / (n * math_pow_f64(t1, n));
+    $ret _GeoLcc { n: n, f: f, r0: el.a * f * math_pow_f64(tf, n) };
+}
+# 1SP: lat0 natural origin, k0 scale, lon0, fe, fn at the natural origin
+$fn: _geo_lcc1_consts(el: &GeoEllipsoid, p: &GeoParams) -> _GeoLcc {
+    $var: float64 m0 <- _geo_m(el, p.lat0);
+    $var: float64 t0 <- _geo_lcc_t(el, p.lat0);
+    $var: float64 n <- math_sin_f64(p.lat0);
+    $var: float64 f <- m0 / (n * math_pow_f64(t0, n));
+    $ret _GeoLcc { n: n, f: f, r0: el.a * f * math_pow_f64(t0, n) * p.k0 };
+}
+$fn: _geo_lcc_fwd(el: &GeoEllipsoid, p: &GeoParams, c: &_GeoLcc, k: float64, lat: float64, lon: float64) -> GeoXY {
+    $var: float64 r <- el.a * c.f * math_pow_f64(_geo_lcc_t(el, lat), c.n) * k;
+    $var: float64 th <- c.n * (lon - p.lon0);
+    $ret _geo_xy(p.fe + r * math_sin_f64(th), p.fn + c.r0 - r * math_cos_f64(th));
+}
+$fn: _geo_lcc_inv(el: &GeoEllipsoid, p: &GeoParams, c: &_GeoLcc, k: float64, e: float64, n: float64) -> GeoXY {
+    $var: float64 dx <- e - p.fe;
+    $var: float64 dy <- c.r0 - (n - p.fn);
+    $var: float64 r <- sqrt(dx * dx + dy * dy);
+    $if (c.n < 0.0) { r <- 0.0 - r; }
+    $var: float64 t <- math_pow_f64(r / (el.a * c.f * k), 1.0 / c.n);
+    $var: float64 th <- math_atan2_f64(dx, dy);
+    $if (c.n < 0.0) { th <- math_atan2_f64(0.0 - dx, 0.0 - dy); }
+    $var: float64 lat <- GEO_PI / 2.0 - 2.0 * math_atan_f64(t);
+    $var: uint64 it <- 0;
+    $while (it < 100) {
+        $var: float64 nl <- GEO_PI / 2.0 - 2.0 * math_atan_f64(t * _geo_pe(el, lat));
+        $var: float64 d <- nl - lat;
+        lat <- nl;
+        $if (d < 1.0e-15 && d > 0.0 - 1.0e-15) { $break; }
+        it <- it + 1;
+    }
+    $ret _geo_xy(lat, th / c.n + p.lon0);
+}
+$fn: geo_lcc2_forward(el: &GeoEllipsoid, p: &GeoParams, lat: float64, lon: float64) -> GeoXY {
+    $var: _GeoLcc c <- _geo_lcc2_consts(el, p);
+    $ret _geo_lcc_fwd(el, p, &c, 1.0, lat, lon);
+}
+$fn: geo_lcc2_inverse(el: &GeoEllipsoid, p: &GeoParams, e: float64, n: float64) -> GeoXY {
+    $var: _GeoLcc c <- _geo_lcc2_consts(el, p);
+    $ret _geo_lcc_inv(el, p, &c, 1.0, e, n);
+}
+$fn: geo_lcc1_forward(el: &GeoEllipsoid, p: &GeoParams, lat: float64, lon: float64) -> GeoXY {
+    $var: _GeoLcc c <- _geo_lcc1_consts(el, p);
+    $ret _geo_lcc_fwd(el, p, &c, p.k0, lat, lon);
+}
+$fn: geo_lcc1_inverse(el: &GeoEllipsoid, p: &GeoParams, e: float64, n: float64) -> GeoXY {
+    $var: _GeoLcc c <- _geo_lcc1_consts(el, p);
+    $ret _geo_lcc_inv(el, p, &c, p.k0, e, n);
+}
+
+# ---------------------------------------------------------------- Albers Equal Area
+# lat0 origin, lat1 and lat2 standard parallels, lon0, fe, fn
+$struct: _GeoAlbers {
+    float64 n;
+    float64 c;
+    float64 rho0;
+}
+$fn: _geo_albers_consts(el: &GeoEllipsoid, p: &GeoParams) -> _GeoAlbers {
+    $var: float64 m1 <- _geo_m(el, p.lat1);
+    $var: float64 m2 <- _geo_m(el, p.lat2);
+    $var: float64 a0 <- _geo_q(el, p.lat0);
+    $var: float64 a1 <- _geo_q(el, p.lat1);
+    $var: float64 a2 <- _geo_q(el, p.lat2);
+    $var: float64 n <- (m1 * m1 - m2 * m2) / (a2 - a1);
+    $var: float64 c <- m1 * m1 + n * a1;
+    $ret _GeoAlbers { n: n, c: c, rho0: el.a * sqrt(c - n * a0) / n };
+}
+$fn: geo_albers_forward(el: &GeoEllipsoid, p: &GeoParams, lat: float64, lon: float64) -> GeoXY {
+    $var: _GeoAlbers k <- _geo_albers_consts(el, p);
+    $var: float64 rho <- el.a * sqrt(k.c - k.n * _geo_q(el, lat)) / k.n;
+    $var: float64 th <- k.n * (lon - p.lon0);
+    $ret _geo_xy(p.fe + rho * math_sin_f64(th), p.fn + k.rho0 - rho * math_cos_f64(th));
+}
+$fn: geo_albers_inverse(el: &GeoEllipsoid, p: &GeoParams, e: float64, n: float64) -> GeoXY {
+    $var: _GeoAlbers k <- _geo_albers_consts(el, p);
+    $var: float64 dx <- e - p.fe;
+    $var: float64 dy <- k.rho0 - (n - p.fn);
+    $var: float64 rho <- sqrt(dx * dx + dy * dy);
+    $var: float64 th <- math_atan2_f64(dx, dy);
+    $if (k.n < 0.0) { th <- math_atan2_f64(0.0 - dx, 0.0 - dy); }
+    $var: float64 qp <- _geo_q(el, GEO_PI / 2.0);
+    $var: float64 qq <- (k.c - rho * rho * k.n * k.n / (el.a * el.a)) / k.n;
+    $var: float64 s <- qq / qp;
+    $if (s > 1.0) { s <- 1.0; }
+    $if (s < -1.0) { s <- -1.0; }
+    $var: float64 beta <- math_asin_f64(s);
+    $ret _geo_xy(_geo_lat_from_beta(el, beta), p.lon0 + th / k.n);
+}
+
+# ---------------------------------------------------------------- Oblique and equatorial Stereographic
+$struct: _GeoStereo {
+    float64 r;
+    float64 n;
+    float64 c;
+    float64 chi0;
+}
+$fn: _geo_stereo_consts(el: &GeoEllipsoid, p: &GeoParams) -> _GeoStereo {
+    $var: float64 s0 <- math_sin_f64(p.lat0);
+    $var: float64 w <- 1.0 - el.e2 * s0 * s0;
+    $var: float64 rho0 <- el.a * (1.0 - el.e2) / (w * sqrt(w));
+    $var: float64 nu0 <- el.a / sqrt(w);
+    $var: float64 r <- sqrt(rho0 * nu0);
+    $var: float64 c4 <- math_cos_f64(p.lat0);
+    $var: float64 n <- sqrt(1.0 + el.e2 * c4 * c4 * c4 * c4 / (1.0 - el.e2));
+    $var: float64 s1 <- (1.0 + s0) / (1.0 - s0);
+    $var: float64 s2 <- (1.0 - el.e * s0) / (1.0 + el.e * s0);
+    $var: float64 w1 <- math_pow_f64(s1 * math_pow_f64(s2, el.e), n);
+    $var: float64 sinchi <- (w1 - 1.0) / (w1 + 1.0);
+    $var: float64 c <- (n + s0) * (1.0 - sinchi) / ((n - s0) * (1.0 + sinchi));
+    $var: float64 w2 <- c * w1;
+    $ret _GeoStereo { r: r, n: n, c: c, chi0: math_asin_f64((w2 - 1.0) / (w2 + 1.0)) };
+}
+# lat0 and lon0 the origin, k0, fe, fn
+$fn: geo_stereo_forward(el: &GeoEllipsoid, p: &GeoParams, lat: float64, lon: float64) -> GeoXY {
+    $var: _GeoStereo k <- _geo_stereo_consts(el, p);
+    $var: float64 big_l <- k.n * (lon - p.lon0) + p.lon0;
+    $var: float64 sa <- (1.0 + math_sin_f64(lat)) / (1.0 - math_sin_f64(lat));
+    $var: float64 sb <- (1.0 - el.e * math_sin_f64(lat)) / (1.0 + el.e * math_sin_f64(lat));
+    $var: float64 w <- k.c * math_pow_f64(sa * math_pow_f64(sb, el.e), k.n);
+    $var: float64 chi <- math_asin_f64((w - 1.0) / (w + 1.0));
+    $var: float64 dl <- big_l - p.lon0;
+    $var: float64 b <- 1.0 + math_sin_f64(chi) * math_sin_f64(k.chi0) + math_cos_f64(chi) * math_cos_f64(k.chi0) * math_cos_f64(dl);
+    $ret _geo_xy(p.fe + 2.0 * k.r * p.k0 * math_cos_f64(chi) * math_sin_f64(dl) / b,
+        p.fn + 2.0 * k.r * p.k0 * (math_sin_f64(chi) * math_cos_f64(k.chi0) - math_cos_f64(chi) * math_sin_f64(k.chi0) * math_cos_f64(dl)) / b);
+}
+$fn: geo_stereo_inverse(el: &GeoEllipsoid, p: &GeoParams, e: float64, n: float64) -> GeoXY {
+    $var: _GeoStereo k <- _geo_stereo_consts(el, p);
+    $var: float64 rk <- k.r * p.k0;
+    $var: float64 dx <- e - p.fe;
+    $var: float64 dy <- n - p.fn;
+    $var: float64 g <- 2.0 * rk * math_tan_f64(GEO_PI / 4.0 - k.chi0 / 2.0);
+    $var: float64 h <- 4.0 * rk * math_tan_f64(k.chi0) + g;
+    $var: float64 i <- math_atan2_f64(dx, h + dy);
+    $var: float64 j <- math_atan2_f64(dx, g - dy) - i;
+    $var: float64 chi <- k.chi0 + 2.0 * math_atan_f64((dy - dx * math_tan_f64(j / 2.0)) / (2.0 * rk));
+    $var: float64 big_l <- j + 2.0 * i + p.lon0;
+    $var: float64 lon <- (big_l - p.lon0) / k.n + p.lon0;
+    $var: float64 psi <- 0.5 * math_ln_f64((1.0 + math_sin_f64(chi)) / (k.c * (1.0 - math_sin_f64(chi)))) / k.n;
+    $var: float64 lat <- 2.0 * math_atan_f64(math_exp_f64(psi)) - GEO_PI / 2.0;
+    $var: uint64 it <- 0;
+    $while (it < 100) {
+        $var: float64 s <- math_sin_f64(lat);
+        $var: float64 psi_i <- math_ln_f64(math_tan_f64(lat / 2.0 + GEO_PI / 4.0) * _geo_pe(el, lat));
+        $var: float64 nl <- lat - (psi_i - psi) * math_cos_f64(lat) * (1.0 - el.e2 * s * s) / (1.0 - el.e2);
+        $var: float64 d <- nl - lat;
+        lat <- nl;
+        $if (d < 1.0e-15 && d > 0.0 - 1.0e-15) { $break; }
+        it <- it + 1;
+    }
+    $ret _geo_xy(lat, lon);
+}
+
+# ---------------------------------------------------------------- Polar Stereographic
+$fn: _geo_polar_t(el: &GeoEllipsoid, north: bool, lat: float64) -> float64 {
+    $var: float64 pe <- _geo_pe(el, lat);       # [(1 - e sin)/(1 + e sin)]^(e/2)
+    $if (north) { $ret math_tan_f64(GEO_PI / 4.0 - lat / 2.0) / pe; }
+    $ret math_tan_f64(GEO_PI / 4.0 + lat / 2.0) * pe;
+}
+$fn: _geo_polar_c(el: &GeoEllipsoid) -> float64 {
+    $ret sqrt(math_pow_f64(1.0 + el.e, 1.0 + el.e) * math_pow_f64(1.0 - el.e, 1.0 - el.e));
+}
+# variant B: the scale factor at the pole from the standard parallel
+$fn: geo_polar_k0(el: &GeoEllipsoid, lat_f: float64) -> float64 {
+    $var: bool north <- lat_f > 0.0;
+    $var: float64 tf <- _geo_polar_t(el, north, lat_f);
+    $ret _geo_m(el, lat_f) * _geo_polar_c(el) / (2.0 * tf);
+}
+# variant A: lat0 only selects the hemisphere (positive: north pole); lon0, k0, fe, fn
+$fn: geo_polar_forward(el: &GeoEllipsoid, p: &GeoParams, lat: float64, lon: float64) -> GeoXY {
+    $var: bool north <- p.lat0 > 0.0;
+    $var: float64 t <- _geo_polar_t(el, north, lat);
+    $var: float64 rho <- 2.0 * el.a * p.k0 * t / _geo_polar_c(el);
+    $var: float64 dl <- lon - p.lon0;
+    $if (north) { $ret _geo_xy(p.fe + rho * math_sin_f64(dl), p.fn - rho * math_cos_f64(dl)); }
+    $ret _geo_xy(p.fe + rho * math_sin_f64(dl), p.fn + rho * math_cos_f64(dl));
+}
+$fn: geo_polar_inverse(el: &GeoEllipsoid, p: &GeoParams, e: float64, n: float64) -> GeoXY {
+    $var: bool north <- p.lat0 > 0.0;
+    $var: float64 dx <- e - p.fe;
+    $var: float64 dy <- n - p.fn;
+    $var: float64 rho <- sqrt(dx * dx + dy * dy);
+    $var: float64 t <- rho * _geo_polar_c(el) / (2.0 * el.a * p.k0);
+    $var: float64 chi <- 2.0 * math_atan_f64(t) - GEO_PI / 2.0;
+    $var: float64 lon <- p.lon0;
+    $if (north) {
+        chi <- GEO_PI / 2.0 - 2.0 * math_atan_f64(t);
+        $if (dx != 0.0 || dy != 0.0) { lon <- p.lon0 + math_atan2_f64(dx, 0.0 - dy); }
+    } $elif (dx != 0.0 || dy != 0.0) { lon <- p.lon0 + math_atan2_f64(dx, dy); }
+    $ret _geo_xy(_geo_lat_from_chi(el, chi), lon);
+}
+
+# ---------------------------------------------------------------- Lambert Azimuthal Equal Area
+$struct: _GeoLaea {
+    float64 qp;
+    float64 rq;
+    float64 beta0;
+    float64 d;
+}
+$fn: _geo_laea_consts(el: &GeoEllipsoid, p: &GeoParams) -> _GeoLaea {
+    $var: float64 qp <- _geo_q(el, GEO_PI / 2.0);
+    $var: float64 rq <- el.a * sqrt(qp / 2.0);
+    $var: float64 q0 <- _geo_q(el, p.lat0);
+    $var: float64 beta0 <- math_asin_f64(q0 / qp);
+    $var: float64 d <- el.a * _geo_m(el, p.lat0) / (rq * math_cos_f64(beta0));
+    $ret _GeoLaea { qp: qp, rq: rq, beta0: beta0, d: d };
+}
+$fn: _geo_is_pole(lat0: float64) -> bool { $ret lat0 > GEO_PI / 2.0 - 1.0e-9 || lat0 < 0.0 - GEO_PI / 2.0 + 1.0e-9; }
+# lat0, lon0, fe, fn (an origin at a pole selects the polar aspect)
+$fn: geo_laea_forward(el: &GeoEllipsoid, p: &GeoParams, lat: float64, lon: float64) -> GeoXY {
+    $var: _GeoLaea k <- _geo_laea_consts(el, p);
+    $var: float64 q <- _geo_q(el, lat);
+    $var: float64 dl <- lon - p.lon0;
+    $if (_geo_is_pole(p.lat0)) {
+        $if (p.lat0 > 0.0) {
+            $var: float64 rho <- el.a * sqrt(k.qp - q);
+            $ret _geo_xy(p.fe + rho * math_sin_f64(dl), p.fn - rho * math_cos_f64(dl));
+        }
+        $var: float64 rho <- el.a * sqrt(k.qp + q);
+        $ret _geo_xy(p.fe + rho * math_sin_f64(dl), p.fn + rho * math_cos_f64(dl));
+    }
+    $var: float64 beta <- math_asin_f64(q / k.qp);
+    $var: float64 b <- k.rq * sqrt(2.0 / (1.0 + math_sin_f64(k.beta0) * math_sin_f64(beta) + math_cos_f64(k.beta0) * math_cos_f64(beta) * math_cos_f64(dl)));
+    $ret _geo_xy(p.fe + (b * k.d) * (math_cos_f64(beta) * math_sin_f64(dl)),
+        p.fn + (b / k.d) * (math_cos_f64(k.beta0) * math_sin_f64(beta) - math_sin_f64(k.beta0) * math_cos_f64(beta) * math_cos_f64(dl)));
+}
+$fn: geo_laea_inverse(el: &GeoEllipsoid, p: &GeoParams, e: float64, n: float64) -> GeoXY {
+    $var: _GeoLaea k <- _geo_laea_consts(el, p);
+    $var: float64 dx <- e - p.fe;
+    $var: float64 dy <- n - p.fn;
+    $if (_geo_is_pole(p.lat0)) {
+        $var: float64 rho <- sqrt(dx * dx + dy * dy);
+        $var: float64 s <- 1.0 - rho * rho / (el.a * el.a * (1.0 - ((1.0 - el.e2) / (2.0 * el.e)) * math_ln_f64((1.0 - el.e) / (1.0 + el.e))));
+        $if (s > 1.0) { s <- 1.0; }
+        $if (s < -1.0) { s <- -1.0; }
+        $var: float64 beta <- math_asin_f64(s);
+        $var: float64 lon <- p.lon0;
+        $if (p.lat0 > 0.0) { $if (dx != 0.0 || dy != 0.0) { lon <- p.lon0 + math_atan2_f64(dx, 0.0 - dy); } }
+        $else {
+            beta <- 0.0 - beta;
+            $if (dx != 0.0 || dy != 0.0) { lon <- p.lon0 + math_atan2_f64(dx, dy); }
+        }
+        $if (p.lat0 > 0.0) { } 
+        $ret _geo_xy(_geo_lat_from_beta(el, beta), lon);
+    }
+    $var: float64 rho <- sqrt((dx / k.d) * (dx / k.d) + (k.d * dy) * (k.d * dy));
+    $if (rho == 0.0) { $ret _geo_xy(p.lat0, p.lon0); }
+    $var: float64 c <- 2.0 * math_asin_f64(rho / (2.0 * k.rq));
+    $var: float64 beta <- math_asin_f64(math_cos_f64(c) * math_sin_f64(k.beta0) + (k.d * dy * math_sin_f64(c) * math_cos_f64(k.beta0)) / rho);
+    $var: float64 lon <- p.lon0 + math_atan2_f64(dx * math_sin_f64(c), k.d * rho * math_cos_f64(k.beta0) * math_cos_f64(c) - k.d * k.d * dy * math_sin_f64(k.beta0) * math_sin_f64(c));
+    $ret _geo_xy(_geo_lat_from_beta(el, beta), lon);
+}
+
+# ---------------------------------------------------------------- geocentric
+$struct: GeoXYZ {
+    float64 x;
+    float64 y;
+    float64 z;
+}
+$fn: geo_to_geocentric(el: &GeoEllipsoid, lat: float64, lon: float64, h: float64) -> GeoXYZ {
+    $var: float64 s <- math_sin_f64(lat);
+    $var: float64 nu <- el.a / sqrt(1.0 - el.e2 * s * s);
+    $ret GeoXYZ { x: (nu + h) * math_cos_f64(lat) * math_cos_f64(lon), y: (nu + h) * math_cos_f64(lat) * math_sin_f64(lon), z: ((1.0 - el.e2) * nu + h) * s };
+}
+# returns latitude in x, longitude in y and the ellipsoidal height in z
+$fn: geo_from_geocentric(el: &GeoEllipsoid, x: float64, y: float64, z: float64) -> GeoXYZ {
+    $var: float64 eps <- el.e2 / (1.0 - el.e2);
+    $var: float64 pp <- sqrt(x * x + y * y);
+    $var: float64 q <- math_atan2_f64(z * el.a, pp * el.b);
+    $var: float64 sq <- math_sin_f64(q);
+    $var: float64 cq <- math_cos_f64(q);
+    $var: float64 lat <- math_atan2_f64(z + eps * el.b * sq * sq * sq, pp - el.e2 * el.a * cq * cq * cq);
+    $var: float64 s <- math_sin_f64(lat);
+    $var: float64 nu <- el.a / sqrt(1.0 - el.e2 * s * s);
+    $ret GeoXYZ { x: lat, y: math_atan2_f64(y, x), z: pp / math_cos_f64(lat) - nu };
+}
+
+# ---------------------------------------------------------------- geodesics
+# great circle distance on a sphere of radius r
+$fn: geo_haversine(r: float64, lat1: float64, lon1: float64, lat2: float64, lon2: float64) -> float64 {
+    $var: float64 sa <- math_sin_f64((lat2 - lat1) / 2.0);
+    $var: float64 sb <- math_sin_f64((lon2 - lon1) / 2.0);
+    $var: float64 h <- sa * sa + math_cos_f64(lat1) * math_cos_f64(lat2) * sb * sb;
+    $if (h > 1.0) { h <- 1.0; }
+    $ret 2.0 * r * math_asin_f64(sqrt(h));
+}
+$struct: GeoGeodesic {
+    float64 distance;
+    float64 azimuth1;          # forward azimuth at the first point
+    float64 azimuth2;          # forward azimuth at the second point
+    bool ok;
+}
+$fn: geo_vincenty_inverse(el: &GeoEllipsoid, lat1: float64, lon1: float64, lat2: float64, lon2: float64) -> GeoGeodesic {
+    $var: float64 f <- el.f;
+    $var: float64 l <- lon2 - lon1;
+    $var: float64 u1 <- math_atan_f64((1.0 - f) * math_tan_f64(lat1));
+    $var: float64 u2 <- math_atan_f64((1.0 - f) * math_tan_f64(lat2));
+    $var: float64 su1 <- math_sin_f64(u1);
+    $var: float64 cu1 <- math_cos_f64(u1);
+    $var: float64 su2 <- math_sin_f64(u2);
+    $var: float64 cu2 <- math_cos_f64(u2);
+    $var: float64 lam <- l;
+    $var: float64 ss <- 0.0;
+    $var: float64 cs <- 0.0;
+    $var: float64 sigma <- 0.0;
+    $var: float64 ca2 <- 0.0;
+    $var: float64 c2sm <- 0.0;
+    $var: float64 sl <- 0.0;
+    $var: float64 cl <- 0.0;
+    $var: uint64 it <- 0;
+    $var: bool conv <- false;
+    $while (it < 200) {
+        sl <- math_sin_f64(lam);
+        cl <- math_cos_f64(lam);
+        $var: float64 t1 <- cu2 * sl;
+        $var: float64 t2 <- cu1 * su2 - su1 * cu2 * cl;
+        ss <- sqrt(t1 * t1 + t2 * t2);
+        $if (ss == 0.0) { $ret GeoGeodesic { distance: 0.0, azimuth1: 0.0, azimuth2: 0.0, ok: true }; }
+        cs <- su1 * su2 + cu1 * cu2 * cl;
+        sigma <- math_atan2_f64(ss, cs);
+        $var: float64 sa <- cu1 * cu2 * sl / ss;
+        ca2 <- 1.0 - sa * sa;
+        c2sm <- 0.0;
+        $if (ca2 != 0.0) { c2sm <- cs - 2.0 * su1 * su2 / ca2; }
+        $var: float64 c <- f / 16.0 * ca2 * (4.0 + f * (4.0 - 3.0 * ca2));
+        $var: float64 prev <- lam;
+        lam <- l + (1.0 - c) * f * sa * (sigma + c * ss * (c2sm + c * cs * (0.0 - 1.0 + 2.0 * c2sm * c2sm)));
+        $var: float64 dd <- lam - prev;
+        $if (dd < 1.0e-12 && dd > 0.0 - 1.0e-12) { conv <- true; $break; }
+        it <- it + 1;
+    }
+    $if (!conv) { $ret GeoGeodesic { distance: 0.0, azimuth1: 0.0, azimuth2: 0.0, ok: false }; }
+    $var: float64 usq <- ca2 * (el.a * el.a - el.b * el.b) / (el.b * el.b);
+    $var: float64 ka <- 1.0 + usq / 16384.0 * (4096.0 + usq * (0.0 - 768.0 + usq * (320.0 - 175.0 * usq)));
+    $var: float64 kb <- usq / 1024.0 * (256.0 + usq * (0.0 - 128.0 + usq * (74.0 - 47.0 * usq)));
+    $var: float64 dsig <- kb * ss * (c2sm + kb / 4.0 * (cs * (0.0 - 1.0 + 2.0 * c2sm * c2sm) - kb / 6.0 * c2sm * (0.0 - 3.0 + 4.0 * ss * ss) * (0.0 - 3.0 + 4.0 * c2sm * c2sm)));
+    $var: float64 s <- el.b * ka * (sigma - dsig);
+    $var: float64 a1 <- math_atan2_f64(cu2 * sl, cu1 * su2 - su1 * cu2 * cl);
+    $var: float64 a2 <- math_atan2_f64(cu1 * sl, 0.0 - su1 * cu2 + cu1 * su2 * cl);
+    $ret GeoGeodesic { distance: s, azimuth1: a1, azimuth2: a2, ok: true };
+}
+# the point at the given distance along the forward azimuth from (lat1, lon1): latitude in x, longitude in y, final azimuth in z
+$fn: geo_vincenty_direct(el: &GeoEllipsoid, lat1: float64, lon1: float64, az1: float64, s: float64) -> GeoXYZ {
+    $var: float64 f <- el.f;
+    $var: float64 sa1 <- math_sin_f64(az1);
+    $var: float64 ca1 <- math_cos_f64(az1);
+    $var: float64 tu1 <- (1.0 - f) * math_tan_f64(lat1);
+    $var: float64 cu1 <- 1.0 / sqrt(1.0 + tu1 * tu1);
+    $var: float64 su1 <- tu1 * cu1;
+    $var: float64 sig1 <- math_atan2_f64(tu1, ca1);
+    $var: float64 sa <- cu1 * sa1;
+    $var: float64 ca2 <- 1.0 - sa * sa;
+    $var: float64 usq <- ca2 * (el.a * el.a - el.b * el.b) / (el.b * el.b);
+    $var: float64 ka <- 1.0 + usq / 16384.0 * (4096.0 + usq * (0.0 - 768.0 + usq * (320.0 - 175.0 * usq)));
+    $var: float64 kb <- usq / 1024.0 * (256.0 + usq * (0.0 - 128.0 + usq * (74.0 - 47.0 * usq)));
+    $var: float64 sigma <- s / (el.b * ka);
+    $var: float64 c2sm <- 0.0;
+    $var: float64 ss <- 0.0;
+    $var: float64 cs <- 0.0;
+    $var: uint64 it <- 0;
+    $while (it < 200) {
+        c2sm <- math_cos_f64(2.0 * sig1 + sigma);
+        ss <- math_sin_f64(sigma);
+        cs <- math_cos_f64(sigma);
+        $var: float64 dsig <- kb * ss * (c2sm + kb / 4.0 * (cs * (0.0 - 1.0 + 2.0 * c2sm * c2sm) - kb / 6.0 * c2sm * (0.0 - 3.0 + 4.0 * ss * ss) * (0.0 - 3.0 + 4.0 * c2sm * c2sm)));
+        $var: float64 prev <- sigma;
+        sigma <- s / (el.b * ka) + dsig;
+        $var: float64 dd <- sigma - prev;
+        $if (dd < 1.0e-13 && dd > 0.0 - 1.0e-13) { $break; }
+        it <- it + 1;
+    }
+    c2sm <- math_cos_f64(2.0 * sig1 + sigma);
+    ss <- math_sin_f64(sigma);
+    cs <- math_cos_f64(sigma);
+    $var: float64 tmp <- su1 * ss - cu1 * cs * ca1;
+    $var: float64 lat2 <- math_atan2_f64(su1 * cs + cu1 * ss * ca1, (1.0 - f) * sqrt(sa * sa + tmp * tmp));
+    $var: float64 lam <- math_atan2_f64(ss * sa1, cu1 * cs - su1 * ss * ca1);
+    $var: float64 c <- f / 16.0 * ca2 * (4.0 + f * (4.0 - 3.0 * ca2));
+    $var: float64 l <- lam - (1.0 - c) * f * sa * (sigma + c * ss * (c2sm + c * cs * (0.0 - 1.0 + 2.0 * c2sm * c2sm)));
+    $var: float64 az2 <- math_atan2_f64(sa, 0.0 - tmp);
+    $ret GeoXYZ { x: lat2, y: lon1 + l, z: az2 };
+}
+$export: $all;
