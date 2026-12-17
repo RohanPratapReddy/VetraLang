@@ -144,11 +144,11 @@ $fn:"os_sys_page_size"() -> uint64 {
     $var: int64 fd <- 0;
     $while (i < text.len) { path[i] <- text[i]; i += 1; }
     path[i] <- 0;
-    fd <- $sys_call(2, &path[0], 0x80000, 0);
+    fd <- $sys_open(&path[0], 0x80000, 0);
     $if (fd < 0) { $ret 0; }
-    $while ($sys_call(0, fd, &entry[0], 16) == 16 && entry[0] != 0) {
+    $while ($sys_read(fd, &entry[0], 16) == 16 && entry[0] != 0) {
         $if (entry[0] == 6) { size <- entry[1]; $break; }
     }
-    $sys_call(3, fd);
+    $sys_close(fd);
     $ret size;
 }
