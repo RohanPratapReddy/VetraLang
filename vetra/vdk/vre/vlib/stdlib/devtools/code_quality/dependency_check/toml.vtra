@@ -1,0 +1,227 @@
+$lang: 6;
+# dependency_check_toml.vtra : the reader of pyproject.toml for dependency_check (TOML 1.0: tables, arrays of tables, dotted keys, inline tables, arrays, basic, literal
+# and multi line strings; other values (numbers, booleans, dates) are kept as their source text with kind DCT_RAW).
+#   dependency_check_toml_parse(text, &doc) -> int64      0 or ERR_DEPENDENCY_CHECK_MANIFEST_ERROR
+#   dependency_check_toml_get(&doc, table, key) -> uint64  node of the key in a table node (DCT_NONE when absent); node 0 is the root table
+$import: ./errors;
+
+$const: uint8 DCT_TABLE <- 0;
+$const: uint8 DCT_ARRAY <- 1;
+$const: uint8 DCT_STR <- 2;
+$const: uint8 DCT_RAW <- 3;
+$const: uint64 DCT_NONE <- 18446744073709551615;
+
+$struct: DcToml { $list[uint8] kind; $list[$list[uint8]] text; $list[$list[uint64]] kids; $list[$list[$list[uint8]]] keys; $list[uint8] src; uint64 pos; bool bad; }
+
+$fn: _dt_new(d: &mut DcToml, k: uint8) -> uint64 { d.kind.push(k); d.text.push([]); d.kids.push([]); d.keys.push([]); $ret d.kind.len() as uint64 - 1; }
+$fn: dependency_check_toml_get(d: &DcToml, t: uint64, key: &$list[uint8]) -> uint64 {
+    $if (t == DCT_NONE || d.kind[t] != DCT_TABLE) { $ret DCT_NONE; }
+    $var: uint64 i <- 0;
+    $while (i < d.keys[t].len() as uint64) {
+        $var: bool same <- d.keys[t][i].len() == key.len();
+        $var: uint64 k <- 0;
+        $while (same && k < key.len() as uint64) { $if (d.keys[t][i][k] != (*key)[k]) { same <- false; } k <- k + 1; }
+        $if (same) { $ret d.kids[t][i]; }
+        i <- i + 1;
+    }
+    $ret DCT_NONE;
+}
+$fn: _dt_set(d: &mut DcToml, t: uint64, key: &$list[uint8], v: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < d.keys[t].len() as uint64) {
+        $var: bool same <- d.keys[t][i].len() == key.len();
+        $var: uint64 k <- 0;
+        $while (same && k < key.len() as uint64) { $if (d.keys[t][i][k] != (*key)[k]) { same <- false; } k <- k + 1; }
+        $if (same) { d.kids[t][i] <- v; $ret; }
+        i <- i + 1;
+    }
+    d.keys[t].push(_dt_copy(key));
+    d.kids[t].push(v);
+}
+$fn: _dt_copy(t: &$list[uint8]) -> $list[uint8] { $var: $list[uint8] o <- []; $var: uint64 i <- 0; $while (i < t.len() as uint64) { o.push((*t)[i]); i <- i + 1; } $ret o; }
+$fn: _dt_peek(d: &DcToml) -> uint8 { $if (d.pos >= d.src.len() as uint64) { $ret 0; } $ret d.src[d.pos]; }
+$fn: _dt_ws(d: &mut DcToml) -> void { $while (d.pos < d.src.len() as uint64 && (d.src[d.pos] == 32 || d.src[d.pos] == 9)) { d.pos <- d.pos + 1; } }
+# whitespace, line ends and comments
+$fn: _dt_skip(d: &mut DcToml) -> void {
+    $while (d.pos < d.src.len() as uint64) {
+        $var: uint8 c <- d.src[d.pos];
+        $if (c == 32 || c == 9 || c == 10 || c == 13) { d.pos <- d.pos + 1; }
+        $elif (c == '#') { $while (d.pos < d.src.len() as uint64 && d.src[d.pos] != 10) { d.pos <- d.pos + 1; } }
+        $else { $break; }
+    }
+}
+$fn: _dt_utf8(o: &mut $list[uint8], cp: uint64) -> void {
+    $if (cp < 128) { o.push(cp as uint8); }
+    $elif (cp < 2048) { o.push((192 + cp // 64) as uint8); o.push((128 + cp % 64) as uint8); }
+    $elif (cp < 65536) { o.push((224 + cp // 4096) as uint8); o.push((128 + (cp // 64) % 64) as uint8); o.push((128 + cp % 64) as uint8); }
+    $else { o.push((240 + cp // 262144) as uint8); o.push((128 + (cp // 4096) % 64) as uint8); o.push((128 + (cp // 64) % 64) as uint8); o.push((128 + cp % 64) as uint8); }
+}
+$fn: _dt_hex(d: &mut DcToml, n: uint64) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint8 c <- _dt_peek(d);
+        $var: uint64 h <- 99;
+        $if (c >= 48 && c <= 57) { h <- (c - 48) as uint64; } $elif (c >= 97 && c <= 102) { h <- (c - 87) as uint64; } $elif (c >= 65 && c <= 70) { h <- (c - 55) as uint64; }
+        $if (h == 99) { d.bad <- true; $ret 0; }
+        v <- v * 16 + h;
+        d.pos <- d.pos + 1;
+        i <- i + 1;
+    }
+    $ret v;
+}
+$fn: _dt_str(d: &mut DcToml, out: &mut $list[uint8]) -> void {
+    $var: uint8 q <- d.src[d.pos];
+    $var: bool multi <- d.pos + 2 < d.src.len() as uint64 && d.src[d.pos + 1] == q && d.src[d.pos + 2] == q;
+    $if (multi) { d.pos <- d.pos + 3; $if (_dt_peek(d) == 13) { d.pos <- d.pos + 1; } $if (_dt_peek(d) == 10) { d.pos <- d.pos + 1; } } $else { d.pos <- d.pos + 1; }
+    $while (!d.bad) {
+        $if (d.pos >= d.src.len() as uint64) { d.bad <- true; $ret; }
+        $var: uint8 c <- d.src[d.pos];
+        $if (c == q) {
+            $if (!multi) { d.pos <- d.pos + 1; $ret; }
+            $if (d.pos + 2 < d.src.len() as uint64 && d.src[d.pos + 1] == q && d.src[d.pos + 2] == q) {
+                d.pos <- d.pos + 3;
+                $while (_dt_peek(d) == q) { out.push(q); d.pos <- d.pos + 1; }
+                $ret;
+            }
+            out.push(c); d.pos <- d.pos + 1;
+        } $elif (c == 10 && !multi) { d.bad <- true; $ret; }
+        $elif (c == 92 && q == '"') {
+            d.pos <- d.pos + 1;
+            $var: uint8 e <- _dt_peek(d);
+            d.pos <- d.pos + 1;
+            $if (e == 'n') { out.push(10); } $elif (e == 't') { out.push(9); } $elif (e == 'r') { out.push(13); } $elif (e == 'b') { out.push(8); } $elif (e == 'f') { out.push(12); }
+            $elif (e == '"') { out.push(34); } $elif (e == 92) { out.push(92); }
+            $elif (e == 'u') { _dt_utf8(out, _dt_hex(d, 4)); } $elif (e == 'U') { _dt_utf8(out, _dt_hex(d, 8)); }
+            $elif (multi && (e == 10 || e == 13 || e == 32 || e == 9)) {
+                $while (d.pos < d.src.len() as uint64 && (d.src[d.pos] == 10 || d.src[d.pos] == 13 || d.src[d.pos] == 32 || d.src[d.pos] == 9)) { d.pos <- d.pos + 1; }
+            }
+            $else { d.bad <- true; }
+        } $else { out.push(c); d.pos <- d.pos + 1; }
+    }
+}
+$fn: _dt_value(d: &mut DcToml) -> uint64 {
+    $var: uint8 c <- _dt_peek(d);
+    $if (c == '"' || c == 39) { $var: uint64 n <- _dt_new(d, DCT_STR); $var: $list[uint8] s <- []; _dt_str(d, &mut s); d.text[n] <- s; $ret n; }
+    $if (c == '[') {
+        d.pos <- d.pos + 1;
+        $var: uint64 a <- _dt_new(d, DCT_ARRAY);
+        $while (!d.bad) {
+            _dt_skip(d);
+            $if (_dt_peek(d) == ']') { d.pos <- d.pos + 1; $ret a; }
+            $if (d.pos >= d.src.len() as uint64) { d.bad <- true; $ret a; }
+            $var: uint64 v <- _dt_value(d);
+            d.kids[a].push(v);
+            _dt_skip(d);
+            $if (_dt_peek(d) == ',') { d.pos <- d.pos + 1; } $elif (_dt_peek(d) != ']') { d.bad <- true; }
+        }
+        $ret a;
+    }
+    $if (c == '{') {
+        d.pos <- d.pos + 1;
+        $var: uint64 t <- _dt_new(d, DCT_TABLE);
+        $while (!d.bad) {
+            _dt_skip(d);
+            $if (_dt_peek(d) == '}') { d.pos <- d.pos + 1; $ret t; }
+            _dt_keyval(d, t);
+            _dt_skip(d);
+            $if (_dt_peek(d) == ',') { d.pos <- d.pos + 1; } $elif (_dt_peek(d) != '}') { d.bad <- true; }
+        }
+        $ret t;
+    }
+    $var: uint64 r <- _dt_new(d, DCT_RAW);
+    $var: $list[uint8] s2 <- [];
+    $while (d.pos < d.src.len() as uint64 && d.src[d.pos] != ',' && d.src[d.pos] != ']' && d.src[d.pos] != '}' && d.src[d.pos] != '#' && d.src[d.pos] != 10 && d.src[d.pos] != 13) { s2.push(d.src[d.pos]); d.pos <- d.pos + 1; }
+    $while (s2.len() > 0 && (s2[s2.len() as uint64 - 1] == 32 || s2[s2.len() as uint64 - 1] == 9)) { s2.pop(); }
+    $if (s2.len() == 0) { d.bad <- true; }
+    d.text[r] <- s2;
+    $ret r;
+}
+# one key of a (dotted) key path: bare, "basic" or 'literal'
+$fn: _dt_key(d: &mut DcToml, out: &mut $list[uint8]) -> void {
+    $var: uint8 c <- _dt_peek(d);
+    $if (c == '"' || c == 39) { _dt_str(d, out); $ret; }
+    $var: uint64 n <- 0;
+    $while (d.pos < d.src.len() as uint64 && ((d.src[d.pos] >= 48 && d.src[d.pos] <= 57) || (d.src[d.pos] >= 65 && d.src[d.pos] <= 90) || (d.src[d.pos] >= 97 && d.src[d.pos] <= 122) || d.src[d.pos] == 95 || d.src[d.pos] == 45)) { out.push(d.src[d.pos]); d.pos <- d.pos + 1; n <- n + 1; }
+    $if (n == 0) { d.bad <- true; }
+}
+$fn: _dt_path(d: &mut DcToml, parts: &mut $list[$list[uint8]]) -> void {
+    $while (!d.bad) {
+        _dt_ws(d);
+        $var: $list[uint8] k <- [];
+        _dt_key(d, &mut k);
+        parts.push(k);
+        _dt_ws(d);
+        $if (_dt_peek(d) == '.') { d.pos <- d.pos + 1; } $else { $ret; }
+    }
+}
+# the table reached by the parts below t (created on the way; an array continues with its last table)
+$fn: _dt_descend(d: &mut DcToml, t: uint64, parts: &$list[$list[uint8]], upto: uint64) -> uint64 {
+    $var: uint64 cur <- t;
+    $var: uint64 i <- 0;
+    $while (i < upto) {
+        $var: uint64 nx <- dependency_check_toml_get(d, cur, &(*parts)[i]);
+        $if (nx == DCT_NONE) { nx <- _dt_new(d, DCT_TABLE); _dt_set(d, cur, &(*parts)[i], nx); }
+        $if (d.kind[nx] == DCT_ARRAY) {
+            $if (d.kids[nx].len() == 0) { d.bad <- true; $ret cur; }
+            nx <- d.kids[nx][d.kids[nx].len() as uint64 - 1];
+        }
+        $if (d.kind[nx] != DCT_TABLE) { d.bad <- true; $ret cur; }
+        cur <- nx;
+        i <- i + 1;
+    }
+    $ret cur;
+}
+$fn: _dt_keyval(d: &mut DcToml, t: uint64) -> void {
+    $var: $list[$list[uint8]] parts <- [];
+    _dt_path(d, &mut parts);
+    _dt_ws(d);
+    $if (d.bad || _dt_peek(d) != '=') { d.bad <- true; $ret; }
+    d.pos <- d.pos + 1;
+    _dt_ws(d);
+    $var: uint64 holder <- _dt_descend(d, t, &parts, parts.len() as uint64 - 1);
+    $var: uint64 v <- _dt_value(d);
+    $if (!d.bad) { _dt_set(d, holder, &parts[parts.len() as uint64 - 1], v); }
+}
+$fn: dependency_check_toml_parse(text: &$list[uint8], d: &mut DcToml) -> int64 {
+    d.kind <- []; d.text <- []; d.kids <- []; d.keys <- []; d.src <- _dt_copy(text); d.pos <- 0; d.bad <- false;
+    $var: uint64 root <- _dt_new(d, DCT_TABLE);
+    $var: uint64 cur <- root;
+    $while (!d.bad) {
+        _dt_skip(d);
+        $if (d.pos >= d.src.len() as uint64) { $break; }
+        $if (d.src[d.pos] == '[') {
+            $var: bool arr <- d.pos + 1 < d.src.len() as uint64 && d.src[d.pos + 1] == '[';
+            $if (arr) { d.pos <- d.pos + 2; } $else { d.pos <- d.pos + 1; }
+            $var: $list[$list[uint8]] parts <- [];
+            _dt_path(d, &mut parts);
+            _dt_ws(d);
+            $if (_dt_peek(d) != ']') { d.bad <- true; $break; }
+            d.pos <- d.pos + 1;
+            $if (arr) { $if (_dt_peek(d) != ']') { d.bad <- true; $break; } d.pos <- d.pos + 1; }
+            $var: uint64 holder <- _dt_descend(d, root, &parts, parts.len() as uint64 - 1);
+            $if (d.bad) { $break; }
+            $var: $list[uint8] last <- parts[parts.len() as uint64 - 1];
+            $var: uint64 ex <- dependency_check_toml_get(d, holder, &last);
+            $if (arr) {
+                $if (ex == DCT_NONE) { ex <- _dt_new(d, DCT_ARRAY); _dt_set(d, holder, &last, ex); }
+                $if (d.kind[ex] != DCT_ARRAY) { d.bad <- true; $break; }
+                cur <- _dt_new(d, DCT_TABLE);
+                d.kids[ex].push(cur);
+            } $else {
+                $if (ex == DCT_NONE) { ex <- _dt_new(d, DCT_TABLE); _dt_set(d, holder, &last, ex); }
+                $if (d.kind[ex] == DCT_ARRAY && d.kids[ex].len() > 0) { ex <- d.kids[ex][d.kids[ex].len() as uint64 - 1]; }
+                $if (d.kind[ex] != DCT_TABLE) { d.bad <- true; $break; }
+                cur <- ex;
+            }
+        } $else {
+            _dt_keyval(d, cur);
+        }
+        $if (d.bad) { $break; }
+        _dt_ws(d);
+        $if (d.pos < d.src.len() as uint64 && d.src[d.pos] == '#') { $while (d.pos < d.src.len() as uint64 && d.src[d.pos] != 10) { d.pos <- d.pos + 1; } }
+        $if (d.pos < d.src.len() as uint64 && d.src[d.pos] != 10 && d.src[d.pos] != 13) { d.bad <- true; }
+    }
+    $if (d.bad) { $ret ERR_DEPENDENCY_CHECK_MANIFEST_ERROR; }
+    $ret 0;
+}

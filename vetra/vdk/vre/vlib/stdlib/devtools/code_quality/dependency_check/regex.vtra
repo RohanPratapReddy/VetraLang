@@ -1,0 +1,245 @@
+$lang: 6;
+# dependency_check_regex.vtra : the regular expressions of the exclude options, matched like re.match (anchored at the start, any length after).
+#   Supported: literals, escapes (\. \\ \d \D \w \W \s \S \n \t), `.`, classes [a-z_] and [^...], groups (...) and (?:...), alternation |, the quantifiers * + ? and {n}, {n,}, {n,m},
+#   the anchors ^ and $. Matching is a state-set simulation (no back references, no look-around, no lazy quantifiers; a lazy mark `?` after a quantifier is read as greedy).
+#   dependency_check_re_compile(pattern, &re) -> int64 (ERR_DEPENDENCY_CHECK_BAD_RULE when malformed); dependency_check_re_match(&re, text) -> bool
+$import: ./errors;
+
+$struct: DcRe { $list[uint8] op; $list[uint64] x; $list[uint64] y; $list[$list[uint64]] classes; }
+$struct: DcReP { $list[uint8] pat; uint64 pos; bool bad; $list[uint8] nk; $list[uint64] na; $list[uint64] nb; $list[$list[uint64]] classes; }
+
+$fn: _rx_node(p: &mut DcReP, k: uint8, a: uint64, b: uint64) -> uint64 { p.nk.push(k); p.na.push(a); p.nb.push(b); $ret p.nk.len() as uint64 - 1; }
+$fn: _rx_class_of(p: &mut DcReP, c: uint8) -> uint64 {
+    # \d \w \s and negations as class rows [neg, lo, hi, ...]
+    $var: $list[uint64] row <- [];
+    $var: uint8 lc <- c;
+    $if (c >= 65 && c <= 90) { lc <- c + 32; }
+    $if (lc == 100) { row <- [0, 48, 57]; }
+    $elif (lc == 119) { row <- [0, 48, 57, 65, 90, 97, 122, 95, 95]; }
+    $else { row <- [0, 32, 32, 9, 13]; }
+    $if (c >= 65 && c <= 90) { row[0] <- 1; }
+    p.classes.push(row);
+    $ret p.classes.len() as uint64 - 1;
+}
+$fn: _rx_atom(p: &mut DcReP) -> uint64 {
+    $if (p.pos >= p.pat.len() as uint64) { p.bad <- true; $ret 0; }
+    $var: uint8 c <- p.pat[p.pos];
+    p.pos <- p.pos + 1;
+    $if (c == '(') {
+        $if (p.pos + 1 < p.pat.len() as uint64 && p.pat[p.pos] == '?' && p.pat[p.pos + 1] == ':') { p.pos <- p.pos + 2; }
+        $var: uint64 n <- _rx_alt(p);
+        $if (p.pos >= p.pat.len() as uint64 || p.pat[p.pos] != ')') { p.bad <- true; $ret 0; }
+        p.pos <- p.pos + 1;
+        $ret n;
+    }
+    $if (c == '.') { $ret _rx_node(p, 2, 0, 0); }
+    $if (c == '^') { $ret _rx_node(p, 9, 0, 0); }
+    $if (c == '$') { $ret _rx_node(p, 10, 0, 0); }
+    $if (c == '*' || c == '+' || c == '?' || c == ')' || c == '{') { p.bad <- true; $ret 0; }
+    $if (c == '[') {
+        $var: $list[uint64] row <- [0];
+        $if (p.pos < p.pat.len() as uint64 && p.pat[p.pos] == '^') { row[0] <- 1; p.pos <- p.pos + 1; }
+        $var: bool first <- true;
+        $while (p.pos < p.pat.len() as uint64 && (p.pat[p.pos] != ']' || first)) {
+            first <- false;
+            $var: uint64 lo <- p.pat[p.pos] as uint64;
+            p.pos <- p.pos + 1;
+            $if (lo == 92 && p.pos < p.pat.len() as uint64) {
+                $var: uint8 e <- p.pat[p.pos];
+                p.pos <- p.pos + 1;
+                $if (e == 'd' || e == 'w' || e == 's') {
+                    $var: uint64 ci <- _rx_class_of(p, e);
+                    $var: uint64 q <- 1;
+                    $while (q < p.classes[ci].len() as uint64) { row.push(p.classes[ci][q]); q <- q + 1; }
+                    $continue;
+                }
+                $if (e == 'n') { lo <- 10; } $elif (e == 't') { lo <- 9; } $else { lo <- e as uint64; }
+            }
+            $var: uint64 hi <- lo;
+            $if (p.pos + 1 < p.pat.len() as uint64 && p.pat[p.pos] == '-' && p.pat[p.pos + 1] != ']') {
+                hi <- p.pat[p.pos + 1] as uint64;
+                p.pos <- p.pos + 2;
+            }
+            row.push(lo); row.push(hi);
+        }
+        $if (p.pos >= p.pat.len() as uint64) { p.bad <- true; $ret 0; }
+        p.pos <- p.pos + 1;
+        p.classes.push(row);
+        $ret _rx_node(p, 3, p.classes.len() as uint64 - 1, 0);
+    }
+    $if (c == 92) {
+        $if (p.pos >= p.pat.len() as uint64) { p.bad <- true; $ret 0; }
+        $var: uint8 e <- p.pat[p.pos];
+        p.pos <- p.pos + 1;
+        $if (e == 'd' || e == 'D' || e == 'w' || e == 'W' || e == 's' || e == 'S') { $ret _rx_node(p, 3, _rx_class_of(p, e), 0); }
+        $if (e == 'n') { $ret _rx_node(p, 1, 10, 0); }
+        $if (e == 't') { $ret _rx_node(p, 1, 9, 0); }
+        $ret _rx_node(p, 1, e as uint64, 0);
+    }
+    $ret _rx_node(p, 1, c as uint64, 0);
+}
+$fn: _rx_num(p: &mut DcReP, out: &mut uint64) -> bool {
+    $var: uint64 v <- 0;
+    $var: bool any <- false;
+    $while (p.pos < p.pat.len() as uint64 && p.pat[p.pos] >= 48 && p.pat[p.pos] <= 57) { v <- v * 10 + (p.pat[p.pos] - 48) as uint64; p.pos <- p.pos + 1; any <- true; }
+    *out <- v;
+    $ret any;
+}
+# copies of node n (a repetition repeats the atom by building fresh nodes through the recorded subtree)
+$fn: _rx_clone(p: &mut DcReP, n: uint64) -> uint64 {
+    $var: uint8 k <- p.nk[n];
+    $if (k == 4 || k == 5) { $var: uint64 a <- _rx_clone(p, p.na[n]); $var: uint64 b <- _rx_clone(p, p.nb[n]); $ret _rx_node(p, k, a, b); }
+    $if (k == 6 || k == 7 || k == 8) { $var: uint64 a2 <- _rx_clone(p, p.na[n]); $ret _rx_node(p, k, a2, 0); }
+    $ret _rx_node(p, k, p.na[n], p.nb[n]);
+}
+$fn: _rx_piece(p: &mut DcReP) -> uint64 {
+    $var: uint64 a <- _rx_atom(p);
+    $while (!p.bad && p.pos < p.pat.len() as uint64) {
+        $var: uint8 q <- p.pat[p.pos];
+        $if (q == '*') { p.pos <- p.pos + 1; a <- _rx_node(p, 6, a, 0); }
+        $elif (q == '+') { p.pos <- p.pos + 1; a <- _rx_node(p, 7, a, 0); }
+        $elif (q == '?') { p.pos <- p.pos + 1; a <- _rx_node(p, 8, a, 0); }
+        $elif (q == '{') {
+            p.pos <- p.pos + 1;
+            $var: uint64 lo <- 0;
+            $var: uint64 hi <- 0;
+            $var: bool open <- false;
+            $if (!_rx_num(p, &mut lo)) { p.bad <- true; $ret 0; }
+            hi <- lo;
+            $if (p.pos < p.pat.len() as uint64 && p.pat[p.pos] == ',') {
+                p.pos <- p.pos + 1;
+                $if (!_rx_num(p, &mut hi)) { open <- true; }
+            }
+            $if (p.pos >= p.pat.len() as uint64 || p.pat[p.pos] != '}' || (!open && hi < lo) || lo > 64 || hi > 64) { p.bad <- true; $ret 0; }
+            p.pos <- p.pos + 1;
+            $var: uint64 res <- _rx_node(p, 11, 0, 0);
+            $var: uint64 i <- 0;
+            $while (i < lo) { res <- _rx_node(p, 4, res, _rx_clone(p, a)); i <- i + 1; }
+            $if (open) { res <- _rx_node(p, 4, res, _rx_node(p, 6, _rx_clone(p, a), 0)); }
+            $else { i <- lo; $while (i < hi) { res <- _rx_node(p, 4, res, _rx_node(p, 8, _rx_clone(p, a), 0)); i <- i + 1; } }
+            a <- res;
+        }
+        $else { $break; }
+        $if (p.pos < p.pat.len() as uint64 && p.pat[p.pos] == '?' && p.nk[a] >= 6 && p.nk[a] <= 8) { p.pos <- p.pos + 1; }
+    }
+    $ret a;
+}
+$fn: _rx_seq(p: &mut DcReP) -> uint64 {
+    $var: uint64 n <- _rx_node(p, 11, 0, 0);
+    $while (!p.bad && p.pos < p.pat.len() as uint64 && p.pat[p.pos] != '|' && p.pat[p.pos] != ')') {
+        $var: uint64 piece <- _rx_piece(p);
+        n <- _rx_node(p, 4, n, piece);
+    }
+    $ret n;
+}
+$fn: _rx_alt(p: &mut DcReP) -> uint64 {
+    $var: uint64 n <- _rx_seq(p);
+    $while (!p.bad && p.pos < p.pat.len() as uint64 && p.pat[p.pos] == '|') {
+        p.pos <- p.pos + 1;
+        $var: uint64 m <- _rx_seq(p);
+        n <- _rx_node(p, 5, n, m);
+    }
+    $ret n;
+}
+# code generation: ops 1 char, 2 any, 3 class, 4 split(x,y), 5 jmp(x), 6 match, 7 bol, 8 eol
+$fn: _rx_emit(r: &mut DcRe, op: uint8, x: uint64, y: uint64) -> uint64 { r.op.push(op); r.x.push(x); r.y.push(y); $ret r.op.len() as uint64 - 1; }
+$fn: _rx_gen(r: &mut DcRe, p: &DcReP, n: uint64) -> void {
+    $var: uint8 k <- p.nk[n];
+    $if (k == 1) { _rx_emit(r, 1, p.na[n], 0); }
+    $elif (k == 2) { _rx_emit(r, 2, 0, 0); }
+    $elif (k == 3) { _rx_emit(r, 3, p.na[n], 0); }
+    $elif (k == 4) { _rx_gen(r, p, p.na[n]); _rx_gen(r, p, p.nb[n]); }
+    $elif (k == 5) {
+        $var: uint64 s <- _rx_emit(r, 4, 0, 0);
+        r.x[s] <- r.op.len() as uint64;
+        _rx_gen(r, p, p.na[n]);
+        $var: uint64 j <- _rx_emit(r, 5, 0, 0);
+        r.y[s] <- r.op.len() as uint64;
+        _rx_gen(r, p, p.nb[n]);
+        r.x[j] <- r.op.len() as uint64;
+    }
+    $elif (k == 6) {
+        $var: uint64 s2 <- _rx_emit(r, 4, 0, 0);
+        r.x[s2] <- r.op.len() as uint64;
+        _rx_gen(r, p, p.na[n]);
+        _rx_emit(r, 5, s2, 0);
+        r.y[s2] <- r.op.len() as uint64;
+    }
+    $elif (k == 7) {
+        $var: uint64 st <- r.op.len() as uint64;
+        _rx_gen(r, p, p.na[n]);
+        $var: uint64 s3 <- _rx_emit(r, 4, 0, 0);
+        r.x[s3] <- st;
+        r.y[s3] <- r.op.len() as uint64;
+    }
+    $elif (k == 8) {
+        $var: uint64 s4 <- _rx_emit(r, 4, 0, 0);
+        r.x[s4] <- r.op.len() as uint64;
+        _rx_gen(r, p, p.na[n]);
+        r.y[s4] <- r.op.len() as uint64;
+    }
+    $elif (k == 9) { _rx_emit(r, 7, 0, 0); }
+    $elif (k == 10) { _rx_emit(r, 8, 0, 0); }
+}
+$fn: dependency_check_re_compile(pat: &$list[uint8], r: &mut DcRe) -> int64 {
+    $var: DcReP p <- DcReP { pat: _rx_copy(pat), pos: 0, bad: false, nk: [], na: [], nb: [], classes: [] };
+    $var: uint64 root <- _rx_alt(&mut p);
+    $if (p.bad || p.pos != p.pat.len() as uint64) { $ret ERR_DEPENDENCY_CHECK_BAD_RULE; }
+    r.op <- []; r.x <- []; r.y <- []; r.classes <- p.classes;
+    _rx_gen(r, &p, root);
+    _rx_emit(r, 6, 0, 0);
+    $ret 0;
+}
+$fn: _rx_copy(t: &$list[uint8]) -> $list[uint8] { $var: $list[uint8] o <- []; $var: uint64 i <- 0; $while (i < t.len() as uint64) { o.push((*t)[i]); i <- i + 1; } $ret o; }
+$fn: _rx_in_class(r: &DcRe, ci: uint64, c: uint64) -> bool {
+    $var: bool hit <- false;
+    $var: uint64 q <- 1;
+    $while (q + 1 < r.classes[ci].len() as uint64) { $if (c >= r.classes[ci][q] && c <= r.classes[ci][q + 1]) { hit <- true; } q <- q + 2; }
+    $if (r.classes[ci][0] == 1) { $ret !hit; }
+    $ret hit;
+}
+# add pc and what it reaches by split and jmp to the set
+$fn: _rx_add(r: &DcRe, set: &mut $list[uint64], mark: &mut $list[uint8], pc: uint64, ti: uint64, n: uint64) -> void {
+    $if (mark[pc] == 1) { $ret; }
+    mark[pc] <- 1;
+    $var: uint8 o <- r.op[pc];
+    $if (o == 4) { _rx_add(r, set, mark, r.x[pc], ti, n); _rx_add(r, set, mark, r.y[pc], ti, n); $ret; }
+    $if (o == 5) { _rx_add(r, set, mark, r.x[pc], ti, n); $ret; }
+    $if (o == 7) { $if (ti == 0) { _rx_add(r, set, mark, pc + 1, ti, n); } $ret; }
+    $if (o == 8) { $if (ti == n) { _rx_add(r, set, mark, pc + 1, ti, n); } $ret; }
+    set.push(pc);
+}
+$fn: dependency_check_re_match(r: &DcRe, text: &$list[uint8]) -> bool {
+    $var: uint64 n <- text.len() as uint64;
+    $var: uint64 np <- r.op.len() as uint64;
+    $var: $list[uint64] cur <- [];
+    $var: $list[uint8] mark <- [];
+    $var: uint64 i <- 0;
+    $while (i < np) { mark.push(0); i <- i + 1; }
+    _rx_add(r, &mut cur, &mut mark, 0, 0, n);
+    $var: uint64 ti <- 0;
+    $while (true) {
+        $var: uint64 s <- 0;
+        $while (s < cur.len() as uint64) { $if (r.op[cur[s]] == 6) { $ret true; } s <- s + 1; }
+        $if (ti >= n || cur.len() == 0) { $ret false; }
+        $var: uint64 c <- (*text)[ti] as uint64;
+        $var: $list[uint64] nxt <- [];
+        $var: $list[uint8] nm <- [];
+        i <- 0;
+        $while (i < np) { nm.push(0); i <- i + 1; }
+        s <- 0;
+        $while (s < cur.len() as uint64) {
+            $var: uint64 pc <- cur[s];
+            $var: uint8 o <- r.op[pc];
+            $var: bool ok <- false;
+            $if (o == 1) { ok <- r.x[pc] == c; }
+            $elif (o == 2) { ok <- c != 10; }
+            $elif (o == 3) { ok <- _rx_in_class(r, r.x[pc], c); }
+            $if (ok) { _rx_add(r, &mut nxt, &mut nm, pc + 1, ti + 1, n); }
+            s <- s + 1;
+        }
+        cur <- nxt;
+        ti <- ti + 1;
+    }
+    $ret false;
+}

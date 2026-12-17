@@ -1,0 +1,146 @@
+$lang: 6;
+# dependency_check: DEP001..DEP005, manifests (pyproject variants, requirements), options, ignore comments and the report; expected texts are those of deptry 0.25.1 on the same projects.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/code_quality/dependency_check/api;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$fn: w(s: str) -> $list[uint8] { $var: $list[uint8] t <- []; $var: uint64 i <- 0; $while (i < s.len) { t.push(s[i]); i <- i + 1; } $ret t; }
+$fn: eq(a: &$list[uint8], b: &$list[uint8]) -> bool { $if (a.len() != b.len()) { $ret false; } $var: uint64 i <- 0; $while (i < a.len() as uint64) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; } $ret true; }
+$fn: mkenv() -> DcEnv {
+    $var: DcEnv e <- dependency_check_env_new();
+    dependency_check_env_dist(&mut e, &w("nometa-top"), &w(""), false, &w(""));
+    dependency_check_env_dist(&mut e, &w("fakelib"), &w("fakelib,fakelib_extra"), true, &w(""));
+    dependency_check_env_dist(&mut e, &w("some.Dotted_Name"), &w(""), false, &w("dotted/__init__.py,sha256=x,0\n__pycache__/x.pyc,,\ndotted.py,sha256=y,1\n../../../bin/foo,,\n"));
+    dependency_check_env_dist(&mut e, &w("Trans-Dep"), &w("transdep"), true, &w(""));
+    dependency_check_env_dist(&mut e, &w("devtool"), &w("devtool"), true, &w(""));
+    dependency_check_env_dist(&mut e, &w("plain"), &w(""), false, &w(""));
+    dependency_check_env_dist(&mut e, &w("multi-top"), &w("mt_a,mt_b"), true, &w("mt_a/__init__.py,sha256=x,0\nmt_b/__init__.py,sha256=x,0\n__pycache__/x.pyc,,\nmt_a.py,sha256=y,1\n../../../bin/foo,,\n"));
+    dependency_check_env_dist(&mut e, &w("Fake-Yaml"), &w("fakeyaml"), true, &w(""));
+    dependency_check_env_dist(&mut e, &w("packaging"), &w(""), false, &w("packaging-26.4.dist-info/INSTALLER,sha256=zuuue4knoyJ-UwPPXg8fezS7VCrXJQrAP7zeNuwvFQg,4\npackaging-26.4.dist-info/METADATA,sha256=8v56NEDtDmf3A-yc8Cdcn5snvg6uOEQlhgbKp7DFbWI,3520\npackaging-26.4.dist-info/RECORD,,\npackaging-26.4.dist-info/WHEEL,sha256=rLJE8OLPBZbz7tqxs1yD-wA-ADa1Ec5PuYU-Y_PNWDI,81\npackaging-26.4.dist-info/licenses/LICENSE,sha256=ytHvW9NA1z4HS6YU0m996spceUDD2MNIUuZcSQlobEg,197\npackaging-26.4.dist-info/licenses/LICENSE.APACHE,sha256=DVQuDIgE45qn836wDaWnYhSdxoLXgpRRKH4RuTjpRZQ,10174\npackaging-26.4.dist-info/licenses/LICENSE.BSD,sha256=tw5-m3QvHMb5SLNMFqo5_-zpQZY2S8iP8NIYDwAo-sU,1344\npackaging/__init__.py,sha256=vJboMfifLU2tLCtxy2rEzRdL3ZT45l7ITk6YjDDB9u4,494\npackaging/__pycache__/__init__.cpython-314.pyc,,\npackaging/__pycache__/_elffile.cpython-314.pyc,,\npackaging/__pycache__/_manylinux.cpython-314.pyc,,\npackaging/__pycache__/_musllinux.cpython-314.pyc,,\npackaging/__pycache__/_parser.cpython-314.pyc,,\npackaging/__pycache__/_ranges.cpython-314.pyc,,\npackaging/__pycache__/_structures.cpython-314.pyc,,\npackaging/__pycache__/_tokenizer.cpython-314.pyc,,\npackaging/__pycache__/dependency_groups.cpython-314.pyc,,\npackaging/__pycache__/direct_url.cpython-314.pyc,,\npackaging/__pycache__/errors.cpython-314.pyc,,\npackaging/__pycache__/markers.cpython-314.pyc,,\npackaging/__pycache__/metadata.cpython-314.pyc,,\npackaging/__pycache__/pylock.cpython-314.pyc,,\npackaging/__pycache__/ranges.cpython-314.pyc,,\npackaging/__pycache__/requirements.cpython-314.pyc,,\npackaging/__pycache__/specifiers.cpython-314.pyc,,\npackaging/__pycache__/tags.cpython-314.pyc,,\npackaging/__pycache__/utils.cpython-314.pyc,,\npackaging/__pycache__/version.cpython-314.pyc,,\npackaging/_elffile.py,sha256=AfrYQLwtgyl7HyyzvlTBMUqnaxPDs6YLS3OOin3l0Oc,3277\npackaging/_manylinux.py,sha256=-CpoFRwPlQ7yNeBARfSkdqCQn7Mjhft19XCTD2kRBIY,10058\npackaging/_musllinux.py,sha256=5L8mA3A7F-KA9_rhClAXWG02LQFc7y1jK5nWS4M3s_M,2840\npackaging/_parser.py,sha256=j4a-xMbVkm9vBzOH-rPxeweGQo8SnqwrHRL5Jkagbls,16126\npackaging/_ranges.py,sha256=pZ_YeNNROUS2C2ZvURBN_Zh2oH77wLf4AF3kh1Ydf2w,27449\npackaging/_structures.py,sha256=1mfodi_wDyj-FOVGkFMgQb3Zi9NfsSSJrc1bF5V-PU8,2204\npackaging/_tokenizer.py,sha256=5anUs8raLorEp-6-NTFcymrl1uUXdf3keuEE4cGYoMA,7329\npackaging/dependency_groups.py,sha256=LpMSX4HlI-1RDOBU1kz6LEH2dtgrXj9X0lnNJr-Xyps,11302\npackaging/direct_url.py,sha256=sbCtGiV6_aH60fxufZZc1DrBteSt7UYTS6DylOAbOKw,10741\npackaging/errors.py,sha256=ftDtrHO7mU02mDs_99So_sx_ASKmKbqGu-H5yzmVRsY,2699\npackaging/licenses/__init__.py,sha256=4BhNzThK8AQzJVEaaHHqv21JzpLXT6kNpnjihFY3PLA,8414\npackaging/licenses/__pycache__/__init__.cpython-314.pyc,,\npackaging/licenses/__pycache__/_spdx.cpython-314.pyc,,\npackaging/licenses/_spdx.py,sha256=NTW0jo6nOdrtH-1C9aGBT15lN1FvdJ-wSEbHV2ajLGg,51121\npackaging/markers.py,sha256=kgyPXkMoPRK0NUHh3XC03cT1obOTGxcJusSFf8K_sAE,28646\npackaging/metadata.py,sha256=S2-dV-mgzdMHL-6jsjNeWZjs8D1z0GkgiPbc65rI4V0,42222\npackaging/py.typed,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0\npackaging/pylock.py,sha256=WXMSBmTuhgY7D2EI8DiMcBCX4Q46j01OlRH7YLCQXps,32344\npackaging/ranges.py,sha256=mHfiJcj7Wl8KvSii2cSRRexK_g0_uG5HxLmrtX6m524,97768\npackaging/requirements.py,sha256=seK_Z3ZSAXEGBC2rJDzjzk2I260-nO67mrsgJF7UnAE,11951\npackaging/specifiers.py,sha256=tH6_SSJS3xD5BSe7d1Ycl87cCgh0FaW8zQLANHogai0,57854\npackaging/tags.py,sha256=_RCusQMR2c2t3UDBBB7ZrRPN8CIULl_g8pk7kt3fL-0,39089\npackaging/utils.py,sha256=h3Pnueep7bFi38GXM29-tczWg6z5hebKuAJcAcStzpw,12264\npackaging/version.py,sha256=081tnUsgqj6F5qdoo_3Ex5mGIFXT4WrTxUTpSV5U-Fk,39799\n"));
+    dependency_check_env_dist(&mut e, &w("click"), &w(""), false, &w("click-8.5.1.dist-info/INSTALLER,sha256=zuuue4knoyJ-UwPPXg8fezS7VCrXJQrAP7zeNuwvFQg,4\nclick-8.5.1.dist-info/METADATA,sha256=Y9I-c0pMYxkdlWyFo5kpFykUE3fJr4R9zStLRQ4Lgcw,2567\nclick-8.5.1.dist-info/RECORD,,\nclick-8.5.1.dist-info/WHEEL,sha256=G2gURzTEtmeR8nrdXUJfNiB3VYVxigPQ-bEQujpNiNs,82\nclick-8.5.1.dist-info/licenses/LICENSE.txt,sha256=morRBqOU6FO_4h9C9OctWSgZoigF2ZG18ydQKSkrZY0,1475\nclick/__init__.py,sha256=Wr_FTTfUfMeIt-egXpUUeH-MWgt9tCnQ8k10isiZZMo,5145\nclick/__pycache__/__init__.cpython-314.pyc,,\nclick/__pycache__/_compat.cpython-314.pyc,,\nclick/__pycache__/_termui_impl.cpython-314.pyc,,\nclick/__pycache__/_textwrap.cpython-314.pyc,,\nclick/__pycache__/_utils.cpython-314.pyc,,\nclick/__pycache__/_winconsole.cpython-314.pyc,,\nclick/__pycache__/core.cpython-314.pyc,,\nclick/__pycache__/decorators.cpython-314.pyc,,\nclick/__pycache__/exceptions.cpython-314.pyc,,\nclick/__pycache__/formatting.cpython-314.pyc,,\nclick/__pycache__/globals.cpython-314.pyc,,\nclick/__pycache__/parser.cpython-314.pyc,,\nclick/__pycache__/shell_completion.cpython-314.pyc,,\nclick/__pycache__/termui.cpython-314.pyc,,\nclick/__pycache__/testing.cpython-314.pyc,,\nclick/__pycache__/types.cpython-314.pyc,,\nclick/__pycache__/utils.cpython-314.pyc,,\nclick/_compat.py,sha256=jbHaKWXPPl3GbGxTgzy8YT6hzSRAudDraqg2DrRtSRM,17939\nclick/_termui_impl.py,sha256=UbSF7xW0hYgXgXKW6haoWo_q2asJf-T9p3eIl7jMgvk,32697\nclick/_textwrap.py,sha256=7Z0N7Vmn-66TNSTUwp6OXJbcUXRmYET9h9c2ucD8oQQ,6270\nclick/_utils.py,sha256=x6YscFFCU9CRy8pJkX_hYoFVbbGqg7s4lTIYDEfcEjM,1259\nclick/_winconsole.py,sha256=pvDUnvC-gGqXML1kouWzc6ldSd6R_XcoWV_zHXc_Lbc,8413\nclick/core.py,sha256=-sTXcZoGJmauCC870lIuaAx05y3q5MTmkVZE2STiuNg,149005\nclick/decorators.py,sha256=uNCN3Xkwo99mADhkuygm5t0R8U_kZBFhjV5Wb4HW78E,21744\nclick/exceptions.py,sha256=HvSY34G4auj_bYRR8-T8CU8Jwq_1-OcsRU4ezfozeEk,11862\nclick/formatting.py,sha256=8SW2KGkvjfz9Q1NbeojMHuZBN0cfnQJDs4mqDP6oXms,10444\nclick/globals.py,sha256=gM-Nh6A4M0HB_SgkaF5M4ncGGMDHc_flHXu9_oh4GEU,1923\nclick/parser.py,sha256=oJ-fU_3mvxugIuNtHaCATZ56lgEmHRggjJiSqEgYrjA,19052\nclick/py.typed,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0\nclick/shell_completion.py,sha256=xfy6QtnFC_kDZ7IaeoDDL7Q_bdpV0IR8fjV7TJX05xo,26058\nclick/termui.py,sha256=FvZUazbWR9GReI_JEuMtk-i2QolRfwBObZYE9Ilq0co,35883\nclick/testing.py,sha256=Lub6zjflsLc1Y4IjPWMKRkW1PGLlTTa1TG0aSee1tbM,27625\nclick/types.py,sha256=MKORhdo3u9mO9HFT97_TELBOrES9m5sv4VmYQGM3dX4,47335\nclick/utils.py,sha256=RyDiLCkgR_8adHVGsbqA6W0djoFY4uIf8Bzd22SY2xc,21421\n"));
+    dependency_check_env_dist(&mut e, &w("deptry"), &w(""), false, &w("../../bin/deptry,sha256=DhihzXJpe1lgZEkmC_SkSBe5u81p3dbowUizNcNIBuw,213\ndeptry-0.25.1.dist-info/INSTALLER,sha256=zuuue4knoyJ-UwPPXg8fezS7VCrXJQrAP7zeNuwvFQg,4\ndeptry-0.25.1.dist-info/METADATA,sha256=Mq3jA4UJuf1-UcQCw6yI_YL7es7PnYsFU5d70v9DZpA,4704\ndeptry-0.25.1.dist-info/RECORD,,\ndeptry-0.25.1.dist-info/REQUESTED,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0\ndeptry-0.25.1.dist-info/WHEEL,sha256=7fkgIExix9gmcSvxC53XFzboLsWnF7ndyh-DLbTVgJk,145\ndeptry-0.25.1.dist-info/entry_points.txt,sha256=c4UjXvMqMvhv9p3TMhG-38BfuVn_loHTDtK2k6GZDxI,43\ndeptry-0.25.1.dist-info/licenses/LICENSE,sha256=ssinrSZMaS-ifGthm5BcCpo8_2yj9qkxH11B4fKTdLA,1070\ndeptry-0.25.1.dist-info/sboms/deptryrs.cyclonedx.json,sha256=oui5akO4pDJgGd3gF_v8u7EUj5-SYLAzl8ATw6U869g,111996\ndeptry/__init__.py,sha256=YI0kq2fm7wW4GeJVNj7sMkBqKrEOtUpEkdh9RQ8iH60,109\ndeptry/__main__.py,sha256=ldl5Ddz9MRRNatQ9ZWgz5JaK25o3Q4wF85BWnxwE360,76\ndeptry/__pycache__/__init__.cpython-314.pyc,,\ndeptry/__pycache__/__main__.cpython-314.pyc,,\ndeptry/__pycache__/cli.cpython-314.pyc,,\ndeptry/__pycache__/config.cpython-314.pyc,,\ndeptry/__pycache__/core.cpython-314.pyc,,\ndeptry/__pycache__/dependency.cpython-314.pyc,,\ndeptry/__pycache__/deprecations.cpython-314.pyc,,\ndeptry/__pycache__/exceptions.cpython-314.pyc,,\ndeptry/__pycache__/module.cpython-314.pyc,,\ndeptry/__pycache__/python_file_finder.cpython-314.pyc,,\ndeptry/__pycache__/utils.cpython-314.pyc,,\ndeptry/cli.py,sha256=noDYBGeevIcuMxXqIWJcmV0lp9p0FbvGvlY-r--09UA,12723\ndeptry/config.py,sha256=9JALkQTPXUSxj5TcVjIsWIvkaWJa8Gwnxel9M2qy5tU,1980\ndeptry/core.py,sha256=zyVK4fYm_ZpMrygONSYDquVjh27FYhbYOF0nlHd7zxQ,6552\ndeptry/dependency.py,sha256=j_fXS2RQmQheiF-mU3h8hk-oPEHS_Fv2MSpeRNyc2UY,5673\ndeptry/dependency_getter/__init__.py,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0\ndeptry/dependency_getter/__pycache__/__init__.cpython-314.pyc,,\ndeptry/dependency_getter/__pycache__/base.cpython-314.pyc,,\ndeptry/dependency_getter/__pycache__/builder.cpython-314.pyc,,\ndeptry/dependency_getter/__pycache__/requirements_files.cpython-314.pyc,,\ndeptry/dependency_getter/base.py,sha256=DzmUmPOeiv1nQF1m1kBGnaYTCmxKidr0Pha2kDN4jiU,1218\ndeptry/dependency_getter/builder.py,sha256=Ob1jglvMxb9z-Pbk3vfEDb-AfJJREmeMYFOlI1mHDl4,7547\ndeptry/dependency_getter/pep621/__init__.py,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0\ndeptry/dependency_getter/pep621/__pycache__/__init__.cpython-314.pyc,,\ndeptry/dependency_getter/pep621/__pycache__/base.cpython-314.pyc,,\ndeptry/dependency_getter/pep621/__pycache__/pdm.cpython-314.pyc,,\ndeptry/dependency_getter/pep621/__pycache__/poetry.cpython-314.pyc,,\ndeptry/dependency_getter/pep621/__pycache__/uv.cpython-314.pyc,,\ndeptry/dependency_getter/pep621/base.py,sha256=He7KrP4wqTAiyxvGC4MN0qFM6IGkTvQMoyEjsRwKuf8,9794\ndeptry/dependency_getter/pep621/pdm.py,sha256=efS9IMUE1nuZYx2AJOP9TwzBW6kfkjKeLM71XVTYfo4,1726\ndeptry/dependency_getter/pep621/poetry.py,sha256=RFGBmx5c-F65Vk0KK3SlnJF7Um7QeGTscjV17SlzMbo,3146\ndeptry/dependency_getter/pep621/uv.py,sha256=T5wbYoGTVIxK2hzq45Q-C-nnZayhnh8sRaSfJX7uxXo,1679\ndeptry/dependency_getter/requirements_files.py,sha256=6I87C7FqmClyZsC2g1B-5GN_WgGuEDsEp3a5ayCMNJE,4413\ndeptry/deprecations.py,sha256=N0RaYh9Ecg34f49kCam5MLmYhSfnSZtPXWI1tKgWzls,981\ndeptry/exceptions.py,sha256=RsgA4ANzoMN39HAbFxSJ1QIqUvF81jnpQai39hZSa9s,971\ndeptry/imports/__init__.py,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0\ndeptry/imports/__pycache__/__init__.cpython-314.pyc,,\ndeptry/imports/__pycache__/extract.cpython-314.pyc,,\ndeptry/imports/__pycache__/location.cpython-314.pyc,,\ndeptry/imports/extract.py,sha256=pTqjQRxu6c1uSO_DLC-_F28eLhzhoAEpssT7No8-aOM,2215\ndeptry/imports/location.py,sha256=TgEgcv7AhzJ8DokYvCePfNjVZ8nkd32rtsC27pWZKRU,657\ndeptry/module.py,sha256=ZxxQ3bmxRcAG-GuYOYFgqr_aOlyPXq_DIBxspJc7S88,6565\ndeptry/python_file_finder.py,sha256=a5OnJs4FwzC72IEcAj7cIupHBIqd9nlMhyLKL3ih_3c,472\ndeptry/reporters/__init__.py,sha256=BGit_BeQupuKsQXUym4vg4xWvH4ulInFLQKleU0sKcQ,243\ndeptry/reporters/__pycache__/__init__.cpython-314.pyc,,\ndeptry/reporters/__pycache__/base.cpython-314.pyc,,\ndeptry/reporters/__pycache__/github.cpython-314.pyc,,\ndeptry/reporters/__pycache__/json.cpython-314.pyc,,\ndeptry/reporters/__pycache__/text.cpython-314.pyc,,\ndeptry/reporters/base.py,sha256=h3ImT6r24FWMEk0wreUrJRLuJdNq87Nwl-uoRPVMEZ8,616\ndeptry/reporters/github.py,sha256=EfySLmIu7T2xHEB8VZIxUqVfrb5lTRkBfqksPTYf8fc,2176\ndeptry/reporters/json.py,sha256=Q7qaU4xWaucFpNe6_2CUCxXJ8JPPtAhbnN84mNODKyE,1116\ndeptry/reporters/text.py,sha256=BCcyixLlgFlw6cG4Te4i3rvfVD2as34lLkxyUIDvuKg,2579\ndeptry/rust.abi3.so,sha256=LHPZWkZTut1lRTtliNXj3-bWG4lVkYQtCp7qAZtCu_c,4137080\ndeptry/rust.pyi,sha256=6NSdF2OLmOXw2b2iYyGajWWUf7fCf4Sxmh9fHQWEVSA,672\ndeptry/utils.py,sha256=6xsLNP-83lKZHTGUuEwib-qapVOzy5G8pMFwpwhDxIs,575\ndeptry/violations/__init__.py,sha256=1PzcwidlykaPYqhojxCQN_kL5rPawXQaNcumUD6uwls,1504\ndeptry/violations/__pycache__/__init__.cpython-314.pyc,,\ndeptry/violations/__pycache__/base.cpython-314.pyc,,\ndeptry/violations/__pycache__/finder.cpython-314.pyc,,\ndeptry/violations/base.py,sha256=ZPkE-JzT_DGNloLxIxT1EdtMaQC3Ghkf1euZr6JmFLU,2340\ndeptry/violations/dep001_missing/__init__.py,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0\ndeptry/violations/dep001_missing/__pycache__/__init__.cpython-314.pyc,,\ndeptry/violations/dep001_missing/__pycache__/finder.cpython-314.pyc,,\ndeptry/violations/dep001_missing/__pycache__/violation.cpython-314.pyc,,\ndeptry/violations/dep001_missing/finder.py,sha256=DMW347zg4GUdLcluNrNJ3T_0UxHl_Xr6BhKZ2VwUzLE,1834\ndeptry/violations/dep001_missing/violation.py,sha256=ZqBdbQvcqaAkwlsuBm8ZER_ZdOo3s5H-5-01tiRmR7o,454\ndeptry/violations/dep002_unused/__init__.py,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0\ndeptry/violations/dep002_unused/__pycache__/__init__.cpython-314.pyc,,\ndeptry/violations/dep002_unused/__pycache__/finder.cpython-314.pyc,,\ndeptry/violations/dep002_unused/__pycache__/violation.cpython-314.pyc,,\ndeptry/violations/dep002_unused/finder.py,sha256=xq_vQRRmICeRrkuaVot5OyZzRAgU87sC-Cy-A0htPDM,2746\ndeptry/violations/dep002_unused/violation.py,sha256=007RPEfvcNhluIfjMFzl_sCTNhgbHSTZVxLZ_gJVaX0,453\ndeptry/violations/dep003_transitive/__init__.py,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0\ndeptry/violations/dep003_transitive/__pycache__/__init__.cpython-314.pyc,,\ndeptry/violations/dep003_transitive/__pycache__/finder.cpython-314.pyc,,\ndeptry/violations/dep003_transitive/__pycache__/violation.cpython-314.pyc,,\ndeptry/violations/dep003_transitive/finder.py,sha256=OeUeX0mKSghIIfhB8yc6x6jAFK4igTZtpN8-lEzps_E,2176\ndeptry/violations/dep003_transitive/violation.py,sha256=W77cdJftcsX0HxWhqWBBikADl2GFs_g9YYFOLslvYmc,447\ndeptry/violations/dep004_misplaced_dev/__init__.py,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0\ndeptry/violations/dep004_misplaced_dev/__pycache__/__init__.cpython-314.pyc,,\ndeptry/violations/dep004_misplaced_dev/__pycache__/finder.cpython-314.pyc,,\ndeptry/violations/dep004_misplaced_dev/__pycache__/violation.cpython-314.pyc,,\ndeptry/violations/dep004_misplaced_dev/finder.py,sha256=5W2FHY6e7GDhvk6fAWghFa5ia-78Z9GsnVGJwiF581w,3517\ndeptry/violations/dep004_misplaced_dev/violation.py,sha256=w_CapeooR8C_WsMZBXL9_NnFQTTfExRtnEQwHlDuhk0,448\ndeptry/violations/dep005_standard_library/__init__.py,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0\ndeptry/violations/dep005_standard_library/__pycache__/__init__.cpython-314.pyc,,\ndeptry/violations/dep005_standard_library/__pycache__/finder.cpython-314.pyc,,\ndeptry/violations/dep005_standard_library/__pycache__/violation.cpython-314.pyc,,\ndeptry/violations/dep005_standard_library/finder.py,sha256=a30dV9TeSd7n7i6Yrxty1XC5XuYddOjEjCCq-UMJlLA,1606\ndeptry/violations/dep005_standard_library/violation.py,sha256=wj3S4QTC6KZk6GP1ZN80n7Lu3yWYgFPVUdROFlq3ACA,503\ndeptry/violations/finder.py,sha256=YO-hlD4Ya1oGgGMMUU5JpXpiarR9bkrRACpWj6MEw_Y,2615\n"));
+    dependency_check_env_importable(&mut e, &w("c787785866c7b801238d__mypyc"));
+    dependency_check_env_importable(&mut e, &w("click"));
+    dependency_check_env_importable(&mut e, &w("deptry"));
+    dependency_check_env_importable(&mut e, &w("devtool"));
+    dependency_check_env_importable(&mut e, &w("dotted"));
+    dependency_check_env_importable(&mut e, &w("fakelib"));
+    dependency_check_env_importable(&mut e, &w("fakelib_extra"));
+    dependency_check_env_importable(&mut e, &w("fakeyaml"));
+    dependency_check_env_importable(&mut e, &w("mt_a"));
+    dependency_check_env_importable(&mut e, &w("mt_b"));
+    dependency_check_env_importable(&mut e, &w("nometa"));
+    dependency_check_env_importable(&mut e, &w("packaging"));
+    dependency_check_env_importable(&mut e, &w("plain"));
+    dependency_check_env_importable(&mut e, &w("requirements"));
+    dependency_check_env_importable(&mut e, &w("tomli"));
+    dependency_check_env_importable(&mut e, &w("transdep"));
+    $ret e;
+}
+$fn: one(names: &$list[$list[uint8]], srcs: &$list[$list[uint8]], args: &$list[$list[uint8]], want: str, code: uint64, tag: str) -> uint64 {
+    $var: DcEnv env <- mkenv();
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] warns <- [];
+    $var: $list[uint8] json <- [];
+    $var: uint64 ex <- 9;
+    dependency_check_main(args, names, srcs, &env, &mut out, &mut warns, &mut json, &mut ex);
+    $var: $list[uint8] ww <- w(want);
+    $if (!eq(&out, &ww) || ex != code) { say(tag); say(": differs\n"); $ret 1; }
+    $ret 0;
+}
+$fn: main() -> int64 {
+    $var: uint64 bad <- 0;
+    {
+        $var: $list[$list[uint8]] names <- [];
+        $var: $list[$list[uint8]] srcs <- [];
+        $var: $list[$list[uint8]] args <- [];
+        names.push(w("a.py")); srcs.push(w("import fakeyaml\nimport click  # deptry: ignore\nfrom fakelib import x\nimport unknown1\nimport transdep\nimport devtool\n"));
+        names.push(w("pyproject.toml")); srcs.push(w("# c\n[project]\nname = \"x\"   # trailing\ndependencies = [\n    \"Fake-Yaml>=1\",  # c1\n    'fakelib',\n    \"\"\"plain\"\"\",\n]\n[project.optional-dependencies]\n\"dev\" = [\"devtool\"]\nextra.docs = [\"click\"]\n[tool.deptry]\nignore = [\"DEP002\"]\nper_rule_ignores = { DEP001 = [\"unknown1\"] }\nknown_first_party = [\"zzz\"]\nextend_exclude = [\"tests\"]\n[tool.deptry.package_module_name_map]\nplain = [\"plain\", \"plain2\"]\n"));
+        names.push(w("tests/t.py")); srcs.push(w("import nothing_here\n"));
+        args.push(w("."));
+        bad <- bad + one(&names, &srcs, &args, "Scanning 1 file...\n\n\x1b[1ma.py\x1b[m\x1b[36m:\x1b[m5\x1b[36m:\x1b[m8\x1b[36m:\x1b[m \x1b[1m\x1b[31mDEP003\x1b[m 'transdep' imported but it is a transitive dependency\n\x1b[1m\x1b[31mFound 1 dependency issue.\x1b[m\n\nFor more information, see the documentation: https://deptry.com/\n", 1, "toml-rich");
+    }
+    {
+        $var: $list[$list[uint8]] names <- [];
+        $var: $list[$list[uint8]] srcs <- [];
+        $var: $list[$list[uint8]] args <- [];
+        names.push(w("a.py")); srcs.push(w("import fakeyaml\nimport click  # deptry: ignore\nfrom fakelib import x\nimport unknown1\nimport transdep\nimport devtool\n"));
+        names.push(w("pyproject.toml")); srcs.push(w("[project]\nname=\"x\"\ndependencies=[\"fakelib\",\"typing\"]\n"));
+        args.push(w("."));
+        bad <- bad + one(&names, &srcs, &args, "Scanning 1 file...\n\n\x1b[1ma.py\x1b[m\x1b[36m:\x1b[m1\x1b[36m:\x1b[m8\x1b[36m:\x1b[m \x1b[1m\x1b[31mDEP003\x1b[m 'fakeyaml' imported but it is a transitive dependency\n\x1b[1ma.py\x1b[m\x1b[36m:\x1b[m4\x1b[36m:\x1b[m8\x1b[36m:\x1b[m \x1b[1m\x1b[31mDEP001\x1b[m 'unknown1' imported but missing from the dependency definitions\n\x1b[1ma.py\x1b[m\x1b[36m:\x1b[m5\x1b[36m:\x1b[m8\x1b[36m:\x1b[m \x1b[1m\x1b[31mDEP003\x1b[m 'transdep' imported but it is a transitive dependency\n\x1b[1ma.py\x1b[m\x1b[36m:\x1b[m6\x1b[36m:\x1b[m8\x1b[36m:\x1b[m \x1b[1m\x1b[31mDEP003\x1b[m 'devtool' imported but it is a transitive dependency\n\x1b[1mpyproject.toml\x1b[m\x1b[36m:\x1b[m \x1b[1m\x1b[31mDEP002\x1b[m 'typing' defined as a dependency but not used in the codebase\n\x1b[1mpyproject.toml\x1b[m\x1b[36m:\x1b[m \x1b[1m\x1b[31mDEP005\x1b[m 'typing' is defined as a dependency but it is included in the Python standard library.\n\x1b[1m\x1b[31mFound 6 dependency issues.\x1b[m\n\nFor more information, see the documentation: https://deptry.com/\n", 1, "ansi-default");
+    }
+    {
+        $var: $list[$list[uint8]] names <- [];
+        $var: $list[$list[uint8]] srcs <- [];
+        $var: $list[$list[uint8]] args <- [];
+        names.push(w("other/b.py")); srcs.push(w("import nonexistent\n"));
+        names.push(w("pyproject.toml")); srcs.push(w("[project]\nname=\"x\"\ndependencies=[\"fakelib\"]\n"));
+        names.push(w("src/a.py")); srcs.push(w("import fakeyaml\nimport click  # deptry: ignore\nfrom fakelib import x\nimport unknown1\nimport transdep\nimport devtool\n"));
+        names.push(w("src/pkg/__init__.py")); srcs.push(w("import pkg_other\n"));
+        names.push(w("src/pkg/m.py")); srcs.push(w("import pkg\nimport pkg_other\n"));
+        args.push(w("src"));
+        args.push(w("--no-ansi"));
+        bad <- bad + one(&names, &srcs, &args, "Scanning 3 files...\n\nsrc/a.py:1:8: DEP003 'fakeyaml' imported but it is a transitive dependency\nsrc/a.py:4:8: DEP001 'unknown1' imported but missing from the dependency definitions\nsrc/a.py:5:8: DEP003 'transdep' imported but it is a transitive dependency\nsrc/a.py:6:8: DEP003 'devtool' imported but it is a transitive dependency\nsrc/pkg/__init__.py:1:8: DEP001 'pkg_other' imported but missing from the dependency definitions\nsrc/pkg/m.py:2:8: DEP001 'pkg_other' imported but missing from the dependency definitions\nFound 6 dependency issues.\n\nFor more information, see the documentation: https://deptry.com/\n", 1, "root-src");
+    }
+    {
+        $var: $list[$list[uint8]] names <- [];
+        $var: $list[$list[uint8]] srcs <- [];
+        $var: $list[$list[uint8]] args <- [];
+        names.push(w("a.py")); srcs.push(w("import fakeyaml\nimport click  # deptry: ignore\nfrom fakelib import x\nimport unknown1\nimport transdep\nimport devtool\n"));
+        names.push(w("pyproject.toml")); srcs.push(w("[project]\nname=\"x\"\ndependencies=[\"fakelib\"]\n"));
+        names.push(w("x1/q.py")); srcs.push(w("import q1\n"));
+        names.push(w("x22/q.py")); srcs.push(w("import q2\n"));
+        names.push(w("y/q_test.py")); srcs.push(w("import q3\n"));
+        args.push(w("."));
+        args.push(w("--no-ansi"));
+        args.push(w("-ee"));
+        args.push(w("x\\d{2}"));
+        args.push(w("-ee"));
+        args.push(w(".*_test\\.py$"));
+        args.push(w("-ee"));
+        args.push(w("(x1|zzz)/"));
+        bad <- bad + one(&names, &srcs, &args, "Scanning 1 file...\n\na.py:1:8: DEP003 'fakeyaml' imported but it is a transitive dependency\na.py:4:8: DEP001 'unknown1' imported but missing from the dependency definitions\na.py:5:8: DEP003 'transdep' imported but it is a transitive dependency\na.py:6:8: DEP003 'devtool' imported but it is a transitive dependency\nFound 4 dependency issues.\n\nFor more information, see the documentation: https://deptry.com/\n", 1, "exclude-regex");
+    }
+    {
+        $var: $list[$list[uint8]] names <- [];
+        $var: $list[$list[uint8]] srcs <- [];
+        $var: $list[$list[uint8]] args <- [];
+        names.push(w("a.py")); srcs.push(w("import fakeyaml\nimport click  # deptry: ignore\nfrom fakelib import x\nimport unknown1\nimport transdep\nimport devtool\n"));
+        names.push(w("pyproject.toml")); srcs.push(w("[project]\nname=\"x\"\ndependencies=[\"fakelib\"]\n[tool.poetry]\nname=\"x\"\n[tool.poetry.dependencies]\nplain=\"1\"\n[tool.poetry.dev-dependencies]\ndevtool=\"1\"\n"));
+        args.push(w("."));
+        args.push(w("--no-ansi"));
+        bad <- bad + one(&names, &srcs, &args, "Scanning 1 file...\n\na.py:1:8: DEP003 'fakeyaml' imported but it is a transitive dependency\na.py:4:8: DEP001 'unknown1' imported but missing from the dependency definitions\na.py:5:8: DEP003 'transdep' imported but it is a transitive dependency\na.py:6:8: DEP004 'devtool' imported but declared as a dev dependency\nFound 4 dependency issues.\n\nFor more information, see the documentation: https://deptry.com/\n", 1, "poetry-mixed");
+    }
+    {
+        $var: $list[$list[uint8]] names <- [];
+        $var: $list[$list[uint8]] srcs <- [];
+        $var: $list[$list[uint8]] args <- [];
+        names.push(w("a.py")); srcs.push(w("import fakeyaml\nimport click  # deptry: ignore\nfrom fakelib import x\nimport unknown1\nimport transdep\nimport devtool\n"));
+        names.push(w("pyproject.toml")); srcs.push(w("[project]\nname=\"x\"\ndependencies=[\"fakelib\"]\n[tool.pdm.dev-dependencies]\ntest=[\"devtool\",\"click\"]\nlint=[\"plain\"]\n"));
+        args.push(w("."));
+        args.push(w("--no-ansi"));
+        bad <- bad + one(&names, &srcs, &args, "Scanning 1 file...\n\na.py:1:8: DEP003 'fakeyaml' imported but it is a transitive dependency\na.py:4:8: DEP001 'unknown1' imported but missing from the dependency definitions\na.py:5:8: DEP003 'transdep' imported but it is a transitive dependency\na.py:6:8: DEP004 'devtool' imported but declared as a dev dependency\nFound 4 dependency issues.\n\nFor more information, see the documentation: https://deptry.com/\n", 1, "pdm");
+    }
+    {
+        $var: $list[$list[uint8]] names <- [];
+        $var: $list[$list[uint8]] srcs <- [];
+        $var: $list[$list[uint8]] args <- [];
+        names.push(w("a.py")); srcs.push(w("import ns\nimport fakelib\n"));
+        names.push(w("ns/sub/m.py")); srcs.push(w("x=1\n"));
+        names.push(w("pyproject.toml")); srcs.push(w("[project]\nname=\"x\"\ndependencies=[\"fakelib\"]\n"));
+        args.push(w("."));
+        args.push(w("--no-ansi"));
+        args.push(w("--experimental-namespace-package"));
+        bad <- bad + one(&names, &srcs, &args, "Scanning 2 files...\n\nSuccess! No dependency issues found.\n", 0, "namespace");
+    }
+    {
+        $var: $list[$list[uint8]] names <- [];
+        $var: $list[$list[uint8]] srcs <- [];
+        $var: $list[$list[uint8]] args <- [];
+        names.push(w("a.py")); srcs.push(w("import  u1 ,u2\nfrom  u3  import  x\nif 1:\n	import u4\n    # c\nclass C:\n    def f(self):\n        from u5.q import (\n            a,\n        )\n        import u6.a.b as z, u7\nx = [1]; import u8\n"));
+        names.push(w("pyproject.toml")); srcs.push(w("[project]\nname=\"x\"\ndependencies=[\"fakelib\"]\n"));
+        args.push(w("."));
+        args.push(w("--no-ansi"));
+        bad <- bad + one(&names, &srcs, &args, "Scanning 1 file...\n\na.py:1:9: DEP001 'u1' imported but missing from the dependency definitions\na.py:1:13: DEP001 'u2' imported but missing from the dependency definitions\na.py:2:1: DEP001 'u3' imported but missing from the dependency definitions\na.py:4:9: DEP001 'u4' imported but missing from the dependency definitions\na.py:8:9: DEP001 'u5' imported but missing from the dependency definitions\na.py:11:16: DEP001 'u6' imported but missing from the dependency definitions\na.py:11:29: DEP001 'u7' imported but missing from the dependency definitions\na.py:12:17: DEP001 'u8' imported but missing from the dependency definitions\npyproject.toml: DEP002 'fakelib' defined as a dependency but not used in the codebase\nFound 9 dependency issues.\n\nFor more information, see the documentation: https://deptry.com/\n", 1, "col-forms");
+    }
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}
