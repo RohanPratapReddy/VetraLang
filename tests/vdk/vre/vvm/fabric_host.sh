@@ -16,7 +16,7 @@ trap 'rm -rf "$W"' EXIT
 export XDG_CACHE_HOME=$W/cache HOME=$W
 pass=0; fail=0
 . "$ROOT/tests/progress.sh"
-progress_start "fabric host" 14
+progress_start "fabric host" 17
 if [ -z "$HOST" ]; then
   HOST=$W/job_host
   sh "$NATIVE" --privilege=off "$ROOT/vetra/vdk/vre/vvm/exec/kernel_host/main.vtra" -o "$HOST" >"$W/log" 2>&1 || { cat "$W/log"; exit 1; }
@@ -56,11 +56,11 @@ bad_() { fail=$((fail+1)); echo "FAIL $1"; shift; for x in "$@"; do echo "  $x" 
 
 progress_step pools
 run "pools\nstop\n"
-want='device 0 cpu:0 state up units 2 workers 2 memory 4294967296 weight 16 node 0
-device 1 cpu:1 state up units 2 workers 2 memory 4294967296 weight 16 node 1
-device 2 gpu:0 state up units 0 workers 1 memory 0 weight 500 node -1
-device 3 gpu:1 state up units 0 workers 1 memory 0 weight 1000 node -1
-device 4 tpu:0 state detected units 0 workers 0 memory 0 weight 1024 node -1'
+want='device 0 cpu:0 state up units 2 workers 2 memory 4294967296 used 0 weight 16 node 0
+device 1 cpu:1 state up units 2 workers 2 memory 4294967296 used 0 weight 16 node 1
+device 2 gpu:0 state up units 0 workers 1 memory 0 used 0 weight 500 node -1
+device 3 gpu:1 state up units 0 workers 1 memory 0 used 0 weight 1000 node -1
+device 4 tpu:0 state detected units 0 workers 0 memory 0 used 0 weight 1024 node -1'
 if [ "$got" = 0 ] && [ "$(grep '^device ' "$W/out")" = "$want" ]; then ok; else bad_ pools "status $got" "$(grep '^device ' "$W/out")"; fi
 
 progress_step run_on_gpu
@@ -122,6 +122,42 @@ if [ "$got" = 1 ] && grep -q '^job [0-9]* status 0' "$W/out" && [ "$(grep -c '^j
 progress_step order_and_device
 run "run on gpu $S\nafter 1 on cpu $G\nafter 2 on gpu $B\nafter 3 on gpu $G\nstop\n"
 if [ "$got" = 1 ] && grep -q '^job 1 status 0' "$W/out" && grep -q '^job 2 status 0' "$W/out" && grep -q '^job 3 status 7' "$W/out" && grep -q '^job 4 status dropped' "$W/out"; then ok; else bad_ order_and_device "status $got" "$(cat "$W/out")"; fi
+
+progress_step weights_follow_measured_speed
+cat > "$W/launch_fast.sh" <<'EOT'
+#!/bin/sh
+echo "$VETRA_DEVICE shard=$VETRA_SHARD" >> "$FABRIC_LOG"
+sleep 0.1
+exec "$@"
+EOT
+cat > "$W/launch_slow.sh" <<'EOT'
+#!/bin/sh
+echo "$VETRA_DEVICE shard=$VETRA_SHARD" >> "$FABRIC_LOG"
+sleep 0.5
+exec "$@"
+EOT
+chmod +x "$W/launch_fast.sh" "$W/launch_slow.sh"
+printf 'bind gpu 0 %s\nbind gpu 1 %s\nweight gpu 0 1000\nweight gpu 1 1000\n' "$W/launch_fast.sh" "$W/launch_slow.sh" > "$H/etc/vetra/fabric.devices"
+: > "$FABRIC_LOG"
+{ printf "scatter 8 on gpu $G\n"; sleep 6; printf "pools\nscatter 12 on gpu $G\nstop\n"; } | timeout 120 "$HOST" "$EXEC" --root "$H" >"$W/out" 2>"$W/err"; got=$?
+w0=$(sed -n 's/^weight gpu:0 1000 -> \([0-9]*\)$/\1/p' "$W/out"); w1=$(sed -n 's/^weight gpu:1 1000 -> \([0-9]*\)$/\1/p' "$W/out")
+second0=$(sed -n '/^group 1 /,$p' "$W/out" | grep -c '^place [0-9]* gpu:0')
+if [ "$got" = 0 ] && [ -n "$w0" ] && [ -n "$w1" ] && [ "$w0" -gt 1000 ] && [ "$w1" -lt 1000 ] && grep -q "^device 2 gpu:0 .* weight $w0 " "$W/out" && [ "$second0" -ge 7 ]; then ok; else bad_ weights_follow_measured_speed "status $got" "w0=$w0 w1=$w1 second0=$second0" "$(grep -v '^place' "$W/out")"; fi
+
+progress_step one_device_alone_keeps_weight
+printf 'bind gpu 0 %s\nbind gpu 1 %s\nweight gpu 0 1000\nweight gpu 1 1000\n' "$W/launch_fast.sh" "$W/launch_slow.sh" > "$H/etc/vetra/fabric.devices"
+run "scatter 6 on gpu:0 $G\nstop\n"
+if [ "$got" = 0 ] && ! grep -q '^weight ' "$W/out" && grep -q '^group 1 shards 6 status 0' "$W/out"; then ok; else bad_ one_device_alone "status $got" "$(cat "$W/out")"; fi
+
+progress_step device_memory_is_a_budget
+size=$(wc -c < "$S")
+printf 'device npu 1 %s 100 %s\nbind gpu 0 %s\n' "$((size / 2))" "$W/launch.sh" "$W/launch.sh" > "$H/etc/vetra/fabric.devices"
+run "run on npu $G\nstop\n"
+refused=$(grep -c 'error the container does not fit the memory of the device' "$W/out")
+printf 'device npu 1 %s 100 %s\n' "$((size * 3 / 2))" "$W/launch.sh" > "$H/etc/vetra/fabric.devices"
+run "run on npu $S\nrun on npu $S\nstop\n"
+first_end=$(grep -n '^job 1 status 0' "$W/out" | cut -d: -f1); second_place=$(grep -n '^place 2 ' "$W/out" | cut -d: -f1)
+if [ "$refused" = 1 ] && [ "$got" = 0 ] && [ -n "$first_end" ] && [ -n "$second_place" ] && [ "$second_place" -gt "$first_end" ] && grep -q '^job 2 status 0' "$W/out"; then ok; else bad_ device_memory "refused=$refused status $got first_end=$first_end second_place=$second_place" "$(cat "$W/out")"; fi
 
 echo "fabric host: passed $pass, failed $fail"
 [ "$fail" = 0 ]

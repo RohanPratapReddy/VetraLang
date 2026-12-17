@@ -1,0 +1,367 @@
+$lang: 6;
+# fabric reaper: what a host leaves behind when it dies is found, reported and removed.
+#
+# While a host lives it keeps, in a state folder, two files that name it by its process number and its start time (the number alone can be reused):
+#     host.<pid>      the host and each of its workers (pid, start time, device)
+#     journal.<pid>   one line for every job that is submitted, placed and ended, and "exit clean" on the way out
+# Any host that starts, and every host now and then while it runs, looks at the files of the others. When the process named by a host file is gone (or is
+# another process with the same number), the host died without cleaning up: its workers that still run are killed (each worker leads a process group of its
+# own, so the jobs it started go with it), a post-mortem is written to postmortem.<time>.<pid>.txt and printed on standard output, and both files are removed.
+# The journal tells which jobs were in flight and whether the host said it was leaving. A host that ends well removes its own files, so nothing stays behind.
+$import: ./devices;
+
+$const: int64 RP_WORKERS <- 64;
+$const: int64 RP_KEEP <- 16;             # post-mortems that are kept
+$var: Arr[uint8:512] rp_dir;
+$var: int64 rp_on;
+$var: int64 rp_host;
+$var: int64 rp_host_start;
+$var: Arr[int64:64] rp_w_pid;
+$var: Arr[int64:64] rp_w_dev;
+$var: int64 rp_workers;
+$var: int64 rp_journal_fd;
+
+$unsafe $fn: rp_cat(ptr dst, int64 at, ptr s) -> int64 {
+    $var: int64 n <- 0;
+    $while (load_u8(s + n) != 0 && at + n < 4000) { store_u8(dst + at + n, load_u8(s + n)); n <- n + 1; }
+    store_u8(dst + at + n, 0);
+    $ret at + n;
+}
+$unsafe $fn: rp_cat_num(ptr dst, int64 at, int64 v) -> int64 { $ret at + fab_number_text(dst + at, v); }
+# the start time of a process (field 22 of its stat file, in clock ticks since boot), or -1 when there is no such process
+$unsafe $fn: rp_start_of(int64 pid) -> int64 {
+    $if (pid <= 0) { $ret 0 - 1; }
+    $var: Arr[uint8:64] path;
+    $var: ptr p <- (&path) as ptr;
+    $var: int64 at <- rp_cat(p, 0, "/proc/");
+    at <- rp_cat_num(p, at, pid);
+    rp_cat(p, at, "/stat");
+    $var: ptr buf <- $sys_mmap(4096) as ptr;
+    $var: int64 n <- fab_read(p, buf, 4096);
+    $var: int64 result <- 0 - 1;
+    $if (n > 0) {
+        # after the last ')' the fields are state (3), then one more field per blank, so the start time is the nineteenth after the state
+        $var: int64 close <- n - 1;
+        $while (close > 0 && load_u8(buf + close) != 41) { close <- close - 1; }
+        $var: int64 field <- 0;
+        $var: int64 i <- close + 2;
+        $while (i < n && field < 19) { $if (load_u8(buf + i) == 32) { field <- field + 1; } i <- i + 1; }
+        $if (field == 19) { result <- fab_number(buf + i, n - i); }
+    }
+    $sys_munmap(buf, 4096);
+    $ret result;
+}
+$unsafe $fn: rp_now() -> int64 {
+    $var: Arr[int64:2] ts;
+    $sys_call(228, 0, (&ts) as ptr);
+    $ret ts[0];
+}
+$unsafe $fn: rp_path(ptr dst, ptr kind, int64 a, ptr tail) -> void {
+    $var: int64 at <- rp_cat(dst, 0, (&rp_dir) as ptr);
+    at <- rp_cat(dst, at, "/");
+    at <- rp_cat(dst, at, kind);
+    $if (a >= 0) { at <- rp_cat_num(dst, at, a); }
+    rp_cat(dst, at, tail);
+}
+$unsafe $fn: rp_put(ptr path, ptr text, int64 n) -> bool {
+    $var: int64 fd <- $sys_call(2, path, 577, 420);
+    $if (fd < 0) { $ret false; }
+    $var: int64 done <- 0;
+    $while (done < n) { $var: int64 put <- $sys_call(1, fd, text + done, n - done); $if (put <= 0) { $break; } done <- done + put; }
+    $sys_call(3, fd);
+    $ret done == n;
+}
+# the host file is written whole under another name and moved over the old one, so that a reader never sees half of it
+$unsafe $fn: rp_write_host() -> void {
+    $if (rp_on == 0) { $ret; }
+    $var: ptr text <- $sys_mmap(8192) as ptr;
+    $var: int64 at <- rp_cat(text, 0, "host ");
+    at <- rp_cat_num(text, at, rp_host); at <- rp_cat(text, at, " "); at <- rp_cat_num(text, at, rp_host_start); at <- rp_cat(text, at, "\n");
+    $var: int64 w <- 0;
+    $while (w < rp_workers && at < 7000) {
+        $if (rp_w_pid[w] > 0) {
+            at <- rp_cat(text, at, "worker "); at <- rp_cat_num(text, at, w); at <- rp_cat(text, at, " ");
+            at <- rp_cat_num(text, at, rp_w_pid[w]); at <- rp_cat(text, at, " "); at <- rp_cat_num(text, at, rp_start_of(rp_w_pid[w])); at <- rp_cat(text, at, " ");
+            at <- rp_cat_num(text, at, rp_w_dev[w]); at <- rp_cat(text, at, "\n");
+        }
+        w <- w + 1;
+    }
+    $var: Arr[uint8:640] tmp;
+    $var: Arr[uint8:640] fin;
+    rp_path((&tmp) as ptr, "host.", rp_host, ".new");
+    rp_path((&fin) as ptr, "host.", rp_host, "");
+    $if (rp_put((&tmp) as ptr, text, at)) { $sys_call(82, (&tmp) as ptr, (&fin) as ptr); }
+    $sys_munmap(text, 8192);
+}
+$unsafe $fn: rp_mkdirs(ptr dir) -> void {
+    $var: Arr[uint8:512] part;
+    $var: int64 i <- 1;
+    $while (load_u8(dir + i) != 0 && i < 500) {
+        $if (load_u8(dir + i) == 47) {
+            $var: int64 k <- 0;
+            $while (k < i) { part[k] <- load_u8(dir + k); k <- k + 1; }
+            part[i] <- 0;
+            $sys_call(83, (&part) as ptr, 493);
+        }
+        i <- i + 1;
+    }
+    $sys_call(83, dir, 493);
+}
+# starts the books of this host in dir; false when the folder cannot be made (the host then runs without them)
+$unsafe $fn: rp_start(ptr dir, int64 pid) -> bool {
+    rp_on <- 0;
+    $var: int64 n <- fab_length(dir);
+    $if (n <= 0 || n >= 400) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i <= n) { store_u8((&rp_dir) as ptr + i, load_u8(dir + i)); i <- i + 1; }
+    rp_mkdirs((&rp_dir) as ptr);
+    rp_host <- pid;
+    rp_host_start <- rp_start_of(pid);
+    $if (rp_host_start < 0) { $ret false; }
+    rp_workers <- 0;
+    i <- 0;
+    $while (i < RP_WORKERS) { rp_w_pid[i] <- 0; rp_w_dev[i] <- 0; i <- i + 1; }
+    $var: Arr[uint8:640] jp;
+    rp_path((&jp) as ptr, "journal.", pid, "");
+    rp_journal_fd <- $sys_call(2, (&jp) as ptr, 1089, 420);
+    $if (rp_journal_fd < 0) { $ret false; }
+    rp_on <- 1;
+    rp_write_host();
+    $ret true;
+}
+$unsafe $fn: rp_worker(int64 w, int64 pid, int64 dev) -> void {
+    $if (rp_on == 0 || w < 0 || w >= RP_WORKERS) { $ret; }
+    rp_w_pid[w] <- pid; rp_w_dev[w] <- dev;
+    $if (w >= rp_workers) { rp_workers <- w + 1; }
+    rp_write_host();
+}
+# one line of the journal: a word and up to two numbers; one write, so that lines of the same host never mix
+$unsafe $fn: rp_event(ptr word, int64 a, int64 b) -> void {
+    $if (rp_on == 0) { $ret; }
+    $var: Arr[uint8:128] line;
+    $var: ptr l <- (&line) as ptr;
+    $var: int64 at <- rp_cat(l, 0, word);
+    at <- rp_cat(l, at, " "); at <- rp_cat_num(l, at, a); at <- rp_cat(l, at, " "); at <- rp_cat_num(l, at, b); at <- rp_cat(l, at, "\n");
+    $sys_call(1, rp_journal_fd, l, at);
+}
+# the host leaves well: its own files go
+$unsafe $fn: rp_clean_exit() -> void {
+    $if (rp_on == 0) { $ret; }
+    rp_event("exit", 0, 0);
+    $var: Arr[uint8:640] a;
+    rp_path((&a) as ptr, "host.", rp_host, "");
+    $sys_call(87, (&a) as ptr);
+    rp_path((&a) as ptr, "journal.", rp_host, "");
+    $sys_call(87, (&a) as ptr);
+    $sys_call(3, rp_journal_fd);
+    rp_on <- 0;
+}
+# true when the process pid with this start time is running
+$unsafe $fn: rp_alive(int64 pid, int64 start) -> bool { $ret start >= 0 && rp_start_of(pid) == start; }
+$unsafe $fn: rp_line_word(ptr t, int64 at, ptr word) -> bool {
+    $var: int64 k <- 0;
+    $while (load_u8(word + k) != 0) { $if (load_u8(t + at + k) != load_u8(word + k)) { $ret false; } k <- k + 1; }
+    $ret load_u8(t + at + k) == 32 || load_u8(t + at + k) == 10;
+}
+# the next number on a line after position at; the position after it is returned through next[0]; -1 when there is none
+$unsafe $fn: rp_next_number(ptr t, int64 n, int64 at, ptr next) -> int64 {
+    $var: int64 i <- at;
+    $while (i < n && load_u8(t + i) == 32) { i <- i + 1; }
+    $if (i >= n || load_u8(t + i) < 48 || load_u8(t + i) > 57) { store_i64(next, i); $ret 0 - 1; }
+    $var: int64 v <- 0;
+    $while (i < n && load_u8(t + i) >= 48 && load_u8(t + i) <= 57) { v <- v * 10 + (load_u8(t + i) as int64) - 48; i <- i + 1; }
+    store_i64(next, i);
+    $ret v;
+}
+# the post-mortem of one dead host; the number of workers that had to be killed
+$unsafe $fn: rp_bury(int64 pid, ptr hostfile, int64 hn) -> int64 {
+    $var: ptr text <- $sys_mmap(65536) as ptr;
+    $var: ptr jt <- $sys_mmap(131072) as ptr;
+    $var: ptr rep <- $sys_mmap(16384) as ptr;
+    $var: Arr[int64:1] nx;
+    $var: Arr[uint8:640] jp;
+    rp_path((&jp) as ptr, "journal.", pid, "");
+    $var: int64 jn <- fab_read((&jp) as ptr, jt, 131072);
+    $if (jn < 0) { jn <- 0; }
+    # jobs: submitted, placed, ended
+    $var: ptr submitted <- $sys_mmap(8192) as ptr;
+    $var: ptr placed <- $sys_mmap(8192) as ptr;
+    $var: int64 k <- 0;
+    $while (k < 1024) { store_i64(submitted + k * 8, 0); store_i64(placed + k * 8, 0 - 1); k <- k + 1; }
+    $var: int64 clean <- 0;
+    $var: int64 events <- 0;
+    $var: int64 ended <- 0;
+    $var: int64 i <- 0;
+    $var: int64 from <- 0;
+    $while (i <= jn) {
+        $if (i == jn || load_u8(jt + i) == 10) {
+            $if (i > from) {
+                events <- events + 1;
+                $var: int64 wl <- 4;
+                $if (rp_line_word(jt, from, "submit")) { wl <- 6; }
+                $else $if (rp_line_word(jt, from, "place")) { wl <- 5; }
+                $else $if (rp_line_word(jt, from, "end")) { wl <- 3; }
+                $var: int64 a <- rp_next_number(jt, i, from + wl, (&nx) as ptr);
+                $var: int64 b <- rp_next_number(jt, i, load_i64((&nx) as ptr), (&nx) as ptr);
+                $if (rp_line_word(jt, from, "exit")) { clean <- 1; }
+                $if (rp_line_word(jt, from, "submit") && a > 0) { store_i64(submitted + (a % 1024) * 8, a); }
+                $if (rp_line_word(jt, from, "place") && a > 0) { store_i64(placed + (a % 1024) * 8, b); }
+                $if (rp_line_word(jt, from, "end") && a > 0) { $if (load_i64(submitted + (a % 1024) * 8) == a) { store_i64(submitted + (a % 1024) * 8, 0 - a); ended <- ended + 1; } }
+            }
+            from <- i + 1;
+        }
+        i <- i + 1;
+    }
+    # workers that still run: their groups are killed
+    $var: int64 killed <- 0;
+    $var: int64 seen <- 0;
+    i <- 0;
+    from <- 0;
+    $var: int64 report <- rp_cat(rep, 0, "post-mortem of host ");
+    report <- rp_cat_num(rep, report, pid);
+    report <- rp_cat(rep, report, "\n");
+    $while (i <= hn) {
+        $if (i == hn || load_u8(hostfile + i) == 10) {
+            $if (i > from && rp_line_word(hostfile, from, "worker")) {
+                $var: int64 w <- rp_next_number(hostfile, i, from + 6, (&nx) as ptr);
+                $var: int64 wp <- rp_next_number(hostfile, i, load_i64((&nx) as ptr), (&nx) as ptr);
+                $var: int64 ws <- rp_next_number(hostfile, i, load_i64((&nx) as ptr), (&nx) as ptr);
+                $var: int64 wd <- rp_next_number(hostfile, i, load_i64((&nx) as ptr), (&nx) as ptr);
+                seen <- seen + 1;
+                $if (wp > 0 && rp_alive(wp, ws)) {
+                    # the whole group: the worker and the jobs it started
+                    $sys_call(62, 0 - wp, 9);
+                    $sys_call(62, wp, 9);
+                    killed <- killed + 1;
+                    report <- rp_cat(rep, report, "worker "); report <- rp_cat_num(rep, report, w); report <- rp_cat(rep, report, " pid ");
+                    report <- rp_cat_num(rep, report, wp); report <- rp_cat(rep, report, " device "); report <- rp_cat_num(rep, report, wd);
+                    report <- rp_cat(rep, report, " was still running: killed\n");
+                }
+            }
+            from <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $var: int64 inflight <- 0;
+    k <- 0;
+    $while (k < 1024) {
+        $var: int64 j <- load_i64(submitted + k * 8);
+        $if (j > 0) {
+            inflight <- inflight + 1;
+            $if (report < 15000) {
+                report <- rp_cat(rep, report, "job "); report <- rp_cat_num(rep, report, j);
+                $if (load_i64(placed + k * 8) >= 0) { report <- rp_cat(rep, report, " was running on device "); report <- rp_cat_num(rep, report, load_i64(placed + k * 8)); }
+                $else { report <- rp_cat(rep, report, " was waiting"); }
+                report <- rp_cat(rep, report, " and did not end\n");
+            }
+        }
+        k <- k + 1;
+    }
+    report <- rp_cat(rep, report, "journal lines "); report <- rp_cat_num(rep, report, events);
+    report <- rp_cat(rep, report, ", jobs ended "); report <- rp_cat_num(rep, report, ended);
+    report <- rp_cat(rep, report, ", jobs in flight "); report <- rp_cat_num(rep, report, inflight);
+    $if (clean == 1) { report <- rp_cat(rep, report, "\nthe host said it was leaving, but did not remove its files\n"); }
+    $else { report <- rp_cat(rep, report, "\nthe host did not leave on its own: it was killed or it failed\n"); }
+    report <- rp_cat(rep, report, "workers named "); report <- rp_cat_num(rep, report, seen);
+    report <- rp_cat(rep, report, ", killed "); report <- rp_cat_num(rep, report, killed); report <- rp_cat(rep, report, "\n");
+    $var: Arr[uint8:640] rf;
+    $var: int64 at <- rp_cat((&rf) as ptr, 0, (&rp_dir) as ptr);
+    at <- rp_cat((&rf) as ptr, at, "/postmortem.");
+    $var: Arr[uint8:24] when;
+    $var: int64 t <- rp_now();
+    $var: int64 wn <- fab_number_text((&when) as ptr, t);
+    # fixed width, so that the names sort by time
+    $var: int64 pad <- 0;
+    $while (pad + wn < 12) { at <- rp_cat((&rf) as ptr, at, "0"); pad <- pad + 1; }
+    at <- rp_cat((&rf) as ptr, at, (&when) as ptr);
+    at <- rp_cat((&rf) as ptr, at, ".");
+    at <- rp_cat_num((&rf) as ptr, at, pid);
+    rp_cat((&rf) as ptr, at, ".txt");
+    rp_put((&rf) as ptr, rep, report);
+    $sys_call(1, 1, "postmortem host ", 16);
+    $var: Arr[uint8:24] num;
+    $var: int64 nn <- fab_number_text((&num) as ptr, pid);
+    $sys_call(1, 1, (&num) as ptr, nn);
+    $sys_call(1, 1, " workers_killed ", 16);
+    nn <- fab_number_text((&num) as ptr, killed);
+    $sys_call(1, 1, (&num) as ptr, nn);
+    $sys_call(1, 1, " in_flight ", 11);
+    nn <- fab_number_text((&num) as ptr, inflight);
+    $sys_call(1, 1, (&num) as ptr, nn);
+    $sys_call(1, 1, "\n", 1);
+    rp_path((&jp) as ptr, "journal.", pid, "");
+    $sys_call(87, (&jp) as ptr);
+    $var: Arr[uint8:640] hf;
+    rp_path((&hf) as ptr, "host.", pid, "");
+    $sys_call(87, (&hf) as ptr);
+    $sys_munmap(text, 65536); $sys_munmap(jt, 131072); $sys_munmap(rep, 16384); $sys_munmap(submitted, 8192); $sys_munmap(placed, 8192);
+    $ret killed;
+}
+# the oldest post-mortems beyond the number kept are removed
+$unsafe $fn: rp_prune() -> void {
+    $var: ptr names <- $sys_mmap(65536) as ptr;
+    $var: ptr scratch <- $sys_mmap(8192) as ptr;
+    $var: int64 count <- fab_names((&rp_dir) as ptr, names, 65536, scratch);
+    $if (count > 4096) { count <- 4096; }
+    $var: ptr order <- $sys_mmap(count * 8 + 8) as ptr;
+    fab_sort_names(names, count, order);
+    $var: int64 reports <- 0;
+    $var: int64 k <- 0;
+    $while (k < count) { $if (rp_line_prefix(load_i64(order + k * 8) as ptr, "postmortem.")) { reports <- reports + 1; } k <- k + 1; }
+    k <- 0;
+    $while (k < count && reports > RP_KEEP) {
+        $var: ptr name <- load_i64(order + k * 8) as ptr;
+        $if (rp_line_prefix(name, "postmortem.")) {
+            $var: Arr[uint8:640] p;
+            $var: int64 at <- rp_cat((&p) as ptr, 0, (&rp_dir) as ptr);
+            at <- rp_cat((&p) as ptr, at, "/");
+            rp_cat((&p) as ptr, at, name);
+            $sys_call(87, (&p) as ptr);
+            reports <- reports - 1;
+        }
+        k <- k + 1;
+    }
+    $sys_munmap(order, count * 8 + 8); $sys_munmap(names, 65536); $sys_munmap(scratch, 8192);
+}
+$unsafe $fn: rp_line_prefix(ptr s, ptr prefix) -> bool {
+    $var: int64 k <- 0;
+    $while (load_u8(prefix + k) != 0) { $if (load_u8(s + k) != load_u8(prefix + k)) { $ret false; } k <- k + 1; }
+    $ret true;
+}
+# looks at the files of every other host in the folder; the number of dead hosts that were buried
+$unsafe $fn: rp_sweep() -> int64 {
+    $if (rp_on == 0) { $ret 0; }
+    $var: ptr names <- $sys_mmap(65536) as ptr;
+    $var: ptr scratch <- $sys_mmap(8192) as ptr;
+    $var: int64 count <- fab_names((&rp_dir) as ptr, names, 65536, scratch);
+    $var: ptr text <- $sys_mmap(65536) as ptr;
+    $var: int64 buried <- 0;
+    $var: int64 at <- 0;
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $var: ptr name <- names + at;
+        $var: int64 len <- fab_length(name);
+        $if (rp_line_prefix(name, "host.") && len > 5 && load_u8(name + len - 1) != 119) {
+            $var: int64 pid <- fab_number(name + 5, len - 5);
+            $if (pid > 0 && pid != rp_host) {
+                $var: Arr[uint8:640] path;
+                rp_path((&path) as ptr, "host.", pid, "");
+                $var: int64 n <- fab_read((&path) as ptr, text, 65536);
+                $var: Arr[int64:1] nx;
+                $var: int64 hp <- 0 - 1;
+                $var: int64 hs <- 0 - 1;
+                $if (n > 5 && rp_line_word(text, 0, "host")) {
+                    hp <- rp_next_number(text, n, 4, (&nx) as ptr);
+                    hs <- rp_next_number(text, n, load_i64((&nx) as ptr), (&nx) as ptr);
+                }
+                # a file that cannot be read whole is of a host that is being written, or of one that was never named: it is left until the next time
+                $if (n > 5 && hp == pid && !rp_alive(hp, hs)) { rp_bury(pid, text, n); buried <- buried + 1; }
+            }
+        }
+        at <- at + len + 1;
+        i <- i + 1;
+    }
+    $sys_munmap(text, 65536); $sys_munmap(names, 65536); $sys_munmap(scratch, 8192);
+    $if (buried > 0) { rp_prune(); }
+    $ret buried;
+}
