@@ -1,0 +1,266 @@
+$lang: 6;
+# complexity_metric_cli.vtra : the command layer of radon (`radon cc|raw|mi|hal`) over sources that the caller has read: the library names no file system, so the caller
+# lists the paths of the Python files (an `iter_filenames` walk with its own exclude and ignore rules) and passes each name with its bytes.
+#   complexity_metric_parse_args(argv, &opts)      argv[0] is the command cc, raw, mi or hal; options as in radon: cc -a -s -m RANK -x RANK -n -o SCORE|LINES|ALPHA -t --show-closures,
+#                                                  raw -s, mi -m RANK -x RANK -s --multi --no-multi --sort, hal -f; other words are paths; ERR_COMPLEXITY_METRIC_BAD_RANK on a bad option
+#   complexity_metric_harvest(names, sources, &opts, &out)   the text report of radon for every file; a file that does not parse gives `name ERROR: message`
+#   complexity_metric_main(argv, names, sources, &out, &exit)  parse + harvest; the exit status is 0, or 1 for a usage error
+#   Floats are written with two decimals.
+$import: ../../../source_parsing/syntax_tree/py_ast;
+$import: ../../../source_parsing/syntax_tree/py_stmt;
+$import: ./errors;
+$import: ./logic;
+$import: ./visit;
+$import: ./halstead;
+$import: ./raw;
+$import: ./api;
+$import: ../../../../../_base/encoding/strings_format/floatconv;
+$import: ../../../../../_base/encoding/strings_format/charconv;
+$import: ../../../../../_base/encoding/strings_format/go_strconv;
+
+$struct: CmdOpts {
+    uint64 command;              # 0 cc, 1 raw, 2 mi, 3 hal
+    bool average; bool total_average; bool show_complexity; bool show_closures;
+    uint64 min_rank; uint64 max_rank;
+    bool no_assert; uint64 order;
+    bool multi; bool show_mi; bool sort; bool summary; bool functions;
+    $list[$list[uint8]] paths;
+}
+$fn: _ml(o: &mut $list[uint8], s: str) -> void { $var: uint64 i <- 0; $while (i < s.len) { o.push(s[i]); i <- i + 1; } }
+$fn: _mt(o: &mut $list[uint8], t: &$list[uint8]) -> void { $var: uint64 i <- 0; $while (i < t.len() as uint64) { o.push(t[i]); i <- i + 1; } }
+$fn: _mn(o: &mut $list[uint8], v: uint64) -> void {
+    $var: $list[uint8] dg <- [];
+    $var: uint64 x <- v;
+    $if (x == 0) { dg.push('0'); }
+    $while (x > 0) { dg.push(('0' as uint8) + (x % 10) as uint8); x <- x // 10; }
+    $var: uint64 k <- dg.len() as uint64;
+    $while (k > 0) { k <- k - 1; o.push(dg[k]); }
+}
+# x with two decimals, rounded half up
+$fn: _mf(o: &mut $list[uint8], x: float64) -> void {
+    $var: float64 y <- x * 100.0 + 0.5;
+    $if (y < 0.0) { y <- 0.0; }
+    $var: uint64 c <- y as uint64;
+    _mn(o, c // 100);
+    o.push('.');
+    $var: uint64 d <- c % 100;
+    $if (d < 10) { o.push('0'); }
+    _mn(o, d);
+}
+# Python's repr of a float: the shortest text that reads back, with .0 for an integral value
+$fn: _mfr(o: &mut $list[uint8], x: float64) -> void {
+    $var: Arr[uint8:64] buf;
+    $var: ToCharsResult r <- ToCharsResult { written: 0, ok: 0, error_code: 0 };
+    fc_to_chars_float(_sc_f64_bits(x), 64, 0, -1, buf[0:64], &r);
+    $var: bool dot <- false;
+    $var: uint64 i <- 0;
+    $while (i < r.written) {
+        $if (buf[i] == '.' || buf[i] == 'e' || buf[i] == 'n' || buf[i] == 'i') { dot <- true; }
+        o.push(buf[i]);
+        i <- i + 1;
+    }
+    $if (!dot) { o.push('.'); o.push('0'); }
+}
+$fn: _m_eq(t: &$list[uint8], s: str) -> bool {
+    $if (t.len() as uint64 != s.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if (t[i] != s[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _m_rank_letter(t: &$list[uint8], r: &mut uint64) -> bool {
+    $if (t.len() != 1) { $ret false; }
+    $var: uint8 c <- t[0];
+    $if (c >= 'a' && c <= 'f') { c <- c - 32; }
+    $if (c < 'A' || c > 'F') { $ret false; }
+    *r <- (c - 'A') as uint64;
+    $ret true;
+}
+$fn: complexity_metric_parse_args(argv: &$list[$list[uint8]], o: &mut CmdOpts) -> int64 {
+    $if (argv.len() == 0) { $ret ERR_COMPLEXITY_METRIC_BAD_RANK; }
+    o.command <- 9;
+    $if (_m_eq(&argv[0], "cc")) { o.command <- 0; }
+    $elif (_m_eq(&argv[0], "raw")) { o.command <- 1; }
+    $elif (_m_eq(&argv[0], "mi")) { o.command <- 2; }
+    $elif (_m_eq(&argv[0], "hal")) { o.command <- 3; }
+    $else { $ret ERR_COMPLEXITY_METRIC_BAD_RANK; }
+    o.average <- false; o.total_average <- false; o.show_complexity <- false; o.show_closures <- false;
+    o.min_rank <- 0; o.max_rank <- 5; o.no_assert <- false; o.order <- 0;
+    o.multi <- true; o.show_mi <- false; o.sort <- false; o.summary <- false; o.functions <- false;
+    o.paths <- [];
+    $var: uint64 i <- 1;
+    $while (i < argv.len() as uint64) {
+        $var: $list[uint8] w <- argv[i];
+        $if (_m_eq(&w, "-a") || _m_eq(&w, "--average")) { o.average <- true; }
+        $elif (_m_eq(&w, "-t") || _m_eq(&w, "--total-average")) { o.total_average <- true; }
+        $elif (_m_eq(&w, "-s")) { o.show_complexity <- true; o.show_mi <- true; o.summary <- true; }
+        $elif (_m_eq(&w, "--show-complexity") || _m_eq(&w, "--show")) { o.show_complexity <- true; o.show_mi <- true; }
+        $elif (_m_eq(&w, "--summary")) { o.summary <- true; }
+        $elif (_m_eq(&w, "--show-closures")) { o.show_closures <- true; }
+        $elif (_m_eq(&w, "-n") || _m_eq(&w, "--no-assert")) { o.no_assert <- true; }
+        $elif (_m_eq(&w, "--multi")) { o.multi <- true; }
+        $elif (_m_eq(&w, "--no-multi")) { o.multi <- false; }
+        $elif (_m_eq(&w, "--sort")) { o.sort <- true; }
+        $elif (_m_eq(&w, "-f") || _m_eq(&w, "--functions")) { o.functions <- true; }
+        $elif (_m_eq(&w, "-m") || _m_eq(&w, "--min") || _m_eq(&w, "-x") || _m_eq(&w, "--max")) {
+            $if (i + 1 >= argv.len() as uint64) { $ret ERR_COMPLEXITY_METRIC_BAD_RANK; }
+            $var: uint64 rk <- 0;
+            $if (!_m_rank_letter(&argv[i + 1], &mut rk)) { $ret ERR_COMPLEXITY_METRIC_BAD_RANK; }
+            $if (_m_eq(&w, "-m") || _m_eq(&w, "--min")) { o.min_rank <- rk; } $else { o.max_rank <- rk; }
+            i <- i + 1;
+        }
+        $elif (_m_eq(&w, "-o") || _m_eq(&w, "--order")) {
+            $if (i + 1 >= argv.len() as uint64) { $ret ERR_COMPLEXITY_METRIC_BAD_RANK; }
+            $if (_m_eq(&argv[i + 1], "SCORE")) { o.order <- 0; }
+            $elif (_m_eq(&argv[i + 1], "LINES")) { o.order <- 1; }
+            $elif (_m_eq(&argv[i + 1], "ALPHA")) { o.order <- 2; }
+            $else { $ret ERR_COMPLEXITY_METRIC_BAD_RANK; }
+            i <- i + 1;
+        }
+        $elif (w.len() > 0 && w[0] == '-') { $ret ERR_COMPLEXITY_METRIC_BAD_RANK; }
+        $else { o.paths.push(w); }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+$fn: _m_cc_rank(cc: uint64) -> uint64 {
+    $var: uint64 rk <- 0;
+    $if (complexity_metric_cyclomatic_rank(cc, &mut rk) != 0) { $ret 0; }
+    $ret rk;
+}
+$fn: _m_cc_file(name: &$list[uint8], src: &$list[uint8], o: &CmdOpts, out: &mut $list[uint8], sum: &mut uint64, cnt: &mut uint64) -> void {
+    $var: CcResult r <- CcResult { pool: [], blocks: [], total_complexity: 0, module_complexity: 0 };
+    $var: int64 st <- complexity_metric_cyclomatic_visit(src, o.no_assert, &mut r);
+    $if (st != 0) { _mt(out, name); _ml(out, " ERROR: invalid syntax\n"); $ret; }
+    $var: $list[uint64] blocks <- [];
+    $if (o.show_closures) { complexity_metric_add_inner_blocks(&mut r, &r.blocks, &mut blocks); } $else { blocks <- r.blocks; }
+    $var: $list[uint64] sorted <- [];
+    st <- complexity_metric_sorted_results(&r, &blocks, o.order, &mut sorted);
+    $var: $list[uint8] lines <- [];
+    $var: uint64 i <- 0;
+    $while (i < sorted.len() as uint64) {
+        $var: uint64 id <- sorted[i];
+        $var: uint64 cc <- cc_block_complexity(&r, id);
+        $var: uint64 rk <- _m_cc_rank(cc);
+        *sum <- *sum + cc;
+        *cnt <- *cnt + 1;
+        $if (rk >= o.min_rank && rk <= o.max_rank) {
+            _ml(&mut lines, "    ");
+            $if (r.pool[id].kind == 1) { lines.push('C'); }
+            $elif (r.pool[id].is_method) { lines.push('M'); }
+            $else { lines.push('F'); }
+            lines.push(' ');
+            _mn(&mut lines, r.pool[id].lineno);
+            lines.push(':');
+            _mn(&mut lines, r.pool[id].col);
+            lines.push(' ');
+            complexity_metric_fullname(&r, id, &mut lines);
+            _ml(&mut lines, " - ");
+            lines.push(('A' as uint8) + rk as uint8);
+            $if (o.show_complexity) { _ml(&mut lines, " ("); _mn(&mut lines, cc); lines.push(')'); }
+            lines.push(10);
+        }
+        i <- i + 1;
+    }
+    $if (lines.len() > 0) { _mt(out, name); out.push(10); _mt(out, &lines); }
+}
+$fn: _m_pct(o: &mut $list[uint8], num: uint64, den: uint64) -> void {
+    $var: uint64 d <- den;
+    $if (d == 0) { d <- 1; }
+    # {:.0%}: round half to even of 100*num/den
+    $var: uint64 q <- (num * 100) // d;
+    $var: uint64 rem <- (num * 100) % d;
+    $if (rem * 2 > d || (rem * 2 == d && q % 2 == 1)) { q <- q + 1; }
+    _mn(o, q);
+    o.push('%');
+}
+$fn: complexity_metric_harvest(names: &$list[$list[uint8]], sources: &$list[$list[uint8]], o: &CmdOpts, out: &mut $list[uint8]) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 sum <- 0;
+    $var: uint64 cnt <- 0;
+    $var: uint64 s_loc <- 0; $var: uint64 s_lloc <- 0; $var: uint64 s_sloc <- 0; $var: uint64 s_com <- 0; $var: uint64 s_single <- 0; $var: uint64 s_multi <- 0; $var: uint64 s_blank <- 0;
+    $while (i < names.len() as uint64) {
+        $if (o.command == 0) { _m_cc_file(&names[i], &sources[i], o, out, &mut sum, &mut cnt); }
+        $elif (o.command == 1) {
+            $var: RawModule m <- RawModule { loc: 0, lloc: 0, sloc: 0, comments: 0, multi: 0, blank: 0, single_comments: 0 };
+            $if (complexity_metric_raw(&sources[i], &mut m) != 0) { _mt(out, &names[i]); _ml(out, " ERROR: invalid syntax\n"); }
+            $else {
+                _mt(out, &names[i]); out.push(10);
+                _ml(out, "    LOC: "); _mn(out, m.loc); out.push(10);
+                _ml(out, "    LLOC: "); _mn(out, m.lloc); out.push(10);
+                _ml(out, "    SLOC: "); _mn(out, m.sloc); out.push(10);
+                _ml(out, "    Comments: "); _mn(out, m.comments); out.push(10);
+                _ml(out, "    Single comments: "); _mn(out, m.single_comments); out.push(10);
+                _ml(out, "    Multi: "); _mn(out, m.multi); out.push(10);
+                _ml(out, "    Blank: "); _mn(out, m.blank); out.push(10);
+                _ml(out, "    - Comment Stats\n        (C % L): "); _m_pct(out, m.comments, m.loc); out.push(10);
+                _ml(out, "        (C % S): "); _m_pct(out, m.comments, m.sloc); out.push(10);
+                _ml(out, "        (C + M % L): "); _m_pct(out, m.comments + m.multi, m.loc); out.push(10);
+                s_loc <- s_loc + m.loc; s_lloc <- s_lloc + m.lloc; s_sloc <- s_sloc + m.sloc; s_com <- s_com + m.comments;
+                s_single <- s_single + m.single_comments; s_multi <- s_multi + m.multi; s_blank <- s_blank + m.blank;
+            }
+        }
+        $elif (o.command == 2) {
+            $var: float64 mi <- 0.0;
+            $if (complexity_metric_mi_visit(&sources[i], o.multi, &mut mi) != 0) { _mt(out, &names[i]); _ml(out, " ERROR: invalid syntax\n"); }
+            $else {
+                $var: uint64 rk <- complexity_metric_maintainability_rank_real(mi);
+                $if (rk >= o.min_rank && rk <= o.max_rank) {
+                    _mt(out, &names[i]); _ml(out, " - ");
+                    out.push(('A' as uint8) + rk as uint8);
+                    $if (o.show_mi) { _ml(out, " ("); _mf(out, mi); out.push(')'); }
+                    out.push(10);
+                }
+            }
+        }
+        $else {
+            $var: HalsteadResult h <- HalsteadResult { total: hal_report(0, 0, 0, 0), functions: [] };
+            $if (complexity_metric_halstead(&sources[i], &mut h) != 0) { _mt(out, &names[i]); _ml(out, " ERROR: invalid syntax\n"); }
+            $else {
+                _mt(out, &names[i]); _ml(out, ":\n");
+                $if (o.functions) {
+                    $var: uint64 f <- 0;
+                    $while (f < h.functions.len() as uint64) {
+                        _ml(out, "    "); _mt(out, &h.functions[f].name); _ml(out, ":\n");
+                        _m_hal(out, &h.functions[f].report, "        ");
+                        f <- f + 1;
+                    }
+                } $else { _m_hal(out, &h.total, "    "); }
+            }
+        }
+        i <- i + 1;
+    }
+    $if (o.command == 0 && (o.average || o.total_average) && cnt > 0) {
+        _ml(out, "\n"); _mn(out, cnt); _ml(out, " blocks (classes, functions, methods) analyzed.\nAverage complexity: ");
+        out.push(('A' as uint8) + _m_cc_rank((sum + cnt - 1) // cnt) as uint8);
+        _ml(out, " ("); _mfr(out, _u2f(sum) / _u2f(cnt)); _ml(out, ")\n");
+    }
+    $if (o.command == 1 && o.summary) {
+        _ml(out, "** Total **\n    LOC: "); _mn(out, s_loc); _ml(out, "\n    LLOC: "); _mn(out, s_lloc); _ml(out, "\n    SLOC: "); _mn(out, s_sloc);
+        _ml(out, "\n    Comments: "); _mn(out, s_com); _ml(out, "\n    Single comments: "); _mn(out, s_single); _ml(out, "\n    Multi: "); _mn(out, s_multi);
+        _ml(out, "\n    Blank: "); _mn(out, s_blank); _ml(out, "\n    - Comment Stats\n        (C % L): "); _m_pct(out, s_com, s_loc);
+        _ml(out, "\n        (C % S): "); _m_pct(out, s_com, s_sloc); _ml(out, "\n        (C + M % L): "); _m_pct(out, s_com + s_multi, s_loc); out.push(10);
+    }
+    $ret 0;
+}
+$fn: _m_hal(out: &mut $list[uint8], r: &HalsteadReport, ind: str) -> void {
+    _ml(out, ind); _ml(out, "h1: "); _mn(out, r.h1); out.push(10);
+    _ml(out, ind); _ml(out, "h2: "); _mn(out, r.h2); out.push(10);
+    _ml(out, ind); _ml(out, "N1: "); _mn(out, r.n1); out.push(10);
+    _ml(out, ind); _ml(out, "N2: "); _mn(out, r.n2); out.push(10);
+    _ml(out, ind); _ml(out, "vocabulary: "); _mn(out, r.h); out.push(10);
+    _ml(out, ind); _ml(out, "length: "); _mn(out, r.n); out.push(10);
+    _ml(out, ind); _ml(out, "calculated_length: "); _mf(out, r.calculated_length); out.push(10);
+    _ml(out, ind); _ml(out, "volume: "); _mf(out, r.volume); out.push(10);
+    _ml(out, ind); _ml(out, "difficulty: "); _mf(out, r.difficulty); out.push(10);
+    _ml(out, ind); _ml(out, "effort: "); _mf(out, r.effort); out.push(10);
+    _ml(out, ind); _ml(out, "time: "); _mf(out, r.time); out.push(10);
+    _ml(out, ind); _ml(out, "bugs: "); _mf(out, r.bugs); out.push(10);
+}
+$fn: complexity_metric_main(argv: &$list[$list[uint8]], names: &$list[$list[uint8]], sources: &$list[$list[uint8]], out: &mut $list[uint8], exit_code: &mut uint64) -> int64 {
+    $var: CmdOpts o <- CmdOpts { command: 0, average: false, total_average: false, show_complexity: false, show_closures: false, min_rank: 0, max_rank: 5, no_assert: false, order: 0, multi: true, show_mi: false, sort: false, summary: false, functions: false, paths: [] };
+    $var: int64 st <- complexity_metric_parse_args(argv, &mut o);
+    $if (st != 0) { *exit_code <- 1; $ret st; }
+    st <- complexity_metric_harvest(names, sources, &o, out);
+    *exit_code <- 0;
+    $ret st;
+}

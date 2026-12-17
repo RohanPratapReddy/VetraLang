@@ -1,0 +1,258 @@
+$lang: 6;
+# complexity_metric_halstead.vtra : Halstead metrics of a Python module, a port of radon.visitors.HalsteadVisitor and radon.metrics (radon 6.0.1) over the
+# syntax tree of source_parsing/syntax_tree.
+#   Operators: BinOp, UnaryOp, BoolOp, AugAssign (one each; their operands are 2, 1, the number of values, 2) and Compare (one per operator; operands = comparators + 1).
+#   Distinct operators are the operator names; distinct operands are (function name, value): a Name, an Attribute or a Constant counts by its identifier,
+#   attribute name or value (equal values are one operand: 1, 1.0 and True; a name and a string with the same text), any other operand node counts by
+#   identity. A function definition is visited statement by statement (its decorators and parameters are not counted), the counts are added to the module
+#   and kept per function; nested functions are counted into their function but get no report of their own.
+#   Real values: calculated_length h1*log2(h1) + h2*log2(h2), volume N*log2(h), difficulty h1*N2/(2*h2), effort D*V, time E/18, bugs V/3000.
+$import: ../../../source_parsing/syntax_tree/py_kinds;
+$import: ../../../source_parsing/syntax_tree/py_ast;
+$import: ../../../source_parsing/syntax_tree/py_unparse;
+
+$struct: HSet { $list[uint64] t; uint64 n; }
+$struct: HalsteadReport {
+    uint64 h1; uint64 h2; uint64 n1; uint64 n2; uint64 h; uint64 n;
+    float64 calculated_length; float64 volume; float64 difficulty; float64 effort; float64 time; float64 bugs;
+}
+$struct: HFunction { $list[uint8] name; HalsteadReport report; }
+$struct: HalsteadResult { HalsteadReport total; $list[HFunction] functions; }
+$struct: Hv {
+    uint64 ops; uint64 operands;
+    HSet opseen; HSet operseen;
+    $list[uint8] ctx;
+    bool has_ctx;
+    $list[HFunction] funcs;
+}
+
+$fn: _hs_new() -> HSet {
+    $var: HSet s <- HSet { t: [], n: 0 };
+    $var: uint64 i <- 0;
+    $while (i < 16) { s.t.push(0); i <- i + 1; }
+    $ret s;
+}
+# adds a non-zero hash; open addressing, doubling at half full
+$fn: _hs_add(s: &mut HSet, h0: uint64) -> void {
+    $var: uint64 h <- h0;
+    $if (h == 0) { h <- 1; }
+    $var: uint64 cap <- s.t.len() as uint64;
+    $var: uint64 i <- (h ^ (h >&s 31)) & (cap - 1);
+    $while (s.t[i] != 0) {
+        $if (s.t[i] == h) { $ret; }
+        i <- (i + 1) & (cap - 1);
+    }
+    s.t[i] <- h;
+    s.n <- s.n + 1;
+    $if (s.n * 2 >= cap) {
+        $var: $list[uint64] old <- s.t;
+        s.t <- [];
+        $var: uint64 k <- 0;
+        $while (k < cap * 2) { s.t.push(0); k <- k + 1; }
+        s.n <- 0;
+        k <- 0;
+        $while (k < cap) { $if (old[k] != 0) { _hs_add(s, old[k]); } k <- k + 1; }
+    }
+}
+$fn: _hs_union(s: &mut HSet, o: &HSet) -> void {
+    $var: uint64 k <- 0;
+    $while (k < o.t.len() as uint64) { $if (o.t[k] != 0) { _hs_add(s, o.t[k]); } k <- k + 1; }
+}
+$fn: _hh(h: uint64, b: uint64) -> uint64 { $ret wrapping_mul(h ^ b, 1099511628211); }
+$fn: _hh_list(h0: uint64, t: &$list[uint8]) -> uint64 {
+    $var: uint64 h <- h0;
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { h <- _hh(h, t[i] as uint64); i <- i + 1; }
+    $ret h;
+}
+
+# ---------------------------------------------------------------- operand keys
+$fn: _hv_ctx_hash(hv: &Hv) -> uint64 {
+    $var: uint64 h <- 14695981039346656037;
+    $if (hv.has_ctx) { h <- _hh(h, 1); h <- _hh_list(h, &hv.ctx); }
+    $ret _hh(h, 255);
+}
+# an integral float written 123.0 is the integer 123, an int and a bool are numbers, a name or attribute is the string of its text
+$fn: _hv_const_key(a: &PyAst, n: uint64, h0: uint64) -> uint64 {
+    $var: uint64 tag <- py_get_tag(a, n, 0);
+    $var: uint64 v <- py_get_val(a, n, 0);
+    $var: uint64 h <- h0;
+    $if (tag == PYV_STR) { h <- _hh(h, 83); h <- _hh_list(h, &a.strs[v]); $ret h; }
+    $if (tag == PYV_BYTES) { h <- _hh(h, 66); h <- _hh_list(h, &a.strs[v]); $ret h; }
+    $if (tag == PYV_INT) { $var: $list[uint8] t <- []; _ud_u(&mut t, v); h <- _hh(h, 78); h <- _hh_list(h, &t); $ret h; }
+    $if (tag == PYV_BIGINT) { h <- _hh(h, 78); h <- _hh_list(h, &a.strs[v]); $ret h; }
+    $if (tag == PYV_BOOL) { h <- _hh(h, 78); $if (v == 1) { h <- _hh(h, '1' as uint64); } $else { h <- _hh(h, '0' as uint64); } $ret h; }
+    $if (tag == PYV_FLOAT) {
+        $var: $list[uint8] r <- [];
+        _ur_float(&mut r, &a.strs[v], 0);
+        $var: uint64 L <- r.len() as uint64;
+        $if (L >= 3 && r[L - 1] == '0' && r[L - 2] == '.') {
+            $var: bool plain <- true;
+            $var: uint64 q <- 0;
+            $while (q + 2 < L) { $if (r[q] < '0' || r[q] > '9') { plain <- false; } q <- q + 1; }
+            $if (plain) {
+                h <- _hh(h, 78);
+                q <- 0;
+                $while (q + 2 < L) { h <- _hh(h, r[q] as uint64); q <- q + 1; }
+                $ret h;
+            }
+        }
+        h <- _hh(h, 70);
+        h <- _hh_list(h, &r);
+        $ret h;
+    }
+    $if (tag == PYV_COMPLEX) { h <- _hh(h, 67); h <- _hh_list(h, &a.strs[v]); $ret h; }
+    $if (tag == PYV_NULL) { $ret _hh(h, 90); }
+    $ret _hh(h, 69);
+}
+$fn: _hv_operand(a: &PyAst, hv: &mut Hv, n: uint64) -> void {
+    $var: uint64 k <- py_kind(a, n);
+    $var: uint64 h <- _hv_ctx_hash(hv);
+    $if (k == PYK_NAME) { h <- _hh(h, 83); h <- _hh_list(h, &a.strs[py_get_val(a, n, 0)]); }
+    $elif (k == PYK_ATTRIBUTE) { h <- _hh(h, 83); h <- _hh_list(h, &a.strs[py_get_val(a, n, 1)]); }
+    $elif (k == PYK_CONSTANT) { h <- _hv_const_key(a, n, h); }
+    $else {
+        h <- _hh(h, 73);
+        $var: uint64 x <- n;
+        $var: uint64 q <- 0;
+        $while (q < 8) { h <- _hh(h, x & 255); x <- x >&s 8; q <- q + 1; }
+    }
+    _hs_add(&mut hv.operseen, h);
+}
+$fn: _hv_operator(hv: &mut Hv, e: uint64) -> void { _hs_add(&mut hv.opseen, _hh(14695981039346656037, e + 1000)); }
+
+# ---------------------------------------------------------------- reports
+$fn: _lg(x: float64) -> float64 {
+    $var: float64 m <- x;
+    $var: float64 e <- 0.0;
+    $while (m > 1.5) { m <- m / 2.0; e <- e + 1.0; }
+    $while (m < 0.75) { m <- m * 2.0; e <- e - 1.0; }
+    $var: float64 t <- (m - 1.0) / (m + 1.0);
+    $var: float64 t2 <- t * t;
+    $var: float64 s <- 0.0;
+    $var: float64 p <- t;
+    $var: float64 k <- 1.0;
+    $var: uint64 i <- 0;
+    $while (i < 40) { s <- s + p / k; p <- p * t2; k <- k + 2.0; i <- i + 1; }
+    $ret 2.0 * s + e * 0.6931471805599453;
+}
+$fn: hal_log2(x: float64) -> float64 { $ret _lg(x) / 0.6931471805599453; }
+$fn: hal_ln(x: float64) -> float64 { $ret _lg(x); }
+$fn: _u2f(v: uint64) -> float64 {
+    $var: float64 r <- 0.0;
+    $var: uint64 hi <- v >&s 32;
+    $var: uint64 lo <- v & 4294967295;
+    r <- (hi as float64) * 4294967296.0 + (lo as float64);
+    $ret r;
+}
+$fn: hal_report(h1: uint64, h2: uint64, n1: uint64, n2: uint64) -> HalsteadReport {
+    $var: uint64 h <- h1 + h2;
+    $var: uint64 n <- n1 + n2;
+    $var: float64 len <- 0.0;
+    $if (h1 > 0 && h2 > 0) { len <- _u2f(h1) * hal_log2(_u2f(h1)) + _u2f(h2) * hal_log2(_u2f(h2)); }
+    $var: float64 vol <- 0.0;
+    $if (h != 0) { vol <- _u2f(n) * hal_log2(_u2f(h)); }
+    $var: float64 dif <- 0.0;
+    $if (h2 != 0) { dif <- _u2f(h1 * n2) / _u2f(2 * h2); }
+    $var: float64 eff <- dif * vol;
+    $ret HalsteadReport { h1: h1, h2: h2, n1: n1, n2: n2, h: h, n: n, calculated_length: len, volume: vol, difficulty: dif, effort: eff, time: eff / 18.0, bugs: vol / 3000.0 };
+}
+$fn: _hv_report(hv: &Hv) -> HalsteadReport { $ret hal_report(hv.opseen.n, hv.operseen.n, hv.ops, hv.operands); }
+
+# ---------------------------------------------------------------- the visitor
+$fn: _hv_new(ctx: &$list[uint8], has_ctx: bool) -> Hv {
+    $var: Hv hv <- Hv { ops: 0, operands: 0, opseen: _hs_new(), operseen: _hs_new(), ctx: [], has_ctx: has_ctx, funcs: [] };
+    $var: uint64 i <- 0;
+    $while (i < ctx.len() as uint64) { hv.ctx.push(ctx[i]); i <- i + 1; }
+    $ret hv;
+}
+$fn: _hv_children(a: &PyAst, hv: &mut Hv, n: uint64) -> void {
+    $var: uint64 k <- py_kind(a, n);
+    $var: uint64 nf <- py_kind_nfields(k);
+    $var: uint64 f <- 0;
+    $while (f < nf) {
+        $var: uint64 tag <- py_get_tag(a, n, f);
+        $if (tag == PYV_NODE) { _hv_visit(a, hv, py_get_val(a, n, f)); }
+        $elif (tag == PYV_LIST && py_field_kind(k, f) <= 1) {
+            $var: uint64 l <- py_get_val(a, n, f);
+            $var: uint64 j <- 0;
+            $while (j < a.lists[l].len() as uint64) {
+                $if (a.lists[l][j] != PY_NIL) { _hv_visit(a, hv, a.lists[l][j]); }
+                j <- j + 1;
+            }
+        }
+        f <- f + 1;
+    }
+}
+$fn: _hv_function(a: &PyAst, hv: &mut Hv, n: uint64) -> void {
+    $var: $list[uint8] name <- [];
+    $var: uint64 id <- py_get_val(a, n, 0);
+    $var: uint64 q <- 0;
+    $while (q < a.strs[id].len() as uint64) { name.push(a.strs[id][q]); q <- q + 1; }
+    $var: Hv fv <- _hv_new(&name, true);
+    $var: uint64 bl <- py_get_val(a, n, 2);
+    $var: uint64 i <- 0;
+    $while (i < a.lists[bl].len() as uint64) {
+        $var: Hv cv <- _hv_new(&name, true);
+        _hv_visit(a, &mut cv, a.lists[bl][i]);
+        hv.ops <- hv.ops + cv.ops;
+        hv.operands <- hv.operands + cv.operands;
+        _hs_union(&mut hv.opseen, &cv.opseen);
+        _hs_union(&mut hv.operseen, &cv.operseen);
+        fv.ops <- fv.ops + cv.ops;
+        fv.operands <- fv.operands + cv.operands;
+        _hs_union(&mut fv.opseen, &cv.opseen);
+        _hs_union(&mut fv.operseen, &cv.operseen);
+        i <- i + 1;
+    }
+    hv.funcs.push(HFunction { name: name, report: _hv_report(&fv) });
+}
+$fn: _hv_visit(a: &PyAst, hv: &mut Hv, n: uint64) -> void {
+    $var: uint64 k <- py_kind(a, n);
+    $if (k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF) { _hv_function(a, hv, n); $ret; }
+    $if (k == PYK_BINOP) {
+        hv.ops <- hv.ops + 1;
+        hv.operands <- hv.operands + 2;
+        _hv_operator(hv, py_get_val(a, n, 1));
+        _hv_operand(a, hv, py_get_val(a, n, 0));
+        _hv_operand(a, hv, py_get_val(a, n, 2));
+    } $elif (k == PYK_UNARYOP) {
+        hv.ops <- hv.ops + 1;
+        hv.operands <- hv.operands + 1;
+        _hv_operator(hv, py_get_val(a, n, 0));
+        _hv_operand(a, hv, py_get_val(a, n, 1));
+    } $elif (k == PYK_BOOLOP) {
+        $var: uint64 l <- py_get_val(a, n, 1);
+        hv.ops <- hv.ops + 1;
+        hv.operands <- hv.operands + a.lists[l].len() as uint64;
+        _hv_operator(hv, py_get_val(a, n, 0));
+        $var: uint64 j <- 0;
+        $while (j < a.lists[l].len() as uint64) { _hv_operand(a, hv, a.lists[l][j]); j <- j + 1; }
+    } $elif (k == PYK_AUGASSIGN) {
+        hv.ops <- hv.ops + 1;
+        hv.operands <- hv.operands + 2;
+        _hv_operator(hv, py_get_val(a, n, 1));
+        _hv_operand(a, hv, py_get_val(a, n, 0));
+        _hv_operand(a, hv, py_get_val(a, n, 2));
+    } $elif (k == PYK_COMPARE) {
+        $var: uint64 ol <- py_get_val(a, n, 1);
+        $var: uint64 cl <- py_get_val(a, n, 2);
+        hv.ops <- hv.ops + a.lists[ol].len() as uint64;
+        hv.operands <- hv.operands + a.lists[cl].len() as uint64 + 1;
+        $var: uint64 j <- 0;
+        $while (j < a.lists[ol].len() as uint64) { _hv_operator(hv, a.lists[ol][j]); j <- j + 1; }
+        j <- 0;
+        $while (j < a.lists[cl].len() as uint64) { _hv_operand(a, hv, a.lists[cl][j]); j <- j + 1; }
+        _hv_operand(a, hv, py_get_val(a, n, 0));
+    }
+    _hv_children(a, hv, n);
+}
+# h_visit_ast of a parsed module
+$fn: hal_visit_tree(a: &PyAst, r: &mut HalsteadResult) -> void {
+    $var: $list[uint8] none <- [];
+    $var: Hv hv <- _hv_new(&none, false);
+    _hv_visit(a, &mut hv, a.root);
+    r.total <- _hv_report(&hv);
+    $var: uint64 i <- 0;
+    $while (i < hv.funcs.len() as uint64) { r.functions.push(hv.funcs[i]); i <- i + 1; }
+}

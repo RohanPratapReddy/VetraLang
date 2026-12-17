@@ -1,0 +1,169 @@
+$lang: 6;
+# complexity_gate_api.vtra : analysis, threshold messages and the command line of xenon (xenon.core.analyze and find_infractions, xenon 0.9.x) over Python sources that the
+# caller has read (names and bytes; the library names no file system). Ranks compare as letters; averages are the exact ratio, so a rank is decided on the real value.
+#   complexity_gate_analyze(names, sources, no_assert, &files)           the blocks of every file (radon cc_visit): name, line, complexity; a file that does not parse is
+#                                                                         marked error (xenon logs `cannot parse` and skips it)
+#   complexity_gate_find_infringements(files, &opts, &msgs, &count)      messages in xenon's order: blocks per file, then the run average, then module averages
+#   complexity_gate_messages(msgs, &out)                                 the messages, one per line
+#   complexity_gate_main(argv, names, sources, &out, &exit)              `-a/--max-absolute R -m/--max-modules R -b/--max-average R --no-assert`; other words are paths; the
+#                                                                         exit status is 1 with an infringement or a usage error
+#   Messages: block "FILE:LINE NAME" has a rank of R / average complexity is ranked R / module 'FILE' has a rank of R
+$import: ../../../source_parsing/syntax_tree/py_ast;
+$import: ../metric/visit;
+$import: ../metric/api;
+$import: ../metric/logic;
+$import: ./errors;
+$import: ./logic;
+
+$struct: GateBlock { $list[uint8] name; uint64 lineno; uint64 cc; }
+$struct: GateFile { $list[uint8] name; bool error; $list[GateBlock] blocks; }
+$struct: GateOpts { bool has_abs; uint64 max_abs; bool has_mod; uint64 max_mod; bool has_avg; uint64 max_avg; bool no_assert; }
+
+$fn: _gt(o: &mut $list[uint8], s: str) -> void { $var: uint64 i <- 0; $while (i < s.len) { o.push(s[i]); i <- i + 1; } }
+$fn: _gl(o: &mut $list[uint8], t: &$list[uint8]) -> void { $var: uint64 i <- 0; $while (i < t.len() as uint64) { o.push(t[i]); i <- i + 1; } }
+$fn: _gn(o: &mut $list[uint8], v: uint64) -> void {
+    $var: $list[uint8] dg <- [];
+    $var: uint64 x <- v;
+    $if (x == 0) { dg.push('0'); }
+    $while (x > 0) { dg.push(('0' as uint8) + (x % 10) as uint8); x <- x // 10; }
+    $var: uint64 k <- dg.len() as uint64;
+    $while (k > 0) { k <- k - 1; o.push(dg[k]); }
+}
+$fn: complexity_gate_analyze(names: &$list[$list[uint8]], sources: &$list[$list[uint8]], no_assert: bool, files: &mut $list[GateFile]) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < names.len() as uint64) {
+        $var: GateFile f <- GateFile { name: names[i], error: false, blocks: [] };
+        $var: CcResult r <- CcResult { pool: [], blocks: [], total_complexity: 0, module_complexity: 0 };
+        $if (complexity_metric_cyclomatic_visit(&sources[i], no_assert, &mut r) != 0) { f.error <- true; }
+        $else {
+            $var: uint64 b <- 0;
+            $while (b < r.blocks.len() as uint64) {
+                $var: uint64 id <- r.blocks[b];
+                f.blocks.push(GateBlock { name: r.pool[id].name, lineno: r.pool[id].lineno, cc: cc_block_complexity(&r, id) });
+                b <- b + 1;
+            }
+        }
+        files.push(f);
+        i <- i + 1;
+    }
+    $ret 0;
+}
+$fn: _gate_rank(cc: uint64) -> uint64 {
+    $var: uint64 rk <- 0;
+    $if (complexity_metric_cyclomatic_rank(cc, &mut rk) != 0) { $ret 0; }
+    $ret rk;
+}
+$fn: _gate_rank100(cc100: uint64) -> uint64 {
+    $var: uint64 rk <- 0;
+    $if (cc100 < 100) { $ret 0; }
+    $if (complexity_metric_cyclomatic_rank_x100(cc100, &mut rk) != 0) { $ret 0; }
+    $ret rk;
+}
+$fn: complexity_gate_find_infringements(files: &$list[GateFile], o: &GateOpts, msgs: &mut $list[$list[uint8]], count: &mut uint64) -> int64 {
+    *count <- 0;
+    $var: $list[uint64] mod_cc <- [];
+    $var: $list[uint64] mod_n <- [];
+    $var: $list[uint64] mod_idx <- [];
+    $var: uint64 total_cc <- 0;
+    $var: uint64 total_blocks <- 0;
+    $var: uint64 i <- 0;
+    $while (i < files.len() as uint64) {
+        $if (!files[i].error) {
+            $var: uint64 mcc <- 0;
+            $var: uint64 b <- 0;
+            $while (b < files[i].blocks.len() as uint64) {
+                $var: uint64 cc <- files[i].blocks[b].cc;
+                mcc <- mcc + cc;
+                $var: uint64 rk <- _gate_rank(cc);
+                $if (o.has_abs && rk > o.max_abs) {
+                    $var: $list[uint8] m <- [];
+                    _gt(&mut m, "block \"");
+                    _gl(&mut m, &files[i].name);
+                    m.push(':');
+                    _gn(&mut m, files[i].blocks[b].lineno);
+                    m.push(' ');
+                    _gl(&mut m, &files[i].blocks[b].name);
+                    _gt(&mut m, "\" has a rank of ");
+                    m.push(('A' as uint8) + rk as uint8);
+                    msgs.push(m);
+                    *count <- *count + 1;
+                }
+                b <- b + 1;
+            }
+            mod_cc.push(mcc);
+            mod_n.push(files[i].blocks.len() as uint64);
+            mod_idx.push(i);
+            total_cc <- total_cc + mcc;
+            total_blocks <- total_blocks + files[i].blocks.len() as uint64;
+        }
+        i <- i + 1;
+    }
+    $var: uint64 av100 <- 0;
+    $if (total_blocks > 0) { av100 <- (total_cc * 100 + total_blocks - 1) // total_blocks; }
+    $var: uint64 ar <- _gate_rank100(av100);
+    $if (o.has_avg && ar > o.max_avg) {
+        $var: $list[uint8] m2 <- [];
+        _gt(&mut m2, "average complexity is ranked ");
+        m2.push(('A' as uint8) + ar as uint8);
+        msgs.push(m2);
+        *count <- *count + 1;
+    }
+    i <- 0;
+    $while (i < mod_idx.len() as uint64) {
+        $var: uint64 ma100 <- 0;
+        $if (mod_n[i] > 0) { ma100 <- (mod_cc[i] * 100 + mod_n[i] - 1) // mod_n[i]; }
+        $var: uint64 mr <- _gate_rank100(ma100);
+        $if (o.has_mod && mr > o.max_mod) {
+            $var: $list[uint8] m3 <- [];
+            _gt(&mut m3, "module '");
+            _gl(&mut m3, &files[mod_idx[i]].name);
+            _gt(&mut m3, "' has a rank of ");
+            m3.push(('A' as uint8) + mr as uint8);
+            msgs.push(m3);
+            *count <- *count + 1;
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+$fn: complexity_gate_messages(msgs: &$list[$list[uint8]], out: &mut $list[uint8]) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < msgs.len() as uint64) { _gl(out, &msgs[i]); out.push(10); i <- i + 1; }
+    $ret 0;
+}
+$fn: _gate_eq(t: &$list[uint8], s: str) -> bool {
+    $if (t.len() as uint64 != s.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if (t[i] != s[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: complexity_gate_main(argv: &$list[$list[uint8]], names: &$list[$list[uint8]], sources: &$list[$list[uint8]], out: &mut $list[uint8], exit_code: &mut uint64) -> int64 {
+    $var: GateOpts o <- GateOpts { has_abs: false, max_abs: 0, has_mod: false, max_mod: 0, has_avg: false, max_avg: 0, no_assert: false };
+    $var: uint64 i <- 0;
+    *exit_code <- 1;
+    $while (i < argv.len() as uint64) {
+        $var: $list[uint8] w <- argv[i];
+        $if (_gate_eq(&w, "--no-assert")) { o.no_assert <- true; }
+        $elif (_gate_eq(&w, "-a") || _gate_eq(&w, "--max-absolute") || _gate_eq(&w, "-m") || _gate_eq(&w, "--max-modules") || _gate_eq(&w, "-b") || _gate_eq(&w, "--max-average")) {
+            $if (i + 1 >= argv.len() as uint64) { $ret ERR_COMPLEXITY_GATE_USAGE; }
+            $var: uint64 rk <- 0;
+            $if (complexity_gate_rank_parse(argv[i + 1][0:argv[i + 1].len()], &mut rk) != 0) { $ret ERR_COMPLEXITY_GATE_BAD_RANK; }
+            $if (_gate_eq(&w, "-a") || _gate_eq(&w, "--max-absolute")) { o.has_abs <- true; o.max_abs <- rk; }
+            $elif (_gate_eq(&w, "-m") || _gate_eq(&w, "--max-modules")) { o.has_mod <- true; o.max_mod <- rk; }
+            $else { o.has_avg <- true; o.max_avg <- rk; }
+            i <- i + 1;
+        }
+        $elif (w.len() > 0 && w[0] == '-') { $ret ERR_COMPLEXITY_GATE_USAGE; }
+        i <- i + 1;
+    }
+    $var: $list[GateFile] files <- [];
+    $var: int64 st <- complexity_gate_analyze(names, sources, o.no_assert, &mut files);
+    $if (st != 0) { $ret st; }
+    $var: $list[$list[uint8]] msgs <- [];
+    $var: uint64 n <- 0;
+    st <- complexity_gate_find_infringements(&files, &o, &mut msgs, &mut n);
+    $if (st != 0) { $ret st; }
+    complexity_gate_messages(&msgs, out);
+    $if (n > 0) { *exit_code <- 1; } $else { *exit_code <- 0; }
+    $ret 0;
+}

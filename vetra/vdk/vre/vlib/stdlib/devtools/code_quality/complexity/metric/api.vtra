@@ -1,0 +1,204 @@
+$lang: 6;
+# complexity_metric_api.vtra : the radon surface over Python source text (docs/std/devtools/std-devtools-code-quality-library.md part 9): cc_visit,
+# add_inner_blocks, sorted_results, average_complexity, h_visit, mi_compute, mi_rank, mi_visit and raw analysis. Statuses are 0 or a registered
+# ERR_COMPLEXITY_METRIC_* (ERR_COMPLEXITY_METRIC_SYNTAX_ERROR when the source does not parse).
+$import: ../../../source_parsing/syntax_tree/py_ast;
+$import: ../../../source_parsing/syntax_tree/py_stmt;
+$import: ./errors;
+$import: ./logic;
+$import: ./visit;
+$import: ./halstead;
+$import: ./raw;
+
+$fn: _ma_parse(src: &$list[uint8], a: &mut PyAst) -> int64 {
+    *a <- py_parse(src, 0);
+    $if (!a.ok) { $ret ERR_COMPLEXITY_METRIC_SYNTAX_ERROR; }
+    $ret 0;
+}
+# the blocks of the source (radon.complexity.cc_visit)
+$fn: complexity_metric_cyclomatic_visit(src: &$list[uint8], no_assert: bool, r: &mut CcResult) -> int64 {
+    $var: PyAst a <- py_ast_new(src);
+    $var: int64 st <- _ma_parse(src, &mut a);
+    $if (st != 0) { $ret st; }
+    r.pool <- [];
+    r.blocks <- [];
+    r.total_complexity <- 0;
+    r.module_complexity <- 0;
+    cc_visit_tree(&a, no_assert, r);
+    $ret 0;
+}
+# the full name of a block: {class}.{name} for a method
+$fn: complexity_metric_fullname(r: &CcResult, id: uint64, out: &mut $list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $if (r.pool[id].has_class) {
+        $while (i < r.pool[id].classname.len() as uint64) { out.push(r.pool[id].classname[i]); i <- i + 1; }
+        out.push('.');
+    }
+    i <- 0;
+    $while (i < r.pool[id].name.len() as uint64) { out.push(r.pool[id].name[i]); i <- i + 1; }
+}
+# radon.complexity.add_inner_blocks: closures and inner classes become blocks of their own with dotted names; returns the new block ids in radon's order
+$fn: complexity_metric_add_inner_blocks(r: &mut CcResult, blocks: &$list[uint64], out: &mut $list[uint64]) -> void {
+    $var: $list[uint64] work <- [];
+    $var: uint64 i <- 0;
+    $while (i < blocks.len() as uint64) { work.push(blocks[i]); i <- i + 1; }
+    $while (work.len() > 0) {
+        $var: uint64 b <- work[work.len() - 1];
+        work.pop();
+        out.push(b);
+        $var: uint64 pass <- 0;
+        $while (pass < 2) {
+            $var: $list[uint64] kids <- [];
+            $var: uint64 q <- 0;
+            $if (pass == 0) { $while (q < r.pool[b].closures.len() as uint64) { kids.push(r.pool[b].closures[q]); q <- q + 1; } }
+            $else { $while (q < r.pool[b].inner.len() as uint64) { kids.push(r.pool[b].inner[q]); q <- q + 1; } }
+            $var: uint64 k <- 0;
+            $while (k < kids.len() as uint64) {
+                $var: CcBlock c <- r.pool[kids[k]];
+                $var: $list[uint8] nm <- [];
+                q <- 0;
+                $while (q < r.pool[b].name.len() as uint64) { nm.push(r.pool[b].name[q]); q <- q + 1; }
+                nm.push('.');
+                q <- 0;
+                $while (q < c.name.len() as uint64) { nm.push(c.name[q]); q <- q + 1; }
+                c.name <- nm;
+                r.pool.push(c);
+                $var: uint64 nid <- r.pool.len() as uint64 - 1;
+                work.push(nid);
+                $var: uint64 mi <- 0;
+                $while (mi < r.pool[nid].methods.len() as uint64) {
+                    $var: CcBlock m <- r.pool[r.pool[nid].methods[mi]];
+                    m.classname <- r.pool[nid].name;
+                    m.has_class <- true;
+                    r.pool.push(m);
+                    work.push(r.pool.len() as uint64 - 1);
+                    mi <- mi + 1;
+                }
+                k <- k + 1;
+            }
+            pass <- pass + 1;
+        }
+    }
+}
+# radon.complexity.sorted_results: order 0 SCORE (highest complexity first), 1 LINES, 2 ALPHA; a stable sort
+$fn: _ma_less(r: &CcResult, a: uint64, b: uint64, order: uint64) -> bool {
+    $if (order == 0) { $ret cc_block_complexity(r, a) > cc_block_complexity(r, b); }
+    $if (order == 1) { $ret r.pool[a].lineno < r.pool[b].lineno; }
+    $var: uint64 i <- 0;
+    $while (i < r.pool[a].name.len() as uint64 && i < r.pool[b].name.len() as uint64) {
+        $if (r.pool[a].name[i] != r.pool[b].name[i]) { $ret r.pool[a].name[i] < r.pool[b].name[i]; }
+        i <- i + 1;
+    }
+    $ret r.pool[a].name.len() < r.pool[b].name.len();
+}
+$fn: complexity_metric_sorted_results(r: &CcResult, blocks: &$list[uint64], order: uint64, out: &mut $list[uint64]) -> int64 {
+    $if (order > 2) { $ret ERR_COMPLEXITY_METRIC_BAD_RANK; }
+    $var: uint64 i <- 0;
+    $while (i < blocks.len() as uint64) {
+        $var: uint64 b <- blocks[i];
+        $var: uint64 at <- out.len() as uint64;
+        $while (at > 0 && _ma_less(r, b, out[at - 1], order)) { at <- at - 1; }
+        out.push(b);
+        $var: uint64 j <- out.len() as uint64 - 1;
+        $while (j > at) { out[j] <- out[j - 1]; j <- j - 1; }
+        out[at] <- b;
+        i <- i + 1;
+    }
+    $ret 0;
+}
+# the average complexity of the blocks times 100, rounded up (a block count of 0 gives 0)
+$fn: complexity_metric_average_blocks(r: &CcResult, blocks: &$list[uint64], avg_x100: &mut uint64) -> void {
+    $var: uint64 n <- blocks.len() as uint64;
+    $if (n == 0) { *avg_x100 <- 0; $ret; }
+    $var: uint64 s <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) { s <- s + cc_block_complexity(r, blocks[i]); i <- i + 1; }
+    *avg_x100 <- (s * 100 + n - 1) // n;
+}
+$fn: complexity_metric_average(src: &$list[uint8], avg_x100: &mut uint64) -> int64 {
+    $var: CcResult r <- CcResult { pool: [], blocks: [], total_complexity: 0, module_complexity: 0 };
+    $var: int64 st <- complexity_metric_cyclomatic_visit(src, false, &mut r);
+    $if (st != 0) { $ret st; }
+    complexity_metric_average_blocks(&r, &r.blocks, avg_x100);
+    $ret 0;
+}
+$fn: complexity_metric_halstead(src: &$list[uint8], r: &mut HalsteadResult) -> int64 {
+    $var: PyAst a <- py_ast_new(src);
+    $var: int64 st <- _ma_parse(src, &mut a);
+    $if (st != 0) { $ret st; }
+    r.functions <- [];
+    hal_visit_tree(&a, r);
+    $ret 0;
+}
+$fn: complexity_metric_raw(src: &$list[uint8], m: &mut RawModule) -> int64 {
+    $var: PyAst a <- py_ast_new(src);
+    $var: int64 st <- _ma_parse(src, &mut a);
+    $if (st != 0) { $ret st; }
+    $ret raw_analyze(src, m);
+}
+
+# ---------------------------------------------------------------- maintainability index
+$fn: _ma_sqrt(x: float64) -> float64 {
+    $if (x <= 0.0) { $ret 0.0; }
+    $var: float64 g <- x;
+    $if (g < 1.0) { g <- 1.0; }
+    $var: uint64 i <- 0;
+    $while (i < 60) { g <- 0.5 * (g + x / g); i <- i + 1; }
+    $ret g;
+}
+$fn: _ma_sin(x: float64) -> float64 {
+    # reduce to [-pi, pi]
+    $var: float64 pi <- 3.141592653589793;
+    $var: float64 y <- x;
+    $while (y > pi) { y <- y - 2.0 * pi; }
+    $while (y < 0.0 - pi) { y <- y + 2.0 * pi; }
+    $var: float64 term <- y;
+    $var: float64 s <- y;
+    $var: float64 y2 <- y * y;
+    $var: float64 k <- 1.0;
+    $var: uint64 i <- 0;
+    $while (i < 30) {
+        term <- 0.0 - term * y2 / ((k + 1.0) * (k + 2.0));
+        s <- s + term;
+        k <- k + 2.0;
+        i <- i + 1;
+    }
+    $ret s;
+}
+# radon.metrics.mi_compute: volume, total complexity, logical lines, percentage of comment lines
+$fn: complexity_metric_maintainability_compute(volume: float64, complexity: uint64, sloc: uint64, comments: float64) -> float64 {
+    $if (volume <= 0.0 || sloc == 0) { $ret 100.0; }
+    $var: float64 sloc_scale <- hal_ln(_u2f(sloc));
+    $var: float64 volume_scale <- hal_ln(volume);
+    $var: float64 comments_scale <- _ma_sqrt(2.46 * (comments * 3.141592653589793 / 180.0));
+    $var: float64 nn <- 171.0 - 5.2 * volume_scale - 0.23 * _u2f(complexity) - 16.2 * sloc_scale + 50.0 * _ma_sin(comments_scale);
+    $var: float64 mi <- nn * 100.0 / 171.0;
+    $if (mi < 0.0) { mi <- 0.0; }
+    $if (mi > 100.0) { mi <- 100.0; }
+    $ret mi;
+}
+# the rank of a score: 0 A (above 19), 1 B (above 9), 2 C
+$fn: complexity_metric_maintainability_rank_real(score: float64) -> uint64 {
+    $if (score > 19.0) { $ret 0; }
+    $if (score > 9.0) { $ret 1; }
+    $ret 2;
+}
+# radon.metrics.mi_visit
+$fn: complexity_metric_mi_visit(src: &$list[uint8], multi: bool, mi: &mut float64) -> int64 {
+    $var: PyAst a <- py_ast_new(src);
+    $var: int64 st <- _ma_parse(src, &mut a);
+    $if (st != 0) { $ret st; }
+    $var: RawModule m <- RawModule { loc: 0, lloc: 0, sloc: 0, comments: 0, multi: 0, blank: 0, single_comments: 0 };
+    st <- raw_analyze(src, &mut m);
+    $if (st != 0) { $ret st; }
+    $var: HalsteadResult h <- HalsteadResult { total: hal_report(0, 0, 0, 0), functions: [] };
+    hal_visit_tree(&a, &mut h);
+    $var: CcResult r <- CcResult { pool: [], blocks: [], total_complexity: 0, module_complexity: 0 };
+    cc_visit_tree(&a, false, &mut r);
+    $var: uint64 cl <- m.comments;
+    $if (multi) { cl <- cl + m.multi; }
+    $var: float64 pct <- 0.0;
+    $if (m.sloc != 0) { pct <- _u2f(cl) / _u2f(m.sloc) * 100.0; }
+    *mi <- complexity_metric_maintainability_compute(h.total.volume, r.total_complexity, m.lloc, pct);
+    $ret 0;
+}

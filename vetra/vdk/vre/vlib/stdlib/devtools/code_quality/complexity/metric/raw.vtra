@@ -1,0 +1,368 @@
+$lang: 6;
+# complexity_metric_raw.vtra : raw metrics of Python source, a port of radon.raw.analyze (radon 6.0.1).
+#   The source is split into lines and stripped like radon does; each line is tokenized alone and, while the tokens are incomplete (an open bracket, an open
+#   triple quoted string, a backslash at the end), the next line is added. A group of lines is then classified:
+#     only a comment            -> single comment
+#     only one string token     -> single comment when it is on one line, else multi (non blank lines) and blank (empty lines)
+#     anything else             -> sloc for non blank lines, blank for empty ones
+#   comments counts every comment token of every group; lloc follows radon's `_logical` (a colon that does not end the line, a `;`, and so on).
+#   An f-string or t-string is not a string token for the single string rule (3.12 and later tokenize it into several tokens) and its replacement fields
+#   contribute their colons as operator tokens, as in the tokenize module of Python 3.14.
+#   loc = sloc + blank + multi + single_comments. A group that is never complete up to the end of the source is ERR_COMPLEXITY_METRIC_SYNTAX_ERROR.
+$import: ../../../source_parsing/syntax_tree/py_ast;
+$import: ../../../_base/container/string/go_unicode;
+$import: ./errors;
+
+$struct: RawModule { uint64 loc; uint64 lloc; uint64 sloc; uint64 comments; uint64 multi; uint64 blank; uint64 single_comments; }
+$struct: RawScan { bool ok; uint64 comments; $list[uint8] toks; }
+# token classes: 1 other, 2 string, 3 ':' operator, 4 ';' operator, 5 comment, 6 end marker
+
+$fn: _rw_is_id(c: uint8) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 128;
+}
+$fn: _rw_is_prefix_letter(c: uint8) -> bool {
+    $ret c == 'r' || c == 'R' || c == 'b' || c == 'B' || c == 'u' || c == 'U' || c == 'f' || c == 'F' || c == 't' || c == 'T';
+}
+# the end (exclusive) of the string literal whose opening quote is at q; 0 when it is not terminated. For an f or t string the colons of the replacement fields
+# are added to *colons through the list cl (one entry per colon) and comments inside fields to cm.
+$fn: _rw_string(b: &$list[uint8], q: uint64, fmt: bool, raw: bool, cl: &mut $list[uint8], cm: &mut $list[uint8]) -> uint64 {
+    $var: uint64 n <- b.len() as uint64;
+    $var: uint8 qc <- b[q];
+    $var: bool triple <- q + 2 < n && b[q + 1] == qc && b[q + 2] == qc;
+    $var: uint64 i <- q + 1;
+    $if (triple) { i <- q + 3; }
+    $while (i < n) {
+        $var: uint8 c <- b[i];
+        $if (c == '\\') {
+            $if (fmt && i + 1 < n && (b[i + 1] == '{' || b[i + 1] == '}')) { i <- i + 1; }
+            $elif (fmt && !raw && i + 2 < n && b[i + 1] == 'N' && b[i + 2] == '{') {
+                i <- i + 3;
+                $while (i < n && b[i] != '}' && b[i] != 10) { i <- i + 1; }
+                i <- i + 1;
+            }
+            $else { i <- i + 2; }
+        }
+        $elif (c == qc) {
+            $if (!triple) { $ret i + 1; }
+            $if (i + 2 < n && b[i + 1] == qc && b[i + 2] == qc) { $ret i + 3; }
+            i <- i + 1;
+        }
+        $elif (c == 10 && !triple) { $ret 0; }
+        $elif (fmt && c == '{') {
+            $if (i + 1 < n && b[i + 1] == '{') { i <- i + 2; }
+            $else {
+                i <- _rw_field(b, i, qc, triple, cl, cm);
+                $if (i == 0) { $ret 0; }
+            }
+        }
+        $elif (fmt && c == '}') {
+            $if (i + 1 < n && b[i + 1] == '}') { i <- i + 2; } $else { $ret 0; }
+        }
+        $else { i <- i + 1; }
+    }
+    $ret 0;
+}
+# a replacement field starting at the brace at i: the index after its closing brace, 0 on an error
+$fn: _rw_field(b: &$list[uint8], i0: uint64, qc: uint8, triple: bool, cl: &mut $list[uint8], cm: &mut $list[uint8]) -> uint64 {
+    $var: uint64 n <- b.len() as uint64;
+    $var: uint64 i <- i0 + 1;
+    $var: uint64 depth <- 0;
+    $while (i < n) {
+        $var: uint8 c <- b[i];
+        $if (c == '\'' || c == '"') {
+            # a nested string; an f or t prefix is the letters just before the quote
+            $var: bool nf <- false;
+            $var: bool nr <- false;
+            $var: uint64 p <- i;
+            $var: uint64 cnt <- 0;
+            $while (p > i0 + 1 && cnt < 2 && _rw_is_prefix_letter(b[p - 1])) {
+                $if (b[p - 1] == 'f' || b[p - 1] == 'F' || b[p - 1] == 't' || b[p - 1] == 'T') { nf <- true; }
+                $if (b[p - 1] == 'r' || b[p - 1] == 'R') { nr <- true; }
+                p <- p - 1;
+                cnt <- cnt + 1;
+            }
+            $if (p > i0 + 1 && _rw_is_id(b[p - 1])) { nf <- false; }
+            $var: uint64 e <- _rw_string(b, i, nf, nr, cl, cm);
+            $if (e == 0) { $ret 0; }
+            i <- e;
+        }
+        $elif (c == '(' || c == '[' || c == '{') { depth <- depth + 1; i <- i + 1; }
+        $elif (c == ')' || c == ']') { $if (depth == 0) { $ret 0; } depth <- depth - 1; i <- i + 1; }
+        $elif (c == '}') {
+            $if (depth == 0) { $ret i + 1; }
+            depth <- depth - 1;
+            i <- i + 1;
+        }
+        $elif (c == '#') {
+            cm.push(1);
+            $while (i < n && b[i] != 10) { i <- i + 1; }
+        }
+        $elif (c == '!' && i + 1 < n && b[i + 1] == '=') { i <- i + 2; }
+        $elif (c == ':') {
+            $if (depth > 0 && i + 1 < n && b[i + 1] == '=') { i <- i + 2; }
+            $else {
+                cl.push(1);
+                $if (depth == 0) {
+                    # the format specification: literal text and nested fields up to the closing brace
+                    i <- i + 1;
+                    $var: bool done <- false;
+                    $while (!done) {
+                        $if (i >= n) { $ret 0; }
+                        $var: uint8 d <- b[i];
+                        $if (d == '{') {
+                            i <- _rw_field(b, i, qc, triple, cl, cm);
+                            $if (i == 0) { $ret 0; }
+                        }
+                        $elif (d == '}') { done <- true; i <- i + 1; }
+                        $elif (d == 10 && !triple) { $ret 0; }
+                        $elif (d == qc && !triple) { $ret 0; }
+                        $else { i <- i + 1; }
+                    }
+                    $ret i;
+                }
+                i <- i + 1;
+            }
+        }
+        $else { i <- i + 1; }
+    }
+    $ret 0;
+}
+$fn: _rw_op_len(b: &$list[uint8], i: uint64) -> uint64 {
+    $var: uint64 n <- b.len() as uint64;
+    $var: uint8 c <- b[i];
+    $var: uint8 c1 <- 0;
+    $var: uint8 c2 <- 0;
+    $if (i + 1 < n) { c1 <- b[i + 1]; }
+    $if (i + 2 < n) { c2 <- b[i + 2]; }
+    $if (c == '.' && c1 == '.' && c2 == '.') { $ret 3; }
+    $if ((c == '*' && c1 == '*' && c2 == '=') || (c == '/' && c1 == '/' && c2 == '=') || (c == '>' && c1 == '>' && c2 == '=') || (c == '<' && c1 == '<' && c2 == '=')) { $ret 3; }
+    $if (c1 == '=' && (c == '=' || c == '!' || c == '<' || c == '>' || c == '+' || c == '-' || c == '*' || c == '/' || c == '%' || c == '&' || c == '|' || c == '^' || c == '@')) { $ret 2; }
+    $if ((c == '*' && c1 == '*') || (c == '/' && c1 == '/') || (c == '<' && c1 == '<') || (c == '>' && c1 == '>') || (c == '-' && c1 == '>') || (c == '<' && c1 == '>')) { $ret 2; }
+    $if (c == '+' || c == '-' || c == '*' || c == '/' || c == '%' || c == '@' || c == '&' || c == '|' || c == '^' || c == '~' || c == '<' || c == '>' || c == '=' || c == ',' || c == '.') { $ret 1; }
+    $ret 0;
+}
+# the tokens of a group of lines
+$fn: _rw_scan(b: &$list[uint8]) -> RawScan {
+    $var: RawScan r <- RawScan { ok: false, comments: 0, toks: [] };
+    $var: uint64 n <- b.len() as uint64;
+    $var: uint64 i <- 0;
+    $var: $list[uint8] stack <- [];
+    $while (i < n) {
+        $var: uint8 c <- b[i];
+        $if (c == ' ' || c == 9 || c == 12 || c == 10 || c == 13) { i <- i + 1; }
+        $elif (c == '\\') {
+            $if (i + 1 < n && b[i + 1] == 10) { i <- i + 2; } $else { $ret r; }
+        }
+        $elif (c == '#') {
+            r.comments <- r.comments + 1;
+            r.toks.push(5);
+            $while (i < n && b[i] != 10) { i <- i + 1; }
+        }
+        $elif (_rw_is_id(c) && !(c >= '0' && c <= '9')) {
+            # a name, or the prefix of a string
+            $var: uint64 j <- i;
+            $while (j < n && _rw_is_id(b[j])) { j <- j + 1; }
+            $var: bool isstr <- false;
+            $var: bool fmt <- false;
+            $var: bool rawp <- false;
+            $if (j < n && (b[j] == '\'' || b[j] == '"') && j - i <= 2) {
+                $var: bool okp <- true;
+                $var: uint64 q <- i;
+                $while (q < j) {
+                    $if (!_rw_is_prefix_letter(b[q])) { okp <- false; }
+                    $if (b[q] == 'f' || b[q] == 'F' || b[q] == 't' || b[q] == 'T') { fmt <- true; }
+                    $if (b[q] == 'r' || b[q] == 'R') { rawp <- true; }
+                    q <- q + 1;
+                }
+                isstr <- okp;
+            }
+            $if (isstr) {
+                $var: $list[uint8] cl <- [];
+                $var: $list[uint8] cm <- [];
+                $var: uint64 e <- _rw_string(b, j, fmt, rawp, &mut cl, &mut cm);
+                $if (e == 0) { $ret r; }
+                r.comments <- r.comments + cm.len() as uint64;
+                $if (fmt) {
+                    r.toks.push(1);
+                    $var: uint64 k <- 0;
+                    $while (k < cl.len() as uint64) { r.toks.push(3); r.toks.push(1); k <- k + 1; }
+                    r.toks.push(1);
+                } $else { r.toks.push(2); }
+                i <- e;
+            } $else { r.toks.push(1); i <- j; }
+        }
+        $elif (c == '\'' || c == '"') {
+            $var: $list[uint8] cl2 <- [];
+            $var: $list[uint8] cm2 <- [];
+            $var: uint64 e2 <- _rw_string(b, i, false, false, &mut cl2, &mut cm2);
+            $if (e2 == 0) { $ret r; }
+            r.toks.push(2);
+            i <- e2;
+        }
+        $elif ((c >= '0' && c <= '9') || (c == '.' && i + 1 < n && b[i + 1] >= '0' && b[i + 1] <= '9')) {
+            $var: uint64 j2 <- i;
+            $var: bool hex <- c == '0' && i + 1 < n && (b[i + 1] == 'x' || b[i + 1] == 'X');
+            $while (j2 < n && (_rw_is_id(b[j2]) || b[j2] == '.')) {
+                $if (!hex && (b[j2] == 'e' || b[j2] == 'E') && j2 + 1 < n && (b[j2 + 1] == '+' || b[j2 + 1] == '-')) { j2 <- j2 + 1; }
+                j2 <- j2 + 1;
+            }
+            r.toks.push(1);
+            i <- j2;
+        }
+        $elif (c == '(' || c == '[' || c == '{') { stack.push(c); r.toks.push(1); i <- i + 1; }
+        $elif (c == ')' || c == ']' || c == '}') {
+            $if (stack.len() == 0) { $ret r; }
+            $var: uint8 o <- stack[stack.len() - 1];
+            $if (!((o == '(' && c == ')') || (o == '[' && c == ']') || (o == '{' && c == '}'))) { $ret r; }
+            stack.pop();
+            r.toks.push(1);
+            i <- i + 1;
+        }
+        $elif (c == ':') {
+            $if (i + 1 < n && b[i + 1] == '=') { r.toks.push(1); i <- i + 2; } $else { r.toks.push(3); i <- i + 1; }
+        }
+        $elif (c == ';') { r.toks.push(4); i <- i + 1; }
+        $else {
+            $var: uint64 ol <- _rw_op_len(b, i);
+            $if (ol == 0) { $ret r; }
+            r.toks.push(1);
+            i <- i + ol;
+        }
+    }
+    $if (stack.len() > 0) { $ret r; }
+    r.toks.push(6);
+    r.ok <- true;
+    $ret r;
+}
+# radon.raw._logical over the token classes
+$fn: _rw_logical(t: &$list[uint8]) -> uint64 {
+    $var: uint64 total <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i <= n) {
+        $if (i == n || t[i] == 4) {
+            # the sub list start .. i without comments
+            $var: uint64 len <- 0;
+            $var: uint64 lastc <- 0;
+            $var: bool hasc <- false;
+            $var: bool real <- false;
+            $var: uint64 k <- start;
+            $while (k < i) {
+                $if (t[k] != 5) {
+                    $if (t[k] == 3) { hasc <- true; lastc <- len; }
+                    $if (t[k] != 6) { real <- true; }
+                    len <- len + 1;
+                }
+                k <- k + 1;
+            }
+            $if (hasc) {
+                $if (lastc + 2 == len) { total <- total + 1; } $else { total <- total + 2; }
+            } $elif (real) { total <- total + 1; }
+            start <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $ret total;
+}
+$fn: _rw_space(cp: uint64) -> bool {
+    $if (cp >= 28 && cp <= 31) { $ret true; }
+    $ret unicode_is_space(cp as uint32);
+}
+$fn: _rw_cp(t: &$list[uint8], i: uint64) -> uint64 {
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 c <- t[i] as uint64;
+    $if (c < 128 || i + 1 >= n) { $ret c | (1 <&s 32); }
+    $if (c < 224 || i + 2 >= n) { $ret (((c & 31) <&s 6) | ((t[i + 1] as uint64) & 63)) | (2 <&s 32); }
+    $if (c < 240 || i + 3 >= n) { $ret (((c & 15) <&s 12) | (((t[i + 1] as uint64) & 63) <&s 6) | ((t[i + 2] as uint64) & 63)) | (3 <&s 32); }
+    $ret (((c & 7) <&s 18) | (((t[i + 1] as uint64) & 63) <&s 12) | (((t[i + 2] as uint64) & 63) <&s 6) | ((t[i + 3] as uint64) & 63)) | (4 <&s 32);
+}
+# str.splitlines
+$fn: _rw_lines(t: &$list[uint8], lines: &mut $list[$list[uint8]]) -> void {
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 n <- t.len() as uint64;
+    $var: bool pending <- false;
+    $while (i < n) {
+        $var: uint64 r <- _rw_cp(t, i);
+        $var: uint64 cp <- r & 4294967295;
+        $var: uint64 l <- r >&s 32;
+        $if (cp == 10 || cp == 13 || cp == 11 || cp == 12 || cp == 28 || cp == 29 || cp == 30 || cp == 133 || cp == 8232 || cp == 8233) {
+            lines.push(cur);
+            cur <- [];
+            $if (cp == 13 && i + 1 < n && t[i + 1] == 10) { i <- i + 1; }
+            pending <- false;
+        } $else {
+            $var: uint64 k <- 0;
+            $while (k < l) { cur.push(t[i + k]); k <- k + 1; }
+            pending <- true;
+        }
+        i <- i + l;
+    }
+    $if (pending) { lines.push(cur); }
+}
+$fn: _rw_strip(t: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 s <- 0;
+    $var: bool go <- true;
+    $while (go && s < t.len() as uint64) {
+        $var: uint64 r <- _rw_cp(t, s);
+        $if (_rw_space(r & 4294967295)) { s <- s + (r >&s 32); } $else { go <- false; }
+    }
+    $var: uint64 e <- t.len() as uint64;
+    go <- true;
+    $while (go && e > s) {
+        $var: uint64 p <- e - 1;
+        $while (p > s && (t[p] & 192) == 128) { p <- p - 1; }
+        $if (_rw_space(_rw_cp(t, p) & 4294967295)) { e <- p; } $else { go <- false; }
+    }
+    $var: $list[uint8] o <- [];
+    $while (s < e) { o.push(t[s]); s <- s + 1; }
+    $ret o;
+}
+$fn: raw_analyze(src: &$list[uint8], m: &mut RawModule) -> int64 {
+    $var: $list[$list[uint8]] raw <- [];
+    _rw_lines(src, &mut raw);
+    $var: $list[$list[uint8]] lines <- [];
+    $var: uint64 i <- 0;
+    $while (i < raw.len() as uint64) { lines.push(_rw_strip(&raw[i])); i <- i + 1; }
+    m.loc <- 0; m.lloc <- 0; m.sloc <- 0; m.comments <- 0; m.multi <- 0; m.blank <- 0; m.single_comments <- 0;
+    $var: uint64 pos <- 0;
+    $while (pos < lines.len() as uint64) {
+        $var: $list[uint8] buf <- [];
+        $var: uint64 q <- 0;
+        $while (q < lines[pos].len() as uint64) { buf.push(lines[pos][q]); q <- q + 1; }
+        $var: uint64 used <- 1;
+        $var: RawScan sc <- _rw_scan(&buf);
+        $while (!sc.ok) {
+            $if (pos + used >= lines.len() as uint64) { $ret ERR_COMPLEXITY_METRIC_SYNTAX_ERROR; }
+            buf.push(10);
+            q <- 0;
+            $while (q < lines[pos + used].len() as uint64) { buf.push(lines[pos + used][q]); q <- q + 1; }
+            used <- used + 1;
+            sc <- _rw_scan(&buf);
+        }
+        m.comments <- m.comments + sc.comments;
+        $var: uint64 nt <- sc.toks.len() as uint64;
+        $if (nt == 2 && sc.toks[0] == 5) { m.single_comments <- m.single_comments + 1; }
+        $elif (nt == 2 && sc.toks[0] == 2) {
+            $if (used == 1) { m.single_comments <- m.single_comments + 1; }
+            $else {
+                $var: uint64 k <- 0;
+                $while (k < used) {
+                    $if (lines[pos + k].len() > 0) { m.multi <- m.multi + 1; } $else { m.blank <- m.blank + 1; }
+                    k <- k + 1;
+                }
+            }
+        } $else {
+            $var: uint64 k2 <- 0;
+            $while (k2 < used) {
+                $if (lines[pos + k2].len() > 0) { m.sloc <- m.sloc + 1; } $else { m.blank <- m.blank + 1; }
+                k2 <- k2 + 1;
+            }
+        }
+        m.lloc <- m.lloc + _rw_logical(&sc.toks);
+        pos <- pos + used;
+    }
+    m.loc <- m.sloc + m.blank + m.multi + m.single_comments;
+    $ret 0;
+}

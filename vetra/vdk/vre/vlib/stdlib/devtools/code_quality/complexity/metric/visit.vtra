@@ -1,0 +1,214 @@
+$lang: 6;
+# complexity_metric_visit.vtra : cyclomatic complexity blocks of a Python module, a port of radon.visitors.ComplexityVisitor (radon 6.0.1) over the syntax tree
+# of source_parsing/syntax_tree.
+#   A block is a function (closures inside it), a class (methods, inner classes) with the complexity radon reports:
+#     function: 1 + the decision points of its body statements (closures not included, they are blocks of their own)
+#     class:    real = 1 + for each body statement (decision points + the complexity of its functions - their count + their count); with methods the
+#               reported complexity is int(real / methods) + (methods > 1)
+#   Decision points: if, conditional expression +1; for, while, async for +1 and +1 with an else; try: handlers + 1 with an else; boolean operation: operands - 1;
+#   comprehension generator +1 and +1 per if; assert +1 (not with no_assert); match: cases, not counting a final wildcard case.
+#   endline follows radon: the largest start line seen in the last body statement (assert and nested definitions do not contribute).
+$import: ../../../source_parsing/syntax_tree/py_kinds;
+$import: ../../../source_parsing/syntax_tree/py_ast;
+$import: ../../../source_parsing/syntax_tree/py_stmt;
+$import: ./errors;
+
+$struct: CcBlock {
+    uint64 kind;                 # 0 function, 1 class
+    $list[uint8] name;
+    $list[uint8] classname;
+    bool has_class;
+    bool is_method;
+    uint64 lineno;
+    uint64 col;
+    uint64 endline;
+    uint64 complexity;           # functions: the complexity; classes: real_complexity
+    $list[uint64] closures;      # block ids
+    $list[uint64] methods;
+    $list[uint64] inner;
+}
+$struct: CcVis {
+    uint64 complexity;
+    $list[uint64] functions;
+    $list[uint64] classes;
+    bool to_method;
+    $list[uint8] classname;
+    bool has_class;
+    bool no_assert;
+    uint64 maxl;                 # 0: none yet
+}
+$struct: CcResult {
+    $list[CcBlock] pool;
+    $list[uint64] blocks;        # radon's `blocks`: the functions, then each class followed by its methods
+    uint64 total_complexity;     # ComplexityVisitor.total_complexity of the module
+    uint64 module_complexity;
+}
+
+$fn: _cc_new_vis(to_method: bool, classname: &$list[uint8], has_class: bool, off: bool, no_assert: bool) -> CcVis {
+    $var: CcVis v <- CcVis { complexity: 0, functions: [], classes: [], to_method: to_method, classname: [], has_class: has_class, no_assert: no_assert, maxl: 0 };
+    $var: uint64 i <- 0;
+    $while (i < classname.len() as uint64) { v.classname.push(classname[i]); i <- i + 1; }
+    $if (off) { v.complexity <- 1; }
+    $ret v;
+}
+# the complexity radon reports for a block
+$fn: cc_block_complexity(r: &CcResult, id: uint64) -> uint64 {
+    $if (r.pool[id].kind == 0) { $ret r.pool[id].complexity; }
+    $var: uint64 m <- r.pool[id].methods.len() as uint64;
+    $if (m == 0) { $ret r.pool[id].complexity; }
+    $var: uint64 q <- r.pool[id].complexity // m;
+    $if (m > 1) { q <- q + 1; }
+    $ret q;
+}
+$fn: _cc_sum_functions(r: &CcResult, v: &CcVis) -> uint64 {
+    $var: uint64 s <- 0;
+    $var: uint64 i <- 0;
+    $while (i < v.functions.len() as uint64) { s <- s + cc_block_complexity(r, v.functions[i]) - 1; i <- i + 1; }
+    $ret s;
+}
+$fn: _cc_sum_classes(r: &CcResult, v: &CcVis) -> uint64 {
+    $var: uint64 s <- 0;
+    $var: uint64 i <- 0;
+    $while (i < v.classes.len() as uint64) { s <- s + r.pool[v.classes[i]].complexity - 1; i <- i + 1; }
+    $ret s;
+}
+$fn: _cc_name(a: &PyAst, n: uint64, f: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 id <- py_get_val(a, n, f);
+    $var: uint64 i <- 0;
+    $while (i < a.strs[id].len() as uint64) { o.push(a.strs[id][i]); i <- i + 1; }
+    $ret o;
+}
+$fn: _cc_has_line(k: uint64) -> bool {
+    $ret k != PYK_MODULE && k != PYK_EXPRESSION && k != PYK_COMPREHENSION && k != PYK_ARGUMENTS && k != PYK_WITHITEM && k != PYK_MATCH_CASE;
+}
+$fn: _cc_children(a: &PyAst, r: &mut CcResult, v: &mut CcVis, n: uint64) -> void {
+    $var: uint64 k <- py_kind(a, n);
+    $var: uint64 nf <- py_kind_nfields(k);
+    $var: uint64 f <- 0;
+    $while (f < nf) {
+        $var: uint64 tag <- py_get_tag(a, n, f);
+        $if (tag == PYV_NODE) { _cc_visit(a, r, v, py_get_val(a, n, f)); }
+        $elif (tag == PYV_LIST && py_field_kind(k, f) <= 1) {
+            $var: uint64 l <- py_get_val(a, n, f);
+            $var: uint64 j <- 0;
+            $while (j < a.lists[l].len() as uint64) {
+                $if (a.lists[l][j] != PY_NIL) { _cc_visit(a, r, v, a.lists[l][j]); }
+                j <- j + 1;
+            }
+        }
+        f <- f + 1;
+    }
+}
+$fn: _cc_count(a: &PyAst, n: uint64, f: uint64) -> uint64 {
+    $if (py_get_tag(a, n, f) != PYV_LIST) { $ret 0; }
+    $ret a.lists[py_get_val(a, n, f)].len() as uint64;
+}
+$fn: _cc_generic(a: &PyAst, r: &mut CcResult, v: &mut CcVis, n: uint64) -> void {
+    $var: uint64 k <- py_kind(a, n);
+    $if (_cc_has_line(k)) {
+        $var: uint64 ln <- py_node_line0(a, n);
+        $if (ln > v.maxl) { v.maxl <- ln; }
+    }
+    $if (k == PYK_TRY || k == PYK_TRYSTAR) {
+        v.complexity <- v.complexity + _cc_count(a, n, 1);
+        $if (_cc_count(a, n, 2) > 0) { v.complexity <- v.complexity + 1; }
+    } $elif (k == PYK_BOOLOP) { v.complexity <- v.complexity + _cc_count(a, n, 1) - 1; }
+    $elif (k == PYK_IF || k == PYK_IFEXP) { v.complexity <- v.complexity + 1; }
+    $elif (k == PYK_MATCH) {
+        $var: uint64 cases <- _cc_count(a, n, 1);
+        $var: uint64 wild <- 0;
+        $var: uint64 i <- 0;
+        $while (i < cases) {
+            $var: uint64 c <- a.lists[py_get_val(a, n, 1)][i];
+            # radon: a case whose `pattern.pattern` is None, that is a MatchAs without a sub pattern (a capture or the wildcard) counts as the else case
+            $var: uint64 p <- py_get_val(a, c, 0);
+            $if (py_get_tag(a, c, 0) == PYV_NODE && py_kind(a, p) == PYK_MATCHAS && py_get_tag(a, p, 0) != PYV_NODE) { wild <- 1; }
+            i <- i + 1;
+        }
+        $if (cases > wild) { v.complexity <- v.complexity + cases - wild; }  # radon subtracts one when any case is a bare capture or wildcard
+    } $elif (k == PYK_FOR || k == PYK_ASYNCFOR || k == PYK_WHILE) {
+        v.complexity <- v.complexity + 1;
+        $var: uint64 eidx <- 3;
+        $if (k == PYK_WHILE) { eidx <- 2; }
+        $if (_cc_count(a, n, eidx) > 0) { v.complexity <- v.complexity + 1; }
+    } $elif (k == PYK_COMPREHENSION) { v.complexity <- v.complexity + _cc_count(a, n, 2) + 1; }
+    _cc_children(a, r, v, n);
+}
+$fn: _cc_function(a: &PyAst, r: &mut CcResult, v: &mut CcVis, n: uint64) -> void {
+    $var: $list[uint64] closures <- [];
+    $var: uint64 body <- 1;
+    $var: uint64 last <- 0;
+    $var: uint64 bl <- py_get_val(a, n, 2);
+    $var: uint64 i <- 0;
+    $while (i < a.lists[bl].len() as uint64) {
+        $var: $list[uint8] none <- [];
+        $var: CcVis cv <- _cc_new_vis(false, &none, false, false, v.no_assert);
+        _cc_visit(a, r, &mut cv, a.lists[bl][i]);
+        $var: uint64 q <- 0;
+        $while (q < cv.functions.len() as uint64) { closures.push(cv.functions[q]); q <- q + 1; }
+        body <- body + cv.complexity;
+        last <- cv.maxl;
+        i <- i + 1;
+    }
+    $var: uint64 ln <- py_node_line0(a, n);
+    $var: uint64 end <- ln;
+    $if (last > end) { end <- last; }
+    $var: CcBlock b <- CcBlock { kind: 0, name: _cc_name(a, n, 0), classname: [], has_class: v.has_class, is_method: v.to_method, lineno: ln, col: py_node_col0(a, n), endline: end, complexity: body, closures: closures, methods: [], inner: [] };
+    $var: uint64 c <- 0;
+    $while (c < v.classname.len() as uint64) { b.classname.push(v.classname[c]); c <- c + 1; }
+    r.pool.push(b);
+    v.functions.push(r.pool.len() as uint64 - 1);
+}
+$fn: _cc_class(a: &PyAst, r: &mut CcResult, v: &mut CcVis, n: uint64) -> void {
+    $var: $list[uint64] methods <- [];
+    $var: $list[uint64] inner <- [];
+    $var: uint64 body <- 1;
+    $var: uint64 ln <- py_node_line0(a, n);
+    $var: uint64 end <- ln;
+    $var: $list[uint8] cname <- _cc_name(a, n, 0);
+    $var: uint64 bl <- py_get_val(a, n, 3);
+    $var: uint64 i <- 0;
+    $while (i < a.lists[bl].len() as uint64) {
+        $var: CcVis cv <- _cc_new_vis(true, &cname, true, false, v.no_assert);
+        _cc_visit(a, r, &mut cv, a.lists[bl][i]);
+        $var: uint64 q <- 0;
+        $while (q < cv.functions.len() as uint64) { methods.push(cv.functions[q]); q <- q + 1; }
+        body <- body + cv.complexity + _cc_sum_functions(r, &cv) + cv.functions.len() as uint64;
+        $if (cv.maxl > end) { end <- cv.maxl; }
+        q <- 0;
+        $while (q < cv.classes.len() as uint64) { inner.push(cv.classes[q]); q <- q + 1; }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < methods.len() as uint64) { $if (r.pool[methods[i]].endline > end) { end <- r.pool[methods[i]].endline; } i <- i + 1; }
+    $var: CcBlock b <- CcBlock { kind: 1, name: cname, classname: [], has_class: false, is_method: false, lineno: ln, col: py_node_col0(a, n), endline: end, complexity: body, closures: [], methods: methods, inner: inner };
+    r.pool.push(b);
+    v.classes.push(r.pool.len() as uint64 - 1);
+}
+$fn: _cc_visit(a: &PyAst, r: &mut CcResult, v: &mut CcVis, n: uint64) -> void {
+    $var: uint64 k <- py_kind(a, n);
+    $if (k == PYK_ASSERT) {
+        $if (!v.no_assert) { v.complexity <- v.complexity + 1; }
+    } $elif (k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF) { _cc_function(a, r, v, n); }
+    $elif (k == PYK_CLASSDEF) { _cc_class(a, r, v, n); }
+    $else { _cc_generic(a, r, v, n); }
+}
+# cc_visit_ast: the blocks of a parsed module (root of a), no_assert as in radon
+$fn: cc_visit_tree(a: &PyAst, no_assert: bool, r: &mut CcResult) -> void {
+    $var: $list[uint8] none <- [];
+    $var: CcVis v <- _cc_new_vis(false, &none, false, true, no_assert);
+    _cc_visit(a, r, &mut v, a.root);
+    $var: uint64 i <- 0;
+    $while (i < v.functions.len() as uint64) { r.blocks.push(v.functions[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < v.classes.len() as uint64) {
+        $var: uint64 c <- v.classes[i];
+        r.blocks.push(c);
+        $var: uint64 m <- 0;
+        $while (m < r.pool[c].methods.len() as uint64) { r.blocks.push(r.pool[c].methods[m]); m <- m + 1; }
+        i <- i + 1;
+    }
+    r.module_complexity <- v.complexity;
+    r.total_complexity <- v.complexity + _cc_sum_functions(r, &v) + _cc_sum_classes(r, &v);
+}

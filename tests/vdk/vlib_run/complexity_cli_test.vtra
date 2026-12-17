@@ -1,0 +1,60 @@
+$lang: 6;
+# complexity_cli: the radon command layer (cc -a -s, raw -s, mi -s) and the xenon gate on one module; the text must equal the output of the real tools.
+# Generator: tools/gen_complexity_cli_test.py.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/code_quality/complexity/metric/cli;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/code_quality/complexity/gate/api;
+$var: int64 bad;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$fn: w(s: str) -> $list[uint8] { $var: $list[uint8] t <- []; $var: uint64 i <- 0; $while (i < s.len) { t.push(s[i]); i <- i + 1; } $ret t; }
+$fn: same(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: main() -> int64 {
+    $var: $list[$list[uint8]] names <- [];
+    $var: $list[$list[uint8]] srcs <- [];
+    names.push(w("a.py"));
+    srcs.push(w("import os\n\n# c\nclass A:\n    '''doc\n    more'''\n    def f(self, x):\n        if x and x > 1:\n            return [i for i in range(x) if i]\n        return 0\n\ndef g(a):\n    for i in a:\n        try:\n            pass\n        except E:\n            pass\n    return a\n"));
+    $var: $list[$list[uint8]] argv <- [];
+    $var: $list[uint8] out <- [];
+    $var: uint64 ex <- 9;
+    $var: $list[uint8] want <- [];
+    argv <- [];
+    argv.push(w("cc"));
+    argv.push(w("-a"));
+    argv.push(w("-s"));
+    out <- [];
+    want <- w("a.py\n    C 4:0 A - B (6)\n    M 7:4 A.f - A (5)\n    F 12:0 g - A (3)\n\n3 blocks (classes, functions, methods) analyzed.\nAverage complexity: A (4.666666666666667)\n");
+    complexity_metric_main(&argv, &names, &srcs, &mut out, &mut ex);
+    $if (!same(&out, &want)) { say("case 0: text differs\n"); bad <- bad + 1; }
+    argv <- [];
+    argv.push(w("raw"));
+    argv.push(w("-s"));
+    out <- [];
+    want <- w("a.py\n    LOC: 18\n    LLOC: 14\n    SLOC: 13\n    Comments: 1\n    Single comments: 1\n    Multi: 2\n    Blank: 2\n    - Comment Stats\n        (C % L): 6%\n        (C % S): 8%\n        (C + M % L): 17%\n** Total **\n    LOC: 18\n    LLOC: 14\n    SLOC: 13\n    Comments: 1\n    Single comments: 1\n    Multi: 2\n    Blank: 2\n    - Comment Stats\n        (C % L): 6%\n        (C % S): 8%\n        (C + M % L): 17%\n");
+    complexity_metric_main(&argv, &names, &srcs, &mut out, &mut ex);
+    $if (!same(&out, &want)) { say("case 1: text differs\n"); bad <- bad + 1; }
+    argv <- [];
+    argv.push(w("mi"));
+    argv.push(w("-s"));
+    out <- [];
+    want <- w("a.py - A (90.44)\n");
+    complexity_metric_main(&argv, &names, &srcs, &mut out, &mut ex);
+    $if (!same(&out, &want)) { say("case 2: text differs\n"); bad <- bad + 1; }
+    argv <- [];
+    argv.push(w("-a"));
+    argv.push(w("A"));
+    argv.push(w("-m"));
+    argv.push(w("A"));
+    argv.push(w("-b"));
+    argv.push(w("A"));
+    out <- [];
+    complexity_gate_main(&argv, &names, &srcs, &mut out, &mut ex);
+    $if (ex != 1) { say("xenon: exit status differs\n"); bad <- bad + 1; }
+    want <- w("block \"a.py:4 A\" has a rank of B\n");
+    $if (!same(&out, &want)) { say("xenon: text differs\n"); bad <- bad + 1; }
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}
