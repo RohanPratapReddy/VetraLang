@@ -64,7 +64,7 @@ $fn:"ipc_ring_clear"(&ShmRing r) {
 }
 
 $fn:"ShmRing_close"(&ShmRing r) {
-    $if (r.open != 0) { $sys_call(11, r.map.ptr, r.map.len); }
+    $if (r.open != 0) { $sys_munmap(r.map.ptr, r.map.len); }
     $if (r.memfd >= 0) { os_sys_close(r.memfd); }
     $if (r.doorbell >= 0) { os_sys_close(r.doorbell); }
     ipc_ring_clear(r);

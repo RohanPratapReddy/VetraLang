@@ -288,7 +288,7 @@ $fn:"ffi_elf_load_raw"(uint64 img, uint64 n, uint32 mode, &uint64 handle) -> int
     span <- ((span + 4095) // 4096) * 4096;
     slot <- elf_find_slot();
     $if (slot < 0) { $ret ELF_FAIL; }
-    mem <- $sys_call(9, 0, span, 3, 0x22, -1, 0);
+    mem <- $sys_mmap(span);
     $if (mem < 0 && mem > -4096) { $ret ELF_FAIL; }
     base <- mem as uint64;
     i <- 0;
@@ -321,13 +321,13 @@ $fn:"ffi_elf_load_raw"(uint64 img, uint64 n, uint32 mode, &uint64 handle) -> int
         $if (tag == 27) { initsz <- v; }
         $if (tag == 26) { finiarr <- v; }
         $if (tag == 28) { finisz <- v; }
-        $if (tag == 17) { $sys_call(11, mem, span); $ret ELF_FAIL; }
+        $if (tag == 17) { $sys_munmap((mem) as ptr, span); $ret ELF_FAIL; }
         d += 16;
     }
-    $if (symtab == 0 || strtab == 0 || symtab >= span || strtab >= span) { $sys_call(11, mem, span); $ret ELF_FAIL; }
+    $if (symtab == 0 || strtab == 0 || symtab >= span || strtab >= span) { $sys_munmap((mem) as ptr, span); $ret ELF_FAIL; }
     nsyms <- elf_symbol_count(base, hash, gnu, symtab, strtab);
-    $if (nsyms == 0 || symtab + nsyms * 24 > span) { $sys_call(11, mem, span); $ret ELF_FAIL; }
-    $if ((rela != 0 && (rela >= span || rela + relasz > span)) || (jmprel != 0 && (jmprel >= span || jmprel + pltsz > span))) { $sys_call(11, mem, span); $ret ELF_FAIL; }
+    $if (nsyms == 0 || symtab + nsyms * 24 > span) { $sys_munmap((mem) as ptr, span); $ret ELF_FAIL; }
+    $if ((rela != 0 && (rela >= span || rela + relasz > span)) || (jmprel != 0 && (jmprel >= span || jmprel + pltsz > span))) { $sys_munmap((mem) as ptr, span); $ret ELF_FAIL; }
     elf_libs[slot as uint64].used <- 1;
     elf_libs[slot as uint64].base <- base; elf_libs[slot as uint64].span <- span;
     elf_libs[slot as uint64].symtab <- base + symtab; elf_libs[slot as uint64].strtab <- base + strtab; elf_libs[slot as uint64].nsyms <- nsyms;
@@ -337,14 +337,14 @@ $fn:"ffi_elf_load_raw"(uint64 img, uint64 n, uint32 mode, &uint64 handle) -> int
     $if (st == 0 && jmprel != 0) { st <- elf_relocate(base, span, base + jmprel, pltsz, base + symtab, base + strtab, nsyms); }
     $if (st != 0) {
         elf_libs[slot as uint64].used <- 0;
-        $sys_call(11, mem, span);
+        $sys_munmap((mem) as ptr, span);
         $ret st;
     }
     # protections: every page gets the union of the flags of the segments that cover it
     np <- span // 4096;
     pg <- 0;
     $while (pg < np) { elf_prot[pg] <- 0; pg += 1; }
-    $if (np > 4096) { elf_libs[slot as uint64].used <- 0; $sys_call(11, mem, span); $ret ELF_FAIL; }
+    $if (np > 4096) { elf_libs[slot as uint64].used <- 0; $sys_munmap((mem) as ptr, span); $ret ELF_FAIL; }
     i <- 0;
     $while (i < phnum) {
         p <- img + phoff + i * 56;
@@ -360,8 +360,8 @@ $fn:"ffi_elf_load_raw"(uint64 img, uint64 n, uint32 mode, &uint64 handle) -> int
     }
     pg <- 0;
     $while (pg < np) {
-        $if (elf_prot[pg] == 0) { $sys_call(10, base + pg * 4096, 4096, 0); }
-        $else { $sys_call(10, base + pg * 4096, 4096, elf_prot[pg] as uint64); }
+        $if (elf_prot[pg] == 0) { $sys_mprotect((base + pg * 4096) as ptr, 4096, 0); }
+        $else { $sys_mprotect((base + pg * 4096) as ptr, 4096, elf_prot[pg] as uint64); }
         pg += 1;
     }
     # constructors: DT_INIT, then every function of DT_INIT_ARRAY in order
@@ -419,7 +419,7 @@ $fn:"ffi_elf_unload"(uint64 handle) -> int64 {
         $if (v != 0 && v != 0xFFFFFFFFFFFFFFFF) { $unsafe { f <- (v as ptr) as $fn() -> uint64; } f(); }
     }
     $if (elf_libs[k].fini != 0) { $unsafe { f <- ((base + elf_libs[k].fini) as ptr) as $fn() -> uint64; } f(); }
-    $sys_call(11, base, elf_libs[k].span);
+    $sys_munmap((base) as ptr, elf_libs[k].span);
     elf_libs[k].used <- 0;
     $ret 0;
 }

@@ -80,10 +80,10 @@ $fn:"conc_pool_new"(&ConcPool p, uint64 threads, uint64 queue_capacity, bool cal
     $if (want == 0) { want <- CONC_POOL_DEFAULT_QUEUE; }
     $if (want > 0x4000000) { $ret CONC_E_INVALID_ARGUMENT; }
     $while (cap < want) { cap <- cap * 2; }
-    ring <- $sys_call(9, 0, cap * 16, 3, 0x22, -1, 0);
+    ring <- $sys_mmap(cap * 16);
     $if (ring < 0 && ring > -4096) { $ret CONC_E_THREAD_SPAWN_FAILED; }
-    tarr <- $sys_call(9, 0, n * 48, 3, 0x22, -1, 0);
-    $if (tarr < 0 && tarr > -4096) { $sys_call(11, ring, cap * 16); $ret CONC_E_THREAD_SPAWN_FAILED; }
+    tarr <- $sys_mmap(n * 48);
+    $if (tarr < 0 && tarr > -4096) { $sys_munmap((ring) as ptr, cap * 16); $ret CONC_E_THREAD_SPAWN_FAILED; }
     p.lock <- Mutex_new(); p.not_empty <- Condvar_new(); p.not_full <- Condvar_new(); p.idle <- Condvar_new();
     p.head <- 0; p.tail <- 0; p.count <- 0; p.capacity <- cap; p.mask <- cap - 1; p.shutdown <- 0; p.active <- 0;
     p.workers <- 0; p.ring <- ring as uint64; p.threads <- tarr as uint64; p.completed <- 0; p.dropped <- 0;
@@ -97,8 +97,8 @@ $fn:"conc_pool_new"(&ConcPool p, uint64 threads, uint64 queue_capacity, bool cal
             Condvar_notify_all(&p.not_empty);
             Mutex_unlock(&p.lock);
             conc_pool_join_workers(p);
-            $sys_call(11, ring, cap * 16);
-            $sys_call(11, tarr, n * 48);
+            $sys_munmap((ring) as ptr, cap * 16);
+            $sys_munmap((tarr) as ptr, n * 48);
             $ret st;
         }
         i += 1;
@@ -209,7 +209,7 @@ $fn:"conc_pool_parallel_for"(&ConcPool p, uint64 begin, uint64 end, uint64 grain
     $if (g == 0) { g <- n // (p.workers * 4); }
     $if (g == 0) { g <- 1; }
     chunks <- (n + g - 1) // g;
-    mem <- $sys_call(9, 0, chunks * 32, 3, 0x22, -1, 0);
+    mem <- $sys_mmap(chunks * 32);
     $if (mem < 0 && mem > -4096) { $ret CONC_E_THREAD_SPAWN_FAILED; }
     latch[0] <- chunks;
     lo <- begin;
@@ -227,13 +227,13 @@ $fn:"conc_pool_parallel_for"(&ConcPool p, uint64 begin, uint64 end, uint64 grain
             pending <- chunks - i;
             atomic_fetch_sub_u64((&latch[0]) as ptr as &uint8, pending);
             conc_latch_wait((&latch[0]) as ptr as &uint8);
-            $sys_call(11, mem, chunks * 32);
+            $sys_munmap((mem) as ptr, chunks * 32);
             $ret st;
         }
         i += 1;
     }
     conc_latch_wait((&latch[0]) as ptr as &uint8);
-    $sys_call(11, mem, chunks * 32);
+    $sys_munmap((mem) as ptr, chunks * 32);
     $ret CONC_OK;
 }
 
@@ -252,8 +252,8 @@ $fn:"conc_pool_shutdown"(&ConcPool p, bool graceful, &uint64 dropped) -> int64 {
     Condvar_notify_all(&p.not_full);
     Mutex_unlock(&p.lock);
     conc_pool_join_workers(p);
-    $sys_call(11, p.ring, p.capacity * 16);
-    $sys_call(11, p.threads, p.workers * 48);
+    $sys_munmap((p.ring) as ptr, p.capacity * 16);
+    $sys_munmap((p.threads) as ptr, p.workers * 48);
     *dropped <- d;
     $ret CONC_OK;
 }

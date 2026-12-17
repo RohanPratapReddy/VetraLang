@@ -27,7 +27,7 @@ $fn: in_spawn_os(ptr bin, ptr argv, ptr envp, ptr cwd, ptr log_path) -> int64 {
     store_i64(stb, 0);
     $sys_call(61, pid, stb, 0, 0);
     $var: int64 st <- load_i64(stb);
-    $sys_call(11, stb, 4096);
+    $sys_munmap(stb, 4096);
     $var: int64 sig <- st & 127;
     $if (sig != 0) { $ret 128 + sig; }
     $ret (st >&s 8) & 255;

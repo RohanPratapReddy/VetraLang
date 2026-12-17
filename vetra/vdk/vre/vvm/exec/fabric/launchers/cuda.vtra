@@ -13,7 +13,7 @@ $lang: 6;
 $import: ../devices;
 $import: ../../../../vlib/_base/hw/gpu/dispatch::*;
 
-$unsafe $fn: say_err(ptr text) -> void { $sys_call(1, 2, text, fab_length(text)); }
+$unsafe $fn: say_err(ptr text) -> void { $sys_write(2, text, fab_length(text)); }
 $unsafe $fn: env_value(ptr envp, ptr key) -> ptr {
     $var: int64 i <- 0;
     $while (load_i64(envp + i * 8) != 0) {
@@ -74,10 +74,10 @@ $unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr ptx <- $sys_mmap(size + 1) as ptr;
     $var: int64 got <- 0;
     $sys_call(8, out, 0, 0);
-    $while (got < size) { $var: int64 r <- $sys_call(0, out, ptx + got, size - got); $if (r <= 0) { $break; } got <- got + r; }
+    $while (got < size) { $var: int64 r <- $sys_read(out, ptx + got, size - got); $if (r <= 0) { $break; } got <- got + r; }
     $if (got != size) { say_err("cuda: the PTX cannot be read\n"); $ret 90; }
     store_u8(ptx + size, 0);
-    $sys_call(3, out);
+    $sys_close(out);
     # the driver
     $var: GpuContext ctx;
     $var: int64 r1 <- gpu_init(&mut ctx, ordinal);

@@ -54,27 +54,27 @@ $fn:"ffi_read_file"(str path, &uint64 mem, &uint64 len) -> int64 {
     $var: int64 r <- 0;
     *mem <- 0; *len <- 0;
     $if (!ffi_cstring(path)) { $ret 0 - 14700; }
-    fd <- $sys_call(2, &ffi_path_buf[0], 0, 0);
+    fd <- $sys_open((&ffi_path_buf[0]) as ptr, 0, 0);
     $if (fd < 0) { $ret 0 - 14700; }
-    $if ($sys_call(5, fd, &ffi_stat_buf[0]) < 0) { $sys_call(3, fd); $ret 0 - 14700; }
+    $if ($sys_call(5, fd, &ffi_stat_buf[0]) < 0) { $sys_close(fd); $ret 0 - 14700; }
     size <- load_i64((((&ffi_stat_buf[0]) as uint64) + 48) as ptr);
-    $if (size <= 0 || size > 0x10000000) { $sys_call(3, fd); $ret 0 - 14701; }
-    m <- $sys_call(9, 0, ((size as uint64) + 4095) // 4096 * 4096, 3, 0x22, -1, 0);
-    $if (m < 0 && m > -4096) { $sys_call(3, fd); $ret 0 - 14701; }
+    $if (size <= 0 || size > 0x10000000) { $sys_close(fd); $ret 0 - 14701; }
+    m <- $sys_mmap(((size as uint64) + 4095) // 4096 * 4096);
+    $if (m < 0 && m > -4096) { $sys_close(fd); $ret 0 - 14701; }
     $while (got < (size as uint64)) {
-        r <- $sys_call(0, fd, (m as uint64) + got, (size as uint64) - got);
+        r <- $sys_read(fd, ((m as uint64) + got) as ptr, (size as uint64) - got);
         $if (r <= 0) { $break; }
         got += r as uint64;
     }
-    $sys_call(3, fd);
-    $if (got != (size as uint64)) { $sys_call(11, m, ((size as uint64) + 4095) // 4096 * 4096); $ret 0 - 14701; }
+    $sys_close(fd);
+    $if (got != (size as uint64)) { $sys_munmap((m) as ptr, ((size as uint64) + 4095) // 4096 * 4096); $ret 0 - 14701; }
     *mem <- m as uint64;
     *len <- got;
     $ret 0;
 }
 
 $fn:"ffi_release_file"(uint64 mem, uint64 len) {
-    $if (mem != 0) { $sys_call(11, mem, (len + 4095) // 4096 * 4096); }
+    $if (mem != 0) { $sys_munmap((mem) as ptr, (len + 4095) // 4096 * 4096); }
     $ret;
 }
 

@@ -99,7 +99,7 @@ $fn:"LoopTransfer_finish"(&LoopTransfer t, int64 status) {
 
 $fn:"LoopTransfer_on_readable"(uint64 record) -> int64 {
     $var: &LoopTransfer t <- record as ptr as &LoopTransfer;
-    $var: int64 n <- $sys_call(0, t.fd, t.data, t.len);
+    $var: int64 n <- $sys_read(t.fd, t.data, t.len);
     $if (n == IO_E_AGAIN || n == IO_E_INTR) { $ret 0; }
     LoopTransfer_finish(t, n);
     $ret 0;
@@ -107,7 +107,7 @@ $fn:"LoopTransfer_on_readable"(uint64 record) -> int64 {
 
 $fn:"LoopTransfer_on_writable"(uint64 record) -> int64 {
     $var: &LoopTransfer t <- record as ptr as &LoopTransfer;
-    $var: int64 n <- $sys_call(1, t.fd, atomic_at(t.data, t.done), t.len - t.done);
+    $var: int64 n <- $sys_write(t.fd, atomic_at(t.data, t.done), t.len - t.done);
     $if (n == IO_E_AGAIN || n == IO_E_INTR) { $ret 0; }
     $if (n < 0) { LoopTransfer_finish(t, n); $ret 0; }
     t.done += n as uint64;

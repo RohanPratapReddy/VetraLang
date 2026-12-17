@@ -171,7 +171,7 @@ $fn:"MmapRegion_close"(&MmapRegion m) -> int64 {
     $var: int64 um <- 0;
     $if (m.open == 0) { $ret IO_E_BADF; }
     st <- MmapRegion_flush(m, 0, 0);
-    um <- $sys_call(11, m.data.ptr, m.len);
+    um <- $sys_munmap(m.data.ptr, m.len);
     $if (m.fd >= 0) { io_close(m.fd); }
     m.open <- 0;
     $if (st < 0) { $ret st; }

@@ -299,7 +299,7 @@ $fn:"seal_key_strip"(str folder) -> int64 {
     $var: uint64 mode <- 0;
     $if (!seal_path(path[0:4096], folder, "")) { $ret SEAL_KEY_FILE; }
     # a folder and nothing else: O_DIRECTORY | O_CLOEXEC; ENOENT, ENOTDIR
-    $var: int64 fd <- $sys_call(2, (&path) as ptr, 65536 | 524288, 0);
+    $var: int64 fd <- $sys_open((&path) as ptr, 65536 | 524288, 0);
     $if (fd == -2 || fd == -20) { $ret SEAL_KEY_ABSENT; }
     $if (fd < 0) { $ret SEAL_KEY_FILE; }
     seal_close(fd);

@@ -140,16 +140,16 @@ $fn: fab_core_at(int64 d, int64 k) -> int64 {
 # ---- reading files ---------------------------------------------------------------------------------------------------------------------------------
 # the file at path into buf (at most max - 1 bytes, ended by a zero byte); the length, or -1 when it cannot be opened
 $unsafe $fn: fab_read(ptr path, ptr buf, int64 max) -> int64 {
-    $var: int64 fd <- $sys_call(2, path, 0, 0);
+    $var: int64 fd <- $sys_open(path, 0, 0);
     $if (fd < 0) { $ret 0 - 1; }
     $var: int64 n <- 0;
     $loop {
         $if (n >= max - 1) { $break; }
-        $var: int64 got <- $sys_call(0, fd, buf + n, max - 1 - n);
+        $var: int64 got <- $sys_read(fd, buf + n, max - 1 - n);
         $if (got <= 0) { $break; }
         n <- n + got;
     }
-    $sys_call(3, fd);
+    $sys_close(fd);
     store_u8(buf + n, 0);
     $ret n;
 }
@@ -230,7 +230,7 @@ $unsafe $fn: fab_list(ptr t, int64 n, ptr out) -> int64 {
 }
 # the names in a directory, each ended by a zero byte, one after the other in out; how many (names that start with a dot are left out)
 $unsafe $fn: fab_names(ptr dir, ptr out, int64 cap, ptr scratch) -> int64 {
-    $var: int64 fd <- $sys_call(2, dir, 0x10000, 0);
+    $var: int64 fd <- $sys_open(dir, 0x10000, 0);
     $if (fd < 0) { $ret 0; }
     $var: int64 used <- 0;
     $var: int64 count <- 0;
@@ -253,7 +253,7 @@ $unsafe $fn: fab_names(ptr dir, ptr out, int64 cap, ptr scratch) -> int64 {
             at <- at + len;
         }
     }
-    $sys_call(3, fd);
+    $sys_close(fd);
     $ret count;
 }
 # the names that fab_names found, put in order of their bytes (the directory lists them in no order, and a device must keep its number); start[k] is where name k begins

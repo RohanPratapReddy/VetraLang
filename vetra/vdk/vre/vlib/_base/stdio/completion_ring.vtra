@@ -56,9 +56,9 @@ $fn:"ring_map"(int64 fd, uint64 bytes, uint64 offset) -> int64 {
 $fn:"AsyncIoRing_close"(&AsyncIoRing r) -> int64 {
     $if (r.open == 0) { $ret IO_E_BADF; }
     r.open <- 0;
-    $if (r.sq_ring.len > 0) { $sys_call(11, r.sq_ring.ptr, r.sq_ring.len); }
-    $if (r.cq_ring.len > 0) { $sys_call(11, r.cq_ring.ptr, r.cq_ring.len); }
-    $if (r.sqes.len > 0) { $sys_call(11, r.sqes.ptr, r.sqes.len); }
+    $if (r.sq_ring.len > 0) { $sys_munmap((r.sq_ring.ptr) as ptr, r.sq_ring.len); }
+    $if (r.cq_ring.len > 0) { $sys_munmap((r.cq_ring.ptr) as ptr, r.cq_ring.len); }
+    $if (r.sqes.len > 0) { $sys_munmap((r.sqes.ptr) as ptr, r.sqes.len); }
     $ret io_close(r.fd);
 }
 
@@ -89,9 +89,9 @@ $fn:"AsyncIoRing_new"(&AsyncIoRing r, uint64 depth, uint64 flags) -> int64 {
     $var: int64 cq <- ring_map(fd, cq_bytes, 0x8000000);
     $var: int64 es <- ring_map(fd, r.sq_entries * RING_SQE_BYTES, 0x10000000);
     $if (sq < 0 || cq < 0 || es < 0) {
-        $if (sq >= 0) { $sys_call(11, sq, sq_bytes); }
-        $if (cq >= 0) { $sys_call(11, cq, cq_bytes); }
-        $if (es >= 0) { $sys_call(11, es, r.sq_entries * RING_SQE_BYTES); }
+        $if (sq >= 0) { $sys_munmap((sq) as ptr, sq_bytes); }
+        $if (cq >= 0) { $sys_munmap((cq) as ptr, cq_bytes); }
+        $if (es >= 0) { $sys_munmap((es) as ptr, r.sq_entries * RING_SQE_BYTES); }
         io_close(fd);
         $ret IO_E_NOMEM;
     }

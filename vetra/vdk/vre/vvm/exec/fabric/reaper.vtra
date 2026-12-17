@@ -64,11 +64,11 @@ $unsafe $fn: rp_path(ptr dst, ptr kind, int64 a, ptr tail) -> void {
     rp_cat(dst, at, tail);
 }
 $unsafe $fn: rp_put(ptr path, ptr text, int64 n) -> bool {
-    $var: int64 fd <- $sys_call(2, path, 577, 420);
+    $var: int64 fd <- $sys_open(path, 577, 420);
     $if (fd < 0) { $ret false; }
     $var: int64 done <- 0;
-    $while (done < n) { $var: int64 put <- $sys_call(1, fd, text + done, n - done); $if (put <= 0) { $break; } done <- done + put; }
-    $sys_call(3, fd);
+    $while (done < n) { $var: int64 put <- $sys_write(fd, text + done, n - done); $if (put <= 0) { $break; } done <- done + put; }
+    $sys_close(fd);
     $ret done == n;
 }
 # the host file is written whole under another name and moved over the old one, so that a reader never sees half of it
@@ -123,7 +123,7 @@ $unsafe $fn: rp_start(ptr dir, int64 pid) -> bool {
     $while (i < RP_WORKERS) { rp_w_pid[i] <- 0; rp_w_dev[i] <- 0; i <- i + 1; }
     $var: Arr[uint8:640] jp;
     rp_path((&jp) as ptr, "journal.", pid, "");
-    rp_journal_fd <- $sys_call(2, (&jp) as ptr, 1089, 420);
+    rp_journal_fd <- $sys_open((&jp) as ptr, 1089, 420);
     $if (rp_journal_fd < 0) { $ret false; }
     rp_on <- 1;
     rp_write_host();
@@ -142,7 +142,7 @@ $unsafe $fn: rp_event(ptr word, int64 a, int64 b) -> void {
     $var: ptr l <- (&line) as ptr;
     $var: int64 at <- rp_cat(l, 0, word);
     at <- rp_cat(l, at, " "); at <- rp_cat_num(l, at, a); at <- rp_cat(l, at, " "); at <- rp_cat_num(l, at, b); at <- rp_cat(l, at, "\n");
-    $sys_call(1, rp_journal_fd, l, at);
+    $sys_write(rp_journal_fd, l, at);
 }
 # the host leaves well: its own files go
 $unsafe $fn: rp_clean_exit() -> void {
@@ -153,7 +153,7 @@ $unsafe $fn: rp_clean_exit() -> void {
     $sys_call(87, (&a) as ptr);
     rp_path((&a) as ptr, "journal.", rp_host, "");
     $sys_call(87, (&a) as ptr);
-    $sys_call(3, rp_journal_fd);
+    $sys_close(rp_journal_fd);
     rp_on <- 0;
 }
 # true when the process pid with this start time is running
@@ -278,17 +278,17 @@ $unsafe $fn: rp_bury(int64 pid, ptr hostfile, int64 hn) -> int64 {
     at <- rp_cat_num((&rf) as ptr, at, pid);
     rp_cat((&rf) as ptr, at, ".txt");
     rp_put((&rf) as ptr, rep, report);
-    $sys_call(1, 1, "postmortem host ", 16);
+    $sys_write(1, "postmortem host ", 16);
     $var: Arr[uint8:24] num;
     $var: int64 nn <- fab_number_text((&num) as ptr, pid);
-    $sys_call(1, 1, (&num) as ptr, nn);
-    $sys_call(1, 1, " workers_killed ", 16);
+    $sys_write(1, (&num) as ptr, nn);
+    $sys_write(1, " workers_killed ", 16);
     nn <- fab_number_text((&num) as ptr, killed);
-    $sys_call(1, 1, (&num) as ptr, nn);
-    $sys_call(1, 1, " in_flight ", 11);
+    $sys_write(1, (&num) as ptr, nn);
+    $sys_write(1, " in_flight ", 11);
     nn <- fab_number_text((&num) as ptr, inflight);
-    $sys_call(1, 1, (&num) as ptr, nn);
-    $sys_call(1, 1, "\n", 1);
+    $sys_write(1, (&num) as ptr, nn);
+    $sys_write(1, "\n", 1);
     rp_path((&jp) as ptr, "journal.", pid, "");
     $sys_call(87, (&jp) as ptr);
     $var: Arr[uint8:640] hf;

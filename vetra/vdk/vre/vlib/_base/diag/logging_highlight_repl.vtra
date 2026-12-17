@@ -173,19 +173,19 @@ $impl: RotatingFileHandler {
         # append and create; truncate when the rollover keeps no backup
         $var: uint64 flags <- 0x441;
         $if ($cslf.current_bytes == 0 && $cslf.rollovers > 0 && $cslf.backup_count == 0) { flags <- flags | 0x200; }
-        $var: int64 fd <- $sys_call(2, path.ptr, flags, 0x1A4);
+        $var: int64 fd <- $sys_open((path.ptr) as ptr, flags, 0x1A4);
         $if (fd < 0) { $ret Result[uint64, LoggingError]::Err(LoggingError::ERR_LOG_TRANSPORT); }
         $var: uint64 done <- 0;
         $while (done < sz) {
-            $var: int64 n <- $sys_call(1, fd, (line.ptr + done) as uint64, sz - done);
+            $var: int64 n <- $sys_write(fd, ((line.ptr + done) as uint64) as ptr, sz - done);
             $if (n == 0 - 4) { $continue; }
             $if (n <= 0) {
-                $sys_call(3, fd);
+                $sys_close(fd);
                 $ret Result[uint64, LoggingError]::Err(LoggingError::ERR_LOG_TRANSPORT);
             }
             done <- done + (n as uint64);
         }
-        $sys_call(3, fd);
+        $sys_close(fd);
         $cslf.current_bytes <- $cslf.current_bytes + sz;
         $ret Result[uint64, LoggingError]::Ok(sz);
     }

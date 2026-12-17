@@ -65,7 +65,7 @@ $fn:"seal_lock_derive"(uint64 set, &[uint8] password, &[uint8] salt, &[uint8] ke
     $unsafe { work.data <- at as ptr; }
     work.count <- bytes // 8;
     st <- argon2_derive(Argon2Variant::Argon2id, password, salt, none[0:0], none[0:0], memory, passes, SEAL_LOCK_LANES, key, work);
-    gone <- $sys_call(11, at, bytes, 0, 0, 0);
+    gone <- $sys_munmap((at) as ptr, bytes);
     $ret st == 0;
 }
 

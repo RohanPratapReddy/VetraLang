@@ -157,7 +157,7 @@ $fn: h_out_bytes(l: &$list[uint8]) -> void {
 }
 # seconds since 1970 (UTC) by the host clock
 $fn: h_now() -> int64 {
-    $ret $sys_call(201, 0);
+    $ret $sys_time(0);
 }
 # the decimal value of a text of digits; -1 for anything else (at most 18 digits)
 $fn: h_parse_count(s: str) -> int64 {
@@ -320,7 +320,7 @@ $fn: h_hardlink(target: str, link_path: str) -> int64 {
 }
 $fn: h_symlink_atomic(target: str, link_path: str) -> int64 {
     $var: str lp <- h_strip_trailing_slash(link_path);
-    $var: str tmp <- lp + ".lnk." + str_from_i64($sys_call(39)) + "." + str_from_i64($sys_call(201, 0));
+    $var: str tmp <- lp + ".lnk." + str_from_i64($sys_call(39)) + "." + str_from_i64($sys_time(0));
     $var: int64 r <- $sys_call(88, h_cstr(target), h_cstr(tmp));
     $if (r != 0) { $ret r; }
     $var: int64 rn <- $sys_call(82, h_cstr(tmp), h_cstr(lp));

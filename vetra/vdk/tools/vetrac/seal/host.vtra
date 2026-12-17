@@ -21,13 +21,13 @@ $fn:"seal_path"(&[uint8] out, str folder, str name) -> bool {
     $ret !r.full;
 }
 
-$fn:"seal_open_read"(&[uint8] path) -> int64 { $ret $sys_call(2, path.ptr, 524288, 0); }
+$fn:"seal_open_read"(&[uint8] path) -> int64 { $ret $sys_open(path.ptr, 524288, 0); }
 
 # a new file that did not exist: never follows a link, never keeps old content
-$fn:"seal_open_new"(&[uint8] path, uint64 mode) -> int64 { $ret $sys_call(2, path.ptr, 1 | 64 | 128 | 131072 | 524288, mode); }
+$fn:"seal_open_new"(&[uint8] path, uint64 mode) -> int64 { $ret $sys_open(path.ptr, 1 | 64 | 128 | 131072 | 524288, mode); }
 
 $fn:"seal_close"(int64 fd) {
-    $var: int64 r <- $sys_call(3, fd, 0, 0);
+    $var: int64 r <- $sys_close(fd);
     $ret;
 }
 
@@ -42,7 +42,7 @@ $fn:"seal_load"(&[uint8] path, &[uint8] out) -> int64 {
     $var: int64 n <- 0;
     $if (fd < 0) { $ret -1; }
     $while (used < out.len()) {
-        n <- $sys_call(0, fd, out.ptr + used, out.len() - used);
+        n <- $sys_read(fd, out.ptr + used, out.len() - used);
         $if (n == -4) { $continue; }
         $if (n <= 0) { $break; }
         used += n as uint64;
@@ -62,7 +62,7 @@ $fn:"seal_load_secret"(&[uint8] path, &[uint8] out, bool root_too, &bool exposed
     $var: int64 n <- 0;
     *exposed <- false;
     # read only, no link, no waiting on a pipe, not inherited
-    $var: int64 fd <- $sys_call(2, path.ptr, 2048 | 131072 | 524288, 0);
+    $var: int64 fd <- $sys_open(path.ptr, 2048 | 131072 | 524288, 0);
     $if (fd == -40) { $ret -2; }
     $if (fd < 0) { $ret -1; }
     $if ($sys_call(5, fd, (&state) as ptr, 0) != 0) {
@@ -78,7 +78,7 @@ $fn:"seal_load_secret"(&[uint8] path, &[uint8] out, bool root_too, &bool exposed
     }
     *exposed <- (mode & 63) != 0 || (owner != self as uint64 && !(root_too && owner == 0));
     $while (used < out.len()) {
-        n <- $sys_call(0, fd, out.ptr + used, out.len() - used);
+        n <- $sys_read(fd, out.ptr + used, out.len() - used);
         $if (n == -4) { $continue; }
         $if (n <= 0) { $break; }
         used += n as uint64;
@@ -118,7 +118,7 @@ $fn:"seal_store"(str folder, str name, &[uint8] content, uint64 mode) -> bool {
     $var: int64 fd <- seal_open_new(draft[0:4096], mode);
     $if (fd < 0) { $ret false; }
     $while (done < content.len()) {
-        n <- $sys_call(1, fd, content.ptr + done, content.len() - done);
+        n <- $sys_write(fd, content.ptr + done, content.len() - done);
         $if (n == -4) { $continue; }
         $if (n <= 0) { $break; }
         done += n as uint64;
@@ -143,7 +143,7 @@ $fn:"seal_file_digest"(&[uint8] path, &[uint8] digest) -> bool {
     $if (fd < 0) { $ret false; }
     $if (hash_ctx_init(&ctx, HashAlg::Sha512) != 0) { seal_close(fd); $ret false; }
     $loop {
-        n <- $sys_call(0, fd, (&block) as ptr, 65536);
+        n <- $sys_read(fd, (&block) as ptr, 65536);
         $if (n == -4) { $continue; }
         $if (n <= 0) { $break; }
         hash_ctx_update(&ctx, block[0:n as uint64]);
@@ -299,7 +299,7 @@ $fn:"seal_own_root"(&[uint8] out) -> uint64 {
     seal_record_text(&r, path[0:4096], "/share/vetra");
     seal_record_byte(&r, path[0:4096], 0);
     $if (!r.full) {
-        $var: int64 sfd <- $sys_call(2, (&path) as ptr, 65536 | 524288, 0);
+        $var: int64 sfd <- $sys_open((&path) as ptr, 65536 | 524288, 0);
         $if (sfd >= 0) { seal_close(sfd); $ret length; }
     }
     r.used <- 0;
@@ -309,7 +309,7 @@ $fn:"seal_own_root"(&[uint8] out) -> uint64 {
     seal_record_text(&r, path[0:4096], "/vetra/vdk/tools/vetrac/seal");
     seal_record_byte(&r, path[0:4096], 0);
     $if (r.full) { $ret 0; }
-    $var: int64 fd <- $sys_call(2, (&path) as ptr, 65536 | 524288, 0);
+    $var: int64 fd <- $sys_open((&path) as ptr, 65536 | 524288, 0);
     $if (fd < 0) { $ret 0; }
     seal_close(fd);
     $ret length;

@@ -9,7 +9,7 @@ $import: ./lock;
 $const: int64 SEAL_ASK_NONE <- -1;
 
 $fn:"seal_ask_say"(int64 fd, str text) {
-    $var: int64 n <- $sys_call(1, fd, text.as_ptr(), text.len(), 0, 0);
+    $var: int64 n <- $sys_write(fd, text.as_ptr(), text.len());
     $ret;
 }
 
@@ -49,7 +49,7 @@ $fn:"seal_ask_terminal"(str prompt, &[uint8] out) -> int64 {
     $var: int64 r <- 0;
     $var: int64 length <- SEAL_ASK_NONE;
     $if (!seal_path(name[0:16], "/dev/tty", "")) { $ret SEAL_ASK_NONE; }
-    $var: int64 fd <- $sys_call(2, (&name) as ptr, 2 | 524288, 0, 0, 0);
+    $var: int64 fd <- $sys_open((&name) as ptr, 2 | 524288, 0);
     $if (fd < 0) { $ret SEAL_ASK_NONE; }
     # TCGETS and TCSETS; the local modes are the fourth word: echo (8) and signal keys (1) are switched off, so an interrupt cannot leave
     # the terminal silent
@@ -58,7 +58,7 @@ $fn:"seal_ask_terminal"(str prompt, &[uint8] out) -> int64 {
         quiet[12] <- quiet[12] & 246;
         $if ($sys_call(16, fd, 0x5402, (&quiet) as ptr, 0, 0) == 0) {
             seal_ask_say(fd, prompt);
-            n <- $sys_call(0, fd, (&data) as ptr, 512, 0, 0);
+            n <- $sys_read(fd, (&data) as ptr, 512);
             r <- $sys_call(16, fd, 0x5402, (&saved) as ptr, 0, 0);
             seal_ask_say(fd, "\n");
             $if (n > 0) { length <- seal_ask_line(data[0:512], n as uint64, out); }

@@ -57,7 +57,7 @@ $fn:"os_mq_receive"(int64 q, &[uint8] out, &uint32 priority, uint64 timeout_ns) 
     $ret $sys_call(243, q, out.ptr, out.len, priority, 0);
 }
 
-$fn:"os_mq_close"(int64 q) -> int64 { $ret $sys_call(3, q); }
+$fn:"os_mq_close"(int64 q) -> int64 { $ret $sys_close(q); }
 
 $fn:"os_ipc_queue"(uint64 key, uint64 flags) -> int64 { $ret $sys_call(68, key, flags); }
 $fn:"os_ipc_queue_send"(int64 id, &[uint8] record, uint64 flags) -> int64 {
@@ -170,7 +170,7 @@ $fn:"NamedSemaphore_wait"(&NamedSemaphore s, uint64 timeout_ns) -> int64 {
 
 $fn:"NamedSemaphore_close"(&NamedSemaphore s) -> int64 {
     $var: int64 r <- 0;
-    $if (s.at != 0) { r <- $sys_call(11, s.at, 4096); s.at <- 0; }
+    $if (s.at != 0) { r <- $sys_munmap((s.at) as ptr, 4096); s.at <- 0; }
     $ret r;
 }
 
