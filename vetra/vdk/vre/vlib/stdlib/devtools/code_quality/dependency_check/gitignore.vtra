@@ -1,0 +1,273 @@
+$lang: 6;
+# dependency_check_gitignore.vtra : which files the walk of deptry skips because of ignore files, with the rules of the `ignore` crate it is built on.
+#   Files read: .ignore and .gitignore of every directory above a file, and .git/info/exclude; .gitignore and the exclude file count only when the project has a .git entry.
+#   Rules: a line is a glob; `#` comments, `!` re-includes, a trailing `/` matches directories only, a leading or inner `/` anchors the glob to the directory of the ignore file
+#   (otherwise it matches at any depth), `*` `?` `[a-z]` `[!a-z]` stay inside one path component, `**` as a whole component matches any number of components, `{a,b}` alternates
+#   (no nesting), `\` escapes. The last matching rule of a file wins; per directory level the deepest decisive file wins and .ignore beats .gitignore beats .git/info/exclude;
+#   a directory that is ignored hides everything below it. A line with an invalid glob is skipped.
+#   Not covered: the global git ignore file of the user and ignore files above the project folder (the caller names only project files).
+$import: ../unused_find/scan;
+
+$struct: DcGiRule { bool neg; bool dir_only; $list[$list[uint8]] comps; }
+$struct: DcGiFile { $list[uint8] dir; uint8 kind; $list[DcGiRule] rules; }
+
+$fn: _gi_split(t: &$list[uint8], sep: uint8) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] o <- [];
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i <= t.len() as uint64) {
+        $if (i == t.len() as uint64 || (*t)[i] == sep) { $if (cur.len() > 0) { o.push(cur); } cur <- []; } $else { cur.push((*t)[i]); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+# a bracket class starting at p[pi] == '[': the index after the closing ']' (PY_NIL when unclosed); matches c into *hit
+$fn: _gi_class(p: &$list[uint8], pi: uint64, c: uint8, hit: &mut bool) -> uint64 {
+    $var: uint64 i <- pi + 1;
+    $var: bool neg <- false;
+    $if (i < p.len() as uint64 && ((*p)[i] == '!' || (*p)[i] == '^')) { neg <- true; i <- i + 1; }
+    $var: bool any <- false;
+    $var: bool first <- true;
+    $while (i < p.len() as uint64) {
+        $var: uint8 ch <- (*p)[i];
+        $if (ch == ']' && !first) { *hit <- any != neg; $ret i + 1; }
+        first <- false;
+        $if (ch == 92 && i + 1 < p.len() as uint64) { i <- i + 1; ch <- (*p)[i]; }
+        $if (i + 2 < p.len() as uint64 && (*p)[i + 1] == '-' && (*p)[i + 2] != ']') {
+            $var: uint8 hi <- (*p)[i + 2];
+            $var: uint64 adv <- 3;
+            $if (hi == 92 && i + 3 < p.len() as uint64) { hi <- (*p)[i + 3]; adv <- 4; }
+            $if (c >= ch && c <= hi) { any <- true; }
+            i <- i + adv;
+        } $else {
+            $if (c == ch) { any <- true; }
+            i <- i + 1;
+        }
+    }
+    $ret PY_NIL;
+}
+$fn: _gi_fm(p: &$list[uint8], pi: uint64, s: &$list[uint8], si: uint64) -> bool {
+    $var: uint64 a <- pi;
+    $var: uint64 b <- si;
+    $while (true) {
+        $if (a == p.len() as uint64) { $ret b == s.len() as uint64; }
+        $var: uint8 c <- (*p)[a];
+        $if (c == '*') {
+            $while (a < p.len() as uint64 && (*p)[a] == '*') { a <- a + 1; }
+            $var: uint64 k <- b;
+            $while (k <= s.len() as uint64) { $if (_gi_fm(p, a, s, k)) { $ret true; } k <- k + 1; }
+            $ret false;
+        }
+        $if (b >= s.len() as uint64) { $ret false; }
+        $if (c == '?') { a <- a + 1; b <- b + 1; }
+        $elif (c == '[') {
+            $var: bool hit <- false;
+            $var: uint64 nx <- _gi_class(p, a, (*s)[b], &mut hit);
+            $if (nx == PY_NIL) { $ret false; }
+            $if (!hit) { $ret false; }
+            a <- nx; b <- b + 1;
+        }
+        $else {
+            $if (c == 92 && a + 1 < p.len() as uint64) { a <- a + 1; c <- (*p)[a]; }
+            $if (c != (*s)[b]) { $ret false; }
+            a <- a + 1; b <- b + 1;
+        }
+    }
+    $ret false;
+}
+$fn: _gi_is_star2(c: &$list[uint8]) -> bool { $ret c.len() == 2 && (*c)[0] == '*' && (*c)[1] == '*'; }
+$fn: _gi_path(comps: &$list[$list[uint8]], ci: uint64, path: &$list[$list[uint8]], pj: uint64) -> bool {
+    $if (ci == comps.len() as uint64) { $ret pj == path.len() as uint64; }
+    $if (_gi_is_star2(&(*comps)[ci])) {
+        $if (ci + 1 == comps.len() as uint64) { $ret pj < path.len() as uint64; }
+        $var: uint64 k <- pj;
+        $while (k <= path.len() as uint64) { $if (_gi_path(comps, ci + 1, path, k)) { $ret true; } k <- k + 1; }
+        $ret false;
+    }
+    $if (pj >= path.len() as uint64) { $ret false; }
+    $if (!_gi_fm(&(*comps)[ci], 0, &(*path)[pj], 0)) { $ret false; }
+    $ret _gi_path(comps, ci + 1, path, pj + 1);
+}
+# a glob is valid when ** only forms a whole component and every [ is closed
+$fn: _gi_valid(comps: &$list[$list[uint8]]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < comps.len() as uint64) {
+        $var: $list[uint8] c <- (*comps)[i];
+        $var: uint64 k <- 0;
+        $while (k < c.len() as uint64) {
+            $if (c[k] == 92) { k <- k + 2; $continue; }
+            $if (c[k] == '*' && k + 1 < c.len() as uint64 && c[k + 1] == '*' && !_gi_is_star2(&c)) { $ret false; }
+            $if (c[k] == '[') {
+                $var: bool hit <- false;
+                $if (_gi_class(&c, k, 0, &mut hit) == PY_NIL) { $ret false; }
+            }
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+# the alternates {a,b} of a glob, expanded (none when nested or unclosed)
+$fn: _gi_expand(p: &$list[uint8], ok: &mut bool) -> $list[$list[uint8]] {
+    $var: uint64 i <- 0;
+    $while (i < p.len() as uint64) {
+        $if ((*p)[i] == 92) { i <- i + 2; $continue; }
+        $if ((*p)[i] == '{') {
+            $var: uint64 e <- i + 1;
+            $while (e < p.len() as uint64 && (*p)[e] != '}') {
+                $if ((*p)[e] == '{') { *ok <- false; $ret []; }
+                $if ((*p)[e] == 92) { e <- e + 1; }
+                e <- e + 1;
+            }
+            $if (e >= p.len() as uint64) { *ok <- false; $ret []; }
+            $var: $list[$list[uint8]] alts <- [];
+            $var: $list[uint8] cur <- [];
+            $var: uint64 q <- i + 1;
+            $while (q <= e) {
+                $if (q == e || (*p)[q] == ',') { alts.push(cur); cur <- []; }
+                $else {
+                    $if ((*p)[q] == 92 && q + 1 < e) { cur.push((*p)[q]); q <- q + 1; }
+                    cur.push((*p)[q]);
+                }
+                q <- q + 1;
+            }
+            $var: $list[$list[uint8]] out <- [];
+            $var: uint64 a <- 0;
+            $while (a < alts.len() as uint64) {
+                $var: $list[uint8] t <- [];
+                $var: uint64 z <- 0;
+                $while (z < i) { t.push((*p)[z]); z <- z + 1; }
+                _uf_catl(&mut t, &alts[a]);
+                z <- e + 1;
+                $while (z < p.len() as uint64) { t.push((*p)[z]); z <- z + 1; }
+                $var: bool ok2 <- true;
+                $var: $list[$list[uint8]] sub <- _gi_expand(&t, &mut ok2);
+                $if (!ok2) { *ok <- false; $ret []; }
+                $var: uint64 s <- 0;
+                $while (s < sub.len() as uint64) { out.push(sub[s]); s <- s + 1; }
+                a <- a + 1;
+            }
+            $ret out;
+        }
+        i <- i + 1;
+    }
+    $ret [_uf_copy(p)];
+}
+$fn: dependency_check_gi_parse(dir: &$list[uint8], kind: uint8, text: &$list[uint8], f: &mut DcGiFile) -> void {
+    f.dir <- _uf_copy(dir);
+    f.kind <- kind;
+    f.rules <- [];
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i <= text.len() as uint64) {
+        $if (i == text.len() as uint64 || (*text)[i] == 10) {
+            $var: $list[uint8] ln <- cur;
+            cur <- [];
+            $if (ln.len() > 0 && ln[ln.len() as uint64 - 1] == 13) { ln.pop(); }
+            # trailing spaces are dropped unless escaped
+            $while (ln.len() > 0 && (ln[ln.len() as uint64 - 1] == 32 || ln[ln.len() as uint64 - 1] == 9) && !(ln.len() > 1 && ln[ln.len() as uint64 - 2] == 92)) { ln.pop(); }
+            $if (ln.len() > 0 && !(ln[0] == '#')) {
+                $var: bool neg <- false;
+                $if (ln[0] == '!') { neg <- true; $var: $list[uint8] r1 <- []; $var: uint64 z1 <- 1; $while (z1 < ln.len() as uint64) { r1.push(ln[z1]); z1 <- z1 + 1; } ln <- r1; }
+                $var: bool dir_only <- false;
+                $if (ln.len() > 0 && ln[ln.len() as uint64 - 1] == '/') { dir_only <- true; ln.pop(); }
+                $if (ln.len() > 0) {
+                    $var: bool anchored <- false;
+                    $var: uint64 z2 <- 0;
+                    $while (z2 < ln.len() as uint64) { $if (ln[z2] == '/') { anchored <- true; } z2 <- z2 + 1; }
+                    $var: bool ok <- true;
+                    $var: $list[$list[uint8]] alts <- _gi_expand(&ln, &mut ok);
+                    $if (ok) {
+                        $var: uint64 a <- 0;
+                        $while (a < alts.len() as uint64) {
+                            $var: $list[$list[uint8]] comps <- _gi_split(&alts[a], '/');
+                            $if (!anchored) { $var: $list[$list[uint8]] pre <- [_uf_lit("**")]; $var: uint64 c <- 0; $while (c < comps.len() as uint64) { pre.push(comps[c]); c <- c + 1; } comps <- pre; }
+                            $if (comps.len() > 0 && _gi_valid(&comps)) { f.rules.push(DcGiRule { neg: neg, dir_only: dir_only, comps: comps }); }
+                            a <- a + 1;
+                        }
+                    }
+                }
+            }
+        } $else { cur.push((*text)[i]); }
+        i <- i + 1;
+    }
+}
+# the ignore files among the project files; true when the project has a .git entry
+$fn: dependency_check_gi_load(names: &$list[$list[uint8]], sources: &$list[$list[uint8]], files: &mut $list[DcGiFile]) -> bool {
+    $var: bool git <- false;
+    $var: uint64 i <- 0;
+    $while (i < names.len() as uint64) {
+        $if (_uf_eq(&(*names)[i], ".git") || _uf_starts(&(*names)[i], ".git/")) { git <- true; }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < names.len() as uint64) {
+        $var: $list[uint8] n <- (*names)[i];
+        $var: uint64 cut <- n.len() as uint64;
+        $while (cut > 0 && n[cut - 1] != '/') { cut <- cut - 1; }
+        $var: $list[uint8] base <- [];
+        $var: uint64 z <- cut;
+        $while (z < n.len() as uint64) { base.push(n[z]); z <- z + 1; }
+        $var: $list[uint8] dir <- [];
+        z <- 0;
+        $while (z + 1 < cut) { dir.push(n[z]); z <- z + 1; }
+        $var: uint8 kind <- 0;
+        $if (_uf_eq(&base, ".ignore")) { kind <- 1; }
+        $elif (_uf_eq(&base, ".gitignore") && git) { kind <- 2; }
+        $elif (_uf_eq(&n, ".git/info/exclude")) { kind <- 3; dir <- []; }
+        $if (kind != 0) {
+            $var: DcGiFile f <- DcGiFile { dir: [], kind: 0, rules: [] };
+            dependency_check_gi_parse(&dir, kind, &sources[i], &mut f);
+            files.push(f);
+        }
+        i <- i + 1;
+    }
+    $ret git;
+}
+# 0 no rule matched, 1 ignored, 2 re-included; rel is the path below the directory of the file
+$fn: _gi_decide(f: &DcGiFile, rel: &$list[$list[uint8]], is_dir: bool) -> uint64 {
+    $var: uint64 r <- f.rules.len() as uint64;
+    $while (r > 0) {
+        r <- r - 1;
+        $if ((!f.rules[r].dir_only || is_dir) && _gi_path(&f.rules[r].comps, 0, rel, 0)) { $ret f.rules[r].neg ? 2 : 1; }
+    }
+    $ret 0;
+}
+$fn: _gi_dir_is(f: &DcGiFile, comps: &$list[$list[uint8]], d: uint64) -> bool {
+    $var: $list[$list[uint8]] fd <- _gi_split(&f.dir, '/');
+    $if (fd.len() as uint64 != d) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < d) { $if (!_uf_same(&fd[i], &(*comps)[i])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# is the project file (posix path) skipped by the ignore files
+$fn: dependency_check_gi_ignored(files: &$list[DcGiFile], path: &$list[uint8]) -> bool {
+    $if (files.len() == 0) { $ret false; }
+    $var: $list[$list[uint8]] comps <- _gi_split(path, '/');
+    $var: uint64 j <- 1;
+    $while (j <= comps.len() as uint64) {
+        $var: bool is_dir <- j < comps.len() as uint64;
+        $var: uint64 decision <- 0;
+        $var: uint8 kind <- 1;
+        $while (kind <= 3 && decision == 0) {
+            $var: uint64 d <- j;
+            $while (d > 0 && decision == 0) {
+                d <- d - 1;
+                $var: uint64 fi <- 0;
+                $while (fi < files.len() as uint64 && decision == 0) {
+                    $if ((*files)[fi].kind == kind && _gi_dir_is(&(*files)[fi], &comps, d)) {
+                        $var: $list[$list[uint8]] rel <- [];
+                        $var: uint64 q <- d;
+                        $while (q < j) { rel.push(comps[q]); q <- q + 1; }
+                        decision <- _gi_decide(&(*files)[fi], &rel, is_dir);
+                    }
+                    fi <- fi + 1;
+                }
+            }
+            kind <- kind + 1;
+        }
+        $if (decision == 1) { $ret true; }
+        j <- j + 1;
+    }
+    $ret false;
+}

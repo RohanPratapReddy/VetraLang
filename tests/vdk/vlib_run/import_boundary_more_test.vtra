@@ -1,0 +1,64 @@
+$lang: 6;
+# import_boundary: protected, private_modules, acyclic_siblings, exhaustive layers with ":" siblings, unmatched-import warnings, external packages; expected texts are those of import-linter on the same packages.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/code_quality/import_boundary/api;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$fn: w(s: str) -> $list[uint8] { $var: $list[uint8] t <- []; $var: uint64 i <- 0; $while (i < s.len) { t.push(s[i]); i <- i + 1; } $ret t; }
+$fn: eq(a: &$list[uint8], b: &$list[uint8]) -> bool { $if (a.len() != b.len()) { $ret false; } $var: uint64 i <- 0; $while (i < a.len() as uint64) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; } $ret true; }
+$fn: main() -> int64 {
+    $var: uint64 bad <- 0;
+    {
+        $var: $list[$list[uint8]] names <- []; $var: $list[$list[uint8]] srcs <- [];
+        names.push(w("pkg/__init__.py")); srcs.push(w(""));
+        names.push(w("pkg/a/__init__.py")); srcs.push(w(""));
+        names.push(w("pkg/a/x.py")); srcs.push(w("from pkg.b import y\n"));
+        names.push(w("pkg/d/__init__.py")); srcs.push(w(""));
+        names.push(w("pkg/d/w.py")); srcs.push(w("from pkg.d import w\n"));
+        names.push(w("pkg/d/_p/__init__.py")); srcs.push(w(""));
+        names.push(w("pkg/d/_p/q.py")); srcs.push(w("x=1\n"));
+        names.push(w("pkg/c/__init__.py")); srcs.push(w(""));
+        names.push(w("pkg/c/z.py")); srcs.push(w("from pkg.d._p import q\n"));
+        names.push(w("pkg/b/__init__.py")); srcs.push(w(""));
+        names.push(w("pkg/b/y.py")); srcs.push(w("from pkg.a import x\n"));
+        $var: $list[uint8] out <- []; $var: $list[uint8] errs <- []; $var: uint64 ex <- 9;
+        $var: $list[uint8] cfg <- w("[importlinter]\nroot_package = pkg\n[importlinter:contract:1]\nname = W\ntype = forbidden\nsource_modules = pkg.c\nforbidden_modules = pkg.b\nignored_imports = pkg.zz.* -> pkg.yy\nunmatched_ignored_imports_alerting = warn\n[importlinter:contract:2]\nname = L\ntype = layers\ncontainers = pkg\nlayers =\n    a : b\n    c\nexhaustive = True\n[importlinter:contract:3]\nname = P\ntype = protected\nprotected_modules = pkg.d._p\nallowed_importers = pkg.d\n[importlinter:contract:4]\nname = PM\ntype = private_modules\n[importlinter:contract:5]\nname = AC\ntype = acyclic_siblings\nancestors = pkg\n[importlinter:contract:6]\nname = Nx\ntype = layers\nlayers =\n    pkg.a\n    (pkg.nope)\n    pkg.b\n");
+        import_boundary_main(&names, &srcs, &cfg, &mut out, &mut errs, &mut ex);
+        $var: $list[uint8] want <- w("---------\nContracts\n---------\n\nAnalyzed 11 files, 4 dependencies.\n----------------------------------\n\nW KEPT (1 warning)\nL BROKEN\nP BROKEN\nPM BROKEN\nAC BROKEN\nNx BROKEN\n\nContracts: 1 kept, 5 broken.\n\n--------\nWarnings\n--------\n\nW\n-\n\n- No matches for ignored import pkg.zz.* -> pkg.yy.\n\n\n----------------\nBroken contracts\n----------------\n\nL\n-\n\nThe following modules are not listed as layers:\n\n- pkg.d\n\n(Since this contract is marked as 'exhaustive', every child of every container \nmust be declared as a layer.)\n\nP\n-\n\nIllegal imports of protected package pkg.d._p:\n\n- pkg.c.z -> pkg.d._p.q (l.1)\n\n\nPM\n--\n\nPrivate modules may only be imported from within their parent package:\n\n- pkg.c.z -> pkg.d._p.q (l.1)\n\nAC\n--\n\nNo cycles are allowed in pkg.\nIt could be made acyclic by removing 1 dependency:\n\n- .b -> .a (1 import)\n\nNx\n--\n\npkg.b is not allowed to import pkg.a:\n\n- pkg.b.y -> pkg.a.x (l.1)\n\n\n");
+        $if (!eq(&out, &want) || ex != 1) { say("e2: differs\n"); bad <- bad + 1; }
+    }
+    {
+        $var: $list[$list[uint8]] names <- []; $var: $list[$list[uint8]] srcs <- [];
+        names.push(w("pkg/__init__.py")); srcs.push(w(""));
+        names.push(w("pkg/a/__init__.py")); srcs.push(w(""));
+        names.push(w("pkg/a/x.py")); srcs.push(w("import os\nimport sqlalchemy.orm\nfrom requests import get\nfrom pkg.b import y\n"));
+        names.push(w("pkg/b/__init__.py")); srcs.push(w(""));
+        names.push(w("pkg/b/y.py")); srcs.push(w("import sqlalchemy\nfrom typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import numpy.linalg\n"));
+        $var: $list[uint8] out <- []; $var: $list[uint8] errs <- []; $var: uint64 ex <- 9;
+        $var: $list[uint8] cfg <- w("[importlinter]\nroot_package = pkg\ninclude_external_packages = True\n\n[importlinter:contract:1]\nname = F\ntype = forbidden\nsource_modules =\n    pkg.a\nforbidden_modules =\n    sqlalchemy\n    requests\n    os\n    numpy\n");
+        import_boundary_main(&names, &srcs, &cfg, &mut out, &mut errs, &mut ex);
+        $var: $list[uint8] want <- w("---------\nContracts\n---------\n\nAnalyzed 10 files, 7 dependencies.\n----------------------------------\n\nF BROKEN\n\nContracts: 0 kept, 1 broken.\n\n\n----------------\nBroken contracts\n----------------\n\nF\n-\n\npkg.a is not allowed to import numpy:\n\n-   pkg.a.x -> pkg.b.y (l.4)\n    pkg.b.y -> numpy (l.4)\n\n\npkg.a is not allowed to import os:\n\n-   pkg.a.x -> os (l.1)\n\n\npkg.a is not allowed to import requests:\n\n-   pkg.a.x -> requests (l.3)\n\n\npkg.a is not allowed to import sqlalchemy:\n\n-   pkg.a.x -> pkg.b.y (l.4)\n    pkg.b.y -> sqlalchemy (l.1)\n\n-   pkg.a.x -> sqlalchemy (l.2)\n\n\n");
+        $if (!eq(&out, &want) || ex != 1) { say("ex: differs\n"); bad <- bad + 1; }
+    }
+    {
+        # a custom contract type is left to the caller
+        $var: $list[$list[uint8]] names <- []; $var: $list[$list[uint8]] srcs <- [];
+        names.push(w("pkg/__init__.py")); srcs.push(w(""));
+        names.push(w("pkg/a.py")); srcs.push(w("import pkg.b\n"));
+        names.push(w("pkg/b.py")); srcs.push(w(""));
+        $var: $list[uint8] cfgt <- w("[importlinter]\nroot_package = pkg\n\n[importlinter:contract:1]\nname = Mine\ntype = my_type\nlimit = 3\n");
+        $var: IbConfig cfg <- IbConfig { roots: [], contracts: [], ext: false, no_tc: false };
+        $if (import_boundary_parse_config(&cfgt, &mut cfg) != 0) { say("custom: parse\n"); bad <- bad + 1; }
+        $var: IbGraph g <- IbGraph { mods: [], esrc: [], edst: [], elines: [], adj: [], files: 0, ext: [] };
+        import_boundary_build_graph(&names, &srcs, &cfg.roots, false, false, &mut g);
+        $var: IbReport rep <- IbReport { files: 0, deps: 0, results: [], custom: [] };
+        $var: $list[uint8] err <- [];
+        import_boundary_check(&g, &cfg, &mut rep, &mut err);
+        $if (rep.custom.len() != 1 || !eq(&cfg.contracts[0].tname, &w("my_type")) || !eq(&cfg.contracts[0].ovals[0], &w("3"))) { say("custom: hook\n"); bad <- bad + 1; }
+        import_boundary_set_custom(&mut rep, 0, false, &w("too many\n\n"));
+        $var: $list[uint8] out <- [];
+        import_boundary_render(&g, &cfg, &rep, &mut out);
+        $var: $list[uint8] want <- w("---------\nContracts\n---------\n\nAnalyzed 3 files, 1 dependencies.\n---------------------------------\n\nMine BROKEN\n\nContracts: 0 kept, 1 broken.\n\n\n----------------\nBroken contracts\n----------------\n\nMine\n----\n\ntoo many\n\n");
+        $if (!eq(&out, &want)) { say("custom: render\n"); bad <- bad + 1; }
+    }
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}

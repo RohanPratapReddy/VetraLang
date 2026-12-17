@@ -7,8 +7,13 @@ $lang: 6;
 #   Manifests: [tool.poetry] (dependencies, dev-dependencies, group.*.dependencies), [tool.uv] dev-dependencies, [tool.pdm.dev-dependencies], [project] (dependencies,
 #   optional-dependencies, [dependency-groups]) and requirements files (requirements.txt, dev-requirements.txt, requirements-dev.txt, requirements.in). Options of
 #   deptry: --config -i -pri -e -ee -rf -rfd -kf -o -pmnm -oddg/-ddg -nddg --experimental-namespace-package --no-ansi --enforce-posix-paths, and the same keys in [tool.deptry].
-#   Not covered: notebooks (.ipynb are not scanned), .gitignore based file skipping, setuptools `dynamic` dependency files, --github-output. The standard library is that of
-#   CPython 3.14. Import extraction uses syntax_tree (absolute imports only, in every scope; dynamic imports are not looked for, as in deptry).
+#   Notebooks: .ipynb files are read (code cells of nbformat 4, IPython `%`/`!` lines in column 0; --ignore-notebooks/-nb or ignore_notebooks skips them). A notebook that is not valid
+#   JSON or Python is skipped with a warning, as deptry does, but the messages are this library's own words, not those of the JSON/Python parsers of deptry.
+#   Skipped files: .ignore, .gitignore (only when the project has a .git entry among its files) and .git/info/exclude are applied like the `ignore` crate (see gitignore.vtra); the user's
+#   global git ignore file and ignore files above the project folder are not visible to a caller that names only project files.
+#   setuptools: with build-backend setuptools.build_meta and `dynamic = ["dependencies"]` / `["optional-dependencies"]` the requirements files of [tool.setuptools.dynamic] are read.
+#   Standard library: CPython 3.14's list unless the caller gives its own with dependency_check_env_stdlib(env, "a,b,c"). --github-output is not implemented.
+#   Import extraction uses syntax_tree (absolute imports only, in every scope; dynamic imports are not looked for, as in deptry).
 $import: ../../source_parsing/syntax_tree/py_ast;
 $import: ../../source_parsing/syntax_tree/py_kinds;
 $import: ../../source_parsing/syntax_tree/api;
@@ -17,23 +22,30 @@ $import: ./errors;
 $import: ./stdlib;
 $import: ./regex;
 $import: ./toml;
+$import: ./gitignore;
+$import: ./notebook;
 
 $struct: DcDist { $list[uint8] name; $list[$list[uint8]] top_levels; bool has_top; $list[uint8] record; }
-$struct: DcEnv { $list[DcDist] dists; $list[$list[uint8]] importable; }
+$struct: DcEnv { $list[DcDist] dists; $list[$list[uint8]] importable; $list[$list[uint8]] std; bool has_std; }
 $struct: DcDep { $list[uint8] name; $list[uint8] file; $list[$list[uint8]] top_levels; }
 $struct: DcOpts {
     $list[$list[uint8]] roots; $list[uint8] config; bool no_ansi; $list[$list[uint8]] ignore; $list[$list[uint8]] pri_code; $list[$list[$list[uint8]]] pri_names;
     $list[$list[uint8]] exclude; $list[$list[uint8]] extend_exclude; $list[$list[uint8]] rf; bool rf_default; $list[$list[uint8]] rfd; $list[$list[uint8]] kf;
     $list[uint8] json_output; $list[$list[uint8]] pm_key; $list[$list[$list[uint8]]] pm_val; $list[$list[uint8]] dev_groups; $list[$list[uint8]] non_dev_groups;
-    bool ns; bool posix; bool exclude_set;
+    bool ns; bool posix; bool exclude_set; bool no_nb;
 }
 $struct: DcModule { $list[uint8] name; bool stdlib; bool local; bool has_package; $list[uint8] package; $list[$list[uint8]] top; $list[$list[uint8]] dev_top; bool prov; bool prov_dev; }
 $struct: DcLoc { $list[uint8] file; uint64 line; uint64 col; $list[$list[uint8]] ignored; }
 $struct: DcViolation { uint64 code; $list[uint8] name; DcLoc loc; bool has_pos; }
-$struct: DcRun { $list[DcDep] deps; $list[DcDep] dev; $list[DcModule] mods; $list[$list[DcLoc]] locs; $list[DcViolation] found; $list[uint8] warns; }
+$struct: DcRun { $list[DcDep] deps; $list[DcDep] dev; $list[DcModule] mods; $list[$list[DcLoc]] locs; $list[DcViolation] found; $list[uint8] warns; $list[$list[uint8]] std; bool has_std; }
 
 # ---------------------------------------------------------------- environment
-$fn: dependency_check_env_new() -> DcEnv { $ret DcEnv { dists: [], importable: [] }; }
+$fn: dependency_check_env_new() -> DcEnv { $ret DcEnv { dists: [], importable: [], std: [], has_std: false }; }
+# the standard library names of the interpreter the project targets, as `a,b,c`; without this the list of CPython 3.14 is used
+$fn: dependency_check_env_stdlib(env: &mut DcEnv, csv: &$list[uint8]) -> void {
+    env.std <- _dc_split(csv, ',');
+    env.has_std <- true;
+}
 # one installed distribution: its Name, the top_level.txt lines as `a,b` (has_top false when the file is absent) and the RECORD text ("" when absent); the top level modules are importable
 $fn: dependency_check_env_dist(env: &mut DcEnv, name: &$list[uint8], top_csv: &$list[uint8], has_top: bool, record: &$list[uint8]) -> void {
     $var: $list[$list[uint8]] tops <- [];
@@ -276,6 +288,17 @@ $fn: _dc_requirements(env: &DcEnv, file: &$list[uint8], text: &$list[uint8], pm:
     }
 }
 # ---------------------------------------------------------------- manifests
+# the dependencies of requirements files named by a setuptools `file =` entry; false when one of them is not among the project files
+$fn: _dc_req_files(env: &DcEnv, names: &$list[$list[uint8]], sources: &$list[$list[uint8]], files: &$list[$list[uint8]], o: &DcOpts, run: &mut DcRun, out: &mut $list[DcDep]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < files.len() as uint64) {
+        $var: uint64 fi <- _dc_file_index(names, &(*files)[i]);
+        $if (fi == PY_NIL) { _uf_cat(&mut run.warns, "No such file: "); _uf_catl(&mut run.warns, &(*files)[i]); _uf_cat(&mut run.warns, "\n"); $ret false; }
+        _dc_requirements(env, &(*files)[i], &(*sources)[fi], o, run, out);
+        i <- i + 1;
+    }
+    $ret true;
+}
 $fn: _dc_gp(d: &DcToml, t: uint64, path: str) -> uint64 {
     $var: uint64 cur <- t;
     $var: $list[uint8] k <- [];
@@ -353,15 +376,31 @@ $fn: _dc_manifest(env: &DcEnv, names: &$list[$list[uint8]], sources: &$list[$lis
     }
     $var: $list[uint8] cfg <- o.config;
     $var: $list[DcDep] base <- [];
-    _dc_pep508_list(env, &_dc_strs(d, _dc_gp(d, 0, "project.dependencies")), &cfg, o, run, &mut base);
+    $var: bool setup <- false;
+    $var: uint64 bb <- _dc_gp(d, 0, "build-system.build-backend");
+    $if (bb != DCT_NONE && d.kind[bb] == DCT_STR) { setup <- _uf_eq(&d.text[bb], "setuptools.build_meta"); }
+    $var: $list[$list[uint8]] dyn <- _dc_strs(d, _dc_gp(d, 0, "project.dynamic"));
+    $if (setup && _dc_has(&dyn, &_uf_lit("dependencies"))) {
+        $var: $list[$list[uint8]] fl <- _dc_strs(d, _dc_gp(d, 0, "tool.setuptools.dynamic.dependencies.file"));
+        $if (!_dc_req_files(env, names, sources, &fl, o, run, &mut base)) { $ret ERR_DEPENDENCY_CHECK_IO_ERROR; }
+    } $else { _dc_pep508_list(env, &_dc_strs(d, _dc_gp(d, 0, "project.dependencies")), &cfg, o, run, &mut base); }
     $var: $list[DcDep] reg_opt <- [];
     $var: $list[DcDep] dev <- [];
-    $var: uint64 oc <- _dc_gp(d, 0, "project.optional-dependencies");
+    $var: bool dyn_opt <- setup && _dc_has(&dyn, &_uf_lit("optional-dependencies"));
+    $var: uint64 oc <- dyn_opt ? _dc_gp(d, 0, "tool.setuptools.dynamic.optional-dependencies") : _dc_gp(d, 0, "project.optional-dependencies");
     $if (oc != DCT_NONE && d.kind[oc] == DCT_TABLE) {
         $var: uint64 g <- 0;
         $while (g < d.keys[oc].len() as uint64) {
-            $if (_dc_has(&o.dev_groups, &d.keys[oc][g])) { _dc_pep508_list(env, &_dc_strs(d, d.kids[oc][g]), &cfg, o, run, &mut dev); }
-            $else { _dc_pep508_list(env, &_dc_strs(d, d.kids[oc][g]), &cfg, o, run, &mut reg_opt); }
+            $var: $list[DcDep] into <- [];
+            $if (dyn_opt) {
+                $var: $list[$list[uint8]] gf <- _dc_strs(d, dependency_check_toml_get(d, d.kids[oc][g], &_uf_lit("file")));
+                $if (!_dc_req_files(env, names, sources, &gf, o, run, &mut into)) { $ret ERR_DEPENDENCY_CHECK_IO_ERROR; }
+            } $else { _dc_pep508_list(env, &_dc_strs(d, d.kids[oc][g]), &cfg, o, run, &mut into); }
+            $var: uint64 ii <- 0;
+            $while (ii < into.len() as uint64) {
+                $if (_dc_has(&o.dev_groups, &d.keys[oc][g])) { dev.push(into[ii]); } $else { reg_opt.push(into[ii]); }
+                ii <- ii + 1;
+            }
             g <- g + 1;
         }
     }
@@ -515,7 +554,9 @@ $fn: _dc_scan_source(file: &$list[uint8], src: &$list[uint8], ents_name: &mut $l
     $if (syntax_tree_parse(src, 0, &mut a) != 0 || !a.ok) {
         _uf_cat(&mut run.warns, "Warning: Skipping processing of ");
         _uf_catl(&mut run.warns, file);
-        _uf_cat(&mut run.warns, " because of a syntax error.\n");
+        _uf_cat(&mut run.warns, " because of the following error: \"SyntaxError: ");
+        $if (a.error.len() > 0) { _uf_catl(&mut run.warns, &a.error); } $else { _uf_cat(&mut run.warns, "invalid syntax"); }
+        _uf_cat(&mut run.warns, "\".\n");
         $ret;
     }
     $var: uint64 n <- 0;
@@ -592,9 +633,13 @@ $fn: _dc_tops_of(deps: &$list[DcDep], m: &$list[uint8]) -> $list[$list[uint8]] {
     $while (i < deps.len() as uint64) { $if (_dc_has(&(*deps)[i].top_levels, m)) { o.push(_uf_copy(&(*deps)[i].name)); } i <- i + 1; }
     $ret o;
 }
+$fn: _dc_std(run: &DcRun, m: &$list[uint8]) -> bool {
+    $if (run.has_std) { $ret _dc_has(&run.std, m); }
+    $ret dependency_check_is_stdlib(m);
+}
 $fn: _dc_module(env: &DcEnv, m: &$list[uint8], locals: &$list[$list[uint8]], run: &DcRun) -> DcModule {
     $var: DcModule r <- DcModule { name: _uf_copy(m), stdlib: false, local: false, has_package: false, package: [], top: [], dev_top: [], prov: false, prov_dev: false };
-    $if (dependency_check_is_stdlib(m)) { r.stdlib <- true; $ret r; }
+    $if (_dc_std(run, m)) { r.stdlib <- true; $ret r; }
     $if (_dc_has(locals, m)) { r.local <- true; $ret r; }
     $var: uint64 di <- _dc_find_dist(env, m);
     $if (di != PY_NIL) { r.has_package <- true; r.package <- _uf_copy(&env.dists[di].name); }
@@ -687,7 +732,7 @@ $fn: _dc_rules(o: &DcOpts, run: &mut DcRun) -> void {
         $var: $list[$list[uint8]] ig5 <- _dc_ignored_for(o, 5);
         $var: uint64 d5 <- 0;
         $while (d5 < run.deps.len() as uint64) {
-            $if (dependency_check_is_stdlib(&run.deps[d5].name) && !_dc_has(&ig5, &run.deps[d5].name)) { _dc_add_v(run, 5, &run.deps[d5].name, &DcLoc { file: _uf_copy(&run.deps[d5].file), line: 0, col: 0, ignored: [] }, false); }
+            $if (_dc_std(run, &run.deps[d5].name) && !_dc_has(&ig5, &run.deps[d5].name)) { _dc_add_v(run, 5, &run.deps[d5].name, &DcLoc { file: _uf_copy(&run.deps[d5].file), line: 0, col: 0, ignored: [] }, false); }
             d5 <- d5 + 1;
         }
     }
@@ -891,7 +936,7 @@ $fn: _dc_set_pri(o: &mut DcOpts, text: &$list[uint8]) -> bool {
 }
 $fn: dependency_check_opts_new() -> DcOpts {
     $ret DcOpts { roots: [], config: _uf_lit("pyproject.toml"), no_ansi: false, ignore: [], pri_code: [], pri_names: [], exclude: [], extend_exclude: [], rf: [_uf_lit("requirements.txt")], rf_default: true,
-        rfd: [_uf_lit("dev-requirements.txt"), _uf_lit("requirements-dev.txt")], kf: [], json_output: [], pm_key: [], pm_val: [], dev_groups: [], non_dev_groups: [], ns: false, posix: false, exclude_set: false };
+        rfd: [_uf_lit("dev-requirements.txt"), _uf_lit("requirements-dev.txt")], kf: [], json_output: [], pm_key: [], pm_val: [], dev_groups: [], non_dev_groups: [], ns: false, posix: false, exclude_set: false, no_nb: false };
 }
 # [tool.deptry] keys over the defaults
 $fn: _dc_from_toml(d: &DcToml, o: &mut DcOpts) -> int64 {
@@ -913,7 +958,8 @@ $fn: _dc_from_toml(d: &DcToml, o: &mut DcOpts) -> int64 {
         $elif (_uf_eq(&k, "no_ansi")) { o.no_ansi <- _uf_eq(&d.text[v], "true"); }
         $elif (_uf_eq(&k, "experimental_namespace_package")) { o.ns <- _uf_eq(&d.text[v], "true"); }
         $elif (_uf_eq(&k, "enforce_posix_paths")) { o.posix <- _uf_eq(&d.text[v], "true"); }
-        $elif (_uf_eq(&k, "ignore_notebooks") || _uf_eq(&k, "verbose") || _uf_eq(&k, "github_output") || _uf_eq(&k, "github_warning_errors")) { }
+        $elif (_uf_eq(&k, "ignore_notebooks")) { o.no_nb <- _uf_eq(&d.text[v], "true"); }
+        $elif (_uf_eq(&k, "verbose") || _uf_eq(&k, "github_output") || _uf_eq(&k, "github_warning_errors")) { }
         $elif (_uf_eq(&k, "per_rule_ignores") && d.kind[v] == DCT_TABLE) {
             $var: uint64 q <- 0;
             $while (q < d.keys[v].len() as uint64) { o.pri_code.push(_uf_copy(&d.keys[v][q])); o.pri_names.push(_dc_strs(d, d.kids[v][q])); q <- q + 1; }
@@ -942,7 +988,8 @@ $fn: dependency_check_parse_args(argv: &$list[$list[uint8]], o: &mut DcOpts, cli
         }
         $if (a.len() > 0 && a[0] == '-') {
             $if (_uf_eq(&key, "--no-ansi")) { o.no_ansi <- true; }
-            $elif (_uf_eq(&key, "--ignore-notebooks") || _uf_eq(&key, "-nb") || _uf_eq(&key, "--verbose") || _uf_eq(&key, "-v") || _uf_eq(&key, "--github-output") || _uf_eq(&key, "-go")) { }
+            $elif (_uf_eq(&key, "--ignore-notebooks") || _uf_eq(&key, "-nb")) { o.no_nb <- true; }
+            $elif (_uf_eq(&key, "--verbose") || _uf_eq(&key, "-v") || _uf_eq(&key, "--github-output") || _uf_eq(&key, "-go")) { }
             $elif (_uf_eq(&key, "--experimental-namespace-package")) { o.ns <- true; }
             $elif (_uf_eq(&key, "--enforce-posix-paths")) { o.posix <- true; }
             $else {
@@ -993,8 +1040,8 @@ $fn: dependency_check_main(argv: &$list[$list[uint8]], names: &$list[$list[uint8
     $if (cee.len() > 0) { o.extend_exclude <- cee; }
     $if (ckf.len() > 0) { o.kf <- ckf; }
     $if (crf.len() > 0) { o.rf <- crf; o.rf_default <- false; }
-    $if (o.roots.len() == 0) { $ret ERR_DEPENDENCY_CHECK_BAD_RULE; }
-    $var: DcRun run <- DcRun { deps: [], dev: [], mods: [], locs: [], found: [], warns: [] };
+    $if (o.roots.len() == 0) { o.roots.push(_uf_lit(".")); }
+    $var: DcRun run <- DcRun { deps: [], dev: [], mods: [], locs: [], found: [], warns: [], std: env.std, has_std: env.has_std };
     $var: int64 ms <- _dc_manifest(env, names, sources, &o, &d, have, &mut run);
     $if (ms != 0) { _uf_cat(warns, "No file called 'pyproject.toml' with a [tool.poetry.dependencies], [tool.pdm] or [project] section or requirements files found. Exiting.\n"); $ret ms; }
     # files to scan
@@ -1013,14 +1060,29 @@ $fn: dependency_check_main(argv: &$list[$list[uint8]], names: &$list[$list[uint8
     $var: $list[$list[uint8]] ents_name <- [];
     $var: $list[DcLoc] ents_loc <- [];
     $var: uint64 nfiles <- 0;
+    $var: $list[DcGiFile] gis <- [];
+    dependency_check_gi_load(names, sources, &mut gis);
     i <- 0;
     $while (i < names.len() as uint64) {
         $var: bool under <- false;
         $var: uint64 r2 <- 0;
         $while (r2 < o.roots.len() as uint64) { $if (_dc_posix_prefix(&(*names)[i], &o.roots[r2])) { under <- true; } r2 <- r2 + 1; }
-        $if (under && _uf_ends(&(*names)[i], ".py") && !_dc_excluded(&(*names)[i], &res)) {
+        $var: bool is_py <- _uf_ends(&(*names)[i], ".py");
+        $var: bool is_nb <- !o.no_nb && _uf_ends(&(*names)[i], ".ipynb");
+        $if (under && (is_py || is_nb) && !_dc_excluded(&(*names)[i], &res) && !dependency_check_gi_ignored(&gis, &(*names)[i])) {
             nfiles <- nfiles + 1;
-            _dc_scan_source(&(*names)[i], &sources[i], &mut ents_name, &mut ents_loc, &mut run);
+            $if (is_nb) {
+                $var: $list[uint8] nsrc <- [];
+                $var: $list[uint8] nerr <- [];
+                $if (dependency_check_ipynb_source(&sources[i], &mut nsrc, &mut nerr)) { _dc_scan_source(&(*names)[i], &nsrc, &mut ents_name, &mut ents_loc, &mut run); }
+                $else {
+                    _uf_cat(&mut run.warns, "Warning: Skipping processing of ");
+                    _uf_catl(&mut run.warns, &(*names)[i]);
+                    _uf_cat(&mut run.warns, " because of the following error: \"SyntaxError: ");
+                    _uf_catl(&mut run.warns, &nerr);
+                    _uf_cat(&mut run.warns, "\".\n");
+                }
+            } $else { _dc_scan_source(&(*names)[i], &sources[i], &mut ents_name, &mut ents_loc, &mut run); }
         }
         i <- i + 1;
     }

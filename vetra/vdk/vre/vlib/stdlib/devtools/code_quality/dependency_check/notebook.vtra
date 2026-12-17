@@ -1,0 +1,265 @@
+$lang: 6;
+# dependency_check_notebook.vtra : the Python of a Jupyter notebook, as deptry reads it: the code cells (nbformat 4 "cells") joined in order, each cell ending in a newline;
+#   markdown and raw cells, cells whose source is one string (not a list of lines) and cells without a source add nothing. Lines of IPython escape commands (`%magic`, `%%cell`,
+#   `!shell` in column 0) are replaced by `pass` so line numbers stay those of the joined cells; indented ones stay and make the file a syntax error, as with deptry.
+#   dependency_check_ipynb_source(text, &src, &err) -> bool (false with a message in err when the file is not valid JSON of a notebook)
+$import: ../unused_find/scan;
+
+$struct: NbJ { $list[uint8] t; uint64 p; $list[uint8] err; }
+
+$fn: _nb_ws(j: &mut NbJ) -> void {
+    $while (j.p < j.t.len() as uint64 && (j.t[j.p] == 32 || j.t[j.p] == 9 || j.t[j.p] == 10 || j.t[j.p] == 13)) { j.p <- j.p + 1; }
+}
+$fn: _nb_fail(j: &mut NbJ, m: str) -> bool {
+    $if (j.err.len() == 0) { _uf_cat(&mut j.err, m); }
+    $ret false;
+}
+$fn: _nb_hex(c: uint8) -> uint64 {
+    $if (c >= 48 && c <= 57) { $ret (c - 48) as uint64; }
+    $if (c >= 97 && c <= 102) { $ret (c - 87) as uint64; }
+    $if (c >= 65 && c <= 70) { $ret (c - 55) as uint64; }
+    $ret 99;
+}
+$fn: _nb_utf8(o: &mut $list[uint8], cp: uint64) -> void {
+    $if (cp < 128) { o.push(cp as uint8); }
+    $elif (cp < 2048) { o.push((192 + cp // 64) as uint8); o.push((128 + cp % 64) as uint8); }
+    $elif (cp < 65536) { o.push((224 + cp // 4096) as uint8); o.push((128 + (cp // 64) % 64) as uint8); o.push((128 + cp % 64) as uint8); }
+    $else { o.push((240 + cp // 262144) as uint8); o.push((128 + (cp // 4096) % 64) as uint8); o.push((128 + (cp // 64) % 64) as uint8); o.push((128 + cp % 64) as uint8); }
+}
+$fn: _nb_u4(j: &mut NbJ, v: &mut uint64) -> bool {
+    $if (j.p + 4 > j.t.len() as uint64) { $ret _nb_fail(j, "unterminated unicode escape"); }
+    $var: uint64 r <- 0;
+    $var: uint64 k <- 0;
+    $while (k < 4) {
+        $var: uint64 h <- _nb_hex(j.t[j.p + k]);
+        $if (h == 99) { $ret _nb_fail(j, "invalid unicode escape"); }
+        r <- r * 16 + h;
+        k <- k + 1;
+    }
+    j.p <- j.p + 4;
+    *v <- r;
+    $ret true;
+}
+# a string literal at j.p, decoded to UTF-8
+$fn: _nb_string(j: &mut NbJ, o: &mut $list[uint8]) -> bool {
+    $if (j.p >= j.t.len() as uint64 || j.t[j.p] != '"') { $ret _nb_fail(j, "expected a string"); }
+    j.p <- j.p + 1;
+    $while (j.p < j.t.len() as uint64) {
+        $var: uint8 c <- j.t[j.p];
+        j.p <- j.p + 1;
+        $if (c == '"') { $ret true; }
+        $if (c == 92) {
+            $if (j.p >= j.t.len() as uint64) { $ret _nb_fail(j, "unterminated string"); }
+            $var: uint8 e <- j.t[j.p];
+            j.p <- j.p + 1;
+            $if (e == 'n') { o.push(10); } $elif (e == 't') { o.push(9); } $elif (e == 'r') { o.push(13); } $elif (e == 'b') { o.push(8); } $elif (e == 'f') { o.push(12); }
+            $elif (e == '"' || e == 92 || e == '/') { o.push(e); }
+            $elif (e == 'u') {
+                $var: uint64 cp <- 0;
+                $if (!_nb_u4(j, &mut cp)) { $ret false; }
+                $if (cp >= 55296 && cp < 56320 && j.p + 1 < j.t.len() as uint64 && j.t[j.p] == 92 && j.t[j.p + 1] == 'u') {
+                    $var: uint64 save <- j.p;
+                    j.p <- j.p + 2;
+                    $var: uint64 lo <- 0;
+                    $if (_nb_u4(j, &mut lo) && lo >= 56320 && lo < 57344) { cp <- 65536 + (cp - 55296) * 1024 + (lo - 56320); }
+                    $else { j.p <- save; j.err <- []; cp <- 65533; }
+                } $elif (cp >= 55296 && cp < 57344) { cp <- 65533; }
+                _nb_utf8(o, cp);
+            }
+            $else { $ret _nb_fail(j, "invalid escape in string"); }
+        } $else {
+            $if (c < 32) { $ret _nb_fail(j, "control character in string"); }
+            o.push(c);
+        }
+    }
+    $ret _nb_fail(j, "unterminated string");
+}
+# skip any value at j.p
+$fn: _nb_skip(j: &mut NbJ, depth: uint64) -> bool {
+    _nb_ws(j);
+    $if (j.p >= j.t.len() as uint64) { $ret _nb_fail(j, "unexpected end of file"); }
+    $if (depth > 512) { $ret _nb_fail(j, "recursion limit exceeded"); }
+    $var: uint8 c <- j.t[j.p];
+    $if (c == '"') { $var: $list[uint8] junk <- []; $ret _nb_string(j, &mut junk); }
+    $if (c == '{') {
+        j.p <- j.p + 1;
+        _nb_ws(j);
+        $if (j.p < j.t.len() as uint64 && j.t[j.p] == '}') { j.p <- j.p + 1; $ret true; }
+        $while (true) {
+            _nb_ws(j);
+            $var: $list[uint8] k <- [];
+            $if (!_nb_string(j, &mut k)) { $ret _nb_fail(j, "key must be a string"); }
+            _nb_ws(j);
+            $if (j.p >= j.t.len() as uint64 || j.t[j.p] != ':') { $ret _nb_fail(j, "expected ':'"); }
+            j.p <- j.p + 1;
+            $if (!_nb_skip(j, depth + 1)) { $ret false; }
+            _nb_ws(j);
+            $if (j.p < j.t.len() as uint64 && j.t[j.p] == ',') { j.p <- j.p + 1; $continue; }
+            $if (j.p < j.t.len() as uint64 && j.t[j.p] == '}') { j.p <- j.p + 1; $ret true; }
+            $ret _nb_fail(j, "expected ',' or '}'");
+        }
+    }
+    $if (c == '[') {
+        j.p <- j.p + 1;
+        _nb_ws(j);
+        $if (j.p < j.t.len() as uint64 && j.t[j.p] == ']') { j.p <- j.p + 1; $ret true; }
+        $while (true) {
+            $if (!_nb_skip(j, depth + 1)) { $ret false; }
+            _nb_ws(j);
+            $if (j.p < j.t.len() as uint64 && j.t[j.p] == ',') { j.p <- j.p + 1; $continue; }
+            $if (j.p < j.t.len() as uint64 && j.t[j.p] == ']') { j.p <- j.p + 1; $ret true; }
+            $ret _nb_fail(j, "expected ',' or ']'");
+        }
+    }
+    # number or literal
+    $var: uint64 s <- j.p;
+    $while (j.p < j.t.len() as uint64 && ((j.t[j.p] >= 48 && j.t[j.p] <= 57) || (j.t[j.p] >= 97 && j.t[j.p] <= 122) || (j.t[j.p] >= 65 && j.t[j.p] <= 90) || j.t[j.p] == '-' || j.t[j.p] == '+' || j.t[j.p] == '.')) { j.p <- j.p + 1; }
+    $if (j.p == s) { $ret _nb_fail(j, "expected a value"); }
+    $ret true;
+}
+# one cell object at j.p: appends the code of a code cell to src
+$fn: _nb_cell(j: &mut NbJ, src: &mut $list[uint8]) -> bool {
+    _nb_ws(j);
+    $if (j.p >= j.t.len() as uint64 || j.t[j.p] != '{') { $ret _nb_skip(j, 1); }
+    j.p <- j.p + 1;
+    $var: bool code <- false;
+    $var: $list[uint8] text <- [];
+    $var: bool lines <- false;
+    _nb_ws(j);
+    $if (j.p < j.t.len() as uint64 && j.t[j.p] == '}') { j.p <- j.p + 1; $ret true; }
+    $while (true) {
+        _nb_ws(j);
+        $var: $list[uint8] k <- [];
+        $if (!_nb_string(j, &mut k)) { $ret _nb_fail(j, "key must be a string"); }
+        _nb_ws(j);
+        $if (j.p >= j.t.len() as uint64 || j.t[j.p] != ':') { $ret _nb_fail(j, "expected ':'"); }
+        j.p <- j.p + 1;
+        _nb_ws(j);
+        $if (_uf_eq(&k, "cell_type") && j.p < j.t.len() as uint64 && j.t[j.p] == '"') {
+            $var: $list[uint8] v <- [];
+            $if (!_nb_string(j, &mut v)) { $ret false; }
+            code <- _uf_eq(&v, "code");
+        } $elif (_uf_eq(&k, "source") && j.p < j.t.len() as uint64 && j.t[j.p] == '[') {
+            j.p <- j.p + 1;
+            lines <- true;
+            text <- [];
+            _nb_ws(j);
+            $if (j.p < j.t.len() as uint64 && j.t[j.p] == ']') { j.p <- j.p + 1; }
+            $else {
+                $while (true) {
+                    _nb_ws(j);
+                    $if (j.p < j.t.len() as uint64 && j.t[j.p] == '"') { $if (!_nb_string(j, &mut text)) { $ret false; } }
+                    $else { $if (!_nb_skip(j, 2)) { $ret false; } }
+                    _nb_ws(j);
+                    $if (j.p < j.t.len() as uint64 && j.t[j.p] == ',') { j.p <- j.p + 1; $continue; }
+                    $if (j.p < j.t.len() as uint64 && j.t[j.p] == ']') { j.p <- j.p + 1; $break; }
+                    $ret _nb_fail(j, "expected ',' or ']'");
+                }
+            }
+        } $else { $if (!_nb_skip(j, 1)) { $ret false; } }
+        _nb_ws(j);
+        $if (j.p < j.t.len() as uint64 && j.t[j.p] == ',') { j.p <- j.p + 1; $continue; }
+        $if (j.p < j.t.len() as uint64 && j.t[j.p] == '}') { j.p <- j.p + 1; $break; }
+        $ret _nb_fail(j, "expected ',' or '}'");
+    }
+    $if (code && lines && text.len() > 0) {
+        _uf_catl(src, &text);
+        $if (text[text.len() as uint64 - 1] != 10) { src.push(10); }
+    }
+    $ret true;
+}
+# replace IPython escape-command lines (only those starting in column 0, as ruff reads them) by `pass`; lines inside brackets, strings and continuations are left alone
+$fn: _nb_magic(src: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 depth <- 0;
+    $var: uint8 quote <- 0;
+    $var: bool triple <- false;
+    $var: bool cont <- false;
+    $while (i < src.len() as uint64) {
+        # at the start of a line
+        $var: uint64 e <- i;
+        $while (e < src.len() as uint64 && (*src)[e] != 10) { e <- e + 1; }
+        $var: uint64 b <- i;
+        $while (b < e && ((*src)[b] == 32 || (*src)[b] == 9)) { b <- b + 1; }
+        $var: bool esc <- quote == 0 && depth == 0 && !cont && b == i && b < e && ((*src)[b] == '%' || ((*src)[b] == '!' && !(b + 1 < e && (*src)[b + 1] == '=')));
+        $if (esc) {
+            $var: uint64 k <- i;
+            $while (k < b) { o.push((*src)[k]); k <- k + 1; }
+            o.push('p'); o.push('a'); o.push('s'); o.push('s');
+            $if (e > i && (*src)[e - 1] == 13) { o.push(13); }
+        } $else {
+            $var: uint64 k2 <- i;
+            $while (k2 < e) { o.push((*src)[k2]); k2 <- k2 + 1; }
+        }
+        # track brackets, strings and continuations over the line
+        cont <- false;
+        $var: uint64 q <- i;
+        $while (q < e) {
+            $var: uint8 c <- (*src)[q];
+            $if (quote != 0) {
+                $if (c == 92) { q <- q + 1; }
+                $elif (c == quote) {
+                    $if (triple) { $if (q + 2 < e + 0 && (*src)[q + 1] == quote && (*src)[q + 2] == quote) { quote <- 0; triple <- false; q <- q + 2; } }
+                    $else { quote <- 0; }
+                }
+            } $else {
+                $if (c == '#') { q <- e; }
+                $elif (c == '"' || c == 39) {
+                    $if (q + 2 < e && (*src)[q + 1] == c && (*src)[q + 2] == c) { quote <- c; triple <- true; q <- q + 2; }
+                    $else { quote <- c; triple <- false; }
+                }
+                $elif (c == '(' || c == '[' || c == '{') { depth <- depth + 1; }
+                $elif ((c == ')' || c == ']' || c == '}') && depth > 0) { depth <- depth - 1; }
+            }
+            q <- q + 1;
+        }
+        $if (quote != 0 && !triple) { quote <- 0; }
+        $var: uint64 le <- e;
+        $if (le > i && (*src)[le - 1] == 13) { le <- le - 1; }
+        $if (quote == 0 && le > i && (*src)[le - 1] == 92) { cont <- true; }
+        $if (e < src.len() as uint64) { o.push(10); }
+        i <- e + 1;
+    }
+    $ret o;
+}
+$fn: dependency_check_ipynb_source(text: &$list[uint8], src: &mut $list[uint8], err: &mut $list[uint8]) -> bool {
+    $var: NbJ j <- NbJ { t: _uf_copy(text), p: 0, err: [] };
+    _nb_ws(&mut j);
+    $if (j.p >= j.t.len() as uint64 || j.t[j.p] != '{') { _uf_cat(err, "expected a JSON object at line 1 column 1"); $ret false; }
+    j.p <- j.p + 1;
+    $var: $list[uint8] joined <- [];
+    _nb_ws(&mut j);
+    $var: bool done <- j.p < j.t.len() as uint64 && j.t[j.p] == '}';
+    $while (!done) {
+        _nb_ws(&mut j);
+        $var: $list[uint8] k <- [];
+        $if (!_nb_string(&mut j, &mut k)) { _uf_catl(err, &j.err); $ret false; }
+        _nb_ws(&mut j);
+        $if (j.p >= j.t.len() as uint64 || j.t[j.p] != ':') { _uf_cat(err, "expected ':' after a key"); $ret false; }
+        j.p <- j.p + 1;
+        _nb_ws(&mut j);
+        $if (_uf_eq(&k, "cells") && j.p < j.t.len() as uint64 && j.t[j.p] == '[') {
+            j.p <- j.p + 1;
+            _nb_ws(&mut j);
+            $if (j.p < j.t.len() as uint64 && j.t[j.p] == ']') { j.p <- j.p + 1; }
+            $else {
+                $while (true) {
+                    $if (!_nb_cell(&mut j, &mut joined)) { _uf_catl(err, &j.err); $ret false; }
+                    _nb_ws(&mut j);
+                    $if (j.p < j.t.len() as uint64 && j.t[j.p] == ',') { j.p <- j.p + 1; $continue; }
+                    $if (j.p < j.t.len() as uint64 && j.t[j.p] == ']') { j.p <- j.p + 1; $break; }
+                    _uf_cat(err, "expected ',' or ']' in the cells");
+                    $ret false;
+                }
+            }
+        } $else { $if (!_nb_skip(&mut j, 1)) { _uf_catl(err, &j.err); $ret false; } }
+        _nb_ws(&mut j);
+        $if (j.p < j.t.len() as uint64 && j.t[j.p] == ',') { j.p <- j.p + 1; $continue; }
+        $if (j.p < j.t.len() as uint64 && j.t[j.p] == '}') { done <- true; $continue; }
+        _uf_cat(err, "expected ',' or '}'");
+        $ret false;
+    }
+    *src <- _nb_magic(&joined);
+    $ret true;
+}
