@@ -226,3 +226,24 @@ Every `ledger_id` resolves. The `status` column says `unmapped` for every row, s
 2. Decide whether the unexported definitions should be exported (mostly constants in `_base/os`).
 3. Decide whether `elf.h`, Rust `libc` and OpenTelemetry constant sets are wanted at all; marking them out of scope would change the picture more than any implementation work.
 4. Re-point `status_fill.sh` at `vlib` and regenerate `status`, `coverage.md` and `summary.md`.
+
+## Addendum 2026-12-17: coverage by functionality (modules added after this audit)
+
+The name audit above cannot see these, because they follow wire formats and protocols and not the ledger's names. Each was checked against an independent reference (the tool or library named) on generated inputs; the test is in `tests/vdk/vlib_run/` unless stated.
+
+| Area | Module (`vlib/_base/...`) | Checked against | Not covered |
+| :--- | :--- | :--- | :--- |
+| Executable formats | ELF/DWARF/JVM, Mach-O, PE | readelf/objdump, otool, pefile-style dumps | symbol demangling, signature verification |
+| WebAssembly | binary reader/validator | wabt | execution |
+| Messaging | MQTT, AMQP 0-9-1, Kafka wire | protocol specs, broker traces | compression codecs, consumer groups, live sockets |
+| Cloud SDK pieces | SigV4, GCS and Azure request signing, OTLP/Zipkin/Jaeger encoders | vendor documented test vectors | live network clients |
+| Geospatial | GeoJSON, shapefile | GDAL | projections |
+| Numerics | BigFloat, CAS | mpmath, sympy | BigFloat `sin`/`cos` for \|x\| >= 2^62; CAS beyond canonical forms |
+| Security | Kerberos messages, X.509/RSA, XML-DSig, SAML 2.0 | MIT krb5, openssl, libxml2 | Kerberos live client, replay cache, rc4; SAML encryption, logout, artifact binding |
+| Fonts and images | TrueType/OpenType tables and layout, WebP lossless (VP8L), HEIF/AVIF container | FreeType, HarfBuzz, libwebp | lossy WebP, animation, HEIF pixel decode |
+| Data access | PostgreSQL client in the shape of PEP 249 (`stdlib/db/core/pg_client.vtra`) | psql 18.7 against a protocol server | other databases, TLS, sockets |
+| Configuration | `yaml_tree` (YAML reader) | PyYAML with libyaml, about 50,000 generated documents | unknown tags are ignored, duplicate keys are an error, depth limit 200, alias limit 1,000,000, input limit 16 MiB; 31 of 108 mutants of the module survive its test, so the suite is weaker than its 4,858 cases suggest |
+| Kubernetes | `kube_api` kubeconfig load, merge and path resolution | PyYAML (structure), Go `filepath` (paths) | merge rules are written from the kubectl documentation and unverified against client-go; no live client |
+| Docker | `docker_api` request builders, response errors, stream demultiplexing, JSON decoding, registry auth, config.json lookup, host parse | docker/docker and docker/cli v28.3.3 Go packages on 2,675 requests and 2,400+ response and credential cases | no sockets, hijacked streams, API version negotiation, credential helper execution, `DOCKER_AUTH_CONFIG`; random Go map order cases are made deterministic here; the text of a JSON syntax error is not reproduced |
+
+Not done: H.264, VP9, AV1, HEVC, AAC and full Opus (not feasible to implement and verify in this environment).
