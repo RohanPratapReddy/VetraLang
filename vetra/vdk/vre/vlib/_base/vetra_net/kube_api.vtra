@@ -4,9 +4,13 @@ $lang: 6;
 #     the input (decimal SI, binary SI or decimal exponent), integer and milli values, comparison.
 #   Label selectors (equality, set based, existence, > and <): parse, canonical text, matching against a label set.
 #   Request paths and list options (core group under /api, others under /apis; namespaces, names and subresources escaped).
-#   Watch events, lists (continue token, resource version), Status errors, ExecCredential, and kubeconfig resolution.
+#   Watch events, lists (continue token, resource version), Status errors, ExecCredential, and kubeconfig resolution: a context from
+#     a JSON or YAML kubeconfig (yaml_tree reads the YAML), several files merged the way the kubectl documentation describes for
+#     KUBECONFIG (the first file to set a value or a named entry wins), KUBECONFIG lists split like Go's filepath.SplitList, and
+#     relative file paths made absolute against the directory of the file like filepath.Join (Go's Clean rules).
 #   RFC 7386 JSON merge patch and RFC 6902 JSON patch (add remove replace move copy test, JSON pointers) over a value tree.
 $import: ./json_tree;
+$import: ./yaml_tree;
 $import: ./oci_registry;
 
 $fn: _kb_bytes(s: str) -> $list[uint8] {
@@ -677,8 +681,8 @@ $fn: kube_exec_credential_parse(body: &$list[uint8]) -> KubeExecCredential {
 }
 
 # ---------------------------------------------------------------- kubeconfig
-# The resolved connection settings of a context. The file is read as JSON (a YAML kubeconfig is converted by the caller; kubectl can
-# print one with "config view -o json").
+# The resolved connection settings of a context, read from a JSON kubeconfig (kube_config_resolve) or a YAML or JSON one
+# (kube_config_load, kube_config_load_files).
 $struct: KubeConn {
     bool ok;
     $list[uint8] error;
@@ -699,6 +703,17 @@ $struct: KubeConn {
     $list[uint8] exec_command;
     $list[$list[uint8]] exec_args;
     $list[uint8] exec_api_version;
+    $list[uint8] cert_file;                # client-certificate and client-key as file paths
+    $list[uint8] key_file;
+    $list[$list[uint8]] exec_env_names;
+    $list[$list[uint8]] exec_env_values;
+    $list[uint8] exec_interactive_mode;    # Never, IfAvailable or Always
+    bool exec_provide_cluster_info;
+    $list[uint8] exec_install_hint;
+    $list[uint8] as_user;                  # impersonation (as, as-uid, as-groups)
+    $list[uint8] as_uid;
+    $list[$list[uint8]] as_groups;
+    bool disable_compression;
 }
 $fn: _kb_named(list: &JVal, name: &$list[uint8], inner: str) -> int64 {
     $if (list.kind != 4) { $ret 0 - 1; }
@@ -727,11 +742,27 @@ $fn: _kb_b64(v: &JVal, name: str) -> $list[uint8] {
     $if (!b.ok) { $ret []; }
     $ret b.data;
 }
+$fn: _kb_conn_new() -> KubeConn {
+    $ret KubeConn { ok: false, error: [], context: [], server: [], ca_data: [], ca_file: [], insecure: false, tls_server_name: [], proxy_url: [], token: [], token_file: [], cert_data: [], key_data: [], username: [], password: [], namespace: [], exec_command: [], exec_args: $list[$list[uint8]]::new(), exec_api_version: [], cert_file: [], key_file: [], exec_env_names: $list[$list[uint8]]::new(), exec_env_values: $list[$list[uint8]]::new(), exec_interactive_mode: [], exec_provide_cluster_info: false, exec_install_hint: [], as_user: [], as_uid: [], as_groups: $list[$list[uint8]]::new(), disable_compression: false };
+}
+# a context of a JSON kubeconfig
 $fn: kube_config_resolve(file: &$list[uint8], context: &$list[uint8]) -> KubeConn {
-    $var: KubeConn c <- KubeConn { ok: false, error: [], context: [], server: [], ca_data: [], ca_file: [], insecure: false, tls_server_name: [], proxy_url: [], token: [], token_file: [], cert_data: [], key_data: [], username: [], password: [], namespace: [], exec_command: [], exec_args: $list[$list[uint8]]::new(), exec_api_version: [] };
     $var: JvResult j <- jv_parse(file);
-    $if (!j.ok || j.root.kind != 5) { c.error <- _kb_bytes("not a JSON document"); $ret c; }
-    $var: &JVal root <- &j.root;
+    $if (!j.ok || j.root.kind != 5) { $var: KubeConn c <- _kb_conn_new(); c.error <- _kb_bytes("not a JSON document"); $ret c; }
+    $ret kube_config_from_tree(&j.root, context);
+}
+# a context of a YAML (or JSON) kubeconfig
+$fn: kube_config_load(file: &$list[uint8], context: &$list[uint8]) -> KubeConn {
+    $var: YamlResult y <- yaml_parse(file);
+    $if (!y.ok) { $var: KubeConn c <- _kb_conn_new(); c.error <- _kb_bytes("not a YAML document: "); _kb_app(&mut c.error, &y.error); $ret c; }
+    $if (y.root.kind == 0) { $var: JVal empty <- jv_new(5); $ret kube_config_from_tree(&empty, context); }
+    $if (y.root.kind != 5) { $var: KubeConn c2 <- _kb_conn_new(); c2.error <- _kb_bytes("not a mapping"); $ret c2; }
+    $ret kube_config_from_tree(&y.root, context);
+}
+# a context of a kubeconfig that is already a value tree
+$fn: kube_config_from_tree(root: &JVal, context: &$list[uint8]) -> KubeConn {
+    $var: KubeConn c <- _kb_conn_new();
+    $if (root.kind != 5) { c.error <- _kb_bytes("not a mapping"); $ret c; }
     $var: $list[uint8] ctx <- context.clone();
     $if (ctx.len() == 0) { ctx <- _kb_member_str(root, "current-context"); }
     $if (ctx.len() == 0) { c.error <- _kb_bytes("no current-context"); $ret c; }
@@ -757,6 +788,8 @@ $fn: kube_config_resolve(file: &$list[uint8], context: &$list[uint8]) -> KubeCon
     c.proxy_url <- _kb_member_str(cl, "proxy-url");
     $var: int64 ins <- jv_find(cl, "insecure-skip-tls-verify");
     $if (ins >= 0 && cl.items[ins as uint64].kind == 1) { c.insecure <- cl.items[ins as uint64].b; }
+    $var: int64 dc <- jv_find(cl, "disable-compression");
+    $if (dc >= 0 && cl.items[dc as uint64].kind == 1) { c.disable_compression <- cl.items[dc as uint64].b; }
     $if (user.len() > 0) {
         $var: int64 ui <- jv_find(root, "users");
         $if (ui >= 0) {
@@ -769,11 +802,38 @@ $fn: kube_config_resolve(file: &$list[uint8], context: &$list[uint8]) -> KubeCon
                 c.key_data <- _kb_b64(u, "client-key-data");
                 c.username <- _kb_member_str(u, "username");
                 c.password <- _kb_member_str(u, "password");
+                c.cert_file <- _kb_member_str(u, "client-certificate");
+                c.key_file <- _kb_member_str(u, "client-key");
+                c.as_user <- _kb_member_str(u, "as");
+                c.as_uid <- _kb_member_str(u, "as-uid");
+                $var: int64 ag <- jv_find(u, "as-groups");
+                $if (ag >= 0 && u.items[ag as uint64].kind == 4) {
+                    $var: uint64 gk <- 0;
+                    $while (gk < u.items[ag as uint64].items.len() as uint64) {
+                        $if (u.items[ag as uint64].items[gk].kind == 3) { c.as_groups.push(u.items[ag as uint64].items[gk].text.clone()); }
+                        gk <- gk + 1;
+                    }
+                }
                 $var: int64 ex <- jv_find(u, "exec");
                 $if (ex >= 0 && u.items[ex as uint64].kind == 5) {
                     $var: &JVal e <- &u.items[ex as uint64];
                     c.exec_command <- _kb_member_str(e, "command");
                     c.exec_api_version <- _kb_member_str(e, "apiVersion");
+                    c.exec_interactive_mode <- _kb_member_str(e, "interactiveMode");
+                    c.exec_install_hint <- _kb_member_str(e, "installHint");
+                    $var: int64 pci <- jv_find(e, "provideClusterInfo");
+                    $if (pci >= 0 && e.items[pci as uint64].kind == 1) { c.exec_provide_cluster_info <- e.items[pci as uint64].b; }
+                    $var: int64 ev <- jv_find(e, "env");
+                    $if (ev >= 0 && e.items[ev as uint64].kind == 4) {
+                        $var: uint64 ek <- 0;
+                        $while (ek < e.items[ev as uint64].items.len() as uint64) {
+                            $if (e.items[ev as uint64].items[ek].kind == 5) {
+                                c.exec_env_names.push(_kb_member_str(&e.items[ev as uint64].items[ek], "name"));
+                                c.exec_env_values.push(_kb_member_str(&e.items[ev as uint64].items[ek], "value"));
+                            }
+                            ek <- ek + 1;
+                        }
+                    }
                     $var: int64 ar <- jv_find(e, "args");
                     $if (ar >= 0 && e.items[ar as uint64].kind == 4) {
                         $var: uint64 k <- 0;
@@ -801,6 +861,210 @@ $fn: kube_auth_header(c: &KubeConn) -> $list[uint8] {
         _kb_app(&mut o, &oci_base64_encode(&up));
     }
     $ret o;
+}
+
+# ---------------------------------------------------------------- kubeconfig files: lists, paths, merging
+# strings.Split of a KUBECONFIG value on the separator (filepath.SplitList on Unix: an empty value is an empty list, empty entries stay)
+$fn: kube_config_split_list(env: &$list[uint8], sep: uint8) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] out <- $list[$list[uint8]]::new();
+    $if (env.len() == 0) { $ret out; }
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i < env.len() as uint64) {
+        $if (env[i] == sep) { out.push(cur); cur <- []; } $else { cur.push(env[i]); }
+        i <- i + 1;
+    }
+    out.push(cur);
+    $ret out;
+}
+# the non empty file names of a KUBECONFIG value
+$fn: kube_config_paths(env: &$list[uint8], sep: uint8) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] all <- kube_config_split_list(env, sep);
+    $var: $list[$list[uint8]] out <- $list[$list[uint8]]::new();
+    $var: uint64 i <- 0;
+    $while (i < all.len() as uint64) { $if (all[i].len() > 0) { out.push(all[i].clone()); } i <- i + 1; }
+    $ret out;
+}
+# filepath.Clean on Unix: the shortest equivalent path by lexical processing
+$fn: kube_path_clean(p: &$list[uint8]) -> $list[uint8] {
+    $if (p.len() == 0) { $ret _kb_bytes("."); }
+    $var: uint64 n <- p.len() as uint64;
+    $var: bool rooted <- p[0] == '/';
+    $var: $list[uint8] o <- [];
+    $var: uint64 r <- 0;
+    $var: uint64 dotdot <- 0;
+    $if (rooted) { o.push('/'); r <- 1; dotdot <- 1; }
+    $while (r < n) {
+        $if (p[r] == '/') { r <- r + 1; }
+        $elif (p[r] == '.' && (r + 1 == n || p[r + 1] == '/')) { r <- r + 1; }
+        $elif (p[r] == '.' && r + 1 < n && p[r + 1] == '.' && (r + 2 == n || p[r + 2] == '/')) {
+            r <- r + 2;
+            $if (o.len() as uint64 > dotdot) {
+                $var: uint64 w <- o.len() as uint64 - 1;
+                $while (w > dotdot && o[w] != '/') { w <- w - 1; }
+                $while (o.len() as uint64 > w) { o.pop(); }
+            } $elif (!rooted) {
+                $if (o.len() > 0) { o.push('/'); }
+                o.push('.'); o.push('.');
+                dotdot <- o.len() as uint64;
+            }
+        } $else {
+            $if ((rooted && o.len() != 1) || (!rooted && o.len() != 0)) { o.push('/'); }
+            $while (r < n && p[r] != '/') { o.push(p[r]); r <- r + 1; }
+        }
+    }
+    $if (o.len() == 0) { $ret _kb_bytes("."); }
+    $ret o;
+}
+# filepath.Join of two elements: empty elements are ignored, the rest is joined with / and cleaned
+$fn: kube_path_join(a: &$list[uint8], b: &$list[uint8]) -> $list[uint8] {
+    $if (a.len() == 0 && b.len() == 0) { $ret []; }
+    $var: $list[uint8] j <- [];
+    $if (a.len() == 0) { j <- b.clone(); }
+    $elif (b.len() == 0) { j <- a.clone(); }
+    $else { j <- a.clone(); j.push('/'); _kb_app(&mut j, b); }
+    $ret kube_path_clean(&j);
+}
+# filepath.Dir
+$fn: kube_path_dir(p: &$list[uint8]) -> $list[uint8] {
+    $var: int64 i <- p.len() as int64 - 1;
+    $while (i >= 0 && p[i as uint64] != '/') { i <- i - 1; }
+    $var: $list[uint8] d <- [];
+    $var: uint64 k <- 0;
+    $while (k < (i + 1) as uint64) { d.push(p[k]); k <- k + 1; }
+    $ret kube_path_clean(&d);
+}
+# a path from a kubeconfig: kept when empty or absolute, else joined to the directory of the file
+$fn: kube_path_resolve(base: &$list[uint8], p: &$list[uint8]) -> $list[uint8] {
+    $if (p.len() == 0 || p[0] == '/') { $ret p.clone(); }
+    $ret kube_path_join(base, p);
+}
+$fn: _kb_resolve_member(v: &mut JVal, key: str, base: &$list[uint8]) -> void {
+    $var: int64 i <- jv_find(v, key);
+    $if (i >= 0 && v.items[i as uint64].kind == 3) { v.items[i as uint64].text <- kube_path_resolve(base, &v.items[i as uint64].text); }
+}
+# the file references of a kubeconfig (certificate-authority, client-certificate, client-key, tokenFile) made absolute against base
+$fn: kube_config_resolve_paths(root: &mut JVal, base: &$list[uint8]) -> void {
+    $if (root.kind != 5) { $ret; }
+    $var: int64 cl <- jv_find(root, "clusters");
+    $if (cl >= 0 && root.items[cl as uint64].kind == 4) {
+        $var: uint64 k <- 0;
+        $while (k < root.items[cl as uint64].items.len() as uint64) {
+            $var: int64 x <- jv_find(&root.items[cl as uint64].items[k], "cluster");
+            $if (x >= 0 && root.items[cl as uint64].items[k].items[x as uint64].kind == 5) {
+                _kb_resolve_member(&mut root.items[cl as uint64].items[k].items[x as uint64], "certificate-authority", base);
+            }
+            k <- k + 1;
+        }
+    }
+    $var: int64 us <- jv_find(root, "users");
+    $if (us >= 0 && root.items[us as uint64].kind == 4) {
+        $var: uint64 k2 <- 0;
+        $while (k2 < root.items[us as uint64].items.len() as uint64) {
+            $var: int64 x2 <- jv_find(&root.items[us as uint64].items[k2], "user");
+            $if (x2 >= 0 && root.items[us as uint64].items[k2].items[x2 as uint64].kind == 5) {
+                _kb_resolve_member(&mut root.items[us as uint64].items[k2].items[x2 as uint64], "client-certificate", base);
+                _kb_resolve_member(&mut root.items[us as uint64].items[k2].items[x2 as uint64], "client-key", base);
+                _kb_resolve_member(&mut root.items[us as uint64].items[k2].items[x2 as uint64], "tokenFile", base);
+            }
+            k2 <- k2 + 1;
+        }
+    }
+}
+# adds the named entries of one list of src to dst, keeping the first entry of every name
+$fn: _kb_merge_named(dst: &mut JVal, src: &JVal) -> void {
+    $if (src.kind != 4) { $ret; }
+    $var: uint64 i <- 0;
+    $while (i < src.items.len() as uint64) {
+        $if (src.items[i].kind == 5) {
+            $var: $list[uint8] n <- _kb_member_str(&src.items[i], "name");
+            $var: bool have <- false;
+            $var: uint64 k <- 0;
+            $while (k < dst.items.len() as uint64) {
+                $var: $list[uint8] dn <- _kb_member_str(&dst.items[k], "name");
+                $if (_kb_same(&dn, &n)) { have <- true; $break; }
+                k <- k + 1;
+            }
+            $if (!have) { dst.items.push(jv_clone(&src.items[i])); }
+        }
+        i <- i + 1;
+    }
+}
+# several kubeconfigs as one, by the rules of the kubectl documentation for KUBECONFIG: the first file to set a value (current-context,
+# apiVersion, kind, preferences) or a named cluster, context or user wins, and an entry is never combined with one of the same name
+# in a later file. The result is an object holding apiVersion, kind, current-context, preferences, clusters, contexts and users.
+$fn: kube_config_merge(files: &$list[JVal]) -> JVal {
+    $var: JVal out <- jv_new(5);
+    $var: JVal clusters <- jv_new(4);
+    $var: JVal contexts <- jv_new(4);
+    $var: JVal users <- jv_new(4);
+    $var: uint64 i <- 0;
+    $while (i < files.len() as uint64) {
+        $if (files[i].kind == 5) {
+            $var: uint64 k <- 0;
+            $while (k < 4) {
+                $var: str nm <- "apiVersion";
+                $if (k == 1) { nm <- "kind"; }
+                $if (k == 2) { nm <- "current-context"; }
+                $if (k == 3) { nm <- "preferences"; }
+                $var: int64 x <- jv_find(&files[i], nm);
+                $if (x >= 0 && jv_find(&out, nm) < 0) {
+                    $var: bool set <- false;
+                    $if (files[i].items[x as uint64].kind == 3) { set <- files[i].items[x as uint64].text.len() > 0; }
+                    $elif (files[i].items[x as uint64].kind == 5) { set <- files[i].items[x as uint64].items.len() > 0; }
+                    $if (set) { jv_set(&mut out, nm, jv_clone(&files[i].items[x as uint64])); }
+                }
+                k <- k + 1;
+            }
+            $var: int64 a <- jv_find(&files[i], "clusters");
+            $if (a >= 0) { _kb_merge_named(&mut clusters, &files[i].items[a as uint64]); }
+            $var: int64 b <- jv_find(&files[i], "contexts");
+            $if (b >= 0) { _kb_merge_named(&mut contexts, &files[i].items[b as uint64]); }
+            $var: int64 c <- jv_find(&files[i], "users");
+            $if (c >= 0) { _kb_merge_named(&mut users, &files[i].items[c as uint64]); }
+        }
+        i <- i + 1;
+    }
+    jv_set(&mut out, "clusters", clusters);
+    jv_set(&mut out, "contexts", contexts);
+    jv_set(&mut out, "users", users);
+    $ret out;
+}
+# a context out of several kubeconfig texts (YAML or JSON, in KUBECONFIG order). dirs holds the directory of each file for its relative
+# paths (an empty directory leaves them alone); a text that is empty is an empty file.
+$fn: kube_config_load_files(texts: &$list[$list[uint8]], dirs: &$list[$list[uint8]], context: &$list[uint8]) -> KubeConn {
+    $var: $list[JVal] trees <- [];
+    $var: uint64 i <- 0;
+    $while (i < texts.len() as uint64) {
+        $var: JVal t <- jv_new(5);
+        $var: bool blank <- true;
+        $var: uint64 k <- 0;
+        $while (k < texts[i].len() as uint64) { $if (!(texts[i][k] == ' ' || texts[i][k] == '\t' || texts[i][k] == '\n' || texts[i][k] == '\r')) { blank <- false; } k <- k + 1; }
+        $if (!blank) {
+            $var: YamlResult y <- yaml_parse(&texts[i]);
+            $if (!y.ok) {
+                $var: KubeConn c <- _kb_conn_new();
+                c.error <- _kb_bytes("kubeconfig file ");
+                _kb_utoa(&mut c.error, i + 1);
+                _kb_apps(&mut c.error, " is not valid YAML: ");
+                _kb_app(&mut c.error, &y.error);
+                $ret c;
+            }
+            $if (y.root.kind == 5) { t <- jv_clone(&y.root); }
+            $elif (y.root.kind != 0) {
+                $var: KubeConn c2 <- _kb_conn_new();
+                c2.error <- _kb_bytes("kubeconfig file ");
+                _kb_utoa(&mut c2.error, i + 1);
+                _kb_apps(&mut c2.error, " is not a mapping");
+                $ret c2;
+            }
+        }
+        $if (i < dirs.len() as uint64 && dirs[i].len() > 0) { kube_config_resolve_paths(&mut t, &dirs[i]); }
+        trees.push(t);
+        i <- i + 1;
+    }
+    $var: JVal merged <- kube_config_merge(&trees);
+    $ret kube_config_from_tree(&merged, context);
 }
 
 # ---------------------------------------------------------------- JSON merge patch (RFC 7386)

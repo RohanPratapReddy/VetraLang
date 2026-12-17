@@ -1,0 +1,1475 @@
+$lang: 6;
+# yaml_tree.vtra : a YAML 1.2 reader into the JSON value tree of json_tree (kubeconfig, Docker Compose, Helm values, CI files).
+#   Syntax follows libyaml (what PyYAML and kubectl's dependency chain read): block mappings and sequences (also compact forms and
+#   the indentless sequence under a key), explicit keys, flow collections (single pair entries, JSON style keys), plain, single and
+#   double quoted scalars with line folding and every escape, literal and folded block scalars (indentation and chomping
+#   indicators), comments, directives (%YAML, %TAG), several documents, anchors, aliases and "<<" merge keys.
+#   Scalars take the types of the YAML 1.2 core schema: null (~ null Null NULL, empty), bool (true True TRUE false False FALSE),
+#   int (decimal, 0o octal, 0x hex; kept as canonical decimal text), float (kept as JSON valid text; .inf -.inf .nan stay as written),
+#   everything else a string. Quoted scalars and scalars tagged !!str or "!" are always strings. Mapping keys must be scalars;
+#   a non-string key becomes its text. The tags !!str !!int !!float !!bool !!null !!map !!seq are applied; other tags are ignored.
+#   Limits: input 16 MiB, nesting 200, 4 million nodes, and 1 million nodes added by alias expansions (yaml_set_alias_limit changes that; a document that expands more is refused),
+#   an implicit key must sit on one line and be at most 1024 bytes, duplicate keys are an error, hex and octal integers must fit
+#   64 bits. NEL (U+0085) is a line break and becomes \n, as in libyaml; LS and PS (U+2028, U+2029) are ordinary characters (libyaml breaks lines on them). Not supported: complex (collection) keys, !!binary/!!set/!!omap and
+#   other typed tags, tag URIs beyond the handles above.
+$import: ./json_tree;
+
+$const: uint64 YAML_MAX_INPUT <- 16777216;
+$const: uint64 YAML_MAX_DEPTH <- 200;
+$const: uint64 YAML_MAX_ALIAS_NODES <- 1000000;
+$const: uint64 YAML_MAX_NODES <- 4000000;
+
+$struct: YamlResult {
+    bool ok;
+    $list[uint8] error;
+    uint64 at;           # byte offset of the error
+    uint64 line;         # 1 based
+    uint64 column;       # 1 based, in bytes
+    uint64 docs;         # documents in the stream
+    JVal root;           # yaml_parse: the document; yaml_parse_all: an array of the documents
+}
+$struct: _Y {
+    $list[uint8] t;
+    uint64 p;
+    bool ok;
+    $list[uint8] err;
+    uint64 err_at;
+    uint64 flow;
+    bool skey;
+    uint64 nodes;
+    uint64 depth;
+    uint64 alias_nodes;
+    uint64 alias_cap;
+    bool lp;                         # the last scalar was a plain one
+    bool lmulti;                     # the last scalar spanned lines
+    $list[$list[uint8]] an;          # anchors
+    $list[JVal] av;
+    $list[uint64] asz;
+    $list[$list[uint8]] th;          # %TAG handles and prefixes of the current document
+    $list[$list[uint8]] tp;
+}
+$struct: _YPair {
+    $list[uint8] key;
+    JVal val;
+}
+$struct: _YProps {
+    $list[uint8] anchor;
+    bool has_anchor;
+    uint64 tag;                      # 0 none, 1 "!", 2 str, 3 int, 4 float, 5 bool, 6 null, 7 map, 8 seq, 9 other
+    bool crossed;                    # a line break followed the properties
+}
+
+$static: uint64 _yaml_alias_limit;
+# the number of nodes that all alias expansions of one stream may add (default 1,000,000); 0 restores the default
+$fn: yaml_set_alias_limit(n: uint64) -> void { _yaml_alias_limit <- n; }
+$fn: _yaml_alias_cap() -> uint64 {
+    $if (_yaml_alias_limit == 0) { $ret YAML_MAX_ALIAS_NODES; }
+    $ret _yaml_alias_limit;
+}
+$fn: _yb(s: str) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: _y_fail(y: &mut _Y, m: str) -> void {
+    $if (y.ok) { y.ok <- false; y.err <- _yb(m); y.err_at <- y.p; }
+}
+$fn: _y_at(y: &_Y, p: uint64) -> uint8 {
+    $if (p < y.t.len() as uint64) { $ret y.t[p]; }
+    $ret 0;
+}
+$fn: _y_cur(y: &_Y) -> uint8 { $ret _y_at(y, y.p); }
+$fn: _y_blank(c: uint8) -> bool { $ret c == ' ' || c == '\t'; }
+$fn: _y_bz(c: uint8) -> bool { $ret c == 0 || c == ' ' || c == '\t' || c == '\n'; }
+$fn: _y_flowind(c: uint8) -> bool { $ret c == ',' || c == '[' || c == ']' || c == '{' || c == '}'; }
+$fn: _y_alnum(c: uint8) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+}
+$fn: _y_hexv(c: uint8) -> int64 {
+    $if (c >= '0' && c <= '9') { $ret (c - '0') as int64; }
+    $if (c >= 'a' && c <= 'f') { $ret (c - 'a') as int64 + 10; }
+    $if (c >= 'A' && c <= 'F') { $ret (c - 'A') as int64 + 10; }
+    $ret 0 - 1;
+}
+# the column (bytes since the last line break) of a position
+$fn: _y_col(y: &_Y, p: uint64) -> int64 {
+    $var: uint64 i <- p;
+    $while (i > 0) {
+        $if (y.t[i - 1] == '\n') { $ret (p - i) as int64; }
+        i <- i - 1;
+    }
+    $ret p as int64;
+}
+# a document marker (--- or ...) at the start of a line at p
+$fn: _y_marker(y: &_Y, p: uint64) -> bool {
+    $if (_y_col(y, p) != 0) { $ret false; }
+    $var: uint8 c <- _y_at(y, p);
+    $if ((c == '-' || c == '.') && _y_at(y, p + 1) == c && _y_at(y, p + 2) == c && _y_bz(_y_at(y, p + 3))) { $ret true; }
+    $ret false;
+}
+$fn: _y_end(y: &_Y) -> bool { $ret y.p >= y.t.len() as uint64 || _y_marker(y, y.p); }
+
+# ---------------------------------------------------------------- UTF-8 and the input check
+$fn: _y_put_utf8(o: &mut $list[uint8], cp: uint64) -> void {
+    $if (cp < 128) { o.push(cp as uint8); }
+    $elif (cp < 2048) { o.push((192 + cp // 64) as uint8); o.push((128 + cp % 64) as uint8); }
+    $elif (cp < 65536) { o.push((224 + cp // 4096) as uint8); o.push((128 + (cp // 64) % 64) as uint8); o.push((128 + cp % 64) as uint8); }
+    $else { o.push((240 + cp // 262144) as uint8); o.push((128 + (cp // 4096) % 64) as uint8); o.push((128 + (cp // 64) % 64) as uint8); o.push((128 + cp % 64) as uint8); }
+}
+# the length of a valid UTF-8 sequence at i (0 when invalid), and the code point
+$fn: _y_utf8_len(t: &$list[uint8], i: uint64) -> uint64 {
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint8 c <- t[i];
+    $if (c < 128) { $ret 1; }
+    $if (c >= 194 && c <= 223) { $if (i + 1 < n && (t[i + 1] & 192) == 128) { $ret 2; } $ret 0; }
+    $if (c >= 224 && c <= 239) {
+        $if (i + 2 >= n || (t[i + 1] & 192) != 128 || (t[i + 2] & 192) != 128) { $ret 0; }
+        $if (c == 224 && t[i + 1] < 160) { $ret 0; }
+        $if (c == 237 && t[i + 1] > 159) { $ret 0; }
+        $ret 3;
+    }
+    $if (c >= 240 && c <= 244) {
+        $if (i + 3 >= n || (t[i + 1] & 192) != 128 || (t[i + 2] & 192) != 128 || (t[i + 3] & 192) != 128) { $ret 0; }
+        $if (c == 240 && t[i + 1] < 144) { $ret 0; }
+        $if (c == 244 && t[i + 1] > 143) { $ret 0; }
+        $ret 4;
+    }
+    $ret 0;
+}
+# normalizes line breaks to \n, drops a byte order mark, refuses invalid UTF-8 and control characters; returns the offset of a fault or -1
+$fn: _y_prepare(src: &$list[uint8], out: &mut $list[uint8]) -> int64 {
+    $var: uint64 n <- src.len() as uint64;
+    $var: uint64 i <- 0;
+    $if (n >= 3 && src[0] == 239 && src[1] == 187 && src[2] == 191) { i <- 3; }
+    $while (i < n) {
+        $var: uint8 c <- src[i];
+        $if (c == 13) {
+            out.push(10);
+            $if (i + 1 < n && src[i + 1] == 10) { i <- i + 2; } $else { i <- i + 1; }
+            $continue;
+        }
+        $if (c == 10 || c == 9) { out.push(c); i <- i + 1; $continue; }
+        $if (c < 32 || c == 127) { $ret i as int64; }
+        $var: uint64 l <- _y_utf8_len(src, i);
+        $if (l == 0) { $ret i as int64; }
+        $if (l == 2 && c == 194 && src[i + 1] == 133) { out.push(10); i <- i + 2; $continue; }
+        $if (l == 2 && c == 194 && src[i + 1] >= 128 && src[i + 1] < 160) { $ret i as int64; }
+        $if (l == 3 && c == 239 && src[i + 1] == 191 && (src[i + 2] == 190 || src[i + 2] == 191)) { $ret i as int64; }
+        $var: uint64 k <- 0;
+        $while (k < l) { out.push(src[i + k]); k <- k + 1; }
+        i <- i + l;
+    }
+    $ret 0 - 1;
+}
+
+# ---------------------------------------------------------------- whitespace, comments
+# skips blanks, comments and line breaks; true when a line break was crossed
+$fn: _y_skip(y: &mut _Y) -> bool {
+    $var: bool crossed <- false;
+    $while (y.ok) {
+        $var: uint8 c <- _y_cur(y);
+        $if (c == ' ') { y.p <- y.p + 1; }
+        $elif (c == '\t') {
+            $if (y.flow > 0 || !y.skey) { y.p <- y.p + 1; }
+            $else { _y_fail(y, "found a tab character where an indentation space is expected"); }
+        }
+        $elif (c == '#') {
+            $while (y.p < y.t.len() as uint64 && y.t[y.p] != '\n') { y.p <- y.p + 1; }
+        }
+        $elif (c == '\n') {
+            y.p <- y.p + 1;
+            crossed <- true;
+            $if (y.flow == 0) { y.skey <- true; }
+        }
+        $else { $break; }
+    }
+    $ret crossed;
+}
+# skips blanks (and a comment) up to the end of a line without crossing it
+$fn: _y_skip_line(y: &mut _Y) -> void {
+    $while (y.ok) {
+        $var: uint8 c <- _y_cur(y);
+        $if (c == ' ' || c == '\t') { y.p <- y.p + 1; }
+        $elif (c == '#') {
+            $while (y.p < y.t.len() as uint64 && y.t[y.p] != '\n') { y.p <- y.p + 1; }
+        }
+        $else { $break; }
+    }
+}
+
+# ---------------------------------------------------------------- scalar resolution (YAML 1.2 core schema)
+$fn: _y_eq(t: &$list[uint8], w: str) -> bool { $ret jv_text_eq(t, w); }
+$fn: _y_digits(t: &$list[uint8], a: uint64, b: uint64) -> bool {
+    $if (a >= b) { $ret false; }
+    $var: uint64 i <- a;
+    $while (i < b) { $if (t[i] < '0' || t[i] > '9') { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# a decimal integer text without sign and leading zeros ("0" for zero)
+$fn: _y_canon_digits(t: &$list[uint8], a: uint64, b: uint64) -> $list[uint8] {
+    $var: uint64 i <- a;
+    $while (i + 1 < b && t[i] == '0') { i <- i + 1; }
+    $var: $list[uint8] o <- [];
+    $while (i < b) { o.push(t[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: _y_utoa(v: uint64) -> $list[uint8] {
+    $var: $list[uint8] d <- [];
+    $var: uint64 x <- v;
+    $if (x == 0) { d.push('0'); }
+    $while (x > 0) { d.push('0' + (x % 10) as uint8); x <- x // 10; }
+    $var: $list[uint8] o <- [];
+    $var: uint64 k <- d.len() as uint64;
+    $while (k > 0) { k <- k - 1; o.push(d[k]); }
+    $ret o;
+}
+# 0 not a number, 1 integer (text set), 2 float (text set)
+$fn: _y_number(t: &$list[uint8], text: &mut $list[uint8]) -> uint64 {
+    $var: uint64 n <- t.len() as uint64;
+    $if (n == 0) { $ret 0; }
+    $var: uint64 i <- 0;
+    $var: bool neg <- false;
+    $if (t[0] == '-' || t[0] == '+') { neg <- t[0] == '-'; i <- 1; }
+    $if (i >= n) { $ret 0; }
+    # .inf .nan
+    $if (t[i] == '.') {
+        $var: $list[uint8] rest <- [];
+        $var: uint64 k <- i + 1;
+        $while (k < n) { rest.push(t[k]); k <- k + 1; }
+        $if (_y_eq(&rest, "inf") || _y_eq(&rest, "Inf") || _y_eq(&rest, "INF")) {
+            $if (neg) { text.push('-'); }
+            $var: $list[uint8] w <- _yb(".inf");
+            $var: uint64 q <- 0; $while (q < w.len() as uint64) { text.push(w[q]); q <- q + 1; }
+            $ret 2;
+        }
+        $if ((_y_eq(&rest, "nan") || _y_eq(&rest, "NaN") || _y_eq(&rest, "NAN")) && i == 0) {
+            $var: $list[uint8] w <- _yb(".nan");
+            $var: uint64 q <- 0; $while (q < w.len() as uint64) { text.push(w[q]); q <- q + 1; }
+            $ret 2;
+        }
+    }
+    # 0x and 0o need no sign
+    $if (i == 0 && n > 2 && t[0] == '0' && (t[1] == 'x' || t[1] == 'o')) {
+        $var: uint64 base <- 16;
+        $if (t[1] == 'o') { base <- 8; }
+        $var: uint64 v <- 0;
+        $var: uint64 k <- 2;
+        $while (k < n) {
+            $var: int64 d <- _y_hexv(t[k]);
+            $if (d < 0 || d as uint64 >= base) { $ret 0; }
+            $if (v > (18446744073709551615 - d as uint64) // base) { $ret 0; }
+            v <- v * base + d as uint64;
+            k <- k + 1;
+        }
+        $var: $list[uint8] s <- _y_utoa(v);
+        $var: uint64 q <- 0; $while (q < s.len() as uint64) { text.push(s[q]); q <- q + 1; }
+        $ret 1;
+    }
+    # decimal: digits [. digits] [e[+-]digits]
+    $var: uint64 j <- i;
+    $while (j < n && t[j] >= '0' && t[j] <= '9') { j <- j + 1; }
+    $var: uint64 int_end <- j;
+    $if (j == n) {
+        $if (int_end == i) { $ret 0; }
+        $var: $list[uint8] d <- _y_canon_digits(t, i, n);
+        $if (neg && !(d.len() == 1 && d[0] == '0')) { text.push('-'); }
+        $var: uint64 q <- 0; $while (q < d.len() as uint64) { text.push(d[q]); q <- q + 1; }
+        $ret 1;
+    }
+    $var: uint64 frac_a <- j;
+    $var: uint64 frac_b <- j;
+    $if (t[j] == '.') {
+        j <- j + 1;
+        frac_a <- j;
+        $while (j < n && t[j] >= '0' && t[j] <= '9') { j <- j + 1; }
+        frac_b <- j;
+    }
+    $if (int_end == i && frac_b == frac_a) { $ret 0; }
+    $var: uint64 exp_a <- j;
+    $var: uint64 exp_b <- j;
+    $var: bool exp_neg <- false;
+    $if (j < n && (t[j] == 'e' || t[j] == 'E')) {
+        j <- j + 1;
+        $if (j < n && (t[j] == '+' || t[j] == '-')) { exp_neg <- t[j] == '-'; j <- j + 1; }
+        exp_a <- j;
+        $while (j < n && t[j] >= '0' && t[j] <= '9') { j <- j + 1; }
+        exp_b <- j;
+        $if (exp_b == exp_a) { $ret 0; }
+    }
+    $if (j != n) { $ret 0; }
+    $if (neg) { text.push('-'); }
+    $if (int_end == i) { text.push('0'); } $else { $var: uint64 q <- i; $while (q < int_end) { text.push(t[q]); q <- q + 1; } }
+    text.push('.');
+    $if (frac_b == frac_a) { text.push('0'); } $else { $var: uint64 q2 <- frac_a; $while (q2 < frac_b) { text.push(t[q2]); q2 <- q2 + 1; } }
+    $if (exp_b > exp_a) {
+        text.push('e');
+        $if (exp_neg) { text.push('-'); }
+        $var: uint64 q3 <- exp_a; $while (q3 < exp_b) { text.push(t[q3]); q3 <- q3 + 1; }
+    }
+    $ret 2;
+}
+# the typed value of a scalar: plain scalars are resolved, the others (and tag 1 or 2) are strings
+$fn: _y_scalar_value(y: &mut _Y, t: &$list[uint8], plain: bool, tag: uint64) -> JVal {
+    $if (tag == 2 || tag == 1 || tag == 9 || (!plain && tag == 0)) { $ret jv_str(t); }
+    $var: bool is_null <- t.len() == 0 || _y_eq(t, "~") || _y_eq(t, "null") || _y_eq(t, "Null") || _y_eq(t, "NULL");
+    $var: bool is_true <- _y_eq(t, "true") || _y_eq(t, "True") || _y_eq(t, "TRUE");
+    $var: bool is_false <- _y_eq(t, "false") || _y_eq(t, "False") || _y_eq(t, "FALSE");
+    $var: $list[uint8] num <- [];
+    $var: uint64 nk <- _y_number(t, &mut num);
+    $if (tag == 0 || tag == 6) {
+        $if (is_null) { $ret jv_new(0); }
+        $if (tag == 6) { _y_fail(y, "the scalar is not a null"); $ret jv_new(0); }
+    }
+    $if (tag == 0 || tag == 5) {
+        $if (is_true) { $var: JVal b <- jv_new(1); b.b <- true; $ret b; }
+        $if (is_false) { $ret jv_new(1); }
+        $if (tag == 5) { _y_fail(y, "the scalar is not a boolean"); $ret jv_new(0); }
+    }
+    $if (tag == 0 || tag == 3) {
+        $if (nk == 1) { $var: JVal v <- jv_new(2); v.text <- num; $ret v; }
+        $if (tag == 3) { _y_fail(y, "the scalar is not an integer"); $ret jv_new(0); }
+    }
+    $if (tag == 0 || tag == 4) {
+        $if (nk == 1 || nk == 2) {
+            $var: JVal v <- jv_new(2);
+            v.text <- num;
+            $if (nk == 1 && tag == 4) { v.text.push('.'); v.text.push('0'); }
+            $ret v;
+        }
+        $if (tag == 4) { _y_fail(y, "the scalar is not a float"); $ret jv_new(0); }
+    }
+    $if (tag == 7 || tag == 8) { _y_fail(y, "a scalar carries a collection tag"); $ret jv_new(0); }
+    $ret jv_str(t);
+}
+
+# ---------------------------------------------------------------- node accounting
+$fn: _y_count(y: &mut _Y, k: uint64) -> void {
+    y.nodes <- y.nodes + k;
+    $if (y.nodes > YAML_MAX_NODES) { _y_fail(y, "the document expands to too many nodes"); }
+}
+$fn: _y_size(v: &JVal) -> uint64 {
+    $var: uint64 s <- 1;
+    $var: uint64 i <- 0;
+    $while (i < v.items.len() as uint64) { s <- s + _y_size(&v.items[i]); i <- i + 1; }
+    $ret s;
+}
+
+# ---------------------------------------------------------------- scalars
+# folds the line breaks of a multi line flow scalar: o is the text so far, breaks the line breaks seen
+$fn: _y_fold(o: &mut $list[uint8], breaks: uint64) -> void {
+    $if (breaks == 0) { $ret; }
+    $if (breaks == 1) { o.push(' '); $ret; }
+    $var: uint64 k <- 1;
+    $while (k < breaks) { o.push('\n'); k <- k + 1; }
+}
+# the folding after an escaped line break: every later break is a newline
+$fn: _y_fold_e(o: &mut $list[uint8], breaks: uint64, esc: bool) -> void {
+    $if (!esc) { _y_fold(o, breaks); $ret; }
+    $var: uint64 k <- 0;
+    $while (k < breaks) { o.push('\n'); k <- k + 1; }
+}
+$fn: _y_trim_blanks(o: &mut $list[uint8], keep: uint64) -> void {
+    $while (o.len() as uint64 > keep && (o[o.len() as uint64 - 1] == ' ' || o[o.len() as uint64 - 1] == '\t')) { o.pop(); }
+}
+# single quoted scalar at y.p (on the opening quote)
+$fn: _y_single(y: &mut _Y) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 start <- y.p;
+    y.p <- y.p + 1;
+    $var: uint64 breaks <- 0;
+    $var: bool lead <- false;
+    $while (y.ok) {
+        $if (y.p >= y.t.len() as uint64) { y.p <- start; _y_fail(y, "found an unterminated quoted scalar"); $break; }
+        $if (_y_marker(y, y.p)) { _y_fail(y, "found unexpected document indicator in a quoted scalar"); $break; }
+        $var: uint8 c <- y.t[y.p];
+        $if (c == '\'') {
+            $if (_y_at(y, y.p + 1) == '\'') { _y_fold(&mut o, breaks); breaks <- 0; o.push('\''); y.p <- y.p + 2; $continue; }
+            $if (breaks > 0) { _y_fold(&mut o, breaks); breaks <- 0; }
+            y.p <- y.p + 1;
+            $break;
+        }
+        $if (c == '\n') {
+            $if (breaks == 0) { _y_trim_blanks(&mut o, 0); }
+            breaks <- breaks + 1;
+            y.p <- y.p + 1;
+            y.lmulti <- true;
+            $while (_y_blank(_y_cur(y))) { y.p <- y.p + 1; }
+            $continue;
+        }
+        $if ((c == ' ' || c == '\t') && breaks == 0) { o.push(c); y.p <- y.p + 1; $continue; }
+        $if (breaks > 0) { _y_fold(&mut o, breaks); breaks <- 0; }
+        o.push(c);
+        y.p <- y.p + 1;
+    }
+    $ret o;
+}
+# double quoted scalar at y.p (on the opening quote)
+$fn: _y_double(y: &mut _Y) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 start <- y.p;
+    y.p <- y.p + 1;
+    $var: uint64 breaks <- 0;
+    $var: bool esc <- false;
+    $var: uint64 prot <- 0;
+    $while (y.ok) {
+        $if (y.p >= y.t.len() as uint64) { y.p <- start; _y_fail(y, "found an unterminated quoted scalar"); $break; }
+        $if (_y_marker(y, y.p)) { _y_fail(y, "found unexpected document indicator in a quoted scalar"); $break; }
+        $var: uint8 c <- y.t[y.p];
+        $if (c == '"') {
+            $if (breaks > 0 || esc) { _y_fold_e(&mut o, breaks, esc); breaks <- 0; esc <- false; }
+            y.p <- y.p + 1;
+            $break;
+        }
+        $if (c == '\n') {
+            $if (breaks == 0 && !esc) { _y_trim_blanks(&mut o, prot); }
+            breaks <- breaks + 1;
+            y.p <- y.p + 1;
+            y.lmulti <- true;
+            $while (_y_blank(_y_cur(y))) { y.p <- y.p + 1; }
+            $continue;
+        }
+        $if ((c == ' ' || c == '\t') && breaks == 0 && !esc) { o.push(c); y.p <- y.p + 1; $continue; }
+        $if (breaks > 0 || esc) { _y_fold_e(&mut o, breaks, esc); breaks <- 0; esc <- false; }
+        $if (c == ' ' || c == '\t') { o.push(c); y.p <- y.p + 1; $continue; }
+        $if (c != '\\') { o.push(c); y.p <- y.p + 1; $continue; }
+        # an escape
+        $var: uint8 e <- _y_at(y, y.p + 1);
+        $if (e == '\n') {
+            y.p <- y.p + 2;
+            y.lmulti <- true;
+            esc <- true;
+            $while (_y_blank(_y_cur(y))) { y.p <- y.p + 1; }
+            $continue;
+        }
+        y.p <- y.p + 2;
+        $if (e == '0') { o.push(0); }
+        $elif (e == 'a') { o.push(7); }
+        $elif (e == 'b') { o.push(8); }
+        $elif (e == 't' || e == '\t') { o.push(9); }
+        $elif (e == 'n') { o.push(10); }
+        $elif (e == 'v') { o.push(11); }
+        $elif (e == 'f') { o.push(12); }
+        $elif (e == 'r') { o.push(13); }
+        $elif (e == 'e') { o.push(27); }
+        $elif (e == ' ') { o.push(' '); }
+        $elif (e == '"') { o.push('"'); }
+        $elif (e == '/') { o.push('/'); }
+        $elif (e == '\\') { o.push('\\'); }
+        $elif (e == 'N') { _y_put_utf8(&mut o, 133); }
+        $elif (e == '_') { _y_put_utf8(&mut o, 160); }
+        $elif (e == 'L') { _y_put_utf8(&mut o, 8232); }
+        $elif (e == 'P') { _y_put_utf8(&mut o, 8233); }
+        $elif (e == 'x' || e == 'u' || e == 'U') {
+            $var: uint64 digits <- 2;
+            $if (e == 'u') { digits <- 4; }
+            $if (e == 'U') { digits <- 8; }
+            $var: uint64 cp <- 0;
+            $var: uint64 k <- 0;
+            $while (k < digits) {
+                $var: int64 d <- _y_hexv(_y_at(y, y.p + k));
+                $if (d < 0) { _y_fail(y, "did not find expected hexdecimal number"); $break; }
+                cp <- cp * 16 + d as uint64;
+                k <- k + 1;
+            }
+            $if (!y.ok) { $break; }
+            $if ((cp >= 55296 && cp <= 57343) || cp > 1114111) { _y_fail(y, "found invalid Unicode character escape code"); $break; }
+            _y_put_utf8(&mut o, cp);
+            y.p <- y.p + digits;
+        }
+        $else { y.p <- y.p - 1; _y_fail(y, "found unknown escape character"); $break; }
+        prot <- o.len() as uint64;
+    }
+    $ret o;
+}
+# the first character of a plain scalar is valid
+$fn: _y_plain_start(y: &_Y) -> bool {
+    $var: uint8 c <- _y_cur(y);
+    $var: uint8 d <- _y_at(y, y.p + 1);
+    $if (c == 0 || c == ' ' || c == '\t' || c == '\n') { $ret false; }
+    $if (c == '-') { $ret !_y_bz(d); }
+    $if (c == '?' || c == ':') { $ret y.flow == 0 && !_y_bz(d); }
+    $if (c == ',' || c == '[' || c == ']' || c == '{' || c == '}' || c == '#' || c == '&' || c == '*' || c == '!' || c == '|' || c == '>' || c == '\'' || c == '"' || c == '%' || c == '@' || c == '`') { $ret false; }
+    $ret true;
+}
+# plain scalar at y.p; n is the indent of the enclosing block collection
+$fn: _y_plain(y: &mut _Y, n: int64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 breaks <- 0;
+    $var: bool first <- true;
+    $while (y.ok) {
+        # one line of content
+        $var: uint64 line_start <- y.p;
+        $while (y.p < y.t.len() as uint64) {
+            $var: uint8 c <- y.t[y.p];
+            $if (c == '\n') { $break; }
+            $if (c == ':') {
+                $var: uint8 d <- _y_at(y, y.p + 1);
+                $if (_y_bz(d)) { $break; }
+                $if (y.flow > 0 && _y_flowind(d)) { _y_fail(y, "found unexpected ':'"); $break; }
+            }
+            $if (c == '#' && y.p > line_start && _y_blank(y.t[y.p - 1])) { $break; }
+            $if (c == '#' && y.p == line_start && !first) { $break; }
+            $if (y.flow > 0 && _y_flowind(c)) { $break; }
+            $if (c == ' ' || c == '\t') {
+                # blanks: kept only when more content follows on the line
+                $var: uint64 q <- y.p;
+                $while (q < y.t.len() as uint64 && _y_blank(y.t[q])) { q <- q + 1; }
+                $var: uint8 d2 <- _y_at(y, q);
+                $if (d2 == '\n' || d2 == 0 || d2 == '#') { $break; }
+                $if (d2 == ':' && _y_bz(_y_at(y, q + 1))) { $break; }
+                $if (y.flow > 0 && (_y_flowind(d2) || (d2 == ':' && _y_flowind(_y_at(y, q + 1))))) { $break; }
+                $if (breaks > 0) { _y_fold(&mut o, breaks); breaks <- 0; }
+                $while (y.p < q) { o.push(y.t[y.p]); y.p <- y.p + 1; }
+                $continue;
+            }
+            $if (breaks > 0) { _y_fold(&mut o, breaks); breaks <- 0; }
+            o.push(c);
+            y.p <- y.p + 1;
+        }
+        first <- false;
+        # does the scalar continue on a later line?
+        $var: uint64 q <- y.p;
+        $var: uint64 nb <- 0;
+        $var: bool tab_lead <- false;
+        $var: uint64 ls <- q;
+        $while (q < y.t.len() as uint64 && (y.t[q] == ' ' || y.t[q] == '\t' || y.t[q] == '\n')) {
+            $if (y.t[q] == '\n') { nb <- nb + 1; ls <- q + 1; tab_lead <- false; }
+            $elif (y.t[q] == '\t') { tab_lead <- true; }
+            q <- q + 1;
+        }
+        $if (nb == 0 || q >= y.t.len() as uint64) { $break; }
+        $var: uint8 cc <- y.t[q];
+        $if (cc == '#') { $break; }
+        $if (_y_marker(y, q)) { $break; }
+        $var: int64 cq <- (q - ls) as int64;
+        $if (y.flow == 0 && cq <= n) { $break; }
+        $if (y.flow == 0 && tab_lead && cq <= n) { $break; }
+        $if (cc == ':' && _y_bz(_y_at(y, q + 1))) { $break; }
+        $if (y.flow > 0 && _y_flowind(cc)) { $break; }
+        $if (y.flow > 0 && cc == ':' && _y_flowind(_y_at(y, q + 1))) { $break; }
+        breaks <- nb;
+        y.lmulti <- true;
+        y.p <- q;
+    }
+    $ret o;
+}
+# block scalar (| or >) at y.p; n is the indent of the enclosing block collection
+$fn: _y_block_scalar(y: &mut _Y, n: int64) -> $list[uint8] {
+    $var: bool fold <- y.t[y.p] == '>';
+    y.p <- y.p + 1;
+    $var: int64 chomp <- 0;
+    $var: int64 incr <- 0;
+    $var: uint64 k <- 0;
+    $while (k < 2) {
+        $var: uint8 c <- _y_cur(y);
+        $if (c == '+' || c == '-') {
+            $if (chomp != 0) { _y_fail(y, "found an invalid block scalar header"); $ret []; }
+            $if (c == '+') { chomp <- 1; } $else { chomp <- 0 - 1; }
+            y.p <- y.p + 1;
+        } $elif (c >= '1' && c <= '9') {
+            $if (incr != 0) { _y_fail(y, "found an invalid block scalar header"); $ret []; }
+            incr <- (c - '0') as int64;
+            y.p <- y.p + 1;
+        } $else { $break; }
+        k <- k + 1;
+    }
+    # the rest of the header line: blanks and a comment only
+    $while (_y_blank(_y_cur(y))) { y.p <- y.p + 1; }
+    $if (_y_cur(y) == '#') { $while (y.p < y.t.len() as uint64 && y.t[y.p] != '\n') { y.p <- y.p + 1; } }
+    $if (y.p < y.t.len() as uint64 && y.t[y.p] != '\n') { _y_fail(y, "did not find expected comment or line break"); $ret []; }
+    $if (y.p < y.t.len() as uint64) { y.p <- y.p + 1; }
+    # the content indentation
+    $var: int64 indent <- 0;
+    $if (incr > 0) {
+        $if (n >= 0) { indent <- n + incr; } $else { indent <- incr; }
+    }
+    $var: $list[uint8] o <- [];
+    $var: uint64 trailing <- 0;
+    $var: bool leading_blank <- false;
+    $var: bool first_line <- true;
+    $var: uint64 pending <- 0;        # empty lines waiting
+    $if (indent == 0) {
+        # the deepest of the leading empty lines, but at least n + 1 and at least 1
+        $var: uint64 q <- y.p;
+        $var: int64 maxi <- 0;
+        $while (q < y.t.len() as uint64) {
+            $var: uint64 sp <- 0;
+            $while (q + sp < y.t.len() as uint64 && y.t[q + sp] == ' ') { sp <- sp + 1; }
+            $var: uint8 e <- _y_at(y, q + sp);
+            $if (e == '\t') { _y_fail(y, "found a tab character where an indentation space is expected"); $ret []; }
+            $if (e == '\n') { $if (sp as int64 > maxi) { maxi <- sp as int64; } q <- q + sp + 1; $continue; }
+            $if (e == 0) { $if (sp as int64 > maxi) { maxi <- sp as int64; } }
+            $if (sp as int64 > maxi && e != 0) { maxi <- sp as int64; }
+            $break;
+        }
+        $var: uint64 q2 <- y.p;
+        $var: uint64 sp2 <- 0;
+        $while (q2 < y.t.len() as uint64) {
+            sp2 <- 0;
+            $while (q2 + sp2 < y.t.len() as uint64 && y.t[q2 + sp2] == ' ') { sp2 <- sp2 + 1; }
+            $if (_y_at(y, q2 + sp2) == '\n') { q2 <- q2 + sp2 + 1; $continue; }
+            $break;
+        }
+        # the indentation of the first non empty line, or the widest empty line before it
+        $var: int64 first_sp <- sp2 as int64;
+        $if (q2 >= y.t.len() as uint64) { first_sp <- 0; }
+        indent <- maxi;
+        $if (first_sp > indent) { indent <- first_sp; }
+        $if (indent < n + 1) { indent <- n + 1; }
+        $if (indent < 1) { indent <- 1; }
+    }
+    $while (y.ok && y.p < y.t.len() as uint64) {
+        $if (_y_marker(y, y.p)) { $break; }
+        # the indentation of this line
+        $var: uint64 sp <- 0;
+        $while (y.p + sp < y.t.len() as uint64 && y.t[y.p + sp] == ' ' && (sp as int64) < indent) { sp <- sp + 1; }
+        $var: uint8 e <- _y_at(y, y.p + sp);
+        $if (e == '\n') {
+            # an empty (or too short and blank) line
+            pending <- pending + 1;
+            y.p <- y.p + sp + 1;
+            $continue;
+        }
+        $if ((sp as int64) < indent) {
+            $if (e == '\t') { _y_fail(y, "found a tab character where an indentation space is expected"); $break; }
+            $break;
+        }
+        $if (e == 0) { y.p <- y.p + sp; $break; }
+        $if (e == '\t' && false) { $break; }
+        # content line
+        $var: bool this_blank <- e == ' ' || e == '\t';
+        $if (fold) {
+            $if (!first_line) {
+                $if (!leading_blank && !this_blank) {
+                    $if (pending == 0) { o.push(' '); } $else { $var: uint64 z <- 0; $while (z < pending) { o.push('\n'); z <- z + 1; } }
+                } $else {
+                    $var: uint64 z2 <- 0;
+                    $while (z2 < pending + 1) { o.push('\n'); z2 <- z2 + 1; }
+                }
+            } $else {
+                $var: uint64 z3 <- 0;
+                $while (z3 < pending) { o.push('\n'); z3 <- z3 + 1; }
+            }
+        } $else {
+            $if (!first_line) { o.push('\n'); }
+            $var: uint64 z4 <- 0;
+            $while (z4 < pending) { o.push('\n'); z4 <- z4 + 1; }
+        }
+        pending <- 0;
+        first_line <- false;
+        leading_blank <- this_blank;
+        y.p <- y.p + sp;
+        $while (y.p < y.t.len() as uint64 && y.t[y.p] != '\n') { o.push(y.t[y.p]); y.p <- y.p + 1; }
+        trailing <- 1;
+        $if (y.p < y.t.len() as uint64) { y.p <- y.p + 1; }
+        $else { trailing <- 0; }
+    }
+    # chomping: the final line break and the empty lines after it
+    $if (first_line) {
+        # no content at all
+        $if (chomp > 0) { $var: uint64 z5 <- 0; $while (z5 < pending) { o.push('\n'); z5 <- z5 + 1; } }
+    } $else {
+        $if (chomp == 0 - 1) { }
+        $else {
+            $if (trailing == 1) { o.push('\n'); }
+            $if (chomp > 0) { $var: uint64 z6 <- 0; $while (z6 < pending) { o.push('\n'); z6 <- z6 + 1; } }
+        }
+    }
+    y.skey <- true;
+    $ret o;
+}
+
+# ---------------------------------------------------------------- properties
+$fn: _y_anchor_name(y: &mut _Y) -> $list[uint8] {
+    y.p <- y.p + 1;
+    $var: $list[uint8] o <- [];
+    $while (_y_alnum(_y_cur(y))) { o.push(y.t[y.p]); y.p <- y.p + 1; }
+    $if (o.len() == 0) { _y_fail(y, "did not find expected alphabetic or numeric character"); }
+    $ret o;
+}
+# the kind of a tag written at y.p
+$fn: _y_tag(y: &mut _Y) -> uint64 {
+    $var: $list[uint8] raw <- [];
+    $var: uint64 start <- y.p;
+    $if (_y_at(y, y.p + 1) == '<') {
+        y.p <- y.p + 2;
+        $while (y.p < y.t.len() as uint64 && y.t[y.p] != '>' && !_y_bz(y.t[y.p])) { raw.push(y.t[y.p]); y.p <- y.p + 1; }
+        $if (_y_cur(y) != '>') { _y_fail(y, "did not find the expected '>'"); $ret 0; }
+        y.p <- y.p + 1;
+        $var: $list[uint8] pre <- _yb("tag:yaml.org,2002:");
+        $var: $list[uint8] suf <- [];
+        $if (raw.len() > pre.len() as uint64) {
+            $var: uint64 i <- 0;
+            $var: bool same <- true;
+            $while (i < pre.len() as uint64) { $if (raw[i] != pre[i]) { same <- false; } i <- i + 1; }
+            $if (same) { $var: uint64 k <- pre.len() as uint64; $while (k < raw.len() as uint64) { suf.push(raw[k]); k <- k + 1; } $ret _y_tag_kind(&suf); }
+        }
+        $ret 9;
+    }
+    y.p <- y.p + 1;
+    # a handle and a suffix
+    $while (y.p < y.t.len() as uint64 && _y_uri_char(y.t[y.p], y.flow > 0)) {
+        $if (y.t[y.p] == '%' && (_y_hexv(_y_at(y, y.p + 1)) < 0 || _y_hexv(_y_at(y, y.p + 2)) < 0)) { _y_fail(y, "did not find URI escaped octet"); $ret 0; }
+        raw.push(y.t[y.p]);
+        y.p <- y.p + 1;
+    }
+    $if (raw.len() == 0) { $ret 1; }
+    $var: $list[uint8] suffix <- [];
+    $var: uint64 bang <- raw.len() as uint64;
+    $var: uint64 i2 <- 0;
+    $while (i2 < raw.len() as uint64) { $if (raw[i2] == '!') { bang <- i2; $break; } i2 <- i2 + 1; }
+    $if (bang + 1 == raw.len() as uint64 && raw.len() >= 1) { _y_fail(y, "did not find expected tag URI"); $ret 0; }
+    $if (bang > 0 && bang < raw.len() as uint64) {
+        $var: $list[uint8] hn <- [];
+        hn.push('!');
+        $var: uint64 hk <- 0;
+        $while (hk <= bang) { hn.push(raw[hk]); hk <- hk + 1; }
+        $var: bool found <- false;
+        $var: uint64 hh <- 0;
+        $while (hh < y.th.len() as uint64) { $if (_y_same(&y.th[hh], &hn)) { found <- true; } hh <- hh + 1; }
+        $if (!found) { _y_fail(y, "found undefined tag handle"); $ret 0; }
+        $ret 9;
+    }
+    $if (bang == 0 && raw.len() >= 1) {
+        # !!suffix
+        $var: uint64 k2 <- 1; $while (k2 < raw.len() as uint64) { suffix.push(raw[k2]); k2 <- k2 + 1; }
+        $var: bool custom <- false;
+        $var: uint64 h <- 0;
+        $while (h < y.th.len() as uint64) {
+            $if (_y_eq(&y.th[h], "!!")) { custom <- true; $if (_y_eq(&y.tp[h], "tag:yaml.org,2002:")) { custom <- false; } }
+            h <- h + 1;
+        }
+        $if (custom) { $ret 9; }
+        $ret _y_tag_kind(&suffix);
+    }
+    $ret 9;
+}
+$fn: _y_uri_char(c: uint8, in_flow: bool) -> bool {
+    $if (_y_alnum(c)) { $ret true; }
+    $if (c == ';' || c == '/' || c == '?' || c == ':' || c == '@' || c == '&' || c == '=' || c == '+' || c == '$' || c == '.' || c == '%' || c == '!' || c == '~' || c == '*' || c == '\'' || c == '(' || c == ')') { $ret true; }
+    $ret false;
+}
+$fn: _y_tag_kind(s: &$list[uint8]) -> uint64 {
+    $if (_y_eq(s, "str")) { $ret 2; }
+    $if (_y_eq(s, "int")) { $ret 3; }
+    $if (_y_eq(s, "float")) { $ret 4; }
+    $if (_y_eq(s, "bool")) { $ret 5; }
+    $if (_y_eq(s, "null")) { $ret 6; }
+    $if (_y_eq(s, "map")) { $ret 7; }
+    $if (_y_eq(s, "seq")) { $ret 8; }
+    $ret 9;
+}
+# anchors and tags, in any order, each at most once; crossed tells whether a line break came after them
+$fn: _y_props(y: &mut _Y) -> _YProps {
+    $var: _YProps r <- _YProps { anchor: [], has_anchor: false, tag: 0, crossed: false };
+    $var: bool has_tag <- false;
+    $while (y.ok) {
+        $var: uint8 c <- _y_cur(y);
+        $if (c == '&') {
+            $if (r.has_anchor) { _y_fail(y, "found duplicate anchor"); $break; }
+            r.anchor <- _y_anchor_name(y);
+            r.has_anchor <- true;
+            y.skey <- false;
+            $var: uint8 a <- _y_cur(y);
+            $if (!(_y_bz(a) || a == '?' || a == ':' || a == ',' || a == ']' || a == '}' || a == '%' || a == '@' || a == '`')) { _y_fail(y, "did not find expected whitespace or line break"); $break; }
+            $if (a == ':' && !_y_bz(_y_at(y, y.p + 1)) && y.flow == 0) { _y_fail(y, "did not find expected whitespace or line break"); $break; }
+            $if (!_y_bz(a)) { $break; }
+        } $elif (c == '!') {
+            $if (has_tag) { _y_fail(y, "found duplicate tag"); $break; }
+            r.tag <- _y_tag(y);
+            has_tag <- true;
+            y.skey <- false;
+            $if (!y.ok) { $break; }
+            $var: uint8 b <- _y_cur(y);
+            $if (!(_y_bz(b) || (y.flow > 0 && b == ','))) { _y_fail(y, "did not find expected whitespace or line break"); $break; }
+            $if (!_y_bz(b)) { $break; }
+        } $else { $break; }
+        $if (r.crossed) { $break; }
+        r.crossed <- _y_skip(y);
+        $if (r.crossed) { $break; }
+    }
+    $ret r;
+}
+$fn: _y_store_anchor(y: &mut _Y, name: &$list[uint8], v: &JVal) -> void {
+    $var: uint64 i <- 0;
+    $while (i < y.an.len() as uint64) {
+        $if (_y_same(&y.an[i], name)) { _y_fail(y, "found duplicate anchor"); $ret; }
+        i <- i + 1;
+    }
+    y.an.push(name.clone());
+    y.av.push(jv_clone(v));
+    y.asz.push(_y_size(v));
+}
+$fn: _y_same(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _y_alias(y: &mut _Y) -> JVal {
+    $var: $list[uint8] name <- _y_anchor_name(y);
+    $if (!y.ok) { $ret jv_new(0); }
+    $var: uint8 a <- _y_cur(y);
+    $if (!(_y_bz(a) || a == '?' || a == ':' || a == ',' || a == ']' || a == '}' || a == '%' || a == '@' || a == '`')) { _y_fail(y, "did not find expected whitespace or line break"); $ret jv_new(0); }
+    $var: uint64 i <- 0;
+    $while (i < y.an.len() as uint64) {
+        $if (_y_same(&y.an[i], &name)) {
+            y.alias_nodes <- y.alias_nodes + y.asz[i];
+            $if (y.alias_nodes > y.alias_cap) { _y_fail(y, "the aliases expand to too many nodes"); $ret jv_new(0); }
+            $ret jv_clone(&y.av[i]);
+        }
+        i <- i + 1;
+    }
+    _y_fail(y, "found undefined alias");
+    $ret jv_new(0);
+}
+
+# ---------------------------------------------------------------- mappings
+$fn: _y_key_text(y: &mut _Y, k: &JVal) -> $list[uint8] {
+    $if (k.kind == 3 || k.kind == 2) { $ret k.text.clone(); }
+    $if (k.kind == 0) { $ret _yb("null"); }
+    $if (k.kind == 1) { $if (k.b) { $ret _yb("true"); } $ret _yb("false"); }
+    _y_fail(y, "a mapping key must be a scalar");
+    $ret [];
+}
+# the pairs of a mapping node being merged in (<<), failing when it is not a mapping or a sequence of mappings
+$fn: _y_merge_source(y: &mut _Y, v: &JVal, out: &mut $list[_YPair]) -> void {
+    $if (v.kind == 5) {
+        $var: uint64 i <- 0;
+        $while (i < v.items.len() as uint64) { out.push(_YPair { key: v.keys[i].clone(), val: jv_clone(&v.items[i]) }); i <- i + 1; }
+        $ret;
+    }
+    $if (v.kind == 4) {
+        $var: uint64 k <- v.items.len() as uint64;
+        $while (k > 0) {
+            k <- k - 1;
+            $if (v.items[k].kind != 5) { _y_fail(y, "expected a mapping for merging"); $ret; }
+            _y_merge_source(y, &v.items[k], out);
+        }
+        $ret;
+    }
+    _y_fail(y, "expected a mapping or list of mappings for merging");
+}
+# a mapping from the explicit pairs and the merged ones: merged first (the first listed source wins), explicit keys win over them
+$fn: _y_build_map(y: &mut _Y, keys: &$list[$list[uint8]], vals: &$list[JVal], merge: &$list[_YPair]) -> JVal {
+    $var: JVal m <- jv_new(5);
+    $var: uint64 i <- 0;
+    # explicit duplicates are an error
+    $while (i < keys.len() as uint64) {
+        $var: uint64 j <- 0;
+        $while (j < i) { $if (_y_same(&keys[i], &keys[j])) { _y_fail(y, "found a duplicate key"); $ret m; } j <- j + 1; }
+        i <- i + 1;
+    }
+    $var: uint64 a <- 0;
+    $while (a < merge.len() as uint64) {
+        $var: int64 at <- 0 - 1;
+        $var: uint64 q <- 0;
+        $while (q < m.keys.len() as uint64) { $if (_y_same(&m.keys[q], &merge[a].key)) { at <- q as int64; $break; } q <- q + 1; }
+        $if (at >= 0) { m.items[at as uint64] <- jv_clone(&merge[a].val); }
+        $else { m.keys.push(merge[a].key.clone()); m.items.push(jv_clone(&merge[a].val)); }
+        a <- a + 1;
+    }
+    $var: uint64 b <- 0;
+    $while (b < keys.len() as uint64) {
+        $var: int64 at2 <- 0 - 1;
+        $var: uint64 q2 <- 0;
+        $while (q2 < m.keys.len() as uint64) { $if (_y_same(&m.keys[q2], &keys[b])) { at2 <- q2 as int64; $break; } q2 <- q2 + 1; }
+        $if (at2 >= 0) { m.items[at2 as uint64] <- jv_clone(&vals[b]); }
+        $else { m.keys.push(keys[b].clone()); m.items.push(jv_clone(&vals[b])); }
+        b <- b + 1;
+    }
+    $ret m;
+}
+
+# ---------------------------------------------------------------- flow collections
+# one flow node (a collection, a scalar, an alias, or nothing before , ] } or :)
+$fn: _y_flow_node(y: &mut _Y) -> JVal {
+    $if (y.depth > YAML_MAX_DEPTH) { _y_fail(y, "the document is nested too deeply"); $ret jv_new(0); }
+    $var: _YProps pr <- _y_props(y);
+    $if (!y.ok) { $ret jv_new(0); }
+    _y_skip(y);
+    y.lmulti <- false;
+    $var: uint8 c <- _y_cur(y);
+    $var: JVal v <- jv_new(0);
+    $if (!y.ok) { $ret v; }
+    $if (c == '[') { y.depth <- y.depth + 1; v <- _y_flow_seq(y); y.depth <- y.depth - 1; y.lmulti <- false; $if (pr.tag == 7 || (pr.tag >= 2 && pr.tag <= 6)) { _y_fail(y, "a sequence carries a wrong tag"); } }
+    $elif (c == '{') { y.depth <- y.depth + 1; v <- _y_flow_map(y); y.depth <- y.depth - 1; y.lmulti <- false; $if (pr.tag == 8 || (pr.tag >= 2 && pr.tag <= 6)) { _y_fail(y, "a mapping carries a wrong tag"); } }
+    $elif (c == '*') {
+        $if (pr.has_anchor || pr.tag != 0) { _y_fail(y, "an alias takes no properties"); $ret v; }
+        y.skey <- false;
+        v <- _y_alias(y);
+        $ret v;
+    }
+    $elif (c == '"') {
+        y.lmulti <- false;
+        $var: $list[uint8] s <- _y_double(y);
+        y.skey <- false;
+        y.lp <- false;
+        _y_count(y, 1);
+        v <- _y_scalar_value(y, &s, false, pr.tag);
+    }
+    $elif (c == '\'') {
+        y.lmulti <- false;
+        $var: $list[uint8] s2 <- _y_single(y);
+        y.skey <- false;
+        y.lp <- false;
+        _y_count(y, 1);
+        v <- _y_scalar_value(y, &s2, false, pr.tag);
+    }
+    $elif (c == ',' || c == ']' || c == '}' || (c == ':' && (_y_bz(_y_at(y, y.p + 1)) || _y_flowind(_y_at(y, y.p + 1))))) {
+        _y_count(y, 1);
+        $if (pr.tag == 7 || pr.tag == 8) { _y_fail(y, "an empty node carries a collection tag"); }
+        $var: $list[uint8] empty <- [];
+        v <- _y_scalar_value(y, &empty, true, pr.tag);
+        y.lp <- false;
+    }
+    $elif (_y_plain_start(y)) {
+        y.lmulti <- false;
+        $var: $list[uint8] s3 <- _y_plain(y, 0 - 1);
+        y.skey <- false;
+        y.lp <- true;
+        _y_count(y, 1);
+        v <- _y_scalar_value(y, &s3, true, pr.tag);
+    }
+    $else { _y_fail(y, "did not find expected node content"); $ret v; }
+    $if (pr.has_anchor && y.ok) { _y_store_anchor(y, &pr.anchor, &v); }
+    $ret v;
+}
+# the value after a ':' inside a flow mapping or a single pair
+$fn: _y_flow_value(y: &mut _Y) -> JVal {
+    _y_skip(y);
+    $var: uint8 c <- _y_cur(y);
+    $if (c == ',' || c == ']' || c == '}') { _y_count(y, 1); $ret jv_new(0); }
+    $ret _y_flow_node(y);
+}
+$fn: _y_flow_seq(y: &mut _Y) -> JVal {
+    $var: JVal s <- jv_new(4);
+    _y_count(y, 1);
+    y.p <- y.p + 1;
+    y.flow <- y.flow + 1;
+    y.skey <- false;
+    $while (y.ok) {
+        _y_skip(y);
+        $if (!y.ok) { $break; }
+        $var: uint8 c <- _y_cur(y);
+        $if (y.p >= y.t.len() as uint64) { _y_fail(y, "did not find expected ',' or ']'"); $break; }
+        $if (c == ']') { y.p <- y.p + 1; $break; }
+        $if (c == ',') { _y_fail(y, "did not find expected node content"); $break; }
+        $var: JVal item <- jv_new(0);
+        $var: bool explicit <- false;
+        $if (c == '?') { explicit <- true; y.p <- y.p + 1; _y_skip(y); }
+        $if (_y_cur(y) == ':' && (_y_bz(_y_at(y, y.p + 1)) || _y_flowind(_y_at(y, y.p + 1)))) { _y_fail(y, "did not find expected node content"); $break; }
+        $var: uint64 kstart <- y.p;
+        $var: bool quoted_key <- _y_cur(y) == '"' || _y_cur(y) == '\'' || _y_cur(y) == '[' || _y_cur(y) == '{';
+        $var: bool plain_key <- false;
+        $if (explicit && (_y_cur(y) == ',' || _y_cur(y) == ']')) { _y_fail(y, "did not find expected node content"); $break; }
+        $else { item <- _y_flow_node(y); plain_key <- y.lp; }
+        $if (!y.ok) { $break; }
+        $var: uint64 kend <- y.p;
+        _y_skip(y);
+        $var: uint8 d <- _y_cur(y);
+        $var: bool colon <- d == ':';
+        $if (colon || explicit) {
+            $if (!explicit && (y.lmulti || _y_has_break(y, kstart, y.p))) { _y_fail(y, "mapping keys must be on one line"); $break; }
+            $if (!explicit && y.p - kstart > 1024) { _y_fail(y, "the simple key is too long"); $break; }
+            $var: JVal val <- jv_new(0);
+            $if (colon) {
+                y.p <- y.p + 1;
+                val <- _y_flow_value(y);
+            } $else { _y_count(y, 1); }
+            $if (!y.ok) { $break; }
+            $var: $list[uint8] kt <- _y_key_text(y, &item);
+            $if (!y.ok) { $break; }
+            $var: $list[$list[uint8]] pk <- [];
+            $var: $list[JVal] pv <- [];
+            $var: $list[_YPair] pm <- [];
+            $if (plain_key && item.kind == 3 && _y_eq(&kt, "<<")) { _y_merge_source(y, &val, &mut pm); }
+            $else { pk.push(kt); pv.push(val); }
+            $if (!y.ok) { $break; }
+            _y_count(y, 1);
+            s.items.push(_y_build_map(y, &pk, &pv, &pm));
+            _y_skip(y);
+        } $else { s.items.push(item); }
+        $if (!y.ok) { $break; }
+        $var: uint8 e <- _y_cur(y);
+        $if (e == ',') { y.p <- y.p + 1; $continue; }
+        $if (e == ']') { y.p <- y.p + 1; $break; }
+        _y_fail(y, "did not find expected ',' or ']'");
+    }
+    y.flow <- y.flow - 1;
+    y.skey <- false;
+    $ret s;
+}
+$fn: _y_has_break(y: &_Y, a: uint64, b: uint64) -> bool {
+    $var: uint64 i <- a;
+    $while (i < b && i < y.t.len() as uint64) { $if (y.t[i] == '\n') { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: _y_flow_map(y: &mut _Y) -> JVal {
+    $var: $list[$list[uint8]] keys <- [];
+    $var: $list[JVal] vals <- [];
+    $var: $list[_YPair] merge <- [];
+    _y_count(y, 1);
+    y.p <- y.p + 1;
+    y.flow <- y.flow + 1;
+    y.skey <- false;
+    $while (y.ok) {
+        _y_skip(y);
+        $if (!y.ok) { $break; }
+        $var: uint8 c <- _y_cur(y);
+        $if (y.p >= y.t.len() as uint64) { _y_fail(y, "did not find expected ',' or '}'"); $break; }
+        $if (c == '}') { y.p <- y.p + 1; $break; }
+        $if (c == ',') { _y_fail(y, "did not find expected node content"); $break; }
+        $var: bool explicit <- false;
+        $if (c == '?') { explicit <- true; y.p <- y.p + 1; _y_skip(y); }
+        $var: uint64 kstart <- y.p;
+        $var: bool quoted_key <- _y_cur(y) == '"' || _y_cur(y) == '\'' || _y_cur(y) == '[' || _y_cur(y) == '{';
+        $var: JVal key <- jv_new(0);
+        $var: bool plain_key <- false;
+        $if (_y_cur(y) == ',' || _y_cur(y) == '}' || (_y_cur(y) == ':' && explicit)) { _y_count(y, 1); }
+        $elif (_y_cur(y) == ':' && (_y_bz(_y_at(y, y.p + 1)) || _y_flowind(_y_at(y, y.p + 1)))) { _y_fail(y, "did not find expected node content"); $break; }
+        $else { key <- _y_flow_node(y); plain_key <- y.lp; }
+        $if (!y.ok) { $break; }
+        $var: uint64 kend <- y.p;
+        $var: bool kmulti <- y.lmulti;
+        _y_skip(y);
+        $var: uint8 d <- _y_cur(y);
+        $var: JVal val <- jv_new(0);
+        $var: bool colon <- d == ':';
+        $if (colon) {
+            $if (!explicit && (kmulti || _y_has_break(y, kstart, y.p))) { _y_fail(y, "mapping keys must be on one line"); $break; }
+            $if (!explicit && y.p - kstart > 1024) { _y_fail(y, "the simple key is too long"); $break; }
+            y.p <- y.p + 1;
+            val <- _y_flow_value(y);
+            $if (!y.ok) { $break; }
+        } $else { _y_count(y, 1); }
+        $var: $list[uint8] kt <- _y_key_text(y, &key);
+        $if (!y.ok) { $break; }
+        $if (plain_key && key.kind == 3 && _y_eq(&kt, "<<")) { _y_merge_source(y, &val, &mut merge); }
+        $else { keys.push(kt); vals.push(val); }
+        _y_skip(y);
+        $if (!y.ok) { $break; }
+        $var: uint8 e <- _y_cur(y);
+        $if (e == ',') { y.p <- y.p + 1; $continue; }
+        $if (e == '}') { y.p <- y.p + 1; $break; }
+        _y_fail(y, "did not find expected ',' or '}'");
+    }
+    y.flow <- y.flow - 1;
+    y.skey <- false;
+    $if (!y.ok) { $ret jv_new(5); }
+    $ret _y_build_map(y, &keys, &vals, &merge);
+}
+
+# ---------------------------------------------------------------- block nodes
+# a quoted scalar, a flow collection, an alias or a plain scalar at y.p (the properties are already read); tag is applied to scalars
+$fn: _y_token(y: &mut _Y, n: int64, tag: uint64) -> JVal {
+    $var: uint8 c <- _y_cur(y);
+    $var: JVal v <- jv_new(0);
+    y.lmulti <- false;
+    $if (c == '[') {
+        v <- _y_flow_seq(y);
+        $if (tag == 7 || (tag >= 2 && tag <= 6)) { _y_fail(y, "a sequence carries a wrong tag"); }
+    } $elif (c == '{') {
+        v <- _y_flow_map(y);
+        $if (tag == 8 || (tag >= 2 && tag <= 6)) { _y_fail(y, "a mapping carries a wrong tag"); }
+    } $elif (c == '*') {
+        y.skey <- false;
+        v <- _y_alias(y);
+    } $elif (c == '"') {
+        $var: $list[uint8] s <- _y_double(y);
+        y.skey <- false; y.lp <- false;
+        _y_count(y, 1);
+        v <- _y_scalar_value(y, &s, false, tag);
+    } $elif (c == '\'') {
+        $var: $list[uint8] s2 <- _y_single(y);
+        y.skey <- false; y.lp <- false;
+        _y_count(y, 1);
+        v <- _y_scalar_value(y, &s2, false, tag);
+    } $elif (_y_plain_start(y)) {
+        $var: $list[uint8] s3 <- _y_plain(y, n);
+        y.skey <- false; y.lp <- true;
+        _y_count(y, 1);
+        v <- _y_scalar_value(y, &s3, true, tag);
+    } $else { _y_fail(y, "found character that cannot start any token"); }
+    $ret v;
+}
+# whether the token at y.p is followed (on its line) by a ':' that makes it an implicit key; the state is restored
+$fn: _y_key_ahead(y: &mut _Y, n: int64) -> bool {
+    $var: uint64 sp <- y.p;
+    $var: bool sk <- y.skey;
+    $var: uint64 sf <- y.flow;
+    $var: uint64 sd <- y.depth;
+    $var: uint64 sn <- y.nodes;
+    $var: bool slp <- y.lp;
+    $var: bool slm <- y.lmulti;
+    $var: uint64 sa <- y.an.len() as uint64;
+    $var: JVal t <- _y_token(y, n, 0);
+    $var: bool res <- false;
+    $if (y.ok) {
+        $var: uint64 kend <- y.p;
+        $var: uint64 q <- y.p;
+        $while (q < y.t.len() as uint64 && _y_blank(y.t[q])) { q <- q + 1; }
+        $if (_y_at(y, q) == ':' && _y_bz(_y_at(y, q + 1)) && !y.lmulti && !_y_has_break(y, sp, kend) && kend - sp <= 1024) { res <- true; }
+    }
+    y.ok <- true; y.err <- []; y.p <- sp; y.skey <- sk; y.flow <- sf; y.depth <- sd; y.nodes <- sn; y.lp <- slp; y.lmulti <- slm;
+    $while (y.an.len() as uint64 > sa) { y.an.pop(); y.av.pop(); y.asz.pop(); }
+    $ret res;
+}
+$fn: _y_apply_collection(y: &mut _Y, v: JVal, pr: &_YProps) -> JVal {
+    $if (pr.has_anchor && y.ok) { _y_store_anchor(y, &pr.anchor, &v); }
+    $ret v;
+}
+$fn: _y_block_seq(y: &mut _Y, col: int64) -> JVal {
+    $var: JVal s <- jv_new(4);
+    _y_count(y, 1);
+    $while (y.ok) {
+        # on a '-'
+        y.p <- y.p + 1;
+        y.skey <- true;
+        s.items.push(_y_node(y, col, true, false));
+        $if (!y.ok) { $break; }
+        _y_skip(y);
+        $if (!y.ok || _y_end(y)) { $break; }
+        $var: int64 nc <- _y_col(y, y.p);
+        $if (nc > col) { _y_fail(y, "did not find expected '-' indicator"); $break; }
+        $if (nc < col) { $break; }
+        $if (!(_y_cur(y) == '-' && _y_bz(_y_at(y, y.p + 1)))) { $break; }
+    }
+    $ret s;
+}
+# a block mapping at column col; when have_first the first key (fk) is parsed and y.p is on its ':'
+$fn: _y_block_map(y: &mut _Y, col: int64, fk: JVal, have_first: bool, first_plain: bool) -> JVal {
+    $var: $list[$list[uint8]] keys <- [];
+    $var: $list[JVal] vals <- [];
+    $var: $list[_YPair] merge <- [];
+    $var: bool first <- have_first;
+    _y_count(y, 1);
+    $var: JVal pending_key <- fk;
+    $var: bool pending_plain <- first_plain;
+    $while (y.ok) {
+        $var: JVal key <- jv_new(0);
+        $var: bool kplain <- false;
+        $var: bool has_value <- false;
+        $var: bool explicit <- false;
+        $if (first) {
+            key <- pending_key;
+            kplain <- pending_plain;
+            first <- false;
+            has_value <- true;
+        } $else {
+            _y_skip(y);
+            $if (!y.ok || _y_end(y)) { $break; }
+            $var: int64 ec <- _y_col(y, y.p);
+            $if (ec < col) { $break; }
+            $if (ec > col) { _y_fail(y, "did not find expected key"); $break; }
+            $var: uint8 c <- _y_cur(y);
+            $if (c == '-' && _y_bz(_y_at(y, y.p + 1))) { _y_fail(y, "did not find expected key"); $break; }
+            $if (c == '?' && _y_bz(_y_at(y, y.p + 1))) {
+                explicit <- true;
+                y.p <- y.p + 1;
+                y.skey <- true;
+                key <- _y_node(y, col, true, false);
+                $if (!y.ok) { $break; }
+                kplain <- y.lp;
+                _y_skip(y);
+                $if (y.ok && !_y_end(y) && _y_col(y, y.p) == col && _y_cur(y) == ':' && _y_bz(_y_at(y, y.p + 1))) { has_value <- true; }
+            } $elif (c == ':' && _y_bz(_y_at(y, y.p + 1))) {
+                _y_fail(y, "did not find expected key"); $break;
+            } $else {
+                # an implicit key, with its properties
+                $var: _YProps pr <- _y_props(y);
+                $if (!y.ok) { $break; }
+                $if (pr.crossed) { _y_fail(y, "did not find expected key"); $break; }
+                $if (_y_cur(y) == '*' && (pr.has_anchor || pr.tag != 0)) { _y_fail(y, "an alias takes no properties"); $break; }
+                $if ((pr.has_anchor || pr.tag != 0) && _y_cur(y) == ':' && _y_bz(_y_at(y, y.p + 1))) {
+                    key <- _y_empty(y, &pr);
+                    kplain <- false;
+                } $else {
+                    key <- _y_token(y, col, pr.tag);
+                    $if (!y.ok) { $break; }
+                    kplain <- y.lp;
+                    $if (pr.has_anchor) { _y_store_anchor(y, &pr.anchor, &key); }
+                }
+                $var: uint64 kend <- y.p;
+                $while (_y_blank(_y_cur(y))) { y.p <- y.p + 1; }
+                $if (!(_y_cur(y) == ':' && _y_bz(_y_at(y, y.p + 1)))) { _y_fail(y, "could not find expected ':'"); $break; }
+                $if (y.lmulti || _y_has_break(y, kend, y.p) || kend as int64 - (_y_col(y, kend) as int64) < 0) { _y_fail(y, "mapping keys must be on one line"); $break; }
+                has_value <- true;
+            }
+        }
+        $var: JVal val <- jv_new(0);
+        $if (has_value) {
+            # on the ':'
+            y.p <- y.p + 1;
+            $if (explicit || key.kind == 99) { y.skey <- true; }
+            $if (explicit) { val <- _y_node(y, col, true, true); }
+            $else {
+                $if (!first && !explicit && !pending_plain && false) { }
+                y.skey <- false;
+                val <- _y_node(y, col, false, true);
+            }
+            $if (!y.ok) { $break; }
+        } $else { _y_count(y, 1); }
+        $var: $list[uint8] kt <- _y_key_text(y, &key);
+        $if (!y.ok) { $break; }
+        $if (kplain && key.kind == 3 && _y_eq(&kt, "<<")) { _y_merge_source(y, &val, &mut merge); }
+        $else { keys.push(kt); vals.push(val); }
+    }
+    $if (!y.ok) { $ret jv_new(5); }
+    $ret _y_build_map(y, &keys, &vals, &merge);
+}
+# the node that starts at the next token
+$fn: _y_node(y: &mut _Y, n: int64, inline_ok: bool, seq_at_n: bool) -> JVal {
+    $if (y.depth > YAML_MAX_DEPTH) { _y_fail(y, "the document is nested too deeply"); $ret jv_new(0); }
+    y.depth <- y.depth + 1;
+    $var: JVal v <- _y_node_inner(y, n, inline_ok, seq_at_n);
+    y.depth <- y.depth - 1;
+    $ret v;
+}
+$fn: _y_empty(y: &mut _Y, pr: &_YProps) -> JVal {
+    _y_count(y, 1);
+    $var: $list[uint8] e <- [];
+    $var: JVal v <- jv_new(0);
+    $if (pr.tag == 7 || pr.tag == 8) { _y_fail(y, "an empty node carries a collection tag"); $ret v; }
+    v <- _y_scalar_value(y, &e, true, pr.tag);
+    $if (pr.has_anchor && y.ok) { _y_store_anchor(y, &pr.anchor, &v); }
+    $ret v;
+}
+$fn: _y_node_inner(y: &mut _Y, n: int64, inline_ok: bool, seq_at_n: bool) -> JVal {
+    $var: bool crossed <- _y_skip(y);
+    $var: _YProps none <- _YProps { anchor: [], has_anchor: false, tag: 0, crossed: false };
+    $if (!y.ok) { $ret jv_new(0); }
+    $if (_y_end(y)) { $ret _y_empty(y, &none); }
+    $var: int64 col <- _y_col(y, y.p);
+    $var: uint8 c <- _y_cur(y);
+    $if (col <= n) {
+        $if (!(seq_at_n && col == n && c == '-' && _y_bz(_y_at(y, y.p + 1)))) { $ret _y_empty(y, &none); }
+    }
+    # properties
+    $var: int64 pcol <- col;
+    $var: _YProps pr <- _y_props(y);
+    $if (!y.ok) { $ret jv_new(0); }
+    $var: int64 tcol <- col;
+    $if (pr.has_anchor || pr.tag != 0) {
+        $if (pr.crossed) {
+            $if (_y_end(y)) { $ret _y_empty(y, &pr); }
+            tcol <- _y_col(y, y.p);
+            $if (tcol <= n) {
+                $if (!(seq_at_n && tcol == n && _y_cur(y) == '-' && _y_bz(_y_at(y, y.p + 1)))) { $ret _y_empty(y, &pr); }
+            }
+        } $else { tcol <- _y_col(y, y.p); }
+        c <- _y_cur(y);
+    }
+    # properties on a line of their own may be followed by the properties of a key on the next one
+    $var: _YProps tp <- none;
+    $var: int64 tpcol <- tcol;
+    $if (pr.crossed && (c == '&' || c == '!')) {
+        tpcol <- _y_col(y, y.p);
+        tp <- _y_props(y);
+        $if (!y.ok) { $ret jv_new(0); }
+        $if (tp.crossed) { _y_fail(y, "found too many property lines"); $ret jv_new(0); }
+        tcol <- _y_col(y, y.p);
+        c <- _y_cur(y);
+    }
+    $var: bool tp_any <- tp.has_anchor || tp.tag != 0;
+    $var: bool can_coll <- inline_ok || crossed || pr.crossed;
+    $var: uint8 d <- _y_at(y, y.p + 1);
+    $if (tp_any && ((c == '-' && _y_bz(d)) || (c == '?' && _y_bz(d)) || (c == ':' && _y_bz(d)))) { _y_fail(y, "found properties before a block indicator"); $ret jv_new(0); }
+    $if (c == '-' && _y_bz(d)) {
+        $if (!can_coll) { _y_fail(y, "block sequence entries are not allowed in this context"); $ret jv_new(0); }
+        $if (pr.tag > 1 && pr.tag != 8 && pr.tag != 9) { _y_fail(y, "a sequence carries a wrong tag"); $ret jv_new(0); }
+        $if ((pr.has_anchor || pr.tag != 0) && !pr.crossed) { _y_fail(y, "block sequence entries are not allowed in this context"); $ret jv_new(0); }
+        $var: JVal s <- _y_block_seq(y, tcol);
+        $ret _y_apply_collection(y, s, &pr);
+    }
+    $if (c == ':' && _y_bz(d)) {
+        $if ((pr.has_anchor || pr.tag != 0) && !pr.crossed) {
+            $if (!can_coll) { _y_fail(y, "mapping values are not allowed in this context"); $ret jv_new(0); }
+            $var: JVal ek <- _y_empty(y, &pr);
+            $var: JVal em <- _y_block_map(y, pcol, ek, true, false);
+            $ret em;
+        }
+        _y_fail(y, "did not find expected key");
+        $ret jv_new(0);
+    }
+    $if (c == '?' && _y_bz(d)) {
+        $if (!can_coll) { _y_fail(y, "mapping keys are not allowed in this context"); $ret jv_new(0); }
+        $if (pr.tag > 1 && pr.tag != 7 && pr.tag != 9) { _y_fail(y, "a mapping carries a wrong tag"); $ret jv_new(0); }
+        $if ((pr.has_anchor || pr.tag != 0) && !pr.crossed) { _y_fail(y, "mapping keys are not allowed in this context"); $ret jv_new(0); }
+        $var: JVal m <- _y_block_map(y, tcol, jv_new(0), false, false);
+        $ret _y_apply_collection(y, m, &pr);
+    }
+    $if (c == '|' || c == '>') {
+        $if (y.flow > 0) { _y_fail(y, "found character that cannot start any token"); $ret jv_new(0); }
+        $var: $list[uint8] bs <- _y_block_scalar(y, n);
+        _y_count(y, 1);
+        $var: JVal bv <- _y_scalar_value(y, &bs, false, _y_comb_tag(y, pr.tag, tp.tag));
+        $if (pr.has_anchor && tp.has_anchor) { _y_fail(y, "found duplicate anchor"); $ret bv; }
+        $if (pr.has_anchor && y.ok) { _y_store_anchor(y, &pr.anchor, &bv); }
+        $if (tp.has_anchor && y.ok) { _y_store_anchor(y, &tp.anchor, &bv); }
+        y.lp <- false;
+        $ret bv;
+    }
+    # a scalar, a flow collection or an alias; maybe the first key of a mapping
+    $if (c == '*' && (pr.has_anchor || pr.tag != 0 || tp_any)) { _y_fail(y, "an alias takes no properties"); $ret jv_new(0); }
+    $var: bool is_key <- false;
+    $if (pr.crossed) { is_key <- _y_key_ahead(y, n); }
+    $var: uint64 tok_tag <- pr.tag;
+    $if (is_key) { tok_tag <- tp.tag; } $else { tok_tag <- _y_comb_tag(y, pr.tag, tp.tag); }
+    $if (!y.ok) { $ret jv_new(0); }
+    $var: uint64 ks <- y.p;
+    $var: JVal tv <- _y_token(y, n, tok_tag);
+    $if (!y.ok) { $ret jv_new(0); }
+    $var: bool tplain <- y.lp;
+    $var: uint64 kend <- y.p;
+    $var: bool tmulti <- y.lmulti;
+    $var: uint64 q <- y.p;
+    $while (q < y.t.len() as uint64 && _y_blank(y.t[q])) { q <- q + 1; }
+    $if (_y_at(y, q) == ':' && _y_bz(_y_at(y, q + 1))) {
+        $if (!can_coll) { _y_fail(y, "mapping values are not allowed in this context"); $ret jv_new(0); }
+        $if (tmulti || _y_has_break(y, ks, kend) || kend - ks > 1024) { _y_fail(y, "mapping keys must be on one line"); $ret jv_new(0); }
+        $if (pr.crossed && pr.tag > 1 && pr.tag != 7 && pr.tag != 9) { _y_fail(y, "a mapping carries a wrong tag"); $ret jv_new(0); }
+        $var: int64 mcol <- tcol;
+        $if (!pr.crossed && (pr.has_anchor || pr.tag != 0)) { mcol <- pcol; }
+        $if (pr.crossed && tp_any) { mcol <- tpcol; }
+        $if (!pr.crossed && pr.has_anchor) { _y_store_anchor(y, &pr.anchor, &tv); }
+        $if (pr.crossed && tp.has_anchor) { _y_store_anchor(y, &tp.anchor, &tv); }
+        y.p <- q;
+        $var: JVal m <- _y_block_map(y, mcol, tv, true, tplain);
+        $if (pr.crossed) { $ret _y_apply_collection(y, m, &pr); }
+        $ret m;
+    }
+    $if (pr.has_anchor && tp.has_anchor) { _y_fail(y, "found duplicate anchor"); $ret tv; }
+    $if (pr.has_anchor && y.ok) { _y_store_anchor(y, &pr.anchor, &tv); }
+    $if (tp.has_anchor && y.ok) { _y_store_anchor(y, &tp.anchor, &tv); }
+    $ret tv;
+}
+$fn: _y_comb_tag(y: &mut _Y, a: uint64, b: uint64) -> uint64 {
+    $if (a != 0 && b != 0) { _y_fail(y, "found duplicate tag"); $ret 0; }
+    $if (a != 0) { $ret a; }
+    $ret b;
+}
+
+# ---------------------------------------------------------------- documents
+$fn: _y_directive(y: &mut _Y) -> void {
+    # on a '%' at the start of a line
+    $var: uint64 s <- y.p + 1;
+    $var: uint64 e <- s;
+    $while (e < y.t.len() as uint64 && y.t[e] != '\n') { e <- e + 1; }
+    $var: $list[uint8] line <- [];
+    $var: uint64 i <- s;
+    $while (i < e) { line.push(y.t[i]); i <- i + 1; }
+    y.p <- e;
+    # words
+    $var: $list[$list[uint8]] w <- [];
+    $var: $list[uint8] cur <- [];
+    $var: uint64 k <- 0;
+    $while (k < line.len() as uint64) {
+        $if (line[k] == ' ' || line[k] == '\t') { $if (cur.len() > 0) { w.push(cur); cur <- []; } }
+        $elif (line[k] == '#' && (k == 0 || line[k - 1] == ' ' || line[k - 1] == '\t') && cur.len() == 0) { $break; }
+        $else { cur.push(line[k]); }
+        k <- k + 1;
+    }
+    $if (cur.len() > 0) { w.push(cur); }
+    $if (w.len() == 0) { _y_fail(y, "did not find expected directive name"); $ret; }
+    $if (_y_eq(&w[0], "YAML")) {
+        $if (w.len() != 2) { _y_fail(y, "found an incorrect version directive"); $ret; }
+        $if (!(_y_eq(&w[1], "1.1") || _y_eq(&w[1], "1.2"))) { _y_fail(y, "found an incompatible YAML document"); $ret; }
+        $ret;
+    }
+    $if (_y_eq(&w[0], "TAG")) {
+        $if (w.len() != 3) { _y_fail(y, "found an incorrect tag directive"); $ret; }
+        $var: uint64 h <- 0;
+        $while (h < y.th.len() as uint64) { $if (_y_same(&y.th[h], &w[1])) { _y_fail(y, "found duplicate %TAG directive"); $ret; } h <- h + 1; }
+        y.th.push(w[1].clone());
+        y.tp.push(w[2].clone());
+        $ret;
+    }
+    _y_fail(y, "found unknown directive name");
+}
+# the documents of a stream
+$fn: _y_stream(y: &mut _Y, docs: &mut JVal) -> void {
+    $var: bool allow_implicit <- true;
+    y.skey <- true;
+    $while (y.ok) {
+        _y_skip(y);
+        $if (!y.ok || y.p >= y.t.len() as uint64) { $break; }
+        y.th <- [];
+        y.tp <- [];
+        y.an <- [];
+        y.av <- [];
+        y.asz <- [];
+        $var: bool directives <- false;
+        $while (y.ok && _y_cur(y) == '%' && _y_col(y, y.p) == 0) {
+            _y_directive(y);
+            directives <- true;
+            _y_skip(y);
+        }
+        $if (!y.ok) { $break; }
+        $var: bool explicit <- false;
+        $if (_y_marker(y, y.p) && y.t[y.p] == '-') { explicit <- true; y.p <- y.p + 3; y.skey <- false; }
+        $elif (directives) { _y_fail(y, "did not find expected <document start>"); $break; }
+        $elif (!allow_implicit) { _y_fail(y, "did not find expected <document start>"); $break; }
+        $elif (_y_marker(y, y.p)) {
+            # a stray document end marker: allowed only after a document
+            $if (docs.items.len() == 0) { _y_fail(y, "did not find expected node content"); $break; }
+            y.p <- y.p + 3;
+            $continue;
+        }
+        $var: JVal root <- _y_node(y, 0 - 1, !explicit, false);
+        $if (!y.ok) { $break; }
+        _y_skip(y);
+        $if (!y.ok) { $break; }
+        docs.items.push(root);
+        allow_implicit <- false;
+        $if (y.p >= y.t.len() as uint64) { $break; }
+        $if (_y_marker(y, y.p)) {
+            $if (y.t[y.p] == '.') {
+                y.p <- y.p + 3;
+                _y_skip_line(y);
+                $if (y.p < y.t.len() as uint64 && y.t[y.p] != '\n') { _y_fail(y, "did not find expected <document start>"); $break; }
+                allow_implicit <- true;
+            }
+            $continue;
+        }
+        _y_fail(y, "did not find expected <document start>");
+    }
+}
+$fn: _yaml_run(src: &$list[uint8], all: bool) -> YamlResult {
+    $var: YamlResult r <- YamlResult { ok: false, error: [], at: 0, line: 1, column: 1, docs: 0, root: jv_new(0) };
+    $if (src.len() as uint64 > YAML_MAX_INPUT) { r.error <- _yb("the input is too large"); $ret r; }
+    $var: $list[uint8] t <- [];
+    $var: int64 bad <- _y_prepare(src, &mut t);
+    $if (bad >= 0) { r.error <- _yb("the input holds an invalid or unprintable character"); r.at <- bad as uint64; $ret r; }
+    $var: _Y y <- _Y { t: t, p: 0, ok: true, err: [], err_at: 0, flow: 0, skey: true, nodes: 0, depth: 0, alias_nodes: 0, alias_cap: _yaml_alias_cap(), lp: false, lmulti: false, an: [], av: [], asz: [], th: [], tp: [] };
+    $var: JVal docs <- jv_new(4);
+    _y_stream(&mut y, &mut docs);
+    $if (!y.ok) {
+        r.error <- y.err.clone();
+        r.at <- y.err_at;
+        $var: uint64 i <- 0;
+        $var: uint64 line <- 1;
+        $var: uint64 ls <- 0;
+        $while (i < y.err_at && i < y.t.len() as uint64) { $if (y.t[i] == '\n') { line <- line + 1; ls <- i + 1; } i <- i + 1; }
+        r.line <- line;
+        r.column <- y.err_at - ls + 1;
+        $ret r;
+    }
+    r.docs <- docs.items.len() as uint64;
+    $if (all) { r.root <- docs; r.ok <- true; $ret r; }
+    $if (docs.items.len() > 1) { r.error <- _yb("expected a single document in the stream"); $ret r; }
+    $if (docs.items.len() == 1) { r.root <- jv_clone(&docs.items[0]); }
+    r.ok <- true;
+    $ret r;
+}
+# the one document of a YAML text (an empty text is a null); several documents are an error
+$fn: yaml_parse(src: &$list[uint8]) -> YamlResult { $ret _yaml_run(src, false); }
+# every document of a YAML stream, as an array
+$fn: yaml_parse_all(src: &$list[uint8]) -> YamlResult { $ret _yaml_run(src, true); }
+# the JSON text of a YAML document (compact, in the escaping of json_tree); empty when the text is not valid YAML
+$fn: yaml_to_json(src: &$list[uint8]) -> $list[uint8] {
+    $var: YamlResult r <- yaml_parse(src);
+    $if (!r.ok) { $ret []; }
+    $ret jv_write(&r.root);
+}

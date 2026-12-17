@@ -1,0 +1,2376 @@
+$lang: 6;
+# docker_api.vtra : the client side of the Docker Engine API, sans-IO: what a caller sends and how it reads what comes back.
+#   Hosts: DOCKER_HOST values as the Go client's ParseHostURL reads them (unix, npipe, tcp with a base path, ssh, fd).
+#   API versions: the /v<version> path prefix, version comparison like the Go client, the "requires API version" errors.
+#   Requests (method, request target, body, content type, X-Registry-Auth) for the container, exec, image, volume, network, system and
+#     event endpoints, built like the Go client builds them: query keys sorted and QueryEscape'd, path.Join/Clean of the path, the
+#     filters parameter (the {"k":{"v":true}} form from API 1.22, the {"k":["v"]} form before), and the version specific rules (stop and
+#     restart take a signal from 1.42, logs always send tail, image remove sends noprune unless children are pruned, pull and push tags
+#     from the normalised reference, container create drops fields the version does not know).
+#   Bodies are JSON values (json_tree) that the caller supplies in the shape of the API documents; the wrappers are made here.
+#   Responses: the error message of a failed request, create, wait and progress (jsonmessage) documents, the event stream lines, and the
+#     multiplexed attach/logs stream (stdcopy framing, with the Go reader's behaviour at a short stream).
+#   Registry credentials: the X-Registry-Auth header, config.json lookup (auths, credsStore, credHelpers) like docker/cli, and the
+#     credential helper protocol messages.
+# What this does not do: open sockets, negotiate the API version with a ping (the caller passes the version), run credential helpers,
+#   follow hijacked connections (attach and exec start with a tty). The ground truth for the request side is the Go client run against a recording server.
+$import: ./json_tree;
+$import: ./oci_registry;
+
+$const: uint64 DOCKER_MAX_ERROR_BODY <- 1048576;      # the Go client reads at most 1 MiB of an error body
+
+# ---------------------------------------------------------------- small helpers
+$fn: _dk_bytes(s: str) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: _dk_apps(o: &mut $list[uint8], s: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+}
+$fn: _dk_app(o: &mut $list[uint8], a: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64) { o.push(a[i]); i <- i + 1; }
+}
+$fn: _dk_eq(a: &$list[uint8], w: str) -> bool {
+    $if (a.len() as uint64 != w.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < w.len) { $if (a[i] != w[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _dk_same(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _dk_sub(t: &$list[uint8], a: uint64, b: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- a;
+    $while (i < b) { o.push(t[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: _dk_has_prefix(t: &$list[uint8], p: str) -> bool {
+    $if (t.len() as uint64 < p.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < p.len) { $if (t[i] != p[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _dk_utoa(o: &mut $list[uint8], v: uint64) -> void {
+    $if (v == 0) { o.push('0'); $ret; }
+    $var: $list[uint8] d <- [];
+    $var: uint64 x <- v;
+    $while (x > 0) { d.push('0' + (x % 10) as uint8); x <- x // 10; }
+    $var: uint64 k <- d.len() as uint64;
+    $while (k > 0) { k <- k - 1; o.push(d[k]); }
+}
+$fn: _dk_itoa(o: &mut $list[uint8], v: int64) -> void {
+    $if (v < 0) {
+        o.push('-');
+        # the magnitude of the most negative value does not fit int64
+        $var: uint64 m <- ((0 - (v + 1)) as uint64) + 1;
+        _dk_utoa(o, m);
+    } $else { _dk_utoa(o, v as uint64); }
+}
+
+# ---------------------------------------------------------------- escaping (net/url)
+$fn: _dk_hexdig(o: &mut $list[uint8], v: uint8) -> void {
+    $if (v < 10) { o.push('0' + v); } $else { o.push('A' + (v - 10)); }
+}
+$fn: _dk_unreserved(c: uint8) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~';
+}
+# url.QueryEscape
+$fn: docker_query_escape(s: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len() as uint64) {
+        $var: uint8 c <- s[i];
+        $if (_dk_unreserved(c)) { o.push(c); }
+        $elif (c == ' ') { o.push('+'); }
+        $else { o.push('%'); _dk_hexdig(&mut o, c >&s 4); _dk_hexdig(&mut o, c & 15); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+# the escaping url.URL.String applies to Path (encodePath)
+$fn: docker_path_escape(s: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len() as uint64) {
+        $var: uint8 c <- s[i];
+        $if (_dk_unreserved(c) || c == '$' || c == '&' || c == '+' || c == ',' || c == '/' || c == ':' || c == ';' || c == '=' || c == '@') { o.push(c); }
+        $else { o.push('%'); _dk_hexdig(&mut o, c >&s 4); _dk_hexdig(&mut o, c & 15); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+# path.Clean
+$fn: _dk_clean(p: &$list[uint8]) -> $list[uint8] {
+    $if (p.len() == 0) { $ret _dk_bytes("."); }
+    $var: uint64 n <- p.len() as uint64;
+    $var: bool rooted <- p[0] == '/';
+    $var: $list[uint8] o <- [];
+    $var: uint64 r <- 0;
+    $var: uint64 dotdot <- 0;
+    $if (rooted) { o.push('/'); r <- 1; dotdot <- 1; }
+    $while (r < n) {
+        $if (p[r] == '/') { r <- r + 1; }
+        $elif (p[r] == '.' && (r + 1 == n || p[r + 1] == '/')) { r <- r + 1; }
+        $elif (p[r] == '.' && r + 1 < n && p[r + 1] == '.' && (r + 2 == n || p[r + 2] == '/')) {
+            r <- r + 2;
+            $if (o.len() as uint64 > dotdot) {
+                $var: uint64 w <- o.len() as uint64 - 1;
+                $while (w > dotdot && o[w] != '/') { w <- w - 1; }
+                $while (o.len() as uint64 > w) { o.pop(); }
+            } $elif (!rooted) {
+                $if (o.len() > 0) { o.push('/'); }
+                o.push('.'); o.push('.');
+                dotdot <- o.len() as uint64;
+            }
+        } $else {
+            $if ((rooted && o.len() != 1) || (!rooted && o.len() != 0)) { o.push('/'); }
+            $while (r < n && p[r] != '/') { o.push(p[r]); r <- r + 1; }
+        }
+    }
+    $if (o.len() == 0) { $ret _dk_bytes("."); }
+    $ret o;
+}
+# path.Join(a, b, c): empty elements are dropped
+$fn: _dk_join3(a: &$list[uint8], b: &$list[uint8], c: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] j <- [];
+    $var: bool any <- false;
+    $if (a.len() > 0) { _dk_app(&mut j, a); any <- true; }
+    $if (b.len() > 0) { $if (any) { j.push('/'); } _dk_app(&mut j, b); any <- true; }
+    $if (c.len() > 0) { $if (any) { j.push('/'); } _dk_app(&mut j, c); any <- true; }
+    $if (!any) { $ret []; }
+    $ret _dk_clean(&j);
+}
+
+# ---------------------------------------------------------------- query values (url.Values)
+$struct: DockerQuery {
+    $list[$list[uint8]] keys;
+    $list[$list[uint8]] vals;
+}
+$fn: docker_query_new() -> DockerQuery { $ret DockerQuery { keys: $list[$list[uint8]]::new(), vals: $list[$list[uint8]]::new() }; }
+# Values.Set: replaces the values of the key
+$fn: docker_query_set(q: &mut DockerQuery, k: str, v: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < q.keys.len() as uint64) {
+        $if (_dk_eq(&q.keys[i], k)) { q.vals[i] <- v.clone(); $ret; }
+        i <- i + 1;
+    }
+    q.keys.push(_dk_bytes(k));
+    q.vals.push(v.clone());
+}
+$fn: _dk_qs(q: &mut DockerQuery, k: str, v: str) -> void { docker_query_set(q, k, &_dk_bytes(v)); }
+$fn: _dk_qb(q: &mut DockerQuery, k: str, on: bool) -> void { $if (on) { _dk_qs(q, k, "1"); } }
+# Values.Encode: sorted by key, k=v joined with &
+$fn: docker_query_encode(q: &DockerQuery) -> $list[uint8] {
+    $var: $list[uint64] order <- [];
+    $var: uint64 i <- 0;
+    $while (i < q.keys.len() as uint64) {
+        $var: uint64 pos <- order.len() as uint64;
+        order.push(i);
+        $while (pos > 0) {
+            $var: uint64 a <- order[pos - 1];
+            $var: uint64 b <- order[pos];
+            $var: bool less <- false;
+            $var: uint64 k <- 0;
+            $var: bool decided <- false;
+            $while (!decided && k < q.keys[b].len() as uint64 && k < q.keys[a].len() as uint64) {
+                $if (q.keys[b][k] != q.keys[a][k]) { less <- q.keys[b][k] < q.keys[a][k]; decided <- true; }
+                k <- k + 1;
+            }
+            $if (!decided) { less <- q.keys[b].len() < q.keys[a].len(); }
+            $if (!less) { $break; }
+            order[pos - 1] <- b;
+            order[pos] <- a;
+            pos <- pos - 1;
+        }
+        i <- i + 1;
+    }
+    $var: $list[uint8] o <- [];
+    $var: uint64 j <- 0;
+    $while (j < order.len() as uint64) {
+        $if (j > 0) { o.push('&'); }
+        _dk_app(&mut o, &docker_query_escape(&q.keys[order[j]]));
+        o.push('=');
+        _dk_app(&mut o, &docker_query_escape(&q.vals[order[j]]));
+        j <- j + 1;
+    }
+    $ret o;
+}
+
+# ---------------------------------------------------------------- API versions
+# strconv.Atoi without its error: 0 for anything that is not an optionally signed decimal number, saturating at the int64 limits
+$fn: _dk_atoi(t: &$list[uint8]) -> int64 {
+    $var: uint64 n <- t.len() as uint64;
+    $if (n == 0) { $ret 0; }
+    $var: uint64 i <- 0;
+    $var: bool neg <- false;
+    $if (t[0] == '+' || t[0] == '-') { neg <- t[0] == '-'; i <- 1; }
+    $if (i >= n) { $ret 0; }
+    $var: uint64 v <- 0;
+    $var: bool big <- false;
+    $while (i < n) {
+        $if (t[i] < '0' || t[i] > '9') { $ret 0; }
+        $var: uint64 d <- (t[i] - '0') as uint64;
+        $if (v > (9223372036854775807 - d) // 10) { big <- true; } $else { v <- v * 10 + d; }
+        i <- i + 1;
+    }
+    $if (big) { $if (neg) { $ret 0 - 9223372036854775807 - 1; } $ret 9223372036854775807; }
+    $if (neg) { $ret 0 - (v as int64); }
+    $ret v as int64;
+}
+# docker/docker/api/types/versions: -1, 0 or 1
+$fn: docker_version_compare(a: &$list[uint8], b: &$list[uint8]) -> int64 {
+    $if (_dk_same(a, b)) { $ret 0; }
+    $var: $list[$list[uint8]] pa <- _dk_split(a, '.');
+    $var: $list[$list[uint8]] pb <- _dk_split(b, '.');
+    $var: uint64 mx <- pa.len() as uint64;
+    $if (pb.len() as uint64 > mx) { mx <- pb.len() as uint64; }
+    $var: uint64 i <- 0;
+    $while (i < mx) {
+        $var: int64 x <- 0;
+        $var: int64 y <- 0;
+        $if (i < pa.len() as uint64) { x <- _dk_atoi(&pa[i]); }
+        $if (i < pb.len() as uint64) { y <- _dk_atoi(&pb[i]); }
+        $if (x > y) { $ret 1; }
+        $if (y > x) { $ret 0 - 1; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+$fn: _dk_split(t: &$list[uint8], sep: uint8) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] out <- $list[$list[uint8]]::new();
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $if (t[i] == sep) { out.push(cur); cur <- []; } $else { cur.push(t[i]); }
+        i <- i + 1;
+    }
+    out.push(cur);
+    $ret out;
+}
+$fn: docker_version_less(a: &$list[uint8], b: str) -> bool { $ret docker_version_compare(a, &_dk_bytes(b)) < 0; }
+$fn: docker_version_at_least(a: &$list[uint8], b: str) -> bool { $ret docker_version_compare(a, &_dk_bytes(b)) >= 0; }
+
+# ---------------------------------------------------------------- hosts and clients
+$struct: DockerClient {
+    bool ok;
+    $list[uint8] error;
+    $list[uint8] proto;          # unix, npipe, tcp, ssh, fd, ...
+    $list[uint8] addr;           # the socket path, pipe name or host:port
+    $list[uint8] base_path;      # the path of a tcp:// host, for a daemon behind a reverse proxy
+    $list[uint8] version;        # the API version of the requests ("" for no /v<version> prefix)
+    $list[uint8] scheme;         # http or https
+}
+$struct: DockerHost {
+    bool ok;
+    $list[uint8] error;
+    $list[uint8] proto;
+    $list[uint8] addr;
+    $list[uint8] path;
+}
+$fn: _dk_host_fail(s: str, host: &$list[uint8]) -> DockerHost {
+    $var: DockerHost h <- DockerHost { ok: false, error: [], proto: [], addr: [], path: [] };
+    _dk_apps(&mut h.error, "unable to parse docker host `");
+    _dk_app(&mut h.error, host);
+    _dk_apps(&mut h.error, "`");
+    $ret h;
+}
+# client.ParseHostURL: proto://addr; for tcp the address is parsed as a URL authority and the path kept
+$fn: docker_host_parse(host: &$list[uint8]) -> DockerHost {
+    $var: uint64 n <- host.len() as uint64;
+    $var: int64 cut <- 0 - 1;
+    $var: uint64 i <- 0;
+    $while (i + 2 < n && cut < 0) {
+        $if (host[i] == ':' && host[i + 1] == '/' && host[i + 2] == '/') { cut <- i as int64; }
+        i <- i + 1;
+    }
+    $if (cut < 0 || (cut as uint64) + 3 >= n) { $ret _dk_host_fail("", host); }
+    $var: DockerHost h <- DockerHost { ok: true, error: [], proto: _dk_sub(host, 0, cut as uint64), addr: _dk_sub(host, (cut as uint64) + 3, n), path: [] };
+    $if (_dk_eq(&h.proto, "tcp")) {
+        # url.Parse("tcp://" + addr): the authority ends at the first / ? or #; only host and path are kept
+        $var: $list[uint8] rest <- h.addr.clone();
+        $var: uint64 e <- 0;
+        $while (e < rest.len() as uint64 && rest[e] != '/' && rest[e] != '?' && rest[e] != '#') { e <- e + 1; }
+        $var: $list[uint8] auth <- _dk_sub(&rest, 0, e);
+        $var: $list[uint8] path <- [];
+        $if (e < rest.len() as uint64 && rest[e] == '/') {
+            $var: uint64 pe <- e;
+            $while (pe < rest.len() as uint64 && rest[pe] != '?' && rest[pe] != '#') { pe <- pe + 1; }
+            path <- _dk_sub(&rest, e, pe);
+        }
+        $var: uint64 cc <- 0;
+        $while (cc < h.addr.len() as uint64) {
+            $if (h.addr[cc] < 32 || h.addr[cc] == 127) {
+                $var: DockerHost bad0 <- DockerHost { ok: false, error: [], proto: [], addr: [], path: [] };
+                _dk_apps(&mut bad0.error, "parse \"tcp://"); _dk_app(&mut bad0.error, &h.addr); _dk_apps(&mut bad0.error, "\": net/url: invalid control character in URL");
+                $ret bad0;
+            }
+            cc <- cc + 1;
+        }
+        # a fragment is unescaped too, so a bad escape in it fails the parse
+        $var: uint64 fh <- 0;
+        $while (fh < h.addr.len() as uint64 && h.addr[fh] != '#') { fh <- fh + 1; }
+        $var: bool frag_ok <- true;
+        $if (fh < h.addr.len() as uint64) { frag_ok <- _dk_unescape(&_dk_sub(&h.addr, fh + 1, h.addr.len() as uint64), false).ok; }
+        $var: DkUnesc hu <- _dk_url_host(&auth);
+        $var: DkUnesc pu <- _dk_unescape(&path, false);
+        $if (!hu.ok || !pu.ok || !frag_ok) {
+            $var: DockerHost bad <- DockerHost { ok: false, error: [], proto: [], addr: [], path: [] };
+            _dk_apps(&mut bad.error, "parse \"tcp://");
+            _dk_app(&mut bad.error, &h.addr);
+            _dk_apps(&mut bad.error, "\": invalid URL");
+            $ret bad;
+        }
+        auth <- hu.value.clone();
+        path <- pu.value.clone();
+        h.addr <- auth;
+        h.path <- path;
+    }
+    $ret h;
+}
+$fn: _dk_unhex(c: uint8) -> int64 {
+    $if (c >= '0' && c <= '9') { $ret (c - '0') as int64; }
+    $if (c >= 'a' && c <= 'f') { $ret (c - 'a') as int64 + 10; }
+    $if (c >= 'A' && c <= 'F') { $ret (c - 'A') as int64 + 10; }
+    $ret 0 - 1;
+}
+# net/url unescape of a host (host_mode) or a path: false for a bad escape or, in a host, a character a host may not hold
+$struct: DkUnesc { bool ok; $list[uint8] value; }
+$fn: _dk_unescape(t: &$list[uint8], host_mode: bool) -> DkUnesc {
+    $var: DkUnesc r <- DkUnesc { ok: false, value: [] };
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint8 c <- t[i];
+        $if (c == '%') {
+            $if (i + 2 >= n) { $ret r; }
+            $var: int64 h <- _dk_unhex(t[i + 1]);
+            $var: int64 l <- _dk_unhex(t[i + 2]);
+            $if (h < 0 || l < 0) { $ret r; }
+            $if (host_mode && h < 8 && !(t[i + 1] == '2' && t[i + 2] == '5')) { $ret r; }
+            r.value.push((h * 16 + l) as uint8);
+            i <- i + 3;
+        } $else {
+            $if (host_mode && c < 128) {
+                $var: bool okc <- (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_' || c == '.' || c == '~' || c == '!' || c == '$' || c == '&' || c == '\'' || c == '(' || c == ')' || c == '*' || c == '+' || c == ',' || c == ';' || c == '=' || c == ':' || c == '[' || c == ']' || c == '<' || c == '>' || c == '"';
+                $if (!okc) { $ret r; }
+            }
+            r.value.push(c);
+            i <- i + 1;
+        }
+    }
+    r.ok <- true;
+    $ret r;
+}
+# validOptionalPort: empty, or a colon and digits
+$fn: _dk_valid_port(p: &$list[uint8]) -> bool {
+    $if (p.len() == 0) { $ret true; }
+    $if (p[0] != ':') { $ret false; }
+    $var: uint64 k <- 1;
+    $while (k < p.len() as uint64) { $if (p[k] < '0' || p[k] > '9') { $ret false; } k <- k + 1; }
+    $ret true;
+}
+# the host of a URL authority as net/url returns it (user information dropped, escapes decoded); ok is false when url.Parse would fail
+$fn: _dk_url_host(auth: &$list[uint8]) -> DkUnesc {
+    $var: DkUnesc bad <- DkUnesc { ok: false, value: [] };
+    $var: int64 at <- 0 - 1;
+    $var: uint64 k <- 0;
+    $while (k < auth.len() as uint64) { $if (auth[k] == '@') { at <- k as int64; } k <- k + 1; }
+    $var: $list[uint8] host <- auth.clone();
+    $if (at >= 0) {
+        $var: $list[uint8] ui <- _dk_sub(auth, 0, at as uint64);
+        $var: uint64 q <- 0;
+        $while (q < ui.len() as uint64) {
+            $var: uint8 c <- ui[q];
+            $var: bool okc <- (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '.' || c == '_' || c == ':' || c == '~' || c == '!' || c == '$' || c == '&' || c == '\'' || c == '(' || c == ')' || c == '*' || c == '+' || c == ',' || c == ';' || c == '=' || c == '%' || c == '@';
+            $if (!okc) { $ret bad; }
+            q <- q + 1;
+        }
+        $if (!_dk_unescape(&ui, false).ok) { $ret bad; }
+        host <- _dk_sub(auth, (at as uint64) + 1, auth.len() as uint64);
+    }
+    $var: uint64 n <- host.len() as uint64;
+    $if (n > 0 && host[0] == '[') {
+        $var: int64 close <- 0 - 1;
+        $var: uint64 b <- 0;
+        $while (b < n) { $if (host[b] == ']') { close <- b as int64; } b <- b + 1; }
+        $if (close < 0) { $ret bad; }
+        $if (!_dk_valid_port(&_dk_sub(&host, (close as uint64) + 1, n))) { $ret bad; }
+    } $else {
+        $var: int64 colon <- 0 - 1;
+        $var: uint64 b2 <- 0;
+        $while (b2 < n) { $if (host[b2] == ':') { colon <- b2 as int64; } b2 <- b2 + 1; }
+        $if (colon >= 0 && !_dk_valid_port(&_dk_sub(&host, colon as uint64, n))) { $ret bad; }
+    }
+    $ret _dk_unescape(&host, true);
+}
+# net/url splitHostPort: a trailing :port (possibly empty) and brackets around an IPv6 host removed
+$struct: DkHostPort { $list[uint8] host; $list[uint8] port; }
+$fn: _dk_split_hostport(hp: &$list[uint8]) -> DkHostPort {
+    $var: DkHostPort r <- DkHostPort { host: hp.clone(), port: [] };
+    $var: uint64 n <- hp.len() as uint64;
+    $var: int64 colon <- 0 - 1;
+    $var: uint64 k <- 0;
+    $while (k < n) { $if (hp[k] == ':') { colon <- k as int64; } k <- k + 1; }
+    $if (colon >= 0 && _dk_valid_port(&_dk_sub(hp, colon as uint64, n))) {
+        r.host <- _dk_sub(hp, 0, colon as uint64);
+        r.port <- _dk_sub(hp, (colon as uint64) + 1, n);
+    }
+    $var: uint64 hn <- r.host.len() as uint64;
+    $if (hn >= 2 && r.host[0] == '[' && r.host[hn - 1] == ']') { r.host <- _dk_sub(&r.host, 1, hn - 1); }
+    $ret r;
+}
+# a client for a host and an API version ("1.45", "v1.45" or "" for none); tls selects https
+$fn: docker_client_new(host: &$list[uint8], version: &$list[uint8], tls: bool) -> DockerClient {
+    $var: DockerHost h <- docker_host_parse(host);
+    # the client drops a leading v of the version everywhere
+    $var: $list[uint8] ver <- version.clone();
+    $if (ver.len() > 0 && ver[0] == 'v') { ver <- _dk_sub(version, 1, version.len() as uint64); }
+    $var: DockerClient c <- DockerClient { ok: h.ok, error: h.error.clone(), proto: h.proto.clone(), addr: h.addr.clone(), base_path: h.path.clone(), version: ver, scheme: _dk_bytes("http") };
+    $if (tls) { c.scheme <- _dk_bytes("https"); }
+    $ret c;
+}
+# the version as the path uses it: without a leading v
+$fn: _dk_ver(c: &DockerClient) -> $list[uint8] {
+    $if (c.version.len() > 0 && c.version[0] == 'v') { $ret _dk_sub(&c.version, 1, c.version.len() as uint64); }
+    $ret c.version.clone();
+}
+
+# ---------------------------------------------------------------- requests
+$struct: DockerReq {
+    bool ok;
+    $list[uint8] error;
+    $list[uint8] method;
+    $list[uint8] target;         # path and query as sent on the request line
+    $list[uint8] body;
+    bool has_body;
+    $list[uint8] content_type;   # application/json for a JSON body, text/plain for an empty one, "" for none
+    bool has_auth;               # the X-Registry-Auth header is sent (it may be empty)
+    $list[uint8] auth;
+}
+$fn: _dk_req_new() -> DockerReq {
+    $ret DockerReq { ok: true, error: [], method: [], target: [], body: [], has_body: false, content_type: [], has_auth: false, auth: [] };
+}
+$fn: _dk_req_fail(msg: &$list[uint8]) -> DockerReq {
+    $var: DockerReq r <- _dk_req_new();
+    r.ok <- false;
+    r.error <- msg.clone();
+    $ret r;
+}
+$fn: _dk_req_failc(msg: str) -> DockerReq { $ret _dk_req_fail(&_dk_bytes(msg)); }
+# the request target of an API path with a query
+$fn: docker_target(c: &DockerClient, path: &$list[uint8], q: &DockerQuery) -> $list[uint8] {
+    $var: $list[uint8] v <- [];
+    $if (c.version.len() > 0) { v <- _dk_bytes("/v"); _dk_app(&mut v, &_dk_ver(c)); }
+    $var: $list[uint8] ap <- _dk_join3(&c.base_path, &v, path);
+    $var: $list[uint8] o <- docker_path_escape(&ap);
+    $var: $list[uint8] qs <- docker_query_encode(q);
+    $if (qs.len() > 0) { o.push('?'); _dk_app(&mut o, &qs); }
+    $ret o;
+}
+$fn: _dk_make(c: &DockerClient, method: str, path: &$list[uint8], q: &DockerQuery) -> DockerReq {
+    $var: DockerReq r <- _dk_req_new();
+    r.method <- _dk_bytes(method);
+    r.target <- docker_target(c, path, q);
+    $ret r;
+}
+$fn: _dk_with_json(r: &mut DockerReq, body: &JVal) -> void {
+    r.body <- jv_write(body);
+    r.has_body <- true;
+    r.content_type <- _dk_bytes("application/json");
+}
+$fn: _dk_with_auth(r: &mut DockerReq, auth: &$list[uint8]) -> void { r.has_auth <- true; r.auth <- auth.clone(); }
+$fn: _dk_pathc(a: str, id: &$list[uint8], b: str) -> $list[uint8] {
+    $var: $list[uint8] o <- _dk_bytes(a);
+    _dk_app(&mut o, id);
+    _dk_apps(&mut o, b);
+    $ret o;
+}
+
+# strings.TrimSpace: the Unicode white space code points
+$fn: _dk_space_len(t: &$list[uint8], i: uint64, backwards: bool) -> uint64 {
+    $var: uint64 n <- t.len() as uint64;
+    $if (!backwards) {
+        $if (i >= n) { $ret 0; }
+        $var: uint8 c <- t[i];
+        $if (c == ' ' || (c >= 9 && c <= 13)) { $ret 1; }
+        $if (c == 0xC2 && i + 1 < n && (t[i + 1] == 0x85 || t[i + 1] == 0xA0)) { $ret 2; }
+        $if (c == 0xE1 && i + 2 < n && t[i + 1] == 0x9A && t[i + 2] == 0x80) { $ret 3; }
+        $if (c == 0xE2 && i + 2 < n) {
+            $if (t[i + 1] == 0x80 && ((t[i + 2] >= 0x80 && t[i + 2] <= 0x8A) || t[i + 2] == 0xA8 || t[i + 2] == 0xA9 || t[i + 2] == 0xAF)) { $ret 3; }
+            $if (t[i + 1] == 0x81 && t[i + 2] == 0x9F) { $ret 3; }
+        }
+        $if (c == 0xE3 && i + 2 < n && t[i + 1] == 0x80 && t[i + 2] == 0x80) { $ret 3; }
+        $ret 0;
+    }
+    # a white space code point that ends at i (exclusive)
+    $if (i == 0) { $ret 0; }
+    $var: uint8 d <- t[i - 1];
+    $if (d == ' ' || (d >= 9 && d <= 13)) { $ret 1; }
+    $if (i >= 2 && t[i - 2] == 0xC2 && (d == 0x85 || d == 0xA0)) { $ret 2; }
+    $if (i >= 3) {
+        $var: uint8 c1 <- t[i - 3];
+        $var: uint8 c2 <- t[i - 2];
+        $if (c1 == 0xE1 && c2 == 0x9A && d == 0x80) { $ret 3; }
+        $if (c1 == 0xE2 && c2 == 0x80 && ((d >= 0x80 && d <= 0x8A) || d == 0xA8 || d == 0xA9 || d == 0xAF)) { $ret 3; }
+        $if (c1 == 0xE2 && c2 == 0x81 && d == 0x9F) { $ret 3; }
+        $if (c1 == 0xE3 && c2 == 0x80 && d == 0x80) { $ret 3; }
+    }
+    $ret 0;
+}
+$fn: docker_trim_space(t: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- t.len() as uint64;
+    $while (a < b) { $var: uint64 l <- _dk_space_len(t, a, false); $if (l == 0) { $break; } a <- a + l; }
+    $while (b > a) { $var: uint64 l2 <- _dk_space_len(t, b, true); $if (l2 == 0 || b - l2 < a) { $break; } b <- b - l2; }
+    $ret _dk_sub(t, a, b);
+}
+$struct: DockerId { bool ok; $list[uint8] id; $list[uint8] error; }
+# client.trimID
+$fn: _dk_trim_id(kind: str, id: &$list[uint8]) -> DockerId {
+    $var: DockerId r <- DockerId { ok: true, id: docker_trim_space(id), error: [] };
+    $if (r.id.len() == 0) {
+        r.ok <- false;
+        _dk_apps(&mut r.error, "invalid ");
+        _dk_apps(&mut r.error, kind);
+        _dk_apps(&mut r.error, " name or ID: value is empty");
+    }
+    $ret r;
+}
+# NewVersionError: "feature" requires API version v, but the Docker daemon API version is ...
+$fn: _dk_need(c: &DockerClient, required: str, feature: str) -> $list[uint8] {
+    $if (c.version.len() > 0 && docker_version_less(&c.version, required)) {
+        $var: $list[uint8] o <- [];
+        o.push('"'); _dk_apps(&mut o, feature); o.push('"');
+        _dk_apps(&mut o, " requires API version ");
+        _dk_apps(&mut o, required);
+        _dk_apps(&mut o, ", but the Docker daemon API version is ");
+        _dk_app(&mut o, &c.version);
+        $ret o;
+    }
+    $ret [];
+}
+
+# ---------------------------------------------------------------- filters
+# the filters query value: pairs of (key, value); API 1.22 and later {"k":{"v":true}}, earlier {"k":["v"]}; "" when there are none.
+# Keys and values come out sorted and without duplicates, as Go's map encoding writes them.
+$fn: docker_filters_json(version: &$list[uint8], keys: &$list[$list[uint8]], vals: &$list[$list[uint8]]) -> $list[uint8] {
+    $if (keys.len() == 0) { $ret []; }
+    $var: $list[$list[uint8]] ks <- $list[$list[uint8]]::new();
+    $var: uint64 i <- 0;
+    $while (i < keys.len() as uint64) {
+        $var: bool have <- false;
+        $var: uint64 j <- 0;
+        $while (j < ks.len() as uint64) { $if (_dk_same(&ks[j], &keys[i])) { have <- true; } j <- j + 1; }
+        $if (!have) { ks.push(keys[i].clone()); }
+        i <- i + 1;
+    }
+    _dk_sort(&mut ks);
+    $var: bool legacy <- version.len() > 0 && docker_version_less(version, "1.22");
+    $var: $list[uint8] o <- [];
+    o.push('{');
+    $var: uint64 a <- 0;
+    $while (a < ks.len() as uint64) {
+        $if (a > 0) { o.push(','); }
+        jv_write_string(&mut o, &ks[a]);
+        o.push(':');
+        $var: $list[$list[uint8]] vs <- $list[$list[uint8]]::new();
+        $var: uint64 b <- 0;
+        $while (b < keys.len() as uint64) {
+            $if (_dk_same(&keys[b], &ks[a])) {
+                $var: bool dup <- false;
+                $var: uint64 d <- 0;
+                $while (d < vs.len() as uint64) { $if (_dk_same(&vs[d], &vals[b])) { dup <- true; } d <- d + 1; }
+                $if (!dup) { vs.push(vals[b].clone()); }
+            }
+            b <- b + 1;
+        }
+        $if (legacy) {
+            # the legacy form keeps the order the values were added in
+            o.push('[');
+            $var: uint64 e <- 0;
+            $while (e < vs.len() as uint64) { $if (e > 0) { o.push(','); } jv_write_string(&mut o, &vs[e]); e <- e + 1; }
+            o.push(']');
+        } $else {
+            _dk_sort(&mut vs);
+            o.push('{');
+            $var: uint64 e2 <- 0;
+            $while (e2 < vs.len() as uint64) {
+                $if (e2 > 0) { o.push(','); }
+                jv_write_string(&mut o, &vs[e2]);
+                _dk_apps(&mut o, ":true");
+                e2 <- e2 + 1;
+            }
+            o.push('}');
+        }
+        a <- a + 1;
+    }
+    o.push('}');
+    $ret o;
+}
+# bytewise insertion sort
+$fn: _dk_sort(l: &mut $list[$list[uint8]]) -> void {
+    $var: uint64 i <- 1;
+    $while (i < l.len() as uint64) {
+        $var: uint64 j <- i;
+        $while (j > 0 && _dk_less(&l[j], &l[j - 1])) {
+            $var: $list[uint8] t <- l[j].clone();
+            l[j] <- l[j - 1].clone();
+            l[j - 1] <- t;
+            j <- j - 1;
+        }
+        i <- i + 1;
+    }
+}
+$fn: _dk_less(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $var: uint64 k <- 0;
+    $while (k < a.len() as uint64 && k < b.len() as uint64) {
+        $if (a[k] != b[k]) { $ret a[k] < b[k]; }
+        k <- k + 1;
+    }
+    $ret a.len() < b.len();
+}
+$fn: _dk_qfilters(c: &DockerClient, q: &mut DockerQuery, keys: &$list[$list[uint8]], vals: &$list[$list[uint8]], versioned: bool) -> void {
+    $if (keys.len() == 0) { $ret; }
+    $var: $list[uint8] v <- [];
+    $if (versioned) { v <- c.version.clone(); }
+    docker_query_set(q, "filters", &docker_filters_json(&v, keys, vals));
+}
+
+# ---------------------------------------------------------------- timestamps (api/types/time.GetTimestamp)
+$struct: DockerTime { bool ok; $list[uint8] value; $list[uint8] error; }
+# A value for a since or until parameter, as GetTimestamp reads it. A unix time ("1700000000", "1700000000.5") is passed on as it is; a
+# duration ("10m", "1h30m") is taken back from now (unix seconds); a date or date and time (2006-01-02, 2006-01-02T15:04:05.5Z, with or
+# without the zone) becomes "seconds.nanoseconds"; a form without a zone is in the zone local_offset seconds east of UTC.
+$fn: docker_timestamp(value: &$list[uint8], now: int64, local_offset: int64) -> DockerTime {
+    $var: DockerTime r <- DockerTime { ok: false, value: [], error: [] };
+    $var: int64 d <- 0;
+    $var: bool isd <- false;
+    $if (!_dk_eq(value, "0")) { $var: _DkDur pd <- _dk_parse_duration(value); isd <- pd.ok; d <- pd.ns; }
+    $if (isd) {
+        # Time.Add(-d).Unix() floors toward minus infinity (// floors)
+        $var: int64 total <- now * 1000000000 - d;
+        $var: int64 fl <- total // 1000000000;
+        _dk_itoa(&mut r.value, fl);
+        r.ok <- true;
+        $ret r;
+    }
+    $var: _DkRfc t <- _dk_parse_time(value, local_offset);
+    $if (t.ok) {
+        _dk_itoa(&mut r.value, t.sec);
+        r.value.push('.');
+        $var: $list[uint8] ns <- [];
+        _dk_utoa(&mut ns, t.nsec as uint64);
+        $var: uint64 pad <- 9;
+        $while (pad > ns.len() as uint64) { r.value.push('0'); pad <- pad - 1; }
+        _dk_app(&mut r.value, &ns);
+        r.ok <- true;
+        $ret r;
+    }
+    # a unix timestamp: seconds, optionally .fraction (a value with a dash was meant as a date and is an error)
+    $var: uint64 n <- value.len() as uint64;
+    $var: uint64 dk <- 0;
+    $while (dk < n) {
+        $if (value[dk] == '-') { r.error <- _dk_bytes("failed to parse value as time"); $ret r; }
+        dk <- dk + 1;
+    }
+    $var: uint64 dot <- n;
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (value[i] == '.') { dot <- i; $break; } i <- i + 1; }
+    $var: bool good <- _dk_all_int(value, 0, dot, true);
+    $if (good && dot < n) { good <- _dk_all_int(value, dot + 1, n, false); }
+    $if (!good) {
+        $var: bool dash <- false;
+        $var: uint64 k <- 0;
+        $while (k < n) { $if (value[k] == '-') { dash <- true; } k <- k + 1; }
+        $if (dash) { r.error <- _dk_bytes("failed to parse value as time"); } $else {
+            r.error <- _dk_bytes("failed to parse value as time or duration: \"");
+            _dk_app(&mut r.error, value);
+            r.error.push('"');
+        }
+        $ret r;
+    }
+    r.ok <- true;
+    r.value <- value.clone();
+    $ret r;
+}
+# ParseInt on [a, b): optional sign when allow_sign, digits only, fits int64
+$fn: _dk_all_int(t: &$list[uint8], a: uint64, b: uint64, allow_sign: bool) -> bool {
+    $var: uint64 i <- a;
+    $var: bool neg <- false;
+    $if (allow_sign && i < b && (t[i] == '+' || t[i] == '-')) { neg <- t[i] == '-'; i <- i + 1; }
+    $if (i >= b) { $ret false; }
+    $var: uint64 v <- 0;
+    $while (i < b) {
+        $if (t[i] < '0' || t[i] > '9') { $ret false; }
+        $var: uint64 dg <- (t[i] - '0') as uint64;
+        $if (v > (9223372036854775807 - dg) // 10) {
+            $if (neg && v == 922337203685477580 && dg == 8 && i + 1 == b) { $ret true; }
+            $ret false;
+        }
+        v <- v * 10 + dg;
+        i <- i + 1;
+    }
+    $ret true;
+}
+$struct: _DkDur { bool ok; int64 ns; }
+# time.ParseDuration
+$fn: _dk_parse_duration(t: &$list[uint8]) -> _DkDur {
+    $var: _DkDur r <- _DkDur { ok: false, ns: 0 };
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 i <- 0;
+    $var: bool neg <- false;
+    $if (n == 0) { $ret r; }
+    $if (t[0] == '-' || t[0] == '+') { neg <- t[0] == '-'; i <- 1; }
+    $if (i == n) { $ret r; }
+    $if (n - i == 1 && t[i] == '0') { r.ok <- true; $ret r; }
+    $var: uint64 total <- 0;
+    $while (i < n) {
+        $var: uint64 ip <- 0;
+        $var: bool pre <- false;
+        $while (i < n && t[i] >= '0' && t[i] <= '9') {
+            $var: uint64 dg <- (t[i] - '0') as uint64;
+            $if (ip > (9223372036854775808 - dg) // 10) { $ret r; }
+            ip <- ip * 10 + dg;
+            pre <- true;
+            i <- i + 1;
+        }
+        $var: uint64 fp <- 0;
+        $var: uint64 scale <- 1;
+        $var: bool post <- false;
+        $if (i < n && t[i] == '.') {
+            i <- i + 1;
+            $var: bool over <- false;
+            $while (i < n && t[i] >= '0' && t[i] <= '9') {
+                post <- true;
+                $if (!over) {
+                    $if (fp > (9223372036854775807 - 9) // 10) { over <- true; } $else { fp <- fp * 10 + (t[i] - '0') as uint64; scale <- scale * 10; }
+                }
+                i <- i + 1;
+            }
+        }
+        $if (!pre && !post) { $ret r; }
+        $var: uint64 s <- i;
+        $while (i < n && t[i] != '.' && !(t[i] >= '0' && t[i] <= '9')) { i <- i + 1; }
+        $if (i == s) { $ret r; }
+        $var: uint64 unit <- 0;
+        $var: $list[uint8] u <- _dk_sub(t, s, i);
+        $if (_dk_eq(&u, "ns")) { unit <- 1; }
+        $elif (_dk_eq(&u, "us") || (u.len() == 3 && u[0] == 0xC2 && u[1] == 0xB5 && u[2] == 's') || (u.len() == 3 && u[0] == 0xCE && u[1] == 0xBC && u[2] == 0x73)) { unit <- 1000; }
+        $elif (_dk_eq(&u, "ms")) { unit <- 1000000; }
+        $elif (_dk_eq(&u, "s")) { unit <- 1000000000; }
+        $elif (_dk_eq(&u, "m")) { unit <- 60000000000; }
+        $elif (_dk_eq(&u, "h")) { unit <- 3600000000000; }
+        $else { $ret r; }
+        $if (ip > 9223372036854775808 // unit) { $ret r; }
+        $var: uint64 v <- ip * unit;
+        $if (fp > 0) {
+            $var: uint64 add <- ((fp as uint64) * unit) // scale;
+            $if (fp != 0 && (fp * unit) // unit != fp) { add <- (fp // scale) * unit; }
+            v <- v + add;
+            $if (v > 9223372036854775808) { $ret r; }
+        }
+        total <- total + v;
+        $if (total > 9223372036854775808) { $ret r; }
+    }
+    $if (neg) {
+        $if (total == 9223372036854775808) { r.ns <- 0 - 9223372036854775807 - 1; } $else { r.ns <- 0 - (total as int64); }
+    } $else {
+        $if (total > 9223372036854775807) { $ret r; }
+        r.ns <- total as int64;
+    }
+    r.ok <- true;
+    $ret r;
+}
+$struct: _DkRfc { bool ok; int64 sec; int64 nsec; }
+$fn: _dk_dig2(t: &$list[uint8], i: uint64) -> int64 {
+    $if (i + 1 >= t.len() as uint64) { $ret 0 - 1; }
+    $if (t[i] < '0' || t[i] > '9' || t[i + 1] < '0' || t[i + 1] > '9') { $ret 0 - 1; }
+    $ret ((t[i] - '0') * 10 + (t[i + 1] - '0')) as int64;
+}
+# days from 1970-01-01 of a civil date
+$fn: _dk_days(y: int64, m: int64, d: int64) -> int64 {
+    $var: int64 yy <- y;
+    $if (m <= 2) { yy <- yy - 1; }
+    $var: int64 era <- yy // 400;
+    $var: int64 yoe <- yy - era * 400;
+    $var: int64 mp <- (m + 9) % 12;
+    $var: int64 doy <- (153 * mp + 2) // 5 + d - 1;
+    $var: int64 doe <- yoe * 365 + yoe // 4 - yoe // 100 + doy;
+    $ret era * 146097 + doe - 719468;
+}
+$fn: _dk_leap(y: int64) -> bool { $ret (y % 4 == 0 && y % 100 != 0) || y % 400 == 0; }
+# The date and time forms of api/types/time.GetTimestamp, parsed the way its layout choice and Go's time.Parse do. The layout depends on the text:
+#   a "." selects the fractional layout, else a "T" selects the hour, hour:minute or hour:minute:second layout by its colons, else a plain date;
+#   the zone (Z or +hh:mm or -hh:mm) is required when the text holds z, Z or + or three dashes, else the time is in the local zone (local_offset).
+# The result is the unix time and the nanoseconds; ok is false when Go would refuse.
+$fn: _dk_parse_time(t: &$list[uint8], local_offset: int64) -> _DkRfc {
+    $var: _DkRfc r <- _DkRfc { ok: false, sec: 0, nsec: 0 };
+    $var: uint64 n <- t.len() as uint64;
+    $var: bool zch <- false;
+    $var: bool zZ <- false;
+    $var: bool has_dot <- false;
+    $var: bool has_t <- false;
+    $var: uint64 dashes <- 0;
+    $var: uint64 colons <- 0;
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $var: uint8 ch <- t[k];
+        $if (ch == 'z' || ch == 'Z') { zch <- true; zZ <- true; }
+        $if (ch == '+') { zch <- true; }
+        $if (ch == '.') { has_dot <- true; }
+        $if (ch == 'T') { has_t <- true; }
+        $if (ch == '-') { dashes <- dashes + 1; }
+        $if (ch == ':') { colons <- colons + 1; }
+        k <- k + 1;
+    }
+    $var: bool local <- !zch && dashes != 3;
+    # the layout: whether a time of day follows the date, how many of hour, minute, second it has
+    $var: bool need_t <- false;
+    $var: uint64 fields <- 0;
+    $if (has_dot) { need_t <- true; fields <- 3; }
+    $elif (has_t) {
+        need_t <- true;
+        $var: uint64 tc <- colons;
+        $if (!local && !zZ && tc > 0) { tc <- tc - 1; }
+        $if (tc == 0) { fields <- 1; } $elif (tc == 1) { fields <- 2; } $else { fields <- 3; }
+    }
+    # date: 2006-01-02
+    $if (n < 10 || t[4] != '-' || t[7] != '-') { $ret r; }
+    $var: int64 yv <- 0;
+    $var: uint64 q <- 0;
+    $while (q < 4) { $if (t[q] < '0' || t[q] > '9') { $ret r; } yv <- yv * 10 + (t[q] - '0') as int64; q <- q + 1; }
+    $var: int64 mo <- _dk_dig2(t, 5);
+    $var: int64 dd <- _dk_dig2(t, 8);
+    $if (mo < 1 || mo > 12 || dd < 1) { $ret r; }
+    $var: int64 dim <- 31;
+    $if (mo == 4 || mo == 6 || mo == 9 || mo == 11) { dim <- 30; }
+    $if (mo == 2) { $if (_dk_leap(yv)) { dim <- 29; } $else { dim <- 28; } }
+    $if (dd > dim) { $ret r; }
+    $var: uint64 p <- 10;
+    $var: int64 hh <- 0;
+    $var: int64 mi <- 0;
+    $var: int64 ss <- 0;
+    $var: int64 ns <- 0;
+    $if (need_t) {
+        $if (p >= n || t[p] != 'T') { $ret r; }
+        p <- p + 1;
+        # the hour takes one or two digits
+        $if (p >= n || t[p] < '0' || t[p] > '9') { $ret r; }
+        hh <- (t[p] - '0') as int64;
+        p <- p + 1;
+        $if (p < n && t[p] >= '0' && t[p] <= '9') { hh <- hh * 10 + (t[p] - '0') as int64; p <- p + 1; }
+        $if (hh > 23) { $ret r; }
+        $if (fields >= 2) {
+            $if (p >= n || t[p] != ':') { $ret r; }
+            mi <- _dk_dig2(t, p + 1);
+            $if (mi < 0 || mi > 59) { $ret r; }
+            p <- p + 3;
+        }
+        $if (fields >= 3) {
+            $if (p >= n || t[p] != ':') { $ret r; }
+            ss <- _dk_dig2(t, p + 1);
+            $if (ss < 0 || ss > 59) { $ret r; }
+            p <- p + 3;
+            # a fraction of the second, with . or , and any number of digits (nine are kept)
+            $if (p + 1 < n && (t[p] == '.' || t[p] == ',') && t[p + 1] >= '0' && t[p + 1] <= '9') {
+                $var: uint64 digits <- 0;
+                p <- p + 1;
+                $while (p < n && t[p] >= '0' && t[p] <= '9') {
+                    $if (digits < 9) { ns <- ns * 10 + (t[p] - '0') as int64; digits <- digits + 1; }
+                    p <- p + 1;
+                }
+                $while (digits < 9) { ns <- ns * 10; digits <- digits + 1; }
+            }
+        }
+    }
+    $var: int64 off <- local_offset;
+    $if (!local) {
+        $if (p >= n) { $ret r; }
+        $if (t[p] == 'Z') { p <- p + 1; off <- 0; }
+        $else {
+            $if ((t[p] != '+' && t[p] != '-') || p + 6 > n || t[p + 3] != ':') { $ret r; }
+            $var: int64 oh <- _dk_dig2(t, p + 1);
+            $var: int64 om <- _dk_dig2(t, p + 4);
+            $if (oh < 0 || om < 0 || oh > 24 || om > 60) { $ret r; }
+            off <- (oh * 60 + om) * 60;
+            $if (t[p] == '-') { off <- 0 - off; }
+            p <- p + 6;
+        }
+    }
+    $if (p != n) { $ret r; }
+    r.ok <- true;
+    r.sec <- _dk_days(yv, mo, dd) * 86400 + hh * 3600 + mi * 60 + ss - off;
+    r.nsec <- ns;
+    $ret r;
+}
+$fn: _dk_qtime(q: &mut DockerQuery, key: str, value: &$list[uint8], now: int64, local_offset: int64) -> $list[uint8] {
+    $if (value.len() == 0) { $ret []; }
+    $var: DockerTime t <- docker_timestamp(value, now, local_offset);
+    $if (!t.ok) { $ret t.error; }
+    docker_query_set(q, key, &t.value);
+    $ret [];
+}
+
+# ---------------------------------------------------------------- system
+$fn: docker_req_ping(c: &DockerClient) -> DockerReq {
+    # HEAD /_ping: the base path only, never the version prefix
+    $var: DockerReq r <- _dk_req_new();
+    r.method <- _dk_bytes("HEAD");
+    $var: $list[uint8] none <- [];
+    $var: $list[uint8] p <- _dk_join3(&c.base_path, &_dk_bytes("/_ping"), &none);
+    r.target <- docker_path_escape(&p);
+    $ret r;
+}
+$fn: docker_req_version(c: &DockerClient) -> DockerReq { $var: DockerQuery q <- docker_query_new(); $ret _dk_make(c, "GET", &_dk_bytes("/version"), &q); }
+$fn: docker_req_info(c: &DockerClient) -> DockerReq { $var: DockerQuery q <- docker_query_new(); $ret _dk_make(c, "GET", &_dk_bytes("/info"), &q); }
+# GET /events; since and until go through docker_timestamp (now: the unix time for durations; local_offset: seconds east of UTC of the local zone)
+$fn: docker_req_events(c: &DockerClient, since: &$list[uint8], until: &$list[uint8], fkeys: &$list[$list[uint8]], fvals: &$list[$list[uint8]], now: int64, local_offset: int64) -> DockerReq {
+    $var: DockerQuery q <- docker_query_new();
+    $var: $list[uint8] e <- _dk_qtime(&mut q, "since", since, now, local_offset);
+    $if (e.len() > 0) { $ret _dk_req_fail(&e); }
+    e <- _dk_qtime(&mut q, "until", until, now, local_offset);
+    $if (e.len() > 0) { $ret _dk_req_fail(&e); }
+    _dk_qfilters(c, &mut q, fkeys, fvals, true);
+    $ret _dk_make(c, "GET", &_dk_bytes("/events"), &q);
+}
+
+# ---------------------------------------------------------------- containers
+$fn: docker_req_container_list(c: &DockerClient, all: bool, limit: int64, since: &$list[uint8], before: &$list[uint8], size: bool, fkeys: &$list[$list[uint8]], fvals: &$list[$list[uint8]]) -> DockerReq {
+    $var: DockerQuery q <- docker_query_new();
+    _dk_qb(&mut q, "all", all);
+    $if (limit > 0) { $var: $list[uint8] l <- []; _dk_itoa(&mut l, limit); docker_query_set(&mut q, "limit", &l); }
+    $if (since.len() > 0) { docker_query_set(&mut q, "since", since); }
+    $if (before.len() > 0) { docker_query_set(&mut q, "before", before); }
+    _dk_qb(&mut q, "size", size);
+    _dk_qfilters(c, &mut q, fkeys, fvals, true);
+    $ret _dk_make(c, "GET", &_dk_bytes("/containers/json"), &q);
+}
+# the common shape: an operation on one container
+$fn: _dk_on_container(c: &DockerClient, method: str, id: &$list[uint8], suffix: str, q: &DockerQuery) -> DockerReq {
+    $var: DockerId t <- _dk_trim_id("container", id);
+    $if (!t.ok) { $ret _dk_req_fail(&t.error); }
+    $ret _dk_make(c, method, &_dk_pathc("/containers/", &t.id, suffix), q);
+}
+$fn: docker_req_container_inspect(c: &DockerClient, id: &$list[uint8], size: bool) -> DockerReq {
+    $var: DockerQuery q <- docker_query_new();
+    _dk_qb(&mut q, "size", size);
+    $ret _dk_on_container(c, "GET", id, "/json", &q);
+}
+$fn: docker_req_container_start(c: &DockerClient, id: &$list[uint8], checkpoint: &$list[uint8], checkpoint_dir: &$list[uint8]) -> DockerReq {
+    $var: DockerQuery q <- docker_query_new();
+    $if (checkpoint.len() > 0) { docker_query_set(&mut q, "checkpoint", checkpoint); }
+    $if (checkpoint_dir.len() > 0) { docker_query_set(&mut q, "checkpoint-dir", checkpoint_dir); }
+    $ret _dk_on_container(c, "POST", id, "/start", &q);
+}
+# stop and restart: timeout is -1 when not given; the signal is sent from API 1.42
+$fn: _dk_stop(c: &DockerClient, id: &$list[uint8], suffix: str, timeout: int64, signal: &$list[uint8]) -> DockerReq {
+    $var: DockerId t <- _dk_trim_id("container", id);
+    $if (!t.ok) { $ret _dk_req_fail(&t.error); }
+    $var: DockerQuery q <- docker_query_new();
+    $if (timeout >= 0) { $var: $list[uint8] s <- []; _dk_itoa(&mut s, timeout); docker_query_set(&mut q, "t", &s); }
+    $if (signal.len() > 0 && docker_version_at_least(&c.version, "1.42")) { docker_query_set(&mut q, "signal", signal); }
+    $ret _dk_make(c, "POST", &_dk_pathc("/containers/", &t.id, suffix), &q);
+}
+$fn: docker_req_container_stop(c: &DockerClient, id: &$list[uint8], timeout: int64, signal: &$list[uint8]) -> DockerReq { $ret _dk_stop(c, id, "/stop", timeout, signal); }
+$fn: docker_req_container_restart(c: &DockerClient, id: &$list[uint8], timeout: int64, signal: &$list[uint8]) -> DockerReq { $ret _dk_stop(c, id, "/restart", timeout, signal); }
+$fn: docker_req_container_kill(c: &DockerClient, id: &$list[uint8], signal: &$list[uint8]) -> DockerReq {
+    $var: DockerQuery q <- docker_query_new();
+    $if (signal.len() > 0) { docker_query_set(&mut q, "signal", signal); }
+    $ret _dk_on_container(c, "POST", id, "/kill", &q);
+}
+$fn: docker_req_container_pause(c: &DockerClient, id: &$list[uint8]) -> DockerReq { $var: DockerQuery q <- docker_query_new(); $ret _dk_on_container(c, "POST", id, "/pause", &q); }
+$fn: docker_req_container_unpause(c: &DockerClient, id: &$list[uint8]) -> DockerReq { $var: DockerQuery q <- docker_query_new(); $ret _dk_on_container(c, "POST", id, "/unpause", &q); }
+$fn: docker_req_container_rename(c: &DockerClient, id: &$list[uint8], name: &$list[uint8]) -> DockerReq {
+    $var: DockerQuery q <- docker_query_new();
+    docker_query_set(&mut q, "name", name);
+    $ret _dk_on_container(c, "POST", id, "/rename", &q);
+}
+$fn: docker_req_container_remove(c: &DockerClient, id: &$list[uint8], volumes: bool, link: bool, force: bool) -> DockerReq {
+    $var: DockerQuery q <- docker_query_new();
+    _dk_qb(&mut q, "v", volumes);
+    _dk_qb(&mut q, "link", link);
+    _dk_qb(&mut q, "force", force);
+    $ret _dk_on_container(c, "DELETE", id, "", &q);
+}
+# wait: from API 1.30 with the condition (not-running, next-exit, removed); older daemons take no query
+$fn: docker_req_container_wait(c: &DockerClient, id: &$list[uint8], condition: &$list[uint8]) -> DockerReq {
+    $var: DockerQuery q <- docker_query_new();
+    $if (!docker_version_less(&c.version, "1.30") && condition.len() > 0) { docker_query_set(&mut q, "condition", condition); }
+    $ret _dk_on_container(c, "POST", id, "/wait", &q);
+}
+# logs: tail is always sent (the empty string when not given); since and until go through docker_timestamp
+$fn: docker_req_container_logs(c: &DockerClient, id: &$list[uint8], stdout: bool, stderr: bool, since: &$list[uint8], until: &$list[uint8], timestamps: bool, details: bool, follow: bool, tail: &$list[uint8], now: int64, local_offset: int64) -> DockerReq {
+    $var: DockerId t <- _dk_trim_id("container", id);
+    $if (!t.ok) { $ret _dk_req_fail(&t.error); }
+    $var: DockerQuery q <- docker_query_new();
+    _dk_qb(&mut q, "stdout", stdout);
+    _dk_qb(&mut q, "stderr", stderr);
+    $var: $list[uint8] e <- _dk_qtime(&mut q, "since", since, now, local_offset);
+    $if (e.len() > 0) { $ret _dk_req_fail(&_dk_with_msg("invalid value for \"since\": ", &e)); }
+    e <- _dk_qtime(&mut q, "until", until, now, local_offset);
+    $if (e.len() > 0) { $ret _dk_req_fail(&_dk_with_msg("invalid value for \"until\": ", &e)); }
+    _dk_qb(&mut q, "timestamps", timestamps);
+    _dk_qb(&mut q, "details", details);
+    _dk_qb(&mut q, "follow", follow);
+    docker_query_set(&mut q, "tail", tail);
+    $ret _dk_make(c, "GET", &_dk_pathc("/containers/", &t.id, "/logs"), &q);
+}
+$fn: _dk_with_msg(prefix: str, m: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- _dk_bytes(prefix);
+    _dk_app(&mut o, m);
+    $ret o;
+}
+# top: ps arguments are joined with a space
+$fn: docker_req_container_top(c: &DockerClient, id: &$list[uint8], args: &$list[$list[uint8]]) -> DockerReq {
+    $var: DockerQuery q <- docker_query_new();
+    $if (args.len() > 0) {
+        $var: $list[uint8] j <- [];
+        $var: uint64 i <- 0;
+        $while (i < args.len() as uint64) { $if (i > 0) { j.push(' '); } _dk_app(&mut j, &args[i]); i <- i + 1; }
+        docker_query_set(&mut q, "ps_args", &j);
+    }
+    $ret _dk_on_container(c, "GET", id, "/top", &q);
+}
+# stats: stream=0 or 1; one_shot adds one-shot=1 and forces stream=0
+$fn: docker_req_container_stats(c: &DockerClient, id: &$list[uint8], stream: bool, one_shot: bool) -> DockerReq {
+    $var: DockerQuery q <- docker_query_new();
+    _dk_qs(&mut q, "stream", "0");
+    $if (one_shot) { _dk_qs(&mut q, "one-shot", "1"); } $elif (stream) { _dk_qs(&mut q, "stream", "1"); }
+    $ret _dk_on_container(c, "GET", id, "/stats", &q);
+}
+$fn: docker_req_container_resize(c: &DockerClient, id: &$list[uint8], height: uint64, width: uint64) -> DockerReq {
+    $var: DockerQuery q <- docker_query_new();
+    $var: $list[uint8] h <- [];
+    _dk_utoa(&mut h, height);
+    docker_query_set(&mut q, "h", &h);
+    $var: $list[uint8] w <- [];
+    _dk_utoa(&mut w, width);
+    docker_query_set(&mut q, "w", &w);
+    $ret _dk_on_container(c, "POST", id, "/resize", &q);
+}
+$fn: docker_req_container_changes(c: &DockerClient, id: &$list[uint8]) -> DockerReq { $var: DockerQuery q <- docker_query_new(); $ret _dk_on_container(c, "GET", id, "/changes", &q); }
+$fn: docker_req_container_export(c: &DockerClient, id: &$list[uint8]) -> DockerReq { $var: DockerQuery q <- docker_query_new(); $ret _dk_on_container(c, "GET", id, "/export", &q); }
+$fn: docker_req_container_update(c: &DockerClient, id: &$list[uint8], update: &JVal) -> DockerReq {
+    $var: DockerQuery q <- docker_query_new();
+    $var: DockerReq r <- _dk_on_container(c, "POST", id, "/update", &q);
+    $if (r.ok) { _dk_with_json(&mut r, update); }
+    $ret r;
+}
+$fn: docker_req_container_prune(c: &DockerClient, fkeys: &$list[$list[uint8]], fvals: &$list[$list[uint8]]) -> DockerReq {
+    $var: $list[uint8] e <- _dk_need(c, "1.25", "container prune");
+    $if (e.len() > 0) { $ret _dk_req_fail(&e); }
+    $var: DockerQuery q <- docker_query_new();
+    _dk_qfilters(c, &mut q, fkeys, fvals, false);
+    $ret _dk_make(c, "POST", &_dk_bytes("/containers/prune"), &q);
+}
+$fn: _dk_member(v: &JVal, name: str) -> int64 {
+    $var: int64 found <- 0 - 1;
+    $if (v.kind != 5) { $ret found; }
+    $var: uint64 i <- 0;
+    $while (i < v.keys.len() as uint64) {
+        $if (_dk_fold_eq(&v.keys[i], name)) { found <- i as int64; }
+        i <- i + 1;
+    }
+    $ret found;
+}
+$fn: _dk_fold_eq(a: &$list[uint8], w: str) -> bool {
+    $if (a.len() as uint64 != w.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < w.len) {
+        $var: uint8 x <- a[i];
+        $var: uint8 y <- w[i];
+        $if (x >= 'A' && x <= 'Z') { x <- x + 32; }
+        $if (y >= 'A' && y <= 'Z') { y <- y + 32; }
+        $if (x != y) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: _dk_remove_member(v: &mut JVal, name: str) -> void {
+    $var: JVal out <- jv_new(5);
+    $var: uint64 i <- 0;
+    $while (i < v.keys.len() as uint64) {
+        $if (!_dk_fold_eq(&v.keys[i], name)) { out.keys.push(v.keys[i].clone()); out.items.push(jv_clone(&v.items[i])); }
+        i <- i + 1;
+    }
+    v.keys <- out.keys;
+    v.items <- out.items;
+}
+# the capabilities as the client normalises them: upper case with a CAP_ prefix (ALL stays), duplicates dropped, sorted
+$fn: _dk_norm_caps(v: &mut JVal) -> void {
+    $if (v.kind != 4) { $ret; }
+    $var: $list[$list[uint8]] caps <- $list[$list[uint8]]::new();
+    $var: uint64 i <- 0;
+    $while (i < v.items.len() as uint64) {
+        $if (v.items[i].kind == 3) {
+            $var: $list[uint8] c <- [];
+            $var: uint64 k <- 0;
+            $while (k < v.items[i].text.len() as uint64) {
+                $var: uint8 ch <- v.items[i].text[k];
+                $if (ch >= 'a' && ch <= 'z') { ch <- ch - 32; }
+                c.push(ch);
+                k <- k + 1;
+            }
+            $if (!_dk_eq(&c, "ALL") && !_dk_has_prefix(&c, "CAP_")) { $var: $list[uint8] p <- _dk_bytes("CAP_"); _dk_app(&mut p, &c); c <- p; }
+            $var: bool dup <- false;
+            $var: uint64 j <- 0;
+            $while (j < caps.len() as uint64) { $if (_dk_same(&caps[j], &c)) { dup <- true; } j <- j + 1; }
+            $if (!dup) { caps.push(c); }
+        }
+        i <- i + 1;
+    }
+    _dk_sort(&mut caps);
+    v.items <- $list[JVal]::new();
+    $var: uint64 a <- 0;
+    $while (a < caps.len() as uint64) { v.items.push(jv_str(&caps[a])); a <- a + 1; }
+    # an empty result is a nil slice in Go: it is written as null
+    $if (caps.len() == 0) { v.kind <- 0; }
+}
+$fn: _dk_is_zero_str(v: &JVal, name: str) -> bool {
+    $var: int64 i <- _dk_member(v, name);
+    $if (i < 0) { $ret true; }
+    $ret v.items[i as uint64].kind == 3 && v.items[i as uint64].text.len() == 0;
+}
+$fn: _dk_nonzero(v: &JVal, name: str) -> bool {
+    $var: int64 i <- _dk_member(v, name);
+    $if (i < 0) { $ret false; }
+    $var: JVal x <- jv_clone(&v.items[i as uint64]);
+    $if (x.kind == 0) { $ret false; }
+    $if (x.kind == 1) { $ret x.b; }
+    $if (x.kind == 2) { $ret !(x.text.len() == 1 && x.text[0] == '0'); }
+    $if (x.kind == 3) { $ret x.text.len() > 0; }
+    $ret true;
+}
+# POST /containers/create: config is the Config object (with Image), host and net the HostConfig and NetworkingConfig objects (kind 0 for
+# none); platform is os[/arch[/variant]]. The body is the Config with HostConfig and NetworkingConfig added when given, after the same adjustments the
+# Go client makes for the API version: MacAddress cleared from 1.44, KernelMemory cleared from 1.42 and before 1.40, AutoRemove cleared before
+# 1.25, capabilities normalised, and the "requires API version" refusals.
+$fn: docker_req_container_create(c: &DockerClient, name: &$list[uint8], platform: &$list[uint8], config: &JVal, host: &JVal, net: &JVal) -> DockerReq {
+    $var: $list[uint8] e <- [];
+    $var: bool has_host <- host.kind == 5;
+    $var: bool has_net <- net.kind == 5;
+    $if (config.kind != 5) { $ret _dk_req_failc("the container config is not an object"); }
+    $if (_dk_nonzero(config, "StopTimeout")) { e <- _dk_need(c, "1.25", "stop timeout"); $if (e.len() > 0) { $ret _dk_req_fail(&e); } }
+    $if (platform.len() > 0) { e <- _dk_need(c, "1.41", "specify container image platform"); $if (e.len() > 0) { $ret _dk_req_fail(&e); } }
+    $var: int64 hc <- _dk_member(config, "Healthcheck");
+    $if (hc >= 0 && config.items[hc as uint64].kind == 5 && _dk_nonzero(&config.items[hc as uint64], "StartInterval")) {
+        e <- _dk_need(c, "1.44", "specify health-check start interval");
+        $if (e.len() > 0) { $ret _dk_req_fail(&e); }
+    }
+    $if (has_net) {
+        $var: int64 ec <- _dk_member(net, "EndpointsConfig");
+        $if (ec >= 0 && net.items[ec as uint64].kind == 5) {
+            $var: uint64 k <- 0;
+            $while (k < net.items[ec as uint64].items.len() as uint64) {
+                $if (net.items[ec as uint64].items[k].kind == 5 && _dk_nonzero(&net.items[ec as uint64].items[k], "MacAddress")) {
+                    e <- _dk_need(c, "1.44", "specify mac-address per network");
+                    $if (e.len() > 0) { $ret _dk_req_fail(&e); }
+                }
+                k <- k + 1;
+            }
+        }
+    }
+    $var: JVal body <- jv_clone(config);
+    $var: JVal hostc <- jv_new(5);
+    $if (has_host) {
+        hostc <- jv_clone(host);
+        $if (docker_version_less(&c.version, "1.25")) {
+            $var: int64 ar <- _dk_member(&hostc, "AutoRemove");
+            $if (ar >= 0) { hostc.items[ar as uint64] <- jv_lit(1, "false"); hostc.items[ar as uint64].b <- false; }
+        }
+        $if (docker_version_at_least(&c.version, "1.42") || docker_version_less(&c.version, "1.40")) {
+            $var: int64 km <- _dk_member(&hostc, "KernelMemory");
+            $if (km >= 0) { hostc.items[km as uint64] <- jv_lit(2, "0"); }
+        }
+        $var: int64 ca <- _dk_member(&hostc, "CapAdd");
+        $if (ca >= 0) { _dk_norm_caps(&mut hostc.items[ca as uint64]); }
+        $var: int64 cd <- _dk_member(&hostc, "CapDrop");
+        $if (cd >= 0) { _dk_norm_caps(&mut hostc.items[cd as uint64]); }
+    }
+    $if (docker_version_at_least(&c.version, "1.44")) { _dk_remove_member(&mut body, "MacAddress"); }
+    _dk_remove_member(&mut body, "HostConfig");
+    _dk_remove_member(&mut body, "NetworkingConfig");
+    $if (has_host) { jv_set(&mut body, "HostConfig", hostc); }
+    $if (has_net) { jv_set(&mut body, "NetworkingConfig", jv_clone(net)); }
+    $var: DockerQuery q <- docker_query_new();
+    $if (platform.len() > 0) {
+        $var: $list[$list[uint8]] ps <- _dk_split(platform, '/');
+        $var: $list[uint8] pj <- [];
+        $var: uint64 i <- 0;
+        $while (i < ps.len() as uint64) {
+            $if (ps[i].len() > 0) { $if (pj.len() > 0) { pj.push('/'); } _dk_app(&mut pj, &ps[i]); }
+            i <- i + 1;
+        }
+        $if (pj.len() > 0) { docker_query_set(&mut q, "platform", &_dk_clean(&pj)); }
+    }
+    $if (name.len() > 0) { docker_query_set(&mut q, "name", name); }
+    $var: DockerReq r <- _dk_make(c, "POST", &_dk_bytes("/containers/create"), &q);
+    _dk_with_json(&mut r, &body);
+    $ret r;
+}
+
+# ---------------------------------------------------------------- exec
+$fn: docker_req_exec_create(c: &DockerClient, id: &$list[uint8], options: &JVal) -> DockerReq {
+    $var: DockerId t <- _dk_trim_id("container", id);
+    $if (!t.ok) { $ret _dk_req_fail(&t.error); }
+    $if (options.kind != 5) { $ret _dk_req_failc("the exec options are not an object"); }
+    $var: int64 ev <- _dk_member(options, "Env");
+    $if (ev >= 0 && options.items[ev as uint64].kind == 4 && options.items[ev as uint64].items.len() > 0) {
+        $var: $list[uint8] e <- _dk_need(c, "1.25", "env");
+        $if (e.len() > 0) { $ret _dk_req_fail(&e); }
+    }
+    $var: JVal body <- jv_clone(options);
+    $if (docker_version_less(&c.version, "1.42")) { _dk_remove_member(&mut body, "ConsoleSize"); }
+    $var: DockerQuery q <- docker_query_new();
+    $var: DockerReq r <- _dk_make(c, "POST", &_dk_pathc("/containers/", &t.id, "/exec"), &q);
+    _dk_with_json(&mut r, &body);
+    $ret r;
+}
+$fn: docker_req_exec_start(c: &DockerClient, exec_id: &$list[uint8], options: &JVal) -> DockerReq {
+    $var: JVal body <- jv_clone(options);
+    $if (docker_version_less(&c.version, "1.42")) { _dk_remove_member(&mut body, "ConsoleSize"); }
+    $var: DockerQuery q <- docker_query_new();
+    $var: DockerReq r <- _dk_make(c, "POST", &_dk_pathc("/exec/", exec_id, "/start"), &q);
+    _dk_with_json(&mut r, &body);
+    $ret r;
+}
+$fn: docker_req_exec_inspect(c: &DockerClient, exec_id: &$list[uint8]) -> DockerReq {
+    $var: DockerQuery q <- docker_query_new();
+    $ret _dk_make(c, "GET", &_dk_pathc("/exec/", exec_id, "/json"), &q);
+}
+$fn: docker_req_exec_resize(c: &DockerClient, exec_id: &$list[uint8], height: uint64, width: uint64) -> DockerReq {
+    $var: DockerId t <- _dk_trim_id("exec", exec_id);
+    $if (!t.ok) { $ret _dk_req_fail(&t.error); }
+    $var: DockerQuery q <- docker_query_new();
+    $var: $list[uint8] h <- [];
+    _dk_utoa(&mut h, height);
+    docker_query_set(&mut q, "h", &h);
+    $var: $list[uint8] w <- [];
+    _dk_utoa(&mut w, width);
+    docker_query_set(&mut q, "w", &w);
+    $ret _dk_make(c, "POST", &_dk_pathc("/exec/", &t.id, "/resize"), &q);
+}
+
+# ---------------------------------------------------------------- images
+$fn: docker_req_image_list(c: &DockerClient, all: bool, shared_size: bool, manifests: bool, fkeys: &$list[$list[uint8]], fvals: &$list[$list[uint8]]) -> DockerReq {
+    $var: DockerQuery q <- docker_query_new();
+    $var: $list[$list[uint8]] keys <- $list[$list[uint8]]::new();
+    $var: $list[$list[uint8]] vals <- $list[$list[uint8]]::new();
+    $var: uint64 i <- 0;
+    $var: bool first <- true;
+    $var: bool legacy <- docker_version_less(&c.version, "1.25");
+    $while (i < fkeys.len() as uint64) {
+        # before 1.25 the reference filter goes in its own parameter: the first value, and all reference values are dropped
+        $if (legacy && _dk_eq(&fkeys[i], "reference")) {
+            $if (first) { docker_query_set(&mut q, "filter", &fvals[i]); first <- false; }
+        } $else { keys.push(fkeys[i].clone()); vals.push(fvals[i].clone()); }
+        i <- i + 1;
+    }
+    _dk_qfilters(c, &mut q, &keys, &vals, true);
+    _dk_qb(&mut q, "all", all);
+    $if (shared_size && docker_version_at_least(&c.version, "1.42")) { _dk_qs(&mut q, "shared-size", "1"); }
+    $if (manifests && docker_version_at_least(&c.version, "1.47")) { _dk_qs(&mut q, "manifests", "1"); }
+    $ret _dk_make(c, "GET", &_dk_bytes("/images/json"), &q);
+}
+# the tag the API takes for a reference: the digest, else the tag, else latest
+$fn: _dk_api_tag(r: &OciRef) -> $list[uint8] {
+    $if (r.digest.len() > 0) { $ret r.digest.clone(); }
+    $if (r.tag.len() > 0) { $ret r.tag.clone(); }
+    $ret _dk_bytes("latest");
+}
+$fn: _dk_lower(t: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $var: uint8 ch <- t[i]; $if (ch >= 'A' && ch <= 'Z') { ch <- ch + 32; } o.push(ch); i <- i + 1; }
+    $ret o;
+}
+$fn: docker_req_image_pull(c: &DockerClient, reference: &$list[uint8], all_tags: bool, platform: &$list[uint8], auth: &$list[uint8]) -> DockerReq {
+    $var: OciRef r <- oci_ref_parse_normalized(reference);
+    $if (!r.ok) { $ret _dk_req_fail(&_dk_with_msg("invalid reference format: ", reference)); }
+    $var: DockerQuery q <- docker_query_new();
+    docker_query_set(&mut q, "fromImage", &oci_ref_name(&r));
+    $if (!all_tags) { docker_query_set(&mut q, "tag", &_dk_api_tag(&r)); }
+    $if (platform.len() > 0) { docker_query_set(&mut q, "platform", &_dk_lower(platform)); }
+    $var: DockerReq req <- _dk_make(c, "POST", &_dk_bytes("/images/create"), &q);
+    _dk_with_auth(&mut req, auth);
+    $ret req;
+}
+$fn: docker_req_image_push(c: &DockerClient, reference: &$list[uint8], all_tags: bool, auth: &$list[uint8]) -> DockerReq {
+    $var: OciRef r <- oci_ref_parse_normalized(reference);
+    $if (!r.ok) { $ret _dk_req_fail(&_dk_with_msg("invalid reference format: ", reference)); }
+    $if (r.digest.len() > 0) { $ret _dk_req_failc("cannot push a digest reference"); }
+    $var: DockerQuery q <- docker_query_new();
+    $if (!all_tags) {
+        $var: OciRef t <- oci_ref_tag_name_only(&r);
+        $if (t.tag.len() > 0) { docker_query_set(&mut q, "tag", &t.tag); }
+    }
+    $var: $list[uint8] path <- _dk_pathc("/images/", &oci_ref_name(&r), "/push");
+    $var: DockerReq req <- _dk_make(c, "POST", &path, &q);
+    # the Go client hands http.NoBody to its JSON encoder, so the body is the empty object
+    _dk_with_json(&mut req, &jv_new(5));
+    _dk_with_auth(&mut req, auth);
+    $ret req;
+}
+$fn: docker_req_image_remove(c: &DockerClient, id: &$list[uint8], force: bool, prune_children: bool) -> DockerReq {
+    $var: DockerQuery q <- docker_query_new();
+    _dk_qb(&mut q, "force", force);
+    $if (!prune_children) { _dk_qs(&mut q, "noprune", "1"); }
+    $ret _dk_make(c, "DELETE", &_dk_pathc("/images/", id, ""), &q);
+}
+# reference.ParseAnyReference: an image ID (64 lower case hex digits), a digest, or a name with an optional tag and digest
+$fn: _dk_any_reference(s: &$list[uint8]) -> bool {
+    $if (s.len() == 64) {
+        $var: bool hex <- true;
+        $var: uint64 i <- 0;
+        $while (i < 64) { $if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) { hex <- false; } i <- i + 1; }
+        $if (hex) { $ret true; }
+    }
+    $if (oci_digest_valid(s)) { $ret true; }
+    $var: OciRef r <- oci_ref_parse_normalized(s);
+    $ret r.ok;
+}
+$fn: docker_req_image_tag(c: &DockerClient, source: &$list[uint8], target: &$list[uint8]) -> DockerReq {
+    $var: $list[uint8] bad <- [];
+    $if (!_dk_any_reference(source)) {
+        bad <- _dk_bytes("Error parsing reference: \"");
+        _dk_app(&mut bad, source);
+        _dk_apps(&mut bad, "\" is not a valid repository/tag");
+        $ret _dk_req_fail(&bad);
+    }
+    $var: OciRef t <- oci_ref_parse_normalized(target);
+    $if (!t.ok) {
+        bad <- _dk_bytes("Error parsing reference: \"");
+        _dk_app(&mut bad, target);
+        _dk_apps(&mut bad, "\" is not a valid repository/tag");
+        $ret _dk_req_fail(&bad);
+    }
+    $if (t.digest.len() > 0) { $ret _dk_req_failc("refusing to create a tag with a digest reference"); }
+    $var: OciRef full <- oci_ref_tag_name_only(&t);
+    $var: DockerQuery q <- docker_query_new();
+    docker_query_set(&mut q, "repo", &oci_ref_name(&full));
+    $if (full.tag.len() > 0) { docker_query_set(&mut q, "tag", &full.tag); }
+    $ret _dk_make(c, "POST", &_dk_pathc("/images/", source, "/tag"), &q);
+}
+$fn: docker_req_image_inspect(c: &DockerClient, id: &$list[uint8]) -> DockerReq {
+    $if (id.len() == 0) { $ret _dk_req_failc("Error: No such image: "); }
+    $var: DockerQuery q <- docker_query_new();
+    $ret _dk_make(c, "GET", &_dk_pathc("/images/", id, "/json"), &q);
+}
+$fn: docker_req_image_history(c: &DockerClient, id: &$list[uint8]) -> DockerReq {
+    $var: DockerQuery q <- docker_query_new();
+    $ret _dk_make(c, "GET", &_dk_pathc("/images/", id, "/history"), &q);
+}
+$fn: docker_req_image_search(c: &DockerClient, term: &$list[uint8], limit: int64, fkeys: &$list[$list[uint8]], fvals: &$list[$list[uint8]], auth: &$list[uint8]) -> DockerReq {
+    $var: DockerQuery q <- docker_query_new();
+    docker_query_set(&mut q, "term", term);
+    $if (limit > 0) { $var: $list[uint8] l <- []; _dk_itoa(&mut l, limit); docker_query_set(&mut q, "limit", &l); }
+    _dk_qfilters(c, &mut q, fkeys, fvals, false);
+    $var: DockerReq r <- _dk_make(c, "GET", &_dk_bytes("/images/search"), &q);
+    _dk_with_auth(&mut r, auth);
+    $ret r;
+}
+$fn: docker_req_image_prune(c: &DockerClient, fkeys: &$list[$list[uint8]], fvals: &$list[$list[uint8]]) -> DockerReq {
+    $var: $list[uint8] e <- _dk_need(c, "1.25", "image prune");
+    $if (e.len() > 0) { $ret _dk_req_fail(&e); }
+    $var: DockerQuery q <- docker_query_new();
+    _dk_qfilters(c, &mut q, fkeys, fvals, false);
+    $ret _dk_make(c, "POST", &_dk_bytes("/images/prune"), &q);
+}
+
+# ---------------------------------------------------------------- volumes
+$fn: docker_req_volume_list(c: &DockerClient, fkeys: &$list[$list[uint8]], fvals: &$list[$list[uint8]]) -> DockerReq {
+    $var: DockerQuery q <- docker_query_new();
+    _dk_qfilters(c, &mut q, fkeys, fvals, true);
+    $ret _dk_make(c, "GET", &_dk_bytes("/volumes"), &q);
+}
+$fn: docker_req_volume_create(c: &DockerClient, options: &JVal) -> DockerReq {
+    $var: DockerQuery q <- docker_query_new();
+    $var: DockerReq r <- _dk_make(c, "POST", &_dk_bytes("/volumes/create"), &q);
+    _dk_with_json(&mut r, options);
+    $ret r;
+}
+$fn: docker_req_volume_inspect(c: &DockerClient, id: &$list[uint8]) -> DockerReq {
+    $var: DockerId t <- _dk_trim_id("volume", id);
+    $if (!t.ok) { $ret _dk_req_fail(&t.error); }
+    $var: DockerQuery q <- docker_query_new();
+    $ret _dk_make(c, "GET", &_dk_pathc("/volumes/", &t.id, ""), &q);
+}
+$fn: docker_req_volume_remove(c: &DockerClient, id: &$list[uint8], force: bool) -> DockerReq {
+    $var: DockerId t <- _dk_trim_id("volume", id);
+    $if (!t.ok) { $ret _dk_req_fail(&t.error); }
+    $var: DockerQuery q <- docker_query_new();
+    $if (force && docker_version_at_least(&c.version, "1.25")) { _dk_qs(&mut q, "force", "1"); }
+    $ret _dk_make(c, "DELETE", &_dk_pathc("/volumes/", &t.id, ""), &q);
+}
+$fn: docker_req_volume_prune(c: &DockerClient, fkeys: &$list[$list[uint8]], fvals: &$list[$list[uint8]]) -> DockerReq {
+    $var: $list[uint8] e <- _dk_need(c, "1.25", "volume prune");
+    $if (e.len() > 0) { $ret _dk_req_fail(&e); }
+    $var: DockerQuery q <- docker_query_new();
+    _dk_qfilters(c, &mut q, fkeys, fvals, false);
+    $ret _dk_make(c, "POST", &_dk_bytes("/volumes/prune"), &q);
+}
+
+# ---------------------------------------------------------------- networks
+$fn: docker_req_network_list(c: &DockerClient, fkeys: &$list[$list[uint8]], fvals: &$list[$list[uint8]]) -> DockerReq {
+    $var: DockerQuery q <- docker_query_new();
+    _dk_qfilters(c, &mut q, fkeys, fvals, true);
+    $ret _dk_make(c, "GET", &_dk_bytes("/networks"), &q);
+}
+# the body is the create options with Name added after them; before API 1.44 CheckDuplicate is true (the client sets it, a caller's value is dropped)
+$fn: docker_req_network_create(c: &DockerClient, name: &$list[uint8], options: &JVal) -> DockerReq {
+    $var: JVal body <- jv_new(5);
+    $if (options.kind == 5) { body <- jv_clone(options); }
+    _dk_remove_member(&mut body, "Name");
+    _dk_remove_member(&mut body, "CheckDuplicate");
+    jv_set(&mut body, "Name", jv_str(name));
+    $if (docker_version_less(&c.version, "1.44")) {
+        $var: JVal tv <- jv_lit(1, "true");
+        tv.b <- true;
+        jv_set(&mut body, "CheckDuplicate", tv);
+    }
+    $var: DockerQuery q <- docker_query_new();
+    $var: DockerReq r <- _dk_make(c, "POST", &_dk_bytes("/networks/create"), &q);
+    _dk_with_json(&mut r, &body);
+    $ret r;
+}
+$fn: docker_req_network_inspect(c: &DockerClient, id: &$list[uint8], verbose: bool, scope: &$list[uint8]) -> DockerReq {
+    $var: DockerId t <- _dk_trim_id("network", id);
+    $if (!t.ok) { $ret _dk_req_fail(&t.error); }
+    $var: DockerQuery q <- docker_query_new();
+    $if (verbose) { _dk_qs(&mut q, "verbose", "true"); }
+    $if (scope.len() > 0) { docker_query_set(&mut q, "scope", scope); }
+    $ret _dk_make(c, "GET", &_dk_pathc("/networks/", &t.id, ""), &q);
+}
+$fn: docker_req_network_remove(c: &DockerClient, id: &$list[uint8]) -> DockerReq {
+    $var: DockerId t <- _dk_trim_id("network", id);
+    $if (!t.ok) { $ret _dk_req_fail(&t.error); }
+    $var: DockerQuery q <- docker_query_new();
+    $ret _dk_make(c, "DELETE", &_dk_pathc("/networks/", &t.id, ""), &q);
+}
+# connect: endpoint is the EndpointSettings object or kind 0 for none; the body holds Container and EndpointConfig
+$fn: docker_req_network_connect(c: &DockerClient, network_id: &$list[uint8], container_id: &$list[uint8], endpoint: &JVal) -> DockerReq {
+    $var: DockerId n <- _dk_trim_id("network", network_id);
+    $if (!n.ok) { $ret _dk_req_fail(&n.error); }
+    $var: DockerId k <- _dk_trim_id("container", container_id);
+    $if (!k.ok) { $ret _dk_req_fail(&k.error); }
+    $var: JVal body <- jv_new(5);
+    jv_set(&mut body, "Container", jv_str(&k.id));
+    $if (endpoint.kind == 5) { jv_set(&mut body, "EndpointConfig", jv_clone(endpoint)); }
+    $var: DockerQuery q <- docker_query_new();
+    $var: DockerReq r <- _dk_make(c, "POST", &_dk_pathc("/networks/", &n.id, "/connect"), &q);
+    _dk_with_json(&mut r, &body);
+    $ret r;
+}
+$fn: docker_req_network_disconnect(c: &DockerClient, network_id: &$list[uint8], container_id: &$list[uint8], force: bool) -> DockerReq {
+    $var: DockerId n <- _dk_trim_id("network", network_id);
+    $if (!n.ok) { $ret _dk_req_fail(&n.error); }
+    $var: DockerId k <- _dk_trim_id("container", container_id);
+    $if (!k.ok) { $ret _dk_req_fail(&k.error); }
+    $var: JVal body <- jv_new(5);
+    jv_set(&mut body, "Container", jv_str(&k.id));
+    $var: JVal f <- jv_lit(1, "false");
+    f.b <- force;
+    $if (force) { f.text <- _dk_bytes("true"); }
+    jv_set(&mut body, "Force", f);
+    $var: DockerQuery q <- docker_query_new();
+    $var: DockerReq r <- _dk_make(c, "POST", &_dk_pathc("/networks/", &n.id, "/disconnect"), &q);
+    _dk_with_json(&mut r, &body);
+    $ret r;
+}
+$fn: docker_req_network_prune(c: &DockerClient, fkeys: &$list[$list[uint8]], fvals: &$list[$list[uint8]]) -> DockerReq {
+    $var: $list[uint8] e <- _dk_need(c, "1.25", "network prune");
+    $if (e.len() > 0) { $ret _dk_req_fail(&e); }
+    $var: DockerQuery q <- docker_query_new();
+    _dk_qfilters(c, &mut q, fkeys, fvals, false);
+    $ret _dk_make(c, "POST", &_dk_bytes("/networks/prune"), &q);
+}
+
+# ================================================================ responses
+# http.StatusText
+$fn: docker_status_text(code: uint64) -> $list[uint8] {
+    $var: $list[uint8] tbl <- _dk_bytes("100:Continue|101:Switching Protocols|102:Processing|103:Early Hints|200:OK|201:Created|202:Accepted|203:Non-Authoritative Information|204:No Content|205:Reset Content|206:Partial Content|207:Multi-Status|208:Already Reported|226:IM Used|300:Multiple Choices|301:Moved Permanently|302:Found|303:See Other|304:Not Modified|305:Use Proxy|307:Temporary Redirect|308:Permanent Redirect|400:Bad Request|401:Unauthorized|402:Payment Required|403:Forbidden|404:Not Found|405:Method Not Allowed|406:Not Acceptable|407:Proxy Authentication Required|408:Request Timeout|409:Conflict|410:Gone|411:Length Required|412:Precondition Failed|413:Request Entity Too Large|414:Request URI Too Long|415:Unsupported Media Type|416:Requested Range Not Satisfiable|417:Expectation Failed|418:I'm a teapot|421:Misdirected Request|422:Unprocessable Entity|423:Locked|424:Failed Dependency|425:Too Early|426:Upgrade Required|428:Precondition Required|429:Too Many Requests|431:Request Header Fields Too Large|451:Unavailable For Legal Reasons|500:Internal Server Error|501:Not Implemented|502:Bad Gateway|503:Service Unavailable|504:Gateway Timeout|505:HTTP Version Not Supported|506:Variant Also Negotiates|507:Insufficient Storage|508:Loop Detected|510:Not Extended|511:Network Authentication Required");
+    $var: uint64 i <- 0;
+    $var: uint64 n <- tbl.len() as uint64;
+    $while (i < n) {
+        $var: uint64 c <- 0;
+        $while (i < n && tbl[i] != ':') { c <- c * 10 + (tbl[i] - '0') as uint64; i <- i + 1; }
+        i <- i + 1;
+        $var: $list[uint8] txt <- [];
+        $while (i < n && tbl[i] != '|') { txt.push(tbl[i]); i <- i + 1; }
+        i <- i + 1;
+        $if (c == code) { $ret txt; }
+    }
+    $ret [];
+}
+$struct: DockerError {
+    bool failed;                 # the status is an error status (400 and above)
+    $list[uint8] message;        # what the Go client's error says
+    $list[uint8] kind;           # the class: not_found, invalid_argument, conflict, ... other
+}
+$fn: _dk_kind(status: uint64) -> $list[uint8] {
+    $if (status == 404) { $ret _dk_bytes("not_found"); }
+    $if (status == 400) { $ret _dk_bytes("invalid_argument"); }
+    $if (status == 409) { $ret _dk_bytes("conflict"); }
+    $if (status == 412) { $ret _dk_bytes("failed_precondition"); }
+    $if (status == 401) { $ret _dk_bytes("unauthenticated"); }
+    $if (status == 403) { $ret _dk_bytes("permission_denied"); }
+    $if (status == 429) { $ret _dk_bytes("resource_exhausted"); }
+    $if (status == 500) { $ret _dk_bytes("internal"); }
+    $if (status == 501) { $ret _dk_bytes("not_implemented"); }
+    $if (status == 503) { $ret _dk_bytes("unavailable"); }
+    $ret _dk_bytes("other");
+}
+# the text of a "404 Not Found" status line when the server sent none: code and text
+$fn: _dk_status_line(status: uint64, line: &$list[uint8]) -> $list[uint8] {
+    $if (line.len() > 0) { $ret line.clone(); }
+    $var: $list[uint8] o <- [];
+    _dk_utoa(&mut o, status);
+    o.push(' ');
+    $var: $list[uint8] t <- docker_status_text(status);
+    $if (t.len() > 0) { _dk_app(&mut o, &t); } $else { _dk_apps(&mut o, "status code "); _dk_utoa(&mut o, status); }
+    $ret o;
+}
+# client.checkResponseErr: the error of a response with this status, content type and body (the first MiB of it); req_url is the full URL
+# of the request ("" when unknown); status_line is the response status line ("404 Not Found") or "" to use the standard text
+$fn: docker_response_error(status: uint64, status_line: &$list[uint8], content_type: &$list[uint8], body: &$list[uint8], req_url: &$list[uint8]) -> DockerError {
+    $var: DockerError e <- DockerError { failed: false, message: [], kind: [] };
+    $if (status >= 200 && status < 400) { $ret e; }
+    e.failed <- true;
+    e.kind <- _dk_kind(status);
+    $var: $list[uint8] sm <- _dk_status_line(status, status_line);
+    $if (body.len() as uint64 >= DOCKER_MAX_ERROR_BODY) {
+        _dk_apps(&mut e.message, "request returned ");
+        _dk_app(&mut e.message, &sm);
+        _dk_apps(&mut e.message, " with a message (> 1048576 bytes)");
+        $if (req_url.len() > 0) { _dk_apps(&mut e.message, " for API route and version "); _dk_app(&mut e.message, req_url); _dk_apps(&mut e.message, ", check if the server supports the requested API version"); }
+        $else { _dk_apps(&mut e.message, "; check if the server supports the requested API version"); }
+        $ret e;
+    }
+    $if (body.len() == 0) {
+        _dk_apps(&mut e.message, "request returned ");
+        _dk_app(&mut e.message, &sm);
+        $if (req_url.len() > 0) { _dk_apps(&mut e.message, " for API route and version "); _dk_app(&mut e.message, req_url); _dk_apps(&mut e.message, ", check if the server supports the requested API version"); }
+        $else { _dk_apps(&mut e.message, "; check if the server supports the requested API version"); }
+        $ret e;
+    }
+    $if (_dk_eq(content_type, "application/json")) {
+        $var: JvResult p <- jv_parse(body);
+        $if (!p.ok) { _dk_apps(&mut e.message, "Error reading JSON: invalid JSON"); $ret e; }
+        $if (p.root.kind != 5 && p.root.kind != 0) { _dk_apps(&mut e.message, "Error reading JSON: cannot unmarshal into Go value of type types.ErrorResponse"); $ret e; }
+        $var: $list[uint8] msg <- [];
+        $var: bool ok <- _dk_str(&p.root, "message", &mut msg);
+        $if (!ok) { _dk_apps(&mut e.message, "Error reading JSON: cannot unmarshal into Go struct field ErrorResponse.message of type string"); $ret e; }
+        $if (msg.len() == 0) {
+            _dk_apps(&mut e.message, "Error response from daemon: API returned a ");
+            _dk_utoa(&mut e.message, status);
+            _dk_apps(&mut e.message, " (");
+            _dk_app(&mut e.message, &docker_status_text(status));
+            _dk_apps(&mut e.message, ") but provided no error-message");
+            $ret e;
+        }
+        _dk_apps(&mut e.message, "Error response from daemon: ");
+        _dk_app(&mut e.message, &docker_trim_space(&msg));
+        $ret e;
+    }
+    _dk_apps(&mut e.message, "Error response from daemon: ");
+    _dk_app(&mut e.message, &docker_trim_space(body));
+    $ret e;
+}
+
+# ---------------------------------------------------------------- JSON values as Go's decoder reads them
+$struct: DockerJson {
+    bool ok;
+    bool eof;                    # only white space was left
+    $list[uint8] error;
+    uint64 end;                  # the offset after the value
+    JVal value;
+}
+$fn: _dk_json_space(c: uint8) -> bool { $ret c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+# json.Decoder.Decode: the next JSON value of a stream, starting at pos; whatever follows it is left alone
+$fn: docker_json_next(t: &$list[uint8], pos: uint64) -> DockerJson {
+    $var: DockerJson r <- DockerJson { ok: false, eof: false, error: [], end: pos, value: jv_new(0) };
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 i <- pos;
+    $while (i < n && _dk_json_space(t[i])) { i <- i + 1; }
+    $if (i >= n) { r.eof <- true; r.end <- n; $ret r; }
+    $var: uint64 s <- i;
+    $var: uint8 c <- t[i];
+    $if (c == '{' || c == '[') {
+        $var: uint64 depth <- 0;
+        $var: bool in_str <- false;
+        $while (i < n) {
+            $var: uint8 d <- t[i];
+            $if (in_str) {
+                $if (d == '\\') { i <- i + 1; } $elif (d == '"') { in_str <- false; }
+            } $else {
+                $if (d == '"') { in_str <- true; }
+                $elif (d == '{' || d == '[') { depth <- depth + 1; }
+                $elif (d == '}' || d == ']') { depth <- depth - 1; $if (depth == 0) { i <- i + 1; $break; } }
+            }
+            i <- i + 1;
+        }
+        $if (depth != 0 || in_str) { r.error <- _dk_bytes("unexpected EOF"); r.end <- n; $ret r; }
+    } $elif (c == '"') {
+        i <- i + 1;
+        $var: bool closed <- false;
+        $while (i < n) {
+            $if (t[i] == '\\') { i <- i + 2; $continue; }
+            $if (t[i] == '"') { i <- i + 1; closed <- true; $break; }
+            i <- i + 1;
+        }
+        $if (!closed) { r.error <- _dk_bytes("unexpected EOF"); r.end <- n; $ret r; }
+    } $else {
+        $while (i < n && !_dk_json_space(t[i]) && t[i] != ',' && t[i] != ']' && t[i] != '}' && t[i] != ':' && t[i] != '"' && t[i] != '{' && t[i] != '[') { i <- i + 1; }
+    }
+    $var: $list[uint8] slice <- _dk_sub(t, s, i);
+    $var: JvResult p <- jv_parse(&slice);
+    r.end <- i;
+    $if (!p.ok) { r.error <- _dk_bytes("invalid JSON"); $ret r; }
+    r.value <- jv_clone(&p.root);
+    r.ok <- true;
+    $ret r;
+}
+# a string member, read the way encoding/json fills a struct field: names match without regard to case, the last one wins, null leaves the
+# field alone; false when a member of another type is met
+$fn: _dk_str(v: &JVal, name: str, out: &mut $list[uint8]) -> bool {
+    $var: bool good <- true;
+    $if (v.kind != 5) { $ret true; }
+    $var: uint64 i <- 0;
+    $while (i < v.keys.len() as uint64) {
+        $if (_dk_fold_eq(&v.keys[i], name)) {
+            $if (v.items[i].kind == 3) { $while (out.len() > 0) { out.pop(); } _dk_app(out, &v.items[i].text); }
+            $elif (v.items[i].kind != 0) { good <- false; }
+        }
+        i <- i + 1;
+    }
+    $ret good;
+}
+$struct: DkInt { bool ok; int64 value; }
+$fn: _dk_int_lit(t: &$list[uint8]) -> DkInt {
+    $var: DkInt r <- DkInt { ok: false, value: 0 };
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 i <- 0;
+    $var: bool neg <- false;
+    $if (n > 0 && t[0] == '-') { neg <- true; i <- 1; }
+    $if (i >= n) { $ret r; }
+    $var: uint64 v <- 0;
+    $while (i < n) {
+        $if (t[i] < '0' || t[i] > '9') { $ret r; }
+        $var: uint64 d <- (t[i] - '0') as uint64;
+        $if (v > (9223372036854775808 - d) // 10) { $ret r; }
+        v <- v * 10 + d;
+        i <- i + 1;
+    }
+    $if (neg) {
+        $if (v == 9223372036854775808) { r.value <- 0 - 9223372036854775807 - 1; } $else { r.value <- 0 - (v as int64); }
+    } $else {
+        $if (v > 9223372036854775807) { $ret r; }
+        r.value <- v as int64;
+    }
+    r.ok <- true;
+    $ret r;
+}
+# an integer member: ok is false when a member of that name is not an integer (a fraction, an exponent, a string, too large)
+$fn: _dk_i64(v: &JVal, name: str) -> DkInt {
+    $var: DkInt r <- DkInt { ok: true, value: 0 };
+    $if (v.kind != 5) { $ret r; }
+    $var: uint64 i <- 0;
+    $while (i < v.keys.len() as uint64) {
+        $if (_dk_fold_eq(&v.keys[i], name)) {
+            $if (v.items[i].kind == 2) {
+                $var: DkInt x <- _dk_int_lit(&v.items[i].text);
+                $if (x.ok) { r.value <- x.value; } $else { r.ok <- false; }
+            } $elif (v.items[i].kind != 0) { r.ok <- false; }
+        }
+        i <- i + 1;
+    }
+    $ret r;
+}
+$struct: DkBool { bool ok; bool value; }
+$fn: _dk_bool(v: &JVal, name: str) -> DkBool {
+    $var: DkBool r <- DkBool { ok: true, value: false };
+    $if (v.kind != 5) { $ret r; }
+    $var: uint64 i <- 0;
+    $while (i < v.keys.len() as uint64) {
+        $if (_dk_fold_eq(&v.keys[i], name)) {
+            $if (v.items[i].kind == 1) { r.value <- v.items[i].b; } $elif (v.items[i].kind != 0) { r.ok <- false; }
+        }
+        i <- i + 1;
+    }
+    $ret r;
+}
+# a nested object member: has says one is there (the last of that name; null clears it), ok is false for a member of another type
+$struct: DkObj { bool ok; bool has; JVal value; }
+$fn: _dk_obj(v: &JVal, name: str) -> DkObj {
+    $var: DkObj r <- DkObj { ok: true, has: false, value: jv_new(0) };
+    $if (v.kind != 5) { $ret r; }
+    $var: uint64 i <- 0;
+    $while (i < v.keys.len() as uint64) {
+        $if (_dk_fold_eq(&v.keys[i], name)) {
+            $if (v.items[i].kind == 5) {
+                # decoding again into an existing struct merges: members of the later object overwrite, the earlier ones stay
+                $if (r.has) {
+                    $var: JVal old <- jv_clone(&r.value);
+                    $var: uint64 k <- 0;
+                    $while (k < v.items[i].keys.len() as uint64) {
+                        $var: JVal nv <- jv_clone(&v.items[i].items[k]);
+                        old.keys.push(v.items[i].keys[k].clone());
+                        old.items.push(nv);
+                        k <- k + 1;
+                    }
+                    r.value <- old;
+                } $else { r.value <- jv_clone(&v.items[i]); r.has <- true; }
+            } $elif (v.items[i].kind == 0) { r.has <- false; r.value <- jv_new(0); }
+            $else { r.ok <- false; }
+        }
+        i <- i + 1;
+    }
+    $ret r;
+}
+# a value that must be an object or null at the top level of a document
+$fn: _dk_top_ok(v: &JVal) -> bool { $ret v.kind == 5 || v.kind == 0; }
+
+# ---------------------------------------------------------------- container create, wait, exec inspect
+$struct: DockerCreated { bool ok; $list[uint8] error; $list[uint8] id; $list[$list[uint8]] warnings; }
+$fn: docker_parse_created(body: &$list[uint8]) -> DockerCreated {
+    $var: DockerCreated r <- DockerCreated { ok: false, error: [], id: [], warnings: $list[$list[uint8]]::new() };
+    $var: DockerJson j <- docker_json_next(body, 0);
+    $if (j.eof) { r.error <- _dk_bytes("EOF"); $ret r; }
+    $if (!j.ok) { r.error <- j.error.clone(); $ret r; }
+    $if (!_dk_top_ok(&j.value)) { r.error <- _dk_bytes("json: cannot unmarshal into Go value of type container.CreateResponse"); $ret r; }
+    $if (!_dk_str(&j.value, "Id", &mut r.id)) { r.error <- _dk_bytes("json: cannot unmarshal into Go struct field CreateResponse.Id of type string"); $ret r; }
+    $var: uint64 i <- 0;
+    $while (i < j.value.keys.len() as uint64) {
+        $if (_dk_fold_eq(&j.value.keys[i], "Warnings")) {
+            $if (j.value.items[i].kind == 4) {
+                r.warnings <- $list[$list[uint8]]::new();
+                $var: uint64 k <- 0;
+                $while (k < j.value.items[i].items.len() as uint64) {
+                    $if (j.value.items[i].items[k].kind == 3) { r.warnings.push(j.value.items[i].items[k].text.clone()); }
+                    $elif (j.value.items[i].items[k].kind == 0) { r.warnings.push([]); }
+                    $else { r.error <- _dk_bytes("json: cannot unmarshal into Go struct field CreateResponse.Warnings of type string"); $ret r; }
+                    k <- k + 1;
+                }
+            } $elif (j.value.items[i].kind == 0) { r.warnings <- $list[$list[uint8]]::new(); }
+            $else { r.error <- _dk_bytes("json: cannot unmarshal into Go struct field CreateResponse.Warnings of type []string"); $ret r; }
+        }
+        i <- i + 1;
+    }
+    r.ok <- true;
+    $ret r;
+}
+$struct: DockerWaited { bool ok; $list[uint8] error; int64 status_code; bool has_error; $list[uint8] error_message; }
+$fn: docker_parse_wait(body: &$list[uint8]) -> DockerWaited {
+    $var: DockerWaited r <- DockerWaited { ok: false, error: [], status_code: 0, has_error: false, error_message: [] };
+    $var: DockerJson j <- docker_json_next(body, 0);
+    $if (j.eof) { r.error <- _dk_bytes("EOF"); $ret r; }
+    $if (!j.ok) { r.error <- j.error.clone(); $ret r; }
+    $if (!_dk_top_ok(&j.value)) { r.error <- _dk_bytes("json: cannot unmarshal into Go value of type container.WaitResponse"); $ret r; }
+    $var: DkInt sc <- _dk_i64(&j.value, "StatusCode");
+    $if (!sc.ok) { r.error <- _dk_bytes("json: cannot unmarshal into Go struct field WaitResponse.StatusCode of type int64"); $ret r; }
+    r.status_code <- sc.value;
+    $var: DkObj eo <- _dk_obj(&j.value, "Error");
+    $if (!eo.ok) { r.error <- _dk_bytes("json: cannot unmarshal into Go struct field WaitResponse.Error of type container.WaitExitError"); $ret r; }
+    $if (eo.has) {
+        r.has_error <- true;
+        $if (!_dk_str(&eo.value, "Message", &mut r.error_message)) { r.error <- _dk_bytes("json: cannot unmarshal into Go struct field WaitExitError.Message of type string"); $ret r; }
+    }
+    r.ok <- true;
+    $ret r;
+}
+$struct: DockerExecState { bool ok; $list[uint8] error; $list[uint8] id; $list[uint8] container_id; bool running; int64 exit_code; int64 pid; }
+$fn: docker_parse_exec_inspect(body: &$list[uint8]) -> DockerExecState {
+    $var: DockerExecState r <- DockerExecState { ok: false, error: [], id: [], container_id: [], running: false, exit_code: 0, pid: 0 };
+    $var: DockerJson j <- docker_json_next(body, 0);
+    $if (j.eof) { r.error <- _dk_bytes("EOF"); $ret r; }
+    $if (!j.ok) { r.error <- j.error.clone(); $ret r; }
+    $if (!_dk_top_ok(&j.value)) { r.error <- _dk_bytes("json: cannot unmarshal into Go value of type container.ExecInspect"); $ret r; }
+    $var: bool good <- _dk_str(&j.value, "ID", &mut r.id) && _dk_str(&j.value, "ContainerID", &mut r.container_id);
+    $var: DkBool ru <- _dk_bool(&j.value, "Running");
+    $var: DkInt ec <- _dk_i64(&j.value, "ExitCode");
+    $var: DkInt pd <- _dk_i64(&j.value, "Pid");
+    $if (!good || !ru.ok || !ec.ok || !pd.ok) { r.error <- _dk_bytes("json: cannot unmarshal into Go struct of type container.ExecInspect"); $ret r; }
+    r.running <- ru.value;
+    r.exit_code <- ec.value;
+    r.pid <- pd.value;
+    r.ok <- true;
+    $ret r;
+}
+
+# ---------------------------------------------------------------- progress messages (jsonmessage) and events
+$struct: DockerProgress {
+    bool ok;
+    bool eof;
+    $list[uint8] error;          # the document could not be read
+    uint64 end;                  # where the next message starts
+    $list[uint8] stream;
+    $list[uint8] status;
+    $list[uint8] progress;       # the pre-formatted progress text
+    $list[uint8] id;
+    $list[uint8] from;
+    bool has_detail;
+    int64 current;
+    int64 total;
+    int64 start;
+    bool hide_counts;
+    $list[uint8] units;
+    int64 time;
+    int64 time_nano;
+    bool has_error_detail;
+    int64 error_code;
+    $list[uint8] error_detail_message;
+    $list[uint8] error_message;  # the deprecated "error" member
+    bool has_aux;
+    $list[uint8] aux;            # the aux value written compactly
+}
+$fn: _dk_progress_new() -> DockerProgress {
+    $ret DockerProgress { ok: false, eof: false, error: [], end: 0, stream: [], status: [], progress: [], id: [], from: [], has_detail: false, current: 0, total: 0, start: 0, hide_counts: false, units: [], time: 0, time_nano: 0, has_error_detail: false, error_code: 0, error_detail_message: [], error_message: [], has_aux: false, aux: [] };
+}
+# the next progress message of a stream (push, pull, build output): one JSON document per message
+$fn: docker_progress_next(t: &$list[uint8], pos: uint64) -> DockerProgress {
+    $var: DockerProgress r <- _dk_progress_new();
+    $var: DockerJson j <- docker_json_next(t, pos);
+    r.end <- j.end;
+    $if (j.eof) { r.eof <- true; $ret r; }
+    $if (!j.ok) { r.error <- j.error.clone(); $ret r; }
+    $if (!_dk_top_ok(&j.value)) { r.error <- _dk_bytes("json: cannot unmarshal into Go value of type jsonmessage.JSONMessage"); $ret r; }
+    $var: JVal v <- jv_clone(&j.value);
+    $var: bool good <- _dk_str(&v, "stream", &mut r.stream) && _dk_str(&v, "status", &mut r.status) && _dk_str(&v, "progress", &mut r.progress) && _dk_str(&v, "id", &mut r.id) && _dk_str(&v, "from", &mut r.from) && _dk_str(&v, "error", &mut r.error_message);
+    $var: DkInt tm <- _dk_i64(&v, "time");
+    $var: DkInt tn <- _dk_i64(&v, "timeNano");
+    $var: DkObj pd <- _dk_obj(&v, "progressDetail");
+    $var: DkObj ed <- _dk_obj(&v, "errorDetail");
+    $if (!good || !tm.ok || !tn.ok || !pd.ok || !ed.ok) { r.error <- _dk_bytes("json: cannot unmarshal into Go struct of type jsonmessage.JSONMessage"); $ret r; }
+    r.time <- tm.value;
+    r.time_nano <- tn.value;
+    $if (pd.has) {
+        r.has_detail <- true;
+        $var: DkInt cu <- _dk_i64(&pd.value, "current");
+        $var: DkInt to <- _dk_i64(&pd.value, "total");
+        $var: DkInt st <- _dk_i64(&pd.value, "start");
+        $var: DkBool hc <- _dk_bool(&pd.value, "hidecounts");
+        $var: bool g2 <- _dk_str(&pd.value, "units", &mut r.units);
+        $if (!cu.ok || !to.ok || !st.ok || !hc.ok || !g2) { r.error <- _dk_bytes("json: cannot unmarshal into Go struct of type jsonmessage.JSONProgress"); $ret r; }
+        r.current <- cu.value;
+        r.total <- to.value;
+        r.start <- st.value;
+        r.hide_counts <- hc.value;
+    }
+    $if (ed.has) {
+        r.has_error_detail <- true;
+        $var: DkInt ecode <- _dk_i64(&ed.value, "code");
+        $var: bool g3 <- _dk_str(&ed.value, "message", &mut r.error_detail_message);
+        $if (!ecode.ok || !g3) { r.error <- _dk_bytes("json: cannot unmarshal into Go struct of type jsonmessage.JSONError"); $ret r; }
+        r.error_code <- ecode.value;
+    }
+    $var: uint64 i <- 0;
+    $while (i < v.keys.len() as uint64) {
+        $if (_dk_fold_eq(&v.keys[i], "aux")) {
+            $if (v.items[i].kind == 0) { r.has_aux <- false; r.aux <- []; }
+            $else { r.has_aux <- true; r.aux <- jv_write(&v.items[i]); }
+        }
+        i <- i + 1;
+    }
+    r.ok <- true;
+    $ret r;
+}
+# the failure a progress stream reports: the error detail message, else the error member
+$fn: docker_progress_failure(m: &DockerProgress) -> $list[uint8] {
+    $if (m.has_error_detail && m.error_detail_message.len() > 0) { $ret m.error_detail_message.clone(); }
+    $ret m.error_message.clone();
+}
+$struct: DockerEvent {
+    bool ok;
+    bool eof;
+    $list[uint8] error;
+    uint64 end;
+    $list[uint8] status;
+    $list[uint8] id;
+    $list[uint8] from;
+    $list[uint8] type;
+    $list[uint8] action;
+    $list[uint8] actor_id;
+    $list[$list[uint8]] attr_keys;
+    $list[$list[uint8]] attr_values;
+    $list[uint8] scope;
+    int64 time;
+    int64 time_nano;
+}
+$fn: docker_event_next(t: &$list[uint8], pos: uint64) -> DockerEvent {
+    $var: DockerEvent r <- DockerEvent { ok: false, eof: false, error: [], end: 0, status: [], id: [], from: [], type: [], action: [], actor_id: [], attr_keys: $list[$list[uint8]]::new(), attr_values: $list[$list[uint8]]::new(), scope: [], time: 0, time_nano: 0 };
+    $var: DockerJson j <- docker_json_next(t, pos);
+    r.end <- j.end;
+    $if (j.eof) { r.eof <- true; $ret r; }
+    $if (!j.ok) { r.error <- j.error.clone(); $ret r; }
+    $if (!_dk_top_ok(&j.value)) { r.error <- _dk_bytes("json: cannot unmarshal into Go value of type events.Message"); $ret r; }
+    $var: JVal v <- jv_clone(&j.value);
+    $var: bool good <- _dk_str(&v, "status", &mut r.status) && _dk_str(&v, "id", &mut r.id) && _dk_str(&v, "from", &mut r.from) && _dk_str(&v, "Type", &mut r.type) && _dk_str(&v, "Action", &mut r.action) && _dk_str(&v, "scope", &mut r.scope);
+    $var: DkInt tm <- _dk_i64(&v, "time");
+    $var: DkInt tn <- _dk_i64(&v, "timeNano");
+    $var: DkObj ac <- _dk_obj(&v, "Actor");
+    $if (!good || !tm.ok || !tn.ok || !ac.ok) { r.error <- _dk_bytes("json: cannot unmarshal into Go struct of type events.Message"); $ret r; }
+    r.time <- tm.value;
+    r.time_nano <- tn.value;
+    $if (ac.has) {
+        $if (!_dk_str(&ac.value, "ID", &mut r.actor_id)) { r.error <- _dk_bytes("json: cannot unmarshal into Go struct field Actor.ID of type string"); $ret r; }
+        $var: uint64 i <- 0;
+        $while (i < ac.value.keys.len() as uint64) {
+            $if (_dk_fold_eq(&ac.value.keys[i], "Attributes")) {
+                $if (ac.value.items[i].kind == 5) {
+                    # a later Attributes object adds to the map of an earlier one; a key set twice keeps the last value
+                    $var: uint64 k <- 0;
+                    $while (k < ac.value.items[i].keys.len() as uint64) {
+                        $var: JVal av <- jv_clone(&ac.value.items[i].items[k]);
+                        $var: $list[uint8] val <- [];
+                        $if (av.kind == 3) { val <- av.text.clone(); }
+                        $elif (av.kind != 0) { r.error <- _dk_bytes("json: cannot unmarshal into Go struct field Actor.Attributes of type string"); $ret r; }
+                        $var: bool replaced <- false;
+                        $var: uint64 q <- 0;
+                        $while (q < r.attr_keys.len() as uint64) { $if (_dk_same(&r.attr_keys[q], &ac.value.items[i].keys[k])) { r.attr_values[q] <- val.clone(); replaced <- true; } q <- q + 1; }
+                        $if (!replaced) { r.attr_keys.push(ac.value.items[i].keys[k].clone()); r.attr_values.push(val); }
+                        k <- k + 1;
+                    }
+                } $elif (ac.value.items[i].kind != 0) { r.error <- _dk_bytes("json: cannot unmarshal into Go struct field Actor.Attributes of type map[string]string"); $ret r; }
+            }
+            i <- i + 1;
+        }
+    }
+    r.ok <- true;
+    $ret r;
+}
+
+# ---------------------------------------------------------------- the multiplexed stream (pkg/stdcopy)
+$const: uint64 DOCKER_STREAM_STDIN <- 0;
+$const: uint64 DOCKER_STREAM_STDOUT <- 1;
+$const: uint64 DOCKER_STREAM_STDERR <- 2;
+$const: uint64 DOCKER_STREAM_SYSTEM_ERROR <- 3;
+# one frame: 8 header bytes (the stream, three zero bytes, the size as a big endian 32 bit number) and the payload
+$fn: docker_stream_frame(stream: uint8, payload: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    o.push(stream); o.push(0); o.push(0); o.push(0);
+    $var: uint64 n <- payload.len() as uint64;
+    o.push(((n >&s 24) & 255) as uint8);
+    o.push(((n >&s 16) & 255) as uint8);
+    o.push(((n >&s 8) & 255) as uint8);
+    o.push((n & 255) as uint8);
+    _dk_app(&mut o, payload);
+    $ret o;
+}
+$struct: DockerStdCopy {
+    bool ok;                     # false: error holds why (the frames before it were still split)
+    $list[uint8] error;
+    $list[uint8] stdout;         # the payload of the stdin (0) and stdout (1) frames
+    $list[uint8] stderr;
+    uint64 written;              # 0 after an unrecognised header, as StdCopy returns
+    bool truncated;              # the data ended inside a header or a frame; the rest is dropped without an error
+}
+# stdcopy.StdCopy over data that holds the whole stream: a frame of stream 3 is an error from the daemon (the text of the frame), any other
+# stream number than 0 to 3 is an error, and a stream that stops inside a header or a frame ends quietly
+$fn: docker_stream_split(data: &$list[uint8]) -> DockerStdCopy {
+    $var: DockerStdCopy r <- DockerStdCopy { ok: true, error: [], stdout: [], stderr: [], written: 0, truncated: false };
+    $var: uint64 n <- data.len() as uint64;
+    $var: uint64 pos <- 0;
+    $while (true) {
+        $if (n - pos < 8) { $if (n - pos > 0) { r.truncated <- true; } $break; }
+        $var: uint8 st <- data[pos];
+        $if (st > 3) {
+            r.ok <- false;
+            r.written <- 0;
+            _dk_apps(&mut r.error, "Unrecognized input header: ");
+            _dk_utoa(&mut r.error, st as uint64);
+            $ret r;
+        }
+        $var: uint64 size <- ((data[pos + 4] as uint64) <&s 24) | ((data[pos + 5] as uint64) <&s 16) | ((data[pos + 6] as uint64) <&s 8) | (data[pos + 7] as uint64);
+        $if (n - pos - 8 < size) { r.truncated <- true; $break; }
+        $if (st == 3) {
+            r.ok <- false;
+            _dk_apps(&mut r.error, "error from daemon in stream: ");
+            _dk_app(&mut r.error, &_dk_sub(data, pos + 8, pos + 8 + size));
+            $ret r;
+        }
+        $if (st == 2) { _dk_app(&mut r.stderr, &_dk_sub(data, pos + 8, pos + 8 + size)); }
+        $else { _dk_app(&mut r.stdout, &_dk_sub(data, pos + 8, pos + 8 + size)); }
+        r.written <- r.written + size;
+        pos <- pos + 8 + size;
+    }
+    $ret r;
+}
+
+# ================================================================ registry credentials
+$struct: DockerAuth {
+    $list[uint8] username;
+    $list[uint8] password;
+    $list[uint8] auth;
+    $list[uint8] email;
+    $list[uint8] server_address;
+    $list[uint8] identity_token;
+    $list[uint8] registry_token;
+}
+$fn: docker_auth_new() -> DockerAuth {
+    $ret DockerAuth { username: [], password: [], auth: [], email: [], server_address: [], identity_token: [], registry_token: [] };
+}
+$fn: _dk_copy_auth(a: &DockerAuth) -> DockerAuth {
+    $ret DockerAuth { username: a.username.clone(), password: a.password.clone(), auth: a.auth.clone(), email: a.email.clone(), server_address: a.server_address.clone(), identity_token: a.identity_token.clone(), registry_token: a.registry_token.clone() };
+}
+# the length of the UTF-8 sequence at i, or 0 when it is not a valid one
+$fn: _dk_utf8_len(t: &$list[uint8], i: uint64) -> uint64 {
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint8 c <- t[i];
+    $if (c < 128) { $ret 1; }
+    $if (c >= 194 && c <= 223) { $if (i + 1 < n && t[i + 1] >= 128 && t[i + 1] <= 191) { $ret 2; } $ret 0; }
+    $if (c >= 224 && c <= 239) {
+        $if (i + 2 >= n) { $ret 0; }
+        $var: uint8 b1 <- t[i + 1];
+        $var: uint8 b2 <- t[i + 2];
+        $if (b2 < 128 || b2 > 191) { $ret 0; }
+        $if (c == 224 && (b1 < 160 || b1 > 191)) { $ret 0; }
+        $if (c == 237 && (b1 < 128 || b1 > 159)) { $ret 0; }
+        $if (c != 224 && c != 237 && (b1 < 128 || b1 > 191)) { $ret 0; }
+        $ret 3;
+    }
+    $if (c >= 240 && c <= 244) {
+        $if (i + 3 >= n) { $ret 0; }
+        $var: uint8 d1 <- t[i + 1];
+        $if (t[i + 2] < 128 || t[i + 2] > 191 || t[i + 3] < 128 || t[i + 3] > 191) { $ret 0; }
+        $if (c == 240 && (d1 < 144 || d1 > 191)) { $ret 0; }
+        $if (c == 244 && (d1 < 128 || d1 > 143)) { $ret 0; }
+        $if (c != 240 && c != 244 && (d1 < 128 || d1 > 191)) { $ret 0; }
+        $ret 4;
+    }
+    $ret 0;
+}
+# a string as Go's encoding/json writes it: <, > and & as \u003c \u003e \u0026, U+2028 and U+2029 escaped, each invalid UTF-8 byte as \ufffd
+$fn: _dk_hex4(o: &mut $list[uint8], v: uint64) -> void {
+    $var: uint64 k <- 0;
+    $while (k < 4) {
+        $var: uint64 d <- (v >&s ((3 - k) * 4)) & 15;
+        $if (d < 10) { o.push(('0' as uint64 + d) as uint8); } $else { o.push(('a' as uint64 + d - 10) as uint8); }
+        k <- k + 1;
+    }
+}
+$fn: _dk_go_string(o: &mut $list[uint8], s: &$list[uint8]) -> void {
+    o.push('"');
+    $var: uint64 i <- 0;
+    $while (i < s.len() as uint64) {
+        $var: uint8 c <- s[i];
+        $var: uint64 l <- _dk_utf8_len(s, i);
+        $if (l == 0) { _dk_apps(o, "\\ufffd"); i <- i + 1; $continue; }
+        $if (l == 3 && c == 0xE2 && s[i + 1] == 0x80 && (s[i + 2] == 0xA8 || s[i + 2] == 0xA9)) {
+            _dk_apps(o, "\\u202"); $if (s[i + 2] == 0xA8) { o.push('8'); } $else { o.push('9'); }
+            i <- i + 3; $continue;
+        }
+        $if (l > 1) { $var: uint64 k <- 0; $while (k < l) { o.push(s[i + k]); k <- k + 1; } i <- i + l; $continue; }
+        $if (c == '"') { _dk_apps(o, "\\\""); }
+        $elif (c == '\\') { _dk_apps(o, "\\\\"); }
+        $elif (c == '\n') { _dk_apps(o, "\\n"); }
+        $elif (c == '\r') { _dk_apps(o, "\\r"); }
+        $elif (c == '\t') { _dk_apps(o, "\\t"); }
+        $elif (c == 8) { _dk_apps(o, "\\b"); }
+        $elif (c == 12) { _dk_apps(o, "\\f"); }
+        $elif (c < 32 || c == '<' || c == '>' || c == '&') { _dk_apps(o, "\\u"); _dk_hex4(o, c as uint64); }
+        $else { o.push(c); }
+        i <- i + 1;
+    }
+    o.push('"');
+}
+# the JSON of an AuthConfig: the members that are not empty, in the field order of the Go struct
+$fn: docker_auth_json(a: &DockerAuth) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    o.push('{');
+    $var: bool first <- true;
+    $var: uint64 k <- 0;
+    $while (k < 7) {
+        $var: $list[uint8] v <- [];
+        $var: str name <- "username";
+        $if (k == 0) { v <- a.username.clone(); name <- "username"; }
+        $if (k == 1) { v <- a.password.clone(); name <- "password"; }
+        $if (k == 2) { v <- a.auth.clone(); name <- "auth"; }
+        $if (k == 3) { v <- a.email.clone(); name <- "email"; }
+        $if (k == 4) { v <- a.server_address.clone(); name <- "serveraddress"; }
+        $if (k == 5) { v <- a.identity_token.clone(); name <- "identitytoken"; }
+        $if (k == 6) { v <- a.registry_token.clone(); name <- "registrytoken"; }
+        $if (v.len() > 0) {
+            $if (!first) { o.push(','); }
+            first <- false;
+            o.push('"'); _dk_apps(&mut o, name); o.push('"'); o.push(':');
+            _dk_go_string(&mut o, &v);
+        }
+        k <- k + 1;
+    }
+    o.push('}');
+    $ret o;
+}
+# the X-Registry-Auth header value: the AuthConfig JSON in URL safe base64 with padding
+$fn: docker_auth_header(a: &DockerAuth) -> $list[uint8] {
+    $var: $list[uint8] b <- oci_base64_encode(&docker_auth_json(a));
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < b.len() as uint64) {
+        $if (b[i] == '+') { o.push('-'); } $elif (b[i] == '/') { o.push('_'); } $else { o.push(b[i]); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+# the key a registry has in config.json: the index URL for Docker Hub, else the registry name
+$fn: docker_auth_key(domain: &$list[uint8]) -> $list[uint8] {
+    $if (_dk_eq(domain, "docker.io") || _dk_eq(domain, "index.docker.io") || _dk_eq(domain, "registry-1.docker.io")) { $ret _dk_bytes("https://index.docker.io/v1/"); }
+    $ret domain.clone();
+}
+# configfile ConvertToHostname: a registry URL reduced to host or host:port, anything else cut at the first /
+$fn: docker_convert_to_hostname(s: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 n <- s.len() as uint64;
+    $var: int64 sch <- 0 - 1;
+    $var: uint64 i <- 0;
+    $while (i + 2 < n && sch < 0) { $if (s[i] == ':' && s[i + 1] == '/' && s[i + 2] == '/') { sch <- i as int64; } i <- i + 1; }
+    $if (sch >= 0) {
+        # the text before the first :// must be a scheme: a letter, then letters, digits, + - .
+        $var: bool scheme <- sch > 0;
+        $var: uint64 q <- 0;
+        $while (q < (sch as uint64)) {
+            $var: uint8 c <- s[q];
+            $var: bool alpha <- (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+            $if (!(alpha || (q > 0 && ((c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.')))) { scheme <- false; }
+            q <- q + 1;
+        }
+        $var: bool ctl <- false;
+        $var: uint64 z <- 0;
+        $while (z < n) { $if (s[z] < 32 || s[z] == 127) { ctl <- true; } z <- z + 1; }
+        $if (scheme && !ctl) {
+            $var: $list[uint8] rest <- _dk_sub(s, (sch as uint64) + 3, n);
+            $var: uint64 e <- 0;
+            $while (e < rest.len() as uint64 && rest[e] != '/' && rest[e] != '?' && rest[e] != '#') { e <- e + 1; }
+            $var: DkUnesc hu <- _dk_url_host(&_dk_sub(&rest, 0, e));
+            $if (hu.ok) {
+                $var: DkHostPort hp <- _dk_split_hostport(&hu.value);
+                $if (hp.host.len() > 0) {
+                    $if (hp.port.len() == 0) { $ret hp.host; }
+                    $var: $list[uint8] o <- [];
+                    $var: bool v6 <- false;
+                    $var: uint64 w <- 0;
+                    $while (w < hp.host.len() as uint64) { $if (hp.host[w] == ':') { v6 <- true; } w <- w + 1; }
+                    $if (v6) { o.push('['); _dk_app(&mut o, &hp.host); o.push(']'); } $else { _dk_app(&mut o, &hp.host); }
+                    o.push(':');
+                    _dk_app(&mut o, &hp.port);
+                    $ret o;
+                }
+            }
+        }
+    }
+    $var: uint64 cut <- 0;
+    $while (cut < n && s[cut] != '/') { cut <- cut + 1; }
+    $ret _dk_sub(s, 0, cut);
+}
+# configfile decodeAuth: standard base64 of user:password; the user may not be empty; NUL bytes around the password are removed
+$struct: DockerBasic { bool ok; $list[uint8] user; $list[uint8] password; }
+$fn: docker_decode_basic(s: &$list[uint8]) -> DockerBasic {
+    $var: DockerBasic r <- DockerBasic { ok: false, user: [], password: [] };
+    $if (s.len() == 0) { r.ok <- true; $ret r; }
+    $var: OciBytes d <- oci_base64_decode(s);
+    $if (!d.ok) { $ret r; }
+    $var: uint64 c <- 0;
+    $while (c < d.data.len() as uint64 && d.data[c] != ':') { c <- c + 1; }
+    $if (c >= d.data.len() as uint64 || c == 0) { $ret r; }
+    r.user <- _dk_sub(&d.data, 0, c);
+    $var: uint64 a <- c + 1;
+    $var: uint64 b <- d.data.len() as uint64;
+    $while (a < b && d.data[a] == 0) { a <- a + 1; }
+    $while (b > a && d.data[b - 1] == 0) { b <- b - 1; }
+    r.password <- _dk_sub(&d.data, a, b);
+    r.ok <- true;
+    $ret r;
+}
+# config.json: the parts that carry credentials
+$struct: DockerConfig {
+    bool ok;
+    $list[uint8] error;
+    $list[$list[uint8]] auth_keys;
+    $list[DockerAuth] auths;
+    $list[uint8] creds_store;
+    $list[$list[uint8]] helper_keys;
+    $list[$list[uint8]] helper_values;
+}
+$fn: _dk_config_fail(msg: &$list[uint8]) -> DockerConfig {
+    $ret DockerConfig { ok: false, error: msg.clone(), auth_keys: $list[$list[uint8]]::new(), auths: $list[DockerAuth]::new(), creds_store: [], helper_keys: $list[$list[uint8]]::new(), helper_values: $list[$list[uint8]]::new() };
+}
+# whether a member of that name (without regard to case) is present and not null
+$fn: _dk_find_set(v: &JVal, name: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < v.keys.len() as uint64) {
+        $if (_dk_fold_eq(&v.keys[i], name) && v.items[i].kind != 0) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# ConfigFile.LoadFromReader for the credential members (auths, credsStore, credHelpers); an empty file is an empty configuration
+$fn: docker_config_parse(text: &$list[uint8]) -> DockerConfig {
+    $var: DockerConfig c <- _dk_config_fail(&[]);
+    $var: DockerJson j <- docker_json_next(text, 0);
+    $if (j.eof) { c.ok <- true; $ret c; }
+    $if (!j.ok) { $ret _dk_config_fail(&j.error); }
+    $if (!_dk_top_ok(&j.value)) { $ret _dk_config_fail(&_dk_bytes("json: cannot unmarshal into Go value of type configfile.ConfigFile")); }
+    $if (!_dk_str(&j.value, "credsStore", &mut c.creds_store)) { $ret _dk_config_fail(&_dk_bytes("json: cannot unmarshal into Go struct field ConfigFile.credsStore of type string")); }
+    $var: uint64 i <- 0;
+    $while (i < j.value.keys.len() as uint64) {
+        $if (_dk_fold_eq(&j.value.keys[i], "credHelpers")) {
+            $if (j.value.items[i].kind == 5) {
+                $var: uint64 k <- 0;
+                $while (k < j.value.items[i].keys.len() as uint64) {
+                    $var: JVal hv <- jv_clone(&j.value.items[i].items[k]);
+                    $var: $list[uint8] val <- [];
+                    $if (hv.kind == 3) { val <- hv.text.clone(); }
+                    $elif (hv.kind != 0) { $ret _dk_config_fail(&_dk_bytes("json: cannot unmarshal into Go struct field ConfigFile.credHelpers of type string")); }
+                    $var: bool rep <- false;
+                    $var: uint64 q <- 0;
+                    $while (q < c.helper_keys.len() as uint64) { $if (_dk_same(&c.helper_keys[q], &j.value.items[i].keys[k])) { c.helper_values[q] <- val.clone(); rep <- true; } q <- q + 1; }
+                    $if (!rep) { c.helper_keys.push(j.value.items[i].keys[k].clone()); c.helper_values.push(val); }
+                    k <- k + 1;
+                }
+            } $elif (j.value.items[i].kind != 0) { $ret _dk_config_fail(&_dk_bytes("json: cannot unmarshal into Go struct field ConfigFile.credHelpers of type map[string]string")); }
+        }
+        $if (_dk_fold_eq(&j.value.keys[i], "auths")) {
+            $if (j.value.items[i].kind == 5) {
+                $var: uint64 k2 <- 0;
+                $while (k2 < j.value.items[i].keys.len() as uint64) {
+                    $var: JVal av <- jv_clone(&j.value.items[i].items[k2]);
+                    $var: DockerAuth a <- docker_auth_new();
+                    $if (av.kind == 5) {
+                        $var: bool good <- _dk_str(&av, "username", &mut a.username) && _dk_str(&av, "password", &mut a.password) && _dk_str(&av, "auth", &mut a.auth) && _dk_str(&av, "email", &mut a.email) && _dk_str(&av, "serveraddress", &mut a.server_address) && _dk_str(&av, "identitytoken", &mut a.identity_token) && _dk_str(&av, "registrytoken", &mut a.registry_token);
+                        $if (!good) { $ret _dk_config_fail(&_dk_bytes("json: cannot unmarshal into Go struct field ConfigFile.auths of type string")); }
+                    } $elif (av.kind != 0) { $ret _dk_config_fail(&_dk_bytes("json: cannot unmarshal into Go struct field ConfigFile.auths of type types.AuthConfig")); }
+                    # an entry set twice replaces the earlier one as a whole (map values are decoded afresh)
+                    $var: int64 at <- 0 - 1;
+                    $var: uint64 q2 <- 0;
+                    $while (q2 < c.auth_keys.len() as uint64) { $if (_dk_same(&c.auth_keys[q2], &j.value.items[i].keys[k2])) { at <- q2 as int64; } q2 <- q2 + 1; }
+                    $if (at >= 0) { c.auths[at as uint64] <- a; }
+                    $else {
+                        c.auth_keys.push(j.value.items[i].keys[k2].clone());
+                        c.auths.push(a);
+                    }
+                    k2 <- k2 + 1;
+                }
+            } $elif (j.value.items[i].kind != 0) { $ret _dk_config_fail(&_dk_bytes("json: cannot unmarshal into Go struct field ConfigFile.auths of type map[string]types.AuthConfig")); }
+        }
+        i <- i + 1;
+    }
+    # the file store decodes the auth member into user and password, blanks it and records the key as the server address
+    $var: uint64 e <- 0;
+    $while (e < c.auths.len() as uint64) {
+        $if (c.auths[e].auth.len() > 0) {
+            $var: DockerBasic b <- docker_decode_basic(&c.auths[e].auth);
+            $if (!b.ok) { $ret _dk_config_fail(&_dk_bytes("invalid auth configuration")); }
+            c.auths[e].username <- b.user.clone();
+            c.auths[e].password <- b.password.clone();
+        }
+        c.auths[e].auth <- [];
+        c.auths[e].server_address <- c.auth_keys[e].clone();
+        e <- e + 1;
+    }
+    c.ok <- true;
+    $ret c;
+}
+$struct: DockerCredLookup {
+    $list[uint8] helper;         # the credential helper to ask (docker-credential-<helper>); empty: the file store answered
+    bool found;
+    DockerAuth auth;
+}
+# the helper for a registry: credHelpers[registry] when the registry is named there, else credsStore
+$fn: docker_config_helper(c: &DockerConfig, registry: &$list[uint8]) -> $list[uint8] {
+    $if (registry.len() > 0) {
+        $var: uint64 i <- 0;
+        $while (i < c.helper_keys.len() as uint64) { $if (_dk_same(&c.helper_keys[i], registry)) { $ret c.helper_values[i].clone(); } i <- i + 1; }
+    }
+    $ret c.creds_store.clone();
+}
+# configfile.GetAuthConfig for the file store: the entry under the registry key, else the first entry whose key reduces to the registry name;
+# when a helper is configured it is returned for the caller to run and the file is not consulted
+$fn: docker_config_lookup(c: &DockerConfig, registry: &$list[uint8]) -> DockerCredLookup {
+    $var: $list[uint8] h <- docker_config_helper(c, registry);
+    $if (h.len() > 0) { $ret DockerCredLookup { helper: h, found: false, auth: docker_auth_new() }; }
+    $ret docker_config_file_lookup(c, registry);
+}
+$fn: docker_config_file_lookup(c: &DockerConfig, registry: &$list[uint8]) -> DockerCredLookup {
+    $var: DockerCredLookup r <- DockerCredLookup { helper: [], found: false, auth: docker_auth_new() };
+    $var: uint64 i <- 0;
+    $while (i < c.auth_keys.len() as uint64) {
+        $if (_dk_same(&c.auth_keys[i], registry)) { r.found <- true; r.auth <- _dk_copy_auth(&c.auths[i]); $ret r; }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < c.auth_keys.len() as uint64) {
+        $if (_dk_same(&docker_convert_to_hostname(&c.auth_keys[i]), registry)) { r.found <- true; r.auth <- _dk_copy_auth(&c.auths[i]); $ret r; }
+        i <- i + 1;
+    }
+    $ret r;
+}
+# the program of a helper and what it is sent: get and erase take the server URL, store takes {"ServerURL","Username","Secret"}
+$fn: docker_helper_program(name: &$list[uint8]) -> $list[uint8] { $ret _dk_with_msg("docker-credential-", name); }
+$fn: docker_helper_store_input(server_url: &$list[uint8], username: &$list[uint8], secret: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    _dk_apps(&mut o, "{\"ServerURL\":");
+    _dk_go_string(&mut o, server_url);
+    _dk_apps(&mut o, ",\"Username\":");
+    _dk_go_string(&mut o, username);
+    _dk_apps(&mut o, ",\"Secret\":");
+    _dk_go_string(&mut o, secret);
+    _dk_apps(&mut o, "}\n");
+    $ret o;
+}
+# what the helper printed for get (exit_ok: it exited with status 0): "credentials not found in native keychain" from a failed run means no credentials; a username of <token> makes the secret an
+# identity token; else username and password. server is the address that was asked for
+$struct: DockerHelperReply { bool ok; $list[uint8] error; bool found; DockerAuth auth; }
+$fn: docker_helper_reply(output: &$list[uint8], exit_ok: bool, server: &$list[uint8]) -> DockerHelperReply {
+    $var: DockerHelperReply r <- DockerHelperReply { ok: false, error: [], found: false, auth: docker_auth_new() };
+    $if (!exit_ok) {
+        $if (_dk_eq(&docker_trim_space(output), "credentials not found in native keychain")) { r.ok <- true; $ret r; }
+        r.error <- _dk_bytes("error getting credentials - err: exit status 1, out: `");
+        _dk_app(&mut r.error, &docker_trim_space(output));
+        r.error.push('`');
+        $ret r;
+    }
+    $var: DockerJson j <- docker_json_next(output, 0);
+    $if (j.eof) { r.error <- _dk_bytes("EOF"); $ret r; }
+    $if (!j.ok) { r.error <- j.error.clone(); $ret r; }
+    $if (!_dk_top_ok(&j.value)) { r.error <- _dk_bytes("json: cannot unmarshal into Go value of type credentials.Credentials"); $ret r; }
+    $var: $list[uint8] user <- [];
+    $var: $list[uint8] secret <- [];
+    $var: $list[uint8] url <- [];
+    $if (!_dk_str(&j.value, "Username", &mut user) || !_dk_str(&j.value, "Secret", &mut secret) || !_dk_str(&j.value, "ServerURL", &mut url)) {
+        r.error <- _dk_bytes("json: cannot unmarshal into Go struct of type credentials.Credentials");
+        $ret r;
+    }
+    $if (_dk_eq(&user, "<token>")) { r.auth.identity_token <- secret; } $else { r.auth.username <- user; r.auth.password <- secret; }
+    r.auth.server_address <- server.clone();
+    r.found <- true;
+    r.ok <- true;
+    $ret r;
+}
+
+# the answer of a native (helper) store: what the file store holds for the registry (the email and the registry token stay), with the user name,
+# password, identity token and server address replaced by what the helper returned; no credentials in the helper leave those empty
+$struct: DockerNativeAuth { bool ok; $list[uint8] error; DockerAuth auth; }
+$fn: docker_native_auth(c: &DockerConfig, registry: &$list[uint8], reply: &DockerHelperReply) -> DockerNativeAuth {
+    $var: DockerNativeAuth r <- DockerNativeAuth { ok: false, error: [], auth: docker_auth_new() };
+    $var: DockerCredLookup l <- docker_config_file_lookup(c, registry);
+    r.auth <- _dk_copy_auth(&l.auth);
+    $if (!reply.ok) { r.error <- reply.error.clone(); $ret r; }
+    r.auth.username <- [];
+    r.auth.password <- [];
+    r.auth.identity_token <- [];
+    r.auth.server_address <- [];
+    $if (reply.found) {
+        r.auth.username <- reply.auth.username.clone();
+        r.auth.password <- reply.auth.password.clone();
+        r.auth.identity_token <- reply.auth.identity_token.clone();
+        r.auth.server_address <- reply.auth.server_address.clone();
+    }
+    r.ok <- true;
+    $ret r;
+}
