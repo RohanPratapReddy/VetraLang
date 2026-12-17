@@ -1,0 +1,584 @@
+$lang: 6;
+# xml_dom.vtra : an XML 1.0 parser with namespaces (Namespaces in XML 1.0) that builds a tree of nodes in one array.
+#   input        UTF-8 bytes (a byte order mark is skipped), line ends normalized as the XML standard says (CR LF and CR become LF)
+#   content      elements, attributes, character data, CDATA sections, comments, processing instructions, the five predefined entities
+#                and numeric character references; attribute values are normalized (tab, line feed and carriage return become a space)
+#   namespaces   prefixes are resolved while parsing (xmlns, xmlns:p, undeclaring the default with xmlns=""), the prefix xml is bound
+#   checks       well formedness (matching tags, one root, no text outside it, no duplicate attributes after resolving prefixes,
+#                no unbound prefix, legal characters, well formed UTF-8, no "--" inside comments, no "]]>" in character data)
+#   limits       a nesting depth of 256 and 2 million nodes
+# A document type declaration is refused, because entities defined there are the base of entity expansion and external entity attacks,
+# and SAML says documents with one must be rejected. Entity references other than the five predefined ones are errors.
+$const: uint64 XML_ELEMENT <- 1;
+$const: uint64 XML_TEXT <- 2;
+$const: uint64 XML_COMMENT <- 3;
+$const: uint64 XML_PI <- 4;
+$const: uint64 XML_DOCUMENT <- 9;
+$const: uint64 XML_NONE <- 18446744073709551615;
+
+$struct: XmlAttr { $list[uint8] prefix; $list[uint8] local; $list[uint8] uri; $list[uint8] value; }
+$struct: XmlNs { $list[uint8] prefix; $list[uint8] uri; }
+$struct: XmlNode {
+    uint64 kind;
+    $list[uint8] prefix; $list[uint8] local; $list[uint8] uri;     # element names; for a PI the target is in local
+    $list[XmlAttr] attrs; $list[XmlNs] nsdecls;
+    $list[uint64] kids; uint64 parent;
+    $list[uint8] text;                                              # text, comment text, PI data
+}
+$struct: XmlStr { bool ok; $list[uint8] v; }
+$struct: XmlDoc { bool ok; uint64 error_at; $list[uint8] error; $list[XmlNode] nodes; uint64 root; }
+$struct: _XmP { uint64 p; uint64 depth; bool err; uint64 err_at; $list[uint8] msg; }
+
+$fn: xml_bytes(s: str) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: xml_eq(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: xml_eq_str(a: &$list[uint8], s: str) -> bool {
+    $if (a.len() != s.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (a[i] != s[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _xm_fail(ps: &mut _XmP, msg: str) -> void {
+    $if (!ps.err) { ps.err <- true; ps.err_at <- ps.p; ps.msg <- xml_bytes(msg); }
+}
+$fn: _xm_is_space(c: uint8) -> bool { $ret c == 32 || c == 9 || c == 10 || c == 13; }
+$fn: _xm_name_start(c: uint8) -> bool { $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == ':' || c >= 128; }
+$fn: _xm_name_char(c: uint8) -> bool { $ret _xm_name_start(c) || (c >= '0' && c <= '9') || c == '-' || c == '.'; }
+# a copy of the input with CR LF and CR turned into LF; false when a byte sequence is not a legal XML character
+$fn: _xm_prepare(d: &$list[uint8], out: &mut $list[uint8], at: &mut _XmP) -> bool {
+    $var: uint64 i <- 0;
+    $if (d.len() >= 3 && d[0] == 239 && d[1] == 187 && d[2] == 191) { i <- 3; }
+    $while (i < d.len()) {
+        $var: uint64 c <- d[i] as uint64;
+        $if (c < 128) {
+            $if (c < 32 && c != 9 && c != 10 && c != 13) { at.p <- i; _xm_fail(at, "illegal control character"); $ret false; }
+            $if (c == 13) {
+                out.push(10);
+                $if (i + 1 < d.len() && d[i + 1] == 10) { i <- i + 1; }
+            } $else { out.push(c as uint8); }
+            i <- i + 1;
+        } $else {
+            $var: uint64 n <- 0;
+            $var: uint64 cp <- 0;
+            $if (c >= 194 && c <= 223) { n <- 1; cp <- c & 31; }
+            $elif (c >= 224 && c <= 239) { n <- 2; cp <- c & 15; }
+            $elif (c >= 240 && c <= 244) { n <- 3; cp <- c & 7; }
+            $else { at.p <- i; _xm_fail(at, "bad UTF-8"); $ret false; }
+            $if (i + n >= d.len()) { at.p <- i; _xm_fail(at, "truncated UTF-8"); $ret false; }
+            $var: uint64 k <- 1;
+            $while (k <= n) {
+                $if ((d[i + k] & 192) != 128) { at.p <- i; _xm_fail(at, "bad UTF-8"); $ret false; }
+                cp <- (cp <&s 6) | ((d[i + k] as uint64) & 63);
+                k <- k + 1;
+            }
+            $if ((n == 2 && cp < 2048) || (n == 3 && (cp < 65536 || cp > 1114111)) || (cp >= 55296 && cp <= 57343) || cp == 65534 || cp == 65535) { at.p <- i; _xm_fail(at, "illegal character"); $ret false; }
+            k <- 0;
+            $while (k <= n) { out.push(d[i + k]); k <- k + 1; }
+            i <- i + n + 1;
+        }
+    }
+    $ret true;
+}
+$fn: _xm_new(kind: uint64, parent: uint64) -> XmlNode {
+    $ret XmlNode { kind: kind, prefix: [], local: [], uri: [], attrs: [], nsdecls: [], kids: [], parent: parent, text: [] };
+}
+$fn: _xm_utf8(cp: uint64, o: &mut $list[uint8]) -> void {
+    $if (cp < 128) { o.push(cp as uint8); }
+    $elif (cp < 2048) { o.push((192 | (cp >&s 6)) as uint8); o.push((128 | (cp & 63)) as uint8); }
+    $elif (cp < 65536) { o.push((224 | (cp >&s 12)) as uint8); o.push((128 | ((cp >&s 6) & 63)) as uint8); o.push((128 | (cp & 63)) as uint8); }
+    $else { o.push((240 | (cp >&s 18)) as uint8); o.push((128 | ((cp >&s 12) & 63)) as uint8); o.push((128 | ((cp >&s 6) & 63)) as uint8); o.push((128 | (cp & 63)) as uint8); }
+}
+# reference at s[p] == '&'; appends the character and moves ps.p behind the ';'
+$fn: _xm_ref(s: &$list[uint8], ps: &mut _XmP, o: &mut $list[uint8]) -> void {
+    $var: uint64 p <- ps.p + 1;
+    $if (p < s.len() && s[p] == '#') {
+        p <- p + 1;
+        $var: uint64 base <- 10;
+        $if (p < s.len() && s[p] == 'x') { base <- 16; p <- p + 1; }
+        $var: uint64 v <- 0;
+        $var: uint64 nd <- 0;
+        $while (p < s.len() && s[p] != ';') {
+            $var: uint64 dv <- 99;
+            $if (s[p] >= '0' && s[p] <= '9') { dv <- (s[p] - '0') as uint64; }
+            $elif (base == 16 && s[p] >= 'a' && s[p] <= 'f') { dv <- (s[p] - 'a') as uint64 + 10; }
+            $elif (base == 16 && s[p] >= 'A' && s[p] <= 'F') { dv <- (s[p] - 'A') as uint64 + 10; }
+            $if (dv >= base) { _xm_fail(ps, "bad character reference"); $ret; }
+            v <- v * base + dv;
+            $if (v > 1114111) { _xm_fail(ps, "bad character reference"); $ret; }
+            nd <- nd + 1;
+            p <- p + 1;
+        }
+        $if (p >= s.len() || nd == 0) { _xm_fail(ps, "bad character reference"); $ret; }
+        $if (!(v == 9 || v == 10 || v == 13 || (v >= 32 && v <= 55295) || (v >= 57344 && v <= 65533) || (v >= 65536 && v <= 1114111))) { _xm_fail(ps, "illegal character reference"); $ret; }
+        _xm_utf8(v, o);
+        ps.p <- p + 1;
+        $ret;
+    }
+    $var: uint64 q <- p;
+    $while (q < s.len() && s[q] != ';' && q - p < 5) { q <- q + 1; }
+    $if (q >= s.len() || s[q] != ';') { _xm_fail(ps, "unknown entity"); $ret; }
+    $var: $list[uint8] nm <- [];
+    $var: uint64 k <- p;
+    $while (k < q) { nm.push(s[k]); k <- k + 1; }
+    $if (xml_eq_str(&nm, "amp")) { o.push('&'); }
+    $elif (xml_eq_str(&nm, "lt")) { o.push('<'); }
+    $elif (xml_eq_str(&nm, "gt")) { o.push('>'); }
+    $elif (xml_eq_str(&nm, "quot")) { o.push('"'); }
+    $elif (xml_eq_str(&nm, "apos")) { o.push(39); }
+    $else { _xm_fail(ps, "unknown entity"); $ret; }
+    ps.p <- q + 1;
+}
+$fn: _xm_name(s: &$list[uint8], ps: &mut _XmP) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (ps.p >= s.len() || !_xm_name_start(s[ps.p])) { _xm_fail(ps, "name expected"); $ret o; }
+    $while (ps.p < s.len() && _xm_name_char(s[ps.p])) { o.push(s[ps.p]); ps.p <- ps.p + 1; }
+    $ret o;
+}
+# splits prefix:local; false when there is more than one colon or an empty part
+$fn: _xm_split(q: &$list[uint8], pre: &mut $list[uint8], loc: &mut $list[uint8]) -> bool {
+    $var: uint64 colon <- XML_NONE;
+    $var: uint64 i <- 0;
+    $while (i < q.len()) {
+        $if (q[i] == ':') { $if (colon != XML_NONE) { $ret false; } colon <- i; }
+        i <- i + 1;
+    }
+    $if (colon == XML_NONE) { i <- 0; $while (i < q.len()) { loc.push(q[i]); i <- i + 1; } $ret true; }
+    $if (colon == 0 || colon + 1 == q.len()) { $ret false; }
+    i <- 0;
+    $while (i < colon) { pre.push(q[i]); i <- i + 1; }
+    i <- colon + 1;
+    $while (i < q.len()) { loc.push(q[i]); i <- i + 1; }
+    $ret true;
+}
+# the namespace a prefix means at an element ("" prefix: the default); ok is false for an unbound prefix
+$fn: xml_lookup_ns(doc: &XmlDoc, node: uint64, prefix: &$list[uint8]) -> XmlStr {
+    $if (xml_eq_str(prefix, "xml")) { $ret XmlStr { ok: true, v: xml_bytes("http://www.w3.org/XML/1998/namespace") }; }
+    $var: uint64 n <- node;
+    $while (n != XML_NONE && n < doc.nodes.len()) {
+        $var: uint64 i <- 0;
+        $while (i < doc.nodes[n].nsdecls.len()) {
+            $if (xml_eq(&doc.nodes[n].nsdecls[i].prefix, prefix)) { $ret XmlStr { ok: true, v: doc.nodes[n].nsdecls[i].uri.clone() }; }
+            i <- i + 1;
+        }
+        $if (doc.nodes[n].kind == XML_DOCUMENT) { $break; }
+        n <- doc.nodes[n].parent;
+    }
+    $ret XmlStr { ok: prefix.len() == 0, v: [] };
+}
+$fn: _xm_alnum(c: uint8) -> bool { $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'); }
+$fn: _xm_unreserved(c: uint8) -> bool { $ret _xm_alnum(c) || c == '-' || c == '.' || c == '_' || c == '~'; }
+$fn: _xm_subdelim(c: uint8) -> bool { $ret c == '!' || c == '$' || c == '&' || c == 39 || c == '(' || c == ')' || c == '*' || c == '+' || c == ',' || c == ';' || c == '='; }
+$fn: _xm_hex(c: uint8) -> bool { $ret (c >= '0' && c <= '9') || ((c | 32) >= 'a' && (c | 32) <= 'f'); }
+# u[lo..hi) holds only characters of the class: unreserved, sub-delims, percent escapes, and the extra characters listed
+$fn: _xm_uri_chars(u: &$list[uint8], lo: uint64, hi: uint64, extra: str) -> bool {
+    $var: uint64 i <- lo;
+    $while (i < hi) {
+        $var: uint8 c <- u[i];
+        $var: bool ok <- _xm_unreserved(c) || _xm_subdelim(c);
+        $var: uint64 k <- 0;
+        $while (k < extra.len) { $if (extra[k] == c) { ok <- true; } k <- k + 1; }
+        $if (c == '%') {
+            $if (i + 2 < hi && _xm_hex(u[i + 1]) && _xm_hex(u[i + 2])) { ok <- true; i <- i + 2; }
+        }
+        $if (!ok) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+# is the text a URI reference as RFC 3986 spells it (scheme, authority with userinfo, host and port, path, query, fragment)?
+$fn: xml_valid_uri(u: &$list[uint8]) -> bool {
+    $var: uint64 n <- u.len();
+    $var: uint64 i <- 0;
+    # fragment and query
+    $var: uint64 frag <- n;
+    $var: uint64 q <- 0;
+    $while (q < n) { $if (u[q] == '#') { frag <- q; $break; } q <- q + 1; }
+    $if (frag < n && !_xm_uri_chars(u, frag + 1, n, ":@/?")) { $ret false; }
+    $var: uint64 end <- frag;
+    $var: uint64 query <- end;
+    q <- 0;
+    $while (q < end) { $if (u[q] == '?') { query <- q; $break; } q <- q + 1; }
+    $if (query < end && !_xm_uri_chars(u, query + 1, end, ":@/?")) { $ret false; }
+    end <- query;
+    # scheme
+    $var: uint64 p <- 0;
+    q <- 0;
+    $while (q < end && u[q] != ':' && u[q] != '/') { q <- q + 1; }
+    $if (q < end && u[q] == ':') {
+        $if (q == 0 || !((u[0] >= 'a' && u[0] <= 'z') || (u[0] >= 'A' && u[0] <= 'Z'))) { $ret false; }
+        i <- 1;
+        $while (i < q) { $if (!(_xm_alnum(u[i]) || u[i] == '+' || u[i] == '-' || u[i] == '.')) { $ret false; } i <- i + 1; }
+        p <- q + 1;
+    }
+    # authority
+    $if (p + 1 < end && u[p] == '/' && u[p + 1] == '/') {
+        $var: uint64 as <- p + 2;
+        $var: uint64 ae <- as;
+        $while (ae < end && u[ae] != '/') { ae <- ae + 1; }
+        $var: uint64 at <- XML_NONE;
+        i <- as;
+        $while (i < ae) { $if (u[i] == '@') { at <- i; } i <- i + 1; }
+        $var: uint64 hs <- as;
+        $if (at != XML_NONE) { $if (!_xm_uri_chars(u, as, at, ":")) { $ret false; } hs <- at + 1; }
+        $var: uint64 hend <- ae;
+        $if (hs < ae && u[hs] == '[') {
+            $var: uint64 rb <- hs;
+            $while (rb < ae && u[rb] != ']') { rb <- rb + 1; }
+            $if (rb >= ae) { $ret false; }
+            i <- hs + 1;
+            $while (i < rb) { $if (!(_xm_hex(u[i]) || u[i] == ':' || u[i] == '.' || u[i] == 'v' || u[i] == 'V' || _xm_unreserved(u[i]) || _xm_subdelim(u[i]))) { $ret false; } i <- i + 1; }
+            hend <- rb + 1;
+            $if (hend < ae) {
+                $if (u[hend] != ':') { $ret false; }
+                i <- hend + 1;
+                $while (i < ae) { $if (u[i] < '0' || u[i] > '9') { $ret false; } i <- i + 1; }
+            }
+        } $else {
+            $var: uint64 colon <- ae;
+            i <- hs;
+            $while (i < ae) { $if (u[i] == ':') { colon <- i; } i <- i + 1; }
+            $if (!_xm_uri_chars(u, hs, colon, "")) { $ret false; }
+            i <- colon + 1;
+            $while (i < ae) { $if (u[i] < '0' || u[i] > '9') { $ret false; } i <- i + 1; }
+        }
+        p <- ae;
+    }
+    $ret _xm_uri_chars(u, p, end, ":@/");
+}
+$fn: _xm_skip_ws(s: &$list[uint8], ps: &mut _XmP) -> bool {
+    $var: bool any <- false;
+    $while (ps.p < s.len() && _xm_is_space(s[ps.p])) { ps.p <- ps.p + 1; any <- true; }
+    $ret any;
+}
+$fn: _xm_starts(s: &$list[uint8], p: uint64, lit: str) -> bool {
+    $if (p + lit.len > s.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < lit.len) { $if (s[p + i] != lit[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _xm_add_kid(doc: &mut XmlDoc, parent: uint64, kid: uint64) -> void { doc.nodes[parent].kids.push(kid); }
+# misc: comments and processing instructions; returns true if one was read
+$fn: _xm_misc(s: &$list[uint8], ps: &mut _XmP, doc: &mut XmlDoc, parent: uint64) -> bool {
+    $if (_xm_starts(s, ps.p, "<!--")) {
+        ps.p <- ps.p + 4;
+        $var: XmlNode c <- _xm_new(XML_COMMENT, parent);
+        $while (true) {
+            $if (ps.p + 2 >= s.len()) { _xm_fail(ps, "unterminated comment"); $ret true; }
+            $if (s[ps.p] == '-' && s[ps.p + 1] == '-') {
+                $if (s[ps.p + 2] == '>') { ps.p <- ps.p + 3; $break; }
+                _xm_fail(ps, "-- inside a comment"); $ret true;
+            }
+            c.text.push(s[ps.p]);
+            ps.p <- ps.p + 1;
+        }
+        doc.nodes.push(c);
+        _xm_add_kid(doc, parent, doc.nodes.len() - 1);
+        $ret true;
+    }
+    $if (_xm_starts(s, ps.p, "<?")) {
+        ps.p <- ps.p + 2;
+        $var: XmlNode n <- _xm_new(XML_PI, parent);
+        n.local <- _xm_name(s, ps);
+        $if (ps.err) { $ret true; }
+        $if (n.local.len() == 3 && (n.local[0] | 32) == 'x' && (n.local[1] | 32) == 'm' && (n.local[2] | 32) == 'l') { _xm_fail(ps, "reserved processing instruction target"); $ret true; }
+        $var: bool sp <- _xm_skip_ws(s, ps);
+        $if (!sp && !_xm_starts(s, ps.p, "?>")) { _xm_fail(ps, "bad processing instruction"); $ret true; }
+        $while (true) {
+            $if (ps.p + 1 >= s.len()) { _xm_fail(ps, "unterminated processing instruction"); $ret true; }
+            $if (s[ps.p] == '?' && s[ps.p + 1] == '>') { ps.p <- ps.p + 2; $break; }
+            n.text.push(s[ps.p]);
+            ps.p <- ps.p + 1;
+        }
+        doc.nodes.push(n);
+        _xm_add_kid(doc, parent, doc.nodes.len() - 1);
+        $ret true;
+    }
+    $ret false;
+}
+$fn: _xm_attr_value(s: &$list[uint8], ps: &mut _XmP, out: &mut $list[uint8]) -> void {
+    $if (ps.p >= s.len() || (s[ps.p] != '"' && s[ps.p] != 39)) { _xm_fail(ps, "attribute value expected"); $ret; }
+    $var: uint8 q <- s[ps.p];
+    ps.p <- ps.p + 1;
+    $while (true) {
+        $if (ps.p >= s.len()) { _xm_fail(ps, "unterminated attribute value"); $ret; }
+        $var: uint8 c <- s[ps.p];
+        $if (c == q) { ps.p <- ps.p + 1; $ret; }
+        $if (c == '<') { _xm_fail(ps, "< in attribute value"); $ret; }
+        $if (c == '&') { _xm_ref(s, ps, out); $if (ps.err) { $ret; } }
+        $elif (c == 9 || c == 10) { out.push(32); ps.p <- ps.p + 1; }
+        $else { out.push(c); ps.p <- ps.p + 1; }
+    }
+}
+$fn: _xm_element(s: &$list[uint8], ps: &mut _XmP, doc: &mut XmlDoc, parent: uint64) -> uint64 {
+    $if (ps.depth >= 256) { _xm_fail(ps, "nesting too deep"); $ret XML_NONE; }
+    $if (doc.nodes.len() > 2000000) { _xm_fail(ps, "too many nodes"); $ret XML_NONE; }
+    ps.p <- ps.p + 1;
+    $var: $list[uint8] qn <- _xm_name(s, ps);
+    $if (ps.err) { $ret XML_NONE; }
+    $var: XmlNode el <- _xm_new(XML_ELEMENT, parent);
+    # raw attributes: (qname, value) pairs collected first, namespaces resolved afterwards
+    $var: $list[$list[uint8]] anames <- [];
+    $var: $list[$list[uint8]] avals <- [];
+    $var: bool empty <- false;
+    $while (true) {
+        $var: bool sp <- _xm_skip_ws(s, ps);
+        $if (ps.p >= s.len()) { _xm_fail(ps, "unterminated tag"); $ret XML_NONE; }
+        $if (s[ps.p] == '>') { ps.p <- ps.p + 1; $break; }
+        $if (s[ps.p] == '/') {
+            $if (ps.p + 1 < s.len() && s[ps.p + 1] == '>') { ps.p <- ps.p + 2; empty <- true; $break; }
+            _xm_fail(ps, "bad empty tag"); $ret XML_NONE;
+        }
+        $if (!sp) { _xm_fail(ps, "whitespace expected"); $ret XML_NONE; }
+        $var: $list[uint8] an <- _xm_name(s, ps);
+        $if (ps.err) { $ret XML_NONE; }
+        _xm_skip_ws(s, ps);
+        $if (ps.p >= s.len() || s[ps.p] != '=') { _xm_fail(ps, "= expected"); $ret XML_NONE; }
+        ps.p <- ps.p + 1;
+        _xm_skip_ws(s, ps);
+        $var: $list[uint8] av <- [];
+        _xm_attr_value(s, ps, &mut av);
+        $if (ps.err) { $ret XML_NONE; }
+        anames.push(an); avals.push(av);
+    }
+    doc.nodes.push(el);
+    $var: uint64 me <- doc.nodes.len() - 1;
+    _xm_add_kid(doc, parent, me);
+    # namespace declarations first
+    $var: uint64 i <- 0;
+    $while (i < anames.len()) {
+        $var: $list[uint8] pre <- [];
+        $var: $list[uint8] loc <- [];
+        $if (!_xm_split(&anames[i], &mut pre, &mut loc)) { _xm_fail(ps, "bad attribute name"); $ret XML_NONE; }
+        $var: bool is_decl <- false;
+        $var: $list[uint8] dp <- [];
+        $if (pre.len() == 0 && xml_eq_str(&loc, "xmlns")) { is_decl <- true; }
+        $elif (xml_eq_str(&pre, "xmlns")) { is_decl <- true; dp <- loc.clone(); }
+        $if (is_decl) {
+            $if (xml_eq_str(&dp, "xmlns")) { _xm_fail(ps, "the prefix xmlns cannot be declared"); $ret XML_NONE; }
+            $if (xml_eq_str(&dp, "xml") && !xml_eq_str(&avals[i], "http://www.w3.org/XML/1998/namespace")) { _xm_fail(ps, "bad xml prefix"); $ret XML_NONE; }
+            $if (dp.len() > 0 && avals[i].len() == 0) { _xm_fail(ps, "a prefix cannot be undeclared"); $ret XML_NONE; }
+            $if (!xml_valid_uri(&avals[i])) { _xm_fail(ps, "namespace name is not a valid URI"); $ret XML_NONE; }
+            $var: uint64 k <- 0;
+            $while (k < doc.nodes[me].nsdecls.len()) {
+                $if (xml_eq(&doc.nodes[me].nsdecls[k].prefix, &dp)) { _xm_fail(ps, "duplicate namespace declaration"); $ret XML_NONE; }
+                k <- k + 1;
+            }
+            doc.nodes[me].nsdecls.push(XmlNs { prefix: dp, uri: avals[i].clone() });
+        }
+        i <- i + 1;
+    }
+    $var: $list[uint8] epre <- [];
+    $var: $list[uint8] eloc <- [];
+    $if (!_xm_split(&qn, &mut epre, &mut eloc)) { _xm_fail(ps, "bad element name"); $ret XML_NONE; }
+    $var: XmlStr eu <- xml_lookup_ns(doc, me, &epre);
+    $if (!eu.ok) { _xm_fail(ps, "unbound prefix"); $ret XML_NONE; }
+    doc.nodes[me].prefix <- epre; doc.nodes[me].local <- eloc; doc.nodes[me].uri <- eu.v.clone();
+    i <- 0;
+    $while (i < anames.len()) {
+        $var: $list[uint8] pre <- [];
+        $var: $list[uint8] loc <- [];
+        _xm_split(&anames[i], &mut pre, &mut loc);
+        $if (!((pre.len() == 0 && xml_eq_str(&loc, "xmlns")) || xml_eq_str(&pre, "xmlns"))) {
+            $var: $list[uint8] auri <- [];
+            $if (pre.len() > 0) {
+                $var: XmlStr au <- xml_lookup_ns(doc, me, &pre);
+                $if (!au.ok) { _xm_fail(ps, "unbound attribute prefix"); $ret XML_NONE; }
+                auri <- au.v.clone();
+            }
+            $var: uint64 k <- 0;
+            $while (k < doc.nodes[me].attrs.len()) {
+                $if (xml_eq(&doc.nodes[me].attrs[k].local, &loc) && xml_eq(&doc.nodes[me].attrs[k].uri, &auri)) { _xm_fail(ps, "duplicate attribute"); $ret XML_NONE; }
+                k <- k + 1;
+            }
+            doc.nodes[me].attrs.push(XmlAttr { prefix: pre, local: loc, uri: auri, value: avals[i].clone() });
+        }
+        i <- i + 1;
+    }
+    $if (empty) { $ret me; }
+    ps.depth <- ps.depth + 1;
+    $var: $list[uint8] text <- [];
+    $while (true) {
+        $if (ps.p >= s.len()) { _xm_fail(ps, "unterminated element"); $ret XML_NONE; }
+        $var: uint8 c <- s[ps.p];
+        $if (c == '<') {
+            $if (text.len() > 0) {
+                $var: XmlNode t <- _xm_new(XML_TEXT, me);
+                t.text <- text;
+                text <- [];
+                doc.nodes.push(t);
+                _xm_add_kid(doc, me, doc.nodes.len() - 1);
+            }
+            $if (_xm_starts(s, ps.p, "</")) {
+                ps.p <- ps.p + 2;
+                $var: $list[uint8] en <- _xm_name(s, ps);
+                $if (ps.err) { $ret XML_NONE; }
+                $if (!xml_eq(&en, &qn)) { _xm_fail(ps, "mismatched end tag"); $ret XML_NONE; }
+                _xm_skip_ws(s, ps);
+                $if (ps.p >= s.len() || s[ps.p] != '>') { _xm_fail(ps, "> expected"); $ret XML_NONE; }
+                ps.p <- ps.p + 1;
+                $break;
+            }
+            $if (_xm_starts(s, ps.p, "<![CDATA[")) {
+                ps.p <- ps.p + 9;
+                $var: XmlNode t2 <- _xm_new(XML_TEXT, me);
+                $while (true) {
+                    $if (ps.p + 2 >= s.len()) { _xm_fail(ps, "unterminated CDATA"); $ret XML_NONE; }
+                    $if (s[ps.p] == ']' && s[ps.p + 1] == ']' && s[ps.p + 2] == '>') { ps.p <- ps.p + 3; $break; }
+                    t2.text.push(s[ps.p]);
+                    ps.p <- ps.p + 1;
+                }
+                $if (t2.text.len() > 0) { doc.nodes.push(t2); _xm_add_kid(doc, me, doc.nodes.len() - 1); }
+                $continue;
+            }
+            $if (_xm_starts(s, ps.p, "<!DOCTYPE") || _xm_starts(s, ps.p, "<!")) {
+                $if (!_xm_starts(s, ps.p, "<!--")) { _xm_fail(ps, "markup declarations are not allowed"); $ret XML_NONE; }
+            }
+            $if (_xm_misc(s, ps, doc, me)) { $if (ps.err) { $ret XML_NONE; } $continue; }
+            $var: uint64 k2 <- _xm_element(s, ps, doc, me);
+            $if (ps.err) { $ret XML_NONE; }
+            $continue;
+        }
+        $if (c == '&') {
+            _xm_ref(s, ps, &mut text);
+            $if (ps.err) { $ret XML_NONE; }
+            $continue;
+        }
+        $if (c == ']' && _xm_starts(s, ps.p, "]]>")) { _xm_fail(ps, "]]> in character data"); $ret XML_NONE; }
+        text.push(c);
+        ps.p <- ps.p + 1;
+    }
+    ps.depth <- ps.depth - 1;
+    $ret me;
+}
+# a quoted pseudo attribute of the XML declaration: name = "value"; the value is returned
+$fn: _xm_decl_attr(s: &$list[uint8], ps: &mut _XmP, name: str) -> $list[uint8] {
+    $var: $list[uint8] v <- [];
+    $if (!_xm_starts(s, ps.p, name)) { _xm_fail(ps, "bad XML declaration"); $ret v; }
+    ps.p <- ps.p + name.len;
+    _xm_skip_ws(s, ps);
+    $if (ps.p >= s.len() || s[ps.p] != '=') { _xm_fail(ps, "bad XML declaration"); $ret v; }
+    ps.p <- ps.p + 1;
+    _xm_skip_ws(s, ps);
+    $if (ps.p >= s.len() || (s[ps.p] != '"' && s[ps.p] != 39)) { _xm_fail(ps, "bad XML declaration"); $ret v; }
+    $var: uint8 q <- s[ps.p];
+    ps.p <- ps.p + 1;
+    $while (ps.p < s.len() && s[ps.p] != q) { v.push(s[ps.p]); ps.p <- ps.p + 1; }
+    $if (ps.p >= s.len()) { _xm_fail(ps, "bad XML declaration"); $ret v; }
+    ps.p <- ps.p + 1;
+    $ret v;
+}
+# <?xml version="1.x" [encoding="..."] [standalone="yes|no"] ?> with ps.p behind "<?xml"
+$fn: _xm_xmldecl(s: &$list[uint8], ps: &mut _XmP, doc: &mut XmlDoc) -> bool {
+    _xm_skip_ws(s, ps);
+    $var: $list[uint8] ver <- _xm_decl_attr(s, ps, "version");
+    $if (ps.err) { $ret false; }
+    $if (ver.len() < 3 || ver[0] != '1' || ver[1] != '.') { _xm_fail(ps, "bad XML version"); $ret false; }
+    $var: uint64 k <- 2;
+    $while (k < ver.len()) { $if (ver[k] < '0' || ver[k] > '9') { _xm_fail(ps, "bad XML version"); $ret false; } k <- k + 1; }
+    $var: bool sp <- _xm_skip_ws(s, ps);
+    $if (sp && _xm_starts(s, ps.p, "encoding")) {
+        $var: $list[uint8] enc <- _xm_decl_attr(s, ps, "encoding");
+        $if (ps.err) { $ret false; }
+        $var: $list[uint8] low <- [];
+        k <- 0;
+        $while (k < enc.len()) { low.push(enc[k] | 32); k <- k + 1; }
+        $if (!(xml_eq_str(&low, "utf-8") || xml_eq_str(&low, "us-ascii"))) { _xm_fail(ps, "only UTF-8 is supported"); $ret false; }
+        sp <- _xm_skip_ws(s, ps);
+    }
+    $if (sp && _xm_starts(s, ps.p, "standalone")) {
+        $var: $list[uint8] sa <- _xm_decl_attr(s, ps, "standalone");
+        $if (ps.err) { $ret false; }
+        $if (!(xml_eq_str(&sa, "yes") || xml_eq_str(&sa, "no"))) { _xm_fail(ps, "bad standalone value"); $ret false; }
+        _xm_skip_ws(s, ps);
+    }
+    $if (!_xm_starts(s, ps.p, "?>")) { _xm_fail(ps, "bad XML declaration"); $ret false; }
+    ps.p <- ps.p + 2;
+    $ret true;
+}
+# parses a document; doc.ok tells whether it is well formed and namespace correct
+$fn: xml_parse(d: &$list[uint8]) -> XmlDoc {
+    $var: XmlDoc doc <- XmlDoc { ok: false, error_at: 0, error: [], nodes: [], root: XML_NONE };
+    $var: _XmP ps <- _XmP { p: 0, depth: 0, err: false, err_at: 0, msg: [] };
+    $var: $list[uint8] s <- [];
+    $if (!_xm_prepare(d, &mut s, &mut ps)) { doc.error_at <- ps.err_at; doc.error <- ps.msg; $ret doc; }
+    doc.nodes.push(_xm_new(XML_DOCUMENT, XML_NONE));
+    $if (_xm_starts(&s, 0, "<?xml") && s.len() > 5 && _xm_is_space(s[5])) {
+        ps.p <- 5;
+        $if (!_xm_xmldecl(&s, &mut ps, &mut doc)) { doc.error_at <- ps.err_at; doc.error <- ps.msg; $ret doc; }
+    }
+    $var: bool seen_root <- false;
+    $while (true) {
+        $var: bool ws <- _xm_skip_ws(&s, &mut ps);
+        $if (ps.p >= s.len()) { $break; }
+        $if (_xm_starts(&s, ps.p, "<!") && !_xm_starts(&s, ps.p, "<!--")) { _xm_fail(&mut ps, "markup declarations are not allowed"); $break; }
+        $if (_xm_misc(&s, &mut ps, &mut doc, 0)) { $if (ps.err) { $break; } $continue; }
+        $if (s[ps.p] == '<' && !seen_root) {
+            $var: uint64 r <- _xm_element(&s, &mut ps, &mut doc, 0);
+            $if (ps.err) { $break; }
+            doc.root <- r;
+            seen_root <- true;
+            $continue;
+        }
+        _xm_fail(&mut ps, "content outside the root element");
+        $break;
+    }
+    $if (!ps.err && !seen_root) { _xm_fail(&mut ps, "no root element"); }
+    $if (ps.err) { doc.error_at <- ps.err_at; doc.error <- ps.msg; $ret doc; }
+    doc.ok <- true;
+    $ret doc;
+}
+# the text of an element: all text beneath it, concatenated
+$fn: xml_text_of(doc: &XmlDoc, n: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (doc.nodes[n].kind == XML_TEXT) { $ret doc.nodes[n].text.clone(); }
+    $var: uint64 i <- 0;
+    $while (i < doc.nodes[n].kids.len()) {
+        $var: uint64 k <- doc.nodes[n].kids[i];
+        $if (doc.nodes[k].kind == XML_TEXT || doc.nodes[k].kind == XML_ELEMENT) {
+            $var: $list[uint8] t <- xml_text_of(doc, k);
+            $var: uint64 j <- 0;
+            $while (j < t.len()) { o.push(t[j]); j <- j + 1; }
+        }
+        i <- i + 1;
+    }
+    $ret o;
+}
+# the first child element with the namespace and local name, or XML_NONE
+$fn: xml_child(doc: &XmlDoc, n: uint64, uri: str, local: str) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < doc.nodes[n].kids.len()) {
+        $var: uint64 k <- doc.nodes[n].kids[i];
+        $if (doc.nodes[k].kind == XML_ELEMENT && xml_eq_str(&doc.nodes[k].local, local) && xml_eq_str(&doc.nodes[k].uri, uri)) { $ret k; }
+        i <- i + 1;
+    }
+    $ret XML_NONE;
+}
+$fn: xml_children(doc: &XmlDoc, n: uint64, uri: str, local: str) -> $list[uint64] {
+    $var: $list[uint64] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < doc.nodes[n].kids.len()) {
+        $var: uint64 k <- doc.nodes[n].kids[i];
+        $if (doc.nodes[k].kind == XML_ELEMENT && xml_eq_str(&doc.nodes[k].local, local) && xml_eq_str(&doc.nodes[k].uri, uri)) { o.push(k); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+# the value of an attribute without a namespace; ok tells if it exists
+$fn: xml_attr(doc: &XmlDoc, n: uint64, local: str) -> XmlStr {
+    $var: uint64 i <- 0;
+    $while (i < doc.nodes[n].attrs.len()) {
+        $if (doc.nodes[n].attrs[i].uri.len() == 0 && doc.nodes[n].attrs[i].prefix.len() == 0 && xml_eq_str(&doc.nodes[n].attrs[i].local, local)) { $ret XmlStr { ok: true, v: doc.nodes[n].attrs[i].value.clone() }; }
+        i <- i + 1;
+    }
+    $ret XmlStr { ok: false, v: [] };
+}
+$export: $all;

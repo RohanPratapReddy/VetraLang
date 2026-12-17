@@ -1,0 +1,269 @@
+$lang: 6;
+# xml_c14n.vtra : canonical XML of a parsed document or of the subtree below one element.
+#   Canonical XML 1.0         (http://www.w3.org/TR/2001/REC-xml-c14n-20010315), with or without comments
+#   Exclusive XML Canonicalization 1.0, with or without comments, with an InclusiveNamespaces PrefixList
+# A subtree is written as the XPath node-set "the element, its descendants, and (inclusive form) the namespace and xml: attributes
+# it inherits from its ancestors". One element below it can be left out together with everything under it, which is what the
+# enveloped signature transform does with the Signature element.
+# Not covered: Canonical XML 1.1 (xml:id and base URI fixups), arbitrary XPath node-sets.
+$import: ./xml_dom;
+
+$struct: C14nOptions { bool exclusive; bool comments; $list[$list[uint8]] inclusive_prefixes; uint64 skip; }
+$fn: c14n_options() -> C14nOptions { $ret C14nOptions { exclusive: false, comments: false, inclusive_prefixes: [], skip: XML_NONE }; }
+$struct: _C14Out { $list[uint8] out; }
+$struct: _C14Rend { $list[$list[uint8]] prefix; $list[$list[uint8]] uri; }
+
+$fn: _c1_put(o: &mut $list[uint8], s: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+}
+$fn: _c1_text(o: &mut $list[uint8], t: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < t.len()) {
+        $var: uint8 c <- t[i];
+        $if (c == '&') { _c1_put(o, "&amp;"); }
+        $elif (c == '<') { _c1_put(o, "&lt;"); }
+        $elif (c == '>') { _c1_put(o, "&gt;"); }
+        $elif (c == 13) { _c1_put(o, "&#xD;"); }
+        $else { o.push(c); }
+        i <- i + 1;
+    }
+}
+$fn: _c1_attr_text(o: &mut $list[uint8], t: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < t.len()) {
+        $var: uint8 c <- t[i];
+        $if (c == '&') { _c1_put(o, "&amp;"); }
+        $elif (c == '<') { _c1_put(o, "&lt;"); }
+        $elif (c == '"') { _c1_put(o, "&quot;"); }
+        $elif (c == 9) { _c1_put(o, "&#x9;"); }
+        $elif (c == 10) { _c1_put(o, "&#xA;"); }
+        $elif (c == 13) { _c1_put(o, "&#xD;"); }
+        $else { o.push(c); }
+        i <- i + 1;
+    }
+}
+# bytewise comparison: -1, 0, 1
+$fn: _c1_cmp(a: &$list[uint8], b: &$list[uint8]) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < a.len() && i < b.len()) {
+        $if (a[i] < b[i]) { $ret 0 - 1; }
+        $if (a[i] > b[i]) { $ret 1; }
+        i <- i + 1;
+    }
+    $if (a.len() < b.len()) { $ret 0 - 1; }
+    $if (a.len() > b.len()) { $ret 1; }
+    $ret 0;
+}
+$fn: _c1_rend_get(r: &_C14Rend, prefix: &$list[uint8]) -> uint64 {
+    $var: uint64 i <- r.prefix.len();
+    $while (i > 0) {
+        i <- i - 1;
+        $if (xml_eq(&r.prefix[i], prefix)) { $ret i; }
+    }
+    $ret XML_NONE;
+}
+# the namespaces in scope at an element: prefix and uri lists, without the xml prefix
+$fn: _c1_inscope(doc: &XmlDoc, el: uint64, pre: &mut $list[$list[uint8]], uri: &mut $list[$list[uint8]]) -> void {
+    $var: uint64 n <- el;
+    $while (n != XML_NONE && doc.nodes[n].kind == XML_ELEMENT) {
+        $var: uint64 i <- 0;
+        $while (i < doc.nodes[n].nsdecls.len()) {
+            $var: bool have <- false;
+            $var: uint64 k <- 0;
+            $while (k < pre.len()) { $if (xml_eq(&pre[k], &doc.nodes[n].nsdecls[i].prefix)) { have <- true; } k <- k + 1; }
+            $if (!have) { pre.push(doc.nodes[n].nsdecls[i].prefix.clone()); uri.push(doc.nodes[n].nsdecls[i].uri.clone()); }
+            i <- i + 1;
+        }
+        n <- doc.nodes[n].parent;
+    }
+}
+$fn: _c1_in_list(l: &$list[$list[uint8]], p: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < l.len()) { $if (xml_eq(&l[i], p)) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: _c1_qname(o: &mut $list[uint8], pre: &$list[uint8], loc: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $if (pre.len() > 0) { $while (i < pre.len()) { o.push(pre[i]); i <- i + 1; } o.push(':'); }
+    i <- 0;
+    $while (i < loc.len()) { o.push(loc[i]); i <- i + 1; }
+}
+# writes one element (and its content); rend holds what the output ancestors declared
+$fn: _c1_element(doc: &XmlDoc, el: uint64, opt: &C14nOptions, apex: uint64, rend: &_C14Rend, o: &mut $list[uint8]) -> void {
+    $var: uint64 mark <- rend.prefix.len();
+    $var: $list[$list[uint8]] ip <- [];
+    $var: $list[$list[uint8]] iu <- [];
+    _c1_inscope(doc, el, &mut ip, &mut iu);
+    # candidate declarations (prefix, uri), sorted by prefix
+    $var: $list[$list[uint8]] cp <- [];
+    $var: $list[$list[uint8]] cu <- [];
+    $var: uint64 i <- 0;
+    $if (!opt.exclusive) {
+        # every namespace in scope; what an output ancestor already declared is left out when writing
+        i <- 0;
+        $while (i < ip.len()) { cp.push(ip[i].clone()); cu.push(iu[i].clone()); i <- i + 1; }
+    } $else {
+        # visibly utilized prefixes and the inclusive prefix list
+        $var: $list[$list[uint8]] used <- [];
+        used.push(doc.nodes[el].prefix.clone());
+        i <- 0;
+        $while (i < doc.nodes[el].attrs.len()) {
+            $if (doc.nodes[el].attrs[i].prefix.len() > 0) { used.push(doc.nodes[el].attrs[i].prefix.clone()); }
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < opt.inclusive_prefixes.len()) { used.push(opt.inclusive_prefixes[i].clone()); i <- i + 1; }
+        i <- 0;
+        $while (i < used.len()) {
+            $if (!xml_eq_str(&used[i], "xml") && !_c1_in_list(&cp, &used[i])) {
+                $var: uint64 k <- 0;
+                $var: bool found <- false;
+                $while (k < ip.len()) {
+                    $if (xml_eq(&ip[k], &used[i])) { cp.push(ip[k].clone()); cu.push(iu[k].clone()); found <- true; }
+                    k <- k + 1;
+                }
+                # the default namespace used by an element in no namespace, with nothing declared in scope
+                $if (!found && used[i].len() == 0) { cp.push(used[i].clone()); cu.push([]); }
+            }
+            i <- i + 1;
+        }
+    }
+    # sort by prefix
+    $var: uint64 a <- 1;
+    $while (a < cp.len()) {
+        $var: $list[uint8] xp <- cp[a].clone();
+        $var: $list[uint8] xu <- cu[a].clone();
+        $var: uint64 b <- a;
+        $while (b > 0 && _c1_cmp(&cp[b - 1], &xp) > 0) { cp[b] <- cp[b - 1].clone(); cu[b] <- cu[b - 1].clone(); b <- b - 1; }
+        cp[b] <- xp; cu[b] <- xu;
+        a <- a + 1;
+    }
+    o.push('<');
+    _c1_qname(o, &doc.nodes[el].prefix, &doc.nodes[el].local);
+    i <- 0;
+    $while (i < cp.len()) {
+        $var: uint64 at <- _c1_rend_get(rend, &cp[i]);
+        $var: bool emit <- false;
+        $if (at == XML_NONE) { emit <- cu[i].len() > 0; }
+        $else { emit <- !xml_eq(&rend.uri[at], &cu[i]); }
+        $if (emit) {
+            _c1_put(o, " xmlns");
+            $if (cp[i].len() > 0) { o.push(':'); $var: uint64 q <- 0; $while (q < cp[i].len()) { o.push(cp[i][q]); q <- q + 1; } }
+            _c1_put(o, "=\"");
+            _c1_attr_text(o, &cu[i]);
+            o.push('"');
+            rend.prefix.push(cp[i].clone()); rend.uri.push(cu[i].clone());
+        }
+        i <- i + 1;
+    }
+    # attributes: the element's own, plus the inherited xml: attributes of a subtree apex (inclusive form)
+    $var: $list[$list[uint8]] an <- [];
+    $var: $list[$list[uint8]] au <- [];
+    $var: $list[$list[uint8]] ap <- [];
+    $var: $list[$list[uint8]] av <- [];
+    i <- 0;
+    $while (i < doc.nodes[el].attrs.len()) {
+        an.push(doc.nodes[el].attrs[i].local.clone()); au.push(doc.nodes[el].attrs[i].uri.clone());
+        ap.push(doc.nodes[el].attrs[i].prefix.clone()); av.push(doc.nodes[el].attrs[i].value.clone());
+        i <- i + 1;
+    }
+    $if (!opt.exclusive && el == apex) {
+        $var: uint64 anc <- doc.nodes[el].parent;
+        $while (anc != XML_NONE && doc.nodes[anc].kind == XML_ELEMENT) {
+            $var: uint64 k <- 0;
+            $while (k < doc.nodes[anc].attrs.len()) {
+                $if (xml_eq_str(&doc.nodes[anc].attrs[k].prefix, "xml")) {
+                    $var: bool have <- false;
+                    $var: uint64 m <- 0;
+                    $while (m < an.len()) { $if (xml_eq(&an[m], &doc.nodes[anc].attrs[k].local) && xml_eq(&au[m], &doc.nodes[anc].attrs[k].uri)) { have <- true; } m <- m + 1; }
+                    $if (!have) {
+                        an.push(doc.nodes[anc].attrs[k].local.clone()); au.push(doc.nodes[anc].attrs[k].uri.clone());
+                        ap.push(doc.nodes[anc].attrs[k].prefix.clone()); av.push(doc.nodes[anc].attrs[k].value.clone());
+                    }
+                }
+                k <- k + 1;
+            }
+            anc <- doc.nodes[anc].parent;
+        }
+    }
+    a <- 1;
+    $while (a < an.len()) {
+        $var: uint64 b <- a;
+        $while (b > 0 && (_c1_cmp(&au[b - 1], &au[b]) > 0 || (_c1_cmp(&au[b - 1], &au[b]) == 0 && _c1_cmp(&an[b - 1], &an[b]) > 0))) {
+            $var: $list[uint8] t1 <- an[b].clone(); an[b] <- an[b - 1].clone(); an[b - 1] <- t1;
+            $var: $list[uint8] t2 <- au[b].clone(); au[b] <- au[b - 1].clone(); au[b - 1] <- t2;
+            $var: $list[uint8] t3 <- ap[b].clone(); ap[b] <- ap[b - 1].clone(); ap[b - 1] <- t3;
+            $var: $list[uint8] t4 <- av[b].clone(); av[b] <- av[b - 1].clone(); av[b - 1] <- t4;
+            b <- b - 1;
+        }
+        a <- a + 1;
+    }
+    i <- 0;
+    $while (i < an.len()) {
+        o.push(' ');
+        _c1_qname(o, &ap[i], &an[i]);
+        _c1_put(o, "=\"");
+        _c1_attr_text(o, &av[i]);
+        o.push('"');
+        i <- i + 1;
+    }
+    o.push('>');
+    i <- 0;
+    $while (i < doc.nodes[el].kids.len()) {
+        $var: uint64 k <- doc.nodes[el].kids[i];
+        $if (k != opt.skip) {
+            $var: uint64 kk <- doc.nodes[k].kind;
+            $if (kk == XML_ELEMENT) { _c1_element(doc, k, opt, apex, rend, o); }
+            $elif (kk == XML_TEXT) { _c1_text(o, &doc.nodes[k].text); }
+            $elif (kk == XML_COMMENT) { $if (opt.comments) { _c1_put(o, "<!--"); _c1_text_raw(o, &doc.nodes[k].text); _c1_put(o, "-->"); } }
+            $elif (kk == XML_PI) { _c1_pi(o, doc, k); }
+        }
+        i <- i + 1;
+    }
+    _c1_put(o, "</");
+    _c1_qname(o, &doc.nodes[el].prefix, &doc.nodes[el].local);
+    o.push('>');
+    $while (rend.prefix.len() > mark) { rend.prefix.pop(); rend.uri.pop(); }
+}
+$fn: _c1_text_raw(o: &mut $list[uint8], t: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < t.len()) { $if (t[i] == 13) { _c1_put(o, "&#xD;"); } $else { o.push(t[i]); } i <- i + 1; }
+}
+$fn: _c1_pi(o: &mut $list[uint8], doc: &XmlDoc, k: uint64) -> void {
+    _c1_put(o, "<?");
+    $var: uint64 i <- 0;
+    $while (i < doc.nodes[k].local.len()) { o.push(doc.nodes[k].local[i]); i <- i + 1; }
+    $if (doc.nodes[k].text.len() > 0) { o.push(' '); _c1_text_raw(o, &doc.nodes[k].text); }
+    _c1_put(o, "?>");
+}
+# the canonical form of the element apex and everything below it (apex = XML_NONE: the whole document)
+$fn: c14n_canonicalize(doc: &XmlDoc, apex: uint64, opt: &C14nOptions) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: _C14Rend rend <- _C14Rend { prefix: [], uri: [] };
+    $if (apex != XML_NONE) {
+        _c1_element(doc, apex, opt, apex, &mut rend, &mut o);
+        $ret o;
+    }
+    $var: uint64 r <- doc.root;
+    $var: bool after <- false;
+    $var: uint64 i <- 0;
+    $while (i < doc.nodes[0].kids.len()) {
+        $var: uint64 k <- doc.nodes[0].kids[i];
+        $if (k == r) {
+            _c1_element(doc, k, opt, k, &mut rend, &mut o);
+            after <- true;
+        } $elif (doc.nodes[k].kind == XML_COMMENT && opt.comments) {
+            $if (after) { o.push(10); }
+            _c1_put(&mut o, "<!--"); _c1_text_raw(&mut o, &doc.nodes[k].text); _c1_put(&mut o, "-->");
+            $if (!after) { o.push(10); }
+        } $elif (doc.nodes[k].kind == XML_PI) {
+            $if (after) { o.push(10); }
+            _c1_pi(&mut o, doc, k);
+            $if (!after) { o.push(10); }
+        }
+        i <- i + 1;
+    }
+    $ret o;
+}
+$export: $all;
