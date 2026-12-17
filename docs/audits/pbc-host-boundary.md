@@ -1,0 +1,35 @@
+# pbc as the only host boundary: design and state (2026-12-17)
+
+## Rule (owner)
+Nothing outside pbc names an operating system, a system call number, a driver or a loader. compl, mvc, the executor, the jit interpreter, the kernels, vlib and the tools ask for a **host operation** by a portable name; pbc lowers it for the target (operating system x processor) or refuses it by name. The executor runs code asynchronously; interrupts and signals are resolved by the kernels, which ask pbc for the low-level action. Hard-coding grows in pbc only, and so does the attack surface; the rest has none.
+
+## State today
+- pbc already translates the Linux x86-64 system call numbers a program writes (`$sys_call(n, ...)`) per target (`compile/machine/os/*.vtra`: windows, windows_arm64, macos, freebsd, netbsd, openbsd, bsd_arm64, android_pie). The numbers are therefore the interface today, and the translation tables are incomplete.
+- Outside pbc there are about 1170 `$sys_call(` uses in about 170 files (vlib 654 in 90 files, tools 363 in 64, vvm 128 in 8, compl 9, mvc 3; counted with grep on 2026-12-17). Each is a place that breaks the rule.
+- The thread library (`vlib/_base/concurrency/execution/threads.vtra`) uses an assembly `clone` and `futex` (number 202): it cannot be translated number by number, which is why every `$par_for` program fails to build for aarch64/riscv64 Linux, macOS, the BSDs and aarch64 Windows (see `gpu-par-for-handoff.md`, section 9).
+
+## The surface to build
+A new VIR operation class **host** (one class byte value, free in the 64-bit VBF/DCVBF class space; the operation number is the second byte), each with a fixed signature, an error vocabulary and a per-target lowering in pbc:
+
+| Group | Operations | Lowering examples |
+|---|---|---|
+| memory | map, unmap, protect, map_shared (create/open/size/map), page_size | mmap / VirtualAlloc, CreateFileMapping / mach_vm / shm |
+| files | open, read, write, seek, close, stat, rename, remove, mkdir, list | open... / CreateFileW... |
+| time | clock_ns, sleep_ns, wall_time | clock_gettime / QueryPerformanceCounter |
+| threads | thread_spawn(entry, arg, stack), thread_join(handle, timeout), thread_id, yield, cpu_count, set_affinity, set_priority, set_name | clone+futex / pthread (libSystem) / CreateThread |
+| waiting | word_wait(addr, expected, timeout), word_wake(addr, n) | futex / ulock_wait / WaitOnAddress / umtx / __thrsleep |
+| processes | spawn(path, args, env, inherited handles), wait, kill, self_path, env_get, exit | fork+exec / posix_spawn / CreateProcess |
+| loader | library_open, library_symbol, library_close (name list per target: libcuda.so.1, nvcuda.dll ...) | dlopen / LoadLibrary |
+| signals and interrupts | handler_set, handler_clear, deliver | sigaction / SetUnhandledExceptionFilter / mach exceptions |
+| random, console | random_bytes, write_console | getrandom / BCryptGenRandom |
+
+Rules for the surface: a target without an operation answers a diagnostic that names the target and the operation (never a silent wrong lowering); the lowering is the only code that knows numbers, structures and library names; the container carries operations by name and signature, so a VBF can be moved between hosts and re-lowered (this is how the sealed re-materialization works already).
+
+## Migration plan
+1. (done) Make the existing translations safe: pbc crashed on x86_64-windows and x86_64-openbsd for every program (state slots of those back ends were inside the table of trap-stub addresses, trap kinds 7-9 overwrote them; FreeBSD's slot too). Slots moved to 160-184 of a 256-byte table in all back ends. Test: `tests/vdk/tools/pbc/host_targets.sh`.
+2. Add the host class and the operations of `memory`, `files`, `time`, `waiting`, `threads`, `loader` to the reader, VIR, and the Linux x86-64 / aarch64 / riscv64 lowerings first (the numbers exist), then macOS, BSDs, Windows.
+3. Give vlib one portable layer on top (`vlib/_base/os/host`), rewrite threads.vtra, the sync primitives, hw/gpu and par on it, then move the 654 calls of vlib file by file; compl/mvc/vvm/tools after.
+4. A guard test: `grep` of `$sys_call(` / `$sys_` outside `vetra/vdk/tools/vetrac/pbc` must find nothing (allow-list shrinking to empty); run in the suites.
+5. Kernels: interrupts and signals reach the kernels as host events; the kernels answer with host operations; the executor and the jit never lower anything themselves.
+
+Open decisions for the owner: (a) the operation set above, (b) whether the portable names are language builtins (`$host_*`) or library functions that the reader recognises, (c) the order of targets after Linux.

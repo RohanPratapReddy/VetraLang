@@ -75,7 +75,6 @@ The GPU runtime uses no operating-system calls of its own (only the portable `$s
 | riscv64-linux | ok | same |
 | aarch64-macos | ok | pbc: no routine for the Linux system call number 202 (futex) |
 | x86_64-freebsd, x86_64-netbsd | ok | refused: system call with no translation |
-| x86_64-windows | **pbc segfaults even on the plain program** | segfault |
-| x86_64-openbsd | **pbc segfaults even on the plain program** | segfault |
+| x86_64-windows, x86_64-openbsd | pbc segfaulted on every program; **fixed** (state slots overlapped trap stubs; see `pbc-host-boundary.md`) | now as the other targets: the thread library has no translation |
 
-So the single point that has to change is pbc (and the thread library's use of raw system calls): translate the thread/futex/clone family per target (or give the thread library portable operations that pbc lowers per OS), and fix the Windows and OpenBSD crash. Reproduce with `.temp/laptop/procedures/07_portability.sh`.
+So the single point that has to change is pbc (and the thread library's use of raw system calls): translate the thread/futex/clone family per target (or give the thread library portable operations that pbc lowers per OS), (the Windows and OpenBSD crash is fixed). The full plan is `docs/audits/pbc-host-boundary.md`. Reproduce with `.temp/laptop/procedures/07_portability.sh`.
