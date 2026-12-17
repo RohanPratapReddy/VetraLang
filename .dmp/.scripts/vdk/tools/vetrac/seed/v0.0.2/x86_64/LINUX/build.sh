@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')"
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd | sed 's|^\(.*\)/\.dmp/\.scripts/vdk/|\1/vetra/vdk/|')"
 V0_DIR="$DIR/../../../v_0_0_0/x86_64/LINUX"
 V1_DIR="$DIR/../../../v_0_0_1/x86_64/LINUX"
 cd "$DIR"

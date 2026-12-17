@@ -1,7 +1,7 @@
 #!/bin/sh
 # Joins shared x86_64/LINUX v0.0.1 parts with OPENBSD OS/ELF overrides into vetrac1.vtra.
 set -eu
-D=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')
+D=$(cd "$(dirname "$0")" && pwd | sed 's|^\(.*\)/\.dmp/\.scripts/vdk/|\1/vetra/vdk/|')
 L=$D/../LINUX
 OUT=${1:-$D/vetrac1.vtra}
 : > "$OUT.new"

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Joins shared x86_64/LINUX/vetrac2.vtra front end with WINDOWS OS/PE32+ backend overrides into vetrac2.vtra.
 set -eu
-D=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')
+D=$(cd "$(dirname "$0")" && pwd | sed 's|^\(.*\)/\.dmp/\.scripts/vdk/|\1/vetra/vdk/|')
 X=$D/../LINUX/vetrac2.vtra
 OUT=${1:-$D/vetrac2.vtra}
 {

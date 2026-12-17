@@ -8,12 +8,12 @@ case $(uname -m) in
     aarch64 | arm64 | evbarm) ;;
     *) echo "Refusing to run FreeBSD AArch64 seed bootstrap on $(uname -s)/$(uname -m)" >&2; exit 1 ;;
 esac
-DIR="$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')"
+DIR="$(cd "$(dirname "$0")" && pwd | sed 's|^\(.*\)/\.dmp/\.scripts/vdk/|\1/vetra/vdk/|')"
 ONE="$DIR/../../x86_64/LINUX"
 T="${TMPDIR:-/tmp}"
 mkdir -p "$T"
 cd "$DIR"
-sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|/vetra/vdk/|/.dmp/.scripts/vdk/|')\" "$DIR/stage1.vtra"
+sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')\" "$DIR/stage1.vtra"
 cleanup() { rm -f seed.o seed stage1 stage2 stage3 smoke0 smoke3 bc_b bc_r bc_x.bc bad.vtra bad; }
 trap cleanup EXIT
 cc -c seed.s -o seed.o 2>/dev/null || as seed.s -o seed.o

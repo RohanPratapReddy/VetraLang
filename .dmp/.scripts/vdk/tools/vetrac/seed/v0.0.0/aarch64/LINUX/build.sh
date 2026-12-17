@@ -5,7 +5,7 @@
 # so every invocation here names that target. The direct output form of the first stage is x86-64 only and is not part of this chain.
 set -eu
 
-DIR=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')
+DIR=$(cd "$(dirname "$0")" && pwd | sed 's|^\(.*\)/\.dmp/\.scripts/vdk/|\1/vetra/vdk/|')
 ONE=$DIR/../../x86_64/LINUX
 T=${TMPDIR:-/root/.tmp}
 W=$T/vetra_seed_aarch64_$$
@@ -18,7 +18,7 @@ esac
 mkdir -p "$W"
 trap 'rm -rf "$W"' EXIT
 
-sh \"$(printf '%s' \"$ONE/assemble.sh\" | sed 's|/vetra/vdk/|/.dmp/.scripts/vdk/|')\" "$W/stage1.vtra"
+sh \"$(printf '%s' \"$ONE/assemble.sh\" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')\" "$W/stage1.vtra"
 
 # 1. the assembler seed (GNU as and ld, no C library)
 as -I "$DIR" "$DIR/seed.s" -o "$W/seed.o"

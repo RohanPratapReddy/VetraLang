@@ -3,7 +3,7 @@
 # Run: this chain reached its fixpoint on a native ARM64 Linux runner of GitHub (2026-12-05, run 47546891525); nothing beyond that is tested.
 set -eu
 
-DIR=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')
+DIR=$(cd "$(dirname "$0")" && pwd | sed 's|^\(.*\)/\.dmp/\.scripts/vdk/|\1/vetra/vdk/|')
 ONE=$DIR/../../../v_0_0_0/x86_64/LINUX
 ZERO=$DIR/../../../v_0_0_0/aarch64/LINUX
 V1=$DIR/../../../v_0_0_1/aarch64/LINUX
@@ -20,17 +20,17 @@ mkdir -p "$W"
 trap 'rm -rf "$W"' EXIT
 
 # 1. v0.0.0 and v0.0.1
-sh \"$(printf '%s' \"$ONE/assemble.sh\" | sed 's|/vetra/vdk/|/.dmp/.scripts/vdk/|')\" "$W/stage1.vtra"
+sh \"$(printf '%s' \"$ONE/assemble.sh\" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')\" "$W/stage1.vtra"
 as -I "$ZERO" "$ZERO/seed.s" -o "$W/seed.o"
 ld "$W/seed.o" -o "$W/seed"
 "$W/seed" "$W/stage1.vtra" -o "$W/stage1"
 "$W/stage1" "$W/stage1.vtra" --target=aarch64 -o "$W/stage2"
 "$W/stage2" "$W/stage1.vtra" --target=aarch64 -o "$W/stage3"
-sh \"$(printf '%s' \"$V1/assemble.sh\" | sed 's|/vetra/vdk/|/.dmp/.scripts/vdk/|')\" "$W/vetrac1.vtra"
+sh \"$(printf '%s' \"$V1/assemble.sh\" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')\" "$W/vetrac1.vtra"
 "$W/stage3" "$W/vetrac1.vtra" --target=aarch64 -o "$W/v1"
 
 # 2. v0.0.2 built by v0.0.1, then by itself twice
-sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|/vetra/vdk/|/.dmp/.scripts/vdk/|')\" "$W/vetrac2.vtra"
+sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')\" "$W/vetrac2.vtra"
 "$W/v1" "$W/vetrac2.vtra" -o "$W/s1"
 "$W/s1" "$W/vetrac2.vtra" -o "$W/s2"
 "$W/s2" "$W/vetrac2.vtra" -o "$W/s3"

@@ -3,7 +3,7 @@
 # aarch64 or riscv64 (each with its compiled tier); a third argument "interp" builds any target without the compiled tier. The toolchain is built the same way
 # the stage tests do (assembler seed -> first stage -> compiler), temp files stay under $TMPDIR (default /root/.tmp).
 set -eu
-HERE=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')
+HERE=$(cd "$(dirname "$0")" && pwd | sed 's|^\(.*\)/\.dmp/\.scripts/vdk/|\1/vetra/vdk/|')
 SEED=$HERE/../../tools/vetrac/seed/v_0_0_0/x86_64/LINUX
 OUT=${1:-$HERE/vvm}
 TARGET=${2:-x86_64}
@@ -27,6 +27,6 @@ sed -n '/^# begin loop$/,/^# end loop$/p' "$LOOP" | grep -v '\[tier\]' | grep -v
 sed -n '/^# begin loop$/,/^# end loop$/p' "$LOOP" | grep -v '\[tier\]' | sed 's/vm_run(/vm_run_hook(/' >> "$W/vvm.vtra"
 sed -n '/^# begin loop$/,/^# end loop$/p' "$LOOP" | grep -v '\[count\]' | grep -v '\[tier\]' | grep -v '\[hook\]' | grep -v '\[ctx\]' | sed 's/vm_run(/vm_run_fast(/' >> "$W/vvm.vtra"
 sed -n '/^# begin loop$/,/^# end loop$/p' "$LOOP" | grep -v '\[count\]' | grep -v '\[hook\]' | sed 's/vm_run(/vm_run_tier(/' >> "$W/vvm.vtra"
-sh \"$(printf '%s' \"$SEED/assemble.sh\" | sed 's|/vetra/vdk/|/.dmp/.scripts/vdk/|')\" "$W/stage1.vtra"
+sh \"$(printf '%s' \"$SEED/assemble.sh\" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')\" "$W/stage1.vtra"
 ( cd "$W" && as --64 "$SEED/seed.s" -o seed.o && ld seed.o -o seed && ./seed stage1.vtra -o stage1 && ./stage1 stage1.vtra -o stage2 && ./stage2 vvm.vtra $TFLAG -o "$OUT" )
 echo "built $OUT"

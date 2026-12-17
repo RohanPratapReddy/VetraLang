@@ -1,6 +1,6 @@
 #!/bin/sh
 # check_table.sh : cross-check units.table against the closed literal suffix table (platform/vdk/frontend/lexer/suffix.table, written independently): the same unit spellings, the same dimension per family, the same scale (relative 1e-12, doubles).
-HERE=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')
+HERE=$(cd "$(dirname "$0")" && pwd | sed 's|^\(.*\)/\.dmp/\.scripts/vdk/|\1/vetra/vdk/|')
 SUF=$HERE/../../../../platform/vdk/frontend/lexer/suffix.table
 LC_ALL=C awk -F'|' -v PI=3.141592653589793 -v LN2=0.6931471805599453 -v LN10=2.302585092994046 '
 FNR==NR { if($1 ~ /^#/) next; if($2=="unit"){ S[$1]=$5; FAM[$1]=$4; } else if($2=="byte"){ BY[$1]=1 } ; next }

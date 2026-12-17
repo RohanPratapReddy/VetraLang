@@ -8,12 +8,12 @@ case "$(uname -s)" in
         exit 1
         ;;
 esac
-DIR="$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')"
+DIR="$(cd "$(dirname "$0")" && pwd | sed 's|^\(.*\)/\.dmp/\.scripts/vdk/|\1/vetra/vdk/|')"
 V0_DIR="$DIR/../../../v_0_0_0/x86_64/WINDOWS"
 T="${TMPDIR:-/tmp}"
 mkdir -p "$T"
 cd "$DIR"
-sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|/vetra/vdk/|/.dmp/.scripts/vdk/|')\" "$T/vetrac1_windows.vtra"
+sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|^\(.*\)/vetra/vdk/|\1/.dmp/.scripts/vdk/|')\" "$T/vetrac1_windows.vtra"
 cleanup() { rm -f seed0.obj seed0.exe seed_v000.exe vetrac_v001_s1.exe vetrac_v001_s2.exe vetrac_v001_s3.exe smoke1.vbf smoke1_direct.exe smoke1_from_vbf.exe "$T/vetrac1_windows.vtra"; }
 trap cleanup EXIT
 if [ ! -f "$V0_DIR/seed.s" ] || [ ! -f "$V0_DIR/stage1.vtra" ]; then

@@ -2,7 +2,7 @@
 # gen_table.sh : expand units_spec.table into units.table and the generated lookup modules (lookup.vtra, named.vtra). Fails on a duplicate spelling, a bad row or a dimension byte out of range.
 # units.table row: spelling|dimension|fnum|fden|fexp10|fexp2|pi,ln2,ln10|kind|lit  (the dimension is the eight comma separated integer exponents; prefixes already applied).
 # lookup.vtra: un_find(s, a, n, o): 1 when the n bytes at a are a known spelling, then o[0] dimension pack (byte i = exponent i + 16, i = L M T I Th N J D), o[1] fnum, o[2] fden, o[3] fexp10, o[4] fexp2, o[5] pi tag, o[6] ln2 tag, o[7] ln10 tag, o[8] kind (0 lin 1 cel 2 fah), o[9] lit.
-HERE=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')
+HERE=$(cd "$(dirname "$0")" && pwd | sed 's|^\(.*\)/\.dmp/\.scripts/vdk/|\1/vetra/vdk/|')
 SPEC=$HERE/units_spec.table
 LC_ALL=C awk -F'|' -v TAB="$HERE/units.table" -v OUT="$HERE/lookup.vtra" -v NAM="$HERE/named.vtra" '
 function pack(d,   n,a,i,h,v){ n=split(d,a,","); if(n!=8){print "bad dimension " d > "/dev/stderr"; bad=1; return "0x0"} h="0x"; for(i=8;i>=1;i--){ v=a[i]+16; if(v<0||v>31){print "dimension byte out of range " d > "/dev/stderr"; bad=1} h=h sprintf("%02x",v) } return h }

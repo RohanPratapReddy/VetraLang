@@ -3,7 +3,7 @@
 # The unit is that of pbc (its own main renamed) followed by vvm/exec/native/main.vtra and a digest of the unit, part of the cache key.
 set -eu
 SCRIPTS=$(cd "$(dirname "$0")" && pwd)
-HERE=$(printf '%s\n' "$SCRIPTS" | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')
+HERE=$(printf '%s\n' "$SCRIPTS" | sed 's|^\(.*\)/\.dmp/\.scripts/vdk/|\1/vetra/vdk/|')
 TOOLS=$HERE/../../tools/vetrac
 OUT=${1:?usage: build_exec.sh <output> <compl> <pbc_core>}
 CC=${2:?compl}

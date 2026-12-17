@@ -1,7 +1,7 @@
 #!/bin/sh
 # Joins shared x86_64/LINUX v0.0.2 front end + aarch64/LINUX A64 backend with NETBSD AArch64 OS/ELF overrides into vetrac2.vtra.
 set -eu
-D=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')
+D=$(cd "$(dirname "$0")" && pwd | sed 's|^\(.*\)/\.dmp/\.scripts/vdk/|\1/vetra/vdk/|')
 X=$D/../../x86_64/LINUX/vetrac2.vtra
 AL1=$D/../../../v_0_0_1/aarch64/LINUX
 AL2=$D/../LINUX

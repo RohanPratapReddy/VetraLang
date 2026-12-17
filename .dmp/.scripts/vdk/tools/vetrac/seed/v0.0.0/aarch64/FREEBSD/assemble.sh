@@ -1,7 +1,7 @@
 #!/bin/sh
 # Joins shared x86_64/LINUX parts with FREEBSD AArch64 elf/emitter_arm overrides into stage1.vtra.
 set -eu
-D=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')
+D=$(cd "$(dirname "$0")" && pwd | sed 's|^\(.*\)/\.dmp/\.scripts/vdk/|\1/vetra/vdk/|')
 L=$D/../../x86_64/LINUX
 OUT=${1:-$D/stage1.vtra}
 : > "$OUT.new"
