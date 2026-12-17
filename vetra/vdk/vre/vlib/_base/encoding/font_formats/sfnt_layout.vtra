@@ -1,0 +1,603 @@
+$lang: 6;
+# sfnt_layout.vtra : OpenType layout: the script, language, feature and lookup lists of GSUB and GPOS, coverage tables and class
+# definitions, glyph classes (GDEF) and lookup flags, and a small horizontal shaper on top.
+#   GSUB   single (1), multiple (2), alternate (3), ligature (4) substitutions, extension lookups (7)
+#   GPOS   single (1) and pair (2) adjustment, extension lookups (9)
+#   kern   the legacy kerning table, format 0 (used when GPOS has no kern feature, as HarfBuzz does)
+# Not covered: contextual and chaining lookups (GSUB 5, 6, 8; GPOS 7, 8), mark and cursive attachment (GPOS 3, 4, 5, 6), device and
+# variation adjustments, feature variations and variable fonts, right to left and vertical text, Unicode normalisation and
+# complex script shaping. A lookup of a type that is not covered is skipped, and sf_lookup_supported says so beforehand.
+# Mark glyphs (GDEF class 3) end with a zero advance, as in HarfBuzz.
+# Only left to right text with the features the caller asks for is shaped: the caller names the features, nothing is switched on
+# by itself. Glyph classes come from GDEF; a font without them has all glyphs as base glyphs.
+$import: ./sfnt_core;
+$import: ./sfnt_tables;
+$import: ./sfnt_cmap;
+$import: ./sfnt_glyf;
+
+$struct: SfLayout {
+    bool has_gsub; uint64 gsub;
+    bool has_gpos; uint64 gpos;
+    uint64 gdef;            # absolute offset of GDEF, 0 when absent
+    bool has_kern; uint64 kern; uint64 kern_len;
+}
+$fn: sf_layout(d: &$list[uint8], f: &SfFont) -> SfLayout {
+    $var: SfSpan gs <- sf_span(f, "GSUB");
+    $var: SfSpan gp <- sf_span(f, "GPOS");
+    $var: SfSpan gd <- sf_span(f, "GDEF");
+    $var: SfSpan kn <- sf_span(f, "kern");
+    $ret SfLayout { has_gsub: gs.found && gs.length >= 10, gsub: gs.offset, has_gpos: gp.found && gp.length >= 10, gpos: gp.offset,
+        gdef: gd.offset, has_kern: kn.found && kn.length >= 4, kern: kn.offset, kern_len: kn.length };
+}
+
+# ---------------------------------------------------------------- coverage and classes
+# the coverage index of a glyph, or (0 - 1)
+$fn: _ly_cov(d: &$list[uint8], off: uint64, gid: uint64) -> int64 {
+    $var: uint64 fmt <- sf_u16(d, off);
+    $var: uint64 n <- sf_u16(d, off + 2);
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- n;
+    $if (fmt == 1) {
+        $while (lo < hi) {
+            $var: uint64 mid <- (lo + hi) // 2;
+            $var: uint64 g <- sf_u16(d, off + 4 + 2 * mid);
+            $if (g == gid) { $ret mid as int64; }
+            $if (g < gid) { lo <- mid + 1; } $else { hi <- mid; }
+        }
+        $ret 0 - 1;
+    }
+    $if (fmt == 2) {
+        $while (lo < hi) {
+            $var: uint64 mid <- (lo + hi) // 2;
+            $var: uint64 r <- off + 4 + 6 * mid;
+            $if (gid < sf_u16(d, r)) { hi <- mid; }
+            $elif (gid > sf_u16(d, r + 2)) { lo <- mid + 1; }
+            $else { $ret (sf_u16(d, r + 4) + gid - sf_u16(d, r)) as int64; }
+        }
+    }
+    $ret 0 - 1;
+}
+$fn: _ly_class(d: &$list[uint8], off: uint64, gid: uint64) -> uint64 {
+    $if (off == 0) { $ret 0; }
+    $var: uint64 fmt <- sf_u16(d, off);
+    $if (fmt == 1) {
+        $var: uint64 start <- sf_u16(d, off + 2);
+        $var: uint64 n <- sf_u16(d, off + 4);
+        $if (gid >= start && gid - start < n) { $ret sf_u16(d, off + 6 + 2 * (gid - start)); }
+        $ret 0;
+    }
+    $if (fmt == 2) {
+        $var: uint64 n <- sf_u16(d, off + 2);
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- n;
+        $while (lo < hi) {
+            $var: uint64 mid <- (lo + hi) // 2;
+            $var: uint64 r <- off + 4 + 6 * mid;
+            $if (gid < sf_u16(d, r)) { hi <- mid; }
+            $elif (gid > sf_u16(d, r + 2)) { lo <- mid + 1; }
+            $else { $ret sf_u16(d, r + 4); }
+        }
+    }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- scripts, features, lookups
+$fn: _ly_table(ly: &SfLayout, pos: bool) -> uint64 { $if (pos) { $ret ly.gpos; } $ret ly.gsub; }
+$fn: _ly_present(ly: &SfLayout, pos: bool) -> bool { $if (pos) { $ret ly.has_gpos; } $ret ly.has_gsub; }
+# the offset of the LangSys of a script and language (absolute), 0 when there is none; script falls back to DFLT, dflt and latn,
+# language to the default LangSys
+$fn: _ly_langsys(d: &$list[uint8], ly: &SfLayout, pos: bool, script: uint64, lang: uint64) -> uint64 {
+    $if (!_ly_present(ly, pos)) { $ret 0; }
+    $var: uint64 t <- _ly_table(ly, pos);
+    $var: uint64 sl <- t + sf_u16(d, t + 4);
+    $var: uint64 n <- sf_u16(d, sl);
+    $var: $list[uint64] want <- [script, sf_tag("DFLT"), sf_tag("dflt"), sf_tag("latn")];
+    $var: uint64 w <- 0;
+    $while (w < want.len()) {
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $if (sf_u32(d, sl + 2 + 6 * i) == want[w]) {
+                $var: uint64 so <- sl + sf_u16(d, sl + 2 + 6 * i + 4);
+                $var: uint64 ln <- sf_u16(d, so + 2);
+                $var: uint64 k <- 0;
+                $if (lang != 0) {
+                    $while (k < ln) {
+                        $if (sf_u32(d, so + 4 + 6 * k) == lang) { $ret so + sf_u16(d, so + 4 + 6 * k + 4); }
+                        k <- k + 1;
+                    }
+                }
+                $var: uint64 def <- sf_u16(d, so);
+                $if (def != 0) { $ret so + def; }
+                $ret 0;
+            }
+            i <- i + 1;
+        }
+        w <- w + 1;
+    }
+    $ret 0;
+}
+# the lookup indices of the features (4 character tags as numbers) of a script and language, ascending without repeats; the required
+# feature of the language system is always included
+$fn: sf_lookups(d: &$list[uint8], ly: &SfLayout, pos: bool, script: uint64, lang: uint64, features: &$list[uint64]) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: uint64 ls <- _ly_langsys(d, ly, pos, script, lang);
+    $if (ls == 0) { $ret out; }
+    $var: uint64 t <- _ly_table(ly, pos);
+    $var: uint64 fl <- t + sf_u16(d, t + 6);
+    $var: uint64 nf <- sf_u16(d, fl);
+    $var: uint64 req <- sf_u16(d, ls + 2);
+    $var: uint64 cnt <- sf_u16(d, ls + 4);
+    $var: uint64 k <- 0;
+    $while (k <= cnt) {
+        $var: uint64 fi <- 65535;
+        $if (k == cnt) { fi <- req; } $else { fi <- sf_u16(d, ls + 6 + 2 * k); }
+        $if (fi < nf && (k == cnt && req != 65535 || k < cnt)) {
+            $var: uint64 tag <- sf_u32(d, fl + 2 + 6 * fi);
+            $var: bool use <- k == cnt;
+            $var: uint64 q <- 0;
+            $while (q < features.len()) { $if (features[q] == tag) { use <- true; } q <- q + 1; }
+            $if (use) {
+                $var: uint64 fo <- fl + sf_u16(d, fl + 2 + 6 * fi + 4);
+                $var: uint64 nl <- sf_u16(d, fo + 2);
+                $var: uint64 j <- 0;
+                $while (j < nl) {
+                    $var: uint64 li <- sf_u16(d, fo + 4 + 2 * j);
+                    $var: bool seen <- false;
+                    $var: uint64 s <- 0;
+                    $while (s < out.len()) { $if (out[s] == li) { seen <- true; } s <- s + 1; }
+                    $if (!seen) { out.push(li); }
+                    j <- j + 1;
+                }
+            }
+        }
+        k <- k + 1;
+    }
+    # ascending order
+    $var: uint64 a <- 1;
+    $while (a < out.len()) {
+        $var: uint64 v <- out[a];
+        $var: uint64 b <- a;
+        $while (b > 0 && out[b - 1] > v) { out[b] <- out[b - 1]; b <- b - 1; }
+        out[b] <- v;
+        a <- a + 1;
+    }
+    $ret out;
+}
+# every feature tag of the table, in order of the feature list (with repeats)
+$fn: sf_feature_tags(d: &$list[uint8], ly: &SfLayout, pos: bool) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $if (!_ly_present(ly, pos)) { $ret out; }
+    $var: uint64 t <- _ly_table(ly, pos);
+    $var: uint64 fl <- t + sf_u16(d, t + 6);
+    $var: uint64 n <- sf_u16(d, fl);
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(sf_u32(d, fl + 2 + 6 * i)); i <- i + 1; }
+    $ret out;
+}
+$fn: sf_lookup_count(d: &$list[uint8], ly: &SfLayout, pos: bool) -> uint64 {
+    $if (!_ly_present(ly, pos)) { $ret 0; }
+    $var: uint64 t <- _ly_table(ly, pos);
+    $ret sf_u16(d, t + sf_u16(d, t + 8));
+}
+$fn: _ly_lookup_off(d: &$list[uint8], ly: &SfLayout, pos: bool, idx: uint64) -> uint64 {
+    $var: uint64 t <- _ly_table(ly, pos);
+    $var: uint64 ll <- t + sf_u16(d, t + 8);
+    $if (idx >= sf_u16(d, ll)) { $ret 0; }
+    $ret ll + sf_u16(d, ll + 2 + 2 * idx);
+}
+# the lookup type, looking through extension lookups
+$fn: sf_lookup_type(d: &$list[uint8], ly: &SfLayout, pos: bool, idx: uint64) -> uint64 {
+    $var: uint64 lo <- _ly_lookup_off(d, ly, pos, idx);
+    $if (lo == 0) { $ret 0; }
+    $var: uint64 t <- sf_u16(d, lo);
+    $var: uint64 ext <- 7;
+    $if (pos) { ext <- 9; }
+    $if (t == ext && sf_u16(d, lo + 4) > 0) {
+        $var: uint64 st <- lo + sf_u16(d, lo + 6);
+        $ret sf_u16(d, st + 2);
+    }
+    $ret t;
+}
+$fn: sf_lookup_supported(d: &$list[uint8], ly: &SfLayout, pos: bool, idx: uint64) -> bool {
+    $var: uint64 t <- sf_lookup_type(d, ly, pos, idx);
+    $if (pos) { $ret t == 1 || t == 2; }
+    $ret t >= 1 && t <= 4;
+}
+
+# ---------------------------------------------------------------- the glyph buffer
+$struct: SfBuf {
+    $list[uint64] gid;
+    $list[uint64] cluster;
+    $list[int64] xadv;
+    $list[int64] yadv;
+    $list[int64] xoff;
+    $list[int64] yoff;
+}
+$fn: sf_buf_new() -> SfBuf { $ret SfBuf { gid: [], cluster: [], xadv: [], yadv: [], xoff: [], yoff: [] }; }
+# replace the glyphs from..to (exclusive) of the buffer by new glyphs sharing one cluster
+$fn: _ly_splice(b: &mut SfBuf, from: uint64, to: uint64, glyphs: &$list[uint64], cluster: uint64) -> void {
+    $var: $list[uint64] g <- [];
+    $var: $list[uint64] c <- [];
+    $var: uint64 i <- 0;
+    $while (i < from) { g.push(b.gid[i]); c.push(b.cluster[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < glyphs.len()) { g.push(glyphs[i]); c.push(cluster); i <- i + 1; }
+    i <- to;
+    $while (i < b.gid.len()) { g.push(b.gid[i]); c.push(b.cluster[i]); i <- i + 1; }
+    $if (glyphs.len() == 0 && from < to) {
+        # glyphs deleted (HarfBuzz delete_glyph): a cluster that lives on in the next glyph is left alone, else it is merged
+        # backward into the glyph before (with the glyphs sharing its cluster), and when there is none forward
+        $var: uint64 cl <- b.cluster[from];
+        $if (!(to < b.cluster.len() && b.cluster[to] == cl)) {
+            $if (from > 0) {
+                $if (cl < c[from - 1]) {
+                    $var: uint64 old <- c[from - 1];
+                    $var: uint64 k <- from;
+                    $while (k > 0 && c[k - 1] == old) { c[k - 1] <- cl; k <- k - 1; }
+                }
+            } $elif (from < c.len()) {
+                $if (cl < c[from]) { c[from] <- cl; }
+            }
+        }
+    }
+    b.gid <- g;
+    b.cluster <- c;
+}
+
+# ---------------------------------------------------------------- lookup flags
+$const: uint64 LF_IGNORE_BASE <- 2;
+$const: uint64 LF_IGNORE_LIG <- 4;
+$const: uint64 LF_IGNORE_MARK <- 8;
+$const: uint64 LF_MARK_SET <- 16;
+# the GDEF class of a glyph: 0 unclassified, 1 base, 2 ligature, 3 mark, 4 component
+$fn: sf_glyph_class(d: &$list[uint8], ly: &SfLayout, gid: uint64) -> uint64 {
+    $if (ly.gdef == 0) { $ret 0; }
+    $var: uint64 cd <- sf_u16(d, ly.gdef + 4);
+    $if (cd == 0) { $ret 0; }
+    $ret _ly_class(d, ly.gdef + cd, gid);
+}
+# is the glyph skipped by a lookup with these flags (and mark filtering set, when used)?
+$fn: _ly_skip(d: &$list[uint8], ly: &SfLayout, flags: uint64, mark_set: uint64, gid: uint64) -> bool {
+    $if (ly.gdef == 0 || (flags & 65535) == 0) { $ret false; }
+    $var: uint64 cd <- sf_u16(d, ly.gdef + 4);
+    $var: uint64 cls <- 0;
+    $if (cd != 0) { cls <- _ly_class(d, ly.gdef + cd, gid); }
+    $if (cls == 1 && (flags & LF_IGNORE_BASE) != 0) { $ret true; }
+    $if (cls == 2 && (flags & LF_IGNORE_LIG) != 0) { $ret true; }
+    $if (cls == 3) {
+        $if ((flags & LF_IGNORE_MARK) != 0) { $ret true; }
+        $if ((flags & LF_MARK_SET) != 0) {
+            $var: uint64 ms <- 0;
+            $if (sf_u16(d, ly.gdef + 2) >= 2 || sf_u16(d, ly.gdef) > 1) { ms <- sf_u16(d, ly.gdef + 10); }
+            $if (ms == 0) { $ret true; }
+            $var: uint64 base <- ly.gdef + ms;
+            $if (mark_set >= sf_u16(d, base + 2)) { $ret true; }
+            $var: uint64 co <- base + sf_u32(d, base + 4 + 4 * mark_set);
+            $ret _ly_cov(d, co, gid) < 0;
+        }
+        $var: uint64 at <- (flags >&s 8) & 255;
+        $if (at != 0) {
+            $var: uint64 ma <- sf_u16(d, ly.gdef + 8);
+            $if (ma == 0) { $ret false; }
+            $ret _ly_class(d, ly.gdef + ma, gid) != at;
+        }
+    }
+    $ret false;
+}
+# the next glyph at or after position i that the lookup does not skip, or the buffer length when none is left
+$fn: _ly_next(d: &$list[uint8], ly: &SfLayout, b: &SfBuf, i: uint64, flags: uint64, mark_set: uint64) -> uint64 {
+    $var: uint64 k <- i;
+    $while (k < b.gid.len() && _ly_skip(d, ly, flags, mark_set, b.gid[k])) { k <- k + 1; }
+    $ret k;
+}
+
+# ---------------------------------------------------------------- GSUB
+# tries one GSUB subtable at position i; 0 when it did not apply, else 1 plus the number of positions to move on
+$fn: _ly_gsub_sub(d: &$list[uint8], ly: &SfLayout, st: uint64, ltype: uint64, flags: uint64, mark_set: uint64, b: &mut SfBuf, i: uint64) -> uint64 {
+    $var: uint64 g <- b.gid[i];
+    $var: uint64 fmt <- sf_u16(d, st);
+    $var: int64 ci <- _ly_cov(d, st + sf_u16(d, st + 2), g);
+    $if (ci < 0) { $ret 0; }
+    $if (ltype == 1) {
+        $var: uint64 ng <- 0;
+        $if (fmt == 1) { ng <- ((g as int64 + sf_i16(d, st + 4) + 65536) & 65535) as uint64; }
+        $elif (fmt == 2) {
+            $if ((ci as uint64) >= sf_u16(d, st + 4)) { $ret 0; }
+            ng <- sf_u16(d, st + 6 + 2 * (ci as uint64));
+        } $else { $ret 0; }
+        b.gid[i] <- ng;
+        $ret 2;
+    }
+    $if (ltype == 2) {
+        $if (fmt != 1 || (ci as uint64) >= sf_u16(d, st + 4)) { $ret 0; }
+        $var: uint64 so <- st + sf_u16(d, st + 6 + 2 * (ci as uint64));
+        $var: uint64 n <- sf_u16(d, so);
+        $var: $list[uint64] out <- [];
+        $var: uint64 k <- 0;
+        $while (k < n) { out.push(sf_u16(d, so + 2 + 2 * k)); k <- k + 1; }
+        _ly_splice(b, i, i + 1, &out, b.cluster[i]);
+        $ret n + 1;
+    }
+    $if (ltype == 3) {
+        $if (fmt != 1 || (ci as uint64) >= sf_u16(d, st + 4)) { $ret 0; }
+        $var: uint64 so <- st + sf_u16(d, st + 6 + 2 * (ci as uint64));
+        $if (sf_u16(d, so) == 0) { $ret 0; }
+        b.gid[i] <- sf_u16(d, so + 2);
+        $ret 2;
+    }
+    $if (ltype == 4) {
+        $if (fmt != 1 || (ci as uint64) >= sf_u16(d, st + 4)) { $ret 0; }
+        $var: uint64 ls <- st + sf_u16(d, st + 6 + 2 * (ci as uint64));
+        $var: uint64 nl <- sf_u16(d, ls);
+        $var: uint64 li <- 0;
+        $while (li < nl) {
+            $var: uint64 lo <- ls + sf_u16(d, ls + 2 + 2 * li);
+            $var: uint64 lig <- sf_u16(d, lo);
+            $var: uint64 nc <- sf_u16(d, lo + 2);
+            $if (nc >= 1) {
+                $var: uint64 pos <- i;
+                $var: bool ok <- true;
+                $var: uint64 c <- 1;
+                $while (ok && c < nc) {
+                    $var: uint64 nx <- _ly_next(d, ly, b, pos + 1, flags, mark_set);
+                    $if (nx >= b.gid.len() || b.gid[nx] != sf_u16(d, lo + 4 + 2 * (c - 1))) { ok <- false; }
+                    $else { pos <- nx; }
+                    c <- c + 1;
+                }
+                $if (ok) {
+                    # the glyphs skipped on the way stay, after the ligature
+                    $var: $list[uint64] keep <- [];
+                    $var: uint64 q <- i + 1;
+                    $while (q <= pos) {
+                        $if (_ly_skip(d, ly, flags, mark_set, b.gid[q])) { keep.push(b.gid[q]); }
+                        q <- q + 1;
+                    }
+                    $var: $list[uint64] out <- [lig];
+                    $var: uint64 z <- 0;
+                    $while (z < keep.len()) { out.push(keep[z]); z <- z + 1; }
+                    _ly_splice(b, i, pos + 1, &out, b.cluster[i]);
+                    $ret 2;
+                }
+            }
+            li <- li + 1;
+        }
+    }
+    $ret 0;
+}
+$fn: _ly_gsub_lookup(d: &$list[uint8], ly: &SfLayout, idx: uint64, b: &mut SfBuf) -> void {
+    $var: uint64 lo <- _ly_lookup_off(d, ly, false, idx);
+    $if (lo == 0) { $ret; }
+    $var: uint64 ltype <- sf_u16(d, lo);
+    $var: uint64 flags <- sf_u16(d, lo + 2);
+    $var: uint64 ns <- sf_u16(d, lo + 4);
+    $var: uint64 mark_set <- 0;
+    $if ((flags & LF_MARK_SET) != 0) { mark_set <- sf_u16(d, lo + 6 + 2 * ns); }
+    $var: uint64 i <- 0;
+    $while (i < b.gid.len()) {
+        $if (_ly_skip(d, ly, flags, mark_set, b.gid[i])) { i <- i + 1; }
+        $else {
+            $var: uint64 moved <- 0;
+            $var: uint64 s <- 0;
+            $while (s < ns && moved == 0) {
+                $var: uint64 st <- lo + sf_u16(d, lo + 6 + 2 * s);
+                $var: uint64 t <- ltype;
+                $if (ltype == 7) {
+                    $if (sf_u16(d, st) != 1) { $ret; }
+                    t <- sf_u16(d, st + 2);
+                    st <- st + sf_u32(d, st + 4);
+                }
+                $if (t >= 1 && t <= 4) { moved <- _ly_gsub_sub(d, ly, st, t, flags, mark_set, b, i); }
+                s <- s + 1;
+            }
+            $if (moved == 0) { i <- i + 1; } $else { i <- i + moved - 1; }
+        }
+    }
+}
+
+# ---------------------------------------------------------------- GPOS
+$struct: SfValue { int64 xpl; int64 ypl; int64 xadv; int64 yadv; }
+$fn: _ly_vsize(fmt: uint64) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $while (k < 8) { $if ((fmt & (1 <&s k)) != 0) { n <- n + 1; } k <- k + 1; }
+    $ret 2 * n;
+}
+$fn: _ly_value(d: &$list[uint8], off: uint64, fmt: uint64) -> SfValue {
+    $var: SfValue v <- SfValue { xpl: 0, ypl: 0, xadv: 0, yadv: 0 };
+    $var: uint64 p <- off;
+    $if ((fmt & 1) != 0) { v.xpl <- sf_i16(d, p); p <- p + 2; }
+    $if ((fmt & 2) != 0) { v.ypl <- sf_i16(d, p); p <- p + 2; }
+    $if ((fmt & 4) != 0) { v.xadv <- sf_i16(d, p); p <- p + 2; }
+    $if ((fmt & 8) != 0) { v.yadv <- sf_i16(d, p); p <- p + 2; }
+    $ret v;
+}
+$fn: _ly_apply_value(b: &mut SfBuf, i: uint64, v: &SfValue) -> void {
+    b.xoff[i] <- b.xoff[i] + v.xpl;
+    b.yoff[i] <- b.yoff[i] + v.ypl;
+    b.xadv[i] <- b.xadv[i] + v.xadv;
+    b.yadv[i] <- b.yadv[i] + v.yadv;
+}
+$fn: _ly_value_nonzero(v: &SfValue) -> bool { $ret v.xpl != 0 || v.ypl != 0 || v.xadv != 0 || v.yadv != 0; }
+# tries one GPOS subtable at position i; the position to continue from, or 0 when it did not apply (a pair continues at the second glyph)
+$fn: _ly_gpos_sub(d: &$list[uint8], ly: &SfLayout, st: uint64, ltype: uint64, flags: uint64, mark_set: uint64, b: &mut SfBuf, i: uint64) -> uint64 {
+    $var: uint64 g <- b.gid[i];
+    $var: uint64 fmt <- sf_u16(d, st);
+    $var: int64 ci <- _ly_cov(d, st + sf_u16(d, st + 2), g);
+    $if (ci < 0) { $ret 0; }
+    $if (ltype == 1) {
+        $var: uint64 vf <- sf_u16(d, st + 4);
+        $var: SfValue v <- SfValue { xpl: 0, ypl: 0, xadv: 0, yadv: 0 };
+        $if (fmt == 1) { v <- _ly_value(d, st + 6, vf); }
+        $elif (fmt == 2) {
+            $if ((ci as uint64) >= sf_u16(d, st + 6)) { $ret 0; }
+            v <- _ly_value(d, st + 8 + (ci as uint64) * _ly_vsize(vf), vf);
+        } $else { $ret 0; }
+        _ly_apply_value(b, i, &v);
+        $ret i + 1;
+    }
+    $if (ltype == 2) {
+        $var: uint64 nx <- _ly_next(d, ly, b, i + 1, flags, mark_set);
+        $if (nx >= b.gid.len()) { $ret 0; }
+        $var: uint64 g2 <- b.gid[nx];
+        $var: uint64 vf1 <- sf_u16(d, st + 4);
+        $var: uint64 vf2 <- sf_u16(d, st + 6);
+        $var: uint64 s1 <- _ly_vsize(vf1);
+        $var: uint64 s2 <- _ly_vsize(vf2);
+        $var: SfValue v1 <- SfValue { xpl: 0, ypl: 0, xadv: 0, yadv: 0 };
+        $var: SfValue v2 <- SfValue { xpl: 0, ypl: 0, xadv: 0, yadv: 0 };
+        $if (fmt == 1) {
+            $if ((ci as uint64) >= sf_u16(d, st + 8)) { $ret 0; }
+            $var: uint64 ps <- st + sf_u16(d, st + 10 + 2 * (ci as uint64));
+            $var: uint64 n <- sf_u16(d, ps);
+            $var: uint64 lo <- 0;
+            $var: uint64 hi <- n;
+            $var: bool found <- false;
+            $while (lo < hi && !found) {
+                $var: uint64 mid <- (lo + hi) // 2;
+                $var: uint64 rec <- ps + 2 + (2 + s1 + s2) * mid;
+                $var: uint64 sg <- sf_u16(d, rec);
+                $if (sg == g2) { v1 <- _ly_value(d, rec + 2, vf1); v2 <- _ly_value(d, rec + 2 + s1, vf2); found <- true; }
+                $elif (sg < g2) { lo <- mid + 1; } $else { hi <- mid; }
+            }
+            $if (!found) { $ret 0; }
+        } $elif (fmt == 2) {
+            $var: uint64 c1 <- _ly_class(d, st + sf_u16(d, st + 8), g);
+            $var: uint64 c2 <- _ly_class(d, st + sf_u16(d, st + 10), g2);
+            $var: uint64 n1 <- sf_u16(d, st + 12);
+            $var: uint64 n2 <- sf_u16(d, st + 14);
+            $if (c1 >= n1 || c2 >= n2) { $ret 0; }
+            $var: uint64 rec <- st + 16 + (c1 * n2 + c2) * (s1 + s2);
+            v1 <- _ly_value(d, rec, vf1);
+            v2 <- _ly_value(d, rec + s1, vf2);
+        } $else { $ret 0; }
+        _ly_apply_value(b, i, &v1);
+        _ly_apply_value(b, nx, &v2);
+        $if (vf2 != 0) { $ret nx + 1; }
+        $ret nx;
+    }
+    $ret 0;
+}
+$fn: _ly_gpos_lookup(d: &$list[uint8], ly: &SfLayout, idx: uint64, b: &mut SfBuf) -> void {
+    $var: uint64 lo <- _ly_lookup_off(d, ly, true, idx);
+    $if (lo == 0) { $ret; }
+    $var: uint64 ltype <- sf_u16(d, lo);
+    $var: uint64 flags <- sf_u16(d, lo + 2);
+    $var: uint64 ns <- sf_u16(d, lo + 4);
+    $var: uint64 mark_set <- 0;
+    $if ((flags & LF_MARK_SET) != 0) { mark_set <- sf_u16(d, lo + 6 + 2 * ns); }
+    $var: uint64 i <- 0;
+    $while (i < b.gid.len()) {
+        $if (_ly_skip(d, ly, flags, mark_set, b.gid[i])) { i <- i + 1; }
+        $else {
+            $var: uint64 to <- 0;
+            $var: uint64 s <- 0;
+            $while (s < ns && to == 0) {
+                $var: uint64 st <- lo + sf_u16(d, lo + 6 + 2 * s);
+                $var: uint64 t <- ltype;
+                $if (ltype == 9) {
+                    $if (sf_u16(d, st) != 1) { $ret; }
+                    t <- sf_u16(d, st + 2);
+                    st <- st + sf_u32(d, st + 4);
+                }
+                $if (t == 1 || t == 2) { to <- _ly_gpos_sub(d, ly, st, t, flags, mark_set, b, i); }
+                s <- s + 1;
+            }
+            $if (to == 0) { i <- i + 1; } $else { i <- to; }
+        }
+    }
+}
+
+# ---------------------------------------------------------------- the kern table (format 0)
+# the sum of the horizontal, non minimum, non cross stream format 0 subtables for the pair, in font units
+$fn: sf_kern_pair(d: &$list[uint8], ly: &SfLayout, left: uint64, right: uint64) -> int64 {
+    $if (!ly.has_kern) { $ret 0; }
+    $var: uint64 n <- sf_u16(d, ly.kern + 2);
+    $var: uint64 p <- ly.kern + 4;
+    $var: int64 total <- 0;
+    $var: uint64 t <- 0;
+    $while (t < n && p + 6 <= ly.kern + ly.kern_len) {
+        $var: uint64 len <- sf_u16(d, p + 2);
+        $var: uint64 cov <- sf_u16(d, p + 4);
+        $if (sf_u16(d, ly.kern) == 0 && (cov >&s 8) == 0 && (cov & 1) == 1 && (cov & 2) == 0 && (cov & 4) == 0) {
+            $var: uint64 np <- sf_u16(d, p + 6);
+            $var: uint64 lo <- 0;
+            $var: uint64 hi <- np;
+            $var: uint64 key <- (left <&s 16) | right;
+            $while (lo < hi) {
+                $var: uint64 mid <- (lo + hi) // 2;
+                $var: uint64 rec <- p + 14 + 6 * mid;
+                $var: uint64 k <- sf_u32(d, rec);
+                $if (k == key) { total <- total + sf_i16(d, rec + 4); lo <- hi; }
+                $elif (k < key) { lo <- mid + 1; } $else { hi <- mid; }
+            }
+        }
+        $if (len == 0) { $ret total; }
+        p <- p + len;
+        t <- t + 1;
+    }
+    $ret total;
+}
+
+# ---------------------------------------------------------------- shaping
+# Shapes left to right text. text: code points; script and lang are tags as numbers (lang 0: default); features: the tags to apply.
+# GSUB lookups run first, in lookup order, then positions start from the hmtx advances and GPOS lookups run in lookup order. When GPOS
+# has no kern lookup for the script and "kern" is asked for, the kern table is used, its value split between the two glyphs as
+# HarfBuzz does (the left glyph gets floor(kern / 2), the right glyph the rest, in advance and offset).
+$fn: sf_shape(d: &$list[uint8], fc: &SfFace, ly: &SfLayout, text: &$list[uint64], script: uint64, lang: uint64, features: &$list[uint64]) -> SfBuf {
+    $var: SfBuf b <- sf_buf_new();
+    $var: int64 ui <- sf_cmap_unicode(d, &fc.font);
+    $var: SfCmapRec rec <- SfCmapRec { ok: false, platform: 0, encoding: 0, offset: 0, end: 0, format: 0, length: 0, language: 0 };
+    $if (ui >= 0) { rec <- sf_cmap_record(d, &fc.font, ui as uint64); }
+    $var: uint64 i <- 0;
+    $while (i < text.len()) {
+        b.gid.push(sf_cmap_lookup(d, &rec, text[i]));
+        b.cluster.push(i);
+        i <- i + 1;
+    }
+    $var: $list[uint64] gl <- sf_lookups(d, ly, false, script, lang, features);
+    i <- 0;
+    $while (i < gl.len()) { _ly_gsub_lookup(d, ly, gl[i], &mut b); i <- i + 1; }
+    i <- 0;
+    $while (i < b.gid.len()) {
+        b.xadv.push(sf_advance(d, &fc.font, &fc.hhea, b.gid[i]) as int64);
+        b.yadv.push(0);
+        b.xoff.push(0);
+        b.yoff.push(0);
+        i <- i + 1;
+    }
+    $var: $list[uint64] pl <- sf_lookups(d, ly, true, script, lang, features);
+    $var: uint64 kern_tag <- sf_tag("kern");
+    $var: bool gpos_kern <- false;
+    $var: $list[uint64] kt <- [kern_tag];
+    $if (sf_lookups(d, ly, true, script, lang, &kt).len() > 0) { gpos_kern <- true; }
+    i <- 0;
+    $while (i < pl.len()) { _ly_gpos_lookup(d, ly, pl[i], &mut b); i <- i + 1; }
+    $var: bool want_kern <- false;
+    $var: uint64 q <- 0;
+    $while (q < features.len()) { $if (features[q] == kern_tag) { want_kern <- true; } q <- q + 1; }
+    $if (want_kern && !gpos_kern && ly.has_kern) {
+        i <- 0;
+        $while (i + 1 < b.gid.len()) {
+            $var: int64 k <- sf_kern_pair(d, ly, b.gid[i], b.gid[i + 1]);
+            $if (k != 0) {
+                $var: int64 k1 <- k // 2;
+                $var: int64 k2 <- k - k1;
+                b.xadv[i] <- b.xadv[i] + k1;
+                b.xadv[i + 1] <- b.xadv[i + 1] + k2;
+                b.xoff[i + 1] <- b.xoff[i + 1] + k2;
+            }
+            i <- i + 1;
+        }
+    }
+    # mark glyphs get no advance, after positioning (HarfBuzz zero_mark_widths_by_gdef); a font without GPOS keeps the mark where it was drawn
+    i <- 0;
+    $while (i < b.gid.len()) {
+        $if (sf_glyph_class(d, ly, b.gid[i]) == 3) {
+            $if (!ly.has_gpos) { b.xoff[i] <- b.xoff[i] - b.xadv[i]; }
+            b.xadv[i] <- 0;
+        }
+        i <- i + 1;
+    }
+    $ret b;
+}
+$export: $all;
