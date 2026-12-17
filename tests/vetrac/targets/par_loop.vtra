@@ -1,0 +1,14 @@
+# [$sync]: [$all]
+$lang: 6;
+$import: ../../../vetra/vdk/vre/vlib/_base/concurrency/execution/par;
+# a loop over threads: every item is written once. Pending on every target whose thread operations pbc does not lower yet
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 n <- 4000;
+    $var: ptr a <- $sys_mmap(n * 8) as ptr;
+    $var: int64 i <- 0;
+    $while (i < n) { store_i64(a + i * 8, 0); i <- i + 1; }
+    $par_for: (x in 0..n; $chunk <- 64) { store_i64(a + x * 8, x + 1); }
+    i <- 0;
+    $while (i < n) { $if (load_i64(a + i * 8) != i + 1) { $ret 1; } i <- i + 1; }
+    $ret 0;
+}

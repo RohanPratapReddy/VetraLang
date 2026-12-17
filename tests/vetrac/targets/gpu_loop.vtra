@@ -1,0 +1,19 @@
+# [$sync]: [$all]
+$lang: 6;
+$import: ../../../vetra/vdk/vre/vlib/_base/concurrency/execution/par;
+$import: ../../../vetra/vdk/vre/vlib/_base/hw/gpu/par_gpu;
+# a loop with the pool "gpu": there is no gpu and no PTX file on the runner, so it runs on the cpu threads and gives the same result
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 n <- 1000;
+    $var: ptr a <- $sys_mmap(n * 8) as ptr;
+    $var: ptr b <- $sys_mmap(n * 8) as ptr;
+    $var: int64 k <- 3;
+    $var: int64 i <- 0;
+    $while (i < n) { store_i64(a + i * 8, i * 2); i <- i + 1; }
+    $par_for: (x in 0..n; $pool <- "gpu"; $in <- (a: n * 8); $out <- (b: n * 8); $args <- (k)) {
+        store_i64(b + x * 8, load_i64(a + x * 8) * k + x);
+    }
+    i <- 0;
+    $while (i < n) { $if (load_i64(b + i * 8) != i * 7) { $ret 1; } i <- i + 1; }
+    $ret 0;
+}

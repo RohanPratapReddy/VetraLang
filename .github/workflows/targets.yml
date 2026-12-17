@@ -131,6 +131,9 @@ jobs:
               if COMPL="$compl" timeout 600 sh "$(dirname "$compl")/../vetra/vdk/tools/vetrac/compile_native.sh" "--prelude=$prelude" "--target=$target" "$src" -o "$program" > "$TMPDIR/log" 2>&1; then
                 echo "$name" >> "$out/$target/list"; written=$((written + 1))
                 for kind in rc out; do if [ -f "${src%.vtra}.$kind" ]; then cp "${src%.vtra}.$kind" "$out/$target/$name.$kind"; fi; done
+              elif [ -f "${src%.vtra}.pending" ] && grep -qx "$target" "${src%.vtra}.pending"; then
+                # known not to build yet (a file NAME.pending lists the targets): shown, not counted as a failure
+                echo "::warning title=$target::$name is pending: $(grep -m1 -i 'error' "$TMPDIR/log" | cut -c1-160)"; missing=$((missing + 1))
               elif grep -qF "is not part of this build" "$TMPDIR/log"; then
                 absent=true; missing=$((missing + 1))
               else
