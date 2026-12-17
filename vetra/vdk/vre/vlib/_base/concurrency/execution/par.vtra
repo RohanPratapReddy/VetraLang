@@ -98,17 +98,47 @@ $fn: par_range(lo: int64, hi: int64, chunk: int64, body: Fn(int64, int64) -> voi
     $ret 0;
 }
 
-# the number that the variable key holds in the environment of this process, or fallback. The environment is read through the C library of the target (getenv), which every
-# target with a dynamic loader answers the same way; elsewhere (a GPU target, or a target whose image has no imports yet) the fallback is the answer
-@cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "macos", target_os = "android"))))
-$fn: par_env_number(key: ptr, fallback: int64) -> int64 { $ret fallback; }
+# the number that the variable key holds in the environment of this process, or fallback. Linux and Android keep the environment in a file of the process, read with the
+# portable file calls (no loader, so the program stays a static image); macOS reads it through the C library (every macOS image has one); a target with neither answers
+# the fallback (a GPU target, the BSDs and Windows until pbc lowers a host operation for the environment)
+@cfg(any(target_os = "linux", target_os = "android"))
+$fn: par_env_number(key: ptr, fallback: int64) -> int64 {
+    $unsafe {
+        $var: ptr buf <- $sys_mmap(65536) as ptr;
+        $var: int64 fd <- $sys_open("/proc/self/environ", 0, 0);
+        $var: int64 n <- 0;
+        $if (fd >= 0) {
+            $loop { $var: int64 r <- $sys_read(fd, buf + n, 65535 - n); $if (r <= 0) { $break; } n <- n + r; }
+            $sys_close(fd);
+        }
+        $var: int64 klen <- 0;
+        $while (load_u8(key + klen) != 0) { klen <- klen + 1; }
+        $var: int64 result <- fallback;
+        $var: int64 at <- 0;
+        $while (at < n) {
+            $var: int64 k <- 0;
+            $while (k < klen && at + k < n && load_u8(buf + at + k) == load_u8(key + k)) { k <- k + 1; }
+            $if (k == klen && at + k < n && load_u8(buf + at + k) == 61) {
+                $var: int64 v <- 0;
+                $var: int64 d <- 0;
+                $while (at + klen + 1 + d < n && load_u8(buf + at + klen + 1 + d) >= 48 && load_u8(buf + at + klen + 1 + d) <= 57 && d < 15) { v <- v * 10 + (load_u8(buf + at + klen + 1 + d) as int64) - 48; d <- d + 1; }
+                $if (d > 0) { result <- v; }
+                $break;
+            }
+            $while (at < n && load_u8(buf + at) != 0) { at <- at + 1; }
+            at <- at + 1;
+        }
+        $sys_munmap(buf, 65536);
+        $ret result;
+    }
+}
 
-@cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "macos", target_os = "android")))
+@cfg(target_os = "macos")
 $extern: "c" {
     $fn: getenv(name: ptr) -> ptr;
 }
 
-@cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "macos", target_os = "android")))
+@cfg(target_os = "macos")
 $fn: par_env_number(key: ptr, fallback: int64) -> int64 {
     $unsafe {
         $var: ptr text <- getenv(key);
@@ -120,6 +150,9 @@ $fn: par_env_number(key: ptr, fallback: int64) -> int64 {
         $ret v;
     }
 }
+
+@cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))
+$fn: par_env_number(key: ptr, fallback: int64) -> int64 { $ret fallback; }
 
 $fn: par_range_shard(lo: int64, hi: int64, chunk: int64, body: Fn(int64, int64) -> void) -> int64 {
     $var: int64 shards <- par_env_number(c"VETRA_SHARDS", 1);

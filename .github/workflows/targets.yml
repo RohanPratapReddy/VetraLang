@@ -197,13 +197,13 @@ jobs:
       - name: Install the user mode emulator (on the runner only)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-user
+          sudo apt-get install -y --no-install-recommends qemu-user libc6-arm64-cross libc6-riscv64-cross
       - name: Run
         run: |
           result=0
           sh images/run.sh x86_64-linux || result=1
-          sh images/run.sh aarch64-linux qemu-aarch64 || result=1
-          sh images/run.sh riscv64-linux qemu-riscv64 || result=1
+          sh images/run.sh aarch64-linux "qemu-aarch64 -L /usr/aarch64-linux-gnu" || result=1
+          sh images/run.sh riscv64-linux "qemu-riscv64 -L /usr/riscv64-linux-gnu" || result=1
           exit $result
 
   linux_arm64:
