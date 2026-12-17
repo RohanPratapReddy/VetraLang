@@ -105,7 +105,7 @@ $fn:"host_signal_stream_open"(uint64 set, &HostSignalStream s) -> int64 {
     r <- block_signals(set, &s.old_mask);
     $if (r < 0) { $ret r; }
     m[0] <- set;
-    r <- $sys_call(PROC_NR_SIGNALFD, -1, &m[0], 8, 0x80800);
+    r <- $host_signalfd4(-1, &m[0], 8, 0x80800);
     $if (r < 0) { restore_signal_mask(s.old_mask); $ret proc_host_status(r); }
     s.fd <- r; s.set <- set; s.open <- true;
     $ret 0;
@@ -136,7 +136,7 @@ $fn:"host_signal_stream_pending"(&HostSignalStream s, &uint64 set) -> int64 {
     $var: Arr[uint64:1] p;
     $var: int64 r <- 0;
     p[0] <- 0;
-    r <- $sys_call(PROC_NR_SIGPENDING, &p[0], 8);
+    r <- $host_rt_sigpending(&p[0], 8);
     $if (r < 0) { $ret proc_host_status(r); }
     *set <- p[0] & s.set;
     $ret 0;

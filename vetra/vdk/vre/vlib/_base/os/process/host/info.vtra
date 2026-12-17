@@ -78,7 +78,7 @@ $fn:"process_info_api_credentials"(&HostCreds c) -> int64 {
     $var: uint64 i <- 0;
     r <- $host_getresuid(&u[0], &u[4], &u[8]);
     $if (r < 0) { $ret proc_host_status(r); }
-    r <- $sys_call(PROC_NR_GETRESGID, &g[0], &g[4], &g[8]);
+    r <- $host_getresgid(&g[0], &g[4], &g[8]);
     $if (r < 0) { $ret proc_host_status(r); }
     c.uid <- proc_host_get_u32(u[0:12], 0); c.euid <- proc_host_get_u32(u[0:12], 4); c.suid <- proc_host_get_u32(u[0:12], 8);
     c.gid <- proc_host_get_u32(g[0:12], 0); c.egid <- proc_host_get_u32(g[0:12], 4); c.sgid <- proc_host_get_u32(g[0:12], 8);
@@ -198,7 +198,7 @@ $fn:"process_info_api_abort"() -> int64 {
     $ret os_sys_abort();
 }
 # setsid: the new session id (the caller must not lead a process group)
-$fn:"process_info_api_setsid"() -> int64 { $ret proc_host_status($sys_call(PROC_NR_SETSID)); }
+$fn:"process_info_api_setsid"() -> int64 { $ret proc_host_status($host_setsid()); }
 $fn:"process_info_api_set_dumpable"(bool on) -> int64 {
     $var: uint64 v <- 0;
     $if (on) { v <- 1; }

@@ -175,12 +175,12 @@ $fn: set_limit(int64 which, uint64 most) -> void {
     $var: Arr[uint64:2] limit;
     limit[0] <- most;
     limit[1] <- most;
-    $host_setrlimit(which, &limit[0]);
+    $sys_call(160, which, &limit[0]);
 }
 $fn: redirect(ptr path, int64 mode, int64 onto) -> void {
     $var: int64 file <- handle_open(path, mode);
     $if (file < 0) { process_leave(126); }
-    $host_dup2(file, onto);
+    $sys_call(33, file, onto);
     handle_close(file);
 }
 # runs the collected command in a group of its own with the given limits; the exit status, 128 and the signal, or -1 when the wall time ran
@@ -189,7 +189,7 @@ $fn: run_limited(ptr out, ptr errors, int64 seconds, int64 processor, bool narro
     words[word_count] <- 0;
     $var: int64 child <- process_fork();
     $if (child == 0) {
-        $host_setpgid(0, 0);
+        $sys_call(109, 0, 0);
         set_limit(4, 0);
         set_limit(0, processor as uint64);
         set_limit(1, 67108864);
@@ -197,28 +197,28 @@ $fn: run_limited(ptr out, ptr errors, int64 seconds, int64 processor, bool narro
         redirect("/dev/null", OPEN_READ, 0);
         redirect(out, OPEN_WRITE, 1);
         $if (errors as int64 != 0) { redirect(errors, OPEN_WRITE, 2); }
-        $else { $host_dup2(1, 2); }
+        $else { $sys_call(33, 1, 2); }
         process_execute(words[0] as ptr, (&words[0]) as ptr, environment_words as ptr);
         process_leave(127);
     }
     $if (child < 0) { stop("cannot start a process"); }
     # also set here, so that the group exists before it may have to be ended
-    $host_setpgid(child, child);
+    $sys_call(109, child, child);
     $var: uint64 deadline <- clock_monotonic() + (seconds as uint64) * 1000000000;
     $var: int64 status <- 0;
     $var: bool late <- false;
     $loop {
-        $var: int64 r <- $host_wait4(child, &status, 1, 0);
+        $var: int64 r <- $sys_call(61, child, &status, 1, 0);
         $if (r == child) { $break; }
         $if (r < 0 && r != -ERROR_INTERRUPTED) { stop("cannot wait for a test"); }
         $if (!late && clock_monotonic() > deadline) {
             late <- true;
-            $host_kill(-child, 9);
+            $sys_call(62, -child, 9);
         }
         clock_sleep(5000000);
     }
     # whatever the test left running in its group ends with it; child is above 1, so only that group is named
-    $if (child > 1) { $host_kill(-child, 9); }
+    $if (child > 1) { $sys_call(62, -child, 9); }
     $if (late) { $ret -1; }
     $if ((status & 127) != 0) { $ret 128 + (status & 127); }
     $ret (status >&s 8) & 255;

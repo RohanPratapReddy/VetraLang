@@ -2366,7 +2366,7 @@ $fn: mvc_realpath(ptr cx, ptr path) -> ptr {
     $if (n <= 0) { wr(cx, X_TMP_ERR, 0 - 2); $ret 0 as ptr; }
     $if (byte_at(norm, 0) != 47) {
         $var: ptr cwdb <- alloc(cx, 4096);
-        $var: int64 gr <- $sys_call(79, cwdb, 4096);
+        $var: int64 gr <- $host_getcwd(cwdb, 4096);
         $if (gr > 1) {
             norm <- normal_path(cx, join_text(cx, join_text(cx, cwdb, "/"), norm));
             n <- str_len(norm);
@@ -2403,7 +2403,7 @@ $fn: mvc_realpath(ptr cx, ptr path) -> ptr {
         byte_put(out, olen, 47); olen <- olen + 1;
         mem_copy(out + olen, work + s, sl); olen <- olen + sl;
         byte_put(out, olen, 0);
-        $var: int64 sr <- $sys_call(262, 0 - 100, out, stbuf, 256);
+        $var: int64 sr <- $host_newfstatat(0 - 100, out, stbuf, 256);
         $if (sr < 0) {
             $if (hops > 0) { wr(cx, X_TMP_ERR, 0 - 98); }
             $else { wr(cx, X_TMP_ERR, sr); }
@@ -2414,7 +2414,7 @@ $fn: mvc_realpath(ptr cx, ptr path) -> ptr {
             $if (rd(cx, X_SYMPOL) == 2) { wr(cx, X_TMP_ERR, 0 - 99); $ret 0 as ptr; }
             hops <- hops + 1;
             $if (hops > 40) { wr(cx, X_TMP_ERR, 0 - 40); $ret 0 as ptr; }
-            $var: int64 rl <- $sys_call(89, out, rbuf, 4095);
+            $var: int64 rl <- $host_readlink(out, rbuf, 4095);
             $if (rl < 0) { wr(cx, X_TMP_ERR, rl); $ret 0 as ptr; }
             $var: int64 rem_start <- pos;
             $if (rem_start < wlen && byte_at(work, rem_start) == 47) { rem_start <- rem_start + 1; }

@@ -84,7 +84,7 @@ $fn: extraction_hard_link(root: int64, path: str, target: str) -> bool {
     $var: ptr cf <- vndi_c_text(from);
     $var: ptr cl <- vndi_c_text(leaf);
     $var: int64 r <- vndi_errno_inval;
-    $if (cf as uint64 != 0 && cl as uint64 != 0) { r <- $sys_call(CONTAINER_OS_LINKAT, a, cf, b, cl, 0); }
+    $if (cf as uint64 != 0 && cl as uint64 != 0) { r <- $host_linkat(a, cf, b, cl, 0); }
     vndi_c_release(cf, from.len());
     vndi_c_release(cl, leaf.len());
     vndi_close_descriptor(a);
@@ -99,7 +99,7 @@ $fn: extraction_symbolic_link(root: int64, path: str, target: str) -> bool {
     $var: ptr ct <- vndi_c_text(target);
     $var: ptr cl <- vndi_c_text(leaf);
     $var: int64 r <- vndi_errno_inval;
-    $if (ct as uint64 != 0 && cl as uint64 != 0) { r <- $sys_call(CONTAINER_OS_SYMLINKAT, ct, d, cl); }
+    $if (ct as uint64 != 0 && cl as uint64 != 0) { r <- $host_symlinkat(ct, d, cl); }
     vndi_c_release(ct, target.len());
     vndi_c_release(cl, leaf.len());
     vndi_close_descriptor(d);

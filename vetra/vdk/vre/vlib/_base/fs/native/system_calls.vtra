@@ -107,8 +107,8 @@ $fn:"fs_sc_chown"(str path, uint64 uid, uint64 gid, bool follow) -> int64 {
     $var: Arr[uint8:4096] fa;
     $var: int64 r <- io_cstr(fa[0:4096], path);
     $if (r != 0) { $ret r; }
-    $if (follow) { $ret $sys_call(FS_SC_NR_CHOWN, fa.ptr, uid, gid); }
-    $ret $sys_call(FS_SC_NR_LCHOWN, fa.ptr, uid, gid);
+    $if (follow) { $ret $host_chown(fa.ptr, uid, gid); }
+    $ret $host_lchown(fa.ptr, uid, gid);
 }
 
 $fn:"fs_sc_statfs"(str path, &[uint8] buf) -> int64 {
@@ -116,7 +116,7 @@ $fn:"fs_sc_statfs"(str path, &[uint8] buf) -> int64 {
     $var: int64 r <- io_cstr(fa[0:4096], path);
     $if (r != 0) { $ret r; }
     $if (buf.len < 120) { $ret IO_E_INVAL; }
-    $ret $sys_call(FS_SC_NR_STATFS, fa.ptr, buf.ptr);
+    $ret $host_statfs(fa.ptr, buf.ptr);
 }
 
 $fn:"fs_sc_realpath"(str path, &[uint8] out, &uint64 n) -> int64 {
@@ -151,8 +151,8 @@ $fn:"fs_sc_access"(str path, uint64 mode) -> int64 {
 
 # umask(2) cannot be read without setting it: set 0, then restore the old value (the process wide mask is never left changed)
 $fn:"fs_sc_umask"() -> uint64 {
-    $var: int64 old <- $sys_call(FS_SC_NR_UMASK, 0);
-    $sys_call(FS_SC_NR_UMASK, old);
+    $var: int64 old <- $host_umask(0);
+    $host_umask(old);
     $ret old as uint64;
 }
 

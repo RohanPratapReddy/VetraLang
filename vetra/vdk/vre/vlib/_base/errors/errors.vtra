@@ -1731,7 +1731,7 @@ $fn: _err_signal_call(SignalKind kind, uint64 action) -> Result[void, ErrorsLibE
     }
     $var: int64 r <- 0;
     $if (action == 2) {
-        r <- $host_kill($sys_call(39), s);
+        r <- $host_kill($host_getpid(), s);
     } $else {
         # rt_sigaction with the default (0) or ignore (1) disposition
         $var: Arr[uint64:4] act;
@@ -2765,7 +2765,7 @@ $fn: register(int32 signum, int32 fd, bool all_routines, bool chain) -> Result[v
     $ret Result[void, DiagnosticsError]::Err(DiagnosticsError::ERR_DIAG_PLATFORM_UNSUPPORTED);
 }
 $fn: unregister(int32 signum) -> Result[bool, DiagnosticsError] { $ret Result[bool, DiagnosticsError]::Ok(false); }
-$fn: _err_raise_signal(int64 signum) -> void { $host_kill($sys_call(39), signum); }
+$fn: _err_raise_signal(int64 signum) -> void { $host_kill($host_getpid(), signum); }
 $fn: inject_segv() -> void { _err_raise_signal(11); }
 $fn: inject_abort() -> void { _err_raise_signal(6); }
 $fn: inject_fpe() -> void { _err_raise_signal(8); }

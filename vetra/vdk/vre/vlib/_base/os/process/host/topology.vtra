@@ -104,7 +104,7 @@ $fn:"host_pin_to_core"(uint64 cpu) -> int64 {
 # getcpu(2): the CPU and the NUMA node the calling thread runs on
 $fn:"proc_host_getcpu"(&uint64 cpu, &uint64 node) -> int64 {
     $var: Arr[uint8:8] b;
-    $var: int64 r <- $sys_call(PROC_NR_GETCPU, &b[0], &b[4], 0);
+    $var: int64 r <- $host_getcpu(&b[0], &b[4], 0);
     $if (r < 0) { $ret proc_host_status(r); }
     *cpu <- proc_host_get_u32(b[0:8], 0); *node <- proc_host_get_u32(b[0:8], 4);
     $ret 0;
@@ -439,8 +439,8 @@ $fn:"numa_topology_set_mem_policy"(uint64 policy, &[uint64] nodes) -> int64 {
     $if (mode < 0) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
     $if (nodes.len > 0) { w <- nodes[0]; }
     $if ((mode == 2 || mode == 3) && w == 0) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
-    $if (mode == 0 || mode == 4) { $ret proc_host_numa_status($sys_call(PROC_NR_SET_MEMPOLICY, mode, 0, 0)); }
-    $ret proc_host_numa_status($sys_call(PROC_NR_SET_MEMPOLICY, mode, &w, 65));
+    $if (mode == 0 || mode == 4) { $ret proc_host_numa_status($host_set_mempolicy(mode, 0, 0)); }
+    $ret proc_host_numa_status($host_set_mempolicy(mode, &w, 65));
 }
 # mbind(2) of [addr, addr+len) (page aligned) to the node
 $fn:"numa_topology_bind_range"(uint64 addr, uint64 len, uint64 policy, uint64 node) -> int64 {
@@ -448,8 +448,8 @@ $fn:"numa_topology_bind_range"(uint64 addr, uint64 len, uint64 policy, uint64 no
     $var: Arr[uint64:1] w;
     $if (mode < 0 || node >= 64 || (addr & 4095) != 0 || len == 0) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
     w[0] <- 1 <&s node;
-    $if (mode == 0 || mode == 4) { $ret proc_host_numa_status($sys_call(PROC_NR_MBIND, addr, len, mode, 0, 0, 0)); }
-    $ret proc_host_numa_status($sys_call(PROC_NR_MBIND, addr, len, mode, &w[0], 65, 0));
+    $if (mode == 0 || mode == 4) { $ret proc_host_numa_status($host_mbind(addr, len, mode, 0, 0, 0)); }
+    $ret proc_host_numa_status($host_mbind(addr, len, mode, &w[0], 65, 0));
 }
 # migrate_pages(2) from one node to another: the number of pages that could not be moved
 $fn:"numa_topology_migrate_pages"(uint64 pid, uint64 from_node, uint64 to_node) -> int64 {
@@ -457,7 +457,7 @@ $fn:"numa_topology_migrate_pages"(uint64 pid, uint64 from_node, uint64 to_node) 
     $var: Arr[uint64:1] b;
     $if (from_node >= 64 || to_node >= 64 || pid > 0x7FFFFFFF) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
     a[0] <- 1 <&s from_node; b[0] <- 1 <&s to_node;
-    $ret proc_host_numa_status($sys_call(PROC_NR_MIGRATE_PAGES, pid, 65, &a[0], &b[0]));
+    $ret proc_host_numa_status($host_migrate_pages(pid, 65, &a[0], &b[0]));
 }
 # bind to a node: memory policy Bind to it and affinity to its CPUs
 $fn:"host_bind_to_numa_node"(uint64 node) -> int64 {

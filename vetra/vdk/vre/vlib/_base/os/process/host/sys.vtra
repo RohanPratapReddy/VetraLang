@@ -52,19 +52,19 @@ $const: uint64 PROC_NR_RT_SIGRETURN <- 15;
 
 $fn:"proc_sys_fcntl"(int64 fd, uint64 cmd, uint64 arg) -> int64 { $ret $host_fcntl(fd, cmd, arg); }
 $fn:"proc_sys_chdir"(&[uint8] path0) -> int64 { $ret $host_chdir(path0.ptr); }
-$fn:"proc_sys_umask"(uint64 m) -> int64 { $ret $sys_call(PROC_NR_UMASK, m & 511); }
-$fn:"proc_sys_setuid"(uint64 u) -> int64 { $ret $sys_call(PROC_NR_SETUID, u); }
-$fn:"proc_sys_setgid"(uint64 g) -> int64 { $ret $sys_call(PROC_NR_SETGID, g); }
+$fn:"proc_sys_umask"(uint64 m) -> int64 { $ret $host_umask(m & 511); }
+$fn:"proc_sys_setuid"(uint64 u) -> int64 { $ret $host_setuid(u); }
+$fn:"proc_sys_setgid"(uint64 g) -> int64 { $ret $host_setgid(g); }
 $fn:"proc_sys_setpgid"(int64 pid, int64 pg) -> int64 { $ret $host_setpgid(pid, pg); }
-$fn:"proc_sys_setgroups"(uint64 n, ptr list) -> int64 { $ret $sys_call(PROC_NR_SETGROUPS, n, list); }
-$fn:"proc_sys_setpriority"(int64 who, int64 nice) -> int64 { $ret $sys_call(PROC_NR_SETPRIORITY, 0, who, nice); }
+$fn:"proc_sys_setgroups"(uint64 n, ptr list) -> int64 { $ret $host_setgroups(n, list); }
+$fn:"proc_sys_setpriority"(int64 who, int64 nice) -> int64 { $ret $host_setpriority(0, who, nice); }
 $fn:"proc_sys_prctl"(uint64 option, uint64 a, uint64 b, uint64 c, uint64 d) -> int64 { $ret $host_prctl(option, a, b, c, d); }
 $fn:"proc_sys_sched_setaffinity"(int64 pid, uint64 bytes, ptr mask) -> int64 { $ret $host_sched_setaffinity(pid, bytes, mask); }
 $fn:"proc_sys_sched_getaffinity"(int64 pid, uint64 bytes, ptr mask) -> int64 { $ret $host_sched_getaffinity(pid, bytes, mask); }
 $fn:"proc_sys_pipe_flags"(ptr fds, uint64 flags) -> int64 { $ret $host_pipe2(fds, flags); }
 $fn:"proc_sys_close_range_cloexec"(uint64 first) -> int64 { $ret $host_close_range(first, 0xFFFFFFFF, 4); }
-$fn:"proc_sys_pidfd_open"(int64 pid) -> int64 { $ret $sys_call(PROC_NR_PIDFD_OPEN, pid, 0); }
-$fn:"proc_sys_pidfd_send_signal"(int64 pidfd, uint64 sig) -> int64 { $ret $sys_call(PROC_NR_PIDFD_SEND_SIGNAL, pidfd, sig, 0, 0); }
+$fn:"proc_sys_pidfd_open"(int64 pid) -> int64 { $ret $host_pidfd_open(pid, 0); }
+$fn:"proc_sys_pidfd_send_signal"(int64 pidfd, uint64 sig) -> int64 { $ret $host_pidfd_send_signal(pidfd, sig, 0, 0); }
 $fn:"proc_sys_wait4"(int64 pid, &int64 status, uint64 options, ptr rusage) -> int64 { $ret $host_wait4(pid, status, options, rusage); }
 $fn:"proc_sys_poll"(ptr fds, uint64 count, int64 ms) -> int64 { $ret $host_poll(fds, count, ms); }
 $fn:"proc_sys_close"(int64 fd) -> int64 { $ret $sys_close(fd); }

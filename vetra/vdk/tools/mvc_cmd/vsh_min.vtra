@@ -428,7 +428,7 @@ $fn: vs_run_builtin(ptr cx, ptr st, int64 argc, ptr argv) -> int64 {
     }
     $if (mc_eq(cmd, "cd")) {
         $if (argc < 2) { $ret 0; }
-        $if ($host_chdir(mc_rdp(argv, 8)) != 0) {
+        $if ($sys_call(80, mc_rdp(argv, 8)) != 0) {
             mc_err("[mvc-cmd:vsh] cd failed: "); mc_err(mc_rdp(argv, 8)); mc_err("\n");
             $ret 1;
         }
@@ -441,7 +441,7 @@ $fn: vs_run_builtin(ptr cx, ptr st, int64 argc, ptr argv) -> int64 {
         $while (i < argc) {
             $var: ptr d <- mc_rdp(argv, i * 8);
             $if (mkp == 1) { $if (!mc_mkdir_p(cx, d)) { $ret 1; } }
-            $else { $if ($host_mkdir(d, 493) != 0) { $ret 1; } }
+            $else { $if ($sys_call(83, d, 493) != 0) { $ret 1; } }
             i <- i + 1;
         }
         $ret 0;
@@ -458,8 +458,8 @@ $fn: vs_run_builtin(ptr cx, ptr st, int64 argc, ptr argv) -> int64 {
         }
         $while (i < argc) {
             $var: ptr p <- mc_rdp(argv, i * 8);
-            $var: int64 r <- $host_unlink(p);
-            $if (r != 0) { r <- $host_rmdir(p); }
+            $var: int64 r <- $sys_call(87, p);
+            $if (r != 0) { r <- $sys_call(84, p); }
             $if (r != 0 && force == 0) { $ret 1; }
             i <- i + 1;
         }
@@ -472,7 +472,7 @@ $fn: vs_run_builtin(ptr cx, ptr st, int64 argc, ptr argv) -> int64 {
     }
     $if (mc_eq(cmd, "mv")) {
         $if (argc < 3) { $ret 2; }
-        $if ($host_rename(mc_rdp(argv, 8), mc_rdp(argv, 16)) != 0) { $ret 1; }
+        $if ($sys_call(82, mc_rdp(argv, 8), mc_rdp(argv, 16)) != 0) { $ret 1; }
         $ret 0;
     }
     $if (mc_eq(cmd, "cat")) {
@@ -520,9 +520,9 @@ $fn: vs_run_builtin(ptr cx, ptr st, int64 argc, ptr argv) -> int64 {
     # Bootstrap built-ins callable natively from .vsh scripts
     $if (mc_eq(cmd, "handoff") || mc_eq(cmd, "bootstrap") || mc_eq(cmd, "build-compl") || mc_eq(cmd, "build-vcmd")) {
         $var: ptr self_exe <- mc_alloc(cx, 4096);
-        $var: int64 rl <- $host_readlink("/proc/self/exe", self_exe, 4095);
-        $if (rl <= 0) { rl <- $host_readlink("/proc/curproc/file", self_exe, 4095); }
-        $if (rl <= 0) { rl <- $host_readlink("/proc/curproc/exe", self_exe, 4095); }
+        $var: int64 rl <- $sys_call(89, "/proc/self/exe", self_exe, 4095);
+        $if (rl <= 0) { rl <- $sys_call(89, "/proc/curproc/file", self_exe, 4095); }
+        $if (rl <= 0) { rl <- $sys_call(89, "/proc/curproc/exe", self_exe, 4095); }
         $if (rl > 0) { store_u8(self_exe + rl, 0); }
         $else { self_exe <- mc_resolve_bin(cx, vs_build_envp(cx, st), "mvc-cmd"); }
         $var: ptr nav <- mc_alloc(cx, (argc + 2) * 8);
@@ -531,11 +531,11 @@ $fn: vs_run_builtin(ptr cx, ptr st, int64 argc, ptr argv) -> int64 {
         $while (i < argc) { mc_wrp(nav, (i + 1) * 8, mc_rdp(argv, i * 8)); i <- i + 1; }
         mc_wr(nav, (argc + 1) * 8, 0);
         $var: ptr envp <- vs_build_envp(cx, st);
-        $var: int64 pid <- $host_fork();
+        $var: int64 pid <- $sys_call(57);
         $if (pid < 0) { $ret 127; }
-        $if (pid == 0) { $host_execve(self_exe, nav, envp); $sys_exit(127); }
+        $if (pid == 0) { $sys_call(59, self_exe, nav, envp); $sys_exit(127); }
         $var: ptr stb <- mc_alloc(cx, 16);
-        $host_wait4(pid, stb, 0, 0);
+        $sys_call(61, pid, stb, 0, 0);
         $ret (load_i64(stb) >&s 8) & 255;
     }
     $ret 0 - 1;
@@ -576,38 +576,38 @@ $fn: vs_exec_stage(ptr cx, ptr st, ptr toks, ptr is_op, int64 s, int64 e, int64 
 
     # Fork for redirected/piped built-ins or external commands
     $var: ptr envp <- vs_build_envp(cx, st);
-    $var: int64 pid <- $host_fork();
+    $var: int64 pid <- $sys_call(57);
     $if (pid < 0) { $ret 127; }
     $if (pid == 0) {
-        $if (in_fd >= 0) { $host_dup2(in_fd, 0); $sys_close(in_fd); }
-        $if (out_fd >= 0) { $host_dup2(out_fd, 1); $sys_close(out_fd); }
+        $if (in_fd >= 0) { $sys_call(33, in_fd, 0); $sys_close(in_fd); }
+        $if (out_fd >= 0) { $sys_call(33, out_fd, 1); $sys_close(out_fd); }
         $if (redir_in as int64 != 0) {
             $var: int64 fd <- $sys_open(redir_in, 0, 0);
             $if (fd < 0) { $sys_exit(1); }
-            $host_dup2(fd, 0); $sys_close(fd);
+            $sys_call(33, fd, 0); $sys_close(fd);
         }
         $if (redir_out as int64 != 0) {
             $var: int64 fl <- 577; # O_WRONLY|O_CREAT|O_TRUNC
             $if (redir_app == 1) { fl <- 1089; } # O_WRONLY|O_CREAT|O_APPEND
             $var: int64 fd <- $sys_open(redir_out, fl, 420);
             $if (fd < 0) { $sys_exit(1); }
-            $host_dup2(fd, 1); $sys_close(fd);
+            $sys_call(33, fd, 1); $sys_close(fd);
         }
         $if (redir_err as int64 != 0) {
             $var: int64 fd <- $sys_open(redir_err, 577, 420);
             $if (fd < 0) { $sys_exit(1); }
-            $host_dup2(fd, 2); $sys_close(fd);
+            $sys_call(33, fd, 2); $sys_close(fd);
         }
-        $if (err_to_out != 0) { $host_dup2(1, 2); }
+        $if (err_to_out != 0) { $sys_call(33, 1, 2); }
         $var: int64 br <- vs_run_builtin(cx, st, argc, argv);
         $if (br >= 0) { $sys_exit(br); }
         $var: ptr prog <- mc_resolve_bin(cx, envp, mc_rdp(argv, 0));
-        $host_execve(prog, argv, envp);
+        $sys_call(59, prog, argv, envp);
         $sys_exit(127);
     }
     $if (in_pipe != 0) { $ret pid; }
     $var: ptr stb <- mc_alloc(cx, 16);
-    $host_wait4(pid, stb, 0, 0);
+    $sys_call(61, pid, stb, 0, 0);
     $ret (load_i64(stb) >&s 8) & 255;
 }
 
@@ -642,7 +642,7 @@ $fn: vs_exec_pipeline(ptr cx, ptr st, ptr toks, ptr is_op, int64 s, int64 e) -> 
         $var: int64 next_rd <- 0 - 1;
         $if (k + 1 < nst) {
             $var: ptr pfd <- mc_alloc(cx, 16);
-            $if ($host_pipe(pfd) != 0) { $ret 1; } # pipe(2)
+            $if ($sys_call(22, pfd) != 0) { $ret 1; } # pipe(2)
             next_rd <- load_u32(pfd) as int64;
             wr_fd <- load_u32(pfd + 4) as int64;
         }
@@ -658,7 +658,7 @@ $fn: vs_exec_pipeline(ptr cx, ptr st, ptr toks, ptr is_op, int64 s, int64 e) -> 
     $var: ptr stb <- mc_alloc(cx, 16);
     k <- 0;
     $while (k < nst) {
-        $host_wait4(mc_rd(pids, k * 8), stb, 0, 0);
+        $sys_call(61, mc_rd(pids, k * 8), stb, 0, 0);
         $var: int64 rc <- (load_i64(stb) >&s 8) & 255;
         last_rc <- rc;
         $if (rc != 0) { pf_rc <- rc; }

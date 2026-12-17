@@ -91,14 +91,14 @@ $fn:"os_sys_fstat"(int64 fd, &StatResult st) -> int64 {
 }
 $fn:"os_sys_access"(&[uint8] path0, uint64 mode) -> int64 { $ret $host_access(path0.ptr, mode); }
 $fn:"os_sys_rmdir"(&[uint8] path0) -> int64 { $ret $host_rmdir(path0.ptr); }
-$fn:"os_sys_truncate"(&[uint8] path0, uint64 len) -> int64 { $ret $sys_call(OS_NR_TRUNCATE, path0.ptr, len); }
+$fn:"os_sys_truncate"(&[uint8] path0, uint64 len) -> int64 { $ret $host_truncate(path0.ptr, len); }
 $fn:"os_sys_ftruncate"(int64 fd, uint64 len) -> int64 { $ret $host_ftruncate(fd, len); }
-$fn:"os_sys_chown"(&[uint8] path0, int64 uid, int64 gid) -> int64 { $ret $sys_call(OS_NR_CHOWN, path0.ptr, uid, gid); }
-$fn:"os_sys_lchown"(&[uint8] path0, int64 uid, int64 gid) -> int64 { $ret $sys_call(OS_NR_LCHOWN, path0.ptr, uid, gid); }
-$fn:"os_sys_fchown"(int64 fd, int64 uid, int64 gid) -> int64 { $ret $sys_call(OS_NR_FCHOWN, fd, uid, gid); }
+$fn:"os_sys_chown"(&[uint8] path0, int64 uid, int64 gid) -> int64 { $ret $host_chown(path0.ptr, uid, gid); }
+$fn:"os_sys_lchown"(&[uint8] path0, int64 uid, int64 gid) -> int64 { $ret $host_lchown(path0.ptr, uid, gid); }
+$fn:"os_sys_fchown"(int64 fd, int64 uid, int64 gid) -> int64 { $ret $host_fchown(fd, uid, gid); }
 $fn:"os_sys_chdir"(&[uint8] path0) -> int64 { $ret $host_chdir(path0.ptr); }
-$fn:"os_sys_fchdir"(int64 fd) -> int64 { $ret $sys_call(OS_NR_FCHDIR, fd); }
-$fn:"os_sys_chroot"(&[uint8] path0) -> int64 { $ret $sys_call(OS_NR_CHROOT, path0.ptr); }
+$fn:"os_sys_fchdir"(int64 fd) -> int64 { $ret $host_fchdir(fd); }
+$fn:"os_sys_chroot"(&[uint8] path0) -> int64 { $ret $host_chroot(path0.ptr); }
 # getcwd: the length of the path without its NUL, or the negated errno (ERANGE when buf is too small)
 $fn:"os_sys_getcwd"(&[uint8] buf) -> int64 {
     $var: int64 r <- $host_getcwd(buf.ptr, buf.len);
@@ -117,7 +117,7 @@ $fn:"os_sys_utime_ns"(&[uint8] path0, uint64 atime_ns, uint64 mtime_ns, bool nof
 }
 $fn:"os_sys_statvfs"(&[uint8] path0, &StatvfsResult v) -> int64 {
     $var: Arr[uint8:120] b;
-    $var: int64 r <- $sys_call(OS_NR_STATFS, path0.ptr, &b[0]);
+    $var: int64 r <- $host_statfs(path0.ptr, &b[0]);
     $var: uint64 flags <- 0;
     $if (r < 0) { $ret r; }
     # struct statfs: type, bsize, blocks, bfree, bavail, files, ffree, fsid (2 x 32), namelen, frsize, flags
@@ -145,7 +145,7 @@ $fn:"os_dirent_next"(&[uint8] buf, uint64 len, &uint64 pos, &uint64 ino, &uint64
     *pos <- p + reclen;
     $ret true;
 }
-$fn:"os_sys_dup_onto_flags"(int64 fd, int64 target, uint64 flags) -> int64 { $ret $sys_call(OS_NR_DUP_ONTO_FLAGS, fd, target, flags); }
+$fn:"os_sys_dup_onto_flags"(int64 fd, int64 target, uint64 flags) -> int64 { $ret $host_dup3(fd, target, flags); }
 $fn:"os_sys_get_inheritable"(int64 fd) -> int64 {
     $var: int64 r <- $host_fcntl(fd, OS_FCNTL_GETFD, 0);
     $if (r < 0) { $ret r; }
@@ -189,4 +189,4 @@ $fn:"os_sys_tcsetpgrp"(int64 fd, int64 pgrp) -> int64 {
 $fn:"os_sys_memfd_create"(&[uint8] name0, uint64 flags) -> int64 { $ret $host_memfd_create(name0.ptr, flags); }
 $fn:"os_sys_eventfd"(uint64 initial, uint64 flags) -> int64 { $ret $host_eventfd2(initial, flags); }
 $fn:"os_sys_timerfd_create"(uint64 clock, uint64 flags) -> int64 { $ret $host_timerfd_create(clock, flags); }
-$fn:"os_sys_pidfd_open"(int64 pid, uint64 flags) -> int64 { $ret $sys_call(OS_NR_PIDFD_OPEN, pid, flags); }
+$fn:"os_sys_pidfd_open"(int64 pid, uint64 flags) -> int64 { $ret $host_pidfd_open(pid, flags); }

@@ -37,8 +37,8 @@ $fn: handle_write(int64 handle, ptr from, int64 n) -> int64 {
     $ret done;
 }
 $fn: handle_seek(int64 handle, int64 offset, int64 from) -> int64 { $ret $sys_call(SYSTEM_SEEK, handle, offset, from); }
-@cfg(target_arch = "x86_64") $fn: file_remove(ptr path) -> int64 { $ret $host_unlink(path); }
-@cfg(not(target_arch = "x86_64")) $fn: file_remove(ptr path) -> int64 { $ret $host_nanosleep(SYSTEM_HERE, path, 0); }
+@cfg(target_arch = "x86_64") $fn: file_remove(ptr path) -> int64 { $ret $sys_call(87, path); }
+@cfg(not(target_arch = "x86_64")) $fn: file_remove(ptr path) -> int64 { $ret $sys_call(35, SYSTEM_HERE, path, 0); }
 $fn: folder_create(ptr path) -> int64 { $ret $sys_mkdir(path, 493); }
-@cfg(target_arch = "x86_64") $fn: folder_remove(ptr path) -> int64 { $ret $host_rmdir(path); }
-@cfg(not(target_arch = "x86_64")) $fn: folder_remove(ptr path) -> int64 { $ret $host_nanosleep(SYSTEM_HERE, path, 512); }
+@cfg(target_arch = "x86_64") $fn: folder_remove(ptr path) -> int64 { $ret $sys_call(84, path); }
+@cfg(not(target_arch = "x86_64")) $fn: folder_remove(ptr path) -> int64 { $ret $sys_call(35, SYSTEM_HERE, path, 512); }

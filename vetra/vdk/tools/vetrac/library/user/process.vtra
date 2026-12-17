@@ -3,9 +3,9 @@ $lang: 6;
 # mvc user library: processes
 $import: system;
 $import: numbers;
-@cfg(target_arch = "x86_64") $fn: process_fork() -> int64 { $ret $host_fork(); }
+@cfg(target_arch = "x86_64") $fn: process_fork() -> int64 { $ret $sys_call(57); }
 # the generic targets have no call of that name: a clone that shares nothing and reports its end by the child signal
-@cfg(not(target_arch = "x86_64")) $fn: process_fork() -> int64 { $ret $host_semtimedop(17, 0, 0, 0, 0); }
+@cfg(not(target_arch = "x86_64")) $fn: process_fork() -> int64 { $ret $sys_call(220, 17, 0, 0, 0, 0); }
 $fn: process_identity() -> int64 { $ret $sys_call(SYSTEM_IDENTITY); }
 # replaces the program of this process; returns only when that fails
 $fn: process_execute(ptr path, ptr arguments, ptr environment) -> int64 { $ret $sys_call(SYSTEM_EXECUTE, path, arguments, environment); }

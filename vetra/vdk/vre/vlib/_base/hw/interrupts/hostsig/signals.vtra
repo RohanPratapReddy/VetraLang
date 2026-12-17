@@ -47,7 +47,7 @@ $fn:"host_sigmask_get"(&uint64 cur) -> int64 { $ret host_sigmask_apply(0, 0, cur
 $fn:"host_sigpending"(&uint64 set) -> int64 {
     $var: Arr[uint64:1] t; $var: int64 r <- 0;
     t[0] <- 0;
-    r <- $sys_call(HOST_NR_SIGPENDING, &t[0], 8);
+    r <- $host_rt_sigpending(&t[0], 8);
     $if (r < 0) { $ret ERR_INTR_HOST_CALL_FAILED; }
     *set <- t[0]; $ret 0;
 }
@@ -99,7 +99,7 @@ $fn:"cpu_halt_until_irq"(int64 timeout_ns, &uint64 sig) -> int64 {
 $fn:"host_signalfd_open"(uint64 set) -> int64 {
     $var: Arr[uint64:1] s; $var: int64 r <- 0;
     s[0] <- set & (HOST_SIG_UNBLOCKABLE ^ 0xFFFFFFFFFFFFFFFF);
-    r <- $sys_call(HOST_NR_SIGNALFD, 0 - 1, &s[0], 8, 0x80800);
+    r <- $host_signalfd4(0 - 1, &s[0], 8, 0x80800);
     $if (r < 0) { $ret ERR_INTR_HOST_CALL_FAILED; }
     $ret r;
 }

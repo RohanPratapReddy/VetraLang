@@ -166,7 +166,7 @@ $fn:"unix_domain_socket_recv_with_fds"(int64 sock, &[uint8] buf, &[int64] fds, &
     proc_host_put_u64(iov[0:16], 0, buf.ptr as uint64); proc_host_put_u64(iov[0:16], 8, buf.len);
     proc_host_put_u64(hdr[0:64], 16, (&iov[0]) as uint64); proc_host_put_u64(hdr[0:64], 24, 1);
     proc_host_put_u64(hdr[0:64], 32, (&ctl[0]) as uint64); proc_host_put_u64(hdr[0:64], 40, 256);
-    $loop { r <- $sys_call(PROC_NR_RECVMSG, sock, &hdr[0], 0x40000000 | flags); $if (r == 0 - 4) { $continue; } $break; }
+    $loop { r <- $host_recvmsg(sock, &hdr[0], 0x40000000 | flags); $if (r == 0 - 4) { $continue; } $break; }
     $if (r < 0) { $ret r; }
     clen <- proc_host_get_u64(hdr[0:64], 40);
     *message_flags <- proc_host_get_u32(hdr[0:64], 48);
