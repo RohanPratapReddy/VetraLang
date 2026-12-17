@@ -1,0 +1,254 @@
+$lang: 6;
+# py_struct.vtra : Python `struct` calcsize, pack and unpack, with the sizes and alignment of x86_64 Linux for the
+# native forms. The codes are x c b B ? h H i I l L q Q n N f d s p; the half float e and the pointer P are not here.
+
+# one value: integers and booleans in number, floats in real and the text of c, s and p in bytes. unsigned marks a
+# number that holds the bit pattern of an unsigned 64 bit value
+$struct: PackValue {
+    int64 number;
+    float64 real;
+    $list[uint8] bytes;
+    bool unsigned;
+}
+$struct: PackBytes {
+    $list[uint8] data;
+    bool ok;
+}
+$struct: PackValues {
+    $list[PackValue] values;
+    bool ok;
+}
+$fn: pack_int(v: int64) -> PackValue { $var: $list[uint8] none <- []; $ret PackValue { number: v, real: 0.0, bytes: none, unsigned: false }; }
+$fn: pack_float(v: float64) -> PackValue { $var: $list[uint8] none <- []; $ret PackValue { number: 0, real: v, bytes: none, unsigned: false }; }
+$fn: pack_text(v: &$list[uint8]) -> PackValue {
+    $var: $list[uint8] copy <- [];
+    $var: uint64 i <- 0;
+    $while (i < v.len()) { copy.push(v[i]); i <- i + 1; }
+    $ret PackValue { number: 0, real: 0.0, bytes: copy, unsigned: false };
+}
+$fn: pack_uint(v: uint64) -> PackValue {
+    $var: $list[uint8] none <- [];
+    $ret PackValue { number: v as int64, real: 0.0, bytes: none, unsigned: true };
+}
+# the size of a code; 0 for a code that the mode does not have
+$fn: _ps_size(c: uint8, native: bool) -> uint64 {
+    $if (c == 'x' || c == 'c' || c == 'b' || c == 'B' || c == '?' || c == 's' || c == 'p') { $ret 1; }
+    $if (c == 'h' || c == 'H') { $ret 2; }
+    $if (c == 'i' || c == 'I' || c == 'f') { $ret 4; }
+    $if (c == 'q' || c == 'Q' || c == 'd') { $ret 8; }
+    $if (c == 'l' || c == 'L') {
+        $if (native) { $ret 8; }
+        $ret 4;
+    }
+    $if ((c == 'n' || c == 'N') && native) { $ret 8; }
+    $ret 0;
+}
+$struct: _PsItem {
+    uint8 code;
+    uint64 count;
+    uint64 offset;
+}
+$struct: _PsPlan {
+    $list[_PsItem] items;
+    uint64 size;
+    bool big;
+    bool native;
+    bool ok;
+}
+$fn: _ps_space(c: uint8) -> bool { $ret c == ' ' || (c >= 9 && c <= 13); }
+$fn: _ps_plan(format: str) -> _PsPlan {
+    $var: _PsPlan plan <- _PsPlan { items: $list[_PsItem]::new(), size: 0, big: false, native: true, ok: false };
+    $var: uint64 i <- 0;
+    $var: bool align <- true;
+    $if (format.len > 0) {
+        $var: uint8 m <- format[0];
+        $if (m == '@') { i <- 1; }
+        $elif (m == '=' || m == '<') { i <- 1; align <- false; }
+        $elif (m == '>' || m == '!') { i <- 1; align <- false; plan.big <- true; }
+    }
+    plan.native <- align;
+    $while (i < format.len) {
+        $var: uint8 c <- format[i];
+        i <- i + 1;
+        $if (_ps_space(c)) { $continue; }
+        $var: uint64 count <- 1;
+        $if (c >= '0' && c <= '9') {
+            count <- (c - '0') as uint64;
+            $while (i < format.len && format[i] >= '0' && format[i] <= '9') {
+                $if (count > 100000000) { $ret plan; }
+                count <- count * 10 + (format[i] - '0') as uint64;
+                i <- i + 1;
+            }
+            $if (i >= format.len) { $ret plan; }
+            c <- format[i];
+            i <- i + 1;
+        }
+        $var: uint64 size <- _ps_size(c, plan.native);
+        $if (size == 0) { $ret plan; }
+        # native mode aligns each item to its size, also when the count is 0
+        $if (align && plan.size % size != 0) { plan.size <- plan.size + size - plan.size % size; }
+        plan.items.push(_PsItem { code: c, count: count, offset: plan.size });
+        plan.size <- plan.size + size * count;
+    }
+    plan.ok <- true;
+    $ret plan;
+}
+# the size in bytes, or -1 for a bad format
+$fn: struct_calcsize(format: str) -> int64 {
+    $var: _PsPlan plan <- _ps_plan(format);
+    $if (!plan.ok) { $ret -1; }
+    $ret plan.size as int64;
+}
+$fn: _ps_put(out: &mut $list[uint8], at: uint64, v: uint64, size: uint64, big: bool) -> void {
+    $var: uint64 i <- 0;
+    $while (i < size) {
+        $var: uint64 shift <- 8 * i;
+        $if (big) { shift <- 8 * (size - 1 - i); }
+        out[at + i] <- ((v >&s shift) & 255) as uint8;
+        i <- i + 1;
+    }
+}
+$fn: _ps_get(data: &$list[uint8], at: uint64, size: uint64, big: bool) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < size) {
+        $var: uint64 shift <- 8 * i;
+        $if (big) { shift <- 8 * (size - 1 - i); }
+        v <- v | ((data[at + i] as uint64) <&s shift);
+        i <- i + 1;
+    }
+    $ret v;
+}
+$fn: _ps_signed(c: uint8) -> bool { $ret c == 'b' || c == 'h' || c == 'i' || c == 'l' || c == 'q' || c == 'n'; }
+$fn: _ps_fits(v: int64, unsigned: bool, c: uint8, size: uint64) -> bool {
+    # an unsigned value of 2 ** 63 or more has a negative pattern and fits only the unsigned 64 bit codes
+    $if (unsigned && v < 0) { $ret size == 8 && !_ps_signed(c); }
+    $if (size == 8) { $ret _ps_signed(c) || v >= 0; }
+    $var: int64 span <- (1 <&s (8 * size)) as int64;
+    $if (_ps_signed(c)) { $ret v >= 0 - span // 2 && v < span // 2; }
+    $ret v >= 0 && v < span;
+}
+# not ok for a bad format, the wrong number of values, a value out of range or a c that is not one byte
+$fn: struct_pack(format: str, values: &$list[PackValue]) -> PackBytes {
+    $var: $list[uint8] out <- [];
+    $var: _PsPlan plan <- _ps_plan(format);
+    $if (!plan.ok) { $ret PackBytes { data: out, ok: false }; }
+    $var: uint64 i <- 0;
+    $while (i < plan.size) { out.push(0); i <- i + 1; }
+    $var: uint64 used <- 0;
+    $var: uint64 k <- 0;
+    $while (k < plan.items.len()) {
+        $var: _PsItem item <- plan.items[k];
+        k <- k + 1;
+        $var: uint8 c <- item.code;
+        $if (c == 'x') { $continue; }
+        $if (c == 's' || c == 'p') {
+            $if (used >= values.len()) { $ret PackBytes { data: out, ok: false }; }
+            $var: uint64 room <- item.count;
+            $var: uint64 at <- item.offset;
+            $var: uint64 length <- values[used].bytes.len();
+            $if (c == 'p') {
+                $if (room == 0) { used <- used + 1; $continue; }
+                room <- room - 1;
+                $if (length > room) { length <- room; }
+                $if (length > 255) { length <- 255; }
+                out[at] <- length as uint8;
+                at <- at + 1;
+            }
+            $if (length > room) { length <- room; }
+            i <- 0;
+            $while (i < length) { out[at + i] <- values[used].bytes[i]; i <- i + 1; }
+            used <- used + 1;
+            $continue;
+        }
+        $var: uint64 size <- _ps_size(c, plan.native);
+        $var: uint64 n <- 0;
+        $while (n < item.count) {
+            $if (used >= values.len()) { $ret PackBytes { data: out, ok: false }; }
+            $var: uint64 at <- item.offset + n * size;
+            $if (c == 'c') {
+                $if (values[used].bytes.len() != 1) { $ret PackBytes { data: out, ok: false }; }
+                out[at] <- values[used].bytes[0];
+            } $elif (c == '?') {
+                $if (values[used].number != 0) { out[at] <- 1; }
+            } $elif (c == 'f') {
+                $var: float64 r <- values[used].real;
+                $var: float32 narrow <- r as float32;
+                # a finite double too large for a float is an error
+                $if (r - r == 0.0 && narrow - narrow != 0.0) { $ret PackBytes { data: out, ok: false }; }
+                $var: uint32 bits <- *((&narrow) as &uint32);
+                _ps_put(&mut out, at, bits as uint64, 4, plan.big);
+            } $elif (c == 'd') {
+                $var: float64 r <- values[used].real;
+                $var: uint64 bits <- *((&r) as &uint64);
+                _ps_put(&mut out, at, bits, 8, plan.big);
+            } $else {
+                $var: int64 v <- values[used].number;
+                $if (!_ps_fits(v, values[used].unsigned, c, size)) { $ret PackBytes { data: out, ok: false }; }
+                _ps_put(&mut out, at, v as uint64, size, plan.big);
+            }
+            used <- used + 1;
+            n <- n + 1;
+        }
+    }
+    $ret PackBytes { data: out, ok: used == values.len() };
+}
+# not ok for a bad format or data of another length
+$fn: struct_unpack(format: str, data: &$list[uint8]) -> PackValues {
+    $var: $list[PackValue] out <- $list[PackValue]::new();
+    $var: _PsPlan plan <- _ps_plan(format);
+    $if (!plan.ok || data.len() != plan.size) { $ret PackValues { values: out, ok: false }; }
+    $var: uint64 k <- 0;
+    $while (k < plan.items.len()) {
+        $var: _PsItem item <- plan.items[k];
+        k <- k + 1;
+        $var: uint8 c <- item.code;
+        $if (c == 'x') { $continue; }
+        $if (c == 's' || c == 'p') {
+            $var: uint64 at <- item.offset;
+            $var: uint64 length <- item.count;
+            $if (c == 'p') {
+                length <- 0;
+                $if (item.count > 0) {
+                    length <- data[at] as uint64;
+                    $if (length > item.count - 1) { length <- item.count - 1; }
+                    at <- at + 1;
+                }
+            }
+            $var: $list[uint8] text <- [];
+            $var: uint64 i <- 0;
+            $while (i < length) { text.push(data[at + i]); i <- i + 1; }
+            out.push(pack_text(&text));
+            $continue;
+        }
+        $var: uint64 size <- _ps_size(c, plan.native);
+        $var: uint64 n <- 0;
+        $while (n < item.count) {
+            $var: uint64 at <- item.offset + n * size;
+            $if (c == 'c') {
+                $var: $list[uint8] one <- [data[at]];
+                out.push(pack_text(&one));
+            } $elif (c == '?') {
+                $var: int64 flag <- 0;
+                $if (data[at] != 0) { flag <- 1; }
+                out.push(pack_int(flag));
+            } $elif (c == 'f') {
+                $var: uint32 bits <- _ps_get(data, at, 4, plan.big) as uint32;
+                $var: float32 f <- *((&bits) as &float32);
+                out.push(pack_float(f as float64));
+            } $elif (c == 'd') {
+                $var: uint64 bits <- _ps_get(data, at, 8, plan.big);
+                out.push(pack_float(*((&bits) as &float64)));
+            } $else {
+                $var: uint64 raw <- _ps_get(data, at, size, plan.big);
+                $if (_ps_signed(c) && size < 8 && (raw >&s (8 * size - 1)) != 0) {
+                    raw <- raw | (0xFFFFFFFFFFFFFFFF <&s (8 * size));
+                }
+                $if (_ps_signed(c)) { out.push(pack_int(raw as int64)); } $else { out.push(pack_uint(raw)); }
+            }
+            n <- n + 1;
+        }
+    }
+    $ret PackValues { values: out, ok: true };
+}
+$export: $all;

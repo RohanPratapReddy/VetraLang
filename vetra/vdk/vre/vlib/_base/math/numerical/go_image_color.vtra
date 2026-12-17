@@ -1,0 +1,55 @@
+$lang: 6;
+# go_image_color.vtra : the colour conversions of Go `image/color` on 8 bit channels.
+
+$struct: ColorBytes3 {
+    uint8 first;
+    uint8 second;
+    uint8 third;
+}
+$struct: ColorBytes4 {
+    uint8 first;
+    uint8 second;
+    uint8 third;
+    uint8 fourth;
+}
+# the top byte of a 16.16 fixed point value, clamped to 0..255
+$fn: _ic_clamp(v: int64) -> uint8 {
+    $if (v < 0) { $ret 0; }
+    $if (v >= 0x1000000) { $ret 255; }
+    $ret (v // 65536) as uint8;
+}
+$fn: color_rgb_to_ycbcr(r: uint8, g: uint8, b: uint8) -> ColorBytes3 {
+    $var: int64 r1 <- r as int64;
+    $var: int64 g1 <- g as int64;
+    $var: int64 b1 <- b as int64;
+    $var: int64 y <- (19595 * r1 + 38470 * g1 + 7471 * b1 + 32768) // 65536;
+    $var: int64 cb <- -11056 * r1 - 21712 * g1 + 32768 * b1 + 8421376;
+    $var: int64 cr <- 32768 * r1 - 27440 * g1 - 5328 * b1 + 8421376;
+    $ret ColorBytes3 { first: y as uint8, second: _ic_clamp(cb), third: _ic_clamp(cr) };
+}
+$fn: color_ycbcr_to_rgb(y: uint8, cb: uint8, cr: uint8) -> ColorBytes3 {
+    $var: int64 yy <- (y as int64) * 65793;
+    $var: int64 b1 <- (cb as int64) - 128;
+    $var: int64 r1 <- (cr as int64) - 128;
+    $ret ColorBytes3 { first: _ic_clamp(yy + 91881 * r1), second: _ic_clamp(yy - 22554 * b1 - 46802 * r1),
+                       third: _ic_clamp(yy + 116130 * b1) };
+}
+$fn: color_rgb_to_cmyk(r: uint8, g: uint8, b: uint8) -> ColorBytes4 {
+    $var: uint32 rr <- r as uint32;
+    $var: uint32 gg <- g as uint32;
+    $var: uint32 bb <- b as uint32;
+    $var: uint32 w <- rr;
+    $if (w < gg) { w <- gg; }
+    $if (w < bb) { w <- bb; }
+    $if (w == 0) { $ret ColorBytes4 { first: 0, second: 0, third: 0, fourth: 255 }; }
+    $ret ColorBytes4 { first: ((w - rr) * 255 // w) as uint8, second: ((w - gg) * 255 // w) as uint8,
+                       third: ((w - bb) * 255 // w) as uint8, fourth: (255 - w) as uint8 };
+}
+$fn: color_cmyk_to_rgb(c: uint8, m: uint8, y: uint8, k: uint8) -> ColorBytes3 {
+    $var: uint64 w <- 65535 - (k as uint64) * 257;
+    $var: uint64 r <- (65535 - (c as uint64) * 257) * w // 65535;
+    $var: uint64 g <- (65535 - (m as uint64) * 257) * w // 65535;
+    $var: uint64 b <- (65535 - (y as uint64) * 257) * w // 65535;
+    $ret ColorBytes3 { first: (r >&s 8) as uint8, second: (g >&s 8) as uint8, third: (b >&s 8) as uint8 };
+}
+$export: $all;

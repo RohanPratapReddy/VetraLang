@@ -1,0 +1,248 @@
+$lang: 6;
+# py_fnmatch.vtra : Python `fnmatch.translate`, `glob.translate`, `glob.escape` and `glob.has_magic` (POSIX separators).
+# Text is a list of code points; the translations are regular expressions in Python `re` syntax.
+
+$fn: _fm_add(out: &mut $list[uint32], s: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { out.push(s[i] as uint32); i <- i + 1; }
+}
+$fn: _fm_append(out: &mut $list[uint32], s: &$list[uint32]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len()) { out.push(s[i]); i <- i + 1; }
+}
+# re.escape of one code point
+$fn: _fm_literal(out: &mut $list[uint32], c: uint32) -> void {
+    $if (c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}' || c == '?' || c == '*' || c == '+' || c == '-'
+         || c == '|' || c == '^' || c == '$' || c == '\\' || c == '.' || c == '&' || c == '~' || c == '#' || c == ' '
+         || (c >= 9 && c <= 13)) { out.push('\\'); }
+    out.push(c);
+}
+# the body of a set: the ranges that are empty are removed and the rest escaped
+$fn: _fm_set(out: &mut $list[uint32], pat: &$list[uint32], from: uint64, to: uint64) -> void {
+    $var: bool dashes <- false;
+    $var: uint64 i <- from;
+    $while (i < to) {
+        $if (pat[i] == '-') { dashes <- true; }
+        i <- i + 1;
+    }
+    $var: $list[uint32] body <- [];
+    $if (!dashes) {
+        i <- from;
+        $while (i < to) {
+            body.push(pat[i]);
+            $if (pat[i] == '\\') { body.push('\\'); }
+            i <- i + 1;
+        }
+    } $else {
+        # the chunks between range dashes, as [start, end) pairs of positions; a chunk that lost characters to an
+        # empty range is rebuilt, so the chunks are kept as their own lists laid end to end
+        $var: $list[uint32] text <- [];
+        $var: $list[uint64] ends <- [];
+        $var: uint64 at <- from;
+        $var: uint64 k <- from + 1;
+        $if (pat[from] == '!') { k <- from + 2; }
+        $while (true) {
+            $var: uint64 p <- k;
+            $while (p < to && pat[p] != '-') { p <- p + 1; }
+            $if (p >= to) { $break; }
+            i <- at;
+            $while (i < p) { text.push(pat[i]); i <- i + 1; }
+            ends.push(text.len());
+            at <- p + 1;
+            k <- p + 3;
+        }
+        $var: bool trailing <- at >= to;
+        $if (!trailing) {
+            i <- at;
+            $while (i < to) { text.push(pat[i]); i <- i + 1; }
+            ends.push(text.len());
+        }
+        # remove the ranges whose start is above their end, from the last chunk back
+        $var: uint64 count <- ends.len();
+        $var: $list[uint64] lo <- [];
+        $var: $list[uint64] hi <- [];
+        i <- 0;
+        $while (i < count) {
+            $var: uint64 b <- 0;
+            $if (i > 0) { b <- ends[i - 1]; }
+            lo.push(b);
+            hi.push(ends[i]);
+            i <- i + 1;
+        }
+        $var: $list[$list[uint32]] chunks <- $list[$list[uint32]]::new();
+        i <- 0;
+        $while (i < count) {
+            $var: $list[uint32] one <- [];
+            $var: uint64 q <- lo[i];
+            $while (q < hi[i]) { one.push(text[q]); q <- q + 1; }
+            chunks.push(one);
+            i <- i + 1;
+        }
+        $if (trailing && count > 0) { chunks[count - 1].push('-'); }
+        $var: uint64 m <- count;
+        $while (m > 1) {
+            m <- m - 1;
+            $var: uint64 left <- chunks[m - 1].len();
+            $if (chunks[m - 1][left - 1] > chunks[m][0]) {
+                $var: $list[uint32] joined <- [];
+                i <- 0;
+                $while (i + 1 < left) { joined.push(chunks[m - 1][i]); i <- i + 1; }
+                i <- 1;
+                $while (i < chunks[m].len()) { joined.push(chunks[m][i]); i <- i + 1; }
+                chunks[m - 1] <- joined;
+                i <- m;
+                $while (i + 1 < count) { chunks[i] <- _fm_copy(&chunks[i + 1]); i <- i + 1; }
+                count <- count - 1;
+            }
+        }
+        i <- 0;
+        $while (i < count) {
+            $if (i > 0) { body.push('-'); }
+            $var: uint64 q <- 0;
+            $while (q < chunks[i].len()) {
+                $if (chunks[i][q] == '\\' || chunks[i][q] == '-') { body.push('\\'); }
+                body.push(chunks[i][q]);
+                q <- q + 1;
+            }
+            i <- i + 1;
+        }
+    }
+    $if (body.len() == 0) { _fm_add(out, "(?!)"); $ret; }
+    $if (body.len() == 1 && body[0] == '!') { out.push('.'); $ret; }
+    out.push('[');
+    i <- 0;
+    $var: uint32 first <- body[0];
+    $if (first == '!') { out.push('^'); i <- 1; }
+    $elif (first == '^' || first == '[') { out.push('\\'); }
+    $while (i < body.len()) {
+        $if (body[i] == '&' || body[i] == '~' || body[i] == '|') { out.push('\\'); }
+        out.push(body[i]);
+        i <- i + 1;
+    }
+    out.push(']');
+}
+$fn: _fm_copy(s: &$list[uint32]) -> $list[uint32] {
+    $var: $list[uint32] out <- [];
+    _fm_append(&mut out, s);
+    $ret out;
+}
+# appends the translation of pat[from..to]; the positions where a "*" was written are appended to stars
+$fn: _fm_parts(out: &mut $list[uint32], stars: &mut $list[uint64], pat: &$list[uint32], from: uint64, to: uint64, star: str, any: str) -> void {
+    $var: uint64 i <- from;
+    $while (i < to) {
+        $var: uint32 c <- pat[i];
+        i <- i + 1;
+        $if (c == '*') {
+            stars.push(out.len());
+            _fm_add(out, star);
+            $while (i < to && pat[i] == '*') { i <- i + 1; }
+        } $elif (c == '?') {
+            _fm_add(out, any);
+        } $elif (c == '[') {
+            $var: uint64 j <- i;
+            $if (j < to && pat[j] == '!') { j <- j + 1; }
+            $if (j < to && pat[j] == ']') { j <- j + 1; }
+            $while (j < to && pat[j] != ']') { j <- j + 1; }
+            $if (j >= to) {
+                _fm_add(out, "\\[");
+            } $else {
+                _fm_set(out, pat, i, j);
+                i <- j + 1;
+            }
+        } $else {
+            _fm_literal(out, c);
+        }
+    }
+}
+$fn: fnmatch_translate(pat: &$list[uint32]) -> $list[uint32] {
+    $var: $list[uint32] parts <- [];
+    $var: $list[uint64] stars <- [];
+    _fm_parts(&mut parts, &mut stars, pat, 0, pat.len(), "*", ".");
+    $var: $list[uint32] out <- [];
+    _fm_add(&mut out, "(?s:");
+    $var: uint64 end <- parts.len();
+    $if (stars.len() > 0) { end <- stars[0]; }
+    $var: uint64 i <- 0;
+    $while (i < end) { out.push(parts[i]); i <- i + 1; }
+    # the piece before each later star is matched lazily and atomically
+    $var: uint64 k <- 1;
+    $while (k < stars.len()) {
+        _fm_add(&mut out, "(?>.*?");
+        i <- stars[k - 1] + 1;
+        $while (i < stars[k]) { out.push(parts[i]); i <- i + 1; }
+        out.push(')');
+        k <- k + 1;
+    }
+    $if (stars.len() > 0) {
+        _fm_add(&mut out, ".*");
+        i <- stars[stars.len() - 1] + 1;
+        $while (i < parts.len()) { out.push(parts[i]); i <- i + 1; }
+    }
+    _fm_add(&mut out, ")\\z");
+    $ret out;
+}
+$fn: glob_has_magic(s: &$list[uint32]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.len()) {
+        $if (s[i] == '*' || s[i] == '?' || s[i] == '[') { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: glob_escape(s: &$list[uint32]) -> $list[uint32] {
+    $var: $list[uint32] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len()) {
+        $if (s[i] == '*' || s[i] == '?' || s[i] == '[') { out.push('['); out.push(s[i]); out.push(']'); }
+        $else { out.push(s[i]); }
+        i <- i + 1;
+    }
+    $ret out;
+}
+$fn: _fm_is_double(pat: &$list[uint32], from: uint64, to: uint64) -> bool {
+    $ret to - from == 2 && pat[from] == '*' && pat[from + 1] == '*';
+}
+$fn: glob_translate(pat: &$list[uint32], recursive: bool, include_hidden: bool) -> $list[uint32] {
+    $var: str one_last <- "[^/.][^/]*";
+    $var: str one <- "[^/.][^/]*/";
+    $var: str many <- "(?:[^/.][^/]*/)*";
+    $var: str many_last <- "(?:[^/.][^/]*/)*(?:[^/.][^/]*)?";
+    $if (include_hidden) {
+        one_last <- "[^/]+";
+        one <- "[^/]+/";
+        many <- "(?:.+/)?";
+        many_last <- ".*";
+    }
+    $var: $list[uint32] out <- [];
+    _fm_add(&mut out, "(?s:");
+    $var: uint64 n <- pat.len();
+    $var: uint64 from <- 0;
+    $while (from <= n) {
+        $var: uint64 to <- from;
+        $while (to < n && pat[to] != '/') { to <- to + 1; }
+        $var: bool last <- to == n;
+        $if (to - from == 1 && pat[from] == '*') {
+            $if (last) { _fm_add(&mut out, one_last); } $else { _fm_add(&mut out, one); }
+        } $elif (recursive && _fm_is_double(pat, from, to)) {
+            $if (last) {
+                _fm_add(&mut out, many_last);
+            } $else {
+                $var: uint64 after <- to + 1;
+                $var: uint64 end <- after;
+                $while (end < n && pat[end] != '/') { end <- end + 1; }
+                $if (!_fm_is_double(pat, after, end)) { _fm_add(&mut out, many); }
+            }
+        } $else {
+            $if (to > from) {
+                $if (!include_hidden && (pat[from] == '*' || pat[from] == '?')) { _fm_add(&mut out, "(?!\\.)"); }
+                $var: $list[uint64] stars <- [];
+                _fm_parts(&mut out, &mut stars, pat, from, to, "[^/]*", "[^/]");
+            }
+            $if (!last) { out.push('/'); }
+        }
+        from <- to + 1;
+    }
+    _fm_add(&mut out, ")\\z");
+    $ret out;
+}
+$export: $all;

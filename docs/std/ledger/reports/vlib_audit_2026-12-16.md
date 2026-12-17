@@ -92,6 +92,10 @@ Found 49,871, missing 248,842; two runs give identical output.
 - 630 of 645 package indexes compile with the compiler used here. The other 15 are under `mvc/`, last changed 2026-12-05; some need a target this check does not set, the rest report operand type errors.
 - All 25 programs of `tests/vdk/vlib_run` pass.
 
+## Added on 2026-12-17
+
+Each checked against CPython or Go on the same inputs: `encodings.punycode`; Python `math` (`comb`, `perm`, `prod`, `fsum`, `sumprod`, `dist`, `isclose`, `degrees`, `radians`, `ulp`); Go `math` (`Erfinv`, `Erfcinv`, `Nextafter32`, `Pow10`, float bits); Go `encoding/json` `Valid`, `Compact`, `Indent`, `HTMLEscape`; the `text/template` HTML and JavaScript escapers; `fnmatch.translate`, `glob.translate` and `glob.escape`; `struct`; Go `image/color` RGB, YCbCr and CMYK conversions.
+
 ## How it was checked
 
 `tools/ledger_audit.py` processes every row of every ledger table (`python3 -I tools/ledger_audit.py <output dir>`; it writes `rows.tsv`, one line per ledger row, `families.tsv`, `regress.tsv` and `summary.txt`). Two runs give identical output. `pdf_inventory.tsv` is checked against the ledger ids.
