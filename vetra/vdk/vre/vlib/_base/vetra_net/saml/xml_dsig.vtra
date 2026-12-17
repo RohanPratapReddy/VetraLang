@@ -1,0 +1,397 @@
+$lang: 6;
+# xml_dsig.vtra : XML Signature (W3C xmldsig-core) in the enveloped form SAML uses, with RSA keys.
+#   verify   finds the SignedInfo, canonicalizes it with the method it names, checks every Reference (the element it points to by
+#            URI="" or URI="#id" or #xpointer(id('id')), the enveloped signature transform, a canonicalization transform with an
+#            InclusiveNamespaces prefix list, the digest) and then the RSA signature over SignedInfo
+#   sign     builds the Signature element for the element with a given ID (digest, SignedInfo, signature, optional X509Certificate in
+#            KeyInfo) and inserts it where SAML wants it, after the Issuer child or else first
+#   keys     the certificates a KeyInfo carries are returned as DER; which key to trust is the caller's decision
+# Algorithms: RSA with SHA-1, SHA-256, SHA-384, SHA-512 (SHA-1 only when the policy allows it); canonicalization 1.0 and exclusive 1.0, with and
+# without comments; digests SHA-1, SHA-256, SHA-384, SHA-512. Only references inside the document are followed.
+# The signed document is written from the parsed text, so line ends are the normalized ones (CR LF and CR become LF) and nothing else changes.
+# Not covered: DSA and ECDSA, HMAC, XPath and XSLT transforms, base64 transform, references to other documents or Object elements,
+# Canonical XML 1.1, XAdES, KeyValue and RetrievalMethod resolution.
+$import: ./xml_dom;
+$import: ./xml_c14n;
+$import: ./asn1_x509;
+$import: ./rsa_pkcs1;
+
+$struct: DsigPolicy { bool allow_sha1; bool require_one_reference; }
+$fn: dsig_policy() -> DsigPolicy { $ret DsigPolicy { allow_sha1: false, require_one_reference: true }; }
+$struct: DsigResult { bool ok; $list[uint8] error; uint64 signature; $list[uint64] referenced; }
+$struct: DsigSigned { bool ok; $list[uint8] data; $list[uint8] error; }
+
+$const: str DS_NS <- "http://www.w3.org/2000/09/xmldsig#";
+$const: str EXC_NS <- "http://www.w3.org/2001/10/xml-exc-c14n#";
+$fn: ds_ns() -> $list[uint8] { $ret xml_bytes("http://www.w3.org/2000/09/xmldsig#"); }
+$fn: _ds_fail(r: &mut DsigResult, msg: str) -> DsigResult {
+    r.ok <- false;
+    r.error <- xml_bytes(msg);
+    $ret DsigResult { ok: false, error: xml_bytes(msg), signature: r.signature, referenced: [] };
+}
+$fn: _ds_is(doc: &XmlDoc, n: uint64, uri: str, local: str) -> bool {
+    $ret n < doc.nodes.len() && doc.nodes[n].kind == XML_ELEMENT && xml_eq_str(&doc.nodes[n].local, local) && xml_eq_str(&doc.nodes[n].uri, uri);
+}
+# the element children of n, in order
+$fn: _ds_kids(doc: &XmlDoc, n: uint64) -> $list[uint64] {
+    $var: $list[uint64] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < doc.nodes[n].kids.len()) {
+        $if (doc.nodes[n].kids[i] < doc.nodes.len() && doc.nodes[doc.nodes[n].kids[i]].kind == XML_ELEMENT) { o.push(doc.nodes[n].kids[i]); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: _ds_trim(t: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- t.len();
+    $while (a < b && (t[a] == 32 || t[a] == 9 || t[a] == 10 || t[a] == 13)) { a <- a + 1; }
+    $while (b > a && (t[b - 1] == 32 || t[b - 1] == 9 || t[b - 1] == 10 || t[b - 1] == 13)) { b <- b - 1; }
+    $var: $list[uint8] o <- [];
+    $while (a < b) { o.push(t[a]); a <- a + 1; }
+    $ret o;
+}
+$fn: _ds_attr_or_empty(doc: &XmlDoc, n: uint64, name: str) -> $list[uint8] {
+    $var: XmlStr a <- xml_attr(doc, n, name);
+    $if (a.ok) { $ret a.v.clone(); }
+    $ret [];
+}
+# the elements whose ID, Id or id attribute has the value
+$fn: dsig_find_ids(doc: &XmlDoc, id: &$list[uint8]) -> $list[uint64] {
+    $var: $list[uint64] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < doc.nodes.len()) {
+        $if (doc.nodes[i].kind == XML_ELEMENT) {
+            $var: uint64 k <- 0;
+            $var: bool hit <- false;
+            $while (k < doc.nodes[i].attrs.len()) {
+                $if (doc.nodes[i].attrs[k].uri.len() == 0 && doc.nodes[i].attrs[k].prefix.len() == 0 && (xml_eq_str(&doc.nodes[i].attrs[k].local, "ID") || xml_eq_str(&doc.nodes[i].attrs[k].local, "Id") || xml_eq_str(&doc.nodes[i].attrs[k].local, "id")) && xml_eq(&doc.nodes[i].attrs[k].value, id)) { hit <- true; }
+                k <- k + 1;
+            }
+            $if (hit) { o.push(i); }
+        }
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: _ds_is_descendant(doc: &XmlDoc, n: uint64, anc: uint64) -> bool {
+    $var: uint64 p <- n;
+    $while (p != XML_NONE && p < doc.nodes.len()) {
+        $if (p == anc) { $ret true; }
+        p <- doc.nodes[p].parent;
+    }
+    $ret false;
+}
+# canonicalization method URI to options; false when unsupported
+$fn: _ds_c14n_method(alg: &$list[uint8], opt: &mut C14nOptions) -> bool {
+    $if (xml_eq_str(alg, "http://www.w3.org/TR/2001/REC-xml-c14n-20010315")) { opt.exclusive <- false; opt.comments <- false; $ret true; }
+    $if (xml_eq_str(alg, "http://www.w3.org/TR/2001/REC-xml-c14n-20010315#WithComments")) { opt.exclusive <- false; opt.comments <- true; $ret true; }
+    $if (xml_eq_str(alg, "http://www.w3.org/2001/10/xml-exc-c14n#")) { opt.exclusive <- true; opt.comments <- false; $ret true; }
+    $if (xml_eq_str(alg, "http://www.w3.org/2001/10/xml-exc-c14n#WithComments")) { opt.exclusive <- true; opt.comments <- true; $ret true; }
+    $ret false;
+}
+$fn: _ds_prefix_list(doc: &XmlDoc, method: uint64, opt: &mut C14nOptions) -> bool {
+    $var: $list[uint64] ks <- _ds_kids(doc, method);
+    $var: uint64 i <- 0;
+    $while (i < ks.len()) {
+        $if (_ds_is(doc, ks[i], EXC_NS, "InclusiveNamespaces") && opt.exclusive) {
+            $var: XmlStr pl <- xml_attr(doc, ks[i], "PrefixList");
+            $if (pl.ok) {
+                $var: $list[uint8] cur <- [];
+                $var: uint64 q <- 0;
+                $while (q <= pl.v.len()) {
+                    $if (q == pl.v.len() || pl.v[q] == 32 || pl.v[q] == 9 || pl.v[q] == 10 || pl.v[q] == 13) {
+                        $if (cur.len() > 0) {
+                            $if (xml_eq_str(&cur, "#default")) { opt.inclusive_prefixes.push([]); } $else { opt.inclusive_prefixes.push(cur.clone()); }
+                            cur <- [];
+                        }
+                    } $else { cur.push(pl.v[q]); }
+                    q <- q + 1;
+                }
+            }
+        } $else { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: _ds_digest_alg(uri: &$list[uint8]) -> uint64 {
+    $if (xml_eq_str(uri, "http://www.w3.org/2000/09/xmldsig#sha1")) { $ret RSA_SHA1; }
+    $if (xml_eq_str(uri, "http://www.w3.org/2001/04/xmlenc#sha256")) { $ret RSA_SHA256; }
+    $if (xml_eq_str(uri, "http://www.w3.org/2001/04/xmldsig-more#sha384")) { $ret RSA_SHA384; }
+    $if (xml_eq_str(uri, "http://www.w3.org/2001/04/xmlenc#sha512")) { $ret RSA_SHA512; }
+    $ret 0;
+}
+$fn: _ds_sig_alg(uri: &$list[uint8]) -> uint64 {
+    $if (xml_eq_str(uri, "http://www.w3.org/2000/09/xmldsig#rsa-sha1")) { $ret RSA_SHA1; }
+    $if (xml_eq_str(uri, "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256")) { $ret RSA_SHA256; }
+    $if (xml_eq_str(uri, "http://www.w3.org/2001/04/xmldsig-more#rsa-sha384")) { $ret RSA_SHA384; }
+    $if (xml_eq_str(uri, "http://www.w3.org/2001/04/xmldsig-more#rsa-sha512")) { $ret RSA_SHA512; }
+    $ret 0;
+}
+$fn: _ds_digest_uri(alg: uint64) -> str {
+    $if (alg == RSA_SHA1) { $ret "http://www.w3.org/2000/09/xmldsig#sha1"; }
+    $if (alg == RSA_SHA384) { $ret "http://www.w3.org/2001/04/xmldsig-more#sha384"; }
+    $if (alg == RSA_SHA512) { $ret "http://www.w3.org/2001/04/xmlenc#sha512"; }
+    $ret "http://www.w3.org/2001/04/xmlenc#sha256";
+}
+$fn: _ds_sig_uri(alg: uint64) -> str {
+    $if (alg == RSA_SHA1) { $ret "http://www.w3.org/2000/09/xmldsig#rsa-sha1"; }
+    $if (alg == RSA_SHA384) { $ret "http://www.w3.org/2001/04/xmldsig-more#rsa-sha384"; }
+    $if (alg == RSA_SHA512) { $ret "http://www.w3.org/2001/04/xmldsig-more#rsa-sha512"; }
+    $ret "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
+}
+$fn: _ds_ct_equal(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 d <- 0;
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { d <- d | ((a[i] ^ b[i]) as uint64); i <- i + 1; }
+    $ret d == 0;
+}
+# the certificates a KeyInfo carries (DER), in order
+$fn: dsig_key_certs(doc: &XmlDoc, sig: uint64) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] o <- [];
+    $var: uint64 ki <- xml_child(doc, sig, DS_NS, "KeyInfo");
+    $if (ki == XML_NONE) { $ret o; }
+    $var: $list[uint64] xs <- xml_children(doc, ki, DS_NS, "X509Data");
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $var: $list[uint64] cs <- xml_children(doc, xs[i], DS_NS, "X509Certificate");
+        $var: uint64 k <- 0;
+        $while (k < cs.len()) {
+            $var: DerBytes b <- base64_decode(&xml_text_of(doc, cs[k]));
+            $if (b.ok) { o.push(b.data); }
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+    $ret o;
+}
+# the Signature elements below a node (document order)
+$fn: dsig_find_signatures(doc: &XmlDoc, below: uint64) -> $list[uint64] {
+    $var: $list[uint64] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < doc.nodes.len()) {
+        $if (_ds_is(doc, i, DS_NS, "Signature") && _ds_is_descendant(doc, i, below) && i != below) { o.push(i); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+# checks one Reference; returns the referenced element or XML_NONE (with the error in r)
+$fn: _ds_reference(doc: &XmlDoc, sig: uint64, ref_: uint64, pol: &DsigPolicy, r: &mut DsigResult) -> uint64 {
+    $var: XmlStr u <- xml_attr(doc, ref_, "URI");
+    $if (!u.ok) { r.error <- xml_bytes("a Reference without URI"); $ret XML_NONE; }
+    $var: uint64 target <- XML_NONE;
+    $var: bool with_comments <- false;
+    $if (u.v.len() == 0) { target <- doc.root; }
+    $else {
+        $var: $list[uint8] id <- [];
+        $if (u.v[0] == '#') {
+            $var: $list[uint8] frag <- [];
+            $var: uint64 q <- 1;
+            $while (q < u.v.len()) { frag.push(u.v[q]); q <- q + 1; }
+            $if (_xm_starts(&frag, 0, "xpointer(id('")) {
+                $if (frag.len() < 16 || frag[frag.len() - 1] != ')' || frag[frag.len() - 2] != ')' || frag[frag.len() - 3] != 39) { r.error <- xml_bytes("bad xpointer"); $ret XML_NONE; }
+                q <- 13;
+                $while (q < frag.len() - 3) { id.push(frag[q]); q <- q + 1; }
+                with_comments <- true;
+            } $else { id <- frag; }
+        } $else { r.error <- xml_bytes("only references inside the document are supported"); $ret XML_NONE; }
+        $var: $list[uint64] hits <- dsig_find_ids(doc, &id);
+        $if (hits.len() == 0) { r.error <- xml_bytes("the referenced element does not exist"); $ret XML_NONE; }
+        $if (hits.len() > 1) { r.error <- xml_bytes("the referenced ID is not unique"); $ret XML_NONE; }
+        target <- hits[0];
+    }
+    $var: $list[uint64] ks <- _ds_kids(doc, ref_);
+    $var: bool enveloped <- false;
+    $var: C14nOptions opt <- c14n_options();
+    $var: uint64 digest_node <- XML_NONE;
+    $var: uint64 value_node <- XML_NONE;
+    $var: bool got_c14n <- false;
+    $var: uint64 i <- 0;
+    $while (i < ks.len()) {
+        $if (_ds_is(doc, ks[i], DS_NS, "Transforms")) {
+            $var: $list[uint64] ts <- _ds_kids(doc, ks[i]);
+            $var: uint64 t <- 0;
+            $while (t < ts.len()) {
+                $if (!_ds_is(doc, ts[t], DS_NS, "Transform")) { r.error <- xml_bytes("unexpected element in Transforms"); $ret XML_NONE; }
+                $var: $list[uint8] alg <- _ds_attr_or_empty(doc, ts[t], "Algorithm");
+                $if (xml_eq_str(&alg, "http://www.w3.org/2000/09/xmldsig#enveloped-signature")) {
+                    $if (got_c14n) { r.error <- xml_bytes("the enveloped transform must come before the canonicalization"); $ret XML_NONE; }
+                    enveloped <- true;
+                } $elif (_ds_c14n_method(&alg, &mut opt)) {
+                    $if (got_c14n) { r.error <- xml_bytes("two canonicalization transforms"); $ret XML_NONE; }
+                    got_c14n <- true;
+                    $if (!_ds_prefix_list(doc, ts[t], &mut opt)) { r.error <- xml_bytes("unexpected content in a canonicalization transform"); $ret XML_NONE; }
+                } $else { r.error <- xml_bytes("unsupported transform"); $ret XML_NONE; }
+                t <- t + 1;
+            }
+        } $elif (_ds_is(doc, ks[i], DS_NS, "DigestMethod")) {
+            $if (digest_node != XML_NONE) { r.error <- xml_bytes("two DigestMethod elements"); $ret XML_NONE; }
+            digest_node <- ks[i];
+        } $elif (_ds_is(doc, ks[i], DS_NS, "DigestValue")) {
+            $if (value_node != XML_NONE) { r.error <- xml_bytes("two DigestValue elements"); $ret XML_NONE; }
+            value_node <- ks[i];
+        } $else { r.error <- xml_bytes("unexpected element in Reference"); $ret XML_NONE; }
+        i <- i + 1;
+    }
+    $if (digest_node == XML_NONE || value_node == XML_NONE) { r.error <- xml_bytes("Reference without digest"); $ret XML_NONE; }
+    $var: uint64 dalg <- _ds_digest_alg(&_ds_attr_or_empty(doc, digest_node, "Algorithm"));
+    $if (dalg == 0) { r.error <- xml_bytes("unsupported digest method"); $ret XML_NONE; }
+    $if (dalg == RSA_SHA1 && !pol.allow_sha1) { r.error <- xml_bytes("SHA-1 digests are not allowed"); $ret XML_NONE; }
+    $var: DerBytes want <- base64_decode(&_ds_trim(&xml_text_of(doc, value_node)));
+    $if (!want.ok || want.data.len() != rsa_hash_size(dalg)) { r.error <- xml_bytes("bad DigestValue"); $ret XML_NONE; }
+    # comments appear only when the reference kind keeps them and the method asks for them
+    opt.comments <- opt.comments && with_comments;
+    $if (enveloped && _ds_is_descendant(doc, sig, target)) { opt.skip <- sig; }
+    $var: $list[uint8] canon <- c14n_canonicalize(doc, target, &opt);
+    $var: $list[uint8] got <- rsa_hash(dalg, &canon);
+    $if (!_ds_ct_equal(&got, &want.data)) { r.error <- xml_bytes("digest mismatch"); $ret XML_NONE; }
+    $ret target;
+}
+# verifies the Signature element `sig` with the RSA key
+$fn: dsig_verify(doc: &XmlDoc, sig: uint64, key: &RsaKey, pol: &DsigPolicy) -> DsigResult {
+    $var: DsigResult r <- DsigResult { ok: false, error: [], signature: sig, referenced: [] };
+    $if (!_ds_is(doc, sig, DS_NS, "Signature")) { $ret _ds_fail(&mut r, "not a Signature element"); }
+    $var: uint64 si <- XML_NONE;
+    $var: uint64 sv <- XML_NONE;
+    $var: $list[uint64] ks <- _ds_kids(doc, sig);
+    $var: uint64 i <- 0;
+    $while (i < ks.len()) {
+        $if (_ds_is(doc, ks[i], DS_NS, "SignedInfo")) { $if (si != XML_NONE) { $ret _ds_fail(&mut r, "two SignedInfo elements"); } si <- ks[i]; }
+        $elif (_ds_is(doc, ks[i], DS_NS, "SignatureValue")) { $if (sv != XML_NONE) { $ret _ds_fail(&mut r, "two SignatureValue elements"); } sv <- ks[i]; }
+        $elif (_ds_is(doc, ks[i], DS_NS, "KeyInfo") || _ds_is(doc, ks[i], DS_NS, "Object")) { }
+        $else { $ret _ds_fail(&mut r, "unexpected element in Signature"); }
+        i <- i + 1;
+    }
+    $if (si == XML_NONE || sv == XML_NONE) { $ret _ds_fail(&mut r, "Signature without SignedInfo or SignatureValue"); }
+    $var: uint64 cm <- XML_NONE;
+    $var: uint64 sm <- XML_NONE;
+    $var: $list[uint64] refs <- [];
+    $var: $list[uint64] sk <- _ds_kids(doc, si);
+    i <- 0;
+    $while (i < sk.len()) {
+        $if (_ds_is(doc, sk[i], DS_NS, "CanonicalizationMethod")) { $if (cm != XML_NONE) { $ret _ds_fail(&mut r, "two CanonicalizationMethod elements"); } cm <- sk[i]; }
+        $elif (_ds_is(doc, sk[i], DS_NS, "SignatureMethod")) { $if (sm != XML_NONE) { $ret _ds_fail(&mut r, "two SignatureMethod elements"); } sm <- sk[i]; }
+        $elif (_ds_is(doc, sk[i], DS_NS, "Reference")) { refs.push(sk[i]); }
+        $else { $ret _ds_fail(&mut r, "unexpected element in SignedInfo"); }
+        i <- i + 1;
+    }
+    $if (cm == XML_NONE || sm == XML_NONE || refs.len() == 0) { $ret _ds_fail(&mut r, "incomplete SignedInfo"); }
+    $if (pol.require_one_reference && refs.len() != 1) { $ret _ds_fail(&mut r, "exactly one Reference is required"); }
+    $var: C14nOptions copt <- c14n_options();
+    $if (!_ds_c14n_method(&_ds_attr_or_empty(doc, cm, "Algorithm"), &mut copt)) { $ret _ds_fail(&mut r, "unsupported canonicalization method"); }
+    $if (!_ds_prefix_list(doc, cm, &mut copt)) { $ret _ds_fail(&mut r, "unexpected content in CanonicalizationMethod"); }
+    $var: uint64 alg <- _ds_sig_alg(&_ds_attr_or_empty(doc, sm, "Algorithm"));
+    $if (alg == 0) { $ret _ds_fail(&mut r, "unsupported signature method"); }
+    $if (alg == RSA_SHA1 && !pol.allow_sha1) { $ret _ds_fail(&mut r, "SHA-1 signatures are not allowed"); }
+    $var: DerBytes sigv <- base64_decode(&_ds_trim(&xml_text_of(doc, sv)));
+    $if (!sigv.ok) { $ret _ds_fail(&mut r, "bad SignatureValue"); }
+    # the references first, then the signature over SignedInfo
+    $var: $list[uint64] targets <- [];
+    i <- 0;
+    $while (i < refs.len()) {
+        $var: DsigResult rr <- DsigResult { ok: false, error: [], signature: sig, referenced: [] };
+        $var: uint64 t <- _ds_reference(doc, sig, refs[i], pol, &mut rr);
+        $if (t == XML_NONE) { r.error <- rr.error.clone(); $ret DsigResult { ok: false, error: rr.error.clone(), signature: sig, referenced: [] }; }
+        targets.push(t);
+        i <- i + 1;
+    }
+    $var: $list[uint8] canon <- c14n_canonicalize(doc, si, &copt);
+    $if (!rsa_verify_pkcs1(key, alg, &canon, &sigv.data)) { $ret _ds_fail(&mut r, "signature value does not match"); }
+    $ret DsigResult { ok: true, error: [], signature: sig, referenced: targets };
+}
+# ---------------------------------------------------------------- signing
+$fn: _ds_put(o: &mut $list[uint8], s: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+}
+$fn: _ds_put_b(o: &mut $list[uint8], b: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { o.push(b[i]); i <- i + 1; }
+}
+$fn: _ds_attr_escape(o: &mut $list[uint8], b: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < b.len()) {
+        $if (b[i] == '&') { _ds_put(o, "&amp;"); } $elif (b[i] == '<') { _ds_put(o, "&lt;"); } $elif (b[i] == '"') { _ds_put(o, "&quot;"); } $else { o.push(b[i]); }
+        i <- i + 1;
+    }
+}
+# signs the element with the given ID in the XML text; the Signature goes behind its Issuer child when there is one, else first.
+# sig_alg is RSA_SHA1 .. RSA_SHA512; the digest uses the same hash; cert_der (may be empty) is put in KeyInfo.
+$fn: dsig_sign_enveloped(xml: &$list[uint8], id: &$list[uint8], key: &RsaKey, sig_alg: uint64, exclusive: bool, cert_der: &$list[uint8]) -> DsigSigned {
+    $var: DsigSigned bad <- DsigSigned { ok: false, data: [], error: [] };
+    $var: XmlDoc doc <- xml_parse(xml);
+    $if (!doc.ok) { bad.error <- xml_bytes("the document is not well formed"); $ret bad; }
+    $var: $list[uint64] hits <- dsig_find_ids(&doc, id);
+    $if (hits.len() != 1) { bad.error <- xml_bytes("the ID is missing or not unique"); $ret bad; }
+    $var: uint64 target <- hits[0];
+    $var: C14nOptions opt <- c14n_options();
+    opt.exclusive <- exclusive;
+    $var: $list[uint8] canon <- c14n_canonicalize(&doc, target, &opt);
+    $var: $list[uint8] digest <- rsa_hash(sig_alg, &canon);
+    $if (digest.len() == 0) { bad.error <- xml_bytes("unsupported algorithm"); $ret bad; }
+    $var: $list[uint8] c14n_uri <- xml_bytes("http://www.w3.org/2001/10/xml-exc-c14n#");
+    $if (!exclusive) { c14n_uri <- xml_bytes("http://www.w3.org/TR/2001/REC-xml-c14n-20010315"); }
+    $var: $list[uint8] s <- [];
+    _ds_put(&mut s, "<ds:Signature xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm=\"");
+    _ds_put_b(&mut s, &c14n_uri);
+    _ds_put(&mut s, "\"/><ds:SignatureMethod Algorithm=\"");
+    _ds_put(&mut s, _ds_sig_uri(sig_alg));
+    _ds_put(&mut s, "\"/><ds:Reference URI=\"#");
+    _ds_attr_escape(&mut s, id);
+    _ds_put(&mut s, "\"><ds:Transforms><ds:Transform Algorithm=\"http://www.w3.org/2000/09/xmldsig#enveloped-signature\"/><ds:Transform Algorithm=\"");
+    _ds_put_b(&mut s, &c14n_uri);
+    _ds_put(&mut s, "\"/></ds:Transforms><ds:DigestMethod Algorithm=\"");
+    _ds_put(&mut s, _ds_digest_uri(sig_alg));
+    _ds_put(&mut s, "\"/><ds:DigestValue>");
+    _ds_put_b(&mut s, &base64_encode(&digest, 0));
+    _ds_put(&mut s, "</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>");
+    $var: uint64 mark <- s.len();
+    $var: uint64 siglen <- key.n.len();
+    $var: uint64 b64len <- ((siglen + 2) // 3) * 4;
+    $var: uint64 z <- 0;
+    $while (z < b64len) { s.push('A'); z <- z + 1; }
+    _ds_put(&mut s, "</ds:SignatureValue>");
+    $if (cert_der.len() > 0) {
+        _ds_put(&mut s, "<ds:KeyInfo><ds:X509Data><ds:X509Certificate>");
+        _ds_put_b(&mut s, &base64_encode(cert_der, 0));
+        _ds_put(&mut s, "</ds:X509Certificate></ds:X509Data></ds:KeyInfo>");
+    }
+    _ds_put(&mut s, "</ds:Signature>");
+    # where it goes: behind the Issuer child, else first in the element
+    $var: uint64 at <- doc.nodes[target].open_end;
+    $var: uint64 k <- 0;
+    $while (k < doc.nodes[target].kids.len()) {
+        $var: uint64 kid <- doc.nodes[target].kids[k];
+        $if (doc.nodes[kid].kind == XML_ELEMENT && xml_eq_str(&doc.nodes[kid].local, "Issuer")) { at <- doc.nodes[kid].close_end; $break; }
+        k <- k + 1;
+    }
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < at) { out.push(doc.source[i]); i <- i + 1; }
+    $var: uint64 sig_at <- out.len() + mark;
+    _ds_put_b(&mut out, &s);
+    i <- at;
+    $while (i < doc.source.len()) { out.push(doc.source[i]); i <- i + 1; }
+    # canonicalize SignedInfo in its place and sign
+    $var: XmlDoc d2 <- xml_parse(&out);
+    $if (!d2.ok) { bad.error <- xml_bytes("internal error: the signed document does not parse"); $ret bad; }
+    $var: $list[uint64] sigs <- dsig_find_signatures(&d2, target + 0);
+    $var: uint64 sig_node <- XML_NONE;
+    k <- 0;
+    $while (k < d2.nodes.len()) {
+        $if (_ds_is(&d2, k, DS_NS, "Signature") && d2.nodes[k].open_end <= sig_at && d2.nodes[k].close_end >= sig_at) { sig_node <- k; }
+        k <- k + 1;
+    }
+    $if (sig_node == XML_NONE) { bad.error <- xml_bytes("internal error: signature not found"); $ret bad; }
+    $var: uint64 si <- xml_child(&d2, sig_node, DS_NS, "SignedInfo");
+    $var: $list[uint8] sc <- c14n_canonicalize(&d2, si, &opt);
+    $var: $list[uint8] sv <- rsa_sign_pkcs1(key, sig_alg, &sc);
+    $if (sv.len() == 0) { bad.error <- xml_bytes("the key cannot sign"); $ret bad; }
+    $var: $list[uint8] sv64 <- base64_encode(&sv, 0);
+    $if (sv64.len() != b64len) { bad.error <- xml_bytes("internal error: signature length"); $ret bad; }
+    i <- 0;
+    $while (i < b64len) { out[sig_at + i] <- sv64[i]; i <- i + 1; }
+    $ret DsigSigned { ok: true, data: out, error: [] };
+}
+$export: $all;

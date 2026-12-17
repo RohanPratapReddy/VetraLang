@@ -24,9 +24,10 @@ $struct: XmlNode {
     $list[XmlAttr] attrs; $list[XmlNs] nsdecls;
     $list[uint64] kids; uint64 parent;
     $list[uint8] text;                                              # text, comment text, PI data
+    uint64 open_end; uint64 close_end;                              # elements: offsets in doc.source behind the start tag and behind the end tag
 }
 $struct: XmlStr { bool ok; $list[uint8] v; }
-$struct: XmlDoc { bool ok; uint64 error_at; $list[uint8] error; $list[XmlNode] nodes; uint64 root; }
+$struct: XmlDoc { bool ok; uint64 error_at; $list[uint8] error; $list[XmlNode] nodes; uint64 root; $list[uint8] source; }
 $struct: _XmP { uint64 p; uint64 depth; bool err; uint64 err_at; $list[uint8] msg; }
 
 $fn: xml_bytes(s: str) -> $list[uint8] {
@@ -89,7 +90,7 @@ $fn: _xm_prepare(d: &$list[uint8], out: &mut $list[uint8], at: &mut _XmP) -> boo
     $ret true;
 }
 $fn: _xm_new(kind: uint64, parent: uint64) -> XmlNode {
-    $ret XmlNode { kind: kind, prefix: [], local: [], uri: [], attrs: [], nsdecls: [], kids: [], parent: parent, text: [] };
+    $ret XmlNode { kind: kind, prefix: [], local: [], uri: [], attrs: [], nsdecls: [], kids: [], parent: parent, text: [], open_end: 0, close_end: 0 };
 }
 $fn: _xm_utf8(cp: uint64, o: &mut $list[uint8]) -> void {
     $if (cp < 128) { o.push(cp as uint8); }
@@ -349,6 +350,7 @@ $fn: _xm_element(s: &$list[uint8], ps: &mut _XmP, doc: &mut XmlDoc, parent: uint
         $if (ps.err) { $ret XML_NONE; }
         anames.push(an); avals.push(av);
     }
+    el.open_end <- ps.p;
     doc.nodes.push(el);
     $var: uint64 me <- doc.nodes.len() - 1;
     _xm_add_kid(doc, parent, me);
@@ -403,7 +405,7 @@ $fn: _xm_element(s: &$list[uint8], ps: &mut _XmP, doc: &mut XmlDoc, parent: uint
         }
         i <- i + 1;
     }
-    $if (empty) { $ret me; }
+    $if (empty) { doc.nodes[me].close_end <- ps.p; $ret me; }
     ps.depth <- ps.depth + 1;
     $var: $list[uint8] text <- [];
     $while (true) {
@@ -425,6 +427,7 @@ $fn: _xm_element(s: &$list[uint8], ps: &mut _XmP, doc: &mut XmlDoc, parent: uint
                 _xm_skip_ws(s, ps);
                 $if (ps.p >= s.len() || s[ps.p] != '>') { _xm_fail(ps, "> expected"); $ret XML_NONE; }
                 ps.p <- ps.p + 1;
+                doc.nodes[me].close_end <- ps.p;
                 $break;
             }
             $if (_xm_starts(s, ps.p, "<![CDATA[")) {
@@ -506,7 +509,7 @@ $fn: _xm_xmldecl(s: &$list[uint8], ps: &mut _XmP, doc: &mut XmlDoc) -> bool {
 }
 # parses a document; doc.ok tells whether it is well formed and namespace correct
 $fn: xml_parse(d: &$list[uint8]) -> XmlDoc {
-    $var: XmlDoc doc <- XmlDoc { ok: false, error_at: 0, error: [], nodes: [], root: XML_NONE };
+    $var: XmlDoc doc <- XmlDoc { ok: false, error_at: 0, error: [], nodes: [], root: XML_NONE, source: [] };
     $var: _XmP ps <- _XmP { p: 0, depth: 0, err: false, err_at: 0, msg: [] };
     $var: $list[uint8] s <- [];
     $if (!_xm_prepare(d, &mut s, &mut ps)) { doc.error_at <- ps.err_at; doc.error <- ps.msg; $ret doc; }
@@ -533,6 +536,7 @@ $fn: xml_parse(d: &$list[uint8]) -> XmlDoc {
     }
     $if (!ps.err && !seen_root) { _xm_fail(&mut ps, "no root element"); }
     $if (ps.err) { doc.error_at <- ps.err_at; doc.error <- ps.msg; $ret doc; }
+    doc.source <- s;
     doc.ok <- true;
     $ret doc;
 }
