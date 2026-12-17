@@ -408,7 +408,21 @@ $unsafe $fn: assign(uint64 s, int64 d) -> bool {
         }
         $if (dev_used[d] + job_bytes[s] > fab_memory[d]) { $ret false; }
     }
+    $var: int64 resident <- 0;
     $if (fab_kind[d] != FK_CPU) {
+        # the memory of a device is tier 1 of $vmem: the container is moved there (its address does not change), and when that tier has no room the job waits for one to end
+        $var: int64 mg <- vmem_migrate(tenant, job_memory[s], 1);
+        $if (mg < 0 && mg == 0 - VM_E_FALLBACK_EXHAUSTED) { $ret false; }
+        $if (mg < 0) {
+            say("error the container cannot be moved to the memory of the device\n");
+            $var: int64 rm <- pipe_complete(job_task[s], 1);
+            $var: int64 rn <- pipe_reap(job_task[s]);
+            failed_jobs <- failed_jobs + 1;
+            end_job(job_number[s], 70, group);
+            free_slot(s);
+            $ret true;
+        }
+        resident <- 1;
         # a frozen container is read only for everyone; the device sees it through its unit
         $var: int64 fr <- vmem_freeze(tenant, job_memory[s]);
         $var: int64 sh <- 0 - 1;
@@ -443,6 +457,7 @@ $unsafe $fn: assign(uint64 s, int64 d) -> bool {
     $var: Arr[uint8:40] name;
     device_text((&name) as ptr, d);
     say((&name) as ptr);
+    $if (resident == 1) { say(" vram "); say_number(job_bytes[s]); }
     $if (worker_core[w] >= 0) { say(" core "); say_number(worker_core[w]); }
     say("\n");
     $ret true;

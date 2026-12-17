@@ -38,6 +38,7 @@ A host that dies must not leave processes or files that stay for ever. Four laye
 ## Weights and memory
 
 - After a `scatter`, the weights of the devices that ran shards are moved halfway to the shares their measured speeds give (workers divided by the mean time of a shard), with the sum kept, and each change is printed (`weight gpu:0 500 -> 554`). One group moves them only halfway so that a noisy group cannot turn them over. They are kept in the file `weights` of the state folder and stand over the manifest the next time a host starts.
+- A job placed on a device has its container moved into tier 1 of `$vmem` (the memory of devices; `vmem_migrate`, the address does not change; `place ... vram <bytes>` says so), and when that tier has no room the job waits for one to end. Then the container is frozen and shown to the unit of the device. On this host tier 1 is host memory under that name.
 - A device with a known memory is a budget: a container larger than the memory is refused, one that does not fit next to the jobs already there waits for one to end (`pools` shows `used`). This is bookkeeping of the host, not an address space inside `$vmem`.
 
 ## Launchers

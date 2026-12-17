@@ -16,7 +16,7 @@ trap 'rm -rf "$W"' EXIT
 export XDG_CACHE_HOME=$W/cache HOME=$W
 pass=0; fail=0
 . "$ROOT/tests/progress.sh"
-progress_start "fabric host" 28
+progress_start "fabric host" 29
 if [ -z "$HOST" ]; then
   HOST=$W/job_host
   sh "$NATIVE" --privilege=off "$ROOT/vetra/vdk/vre/vvm/exec/kernel_host/main.vtra" -o "$HOST" >"$W/log" 2>&1 || { cat "$W/log"; exit 1; }
@@ -321,6 +321,12 @@ zeros=$(tr -d '\001' < "$W/spread_out/marks" | wc -c)
 sum=$(cat "$W/spread_out"/total.* 2>/dev/null | awk '{s+=$1} END{print s+0}')
 nfiles=$(ls "$W/spread_out" | grep -c '^total\.')
 if [ "$got" = 0 ] && [ "$zeros" = 0 ] && [ "$sum" = 5000 ] && [ "$nfiles" = 9 ] && grep -q '^group 1 shards 9 status 0' "$W/out"; then ok; else bad_ par_for_over_shards "status $got unmarked=$zeros sum=$sum files=$nfiles" "$(cat "$W/out" | grep -v '^place\|^job')" "$(head -3 "$W/err")"; fi
+
+progress_step device_jobs_live_in_the_vram_tier
+printf 'bind gpu 0 %s\n' "$W/launch.sh" > "$H/etc/vetra/fabric.devices"
+run "run on gpu:0 $G\nrun on cpu $G\nstop\n"
+size=$(wc -c < "$G")
+if [ "$got" = 0 ] && grep -q '^place 1 gpu:0 vram [0-9][0-9]*' "$W/out" && ! grep '^place 2 ' "$W/out" | grep -q vram && grep -q '^job 1 status 0' "$W/out"; then ok; else bad_ vram_tier "status $got" "$(cat "$W/out")"; fi
 
 echo "fabric host: passed $pass, failed $fail"
 [ "$fail" = 0 ]
