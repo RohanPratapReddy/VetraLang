@@ -18,6 +18,7 @@ PBC=${PBC:-$(dirname "$COMPL")/pbc}
 
 out=""
 src=""
+has_target=0
 from=""
 keep=""
 lib=0
@@ -33,8 +34,10 @@ while [ $# -gt 0 ]; do
     --lib) lib=1; put c "$1" ;;
     --from-vbf) from=$2; shift ;;
     --emit-vbf) keep=$2; shift ;;
-    --entry|--target|--profile) put c "$1"; put c "$2"; put p "$1=$2"; shift ;;
-    --entry=*|--target=*|--profile=*) put c "$1"; put p "$1" ;;
+    --target) has_target=1; put c "$1"; put c "$2"; put p "$1=$2"; shift ;;
+    --entry|--profile) put c "$1"; put c "$2"; put p "$1=$2"; shift ;;
+    --target=*) has_target=1; put c "$1"; put p "$1" ;;
+    --entry=*|--profile=*) put c "$1"; put p "$1" ;;
     --gpu-arch=*|--gpu-baseline=*|--gpu-cubin-dir=*|-O0|-O1|-O2|-O3) put p "$1" ;;
     *.vtra) src=$1; put c "$1" ;;
     *) put c "$1" ;;
@@ -87,7 +90,7 @@ audit=$out.bare-audit.vcf
 if [ -f "$audit" ]; then add_artifact_digest "$audit" "$out" || exit 1; fi
 # the loops of the source with the pool "gpu" are kernels (compl writes them for a GPU target only): one PTX file for each, par_kernel_<n>.ptx, in VETRA_PTX_DIR or beside the output, which the program
 # loads when it runs the loop (vlib hw/gpu/par_gpu). Only the first module is counted, and only when the program is not itself built for a GPU
-case " $* " in *" --target"*) exit 0 ;; esac
+[ "$has_target" = 0 ] || exit 0
 [ -n "$src" ] && [ -f "$src" ] || exit 0
 count=$(grep -o '\$pool <- "gpu"' "$src" | wc -l)
 k=1
