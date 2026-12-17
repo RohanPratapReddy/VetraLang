@@ -1,0 +1,295 @@
+$lang: 6;
+# ============================================================================
+# vquality: the command line of the code quality checks that read a project from disk
+#   vquality deps [-C <folder>] [--site <folder>]... [deptry options]     DEP001..DEP005 of the project (see devtools/code_quality/dependency_check)
+#   vquality imports [-C <folder>] [--config <file>]                        the import contracts of the project (see devtools/code_quality/import_boundary)
+#   vquality unused [-C <folder>] [vulture options] PATH...                 unused code (see devtools/code_quality/unused_find)
+#   vquality complexity [-C <folder>] cc|raw|mi|hal [radon options] PATH... complexity metrics (see devtools/code_quality/complexity/metric)
+#   vquality gate [-C <folder>] [xenon options] PATH...                     complexity gate (see devtools/code_quality/complexity/gate)
+#   vquality dead [-C <folder>] [--fix] [--dry] [options] PATH...           dead code report and fixes (see devtools/code_quality/dead/remove); --fix rewrites the files
+# A PATH that is a folder stands for every .py file below it.
+# -C names the project folder (default: the working folder); every file of the project that a check reads is loaded first, the checks themselves never touch the disk.
+# --site names a folder of installed distributions (a site-packages) for deps: the *.dist-info folders give the names, top level modules and RECORD files of the packages.
+# The standard output is the report of the check, the standard error its warnings. Exit: 0 clean, 1 findings, 2 usage or a file that cannot be read.
+# ============================================================================
+$import: ../tool_support/host_io::*;
+$import: ../../vre/vlib/stdlib/devtools/code_quality/dependency_check/api;
+$import: ../../vre/vlib/stdlib/devtools/code_quality/import_boundary/api;
+$import: ../../vre/vlib/stdlib/devtools/code_quality/unused_find/scan;
+$import: ../../vre/vlib/stdlib/devtools/code_quality/unused_find/cli;
+$import: ../../vre/vlib/stdlib/devtools/code_quality/complexity/metric/cli;
+$import: ../../vre/vlib/stdlib/devtools/code_quality/complexity/gate/api;
+$import: ../../vre/vlib/stdlib/devtools/code_quality/dead/remove/api;
+
+$const: uint64 VQ_FILE_LIMIT <- 16777216;
+$const: uint64 VQ_DIR_LIMIT <- 200000;
+
+$fn: vq_usage() -> int64 {
+    h_err("usage: vquality deps|imports|unused|complexity|gate|dead [-C <folder>] ... (see the header of vquality.vtra)\n");
+    $ret 2;
+}
+$fn: vq_err_bytes(l: &$list[uint8]) -> void { $if (l.len() > 0) { h_write_fd(2, l.data, l.len()); } }
+$fn: vq_eq(a: str, b: str) -> bool {
+    $if (a.length != b.length) { $ret false; }
+    $var: uint64 k <- 0;
+    $while (k < a.length) { $if (a.byte_at(k) != b.byte_at(k)) { $ret false; } k <- k + 1; }
+    $ret true;
+}
+$fn: vq_ends(s: str, suffix: str) -> bool {
+    $if (s.length < suffix.length) { $ret false; }
+    $var: uint64 off <- s.length - suffix.length;
+    $var: uint64 k <- 0;
+    $while (k < suffix.length) { $if (s.byte_at(off + k) != suffix.byte_at(k)) { $ret false; } k <- k + 1; }
+    $ret true;
+}
+# the files a check can need: Python and notebooks, manifests and requirements, configuration, ignore files
+$fn: vq_wanted(name: str) -> bool {
+    $ret vq_ends(name, ".py") || vq_ends(name, ".ipynb") || vq_ends(name, ".toml") || vq_ends(name, ".txt") || vq_ends(name, ".in") || vq_ends(name, ".cfg") || vq_ends(name, ".ini")
+        || vq_eq(name, ".gitignore") || vq_eq(name, ".ignore") || vq_eq(name, ".importlinter");
+}
+$fn: vq_load(path: str, into: &mut $list[uint8]) -> bool {
+    $ret h_read_file(path, VQ_FILE_LIMIT, into) == H_READ_OK;
+}
+$fn: vq_walk(root: str, rel: str, names: &mut $list[$list[uint8]], srcs: &mut $list[$list[uint8]], bad: &mut uint64) -> void {
+    $var: str dir <- root;
+    $if (rel.length > 0) { dir <- h_join(root, rel); }
+    $var: $list[str] entries <- [];
+    $if (!h_list_dir(dir, VQ_DIR_LIMIT, &mut entries)) { h_err("cannot read the folder "); h_err(dir); h_err("\n"); *bad <- *bad + 1; $ret; }
+    $var: uint64 i <- 0;
+    $while (i < entries.len()) {
+        $var: str e <- entries[i];
+        $var: str r <- e;
+        $if (rel.length > 0) { r <- h_join(rel, e); }
+        $var: HostStat st <- h_stat(h_join(root, r));
+        $if (st.kind == H_DIR) {
+            $if (vq_eq(e, ".git")) {
+                # only the entry that marks a git checkout and its exclude file
+                names.push(h_bytes(".git")); srcs.push([]);
+                $var: $list[uint8] ex <- [];
+                $if (vq_load(h_join(root, ".git/info/exclude"), &mut ex)) { names.push(h_bytes(".git/info/exclude")); srcs.push(ex); }
+            } $elif (!(vq_eq(e, "__pycache__") || vq_eq(e, "node_modules"))) { vq_walk(root, r, names, srcs, bad); }
+        } $elif (st.kind == H_FILE && vq_wanted(e)) {
+            $var: $list[uint8] data <- [];
+            $if (vq_load(h_join(root, r), &mut data)) { names.push(h_bytes(r)); srcs.push(data); }
+            $else { h_err("cannot read "); h_err(h_join(root, r)); h_err("\n"); *bad <- *bad + 1; }
+        }
+        i <- i + 1;
+    }
+}
+# the value of a "Key: value" line of a METADATA file
+$fn: vq_field(text: &$list[uint8], key: str) -> $list[uint8] {
+    $var: uint64 i <- 0;
+    $while (i < text.len()) {
+        $var: uint64 e <- i;
+        $while (e < text.len() && text[e] != 10) { e <- e + 1; }
+        $var: uint64 k <- 0;
+        $while (k < key.length && i + k < e && text[i + k] == key.byte_at(k)) { k <- k + 1; }
+        $if (k == key.length) {
+            $var: uint64 b <- i + k;
+            $while (b < e && text[b] == 32) { b <- b + 1; }
+            $var: $list[uint8] o <- [];
+            $while (b < e && text[b] != 13) { o.push(text[b]); b <- b + 1; }
+            $ret o;
+        }
+        $if (e == i) { $break; }
+        i <- e + 1;
+    }
+    $ret [];
+}
+$fn: vq_site(site: str, env: &mut DcEnv) -> bool {
+    $var: $list[str] entries <- [];
+    $if (!h_list_dir(site, VQ_DIR_LIMIT, &mut entries)) { h_err("cannot read the folder "); h_err(site); h_err("\n"); $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < entries.len()) {
+        $var: str e <- entries[i];
+        $if (vq_ends(e, ".dist-info")) {
+            $var: str d <- h_join(site, e);
+            $var: $list[uint8] meta <- [];
+            $var: $list[uint8] top <- [];
+            $var: $list[uint8] rec <- [];
+            vq_load(h_join(d, "METADATA"), &mut meta);
+            $var: bool has_top <- vq_load(h_join(d, "top_level.txt"), &mut top);
+            vq_load(h_join(d, "RECORD"), &mut rec);
+            $var: $list[uint8] name <- vq_field(&meta, "Name:");
+            $var: $list[uint8] csv <- [];
+            $var: uint64 k <- 0;
+            $while (k < top.len()) {
+                $if (top[k] == 10) { $if (csv.len() > 0 && csv[csv.len() - 1] != ',') { csv.push(','); } }
+                $elif (top[k] != 13) { csv.push(top[k]); }
+                k <- k + 1;
+            }
+            $if (name.len() > 0) { dependency_check_env_dist(env, &name, &csv, has_top, &rec); }
+        } $elif (!vq_eq(e, "__pycache__") && !vq_eq(e, "bin") && !vq_ends(e, ".pth") && !vq_ends(e, ".egg-link")) {
+            $var: $list[uint8] im <- [];
+            $var: uint64 q <- 0;
+            $while (q < e.length && e.byte_at(q) != 46) { im.push(e.byte_at(q)); q <- q + 1; }
+            $if (im.len() > 0) { dependency_check_env_importable(env, &im); }
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: vq_bytes(args: &$list[str]) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < args.len()) { o.push(h_bytes(args[i])); i <- i + 1; }
+    $ret o;
+}
+$fn: vq_deps(args: &$list[str]) -> int64 {
+    $var: str root <- h_working_folder();
+    $var: $list[str] sites <- [];
+    $var: $list[$list[uint8]] argv <- [];
+    $var: $list[$list[uint8]] av <- vq_bytes(args);
+    $var: uint64 i <- 2;
+    $while (i < av.len()) {
+        $var: bool has_next <- i + 1 < av.len();
+        $if (has_next && _uf_eq(&av[i], "-C")) { root <- h_str_range(&av[i + 1], 0, av[i + 1].len()); i <- i + 2; }
+        $elif (has_next && _uf_eq(&av[i], "--site")) { sites.push(h_str_range(&av[i + 1], 0, av[i + 1].len())); i <- i + 2; }
+        $else { argv.push(av[i]); i <- i + 1; }
+    }
+    $var: $list[$list[uint8]] names <- [];
+    $var: $list[$list[uint8]] srcs <- [];
+    $var: uint64 bad <- 0;
+    vq_walk(root, "", &mut names, &mut srcs, &mut bad);
+    $if (bad > 0) { $ret 2; }
+    $var: DcEnv env <- dependency_check_env_new();
+    i <- 0;
+    $while (i < sites.len()) { $if (!vq_site(sites[i], &mut env)) { $ret 2; } i <- i + 1; }
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] warns <- [];
+    $var: $list[uint8] json <- [];
+    $var: uint64 code <- 1;
+    $var: int64 st <- dependency_check_main(&argv, &names, &srcs, &env, &mut out, &mut warns, &mut json, &mut code);
+    vq_err_bytes(&warns);
+    $if (st != 0) { h_err("deps: the options or the project manifest are not valid\n"); $ret 2; }
+    h_out_bytes(&out);
+    $if (json.len() > 0) {
+        # --json-output FILE or -o FILE
+        $var: str target <- "";
+        i <- 0;
+        $while (i + 1 < argv.len()) {
+            $var: $list[uint8] a <- argv[i];
+            $if (_uf_eq(&a, "-o") || _uf_eq(&a, "--json-output")) { target <- h_str_range(&argv[i + 1], 0, argv[i + 1].len()); }
+            i <- i + 1;
+        }
+        $if (target.length > 0 && !h_write_atomic(h_join(root, target), &json, 420)) { h_err("cannot write "); h_err(target); h_err("\n"); $ret 2; }
+    }
+    $ret code as int64;
+}
+$fn: vq_imports(args: &$list[str]) -> int64 {
+    $var: str root <- h_working_folder();
+    $var: str config <- ".importlinter";
+    $var: $list[$list[uint8]] av <- vq_bytes(args);
+    $var: uint64 i <- 2;
+    $while (i < av.len()) {
+        $var: bool has_next <- i + 1 < av.len();
+        $if (has_next && _uf_eq(&av[i], "-C")) { root <- h_str_range(&av[i + 1], 0, av[i + 1].len()); i <- i + 2; }
+        $elif (has_next && _uf_eq(&av[i], "--config")) { config <- h_str_range(&av[i + 1], 0, av[i + 1].len()); i <- i + 2; }
+        $else { $ret vq_usage(); }
+    }
+    $var: $list[$list[uint8]] names <- [];
+    $var: $list[$list[uint8]] srcs <- [];
+    $var: uint64 bad <- 0;
+    vq_walk(root, "", &mut names, &mut srcs, &mut bad);
+    $if (bad > 0) { $ret 2; }
+    $var: $list[uint8] cfg <- [];
+    $if (!vq_load(h_join(root, config), &mut cfg)) { h_err("cannot read the configuration file "); h_err(h_join(root, config)); h_err("\n"); $ret 2; }
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] errs <- [];
+    $var: uint64 code <- 1;
+    $var: int64 st <- import_boundary_main(&names, &srcs, &cfg, &mut out, &mut errs, &mut code);
+    vq_err_bytes(&errs);
+    $if (st != 0) { h_err("imports: the configuration is not valid\n"); $ret 2; }
+    h_out_bytes(&out);
+    $ret code as int64;
+}
+
+# the project folder of a command line (-C), and the other words as bytes with folders expanded to their Python files
+$fn: vq_split_args(args: &$list[str], first: uint64, root: &mut str, words: &mut $list[$list[uint8]]) -> void {
+    $var: $list[$list[uint8]] av <- vq_bytes(args);
+    $var: uint64 i <- first;
+    $while (i < av.len()) {
+        $if (i + 1 < av.len() && _uf_eq(&av[i], "-C")) { *root <- h_str_range(&av[i + 1], 0, av[i + 1].len()); i <- i + 2; }
+        $else { words.push(av[i]); i <- i + 1; }
+    }
+}
+$fn: vq_expand(words: &$list[$list[uint8]], names: &$list[$list[uint8]]) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < words.len()) {
+        $var: $list[uint8] w <- words[i];
+        $var: bool any <- false;
+        $if (w.len() > 0 && w[0] != '-') {
+            $var: $list[uint8] pre <- w;
+            $if (_uf_eq(&w, ".")) { pre <- []; } $elif (w[w.len() - 1] != '/') { pre.push('/'); }
+            $var: uint64 n <- 0;
+            $while (n < names.len()) {
+                $if (_uf_ends(&names[n], ".py") && (pre.len() == 0 || _uf_starts(&names[n], h_str_range(&pre, 0, pre.len())))) { o.push(names[n]); any <- true; }
+                n <- n + 1;
+            }
+        }
+        $if (!any) { o.push(w); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: vq_project(root: str, names: &mut $list[$list[uint8]], srcs: &mut $list[$list[uint8]]) -> bool {
+    $var: uint64 bad <- 0;
+    vq_walk(root, "", names, srcs, &mut bad);
+    $ret bad == 0;
+}
+$fn: vq_tool(kind: uint64, args: &$list[str]) -> int64 {
+    $var: str root <- h_working_folder();
+    $var: $list[$list[uint8]] words <- [];
+    vq_split_args(args, 2, &mut root, &mut words);
+    $var: $list[$list[uint8]] names <- [];
+    $var: $list[$list[uint8]] srcs <- [];
+    $if (!vq_project(root, &mut names, &mut srcs)) { $ret 2; }
+    $var: $list[$list[uint8]] argv <- vq_expand(&words, &names);
+    # the checks look at the files the PATH words name (every file when there is none)
+    $var: $list[$list[uint8]] sel_names <- [];
+    $var: $list[$list[uint8]] sel_srcs <- [];
+    $var: uint64 q <- 0;
+    $while (q < names.len()) {
+        $var: uint64 w <- 0;
+        $var: bool hit <- false;
+        $while (w < argv.len()) { $if (_uf_same(&argv[w], &names[q])) { hit <- true; } w <- w + 1; }
+        $if (hit) { sel_names.push(names[q]); sel_srcs.push(srcs[q]); }
+        q <- q + 1;
+    }
+    $if (sel_names.len() > 0) { names <- sel_names; srcs <- sel_srcs; }
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] errs <- [];
+    $var: $list[$list[uint8]] texts <- [];
+    $var: uint64 code <- 1;
+    $if (kind == 1) { unused_find_main(&argv, &names, &srcs, &mut out, &mut errs, &mut code); }
+    $elif (kind == 2) { complexity_metric_main(&argv, &names, &srcs, &mut out, &mut code); }
+    $elif (kind == 3) { complexity_gate_main(&argv, &names, &srcs, &mut out, &mut code); }
+    $else {
+        dead_remove_main(&argv, &names, &srcs, &mut out, &mut texts, &mut code);
+        # --fix: the files whose text changed are written back, keeping their permissions
+        $var: uint64 n <- 0;
+        $while (n < texts.len() && n < names.len()) {
+            $if (texts[n].len() > 0 && !_uf_same(&texts[n], &srcs[n])) {
+                $var: str p <- h_join(root, h_str_range(&names[n], 0, names[n].len()));
+                $var: HostStat st <- h_stat(p);
+                $if (!h_write_atomic(p, &texts[n], st.mode as int64)) { h_err("cannot write "); h_err(p); h_err("\n"); $ret 2; }
+            }
+            n <- n + 1;
+        }
+    }
+    vq_err_bytes(&errs);
+    h_out_bytes(&out);
+    $ret code as int64;
+}
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: $list[str] args <- h_args(argc, argv);
+    $if (args.len() < 2) { $ret vq_usage(); }
+    $if (vq_eq(args[1], "deps")) { $ret vq_deps(&args); }
+    $if (vq_eq(args[1], "imports")) { $ret vq_imports(&args); }
+    $if (vq_eq(args[1], "unused")) { $ret vq_tool(1, &args); }
+    $if (vq_eq(args[1], "complexity")) { $ret vq_tool(2, &args); }
+    $if (vq_eq(args[1], "gate")) { $ret vq_tool(3, &args); }
+    $if (vq_eq(args[1], "dead")) { $ret vq_tool(4, &args); }
+    $ret vq_usage();
+}
