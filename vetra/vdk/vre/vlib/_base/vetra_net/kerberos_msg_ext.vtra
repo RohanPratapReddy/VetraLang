@@ -1,0 +1,356 @@
+$lang: 6;
+# kerberos_msg_ext.vtra : the rest of the RFC 4120 message set, on top of kerberos_msg:
+#   KRB-SAFE  [APPLICATION 20]  integrity protected user data, with a keyed checksum over KRB-SAFE-BODY (key usage 15)
+#   KRB-PRIV  [APPLICATION 21]  encrypted user data, EncKrbPrivPart [APPLICATION 28] (key usage 13)
+#   KRB-CRED  [APPLICATION 22]  forwarded tickets, EncKrbCredPart [APPLICATION 29] with KrbCredInfo (key usage 14)
+# Strict DER like kerberos_msg. KrbUserData serves both KRB-SAFE-BODY and EncKrbPrivPart, which have the same fields.
+# krb_*_seal build the finished message from fields and a key; krb_*_open check and decode one. All five encryption types of
+# kerberos_crypto and kerberos_crypto_ext are supported (etypes 17, 18, 19, 20, 23).
+$import: ./kerberos_msg;
+$import: ./kerberos_crypto;
+$import: ./kerberos_crypto_ext;
+
+$const: uint64 KRB_SAFE <- 20;
+$const: uint64 KRB_PRIV <- 21;
+$const: uint64 KRB_CRED <- 22;
+$const: uint64 KRB_USAGE_SAFE_CKSUM <- 15;
+$const: uint64 KRB_USAGE_PRIV_ENC <- 13;
+$const: uint64 KRB_USAGE_CRED_ENC <- 14;
+
+$struct: KrbUserData {
+    $list[uint8] user_data;
+    bool has_ts; $list[uint8] timestamp;
+    bool has_usec; int64 usec;
+    bool has_seq; int64 seq;
+    KrbPair s_address;
+    bool has_r; KrbPair r_address;
+}
+$struct: KrbSafe { KrbUserData body; KrbChecksum cksum; }
+$struct: KrbPriv { KrbEncData enc; }
+$struct: KrbCredInfo {
+    KrbKey key;
+    bool has_prealm; $list[uint8] prealm;
+    bool has_pname; KrbPrincipal pname;
+    bool has_flags; uint64 flags;
+    bool has_authtime; $list[uint8] authtime;
+    bool has_starttime; $list[uint8] starttime;
+    bool has_endtime; $list[uint8] endtime;
+    bool has_renew; $list[uint8] renew_till;
+    bool has_srealm; $list[uint8] srealm;
+    bool has_sname; KrbPrincipal sname;
+    bool has_caddr; $list[KrbPair] caddr;
+}
+$struct: KrbEncCredPart {
+    $list[KrbCredInfo] info;
+    bool has_nonce; int64 nonce;
+    bool has_ts; $list[uint8] timestamp;
+    bool has_usec; int64 usec;
+    bool has_s; KrbPair s_address;
+    bool has_r; KrbPair r_address;
+}
+$struct: KrbCred { $list[KrbTicket] tickets; KrbEncData enc; }
+
+$fn: krb_pair_new() -> KrbPair { $ret KrbPair { kind: 0, data: [] }; }
+$fn: krb_userdata_new() -> KrbUserData {
+    $ret KrbUserData { user_data: [], has_ts: false, timestamp: [], has_usec: false, usec: 0, has_seq: false, seq: 0,
+        s_address: krb_pair_new(), has_r: false, r_address: krb_pair_new() };
+}
+$fn: krb_safe_new() -> KrbSafe { $ret KrbSafe { body: krb_userdata_new(), cksum: krb_checksum_new() }; }
+$fn: krb_priv_new() -> KrbPriv { $ret KrbPriv { enc: krb_encdata_new() }; }
+$fn: krb_credinfo_new() -> KrbCredInfo {
+    $ret KrbCredInfo { key: krb_key_new(), has_prealm: false, prealm: [], has_pname: false, pname: krb_principal_new(),
+        has_flags: false, flags: 0, has_authtime: false, authtime: [], has_starttime: false, starttime: [],
+        has_endtime: false, endtime: [], has_renew: false, renew_till: [], has_srealm: false, srealm: [],
+        has_sname: false, sname: krb_principal_new(), has_caddr: false, caddr: $list[KrbPair]::new() };
+}
+$fn: krb_enc_cred_new() -> KrbEncCredPart {
+    $ret KrbEncCredPart { info: $list[KrbCredInfo]::new(), has_nonce: false, nonce: 0, has_ts: false, timestamp: [],
+        has_usec: false, usec: 0, has_s: false, s_address: krb_pair_new(), has_r: false, r_address: krb_pair_new() };
+}
+$fn: krb_cred_new() -> KrbCred { $ret KrbCred { tickets: $list[KrbTicket]::new(), enc: krb_encdata_new() }; }
+
+# ---------------------------------------------------------------- encoders
+$fn: _enc_pair(p: &KrbPair) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    _field(0, &_int(p.kind), &mut b);
+    _field(1, &_octets(&p.data), &mut b);
+    $ret _seq(&b);
+}
+# KRB-SAFE-BODY and EncKrbPrivPart share this SEQUENCE
+$fn: _enc_userdata(m: &KrbUserData) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    _field(0, &_octets(&m.user_data), &mut b);
+    $if (m.has_ts) { _field(1, &_time(&m.timestamp), &mut b); }
+    $if (m.has_usec) { _field(2, &_int(m.usec), &mut b); }
+    $if (m.has_seq) { _field(3, &_int(m.seq), &mut b); }
+    _field(4, &_enc_pair(&m.s_address), &mut b);
+    $if (m.has_r) { _field(5, &_enc_pair(&m.r_address), &mut b); }
+    $ret _seq(&b);
+}
+$fn: krb_enc_safe_body(m: &KrbUserData) -> $list[uint8] { $ret _enc_userdata(m); }
+$fn: krb_enc_safe(m: &KrbSafe) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    _field(0, &_int(5), &mut b);
+    _field(1, &_int(20), &mut b);
+    _field(2, &_enc_userdata(&m.body), &mut b);
+    _field(3, &_enc_checksum(&m.cksum), &mut b);
+    $ret _app(20, &_seq(&b));
+}
+$fn: krb_enc_priv(m: &KrbPriv) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    _field(0, &_int(5), &mut b);
+    _field(1, &_int(21), &mut b);
+    _field(3, &_enc_encdata(&m.enc), &mut b);
+    $ret _app(21, &_seq(&b));
+}
+$fn: krb_enc_priv_part(m: &KrbUserData) -> $list[uint8] { $ret _app(28, &_enc_userdata(m)); }
+$fn: _enc_credinfo(c: &KrbCredInfo) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    _field(0, &_enc_key(&c.key), &mut b);
+    $if (c.has_prealm) { _field(1, &_gstr(&c.prealm), &mut b); }
+    $if (c.has_pname) { _field(2, &_enc_principal(&c.pname), &mut b); }
+    $if (c.has_flags) { _field(3, &_bits32(c.flags), &mut b); }
+    $if (c.has_authtime) { _field(4, &_time(&c.authtime), &mut b); }
+    $if (c.has_starttime) { _field(5, &_time(&c.starttime), &mut b); }
+    $if (c.has_endtime) { _field(6, &_time(&c.endtime), &mut b); }
+    $if (c.has_renew) { _field(7, &_time(&c.renew_till), &mut b); }
+    $if (c.has_srealm) { _field(8, &_gstr(&c.srealm), &mut b); }
+    $if (c.has_sname) { _field(9, &_enc_principal(&c.sname), &mut b); }
+    $if (c.has_caddr) { _field(10, &_enc_pairs(&c.caddr, 0, 1), &mut b); }
+    $ret _seq(&b);
+}
+$fn: krb_enc_cred_part(m: &KrbEncCredPart) -> $list[uint8] {
+    $var: $list[uint8] infos <- [];
+    $var: uint64 i <- 0;
+    $while (i < m.info.len()) { _cat(&mut infos, &_enc_credinfo(&m.info[i])); i <- i + 1; }
+    $var: $list[uint8] b <- [];
+    _field(0, &_seq(&infos), &mut b);
+    $if (m.has_nonce) { _field(1, &_int(m.nonce), &mut b); }
+    $if (m.has_ts) { _field(2, &_time(&m.timestamp), &mut b); }
+    $if (m.has_usec) { _field(3, &_int(m.usec), &mut b); }
+    $if (m.has_s) { _field(4, &_enc_pair(&m.s_address), &mut b); }
+    $if (m.has_r) { _field(5, &_enc_pair(&m.r_address), &mut b); }
+    $ret _app(29, &_seq(&b));
+}
+$fn: krb_enc_cred(m: &KrbCred) -> $list[uint8] {
+    $var: $list[uint8] tk <- [];
+    $var: uint64 i <- 0;
+    $while (i < m.tickets.len()) { _cat(&mut tk, &krb_enc_ticket(&m.tickets[i])); i <- i + 1; }
+    $var: $list[uint8] b <- [];
+    _field(0, &_int(5), &mut b);
+    _field(1, &_int(22), &mut b);
+    _field(2, &_seq(&tk), &mut b);
+    _field(3, &_enc_encdata(&m.enc), &mut b);
+    $ret _app(22, &_seq(&b));
+}
+
+# ---------------------------------------------------------------- decoders
+$fn: _rd_pair(d: &$list[uint8], out: &mut KrbPair) -> bool {
+    $var: _BytR c <- _content(d, 48);
+    $if (!c.ok) { $ret false; }
+    $var: _Flds f <- _fields(&c.v);
+    $if (!f.ok || f.f.len() != 2 || f.f[0].tag != 0 || f.f[1].tag != 1) { $ret false; }
+    $var: _IntR k <- _rd_int(&f.f[0].body);
+    $var: _BytR v <- _rd_bytes(&f.f[1].body, 4);
+    $if (!k.ok || !v.ok) { $ret false; }
+    out.kind <- k.v;
+    out.data <- v.v;
+    $ret true;
+}
+# 0: absent (fine when optional), 1: present and read, -1: error
+$fn: _rf_pair(f: &_Flds, n: uint64, optional: bool, out: &mut KrbPair) -> int64 {
+    $var: int64 i <- _find(f, n);
+    $if (i < 0) { $if (optional) { $ret 0; } $ret 0 - 1; }
+    $if (_rd_pair(&f.f[i as uint64].body, out)) { $ret 1; }
+    $ret 0 - 1;
+}
+$fn: _rf_orealm(f: &_Flds, n: uint64) -> _FB {
+    $if (_find(f, n) < 0) { $ret _FB { ok: true, has: false, v: [] }; }
+    $ret _rf_realm(f, n);
+}
+$fn: _rf_flags(f: &_Flds, n: uint64) -> _FI {
+    $var: int64 i <- _find(f, n);
+    $if (i < 0) { $ret _FI { ok: true, has: false, v: 0 }; }
+    $var: _FlagR r <- _rd_bits32(&f.f[i as uint64].body);
+    $ret _FI { ok: r.ok, has: true, v: r.v as int64 };
+}
+# the SEQUENCE shared by KRB-SAFE-BODY and EncKrbPrivPart, given the fields of its content
+$fn: _rd_userdata_fields(f: &_Flds, out: &mut KrbUserData) -> bool {
+    $if (!f.ok || !_only(f, &_l("0 1 2 3 4 5"))) { $ret false; }
+    $var: int64 u <- _find(f, 0);
+    $if (u < 0) { $ret false; }
+    $var: _BytR ub <- _rd_bytes(&f.f[u as uint64].body, 4);
+    $if (!ub.ok) { $ret false; }
+    out.user_data <- ub.v;
+    { $var: _FB t <- _rf_time(f, 1, true); $if (!t.ok) { $ret false; } out.has_ts <- t.has; out.timestamp <- t.v; }
+    { $var: _FI us <- _rf_int(f, 2, true); $if (!us.ok) { $ret false; } out.has_usec <- us.has; out.usec <- us.v; }
+    { $var: _FI sq <- _rf_int(f, 3, true); $if (!sq.ok) { $ret false; } out.has_seq <- sq.has; out.seq <- sq.v; }
+    { $var: int64 sa <- _rf_pair(f, 4, false, &mut out.s_address); $if (sa < 0) { $ret false; } }
+    { $var: int64 ra <- _rf_pair(f, 5, true, &mut out.r_address); $if (ra < 0) { $ret false; } out.has_r <- ra == 1; }
+    $ret true;
+}
+$fn: _rd_userdata_seq(d: &$list[uint8], out: &mut KrbUserData) -> bool {
+    $var: _BytR s <- _content(d, 48);
+    $if (!s.ok) { $ret false; }
+    $var: _Flds f <- _fields(&s.v);
+    $ret _rd_userdata_fields(&f, out);
+}
+$fn: krb_dec_safe(d: &$list[uint8], out: &mut KrbSafe) -> bool {
+    $var: _Flds f <- _rd_app(d, 20);
+    $if (!f.ok || f.f.len() != 4 || !_check_ver(&f, 0, 1, 20)) { $ret false; }
+    $var: int64 b <- _find(&f, 2);
+    $var: int64 c <- _find(&f, 3);
+    $if (b < 0 || c < 0) { $ret false; }
+    $if (!_rd_userdata_seq(&f.f[b as uint64].body, &mut out.body)) { $ret false; }
+    $ret _rd_checksum(&f.f[c as uint64].body, &mut out.cksum);
+}
+$fn: krb_dec_priv(d: &$list[uint8], out: &mut KrbPriv) -> bool {
+    $var: _Flds f <- _rd_app(d, 21);
+    $if (!f.ok || f.f.len() != 3 || !_check_ver(&f, 0, 1, 21)) { $ret false; }
+    $var: int64 e <- _find(&f, 3);
+    $if (e < 0 || _find(&f, 2) >= 0) { $ret false; }
+    $ret _rd_encdata(&f.f[e as uint64].body, &mut out.enc);
+}
+$fn: krb_dec_priv_part(d: &$list[uint8], out: &mut KrbUserData) -> bool {
+    $var: _Flds f <- _rd_app(d, 28);
+    $ret _rd_userdata_fields(&f, out);
+}
+$fn: _rd_credinfo(d: &$list[uint8], out: &mut KrbCredInfo) -> bool {
+    $var: _BytR s <- _content(d, 48);
+    $if (!s.ok) { $ret false; }
+    $var: _Flds f <- _fields(&s.v);
+    $if (!f.ok || !_only(&f, &_l("0 1 2 3 4 5 6 7 8 9 10"))) { $ret false; }
+    { $var: int64 k <- _rf_key(&f, 0, false, &mut out.key); $if (k < 0) { $ret false; } }
+    { $var: _FB r <- _rf_orealm(&f, 1); $if (!r.ok) { $ret false; } out.has_prealm <- r.has; out.prealm <- r.v; }
+    { $var: int64 p <- _rf_princ(&f, 2, true, &mut out.pname); $if (p < 0) { $ret false; } out.has_pname <- p == 1; }
+    { $var: _FI fl <- _rf_flags(&f, 3); $if (!fl.ok) { $ret false; } out.has_flags <- fl.has; out.flags <- fl.v as uint64; }
+    { $var: _FB t4 <- _rf_time(&f, 4, true); $if (!t4.ok) { $ret false; } out.has_authtime <- t4.has; out.authtime <- t4.v; }
+    { $var: _FB t5 <- _rf_time(&f, 5, true); $if (!t5.ok) { $ret false; } out.has_starttime <- t5.has; out.starttime <- t5.v; }
+    { $var: _FB t6 <- _rf_time(&f, 6, true); $if (!t6.ok) { $ret false; } out.has_endtime <- t6.has; out.endtime <- t6.v; }
+    { $var: _FB t7 <- _rf_time(&f, 7, true); $if (!t7.ok) { $ret false; } out.has_renew <- t7.has; out.renew_till <- t7.v; }
+    { $var: _FB r8 <- _rf_orealm(&f, 8); $if (!r8.ok) { $ret false; } out.has_srealm <- r8.has; out.srealm <- r8.v; }
+    { $var: int64 p9 <- _rf_princ(&f, 9, true, &mut out.sname); $if (p9 < 0) { $ret false; } out.has_sname <- p9 == 1; }
+    { $var: _FL ca <- _rf_pairs(&f, 10, 0, 1, true); $if (!ca.ok) { $ret false; } out.has_caddr <- ca.has; out.caddr <- ca.v; }
+    $ret true;
+}
+$fn: krb_dec_cred_part(d: &$list[uint8], out: &mut KrbEncCredPart) -> bool {
+    $var: _Flds f <- _rd_app(d, 29);
+    $if (!f.ok || !_only(&f, &_l("0 1 2 3 4 5"))) { $ret false; }
+    $var: int64 i0 <- _find(&f, 0);
+    $if (i0 < 0) { $ret false; }
+    $var: _BytR seqc <- _content(&f.f[i0 as uint64].body, 48);
+    $if (!seqc.ok) { $ret false; }
+    $var: _Items it <- _split(&seqc.v);
+    $if (!it.ok) { $ret false; }
+    $var: uint64 k <- 0;
+    $while (k < it.items.len()) {
+        $var: KrbCredInfo ci <- krb_credinfo_new();
+        $if (!_rd_credinfo(&it.items[k], &mut ci)) { $ret false; }
+        out.info.push(ci);
+        k <- k + 1;
+    }
+    { $var: _FI n <- _rf_int(&f, 1, true); $if (!n.ok) { $ret false; } out.has_nonce <- n.has; out.nonce <- n.v; }
+    { $var: _FB t <- _rf_time(&f, 2, true); $if (!t.ok) { $ret false; } out.has_ts <- t.has; out.timestamp <- t.v; }
+    { $var: _FI us <- _rf_int(&f, 3, true); $if (!us.ok) { $ret false; } out.has_usec <- us.has; out.usec <- us.v; }
+    { $var: int64 sa <- _rf_pair(&f, 4, true, &mut out.s_address); $if (sa < 0) { $ret false; } out.has_s <- sa == 1; }
+    { $var: int64 ra <- _rf_pair(&f, 5, true, &mut out.r_address); $if (ra < 0) { $ret false; } out.has_r <- ra == 1; }
+    $ret true;
+}
+$fn: krb_dec_cred(d: &$list[uint8], out: &mut KrbCred) -> bool {
+    $var: _Flds f <- _rd_app(d, 22);
+    $if (!f.ok || f.f.len() != 4 || !_check_ver(&f, 0, 1, 22)) { $ret false; }
+    $var: int64 t <- _find(&f, 2);
+    $var: int64 e <- _find(&f, 3);
+    $if (t < 0 || e < 0) { $ret false; }
+    $var: _BytR seqc <- _content(&f.f[t as uint64].body, 48);
+    $if (!seqc.ok) { $ret false; }
+    $var: _Items it <- _split(&seqc.v);
+    $if (!it.ok) { $ret false; }
+    $var: uint64 k <- 0;
+    $while (k < it.items.len()) {
+        $var: KrbTicket tk <- krb_ticket_new();
+        $if (!_rd_ticket_bytes(&it.items[k], &mut tk)) { $ret false; }
+        out.tickets.push(tk);
+        k <- k + 1;
+    }
+    $ret _rd_encdata(&f.f[e as uint64].body, &mut out.enc);
+}
+
+# ---------------------------------------------------------------- sealed messages
+# the checksum type that goes with an encryption type (RFC 3962 15 / 16, RFC 8009 19 / 20, RFC 4757 -138)
+$fn: krb_checksum_type_for(etype: int64) -> int64 {
+    $if (etype == 17) { $ret 15; }
+    $if (etype == 18) { $ret 16; }
+    $if (etype == 19) { $ret 19; }
+    $if (etype == 20) { $ret 20; }
+    $if (etype == 23) { $ret 0 - 138; }
+    $ret 0;
+}
+$fn: _eq(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint8 d <- 0;
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { d <- d | (a[i] ^ b[i]); i <- i + 1; }
+    $ret d == 0;
+}
+# KRB-SAFE: the checksum is taken over the DER of KRB-SAFE-BODY with key usage 15
+$fn: krb_safe_seal(body: &KrbUserData, etype: int64, key: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] bd <- krb_enc_safe_body(body);
+    $var: KrbChecksum ck <- krb_checksum_new();
+    ck.ctype <- krb_checksum_type_for(etype);
+    ck.value <- krb_checksum_etype(etype, key, KRB_USAGE_SAFE_CKSUM, &bd);
+    $var: $list[uint8] b <- [];
+    _field(0, &_int(5), &mut b);
+    _field(1, &_int(20), &mut b);
+    _field(2, &bd, &mut b);
+    _field(3, &_enc_checksum(&ck), &mut b);
+    $ret _app(20, &_seq(&b));
+}
+$fn: krb_safe_open(msg: &$list[uint8], etype: int64, key: &$list[uint8], out: &mut KrbSafe) -> bool {
+    $if (!krb_dec_safe(msg, out)) { $ret false; }
+    $if (out.cksum.ctype != krb_checksum_type_for(etype)) { $ret false; }
+    $var: _Flds f <- _rd_app(msg, 20);
+    $var: int64 b <- _find(&f, 2);
+    $if (b < 0) { $ret false; }
+    $var: $list[uint8] want <- krb_checksum_etype(etype, key, KRB_USAGE_SAFE_CKSUM, &f.f[b as uint64].body);
+    $ret _eq(&want, &out.cksum.value);
+}
+# KRB-PRIV: confounder is 16 random bytes (8 for rc4-hmac)
+$fn: krb_priv_seal(part: &KrbUserData, etype: int64, key: &$list[uint8], confounder: &$list[uint8]) -> $list[uint8] {
+    $var: KrbPriv m <- krb_priv_new();
+    m.enc.etype <- etype;
+    m.enc.cipher <- krb_encrypt_etype(etype, key, KRB_USAGE_PRIV_ENC, &krb_enc_priv_part(part), confounder);
+    $ret krb_enc_priv(&m);
+}
+$fn: krb_priv_open(msg: &$list[uint8], key: &$list[uint8], out: &mut KrbUserData) -> bool {
+    $var: KrbPriv m <- krb_priv_new();
+    $if (!krb_dec_priv(msg, &mut m)) { $ret false; }
+    $var: KrbDecrypted p <- krb_decrypt_etype(m.enc.etype, key, KRB_USAGE_PRIV_ENC, &m.enc.cipher);
+    $if (!p.ok) { $ret false; }
+    $ret krb_dec_priv_part(&p.plain, out);
+}
+# KRB-CRED: encryption type 0 means the enc-part is not encrypted (RFC 4120 section 5.8.1)
+$fn: krb_cred_seal(tickets: &$list[KrbTicket], part: &KrbEncCredPart, etype: int64, key: &$list[uint8], confounder: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] tk <- [];
+    $var: uint64 i <- 0;
+    $while (i < tickets.len()) { _cat(&mut tk, &krb_enc_ticket(&tickets[i])); i <- i + 1; }
+    $var: KrbEncData e <- krb_encdata_new();
+    e.etype <- etype;
+    $var: $list[uint8] plain <- krb_enc_cred_part(part);
+    $if (etype == 0) { e.cipher <- plain; }
+    $else { e.cipher <- krb_encrypt_etype(etype, key, KRB_USAGE_CRED_ENC, &plain, confounder); }
+    $var: $list[uint8] b <- [];
+    _field(0, &_int(5), &mut b);
+    _field(1, &_int(22), &mut b);
+    _field(2, &_seq(&tk), &mut b);
+    _field(3, &_enc_encdata(&e), &mut b);
+    $ret _app(22, &_seq(&b));
+}
+$fn: krb_cred_open(msg: &$list[uint8], key: &$list[uint8], tickets: &mut KrbCred, out: &mut KrbEncCredPart) -> bool {
+    $if (!krb_dec_cred(msg, tickets)) { $ret false; }
+    $if (tickets.enc.etype == 0) { $ret krb_dec_cred_part(&tickets.enc.cipher, out); }
+    $var: KrbDecrypted p <- krb_decrypt_etype(tickets.enc.etype, key, KRB_USAGE_CRED_ENC, &tickets.enc.cipher);
+    $if (!p.ok) { $ret false; }
+    $ret krb_dec_cred_part(&p.plain, out);
+}
+$export: $all;
