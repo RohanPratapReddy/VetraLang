@@ -1,0 +1,1229 @@
+$lang: 6;
+# py_unparse.vtra : Python source from a syntax tree (ast.unparse of CPython 3.14, a port of its _Unparser).
+#   Output is normalised: four space indentation, one statement per line, minimal parentheses by operator precedence, `elif` chains collapsed, docstrings in
+#   triple quotes, strings written with the fewest escapes, f-strings and t-strings re-quoted. Numbers: integers in decimal, floats as CPython's repr (the
+#   shortest text that reads back to the same value; literals beyond the double range become 1e309), imaginary numbers the same with a j.
+#   Printable characters are those of Unicode 16 (unicode_is_print). Comments, parentheses and line breaks of the original are not kept.
+$import: ./py_kinds;
+$import: ./py_ast;
+$import: ../../../_base/container/string/go_unicode;
+$import: ../../../_base/encoding/strings_format/floatconv;
+$import: ../../../_base/encoding/strings_format/floatparse;
+
+$const: uint64 UP_NAMED <- 1;
+$const: uint64 UP_TUPLE <- 2;
+$const: uint64 UP_YIELD <- 3;
+$const: uint64 UP_TEST <- 4;
+$const: uint64 UP_OR <- 5;
+$const: uint64 UP_AND <- 6;
+$const: uint64 UP_NOT <- 7;
+$const: uint64 UP_CMP <- 8;
+$const: uint64 UP_BOR <- 9;
+$const: uint64 UP_BXOR <- 10;
+$const: uint64 UP_BAND <- 11;
+$const: uint64 UP_SHIFT <- 12;
+$const: uint64 UP_ARITH <- 13;
+$const: uint64 UP_TERM <- 14;
+$const: uint64 UP_FACTOR <- 15;
+$const: uint64 UP_POWER <- 16;
+$const: uint64 UP_AWAIT <- 17;
+$const: uint64 UP_ATOM <- 18;
+
+$struct: _Up {
+    $list[uint8] prec;               # precedence per node, UP_TEST when not set
+    uint64 indent;
+    bool try_star;
+    bool started;                    # something was written (fill with an empty text counts)
+    bool bad;                        # a tree CPython refuses to unparse
+}
+$fn: _up_next(p: uint64) -> uint64 {
+    $if (p >= UP_ATOM) { $ret p; }
+    $ret p + 1;
+}
+$fn: _up_prec(u: &_Up, n: uint64) -> uint64 { $ret u.prec[n] as uint64; }
+$fn: _up_set(u: &mut _Up, p: uint64, n: uint64) -> void { u.prec[n] <- p as uint8; }
+$fn: _up_w(out: &mut $list[uint8], s: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { out.push(s[i]); i <- i + 1; }
+}
+$fn: _up_wl(out: &mut $list[uint8], t: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { out.push(t[i]); i <- i + 1; }
+}
+$fn: _up_ws(a: &PyAst, out: &mut $list[uint8], id: uint64) -> void { _up_wl(out, &a.strs[id]); }
+$fn: _up_fill(u: &mut _Up, out: &mut $list[uint8], text: str) -> void {
+    $if (u.started || out.len() > 0) { out.push(10); }
+    u.started <- true;
+    $var: uint64 i <- 0;
+    $while (i < u.indent) { _up_w(out, "    "); i <- i + 1; }
+    _up_w(out, text);
+}
+$fn: _up_comma(out: &mut $list[uint8]) -> void { out.push(','); out.push(' '); }
+
+# ---------------------------------------------------------------- characters, repr
+# the code point at i of UTF-8 text (surrogates are three byte sequences); sets the length in len through the result's high bits: cp | (len << 32)
+$fn: _ur_cp(t: &$list[uint8], i: uint64) -> uint64 {
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 c <- t[i] as uint64;
+    $if (c < 128 || i + 1 >= n) { $ret c | (1 <&s 32); }
+    $if (c < 224 || i + 2 >= n) { $ret (((c & 31) <&s 6) | ((t[i + 1] as uint64) & 63)) | (2 <&s 32); }
+    $if (c < 240 || i + 3 >= n) {
+        $ret (((c & 15) <&s 12) | (((t[i + 1] as uint64) & 63) <&s 6) | ((t[i + 2] as uint64) & 63)) | (3 <&s 32);
+    }
+    $ret (((c & 7) <&s 18) | (((t[i + 1] as uint64) & 63) <&s 12) | (((t[i + 2] as uint64) & 63) <&s 6) | ((t[i + 3] as uint64) & 63)) | (4 <&s 32);
+}
+$fn: _ur_hex(out: &mut $list[uint8], v: uint64, digits: uint64) -> void {
+    $var: uint64 k <- digits;
+    $while (k > 0) {
+        k <- k - 1;
+        $var: uint64 d <- (v >&s (k * 4)) & 15;
+        $if (d < 10) { out.push(('0' as uint8) + d as uint8); } $else { out.push(('a' as uint8) + (d - 10) as uint8); }
+    }
+}
+$fn: _ur_utf8(out: &mut $list[uint8], cp: uint64) -> void {
+    $if (cp < 128) { out.push(cp as uint8); }
+    $elif (cp < 2048) { out.push((192 | (cp >&s 6)) as uint8); out.push((128 | (cp & 63)) as uint8); }
+    $elif (cp < 65536) { out.push((224 | (cp >&s 12)) as uint8); out.push((128 | ((cp >&s 6) & 63)) as uint8); out.push((128 | (cp & 63)) as uint8); }
+    $else {
+        out.push((240 | (cp >&s 18)) as uint8);
+        out.push((128 | ((cp >&s 12) & 63)) as uint8);
+        out.push((128 | ((cp >&s 6) & 63)) as uint8);
+        out.push((128 | (cp & 63)) as uint8);
+    }
+}
+$fn: _ur_printable(cp: uint64) -> bool {
+    $if (cp < 128) { $ret cp >= 32 && cp < 127; }
+    $if (cp >= 55296 && cp < 57344) { $ret false; }
+    $ret unicode_is_print(cp as uint32);
+}
+# \xhh, \uhhhh or \Uhhhhhhhh of a code point
+$fn: _ur_escape(out: &mut $list[uint8], cp: uint64) -> void {
+    out.push('\\');
+    $if (cp < 256) { out.push('x'); _ur_hex(out, cp, 2); }
+    $elif (cp < 65536) { out.push('u'); _ur_hex(out, cp, 4); }
+    $else { out.push('U'); _ur_hex(out, cp, 8); }
+}
+# repr of a str given as UTF-8
+$fn: _ur_str(out: &mut $list[uint8], t: &$list[uint8]) -> void {
+    $var: bool sq <- false;
+    $var: bool dq <- false;
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if (t[i] == '\'') { sq <- true; } $if (t[i] == '"') { dq <- true; } i <- i + 1; }
+    $var: uint8 q <- '\'';
+    $if (sq && !dq) { q <- '"'; }
+    out.push(q);
+    i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint64 r <- _ur_cp(t, i);
+        $var: uint64 cp <- r & 4294967295;
+        $var: uint64 l <- r >&s 32;
+        $if (cp == q as uint64 || cp == '\\' as uint64) { out.push('\\'); out.push(cp as uint8); }
+        $elif (cp == 9) { out.push('\\'); out.push('t'); }
+        $elif (cp == 10) { out.push('\\'); out.push('n'); }
+        $elif (cp == 13) { out.push('\\'); out.push('r'); }
+        $elif (_ur_printable(cp)) {
+            $var: uint64 k <- 0;
+            $while (k < l) { out.push(t[i + k]); k <- k + 1; }
+        }
+        $else { _ur_escape(out, cp); }
+        i <- i + l;
+    }
+    out.push(q);
+}
+$fn: _ur_bytes(out: &mut $list[uint8], t: &$list[uint8]) -> void {
+    $var: bool sq <- false;
+    $var: bool dq <- false;
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if (t[i] == '\'') { sq <- true; } $if (t[i] == '"') { dq <- true; } i <- i + 1; }
+    $var: uint8 q <- '\'';
+    $if (sq && !dq) { q <- '"'; }
+    out.push('b');
+    out.push(q);
+    i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint8 c <- t[i];
+        $if (c == q || c == '\\') { out.push('\\'); out.push(c); }
+        $elif (c == 9) { out.push('\\'); out.push('t'); }
+        $elif (c == 10) { out.push('\\'); out.push('n'); }
+        $elif (c == 13) { out.push('\\'); out.push('r'); }
+        $elif (c < 32 || c >= 127) { out.push('\\'); out.push('x'); _ur_hex(out, c as uint64, 2); }
+        $else { out.push(c); }
+        i <- i + 1;
+    }
+    out.push(q);
+}
+# repr of the float (or the imaginary part when imag) written as the literal text txt; literals beyond the double range are 1e309
+$fn: _ur_float(out: &mut $list[uint8], txt: &$list[uint8], mode: uint64) -> void {
+    $var: bool imag <- mode != 0;
+    $var: bool jj <- mode == 1;
+    $var: $list[uint8] dg <- [];
+    $var: int64 pt <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- txt.len() as uint64;
+    $var: int64 ip <- 0;
+    $var: bool seen_dot <- false;
+    $while (i < n && txt[i] != 'e' && txt[i] != 'E' && txt[i] != 'j' && txt[i] != 'J') {
+        $if (txt[i] == '.') { seen_dot <- true; }
+        $elif (txt[i] != '_') {
+            $if (!seen_dot) { ip <- ip + 1; }
+            dg.push(txt[i]);
+        }
+        i <- i + 1;
+    }
+    $var: int64 ex <- 0;
+    $if (i < n && (txt[i] == 'e' || txt[i] == 'E')) {
+        i <- i + 1;
+        $var: bool neg <- false;
+        $if (i < n && txt[i] == '-') { neg <- true; i <- i + 1; }
+        $elif (i < n && txt[i] == '+') { i <- i + 1; }
+        $while (i < n && txt[i] >= '0' && txt[i] <= '9') {
+            $if (ex < 100000) { ex <- ex * 10 + (txt[i] - '0') as int64; }
+            i <- i + 1;
+        }
+        $if (neg) { ex <- 0 - ex; }
+    }
+    pt <- ip + ex;
+    # drop leading zeros of the digit string
+    $var: uint64 z <- 0;
+    $while (z < dg.len() as uint64 && dg[z] == '0') { z <- z + 1; }
+    $var: $list[uint8] ds <- [];
+    $var: uint64 k <- z;
+    $while (k < dg.len() as uint64) { ds.push(dg[k]); k <- k + 1; }
+    pt <- pt - z as int64;
+    $var: uint64 end <- ds.len() as uint64;
+    $while (end > 0 && ds[end - 1] == '0') { ds.pop(); end <- end - 1; }
+    $if (end > 780) {
+        # more digits than any double needs: keep a sticky digit for the rounding
+        $while (ds.len() > 780) { ds.pop(); }
+        ds.push('1');
+    }
+    $var: Arr[uint8:800] dsa;
+    $var: uint64 ci <- 0;
+    $while (ci < ds.len() as uint64) { dsa[ci] <- ds[ci]; ci <- ci + 1; }
+    $var: uint64 status <- 2;
+    $var: uint64 bits <- 0;
+    $if (ds.len() > 0) { status <- fc_round_decimal(dsa[0:800], ds.len() as uint64, pt, 64, &bits); }
+    $if (status == 1) {
+        _up_w(out, "1e309");
+        $if (jj) { out.push('j'); }
+        $ret;
+    }
+    $if (status == 2) {
+        $if (mode == 1) { _up_w(out, "0j"); } $elif (mode == 2) { out.push('0'); } $else { _up_w(out, "0.0"); }
+        $ret;
+    }
+    $var: Arr[uint8:32] sd;
+    $var: uint64 cnt <- 0;
+    $var: int64 dp <- 0;
+    fc_shortest(bits, 64, sd[0:32], &cnt, &dp);
+    # decpt = dp: the value is 0.d1d2... times 10^dp
+    $if (dp <= 0 - 4 || dp > 16) {
+        out.push(sd[0]);
+        $if (cnt > 1) {
+            out.push('.');
+            $var: uint64 q <- 1;
+            $while (q < cnt) { out.push(sd[q]); q <- q + 1; }
+        }
+        out.push('e');
+        $var: int64 e10 <- dp - 1;
+        $if (e10 < 0) { out.push('-'); e10 <- 0 - e10; } $else { out.push('+'); }
+        $if (e10 < 10) { out.push('0'); }
+        _ud_u(out, e10 as uint64);
+    } $elif (dp <= 0) {
+        out.push('0');
+        out.push('.');
+        $var: int64 zz <- 0 - dp;
+        $while (zz > 0) { out.push('0'); zz <- zz - 1; }
+        $var: uint64 q2 <- 0;
+        $while (q2 < cnt) { out.push(sd[q2]); q2 <- q2 + 1; }
+    } $elif (dp as uint64 >= cnt) {
+        $var: uint64 q3 <- 0;
+        $while (q3 < cnt) { out.push(sd[q3]); q3 <- q3 + 1; }
+        $var: uint64 pad <- dp as uint64 - cnt;
+        $while (pad > 0) { out.push('0'); pad <- pad - 1; }
+        $if (!imag) { out.push('.'); out.push('0'); }
+    } $else {
+        $var: uint64 q4 <- 0;
+        $while (q4 < cnt) {
+            $if (q4 == dp as uint64) { out.push('.'); }
+            out.push(sd[q4]);
+            q4 <- q4 + 1;
+        }
+    }
+    $if (jj) { out.push('j'); }
+}
+$fn: _ud_u(out: &mut $list[uint8], v: uint64) -> void {
+    $var: $list[uint8] dg <- [];
+    $var: uint64 x <- v;
+    $if (x == 0) { dg.push('0'); }
+    $while (x > 0) { dg.push(('0' as uint8) + (x % 10) as uint8); x <- x // 10; }
+    $var: uint64 k <- dg.len() as uint64;
+    $while (k > 0) { k <- k - 1; out.push(dg[k]); }
+}
+
+# ---------------------------------------------------------------- string literal helper
+# quote kinds: 0 ', 1 ", 2 """, 3 '''
+$fn: _uq_text(q: uint64) -> str {
+    $if (q == 0) { $ret "'"; }
+    $if (q == 1) { $ret "\""; }
+    $if (q == 2) { $ret "\"\"\""; }
+    $ret "'''";
+}
+$fn: _uq_char(q: uint64) -> uint8 {
+    $if (q == 0 || q == 3) { $ret '\''; }
+    $ret '"';
+}
+$fn: _uq_multi(q: uint64) -> bool { $ret q >= 2; }
+# true when the quote text occurs in t
+$fn: _uq_in(q: uint64, t: &$list[uint8]) -> bool {
+    $var: str s <- _uq_text(q);
+    $var: uint64 n <- t.len() as uint64;
+    $if (n < s.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i + s.len <= n) {
+        $var: uint64 k <- 0;
+        $while (k < s.len && t[i + k] == s[k]) { k <- k + 1; }
+        $if (k == s.len) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: _uq_has(qs: &$list[uint8], q: uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < qs.len() as uint64) { $if (qs[i] as uint64 == q) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# string literal helper: the escaped text in esc and the possible quote kinds in qs (in order)
+$fn: _us_helper(t: &$list[uint8], quote_types: &$list[uint8], escape_ws: bool, esc: &mut $list[uint8], qs: &mut $list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint64 r <- _ur_cp(t, i);
+        $var: uint64 cp <- r & 4294967295;
+        $var: uint64 l <- r >&s 32;
+        $if (!escape_ws && (cp == 10 || cp == 9)) { esc.push(cp as uint8); }
+        $elif (cp == '\\' as uint64) { esc.push('\\'); esc.push('\\'); }
+        $elif (!_ur_printable(cp)) {
+            $if (cp == 9) { esc.push('\\'); esc.push('t'); }
+            $elif (cp == 10) { esc.push('\\'); esc.push('n'); }
+            $elif (cp == 13) { esc.push('\\'); esc.push('r'); }
+            $else { _ur_escape(esc, cp); }
+        }
+        $else {
+            $var: uint64 k <- 0;
+            $while (k < l) { esc.push(t[i + k]); k <- k + 1; }
+        }
+        i <- i + l;
+    }
+    $var: $list[uint8] poss <- [];
+    i <- 0;
+    $var: bool has_nl <- false;
+    $while (i < esc.len() as uint64) { $if (esc[i] == 10) { has_nl <- true; } i <- i + 1; }
+    i <- 0;
+    $while (i < quote_types.len() as uint64) {
+        $var: uint64 q <- quote_types[i] as uint64;
+        $if ((!has_nl || _uq_multi(q)) && !_uq_in(q, esc)) { poss.push(q as uint8); }
+        i <- i + 1;
+    }
+    $if (poss.len() == 0) {
+        # fall back to repr of the original string
+        $var: $list[uint8] rp <- [];
+        _ur_str(&mut rp, t);
+        $var: uint8 ch <- rp[0];
+        $var: uint64 pick <- 255;
+        i <- 0;
+        $while (i < quote_types.len() as uint64) {
+            $if (pick == 255 && _uq_char(quote_types[i] as uint64) == ch) { pick <- quote_types[i] as uint64; }
+            i <- i + 1;
+        }
+        $if (pick == 255) { pick <- 0; $if (ch == '"') { pick <- 1; } }
+        $while (esc.len() > 0) { esc.pop(); }
+        i <- 1;
+        $while (i + 1 < rp.len() as uint64) { esc.push(rp[i]); i <- i + 1; }
+        qs.push(pick as uint8);
+        $ret;
+    }
+    $if (esc.len() > 0) {
+        $var: uint8 last <- esc[esc.len() - 1];
+        # stable sort: kinds whose first character equals the last character go last
+        $var: $list[uint8] a1 <- [];
+        $var: $list[uint8] a2 <- [];
+        i <- 0;
+        $while (i < poss.len() as uint64) {
+            $if (_uq_char(poss[i] as uint64) == last) { a2.push(poss[i]); } $else { a1.push(poss[i]); }
+            i <- i + 1;
+        }
+        poss <- a1;
+        i <- 0;
+        $while (i < a2.len() as uint64) { poss.push(a2[i]); i <- i + 1; }
+        $if (_uq_char(poss[0] as uint64) == last) {
+            esc.pop();
+            esc.push('\\');
+            esc.push(last);
+        }
+    }
+    i <- 0;
+    $while (i < poss.len() as uint64) { qs.push(poss[i]); i <- i + 1; }
+}
+$fn: _us_all_quotes() -> $list[uint8] {
+    $var: $list[uint8] l <- [];
+    l.push(0);
+    l.push(1);
+    l.push(2);
+    l.push(3);
+    $ret l;
+}
+$fn: _us_multi_quotes() -> $list[uint8] {
+    $var: $list[uint8] l <- [];
+    l.push(2);
+    l.push(3);
+    $ret l;
+}
+$fn: _us_write_avoiding(out: &mut $list[uint8], t: &$list[uint8], quote_types: &$list[uint8]) -> void {
+    $var: $list[uint8] esc <- [];
+    $var: $list[uint8] qs <- [];
+    _us_helper(t, quote_types, false, &mut esc, &mut qs);
+    $var: str q <- _uq_text(qs[0] as uint64);
+    _up_w(out, q);
+    _up_wl(out, &esc);
+    _up_w(out, q);
+}
+
+# ---------------------------------------------------------------- tree access
+$fn: _gt(a: &PyAst, n: uint64, f: uint64) -> uint64 { $ret py_get_tag(a, n, f); }
+$fn: _gv(a: &PyAst, n: uint64, f: uint64) -> uint64 { $ret py_get_val(a, n, f); }
+# the child node of field f, PY_NIL when absent
+$fn: _gn(a: &PyAst, n: uint64, f: uint64) -> uint64 {
+    $if (py_get_tag(a, n, f) == PYV_NODE) { $ret py_get_val(a, n, f); }
+    $ret PY_NIL;
+}
+$fn: _gl(a: &PyAst, n: uint64, f: uint64) -> uint64 {
+    $if (py_get_tag(a, n, f) == PYV_LIST) { $ret py_get_val(a, n, f); }
+    $ret PY_NIL;
+}
+$fn: _gcount(a: &PyAst, n: uint64, f: uint64) -> uint64 {
+    $var: uint64 l <- _gl(a, n, f);
+    $if (l == PY_NIL) { $ret 0; }
+    $ret a.lists[l].len() as uint64;
+}
+$fn: _gitem(a: &PyAst, n: uint64, f: uint64, i: uint64) -> uint64 { $ret a.lists[_gl(a, n, f)][i]; }
+$fn: _gstr(a: &PyAst, n: uint64, f: uint64) -> uint64 {
+    $if (py_get_tag(a, n, f) == PYV_STR) { $ret py_get_val(a, n, f); }
+    $ret PY_NIL;
+}
+$fn: _up_nonempty(u: &_Up, out: &$list[uint8]) -> bool { $ret u.started || out.len() > 0; }
+
+# ---------------------------------------------------------------- operators
+$fn: _up_binop(e: uint64) -> str {
+    $if (e == PYE_ADD) { $ret "+"; }
+    $if (e == PYE_SUB) { $ret "-"; }
+    $if (e == PYE_MULT) { $ret "*"; }
+    $if (e == PYE_MATMULT) { $ret "@"; }
+    $if (e == PYE_DIV) { $ret "/"; }
+    $if (e == PYE_MOD) { $ret "%"; }
+    $if (e == PYE_LSHIFT) { $ret "<<"; }
+    $if (e == PYE_RSHIFT) { $ret ">>"; }
+    $if (e == PYE_BITOR) { $ret "|"; }
+    $if (e == PYE_BITXOR) { $ret "^"; }
+    $if (e == PYE_BITAND) { $ret "&"; }
+    $if (e == PYE_FLOORDIV) { $ret "//"; }
+    $ret "**";
+}
+$fn: _up_binop_prec(e: uint64) -> uint64 {
+    $if (e == PYE_ADD || e == PYE_SUB) { $ret UP_ARITH; }
+    $if (e == PYE_MULT || e == PYE_MATMULT || e == PYE_DIV || e == PYE_MOD || e == PYE_FLOORDIV) { $ret UP_TERM; }
+    $if (e == PYE_LSHIFT || e == PYE_RSHIFT) { $ret UP_SHIFT; }
+    $if (e == PYE_BITOR) { $ret UP_BOR; }
+    $if (e == PYE_BITXOR) { $ret UP_BXOR; }
+    $if (e == PYE_BITAND) { $ret UP_BAND; }
+    $ret UP_POWER;
+}
+$fn: _up_cmpop(e: uint64) -> str {
+    $if (e == PYE_EQ) { $ret "=="; }
+    $if (e == PYE_NOTEQ) { $ret "!="; }
+    $if (e == PYE_LT) { $ret "<"; }
+    $if (e == PYE_LTE) { $ret "<="; }
+    $if (e == PYE_GT) { $ret ">"; }
+    $if (e == PYE_GTE) { $ret ">="; }
+    $if (e == PYE_IS) { $ret "is"; }
+    $if (e == PYE_ISNOT) { $ret "is not"; }
+    $if (e == PYE_IN) { $ret "in"; }
+    $ret "not in";
+}
+
+# ---------------------------------------------------------------- f-strings and t-strings
+$fn: _uf_const_text(a: &PyAst, n: uint64, spec: bool, out: &mut $list[uint8]) -> void {
+    $var: uint64 id <- _gv(a, n, 0);
+    $var: uint64 i <- 0;
+    $while (i < a.strs[id].len() as uint64) {
+        $var: uint8 c <- a.strs[id][i];
+        $if (c == '{') { out.push('{'); out.push('{'); }
+        $elif (c == '}') { out.push('}'); out.push('}'); }
+        $elif (spec && c == '\\') { out.push('\\'); out.push('\\'); }
+        $elif (spec && c == '\'') { out.push('\\'); out.push('\''); }
+        $elif (spec && c == '"') { out.push('\\'); out.push('"'); }
+        $elif (spec && c == 10) { out.push('\\'); out.push('n'); }
+        $else { out.push(c); }
+        i <- i + 1;
+    }
+}
+$fn: _uf_inner(a: &PyAst, u: &mut _Up, out: &mut $list[uint8], n: uint64, spec: bool) -> void {
+    $var: uint64 k <- py_kind(a, n);
+    $if (k == PYK_JOINEDSTR) {
+        $var: uint64 cnt <- _gcount(a, n, 0);
+        $var: uint64 i <- 0;
+        $while (i < cnt) { _uf_inner(a, u, out, _gitem(a, n, 0, i), spec); i <- i + 1; }
+    } $elif (k == PYK_CONSTANT && _gt(a, n, 0) == PYV_STR) {
+        _uf_const_text(a, n, spec, out);
+    } $elif (k == PYK_FORMATTEDVALUE || k == PYK_INTERPOLATION) {
+        _uf_interp(a, u, out, n);
+    } $else { u.bad <- true; }
+}
+$fn: _uf_interp(a: &PyAst, u: &mut _Up, out: &mut $list[uint8], n: uint64) -> void {
+    $var: bool tm <- py_kind(a, n) == PYK_INTERPOLATION;
+    $var: $list[uint8] ex <- [];
+    $if (tm && _gt(a, n, 1) == PYV_STR) { _up_ws(a, &mut ex, _gv(a, n, 1)); }
+    $else {
+        $var: uint64 val <- _gn(a, n, 0);
+        _up_set(u, _up_next(UP_TEST), val);
+        $var: uint64 si <- u.indent;
+        $var: bool ss <- u.started;
+        u.indent <- 0;
+        u.started <- false;
+        _uv(a, u, &mut ex, val);
+        u.indent <- si;
+        u.started <- ss;
+    }
+    out.push('{');
+    $if (ex.len() > 0 && ex[0] == '{') { out.push(' '); }
+    _up_wl(out, &ex);
+    $var: uint64 cf <- 1;
+    $var: uint64 sf <- 2;
+    $if (tm) { cf <- 2; sf <- 3; }
+    $if (_gt(a, n, cf) == PYV_INT && _gv(a, n, cf) != PY_NIL) { out.push('!'); out.push(_gv(a, n, cf) as uint8); }
+    $var: uint64 spec <- _gn(a, n, sf);
+    $if (spec != PY_NIL) {
+        out.push(':');
+        _uf_inner(a, u, out, spec, true);
+    }
+    out.push('}');
+}
+$fn: _uf_write(a: &PyAst, u: &mut _Up, out: &mut $list[uint8], vals: uint64, prefix: uint8) -> void {
+    out.push(prefix);
+    $var: $list[$list[uint8]] parts <- [];
+    $var: $list[uint8] isc <- [];
+    $var: uint64 cnt <- a.lists[vals].len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i < cnt) {
+        $var: uint64 v <- a.lists[vals][i];
+        $var: $list[uint8] buf <- [];
+        _uf_inner(a, u, &mut buf, v, false);
+        parts.push(buf);
+        $if (py_kind(a, v) == PYK_CONSTANT) { isc.push(1); } $else { isc.push(0); }
+        i <- i + 1;
+    }
+    $var: $list[uint8] qts <- _us_all_quotes();
+    $var: $list[uint8] joined <- [];
+    i <- 0;
+    $while (i < cnt) {
+        $if (isc[i] == 1) {
+            $var: $list[uint8] esc <- [];
+            $var: $list[uint8] nq <- [];
+            _us_helper(&parts[i], &qts, true, &mut esc, &mut nq);
+            qts <- nq;
+            _up_wl(&mut joined, &esc);
+        } $else {
+            $var: bool nl <- false;
+            $var: uint64 k <- 0;
+            $while (k < parts[i].len() as uint64) { $if (parts[i][k] == 10) { nl <- true; } k <- k + 1; }
+            $if (nl) {
+                $var: $list[uint8] m <- [];
+                k <- 0;
+                $while (k < qts.len() as uint64) { $if (qts[k] >= 2) { m.push(qts[k]); } k <- k + 1; }
+                qts <- m;
+                $if (qts.len() == 0) { u.bad <- true; $ret; }
+            }
+            $var: $list[uint8] keep <- [];
+            k <- 0;
+            $while (k < qts.len() as uint64) {
+                $if (!_uq_in(qts[k] as uint64, &parts[i])) { keep.push(qts[k]); }
+                k <- k + 1;
+            }
+            $if (keep.len() > 0) { qts <- keep; }
+            _up_wl(&mut joined, &parts[i]);
+        }
+        i <- i + 1;
+    }
+    $var: str q <- _uq_text(qts[0] as uint64);
+    _up_w(out, q);
+    _up_wl(out, &joined);
+    _up_w(out, q);
+}
+
+# ---------------------------------------------------------------- constants
+$fn: _uc_const(a: &PyAst, n: uint64, out: &mut $list[uint8]) -> void {
+    $var: uint64 tag <- _gt(a, n, 0);
+    $var: uint64 v <- _gv(a, n, 0);
+    $if (tag == PYV_NULL) { _up_w(out, "None"); }
+    $elif (tag == PYV_BOOL) { $if (v == 1) { _up_w(out, "True"); } $else { _up_w(out, "False"); } }
+    $elif (tag == PYV_ELLIPSIS) { _up_w(out, "..."); }
+    $elif (tag == PYV_INT) { _ud_u(out, v); }
+    $elif (tag == PYV_BIGINT) { _up_ws(a, out, v); }
+    $elif (tag == PYV_STR) {
+        $if (_gt(a, n, 1) == PYV_STR) { out.push('u'); }
+        _ur_str(out, &a.strs[v]);
+    }
+    $elif (tag == PYV_BYTES) { _ur_bytes(out, &a.strs[v]); }
+    $elif (tag == PYV_FLOAT) { _ur_float(out, &a.strs[v], 0); }
+    $elif (tag == PYV_COMPLEX) { _ur_float(out, &a.strs[v], 1); }
+}
+
+# ---------------------------------------------------------------- expression helpers
+$fn: _uv_list(a: &PyAst, u: &mut _Up, out: &mut $list[uint8], l: uint64) -> void {
+    $if (l == PY_NIL) { $ret; }
+    $var: uint64 cnt <- a.lists[l].len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i < cnt) {
+        $if (i > 0) { _up_comma(out); }
+        _uv(a, u, out, a.lists[l][i]);
+        i <- i + 1;
+    }
+}
+# items_view: a single item gets a trailing comma
+$fn: _uv_items(a: &PyAst, u: &mut _Up, out: &mut $list[uint8], l: uint64) -> void {
+    $if (a.lists[l].len() == 1) {
+        _uv(a, u, out, a.lists[l][0]);
+        out.push(',');
+    } $else { _uv_list(a, u, out, l); }
+}
+$fn: _uv_body(a: &PyAst, u: &mut _Up, out: &mut $list[uint8], l: uint64, from: uint64) -> void {
+    $if (l == PY_NIL) { $ret; }
+    $var: uint64 cnt <- a.lists[l].len() as uint64;
+    $var: uint64 i <- from;
+    $while (i < cnt) { _uv(a, u, out, a.lists[l][i]); i <- i + 1; }
+}
+$fn: _uv_block(a: &PyAst, u: &mut _Up, out: &mut $list[uint8], l: uint64) -> void {
+    out.push(':');
+    u.indent <- u.indent + 1;
+    _uv_body(a, u, out, l, 0);
+    u.indent <- u.indent - 1;
+}
+# the docstring node of a Module, class or function body, PY_NIL when none
+$fn: _uv_doc(a: &PyAst, n: uint64, f: uint64) -> uint64 {
+    $var: uint64 l <- _gl(a, n, f);
+    $if (l == PY_NIL || a.lists[l].len() < 1) { $ret PY_NIL; }
+    $var: uint64 s <- a.lists[l][0];
+    $if (py_kind(a, s) != PYK_EXPR) { $ret PY_NIL; }
+    $var: uint64 v <- _gn(a, s, 0);
+    $if (v != PY_NIL && py_kind(a, v) == PYK_CONSTANT && _gt(a, v, 0) == PYV_STR) { $ret v; }
+    $ret PY_NIL;
+}
+$fn: _uv_docbody(a: &PyAst, u: &mut _Up, out: &mut $list[uint8], n: uint64, f: uint64) -> void {
+    $var: uint64 d <- _uv_doc(a, n, f);
+    $if (d != PY_NIL) {
+        _up_fill(u, out, "");
+        $if (_gt(a, d, 1) == PYV_STR) { out.push('u'); }
+        $var: $list[uint8] mq <- _us_multi_quotes();
+        _us_write_avoiding(out, &a.strs[_gv(a, d, 0)], &mq);
+        _uv_body(a, u, out, _gl(a, n, f), 1);
+    } $else { _uv_body(a, u, out, _gl(a, n, f), 0); }
+}
+$fn: _uv_tparams(a: &PyAst, u: &mut _Up, out: &mut $list[uint8], l: uint64) -> void {
+    $if (l != PY_NIL && a.lists[l].len() > 0) {
+        out.push('[');
+        _uv_list(a, u, out, l);
+        out.push(']');
+    }
+}
+$fn: _uv_opt(a: &PyAst, u: &mut _Up, out: &mut $list[uint8], n: uint64, f: uint64, pre: str) -> void {
+    $var: uint64 c <- _gn(a, n, f);
+    $if (c != PY_NIL) { _up_w(out, pre); _uv(a, u, out, c); }
+}
+$fn: _uv_strlist(a: &PyAst, out: &mut $list[uint8], n: uint64, f: uint64) -> void {
+    $var: uint64 cnt <- _gcount(a, n, f);
+    $var: uint64 i <- 0;
+    $while (i < cnt) {
+        $if (i > 0) { _up_comma(out); }
+        _up_ws(a, out, _gitem(a, n, f, i));
+        i <- i + 1;
+    }
+}
+$fn: _uv_arg(a: &PyAst, u: &mut _Up, out: &mut $list[uint8], n: uint64) -> void {
+    _up_ws(a, out, _gv(a, n, 0));
+    _uv_opt(a, u, out, n, 1, ": ");
+}
+$fn: _uv_arguments(a: &PyAst, u: &mut _Up, out: &mut $list[uint8], n: uint64) -> void {
+    $var: bool first <- true;
+    $var: uint64 npos <- _gcount(a, n, 0);
+    $var: uint64 nargs <- _gcount(a, n, 1);
+    $var: uint64 ndef <- _gcount(a, n, 6);
+    $var: uint64 total <- npos + nargs;
+    $var: uint64 i <- 0;
+    $while (i < total) {
+        $if (!first) { _up_comma(out); }
+        first <- false;
+        $var: uint64 an <- 0;
+        $if (i < npos) { an <- _gitem(a, n, 0, i); } $else { an <- _gitem(a, n, 1, i - npos); }
+        _uv_arg(a, u, out, an);
+        $if (i + ndef >= total) {
+            out.push('=');
+            _uv(a, u, out, _gitem(a, n, 6, i + ndef - total));
+        }
+        $if (i + 1 == npos) { _up_w(out, ", /"); }
+        i <- i + 1;
+    }
+    $var: uint64 va <- _gn(a, n, 2);
+    $var: uint64 nkw <- _gcount(a, n, 3);
+    $if (va != PY_NIL || nkw > 0) {
+        $if (!first) { _up_comma(out); }
+        first <- false;
+        out.push('*');
+        $if (va != PY_NIL) { _uv_arg(a, u, out, va); }
+    }
+    i <- 0;
+    $while (i < nkw) {
+        _up_comma(out);
+        _uv_arg(a, u, out, _gitem(a, n, 3, i));
+        $var: uint64 d <- _gitem(a, n, 4, i);
+        $if (d != PY_NIL) { out.push('='); _uv(a, u, out, d); }
+        i <- i + 1;
+    }
+    $var: uint64 kw <- _gn(a, n, 5);
+    $if (kw != PY_NIL) {
+        $if (!first) { _up_comma(out); }
+        _up_w(out, "**");
+        _uv_arg(a, u, out, kw);
+    }
+}
+
+# ---------------------------------------------------------------- the visitor
+$fn: _uv(a: &PyAst, u: &mut _Up, out: &mut $list[uint8], n: uint64) -> void {
+    $var: uint64 k <- py_kind(a, n);
+    $var: uint64 pr <- _up_prec(u, n);
+    # ---- statements
+    $if (k == PYK_EXPR) {
+        _up_fill(u, out, "");
+        _up_set(u, UP_YIELD, _gn(a, n, 0));
+        _uv(a, u, out, _gn(a, n, 0));
+    } $elif (k == PYK_IMPORT) {
+        _up_fill(u, out, "import ");
+        _uv_list(a, u, out, _gl(a, n, 0));
+    } $elif (k == PYK_IMPORTFROM) {
+        _up_fill(u, out, "from ");
+        $var: uint64 lv <- _gv(a, n, 2);
+        $while (lv > 0) { out.push('.'); lv <- lv - 1; }
+        $if (_gstr(a, n, 0) != PY_NIL) { _up_ws(a, out, _gv(a, n, 0)); }
+        _up_w(out, " import ");
+        _uv_list(a, u, out, _gl(a, n, 1));
+    } $elif (k == PYK_ASSIGN) {
+        _up_fill(u, out, "");
+        $var: uint64 cnt <- _gcount(a, n, 0);
+        $var: uint64 i <- 0;
+        $while (i < cnt) {
+            $var: uint64 t <- _gitem(a, n, 0, i);
+            _up_set(u, UP_TUPLE, t);
+            _uv(a, u, out, t);
+            _up_w(out, " = ");
+            i <- i + 1;
+        }
+        _uv(a, u, out, _gn(a, n, 1));
+    } $elif (k == PYK_AUGASSIGN) {
+        _up_fill(u, out, "");
+        _uv(a, u, out, _gn(a, n, 0));
+        out.push(' ');
+        _up_w(out, _up_binop(_gv(a, n, 1)));
+        _up_w(out, "= ");
+        _uv(a, u, out, _gn(a, n, 2));
+    } $elif (k == PYK_ANNASSIGN) {
+        _up_fill(u, out, "");
+        $var: uint64 tg <- _gn(a, n, 0);
+        $var: bool par <- _gv(a, n, 3) == 0 && py_kind(a, tg) == PYK_NAME;
+        $if (par) { out.push('('); }
+        _uv(a, u, out, tg);
+        $if (par) { out.push(')'); }
+        _up_w(out, ": ");
+        _uv(a, u, out, _gn(a, n, 1));
+        _uv_opt(a, u, out, n, 2, " = ");
+    } $elif (k == PYK_RETURN) {
+        _up_fill(u, out, "return");
+        _uv_opt(a, u, out, n, 0, " ");
+    } $elif (k == PYK_PASS) { _up_fill(u, out, "pass"); }
+    $elif (k == PYK_BREAK) { _up_fill(u, out, "break"); }
+    $elif (k == PYK_CONTINUE) { _up_fill(u, out, "continue"); }
+    $elif (k == PYK_DELETE) {
+        _up_fill(u, out, "del ");
+        _uv_list(a, u, out, _gl(a, n, 0));
+    } $elif (k == PYK_ASSERT) {
+        _up_fill(u, out, "assert ");
+        _uv(a, u, out, _gn(a, n, 0));
+        _uv_opt(a, u, out, n, 1, ", ");
+    } $elif (k == PYK_GLOBAL) {
+        _up_fill(u, out, "global ");
+        _uv_strlist(a, out, n, 0);
+    } $elif (k == PYK_NONLOCAL) {
+        _up_fill(u, out, "nonlocal ");
+        _uv_strlist(a, out, n, 0);
+    } $elif (k == PYK_RAISE) {
+        _up_fill(u, out, "raise");
+        $if (_gn(a, n, 0) == PY_NIL) {
+            $if (_gn(a, n, 1) != PY_NIL) { u.bad <- true; }
+        } $else {
+            out.push(' ');
+            _uv(a, u, out, _gn(a, n, 0));
+            _uv_opt(a, u, out, n, 1, " from ");
+        }
+    } $elif (k == PYK_TRY || k == PYK_TRYSTAR) {
+        $var: bool prev <- u.try_star;
+        u.try_star <- k == PYK_TRYSTAR;
+        _up_fill(u, out, "try");
+        _uv_block(a, u, out, _gl(a, n, 0));
+        _uv_body(a, u, out, _gl(a, n, 1), 0);
+        $if (_gcount(a, n, 2) > 0) {
+            _up_fill(u, out, "else");
+            _uv_block(a, u, out, _gl(a, n, 2));
+        }
+        $if (_gcount(a, n, 3) > 0) {
+            _up_fill(u, out, "finally");
+            _uv_block(a, u, out, _gl(a, n, 3));
+        }
+        u.try_star <- prev;
+    } $elif (k == PYK_EXCEPTHANDLER) {
+        $if (u.try_star) { _up_fill(u, out, "except*"); } $else { _up_fill(u, out, "except"); }
+        _uv_opt(a, u, out, n, 0, " ");
+        $if (_gstr(a, n, 1) != PY_NIL) { _up_w(out, " as "); _up_ws(a, out, _gv(a, n, 1)); }
+        _uv_block(a, u, out, _gl(a, n, 2));
+    } $elif (k == PYK_CLASSDEF) {
+        $if (_up_nonempty(u, out)) { out.push(10); }
+        $var: uint64 dc <- _gcount(a, n, 4);
+        $var: uint64 i <- 0;
+        $while (i < dc) {
+            _up_fill(u, out, "@");
+            _uv(a, u, out, _gitem(a, n, 4, i));
+            i <- i + 1;
+        }
+        _up_fill(u, out, "class ");
+        _up_ws(a, out, _gv(a, n, 0));
+        _uv_tparams(a, u, out, _gl(a, n, 5));
+        $var: uint64 nb <- _gcount(a, n, 1);
+        $var: uint64 nk <- _gcount(a, n, 2);
+        $if (nb > 0 || nk > 0) {
+            out.push('(');
+            _uv_list(a, u, out, _gl(a, n, 1));
+            $if (nb > 0 && nk > 0) { _up_comma(out); }
+            _uv_list(a, u, out, _gl(a, n, 2));
+            out.push(')');
+        }
+        out.push(':');
+        u.indent <- u.indent + 1;
+        _uv_docbody(a, u, out, n, 3);
+        u.indent <- u.indent - 1;
+    } $elif (k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF) {
+        $if (_up_nonempty(u, out)) { out.push(10); }
+        $var: uint64 dc2 <- _gcount(a, n, 3);
+        $var: uint64 i2 <- 0;
+        $while (i2 < dc2) {
+            _up_fill(u, out, "@");
+            _uv(a, u, out, _gitem(a, n, 3, i2));
+            i2 <- i2 + 1;
+        }
+        $if (k == PYK_ASYNCFUNCTIONDEF) { _up_fill(u, out, "async def "); } $else { _up_fill(u, out, "def "); }
+        _up_ws(a, out, _gv(a, n, 0));
+        _uv_tparams(a, u, out, _gl(a, n, 6));
+        out.push('(');
+        _uv(a, u, out, _gn(a, n, 1));
+        out.push(')');
+        _uv_opt(a, u, out, n, 4, " -> ");
+        out.push(':');
+        u.indent <- u.indent + 1;
+        _uv_docbody(a, u, out, n, 2);
+        u.indent <- u.indent - 1;
+    } $elif (k == PYK_TYPEVAR) {
+        _up_ws(a, out, _gv(a, n, 0));
+        _uv_opt(a, u, out, n, 1, ": ");
+        _uv_opt(a, u, out, n, 2, " = ");
+    } $elif (k == PYK_TYPEVARTUPLE) {
+        out.push('*');
+        _up_ws(a, out, _gv(a, n, 0));
+        _uv_opt(a, u, out, n, 1, " = ");
+    } $elif (k == PYK_PARAMSPEC) {
+        _up_w(out, "**");
+        _up_ws(a, out, _gv(a, n, 0));
+        _uv_opt(a, u, out, n, 1, " = ");
+    } $elif (k == PYK_TYPEALIAS) {
+        _up_fill(u, out, "type ");
+        _uv(a, u, out, _gn(a, n, 0));
+        _uv_tparams(a, u, out, _gl(a, n, 1));
+        _up_w(out, " = ");
+        _uv(a, u, out, _gn(a, n, 2));
+    } $elif (k == PYK_FOR || k == PYK_ASYNCFOR) {
+        $if (k == PYK_ASYNCFOR) { _up_fill(u, out, "async for "); } $else { _up_fill(u, out, "for "); }
+        _up_set(u, UP_TUPLE, _gn(a, n, 0));
+        _uv(a, u, out, _gn(a, n, 0));
+        _up_w(out, " in ");
+        _uv(a, u, out, _gn(a, n, 1));
+        _uv_block(a, u, out, _gl(a, n, 2));
+        $if (_gcount(a, n, 3) > 0) {
+            _up_fill(u, out, "else");
+            _uv_block(a, u, out, _gl(a, n, 3));
+        }
+    } $elif (k == PYK_IF) {
+        $var: uint64 cur <- n;
+        _up_fill(u, out, "if ");
+        _uv(a, u, out, _gn(a, cur, 0));
+        _uv_block(a, u, out, _gl(a, cur, 1));
+        $while (_gcount(a, cur, 2) == 1 && py_kind(a, _gitem(a, cur, 2, 0)) == PYK_IF) {
+            cur <- _gitem(a, cur, 2, 0);
+            _up_fill(u, out, "elif ");
+            _uv(a, u, out, _gn(a, cur, 0));
+            _uv_block(a, u, out, _gl(a, cur, 1));
+        }
+        $if (_gcount(a, cur, 2) > 0) {
+            _up_fill(u, out, "else");
+            _uv_block(a, u, out, _gl(a, cur, 2));
+        }
+    } $elif (k == PYK_WHILE) {
+        _up_fill(u, out, "while ");
+        _uv(a, u, out, _gn(a, n, 0));
+        _uv_block(a, u, out, _gl(a, n, 1));
+        $if (_gcount(a, n, 2) > 0) {
+            _up_fill(u, out, "else");
+            _uv_block(a, u, out, _gl(a, n, 2));
+        }
+    } $elif (k == PYK_WITH || k == PYK_ASYNCWITH) {
+        $if (k == PYK_ASYNCWITH) { _up_fill(u, out, "async with "); } $else { _up_fill(u, out, "with "); }
+        _uv_list(a, u, out, _gl(a, n, 0));
+        _uv_block(a, u, out, _gl(a, n, 1));
+    } $elif (k == PYK_MATCH) {
+        _up_fill(u, out, "match ");
+        _uv(a, u, out, _gn(a, n, 0));
+        out.push(':');
+        u.indent <- u.indent + 1;
+        _uv_body(a, u, out, _gl(a, n, 1), 0);
+        u.indent <- u.indent - 1;
+    } $elif (k == PYK_MATCH_CASE) {
+        _up_fill(u, out, "case ");
+        _uv(a, u, out, _gn(a, n, 0));
+        _uv_opt(a, u, out, n, 1, " if ");
+        _uv_block(a, u, out, _gl(a, n, 2));
+    } $elif (k == PYK_MODULE) {
+        _uv_docbody(a, u, out, n, 0);
+    } $elif (k == PYK_EXPRESSION) {
+        _uv(a, u, out, _gn(a, n, 0));
+    }
+    # ---- expressions
+    $elif (k == PYK_NAMEDEXPR) {
+        $var: bool p1 <- pr > UP_NAMED;
+        $if (p1) { out.push('('); }
+        _up_set(u, UP_ATOM, _gn(a, n, 0));
+        _up_set(u, UP_ATOM, _gn(a, n, 1));
+        _uv(a, u, out, _gn(a, n, 0));
+        _up_w(out, " := ");
+        _uv(a, u, out, _gn(a, n, 1));
+        $if (p1) { out.push(')'); }
+    } $elif (k == PYK_AWAIT || k == PYK_YIELD || k == PYK_YIELDFROM) {
+        $var: uint64 lim <- UP_YIELD;
+        $if (k == PYK_AWAIT) { lim <- UP_AWAIT; }
+        $var: bool p2 <- pr > lim;
+        $if (p2) { out.push('('); }
+        $var: uint64 v <- _gn(a, n, 0);
+        $if (k == PYK_AWAIT) { _up_w(out, "await"); }
+        $elif (k == PYK_YIELD) { _up_w(out, "yield"); }
+        $else {
+            _up_w(out, "yield from ");
+            $if (v == PY_NIL) { u.bad <- true; }
+        }
+        $if (v != PY_NIL) {
+            $if (k != PYK_YIELDFROM) { out.push(' '); }
+            _up_set(u, UP_ATOM, v);
+            _uv(a, u, out, v);
+        }
+        $if (p2) { out.push(')'); }
+    } $elif (k == PYK_NAME) {
+        _up_ws(a, out, _gv(a, n, 0));
+    } $elif (k == PYK_JOINEDSTR) {
+        _uf_write(a, u, out, _gl(a, n, 0), 'f');
+    } $elif (k == PYK_TEMPLATESTR) {
+        _uf_write(a, u, out, _gl(a, n, 0), 't');
+    } $elif (k == PYK_FORMATTEDVALUE || k == PYK_INTERPOLATION) {
+        _uf_interp(a, u, out, n);
+    } $elif (k == PYK_CONSTANT) {
+        _uc_const(a, n, out);
+    } $elif (k == PYK_LIST) {
+        out.push('[');
+        _uv_list(a, u, out, _gl(a, n, 0));
+        out.push(']');
+    } $elif (k == PYK_LISTCOMP || k == PYK_GENERATOREXP || k == PYK_SETCOMP) {
+        $if (k == PYK_LISTCOMP) { out.push('['); } $elif (k == PYK_SETCOMP) { out.push('{'); } $else { out.push('('); }
+        _uv(a, u, out, _gn(a, n, 0));
+        _uv_body(a, u, out, _gl(a, n, 1), 0);
+        $if (k == PYK_LISTCOMP) { out.push(']'); } $elif (k == PYK_SETCOMP) { out.push('}'); } $else { out.push(')'); }
+    } $elif (k == PYK_DICTCOMP) {
+        out.push('{');
+        _uv(a, u, out, _gn(a, n, 0));
+        _up_w(out, ": ");
+        _uv(a, u, out, _gn(a, n, 1));
+        _uv_body(a, u, out, _gl(a, n, 2), 0);
+        out.push('}');
+    } $elif (k == PYK_COMPREHENSION) {
+        $if (_gv(a, n, 3) == 1) { _up_w(out, " async for "); } $else { _up_w(out, " for "); }
+        _up_set(u, UP_TUPLE, _gn(a, n, 0));
+        _uv(a, u, out, _gn(a, n, 0));
+        _up_w(out, " in ");
+        _up_set(u, _up_next(UP_TEST), _gn(a, n, 1));
+        $var: uint64 ic <- _gcount(a, n, 2);
+        $var: uint64 j <- 0;
+        $while (j < ic) { _up_set(u, _up_next(UP_TEST), _gitem(a, n, 2, j)); j <- j + 1; }
+        _uv(a, u, out, _gn(a, n, 1));
+        j <- 0;
+        $while (j < ic) {
+            _up_w(out, " if ");
+            _uv(a, u, out, _gitem(a, n, 2, j));
+            j <- j + 1;
+        }
+    } $elif (k == PYK_IFEXP) {
+        $var: bool p3 <- pr > UP_TEST;
+        $if (p3) { out.push('('); }
+        _up_set(u, _up_next(UP_TEST), _gn(a, n, 1));
+        _up_set(u, _up_next(UP_TEST), _gn(a, n, 0));
+        _uv(a, u, out, _gn(a, n, 1));
+        _up_w(out, " if ");
+        _uv(a, u, out, _gn(a, n, 0));
+        _up_w(out, " else ");
+        _up_set(u, UP_TEST, _gn(a, n, 2));
+        _uv(a, u, out, _gn(a, n, 2));
+        $if (p3) { out.push(')'); }
+    } $elif (k == PYK_SET) {
+        $if (_gcount(a, n, 0) > 0) {
+            out.push('{');
+            _uv_list(a, u, out, _gl(a, n, 0));
+            out.push('}');
+        } $else { _up_w(out, "{*()}"); }
+    } $elif (k == PYK_DICT) {
+        out.push('{');
+        $var: uint64 dn <- _gcount(a, n, 0);
+        $var: uint64 d <- 0;
+        $while (d < dn) {
+            $if (d > 0) { _up_comma(out); }
+            $var: uint64 key <- _gitem(a, n, 0, d);
+            $var: uint64 dv <- _gitem(a, n, 1, d);
+            $if (key == PY_NIL) {
+                _up_w(out, "**");
+                _up_set(u, UP_BOR, dv);
+                _uv(a, u, out, dv);
+            } $else {
+                _uv(a, u, out, key);
+                _up_w(out, ": ");
+                _uv(a, u, out, dv);
+            }
+            d <- d + 1;
+        }
+        out.push('}');
+    } $elif (k == PYK_TUPLE) {
+        $var: uint64 tn <- _gcount(a, n, 0);
+        $var: bool p4 <- tn == 0 || pr > UP_TUPLE;
+        $if (p4) { out.push('('); }
+        $if (tn > 0) { _uv_items(a, u, out, _gl(a, n, 0)); }
+        $if (p4) { out.push(')'); }
+    } $elif (k == PYK_UNARYOP) {
+        $var: uint64 op <- _gv(a, n, 0);
+        $var: uint64 opp <- UP_FACTOR;
+        $if (op == PYE_NOT) { opp <- UP_NOT; }
+        $var: bool p5 <- pr > opp;
+        $if (p5) { out.push('('); }
+        $if (op == PYE_NOT) { _up_w(out, "not "); }
+        $elif (op == PYE_INVERT) { out.push('~'); }
+        $elif (op == PYE_UADD) { out.push('+'); }
+        $else { out.push('-'); }
+        _up_set(u, opp, _gn(a, n, 1));
+        _uv(a, u, out, _gn(a, n, 1));
+        $if (p5) { out.push(')'); }
+    } $elif (k == PYK_BINOP) {
+        $var: uint64 bo <- _gv(a, n, 1);
+        $var: uint64 bp <- _up_binop_prec(bo);
+        $var: bool p6 <- pr > bp;
+        $if (p6) { out.push('('); }
+        $var: uint64 lp <- bp;
+        $var: uint64 rp <- _up_next(bp);
+        $if (bo == PYE_POW) { lp <- _up_next(bp); rp <- bp; }
+        _up_set(u, lp, _gn(a, n, 0));
+        _uv(a, u, out, _gn(a, n, 0));
+        out.push(' ');
+        _up_w(out, _up_binop(bo));
+        out.push(' ');
+        _up_set(u, rp, _gn(a, n, 2));
+        _uv(a, u, out, _gn(a, n, 2));
+        $if (p6) { out.push(')'); }
+    } $elif (k == PYK_COMPARE) {
+        $var: bool p7 <- pr > UP_CMP;
+        $if (p7) { out.push('('); }
+        $var: uint64 cn <- _gcount(a, n, 2);
+        _up_set(u, _up_next(UP_CMP), _gn(a, n, 0));
+        $var: uint64 c <- 0;
+        $while (c < cn) { _up_set(u, _up_next(UP_CMP), _gitem(a, n, 2, c)); c <- c + 1; }
+        _uv(a, u, out, _gn(a, n, 0));
+        c <- 0;
+        $while (c < cn) {
+            out.push(' ');
+            _up_w(out, _up_cmpop(_gitem(a, n, 1, c)));
+            out.push(' ');
+            _uv(a, u, out, _gitem(a, n, 2, c));
+            c <- c + 1;
+        }
+        $if (p7) { out.push(')'); }
+    } $elif (k == PYK_BOOLOP) {
+        $var: uint64 bq <- UP_AND;
+        $if (_gv(a, n, 0) == PYE_OR) { bq <- UP_OR; }
+        $var: bool p8 <- pr > bq;
+        $if (p8) { out.push('('); }
+        $var: uint64 cur2 <- bq;
+        $var: uint64 vn <- _gcount(a, n, 1);
+        $var: uint64 w <- 0;
+        $while (w < vn) {
+            $if (w > 0) { $if (bq == UP_OR) { _up_w(out, " or "); } $else { _up_w(out, " and "); } }
+            cur2 <- _up_next(cur2);
+            _up_set(u, cur2, _gitem(a, n, 1, w));
+            _uv(a, u, out, _gitem(a, n, 1, w));
+            w <- w + 1;
+        }
+        $if (p8) { out.push(')'); }
+    } $elif (k == PYK_ATTRIBUTE) {
+        $var: uint64 av <- _gn(a, n, 0);
+        _up_set(u, UP_ATOM, av);
+        _uv(a, u, out, av);
+        $if (py_kind(a, av) == PYK_CONSTANT) {
+            $var: uint64 tg2 <- _gt(a, av, 0);
+            $if (tg2 == PYV_INT || tg2 == PYV_BIGINT || tg2 == PYV_BOOL) { out.push(' '); }
+        }
+        out.push('.');
+        _up_ws(a, out, _gv(a, n, 1));
+    } $elif (k == PYK_CALL) {
+        _up_set(u, UP_ATOM, _gn(a, n, 0));
+        _uv(a, u, out, _gn(a, n, 0));
+        out.push('(');
+        _uv_list(a, u, out, _gl(a, n, 1));
+        $if (_gcount(a, n, 1) > 0 && _gcount(a, n, 2) > 0) { _up_comma(out); }
+        _uv_list(a, u, out, _gl(a, n, 2));
+        out.push(')');
+    } $elif (k == PYK_SUBSCRIPT) {
+        _up_set(u, UP_ATOM, _gn(a, n, 0));
+        _uv(a, u, out, _gn(a, n, 0));
+        out.push('[');
+        $var: uint64 sl <- _gn(a, n, 1);
+        $if (py_kind(a, sl) == PYK_TUPLE && _gcount(a, sl, 0) > 0) { _uv_items(a, u, out, _gl(a, sl, 0)); }
+        $else { _uv(a, u, out, sl); }
+        out.push(']');
+    } $elif (k == PYK_STARRED) {
+        out.push('*');
+        _up_set(u, UP_BOR, _gn(a, n, 0));
+        _uv(a, u, out, _gn(a, n, 0));
+    } $elif (k == PYK_SLICE) {
+        $if (_gn(a, n, 0) != PY_NIL) { _uv(a, u, out, _gn(a, n, 0)); }
+        out.push(':');
+        $if (_gn(a, n, 1) != PY_NIL) { _uv(a, u, out, _gn(a, n, 1)); }
+        _uv_opt(a, u, out, n, 2, ":");
+    } $elif (k == PYK_LAMBDA) {
+        $var: bool p9 <- pr > UP_TEST;
+        $if (p9) { out.push('('); }
+        _up_w(out, "lambda");
+        $var: $list[uint8] ab <- [];
+        _uv(a, u, &mut ab, _gn(a, n, 0));
+        $if (ab.len() > 0) { out.push(' '); _up_wl(out, &ab); }
+        _up_w(out, ": ");
+        _up_set(u, UP_TEST, _gn(a, n, 1));
+        _uv(a, u, out, _gn(a, n, 1));
+        $if (p9) { out.push(')'); }
+    } $elif (k == PYK_ARGUMENTS) { _uv_arguments(a, u, out, n); }
+    $elif (k == PYK_ARG) { _uv_arg(a, u, out, n); }
+    $elif (k == PYK_KEYWORD) {
+        $if (_gstr(a, n, 0) == PY_NIL) { _up_w(out, "**"); }
+        $else { _up_ws(a, out, _gv(a, n, 0)); out.push('='); }
+        _uv(a, u, out, _gn(a, n, 1));
+    } $elif (k == PYK_ALIAS) {
+        _up_ws(a, out, _gv(a, n, 0));
+        $if (_gstr(a, n, 1) != PY_NIL) { _up_w(out, " as "); _up_ws(a, out, _gv(a, n, 1)); }
+    } $elif (k == PYK_WITHITEM) {
+        _uv(a, u, out, _gn(a, n, 0));
+        _uv_opt(a, u, out, n, 1, " as ");
+    }
+    # ---- patterns
+    $elif (k == PYK_MATCHVALUE) { _uv(a, u, out, _gn(a, n, 0)); }
+    $elif (k == PYK_MATCHSINGLETON) { _uc_const(a, n, out); }
+    $elif (k == PYK_MATCHSEQUENCE) {
+        out.push('[');
+        _uv_list(a, u, out, _gl(a, n, 0));
+        out.push(']');
+    } $elif (k == PYK_MATCHSTAR) {
+        out.push('*');
+        $if (_gstr(a, n, 0) == PY_NIL) { out.push('_'); } $else { _up_ws(a, out, _gv(a, n, 0)); }
+    } $elif (k == PYK_MATCHMAPPING) {
+        out.push('{');
+        $var: uint64 mn <- _gcount(a, n, 0);
+        $var: uint64 m <- 0;
+        $while (m < mn) {
+            $if (m > 0) { _up_comma(out); }
+            _uv(a, u, out, _gitem(a, n, 0, m));
+            _up_w(out, ": ");
+            _uv(a, u, out, _gitem(a, n, 1, m));
+            m <- m + 1;
+        }
+        $if (_gstr(a, n, 2) != PY_NIL) {
+            $if (mn > 0) { _up_comma(out); }
+            _up_w(out, "**");
+            _up_ws(a, out, _gv(a, n, 2));
+        }
+        out.push('}');
+    } $elif (k == PYK_MATCHCLASS) {
+        _up_set(u, UP_ATOM, _gn(a, n, 0));
+        _uv(a, u, out, _gn(a, n, 0));
+        out.push('(');
+        _uv_list(a, u, out, _gl(a, n, 1));
+        $var: uint64 an <- _gcount(a, n, 2);
+        $if (an > 0 && _gcount(a, n, 1) > 0) { _up_comma(out); }
+        $var: uint64 q <- 0;
+        $while (q < an) {
+            $if (q > 0) { _up_comma(out); }
+            _up_ws(a, out, _gitem(a, n, 2, q));
+            out.push('=');
+            _uv(a, u, out, _gitem(a, n, 3, q));
+            q <- q + 1;
+        }
+        out.push(')');
+    } $elif (k == PYK_MATCHAS) {
+        $var: uint64 pat <- _gn(a, n, 0);
+        $if (_gstr(a, n, 1) == PY_NIL) { out.push('_'); }
+        $elif (pat == PY_NIL) { _up_ws(a, out, _gv(a, n, 1)); }
+        $else {
+            $var: bool p10 <- pr > UP_TEST;
+            $if (p10) { out.push('('); }
+            _up_set(u, UP_BOR, pat);
+            _uv(a, u, out, pat);
+            _up_w(out, " as ");
+            _up_ws(a, out, _gv(a, n, 1));
+            $if (p10) { out.push(')'); }
+        }
+    } $elif (k == PYK_MATCHOR) {
+        $var: bool p11 <- pr > UP_BOR;
+        $if (p11) { out.push('('); }
+        $var: uint64 on <- _gcount(a, n, 0);
+        $var: uint64 o <- 0;
+        $while (o < on) { _up_set(u, _up_next(UP_BOR), _gitem(a, n, 0, o)); o <- o + 1; }
+        o <- 0;
+        $while (o < on) {
+            $if (o > 0) { _up_w(out, " | "); }
+            _uv(a, u, out, _gitem(a, n, 0, o));
+            o <- o + 1;
+        }
+        $if (p11) { out.push(')'); }
+    } $else { u.bad <- true; }
+}
+
+# ---------------------------------------------------------------- entry
+# py_unparse(a, node, out) -> true when the tree could be written (false: a shape CPython refuses, e.g. `raise from x` without an exception);
+# out receives UTF-8 source text
+$fn: py_unparse(a: &PyAst, n: uint64, out: &mut $list[uint8]) -> bool {
+    $var: _Up u <- _Up { prec: [], indent: 0, try_star: false, started: false, bad: false };
+    $var: uint64 cnt <- a.nk.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i < cnt) { u.prec.push(UP_TEST as uint8); i <- i + 1; }
+    _uv(a, &mut u, out, n);
+    $ret !u.bad;
+}

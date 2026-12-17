@@ -1,0 +1,387 @@
+$lang: 6;
+# syntax_tree_api.vtra : the public surface of the syntax tree part (docs/std/devtools/std-devtools-source-parsing-library.md section 2) over the Python 3.14
+# front end of this directory. A tree is a PyAst (nodes addressed by index, py_ast.vtra); a status is 0 or a registered ERR_SYNTAX_TREE_*.
+#
+#   syntax_tree_parse(src, mode, &a)          mode 0 Module (exec), 1 Expression (eval); ERR_SYNTAX_TREE_SYNTAX_ERROR with a.error and a.err_at (a byte offset;
+#                                             py_line_of / py_col_of give line and column), ERR_SYNTAX_TREE_RECURSION_LIMIT for nesting beyond the limits
+#   syntax_tree_dump(&a, &out)                the canonical text of the tree (py_dump.vtra): every field, positions as line:column in UTF-8 bytes
+#   syntax_tree_unparse(&a, node, &out)       source text of a node like ast.unparse; ERR_SYNTAX_TREE_BAD_NODE for a shape CPython refuses
+#   syntax_tree_walk(&a, node, &order)        the node and all its descendants breadth first (ast.walk); operators and contexts are values, not nodes
+#   syntax_tree_get_docstring(&a, node, clean, &out, &found)     Module, class and function nodes (ERR_SYNTAX_TREE_BAD_NODE for others); clean applies
+#                                             inspect.cleandoc; found is false when the body has no docstring
+#   syntax_tree_literal_eval(src, &out)       ast.literal_eval; the value is written as its Python repr. Sets and dicts keep source order and drop entries with
+#                                             the same repr (CPython orders sets by hash); ERR_SYNTAX_TREE_NOT_LITERAL for anything else
+$import: ./errors;
+$import: ./py_kinds;
+$import: ./py_ast;
+$import: ./py_stmt;
+$import: ./py_dump;
+$import: ./py_unparse;
+
+$fn: _sa_starts(t: &$list[uint8], s: str) -> bool {
+    $if (t.len() as uint64 < s.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if (t[i] != s[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: syntax_tree_parse(src: &$list[uint8], mode: uint64, a: &mut PyAst) -> int64 {
+    $if (mode > 1) { $ret ERR_SYNTAX_TREE_BAD_OPERATOR; }
+    *a <- py_parse(src, mode);
+    $if (a.ok) { $ret 0; }
+    $if (_sa_starts(&a.error, "too many") || _sa_starts(&a.error, "f-string: expressions nested too deeply")) { $ret ERR_SYNTAX_TREE_RECURSION_LIMIT; }
+    $ret ERR_SYNTAX_TREE_SYNTAX_ERROR;
+}
+$fn: syntax_tree_dump(a: &PyAst, out: &mut $list[uint8]) -> int64 {
+    $if (!a.ok) { $ret ERR_SYNTAX_TREE_BAD_NODE; }
+    $var: $list[uint8] d <- py_dump(a);
+    $var: uint64 i <- 0;
+    $while (i < d.len() as uint64) { out.push(d[i]); i <- i + 1; }
+    $ret 0;
+}
+$fn: syntax_tree_unparse(a: &PyAst, node: uint64, out: &mut $list[uint8]) -> int64 {
+    $if (!a.ok || node >= a.nk.len() as uint64) { $ret ERR_SYNTAX_TREE_BAD_NODE; }
+    $var: $list[uint8] t <- [];
+    $if (!py_unparse(a, node, &mut t)) { $ret ERR_SYNTAX_TREE_BAD_NODE; }
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { out.push(t[i]); i <- i + 1; }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- walk
+$fn: syntax_tree_walk(a: &PyAst, node: uint64, order: &mut $list[uint64]) -> int64 {
+    $if (!a.ok || node >= a.nk.len() as uint64) { $ret ERR_SYNTAX_TREE_BAD_NODE; }
+    order.push(node);
+    $var: uint64 head <- order.len() as uint64 - 1;
+    $while (head < order.len() as uint64) {
+        $var: uint64 n <- order[head];
+        head <- head + 1;
+        $var: uint64 k <- py_kind(a, n);
+        $var: uint64 nf <- py_kind_nfields(k);
+        $var: uint64 f <- 0;
+        $while (f < nf) {
+            $var: uint64 tag <- py_get_tag(a, n, f);
+            $if (tag == PYV_NODE) { order.push(py_get_val(a, n, f)); }
+            $elif (tag == PYV_LIST && py_field_kind(k, f) <= 1) {
+                $var: uint64 l <- py_get_val(a, n, f);
+                $var: uint64 j <- 0;
+                $while (j < a.lists[l].len() as uint64) {
+                    $if (a.lists[l][j] != PY_NIL) { order.push(a.lists[l][j]); }
+                    j <- j + 1;
+                }
+            }
+            f <- f + 1;
+        }
+    }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- get_docstring
+# expandtabs(8): the column counts code points and restarts after a line feed or a carriage return
+$fn: _sd_expand(t: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 col <- 0;
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint8 c <- t[i];
+        $if (c == 9) {
+            $var: uint64 pad <- 8 - (col % 8);
+            $while (pad > 0) { o.push(' '); col <- col + 1; pad <- pad - 1; }
+        } $else {
+            o.push(c);
+            $if (c == 10 || c == 13) { col <- 0; }
+            $elif (c < 128 || c >= 192) { col <- col + 1; }
+        }
+        i <- i + 1;
+    }
+    $ret o;
+}
+# inspect.cleandoc: split at line feeds, strip leading spaces of the first line, remove the smallest indentation (spaces) of the other non-blank lines,
+# drop empty lines at both ends
+$fn: _sd_clean(t: &$list[uint8], out: &mut $list[uint8]) -> void {
+    $var: $list[uint8] x <- _sd_expand(t);
+    $var: $list[$list[uint8]] ls <- [];
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i < x.len() as uint64) {
+        $if (x[i] == 10) { ls.push(cur); cur <- []; } $else { cur.push(x[i]); }
+        i <- i + 1;
+    }
+    ls.push(cur);
+    $var: uint64 margin <- 18446744073709551615;
+    i <- 1;
+    $while (i < ls.len() as uint64) {
+        $var: uint64 sp <- 0;
+        $while (sp < ls[i].len() as uint64 && ls[i][sp] == ' ') { sp <- sp + 1; }
+        $if (sp < ls[i].len() as uint64 && sp < margin) { margin <- sp; }
+        i <- i + 1;
+    }
+    $var: uint64 s0 <- 0;
+    $while (s0 < ls[0].len() as uint64 && ls[0][s0] == ' ') { s0 <- s0 + 1; }
+    $var: $list[$list[uint8]] res <- [];
+    $var: $list[uint8] f <- [];
+    $while (s0 < ls[0].len() as uint64) { f.push(ls[0][s0]); s0 <- s0 + 1; }
+    res.push(f);
+    i <- 1;
+    $while (i < ls.len() as uint64) {
+        $var: $list[uint8] ln <- [];
+        $var: uint64 pos <- 0;
+        $if (margin != 18446744073709551615) {
+            # the margin counts code points
+            $var: uint64 drop <- margin;
+            $while (drop > 0 && pos < ls[i].len() as uint64) {
+                pos <- pos + 1;
+                $while (pos < ls[i].len() as uint64 && (ls[i][pos] & 192) == 128) { pos <- pos + 1; }
+                drop <- drop - 1;
+            }
+        }
+        $while (pos < ls[i].len() as uint64) { ln.push(ls[i][pos]); pos <- pos + 1; }
+        res.push(ln);
+        i <- i + 1;
+    }
+    $var: uint64 hi <- res.len() as uint64;
+    $while (hi > 0 && res[hi - 1].len() == 0) { hi <- hi - 1; }
+    $var: uint64 lo <- 0;
+    $while (lo < hi && res[lo].len() == 0) { lo <- lo + 1; }
+    i <- lo;
+    $while (i < hi) {
+        $if (i > lo) { out.push(10); }
+        $var: uint64 k <- 0;
+        $while (k < res[i].len() as uint64) { out.push(res[i][k]); k <- k + 1; }
+        i <- i + 1;
+    }
+}
+$fn: syntax_tree_get_docstring(a: &PyAst, node: uint64, clean: bool, out: &mut $list[uint8], found: &mut bool) -> int64 {
+    *found <- false;
+    $if (!a.ok || node >= a.nk.len() as uint64) { $ret ERR_SYNTAX_TREE_BAD_NODE; }
+    $var: uint64 k <- py_kind(a, node);
+    $var: uint64 f <- 0;
+    $if (k == PYK_MODULE) { f <- 0; }
+    $elif (k == PYK_CLASSDEF) { f <- 3; }
+    $elif (k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF) { f <- 2; }
+    $else { $ret ERR_SYNTAX_TREE_BAD_NODE; }
+    $var: uint64 d <- _uv_doc(a, node, f);
+    $if (d == PY_NIL) { $ret 0; }
+    *found <- true;
+    $var: uint64 id <- py_get_val(a, d, 0);
+    $if (clean) { _sd_clean(&a.strs[id], out); }
+    $else {
+        $var: uint64 i <- 0;
+        $while (i < a.strs[id].len() as uint64) { out.push(a.strs[id][i]); i <- i + 1; }
+    }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- literal_eval
+# a number: kind 1 int, 2 float, 3 complex; txt is the unsigned literal text (the imaginary part of a complex), neg its sign; a complex also has a real part
+# rtxt (empty: zero) with sign rneg
+$struct: LeNum { uint64 kind; bool neg; $list[uint8] txt; bool rneg; $list[uint8] rtxt; }
+$fn: _le_zero(t: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64 && t[i] != 'e' && t[i] != 'E') {
+        $if (t[i] >= '1' && t[i] <= '9') { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: _le_put(out: &mut $list[uint8], t: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { out.push(t[i]); i <- i + 1; }
+}
+# the text with a float literal beyond the double range written as inf
+$fn: _le_float(out: &mut $list[uint8], txt: &$list[uint8], mode: uint64) -> void {
+    $var: $list[uint8] t <- [];
+    _ur_float(&mut t, txt, mode);
+    $var: bool big <- t.len() >= 5 && t[0] == '1' && t[1] == 'e' && t[2] == '3' && t[3] == '0' && t[4] == '9';
+    $if (big) { _up_w(out, "inf"); $if (mode == 1) { out.push('j'); } $ret; }
+    _le_put(out, &t);
+}
+$fn: _le_write(n: &LeNum, out: &mut $list[uint8]) -> void {
+    $if (n.kind == 1) {
+        $if (n.neg && !_le_zero(&n.txt)) { out.push('-'); }
+        _le_put(out, &n.txt);
+    } $elif (n.kind == 2) {
+        $if (n.neg) { out.push('-'); }
+        _le_float(out, &n.txt, 0);
+    } $else {
+        $var: bool rzero <- n.rtxt.len() == 0 || _le_zero(&n.rtxt);
+        $if (rzero && !n.rneg) {
+            $if (n.neg) { out.push('-'); }
+            _le_float(out, &n.txt, 1);
+        } $else {
+            out.push('(');
+            $if (n.rneg) { out.push('-'); }
+            $if (n.rtxt.len() == 0) { out.push('0'); } $else { _le_float(out, &n.rtxt, 2); }
+            $if (n.neg) { out.push('-'); } $else { out.push('+'); }
+            _le_float(out, &n.txt, 1);
+            out.push(')');
+        }
+    }
+}
+# the number of a Constant or signed constant node; false when the node is not one
+$fn: _le_num(a: &PyAst, n: uint64, r: &mut LeNum) -> bool {
+    $var: uint64 k <- py_kind(a, n);
+    $if (k == PYK_CONSTANT) {
+        $var: uint64 tag <- _gt(a, n, 0);
+        $var: uint64 v <- _gv(a, n, 0);
+        r.txt <- [];
+        r.rtxt <- [];
+        r.neg <- false;
+        r.rneg <- false;
+        $if (tag == PYV_INT) { r.kind <- 1; _ud_u(&mut r.txt, v); $ret true; }
+        $if (tag == PYV_BIGINT) { r.kind <- 1; _up_wl(&mut r.txt, &a.strs[v]); $ret true; }
+        $if (tag == PYV_FLOAT) { r.kind <- 2; _up_wl(&mut r.txt, &a.strs[v]); $ret true; }
+        $if (tag == PYV_COMPLEX) { r.kind <- 3; _up_wl(&mut r.txt, &a.strs[v]); $ret true; }
+        $ret false;
+    }
+    $if (k == PYK_UNARYOP) {
+        $var: uint64 op <- _gv(a, n, 0);
+        $if (op != PYE_UADD && op != PYE_USUB) { $ret false; }
+        $var: uint64 opd <- _gn(a, n, 1);
+        $if (py_kind(a, opd) != PYK_CONSTANT || !_le_num(a, opd, r)) { $ret false; }
+        $if (op == PYE_USUB) {
+            r.neg <- !r.neg;
+            $if (r.kind == 3) { r.rneg <- !r.rneg; }
+        }
+        $ret true;
+    }
+    $ret false;
+}
+# a signed number, or a real number plus or minus an imaginary one
+$fn: _le_signed(a: &PyAst, n: uint64, r: &mut LeNum) -> bool {
+    $if (py_kind(a, n) == PYK_BINOP) {
+        $var: uint64 op <- _gv(a, n, 1);
+        $if (op != PYE_ADD && op != PYE_SUB) { $ret false; }
+        $var: LeNum l <- LeNum { kind: 0, neg: false, txt: [], rneg: false, rtxt: [] };
+        $var: LeNum rt <- LeNum { kind: 0, neg: false, txt: [], rneg: false, rtxt: [] };
+        $var: uint64 rn <- _gn(a, n, 2);
+        $if (py_kind(a, rn) != PYK_CONSTANT || !_le_num(a, _gn(a, n, 0), &mut l) || !_le_num(a, rn, &mut rt)) { $ret false; }
+        $if (l.kind == 3 || rt.kind != 3) { $ret false; }
+        # mixed real and complex arithmetic leaves the other part alone: real +- 0.0 for the real part, +imag or -imag for the imaginary part
+        $var: bool lneg <- l.neg;
+        $if (_le_zero(&l.txt)) {
+            $if (l.kind == 1 || op == PYE_ADD) { lneg <- false; }
+        }
+        $var: bool ineg <- rt.neg;
+        $if (op == PYE_SUB) { ineg <- !rt.neg; }
+        r.kind <- 3;
+        r.txt <- rt.txt;
+        r.neg <- ineg;
+        r.rtxt <- l.txt;
+        r.rneg <- lneg;
+        $ret true;
+    }
+    $ret _le_num(a, n, r);
+}
+$fn: _le(a: &PyAst, n: uint64, out: &mut $list[uint8], unh: &mut bool) -> bool {
+    $var: uint64 k <- py_kind(a, n);
+    $if (k == PYK_CONSTANT) {
+        $var: uint64 tag <- _gt(a, n, 0);
+        $if (tag == PYV_INT || tag == PYV_BIGINT || tag == PYV_FLOAT || tag == PYV_COMPLEX) {
+            $var: LeNum r <- LeNum { kind: 0, neg: false, txt: [], rneg: false, rtxt: [] };
+            $if (!_le_num(a, n, &mut r)) { $ret false; }
+            _le_write(&r, out);
+            $ret true;
+        }
+        $if (tag == PYV_ELLIPSIS) { _up_w(out, "Ellipsis"); $ret true; }
+        $if (tag == PYV_STR) { _ur_str(out, &a.strs[_gv(a, n, 0)]); $ret true; }
+        _uc_const(a, n, out);
+        $ret true;
+    }
+    $if (k == PYK_UNARYOP || k == PYK_BINOP) {
+        $var: LeNum r2 <- LeNum { kind: 0, neg: false, txt: [], rneg: false, rtxt: [] };
+        $if (!_le_signed(a, n, &mut r2)) { $ret false; }
+        _le_write(&r2, out);
+        $ret true;
+    }
+    $if (k == PYK_TUPLE || k == PYK_LIST) {
+        $var: uint64 cnt <- _gcount(a, n, 0);
+        $var: $list[uint8] body <- [];
+        $var: uint64 i <- 0;
+        $while (i < cnt) {
+            $if (i > 0) { _up_comma(&mut body); }
+            $if (!_le(a, _gitem(a, n, 0, i), &mut body, unh)) { $ret false; }
+            i <- i + 1;
+        }
+        $if (k == PYK_LIST) {
+            out.push('[');
+            _le_put(out, &body);
+            out.push(']');
+            *unh <- true;
+        } $else {
+            out.push('(');
+            _le_put(out, &body);
+            $if (cnt == 1) { out.push(','); }
+            out.push(')');
+        }
+        $ret true;
+    }
+    $if (k == PYK_SET || k == PYK_DICT) {
+        $var: uint64 cnt2 <- _gcount(a, n, 0);
+        $var: $list[$list[uint8]] keys <- [];
+        $var: $list[$list[uint8]] vals <- [];
+        $var: uint64 i2 <- 0;
+        $while (i2 < cnt2) {
+            $var: uint64 kn <- _gitem(a, n, 0, i2);
+            $if (kn == PY_NIL) { $ret false; }
+            $var: $list[uint8] kt <- [];
+            $var: bool ku <- false;
+            $if (!_le(a, kn, &mut kt, &mut ku) || ku) { $ret false; }
+            $var: $list[uint8] vt <- [];
+            $if (k == PYK_DICT) {
+                $var: bool vu <- false;
+                $if (!_le(a, _gitem(a, n, 1, i2), &mut vt, &mut vu)) { $ret false; }
+            }
+            $var: uint64 at <- keys.len() as uint64;
+            $var: uint64 q <- 0;
+            $while (q < keys.len() as uint64) {
+                $if (keys[q].len() == kt.len()) {
+                    $var: uint64 z <- 0;
+                    $while (z < kt.len() as uint64 && keys[q][z] == kt[z]) { z <- z + 1; }
+                    $if (z == kt.len() as uint64) { at <- q; }
+                }
+                q <- q + 1;
+            }
+            $if (at == keys.len() as uint64) { keys.push(kt); vals.push(vt); } $else { vals[at] <- vt; }
+            i2 <- i2 + 1;
+        }
+        out.push('{');
+        $var: uint64 m <- 0;
+        $while (m < keys.len() as uint64) {
+            $if (m > 0) { _up_comma(out); }
+            _le_put(out, &keys[m]);
+            $if (k == PYK_DICT) { _up_w(out, ": "); _le_put(out, &vals[m]); }
+            m <- m + 1;
+        }
+        out.push('}');
+        *unh <- true;
+        $ret true;
+    }
+    $if (k == PYK_CALL) {
+        $var: uint64 fnn <- _gn(a, n, 0);
+        $if (py_kind(a, fnn) == PYK_NAME && _gcount(a, n, 1) == 0 && _gcount(a, n, 2) == 0) {
+            $var: uint64 id <- _gv(a, fnn, 0);
+            $if (a.strs[id].len() == 3 && a.strs[id][0] == 's' && a.strs[id][1] == 'e' && a.strs[id][2] == 't') {
+                _up_w(out, "set()");
+                *unh <- true;
+                $ret true;
+            }
+        }
+    }
+    $ret false;
+}
+$fn: syntax_tree_literal_eval(src: &$list[uint8], out: &mut $list[uint8]) -> int64 {
+    $var: $list[uint8] t <- [];
+    $var: uint64 i <- 0;
+    $while (i < src.len() as uint64 && (src[i] == ' ' || src[i] == 9)) { i <- i + 1; }
+    $while (i < src.len() as uint64) { t.push(src[i]); i <- i + 1; }
+    $var: uint64 z <- 0;
+    $while (z < t.len() as uint64) { $if (t[z] == 0) { $ret ERR_SYNTAX_TREE_NOT_LITERAL; } z <- z + 1; }
+    $var: PyAst a <- PyAst { ok: true, error: [], err_at: 0, root: 0, src: [], lstart: [], tt: [], tb: [], te: [], nk: [], nb: [], ne: [], nf: [], ft: [], fv: [], lists: [], strs: [], pos: 0, lim: 0, depth: 0, fdepth: 0, ret: 0 };
+    $var: int64 st <- syntax_tree_parse(&t, 1, &mut a);
+    $if (st != 0) { $ret st; }
+    $var: $list[uint8] res <- [];
+    $var: bool unh <- false;
+    $if (!_le(&a, _gn(&a, a.root, 0), &mut res, &mut unh)) { $ret ERR_SYNTAX_TREE_NOT_LITERAL; }
+    _le_put(out, &res);
+    $ret 0;
+}

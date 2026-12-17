@@ -627,9 +627,46 @@ $fn: py_ast_new(src: &$list[uint8]) -> PyAst {
     $while (i < src.len() as uint64) { a.src.push(src[i]); i <- i + 1; }
     $ret a;
 }
+# the offset of the first byte that is not well formed UTF-8 (no overlong forms, surrogates or code points above U+10FFFF), the length when all is valid
+$fn: _pl_utf8_bad(s: &$list[uint8]) -> uint64 {
+    $var: uint64 n <- s.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 c <- s[i] as uint64;
+        $if (c < 128) { i <- i + 1; }
+        $else {
+            $var: uint64 need <- 0;
+            $var: uint64 lo <- 128;
+            $var: uint64 hi <- 191;
+            $if (c >= 194 && c <= 223) { need <- 1; }
+            $elif (c == 224) { need <- 2; lo <- 160; }
+            $elif (c >= 225 && c <= 236) { need <- 2; }
+            $elif (c == 237) { need <- 2; hi <- 159; }
+            $elif (c >= 238 && c <= 239) { need <- 2; }
+            $elif (c == 240) { need <- 3; lo <- 144; }
+            $elif (c >= 241 && c <= 243) { need <- 3; }
+            $elif (c == 244) { need <- 3; hi <- 143; }
+            $else { $ret i; }
+            $if (i + need >= n) { $ret i; }
+            $var: uint64 k <- 1;
+            $while (k <= need) {
+                $var: uint64 d <- s[i + k] as uint64;
+                $var: uint64 l2 <- 128;
+                $var: uint64 h2 <- 191;
+                $if (k == 1) { l2 <- lo; h2 <- hi; }
+                $if (d < l2 || d > h2) { $ret i; }
+                k <- k + 1;
+            }
+            i <- i + need + 1;
+        }
+    }
+    $ret n;
+}
 $fn: py_tokenize(src: &$list[uint8]) -> PyAst {
     $var: PyAst a <- py_ast_new(src);
     $if (a.src.len() as uint64 > PY_MAX_INPUT) { py_fail(&mut a, 0, "input too large"); $ret a; }
+    $var: uint64 ub <- _pl_utf8_bad(src);
+    $if (ub < a.src.len() as uint64) { _pl_lines(&mut a); py_fail(&mut a, ub, "source is not valid UTF-8"); $ret a; }
     _pl_lines(&mut a);
     _pl_window(&mut a, 0, a.src.len() as uint64, false);
     $ret a;

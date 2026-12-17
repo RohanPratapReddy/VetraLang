@@ -72,8 +72,9 @@ $fn: _pc_escape(a: &mut PyAst, i: uint64, t: uint64, is_bytes: bool, out: &mut $
         _pc_utf8(out, v3);
         $ret j + 1 + n;
     }
-    $if (!is_bytes && c == 'N' && j + 1 < t && a.src[j + 1] == '{') {
-        py_fail(a, i, "\\N{name} escapes are not supported (no Unicode name database)");
+    $if (!is_bytes && c == 'N') {
+        $if (j + 1 < t && a.src[j + 1] == '{') { py_fail(a, i, "\\N{name} escapes are not supported (no Unicode name database)"); }
+        $else { py_fail(a, i, "(unicode error) 'unicodeescape' codec can't decode bytes: malformed \\N character escape"); }
         $ret t;
     }
     # an unknown escape keeps the backslash
