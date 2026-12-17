@@ -1,0 +1,270 @@
+$lang: 6;
+# kerberos_exchange.vtra : the client and server steps of the Kerberos 5 exchanges of RFC 4120, as pure functions over messages.
+# They carry no socket: bytes in, bytes out, so any transport (TCP, UDP, a proxy, a test harness) can drive them.
+#   framing        krb_tcp_frame / krb_tcp_unframe: the 4 byte big endian length prefix of RFC 4120 section 7.2.2
+#   AS exchange    krb_as_req_add_preauth (PA-ENC-TIMESTAMP, key usage 1), krb_kdc_rep_process (AS-REP, key usage 3)
+#   TGS exchange   krb_tgs_req_add_pa (checksum over the request body, usage 6; authenticator, usage 7; PA-TGS-REQ),
+#                  krb_kdc_rep_process (TGS-REP, key usage 8, or 9 with a subkey)
+#   AP exchange    krb_ap_req_build (authenticator, usage 11), krb_ap_req_verify (ticket usage 2, authenticator, clock skew, ticket
+#                  times), krb_ap_rep_build / krb_ap_rep_open (usage 12)
+#   time           krb_time_to_epoch / krb_epoch_to_time for the 15 character KerberosTime
+# Not here: a replay cache, name-type canonicalisation, referrals, and any socket I/O.
+$import: ./kerberos_msg;
+$import: ./kerberos_msg_ext;
+$import: ./kerberos_crypto;
+$import: ./kerberos_crypto_ext;
+
+$const: int64 KRB_PA_TGS_REQ <- 1;
+$const: int64 KRB_PA_ENC_TIMESTAMP <- 2;
+$const: uint64 KRB_USAGE_PA_ENC_TS <- 1;
+$const: uint64 KRB_USAGE_TICKET <- 2;
+$const: uint64 KRB_USAGE_AS_REP <- 3;
+$const: uint64 KRB_USAGE_TGS_BODY_CKSUM <- 6;
+$const: uint64 KRB_USAGE_TGS_AUTH_SESSION <- 7;
+$const: uint64 KRB_USAGE_TGS_REP_SESSION <- 8;
+$const: uint64 KRB_USAGE_TGS_REP_SUBKEY <- 9;
+$const: uint64 KRB_USAGE_AP_AUTH <- 11;
+$const: uint64 KRB_USAGE_AP_REP <- 12;
+# results of krb_kdc_rep_process besides 0 (success) and 1 (the KDC answered with a KRB-ERROR)
+$const: int64 KRB_X_PARSE <- 0 - 1;
+$const: int64 KRB_X_DECRYPT <- 0 - 2;
+$const: int64 KRB_X_NONCE <- 0 - 3;
+$const: int64 KRB_X_PART <- 0 - 4;
+$const: int64 KRB_X_MISMATCH <- 0 - 5;
+# RFC 4120 section 7.5.9 error codes returned by krb_ap_req_verify
+$const: int64 KRB_AP_ERR_BAD_INTEGRITY <- 31;
+$const: int64 KRB_AP_ERR_TKT_EXPIRED <- 32;
+$const: int64 KRB_AP_ERR_TKT_NYV <- 33;
+$const: int64 KRB_AP_ERR_BADMATCH <- 36;
+$const: int64 KRB_AP_ERR_SKEW <- 37;
+$const: int64 KRB_AP_ERR_MSG_TYPE <- 40;
+$const: int64 KRB_AP_ERR_MODIFIED <- 41;
+
+# ---------------------------------------------------------------- time
+$fn: _digits(t: &$list[uint8], from: uint64, n: uint64) -> int64 {
+    $var: int64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint8 c <- t[from + i];
+        $if (c < 48 || c > 57) { $ret 0 - 1; }
+        v <- v * 10 + (c - 48) as int64;
+        i <- i + 1;
+    }
+    $ret v;
+}
+# seconds since 1970-01-01 00:00:00 UTC of YYYYMMDDHHMMSSZ, or (0 - 1) when the text is not a valid KerberosTime
+$fn: krb_time_to_epoch(t: &$list[uint8]) -> int64 {
+    $if (t.len() != 15 || t[14] != 90) { $ret 0 - 1; }
+    $var: int64 y <- _digits(t, 0, 4);
+    $var: int64 mo <- _digits(t, 4, 2);
+    $var: int64 d <- _digits(t, 6, 2);
+    $var: int64 h <- _digits(t, 8, 2);
+    $var: int64 mi <- _digits(t, 10, 2);
+    $var: int64 s <- _digits(t, 12, 2);
+    $if (y < 0 || mo < 1 || mo > 12 || d < 1 || d > 31 || h < 0 || h > 23 || mi < 0 || mi > 59 || s < 0 || s > 60) { $ret 0 - 1; }
+    $var: int64 yy <- y;
+    $if (mo <= 2) { yy <- y - 1; }
+    $var: int64 era <- yy // 400;
+    $var: int64 yoe <- yy - era * 400;
+    $var: int64 mp <- mo + 9;
+    $if (mo > 2) { mp <- mo - 3; }
+    $var: int64 doy <- (153 * mp + 2) // 5 + d - 1;
+    $var: int64 doe <- yoe * 365 + yoe // 4 - yoe // 100 + doy;
+    $var: int64 days <- era * 146097 + doe - 719468;
+    $ret days * 86400 + h * 3600 + mi * 60 + s;
+}
+$fn: _put2(o: &mut $list[uint8], v: int64, n: uint64) -> void {
+    $var: $list[uint8] tmp <- [];
+    $var: int64 x <- v;
+    $var: uint64 i <- 0;
+    $while (i < n) { tmp.push((48 + x % 10) as uint8); x <- x // 10; i <- i + 1; }
+    $while (i > 0) { i <- i - 1; o.push(tmp[i]); }
+}
+$fn: krb_epoch_to_time(secs: int64) -> $list[uint8] {
+    $var: int64 days <- secs // 86400;
+    $var: int64 rem <- secs - days * 86400;
+    $var: int64 z <- days + 719468;
+    $var: int64 era <- z // 146097;
+    $var: int64 doe <- z - era * 146097;
+    $var: int64 yoe <- (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365;
+    $var: int64 y <- yoe + era * 400;
+    $var: int64 doy <- doe - (365 * yoe + yoe // 4 - yoe // 100);
+    $var: int64 mp <- (5 * doy + 2) // 153;
+    $var: int64 d <- doy - (153 * mp + 2) // 5 + 1;
+    $var: int64 m <- mp - 9;
+    $if (mp < 10) { m <- mp + 3; }
+    $if (m <= 2) { y <- y + 1; }
+    $var: $list[uint8] o <- [];
+    _put2(&mut o, y, 4);
+    _put2(&mut o, m, 2);
+    _put2(&mut o, d, 2);
+    _put2(&mut o, rem // 3600, 2);
+    _put2(&mut o, (rem % 3600) // 60, 2);
+    _put2(&mut o, rem % 60, 2);
+    o.push(90);
+    $ret o;
+}
+
+# ---------------------------------------------------------------- TCP framing (RFC 4120 section 7.2.2)
+$fn: krb_tcp_frame(msg: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 n <- msg.len() as uint64;
+    $var: $list[uint8] o <- [];
+    o.push(((n >&s 24) & 127) as uint8);
+    o.push(((n >&s 16) & 255) as uint8);
+    o.push(((n >&s 8) & 255) as uint8);
+    o.push((n & 255) as uint8);
+    $var: uint64 i <- 0;
+    $while (i < msg.len()) { o.push(msg[i]); i <- i + 1; }
+    $ret o;
+}
+# status 1: a whole message is in buf (msg, used bytes consumed); 0: more bytes needed; 0 - 1: invalid (reserved bit set, or longer than max_len)
+$struct: KrbFrame { int64 status; $list[uint8] msg; uint64 used; }
+$fn: krb_tcp_unframe(buf: &$list[uint8], max_len: uint64) -> KrbFrame {
+    $if (buf.len() < 4) { $ret KrbFrame { status: 0, msg: [], used: 0 }; }
+    $if ((buf[0] & 128) != 0) { $ret KrbFrame { status: 0 - 1, msg: [], used: 0 }; }
+    $var: uint64 n <- ((buf[0] as uint64) <&s 24) | ((buf[1] as uint64) <&s 16) | ((buf[2] as uint64) <&s 8) | (buf[3] as uint64);
+    $if (n > max_len) { $ret KrbFrame { status: 0 - 1, msg: [], used: 0 }; }
+    $if ((buf.len() as uint64) < 4 + n) { $ret KrbFrame { status: 0, msg: [], used: 0 }; }
+    $var: $list[uint8] m <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { m.push(buf[4 + i]); i <- i + 1; }
+    $ret KrbFrame { status: 1, msg: m, used: 4 + n };
+}
+
+# ---------------------------------------------------------------- helpers
+$fn: _bytes_eq(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# principal names are equal when their components are; the name type is ignored (RFC 4120 section 6.2)
+$fn: krb_principal_eq(a: &KrbPrincipal, b: &KrbPrincipal) -> bool {
+    $if (a.parts.len() != b.parts.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.parts.len()) { $if (!_bytes_eq(&a.parts[i], &b.parts[i])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _ap_req_bytes(opts: uint64, ticket: &$list[uint8], enc: &KrbEncData) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    _field(0, &_int(5), &mut b);
+    _field(1, &_int(14), &mut b);
+    _field(2, &_bits32(opts), &mut b);
+    _field(3, ticket, &mut b);
+    _field(4, &_enc_encdata(enc), &mut b);
+    $ret _app(14, &_seq(&b));
+}
+$fn: _seal_auth(auth: &KrbAuthenticator, etype: int64, key: &$list[uint8], usage: uint64, confounder: &$list[uint8]) -> KrbEncData {
+    $var: KrbEncData e <- krb_encdata_new();
+    e.etype <- etype;
+    e.cipher <- krb_encrypt_etype(etype, key, usage, &krb_enc_authenticator(auth), confounder);
+    $ret e;
+}
+
+# ---------------------------------------------------------------- AS exchange
+# PA-ENC-TIMESTAMP: the DER EncryptedData of a PA-ENC-TS-ENC under the client key (usage 1); the PA-DATA type is 2
+$fn: krb_pa_enc_timestamp(key: &$list[uint8], etype: int64, ts: &$list[uint8], usec: int64, confounder: &$list[uint8]) -> $list[uint8] {
+    $var: KrbPaEncTs p <- krb_paenc_new();
+    p.timestamp <- ts.clone();
+    p.has_usec <- true;
+    p.usec <- usec;
+    $var: KrbEncData e <- krb_encdata_new();
+    e.etype <- etype;
+    e.cipher <- krb_encrypt_etype(etype, key, KRB_USAGE_PA_ENC_TS, &krb_enc_paenc(&p), confounder);
+    $ret _enc_encdata(&e);
+}
+$fn: krb_as_req_add_preauth(req: &mut KrbKdcReq, key: &$list[uint8], etype: int64, ts: &$list[uint8], usec: int64, confounder: &$list[uint8]) -> void {
+    req.has_padata <- true;
+    req.padata.push(KrbPair { kind: KRB_PA_ENC_TIMESTAMP, data: krb_pa_enc_timestamp(key, etype, ts, usec, confounder) });
+}
+# Reads an AS-REP (expect_type 11) or TGS-REP (13) with the client key (AS), or the session key / subkey of the request (TGS).
+# 0: rep and part are filled; 1: the answer is a KRB-ERROR (read it with krb_dec_error); negative: KRB_X_* failure.
+$fn: krb_kdc_rep_process(msg: &$list[uint8], key: &$list[uint8], expect_type: uint64, use_subkey: bool, nonce: int64, rep: &mut KrbKdcRep, part: &mut KrbEncKdcRepPart) -> int64 {
+    $var: uint64 t <- krb_message_type(msg);
+    $if (t == KRB_ERROR) { $ret 1; }
+    $if (t != expect_type) { $ret KRB_X_PARSE; }
+    $if (!krb_dec_kdcrep(msg, expect_type, rep)) { $ret KRB_X_PARSE; }
+    $var: uint64 usage <- KRB_USAGE_AS_REP;
+    $var: uint64 part_type <- 25;
+    $if (expect_type == KRB_TGS_REP) {
+        part_type <- 26;
+        usage <- KRB_USAGE_TGS_REP_SESSION;
+        $if (use_subkey) { usage <- KRB_USAGE_TGS_REP_SUBKEY; }
+    }
+    $var: KrbDecrypted p <- krb_decrypt_etype(rep.enc.etype, key, usage, &rep.enc.cipher);
+    $if (!p.ok) { $ret KRB_X_DECRYPT; }
+    $if (!krb_dec_enc_kdcrep(&p.plain, part_type, part)) { $ret KRB_X_PART; }
+    $if (part.nonce != nonce) { $ret KRB_X_NONCE; }
+    $if (!_bytes_eq(&part.srealm, &rep.ticket.realm) || !krb_principal_eq(&part.sname, &rep.ticket.sname)) { $ret KRB_X_MISMATCH; }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- TGS exchange
+# Adds PA-TGS-REQ (an AP-REQ for the ticket granting ticket) to a TGS-REQ. The authenticator gets the checksum of the request body
+# (usage 6, checksum type of the session key's encryption type) and is encrypted with the session key (usage 7).
+$fn: krb_tgs_req_add_pa(req: &mut KrbKdcReq, tgt: &KrbTicket, auth: &mut KrbAuthenticator, session_key: &$list[uint8], etype: int64, confounder: &$list[uint8]) -> void {
+    auth.has_cksum <- true;
+    auth.cksum.ctype <- krb_checksum_type_for(etype);
+    auth.cksum.value <- krb_checksum_etype(etype, session_key, KRB_USAGE_TGS_BODY_CKSUM, &_enc_reqbody(&req.body));
+    $var: KrbEncData e <- _seal_auth(auth, etype, session_key, KRB_USAGE_TGS_AUTH_SESSION, confounder);
+    req.has_padata <- true;
+    req.padata.push(KrbPair { kind: KRB_PA_TGS_REQ, data: _ap_req_bytes(0, &krb_enc_ticket(tgt), &e) });
+}
+# the server side of that checksum: does the authenticator of the PA-TGS-REQ cover this request body?
+$fn: krb_tgs_req_body_ok(req_body_der: &$list[uint8], au: &KrbAuthenticator, session_key: &$list[uint8], etype: int64) -> bool {
+    $if (!au.has_cksum || au.cksum.ctype != krb_checksum_type_for(etype)) { $ret false; }
+    $var: $list[uint8] want <- krb_checksum_etype(etype, session_key, KRB_USAGE_TGS_BODY_CKSUM, req_body_der);
+    $ret _bytes_eq(&want, &au.cksum.value);
+}
+
+# ---------------------------------------------------------------- AP exchange
+# AP-REQ with the authenticator encrypted under the session key; usage 11 for application servers
+$fn: krb_ap_req_build(options: uint64, tkt: &KrbTicket, auth: &KrbAuthenticator, session_key: &$list[uint8], etype: int64, confounder: &$list[uint8]) -> $list[uint8] {
+    $var: KrbEncData e <- _seal_auth(auth, etype, session_key, KRB_USAGE_AP_AUTH, confounder);
+    $ret _ap_req_bytes(options, &krb_enc_ticket(tkt), &e);
+}
+# Server side. Decrypts the ticket with the service key (usage 2), the authenticator with the session key inside it (usage 11),
+# and checks the client name, the clock (|ctime - now| <= skew) and the ticket validity. Returns 0 or an RFC 4120 error code.
+$fn: krb_ap_req_verify(msg: &$list[uint8], service_key: &$list[uint8], now: int64, skew: int64, tp: &mut KrbEncTicketPart, au: &mut KrbAuthenticator) -> int64 {
+    $var: KrbApReq m <- krb_apreq_new();
+    $if (!krb_dec_apreq(msg, &mut m)) { $ret KRB_AP_ERR_MSG_TYPE; }
+    $var: KrbDecrypted t <- krb_decrypt_etype(m.ticket.enc.etype, service_key, KRB_USAGE_TICKET, &m.ticket.enc.cipher);
+    $if (!t.ok) { $ret KRB_AP_ERR_BAD_INTEGRITY; }
+    $if (!krb_dec_enc_ticket(&t.plain, tp)) { $ret KRB_AP_ERR_MODIFIED; }
+    $if (tp.key.keytype != m.authenticator.etype) { $ret KRB_AP_ERR_BAD_INTEGRITY; }
+    $var: KrbDecrypted a <- krb_decrypt_etype(m.authenticator.etype, &tp.key.value, KRB_USAGE_AP_AUTH, &m.authenticator.cipher);
+    $if (!a.ok) { $ret KRB_AP_ERR_BAD_INTEGRITY; }
+    $if (!krb_dec_authenticator(&a.plain, au)) { $ret KRB_AP_ERR_MODIFIED; }
+    $if (!_bytes_eq(&au.crealm, &tp.crealm) || !krb_principal_eq(&au.cname, &tp.cname)) { $ret KRB_AP_ERR_BADMATCH; }
+    $var: int64 ct <- krb_time_to_epoch(&au.ctime);
+    $if (ct < 0) { $ret KRB_AP_ERR_MODIFIED; }
+    $if (ct - now > skew || now - ct > skew) { $ret KRB_AP_ERR_SKEW; }
+    $var: int64 start <- krb_time_to_epoch(&tp.authtime);
+    $if (tp.has_start) { start <- krb_time_to_epoch(&tp.starttime); }
+    $var: int64 end <- krb_time_to_epoch(&tp.endtime);
+    $if (start < 0 || end < 0) { $ret KRB_AP_ERR_MODIFIED; }
+    $if (start - now > skew) { $ret KRB_AP_ERR_TKT_NYV; }
+    $if (now - end > skew) { $ret KRB_AP_ERR_TKT_EXPIRED; }
+    $ret 0;
+}
+# AP-REP: EncAPRepPart under the session key (or the authenticator subkey), usage 12
+$fn: krb_ap_rep_build(part: &KrbEncApRepPart, key: &$list[uint8], etype: int64, confounder: &$list[uint8]) -> $list[uint8] {
+    $var: KrbEncData e <- krb_encdata_new();
+    e.etype <- etype;
+    e.cipher <- krb_encrypt_etype(etype, key, KRB_USAGE_AP_REP, &krb_enc_enc_aprep(part), confounder);
+    $var: $list[uint8] b <- [];
+    _field(0, &_int(5), &mut b);
+    _field(1, &_int(15), &mut b);
+    _field(2, &_enc_encdata(&e), &mut b);
+    $ret _app(15, &_seq(&b));
+}
+# true only when the AP-REP decrypts and repeats the client's ctime and cusec: that is the proof of mutual authentication
+$fn: krb_ap_rep_open(msg: &$list[uint8], key: &$list[uint8], ctime: &$list[uint8], cusec: int64, out: &mut KrbEncApRepPart) -> bool {
+    $var: KrbApRep m <- krb_aprep_new();
+    $if (!krb_dec_aprep(msg, &mut m)) { $ret false; }
+    $var: KrbDecrypted p <- krb_decrypt_etype(m.enc.etype, key, KRB_USAGE_AP_REP, &m.enc.cipher);
+    $if (!p.ok) { $ret false; }
+    $if (!krb_dec_enc_aprep(&p.plain, out)) { $ret false; }
+    $ret _bytes_eq(&out.ctime, ctime) && out.cusec == cusec;
+}
+$export: $all;

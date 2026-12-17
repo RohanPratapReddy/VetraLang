@@ -485,19 +485,30 @@ $fn: krb_string_to_key_etype(etype: int64, password: &$list[uint8], salt: &$list
     $if (etype == 23) { $ret krb_rc4_string_to_key(password); }
     $ret [];
 }
+# the key length of an encryption type in bytes, 0 for an unknown type; the dispatchers below refuse keys of any other length
+$fn: krb_key_length(etype: int64) -> uint64 {
+    $if (etype == 17 || etype == 19 || etype == 23) { $ret 16; }
+    $if (etype == 18 || etype == 20) { $ret 32; }
+    $ret 0;
+}
 $fn: krb_encrypt_etype(etype: int64, key: &$list[uint8], usage: uint64, plain: &$list[uint8], confounder: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 need <- 16;
+    $if (etype == 23) { need <- 8; }
+    $if ((key.len() as uint64) != krb_key_length(etype) || (confounder.len() as uint64) < need) { $ret []; }
     $if (etype == 17 || etype == 18) { $ret krb_encrypt(key, usage, plain, confounder); }
     $if (etype == 19 || etype == 20) { $ret krb_sha2_encrypt(etype, key, usage, plain, confounder); }
     $if (etype == 23) { $ret krb_rc4_encrypt(key, usage, plain, &_kx_slice(confounder, 0, 8)); }
     $ret [];
 }
 $fn: krb_decrypt_etype(etype: int64, key: &$list[uint8], usage: uint64, cipher: &$list[uint8]) -> KrbDecrypted {
+    $if ((key.len() as uint64) != krb_key_length(etype)) { $ret KrbDecrypted { ok: false, plain: [] }; }
     $if (etype == 17 || etype == 18) { $ret krb_decrypt(key, usage, cipher); }
     $if (etype == 19 || etype == 20) { $ret krb_sha2_decrypt(etype, key, usage, cipher); }
     $if (etype == 23) { $ret krb_rc4_decrypt(key, usage, cipher); }
     $ret KrbDecrypted { ok: false, plain: [] };
 }
 $fn: krb_checksum_etype(etype: int64, key: &$list[uint8], usage: uint64, data: &$list[uint8]) -> $list[uint8] {
+    $if ((key.len() as uint64) != krb_key_length(etype)) { $ret []; }
     $if (etype == 17 || etype == 18) { $ret krb_checksum(key, usage, data); }
     $if (etype == 19 || etype == 20) { $ret krb_sha2_checksum(etype, key, usage, data); }
     $if (etype == 23) { $ret krb_rc4_checksum(key, usage, data); }
