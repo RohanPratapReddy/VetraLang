@@ -1,0 +1,112 @@
+$lang: 6;
+# py_math.vtra : the Python `math` functions vlib did not have under these names.
+$import: ../../../stdlib/math/core;
+$import: ../statistics/totals;
+
+# ok is false when the exact result does not fit in 64 bits
+$struct: MathCount {
+    uint64 value;
+    bool ok;
+}
+$fn: _pm_gcd(a: uint64, b: uint64) -> uint64 {
+    $var: uint64 x <- a;
+    $var: uint64 y <- b;
+    $while (y != 0) {
+        $var: uint64 t <- x % y;
+        x <- y;
+        y <- t;
+    }
+    $ret x;
+}
+$fn: math_comb(n: uint64, k: uint64) -> MathCount {
+    $if (k > n) { $ret MathCount { value: 0, ok: true }; }
+    $var: uint64 m <- k;
+    $if (n - k < m) { m <- n - k; }
+    $var: uint64 r <- 1;
+    $var: uint64 i <- 1;
+    $while (i <= m) {
+        # r * (n - m + i) / i is exact; the common factors come out first so that only the result can overflow
+        $var: uint64 top <- n - m + i;
+        $var: uint64 g <- _pm_gcd(top, i);
+        $var: uint64 rest <- i // g;
+        $var: uint64 a <- r // rest;
+        $var: uint64 b <- top // g;
+        $if (a > 0xFFFFFFFFFFFFFFFF // b) { $ret MathCount { value: 0, ok: false }; }
+        r <- a * b;
+        i <- i + 1;
+    }
+    $ret MathCount { value: r, ok: true };
+}
+$fn: math_perm(n: uint64, k: uint64) -> MathCount {
+    $if (k > n) { $ret MathCount { value: 0, ok: true }; }
+    $var: uint64 r <- 1;
+    $var: uint64 i <- 0;
+    $while (i < k) {
+        $var: uint64 f <- n - i;
+        $if (f != 0 && r > 0xFFFFFFFFFFFFFFFF // f) { $ret MathCount { value: 0, ok: false }; }
+        r <- r * f;
+        i <- i + 1;
+    }
+    $ret MathCount { value: r, ok: true };
+}
+$fn: math_prod(values: &$list[float64], start: float64) -> float64 {
+    $var: float64 r <- start;
+    $var: uint64 i <- 0;
+    $while (i < values.len()) { r <- r * values[i]; i <- i + 1; }
+    $ret r;
+}
+$fn: math_fsum(values: &$list[float64]) -> float64 { $ret stats_exact_sum(values); }
+# NaN when the lengths differ
+$fn: math_sumprod(p: &$list[float64], q: &$list[float64]) -> float64 {
+    $if (p.len() != q.len()) { $ret num_f_nan(); }
+    $var: $list[float64] products <- [];
+    $var: uint64 i <- 0;
+    $while (i < p.len()) { products.push(p[i] * q[i]); i <- i + 1; }
+    $ret stats_exact_sum(&products);
+}
+# the Euclidean distance, scaled so that the squares neither overflow nor vanish
+$fn: math_dist(p: &$list[float64], q: &$list[float64]) -> float64 {
+    $if (p.len() != q.len()) { $ret num_f_nan(); }
+    $var: float64 big <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < p.len()) {
+        $var: float64 d <- fabs(p[i] - q[i]);
+        $if (d != d) { big <- d; $break; }
+        $if (d > big) { big <- d; }
+        i <- i + 1;
+    }
+    $if (big == 0.0 || big != big || big - big != 0.0) { $ret big; }
+    $var: float64 sum <- 0.0;
+    i <- 0;
+    $while (i < p.len()) {
+        $var: float64 d <- (p[i] - q[i]) / big;
+        sum <- sum + d * d;
+        i <- i + 1;
+    }
+    $ret big * math_sqrt_f64(sum);
+}
+$fn: math_isclose(a: float64, b: float64, rel_tol: float64, abs_tol: float64) -> bool {
+    $if (a == b) { $ret true; }
+    $var: float64 d <- fabs(b - a);
+    # an infinity is close only to itself
+    $if (a - a != 0.0 || b - b != 0.0) { $ret false; }
+    $ret d <= fabs(rel_tol * b) || d <= fabs(rel_tol * a) || d <= abs_tol;
+}
+$fn: math_degrees(x: float64) -> float64 { $ret x * (180.0 / 3.141592653589793); }
+$fn: math_radians(x: float64) -> float64 { $ret x * (3.141592653589793 / 180.0); }
+# the gap to the next float away from zero; the gap below for the largest one
+$fn: math_ulp(x: float64) -> float64 {
+    $if (x != x) { $ret x; }
+    $var: float64 t <- fabs(x);
+    $var: uint64 b <- *((&t) as &uint64);
+    $if (b >= 0x7FF0000000000000) { $ret t; }
+    $var: uint64 n <- b + 1;
+    $var: float64 up <- *((&n) as &float64);
+    $if (up - up != 0.0) {
+        $var: uint64 m <- b - 1;
+        $var: float64 down <- *((&m) as &float64);
+        $ret t - down;
+    }
+    $ret up - t;
+}
+$export: $all;

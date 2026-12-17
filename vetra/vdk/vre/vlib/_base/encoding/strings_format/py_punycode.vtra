@@ -1,0 +1,151 @@
+$lang: 6;
+# py_punycode.vtra : Python `encodings.punycode` (RFC 3492), strict errors. Text is a list of code points.
+
+$struct: PunycodeText {
+    $list[uint32] points;
+    bool ok;
+}
+$fn: _pc_digit(v: uint64) -> uint8 {
+    $var: str digits <- "abcdefghijklmnopqrstuvwxyz0123456789";
+    $ret digits[v];
+}
+$fn: _pc_threshold(j: uint64, bias: uint64) -> uint64 {
+    $var: uint64 k <- 36 * (j + 1);
+    $if (k <= bias + 1) { $ret 1; }
+    $if (k - bias > 26) { $ret 26; }
+    $ret k - bias;
+}
+$fn: _pc_adapt(delta: uint64, first: bool, numchars: uint64) -> uint64 {
+    $var: uint64 d <- delta // 2;
+    $if (first) { d <- delta // 700; }
+    d <- d + d // numchars;
+    $var: uint64 divisions <- 0;
+    $while (d > 455) { d <- d // 35; divisions <- divisions + 36; }
+    $ret divisions + (36 * d // (d + 38));
+}
+$fn: punycode_encode(text: &$list[uint32]) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: $list[uint32] extended <- [];     # the distinct non basic code points, ascending
+    $var: uint64 n <- text.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint32 c <- text[i];
+        $if (c < 128) {
+            out.push(c as uint8);
+        } $else {
+            $var: uint64 p <- 0;
+            $while (p < extended.len() && extended[p] < c) { p <- p + 1; }
+            $if (p == extended.len()) { extended.push(c); }
+            $elif (extended[p] != c) {
+                extended.push(c);
+                $var: uint64 k <- extended.len() - 1;
+                $while (k > p) { extended[k] <- extended[k - 1]; k <- k - 1; }
+                extended[p] <- c;
+            }
+        }
+        i <- i + 1;
+    }
+    $var: uint64 baselen <- out.len();
+    $if (baselen > 0) { out.push('-'); }
+    # deltas between successive insertions, written as variable length integers as they are found
+    $var: uint64 oldchar <- 0x80;
+    $var: uint64 bias <- 72;
+    $var: uint64 count <- 0;
+    # positions are counted from 1 so that "one before the start" is 0
+    $var: uint64 oldindex <- 0;
+    $var: uint64 e <- 0;
+    $while (e < extended.len()) {
+        $var: uint32 c <- extended[e];
+        $var: uint64 curlen <- 0;
+        i <- 0;
+        $while (i < n) {
+            $if (text[i] < c) { curlen <- curlen + 1; }
+            i <- i + 1;
+        }
+        $var: uint64 delta <- (curlen + 1) * (c as uint64 - oldchar);
+        $var: uint64 index <- 0;
+        i <- 0;
+        $while (i < n) {
+            $if (text[i] == c) {
+                index <- index + 1;
+                # delta + index - oldindex - 1, never negative
+                $var: uint64 v <- delta + index - oldindex - 1;
+                $var: uint64 rest <- v;
+                $var: uint64 j <- 0;
+                $while (true) {
+                    $var: uint64 t <- _pc_threshold(j, bias);
+                    $if (rest < t) { out.push(_pc_digit(rest)); $break; }
+                    out.push(_pc_digit(t + ((rest - t) % (36 - t))));
+                    rest <- (rest - t) // (36 - t);
+                    j <- j + 1;
+                }
+                bias <- _pc_adapt(v, count == 0, baselen + count + 1);
+                count <- count + 1;
+                oldindex <- index;
+                delta <- 0;
+            } $elif (text[i] < c) {
+                index <- index + 1;
+            }
+            i <- i + 1;
+        }
+        oldchar <- c as uint64;
+        e <- e + 1;
+    }
+    $ret out;
+}
+# not ok for a non ASCII basic part, a bad digit, a cut number or a code point past U+10FFFF
+$fn: punycode_decode(text: &$list[uint8]) -> PunycodeText {
+    $var: $list[uint32] base <- [];
+    $var: uint64 n <- text.len();
+    $var: uint64 start <- 0;
+    $var: uint64 i <- n;
+    $while (i > 0) {
+        i <- i - 1;
+        $if (text[i] == '-') { start <- i + 1; $break; }
+    }
+    i <- 0;
+    $while (start > 0 && i < start - 1) {
+        $if (text[i] >= 128) { $ret PunycodeText { points: base, ok: false }; }
+        base.push(text[i] as uint32);
+        i <- i + 1;
+    }
+    $var: uint64 code <- 0x80;
+    $var: uint64 pos <- 0;          # one past the insertion position of the Python code, which starts at -1
+    $var: uint64 bias <- 72;
+    $var: uint64 at <- start;
+    $while (at < n) {
+        $var: bool first <- at == start;
+        $var: uint64 delta <- 0;
+        $var: uint64 w <- 1;
+        $var: uint64 j <- 0;
+        $while (true) {
+            $if (at >= n) { $ret PunycodeText { points: base, ok: false }; }
+            $var: uint8 ch <- text[at];
+            at <- at + 1;
+            $var: uint64 digit <- 0;
+            $if (ch >= 'a' && ch <= 'z') { digit <- (ch - 'a') as uint64; }
+            $elif (ch >= 'A' && ch <= 'Z') { digit <- (ch - 'A') as uint64; }
+            $elif (ch >= '0' && ch <= '9') { digit <- (ch - '0') as uint64 + 26; }
+            $else { $ret PunycodeText { points: base, ok: false }; }
+            # anything this large cannot name a code point
+            $if (w > 0x100000000 || delta > 0x1000000000) { $ret PunycodeText { points: base, ok: false }; }
+            $var: uint64 t <- _pc_threshold(j, bias);
+            delta <- delta + digit * w;
+            $if (digit < t) { $break; }
+            w <- w * (36 - t);
+            j <- j + 1;
+        }
+        $var: uint64 index <- pos + delta;
+        code <- code + index // (base.len() + 1);
+        $if (code > 0x10FFFF) { $ret PunycodeText { points: base, ok: false }; }
+        index <- index % (base.len() + 1);
+        base.push(0);
+        $var: uint64 k <- base.len() - 1;
+        $while (k > index) { base[k] <- base[k - 1]; k <- k - 1; }
+        base[index] <- code as uint32;
+        bias <- _pc_adapt(delta, first, base.len());
+        pos <- index + 1;
+    }
+    $ret PunycodeText { points: base, ok: true };
+}
+$export: $all;

@@ -1,0 +1,68 @@
+$lang: 6;
+# go_erfinv.vtra : Go `math` Erfinv and Erfcinv, the float bit conversions, Nextafter32, Pow10 and Sincos.
+# Generated from Go's erfinv.go for the coefficients.
+$import: ../../../stdlib/math/core;
+$import: ../../../stdlib/math/numerics/float/scalar/core;
+
+$struct: SinCos {
+    float64 sin;
+    float64 cos;
+}
+$fn: math_float64bits(x: float64) -> uint64 { $var: float64 t <- x; $ret *((&t) as &uint64); }
+$fn: math_float64frombits(b: uint64) -> float64 { $var: uint64 t <- b; $ret *((&t) as &float64); }
+$fn: math_float32bits(x: float32) -> uint32 { $var: float32 t <- x; $ret *((&t) as &uint32); }
+$fn: math_float32frombits(b: uint32) -> float32 { $var: uint32 t <- b; $ret *((&t) as &float32); }
+$fn: math_nextafter32(x: float32, y: float32) -> float32 {
+    $if (x != x || y != y) { $ret math_float32frombits(0x7FC00000); }
+    $if (x == y) { $ret x; }
+    $if (x == 0.0) {
+        $var: uint32 sign <- math_float32bits(y) & 0x80000000;
+        $ret math_float32frombits(sign | 1);
+    }
+    $var: uint32 b <- math_float32bits(x);
+    $if ((y > x) == (x > 0.0)) { $ret math_float32frombits(b + 1); }
+    $ret math_float32frombits(b - 1);
+}
+# 10 ** n; 0 below -323 and +Inf above 308
+$fn: math_pow10(n: int64) -> float64 {
+    $if (n < -323) { $ret 0.0; }
+    $if (n > 308) { $ret math_float64frombits(0x7FF0000000000000); }
+    $var: float64 r <- 1.0;
+    $var: int64 i <- n;
+    $if (n >= 0) {
+        $while (i > 0) { r <- r * 10.0; i <- i - 1; }
+        $ret r;
+    }
+    # divide in two parts so that the divisor stays finite
+    $var: float64 q <- 1.0;
+    $while (i < -308) { r <- r / 10.0; i <- i + 1; }
+    $while (i < 0) { q <- q * 10.0; i <- i + 1; }
+    $ret r / q;
+}
+$fn: math_sincos(x: float64) -> SinCos { $ret SinCos { sin: math_sin_f64(x), cos: math_cos_f64(x) }; }
+$fn: math_erfinv(v: float64) -> float64 {
+    $if (v != v || v < -1.0 || v > 1.0) { $ret num_f_nan(); }
+    $if (v == 1.0) { $ret math_float64frombits(0x7FF0000000000000); }
+    $if (v == -1.0) { $ret math_float64frombits(0xFFF0000000000000); }
+    $var: float64 x <- v;
+    $var: bool negative <- x < 0.0;
+    $if (negative) { x <- 0.0 - x; }
+    $var: float64 ans <- 0.0;
+    $if (x <= 0.85) {
+        $var: float64 r <- 0.180625 - 0.25 * x * x;
+        ans <- (x * ((((((((887.0940696254552) * r + 11819.493347062295) * r + 23782.041382114385) * r + 16235.862515167575) * r + 4854.886889384388) * r + 697.062665343896) * r + 47.07268811238398) * r + 1.1975323115670913)) / ((((((((5226.495278852854) * r + 28729.085735721943) * r + 39307.89580009271) * r + 21213.794301586597) * r + 5394.196021424751) * r + 687.1870074920579) * r + 42.31333070160091) * r + 1.0);
+    } $else {
+        $var: float64 r <- math_sqrt_f64(0.6931471805599453 - num_log(1.0 - x));
+        $if (r <= 5.0) {
+            r <- r - 1.6;
+            ans <- ((((((((0.0007745450142783414) * r + 0.022723844989269184) * r + 0.2417807251774506) * r + 1.2704582524523684) * r + 3.6478483247632045) * r + 5.769497221460691) * r + 4.630337846156546) * r + 1.4234371107496835) / ((((((((1.4859850019840355e-09) * r + 0.0007744145906515771) * r + 0.021494160384252878) * r + 0.2094506521051275) * r + 0.9754783200178743) * r + 2.3707661626024534) * r + 2.9036514445419948) * r + 1.4142135623730951);
+        } $else {
+            r <- r - 5.0;
+            ans <- ((((((((2.0103343992922881e-07) * r + 2.7115555687434876e-05) * r + 0.0012426609473880784) * r + 0.026532189526576124) * r + 0.29656057182850487) * r + 1.7848265399172913) * r + 5.463784911164114) * r + 6.657904643501103) / ((((((((2.8910246058729655e-15) * r + 2.010321207683943e-07) * r + 2.6110884050805935e-05) * r + 0.0011128009970788597) * r + 0.02103693768272069) * r + 0.19364809469506591) * r + 0.8482908416595164) * r + 1.4142135623730951);
+        }
+    }
+    $if (negative) { $ret 0.0 - ans; }
+    $ret ans;
+}
+$fn: math_erfcinv(x: float64) -> float64 { $ret math_erfinv(1.0 - x); }
+$export: $all;
