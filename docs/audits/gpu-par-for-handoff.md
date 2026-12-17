@@ -65,16 +65,14 @@ array_bounds_trap, async_words, divzero_trap, err_attr_section, err_internal_mem
 - Rules: commit own files by explicit path (`git commit -- <paths>`) and push `staging`; never merge, never `main`, never force push; names inside `vetra/` carry no numbers/phase wording and are snake_case; every test run shows a progress bar; tests are Vetra code or shell under `tests/`; keep scratch out of `/tmp`; do not load kernel modules or run Vetra kernels in ring 0.
 - When the GPU path is correct: add a test that skips when there is no GPU (`nvidia-smi` missing), remove `.temp/`, update `fabric/README.md` ("never run on a GPU") and the memory note.
 
-## 9. Portability (checked 2026-12-17)
+## 9. Portability (checked 2026-12-17, CI run 50028141214)
 
-The GPU runtime uses no operating-system calls of its own (only the portable `$sys_open/read/write/close/mmap/munmap/exit`, `getenv` and `dlopen` through the C `$extern`). Compiling `$par_for` programs for other targets with pbc shows what is still missing **underneath** it; none of it is in the GPU code, a program with a plain `$par_for` and no GPU fails the same way:
+The GPU runtime uses no operating-system calls of its own (only the portable `$sys_open/read/write/close/mmap/munmap/exit`, and `dlopen`/`getenv` through the C `$extern` where the image has a loader). `par_loop` and `gpu_loop` (tests/vetrac/targets) build and pass on all of: x86-64 Linux, ARM64 Linux (native and under qemu), RISC-V 64 Linux (qemu), Android image, Windows x86-64, macOS (Apple silicon and Intel), FreeBSD, NetBSD, OpenBSD. What differs by target:
 
-| Target | plain program (`$sys_mmap`, `$sys_write`) | with `$par_for` (thread library) |
+| Target | `$par_for` | GPU pool |
 |---|---|---|
-| aarch64-linux | ok | refused: a system call with no translation (thread library: clone/futex numbers differ) |
-| riscv64-linux | ok | same |
-| aarch64-macos | ok | pbc: no routine for the Linux system call number 202 (futex) |
-| x86_64-freebsd, x86_64-netbsd | ok | refused: system call with no translation |
-| x86_64-windows, x86_64-openbsd | pbc segfaulted on every program; **fixed** (state slots overlapped trap stubs; see `pbc-host-boundary.md`) | now as the other targets: the thread library has no translation |
+| x86-64 Linux | threads (clone/futex through the thread library) | driver through the loader |
+| ARM64 Linux, macOS | calling thread only | driver through the loader |
+| RISC-V, Windows, BSDs, Android | calling thread only | no driver (answers 1, runs on the cpu) |
 
-So the single point that has to change is pbc (and the thread library's use of raw system calls): translate the thread/futex/clone family per target (or give the thread library portable operations that pbc lowers per OS), (the Windows and OpenBSD crash is fixed). The full plan is `docs/audits/pbc-host-boundary.md`. Reproduce with `.temp/laptop/procedures/07_portability.sh`.
+Real threads elsewhere need pbc to lower thread, wait and wake operations per target (plan: `pbc-host-boundary.md`); `.temp/laptop/procedures/07_portability.sh` reruns the build matrix.
