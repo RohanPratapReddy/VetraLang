@@ -11,12 +11,15 @@ $lang: 6;
 #       the threads of this process. The parts of the shards tile the range exactly. What a shard writes must be where the others can read it (a file, a shared buffer):
 #       the shards are processes, and a variable of one is not seen by the others.
 #   par_threads() -> int64   how many threads par_range uses at most
+@cfg(all(target_arch = "x86_64", target_os = "linux"))
 $import: ./threads;
 $import: ./errors;
 $import: ../../sync/primitives/base/word_ops;
 
+@cfg(all(target_arch = "x86_64", target_os = "linux"))
 $const: int64 PAR_MAX_THREADS <- 64;
 
+@cfg(all(target_arch = "x86_64", target_os = "linux"))
 $struct: ParJob {
     int64 next;
     int64 hi;
@@ -24,6 +27,7 @@ $struct: ParJob {
     Fn(int64, int64) -> void body;
 }
 
+@cfg(all(target_arch = "x86_64", target_os = "linux"))
 $fn: par_threads() -> int64 {
     $var: int64 n <- conc_hardware_concurrency() as int64;
     $if (n < 1) { $ret 1; }
@@ -32,6 +36,7 @@ $fn: par_threads() -> int64 {
 }
 
 # the pieces are taken until none is left
+@cfg(all(target_arch = "x86_64", target_os = "linux"))
 $fn: par_take(job: &mut ParJob) -> void {
     $loop {
         $var: int64 a <- atomic_fetch_add_u64((&mut job.next) as ptr as &uint8, job.chunk as uint64) as int64;
@@ -42,6 +47,7 @@ $fn: par_take(job: &mut ParJob) -> void {
     }
 }
 
+@cfg(all(target_arch = "x86_64", target_os = "linux"))
 $fn: par_thread(arg: uint64) -> int64 {
     $var: &mut ParJob job <- arg as ptr as &mut ParJob;
     par_take(job);
@@ -49,6 +55,7 @@ $fn: par_thread(arg: uint64) -> int64 {
 }
 
 
+@cfg(all(target_arch = "x86_64", target_os = "linux"))
 $fn: par_range(lo: int64, hi: int64, chunk: int64, body: Fn(int64, int64) -> void) -> int64 {
     $if (hi <= lo) { $ret 0; }
     $var: int64 n <- hi - lo;
@@ -79,17 +86,29 @@ $fn: par_range(lo: int64, hi: int64, chunk: int64, body: Fn(int64, int64) -> voi
     $ret err;
 }
 
+
+@cfg(not(all(target_arch = "x86_64", target_os = "linux")))
+$fn: par_threads() -> int64 { $ret 1; }
+
+# a target whose thread operations pbc does not lower yet (everything but x86-64 Linux) runs the loop on the calling thread: the same result, one piece
+@cfg(not(all(target_arch = "x86_64", target_os = "linux")))
+$fn: par_range(lo: int64, hi: int64, chunk: int64, body: Fn(int64, int64) -> void) -> int64 {
+    $if (hi <= lo) { $ret 0; }
+    body(lo, hi);
+    $ret 0;
+}
+
 # the number that the variable key holds in the environment of this process, or fallback. The environment is read through the C library of the target (getenv), which every
-# target that has an environment answers the same way; for a GPU target there is no environment and the fallback is the answer
-@cfg(any(target_arch = "nvptx64", target_arch = "amdgcn", target_arch = "spirv"))
+# target with a dynamic loader answers the same way; elsewhere (a GPU target, or a target whose image has no imports yet) the fallback is the answer
+@cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "macos", target_os = "android"))))
 $fn: par_env_number(key: ptr, fallback: int64) -> int64 { $ret fallback; }
 
-@cfg(not(any(target_arch = "nvptx64", target_arch = "amdgcn", target_arch = "spirv")))
+@cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "macos", target_os = "android")))
 $extern: "c" {
     $fn: getenv(name: ptr) -> ptr;
 }
 
-@cfg(not(any(target_arch = "nvptx64", target_arch = "amdgcn", target_arch = "spirv")))
+@cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "macos", target_os = "android")))
 $fn: par_env_number(key: ptr, fallback: int64) -> int64 {
     $unsafe {
         $var: ptr text <- getenv(key);

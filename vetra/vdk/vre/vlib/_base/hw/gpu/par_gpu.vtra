@@ -4,7 +4,7 @@ $lang: 6;
 # VETRA_PTX_DIR names when the program is built and when it runs (the build puts them next to the output file when it is not set; at run time the current folder is used when it is not set).
 # Nothing here is specific to an operating system or a processor: the file is read with the portable $sys_open/$sys_read, the memory comes from $sys_mmap, and the driver is called
 # in this process through the dynamic loader of the target (hw/gpu/cuda_driver, which pbc lowers for each target). The loader and the driver are named only for the targets that have
-# them: for a GPU target (nvptx64, amdgcn, spirv) the module holds only a stub, because the GPU back ends refuse a program with foreign symbols and the same source builds the PTX.
+# them: where the target has no dynamic loader (a GPU target, whose back ends refuse foreign symbols so the same source builds the PTX, or a target whose image pbc writes without imports: RISC-V, Windows, the BSDs) the module holds only a stub that answers 1, no driver.
 #   par_gpu_run(name, lo, hi, k, kinds, vals, sizes) -> int64
 #       runs the kernel on the item numbers lo .. hi - 1 and returns 0 when it is done. Parameters 0 .. k - 1 follow lo and n, by kinds[j]: 0 a value (vals[j]), 1 a buffer that the kernel
 #       reads (vals[j] is its address and sizes[j] its bytes: copied to the device first), 2 a buffer that it writes (copied back after), 3 both. Returns 1 no CUDA driver, 2 no device,
@@ -23,18 +23,18 @@ $unsafe $fn: par_gpu_note(int64 code) -> void {
     $sys_write(2, text, pg_len(text));
 }
 
-@cfg(any(target_arch = "nvptx64", target_arch = "amdgcn", target_arch = "spirv"))
-$unsafe $fn: par_gpu_run(ptr name, int64 lo, int64 hi, int64 k, ptr kinds, ptr vals, ptr sizes) -> int64 { $ret 3; }
+@cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "macos", target_os = "android"))))
+$unsafe $fn: par_gpu_run(ptr name, int64 lo, int64 hi, int64 k, ptr kinds, ptr vals, ptr sizes) -> int64 { $ret 1; }
 
-@cfg(not(any(target_arch = "nvptx64", target_arch = "amdgcn", target_arch = "spirv")))
+@cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "macos", target_os = "android")))
 $import: ./dispatch::*;
 
-@cfg(not(any(target_arch = "nvptx64", target_arch = "amdgcn", target_arch = "spirv")))
+@cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "macos", target_os = "android")))
 $extern: "c" {
     $fn: getenv(name: ptr) -> ptr;
 }
 
-@cfg(not(any(target_arch = "nvptx64", target_arch = "amdgcn", target_arch = "spirv")))
+@cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "macos", target_os = "android")))
 $unsafe $fn: pg_put(ptr dst, int64 at, ptr text) -> int64 {
     $var: int64 i <- 0;
     $while (load_u8(text + i) != 0) { store_u8(dst + at + i, load_u8(text + i)); i <- i + 1; }
@@ -43,7 +43,7 @@ $unsafe $fn: pg_put(ptr dst, int64 at, ptr text) -> int64 {
 }
 
 # the PTX of a kernel: the file <folder>/<name>.ptx, the folder being VETRA_PTX_DIR when the loader of the target can tell (see getenv in the C library) and the current folder otherwise
-@cfg(not(any(target_arch = "nvptx64", target_arch = "amdgcn", target_arch = "spirv")))
+@cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "macos", target_os = "android")))
 $unsafe $fn: pg_read_ptx(ptr name, ptr out_len) -> ptr {
     $var: ptr path <- $sys_mmap(8192) as ptr;
     $var: int64 n <- 0;
@@ -69,7 +69,7 @@ $unsafe $fn: pg_read_ptx(ptr name, ptr out_len) -> ptr {
     $ret text;
 }
 
-@cfg(not(any(target_arch = "nvptx64", target_arch = "amdgcn", target_arch = "spirv")))
+@cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "macos", target_os = "android")))
 $unsafe $fn: par_gpu_run(ptr name, int64 lo, int64 hi, int64 k, ptr kinds, ptr vals, ptr sizes) -> int64 {
     $if (hi <= lo) { $ret 0; }
     $if (k < 0 || k > 30) { $ret 7; }
