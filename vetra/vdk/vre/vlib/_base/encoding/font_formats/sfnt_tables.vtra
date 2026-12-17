@@ -1,0 +1,449 @@
+$lang: 6;
+# sfnt_tables.vtra : the fixed size tables of TrueType and OpenType fonts and the tables read through them:
+#   head (header)  hhea (horizontal header)  maxp (profile)  OS/2 (metrics and classification)  post (PostScript)
+#   hmtx (horizontal metrics)  name (naming)  and the glyph names of post (formats 1, 2, 2.5 and 3).
+# Field names follow the OpenType specification in snake case. Fixed point numbers (16.16) are kept as the raw signed 32 bit value.
+# A table that is missing, or shorter than its fixed part, gives ok false and zero fields; fields that a table version does not
+# have (OS/2 before version 1, 2 or 5, maxp 0.5) are zero.
+$import: ./sfnt_core;
+
+$struct: SfHead {
+    bool ok;
+    int64 version;
+    int64 font_revision;
+    uint64 checksum_adjustment;
+    uint64 magic;
+    uint64 flags;
+    uint64 units_per_em;
+    int64 created;
+    int64 modified;
+    int64 xmin;
+    int64 ymin;
+    int64 xmax;
+    int64 ymax;
+    uint64 mac_style;
+    uint64 lowest_rec_ppem;
+    int64 direction_hint;
+    int64 index_to_loc_format;
+    int64 glyph_data_format;
+}
+$fn: _sfhead_zero() -> SfHead {
+    $ret SfHead { ok: false, version: 0, font_revision: 0, checksum_adjustment: 0, magic: 0, flags: 0, units_per_em: 0, created: 0, modified: 0, xmin: 0, ymin: 0, xmax: 0, ymax: 0, mac_style: 0, lowest_rec_ppem: 0, direction_hint: 0, index_to_loc_format: 0, glyph_data_format: 0 };
+}
+$fn: sf_load_head(d: &$list[uint8], f: &SfFont) -> SfHead {
+    $var: SfSpan t <- sf_span(f, "head");
+    $var: SfHead r <- _sfhead_zero();
+    $if (!t.found || t.length < 54) { $ret r; }
+    r.ok <- true;
+    r.version <- sf_i32(d, t.offset + 0);
+    r.font_revision <- sf_i32(d, t.offset + 4);
+    r.checksum_adjustment <- sf_u32(d, t.offset + 8);
+    r.magic <- sf_u32(d, t.offset + 12);
+    r.flags <- sf_u16(d, t.offset + 16);
+    r.units_per_em <- sf_u16(d, t.offset + 18);
+    r.created <- sf_i64(d, t.offset + 20);
+    r.modified <- sf_i64(d, t.offset + 28);
+    r.xmin <- sf_i16(d, t.offset + 36);
+    r.ymin <- sf_i16(d, t.offset + 38);
+    r.xmax <- sf_i16(d, t.offset + 40);
+    r.ymax <- sf_i16(d, t.offset + 42);
+    r.mac_style <- sf_u16(d, t.offset + 44);
+    r.lowest_rec_ppem <- sf_u16(d, t.offset + 46);
+    r.direction_hint <- sf_i16(d, t.offset + 48);
+    r.index_to_loc_format <- sf_i16(d, t.offset + 50);
+    r.glyph_data_format <- sf_i16(d, t.offset + 52);
+    $ret r;
+}
+$struct: SfHhea {
+    bool ok;
+    int64 version;
+    int64 ascender;
+    int64 descender;
+    int64 line_gap;
+    uint64 advance_width_max;
+    int64 min_left_bearing;
+    int64 min_right_bearing;
+    int64 x_max_extent;
+    int64 caret_slope_rise;
+    int64 caret_slope_run;
+    int64 caret_offset;
+    int64 metric_data_format;
+    uint64 number_of_hmetrics;
+}
+$fn: _sfhhea_zero() -> SfHhea {
+    $ret SfHhea { ok: false, version: 0, ascender: 0, descender: 0, line_gap: 0, advance_width_max: 0, min_left_bearing: 0, min_right_bearing: 0, x_max_extent: 0, caret_slope_rise: 0, caret_slope_run: 0, caret_offset: 0, metric_data_format: 0, number_of_hmetrics: 0 };
+}
+$fn: sf_load_hhea(d: &$list[uint8], f: &SfFont) -> SfHhea {
+    $var: SfSpan t <- sf_span(f, "hhea");
+    $var: SfHhea r <- _sfhhea_zero();
+    $if (!t.found || t.length < 36) { $ret r; }
+    r.ok <- true;
+    r.version <- sf_i32(d, t.offset + 0);
+    r.ascender <- sf_i16(d, t.offset + 4);
+    r.descender <- sf_i16(d, t.offset + 6);
+    r.line_gap <- sf_i16(d, t.offset + 8);
+    r.advance_width_max <- sf_u16(d, t.offset + 10);
+    r.min_left_bearing <- sf_i16(d, t.offset + 12);
+    r.min_right_bearing <- sf_i16(d, t.offset + 14);
+    r.x_max_extent <- sf_i16(d, t.offset + 16);
+    r.caret_slope_rise <- sf_i16(d, t.offset + 18);
+    r.caret_slope_run <- sf_i16(d, t.offset + 20);
+    r.caret_offset <- sf_i16(d, t.offset + 22);
+    r.metric_data_format <- sf_i16(d, t.offset + 32);
+    r.number_of_hmetrics <- sf_u16(d, t.offset + 34);
+    $ret r;
+}
+$struct: SfMaxp {
+    bool ok;
+    uint64 version;
+    uint64 num_glyphs;
+    uint64 max_points;
+    uint64 max_contours;
+    uint64 max_composite_points;
+    uint64 max_composite_contours;
+    uint64 max_zones;
+    uint64 max_twilight_points;
+    uint64 max_storage;
+    uint64 max_function_defs;
+    uint64 max_instruction_defs;
+    uint64 max_stack_elements;
+    uint64 max_size_of_instructions;
+    uint64 max_component_elements;
+    uint64 max_component_depth;
+}
+$fn: _sfmaxp_zero() -> SfMaxp {
+    $ret SfMaxp { ok: false, version: 0, num_glyphs: 0, max_points: 0, max_contours: 0, max_composite_points: 0, max_composite_contours: 0, max_zones: 0, max_twilight_points: 0, max_storage: 0, max_function_defs: 0, max_instruction_defs: 0, max_stack_elements: 0, max_size_of_instructions: 0, max_component_elements: 0, max_component_depth: 0 };
+}
+$fn: sf_load_maxp(d: &$list[uint8], f: &SfFont) -> SfMaxp {
+    $var: SfSpan t <- sf_span(f, "maxp");
+    $var: SfMaxp r <- _sfmaxp_zero();
+    $if (!t.found || t.length < 6) { $ret r; }
+    r.ok <- true;
+    r.version <- sf_u32(d, t.offset + 0);
+    r.num_glyphs <- sf_u16(d, t.offset + 4);
+    $if (t.length >= 32) {
+        r.max_points <- sf_u16(d, t.offset + 6);
+        r.max_contours <- sf_u16(d, t.offset + 8);
+        r.max_composite_points <- sf_u16(d, t.offset + 10);
+        r.max_composite_contours <- sf_u16(d, t.offset + 12);
+        r.max_zones <- sf_u16(d, t.offset + 14);
+        r.max_twilight_points <- sf_u16(d, t.offset + 16);
+        r.max_storage <- sf_u16(d, t.offset + 18);
+        r.max_function_defs <- sf_u16(d, t.offset + 20);
+        r.max_instruction_defs <- sf_u16(d, t.offset + 22);
+        r.max_stack_elements <- sf_u16(d, t.offset + 24);
+        r.max_size_of_instructions <- sf_u16(d, t.offset + 26);
+        r.max_component_elements <- sf_u16(d, t.offset + 28);
+        r.max_component_depth <- sf_u16(d, t.offset + 30);
+    }
+    $ret r;
+}
+$struct: SfOs2 {
+    bool ok;
+    uint64 version;
+    int64 avg_char_width;
+    uint64 weight_class;
+    uint64 width_class;
+    uint64 fs_type;
+    int64 subscript_x_size;
+    int64 subscript_y_size;
+    int64 subscript_x_offset;
+    int64 subscript_y_offset;
+    int64 superscript_x_size;
+    int64 superscript_y_size;
+    int64 superscript_x_offset;
+    int64 superscript_y_offset;
+    int64 strikeout_size;
+    int64 strikeout_position;
+    int64 family_class;
+    uint64 unicode_range1;
+    uint64 unicode_range2;
+    uint64 unicode_range3;
+    uint64 unicode_range4;
+    uint64 vendor_id;
+    uint64 fs_selection;
+    uint64 first_char;
+    uint64 last_char;
+    int64 typo_ascender;
+    int64 typo_descender;
+    int64 typo_line_gap;
+    uint64 win_ascent;
+    uint64 win_descent;
+    uint64 codepage_range1;
+    uint64 codepage_range2;
+    int64 x_height;
+    int64 cap_height;
+    uint64 default_char;
+    uint64 break_char;
+    uint64 max_context;
+    uint64 lower_optical_size;
+    uint64 upper_optical_size;
+    $list[uint8] panose;
+}
+$fn: _sfos2_zero() -> SfOs2 {
+    $ret SfOs2 { ok: false, version: 0, avg_char_width: 0, weight_class: 0, width_class: 0, fs_type: 0, subscript_x_size: 0, subscript_y_size: 0, subscript_x_offset: 0, subscript_y_offset: 0, superscript_x_size: 0, superscript_y_size: 0, superscript_x_offset: 0, superscript_y_offset: 0, strikeout_size: 0, strikeout_position: 0, family_class: 0, unicode_range1: 0, unicode_range2: 0, unicode_range3: 0, unicode_range4: 0, vendor_id: 0, fs_selection: 0, first_char: 0, last_char: 0, typo_ascender: 0, typo_descender: 0, typo_line_gap: 0, win_ascent: 0, win_descent: 0, codepage_range1: 0, codepage_range2: 0, x_height: 0, cap_height: 0, default_char: 0, break_char: 0, max_context: 0, lower_optical_size: 0, upper_optical_size: 0, panose: [] };
+}
+$fn: sf_load_os2(d: &$list[uint8], f: &SfFont) -> SfOs2 {
+    $var: SfSpan t <- sf_span(f, "OS/2");
+    $var: SfOs2 r <- _sfos2_zero();
+    $if (!t.found || t.length < 68) { $ret r; }
+    r.ok <- true;
+    r.version <- sf_u16(d, t.offset + 0);
+    r.avg_char_width <- sf_i16(d, t.offset + 2);
+    r.weight_class <- sf_u16(d, t.offset + 4);
+    r.width_class <- sf_u16(d, t.offset + 6);
+    r.fs_type <- sf_u16(d, t.offset + 8);
+    r.subscript_x_size <- sf_i16(d, t.offset + 10);
+    r.subscript_y_size <- sf_i16(d, t.offset + 12);
+    r.subscript_x_offset <- sf_i16(d, t.offset + 14);
+    r.subscript_y_offset <- sf_i16(d, t.offset + 16);
+    r.superscript_x_size <- sf_i16(d, t.offset + 18);
+    r.superscript_y_size <- sf_i16(d, t.offset + 20);
+    r.superscript_x_offset <- sf_i16(d, t.offset + 22);
+    r.superscript_y_offset <- sf_i16(d, t.offset + 24);
+    r.strikeout_size <- sf_i16(d, t.offset + 26);
+    r.strikeout_position <- sf_i16(d, t.offset + 28);
+    r.family_class <- sf_i16(d, t.offset + 30);
+    r.unicode_range1 <- sf_u32(d, t.offset + 42);
+    r.unicode_range2 <- sf_u32(d, t.offset + 46);
+    r.unicode_range3 <- sf_u32(d, t.offset + 50);
+    r.unicode_range4 <- sf_u32(d, t.offset + 54);
+    r.vendor_id <- sf_u32(d, t.offset + 58);
+    r.fs_selection <- sf_u16(d, t.offset + 62);
+    r.first_char <- sf_u16(d, t.offset + 64);
+    r.last_char <- sf_u16(d, t.offset + 66);
+    $if (t.length >= 78) {
+        r.typo_ascender <- sf_i16(d, t.offset + 68);
+        r.typo_descender <- sf_i16(d, t.offset + 70);
+        r.typo_line_gap <- sf_i16(d, t.offset + 72);
+        r.win_ascent <- sf_u16(d, t.offset + 74);
+        r.win_descent <- sf_u16(d, t.offset + 76);
+    }
+    $if (r.ok) {
+        $var: uint64 i <- 0;
+        $while (i < 10) { r.panose.push(sf_u8(d, t.offset + 32 + i) as uint8); i <- i + 1; }
+    }
+    $if (t.length >= 86 && r.version >= 1) { r.codepage_range1 <- sf_u32(d, t.offset + 78); r.codepage_range2 <- sf_u32(d, t.offset + 82); }
+    $if (t.length >= 96 && r.version >= 2) {
+        r.x_height <- sf_i16(d, t.offset + 86); r.cap_height <- sf_i16(d, t.offset + 88); r.default_char <- sf_u16(d, t.offset + 90);
+        r.break_char <- sf_u16(d, t.offset + 92); r.max_context <- sf_u16(d, t.offset + 94);
+    }
+    $if (t.length >= 100 && r.version >= 5) { r.lower_optical_size <- sf_u16(d, t.offset + 96); r.upper_optical_size <- sf_u16(d, t.offset + 98); }
+    $ret r;
+}
+$struct: SfPost {
+    bool ok;
+    int64 format;
+    int64 italic_angle;
+    int64 underline_position;
+    int64 underline_thickness;
+    uint64 is_fixed_pitch;
+    uint64 min_mem_type42;
+    uint64 max_mem_type42;
+    uint64 min_mem_type1;
+    uint64 max_mem_type1;
+}
+$fn: _sfpost_zero() -> SfPost {
+    $ret SfPost { ok: false, format: 0, italic_angle: 0, underline_position: 0, underline_thickness: 0, is_fixed_pitch: 0, min_mem_type42: 0, max_mem_type42: 0, min_mem_type1: 0, max_mem_type1: 0 };
+}
+$fn: sf_load_post(d: &$list[uint8], f: &SfFont) -> SfPost {
+    $var: SfSpan t <- sf_span(f, "post");
+    $var: SfPost r <- _sfpost_zero();
+    $if (!t.found || t.length < 32) { $ret r; }
+    r.ok <- true;
+    r.format <- sf_i32(d, t.offset + 0);
+    r.italic_angle <- sf_i32(d, t.offset + 4);
+    r.underline_position <- sf_i16(d, t.offset + 8);
+    r.underline_thickness <- sf_i16(d, t.offset + 10);
+    r.is_fixed_pitch <- sf_u32(d, t.offset + 12);
+    r.min_mem_type42 <- sf_u32(d, t.offset + 16);
+    r.max_mem_type42 <- sf_u32(d, t.offset + 20);
+    r.min_mem_type1 <- sf_u32(d, t.offset + 24);
+    r.max_mem_type1 <- sf_u32(d, t.offset + 28);
+    $ret r;
+}
+
+# ---------------------------------------------------------------- hmtx
+# advance width of a glyph, in font units; glyphs past numberOfHMetrics repeat the last advance
+$fn: sf_advance(d: &$list[uint8], f: &SfFont, hh: &SfHhea, gid: uint64) -> uint64 {
+    $var: SfSpan t <- sf_span(f, "hmtx");
+    $if (!t.found || hh.number_of_hmetrics == 0) { $ret 0; }
+    $var: uint64 k <- gid;
+    $if (k >= hh.number_of_hmetrics) { k <- hh.number_of_hmetrics - 1; }
+    $if (4 * k + 2 > t.length) { $ret 0; }
+    $ret sf_u16(d, t.offset + 4 * k);
+}
+$fn: sf_lsb(d: &$list[uint8], f: &SfFont, hh: &SfHhea, gid: uint64) -> int64 {
+    $var: SfSpan t <- sf_span(f, "hmtx");
+    $if (!t.found || hh.number_of_hmetrics == 0) { $ret 0; }
+    $var: uint64 o <- 0;
+    $if (gid < hh.number_of_hmetrics) { o <- 4 * gid + 2; }
+    $else { o <- 4 * hh.number_of_hmetrics + 2 * (gid - hh.number_of_hmetrics); }
+    $if (o + 2 > t.length) { $ret 0; }
+    $ret sf_i16(d, t.offset + o);
+}
+
+# ---------------------------------------------------------------- post glyph names
+$fn: _sf_mac_text() -> str { $ret ".notdef .null nonmarkingreturn space exclam quotedbl numbersign dollar percent ampersand quotesingle parenleft parenright asterisk plus comma hyphen period slash zero one two three four five six seven eight nine colon semicolon less equal greater question at A B C D E F G H I J K L M N O P Q R S T U V W X Y Z bracketleft backslash bracketright asciicircum underscore grave a b c d e f g h i j k l m n o p q r s t u v w x y z braceleft bar braceright asciitilde Adieresis Aring Ccedilla Eacute Ntilde Odieresis Udieresis aacute agrave acircumflex adieresis atilde aring ccedilla eacute egrave ecircumflex edieresis iacute igrave icircumflex idieresis ntilde oacute ograve ocircumflex odieresis otilde uacute ugrave ucircumflex udieresis dagger degree cent sterling section bullet paragraph germandbls registered copyright trademark acute dieresis notequal AE Oslash infinity plusminus lessequal greaterequal yen mu partialdiff summation product pi integral ordfeminine ordmasculine Omega ae oslash questiondown exclamdown logicalnot radical florin approxequal Delta guillemotleft guillemotright ellipsis nonbreakingspace Agrave Atilde Otilde OE oe endash emdash quotedblleft quotedblright quoteleft quoteright divide lozenge ydieresis Ydieresis fraction currency guilsinglleft guilsinglright fi fl daggerdbl periodcentered quotesinglbase quotedblbase perthousand Acircumflex Ecircumflex Aacute Edieresis Egrave Iacute Icircumflex Idieresis Igrave Oacute Ocircumflex apple Ograve Uacute Ucircumflex Ugrave dotlessi circumflex tilde macron breve dotaccent ring cedilla hungarumlaut ogonek caron Lslash lslash Scaron scaron Zcaron zcaron brokenbar Eth eth Yacute yacute Thorn thorn minus multiply onesuperior twosuperior threesuperior onehalf onequarter threequarters franc Gbreve gbreve Idotaccent Scedilla scedilla Cacute cacute Ccaron ccaron dcroat"; }
+$const: uint64 SF_MAC_GLYPH_COUNT <- 258;
+$fn: sf_mac_glyph_name(i: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (i >= SF_MAC_GLYPH_COUNT) { $ret o; }
+    $var: str g <- _sf_mac_text();
+    $var: uint64 idx <- 0;
+    $var: uint64 p <- 0;
+    $while (p < g.len) {
+        $var: uint64 q <- p;
+        $while (q < g.len && g[q] != ' ') { q <- q + 1; }
+        $if (idx == i) {
+            $while (p < q) { o.push(g[p]); p <- p + 1; }
+            $ret o;
+        }
+        idx <- idx + 1;
+        p <- q + 1;
+    }
+    $ret o;
+}
+# Name of a glyph from the post table; empty when the table has none for it (format 3, or an index outside the names).
+$fn: sf_glyph_name(d: &$list[uint8], f: &SfFont, num_glyphs: uint64, gid: uint64) -> $list[uint8] {
+    $var: $list[uint8] none <- [];
+    $var: SfSpan t <- sf_span(f, "post");
+    $if (!t.found || t.length < 32 || gid >= num_glyphs) { $ret none; }
+    $var: uint64 fmt <- sf_u32(d, t.offset);
+    $if (fmt == 65536) { $ret sf_mac_glyph_name(gid); }
+    $if (fmt == 131072) {
+        $var: uint64 n <- sf_u16(d, t.offset + 32);
+        $if (gid >= n || 34 + 2 * n > t.length) { $ret none; }
+        $var: uint64 ix <- sf_u16(d, t.offset + 34 + 2 * gid);
+        $if (ix < 258) { $ret sf_mac_glyph_name(ix); }
+        # the names are Pascal strings after the index array; index 258 is the first of them
+        $var: uint64 want <- ix - 258;
+        $var: uint64 p <- 34 + 2 * n;
+        $var: uint64 k <- 0;
+        $while (p < t.length) {
+            $var: uint64 len <- sf_u8(d, t.offset + p);
+            $if (p + 1 + len > t.length) { $ret none; }
+            $if (k == want) {
+                $var: uint64 j <- 0;
+                $while (j < len) { none.push(sf_u8(d, t.offset + p + 1 + j) as uint8); j <- j + 1; }
+                $ret none;
+            }
+            k <- k + 1;
+            p <- p + 1 + len;
+        }
+        $ret none;
+    }
+    $if (fmt == 163840) {
+        $var: uint64 n <- sf_u16(d, t.offset + 32);
+        $if (gid >= n || 34 + n > t.length) { $ret none; }
+        $var: int64 ix <- (gid as int64) + sf_i8(d, t.offset + 34 + gid);
+        $if (ix < 0 || ix >= 258) { $ret none; }
+        $ret sf_mac_glyph_name(ix as uint64);
+    }
+    $ret none;
+}
+
+# ---------------------------------------------------------------- name
+$struct: SfNameRec { uint64 platform; uint64 encoding; uint64 language; uint64 name_id; uint64 length; uint64 offset; }
+$fn: sf_name_count(d: &$list[uint8], f: &SfFont) -> uint64 {
+    $var: SfSpan t <- sf_span(f, "name");
+    $if (!t.found || t.length < 6) { $ret 0; }
+    $var: uint64 n <- sf_u16(d, t.offset + 2);
+    $if (6 + 12 * n > t.length) { $ret 0; }
+    $ret n;
+}
+# record i with the absolute offset of its string in the file; length 0 and offset 0 when the string lies outside the table
+$fn: sf_name_record(d: &$list[uint8], f: &SfFont, i: uint64) -> SfNameRec {
+    $var: SfSpan t <- sf_span(f, "name");
+    $var: SfNameRec r <- SfNameRec { platform: 0, encoding: 0, language: 0, name_id: 0, length: 0, offset: 0 };
+    $if (i >= sf_name_count(d, f)) { $ret r; }
+    $var: uint64 o <- t.offset + 6 + 12 * i;
+    r.platform <- sf_u16(d, o);
+    r.encoding <- sf_u16(d, o + 2);
+    r.language <- sf_u16(d, o + 4);
+    r.name_id <- sf_u16(d, o + 6);
+    $var: uint64 len <- sf_u16(d, o + 8);
+    $var: uint64 so <- sf_u16(d, t.offset + 4) + sf_u16(d, o + 10);
+    $if (so + len <= t.length) { r.length <- len; r.offset <- t.offset + so; }
+    $ret r;
+}
+$fn: sf_name_raw(d: &$list[uint8], r: &SfNameRec) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < r.length) { o.push(sf_u8(d, r.offset + i) as uint8); i <- i + 1; }
+    $ret o;
+}
+$fn: _sf_utf8(o: &mut $list[uint8], cp: uint64) -> void {
+    $if (cp < 128) { o.push(cp as uint8); }
+    $elif (cp < 2048) { o.push((192 | (cp >&s 6)) as uint8); o.push((128 | (cp & 63)) as uint8); }
+    $elif (cp < 65536) { o.push((224 | (cp >&s 12)) as uint8); o.push((128 | ((cp >&s 6) & 63)) as uint8); o.push((128 | (cp & 63)) as uint8); }
+    $else { o.push((240 | (cp >&s 18)) as uint8); o.push((128 | ((cp >&s 12) & 63)) as uint8); o.push((128 | ((cp >&s 6) & 63)) as uint8); o.push((128 | (cp & 63)) as uint8); }
+}
+$fn: _sf_mac_high() -> str { $ret "196,197,199,201,209,214,220,225,224,226,228,227,229,231,233,232,234,235,237,236,238,239,241,243,242,244,246,245,250,249,251,252,8224,176,162,163,167,8226,182,223,174,169,8482,180,168,8800,198,216,8734,177,8804,8805,165,181,8706,8721,8719,960,8747,170,186,937,230,248,191,161,172,8730,402,8776,8710,171,187,8230,160,192,195,213,338,339,8211,8212,8220,8221,8216,8217,247,9674,255,376,8260,8364,8249,8250,64257,64258,8225,183,8218,8222,8240,194,202,193,203,200,205,206,207,204,211,212,63743,210,218,219,217,305,710,732,175,728,729,730,184,733,731,711"; }
+$fn: _sf_mac_roman(b: uint64) -> uint64 {
+    $if (b < 128) { $ret b; }
+    $var: str g <- _sf_mac_high();
+    $var: uint64 idx <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 want <- b - 128;
+    $while (p < g.len) {
+        $var: uint64 v <- 0;
+        $while (p < g.len && g[p] != ',') { v <- v * 10 + (g[p] - '0') as uint64; p <- p + 1; }
+        $if (idx == want) { $ret v; }
+        idx <- idx + 1;
+        p <- p + 1;
+    }
+    $ret 63;
+}
+# The string of a name record as UTF-8. Platforms 0 and 3 are UTF-16 big endian (surrogate pairs joined, a lone surrogate becomes
+# U+FFFD), platform 1 with encoding 0 is Mac Roman; any other combination is returned byte for byte.
+$fn: sf_name_utf8(d: &$list[uint8], r: &SfNameRec) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (r.platform == 0 || r.platform == 3) {
+        $var: uint64 i <- 0;
+        $while (i + 2 <= r.length) {
+            $var: uint64 u <- sf_u16(d, r.offset + i);
+            i <- i + 2;
+            $if (u >= 55296 && u < 56320 && i + 2 <= r.length) {
+                $var: uint64 lo <- sf_u16(d, r.offset + i);
+                $if (lo >= 56320 && lo < 57344) {
+                    _sf_utf8(&mut o, 65536 + ((u - 55296) <&s 10) + (lo - 56320));
+                    i <- i + 2;
+                } $else { _sf_utf8(&mut o, 65533); }
+            } $elif (u >= 55296 && u < 57344) { _sf_utf8(&mut o, 65533); }
+            $else { _sf_utf8(&mut o, u); }
+        }
+        $ret o;
+    }
+    $if (r.platform == 1 && r.encoding == 0) {
+        $var: uint64 i <- 0;
+        $while (i < r.length) { _sf_utf8(&mut o, _sf_mac_roman(sf_u8(d, r.offset + i))); i <- i + 1; }
+        $ret o;
+    }
+    $ret sf_name_raw(d, r);
+}
+# The best string of a name id: Windows English (3, 1, 0x409), then any Windows Unicode, then Unicode platform, then Mac Roman English;
+# empty when there is none.
+$fn: sf_name(d: &$list[uint8], f: &SfFont, name_id: uint64) -> $list[uint8] {
+    $var: uint64 n <- sf_name_count(d, f);
+    $var: int64 best <- 0 - 1;
+    $var: uint64 best_score <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: SfNameRec r <- sf_name_record(d, f, i);
+        $if (r.name_id == name_id && r.length > 0) {
+            $var: uint64 score <- 1;
+            $if (r.platform == 3 && r.encoding == 1 && r.language == 1033) { score <- 6; }
+            $elif (r.platform == 3 && (r.encoding == 1 || r.encoding == 10)) { score <- 5; }
+            $elif (r.platform == 0) { score <- 4; }
+            $elif (r.platform == 1 && r.encoding == 0 && r.language == 0) { score <- 3; }
+            $elif (r.platform == 1 && r.encoding == 0) { score <- 2; }
+            $if (score > best_score) { best_score <- score; best <- i as int64; }
+        }
+        i <- i + 1;
+    }
+    $if (best < 0) { $ret []; }
+    $var: SfNameRec b <- sf_name_record(d, f, best as uint64);
+    $ret sf_name_utf8(d, &b);
+}
+$export: $all;

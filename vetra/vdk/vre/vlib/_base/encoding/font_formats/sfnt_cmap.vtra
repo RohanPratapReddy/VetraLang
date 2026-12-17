@@ -1,0 +1,295 @@
+$lang: 6;
+# sfnt_cmap.vtra : the 'cmap' table of TrueType and OpenType fonts: the encoding records, character to glyph lookup in subtable
+# formats 0, 2, 4, 6, 8, 10, 12 and 13, Unicode variation sequences (format 14), the choice of the Unicode subtable, and a validity
+# check of a subtable. All reads stay inside the cmap table; a damaged subtable gives glyph 0 (the missing glyph), never a fault.
+$import: ./sfnt_core;
+
+$struct: SfCmapRec {
+    bool ok;
+    uint64 platform;
+    uint64 encoding;
+    uint64 offset;      # absolute offset of the subtable in the file
+    uint64 end;         # absolute end of the cmap table: every read of the subtable stays below it
+    uint64 format;
+    uint64 length;      # the length the subtable states (0 for format 14 when it does not state a usable one)
+    uint64 language;
+}
+$struct: SfUvs { uint64 kind; uint64 gid; }       # kind 0: not listed, 1: default (the base character's glyph), 2: non default with gid
+
+$fn: sf_cmap_count(d: &$list[uint8], f: &SfFont) -> uint64 {
+    $var: SfSpan t <- sf_span(f, "cmap");
+    $if (!t.found || t.length < 4) { $ret 0; }
+    $var: uint64 n <- sf_u16(d, t.offset + 2);
+    $if (4 + 8 * n > t.length) { $ret 0; }
+    $ret n;
+}
+$fn: sf_cmap_record(d: &$list[uint8], f: &SfFont, i: uint64) -> SfCmapRec {
+    $var: SfCmapRec r <- SfCmapRec { ok: false, platform: 0, encoding: 0, offset: 0, end: 0, format: 0, length: 0, language: 0 };
+    $var: SfSpan t <- sf_span(f, "cmap");
+    $if (i >= sf_cmap_count(d, f)) { $ret r; }
+    $var: uint64 o <- t.offset + 4 + 8 * i;
+    r.platform <- sf_u16(d, o);
+    r.encoding <- sf_u16(d, o + 2);
+    $var: uint64 so <- sf_u32(d, o + 4);
+    $if (so + 6 > t.length) { $ret r; }
+    r.offset <- t.offset + so;
+    r.end <- t.offset + t.length;
+    r.format <- sf_u16(d, r.offset);
+    $if (r.format == 0 || r.format == 2 || r.format == 4 || r.format == 6) {
+        r.length <- sf_u16(d, r.offset + 2);
+        r.language <- sf_u16(d, r.offset + 4);
+    } $elif (r.format == 8 || r.format == 10 || r.format == 12 || r.format == 13) {
+        $if (r.offset + 12 > r.end) { $ret r; }
+        r.length <- sf_u32(d, r.offset + 4);
+        r.language <- sf_u32(d, r.offset + 8);
+    } $elif (r.format == 14) {
+        $if (r.offset + 10 > r.end) { $ret r; }
+        r.length <- sf_u32(d, r.offset + 2);
+    } $else { $ret r; }
+    r.ok <- true;
+    $ret r;
+}
+$fn: _cm_in(r: &SfCmapRec, from: uint64, n: uint64) -> bool { $ret from + n <= r.end; }
+
+# glyph of a character in one subtable; 0 when the character is not mapped
+$fn: _cm0(d: &$list[uint8], r: &SfCmapRec, cp: uint64) -> uint64 {
+    $if (cp >= 256 || !_cm_in(r, r.offset + 6 + cp, 1)) { $ret 0; }
+    $ret sf_u8(d, r.offset + 6 + cp);
+}
+$fn: _cm2(d: &$list[uint8], r: &SfCmapRec, cp: uint64) -> uint64 {
+    $if (cp > 65535 || !_cm_in(r, r.offset, 6 + 512)) { $ret 0; }
+    $var: uint64 hi <- cp >&s 8;
+    $var: uint64 lo <- cp & 255;
+    $var: uint64 key <- 0;
+    $if (cp < 256) {
+        # a single byte character must belong to sub header 0
+        key <- sf_u16(d, r.offset + 6 + 2 * lo) // 8;
+        $if (key != 0) { $ret 0; }
+    } $else {
+        key <- sf_u16(d, r.offset + 6 + 2 * hi) // 8;
+        $if (key == 0) { $ret 0; }
+    }
+    $var: uint64 sh <- r.offset + 6 + 512 + 8 * key;
+    $if (!_cm_in(r, sh, 8)) { $ret 0; }
+    $var: uint64 first <- sf_u16(d, sh);
+    $var: uint64 count <- sf_u16(d, sh + 2);
+    $var: int64 delta <- sf_i16(d, sh + 4);
+    $var: uint64 ro <- sf_u16(d, sh + 6);
+    $if (lo < first || lo >= first + count) { $ret 0; }
+    $var: uint64 p <- sh + 6 + ro + 2 * (lo - first);
+    $if (!_cm_in(r, p, 2)) { $ret 0; }
+    $var: uint64 g <- sf_u16(d, p);
+    $if (g == 0) { $ret 0; }
+    $ret ((g as int64 + delta + 65536) & 65535) as uint64;
+}
+$fn: _cm4(d: &$list[uint8], r: &SfCmapRec, cp: uint64) -> uint64 {
+    $if (cp > 65535 || !_cm_in(r, r.offset, 16)) { $ret 0; }
+    $var: uint64 segx2 <- sf_u16(d, r.offset + 6);
+    $var: uint64 segs <- segx2 // 2;
+    $if (segs == 0 || !_cm_in(r, r.offset + 16, 4 * segx2)) { $ret 0; }
+    $var: uint64 ends <- r.offset + 14;
+    $var: uint64 starts <- r.offset + 16 + segx2;
+    $var: uint64 deltas <- starts + segx2;
+    $var: uint64 ranges <- deltas + segx2;
+    # the first segment whose end code is not below cp
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- segs;
+    $while (lo < hi) {
+        $var: uint64 mid <- (lo + hi) // 2;
+        $if (sf_u16(d, ends + 2 * mid) < cp) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $if (lo >= segs) { $ret 0; }
+    $var: uint64 start <- sf_u16(d, starts + 2 * lo);
+    $if (cp < start) { $ret 0; }
+    $var: uint64 ro <- sf_u16(d, ranges + 2 * lo);
+    $var: int64 delta <- sf_i16(d, deltas + 2 * lo);
+    $if (ro == 0) { $ret (((cp as int64) + delta + 65536) & 65535) as uint64; }
+    $if (ro == 65535) { $ret 0; }
+    $var: uint64 p <- ranges + 2 * lo + ro + 2 * (cp - start);
+    $if (!_cm_in(r, p, 2)) { $ret 0; }
+    $var: uint64 g <- sf_u16(d, p);
+    $if (g == 0) { $ret 0; }
+    $ret (((g as int64) + delta + 65536) & 65535) as uint64;
+}
+$fn: _cm6(d: &$list[uint8], r: &SfCmapRec, cp: uint64) -> uint64 {
+    $var: uint64 first <- sf_u16(d, r.offset + 6);
+    $var: uint64 count <- sf_u16(d, r.offset + 8);
+    $if (cp < first || cp >= first + count || !_cm_in(r, r.offset + 10 + 2 * (cp - first), 2)) { $ret 0; }
+    $ret sf_u16(d, r.offset + 10 + 2 * (cp - first));
+}
+$fn: _cm10(d: &$list[uint8], r: &SfCmapRec, cp: uint64) -> uint64 {
+    $var: uint64 first <- sf_u32(d, r.offset + 12);
+    $var: uint64 count <- sf_u32(d, r.offset + 16);
+    $if (cp < first || cp - first >= count || !_cm_in(r, r.offset + 20 + 2 * (cp - first), 2)) { $ret 0; }
+    $ret sf_u16(d, r.offset + 20 + 2 * (cp - first));
+}
+# groups of (start, end, glyph) from groups_at, n of them, sorted by start; constant: format 13 (every character of a group has the glyph)
+$fn: _cm_groups(d: &$list[uint8], r: &SfCmapRec, groups_at: uint64, n: uint64, cp: uint64, constant: bool) -> uint64 {
+    $if (n == 0 || !_cm_in(r, groups_at, 12 * n)) { $ret 0; }
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- n;
+    $while (lo < hi) {
+        $var: uint64 mid <- (lo + hi) // 2;
+        $if (sf_u32(d, groups_at + 12 * mid + 4) < cp) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $if (lo >= n) { $ret 0; }
+    $var: uint64 g <- groups_at + 12 * lo;
+    $var: uint64 start <- sf_u32(d, g);
+    $if (cp < start) { $ret 0; }
+    $var: uint64 gid <- sf_u32(d, g + 8);
+    $if (!constant) { gid <- gid + (cp - start); }
+    $if (gid > 65535) { $ret 0; }
+    $ret gid;
+}
+$fn: sf_cmap_lookup(d: &$list[uint8], r: &SfCmapRec, cp: uint64) -> uint64 {
+    $if (!r.ok) { $ret 0; }
+    $if (r.format == 0) { $ret _cm0(d, r, cp); }
+    $if (r.format == 2) { $ret _cm2(d, r, cp); }
+    $if (r.format == 4) { $ret _cm4(d, r, cp); }
+    $if (r.format == 6) { $ret _cm6(d, r, cp); }
+    $if (r.format == 10) { $ret _cm10(d, r, cp); }
+    $if (r.format == 12) { $ret _cm_groups(d, r, r.offset + 16, sf_u32(d, r.offset + 12), cp, false); }
+    $if (r.format == 13) { $ret _cm_groups(d, r, r.offset + 16, sf_u32(d, r.offset + 12), cp, true); }
+    $if (r.format == 8) { $ret _cm_groups(d, r, r.offset + 12 + 8192 + 4, sf_u32(d, r.offset + 12 + 8192), cp, false); }
+    $ret 0;
+}
+# Does the subtable keep to the rules FreeType checks when it loads one: it fits in the table, ranges are sorted and do not overlap?
+$fn: sf_cmap_valid(d: &$list[uint8], r: &SfCmapRec) -> bool {
+    $if (!r.ok) { $ret false; }
+    $if (r.format == 0) { $ret _cm_in(r, r.offset, 262); }
+    $if (r.format == 2) { $ret _cm_in(r, r.offset, 6 + 512 + 8); }
+    $if (r.format == 4) {
+        $var: uint64 segx2 <- sf_u16(d, r.offset + 6);
+        $if (segx2 == 0 || segx2 % 2 != 0 || !_cm_in(r, r.offset, 16 + 4 * segx2)) { $ret false; }
+        $var: uint64 segs <- segx2 // 2;
+        $var: uint64 prev_end <- 0;
+        $var: uint64 i <- 0;
+        $while (i < segs) {
+            $var: uint64 e <- sf_u16(d, r.offset + 14 + 2 * i);
+            $var: uint64 s <- sf_u16(d, r.offset + 16 + segx2 + 2 * i);
+            $if (s > e || (i > 0 && s <= prev_end)) { $ret false; }
+            prev_end <- e;
+            i <- i + 1;
+        }
+        $ret true;
+    }
+    $if (r.format == 6) { $ret _cm_in(r, r.offset, 10 + 2 * sf_u16(d, r.offset + 8)); }
+    $if (r.format == 10) { $ret _cm_in(r, r.offset, 20 + 2 * sf_u32(d, r.offset + 16)); }
+    $if (r.format == 12 || r.format == 13 || r.format == 8) {
+        $var: uint64 at <- r.offset + 16;
+        $if (r.format == 8) { at <- r.offset + 12 + 8192 + 4; }
+        $var: uint64 n <- sf_u32(d, at - 4);
+        $if (!_cm_in(r, at, 12 * n)) { $ret false; }
+        $var: uint64 prev_end <- 0;
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $var: uint64 s <- sf_u32(d, at + 12 * i);
+            $var: uint64 e <- sf_u32(d, at + 12 * i + 4);
+            $if (s > e || (i > 0 && s <= prev_end) || e > 1114111) { $ret false; }
+            prev_end <- e;
+            i <- i + 1;
+        }
+        $ret true;
+    }
+    $if (r.format == 14) { $ret _cm_in(r, r.offset, 10 + 11 * sf_u32(d, r.offset + 6)); }
+    $ret false;
+}
+# Unicode variation sequence lookup in a format 14 subtable
+$fn: sf_uvs_lookup(d: &$list[uint8], r: &SfCmapRec, cp: uint64, vs: uint64) -> SfUvs {
+    $var: SfUvs none <- SfUvs { kind: 0, gid: 0 };
+    $if (!r.ok || r.format != 14) { $ret none; }
+    $var: uint64 n <- sf_u32(d, r.offset + 6);
+    $if (!_cm_in(r, r.offset + 10, 11 * n)) { $ret none; }
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- n;
+    $while (lo < hi) {
+        $var: uint64 mid <- (lo + hi) // 2;
+        $var: uint64 v <- (sf_u8(d, r.offset + 10 + 11 * mid) <&s 16) | sf_u16(d, r.offset + 11 + 11 * mid);
+        $if (v < vs) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $if (lo >= n) { $ret none; }
+    $var: uint64 rec <- r.offset + 10 + 11 * lo;
+    $if (((sf_u8(d, rec) <&s 16) | sf_u16(d, rec + 1)) != vs) { $ret none; }
+    $var: uint64 def <- sf_u32(d, rec + 3);
+    $var: uint64 non <- sf_u32(d, rec + 7);
+    $if (non != 0) {
+        $var: uint64 t <- r.offset + non;
+        $if (_cm_in(r, t, 4)) {
+            $var: uint64 m <- sf_u32(d, t);
+            $if (_cm_in(r, t + 4, 5 * m)) {
+                $var: uint64 a <- 0;
+                $var: uint64 b <- m;
+                $while (a < b) {
+                    $var: uint64 mid <- (a + b) // 2;
+                    $var: uint64 u <- (sf_u8(d, t + 4 + 5 * mid) <&s 16) | sf_u16(d, t + 5 + 5 * mid);
+                    $if (u < cp) { a <- mid + 1; } $else { b <- mid; }
+                }
+                $if (a < m) {
+                    $var: uint64 u2 <- (sf_u8(d, t + 4 + 5 * a) <&s 16) | sf_u16(d, t + 5 + 5 * a);
+                    $if (u2 == cp) { $ret SfUvs { kind: 2, gid: sf_u16(d, t + 7 + 5 * a) }; }
+                }
+            }
+        }
+    }
+    $if (def != 0) {
+        $var: uint64 t <- r.offset + def;
+        $if (_cm_in(r, t, 4)) {
+            $var: uint64 m <- sf_u32(d, t);
+            $if (_cm_in(r, t + 4, 4 * m)) {
+                $var: uint64 a <- 0;
+                $var: uint64 b <- m;
+                $while (a < b) {
+                    $var: uint64 mid <- (a + b) // 2;
+                    $var: uint64 u <- (sf_u8(d, t + 4 + 4 * mid) <&s 16) | sf_u16(d, t + 5 + 4 * mid);
+                    $var: uint64 last <- u + sf_u8(d, t + 7 + 4 * mid);
+                    $if (last < cp) { a <- mid + 1; } $else { b <- mid; }
+                }
+                $if (a < m) {
+                    $var: uint64 u2 <- (sf_u8(d, t + 4 + 4 * a) <&s 16) | sf_u16(d, t + 5 + 4 * a);
+                    $if (cp >= u2 && cp <= u2 + sf_u8(d, t + 7 + 4 * a)) { $ret SfUvs { kind: 1, gid: 0 }; }
+                }
+            }
+        }
+    }
+    $ret none;
+}
+# does the record map Unicode, as FreeType decides it (format 14 and the symbol and Mac encodings do not)
+$fn: _cm_is_unicode(r: &SfCmapRec) -> bool {
+    $if (r.platform == 3 && (r.encoding == 1 || r.encoding == 10)) { $ret true; }
+    $if (r.platform == 0 && r.encoding <= 4) { $ret true; }
+    $if (r.platform == 0 && r.encoding == 6) { $ret true; }
+    $ret false;
+}
+$fn: _cm_is_ucs4(r: &SfCmapRec) -> bool {
+    $ret (r.platform == 3 && r.encoding == 10) || (r.platform == 0 && (r.encoding == 4 || r.encoding == 6));
+}
+# The record to use for Unicode text: the last UCS-4 record (Windows 3,10 or Unicode 0,4 / 0,6), else the last other Unicode record.
+# (0 - 1) when the font has none.
+$fn: sf_cmap_unicode(d: &$list[uint8], f: &SfFont) -> int64 {
+    $var: uint64 n <- sf_cmap_count(d, f);
+    $var: uint64 i <- n;
+    $while (i > 0) {
+        i <- i - 1;
+        $var: SfCmapRec r <- sf_cmap_record(d, f, i);
+        $if (r.ok && _cm_is_ucs4(&r) && r.format != 14) { $ret i as int64; }
+    }
+    i <- n;
+    $while (i > 0) {
+        i <- i - 1;
+        $var: SfCmapRec r <- sf_cmap_record(d, f, i);
+        $if (r.ok && _cm_is_unicode(&r) && r.format != 14) { $ret i as int64; }
+    }
+    $ret 0 - 1;
+}
+# the format 14 record, or (0 - 1)
+$fn: sf_cmap_variation(d: &$list[uint8], f: &SfFont) -> int64 {
+    $var: uint64 n <- sf_cmap_count(d, f);
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: SfCmapRec r <- sf_cmap_record(d, f, i);
+        $if (r.ok && r.format == 14) { $ret i as int64; }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+$export: $all;

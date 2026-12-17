@@ -1,0 +1,167 @@
+$lang: 6;
+# sfnt_core.vtra : the container of TrueType and OpenType fonts (the sfnt wrapper of the OpenType specification): big endian
+# readers that never read past the end of the data (a read outside gives 0), the table directory of a font file or of one font
+# in a TrueType Collection ('ttcf'), table lookup by tag, and the table and file checksums.
+# Every table record is checked against the size of the file when the font is opened; a font whose directory does not fit is
+# not opened (ok false).
+
+$const: uint64 SF_VERSION_TRUETYPE <- 65536;        # 0x00010000
+$const: uint64 SF_VERSION_TRUE <- 1953658213;       # 'true'
+$const: uint64 SF_VERSION_OTTO <- 1330926671;       # 'OTTO': OpenType with CFF outlines
+$const: uint64 SF_VERSION_TYP1 <- 1954115633;       # 'typ1'
+$const: uint64 SF_TTC_TAG <- 1953784678;            # 'ttcf'
+$const: uint64 SF_MAX_TABLES <- 4096;
+
+$struct: SfTable { uint64 tag; uint64 checksum; uint64 offset; uint64 length; }
+$struct: SfFont {
+    bool ok;
+    uint64 sfnt_version;
+    uint64 dir_offset;          # where the table directory starts: 0 for a plain font, the offset of the font inside a collection
+    uint64 num_faces;           # 1 for a plain font, the number of fonts of a collection
+    uint64 face_index;
+    $list[SfTable] tables;
+}
+
+$fn: sf_u8(d: &$list[uint8], o: uint64) -> uint64 {
+    $if (o >= d.len()) { $ret 0; }
+    $ret d[o] as uint64;
+}
+$fn: sf_u16(d: &$list[uint8], o: uint64) -> uint64 {
+    $if (o + 2 > d.len()) { $ret 0; }
+    $ret ((d[o] as uint64) <&s 8) | (d[o + 1] as uint64);
+}
+$fn: sf_u32(d: &$list[uint8], o: uint64) -> uint64 {
+    $if (o + 4 > d.len()) { $ret 0; }
+    $ret ((d[o] as uint64) <&s 24) | ((d[o + 1] as uint64) <&s 16) | ((d[o + 2] as uint64) <&s 8) | (d[o + 3] as uint64);
+}
+$fn: sf_i8(d: &$list[uint8], o: uint64) -> int64 {
+    $var: uint64 v <- sf_u8(d, o);
+    $if (v >= 128) { $ret (v as int64) - 256; }
+    $ret v as int64;
+}
+$fn: sf_i16(d: &$list[uint8], o: uint64) -> int64 {
+    $var: uint64 v <- sf_u16(d, o);
+    $if (v >= 32768) { $ret (v as int64) - 65536; }
+    $ret v as int64;
+}
+$fn: sf_i32(d: &$list[uint8], o: uint64) -> int64 {
+    $var: uint64 v <- sf_u32(d, o);
+    $if (v >= 2147483648) { $ret (v as int64) - 4294967296; }
+    $ret v as int64;
+}
+# a signed 64 bit value (LONGDATETIME)
+$fn: sf_i64(d: &$list[uint8], o: uint64) -> int64 {
+    $var: int64 hi <- sf_i32(d, o);
+    $ret hi * 4294967296 + (sf_u32(d, o + 4) as int64);
+}
+# the four characters of a tag as one number, first character in the high byte
+$fn: sf_tag(s: str) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 4) {
+        $var: uint64 c <- 32;
+        $if (i < s.len) { c <- s[i] as uint64; }
+        v <- (v <&s 8) | c;
+        i <- i + 1;
+    }
+    $ret v;
+}
+$fn: sf_tag_text(t: uint64) -> $list[uint8] {
+    $ret [((t >&s 24) & 255) as uint8, ((t >&s 16) & 255) as uint8, ((t >&s 8) & 255) as uint8, (t & 255) as uint8];
+}
+
+$fn: _sf_failed() -> SfFont {
+    $ret SfFont { ok: false, sfnt_version: 0, dir_offset: 0, num_faces: 0, face_index: 0, tables: $list[SfTable]::new() };
+}
+# Opens the font number index of a file: a single font (index 0) or one font of a TrueType Collection.
+$fn: sf_open(d: &$list[uint8], index: uint64) -> SfFont {
+    $var: uint64 size <- d.len();
+    $if (size < 12) { $ret _sf_failed(); }
+    $var: uint64 dir <- 0;
+    $var: uint64 faces <- 1;
+    $if (sf_u32(d, 0) == SF_TTC_TAG) {
+        $var: uint64 ver <- sf_u32(d, 4);
+        $if (ver != 65536 && ver != 131072) { $ret _sf_failed(); }
+        faces <- sf_u32(d, 8);
+        $if (faces == 0 || faces > 65536 || index >= faces || 12 + 4 * faces > size) { $ret _sf_failed(); }
+        dir <- sf_u32(d, 12 + 4 * index);
+        $if (dir + 12 > size) { $ret _sf_failed(); }
+    } $elif (index != 0) { $ret _sf_failed(); }
+    $var: uint64 version <- sf_u32(d, dir);
+    $if (version != SF_VERSION_TRUETYPE && version != SF_VERSION_TRUE && version != SF_VERSION_OTTO && version != SF_VERSION_TYP1) { $ret _sf_failed(); }
+    $var: uint64 n <- sf_u16(d, dir + 4);
+    $if (n == 0 || n > SF_MAX_TABLES || dir + 12 + 16 * n > size) { $ret _sf_failed(); }
+    $var: $list[SfTable] tabs <- $list[SfTable]::new();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 r <- dir + 12 + 16 * i;
+        $var: uint64 off <- sf_u32(d, r + 8);
+        $var: uint64 len <- sf_u32(d, r + 12);
+        $if (off > size || len > size - off) { $ret _sf_failed(); }
+        tabs.push(SfTable { tag: sf_u32(d, r), checksum: sf_u32(d, r + 4), offset: off, length: len });
+        i <- i + 1;
+    }
+    $ret SfFont { ok: true, sfnt_version: version, dir_offset: dir, num_faces: faces, face_index: index, tables: tabs };
+}
+# the index of the table with this tag, or (0 - 1)
+$fn: sf_find(f: &SfFont, tag: uint64) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < f.tables.len()) {
+        $if (f.tables[i].tag == tag) { $ret i as int64; }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+$fn: sf_has(f: &SfFont, name: str) -> bool { $ret sf_find(f, sf_tag(name)) >= 0; }
+# offset and length of a table, found by its four character name; length 0 and offset 0 when it is absent
+$struct: SfSpan { bool found; uint64 offset; uint64 length; }
+$fn: sf_span(f: &SfFont, name: str) -> SfSpan {
+    $var: int64 i <- sf_find(f, sf_tag(name));
+    $if (i < 0) { $ret SfSpan { found: false, offset: 0, length: 0 }; }
+    $ret SfSpan { found: true, offset: f.tables[i as uint64].offset, length: f.tables[i as uint64].length };
+}
+# the sum of the 32 bit words of a range (the last word padded with zeros), modulo 2^32
+$fn: sf_checksum(d: &$list[uint8], offset: uint64, length: uint64) -> uint64 {
+    $var: uint64 sum <- 0;
+    $var: uint64 i <- 0;
+    $while (i < length) {
+        $var: uint64 w <- 0;
+        $var: uint64 k <- 0;
+        $while (k < 4) {
+            $var: uint64 b <- 0;
+            $if (i + k < length) { b <- sf_u8(d, offset + i + k); }
+            w <- (w <&s 8) | b;
+            k <- k + 1;
+        }
+        sum <- (sum + w) & 4294967295;
+        i <- i + 4;
+    }
+    $ret sum;
+}
+# the checksum of a table as the directory records it: for 'head' the checkSumAdjustment field counts as zero
+$fn: sf_table_checksum(d: &$list[uint8], t: &SfTable) -> uint64 {
+    $var: uint64 s <- sf_checksum(d, t.offset, t.length);
+    $if (t.tag == sf_tag("head") && t.length >= 12) {
+        $var: uint64 adj <- sf_u32(d, t.offset + 8);
+        s <- (s + 4294967296 - adj) & 4294967295;
+    }
+    $ret s;
+}
+# the number of tables whose recorded checksum differs from the data
+$fn: sf_bad_checksums(d: &$list[uint8], f: &SfFont) -> uint64 {
+    $var: uint64 bad <- 0;
+    $var: uint64 i <- 0;
+    $while (i < f.tables.len()) {
+        $if (sf_table_checksum(d, &f.tables[i]) != f.tables[i].checksum) { bad <- bad + 1; }
+        i <- i + 1;
+    }
+    $ret bad;
+}
+# true when the words of the whole file add up to 0xB1B0AFBA, which is what checkSumAdjustment of 'head' arranges (a plain font file only)
+$fn: sf_file_checksum_ok(d: &$list[uint8], f: &SfFont) -> bool {
+    $var: SfSpan h <- sf_span(f, "head");
+    $if (!h.found || h.length < 12 || f.dir_offset != 0) { $ret false; }
+    $var: uint64 total <- sf_checksum(d, 0, d.len());
+    $ret total == 2981146554;
+}
+$export: $all;
