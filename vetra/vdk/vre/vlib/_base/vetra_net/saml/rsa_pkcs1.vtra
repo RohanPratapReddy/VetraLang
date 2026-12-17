@@ -1,0 +1,226 @@
+$lang: 6;
+# rsa_pkcs1.vtra : RSA signatures of the kind RSASSA-PKCS1-v1_5 (RFC 8017 section 8.2), the form XML signatures and SAML use.
+#   hashes      SHA-1, SHA-256, SHA-384, SHA-512 (rsa_hash)
+#   verify      rebuilds the encoded message from the digest and compares it with the signature raised to the public exponent,
+#               so a padding that merely contains the right digest is refused
+#   sign        with the private exponent, or with the CRT values when the key has them; the result is checked with the public key
+#               before it is returned
+#   PSS, OAEP, key generation, constant time arithmetic: not covered. Signing is not constant time.
+$import: ./asn1_x509;
+$import: ../../math/integer/big_int;
+$import: ../../crypto/hash/digest/sha256;
+$import: ../../crypto/hash/digest/sha512;
+$import: ../../crypto/ciphers_signatures_rng;
+
+$const: uint64 RSA_SHA1 <- 1;
+$const: uint64 RSA_SHA256 <- 256;
+$const: uint64 RSA_SHA384 <- 384;
+$const: uint64 RSA_SHA512 <- 512;
+
+$fn: rsa_hash(alg: uint64, data: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (alg == RSA_SHA1) { $ret _crycip_sha1_oneshot(data); }
+    $if (alg == RSA_SHA256) {
+        $var: Arr[uint8:32] h;
+        hash_sha256_digest(data[0:data.len() as uint64], h[0:32]);
+        $var: uint64 i <- 0;
+        $while (i < 32) { o.push(h[i]); i <- i + 1; }
+        $ret o;
+    }
+    $if (alg == RSA_SHA384) {
+        $var: Arr[uint8:48] h;
+        hash_sha384_digest(data[0:data.len() as uint64], h[0:48]);
+        $var: uint64 i <- 0;
+        $while (i < 48) { o.push(h[i]); i <- i + 1; }
+        $ret o;
+    }
+    $if (alg == RSA_SHA512) {
+        $var: Arr[uint8:64] h;
+        hash_sha512_digest(data[0:data.len() as uint64], h[0:64]);
+        $var: uint64 i <- 0;
+        $while (i < 64) { o.push(h[i]); i <- i + 1; }
+        $ret o;
+    }
+    $ret o;
+}
+$fn: rsa_hash_size(alg: uint64) -> uint64 {
+    $if (alg == RSA_SHA1) { $ret 20; }
+    $if (alg == RSA_SHA256) { $ret 32; }
+    $if (alg == RSA_SHA384) { $ret 48; }
+    $if (alg == RSA_SHA512) { $ret 64; }
+    $ret 0;
+}
+# the DER prefix of DigestInfo (the hash algorithm identifier and the octet string header)
+$fn: _rsa_prefix(alg: uint64) -> $list[uint8] {
+    $if (alg == RSA_SHA1) { $ret [48, 33, 48, 9, 6, 5, 43, 14, 3, 2, 26, 5, 0, 4, 20]; }
+    $if (alg == RSA_SHA256) { $ret [48, 49, 48, 13, 6, 9, 96, 134, 72, 1, 101, 3, 4, 2, 1, 5, 0, 4, 32]; }
+    $if (alg == RSA_SHA384) { $ret [48, 65, 48, 13, 6, 9, 96, 134, 72, 1, 101, 3, 4, 2, 2, 5, 0, 4, 48]; }
+    $if (alg == RSA_SHA512) { $ret [48, 81, 48, 13, 6, 9, 96, 134, 72, 1, 101, 3, 4, 2, 3, 5, 0, 4, 64]; }
+    $ret [];
+}
+# EMSA-PKCS1-v1_5: 00 01 FF..FF 00 DigestInfo, k bytes long
+$fn: rsa_emsa_pkcs1(alg: uint64, digest: &$list[uint8], k: uint64) -> $list[uint8] {
+    $var: $list[uint8] pre <- _rsa_prefix(alg);
+    $var: $list[uint8] em <- [];
+    $if (pre.len() == 0 || k < pre.len() + digest.len() + 11) { $ret em; }
+    em.push(0); em.push(1);
+    $var: uint64 ps <- k - pre.len() - digest.len() - 3;
+    $var: uint64 i <- 0;
+    $while (i < ps) { em.push(255); i <- i + 1; }
+    em.push(0);
+    i <- 0;
+    $while (i < pre.len()) { em.push(pre[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < digest.len()) { em.push(digest[i]); i <- i + 1; }
+    $ret em;
+}
+$fn: _rsa_pad_left(b: &$list[uint8], k: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- b.len();
+    $while (i < k) { o.push(0); i <- i + 1; }
+    i <- 0;
+    $while (i < b.len()) { o.push(b[i]); i <- i + 1; }
+    $ret o;
+}
+# x^e mod n on big endian byte strings; an empty result means failure
+$fn: _rsa_modexp(x: &$list[uint8], e: &$list[uint8], n: &$list[uint8]) -> $list[uint8] {
+    $match: big_from_bytes(x) {
+        Result[BigInt, BigFault]::Err(f1) => { $ret []; },
+        Result[BigInt, BigFault]::Ok(bx) => {
+            $match: big_from_bytes(e) {
+                Result[BigInt, BigFault]::Err(f2) => { $ret []; },
+                Result[BigInt, BigFault]::Ok(be) => {
+                    $match: big_from_bytes(n) {
+                        Result[BigInt, BigFault]::Err(f3) => { $ret []; },
+                        Result[BigInt, BigFault]::Ok(bn) => {
+                            $match: big_power_mod(&bx, &be, &bn) {
+                                Result[BigInt, BigFault]::Err(f4) => { $ret []; },
+                                Result[BigInt, BigFault]::Ok(r) => { $ret big_to_bytes(&r); },
+                            }
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+# does the signature match the message under the public key?
+$fn: rsa_verify_pkcs1(key: &RsaKey, alg: uint64, msg: &$list[uint8], sig: &$list[uint8]) -> bool {
+    $if (!key.ok || key.n.len() == 0) { $ret false; }
+    $var: uint64 k <- key.n.len();
+    $if (sig.len() != k || rsa_hash_size(alg) == 0) { $ret false; }
+    # the signature as a number must be below the modulus
+    $var: uint64 i <- 0;
+    $var: bool below <- false;
+    $while (i < k) {
+        $if (sig[i] < key.n[i]) { below <- true; $break; }
+        $if (sig[i] > key.n[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $if (!below) { $ret false; }
+    $var: $list[uint8] m <- _rsa_modexp(sig, &key.e, &key.n);
+    $if (m.len() == 0) { $ret false; }
+    $var: $list[uint8] got <- _rsa_pad_left(&m, k);
+    $var: $list[uint8] dg <- rsa_hash(alg, msg);
+    $var: $list[uint8] want <- rsa_emsa_pkcs1(alg, &dg, k);
+    $if (want.len() != k) { $ret false; }
+    $var: uint64 diff <- 0;
+    i <- 0;
+    $while (i < k) { diff <- diff | ((got[i] ^ want[i]) as uint64); i <- i + 1; }
+    $ret diff == 0;
+}
+# the same with an already computed digest
+$fn: rsa_verify_pkcs1_digest(key: &RsaKey, alg: uint64, digest: &$list[uint8], sig: &$list[uint8]) -> bool {
+    $if (!key.ok || key.n.len() == 0 || sig.len() != key.n.len() || digest.len() != rsa_hash_size(alg)) { $ret false; }
+    $var: uint64 k <- key.n.len();
+    $var: uint64 i <- 0;
+    $var: bool below <- false;
+    $while (i < k) {
+        $if (sig[i] < key.n[i]) { below <- true; $break; }
+        $if (sig[i] > key.n[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $if (!below) { $ret false; }
+    $var: $list[uint8] m <- _rsa_modexp(sig, &key.e, &key.n);
+    $if (m.len() == 0) { $ret false; }
+    $var: $list[uint8] got <- _rsa_pad_left(&m, k);
+    $var: $list[uint8] want <- rsa_emsa_pkcs1(alg, digest, k);
+    $if (want.len() != k) { $ret false; }
+    $var: uint64 diff <- 0;
+    i <- 0;
+    $while (i < k) { diff <- diff | ((got[i] ^ want[i]) as uint64); i <- i + 1; }
+    $ret diff == 0;
+}
+# the private operation, with the CRT values when present
+$fn: _rsa_private_op(key: &RsaKey, x: &$list[uint8]) -> $list[uint8] {
+    $if (key.p.len() > 0 && key.q.len() > 0 && key.dp.len() > 0 && key.dq.len() > 0 && key.qinv.len() > 0) {
+        $var: $list[uint8] m1 <- _rsa_modexp(x, &key.dp, &key.p);
+        $var: $list[uint8] m2 <- _rsa_modexp(x, &key.dq, &key.q);
+        $match: big_from_bytes(&m1) {
+            Result[BigInt, BigFault]::Err(f1) => { $ret []; },
+            Result[BigInt, BigFault]::Ok(a) => {
+                $match: big_from_bytes(&m2) {
+                    Result[BigInt, BigFault]::Err(f2) => { $ret []; },
+                    Result[BigInt, BigFault]::Ok(b) => {
+                        $match: big_from_bytes(&key.p) {
+                            Result[BigInt, BigFault]::Err(f3) => { $ret []; },
+                            Result[BigInt, BigFault]::Ok(p) => {
+                                $match: big_from_bytes(&key.q) {
+                                    Result[BigInt, BigFault]::Err(f4) => { $ret []; },
+                                    Result[BigInt, BigFault]::Ok(q) => {
+                                        $match: big_from_bytes(&key.qinv) {
+                                            Result[BigInt, BigFault]::Err(f5) => { $ret []; },
+                                            Result[BigInt, BigFault]::Ok(qi) => {
+                                                # h = qinv * (m1 - m2) mod p; m = m2 + h * q
+                                                $var: BigInt diff <- big_subtract(&a, &b);
+                                                $var: BigInt prod <- big_multiply(&qi, &diff);
+                                                $match: big_divide_floor(&prod, &p) {
+                                                    Result[BigDivision, BigFault]::Err(f6) => { $ret []; },
+                                                    Result[BigDivision, BigFault]::Ok(dv) => {
+                                                        $var: BigInt hq <- big_multiply(&dv.remainder, &q);
+                                                        $var: BigInt m <- big_add(&b, &hq);
+                                                        $ret big_to_bytes(&m);
+                                                    },
+                                                }
+                                            },
+                                        }
+                                    },
+                                }
+                            },
+                        }
+                    },
+                }
+            },
+        }
+    }
+    $ret _rsa_modexp(x, &key.d, &key.n);
+}
+# a signature over the message; an empty list when the key cannot sign
+$fn: rsa_sign_pkcs1(key: &RsaKey, alg: uint64, msg: &$list[uint8]) -> $list[uint8] {
+    $if (!key.ok || !key.has_private || key.n.len() == 0) { $ret []; }
+    $var: uint64 k <- key.n.len();
+    $var: $list[uint8] dg <- rsa_hash(alg, msg);
+    $var: $list[uint8] em <- rsa_emsa_pkcs1(alg, &dg, k);
+    $if (em.len() != k) { $ret []; }
+    $var: $list[uint8] s <- _rsa_private_op(key, &em);
+    $if (s.len() == 0) { $ret []; }
+    $var: $list[uint8] sig <- _rsa_pad_left(&s, k);
+    $if (!rsa_verify_pkcs1(key, alg, msg, &sig)) { $ret []; }
+    $ret sig;
+}
+# the hash a certificate signature algorithm names (0 when it is not an RSA PKCS#1 v1.5 algorithm)
+$fn: x509_signature_hash(oid: &$list[uint8]) -> uint64 {
+    $if (xml_eq_str(oid, "1.2.840.113549.1.1.5")) { $ret RSA_SHA1; }
+    $if (xml_eq_str(oid, "1.2.840.113549.1.1.11")) { $ret RSA_SHA256; }
+    $if (xml_eq_str(oid, "1.2.840.113549.1.1.12")) { $ret RSA_SHA384; }
+    $if (xml_eq_str(oid, "1.2.840.113549.1.1.13")) { $ret RSA_SHA512; }
+    $ret 0;
+}
+# was the certificate signed with the issuer's RSA key?
+$fn: x509_verify_signature(cert: &X509Cert, issuer_key: &RsaKey) -> bool {
+    $if (!cert.ok) { $ret false; }
+    $var: uint64 alg <- x509_signature_hash(&cert.sig_alg);
+    $if (alg == 0) { $ret false; }
+    $ret rsa_verify_pkcs1(issuer_key, alg, &cert.tbs, &cert.signature);
+}
+$export: $all;

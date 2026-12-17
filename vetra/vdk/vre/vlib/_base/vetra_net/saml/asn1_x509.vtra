@@ -1,0 +1,561 @@
+$lang: 6;
+# asn1_x509.vtra : DER reading and X.509 certificates and RSA keys, as SAML metadata and XML signatures carry them.
+#   DER        tag, length (definite, shortest form only) and value, object identifiers as dotted text, UTCTime and GeneralizedTime as
+#              seconds since 1970, INTEGER and BIT STRING contents
+#   PEM        text armor with base64 (labels CERTIFICATE, PUBLIC KEY, RSA PRIVATE KEY, PRIVATE KEY, RSA PUBLIC KEY), and plain base64
+#   X.509 v1-v3  serial, signature algorithm, issuer and subject (raw and as RFC 4514 text), validity, subject public key (RSA modulus and
+#              exponent), the extensions basicConstraints, keyUsage, subjectAltName (DNS, URI, email, IP), subjectKeyIdentifier,
+#              authorityKeyIdentifier, extendedKeyUsage, the raw bytes of the signed part and the signature
+#   RSA keys   public (SubjectPublicKeyInfo and PKCS#1), private (PKCS#1 and unencrypted PKCS#8) with the CRT values
+# Not covered: encrypted private keys, EC and DSA keys (their certificates parse, the key is kept raw), BER indefinite lengths,
+# certificate path building and revocation.
+$import: ./xml_dom;
+
+$struct: DerTlv { bool ok; uint64 cls; uint64 tag; bool constructed; uint64 start; uint64 content; uint64 end; }
+$fn: der_read(d: &$list[uint8], at: uint64, limit: uint64) -> DerTlv {
+    $var: DerTlv bad <- DerTlv { ok: false, cls: 0, tag: 0, constructed: false, start: at, content: at, end: at };
+    $var: uint64 lim <- limit;
+    $if (lim > d.len()) { lim <- d.len(); }
+    $if (at + 2 > lim) { $ret bad; }
+    $var: uint64 b <- d[at] as uint64;
+    $var: uint64 p <- at + 1;
+    $var: uint64 tag <- b & 31;
+    $if (tag == 31) {
+        tag <- 0;
+        $var: uint64 n <- 0;
+        $while (true) {
+            $if (p >= lim || n >= 4) { $ret bad; }
+            $var: uint64 c <- d[p] as uint64;
+            $if (n == 0 && c == 128) { $ret bad; }
+            tag <- (tag <&s 7) | (c & 127);
+            p <- p + 1; n <- n + 1;
+            $if ((c & 128) == 0) { $break; }
+        }
+        $if (tag < 31) { $ret bad; }
+    }
+    $if (p >= lim) { $ret bad; }
+    $var: uint64 l <- d[p] as uint64;
+    p <- p + 1;
+    $if (l >= 128) {
+        $var: uint64 nb <- l & 127;
+        $if (nb == 0 || nb > 4 || p + nb > lim) { $ret bad; }
+        l <- 0;
+        $var: uint64 k <- 0;
+        $while (k < nb) { l <- (l <&s 8) | (d[p + k] as uint64); k <- k + 1; }
+        $if (l < 128 || (nb > 1 && (l >&s (8 * (nb - 1))) == 0)) { $ret bad; }
+        p <- p + nb;
+    }
+    $if (l > lim - p) { $ret bad; }
+    $ret DerTlv { ok: true, cls: b >&s 6, tag: tag, constructed: (b & 32) != 0, start: at, content: p, end: p + l };
+}
+# children of a constructed value
+$fn: der_children(d: &$list[uint8], t: &DerTlv) -> $list[DerTlv] {
+    $var: $list[DerTlv] o <- [];
+    $var: uint64 p <- t.content;
+    $while (p < t.end) {
+        $var: DerTlv c <- der_read(d, p, t.end);
+        $if (!c.ok) { $ret []; }
+        o.push(c);
+        p <- c.end;
+    }
+    $ret o;
+}
+$fn: der_bytes(d: &$list[uint8], lo: uint64, hi: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- lo;
+    $while (i < hi && i < d.len()) { o.push(d[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: _dx_dec(v: uint64, o: &mut $list[uint8]) -> void {
+    $var: $list[uint8] t <- [];
+    $var: uint64 x <- v;
+    $if (x == 0) { t.push('0'); }
+    $while (x > 0) { t.push('0' + (x % 10) as uint8); x <- x // 10; }
+    $var: uint64 k <- t.len();
+    $while (k > 0) { k <- k - 1; o.push(t[k]); }
+}
+# an OBJECT IDENTIFIER as dotted text
+$fn: der_oid_text(d: &$list[uint8], t: &DerTlv) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (t.end <= t.content) { $ret o; }
+    $var: uint64 v <- 0;
+    $var: bool first <- true;
+    $var: uint64 p <- t.content;
+    $while (p < t.end) {
+        $var: uint64 c <- d[p] as uint64;
+        $if (v > 36028797018963967) { $ret []; }
+        v <- (v <&s 7) | (c & 127);
+        $if ((c & 128) == 0) {
+            $if (first) {
+                $var: uint64 a <- v // 40;
+                $if (a > 2) { a <- 2; }
+                _dx_dec(a, &mut o); o.push('.'); _dx_dec(v - a * 40, &mut o);
+                first <- false;
+            } $else { o.push('.'); _dx_dec(v, &mut o); }
+            v <- 0;
+        }
+        p <- p + 1;
+    }
+    $ret o;
+}
+# days since 1970-01-01 of a civil date
+$fn: _dx_days(y: int64, m: int64, dd: int64) -> int64 {
+    $var: int64 yy <- y;
+    $if (m <= 2) { yy <- yy - 1; }
+    $var: int64 era <- yy // 400;
+    $var: int64 yoe <- yy - era * 400;
+    $var: int64 mp <- m + 9;
+    $if (m > 2) { mp <- m - 3; }
+    $var: int64 doy <- (153 * mp + 2) // 5 + dd - 1;
+    $var: int64 doe <- yoe * 365 + yoe // 4 - yoe // 100 + doy;
+    $ret era * 146097 + doe - 719468;
+}
+$struct: DerTime { bool ok; int64 seconds; }
+# UTCTime (tag 23) or GeneralizedTime (tag 24), in Zulu form, to seconds since 1970
+$fn: der_time(d: &$list[uint8], t: &DerTlv) -> DerTime {
+    $var: DerTime bad <- DerTime { ok: false, seconds: 0 };
+    $var: uint64 n <- t.end - t.content;
+    $var: uint64 p <- t.content;
+    $var: int64 year <- 0;
+    $var: uint64 digits <- 0;
+    $if (t.tag == 23 && (n == 13 || n == 11)) { digits <- 2; }
+    $elif (t.tag == 24 && (n == 15 || n == 13)) { digits <- 4; }
+    $else { $ret bad; }
+    $var: $list[int64] f <- [];
+    $var: uint64 i <- 0;
+    $while (i < n - 1) {
+        $if (d[p + i] < '0' || d[p + i] > '9') { $ret bad; }
+        i <- i + 1;
+    }
+    $if (d[p + n - 1] != 'Z') { $ret bad; }
+    $var: uint64 q <- p;
+    $var: int64 acc <- 0;
+    i <- 0;
+    $while (i < digits) { acc <- acc * 10 + ((d[q + i] - '0') as int64); i <- i + 1; }
+    $if (digits == 2) { $if (acc >= 50) { acc <- acc + 1900; } $else { acc <- acc + 2000; } }
+    year <- acc;
+    q <- q + digits;
+    $var: $list[int64] parts <- [];
+    i <- 0;
+    $while (i + 1 < n - 1 - digits && parts.len() < 5) {
+        parts.push(((d[q + i] - '0') as int64) * 10 + ((d[q + i + 1] - '0') as int64));
+        i <- i + 2;
+    }
+    $while (parts.len() < 5) { parts.push(0); }
+    $if (parts[0] < 1 || parts[0] > 12 || parts[1] < 1 || parts[1] > 31 || parts[2] > 23 || parts[3] > 59 || parts[4] > 60) { $ret bad; }
+    $ret DerTime { ok: true, seconds: _dx_days(year, parts[0], parts[1]) * 86400 + parts[2] * 3600 + parts[3] * 60 + parts[4] };
+}
+# ---------------------------------------------------------------- base64 and PEM
+$fn: _dx_b64val(c: uint8) -> uint64 {
+    $if (c >= 'A' && c <= 'Z') { $ret (c - 'A') as uint64; }
+    $if (c >= 'a' && c <= 'z') { $ret (c - 'a') as uint64 + 26; }
+    $if (c >= '0' && c <= '9') { $ret (c - '0') as uint64 + 52; }
+    $if (c == '+' || c == '-') { $ret 62; }
+    $if (c == '/' || c == '_') { $ret 63; }
+    $ret 64;
+}
+$struct: DerBytes { bool ok; $list[uint8] data; }
+# base64 (either alphabet), white space ignored, padding optional
+$fn: base64_decode(s: &$list[uint8]) -> DerBytes {
+    $var: DerBytes r <- DerBytes { ok: false, data: [] };
+    $var: uint64 acc <- 0;
+    $var: uint64 bits <- 0;
+    $var: uint64 count <- 0;
+    $var: uint64 pad <- 0;
+    $var: uint64 i <- 0;
+    $while (i < s.len()) {
+        $var: uint8 c <- s[i];
+        $if (c == ' ' || c == 9 || c == 10 || c == 13) { i <- i + 1; $continue; }
+        $if (c == '=') { pad <- pad + 1; i <- i + 1; $continue; }
+        $if (pad > 0) { $ret r; }
+        $var: uint64 v <- _dx_b64val(c);
+        $if (v == 64) { $ret r; }
+        acc <- ((acc <&s 6) | v) & 16777215;
+        bits <- bits + 6;
+        count <- count + 1;
+        $if (bits >= 8) { bits <- bits - 8; r.data.push(((acc >&s bits) & 255) as uint8); }
+        i <- i + 1;
+    }
+    $if (count % 4 == 1) { $ret r; }
+    $if (pad > 0 && (count + pad) % 4 != 0) { $ret r; }
+    r.ok <- true;
+    $ret r;
+}
+$fn: base64_encode(d: &$list[uint8], wrap: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: str al <- "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    $var: uint64 col <- 0;
+    $var: uint64 i <- 0;
+    $while (i < d.len()) {
+        $var: uint64 b0 <- d[i] as uint64;
+        $var: uint64 b1 <- 0;
+        $var: uint64 b2 <- 0;
+        $var: uint64 have <- 1;
+        $if (i + 1 < d.len()) { b1 <- d[i + 1] as uint64; have <- 2; }
+        $if (i + 2 < d.len()) { b2 <- d[i + 2] as uint64; have <- 3; }
+        $var: uint64 v <- (b0 <&s 16) | (b1 <&s 8) | b2;
+        $var: $list[uint8] q <- [al[(v >&s 18) & 63], al[(v >&s 12) & 63], '=', '='];
+        $if (have >= 2) { q[2] <- al[(v >&s 6) & 63]; }
+        $if (have == 3) { q[3] <- al[v & 63]; }
+        $var: uint64 k <- 0;
+        $while (k < 4) {
+            $if (wrap > 0 && col == wrap) { o.push(10); col <- 0; }
+            o.push(q[k]); col <- col + 1; k <- k + 1;
+        }
+        i <- i + 3;
+    }
+    $ret o;
+}
+$struct: PemBlock { bool ok; $list[uint8] label; $list[uint8] data; uint64 next; }
+# the first PEM block at or after `from`
+$fn: pem_read(s: &$list[uint8], from: uint64) -> PemBlock {
+    $var: PemBlock r <- PemBlock { ok: false, label: [], data: [], next: from };
+    $var: uint64 i <- from;
+    $while (i + 11 < s.len()) {
+        $if (_xm_starts(s, i, "-----BEGIN ") && (i == 0 || s[i - 1] == 10)) { $break; }
+        i <- i + 1;
+    }
+    $if (i + 11 >= s.len()) { $ret r; }
+    i <- i + 11;
+    $var: uint64 j <- i;
+    $while (j + 4 < s.len() && !_xm_starts(s, j, "-----")) { r.label.push(s[j]); j <- j + 1; }
+    $if (j + 5 > s.len()) { $ret r; }
+    j <- j + 5;
+    $var: $list[uint8] body <- [];
+    $var: bool closed <- false;
+    $while (j < s.len()) {
+        $if (_xm_starts(s, j, "-----END ")) {
+            $var: $list[uint8] lab2 <- [];
+            $var: uint64 k <- j + 9;
+            $while (k + 4 < s.len() && !_xm_starts(s, k, "-----")) { lab2.push(s[k]); k <- k + 1; }
+            $if (!xml_eq(&lab2, &r.label)) { $ret r; }
+            r.next <- k + 5;
+            closed <- true;
+            $break;
+        }
+        $if (s[j] == ':') { $ret r; }
+        body.push(s[j]);
+        j <- j + 1;
+    }
+    $if (!closed) { $ret r; }
+    $var: DerBytes b <- base64_decode(&body);
+    $if (!b.ok) { $ret r; }
+    r.data <- b.data;
+    r.ok <- true;
+    $ret r;
+}
+# ---------------------------------------------------------------- X.509
+$struct: X509Ext { $list[uint8] oid; bool critical; uint64 start; uint64 end; }
+$struct: X509Name { $list[uint8] raw; $list[$list[uint8]] oids; $list[$list[uint8]] values; $list[uint64] value_tags; }
+$struct: X509Cert {
+    bool ok;
+    uint64 version;                         # 1, 2 or 3
+    $list[uint8] serial;                    # INTEGER content bytes
+    $list[uint8] sig_alg;                   # OID text of the signature algorithm
+    X509Name issuer; X509Name subject;
+    int64 not_before; int64 not_after;
+    $list[uint8] key_alg;                   # OID text of the public key algorithm
+    $list[uint8] rsa_n; $list[uint8] rsa_e; # big endian, without leading zeros (RSA keys)
+    $list[uint8] spki;                      # the DER of SubjectPublicKeyInfo
+    $list[uint8] tbs;                       # the DER of the signed part
+    $list[uint8] signature;                 # the signature bits
+    $list[uint8] raw;
+    $list[X509Ext] exts;
+    bool has_basic; bool is_ca; bool has_pathlen; uint64 pathlen;
+    bool has_key_usage; uint64 key_usage;   # bit 0 digitalSignature ... bit 8 decipherOnly, as in the named bit list
+    $list[$list[uint8]] san_dns; $list[$list[uint8]] san_uri; $list[$list[uint8]] san_email; $list[$list[uint8]] san_ip;
+    $list[uint8] ski; $list[uint8] aki;
+    $list[$list[uint8]] ext_key_usage;
+}
+$fn: _dx_strip(b: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 i <- 0;
+    $while (i + 1 < b.len() && b[i] == 0) { i <- i + 1; }
+    $var: $list[uint8] o <- [];
+    $while (i < b.len()) { o.push(b[i]); i <- i + 1; }
+    $ret o;
+}
+# a Name (SEQUENCE of SET of AttributeTypeAndValue)
+$fn: _dx_name(d: &$list[uint8], t: &DerTlv, out: &mut X509Name) -> bool {
+    $if (!t.ok || t.tag != 16) { $ret false; }
+    out.raw <- der_bytes(d, t.start, t.end);
+    $var: $list[DerTlv] rdns <- der_children(d, t);
+    $var: uint64 i <- 0;
+    $while (i < rdns.len()) {
+        $if (rdns[i].tag != 17) { $ret false; }
+        $var: $list[DerTlv] avs <- der_children(d, &rdns[i]);
+        $var: uint64 k <- 0;
+        $while (k < avs.len()) {
+            $var: $list[DerTlv] kv <- der_children(d, &avs[k]);
+            $if (kv.len() != 2 || kv[0].tag != 6) { $ret false; }
+            out.oids.push(der_oid_text(d, &kv[0]));
+            out.values.push(der_bytes(d, kv[1].content, kv[1].end));
+            out.value_tags.push(kv[1].tag);
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: _dx_ext_ids(d: &$list[uint8], c: &mut X509Cert, ext: &DerTlv, oid: &$list[uint8], crit: bool) -> void {
+    $var: DerTlv v <- der_read(d, ext.content, ext.end);
+    $if (xml_eq_str(oid, "2.5.29.19") && v.ok && v.tag == 16) {
+        c.has_basic <- true;
+        $var: $list[DerTlv] ch <- der_children(d, &v);
+        $var: uint64 i <- 0;
+        $while (i < ch.len()) {
+            $if (ch[i].tag == 1 && ch[i].end > ch[i].content) { c.is_ca <- d[ch[i].content] != 0; }
+            $if (ch[i].tag == 2) {
+                c.has_pathlen <- true; c.pathlen <- 0;
+                $var: uint64 q <- ch[i].content;
+                $while (q < ch[i].end) { c.pathlen <- (c.pathlen <&s 8) | (d[q] as uint64); q <- q + 1; }
+            }
+            i <- i + 1;
+        }
+    } $elif (xml_eq_str(oid, "2.5.29.15") && v.ok && v.tag == 3 && v.end > v.content + 1) {
+        c.has_key_usage <- true;
+        c.key_usage <- 0;
+        $var: uint64 q <- v.content + 1;
+        $var: uint64 bit <- 0;
+        $while (q < v.end) {
+            $var: uint64 k <- 0;
+            $while (k < 8) { $if ((((d[q] as uint64) >&s (7 - k)) & 1) == 1) { c.key_usage <- c.key_usage | (1 <&s (bit + k)); } k <- k + 1; }
+            bit <- bit + 8; q <- q + 1;
+        }
+    } $elif (xml_eq_str(oid, "2.5.29.17") && v.ok && v.tag == 16) {
+        $var: $list[DerTlv] ch <- der_children(d, &v);
+        $var: uint64 i <- 0;
+        $while (i < ch.len()) {
+            $if (ch[i].cls == 2) {
+                $var: $list[uint8] val <- der_bytes(d, ch[i].content, ch[i].end);
+                $if (ch[i].tag == 2) { c.san_dns.push(val); }
+                $elif (ch[i].tag == 6) { c.san_uri.push(val); }
+                $elif (ch[i].tag == 1) { c.san_email.push(val); }
+                $elif (ch[i].tag == 7) { c.san_ip.push(val); }
+            }
+            i <- i + 1;
+        }
+    } $elif (xml_eq_str(oid, "2.5.29.14") && v.ok && v.tag == 4) { c.ski <- der_bytes(d, v.content, v.end); }
+    $elif (xml_eq_str(oid, "2.5.29.35") && v.ok && v.tag == 16) {
+        $var: $list[DerTlv] ch <- der_children(d, &v);
+        $var: uint64 i <- 0;
+        $while (i < ch.len()) { $if (ch[i].cls == 2 && ch[i].tag == 0) { c.aki <- der_bytes(d, ch[i].content, ch[i].end); } i <- i + 1; }
+    } $elif (xml_eq_str(oid, "2.5.29.37") && v.ok && v.tag == 16) {
+        $var: $list[DerTlv] ch <- der_children(d, &v);
+        $var: uint64 i <- 0;
+        $while (i < ch.len()) { $if (ch[i].tag == 6) { c.ext_key_usage.push(der_oid_text(d, &ch[i])); } i <- i + 1; }
+    }
+}
+$fn: _dx_empty_name() -> X509Name { $ret X509Name { raw: [], oids: [], values: [], value_tags: [] }; }
+$fn: x509_empty() -> X509Cert {
+    $ret X509Cert { ok: false, version: 1, serial: [], sig_alg: [], issuer: _dx_empty_name(), subject: _dx_empty_name(), not_before: 0, not_after: 0, key_alg: [], rsa_n: [], rsa_e: [], spki: [], tbs: [], signature: [], raw: [], exts: [], has_basic: false, is_ca: false, has_pathlen: false, pathlen: 0, has_key_usage: false, key_usage: 0, san_dns: [], san_uri: [], san_email: [], san_ip: [], ski: [], aki: [], ext_key_usage: [] };
+}
+$fn: _dx_rsa_pub(d: &$list[uint8], t: &DerTlv, n: &mut $list[uint8], e: &mut $list[uint8]) -> bool {
+    $if (!t.ok || t.tag != 16) { $ret false; }
+    $var: $list[DerTlv] ch <- der_children(d, t);
+    $if (ch.len() != 2 || ch[0].tag != 2 || ch[1].tag != 2) { $ret false; }
+    $var: $list[uint8] nb <- der_bytes(d, ch[0].content, ch[0].end);
+    $var: $list[uint8] eb <- der_bytes(d, ch[1].content, ch[1].end);
+    $if (nb.len() == 0 || eb.len() == 0 || (nb[0] & 128) != 0) { $ret false; }
+    $var: $list[uint8] ns <- _dx_strip(&nb);
+    $var: $list[uint8] es <- _dx_strip(&eb);
+    $var: uint64 i <- 0;
+    $while (i < ns.len()) { n.push(ns[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < es.len()) { e.push(es[i]); i <- i + 1; }
+    $ret true;
+}
+# a DER certificate
+$fn: x509_parse(d: &$list[uint8]) -> X509Cert {
+    $var: X509Cert c <- x509_empty();
+    $var: DerTlv top <- der_read(d, 0, d.len());
+    $if (!top.ok || top.tag != 16 || top.end != d.len()) { $ret c; }
+    $var: $list[DerTlv] parts <- der_children(d, &top);
+    $if (parts.len() != 3 || parts[0].tag != 16 || parts[1].tag != 16 || parts[2].tag != 3) { $ret c; }
+    c.raw <- der_bytes(d, 0, d.len());
+    c.tbs <- der_bytes(d, parts[0].start, parts[0].end);
+    $if (parts[2].end <= parts[2].content || d[parts[2].content] != 0) { $ret c; }
+    c.signature <- der_bytes(d, parts[2].content + 1, parts[2].end);
+    $var: $list[DerTlv] alg <- der_children(d, &parts[1]);
+    $if (alg.len() < 1 || alg[0].tag != 6) { $ret c; }
+    c.sig_alg <- der_oid_text(d, &alg[0]);
+    $var: $list[DerTlv] f <- der_children(d, &parts[0]);
+    $var: uint64 i <- 0;
+    $if (f.len() > 0 && f[0].cls == 2 && f[0].tag == 0) {
+        $var: DerTlv v <- der_read(d, f[0].content, f[0].end);
+        $if (!v.ok || v.tag != 2 || v.end != v.content + 1) { $ret c; }
+        c.version <- (d[v.content] as uint64) + 1;
+        i <- 1;
+    }
+    $if (f.len() < i + 6 || f[i].tag != 2) { $ret c; }
+    c.serial <- der_bytes(d, f[i].content, f[i].end);
+    $var: $list[DerTlv] alg2 <- der_children(d, &f[i + 1]);
+    $if (alg2.len() < 1 || alg2[0].tag != 6) { $ret c; }
+    $if (!xml_eq(&der_oid_text(d, &alg2[0]), &c.sig_alg)) { $ret c; }
+    $if (!_dx_name(d, &f[i + 2], &mut c.issuer)) { $ret c; }
+    $var: $list[DerTlv] val <- der_children(d, &f[i + 3]);
+    $if (val.len() != 2) { $ret c; }
+    $var: DerTime t0 <- der_time(d, &val[0]);
+    $var: DerTime t1 <- der_time(d, &val[1]);
+    $if (!t0.ok || !t1.ok) { $ret c; }
+    c.not_before <- t0.seconds; c.not_after <- t1.seconds;
+    $if (!_dx_name(d, &f[i + 4], &mut c.subject)) { $ret c; }
+    c.spki <- der_bytes(d, f[i + 5].start, f[i + 5].end);
+    $var: $list[DerTlv] sp <- der_children(d, &f[i + 5]);
+    $if (sp.len() != 2 || sp[0].tag != 16 || sp[1].tag != 3 || sp[1].end <= sp[1].content) { $ret c; }
+    $var: $list[DerTlv] ka <- der_children(d, &sp[0]);
+    $if (ka.len() < 1 || ka[0].tag != 6) { $ret c; }
+    c.key_alg <- der_oid_text(d, &ka[0]);
+    $if (xml_eq_str(&c.key_alg, "1.2.840.113549.1.1.1")) {
+        $var: DerTlv rk <- der_read(d, sp[1].content + 1, sp[1].end);
+        $if (!_dx_rsa_pub(d, &rk, &mut c.rsa_n, &mut c.rsa_e)) { $ret c; }
+    }
+    $var: uint64 q <- i + 6;
+    $while (q < f.len()) {
+        $if (f[q].cls == 2 && f[q].tag == 3) {
+            $var: DerTlv el <- der_read(d, f[q].content, f[q].end);
+            $if (!el.ok || el.tag != 16) { $ret c; }
+            $var: $list[DerTlv] es <- der_children(d, &el);
+            $var: uint64 k <- 0;
+            $while (k < es.len()) {
+                $var: $list[DerTlv] ep <- der_children(d, &es[k]);
+                $if (ep.len() < 2 || ep[0].tag != 6) { $ret c; }
+                $var: bool crit <- false;
+                $var: uint64 vi <- 1;
+                $if (ep[1].tag == 1) { crit <- ep[1].end > ep[1].content && d[ep[1].content] != 0; vi <- 2; }
+                $if (vi >= ep.len() || ep[vi].tag != 4) { $ret c; }
+                $var: $list[uint8] oid <- der_oid_text(d, &ep[0]);
+                c.exts.push(X509Ext { oid: oid.clone(), critical: crit, start: ep[vi].content, end: ep[vi].end });
+                _dx_ext_ids(d, &mut c, &ep[vi], &oid, crit);
+                k <- k + 1;
+            }
+        }
+        q <- q + 1;
+    }
+    c.ok <- true;
+    $ret c;
+}
+$fn: x509_from_pem(s: &$list[uint8]) -> X509Cert {
+    $var: PemBlock b <- pem_read(s, 0);
+    $while (b.ok && !xml_eq_str(&b.label, "CERTIFICATE")) { b <- pem_read(s, b.next); }
+    $if (!b.ok) { $ret x509_empty(); }
+    $ret x509_parse(&b.data);
+}
+# ---------------------------------------------------------------- names as text
+$fn: _dx_attr_name(oid: &$list[uint8]) -> $list[uint8] {
+    $if (xml_eq_str(oid, "2.5.4.3")) { $ret xml_bytes("CN"); }
+    $if (xml_eq_str(oid, "2.5.4.6")) { $ret xml_bytes("C"); }
+    $if (xml_eq_str(oid, "2.5.4.7")) { $ret xml_bytes("L"); }
+    $if (xml_eq_str(oid, "2.5.4.8")) { $ret xml_bytes("ST"); }
+    $if (xml_eq_str(oid, "2.5.4.9")) { $ret xml_bytes("STREET"); }
+    $if (xml_eq_str(oid, "2.5.4.10")) { $ret xml_bytes("O"); }
+    $if (xml_eq_str(oid, "2.5.4.11")) { $ret xml_bytes("OU"); }
+    $if (xml_eq_str(oid, "2.5.4.5")) { $ret xml_bytes("serialNumber"); }
+    $if (xml_eq_str(oid, "2.5.4.4")) { $ret xml_bytes("SN"); }
+    $if (xml_eq_str(oid, "2.5.4.42")) { $ret xml_bytes("GN"); }
+    $if (xml_eq_str(oid, "2.5.4.12")) { $ret xml_bytes("title"); }
+    $if (xml_eq_str(oid, "2.5.4.17")) { $ret xml_bytes("postalCode"); }
+    $if (xml_eq_str(oid, "2.5.4.41")) { $ret xml_bytes("name"); }
+    $if (xml_eq_str(oid, "2.5.4.43")) { $ret xml_bytes("initials"); }
+    $if (xml_eq_str(oid, "1.2.840.113549.1.9.1")) { $ret xml_bytes("emailAddress"); }
+    $if (xml_eq_str(oid, "0.9.2342.19200300.100.1.25")) { $ret xml_bytes("DC"); }
+    $if (xml_eq_str(oid, "0.9.2342.19200300.100.1.1")) { $ret xml_bytes("UID"); }
+    $ret oid.clone();
+}
+$fn: _dx_hexchar(v: uint64) -> uint8 { $if (v < 10) { $ret '0' + v as uint8; } $ret 'a' + (v - 10) as uint8; }
+# the name as RFC 4514 text: attributes in reverse order, ',' between them, '+' inside multi-valued RDNs is not produced (each attribute is its own)
+$fn: x509_name_text(n: &X509Name) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- n.oids.len();
+    $while (i > 0) {
+        i <- i - 1;
+        $var: $list[uint8] an <- _dx_attr_name(&n.oids[i]);
+        $var: uint64 j <- 0;
+        $while (j < an.len()) { o.push(an[j]); j <- j + 1; }
+        o.push('=');
+        $var: uint64 tg <- n.value_tags[i];
+        $if (tg == 12 || tg == 19 || tg == 22 || tg == 20 || tg == 18 || tg == 26 || tg == 21) {
+            $var: uint64 k <- 0;
+            $while (k < n.values[i].len()) {
+                $var: uint8 c <- n.values[i][k];
+                $if (c == ',' || c == '+' || c == '"' || c == 92 || c == '<' || c == '>' || c == ';') { o.push(92); }
+                $elif (k == 0 && (c == ' ' || c == '#')) { o.push(92); }
+                $elif (k + 1 == n.values[i].len() && c == ' ') { o.push(92); }
+                o.push(c);
+                k <- k + 1;
+            }
+        } $else {
+            o.push('#');
+            $var: uint64 k2 <- 0;
+            $while (k2 < n.values[i].len()) { o.push(_dx_hexchar((n.values[i][k2] as uint64) >&s 4)); o.push(_dx_hexchar((n.values[i][k2] as uint64) & 15)); k2 <- k2 + 1; }
+        }
+        $if (i > 0) { o.push(','); }
+    }
+    $ret o;
+}
+# ---------------------------------------------------------------- RSA keys
+$struct: RsaKey { bool ok; bool has_private; $list[uint8] n; $list[uint8] e; $list[uint8] d; $list[uint8] p; $list[uint8] q; $list[uint8] dp; $list[uint8] dq; $list[uint8] qinv; }
+$fn: rsa_key_empty() -> RsaKey { $ret RsaKey { ok: false, has_private: false, n: [], e: [], d: [], p: [], q: [], dp: [], dq: [], qinv: [] }; }
+$fn: _dx_int(d: &$list[uint8], t: &DerTlv) -> $list[uint8] { $ret _dx_strip(&der_bytes(d, t.content, t.end)); }
+# SubjectPublicKeyInfo or PKCS#1 RSAPublicKey
+$fn: rsa_public_from_der(d: &$list[uint8]) -> RsaKey {
+    $var: RsaKey k <- rsa_key_empty();
+    $var: DerTlv top <- der_read(d, 0, d.len());
+    $if (!top.ok || top.tag != 16 || top.end != d.len()) { $ret k; }
+    $var: $list[DerTlv] ch <- der_children(d, &top);
+    $if (ch.len() == 2 && ch[0].tag == 16 && ch[1].tag == 3 && ch[1].end > ch[1].content) {
+        $var: $list[DerTlv] a <- der_children(d, &ch[0]);
+        $if (a.len() < 1 || !xml_eq_str(&der_oid_text(d, &a[0]), "1.2.840.113549.1.1.1")) { $ret k; }
+        $var: DerTlv inner <- der_read(d, ch[1].content + 1, ch[1].end);
+        $if (_dx_rsa_pub(d, &inner, &mut k.n, &mut k.e)) { k.ok <- true; }
+        $ret k;
+    }
+    $if (_dx_rsa_pub(d, &top, &mut k.n, &mut k.e)) { k.ok <- true; }
+    $ret k;
+}
+$fn: _dx_rsa_private(d: &$list[uint8], t: &DerTlv, k: &mut RsaKey) -> bool {
+    $var: $list[DerTlv] ch <- der_children(d, t);
+    $if (ch.len() < 9) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < 9) { $if (ch[i].tag != 2) { $ret false; } i <- i + 1; }
+    k.n <- _dx_int(d, &ch[1]); k.e <- _dx_int(d, &ch[2]); k.d <- _dx_int(d, &ch[3]);
+    k.p <- _dx_int(d, &ch[4]); k.q <- _dx_int(d, &ch[5]);
+    k.dp <- _dx_int(d, &ch[6]); k.dq <- _dx_int(d, &ch[7]); k.qinv <- _dx_int(d, &ch[8]);
+    k.has_private <- true;
+    k.ok <- true;
+    $ret true;
+}
+# a private key: PKCS#1 RSAPrivateKey or unencrypted PKCS#8 PrivateKeyInfo
+$fn: rsa_private_from_der(d: &$list[uint8]) -> RsaKey {
+    $var: RsaKey k <- rsa_key_empty();
+    $var: DerTlv top <- der_read(d, 0, d.len());
+    $if (!top.ok || top.tag != 16 || top.end != d.len()) { $ret k; }
+    $var: $list[DerTlv] ch <- der_children(d, &top);
+    $if (ch.len() >= 3 && ch[0].tag == 2 && ch[1].tag == 16 && ch[2].tag == 4) {
+        $var: $list[DerTlv] a <- der_children(d, &ch[1]);
+        $if (a.len() < 1 || !xml_eq_str(&der_oid_text(d, &a[0]), "1.2.840.113549.1.1.1")) { $ret k; }
+        $var: DerTlv inner <- der_read(d, ch[2].content, ch[2].end);
+        $if (inner.ok && inner.tag == 16 && inner.end == ch[2].end) { _dx_rsa_private(d, &inner, &mut k); }
+        $ret k;
+    }
+    _dx_rsa_private(d, &top, &mut k);
+    $ret k;
+}
+$fn: rsa_private_from_pem(s: &$list[uint8]) -> RsaKey {
+    $var: PemBlock b <- pem_read(s, 0);
+    $while (b.ok && !xml_eq_str(&b.label, "RSA PRIVATE KEY") && !xml_eq_str(&b.label, "PRIVATE KEY")) { b <- pem_read(s, b.next); }
+    $if (!b.ok) { $ret rsa_key_empty(); }
+    $ret rsa_private_from_der(&b.data);
+}
+$fn: rsa_public_from_pem(s: &$list[uint8]) -> RsaKey {
+    $var: PemBlock b <- pem_read(s, 0);
+    $while (b.ok && !xml_eq_str(&b.label, "PUBLIC KEY") && !xml_eq_str(&b.label, "RSA PUBLIC KEY")) { b <- pem_read(s, b.next); }
+    $if (!b.ok) { $ret rsa_key_empty(); }
+    $ret rsa_public_from_der(&b.data);
+}
+# the public key of a certificate
+$fn: x509_rsa_key(c: &X509Cert) -> RsaKey {
+    $var: RsaKey k <- rsa_key_empty();
+    $if (c.ok && c.rsa_n.len() > 0) { k.n <- c.rsa_n.clone(); k.e <- c.rsa_e.clone(); k.ok <- true; }
+    $ret k;
+}
+$export: $all;
