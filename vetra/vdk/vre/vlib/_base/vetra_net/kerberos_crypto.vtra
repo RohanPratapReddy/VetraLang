@@ -1,0 +1,289 @@
+$lang: 6;
+# kerberos_crypto.vtra : the AES encryption types of Kerberos 5 (RFC 3961 framework, RFC 3962 profile):
+#   etype 17  aes128-cts-hmac-sha1-96        etype 18  aes256-cts-hmac-sha1-96
+#   PBKDF2-HMAC-SHA1, n-fold, simplified-profile key derivation (DR/DK), AES in CBC mode with ciphertext stealing (CBC-CS3),
+#   string-to-key (password and salt), per-usage keys Kc / Ke / Ki, encryption with confounder and HMAC-SHA1-96, checksums.
+$import: ../crypto/ciphers_signatures_rng;
+
+$const: int64 KRB_ETYPE_AES128 <- 17;
+$const: int64 KRB_ETYPE_AES256 <- 18;
+$const: uint64 KRB_DEFAULT_ITERATIONS <- 4096;
+
+# ---------------------------------------------------------------- PBKDF2-HMAC-SHA1 (RFC 2898)
+$fn: krb_pbkdf2_sha1(password: &$list[uint8], salt: &$list[uint8], iterations: uint64, length: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 block <- 1;
+    $while (out.len() < length) {
+        $var: $list[uint8] msg <- salt.clone();
+        msg.push(((block >&s 24) & 255) as uint8);
+        msg.push(((block >&s 16) & 255) as uint8);
+        msg.push(((block >&s 8) & 255) as uint8);
+        msg.push((block & 255) as uint8);
+        $var: $list[uint8] u <- _crycip_hmac_sha1(password, &msg);
+        $var: $list[uint8] t <- u.clone();
+        $var: uint64 i <- 1;
+        $while (i < iterations) {
+            u <- _crycip_hmac_sha1(password, &u);
+            $var: uint64 k <- 0;
+            $while (k < 20) { t[k] <- t[k] ^ u[k]; k <- k + 1; }
+            i <- i + 1;
+        }
+        $var: uint64 j <- 0;
+        $while (j < 20 && out.len() < length) { out.push(t[j]); j <- j + 1; }
+        block <- block + 1;
+    }
+    $ret out;
+}
+
+# ---------------------------------------------------------------- n-fold (RFC 3961 section 5.1)
+$fn: _krb_gcd(a: uint64, b: uint64) -> uint64 {
+    $var: uint64 x <- a;
+    $var: uint64 y <- b;
+    $while (y != 0) { $var: uint64 t <- x % y; x <- y; y <- t; }
+    $ret x;
+}
+# rotate the bit string right by `by` bits
+$fn: _krb_rot13(data: &$list[uint8], by: uint64) -> $list[uint8] {
+    $var: uint64 n <- data.len();
+    $var: uint64 total <- n * 8;
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { o.push(0); i <- i + 1; }
+    $var: uint64 bit <- 0;
+    $while (bit < total) {
+        $var: uint64 src <- (bit + total - (by % total)) % total;
+        $var: uint64 v <- ((data[src // 8] as uint64) >&s (7 - (src % 8))) & 1;
+        $if (v == 1) { o[bit // 8] <- o[bit // 8] | ((1 <&s (7 - (bit % 8))) as uint8); }
+        bit <- bit + 1;
+    }
+    $ret o;
+}
+$fn: krb_nfold(input: &$list[uint8], nbytes: uint64) -> $list[uint8] {
+    $var: uint64 inb <- input.len();
+    $var: uint64 g <- _krb_gcd(nbytes, inb);
+    $var: uint64 lcm <- nbytes * inb // g;
+    $var: $list[uint8] big <- [];
+    $var: uint64 k <- 0;
+    $while (k < lcm // inb) {
+        $var: $list[uint8] r <- _krb_rot13(input, 13 * k);
+        $var: uint64 i <- 0;
+        $while (i < inb) { big.push(r[i]); i <- i + 1; }
+        k <- k + 1;
+    }
+    # ones-complement sum of the nbytes-sized pieces
+    $var: $list[uint8] sum <- [];
+    $var: uint64 z <- 0;
+    $while (z < nbytes) { sum.push(0); z <- z + 1; }
+    $var: uint64 off <- 0;
+    $while (off < lcm) {
+        $var: uint64 carry <- 0;
+        $var: uint64 p <- nbytes;
+        $while (p > 0) {
+            p <- p - 1;
+            $var: uint64 s <- (sum[p] as uint64) + (big[off + p] as uint64) + carry;
+            sum[p] <- (s & 255) as uint8;
+            carry <- s >&s 8;
+        }
+        # end-around carry
+        $while (carry != 0) {
+            $var: uint64 q <- nbytes;
+            $while (q > 0 && carry != 0) {
+                q <- q - 1;
+                $var: uint64 s2 <- (sum[q] as uint64) + carry;
+                sum[q] <- (s2 & 255) as uint8;
+                carry <- s2 >&s 8;
+            }
+        }
+        off <- off + nbytes;
+    }
+    $ret sum;
+}
+
+# ---------------------------------------------------------------- AES with ciphertext stealing (RFC 3962 section 5, CBC-CS3)
+$fn: _krb_nr(key: &$list[uint8]) -> uint64 { $ret key.len() // 4 + 6; }
+$fn: _krb_blk(key: &$list[uint8], block: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] rk <- _crycip_aes_key_expand(key);
+    $ret _crycip_aes_encrypt_block(&rk, _krb_nr(key), block);
+}
+$fn: _krb_slice(d: &$list[uint8], from: uint64, to: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- from;
+    $while (i < to) { o.push(d[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: _krb_xor(a: &$list[uint8], b: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { o.push(a[i] ^ b[i]); i <- i + 1; }
+    $ret o;
+}
+# data must be at least one block; returns a ciphertext of the same length
+$fn: krb_cts_encrypt(key: &$list[uint8], iv: &$list[uint8], data: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] rk <- _crycip_aes_key_expand(key);
+    $var: uint64 nr <- _krb_nr(key);
+    $var: uint64 n <- data.len();
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] prev <- iv.clone();
+    $var: uint64 nblocks <- (n + 15) // 16;
+    $var: $list[$list[uint8]] cs <- $list[$list[uint8]]::new();
+    $var: uint64 b <- 0;
+    $while (b < nblocks) {
+        $var: $list[uint8] blk <- [];
+        $if ((b + 1) * 16 > n) {
+            blk <- _krb_slice(data, b * 16, n);
+            $while (blk.len() < 16) { blk.push(0); }
+        } $else { blk <- _krb_slice(data, b * 16, b * 16 + 16); }
+        $var: $list[uint8] c <- _crycip_aes_encrypt_block(&rk, nr, &_krb_xor(&blk, &prev));
+        prev <- c.clone();
+        cs.push(c);
+        b <- b + 1;
+    }
+    $if (nblocks == 1) { $ret cs[0].clone(); }
+    # swap the last two blocks and cut the new last one to the length of the partial block
+    $var: uint64 tail <- n - (nblocks - 1) * 16;
+    $var: uint64 i <- 0;
+    $while (i + 2 < nblocks) {
+        $var: uint64 k <- 0;
+        $while (k < 16) { out.push(cs[i][k]); k <- k + 1; }
+        i <- i + 1;
+    }
+    $var: uint64 k2 <- 0;
+    $while (k2 < 16) { out.push(cs[nblocks - 1][k2]); k2 <- k2 + 1; }
+    $var: uint64 k3 <- 0;
+    $while (k3 < tail) { out.push(cs[nblocks - 2][k3]); k3 <- k3 + 1; }
+    $ret out;
+}
+$fn: krb_cts_decrypt(key: &$list[uint8], iv: &$list[uint8], data: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] rk <- _crycip_aes_key_expand(key);
+    $var: uint64 nr <- _krb_nr(key);
+    $var: uint64 n <- data.len();
+    $var: $list[uint8] out <- [];
+    $var: uint64 nblocks <- (n + 15) // 16;
+    $if (nblocks == 1) { $ret _krb_xor(&_crycip_aes_decrypt_block(&rk, nr, data), iv); }
+    $var: $list[uint8] prev <- iv.clone();
+    $var: uint64 full <- nblocks - 2;
+    $var: uint64 b <- 0;
+    $while (b < full) {
+        $var: $list[uint8] c <- _krb_slice(data, b * 16, b * 16 + 16);
+        $var: $list[uint8] p <- _krb_xor(&_crycip_aes_decrypt_block(&rk, nr, &c), &prev);
+        $var: uint64 k <- 0;
+        $while (k < 16) { out.push(p[k]); k <- k + 1; }
+        prev <- c;
+        b <- b + 1;
+    }
+    $var: uint64 tail <- n - (nblocks - 1) * 16;
+    # the last full ciphertext block (position nblocks-1) is the encryption of the padded partial block xor C(n-1)
+    $var: $list[uint8] cn <- _krb_slice(data, (nblocks - 2) * 16, (nblocks - 2) * 16 + 16);
+    $var: $list[uint8] cn1 <- _krb_slice(data, (nblocks - 2) * 16 + 16, n);
+    $var: $list[uint8] dn <- _crycip_aes_decrypt_block(&rk, nr, &cn);
+    # dn = P(n)padded xor C(n-1); the missing tail of C(n-1) is the tail of dn
+    $var: $list[uint8] c1 <- cn1.clone();
+    $var: uint64 t <- tail;
+    $while (t < 16) { c1.push(dn[t]); t <- t + 1; }
+    $var: $list[uint8] pn1 <- _krb_xor(&_crycip_aes_decrypt_block(&rk, nr, &c1), &prev);
+    $var: $list[uint8] pn <- _krb_xor(&dn, &c1);
+    $var: uint64 k1 <- 0;
+    $while (k1 < 16) { out.push(pn1[k1]); k1 <- k1 + 1; }
+    $var: uint64 k2 <- 0;
+    $while (k2 < tail) { out.push(pn[k2]); k2 <- k2 + 1; }
+    $ret out;
+}
+
+# ---------------------------------------------------------------- key derivation (RFC 3961 section 5.1 and 5.3)
+# DR: encrypt the n-folded constant repeatedly, as many key lengths as needed
+$fn: krb_derive_random(key: &$list[uint8], constant: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] blk <- krb_nfold(constant, 16);
+    $while (out.len() < key.len()) {
+        blk <- _krb_blk(key, &blk);
+        $var: uint64 i <- 0;
+        $while (i < 16 && out.len() < key.len()) { out.push(blk[i]); i <- i + 1; }
+    }
+    $ret out;
+}
+# for AES the random-to-key function is the identity, so DK = DR
+$fn: krb_derive_key(key: &$list[uint8], constant: &$list[uint8]) -> $list[uint8] { $ret krb_derive_random(key, constant); }
+$fn: krb_usage_constant(usage: uint64, tag: uint8) -> $list[uint8] {
+    $var: $list[uint8] c <- [];
+    c.push(((usage >&s 24) & 255) as uint8);
+    c.push(((usage >&s 16) & 255) as uint8);
+    c.push(((usage >&s 8) & 255) as uint8);
+    c.push((usage & 255) as uint8);
+    c.push(tag);
+    $ret c;
+}
+$fn: krb_key_length(etype: int64) -> uint64 {
+    $if (etype == 17) { $ret 16; }
+    $if (etype == 18) { $ret 32; }
+    $ret 0;
+}
+$fn: krb_string_to_key(etype: int64, password: &$list[uint8], salt: &$list[uint8], iterations: uint64) -> $list[uint8] {
+    $var: uint64 len <- krb_key_length(etype);
+    $var: $list[uint8] tkey <- krb_pbkdf2_sha1(password, salt, iterations, len);
+    $var: $list[uint8] c <- [];
+    $var: str k <- "kerberos";
+    $var: uint64 i <- 0;
+    $while (i < k.len) { c.push(k[i]); i <- i + 1; }
+    $ret krb_derive_key(&tkey, &c);
+}
+# the salt for a principal: realm followed by the name components
+$fn: krb_default_salt(realm: &$list[uint8], components: &$list[$list[uint8]]) -> $list[uint8] {
+    $var: $list[uint8] s <- realm.clone();
+    $var: uint64 i <- 0;
+    $while (i < components.len()) {
+        $var: uint64 k <- 0;
+        $while (k < components[i].len()) { s.push(components[i][k]); k <- k + 1; }
+        i <- i + 1;
+    }
+    $ret s;
+}
+
+# ---------------------------------------------------------------- encryption and checksums (RFC 3962 section 5)
+$fn: _krb_hmac96(key: &$list[uint8], data: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] h <- _crycip_hmac_sha1(key, data);
+    $ret _krb_slice(&h, 0, 12);
+}
+$fn: _krb_zero_iv() -> $list[uint8] {
+    $var: $list[uint8] z <- [];
+    $var: uint64 i <- 0;
+    $while (i < 16) { z.push(0); i <- i + 1; }
+    $ret z;
+}
+# confounder16 must be 16 random bytes; returns confounded ciphertext followed by the 12 byte HMAC
+$fn: krb_encrypt(key: &$list[uint8], usage: uint64, plain: &$list[uint8], confounder16: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] ke <- krb_derive_key(key, &krb_usage_constant(usage, 170));
+    $var: $list[uint8] ki <- krb_derive_key(key, &krb_usage_constant(usage, 85));
+    $var: $list[uint8] msg <- confounder16.clone();
+    $var: uint64 i <- 0;
+    $while (i < plain.len()) { msg.push(plain[i]); i <- i + 1; }
+    $var: $list[uint8] c <- krb_cts_encrypt(&ke, &_krb_zero_iv(), &msg);
+    $var: $list[uint8] h <- _krb_hmac96(&ki, &msg);
+    $var: uint64 k <- 0;
+    $while (k < 12) { c.push(h[k]); k <- k + 1; }
+    $ret c;
+}
+$struct: KrbDecrypted {
+    bool ok;
+    $list[uint8] plain;
+}
+$fn: krb_decrypt(key: &$list[uint8], usage: uint64, cipher: &$list[uint8]) -> KrbDecrypted {
+    $if (cipher.len() < 16 + 12 + 0) { $ret KrbDecrypted { ok: false, plain: [] }; }
+    $var: $list[uint8] ke <- krb_derive_key(key, &krb_usage_constant(usage, 170));
+    $var: $list[uint8] ki <- krb_derive_key(key, &krb_usage_constant(usage, 85));
+    $var: uint64 cl <- cipher.len() - 12;
+    $var: $list[uint8] c <- _krb_slice(cipher, 0, cl);
+    $var: $list[uint8] mac <- _krb_slice(cipher, cl, cipher.len());
+    $var: $list[uint8] msg <- krb_cts_decrypt(&ke, &_krb_zero_iv(), &c);
+    $var: $list[uint8] h <- _krb_hmac96(&ki, &msg);
+    $var: uint8 diff <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 12) { diff <- diff | (h[i] ^ mac[i]); i <- i + 1; }
+    $if (diff != 0) { $ret KrbDecrypted { ok: false, plain: [] }; }
+    $ret KrbDecrypted { ok: true, plain: _krb_slice(&msg, 16, msg.len()) };
+}
+# checksum type 15 (hmac-sha1-96-aes128) and 16 (hmac-sha1-96-aes256): HMAC-SHA1-96 under Kc
+$fn: krb_checksum(key: &$list[uint8], usage: uint64, data: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] kc <- krb_derive_key(key, &krb_usage_constant(usage, 153));
+    $ret _krb_hmac96(&kc, data);
+}
+$export: $all;
