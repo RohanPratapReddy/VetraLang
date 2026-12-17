@@ -55,6 +55,7 @@ jobs:
           sudo mkdir -p "$VETRA_ROOT"
           sudo chown "$(id -u):$(id -g)" "$VETRA_ROOT"
           cp -a vetra LICENSE NOTICE "$VETRA_ROOT/"
+          mkdir -p "$VETRA_ROOT/.dmp"; cp -a .dmp/.scripts "$VETRA_ROOT/.dmp/"
           mkdir -p "$VETRA_ROOT/bin"
           as --version | head -1
           ld --version | head -1
@@ -66,7 +67,7 @@ jobs:
       - name: Build compl from the assembly seed, twice, with its own fixpoint check
         run: |
           export TMPDIR="$RUNNER_TEMP/compl"; mkdir -p "$TMPDIR"
-          build="$VETRA_ROOT/vetra/vdk/tools/vcmd/build_compl.sh"
+          build="$VETRA_ROOT/.dmp/.scripts/vdk/tools/vcmd/build_compl.sh"
           sh "$build" "$VETRA_ROOT/bin/compl"
           rm -rf "$TMPDIR"/compl_toolchain_*
           # the build writes pbc beside the compiler: compl makes the container, pbc the program
@@ -122,7 +123,7 @@ jobs:
           name="vetra-toolchain-${TAG#toolchain-}-x86_64-linux.tar.gz"
           tar -C /opt --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner -cf - \
             vetra/LICENSE vetra/NOTICE vetra/VERSION vetra/bin/compl vetra/bin/pbc vetra/bin/mvc vetra/bin/vetra_key \
-            vetra/vetra/vdk/tools/vcmd/build_compl.sh vetra/vetra/vdk/tools/vfmt vetra/vetra/vdk/tools/vetrac/seal \
+            vetra/.dmp/.scripts vetra/vetra/vdk/tools/vfmt vetra/vetra/vdk/tools/vetrac/seal \
             vetra/vetra/vdk/tools/vetrac/compl vetra/vetra/vdk/tools/vetrac/pbc vetra/vetra/vdk/tools/vetrac/compile_native.sh vetra/vetra/vdk/tools/vetrac/mvc vetra/vetra/vdk/tools/vetrac/seed \
             | gzip -n > "out/$name"
           cp "$VETRA_ROOT/bin/compl" out/compl-x86_64-linux
